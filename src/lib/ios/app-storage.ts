@@ -128,6 +128,46 @@ export const APP_MODULES: AppModuleDef[] = [
     lsPrefixes: [],
   },
   {
+    id: 'meituan',
+    label: '美团',
+    icon: '/icons/meituan.png',
+    path: '/apps/meituan',
+    stores: [],
+    // kv：mt-shop-avatars / mt-product-imgs / mt-ai-registry / mt-proxy-state…；ls：mt-orders / mt-cart / mt-search-hist…
+    kvPrefixes: ['mt-'],
+    lsPrefixes: ['mt-'],
+  },
+  {
+    id: 'taobao',
+    label: '淘宝',
+    icon: '/icons/taobao.png',
+    path: '/apps/taobao',
+    stores: [],
+    // kv：tb-product-imgs / tb-shop-avatars / tb-proxy-state…；ls：tb-orders / tb-cart / tb-msgs…
+    kvPrefixes: ['tb-'],
+    lsPrefixes: ['tb-'],
+  },
+  {
+    id: 'couple',
+    label: '情侣空间',
+    icon: '/icons/couple.png',
+    path: '/apps/couple',
+    stores: [],
+    // kv：couple-space:state / couple-pin-note / couple-mood-diary…（couple 前缀一并覆盖）
+    kvPrefixes: ['couple'],
+    lsPrefixes: [],
+  },
+  {
+    id: 'browser',
+    label: '浏览器',
+    icon: '/icons/browser.png',
+    path: '/apps/browser',
+    stores: [],
+    // ls：ios-browser-engine / ios-browser-bookmarks…；kv：ai-browser-*（AI 分屏浏览器会话）
+    kvPrefixes: ['ai-browser'],
+    lsPrefixes: ['ios-browser'],
+  },
+  {
     id: 'photos',
     label: '照片与媒体',
     icon: '/icons/photos.png',

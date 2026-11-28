@@ -49,10 +49,9 @@ import { scopedConvKey } from './ios/accounts';
 
 /** 可选回复条数（v1.9.15：默认 8 条——机主「每次回复 3~8 个消息」；7 与 8 档位几乎无感，替换） */
 export const REPLY_COUNT_OPTIONS: readonly number[] = [1, 3, 5, 8, 15, 20, 25, 30];
-/** 默认回复条数（v82：8 → 30——机主定调「让他多发点，3~30，多的可以多发，没话了可以少发，
- *  尽量多发」；回复条数选择器仍可逐会话调低（1/3/5/8/15/20/25 档位不变），条数
- *  完全由提示词驱动，客户端不兑底——见 chat-stream-store v74） */
-export const DEFAULT_REPLY_COUNT = 30;
+/** 默认回复条数（v2.4.39：30 → 8——机主定调「回复条数默认 8 条」；回复条数选择器仍可
+ *  逐会话调整（1/3/5/8/15/20/25/30 档位不变），条数完全由提示词驱动，客户端不兑底） */
+export const DEFAULT_REPLY_COUNT = 8;
 
 const STORE_KEY = 'chat-reply-counts';
 

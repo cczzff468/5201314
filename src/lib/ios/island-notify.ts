@@ -138,6 +138,10 @@ export interface IslandNotification {
    *  （机主需求：底层操作过程不在聊天气泡里出日志，全部改为灵动岛弹窗播报）。
    *  true 时卡片点击=收起（不跳转）、不走聊天免打扰/提示音/系统通知链路。 */
   tool?: boolean;
+  /** v2.4.39 后台系统通知去重标记（机主令「在后台用系统通知了以后，进入网页，网页里面
+   *  的弹窗就不用通知了」）：这条横幅在页面后台期间已发过系统通知栏通知——用户回到
+   *  前台时不再重复展示（直接收起，队列里同标记的也不再逐条重播）。 */
+  sysNotified?: boolean;
 }
 
 interface IslandNotifyState {
@@ -233,13 +237,31 @@ export function armAutoDismiss(): void {
 }
 
 if (typeof window !== 'undefined') {
-  // 切走标签页：冻结计时；切回：未收起的通知续期计时
+  // 切走标签页：冻结计时；切回：未收起的通知续期计时。
+  // v2.4.39 后台系统通知去重（机主令「在后台用系统通知了以后，进入网页，网页里面的
+  // 弹窗就不用通知了」）：后台期间已发过系统通知的横幅（sysNotified）在回到前台时
+  // 直接收起不重播——当前条立即 beginExit，队列里同标记的过滤掉，只续播没发过系统
+  // 通知的（前台时弹的横幅照旧 3 秒自动收）。
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') {
       clearAutoDismiss();
     } else {
       const st = useIslandNotify.getState();
-      if (st.current && !st.exiting) armAutoDismiss();
+      if (st.current && !st.exiting) {
+        if (st.current.sysNotified) {
+          // 已发过系统通知：回到前台不再重复弹页内横幅（系统栏已提醒过，未读角标/通知
+          // 中心里仍可回看），直接收起并接着处理队列
+          st.beginExit();
+        } else {
+          armAutoDismiss();
+        }
+      } else if (st.exiting && st.current?.sysNotified) {
+        // 收起动画进行中的已通知条：让动画照常结束（finishExit 自然推进）
+      }
+      // 队列清理：后台期间已发过系统通知的排队横幅不再逐条重播
+      if (st.queue.some((q) => q.sysNotified)) {
+        useIslandNotify.setState({ queue: st.queue.filter((q) => !q.sysNotified) });
+      }
     }
   });
 
@@ -483,6 +505,11 @@ export const NOTIFY_APP_ICON: Record<NotifyApp, string> = {
 };
 
 let webPermAsked = false;
+// v2.4.39：预提示卡自动收起（15s 无操作）不再永久静音——机主反馈「用浏览器打开网页，
+// 系统通知没有显示，不通知」：旧版一次没点到就再也不弹，权限永远开不了。现在自动收起后
+// 过 10 分钟（且权限仍 default）下一条 AI 消息会再弹一次；只有点「暂不/关闭」才永久静音。
+let lastPromptAt = 0;
+const REPROMPT_AFTER_MS = 10 * 60 * 1000;
 
 // ---------------- 友好权限申请（首次使用：应用内说明卡 → 用户点「开启」才弹浏览器授权框） ----------------
 
@@ -705,6 +732,7 @@ function maybeWebNotification(n: IslandNotification): void {
     // 只弹应用内灵动岛横幅、不弹系统通知栏——点进聊天页就能看到完整消息；
     // 后台/锁屏/切走 → 才逐条弹真实系统通知（与网页分支 v75 前台闸同口径）。
     if (!isPageBackground()) return;
+    n.sysNotified = true; // v2.4.39：已发系统通知——回前台时页内横幅不再重复
     scheduleLocalNotification({
       id: n.id,
       title: n.title,
@@ -729,12 +757,16 @@ function maybeWebNotification(n: IslandNotification): void {
       // 后台（切走标签页/切 App/锁屏/切到别的窗口）→ 才经 SSE/SW 弹真实系统通知。
       // 判定见 system-notify.isPageBackground（visibilityState + focus/blur 双信号）。
       if (!isPageBackground()) return;
+      n.sysNotified = true; // v2.4.39：已发系统通知——回前台时页内横幅不再重复
       void postWebNotification(n);
-    } else if (perm === 'default' && !webPermAsked) {
+    } else if (perm === 'default' && (!webPermAsked || Date.now() - lastPromptAt > REPROMPT_AFTER_MS)) {
       // 首次使用友好申请：不直接弹浏览器授权框，先展示应用内说明卡，
       // 用户点「开启」才 requestPermission（用户手势内触发，浏览器不会被拦）；
-      // 拒绝/暂不后不再申请，应用内灵动岛弹窗不受影响
+      // 拒绝后不再申请，应用内灵动岛弹窗不受影响。
+      // v2.4.39：自动收起过一次的卡过 10 分钟可再弹（权限仍 default 才弹）——
+      // 一次没看到不该永远失去开启入口（设置›通知页随时可开，这里只是更順手的提醒）
       webPermAsked = true;
+      lastPromptAt = Date.now();
       let skipped = false;
       try {
         skipped = window.localStorage.getItem(PREPROMPT_KEY) === 'later';

@@ -448,7 +448,11 @@ export function ApiPage({ onBack }: { onBack: () => void }) {
           >
             连接配置
           </SectionLabel>
-          <div className="flex flex-col gap-4 rounded-[24px] bg-white/[0.66] p-4 shadow-[0_2px_8px_rgba(24,24,27,0.03),0_14px_44px_rgba(24,24,27,0.07),inset_0_1px_0_rgba(255,255,255,0.55)] ring-1 ring-white/40 backdrop-blur-2xl">
+          {/* v2.4.39 修「拉取模型弹窗被遮挡」：backdrop-blur 会创建层叠上下文——模型下拉面板
+              （absolute z-30）被困在本卡片的层叠层里，DOM 靠后的「备用渠道」卡片（同样带
+              backdrop-blur）整卡盖在面板上。给本卡片 relative + z-20：面板展开时整张连接配置
+              卡（连同向下展开的面板）压过后续兄弟区块，面板完整可见 */}
+          <div className="relative z-20 flex flex-col gap-4 rounded-[24px] bg-white/[0.66] p-4 shadow-[0_2px_8px_rgba(24,24,27,0.03),0_14px_44px_rgba(24,24,27,0.07),inset_0_1px_0_rgba(255,255,255,0.55)] ring-1 ring-white/40 backdrop-blur-2xl">
             {/* API 地址 */}
             <div>
               <FieldLabel>API 地址</FieldLabel>

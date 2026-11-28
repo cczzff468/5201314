@@ -140,7 +140,7 @@ import { useChatDisplay } from '@/lib/ios/chat-display';
 import { fetchImGatewayStatus, useGatewayTyping } from '@/lib/ios/wx-cloud/gateway';
 import { wxIlinkLoginSnapshot } from '@/lib/ios/weixin-connect';
 import { BubbleTail } from '../bubble-tail';
-import { bubbleVisual, isIosTheme, isLiquidTheme, isRetroTheme, TAIL_CLIP_LEFT, TAIL_CLIP_RIGHT } from '@/lib/ios/bubble-style';
+import { bubbleVisual, iosChatNew, isIosTheme, isLiquidTheme, isRetroTheme, IOS_TAIL_CLIP_LEFT, IOS_TAIL_CLIP_RIGHT, TAIL_CLIP_LEFT, TAIL_CLIP_RIGHT } from '@/lib/ios/bubble-style';
 import { chatContactKey, chatCssScopeSelector, scopeCss } from '@/lib/ios/custom-css';
 import { chatPlaceholder, resolveQuickKeys } from '@/lib/ios/chat-decor';
 import { ChatQuickBar, type QuickBarItem } from '../chat-quick-bar';
@@ -316,10 +316,30 @@ export function ChatPage({
   // 液态玻璃主题（气泡样式设置 › 界面主题）：只接管页面铭件（根底色/顶栏胶囊/输入胶囊/输入框），
   // 气泡仍由上方 bubbleStyle 装扮系统管、聊天背景层一行不动；默认主题全部走原类（像素级保持现状）
   // v2.4.38：iOS 主题铭件同走液态玻璃语言（liquid 含 ios）——但聊天气泡单独换 iMessage 风
-  const liquid = isLiquidTheme(bubbleStyle, 'wx') || isIosTheme(bubbleStyle, 'wx');
+  // v2.4.39 iOS 双版本：聊天页选「旧版」时整套回退微信原生界面（liquid 也不接管聊天页铭件，
+  // 主界面铭件不受影响仍液态玻璃）；选「新版」= iMessage 风聊天页（v2.4.38 行为）
+  const iosChatVer = useSettings((s) => s.iosChatVer.wx);
+  const liquid = isLiquidTheme(bubbleStyle, 'wx') || iosChatNew(bubbleStyle, iosChatVer, 'wx');
   /** iOS 主题（v2.4.38 机主参考图）：微信「iOS」主题——铭件 = 液态玻璃（liquid 已含），
-   *  气泡 = iMessage 风（蓝渐变/浅灰 + 20px 大圆角 + 组内上下角收紧 + 组尾弯钩尾巴） */
-  const iosT = isIosTheme(bubbleStyle, 'wx');
+   *  气泡 = iMessage 风（蓝渐变/浅灰 + 20px 大圆角 + 组内上下角收紧 + 组尾垂尾）。
+   *  v2.4.39：仅新版聊天页（iosChatVer='old' 时聊天页回退原生，iosT=false） */
+  const iosT = iosChatNew(bubbleStyle, iosChatVer, 'wx');
+  // v2.4.39 iOS 主题强调色（机主令「微信QQ iOS主题整体风格要蓝色，不要绿色」）：
+  // 新版聊天页的交互强调色（发送键/光标/表情选中/语音开关）从微信绿换 iOS 蓝
+  // #0A84FF；液态玻璃主题保持微信绿不变（机主令「液体玻璃主题不要变」）
+  const iosAcc = iosT
+    ? {
+        caret: 'caret-[#0A84FF] selection:bg-[#0A84FF]/20',
+        tts: 'text-[#0A84FF]',
+        smile: 'text-[#0A84FF]',
+        send: 'bg-[#0A84FF] shadow-[0_3px_10px_rgba(10,132,255,0.35)] active:bg-[#0872DB]',
+      }
+    : {
+        caret: 'caret-[#07C160] selection:bg-[#07C160]/20',
+        tts: 'text-[#07C160]',
+        smile: 'text-[#07C160]',
+        send: 'bg-[#07C160] shadow-[0_3px_10px_rgba(7,193,96,0.35)] active:bg-[#06AD56]',
+      };
   // 古早主题（第五十四轮）：2012-2014 拟物风——聊天页深灰安卓顶栏 + 灰底 + 拟物输入条；气泡由 bubbleVisual 接管
   const retro = isRetroTheme(bubbleStyle, 'wx');
   // 液态玻璃皮肤（本轮新增）：顶栏名字区显示模式（text/avatarName/dual/dualName；仅液态主题生效）
@@ -4535,7 +4555,7 @@ export function ChatPage({
       data-chat-css={wxCssKey}
       className={
         liquid
-          ? 'lg-root absolute inset-0 z-20 flex h-full w-full flex-col text-black dark:text-white'
+          ? `lg-root absolute inset-0 z-20 flex h-full w-full flex-col text-black dark:text-white${iosT ? ' ios-tail-scope' : ''}`
           : retro
           ? 'rt-chat-bg absolute inset-0 z-20 flex h-full w-full flex-col text-black dark:text-white'
           : 'absolute inset-0 z-20 flex h-full w-full flex-col bg-[#EDEDED] text-black dark:bg-[#111111] dark:text-white'
@@ -5349,21 +5369,22 @@ export function ChatPage({
                         第五十九轮（用户指定「和默认气泡小尾巴一样大」）：.bub-retro 带 1px 描边，
                         绝对定位以 padding box 为基准 → 古早尾巴外移/上移 1px 补偿描边厚度，
                         露出量与默认气泡尾巴完全一致（默认 3px 露出，古早原来只露 2px 显小） */}
-                    {/* v2.4.38 iOS 主题（无装扮时）：组尾一条 iMessage 弯钩尾巴（参考图同款）——
+                    {/* v2.4.39 iOS 主题（无装扮时）：组尾一条 iMessage 垂尾剪影（机主参考图逐像素
+                        提取——尾巴垂到气泡底边以下 ~12px，外缘近垂直微外倾、末端向外收尖）；
                         我方右下角（蓝渐变底色 #1476F8）/ 对方左下角（浅灰 #E9E9EB·深色 #26252A）；
                         非组尾不带尾巴（连续消息四角收紧堆叠） */}
                     {iosT && !bvis.override && lastOfGroup ? (
                       m.role === 'me' ? (
                         <span
                           aria-hidden="true"
-                          className="absolute -right-[6px] bottom-0 h-[18px] w-[14px]"
-                          style={{ clipPath: TAIL_CLIP_RIGHT, backgroundColor: '#1476F8' }}
+                          className="absolute -right-[4px] -bottom-[13px] h-[15px] w-[26px]"
+                          style={{ clipPath: IOS_TAIL_CLIP_RIGHT, backgroundColor: '#1476F8' }}
                         />
                       ) : (
                         <span
                           aria-hidden="true"
-                          className="absolute -left-[6px] bottom-0 h-[18px] w-[14px]"
-                          style={{ clipPath: TAIL_CLIP_LEFT, backgroundColor: 'var(--ios-tail-theirs, #E9E9EB)' }}
+                          className="absolute -left-[4px] -bottom-[13px] h-[15px] w-[26px]"
+                          style={{ clipPath: IOS_TAIL_CLIP_LEFT, backgroundColor: 'var(--ios-tail-theirs, #E9E9EB)' }}
                         />
                       )
                     ) : bvis.tail === 'hook' ? (
@@ -5509,12 +5530,12 @@ export function ChatPage({
                 }`}
                 style={tvis.override ? tvis.style : undefined}
               >
-                {/* v2.4.38 iOS 主题：对方正在输入 = 浅灰 iMessage 气泡 + 左下弯钩尾巴 */}
+                {/* v2.4.39 iOS 主题：对方正在输入 = 浅灰 iMessage 气泡 + 左下垂尾剪影（参考图同款） */}
                 {iosT && !tvis.override && (
                   <span
                     aria-hidden="true"
-                    className="absolute -left-[6px] bottom-0 h-[18px] w-[14px]"
-                    style={{ clipPath: TAIL_CLIP_LEFT, backgroundColor: 'var(--ios-tail-theirs, #E9E9EB)' }}
+                    className="absolute -left-[4px] -bottom-[13px] h-[15px] w-[26px]"
+                    style={{ clipPath: IOS_TAIL_CLIP_LEFT, backgroundColor: 'var(--ios-tail-theirs, #E9E9EB)' }}
                   />
                 )}
                 {tvis.tail === 'native' && !iosT && (() => {
@@ -5752,7 +5773,7 @@ export function ChatPage({
                   placeholder={ttsSend ? '输入文字，发送后转为语音' : chatPlaceholder(chatDecorWx)}
                   placeholderClass={`absolute inset-0 flex items-center pl-2 text-[16px] text-black/30 dark:text-white/30 ${input.trim() ? 'pr-1' : 'pr-11'}`}
                   testId="wx-chat-input"
-                  className={`block max-h-[132px] w-full overflow-y-auto py-[9px] pl-2 text-[16px] leading-[22px] caret-[#07C160] outline-none transition-all duration-200 selection:bg-[#07C160]/20 ${
+                  className={`block max-h-[132px] w-full overflow-y-auto py-[9px] pl-2 text-[16px] leading-[22px] ${iosAcc.caret} outline-none transition-all duration-200 ${
                     input.trim() ? 'pr-1' : 'pr-11'
                   } ${
                     liquid
@@ -5776,7 +5797,7 @@ export function ChatPage({
                       setTtsSend(nv);
                       onToast(nv ? '已开启文字转语音：发送后为语音气泡' : '已关闭文字转语音');
                     }}
-                    className={`absolute right-1.5 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full transition-colors active:opacity-60 ${ttsSend ? 'text-[#07C160]' : 'text-black/40 dark:text-white/40'}`}
+                    className={`absolute right-1.5 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full transition-colors active:opacity-60 ${ttsSend ? iosAcc.tts : 'text-black/40 dark:text-white/40'}`}
                   >
                     <Mic className="h-[21px] w-[21px]" strokeWidth={ttsSend ? 2.1 : 1.8} />
                   </button>
@@ -5803,7 +5824,7 @@ export function ChatPage({
                   className="flex h-[30px] w-[30px] items-center justify-center active:opacity-60"
                 >
                   <Smile
-                    className={`h-[21px] w-[21px] ${stickerOpen ? 'text-[#07C160]' : 'text-black/85 dark:text-white/85'}`}
+                    className={`h-[21px] w-[21px] ${stickerOpen ? iosAcc.smile : 'text-black/85 dark:text-white/85'}`}
                     strokeWidth={2}
                   />
                 </button>
@@ -5860,7 +5881,7 @@ export function ChatPage({
                 }}
                 className={
                   liquid
-                    ? 'flex h-[30px] shrink-0 items-center justify-center rounded-full bg-[#07C160] px-4 text-[13px] font-medium text-white shadow-[0_3px_10px_rgba(7,193,96,0.35)] transition-transform active:scale-95 active:bg-[#06AD56] disabled:opacity-50'
+                    ? `flex h-[30px] shrink-0 items-center justify-center rounded-full px-4 text-[13px] font-medium text-white transition-transform active:scale-95 disabled:opacity-50 ${iosAcc.send}`
                     : retro
                     ? /* 古早（第五十四轮）：复古绿渐变拟物发送键（v2.3 调小一档） */
                       'rt-send flex h-8 shrink-0 items-center justify-center px-3 text-[13px] font-semibold text-[#1E3A0C] active:opacity-80 disabled:opacity-50'

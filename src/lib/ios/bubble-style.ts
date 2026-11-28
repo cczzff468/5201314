@@ -25,6 +25,15 @@ export type BubbleStyleKind = 'default' | 'rainbow' | 'frosted' | 'liquid' | 're
 export const TAIL_CLIP_LEFT = 'path("M12 0 L12 6 C11 12 7 16 0 18 C4 13 6 8 6 2 L6 0 Z")';
 export const TAIL_CLIP_RIGHT = 'path("M2 0 L2 6 C3 12 7 16 14 18 C10 13 8 8 8 2 L8 0 Z")';
 
+/* v2.4.39 新版 iMessage 尾巴剪影（机主参考图逐像素提取）：与上方旧弯钩不同——
+ *  尾巴从气泡底边【垂到气泡底边以下】（约 12px），外缘近垂直微外倾、末端向气泡
+ *  外侧收尖（我方右下角右收 / 对方左下角左收），内缘从附着内侧平滑扫向尖端。
+ *  参考图实测（灰泡左尾）：附着宽 ~20px、垂出 ~14px、外凸仅 ~4px、尖端近乎横向收拢。
+ *  viewBox 26×15：元素定位 -left/-right-[4px] + -bottom-[13px]（顶部 2px 叠进气泡内
+ *  无缝衔接，气泡尾巴侧底角 5px 圆角被附着区完全覆盖）。 */
+export const IOS_TAIL_CLIP_LEFT = 'path("M23 0 L4 0 C4 5.2 3.5 9.4 2.2 11.9 C1.5 13.2 0.8 14.2 0.2 15 C4.8 14.5 9.8 12 13.4 8.2 C16.4 5.4 19.8 2.6 23 0 Z")';
+export const IOS_TAIL_CLIP_RIGHT = 'path("M3 0 L22 0 C22 5.2 22.5 9.4 23.8 11.9 C24.5 13.2 25.2 14.2 25.8 15 C21.2 14.5 16.2 12 12.6 8.2 C9.6 5.4 6.2 2.6 3 0 Z")';
+
 /* 古早 QQ 尾巴剪影沿革：第五十九~六十二轮为顶部小逗号 beak（RETRO_BEAK_CLIP_* 常量已删除）；
  *  第六十三轮（用户指定「小尾巴放下面，跟七彩差不多」）改为信息式底部弯钩剪影——
  *  直接复用上方 TAIL_CLIP_LEFT/RIGHT，颜色改走 .rt-beak-* CSS 类区分（见 globals.css） */
@@ -123,6 +132,41 @@ export function bubbleThemeLabel(app: BubbleAppId, theme: BubbleTheme): string {
 /** 该 App 是否启用了 iOS 主题（v2.4.38）：页面铭件读此值切换液态玻璃 + iMessage 聊天界面） */
 export function isIosTheme(cfg: BubbleStyleConfig | undefined, app: BubbleAppId): boolean {
   return cfg?.[app]?.theme === 'ios';
+}
+
+/* ---------------- v2.4.39 iOS 主题双版本（机主令「要有两个版本，一个新版本，一个旧版本，跟信息APP一样」） ----------------
+ *  仅对 wx/qq 生效（信息 App 的 ios 主题本身就是「新版本」，旧版 = default 主题）：
+ *  - new（默认）：iOS 主题 = 液态玻璃铭件 + iMessage 风聊天页（v2.4.38 行为）
+ *  - old：iOS 主题铭件保留液态玻璃（主界面/列表），但聊天页整套回退该 App 原生界面
+ *    （微信 = 原生绿气泡 + 原生顶栏/输入栏；QQ = 原生蓝气泡 + 原生界面） */
+export type IosChatVer = 'new' | 'old';
+
+export function normalizeIosChatVer(v: unknown): IosChatVer {
+  return v === 'old' ? 'old' : 'new';
+}
+
+/** 三 App 的 iOS 主题聊天界面版本（信息 App 无此选项，恒 new） */
+export type IosChatVerConfig = Record<BubbleAppId, IosChatVer>;
+
+export function defaultIosChatVerConfig(): IosChatVerConfig {
+  return { wx: 'new', qq: 'new', sms: 'new' };
+}
+
+export function normalizeIosChatVerConfig(v: unknown): IosChatVerConfig {
+  if (!v || typeof v !== 'object') return defaultIosChatVerConfig();
+  const o = v as Record<string, unknown>;
+  return {
+    wx: normalizeIosChatVer(o.wx),
+    qq: normalizeIosChatVer(o.qq),
+    sms: 'new',
+  };
+}
+
+/** iOS 主题（且该 App 启用「新版」聊天界面）时聊天页走 iMessage 风：
+ *  old 版本聊天页回退原生（isIosTheme 仍 true，主界面铭件保持液态玻璃）。
+ *  ver 直接传该 App 的单值（useSettings(s => s.iosChatVer.wx)），非全量配置 */
+export function iosChatNew(cfg: BubbleStyleConfig | undefined, ver: IosChatVer | undefined, app: BubbleAppId): boolean {
+  return isIosTheme(cfg, app) && (ver ?? 'new') === 'new';
 }
 
 /** 该 App 是否启用了液态玻璃主题（页面铭件读此值切换玻璃视觉；旧档无 theme 字段 = false） */

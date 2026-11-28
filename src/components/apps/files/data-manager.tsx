@@ -762,13 +762,14 @@ export default function DataManager() {
         <>
           <h2 className="px-5 pb-2.5 pt-7 text-[13px] font-semibold text-zinc-500 dark:text-zinc-400">快捷操作</h2>
           <section aria-label="快捷操作" className="px-4">
-            {/* 三胶囊：不透明白底 + 彩色图标（备份蓝 / 导入绿 / 清除数据红底浅染放最后） */}
-            <div className="grid grid-cols-3 gap-3">
+            {/* v2.4.39 机主令「快捷操作横向变成竖向」：三枚胶囊从横向三列改竖向整行堆叠
+                （图标居左、文字居左、整行可点，清除数据红系仍放最后） */}
+            <div className="flex flex-col gap-2.5">
               <button
                 type="button"
                 onClick={() => void backupApps(APP_MODULES.map((a) => a.id))}
                 disabled={busy !== ''}
-                className="flex h-[50px] items-center justify-center gap-1.5 rounded-full bg-white text-[13px] font-semibold text-zinc-700 shadow-[0_1px_3px_rgba(0,0,0,0.03)] ring-1 ring-black/[0.04] transition active:scale-[0.97] disabled:opacity-50 dark:bg-[#1C1C1E] dark:text-zinc-200 dark:ring-white/[0.06]"
+                className="flex h-[50px] w-full items-center justify-center gap-2 rounded-full bg-white text-[13.5px] font-semibold text-zinc-700 shadow-[0_1px_3px_rgba(0,0,0,0.03)] ring-1 ring-black/[0.04] transition active:scale-[0.98] disabled:opacity-50 dark:bg-[#1C1C1E] dark:text-zinc-200 dark:ring-white/[0.06]"
               >
                 {busy === 'backup' ? (
                   <Loader2 className="h-[17px] w-[17px] animate-spin" aria-hidden />
@@ -781,7 +782,7 @@ export default function DataManager() {
                 type="button"
                 onClick={() => importRef.current?.click()}
                 disabled={busy !== ''}
-                className="flex h-[50px] items-center justify-center gap-1.5 rounded-full bg-white text-[13px] font-semibold text-zinc-700 shadow-[0_1px_3px_rgba(0,0,0,0.03)] ring-1 ring-black/[0.04] transition active:scale-[0.97] disabled:opacity-50 dark:bg-[#1C1C1E] dark:text-zinc-200 dark:ring-white/[0.06]"
+                className="flex h-[50px] w-full items-center justify-center gap-2 rounded-full bg-white text-[13.5px] font-semibold text-zinc-700 shadow-[0_1px_3px_rgba(0,0,0,0.03)] ring-1 ring-black/[0.04] transition active:scale-[0.98] disabled:opacity-50 dark:bg-[#1C1C1E] dark:text-zinc-200 dark:ring-white/[0.06]"
               >
                 {busy === 'import' ? (
                   <Loader2 className="h-[17px] w-[17px] animate-spin" aria-hidden />
@@ -794,7 +795,7 @@ export default function DataManager() {
                 type="button"
                 onClick={() => setConfirmGlobal(true)}
                 disabled={busy !== ''}
-                className="flex h-[50px] items-center justify-center gap-1.5 rounded-full bg-[#FF3B30]/[0.06] text-[13px] font-semibold text-[#D70015] ring-1 ring-[#FF3B30]/[0.12] transition active:scale-[0.97] disabled:opacity-50 dark:bg-[#FF3B30]/[0.12] dark:text-[#FF453A] dark:ring-[#FF3B30]/[0.25]"
+                className="flex h-[50px] w-full items-center justify-center gap-2 rounded-full bg-[#FF3B30]/[0.06] text-[13.5px] font-semibold text-[#D70015] ring-1 ring-[#FF3B30]/[0.12] transition active:scale-[0.98] disabled:opacity-50 dark:bg-[#FF3B30]/[0.12] dark:text-[#FF453A] dark:ring-[#FF3B30]/[0.25]"
               >
                 {busy === 'clean' ? (
                   <Loader2 className="h-[17px] w-[17px] animate-spin" aria-hidden />

@@ -78,7 +78,7 @@ import { useChatDisplay } from '@/lib/ios/chat-display';
 // v25 真机输入中/已读同步：网关 typing 快照（轮询由本页 effect 驱动）+ 真机 QQ 绑定关系
 import { fetchImGatewayStatus, useGatewayTyping } from '@/lib/ios/wx-cloud/gateway';
 import { qqBotLoginSnapshot } from '@/lib/ios/qq-connect';
-import { bubbleVisual, isIosTheme, isLiquidTheme, isRetroTheme, TAIL_CLIP_LEFT, TAIL_CLIP_RIGHT } from '@/lib/ios/bubble-style';
+import { bubbleVisual, iosChatNew, isIosTheme, isLiquidTheme, isRetroTheme, IOS_TAIL_CLIP_LEFT, IOS_TAIL_CLIP_RIGHT, TAIL_CLIP_LEFT, TAIL_CLIP_RIGHT } from '@/lib/ios/bubble-style';
 import { chatContactKey, chatCssScopeSelector, scopeCss } from '@/lib/ios/custom-css';
 import { chatPlaceholder, resolveQuickKeys } from '@/lib/ios/chat-decor';
 import { ChatQuickBar, type QuickBarItem } from '../chat-quick-bar';
@@ -351,12 +351,16 @@ export function ChatPage({
   // + 返回/菜单 lg-chip 椭圆 + 输入框毛玻璃胶囊 + 六工具钮 lg-chip + 语音/加号/表情面板 lg-sheet；
   // 聊天气泡仍由装扮系统（kind）管、聊天背景层完全不受主题影响（用户指定）；默认主题时零覆盖
   // v2.4.38：iOS 主题铭件同走液态玻璃语言（liquid 含 ios）——但聊天气泡单独换 iMessage 风
-  const liquid = isLiquidTheme(bubbleStyle, 'qq') || isIosTheme(bubbleStyle, 'qq');
+  // v2.4.39 iOS 双版本：聊天页选「旧版」时整套回退 QQ 原生界面（liquid 也不接管聊天页铭件，
+  // 主界面铭件不受影响仍液态玻璃）；选「新版」= iMessage 风聊天页（v2.4.38 行为）
+  const iosChatVer = useSettings((s) => s.iosChatVer.qq);
+  const liquid = isLiquidTheme(bubbleStyle, 'qq') || iosChatNew(bubbleStyle, iosChatVer, 'qq');
   // 古早主题（retro，第五十四轮）：聊天页深灰安卓顶栏 + 灰色聊天底；气泡由装扮系统 kind='retro' 全局接管
   const retro = isRetroTheme(bubbleStyle, 'qq');
   /** iOS 主题（v2.4.38 机主参考图）：QQ「iOS」主题——铭件 = 液态玻璃（liquid 已含），
-   *  气泡 = iMessage 风（蓝渐变/浅灰 + 20px 大圆角 + 组内上下角收紧 + 组尾弯钩尾巴） */
-  const iosT = isIosTheme(bubbleStyle, 'qq');
+   *  气泡 = iMessage 风（蓝渐变/浅灰 + 20px 大圆角 + 组内上下角收紧 + 组尾垂尾）。
+   *  v2.4.39：仅新版聊天页（iosChatVer='old' 时聊天页回退原生，iosT=false） */
+  const iosT = iosChatNew(bubbleStyle, iosChatVer, 'qq');
   // 液态玻璃皮肤（本轮新增）：顶栏名字区显示模式（text/avatarName/dual/dualName；仅液态主题生效）
   const liquidSkinQq = useSettings((s) => s.liquidSkin.qq);
   // 聊天输入框自定义（本轮新增）：输入框占位文字 + 加号面板功能（默认/液态两种主题都生效）
@@ -4425,7 +4429,7 @@ export function ChatPage({
     <div
       ref={pageRef}
       data-chat-css={qqCssKey}
-      className={`relative flex h-full w-full flex-col overflow-hidden ${liquid ? 'lg-root' : retro ? 'rt-chat-bg' : 'bg-[#F5F6F7] dark:bg-[#111214]'}`}
+      className={`relative flex h-full w-full flex-col overflow-hidden ${liquid ? `lg-root${iosT ? ' ios-tail-scope' : ''}` : retro ? 'rt-chat-bg' : 'bg-[#F5F6F7] dark:bg-[#111214]'}`}
       onPointerDown={onSwipeStart}
       onPointerMove={onSwipeMove}
       onPointerCancel={() => {
@@ -5136,15 +5140,16 @@ export function ChatPage({
                           : undefined
                       }
                     >
-                      {/* v2.4.38 iOS 主题（无装扮时）：组尾一条 iMessage 弯钩尾巴（参考图同款）——
+                      {/* v2.4.39 iOS 主题（无装扮时）：组尾一条 iMessage 垂尾剪影（机主参考图逐像素
+                          提取——尾巴垂到气泡底边以下 ~12px，外缘近垂直微外倾、末端向外收尖）——
                           我方右下角（蓝渐变底色 #1476F8）/ 对方左下角（浅灰 #E9E9EB·深色 #26252A）；
                           非组尾不带尾巴（连续消息四角收紧堆叠） */}
                       {iosT && !bvis.override && lastOfGroup && (
                         <span
                           aria-hidden="true"
-                          className={`absolute bottom-0 ${mine ? '-right-[6px]' : '-left-[6px]'} h-[18px] w-[14px]`}
+                          className={`absolute ${mine ? '-right-[4px] -bottom-[13px]' : '-left-[4px] -bottom-[13px]'} h-[15px] w-[26px]`}
                           style={{
-                            clipPath: mine ? TAIL_CLIP_RIGHT : TAIL_CLIP_LEFT,
+                            clipPath: mine ? IOS_TAIL_CLIP_RIGHT : IOS_TAIL_CLIP_LEFT,
                             backgroundColor: mine ? '#1476F8' : 'var(--ios-tail-theirs, #E9E9EB)',
                           }}
                         />
@@ -5359,12 +5364,12 @@ export function ChatPage({
                     : undefined
                 }
               >
-                {/* v2.4.38 iOS 主题：对方正在输入 = 浅灰 iMessage 气泡 + 左下弯钩尾巴 */}
+                {/* v2.4.39 iOS 主题：对方正在输入 = 浅灰 iMessage 气泡 + 左下垂尾剪影（参考图同款） */}
                 {iosT && !tvis.override && (
                   <span
                     aria-hidden="true"
-                    className="absolute -left-[6px] bottom-0 h-[18px] w-[14px]"
-                    style={{ clipPath: TAIL_CLIP_LEFT, backgroundColor: 'var(--ios-tail-theirs, #E9E9EB)' }}
+                    className="absolute -left-[4px] -bottom-[13px] h-[15px] w-[26px]"
+                    style={{ clipPath: IOS_TAIL_CLIP_LEFT, backgroundColor: 'var(--ios-tail-theirs, #E9E9EB)' }}
                   />
                 )}
                 {tvis.tail === 'im' && (

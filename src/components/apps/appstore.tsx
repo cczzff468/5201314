@@ -112,13 +112,15 @@ const CATEGORY: Record<AppId, string> = {
   review: '实用工具',
 };
 
-/** App 标签页分组 */
+/** App 标签页分组（v2.4.39：补齐全部 App——机主反馈「有好几个APP都不显示」，
+ *  美团/淘宝/情侣空间/拾光小屋/X论坛/阅读/记忆库 此前不在任何分组里，App 页看不到） */
 const GROUPS: { title: string; ids: AppId[] }[] = [
   { title: '必装 App', ids: ['wechat', 'qq', 'chat', 'photos', 'camera', 'music', 'browser', 'weather'] },
   {
     title: '实用工具',
-    ids: ['clock', 'calculator', 'notes', 'reminders', 'calendar', 'files', 'recorder', 'contacts', 'phone', 'worldbook'],
+    ids: ['clock', 'calculator', 'notes', 'reminders', 'calendar', 'files', 'recorder', 'contacts', 'phone', 'worldbook', 'memory', 'reading'],
   },
+  { title: '生活与娱乐', ids: ['meituan', 'taobao', 'couple', 'cottage', 'forum'] },
   { title: '个性定制', ids: ['themes', 'settings', 'appstore'] },
 ];
 

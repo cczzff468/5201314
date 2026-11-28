@@ -11,12 +11,16 @@ import {
 import { startKeepAlive, stopKeepAlive } from './keepalive';
 import {
   DEFAULT_BUBBLE_STYLE,
+  defaultIosChatVerConfig,
   normalizeBubbleSchemes,
   normalizeBubbleStyle,
+  normalizeIosChatVerConfig,
   type BubbleAppId,
   type BubbleScheme,
   type BubbleStyleConfig,
   type BubbleTheme,
+  type IosChatVer,
+  type IosChatVerConfig,
 } from './bubble-style';
 import {
   defaultLiquidSkinConfig,
@@ -539,6 +543,9 @@ interface SettingsState {
   /** 液态玻璃主题皮肤自定义（本轮新增：顶栏名字区模式/分类标签文字/会话列表小组件；三 App 隔离；
    *  持久化 settings.liquidSkin，只在液态主题下生效） */
   liquidSkin: LiquidSkinConfig;
+  /** v2.4.39 iOS 主题双版本（微信/QQ）：new = iMessage 风聊天页（默认），old = 聊天页回退
+   *  该 App 原生界面（主界面铭件仍液态玻璃）；持久化 settings.iosChatVer */
+  iosChatVer: IosChatVerConfig;
   /** 聊天输入框自定义（输入框占位文字 + 输入框上方快捷功能；微信/QQ 两 App 隔离，信息 App 不接入；
    *  持久化 settings.chatDecor，默认/液态两种界面主题下都生效） */
   chatDecor: ChatDecorConfig;
@@ -560,6 +567,8 @@ interface SettingsState {
   setBubbleSchemes: (list: BubbleScheme[]) => void;
   /** 更新液态玻璃皮肤设置（patch 合并到对应 App；立即持久化，页面实时响应） */
   setLiquidSkin: (app: BubbleAppId, patch: Partial<LiquidSkinSettings>) => void;
+  /** 设置 iOS 主题聊天界面版本（v2.4.39：new/old 双版本，仅 wx/qq 生效；立即持久化） */
+  setIosChatVer: (app: BubbleAppId, ver: IosChatVer) => void;
   /** 更新聊天输入框自定义（patch 合并到对应 App；立即持久化，聊天页实时响应） */
   setChatDecor: (app: DecorAppId, patch: Partial<ChatDecorSettings>) => void;
   /** 应用/清除某个作用域的自定义 CSS（scope：'global'/'offline'/`chat:app:联系人ID`；
@@ -661,6 +670,7 @@ export const useSettings = create<SettingsState>((set, get) => ({
   bubbleStyle: { wx: { ...DEFAULT_BUBBLE_STYLE.wx }, qq: { ...DEFAULT_BUBBLE_STYLE.qq }, sms: { ...DEFAULT_BUBBLE_STYLE.sms } },
   bubbleSchemes: [],
   liquidSkin: defaultLiquidSkinConfig(),
+  iosChatVer: defaultIosChatVerConfig(),
   chatDecor: defaultChatDecorConfig(),
   customCss: defaultCustomCss(),
   loaded: false,
@@ -668,7 +678,7 @@ export const useSettings = create<SettingsState>((set, get) => ({
   load: async () => {
     if (get().loaded) return;
     try {
-      const [themeRec, wallpaperRec, lockWallpaperRec, apiRec, presetsRec, apiFallbacksRec, visionRec, visionPresetsRec, lockRec, profileRec, iconsRec, ttsRec, sttRec, imgGenRec, imgGenPresetsRec, fontRec, fontScaleRec, fontWeightRec, statusBarRec, statusBarModeRec, iconStyleRec, goodsImgStyleRec, themeResetRec, islandPersistentRec, assistViewerRec, assistQuickOpsRec, bubbleStyleRec, bubbleSchemesRec, liquidSkinRec, chatDecorRec, customCssRec, bgKeepAliveRec, batteryPercentRec, appIconRec, iconChosenRec, icon40Rec, icon41Rec, splashThemeRec] = await Promise.all([
+      const [themeRec, wallpaperRec, lockWallpaperRec, apiRec, presetsRec, apiFallbacksRec, visionRec, visionPresetsRec, lockRec, profileRec, iconsRec, ttsRec, sttRec, imgGenRec, imgGenPresetsRec, fontRec, fontScaleRec, fontWeightRec, statusBarRec, statusBarModeRec, iconStyleRec, goodsImgStyleRec, themeResetRec, islandPersistentRec, assistViewerRec, assistQuickOpsRec, bubbleStyleRec, bubbleSchemesRec, liquidSkinRec, iosChatVerRec, chatDecorRec, customCssRec, bgKeepAliveRec, batteryPercentRec, appIconRec, iconChosenRec, icon40Rec, icon41Rec, splashThemeRec] = await Promise.all([
         localDB.get('settings', 'theme'),
         localDB.get('settings', 'wallpaper'),
         localDB.get('settings', 'lockWallpaper'),
@@ -698,6 +708,7 @@ export const useSettings = create<SettingsState>((set, get) => ({
         localDB.get('settings', 'bubbleStyle'),
         localDB.get('settings', 'bubbleSchemes'),
         localDB.get('settings', 'liquidSkin'),
+        localDB.get('settings', 'iosChatVer'),
         localDB.get('settings', 'chatDecor'),
         localDB.get('settings', 'customCss'),
         localDB.get('settings', 'bgKeepAlive'),
@@ -1106,6 +1117,8 @@ export const useSettings = create<SettingsState>((set, get) => ({
         bubbleSchemes: normalizeBubbleSchemes(bubbleSchemesRec?.value),
         // 液态玻璃皮肤：无记录/脏数据回默认（normalize 内部校验模式/文字/开关）
         liquidSkin: normalizeLiquidSkinConfig(liquidSkinRec?.value),
+        // iOS 主题双版本：无记录/脏数据回默认 new（信息 App 恒 new）
+        iosChatVer: normalizeIosChatVerConfig(iosChatVerRec?.value),
         // 聊天输入框自定义：无记录/脏数据回默认（normalize 内部校验文字长度/功能 key）
         chatDecor: normalizeChatDecorConfig(chatDecorRec?.value),
         // 自定义 CSS：无记录/脏数据回默认（normalize 内部夹长度/方案数量）
@@ -1201,6 +1214,14 @@ export const useSettings = create<SettingsState>((set, get) => ({
     const next = normalizeLiquidSkinConfig({ ...cur, [app]: { ...cur[app], ...patch } });
     set({ liquidSkin: next });
     void localDB.put('settings', { key: 'liquidSkin', value: next });
+  },
+
+  setIosChatVer: (app, ver) => {
+    if (app !== 'wx' && app !== 'qq') return; // 信息 App 的 ios 主题本身就是「新版本」，无双版本
+    const cur = get().iosChatVer;
+    const next = normalizeIosChatVerConfig({ ...cur, [app]: ver });
+    set({ iosChatVer: next });
+    void localDB.put('settings', { key: 'iosChatVer', value: next });
   },
 
   setChatDecor: (app, patch) => {

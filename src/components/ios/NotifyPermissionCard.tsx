@@ -65,14 +65,16 @@ export default function NotifyPermissionCard() {
     void dismissNotifyPrompt();
   };
 
-  // 无操作 15s 自动收起（与「暂不」同口径：写入不再弹标记，避免每次刷新后的第一条消息都弹=骚扰）
+  // v2.4.39 无操作 15s 自动收起：只藏卡不写静音标记（区别于点「暂不」的永久静音）——
+  // 一次没看到不该永远失去开启入口，过 10 分钟下一条 AI 消息会再弹一次
+  // （island-notify.maybeWebNotification 的 REPROMPT_AFTER_MS 同口径）
   useEffect(() => {
     if (!open) return;
     const t = setTimeout(() => {
-      if (!askingRef.current) dismissCard();
+      if (!askingRef.current) hide();
     }, AUTO_HIDE_MS);
     return () => clearTimeout(t);
-  }, [open, inIframe]);
+  }, [open, hide]);
 
   if (!open) return null;
 

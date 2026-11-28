@@ -1184,6 +1184,17 @@
   --ios-tail-theirs: #26252A;
 }
 
+/* v2.4.39 微信/QQ iOS 主题聊天页的尾巴色变量作用域：页面底仍是液态玻璃（lg-root），
+   不换 ios-chat-bg 底色，只挂 --ios-tail-theirs 变量——深色模式对方尾巴自动切
+   #26252A 与气泡底一致（修「微信iOS主题气泡有问题」：尾巴颜色与气泡不匹配的根因
+   即变量只定义在 .ios-chat-bg 上，微信/QQ 页面取不到恒回落浅灰） */
+.ios-tail-scope {
+  --ios-tail-theirs: #E9E9EB;
+}
+.dark .ios-tail-scope {
+  --ios-tail-theirs: #26252A;
+}
+
 /* 悬浮玻璃圆钮 / 胶囊（顶栏圆钮、名字胶囊、输入栏共用） */
 .ios-glass-chip {
   background: rgba(255, 255, 255, 0.78);

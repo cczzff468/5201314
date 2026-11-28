@@ -30,6 +30,8 @@ import {
   THEMES_OF_APP,
   NATIVE_BUBBLE,
   PRESET_SWATCHES,
+  IOS_TAIL_CLIP_LEFT,
+  IOS_TAIL_CLIP_RIGHT,
   TAIL_CLIP_LEFT,
   TAIL_CLIP_RIGHT,
   bubbleThemeLabel,
@@ -370,15 +372,16 @@ function ThemeLivePreview({
                 今天 14:32
               </span>
             </div>
-            {/* iMessage 气泡（组尾弯钩尾巴；我方蓝渐变右下尾 / 对方浅灰左下尾） */}
+            {/* iMessage 气泡（组尾垂尾剪影 v2.4.39：尾巴垂到气泡底边以下、末端向外收尖；
+                我方蓝渐变右下尾 / 对方浅灰左下尾） */}
             <div className="relative flex flex-1 flex-col gap-[8px] px-4 pt-[10px]">
               <div className="self-start">
                 <span className="ios-bub-theirs relative inline-block rounded-[14px] rounded-bl-[5px] px-3 py-[7px] text-[11.5px] leading-[1.45]">
                   纯音乐？来几首
                   <span
                     aria-hidden
-                    className="absolute -left-[4px] bottom-0 h-[13px] w-[10px] bg-[#E9E9EB] dark:bg-[#26252A]"
-                    style={{ clipPath: TAIL_CLIP_LEFT }}
+                    className="absolute -left-[3px] -bottom-[10px] h-[12px] w-[20px] bg-[#E9E9EB] dark:bg-[#26252A]"
+                    style={{ clipPath: IOS_TAIL_CLIP_LEFT }}
                   />
                 </span>
               </div>
@@ -387,8 +390,8 @@ function ThemeLivePreview({
                   那你听什么比较多
                   <span
                     aria-hidden
-                    className="absolute -right-[4px] bottom-0 h-[13px] w-[10px]"
-                    style={{ clipPath: TAIL_CLIP_RIGHT, backgroundColor: '#1476F8' }}
+                    className="absolute -right-[3px] -bottom-[10px] h-[12px] w-[20px]"
+                    style={{ clipPath: IOS_TAIL_CLIP_RIGHT, backgroundColor: '#1476F8' }}
                   />
                 </span>
               </div>
@@ -851,7 +854,12 @@ function ThemeContent({
 
   const appStyle: BubbleAppStyle = bubbleStyle[app] ?? { kind: 'default' };
   const curTheme: BubbleTheme = appStyle.theme ?? 'default';
-  const liquidOn = curTheme === 'liquid' && THEMES_OF_APP[app].includes('liquid');
+  // 液态玻璃设置面板：液态主题，或微信/QQ 的 iOS 主题（铭件同液态玻璃语言——分类标签文字
+  // iOS 主题也要能改）；信息 App 不出（新版聊天页顶栏是固定 iMessage 样式，液态皮肤不适用）
+  const liquidOn = (curTheme === 'liquid' || (curTheme === 'ios' && app !== 'sms')) && THEMES_OF_APP[app].includes(curTheme);
+  const iosOn = curTheme === 'ios' && app !== 'sms';
+  const iosChatVer = useSettings((s) => s.iosChatVer[app]);
+  const setIosChatVer = useSettings((s) => s.setIosChatVer);
 
   return (
     <>
@@ -921,7 +929,71 @@ function ThemeContent({
         </div>
       </div>
 
-      {/* 3. 液态玻璃设置（收缩面板）：紧跟液态玻璃主题卡下方，仅选中时出现，无独立界面 */}
+      {/* 3. iOS 主题双版本（v2.4.39 机主令：微信/QQ 的 iOS 主题要有新旧两个版本，跟信息APP一样）：
+          新版 = iMessage 风聊天页（默认）；旧版 = 聊天页回退该 App 原生界面（主界面仍液态玻璃）。
+          仅选中 iOS 主题时出现 */}
+      <AnimatePresence initial={false}>
+        {iosOn && (
+          <motion.div
+            key="ios-ver"
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.26 }}
+            className="mt-4"
+          >
+            <SectionLabel accent={meta.accent}>聊天界面版本</SectionLabel>
+            <div className="mt-2.5 grid grid-cols-2 gap-3">
+              {([
+                { v: 'new' as const, name: '新版', desc: 'iMessage 风聊天界面（蓝灰气泡）' },
+                { v: 'old' as const, name: '旧版', desc: `${meta.name}原生聊天界面` },
+              ]).map(({ v, name, desc }) => {
+                const selected = iosChatVer === v;
+                return (
+                  <button
+                    key={v}
+                    type="button"
+                    data-testid={`ios-chat-ver-${v}`}
+                    aria-pressed={selected}
+                    onClick={() => {
+                      if (!selected) {
+                        setIosChatVer(app, v);
+                        onToast(v === 'new' ? '已切换新版聊天界面（iMessage 风）' : `已切换旧版聊天界面（${meta.name}原生）`);
+                      }
+                    }}
+                    className={`rounded-[16px] bg-white p-3 text-left ring-1 transition-all active:scale-[0.98] dark:bg-[#1C1E23] ${
+                      selected ? 'ring-2' : 'ring-black/[0.05] hover:ring-black/[0.12] dark:ring-white/[0.08] dark:hover:ring-white/[0.16]'
+                    }`}
+                    style={selected ? { ['--tw-ring-color' as string]: meta.accent, boxShadow: `0 6px 18px ${withAlpha(meta.accent, 0.13)}` } : { boxShadow: '0 2px 10px rgba(17,24,39,0.04)' }}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-[13.5px] font-semibold leading-none text-black/85 dark:text-white/90" style={selected ? { color: meta.accent } : undefined}>
+                        {name}
+                      </span>
+                      {selected && (
+                        <span
+                          className="flex h-[15px] w-[15px] items-center justify-center rounded-full text-white"
+                          style={{ backgroundColor: meta.accent }}
+                        >
+                          <Check className="h-[9px] w-[9px]" strokeWidth={3.4} />
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-1.5 text-[11px] leading-[1.45] text-black/40 dark:text-white/40">{desc}</p>
+                  </button>
+                );
+              })}
+            </div>
+            <p className="mt-1.5 px-1 text-[11px] leading-tight text-black/35 dark:text-white/35">
+              主界面铭件两版均为液态玻璃风；仅聊天页界面不同。
+            </p>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* 4. 液态玻璃设置（收缩面板）：紧跟主题卡下方，选中液态玻璃或 iOS 主题时出现（iOS 主题
+          铭件同液态玻璃语言——分类标签文字/顶栏名字/小组件同样新改，机主令「分类标签文字
+          iOS 主题也要可以修改」），无独立界面 */}
       <AnimatePresence initial={false}>
         {liquidOn && (
           <motion.div
@@ -932,7 +1004,7 @@ function ThemeContent({
             transition={{ duration: 0.26 }}
             className="mt-4"
           >
-            <SectionLabel accent={meta.accent}>液态玻璃设置</SectionLabel>
+            <SectionLabel accent={meta.accent}>{curTheme === 'ios' ? 'iOS 主题设置' : '液态玻璃设置'}</SectionLabel>
             <div className="mt-2.5">
               <LiquidSkinPanel app={app} onToast={onToast} wxMe={wxMe} />
             </div>

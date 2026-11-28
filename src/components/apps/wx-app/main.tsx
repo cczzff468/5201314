@@ -198,6 +198,13 @@ export function MainScreen({
   const bubbleStyle = useSettings((s) => s.bubbleStyle);
   // v2.4.38：iOS 主题铭件同走液态玻璃语言（liquid 含 ios）——全页面玻璃风
   const liquid = isLiquidTheme(bubbleStyle, 'wx') || isIosTheme(bubbleStyle, 'wx');
+  /** v2.4.39 iOS 主题标识（主界面）：交互强调色从微信绿换 iOS 蓝（机主令「整体风格要蓝色，
+   *  不要绿色」）+ 左上角头像变圆形（机主令；液态玻璃主题保持方形不变）。
+   *  与聊天页双版本无关——主界面铭件在 iOS 主题新旧两版下都是液态玻璃风 */
+  const iosT = isIosTheme(bubbleStyle, 'wx');
+  /** iOS 主题强调色（选中文字/横线/在线点）：iOS 蓝 #0A84FF（深色 #409CFF）；非 iOS = 微信绿 */
+  const accText = iosT ? 'text-[#0A84FF] dark:text-[#409CFF]' : 'text-[#07C160] dark:text-[#3DDC84]';
+  const accBg = iosT ? 'bg-[#0A84FF] dark:bg-[#409CFF]' : 'bg-[#07C160] dark:bg-[#3DDC84]';
   /** 古早主题（第五十四轮）：四 tab 页面铭件（淡青灰底/银灰导航/白硬边分组卡/拟物 TabBar）切换拟物复古视觉 */
   const retro = isRetroTheme(bubbleStyle, 'wx');
   /** 液态玻璃皮肤（本轮新增）：分类标签自定义文字 / 列表小组件开关（液态主题下生效） */
@@ -1561,12 +1568,13 @@ export function MainScreen({
               onClick={onExit}
               className="flex min-w-0 max-w-[46%] flex-1 items-center gap-2.5 px-1 py-1.5 active:opacity-60"
             >
-              <WxAvatar src={me.avatar} alt={me.name} size={34} />
+              {/* v2.4.39：iOS 主题左上角头像变圆形（机主令；液态玻璃主题保持微信圆角方形不变） */}
+              <WxAvatar src={me.avatar} alt={me.name} size={34} shape={iosT ? 'circle' : undefined} />
               <span className="min-w-0 flex-1 text-left">
                 <span className="block truncate text-[14.5px] font-semibold leading-tight">{me.name}</span>
                 <span className="mt-[3px] flex items-center gap-1 text-[10.5px] leading-none">
-                  <span className="h-[6.5px] w-[6.5px] rounded-full bg-[#07C160]" aria-hidden="true" />
-                  <span className="font-medium text-[#07C160]">在线</span>
+                  <span className={`h-[6.5px] w-[6.5px] rounded-full ${iosT ? 'bg-[#0A84FF]' : 'bg-[#07C160]'}`} aria-hidden="true" />
+                  <span className={`font-medium ${iosT ? 'text-[#0A84FF]' : 'text-[#07C160]'}`}>在线</span>
                 </span>
               </span>
             </button>
@@ -1785,15 +1793,16 @@ export function MainScreen({
                            消除原先靠左堆叠、右侧大段空白的失衡（VLM 采证确认） */
                         className={`relative flex h-[32px] min-w-0 flex-1 basis-0 items-center justify-center px-1 text-[13.5px] transition-colors ${
                           active
-                            ? /* 第四十六轮（用户指定，参考图）：选中 = 绿色文字 + 底部绿色横线（删胶囊背景） */
-                              'font-semibold text-[#07C160] dark:text-[#3DDC84]'
+                            ? /* 第四十六轮（用户指定，参考图）：选中 = 绿色文字 + 底部绿色横线（删胶囊背景）；
+                                 v2.4.39：iOS 主题换 iOS 蓝（机主令「整体风格要蓝色，不要绿色」） */
+                              `font-semibold ${accText}`
                             : 'font-medium text-black/55 active:opacity-60 dark:text-white/55'
                         }`}
                       >
                         {label}
                         {active && (
                           <span
-                            className="absolute inset-x-[9px] bottom-[2px] h-[2.5px] rounded-full bg-[#07C160] dark:bg-[#3DDC84]"
+                            className={`absolute inset-x-[9px] bottom-[2px] h-[2.5px] rounded-full ${accBg}`}
                             aria-hidden="true"
                           />
                         )}
@@ -2175,7 +2184,7 @@ export function MainScreen({
                 data-testid={`wx-tab-${id}`}
                 onClick={() => setTab(id)}
                 className={`flex flex-1 flex-col items-center justify-center gap-0.5 ${
-                  active ? (retro ? 'rt-tab-on' : 'text-[#07C160]') : retro ? 'text-[#6A6E7C]' : 'text-black/55 dark:text-white/55'
+                  active ? (retro ? 'rt-tab-on' : iosT ? 'text-[#0A84FF] dark:text-[#409CFF]' : 'text-[#07C160]') : retro ? 'text-[#6A6E7C]' : 'text-black/55 dark:text-white/55'
                 }`}
                 aria-label={label}
               >
@@ -2192,7 +2201,7 @@ export function MainScreen({
                       <span
                         className={`${
                           active
-                            ? 'text-[#07C160] [&>svg]:fill-current dark:text-[#3DDC84]'
+                            ? `${iosT ? 'text-[#0A84FF] [&>svg]:fill-current dark:text-[#409CFF]' : 'text-[#07C160] [&>svg]:fill-current dark:text-[#3DDC84]'}`
                             : 'text-black/60 dark:text-white/60'
                         }`}
                       >
