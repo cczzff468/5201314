@@ -34,7 +34,7 @@ import { abortStreamsByPrefix } from '@/lib/chat-stream-store';
 // v1.3 Shizuku 自主权：[手机操作:命令] 标记的执行器 + 按开关动态注入的教学规则（设置 APP → AI 动手）
 // 第十六轮：AI 动态状态（情绪+作息）注入 + 送礼物情绪事件
 // v33【AI 真人社交】：X论坛近况感知块（TA 发的帖/我发的帖/评论互动 → 私聊能自然提起）
-import { isLiquidTheme, isRetroTheme } from '@/lib/ios/bubble-style';
+import { isIosTheme, isLiquidTheme, isRetroTheme } from '@/lib/ios/bubble-style';
 import { ChatSkinProvider } from '@/lib/ios/chat-skin';
 // 多账号 v2（Task 40-2a）：per-app 账号 API——accLs 键作用域调用时现算；switchAccountFor 切换只写标记+派发事件（不刷新网页）
 // 第三十四轮：添加账号弹层（AccountAddSheet）删除——「添加账号」改为直接用账号密码登录（LoginScreen）
@@ -58,7 +58,8 @@ export default function WeChatApp() {
   // 覆盖主界面/聊天页/全部子页与弹层（页面底/白色卡/按钮/菜单），子页无需逐个改 JSX
   const bubbleStyleRoot = useSettings((s) => s.bubbleStyle);
   const retroRoot = isRetroTheme(bubbleStyleRoot, 'wx');
-  const liquidRoot = isLiquidTheme(bubbleStyleRoot, 'wx');
+  // v2.4.38：iOS 主题铭件同走液态玻璃接管（全页面玻璃风）；聊天气泡由聊天页 iosT 单独换 iMessage 风
+  const liquidRoot = isLiquidTheme(bubbleStyleRoot, 'wx') || isIosTheme(bubbleStyleRoot, 'wx');
   const [booting, setBooting] = useState(true);
   const [user, setUser] = useState<WxUser | null>(null);
   const [contacts, setContacts] = useState<ContactRecord[]>([]);

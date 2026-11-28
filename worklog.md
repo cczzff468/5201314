@@ -4107,3 +4107,26 @@ Stage Summary:
 - 幽灵 Bug 三症状（自动弹锁定窗/AI 说你打开了/拦截计数虚涨）同一个根：QQ 后台悬浮窗事件被当前台——双闸校验后只有「亮屏+活跃窗口一致+UsageStats 有真实打开记录」才拦截
 - 计数全局同步：锁身份落盘接续累计；通知图标：网页周期同步所选图标号 + 三路 monogram 兜底
 - 关键文件：AiAccessibilityService.java、LockOverlayService.java、BgNotifyPoller.java、NotifyAvatars.java、NativePerceptionPlugin.java、bg-relay-watcher.ts、bg-turn.ts、local-notify.ts、tool-status-bubble.ts、app-version.ts、build.gradle
+
+## v2.4.35 —— iOS 主题三端 + App Store/时钟 Tab 真悬浮 + 文件 App 区块重排 + 设置搜索框上移
+
+机主反馈五项（三张参考图：iOS 26 资料库胶囊 Tab / iMessage 聊天界面×2）：文件 App 删推荐+区块上提、设置搜索框上移、App Store/时钟 tab 后面有问题、信息 App 加新版本主题、微信/QQ 加 iOS 主题（全部界面液体玻璃 + 聊天界面换参考图 iMessage，重点看气泡小尾巴细节）。
+
+实现（全部网页热更，免重装）：
+- 【iOS 主题】bubble-style.ts：BubbleTheme 增 'ios'；THEMES_OF_APP wx/qq = 默认+液态+古早+iOS、sms = 默认+新版本（iOS 同款）；bubbleThemeLabel() 按宿主取名（sms=新版本 / wx,qq=iOS）；isIosTheme() 判定；normTheme 收录；setBubbleTheme ios → kind 还原 default（装扮可再单独覆盖气泡）；主题设置卡：ThemeMiniThumb/ThemeLivePreview 增 iOS 分支（iMessage 材质缩影 + 整页实时预览：返回胶囊带未读徽章/居中头像名字胶囊/视频圆钮/蓝渐变+浅灰弯钩尾巴气泡/玻璃输入条）
+- 【信息 App 新版界面】chat.tsx：iosTheme 时——聊天底换 ios-chat-bg（#EFEFF0/深 #050507）；顶栏换悬浮玻璃圆钮（左返回胶囊+右视频 ios-glass-chip，中间头像+名字玻璃胶囊带 ›，可点开对方状态）；文本/语音/输入中气泡换 iMessage 风（ios-bub-mine 蓝渐变 #2B8DFC→#1476F8 白字 / ios-bub-theirs #E9E9EB·深 #26252A），20px 大圆角 + 组内角收紧（组头收上角 7px、非组尾收下角 7px）+ 组尾弯钩尾巴（TAIL_CLIP 剪影，我方 #1476F8/对方走 --ios-tail-theirs 变量随深浅色）；输入栏换玻璃胶囊语言（白实底圆钮加号 + ios-glass-chip 输入框 + iMessage 占位）；默认主题（旧版界面）零改动
+- 【微信/QQ iOS 主题】wechat.tsx/qq.tsx/wx-app/main.tsx/qq-app/main.tsx：liquid 判定并入 isIosTheme → 根 data-liquid-theme + ChatSkinProvider 全页面液态玻璃接管（列表/详情/朋友圈/QQ空间等铭件全套 lg-* 材质）；wx-app/chat-page.tsx/qq-app/chat-page.tsx：iosT 时文本气泡+输入中指示换 iMessage 风（同信息端规格：20px 圆角/组内角收紧/组尾弯钩尾巴/蓝渐变），原生绿泡/蓝泡/白泡与默认主题像素级不变；微信语音/图片等卡片类消息保持原生（材质优先）
+- 【globals.css】新增 iOS 主题段：ios-chat-bg（+ --ios-tail-theirs 深浅变量）、ios-glass-chip（白 78% + blur22 + 发丝描边 + 顶部高光 + 柔影）、ios-bub-mine（蓝垂直微渐变）、ios-bub-theirs（浅灰/深灰）；lg-root 补挂 --ios-tail-theirs（微信/QQ 聊天页用）
+- 【App Store/时钟 Tab 真悬浮】appstore.tsx/clock.tsx：nav 从 flex 流内（内容在上方截断、胶囊背后只是静态窗口底色=「假透明」）改绝对定位悬浮——列表从胶囊脚下穿过，backdrop-blur(20px) 模糊真实滚动内容；材质不变（白 0.4+0.5px 白描边+999px 胶囊+选中白 0.8 胶囊）；内容区让位（商店 pb-108 / 时钟各视图 pb-88~112），秒表/计时器底部按钮不被胶囊盖住
+- 【文件 App】data-manager.tsx：「推荐」区整块删除；快捷操作+云端与恢复上提到应用占用上方（先操作后清单）；自动清理媒体缓存开关（mediaAuto 持久化不变）迁入云端与恢复 chip 行；toggleCloudAuto 删除（与该区开关重复）；HardDrive/Sparkles 图标清理
+- 【设置 App】root-page.tsx：底部悬浮搜索胶囊吸附位 bottom-[6px]→bottom-[16px]（机主令「往上一点点」），滚动容器 pb-[64px]→pb-[76px] 让位同步
+
+验证：
+- lint 0 errors（1 warning 基线：layout css tag）
+- agent-browser 实测全链路：注册（邀请码）→解锁→文件 App（推荐区已删/快捷操作+云端与恢复在应用占用上方/自动清理缓存 chip 在位/搜索胶囊贴底）→设置（搜索框吸附位 16px 实测）→时钟（Tab absolute+blur20+白0.4+0.5px 描边，内容区从胶囊下穿过 contentUnderTab=true）→App Store（Tab 真悬浮，列表滚过胶囊背后可见模糊内容；已移除/搜索 Tab 切换正常）→信息（小助手会话发消息→主题→新版本：ios-bub 气泡/ios-chat-bg/4 枚玻璃圆钮/iMessage 占位全生效；旧版主题切回不残留）→微信（登录→加好友→聊天→发现›主题›iOS：lg-root+8 枚 lg-chip+ios-bub-mine 气泡+组尾弯钩尾巴）→QQ（登录→加好友→聊天：lg-root+玻璃 TabBar+3 枚 ios-bub-mine+2 条弯钩尾巴）；console/page 零 error
+- dev.log 干净（仅 AI 未配置的既有基线报错）
+
+Stage Summary:
+- iOS 主题 = 主题层接管铭件（微信/QQ 复用液态玻璃接管链）+ 聊天页气泡/顶栏/输入栏按 isIosTheme 切 iMessage 风；默认主题零改动，随时可切回
+- Tab 真悬浮的关键：nav 绝对定位 + 内容区 h-full 穿到底 + 各视图自管 pb 让位
+- 关键文件：bubble-style.ts、store.ts、bubble-style-settings.tsx、chat.tsx、wx-app/chat-page.tsx、qq-app/chat-page.tsx、wechat.tsx、qq.tsx、wx-app/main.tsx、qq-app/main.tsx、appstore.tsx、clock.tsx、files/data-manager.tsx、settings/root-page.tsx、globals.css、app-version.ts

@@ -485,7 +485,7 @@ function WorldClockView({
 
   return (
     <div className="relative flex h-full flex-col">
-      <div className="thin-scrollbar flex-1 overflow-y-auto pb-16">
+      <div className="thin-scrollbar flex-1 overflow-y-auto pb-[112px]">
         {/* 英雄时钟：指针表盘 + 大数字本地时间 */}
         <div className="mx-4 mt-2 mb-3 overflow-hidden rounded-[28px] bg-white/[0.62] shadow-[0_2px_8px_rgba(24,24,27,0.03),0_14px_44px_rgba(24,24,27,0.07),inset_0_1px_0_rgba(255,255,255,0.55)] ring-1 ring-black/[0.05] backdrop-blur-2xl dark:bg-white/[0.07] dark:ring-white/[0.08]">
           <div className="flex flex-col items-center px-4 pb-6 pt-7">
@@ -680,7 +680,7 @@ function AlarmsView({
 
   return (
     <div className="relative flex h-full flex-col">
-      <div className="thin-scrollbar flex-1 overflow-y-auto pb-16">
+      <div className="thin-scrollbar flex-1 overflow-y-auto pb-[112px]">
         {alarms === null ? (
           <div className="pt-16 text-center text-[14px] text-muted-foreground">正在加载闹钟…</div>
         ) : alarms.length === 0 ? (
@@ -804,7 +804,7 @@ function StopwatchView() {
   const rows = lapTimes.map((t, i) => ({ n: i + 1, lap: t, total: laps[i] })).reverse();
 
   return (
-    <div className="flex h-full flex-col">
+    <div className="flex h-full flex-col pb-[88px]">
       <div className="flex shrink-0 flex-col items-center px-6 pb-3 pt-4">
         {/* 秒进度表盘环（Apple Watch 同款）：一圈 = 60 秒，随百分秒平滑走动 */}
         <div className="relative flex h-[204px] w-[204px] items-center justify-center rounded-full bg-white/[0.62] shadow-[0_2px_8px_rgba(24,24,27,0.03),0_14px_44px_rgba(24,24,27,0.07),inset_0_1px_0_rgba(255,255,255,0.55)] ring-1 ring-black/[0.05] backdrop-blur-2xl dark:bg-white/[0.07] dark:ring-white/[0.08]">
@@ -1023,7 +1023,7 @@ function TimerView() {
   const frac = total > 0 ? Math.max(0, Math.min(1, remaining / total)) : 0;
 
   return (
-    <div className="relative flex h-full flex-col">
+    <div className="relative flex h-full flex-col pb-[88px]">
       {phase === 'idle' ? (
         <div className="flex flex-1 flex-col items-center justify-center">
           <div className="flex items-start gap-5 rounded-[28px] bg-white/70 px-6 py-5 shadow-[0_2px_12px_rgba(0,0,0,0.035)] ring-1 ring-black/[0.05] backdrop-blur-2xl dark:bg-white/[0.06] dark:ring-white/[0.08]">
@@ -1095,14 +1095,15 @@ function TabBar({ tab, onChange }: { tab: number; onChange: (t: number) => void 
   return (
     <nav
       aria-label="时钟分区"
-      className="z-50 h-[80px] shrink-0 pb-[28px]"
+      className="pointer-events-none absolute inset-x-0 bottom-0 z-50 pb-[28px]"
     >
-      {/* v2.4.37 真全透明液体玻璃胶囊：外层不再用灰色死板底色——纯玻璃材质
-          rgba(255,255,255,0.4) + backdrop-blur(20px) + 0.5px 极细白半透明描边
-          （玻璃边缘反光）+ 999px 完美胶囊；选中态为半透明白胶囊
-          rgba(255,255,255,0.8)（非纯白，玻璃透光）+ 淡弥散阴影；p-[5px] 均匀
-          内边距，四枚图标在胶囊内部完美居中 */}
-      <div className="mx-3 flex h-[52px] items-stretch rounded-full border-[0.5px] border-white/60 bg-white/40 p-[5px] backdrop-blur-[20px] dark:border-white/[0.14] dark:bg-white/[0.09]">
+      {/* v2.4.38 真悬浮液体玻璃胶囊（机主令：tab 后面有问题——旧版 nav 在 flex 流内，
+          内容在它上方被截断，胶囊背后只是静态窗口底色「假透明」）。改为绝对定位悬浮
+          于内容之上：滚动内容从胶囊脚下穿过，backdrop-blur(20px) 模糊的是真实内容。
+          材质：纯玻璃 rgba(255,255,255,0.4) + backdrop-blur(20px) + 0.5px 极细白半透明
+          描边 + 999px 完美胶囊；选中态半透明白胶囊 rgba(255,255,255,0.8) + 淡弥散阴影；
+          p-[5px] 均匀内边距，四枚图标在胶囊内部完美居中 */}
+      <div className="pointer-events-auto mx-3 flex h-[52px] items-stretch rounded-full border-[0.5px] border-white/60 bg-white/40 p-[5px] shadow-[0_8px_28px_rgba(24,24,27,0.10)] backdrop-blur-[20px] dark:border-white/[0.14] dark:bg-white/[0.09]">
         {TABS.map((t, i) => {
           const active = i === tab;
           const Icon = t.icon;

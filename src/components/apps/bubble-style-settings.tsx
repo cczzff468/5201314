@@ -27,12 +27,12 @@ import type { LiquidSkinSettings } from '@/lib/ios/liquid-skin';
 import { useSettings } from '@/lib/ios/store';
 import {
   BUBBLE_KIND_LABEL,
-  BUBBLE_THEME_LABEL,
   THEMES_OF_APP,
   NATIVE_BUBBLE,
   PRESET_SWATCHES,
   TAIL_CLIP_LEFT,
   TAIL_CLIP_RIGHT,
+  bubbleThemeLabel,
   bubbleVisual,
   hexToHsl,
   hslToHex,
@@ -311,7 +311,107 @@ function ThemeLivePreview({
 }) {
   const liquid = theme === 'liquid';
   const retro = theme === 'retro';
+  const ios = theme === 'ios';
   const solid = 'bg-white shadow-[0_1px_3px_rgba(0,0,0,0.07)] dark:bg-[#2A2B30] dark:shadow-none';
+
+  /* iOS 主题实时预览（v2.4.38 · 机主参考图 iMessage）：独立返一块——
+     浅灰聊天底 + 悬浮玻璃圆钮顶栏（返回/居中头像名字胶囊/视频）+ 蓝渐变/浅灰
+     弯钩尾巴气泡（组尾才带尾巴）+ 玻璃胶囊输入条（白圆钮加号 + iMessage 占位 + 麦克风） */
+  if (ios) {
+    return (
+      <div
+        className="relative overflow-hidden rounded-[22px] ring-1 ring-black/[0.06] dark:ring-white/[0.10]"
+        style={{ boxShadow: '0 14px 36px rgba(17,24,39,0.09)' }}
+      >
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.div
+            key={theme}
+            initial={{ opacity: 0, scale: 1.015 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.22, ease: 'easeOut' }}
+            className="ios-chat-bg relative flex h-[310px] flex-col"
+          >
+            {/* 状态栏 */}
+            <div className="relative flex shrink-0 items-center justify-between px-[16px] pt-[9px]">
+              <span className="text-[11px] font-semibold tabular-nums leading-none text-black/45 dark:text-white/50">9:41</span>
+              <span aria-hidden className="flex items-center gap-[4px]">
+                <span className="flex items-end gap-[1.5px]">
+                  {[4, 6, 8, 10].map((h) => (
+                    <i key={h} className="w-[2.5px] rounded-[1px] bg-black/40 dark:bg-white/50" style={{ height: h }} />
+                  ))}
+                </span>
+                <i className="h-[7px] w-[7px] rounded-full border-[1.5px] border-black/40 dark:border-white/50" />
+                <span className="flex h-[10px] w-[17px] items-center rounded-[3px] border border-black/30 p-[1.5px] dark:border-white/40">
+                  <i className="h-full w-[68%] rounded-[1px] bg-black/45 dark:bg-white/55" />
+                </span>
+              </span>
+            </div>
+            {/* 悬浮顶栏：左玻璃圆钮返回（带未读徽章）+ 居中头像名字胶囊（›）+ 右玻璃圆钮视频 */}
+            <div className="relative mx-3 mt-[9px] flex shrink-0 items-start justify-between">
+              <span className="ios-glass-chip flex h-[30px] items-center gap-[4px] rounded-full px-[10px]">
+                <span className="h-[9px] w-[9px] -rotate-45 border-b-[1.8px] border-l-[1.8px] border-black/45 dark:border-white/55" />
+                <span className="rounded-full bg-[#FF3B30] px-[4px] text-[8px] font-bold leading-[12px] text-white">254</span>
+              </span>
+              <div className="ios-glass-chip flex flex-col items-center rounded-full px-[12px] py-[6px]">
+                <span className="h-[30px] w-[30px] rounded-full bg-gradient-to-br from-[#F0A0B8] to-[#C86DD7]" />
+                <span className="mt-[3px] flex items-center gap-[2px] leading-none">
+                  <span className="text-[9.5px] font-semibold text-black/75 dark:text-white/85">屁话王</span>
+                  <span className="text-[8px] text-black/35 dark:text-white/40">›</span>
+                </span>
+              </div>
+              <span className="ios-glass-chip grid h-[30px] w-[30px] place-items-center rounded-full">
+                <span className="h-[10px] w-[14px] rounded-[3px] border-[1.6px] border-black/45 dark:border-white/55" />
+              </span>
+            </div>
+            {/* 日期胶囊 */}
+            <div className="relative mb-[2px] mt-[10px] flex shrink-0 justify-center">
+              <span className="rounded-full bg-black/[0.06] px-2.5 py-[3px] text-[9px] font-medium leading-none text-black/40 dark:bg-white/[0.08] dark:text-white/40">
+                今天 14:32
+              </span>
+            </div>
+            {/* iMessage 气泡（组尾弯钩尾巴；我方蓝渐变右下尾 / 对方浅灰左下尾） */}
+            <div className="relative flex flex-1 flex-col gap-[8px] px-4 pt-[10px]">
+              <div className="self-start">
+                <span className="ios-bub-theirs relative inline-block rounded-[14px] rounded-bl-[5px] px-3 py-[7px] text-[11.5px] leading-[1.45]">
+                  纯音乐？来几首
+                  <span
+                    aria-hidden
+                    className="absolute -left-[4px] bottom-0 h-[13px] w-[10px] bg-[#E9E9EB] dark:bg-[#26252A]"
+                    style={{ clipPath: TAIL_CLIP_LEFT }}
+                  />
+                </span>
+              </div>
+              <div className="self-end">
+                <span className="ios-bub-mine relative inline-block rounded-[14px] rounded-br-[5px] px-3 py-[7px] text-[11.5px] leading-[1.45]">
+                  那你听什么比较多
+                  <span
+                    aria-hidden
+                    className="absolute -right-[4px] bottom-0 h-[13px] w-[10px]"
+                    style={{ clipPath: TAIL_CLIP_RIGHT, backgroundColor: '#1476F8' }}
+                  />
+                </span>
+              </div>
+              <div className="self-start">
+                <span className="ios-bub-theirs relative inline-block rounded-[14px] px-3 py-[7px] text-[11.5px] leading-[1.45]">
+                  巴赫、萨蒂都很衬我们
+                </span>
+              </div>
+              {/* 已读回执（最后一条己方气泡下方） */}
+              <span className="self-end pr-1 text-[8.5px] leading-none text-black/35 dark:text-white/40">已送达</span>
+            </div>
+            {/* 玻璃输入条：白圆钮加号 + 胶囊输入框（iMessage 占位 + 麦克风） */}
+            <div className="ios-glass-chip relative mx-3 mb-[12px] flex h-[34px] shrink-0 items-center gap-[7px] rounded-full pl-[5px] pr-[10px]">
+              <span className="grid h-[26px] w-[26px] shrink-0 place-items-center rounded-full bg-white text-[15px] font-semibold leading-none text-black/70 shadow-[0_1px_3px_rgba(0,0,0,0.10)] dark:bg-white/15 dark:text-white/80">+</span>
+              <span className="h-[5px] flex-1 rounded-full bg-black/[0.10] dark:bg-white/20" />
+              <span className="h-[11px] w-[8px] rounded-full border border-black/30 dark:border-white/40" />
+            </div>
+          </motion.div>
+        </AnimatePresence>
+      </div>
+    );
+  }
+
   return (
     <div
       className="relative overflow-hidden rounded-[22px] ring-1 ring-black/[0.06] dark:ring-white/[0.10]"
@@ -457,11 +557,53 @@ function ThemeLivePreview({
 function ThemeMiniThumb({ theme, accent, app }: { theme: BubbleTheme; accent: string; app?: BubbleAppId }) {
   const liquid = theme === 'liquid';
   const retro = theme === 'retro';
+  const ios = theme === 'ios';
   // 古早迷你泡：微信 = 亮绿/纯白；QQ = 灰渐变/浅蓝渐变（第五十六轮新色板）
   const retroMine =
     app === 'qq' ? 'bg-[#C4C4C4]' : 'bg-[#9EE75A]';
   const retroTheirs = app === 'qq' ? 'bg-[#B4CDE7]' : 'bg-white';
   const solid = 'bg-white shadow-[0_1px_2px_rgba(0,0,0,0.06)] dark:bg-[#2A2B30] dark:shadow-none';
+
+  /* iOS 主题迷你缩图（v2.4.38 · 机主参考图 iMessage）：独立返一块——
+     悬浮玻璃圆钮（返回/视频）+ 居中头像名字胶囊 + 蓝渐变/浅灰弯钩尾巴迷你气泡 + 玻璃输入条 */
+  if (ios) {
+    return (
+      <div aria-hidden className="ios-chat-bg relative h-[78px] overflow-hidden rounded-[14px]">
+        {/* mini 悬浮顶栏：左玻璃圆钮返回 + 中间头像名字胶囊 + 右玻璃圆钮视频 */}
+        <div className="relative mx-2 mt-[6px] flex items-center justify-between">
+          <span className="ios-glass-chip flex h-[14px] w-[14px] items-center justify-center rounded-full">
+            <span className="h-[4.5px] w-[4.5px] -rotate-45 border-b-[1.4px] border-l-[1.4px] border-black/50" />
+          </span>
+          <span className="ios-glass-chip flex h-[15px] items-center gap-[3px] rounded-full px-[5px]">
+            <span className="h-[9px] w-[9px] rounded-full bg-gradient-to-br from-[#F0A0B8] to-[#C86DD7]" />
+            <span className="text-[6.5px] font-semibold leading-none text-black/70">屁话王</span>
+          </span>
+          <span className="ios-glass-chip flex h-[14px] w-[14px] items-center justify-center rounded-full">
+            <span className="h-[5px] w-[7px] rounded-[1.5px] border-[1.2px] border-black/50" />
+          </span>
+        </div>
+        {/* 两条迷你 iMessage 气泡：对方浅灰（左下弯钩尾巴）+ 我方蓝渐变（右下弯钩尾巴） */}
+        <div className="relative mt-[8px] flex flex-col gap-[6px] px-2.5">
+          <div className="flex items-end">
+            <span className="relative h-[12px] w-[46px] rounded-[5px] rounded-bl-[2px] bg-[#E9E9EB]">
+              <span className="absolute -left-[3px] bottom-0 h-[9px] w-[7px] bg-[#E9E9EB]" style={{ clipPath: TAIL_CLIP_LEFT }} />
+            </span>
+          </div>
+          <div className="flex items-end justify-end">
+            <span className="relative h-[12px] w-[54px] rounded-[5px] rounded-br-[2px] bg-gradient-to-b from-[#2B8DFC] to-[#1476F8]">
+              <span className="absolute -right-[3px] bottom-0 h-[9px] w-[7px] bg-[#1476F8]" style={{ clipPath: TAIL_CLIP_RIGHT }} />
+            </span>
+          </div>
+        </div>
+        {/* mini 玻璃输入条：白圆钮加号 + 胶囊输入框（占位灰条） */}
+        <div className="ios-glass-chip absolute inset-x-[9px] bottom-[6px] flex h-[13px] items-center gap-[3px] rounded-full px-[3px]">
+          <span className="grid h-[8px] w-[8px] shrink-0 place-items-center rounded-full bg-white text-[7px] font-bold leading-none text-black/60">+</span>
+          <span className="h-[4px] w-[42px] rounded-full bg-black/[0.08]" />
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
       aria-hidden
@@ -717,7 +859,7 @@ function ThemeContent({
       <div role="region" aria-label="主题实时预览">
         <ThemeLivePreview app={app} cfg={bubbleStyle} theme={curTheme} accent={meta.accent} skin={skin} />
         <p className="mt-2 text-center text-[11.5px] font-medium leading-none text-black/40 dark:text-white/40">
-          实时预览 · {BUBBLE_THEME_LABEL[curTheme]}
+          实时预览 · {bubbleThemeLabel(app, curTheme)}
         </p>
       </div>
 
@@ -740,7 +882,7 @@ function ThemeContent({
                 onClick={() => {
                   if (!selected) {
                     setBubbleTheme(app, theme);
-                    onToast(theme === 'liquid' ? '已切换液态玻璃主题' : theme === 'retro' ? '已切换古早主题' : '已恢复默认主题');
+                    onToast(theme === 'liquid' ? '已切换液态玻璃主题' : theme === 'retro' ? '已切换古早主题' : theme === 'ios' ? (app === 'sms' ? '已切换新版本界面' : '已切换 iOS 主题') : '已恢复默认主题');
                   }
                 }}
                 className={`w-full rounded-[18px] bg-white p-2 pb-1.5 text-left ring-1 transition-all duration-200 active:scale-[0.98] dark:bg-[#1C1E23] ${
@@ -770,7 +912,7 @@ function ThemeContent({
                     className="truncate text-[12.5px] font-semibold leading-none text-black/85 dark:text-white/90"
                     style={selected ? { color: meta.accent } : undefined}
                   >
-                    {BUBBLE_THEME_LABEL[theme]}
+                    {bubbleThemeLabel(app, theme)}
                   </span>
                 </div>
               </button>

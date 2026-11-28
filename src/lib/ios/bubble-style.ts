@@ -39,8 +39,12 @@ export const TAIL_CLIP_RIGHT = 'path("M2 0 L2 6 C3 12 7 16 14 18 C10 13 8 8 8 2 
  *  第五十九~六十二轮：QQ 顶部尖角 beak 尾巴的多轮造型迭代（最终弃用）。
  *  第六十轮（用户指定「QQ古早气泡再美化，尤其是小尾巴」）：QQ 泡去描边、四角统一 12px 圆角。
  *  第六十三轮（用户指定「古早气泡小尾巴放下面，跟七彩差不多」）：QQ 尾巴改为信息式
- *  底部弯钩剪影（与七彩 im 尾巴同几何，渐变/深色由 .rt-beak-* CSS 类携带）；微信保持默认小三角 */
-export type BubbleTheme = 'default' | 'liquid' | 'retro';
+ *  底部弯钩剪影（与七彩 im 尾巴同几何，渐变/深色由 .rt-beak-* CSS 类携带）；微信保持默认小三角。
+ *  v2.4.38（机主参考图）：新增 ios（iOS 主题）——全界面液态玻璃风 + 聊天页换新版
+ *  iMessage 界面（蓝色渐变我方气泡 #2B8DFC→#1476F8 / 浅灰对方气泡 #E9E9EB、20px 大圆角、
+ *  组尾弯钩小尾巴、悬浮玻璃圆钮顶栏 + 居中头像、玻璃胶囊输入栏）；微信/QQ = 「iOS」主题，
+ *  信息 = 「新版本」主题（信息聊天页两套界面：默认 = 旧版保持现状，ios = 新版） */
+export type BubbleTheme = 'default' | 'liquid' | 'retro' | 'ios';
 
 /** 装扮宿主 App 标识（微信 / QQ / 信息） */
 export type BubbleAppId = 'wx' | 'qq' | 'sms';
@@ -92,21 +96,34 @@ export const RAINBOW_COLORS = [
 export const BUBBLE_KINDS: readonly BubbleStyleKind[] = ['default', 'rainbow', 'frosted', 'liquid', 'retro'];
 
 /** 主题列表（设置页用——全部主题的权威清单；设置页按宿主 App 取子集） */
-export const BUBBLE_THEMES: readonly BubbleTheme[] = ['default', 'liquid', 'retro'];
+export const BUBBLE_THEMES: readonly BubbleTheme[] = ['default', 'liquid', 'retro', 'ios'];
 
-/** 各 App 提供的主题子集：微信/QQ = 默认+液态玻璃+古早；信息 = 仅默认（第五十三轮删除新版主题） */
+/** 各 App 提供的主题子集：微信/QQ = 默认+液态玻璃+古早+iOS；信息 = 默认+新版本（iOS 同款） */
 export const THEMES_OF_APP: Record<BubbleAppId, readonly BubbleTheme[]> = {
-  wx: ['default', 'liquid', 'retro'],
-  qq: ['default', 'liquid', 'retro'],
-  sms: ['default'],
+  wx: ['default', 'liquid', 'retro', 'ios'],
+  qq: ['default', 'liquid', 'retro', 'ios'],
+  sms: ['default', 'ios'],
 };
 
-/** 主题中文名（设置页展示用） */
+/** 主题中文名（设置页展示用；信息端的 iOS 主题展示为「新版本」——见 bubbleThemeLabel） */
 export const BUBBLE_THEME_LABEL: Record<BubbleTheme, string> = {
   default: '默认主题',
   liquid: '液态玻璃',
   retro: '古早',
+  ios: 'iOS',
 };
+
+/** 主题名按宿主 App 取（v2.4.38）：信息 App 的 ios 主题叫「新版本」（两套聊天界面：旧版/新版），
+ *  微信/QQ 的 ios 主题叫「iOS」（全界面液态玻璃 + 聊天页换 iMessage 风） */
+export function bubbleThemeLabel(app: BubbleAppId, theme: BubbleTheme): string {
+  if (theme === 'ios') return app === 'sms' ? '新版本' : 'iOS';
+  return BUBBLE_THEME_LABEL[theme];
+}
+
+/** 该 App 是否启用了 iOS 主题（v2.4.38）：页面铭件读此值切换液态玻璃 + iMessage 聊天界面） */
+export function isIosTheme(cfg: BubbleStyleConfig | undefined, app: BubbleAppId): boolean {
+  return cfg?.[app]?.theme === 'ios';
+}
 
 /** 该 App 是否启用了液态玻璃主题（页面铭件读此值切换玻璃视觉；旧档无 theme 字段 = false） */
 export function isLiquidTheme(cfg: BubbleStyleConfig | undefined, app: BubbleAppId): boolean {
@@ -268,6 +285,7 @@ function normColor(v: unknown): string | undefined {
 function normTheme(v: unknown): BubbleTheme {
   if (v === 'liquid') return 'liquid';
   if (v === 'retro') return 'retro';
+  if (v === 'ios') return 'ios';
   return 'default';
 }
 

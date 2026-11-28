@@ -70,7 +70,7 @@ import { // 【fix3-d-4】引擎统一动态视图：转发弹层用显式 autho
   listMomentPosts, // 【20-d】升级图重新生成（A2）：长按/右键升级过的真图打开弹层重绘（预填上次描述）
   regenerateMomentImage } from '@/lib/moments';
 // v33【AI 真人社交】：X论坛近况感知块（TA 发的帖/我发的帖/评论互动 → 私聊能自然提起）
-import { isLiquidTheme, isRetroTheme } from '@/lib/ios/bubble-style';
+import { isIosTheme, isLiquidTheme, isRetroTheme } from '@/lib/ios/bubble-style';
 import { ChatSkinProvider } from '@/lib/ios/chat-skin';
 // 深度思考：指令注入 + [思考]块剥离 + 开关（IndexedDB 按联系人隔离，渲染订阅版随设置页切换即时刷新）
 // 多账号 v2（Task 40-2b）：kv 裸键自动按 qq 当前账号作用域；purge 限账号用 kvKeysByPrefix+kvDelRaw
@@ -103,7 +103,8 @@ export default function QQApp() {
   // 覆盖主界面/聊天页/全部子页与弹层（页面底/白色卡/按钮/菜单），子页无需逐个改 JSX
   const bubbleStyleRoot = useSettings((s) => s.bubbleStyle);
   const retroRoot = isRetroTheme(bubbleStyleRoot, 'qq');
-  const liquidRoot = isLiquidTheme(bubbleStyleRoot, 'qq');
+  // v2.4.38：iOS 主题铭件同走液态玻璃接管（全页面玻璃风）；聊天气泡由聊天页 iosT 单独换 iMessage 风
+  const liquidRoot = isLiquidTheme(bubbleStyleRoot, 'qq') || isIosTheme(bubbleStyleRoot, 'qq');
   const [booting, setBooting] = useState(true);
   const [user, setUser] = useState<QQUser | null>(null);
   const [contacts, setContacts] = useState<ContactRecord[]>([]);

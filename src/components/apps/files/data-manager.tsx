@@ -1,26 +1,26 @@
 'use client';
 
 /**
- * 文件 App · 存储管理（v2.4.36 · iPhone 储存空间截图复刻）
+ * 文件 App · 存储管理（v2.4.38 · iPhone 储存空间截图复刻）
  *
  * 机主规格（对照 iOS「iPhone 储存空间」设置页逐项复刻）：
  * - 页面纯色化：浅色 #F2F2F4 / 深色 #0E0E12；所有卡片改为不透明白（深色 #1C1C1E），
  *   rounded-[26px] + 极弱弥散投影，去掉毛玻璃模糊与 ring 描边，操作按钮一律胶囊；
  * - Hero：Cove 大标题 + 「已使用 X / Y」+「可用 Z」+ iOS 四段色进度条
  *   （红 #FF3B30 / 橙 #FF9500 / 黄 #FFCC00 / 浅灰 #C7C7CC）+ 图例行；
- * - 新增「推荐」区：自动清理媒体缓存 / 云端自动备份 两张开关卡（分别沿用
- *   mediaAuto→writeMediaAutoClean 与 prefs.auto→writeBackupPrefs 既有持久化逻辑）；
+ * - v2.4.38 机主令：「推荐」区整块删除（自动清理媒体缓存开关迁入「云端与恢复」
+ *   chip 行）；快捷操作与云端与恢复两区上提到「应用占用」上方（先操作后清单）；
  * - 应用占用：单张白卡列表行（46px 图标 + 名称 + 「上次备份」副行 + 大小 + chevron），
- *   分隔线从文本列起笔；新增「大小/名称」排序胶囊 + 底部悬浮搜索胶囊（实时过滤，
- *   搜索时收起推荐 / 快捷操作 / 云端与恢复）；
+ *   分隔线从文本列起笔；「大小/名称」排序胶囊 + 底部悬浮搜索胶囊（实时过滤，
+ *   搜索时收起快捷操作 / 云端与恢复）；
  * - 快捷操作（备份 / 导入备份 / 清除数据）与云端与恢复区功能全量保留，仅换白卡皮肤；
  * - 长按多选 / 确认弹窗 / 导入免刷新 / 持久化检测等数据层逻辑零改动。
  */
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
-  ArrowUpDown, Check, ChevronDown, CloudUpload, Download, HardDrive, Loader2,
-  Mic, RefreshCw, Search, Sparkles, Trash2, X,
+  ArrowUpDown, Check, ChevronDown, CloudUpload, Download, Loader2,
+  Mic, RefreshCw, Search, Trash2, X,
 } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -469,18 +469,12 @@ export default function DataManager() {
     }))
     .filter((s): s is { app: AppModuleDef; pct: number } => !!s.app);
 
-  // ---- 推荐 · 开关（v2.4.36，沿用既有持久化） ----
+  // ---- 自动清理媒体缓存开关（v2.4.38 随「推荐」区删除迁入「云端与恢复」chip；沿用既有持久化） ----
   /** 自动清理媒体缓存：写 settings 表；开启后由上方 effect 静默执行一次（24h 节流） */
   const toggleMediaAuto = () => {
     const next = !mediaAuto;
     setMediaAuto(next);
     void writeMediaAutoClean(next).catch(() => undefined);
-  };
-  /** 云端自动备份：与「云端与恢复」区的自动备份开关同一份数据 */
-  const toggleCloudAuto = () => {
-    const next = !prefs?.auto;
-    setPrefs((p) => (p ? { ...p, auto: next } : p));
-    void writeBackupPrefs({ auto: next });
   };
 
   // ---- 多选 ----
@@ -762,197 +756,8 @@ export default function DataManager() {
         </div>
       </div>
 
-      {/* ============ 2) 推荐（v2.4.36 新增，对照「卸载未使用的 App」推荐卡；搜索时隐藏） ============ */}
-      {!searching && (
-        <>
-          <h2 className="px-5 pb-2.5 pt-7 text-[13px] font-semibold text-zinc-500 dark:text-zinc-400">推荐</h2>
-          <section aria-label="推荐" className="px-4">
-            <div className="flex flex-col gap-3">
-              {/* 自动清理媒体缓存（沿用 mediaAuto 持久化） */}
-              <div className={`${CARD} p-4`}>
-                <div className="flex items-center gap-3">
-                  <span
-                    aria-hidden
-                    className="grid h-[38px] w-[38px] shrink-0 place-items-center rounded-[8px] bg-[#007AFF] dark:bg-[#0A84FF]"
-                  >
-                    <Sparkles className="h-[19px] w-[19px] text-white" />
-                  </span>
-                  <p className="min-w-0 flex-1 text-[15px] font-semibold text-zinc-900 dark:text-zinc-50">自动清理媒体缓存</p>
-                  <button
-                    type="button"
-                    onClick={toggleMediaAuto}
-                    aria-pressed={mediaAuto}
-                    aria-label="切换自动清理媒体缓存"
-                    className={`flex shrink-0 items-center gap-1 rounded-full px-3 py-1.5 text-[13.5px] font-semibold transition active:scale-95 ${
-                      mediaAuto
-                        ? 'text-[#248A3D] dark:text-[#30D158]'
-                        : 'text-[#007AFF] active:bg-[#007AFF]/[0.08] dark:text-[#0A84FF] dark:active:bg-[#0A84FF]/[0.15]'
-                    }`}
-                  >
-                    {mediaAuto ? (
-                      <>
-                        <Check className="h-3.5 w-3.5" strokeWidth={3} aria-hidden />
-                        已开启
-                      </>
-                    ) : (
-                      '启用'
-                    )}
-                  </button>
-                </div>
-                <p className="mt-2.5 text-[12px] leading-relaxed text-zinc-500 dark:text-zinc-400">
-                  开启后自动释放媒体缓存空间。储存空间不足时自动清理已备份的临时媒体，你的聊天记录与文稿数据将会保存。
-                </p>
-              </div>
 
-              {/* 云端自动备份（沿用 prefs.auto 持久化，与云端与恢复区同源） */}
-              <div className={`${CARD} p-4`}>
-                <div className="flex items-center gap-3">
-                  <span
-                    aria-hidden
-                    className="grid h-[38px] w-[38px] shrink-0 place-items-center rounded-[8px] bg-[#007AFF] dark:bg-[#0A84FF]"
-                  >
-                    <HardDrive className="h-[19px] w-[19px] text-white" />
-                  </span>
-                  <p className="min-w-0 flex-1 text-[15px] font-semibold text-zinc-900 dark:text-zinc-50">云端自动备份</p>
-                  <button
-                    type="button"
-                    onClick={toggleCloudAuto}
-                    aria-pressed={!!prefs?.auto}
-                    aria-label="切换云端自动备份"
-                    className={`flex shrink-0 items-center gap-1 rounded-full px-3 py-1.5 text-[13.5px] font-semibold transition active:scale-95 ${
-                      prefs?.auto
-                        ? 'text-[#248A3D] dark:text-[#30D158]'
-                        : 'text-[#007AFF] active:bg-[#007AFF]/[0.08] dark:text-[#0A84FF] dark:active:bg-[#0A84FF]/[0.15]'
-                    }`}
-                  >
-                    {prefs?.auto ? (
-                      <>
-                        <Check className="h-3.5 w-3.5" strokeWidth={3} aria-hidden />
-                        已开启
-                      </>
-                    ) : (
-                      '启用'
-                    )}
-                  </button>
-                </div>
-                <p className="mt-2.5 text-[12px] leading-relaxed text-zinc-500 dark:text-zinc-400">
-                  定期自动备份全部应用数据到云端，换机或清数据后可一键恢复。
-                </p>
-              </div>
-            </div>
-          </section>
-        </>
-      )}
-
-      {/* ============ 3) 应用占用列表（多选时标题行切换为选择栏；标题行含排序胶囊） ============ */}
-      {multiMode ? (
-        <div className="flex items-center gap-2 px-5 pb-2.5 pt-1">
-          <h2 className="text-[14px] font-semibold text-zinc-800 dark:text-zinc-100">已选 {sel.size} 项</h2>
-          <span className="flex-1" />
-          <button
-            type="button"
-            onClick={selectAll}
-            className="rounded-full bg-black/[0.05] px-3.5 py-1.5 text-[12px] font-medium text-zinc-600 transition active:scale-95 dark:bg-white/[0.1] dark:text-zinc-300"
-          >
-            {allSelected ? '全不选' : '全选'}
-          </button>
-          <button
-            type="button"
-            onClick={exitMulti}
-            className="rounded-full bg-[#007AFF]/10 px-3.5 py-1.5 text-[12px] font-semibold text-[#007AFF] transition active:scale-95 dark:bg-[#0A84FF]/15 dark:text-[#0A84FF]"
-          >
-            完成
-          </button>
-        </div>
-      ) : (
-        <div className="flex items-center justify-between px-5 pb-2.5 pt-7">
-          <h2 className="text-[13px] font-semibold text-zinc-500 dark:text-zinc-400">应用占用</h2>
-          {/* 排序胶囊：大小（默认）/ 名称 a-z，点击切换 */}
-          <button
-            type="button"
-            onClick={() => setSortMode((m) => (m === 'size' ? 'name' : 'size'))}
-            aria-label={sortMode === 'size' ? '当前按大小排序，点击改为按名称排序' : '当前按名称排序，点击改为按大小排序'}
-            className="flex items-center gap-1 rounded-full bg-[#007AFF]/[0.10] px-3 py-[5px] text-[13px] font-medium text-[#007AFF] transition active:scale-95 dark:bg-[#0A84FF]/[0.18] dark:text-[#0A84FF]"
-          >
-            {sortMode === 'size' ? '大小' : '名称'}
-            <ArrowUpDown className="h-3.5 w-3.5" aria-hidden />
-          </button>
-        </div>
-      )}
-
-      <section aria-label="应用占用列表" className="px-4">
-        {/* 单张不透明白卡 + 列表行（分隔线从文本列起笔，不穿过图标） */}
-        <div className={`${CARD} overflow-hidden`}>
-          {stats === null ? (
-            [0, 1, 2, 3, 4, 5, 6, 7].map((i) => <SkeletonCell key={i} />)
-          ) : visibleStats.length === 0 ? (
-            <p className="px-4 py-12 text-center text-[13px] text-zinc-400 dark:text-zinc-500">无匹配应用</p>
-          ) : (
-            visibleStats.map((stat, idx) => {
-              const app = appOf(stat.id);
-              if (!app) return null;
-              const safe = backup ? isAppSafe(stat, backup) : false;
-              return (
-                <AppCell
-                  key={app.id}
-                  app={app}
-                  backupText={safe && backup ? `上次备份：${fmtCloudTime(backup.lastAt)}` : '未备份'}
-                  size={stat.bytes}
-                  divider={idx > 0}
-                  selected={sel.has(app.id)}
-                  multiMode={multiMode}
-                  disabled={busy !== ''}
-                  onTap={() => {
-                    if (multiMode) toggleSel(app.id); // 非多选短按无操作（长按进入多选）
-                  }}
-                  onLongPress={() => enterMulti(app.id)}
-                />
-              );
-            })
-          )}
-        </div>
-      </section>
-
-      {/* ============ 4) 悬浮毛玻璃操作栏（多选 > 0 时滑出；浮动元素允许毛玻璃） ============ */}
-      {multiMode && (
-        <div
-          aria-hidden={sel.size === 0}
-          className={`sticky bottom-4 z-30 mt-4 px-4 transition-all duration-300 ease-out ${
-            sel.size > 0 ? 'translate-y-0 opacity-100' : 'pointer-events-none translate-y-16 opacity-0'
-          }`}
-        >
-          <div className="flex items-center gap-2 rounded-full bg-white/90 px-3 py-2.5 ring-1 ring-black/[0.05] shadow-[0_8px_28px_rgba(0,0,0,0.12)] backdrop-blur-2xl dark:bg-[#1C1C1E]/90 dark:ring-white/[0.08]">
-            <button
-              type="button"
-              onClick={() => void backupApps([...sel])}
-              disabled={busy !== ''}
-              className="flex h-10 min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-[#007AFF] px-2 text-[12.5px] font-semibold text-white transition active:scale-95 disabled:opacity-50"
-            >
-              {busy === 'backup' ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <CloudUpload className="h-4 w-4" aria-hidden />}
-              备份选中 ({sel.size})
-            </button>
-            <button
-              type="button"
-              onClick={() => setConfirmClean([...sel])}
-              disabled={busy !== ''}
-              className="flex h-10 min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-[#FF3B30] px-2 text-[12.5px] font-semibold text-white transition active:scale-95 disabled:opacity-50"
-            >
-              {busy === 'clean' ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Trash2 className="h-4 w-4" aria-hidden />}
-              清理选中 ({sel.size})
-            </button>
-            <button
-              type="button"
-              aria-label="取消多选"
-              onClick={exitMulti}
-              className="flex h-10 shrink-0 items-center rounded-full bg-black/[0.05] px-3.5 text-[12.5px] font-medium text-zinc-500 transition active:scale-95 dark:bg-white/[0.1] dark:text-zinc-400"
-            >
-              取消
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* ============ 5) 快捷操作（备份 / 导入备份 / 清除数据——清除数据放最后；搜索时隐藏） ============ */}
+      {/* ============ 2) 快捷操作（备份 / 导入备份 / 清除数据——清除数据放最后；搜索时隐藏） ============ */}
       {!searching && (
         <>
           <h2 className="px-5 pb-2.5 pt-7 text-[13px] font-semibold text-zinc-500 dark:text-zinc-400">快捷操作</h2>
@@ -1003,7 +808,7 @@ export default function DataManager() {
         </>
       )}
 
-      {/* ============ 6) 云端与恢复（一键云端备份 + 拉取备份 + 记录 / 自动备份 / 持久化；搜索时隐藏） ============ */}
+      {/* ============ 3) 云端与恢复（一键云端备份 + 拉取备份 + 记录 / 自动备份 / 持久化；搜索时隐藏） ============ */}
       {!searching && (
         <>
           <h2 className="px-5 pb-2.5 pt-7 text-[13px] font-semibold text-zinc-500 dark:text-zinc-400">云端与恢复</h2>
@@ -1082,6 +887,16 @@ export default function DataManager() {
                       void writeBackupPrefs({ auto: v });
                     }}
                     aria-label="自动备份开关"
+                    className="scale-[0.8]"
+                  />
+                </span>
+                {/* v2.4.38：随「推荐」区删除迁入的自动清理媒体缓存开关（mediaAuto 持久化不变） */}
+                <span className="flex items-center gap-2 rounded-full bg-black/[0.04] px-3.5 py-2 text-[12.5px] font-medium text-zinc-600 dark:bg-white/[0.07] dark:text-zinc-300">
+                  自动清理缓存
+                  <Switch
+                    checked={mediaAuto}
+                    onCheckedChange={() => toggleMediaAuto()}
+                    aria-label="自动清理媒体缓存开关"
                     className="scale-[0.8]"
                   />
                 </span>
@@ -1187,7 +1002,116 @@ export default function DataManager() {
         </>
       )}
 
-      {/* ============ 7) 底部悬浮搜索胶囊（多选时让位给操作栏；mt-auto 保证短内容也贴底；
+      {/* ============ 4) 应用占用列表（多选时标题行切换为选择栏；标题行含排序胶囊） ============ */}
+      {multiMode ? (
+        <div className="flex items-center gap-2 px-5 pb-2.5 pt-1">
+          <h2 className="text-[14px] font-semibold text-zinc-800 dark:text-zinc-100">已选 {sel.size} 项</h2>
+          <span className="flex-1" />
+          <button
+            type="button"
+            onClick={selectAll}
+            className="rounded-full bg-black/[0.05] px-3.5 py-1.5 text-[12px] font-medium text-zinc-600 transition active:scale-95 dark:bg-white/[0.1] dark:text-zinc-300"
+          >
+            {allSelected ? '全不选' : '全选'}
+          </button>
+          <button
+            type="button"
+            onClick={exitMulti}
+            className="rounded-full bg-[#007AFF]/10 px-3.5 py-1.5 text-[12px] font-semibold text-[#007AFF] transition active:scale-95 dark:bg-[#0A84FF]/15 dark:text-[#0A84FF]"
+          >
+            完成
+          </button>
+        </div>
+      ) : (
+        <div className="flex items-center justify-between px-5 pb-2.5 pt-7">
+          <h2 className="text-[13px] font-semibold text-zinc-500 dark:text-zinc-400">应用占用</h2>
+          {/* 排序胶囊：大小（默认）/ 名称 a-z，点击切换 */}
+          <button
+            type="button"
+            onClick={() => setSortMode((m) => (m === 'size' ? 'name' : 'size'))}
+            aria-label={sortMode === 'size' ? '当前按大小排序，点击改为按名称排序' : '当前按名称排序，点击改为按大小排序'}
+            className="flex items-center gap-1 rounded-full bg-[#007AFF]/[0.10] px-3 py-[5px] text-[13px] font-medium text-[#007AFF] transition active:scale-95 dark:bg-[#0A84FF]/[0.18] dark:text-[#0A84FF]"
+          >
+            {sortMode === 'size' ? '大小' : '名称'}
+            <ArrowUpDown className="h-3.5 w-3.5" aria-hidden />
+          </button>
+        </div>
+      )}
+
+      <section aria-label="应用占用列表" className="px-4">
+        {/* 单张不透明白卡 + 列表行（分隔线从文本列起笔，不穿过图标） */}
+        <div className={`${CARD} overflow-hidden`}>
+          {stats === null ? (
+            [0, 1, 2, 3, 4, 5, 6, 7].map((i) => <SkeletonCell key={i} />)
+          ) : visibleStats.length === 0 ? (
+            <p className="px-4 py-12 text-center text-[13px] text-zinc-400 dark:text-zinc-500">无匹配应用</p>
+          ) : (
+            visibleStats.map((stat, idx) => {
+              const app = appOf(stat.id);
+              if (!app) return null;
+              const safe = backup ? isAppSafe(stat, backup) : false;
+              return (
+                <AppCell
+                  key={app.id}
+                  app={app}
+                  backupText={safe && backup ? `上次备份：${fmtCloudTime(backup.lastAt)}` : '未备份'}
+                  size={stat.bytes}
+                  divider={idx > 0}
+                  selected={sel.has(app.id)}
+                  multiMode={multiMode}
+                  disabled={busy !== ''}
+                  onTap={() => {
+                    if (multiMode) toggleSel(app.id); // 非多选短按无操作（长按进入多选）
+                  }}
+                  onLongPress={() => enterMulti(app.id)}
+                />
+              );
+            })
+          )}
+        </div>
+      </section>
+
+      {/* ============ 5) 悬浮毛玻璃操作栏（多选 > 0 时滑出；浮动元素允许毛玻璃） ============ */}
+      {multiMode && (
+        <div
+          aria-hidden={sel.size === 0}
+          className={`sticky bottom-4 z-30 mt-4 px-4 transition-all duration-300 ease-out ${
+            sel.size > 0 ? 'translate-y-0 opacity-100' : 'pointer-events-none translate-y-16 opacity-0'
+          }`}
+        >
+          <div className="flex items-center gap-2 rounded-full bg-white/90 px-3 py-2.5 ring-1 ring-black/[0.05] shadow-[0_8px_28px_rgba(0,0,0,0.12)] backdrop-blur-2xl dark:bg-[#1C1C1E]/90 dark:ring-white/[0.08]">
+            <button
+              type="button"
+              onClick={() => void backupApps([...sel])}
+              disabled={busy !== ''}
+              className="flex h-10 min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-[#007AFF] px-2 text-[12.5px] font-semibold text-white transition active:scale-95 disabled:opacity-50"
+            >
+              {busy === 'backup' ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <CloudUpload className="h-4 w-4" aria-hidden />}
+              备份选中 ({sel.size})
+            </button>
+            <button
+              type="button"
+              onClick={() => setConfirmClean([...sel])}
+              disabled={busy !== ''}
+              className="flex h-10 min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-[#FF3B30] px-2 text-[12.5px] font-semibold text-white transition active:scale-95 disabled:opacity-50"
+            >
+              {busy === 'clean' ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Trash2 className="h-4 w-4" aria-hidden />}
+              清理选中 ({sel.size})
+            </button>
+            <button
+              type="button"
+              aria-label="取消多选"
+              onClick={exitMulti}
+              className="flex h-10 shrink-0 items-center rounded-full bg-black/[0.05] px-3.5 text-[12.5px] font-medium text-zinc-500 transition active:scale-95 dark:bg-white/[0.1] dark:text-zinc-400"
+            >
+              取消
+            </button>
+          </div>
+        </div>
+      )}
+
+
+      {/* ============ 6) 底部悬浮搜索胶囊（多选时让位给操作栏；mt-auto 保证短内容也贴底；
           v2.4.37 机主令「往下一点」：吸附位 bottom-4→bottom-2 更贴底） ============ */}
       {!multiMode && (
         <div className="sticky bottom-2 z-30 mt-auto px-4 pb-3 pt-2">
@@ -1216,7 +1140,7 @@ export default function DataManager() {
         </div>
       )}
 
-      {/* ============ 8) 危险确认弹窗（毛玻璃 iOS 分区按钮，保持原样） ============ */}
+      {/* ============ 7) 危险确认弹窗（毛玻璃 iOS 分区按钮，保持原样） ============ */}
       <GlassConfirm
         open={confirmClean !== null || confirmGlobal}
         onOpenChange={(o) => {

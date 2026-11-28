@@ -532,7 +532,7 @@ export default function AppStoreApp() {
   /* ------------------------------- 浏览视图 ------------------------------- */
 
   return (
-    <IOSScreen className="bg-[#F2F2F7]/[0.60]! dark:bg-[#0E0E12]/[0.72]!">
+    <IOSScreen className="relative! bg-[#F2F2F7]/[0.60]! dark:bg-[#0E0E12]/[0.72]!">
       {/* 顶栏：返回键（回主屏，与其他 App 根页一致）+ 大标题 + 账户头像（跟随设置
         * 「个人信息」卡片的头像——传了自定义头像显示图片，没传显示同款灰渐变人形占位） */}
       <header className="shrink-0 bg-white/60 pt-[54px] backdrop-blur-2xl dark:bg-black/40">
@@ -558,7 +558,7 @@ export default function AppStoreApp() {
         </div>
       </header>
 
-      <div key={`${tab}-${detailId ?? 'browse'}`} className="no-scrollbar flex-1 overflow-y-auto pb-4" data-testid={`appstore-tab-page-${tab}`}>
+      <div key={`${tab}-${detailId ?? 'browse'}`} className="no-scrollbar flex-1 overflow-y-auto pb-[108px]" data-testid={`appstore-tab-page-${tab}`}>
         {/* ------------------------------- App ------------------------------- */}
         {tab === 'app' && (
           <div className="pt-1">
@@ -686,13 +686,15 @@ export default function AppStoreApp() {
         )}
       </div>
 
-      {/* 底部标签栏 v2.4.37「真全透明液体玻璃胶囊」：外层胶囊不再用灰色死板底色——
-          纯玻璃材质 rgba(255,255,255,0.4) + backdrop-blur(20px)（模糊的是 App 内容→与
-          窗口层玻璃真正融合）+ 0.5px 极细白半透明描边（玻璃边缘反光）+ 999px 完美胶囊；
-          选中态为半透明白胶囊 rgba(255,255,255,0.8)（非纯白，玻璃透光）+ 淡弥散阴影；
-          p-[5px] 左右内边距均匀，三枚图标在胶囊内部完美居中 */}
-      <nav aria-label="App Store 标签" className="z-20 shrink-0 pb-[24px] pt-[6px]">
-        <div className="mx-3 grid h-[52px] grid-cols-3 rounded-full border-[0.5px] border-white/60 bg-white/40 p-[5px] backdrop-blur-[20px] dark:border-white/[0.14] dark:bg-white/[0.09]">
+      {/* 底部标签栏 v2.4.38「真悬浮液体玻璃胶囊」（机主令：tab 后面有问题——旧版 nav 在
+          flex 流内，内容滚动区在它上方被截断，玻璃胶囊脚下垫的只是静态窗口底色，毛玻璃
+          看起来是「假透明」）。现改为绝对定位悬浮在内容之上：列表滚到哪，胶囊背后就是
+          真实滚动内容，backdrop-blur(20px) 模糊的是列表本身——与 iOS 26 资料库胶囊同款。
+          材质不变：纯玻璃 rgba(255,255,255,0.4) + backdrop-blur(20px) + 0.5px 极细白半透明
+          描边 + 999px 完美胶囊；选中态半透明白胶囊 rgba(255,255,255,0.8) + 淡弥散阴影；
+          p-[5px] 左右内边距均匀，三枚图标在胶囊内部完美居中。内容区 pb-[108px] 让位 */}
+      <nav aria-label="App Store 标签" className="pointer-events-none absolute inset-x-0 bottom-0 z-20 pb-[24px]">
+        <div className="pointer-events-auto mx-3 grid h-[52px] grid-cols-3 rounded-full border-[0.5px] border-white/60 bg-white/40 p-[5px] shadow-[0_8px_28px_rgba(24,24,27,0.10)] backdrop-blur-[20px] dark:border-white/[0.14] dark:bg-white/[0.09]">
           {TABS.map(({ key, label, icon: Icon }) => {
             const active = tab === key;
             return (

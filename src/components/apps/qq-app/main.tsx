@@ -21,7 +21,7 @@ import { addUserMomentComment, addUserMomentPost, enqueuePostInteractions, listM
 import { AskPostSheet, MomentInteractionsPage } from '../moments-shared';
 import { MomentsSettingsPage } from '../moments-settings';
 import { ThemeStylePage } from '../bubble-style-settings';
-import { isLiquidTheme, isRetroTheme } from '@/lib/ios/bubble-style';
+import { isIosTheme, isLiquidTheme, isRetroTheme } from '@/lib/ios/bubble-style';
 // 深度思考：指令注入 + [思考]块剥离 + 开关（IndexedDB 按联系人隔离，渲染订阅版随设置页切换即时刷新）
 // 多账号 v2（Task 40-2b）：kv 裸键自动按 qq 当前账号作用域；purge 限账号用 kvKeysByPrefix+kvDelRaw
 import { kvDel, kvDelRaw, kvKeysByPrefix } from '@/lib/ios/idb-kv';
@@ -121,7 +121,8 @@ export function MainScreen({
   // 液态玻璃主题（个性装扮 › 气泡样式 › 界面主题）：tabs 三页玻璃卡 + 底部悬浮胶囊 TabBar +
   // 聊天页铬件（ChatPage 内自算）；默认主题时所有分支回退原类，像素级保持现状
   const bubbleStyle = useSettings((s) => s.bubbleStyle);
-  const liquid = isLiquidTheme(bubbleStyle, 'qq');
+  // v2.4.38：iOS 主题铭件同走液态玻璃语言（liquid 含 ios）——全页面玻璃风
+  const liquid = isLiquidTheme(bubbleStyle, 'qq') || isIosTheme(bubbleStyle, 'qq');
   // 古早主题（retro，第五十四轮）：tabs 三页白硬边分组卡 + 银灰拟物 TabBar/导航（ChatPage 铬件自算）
   const retro = isRetroTheme(bubbleStyle, 'qq');
 

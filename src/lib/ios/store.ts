@@ -1173,7 +1173,9 @@ export const useSettings = create<SettingsState>((set, get) => ({
     const cur = get().bubbleStyle;
     // 第四十五轮（用户指定）：切换主题时气泡跟着换——液态玻璃主题 → 液态玻璃气泡，
     // 古早主题 → 古早气泡，默认主题 → 原生默认气泡（自定义色一并还原）；
-    // 之后再单独切气泡样式不再动主题（patchAppStyle 只写 kind）
+    // 之后再单独切气泡样式不再动主题（patchAppStyle 只写 kind）。
+    // v2.4.38：iOS 主题 → kind 还原默认（聊天页读 isIosTheme 自行渲染 iMessage 风气泡），
+    // 之后用户仍可在「气泡」Tab 单独换气泡样式（装扮优先于主题气泡）。
     const next = normalizeBubbleStyle({
       ...cur,
       [app]: {

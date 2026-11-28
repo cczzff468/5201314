@@ -267,7 +267,7 @@ export function RootPage({ onOpen }: { onOpen: (page: Page) => void }) {
       {/* 主滚动区：底部 padding 放在内层包裹盒上（不能直接放滚动容器——padding 会抬
           高 sticky 子元素的吸附基准线，胶囊会浮在“padding+12px”高处而不是紧贴底 12px） */}
       <div className="no-scrollbar flex-1 overflow-y-auto">
-        <div className="pb-[64px]">
+        <div className="pb-[76px]">
         {/* 个人资料卡（点击进入个人信息：头像/名字/标签）+ 切换账号入口行（同一分组）。
             搜索中：头像资料卡属非搜索 UI 整体隐藏，仅保留命中的「账号管理」导航行 */}
         {showProfileCard && (
@@ -826,8 +826,9 @@ export function RootPage({ onOpen }: { onOpen: (page: Page) => void }) {
 
         {/* 底部浮动搜索胶囊（v2.4.36 机主 iOS 设置参考图）：sticky 悬浮于滚动容器底部，
             实时过滤上方设置入口行；仅过滤、不触发任何页面跳转；滚动容器底部 pb-[64px]
-            保证最后一行能滚出胶囊悬浮区 */}
-        <div className="sticky bottom-[6px] z-30 mx-4 mt-3">
+            保证最后一行能滚出胶囊悬浮区。
+            v2.4.38 机主令「搜索框往上一点点」：吸附位 bottom-[6px] → bottom-[16px] */}
+        <div className="sticky bottom-[16px] z-30 mx-4 mt-3">
           <div className="flex h-[50px] items-center gap-2.5 rounded-full border border-white/50 bg-white/[0.68] px-4 shadow-[0_8px_28px_rgba(24,24,27,0.10),inset_0_1px_0_rgba(255,255,255,0.6)] backdrop-blur-2xl">
             <Search className="h-5 w-5 shrink-0 text-zinc-400" aria-hidden="true" />
             <input

@@ -923,9 +923,12 @@
 /* 主题页面底：浅色极浅灰微渐变（上浅下深一档，玻璃卡在下方更深底上更明显） */
 .lg-root {
   background: linear-gradient(180deg, #F4F4F8 0%, #ECECF1 100%);
+  /* v2.4.38：iOS 主题（微信/QQ）对方 iMessage 尾巴用色（浅 #E9E9EB / 深 #26252A） */
+  --ios-tail-theirs: #E9E9EB;
 }
 .dark .lg-root {
   background: linear-gradient(180deg, #101014 0%, #0C0C10 100%);
+  --ios-tail-theirs: #26252A;
 }
 
 /* 玻璃内容卡（列表分组卡/功能入口卡）：白 62% + 强 blur + 发丝描边 + 浮投影 */
@@ -1158,6 +1161,68 @@
 .dark .lg-top-blur {
   background: linear-gradient(180deg, rgba(16, 16, 20, 0.38) 0%, rgba(16, 16, 20, 0.12) 46%, rgba(16, 16, 20, 0) 100%);
 }
+
+/* ---------------------------------------------------------------------------
+ * iOS 主题（v2.4.38 · 机主参考图）——iMessage 新版聊天界面 + 液态玻璃铭件
+ * ---------------------------------------------------------------------------
+ *  信息 App「新版本」/ 微信 QQ「iOS」主题共用材质语言：
+ *   - ios-chat-bg：iMessage 聊天底（浅 #EFEFF0 / 深 #050507，iOS 信息同款近黑）；
+ *   - ios-glass-chip：悬浮玻璃圆钮/胶囊（返回/视频/名字胶囊/输入栏）——白 78% +
+ *     blur(22px) + 0.5px 发丝白描边 + 顶部高光 + 柔和投影（参考图白色圆形按钮同款）；
+ *   - ios-bub-mine：我方气泡——蓝渐变 #2B8DFC→#1476F8（参考图垂直微渐变光泽）；
+ *   - ios-bub-theirs：对方气泡——浅灰 #E9E9EB（深色 #26252A）；
+ *   - 尾巴：宿主用 TAIL_CLIP_LEFT/RIGHT 弯钩剪影（仅组尾一条），颜色随气泡底色。
+ * ------------------------------------------------------------------------- */
+
+/* iMessage 聊天页底色 + 对方尾巴用色变量（浅 #E9E9EB / 深 #26252A，随气泡底色走） */
+.ios-chat-bg {
+  background: #EFEFF0;
+  --ios-tail-theirs: #E9E9EB;
+}
+.dark .ios-chat-bg {
+  background: #050507;
+  --ios-tail-theirs: #26252A;
+}
+
+/* 悬浮玻璃圆钮 / 胶囊（顶栏圆钮、名字胶囊、输入栏共用） */
+.ios-glass-chip {
+  background: rgba(255, 255, 255, 0.78);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  backdrop-filter: blur(22px) saturate(180%);
+  box-shadow:
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.9),
+    inset 0 1px 1px rgba(255, 255, 255, 0.95),
+    0 3px 14px rgba(24, 24, 27, 0.10);
+}
+.dark .ios-glass-chip {
+  background: rgba(38, 38, 42, 0.78);
+  box-shadow:
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.14),
+    inset 0 1px 1px rgba(255, 255, 255, 0.08),
+    0 3px 14px rgba(0, 0, 0, 0.45);
+}
+
+/* 我方 iMessage 气泡：蓝渐变（顶亮 #2B8DFC → 底深 #1476F8，参考图垂直微渐变光泽） */
+.ios-bub-mine {
+  background: linear-gradient(180deg, #2B8DFC 0%, #1D86F9 55%, #1476F8 100%);
+  color: #FFFFFF;
+}
+.dark .ios-bub-mine {
+  background: linear-gradient(180deg, #2B8DFC 0%, #1D86F9 55%, #1476F8 100%);
+  color: #FFFFFF;
+}
+
+/* 对方 iMessage 气泡：浅灰（深色近黑灰 #26252A，iOS 信息深色模式同款） */
+.ios-bub-theirs {
+  background: #E9E9EB;
+  color: #000000;
+}
+.dark .ios-bub-theirs {
+  background: #26252A;
+  color: #EBEBF0;
+}
+
+/* 尾巴用色（组尾弯钩剪影的 fill/backgroundColor 由宿主内联携带——浅色 = 气泡底色） */
 
 /* ---------------------------------------------------------------------------
  * 古早主题（第五十四轮）——2012-2014 年代拟物复古（微信 / QQ）

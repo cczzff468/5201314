@@ -42,7 +42,7 @@ import { AskPostSheet, EditPostDialog, MomentAutoCfgSheet, MomentInteractionsPag
 import { MomentsSettingsPage } from '../moments-settings';
 import { ThemeStylePage } from '../bubble-style-settings';
 import { liquidTabLabel, LIQUID_TABS } from '@/lib/ios/liquid-skin';
-import { isLiquidTheme, isRetroTheme } from '@/lib/ios/bubble-style';
+import { isIosTheme, isLiquidTheme, isRetroTheme } from '@/lib/ios/bubble-style';
 // 多账号 v2（Task 40-2a）：per-app 账号 API——accLs 键作用域调用时现算；switchAccountFor 切换只写标记+派发事件（不刷新网页）
 // 第三十四轮：添加账号弹层（AccountAddSheet）删除——「添加账号」改为直接用账号密码登录（LoginScreen）
 import { ACCOUNT_CHANGED_EVENT, getActiveAccountFor } from '@/lib/ios/accounts';
@@ -196,7 +196,8 @@ export function MainScreen({
   /** 液态玻璃主题（气泡样式设置 › 界面主题）：四 tab 页面铭件（列表玻璃卡/悬浮 TabBar）切换玻璃视觉；
    *  默认主题全部走原类（像素级保持现状），主题只接管页面铭件、不动气泡与功能逻辑 */
   const bubbleStyle = useSettings((s) => s.bubbleStyle);
-  const liquid = isLiquidTheme(bubbleStyle, 'wx');
+  // v2.4.38：iOS 主题铭件同走液态玻璃语言（liquid 含 ios）——全页面玻璃风
+  const liquid = isLiquidTheme(bubbleStyle, 'wx') || isIosTheme(bubbleStyle, 'wx');
   /** 古早主题（第五十四轮）：四 tab 页面铭件（淡青灰底/银灰导航/白硬边分组卡/拟物 TabBar）切换拟物复古视觉 */
   const retro = isRetroTheme(bubbleStyle, 'wx');
   /** 液态玻璃皮肤（本轮新增）：分类标签自定义文字 / 列表小组件开关（液态主题下生效） */
