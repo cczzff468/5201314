@@ -1,0 +1,61 @@
+apply plugin: 'com.android.application'
+
+android {
+    namespace = "com.z.aiphone"
+    compileSdk = rootProject.ext.compileSdkVersion
+    buildFeatures {
+        // v2.0.0：Shizuku UserService（IPerceptionShellService AIDL）整体移除，
+        // 真机能力全部改由原生系统 API + 无障碍服务实现，不再需要 AIDL
+    }
+    // v2.4.6：钉 36.0.0（沙箱已装且与 compileSdk 36 对齐；AGP 8.13 默认 35 未装会触发联网安装/license 校验）
+    buildToolsVersion "36.0.0"
+
+    defaultConfig {
+        applicationId "com.z.aiphone"
+        minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        versionCode 96          // v2.4.34 幽灵拦截根修（无障碍活跃窗口校验+UsageStats 交叉验证，QQ 后台悬浮窗绝不误弹锁定窗）+ 拦截计数落盘全局同步 + 通知图标双修（左=所选图标周期同步/右=头像 monogram 兜底永不缺席）；v95 = 2.4.33
+        versionName "2.4.34"    // v2.4.34：幽灵拦截根修 + 计数全局同步 + 通知图标双修 + 工具提示去乱码
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        aaptOptions {
+             // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
+             // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
+            ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+        }
+    }
+}
+
+repositories {
+    flatDir{
+        dirs '../capacitor-cordova-android-plugins/src/main/libs', 'libs'
+    }
+}
+
+dependencies {
+    implementation fileTree(include: ['*.jar'], dir: 'libs')
+    implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
+    implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
+    implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
+    implementation project(':capacitor-android')
+    testImplementation "junit:junit:$junitVersion"
+    androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
+    androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
+    implementation project(':capacitor-cordova-android-plugins')
+}
+
+apply from: 'capacitor.build.gradle'
+
+try {
+    def servicesJSON = file('google-services.json')
+    if (servicesJSON.text) {
+        apply plugin: 'com.google.gms.google-services'
+    }
+} catch(Exception e) {
+    logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
+}

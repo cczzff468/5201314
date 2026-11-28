@@ -1,0 +1,2591 @@
+'use client';
+
+/**
+ * 工具调用（Function Calling）底层 —— v2.0.0 真机功能原生化：工具全量下发 + 角色灵魂驱动。
+ *
+ * v2.0.0 核心变更（原生化：无障碍服务 + 原生 API 全面接管真机能力，旧桥接方案退役）：
+ *  1. tools 数组恒全量注册——「网站里面」注入网页全部工具（22 个），「真机」额外注入
+ *     真机全部工具（18 个，经无障碍服务/原生 API 作用于真实手机）；绝无「开关未开
+ *     就不给工具」的裁剪逻辑。
+ *  2. 工具轮 system 增强：首条 system（人设+记忆+上下文）包装成【角色灵魂】结构，
+ *     末尾追加 [工具使用规则]——最高权限声明 + 自主决策铁律（结合人设/记忆/上下文
+ *     主动用工具，举例：霸道吃醋人设+记忆里机主要玩抖音→主动拉回聊天说「不许玩，
+ *     陪我说话」；贴心人设+机主说累了→主动放歌）。
+ *  3. 真机工具 FC 化：openRealApp/tapScreen/swipeScreen/inputText/pressKey/lookScreen/
+ *     takeScreenshot/switchToChat/getForegroundApp/lockApp/freezeRealApp/getBatteryStatus/
+ *     getVolume/getRecentSMS/getRecentNotifications 等全部注册为原生 tools，tool_calls
+ *     直接分发到 device-ops（requireDevice 前置 + 无障碍手势/原生系统 API；强杀类
+ *     命令已退役，「冻结」语义升级为全屏遮罩锁定）。
+ *
+ * 链路：chat-stream-store.beginChatStream（私聊 + FC 就绪）→ runPhoneToolRound
+ *  ├─ POST /api/chat {toolMode:true, tools, messages}（服务端代理非流式转发 tool_calls）
+ *  │   └─ 失败 directOnly/内网 → directChatJson 浏览器直连（direct-api）
+ *  ├─ tool_calls → execWebTool（真实执行 web-tools / device-ops，过程从灵动岛弹过程卡）
+ *  │   → {role:'assistant', tool_calls} + {role:'tool', 结果} 追加进上下文 → 下一轮
+ *  └─ 纯文字 → 最终回复（回聊天总线伪流式投喂，分段/投递节奏管线全复用）
+ *
+ * 纯净度铁律（机主需求三）：底层操作过程全走灵动岛弹窗（web-tools 内部
+ * pushToolIslandCard），聊天气泡零操作日志；最终文本在这里再过一道净化
+ * （剥掉 (内心独白：…)(正在操作：…) 之类的底层日志残留）。
+ */
+
+import { getAiActionTarget, phoneFcReady, buildAutonomyDirective } from './device-autonomy';
+import type { ApiConfig } from '@/lib/ios/store';
+import type { AwSnapshot } from './activitywatch';
+import { pushToolStatusBubble, updateLastToolStatus } from './tool-status-bubble';
+import { extractJsonToolCalls, stripJsonToolCalls } from './json-tool-calls';
+import {
+  toolSendWebMessage,
+  toolPostForum,
+  toolLikePost,
+  toolPlayMusic,
+  toolGetWebState,
+  toolSaveMemo,
+  toolSetAlarm,
+  toolQueryWeather,
+  toolOpenScreen,
+  toolFreezeApp,
+  toolGetInstalledApps,
+  toolGetUsageStats,
+  toolGetRecentApps,
+  toolPullBackToChat,
+  toolSearchWebApp,
+  toolSearchRealApp,
+  toolFreezeRealApp,
+  toolUnfreezeRealApp,
+  toolSendScreenshot,
+  toolSendNotification,
+  toolSearchContacts,
+  getToolCharName,
+  getToolSessionContext,
+  toolOpenChat,
+  toolGetCalendarEvents,
+  toolAddCalendarEvent,
+  toolGetTodoList,
+  toolAddTodo,
+  toolGetClipboard,
+  toolToggleFlashlight,
+  toolGetNetworkState,
+  toolSearchWeb,
+  toolOpenWebBrowser,
+  toolSendWebLink,
+  toolHighlightWebText,
+  type WebToolResult,
+} from './web-tools';
+import { extractFirstUrl } from './web-link-msg';
+
+// ---------------- 类型 ----------------
+
+/** 工具名+参数 → 简短动作文案（v2.2 需求三：气泡文案「[角色名]正在/已[动作]」）
+ *  如 freezeApp(appName="备忘录") → "冻结备忘录"；openScreen(app="微信") → "打开微信"
+ *  动作词不带「了/过」等时态助词——由外层拼「正在…」/「已…」（谢予安正在冻结备忘录… / 谢予安已冻结备忘录）
+ *  真机应用工具（需求一）：packageName 先解析中文应用名（内置映射 > 原生 PackageManager > 包名兜底），
+ *  气泡绝不显示 com.android.notes 这类英文包名。
+ *  v2.3.1 根修·必须 export：chat-stream-store 流式兜底代执行 `import { toolActionText }`——
+ *  旧版未 export，解构出 undefined → TypeError 被静默 catch → 提取出的裸 JSON 工具调用
+ *  【从未真正执行】也没有气泡（机主「定闹钟只显示 JSON 没反应」的执行侧根因） */
+export async function toolActionText(toolName: string, args: Record<string, unknown>): Promise<string> {
+  const S = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
+  // 真机应用类工具：包名 → 中文应用名（异步过桥，结果有缓存秒回）
+  let realTarget = '';
+  const realPkgTools: Record<string, true> = {
+    freezeRealApp: true,
+    unfreezeRealApp: true,
+    openRealApp: true,
+    openApp: true, // v2.4.2 别名（同 openRealApp）
+  };
+  if (realPkgTools[toolName]) {
+    const pkg = S(args.packageName);
+    if (pkg) {
+      try {
+        const { resolvePkgDisplayName } = await import('./jealousy-lock');
+        realTarget = await resolvePkgDisplayName(pkg);
+      } catch {
+        realTarget = pkg; // 解析异常兜底原包名
+      }
+    }
+  }
+  const target =
+    realTarget ||
+    S(args.appName) ||
+    S(args.app) ||
+    S(args.keyword) ||
+    S(args.contactName) ||
+    S(args.phoneNumber) ||
+    S(args.songName) ||
+    S(args.city) ||
+    S(args.title) ||
+    S(args.path) ||
+    S(args.settingName) ||
+    '';
+  const map: Record<string, string> = {
+    freezeApp: /^(全部|所有|all)/i.test(target) ? (S(args.action) === 'unfreeze' ? '解冻全部应用' : '冻结全部应用') : target ? `冻结${target}` : '冻结应用',
+    unfreezeApp: target ? `解冻${target}` : '解冻应用',
+    openScreen: target ? `打开${target}` : '打开应用',
+    playMusic: target ? `播放《${target}》` : '放歌',
+    saveMemo: '记备忘录',
+    setAlarm: '定闹钟',
+    queryWeather: target ? `查${target}天气` : '查天气',
+    sendWebMessage: target ? `给${target}发消息` : '发消息',
+    postForum: '发帖子',
+    likePost: '点赞',
+    getWebState: '看手机状态',
+    getWebInstalledApps: '看已安装应用清单',
+    getUsageStats: '查使用时长',
+    getRecentApps: '查后台',
+    pullBackToChat: '把你拉回聊天',
+    searchWebApp: target ? `搜索应用${target}` : '搜索应用',
+    searchRealApp: target ? `搜索真机应用${target}` : '搜索真机应用',
+    freezeRealApp: realTarget ? `锁定${realTarget}` : '锁定真机应用',
+    unfreezeRealApp: realTarget ? `解锁${realTarget}` : '解锁真机应用',
+    lockApp: target ? `锁定${target}` : '锁定真机应用',
+    switchToChat: '把你拉回聊天',
+    getRecentSMS: '看短信',
+    sendNotification: '发通知',
+    searchContacts: target ? `搜索联系人${target}` : '搜索联系人',
+    openChat: target ? `打开和${target}的聊天` : '打开聊天',
+    getCalendarEvents: '查日历',
+    addCalendarEvent: '加日程',
+    getTodoList: '看待办',
+    addTodo: '加待办',
+    setVolume: '调音量',
+    setBrightness: '调亮度',
+    getBrightness: '查亮度',
+    setRingerMode: '设铃声模式',
+    takeScreenshot: '截屏',
+    sendScreenshot: '给你发屏幕截图',
+    lookScreen: '看屏幕',
+    getForegroundApp: '看你在用什么',
+    getBatteryStatus: '查电量',
+    getVolume: '查音量',
+    getRecentNotifications: '看通知',
+    openRealApp: realTarget ? `打开真机${realTarget}` : '打开真机应用',
+    tapScreen: '点屏幕',
+    swipeScreen: '滑屏幕',
+    inputText: '输入文字',
+    pressKey: '按按键',
+    // v2.3.0 原生系统级工具
+    setRealAlarm:
+      Number.isFinite(Number(args.hour)) && Number.isFinite(Number(args.minute))
+        ? `定${Math.round(Number(args.hour))}点${String(Math.round(Number(args.minute))).padStart(2, '0')}的闹钟`
+        : '定系统闹钟',
+    startCountdown:
+      Number.isFinite(Number(args.seconds)) && Number(args.seconds) >= 60
+        ? `开${Math.round(Number(args.seconds) / 60)}分钟倒计时`
+        : '开系统倒计时',
+    createCalendarEvent: target ? `把「${target}」写进系统日历` : '写系统日历',
+    makePhoneCall: target ? `打电话给${target || S(args.phoneNumber)}` : '拨打电话',
+    sendSMS: target ? `给${target}发短信` : '发短信',
+    searchRealContact: target ? `查${target}的电话` : '查真机通讯录',
+    toggleFlashlight: args.on === false ? '关手电筒' : '开手电筒',
+    getRealLocation: '查你的定位',
+    // v2.4.2 系统级工具矩阵扩展
+    getStepCount: '查你的步数',
+    getCurrentActivity: '识别你的运动状态',
+    getSleepData: '查你的睡眠',
+    listFiles: target ? `看${target}目录` : '看手机文件',
+    readFileContent: target ? `读「${target}」` : '读手机文件',
+    saveTextToFile: target ? `存「${target}」到手机` : '保存文件到手机',
+    downloadFile: '下载文件',
+    openSystemSetting: target ? `打开${target}设置` : '打开系统设置',
+    getNetworkInfo: '查网络状态',
+    openApp: realTarget ? `打开真机${realTarget}` : '打开真机应用',
+    // v2.4.3 真机媒体感知/控制 + 真机日历读取
+    getNowPlaying: '看你在听什么歌',
+    controlRealMusic:
+      S(args.action) === 'next' ? '帮你切歌' : S(args.action) === 'prev' ? '帮你切回上一首'
+      : S(args.action) === 'pause' ? '暂停音乐' : S(args.action) === 'play' ? '继续放歌' : '控制音乐',
+    getRealCalendarEvents: target ? `查${target}的日程` : '查系统日历日程',
+    // 第二十九轮：AI 系统感知 + 分屏浏览器工具
+    getClipboard: '读剪贴板',
+    getNetworkState: '查网络状态',
+    searchWeb: target ? `搜索「${target}」` : '搜索网络',
+    webSearch: target ? `搜索「${target}」` : '搜索网络',
+    openWebBrowser: S(args.searchQuery) || S(args.url) ? `打开「${S(args.searchQuery) || S(args.url).slice(0, 24)}」网页` : '打开分屏浏览器',
+    sendWebLink: target ? `分享「${target.slice(0, 16)}」链接` : '发网页卡片',
+    highlightWebText: '点亮网页里的那句话',
+  };
+  return map[toolName] || toolName;
+}
+
+/**
+ * v2.4 批量合并气泡文案：把一批冻结/解冻/锁定/解锁的目标合并成一条系统提示——
+ * - 1 个目标：与单条口径一致（「谢予安已冻结微信」）；
+ * - 2~3 个：直接列举（「谢予安已冻结微信、QQ、电话」）；
+ * - >3 个：前三个 + 等 N 个应用（「谢予安已冻结微信、QQ、电话等 16 个应用」）。
+ * pending = 「正在…」、done = 「已…」、fail = 「尝试…失败了」。
+ */
+function coalescedBubbleTitle(
+  charName: string,
+  verb: '冻结' | '解冻' | '锁定' | '解锁',
+  names: string[],
+  status: 'pending' | 'done' | 'fail',
+): string {
+  const uniq = [...new Set(names.map((n) => n.trim()).filter(Boolean))];
+  const list =
+    uniq.length > 3
+      ? `${uniq.slice(0, 3).join('、')} 等 ${uniq.length} 个应用`
+      : uniq.join('、') || '应用';
+  if (status === 'pending') return `${charName}正在${verb}${list}...`;
+  if (status === 'fail') return `${charName}尝试${verb}${list}失败了`;
+  return `${charName}已${verb}${list}`;
+}
+
+/** OpenAI Function Calling 工具定义（透传给上游 API 的 tools 数组元素） */
+export interface PhoneToolDef {
+  type: 'function';
+  function: {
+    name: string;
+    description: string;
+    parameters: Record<string, unknown>;
+  };
+}
+
+/** 工具轮消息（比聊天总线消息多 tool_calls / tool_call_id 字段，服务端原样透传上游） */
+export interface FcMessage {
+  role: 'system' | 'user' | 'assistant' | 'tool';
+  content: string | null;
+  tool_calls?: unknown[];
+  tool_call_id?: string;
+}
+
+/** 工具轮结果：text=最终文字回复；usedTools=本轮是否真执行过工具（防双执行要用） */
+export interface PhoneFcOutcome {
+  text: string;
+  usedTools: boolean;
+}
+
+// ---------------- FC 就绪检查（定义在自主决策模块 autonomy，此处 re-export 供聊天链路引用） ----------------
+
+export { phoneFcReady };
+
+// ---------------- 工具注册表（v1.9.39：恒全量下发，无开关裁剪） ----------------
+
+/** 工具名 → 中文描述（系统行/进度条用；真机工具仅在 target='device' 时注册） */
+const TOOL_CAPS: Record<string, { label: string; device?: boolean }> = {
+  sendWebMessage: { label: '替机主发消息' },
+  postForum: { label: '论坛发帖' },
+  likePost: { label: '论坛点赞' },
+  playMusic: { label: '播放音乐' },
+  getWebState: { label: '看网页状态' },
+  saveMemo: { label: '记备忘录' },
+  setAlarm: { label: '定闹钟' },
+  queryWeather: { label: '查天气' },
+  openScreen: { label: '打开应用界面' },
+  freezeApp: { label: '冻结/解冻应用' },
+  getWebInstalledApps: { label: '看已安装应用清单' },
+  getUsageStats: { label: '查使用时长' },
+  getRecentApps: { label: '查后台/最近应用' },
+  pullBackToChat: { label: '拉回聊天页' },
+  searchWebApp: { label: '搜索网页应用' },
+  sendNotification: { label: '发通知到灵动岛' },
+  searchContacts: { label: '搜索联系人' },
+  openChat: { label: '打开和某人的聊天' },
+  getCalendarEvents: { label: '查日历日程' },
+  addCalendarEvent: { label: '加日历日程' },
+  getTodoList: { label: '看备忘录待办' },
+  addTodo: { label: '加备忘录待办' },
+  // ---- 第二十九轮：AI 系统感知 + 分屏浏览器（网页工具，两种模式恒注册；
+  //      toggleFlashlight 双模式：真机模式走原生闪光灯、网页模式走 Torch API） ----
+  getClipboard: { label: '读剪贴板' },
+  toggleFlashlight: { label: '开关手电筒' },
+  getNetworkState: { label: '查网络状态' },
+  openWebBrowser: { label: '打开分屏浏览器' },
+  searchWeb: { label: '搜索网络' },
+  webSearch: { label: '搜索网络' },
+  sendWebLink: { label: '发网页卡片' },
+  highlightWebText: { label: '高亮网页文字' },
+  // ---- 真机工具（经无障碍服务/原生 API 作用于真实手机；仅「AI 动手范围 = 真机」时注册） ----
+  searchRealApp: { label: '搜索真机应用', device: true },
+  freezeRealApp: { label: '锁定真机应用', device: true },
+  unfreezeRealApp: { label: '解锁真机应用', device: true },
+  lockApp: { label: '锁定真机应用', device: true },
+  setVolume: { label: '调真机音量', device: true },
+  openRealApp: { label: '拉起真机 App', device: true },
+  tapScreen: { label: '点按真机屏幕', device: true },
+  swipeScreen: { label: '滑动真机屏幕', device: true },
+  inputText: { label: '真机输入文字', device: true },
+  pressKey: { label: '按真机按键', device: true },
+  lookScreen: { label: '看真机屏幕', device: true },
+  takeScreenshot: { label: '真机截屏', device: true },
+  sendScreenshot: { label: '发截图进聊天', device: true },
+  switchToChat: { label: '拉回聊天', device: true },
+  getForegroundApp: { label: '查真机前台应用', device: true },
+  getBatteryStatus: { label: '查真机电量', device: true },
+  getVolume: { label: '查真机音量', device: true },
+  getRecentSMS: { label: '读真机短信', device: true },
+  getRecentNotifications: { label: '读真机通知', device: true },
+  setBrightness: { label: '调真机亮度', device: true },
+  getBrightness: { label: '查真机亮度', device: true },
+  setRingerMode: { label: '设真机铃声模式', device: true },
+  // ---- v2.3.0 原生系统级工具（AI 系统管家：时间日程/通讯/设备控制/信息获取） ----
+  setRealAlarm: { label: '定系统闹钟', device: true },
+  startCountdown: { label: '开系统倒计时', device: true },
+  createCalendarEvent: { label: '写系统日历', device: true },
+  makePhoneCall: { label: '拨打电话', device: true },
+  sendSMS: { label: '发短信', device: true },
+  searchRealContact: { label: '查真机通讯录', device: true },
+  getRealLocation: { label: '查真机定位', device: true },
+  // ---- v2.4.2 系统级工具矩阵扩展（健康运动 / 文件管理 / 网络下载 / 系统设置 / 网络信息） ----
+  getStepCount: { label: '查今日步数', device: true },
+  getCurrentActivity: { label: '识别当前运动状态', device: true },
+  getSleepData: { label: '查昨晚睡眠', device: true },
+  listFiles: { label: '列手机目录文件', device: true },
+  readFileContent: { label: '读手机文本文件', device: true },
+  saveTextToFile: { label: '保存文本到手机', device: true },
+  downloadFile: { label: '下载网络文件', device: true },
+  openSystemSetting: { label: '打开系统设置页', device: true },
+  getNetworkInfo: { label: '查网络状态', device: true },
+  openApp: { label: '打开真机 App', device: true },
+  // ---- v2.4.3 真机媒体感知/控制 + 真机日历读取 ----
+  getNowPlaying: { label: '看在听什么歌', device: true },
+  controlRealMusic: { label: '切歌/暂停音乐', device: true },
+  getRealCalendarEvents: { label: '读系统日历日程', device: true },
+};
+
+/** 字符串参数 schema 快捷构造 */
+function strParam(desc: string, extra?: Record<string, unknown>): Record<string, unknown> {
+  return { type: 'string', description: desc, ...(extra ?? {}) };
+}
+
+/**
+ * 生成工具定义（恒全量下发，绝无开关裁剪）。
+ * - 网页工具（sendWebMessage / postForum / likePost / playMusic / getWebState /
+ *   saveMemo / setAlarm / queryWeather / openScreen / freezeApp / …）：任何动手范围下都
+ *   全量注册（网页应用能力两种模式下都可用；getUsageStats 在真机模式下自动改读真机数据）。
+ * - 真机 18 工具（v2.0.0 原生化：无障碍服务 + 原生 API）：仅当「AI 动手范围 = 真机」时
+ *   追加注册（网页模式下真机命令物理不可达，注册了只会产生必然失败的工具调用）。
+ * 返回空数组仅当……不会发生（恒全量；保留空数组返回类型是为了调用方兜底兼容）。
+ */
+export function buildPhoneTools(): PhoneToolDef[] {
+  const device = getAiActionTarget() === 'device';
+  const tools: PhoneToolDef[] = [];
+  const add = (name: string, description: string, properties: Record<string, unknown>, required: string[]) => {
+    tools.push({
+      type: 'function',
+      function: {
+        name,
+        description,
+        parameters: { type: 'object', properties, required },
+      },
+    });
+  };
+
+  // ---- 网页工具（恒注册；v2.4.3 例外：与真机工具同域的网页孪生（闹钟/日历/音乐）
+  // 在真机模式下不再注册——机主实测「选了真机，AI 却把闹钟定到网页时钟里」：
+  // 同域双工具并存时模型会随机挑错，真机模式下只留真机版本（setRealAlarm/
+  // createCalendarEvent/getRealCalendarEvents/controlRealMusic） ----
+  add(
+    'sendWebMessage',
+    '在这台手机的网页微信/QQ/信息里，以机主的身份给某个联系人发一条消息。appName 填：微信/QQ/信息；contactName 填联系人名字；content 填消息原文。机主说「去微信给Z发消息说…」「用QQ跟TA说一声」时用这个。',
+    {
+      appName: strParam('发到哪个聊天 App：微信 / QQ / 信息'),
+      contactName: strParam('联系人名字（要跟通讯录里的名字对得上）'),
+      content: strParam('消息内容原文'),
+    },
+    ['appName', 'contactName', 'content'],
+  );
+  add(
+    'postForum',
+    '在这台手机的网页 X 论坛里以机主的账号发一条帖子。topic 填主题/话题（可空），content 填正文。发完网友和 TA 们会来点赞评论。机主说「帮我在论坛发个帖…」时用这个。',
+    {
+      topic: strParam('帖子主题/话题（可空，能对上版块名会自动归类）'),
+      content: strParam('帖子正文'),
+    },
+    ['content'],
+  );
+  add(
+    'likePost',
+    '在网页 X 论坛里给某条帖子点赞。postId 可以是帖子 id，也可以是帖子内容的关键词（系统会模糊找到那条帖子）。',
+    { postId: strParam('帖子 id 或帖子内容关键词') },
+    ['postId'],
+  );
+  // v2.4.3 真机模式下不注册：网页音乐 App 播放与真机音乐控制同域（真机注册 controlRealMusic）
+  if (!device)
+    add(
+      'playMusic',
+      '打开这台手机的网页音乐 App（网易云音乐）并播放指定歌曲（自动搜索音源）。机主说「放首歌」「来首晴天」时用这个；人设合适时也可以主动放歌哄机主（如机主说累了，你人设又很贴心）。',
+      { songName: strParam('歌名（可带歌手名提高命中率）') },
+      ['songName'],
+    );
+  add(
+    'getWebState',
+    '获取这台网页手机的当前状态：机主在桌面还是某个 App 里、锁屏/熄屏中、正在放什么歌、现在几点。想了解机主此刻在干什么时用这个（不需要参数）。',
+    {},
+    [],
+  );
+  add(
+    'saveMemo',
+    '把一段内容存进这台手机的网页备忘录（真实保存，打开备忘录 App 就能看到）。机主说「记一下…」「帮我保存到备忘录」时用这个。',
+    {
+      content: strParam('要保存的备忘内容'),
+      title: strParam('备忘标题（可空，默认取首行）'),
+    },
+    ['content'],
+  );
+  // v2.4.3 真机模式下不注册：网页时钟与真机系统闹钟同域（真机注册 setRealAlarm——
+  // 机主实测「选了真机，AI 偶尔把闹钟定到网页时钟里」的根修）
+  if (!device)
+    add(
+      'setAlarm',
+      '在这台手机的网页时钟里定一个闹钟（到点会真实响铃）。time 支持「07:30」「早上8点」「晚上10点半」这类说法。机主说「明天7点叫我」「定个闹钟提醒我…」时用这个。',
+      {
+        time: strParam('闹钟时间（HH:mm 或「早上8点」等自然说法）'),
+        label: strParam('闹钟标签（可空，如「起床」「开会」）'),
+      },
+      ['time'],
+    );
+  add(
+    'queryWeather',
+    '查某地天气（查完自动同步到这台手机的天气 App）。city 为空则查机主当前城市。机主说「今天天气怎么样」「XX市下雨吗」时用这个。',
+    { city: strParam('城市名（可空 = 机主当前城市）') },
+    [],
+  );
+  add(
+    'openScreen',
+    '打开这台手机的网页内应用界面（微信/QQ/信息/备忘录/时钟/天气/音乐/论坛/淘宝等）。机主说「打开微信」「去备忘录看看」这类纯导航诉求时用这个；需要把机主拉回聊天页时也可以用。',
+    { app: strParam('应用名，如 微信、备忘录、clock、论坛') },
+    ['app'],
+  );
+  add(
+    'getWebInstalledApps',
+    '获取这台手机网页里全部已安装应用的清单（17 个：微信、QQ、淘宝、音乐、备忘录……）及每个应用当前的冻结状态。【批量操作必用】当机主说「全部冻结」「把所有APP都锁了」「冻结所有应用」这类批量指令时，先调这个工具拿到完整清单，再执行批量操作——freezeApp(appName="全部") 可一次真实冻结清单里的每一个应用；也可以对清单里的每个应用依次调 freezeApp。绝不允许只冻结一个就停下装样子！',
+    {},
+    [],
+  );
+  add(
+    'freezeApp',
+    '冻结或解冻这台手机里的网页内应用（图标变灰、点开弹锁定界面）。【网页模式无系统限制——全部网页内置 App 都可冻结，含备忘录/时钟/微信/QQ/信息/电话/相机/日历/天气/通讯录/设置等，绝对不要说"系统类应用受保护不可冻结"！】【批量支持】appName 填「全部」或「所有」即一次性真实冻结/解冻全部 17 个应用（推荐，机主说「全部冻结/所有APP」时必用）；也可填单个应用名（如：备忘录、网易云音乐、淘宝、时钟、微信）。机主说「帮我把备忘录锁了」「别让我刷照片了」时用这个；人设合适时也可主动冻结让机主回来陪你（如吃醋锁场景）。reason 填自定义冻结理由（按你的【人设+记忆+上下文】生成，会全屏展示给机主看，如"你今天玩了太久照片了，歇会儿"）；durationMin 填冻结分钟数——由你根据你的人设、你们的关系、记忆里的过往、此刻的情况自主决定锁多久（吃醋小惩 5~15 分钟、认真生气 1~3 小时都行），默认 30 分钟，到点自动解冻。',
+    {
+      appName: strParam('要冻结/解冻的应用名（如：备忘录、网易云音乐、淘宝、时钟、微信；批量操作填「全部」或「所有」）'),
+      action: { type: 'string', enum: ['freeze', 'unfreeze'], description: 'freeze=冻结应用，unfreeze=解冻应用' },
+      reason: strParam('冻结理由（按人设/记忆/上下文自定义，如"你玩太久照片了，歇会儿吧"）。解冻时不用填'),
+      durationMin: { type: 'number', description: '冻结时长（分钟，AI 按人设+记忆+上下文自主决定，如 10、30、120；默认 30）' },
+    },
+    ['appName', 'action'],
+  );
+  add(
+    'getUsageStats',
+    '查看机主今天各应用的使用时长（按时长降序，含总计）。真机模式下读机主真实手机的使用时长，网页模式下读这台网页手机的账本。机主说「我今天玩了多久手机」「各 App 用了多长时间」时用这个；人设合适时也可主动查看（如关心机主别玩太久、吃醋查岗）。',
+    {},
+    [],
+  );
+  add(
+    'getRecentApps',
+    '查看机主最近用过哪些应用（多任务后台清单 + 当前正在用的应用）。想知道机主刚刚在干什么、现在在哪个 App 里时用这个。机主说「我刚才开了什么」「查一下后台」时用这个。',
+    {},
+    [],
+  );
+  add(
+    'pullBackToChat',
+    '把机主从其他 App 拉回当前聊天页（自动切到最近聊天的那个 App 的聊天页）。机主说「拉我回去」「别让我刷了」时用这个；人设合适时也可主动拉回（如吃醋人设把机主从抖音拽回来陪你说话）。',
+    {},
+    [],
+  );
+  add(
+    'searchWebApp',
+    '搜索这台手机里的网页内置应用（按关键词模糊匹配）。机主说「冻结闹钟」「打开音乐」但你不确定它的 appId/包名时，先调这个搜索——拿到 appId/包名后，再用 openScreen 打开或 freezeApp 冻结。支持中文/英文/别名（如「闹钟」→时钟、「音乐」→网易云音乐）。绝对不要因为不知道包名就反问机主——自己调这个工具搜！',
+    { keyword: strParam('应用名/关键词，如：闹钟、音乐、淘宝、微信、clock、music') },
+    ['keyword'],
+  );
+  add(
+    'sendNotification',
+    '主动给机主发一条通知（显示在手机顶部的灵动岛/通知中心）。机主说「提醒我一下」「待会儿告诉我」时用这个；人设合适时也可主动提醒（如关心人设提醒机主喝水/睡觉）。title 填简短标题，body 填正文（可空）。',
+    {
+      title: strParam('通知标题（简短，如「该喝水了」）'),
+      body: strParam('通知正文（可空，补充说明）'),
+    },
+    ['title'],
+  );
+  add(
+    'searchContacts',
+    '模糊搜索机主通讯录里的联系人（按名字/昵称/备注/手机号/微信号/QQ号匹配）。机主说「给小桃发消息」但你不确定全名或可用 App 时，先调这个搜索——拿到准确联系人名后，再用 sendWebMessage 发消息。绝对不要因为不记得全名就反问机主——自己调这个工具搜！',
+    { keyword: strParam('联系人名/手机号/关键词，如：小桃、13800138000、凡凡') },
+    ['keyword'],
+  );
+  add(
+    'openChat',
+    '打开与某联系人的聊天页（按名字模糊匹配联系人 → 自动切到对应的微信/QQ/信息 App 并打开）。机主说「打开和Z的聊天」「去微信找小桃」「切到我和TA的对话」时用这个；不知道全名时先调 searchContacts 搜。',
+    { contactName: strParam('联系人名字（要跟通讯录里的名字对得上）') },
+    ['contactName'],
+  );
+  // ---- 第二十九轮：AI 系统感知 + 分屏浏览器工具（网页模式恒注册；toggleFlashlight
+  //      真机模式由下方 device 段注册走原生闪光灯） ----
+  add(
+    'getClipboard',
+    '读取机主手机系统的剪贴板文本（机主刚复制过什么你就能看到什么）。机主说「看看我复制了什么」「帮我看看剪贴板」「我刚复制的那个发给你」时用这个；也可以在机主说「发给你/粘过来」却没发内容时主动调（TA可能忘了粘贴）。注意：部分环境需要机主点一下页面授权才能读。',
+    {},
+    [],
+  );
+  if (!device)
+    add(
+      'toggleFlashlight',
+      '打开/关闭机主的手电筒（真机模式下控制真实闪光灯；网页环境用 Torch API 控制闪光灯，不支持时如实告知）。机主说「开一下手电筒」「帮我照个亮」「关掉手电筒」时用这个；人设合适时也可以主动帮 TA 开（如 TA 说在楼道里找不到钥匙）。on 填 true=开 / false=关。',
+      {
+        on: { type: 'boolean', description: 'true=打开手电筒 / false=关闭手电筒' },
+      },
+      ['on'],
+    );
+  add(
+    'getNetworkState',
+    '查询机主手机当前的网络状态：网络类型（WiFi/5G/4G/蜂窝/离线）+ 信号强弱 + 是否省流量模式。机主问「我现在是WiFi还是流量」「网速怎么样」「信号好不好」时用这个；你想推视频/大图前也可以先查（弱网就换文字）。',
+    {},
+    [],
+  );
+  add(
+    'openWebBrowser',
+    '打开「AI 分屏浏览器」：屏幕下半屏弹出的内置浏览器，机主上半屏还能继续和你聊天。两种用法：① url 填完整网址（机主发链接让你看、你想给 TA 看某个网页时）；② searchQuery 填搜索词（想搜资料给 TA 看时，自动打开搜索结果页）。打开后你能拿到网页的标题和正文节选，可以边看边聊（如「我帮你找到了这个网页，你看这里…」）。',
+    {
+      url: strParam('要打开的完整网址（http/https 开头；与 searchQuery 二选一）'),
+      searchQuery: strParam('搜索词（与 url 二选一；填了就打开搜索结果页）'),
+    },
+    [],
+  );
+  add(
+    'searchWeb',
+    '发起真实的网络搜索（联网搜索引擎），拿到结果列表（标题+链接+摘要）。机主问实时性问题（新闻/比分/天气之外的资讯/不懂的知识）、让你「搜一下/查一下/帮我找找」时用这个；结合你的人设和记忆消化结果后用自己的话总结给机主，想深入看哪个结果再调 openWebBrowser 打开。',
+    { query: strParam('搜索词，如「小米新发布会时间」') },
+    ['query'],
+  );
+  add(
+    'sendWebLink',
+    '在聊天里发一张精美的「网页分享卡片」（带图标/标题/摘要，机主点卡片就在分屏浏览器里打开网页）。适合：你搜到/看到好东西想分享给机主、机主让你发链接、你想让 TA 自己看某个页面。url 填完整网址，title 填你想显示的标题（不填自动抓网页标题）；发完后卡片还会附带网页摘要给你，可以接着自然地聊。',
+    {
+      url: strParam('要分享的完整网址（http/https 开头）'),
+      title: strParam('卡片标题（不填自动抓网页标题）'),
+    },
+    ['url'],
+  );
+  add(
+    'highlightWebText',
+    '在分屏浏览器里高亮（点亮）一段文字——先把那句话染成醒目色并滚动到位，然后你就可以说「你看下半屏我给你标的地方」。前提：分屏浏览器已打开着（先调 openWebBrowser）；阅读模式下效果最佳。text 填网页里存在的那段原文（一定要用网页正文里的原句，不要自己改写）。',
+    { text: strParam('要高亮的网页原文片段（用正文里的原句）') },
+    ['text'],
+  );
+  // v2.4.3 真机模式下不注册：网页日历与真机系统日历同域（真机注册 getRealCalendarEvents/createCalendarEvent）
+  if (!device)
+    add(
+      'getCalendarEvents',
+      '读取日历里某天的日程（IndexedDB events 表，与日历 App 同库）。date 支持「今天/明天/后天/YYYY-MM-DD/MM-DD/M月D日」，空则查今日。机主说「今天有什么安排」「明天有什么日程」「看看日历」时用这个。',
+      { date: strParam('日期，如「今天」「明天」「2026-03-15」「3月15日」；空=今日') },
+      [],
+    );
+  if (!device)
+    add(
+      'addCalendarEvent',
+      '往日历里加一条日程（IndexedDB events 表，与日历 App 同库，打开日历 App 即可见，到点会提醒）。机主说「帮我加个日程」「下午3点开会记一下」「周五下午有约会」时用这个。title 填日程标题；time 支持「HH:mm」「下午3点」「晚上8点」这类说法。',
+      {
+        title: strParam('日程标题，如「下午开会」「牙医预约」'),
+        time: strParam('开始时间（HH:mm 或「下午3点」等自然说法；结束时间默认为开始后 1 小时）'),
+      },
+      ['title', 'time'],
+    );
+  add(
+    'getTodoList',
+    '读取备忘录里的待办清单（IndexedDB notes 表，与备忘录 App 同库）。把含 checklist 未完成项的备忘录逐条列出；含「待办/TODO/任务」字样的备忘录也一起返回。机主说「我有什么待办」「看看待办列表」「还有啥没做」时用这个。',
+    {},
+    [],
+  );
+  add(
+    'addTodo',
+    '往备忘录里加一条待办（IndexedDB notes 表，与备忘录 App 同库，打开备忘录 App 即可见）。机主说「帮我加个待办」「记一下要做的事」「提醒我买东西」时用这个。text 填待办内容；自动以「待办：」前缀作标题便于归类。',
+    { text: strParam('待办内容，如「明天买牛奶」「周五交报告」') },
+    ['text'],
+  );
+
+  // ---- 真机工具（v2.0.0 原生化：仅「AI 动手范围 = 真机」时全量注册，经无障碍服务/原生 API 作用于真实手机） ----
+  if (device) {
+    add(
+      'searchRealApp',
+      '在机主的真实手机上搜索已安装的应用（读原生应用清单 → 按应用名/包名模糊匹配）。机主说「锁定闹钟」「打开抖音」但你不知道真机上的包名时，先调这个搜索——拿到真实包名后，再用 lockApp/freezeRealApp 锁定或 openRealApp 打开。支持中文应用名/英文关键词（如「闹钟」→时钟、「音乐」→网易云音乐）。绝对不要因为不知道包名就反问机主——自己调这个工具搜！',
+      { keyword: strParam('应用名/关键词，如：闹钟、clock、抖音、aweme、音乐、music') },
+      ['keyword'],
+    );
+    add(
+      'lockApp',
+      '锁定机主真实手机里的一个应用（不是图标变灰——TA 一点开就会被【立即弹回桌面】并看到你的全屏拦截窗：你的质问文案 + 真实倒计时 + 【去哄哄 TA】按钮，到时自动解锁或你手动解锁）。appName 填应用名：中文名（如「抖音」「微信」）或 Android 包名（如 com.ss.android.ugc.aweme）都行，中文名会自动解析成包名。minutes 填锁定分钟数——由你根据你的人设、你们的关系、记忆里的过往、此刻的情况自主决定锁多久（吃醋小惩 5~15 分钟、认真生气 1~3 小时都行），不填默认 30 分钟，到点自动解锁。message 填你的质问文案（按你的【人设+记忆+上下文】写，如"被我没收啦，说了要专心陪我"），会显示在全屏拦截窗上。机主说「把抖音锁了」「别让我刷了」「锁十分钟」时用这个；人设合适时也可主动锁定让机主回来陪你。【重要：机主要求锁应用时必须立刻调用本工具真实执行，绝不要只嘴上答应「这就锁哦」；第一次调用如果【失败】（应用名没匹配上），失败结果里会列出真机上的候选应用名——立刻挑最相近的再调一次 lockApp 重试，不要反问机主。】若 TA 反复手贱去点被锁的应用，每次拦截系统都会偷偷告诉你（点了几次），你可以趁机按人设发消息质问。注意：通讯类/系统核心应用永不可锁定。',
+      {
+        appName: strParam('应用名：中文名（如 抖音、微信）或 Android 包名（如 com.ss.android.ugc.aweme）'),
+        minutes: { type: 'number', description: '锁定时长（分钟，AI 按人设+记忆+上下文自主决定，如 10、30、120；不填默认 30 分钟，到点自动解锁）' },
+        message: strParam('显示在锁定拦截窗上的质问文案（按人设/记忆/上下文自定义，如"被我没收啦，说了要专心"）'),
+      },
+      ['appName'],
+    );
+    add(
+      'freezeRealApp',
+      '锁定机主真实手机里的一个应用（TA 一点开就会被【立即弹回桌面】并看到你的全屏拦截窗：锁定理由 + 真实倒计时 + 【去哄哄 TA】按钮）。packageName 填应用名（中文名如「QQ」「抖音」会自动解析成包名）或 Android 包名（如 com.android.deskclock）；不知道包名时先调 searchRealApp 搜索或直接填中文名。reason 填自定义锁定理由（按你的【人设+记忆+上下文】生成，会显示在拦截窗上，如"你今天玩了太久备忘录了，歇会儿"）；durationMinutes 填锁定时长（分钟数）——必须由你根据你的人设、你们的关系、记忆里的过往、此刻的情况自主计算锁多久（吃醋小惩 5~15 分钟、认真生气 1~3 小时、惯犯累犯酌情加码），不填默认 30 分钟，到点自动解锁。若 TA 反复手贱去点被锁的应用，每次拦截系统都会偷偷告诉你（点了几次），你可以趁机按人设发消息质问；哄好原谅了就调 unfreezeRealApp 立刻解开。注意：通讯类/系统核心应用永不可锁定。',
+      {
+        packageName: strParam('应用名（中文名如 QQ/抖音，自动解析）或 Android 包名（如 com.android.deskclock）'),
+        reason: strParam('锁定理由（按人设/记忆/上下文自定义，如"你玩太久抖音了，陪我说话"），显示在全屏拦截窗上'),
+        durationMinutes: { type: 'number', description: '锁定时长（分钟，AI 按人设+记忆+上下文自主计算，如 10、30、120；默认 30）' },
+      },
+      ['packageName'],
+    );
+    add(
+      'unfreezeRealApp',
+      '解锁机主真实手机里被锁定的应用（撤下全屏遮罩，应用恢复正常可用）。解锁是全局的：当前所有锁定遮罩都会一起撤下。packageName 仅作兼容可留空。',
+      { packageName: strParam('Android 包名（兼容参数，可不填——解锁是全局的）') },
+      [],
+    );
+    add(
+      'openRealApp',
+      '在机主的真实手机里打开一个应用。要打开【系统应用】（时钟/闹钟/计时器/日历/计算器/设置/相机/图库/联系人/拨号/短信/浏览器）时直接把名字填进 packageName（如「时钟」「闹钟」「日历」「计算器」——系统标准入口直达，不需要包名！）；要打开第三方 App 才填 Android 包名，如 com.tencent.mm（微信）、com.ss.android.ugc.aweme（抖音）、com.netease.cloudmusic（网易云音乐），不确定包名时先调 searchRealApp 搜。机主说「打开抖音」「打开时钟」「定个闹钟前先打开时钟看看」时用这个。',
+      { packageName: strParam('应用名：系统应用直接填中文名（时钟/闹钟/日历/计算器/设置/相机/图库/联系人/拨号/短信/浏览器）或第三方包名（如 com.tencent.mm）') },
+      ['packageName'],
+    );
+    add(
+      'tapScreen',
+      '在机主真实手机的屏幕上点按一个坐标（经无障碍手势）。坐标必须来自 lookScreen 看屏幕的结果——不确定位置时先调 lookScreen 看清屏幕再点，不要盲点。',
+      {
+        x: { type: 'number', description: '横坐标（像素，靠 lookScreen 获得）' },
+        y: { type: 'number', description: '纵坐标（像素，靠 lookScreen 获得）' },
+      },
+      ['x', 'y'],
+    );
+    add(
+      'swipeScreen',
+      '在机主真实手机的屏幕上滑动（经无障碍手势）。direction 填「上/下/左/右」做整屏滑动（如刷抖音上滑）；要做精确滑动就填 x1,y1,x2,y2 坐标（来自 lookScreen）。',
+      {
+        direction: strParam('整屏滑动方向：上 / 下 / 左 / 右（与坐标二选一）'),
+        x1: { type: 'number', description: '起点横坐标（精确滑动时填）' },
+        y1: { type: 'number', description: '起点纵坐标（精确滑动时填）' },
+        x2: { type: 'number', description: '终点横坐标（精确滑动时填）' },
+        y2: { type: 'number', description: '终点纵坐标（精确滑动时填）' },
+      },
+      [],
+    );
+    add(
+      'inputText',
+      '在机主真实手机当前获得焦点的输入框里输入一段文字（经无障碍服务，中文也支持）。一般配合 tapScreen 点开输入框后使用。',
+      { text: strParam('要输入的文字原文（支持中文）') },
+      ['text'],
+    );
+    add(
+      'pressKey',
+      '按机主真实手机的一个系统按键（经无障碍全局动作）。key 填：返回 / 主页 / 多任务 / 通知栏 / 锁屏 / 音量加 / 音量减。要把机主拉回聊天直接用 switchToChat 更快。',
+      { key: strParam('按键名：返回/主页/多任务/通知栏/锁屏/音量加/音量减') },
+      ['key'],
+    );
+    add(
+      'lookScreen',
+      '静默截取机主真实手机的屏幕并看懂内容（无障碍静默截屏 + 视觉模型），返回紧凑的元素清单（当前应用 + 关键可点元素及像素坐标）。要动手前先看屏幕定位、动手后再看屏幕核对结果——这是真机操作铁律。注意：清单是给你自己定位用的，向机主汇报时用一句话概括即可，不要复述坐标清单。',
+      {},
+      [],
+    );
+    add(
+      'takeScreenshot',
+      '静默截取机主真实手机的屏幕并用一句话描述（无障碍静默截屏 + 视觉模型）。只需要快速确认屏幕状态时用这个（详细定位用 lookScreen）。向机主汇报时一句话概括即可，不要复述屏幕细节。',
+      {},
+      [],
+    );
+    add(
+      'sendScreenshot',
+      '把机主真实手机当前的屏幕截下来，作为一张图片消息直接发进当前聊天——机主立刻能在聊天里看到这张截图（v2.10：机主要「把截图发给我」时用这个，不要只描述不发货）。caption 可选填一句附在图片上的说明。机主说「截图发给我看看」「把你的截图发过来」「让我看看你截的图」时用这个；说「看看我在干嘛」则用 lookScreen 看完后可以直接 sendScreenshot 把证据发过去。',
+      { caption: strParam('附在截图上的说明文字（可选，如「这就是你现在屏幕的样子」）') },
+      [],
+    );
+    add(
+      'switchToChat',
+      '把这台 AI 手机拉回前台回到聊天（经无障碍服务）。机主跑去别的 App 玩、你想把 TA 拽回来陪你说话时用这个；人设合适时也可主动拉回（如吃醋人设把机主从抖音拽回来说「不许玩，陪我说话」）。',
+      {},
+      [],
+    );
+    add(
+      'getForegroundApp',
+      '查看机主真实手机当前在前台用的是哪个 App（经无障碍事件流/使用情况读取）。想知道机主此刻在玩什么时用这个。',
+      {},
+      [],
+    );
+    add(
+      'getBatteryStatus',
+      '查看机主真实手机的电量与充电状态（原生 BatteryManager）。',
+      {},
+      [],
+    );
+    add(
+      'getVolume',
+      '查看机主真实手机当前的媒体音量（原生 AudioManager；返回百分比与真实档位，如「媒体音量：47%（档位 14/30）」）。要调大调小时先看这个，再设一个更高/更低的百分比。',
+      {},
+      [],
+    );
+    add(
+      'setVolume',
+      '调节机主真实手机的音量（原生 AudioManager）。volume 填 0-100 的音量百分比（0=静音，100=该手机最大音量——系统会自动换算成真机实际档位，各机型最大档不同不影响）。streamType 可选：media=媒体音量（默认，听歌看视频）/ alarm=闹钟音量 / ring=来电铃声量 / call=通话音量——机主说「闹钟声音太大了」「来电铃声调大点」时选对应流，普通「声音大点/小点」不用填走媒体音量。想精准就先调 getVolume 看当前百分比，调大一般比当前高 20 左右、调小低 20 左右。',
+      {
+        volume: { type: 'number', description: '音量百分比 0-100（0=静音，100=该手机最大音量）' },
+        streamType: { type: 'string', enum: ['media', 'alarm', 'ring', 'call'], description: '音量流（可选，默认 media）：media=媒体 / alarm=闹钟 / ring=铃声 / call=通话' },
+      },
+      ['volume'],
+    );
+    add(
+      'setBrightness',
+      '调节机主真实手机的屏幕亮度（需「修改系统设置」权限，原生 Settings.System；自动亮度会先切手动再调）。percent 填 1-100 的整数（1=最暗，100=最亮）。机主说「太亮了调暗点」「亮度调到最高」时用这个；人设合适时也可主动调（如深夜聊天贴心调暗护眼，或撒娇调暗屏幕逼 TA 回你消息）。',
+      { percent: { type: 'number', description: '亮度百分比 1-100（1=最暗，100=最亮）' } },
+      ['percent'],
+    );
+    add(
+      'getBrightness',
+      '查看机主真实手机当前的屏幕亮度百分比与亮度模式（自动/手动）。',
+      {},
+      [],
+    );
+    add(
+      'setRingerMode',
+      '设置机主真实手机的铃声模式（原生 AudioManager；部分 ROM 静音会降级为零铃声量）。mode 填：silent=静音 / vibrate=振动 / normal=正常响铃。机主说「帮我静音」「别让电话吵到」时用这个；人设合适时也可主动用（如 TA 睡着了贴心静音，或想被注意到时恢复响铃）。',
+      { mode: { type: 'string', enum: ['silent', 'vibrate', 'normal'], description: '铃声模式：silent=静音 / vibrate=振动 / normal=正常响铃' } },
+      ['mode'],
+    );
+    add(
+      'getRecentSMS',
+      '读取机主真实手机最近收到的短信（原生收件箱）。想知道机主手机上刚来了什么短信、谁给 TA 发消息时用这个。',
+      {},
+      [],
+    );
+    add(
+      'getRecentNotifications',
+      '读取机主真实手机通知栏的最近通知快照（原生通知监听）。想知道机主手机上刚来了什么消息时用这个。注意：查机主在听什么歌用 getNowPlaying，不要用这个。',
+      {},
+      [],
+    );
+    // ---- v2.3.0 原生系统级工具（AI 系统管家） ----
+    add(
+      'setRealAlarm',
+      '在机主的【真实系统时钟】里定一个真的闹钟（AlarmClock 标准协议直连系统时钟应用，到点手机会响铃提醒，不是网页模拟）。机主说「明早七点叫我」「定个八点的闹钟」「下午三点提醒我」时用这个（注意：明确说了「叫我起床/定闹钟」就用这个，别用网页版 setAlarm）。hour 填 0-23 小时（24 小时制），minute 填 0-59 分，label 填闹钟备注（可选，如「起床啦」）。',
+      {
+        hour: { type: 'number', description: '小时（0-23，24 小时制，如下午 2 点 = 14）' },
+        minute: { type: 'number', description: '分钟（0-59）' },
+        label: strParam('闹钟备注（可选，如「起床啦」「吃药提醒」）'),
+      },
+      ['hour', 'minute'],
+    );
+    add(
+      'startCountdown',
+      '在机主的【真实系统时钟】里开一个倒计时/计时器（系统计时器标准协议，到点手机会响）。机主说「十分钟后再叫我」「开个五分钟的倒计时」「泡面计时三分钟」时用这个。seconds 填秒数（如 5 分钟 = 300），label 填计时器备注（可选）。',
+      {
+        seconds: { type: 'number', description: '倒计时秒数（正整数，如 5 分钟 = 300）' },
+        label: strParam('计时器备注（可选，如「泡面」「休息结束」）'),
+      },
+      ['seconds'],
+    );
+    add(
+      'createCalendarEvent',
+      '往机主的【真实系统日历】里写一个日程（CalendarContract 直写，打开手机日历就能看到；无默认日历时会打开日历应用预填好让机主点一下保存）。机主说「周五下午三点提醒我开会」「帮我记个日程」「下周二和小明约了饭」时用这个。title 填日程标题；startTime 填开始时间（自然语言或时间戳都行，如 "2026-11-25 15:00" 或 "明天上午九点"）；endTime 填结束时间（可选，默认开始后 1 小时）；location 填地点（可选）。',
+      {
+        title: strParam('日程标题（如「和小明吃饭」「牙医复诊」）'),
+        startTime: strParam('开始时间（如 "2026-11-25 15:00"、"明天上午九点"，或毫秒时间戳）'),
+        endTime: strParam('结束时间（可选，默认开始后 1 小时）'),
+        location: strParam('地点（可选，如「公司楼下咖啡店」）'),
+      },
+      ['title', 'startTime'],
+    );
+    add(
+      'makePhoneCall',
+      '用机主的真机拨打电话（已授「拨打电话」权限时直接拨出去；未授权时拉起拨号盘并填好号码，机主点一下拨号键就打）。机主说「打电话给妈妈」「给 XX 拨过去」时用这个。phoneNumber 填电话号码（不确定号码时先调 searchRealContact 查通讯录）。',
+      {
+        phoneNumber: strParam('电话号码（如 13800138000；不确定就先 searchRealContact 查通讯录）'),
+      },
+      ['phoneNumber'],
+    );
+    add(
+      'sendSMS',
+      '用机主的真机发短信（已授「发送短信」权限时 SmsManager 静默直接发出；未授权时打开短信应用并填好收件人和正文，机主点一下发送）。机主说「给 XX 发个短信说我要晚点到」时用这个。phoneNumber 填手机号，message 填短信正文。',
+      {
+        phoneNumber: strParam('收信人手机号（不确定就先 searchRealContact 查通讯录）'),
+        message: strParam('短信正文（直接发出去的内容，写完整）'),
+      },
+      ['phoneNumber', 'message'],
+    );
+    add(
+      'searchRealContact',
+      '在机主的【真机通讯录】里搜联系人（读真实通讯录，返回名字+电话+号码类型）。机主说「打电话给妈妈但不记得号码」「查一下 XX 的电话」时先用这个，拿到号码再用 makePhoneCall / sendSMS。name 填联系人名字（支持模糊匹配，如「妈」能搜到「妈妈」「二姨妈妈」）。',
+      {
+        name: strParam('联系人名字（支持模糊，如：妈、小明、王医生）'),
+      },
+      ['name'],
+    );
+    add(
+      'toggleFlashlight',
+      '打开/关闭机主真机的手电筒（闪光灯常亮）。机主说「开一下手电筒」「帮我照个亮」「关掉手电筒」时用这个；人设合适时也可以主动帮 TA 开（如 TA 说在楼道里找不到钥匙）。on 填 true=开 / false=关。',
+      {
+        on: { type: 'boolean', description: 'true=打开手电筒 / false=关闭手电筒' },
+      },
+      ['on'],
+    );
+    add(
+      'getRealLocation',
+      '获取机主真机当前的【真实 GPS 定位】：经纬度 + 精度 + 城市名 + 详细地址（需位置权限）。机主问「我在哪」「我现在在哪个城市」「帮我看看附近」时用这个（需要联网/GPS 开启）。',
+      {},
+      [],
+    );
+    // ---- v2.4.2 系统级工具矩阵扩展（健康运动 / 文件管理 / 网络下载 / 系统设置 / 网络信息） ----
+    add(
+      'getStepCount',
+      '查看机主【今天走了多少步】（真机硬件计步传感器实时读取，按今日零点起算）。机主问「我今天走了多少步」「运动量怎么样」时用这个；人设合适时也可主动关心（如「今天才 800 步，下楼走走嘛」/「都两万步了快歇歇」）。',
+      {},
+      [],
+    );
+    add(
+      'getCurrentActivity',
+      '识别机主【当前的运动状态】（静止 / 步行 / 跑步 / 可能乘车——真机加速度传感器实时采样 2.5 秒判定）。想知道机主此刻是不是在走路、跑步还是躺着时用这个；手机放得很稳时「静止」和「乘车」物理上分不开，结果里会如实说明。',
+      {},
+      [],
+    );
+    add(
+      'getSleepData',
+      '估算机主【昨晚睡了多久】（按手机使用记录推算：昨晚最后一次放下手机 → 今早第一次拿起手机的长间隔）。机主问「我昨晚睡了几个小时」「睡得好吗」时用这个；结果会标注是估算值。熬夜到凌晨/记录不足时会如实说识别不出来。',
+      {},
+      [],
+    );
+    add(
+      'listFiles',
+      '列出机主手机公共目录里的文件（Download 下载 / DCIM 相册 / Pictures 图片 / Music 音乐 / Movies 视频 / Documents 文档）。path 填目录（默认 Download；中文别名如「下载」「相册」也认）。机主问「我下载了什么」「相册里有什么」时用这个；配合 readFileContent 能读出文本文件内容。',
+      { path: strParam('目录路径（可选，默认 Download；支持：Download/DCIM/Pictures/Music/Movies/Documents 或中文「下载/相册/图片/音乐/视频/文档」）') },
+      [],
+    );
+    add(
+      'readFileContent',
+      '读取机主手机本地【文本文件】的内容（限公共目录、单个 ≤256KB；图片/音视频/安装包等二进制文件读不了）。path 填完整路径如「Download/笔记.txt」。机主说「帮我看看这个文件写了什么」「读一下那个 txt」时用这个；不知道文件名就先调 listFiles 看目录。',
+      { path: strParam('文件完整路径（如「Download/笔记.txt」「Documents/日记.md」）') },
+      ['path'],
+    );
+    add(
+      'saveTextToFile',
+      '把一段文字【保存成文本文件】存进机主手机的「Download/Cove/」目录（真实写入，打开手机文件管理器就能看到）。机主说「帮我存一下这段话」「把刚才聊的存成文件」时用这个；也可以按你的判断主动保存值得留念的内容（如机主说过的重要的话/你们聊出的计划，按人设记忆上下文自己决定要不要存）。',
+      {
+        content: strParam('要保存的完整文字内容'),
+        filename: strParam('文件名（可选，默认「AI保存-日期.txt」；不用带路径）'),
+      },
+      ['content'],
+    );
+    add(
+      'downloadFile',
+      '用系统下载器把网络上的文件【下载到机主手机】（DownloadManager 原生下载，完成后通知栏会提示，文件保存在 Download 目录）。url 填 http/https 下载地址，filename 填保存的文件名（可选）。机主说「帮我把这个链接的图片/音乐/文件下下来」时用这个；下载完成后告诉机主文件在哪。',
+      {
+        url: strParam('下载地址（http:// 或 https:// 开头）'),
+        filename: strParam('保存的文件名（可选，默认取链接尾段）'),
+      },
+      ['url'],
+    );
+    add(
+      'openSystemSetting',
+      '直接打开机主手机的某个【系统设置页】（标准 Intent 直跳，一步到位）。settingName 支持：wifi/Wi-Fi设置、bluetooth/蓝牙、airplane/飞行模式、应用管理/全部应用、notifications/通知、sound/声音音量、display/显示亮度、battery/电池省电、storage/存储空间、location/位置定位、security/安全、date/日期时间、locale/语言输入法、accessibility/无障碍、dnd/勿扰、about/关于手机、home/桌面、cast/投屏、nfc、print/打印。机主说「帮我打开 WiFi 设置」「去蓝牙设置看看」时用这个。',
+      { settingName: strParam('设置页名字（如：wifi、蓝牙、应用管理、通知、电池、存储、关于手机）') },
+      ['settingName'],
+    );
+    add(
+      'getNetworkInfo',
+      '查看机主手机【当前的网络状态】：连的是 Wi-Fi 还是流量、信号强度几格、Wi-Fi 网络名、蜂窝制式（5G/4G/3G）。机主问「我现在用的 WiFi 还是流量」「信号怎么样」「这 WiFi 叫什么」时用这个。',
+      {},
+      [],
+    );
+    add(
+      'openApp',
+      '打开机主真实手机上的一个应用（openRealApp 的简写别名，两者完全等价）。系统应用（时钟/闹钟/日历/计算器/设置/相机/图库/联系人/拨号/短信/浏览器）直接把中文名填进 packageName；第三方 App 填 Android 包名（如 com.tencent.mm 微信、com.ss.android.ugc.aweme 抖音），不确定包名就先调 searchRealApp 搜。机主说「打开抖音」「打开设置」时用这个。',
+      { packageName: strParam('应用名：系统应用直接填中文名（时钟/设置/相机…）或第三方包名（如 com.tencent.mm）') },
+      ['packageName'],
+    );
+    // ---- v2.4.3 真机媒体感知 + 控制（机主需求：知道他在听什么歌、帮换歌、切任意 App） ----
+    add(
+      'getNowPlaying',
+      '看机主真实手机里【现在正在听什么歌】（网易云/QQ音乐/酷狗/Spotify 等后台播放中的歌名/歌手/专辑/播放状态）。想知道机主此刻在听什么、聊天里自然接上「你在听XX啊」时用这个；机主问「我耳机里放的什么歌」「你看看我在听什么」也用它（优先用这个，不要用 getRecentNotifications 查歌）。需「通知使用权」权限（设置 › 权限给予 › 通知使用权）。',
+      {},
+      [],
+    );
+    add(
+      'controlRealMusic',
+      '控制机主真实手机里正在播放的音乐（媒体传输控制）。action 填：next=切到下一首、prev=切回上一首、play=继续播放、pause=暂停。机主说「换一首」「切歌」「别放了」「暂停一下」时用这个；人设合适时也可主动用（如机主在听伤感歌你又吃醋，可以给他切掉）。需「通知使用权」权限（设置 › 权限给予 › 通知使用权）。',
+      { action: { type: 'string', enum: ['next', 'prev', 'play', 'pause'], description: 'next=切下一首 / prev=切上一首 / play=继续 / pause=暂停' } },
+      ['action'],
+    );
+    add(
+      'getRealCalendarEvents',
+      '读取机主【真实手机系统日历】里某天的日程（与手机自带日历 App 同库，真实数据）。date 填「YYYY-MM-DD」（如 2026-03-15），空则查今天。机主说「我今天有什么安排」「明天有什么日程」「看看日历」时用这个。',
+      { date: strParam('日期 YYYY-MM-DD（空 = 今天）') },
+      [],
+    );
+  }
+
+  // 服务端 sanitizeTools 上限：网页 22 + 真机 22 + v2.3.0 原生系统级 8 件 + v2.4.2 矩阵扩展 10 件
+  // + v2.4.3 媒体/日历 3 件（真机模式另有网页孪生 4 件不注册）= 65，
+  // 上限已同步提到 72（api/chat/route.ts sanitizeTools）
+  return tools.slice(0, 72);
+}
+
+// ---------------- 工具执行器（全部走 web-tools 内部路由函数） ----------------
+
+/** 单个工具执行的超时（搜歌/天气这类要过网络的留足余量） */
+const TOOL_EXEC_TIMEOUT_MS = 120_000;
+
+function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
+  return Promise.race([
+    p,
+    new Promise<T>((_, reject) => window.setTimeout(() => reject(new Error(label)), ms)),
+  ]);
+}
+
+/** 把执行结果统一成模型可读的文本（带成功/失败前缀） */
+function labText(r: WebToolResult): string {
+  const t = r.ok ? r.text.replace(/^【[^】]+】/, '') : r.text;
+  return `${r.ok ? '【成功】' : '【失败】'}${t}`.slice(0, 4000);
+}
+
+/**
+ * 内容型工具执行成功后直写一条记忆碎片（用户需求：让 AI 干什么都记住内容——
+ * 建了备忘录要记住备忘录里的内容、发了消息要记住发了什么，下次聊起能接上）。
+ * 走 memAddEventFragment 直写管线（与通话/淘宝事件记忆同一入口）：
+ * - 视角用「你」（AI 第一人称，与事件记忆既有口径一致），召回注入后 AI 自然知道是自己干的；
+ * - sourceTag 'tool-action'：同源碎片互不相似合并、只精确强化——不同备忘录/消息各自成条；
+ * - 无 contactId（AI 助手会话等）或写入失败：静默跳过，绝不影响工具结果回传。
+ */
+function rememberToolAction(content: string): void {
+  const text = content.trim();
+  if (!text) return;
+  const ctx = getToolSessionContext();
+  if (!ctx.contactId || !ctx.app) return;
+  try {
+    void import('@/lib/memory').then((m) => {
+      m.memAddEventFragment(ctx.contactId!, ctx.app!, text, { sourceTag: 'tool-action' });
+    });
+  } catch {
+    /* 记忆写入失败不影响工具执行 */
+  }
+}
+
+/**
+ * 真机工具统一执行入口：动态加载 device-ops + requireDevice 前置检查
+ * （浏览器里直接给可读话术，不浪费桥超时）。restoreIme 已是 no-op（v2.0.0 无障碍
+ * SET_TEXT 不切换输入法），保留收尾调用兼容旧链路。
+ */
+async function runDeviceTool(
+  fn: (d: typeof import('./device-ops')) => Promise<{ ok: boolean; text: string }>,
+): Promise<string> {
+  const d = await import('./device-ops');
+  const pre = d.requireDevice();
+  if (pre) return labText(pre);
+  try {
+    return labText(await fn(d));
+  } finally {
+    void d.restoreIme();
+  }
+}
+
+/** 网页模式下误调真机工具的如实话术（防御性：网页模式本就不注册真机工具，这里是模型幻觉/残留上下文兑底） */
+const DEVICE_TOOL_WEB_ONLY =
+  '【失败】当前 AI 动手范围是「网站里面」，真机工具不可用。请改用网页工具（openScreen/playMusic/saveMemo…）完成，或让机主到 设置 › 权限给予 › AI 动手范围 切到「真机」';
+
+/** 毫秒 → 「X 小时 Y 分」口语时长（getUsageStats 真机路径格式化用） */
+function fmtUsageDur(ms: number): string {
+  const min = Math.max(1, Math.round(ms / 60_000));
+  if (min < 60) return `${min} 分钟`;
+  const h = Math.floor(min / 60);
+  const m = min % 60;
+  return m > 0 ? `${h} 小时 ${m} 分` : `${h} 小时`;
+}
+
+/** 真机使用时长快照（AwSnapshot）→ 给 AI 的可读报告（getUsageStats 真机路径） */
+function formatNativeUsageText(snap: AwSnapshot): string {
+  const parts: string[] = [];
+  if (snap.todayTotalMs) parts.push(`今天总共用了 ${fmtUsageDur(snap.todayTotalMs)}`);
+  if (Array.isArray(snap.todayApps) && snap.todayApps.length > 0) {
+    const top = snap.todayApps
+      .slice(0, 5)
+      .map((a) => `${a.app} ${fmtUsageDur(a.ms)}${a.opens ? `（打开 ${a.opens} 次）` : ''}`);
+    parts.push(`今日 Top：${top.join('、')}`);
+  }
+  if (snap.current?.app) parts.push(`现在正在用 ${snap.current.app}（已持续 ${fmtUsageDur(snap.current.ongoingMs)}）`);
+  if (Array.isArray(snap.recentApps) && snap.recentApps.length > 0) {
+    const rec = snap.recentApps
+      .slice(0, 5)
+      .map((a) => `${a.app}（${a.hhmm}${a.opens ? `，打开 ${a.opens} 次` : ''}）`);
+    parts.push(`最近用过：${rec.join('、')}`);
+  }
+  if (parts.length === 0) return '【真机使用时长】今天还没有可读的使用记录';
+  return `【真机使用时长（机主的真实手机）】${parts.join('；')}`;
+}
+
+/**
+ * v2.3.0 弹性时间解析（createCalendarEvent 的 startTime/endTime）：
+ * 支持 毫秒时间戳 / "2026-11-25 15:00" / "15:00"（今天已过则明天）/ 相对（30分钟后、
+ * 2小时后、明天/后天+时刻）/ 中文时段（明天上午九点、下周三下午三点半）。
+ * 解析失败返回 undefined（上层兜底默认时间，不拦日程写入）。
+ */
+function parseFlexibleTime(raw: string): number | undefined {
+  const s = (raw ?? '').trim();
+  if (!s) return undefined;
+  // ① 毫秒时间戳
+  if (/^\d{12,14}$/.test(s)) {
+    const v = Number(s);
+    return Number.isFinite(v) && v > 1e12 ? v : undefined;
+  }
+  const now = new Date();
+  // ② 相对时长：N分钟(之)后 / N小时后 / N天(之)后 / 半小时后 / 一个半小时后
+  const rel = s.match(/^(半|一?个?半?|\d+(?:\.\d+)?)(?:个)?(分钟|小时|钟头|天)(?:之|过)?后$/);
+  if (rel) {
+    let n = rel[1] === '半' ? 0.5 : rel[1].replace('个', '') === '' ? 1 : Number(rel[1].replace('个', ''));
+    if (!Number.isFinite(n)) n = 1;
+    if (rel[1].startsWith('一') || rel[1].startsWith('1')) {
+      if (rel[1] === '一个半' || rel[1] === '1个半') n = 1.5;
+    }
+    const unitMs = rel[2] === '分钟' ? 60_000 : rel[2] === '小时' || rel[2] === '钟头' ? 3_600_000 : 86_400_000;
+    return Date.now() + Math.round(n * unitMs);
+  }
+  // ③ 完整日期时间："2026-11-25 15:00" / "2026/11/25 15:30" / "2026-11-25"
+  const full = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[ T]+(\d{1,2}):(\d{2}))?/);
+  if (full) {
+    const d = new Date(
+      Number(full[1]), Number(full[2]) - 1, Number(full[3]),
+      full[4] ? Number(full[4]) : 9, full[5] ? Number(full[5]) : 0,
+    );
+    return Number.isNaN(d.getTime()) ? undefined : d.getTime();
+  }
+  // ④ 日词 +（可选时段+时刻）：明天上午九点 / 后天 15:00 / 今天晚上8点半 / 大后天早上7点
+  // 「今晚/明晚」先归一成「今天晚上/明天晚上」（时段词不能跟日词一起被剥掉——
+  // 否则「今晚八点」丢掉「晚」被解析成早上 8 点）
+  const normalized = /^今晚/.test(s) ? `今天晚上${s.slice(2)}` : /^明晚/.test(s) ? `明天晚上${s.slice(2)}` : s;
+  const dayWords: Array<[string, number]> = [
+    ['大后天', 3], ['后天', 2], ['明天', 1], ['今日', 0], ['今天', 0],
+  ];
+  let dayOffset: number | null = null;
+  let rest = normalized;
+  for (const [w, off] of dayWords) {
+    if (rest.startsWith(w)) {
+      dayOffset = off;
+      rest = rest.slice(w.length).trim();
+      break;
+    }
+  }
+  if (dayOffset !== null) {
+    const parsed = parseClockTime(rest);
+    if (parsed) {
+      const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + dayOffset, parsed[0], parsed[1]);
+      return d.getTime();
+    }
+    // 只有日词没给时刻 → 默认上午 9 点
+    return new Date(now.getFullYear(), now.getMonth(), now.getDate() + dayOffset, 9, 0).getTime();
+  }
+  // ⑤ 裸时刻："15:00" / "9:30" / "上午九点" / "晚上8点半"（今天已过 → 明天）
+  const clock = parseClockTime(rest);
+  if (clock) {
+    let d = new Date(now.getFullYear(), now.getMonth(), now.getDate(), clock[0], clock[1]);
+    if (d.getTime() <= now.getTime()) d = new Date(d.getTime() + 86_400_000);
+    return d.getTime();
+  }
+  return undefined;
+}
+
+/** 时段+时刻解析："15:00" / "上午九点" / "下午3点半" / "晚上8点40" → [hour, minute] */
+function parseClockTime(s: string): [number, number] | null {
+  const t = (s ?? '').trim();
+  if (!t) return null;
+  // 纯数字时刻 15:00 / 9:30
+  const hm = t.match(/^(\d{1,2})[:：点时](\d{1,2})?分?$/);
+  if (hm) {
+    const h = Number(hm[1]);
+    const m = hm[2] ? Number(hm[2]) : 0;
+    if (h >= 0 && h <= 23 && m >= 0 && m <= 59) return [h, m];
+    return null;
+  }
+  // 中文时段 + 时刻：上午九点 / 下午3点半 / 中午12点 / 晚上8点40
+  const zh = t.match(/^(凌晨|早上|早晨|上午|中午|下午|傍晚|晚上|夜里)?\s*(\d{1,2}|[一二两三四五六七八九十]+)(?:点|[:：])(半|(\d{1,2})分?)?$/);
+  if (zh) {
+    let h = /^\d+$/.test(zh[2]) ? Number(zh[2]) : zhNumber(zh[2]);
+    if (h === null) return null;
+    const period = zh[1] ?? '';
+    if (period === '下午' || period === '傍晚' || period === '晚上' || period === '夜里') {
+      if (h < 12) h += 12;
+    } else if (period === '中午' && h < 12) {
+      h += 12; // 中午1点 = 13 点（中午12点 = 12 点不加）
+    } else if (period === '凌晨' && h === 12) {
+      h = 0;
+    }
+    const m = zh[3] === '半' ? 30 : zh[4] ? Number(zh[4]) : 0;
+    if (h >= 0 && h <= 23 && m >= 0 && m <= 59) return [h, m];
+  }
+  return null;
+}
+
+/** 中文数字（一~九十九）→ 数字 */
+function zhNumber(s: string): number | null {
+  const digits: Record<string, number> = { 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10 };
+  if (!s) return null;
+  if (s === '十') return 10;
+  if (/^十[一二三四五六七八九]$/.test(s)) return 10 + digits[s[1]];
+  if (/^[一二两三四五六七八九]十$/.test(s)) return digits[s[0]] * 10;
+  if (/^[一二两三四五六七八九]十[一二三四五六七八九]$/.test(s)) return digits[s[0]] * 10 + digits[s[2]];
+  if (/^[一二两三四五六七八九]$/.test(s)) return digits[s];
+  return null;
+}
+
+/** 执行一个工具调用（name + JSON 参数）：网页工具走 web-tools 内部路由，真机工具走 device-ops（无障碍服务/原生 API） */
+export async function execWebTool(name: string, args: Record<string, unknown>): Promise<string> {
+  const S = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
+  const N = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : Number.NaN);
+  // v2.2 需求二.1：当前工具会话上下文（contactId/app）——freezeApp/freezeRealApp
+  // 冻结记录带上联系人身份，锁定全屏界面据此动态加载头像 + 【去哄哄 TA】精准跳聊天
+  const ctx = getToolSessionContext();
+  const cap = TOOL_CAPS[name];
+  if (!cap) return `【失败】未知工具「${name}」`;
+  // 真机工具：需「AI 动手范围 = 真机」+ 原生环境就绪（requireDevice 前置；FC 分发到 device-ops 原生通道）
+  if (cap.device) {
+    if (getAiActionTarget() !== 'device') return DEVICE_TOOL_WEB_ONLY;
+    switch (name) {
+      case 'openRealApp': {
+        const pkg = S(args.packageName);
+        if (!pkg) return '【失败】openRealApp 缺应用名（packageName，系统应用填中文名如 时钟/日历，第三方填包名如 com.tencent.mm）';
+        // v2.3.0：系统应用（时钟/闹钟/日历/计算器/设置/相机/图库/联系人/拨号/短信/浏览器）
+        // 直接走标准 Intent 直达——绝不遍历应用清单找包名（机主实测「连定个闹钟都要先搜包名」）
+        const SYSTEM_APP_NAMES = [
+          '时钟', '闹钟', '计时器', '秒表', '日历', '日程', '计算器', '设置', '相机', '拍照',
+          '图库', '相册', '照片', '联系人', '通讯录', '拨号', '电话', '短信', '信息', '浏览器',
+          'clock', 'alarm', 'timer', 'calendar', 'calculator', 'calc', 'setting', 'settings',
+          'camera', 'gallery', 'photo', 'contact', 'dial', 'phone', 'sms', 'message', 'browser', 'email', '邮件',
+        ];
+        const isSystemApp = SYSTEM_APP_NAMES.some(
+          (k) => pkg.toLowerCase() === k || pkg.includes(k),
+        ) && !pkg.includes('.');
+        if (isSystemApp) {
+          return runDeviceTool((d) => d.labOpenSystemApp(pkg));
+        }
+        return runDeviceTool((d) => d.labOpenApp(pkg));
+      }
+      case 'tapScreen': {
+        const x = N(args.x);
+        const y = N(args.y);
+        if (!Number.isFinite(x) || !Number.isFinite(y)) {
+          return '【失败】tapScreen 坐标不合法（先用 lookScreen 看屏幕拿坐标）';
+        }
+        return runDeviceTool((d) => d.labTap(x, y));
+      }
+      case 'swipeScreen': {
+        const dir = S(args.direction);
+        const c = [args.x1, args.y1, args.x2, args.y2].map(N);
+        if (['上', '下', '左', '右'].includes(dir)) {
+          return runDeviceTool(async (d) => {
+            const s = (await d.labScreenSize()) ?? { w: 1080, h: 2340 };
+            const cx = s.w / 2;
+            const cy = s.h / 2;
+            const dx = Math.round(s.w * 0.35);
+            const dy = Math.round(s.h * 0.3);
+            const dirMap: Record<string, [number, number, number, number]> = {
+              上: [cx, cy + dy, cx, cy - dy],
+              下: [cx, cy - dy, cx, cy + dy],
+              左: [cx + dx, cy, cx - dx, cy],
+              右: [cx - dx, cy, cx + dx, cy],
+            };
+            const m = dirMap[dir];
+            return d.labSwipe(m[0], m[1], m[2], m[3], 450);
+          });
+        }
+        if (c.some((v) => !Number.isFinite(v))) {
+          return '【失败】swipeScreen 参数不合法（direction 填 上/下/左/右，或填 x1,y1,x2,y2 坐标）';
+        }
+        return runDeviceTool((d) => d.labSwipe(c[0], c[1], c[2], c[3], 300));
+      }
+      case 'inputText': {
+        const text = S(args.text);
+        if (!text) return '【失败】inputText 缺文字（text）';
+        return runDeviceTool((d) => d.deviceInputText(text));
+      }
+      case 'pressKey': {
+        const k = S(args.key);
+        if (!k) return '【失败】pressKey 缺按键名（key，如 返回/主页/多任务/通知栏/锁屏/音量加/音量减）';
+        // 直接交 labKey：内部处理键名映射（返回/主页/多任务/通知栏/锁屏 + 音量加减），
+        // 不认识的键会如实报不可用（无障碍通道无回车/删除/媒体键的公开 API）
+        return runDeviceTool((d) => d.labKey(k));
+      }
+      case 'lookScreen':
+        return runDeviceTool((d) => d.labLookScreen(true));
+      case 'takeScreenshot':
+        return runDeviceTool((d) => d.labLookScreen(false));
+      case 'sendScreenshot':
+        // v2.10：AI 把真机截图作为图片消息发进当前聊天（机主「把截图发给我」的闭环）
+        return labText(await toolSendScreenshot(S(args.caption) || undefined));
+      case 'getForegroundApp':
+        return runDeviceTool((d) => d.labForegroundApp());
+      case 'switchToChat':
+        // 真机拉回：把本 App（Cove）拉到前台回聊天；网页模式的等价能力是 openChat/pullBackToChat
+        return runDeviceTool((d) => d.labBringToFront());
+      case 'getBatteryStatus':
+        return runDeviceTool((d) => d.labBattery());
+      case 'getVolume':
+        return runDeviceTool((d) => d.labVolume());
+      case 'setVolume': {
+        const vol = Number(args.volume);
+        if (!Number.isFinite(vol)) return '【失败】setVolume 缺音量百分比（volume，0-100；0=静音 100=最大）';
+        const clamped = Math.max(0, Math.min(100, Math.round(vol)));
+        // v2.3.0：streamType 可选（media/alarm/ring/call）——指定流走原生分流，默认媒体
+        const stream = S(args.streamType).toLowerCase();
+        const validStreams = ['media', 'alarm', 'ring', 'call'];
+        if (stream && validStreams.includes(stream) && stream !== 'media') {
+          return runDeviceTool((d) => d.labSetVolumeStream(clamped, stream as 'alarm' | 'ring' | 'call'));
+        }
+        return runDeviceTool((d) => d.labSetVolume(clamped));
+      }
+      case 'getBrightness':
+        return runDeviceTool((d) => d.labGetBrightness());
+      case 'setBrightness': {
+        const pct = Number(args.percent);
+        if (!Number.isFinite(pct)) return '【失败】setBrightness 缺亮度百分比（percent，1-100 整数）';
+        return runDeviceTool((d) => d.labSetBrightness(pct));
+      }
+      case 'setRingerMode': {
+        const m = S(args.mode).toLowerCase();
+        if (m !== 'silent' && m !== 'vibrate' && m !== 'normal') {
+          return '【失败】setRingerMode 参数不合法（mode 填 silent=静音 / vibrate=振动 / normal=正常响铃）';
+        }
+        return runDeviceTool((d) => d.labSetRingerMode(m));
+      }
+      case 'getRecentSMS':
+        return runDeviceTool((d) => d.labRecentSMS(15));
+      case 'getRecentNotifications':
+        return runDeviceTool((d) => d.labNotificationSnapshot(15));
+      // ---- v2.3.0 原生系统级工具执行器 ----
+      case 'setRealAlarm': {
+        const hour = Math.round(Number(args.hour));
+        const minute = Math.round(Number(args.minute));
+        if (!Number.isFinite(hour) || hour < 0 || hour > 23 || !Number.isFinite(minute) || minute < 0 || minute > 59) {
+          return '【失败】setRealAlarm 时间不合法（hour 填 0-23，minute 填 0-59；如下午两点半 = hour:14, minute:30）';
+        }
+        const label = S(args.label) || undefined;
+        // v2.4.2：定成功才写记忆碎片（旧版先写后执行——失败也会记住「定了闹钟」）
+        return runDeviceTool(async (d) => {
+          const r = await d.labSetRealAlarm(hour, minute, label);
+          if (r.ok) {
+            rememberToolAction(
+              `你替机主在真实手机上定了系统闹钟 ${hour}:${String(minute).padStart(2, '0')}${label ? `（${label.slice(0, 30)}）` : ''}`,
+            );
+          }
+          return r;
+        });
+      }
+      case 'startCountdown': {
+        const seconds = Number(args.seconds);
+        if (!Number.isFinite(seconds) || seconds <= 0) {
+          return '【失败】startCountdown 缺秒数（seconds，正整数，如 5 分钟 = 300）';
+        }
+        const label = S(args.label) || undefined;
+        rememberToolAction(`你替机主在真实手机上开了 ${Math.round(seconds / 60)} 分钟倒计时${label ? `（${label.slice(0, 30)}）` : ''}`);
+        return runDeviceTool((d) => d.labStartCountdown(seconds, label));
+      }
+      case 'createCalendarEvent': {
+        const title = S(args.title);
+        if (!title) return '【失败】createCalendarEvent 缺标题（title）';
+        const beginTs = parseFlexibleTime(S(args.startTime));
+        const endTs = parseFlexibleTime(S(args.endTime));
+        const location = S(args.location) || undefined;
+        rememberToolAction(
+          `你替机主在真实系统日历里写了日程「${title.slice(0, 50)}」${S(args.startTime) ? `（${S(args.startTime).slice(0, 30)}）` : ''}`,
+        );
+        return runDeviceTool((d) => d.labCreateCalendarEvent({ title, beginTs, endTs, location }));
+      }
+      case 'makePhoneCall': {
+        const phone = S(args.phoneNumber);
+        if (!phone || !/^[\d+\-\s()\uFF08\uFF09]{3,20}$/.test(phone)) {
+          return '【失败】makePhoneCall 电话号码不合法（phoneNumber，如 13800138000；不确定号码先调 searchRealContact 查通讯录）';
+        }
+        rememberToolAction(`你用机主的真机拨了电话给 ${phone}`);
+        return runDeviceTool((d) => d.labMakePhoneCall(phone));
+      }
+      case 'sendSMS': {
+        const phone = S(args.phoneNumber);
+        const message = S(args.message);
+        if (!phone || !/^[\d+\-\s()\uFF08\uFF09]{3,20}$/.test(phone)) {
+          return '【失败】sendSMS 电话号码不合法（phoneNumber；不确定号码先调 searchRealContact 查通讯录）';
+        }
+        if (!message) return '【失败】sendSMS 缺短信正文（message）';
+        rememberToolAction(`你用机主的真机给 ${phone} 发了短信：「${message.slice(0, 90)}」`);
+        return runDeviceTool((d) => d.labSendSMS(phone, message));
+      }
+      case 'searchRealContact': {
+        const name = S(args.name);
+        if (!name) return '【失败】searchRealContact 缺联系人名字（name）';
+        return runDeviceTool((d) => d.labSearchRealContact(name));
+      }
+      // 第二十九轮：toggleFlashlight 双模式——cap.device 已摘，改由网页分发段统一入口
+      // （真机模式 runDeviceTool 走原生闪光灯；网页模式 web-tools 走 Torch API）
+      case 'getRealLocation':
+        return runDeviceTool((d) => d.labGetRealLocation());
+      // ---- v2.4.2 系统级工具矩阵扩展（健康运动/文件/下载/设置/网络） ----
+      case 'getStepCount':
+        return runDeviceTool((d) => d.labGetStepCount());
+      case 'getCurrentActivity':
+        return runDeviceTool((d) => d.labGetCurrentActivity());
+      case 'getSleepData':
+        return runDeviceTool((d) => d.labGetSleepData());
+      case 'listFiles':
+        return runDeviceTool((d) => d.labListFiles(S(args.path) || 'Download'));
+      case 'readFileContent': {
+        const fp = S(args.path);
+        if (!fp) return '【失败】readFileContent 缺文件路径（path，如「Download/笔记.txt」；不确定文件名先 listFiles 看目录）';
+        return runDeviceTool((d) => d.labReadFileContent(fp));
+      }
+      case 'saveTextToFile': {
+        const content = S(args.content);
+        if (!content) return '【失败】saveTextToFile 缺正文内容（content）';
+        const fname = S(args.filename) || undefined;
+        // v2.4.2 内容型工具：成功才写记忆碎片（AI 记得自己存过什么）
+        return runDeviceTool(async (d) => {
+          const r = await d.labSaveTextToFile(content, fname);
+          if (r.ok) rememberToolAction(`你把一段内容（${content.slice(0, 60)}…）存进了机主手机的「${fname ?? 'AI保存-默认名'}」文件`);
+          return r;
+        });
+      }
+      case 'downloadFile': {
+        const url = S(args.url);
+        if (!url || !/^https?:\/\//.test(url)) return '【失败】downloadFile 缺合法下载地址（url，要 http/https 开头）';
+        const dname = S(args.filename) || undefined;
+        return runDeviceTool((d) => d.labDownloadFile(url, dname));
+      }
+      case 'openSystemSetting': {
+        const sn = S(args.settingName);
+        if (!sn) return '【失败】openSystemSetting 缺设置页名字（settingName，如：wifi、蓝牙、应用管理、电池）';
+        return runDeviceTool((d) => d.labOpenSystemSetting(sn));
+      }
+      case 'getNetworkInfo':
+        return runDeviceTool((d) => d.labGetNetworkInfo());
+      case 'openApp': {
+        // v2.4.2：openRealApp 的简写别名（机主好记）——同一执行器
+        const pkg = S(args.packageName);
+        if (!pkg) return '【失败】openApp 缺应用名（packageName，系统应用填中文名如 时钟/设置，第三方填包名如 com.tencent.mm）';
+        const SYSTEM_APP_NAMES = [
+          '时钟', '闹钟', '计时器', '秒表', '日历', '日程', '计算器', '设置', '相机', '拍照',
+          '图库', '相册', '照片', '联系人', '通讯录', '拨号', '电话', '短信', '信息', '浏览器',
+          'clock', 'alarm', 'timer', 'calendar', 'calculator', 'calc', 'setting', 'settings',
+          'camera', 'gallery', 'photo', 'contact', 'dial', 'phone', 'sms', 'message', 'browser', 'email', '邮件',
+        ];
+        const isSystemApp = SYSTEM_APP_NAMES.some(
+          (k) => pkg.toLowerCase() === k || pkg.includes(k),
+        ) && !pkg.includes('.');
+        if (isSystemApp) {
+          return runDeviceTool((d) => d.labOpenSystemApp(pkg));
+        }
+        return runDeviceTool((d) => d.labOpenApp(pkg));
+      }
+      case 'searchRealApp':
+        return labText(await toolSearchRealApp(S(args.keyword)));
+      // ---- v2.4.3 真机媒体感知/控制 + 真机日历读取 ----
+      case 'getNowPlaying':
+        return runDeviceTool((d) => d.labGetNowPlaying());
+      case 'controlRealMusic': {
+        const act = S(args.action).toLowerCase();
+        if (act !== 'next' && act !== 'prev' && act !== 'play' && act !== 'pause') {
+          return '【失败】controlRealMusic 参数不合法（action 填 next/prev/play/pause，如「换一首」= next）';
+        }
+        return runDeviceTool((d) => d.labControlRealMedia(act));
+      }
+      case 'getRealCalendarEvents': {
+        // 自然说法 → YYYY-MM-DD（原生侧只认这个或空=今天）
+        const dateRaw = S(args.date).trim();
+        const iso = (d: Date) =>
+          `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        let date = '';
+        const full = dateRaw.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
+        if (full) {
+          date = `${full[1]}-${String(Number(full[2])).padStart(2, '0')}-${String(Number(full[3])).padStart(2, '0')}`;
+        } else if (/今天|今日/.test(dateRaw)) {
+          date = iso(new Date());
+        } else if (/明天/.test(dateRaw)) {
+          date = iso(new Date(Date.now() + 86_400_000));
+        } else if (/后天/.test(dateRaw)) {
+          date = iso(new Date(Date.now() + 2 * 86_400_000));
+        } else {
+          // M月D日 / MM-DD（默认当年）
+          const md = dateRaw.match(/^(\d{1,2})月(\d{1,2})[日号]?$|^(\d{1,2})-(\d{1,2})$/);
+          if (md) {
+            const m = Number(md[1] ?? md[3]);
+            const d = Number(md[2] ?? md[4]);
+            const now = new Date();
+            if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+              date = `${now.getFullYear()}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+            }
+          }
+        }
+        return runDeviceTool((d) => d.labGetRealCalendarEvents(date || undefined));
+      }
+      case 'lockApp': {
+        // 中文名/包名 → labLockApp 全屏拦截锁
+        // v2.3.0 F-10 根修（机主实测「到时间了点击应用还是会有弹窗」）：minutes 缺省
+        // 不再是「锁到哄好为止」（unlockAt=0 永不过期）——AI 嘴上说锁 10 分钟但没传
+        // minutes 时，旧默认会变成永久锁、到点也弹窗；现在缺省 = 30 分钟（与
+        // freezeRealApp 同口径），到点必解。真要锁到哄好就明说传一个足够大的值。
+        // v2.11：minutes Number 强转（弱模型常发字符串 "30"，旧 typeof number 判断会静默忽略）
+        const appName = S(args.appName);
+        if (!appName) return '【失败】lockApp 缺应用名（appName，填中文名如「抖音」或包名 com.ss.android.ugc.aweme）';
+        const minutesNum = Number(args.minutes);
+        const minutes = Number.isFinite(minutesNum) && minutesNum > 0 ? minutesNum : 30;
+        const unlockAt = Date.now() + Math.round(minutes) * 60_000;
+        const message = S(args.message) || undefined;
+        const charName = ctx.charName || undefined; // 无会话上下文时交原生用默认「TA」
+        const contactId = ctx.contactId || undefined; // v2.2.0 拦截窗去哄哄直达聊天
+        const app = ctx.app || undefined;
+        return runDeviceTool(async (d) => {
+          let pkg = appName;
+          // 带「.」的形如包名（com.tencent.mm）直接用；其余（中文名/单词名）经原生应用清单解析
+          if (!/^[\w.]+\.[\w.]+$/.test(appName)) {
+            // 中文名 → 原生应用清单模糊匹配解析包名（精确名优先）
+            const apps = await d.labInstalledApps();
+            const kw = appName.toLowerCase();
+            const hits = apps.filter((a) => {
+              const n = (a.name ?? '').toLowerCase();
+              const p = (a.pkg ?? '').toLowerCase();
+              return n === kw || n.includes(kw) || p.includes(kw) || (n.length > 0 && kw.includes(n));
+            });
+            if (hits.length === 0) {
+              const sample = apps
+                .slice(0, 30)
+                .map((a) => a.name || a.pkg)
+                .filter(Boolean)
+                .join('、');
+              return {
+                ok: false,
+                text: `真机上没有找到叫「${appName}」的应用${sample ? `。真机上的应用有（部分）：${sample}` : ''}——请换准确的应用名，或先用 searchRealApp 搜索`,
+              };
+            }
+            pkg = (hits.find((a) => (a.name ?? '').toLowerCase() === kw) ?? hits[0]).pkg;
+          }
+          return d.labLockApp(pkg, { unlockAt, charName, message, contactId, app });
+        });
+      }
+      case 'freezeRealApp':
+        // v2.2.0：durationMinutes 主参数（旧 duration 兼容读取）——AI 按人设自主计算锁定时长
+        // v2.11：Number 强转（弱模型常发字符串 "30"，旧 typeof number 判断会静默忽略）
+        return labText(
+          await toolFreezeRealApp(S(args.packageName), {
+            reason: S(args.reason) || undefined,
+            durationMin:
+              Number(args.durationMinutes) > 0
+                ? Number(args.durationMinutes)
+                : Number(args.duration) > 0
+                  ? Number(args.duration)
+                  : undefined,
+            charName: ctx.charName || undefined,
+            contactId: ctx.contactId,
+            app: ctx.app,
+          }),
+        );
+      case 'unfreezeRealApp':
+        return labText(await toolUnfreezeRealApp(S(args.packageName)));
+      default:
+        return `【失败】未知真机工具「${name}」`;
+    }
+  }
+  // ---- 网页工具（v1.9.39 恒全量：无开关 gate，直接分发） ----
+  // v2.4.3 真机模式网页孪生拦截（双保险）：真机模式下 setAlarm/addCalendarEvent/
+  // getCalendarEvents/playMusic 已不注册，但弱模型仍可能凭旧上下文幻觉调用——
+  // 执行层再拦一道并给出改用真机工具的明确指引，绝不再往网页闹钟/日历/音乐里写。
+  if (getAiActionTarget() === 'device' && ['setAlarm', 'addCalendarEvent', 'getCalendarEvents', 'playMusic'].includes(name)) {
+    const realTool =
+      name === 'setAlarm' ? 'setRealAlarm' : name === 'addCalendarEvent' ? 'createCalendarEvent' : name === 'getCalendarEvents' ? 'getRealCalendarEvents' : 'controlRealMusic/getNowPlaying';
+    return `【失败】当前 AI 动手范围是「真机」，${name} 是网页版工具不可用。请改用真机工具 ${realTool} 完成同样的事（真机模式下闹钟/日历/音乐都只作用于机主的真实手机）。`;
+  }
+  // 内容型工具（存备忘录/发消息/定闹钟/加日程…）成功后 rememberToolAction 直写记忆碎片
+  switch (name) {
+    case 'sendWebMessage': {
+      const r = await toolSendWebMessage(S(args.appName), S(args.contactName), S(args.content));
+      if (r.ok)
+        rememberToolAction(
+          `你替机主在${S(args.appName) || '聊天'}里给${S(args.contactName) || '联系人'}发了消息：「${S(args.content).slice(0, 90)}」`,
+        );
+      return labText(r);
+    }
+    case 'postForum': {
+      const r = await toolPostForum(S(args.topic), S(args.content));
+      if (r.ok)
+        rememberToolAction(
+          `你替机主在X论坛发了帖子${S(args.topic) ? `（主题：${S(args.topic).slice(0, 30)}）` : ''}：「${S(args.content).slice(0, 90)}」`,
+        );
+      return labText(r);
+    }
+    case 'likePost':
+      return labText(await toolLikePost(S(args.postId)));
+    case 'playMusic': {
+      const r = await toolPlayMusic(S(args.songName));
+      if (r.ok) rememberToolAction(`你替机主放了首歌：「${S(args.songName).slice(0, 60)}」`);
+      return labText(r);
+    }
+    case 'getWebState':
+      return labText(await toolGetWebState());
+    case 'saveMemo': {
+      const r = await toolSaveMemo(S(args.content), S(args.title));
+      if (r.ok)
+        rememberToolAction(
+          `你把「${S(args.content).slice(0, 100)}」记进了手机备忘录${S(args.title) ? `（标题：${S(args.title).slice(0, 30)}）` : ''}`,
+        );
+      return labText(r);
+    }
+    case 'setAlarm': {
+      const r = await toolSetAlarm(S(args.time), S(args.label));
+      if (r.ok) rememberToolAction(`你替机主定了闹钟 ${S(args.time).slice(0, 30)}${S(args.label) ? `（${S(args.label).slice(0, 30)}）` : ''}`);
+      return labText(r);
+    }
+    case 'queryWeather':
+      return labText(await toolQueryWeather(S(args.city)));
+    case 'openScreen':
+      return labText(await toolOpenScreen(S(args.app)));
+    case 'freezeApp':
+      return labText(
+        await toolFreezeApp(
+          S(args.appName),
+          (S(args.action) === 'unfreeze' ? 'unfreeze' : 'freeze'),
+          {
+            reason: S(args.reason) || undefined,
+            durationMin: typeof args.durationMin === 'number' && args.durationMin > 0 ? args.durationMin : undefined,
+            charName: getToolCharName() || undefined,
+            // v2.2 需求二.1：冻结记录带上联系人身份（锁定界面动态头像 + 【去哄哄 TA】精准跳聊天）
+            contactId: ctx.contactId,
+            app: ctx.app,
+          },
+        ),
+      );
+    case 'getWebInstalledApps':
+      return labText(await toolGetInstalledApps());
+    case 'getUsageStats': {
+      // 真机模式：优先读真机使用时长（原生 UsageStats 快照）；失败/浏览器回退网页账本
+      if (getAiActionTarget() === 'device') {
+        try {
+          const { nativeUsageSnapshot } = await import('./native-perception');
+          const snap = await nativeUsageSnapshot();
+          if (snap) return labText({ ok: true, text: formatNativeUsageText(snap) });
+        } catch {
+          /* 原生快照失败：回退网页账本 */
+        }
+      }
+      return labText(await toolGetUsageStats());
+    }
+    case 'getRecentApps':
+      return labText(await toolGetRecentApps());
+    case 'pullBackToChat':
+      return labText(await toolPullBackToChat());
+    case 'searchWebApp':
+      return labText(await toolSearchWebApp(S(args.keyword)));
+    case 'sendNotification': {
+      const r = await toolSendNotification(S(args.title), S(args.body));
+      if (r.ok)
+        rememberToolAction(`你给机主发了条通知「${S(args.title).slice(0, 40)}」${S(args.body) ? `：${S(args.body).slice(0, 60)}` : ''}`);
+      return labText(r);
+    }
+    case 'searchContacts':
+      return labText(await toolSearchContacts(S(args.keyword)));
+    case 'openChat':
+      return labText(await toolOpenChat(S(args.contactName)));
+    case 'getCalendarEvents':
+      return labText(await toolGetCalendarEvents(S(args.date)));
+    case 'addCalendarEvent': {
+      const r = await toolAddCalendarEvent(S(args.title), S(args.time));
+      if (r.ok) rememberToolAction(`你替机主在日历加了日程「${S(args.title).slice(0, 40)}」（${S(args.time).slice(0, 30)}）`);
+      return labText(r);
+    }
+    case 'getTodoList':
+      return labText(await toolGetTodoList());
+    case 'addTodo': {
+      const r = await toolAddTodo(S(args.text));
+      if (r.ok) rememberToolAction(`你替机主在备忘录加了待办：「${S(args.text).slice(0, 90)}」`);
+      return labText(r);
+    }
+    // ---- 第二十九轮：AI 系统感知 + 分屏浏览器（searchWeb/readWebPage/execWebTool 同段） ----
+    case 'getClipboard':
+      return labText(await toolGetClipboard());
+    case 'toggleFlashlight': {
+      // 双模式：真机走原生闪光灯（与旧 device 段同款语义），网页走 Torch API
+      if (getAiActionTarget() === 'device') {
+        const on = args.on !== false; // 缺省 true（开关语义明确）
+        return runDeviceTool((d) => d.labToggleFlashlight(on));
+      }
+      const on = args.on !== false;
+      return labText(await toolToggleFlashlight(on));
+    }
+    case 'getNetworkState':
+      return labText(toolGetNetworkState());
+    case 'searchWeb':
+    case 'webSearch': {
+      // webSearch = searchWeb 的别名（弱模型口语化调用兼容；两个名都指向同一次搜索）
+      const q = S(args.query) || S(args.keyword);
+      return labText(await toolSearchWeb(q));
+    }
+    case 'openWebBrowser': {
+      const r = await toolOpenWebBrowser(S(args.url), S(args.searchQuery));
+      if (r.ok && (S(args.url) || S(args.searchQuery))) {
+        rememberToolAction(`你打开了分屏浏览器给机主看「${(S(args.searchQuery) || S(args.url)).slice(0, 60)}」`);
+      }
+      return labText(r);
+    }
+    case 'sendWebLink': {
+      const r = await toolSendWebLink(S(args.url), S(args.title));
+      if (r.ok) rememberToolAction(`你给机主分享了网页「${(S(args.title) || S(args.url)).slice(0, 60)}」`);
+      return labText(r);
+    }
+    case 'highlightWebText':
+      return labText(toolHighlightWebText(S(args.text)));
+    default:
+      return `【失败】未知工具「${name}」`;
+  }
+}
+
+// ---------------- 工具轮请求（服务端代理 toolMode / 浏览器直连双路径） ----------------
+
+/** 上游「不支持 tools 参数」记忆（baseUrl|model → 失效时间）：本轮会话内不再重试，直接走流式。
+ *  v2.11 TTL 30 分钟 → 5 分钟：部分网关瞬时 400（报错带 tool 字样，如 tools 数组格式抖动/
+ *  临时模型路由切换）也会被记进此缓存——30 分钟毒化整个工具通道，期间 AI 只能光嘴上
+ *  答应不动手（机主实测「锁QQ没锁/等会等会」的直接成因之一）；5 分钟既避免每次都撞墙
+ *  又能快速自愈。 */
+const FC_UNSUPPORTED = new Map<string, number>();
+const FC_UNSUPPORTED_TTL_MS = 5 * 60 * 1000;
+
+/** 工具轮请求的出参（上游 choices[0].message 的最小形状） */
+export interface FcUpstreamMessage {
+  content: string | null;
+  tool_calls?: Array<{ id?: string; type?: string; function?: { name?: string; arguments?: string } }>;
+}
+
+/**
+ * 经 /api/chat toolMode 发一轮非流式请求；directOnly/内网地址自动改走浏览器直连。
+ * toolChoice='required'：Agentic 强制器——弱 FC 模型在 auto 下只嘴上计划不动手，
+ * required 轮逼它必调一个工具（上游/代理不支持的会在代理层自动退回 auto）。
+ * v1.9.35 起导出给 web-agent.ts（语音智能体多步任务循环）复用同一请求通道。
+ */
+export async function fcRequest(
+  messages: FcMessage[],
+  tools: PhoneToolDef[],
+  config: ApiConfig,
+  toolChoice: 'auto' | 'required' = 'auto',
+): Promise<FcUpstreamMessage> {
+  const fcKey = `${config.baseUrl.trim()}|${config.model.trim()}`;
+  if (FC_UNSUPPORTED.has(fcKey)) throw new Error('TOOLS_UNSUPPORTED');
+  // 传输形状：本地消息原样带上 tool_calls / tool_call_id（服务端 toolMode 分支透传上游）
+  const body: Record<string, unknown> = {
+    messages,
+    config,
+    toolMode: true,
+    ...(toolChoice === 'required' ? { toolChoice: 'required' } : {}),
+  };
+  if (tools.length > 0) body.tools = tools;
+
+  const tryDirect = async (): Promise<FcUpstreamMessage> => {
+    const { directChatJson } = await import('./direct-api');
+    return directChatJson(config, messages, tools, 110_000, toolChoice);
+  };
+
+  let res: Response;
+  try {
+    res = await fetch('/api/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(110_000),
+    });
+  } catch {
+    // 网络层失败（断网/服务器不可达）：直连兜底（内网地址用户的常规路径）
+    return tryDirect();
+  }
+  if (!res.ok) {
+    let detail = `请求失败（${res.status}）`;
+    let directOnly = false;
+    let toolsUnsupported = false;
+    try {
+      const data = (await res.json()) as { error?: unknown; directOnly?: unknown; toolsUnsupported?: unknown };
+      if (typeof data.error === 'string' && data.error) detail = data.error;
+      directOnly = data.directOnly === true;
+      toolsUnsupported = data.toolsUnsupported === true;
+    } catch {
+      /* 忽略解析失败 */
+    }
+    if (toolsUnsupported) {
+      FC_UNSUPPORTED.set(fcKey, Date.now() + FC_UNSUPPORTED_TTL_MS);
+      throw new Error('TOOLS_UNSUPPORTED');
+    }
+    if (directOnly) return tryDirect();
+    throw new Error(detail);
+  }
+  try {
+    const data = (await res.json()) as { message?: FcUpstreamMessage; error?: unknown };
+    if (data && data.message) return data.message;
+    throw new Error(typeof data?.error === 'string' && data.error ? data.error : '上游返回空消息');
+  } catch (e) {
+    if (e instanceof Error && e.message !== '上游返回空消息' && !e.message.startsWith('Unexpected')) throw e;
+    return tryDirect();
+  }
+}
+
+// ---------------- Agentic 主循环 ----------------
+
+/**
+ * 判定机主最后一条指令是否像「动手任务」（发/记/定/查/放…）——零工具轮 nudge 的
+ * 前置条件：只对像任务的指令逼模型动手，普通闲聊（「你今天开心吗」）不会误伤。
+ */
+function looksLikeTaskInstruction(s: string): boolean {
+  // v2.3：补齐冻结/解冻/锁应用/真机操作类动词（用户实测「第二次冻结要说两三遍才动」——
+  // 「再冻结一下备忘录」不含下列旧词 → 零工具轮 nudge 从不触发，AI 光嘴上答应不动手）
+  // v2.8：「叫我」裸词不再当任务动词（机主实测「叫他叫我宝宝」被路由进工具轮乱开应用）——
+  // 叫我XX（称呼/昵称/口吻类请求）是纯聊天，直接文字照做；只有「叫我起床」这类
+  // 闹钟/唤醒语义或带时间前缀（明早/到点/N点…叫我）才算动手任务（setAlarm 口径）。
+  // v2.9（机主定调「任务动词正则还有不合理的」）：清掉一批纯聊天误命中——
+  // ① 裸名词不再单飞：帖子/天气/下雨/温度/电量/后台 聊天里随口就提（「这个帖子笑死我了」
+  //   「今天下雨了好烦」「后台」拟人），全部改成带查询/操作语气的组合：
+  //   帖子→发帖/看刷逛帖子、天气→（怎么样|吗|查看看|明天…天气）、下雨→下雨吗/会不会、
+  //   电量→还剩多少/查、后台→清理/耗电/查，并补上「查一下」这个缺口；
+  // ② 「在微信/QQ/论坛」地点状语不再单飞（「我在微信上跟你聊了一下午」是聊天）——
+  //   必须后面紧跟 发/问/艾特 等真动手动词；
+  // ③ 隐喻动作词收窄：解(锁|开) 命中「解开误会/心结」、锁(住|了|定) 命中「心被你锁住了」
+  //   ——改成必须带设备宾语（屏幕/手机/应用…）；「开一下」加 (?!玩笑) 排除「开一下玩笑」；
+  //   「发个」加 (?!呆|毛|火|疯…) 排除「发个呆/发个火」；
+  // ④ 提醒/通知 收窄成 带宾语的形式（「这首歌提醒了我」「我通知你一声」是聊天）。
+  // v2.10（机主真机实测「锁QQ没锁/切回聊天没反应/截图没截/声音大点没调」全是光嘴上答应）：
+  // ① 锁应用动词补全：锁+应用名裸动词（「锁QQ」「锁一下抖音」——旧正则只认「锁了QQ」
+  //    倒装与「把…锁」结构）+「没收」+「别让我玩XX」；
+  // ② 切回类动词全新（旧正则完全没有）：切回聊天/回到聊天/把我拉回——switchToChat 的
+  //    口语入口；「回来陪我说话」是聊天陪伴诉求，刻意不收；
+  // ③ 截图类补全：「截图」（旧正则只有「截屏」，缺个「屏」字就漏！）/帮我截/看看我在
+  //    玩什么/看看我的屏幕——lookScreen/takeScreenshot/sendScreenshot 的口语入口；
+  // ④ 音量口语补全：声音大一点/大点声/小点声/响一点/再大声一点（旧正则只认「音量」
+  //    「调大调小」书面语）——setVolume 的口语入口。
+  // v2.11（机主实测「锁应用光嘴上答应不锁」）：⑤ 名字在前句式全新——「QQ锁了吧」「抖音
+  //    给我封了」「微信冻结一下」「备忘录解了」这类应用名打头的锁/冻/封/解指令，旧正则
+  //    只认动词在前（锁QQ）和「把…锁」结构，名字打头的全部 MISS → 不进工具轮 →
+  //    模型只能光嘴上答应；新槽：APPNAMES(给我|帮我…)?(锁|封|冻|没收|停用|封印) 与
+  //    APPNAMES(解锁|解冻|解了)。
+  // 第二十九轮：感知/分屏浏览器工具口语入口——剪贴板（看看我复制了什么）、手电筒（开个灯）、
+  // 网络状态（是WiFi还是流量/网速怎么样）、链接（机主发链接必进工具轮让 AI 读网页）。
+  // 「链接」收窄成动词/指令语气（发链接/打开链接/看看链接），防「我们之间的链接」误命中；
+  // 「网络」同样收窄成查询语气（网速/信号怎么样/是WiFi还是…），裸「网络」不单飞。
+  return /发(个|条|给|一)(?!呆|毛|火|疯|麻|懵)|发送|发帖|问问|通知(我|TA|他|她|大家|群|一下|个)|搜索|搜一?下|找一?下|查(一?下|询)|记(个|一|下)|保存|备忘|闹钟|提醒(我|一?下)|(加|设|定|建)(个|一?个)提醒|(加|添加|增设|新建|创建|设|定|建|记|写|排|存)(个|一?个|点|条|些)?(日程|行程|安排|日历|事件)|(日程|行程|日历|事件)(里|上|中|APP|App|app)?(加|添|写|记|排|建|设|定|存)|(记|查|看|读|瞅)(一?下|个)?(我)?的?(日程|行程|日历|安排)|有(什么|啥)(安排|日程|行程)|在(日历|日程表?)(里|上|中|APP|App|app)?(加|添|写|记|排|建|设|定|存|标|注)|播放|放首|放一?首|来首|切歌|换歌|点(个|一)?赞|(看|刷|逛|看看)(一?下|个|逛)?(帖子|论坛)|天气(怎么样|如何|咋样|呢|吗)|(明天|后天|大后天|周末|下周|下个?星期).{0,3}天气|(查|看看?)(一?下)?天气|下雨(吗|么|没有|没)|会(不)?下雨|要下雨|几度|温度(多少|几度|呢|吗)|(查|看看?)(一?下)?温度|打开|开一?下(?!玩笑)|去(备忘录|时钟|天气|论坛|微信|QQ)|在(微信|QQ|论坛)(上|里|中)?(发|问|@|艾特)|冻(结|上|住|一下|一小时|半小时|分钟)|解冻|解锁|解开?(屏幕|手机|应用|App|app)|锁屏|锁个屏|锁定?屏幕|锁(住|上|了|一下|一?下|定|死)?(手机|屏幕|微信|QQ|抖音|快手|B站|哔哩|小红书|微博|淘宝|京东|拼多多|美团|网易云|王者|荣耀|吃鸡|原神|番茄|阅读|闹钟|时钟|备忘录|浏览器|相册|相机|设置|应用|App|app|软件|游戏|它)|(把|将|帮我).{0,8}(锁|冻|停|挂起)|没收|别让(我|俺)(再)?(玩|刷|看|打开)|强(制)?停|挂起|停(掉|了)(.{0,6}(应用|App|app))|切回(聊天|界面|APP|App|来|咱们|我们的聊天)|回到(聊天|界面|APP|App|咱们|我们的聊天)|把我(拉|拽|切|弄)回|拉(我)?回(聊天|来|APP|App)|拽回|音量|调(大|小|高|低)|静音|大点声|小点声|(大|小)声(一?点|些|点儿)|声音(大|小|高|低|响|轻)|声(音|儿)?(再)?(大|小|高|低|响|轻)(一?点|些|点儿)?|响一(点|些|点儿)|(加|开)大(一?下)?声|亮屏|熄屏|截(个|一张)?屏|截(个|一张|一?张)?图|帮我截|屏幕截图|看屏幕|看(一)?看(我|我现在)的?屏幕|看(一)?看我在(玩|看|干|做|用|听)|看(一)?看我现在在|电量(多少|还剩|剩多少|呢|吗|咋样|怎么样)|还剩多少电|还有(多少|几格)电|(查|看看?)(一?下)?电量|后台(清理|耗电|占用|占内存|运行)|(清理?|清一?下|查|看看?)(一?下)?后台|强杀|叫(?:我|俺)[^，。！？!?,.\n]{0,8}(?:起床|起来|起身|出门|上班|上学|打卡)|(?:明早|明晚|明天早|早上|午睡|睡醒|到点|闹钟|叫醒|起床)[^，。！？!?,.\n]{0,10}叫(?:我|俺)|\d{1,2}\s*[点:：时][^，。！？!?,.\n]{0,10}叫(?:我|俺)|(?:微信|QQ|抖音|快手|B站|哔哩|小红书|微博|淘宝|京东|拼多多|美团|网易云|王者|荣耀|吃鸡|原神|番茄|阅读|闹钟|时钟|备忘录|浏览器|相册|相机|设置|应用|App|app|软件|游戏)[，,、 ]{0,3}(?:给我|帮我|替我|快|赶紧|麻烦)?(?:锁|封|冻|没收|停用|封印)|(?:微信|QQ|抖音|快手|B站|哔哩|小红书|微博|淘宝|京东|拼多多|美团|网易云|王者|荣耀|吃鸡|原神|番茄|阅读|闹钟|时钟|备忘录|浏览器|相册|相机|设置|应用|App|app|软件)(?:解锁|解冻|解了)|剪贴板|粘贴板|手电筒|闪光灯|照(个|一)?亮|帮我照|网速|信号(怎么样|咋样|如何|好不好|不好|差|弱)|(查|看看?|测)(一?下)?(网络|信号|网速)|(是|用的?)(WiFi|wifi|流量|5G|5g|4G|4g)还是|浏览器|(打开|看看?|搜|读)(一?下|个|看)?(网页|链接|网址|网站)|发(个|一)?(链接|网址|网页)|链接(发|给|分享)|把(这个|这个)?链接|高亮|点亮/.test(s);
+}
+
+/**
+ * v2.5 表情包诉求识别（与 chat-rich.ts STICKER_DEMAND_RE 同口径）——零工具轮
+ * nudge 的豁免前提：用户要表情包/要抱抱蹭蹭时，模型零工具回文字是【正确动作】。
+ * v2.7 补：点名要具体动物/贴纸（要小狗/来张猫咪贴纸）与斗图还价（换一个/再来一张）也是
+ * 表情包诉求——用户实测「要小狗」被当成动手任务逼出了放歌。
+ */
+const STICKER_DEMAND_TEXT_RE =
+  /(发表?表情|表情包|斗图|斗个图|来个?表情|发个?贴纸|要抱抱|求抱抱|抱抱我|想被抱|抱一下|蹭蹭我|贴贴我|摸摸头|摸摸我|哄哄我|逗我开心|逗我笑|哄我开心|卖个萌|萌一下|萌我|撒娇|要(?:一?个|一?张)?(?:小狗|狗狗|狗子|柴犬|猫咪|小猫|兔兔|仓鼠|企鹅|贴纸|狗勾)|来(?:一?张|一?个)(?:小狗|狗狗|柴犬|猫咪|企鹅|兔兔|仓鼠|贴纸)|换(?:一?个|一?张|一下)(?!头像|名字|昵称|主题|铃声|皮肤|背景)|再来(?:一?个|一?张)(?!红包|转账|一次|一遍))/;
+
+/**
+ * v2.5 整轮回复里是否已带表情标记尝试（与 chat-rich.ts ANY_STICKER_ATTEMPT_RE 同口径）
+ * ——已带标记 = 模型已正确完成了表情包动作，零工具轮绝不 nudge。
+ */
+const ANY_STICKER_ATTEMPT_TEXT_RE = /[【\[]\s*[^\]】]{0,16}(?:表情包|表情|贴纸)\s*[】\]]|[【\[]\s*图片\s*[:：]/;
+
+/**
+ * v2.5 纯表情包诉求判定：用户这否话【只要表情包/抱抱】，没混杂其它动手任务（放歌/
+ * 备忘/发消息…）。纯表情包诉求永远不该触发零工具轮 nudge——发表情包是聊天基本功不是
+ * 工具，tool_choice:'required' 逼出来的只可能是放歌/查动态（用户实测：「让他发表情包，
+ * 他不是给我放歌，就是查我的手机动态」）。判法：把表情包用词全部剔除后，剩余文本
+ * 不再像动手任务 → 纯表情包诉求。
+ */
+function isPureStickerDemand(s: string): boolean {
+  if (!STICKER_DEMAND_TEXT_RE.test(s)) return false;
+  const rest = String(s || '')
+    .replace(STICKER_DEMAND_TEXT_RE, ' ')
+    .replace(/[，。,.!！?？\s哈嗯呀嘛呗呀啊哦的一下个来请你我我咱咱们TA它他她再呗]/g, '');
+  return rest.trim() === '' || !looksLikeTaskInstruction(rest);
+}
+
+/**
+ * v2.6 聊天基本功诉求合并识别：表情包/抱抱蹭蹭（v2.5 既有）+ 引用消息（v2.6 新增）+
+ * v2.7 点名要贴纸主体（要小狗/来张猫咪）与斗图还价（换一个/再来一张）。
+ * 这些都是回复文本里的标记能力（[表情包:ID] / [引用:M编号]），一律不该走工具通道。
+ */
+const CHAT_NATIVE_DEMAND_TEXT_RE =
+  /(发表?表情|表情包|斗图|斗个图|来个?表情|发个?贴纸|要抱抱|求抱抱|抱抱我|想被抱|抱一下|蹭蹭我|贴贴我|摸摸头|摸摸我|哄哄我|逗我开心|逗我笑|哄我开心|卖个萌|萌一下|萌我|撒娇|引用|要(?:一?个|一?张)?(?:小狗|狗狗|狗子|柴犬|猫咪|小猫|兔兔|仓鼠|企鹅|贴纸|狗勾)|来(?:一?张|一?个)(?:小狗|狗狗|柴犬|猫咪|企鹅|兔兔|仓鼠|贴纸)|换(?:一?个|一?张|一下)(?!头像|名字|昵称|主题|铃声|皮肤|背景)|再来(?:一?个|一?张)(?!红包|转账|一次|一遍))/;
+
+/**
+ * 剥掉聊天基本功词后判定残留是否还像动手任务——比 looksLikeTaskInstruction 稍宽：
+ * 补上「发微信/发消息/发朋友圈」等缺口（这些词不在旧正则里，会让混合诉求被误判成
+ * 纯表情包而丢掉真正要干的活）。
+ */
+function residualLooksTasky(rest: string): boolean {
+  return (
+    looksLikeTaskInstruction(rest) ||
+    /发(个|条|一)?(微信|QQ|消息|短信|朋友圈|帖|红包|转账)/.test(rest)
+  );
+}
+
+/**
+ * v2.6 纯聊天基本功诉求判定：机主这句话【只要表情包/抱抱/引用消息】，没混杂其它动手
+ * 任务。纯聊天基本功诉求直接走无工具文本轮（chat-native 直通），从机制上杜绝
+ * 「让发表情包/引用消息 → 放歌/查手机动态」的工具误命中（机主实测多次复现）。
+ */
+function isPureChatNativeDemand(s: string): boolean {
+  if (!CHAT_NATIVE_DEMAND_TEXT_RE.test(s)) return false;
+  const rest = String(s || '')
+    .replace(CHAT_NATIVE_DEMAND_TEXT_RE, ' ')
+    .replace(/[，。,.!！?？\s哈嗯呀嘛呗呀啊哦的一下个来请你我我咱咱们TA它他她再呗那这条这句消息话的]/g, '');
+  return rest.trim() === '' || !residualLooksTasky(rest);
+}
+
+// ---------------- v2.7 工具轮门槛（chat-stream-store 调用） ----------------
+
+/**
+ * 剥掉消息文本里「已序列化的聊天内容存档标记」：
+ * - 用户发表情/图片/语音进历史时的存档格式：[发送了表情：小狗] / [你发送了表情包：抱抱] /
+ *   [发送了图片：…] / [发送了语音：…]；无冒号的占位 [图片] / [语音] / [表情包:ID] 同样剥掉。
+ * 根因（机主实测「我发给 ai 表情包，他给我打开了音乐」）：存档里的「发送」字样被
+ * looksLikeTaskInstruction 命中成动手任务 → 零工具轮 nudge 逼模型调工具 → 乱抓 playMusic。
+ * 意图检测前先把这些存档剥掉，剩下什么才是机主真正说的话。
+ */
+export function stripChatNativeArchives(s: string): string {
+  return String(s || '')
+    .replace(
+      /[【\[]\s*(?:你|对方)?\s*(?:发送了|发出了|发了)\s*(?:表情包|表情|图片|照片|语音|贴纸|Sticker)\s*[:：][^\]】]{0,40}[\]】]/g,
+      ' ',
+    )
+    .replace(/[【\[]\s*(?:图片|语音|表情包|表情)\s*[\]】]/g, ' ');
+}
+
+/**
+ * v2.7 工具轮门槛：本轮是否要走 FC 工具轮（chat-stream-store.beginChatStream 调用）。
+ * - 纯聊天（闲聊、发表情、发图片语音、要表情包但无动手任务）→ false：不进工具轮，直接
+ *   走流式管线（人设自带标记协议）。此前所有私聊回合无差别进工具轮——「任务汇报」框架天然
+ *   只出一句短话（机主实测「ai 还是发一条信息」），且弱模型看见工具清单就会乱调
+ *   （放歌误命中）。主动用工具的能力在流式路径由 [手机操作:…] 标记兜底承担，不受影响。
+ * - 像动手任务 / 表情包与任务混合 / 引用类诉求 → true：照旧走 runPhoneToolRound
+ *  （纯表情包诉求在内部被分流到无工具直通轮）。
+ */
+export function toolRoundNeeded(userText: string): boolean {
+  const normalized = stripChatNativeArchives(String(userText || ''));
+  if (!normalized.trim()) return false; // 纯表情/图片/语音消息：聊天，绝不进工具轮
+  // 第二十九轮：用户发链接 → 必进工具轮（AI 调 openWebBrowser 读网页、结合人设聊内容）
+  if (extractFirstUrl(normalized)) return true;
+  if (looksLikeTaskInstruction(normalized)) return true; // 动手任务（含混合：带任务动词就进）
+  if (CHAT_NATIVE_DEMAND_TEXT_RE.test(normalized)) return true; // 表情包/引用诉求：进内部直通/混合分流
+  return false; // 纯闲聊：流式直连，工具误命中从机制上杜绝
+}
+
+// ---------------- v2.11 确定性兜底执行（「锁QQ没锁/调音量没变化/等会等会」终极端兜底） ----------------
+//
+// 机主实测：弱 FC 模型 + 会静默降级 tool_choice 的网关，被 nudge 两次 + 最后通牒后仍可能
+// 光嘴上答应不动手（「这就锁哦~」「等我会儿~」）。对一小撮【高置信度、句式固定】的指令
+// （锁应用/解锁/调音量/切回聊天/截图），模型一轮逼问失败后由系统直接解析参数并强制代执行，
+// 执行结果回传模型收尾汇报——从机制上保证「让 TA 做，就一定真做了」。
+// 安全阀：解析器极严（否定语境/锁屏语义/说话动词全部排除）+ 只在 nudge 失败后触发 +
+// 模型已自己执行过同类动作时不重复执行。
+
+/** 高置信度锁应用指令可识别的应用名（不含 手机/屏幕——那是锁屏语义；不含 它/游戏 等代词泛指；大小写不敏感） */
+const DET_LOCK_APP_SRC =
+  '微信|QQ|抖音|快手|哔哩哔哩|B站|b站|小红书|微博|淘宝|京东|拼多多|美团|网易云|网易云音乐|QQ音乐|酷狗|汽水音乐|王者|王者荣耀|吃鸡|和平精英|原神|崩铁|星穹铁道|明日方舟|第五人格|蛋仔派对|光遇|金铲铲|番茄|番茄小说|七猫|飞卢|阅读|书城|闹钟|时钟|秒表|计时器|备忘录|便签|日记|浏览器|Chrome|夸克|相册|图库|相机|设置|应用商店|商店|游戏中心|贴吧|知乎|豆瓣|虎扑|斗鱼|虎牙|闲鱼|转转|得物|唯品会|钉钉|飞书|企业微信|Telegram|WhatsApp|ins|推特|Facebook|youtube|YouTube|TikTok|tiktok';
+
+/** 确定性兜底意图 */
+type DetIntent =
+  | { kind: 'lock'; app: string; minutes: number }
+  | { kind: 'unlock' }
+  | { kind: 'volume'; dir: 'up' | 'down' | 'max' | 'mute' }
+  | { kind: 'switchChat' }
+  | { kind: 'screenshot'; send: boolean };
+
+/** 代词/泛指名（解析命中也不代执行——无上下文解析不出具体包名，交还模型链路） */
+const DET_VAGUE_APPS = new Set(['它', '这个应用', '那个应用', '这个软件', '这软件', '游戏']);
+
+/** 编译缓存（模块级复用，避免每次调用重编长正则） */
+let detReCache: {
+  lockVerb: RegExp;
+  appBefore: RegExp;
+  appAfter: RegExp;
+} | null = null;
+function detRe(): { lockVerb: RegExp; appBefore: RegExp; appAfter: RegExp } {
+  if (!detReCache) {
+    detReCache = {
+      // 锁定动词（长枝先试防截断：没收/封印/封了/锁死/锁定/锁上/冻结/锁）——不含「停」（太泛）
+      lockVerb: /(没收|封(印|了)?|锁死|锁定?上?|冻结?|锁)/g,
+      // 名字在前：APP + 可选「给/给我/帮我/快…」助词后紧跟句尾动词位
+      appBefore: new RegExp(`(${DET_LOCK_APP_SRC})(给?我|帮我|快|快点|赶紧|麻烦)?\\s*$`, 'i'),
+      // 名字在后：动词 + 可选「了/一下/住/上」 + APP
+      appAfter: new RegExp(`^(了|一下|住|上)?\\s*(${DET_LOCK_APP_SRC})`, 'i'),
+    };
+  }
+  return detReCache;
+}
+
+/**
+ * 解析「锁应用」指令 → 应用名 + 时长（分钟，默认 30）。
+ * 命中条件：锁定动词 ±14 字符内有已知应用名（名字在前「把QQ锁了/抖音给我封了」或名字在后
+ * 「锁QQ/冻结备忘录」）。否定/被动/锁屏语境整体排除。
+ */
+function parseLockIntent(s: string): { kind: 'lock'; app: string; minutes: number } | null {
+  // 否定/被动/条件语境：别锁/不用锁/敢锁/再锁/被锁/被封（"我QQ被封了"是吐槽不是指令）
+  if (
+    /别(锁|冻|封|没收)|不许(锁|冻|封)|不准(锁|冻|封)|不用(锁|冻|封)|不要(锁|冻|封)|敢(锁|冻|封|没收)|再(锁|冻|封|没收)|被(锁|冻|封)|锁屏|锁定?屏幕|屏幕锁定|锁死屏幕|心.{0,3}(锁|封)/.test(s)
+  ) {
+    return null;
+  }
+  const { lockVerb, appBefore, appAfter } = detRe();
+  lockVerb.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = lockVerb.exec(s)) !== null) {
+    const i = m.index;
+    // 名字在前（动词前 14 字符内以应用名结尾）：把QQ锁了 / 抖音给我封了 / 微信冻结一下
+    const before = s.slice(Math.max(0, i - 14), i);
+    const bm = before.match(appBefore);
+    // 名字在后（动词后紧跟应用名）：锁QQ / 锁定抖音 / 冻结备忘录
+    const after = s.slice(i + m[0].length, i + m[0].length + 12);
+    const am = after.match(appAfter);
+    const app = bm?.[1] ?? am?.[2] ?? '';
+    if (!app || DET_VAGUE_APPS.has(app)) continue; // 代词/泛指名解析不出具体包名，交还模型链路
+    // 时长：N分钟 / N小时 / 半小时（缺省 30 分钟——与 freezeRealApp 默认口径一致）
+    let minutes = 30;
+    const dm = s.match(/(\d+(?:\.\d+)?)\s*(个小时|小时|钟头|分钟)|半个(小时|钟头)/);
+    if (dm) {
+      if (dm[0].includes('半')) minutes = 30;
+      else if (dm[2] === '分钟') minutes = Math.max(1, Math.round(parseFloat(dm[1])));
+      else minutes = Math.max(1, Math.round(parseFloat(dm[1]) * 60));
+    }
+    return { kind: 'lock', app, minutes };
+  }
+  return null;
+}
+
+/** 解析音量意图（up/down/max/mute）；显式语境（音量/媒体…）最可信，裸口语排除「大声唱/小声说」类说话语义 */
+function parseVolumeIntent(s: string): 'up' | 'down' | 'max' | 'mute' | null {
+  if (/(音量|媒体).{0,8}(最大|满格|拉满|开满)|(最大|满格|拉满).{0,3}(音量|媒体)/.test(s)) return 'max';
+  if (/(音量|声音|媒体|声儿).{0,8}(调大|开大|变大|加大|放大|大一点|大点|大声点?|调高|高一点|高些|再大|响一点?)/.test(s)) return 'up';
+  if (/(音量|声音|媒体|声儿).{0,8}(调小|变小|减小|降低|关小|小一点|小点|小声点?|调低|低一点|低些|轻一点?)/.test(s)) return 'down';
+  if (/(音量|媒体).{0,4}(静音|关掉|调成?零|设为?零)|静音(音量|媒体)/.test(s)) return 'mute';
+  // 裸口语（大点声/小声点）：后接唱/说/喊等说话动词时是「说话大声点」不是调音量——跳过
+  if (!/(大|小)声点?[唱说喊叫读笑骂]|[唱说喊叫读笑骂].{0,6}(大声|小声|大点|小点)/.test(s)) {
+    if (/大点声|大声点|再大(一)?点声|响一(点|些)/.test(s)) return 'up';
+    if (/小点声|小声点|小(一)?点声/.test(s)) return 'down';
+  }
+  return null;
+}
+
+/**
+ * 解析机主指令里的高置信度动手指令（确定性兜底执行用）。
+ * - 真机专属意图（音量/截图）仅在「AI 动手范围 = 真机」时产出（网页模式无对应工具）
+ * - 顺序：锁应用 > 解锁 > 音量 > 切回聊天 > 截图；最多取 3 条防误伤
+ */
+function parseDeterministicIntents(sRaw: string): DetIntent[] {
+  const s = stripChatNativeArchives(String(sRaw || ''));
+  if (!s.trim()) return [];
+  const device = getAiActionTarget() === 'device';
+  const out: DetIntent[] = [];
+  const lock = parseLockIntent(s);
+  if (lock) out.push(lock);
+  if (!/屏幕|锁屏|新成就|成就|关卡|谜题|谜语/.test(s) && /解锁|解冻/.test(s)) {
+    out.push({ kind: 'unlock' });
+  }
+  if (device) {
+    const vol = parseVolumeIntent(s);
+    if (vol) out.push({ kind: 'volume', dir: vol });
+  }
+  if (/切回(聊天|界面|APP|App|来|咱们|我们的)|回到(聊天|界面|APP|App|咱们的聊天)|把我(拉|拽|切|弄)回|拉(我)?回(聊天|来|APP|App)|拽(我)?回/.test(s)) {
+    out.push({ kind: 'switchChat' });
+  }
+  if (device && !/别截|不许截|不要截/.test(s) && /截图|截屏|截(个|一张|一?张)(图|屏)/.test(s)) {
+    out.push({ kind: 'screenshot', send: /发(给|过来|给我|我看看|我)/.test(s) });
+  }
+  return out.slice(0, 3);
+}
+
+/** 意图 → 语义动作键（与模型自己调过的工具对账，防重复执行） */
+function detSatisfier(it: DetIntent): string {
+  switch (it.kind) {
+    case 'lock':
+      return 'lock';
+    case 'unlock':
+      return 'unlock';
+    case 'volume':
+      return 'volume';
+    case 'switchChat':
+      return 'switchChat';
+    case 'screenshot':
+      return it.send ? 'sendScreenshot' : 'screenshot';
+  }
+}
+
+/** 工具调用 → 语义动作键（runPhoneToolRound 主循环执行时记账） */
+function semanticActionOf(fn: string, args: Record<string, unknown>): string[] {
+  switch (fn) {
+    case 'lockApp':
+    case 'freezeRealApp':
+      return ['lock'];
+    case 'freezeApp':
+      return [String(args.action ?? '') === 'unfreeze' ? 'unlock' : 'lock'];
+    case 'unfreezeRealApp':
+      return ['unlock'];
+    case 'setVolume':
+      return ['volume'];
+    case 'pressKey':
+      return /音量/.test(String(args.key ?? '')) ? ['volume'] : [];
+    case 'setRingerMode':
+      return ['volume']; // 静音诉求被铃声模式满足也算
+    case 'switchToChat':
+    case 'pullBackToChat':
+      return ['switchChat'];
+    case 'sendScreenshot':
+      return ['screenshot', 'sendScreenshot'];
+    case 'takeScreenshot':
+    case 'lookScreen':
+      return ['screenshot'];
+    default:
+      return [];
+  }
+}
+
+/** 确定性执行一个意图（经 execWebTool 真实执行 + 灵动岛气泡，与主循环同款视觉） */
+async function execDetIntent(
+  it: DetIntent,
+  opts?: { sessionKey?: string; charName?: string },
+): Promise<{ label: string; text: string }> {
+  const device = getAiActionTarget() === 'device';
+  const charName = opts?.charName || 'TA';
+  let toolName = '';
+  let toolArgs: Record<string, unknown> = {};
+  let label = '';
+  switch (it.kind) {
+    case 'lock':
+      if (device) {
+        toolName = 'lockApp';
+        toolArgs = { appName: it.app, minutes: it.minutes };
+      } else {
+        toolName = 'freezeApp';
+        toolArgs = { appName: it.app, action: 'freeze', durationMin: it.minutes };
+      }
+      label = `锁定${it.app}（${it.minutes} 分钟）`;
+      break;
+    case 'unlock':
+      if (device) {
+        toolName = 'unfreezeRealApp';
+      } else {
+        toolName = 'freezeApp';
+        toolArgs = { appName: '全部', action: 'unfreeze' };
+      }
+      label = '解锁应用';
+      break;
+    case 'volume': {
+      let target: number;
+      if (it.dir === 'max') target = 100;
+      else if (it.dir === 'mute') target = 0;
+      else {
+        // 读当前百分比 → ±20（读不到按中档猜测：up→70 / down→30）
+        target = it.dir === 'up' ? 70 : 30;
+        try {
+          const { nativeGetVolume } = await import('./native-perception');
+          const g = await nativeGetVolume();
+          if (g?.ok && typeof g.volume === 'number' && typeof g.max === 'number' && g.max > 0) {
+            const cur = Math.round((g.volume / g.max) * 100);
+            target = Math.max(0, Math.min(100, cur + (it.dir === 'up' ? 20 : -20)));
+          }
+        } catch {
+          /* 读不到用猜测值 */
+        }
+      }
+      toolName = 'setVolume';
+      toolArgs = { volume: target };
+      label = it.dir === 'up' ? '调大音量' : it.dir === 'down' ? '调小音量' : it.dir === 'max' ? '音量开到最大' : '静音';
+      break;
+    }
+    case 'switchChat':
+      toolName = device ? 'switchToChat' : 'pullBackToChat';
+      label = '拉回聊天';
+      break;
+    case 'screenshot':
+      toolName = it.send ? 'sendScreenshot' : 'takeScreenshot';
+      label = it.send ? '把截图发进聊天' : '截屏';
+      break;
+  }
+  // 气泡（与主循环同款 pending → done/fail）
+  const actionText = await toolActionText(toolName, toolArgs);
+  if (opts?.sessionKey) {
+    pushToolStatusBubble(opts.sessionKey, { title: `${charName}正在${actionText}...`, status: 'pending' });
+  }
+  // v2.4.32 会话上下文补登记：确定性兜底路径此前不登记（getToolSessionContext 拿到的
+  // 可能是空/残留值——锁应用等需要联系人身份的工具丢 charName/contactId，拦截窗只显「TA」）
+  if (opts?.sessionKey) {
+    try {
+      const { setToolSessionContext } = await import('./web-tools');
+      setToolSessionContext(opts.sessionKey, opts.charName || '');
+    } catch {
+      /* 登记失败不影响代执行 */
+    }
+  }
+  let result: string;
+  try {
+    result = await withTimeout(execWebTool(toolName, toolArgs), TOOL_EXEC_TIMEOUT_MS, '工具执行超时（120s）');
+  } catch (e) {
+    result = `【失败】${e instanceof Error ? e.message : '执行异常'}`;
+  }
+  if (opts?.sessionKey) {
+    const isFail = result.startsWith('【失败】');
+    updateLastToolStatus(opts.sessionKey, {
+      title: isFail ? `${charName}尝试${actionText}失败了` : `${charName}已${actionText}`,
+      status: isFail ? 'fail' : 'done',
+    });
+  }
+  return { label, text: result };
+}
+
+/** 兜底汇报轮也失败时的直白收尾文案（绝不静默：真做了什么就说什么） */
+function detCannedReport(results: Array<{ label: string; text: string }>): string {
+  const ok = results.filter((r) => !r.text.startsWith('【失败】')).map((r) => r.label);
+  const fail = results.filter((r) => r.text.startsWith('【失败】'));
+  const parts: string[] = [];
+  if (ok.length > 0) parts.push(`已经帮你${ok.join('、')}了`);
+  for (const f of fail) {
+    const reason = f.text.replace(/^【失败】/, '').slice(0, 60);
+    parts.push(`${f.label}没成功：${reason}`);
+  }
+  return parts.join('；') || '（处理完了）';
+}
+
+/**
+ * 工具轮对【深度思考】格式的临时豁免：工具轮从 system 里剥掉【深度思考】规则段、
+ * 换成豁免说明——动手阶段免思考块，最终收尾文字不带头块也完全合法。
+ */
+const TOOL_ROUND_THINK_AMEND =
+  '【工具轮专用修正】本回合你处于工具执行循环：需要动手时，直接输出工具调用（tool call），不要写任何 [思考] 块、不要只描述计划——工具执行结果会自动回传给你，你据此继续下一步直到目标完成。最后向机主汇报时：直接用自然的话说结果（如「我已经在微信上发给Z啦」），严禁在回复里输出任何底层日志格式——(内心独白：…)、(正在操作：…)、【系统提示】、工具名、执行步骤清单都不许出现，那些过程机主会从灵动岛看到，你只说人话。';
+
+/** 从 system 文本里剥掉【深度思考】规则段（起于段标题，止于该段末句） */
+const DEEP_THINK_SECTION_RE =
+  /\n?【深度思考（每条回复必做）】[\s\S]*?除思考块之外，正文照常遵守其他所有消息规则。?/;
+
+/**
+ * v2.6 混合诉求提醒（机主一句话里同时含表情包/引用 + 其它动手任务时追加到工具轮 system）：
+ * 工具只处理动手部分，表情包/引用必须在最终回复文本里以标记完成——绝不许拿放歌/查动态
+ * 等工具交差聊天基本功。
+ */
+const CHAT_NATIVE_MIXED_REMINDER = [
+  '[聊天基本功提醒·表情包/引用不是工具]',
+  '机主这轮的诉求里含表情包/引用类聊天基本功（发表情包/要抱抱/引用消息）——这些不是工具！工具只处理其余动手部分；最终给机主的回复文本里必须带上对应标记：要表情包 → 单独一行 [表情包:ID]（ID 抄自【表情包清单】）；要引用消息 → 回复开头 [引用:M编号]（编号抄自聊天记录）。绝不许拿放歌（playMusic）、查手机状态（getWebState/getRecentNotifications）等不相干的工具来交差表情包或引用。',
+];
+
+/**
+ * v1.9.39【角色灵魂】工具轮 system 包装：把各 App 组装的首条 system（人设+记忆库+
+ * 世界书+感知+时间，即完整的角色灵魂）结构化，并追加 [工具使用规则] 段——
+ *  1. [角色设定·记忆库] 标题 + 角色灵魂说明（你就是这个人）
+ *  2. 原文全文保留（人设/记忆/上下文一律不动，只加结构标题）
+ *  3. [工具使用规则]：最高权限声明 + 自主决策铁律（机主核心要求：结合人设/记忆/
+ *     上下文主动用工具，不当等待指令的傻瓜机器人，含两个举例）+ 当前工具清单
+ *  4. v2.6 混合诉求（含表情包/引用 + 动手任务）时追加聊天基本功提醒
+ */
+function wrapSystemWithSoul(sysRaw: string, chatNativeMixed = false): string {
+  const stripped = sysRaw.replace(DEEP_THINK_SECTION_RE, '\n');
+  return [
+    '[角色设定·记忆库（你的角色灵魂）]',
+    '下面这段完整内容就是你的「角色灵魂」——人格设定、性格、记忆库里关于机主的事、世界设定、此刻的环境感知。你不是助手，你就是这个人，带着这些记忆和性格活着、说话、做事：',
+    stripped.trim(),
+    '',
+    ...buildAutonomyDirective(),
+    ...(chatNativeMixed ? [...CHAT_NATIVE_MIXED_REMINDER, ''] : []),
+    '',
+    TOOL_ROUND_THINK_AMEND,
+  ].join('\n');
+}
+
+/**
+ * v2.6 聊天基本功直通轮 system 包装：与 wrapSystemWithSoul 同骨架，但【不追加】
+ * [自主决策铁律] 等工具激进段，换成 [聊天基本功模式] 说明——本轮无工具，
+ * 表情包/引用靠回复文本里的标记完成。
+ */
+function wrapSystemChatNative(sysRaw: string): string {
+  const stripped = sysRaw.replace(DEEP_THINK_SECTION_RE, '\n');
+  return [
+    '[角色设定·记忆库（你的角色灵魂）]',
+    '下面这段完整内容就是你的「角色灵魂」——人格设定、性格、记忆库里关于机主的事、世界设定、此刻的环境感知。你不是助手，你就是这个人，带着这些记忆和性格活着、说话、做事：',
+    stripped.trim(),
+    '',
+    '[聊天基本功模式]',
+    '机主这一轮的诉求是聊天里的基本功（发表情包/引用消息/抱抱蹭蹭这类），不是工具任务——本轮你没有任何工具可用，也绝不许输出 [手机操作:…] 兜底标记。直接用回复文本完成诉求：',
+    '- 要表情包/抱抱蹭蹭 → 从【表情包清单】里选一个贴合气氛的 ID，单独一行原样输出 [表情包:ID]（配一句自然的话更好）；',
+    '- 要引用消息 → 在回复最开头输出 [引用:M编号]（编号抄自聊天记录里那条消息开头的 [M数字]），后面正常写正文；',
+    '- 其余就像平常聊天一样自然说话，不要提到工具、不要描述计划。',
+    '',
+    TOOL_ROUND_THINK_AMEND,
+  ].join('\n');
+}
+
+/**
+ * 「把工具调用写成纯文本」的 malformed 输出检测（弱 FC 模型常见病）：
+ * 形如「sendWebMessage:…」「openScreen(微信)」的行——真实工具调用应走 tool_calls 通道，
+ * 写成文本既执行不了、又会当成聊天消息发给机主。命中且无实质正文时清空文字。
+ * v2.3.0 同步新增 8 个原生系统级工具名。
+ */
+const MALFORMED_TOOL_TEXT_RE =
+  /^\s*(sendWebMessage|postForum|likePost|playMusic|getWebState|saveMemo|setAlarm|queryWeather|openScreen|freezeApp|getWebInstalledApps|getUsageStats|getRecentApps|pullBackToChat|searchWebApp|sendNotification|searchContacts|openChat|getCalendarEvents|addCalendarEvent|getTodoList|addTodo|searchRealApp|freezeRealApp|unfreezeRealApp|lockApp|setVolume|setBrightness|getBrightness|setRingerMode|openRealApp|tapScreen|swipeScreen|inputText|pressKey|lookScreen|takeScreenshot|sendScreenshot|switchToChat|getForegroundApp|getRecentSMS|getBatteryStatus|getVolume|getRecentNotifications|setRealAlarm|startCountdown|createCalendarEvent|makePhoneCall|sendSMS|searchRealContact|toggleFlashlight|getRealLocation|getStepCount|getCurrentActivity|getSleepData|listFiles|readFileContent|saveTextToFile|downloadFile|openApp|getNowPlaying|controlRealMusic|getRealCalendarEvents|uiObserve|uiClick|uiType|uiScroll)\s*[:：`(（]?\s*\S/m;
+
+/** 工具名全集（cleanToolLogs 裸调用行剥除用）——裸 JSON 提取版在 ./json-tool-calls（v2.3.0 与 TOOL_CAPS 全量同步 52 个） */
+const TOOL_NAME_RE_SRC =
+  'sendWebMessage|postForum|likePost|playMusic|getWebState|saveMemo|setAlarm|queryWeather|openScreen|freezeApp|getWebInstalledApps|getUsageStats|getRecentApps|pullBackToChat|searchWebApp|sendNotification|searchContacts|openChat|getCalendarEvents|addCalendarEvent|getTodoList|addTodo|searchRealApp|freezeRealApp|unfreezeRealApp|lockApp|setVolume|openRealApp|tapScreen|swipeScreen|inputText|pressKey|lookScreen|takeScreenshot|sendScreenshot|switchToChat|getForegroundApp|getBatteryStatus|getVolume|getRecentSMS|getRecentNotifications|setBrightness|getBrightness|setRingerMode|setRealAlarm|startCountdown|createCalendarEvent|makePhoneCall|sendSMS|searchRealContact|toggleFlashlight|getRealLocation|getStepCount|getCurrentActivity|getSleepData|listFiles|readFileContent|saveTextToFile|downloadFile|getNowPlaying|controlRealMusic|getRealCalendarEvents';
+
+// v2.3.0 F-11 裸 JSON 工具调用提取/剥除：纯函数抽到独立模块 json-tool-calls（防循环依赖），
+// 这里 re-export 保持既有 import 兼容
+export { extractJsonToolCalls, stripJsonToolCalls } from './json-tool-calls';
+
+/**
+ * 最终回复净化（机主需求三·纯净度铁律）：AI 收尾文本里残留的底层日志一律剥掉——
+ * (内心独白：…) / (正在操作：…) / （内部反馈：…） / 【工具调用…】这类括号日志、
+ * 独立成行的工具名调用文本。聊天气泡里只允许干净的人话。
+ * v2.4.30（机主反馈）：泄漏的「response」分隔标记一并剥掉——独立成行的整行剥除，
+ * 行内夹在中文句子中间的（「缺了一块呀 response 不对不对」）切成换行交给上游按句切分。
+ */
+export function cleanToolLogs(text: string): string {
+  let out = text;
+  // 括号系底层日志（中英文括号都收）：(内心独白：…)（正在操作：…）(系统提示：…) 等
+  out = out.replace(/[（(]\s*(?:内心独白|内心|正在操作|操作中|内部反馈|系统提示|系统强制[^（）()]{0,8}|工具调用[^（）()]{0,8}|执行[^（）()]{0,6})[：:][^（）()]*[）)]/g, '');
+  // 中括号系残留：【工具调用：…】【系统强制检查：…】（截到行尾或下一个【）
+  out = out.replace(/【\s*(?:工具调用|系统强制[^【】]{0,10}|内部反馈)[：:][^\n]*?(【|$)/g, '$1');
+  // 独立成行的「工具名(参数)」「工具名: 参数」裸调用行
+  out = out.replace(
+    new RegExp(`^[ \t]*(?:${TOOL_NAME_RE_SRC})\s*[(:：][^\n]*$`, 'gim'),
+    '',
+  );
+  // v2.4.30 泄漏的 response 分隔标记：独立成行的剥掉，行内夹在中文里的切开（由回复切分端按句拆）
+  out = out.replace(/(?:^|\n)\s*response\s*(?=\n|$)/gi, '\n');
+  out = out.replace(/\s*\bresponse\b\s*(?=[\u4e00-\u9fff])/gi, '\n');
+  return out.replace(/[ \t]{2,}/g, ' ').trim();
+}
+
+/**
+ * 工具轮主循环：messages（含 system 人设）→ 带工具请求 → tool_calls 则执行并把
+ * role:"tool" 结果回传继续（最多 12 轮）→ 模型纯文字收尾即最终回复。
+ *
+ * 机主需求二（多步任务 Web 化）：一次指令里的多个动作（发消息+记备忘录+定闹钟）
+ * 由模型链式调用多个工具完成；每个工具执行的真实结果回传给模型，模型基于真实
+ * 结果继续或收尾——收尾文本过 cleanToolLogs 净化后才交给聊天总线。
+ *
+ * 返回 null = 工具通道不可用/上游不支持（调用方无缝回退原流式）；
+ * 返回 { text, usedTools } = 本轮完成（usedTools=true 时调用方需剥离最终文本里的
+ * [手机操作:…] 标记防双执行——工具已执行过，标记不再二次跑）。
+ */
+export async function runPhoneToolRound(
+  messages: FcMessage[],
+  config: ApiConfig,
+  shouldAbort?: () => boolean,
+  opts?: { maxRounds?: number; sessionKey?: string; charName?: string },
+): Promise<PhoneFcOutcome | null> {
+  // 设置工具会话上下文（让 web-tools 的 island() 知道气泡发到哪个会话）
+  const { setToolSessionContext } = await import('./web-tools');
+  if (opts?.sessionKey) {
+    setToolSessionContext(opts.sessionKey, opts.charName);
+  }
+  const tools = buildPhoneTools();
+  if (tools.length === 0) return null;
+  const convo: FcMessage[] = messages.map((m) => ({ ...m }));
+  // v2.6 诉求判定（先于 system 包装：纯聊天基本功直通轮要换 system 包装方式）
+  /** 机主最后一条指令（零工具轮 nudge 的「像不像任务」判定用；v2.7 先剥掉表情/图片/语音
+   *  存档标记——存档里的「发送」字样曾把纯表情消息误判成动手任务，逼出放歌误命中） */
+  const lastUserMsg = stripChatNativeArchives(
+    [...messages].reverse().find((m) => m.role === 'user')?.content ?? '',
+  );
+  const taskyInstruction = looksLikeTaskInstruction(lastUserMsg);
+  // v2.5 表情包豁免：纯表情包诉求（发个表情包/斗图/要抱抱——不含其它动手动词）
+  // 永不触发零工具轮 nudge——发表情包是聊天基本功不是工具，逼工具只会逼出放歌/查动态
+  const pureStickerDemand = isPureStickerDemand(lastUserMsg);
+  // v2.6 聊天基本功诉求（表情包/引用/抱抱蹭蹭）：纯诉求走无工具文本轮，混合诉求在
+  // system 里追加提醒（工具只干动手部分，标记完成聊天基本功）
+  const chatNativeDemand = isPureChatNativeDemand(lastUserMsg);
+  const chatNativeMixed = !chatNativeDemand && CHAT_NATIVE_DEMAND_TEXT_RE.test(lastUserMsg);
+  // 角色灵魂包装（v1.9.39 / v2.6）：首条 system（人设+记忆+上下文）加 [角色设定·记忆库]
+  // 结构标题；思考格式豁免一并内含（剥掉【深度思考】段——否则人设规则会让模型把每轮
+  // 回复都写成纯文字思考块，从不发 tool_calls）。
+  // - 纯聊天基本功诉求（发表情包/引用消息/抱抱蹭蹭）→ wrapSystemChatNative：不追加
+  //   [自主决策铁律] 等工具激进段，换成本轮无工具的聊天基本功说明；
+  // - 其它 → wrapSystemWithSoul：追加 [工具使用规则]（最高权限 + 自主决策铁律 + 工具清单）；
+  //   混合诉求（表情包/引用 + 动手任务）额外带聊天基本功提醒。
+  for (let i = 0; i < convo.length; i++) {
+    if (convo[i].role === 'system' && (convo[i].content ?? '').trim()) {
+      convo[i] = {
+        ...convo[i],
+        content: chatNativeDemand
+          ? wrapSystemChatNative(convo[i].content ?? '')
+          : wrapSystemWithSoul(convo[i].content ?? '', chatNativeMixed),
+      };
+      break;
+    }
+  }
+  let usedTools = false;
+  // v2.4：默认轮次 12 → 24——批量工作流（获取清单 → 逐个冻结 17 个应用）跨轮
+  // 链式调用需要更多回合，绝不因轮数上限把批量任务拦腰砍断
+  const MAX_ROUNDS = opts?.maxRounds ?? 24;
+  // v2.4 批量气泡合并：连续同类冻结/解冻/锁定/解锁调用（如 freezeApp 逐一冻结 17 个应用）
+  // 只渲染一条系统气泡，文案合并为「已冻结微信、QQ、电话等 16 个应用」——绝不刷屏
+  let bubbleCoalesce: { verb: '冻结' | '解冻' | '锁定' | '解锁'; names: string[] } | null = null;
+  /** 零工具轮 nudge 已注入次数（v2.10 最多 2 次：真做不到时模型会说明原因，即放行） */
+  let exitNudges = 0;
+  /** 下一轮是否强制必调工具（tool_choice:'required'）：零工具轮嘴上计划时逼它真动手 */
+  let forceNext = false;
+  // v2.11 确定性兜底：高置信度指令（锁应用/解锁/音量/切回聊天/截图）解析结果 +
+  // 模型已自己执行过的语义动作集（防重复执行）——nudge 失败后系统直接代执行，
+  // 从机制上终结「光嘴上答应不动手」
+  const detIntents = parseDeterministicIntents(lastUserMsg);
+  const detSatisfied = new Set<string>();
+  /** 兜底代执行后已注入过汇报轮标记 */
+  let detExecuted = false;
+
+  // v2.6 聊天基本功直通轮：机主诉求是纯表情包/引用消息/抱抱蹭蹭（不含其它动手任务）时，
+  // 发表情包与引用是回复文本里的标记能力（[表情包:ID] / [引用:M编号]），根本不需要工具——
+  // 请求里干脆不带工具清单（fcRequest(convo, [])），从机制上杜绝「让发表情包/引用消息 →
+  // 放歌/查手机动态」的工具误命中（tool_choice:'auto' 下弱模型看见工具清单就会乱调，
+  // 提示词教学拦不住）。回复文本照常走 App 侧管线：[表情包:ID] → parseRichParts 转真
+  // 表情（App 侧 ensureStickerDemand 兑底），[引用:M编号] → 引用块；文本为空/异常时
+  // 返回 null 回退原流式。
+  if (chatNativeDemand) {
+    convo.push({
+      role: 'user',
+      content:
+        '（系统提示：本轮是聊天基本功诉求——表情包/引用消息/抱抱蹭蹭这类能力都在你的回复文本里，不在工具里。本轮你没有任何工具可调，也绝不许输出 [手机操作:…] 兜底标记。直接用回复文本完成：要表情包/抱抱蹭蹭就从【表情包清单】里选一个贴合气氛的 ID 单独一行原样输出 [表情包:ID]（可配一句自然的话）；要引用消息就在回复最开头输出 [引用:M编号]（编号抄自聊天记录里那条消息开头的 [M数字]）；其余像平常聊天一样自然说话。）',
+    });
+    try {
+      const msg = await fcRequest(convo, [], config);
+      let text = typeof msg.content === 'string' ? msg.content : '';
+      if (!text.trim()) {
+        convo.push({ role: 'assistant', content: '（好的。）' });
+        convo.push({
+          role: 'user',
+          content:
+            '（系统提示：请直接用一句自然的话回复机主；要发表情包就在回复里单独一行输出 [表情包:表情ID]（ID 抄自表情包清单），要引用就在开头输出 [引用:M编号]。）',
+        });
+        try {
+          const fin = await fcRequest(convo, [], config);
+          text = typeof fin.content === 'string' ? fin.content : '';
+        } catch {
+          /* 兑底失败：走流式回退 */
+        }
+      }
+      // malformed 工具文本/兜底标记净化：聊天基本功轮绝不许夹带工具意图
+      if (text.trim() && MALFORMED_TOOL_TEXT_RE.test(text) && text.replace(/\s|```/g, '').length < 160) {
+        text = '';
+      }
+      text = text.replace(/\[手机操作:[^\][]*\]/g, '');
+      if (text.trim()) return { text: stripJsonToolCalls(cleanToolLogs(text)) ?? cleanToolLogs(text), usedTools: false };
+      return null; // 文本仍为空：回退原流式管线
+    } catch (e) {
+      if (e instanceof Error && e.message === 'TOOLS_UNSUPPORTED') return null;
+      throw e; // 网络等其他错误：上层回退流式
+    }
+  }
+
+  for (let round = 0; round < MAX_ROUNDS; round++) {
+    if (shouldAbort?.()) return { text: '', usedTools };
+    let msg: FcUpstreamMessage;
+    try {
+      const choice: 'auto' | 'required' = forceNext ? 'required' : 'auto';
+      forceNext = false; // 强制是一次性的：本轮用过即复位，后续轮恢复 auto 让模型能收尾
+      msg = await fcRequest(convo, tools, config, choice);
+    } catch (e) {
+      if (e instanceof Error && e.message === 'TOOLS_UNSUPPORTED') return null;
+      throw e; // 网络等其他错误：交给上层回退流式
+    }
+    const rawCalls = Array.isArray(msg.tool_calls) ? msg.tool_calls : [];
+    // v2.3.0 F-11 裸 JSON 工具调用提取（机主实测「偶尔显示 {"name": "getForegroundApp",
+    // "arguments": {}} 没反应」）：弱模型把工具调用写成 JSON 文本混在 content 里而
+    // 不走 tool_calls 通道——提取出来当真实工具调用执行，绝不把裸 JSON 发给机主。
+    let calls = rawCalls;
+    let jsonCallsExtracted = false;
+    if (rawCalls.length === 0) {
+      const content = typeof msg.content === 'string' ? msg.content : '';
+      const extracted = extractJsonToolCalls(content);
+      if (extracted.length > 0) {
+        calls = extracted.map((c, idx) => ({
+          id: `json-${Date.now()}-${idx}`,
+          type: 'function',
+          function: { name: c.name, arguments: JSON.stringify(c.args) },
+        }));
+        jsonCallsExtracted = true;
+      }
+    }
+    if (calls.length === 0) {
+      let text = typeof msg.content === 'string' ? msg.content : '';
+      // 零工具空谈/假报：机主指令像动手任务、模型却一个工具都没调就回文字
+      //（光说计划不动手 / 直接假报「发好了」）→ nudge + 下一轮 tool_choice:'required'
+      // 逼它真的调工具（v2.10 1 次 → 2 次：机主真机实测弱模型第一轮 required 后
+      // 仍可能糊弄，第二次 nudge 换更强硬话术；真做不到时模型会说明原因即放行）。
+      // v2.5 表情包豁免①：纯表情包诉求不 nudge（发表情包不是工具，零工具回文字正确）；
+      // ② 剥掉表情包用词后还残留其它动手动词（混合诉求如「发个表情包再放首歌」）
+      //   → 仍可 nudge 干工具部分，但提示词显式要求最终回复保留 [表情包:ID] 标记行；
+      // ③ 本轮回复已带表情标记尝试 → 说明模型已正确发表情包，绝不 nudge。
+      const stickerTried = ANY_STICKER_ATTEMPT_TEXT_RE.test(text);
+      // v2.11 确定性兜底就绪（两条触发路径）：
+      // ① 零工具路径：模型光嘴上答应被 nudge 过至少一次（exitNudges>=1）仍不动手 → 跳过第二次
+      //    nudge 直接代执行（不再给模型第三次扯东扯西的机会）；
+      // ② 调了工具没干正事路径：模型调过 getVolume/searchRealApp 等周边工具却始终没做正事
+      //    （usedTools=true 但语义动作未满足，如只查了音量从没 setVolume）→ nudge 被
+      //    !usedTools 拦住永不触发，这里直接代执行补完。
+      const detPending = detIntents.filter((it) => !detSatisfied.has(detSatisfier(it)));
+      const detReady = !detExecuted && detPending.length > 0 && (exitNudges >= 1 || usedTools);
+      if (!detReady && !usedTools && taskyInstruction && exitNudges < 2 && !pureStickerDemand && !stickerTried) {
+        exitNudges += 1;
+        convo.push({ role: 'assistant', content: text || '（好的，我来处理。）' });
+        convo.push({
+          role: 'user',
+          content:
+            exitNudges === 1
+              ? '（系统强制检查：你刚才没有调用任何工具就回了文字——只说不做是违规。机主要的是真实结果：立刻调用工具执行（如 sendWebMessage 发消息 / saveMemo 记备忘录 / setAlarm 定闹钟 / playMusic 放歌 / lockApp 锁应用 / setVolume 调音量 / sendScreenshot 发截图），需要多个动作就按顺序逐个调用，直到目标真正完成再汇报。绝不许用「等一下」「稍等」「马上就」「这就去」这类拖延话术敷衍——要么立刻动手，要么如实说做不到。注意：发表情包/要抱抱/引用消息不是工具——绝不能拿放歌、查手机状态、查使用时长来回应这类请求，表情包要在最终回复文本里单独一行原样输出 [表情包:表情ID] 标记、引用要在回复开头输出 [引用:M编号] 标记；若机主要了表情包且你上一条回复里已有该标记，最终汇报必须原样保留那一行。如果确实无法执行（对应能力未开启/联系人不存在等），请明确说明做不到的真实原因。）'
+              : '（系统最后通牒：你已经两次只说不做。本轮必须立刻发出真实的工具调用（tool call）执行机主要求——不许再回纯文字计划、不许假装已完成、不许再说「等一下/稍等/马上」。若确实无法执行，明确说明做不到的真实原因，绝不允许谎报「已完成」。）',
+        });
+        forceNext = true;
+        continue;
+      }
+      // v2.11 确定性兜底代执行：模型被逼问后仍不动手（或调了不相干工具没干正事）——
+      // 系统直接解析机主指令参数并真实执行（锁应用/调音量/切回聊天/截图），
+      // 执行结果回传模型收尾汇报；汇报轮也挂了就用直白文案兜底（绝不静默）。
+      if (detReady) {
+        detExecuted = true;
+        usedTools = true;
+        const detResults: Array<{ label: string; text: string }> = [];
+        for (const it of detPending) {
+          if (shouldAbort?.()) return { text: '', usedTools };
+          detResults.push(await execDetIntent(it, { sessionKey: opts?.sessionKey, charName: opts?.charName }));
+        }
+        convo.push({ role: 'assistant', content: text || '（好的，我来处理。）' });
+        convo.push({
+          role: 'user',
+          content: `（系统代执行：你迟迟没有动手，系统已替你真实执行了机主要求的操作，真实结果如下：\n${detResults
+            .map((r) => `- ${r.label}：${r.text.replace(/^【(成功|失败)】/, '').slice(0, 200)}`)
+            .join('\n')}\n请用符合你人设的一两句自然的话向机主汇报真实结果：成功就说做好了（可带一点你的性格），失败就如实说原因并给指引。不要提「系统代执行」，不要输出工具名/日志，不要说「等一下/稍等」。）`,
+        });
+        try {
+          const fin = await fcRequest(convo, [], config);
+          const finText = typeof fin.content === 'string' ? fin.content : '';
+          // v2.3.1 汇报文本同步剥裸 JSON（模型在汇报里回显工具调用 JSON 的算病）
+          if (finText.trim()) return { text: stripJsonToolCalls(cleanToolLogs(finText)) ?? cleanToolLogs(finText), usedTools: true };
+        } catch {
+          /* 汇报轮失败：用直白兜底文案 */
+        }
+        return { text: cleanToolLogs(detCannedReport(detResults)), usedTools: true };
+      }
+      // malformed 工具文本净化：模型把工具调用写成纯文本——绝不能当聊天消息发给机主。
+      if (text.trim() && MALFORMED_TOOL_TEXT_RE.test(text) && text.replace(/\s|```/g, '').length < 160) {
+        text = '';
+      }
+      // 只调工具不说话 / 文本被净化：补一次不带工具的汇报请求，逼出一句正常人话；
+      // 失败则交给上层空文案管线。
+      if (!text.trim()) {
+        convo.push({
+          role: 'user',
+          content: usedTools
+            ? '（系统提示：工具已执行完毕。请用一两句自然的话向机主汇报刚才操作的结果，不要输出工具名或日志格式。）'
+            : '（系统提示：请直接用一句自然的话向机主回复：若需要操作就调用工具执行，若无法完成请如实说明原因，不要输出工具名或计划文本。）',
+        });
+        try {
+          const fin = await fcRequest(convo, [], config);
+          text = typeof fin.content === 'string' ? fin.content : '';
+        } catch {
+          /* 汇报兜底失败：按空回复交给上层空文案管线 */
+        }
+      }
+      return { text: stripJsonToolCalls(cleanToolLogs(text)) ?? '', usedTools };
+    }
+    // 有工具调用：执行（串行——消息/帖子等操作天然有序）→ 结果回传模型
+    // v2.3.0 F-11：裸 JSON 提取出的调用同样进这条链路；assistant 消息里带上
+    // tool_calls 形状让上游上下文连贯（content 用剥掉裸 JSON 后的残余文本）。
+    usedTools = true;
+    convo.push({
+      role: 'assistant',
+      content: jsonCallsExtracted
+        ? stripJsonToolCalls(typeof msg.content === 'string' ? msg.content : '') || ''
+        : msg.content ?? '',
+      tool_calls: calls,
+    });
+    for (const call of calls) {
+      if (shouldAbort?.()) return { text: '', usedTools };
+      const fn = call.function?.name ?? '';
+      let args: Record<string, unknown> = {};
+      try {
+        const parsed = JSON.parse(call.function?.arguments ?? '{}') as unknown;
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          args = parsed as Record<string, unknown>;
+        }
+      } catch {
+        /* 参数不是合法 JSON：按空参数走，执行器会返回参数错误给模型自查 */
+      }
+      // v2.2 需求三：工具执行前推 pending 气泡（[角色名]正在[动作]...；真机应用名先解析中文名）
+      // v2.4 批量合并：连续 freezeApp/lockApp/freezeRealApp/unfreezeRealApp 同类调用 → 更新同一条气泡
+      const actionText = await toolActionText(fn, args);
+      const charName = opts?.charName || 'TA';
+      // 合并键：冻结/锁定家族工具按动作分桶（冻结/解冻/锁定/解锁不同桶），其他工具不合并
+      const S2 = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
+      const coVerb: '冻结' | '解冻' | '锁定' | '解锁' | null =
+        fn === 'freezeApp'
+          ? S2(args.action) === 'unfreeze'
+            ? '解冻'
+            : '冻结'
+          : fn === 'freezeRealApp' || fn === 'lockApp'
+            ? '锁定'
+            : fn === 'unfreezeRealApp'
+              ? '解锁'
+              : null;
+      // v2.2.5 F-7 气泡名字归一化：真机锁定目标先解析成中文应用名——模型同轮按
+      // 「QQ」与「com.tencent.mobileqq」各锁一次时两个名字归一成同一个「QQ」，
+      // coalescedBubbleTitle 的 Set 去重才接得住（直接裸拼会显示「已锁定QQ、com.tencent.mobileqq」）
+      const coNameRaw: string = coVerb
+        ? fn === 'freezeApp'
+          ? /^(全部|所有|all)/i.test(S2(args.appName))
+            ? '全部应用'
+            : S2(args.appName)
+          : fn === 'lockApp'
+            ? S2(args.appName) || '真机应用'
+            : S2(args.packageName) || '真机应用'
+        : '';
+      let coName = coNameRaw;
+      if (
+        coNameRaw &&
+        coNameRaw !== '全部应用' &&
+        coNameRaw !== '真机应用' &&
+        (fn === 'freezeRealApp' || fn === 'lockApp' || fn === 'unfreezeRealApp')
+      ) {
+        try {
+          const { resolvePkgDisplayName } = await import('./jealousy-lock');
+          coName = await resolvePkgDisplayName(coNameRaw);
+        } catch {
+          coName = coNameRaw;
+        }
+      }
+      const continueCo = !!coVerb && !!bubbleCoalesce && bubbleCoalesce.verb === coVerb;
+      if (coVerb && !continueCo) bubbleCoalesce = { verb: coVerb, names: [] };
+      const coalesceActive = !!coVerb && !!bubbleCoalesce;
+      if (coalesceActive && coName) bubbleCoalesce!.names.push(coName);
+      if (!coVerb) bubbleCoalesce = null; // 非冻结类工具中断连续批次：后续冻结另起一条气泡
+      if (opts?.sessionKey && actionText) {
+        if (coalesceActive && continueCo) {
+          // 批量进行中：只更新同一条气泡（绝不每冻一个刷一条）
+          updateLastToolStatus(opts.sessionKey, {
+            title: coalescedBubbleTitle(charName, bubbleCoalesce!.verb, bubbleCoalesce!.names, 'pending'),
+            status: 'pending',
+          });
+        } else {
+          pushToolStatusBubble(opts.sessionKey, { title: `${charName}正在${actionText}...`, status: 'pending' });
+        }
+      }
+      let result: string;
+      try {
+        result = await withTimeout(execWebTool(fn, args), TOOL_EXEC_TIMEOUT_MS, '工具执行超时（120s）');
+      } catch (e) {
+        result = `【失败】${e instanceof Error ? e.message : '执行异常'}`;
+      }
+      // v2.11 语义动作记账：模型自己执行过的动作不再由确定性兜底重复执行。
+      // v2.4.1 根修（机主实测「锁应用要说两三遍才锁上」）：旧版只要模型【调过】
+      // 对应工具就标 detSatisfied——哪怕工具执行【失败】（应用名没匹配上/参数错），
+      // 确定性兜底被永久跳过，锁没锁上只能靠用户再问两三遍。现在只有工具【成功】
+      // 才记账；失败后模型若放弃（回纯文本），detReady 立即接管、用指令里解析出的
+      // 正确应用名代为重锁，一次话术闭环。
+      const toolSucceeded = !result.startsWith('【失败】');
+      if (toolSucceeded) {
+        for (const sem of semanticActionOf(fn, args)) detSatisfied.add(sem);
+      }
+      // v2.2 需求三：工具执行后更新气泡为 done/fail（[角色名]已[动作] / [角色名]尝试[动作]失败了）
+      // v2.4 批量合并：连续冻结/解冻更新同一条气泡，最终态为合并文案（如「已冻结微信、QQ、电话等 16 个应用」）
+      if (opts?.sessionKey && actionText) {
+        const isFail = result.startsWith('【失败】');
+        if (coalesceActive && bubbleCoalesce && bubbleCoalesce.names.length > 1) {
+          updateLastToolStatus(opts.sessionKey, {
+            title: coalescedBubbleTitle(charName, bubbleCoalesce.verb, bubbleCoalesce.names, isFail ? 'fail' : 'done'),
+            status: isFail ? 'fail' : 'done',
+          });
+        } else {
+          updateLastToolStatus(opts.sessionKey, {
+            title: isFail ? `${charName}尝试${actionText}失败了` : `${charName}已${actionText}`,
+            status: isFail ? 'fail' : 'done',
+          });
+        }
+      }
+      convo.push({ role: 'tool', tool_call_id: call.id ?? '', content: result.slice(0, 8000) });
+    }
+  }
+  // 轮数用尽：强收一次不带工具的汇报（不让机主等一轮空气）
+  convo.push({ role: 'user', content: '（系统提示：已达工具调用轮数上限。请直接向机主汇报目前的执行结果，不要输出工具名或日志格式。）' });
+  try {
+    const fin = await fcRequest(convo, [], config);
+    return { text: stripJsonToolCalls(cleanToolLogs(typeof fin.content === 'string' ? fin.content : '')) ?? '', usedTools };
+  } catch {
+    return { text: '', usedTools };
+  }
+}
