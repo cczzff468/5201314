@@ -44,8 +44,23 @@ import {
 } from 'lucide-react';
 import { WxIcChange, WxIcFund, WxIcBankCard, WxIcFamilyCard } from './wx-icons';
 import type { ContactRecord } from '@/lib/contacts';
+import { isIosTheme } from '@/lib/ios/bubble-style';
+import { useSettings } from '@/lib/ios/store';
 // 亲属卡付款（商户消费）扣款：wxExecutePayment 定义在 wechat.tsx（循环引用仅在事件回调中运行时调用，安全）
 import { wxExecutePayment } from './wechat';
+
+// ---------------- 主题强调色 ----------------
+
+/**
+ * 服务/钱包全套页面的交互强调色：iOS 主题（装扮 › 界面主题 iOS）下整套换 iOS 蓝 #0A84FF
+ * （机主令「微信iOS主题钱包界面也变成蓝色」）；default/liquid/retro 等其余主题一律保持微信绿（像素级不变）。
+ * 类名场景（按钮/头部/文字）在调用处按 ios 三元拼接；内联色值场景（tile 图标/统计图表色板）用 accent。
+ */
+function useWxWalletAccent() {
+  const bubbleStyle = useSettings((s) => s.bubbleStyle);
+  const ios = isIosTheme(bubbleStyle, 'wx');
+  return { ios, accent: ios ? '#0A84FF' : '#07C160' };
+}
 
 // ---------------- 数据层 ----------------
 
@@ -624,9 +639,11 @@ export function NumPad({
   submitTestId?: string;
   submitColor?: 'green' | 'red';
 }) {
+  const { ios } = useWxWalletAccent();
   const keyBtn =
     'flex h-[52px] items-center justify-center rounded-[8px] bg-white text-[22px] text-black active:bg-black/10 dark:bg-[#2C2C30] dark:text-white dark:active:bg-white/10';
-  const submitBg = submitColor === 'red' ? 'bg-[#F04A3A]' : 'bg-[#07C160]';
+  // iOS 主题确认键 = iOS 蓝（'green' 语义即「跟随钱包主题强调色」）；红色确认键不受主题影响
+  const submitBg = submitColor === 'red' ? 'bg-[#F04A3A]' : ios ? 'bg-[#0A84FF]' : 'bg-[#07C160]';
   return (
     <div className="grid shrink-0 grid-cols-4 gap-[6px] bg-[#E9E9E9] p-[6px] pb-[max(6px,env(safe-area-inset-bottom))] dark:bg-[#161616]">
       {['1', '2', '3'].map((k) => (
@@ -773,6 +790,7 @@ function ServicesHome({
   onOpen: (v: 'wallet' | 'lcq' | 'cards') => void;
   onToast: (m: string) => void;
 }) {
+  const { ios, accent } = useWxWalletAccent();
   const tile = (label: string, color: string, icon: React.ReactNode, onClick: () => void, testId?: string) => (
     <button
       key={label}
@@ -806,8 +824,12 @@ function ServicesHome({
         }
       />
       <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-8">
-        {/* 收付款 | 钱包（绿色渐变整块） */}
-        <div className="grid grid-cols-2 overflow-hidden rounded-[12px] bg-gradient-to-br from-[#0BC268] to-[#069A4E] shadow-sm">
+        {/* 收付款 | 钱包（渐变整块：iOS 主题 iOS 蓝 / 其余主题微信绿） */}
+        <div
+          className={`grid grid-cols-2 overflow-hidden rounded-[12px] bg-gradient-to-br shadow-sm ${
+            ios ? 'from-[#0A84FF] to-[#0868DB]' : 'from-[#0BC268] to-[#069A4E]'
+          }`}
+        >
           <button
             type="button"
             data-testid="wx-services-pay"
@@ -836,7 +858,7 @@ function ServicesHome({
           '金融理财',
           3,
           <>
-            {tile('信用卡还款', '#07C160', <CreditCard className="h-[25px] w-[25px]" strokeWidth={1.7} />, () => onToast('信用卡还款暂未开放'))}
+            {tile('信用卡还款', accent, <CreditCard className="h-[25px] w-[25px]" strokeWidth={1.7} />, () => onToast('信用卡还款暂未开放'))}
             {tile('理财通', '#4D9CF8', <TrendingUp className="h-[25px] w-[25px]" strokeWidth={1.7} />, () => onToast('理财通暂未开放'))}
             {tile('保险服务', '#ED6C4E', <Umbrella className="h-[25px] w-[25px]" strokeWidth={1.7} />, () => onToast('保险服务暂未开放'))}
           </>
@@ -848,9 +870,9 @@ function ServicesHome({
           4,
           <>
             {tile('手机充值', '#4D9CF8', <Smartphone className="h-[24px] w-[24px]" strokeWidth={1.7} />, () => onToast('手机充值暂未开放'))}
-            {tile('生活缴费', '#07C160', <CircleCheck className="h-[24px] w-[24px]" strokeWidth={1.7} />, () => onToast('生活缴费暂未开放'))}
+            {tile('生活缴费', accent, <CircleCheck className="h-[24px] w-[24px]" strokeWidth={1.7} />, () => onToast('生活缴费暂未开放'))}
             {tile('Q币充值', '#4D9CF8', <Gamepad2 className="h-[24px] w-[24px]" strokeWidth={1.7} />, () => onToast('Q币充值暂未开放'))}
-            {tile('城市服务', '#07C160', <Building2 className="h-[24px] w-[24px]" strokeWidth={1.7} />, () => onToast('城市服务暂未开放'))}
+            {tile('城市服务', accent, <Building2 className="h-[24px] w-[24px]" strokeWidth={1.7} />, () => onToast('城市服务暂未开放'))}
             {tile('腾讯公益', '#FA5151', <Flower2 className="h-[24px] w-[24px]" strokeWidth={1.7} />, () => onToast('腾讯公益暂未开放'))}
             {tile('医疗健康', '#ED6C4E', <HeartPulse className="h-[24px] w-[24px]" strokeWidth={1.7} />, () => onToast('医疗健康暂未开放'))}
           </>
@@ -862,9 +884,9 @@ function ServicesHome({
           4,
           <>
             {tile('出行服务', '#4D9CF8', <Navigation className="h-[24px] w-[24px]" strokeWidth={1.7} />, () => onToast('出行服务暂未开放'))}
-            {tile('火车票机票', '#07C160', <TrainFront className="h-[24px] w-[24px]" strokeWidth={1.7} />, () => onToast('火车票机票暂未开放'))}
+            {tile('火车票机票', accent, <TrainFront className="h-[24px] w-[24px]" strokeWidth={1.7} />, () => onToast('火车票机票暂未开放'))}
             {tile('滴滴出行', '#F7A500', <CarTaxiFront className="h-[24px] w-[24px]" strokeWidth={1.7} />, () => onToast('滴滴出行暂未开放'))}
-            {tile('酒店民宿', '#07C160', <BedDouble className="h-[24px] w-[24px]" strokeWidth={1.7} />, () => onToast('酒店民宿暂未开放'))}
+            {tile('酒店民宿', accent, <BedDouble className="h-[24px] w-[24px]" strokeWidth={1.7} />, () => onToast('酒店民宿暂未开放'))}
           </>
         )}
 
@@ -1004,6 +1026,7 @@ function ChangePage({
   onWithdraw: () => void;
   onToast: (m: string) => void;
 }) {
+  const { ios } = useWxWalletAccent();
   return (
     <div className="relative flex h-full w-full flex-col bg-white text-black dark:bg-[#111111] dark:text-white" data-testid="wx-change-page">
       <WxNav
@@ -1034,7 +1057,7 @@ function ChangePage({
           type="button"
           data-testid="wx-change-recharge"
           onClick={onRecharge}
-          className="h-12 w-full rounded-[8px] bg-[#07C160] text-[17px] font-medium text-white active:brightness-95"
+          className={`h-12 w-full rounded-[8px] ${ios ? 'bg-[#0A84FF]' : 'bg-[#07C160]'} text-[17px] font-medium text-white active:brightness-95`}
         >
           充值
         </button>
@@ -1060,8 +1083,9 @@ function ChangePage({
 // ---------------- 零钱明细页 ----------------
 
 function BillIcon({ kind }: { kind: WxBill['kind'] }) {
+  const { accent } = useWxWalletAccent();
   const map: Record<WxBill['kind'], [string, React.ReactNode]> = {
-    充值: ['#07C160', <Plus key="i" className="h-4 w-4" strokeWidth={2.2} />],
+    充值: [accent, <Plus key="i" className="h-4 w-4" strokeWidth={2.2} />],
     提现: ['#4D9CF8', <WalletIcon key="i" className="h-4 w-4" strokeWidth={2.2} />],
     转入零钱通: ['#F7A500', <Gem key="i" className="h-4 w-4" strokeWidth={2.2} />],
     零钱通转出: ['#8E8E93', <Gem key="i" className="h-4 w-4" strokeWidth={2.2} />],
@@ -1175,10 +1199,11 @@ const billMonthLabel = (key: string): string => {
 
 /** 账单条目左侧圆形图标：红包=橙红红包封；转账=对方头像；其余沿用零钱明细色板 */
 function WxBillEntryIcon({ b }: { b: WxBill }) {
+  const { accent } = useWxWalletAccent();
   if (b.kind === '红包' || b.kind === '红包退款') return <RedPacketGlyph size={40} bg="#F26D3D" fg="#F26D3D" />;
   if ((b.kind === '转账' || b.kind === '转账退款') && b.avatar) return <MiniAvatar src={b.avatar} alt={b.peer || '对方'} size={40} />;
   const map: Record<WxBill['kind'], [string, React.ReactNode]> = {
-    充值: ['#07C160', <Plus key="i" className="h-[18px] w-[18px]" strokeWidth={2.2} />],
+    充值: [accent, <Plus key="i" className="h-[18px] w-[18px]" strokeWidth={2.2} />],
     提现: ['#4D9CF8', <WalletIcon key="i" className="h-[18px] w-[18px]" strokeWidth={2.2} />],
     转入零钱通: ['#F7A500', <Gem key="i" className="h-[18px] w-[18px]" strokeWidth={2.2} />],
     零钱通转出: ['#8E8E93', <Gem key="i" className="h-[18px] w-[18px]" strokeWidth={2.2} />],
@@ -1209,10 +1234,15 @@ type BillSceneFilter = '全部' | '红包' | '转账' | '群收款' | '二维码
 const BILL_SCENES: BillSceneFilter[] = ['全部', '红包', '转账', '群收款', '二维码收付款', '商户消费', '充值提现', '信用卡还款', '有退款'];
 
 function FilterChip({ label, on }: { label: string; on: boolean }) {
+  const { ios } = useWxWalletAccent();
   return (
     <span
       className={`grid h-[50px] place-items-center rounded-[6px] text-[16px] ${
-        on ? 'bg-[#E8F8EE] text-[#07C160] dark:bg-[#0E3A20]' : 'bg-[#F7F7F7] text-black dark:bg-[#2A2A2A] dark:text-white'
+        on
+          ? ios
+            ? 'bg-[#E8F2FE] text-[#0A84FF] dark:bg-[#0E2A4E]'
+            : 'bg-[#E8F8EE] text-[#07C160] dark:bg-[#0E3A20]'
+          : 'bg-[#F7F7F7] text-black dark:bg-[#2A2A2A] dark:text-white'
       }`}
     >
       {label}
@@ -1231,6 +1261,7 @@ function WxBillFilterSheet({
   onClose: () => void;
   onApply: (io: BillIOFilter, scene: BillSceneFilter) => void;
 }) {
+  const { ios } = useWxWalletAccent();
   const [dIo, setDIo] = useState<BillIOFilter>(io);
   const [dScene, setDScene] = useState<BillSceneFilter>(scene);
   return (
@@ -1265,7 +1296,7 @@ function WxBillFilterSheet({
             type="button"
             data-testid="wx-bill-filter-ok"
             onClick={() => onApply(dIo, dScene)}
-            className="h-[50px] flex-1 rounded-[6px] bg-[#07C160] text-[16px] font-medium text-white active:brightness-95"
+            className={`h-[50px] flex-1 rounded-[6px] ${ios ? 'bg-[#0A84FF]' : 'bg-[#07C160]'} text-[16px] font-medium text-white active:brightness-95`}
           >
             确定
           </button>
@@ -1289,6 +1320,7 @@ function WxBillMonthSheet({
   onPick: (v: string) => void;
   onClose: () => void;
 }) {
+  const { ios } = useWxWalletAccent();
   return (
     <div className="absolute inset-0 z-50 flex flex-col justify-end bg-black/45" role="dialog" aria-label={title} onClick={onClose}>
       <div className="max-h-[60%] overflow-y-auto rounded-t-[14px] bg-[#EDEDED] px-3 pb-8 pt-4 dark:bg-[#1C1C1C]" onClick={(e) => e.stopPropagation()}>
@@ -1302,7 +1334,7 @@ function WxBillMonthSheet({
               onClose();
             }}
             className={`flex h-12 w-full items-center justify-between rounded-[8px] px-4 text-[16px] active:bg-black/[0.05] ${
-              opt === selected ? 'text-[#07C160]' : 'text-black dark:text-white'
+              opt === selected ? (ios ? 'text-[#0A84FF]' : 'text-[#07C160]') : 'text-black dark:text-white'
             }`}
           >
             {opt}
@@ -1525,6 +1557,7 @@ interface BillBreakdownRow {
 }
 
 function WxBillStatsPage({ bills, onToast, onClose }: { bills: WxBill[]; onToast: (m: string) => void; onClose: () => void }) {
+  const { ios, accent } = useWxWalletAccent();
   const [tab, setTab] = useState<BillTab>('month');
   const [metric, setMetric] = useState<BillMetric>('支出');
   /** 月账单选中的月份键 / 年账单选中的年份 */
@@ -1575,11 +1608,11 @@ function WxBillStatsPage({ bills, onToast, onClose }: { bills: WxBill[]; onToast
       Math.abs(counted.filter((b) => kinds.includes(b.kind) && (sign === 1 ? b.amount > 0 : b.amount < 0)).reduce((s, b) => s + b.amount, 0));
     if (metric === '支出') {
       const defs: Array<{ name: string; kinds: WxBill['kind'][]; color: string; icon: React.ReactNode }> = [
-        { name: '转账', kinds: ['转账'], color: '#07C160', icon: <ArrowLeftRight className="h-[15px] w-[15px]" strokeWidth={2.2} /> },
+        { name: '转账', kinds: ['转账'], color: accent, icon: <ArrowLeftRight className="h-[15px] w-[15px]" strokeWidth={2.2} /> },
         { name: '微信红包', kinds: ['红包'], color: '#F26D3D', icon: <RedPacketGlyph size={30} bg="transparent" fg="#F26D3D" /> },
         { name: '亲属卡', kinds: ['亲属卡付款'], color: '#F7A500', icon: <Heart className="h-[15px] w-[15px]" strokeWidth={2.2} /> },
         { name: '零钱通', kinds: ['转入零钱通', '零钱通转出'], color: '#F7A500', icon: <Gem className="h-[15px] w-[15px]" strokeWidth={2.2} /> },
-        { name: '充值', kinds: ['充值'], color: '#07C160', icon: <Plus className="h-[15px] w-[15px]" strokeWidth={2.2} /> },
+        { name: '充值', kinds: ['充值'], color: accent, icon: <Plus className="h-[15px] w-[15px]" strokeWidth={2.2} /> },
         { name: '提现', kinds: ['提现'], color: '#4D9CF8', icon: <WalletIcon className="h-[15px] w-[15px]" strokeWidth={2.2} /> },
         { name: '淘宝', kinds: ['淘宝购物'], color: '#FF5F00', icon: <ShoppingBag className="h-[15px] w-[15px]" strokeWidth={2.2} /> },
       ];
@@ -1590,7 +1623,7 @@ function WxBillStatsPage({ bills, onToast, onClose }: { bills: WxBill[]; onToast
     } else {
       const defs: Array<{ name: string; kinds: WxBill['kind'][]; color: string; icon: React.ReactNode }> = [
         { name: '微信红包', kinds: ['红包'], color: '#F26D3D', icon: <RedPacketGlyph size={30} bg="transparent" fg="#F26D3D" /> },
-        { name: '转账', kinds: ['转账'], color: '#07C160', icon: <ArrowLeftRight className="h-[15px] w-[15px]" strokeWidth={2.2} /> },
+        { name: '转账', kinds: ['转账'], color: accent, icon: <ArrowLeftRight className="h-[15px] w-[15px]" strokeWidth={2.2} /> },
         { name: '退款', kinds: ['红包退款', '转账退款', '淘宝购物'], color: '#F5A623', icon: <RedPacketGlyph size={30} bg="transparent" fg="#F5A623" /> },
       ];
       for (const d of defs) {
@@ -1607,8 +1640,8 @@ function WxBillStatsPage({ bills, onToast, onClose }: { bills: WxBill[]; onToast
 
   return (
     <div className="relative flex h-full w-full flex-col overflow-hidden bg-white text-black dark:bg-[#111111] dark:text-white" data-testid="wx-bill-stats-page">
-      {/* 绿色头部 */}
-      <div className="relative shrink-0 bg-[#07C160] pb-16 text-white">
+      {/* 头部（iOS 主题 = iOS 蓝；其余主题微信绿） */}
+      <div className={`relative shrink-0 pb-16 text-white ${ios ? 'bg-[#0A84FF]' : 'bg-[#07C160]'}`}>
         <span aria-hidden="true" className="pointer-events-none absolute -right-6 top-24 h-40 w-56 rotate-[-14deg] rounded-[22px] bg-white/10" />
         <span aria-hidden="true" className="pointer-events-none absolute -right-10 top-40 h-24 w-40 rotate-[8deg] rounded-[18px] bg-white/10" />
         <div className="relative pt-[54px]">
@@ -1680,7 +1713,10 @@ function WxBillStatsPage({ bills, onToast, onClose }: { bills: WxBill[]; onToast
           onClick={() => onToast('记账本暂未开放')}
           className="mx-4 mt-3.5 flex w-[calc(100%-32px)] items-center gap-2.5 rounded-[10px] bg-[#F6F6F6] px-3.5 py-3 text-left active:bg-black/[0.04] dark:bg-[#242424] dark:active:bg-white/[0.06]"
         >
-          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#07C160] text-white" aria-hidden="true">
+          <span
+            className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white ${ios ? 'bg-[#0A84FF]' : 'bg-[#07C160]'}`}
+            aria-hidden="true"
+          >
             <Check className="h-4 w-4" strokeWidth={2.4} />
           </span>
           <span className="min-w-0 flex-1 truncate text-[13.5px]">使用记账本，查看分类统计(餐饮、交通等)</span>
@@ -1694,8 +1730,18 @@ function WxBillStatsPage({ bills, onToast, onClose }: { bills: WxBill[]; onToast
             const cur = tab === 'month' ? d.key === monthKey : d.key === monthKey;
             return (
               <div key={d.key} className="flex min-w-0 flex-1 flex-col items-center justify-end gap-1">
-                <span className={`text-[10px] leading-none ${cur ? 'font-medium text-[#07C160]' : 'text-[#9CCFAD]'}`}>{fmtMoney(d.value)}</span>
-                <span className="w-[18px] rounded-[3px]" style={{ height: h, backgroundColor: cur ? '#07C160' : '#C9E9D4' }} aria-hidden="true" />
+                <span
+                  className={`text-[10px] leading-none ${
+                    cur ? (ios ? 'font-medium text-[#0A84FF]' : 'font-medium text-[#07C160]') : ios ? 'text-[#9CBFF0]' : 'text-[#9CCFAD]'
+                  }`}
+                >
+                  {fmtMoney(d.value)}
+                </span>
+                <span
+                  className="w-[18px] rounded-[3px]"
+                  style={{ height: h, backgroundColor: cur ? accent : ios ? '#C9DFF8' : '#C9E9D4' }}
+                  aria-hidden="true"
+                />
                 <span className="truncate text-[10.5px] text-black/40 dark:text-white/40">{d.label}</span>
               </div>
             );
@@ -2065,6 +2111,7 @@ function AddCardSheet({
   onClose: () => void;
   onToast: (m: string) => void;
 }) {
+  const { ios } = useWxWalletAccent();
   const [bank, setBank] = useState('招商银行');
   const [no, setNo] = useState('');
   const [amount, setAmount] = useState('8888.88');
@@ -2099,7 +2146,9 @@ function AddCardSheet({
               onClick={() => setBank(b)}
               className={`rounded-full border px-3.5 py-1.5 text-[14px] active:opacity-70 ${
                 bank === b
-                  ? 'border-[#07C160] bg-[#07C160]/10 text-[#07C160]'
+                  ? ios
+                    ? 'border-[#0A84FF] bg-[#0A84FF]/10 text-[#0A84FF]'
+                    : 'border-[#07C160] bg-[#07C160]/10 text-[#07C160]'
                   : 'border-black/10 text-black/70 dark:border-white/15 dark:text-white/70'
               }`}
             >
@@ -2121,7 +2170,11 @@ function AddCardSheet({
             type="button"
             data-testid="wx-add-card-gen"
             onClick={() => setNo(genCardNo(bank))}
-            className="flex h-11 shrink-0 items-center gap-1 rounded-[8px] bg-[#07C160]/10 px-3 text-[14px] text-[#07C160] active:bg-[#07C160]/20 dark:bg-[#07C160]/20 dark:text-[#2BD579]"
+            className={`flex h-11 shrink-0 items-center gap-1 rounded-[8px] px-3 text-[14px] ${
+              ios
+                ? 'bg-[#0A84FF]/10 text-[#0A84FF] active:bg-[#0A84FF]/20 dark:bg-[#0A84FF]/20 dark:text-[#409CFF]'
+                : 'bg-[#07C160]/10 text-[#07C160] active:bg-[#07C160]/20 dark:bg-[#07C160]/20 dark:text-[#2BD579]'
+            }`}
           >
             <Dices className="h-4 w-4" strokeWidth={2} />
             生成卡号
@@ -2168,7 +2221,7 @@ function AddCardSheet({
             onSubmit({ bank, no: digits, tail: digits.slice(-4), holder: holder.trim(), balance: amt });
           }}
           className={`mt-6 h-12 w-full rounded-[8px] text-[17px] font-medium text-white active:brightness-95 ${
-            canAdd ? 'bg-[#07C160]' : 'bg-[#07C160]/40'
+            canAdd ? (ios ? 'bg-[#0A84FF]' : 'bg-[#07C160]') : ios ? 'bg-[#0A84FF]/40' : 'bg-[#07C160]/40'
           }`}
         >
           添加
@@ -2260,6 +2313,7 @@ function BankCardsPage({
 const FC_RELATIONS = ['爸爸', '妈妈', '儿子', '女儿', '爷爷', '奶奶', '兄弟姐妹', '其他亲人'];
 
 function FamilyIntroPage({ onBack, onGo, onToast }: { onBack: () => void; onGo: () => void; onToast: (m: string) => void }) {
+  const { ios } = useWxWalletAccent();
   const [agree, setAgree] = useState(false);
   return (
     <div className="relative flex h-full w-full flex-col bg-white text-black dark:bg-[#111111] dark:text-white" data-testid="wx-fc-intro">
@@ -2302,7 +2356,7 @@ function FamilyIntroPage({ onBack, onGo, onToast }: { onBack: () => void; onGo: 
             }
             onGo();
           }}
-          className="mt-4 h-12 w-full rounded-[8px] bg-[#07C160] text-[17px] font-medium text-white active:brightness-95"
+          className={`mt-4 h-12 w-full rounded-[8px] ${ios ? 'bg-[#0A84FF]' : 'bg-[#07C160]'} text-[17px] font-medium text-white active:brightness-95`}
         >
           赠送亲属卡
         </button>
@@ -2504,6 +2558,7 @@ function FamilyManagePage({
   /** 亲属卡付款成功后刷新「本月剩余」（父级重读 kv） */
   onPaid: () => void;
 }) {
+  const { ios } = useWxWalletAccent();
   const [unbind, setUnbind] = useState<WxFamilyCard | null>(null);
   const [unbindIn, setUnbindIn] = useState<WxFamilyCardIn | null>(null);
   const [payIn, setPayIn] = useState<WxFamilyCardIn | null>(null);
@@ -2539,7 +2594,9 @@ function FamilyManagePage({
                           ? 'text-[#FA9D3B]'
                           : c.status === 'returned'
                             ? 'text-black/35 dark:text-white/35'
-                            : 'text-[#07C160]'
+                            : ios
+                              ? 'text-[#0A84FF]'
+                              : 'text-[#07C160]'
                       }`}
                     >
                       {c.status === 'pending' ? '待对方领取' : c.status === 'returned' ? '已退回' : '使用中'}
@@ -2572,7 +2629,7 @@ function FamilyManagePage({
                     <span className="min-w-0 flex-1 truncate text-[17px]">
                       {c.fromName}（{c.relation}）
                     </span>
-                    <span className="shrink-0 text-[15px] text-[#07C160]">使用中</span>
+                    <span className={`shrink-0 text-[15px] ${ios ? 'text-[#0A84FF]' : 'text-[#07C160]'}`}>使用中</span>
                   </button>
                   <div className="mt-4 flex items-stretch">
                     <div className="flex-1 text-center">
@@ -2706,6 +2763,7 @@ function FcPaySheet({
   onClose: () => void;
   onToast: (m: string) => void;
 }) {
+  const { ios } = useWxWalletAccent();
   const [merchant, setMerchant] = useState('');
   const [amount, setAmount] = useState('');
   const [note, setNote] = useState('');
@@ -2783,7 +2841,7 @@ function FcPaySheet({
           type="button"
           data-testid="wx-fc-pay-submit"
           onClick={submit}
-          className="mt-4 h-12 w-full rounded-[8px] bg-[#07C160] text-[17px] text-white active:opacity-80"
+          className={`mt-4 h-12 w-full rounded-[8px] ${ios ? 'bg-[#0A84FF]' : 'bg-[#07C160]'} text-[17px] text-white active:opacity-80`}
         >
           付款
         </button>
@@ -2834,6 +2892,7 @@ function FcLedgerSheet({ card, onClose }: { card: WxFamilyCardIn; onClose: () =>
 type View = 'home' | 'wallet' | 'change' | 'changeDetail' | 'lcq' | 'cards' | 'cardDetail' | 'fcIntro' | 'fcPick' | 'fcSetup' | 'fcManage' | 'paySettings' | 'bill' | 'billStats';
 
 export function WxServices({ friends, myRealName, onExit }: { friends: ContactRecord[]; myRealName: string; onExit: () => void }) {
+  const { ios } = useWxWalletAccent();
   const [view, setView] = useState<View>('home');
   const [wallet, setWallet] = useState(() => loadWallet());
   const [cards, setCards] = useState(() => loadCards());
@@ -3267,7 +3326,7 @@ export function WxServices({ friends, myRealName, onExit }: { friends: ContactRe
                   <span className="flex-1 text-[15px] text-black dark:text-white">
                     {c.bank}（尾号{c.tail}）
                   </span>
-                  {payCard?.id === c.id && <Check className="h-5 w-5 text-[#07C160]" strokeWidth={2.4} />}
+                  {payCard?.id === c.id && <Check className={`h-5 w-5 ${ios ? 'text-[#0A84FF]' : 'text-[#07C160]'}`} strokeWidth={2.4} />}
                 </button>
               ))}
             </div>
@@ -3515,6 +3574,7 @@ export function WxPayPwdGate({ label, onOk, onClose }: { label: string; onOk: ()
 
 /** 支付设置页（支付密码开启/关闭/修改；微信风格自绘 6 位数字键盘） */
 function WxPaySettingsPage({ onBack, onToast }: { onBack: () => void; onToast: (m: string) => void }) {
+  const { ios } = useWxWalletAccent();
   const [data, setData] = useState(() => wxLoadPayPwd());
   const [flow, setFlow] = useState<null | { mode: 'set' | 'confirm' | 'verify-off' | 'verify-change'; first?: string }>(null);
   const [errKey, setErrKey] = useState(0);
@@ -3570,7 +3630,9 @@ function WxPaySettingsPage({ onBack, onToast }: { onBack: () => void; onToast: (
                 setErrKey(0);
                 setFlow(enabled ? { mode: 'verify-off' } : { mode: 'set' });
               }}
-              className={`relative h-7 w-12 shrink-0 rounded-full transition-colors ${enabled ? 'bg-[#07C160]' : 'bg-black/20 dark:bg-white/25'}`}
+              className={`relative h-7 w-12 shrink-0 rounded-full transition-colors ${
+                enabled ? (ios ? 'bg-[#0A84FF]' : 'bg-[#07C160]') : 'bg-black/20 dark:bg-white/25'
+              }`}
             >
               <span className={`absolute top-0.5 h-6 w-6 rounded-full bg-white shadow transition-all ${enabled ? 'left-[22px]' : 'left-0.5'}`} aria-hidden="true" />
             </button>

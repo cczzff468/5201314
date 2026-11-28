@@ -3,7 +3,7 @@
 /** 单聊 ChatPage（流式管线/气泡渲染/输入区/卡片交互） —— v1.9.27 任务10 从 qq.tsx 按功能域拆分；顶层声明全部导出供兄弟模块与入口桶引用。 */
 
 import { Fragment, useLayoutEffect, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeftRight, AudioLines, BellOff, Camera, Check, ChevronLeft, ChevronRight, CornerRightDown, Forward, Headphones, Image as ImageIcon, MapPin, Menu, Mic, Phone, Package, Plus, Smile, Sparkles, Star, Trash2, Video, X } from 'lucide-react';
+import { ArrowLeftRight, ArrowUp, AudioLines, BellOff, Camera, Check, ChevronLeft, ChevronRight, CornerRightDown, Forward, Headphones, Image as ImageIcon, MapPin, Menu, Mic, Phone, Package, Plus, Smile, Sparkles, Star, Trash2, Video, X } from 'lucide-react';
 import { useSettings, useUI } from '@/lib/ios/store';
 // v1.9.12 聊天滚动重做（全端共享）：进入即到底/发送必到底/贴底跟随/看历史时「有新消息」轻提示
 import { ChatNewMsgPill, useChatAutoScroll } from '@/hooks/use-chat-autoscroll';
@@ -78,7 +78,7 @@ import { useChatDisplay } from '@/lib/ios/chat-display';
 // v25 真机输入中/已读同步：网关 typing 快照（轮询由本页 effect 驱动）+ 真机 QQ 绑定关系
 import { fetchImGatewayStatus, useGatewayTyping } from '@/lib/ios/wx-cloud/gateway';
 import { qqBotLoginSnapshot } from '@/lib/ios/qq-connect';
-import { bubbleVisual, iosChatNew, isIosTheme, isLiquidTheme, isRetroTheme, IOS_TAIL_CLIP_LEFT, IOS_TAIL_CLIP_RIGHT, TAIL_CLIP_LEFT, TAIL_CLIP_RIGHT } from '@/lib/ios/bubble-style';
+import { bubbleVisual, iosChatNew, isIosTheme, isLiquidTheme, isRetroTheme, TAIL_CLIP_LEFT, TAIL_CLIP_RIGHT } from '@/lib/ios/bubble-style';
 import { chatContactKey, chatCssScopeSelector, scopeCss } from '@/lib/ios/custom-css';
 import { chatPlaceholder, resolveQuickKeys } from '@/lib/ios/chat-decor';
 import { ChatQuickBar, type QuickBarItem } from '../chat-quick-bar';
@@ -177,7 +177,7 @@ import { ChatBgPage, ChatReplyCountPage, ChatSearchPage, ChatSettingsPage, ChatT
 import { ProactiveMsgPage } from '../proactive-msg-page';
 import { PerceptionSettingsPage } from '../perception-settings';
 import { proactiveCfgSummary, parseReminderInstruction, reminderHintHit, reminderSysHint, buildReminderSysMsg, setActiveProactiveChat } from '@/lib/ios/proactive-msg';
-import { decideAiVoiceMessage, getAiVoiceFreq, saveAiVoiceFreq, synthesizeAiVoice, undoLastAiVoiceDecision } from '@/lib/ios/ai-voice';
+import { decideAiVoiceMessage, getAiVoiceFreq, saveAiVoiceFreq, synthAiVoiceThenNotify, undoLastAiVoiceDecision } from '@/lib/ios/ai-voice';
 import { describeVoiceId, useMyVoices } from '@/lib/ios/my-voices';
 import { applyWbUserBlocks, collectWbBlocks, getBoundBookIds, loadBooks, setBoundBookIds, wbRulesBlock, wbScanText } from '@/lib/ios/worldbook';
 import { addFavorite, isMsgFavorited, unfavoriteMsg, type MsgFavorite } from '@/lib/msg-favorites';
@@ -357,10 +357,15 @@ export function ChatPage({
   const liquid = isLiquidTheme(bubbleStyle, 'qq') || iosChatNew(bubbleStyle, iosChatVer, 'qq');
   // 古早主题（retro，第五十四轮）：聊天页深灰安卓顶栏 + 灰色聊天底；气泡由装扮系统 kind='retro' 全局接管
   const retro = isRetroTheme(bubbleStyle, 'qq');
-  /** iOS 主题（v2.4.38 机主参考图）：QQ「iOS」主题——铭件 = 液态玻璃（liquid 已含），
-   *  气泡 = iMessage 风（蓝渐变/浅灰 + 20px 大圆角 + 组内上下角收紧 + 组尾垂尾）。
-   *  v2.4.39：仅新版聊天页（iosChatVer='old' 时聊天页回退原生，iosT=false） */
+  /** iOS 主题（v2.4.38 机主参考图）：QQ「iOS」主题。v2.4.40 机主令「微信QQ iOS主题旧版对准
+   *  信息APP旧版，新版对准新版，旧版不是原生聊天界面」：iOS 主题拆两套——
+   *  - 新版 iosT：对准信息 App 新版（完美气泡 + 伪元素尾巴 + 悬浮输入栏，v2.4.38 行为升级）
+   *  - 旧版 iosOld：对准信息 App 旧版（整条毛玻璃顶/底栏 + #007AFF/bg-muted 18px 气泡 + 弯钩尾巴），
+   *    不再回退到 QQ 原生蓝界面 */
   const iosT = iosChatNew(bubbleStyle, iosChatVer, 'qq');
+  const iosOld = isIosTheme(bubbleStyle, 'qq') && !iosT;
+  /** iOS 主题任一版本（新旧共用：语音气泡/发送键/强调色） */
+  const iosAny = iosT || iosOld;
   // 液态玻璃皮肤（本轮新增）：顶栏名字区显示模式（text/avatarName/dual/dualName；仅液态主题生效）
   const liquidSkinQq = useSettings((s) => s.liquidSkin.qq);
   // 聊天输入框自定义（本轮新增）：输入框占位文字 + 加号面板功能（默认/液态两种主题都生效）
@@ -1578,7 +1583,7 @@ export function ChatPage({
         : base;
       // #35：有插入边界时（用户在上一轮投递中插话）插到边界用户消息之前，落库顺序即对话时序
       saveMsgs(peer.id, appendWithBoundary(sessionKey, cleared, m));
-      // 语音频率：每条文字消息独立判定（命中 → 通知直接显示[语音]；未命中 → 常规文字预览）。
+      // 语音频率：每条文字消息独立判定（命中 → 先合成再通知；未命中 → 常规文字预览）。
       // #20 错误占位（「〔消息发送失败：…〕」等）不算 AI 发言：不参与语音频率判定、更不被合成语音
       const voiceTurn =
         (m.kind === undefined || m.kind === 'text') &&
@@ -1588,35 +1593,39 @@ export function ChatPage({
         !m.error &&
         !m.content.startsWith('〔') &&
         decideAiVoiceMessage(sessionKey);
-      const body = voiceTurn
-        ? '[语音]'
-        : notifyPreviewText({
-            kind: m.kind,
-            content: m.content,
-            voiceText: m.voice?.transcript || m.voice?.localText || null,
-            amount: m.packet?.amount ?? null,
-            blessing: m.packet?.type === 'redpacket' ? m.packet.note : null,
-            note: m.packet?.type === 'transfer' ? m.packet.note : null,
+      // v2.4.40 修「系统通知图文不符」：通知体跟随语音合成结果（成功=[语音]，失败/超时=文字预览）
+      const notify = (asVoice: boolean) => {
+        const body = asVoice
+          ? '[语音]'
+          : notifyPreviewText({
+              kind: m.kind,
+              content: m.content,
+              voiceText: m.voice?.transcript || m.voice?.localText || null,
+              amount: m.packet?.amount ?? null,
+              blessing: m.packet?.type === 'redpacket' ? m.packet.note : null,
+              note: m.packet?.type === 'transfer' ? m.packet.note : null,
+            });
+        if (body !== null) {
+          pushChatNotification({
+            sessionKey: `qq:${peer.id}`,
+            app: 'qq',
+            title: peer.name,
+            avatar: peer.avatar ?? null,
+            body,
+            target: { app: 'qq', contactId: peer.id },
           });
-      if (body !== null) {
-        pushChatNotification({
-          sessionKey: `qq:${peer.id}`,
-          app: 'qq',
-          title: peer.name,
-          avatar: peer.avatar ?? null,
-          body,
-          target: { app: 'qq', contactId: peer.id },
-        });
-      }
+        }
+      };
       if (voiceTurn && !m.error && !m.content.startsWith('〔')) {
-        // 异步合成，失败保持文字自动降级，不影响聊天（#20 同口径双保险：错误占位/系统提示行永不合成）
+        // 命中语音频率：先合成（成功 → 升级语音气泡 + 通知 [语音]；失败/超时 → 保持文字 + 通知文字预览）
+        // （#20 同口径双保险：错误占位/系统提示行永不合成）
         const targetId = m.id;
-        void synthesizeAiVoice(m.content, peer.id)
-          .then((clip) => {
-            if (!clip) {
-              undoLastAiVoiceDecision(); // B6：合成失败回滚计数
-              return; // 合成失败 → 保持文字
-            }
+        synthAiVoiceThenNotify({
+          text: m.content,
+          contactId: peer.id,
+          notify,
+          undo: undoLastAiVoiceDecision, // B6：合成失败回滚计数
+          upgrade: (clip) => {
             const voice: VoiceMsgData = {
               url: clip.url,
               duration: clip.duration,
@@ -1629,8 +1638,10 @@ export function ChatPage({
               list.map((x) => (x.id === targetId ? { ...x, content: '', kind: 'voice' as const, voice } : x));
             setMsgs(upgrade);
             saveMsgs(peer.id, upgrade(loadMsgs(peer.id)));
-          })
-          .catch(() => {});
+          },
+        });
+      } else {
+        notify(false);
       }
       // 用户已退出该聊天才计数（在聊天页内实时可见，不重复计）：AI 发了几条消息角标就是几
       if (qqActiveChatId !== peer.id) qqUnreads.bump(peer.id, 1);
@@ -4429,7 +4440,7 @@ export function ChatPage({
     <div
       ref={pageRef}
       data-chat-css={qqCssKey}
-      className={`relative flex h-full w-full flex-col overflow-hidden ${liquid ? `lg-root${iosT ? ' ios-tail-scope' : ''}` : retro ? 'rt-chat-bg' : 'bg-[#F5F6F7] dark:bg-[#111214]'}`}
+      className={`relative flex h-full w-full flex-col overflow-hidden ${liquid ? `lg-root${iosT ? ' ios-tail-scope' : ''}` : retro ? 'rt-chat-bg' : iosOld ? 'bg-[#F2F2F7] dark:bg-[#0E0E10]' : 'bg-[#F5F6F7] dark:bg-[#111214]'}`}
       onPointerDown={onSwipeStart}
       onPointerMove={onSwipeMove}
       onPointerCancel={() => {
@@ -4465,6 +4476,9 @@ export function ChatPage({
             ? 'pointer-events-none absolute inset-x-0 top-0 z-20 shrink-0 bg-transparent pt-[54px]'
             : retro
             ? 'relative z-10 shrink-0 pt-[54px] rt-dark text-white [&_button]:text-white'
+            : iosOld
+            ? /* v2.4.40 iOS 旧版：对准信息 App 旧版整条毛玻璃顶栏 */
+              'relative z-10 shrink-0 border-b border-white/60 bg-white/60 pt-[54px] backdrop-blur-2xl dark:border-white/[0.09] dark:bg-white/[0.06]'
             : 'relative z-10 shrink-0 pt-[54px] bg-[#F5F6F7] dark:bg-[#111214]')
         }
       >
@@ -4495,7 +4509,7 @@ export function ChatPage({
           type="button"
           aria-label="返回"
           onClick={onBack}
-          className={liquid ? 'lg-chip -ml-1 grid h-[36px] w-[36px] place-items-center rounded-full active:opacity-60' : '-ml-1 rounded-full p-1.5 active:bg-black/5'}
+          className={liquid ? 'lg-chip -ml-1 grid h-[36px] w-[36px] place-items-center rounded-full active:opacity-60' : `-ml-1 rounded-full p-1.5 active:bg-black/5${iosOld ? ' text-[#007AFF]' : ''}`}
         >
           <ChevronLeft className="h-6 w-6" strokeWidth={2.4} />
         </button>
@@ -4636,7 +4650,7 @@ export function ChatPage({
             setVisibleCount((v) => v + WINDOW_STEP);
           }
         }}
-        className={`qq-chat-list no-scrollbar relative z-10 flex-1 overflow-y-auto px-3.5 select-none ${liquid ? 'pt-[112px] pb-3' : 'py-3'}`}
+        className={`qq-chat-list no-scrollbar relative z-10 flex-1 overflow-y-auto px-3.5 select-none ${liquid ? (iosT ? 'pb-[186px] pt-[112px]' : 'pt-[112px] pb-3') : 'py-3'}`}
         data-testid="qq-chat-list"
         style={{ touchAction: 'pan-y' }}
       >
@@ -4786,7 +4800,7 @@ export function ChatPage({
                   </div>
                 )
               ) : (
-              <div className={`mb-3 flex ${m.kind === 'voice' ? 'items-start' : 'items-end'} ${
+              <div className={`${iosAny ? (lastOfGroup ? 'mb-[12px]' : 'mb-[4px]') : 'mb-3'} flex ${m.kind === 'voice' ? 'items-start' : 'items-end'} ${
                 m.kind === 'image' || m.kind === 'sticker' || m.kind === 'textcard'
                   ? 'gap-[3px]'
                   : /* 第六十轮：古早文本泡带 15px 凸出的喙状 beak——行距加宽到 18px 给尾巴让位
@@ -5068,13 +5082,17 @@ export function ChatPage({
                         msgId={m.id}
                         voice={m.voice}
                         side={m.role}
-                        theme="qq"
-                        bubbleClassName={bvis.override ? bvis.className : undefined}
+                        /* v2.4.40 iOS 主题（新旧两版）：语音气泡换信息 App 同款 im 布局，
+                           底色走 ios-bub-mine/theirs 类（不再 QQ 蓝底） */
+                        theme={iosAny && !bvis.override ? 'im' : 'qq'}
+                        bubbleClassName={
+                          bvis.override ? bvis.className : iosAny ? `ios-bub-${mine ? 'mine' : 'theirs'}` : undefined
+                        }
                         decorated={bvis.override}
                         style={
                           bvis.override
                             ? bvis.style /* 古早四角统一 12px（retroQqRadius），语音泡无尾巴无需盖角 */
-                            : m.role === 'me'
+                            : !iosAny && m.role === 'me'
                               ? { backgroundColor: '#0099FF' }
                               : undefined
                         }
@@ -5094,33 +5112,34 @@ export function ChatPage({
                   <div className={`flex min-w-0 max-w-[76%] flex-col ${mine ? 'items-end' : 'items-start'}`}>
                     <div
                       {...bubblePress}
-                      className={`relative inline-flex flex-col w-fit max-w-full shrink-0 select-none whitespace-pre-wrap break-words px-[14px] py-[10px] text-[16px] leading-[1.5] box-border ${
+                      className={`relative inline-flex flex-col w-fit max-w-full shrink-0 select-none whitespace-pre-wrap break-words box-border ${
                         bvis.override
-                          ? `rounded-[10px] ${bvis.className}`
+                          ? `rounded-[10px] px-[14px] py-[10px] text-[16px] leading-[1.5] ${bvis.className}`
                           : iosT
-                          ? /* v2.4.38 iOS 主题（参考图细节）：iMessage 气泡——20px 大圆角 +
-                               组内上下角收紧（组头收上角 7px、非组尾收下角 7px）+ 组尾尾巴侧 5px；
-                               本体 = 蓝渐变（我方）/浅灰（对方） */
-                            `ios-bub-${mine ? 'mine' : 'theirs'} rounded-[20px] ${
-                              !firstOfGroup ? (mine ? 'rounded-tr-[7px]' : 'rounded-tl-[7px]') : ''
-                            } ${
+                          ? /* v2.4.40 完美气泡（对准信息 App 新版）：20px 圆角 + 内距 10/16 +
+                               17px/1.4；四角普通圆角，仅组尾一条挂伪元素尾巴（尾巴侧底角 4px） */
+                            `ios-bub-${mine ? 'mine' : 'theirs'} rounded-[20px] px-[16px] py-[10px] text-[17px] leading-[1.4] ${
                               lastOfGroup
                                 ? mine
-                                  ? 'rounded-br-[5px]'
-                                  : 'rounded-bl-[5px]'
-                                : mine
-                                  ? 'rounded-br-[7px]'
-                                  : 'rounded-bl-[7px]'
+                                  ? 'ios-bub-tail-mine rounded-br-[4px]'
+                                  : 'ios-bub-tail-theirs rounded-bl-[4px]'
+                                : ''
+                            }`
+                          : iosOld
+                          ? /* v2.4.40 iOS 旧版（对准信息 App 旧版）：#007AFF / bg-muted +
+                               18px 圆角 + 组尾弯钩尾巴 */
+                            `${mine ? 'sms-bub-mine bg-[#007AFF] text-white' : 'sms-bub-theirs bg-muted text-foreground'} rounded-[18px] px-[14px] py-[10px] text-[16px] leading-[1.5] ${
+                              lastOfGroup ? (mine ? 'rounded-br-[5px]' : 'rounded-bl-[5px]') : ''
                             }`
                           : mine
                           ? // 第六十九轮：qq-bub-mine/theirs 语义锚点 —— 聊天设置的自定义 CSS
                             // 示例主题靠它们把默认气泡整套换色（装扮泡走 bvis.className 不受影响；
                             // 我方默认蓝泡是内联色，示例主题用 !important 覆盖）
-                            'qq-bub-mine rounded-[10px] text-white'
+                            'qq-bub-mine rounded-[10px] px-[14px] py-[10px] text-[16px] leading-[1.5] text-white'
                           : // 错误占位消息红字提示（与 chat.tsx 同款：〔消息发送失败…〕/〔对方暂时没有回复…〕）
                             m.error
-                            ? 'rounded-[10px] bg-white text-[#FF3B30] dark:bg-[#2A2C31] dark:text-[#FF6B6B]'
-                            : 'qq-bub-theirs rounded-[10px] bg-white text-[#1F2329] dark:bg-[#2A2C31] dark:text-white'
+                            ? 'rounded-[10px] px-[14px] py-[10px] text-[16px] leading-[1.5] bg-white text-[#FF3B30] dark:bg-[#2A2C31] dark:text-[#FF6B6B]'
+                            : 'qq-bub-theirs rounded-[10px] px-[14px] py-[10px] text-[16px] leading-[1.5] bg-white text-[#1F2329] dark:bg-[#2A2C31] dark:text-white'
                       }`}
                       style={
                         bvis.override
@@ -5135,23 +5154,21 @@ export function ChatPage({
                                   ? { borderRadius: lastOfGroup ? (mine ? '12px 12px 5px 12px' : '12px 12px 12px 5px') : '12px' }
                                   : {}),
                             }
-                          : mine && !iosT
+                          : mine && !iosAny
                           ? { backgroundColor: '#0099FF' }
                           : undefined
                       }
                     >
-                      {/* v2.4.39 iOS 主题（无装扮时）：组尾一条 iMessage 垂尾剪影（机主参考图逐像素
-                          提取——尾巴垂到气泡底边以下 ~12px，外缘近垂直微外倾、末端向外收尖）——
-                          我方右下角（蓝渐变底色 #1476F8）/ 对方左下角（浅灰 #E9E9EB·深色 #26252A）；
-                          非组尾不带尾巴（连续消息四角收紧堆叠） */}
-                      {iosT && !bvis.override && lastOfGroup && (
+                      {/* v2.4.40：iOS 新版尾巴 = 气泡 ::before 伪元素（.ios-bub-tail-* 类，颜色自动随气泡底，
+                          无需 span）；iOS 旧版尾巴 = 信息 App 旧版弯钩剪影（我方 #007AFF / 对方 bg-muted，
+                          组尾一条）；装扮尾巴（im/retro）不变 */}
+                      {iosOld && !bvis.override && lastOfGroup && (
                         <span
                           aria-hidden="true"
-                          className={`absolute ${mine ? '-right-[4px] -bottom-[13px]' : '-left-[4px] -bottom-[13px]'} h-[15px] w-[26px]`}
-                          style={{
-                            clipPath: mine ? IOS_TAIL_CLIP_RIGHT : IOS_TAIL_CLIP_LEFT,
-                            backgroundColor: mine ? '#1476F8' : 'var(--ios-tail-theirs, #E9E9EB)',
-                          }}
+                          className={`absolute bottom-0 ${mine ? '-right-[6px]' : '-left-[6px]'} h-[18px] w-[14px] ${
+                            mine ? 'bg-[#007AFF]' : 'bg-muted'
+                          }`}
+                          style={{ clipPath: mine ? TAIL_CLIP_RIGHT : TAIL_CLIP_LEFT }}
                         />
                       )}
                       {/* 气泡小尾巴（第五十一轮，用户指定：QQ 换色/七彩气泡变成信息 App 同款）：
@@ -5339,14 +5356,18 @@ export function ChatPage({
                 <ThinkLiveCard text={stream.liveThink} done={stream.thinkDone ?? false} testId="qq-think-live" />
               </div>
             ) : null}
-            <div className={`mb-3 flex items-end justify-start ${retro ? 'gap-[15px]' : 'gap-2'}`}>
+            <div className={`${iosAny ? 'mt-[10px]' : 'mb-3'} flex items-end justify-start ${retro ? 'gap-[15px]' : 'gap-2'}`}>
               <QqAvatar src={peer.avatar} alt={peer.name} size={40} />
               <div
                 className={`relative max-w-[calc(100%-96px)] px-3.5 py-[9px] ${
                   tvis.override
                     ? tvis.className
                     : iosT
-                      ? 'ios-bub-theirs rounded-[20px] rounded-bl-[5px]'
+                      ? /* v2.4.40 新版：正在输入气泡同款完美气泡语言（伪元素尾巴） */
+                        'ios-bub-theirs ios-bub-tail-theirs rounded-[20px] rounded-bl-[4px]'
+                      : iosOld
+                      ? /* v2.4.40 旧版：信息 App 旧版灰气泡 + 弯钩尾巴 */
+                        'rounded-[18px] rounded-bl-[5px] bg-muted text-foreground'
                       : 'rounded-[10px] bg-white dark:bg-[#2A2C31]'
                 }`}
                 style={
@@ -5364,12 +5385,12 @@ export function ChatPage({
                     : undefined
                 }
               >
-                {/* v2.4.39 iOS 主题：对方正在输入 = 浅灰 iMessage 气泡 + 左下垂尾剪影（参考图同款） */}
-                {iosT && !tvis.override && (
+                {/* v2.4.40：iOS 旧版尾巴 = 信息旧版弯钩剪影；iOS 新版尾巴 = 伪元素（无 span） */}
+                {iosOld && !tvis.override && (
                   <span
                     aria-hidden="true"
-                    className="absolute -left-[4px] -bottom-[13px] h-[15px] w-[26px]"
-                    style={{ clipPath: IOS_TAIL_CLIP_LEFT, backgroundColor: 'var(--ios-tail-theirs, #E9E9EB)' }}
+                    className="absolute -left-[6px] bottom-0 h-[18px] w-[14px] bg-muted"
+                    style={{ clipPath: TAIL_CLIP_LEFT }}
                   />
                 )}
                 {tvis.tail === 'im' && (
@@ -5410,7 +5431,20 @@ export function ChatPage({
 
       {/* 底部：输入行 + 六图标工具栏 + 加号面板（弹出时输入框与工具栏被整体顶起，跟随面板上浮）；多选模式下变为批量操作栏 */}
       {/* qq-inputbar：输入栏锚点（聊天设置 › 自定义CSS 示例主题可改底色/边框） */}
-      <div className={`qq-inputbar relative z-10 shrink-0 ${liquid ? 'bg-transparent' : retro ? 'rt-inputbar' : 'bg-white dark:bg-[#1B1C1F]'}`}>
+      <div className={`qq-inputbar ${
+        iosT
+          ? /* v2.4.40 新版悬浮（对准信息 App 新版）：整组输入铭件绝对定位浮在消息流上，
+               父容器完全透明，消息从背后穿行 */
+            'absolute inset-x-0 bottom-0 z-10 bg-transparent'
+          : liquid
+          ? 'relative z-10 shrink-0 bg-transparent'
+          : retro
+          ? 'rt-inputbar relative z-10 shrink-0'
+          : iosOld
+          ? /* v2.4.40 iOS 旧版（对准信息 App 旧版）：整条毛玻璃输入栏 */
+            'relative z-10 shrink-0 border-t border-white/60 bg-white/60 backdrop-blur-2xl dark:border-white/[0.09] dark:bg-white/[0.06]'
+          : 'relative z-10 shrink-0 bg-white dark:bg-[#1B1C1F]'
+      }`}>
         {selectMode ? (
           <div className="flex items-center justify-around px-6 pb-[22px] pt-3" data-testid="qq-select-bar">
             <button
@@ -5529,7 +5563,7 @@ export function ChatPage({
         )}
         {/* 液态玻璃（用户指定）：删除输入行后面的大椭圆胶囊——行本身无包裹，输入框改毛玻璃椭圆（lg-input rounded-full），
             下方六个工具按钮每个单独 lg-chip 椭圆包裹；默认主题原样 */}
-        <div className="flex items-end gap-2 px-3 pb-1 pt-3">
+        <div className={`flex items-end ${iosT ? 'gap-3 px-3 pb-[max(8px,calc(env(safe-area-inset-bottom)+6px))]' : 'gap-2 px-3 pb-1'} pt-3`}>
           <div className="relative min-w-0 flex-1">
             <ChatRichInput
               app="qq"
@@ -5562,10 +5596,16 @@ export function ChatPage({
               ariaLabel={`发送消息给${peer.name}`}
               testId="qq-chat-input"
               className={
-                liquid
+                iosT
+                  ? /* v2.4.40 iOS 新版：纯白胶囊输入框（对准信息 App） */
+                    'max-h-[132px] min-h-[36px] w-full overflow-y-auto rounded-full bg-white py-[9px] pl-4 pr-10 text-[15px] leading-[22px] outline-none shadow-[0_2px_10px_rgba(0,0,0,0.08)] dark:bg-[#1C1C1E] dark:shadow-[0_2px_10px_rgba(0,0,0,0.55)]'
+                  : liquid
                   ? 'max-h-[132px] min-h-[40px] w-full overflow-y-auto rounded-full lg-input py-[9px] pl-4 pr-10 text-[15px] leading-[22px] outline-none'
                   : retro
                   ? 'max-h-[132px] min-h-[40px] w-full overflow-y-auto rt-input rounded-[4px] py-[9px] pl-3.5 pr-10 text-[15px] leading-[22px] outline-none text-black'
+                  : iosOld
+                  ? /* v2.4.40 iOS 旧版：信息 App 旧版半透明白输入胶囊 */
+                    'max-h-[132px] min-h-[36px] w-full overflow-y-auto rounded-[18px] bg-white/60 ring-1 ring-white/70 backdrop-blur-xl py-[9px] pl-3.5 pr-10 text-[15px] leading-[22px] outline-none dark:bg-white/[0.08] dark:ring-white/[0.1]'
                   : 'max-h-[132px] min-h-[40px] w-full overflow-y-auto rounded-[10px] border border-black/[0.07] bg-[#F6F7F8] py-[9px] pl-3.5 pr-10 text-[15px] leading-[22px] outline-none dark:border-white/[0.08] dark:bg-white/[0.07]'
               }
             />
@@ -5580,7 +5620,7 @@ export function ChatPage({
                 setTtsSend(nv);
                 onToast(nv ? '已开启文字转语音：发送后为语音气泡' : '已关闭文字转语音');
               }}
-              className={`absolute bottom-1.5 right-1.5 flex h-7 w-7 items-center justify-center rounded-full transition-colors active:opacity-60 ${ttsSend ? 'text-[#0099FF]' : 'text-black/40 dark:text-white/40'}`}
+              className={`absolute bottom-1.5 right-1.5 flex h-7 w-7 items-center justify-center rounded-full transition-colors active:opacity-60 ${ttsSend ? (iosAny ? 'text-[#0A84FF]' : 'text-[#0099FF]') : 'text-black/40 dark:text-white/40'}`}
             >
               <AudioLines className="h-[18px] w-[18px]" strokeWidth={ttsSend ? 2.2 : 1.8} />
             </button>
@@ -5596,18 +5636,33 @@ export function ChatPage({
               if (input.trim() || pendingImgs.length > 0) void send();
               else dispatchBatch();
             }}
-            className={`h-[40px] shrink-0 ${liquid ? 'rounded-full' : retro ? 'rt-send-qq rounded-[4px]' : 'rounded-[12px]'} px-5 text-[16px] ${
-              retro ? 'font-semibold text-[#152A42]' : 'font-medium text-white'
-            } transition-all duration-150 ${
-              (input.trim() || canDispatch || pendingImgs.length > 0) && !streaming
-                ? retro
-                  ? 'active:scale-[0.97]'
-                  : 'shadow-[0_2px_10px_rgba(0,153,255,0.30)] active:scale-[0.97] active:brightness-95'
-                : 'opacity-90'
+            className={`shrink-0 ${
+              iosAny
+                ? /* v2.4.40 机主令「微信QQ iOS主题发送按钮变成↑蓝色」：信息 App 同款蓝色圆形 ↑ */
+                  'flex h-[32px] w-[32px] items-center justify-center rounded-full text-white transition active:scale-90'
+                : `h-[40px] ${liquid ? 'rounded-full' : retro ? 'rt-send-qq rounded-[4px]' : 'rounded-[12px]'} px-5 text-[16px] ${
+                    retro ? 'font-semibold text-[#152A42]' : 'font-medium text-white'
+                  } transition-all duration-150 ${
+                    (input.trim() || canDispatch || pendingImgs.length > 0) && !streaming
+                      ? retro
+                        ? 'active:scale-[0.97]'
+                        : 'shadow-[0_2px_10px_rgba(0,153,255,0.30)] active:scale-[0.97] active:brightness-95'
+                      : 'opacity-90'
+                  }`
             }`}
-            style={retro ? undefined : { backgroundColor: (input.trim() || canDispatch || pendingImgs.length > 0) && !streaming ? QQ_BLUE : '#8AD4F7' }}
+            style={
+              iosAny
+                ? { backgroundColor: (input.trim() || canDispatch || pendingImgs.length > 0) && !streaming ? '#007AFF' : '#9CBFF0' }
+                : retro
+                  ? undefined
+                  : { backgroundColor: (input.trim() || canDispatch || pendingImgs.length > 0) && !streaming ? QQ_BLUE : '#8AD4F7' }
+            }
           >
-            发送
+            {iosAny ? (
+              <ArrowUp className="h-[19px] w-[19px]" strokeWidth={2.6} aria-hidden="true" />
+            ) : (
+              '发送'
+            )}
           </button>
         </div>
         {/* 待发图片预览条（发图先预览）：显示在输入行下方，主发送按钮才真正发出（文字与待发图可组合发送）；表情/加号面板打开时隐藏 */}

@@ -1,9 +1,10 @@
 'use client';
 
 /**
- * 记忆库 App（跨应用记忆互通管理）——「简约水墨 · 档案卡」视觉主题：
- * 全灰白单色（无任何彩色/渐变）+ hairline 与虚线档案分隔 + 克制毛玻璃（顶栏 / 底部悬浮胶囊 Dock）。
- * 记忆卡：头部时钟时间（碎片）/ 浅灰徽章（核心）+ 右上角常驻操作图标（回忆/编辑/删除）+ 虚线分隔 +
+ * 记忆库 App（跨应用记忆互通管理）——「蓝白灰毛玻璃 · 液体玻璃」视觉主题：
+ * 蓝白灰三色（iOS 蓝强调 + 半透白玻璃 + 中性灰）+ 胶囊圆角与虚线档案分隔 +
+ * 毛玻璃（顶栏 / 底部悬浮胶囊 Dock / 卡片：backdrop-blur + 细白描边 + 内高光 + 蓝调弥散影）。
+ * 记忆卡：头部时钟时间（碎片）/ 蓝玻璃徽章（核心）+ 右上角常驻操作图标（回忆/编辑/删除）+ 虚线分隔 +
  * 底部来源徽章行（权重/来源 App/淡化状态/相对时间/来源消息 ID）；
  * 列表页：圆角搜索条 + 统计总览 + 联系人档案卡。
  *
@@ -21,10 +22,10 @@
  *   长期记忆总结频率（3/5/7/10/20 条）、失忆程度（快/中/慢/从不）、
  *   跨 App 互通开关（默认开）、「立即总结」按所选粒度手动执行（碎片/碎片→核心/核心→长期/全部）、
  *   「修复旧记忆视角」（旧版「对方/用户」代称→真实名字）、「整理重复记忆」（相似记忆去重合并）、
- *   「召回预览」（长期→核心→碎片注入顺序预览）；本页全部按钮为长方形（圆角矩形）
+ *   「召回预览」（长期→核心→碎片注入顺序预览）；本页全部按钮为胶囊形（rounded-full）
  * - Tab5 画像图谱（Task 14-b B1，用户画像事实层）：从最近对话自动归纳的稳定画像事实
  *   （喜好/忌讳/习惯/身份/重要日子五类，同 topic 更新覆盖而非堆叠）；顶部「立即提取画像」手动触发；
- *   按五类分组的卡片列表（条数徽章），支持行内编辑与删除；长列表 max-h + 细滚动条
+ *   按五类分组的卡片列表（条数徽章），支持行内编辑与删除（列表随页面滚动，无内滚动框）
  * - 数据按联系人 ID 隔离（localStorage 持久化，重启保留）；
  *   互通开 = QQ/微信/信息/电话四端共享该联系人记忆；关 = 各端只用自己来源的记忆
  */
@@ -167,22 +168,40 @@ function diffTimePatch(
   return Object.keys(patch).length > 0 ? patch : null;
 }
 
-// ---------------- 主题常量（简约水墨：黑白灰 + hairline） ----------------
+// ---------------- 主题常量（蓝白灰毛玻璃：液体玻璃质感） ----------------
 
-/** 页面底色（微暖中性灰，非冷 iOS 灰） */
-const PAGE_BG = 'bg-[#f4f3f1] dark:bg-[#141312]';
-/** 毛玻璃顶栏（亮色纯白玻璃，标签背后不泛灰；暗色同源深色） */
-const TOP_GLASS = 'bg-white/80 backdrop-blur-xl dark:bg-[#141312]/75';
-/** 底部悬浮 Dock 玻璃（与页面底色同源，衬托选中白胶囊） */
-const DOCK_GLASS = 'bg-[#f4f3f1]/80 backdrop-blur-xl dark:bg-[#141312]/75';
+/** 页面底色（蓝白灰柔和渐变；暗色深蓝夜幕） */
+const PAGE_BG =
+  'bg-gradient-to-b from-[#E9F0FB] via-[#F3F6FC] to-[#ECEFF6] dark:from-[#0B0F1B] dark:via-[#0F1420] dark:to-[#0A0E18]';
+/** 毛玻璃顶栏（半透白玻璃 + 蓝调柔影；暗色深蓝玻璃） */
+const TOP_GLASS =
+  'bg-white/70 backdrop-blur-2xl shadow-[0_10px_30px_-12px_rgba(37,66,128,0.22)] dark:bg-[#131A29]/80 dark:shadow-[0_10px_30px_-12px_rgba(0,0,0,0.55)]';
+/** 底部悬浮 Dock 玻璃（白玻璃胶囊 + 内高光 + 蓝调弥散影，衬托选中蓝胶囊） */
+const DOCK_GLASS =
+  'bg-white/75 backdrop-blur-2xl shadow-[inset_0_1px_1px_rgba(255,255,255,0.75),0_12px_32px_rgba(37,66,128,0.16)] ring-1 ring-white/70 dark:bg-[#151C2C]/85 dark:shadow-[inset_0_1px_1px_rgba(255,255,255,0.08),0_12px_32px_rgba(0,0,0,0.5)] dark:ring-white/10';
 
-/** 白玻璃卡片：毛玻璃 + 柔和投影（水墨单色系上浮起） */
+/** 白玻璃卡片：毛玻璃 + 细白描边 + 内高光 + 蓝调弥散影（液体玻璃质感） */
 const CARD_CLS =
-  'bg-white/60 shadow-[0_8px_28px_rgba(17,24,39,0.07)] ring-1 ring-white/70 backdrop-blur-2xl dark:bg-white/[0.06] dark:ring-white/[0.09]';
+  'bg-white/65 shadow-[inset_0_1px_1px_rgba(255,255,255,0.6),0_10px_30px_rgba(37,66,128,0.09)] ring-1 ring-white/80 backdrop-blur-2xl dark:bg-white/[0.07] dark:ring-white/[0.12] dark:shadow-[inset_0_1px_1px_rgba(255,255,255,0.05),0_10px_30px_rgba(0,0,0,0.45)]';
 
-/** 选中/强调态：浅灰（暗色中灰反转）——全页无纯黑纯白实心块 */
+/** 选中/强调态：蓝调玻璃胶囊（白底蓝字 + 蓝描边；暗色亮蓝玻璃） */
 const INK =
-  'bg-neutral-200 text-neutral-800 ring-1 ring-black/[0.06] dark:bg-neutral-600 dark:text-neutral-50 dark:ring-white/[0.08]';
+  'bg-[#3B76F0]/[0.10] text-[#1E5BE8] ring-1 ring-[#3B76F0]/[0.18] dark:bg-[#6C9BFF]/[0.14] dark:text-[#A9C7FF] dark:ring-[#6C9BFF]/[0.22]';
+
+/** 主操作按钮（立即总结/立即提取画像）：iOS 蓝实心胶囊 */
+const PRIMARY_BTN =
+  'bg-[#2F6BFF] text-white shadow-[0_6px_18px_rgba(47,107,255,0.32)] active:opacity-80 dark:bg-[#4D8DFF] dark:shadow-[0_6px_18px_rgba(77,141,255,0.25)]';
+
+/** 白玻璃小胶囊（统计/标签）：毛玻璃 + 蓝调柔影 */
+const PILL_GLASS =
+  'bg-white/65 shadow-[0_4px_14px_rgba(37,66,128,0.08)] ring-1 ring-white/80 backdrop-blur-2xl dark:bg-white/[0.08] dark:ring-white/[0.12] dark:shadow-[0_4px_14px_rgba(0,0,0,0.35)]';
+
+/** 次级玻璃小卡（画像事实行）：比 CARD_CLS 更轻的液体玻璃 */
+const SUBCARD_CLS =
+  'bg-white/60 shadow-[inset_0_1px_1px_rgba(255,255,255,0.55),0_6px_20px_rgba(37,66,128,0.08)] ring-1 ring-white/75 backdrop-blur-2xl dark:bg-white/[0.07] dark:ring-white/[0.12] dark:shadow-[inset_0_1px_1px_rgba(255,255,255,0.04),0_6px_20px_rgba(0,0,0,0.4)]';
+
+/** 强调色文字/数字（iOS 蓝） */
+const ACCENT_TXT = 'text-[#2F6BFF] dark:text-[#7FA8FF]';
 
 /** 每联系人记忆详情（五 Tab） */
 type MemTab = 'frag' | 'ltm' | 'long' | 'profile' | 'set';
@@ -266,7 +285,9 @@ export default function MemoryBankApp() {
           <header className={`absolute inset-x-0 top-0 z-20 pt-[54px] ${TOP_GLASS}`}>
             <div className="flex h-11 items-center justify-between px-4">
               <BackToHome className="static!" />
-              <span className="text-[17px] font-semibold leading-none tracking-tight">记忆库</span>
+              <span className="bg-gradient-to-b from-[#3E77F2] to-[#1F5BE6] bg-clip-text text-[17px] font-semibold leading-none tracking-tight text-transparent dark:from-[#A9C7FF] dark:to-[#7FA8FF]">
+                记忆库
+              </span>
               <span aria-hidden className="w-11 shrink-0" />
             </div>
           </header>
@@ -284,7 +305,7 @@ export default function MemoryBankApp() {
                 data-testid="mem-search"
                 aria-label="搜索联系人"
                 placeholder="搜索联系人"
-                className="h-10 w-full rounded-full bg-white/60 pl-10 pr-4 text-[15px] shadow-sm outline-none ring-1 ring-white/70 backdrop-blur-xl transition placeholder:text-black/30 focus:bg-white/80 focus:ring-black/[0.08] dark:bg-white/[0.08] dark:ring-white/[0.1] dark:placeholder:text-white/30 dark:focus:bg-white/[0.12] dark:focus:ring-white/[0.14]"
+                className="h-10 w-full rounded-full bg-white/65 pl-10 pr-4 text-[15px] shadow-[0_4px_16px_rgba(37,66,128,0.08)] outline-none ring-1 ring-white/80 backdrop-blur-2xl transition placeholder:text-black/30 focus:bg-white/85 focus:ring-[#2F6BFF]/[0.45] dark:bg-white/[0.08] dark:ring-white/[0.12] dark:placeholder:text-white/30 dark:focus:bg-white/[0.12] dark:focus:ring-[#6C9BFF]/[0.45]"
               />
             </div>
 
@@ -292,12 +313,12 @@ export default function MemoryBankApp() {
               <HeroCard contacts={contacts} loaded={loaded} />
             </div>
             {!loaded ? (
-              <div className="grid place-items-center py-14 text-black/35 dark:text-white/35">
+              <div className="grid place-items-center py-14 text-[#2F6BFF]/60 dark:text-[#7FA8FF]/70">
                 <Loader2 className="h-6 w-6 animate-spin" />
               </div>
             ) : contacts.length === 0 ? (
               <div className="grid place-items-center gap-3 py-14 text-center text-black/40 dark:text-white/40">
-                <span className="grid h-16 w-16 place-items-center rounded-full bg-black/[0.05] dark:bg-white/[0.07]">
+                <span className="grid h-16 w-16 place-items-center rounded-full bg-white/60 text-[#2F6BFF]/[0.55] shadow-[inset_0_1px_1px_rgba(255,255,255,0.6),0_8px_24px_rgba(37,66,128,0.1)] ring-1 ring-white/80 backdrop-blur-2xl dark:bg-white/[0.07] dark:text-[#7FA8FF]/[0.7] dark:ring-white/[0.12]">
                   <BrainCircuit className="h-8 w-8" strokeWidth={1.5} />
                 </span>
                 <p className="text-[14px]">还没有联系人，先去添加一个吧</p>
@@ -342,10 +363,10 @@ function HeroCard({ contacts, loaded }: { contacts: ContactRecord[]; loaded: boo
     ['长期记忆', longTotal],
   ];
   return (
-    <section data-testid="mem-hero" className={`flex items-stretch divide-x divide-black/[0.06] rounded-[18px] p-4 dark:divide-white/[0.08] ${CARD_CLS}`}>
+    <section data-testid="mem-hero" className={`flex items-stretch divide-x divide-[#3B76F0]/[0.14] rounded-[18px] p-4 dark:divide-white/[0.1] ${CARD_CLS}`}>
       {stats.map(([label, n]) => (
         <div key={label} className="flex-1 px-1 text-center">
-          <p className="text-[22px] font-bold leading-none tracking-tight tabular-nums">{loaded ? n : '–'}</p>
+          <p className={`text-[22px] font-bold leading-none tracking-tight tabular-nums ${ACCENT_TXT}`}>{loaded ? n : '–'}</p>
           <p className="mt-1.5 text-[11.5px] text-black/40 dark:text-white/40">{label}</p>
         </div>
       ))}
@@ -355,11 +376,11 @@ function HeroCard({ contacts, loaded }: { contacts: ContactRecord[]; loaded: boo
 
 // ---------------- 列表页：联系人档案卡 ----------------
 
-/** 头像（细描边，无彩色环） */
+/** 头像（细蓝描边，与毛玻璃卡片同语言） */
 function Avatar({ src, name, size }: { src?: string | null; name: string; size: number }) {
   return (
     <span
-      className="inline-block shrink-0 overflow-hidden rounded-full ring-1 ring-black/[0.08] dark:ring-white/[0.12]"
+      className="inline-block shrink-0 overflow-hidden rounded-full ring-1 ring-[#3B76F0]/[0.18] dark:ring-white/[0.15]"
       style={{ width: size, height: size }}
     >
       {src ? (
@@ -547,7 +568,7 @@ function MemoryDetail({
             type="button"
             onClick={onBack}
             aria-label="返回记忆库"
-            className="-ml-1 flex items-center text-[16px] font-medium active:opacity-50"
+            className="-ml-1 flex items-center text-[16px] font-medium text-[#2F6BFF] active:opacity-50 dark:text-[#7FA8FF]"
           >
             <ChevronLeft className="h-[22px] w-[22px]" strokeWidth={2.2} />
             记忆库
@@ -569,16 +590,16 @@ function MemoryDetail({
         </div>
 
         <div className="mt-2.5 flex flex-wrap items-center gap-1.5" aria-label="记忆统计">
-          <span className="rounded-full bg-white/60 px-2.5 py-[3px] text-[12px] font-medium text-black/55 shadow-sm ring-1 ring-white/70 backdrop-blur-xl dark:bg-white/[0.08] dark:text-white/55 dark:ring-white/[0.1]">
+          <span className={`rounded-full px-2.5 py-[3px] text-[12px] font-medium text-black/55 ${PILL_GLASS}`}>
             {frags.length} 条碎片
           </span>
-          <span className="inline-flex items-center gap-1 rounded-full bg-white/60 px-2.5 py-[3px] text-[12px] font-medium text-black/55 shadow-sm ring-1 ring-white/70 backdrop-blur-xl dark:bg-white/[0.08] dark:text-white/55 dark:ring-white/[0.1]">
+          <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-[3px] text-[12px] font-medium text-black/55 ${PILL_GLASS}`}>
             <Gem className="h-3 w-3" /> {cores.length} 条核心
           </span>
-          <span className="inline-flex items-center gap-1 rounded-full bg-white/60 px-2.5 py-[3px] text-[12px] font-medium text-black/55 shadow-sm ring-1 ring-white/70 backdrop-blur-xl dark:bg-white/[0.08] dark:text-white/55 dark:ring-white/[0.1]">
+          <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-[3px] text-[12px] font-medium text-black/55 ${PILL_GLASS}`}>
             <Landmark className="h-3 w-3" /> {longs.length} 条长期
           </span>
-          <span className="inline-flex items-center gap-1 rounded-full bg-white/60 px-2.5 py-[3px] text-[12px] font-medium text-black/55 shadow-sm ring-1 ring-white/70 backdrop-blur-xl dark:bg-white/[0.08] dark:text-white/55 dark:ring-white/[0.1]">
+          <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-[3px] text-[12px] font-medium text-black/55 ${PILL_GLASS}`}>
             <Fingerprint className="h-3 w-3" /> {facts.length} 条画像
           </span>
           <span
@@ -603,7 +624,7 @@ function MemoryDetail({
                 void (tab === 'frag' ? summarizeFragNow() : tab === 'ltm' ? summarizeCoreNow() : summarizeLongNow())
               }
               disabled={sumBusy !== null}
-              className="flex h-8 items-center gap-1.5 rounded-full bg-white/60 px-3 text-[12.5px] font-medium text-neutral-700 shadow-sm ring-1 ring-white/70 backdrop-blur-xl transition active:scale-[0.96] disabled:opacity-50 dark:bg-white/[0.08] dark:text-neutral-200 dark:ring-white/[0.1]"
+              className={`flex h-8 items-center gap-1.5 rounded-full px-3 text-[12.5px] font-medium transition active:scale-[0.96] disabled:opacity-50 ${PRIMARY_BTN}`}
             >
               {sumBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" strokeWidth={1.9} />}
               {sumBusy === tab ? '正在总结…' : '立即总结'}
@@ -645,9 +666,9 @@ function MemoryDetail({
         </div>
       </div>
 
-      {/* 底部悬浮胶囊 Dock：毛玻璃 + 选中白底浮起；仅图标 + 文字，无数字 */}
+      {/* 底部悬浮胶囊 Dock：白玻璃 + 选中蓝胶囊浮起；仅图标 + 文字，无数字 */}
       <nav
-        className={`absolute inset-x-5 bottom-[calc(12px+env(safe-area-inset-bottom))] z-20 grid grid-cols-5 gap-1 rounded-[26px] p-1.5 shadow-[0_10px_30px_-10px_rgba(20,18,14,0.3)] ring-1 ring-black/[0.05] ${DOCK_GLASS} dark:ring-white/[0.08]`}
+        className={`absolute inset-x-5 bottom-[calc(12px+env(safe-area-inset-bottom))] z-20 grid grid-cols-5 gap-1 rounded-[26px] p-1.5 ${DOCK_GLASS}`}
         role="tablist"
         aria-label="记忆分类"
       >
@@ -663,7 +684,7 @@ function MemoryDetail({
               onClick={() => setTab(id)}
               className={`flex flex-col items-center gap-[3px] rounded-[20px] py-1.5 transition-colors ${
                 sel
-                  ? 'bg-white text-neutral-900 shadow-[0_1px_5px_rgba(20,18,14,0.1)] dark:bg-white/[0.14] dark:text-white'
+                  ? 'bg-[#2F6BFF] text-white shadow-[0_4px_12px_rgba(47,107,255,0.35)] dark:bg-[#4D8DFF] dark:shadow-[0_4px_12px_rgba(77,141,255,0.3)]'
                   : 'text-black/35 active:text-black/60 dark:text-white/35 dark:active:text-white/60'
               }`}
             >
@@ -715,7 +736,7 @@ function ConsumedBadge({ label = '已入核心' }: { label?: string }) {
   );
 }
 
-/** 权重徽标：重要（浅灰）/ 临时（灰）；普通不显示，减少噪音 */
+/** 权重徽标：重要（蓝玻璃）/ 临时（灰）；普通不显示，减少噪音 */
 function WeightBadge({ weight }: { weight: MemWeight }) {
   if (weight === 'normal') return null;
   if (weight === 'high') {
@@ -1082,7 +1103,7 @@ function ProfileFactRow({
   return (
     <div
       data-testid={`mem-profile-${fact.id}`}
-      className="rounded-[16px] bg-white/50 p-3 shadow-sm ring-1 ring-white/70 backdrop-blur-xl dark:bg-white/[0.06] dark:ring-white/[0.09]"
+      className={`rounded-[16px] p-3 ${SUBCARD_CLS}`}
     >
       {editing ? (
         <>
@@ -1093,7 +1114,7 @@ function ProfileFactRow({
             rows={2}
             maxLength={80}
             aria-label="编辑画像事实内容"
-            className="mt-1.5 w-full resize-none rounded-xl bg-black/[0.04] p-2.5 text-[13.5px] leading-relaxed outline-none ring-1 ring-black/[0.08] focus:ring-neutral-900/35 dark:bg-white/[0.06] dark:ring-white/[0.12] dark:focus:ring-white/40"
+            className="mt-1.5 w-full resize-none rounded-xl bg-black/[0.04] p-2.5 text-[13.5px] leading-relaxed outline-none ring-1 ring-black/[0.08] focus:ring-[#2F6BFF]/[0.45] dark:bg-white/[0.06] dark:ring-white/[0.12] dark:focus:ring-[#6C9BFF]/[0.5]"
           />
           <p className="mt-1 text-[10.5px] text-black/35 dark:text-white/35">
             手动编辑后，自动提取不再覆盖这条画像
@@ -1198,7 +1219,7 @@ function ProfileFactRow({
   );
 }
 
-/** 画像图谱 Tab：按五类分组的卡片列表 + 顶部「立即提取画像」（长列表 max-h + 细滚动条） */
+/** 画像图谱 Tab：按五类分组的卡片列表 + 顶部「立即提取画像」（列表随页面滚动，无内滚动框） */
 function ProfileTab({
   contactId,
   facts,
@@ -1249,7 +1270,7 @@ function ProfileTab({
           data-testid="mem-profile-extract"
           onClick={() => void extractNow()}
           disabled={busy}
-          className="flex h-8 items-center gap-1.5 rounded-full bg-white/60 px-3 text-[12.5px] font-medium text-neutral-700 shadow-sm ring-1 ring-white/70 backdrop-blur-xl transition active:scale-[0.96] disabled:opacity-50 dark:bg-white/[0.08] dark:text-neutral-200 dark:ring-white/[0.1]"
+          className={`flex h-8 items-center gap-1.5 rounded-full px-3 text-[12.5px] font-medium transition active:scale-[0.96] disabled:opacity-50 ${PRIMARY_BTN}`}
         >
           {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Fingerprint className="h-3.5 w-3.5" strokeWidth={1.9} />}
           {busy ? '正在提取…' : '立即提取画像'}
@@ -1261,7 +1282,7 @@ function ProfileTab({
           text="还没有用户画像。聊满一定轮数后会自动归纳（喜好/忌讳/习惯/身份/重要日子），也可点上方「立即提取画像」马上生成。"
         />
       ) : (
-        <div className="max-h-96 space-y-3.5 overflow-y-auto pr-0.5 [&::-webkit-scrollbar]:w-1 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-black/15 [&::-webkit-scrollbar-track]:bg-transparent dark:[&::-webkit-scrollbar-thumb]:bg-white/15">
+        <div className="space-y-3.5">
           {groups.map(({ cat, items }) =>
             items.length === 0 ? null : (
               <section key={cat} aria-label={MEM_PROFILE_CATEGORY_LABEL[cat]}>
@@ -1269,7 +1290,7 @@ function ProfileTab({
                   {MEM_PROFILE_CATEGORY_LABEL[cat]}
                   <span
                     data-testid={`mem-profile-count-${cat}`}
-                    className="rounded-full bg-black/[0.05] px-1.5 py-[1px] text-[10.5px] font-medium tabular-nums text-black/45 dark:bg-white/[0.08] dark:text-white/45"
+                    className="rounded-full bg-[#3B76F0]/[0.09] px-1.5 py-[1px] text-[10.5px] font-medium tabular-nums text-[#1E5BE8] dark:bg-[#6C9BFF]/[0.14] dark:text-[#A9C7FF]"
                   >
                     {items.length}
                   </span>
@@ -1443,7 +1464,7 @@ function SetTab({
               aria-pressed={settings.interval === n}
               data-testid={`mem-interval-${n}`}
               onClick={() => patch({ interval: n })}
-              className={`rounded-lg py-2 text-[14px] font-semibold tabular-nums transition-colors ${
+              className={`rounded-full py-2 text-[14px] font-semibold tabular-nums transition-colors ${
                 settings.interval === n
                   ? INK
                   : 'bg-black/[0.05] text-black/60 active:bg-black/[0.1] dark:bg-white/[0.08] dark:text-white/60 dark:active:bg-white/[0.14]'
@@ -1469,7 +1490,7 @@ function SetTab({
               aria-pressed={settings.threshold === n}
               data-testid={`mem-threshold-${n}`}
               onClick={() => patch({ threshold: n })}
-              className={`rounded-lg py-2 text-[14px] font-semibold tabular-nums transition-colors ${
+              className={`rounded-full py-2 text-[14px] font-semibold tabular-nums transition-colors ${
                 settings.threshold === n
                   ? INK
                   : 'bg-black/[0.05] text-black/60 active:bg-black/[0.1] dark:bg-white/[0.08] dark:text-white/60 dark:active:bg-white/[0.14]'
@@ -1496,7 +1517,7 @@ function SetTab({
               aria-pressed={settings.longThreshold === n}
               data-testid={`mem-long-${n}`}
               onClick={() => patch({ longThreshold: n })}
-              className={`rounded-lg py-2 text-[13px] font-semibold tabular-nums transition-colors ${
+              className={`rounded-full py-2 text-[13px] font-semibold tabular-nums transition-colors ${
                 settings.longThreshold === n
                   ? INK
                   : 'bg-black/[0.05] text-black/60 active:bg-black/[0.1] dark:bg-white/[0.08] dark:text-white/60 dark:active:bg-white/[0.14]'
@@ -1523,7 +1544,7 @@ function SetTab({
               aria-pressed={settings.forget === v}
               data-testid={`mem-forget-${v}`}
               onClick={() => patch({ forget: v })}
-              className={`rounded-lg py-2 text-[14px] font-semibold transition-colors ${
+              className={`rounded-full py-2 text-[14px] font-semibold transition-colors ${
                 settings.forget === v
                   ? INK
                   : 'bg-black/[0.05] text-black/60 active:bg-black/[0.1] dark:bg-white/[0.08] dark:text-white/60 dark:active:bg-white/[0.14]'
@@ -1573,7 +1594,7 @@ function SetTab({
               aria-pressed={scope === v}
               data-testid={`mem-scope-${v}`}
               onClick={() => setScope(v)}
-              className={`rounded-lg py-2 text-[13.5px] font-medium transition-colors ${
+              className={`rounded-full py-2 text-[13.5px] font-medium transition-colors ${
                 scope === v
                   ? INK
                   : 'bg-black/[0.05] text-black/60 active:bg-black/[0.1] dark:bg-white/[0.08] dark:text-white/60 dark:active:bg-white/[0.14]'
@@ -1588,7 +1609,7 @@ function SetTab({
           data-testid="mem-summarize"
           onClick={() => void runSummary()}
           disabled={busy}
-          className={`mt-3 flex h-12 w-full items-center justify-center gap-2 rounded-xl text-[16px] font-semibold transition-opacity active:opacity-80 ${INK} ${
+          className={`mt-3 flex h-12 w-full items-center justify-center gap-2 rounded-full text-[16px] font-semibold transition-opacity ${PRIMARY_BTN} ${
             busy ? 'opacity-50' : ''
           }`}
         >
@@ -1610,7 +1631,7 @@ function SetTab({
           data-testid="mem-repair"
           onClick={repair}
           disabled={busy}
-          className={`mt-3.5 flex h-12 w-full items-center justify-center gap-2 rounded-xl text-[16px] font-semibold transition-opacity active:opacity-80 ${INK} ${
+          className={`mt-3.5 flex h-12 w-full items-center justify-center gap-2 rounded-full text-[16px] font-semibold transition-opacity active:opacity-80 ${INK} ${
             busy ? 'opacity-50' : ''
           }`}
         >
@@ -1630,7 +1651,7 @@ function SetTab({
           data-testid="mem-dedupe"
           onClick={dedupe}
           disabled={dedupeBusy}
-          className={`mt-3.5 flex h-12 w-full items-center justify-center gap-2 rounded-xl text-[16px] font-semibold transition-opacity active:opacity-80 ${INK} ${
+          className={`mt-3.5 flex h-12 w-full items-center justify-center gap-2 rounded-full text-[16px] font-semibold transition-opacity active:opacity-80 ${INK} ${
             dedupeBusy ? 'opacity-50' : ''
           }`}
         >
@@ -1653,7 +1674,7 @@ function SetTab({
               {preview.longs.map((m) => (
                 <div
                   key={m.id}
-                  className="flex items-start gap-2 rounded-xl bg-black/[0.035] px-2.5 py-2 text-[12.5px] leading-relaxed text-black/70 dark:bg-white/[0.06] dark:text-white/70"
+                  className="flex items-start gap-2 rounded-xl bg-[#3B76F0]/[0.05] px-2.5 py-2 text-[12.5px] leading-relaxed text-black/70 dark:bg-white/[0.06] dark:text-white/70"
                 >
                   <span className={`mt-[1px] inline-flex shrink-0 items-center gap-0.5 rounded-full px-1.5 py-[1px] text-[10px] font-semibold ${INK}`}>
                     <Landmark aria-hidden="true" className="h-2.5 w-2.5" />
@@ -1665,7 +1686,7 @@ function SetTab({
               {preview.cores.map((m) => (
                 <div
                   key={m.id}
-                  className="flex items-start gap-2 rounded-xl bg-black/[0.035] px-2.5 py-2 text-[12.5px] leading-relaxed text-black/70 dark:bg-white/[0.06] dark:text-white/70"
+                  className="flex items-start gap-2 rounded-xl bg-[#3B76F0]/[0.05] px-2.5 py-2 text-[12.5px] leading-relaxed text-black/70 dark:bg-white/[0.06] dark:text-white/70"
                 >
                   <span className={`mt-[1px] inline-flex shrink-0 items-center gap-0.5 rounded-full px-1.5 py-[1px] text-[10px] font-semibold ${INK}`}>
                     <Gem aria-hidden="true" className="h-2.5 w-2.5" />
@@ -1677,7 +1698,7 @@ function SetTab({
               {preview.frags.map((f) => (
                 <div
                   key={f.id}
-                  className="flex items-start gap-2 rounded-xl bg-black/[0.035] px-2.5 py-2 text-[12.5px] leading-relaxed text-black/70 dark:bg-white/[0.06] dark:text-white/70"
+                  className="flex items-start gap-2 rounded-xl bg-[#3B76F0]/[0.05] px-2.5 py-2 text-[12.5px] leading-relaxed text-black/70 dark:bg-white/[0.06] dark:text-white/70"
                 >
                   {f.weight === 'high' && (
                     <span className={`mt-[1px] shrink-0 rounded-full px-1.5 py-[1px] text-[10px] font-semibold ${INK}`}>重要</span>
@@ -1697,7 +1718,7 @@ function SetTab({
 
       {/* 数据说明 */}
       <section
-        className="flex gap-2 rounded-[18px] bg-black/[0.04] p-4 text-[12.5px] leading-relaxed text-black/45 dark:bg-white/[0.06] dark:text-white/45"
+        className="flex gap-2 rounded-[18px] bg-[#3B76F0]/[0.05] p-4 text-[12.5px] leading-relaxed text-black/45 ring-1 ring-[#3B76F0]/[0.1] dark:bg-white/[0.06] dark:text-white/45 dark:ring-white/[0.1]"
         data-testid="mem-set-note"
       >
         <Info aria-hidden="true" className="mt-[1px] h-4 w-4 shrink-0 text-black/30 dark:text-white/30" />
@@ -1721,7 +1742,7 @@ function SetTab({
 
 // ---------------- 通用小组件 ----------------
 
-/** iOS 风格开关（水墨单色：on 浅灰 / 暗色中灰，全页无纯黑纯白实心块） */
+/** iOS 风格开关（on iOS 蓝 + 蓝调柔影 / off 中性灰） */
 function MemSwitch({ checked, onChange, testid }: { checked: boolean; onChange: (v: boolean) => void; testid: string }) {
   return (
     <button
@@ -1731,7 +1752,9 @@ function MemSwitch({ checked, onChange, testid }: { checked: boolean; onChange: 
       data-testid={testid}
       onClick={() => onChange(!checked)}
       className={`relative h-[30px] w-[50px] shrink-0 rounded-full transition-colors duration-200 ${
-        checked ? 'bg-neutral-400 dark:bg-neutral-500' : 'bg-black/15 dark:bg-white/25'
+        checked
+          ? 'bg-[#2F6BFF] shadow-[0_2px_8px_rgba(47,107,255,0.35)] dark:bg-[#4D8DFF] dark:shadow-[0_2px_8px_rgba(77,141,255,0.3)]'
+          : 'bg-black/15 dark:bg-white/25'
       }`}
     >
       <span
@@ -1744,13 +1767,13 @@ function MemSwitch({ checked, onChange, testid }: { checked: boolean; onChange: 
   );
 }
 
-/** 空状态（中性圆底徽章） */
+/** 空状态（白玻璃圆底徽章 + iOS 蓝图标） */
 function EmptyState({ icon, text }: { icon: React.ReactNode; text: string }) {
   return (
     <div className="grid place-items-center gap-3 px-8 py-14 text-center">
       <span
         aria-hidden="true"
-        className="grid h-16 w-16 place-items-center rounded-full bg-black/[0.05] text-black/35 dark:bg-white/[0.08] dark:text-white/35"
+        className="grid h-16 w-16 place-items-center rounded-full bg-white/60 text-[#2F6BFF]/[0.55] shadow-[inset_0_1px_1px_rgba(255,255,255,0.6),0_8px_24px_rgba(37,66,128,0.1)] ring-1 ring-white/80 backdrop-blur-2xl dark:bg-white/[0.07] dark:text-[#7FA8FF]/[0.7] dark:ring-white/[0.12]"
       >
         {icon}
       </span>
@@ -1762,7 +1785,7 @@ function EmptyState({ icon, text }: { icon: React.ReactNode; text: string }) {
 /** 记忆卡片（档案风）：头部时间/徽章 + 右上角常驻操作图标 + 虚线分隔 + 底部来源徽章行。
  * - frag：头部时钟时间；权重徽标 + 淡化状态 + 相对时间 + 来源消息 ID；过期可「回忆一下」；
  *   编辑态可调权重（重要/普通/临时）
- * - ltm：头部浅灰「核心记忆」徽章
+ * - ltm：头部蓝玻璃「核心记忆」徽章
  * - 透明度取「淡化/消费」更淡的一档：已归档 0.55 > 淡化中 0.8 > 已入核心 0.72
  */
 function MemoryCard({
@@ -1793,7 +1816,7 @@ function MemoryCard({
   /** 编辑态是否显示权重选择 */
   showWeight?: boolean;
   content: string;
-  /** 头部左侧：碎片=时钟时间，核心=黑徽章 */
+  /** 头部左侧：碎片=时钟时间，核心=蓝玻璃徽章 */
   header: React.ReactNode;
   /** 底部来源徽章 / 元信息 */
   meta: React.ReactNode;
@@ -1875,7 +1898,7 @@ function MemoryCard({
       </div>
 
       {/* 虚线分隔：档案质感 */}
-      <div aria-hidden="true" className="mt-2 border-t border-dashed border-black/[0.12] dark:border-white/[0.14]" />
+      <div aria-hidden="true" className="mt-2 border-t border-dashed border-[#3B76F0]/[0.16] dark:border-white/[0.14]" />
 
       {editing ? (
         <div className="pt-3">
@@ -1885,7 +1908,7 @@ function MemoryCard({
             rows={3}
             maxLength={300}
             aria-label="编辑记忆内容"
-            className="w-full resize-none rounded-xl bg-black/[0.04] p-2.5 text-[14.5px] leading-relaxed outline-none ring-1 ring-black/[0.08] focus:ring-neutral-900/35 dark:bg-white/[0.06] dark:ring-white/[0.12] dark:focus:ring-white/40"
+            className="w-full resize-none rounded-xl bg-black/[0.04] p-2.5 text-[14.5px] leading-relaxed outline-none ring-1 ring-black/[0.08] focus:ring-[#2F6BFF]/[0.45] dark:bg-white/[0.06] dark:ring-white/[0.12] dark:focus:ring-[#6C9BFF]/[0.5]"
           />
           {showWeight && (
             <div className="mt-2 flex items-center gap-1.5">
@@ -1917,7 +1940,7 @@ function MemoryCard({
                   onClick={() => setMbWheel(true)}
                   aria-label="设置事件时间"
                   data-testid={`${testid}-event-time`}
-                  className={`h-8 min-w-0 flex-1 rounded-lg bg-black/[0.04] px-2 text-left text-[12.5px] tabular-nums outline-none ring-1 ring-black/[0.08] focus:ring-neutral-900/35 dark:bg-white/[0.06] dark:ring-white/[0.12] dark:focus:ring-white/40 ${editEvent ? 'text-foreground' : 'text-black/40 dark:text-white/40'}`}
+                  className={`h-8 min-w-0 flex-1 rounded-lg bg-black/[0.04] px-2 text-left text-[12.5px] tabular-nums outline-none ring-1 ring-black/[0.08] focus:ring-[#2F6BFF]/[0.45] dark:bg-white/[0.06] dark:ring-white/[0.12] dark:focus:ring-[#6C9BFF]/[0.5] ${editEvent ? 'text-foreground' : 'text-black/40 dark:text-white/40'}`}
                 >
                   {editEvent ? editEvent.replace('T', ' ') : '设置时间'}
                 </button>
@@ -1952,7 +1975,7 @@ function MemoryCard({
                   onChange={(e) => setEditExpire(e.target.value)}
                   aria-label="设置过期时间"
                   data-testid={`${testid}-expire-time`}
-                  className="h-8 min-w-0 flex-1 rounded-lg bg-black/[0.04] px-2 text-[12.5px] tabular-nums outline-none ring-1 ring-black/[0.08] focus:ring-neutral-900/35 dark:bg-white/[0.06] dark:ring-white/[0.12] dark:focus:ring-white/40"
+                  className="h-8 min-w-0 flex-1 rounded-lg bg-black/[0.04] px-2 text-[12.5px] tabular-nums outline-none ring-1 ring-black/[0.08] focus:ring-[#2F6BFF]/[0.45] dark:bg-white/[0.06] dark:ring-white/[0.12] dark:focus:ring-[#6C9BFF]/[0.5]"
                 />
                 {editExpire && (
                   <button

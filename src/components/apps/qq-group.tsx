@@ -68,7 +68,7 @@ import {
 } from '@/components/apps/bubble-menu';
 import { addressNameOf, displayNameOf, isFriendIn, meTileLabel, nameVariantHit, contactNameVariants, type ContactRecord } from '@/lib/contacts';
 import { buildShizukuAutonomyRules, enqueuePhoneOp, phoneOpVerb, shortPhoneOpText } from '@/lib/ios/device-autonomy';
-import { aiVoiceFreqLabel, decideAiVoiceMessage, getAiVoiceFreq, saveAiVoiceFreq, synthesizeAiVoice } from '@/lib/ios/ai-voice';
+import { aiVoiceFreqLabel, decideAiVoiceMessage, getAiVoiceFreq, saveAiVoiceFreq, synthAiVoiceThenNotify, undoLastAiVoiceDecision } from '@/lib/ios/ai-voice';
 import { buildNpcPromptExtra } from '@/lib/ios/npc-bond';
 import { buildPersonaSystemPrompt } from '@/lib/ios/persona';
 // 美团×AI 联动（C11 群内帮点外卖）：目录+代点教学注入 + [帮点外卖] 执行 + 草稿卡历史序列化
@@ -2975,18 +2975,20 @@ export function QqGroupChatPage({
         /** 单条成员消息投递：落盘上屏 + 灵动岛通知 + 语音频率判定/合成（模块层调用，与群聊页是否存活无关） */
         const deliverGroupMsg = (m: WxGroupMsg) => {
           appendMsg(m);
-          // 灵动岛通知：命中语音的消息直接显示[语音]，其余常规映射（系统行不弹）
+          // 灵动岛通知（v2.4.40 修「通知图文不符」：命中语音 → 先合成再通知——成功=[语音]，
+          // 失败/超时=常规文字预览；其余常规映射，系统行不弹）
           const voiceTurn =
             (m.kind === undefined || m.kind === 'text') &&
             m.content.trim().length > 0 &&
             decideAiVoiceMessage(sKey, `${sKey}#${char.id}`);
-          const body = voiceTurn
-            ? '[语音]'
-            : m.kind === 'textcard'
-              ? // 文字图片卡片通知摘要：lib notifyPreviewText 不认识 textcard（按空 content 不弹），
-                // 这里按会话列表同口径给「[文字图片] …」摘要（Task 20-e 外围第 6 项）
-                `[文字图片]${m.card?.text ? ` ${m.card.text}` : ''}`
-              : notifyPreviewText({
+          const notify = (asVoice: boolean) => {
+            const body = asVoice
+              ? '[语音]'
+              : m.kind === 'textcard'
+                ? // 文字图片卡片通知摘要：lib notifyPreviewText 不认识 textcard（按空 content 不弹），
+                  // 这里按会话列表同口径给「[文字图片] …」摘要（Task 20-e 外围第 6 项）
+                  `[文字图片]${m.card?.text ? ` ${m.card.text}` : ''}`
+                : notifyPreviewText({
                 kind: m.kind,
                 content: m.content,
                 voiceText: m.voice?.transcript || (m.voice as VoiceMsgData | undefined)?.localText || null,
@@ -2995,23 +2997,27 @@ export function QqGroupChatPage({
                 note: m.tr?.note ?? null,
                 mergedFwd: m.fwd?.merged ?? false,
               });
-          if (body !== null) {
-            pushChatNotification({
-              sessionKey: sKey,
-              app: 'qq',
-              title: charName,
-              subtitle: g.name,
-              avatar: char.avatar ?? null,
-              body,
-              target: { app: 'qq', groupId: gid },
-            });
-          }
+            if (body !== null) {
+              pushChatNotification({
+                sessionKey: sKey,
+                app: 'qq',
+                title: charName,
+                subtitle: g.name,
+                avatar: char.avatar ?? null,
+                body,
+                target: { app: 'qq', groupId: gid },
+              });
+            }
+          };
           if (voiceTurn) {
-            // 异步合成，失败保持文字自动降级
+            // 先合成（成功 → 升级语音气泡 + 通知 [语音]；失败/超时 → 保持文字 + 通知文字预览）
             const targetId = m.id;
-            void synthesizeAiVoice(m.content, char.id)
-              .then((clip) => {
-                if (!clip) return; // 合成失败 → 保持文字
+            synthAiVoiceThenNotify({
+              text: m.content,
+              contactId: char.id,
+              notify,
+              undo: undoLastAiVoiceDecision,
+              upgrade: (clip) => {
                 const voice: VoiceMsgData = {
                   url: clip.url,
                   duration: clip.duration,
@@ -3021,8 +3027,10 @@ export function QqGroupChatPage({
                   contactId: char.id,
                 };
                 patchGroupMsg(targetId, { content: '', kind: 'voice', voice });
-              })
-              .catch(() => {});
+              },
+            });
+          } else {
+            notify(false);
           }
         };
         /** 排队投递一批：首批立即上屏（边接收边显示），后续批先按打字节奏停顿（逐条冒出来） */

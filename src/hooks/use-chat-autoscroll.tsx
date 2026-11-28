@@ -111,8 +111,18 @@ export function useChatAutoScroll(sig: string, opts?: { mine?: boolean; threshol
 /**
  * 「有新消息 ⬇️」轻提示胶囊：放在滚动容器内作为**最后一个子元素**（sticky bottom 吸底，
  * 随消息流定位，无需每个 App 自己量输入条高度）。机主在看历史时浮出，点击滚到最底部。
+ * v2.4.40：bottom 可传自定义吸底偏移类（信息 App 新版输入栏悬浮后 pill 要抬高避开输入条）。
  */
-export function ChatNewMsgPill({ show, onClick }: { show: boolean; onClick: () => void }) {
+export function ChatNewMsgPill({
+  show,
+  onClick,
+  bottom = 'bottom-2',
+}: {
+  show: boolean;
+  onClick: () => void;
+  /** sticky 吸底偏移的 Tailwind 类（默认 bottom-2） */
+  bottom?: string;
+}) {
   return (
     <AnimatePresence>
       {show ? (
@@ -122,7 +132,7 @@ export function ChatNewMsgPill({ show, onClick }: { show: boolean; onClick: () =
           animate={{ opacity: 1, y: 0, scale: 1 }}
           exit={{ opacity: 0, y: 10, scale: 0.92 }}
           transition={{ duration: 0.16, ease: 'easeOut' }}
-          className="pointer-events-none sticky bottom-2 z-20 flex justify-center"
+          className={`pointer-events-none sticky ${bottom} z-20 flex justify-center`}
         >
           <button
             type="button"

@@ -39,7 +39,7 @@ import { useSettings, useUI } from '@/lib/ios/store';
 import { ChatNewMsgPill, useChatAutoScroll } from '@/hooks/use-chat-autoscroll';
 // 聊天气泡装扮（信息 App 接入）：bubbleVisual 计算每条消息的覆盖样式（背景/文字色/尾巴），
 // 与微信/QQ 完全隔离（bubbleStyle.sms 独立槽位）；设置入口 = 聊天设置 › 主题
-import { BUBBLE_KIND_LABEL, bubbleVisual, isIosTheme, IOS_TAIL_CLIP_LEFT, IOS_TAIL_CLIP_RIGHT, TAIL_CLIP_LEFT, TAIL_CLIP_RIGHT } from '@/lib/ios/bubble-style';
+import { BUBBLE_KIND_LABEL, bubbleVisual, isIosTheme, TAIL_CLIP_LEFT, TAIL_CLIP_RIGHT } from '@/lib/ios/bubble-style';
 import { ThemeStylePage } from './bubble-style-settings';
 import { pushChatNotification, notifyPreviewText, takeNotifyNavigation, ISLAND_NAV_EVENT } from '@/lib/ios/island-notify';
 import { playNotifySound } from '@/lib/ios/notify-sound';
@@ -194,7 +194,7 @@ import { CHAT_PARSE_FAIL_TEXT, CHAT_UNKNOWN_FAIL_TEXT, classifyChatError, cooldo
 import { CHAT_DRAFT_MAX, clearChatDraft, getChatDraft, saveChatDraft } from '@/lib/ios/chat-drafts';
 // Task 40 错误提示行：失败消息位置渲染的居中灰字（点击重试/长按菜单）
 import { ChatErrorLine } from './chat-error-line';
-import { decideAiVoiceMessage, getAiVoiceFreq, saveAiVoiceFreq, synthesizeAiVoice, undoLastAiVoiceDecision } from '@/lib/ios/ai-voice';
+import { decideAiVoiceMessage, getAiVoiceFreq, saveAiVoiceFreq, synthAiVoiceThenNotify, undoLastAiVoiceDecision } from '@/lib/ios/ai-voice';
 import { describeVoiceId, useMyVoices } from '@/lib/ios/my-voices';
 
 // ---------------- 类型与常量 ----------------
@@ -1575,7 +1575,7 @@ function ChatView({
     (m: ChatMsg) => {
       // #35：有插入边界时（用户在上一轮投递中插话）插到边界用户消息之前，落库顺序即对话时序
       saveMsgs(storageKey, appendWithBoundary(sessionKey, loadMsgs(storageKey) ?? [], m));
-      // 语音频率：每条文字消息独立判定（短路调用保持周期语义；命中 → 通知直接显示[语音]，未命中 → 常规文字预览）
+      // 语音频率：每条文字消息独立判定（短路调用保持周期语义；命中 → 先合成再通知，未命中 → 常规文字预览）
       const voiceTurn =
         !m.error && !m.sys && !m.blkreq &&
         (m.kind === undefined || m.kind === 'text') &&
@@ -1585,47 +1585,53 @@ function ChatView({
         // C6：档位跟随微信设置（voiceFreqKey=wx:<id> 同键），计数器分键 sms:* 独立推进——
         // 此前与微信共享计数器，微信聊 2 条后来信息端第 1 条就出语音（节奏串扰未在文案披露）
         decideAiVoiceMessage(voiceFreqKey, `sms:${voiceFreqKey}`);
-      const body = voiceTurn
-        ? '[语音]'
-        : notifyPreviewText({
-            kind: m.kind,
-            content: m.content,
-            voiceText: m.voice?.transcript || m.voice?.localText || null,
+      // v2.4.40 修「通知图文不符」：通知体跟随语音合成结果（成功=[语音]，失败/超时=文字预览），
+      // 不再先发 [语音] 再合成——TTS 失败消息保持文字时，通知与聊天内容曾永久不符
+      const notify = (asVoice: boolean) => {
+        const body = asVoice
+          ? '[语音]'
+          : notifyPreviewText({
+              kind: m.kind,
+              content: m.content,
+              voiceText: m.voice?.transcript || m.voice?.localText || null,
+            });
+        if (body !== null) {
+          pushChatNotification({
+            sessionKey: `sms:${storageKey}`,
+            app: 'chat',
+            title: peerLabel,
+            avatar: peerAvatarSrc ?? null,
+            body,
+            target: storageKey.startsWith('c:') ? { app: 'chat', contactId: storageKey.slice(2) } : { app: 'chat' },
           });
-      if (body !== null) {
-        pushChatNotification({
-          sessionKey: `sms:${storageKey}`,
-          app: 'chat',
-          title: peerLabel,
-          avatar: peerAvatarSrc ?? null,
-          body,
-          target: storageKey.startsWith('c:') ? { app: 'chat', contactId: storageKey.slice(2) } : { app: 'chat' },
-        });
+        }
+      };
+      if (!voiceTurn) {
+        notify(false);
+        return;
       }
-      // 命中语音频率：异步合成，成功后就地升级为语音气泡（失败保持文字自动降级）
-      if (voiceTurn) {
-        const targetId = m.id;
-        void synthesizeAiVoice(m.content, memContactId)
-          .then((clip) => {
-            if (!clip) {
-              undoLastAiVoiceDecision(); // B6：合成失败回滚计数
-              return; // 合成失败 → 保持文字
-            }
-            const voice: VoiceMsgData = {
-              url: clip.url,
-              duration: clip.duration,
-              wave: clip.wave,
-              localText: clip.localText,
-              synth: clip.synth,
-              contactId: memContactId ?? undefined,
-            };
-            const upgrade = (list: ChatMsg[]): ChatMsg[] =>
-              list.map((x) => (x.id === targetId ? { ...x, content: '', kind: 'voice' as const, voice } : x));
-            setMsgs(upgrade);
-            saveMsgs(storageKey, upgrade(loadMsgs(storageKey) ?? []));
-          })
-          .catch(() => {});
-      }
+      // 命中语音频率：先合成（成功后就地升级语音气泡），再按结果通知
+      const targetId = m.id;
+      synthAiVoiceThenNotify({
+        text: m.content,
+        contactId: memContactId,
+        notify,
+        undo: undoLastAiVoiceDecision, // B6：合成失败回滚计数
+        upgrade: (clip) => {
+          const voice: VoiceMsgData = {
+            url: clip.url,
+            duration: clip.duration,
+            wave: clip.wave,
+            localText: clip.localText,
+            synth: clip.synth,
+            contactId: memContactId ?? undefined,
+          };
+          const upgrade = (list: ChatMsg[]): ChatMsg[] =>
+            list.map((x) => (x.id === targetId ? { ...x, content: '', kind: 'voice' as const, voice } : x));
+          setMsgs(upgrade);
+          saveMsgs(storageKey, upgrade(loadMsgs(storageKey) ?? []));
+        },
+      });
     },
     [memContactId, peer, peerLabel, peerAvatarSrc, storageKey, voiceFreqKey],
   );
@@ -3661,7 +3667,7 @@ function ChatView({
                 <ChevronLeft className="h-[20px] w-[20px] text-foreground" strokeWidth={2.2} aria-hidden="true" />
               </button>
             </div>
-            {/* 居中头像 + 名字胶囊（v2.4.39 机主令：胶囊只包裹名字，头像裸露在外不包玻璃）；
+            {/* 居中头像 + 名字胶囊（v2.4.40 机主令：椭圆形再大一点，头像把胶囊上缘压住一点点）；
                 点头像区看对方状态 */}
             <div
               className={`flex flex-col items-center ${onOpenPeerStatus ? 'cursor-pointer transition-opacity active:opacity-60' : ''}`}
@@ -3671,13 +3677,19 @@ function ChatView({
               data-testid="sms-peer-avatar"
             >
               {peerAvatarSrc ? (
-                <img src={peerAvatarSrc} alt="" className="h-[34px] w-[34px] rounded-full object-cover" />
+                <img
+                  src={peerAvatarSrc}
+                  alt=""
+                  className="relative z-10 h-[34px] w-[34px] rounded-full object-cover ring-[2.5px] ring-[#EFEFF0] dark:ring-[#050507]"
+                />
               ) : (
-                <DefaultAvatar size={34} />
+                <span className="relative z-10 inline-block rounded-full ring-[2.5px] ring-[#EFEFF0] dark:ring-[#050507]">
+                  <DefaultAvatar size={34} />
+                </span>
               )}
-              <div className="ios-glass-chip mt-[4px] flex items-center gap-[3px] rounded-full px-[11px] py-[3px] leading-none">
-                <span className="max-w-[140px] truncate text-[12px] font-semibold text-foreground">{peer.title}</span>
-                <ChevronRight className="h-3 w-3 text-muted-foreground/70" strokeWidth={2.5} aria-hidden="true" />
+              <div className="ios-glass-chip -mt-[10px] flex items-center gap-[3px] rounded-full pb-[5px] pl-[13px] pr-[12px] pt-[13px] leading-none">
+                <span className="max-w-[150px] truncate text-[13px] font-semibold text-foreground">{peer.title}</span>
+                <ChevronRight className="h-[14px] w-[14px] text-muted-foreground/70" strokeWidth={2.5} aria-hidden="true" />
               </div>
             </div>
             {/* 右视频圆钮（聊天设置入口） */}
@@ -3745,7 +3757,7 @@ function ChatView({
             setVisibleCount((v) => v + WINDOW_STEP);
           }
         }}
-        className="sms-chat-list no-scrollbar min-h-0 flex-1 overflow-y-auto px-3 pb-2 pt-1"
+        className={`sms-chat-list no-scrollbar min-h-0 flex-1 overflow-y-auto px-3 pt-1 ${iosTheme ? 'pb-[130px]' : 'pb-2'}`}
       >
         {!msgs.some((m) => !m.error) && (
           <div className="flex h-full flex-col items-center justify-center gap-2.5 pb-10">
@@ -3883,7 +3895,7 @@ function ChatView({
                   initial={{ opacity: 0, y: 10, scale: 0.97 }}
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   transition={{ type: 'spring', stiffness: 500, damping: 36 }}
-                  className={`flex ${mine ? 'justify-end' : 'justify-start'} ${grouped ? 'mt-[3px]' : 'mt-2.5'}`}
+                  className={`flex ${mine ? 'justify-end' : 'justify-start'} ${grouped ? 'mt-[4px]' : 'mt-2.5'}`}
                 >
                   {selectMode && !mine && (
                     <span
@@ -3919,10 +3931,10 @@ function ChatView({
                           bvis.override
                             ? bvis.style
                             : iosTheme
-                              ? /* v2.4.38 iOS 主题：语音气泡与文本气泡同款——我方蓝渐变 /
-                                   对方浅灰（走 --ios-tail-theirs 变量，深色自动切 #26252A） */
+                              ? /* v2.4.40 iOS 主题：语音气泡与文本气泡同款纯平色——我方 #007AFF /
+                                   对方浅灰（走 --ios-tail-theirs 变量，深色自动切 #262628） */
                                 mine
-                                ? { background: 'linear-gradient(180deg, #2B8DFC 0%, #1476F8 100%)', color: '#FFFFFF' }
+                                ? { backgroundColor: '#007AFF', color: '#FFFFFF' }
                                 : { backgroundColor: 'var(--ios-tail-theirs, #E9E9EB)' }
                               : mine
                                 ? { backgroundColor: SELF_BLUE }
@@ -3957,7 +3969,7 @@ function ChatView({
                   initial={{ opacity: 0, y: 10, scale: 0.97 }}
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   transition={{ type: 'spring', stiffness: 500, damping: 36 }}
-                  className={`flex ${mine ? 'justify-end' : 'justify-start'} ${grouped ? 'mt-[3px]' : 'mt-2.5'}`}
+                  className={`flex ${mine ? 'justify-end' : 'justify-start'} ${grouped ? 'mt-[4px]' : 'mt-2.5'}`}
                 >
                   {selectMode && !mine && (
                     <span
@@ -4014,7 +4026,7 @@ function ChatView({
                   initial={{ opacity: 0, y: 10, scale: 0.97 }}
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   transition={{ type: 'spring', stiffness: 500, damping: 36 }}
-                  className={`flex ${mine ? 'justify-end' : 'justify-start'} ${grouped ? 'mt-[3px]' : 'mt-2.5'}`}
+                  className={`flex ${mine ? 'justify-end' : 'justify-start'} ${grouped ? 'mt-[4px]' : 'mt-2.5'}`}
                 >
                   {selectMode && !mine && (
                     <span
@@ -4064,7 +4076,7 @@ function ChatView({
                   initial={{ opacity: 0, y: 10, scale: 0.97 }}
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   transition={{ type: 'spring', stiffness: 500, damping: 36 }}
-                  className={`flex ${mine ? 'justify-end' : 'justify-start'} ${grouped ? 'mt-[3px]' : 'mt-2.5'}`}
+                  className={`flex ${mine ? 'justify-end' : 'justify-start'} ${grouped ? 'mt-[4px]' : 'mt-2.5'}`}
                 >
                   {selectMode && !mine && (
                     <span
@@ -4121,7 +4133,7 @@ function ChatView({
                   initial={{ opacity: 0, y: 10, scale: 0.97 }}
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   transition={{ type: 'spring', stiffness: 500, damping: 36 }}
-                  className={`flex ${mine ? 'justify-end' : 'justify-start'} ${grouped ? 'mt-[3px]' : 'mt-2.5'}`}
+                  className={`flex ${mine ? 'justify-end' : 'justify-start'} ${grouped ? 'mt-[4px]' : 'mt-2.5'}`}
                 >
                   {selectMode && !mine && (
                     <span
@@ -4165,7 +4177,7 @@ function ChatView({
                   initial={{ opacity: 0, y: 10, scale: 0.97 }}
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   transition={{ type: 'spring', stiffness: 500, damping: 36 }}
-                  className={`flex ${mine ? 'justify-end' : 'justify-start'} ${grouped ? 'mt-[3px]' : 'mt-2.5'}`}
+                  className={`flex ${mine ? 'justify-end' : 'justify-start'} ${grouped ? 'mt-[4px]' : 'mt-2.5'}`}
                 >
                   {selectMode && !mine && (
                     <span
@@ -4211,7 +4223,7 @@ function ChatView({
                 initial={{ opacity: 0, y: 10, scale: 0.97 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 transition={{ type: 'spring', stiffness: 500, damping: 36 }}
-                className={`flex ${mine ? 'justify-end' : 'justify-start'} ${grouped ? 'mt-[3px]' : 'mt-2.5'}`}
+                className={`flex ${mine ? 'justify-end' : 'justify-start'} ${grouped ? 'mt-[4px]' : 'mt-2.5'}`}
               >
                 {selectMode && !mine && (
                   <span
@@ -4245,68 +4257,69 @@ function ChatView({
                   <div
                       {...bubblePress}
                       data-testid="sms-text-bubble"
-                      className={`relative inline-flex w-fit max-w-full shrink-0 select-none whitespace-pre-wrap break-words px-[14px] py-[10px] text-[15px] leading-[1.5] box-border ${
+                      className={`relative inline-flex w-fit max-w-full shrink-0 select-none whitespace-pre-wrap break-words box-border ${
                         bvis.override
-                          ? `rounded-[18px] ${bvis.className} ${
+                          ? `rounded-[18px] px-[14px] py-[10px] text-[15px] leading-[1.5] ${bvis.className} ${
                               // 纯色/七彩装扮：保留原生气泡圆角与组尾小圆角（信息端 18px 不覆盖——与原生完全一致）
                               lastOfGroup ? (mine ? 'rounded-br-[5px]' : 'rounded-bl-[5px]') : ''
                             }`
                           : iosTheme
-                            ? /* v2.4.38 iOS 主题（参考图细节）：20px 大圆角 + 组内上下角收紧
-                                 （组头收上角 7px、非组尾收下角 7px——连续消息堆叠更贴近）+
-                                 组尾弯钩尾巴侧 5px；气泡本体 = 蓝渐变（我方）/浅灰（对方） */
-                              `ios-bub-${mine ? 'mine' : 'theirs'} rounded-[20px] ${
-                                grouped ? (mine ? 'rounded-tr-[7px]' : 'rounded-tl-[7px]') : ''
-                              } ${
+                            ? /* v2.4.40 完美气泡（机主令照抄）：20px 圆角 + 内距 10/16 + 17px/1.4；
+                                 四角全部普通圆角，仅【组内最后一条】挂伪元素小尾巴（尾巴侧底角收
+                                 4px 让尾巴弧线无缝衔接）；前面的气泡尾巴角 = 普通圆角 */
+                              `ios-bub-${mine ? 'mine' : 'theirs'} rounded-[20px] px-[16px] py-[10px] text-[17px] leading-[1.4] ${
                                 lastOfGroup
                                   ? mine
-                                    ? 'rounded-br-[5px]'
-                                    : 'rounded-bl-[5px]'
-                                  : mine
-                                    ? 'rounded-br-[7px]'
-                                    : 'rounded-bl-[7px]'
+                                    ? 'ios-bub-tail-mine rounded-br-[4px]'
+                                    : 'ios-bub-tail-theirs rounded-bl-[4px]'
+                                  : ''
                               }`
                             : mine
-                              ? `sms-bub-mine rounded-[18px] bg-[#007AFF] text-white ${lastOfGroup ? 'rounded-br-[5px]' : ''}`
-                              : `sms-bub-theirs rounded-[18px] bg-muted text-foreground ${lastOfGroup ? 'rounded-bl-[5px]' : ''}`
+                              ? `sms-bub-mine rounded-[18px] px-[14px] py-[10px] text-[15px] leading-[1.5] bg-[#007AFF] text-white ${lastOfGroup ? 'rounded-br-[5px]' : ''}`
+                              : `sms-bub-theirs rounded-[18px] px-[14px] py-[10px] text-[15px] leading-[1.5] bg-muted text-foreground ${lastOfGroup ? 'rounded-bl-[5px]' : ''}`
                       }`}
                       style={bvis.override ? bvis.style : undefined}
                     >
-                      {/* 气泡小尾巴：装扮纯色/七彩 = 原生弯钩剪影随色（tailColor）；
-                          毛玻璃/液态胶囊无尾巴（tail='none'）；无装扮 = 原生 iOS 蓝/bg-muted；
-                          iOS 主题（新版本 v2.4.39）= 组尾一条垂尾剪影（参考图同款：尾巴垂到
-                          气泡底边以下 ~12px，外缘近垂直微外倾、末端向外收尖）——我方右下 /
-                          对方左下，颜色随气泡底（我方蓝渐变底色 #1476F8 / 对方浅灰 #E9E9EB·深 #26252A） */}
-                      {!mine && lastOfGroup && bvis.tail !== 'none' && (
+                      {/* 气泡小尾巴：v2.4.40 起 iOS 主题（新版本）无装扮 = 气泡 ::before 伪元素尾巴
+                          （.ios-bub-tail-* 类，background:inherit 自动同色）；此处仅装扮（纯色/七彩随色，
+                          毛玻璃/液态胶囊 tail='none'）与旧版主题原生弯钩剪影保留独立 span */}
+                      {!mine && lastOfGroup && bvis.override && bvis.tail !== 'none' && (
                         <span
                           aria-hidden="true"
-                          className={`sms-bub-tail-theirs absolute h-[15px] w-[26px] ${
-                            bvis.override && bvis.tailColor ? '' : iosTheme ? '' : 'bg-muted'
-                          } ${iosTheme ? '-left-[4px] -bottom-[13px]' : '-left-[6px] bottom-0 h-[18px] w-[14px]'}`}
+                          className={`sms-bub-tail-theirs absolute -left-[6px] bottom-0 h-[18px] w-[14px] ${
+                            bvis.tailColor ? '' : 'bg-muted'
+                          }`}
                           style={{
-                            clipPath: iosTheme ? IOS_TAIL_CLIP_LEFT : TAIL_CLIP_LEFT,
-                            ...(bvis.override && bvis.tailColor
-                              ? { backgroundColor: bvis.tailColor }
-                              : iosTheme
-                                ? { backgroundColor: 'var(--ios-tail-theirs, #E9E9EB)' }
-                                : {}),
+                            clipPath: TAIL_CLIP_LEFT,
+                            ...(bvis.tailColor ? { backgroundColor: bvis.tailColor } : {}),
                           }}
                         />
                       )}
-                      {mine && lastOfGroup && bvis.tail !== 'none' && (
+                      {mine && lastOfGroup && bvis.override && bvis.tail !== 'none' && (
                         <span
                           aria-hidden="true"
-                          className={`sms-bub-tail-mine absolute h-[15px] w-[26px] ${
-                            bvis.override && bvis.tailColor ? '' : 'bg-[#007AFF]'
-                          } ${iosTheme ? '-right-[4px] -bottom-[13px]' : '-right-[6px] bottom-0 h-[18px] w-[14px]'}`}
+                          className={`sms-bub-tail-mine absolute -right-[6px] bottom-0 h-[18px] w-[14px] ${
+                            bvis.tailColor ? '' : 'bg-[#007AFF]'
+                          }`}
                           style={{
-                            clipPath: iosTheme ? IOS_TAIL_CLIP_RIGHT : TAIL_CLIP_RIGHT,
-                            ...(bvis.override && bvis.tailColor
-                              ? { backgroundColor: bvis.tailColor }
-                              : iosTheme
-                                ? { backgroundColor: '#1476F8' }
-                                : {}),
+                            clipPath: TAIL_CLIP_RIGHT,
+                            ...(bvis.tailColor ? { backgroundColor: bvis.tailColor } : {}),
                           }}
+                        />
+                      )}
+                      {/* 旧版主题（默认）原生尾巴：我方 iOS 蓝 / 对方 bg-muted 弯钩剪影（iOS 主题无装扮已改伪元素） */}
+                      {!mine && lastOfGroup && !bvis.override && !iosTheme && (
+                        <span
+                          aria-hidden="true"
+                          className="sms-bub-tail-theirs absolute -left-[6px] bottom-0 h-[18px] w-[14px] bg-muted"
+                          style={{ clipPath: TAIL_CLIP_LEFT }}
+                        />
+                      )}
+                      {mine && lastOfGroup && !bvis.override && !iosTheme && (
+                        <span
+                          aria-hidden="true"
+                          className="sms-bub-tail-mine absolute -right-[6px] bottom-0 h-[18px] w-[14px] bg-[#007AFF]"
+                          style={{ clipPath: TAIL_CLIP_RIGHT }}
                         />
                       )}
                       {(() => {
@@ -4398,28 +4411,28 @@ function ChatView({
             data-testid="sms-deliver-typing"
           >
             <div
-              className={`relative rounded-[18px] px-4 py-3.5 ${
-                tvis.override ? tvis.className : iosTheme ? 'ios-bub-theirs' : 'bg-muted'
-              } ${tvis.override ? '' : 'rounded-bl-[5px]'}`}
+              className={`relative px-4 py-3.5 ${
+                tvis.override
+                  ? `rounded-[18px] ${tvis.className}`
+                  : iosTheme
+                    ? /* v2.4.40：正在输入气泡同款完美气泡语言（20px 圆角 + 伪元素尾巴） */
+                      'ios-bub-theirs ios-bub-tail-theirs rounded-[20px] rounded-bl-[4px]'
+                    : 'rounded-[18px] bg-muted'
+              }`}
               style={tvis.override ? tvis.style : undefined}
             >
-              {tvis.tail !== 'none' && (
+              {/* 尾巴：装扮 = 弯钩剪影随色；旧版 = 原生 bg-muted 弯钩；iOS 主题 = 伪元素（无需 span） */}
+              {tvis.tail !== 'none' && !iosTheme && (
               <span
                 aria-hidden="true"
-                className={`absolute ${
-                  iosTheme
-                    ? '-left-[4px] -bottom-[13px] h-[15px] w-[26px]'
-                    : '-left-[6px] bottom-0 h-[18px] w-[14px]'
-                } ${
-                  tvis.override && tvis.tailColor ? '' : iosTheme ? '' : 'bg-muted'
+                className={`absolute -left-[6px] bottom-0 h-[18px] w-[14px] ${
+                  tvis.override && tvis.tailColor ? '' : 'bg-muted'
                 }`}
                 style={{
-                  clipPath: iosTheme ? IOS_TAIL_CLIP_LEFT : TAIL_CLIP_LEFT,
+                  clipPath: TAIL_CLIP_LEFT,
                   ...(tvis.override && tvis.tailColor
                     ? { backgroundColor: tvis.tailColor }
-                    : iosTheme
-                      ? { backgroundColor: 'var(--ios-tail-theirs, #E9E9EB)' }
-                      : {}),
+                    : {}),
                 }}
               />
               )}
@@ -4438,11 +4451,15 @@ function ChatView({
           );
         })()}
         {/* v1.9.12 「有新消息 ⬇️」轻提示：机主上翻看历史时 AI 来新消息不拽回底部，浮出胶囊点击才回底部 */}
-        <ChatNewMsgPill show={showNewMsg} onClick={scrollToBottom} />
+        <ChatNewMsgPill show={showNewMsg} onClick={scrollToBottom} bottom={iosTheme ? 'bottom-[96px]' : 'bottom-2'} />
         <div aria-hidden="true" className="h-1" />
       </div>
 
-      {/* 输入栏（多选模式下变为批量删除操作栏）：引用条 + 圆钮 / iMessage输入框（麦克风↔发送） */}
+      {/* 输入栏（多选模式下变为批量删除操作栏）：引用条 + 圆钮 / iMessage输入框（麦克风↔发送）。
+          v2.4.40 机主令（信息底部输入栏彻底悬浮）：iOS 主题（新版本）整组输入铭件改绝对定位
+          悬浮在消息流之上——父容器完全透明（无底色/边框/阴影），加号与输入框独立悬浮
+          （纯白圆钮/胶囊 + 轻阴影），消息内容从背后穿行；旧版主题保持原布局（毛玻璃整条） */}
+      <div className={iosTheme ? 'absolute inset-x-0 bottom-0 z-20 flex flex-col' : 'contents'}>
       {selectMode ? (
         <div
           className={`z-20 flex shrink-0 items-center justify-between border-t border-white/60 bg-white/60 px-6 pb-[30px] pt-2 backdrop-blur-2xl dark:border-white/[0.09] dark:bg-white/[0.06]`}
@@ -4547,16 +4564,16 @@ function ChatView({
           else if (pendingImgs.length > 0) sendPendingImages();
           else dispatchBatch();
         }}
-        className={`sms-inputbar z-20 flex shrink-0 items-center gap-2 px-2.5 pb-[30px] pt-2 ${
-          /* v2.4.38 iOS 主题（新版本）：输入栏整条换玻璃胶囊语言——白实底圆钮加号 +
-             玻璃输入胶囊（参考图：白圆钮黑加号 + iMessage 占位 + 框内右侧麦克风）。
-             v2.4.39 修「输入框后面有点问题」：容器不再全透明（消息会从加号钮与输入胶囊
-             的缝隙里透出来）——参考图输入区底 = 聊天底色（浅 #EFEFF0 / 深 #050507），
-             圆钮与胶囊浮在其上，消息列表到输入栏自然截断 */
-          iosTheme ? 'bg-[#EFEFF0] dark:bg-[#050507]' : 'border-t border-white/60 bg-white/60 backdrop-blur-2xl dark:border-white/[0.09] dark:bg-white/[0.06]'
+        className={`sms-inputbar z-20 flex shrink-0 items-center gap-3 px-3 pt-2 ${
+          /* v2.4.40 机主令（彻底悬浮）：父容器透明无底色/无边框/无阴影——加号与输入框独立悬浮，
+             背后完全透明（消息流从输入铭件之间穿行）；底部适配安全区 env(safe-area-inset-bottom)。
+             旧版主题保持整条毛玻璃。 */
+          iosTheme
+            ? 'bg-transparent pb-[max(24px,calc(env(safe-area-inset-bottom)+14px))]'
+            : 'border-t border-white/60 bg-white/60 backdrop-blur-2xl dark:border-white/[0.09] dark:bg-white/[0.06] pb-[30px]'
         }`}
       >
-        {/* 加号（更多功能）：相机/图片/文字图片面板；iOS 主题 = 白实底圆钮（参考图黑加号），
+        {/* 加号（更多功能）：相机/图片/文字图片面板；iOS 主题 = 纯白正圆钮 + 极轻灰阴影（悬浮感），
             默认 = iOS 同款灰色圆圈内加号，展开时旋转 45°（对齐微信加号交互） */}
         <button
           type="button"
@@ -4566,7 +4583,7 @@ function ChatView({
           onClick={() => setPlusOpen((v) => !v)}
           className={
             iosTheme
-              ? 'flex h-[33px] w-[33px] shrink-0 items-center justify-center rounded-full bg-white text-foreground shadow-[0_1px_4px_rgba(0,0,0,0.12)] transition-all active:opacity-60 dark:bg-white/[0.14]'
+              ? 'flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full bg-white text-foreground shadow-[0_2px_10px_rgba(0,0,0,0.10)] transition-all active:opacity-60 dark:bg-[#1C1C1E] dark:text-white dark:shadow-[0_2px_10px_rgba(0,0,0,0.55)]'
               : 'flex h-[33px] w-[33px] shrink-0 items-center justify-center rounded-full bg-white/60 text-muted-foreground shadow-sm ring-1 ring-white/70 backdrop-blur-xl transition-all active:opacity-60 dark:bg-white/[0.08] dark:ring-white/[0.1]'
           }
         >
@@ -4575,7 +4592,8 @@ function ChatView({
         <div
           className={
             iosTheme
-              ? 'ios-glass-chip flex min-h-[36px] min-w-0 flex-1 items-center rounded-full pl-3.5 pr-1.5'
+              ? /* 纯白胶囊输入框（大圆角 + 轻阴影，独立悬浮） */
+                'flex min-h-[36px] min-w-0 flex-1 items-center rounded-full bg-white pl-3.5 pr-1.5 shadow-[0_2px_10px_rgba(0,0,0,0.08)] dark:bg-[#1C1C1E] dark:shadow-[0_2px_10px_rgba(0,0,0,0.55)]'
               : 'flex min-h-[36px] min-w-0 flex-1 items-center rounded-[18px] bg-white/60 pl-3.5 pr-1.5 ring-1 ring-white/70 backdrop-blur-xl dark:bg-white/[0.08] dark:ring-white/[0.1]'
           }
         >
@@ -4606,7 +4624,7 @@ function ChatView({
                 enterKeyHint={enterSend ? 'send' : undefined}
                 placeholder={ttsSend ? '输入文字，发送后转为语音' : iosTheme ? 'iMessage' : 'iMessage信息'}
                 aria-label="消息输入框"
-                className="max-h-[110px] min-h-[22px] w-full resize-none overflow-y-auto bg-transparent py-[7px] pr-10 text-[15px] leading-[22px] outline-none placeholder:text-muted-foreground/50"
+                className={`max-h-[110px] min-h-[22px] w-full resize-none overflow-y-auto bg-transparent py-[7px] pr-10 ${iosTheme ? 'text-[17px] leading-[23px]' : 'text-[15px] leading-[22px]'} outline-none placeholder:text-muted-foreground/50`}
               />
               {/* 文字转语音开关（声波图标在输入框内右侧）：开启后输入文字发送为语音气泡
                   （本地仿真，无需配置语音 API，点击不出声）；切到「按住说话」模式时随输入框一起隐藏 */}
@@ -4718,6 +4736,7 @@ function ChatView({
       />
       </>
       )}
+      </div>
 
       {/* 文字图片弹层（加号面板 → 文字图片；Task 14 卡片版，以「我」的身份发出） */}
       {cardOpen && (

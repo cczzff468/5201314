@@ -5,9 +5,9 @@
  *
  * 设计动机：旧「模块占用」按数据类型分桶（聊天数据/社交内容/媒体库…），与用户心智里的
  * 「一个个 App」对不上。本层改为 App 行粒度——每一行 = 一个真实 App（信息 / 微信 / QQ /
- * X论坛 / 音乐 / 阅读 / 拾光小屋 / 记忆库 / 世界书 / 照片与媒体 / 备忘与日程 / 联系人 /
- * 设置与系统），行数据 = 该 App 名下的 IndexedDB 对象仓 + kv 前缀键 + localStorage 前缀键
- * 三者字节之和。
+ * X论坛 / 音乐 / 阅读 / 拾光小屋 / 记忆库 / 世界书 / 天气 / 主题 / 相机 / 提醒事项 /
+ * 语音备忘录 / 时钟 / 照片与媒体 / 备忘与日程 / 联系人 / 设置与系统），行数据 = 该 App
+ * 名下的 IndexedDB 对象仓 + kv 前缀键 + localStorage 前缀键三者字节之和。
  *
  * - kv / ls 归属：按各 App 前缀先后匹配（specific 在前），全部不中 → 「设置与系统」（rest）；
  * - 备份过滤：App 前缀 → CollectBackupFilter（include / exclude / unmatched 三段语义），
@@ -44,7 +44,7 @@ export interface AppModuleDef {
   danger?: boolean;
 }
 
-/** 十三行 App：覆盖本机全部可测量数据（并集 = 完整 kv + 全部对象仓 + 全部 localStorage） */
+/** 二十三行 App：覆盖本机全部可测量数据（并集 = 完整 kv + 全部对象仓 + 全部 localStorage） */
 export const APP_MODULES: AppModuleDef[] = [
   {
     id: 'chat',
@@ -168,11 +168,76 @@ export const APP_MODULES: AppModuleDef[] = [
     lsPrefixes: ['ios-browser'],
   },
   {
+    id: 'weather',
+    label: '天气',
+    icon: '/icons/weather.png',
+    path: '/apps/weather',
+    stores: [],
+    // 城市列表存共享 settings 仓（weatherCity / weatherCities 记录）——settings 仓仅支持整仓
+    // 归属（无按键过滤），故该两条记录仍计入「设置与系统」；此处认领天气 App/小组件的
+    // localStorage 缓存（ios-weather-cache-v1，weather-core 写入）
+    kvPrefixes: [],
+    lsPrefixes: ['ios-weather-cache'],
+  },
+  {
+    id: 'themes',
+    label: '主题',
+    icon: '/icons/themes.png',
+    path: '/apps/themes',
+    stores: [],
+    // 主题/壁纸本体存共享 settings 仓（theme / wallpaper / lockWallpaper / customIcons…
+    // 同上整仓归「设置与系统」）；此处认领主题 App 自己的 localStorage 键
+    // （themes.iconSectionCollapsed…）
+    kvPrefixes: [],
+    lsPrefixes: ['themes.'],
+  },
+  {
+    id: 'camera',
+    label: '相机',
+    icon: '/icons/camera.png',
+    path: '/apps/camera',
+    // 拍摄直存共享 photos 仓（无独立前缀/元数据，无法按记录归属）——照片字节全部
+    // 计入「照片与媒体」，此行仅占位展示 App（0 B，避免双计）
+    stores: [],
+    kvPrefixes: [],
+    lsPrefixes: [],
+  },
+  {
+    id: 'reminders',
+    label: '提醒事项',
+    icon: '/icons/reminders.png',
+    path: '/apps/reminders',
+    stores: ['reminders'],
+    // localStorage：ios-reminder-fired（到期防重键，App 与 ReminderWatcher 共写）
+    kvPrefixes: [],
+    lsPrefixes: ['ios-reminder-fired'],
+  },
+  {
+    id: 'recorder',
+    label: '语音备忘录',
+    icon: '/icons/recorder.png',
+    path: '/apps/recorder',
+    stores: ['recordings'],
+    kvPrefixes: [],
+    lsPrefixes: [],
+  },
+  {
+    id: 'clock',
+    label: '时钟',
+    icon: '/icons/clock.png',
+    path: '/apps/clock',
+    // 闹钟 + 世界时钟城市两仓（原属「设置与系统」，现拆出独立成行）
+    stores: ['alarms', 'cities'],
+    kvPrefixes: [],
+    lsPrefixes: [],
+  },
+  {
     id: 'photos',
     label: '照片与媒体',
     icon: '/icons/photos.png',
     path: '/apps/photos',
-    stores: ['photos', 'albums', 'recordings', 'ringtones'],
+    // recordings 已拆出归「语音备忘录」；photos 仓同时承接相机拍摄（无法按记录拆分，统一计入本行）
+    stores: ['photos', 'albums', 'ringtones'],
     kvPrefixes: [],
     lsPrefixes: [],
   },
@@ -181,7 +246,8 @@ export const APP_MODULES: AppModuleDef[] = [
     label: '备忘与日程',
     icon: '/icons/notes.png',
     path: '/apps/agenda',
-    stores: ['notes', 'events', 'reminders'],
+    // reminders 已拆出归「提醒事项」
+    stores: ['notes', 'events'],
     kvPrefixes: [],
     lsPrefixes: [],
   },
@@ -199,7 +265,9 @@ export const APP_MODULES: AppModuleDef[] = [
     label: '设置与系统',
     icon: '/icons/settings.png',
     path: '/etc/system',
-    stores: ['settings', 'alarms', 'cities'],
+    // alarms / cities 已拆出归「时钟」；settings 仓含各 App 寄存记录
+    // （weatherCity / weatherCities / theme / wallpaper / customIcons…无法按键拆分，整仓计入本行）
+    stores: ['settings'],
     kvPrefixes: [],
     lsPrefixes: [],
     kvRest: true,

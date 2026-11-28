@@ -86,7 +86,7 @@ import { extractPhotoTags, splitUnfinishedPhotoTag, stripUnfinishedPhotoTag } fr
 import { synthesizeSelfVoice } from '@/lib/ios/voice-send';
 import { blobToDataUrl } from '@/lib/ios/audio-utils';
 import { stopVoicePlayback, VOICE_PLAY_ERROR_EVENT } from '@/lib/ios/voice-player';
-import { aiVoiceFreqLabel, decideAiVoiceMessage, getAiVoiceFreq, saveAiVoiceFreq, synthesizeAiVoice } from '@/lib/ios/ai-voice';
+import { aiVoiceFreqLabel, decideAiVoiceMessage, getAiVoiceFreq, saveAiVoiceFreq, synthAiVoiceThenNotify, undoLastAiVoiceDecision } from '@/lib/ios/ai-voice';
 import { addressNameOf, displayNameOf, isFriendIn, meTileLabel, nameVariantHit, contactNameVariants, type ContactRecord } from '@/lib/contacts';
 import { buildShizukuAutonomyRules, enqueuePhoneOp, phoneOpVerb, shortPhoneOpText } from '@/lib/ios/device-autonomy';
 import { buildNpcPromptExtra } from '@/lib/ios/npc-bond';
@@ -3389,43 +3389,50 @@ export function WxGroupChatPage({
         /** 单条成员消息投递：落盘上屏 + 灵动岛通知 + 语音频率判定/合成（模块层调用，与群聊页是否存活无关） */
         const deliverGroupMsg = (m: WxGroupMsg) => {
           appendMsg(m);
-          // 灵动岛通知：命中语音的消息直接显示[语音]，其余常规映射（系统行不弹）
+          // 灵动岛通知（v2.4.40 修「通知图文不符」：命中语音 → 先合成再通知——成功=[语音]，
+          // 失败/超时=常规文字预览；其余常规映射，系统行不弹）
           const voiceTurn =
             (m.kind === undefined || m.kind === 'text') &&
             m.content.trim().length > 0 &&
             decideAiVoiceMessage(sKey, `${sKey}#${char.id}`);
-          const body = voiceTurn
-            ? '[语音]'
-            : m.kind === 'textcard'
-              ? // 文字图片卡片通知摘要：lib notifyPreviewText 不认识 textcard（按空 content 不弹），
-                // 这里按会话列表同口径给「[文字图片] …」摘要（Task 20-e 外围第 6 项）
-                `[文字图片]${m.card?.text ? ` ${m.card.text}` : ''}`
-              : notifyPreviewText({
-                kind: m.kind,
-                content: m.content,
-                voiceText: m.voice?.transcript || (m.voice as VoiceMsgData | undefined)?.localText || null,
-                amount: m.rp?.amount ?? m.tr?.amount ?? null,
-                blessing: m.rp?.blessing ?? null,
-                note: m.tr?.note ?? null,
-                mergedFwd: m.fwd?.merged ?? false,
+          const notify = (asVoice: boolean) => {
+            const body = asVoice
+              ? '[语音]'
+              : m.kind === 'textcard'
+                ? // 文字图片卡片通知摘要：lib notifyPreviewText 不认识 textcard（按空 content 不弹），
+                  // 这里按会话列表同口径给「[文字图片] …」摘要（Task 20-e 外围第 6 项）
+                  `[文字图片]${m.card?.text ? ` ${m.card.text}` : ''}`
+                : notifyPreviewText({
+                  kind: m.kind,
+                  content: m.content,
+                  voiceText: m.voice?.transcript || (m.voice as VoiceMsgData | undefined)?.localText || null,
+                  amount: m.rp?.amount ?? m.tr?.amount ?? null,
+                  blessing: m.rp?.blessing ?? null,
+                  note: m.tr?.note ?? null,
+                  mergedFwd: m.fwd?.merged ?? false,
+                });
+            if (body !== null) {
+              pushChatNotification({
+                sessionKey: sKey,
+                app: 'wechat',
+                title: charName,
+                subtitle: g.name,
+                avatar: char.avatar ?? null,
+                body,
+                target: { app: 'wechat', groupId: gid },
               });
-          if (body !== null) {
-            pushChatNotification({
-              sessionKey: sKey,
-              app: 'wechat',
-              title: charName,
-              subtitle: g.name,
-              avatar: char.avatar ?? null,
-              body,
-              target: { app: 'wechat', groupId: gid },
-            });
-          }
+            }
+          };
           if (voiceTurn) {
-            // 异步合成，失败保持文字自动降级（朗读原文同时冗余进 transcript，存储规范化丢 localText 后仍可转文字/进上下文）
+            // 先合成（成功 → 升级语音气泡 + 通知 [语音]；失败/超时 → 保持文字 + 通知文字预览；
+            // 朗读原文同时冗余进 transcript，存储规范化丢 localText 后仍可转文字/进上下文）
             const targetId = m.id;
-            void synthesizeAiVoice(m.content, char.id)
-              .then((clip) => {
-                if (!clip) return; // 合成失败 → 保持文字
+            synthAiVoiceThenNotify({
+              text: m.content,
+              contactId: char.id,
+              notify,
+              undo: undoLastAiVoiceDecision,
+              upgrade: (clip) => {
                 const voice: VoiceMsgData = {
                   url: clip.url,
                   duration: clip.duration,
@@ -3436,8 +3443,10 @@ export function WxGroupChatPage({
                   contactId: char.id,
                 };
                 patchGroupMsg(targetId, { content: '', kind: 'voice', voice });
-              })
-              .catch(() => {});
+              },
+            });
+          } else {
+            notify(false);
           }
         };
         /** 排队投递一批：首批立即上屏（边接收边显示），后续批先按打字节奏停顿（逐条冒出来） */

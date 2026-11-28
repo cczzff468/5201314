@@ -178,6 +178,45 @@ export function undoLastAiVoiceDecision(): void {
   lastVoiceDecision = null;
 }
 
+/**
+ * v2.4.40 修「系统通知图文不符」（机主反馈：聊天里是文字、通知却显示 [语音]，点进去没有语音）：
+ * 命中语音频率时**先合成、后通知**——
+ *  - 合成成功 → 消息升级语音气泡，通知按 asVoice=true（[语音]）发；
+ *  - 合成失败 / 超时（默认 8s，防 TTS 挂起永不通知）→ 消息保持文字、计数回滚，通知按文字预览发。
+ * 此前各端同步先发 [语音] 通知再异步合成，TTS 一失败消息留在文字态，通知与聊天内容永久不符。
+ * 五端投递（信息 / 微信 / QQ / 微信群 / QQ 群）共用本管线。
+ */
+export function synthAiVoiceThenNotify(opts: {
+  text: string;
+  contactId: string | null | undefined;
+  /** asVoice=true → 通知体 [语音]；false → 调用方按消息原文生成文字预览（内部自判 null 不发） */
+  notify: (asVoice: boolean) => void;
+  /** 合成失败/超时：回滚语音频率计数（各端传 undoLastAiVoiceDecision） */
+  undo: () => void;
+  /** 合成成功：把消息升级为语音气泡（各端组装自己的 voice 结构并落库） */
+  upgrade: (clip: AiVoiceClip) => void;
+  /** 通知等待合成的超时毫秒（默认 8000） */
+  timeoutMs?: number;
+}): void {
+  const timeoutMs = opts.timeoutMs ?? 8000;
+  void Promise.race([
+    synthesizeAiVoice(opts.text, opts.contactId),
+    new Promise<null>((resolve) => setTimeout(() => resolve(null), timeoutMs)),
+  ])
+    .then((clip) => {
+      if (!clip) {
+        opts.undo();
+        opts.notify(false); // 保持文字 → 通知按文字预览（不再出现「通知[语音]、聊天是文字」）
+        return;
+      }
+      opts.upgrade(clip);
+      opts.notify(true); // 升级语音成功 → 通知 [语音] 与聊天内容一致
+    })
+    .catch(() => {
+      /* 兜底：升级/通知回调异常不再重复回滚（计数已在成功路径消费） */
+    });
+}
+
 // ---------------- AI 语音合成 ----------------
 
 /** AI 语音消息数据（落库时展开进消息的 voice 字段） */

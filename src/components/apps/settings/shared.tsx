@@ -196,7 +196,7 @@ export function DetailShell({
     <div
       aria-label={title}
       data-detail-page=""
-      className={`fixed inset-0 z-[201] flex flex-col bg-[#F2F2F7]/[0.85] backdrop-blur-2xl ${
+      className={`fixed inset-0 z-[201] flex flex-col bg-white ${
         closing
           ? 'animate-out slide-out-to-right duration-260 ease-in'
           : 'animate-in slide-in-from-right duration-300 ease-out'
