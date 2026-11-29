@@ -253,6 +253,18 @@ export interface FcMessage {
 export interface PhoneFcOutcome {
   text: string;
   usedTools: boolean;
+  /** v2.4.46 防死锁推迟执行的前台打断类工具（switchToChat/lockApp/freezeRealApp）：
+   *  切回/锁定的瞬间 Activity 可能重建、WebView 整页重载——正在跑的工具轮（fcRequest/
+   *  桥调用）全部死在半路（机主实测「吃醋切回+锁应用后 TA 彻底没回复」）。这类工具不在
+   *  轮内执行：先回乐观结果让模型把话说完，文字全部投递落盘后再由调用方真实执行。 */
+  deferred?: Array<{ fn: string; args: Record<string, unknown> }>;
+  /** 推迟工具失败后追问轮用的对话快照（含人设+工具结果，失败抱怨话术保持人设口吻） */
+  convo?: FcMessage[];
+}
+
+/** v2.4.46 前台打断类工具判定（切回聊天/锁定应用会把本 App 拉回前台） */
+export function isForegroundDisruptiveTool(fn: string): boolean {
+  return fn === 'switchToChat' || fn === 'lockApp' || fn === 'freezeRealApp';
 }
 
 // ---------------- FC 就绪检查（定义在自主决策模块 autonomy，此处 re-export 供聊天链路引用） ----------------
@@ -916,7 +928,8 @@ export function buildPhoneTools(): PhoneToolDef[] {
 /** 单个工具执行的超时（搜歌/天气这类要过网络的留足余量） */
 const TOOL_EXEC_TIMEOUT_MS = 120_000;
 
-function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
+/** v2.4.46 起导出：web-agent 推迟执行器（防死锁收尾执行）共用同一超时包装 */
+export function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
   return Promise.race([
     p,
     new Promise<T>((_, reject) => window.setTimeout(() => reject(new Error(label)), ms)),
@@ -2113,6 +2126,73 @@ async function execDetIntent(
   return { label, text: result };
 }
 
+/**
+ * v2.4.46 推迟执行的前台打断类工具真实执行器（chat-stream-store 在文字全部投递落盘后调用）：
+ * - 逐条 try/catch + 20s 超时——拉不起前台/锁不了应用（系统限制、无障碍挂了、包名没匹配上）
+ *   绝不让异常外泄，气泡如实更新成失败态；
+ * - 任一条失败 → 用轮内对话快照补一轮追问，让 TA 按人设把「没锁住你，气死我了」这类
+ *   真实失败情绪说出来（onFollowupText 投递为额外消息），对话绝不死掉；
+ * - 成功则气泡收尾 done，无后续动作。
+ */
+export async function runDeferredForegroundTools(
+  calls: ReadonlyArray<{ fn: string; args: Record<string, unknown> }>,
+  opts: {
+    sessionKey?: string;
+    charName?: string;
+    convo?: FcMessage[];
+    config: ApiConfig;
+    onFollowupText?: (text: string) => void;
+  },
+): Promise<void> {
+  const charName = opts.charName || 'TA';
+  const fails: Array<{ fn: string; err: string }> = [];
+  for (const c of calls) {
+    let actionText = '';
+    try {
+      actionText = await toolActionText(c.fn, c.args);
+    } catch {
+      actionText = c.fn;
+    }
+    if (opts.sessionKey && actionText) {
+      pushToolStatusBubble(opts.sessionKey, { title: `${charName}正在${actionText}...`, status: 'pending' });
+    }
+    let result: string;
+    try {
+      // 20s 硬超时：桥挂死（无障碍服务被系统回收等）绝不等 120s——机主等不起
+      result = await withTimeout(execWebTool(c.fn, c.args), 20_000, '工具执行超时（20s）');
+    } catch (e) {
+      result = `【失败】${e instanceof Error ? e.message : '执行异常'}`;
+    }
+    const isFail = result.startsWith('【失败】');
+    if (isFail) fails.push({ fn: c.fn, err: result.replace(/^【失败】/, '').slice(0, 120) });
+    if (opts.sessionKey && actionText) {
+      updateLastToolStatus(opts.sessionKey, {
+        title: isFail ? `${charName}尝试${actionText}失败了` : `${charName}已${actionText}`,
+        status: isFail ? 'fail' : 'done',
+      });
+    }
+  }
+  // 有失败 → 补一轮人设化抱怨（对话不死：机主能看到 TA「没锁住你」的真实反应）
+  if (fails.length > 0 && opts.onFollowupText) {
+    try {
+      const convo: FcMessage[] = [
+        ...(opts.convo ?? []),
+        {
+          role: 'user',
+          content: `（系统提示：你刚才推迟执行的操作实际失败了，真实结果：${fails
+            .map((f) => `${f.fn} 失败——${f.err}`)
+            .join('；')}。请用符合你人设的一两句短话继续向机主说话：可以懊恼、生气、撒娇说不服气（比如没锁住他这件事本身），但绝不要提「系统」「工具」「重试」这类词，也不要编造成功。只输出消息本身。）`,
+        },
+      ];
+      const fin = await fcRequest(convo, [], opts.config);
+      const text = typeof fin.content === 'string' ? fin.content : '';
+      if (text.trim()) opts.onFollowupText(stripJsonToolCalls(cleanToolLogs(text)) ?? text);
+    } catch {
+      /* 追问轮失败：失败气泡已如实展示，不再补话 */
+    }
+  }
+}
+
 /** 兜底汇报轮也失败时的直白收尾文案（绝不静默：真做了什么就说什么） */
 function detCannedReport(results: Array<{ label: string; text: string }>): string {
   const ok = results.filter((r) => !r.text.startsWith('【失败】')).map((r) => r.label);
@@ -2309,6 +2389,11 @@ export async function runPhoneToolRound(
   const detSatisfied = new Set<string>();
   /** 兜底代执行后已注入过汇报轮标记 */
   let detExecuted = false;
+  // v2.4.46 防死锁：推迟执行的前台打断类工具（模型主动调用 + 确定性兜底两路都收集到这里）
+  const deferredCalls: Array<{ fn: string; args: Record<string, unknown> }> = [];
+  /** 给返回值挂上推迟清单与对话快照（有推迟项时） */
+  const withDeferred = (o: PhoneFcOutcome): PhoneFcOutcome =>
+    deferredCalls.length > 0 ? { ...o, deferred: [...deferredCalls], convo: convo.map((m) => ({ ...m })) } : o;
 
   // v2.6 聊天基本功直通轮：机主诉求是纯表情包/引用消息/抱抱蹭蹭（不含其它动手任务）时，
   // 发表情包与引用是回复文本里的标记能力（[表情包:ID] / [引用:M编号]），根本不需要工具——
@@ -2423,6 +2508,21 @@ export async function runPhoneToolRound(
         const detResults: Array<{ label: string; text: string }> = [];
         for (const it of detPending) {
           if (shouldAbort?.()) return { text: '', usedTools };
+          // v2.4.46 防死锁：确定性兜底的切回/锁定类意图同样推迟（与模型主动调用同口径）——
+          // 代执行后还有汇报 fcRequest，切回瞬间 WebView 重载会把汇报轮一起杀死
+          if ((it.kind === 'switchChat' || it.kind === 'lock') && getAiActionTarget() === 'device') {
+            deferredCalls.push(
+              it.kind === 'lock'
+                ? { fn: 'lockApp', args: { appName: it.app, minutes: it.minutes } }
+                : { fn: 'switchToChat', args: {} },
+            );
+            detSatisfied.add(detSatisfier(it)); // 推迟执行已认领，防重复
+            detResults.push({
+              label: it.kind === 'lock' ? `锁定${it.app}` : '拉回聊天',
+              text: '【成功】已受理，回复送达后立即自动执行',
+            });
+            continue;
+          }
           detResults.push(await execDetIntent(it, { sessionKey: opts?.sessionKey, charName: opts?.charName }));
         }
         convo.push({ role: 'assistant', content: text || '（好的，我来处理。）' });
@@ -2436,11 +2536,11 @@ export async function runPhoneToolRound(
           const fin = await fcRequest(convo, [], config);
           const finText = typeof fin.content === 'string' ? fin.content : '';
           // v2.3.1 汇报文本同步剥裸 JSON（模型在汇报里回显工具调用 JSON 的算病）
-          if (finText.trim()) return { text: stripJsonToolCalls(cleanToolLogs(finText)) ?? cleanToolLogs(finText), usedTools: true };
+          if (finText.trim()) return withDeferred({ text: stripJsonToolCalls(cleanToolLogs(finText)) ?? cleanToolLogs(finText), usedTools: true });
         } catch {
           /* 汇报轮失败：用直白兜底文案 */
         }
-        return { text: cleanToolLogs(detCannedReport(detResults)), usedTools: true };
+        return withDeferred({ text: cleanToolLogs(detCannedReport(detResults)), usedTools: true });
       }
       // malformed 工具文本净化：模型把工具调用写成纯文本——绝不能当聊天消息发给机主。
       if (text.trim() && MALFORMED_TOOL_TEXT_RE.test(text) && text.replace(/\s|```/g, '').length < 160) {
@@ -2462,7 +2562,7 @@ export async function runPhoneToolRound(
           /* 汇报兜底失败：按空回复交给上层空文案管线 */
         }
       }
-      return { text: stripJsonToolCalls(cleanToolLogs(text)) ?? '', usedTools };
+      return withDeferred({ text: stripJsonToolCalls(cleanToolLogs(text)) ?? '', usedTools });
     }
     // 有工具调用：执行（串行——消息/帖子等操作天然有序）→ 结果回传模型
     // v2.3.0 F-11：裸 JSON 提取出的调用同样进这条链路；assistant 消息里带上
@@ -2545,6 +2645,29 @@ export async function runPhoneToolRound(
           pushToolStatusBubble(opts.sessionKey, { title: `${charName}正在${actionText}...`, status: 'pending' });
         }
       }
+      // v2.4.46 防死锁（机主令「AI 必须先发文字回复，再执行切回和锁应用」）：前台打断类
+      // 工具绝不在此刻执行——切回瞬间 Activity 重建 / WebView 重载会把整个工具轮杀死
+      //（后续 fcRequest 与文字投递全部死在半路 = 「彻底没有任何回复」的直接根因）。
+      // 改为：回乐观受理结果让模型继续把宣布动作的话说完 → 文字投递完成后由
+      // chat-stream-store 排进投递队列尾部真实执行（runDeferredForegroundTools）。
+      if (isForegroundDisruptiveTool(fn)) {
+        deferredCalls.push({ fn, args });
+        // 语义记账：推迟执行已认领——确定性兜底不再代执行（防双执行）
+        for (const sem of semanticActionOf(fn, args)) detSatisfied.add(sem);
+        if (opts?.sessionKey && actionText) {
+          updateLastToolStatus(opts.sessionKey, {
+            title: `${charName}回复送达后就${actionText}`,
+            status: 'pending',
+          });
+        }
+        convo.push({
+          role: 'tool',
+          tool_call_id: call.id ?? '',
+          content:
+            '【成功】操作已受理：将在你这条回复完整送达给机主之后立即自动执行（切回聊天/锁定应用会在那一刻瞬间发生）。请继续按你的人设向机主宣布你马上要做什么（例如「我这就把你抓回来」「这个软件我现在就给你锁了」），自然地把话说完收尾，不要等待或复述执行结果，也不要输出工具名。',
+        });
+        continue;
+      }
       let result: string;
       try {
         result = await withTimeout(execWebTool(fn, args), TOOL_EXEC_TIMEOUT_MS, '工具执行超时（120s）');
@@ -2584,7 +2707,7 @@ export async function runPhoneToolRound(
   convo.push({ role: 'user', content: '（系统提示：已达工具调用轮数上限。请直接向机主汇报目前的执行结果，不要输出工具名或日志格式。）' });
   try {
     const fin = await fcRequest(convo, [], config);
-    return { text: stripJsonToolCalls(cleanToolLogs(typeof fin.content === 'string' ? fin.content : '')) ?? '', usedTools };
+    return withDeferred({ text: stripJsonToolCalls(cleanToolLogs(typeof fin.content === 'string' ? fin.content : '')) ?? '', usedTools });
   } catch {
     return { text: '', usedTools };
   }

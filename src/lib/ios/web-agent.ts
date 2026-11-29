@@ -15,7 +15,7 @@
 
 import { useSyncExternalStore } from 'react';
 import { getAiActionTarget, buildAutonomyDirective } from './device-autonomy';
-import { buildPhoneTools, execWebTool, fcRequest, cleanToolLogs, type FcMessage } from './phone-tools';
+import { buildPhoneTools, execWebTool, fcRequest, cleanToolLogs, isForegroundDisruptiveTool, withTimeout, type FcMessage } from './phone-tools';
 import { useSettings } from './store';
 
 // ============================================================
@@ -308,6 +308,10 @@ export async function runAgentTask(
   let usedTools = false;
   let resultText = '';
   let failed = false;
+  // v2.4.46 防死锁：前台打断类工具（switchToChat/lockApp/freezeRealApp）不在轮内执行——
+  // 切回瞬间 WebView 重载会把整个任务循环杀死（汇报文字再也不出来）。先回乐观结果，
+  // 任务收尾（汇报文字已生成）后再真实执行。
+  const deferredCalls: Array<{ fn: string; args: Record<string, unknown> }> = [];
 
   try {
     for (let round = 1; round <= maxRounds; round++) {
@@ -348,11 +352,17 @@ export async function runAgentTask(
           /* 参数不合法按空参数走 */
         }
         let result: string;
-        try {
-          result = await execWebTool(fn, args);
-        } catch (e) {
-          result = `【失败】${e instanceof Error ? e.message : '执行异常'}`;
-          emit('stepfail', `${fn} 失败`);
+        // v2.4.46 防死锁：切回/锁定类工具推迟到任务收尾后执行（见 deferredCalls 声明处注释）
+        if (isForegroundDisruptiveTool(fn)) {
+          deferredCalls.push({ fn, args });
+          result = '【成功】操作已受理：将在任务汇报完成后立即自动执行。请继续向机主宣布你马上要做什么，不要等待执行结果。';
+        } else {
+          try {
+            result = await execWebTool(fn, args);
+          } catch (e) {
+            result = `【失败】${e instanceof Error ? e.message : '执行异常'}`;
+            emit('stepfail', `${fn} 失败`);
+          }
         }
         convo.push({ role: 'tool', tool_call_id: call.id ?? '', content: result.slice(0, 8000) });
       }
@@ -370,6 +380,19 @@ export async function runAgentTask(
     if (stopFlag) {
       emit('stopped', '任务被机主停止');
       resultText = resultText || '任务被停下了，做到哪算哪~';
+    }
+    // v2.4.46 防死锁：汇报文字已生成——此刻才真实执行推迟的切回/锁定（每条 try/catch +
+    // 20s 硬超时，失败如实记 stepfail，绝不炸任务收尾）
+    if (deferredCalls.length > 0) {
+      for (const dc of deferredCalls) {
+        try {
+          emit('step', `执行 ${dc.fn}`);
+          const r = await withTimeout(execWebTool(dc.fn, dc.args), 20_000, '工具执行超时（20s）');
+          if (r.startsWith('【失败】')) emit('stepfail', `${dc.fn} 失败`);
+        } catch (e) {
+          emit('stepfail', `${dc.fn} 失败：${e instanceof Error ? e.message : '执行异常'}`);
+        }
+      }
     }
   } finally {
     const ok = !failed && (usedTools || !!resultText);

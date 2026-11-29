@@ -51,6 +51,7 @@ import { extractJsonToolCalls, stripJsonToolCalls, looksLikePartialToolJson, str
 import { createThinkFilter } from '@/lib/deep-think';
 import { describeImagesAuto } from '@/lib/vision-client';
 import { clearDeliverBoundary, isAiDelivering, scheduleAiDelivery } from '@/lib/ios/ai-delivery';
+import type { FcMessage } from '@/lib/ios/phone-tools';
 import { charReqDecisionOnlyOf, charRequestOnlyOf, loadBlock, type BlockApp } from '@/lib/ios/block-state';
 // 40-B 多账号 AI 认知隔离：主账号（该 App 当前账号为大号）下计算「用户的小号」聊天摘录并合并进人设 system 消息
 import {
@@ -917,6 +918,10 @@ async function runStream(rt: StreamRuntime, opts: BeginChatStreamOptions): Promi
       // 诉求）直接走流式管线（人设自带 [手机操作:…] 标记兜底，主动用工具能力不受影响）；
       // 只有像动手任务或表情包混合任务的回合才进工具轮。
       let fcDone = false;
+      // v2.4.46 防死锁推迟清单（吃醋切回+锁应用）：工具轮把前台打断类工具推迟到文字
+      // 全部投递落盘之后执行——切回瞬间 Activity 重建/WebView 重载不再杀死回复管线
+      let fcDeferred: Array<{ fn: string; args: Record<string, unknown> }> | null = null;
+      let fcConvo: unknown = null;
       if (!opts.sessionKey.includes(':group:') && opts.sessionKey !== 'sms:assistant') {
         try {
           const { phoneFcReady, runPhoneToolRound, toolRoundNeeded } = await import('@/lib/ios/phone-tools');
@@ -931,6 +936,10 @@ async function runStream(rt: StreamRuntime, opts: BeginChatStreamOptions): Promi
             });
             if (fc) {
               fcDone = true;
+              if (fc.deferred && fc.deferred.length > 0) {
+                fcDeferred = fc.deferred;
+                fcConvo = fc.convo ?? null;
+              }
               let text = typeof fc.text === 'string' ? fc.text : '';
               if (fc.usedTools) text = text.replace(/\[手机操作:[^\][]*\]/g, '');
               if (!text.trim() && fc.usedTools) text = '（TA 没说话，只是悄悄帮你把事情办好了）';
@@ -1198,6 +1207,41 @@ async function runStream(rt: StreamRuntime, opts: BeginChatStreamOptions): Promi
       } catch {
         // 落盘失败不影响状态广播（与各 App 持久化失败静默的既有策略一致）
       }
+    }
+    // v2.4.46 防死锁（机主令「AI 先发文字回复，再执行切回和锁应用」）：前台打断类工具
+    //（switchToChat/lockApp/freezeRealApp）此刻才真实执行——排一个空批次进本会话投递
+    // 队列尾部：它 resolve 时本回合全部消息已逐条落盘（打字节奏走完），就算切回瞬间
+    // Activity 重建/WebView 整页重载，文字早已安全在库里，绝不再出现「彻底没回复」。
+    // 并发不阻塞：工具执行不占用投递队列（空批只做时序锚点）；失败有 20s 硬超时 +
+    // 失败气泡 + 人设化抱怨补话（对话不死）。
+    if (fcDeferred && fcDeferred.length > 0 && !rt.aborted) {
+      const deferredCalls = fcDeferred;
+      const deferredConvo = fcConvo as FcMessage[] | null;
+      const deferredConfig = effConfig;
+      const deferredSessionKey = opts.sessionKey;
+      const deferredCharName = opts.charName;
+      const multiMode = multi;
+      const segSinkCb = opts.onSegment;
+      void (async () => {
+        try {
+          // 空批次 = 时序锚点：它 resolve 时本回合全部文字批次已投递落盘
+          await scheduleAiDelivery(deferredSessionKey, [], () => {});
+        } catch {
+          /* 队列锚点失败：直接执行（晚投递场景极少见） */
+        }
+        try {
+          const { runDeferredForegroundTools } = await import('./ios/phone-tools');
+          await runDeferredForegroundTools(deferredCalls, {
+            sessionKey: deferredSessionKey,
+            charName: deferredCharName,
+            convo: deferredConvo ?? undefined,
+            config: deferredConfig,
+            onFollowupText: multiMode && segSinkCb ? (t) => segSinkCb(t) : undefined,
+          });
+        } catch {
+          /* 推迟执行整体失败：工具气泡已如实更新，不影响已投递的正文 */
+        }
+      })();
     }
     emitFinalized(rt.state.sessionKey);
     emit();
