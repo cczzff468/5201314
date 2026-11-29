@@ -195,16 +195,20 @@ export function QqStickerBubble({
 /** 加号面板宫格（单聊/群聊共用：彩色圆角瓷贴 + 白色图标，对照新版 QQ 更多面板）。
  *  液态玻璃主题（liquid）：竖向单列列表——图标左 + 文字右，黑图标黑字（参考图同款）；群聊不传保持彩色宫格。
  *  古早主题（retro，第五十五轮）：无彩色瓷贴的平铺灰色图标 + 灰字（微信图1 同款语言）。
+ *  iOS 主题（glass，v2.4.36）：保持 3 列宫格，瓷贴换白瓷贴毛玻璃（SmsPlusPanel 同配方）。
  *  第五十八轮（用户指定「加号面板功能图标变成古早主题图标」）：古早改用 RtPlus*
  *  实心剪影图标（与微信加号面板同语言，颜色走 --rt-ic-* 深浅自适应） */
 export function QqPlusGrid({
   items,
   liquid = false,
   retro = false,
+  glass = false,
 }: {
   items: Array<{ key: string; label: string; color: string; icon: React.ReactNode; retroIcon?: React.ReactNode; onClick: () => void }>;
   liquid?: boolean;
   retro?: boolean;
+  /** iOS 主题（v2.4.36）：瓷贴毛玻璃化（保持 3 列宫格布局；群聊等调用点不传保持彩色瓷贴） */
+  glass?: boolean;
 }) {
   if (liquid) {
     return (
@@ -255,9 +259,15 @@ export function QqPlusGrid({
           onClick={it.onClick}
           className="flex flex-col items-center gap-2 transition-transform active:scale-95"
         >
+          {/* glass（iOS 主题，v2.4.36）：白瓷贴毛玻璃（SmsPlusPanel 同配方，图标随文字色）；
+              默认：彩色实心瓷贴 + 白色图标 */}
           <span
-            className="grid h-[52px] w-[52px] place-items-center rounded-[15px] text-white shadow-[0_2px_10px_rgba(0,0,0,0.10)]"
-            style={{ backgroundColor: it.color }}
+            className={
+              glass
+                ? 'grid h-[52px] w-[52px] place-items-center rounded-[15px] bg-white/70 text-black/70 shadow-[0_2px_10px_rgba(0,0,0,0.10)] ring-1 ring-white/70 backdrop-blur-xl dark:bg-white/[0.1] dark:text-white/75 dark:ring-white/[0.1]'
+                : 'grid h-[52px] w-[52px] place-items-center rounded-[15px] text-white shadow-[0_2px_10px_rgba(0,0,0,0.10)]'
+            }
+            style={glass ? undefined : { backgroundColor: it.color }}
             aria-hidden="true"
           >
             {it.icon}
@@ -375,6 +385,7 @@ export function QqStickerPanel({
   onClose,
   onToast,
   liquid = false,
+  glass = false,
 }: {
   onPick: (s: Sticker) => void;
   /** 内置表情点选回调（插入输入框；面板保持展开可连续点选） */
@@ -383,6 +394,8 @@ export function QqStickerPanel({
   onToast: (m: string) => void;
   /** 液态玻璃主题（单聊传入；群聊等调用点不传保持默认白底面板） */
   liquid?: boolean;
+  /** iOS 主题（v2.4.36）：容器毛玻璃化（同信息 App 顶/底栏语言；替代白实底） */
+  glass?: boolean;
 }) {
   const [list, setList] = useState<Sticker[]>(() => loadStickers('qq'));
   const [groups, setGroups] = useState<StickerGroup[]>(() => loadStickerGroups('qq'));
@@ -495,6 +508,9 @@ export function QqStickerPanel({
         liquid
           ? /* 液态玻璃（用户指定）：去实底白与上边框，乳白强模糊玻璃面板（.dark 变体 CSS 内建） */
             'lg-sheet relative shrink-0 mx-2.5 mb-2.5 rounded-[24px]'
+          : glass
+          ? /* iOS 主题（v2.4.36）：整面毛玻璃（与 iOS 顶栏/输入栏同语言，替代白实底） */
+            'relative shrink-0 border-t border-white/60 bg-white/60 backdrop-blur-2xl dark:border-white/[0.09] dark:bg-white/[0.06]'
           : 'relative shrink-0 border-t border-black/[0.05] bg-white dark:border-white/[0.06] dark:bg-[#1B1C1F]'
       }
       style={{ animation: 'qqPanelIn 0.24s ease-out', ...(searchOpen ? { height: searchH > 0 ? searchH : 380 } : {}) }}

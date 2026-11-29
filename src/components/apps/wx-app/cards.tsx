@@ -678,10 +678,11 @@ export function RedPacketIcon() {
 /** 加号面板（输入栏下方弹出，输入框跟随保留在面板上方）。
  *  液态玻璃主题（用户指定）：竖向乳白玻璃列表（图标左 + 文字右，lg-menu-row）。
  *  古早主题（第五十五轮，图1 同款）：白底平铺灰色图标（无彩色瓷贴）。
+ *  iOS 主题（v2.4.36）：同信息 App SmsPlusPanel 配方的毛玻璃容器 + 白瓷贴（glass）。
  *  第五十八轮（用户指定「视频聊天变成和其他一样」）：视频通话从底部深色宽按钮
  *  移回宫格，与其他项同一布局同一图标语言（RtPlusVideo）。
  *  面板保持原生全部功能（用户指定「加号面板里面的功能不要动」）；自定义只影响输入框上方快捷条 */
-export function PlusPanel({ onAction, liquid, retro }: { onAction: (a: PlusAction) => void; liquid?: boolean; retro?: boolean }) {
+export function PlusPanel({ onAction, liquid, retro, glass }: { onAction: (a: PlusAction) => void; liquid?: boolean; retro?: boolean; glass?: boolean }) {
   // 第五十六轮（参考图2 同款）：古早加号面板用深灰实心剪影图标（白镂空细节）——
   // 相机实心机身白镜头 / 图片描边山形太阳 / 实心地图针白环 / 实心圆白 ¥ 等老微信 5.0 语言；
   // 默认/液态面板继续用彩色瓷贴 + lucide 线稿（功能与项集不变，用户指定「面板功能不要动」）
@@ -708,6 +709,9 @@ export function PlusPanel({ onAction, liquid, retro }: { onAction: (a: PlusActio
           : retro
           ? /* 古早（图1）：白底 + 硬边顶线，无彩色瓷贴 */
             'border-t border-[#C9CBD2] bg-[#F5F5F7] px-2 pt-4 pb-[max(16px,env(safe-area-inset-bottom))] dark:border-[#3A3A44] dark:bg-[#232329]'
+          : glass
+          ? /* iOS 主题（v2.4.36）：与顶栏/输入栏同语言的毛玻璃容器（SmsPlusPanel 同配方） */
+            'border-t border-white/60 bg-white/60 px-2 pt-4 pb-[max(16px,env(safe-area-inset-bottom))] backdrop-blur-2xl dark:border-white/[0.09] dark:bg-white/[0.06]'
           : 'px-2 pt-4 border-t border-black/[0.05] bg-[#F7F7F7] pb-[max(16px,env(safe-area-inset-bottom))] dark:border-white/[0.06] dark:bg-[#161616]'
       }`}
       data-testid="wx-plus-panel"
@@ -754,7 +758,14 @@ export function PlusPanel({ onAction, liquid, retro }: { onAction: (a: PlusActio
               onClick={() => onAction(it.key)}
               className="flex flex-col items-center gap-[7px] py-2 active:bg-black/[0.04] dark:active:bg-white/[0.06]"
             >
-              <span className="flex h-[57px] w-[57px] items-center justify-center rounded-[14px] bg-white text-black/70 shadow-[0_1px_5px_rgba(0,0,0,0.05)] dark:bg-[#242428] dark:text-white/75">
+              {/* glass（iOS 主题）：白瓷贴毛玻璃（SmsPlusPanel 同配方）；默认：白底瓷贴 */}
+              <span
+                className={
+                  glass
+                    ? 'flex h-[57px] w-[57px] items-center justify-center rounded-[14px] bg-white/70 text-black/70 shadow-[0_1px_5px_rgba(0,0,0,0.05)] ring-1 ring-white/70 backdrop-blur-xl dark:bg-white/[0.1] dark:text-white/75 dark:ring-white/[0.1]'
+                    : 'flex h-[57px] w-[57px] items-center justify-center rounded-[14px] bg-white text-black/70 shadow-[0_1px_5px_rgba(0,0,0,0.05)] dark:bg-[#242428] dark:text-white/75'
+                }
+              >
                 {it.icon}
               </span>
               <span className="text-[12px] text-black/60 dark:text-white/60">{it.label}</span>

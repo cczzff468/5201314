@@ -191,6 +191,7 @@ export function WxStickerPanel({
   onClose,
   onToast,
   liquid = false,
+  glass = false,
 }: {
   onPick: (s: Sticker) => void;
   /** 内置表情点选回调（插入输入框；面板保持展开可连续点选） */
@@ -199,6 +200,8 @@ export function WxStickerPanel({
   onToast: (m: string) => void;
   /** 液态玻璃主题（单聊传入；群聊等调用点不传保持默认白底面板） */
   liquid?: boolean;
+  /** iOS 主题（v2.4.36）：容器毛玻璃化（同信息 App 顶/底栏语言；替代灰实底） */
+  glass?: boolean;
 }) {
   const [list, setList] = useState<Sticker[]>(() => loadStickers('wx'));
   const [groups, setGroups] = useState<StickerGroup[]>(() => loadStickerGroups('wx'));
@@ -311,6 +314,9 @@ export function WxStickerPanel({
         liquid
           ? /* 液态玻璃（用户指定）：去实底与上边框，乳白强模糊玻璃面板 */
             'lg-sheet relative shrink-0 mx-2.5 mb-2.5 rounded-[24px]'
+          : glass
+          ? /* iOS 主题（v2.4.36）：整面毛玻璃（与 iOS 顶栏/输入栏同语言，替代灰实底） */
+            'relative shrink-0 border-t border-white/60 bg-white/60 backdrop-blur-2xl dark:border-white/[0.09] dark:bg-white/[0.06]'
           : 'relative shrink-0 border-t border-black/[0.05] bg-[#F7F7F7] dark:border-white/[0.06] dark:bg-[#161616]'
       }
       style={searchOpen ? { height: searchH > 0 ? searchH : 380 } : undefined}

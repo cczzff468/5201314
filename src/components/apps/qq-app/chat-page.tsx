@@ -5787,10 +5787,15 @@ export function ChatPage({
           ) : (
             <div
               data-testid="qq-plus-panel"
-              className="px-5 pt-5 border-t border-black/[0.05] pb-6 dark:border-white/[0.06]"
+              className={
+                iosAny
+                  ? /* iOS 主题（v2.4.36）：容器毛玻璃化（与 iOS 顶栏/输入栏同语言） */
+                    'border-t border-white/60 bg-white/60 px-5 pt-5 pb-6 backdrop-blur-2xl dark:border-white/[0.09] dark:bg-white/[0.06]'
+                  : 'px-5 pt-5 border-t border-black/[0.05] pb-6 dark:border-white/[0.06]'
+              }
               style={{ animation: 'qqPanelIn 0.24s ease-out' }}
             >
-              <QqPlusGrid items={plusAllItems} retro={retro} />
+              <QqPlusGrid items={plusAllItems} retro={retro} glass={iosAny} />
             </div>
           )
         ) : null}
@@ -5801,6 +5806,7 @@ export function ChatPage({
             onClose={() => setStickerOpen(false)}
             onToast={onToast}
             liquid={liquid}
+            glass={iosAny}
           />
         ) : null}
         {/* 一起听选歌弹层（第二十四轮）：选歌 → 我方发邀请卡进聊天，AI 接受后双方发同意卡并建会话 */}

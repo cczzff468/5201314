@@ -6000,7 +6000,7 @@ export function ChatPage({
             </div>
           )}
         </div>
-        {stickerOpen && <WxStickerPanel onPick={sendSticker} onPickBuiltin={insertBuiltinEmoji} onClose={() => setStickerOpen(false)} onToast={onToast} liquid={liquid} />}
+        {stickerOpen && <WxStickerPanel onPick={sendSticker} onPickBuiltin={insertBuiltinEmoji} onClose={() => setStickerOpen(false)} onToast={onToast} liquid={liquid} glass={iosAny} />}
         {/* 第四十五轮（用户指定）：加号面板点击时输入框不再被顶起——液态主题下面板悬浮在输入区上方
             （absolute bottom-full 锚定底部容器顶缘，覆盖消息列表底部）；默认主题保持原展开行为。
             第四十七轮（用户指定）：面板左右太宽——改右锚定固定 248px（与主页加号菜单同宽，悬于加号钮上方） */}
@@ -6010,7 +6010,7 @@ export function ChatPage({
               <PlusPanel onAction={handlePlusAction} liquid={liquid} retro={retro} />
             </div>
           ) : (
-            <PlusPanel onAction={handlePlusAction} retro={retro} />
+            <PlusPanel onAction={handlePlusAction} retro={retro} glass={iosAny} />
           )
         )}
         {/* @ 浮层（单聊）：锚定输入区上方，点选后把草稿末尾的 @ 替换为「@名字 」 */}
