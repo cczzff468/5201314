@@ -476,28 +476,47 @@ async function handleIncoming(st: WxConnectStore, login: WxIlinkLogin, msg: ILin
     //（stopTyping 在 finally 收尾发 status 2），全部发完后照旧收尾；每条发出即落线程一条
     //「对方(peer)」消息（v13 同源：连发多条 = 站内/云端一样的多条气泡，后续历史与世界书扫描
     // 都按多条走），并标记为我们转发的（别再往微信发一遍）
+    // v30 连发不吞段：逐条 try/catch + 单次重试——第 N 条失败（限流/超时）不再炸掉整个循环
+    //  吞掉后面的段；只有真正发出的段落线程（网站不显示没发出去的段）；全部失败才记 replyErr
+    let sentCount = 0;
     for (let i = 0; i < segs.length; i++) {
-      await ilink('/ilink/bot/sendmessage', {
-        botToken: login.botToken,
-        host: api.host,
-        body: {
-          msg: {
-            from_user_id: '',
-            to_user_id: msg.from_user_id,
-            client_id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
-            message_type: 2,
-            message_state: 2,
-            context_token: msg.context_token,
-            item_list: [{ type: 1, text_item: { text: segs[i].slice(0, 2000) } }],
-          },
-          base_info: BASE_INFO,
-        },
-      });
-      const peerId = i === 0 ? `wxr-${entry.id}-r` : `wxr-${entry.id}-r${i + 1}`;
-      knownPeerIds.add(peerId);
-      appendThreadMsg(login.boundContactId, { id: peerId, role: 'peer', content: segs[i].slice(0, 2000), time: Date.now() });
+      let segOk = false;
+      for (let attempt = 0; attempt < 2 && !segOk; attempt++) {
+        try {
+          await ilink('/ilink/bot/sendmessage', {
+            botToken: login.botToken,
+            host: api.host,
+            body: {
+              msg: {
+                from_user_id: '',
+                to_user_id: msg.from_user_id,
+                client_id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+                message_type: 2,
+                message_state: 2,
+                context_token: msg.context_token,
+                item_list: [{ type: 1, text_item: { text: segs[i].slice(0, 2000) } }],
+              },
+              base_info: BASE_INFO,
+            },
+          });
+          segOk = true;
+        } catch (sendErr) {
+          if (attempt === 0) {
+            await sleep(800 + Math.floor(Math.random() * 400)); // 单次重试（限流/抖动大多一次过）
+          } else {
+            console.warn('[wx-fallback] 第 ' + (i + 1) + '/' + segs.length + ' 条发送失败：', sendErr);
+          }
+        }
+      }
+      if (segOk) {
+        sentCount++;
+        const peerId = i === 0 ? `wxr-${entry.id}-r` : `wxr-${entry.id}-r${i + 1}`;
+        knownPeerIds.add(peerId);
+        appendThreadMsg(login.boundContactId, { id: peerId, role: 'peer', content: segs[i].slice(0, 2000), time: Date.now() });
+      }
       if (i < segs.length - 1) await sleep(280 + Math.floor(Math.random() * 420));
     }
+    if (!sentCount) throw new Error('微信连发全部失败（本机回退通道）');
     st.patchMsg(entry.id, { reply: segs.join('\n').slice(0, 2000) });
   } catch (e) {
     st.patchMsg(entry.id, { replyErr: e instanceof Error ? e.message : String(e) });
@@ -785,6 +804,12 @@ export const useWxConnect = create<WxConnectStore>((set, get) => ({
             get().setAutoReply(true);
             // 已部署过云端则自动重推运行包（微信通道即刻生效，无需手动点同步）
             cloudAutoSync('微信接入成功');
+            // v30 接入即秒回：接入成功 ≠ 网关在跑（网关 rt 可能因热重载/自恢复失败已静默丢失，
+            //  开关 UI 仍显示开）——已部署过云端就顺带确保网关在线，免去「接入后发消息不回、
+            //  要手动关开秒回加速才回」的坑。动态 import 避免与 wx-cloud 的循环依赖。
+            void import('./wx-cloud/gateway')
+              .then((m) => m.ensureImGatewayRunning('微信接入成功'))
+              .catch(() => undefined);
             return;
           }
           // ② 需要输入 PIN（含 need_verifycode / confirmed_but_need_verifycode）

@@ -29,11 +29,38 @@
  * 重连用 wantClose 停掉、旧 socket 全关）+ WebSocket 全局注册表兜底。
  */
 
-import { writeFileSync, readdirSync, unlinkSync, readFileSync } from 'node:fs';
+import { writeFileSync, readdirSync, unlinkSync, readFileSync, appendFileSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join, dirname } from 'node:path';
 import { WX_CLOUD_CORE } from '../../src/lib/ios/wx-cloud/sources';
 import { BUILTIN_PACK_STICKERS, stickerPackCdnUrl } from '../../src/lib/ios/sticker-packs';
+
+// ---------------- v30 网关日志落盘 ----------------
+
+/** 云端核心（materializeCore 物化的 WX_CLOUD_CORE）与网关自身的运行日志统一追加到
+ *  /tmp/im-gateway.log（im-keeper.sh 同路径）——排查「真机只发一条 / 后段被吞 / 接入不回」
+ *  不再只能靠 local-wx-history.json 事后推断。文件超 2MB 截断重写（防无限膨胀）。 */
+const GW_LOG_FILE = '/tmp/im-gateway.log';
+function glog(msg: string): void {
+  const line = `${new Date().toISOString()} ${msg}\n`;
+  try {
+    try {
+      const st = statSync(GW_LOG_FILE);
+      if (st.size > 2 * 1024 * 1024) {
+        writeFileSync(GW_LOG_FILE, line);
+        return;
+      }
+    } catch {
+      /* 文件还不存在 */
+    }
+    appendFileSync(GW_LOG_FILE, line);
+  } catch {
+    /* 磁盘问题不影响主流程 */
+  }
+  // 注意：不再 console.log——keeper（bun run dev >> /tmp/im-gateway.log）已把 stdout 重定向
+  // 到同一文件，重复打印会出现双行；文件是唯一事实源。
+}
+(globalThis as Record<string, unknown>).__GW_CORE_LOG = (m: unknown) => glog('[gw-core] ' + String(m));
 
 // ---------------- v18 本地表情包全量注入（真机表情包根修） ----------------
 // 用户 Supabase Storage 被 402 受限 / emoticons.json 停在旧版时，网关通道的表情解析
@@ -1099,6 +1126,7 @@ async function wxLoop(gen: number): Promise<void> {
       const msg = String((e as Error)?.message || e);
       wx.lastError = msg.slice(0, 160);
       wx.lastRunAt = Date.now();
+      glog('[im-gateway] wxLoop 异常：' + msg.slice(0, 120));
       if (msg.indexOf('TOKEN_EXPIRED') >= 0) {
         // 微信 Token 过期：等主人回手机 App 重新扫码（期间静默，5 分钟再探一次）
         await sleep(300000);
@@ -1146,6 +1174,15 @@ function startGwWatchdog(gen: number): void {
     const tokenWait = /TOKEN_EXPIRED|Token 已过期/.test(rt.wx.lastError);
     if (rt.wx.lastRunAt > 0 && wxStaleMs > (tokenWait ? 400_000 : 150_000)) {
       console.log('[im-gateway] 僵尸自愈：微信循环冻结 ' + Math.round(wxStaleMs / 1000) + 's → 重启进程（keeper 拉起 + 自恢复）');
+      glog('[im-gateway] 僵尸自愈：微信循环冻结 ' + Math.round(wxStaleMs / 1000) + 's → 重启进程');
+      process.exit(1);
+    }
+    // v30 首轮冻结盲区补上：lastRunAt===0（首轮 tick 从未返回）且网关已启动 >150s → 同样是
+    // 冻结。旧版 lastRunAt=0 直接跳过 = 首轮挂死（fetch 挂死/Bun 超时失灵）永不自愈，
+    // 状态页永远「running 但 lastRunAt=0」——「接入后发消息不回」的僵尸盲区之一。
+    if (rt.wx.lastRunAt === 0 && Date.now() - rt.startedAt > 150_000) {
+      console.log('[im-gateway] 僵尸自愈：首轮 tick 冻结 >150s（lastRunAt=0）→ 重启进程');
+      glog('[im-gateway] 僵尸自愈：首轮 tick 冻结 >150s（lastRunAt=0）→ 重启进程');
       process.exit(1);
     }
     // ② QQ 卡在 connecting/error 且不再推进（健康重试每 ≤30s 必动 reconnects/lastError）
@@ -1595,12 +1632,27 @@ Bun.serve({
             const core = materializeCore(rt.supaUrl, rt.supaKey, rt.relayUrl, rt.relaySecret);
             rt.core = core; // 热生效：本轮在飞的旧核心跑完，下一轮 tick/handleQqEvent 自然换新
             console.log('[im-gateway] 运行包直推已热生效（loadConfig 本地优先 + 直推表情包并入）');
+            glog('[im-gateway] 运行包直推已热生效');
+          } else {
+            // v30 接入即秒回：网关没在跑（rt 因热重载/自恢复失败静默丢失，UI 开关仍显示开）→
+            //  落盘参数还在就立即用新直推的运行包自动拉起（loadConfig 本地优先，刚落盘的
+            //  pkg 即刻生效）——「接入后发消息不回，要手动关开秒回加速才回」的服务端半边根修。
+            //  没有落盘参数（从未启动过网关）则等客户端 ensureImGatewayRunning 带凭证拉起。
+            const ps = readPersistedState();
+            if (ps) {
+              glog('[im-gateway] 直推时网关未运行 → 用落盘参数自动拉起');
+              void startGateway(ps.supaUrl, '', ps.ref, ps.relayUrl, ps.relaySecret)
+                .then((r) => glog('[im-gateway] 直推自愈：' + (r.ok ? '网关已自动拉起' : '拉起失败 ' + r.msg)))
+                .catch((e) => glog('[im-gateway] 直推自愈异常：' + String((e as Error)?.message || e).slice(0, 80)));
+            } else {
+              glog('[im-gateway] 直推落盘（网关未运行且无落盘参数——等待客户端带凭证拉起）');
+            }
           }
           return Response.json({
             ok: true,
             msg: pkg === null
               ? '本地直推已清除（网关回退云端 Storage 配置源）'
-              : '运行包已直推本机网关' + (rt ? '（已热生效）' : '（网关未运行：已存盘，启动时自动读取）'),
+              : '运行包已直推本机网关' + (rt ? '（已热生效）' : '（网关未运行：已存盘并尝试自动拉起）'),
           });
         } catch (e) {
           return Response.json({ ok: false, msg: '直推落盘失败：' + String((e as Error)?.message || e).slice(0, 100) }, { status: 200 });

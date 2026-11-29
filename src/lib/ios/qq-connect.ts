@@ -588,6 +588,10 @@ export const useQqConnect = create<QqConnectStore>((set, get) => ({
       };
       set({ testing: false, lastTest: r, login: saved });
       cloudAutoSync('QQ 接入成功');
+      // v30 接入即秒回（同微信）：确保网关在线，免去手动关开秒回加速
+      void import('./wx-cloud/gateway')
+        .then((m) => m.ensureImGatewayRunning('QQ 接入成功'))
+        .catch(() => undefined);
       return r;
     } catch (e) {
       const r: QqBotTestResult = { ok: false, msg: e instanceof Error ? e.message : String(e) };
@@ -758,6 +762,10 @@ export const useQqConnect = create<QqConnectStore>((set, get) => ({
           if (t.ok) {
             set({ qr: { phase: 'idle' }, lastTest: { ok: true, msg: '扫码接入成功：机器人凭证已保存并验证' } });
             cloudAutoSync('QQ 扫码接入成功');
+            // v30 接入即秒回（同微信）：确保网关在线
+            void import('./wx-cloud/gateway')
+              .then((m) => m.ensureImGatewayRunning('QQ 扫码接入成功'))
+              .catch(() => undefined);
             return;
           }
           // test 报 503（地域拦）：凭证其实已保存（test 内部兜底），引导云端验证

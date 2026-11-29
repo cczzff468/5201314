@@ -128,7 +128,7 @@
 // 空格墙/逗号墙长文本也拆回逐条连发，与网站多条回复同口径）；②版本号提升触发云端函数
 // 升级链重部署（存量项目里 v≤26 的旧函数——旧版预算压缩/无连发指令——在 502 解除后
 // 首次同步即被换成 v27 新代码，真机连发/表情包/语音全量对齐）。
-export const CLOUD_RUNTIME_VER = 27;
+export const CLOUD_RUNTIME_VER = 30;
 
 export const WX_CLOUD_CORE = String.raw`
 // ---- 微信云端助手核心（自动生成，勿手工编辑） ----
@@ -139,6 +139,22 @@ var QQ_API = 'https://api.sgroup.qq.com';
 // QQ 取凭证双端点（官方现行版先行：海外出口可达；旧 /api/v1/* 网关层拦海外 503 作兑底）
 var QQ_TOKEN_URLS = ['https://api.bot.qq.com/app/getAppAccessToken', 'https://bots.qq.com/api/v1/getAppAccessToken'];
 var BASE_INFO = { channel_version: '2.4.10', bot_agent: 'OpenClaw' };
+// v30 fetch 挂死兜底（真机「只发一条」第二根因实锤）：Bun 的 AbortSignal.timeout 偶发
+// 不触发（sendmessage 实测挂 110s+ 不超时 → 连发循环冻死在半路，后面的段全吞、整条
+// wxLoop 僵尸直到重启）。在脚本作用域内 shadow 一份 fetch：JS 层 Promise.race 90s 硬兑底
+//（> 全部调用点自带的 4~75s AbortSignal 意图——正常时 AbortSignal 先到，失灵时 race 接管），
+// 循环永不冻结。运行时动态取 globalThis.fetch（Deno/Node/Bun 三端通用；网关进程里还能
+// 穿透 im-gateway 的 typing 观察器/写断路器包装，不破坏既有行为）。
+var __FETCH_BACKSTOP_MS = 90000;
+var fetch = function (u, o) {
+  var origin = (typeof globalThis !== 'undefined' && globalThis.fetch) ? globalThis.fetch : null;
+  if (!origin) return Promise.reject(new Error('no fetch'));
+  var p = origin.call(globalThis, u, o);
+  return new Promise(function (resolve, reject) {
+    var t = setTimeout(function () { reject(new Error('fetch 兑底超时 ' + __FETCH_BACKSTOP_MS + 'ms：' + String(u).slice(0, 60))); }, __FETCH_BACKSTOP_MS);
+    p.then(function (v) { clearTimeout(t); resolve(v); }, function (e) { clearTimeout(t); reject(e); });
+  });
+};
 var SUPA_URL = (typeof SUPA_URL_INJECT !== 'undefined' && SUPA_URL_INJECT) || '';
 var SUPA_KEY = (typeof SUPA_KEY_INJECT !== 'undefined' && SUPA_KEY_INJECT) || '';
 // v8 中继模式（内置 IM 网关用）：用户 Supabase 项目密钥拿不到/被拒时（代写路径部署后 serviceKey 为空，
@@ -591,7 +607,13 @@ function qqClaimFresh(id) {
 }
 
 async function ilinkCall(path, botToken, body, timeoutMs) {
-  var r = await fetch(ILINK_HOST + path, {
+  var ms = Number(timeoutMs) || 50000;
+  // v30 发送类调用 12s 硬上限（race 兜底）：sendmessage/sendtyping/getconfig 实测 40~400ms
+  //  完成——Bun fetch 偶发挂死（连接被对端重置后 promise 永不落定，实测挂 110s+）时 12s
+  //  强制 reject，连发循环继续走（旧版第 2 条挂死 = 后面的段全吞 + wxLoop 僵尸）。
+  //  getupdates 是服务端长轮询（挂 ~35s），保持调用方给的 timeoutMs 不动。
+  var raceMs = path.indexOf('getupdates') >= 0 ? ms : Math.min(ms, 12000);
+  var p = fetch(ILINK_HOST + path, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -605,7 +627,11 @@ async function ilinkCall(path, botToken, body, timeoutMs) {
     // v8：原来没有超时——上游挂起会把整条微信轮询循环卡死（后续消息全不回，「AI 不回信息」根因之一）。
     // getupdates 服务端长轮询挂 ~35s，窗口留到 50s；其余短调用同窗不影响。
     // v16：timeoutMs 可选参数——tickFast 传 9s（10 秒轮询档的短窗，超窗=本轮空手，认领表兑底）。
-    signal: AbortSignal.timeout(Number(timeoutMs) || 50000),
+    signal: AbortSignal.timeout(ms),
+  });
+  var r = await new Promise(function (resolve, reject) {
+    var t = setTimeout(function () { reject(new Error('iLink ' + path + ' 超时 ' + raceMs + 'ms（race 兜底）')); }, raceMs);
+    p.then(function (v) { clearTimeout(t); resolve(v); }, function (e) { clearTimeout(t); reject(e); });
   });
   var j = null;
   try { j = await r.json(); } catch (e) { /* 保留 null */ }
@@ -1216,6 +1242,15 @@ function cloudPushSeg(arr, raw) {
   var s = cloudTrim(String(raw || '').replace(/^[，,、；;：:]+/, '').replace(/[，,、；;：:]+$/, ''));
   if (s) arr.push(s);
 }
+/** v30 发送链路观测：云端核心跑在三处（Supabase Edge / HF 容器 / 本站网关）——console 落各自
+ *  stdout；本站网关另注入 globalThis.__GW_CORE_LOG 把日志落到 /tmp/im-gateway.log（排查
+ *  「真机只发一条 / 后段被吞」不再只能靠 local-wx-history.json 事后推断）。日志失败绝不影响收发 */
+function coreLog(m) {
+  try {
+    if (typeof console !== 'undefined' && console.log) console.log('[gw-core] ' + m);
+    if (typeof globalThis !== 'undefined' && typeof globalThis.__GW_CORE_LOG === 'function') globalThis.__GW_CORE_LOG(String(m));
+  } catch (e) { /* 略 */ }
+}
 function cloudBurstSegments(text) {
   var t = String(text || '');
   var pieces = [];
@@ -1297,9 +1332,14 @@ function cloudWallSplit(text) {
       return dedupP.length >= 2 ? dedupP : null;
     }
   }
-  // ② 逗号墙：无任何句终符的长串逗号句（≥16 字且 ≥2 个逗/顿号）按逗号拆回多条
+  // ② 逗号墙：无任何句终符的逗号句按逗号拆回多条。
+  //  v30 阈值放宽（≥16 字且 ≥2 逗 → ≥8 字且 ≥1 逗）：实测弱模型常回「干嘛一直叫，叫得
+  //  我心都软了」这类单逗号短句——旧阈值兜不住，整轮切分只剩 1 段，真机就只发一条
+  //  （「AI 只发一条」的直接根因，local-wx-history.json 逐段镜像可证：segs.length===1
+  //  且 assistant 段完整落库 = 发送循环没断、是切分端只产出了一段）。≥8 字 + ≥1 逗已足够
+  //  确认是两个语义段；更短的（「好，我知道了」6 字）维持单条不碎拆。
   var commas = (s.match(/[，、]/g) || []).length;
-  if (s.length >= 16 && commas >= 2) {
+  if (s.length >= 8 && commas >= 1) {
     var parts = s.split(/[，、]/);
     var out2 = [];
     for (var ci = 0; ci < parts.length; ci++) {
@@ -1605,10 +1645,28 @@ async function handleWxMsg(cfg, msg) {
         segs.push(wxVoiceClips[wsi2].text);
       }
     }
+    // v30 连发不吞段：逐条 try/catch——第 N 条失败（限流/超时/-14）不再炸掉整个循环吞掉后面
+    //  所有段；全部失败才上抛（下轮重收重试整轮）；部分成功则吞错续命（避免整轮重发造成已
+    //  收到的段重复）。历史只落真正发出的段（旧版不管发没发都落库——网站会显示没发出的段）。
+    var wxSentFlags = [];
+    var wxSendErr = null;
+    coreLog('微信连发 ' + segs.length + ' 条（收到：「' + String(text || '').slice(0, 24) + '」）');
     for (var gi = 0; gi < segs.length; gi++) {
-      await sendWxText(cfg, msg.from_user_id, msg.context_token, segs[gi]);
+      var segOk = false;
+      try {
+        await sendWxText(cfg, msg.from_user_id, msg.context_token, segs[gi]);
+        segOk = true;
+        coreLog('微信第 ' + (gi + 1) + '/' + segs.length + ' 条 ok：「' + segs[gi].slice(0, 40) + '」');
+      } catch (serr) {
+        wxSendErr = serr;
+        coreLog('微信第 ' + (gi + 1) + '/' + segs.length + ' 条失败：' + String((serr && serr.message) || serr).slice(0, 90));
+      }
+      wxSentFlags.push(segOk);
       if (gi < segs.length - 1) await coreSleep(280 + Math.floor(Math.random() * 420));
     }
+    var wxSentAny = false;
+    for (var sf = 0; sf < wxSentFlags.length; sf++) { if (wxSentFlags[sf]) { wxSentAny = true; break; } }
+    if (segs.length && !wxSentAny) throw wxSendErr || new Error('微信连发全部失败');
     // v14 表情包真图（正文发完后逐张发；单张发不出→经典表情代码文字兑底，再不行跳过不炸主流程）
     var sentEmoNames = [];
     var emoTried = 0;
@@ -1636,6 +1694,7 @@ async function handleWxMsg(cfg, msg) {
       histAdd.push({ role: 'assistant', content: ('[语音] ' + wxVoiceClips[wvx].text).slice(0, 500), ts: Date.now() });
     }
     for (var hi = 0; hi < segs.length; hi++) {
+      if (!wxSentFlags[hi]) continue; // v30：只落真正发出的段（没发出的不进历史/不进 AI 上下文）
       histAdd.push({ role: 'assistant', content: segs[hi].slice(0, 500), ts: Date.now() });
     }
     for (var emi = 0; emi < sentEmoNames.length; emi++) {
@@ -2813,9 +2872,28 @@ async function handleQqEvent(cfg, t, d) {
       segs.push(voiceClips[vSendI].text); // 语音失败：该段文字补回（保底不丢）
     }
   }
+  // v30 连发不吞段（同微信 v30）：逐条 try/catch + 真人节奏间隔（QQ 官方接口有 QPS 限制，
+  //  裸连发易被限流掐断后续段）——旧版第 2 条起抛错就吞掉剩余所有段且不落历史。
+  //  全部失败才上抛；历史只落真正发出的段。
+  var qqSentFlags = [];
+  var qqSendErr = null;
+  coreLog('QQ 连发 ' + segs.length + ' 条');
   for (var sgi = 0; sgi < segs.length; sgi++) {
-    await qqReply(cfg, authorId, msgId, segs[sgi], isGroup, d.group_openid);
+    var qSegOk = false;
+    try {
+      await qqReply(cfg, authorId, msgId, segs[sgi], isGroup, d.group_openid);
+      qSegOk = true;
+      coreLog('QQ 第 ' + (sgi + 1) + '/' + segs.length + ' 条 ok：「' + segs[sgi].slice(0, 40) + '」');
+    } catch (qserr) {
+      qqSendErr = qserr;
+      coreLog('QQ 第 ' + (sgi + 1) + '/' + segs.length + ' 条失败：' + String((qserr && qserr.message) || qserr).slice(0, 90));
+    }
+    qqSentFlags.push(qSegOk);
+    if (sgi < segs.length - 1) await coreSleep(150 + Math.floor(Math.random() * 250));
   }
+  var qqSentAny = false;
+  for (var qsf = 0; qsf < qqSentFlags.length; qsf++) { if (qqSentFlags[qsf]) { qqSentAny = true; break; } }
+  if (segs.length && !qqSentAny) throw qqSendErr || new Error('QQ 连发全部失败');
   var sentEmo = 0;
   for (var sji = 0; sji < images.length; sji++) {
     if (!images[sji] || (!images[sji].dataUrl && !images[sji].url)) continue;
@@ -2836,6 +2914,7 @@ async function handleQqEvent(cfg, t, d) {
     await appendQqHistory({ id: 'qv-' + msgId + '-' + vhi, role: 'assistant', content: ('[语音] ' + voiceClips[vhi].text).slice(0, 500), ts: Date.now() });
   }
   for (var hgi = 0; hgi < segs.length; hgi++) {
+    if (!qqSentFlags[hgi]) continue; // v30：只落真正发出的段
     await appendQqHistory({ id: 'qr-' + msgId + '-' + hgi, role: 'assistant', content: segs[hgi].slice(0, 500), ts: Date.now() });
   }
   var emoLog = [];
