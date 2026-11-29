@@ -70,6 +70,7 @@ import {
   toolOpenWebBrowser,
   toolSendWebLink,
   toolHighlightWebText,
+  toolReadWebMemos,
   type WebToolResult,
 } from './web-tools';
 import { extractFirstUrl } from './web-link-msg';
@@ -196,6 +197,8 @@ export async function toolActionText(toolName: string, args: Record<string, unkn
       S(args.action) === 'next' ? '帮你切歌' : S(args.action) === 'prev' ? '帮你切回上一首'
       : S(args.action) === 'pause' ? '暂停音乐' : S(args.action) === 'play' ? '继续放歌' : '控制音乐',
     getRealCalendarEvents: target ? `查${target}的日程` : '查系统日历日程',
+    createMemo: '写备忘录',
+    readMemos: '看备忘录',
     // 第二十九轮：AI 系统感知 + 分屏浏览器工具
     getClipboard: '读剪贴板',
     getNetworkState: '查网络状态',
@@ -360,6 +363,9 @@ const TOOL_CAPS: Record<string, { label: string; device?: boolean }> = {
   getNowPlaying: { label: '看在听什么歌', device: true },
   controlRealMusic: { label: '切歌/暂停音乐', device: true },
   getRealCalendarEvents: { label: '读系统日历日程', device: true },
+  // ---- 系统备忘录（AI 备忘录真机工具：纯原生 Intent 方案，机主令） ----
+  createMemo: { label: '写系统备忘录', device: true },
+  readMemos: { label: '读系统备忘录', device: true },
 };
 
 /** 字符串参数 schema 快捷构造 */
@@ -922,12 +928,29 @@ export function buildPhoneTools(): PhoneToolDef[] {
       { date: strParam('日期 YYYY-MM-DD（空 = 今天）') },
       [],
     );
+    // ---- 系统备忘录（AI 备忘录真机工具：纯原生 Intent 方案 A，机主令） ----
+    add(
+      'createMemo',
+      '在机主【真实手机的系统备忘录】里创建一条备忘录（安卓原生 Intent 拉起系统便签应用，标题和内容已预填好，等机主确认保存）。机主说「帮我记到手机备忘录」「这件事记一下」「帮我记住…」时用这个；系统便签不可用时自动改存这台手机的网页备忘录（同样真实保存、打开备忘录 App 就能看到）。',
+      {
+        title: strParam('备忘录标题（简短，如「明天买牛奶」）'),
+        content: strParam('备忘录正文内容（要记的事完整写下来）'),
+      },
+      ['title', 'content'],
+    );
+    add(
+      'readMemos',
+      '读取机主【真实手机系统备忘录】里最近的备忘录列表。机主说「我备忘录里记了什么」「看看备忘录」「我之前让你记的事是什么」时用这个；真机系统便签读不到时自动改读这台手机的网页备忘录。',
+      {},
+      [],
+    );
   }
 
   // 服务端 sanitizeTools 上限：网页 22 + 真机 22 + v2.3.0 原生系统级 8 件 + v2.4.2 矩阵扩展 10 件
   // + v2.4.3 媒体/日历 3 件（真机模式另有网页孪生 4 件不注册）= 65，
   // 上限已同步提到 72（api/chat/route.ts sanitizeTools）
-  return tools.slice(0, 72);
+  // + 系统备忘录 2 件（createMemo/readMemos，机主令）= 67 → 上限同步 76
+  return tools.slice(0, 76);
 }
 
 // ---------------- 工具执行器（全部走 web-tools 内部路由函数） ----------------
@@ -1432,6 +1455,32 @@ export async function execWebTool(name: string, args: Record<string, unknown>): 
           }
         }
         return runDeviceTool((d) => d.labGetRealCalendarEvents(date || undefined));
+      }
+      case 'createMemo': {
+        const title = S(args.title);
+        const content = S(args.content);
+        if (!content && !title) return '【失败】createMemo 缺内容（title/content 至少填一个）';
+        // 方案 A（纯原生）：Intent ACTION_INSERT + note MIME 拉起系统便签，标题/内容经 extras 预填
+        const r = await runDeviceTool((d) => d.labCreateMemo(title, content));
+        if (r.startsWith('【成功】')) {
+          rememberToolAction(
+            `你在真机系统备忘录里记了「${(title || content).slice(0, 90)}」${title && content ? `（内容：${content.slice(0, 60)}）` : ''}`,
+          );
+          return r;
+        }
+        // 原生 Intent 没接住（旧 APK/无系统便签/后台拦截）→ 兜底写进网页备忘录 App（真实保存）
+        const w = await toolSaveMemo(content || title, title || undefined);
+        if (w.ok)
+          rememberToolAction(
+            `你把「${(content || title).slice(0, 100)}」记进了手机备忘录（系统便签不可用，已存网页备忘录）`,
+          );
+        return labText(w);
+      }
+      case 'readMemos': {
+        const r = await runDeviceTool((d) => d.labReadMemos());
+        if (r.startsWith('【成功】')) return r;
+        // 真机便签读不到 → 兜底读网页备忘录最近的备忘
+        return labText(await toolReadWebMemos());
       }
       case 'lockApp': {
         // 中文名/包名 → labLockApp 全屏拦截锁
@@ -2298,11 +2347,11 @@ function wrapSystemChatNative(sysRaw: string): string {
  * v2.3.0 同步新增 8 个原生系统级工具名。
  */
 const MALFORMED_TOOL_TEXT_RE =
-  /^\s*(sendWebMessage|postForum|likePost|playMusic|getWebState|saveMemo|setAlarm|queryWeather|openScreen|freezeApp|getWebInstalledApps|getUsageStats|getRecentApps|pullBackToChat|searchWebApp|sendNotification|searchContacts|openChat|getCalendarEvents|addCalendarEvent|getTodoList|addTodo|searchRealApp|freezeRealApp|unfreezeRealApp|lockApp|setVolume|setBrightness|getBrightness|setRingerMode|openRealApp|tapScreen|swipeScreen|inputText|pressKey|lookScreen|takeScreenshot|sendScreenshot|switchToChat|getForegroundApp|getRecentSMS|getBatteryStatus|getVolume|getRecentNotifications|setRealAlarm|startCountdown|createCalendarEvent|makePhoneCall|sendSMS|searchRealContact|toggleFlashlight|getRealLocation|getStepCount|getCurrentActivity|getSleepData|listFiles|readFileContent|saveTextToFile|downloadFile|openApp|getNowPlaying|controlRealMusic|getRealCalendarEvents|uiObserve|uiClick|uiType|uiScroll)\s*[:：`(（]?\s*\S/m;
+  /^\s*(sendWebMessage|postForum|likePost|playMusic|getWebState|saveMemo|setAlarm|queryWeather|openScreen|freezeApp|getWebInstalledApps|getUsageStats|getRecentApps|pullBackToChat|searchWebApp|sendNotification|searchContacts|openChat|getCalendarEvents|addCalendarEvent|getTodoList|addTodo|searchRealApp|freezeRealApp|unfreezeRealApp|lockApp|setVolume|setBrightness|getBrightness|setRingerMode|openRealApp|tapScreen|swipeScreen|inputText|pressKey|lookScreen|takeScreenshot|sendScreenshot|switchToChat|getForegroundApp|getRecentSMS|getBatteryStatus|getVolume|getRecentNotifications|setRealAlarm|startCountdown|createCalendarEvent|makePhoneCall|sendSMS|searchRealContact|toggleFlashlight|getRealLocation|getStepCount|getCurrentActivity|getSleepData|listFiles|readFileContent|saveTextToFile|downloadFile|openApp|getNowPlaying|controlRealMusic|getRealCalendarEvents|createMemo|readMemos|uiObserve|uiClick|uiType|uiScroll)\s*[:：`(（]?\s*\S/m;
 
 /** 工具名全集（cleanToolLogs 裸调用行剥除用）——裸 JSON 提取版在 ./json-tool-calls（v2.3.0 与 TOOL_CAPS 全量同步 52 个） */
 const TOOL_NAME_RE_SRC =
-  'sendWebMessage|postForum|likePost|playMusic|getWebState|saveMemo|setAlarm|queryWeather|openScreen|freezeApp|getWebInstalledApps|getUsageStats|getRecentApps|pullBackToChat|searchWebApp|sendNotification|searchContacts|openChat|getCalendarEvents|addCalendarEvent|getTodoList|addTodo|searchRealApp|freezeRealApp|unfreezeRealApp|lockApp|setVolume|openRealApp|tapScreen|swipeScreen|inputText|pressKey|lookScreen|takeScreenshot|sendScreenshot|switchToChat|getForegroundApp|getBatteryStatus|getVolume|getRecentSMS|getRecentNotifications|setBrightness|getBrightness|setRingerMode|setRealAlarm|startCountdown|createCalendarEvent|makePhoneCall|sendSMS|searchRealContact|toggleFlashlight|getRealLocation|getStepCount|getCurrentActivity|getSleepData|listFiles|readFileContent|saveTextToFile|downloadFile|getNowPlaying|controlRealMusic|getRealCalendarEvents';
+  'sendWebMessage|postForum|likePost|playMusic|getWebState|saveMemo|setAlarm|queryWeather|openScreen|freezeApp|getWebInstalledApps|getUsageStats|getRecentApps|pullBackToChat|searchWebApp|sendNotification|searchContacts|openChat|getCalendarEvents|addCalendarEvent|getTodoList|addTodo|searchRealApp|freezeRealApp|unfreezeRealApp|lockApp|setVolume|openRealApp|tapScreen|swipeScreen|inputText|pressKey|lookScreen|takeScreenshot|sendScreenshot|switchToChat|getForegroundApp|getBatteryStatus|getVolume|getRecentSMS|getRecentNotifications|setBrightness|getBrightness|setRingerMode|setRealAlarm|startCountdown|createCalendarEvent|makePhoneCall|sendSMS|searchRealContact|toggleFlashlight|getRealLocation|getStepCount|getCurrentActivity|getSleepData|listFiles|readFileContent|saveTextToFile|downloadFile|getNowPlaying|controlRealMusic|getRealCalendarEvents|createMemo|readMemos';
 
 /** v2.4.47 参数包裹键（execWebTool 入口单键解包用；与 json-tool-calls ARGS_KEYS 同口径） */
 const ARGS_UNWRAP_KEYS = ['parameters', 'input', 'arguments'] as const;
@@ -2347,6 +2396,60 @@ export function cleanToolLogs(text: string): string {
  * 返回 { text, usedTools } = 本轮完成（usedTools=true 时调用方需剥离最终文本里的
  * [手机操作:…] 标记防双执行——工具已执行过，标记不再二次跑）。
  */
+// ---------------- 工具轮后台接力：工具状态同步进 activePayloads ----------------
+// （工具调用流程后台中断修复）bg-turn 的 pagehide / APK visibilitychange→hidden 接力
+// beacon 读 getActiveStreamPayloads() 的 messages——工具轮进行中它还是【原始请求消息】，
+// 服务端接力生成的回复不知道工具已执行过什么（工具 100% 在浏览器里跑，服务端无从得知）。
+// 这里在每个工具结果落定后把 activePayloads 的 messages 原位替换成「工具轮对话快照的
+// 纯文本化」（role:'tool' 流式校验不接受，转成系统注），后台隐藏瞬间 beacon 自然携带
+// 工具状态，服务端只补「基于真实执行结果的最终文字轮」。本地流由既有的
+// handoffStreamsToBgRelay（隐藏即作废）防双回复，无需额外对账。
+
+/** 工具轮对话快照 → 纯文本接力消息（工具历史转系统注；无工具结果且无执行中标记时返回 null 不更新）。
+ *  inFlight：正在执行、结果尚未落定的工具人话标签（如「帮你定闹钟」）——工具开跑瞬间就写进 payload，
+ *  隐藏瞬间工具还在途（原生桥回调随 JS 冻结丢失）时 beacon 也带着这条状态，服务端
+ *  接力汇报「刚触发了 X、结果待确认」而不是只字不提。 */
+function buildFcRelayMessages(convo: FcMessage[], inFlight?: string): FcMessage[] | null {
+  const toolLogs: string[] = [];
+  const pendingNames: string[] = [];
+  for (const m of convo) {
+    if (m.role === 'assistant' && Array.isArray(m.tool_calls)) {
+      for (const c of m.tool_calls as Array<{ function?: { name?: string } }>) {
+        const fn = c?.function?.name;
+        if (typeof fn === 'string' && fn) pendingNames.push(fn);
+      }
+    } else if (m.role === 'tool' && typeof m.content === 'string' && m.content.trim()) {
+      toolLogs.push(`- ${pendingNames.shift() ?? '工具'} 的结果：${m.content.slice(0, 300)}`);
+    }
+  }
+  if (toolLogs.length === 0 && !inFlight) return null;
+  const base = convo.filter(
+    (m) => m.role === 'user' || m.role === 'system' || (m.role === 'assistant' && !m.tool_calls),
+  );
+  const messages: FcMessage[] = base.map((m) => ({ role: m.role, content: m.content ?? '' }));
+  const lines = [
+    ...toolLogs,
+    ...(inFlight ? [`- ${inFlight}：刚触发，正在执行中（结果尚未返回——如实向机主说这件事已经开始办、结果稍后确认）`] : []),
+  ];
+  messages.push({
+    role: 'user',
+    content:
+      `（系统注：你本轮正在通过系统工具处理机主的请求，执行进度如下：\n${lines.join('\n')}\n` +
+      '请基于以上真实执行进度，用一两句自然的话向机主汇报；不要再调用任何工具，也不要输出工具名或日志格式。）',
+  });
+  return messages;
+}
+
+/** 把工具轮进度同步进会话的接力 payload（bg-turn beacon 读它；流已结束/不存在则忽略） */
+function syncFcRelayPayload(sessionKey: string | undefined, convo: FcMessage[], inFlight?: string): void {
+  if (!sessionKey) return;
+  const relay = buildFcRelayMessages(convo, inFlight);
+  if (!relay) return;
+  void import('@/lib/chat-stream-store')
+    .then((m) => m.updateActiveStreamPayloadForRelay(sessionKey, relay))
+    .catch(() => undefined);
+}
+
 export async function runPhoneToolRound(
   messages: FcMessage[],
   config: ApiConfig,
@@ -2688,8 +2791,14 @@ export async function runPhoneToolRound(
           content:
             '【成功】操作已受理：将在你这条回复完整送达给机主之后立即自动执行（切回聊天/锁定应用会在那一刻瞬间发生）。请继续按你的人设向机主宣布你马上要做什么（例如「我这就把你抓回来」「这个软件我现在就给你锁了」），自然地把话说完收尾，不要等待或复述执行结果，也不要输出工具名。',
         });
+        // 工具轮后台接力：推迟受理也同步进 payload（隐藏瞬间 beacon 带上这条受理状态）
+        syncFcRelayPayload(opts?.sessionKey, convo);
         continue;
       }
+      // 工具轮后台接力·执行中标记：工具开跑瞬间先把「正在执行 X」写进接力 payload——
+      // 隐藏瞬间若工具仍在途（原生桥回调随 JS 冻结丢失），beacon 也带着这条状态；
+      // 工具完成后下方 syncFcRelayPayload(convo) 会用真实结果覆盖它。
+      syncFcRelayPayload(opts?.sessionKey, convo, actionText || fn);
       let result: string;
       try {
         result = await withTimeout(execWebTool(fn, args), TOOL_EXEC_TIMEOUT_MS, '工具执行超时（120s）');
@@ -2723,6 +2832,8 @@ export async function runPhoneToolRound(
         }
       }
       convo.push({ role: 'tool', tool_call_id: call.id ?? '', content: result.slice(0, 8000) });
+      // 工具轮后台接力：工具结果落定即同步进 activePayloads（隐藏瞬间 beacon 带工具状态）
+      syncFcRelayPayload(opts?.sessionKey, convo);
     }
   }
   // 轮数用尽：强收一次不带工具的汇报（不让机主等一轮空气）

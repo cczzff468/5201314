@@ -436,6 +436,33 @@ export async function toolSaveMemo(content: string, title?: string): Promise<Web
   return { ok: true, text: `【已保存】已把这段内容存进备忘录（标题「${brief(t, 30)}」）：「${brief(c, 80)}」。打开备忘录 App 就能看到。` };
 }
 
+/**
+ * 读网页备忘录最近的备忘列表（readMemos 真机系统便签读不到时的兜底 + 网页模式回退）：
+ * IndexedDB notes 表按更新时间倒序取最近 10 条，标题 + 正文摘要逐条列出。
+ */
+export async function toolReadWebMemos(): Promise<WebToolResult> {
+  try {
+    const { localDB } = await import('./db');
+    const all = (await localDB.getAll('notes')) as unknown as Array<Record<string, unknown>>;
+    const sorted = all
+      .filter((n) => n && typeof n === 'object')
+      .sort((a, b) => Number(b.updatedAt ?? b.createdAt ?? 0) - Number(a.updatedAt ?? a.createdAt ?? 0))
+      .slice(0, 10);
+    if (sorted.length === 0) return { ok: true, text: '【已读取】备忘录目前是空的，一条备忘都没有。' };
+    const lines = sorted.map((n, idx) => {
+      const t = String(n.title ?? '').trim() || '（无标题）';
+      const body = String(n.content ?? '').trim().replace(/\s+/g, ' ').slice(0, 60);
+      return `${idx + 1}. ${t}${body && body !== t ? `：${body}` : ''}`;
+    });
+    return {
+      ok: true,
+      text: `【已读取】这台手机备忘录里最近的 ${sorted.length} 条：\n${lines.join('\n')}`,
+    };
+  } catch (e) {
+    return { ok: false, text: `备忘录读取失败：${e instanceof Error ? e.message : '存储异常'}` };
+  }
+}
+
 // ============================================================
 // 六、setAlarm：网页时钟定闹钟
 // ============================================================
@@ -1547,6 +1574,7 @@ if (typeof window !== 'undefined') {
     toolPlayMusic,
     toolGetWebState,
     toolSaveMemo,
+    toolReadWebMemos,
     toolSetAlarm,
     toolQueryWeather,
     toolOpenScreen,

@@ -14,8 +14,8 @@ android {
         applicationId "com.z.aiphone"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 99          // v2.4.48 通知大图黑边根治(方形不透明化+内置默认头像三级兜底+左侧纯白剪影根除Cove字标占位) + setVolume写后回读验证 + 后台接力错误占位不落库；v98 = 2.4.47
-        versionName "2.4.48"    // v2.4.48：通知头像三级兜底+黑边根治+音量回读验证（第9轮）
+        versionCode 100         // v2.4.49 AI备忘录真机系统工具(createMemo/readMemos原生Intent+ContentResolver) + 工具轮后台接力进度同步；v99 = 2.4.48
+        versionName "2.4.49"    // v2.4.49：AI备忘录真机系统工具+后台接力修复（第10轮）
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

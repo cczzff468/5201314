@@ -5106,9 +5106,17 @@ export function ChatPage({
                         side={m.role}
                         /* v2.4.40 iOS 主题（新旧两版）：语音气泡换信息 App 同款 im 布局，
                            底色走 ios-bub-mine/theirs 类（不再 QQ 蓝底） */
-                        theme={iosAny && !bvis.override ? 'im' : 'qq'}
+                        /* v2.4.49 机主令「iOS 主题气泡变成 QQ 换了颜色的气泡」：
+                           语音泡同步退役 im 布局（18px 胶囊）——QQ 语音几何（12px 圆角 +
+                           播放钮/波形/时长）恒定，底色走 ios-bub-mine/theirs 配色；
+                           无尾巴无组角（QQ 泡型本来就无尾，上一版弯钩尾巴编排一并退役） */
+                        theme="qq"
                         bubbleClassName={
-                          bvis.override ? bvis.className : iosAny ? `ios-bub-${mine ? 'mine' : 'theirs'}` : undefined
+                          bvis.override
+                            ? bvis.className
+                            : iosAny
+                              ? `ios-bub-${mine ? 'mine' : 'theirs'}`
+                              : undefined
                         }
                         decorated={bvis.override}
                         style={
@@ -5137,39 +5145,14 @@ export function ChatPage({
                       className={`relative inline-flex flex-col w-fit max-w-full shrink-0 select-none whitespace-pre-wrap break-words box-border ${
                         bvis.override
                           ? `rounded-[10px] px-[14px] py-[10px] text-[16px] leading-[1.5] ${bvis.className}`
-                          : iosT
-                          ? /* v2.4.47 与信息 App 完全统一（第 8 轮⑦机主令）：字号 17→16px +
-                               尾巴改挂【组内首条】（含单发，原挂组尾——信息端 v2.4.42 同款
-                               伪元素尾巴浮在后续气泡上方）+ 组内角收紧（非首条收顶角 4px、
-                               非首且非尾再收底角 4px，相邻气泡无缝衔接成群组；首条尾巴侧
-                               底角收 4px 衔接尾巴弧线）；20px 基圆角 + 内距 10/16 + 1.4 行高 */
-                            `ios-bub-${mine ? 'mine' : 'theirs'} rounded-[20px] px-[16px] py-[10px] text-[16px] leading-[1.4] ${
-                              firstOfGroup
-                                ? mine
-                                  ? 'ios-bub-tail-mine rounded-br-[4px]'
-                                  : 'ios-bub-tail-theirs rounded-bl-[4px]'
-                                : ''
-                            }${!firstOfGroup ? (mine ? ' rounded-tr-[4px]' : ' rounded-tl-[4px]') : ''}${
-                              !firstOfGroup && !lastOfGroup ? (mine ? ' rounded-br-[4px]' : ' rounded-bl-[4px]') : ''
-                            }`
-                          : iosOld
-                          ? /* v2.4.48 与信息 App 聊天界面完全统一（机主令）：参数一字不差对齐
-                               信息端 iosTheme 分支——20px 基圆角 + 内距 10/16 + 16px/1.4 +
-                               ios-bub-mine/theirs 完美气泡类（蓝 #007AFF / 浅灰 rgba(235,235,235,0.9)，
-                               深色自动切换）+ 伪元素弯钩尾巴挂组内首条（ios-bub-tail-*，
-                               background:inherit 随气泡底色）+ 组内角收紧（非首条收顶角 4px、
-                               非首非尾再收底角 4px；首条尾巴侧底角收 4px 衔接尾巴弧线）。
-                               旧版 18px+clipPath 弯钩尾巴彻底退役（那是「跟信息 App 不一样」的
-                               根因——iosChatNew v2.4.43 起恒 false，QQ 实际只能走到本分支） */
-                            `ios-bub-${mine ? 'mine' : 'theirs'} rounded-[20px] px-[16px] py-[10px] text-[16px] leading-[1.4] ${
-                              firstOfGroup
-                                ? mine
-                                  ? 'ios-bub-tail-mine rounded-br-[4px]'
-                                  : 'ios-bub-tail-theirs rounded-bl-[4px]'
-                                : ''
-                            }${!firstOfGroup ? (mine ? ' rounded-tr-[4px]' : ' rounded-tl-[4px]') : ''}${
-                              !firstOfGroup && !lastOfGroup ? (mine ? ' rounded-br-[4px]' : ' rounded-bl-[4px]') : ''
-                            }`
+                          : iosAny
+                          ? /* v2.4.49 机主令「微信/QQ iOS 主题气泡变成 QQ 换了颜色的气泡」：
+                               放弃信息 App 的 20px 大圆角+伪元素弯钩尾巴+组内角收紧
+                               （上一版 iMessage 复刻在真机截屏里尾巴凸起像渲染错误），
+                               改用 QQ 原生气泡几何——与默认分支同样的 10px 圆角 + 14/10
+                               内距 + 16px/1.5，无尾巴无组角；底色仍走 ios-bub-mine/theirs
+                               （iOS 蓝 #007AFF / 浅灰，深色自适应）=「QQ 的壳、iOS 的色」 */
+                            `ios-bub-${mine ? 'mine' : 'theirs'} rounded-[10px] px-[14px] py-[10px] text-[16px] leading-[1.5]`
                           : mine
                           ? // 第六十九轮：qq-bub-mine/theirs 语义锚点 —— 聊天设置的自定义 CSS
                             // 示例主题靠它们把默认气泡整套换色（装扮泡走 bvis.className 不受影响；
@@ -5198,8 +5181,9 @@ export function ChatPage({
                           : undefined
                       }
                     >
-                      {/* v2.4.48 iOS 主题尾巴 = ios-bub-tail-* 伪元素（CSS 弯钩，background:inherit
-                          随气泡底色，与信息 App 完全同款）——旧版 clipPath 弯钩 span 已退役 */}
+                      {/* v2.4.49 iOS 主题无尾巴（机主令「QQ 换了颜色的气泡」——
+                          QQ 泡型本来就无尾；上一版 ios-bub-tail-* 伪元素弯钩与
+                          clipPath 弯钩 span 均已退役；装扮尾巴（im/retro）不受影响保留 */}
                       {/* 气泡小尾巴（第五十一轮：QQ 换色/七彩气泡 = 信息 App 同款；v2.4.43 机主令：
                           垂直位置改 top:20px 头像中心对齐，多行文本气泡上下撑开时尾巴钉死原高度） */}
                       {bvis.tail === 'im' && (
@@ -5387,9 +5371,9 @@ export function ChatPage({
                   tvis.override
                     ? tvis.className
                     : iosAny
-                      ? /* v2.4.48 与信息 App 统一：正在输入气泡同款完美气泡语言
-                           （ios-bub-theirs + 伪元素尾巴，与正文气泡一字不差） */
-                        'ios-bub-theirs ios-bub-tail-theirs rounded-[20px] rounded-bl-[4px]'
+                      ? /* v2.4.49 机主令「iOS 主题 = QQ 换了颜色的气泡」：正在输入
+                           气泡同步 QQ 泡型（10px 圆角无尾巴，与默认分支同几何）+ ios-bub-theirs 配色 */
+                        'ios-bub-theirs rounded-[10px]'
                       : 'rounded-[10px] bg-white dark:bg-[#2A2C31]'
                 }`}
                 style={
@@ -5407,8 +5391,8 @@ export function ChatPage({
                     : undefined
                 }
               >
-                {/* v2.4.48 iOS 主题尾巴 = ios-bub-tail-theirs 伪元素（与正文气泡同款，
-                    background:inherit 随气泡底色）——旧版 clipPath 弯钩 span 已退役 */}
+                {/* v2.4.49 iOS 主题无尾巴（机主令「QQ 换了颜色的气泡」；装扮
+                    im/retro 尾巴不受影响保留） */}
                 {tvis.tail === 'im' && (
                   <span
                     aria-hidden="true"

@@ -240,6 +240,8 @@ export function toolStatusLabel(
     getNowPlaying: '看你在听什么歌',
     controlRealMusic: arg('action') === 'next' ? '帮你切歌' : arg('action') === 'prev' ? '帮你切回上一首' : arg('action') === 'pause' ? '暂停音乐' : arg('action') === 'play' ? '继续放歌' : '控制音乐',
     getRealCalendarEvents: '查系统日历日程',
+    createMemo: '写备忘录',
+    readMemos: '看备忘录',
   };
 
   const action = actionMap[toolName] || `调用${toolName}`;

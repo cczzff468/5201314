@@ -4203,3 +4203,25 @@ Stage Summary:
 - 「工具用不了」的真相=权限从未弹框（光在 Manifest 声明没用，危险权限必须运行时授予）——照日历先例七类工具全接自动弹框，第一次用点「允许」立刻通
 - 微信/QQ 气泡统一终于落在活路径上（iosT 恒 false 是上轮漏改的坑，DOM 类名排查抓到）
 - 关键文件：NotifyAvatars.java、BgNotifyPoller.java、NativePerceptionPlugin.java、chat-stream-store.ts、bg/route.ts、relay-snap.ts、bg-relay-watcher.ts、bg-turn.ts、device-ops.ts、native-perception.ts、wx-app/chat-page.tsx、qq-app/chat-page.tsx、chat.tsx、build.gradle、app-version.ts、ic_default_avatar.png、public/Cove.apk
+
+---
+
+Task ID: 10
+Agent: 主控 Agent（Z.ai Code）
+Task: v2.4.49 第 10 轮修复——①微信默认原生气泡首字截断根修 ②微信/QQ iOS 主题气泡改成「QQ 换了颜色的气泡」（机主令） ③工具调用后台中断根修（接力带工具状态） ④AI 备忘录真机系统工具（机主令「立刻」） + APK v100
+
+Work Log:
+- 【① 微信默认原生气泡首字截断（机主截图 Screenshot_20261129_204501 实证）】浏览器实测定位根因：wx-app/chat-page.tsx 默认分支只有配色类（wx-bub-mine/theirs rounded-[5px] bg-...）完全没有 px/py/text 工具类——computed padding=0px，文字直接贴 5px 圆角边渲染、首字被圆角裁掉半个（该缺陷自 v2.4.35 起就存在，机主一直用 iOS 主题没见过默认泡所以没报过）；补齐装扮分支同参数 px-[14px] py-[10px] text-[16px] leading-[1.5]，单行泡 44px 恢复微信原生呼吸感，尾巴 top-11px 重新对位首行文字
+- 【② 微信/QQ iOS 主题气泡 = QQ 换了颜色的气泡（机主令，方向调整）】上一版 v2.4.48 把 wx/qq 的 iOS 主题统一成信息 App 的 20px 大圆角+伪元素弯钩尾巴+组内角收紧——机主看真机截屏（Screenshot_20261129_184738，QQ iOS 主题）不满意：我方气泡右侧弯钩尾巴凸起「像渲染错误」、20px 圆角过大接近胶囊、对方气泡米白不标准。本轮按机主新令整体换向：放弃 iMessage 复刻，iOS 主题=QQ 原生气泡几何（rounded-[10px] + 14/10 内距 + 16px/1.5，无尾巴无组角）+ ios-bub-mine/theirs 配色（iOS 蓝 #007AFF / 浅灰 rgba(235,235,235,0.9)，深色自适应）=「QQ 的壳、iOS 的色」。iosT/iosOld 两个分支合并成一个 iosAny 分支（渲染本来就相同）；语音气泡同步从 im 布局（18px 胶囊）退役为 QQ 语音几何（12px 圆角+播放钮/波形/时长）+ ios-bub 配色；正在输入气泡同步 10px 无尾巴。信息 App（chat.tsx）的真 iMessage 泡不动
+- 【② 连带根修：语音气泡 bg-white 被液态作用域 ！important 盖色】voice-bubble.tsx 的 t.peer 自带 bg-white 类，而 wx/qq iOS 主题页面挂 data-liquid-theme（液态铭件作用域）——globals.css 的 [data-liquid-theme] .bg-white { background: rgba(255,255,255,0.62) !important } 盖掉 .ios-bub-theirs，正是机主截屏「对方语音气泡米白色不标准」的根因；修法：bubbleClassName 携带底色类时（装扮/iOS 主题两路）一并剥离原生配色类（decorated || bubbleClassName），ios-bub 类接管底色
+- 【③ 工具调用后台中断（机主实测稳定复现：工具轮必须前台跑完才有回复，一进后台流程就断）】根因：工具轮进行中切后台，bg-turn 的 visibilitychange→hidden beacon 上报的接力 payload 还是【原始请求消息】——服务端接力生成的回复不知道工具已执行过什么（工具 100% 在浏览器里跑，服务端无从得知），生成的回复与真实执行脱节。修法（phone-tools.ts + chat-stream-store.ts）：工具轮每执行完一个工具就把「工具轮对话快照纯文本化」（工具结果转系统注）原位替换 activePayloads 的 messages（updateActiveStreamPayloadForRelay）；工具开跑瞬间先写「正在执行 X」标记（inFlight）——隐藏瞬间工具还在途（原生桥回调随 JS 冻结丢失）beacon 也带着这条状态；推迟受理（切回类）同样同步。服务端接力基于真实执行进度生成最终文字轮 → 通知/回前台拉取都有据可依
+- 【④ AI 备忘录真机系统工具（机主令「立刻」，纯原生方案 A）】tools 列表注册 createMemo(title, content)/readMemos() 两件（buildPhoneTools + TOOL_CAPS + toolActionText + toolStatusLabel + MALFORMED_TOOL_TEXT_RE/TOOL_NAME_RE_SRC 全同步，sanitizeTools 上限 72→76）。原生端 NativePerceptionPlugin.java：createMemo = Intent ACTION_INSERT + vnd.android.cursor.dir/note 拉起系统自带便签（title/content/notes/text 四键全带，各 ROM 各取所需；后台无悬浮窗权限静默拦截如实报）；readMemos = ContentResolver 依次试常见便签 provider（notes/com.example.android.notepad/memo/com.miui.notes，最多 10 条标题+摘要），厂商不开放如实报 no-provider。前端链路：native-perception.ts 桥调用（旧 APK 报 old-apk）→ device-ops.ts labCreateMemo/labReadMemos 人话文案 → phone-tools.ts execWebTool 两 case（createMemo 原生没接住自动兜底 toolSaveMemo 写网页备忘录真实保存；readMemos 读不到兜底 toolReadWebMemos 读网页备忘录最近 10 条）→ web-tools.ts 新增 toolReadWebMemos。修复上一会话遗留的 Java 编译错误：createMemo 上重复挂了两个 @PluginMethod（不可重复注解）
+- 【APK v100】build.gradle versionCode 99→100 / versionName 2.4.49；沙箱重置后工具链全丢（~/jdk、~/android-sdk 均不在），重新下载 JDK21（华为云镜像 200MB）+ cmdline-tools + platform-tools/android-36/build-tools 36（dl.google.com）+ bun install + cap sync + gradle assembleDebug BUILD SUCCESSFUL 4m38s/124 tasks（Java 双文件改动零错误编译验证）→ public/Cove.apk 8.1M（aapt2 实证 versionCode=100 versionName=2.4.49）；签名沿用入库 debug.keystore
+- 【验证】tsc 改动文件零错误（components/couple-space/scripts 报错均为既有基线，git diff 对照确认）；eslint 12 个改动文件零问题；Agent Browser 实测：微信默认主题气泡 computed padding 10px 14px/16px/44px 高（修复前 0px）✓；iOS 主题文本泡 10px 圆角+无尾巴（::before content=none）+iOS 配色 ✓；QQ 端同款 ✓；语音泡 iOS 主题 12px+#007AFF/#E9E9EB（bg-white 剥离后 ！important 不再劫持）✓；VLM 截图复核两端「无尾巴尖角弯钩凸起、对称美观、文字无贴边截断、整体无渲染缺陷」✓；/api/app-version 返回 2.4.49 ✓；dev.log 仅基线（moments 自动发帖因沙箱未配 API 失败为既有）；每项修复独立 commit + push
+
+Stage Summary:
+- 微信默认气泡首字截断=默认分支丢失 padding 工具类（浏览器 computed style 实证 0px），一条补齐根修
+- iOS 主题气泡按机主新令换向「QQ 换了颜色的气泡」：QQ 几何（10px/14-10/16px·1.5 无尾无组角）+ iOS 配色，文本/语音/正在输入三类同步；连带根修液态作用域 ！important 劫持 bg-white 导致语音泡米白的隐藏缺陷
+- 工具轮后台中断=接力 payload 不带工具状态（服务端无从得知浏览器侧工具执行），每工具落定/开跑/推迟受理三时机同步进 payload，接力回复基于真实进度
+- AI 备忘录双工具全链路就位：原生 Intent 方案 A + ContentResolver 读取 + 网页备忘录双兜底；APK v100 重打（沙箱工具链重新搭建）
+- 关键文件：wx-app/chat-page.tsx、qq-app/chat-page.tsx、voice-bubble.tsx、phone-tools.ts、chat-stream-store.ts、NativePerceptionPlugin.java、device-ops.ts、native-perception.ts、web-tools.ts、tool-status-bubble.ts、api/chat/route.ts、app-version.ts、build.gradle、public/Cove.apk

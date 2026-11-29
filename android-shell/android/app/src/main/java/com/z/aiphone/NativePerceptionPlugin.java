@@ -4634,7 +4634,128 @@ public class NativePerceptionPlugin extends Plugin {
      * date 支持 "YYYY-MM-DD"，空 = 今天。需 READ_CALENDAR 权限（JS 侧已前置弹授权）。
      * 返回 events: [{title, begin, end, allDay, location}]（begin/end 毫秒时间戳）。
      */
+    /**
+     * 系统备忘录·创建（AI 备忘录真机工具，机主令：纯原生 Intent 方案 A，不依赖第三方插件）。
+     * ACTION_INSERT + vnd.android.cursor.dir/note 拉起系统自带便签应用，标题/内容经
+     * extras 预填（各 ROM 读的键名不一：title/content/notes/text 全带上，应用各取所需，
+     * 不认的键自动忽略）。后台启动限制同 openApp 口径（Android 10+ 无悬浮窗权限静默拦截）。
+     * → {ok:true} / {ok:false, reason:no-note-app|no-overlay-permission|error}
+     */
     @PluginMethod
+    public void createMemo(PluginCall call) {
+        final String title = call.getString("title", "");
+        final String content = call.getString("content", "");
+        final boolean appVisible = MainActivity.isAppInForeground();
+        if (!appVisible && !Settings.canDrawOverlays(getContext())) {
+            JSObject ret = new JSObject();
+            ret.put("ok", false);
+            ret.put("reason", "no-overlay-permission");
+            call.resolve(ret);
+            return;
+        }
+        try {
+            Intent intent = new Intent(Intent.ACTION_INSERT);
+            intent.setType("vnd.android.cursor.dir/note");
+            if (title != null && !title.isEmpty()) intent.putExtra("title", title);
+            if (content != null && !content.isEmpty()) {
+                intent.putExtra("content", content);
+                intent.putExtra("notes", content);
+                intent.putExtra("text", content);
+            }
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(intent);
+            JSObject ret = new JSObject();
+            ret.put("ok", true);
+            call.resolve(ret);
+        } catch (android.content.ActivityNotFoundException e) {
+            JSObject ret = new JSObject();
+            ret.put("ok", false);
+            ret.put("reason", "no-note-app");
+            call.resolve(ret);
+        } catch (Exception e) {
+            JSObject ret = new JSObject();
+            ret.put("ok", false);
+            ret.put("reason", "error:" + e.getClass().getSimpleName());
+            call.resolve(ret);
+        }
+    }
+
+    /**
+     * 系统备忘录·读取最近列表（AI 备忘录真机工具）：ContentResolver 依次尝试常见
+     * 系统便签 provider（AOSP NotePad 样板 + 各厂商），解析标题/正文摘要，最多 10 条。
+     * 厂商便签多不对外提供 provider（权限拒绝/URI 不存在）→ {ok:false, reason:no-provider}，
+     * 调用方兜底改读本机网页备忘录。
+     * → {ok:true, memos:["标题：摘要",…]} / {ok:false, reason:no-provider}
+     */
+    @PluginMethod
+    public void readMemos(PluginCall call) {
+        final PluginCall fcall = call;
+        new Thread(() -> {
+            JSObject ret = new JSObject();
+            String[] uris = {
+                "content://notes/notes",
+                "content://com.example.android.notepad/notes",
+                "content://memo/notes",
+                "content://com.miui.notes/notes"
+            };
+            String[] titleCols = {"title", "Title", "subject"};
+            String[] bodyCols = {"note", "notes", "text", "body", "content"};
+            java.util.List<String> rows = new java.util.ArrayList<>();
+            for (String uri : uris) {
+                rows.clear();
+                try (android.database.Cursor c = getContext().getContentResolver().query(
+                        android.net.Uri.parse(uri), null, null, null, "_id DESC")) {
+                    if (c == null) continue;
+                    while (c.moveToNext() && rows.size() < 10) {
+                        String title = firstNonEmpty(c, titleCols);
+                        String body = firstNonEmpty(c, bodyCols);
+                        String label = (title == null || title.isEmpty()) ? body : title;
+                        if (label != null && !label.trim().isEmpty()) {
+                            label = label.trim();
+                            String oneLine = label.replaceAll("\\s+", " ");
+                            rows.add(oneLine.length() > 50 ? oneLine.substring(0, 50) : oneLine);
+                        }
+                    }
+                    if (rows.isEmpty() && c.getCount() == 0) {
+                        // provider 存在但为空：如实返回空列表（区别于 provider 不存在）
+                        ret.put("ok", true);
+                        ret.put("memos", new org.json.JSONArray());
+                        fcall.resolve(ret);
+                        return;
+                    }
+                } catch (Exception ignore) {
+                    // 该 URI 不可用（权限拒绝/不存在）：试下一个
+                }
+                if (!rows.isEmpty()) break;
+            }
+            if (rows.isEmpty()) {
+                ret.put("ok", false);
+                ret.put("reason", "no-provider");
+            } else {
+                ret.put("ok", true);
+                org.json.JSONArray arr = new org.json.JSONArray();
+                for (String r : rows) arr.put(r);
+                ret.put("memos", arr);
+            }
+            fcall.resolve(ret);
+        }).start();
+    }
+
+    /** Cursor 里按候选列名取第一个非空字符串值 */
+    private static String firstNonEmpty(android.database.Cursor c, String[] cols) {
+        for (String col : cols) {
+            try {
+                int idx = c.getColumnIndex(col);
+                if (idx >= 0 && !c.isNull(idx)) {
+                    String v = c.getString(idx);
+                    if (v != null && !v.trim().isEmpty()) return v;
+                }
+            } catch (Exception ignore) {
+            }
+        }
+        return null;
+    }
+
     public void getRealCalendarEvents(PluginCall call) {
         final String date = call.getString("date", "");
         final PluginCall fcall = call;

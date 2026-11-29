@@ -248,13 +248,15 @@ export function VoiceMsgBubble({
   /** 第六十九轮：默认（无装扮）语音泡挂语义锚点类（wx-bub-mine/theirs、qq-bub-mine/theirs）——
    *  聊天作用域的示例主题 CSS 靠它们把语音泡和文字泡一起整套换色（装扮泡/信息 App 不受影响） */
   const anchor = decorated || theme === 'im' ? '' : ` ${isWx ? 'wx' : 'qq'}-bub-${mine ? 'mine' : 'theirs'}`;
+  /* v2.4.49：bubbleClassName 携带底色类时（微信/QQ iOS 主题传 ios-bub-*）同样剥离原生
+   * 配色类——液态/装扮主题作用域的 [data-liquid-theme] .bg-white 带 !important
+   * 会盖掉 .ios-bub-theirs（机主截图「对方语音气泡米白色不标准」的根因） */
+  const nativeColor = decorated || bubbleClassName ? '' : mine ? t.own : t.peer;
   const bubbleCls = isWx
-    ? `wx-voice-bubble relative h-[42px] rounded-[4px] px-3 ${hideTail ? '' : mine ? 'wx-voice-tail-right' : 'wx-voice-tail-left'} ${
-        decorated ? '' : mine ? t.own : t.peer
-      }${isPlaying ? ' wx-voice-playing' : ''}${anchor}`
+    ? `wx-voice-bubble relative h-[42px] rounded-[4px] px-3 ${hideTail ? '' : mine ? 'wx-voice-tail-right' : 'wx-voice-tail-left'} ${nativeColor}${isPlaying ? ' wx-voice-playing' : ''}${anchor}`
     : theme === 'im'
-      ? `rounded-[18px] ${decorated ? '' : mine ? 'text-white' : t.peer}`
-      : `rounded-[12px] ${decorated ? '' : mine ? 'text-white' : t.peer}${anchor}`;
+      ? `rounded-[18px] ${decorated || bubbleClassName ? '' : mine ? 'text-white' : t.peer}`
+      : `rounded-[12px] ${nativeColor}${anchor}`;
 
   /** 胶囊装扮（毛玻璃/液态，第十八轮终版）：上下收窄（用户指定「上下变小一点」）——
    *  文本气泡由 bubbleVisual 直接压上下 padding；语音气泡高度固定（微信 42 / QQ 40），

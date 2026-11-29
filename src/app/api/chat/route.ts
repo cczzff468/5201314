@@ -85,7 +85,7 @@ function sanitizeTools(value: unknown): ToolDef[] {
   if (!Array.isArray(value)) return [];
   const out: ToolDef[] = [];
   for (const item of value) {
-    if (out.length >= 72) break;
+    if (out.length >= 76) break;
     if (typeof item !== 'object' || item === null) continue;
     const rec = item as Record<string, unknown>;
     const fn = rec.function;

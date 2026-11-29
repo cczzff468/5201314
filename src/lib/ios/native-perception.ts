@@ -1069,6 +1069,46 @@ export async function nativeCreateCalendarEvent(opts: {
   }
 }
 
+// ---------------- 系统备忘录（AI 备忘录真机工具：纯原生 Intent 方案，机主令） ----------------
+
+/** 真机新建系统备忘录：Intent ACTION_INSERT + note MIME 拉起系统便签，标题/内容预填。
+ *  → {ok:true} / {ok:false, reason:no-note-app|no-overlay-permission|old-apk|not-native|…} */
+export async function nativeCreateMemo(
+  title: string,
+  content: string,
+): Promise<{ ok: boolean; reason?: string }> {
+  if (!isNativePerception()) return { ok: false, reason: 'not-native' };
+  if ((await nativeMethodState('createMemo')) === 'no') return { ok: false, reason: 'old-apk' };
+  try {
+    const r = await nativeCall<{ ok?: boolean; reason?: string }>(
+      'createMemo',
+      { title: title.slice(0, 60), content: content.slice(0, 2000) },
+      10_000,
+    );
+    return { ok: r?.ok === true, reason: r?.reason };
+  } catch {
+    return { ok: false, reason: '桥无响应' };
+  }
+}
+
+/** 真机读系统备忘录最近列表：ContentResolver 查常见便签 provider（厂商不开放时如实报
+ *  no-provider，调用方兜底改读网页备忘录）。
+ *  → {ok:true, memos:string[]} / {ok:false, reason:no-provider|old-apk|not-native} */
+export async function nativeReadMemos(): Promise<{ ok: boolean; memos?: string[]; reason?: string }> {
+  if (!isNativePerception()) return { ok: false, reason: 'not-native' };
+  if ((await nativeMethodState('readMemos')) === 'no') return { ok: false, reason: 'old-apk' };
+  try {
+    const r = await nativeCall<{ ok?: boolean; memos?: unknown; reason?: string }>('readMemos', {}, 10_000);
+    if (r?.ok === true) {
+      const memos = Array.isArray(r.memos) ? r.memos.filter((m): m is string => typeof m === 'string' && !!m.trim()) : [];
+      return { ok: true, memos };
+    }
+    return { ok: false, reason: r?.reason ?? 'no-provider' };
+  } catch {
+    return { ok: false, reason: '桥无响应' };
+  }
+}
+
 // ---------------- v2.4.3 媒体控制 / 真机日历读取 / APP 内下载 ----------------
 
 /** 现在正在听什么歌（原生快照；needPermission=true 需引导开「通知使用权」） */

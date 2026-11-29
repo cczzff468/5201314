@@ -11,9 +11,9 @@
  */
 
 /** 当前最新版本（纯网页热更时与 APK versionName 可短暂不同步，下次重打 APK 对齐） */
-export const APP_VERSION = '2.4.48';
+export const APP_VERSION = '2.4.49';
 /** 版本号数字（与 android-shell versionCode 保持一致；覆盖安装要求只增不减；纯网页热更不动） */
-export const APP_VERSION_CODE = 99;
+export const APP_VERSION_CODE = 100;
 
 export interface AppReleaseNote {
   version: string;
@@ -24,6 +24,16 @@ export interface AppReleaseNote {
 
 /** 版本历史（新→旧；设置 › APP 更新 页渲染，最新一条即当前版本） */
 export const APP_RELEASE_NOTES: AppReleaseNote[] = [
+  {
+    version: '2.4.49',
+    date: '2026-11-29',
+    items: [
+      '【网页热更·免重装】微信默认原生气泡首字被切根修：默认分支丢失了内距/字号工具类，文字直接贴 5px 圆角边渲染（机主截图实证对方气泡首字缺半个）——现在补齐 14/10 内距 + 16px/1.5，气泡恢复微信原生呼吸感',
+      '【网页热更·免重装】微信/QQ iOS 主题气泡改成「QQ 换了颜色的气泡」（机主令）：放弃信息 App 的 20px 大圆角+弯钩尾巴+组内角收紧（真机截屏里尾巴凸起像渲染错误），改用 QQ 原生气泡几何（10px 圆角无尾巴）+ iOS 配色（蓝 #007AFF/浅灰，深色自适应）——文本/语音/正在输入三类气泡全部同步换装',
+      '【网页热更·免重装】工具调用后台中断根修：工具轮每执行完/开跑一个工具就把真实执行进度写进后台接力信息——切后台瞬间上报的接力生成自然带着工具执行状态，服务端基于真实结果生成最终回复弹通知（不再从零重来/光说不做/彻底没回复）；执行中的工具也如实标记「刚触发、结果待确认」',
+      '【需重装 APK】AI 备忘录真机系统工具（机主令「立刻」）：新增 createMemo/readMemos 两个工具——安卓原生 Intent 拉起系统自带便签应用（标题/内容预填好等确认保存，零第三方插件）；读备忘用 ContentResolver 查系统便签，厂商不开放时自动兑底读写本机网页备忘录（同样真实保存）',
+    ],
+  },
   {
     version: '2.4.48',
     date: '2026-11-29',

@@ -1375,6 +1375,22 @@ export function getActiveStreamPayloads(): ActiveStreamPayload[] {
   return out;
 }
 
+/**
+ * 工具轮后台接力·进度同步（工具调用流程后台中断修复）：runPhoneToolRound 每执行完一个
+ * 工具就把「工具轮对话快照的纯文本化」写进该会话的接力 payload（替换原始请求消息）——
+ * bg-turn 的 pagehide / APK visibilitychange→hidden beacon 读 getActiveStreamPayloads()
+ * 的 messages，后台隐藏瞬间上报的服务端接力自然带上工具执行状态，生成的最终文字轮
+ * 基于真实执行结果而不是从零重来（普通消息流不经本函数，行为不变；流已结束/不存在
+ * 静默忽略——接力 payload 只在工具轮进行中有意义）。
+ */
+export function updateActiveStreamPayloadForRelay(sessionKey: string, messages: unknown[]): void {
+  const rt = streams.get(sessionKey);
+  if (!rt || rt.state.status !== 'streaming') return;
+  const p = activePayloads.get(sessionKey);
+  if (!p) return;
+  activePayloads.set(sessionKey, { ...p, messages: messages as ChatPayloadMessage[] });
+}
+
 /** 清除某会话已结束的流状态（页面完成落盘同步后调用；进行中的流不可清除） */
 export function clearChatStream(sessionKey: string): void {
   const rt = streams.get(sessionKey);

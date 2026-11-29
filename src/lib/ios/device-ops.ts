@@ -1043,3 +1043,45 @@ export async function labSuspendApp(pkg: string): Promise<DeviceOpResult> {
 export async function labUnsuspendApp(_pkg: string): Promise<DeviceOpResult> {
   return labUnlockApp();
 }
+
+// ================= 系统备忘录（AI 备忘录真机工具：纯原生 Intent 方案，机主令） =================
+
+/**
+ * 真机新建系统备忘录（方案 A：Intent ACTION_INSERT + vnd.android.cursor.dir/note
+ * 拉起系统自带便签应用，title/content 经 extras 预填——各 ROM 读的键名不一全带上）。
+ * 原生桥实现（新 APK）；旧 APK/无系统便签 → 如实报错，调用方兜底网页备忘录。
+ */
+export async function labCreateMemo(title: string, content: string): Promise<DeviceOpResult> {
+  const { nativeCreateMemo } = await import('./native-perception');
+  const r = await nativeCreateMemo(title, content);
+  if (r.ok) {
+    return { ok: true, text: `已在真机系统备忘录新建「${(title || '新备忘录').slice(0, 40)}」（原生 Intent 已拉起系统便签，标题/内容已预填好）` };
+  }
+  const reasonMap: Record<string, string> = {
+    'no-note-app': '这台手机没有认 note MIME 的系统便签应用',
+    'no-overlay-permission': 'App 在后台且无悬浮窗权限，系统拦截了拉起便签（回前台再试即可）',
+    'old-apk': '当前 APK 版本过旧（未带系统备忘录原生方法）',
+    'not-native': '当前在浏览器里，无法操作真机系统备忘录',
+  };
+  return { ok: false, text: `系统便签新建失败：${reasonMap[r.reason ?? ''] ?? (r.reason ?? '未知原因')}` };
+}
+
+/**
+ * 真机读系统备忘录最近列表：ContentResolver 查常见便签 provider（最多 10 条）。
+ * 厂商便签多不对外提供 provider → 如实报错，调用方兜底改读网页备忘录。
+ */
+export async function labReadMemos(): Promise<DeviceOpResult> {
+  const { nativeReadMemos } = await import('./native-perception');
+  const r = await nativeReadMemos();
+  if (r.ok) {
+    const memos = r.memos ?? [];
+    if (memos.length === 0) return { ok: true, text: '真机系统备忘录是空的，一条备忘都没有。' };
+    return { ok: true, text: `真机系统备忘录最近的 ${memos.length} 条：\n${memos.map((m, i) => `${i + 1}. ${m}`).join('\n')}` };
+  }
+  const reasonMap: Record<string, string> = {
+    'no-provider': '厂商便签不对外提供 content provider，读不到真机系统备忘录',
+    'old-apk': '当前 APK 版本过旧（未带系统备忘录原生方法）',
+    'not-native': '当前在浏览器里，读不到真机系统备忘录',
+  };
+  return { ok: false, text: `真机备忘录读取失败：${reasonMap[r.reason ?? ''] ?? (r.reason ?? '未知原因')}` };
+}
