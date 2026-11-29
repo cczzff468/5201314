@@ -4805,11 +4805,14 @@ export function ChatPage({
                   </div>
                 )
               ) : (
-              <div className={`${iosAny ? (lastOfGroup ? 'mb-[12px]' : 'mb-[4px]') : 'mb-3'} flex ${m.kind === 'voice' ? 'items-start' : 'items-end'} ${
+              <div className={`${iosAny ? (lastOfGroup ? 'mb-[12px]' : 'mb-[4px]') : 'mb-3'} flex ${iosAny || m.kind === 'voice' ? 'items-start' : 'items-end'} ${
                 m.kind === 'image' || m.kind === 'sticker' || m.kind === 'textcard'
                   ? 'gap-[3px]'
                   : /* 第六十轮：古早文本泡带 15px 凸出的喙状 beak——行距加宽到 18px 给尾巴让位
-                       （参考图同款：头像与泡身间距 > 尾巴凸出量，尾巴尖不碰头像） */
+                       （参考图同款：头像与泡身间距 > 尾巴凸出量，尾巴尖不碰头像）。
+                       v2.4.45：iOS 主题行容器改顶部对齐（机主令 align-items:flex-start），
+                       尾巴钉在 top:16px 才能真正和头像对齐（旧版 items-end 底对齐时
+                       多行泡尾巴完全脱离头像区域） */
                     retro && (!m.kind || m.kind === 'text')
                   ? 'gap-[18px]'
                   : 'gap-2'
@@ -5132,8 +5135,10 @@ export function ChatPage({
                             }`
                           : iosOld
                           ? /* v2.4.40 iOS 旧版（对准信息 App 旧版）：#007AFF / bg-muted +
-                               18px 圆角 + 组尾弯钩尾巴 */
-                            `${mine ? 'sms-bub-mine bg-[#007AFF] text-white' : 'sms-bub-theirs bg-muted text-foreground'} rounded-[18px] px-[14px] py-[10px] text-[16px] leading-[1.5] ${
+                               18px 圆角 + 组尾弯钩尾巴。v2.4.45（机主令「气泡太高」）：
+                               py 10→8、行高 1.5→1.4——单行泡从 44px 降到 38px，
+                               与行容器 items-start 顶部对齐后尾巴 top:16px 正对头像中上部 */
+                            `${mine ? 'sms-bub-mine bg-[#007AFF] text-white' : 'sms-bub-theirs bg-muted text-foreground'} rounded-[18px] px-[14px] py-[8px] text-[16px] leading-[1.4] ${
                               lastOfGroup ? (mine ? 'rounded-br-[5px]' : 'rounded-bl-[5px]') : ''
                             }`
                           : mine
@@ -5164,12 +5169,13 @@ export function ChatPage({
                           : undefined
                       }
                     >
-                      {/* v2.4.43（机主令）：尾巴垂直位置改 top:20px 头像中心对齐——多行文本
-                          气泡上下撑开时尾巴钉死原高度不随行数下滑；iOS 新版尾巴（伪元素）已删除仅留兼容 */}
+                      {/* v2.4.45（机主令）：尾巴上提 top:16px（头像垂直中心偏上，更自然）；
+                          多行文本气泡上下撑开时尾巴钉死原高度不随行数下滑；行容器已改
+                          items-start 顶部对齐，尾巴与头像真正对齐；iOS 新版尾巴（伪元素）已删除仅留兼容 */}
                       {iosOld && !bvis.override && lastOfGroup && (
                         <span
                           aria-hidden="true"
-                          className={`absolute top-[20px] ${mine ? '-right-[6px]' : '-left-[6px]'} h-[18px] w-[14px] ${
+                          className={`absolute top-[16px] ${mine ? '-right-[6px]' : '-left-[6px]'} h-[16px] w-[13px] ${
                             mine ? 'bg-[#007AFF]' : 'bg-muted'
                           }`}
                           style={{ clipPath: mine ? TAIL_CLIP_RIGHT : TAIL_CLIP_LEFT }}

@@ -5376,10 +5376,12 @@ export function ChatPage({
                           }`
                         : iosOld
                         ? /* v2.4.40 iOS 旧版（对准信息 App 旧版）：#007AFF / bg-muted +
-                             18px 圆角 + 组尾弯钩尾巴 */
+                             18px 圆角 + 组尾弯钩尾巴。v2.4.45（机主令「气泡太高」）：
+                             py 10→8、行高 1.5→1.4——单行泡从 44px 降到 38px（与 38px
+                             头像同高，尾巴不再被高泡顶得偏下） */
                           `${
                             m.role === 'me' ? 'sms-bub-mine bg-[#007AFF] text-white' : 'sms-bub-theirs bg-muted text-foreground'
-                          } rounded-[18px] px-[14px] py-[10px] text-[16px] leading-[1.5] ${
+                          } rounded-[18px] px-[14px] py-[8px] text-[16px] leading-[1.4] ${
                             lastOfGroup ? (m.role === 'me' ? 'rounded-br-[5px]' : 'rounded-bl-[5px]') : ''
                           }`
                         : m.role === 'me'
@@ -5392,19 +5394,20 @@ export function ChatPage({
                   >
                     {/* 气泡小尾巴：装扮纯色/七彩 = 微信原生小三角随色（用户指定不变）；
                         QQ 弯钩在 qq.tsx；毛玻璃/液态胶囊无尾巴；无装扮 = 原生绿/白三角。
-                        v2.4.43（机主令）：尾巴垂直位置改 top:20px 头像中心对齐——多行文本
-                        气泡上下撑开时尾巴钉死原高度不随行数下滑（iOS 旧版弯钩剪影同步改） */}
+                        v2.4.45（机主令）：尾巴上提 top:16px（头像垂直中心偏上，更自然）；
+                        多行文本气泡上下撑开时尾巴钉死原高度不随行数下滑；行容器恒
+                        items-start 顶部对齐（iosAny 分支），单行泡 38px 与头像同高 */}
                     {iosOld && !bvis.override && lastOfGroup ? (
                       m.role === 'me' ? (
                         <span
                           aria-hidden="true"
-                          className="sms-bub-tail-mine absolute -right-[6px] top-[20px] h-[18px] w-[14px] bg-[#007AFF]"
+                          className="sms-bub-tail-mine absolute -right-[6px] top-[16px] h-[16px] w-[13px] bg-[#007AFF]"
                           style={{ clipPath: TAIL_CLIP_RIGHT }}
                         />
                       ) : (
                         <span
                           aria-hidden="true"
-                          className="sms-bub-tail-theirs absolute -left-[6px] top-[20px] h-[18px] w-[14px] bg-muted"
+                          className="sms-bub-tail-theirs absolute -left-[6px] top-[16px] h-[16px] w-[13px] bg-muted"
                           style={{ clipPath: TAIL_CLIP_LEFT }}
                         />
                       )
