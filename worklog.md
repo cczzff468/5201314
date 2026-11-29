@@ -4130,3 +4130,31 @@ Stage Summary:
 - iOS 主题 = 主题层接管铭件（微信/QQ 复用液态玻璃接管链）+ 聊天页气泡/顶栏/输入栏按 isIosTheme 切 iMessage 风；默认主题零改动，随时可切回
 - Tab 真悬浮的关键：nav 绝对定位 + 内容区 h-full 穿到底 + 各视图自管 pb 让位
 - 关键文件：bubble-style.ts、store.ts、bubble-style-settings.tsx、chat.tsx、wx-app/chat-page.tsx、qq-app/chat-page.tsx、wechat.tsx、qq.tsx、wx-app/main.tsx、qq-app/main.tsx、appstore.tsx、clock.tsx、files/data-manager.tsx、settings/root-page.tsx、globals.css、app-version.ts
+
+## v2.4.46 —— 消息排序根修 + 吃醋切回死锁根修 + 通知大图头像本地缓存根修（APK v97）+ 真机接入方案调研
+
+机主反馈三项 + 一项调研：①AI 回复「十二点回来，好，我记下了」先发的句子被排到最后（按接收时间而非发送时间排序）；②执行「吃醋切回+锁应用」复合指令后 AI 彻底没回复（死锁）；③系统通知右侧大图头像（LargeIcon）依然裂开；④调研更好的真机 QQ/微信接入办法（只调研不实施）。
+
+### ① 消息排序根修（按发送时间戳，同秒保序）
+- 根因实锤（local-wx-history.json 数据验证）：网关核心在整轮发送完成后才一次性落历史——用户消息与全部回复段共享轮末同一毫秒 ts；网站拉取合并后同秒平局全靠数组顺序兜底，磁盘∥内存共享源 Map 合并、批量投递跨批同毫秒等多路径都会把平局交错——先发的句子被排到最后。
+- 修复四层：网关核心 WX/QQ 逐条记录真实收发时刻（recvAt/每段 sentAt，轮末单调哨兵同毫秒+1 拉开）；网站拉取合并时间戳归一非递减（列表追加序=真实收发序，平局/回退顺位+1）；微信/QQ 聊天页流式分段单调哨兵（对齐信息端 v2.4.43：deliverSegment/finalize/接力批 baseTime 恒大于上批末条）；sortMsgsByTime 平局打破显式化（decorate-sort 带原下标，同一秒多条保留原始顺序）。
+- 关键文件：sources.ts、weixin-connect.ts、qq-connect.ts、ai-delivery.ts、wx-app/chat-page.tsx、qq-app/chat-page.tsx
+
+### ② 吃醋切回+锁应用死锁根修（先文字后工具）
+- 根因：切回瞬间 Activity 重建 / WebView 整页重载——正在跑的工具轮（fcRequest + 桥调用 + 文字投递）全部死在半路 =「彻底没有任何回复」。
+- 修复：前台打断类工具（switchToChat/lockApp/freezeRealApp）工具轮内绝不执行——回乐观受理结果让模型先把宣布动作的话说完（「我这就把你抓回来」）→ chat-stream-store 排空批次锚点（本回合全部消息逐条落盘后）才真实执行；确定性兜底/web-agent 两路同口径推迟；执行器 20s 硬超时 + 逐条 try/catch + 失败气泡如实更新 + 失败补一轮人设化抱怨（「没锁住你，气死我了」）；工具执行与文字投递并发互不阻塞。
+- 关键文件：phone-tools.ts（isForegroundDisruptiveTool/runDeferredForegroundTools/withDeferred 导出）、chat-stream-store.ts（空批次锚点）、web-agent.ts
+
+### ③ 通知大图头像裂开根治（强制本地缓存，通知时刻零网络）
+- 根因：用户手机上的 APK 停在 v96（v2.4.34）——之后所有原生修复只改了 Java 源码从未重打 APK；且旧实现通知时刻同步下载网络图（6s 超时）、非方形头像、透明 PNG 导 JPEG 变黑块、原生通道头像被 2600 字符 Web Push 预算误杀。
+- 修复：NotifyAvatars 新增文件缓存层（prefetch=唯一允许网络的预取入口 → Cache 目录 notify-avatars/<md5>.png + 内存 LRU + 方形中心裁切；decodeLocal=通知时刻只读本地，未预取宁 monogram 兜底绝不现场下载）；BgNotifyPoller/localNotify/拉回小图标三路全切 decodeLocal + 未缓存后台异步自愈预取；新增 notifyAvatarPrefetch 桥（JS 图标同步时主动预取）；JS 侧透明头像铺白底 + 原生通道预算 2600→200k。
+- APK v97（versionCode 97）重打 + debug.keystore 固定化入库（SHA256 75a13415…；跨机重打签名恒定；从 v96 升级需卸载重装一次——旧密钥已不可恢复，之后永远覆盖安装）。
+- 关键文件：NotifyAvatars.java、BgNotifyPoller.java、NativePerceptionPlugin.java、native-perception.ts、bg-turn.ts、message-notifications.ts、app-icon-sync.ts、build.gradle、debug.keystore
+
+### ④ 真机 QQ/微信接入方案调研（只调研不实施，机主令）
+现状：微信走 iLink 智能机器人（官方，长轮询），QQ 走 q.qq.com 官方机器人（WebSocket）。社区调研结论：
+- 微信个人号「更实时更像真人」的方案全部是逆向（iPad 协议 WeChatPadPro / Windows DLL Hook WeChat-Hook / 桌面 RPA）——封号风险高（WeTool 大规模封号先例，腾讯 2024-2025 持续打击），情感陪伴账号一旦封号=多年聊天记录全灭，与「数据绝不丢」铁律直接冲突。不建议。
+- 合规增强可选：企业微信「微信客服」通道（官方 API 完整：主动推送不限、富媒体、可服务到个人微信里的客服窗）——linux.do 社区共识「不接纯微信群聊的话企微方案就能达到效果」；公众号+对话开放平台（48h 被动窗）次之。
+- QQ 侧社区主流是 NapCatQQ/LLOneBot（OneBot v11，跑在 QQNT 上，个人号体验、无官方主动消息月 4 条限制）；理论封号风险存在但目前相对温和；本项目网关是 Bun 服务，接 OneBot 反向 WebSocket 工程量小（一个适配器文件），可作为未来可选通道（默认关）。
+- 本项目已有的无障碍通道（getRecentNotifications + 自动化）也可扩展成「本机微信/QQ App 读写」的零封号兜底（慢但绝对合规）。
+- 结论：维持 iLink + QQ 官方为默认；企微客服与 NapCat 作为两个可选通道备案，等机主拍板再实施。
