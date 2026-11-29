@@ -63,6 +63,8 @@ import PeerStatusCard from '@/components/apps/peer-status-card';
 import { getReplyCount, saveReplyCount, buildReplyCountPrompt, splitReplySegments } from '@/lib/reply-count';
 import { getTranslateCfg, saveTranslateCfg, requestTranslation, translateLangLabel, normalizeTranslateCfg, detectTranslateTarget, type ChatTranslateCfg } from '@/lib/chat-translate';
 import { getMemSettings, memAfterAiTurn, memChatRecallBlock, memConvoFromRaw, memPurgeMessageSources, setMemScopeForApp } from '@/lib/memory';
+// 第11轮「AI失忆」修复：最近问过的话防重复块（吃饭了吗连问三次的根修）
+import { askTurnsFrom, buildRecentAsksBlock } from '@/lib/recent-asks';
 import { aiWriteLetterOnRequest, coupleChatBlock, coupleLetterAskHit } from '@/lib/ios/couple-ai';
 // 第十六轮：AI 动态状态（情绪+作息）注入
 import { buildDynamicStateBlocks } from '@/lib/ios/ai-mood';
@@ -2622,6 +2624,9 @@ export function ChatPage({
     // 食物话题命中时的商家目录与点外卖动作教学（全同步 kv 读，状态实时）——
     // A1：QQ 私聊同微信同构接入（此前仅卡片渲染/历史序列化接了，AI 本体不参与外卖/代付）
     const mtEngage = buildMtEngageCtx(peer.id, 'qq', [userMsg?.content, sysEvent, ...base.slice(-6).map(scanTextOf)]);
+    // 第11轮「AI失忆」修复①：最近问过的话防重复块——扫最近 20h 完整消息把「问过的问题 +
+    // TA当时的回答」注入（语义归类去重），问过的别再问、答过的当已知信息用
+    const recentAsksBlock = buildRecentAsksBlock(askTurnsFrom(msgs));
     // 淘宝×AI 联动（购物/代付/取件）：机主淘宝订单实时动态 + 待付订单帮付/在途快递帮取/
     // 礼物自动标记 + 购物话题时的商品目录与代买教学（全同步 kv 读，状态实时）
     const tbEngage = buildTbEngageCtx(peer.id, 'qq', [userMsg?.content, sysEvent, ...base.slice(-6).map(scanTextOf)]);
@@ -2725,6 +2730,8 @@ export function ChatPage({
       wbBlocks.beforeSystem,
       [wbBlocks.beforeChar, system, wbBlocks.afterChar].filter(Boolean).join('\n\n'),
       memoryBlock,
+      // 第11轮「AI失忆」修复①：最近问过的话（防重复问吃饭了吗；空串零成本）
+      recentAsksBlock,
       // 第十六轮：AI 动态状态（情绪+作息）——AI 带着当前心情说话（开心/吃醋/委屈…影响语气与表情选择）、
       // 按 TA 记住的作息规律拿捏说话时机（清早道早安/深夜催睡/饭点关心）
       // v78：【全视之眼】拆出本块（机主定的顺序：放到【视频能力】后面），此处不再携带
@@ -4947,9 +4954,10 @@ export function ChatPage({
                     />
                   </div>
                 ) : m.kind === 'mtpay' && m.mtpay ? (
-                  /* 美团找人代付卡片（美团收银台发请求卡；好友代付后完成卡回聊天）；点卡进代付详情 */
+                  /* 美团找人代付卡片（美团收银台发请求卡；好友代付后完成卡回聊天）；点卡进代付详情。
+                      第11轮：箭头（小尾巴）按消息归属指向头像侧（我发的=右/角色发来的=左） */
                   <div {...bubblePress}>
-                    <MtPayBubble pid={m.mtpay.pid} role={m.mtpay.role} onClick={() => setLayer({ view: 'mtpay-detail', pid: m.mtpay!.pid })} />
+                    <MtPayBubble pid={m.mtpay.pid} role={m.mtpay.role} side={m.role === 'me' ? 'right' : 'left'} onClick={() => setLayer({ view: 'mtpay-detail', pid: m.mtpay!.pid })} />
                   </div>
                 ) : m.kind === 'mtshare' && m.mtshare ? (
                   /* 美团订单分享动态卡片（订单详情右上角分享；状态时间线实时跟订单走；AI 请客卡 role peer 箭头指左） */

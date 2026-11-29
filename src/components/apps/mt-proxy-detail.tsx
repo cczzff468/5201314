@@ -47,7 +47,7 @@ function useProxyCountdown(createdAt: number): string {
   return `${String(Math.floor(left / 60)).padStart(2, '0')}:${String(left % 60).padStart(2, '0')}`;
 }
 
-export function MtPayBubble({ pid, role, onClick }: { pid: string; role: 'req' | 'done'; onClick: () => void }) {
+export function MtPayBubble({ pid, role, side, onClick }: { pid: string; role: 'req' | 'done'; /** 箭头指向头像侧（消息发送方，调用方按 m.role 传入）；缺省按 role 推导（req=右/done=左） */ side?: 'left' | 'right'; onClick: () => void }) {
   const p = mtGetProxy(pid);
   const paid = p?.status === 'paid';
   // B4/B5：请求终态（婉拒/失效）→ 卡片褪灰 + 终态文案（同红包/转账领取后语义）
@@ -73,8 +73,12 @@ export function MtPayBubble({ pid, role, onClick }: { pid: string; role: 'req' |
       }}
       aria-label={`美团代付卡 ¥${fmt2(p?.amount ?? 0)}（${role === 'done' || reqDone ? '已代付' : declined ? '已婉拒' : expired ? '已失效' : '待代付'}）`}
     >
-      {/* 箭头指向头像侧：请求卡=我发出（右）/ 完成卡=好友发来（左） */}
-      <span aria-hidden="true" className={`absolute top-[13px] h-[11px] w-[11px] rotate-45 rounded-[2px] bg-white ${role === 'done' ? '-left-[4px]' : '-right-[4px]'}`} />
+      {/* 箭头指向头像侧（消息发送方）：我发的 → 右；AI 角色发来的 → 左。
+          第11轮修复：此前按卡片角色推导（req=右/done=左），但 AI 请机主代付的请求卡
+          是角色发来的（peer，左侧）尾巴却指右、机主帮 AI 付完的回执卡是我发的（me，
+          右侧）尾巴却指左——机主截图实证「小尾巴弄反了」。现在以调用方传入的消息归属
+          （side）为准，缺省才按旧规则推导（与淘宝 TbPayBubble 同口径） */}
+      <span aria-hidden="true" className={`absolute top-[13px] h-[11px] w-[11px] rotate-45 rounded-[2px] bg-white ${(side ?? (role === 'done' ? 'left' : 'right')) === 'left' ? '-left-[4px]' : '-right-[4px]'}`} />
 
       {/* 头部：美团 logo + 交易保障 */}
       <span className="relative flex items-center gap-1.5">

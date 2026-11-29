@@ -50,6 +50,8 @@ import { buildNpcPromptExtra } from './npc-bond';
 import { loadBlock } from './block-state';
 import { isDndWindowActive } from './notify-sound';
 import { getMemSettings, memChatRecallBlock, memAfterAiTurn, memConvoFromRaw, listConfirmedHabits, markHabitReflex } from '@/lib/memory';
+// 第11轮「AI失忆」修复：最近问过的话防重复块（主动消息也会反复问吃饭了吗）
+import { askTurnsFromNorm, buildRecentAsksBlock } from '@/lib/recent-asks';
 import { buildMomentsChatBlock } from '../moments';
 import { buildCrossAppBlock } from './cross-app-context';
 import { buildTimeAwareBlock, getTimeAware } from '@/lib/time-aware';
@@ -883,7 +885,10 @@ async function generateProactiveTexts(app: ProactiveApp, contact: ContactRecord,
 
   // v75 修复「赛博幻觉」：主动消息路径 userPresent:false——用户不在场，焦虑情绪带入块
   // 不再注入「TA 现在回来了」描述（防模型把自己上一轮追发的消息当成用户回复）
-  const system = [persona, memoryBlock, crossAppBlock, momentsBlock, timeBlock, buildDynamicStateBlocks(contact.id, { userPresent: false }), trigger.kind === 'anxiety' ? buildAnxietyFireBlock(contact.id) : ''].filter(Boolean).join('\n\n');
+  // 第11轮「AI失忆」修复①：主动消息同样要记得最近问过什么——最近的主动消息只带 12 条对话，
+  // 「吃饭了吗」间隔拉长就忘；扫最近 20h 完整消息注入防重复块
+  const recentAsksBlock = buildRecentAsksBlock(askTurnsFromNorm(norm));
+  const system = [persona, memoryBlock, crossAppBlock, momentsBlock, timeBlock, buildDynamicStateBlocks(contact.id, { userPresent: false }), trigger.kind === 'anxiety' ? buildAnxietyFireBlock(contact.id) : '', recentAsksBlock].filter(Boolean).join('\n\n');
 
   // user prompt：情境 + 最近对话 + 防重复
   const recent = convoLines(norm, 12, contact.name, userName);
@@ -1058,7 +1063,7 @@ async function decideAutonomous(app: ProactiveApp, contact: ContactRecord, npcEx
   } catch {
     /* 忽略 */
   }
-  const system = [persona, memoryBlock, crossAppBlock, momentsBlock, timeBlock, eventsBlock].filter(Boolean).join('\n\n');
+  const system = [persona, memoryBlock, crossAppBlock, momentsBlock, timeBlock, eventsBlock, buildRecentAsksBlock(askTurnsFromNorm(norm))].filter(Boolean).join('\n\n');
 
   const recent = convoLines(norm, 10, contact.name, userName);
   const gapDesc = (() => {

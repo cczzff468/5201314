@@ -4225,3 +4225,24 @@ Stage Summary:
 - 工具轮后台中断=接力 payload 不带工具状态（服务端无从得知浏览器侧工具执行），每工具落定/开跑/推迟受理三时机同步进 payload，接力回复基于真实进度
 - AI 备忘录双工具全链路就位：原生 Intent 方案 A + ContentResolver 读取 + 网页备忘录双兜底；APK v100 重打（沙箱工具链重新搭建）
 - 关键文件：wx-app/chat-page.tsx、qq-app/chat-page.tsx、voice-bubble.tsx、phone-tools.ts、chat-stream-store.ts、NativePerceptionPlugin.java、device-ops.ts、native-perception.ts、web-tools.ts、tool-status-bubble.ts、api/chat/route.ts、app-version.ts、build.gradle、public/Cove.apk
+
+---
+
+Task ID: 11
+Agent: 主控 Agent（Z.ai Code）
+Task: v2.4.50 第 11 轮修复——①美团代付卡小尾巴弄反根修 ②「AI 帮你挑外卖」改成 AI 先付款再发卡（机主令） ③微信 iOS 主题气泡恢复带小尾巴样式（机主令，QQ 端保持 QQ 换色） ④AI 失忆双根修（反复问「吃饭了吗」+ 美团订单归属张冠李戴）
+
+Work Log:
+- 【① 美团代付卡小尾巴弄反（机主截图 Screenshot_20261129_205732 实证：AI 发来的代付请求卡在左侧、尾巴却指向上方右侧）】根因：MtPayBubble 用卡片角色（req=右/done=左）推导尾巴方向，但卡片归属比这复杂——AI 请机主代付的请求卡是角色发来的（peer 左侧）、机主帮 AI 付完的回执卡是我发的（me 右侧），两类全都指反。修法照淘宝 TbPayBubble 同款：MtPayBubble 加 side?: 'left'|'right' 参数（消息归属，缺省按旧 role 推导兜底），wx/qq 两端调用点传 side={m.role === 'me' ? 'right' : 'left'}；四个组合（peer req/me req/peer done/me done）尾巴全部随消息归属指向头像侧
+- 【② AI 帮你挑外卖 = 先付钱再发过来（机主令「让他把钱付了再发过来」）】[帮点外卖] 与 [请客点外卖] 同语义化：applyMtEngageAction 的 mt-order-draft 分支不再生成「代点草稿卡」（机主确认后自己付款的旧流程退役，草稿机制保留给群聊 C11），改走 mtAiPaidOrderFlow(mode='help')：建单 → AI 立即付款（mtAiPayPendingOrder）→ 已支付订单分享卡（paidBy 角色名角标 + 实时配送时间线）发给机主 → 灵动岛通知「帮你点了…已经付好啦」→ 角色记忆「你帮机主点了…钱是你付的，TA无需付款」。原 mtTreatOrderFlow 参数化为 mtAiPaidOrderFlow(body, peer, opts, mode)（treat=请客文案/help=帮你点文案）；教学规则【帮机主点外卖（机主自己付款）】改为【帮机主点外卖（你直接付好）】（"系统会直接下单并由你付款，TA会收到已支付的订单卡片，不需要确认也不需要付款"）
+- 【③ 微信 iOS 主题气泡恢复带小尾巴（机主令「有小尾巴的气泡」——上轮 v2.4.49 把微信也换成了 QQ 换色无尾样式，机主不满意）】wx-app/chat-page.tsx 三处恢复信息 App 同款完美气泡语言（v2.4.48 e230d6d 参数）：文本气泡 ios-bub-mine/theirs + rounded-[20px] + 16px/1.4 + ios-bub-tail-* 伪元素弯钩尾巴挂组内首条（background:inherit 随底色）+ 组内角收紧（非首条顶角 4px/非首非尾底角 4px/首条尾巴侧底角 4px）；语音气泡 theme 'qq'→'im'（信息 App 同款播放钮+波形+时长胶囊）+ ios-bub 配色；正在输入气泡 'ios-bub-theirs ios-bub-tail-theirs rounded-[20px] rounded-bl-[4px]'。QQ 端不动（保持上轮机主令的 QQ 换色样式）；ios-bub-tail-* CSS 类与 ios-tail-scope 变量作用域一直在 globals.css，直接复用
+- 【④ AI 失忆根修一：反复问「吃饭了吗」（机主实测一天内被连问三次，每次都答了）】根因：记忆提取 prompt 明确「寒暄客套、不产生长期价值的内容不要」——日常问答永远不进记忆库；聊天历史窗口只有 30 条（极简 10 条），问答滚出窗口 AI 就彻底忘了问过；主动消息引擎同理（只带 12 条）。修法：新建 src/lib/recent-asks.ts——buildRecentAsksBlock 扫最近 20h 完整消息（不受窗口裁剪），提取「AI 问过的日常问题 + 机主当时的回答 + 时间」，按语义归类去重（吃饭了吗≈吃了没≈你吃饭了嘛=同一问题，保留最新+累计次数，「吃了没」这类无问号的没结尾问句也识别）；注入四条链路：微信/QQ/信息三端聊天回复 system（memoryBlock 后）+ 主动消息引擎 generateProactiveTexts/decideAutonomous 两处。块尾带行为规则：问过的别再问、答过的当已知信息用、同类日常问题一天一次
+- 【④ AI 失忆根修二：美团订单归属张冠李戴（机主帮 AI 付了三次钱，AI 每次都把那单说成机主的）】根因：AI 自己点的外卖也落在机主的美团账号里，动态块此前一律冠名「机主的美团外卖动态」——AI 看见自己的单被标成机主的，且与角色记忆（「你在美团给自己点了…」）自相矛盾（动态块标记「实时」更被采信）。修法：buildMtEngageCtx 动态块按代付/代点记录给每张单标注归属——direction 'me' 的单标〔你自己点的单，机主帮你付的钱，别再当成机主的〕、direction 'friend' 已付标〔机主的单，钱是你付的〕、确认过的代点草稿标〔机主的单，你帮TA点的（TA自己付钱）〕、其余标〔机主自己点的单〕；块头改为【美团外卖动态】并声明「每张单末尾都标了是谁的」。proxyOrderIds 集合上提复用（帮付清单排除逻辑不变）
+- 【验证】tsc 零错误；eslint 0 errors（12 warnings 全为 APK 构建中间产物/layout 基线）；Agent Browser 实机 E2E（注册邀请码账号 → 种子机主/角色/聊天/代付记录/bubbleStyle iOS 主题 → 微信登录 → 聊天页实测）：①四张代付卡（peer req/me req/peer done/me done）尾巴 DOM 实证 peer 类指左、me 类指右全部正确 + VLM 截图目检确认 ②iOS 主题文本气泡 ::before clip-path 弯钩尾巴恢复（peer 左下角/我方右下角、radius 20px+组内角 4px、尾巴色随气泡底色）+ VLM 目检确认 ③fetch hook 捕获真实 system prompt（14559/16305 字符）：【你最近问过TA的话】块带真实问答「今天 11:24你问「宝宝，吃饭了吗？」→ TA答「吃了呀」」✓、【帮机主点外卖（你直接付好）】新教学规则 + 「系统会直接下单并由你付款」新文案 ✓、旧文案「机主确认后才真正下单并自己付款」已消失 ✓、【美团外卖动态】三张单归属标注全对（自己单/机主自己点的/钱是你付的）✓ ④recent-asks 纯函数单测：语义归类去重（吃饭了吗+吃了没=同类已问2次）、20h 窗口外不注入、user/assistant 角色词表兼容、语音转写参与全部通过；dev.log 无新增错误（moments 自动发帖失败为沙箱未配 API 既有基线）
+
+Stage Summary:
+- 代付卡尾巴：卡片角色推导 → 消息归属推导（与淘宝卡同口径），四个方向组合全对
+- 帮点外卖：草稿确认自付 → AI 直接下单付款发已支付订单卡（与请客同语义不同文案），教学规则同步
+- 微信 iOS 主题：恢复 v2.4.48 的信息 App 完美气泡（20px+伪元素弯钩尾巴+组内角），QQ 端保持 QQ 换色样式（两端按机主两轮不同指令分道）
+- AI 失忆双根修：防重复问块（20h 完整消息扫描+语义归类去重，四链路注入）+ 订单归属标注（每张单标是谁的，自己单/机主单/帮付单/帮点单四类）
+- 关键文件：recent-asks.ts（新）、mt-ai-engage.ts、mt-proxy-detail.tsx、wx-app/chat-page.tsx、qq-app/chat-page.tsx、chat.tsx、proactive-msg.ts

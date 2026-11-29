@@ -2,8 +2,10 @@
 
 /**
  * 美团 × AI 聊天联动引擎（外卖参与 + 双向代付）：
- * - AI 帮机主点外卖：AI 输出 [帮点外卖:商家ID|菜名x数量,...|备注] → 生成「代点草稿卡」
- *   （mt-draft:<id>）落到聊天，机主确认后创建美团待支付订单并跳收银台支付；
+ * - AI 帮机主点外卖：AI 输出 [帮点外卖:商家ID|菜名x数量,...|备注] —— 第11轮机主令
+ *   「让TA把钱付了再发过来」：与请客同语义，直接下单并由 AI 付款（演示语义）→
+ *   已支付订单分享卡（role peer，角标「X已买单」）发给机主，无需确认也无需付款
+ *   （旧版「代点草稿卡+机主确认自付」退役，草稿机制保留给群聊 C11）；
  * - AI 请客点外卖：AI 输出 [请客点外卖:商家ID|菜名x数量,...|备注] → 直接下单并由 AI 付款
  *   （mtAiPayPendingOrder，演示语义）→ 以订单分享卡（role peer，角标「X已买单」）发给机主，
  *   机主无需付款，卡片内嵌实时配送状态时间线；
@@ -672,14 +674,51 @@ export function buildMtEngageCtx(
   const pendingPay = orders.filter((o) => o.status === 'pendingPay');
   const recentDone = orders.filter((o) => o.status !== 'pendingPay' && o.status !== 'canceled').slice(0, 5);
 
-  // 动态块：最近订单（AI 知道机主点了什么/哪家店/金额/什么时候/配送状态）
+  // 第11轮「AI失忆」修复②：订单归属标注——AI 自己点的外卖也落在机主的美团账号里，
+  // 此前动态块一律冠名「机主的美团外卖动态」，AI 反复把自己点的单当成机主的
+  //（机主实测：自己帮AI付了三次钱，AI每次都把那单说成机主的）。现在按代付/代点
+  // 记录给每张单标上归属：你自己的单 / 你帮付的单 / 你帮点的单 / 机主自己的单。
+  const selfOrderIds = new Set<string>();
+  const aiPaidOrderIds = new Set<string>();
+  const aiHelpedOrderIds = new Set<string>();
+  const proxyOrderIds = new Set<string>();
+  try {
+    for (const pid of (kvGet<string[]>('mt-proxy-index') ?? [])) {
+      const p = mtGetProxy(pid);
+      if (!p) continue;
+      if (p.status === 'pending') proxyOrderIds.add(p.orderId);
+      if (p.direction === 'me' && mtProxyChatCid(p) === chatContactId) selfOrderIds.add(p.orderId);
+      if (p.direction === 'friend' && p.status === 'paid' && p.contactId === chatContactId) aiPaidOrderIds.add(p.orderId);
+    }
+  } catch {
+    /* 忽略 */
+  }
+  try {
+    for (const did of (kvGet<string[]>('mt-draft-index') ?? [])) {
+      const d = mtGetDraft(did);
+      if (d && d.status === 'confirmed' && d.orderId) aiHelpedOrderIds.add(d.orderId);
+    }
+  } catch {
+    /* 忽略 */
+  }
+
+  // 动态块：最近订单（AI 知道机主点了什么/哪家店/金额/什么时候/配送状态；
+  // 每张单末尾标注归属，AI 绝不能把自己点的单当成机主的，反之亦然）
   const blockParts: string[] = [];
   if (recentDone.length > 0) {
-    const lines = recentDone.map((o) => `· ${fmtClock(o.createdAt)} 「${o.merchantName}」 ${orderItemSummary(o)} ¥${fmt2(o.total)} · ${MT_STATUS_LABEL[o.status]}${o.payChannelLabel ? `（${o.payChannelLabel}）` : ''}`);
+    const ownTag = (o: MtOrder): string =>
+      selfOrderIds.has(o.id)
+        ? `〔你自己点的单，${ownerName}帮你付的钱，别再当成${ownerName}的〕`
+        : aiPaidOrderIds.has(o.id)
+          ? `〔${ownerName}的单，钱是你付的〕`
+          : aiHelpedOrderIds.has(o.id)
+            ? `〔${ownerName}的单，你帮TA点的（TA自己付钱）〕`
+            : `〔${ownerName}自己点的单〕`;
+    const lines = recentDone.map((o) => `· ${fmtClock(o.createdAt)} 「${o.merchantName}」 ${orderItemSummary(o)} ¥${fmt2(o.total)} · ${MT_STATUS_LABEL[o.status]}${o.payChannelLabel ? `（${o.payChannelLabel}）` : ''} ${ownTag(o)}`);
     const mtDynBlock = libPromptTextMulti(
       ['lib:wechat-47-10', 'lib:qq-44'],
       { ownerName, lines: lines.join('\n') },
-      `【${ownerName}的美团外卖动态】（实时状态，可自然提起）\n${lines.join('\n')}`,
+      `【美团外卖动态】（实时状态，可自然提起；每张单末尾都标了是谁的——你自己的单就是你自己点的，${ownerName}的单才是TA点的，谁也别搞混）\n${lines.join('\n')}`,
     );
     if (mtDynBlock) blockParts.push(mtDynBlock);
   }
@@ -711,15 +750,7 @@ export function buildMtEngageCtx(
     }
     // A2/B8：全部 pending 代付请求涉及的订单（任何方向/任何聊天）不进帮付清单——
     // 防 AI 帮付「自己刚请机主代付」的单（语义自相矛盾），也防同一单 [代付:pid] 与 [帮付:订单id] 双口径
-    const proxyOrderIds = new Set<string>();
-    try {
-      for (const pid of (kvGet<string[]>('mt-proxy-index') ?? [])) {
-        const p = mtGetProxy(pid);
-        if (p && p.status === 'pending') proxyOrderIds.add(p.orderId);
-      }
-    } catch {
-      /* 忽略 */
-    }
+    //（proxyOrderIds 已在上方归属标注处一并构建：全部 pending 请求的订单）
     const helpable = pendingPay.filter((o) => !proxyOrderIds.has(o.id));
     if (helpable.length > 0) {
       const lines = helpable.slice(0, 4).map((o) => `· 订单id=${o.id} 商家「${o.merchantName}」 ${orderItemSummary(o)} ¥${fmt2(o.total)}`);
@@ -753,8 +784,8 @@ export function buildMtEngageCtx(
         ['lib:wechat-47-8', 'lib:qq-50'],
         { catalog: buildCatalogBlock() },
         `${buildCatalogBlock()}\n\n` +
-          `【帮机主点外卖（机主自己付款）】聊到吃的、机主说饿/懒得动/让你推荐时，你可以先问问口味或结合你记得的偏好、当前时间（早餐/午餐/夜宵）推荐上面的商家和菜品；机主同意后输出标记 [帮点外卖:商家ID|菜名x数量,菜名x数量|备注?]（菜名优先原样抄目录里的名字，目录里实在没有的也可以直接写——系统会自动帮你上架；备注可省略；目录里没有想点的店，可以把商家ID直接写成店名——系统会自动帮这家店入驻）。系统会生成一张代点卡片，机主确认后才真正下单并自己付款，你不用再重复确认。\n` +
-          `【请客点外卖（你直接付好）】如果你按人设/你们的关系想直接请TA吃（说好了请客、想宠TA、庆祝纪念等，别频繁），可以输出标记 [请客点外卖:商家ID|菜名x数量,菜名x数量|备注?]——系统会直接下单并由你付款（演示语义，不扣真钱），TA会收到一张已支付的订单卡片（实时显示配送状态），不需要再付款；目录里没有想点的店，商家ID直接写店名就行（系统自动帮这家店入驻）。金额没有上限，请不请/请多少由你按人设/关系/上下文自然拿捉；连着请也照办，没有次数限制。\n` +
+          `【帮机主点外卖（你直接付好）】聊到吃的、机主说饿/懒得动/让你推荐时，你可以先问问口味或结合你记得的偏好、当前时间（早餐/午餐/夜宵）推荐上面的商家和菜品；机主同意后输出标记 [帮点外卖:商家ID|菜名x数量,菜名x数量|备注?]（菜名优先原样抄目录里的名字，目录里实在没有的也可以直接写——系统会自动帮你上架；备注可省略；目录里没有想点的店，可以把商家ID直接写成店名——系统会自动帮这家店入驻）。系统会直接下单并由你付款（演示语义，不扣真钱），TA会收到一张已支付的订单卡片（实时显示配送状态），不需要确认也不需要付款，你不用再重复确认。\n` +
+          `【请客点外卖（你直接付好）】如果你按人设/你们的关系想直接请TA吃（说好了请客、想宠TA、庆祝纪念等，别频繁），可以输出标记 [请客点外卖:商家ID|菜名x数量,菜名x数量|备注?]——和 [帮点外卖] 一样由你直接下单付款，TA会收到一张已支付的订单卡片（实时显示配送状态），不需要再付款；目录里没有想点的店，商家ID直接写店名就行（系统自动帮这家店入驻）。金额没有上限，请不请/请多少由你按人设/关系/上下文自然拿捉；连着请也照办，没有次数限制。\n` +
           `【给你自己点外卖】你自己想吃/馋了的时候（按人设判断，别频繁），可以输出标记 [自己点外卖:商家ID|菜名x数量,菜名x数量]——系统会生成待支付订单并请机主帮你代付，记得用正文说一句让TA帮你付。`,
       );
       if (dmTeachRule) rules.push(dmTeachRule);
@@ -857,7 +888,9 @@ export function applyMtEngageAction(
     return { msgs: [res.card] };
   }
   if (kind === 'mt-order-draft') {
-    // [帮点外卖:商家ID|菜名x数量,...|备注?]：生成代点草稿卡（机主确认后才下单）
+    // [帮点外卖:商家ID|菜名x数量,...|备注?] —— 第11轮机主令「让TA把钱付了再发过来」：
+    // 与 [请客点外卖] 同语义（AI 直接下单 + AI 付款 + 发已支付订单卡，机主无需确认/付款）。
+    // 旧版「代点草稿卡+机主确认自付」退役（草稿机制保留给群聊 C11：群内代点仍由机主确认自付）。
     const uidInfo = mtEngageSessionUid();
     if (!uidInfo) return { msgs: [], sys: '（美团尚未登录，无法代点外卖）' };
     const body = parseMtOrderBody(action.targetId);
@@ -865,26 +898,10 @@ export function applyMtEngageAction(
     // 第十三轮起：目录里没有的店可以直接写店名 → AI 自主帮这家店入驻再代点
     const m = ensureMerchantForAi(body.merchantId);
     if (!m) return { msgs: [], sys: `（代点失败：没有找到这家店（${body.merchantId}））` };
-    const res = mtCreateAiDraft({
-      uid: uidInfo.uid,
-      merchantId: m.id,
-      items: body.items,
-      note: body.note,
-      charId: peer.id,
-      charName: peer.name,
-      app: opts.app,
-    });
-    if (!res.ok) return { msgs: [], sys: `（代点失败：${res.error}）` };
-    return {
-      msgs: [{
-        id: `mtdm-${res.draft.id}`,
-        role: 'peer',
-        content: `[美团代点]帮你挑了「${res.draft.merchantName}」的外卖，确认后就去下单`,
-        time: now,
-        kind: 'mtdraft',
-        mtdraft: { did: res.draft.id },
-      }],
-    };
+    const pre = mtValidateParsedOrder(uidInfo.uid, { ...body, merchantId: m.id });
+    if (!pre.ok) return { msgs: [], sys: `（代点失败：${pre.error}）` };
+    void mtAiPaidOrderFlow({ ...body, merchantId: m.id }, peer, opts, 'help').catch(() => undefined);
+    return { msgs: [] };
   }
   // mt-order-self：[自己点外卖:商家ID|菜名x数量,...] —— 异步流：创建待支付订单 + 请机主代付
   if (kind === 'mt-order-self') {
@@ -912,7 +929,7 @@ export function applyMtEngageAction(
   // 第十三轮用户反馈：请客冷却已删——机主让请多少次都照办
   const pre2 = mtValidateParsedOrder(uidInfo2.uid, body2);
   if (!pre2.ok) return { msgs: [], sys: `（请客失败：${pre2.error}）` };
-  void mtTreatOrderFlow(body2, peer, opts).catch(() => undefined);
+  void mtAiPaidOrderFlow(body2, peer, opts, 'treat').catch(() => undefined);
   return { msgs: [] };
 }
 
@@ -1024,27 +1041,31 @@ async function mtSelfOrderFlow(
 }
 
 /**
- * [请客点外卖] 异步全流程：建单 → AI 立即付款（mtAiPayPendingOrder，演示语义不扣真钱）→
+ * [请客点外卖]/[帮点外卖] 共用异步全流程（第11轮起两者同语义：AI 下单 + AI 付款）：
+ * 建单 → AI 立即付款（mtAiPayPendingOrder，演示语义不扣真钱）→
  * 以订单分享卡（role peer，角标「X已买单」，内嵌实时状态时间线）发给机主 → 灵动岛通知/未读角标 → 角色记忆。
+ * mode 'treat' = [请客点外卖]（文案「请你吃的」）；'help' = [帮点外卖]（文案「帮你点的」）。
  * 机主全程无需付款；点击卡片进美团订单详情。
  */
-async function mtTreatOrderFlow(
+async function mtAiPaidOrderFlow(
   body: { merchantId: string; items: { name: string; qty: number }[]; note?: string },
   peer: ContactRecord,
   opts: { app: MtEngageApp; meName?: string },
+  mode: 'treat' | 'help',
 ): Promise<void> {
   const uidInfo = mtEngageSessionUid();
   if (!uidInfo) return;
-  const built = mtBuildParsedOrder(uidInfo.uid, body, `${peer.name}请客的`);
+  const errLabel = mode === 'help' ? '点外卖失败' : '请客失败';
+  const built = mtBuildParsedOrder(uidInfo.uid, body, mode === 'help' ? '帮机主点的' : `${peer.name}请客的`);
   if (!built.ok) {
-    insertEngageSys(opts.app, peer.id, `（请客失败：${built.error}）`);
+    insertEngageSys(opts.app, peer.id, `（${errLabel}：${built.error}）`);
     return;
   }
   const order = built.order;
   // AI 付款：建 direction 'friend' 代付记录并立即支付（完成回执卡丢弃，用订单动态卡替代）
   const payRes = mtAiPayPendingOrder(order, { id: peer.id, name: peer.name, avatar: avatarFor(peer, opts.app) }, opts.app);
   if (!payRes.ok || !payRes.order) {
-    insertEngageSys(opts.app, peer.id, `（请客失败：${!payRes.ok ? payRes.error : '支付未完成'}）`);
+    insertEngageSys(opts.app, peer.id, `（${errLabel}：${!payRes.ok ? payRes.error : '支付未完成'}）`);
     return;
   }
   const paidOrder = payRes.order;
@@ -1056,7 +1077,7 @@ async function mtTreatOrderFlow(
     fromName: peer.name,
     role: 'peer',
     paidBy: peer.name,
-    content: `[美团订单]请你吃的「${paidOrder.merchantName}」已下单，我付好啦`,
+    content: mode === 'help' ? `[美团订单]帮你点了「${paidOrder.merchantName}」，我付好啦` : `[美团订单]请你吃的「${paidOrder.merchantName}」已下单，我付好啦`,
   });
   if (!shareRes.ok) {
     insertEngageSys(opts.app, peer.id, '（订单已支付，但分享卡片没有发出去：可到美团订单页查看）');
@@ -1071,7 +1092,7 @@ async function mtTreatOrderFlow(
       app: notifyApp,
       title: peer.name,
       avatar: avatarFor(peer, opts.app),
-      body: `请你吃了「${paidOrder.merchantName}」的外卖（¥${fmt2(paidOrder.total)}），已经付好啦`,
+      body: mode === 'help' ? `帮你点了「${paidOrder.merchantName}」的外卖（¥${fmt2(paidOrder.total)}），已经付好啦` : `请你吃了「${paidOrder.merchantName}」的外卖（¥${fmt2(paidOrder.total)}），已经付好啦`,
       target: { app: notifyApp, contactId: peer.id },
     });
   } catch {
@@ -1087,11 +1108,22 @@ async function mtTreatOrderFlow(
     /* 忽略 */
   }
   const meName2 = opts.meName?.trim() || cachedOwnerName() || '机主';
-  memAddEventFragment(peer.id, opts.app, `你请机主${meName2}在美团吃了「${paidOrder.merchantName}」的外卖（${itemSummary}，¥${fmt2(paidOrder.total)}），订单已由你付款`, { eventTime: Date.now(), sourceTag: 'mt-treat-order' });
-  // 商家附言：请客点的是机主自家店 → 自产自销一句
+  memAddEventFragment(
+    peer.id,
+    opts.app,
+    mode === 'help'
+      ? `你帮机主${meName2}点了「${paidOrder.merchantName}」的外卖（${itemSummary}，¥${fmt2(paidOrder.total)}），钱是你付的，TA无需付款`
+      : `你请机主${meName2}在美团吃了「${paidOrder.merchantName}」的外卖（${itemSummary}，¥${fmt2(paidOrder.total)}），订单已由你付款`,
+    { eventTime: Date.now(), sourceTag: mode === 'help' ? 'mt-help-order' : 'mt-treat-order' },
+  );
+  // 商家附言：点的是机主自家店 → 自产自销一句
   const treatMerchant = mtMerchantOf(paidOrder.merchantId);
   if (treatMerchant?.mine) {
-    mtScheduleShopOrderChatLine(opts.app, peer.id, `请你在你家店里吃了${itemSummary}，自产自销哈哈`);
+    mtScheduleShopOrderChatLine(
+      opts.app,
+      peer.id,
+      mode === 'help' ? `帮你在你家店里安排了${itemSummary}，我付过啦，坐等接单~` : `请你在你家店里吃了${itemSummary}，自产自销哈哈`,
+    );
   }
 }
 

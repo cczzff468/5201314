@@ -153,6 +153,8 @@ import { WebLinkBubble } from './web-link-bubble';
 import { ToolStatusBubble } from './tool-status-bubble';
 import { kvDel, kvGet, kvSet, kvSetDebounced } from '@/lib/ios/idb-kv';
 import { getMemSettings, memAfterAiTurn, memChatRecallBlock, memConvoFromRaw, memPurgeMessageSources, memRecallBlock, memSummarizeCallNow, profileRecallBlock, setMemScopeForApp } from '@/lib/memory';
+// 第11轮「AI失忆」修复：最近问过的话防重复块
+import { askTurnsFrom, buildRecentAsksBlock } from '@/lib/recent-asks';
 // 第十六轮：AI 动态状态（情绪+作息）注入
 import { buildDynamicStateBlocks } from '@/lib/ios/ai-mood';
 import { buildMomentsChatBlock } from '@/lib/moments';
@@ -2251,6 +2253,8 @@ function ChatView({
       //（原来拼在 system 最末尾）；信息端发送时现场读取条数，与微信/QQ 私聊同语义
       ...(replyCount > 1 ? [buildReplyCountPrompt(replyCount)] : []),
       memoryBlock,
+      // 第11轮「AI失忆」修复①：最近问过的话防重复块（仅联系人会话；空串零成本）
+      ...(memContactId ? [buildRecentAsksBlock(askTurnsFrom(msgs))] : []),
       // 第十六轮：AI 动态状态（情绪+作息）——AI 带着当前心情说话、按 TA 记住的作息规律拿捏分寸
       //（仅联系人会话；AI 助手无角色身份不注入）
       ...(memContactId ? [buildDynamicStateBlocks(memContactId)] : []),

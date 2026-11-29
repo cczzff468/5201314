@@ -126,6 +126,8 @@ import { buildShizukuAutonomyRules, enqueuePhoneOp, phoneOpVerb, shortPhoneOpTex
 import { pushToolStatusBubble, updateToolStatusById } from '@/lib/ios/tool-status-bubble';
 import { kvGet, kvSet, kvDel } from '@/lib/ios/idb-kv';
 import { getMemSettings, memAfterAiTurn, memChatRecallBlock, memConvoFromRaw, memPurgeMessageSources, setMemScopeForApp } from '@/lib/memory';
+// 第11轮「AI失忆」修复：最近问过的话防重复块（吃饭了吗连问三次的根修）
+import { askTurnsFrom, buildRecentAsksBlock } from '@/lib/recent-asks';
 import { aiWriteLetterOnRequest, coupleChatBlock, coupleLetterAskHit } from '@/lib/ios/couple-ai';
 // 第十六轮：AI 动态状态（情绪+作息）注入 + 送礼物情绪事件
 import { buildDynamicStateBlocks, noteMoodEvent } from '@/lib/ios/ai-mood';
@@ -2716,6 +2718,10 @@ export function ChatPage({
     // 美团×AI 联动（外卖/代付）：实时订单动态 + 本聊天的待处理代付请求/待付订单 +
     // 食物话题命中时的商家目录与点外卖动作教学（全同步 kv 读，状态实时）
     const mtEngage = buildMtEngageCtx(peer.id, 'wx', [userMsg?.content, sysEvent, ...base.slice(-6).map(scanTextOf)]);
+    // 第11轮「AI失忆」修复①：最近问过的话防重复块——提取 prompt 把「吃饭了吗/吃了」当寒暄
+    // 丢弃、历史窗口只有 30 条，问答滚出窗口 AI 就忘；这里扫最近 20h 完整消息把「问过的
+    // 问题 + TA当时的回答」注入（语义归类去重），问过的别再问、答过的当已知信息用
+    const recentAsksBlock = buildRecentAsksBlock(askTurnsFrom(msgs));
     // 淘宝×AI 联动（购物/代付/取件）：机主淘宝订单实时动态 + 待付订单帮付/在途快递帮取/
     // 礼物自动标记 + 购物话题时的商品目录与代买教学（全同步 kv 读，状态实时）
     const tbEngage = buildTbEngageCtx(peer.id, 'wx', [userMsg?.content, sysEvent, ...base.slice(-6).map(scanTextOf)]);
@@ -2792,6 +2798,8 @@ export function ChatPage({
       wbBlocks.beforeSystem,
       [wbBlocks.beforeChar, system, wbBlocks.afterChar].filter(Boolean).join('\n\n'),
       memoryBlock,
+      // 第11轮「AI失忆」修复①：最近问过的话（防重复问吃饭了吗；空串零成本）
+      recentAsksBlock,
       // 第十六轮：AI 动态状态（情绪+作息）——AI 带着当前心情说话（开心/吃醋/委屈…影响语气与表情选择）、
       // 按 TA 记住的作息规律拿捏说话时机（清早道早安/深夜催睡/饭点关心）
       // v78：【全视之眼】拆出本块（机主定的顺序：放到【视频能力】后面），此处不再携带
@@ -5128,9 +5136,10 @@ export function ChatPage({
                   onClick={() => (m.role === 'me' ? openFamilyDetail(m.id) : setDetailId(m.id))}
                 />
               ) : m.kind === 'mtpay' && m.mtpay ? (
-                /* 美团找人代付卡片（美团收银台发请求卡；好友代付后完成卡回聊天）；点卡进代付详情 */
+                /* 美团找人代付卡片（美团收银台发请求卡；好友代付后完成卡回聊天）；点卡进代付详情。
+                    第11轮：箭头（小尾巴）按消息归属指向头像侧（我发的=右/角色发来的=左） */
                 <div {...bubblePress}>
-                  <MtPayBubble pid={m.mtpay.pid} role={m.mtpay.role} onClick={() => setProxyPid(m.mtpay!.pid)} />
+                  <MtPayBubble pid={m.mtpay.pid} role={m.mtpay.role} side={m.role === 'me' ? 'right' : 'left'} onClick={() => setProxyPid(m.mtpay!.pid)} />
                 </div>
               ) : m.kind === 'mtshare' && m.mtshare ? (
                 /* 美团订单分享动态卡片（订单详情右上角分享；状态时间线实时跟订单走；AI 请客卡 role peer 箭头指左） */
@@ -5246,16 +5255,16 @@ export function ChatPage({
                       side={m.role}
                       /* v2.4.40 iOS 主题（新旧两版）：语音气泡换成信息 App 同款 im 布局（播放钮+
                          波形+时长），底色走 ios-bub-mine/theirs 类（深浅色自适应，不再绿底） */
-                      theme={iosAny && !bvis.override ? 'qq' : 'wx'}
+                      theme={iosAny && !bvis.override ? 'im' : 'wx'}
                       bubbleClassName={
-                          bvis.override
-                            ? bvis.className
-                            : iosAny
-                              ? /* v2.4.49 机主令「iOS 主题气泡变成 QQ 换了颜色的气泡」：
-                                   语音泡同步退役 im 布局（18px 胶囊），改用 QQ 语音泡
-                                   几何（12px 圆角 + 播放钮/波形/时长），底色走 ios-bub-mine/theirs
-                                   配色；无尾巴无组角（QQ 泡型本来就无尾，上一版弯钩尾巴编排一并退役） */
-                                `ios-bub-${m.role === 'me' ? 'mine' : 'theirs'}`
+                        bvis.override
+                          ? bvis.className
+                          : iosAny
+                            ? /* 第11轮机主令「微信 iOS 主题气泡要有小尾巴」：语音泡恢复信息 App
+                                 同款 im 布局（播放钮+波形+时长，18px 胶囊）+ ios-bub-mine/theirs
+                                 底色（iOS 蓝/浅灰，深浅色自适应）；上一版 v2.4.49 的「QQ 换色」
+                                 几何仅保留在 QQ 端，微信端不再复用 */
+                              `ios-bub-${m.role === 'me' ? 'mine' : 'theirs'}`
                               : undefined
                         }
                       decorated={bvis.override}
@@ -5388,13 +5397,22 @@ export function ChatPage({
                       bvis.override
                         ? `rounded-[5px] px-[14px] py-[10px] text-[16px] leading-[1.5] ${bvis.className}`
                         : iosAny
-                        ? /* v2.4.49 机主令「微信/QQ iOS 主题气泡变成 QQ 换了颜色的气泡」：
-                             放弃信息 App 的 20px 大圆角+伪元素弯钩尾巴+组内角收紧（上一版
-                             iMessage 复刻在真机截屏里尾巴凸起像渲染错误），改用 QQ 原生
-                             气泡几何——10px 圆角 + 14/10 内距 + 16px/1.5，无尾巴无组角；
-                             底色仍走 ios-bub-mine/theirs（iOS 蓝 #007AFF /浅灰，深色
-                             自适应）=「QQ 的壳、iOS 的色」 */
-                          `ios-bub-${m.role === 'me' ? 'mine' : 'theirs'} rounded-[10px] px-[14px] py-[10px] text-[16px] leading-[1.5]`
+                        ? /* 第11轮机主令「微信 iOS 主题气泡要有小尾巴」：恢复信息 App 同款
+                             完美气泡语言——20px 基圆角 + 内距 10/16 + 16px/1.4 +
+                             ios-bub-mine/theirs 配色（蓝 #007AFF /浅灰，深色自适应）+
+                             伪元素弯钩尾巴挂组内首条（ios-bub-tail-*，background:inherit
+                             随气泡底色）+ 组内角收紧（非首条收顶角 4px、非首且非尾再收
+                             底角 4px；首条尾巴侧底角收 4px 衔接尾巴弧线）。
+                             v2.4.49 的「QQ 换色」几何（10px 无尾）仅保留在 QQ 端 */
+                          `ios-bub-${m.role === 'me' ? 'mine' : 'theirs'} rounded-[20px] px-[16px] py-[10px] text-[16px] leading-[1.4] ${
+                            firstOfGroup
+                              ? m.role === 'me'
+                                ? 'ios-bub-tail-mine rounded-br-[4px]'
+                                : 'ios-bub-tail-theirs rounded-bl-[4px]'
+                              : ''
+                          }${!firstOfGroup ? (m.role === 'me' ? ' rounded-tr-[4px]' : ' rounded-tl-[4px]') : ''}${
+                            !firstOfGroup && !lastOfGroup ? (m.role === 'me' ? ' rounded-br-[4px]' : ' rounded-bl-[4px]') : ''
+                          }`
                         : m.role === 'me'
                         ? // v2.4.49 默认气泡内距/字号补齐（机主截图实证：对方气泡首字被
                           // 切掉半个——默认分支只有配色类没有 px/py/text 工具类，文字直接贴
@@ -5406,8 +5424,8 @@ export function ChatPage({
                   >
                     {/* 气泡小尾巴：装扮纯色/七彩 = 微信原生小三角随色（用户指定不变）；
                         QQ 弯钩在 qq.tsx；毛玻璃/液态胶囊无尾巴；无装扮 = 原生绿/白三角。
-                        v2.4.49 iOS 主题无尾巴（机主令「QQ 换了颜色的气泡」——QQ 泡型本来就无尾；
-                        上一版 ios-bub-tail-* 伪元素弯钩与旧版 clipPath 弯钩 span 均已退役 */}
+                        第11轮起 iOS 主题尾巴 = ios-bub-tail-* 伪元素（CSS 弯钩，background:inherit
+                        随气泡底色，与信息 App 同款——机主令「有小尾巴的气泡」） */}
                     {bvis.tail === 'hook' ? (
                       /* 防御分支：微信装扮永不返回 hook（原生小三角），仅类型完备性保留
                          （第二十轮与 qq.tsx 同步：尾巴中心与头像顶端平行） */
@@ -5546,9 +5564,9 @@ export function ChatPage({
                   tvis.override
                     ? tvis.className
                     : iosAny
-                      ? /* v2.4.49 机主令「iOS 主题 = QQ 换了颜色的气泡」：正在输入
-                           气泡同步 QQ 泡型（10px 圆角无尾巴）+ ios-bub-theirs 浅灰配色 */
-                        'ios-bub-theirs rounded-[10px]'
+                      ? /* 第11轮机主令「微信 iOS 主题气泡要有小尾巴」：正在输入气泡恢复
+                           信息 App 同款完美气泡语言（ios-bub-theirs + 伪元素尾巴，与正文气泡一字不差） */
+                        'ios-bub-theirs ios-bub-tail-theirs rounded-[20px] rounded-bl-[4px]'
                       : 'rounded-[5px] bg-white dark:bg-[#1E1E1E]'
                 }`}
                 style={tvis.override ? tvis.style : undefined}
