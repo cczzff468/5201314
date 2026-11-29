@@ -5135,22 +5135,32 @@ export function ChatPage({
                         bvis.override
                           ? `rounded-[10px] px-[14px] py-[10px] text-[16px] leading-[1.5] ${bvis.className}`
                           : iosT
-                          ? /* v2.4.40 完美气泡（对准信息 App 新版）：20px 圆角 + 内距 10/16 +
-                               17px/1.4；四角普通圆角，仅组尾一条挂伪元素尾巴（尾巴侧底角 4px） */
-                            `ios-bub-${mine ? 'mine' : 'theirs'} rounded-[20px] px-[16px] py-[10px] text-[17px] leading-[1.4] ${
-                              lastOfGroup
+                          ? /* v2.4.47 与信息 App 完全统一（第 8 轮⑦机主令）：字号 17→16px +
+                               尾巴改挂【组内首条】（含单发，原挂组尾——信息端 v2.4.42 同款
+                               伪元素尾巴浮在后续气泡上方）+ 组内角收紧（非首条收顶角 4px、
+                               非首且非尾再收底角 4px，相邻气泡无缝衔接成群组；首条尾巴侧
+                               底角收 4px 衔接尾巴弧线）；20px 基圆角 + 内距 10/16 + 1.4 行高 */
+                            `ios-bub-${mine ? 'mine' : 'theirs'} rounded-[20px] px-[16px] py-[10px] text-[16px] leading-[1.4] ${
+                              firstOfGroup
                                 ? mine
                                   ? 'ios-bub-tail-mine rounded-br-[4px]'
                                   : 'ios-bub-tail-theirs rounded-bl-[4px]'
                                 : ''
+                            }${!firstOfGroup ? (mine ? ' rounded-tr-[4px]' : ' rounded-tl-[4px]') : ''}${
+                              !firstOfGroup && !lastOfGroup ? (mine ? ' rounded-br-[4px]' : ' rounded-bl-[4px]') : ''
                             }`
                           : iosOld
-                          ? /* v2.4.40 iOS 旧版（对准信息 App 旧版）：#007AFF / bg-muted +
-                               18px 圆角 + 组尾弯钩尾巴。v2.4.45（机主令「气泡太高」）：
-                               py 10→8、行高 1.5→1.4——单行泡从 44px 降到 38px，
-                               与行容器 items-start 顶部对齐后尾巴 top:16px 正对头像中上部 */
+                          ? /* v2.4.47 iOS 主题气泡与信息 App 统一（第 8 轮⑦）：字号 16px +
+                               尾巴改挂【组内首条】（含单发——行容器 items-start 顶部对齐后
+                               首条正对头像，尾巴 top:16px 贴头像中心偏上，与 v2.4.45 机主令
+                               尾巴定位一致）+ 组内角收紧（非首条收顶角 5px、非首且非尾再收
+                               底角 5px，相邻气泡无缝衔接成组；首条尾巴侧底角收 5px）；
+                               保留 v2.4.45 苗条化（py-8、行高 1.4——单行泡 38px 与头像同高）；
+                               #007AFF / bg-muted 信息同款配色 */
                             `${mine ? 'sms-bub-mine bg-[#007AFF] text-white' : 'sms-bub-theirs bg-muted text-foreground'} rounded-[18px] px-[14px] py-[8px] text-[16px] leading-[1.4] ${
-                              lastOfGroup ? (mine ? 'rounded-br-[5px]' : 'rounded-bl-[5px]') : ''
+                              firstOfGroup ? (mine ? 'rounded-br-[5px]' : 'rounded-bl-[5px]') : ''
+                            }${!firstOfGroup ? (mine ? ' rounded-tr-[5px]' : ' rounded-tl-[5px]') : ''}${
+                              !firstOfGroup && !lastOfGroup ? (mine ? ' rounded-br-[5px]' : ' rounded-bl-[5px]') : ''
                             }`
                           : mine
                           ? // 第六十九轮：qq-bub-mine/theirs 语义锚点 —— 聊天设置的自定义 CSS
@@ -5183,7 +5193,9 @@ export function ChatPage({
                       {/* v2.4.45（机主令）：尾巴上提 top:16px（头像垂直中心偏上，更自然）；
                           多行文本气泡上下撑开时尾巴钉死原高度不随行数下滑；行容器已改
                           items-start 顶部对齐，尾巴与头像真正对齐；iOS 新版尾巴（伪元素）已删除仅留兼容 */}
-                      {iosOld && !bvis.override && lastOfGroup && (
+                      {/* v2.4.47（第 8 轮⑦与信息 App 统一）：尾巴改挂组内首条（含单发）——
+                          首条正对头像，尾巴 top:16px 贴头像中心偏上；组尾不再带尾 */}
+                      {iosOld && !bvis.override && firstOfGroup && (
                         <span
                           aria-hidden="true"
                           className={`absolute top-[16px] ${mine ? '-right-[6px]' : '-left-[6px]'} h-[16px] w-[13px] ${

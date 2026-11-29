@@ -11,9 +11,9 @@
  */
 
 /** 当前最新版本（纯网页热更时与 APK versionName 可短暂不同步，下次重打 APK 对齐） */
-export const APP_VERSION = '2.4.46';
+export const APP_VERSION = '2.4.47';
 /** 版本号数字（与 android-shell versionCode 保持一致；覆盖安装要求只增不减；纯网页热更不动） */
-export const APP_VERSION_CODE = 97;
+export const APP_VERSION_CODE = 98;
 
 export interface AppReleaseNote {
   version: string;
@@ -24,6 +24,17 @@ export interface AppReleaseNote {
 
 /** 版本历史（新→旧；设置 › APP 更新 页渲染，最新一条即当前版本） */
 export const APP_RELEASE_NOTES: AppReleaseNote[] = [
+  {
+    version: '2.4.47',
+    date: '2026-11-29',
+    items: [
+      '【网页热更·免重装】聊天气泡打印尖括号标签根治（灾难级泄漏）：AI 把工具调用写成 XML 标签文本（如 getStepCount）直接漏进气泡——现在全链路自动提取真执行+剥除干净：XML 标签形状（工具名做标签/包裹标签/invoke 双层）、裸 JSON 三形状、代码块包裹全部识别；半截标签扣住拼齐再判定，绝不放半截乱码上屏',
+      '【网页热更·免重装】音量调节「调了没反应」根治：AI 写参数多包一层（parameters/input 包裹键）时自动拆包直达——音量/亮度/闹钟等全部工具参数不再整层丢失',
+      '【网页热更·免重装】复合指令死锁根修（切后台锁应用没反应）：锁应用改回轮内立即执行（原生锁定状态第一时间落盘，切后台/断网都锁得住）；仅「切回聊天」继续等文字说完再执行（切回瞬间 WebView 重载不再杀死回复）',
+      '【网页热更·免重装】微信/QQ iOS 主题气泡与信息 App 完全统一：字号 16px、尾巴挂组内首条、组内相邻角收紧 4px 无缝衔接成组',
+      '【需重装 APK】原生能力登记表根修（日历报「接口未挂载」/AI 谎称已办的根因）：登记表改为反射自动枚举全部 104 个原生方法（旧表手工维护漏了 76 个——步数/睡眠/短信/锁应用/文件等全被前端预检误拦成「版本过旧」，方法明明就在 APK 里）；今后新增方法永不缺登',
+    ],
+  },
   {
     version: '2.4.46',
     date: '2026-11-29',

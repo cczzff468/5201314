@@ -4158,3 +4158,25 @@ Stage Summary:
 - QQ 侧社区主流是 NapCatQQ/LLOneBot（OneBot v11，跑在 QQNT 上，个人号体验、无官方主动消息月 4 条限制）；理论封号风险存在但目前相对温和；本项目网关是 Bun 服务，接 OneBot 反向 WebSocket 工程量小（一个适配器文件），可作为未来可选通道（默认关）。
 - 本项目已有的无障碍通道（getRecentNotifications + 自动化）也可扩展成「本机微信/QQ App 读写」的零封号兜底（慢但绝对合规）。
 - 结论：维持 iLink + QQ 官方为默认；企微客服与 NapCat 作为两个可选通道备案，等机主拍板再实施。
+
+---
+
+Task ID: 8-1
+Agent: 主控 Agent（Z.ai Code）
+Task: v2.4.47 第 8 轮修复（延续 cc1bcfd 已推的修复①②③④）——⑤原生工具真实性 + ⑥微信/QQ iOS 主题气泡统一 + ⑦SenseNova 头像名字排查 + 重打 APK v98 + 版本发布
+
+Work Log:
+- 【⑤ 原生工具真实性·桥登记表根修】NativePerceptionPlugin.bridgeCapabilities 从手工 28 个方法的登记表改为反射自动枚举全部 @PluginMethod（104 个，RUNTIME 保留注解）：旧表漏了 76 个——getStepCount/getSleepData/getRecentSMS/getRecentNotifications/lockApp/unlockApp/openApp/openSystemApp/bringToFront/listFiles/readFileContent/saveTextToFile/downloadFile/getCurrentActivity/getForegroundApp/getUsageSnapshot/listInstalledApps/getAppLabel/getNetworkInfo/getScreenSize 等 AI 工具链全部在漏；前端 nativeMethodState/nativeHasMethod 能力预检对漏登方法恒 'no'/'not-supported' 秒级短路（方法明明就在 APK 里），AI 只能把「版本过旧/接口未挂载」转述给机主——第 8 轮「日历报原生接口未挂载」「幻觉说解开了实际没解」的直接根因；反射异常兜底空表（前端按 unknown 处理不误杀）；今后新增方法零维护永不缺登
+- 【⑤ 真实性核实】逐一确认五大原生工具实现均为真实链路非占位：getStepCount=STEP_COUNTER 传感器+活动识别权限、getSleepData=UsageStatsManager 屏幕时段推断、getRecentSMS=ContentResolver+READ_SMS、searchRealContact=ContactsContract、controlMedia/getNowPlaying=MediaSessionManager——「没写的补齐」无需补，全在
+- 【⑥ 微信/QQ iOS 主题气泡与信息 App 统一】排查发现 iosChatNew 自 v2.4.43 恒 false（机主令删「新版」界面）——wx/qq 实际渲染走 iosOld 路径，先同步修正了两处死代码 iosT 分支（16px+首条带尾+组内角收紧，归档一致性），再把统一规格落到活的 iosOld 路径（wx-app/qq-app chat-page.tsx）：尾巴从组尾改挂【组内首条】（含单发——行容器 items-start 顶部对齐后首条正对头像，尾巴 top:16px 贴头像中心偏上与 v2.4.45 机主令定位一致）、组内角收紧（首条尾巴侧底角 5px、非首条收顶角 5px、非首且非尾再收底角 5px——相邻气泡无缝衔接成组）、字号 16px 保持、保留 v2.4.45 苗条化（py-8/行高 1.4/单行泡 38px 与头像同高）与 #007AFF/bg-muted 信息同款配色
+- 【⑦ SenseNova 头像名字排查】全代码库排查无任何「模型相关」的头像/名字显示路径（预设区/模型面板/渠道卡均无头像；聊天头像名字全部随角色联系人走）：结论为 ④ XML 泄漏的下游症状——SenseNova 把工具调用写成 XML 文本，旧版既不执行也不走带会话身份的执行器（锁窗/工具气泡只落到「TA」+首字占位），修复①②④后 XML 调用全部走正规执行链（chat-stream-store finalize 代执行前 setToolSessionContext 登记身份 + labLockApp 联系人/情侣绑定头像名字兜底），同根治愈
+- 【APK v98】build.gradle versionCode 97→98 / versionName 2.4.47；apk:build 全流程通过（JDK21+SDK36+cap sync+gradle assembleDebug，BUILD SUCCESSFUL）→ public/Cove.apk 7.8M；aapt2 验证 versionCode='98' versionName='2.4.47'；签名沿用入库的 debug.keystore（覆盖安装签名恒定）
+- 【版本发布】app-version.ts 2.4.47/98 + 版本历史五条更新说明（尖括号标签根修/音量参数直达/复合指令死锁/气泡统一/桥登记表根修）
+- 【环境事故与规避】沙箱磁盘空间管理器在低空闲（实测 ~1.5G 触发）时自动删除 node_modules（agent-browser 在项目 CWD 运行时也会触发同类清理）：删除工作克隆 node_modules（1.5G）+ puppeteer 缓存（617M）腾出空间根除触发条件；agent-browser 一律从 /tmp 运行
+- 【验证】35 用例独立测试全过（XML 三形状×提取/剥除/扣留/抢救 + parameters/input 解包 + 小于号安全回归 + 旧 JSON 形状兼容）；tsc 改动文件零错误（components 基线报错与本次无关，git stash 对照确认）；lint 0 errors（12 warnings 全基线）；agent-browser E2E：注册（邀请码 COVE-zJ6P-fnLp）→解锁→联系人建 CHAR 小雪/USER 机主→信息 App 发消息（蓝色气泡上屏+失败态干净+无 XML/JSON 泄漏）→微信登录（USER 手机号+首登密码激活）→加小雪好友→发现›主题›iOS→聊天连发两条→DOM 实证新类生效（首条 rounded-br-[5px]+sms-bub-tail top-16 尾巴、次条 rounded-tr-[5px] 无尾巴、py-8/16px/1.4 全对）+ VLM 截图复核（首条尾巴侧底角收小确认、无尖括号泄漏）；dev server 干净（仅基线）
+
+Stage Summary:
+- 桥登记表 28→104 反射全量化是⑤的根修：能力预检不再误杀任何已实现方法，「接口未挂载」类转述彻底消失；步数/睡眠/短信/联系人/音乐原生链路核实全真
+- ⑥ 落在活的 iosOld 渲染路径（iosT 自 v2.4.43 恒 false 是死代码——本轮差点改错分支，排查 DOM 类名抓到）：首条带尾+组内角收紧+16px 与信息 App 统一，v2.4.45 苗条化参数保留
+- ⑦ 无独立根因，随 ①②④ 同根治愈（XML 调用走正规执行链带会话身份）
+- 关键文件：NativePerceptionPlugin.java、build.gradle、wx-app/chat-page.tsx、qq-app/chat-page.tsx、app-version.ts、worklog.md、public/Cove.apk

@@ -1281,44 +1281,31 @@ public class NativePerceptionPlugin extends Plugin {
      * 新 APK 用这个方法一次性把「新增方法清单」报给网页：网页先探测再调用，
      * 旧 APK 探测 2.5s 超时即知方法不存在，秒级回退，不再长等。
      * → {ok:true, methods:["updateLockMessage",...]}
+     *
+     * v2.4.47 根修（第 8 轮⑤「原生工具真实性」）：旧登记表手工维护——v2.4.45 补到
+     * 28 个后仍漏 76 个（getStepCount/getSleepData/getRecentSMS/getRecentNotifications/
+     * lockApp/unlockApp/openApp/openSystemApp/bringToFront/listFiles/readFileContent/
+     * saveTextToFile/downloadFile/getCurrentActivity/getForegroundApp/getUsageSnapshot/
+     * listInstalledApps/getAppLabel/getNetworkInfo/getScreenSize 等 AI 工具链全在漏）。
+     * 前端 nativeMethodState/nativeHasMethod 能力预检对漏登方法恒 'no'/'not-supported'
+     * 秒级短路（方法明明就在 APK 里，AI 只能把「版本过旧/接口未挂载」转述给机主——
+     * 第 8 轮「日历报原生接口未挂载」「AI 幻觉说解开了实际没解」的直接根因）。
+     * 本版改为反射自动枚举本插件全部 @PluginMethod 方法（RUNTIME 保留注解）——
+     * 新增方法零维护，登记表永不缺项；反射异常兜底空表（前端按 unknown 处理不误杀）。
      */
     @PluginMethod
     public void bridgeCapabilities(PluginCall call) {
         JSObject ret = new JSObject();
         JSArray methods = new JSArray();
-        // 与 NativePerceptionPlugin 本体同步维护（新增 @PluginMethod 后记得补进来）。
-        // v2.4.45（机主令「AI 谎称版本太旧写不进日历」根修）：旧清单只登记了 8 个方法——
-        // createCalendarEvent 等早已实现的方法没登记，前端 nativeMethodState 能力预检
-        // 恒返回 'no' → 所有写日历请求秒级短路成 {ok:false, reason:'old-apk'}，原生方法
-        // 根本没被调到（AI 只是把工具回传的「版本过旧」如实转述，不是幻觉）。本版全量补齐：
-        methods.put("updateLockMessage");
-        methods.put("bridgeCapabilities");
-        methods.put("saveBase64Download");
-        methods.put("downloadAndInstallApk");
-        methods.put("queryLastApkDownload");
-        methods.put("controlMedia");
-        methods.put("getRealCalendarEvents");
-        methods.put("getNowPlaying");
-        methods.put("createCalendarEvent");
-        methods.put("setRealAlarm");
-        methods.put("startCountdown");
-        methods.put("makePhoneCall");
-        methods.put("sendSMS");
-        methods.put("searchRealContact");
-        methods.put("toggleFlashlight");
-        methods.put("getRealLocation");
-        methods.put("getBatteryStatus");
-        methods.put("getVolume");
-        methods.put("setVolume");
-        methods.put("getBrightness");
-        methods.put("setBrightness");
-        methods.put("setRingerMode");
-        methods.put("micPermission");
-        methods.put("requestMicPermission");
-        methods.put("calendarPermission");
-        methods.put("requestCalendarPermission");
-        methods.put("notifyMicState");
-        methods.put("getPhoneCallState");
+        try {
+            for (java.lang.reflect.Method m : NativePerceptionPlugin.class.getDeclaredMethods()) {
+                if (m.isAnnotationPresent(PluginMethod.class)) {
+                    methods.put(m.getName());
+                }
+            }
+        } catch (Throwable ignored) {
+            // 反射异常：维持空表语义（前端按能力未知处理，不会误杀任何调用）
+        }
         ret.put("ok", true);
         ret.put("methods", methods);
         call.resolve(ret);
