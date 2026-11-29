@@ -128,6 +128,21 @@ export interface ApkUpdateState {
 
 /** 兜底：下载进度轮询最长 10 分钟 */
 const APK_POLL_MAX_MS = 10 * 60_000;
+/** v2.4.45 停滞看门狗：下载中 30 秒字节数无任何增长 → 判定失败（error 态 + 重试按钮） */
+const APK_STALL_MS = 30_000;
+
+// ---------------- v2.4.45 全局任务管理（状态假死/孤儿循环根修） ----------------
+
+/** 任务令牌（自增）：startApkUpdate 每次调用自动作废上一个任务——旧轮询循环的 emit 被
+ *  丢弃（「关闭弹窗后孤儿循环每秒 setState 把弹窗顶回来」「重试后新旧两个循环交叉覆盖
+ *  进度条」的根修）。原生 DownloadManager 的真实下载不受影响（杀的只是 JS 侧观察器，
+ *  系统通道继续下、完成仍自动弹安装）。 */
+let apkTaskSeq = 0;
+
+/** 作废当前更新观察任务（AppUpdateDialog 关闭弹窗时调用：彻底重置下载 UI 状态） */
+export function cancelApkUpdateWatch(): void {
+  apkTaskSeq++;
+}
 
 /** MB 文案（进度弹窗「已下 x.xMB / 共 y.yMB」） */
 function mb(bytes: number): string {
@@ -166,7 +181,19 @@ function triggerLegacyAnchorDownload(): void {
 export async function startApkUpdate(
   onState: (s: ApkUpdateState) => void,
 ): Promise<ApkUpdateState> {
-  const emit = (s: ApkUpdateState): void => onState(s);
+  // v2.4.45 任务令牌：本次调用即作废上一个任务（重试 = 杀旧再起新；旧 emit 全部丢弃）
+  const myTask = ++apkTaskSeq;
+  const alive = (): boolean => myTask === apkTaskSeq;
+  const emit = (s: ApkUpdateState): void => {
+    if (alive()) onState(s);
+  };
+  const errorState = (note: string): ApkUpdateState => ({
+    phase: 'error',
+    percent: -1,
+    bytesSoFar: 0,
+    totalBytes: 0,
+    note,
+  });
   const fallbackState: ApkUpdateState = {
     phase: 'fallback',
     percent: -1,
@@ -178,11 +205,19 @@ export async function startApkUpdate(
   if (typeof window === 'undefined') return fallbackState;
 
   // ① 浏览器：fetch 流式下载（真实百分比）→ blob 保存
+  //    v2.4.45：AbortController + 30s 停滞看门狗 + 真实 error 态（旧版失败伪装成 done）
   const { isNativePerception } = await import('./native-perception');
+  if (!alive()) return errorState('已取消');
   if (!isNativePerception()) {
+    const ac = new AbortController();
+    let lastMoveAt = Date.now();
+    // 停滞看门狗：3s 一查，30 秒收不到新字节 → abort（网络断/服务端挂起）
+    const stallWatch = window.setInterval(() => {
+      if (Date.now() - lastMoveAt > APK_STALL_MS) ac.abort();
+    }, 3000);
     try {
       emit({ phase: 'preparing', percent: -1, bytesSoFar: 0, totalBytes: 0, note: '正在连接下载…' });
-      const res = await fetch(getApkUrl(), { cache: 'no-store' });
+      const res = await fetch(getApkUrl(), { cache: 'no-store', signal: ac.signal });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const total = Number(res.headers.get('content-length')) || 0;
       if (!res.body) throw new Error('no-stream');
@@ -193,6 +228,7 @@ export async function startApkUpdate(
         const { done, value } = await reader.read();
         if (done) break;
         if (value) {
+          lastMoveAt = Date.now();
           chunks.push(value as unknown as BlobPart);
           soFar += value.byteLength;
           emit({
@@ -226,17 +262,14 @@ export async function startApkUpdate(
       emit(done);
       return done;
     } catch {
-      // fetch 失败（如浏览器不支持流式）：退回普通直链锚点
+      // v2.4.45 失败如实报错（不再伪装 done）：网络断/停滞 30s/HTTP 错 → error + 重试按钮
+      if (!alive()) return errorState('已取消');
       triggerLegacyAnchorDownload();
-      const st: ApkUpdateState = {
-        phase: 'done',
-        percent: -1,
-        bytesSoFar: 0,
-        totalBytes: 0,
-        note: '已开始下载 APK（浏览器下载列表可见），下载完打开覆盖安装即可。',
-      };
-      emit(st);
-      return st;
+      const err = errorState('下载失败，请检查网络后点「重试」（已同时把直链复制到剪贴板，可去浏览器手动下载）。');
+      emit(err);
+      return err;
+    } finally {
+      window.clearInterval(stallWatch);
     }
   }
 
@@ -244,6 +277,7 @@ export async function startApkUpdate(
   emit({ phase: 'preparing', percent: -1, bytesSoFar: 0, totalBytes: 0, note: '正在发起 APP 内下载…' });
   const { nativeHasMethod, nativeDownloadAndInstallApk, nativeQueryLastApkDownload } =
     await import('./native-perception');
+  if (!alive()) return errorState('已取消');
   if (!(await nativeHasMethod('downloadAndInstallApk'))) {
     triggerLegacyAnchorDownload();
     void copyApkLink(() => {}, 60_000);
@@ -252,6 +286,7 @@ export async function startApkUpdate(
   }
   try {
     const r = await nativeDownloadAndInstallApk(getApkUrl());
+    if (!alive()) return errorState('已取消');
     if (r.needPermission) {
       const perm: ApkUpdateState = {
         phase: 'need-permission',
@@ -270,11 +305,18 @@ export async function startApkUpdate(
       emit(fallbackState);
       return fallbackState;
     }
-    // ③ 每秒轮询真实进度（通知栏同款数字）
+    // ③ 每秒轮询真实进度（通知栏同款数字）+ v2.4.45 停滞看门狗：
+    //    30 秒 bytesSoFar 无增长（网络断/系统下载器挂起——「进度条卡死不动」根因）→
+    //    如实转 error 态（重试按钮），不再假死在「正在下载中」。
     const startAt = Date.now();
+    let lastBytes = -1;
+    let lastMoveAt = Date.now();
+    let lastQ = { bytesSoFar: 0, totalBytes: 0 };
     for (;;) {
       await new Promise<void>((res) => window.setTimeout(res, 1000));
+      if (!alive()) return errorState('已取消');
       const q = await nativeQueryLastApkDownload();
+      if (!alive()) return errorState('已取消');
       if (q.status === 'succeeded') {
         const done: ApkUpdateState = {
           phase: 'done',
@@ -287,11 +329,35 @@ export async function startApkUpdate(
         return done;
       }
       if (q.status === 'failed' || q.status === 'none') {
+        // v2.4.45：系统下载器报失败/查询丢失 → error 态（旧版静默转 fallback，
+        // 用户永远不知道失败了；fallback 通道也是同一个系统下载器，转了照样失败）
+        if (q.status === 'failed') {
+          const err = errorState('下载失败，请检查网络后点「重试」。');
+          emit(err);
+          return err;
+        }
         triggerLegacyAnchorDownload();
         void copyApkLink(() => {}, 60_000);
         emit(fallbackState);
         return fallbackState;
       }
+      if (q.bytesSoFar > lastBytes) {
+        lastBytes = q.bytesSoFar;
+        lastMoveAt = Date.now();
+      } else if (Date.now() - lastMoveAt > APK_STALL_MS) {
+        // 停滞 30s：进度条卡死根因（RUNNING 但字节不涨）→ 如实报错可重试
+        const pct = q.totalBytes > 0 ? Math.min(99, Math.round((q.bytesSoFar / q.totalBytes) * 100)) : -1;
+        const err: ApkUpdateState = {
+          phase: 'error',
+          percent: pct,
+          bytesSoFar: q.bytesSoFar,
+          totalBytes: q.totalBytes,
+          note: '下载失败，请检查网络后点「重试」。',
+        };
+        emit(err);
+        return err;
+      }
+      lastQ = { bytesSoFar: q.bytesSoFar, totalBytes: q.totalBytes };
       emit({
         phase: 'downloading',
         percent: q.totalBytes > 0 ? Math.min(99, Math.round((q.bytesSoFar / q.totalBytes) * 100)) : -1,
@@ -303,12 +369,12 @@ export async function startApkUpdate(
             : '正在 APP 内下载（通知栏有进度），下载完自动弹出安装',
       });
       if (Date.now() - startAt > APK_POLL_MAX_MS) {
-        // 10 分钟仍未完成：不再盯进度，交给通知栏
+        // 10 分钟仍未完成（进度在动只是慢）：不再盯进度，交给通知栏
         const st: ApkUpdateState = {
           phase: 'downloading',
           percent: -1,
-          bytesSoFar: q.bytesSoFar,
-          totalBytes: q.totalBytes,
+          bytesSoFar: lastQ.bytesSoFar,
+          totalBytes: lastQ.totalBytes,
           note: '下载时间较长——进度在系统通知栏，下载完会自动弹出安装框，可以先关掉这个弹窗。',
         };
         emit(st);

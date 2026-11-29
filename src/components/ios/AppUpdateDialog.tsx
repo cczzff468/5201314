@@ -17,9 +17,9 @@
  * 层级 z-[92]：与通知权限卡同级——低于灵动岛通知卡（93），高于锁屏（65）。
  */
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useAppUpdate } from '@/lib/ios/app-update';
-import { startApkUpdate, type ApkUpdateState } from '@/lib/ios/apk-download';
+import { startApkUpdate, cancelApkUpdateWatch, type ApkUpdateState } from '@/lib/ios/apk-download';
 import { ApkUpdateProgressCard } from '@/components/ios/ApkUpdateProgressCard';
 import { useUI } from '@/lib/ios/store';
 
@@ -39,8 +39,6 @@ export default function AppUpdateDialog() {
   const [launched, setLaunched] = useState(false);
   /** v2.4.4 下载进度（null=未开始；有值=进度条模式——点按钮立刻有反馈） */
   const [dl, setDl] = useState<ApkUpdateState | null>(null);
-  // 「立即更新」后的收尾计时（文案展示 2.2s 再关弹窗）
-  const closeTimer = useRef<number | null>(null);
 
   // 开机后延迟自动检查（失败静默；幂等节流在 store 内）
   useEffect(() => {
@@ -50,7 +48,7 @@ export default function AppUpdateDialog() {
     return () => window.clearTimeout(t);
   }, [check]);
 
-  // 30s 无操作自动收起（已点下载则不打断，交给收尾计时；锁屏时不出场也不收起——
+  // 30s 无操作自动收起（已点下载则不打断；锁屏时不出场也不收起——
   // 解锁后才重新起算，避免用户还在锁屏弹窗就悄悄过期）
   useEffect(() => {
     if (!promptOpen || launched || locked) return;
@@ -60,13 +58,6 @@ export default function AppUpdateDialog() {
     return () => window.clearTimeout(t);
   }, [promptOpen, launched, locked, dismiss]);
 
-  useEffect(
-    () => () => {
-      if (closeTimer.current) window.clearTimeout(closeTimer.current);
-    },
-    [],
-  );
-
   // 锁屏时不出场（promptOpen 保持，解锁后自然显示）
   if (!promptOpen || !info || locked) return null;
 
@@ -74,16 +65,21 @@ export default function AppUpdateDialog() {
   const sizeMb = info.apkSize ? ` · ${(info.apkSize / 1024 / 1024).toFixed(1)}MB` : '';
 
   /** v2.4.4 统一更新流程：点「立即更新」立刻切进度模式（弹窗内有百分比进度条，
-   *  不再点了没反应）；新 APK APP 内下载自动弹安装，旧 APK 秒级转系统下载通道 */
+   *  不再点了没反应）；新 APK APP 内下载自动弹安装，旧 APK 秒级转系统下载通道。
+   *  v2.4.45：startApkUpdate 内置任务令牌——重试/再次点击自动杀旧任务，
+   *  不会出现新旧两个轮询循环交叉覆盖进度 */
   const doUpdate = (): void => {
     setLaunched(true);
     setDl({ phase: 'preparing', percent: -1, bytesSoFar: 0, totalBytes: 0, note: '正在发起下载…' });
     void startApkUpdate(setDl);
   };
 
-  /** 下载中/等授权时「收起」改为手动关闭（不写 seen，机主稍后继续） */
+  /** 下载中/等授权时「收起」改为手动关闭（不写 seen，机主稍后继续）。
+   *  v2.4.45：关闭时彻底重置下载状态——cancelApkUpdateWatch 作废进度观察器（
+   *  原生下载在系统通道继续，完成仍自动弹安装），旧版孤儿循环每秒 setState 的
+   *  假死/重复弹窗问题根除 */
   const closeNow = (): void => {
-    if (closeTimer.current) window.clearTimeout(closeTimer.current);
+    cancelApkUpdateWatch();
     useAppUpdate.getState().dismiss();
     setLaunched(false);
     setDl(null);

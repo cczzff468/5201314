@@ -4575,6 +4575,20 @@ public class NativePerceptionPlugin extends Plugin {
                 return;
             }
             final String name = "AI-Phone-Update-" + System.currentTimeMillis() + ".apk";
+            // v2.4.45（机主令「下载状态卡死/任务叠加」根修）：发起新下载前先杀掉上一个还在
+            // 跑的 DownloadManager 任务（dm.remove：取消下载 + 删半截文件）——旧版重试/再点
+            // 更新会叠加多条系统下载任务（互相抢带宽 + 旧任务完成时弹田安装框），而且上一个
+            // 卡死任务永远不释放；只清文件不取消任务是不够的。
+            android.app.DownloadManager dm = (android.app.DownloadManager)
+                    ctx.getSystemService(Context.DOWNLOAD_SERVICE);
+            if (dm == null) throw new IllegalStateException("no-download-manager");
+            try {
+                if (lastDlId != 0 && System.currentTimeMillis() - lastDlAt < 30 * 60_000L) {
+                    dm.remove(lastDlId); // 取消旧任务 + 删它的半截文件（幂等：已完成/不存在也不报错）
+                }
+            } catch (Throwable ignored) {
+                // 旧任务杀不掉不阻断新下载
+            }
             // v2.4.43（机主令「不清理旧安装包」根修）：发起新下载前把 Download 目录里所有
             // 历史残留的更新包（AI-Phone-Update-*.apk / AI-Phone.apk）全部静默删掉，只保留
             // 即将下载的这一个（keepName = 本包名）——调用系统 Installer 前目录里永远只有最新包
@@ -4585,9 +4599,6 @@ public class NativePerceptionPlugin extends Plugin {
             req.setMimeType("application/vnd.android.package-archive");
             req.setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
             req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name);
-            android.app.DownloadManager dm = (android.app.DownloadManager)
-                    ctx.getSystemService(Context.DOWNLOAD_SERVICE);
-            if (dm == null) throw new IllegalStateException("no-download-manager");
             final long id = dm.enqueue(req);
             lastDlId = id;
             lastDlAt = System.currentTimeMillis();

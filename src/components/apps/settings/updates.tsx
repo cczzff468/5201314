@@ -52,6 +52,10 @@ export function AppUpdatePage({ onBack }: { onBack: () => void }) {
   const [copied, setCopied] = useState(false);
   /** v2.4.4 下载进度弹窗：null=关；有值=按阶段渲染进度条/指引/重试 */
   const [dl, setDl] = useState<ApkUpdateState | null>(null);
+  /** v2.4.45 后台下载：用户点「先在后台下着」→ 遮罩收起但任务继续（dl 继续更新），
+   *  完成/失败时遮罩自动回来（完成弹安装框、失败给重试）——旧版 setDl(null) 后孤儿
+   *  循环每秒重新 setDl 把弹窗顶回来（「点后台下载又自动弹出来」的根修） */
+  const [dlHidden, setDlHidden] = useState(false);
   const apkUrl = getApkUrl();
 
   const info = useAppUpdate((s) => s.info);
@@ -75,12 +79,19 @@ export function AppUpdatePage({ onBack }: { onBack: () => void }) {
   };
 
   /** v2.4.4 统一更新流程：点按钮立刻弹进度弹窗（不再点了没反应），
-   *  新 APK 走 APP 内下载（真实百分比），旧 APK 秒级回退系统下载通道，浏览器流式下载 */
+   *  新 APK 走 APP 内下载（真实百分比），旧 APK 秒级回退系统下载通道，浏览器流式下载。
+   *  v2.4.45：startApkUpdate 内置任务令牌——再次点击/重试自动杀旧任务再起新 */
   const doUpdate = (): void => {
+    setDlHidden(false); // 重新展开遮罩
     setDl({ phase: 'preparing', percent: -1, bytesSoFar: 0, totalBytes: 0, note: '正在发起下载…' });
     markSeen();
     void startApkUpdate(setDl);
   };
+  /** 下载进行中（含后台下载中）*/
+  const dlActive = dl?.phase === 'downloading' || dl?.phase === 'preparing';
+  /** 遮罩可见性：后台隐藏中，但完成/失败/等授权等终态要重新亮出来 */
+  const showDlCard =
+    !!dl && (!dlHidden || (dl.phase !== 'downloading' && dl.phase !== 'preparing'));
 
   return (
     <DetailShell title="APP 更新" onBack={onBack} gray>
@@ -158,12 +169,18 @@ export function AppUpdatePage({ onBack }: { onBack: () => void }) {
           <button
             type="button"
             data-testid="appupdate-download-btn"
-            onClick={doUpdate}
-            disabled={dl?.phase === 'downloading' || dl?.phase === 'preparing'}
-            className="block w-full rounded-full bg-[#007AFF] py-2.5 text-center text-[14px] font-medium text-white shadow-[0_6px_16px_rgba(0,122,255,0.24)] transition-all active:scale-[0.98] active:opacity-85 disabled:opacity-60"
+            onClick={() => {
+              // v2.4.45：后台下载中点按钮 = 重新展开进度遮罩（不是重新发起——旧任务还在跑）
+              if (dlActive) {
+                setDlHidden(false);
+                return;
+              }
+              doUpdate();
+            }}
+            className="block w-full rounded-full bg-[#007AFF] py-2.5 text-center text-[14px] font-medium text-white shadow-[0_6px_16px_rgba(0,122,255,0.24)] transition-all active:scale-[0.98] active:opacity-85"
           >
-            {dl?.phase === 'downloading' || dl?.phase === 'preparing'
-              ? '正在下载（进度见弹窗）…'
+            {dlActive
+              ? '正在后台下载 · 点此查看进度'
               : hasUpdate
                 ? `立即更新 v${version}`
                 : `重新下载 v${version}`}
@@ -213,8 +230,10 @@ export function AppUpdatePage({ onBack }: { onBack: () => void }) {
         </div>
       </div>
 
-      {/* v2.4.4 下载进度弹窗（点「立即更新/重新下载」即弹：百分比进度条 + 阶段指引） */}
-      {dl ? (
+      {/* v2.4.4 下载进度弹窗（点「立即更新/重新下载」即弹：百分比进度条 + 阶段指引）。
+           v2.4.45：downloading 中点「先在后台下着」只隐藏遮罩（任务继续，完成后自动回来），
+           终态（完成/失败/等授权）关闭时彻底清空 dl */}
+      {showDlCard ? (
         <div
           className="absolute inset-0 z-[95] flex items-center justify-center bg-black/45 px-8 backdrop-blur-md"
           role="dialog"
@@ -225,7 +244,14 @@ export function AppUpdatePage({ onBack }: { onBack: () => void }) {
             <ApkUpdateProgressCard
               state={dl}
               onRetry={doUpdate}
-              onClose={() => setDl(null)}
+              onClose={() => {
+                if (dl && (dl.phase === 'downloading' || dl.phase === 'preparing')) {
+                  setDlHidden(true); // 后台继续下，遮罩收起（完成/失败自动回来）
+                } else {
+                  setDl(null); // 终态：彻底关闭
+                  setDlHidden(false);
+                }
+              }}
             />
           </div>
         </div>

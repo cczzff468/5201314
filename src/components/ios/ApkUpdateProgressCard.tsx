@@ -8,10 +8,15 @@
  * 开机更新弹窗共用（AppUpdateDialog 提供毛玻璃卡片容器，本组件是卡内内容）。
  */
 
-import { CheckCircle2, Loader2, ShieldAlert, Download, AlertTriangle } from 'lucide-react';
+import { CheckCircle2, Loader2, ShieldAlert, Download, AlertTriangle, RotateCcw } from 'lucide-react';
 import type { ApkUpdateState } from '@/lib/ios/apk-download';
 import { copyApkLink } from '@/lib/ios/apk-download';
 import { useState } from 'react';
+
+/** MB 文案（进度条下方「x.xMB / y.yMB」） */
+function mbOf(bytes: number): string {
+  return `${(bytes / 1024 / 1024).toFixed(1)}MB`;
+}
 
 export function ApkUpdateProgressCard({
   state,
@@ -72,10 +77,10 @@ export function ApkUpdateProgressCard({
         {state.phase === 'need-permission' && '等待「安装未知应用」授权'}
         {state.phase === 'done' && '下载完成'}
         {state.phase === 'fallback' && '已转系统下载通道'}
-        {state.phase === 'error' && '下载失败'}
+        {state.phase === 'error' && '下载失败，请检查网络'}
       </p>
 
-      {/* 圆润进度条（下载中必有——大号百分比 + 圆角胶囊轨道） */}
+      {/* 圆润进度条（下载中必有——渐变填充 + 高光顶端；v2.4.45 美化） */}
       {downloading ? (
         <div
           className="mt-3.5"
@@ -85,22 +90,30 @@ export function ApkUpdateProgressCard({
           aria-valuemax={100}
           aria-label="下载进度"
         >
-          <div className="h-[10px] w-full overflow-hidden rounded-full bg-black/[0.07] dark:bg-white/[0.12]">
+          <div className="h-[10px] w-full overflow-hidden rounded-full bg-black/[0.07] shadow-[inset_0_1px_2px_rgba(0,0,0,0.06)] dark:bg-white/[0.12]">
             {indeterminate ? (
               /* 不确定进度：来回滑动的胶囊光段（Android 同款 indeterminate） */
               <div className="relative h-full w-full overflow-hidden rounded-full">
                 <div
-                  className="absolute inset-y-0 w-[38%] rounded-full bg-[#007AFF]"
+                  className="absolute inset-y-0 w-[38%] rounded-full bg-gradient-to-r from-[#007AFF] to-[#5AC8FA]"
                   style={{ animation: 'apk-indet 1.35s ease-in-out infinite' }}
                 />
               </div>
             ) : (
               <div
-                className="h-full rounded-full bg-[#007AFF] transition-[width] duration-300 ease-out"
+                className="h-full rounded-full bg-gradient-to-r from-[#0A84FF] via-[#007AFF] to-[#5AC8FA] shadow-[inset_0_1px_0_rgba(255,255,255,0.35)] transition-[width] duration-300 ease-out"
                 style={{ width: `${Math.max(2, state.percent)}%` }}
               />
             )}
           </div>
+          {/* MB 数字行（右对齐小字；总量未知时只显已下载） */}
+          {state.bytesSoFar > 0 ? (
+            <p className="mt-1.5 text-right text-[11px] font-medium tabular-nums text-muted-foreground/80">
+              {state.totalBytes > 0
+                ? `${mbOf(state.bytesSoFar)} / ${mbOf(state.totalBytes)}`
+                : `${mbOf(state.bytesSoFar)}`}
+            </p>
+          ) : null}
         </div>
       ) : null}
 
@@ -121,10 +134,14 @@ export function ApkUpdateProgressCard({
         {state.phase === 'error' && onRetry ? (
           <button
             type="button"
+            data-testid="apk-retry-btn"
             onClick={onRetry}
-            className="h-10 flex-1 rounded-full bg-[#007AFF] text-[14px] font-medium text-white shadow-[0_6px_16px_rgba(0,122,255,0.28)] transition-all active:scale-[0.98] active:opacity-80"
+            className="h-10 w-full rounded-full bg-[#007AFF] text-[14px] font-medium text-white shadow-[0_6px_16px_rgba(0,122,255,0.28)] transition-all active:scale-[0.98] active:opacity-80"
           >
-            重试
+            <span className="inline-flex items-center justify-center gap-1.5">
+              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+              重试
+            </span>
           </button>
         ) : null}
         {state.phase === 'fallback' ? (
@@ -157,8 +174,8 @@ export function ApkUpdateProgressCard({
             好
           </button>
         ) : null}
-        {/* downloading 中途允许先收起（下载在后台继续，通知栏有进度） */}
-        {downloading && onClose ? (
+        {/* downloading/preparing 中途允许先收起（下载在后台继续，通知栏有进度） */}
+        {(downloading || state.phase === 'preparing') && onClose ? (
           <button
             type="button"
             onClick={onClose}
