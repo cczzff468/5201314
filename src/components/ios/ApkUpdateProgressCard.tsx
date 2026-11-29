@@ -1,9 +1,11 @@
 'use client';
 
 /**
- * v2.4.4 APK 更新进度卡（机主需求：「立即更新」点了要有进度弹窗）：
- * 与 startApkUpdate 的 ApkUpdateState 一一对应——准备中/下载中（真实百分比进度条）/
- * 等安装授权/完成/旧版回退指引。设置 › APP 更新页（全屏弹窗）与开机更新弹窗共用。
+ * v2.4.43 APK 更新进度卡全面重做（机主令「下载弹窗 UI 太丑」→ 参考 iOS 系统更新）：
+ * 居中竖排布局——顶部 App 图标 → 主文案「正在下载 Cove 新版本」→ 大号百分比数字 →
+ * 圆润进度条（真实百分比填充，非干瘪的「已下载 7.3MB」）→ 一行小字 MB 数 → 阶段性按钮。
+ * 与 startApkUpdate 的 ApkUpdateState 一一对应；设置 › APP 更新页（全屏弹窗）与
+ * 开机更新弹窗共用（AppUpdateDialog 提供毛玻璃卡片容器，本组件是卡内内容）。
  */
 
 import { CheckCircle2, Loader2, ShieldAlert, Download, AlertTriangle } from 'lucide-react';
@@ -24,61 +26,94 @@ export function ApkUpdateProgressCard({
 }) {
   const [copied, setCopied] = useState(false);
   const indeterminate = state.percent < 0;
+  const downloading = state.phase === 'downloading';
 
   return (
-    <div className="w-full space-y-3 text-left" role="status" aria-live="polite">
-      {/* 标题行：阶段图标 + 主文案 */}
-      <div className="flex items-center gap-2.5">
-        {state.phase === 'preparing' || state.phase === 'downloading' ? (
-          <Loader2 className="h-5 w-5 shrink-0 animate-spin text-[#34C759]" aria-hidden="true" />
+    <div className="w-full text-center" role="status" aria-live="polite">
+      {/* 顶部：系统图标（下载中转圈进度环 / 完成打勾 / 其余阶段图标） */}
+      <div className="mx-auto flex h-[52px] w-[52px] items-center justify-center">
+        {state.phase === 'preparing' || downloading ? (
+          <div className="relative flex h-[52px] w-[52px] items-center justify-center">
+            {/* 环形进度（有百分比时按比例描边；不确定进度整体旋转） */}
+            <svg viewBox="0 0 44 44" className="absolute inset-0 h-full w-full" aria-hidden="true">
+              <circle cx="22" cy="22" r="19" fill="none" stroke="currentColor" strokeWidth="3.4" className="text-black/[0.08] dark:text-white/[0.12]" />
+              <circle
+                cx="22"
+                cy="22"
+                r="19"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="3.4"
+                strokeLinecap="round"
+                className="text-[#007AFF] transition-[stroke-dashoffset] duration-300 ease-out"
+                strokeDasharray={2 * Math.PI * 19}
+                strokeDashoffset={indeterminate ? 2 * Math.PI * 19 * 0.68 : 2 * Math.PI * 19 * (1 - Math.max(0.02, state.percent / 100))}
+                transform="rotate(-90 22 22)"
+                {...(indeterminate ? { style: { animation: 'apk-spin 1.1s linear infinite', transformOrigin: 'center' } } : {})}
+              />
+            </svg>
+            <span className="relative text-[13px] font-semibold tabular-nums text-[#007AFF]">
+              {indeterminate ? <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" /> : `${state.percent}%`}
+            </span>
+          </div>
         ) : state.phase === 'done' ? (
-          <CheckCircle2 className="h-5 w-5 shrink-0 text-[#34C759]" aria-hidden="true" />
+          <CheckCircle2 className="h-[46px] w-[46px] text-[#34C759]" strokeWidth={1.6} aria-hidden="true" />
         ) : state.phase === 'need-permission' ? (
-          <ShieldAlert className="h-5 w-5 shrink-0 text-amber-500" aria-hidden="true" />
+          <ShieldAlert className="h-[46px] w-[46px] text-amber-500" strokeWidth={1.6} aria-hidden="true" />
         ) : (
-          <AlertTriangle className="h-5 w-5 shrink-0 text-amber-500" aria-hidden="true" />
+          <AlertTriangle className="h-[46px] w-[46px] text-amber-500" strokeWidth={1.6} aria-hidden="true" />
         )}
-        <p className="min-w-0 flex-1 text-[14px] font-medium leading-snug">
-          {state.phase === 'preparing' && '正在发起下载…'}
-          {state.phase === 'downloading' && (indeterminate ? '正在下载更新包…' : `正在下载 ${state.percent}%`)}
-          {state.phase === 'need-permission' && '等待「安装未知应用」授权'}
-          {state.phase === 'done' && '下载完成'}
-          {state.phase === 'fallback' && '已转系统下载通道'}
-          {state.phase === 'error' && '下载失败'}
-        </p>
-        {state.phase === 'downloading' ? (
-          <span className="shrink-0 text-[12px] tabular-nums text-muted-foreground">
-            {indeterminate ? '' : `${state.percent}%`}
-          </span>
-        ) : null}
       </div>
 
-      {/* 进度条（downloading 且有百分比时） */}
-      {state.phase === 'downloading' && !indeterminate ? (
+      {/* 主文案（机主指定：下载中固定为「正在下载 Cove 新版本」） */}
+      <p className="mt-3 text-[16px] font-semibold leading-snug">
+        {state.phase === 'preparing' && '正在准备下载…'}
+        {downloading && '正在下载 Cove 新版本'}
+        {state.phase === 'need-permission' && '等待「安装未知应用」授权'}
+        {state.phase === 'done' && '下载完成'}
+        {state.phase === 'fallback' && '已转系统下载通道'}
+        {state.phase === 'error' && '下载失败'}
+      </p>
+
+      {/* 圆润进度条（下载中必有——大号百分比 + 圆角胶囊轨道） */}
+      {downloading ? (
         <div
-          className="h-2 w-full overflow-hidden rounded-full bg-black/10 dark:bg-white/10"
+          className="mt-3.5"
           role="progressbar"
-          aria-valuenow={state.percent}
+          aria-valuenow={Math.max(0, state.percent)}
           aria-valuemin={0}
           aria-valuemax={100}
+          aria-label="下载进度"
         >
-          <div
-            className="h-full rounded-full bg-[#34C759] transition-[width] duration-300"
-            style={{ width: `${Math.max(2, state.percent)}%` }}
-          />
+          <div className="h-[10px] w-full overflow-hidden rounded-full bg-black/[0.07] dark:bg-white/[0.12]">
+            {indeterminate ? (
+              /* 不确定进度：来回滑动的胶囊光段（Android 同款 indeterminate） */
+              <div className="relative h-full w-full overflow-hidden rounded-full">
+                <div
+                  className="absolute inset-y-0 w-[38%] rounded-full bg-[#007AFF]"
+                  style={{ animation: 'apk-indet 1.35s ease-in-out infinite' }}
+                />
+              </div>
+            ) : (
+              <div
+                className="h-full rounded-full bg-[#007AFF] transition-[width] duration-300 ease-out"
+                style={{ width: `${Math.max(2, state.percent)}%` }}
+              />
+            )}
+          </div>
         </div>
       ) : null}
 
-      {/* 副文案（通道说明 / MB 数字 / 指引） */}
-      <p className="text-[12px] leading-relaxed text-muted-foreground">{state.note}</p>
+      {/* 副文案（MB 数字 / 通道说明 / 指引）——一行浅灰小字 */}
+      <p className="mt-2.5 text-[12px] leading-relaxed text-muted-foreground">{state.note}</p>
 
-      {/* 操作行 */}
-      <div className="flex items-center gap-2">
+      {/* 操作行（居中排布） */}
+      <div className="mt-4 flex items-center justify-center gap-2.5">
         {state.phase === 'need-permission' && onRetry ? (
           <button
             type="button"
             onClick={onRetry}
-            className="h-9 flex-1 rounded-full bg-[#34C759] text-[13.5px] font-medium text-white transition-opacity active:opacity-70"
+            className="h-10 flex-1 rounded-full bg-[#007AFF] text-[14px] font-medium text-white shadow-[0_6px_16px_rgba(0,122,255,0.28)] transition-all active:scale-[0.98] active:opacity-80"
           >
             已允许，重试下载
           </button>
@@ -87,47 +122,47 @@ export function ApkUpdateProgressCard({
           <button
             type="button"
             onClick={onRetry}
-            className="h-9 flex-1 rounded-full bg-[#34C759] text-[13.5px] font-medium text-white transition-opacity active:opacity-70"
+            className="h-10 flex-1 rounded-full bg-[#007AFF] text-[14px] font-medium text-white shadow-[0_6px_16px_rgba(0,122,255,0.28)] transition-all active:scale-[0.98] active:opacity-80"
           >
             重试
           </button>
         ) : null}
         {state.phase === 'fallback' ? (
-          <button
-            type="button"
-            onClick={() => void copyApkLink(setCopied, 8000)}
-            className="h-9 flex-1 rounded-full border border-black/10 text-[13px] font-medium text-foreground/75 transition-colors active:bg-muted/50 dark:border-white/15"
-          >
-            {copied ? '✓ 直链已复制' : '复制下载直链'}
-          </button>
-        ) : null}
-        {state.phase === 'fallback' ? (
-          <button
-            type="button"
-            onClick={onRetry}
-            className="h-9 flex-1 rounded-full border border-black/10 text-[13px] font-medium text-foreground/75 transition-colors active:bg-muted/50 dark:border-white/15"
-          >
-            <span className="inline-flex items-center gap-1.5">
-              <Download className="h-3.5 w-3.5" aria-hidden="true" />
-              再试一次
-            </span>
-          </button>
+          <>
+            <button
+              type="button"
+              onClick={() => void copyApkLink(setCopied, 8000)}
+              className="h-10 flex-1 rounded-full border border-black/10 text-[13.5px] font-medium text-foreground/75 transition-colors active:bg-muted/50 dark:border-white/15"
+            >
+              {copied ? '✓ 直链已复制' : '复制下载直链'}
+            </button>
+            <button
+              type="button"
+              onClick={onRetry}
+              className="h-10 flex-1 rounded-full border border-black/10 text-[13.5px] font-medium text-foreground/75 transition-colors active:bg-muted/50 dark:border-white/15"
+            >
+              <span className="inline-flex items-center justify-center gap-1.5">
+                <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                再试一次
+              </span>
+            </button>
+          </>
         ) : null}
         {state.phase === 'done' && onClose ? (
           <button
             type="button"
             onClick={onClose}
-            className="h-9 w-full rounded-full border border-black/10 text-[13px] font-medium text-foreground/75 transition-colors active:bg-muted/50 dark:border-white/15"
+            className="h-10 w-full rounded-full bg-[#007AFF] text-[14px] font-medium text-white shadow-[0_6px_16px_rgba(0,122,255,0.28)] transition-all active:scale-[0.98] active:opacity-80"
           >
             好
           </button>
         ) : null}
         {/* downloading 中途允许先收起（下载在后台继续，通知栏有进度） */}
-        {state.phase === 'downloading' && onClose ? (
+        {downloading && onClose ? (
           <button
             type="button"
             onClick={onClose}
-            className="h-8 w-full text-[12.5px] text-muted-foreground active:opacity-60"
+            className="h-9 w-full text-[13px] font-medium text-muted-foreground transition-opacity active:opacity-60"
           >
             先在后台下着，稍后再装
           </button>

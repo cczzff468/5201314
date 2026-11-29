@@ -7,9 +7,9 @@
  * app-update.check(false)——有新版且 APK 在位 → promptOpen；锁屏时先不出场，
  * 解锁后再弹（弹的是「系统更新」，不该压在锁屏下面看不见）。
  *
- * 形态：iOS 系统更新 alert 风格——半透明遮罩 + 居中毛玻璃卡片：
- *  APP 图标 + 「发现新版本 vX.X.X」+ 本版更新点（滚动区）+ APK 体积 +
- *  「下次再说」（灰）/「立即更新」（绿，主按钮）。
+ * 形态（v2.4.43 机主令「参考 iOS 系统更新」重构）：居中毛玻璃 Liquid Glass 卡片（圆角
+ *  24px）——顶部默认系统图标 + 标题 + 更新点 + 按钮组；点「立即更新」后卡内切换
+ *  ApkUpdateProgressCard（环形百分比 + 圆润进度条）。
  * 立即更新：原生壳里走 launchApkDownload（iframe intent 拉起浏览器 + 复制直链兜底，
  * 主页面绝不跳走）；浏览器里直接触发 APK 下载。两者都把指纹记为已见过。
  * 30s 无操作自动收起（同口径写 seen，本版本不再骚扰）。
@@ -18,7 +18,6 @@
  */
 
 import { useEffect, useRef, useState } from 'react';
-import { Sparkles } from 'lucide-react';
 import { useAppUpdate } from '@/lib/ios/app-update';
 import { startApkUpdate, type ApkUpdateState } from '@/lib/ios/apk-download';
 import { ApkUpdateProgressCard } from '@/components/ios/ApkUpdateProgressCard';
@@ -97,10 +96,16 @@ export default function AppUpdateDialog() {
       aria-modal="true"
       aria-label="发现新版本"
     >
-      <div className="w-full max-w-[300px] rounded-[22px] border border-border/60 bg-card/95 p-5 text-center shadow-[0_20px_50px_-12px_rgba(0,0,0,0.45)] backdrop-blur-xl">
-        {/* APP 图标 + 标题 */}
-        <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-[16px] bg-gradient-to-br from-[#34C759] to-[#248A3D] shadow-[0_8px_20px_-6px_rgba(52,199,89,0.6)]">
-          <Sparkles className="h-7 w-7 text-white" aria-hidden="true" />
+      {/* v2.4.43 毛玻璃 Liquid Glass 卡片：圆角 24px + 半透明白 + blur(30px) 饱和提升 +
+          发丝白描边 + 柔和投影（机主令「参考 iOS 系统更新的居中毛玻璃弹窗卡片」） */}
+      <div className="w-full max-w-[300px] rounded-[24px] border border-white/50 bg-white/75 p-5 text-center shadow-[0_24px_60px_-12px_rgba(0,0,0,0.35),inset_0_1px_0_rgba(255,255,255,0.6)] backdrop-blur-2xl dark:border-white/[0.12] dark:bg-[#1C1E23]/85">
+        {/* 顶部默认系统图标（Cove App 图标） */}
+        <div
+          className="mx-auto flex h-14 w-14 items-center justify-center overflow-hidden rounded-[16px] bg-gradient-to-br from-[#34C759] to-[#248A3D] shadow-[0_8px_20px_-6px_rgba(52,199,89,0.55)]"
+          aria-hidden="true"
+        >
+          {/* eslint-disable-next-line @next/next/no-img-element -- 静态 App 图标（无 next/image 优化收益） */}
+          <img src="/icons/appstore.png" alt="" className="h-full w-full object-cover" />
         </div>
         <p className="mt-3 text-[16px] font-semibold leading-6">发现新版本</p>
         <p className="mt-0.5 text-[12.5px] text-muted-foreground">
@@ -124,7 +129,7 @@ export default function AppUpdateDialog() {
         )}
         <p className="mt-2 text-[10.5px] text-muted-foreground/70">覆盖安装、数据不丢 · 完整版本历史见 设置 › APP 更新</p>
 
-        {/* 按钮：v2.4.4 下载中展示进度卡（百分比进度条 + 阶段指引 + 重试） */}
+        {/* 按钮：v2.4.43 下载中展示毛玻璃进度卡（环形百分比 + 圆润进度条 + 阶段指引 + 重试） */}
         {launched && dl ? (
           <div className="mt-4">
             <ApkUpdateProgressCard state={dl} onRetry={doUpdate} onClose={closeNow} />
@@ -146,7 +151,7 @@ export default function AppUpdateDialog() {
               type="button"
               data-testid="appupdate-dialog-btn"
               onClick={doUpdate}
-              className="h-10 flex-1 rounded-full bg-[#34C759] text-[14px] font-medium text-white transition-opacity active:opacity-70"
+              className="h-10 flex-1 rounded-full bg-[#007AFF] text-[14px] font-medium text-white shadow-[0_6px_16px_rgba(0,122,255,0.28)] transition-all active:scale-[0.98] active:opacity-80"
             >
               立即更新
             </button>

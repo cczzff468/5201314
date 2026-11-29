@@ -31,6 +31,13 @@ public class BootReceiver extends BroadcastReceiver {
                 MainActivity.restoreIconFromPrefs(ctx);
             } catch (Throwable ignored) {
             }
+            // v2.4.43（机主令「下载后不清理旧安装包」根修）：覆盖安装完成 = 刚下载的
+            // 更新包已被系统消费完毕，Download 目录里的 AI-Phone-Update-*.apk /
+            // AI-Phone.apk 全部彻底无用——静默删干净，本地存储零堆积
+            try {
+                NativePerceptionPlugin.cleanupUpdateApks(ctx, null);
+            } catch (Throwable ignored) {
+            }
             return;
         }
         if (!Intent.ACTION_BOOT_COMPLETED.equals(intent.getAction())) return;

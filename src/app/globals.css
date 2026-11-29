@@ -1174,6 +1174,25 @@
  *   - 尾巴：宿主用 TAIL_CLIP_LEFT/RIGHT 弯钩剪影（仅组尾一条），颜色随气泡底色。
  * ------------------------------------------------------------------------- */
 
+/* ---------------- v2.4.43 APK 更新进度卡关键帧（ApkUpdateProgressCard） ----------------
+   环形进度不确定态旋转 / 胶囊轨道内来回滑动的 indeterminate 光段（Android 同款语义） */
+@keyframes apk-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes apk-indet {
+  0% {
+    left: -40%;
+  }
+  55% {
+    left: 102%;
+  }
+  100% {
+    left: 102%;
+  }
+}
+
 /* iMessage 聊天页底色 + 对方尾巴用色变量（v2.4.42：底色提亮为 iOS 信息真实纯白 #FFFFFF——
    与机主指定的极浅气泡 rgba(235,235,235,0.9) 拉开可见对比，气泡与尾巴清晰可辨；
    深色 #050507 + 尾巴 #262628 随气泡底色走） */
@@ -1925,6 +1944,25 @@ html[data-app-native] [data-safe-inset] {
    干扰；状态栏基调探针采到的是真实媒体像素（天空色/背景图），图标明暗随之。 */
 html[data-app-native] [data-bleed-full] [data-safe-inset] {
   top: 0px !important;
+}
+/* ---------------- v2.4.43（机主令：APK 刘海白边彻底根除） ----------------
+   根因：AppWindow 出血根（data-bleed）把 App 底色铺到挖孔条带，但内容层（data-safe-inset）
+   仍从 --app-sat-eff 起——顶部条带是 App 底色的【平涂】，而下方 App 自带的毛玻璃导航栏
+   （bg-background/80 + backdrop-blur）是【磨砂】——半透明导航栏把壁纸/壁纸蓝透进来，
+   平涂条带与磨砂栏颜色永不相等，接缝就是机主截图里那条极难看的白边。
+   修法（机主规格「容器背景色延伸覆盖上去，填满刘海区域」）：新壳里 App 内容层顶部
+   直接顶到物理屏 y=0——App 自己的毛玻璃导航栏从 y=0 铺起（其 pt-[54px] 状态栏预留
+   顺带覆盖挖孔区），磨砂从物理屏顶逐像素连续，白边类型性消失。仅新壳
+   （data-shell-fullscreen）生效；旧壳/浏览器不受影响（sat=0 本就无边可谈）。 */
+html[data-app-native][data-shell-fullscreen] [data-safe-inset] {
+  top: 0px !important;
+}
+/* v2.4.43 配套：html/body 保底——最外层零 margin + 一律带底色（APK 压黑，浏览器走主题底），
+   任何未绘制区域露出的都是底色而绝非物质白 */
+html,
+body {
+  margin: 0;
+  padding: 0;
 }
 /* full-bleed App 内部自管顶部避让的统一挂点：类名元素在自身 pt 基础上加回有效安全区
    （拾光小屋 TopBar 等；仅 [data-bleed-full] 容器内生效——couple-space 内嵌同组件不受影响） */

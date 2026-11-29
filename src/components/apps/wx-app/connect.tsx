@@ -65,8 +65,8 @@ const QR_STATUS_TEXT: Record<WxQrStatus, string> = {
   binded_redirect: '这个微信号已连到其它环境，先在那边解绑',
 };
 
-/** 云端同步失败 · 卡顶一行浅灰小字（v25 中性化）：暗红 6px 圆点 + 灰字「点击查看」；
- *  上报与打开详情口径与旧 InlineErrorChip 完全一致（点击进全局错误中心弹窗） */
+/** 云端同步失败 · 卡顶一行极小灰字（v2.4.43 机主规格：极小灰色文字放卡片最上方，
+ *  暗红小圆点仅作点缀）；上报与打开详情口径与旧 InlineErrorChip 完全一致（点击进全局错误中心弹窗） */
 function SyncFailLine({ msg, scope }: { msg: string; scope: string }) {
   const openError = useErrorCenter((s) => s.openError);
   const openList = useErrorCenter((s) => s.openList);
@@ -83,13 +83,25 @@ function SyncFailLine({ msg, scope }: { msg: string; scope: string }) {
         if (id) openError(id);
         else openList();
       }}
-      className="flex w-full items-center gap-1.5 px-4 pt-3.5 text-left active:opacity-60"
+      className="flex w-full items-center gap-1.5 px-4 pt-3 text-left active:opacity-60"
     >
-      <span className="inline-block h-[6px] w-[6px] shrink-0 rounded-full bg-[#B94A4A]" aria-hidden="true" />
-      <span className="min-w-0 shrink text-[11.5px] text-zinc-500 dark:text-zinc-400">云端同步失败 · 点击查看</span>
+      <span className="inline-block h-[5px] w-[5px] shrink-0 rounded-full bg-[#B94A4A]" aria-hidden="true" />
+      <span className="min-w-0 shrink text-[10.5px] leading-[1.4] text-zinc-400 dark:text-zinc-500">云端同步失败 · 点击查看</span>
     </button>
   );
 }
+
+/** v2.4.43（机主令「悬浮卡片设计」）接入页统一卡片样式：纯白底 + 16px 圆角 +
+ *  极微弱阴影（0 2px 10px rgba(0,0,0,0.03)）——浮在页面白底上，无描边无毛玻璃 */
+const CARD_CLS =
+  'rounded-[16px] bg-white shadow-[0_2px_10px_rgba(0,0,0,0.03)] dark:bg-[#1C1E23] dark:shadow-[0_2px_10px_rgba(0,0,0,0.25)]';
+/** v2.4.43 「已接入」极简绿色小圆点 + 绿字（替代黑底白字胶囊） */
+const CONNECTED_BADGE = (
+  <span className="flex shrink-0 items-center gap-1 text-[11.5px] font-medium text-[#34C759]">
+    <span className="inline-block h-[6px] w-[6px] rounded-full bg-[#34C759]" aria-hidden="true" />
+    已接入
+  </span>
+);
 
 /** 角色选择列表（弹窗/底部弹层用）：头像左 + 名字右横排，选中行中性高亮（v25 去微信绿）——
  *  用户定调「不要头像名字上下，要头像名字左右的」 */
@@ -146,7 +158,7 @@ function Fold({
   defaultOpen?: boolean;
 }) {
   return (
-    <Collapsible defaultOpen={defaultOpen} className="rounded-[16px] bg-white/60 shadow-[0_4px_20px_rgba(17,24,39,0.04)] ring-1 ring-black/[0.05] backdrop-blur-2xl dark:bg-white/[0.07] dark:ring-white/[0.08]">
+    <Collapsible defaultOpen={defaultOpen} className="rounded-[16px] bg-white shadow-[0_2px_10px_rgba(0,0,0,0.03)] dark:bg-[#1C1E23] dark:shadow-[0_2px_10px_rgba(0,0,0,0.25)]">
       <CollapsibleTrigger
         data-testid={testid}
         className="group flex w-full items-center justify-between gap-3 px-4 py-3 text-left active:bg-black/[0.03] dark:active:bg-white/[0.05]"
@@ -323,7 +335,7 @@ export function WeixinConnectPage({
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-3 pb-10">
           {/* 云端未部署：一行提示 + 详情弹窗（v4 简约版；详情全在弹窗里） */}
           {cloudReady && !cloudDeployed ? (
-            <div data-testid="wx-ilink-cloud-banner" className="flex items-center gap-2 rounded-[16px] bg-white/60 px-4 py-2.5 ring-1 ring-black/[0.05] backdrop-blur-2xl dark:bg-white/[0.07] dark:ring-white/[0.08]">
+            <div data-testid="wx-ilink-cloud-banner" className="flex items-center gap-2 rounded-[16px] bg-white px-4 py-2.5 shadow-[0_2px_10px_rgba(0,0,0,0.03)] dark:bg-[#1C1E23] dark:shadow-[0_2px_10px_rgba(0,0,0,0.25)]">
               <span className="inline-block h-[6px] w-[6px] shrink-0 rounded-full bg-[#B94A4A]" aria-hidden="true" />
               <p className="min-w-0 flex-1 text-[12px] leading-[1.4] text-zinc-500 dark:text-zinc-400">
                 云端未部署：TA 暂不会在微信上回复
@@ -353,7 +365,7 @@ export function WeixinConnectPage({
           {lastAutoSync?.channel === 'wx' && lastAutoSync.ok ? (
             <p
               data-testid="wx-ilink-autosync"
-              className="flex items-start gap-1.5 rounded-[16px] bg-white/60 px-3.5 py-2 text-[12px] leading-[1.5] text-zinc-500 ring-1 ring-black/[0.05] backdrop-blur-2xl dark:bg-white/[0.07] dark:text-zinc-400 dark:ring-white/[0.08]"
+              className="flex items-start gap-1.5 rounded-[16px] bg-white px-3.5 py-2 text-[12px] leading-[1.5] text-zinc-500 shadow-[0_2px_10px_rgba(0,0,0,0.03)] dark:bg-[#1C1E23] dark:text-zinc-400 dark:shadow-[0_2px_10px_rgba(0,0,0,0.25)]"
             >
               <Cloud className="mt-[3px] h-[13px] w-[13px] shrink-0 text-zinc-400 dark:text-zinc-500" strokeWidth={2} aria-hidden="true" />
               <span className="min-w-0 break-words">
@@ -362,18 +374,17 @@ export function WeixinConnectPage({
             </p>
           ) : null}
 
-          {/* ===== 角色与连接一体卡（v25 整合）：上半角色信息，下半操作区，分隔线过渡 ===== */}
-          <div className="overflow-hidden rounded-[16px] bg-white/60 shadow-[0_4px_20px_rgba(17,24,39,0.04)] ring-1 ring-black/[0.05] backdrop-blur-2xl dark:bg-white/[0.07] dark:ring-white/[0.08]">
-            {/* 云端同步失败：卡顶一行浅灰小字 + 暗红圆点（详情进错误中心弹窗） */}
-            {lastAutoSync?.channel === 'wx' && !lastAutoSync.ok ? <SyncFailLine msg={lastAutoSync.msg} scope="sync-wx" /> : null}
+          {/* ===== v2.4.43 悬浮卡片重做（机主规格）：角色信息卡 / 操作列表卡 / 独立断开按钮 ===== */}
 
-            {/* 角色信息：头像 + 名字 + 已接入徽标（黑=已接入）+ Bot ID / 连接时间 */}
+          {/* 角色信息卡片：纯白悬浮卡——同步失败极小灰字置顶 + 头像/名字/绿点已接入 + Bot ID/连接时间 */}
+          <div className={CARD_CLS}>
+            {lastAutoSync?.channel === 'wx' && !lastAutoSync.ok ? <SyncFailLine msg={lastAutoSync.msg} scope="sync-wx" /> : null}
             <div className="flex items-center gap-3 px-4 py-4">
               <WxAvatar src={boundAvatar} alt={boundName} size={54} />
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
                   <span className="truncate text-[17px] font-medium leading-tight">{boundName || '未知角色'}</span>
-                  <span className="shrink-0 rounded-full bg-zinc-900 px-2 py-[2px] text-[10.5px] font-medium text-white dark:bg-white/90 dark:text-zinc-900">已接入</span>
+                  {CONNECTED_BADGE}
                 </div>
                 <p className="mt-1 text-[12px] text-black/40 dark:text-white/40">
                   Bot ID：{login.botId.slice(0, 8)}
@@ -382,53 +393,54 @@ export function WeixinConnectPage({
                 <p className="mt-0.5 text-[12px] text-black/40 dark:text-white/40">连接于 {new Date(login.connectedAt).toLocaleString()}</p>
               </div>
             </div>
-
-            {/* 操作区：测试连接 / 更换角色 / 断开接入 */}
-            <div className="divide-y divide-black/[0.05] border-t border-black/[0.05] dark:divide-white/[0.08] dark:border-white/[0.08]">
-              {/* 测试连接 */}
-              <div>
-                <div className="flex items-center justify-between gap-3 px-4 py-3">
-                  <span className="text-[15.5px] font-medium">测试连接</span>
-                  <button
-                    type="button"
-                    data-testid="wx-ilink-test"
-                    disabled={testing}
-                    onClick={() => void test()}
-                    className="flex h-[34px] shrink-0 items-center gap-1.5 rounded-full bg-white px-4 text-[13px] font-medium text-zinc-900 ring-1 ring-black/10 active:bg-white/80 disabled:opacity-60 dark:bg-white/10 dark:text-white dark:ring-white/15 dark:active:bg-white/20"
-                  >
-                    {testing ? <Loader2 className="h-4 w-4 animate-spin" strokeWidth={2} /> : null}
-                    {testing ? '测试中…' : '测试'}
-                  </button>
-                </div>
-                {lastTest && (
-                  <p className={`px-4 pb-3 text-[12.5px] leading-[1.45] ${lastTest.ok ? 'text-zinc-600 dark:text-zinc-300' : 'text-[#B94A4A]'}`}>{lastTest.msg}</p>
-                )}
-              </div>
-
-              {/* 更换角色：行入口 → 底部弹层选人（选中即 rebind，无需重新扫码） */}
-              <button
-                type="button"
-                onClick={() => setRebindOpen(true)}
-                className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left active:bg-black/[0.03] dark:active:bg-white/[0.05]"
-              >
-                <span className="text-[15.5px] font-medium">更换角色</span>
-                <span className="flex min-w-0 items-center gap-1">
-                  <span className="max-w-[140px] truncate text-[13px] text-black/40 dark:text-white/40">{boundName}</span>
-                  <ChevronRight className="h-[18px] w-[18px] shrink-0 text-black/25 dark:text-white/25" strokeWidth={2} aria-hidden="true" />
-                </span>
-              </button>
-
-              {/* 断开接入 → AlertDialog 确认弹窗（v4 弹窗化） */}
-              <button
-                type="button"
-                data-testid="wx-ilink-disconnect"
-                onClick={() => setOffDialog(true)}
-                className="flex w-full items-center justify-center gap-3 px-4 py-3 text-center text-[15.5px] font-medium text-zinc-500 active:bg-black/[0.03] active:text-[#B94A4A] dark:text-zinc-400 dark:active:bg-white/[0.05]"
-              >
-                断开接入
-              </button>
-            </div>
           </div>
+
+          {/* 操作列表卡片：测试连接（右侧纯蓝底白字圆形小胶囊）/ 更换角色（右侧灰色箭头 >） */}
+          <div className={`${CARD_CLS} divide-y divide-black/[0.05] dark:divide-white/[0.08]`}>
+            {/* 测试连接 */}
+            <div>
+              <div className="flex items-center justify-between gap-3 px-4 py-3.5">
+                <span className="text-[15.5px] font-medium">测试连接</span>
+                <button
+                  type="button"
+                  data-testid="wx-ilink-test"
+                  disabled={testing}
+                  onClick={() => void test()}
+                  className="flex h-[32px] shrink-0 items-center gap-1.5 rounded-full bg-[#007AFF] px-4 text-[13px] font-medium text-white shadow-[0_4px_12px_rgba(0,122,255,0.24)] transition-all active:scale-[0.97] active:opacity-85 disabled:opacity-60"
+                >
+                  {testing ? <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={2.4} /> : null}
+                  {testing ? '测试中…' : '测试'}
+                </button>
+              </div>
+              {lastTest && (
+                <p className={`px-4 pb-3 text-[12.5px] leading-[1.45] ${lastTest.ok ? 'text-zinc-600 dark:text-zinc-300' : 'text-[#B94A4A]'}`}>{lastTest.msg}</p>
+              )}
+            </div>
+
+            {/* 更换角色：行入口 → 底部弹层选人（选中即 rebind，无需重新扫码） */}
+            <button
+              type="button"
+              onClick={() => setRebindOpen(true)}
+              className="flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left active:bg-black/[0.03] dark:active:bg-white/[0.05]"
+            >
+              <span className="text-[15.5px] font-medium">更换角色</span>
+              <span className="flex min-w-0 items-center gap-1">
+                <span className="max-w-[140px] truncate text-[13px] text-black/40 dark:text-white/40">{boundName}</span>
+                <ChevronRight className="h-[18px] w-[18px] shrink-0 text-black/25 dark:text-white/25" strokeWidth={2} aria-hidden="true" />
+              </span>
+            </button>
+          </div>
+
+          {/* 断开接入（v2.4.43 机主规格）：单独拿出卡外，极简文字按钮，暗灰字、无任何
+              边框/底色，点击才变红；仍走 AlertDialog 二次确认 */}
+          <button
+            type="button"
+            data-testid="wx-ilink-disconnect"
+            onClick={() => setOffDialog(true)}
+            className="mx-auto block px-6 py-1 text-[14px] font-medium text-zinc-500 transition-colors active:text-[#B94A4A] dark:text-zinc-400"
+          >
+            断开接入
+          </button>
 
           {/* 说明收缩区（v5 精简：提示收敛为两行；v25 紧凑小字） */}
           <Fold title="说明" testid="wx-ilink-help-fold">
@@ -445,7 +457,7 @@ export function WeixinConnectPage({
           {cloudReady && cloudDeployed ? (
             <div
               data-testid="wx-ilink-cloud-banner"
-              className="flex items-center gap-2 rounded-[16px] bg-white/60 px-4 py-2.5 ring-1 ring-black/[0.05] backdrop-blur-2xl dark:bg-white/[0.07] dark:ring-white/[0.08]"
+              className="flex items-center gap-2 rounded-[16px] bg-white px-4 py-2.5 shadow-[0_2px_10px_rgba(0,0,0,0.03)] dark:bg-[#1C1E23] dark:shadow-[0_2px_10px_rgba(0,0,0,0.25)]"
             >
               <Cloud className="h-[14px] w-[14px] shrink-0 text-zinc-400 dark:text-zinc-500" strokeWidth={2} />
               <p className="text-[12.5px] font-medium leading-[1.4] text-zinc-600 dark:text-zinc-300">
@@ -455,7 +467,7 @@ export function WeixinConnectPage({
           ) : null}
 
           {/* 说明卡（v4 简约版：一句话 + 收缩展开完整接入说明；v25 中性玻璃卡） */}
-          <div className="rounded-[16px] bg-white/60 px-4 py-3.5 shadow-[0_4px_20px_rgba(17,24,39,0.04)] ring-1 ring-black/[0.05] backdrop-blur-2xl dark:bg-white/[0.07] dark:ring-white/[0.08]">
+          <div className="rounded-[16px] bg-white px-4 py-3.5 shadow-[0_2px_10px_rgba(0,0,0,0.03)] dark:bg-[#1C1E23] dark:shadow-[0_2px_10px_rgba(0,0,0,0.25)]">
             <div className="flex items-center gap-2">
               <Bot className="h-[18px] w-[18px] text-zinc-500 dark:text-zinc-400" strokeWidth={2} />
               <span className="text-[15px] font-semibold">把 TA 带到你的微信上</span>
@@ -487,7 +499,7 @@ export function WeixinConnectPage({
             /* ===== 未部署云端 → 阻断接入（一行 + 详情弹窗） ===== */
             <div
               data-testid="wx-ilink-cloud-block"
-              className="flex items-center gap-2 rounded-[16px] bg-white/60 px-4 py-3 ring-1 ring-black/[0.05] backdrop-blur-2xl dark:bg-white/[0.07] dark:ring-white/[0.08]"
+              className="flex items-center gap-2 rounded-[16px] bg-white px-4 py-3 shadow-[0_2px_10px_rgba(0,0,0,0.03)] dark:bg-[#1C1E23] dark:shadow-[0_2px_10px_rgba(0,0,0,0.25)]"
               role="alert"
             >
               <span className="inline-block h-[6px] w-[6px] shrink-0 rounded-full bg-[#B94A4A]" aria-hidden="true" />
@@ -518,7 +530,7 @@ export function WeixinConnectPage({
                 type="button"
                 data-testid="wx-ilink-role-entry"
                 onClick={() => setRoleSheetOpen(true)}
-                className="flex w-full items-center justify-between gap-3 rounded-[16px] bg-white/60 px-4 py-3.5 text-left shadow-[0_4px_20px_rgba(17,24,39,0.04)] ring-1 ring-black/[0.05] backdrop-blur-2xl active:bg-white/80 dark:bg-white/[0.07] dark:ring-white/[0.08] dark:active:bg-white/[0.1]"
+                className="flex w-full items-center justify-between gap-3 rounded-[16px] bg-white px-4 py-3.5 text-left shadow-[0_2px_10px_rgba(0,0,0,0.03)] transition-colors active:bg-black/[0.02] dark:bg-[#1C1E23] dark:shadow-[0_2px_10px_rgba(0,0,0,0.25)] dark:active:bg-white/[0.04]"
               >
                 <span className="min-w-0 flex-1">
                   <span className="block text-[15.5px] font-medium">步骤一 · 选择角色</span>
@@ -530,7 +542,7 @@ export function WeixinConnectPage({
               </button>
 
               {/* 步骤二：用微信号扫码接入 */}
-              <div className="rounded-[16px] bg-white/60 px-4 py-3.5 shadow-[0_4px_20px_rgba(17,24,39,0.04)] ring-1 ring-black/[0.05] backdrop-blur-2xl dark:bg-white/[0.07] dark:ring-white/[0.08]">
+              <div className="rounded-[16px] bg-white px-4 py-3.5 shadow-[0_2px_10px_rgba(0,0,0,0.03)] dark:bg-[#1C1E23] dark:shadow-[0_2px_10px_rgba(0,0,0,0.25)]">
                 <p className="text-[12.5px] font-semibold text-black/40 dark:text-white/40">步骤二 · 用微信号扫码</p>
                 {!picked ? (
                   <p className="mt-2 text-[13px] text-black/40 dark:text-white/40">先选一个角色，再获取二维码</p>

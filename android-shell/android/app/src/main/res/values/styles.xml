@@ -13,6 +13,19 @@
         <item name="windowActionBar">false</item>
         <item name="windowNoTitle">true</item>
         <item name="android:background">@null</item>
+        <!-- v2.4.43（机主令「刘海白边彻底干掉」）三重透明根修：
+             ① statusBarColor / navigationBarColor 透明——部分 ROM 的默认值是浅色实底，
+                edge-to-edge 下挖孔区会杀出一条白边（浏览器里没有、打包后才有）；
+             ② windowBackground 透明——AppCompat.DayNight 浅色主题默认白底窗口，
+                WebView 首帧未绘制/亚像素缝隙露出的不再是白色，而是机身黑
+                （capacitor android.backgroundColor=#000000）；
+             ③ windowDrawsSystemBarBackgrounds——确保系统条底色绘制路径走本主题的
+                透明值。MainActivity.onCreate 另有运行时 setStatusBarColor(TRANSPARENT)
+                双保险（applyStatusBarMode 每次重申）。 -->
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
         <!-- v2.4.9 全屏：主题层隐藏系统状态栏（冷启动第一帧起就生效，零闪现——
              MainActivity 运行时 WindowInsetsControllerCompat.hide(statusBars) 的兜底；
              API 35+ 上该项被忽略，运行时 hide() 依然生效）。时间/信号/电量由网页自绘
@@ -25,5 +38,8 @@
         <item name="android:background">@drawable/splash</item>
         <!-- v2.4.9 全屏：启动页期间系统状态栏也隐藏（与运行时一致的全屏体验） -->
         <item name="android:windowFullscreen">true</item>
+        <!-- v2.4.43：启动页同样透明系统条（从第一帧起就没有白边） -->
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>
 </resources>

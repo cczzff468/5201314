@@ -358,9 +358,10 @@ export function ChatPage({
   const wxCssKey = chatContactKey('wx', peer.id);
   const chatCustomCss = useSettings((s) => s.customCss.chats[wxCssKey]);
   // v73 聊天小窗：msgs 升级为「会话共享源镜像」——同会话双开（全屏 + 小窗）时实时互通。
-  // 初始化 = 磁盘 ∥ 共享源合并（见 wxSessionMsgs.init）；setMsgs 保持旧签名（值/函数式），
-  // 函数式改读共享源计算（任一侧的写入都立即对两侧生效），订阅把 commit 广播回本实例 state
-  const [msgs, setMsgsState] = useState<WxMsg[]>(() => wxSessionMsgs.init(peer.id));
+  // 初始化 = 磁盘 ∥ 共享源合并（见 wxSessionMsgs.init）；v2.4.43 起合并结果按 time
+  // 从旧到新严格排序（消息顺序错乱根修，与信息端/QQ 端同口径）；setMsgs 保持旧签名
+  // （值/函数式），函数式改读共享源计算（任一侧的写入都立即对两侧生效），订阅把 commit 广播回本实例 state
+  const [msgs, setMsgsState] = useState<WxMsg[]>(() => sortMsgsByTime(wxSessionMsgs.init(peer.id)));
   // v1.3 Shizuku：AI 使用技能时聊天界面正中的椭圆形胶囊浮层（start/finish 稳定引用，异步闭包里安全调用）
   const setMsgs = useCallback(
     (next: WxMsg[] | ((prev: WxMsg[]) => WxMsg[])) => {
@@ -446,7 +447,8 @@ export function ChatPage({
       setMsgs((prev) => {
         const seen = new Set(prev.map((m) => m.id));
         const add = loaded.filter((m) => !seen.has(m.id));
-        return add.length ? [...prev, ...add] : prev;
+        // v2.4.43：合并后按 time 严格排序（消息顺序错乱根修，与信息端同口径）
+        return add.length ? sortMsgsByTime([...prev, ...add]) : prev;
       });
     };
     window.addEventListener('chat-stream-sysline', h);
@@ -5390,20 +5392,19 @@ export function ChatPage({
                   >
                     {/* 气泡小尾巴：装扮纯色/七彩 = 微信原生小三角随色（用户指定不变）；
                         QQ 弯钩在 qq.tsx；毛玻璃/液态胶囊无尾巴；无装扮 = 原生绿/白三角。
-                        v2.4.40：iOS 主题新版尾巴 = 气泡 ::before 伪元素（.ios-bub-tail-* 类，
-                        颜色自动随气泡底，无需 span）；iOS 旧版尾巴 = 信息 App 旧版弯钩剪影
-                        （我方 #007AFF / 对方 bg-muted，组尾一条） */}
+                        v2.4.43（机主令）：尾巴垂直位置改 top:20px 头像中心对齐——多行文本
+                        气泡上下撑开时尾巴钉死原高度不随行数下滑（iOS 旧版弯钩剪影同步改） */}
                     {iosOld && !bvis.override && lastOfGroup ? (
                       m.role === 'me' ? (
                         <span
                           aria-hidden="true"
-                          className="sms-bub-tail-mine absolute -right-[6px] bottom-0 h-[18px] w-[14px] bg-[#007AFF]"
+                          className="sms-bub-tail-mine absolute -right-[6px] top-[20px] h-[18px] w-[14px] bg-[#007AFF]"
                           style={{ clipPath: TAIL_CLIP_RIGHT }}
                         />
                       ) : (
                         <span
                           aria-hidden="true"
-                          className="sms-bub-tail-theirs absolute -left-[6px] bottom-0 h-[18px] w-[14px] bg-muted"
+                          className="sms-bub-tail-theirs absolute -left-[6px] top-[20px] h-[18px] w-[14px] bg-muted"
                           style={{ clipPath: TAIL_CLIP_LEFT }}
                         />
                       )
@@ -5554,11 +5555,11 @@ export function ChatPage({
                 }`}
                 style={tvis.override ? tvis.style : undefined}
               >
-                {/* v2.4.40：iOS 旧版尾巴 = 信息旧版弯钩剪影；iOS 新版尾巴 = 伪元素（无 span） */}
+                {/* v2.4.43：尾巴改 top:20px 头像中心对齐（多行气泡不随行数下滑） */}
                 {iosOld && !tvis.override && (
                   <span
                     aria-hidden="true"
-                    className="absolute -left-[6px] bottom-0 h-[18px] w-[14px] bg-muted"
+                    className="absolute -left-[6px] top-[20px] h-[18px] w-[14px] bg-muted"
                     style={{ clipPath: TAIL_CLIP_LEFT }}
                   />
                 )}

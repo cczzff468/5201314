@@ -375,7 +375,10 @@ export function ChatPage({
   // 且前缀比全局多一级属性 → 特异性压制全局 CSS；不会泄漏到聊天页以外/其他联系人）
   const qqCssKey = chatContactKey('qq', peer.id);
   const chatCustomCss = useSettings((s) => s.customCss.chats[qqCssKey]);
-  const [msgs, setMsgs] = useState<QQMsg[]>(() => loadMsgs(peer.id));
+  const [msgs, setMsgs] = useState<QQMsg[]>(() => {
+    // v2.4.43（机主令「消息顺序错乱」根修）：渲染前一律按 time 从旧到新严格排序（稳定排序）
+    return sortMsgsByTime(loadMsgs(peer.id));
+  });
   // v1.3 Shizuku：AI 使用技能时聊天界面正中的椭圆形胶囊浮层（start/finish 稳定引用，异步闭包里安全调用）
   // 40-b 跨 App 环境感知：会话打开即预热（其他三个 App 最近原始消息 + 共同群近况），
   // 每轮 AI 回合开头再异步刷新一次；回合内同步读最近一次构建结果（systemFull 拼装是同步的）
@@ -444,7 +447,8 @@ export function ChatPage({
       setMsgs((prev) => {
         const seen = new Set(prev.map((m) => m.id));
         const add = loaded.filter((m) => !seen.has(m.id));
-        return add.length ? [...prev, ...add] : prev;
+        // v2.4.43：合并后按 time 严格排序（消息顺序错乱根修，与信息端同口径）
+        return add.length ? sortMsgsByTime([...prev, ...add]) : prev;
       });
     };
     window.addEventListener('chat-stream-sysline', h);
@@ -467,7 +471,8 @@ export function ChatPage({
           const fresh = loaded.find((x) => x.id === m.id);
           return fresh && m.kind === 'tool_status' && fresh.kind === 'tool_status' ? fresh : m;
         });
-        return add.length ? [...merged, ...add] : merged;
+        // v2.4.43：合并后按 time 严格排序（消息顺序错乱根修）
+        return add.length ? sortMsgsByTime([...merged, ...add]) : merged;
       });
     };
     window.addEventListener('tool-status-msgs', handler);
@@ -5159,36 +5164,30 @@ export function ChatPage({
                           : undefined
                       }
                     >
-                      {/* v2.4.40：iOS 新版尾巴 = 气泡 ::before 伪元素（.ios-bub-tail-* 类，颜色自动随气泡底，
-                          无需 span）；iOS 旧版尾巴 = 信息 App 旧版弯钩剪影（我方 #007AFF / 对方 bg-muted，
-                          组尾一条）；装扮尾巴（im/retro）不变 */}
+                      {/* v2.4.43（机主令）：尾巴垂直位置改 top:20px 头像中心对齐——多行文本
+                          气泡上下撑开时尾巴钉死原高度不随行数下滑；iOS 新版尾巴（伪元素）已删除仅留兼容 */}
                       {iosOld && !bvis.override && lastOfGroup && (
                         <span
                           aria-hidden="true"
-                          className={`absolute bottom-0 ${mine ? '-right-[6px]' : '-left-[6px]'} h-[18px] w-[14px] ${
+                          className={`absolute top-[20px] ${mine ? '-right-[6px]' : '-left-[6px]'} h-[18px] w-[14px] ${
                             mine ? 'bg-[#007AFF]' : 'bg-muted'
                           }`}
                           style={{ clipPath: mine ? TAIL_CLIP_RIGHT : TAIL_CLIP_LEFT }}
                         />
                       )}
-                      {/* 气泡小尾巴（第五十一轮，用户指定：QQ 换色/七彩气泡变成信息 App 同款）：
-                          装扮 solid/七彩 = 信息 App 同款底部弯钩剪影尾巴（14×18px，随 tailColor 上色，
-                          我方右侧/对方左侧，与头像底端对齐）；毛玻璃/液态胶囊无尾巴。
-                          第六十三轮（用户指定「古早气泡小尾巴放下面，跟七彩差不多」）：QQ 古早
-                          尾巴从顶部 beak 改为同款底部弯钩剪影（同几何同定位）；非自定义色时颜色
-                          走 .rt-beak-* 类（渐变对齐泡身底部色带 + 深色自适应；自定义色时
-                          tailColor 平色）。QQ 泡已去描边，定位无补偿 */}
+                      {/* 气泡小尾巴（第五十一轮：QQ 换色/七彩气泡 = 信息 App 同款；v2.4.43 机主令：
+                          垂直位置改 top:20px 头像中心对齐，多行文本气泡上下撑开时尾巴钉死原高度） */}
                       {bvis.tail === 'im' && (
                         <span
                           aria-hidden="true"
-                          className={`absolute bottom-0 ${mine ? '-right-[6px]' : '-left-[6px]'} h-[18px] w-[14px]`}
+                          className={`absolute top-[20px] ${mine ? '-right-[6px]' : '-left-[6px]'} h-[18px] w-[14px]`}
                           style={{ clipPath: mine ? TAIL_CLIP_RIGHT : TAIL_CLIP_LEFT, backgroundColor: bvis.tailColor }}
                         />
                       )}
                       {bvis.tail === 'retro' && (
                         <span
                           aria-hidden="true"
-                          className={`absolute bottom-0 ${mine ? '-right-[6px]' : '-left-[6px]'} h-[18px] w-[14px] ${
+                          className={`absolute top-[20px] ${mine ? '-right-[6px]' : '-left-[6px]'} h-[18px] w-[14px] ${
                             bvis.tailColor ? '' : mine ? 'rt-beak-mine' : 'rt-beak-theirs'
                           }`}
                           style={{
@@ -5385,28 +5384,27 @@ export function ChatPage({
                     : undefined
                 }
               >
-                {/* v2.4.40：iOS 旧版尾巴 = 信息旧版弯钩剪影；iOS 新版尾巴 = 伪元素（无 span） */}
+                {/* v2.4.43：尾巴改 top:20px 头像中心对齐（多行气泡不随行数下滑） */}
                 {iosOld && !tvis.override && (
                   <span
                     aria-hidden="true"
-                    className="absolute -left-[6px] bottom-0 h-[18px] w-[14px] bg-muted"
+                    className="absolute -left-[6px] top-[20px] h-[18px] w-[14px] bg-muted"
                     style={{ clipPath: TAIL_CLIP_LEFT }}
                   />
                 )}
                 {tvis.tail === 'im' && (
                   <span
                     aria-hidden="true"
-                    className="absolute -left-[6px] bottom-0 h-[18px] w-[14px]"
+                    className="absolute -left-[6px] top-[20px] h-[18px] w-[14px]"
                     style={{ clipPath: TAIL_CLIP_LEFT, backgroundColor: tvis.tailColor }}
                   />
                 )}
                 {tvis.tail === 'retro' && (
-                  /* 古早底部弯钩尾巴（第六十三轮，用户指定「放下面，跟七彩差不多」）：
-                     与文本气泡同款信息式剪影（14×18、凸 6px、贴底）；颜色走 .rt-beak-theirs
-                     类（深色自适应；自定义色时 tailColor 平色） */
+                  /* 古早弯钩尾巴（v2.4.43 起 top:20px 头像中心对齐）：
+                     颜色走 .rt-beak-theirs 类（深色自适应；自定义色时 tailColor 平色） */
                   <span
                     aria-hidden="true"
-                    className={`absolute bottom-0 -left-[6px] h-[18px] w-[14px] ${tvis.tailColor ? '' : 'rt-beak-theirs'}`}
+                    className={`absolute top-[20px] -left-[6px] h-[18px] w-[14px] ${tvis.tailColor ? '' : 'rt-beak-theirs'}`}
                     style={{ clipPath: TAIL_CLIP_LEFT, ...(tvis.tailColor ? { background: tvis.tailColor } : {}) }}
                   />
                 )}

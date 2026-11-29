@@ -160,7 +160,7 @@ export function AppUpdatePage({ onBack }: { onBack: () => void }) {
             data-testid="appupdate-download-btn"
             onClick={doUpdate}
             disabled={dl?.phase === 'downloading' || dl?.phase === 'preparing'}
-            className="block w-full rounded-full bg-[#34C759] py-2.5 text-center text-[14px] font-medium text-white transition-opacity active:opacity-70 disabled:opacity-60"
+            className="block w-full rounded-full bg-[#007AFF] py-2.5 text-center text-[14px] font-medium text-white shadow-[0_6px_16px_rgba(0,122,255,0.24)] transition-all active:scale-[0.98] active:opacity-85 disabled:opacity-60"
           >
             {dl?.phase === 'downloading' || dl?.phase === 'preparing'
               ? '正在下载（进度见弹窗）…'

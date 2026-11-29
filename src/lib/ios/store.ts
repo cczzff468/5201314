@@ -1217,7 +1217,7 @@ export const useSettings = create<SettingsState>((set, get) => ({
   },
 
   setIosChatVer: (app, ver) => {
-    if (app !== 'wx' && app !== 'qq') return; // 信息 App 的 ios 主题本身就是「新版本」，无双版本
+    if (app !== 'wx' && app !== 'qq') return; // v2.4.43：iOS 主题「新版」聊天页已全端删除，档位恒 old（此 setter 仅存档兼容）
     const cur = get().iosChatVer;
     const next = normalizeIosChatVerConfig({ ...cur, [app]: ver });
     set({ iosChatVer: next });

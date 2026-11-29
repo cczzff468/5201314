@@ -1219,10 +1219,13 @@ function ChatView({
   const draftWarnRef = useRef(0);
   /** 多行输入自适应增高：内容变化时重算高度（iMessage 胶囊随内容长高，清空回落单行） */
   const smsTaRef = useAutoTextareaRef(input, 110);
-  // 挂载时读本地记录；无记录（或被清空）则回落 initialMsgs
+  // 挂载时读本地记录；无记录（或被清空）则回落 initialMsgs。
+  // v2.4.43（机主令「消息顺序错乱」根修）：渲染前一律按 time 从旧到新严格排序——
+  // 落库边界插入/后台接力/历史脏档任何路径产生的乱序在展示层统一归位（稳定排序，
+  // 同时间戳保持原相对顺序）
   const [msgs, setMsgs] = useState<ChatMsg[]>(() => {
     const saved = loadMsgs(storageKey);
-    return saved && saved.length ? saved : initialMsgs;
+    return saved && saved.length ? sortMsgsByTime(saved) : initialMsgs;
   });
   /** 全局流式回复状态（请求由 chat-stream-store 发起并接收，退出聊天页/退出 App 不中断） */
   const sessionKey = `sms:${storageKey}`;
@@ -1269,7 +1272,8 @@ function ChatView({
       setMsgs((prev) => {
         const seen = new Set(prev.map((m) => m.id));
         const add = loaded.filter((m) => !seen.has(m.id));
-        return add.length ? [...prev, ...add] : prev;
+        // v2.4.43：合并后按 time 严格排序（同挂载时同口径）
+        return add.length ? sortMsgsByTime([...prev, ...add]) : prev;
       });
     };
     window.addEventListener('chat-stream-sysline', h);
@@ -1292,7 +1296,8 @@ function ChatView({
           const fresh = loaded.find((x) => x.id === m.id);
           return fresh && m.kind === 'tool_status' && fresh.kind === 'tool_status' ? fresh : m;
         });
-        return add.length ? [...merged, ...add] : merged;
+        // v2.4.43：合并后按 time 严格排序（同挂载时同口径）
+        return add.length ? sortMsgsByTime([...merged, ...add]) : merged;
       });
     };
     window.addEventListener('tool-status-msgs', handler);
@@ -1319,10 +1324,9 @@ function ChatView({
   const [themeOpen, setThemeOpen] = useState(false);
   /** 聊天气泡装扮配置（信息 App 独立槽位，与微信/QQ 隔离）：全部气泡（文本/语音/输入中指示器+尾巴）实时跟随 */
   const bubbleStyle = useSettings((s) => s.bubbleStyle);
-  /* v2.4.38（机主参考图）：iOS 主题 = 「新版本」iMessage 聊天界面——聊天页两套界面：
-     旧版（theme=default）保持现状不动；新版（theme=ios）= 浅灰 iMessage 底 + 悬浮玻璃
-     圆钮顶栏（返回带未读徽章/居中头像名字胶囊/视频）+ 蓝渐变我方气泡 + 浅灰对方气泡 +
-     组尾弯钩小尾巴（细节对齐参考图：非组尾不带头尾、组内上下角收紧）+ 玻璃胶囊输入栏 */
+  /* v2.4.43（机主令）：信息 App 的 iOS 主题（「新版本」iMessage 聊天界面）已删除——
+     normalizeBubbleStyle 载入即迁移回 default，此分支恒 false（代码保留仅作历史归档；
+     旧版（theme=default）= 原生信息界面，是唯一在场界面） */
   const iosTheme = isIosTheme(bubbleStyle, 'sms');
   /** 关系本地显示值（多账号关系感知）：保存后乐观更新（重进会话/切号后重读） */
   const [relationLocal, setRelationLocal] = useState<string | null>(null);
@@ -1529,9 +1533,10 @@ function ChatView({
       setMsgs((prev) => {
         const saved = loadMsgs(storageKey);
         if (!saved || saved.length === 0) return prev;
-        // 按 id 合并：本地消息优先，落盘新增的只会是 AI 回复
+        // 按 id 合并：本地消息优先，落盘新增的只会是 AI 回复；
+        // v2.4.43：合并后按 time 严格排序（同挂载时同口径，防落库边界插入顺序渗入 state）
         const ids = new Set(prev.map((m) => m.id));
-        return [...prev, ...saved.filter((m) => !ids.has(m.id))];
+        return sortMsgsByTime([...prev, ...saved.filter((m) => !ids.has(m.id))]);
       });
       clearChatStream(sessionKey);
     });
@@ -2270,6 +2275,10 @@ function ChatView({
     let deliveredAny = false; // 本轮是否已有分段消息排队投递（决定兜底文案）
     let batchStarted = false; // 是否已排过批（首批立即上屏，后续批按打字节奏先停顿）
     let msgIdx = 0; // 本轮已构建消息数（延续 aiMsgId 与 -N 后缀的 id 序列）
+    // v2.4.43（机主令「流式同轮后生成的短句必须排在先前句下面」）：本轮时间戳单调哨兵——
+    // 每个分段批的 baseTime 取 max(Date.now(), 上批末条 time + 1)，系统时钟回拨/同毫秒
+    // 多段也绝不产生逆序时间戳（buildReplyMsgs 批内自带 t+1 递增，跨批由这里拉平）
+    let lastSegTime = 0;
     // [语音通话] 标记本轮是否出现过（组件级 ref，开回合时重置；buildReplyMsgs 解析到标记时置位）
     wantCallSeenRef.current = false;
 
@@ -2297,7 +2306,10 @@ function ChatView({
       const { send, carry } = splitUnfinishedPhotoTag(merged);
       photoCarryRef.current = carry;
       if (!send) return;
-      const { msgs: built, nextIdx } = buildReplyMsgs(send, false, Date.now(), aiId, msgIdx);
+      // v2.4.43：单调时间哨兵——后生成的分段 baseTime 恒大于先前批末条，排序后必在其下
+      const segBase = Math.max(Date.now(), lastSegTime + 1);
+      const { msgs: built, nextIdx } = buildReplyMsgs(send, false, segBase, aiId, msgIdx);
+      if (built.length > 0) lastSegTime = Math.max(...built.map((x) => x.time));
       msgIdx = nextIdx;
       if (built.length === 0) return;
       deliveredAny = true;
@@ -2392,7 +2404,9 @@ function ChatView({
         }
         // 多条模式：流中分段已通过 onSegment 逐条排队投递上屏（边接收边逐条显示），
         // 这里只处理剩余的最后一条（N 条上限的第 N 条）；单条模式：整条回复在此按旧管线落盘
-        const { msgs: built } = buildReplyMsgs(endText, replyCount <= 1, Date.now(), aiId, msgIdx);
+        // v2.4.43：收尾批同样走单调哨兵（流中已有分段时 baseTime 必大于其末条 time）
+        const finBase = Math.max(Date.now(), lastSegTime + 1);
+        const { msgs: built } = buildReplyMsgs(endText, replyCount <= 1, finBase, aiId, msgIdx);
         // 剩余为空且流中也没有任何分段/动作产出时不算有效回复 → 触发消息打红色 ! 徽标（不再落兜底占位文案）；
         // requestOnly（拉黑放行模式）正文已被丢弃，静默收尾不打标
         const finalBatch: ChatMsg[] =
@@ -4283,13 +4297,14 @@ function ChatView({
                       }`}
                       style={bvis.override ? bvis.style : undefined}
                     >
-                      {/* 气泡小尾巴：v2.4.40 起 iOS 主题（新版本）无装扮 = 气泡 ::before 伪元素尾巴
-                          （.ios-bub-tail-* 类，background:inherit 自动同色）；此处仅装扮（纯色/七彩随色，
-                          毛玻璃/液态胶囊 tail='none'）与旧版主题原生弯钩剪影保留独立 span */}
+                      {/* 气泡小尾巴：v2.4.43（机主令）尾巴垂直位置改挂【头像中心高度】——
+                          绝对定位 top:20px（约距顶 18~20px，与首行文字/头像中心对齐），
+                          多行文本气泡上下撑开时尾巴钉死原高度不随行数下滑；
+                          装扮（纯色/七彩随色，毛玻璃/液态胶囊 tail='none'）与默认主题弯钩剪影共用此定位 */}
                       {!mine && lastOfGroup && bvis.override && bvis.tail !== 'none' && (
                         <span
                           aria-hidden="true"
-                          className={`sms-bub-tail-theirs absolute -left-[6px] bottom-0 h-[18px] w-[14px] ${
+                          className={`sms-bub-tail-theirs absolute -left-[6px] top-[20px] h-[18px] w-[14px] ${
                             bvis.tailColor ? '' : 'bg-muted'
                           }`}
                           style={{
@@ -4301,7 +4316,7 @@ function ChatView({
                       {mine && lastOfGroup && bvis.override && bvis.tail !== 'none' && (
                         <span
                           aria-hidden="true"
-                          className={`sms-bub-tail-mine absolute -right-[6px] bottom-0 h-[18px] w-[14px] ${
+                          className={`sms-bub-tail-mine absolute -right-[6px] top-[20px] h-[18px] w-[14px] ${
                             bvis.tailColor ? '' : 'bg-[#007AFF]'
                           }`}
                           style={{
@@ -4310,18 +4325,18 @@ function ChatView({
                           }}
                         />
                       )}
-                      {/* 旧版主题（默认）原生尾巴：我方 iOS 蓝 / 对方 bg-muted 弯钩剪影（iOS 主题无装扮已改伪元素） */}
+                      {/* 默认主题原生尾巴（v2.4.43 同样改 top:20px 头像中心对齐）：我方 iOS 蓝 / 对方 bg-muted 弯钩剪影 */}
                       {!mine && lastOfGroup && !bvis.override && !iosTheme && (
                         <span
                           aria-hidden="true"
-                          className="sms-bub-tail-theirs absolute -left-[6px] bottom-0 h-[18px] w-[14px] bg-muted"
+                          className="sms-bub-tail-theirs absolute -left-[6px] top-[20px] h-[18px] w-[14px] bg-muted"
                           style={{ clipPath: TAIL_CLIP_LEFT }}
                         />
                       )}
                       {mine && lastOfGroup && !bvis.override && !iosTheme && (
                         <span
                           aria-hidden="true"
-                          className="sms-bub-tail-mine absolute -right-[6px] bottom-0 h-[18px] w-[14px] bg-[#007AFF]"
+                          className="sms-bub-tail-mine absolute -right-[6px] top-[20px] h-[18px] w-[14px] bg-[#007AFF]"
                           style={{ clipPath: TAIL_CLIP_RIGHT }}
                         />
                       )}
@@ -4424,11 +4439,11 @@ function ChatView({
               }`}
               style={tvis.override ? tvis.style : undefined}
             >
-              {/* 尾巴：装扮 = 弯钩剪影随色；旧版 = 原生 bg-muted 弯钩；iOS 主题 = 伪元素（无需 span） */}
+              {/* 尾巴（v2.4.43 top:20px 头像中心对齐）：装扮 = 弯钩剪影随色；默认 = 原生 bg-muted 弯钩 */}
               {tvis.tail !== 'none' && !iosTheme && (
               <span
                 aria-hidden="true"
-                className={`absolute -left-[6px] bottom-0 h-[18px] w-[14px] ${
+                className={`absolute -left-[6px] top-[20px] h-[18px] w-[14px] ${
                   tvis.override && tvis.tailColor ? '' : 'bg-muted'
                 }`}
                 style={{

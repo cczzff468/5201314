@@ -855,11 +855,8 @@ function ThemeContent({
   const appStyle: BubbleAppStyle = bubbleStyle[app] ?? { kind: 'default' };
   const curTheme: BubbleTheme = appStyle.theme ?? 'default';
   // 液态玻璃设置面板：液态主题，或微信/QQ 的 iOS 主题（铭件同液态玻璃语言——分类标签文字
-  // iOS 主题也要能改）；信息 App 不出（新版聊天页顶栏是固定 iMessage 样式，液态皮肤不适用）
+  // iOS 主题也要能改）；信息 App 不出（v2.4.43 起 iOS 主题已删，仅剩默认主题）
   const liquidOn = (curTheme === 'liquid' || (curTheme === 'ios' && app !== 'sms')) && THEMES_OF_APP[app].includes(curTheme);
-  const iosOn = curTheme === 'ios' && app !== 'sms';
-  const iosChatVer = useSettings((s) => s.iosChatVer[app]);
-  const setIosChatVer = useSettings((s) => s.setIosChatVer);
 
   return (
     <>
@@ -890,7 +887,7 @@ function ThemeContent({
                 onClick={() => {
                   if (!selected) {
                     setBubbleTheme(app, theme);
-                    onToast(theme === 'liquid' ? '已切换液态玻璃主题' : theme === 'retro' ? '已切换古早主题' : theme === 'ios' ? (app === 'sms' ? '已切换新版本界面' : '已切换 iOS 主题') : '已恢复默认主题');
+                    onToast(theme === 'liquid' ? '已切换液态玻璃主题' : theme === 'retro' ? '已切换古早主题' : theme === 'ios' ? '已切换 iOS 主题' : '已恢复默认主题');
                   }
                 }}
                 className={`w-full rounded-[18px] bg-white p-2 pb-1.5 text-left ring-1 transition-all duration-200 active:scale-[0.98] dark:bg-[#1C1E23] ${
@@ -929,67 +926,9 @@ function ThemeContent({
         </div>
       </div>
 
-      {/* 3. iOS 主题双版本（v2.4.39 机主令：微信/QQ 的 iOS 主题要有新旧两个版本，跟信息APP一样）：
-          新版 = iMessage 风聊天页（默认）；旧版 = 聊天页回退该 App 原生界面（主界面仍液态玻璃）。
-          仅选中 iOS 主题时出现 */}
-      <AnimatePresence initial={false}>
-        {iosOn && (
-          <motion.div
-            key="ios-ver"
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -6 }}
-            transition={{ duration: 0.26 }}
-            className="mt-4"
-          >
-            <SectionLabel accent={meta.accent}>聊天界面版本</SectionLabel>
-            <div className="mt-2.5 grid grid-cols-2 gap-3">
-              {([
-                { v: 'new' as const, name: '新版', desc: 'iMessage 风聊天界面（蓝灰气泡）' },
-                { v: 'old' as const, name: '旧版', desc: `${meta.name}原生聊天界面` },
-              ]).map(({ v, name, desc }) => {
-                const selected = iosChatVer === v;
-                return (
-                  <button
-                    key={v}
-                    type="button"
-                    data-testid={`ios-chat-ver-${v}`}
-                    aria-pressed={selected}
-                    onClick={() => {
-                      if (!selected) {
-                        setIosChatVer(app, v);
-                        onToast(v === 'new' ? '已切换新版聊天界面（iMessage 风）' : `已切换旧版聊天界面（${meta.name}原生）`);
-                      }
-                    }}
-                    className={`rounded-[16px] bg-white p-3 text-left ring-1 transition-all active:scale-[0.98] dark:bg-[#1C1E23] ${
-                      selected ? 'ring-2' : 'ring-black/[0.05] hover:ring-black/[0.12] dark:ring-white/[0.08] dark:hover:ring-white/[0.16]'
-                    }`}
-                    style={selected ? { ['--tw-ring-color' as string]: meta.accent, boxShadow: `0 6px 18px ${withAlpha(meta.accent, 0.13)}` } : { boxShadow: '0 2px 10px rgba(17,24,39,0.04)' }}
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="text-[13.5px] font-semibold leading-none text-black/85 dark:text-white/90" style={selected ? { color: meta.accent } : undefined}>
-                        {name}
-                      </span>
-                      {selected && (
-                        <span
-                          className="flex h-[15px] w-[15px] items-center justify-center rounded-full text-white"
-                          style={{ backgroundColor: meta.accent }}
-                        >
-                          <Check className="h-[9px] w-[9px]" strokeWidth={3.4} />
-                        </span>
-                      )}
-                    </div>
-                    <p className="mt-1.5 text-[11px] leading-[1.45] text-black/40 dark:text-white/40">{desc}</p>
-                  </button>
-                );
-              })}
-            </div>
-            <p className="mt-1.5 px-1 text-[11px] leading-tight text-black/35 dark:text-white/35">
-              主界面铭件两版均为液态玻璃风；仅聊天页界面不同。
-            </p>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      {/* 3. v2.4.43（机主令）：iOS 主题「新版」聊天界面（iMessage 风）已从信息 App 与微信/QQ
+          全部删除——iOS 主题聊天页恒为该 App 原生旧版界面（主界面铭件仍液态玻璃），
+          原「聊天界面版本」双选卡整体下线 */}
 
       {/* 4. 液态玻璃设置（收缩面板）：紧跟主题卡下方，选中液态玻璃或 iOS 主题时出现（iOS 主题
           铭件同液态玻璃语言——分类标签文字/顶栏名字/小组件同样新改，机主令「分类标签文字

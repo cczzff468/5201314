@@ -67,8 +67,8 @@ function fmtConnected(t: number): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
-/** 云端同步失败 · 卡顶一行浅灰小字（v25 中性化）：暗红 6px 圆点 + 灰字「点击查看」；
- *  上报与打开详情口径与旧 InlineErrorChip 完全一致（点击进全局错误中心弹窗） */
+/** 云端同步失败 · 卡顶一行极小灰字（v2.4.43 机主规格：极小灰色文字放卡片最上方，
+ *  暗红小圆点仅作点缀）；上报与打开详情口径与旧 InlineErrorChip 完全一致（点击进全局错误中心弹窗） */
 function SyncFailLine({ msg, scope }: { msg: string; scope: string }) {
   const openError = useErrorCenter((s) => s.openError);
   const openList = useErrorCenter((s) => s.openList);
@@ -85,13 +85,25 @@ function SyncFailLine({ msg, scope }: { msg: string; scope: string }) {
         if (id) openError(id);
         else openList();
       }}
-      className="flex w-full items-center gap-1.5 px-4 pt-3.5 text-left active:opacity-60"
+      className="flex w-full items-center gap-1.5 px-4 pt-3 text-left active:opacity-60"
     >
-      <span className="inline-block h-[6px] w-[6px] shrink-0 rounded-full bg-[#B94A4A]" aria-hidden="true" />
-      <span className="min-w-0 shrink text-[11.5px] text-zinc-500 dark:text-zinc-400">云端同步失败 · 点击查看</span>
+      <span className="inline-block h-[5px] w-[5px] shrink-0 rounded-full bg-[#B94A4A]" aria-hidden="true" />
+      <span className="min-w-0 shrink text-[10.5px] leading-[1.4] text-zinc-400 dark:text-zinc-500">云端同步失败 · 点击查看</span>
     </button>
   );
 }
+
+/** v2.4.43（机主令「悬浮卡片设计」）接入页统一卡片样式：纯白底 + 16px 圆角 +
+ *  极微弱阴影（0 2px 10px rgba(0,0,0,0.03)）——浮在页面白底上，无描边无毛玻璃 */
+const CARD_CLS =
+  'rounded-[16px] bg-white shadow-[0_2px_10px_rgba(0,0,0,0.03)] dark:bg-[#1C1E23] dark:shadow-[0_2px_10px_rgba(0,0,0,0.25)]';
+/** v2.4.43 「已接入」极简绿色小圆点 + 绿字（替代黑底白字胶囊） */
+const CONNECTED_BADGE = (
+  <span className="flex shrink-0 items-center gap-1 text-[11.5px] font-medium text-[#34C759]">
+    <span className="inline-block h-[6px] w-[6px] rounded-full bg-[#34C759]" aria-hidden="true" />
+    已接入
+  </span>
+);
 
 /** 角色选择列表（弹窗/底部弹层用）：头像左 + 名字右横排，选中行中性高亮（v25 去 QQ 蓝）——
  *  用户定调「不要头像名字上下，要头像名字左右的」 */
@@ -146,7 +158,7 @@ function Fold({
   testid?: string;
 }) {
   return (
-    <Collapsible className="rounded-[16px] bg-white/60 shadow-[0_4px_20px_rgba(17,24,39,0.04)] ring-1 ring-black/[0.05] backdrop-blur-2xl dark:bg-white/[0.07] dark:ring-white/[0.08]">
+    <Collapsible className="rounded-[16px] bg-white shadow-[0_2px_10px_rgba(0,0,0,0.03)] dark:bg-[#1C1E23] dark:shadow-[0_2px_10px_rgba(0,0,0,0.25)]">
       <CollapsibleTrigger
         data-testid={testid}
         className="group flex w-full items-center justify-between gap-3 px-4 py-3 text-left active:bg-black/[0.03] dark:active:bg-white/[0.05]"
@@ -179,7 +191,7 @@ function BannerLine({
   return (
     <div
       data-testid={testid}
-      className="flex items-center gap-2 rounded-[16px] bg-white/60 px-4 py-2.5 ring-1 ring-black/[0.05] backdrop-blur-2xl dark:bg-white/[0.07] dark:ring-white/[0.08]"
+      className="flex items-center gap-2 rounded-[16px] bg-white px-4 py-2.5 shadow-[0_2px_10px_rgba(0,0,0,0.03)] dark:bg-[#1C1E23] dark:shadow-[0_2px_10px_rgba(0,0,0,0.25)]"
     >
       {warn ? (
         <span className="inline-block h-[6px] w-[6px] shrink-0 rounded-full bg-[#B94A4A]" aria-hidden="true" />
@@ -413,7 +425,7 @@ export function QqConnectPage({
                 type="button"
                 data-testid="qq-bot-role-entry"
                 onClick={() => setRoleSheetOpen(true)}
-                className="mt-1 flex w-full items-center justify-between gap-3 rounded-[16px] bg-white/60 px-4 py-3.5 text-left shadow-[0_4px_20px_rgba(17,24,39,0.04)] ring-1 ring-black/[0.05] backdrop-blur-2xl active:bg-white/80 dark:bg-white/[0.07] dark:ring-white/[0.08] dark:active:bg-white/[0.1]"
+                className="mt-1 flex w-full items-center justify-between gap-3 rounded-[16px] bg-white px-4 py-3.5 text-left shadow-[0_2px_10px_rgba(0,0,0,0.03)] transition-colors active:bg-black/[0.02] dark:bg-[#1C1E23] dark:shadow-[0_2px_10px_rgba(0,0,0,0.25)] dark:active:bg-white/[0.04]"
               >
                 <span className="min-w-0 flex-1">
                   <span className="block text-[15px] font-medium">步骤一 · 选择角色</span>
@@ -423,7 +435,7 @@ export function QqConnectPage({
               </button>
             ) : (
               /* 已选角色行（步骤二期间常驻展示，点击可换） */
-              <div className="mt-1 flex items-center gap-3 rounded-[16px] bg-white/60 px-4 py-3 shadow-[0_4px_20px_rgba(17,24,39,0.04)] ring-1 ring-black/[0.05] backdrop-blur-2xl dark:bg-white/[0.07] dark:ring-white/[0.08]">
+              <div className="mt-1 flex items-center gap-3 rounded-[16px] bg-white px-4 py-3 shadow-[0_2px_10px_rgba(0,0,0,0.03)] dark:bg-[#1C1E23] dark:shadow-[0_2px_10px_rgba(0,0,0,0.25)]">
                 <QqAvatar src={avatarFor(picked, 'qq')} alt={displayNameOf(picked) || picked.name} size={40} />
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-[15px] font-medium leading-tight">{displayNameOf(picked) || picked.name}</p>
@@ -440,7 +452,7 @@ export function QqConnectPage({
             )}
 
             {/* ===== 段一 · 接入介绍卡（v15：按机主反馈顺序下移——步骤一在上，介绍在下） ===== */}
-            <div className="mt-1 rounded-[16px] bg-white/60 px-4 py-3.5 shadow-[0_4px_20px_rgba(17,24,39,0.04)] ring-1 ring-black/[0.05] backdrop-blur-2xl dark:bg-white/[0.07] dark:ring-white/[0.08]">
+            <div className="mt-1 rounded-[16px] bg-white px-4 py-3.5 shadow-[0_2px_10px_rgba(0,0,0,0.03)] dark:bg-[#1C1E23] dark:shadow-[0_2px_10px_rgba(0,0,0,0.25)]">
               <div className="flex items-center gap-3">
                 <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-black/[0.05] text-zinc-500 dark:bg-white/[0.08] dark:text-zinc-300" aria-hidden="true">
                   <Bot className="h-[22px] w-[22px]" strokeWidth={2} />
@@ -518,7 +530,7 @@ export function QqConnectPage({
 
             {addTab === 'scan' ? (
               /* 扫码连接 tab（v6 官方协议）：二维码 + 状态行 + 刷新 */
-              <div className="mt-2.5 rounded-[16px] bg-white/60 px-4 py-4 shadow-[0_4px_20px_rgba(17,24,39,0.04)] ring-1 ring-black/[0.05] backdrop-blur-2xl dark:bg-white/[0.07] dark:ring-white/[0.08]" data-testid="qq-bot-qr-card">
+              <div className="mt-2.5 rounded-[16px] bg-white px-4 py-4 shadow-[0_2px_10px_rgba(0,0,0,0.03)] dark:bg-[#1C1E23] dark:shadow-[0_2px_10px_rgba(0,0,0,0.25)]" data-testid="qq-bot-qr-card">
                 <p className="text-center text-[15px] font-medium text-black/85 dark:text-white/90">QQ 扫码连接</p>
                 {/* 二维码（白底码牌）：starting 无码转圈 / saving 盖半透明蒙层转圈 */}
                 <div
@@ -586,7 +598,7 @@ export function QqConnectPage({
               </div>
             ) : (
               /* 填写凭证 tab：一行去哪找 + AppID/AppSecret 输入 + 测试并接入（扫码 tab 下不显示凭证输入） */
-              <div className="mt-2.5 rounded-[16px] bg-white/60 px-4 py-4 shadow-[0_4px_20px_rgba(17,24,39,0.04)] ring-1 ring-black/[0.05] backdrop-blur-2xl dark:bg-white/[0.07] dark:ring-white/[0.08]">
+              <div className="mt-2.5 rounded-[16px] bg-white px-4 py-4 shadow-[0_2px_10px_rgba(0,0,0,0.03)] dark:bg-[#1C1E23] dark:shadow-[0_2px_10px_rgba(0,0,0,0.25)]">
                 <p className="text-[12px] leading-relaxed text-black/40 dark:text-white/40">
                   q.qq.com 控制台「开发设置」可查看 AppID 与 AppSecret（Secret 忘了可随时重置）
                 </p>
@@ -657,18 +669,18 @@ export function QqConnectPage({
             {lastAutoSync?.channel === 'qq' && lastAutoSync.ok ? (
               <p
                 data-testid="qq-bot-autosync"
-                className="mt-2 rounded-[16px] bg-white/60 px-3.5 py-2 text-[12px] leading-[1.5] text-zinc-500 ring-1 ring-black/[0.05] backdrop-blur-2xl dark:bg-white/[0.07] dark:text-zinc-400 dark:ring-white/[0.08]"
+                className="mt-2 rounded-[16px] bg-white px-3.5 py-2 text-[12px] leading-[1.5] text-zinc-500 shadow-[0_2px_10px_rgba(0,0,0,0.03)] dark:bg-[#1C1E23] dark:text-zinc-400 dark:shadow-[0_2px_10px_rgba(0,0,0,0.25)]"
               >
                 {lastAutoSync.msg}（{new Date(lastAutoSync.at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}）
               </p>
             ) : null}
 
-            {/* ===== 角色与连接一体卡（v25 整合）：上半角色信息，下半操作区，分隔线过渡 ===== */}
-            <div className="mt-2 overflow-hidden rounded-[16px] bg-white/60 shadow-[0_4px_20px_rgba(17,24,39,0.04)] ring-1 ring-black/[0.05] backdrop-blur-2xl dark:bg-white/[0.07] dark:ring-white/[0.08]">
-              {/* 云端同步失败：卡顶一行浅灰小字 + 暗红圆点（详情进错误中心弹窗） */}
+            {/* ===== v2.4.43 悬浮卡片重做（机主规格）：角色信息卡 / 操作列表卡 / 独立断开按钮 ===== */}
+
+            {/* 角色信息卡片：纯白悬浮卡——同步失败极小灰字置顶 + 头像/名字/绿点已接入 + 机器人/连接时间 */}
+            <div className={CARD_CLS}>
               {lastAutoSync?.channel === 'qq' && !lastAutoSync.ok ? <SyncFailLine msg={lastAutoSync.msg} scope="sync-qq" /> : null}
 
-              {/* 角色信息：头像 + 名字 + 已接入徽标（黑=已接入）+ 机器人名 / 接入时间 */}
               <div className="flex items-center gap-3 px-4 py-4">
               {login.boundContactId ? (
                 <QqAvatar src={boundAvatar} alt={boundName || '已绑定的角色'} size={52} />
@@ -682,100 +694,97 @@ export function QqConnectPage({
                   <span className="truncate text-[17px] font-medium leading-tight">
                     {login.boundContactId ? boundName || '已删除的角色' : '已接入 · 还没绑定角色'}
                   </span>
-                  <span className="flex shrink-0 items-center gap-1 rounded-full bg-zinc-900 px-2 py-[2px] text-[11px] font-medium text-white dark:bg-white/90 dark:text-zinc-900">
-                    <Check className="h-3 w-3" strokeWidth={2.5} aria-hidden="true" />
-                    已接入
-                  </span>
+                  {CONNECTED_BADGE}
                 </div>
                 <p className="mt-1 truncate text-[12.5px] text-black/40 dark:text-white/40">
                   机器人「{login.botName || login.appId}」 · 接入于 {fmtConnected(login.connectedAt)}
                 </p>
               </div>
               </div>
+            </div>
 
-              {!login.boundContactId ? (
-                /* 补选角色入口（存量未绑定时展示；v8 新流程接入时已自动绑定不会走到这） */
+            {!login.boundContactId ? (
+              /* 补选角色入口（存量未绑定时展示；v8 新流程接入时已自动绑定不会走到这） */
+              <button
+                type="button"
+                data-testid="qq-bot-role-entry"
+                onClick={() => setRoleSheetOpen(true)}
+                className={`flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left transition-colors active:bg-black/[0.02] dark:active:bg-white/[0.04] ${CARD_CLS}`}
+              >
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[15px] font-medium">选择角色</span>
+                  <span className="mt-0.5 block text-[12px] text-black/40 dark:text-white/40">选一个角色，机器人在 QQ 里就是 TA</span>
+                </span>
+                <ChevronRight className="h-[18px] w-[18px] shrink-0 text-black/25 dark:text-white/25" strokeWidth={2} aria-hidden="true" />
+              </button>
+            ) : (
+              /* 操作列表卡片：云端验证 / 更换角色（灰色箭头 >）/ 测试连接（纯蓝底白字小胶囊） */
+              <div className={`${CARD_CLS} divide-y divide-black/[0.05] dark:divide-white/[0.08]`}>
+                {/* 云端验证凭证：新取凭证端点海外可达，本地两路都不通时由云端助手 verify-qq 代验 */}
+                {cloudDeployed ? (
+                  <button
+                    type="button"
+                    data-testid="qq-bot-verify-cloud"
+                    disabled={verifying}
+                    onClick={() => void verifyViaCloud()}
+                    className="flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left transition-colors active:bg-black/[0.02] disabled:opacity-60 dark:active:bg-white/[0.04]"
+                  >
+                    <span className="min-w-0 flex-1 text-[15px] font-medium">云端验证凭证</span>
+                    {verifying ? (
+                      <Loader2 className="h-[17px] w-[17px] shrink-0 animate-spin text-zinc-500" strokeWidth={2.2} aria-hidden="true" />
+                    ) : (
+                      <ShieldCheck className="h-[17px] w-[17px] shrink-0 text-black/25 dark:text-white/25" strokeWidth={2} aria-hidden="true" />
+                    )}
+                  </button>
+                ) : (
+                  <p className="px-4 py-3 text-[12.5px] leading-relaxed text-black/35 dark:text-white/35" data-testid="qq-bot-verify-hint">
+                    当前网络连不上 QQ 平台：部署云端后可验证凭证
+                  </p>
+                )}
+
+                {/* 更换角色：行入口 → 底部弹层（同段二网格，点选即 bindContact 生效） */}
                 <button
                   type="button"
-                  data-testid="qq-bot-role-entry"
-                  onClick={() => setRoleSheetOpen(true)}
-                  className="flex w-full items-center justify-between gap-3 border-t border-black/[0.05] px-4 py-3.5 text-left active:bg-black/[0.03] dark:border-white/[0.08] dark:active:bg-white/[0.05]"
+                  onClick={() => setRebindOpen(true)}
+                  className="flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left transition-colors active:bg-black/[0.02] dark:active:bg-white/[0.04]"
                 >
-                  <span className="min-w-0 flex-1">
-                    <span className="block text-[15px] font-medium">步骤二 · 选择角色</span>
-                    <span className="mt-0.5 block text-[12px] text-black/40 dark:text-white/40">选一个角色，机器人在 QQ 里就是 TA</span>
+                  <span className="text-[15px] font-medium">更换角色</span>
+                  <span className="flex min-w-0 items-center gap-1">
+                    <span className="max-w-[140px] truncate text-[13px] text-black/40 dark:text-white/40">{boundName || '未设置'}</span>
+                    <ChevronRight className="h-[18px] w-[18px] shrink-0 text-black/25 dark:text-white/25" strokeWidth={2} aria-hidden="true" />
                   </span>
-                  <ChevronRight className="h-[18px] w-[18px] shrink-0 text-black/25 dark:text-white/25" strokeWidth={2} aria-hidden="true" />
                 </button>
-              ) : (
-                <>
-                  {/* ===== 操作区：云端验证 / 更换角色 / 测试连接 / 断开接入 ===== */}
-                  <div className="divide-y divide-black/[0.05] border-t border-black/[0.05] dark:divide-white/[0.08] dark:border-white/[0.08]">
-                    {/* 云端验证凭证：新取凭证端点海外可达，本地两路都不通时由云端助手 verify-qq 代验 */}
-                    {cloudDeployed ? (
-                      <button
-                        type="button"
-                        data-testid="qq-bot-verify-cloud"
-                        disabled={verifying}
-                        onClick={() => void verifyViaCloud()}
-                        className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left active:bg-black/[0.03] disabled:opacity-60 dark:active:bg-white/[0.06]"
-                      >
-                        <span className="min-w-0 flex-1 text-[15px] font-medium">云端验证凭证</span>
-                        {verifying ? (
-                          <Loader2 className="h-[17px] w-[17px] shrink-0 animate-spin text-zinc-500" strokeWidth={2.2} aria-hidden="true" />
-                        ) : (
-                          <ShieldCheck className="h-[17px] w-[17px] shrink-0 text-black/25 dark:text-white/25" strokeWidth={2} aria-hidden="true" />
-                        )}
-                      </button>
-                    ) : (
-                      <p className="px-4 py-3 text-[12.5px] leading-relaxed text-black/35 dark:text-white/35" data-testid="qq-bot-verify-hint">
-                        当前网络连不上 QQ 平台：部署云端后可验证凭证
-                      </p>
-                    )}
 
-                    {/* 更换角色：行入口 → 底部弹层（同段二网格，点选即 bindContact 生效） */}
-                    <button
-                      type="button"
-                      onClick={() => setRebindOpen(true)}
-                      className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left active:bg-black/[0.03] dark:active:bg-white/[0.06]"
-                    >
-                      <span className="text-[15px] font-medium">更换角色</span>
-                      <span className="flex min-w-0 items-center gap-1">
-                        <span className="max-w-[140px] truncate text-[13px] text-black/40 dark:text-white/40">{boundName || '未设置'}</span>
-                        <ChevronRight className="h-[18px] w-[18px] shrink-0 text-black/25 dark:text-white/25" strokeWidth={2} aria-hidden="true" />
-                      </span>
-                    </button>
-
-                    {/* 测试连接（用已存凭证再测一次） */}
+                {/* 测试连接（用已存凭证再测一次） */}
+                <div>
+                  <div className="flex items-center justify-between gap-3 px-4 py-3.5">
+                    <span className="text-[15px] font-medium">测试连接</span>
                     <button
                       type="button"
                       data-testid="qq-bot-test"
                       disabled={testing}
                       onClick={() => runTest(login.appId, login.appSecret)}
-                      className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left active:bg-black/[0.03] disabled:opacity-60 dark:active:bg-white/[0.06]"
+                      className="flex h-[32px] shrink-0 items-center gap-1.5 rounded-full bg-[#007AFF] px-4 text-[13px] font-medium text-white shadow-[0_4px_12px_rgba(0,122,255,0.24)] transition-all active:scale-[0.97] active:opacity-85 disabled:opacity-60"
                     >
-                      <span className="min-w-0 flex-1 text-[15px] font-medium">测试连接</span>
-                      {testing ? (
-                        <Loader2 className="h-[17px] w-[17px] shrink-0 animate-spin text-zinc-500" strokeWidth={2.2} aria-hidden="true" />
-                      ) : (
-                        <RefreshCw className="h-[17px] w-[17px] shrink-0 text-black/25 dark:text-white/25" strokeWidth={2} aria-hidden="true" />
-                      )}
-                    </button>
-
-                    {/* 断开接入 → AlertDialog 确认弹窗（v7 弹窗化） */}
-                    <button
-                      type="button"
-                      data-testid="qq-bot-disconnect"
-                      disabled={testing}
-                      onClick={() => setOffDialog(true)}
-                      className="flex w-full items-center justify-center gap-3 px-4 py-3 text-center text-[15px] font-medium text-zinc-500 active:bg-black/[0.03] active:text-[#B94A4A] disabled:opacity-50 dark:text-zinc-400 dark:active:bg-white/[0.06]"
-                    >
-                      断开接入
+                      {testing ? <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={2.4} /> : null}
+                      {testing ? '测试中…' : '测试'}
                     </button>
                   </div>
-                </>
-              )}
-            </div>
+                </div>
+              </div>
+            )}
+
+            {/* 断开接入（v2.4.43 机主规格）：单独拿出卡外，极简文字按钮，暗灰字、无任何
+                边框/底色，点击才变红；仍走 AlertDialog 二次确认 */}
+            <button
+              type="button"
+              data-testid="qq-bot-disconnect"
+              disabled={testing}
+              onClick={() => setOffDialog(true)}
+              className="mx-auto block px-6 py-1 text-[14px] font-medium text-zinc-500 transition-colors active:text-[#B94A4A] disabled:opacity-50 dark:text-zinc-400"
+            >
+              断开接入
+            </button>
 
             {/* 绑定/换绑轻提示（4 秒自动消失） */}
             {bindNote && <p className="mt-2 px-1 text-[12px] leading-relaxed text-zinc-500 dark:text-zinc-400">{bindNote}</p>}

@@ -107,11 +107,13 @@ export const BUBBLE_KINDS: readonly BubbleStyleKind[] = ['default', 'rainbow', '
 /** 主题列表（设置页用——全部主题的权威清单；设置页按宿主 App 取子集） */
 export const BUBBLE_THEMES: readonly BubbleTheme[] = ['default', 'liquid', 'retro', 'ios'];
 
-/** 各 App 提供的主题子集：微信/QQ = 默认+液态玻璃+古早+iOS；信息 = 默认+新版本（iOS 同款） */
+/** 各 App 提供的主题子集：微信/QQ = 默认+液态玻璃+古早+iOS；信息 = 仅默认（v2.4.43 机主令：
+ *  信息 App 的 iOS 主题（即「新版本」iMessage 界面）删除，只保留原生旧版界面；
+ *  微信/QQ 的 iOS 主题保留，但聊天页恒为旧版（原生界面）——新版 iMessage 聊天页已删） */
 export const THEMES_OF_APP: Record<BubbleAppId, readonly BubbleTheme[]> = {
   wx: ['default', 'liquid', 'retro', 'ios'],
   qq: ['default', 'liquid', 'retro', 'ios'],
-  sms: ['default', 'ios'],
+  sms: ['default'],
 };
 
 /** 主题中文名（设置页展示用；信息端的 iOS 主题展示为「新版本」——见 bubbleThemeLabel） */
@@ -134,39 +136,32 @@ export function isIosTheme(cfg: BubbleStyleConfig | undefined, app: BubbleAppId)
   return cfg?.[app]?.theme === 'ios';
 }
 
-/* ---------------- v2.4.39 iOS 主题双版本（机主令「要有两个版本，一个新版本，一个旧版本，跟信息APP一样」） ----------------
- *  仅对 wx/qq 生效（信息 App 的 ios 主题本身就是「新版本」，旧版 = default 主题）：
- *  - new（默认）：iOS 主题 = 液态玻璃铭件 + iMessage 风聊天页（v2.4.38 行为）
- *  - old：iOS 主题铭件保留液态玻璃（主界面/列表），但聊天页整套回退该 App 原生界面
- *    （微信 = 原生绿气泡 + 原生顶栏/输入栏；QQ = 原生蓝气泡 + 原生界面） */
+/* ---------------- v2.4.43（机主令：信息 App 与微信/QQ 的 iOS 主题「新版」聊天界面全部删除） ----------------
+ *  iOS 主题聊天页恒为旧版（该 App 原生界面；主界面铭件仍液态玻璃）：
+ *  - IosChatVer 类型与配置结构保留（存量档位兼容），但 normalize 恒归一为 'old'——
+ *    旧档里的 'new' 载入即迁移，iosChatNew 恒 false，聊天页不再有任何 iMessage 风分支 */
 export type IosChatVer = 'new' | 'old';
 
 export function normalizeIosChatVer(v: unknown): IosChatVer {
-  return v === 'old' ? 'old' : 'new';
+  return 'old';
 }
 
-/** 三 App 的 iOS 主题聊天界面版本（信息 App 无此选项，恒 new） */
+/** 三 App 的 iOS 主题聊天界面版本（v2.4.43 起恒 'old'——新版已删除） */
 export type IosChatVerConfig = Record<BubbleAppId, IosChatVer>;
 
 export function defaultIosChatVerConfig(): IosChatVerConfig {
-  return { wx: 'new', qq: 'new', sms: 'new' };
+  return { wx: 'old', qq: 'old', sms: 'old' };
 }
 
 export function normalizeIosChatVerConfig(v: unknown): IosChatVerConfig {
-  if (!v || typeof v !== 'object') return defaultIosChatVerConfig();
-  const o = v as Record<string, unknown>;
-  return {
-    wx: normalizeIosChatVer(o.wx),
-    qq: normalizeIosChatVer(o.qq),
-    sms: 'new',
-  };
+  return { wx: 'old', qq: 'old', sms: 'old' };
 }
 
 /** iOS 主题（且该 App 启用「新版」聊天界面）时聊天页走 iMessage 风：
- *  old 版本聊天页回退原生（isIosTheme 仍 true，主界面铭件保持液态玻璃）。
+ *  v2.4.43 起新版已删除，恒 false（聊天页恒为该 App 原生旧版界面）。
  *  ver 直接传该 App 的单值（useSettings(s => s.iosChatVer.wx)），非全量配置 */
 export function iosChatNew(cfg: BubbleStyleConfig | undefined, ver: IosChatVer | undefined, app: BubbleAppId): boolean {
-  return isIosTheme(cfg, app) && (ver ?? 'new') === 'new';
+  return false;
 }
 
 /** 该 App 是否启用了液态玻璃主题（页面铭件读此值切换玻璃视觉；旧档无 theme 字段 = false） */
@@ -325,19 +320,20 @@ function normColor(v: unknown): string | undefined {
   return isHexColor(v) ? (v as string).toUpperCase() : undefined;
 }
 
-/** 单 App 装扮 → 合法对象；不合法回默认 */
-function normTheme(v: unknown): BubbleTheme {
+/** 单 App 装扮 → 合法对象；不合法回默认。v2.4.43：信息 App 的 ios 主题（新版本界面）
+ *  已删除——存量档位载入时迁移回 default（app 参数区分宿主） */
+function normTheme(v: unknown, app: BubbleAppId): BubbleTheme {
   if (v === 'liquid') return 'liquid';
   if (v === 'retro') return 'retro';
-  if (v === 'ios') return 'ios';
+  if (v === 'ios') return app === 'sms' ? 'default' : 'ios';
   return 'default';
 }
 
-function normalizeAppStyle(v: unknown): BubbleAppStyle {
+function normalizeAppStyle(v: unknown, app: BubbleAppId): BubbleAppStyle {
   const o = (v ?? {}) as Partial<BubbleAppStyle>;
   return {
     kind: normKind(o.kind),
-    theme: normTheme(o.theme),
+    theme: normTheme(o.theme, app),
     mineColor: normColor(o.mineColor),
     theirsColor: normColor(o.theirsColor),
   };
@@ -350,9 +346,9 @@ export function normalizeBubbleStyle(v: unknown): BubbleStyleConfig {
   // 新格式：{ wx, qq, sms }（sms 为后续接入：旧档缺失时补默认，不影响已有装扮）
   if (o.wx || o.qq || o.sms) {
     return {
-      wx: normalizeAppStyle(o.wx),
-      qq: normalizeAppStyle(o.qq),
-      sms: normalizeAppStyle(o.sms),
+      wx: normalizeAppStyle(o.wx, 'wx'),
+      qq: normalizeAppStyle(o.qq, 'qq'),
+      sms: normalizeAppStyle(o.sms, 'sms'),
     };
   }
   // 第十七轮旧格式：{ mine: {kind,color}, theirs: {kind,color} }（两 App 共享）
@@ -367,6 +363,8 @@ export function normalizeBubbleStyle(v: unknown): BubbleStyleConfig {
   };
   return { wx: { ...migrated }, qq: { ...migrated }, sms: { kind: 'default' } };
 }
+
+/* v2.4.43 收藏方案里的 sms 'ios' 主题同样迁移（保存的方案载入/应用时经 normalizeAppStyle） */
 
 /** 收藏夹列表读回校验：过滤非法项；旧格式方案（config.mine/theirs）迁移为 wx 方案 */
 export function normalizeBubbleSchemes(v: unknown): BubbleScheme[] {

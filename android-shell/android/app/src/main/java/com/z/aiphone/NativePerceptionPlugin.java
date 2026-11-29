@@ -3530,12 +3530,55 @@ public class NativePerceptionPlugin extends Plugin {
     private BroadcastReceiver agentStopReceiver;
 
     /**
+     * v2.4.43（机主令「旧安装包堆积」根修）：静默清理 Download 目录里残留的旧版安装包。
+     * 删除范围：历次 APP 内更新下载的 AI-Phone-Update-*.apk 与 MainActivity 旧通道的
+     * AI-Phone.apk（keepName 非空且同名时保留——下载中/待安装的最新那一个）。
+     * 调用时机：①插件 load（App 启动，后台线程）②downloadAndInstallApk 发起新下载前
+     * （旧包全删只留新下的）③BootReceiver MY_PACKAGE_REPLACED（覆盖安装完成 = 旧包
+     * 彻底无用）④MainActivity 旧通道 startDownload 前。返回删除的文件数。
+     */
+    public static int cleanupUpdateApks(Context ctx, String keepName) {
+        if (ctx == null) return 0;
+        int deleted = 0;
+        try {
+            File dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+            if (dir == null || !dir.isDirectory()) return 0;
+            File[] files = dir.listFiles();
+            if (files == null) return 0;
+            for (File f : files) {
+                String n = f.getName();
+                boolean isUpdateApk = n.startsWith("AI-Phone-Update-") && n.endsWith(".apk");
+                boolean isLegacyApk = n.equals("AI-Phone.apk");
+                if (!(isUpdateApk || isLegacyApk)) continue;
+                if (keepName != null && n.equals(keepName)) continue; // 正在用的新包不删
+                try {
+                    //noinspection ResultOfMethodCallIgnored
+                    f.delete();
+                    deleted++;
+                } catch (Throwable ignored) {
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return deleted;
+    }
+
+    /**
      * 插件接入 bridge 的标准初始化点（注册「紧急停止」广播 receiver）。
+     * v2.4.43：App 启动时同步静默清理残留旧 APK（后台线程，不阻断启动）。
      */
     @Override
     public void load() {
         super.load();
         instanceRef = this; // v2.2.0 冷启动通知直达兜底用
+        // v2.4.43 启动静默清理：残留旧安装包全删（此时上一次安装必然已结束——覆盖安装
+        // 完成的时刻就是新进程起来的时刻，不存在误删正在安装包的窗口）
+        new Thread(() -> {
+            try {
+                cleanupUpdateApks(getContext(), null);
+            } catch (Throwable ignored) {
+            }
+        }, "apk-startup-cleanup").start();
         if (agentStopReceiver != null) return; // 防重入（每 bridge 实例只 load 一次）
         agentStopReceiver = new BroadcastReceiver() {
             @Override
@@ -4532,6 +4575,10 @@ public class NativePerceptionPlugin extends Plugin {
                 return;
             }
             final String name = "AI-Phone-Update-" + System.currentTimeMillis() + ".apk";
+            // v2.4.43（机主令「不清理旧安装包」根修）：发起新下载前把 Download 目录里所有
+            // 历史残留的更新包（AI-Phone-Update-*.apk / AI-Phone.apk）全部静默删掉，只保留
+            // 即将下载的这一个（keepName = 本包名）——调用系统 Installer 前目录里永远只有最新包
+            cleanupUpdateApks(ctx, name);
             android.app.DownloadManager.Request req = new android.app.DownloadManager.Request(Uri.parse(url));
             req.setTitle("Cove 更新包");
             req.setDescription("下载完成后自动弹出安装");
@@ -4556,7 +4603,20 @@ public class NativePerceptionPlugin extends Plugin {
                                 int status = c.getInt(c.getColumnIndex(
                                         android.app.DownloadManager.COLUMN_STATUS));
                                 if (status == android.app.DownloadManager.STATUS_SUCCESSFUL) done = true;
-                                else if (status == android.app.DownloadManager.STATUS_FAILED) return;
+                                else if (status == android.app.DownloadManager.STATUS_FAILED) {
+                                    // v2.4.43：下载失败/被取消 → 半截临时 APK 立即删除（File.delete），
+                                    // 不给存储留垃圾
+                                    try {
+                                        File partial = new File(Environment.getExternalStoragePublicDirectory(
+                                                Environment.DIRECTORY_DOWNLOADS), name);
+                                        if (partial.exists()) {
+                                            //noinspection ResultOfMethodCallIgnored
+                                            partial.delete();
+                                        }
+                                    } catch (Throwable ignored) {
+                                    }
+                                    return;
+                                }
                             }
                         }
                     }
@@ -4570,6 +4630,9 @@ public class NativePerceptionPlugin extends Plugin {
                     install.setDataAndType(uri, "application/vnd.android.package-archive");
                     install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
                     appCtx.startActivity(install);
+                    // v2.4.43：安装框弹出后包文件仍是 Installer 要读的活体，不能立刻删——
+                    // 删除时机交给「覆盖安装完成」（BootReceiver MY_PACKAGE_REPLACED 里的
+                    // cleanupUpdateApks）与下一次 App 启动的启动清理，两条路径必命中其一
                 } catch (Throwable ignored) {
                     // 安装链路绝不 crash（文件已在 Download 目录，机主可手动点装）
                 }

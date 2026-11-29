@@ -178,6 +178,9 @@ public class MainActivity extends BridgeActivity {
             } catch (Throwable ignored) {
             }
         }
+        // v2.4.43：每次重申模式时同步重申系统条透明（权限弹窗/转场后部分 ROM 会给状态栏
+        // 重新上色，不重申白边会回来）
+        forceTransparentSystemBars();
         // v2.4.23 两模式统一：物理条隐藏（网页自绘状态栏唯一在场）+ edge-to-edge 保持
         hideSystemBarsRobust();
         // 图标明暗：按记忆值重申（无记忆随系统主题——网页水合后色调探针接管）
@@ -266,6 +269,17 @@ public class MainActivity extends BridgeActivity {
         Toast.makeText(this, "再按一次退出 Cove", Toast.LENGTH_SHORT).show();
     }
 
+    /** v2.4.43（机主令「刘海白边彻底干掉」）状态栏/导航栏强制全透明：任何 ROM 默认的
+     *  半透明 scrim 或彩色状态栏底都不再可能出现；窗口背景同步改透明（styles.xml），
+     *  WebView 未绘制区域露出的是 capacitor backgroundColor=#000000 机身黑，永不是白色 */
+    private void forceTransparentSystemBars() {
+        try {
+            getWindow().setStatusBarColor(android.graphics.Color.TRANSPARENT);
+            getWindow().setNavigationBarColor(android.graphics.Color.TRANSPARENT);
+        } catch (Throwable ignored) {
+        }
+    }
+
     @Override
     public void onCreate(Bundle savedInstanceState) {
         // 原生感知插件注册（必须先于 super.onCreate）
@@ -275,7 +289,10 @@ public class MainActivity extends BridgeActivity {
         // Capacitor 8 内置 SystemBars 插件默认会给 decor 打 padding（WebView<140 或无
         // viewport-fit 时），capacitor.config.ts 已配 insetsHandling: 'disable' 关掉它,
         // 安全区改由下方 ② 的原生桥下发，首帧即就位。
+        // v2.4.43：状态栏/导航栏底色一并强制透明（机主令「刘海白边彻底干掉」——部分 ROM
+        // 默认 statusBarColor 是浅色实底，edge-to-edge 下仍会在挖孔区杀出一条白边）。
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+        forceTransparentSystemBars();
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             // 允许内容画进挖孔区（横屏挖孔在侧边时左右同理）
             WindowManager.LayoutParams lp = getWindow().getAttributes();
@@ -868,9 +885,13 @@ public class MainActivity extends BridgeActivity {
     }
 
     /** 用系统 DownloadManager 下载（公共 Download 目录，通知栏自带进度条），
-     *  失败兜底：交给外部浏览器处理。 */
+     *  失败兜底：交给外部浏览器处理。
+     *  v2.4.43：下载前静默清理历史残留的更新包（AI-Phone-Update-*.apk），只留本次的；
+     *  下载失败时半截文件也一并删除（不留垃圾）。 */
     private void startDownload(String url, String userAgent) {
         try {
+            // 旧包全删（AI-Phone.apk 由 DownloadManager 重写覆盖，无需保留）
+            NativePerceptionPlugin.cleanupUpdateApks(this, null);
             DownloadManager.Request request = new DownloadManager.Request(Uri.parse(url));
             String cookie = CookieManager.getInstance().getCookie(url);
             if (cookie != null) request.addRequestHeader("Cookie", cookie);
