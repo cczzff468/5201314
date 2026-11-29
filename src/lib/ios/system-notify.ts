@@ -1,5 +1,8 @@
 'use client';
 
+import { postAppIconToSw } from './app-icon-sync';
+import { useSettings } from './store';
+
 /**
  * 系统通知统一出口（SW showNotification 优先 + new Notification 兜底）：
  *
@@ -61,10 +64,17 @@ export function ensureSwRegistration(): Promise<ServiceWorkerRegistration | null
   if (!swRegPromise) {
     swRegPromise = (async () => {
       try {
-        // 已有同 scope 注册直接复用（push-client 可能先注册过）
+        // 已有同 scope 注册直接复用（push-client 可能先注册过）；
+        // v2.4.36 复用/新注册成功都把机主所选 APP 图标下发给 SW
+        // （sw.js push 通知 icon/badge 兑底用；尽力而为静默）
         const existing = await navigator.serviceWorker.getRegistration('/');
-        if (existing) return existing;
-        return await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+        if (existing) {
+          postAppIconToSw(existing);
+          return existing;
+        }
+        const reg = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+        postAppIconToSw(reg);
+        return reg;
       } catch {
         return null;
       }
@@ -86,6 +96,49 @@ export interface SystemNotifyOptions {
 }
 
 export type SystemNotifyChannel = 'native' | 'sw' | 'page' | null;
+
+// ---------------- v2.4.36 原生壳左图标：机主所选 APP 图标（dataURL 过桥） ----------------
+
+/**
+ * 机主所选 APP 图标（'1'~'5'）→ dataURL（原生壳 localNotify 通知左图标用）。
+ * 与 message-notifications.chosenAppIconDataUrl 同口径同缓存键（notify-appicon:v，
+ * localStorage 持久缓存冷启动秒取）：原生层 HttpURLConnection 访问不了 WebView 的
+ * localhost 源，绝对 URL 直接过桥必败 → 必须 fetch → blob → FileReader 转 dataURL。
+ * 读不到/转换失败返回 undefined（原生侧回落 ic_stat_cove 单色资源）。
+ */
+async function chosenAppIconDataUrl(): Promise<string | undefined> {
+  try {
+    if (typeof window === 'undefined') return undefined;
+    const v = useSettings.getState().appIcon;
+    if (v !== '1' && v !== '2' && v !== '3' && v !== '4' && v !== '5') return undefined;
+    const cacheKey = `notify-appicon:${v}`;
+    try {
+      const hit = window.localStorage.getItem(cacheKey);
+      if (hit && hit.startsWith('data:image/')) return hit;
+    } catch {
+      /* localStorage 不可用：直接转换 */
+    }
+    const res = await fetch(`/icons/app/icon-${v}-192.png`, { cache: 'force-cache' });
+    if (!res.ok) return undefined;
+    const blob = await res.blob();
+    if (!blob.type.startsWith('image/') || blob.size > 400_000) return undefined;
+    const dataUrl: string = await new Promise((resolve, reject) => {
+      const fr = new FileReader();
+      fr.onload = () => resolve(String(fr.result || ''));
+      fr.onerror = () => reject(new Error('read'));
+      fr.readAsDataURL(blob);
+    });
+    if (!dataUrl.startsWith('data:image/')) return undefined;
+    try {
+      window.localStorage.setItem(cacheKey, dataUrl);
+    } catch {
+      /* 配额满：本次仍可用 */
+    }
+    return dataUrl;
+  } catch {
+    return undefined;
+  }
+}
 
 // ---------------- v1.6.1 系统通知权限统一判定（APK 原生壳修复「明明授权了却说已关闭」） ----------------
 // WebView 里 Web Notification API 不映射 Android 运行时权限：Notification.permission 恒为
@@ -156,6 +209,9 @@ export async function showSystemNotification(title: string, options: SystemNotif
         // 点击落地：有显式 url 用之；data 里带 target（与 SW 通道同源）则首页+target 直达
         url: typeof (options.data as { url?: unknown } | null)?.url === 'string' ? (options.data as { url: string }).url : '/',
         target: (options.data as { target?: unknown } | null)?.target,
+        // v2.4.36 左图标 = 机主所选 APP 图标（dataURL 过桥；此前不传导致原生侧
+        // 永远回落旧单色 ic_stat_cove，与 local-notify/message-notifications 两路断裂）
+        appIcon: await chosenAppIconDataUrl(),
       });
       if (ok) return 'native';
       // false = 旧壳无 localNotify 方法 → 落 Web 通道（也必败，但调用方文案能分流「壳过旧」）

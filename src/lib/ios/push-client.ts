@@ -1,6 +1,7 @@
 'use client';
 
 import { isNativePerception } from './native-perception';
+import { postAppIconToSw } from './app-icon-sync';
 import { querySystemNotifyPermission } from './system-notify';
 
 /**
@@ -129,6 +130,8 @@ export async function setupPushSubscription(opts?: PushSetupOptions): Promise<Pu
       return null;
     });
     if (!reg) return lastPushStatus() ?? { state: 'sw-failed', at: Date.now() };
+    // v2.4.36 注册成功：把机主所选 APP 图标下发给 SW（push 通知 icon/badge 兑底用；尽力而为）
+    postAppIconToSw(reg);
     const res = await fetch('/api/push').catch(() => null);
     if (!res || !res.ok) {
       const s = { state: 'key-failed' as const, detail: res ? `GET /api/push ${res.status}` : '网络错误' };

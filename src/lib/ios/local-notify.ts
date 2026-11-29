@@ -36,7 +36,7 @@ export interface LocalNotifyOptions {
   tag?: string;
   /** 点击通知的落地页路径（sw.js notificationclick 读取 data.url 聚焦/新开窗口） */
   url?: string;
-  /** 通知图标（缺省用 PWA 192 图标） */
+  /** 通知图标（缺省用机主所选 APP 图标，见 chosenAppIconUrl） */
   icon?: string;
   /** C5 点击直达目标（与 island-notify NotifyTarget 同构的纯对象，如 { app: 'phone' }）：
    *  - SW 通道随 data.target 透传 → sw.js notificationclick 读到后 postMessage 回页面
@@ -163,7 +163,8 @@ export async function notifyIfHidden(title: string, body: string, opts: LocalNot
     const payload: NotificationOptions & { data?: unknown } = {
       body,
       tag: opts.tag || `local-${Date.now().toString(36)}`,
-      icon: opts.icon || '/icons/pwa/icon-192.png',
+      // 图标跟随机主所选 APP 图标（v2.4.36：不再用旧 PWA 图标；显式传入值优先）
+      icon: opts.icon || chosenAppIconUrl(),
       // sw.js notificationclick 读 data.url 聚焦/新开落地页；带 target（对象）时
       // 优先 postMessage 回页面导航总线（island-notify → switchToApp 精确切 App）
       data: {

@@ -13,10 +13,12 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.database.Cursor;
+import android.graphics.drawable.Icon;
 import android.media.AudioManager;
 import android.net.Uri;
 import android.os.BatteryManager;
@@ -865,6 +867,91 @@ public class NativePerceptionPlugin extends Plugin {
         }
     }
 
+    // ---------------- v2.4.36 通知小图标 = 机主所选 APP 图标（拉回/Agent 常驻渠道） ----------------
+
+    /** 所选 APP 图标小位图缓存（url → 已缩放位图）：图标只有 5 枚×单一服务器地址，
+ *  天然有界；超 8 条防御性清空（服务器地址变更等极端场景） */
+    private static final Map<String, android.graphics.Bitmap> APP_SMALL_ICON_CACHE =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * 机主所选 APP 图标 URL（与 BgNotifyPoller.chosenAppIconUrl 同口径）：
+     * 图标号优先级 bg_notify/icon_choice（网页周期同步的最新选择）→
+     * cove_prefs/icon_current（图标切换桥落盘）→ 默认 '3'；base 取 bg_notify/url
+     * （轮询配置下发的服务器地址，图标 PNG 与页面同源同路径）。
+     * 无配置/异常返回 null（调用方回落 ic_stat_cove 单色资源）。
+     */
+    private static String chosenAppSmallIconUrl(Context ctx) {
+        try {
+            if (ctx == null) return null;
+            SharedPreferences sp = ctx.getSharedPreferences("bg_notify", Context.MODE_PRIVATE);
+            String base = sp.getString("url", null);
+            if (base == null || base.isEmpty()) return null;
+            String cur = sp.getString("icon_choice", "");
+            if (cur == null || !cur.matches("^[1-5]$")) {
+                SharedPreferences cp = ctx.getSharedPreferences("cove_prefs", Context.MODE_PRIVATE);
+                cur = cp.getString("icon_current", "3");
+            }
+            if (cur == null || cur.isEmpty()) cur = "3";
+            return base + "/icons/app/icon-" + cur + "-192.png";
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /**
+     * 当前通知小图标（机主所选 APP 图标，Icon.createWithBitmap 彩色位图）：
+     * 下载+缩放缓存一次（NotifyAvatars 解码，同 URL 与后台轮询器共享 LRU）；
+     * 失败/无配置返回 null → 调用方回落 ic_stat_cove。
+     * 线程约定：主线程只读缓存（冷缓存时仅异步预热防 ANR，本次回落单色资源）；
+     * 桥线程/后台线程冷缓存时同步下载一次（首次之后永远命中缓存）。
+     */
+    private static Icon currentAppSmallIcon(Context ctx) {
+        try {
+            if (ctx == null) return null;
+            final String url = chosenAppSmallIconUrl(ctx);
+            if (url == null) return null;
+            android.graphics.Bitmap cached = APP_SMALL_ICON_CACHE.get(url);
+            if (cached == null) {
+                if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+                    // 主线程：只异步预热（下次通知即用上位图），绝不网络阻塞
+                    try {
+                        NOTIFY_POOL.execute(() -> {
+                            try {
+                                loadAppSmallIcon(url);
+                            } catch (Throwable ignored) {
+                            }
+                        });
+                    } catch (Throwable ignored) {
+                    }
+                    return null;
+                }
+                cached = loadAppSmallIcon(url);
+                if (cached == null) return null;
+            }
+            return Icon.createWithBitmap(cached);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** 下载+缩放所选 APP 图标进缓存（阻塞；命中即返回；失败返回 null） */
+    private static android.graphics.Bitmap loadAppSmallIcon(String url) {
+        try {
+            android.graphics.Bitmap hit = APP_SMALL_ICON_CACHE.get(url);
+            if (hit != null) return hit;
+            android.graphics.Bitmap raw = NotifyAvatars.decode(url);
+            if (raw == null) return null;
+            android.graphics.Bitmap small = NotifyAvatars.asSmallIconBitmap(raw);
+            if (small == null) return null;
+            if (APP_SMALL_ICON_CACHE.size() > 8) APP_SMALL_ICON_CACHE.clear();
+            APP_SMALL_ICON_CACHE.put(url, small);
+            return small;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
     /** 拉回兑底 heads-up 通知：高优先级渠道横幅，点一下就回 App（通知点击走 localNotify 同款跳转链） */
     private boolean sendPullbackHeadsUp() {
         try {
@@ -891,14 +978,29 @@ public class NativePerceptionPlugin extends Plugin {
             contentIntent.putExtra(EXTRA_LOCAL_NOTIFY_URL, "/");
             PendingIntent pi = PendingIntent.getActivity(ctx, 9101, contentIntent,
                     PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-            Notification n = new NotificationCompat.Builder(ctx, PULLBACK_CHANNEL)
-                    .setSmallIcon(R.drawable.ic_stat_cove)
+            // v2.4.36 小图标 = 机主所选 APP 图标彩色位图：NotificationCompat 没有
+            // setSmallIcon(Icon) 重载，改用 framework Notification.Builder（与
+            // NotifyAvatars.buildMessageNotification 同法）；位图缺失/ROM 不认 → 回落 ic_stat_cove
+            Notification.Builder nb = Build.VERSION.SDK_INT >= 26
+                    ? new Notification.Builder(ctx, PULLBACK_CHANNEL)
+                    : new Notification.Builder(ctx.getApplicationContext());
+            Icon pullbackSmIcon = currentAppSmallIcon(ctx);
+            if (pullbackSmIcon != null) {
+                try {
+                    nb.setSmallIcon(pullbackSmIcon);
+                } catch (Throwable t) {
+                    nb.setSmallIcon(R.drawable.ic_stat_cove);
+                }
+            } else {
+                nb.setSmallIcon(R.drawable.ic_stat_cove);
+            }
+            Notification n = nb
                     .setContentTitle("回来陪我说话")
                     .setContentText("点一下这里回到聊天")
                     .setAutoCancel(true)
                     .setContentIntent(pi)
-                    .setPriority(NotificationCompat.PRIORITY_HIGH)
-                    .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                    .setPriority(Notification.PRIORITY_HIGH)
+                    .setCategory(Notification.CATEGORY_MESSAGE)
                     .build();
             nm.notify("pullback", 9101, n);
             return true;
@@ -3832,14 +3934,27 @@ public class NativePerceptionPlugin extends Plugin {
             Intent stopIntent = new Intent(AGENT_STOP_ACTION).setPackage(ctx.getPackageName());
             PendingIntent stopPi = PendingIntent.getBroadcast(ctx, 0, stopIntent,
                     PendingIntent.FLAG_IMMUTABLE);
-            NotificationCompat.Builder builder =
-                    new NotificationCompat.Builder(ctx, AGENT_NOTIFY_CHANNEL)
-                            .setSmallIcon(R.drawable.ic_stat_cove)
-                            .setContentTitle(title)
-                            .setOngoing(true)
-                            .setOnlyAlertOnce(true)
-                            .addAction(new NotificationCompat.Action.Builder(
-                                    0, "■ 紧急停止", stopPi).build());
+            // v2.4.36 小图标 = 机主所选 APP 图标彩色位图（NotificationCompat 无 setSmallIcon(Icon)
+            // 重载 → framework Notification.Builder；位图缺失/ROM 不认 → 回落 ic_stat_cove；
+            // 紧急停止按钮与原 NotificationCompat.Action(0,…) 完全同构）
+            Notification.Builder builder = Build.VERSION.SDK_INT >= 26
+                    ? new Notification.Builder(ctx, AGENT_NOTIFY_CHANNEL)
+                    : new Notification.Builder(ctx.getApplicationContext());
+            Icon agentSmIcon = currentAppSmallIcon(ctx);
+            if (agentSmIcon != null) {
+                try {
+                    builder.setSmallIcon(agentSmIcon);
+                } catch (Throwable t) {
+                    builder.setSmallIcon(R.drawable.ic_stat_cove);
+                }
+            } else {
+                builder.setSmallIcon(R.drawable.ic_stat_cove);
+            }
+            builder.setContentTitle(title)
+                    .setOngoing(true)
+                    .setOnlyAlertOnce(true)
+                    .addAction(new Notification.Action.Builder(
+                            0, "■ 紧急停止", stopPi).build());
             if (text != null && !text.isEmpty()) {
                 builder.setContentText(text);
             }

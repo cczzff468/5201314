@@ -34,6 +34,18 @@ const MAX_STATIC_ENTRIES = 400;
 /** 导航请求网络超时：超时即回退缓存壳（弱网/被劫持网络不干等） */
 const NAV_TIMEOUT_MS = 8000;
 
+/** 通知兑底图标（v2.4.36）：机主在 设置›APP图标 选的那一枚——SW 读不到 localStorage，
+ *  由网页侧（SW 注册成功后 / 图标切换时）postMessage({type:'setAppIcon', url}) 下发；
+ *  下发前回落默认 3 号（情书字标，与 manifest 静态清单同款） */
+let APP_ICON_URL = '/icons/app/icon-3-192.png';
+
+/** 网页 → SW：更新通知兑底图标（尽力而为，任何消息不抛错） */
+self.addEventListener('message', (e) => {
+  if (e.data && e.data.type === 'setAppIcon' && typeof e.data.url === 'string') {
+    APP_ICON_URL = e.data.url;
+  }
+});
+
 /** 可缓存的同源静态路径前缀（内容按文件名寻址、变更即换名） */
 const CACHEABLE_PREFIXES = [
   '/_next/static/', // Turbopack chunks / media / css（URL 含内容哈希）
@@ -229,8 +241,8 @@ self.addEventListener('push', (event) => {
   const tag = typeof data.tag === 'string' ? data.tag : `push-${Date.now()}`;
   const url = typeof data.url === 'string' && data.url ? data.url : '/';
   // 角色头像（服务端携带的压缩 dataURL / 路径）：离线通知也显示「谁发来的」；
-  // 缺失时回落到信息 App 图标（与历史行为一致）
-  const icon = typeof data.icon === 'string' && data.icon ? data.icon : '/icons/chat.png';
+  // 缺失时回落机主所选 APP 图标（v2.4.36：不再用硬编码 /icons/chat.png）
+  const icon = typeof data.icon === 'string' && data.icon ? data.icon : APP_ICON_URL;
   // target（点击跳转目标，服务端 push-send 载荷携带）透传进通知 data ——
   // notificationclick 读到后 postMessage/hash 回页面，点击推送通知直达对应会话
   const ntfData = { url, ...(data.target && typeof data.target === 'object' ? { target: data.target } : {}) };
@@ -240,7 +252,8 @@ self.addEventListener('push', (event) => {
       tag,
       icon,
       data: ntfData,
-      badge: '/icons/wechat.png',
+      // 角标跟随机主所选 APP 图标（v2.4.36：不再用硬编码微信 wechat.png）
+      badge: typeof data.badge === 'string' && data.badge ? data.badge : APP_ICON_URL,
       silent: true,
     }),
   );
