@@ -4180,3 +4180,26 @@ Stage Summary:
 - ⑥ 落在活的 iosOld 渲染路径（iosT 自 v2.4.43 恒 false 是死代码——本轮差点改错分支，排查 DOM 类名抓到）：首条带尾+组内角收紧+16px 与信息 App 统一，v2.4.45 苗条化参数保留
 - ⑦ 无独立根因，随 ①②④ 同根治愈（XML 调用走正规执行链带会话身份）
 - 关键文件：NativePerceptionPlugin.java、build.gradle、wx-app/chat-page.tsx、qq-app/chat-page.tsx、app-version.ts、worklog.md、public/Cove.apk
+
+---
+
+Task ID: 9
+Agent: 主控 Agent（Z.ai Code）
+Task: v2.4.48 第 9 轮修复——①通知 LargeIcon 头像黑边/空白根治 + ②API 失败 3 次静默重试与假气泡根治 + ③工具执行时自动弹权限框 + ④微信/QQ iOS 气泡与信息 App 一字不差统一 + ⑤音量写后回读验证 + APK v99
+
+Work Log:
+- 【① 通知 LargeIcon 头像根治（原生端重构渲染逻辑）】黑边根因=透明像素被部分国产 ROM 渲染成黑色（圆形头像 PNG 四角/monogram 圆形透明底/透明底 PNG 全中招）——NotifyAvatars 新增 flattenOpaque()：中心方形裁切 → 绘制到纯白不透明 ARGB_8888 画布（零透明像素），prefetch/decodeLocal/squareCrop 三出口全量过 flatten；monogram 重画为不透明方形底（#FF485A68 铺满 + 圆形高光区 + 白色粗体首字，圆形观感保留但无透明边）；新增内置默认头像 res/drawable/ic_default_avatar.png（192×192 不透明，青灰渐变底+白色对话气泡+三点）+ defaultAvatar() 单例缓存；largeIconWithFallback() 三级兜底（角色头像 → 名字首字 monogram → 内置默认头像）——右侧大图绝不空白、绝不 Cove 水印、绝不黑边；左侧小图标固定 ic_stat_cove 纯白透明气泡剪影 vector（机主令「清理左侧 Cove 文字占位图」：旧版 v2.4.33 Icon.createWithBitmap(所选 APP 图标彩色位图) 而默认 3 号图标恰是 Cove 情书字标——通知左上永远 Cove 文字，四路全拆：buildMessageNotification/拉回 heads-up/Agent 常驻通知/BgNotifyPoller）
+- 【② API 失败 3 次静默重试（机主规格 2s/4s/6s）】chat-stream-store.ts 渠道循环重构：streamOnceWithRetry（单渠道失败零产出 → 2s/4s/6s 延迟静默重发，等待窗口 status 恒 streaming=「对方正在输入…」动画不中断、界面零报错；半截产出立即上抛保已上屏分段；换号中止秒停）+ resetStreamState 提取复用；全渠道（含各自 3 次重试）用尽才落错误路径（App 侧红 ! 徽标 + 分类文案，v2.4.43 已不打 role:assistant 假气泡）
+- 【② 假气泡根治（后台接力链路）】机主实测「〔对方暂时没有回复，请稍后再试〕当正常消息发出来」的真正源头=切后台服务端接力生成失败把错误文案 enqueue 进 pending 队列 → 原生轮询器弹通知 + 前端落库成 AI 消息——PendingItem 新增 error:true 标记全链路贯通：bg/route.ts 生成失败先 3 次静默重试（attemptOnce=原链路+forceSdk，2s/4s/6s）全败才 enqueueFailNotice（error:true 系统口吻文案）；buildRelayMessages/peekAll preview 消息透传 error；relay-snap 落库跳过 error 项；bg-relay-watcher 弹横幅分流跳过 error；三 App deliverBgItems（chat/wx/qq）投递跳过 error 项；原生 BgNotifyPoller 轮询对 error 项只标 seen 绝不弹通知——错误提示从「TA 的消息」降级为「系统提示」，聊天记录里绝不再出现假气泡
+- 【③ 工具执行时自动弹权限框】机主实测「日历/闹钟能跑通但通讯录/短信/健康/听歌/文件用不了」根因=危险权限从未弹过授权框就没授予（日历能通恰因 v2.4.3 有执行前自动弹框先例）——device-ops.ts 新增 ensureRuntimePermission(probe, request)（探测→未授予自动弹系统授权框 62s 等机主点击→授予即本次直接执行成功；探测失败/旧 APK 不拦执行交原生如实报错），七类工具全接入：searchRealContact(通讯录)/getRecentSMS(短信)/getStepCount+getCurrentActivity(身体活动)/listFiles+readFileContent(媒体文件)/makePhoneCall(拨打电话)/sendSMS(发送短信)；拒绝时给 AI 明确话术（「机主刚拒绝了授权，再试一次点允许或去设置开启」）不再假装成功
+- 【④ 微信/QQ iOS 气泡与信息 App 一字不差统一（根因版）】上轮 v2.4.47 只统一了死代码：iosChatNew 自 v2.4.43 恒 false，wx/qq 实际渲染走 iosOld 路径（18px 圆角+clipPath 硬剪影尾巴+bg-muted），而信息 App iosTheme 是新版（20px+伪元素弯钩尾巴+ios-bub 完美气泡类）——本轮把 wx/qq 的 iosOld 文本气泡与正在输入气泡全部换成信息 App 新版参数：ios-bub-mine/theirs（蓝 #007AFF/浅灰 rgba(235,235,235,0.9)，深色自动切换）+ rounded-[20px] + px-16/py-10 + 16px/1.4 + ios-bub-tail-* 伪元素尾巴挂组内首条（background:inherit 随气泡底色）+ 组内角 4px 收紧（非首条顶角、非首非尾底角、首条尾巴侧底角）+ ios-tail-scope 变量挂载条件 iosT→iosAny；旧版 clipPath 弯钩 span 三处退役（wx 文本/qq 文本/qq 正在输入）；装扮尾巴（im/retro 弯钩）与页面铭件（毛玻璃顶栏/输入栏）不受影响保留
+- 【⑤ 音量写后回读验证（机主令「必须是真 AudioManager 生效，不许假装成功」）】原生 setVolume 增加写后回读：setStreamVolume 后立即 getStreamVolume 读回实际档位，与目标不一致（ROM 钳制/勿扰拦截）→ ok=false + verified:false + reason:rom-blocked + detail 带实际/目标档位；前端 labSetVolume 消费 rom-blocked 如实报告（「系统实际生效 X/Y 档（目标 Z 档）——可能被勿扰模式或音量保护限制」），成功文案带「已回读系统确认生效」
+- 【APK v99】build.gradle versionCode 98→99 / versionName 2.4.48；apk:build 全流程通过（JDK21+SDK36+cap sync+gradle assembleDebug BUILD SUCCESSFUL 50s/123 tasks——Java 三文件改动零错误编译验证）→ public/Cove.apk 7.8M；签名沿用入库 debug.keystore（覆盖安装签名恒定）；版本发布 app-version.ts 2.4.48/99 六条更新说明
+- 【验证】tsc 改动文件零错误；lint 0 errors（warnings 均为 APK 构建中间产物/基线）；每项修复独立 commit + push（17fabf5 通知+重试+假气泡 / 781a120 权限补授 / e230d6d 气泡统一 / 本提交 音量回读+版本+APK）
+
+Stage Summary:
+- 通知头像「经常不显示+黑边」双根因齐修：不透明化根治黑边（透明像素被 ROM 填黑）+ 三级兜底根治空白（角色头像→首字→内置默认头像）；左侧小图标固定纯白剪影根除 Cove 字标占位
+- API 失败重试是机主规格原文实现（2s/4s/6s 静默重试+打字动画不中断+红感叹号重发）；假气泡根子在后台接力链路（前台 v2.4.43 已修）——error 标记从服务端 enqueue 一路贯到原生轮询器/落库/投递/弹通知四层全跳过
+- 「工具用不了」的真相=权限从未弹框（光在 Manifest 声明没用，危险权限必须运行时授予）——照日历先例七类工具全接自动弹框，第一次用点「允许」立刻通
+- 微信/QQ 气泡统一终于落在活路径上（iosT 恒 false 是上轮漏改的坑，DOM 类名排查抓到）
+- 关键文件：NotifyAvatars.java、BgNotifyPoller.java、NativePerceptionPlugin.java、chat-stream-store.ts、bg/route.ts、relay-snap.ts、bg-relay-watcher.ts、bg-turn.ts、device-ops.ts、native-perception.ts、wx-app/chat-page.tsx、qq-app/chat-page.tsx、chat.tsx、build.gradle、app-version.ts、ic_default_avatar.png、public/Cove.apk

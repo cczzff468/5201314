@@ -14,8 +14,8 @@ android {
         applicationId "com.z.aiphone"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 98          // v2.4.47 桥能力登记表根修（反射自动枚举 @PluginMethod，28→104 全量；getStepCount/lockApp/listFiles 等 76 个漏登方法不再被前端预检误杀成「接口未挂载」）；v97 = 2.4.46
-        versionName "2.4.47"    // v2.4.47：桥能力登记表反射全量化（第8轮⑤原生工具真实性）
+        versionCode 99          // v2.4.48 通知大图黑边根治(方形不透明化+内置默认头像三级兜底+左侧纯白剪影根除Cove字标占位) + setVolume写后回读验证 + 后台接力错误占位不落库；v98 = 2.4.47
+        versionName "2.4.48"    // v2.4.48：通知头像三级兜底+黑边根治+音量回读验证（第9轮）
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
