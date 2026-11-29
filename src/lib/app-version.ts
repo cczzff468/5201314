@@ -11,9 +11,9 @@
  */
 
 /** 当前最新版本（纯网页热更时与 APK versionName 可短暂不同步，下次重打 APK 对齐） */
-export const APP_VERSION = '2.4.45';
+export const APP_VERSION = '2.4.46';
 /** 版本号数字（与 android-shell versionCode 保持一致；覆盖安装要求只增不减；纯网页热更不动） */
-export const APP_VERSION_CODE = 96;
+export const APP_VERSION_CODE = 97;
 
 export interface AppReleaseNote {
   version: string;
@@ -24,6 +24,16 @@ export interface AppReleaseNote {
 
 /** 版本历史（新→旧；设置 › APP 更新 页渲染，最新一条即当前版本） */
 export const APP_RELEASE_NOTES: AppReleaseNote[] = [
+  {
+    version: '2.4.46',
+    date: '2026-11-29',
+    items: [
+      '【网页热更·免重装】消息排序根修·按发送时间戳：真机网关逐条记录真实收发时刻（用户消息=接收时刻、每条回复=实际发出时刻，同毫秒也+1拉开）——网站拉取合并后先发的句子永远不会再被排到最后；同一秒内多条消息保留原始顺序',
+      '【网页热更·免重装】吃醋切回+锁应用死锁根修：AI 必须先把话说完（「我这就把你抓回来」）→ 全部消息落盘后才真实执行切回/锁应用（切回瞬间 WebView 重载不再杀死回复管线）；执行失败 20 秒硬超时 + TA 会按人设抱怨「没锁住你，气死我了」，对话绝不死掉',
+      '【需重装 APK·本次覆盖安装需先卸载（签名密钥固定化，仅此一次）】通知大图头像裂开根治：头像/图标全部提前预取进原生本地缓存（Cache 目录文件），通知时刻只读本地零网络；非方形头像一律裁方（部分 ROM 圆形渲染异常的直接诱因）；透明头像铺白底（不再出黑块）；原生通道头像预算放开（稍大头像不再被丢只剩首字兜底）',
+      '【需重装 APK】本次 APK 同步包含 v2.4.45 未打进去的原生修复：打电话自动释放麦克风（电话抢占根治）、AI 写日历原生链路、通知图标跟随所选 App 图标',
+    ],
+  },
   {
     version: '2.4.45',
     date: '2026-11-29',

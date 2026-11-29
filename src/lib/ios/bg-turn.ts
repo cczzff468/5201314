@@ -100,9 +100,13 @@ const AVATAR_CACHE_MAX = 64;
  *  头像缺失的会话（没传头像/emoji 头像/跨域加载失败）也能带上「头像」，
  *  通知卡右侧不再一会有一会没有。
  *  v2.4.35 起导出：message-notifications（原生 localNotify 通道）与本模块共用——
- *  原生层无法下载 WebView 的 localhost URL，头像/图标必须先在 JS 侧转成 dataURL 再过桥。 */
-export async function compressAvatarForPush(src: string, title?: string): Promise<string | null> {
-  const cacheKey = src || `#mono:${title ?? ''}`;
+ *  原生层无法下载 WebView 的 localhost URL，头像/图标必须先在 JS 侧转成 dataURL 再过桥。
+ *  v2.4.46：① maxChars 参数化——Web Push 通道保持 2600（payload 4096B 上限），原生
+ *  localNotify 通道放开到 200k（Capacitor 桥无 4KB 限制，旧版共用 2600 让头像频繁被
+ *  丢弃 → 右侧只剩 monogram）；② 圆内先铺白底再画图——透明 PNG 导出 JPEG 时透明区
+ *  变纯黑（部分 ROM 上就是「裂开的黑块」观感），白底消除。 */
+export async function compressAvatarForPush(src: string, title?: string, maxChars: number = AVATAR_PUSH_MAX): Promise<string | null> {
+  const cacheKey = (src || `#mono:${title ?? ''}`) + (maxChars === AVATAR_PUSH_MAX ? '' : `#${maxChars}`);
   const cached = avatarCompCache.get(cacheKey);
   if (cached !== undefined) return cached;
   const out = await new Promise<string | null>((resolve) => {
@@ -147,6 +151,10 @@ export async function compressAvatarForPush(src: string, title?: string): Promis
           ctx.arc(S / 2, S / 2, S / 2, 0, Math.PI * 2);
           ctx.closePath();
           ctx.clip();
+          // v2.4.46 白底：透明 PNG 导 JPEG 透明区变纯黑（部分 ROM 上观感即「裂开的黑块」）——
+          // 圆内先铺白再画图
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fill();
           const side = Math.min(img.width, img.height) || S;
           ctx.drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, S, S);
           resolve(canvas.toDataURL('image/jpeg', 0.72));
@@ -163,7 +171,7 @@ export async function compressAvatarForPush(src: string, title?: string): Promis
       resolve(null);
     }
   });
-  const final = out && out.length <= AVATAR_PUSH_MAX ? out : null;
+  const final = out && out.length <= maxChars ? out : null;
   avatarCompCache.set(cacheKey, final);
   if (avatarCompCache.size > AVATAR_CACHE_MAX) {
     const oldest = avatarCompCache.keys().next().value;

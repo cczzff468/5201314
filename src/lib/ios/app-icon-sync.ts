@@ -35,6 +35,18 @@ export function syncChosenAppIcon(): void {
   // v2.4.36 SW 通知图标：开机对账顺带下发当前所选 + 挂上切换订阅（两步都幂等、尽力而为）
   postAppIconToSw();
   installAppIconSwSync();
+  // v2.4.46 原生通知图标预取：把所选图标绝对 URL 提前推进原生 Cache 目录
+  //（notify-avatars/<md5>.png）——通知时刻原生只读本地零网络（BgNotifyPoller 的
+  // 小图标走的就是这个 URL；裂图/回落单色资源的根治）
+  try {
+    const v = useSettings.getState().appIcon;
+    if (v === '1' || v === '2' || v === '3' || v === '4' || v === '5') {
+      const iconUrl = new URL(`/icons/app/icon-${v}-192.png`, window.location.origin).href;
+      void import('./native-perception').then((m) => m.notifyAvatarPrefetch({ appIcon: iconUrl }));
+    }
+  } catch {
+    /* 预取失败：通知时刻原生异步自愈预取兜底 */
+  }
 }
 
 // ---------------- SW 通知图标下发（v2.4.36） ----------------

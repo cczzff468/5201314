@@ -15,6 +15,9 @@ import android.util.Base64;
 import android.util.LruCache;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -166,6 +169,147 @@ public final class NotifyAvatars {
             return sb.toString();
         } catch (Throwable t) {
             return String.valueOf(src.hashCode());
+        }
+    }
+
+    // ================= v2.4.46 本地文件缓存层（机主令「强制本地缓存路径，绝对禁止网络下载」） =================
+
+    /** 头像缓存目录名（App CacheDir 下；系统空间紧张时可被系统回收——回收后回落 monogram） */
+    private static final String AVATAR_DIR = "notify-avatars";
+    /** 缓存目录条目上限（防无限膨胀；足够装下所有会话头像 + 5 枚 App 图标） */
+    private static final int AVATAR_DIR_MAX = 48;
+
+    /** src 稳定键 → Cache 目录里的文件（&lt;md5&gt;.png） */
+    private static File avatarFile(Context ctx, String key) {
+        File dir = new File(ctx.getCacheDir(), AVATAR_DIR);
+        if (!dir.exists()) dir.mkdirs();
+        return new File(dir, key + ".png");
+    }
+
+    /** 缓存目录超限时删最旧文件（prefetch 落盘后调用；删除失败静默） */
+    private static void trimAvatarDir(Context ctx) {
+        try {
+            File dir = new File(ctx.getCacheDir(), AVATAR_DIR);
+            File[] files = dir.listFiles();
+            if (files == null || files.length <= AVATAR_DIR_MAX) return;
+            java.util.Arrays.sort(files, (a, b) -> Long.compare(a.lastModified(), b.lastModified()));
+            int excess = files.length - AVATAR_DIR_MAX;
+            for (int i = 0; i < excess; i++) {
+                //noinspection ResultOfMethodCallIgnored
+                files[i].delete();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 本地 PNG 文件 → Bitmap（失败 null） */
+    private static Bitmap decodeFile(File f) {
+        try {
+            if (f == null || !f.exists() || f.length() == 0 || f.length() > DOWNLOAD_MAX_BYTES) return null;
+            ByteArrayOutputStream buf = new ByteArrayOutputStream();
+            try (FileInputStream in = new FileInputStream(f)) {
+                byte[] chunk = new byte[8192];
+                int n;
+                while ((n = in.read(chunk)) > 0) buf.write(chunk, 0, n);
+            }
+            return decodeScaled(buf.toByteArray());
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /**
+     * 预取头像/图标（【允许网络】的唯一入口；JS 侧登记会话、同步图标、发通知前主动调用；
+     * 网关轮询器收到陌生 URL 时也会后台补预取）：
+     * 下载/解码头像 → 方形中心裁切 → 内存 LRU + Cache 目录 PNG 落盘。
+     * 之后任何通知时刻 decodeLocal() 直接读本地（内存/文件），零网络。
+     */
+    public static boolean prefetch(Context ctx, String src) {
+        try {
+            if (ctx == null || src == null) return false;
+            String s = src.trim();
+            if (s.isEmpty() || s.length() > SRC_MAX_CHARS) return false;
+            String key = keyOf(s);
+            if (CACHE.get(key) != null) return true; // 内存已有
+            File f = avatarFile(ctx, key);
+            if (f.exists() && f.length() > 0) {
+                Bitmap fromFile = decodeFile(f);
+                if (fromFile != null) {
+                    CACHE.put(key, fromFile);
+                    return true;
+                }
+            }
+            Bitmap bmp = null;
+            if (s.startsWith("data:image/")) {
+                bmp = decodeDataUrl(s);
+            } else if (s.startsWith("http://") || s.startsWith("https://")) {
+                bmp = download(s); // 预取路径允许网络（通知路径绝不走这）
+            }
+            if (bmp == null) return false;
+            bmp = squareCrop(bmp);
+            CACHE.put(key, bmp);
+            try (FileOutputStream fo = new FileOutputStream(f)) {
+                bmp.compress(Bitmap.CompressFormat.PNG, 90, fo);
+            } catch (Throwable ignored) {
+                // 落盘失败：内存缓存仍有效（本次进程内通知可用）
+            }
+            trimAvatarDir(ctx);
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /**
+     * 通知时刻取头像（【绝不网络】）：
+     * - dataURL → 就地解码（数据自带，零网络）→ 方形化进缓存；
+     * - http(s) URL → 内存 LRU → Cache 目录文件（prefetch 落的）；
+     * - 都没有 → null（调用方 monogram 兜底）——宁可首字兜底也绝不现场下载。
+     */
+    public static Bitmap decodeLocal(Context ctx, String src) {
+        try {
+            if (src == null) return null;
+            String s = src.trim();
+            if (s.isEmpty() || s.length() > SRC_MAX_CHARS) return null;
+            String key = keyOf(s);
+            Bitmap hit = CACHE.get(key);
+            if (hit != null) return hit;
+            if (s.startsWith("data:image/")) {
+                Bitmap out = squareCrop(decodeDataUrl(s));
+                if (out != null) CACHE.put(key, out);
+                return out;
+            }
+            if (s.startsWith("http://") || s.startsWith("https://")) {
+                Bitmap fromFile = decodeFile(avatarFile(ctx, key));
+                if (fromFile != null) {
+                    CACHE.put(key, fromFile);
+                    return fromFile;
+                }
+                return null; // 未预取过：宁缺毋滥（monogram 兜底），绝不现场下载
+            }
+            return null;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /**
+     * 方形中心裁切（v2.4.46）：通知大图标在 ROM 上按圆形渲染，非方形位图在部分
+     * ROM（HyperOS/ColorOS）上渲染异常（机主看到「裂开的占位图」的直接诱因之一）——
+     * 一律裁成正方形再交给系统。
+     */
+    public static Bitmap squareCrop(Bitmap src) {
+        try {
+            if (src == null) return null;
+            int w = src.getWidth(), h = src.getHeight();
+            if (w <= 0 || h <= 0) return null;
+            if (w == h) return src;
+            int side = Math.min(w, h);
+            int x = (w - side) / 2, y = (h - side) / 2;
+            Bitmap out = Bitmap.createBitmap(src, x, y, side, side);
+            return out != null ? out : src;
+        } catch (Throwable t) {
+            return src;
         }
     }
 

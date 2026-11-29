@@ -141,7 +141,9 @@ async function postOne(req: MessageNotificationReq): Promise<boolean> {
     // 头像 → 96px 圆形 JPEG dataURL（含 monogram 兑底，右侧头像永不缺席）；
     // APP 图标 → dataURL（左上角 = 机主所选图标）；两路并行转换
     const [avatarData, appIconData] = await Promise.all([
-      import('./bg-turn').then(({ compressAvatarForPush }) => compressAvatarForPush(req.avatar ?? '', req.title)),
+      // v2.4.46：原生桥无 Web Push 的 4096B payload 限制——预算放开到 200k 字符
+      //（旧版共用 2600 让稍大的头像 dataURL 被直接丢弃，右侧只剩 monogram 兜底）
+      import('./bg-turn').then(({ compressAvatarForPush }) => compressAvatarForPush(req.avatar ?? '', req.title, 200_000)),
       chosenAppIconDataUrl(),
     ]);
     // v2.4.30 一消息一弹窗：tag = msg-<消息id>（唯一 → 系统绝不合并/覆盖）

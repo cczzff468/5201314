@@ -625,14 +625,31 @@ public final class BgNotifyPoller {
                         : PendingIntent.FLAG_IMMUTABLE);
 
         // ---- v2.4.33 一消息一弹窗排版（图标方向根修·NotifyAvatars 共用构建器） ----
+        // v2.4.46 通知时刻绝不联网（机主令「强制本地缓存路径」）：小/大图标一律
+        // NotifyAvatars.decodeLocal（内存 LRU → Cache 目录文件 → dataURL 就地解码）；
+        // 未预取过的 URL 落 monogram 兜底 + 后台异步补预取（下一条通知起用真图，自愈）。
         String title = job.title == null || job.title.isEmpty() ? "新消息" : job.title;
         String text = job.text != null ? job.text : "";
-        // 小图标位图：机主所选 APP 图标（下载+LRU 缓存；缩到小图标友好尺寸）
+        // 小图标位图：机主所选 APP 图标（本地缓存；缩到小图标友好尺寸）
         android.graphics.Bitmap smallBmp = null;
         try {
             String iconUrl = chosenAppIconUrl(ctx);
             if (iconUrl != null) {
-                smallBmp = NotifyAvatars.asSmallIconBitmap(NotifyAvatars.decode(iconUrl));
+                smallBmp = NotifyAvatars.asSmallIconBitmap(NotifyAvatars.decodeLocal(ctx, iconUrl));
+                if (smallBmp == null) {
+                    // 未缓存：本轮回落 ic_stat_cove，后台补预取（下一条通知起用所选图标）
+                    final Context pctx = ctx;
+                    final String fu = iconUrl;
+                    try {
+                        new Thread(() -> {
+                            try {
+                                NotifyAvatars.prefetch(pctx.getApplicationContext(), fu);
+                            } catch (Throwable ignored) {
+                            }
+                        }, "notify-icon-prefetch").start();
+                    } catch (Throwable ignored) {
+                    }
+                }
             }
         } catch (Throwable ignored) {
         }
@@ -642,7 +659,21 @@ public final class BgNotifyPoller {
         android.graphics.Bitmap large = null;
         if (job.avatar != null && !job.avatar.isEmpty()) {
             try {
-                large = NotifyAvatars.decode(job.avatar);
+                large = NotifyAvatars.decodeLocal(ctx, job.avatar);
+                if (large == null && (job.avatar.startsWith("http://") || job.avatar.startsWith("https://"))) {
+                    // 陌生 URL（未预取）：本轮 monogram 兜底，后台补预取自愈
+                    final Context pctx2 = ctx;
+                    final String fa = job.avatar;
+                    try {
+                        new Thread(() -> {
+                            try {
+                                NotifyAvatars.prefetch(pctx2.getApplicationContext(), fa);
+                            } catch (Throwable ignored) {
+                            }
+                        }, "notify-avatar-prefetch").start();
+                    } catch (Throwable ignored) {
+                    }
+                }
             } catch (Throwable ignored) {
             }
         }

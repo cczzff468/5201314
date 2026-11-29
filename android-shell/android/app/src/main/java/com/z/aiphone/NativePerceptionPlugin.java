@@ -913,21 +913,19 @@ public class NativePerceptionPlugin extends Plugin {
             if (url == null) return null;
             android.graphics.Bitmap cached = APP_SMALL_ICON_CACHE.get(url);
             if (cached == null) {
-                if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
-                    // 主线程：只异步预热（下次通知即用上位图），绝不网络阻塞
-                    try {
-                        NOTIFY_POOL.execute(() -> {
-                            try {
-                                loadAppSmallIcon(url);
-                            } catch (Throwable ignored) {
-                            }
-                        });
-                    } catch (Throwable ignored) {
-                    }
-                    return null;
+                // v2.4.46 通知时刻绝不联网：冷缓存一律只异步预热（下次通知即用上位图），
+                // 本轮回落 ic_stat_cove——不再有任何「通知线程同步下载 6s」的路径
+                final String purl = url;
+                try {
+                    NOTIFY_POOL.execute(() -> {
+                        try {
+                            loadAppSmallIcon(purl);
+                        } catch (Throwable ignored) {
+                        }
+                    });
+                } catch (Throwable ignored) {
                 }
-                cached = loadAppSmallIcon(url);
-                if (cached == null) return null;
+                return null;
             }
             return Icon.createWithBitmap(cached);
         } catch (Throwable t) {
@@ -4258,12 +4256,26 @@ public class NativePerceptionPlugin extends Plugin {
                 hasDest
                         ? (PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT)
                         : PendingIntent.FLAG_IMMUTABLE);
-        // v2.4.33 小图标位图：机主所选 APP 图标（JS 侧 chosenAppIconUrl 透传的绝对 URL；
-        // 下载+LRU 缓存+缩到小图标友好尺寸）；解码失败回落 ic_stat_cove 单色资源
+        // v2.4.33 小图标位图：机主所选 APP 图标（JS 侧 chosenAppIconUrl 透传的绝对 URL）。
+        // v2.4.46 通知时刻绝不联网（机主令）：decodeLocal 只读内存 LRU / Cache 目录文件 /
+        // dataURL 就地解码；未缓存本轮回落 ic_stat_cove + 后台补预取（下一条起用真图）。
         android.graphics.Bitmap smallBmp = null;
         if (appIcon != null && !appIcon.isEmpty()) {
             try {
-                smallBmp = NotifyAvatars.asSmallIconBitmap(NotifyAvatars.decode(appIcon));
+                smallBmp = NotifyAvatars.asSmallIconBitmap(NotifyAvatars.decodeLocal(ctx, appIcon));
+                if (smallBmp == null) {
+                    final Context ipCtx = ctx;
+                    final String ipUrl = appIcon;
+                    try {
+                        NOTIFY_POOL.execute(() -> {
+                            try {
+                                NotifyAvatars.prefetch(ipCtx.getApplicationContext(), ipUrl);
+                            } catch (Throwable ignored) {
+                            }
+                        });
+                    } catch (Throwable ignored) {
+                    }
+                }
             } catch (Throwable ignored) {
             }
         }
@@ -4273,7 +4285,8 @@ public class NativePerceptionPlugin extends Plugin {
         android.graphics.Bitmap largeBmp = null;
         if (avatar != null && !avatar.isEmpty()) {
             try {
-                largeBmp = NotifyAvatars.decode(avatar);
+                // v2.4.46：通知时刻绝不联网——dataURL 就地解码 / URL 只读本地缓存
+                largeBmp = NotifyAvatars.decodeLocal(ctx, avatar);
             } catch (Throwable ignored) {
             }
         }
@@ -4294,6 +4307,56 @@ public class NativePerceptionPlugin extends Plugin {
             nm.notify(tag, id, n);
         } else {
             nm.notify(id, n);
+        }
+    }
+
+    /**
+     * v2.4.46 头像/图标预取桥 notifyAvatarPrefetch({avatars?: string[], appIcon?: string})：
+     * JS 侧在【非通知时刻】主动调用（聊天页登记会话、图标同步、发通知前的预热）——
+     * 原生在 NOTIFY_POOL 后台下载/解码并落 Cache 目录（notify-avatars/&lt;md5&gt;.png）+
+     * 内存 LRU。之后通知时刻 decodeLocal 直接读本地，零网络（机主令「强制本地缓存路径，
+     * 绝对禁止网络下载」——通知右侧大图头像裂开的根治）。
+     */
+    @PluginMethod
+    public void notifyAvatarPrefetch(PluginCall call) {
+        JSObject ret = new JSObject();
+        try {
+            Context ctx = getContext().getApplicationContext();
+            int warmed = 0;
+            org.json.JSONArray avatars = call.getArray("avatars", null);
+            if (avatars != null) {
+                for (int i = 0; i < avatars.length() && i < 16; i++) {
+                    final String a = avatars.optString(i, "");
+                    if (a == null || a.isEmpty()) continue;
+                    final Context fctx = ctx;
+                    NOTIFY_POOL.execute(() -> {
+                        try {
+                            NotifyAvatars.prefetch(fctx, a);
+                        } catch (Throwable ignored) {
+                        }
+                    });
+                    warmed++;
+                }
+            }
+            String appIcon = call.getString("appIcon", null);
+            if (appIcon != null && !appIcon.isEmpty()) {
+                final Context fctx = ctx;
+                final String fi = appIcon;
+                NOTIFY_POOL.execute(() -> {
+                    try {
+                        NotifyAvatars.prefetch(fctx, fi);
+                    } catch (Throwable ignored) {
+                    }
+                });
+                warmed++;
+            }
+            ret.put("ok", true);
+            ret.put("warmed", warmed);
+            call.resolve(ret);
+        } catch (Throwable t) {
+            ret.put("ok", false);
+            ret.put("reason", t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage());
+            call.resolve(ret);
         }
     }
 

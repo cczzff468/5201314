@@ -14,8 +14,8 @@ android {
         applicationId "com.z.aiphone"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 96          // v2.4.34 幽灵拦截根修（无障碍活跃窗口校验+UsageStats 交叉验证，QQ 后台悬浮窗绝不误弹锁定窗）+ 拦截计数落盘全局同步 + 通知图标双修（左=所选图标周期同步/右=头像 monogram 兜底永不缺席）；v95 = 2.4.33
-        versionName "2.4.34"    // v2.4.34：幽灵拦截根修 + 计数全局同步 + 通知图标双修 + 工具提示去乱码
+        versionCode 97          // v2.4.46 通知大图头像本地缓存根修（预取进Cache目录+通知时刻零网络+方形裁切+白底）+ 签名密钥固定化（debug.keystore 入库，之后覆盖安装签名恒定）；v96 = 2.4.34
+        versionName "2.4.46"    // v2.4.46：通知头像裂图根修 + 密钥固定化（含 v2.4.35~45 未打壳的原生修复：电话抢占/写日历/图标跟随）
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -23,7 +23,22 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        debug {
+            // v2.4.46 签名密钥固定化：仓库内 debug.keystore（storepass cove-debug-2026）——
+            // 旧版每台构建机各生成各的 debug 密钥，跨机重打的 APK 签名不一致 → 覆盖安装
+            // 报「应用未安装」只能卸载重装（数据全丢）。入库后任何环境重打签名恒定，
+            // 覆盖安装永远可用。首次从 v96 及更早升级仍需卸载一次（旧密钥已不可恢复）。
+            storeFile file('../../debug.keystore')
+            storePassword 'cove-debug-2026'
+            keyAlias 'cove'
+            keyPassword 'cove-debug-2026'
+        }
+    }
     buildTypes {
+        debug {
+            signingConfig signingConfigs.debug
+        }
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'

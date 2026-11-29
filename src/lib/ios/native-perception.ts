@@ -1800,6 +1800,25 @@ export async function localNotifyCancelByTagPrefix(prefix: string): Promise<void
   }
 }
 
+/**
+ * v2.4.46 头像/图标【预取】桥（notifyAvatarPrefetch 原生通道）：
+ * 在【非通知时刻】把角色头像/所选 App 图标提前推进原生本地缓存（Cache 目录
+ * notify-avatars/<md5>.png + 内存 LRU）——之后通知时刻原生 decodeLocal 直接读本地
+ * 文件转 Bitmap 塞 setLargeIcon，零网络（机主令「强制本地缓存路径，绝对禁止网络下载」，
+ * 通知右侧大图头像裂开的根治）。聊天页登记会话 / 图标同步 / 发通知前预热时调用。
+ * 非原生壳/旧壳静默 no-op；fire-and-forget 不阻塞调用方。
+ */
+export async function notifyAvatarPrefetch(opts: { avatars?: string[]; appIcon?: string }): Promise<void> {
+  if (!isNativePerception()) return;
+  const avatars = (opts.avatars ?? []).filter((a) => typeof a === 'string' && a.length > 8).slice(0, 16);
+  if (avatars.length === 0 && !opts.appIcon) return;
+  try {
+    await nativeCall('notifyAvatarPrefetch', { avatars, appIcon: opts.appIcon }, 6000);
+  } catch {
+    // 旧壳无该方法/桥异常：静默（通知时刻原生还有 monogram 兜底）
+  }
+}
+
 /** 原生感知插件：优先官方注入的代理（同源页面），否则自建协议直连（跨域页面） */
 async function nativePlugin(): Promise<CapPlugin | null> {
   if (!isNativePerception()) return null;
