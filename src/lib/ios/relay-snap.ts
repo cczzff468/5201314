@@ -37,6 +37,8 @@ export const SNAP_ID_PREFIX = 'bgsnap-';
 export interface SnapMsg {
   id: string;
   text: string;
+  /** v2.4.48：错误占位消息（生成失败的系统提示）——绝不落库成聊天消息 */
+  error?: boolean;
 }
 
 /** 各端消息存储键（与 wx-app/core.tsx lsMsgsKey、qq-app/core.tsx lsMsgsKey、chat.tsx lsMsgsKey 同构） */
@@ -97,6 +99,9 @@ export function snapRelayMessages(sessionKey: string, msgs: SnapMsg[]): number {
     let added = 0;
     for (const m of msgs) {
       if (!m || typeof m.id !== 'string' || typeof m.text !== 'string') continue;
+      // v2.4.48：错误占位项绝不落库（机主令「绝对禁止把错误提示当 role:assistant 塞进气泡」
+      // ——落库的是服务端 3 次重试全败后的系统提示，只弹通知不进聊天记录）
+      if (m.error === true) continue;
       const text = m.text.trim();
       if (!text) continue;
       const id = `${SNAP_ID_PREFIX}${m.id}`;

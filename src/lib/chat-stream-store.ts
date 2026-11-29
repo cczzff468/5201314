@@ -984,34 +984,61 @@ async function runStream(rt: StreamRuntime, opts: BeginChatStreamOptions): Promi
         // 换号/取消（aborted）立即上抛不转移。
         // 每次重试前按错误收尾同口径重置流层状态（分段器/思考剥离器/实况），防上一渠道的
         // 半截状态污染下一渠道的流。
+        //
+        // v2.4.48 三次静默自动重试（机主规格）：API 失败/超时/502/断网时不立刻放弃——
+        // 同渠道按 2s/4s/6s 间隔静默重发 3 次；重试期间 status 恒为 streaming（「对方正在
+        // 输入…」打字动画不中断，界面零报错），3 次全败才换下一渠道；全渠道+全重试都
+        // 败才落错误路径（App 侧红 ! 徽标 + 分类文案，绝不落 role:assistant 假气泡）。
+        const RESET_DELAYS_MS = [2000, 4000, 6000];
+        /** 重试前按错误收尾同口径重置流层状态（v2.3.1 起含扣留缓冲清理） */
+        const resetStreamState = () => {
+          raw = '';
+          thinkFilter = createThinkFilter();
+          thinkText = '';
+          liveThinkShown = false;
+          thinkDonePatched = false;
+          jsonHold = '';
+          if (rt.state.liveThink !== undefined) patchState(rt, { liveThink: undefined, thinkDone: undefined });
+          if (multi && segSink) {
+            scanner = createReplySegmentScanner(segSink);
+          } else {
+            scanner = null;
+          }
+        };
+        /** 单渠道带 3 次静默重试（零产出才重试；有半截产出立即上抛交外层保分段） */
+        const streamOnceWithRetry = async (roundMessages: ChatPayloadMessage[], cfg: ApiConfig): Promise<void> => {
+          for (let attempt = 0; ; attempt++) {
+            try {
+              await streamOnce(roundMessages, cfg);
+              return;
+            } catch (err) {
+              // 换号/取消：立即上抛；半截产出：不重试（重发会重复已上屏内容）
+              if (rt.aborted || raw !== '' || thinkText !== '') throw err;
+              if (attempt >= RESET_DELAYS_MS.length) throw err; // 3 次重试（2s/4s/6s）用完
+              await new Promise<void>((r) => setTimeout(r, RESET_DELAYS_MS[attempt]));
+              if (rt.aborted) throw err; // 等待窗口内被中止
+              resetStreamState(); // 静默重发：清半截状态，status 保持 streaming（打字动画持续）
+            }
+          }
+        };
         const chain = apiChainOf(effConfig, useSettings.getState().apiFallbacks);
         for (let ci = 0; ci < chain.length; ci++) {
           try {
-            await streamOnce(requestMessages, chain[ci]);
+            await streamOnceWithRetry(requestMessages, chain[ci]);
             break;
           } catch (err) {
             if (rt.aborted) throw err;
             const hasPartial = raw !== '' || thinkText !== '';
             // 还有备用渠道且本轮零产出：重置流层状态后换下一个渠道重发
+            //（该渠道的 3 次静默重试已在 streamOnceWithRetry 内用尽）
             if (!hasPartial && ci + 1 < chain.length) {
-              raw = '';
-              thinkFilter = createThinkFilter();
-              thinkText = '';
-              liveThinkShown = false;
-              thinkDonePatched = false;
-              jsonHold = ''; // v2.3.1 换渠道重发同口径清扣留缓冲
-              if (rt.state.liveThink !== undefined) patchState(rt, { liveThink: undefined, thinkDone: undefined });
-              if (multi && segSink) {
-                scanner = createReplySegmentScanner(segSink);
-              } else {
-                scanner = null;
-              }
+              resetStreamState();
               continue;
             }
             // 半截产出（流中断但已有分段上屏）：不抛错、不重发防重复——保住已上屏分段按原样收尾
             //（v74：补发循环已删，不再注入「继续说完」指令补轮——补发内容容易重复/接不上）
             if (hasPartial) break;
-            // 零产出且全渠道都试过：附注备用情况后上抛（错误分类文案不受影响）
+            // 零产出且全渠道（含各自 3 次重试）都试过：附注备用情况后上抛（错误分类文案不受影响）
             if (ci > 0) {
               const msg = err instanceof Error && err.message ? err.message : '请求失败';
               throw new Error(`${msg}（主渠道与 ${ci} 个备用渠道均失败，可到「设置 › API 配置 › 备用渠道」检查）`);

@@ -2638,6 +2638,9 @@ function ChatView({
       // 表情包需求兜底（enforcer）：接力回合拿不到原始 userMsg，用存储里最后一条我的消息近似
       const lastUserText = [...(loadMsgs(storageKey) ?? [])].reverse().find((m) => m.role === 'user' && !m.recalled)?.content ?? '';
       for (const item of items) {
+        // v2.4.48：错误占位项（后台生成 3 次重试全败的系统提示）绝不投递成聊天消息
+        // （机主令「绝对禁止把错误提示当 role:assistant 塞进气泡」）
+        if (item.error === true) continue;
         if (item.single) {
           // F1 兜底：接力文本非流式分段，但服务端截断可能留下尾部未闭合的照片标签起始——剥除防上屏
           const rawSingle = stripUnfinishedPhotoTag(item.texts.join(''));

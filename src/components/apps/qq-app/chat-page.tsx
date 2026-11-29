@@ -3186,6 +3186,9 @@ export function ChatPage({
         }
       };
       for (const item of items) {
+        // v2.4.48：错误占位项（后台生成 3 次重试全败的系统提示）绝不投递成聊天消息
+        // （机主令「绝对禁止把错误提示当 TA 的消息塞进气泡」）
+        if (item.error === true) continue;
         if (item.single) {
           const rawSingle = item.texts.join('');
           const r = buildReplyMsgs(ensureStickerDemand(lastUserText, rawSingle, rawSingle, bgStickers), bgAsSingle, Math.max(Date.now(), bgRelayLastT + 1), uid(), 0); // v2.4.46：接力批单调哨兵

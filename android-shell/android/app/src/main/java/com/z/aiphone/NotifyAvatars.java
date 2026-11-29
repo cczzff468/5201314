@@ -282,6 +282,9 @@ public final class NotifyAvatars {
             if (s.startsWith("http://") || s.startsWith("https://")) {
                 Bitmap fromFile = decodeFile(avatarFile(ctx, key));
                 if (fromFile != null) {
+                    // v2.4.48 文件路径同样过 flattenOpaque（prefetch 落盘虽已方形化，
+                    // 但旧版本落盘的文件/写盘异常场景兜底——出口零透明像素）
+                    fromFile = flattenOpaque(fromFile);
                     CACHE.put(key, fromFile);
                     return fromFile;
                 }
@@ -294,23 +297,38 @@ public final class NotifyAvatars {
     }
 
     /**
-     * 方形中心裁切（v2.4.46）：通知大图标在 ROM 上按圆形渲染，非方形位图在部分
-     * ROM（HyperOS/ColorOS）上渲染异常（机主看到「裂开的占位图」的直接诱因之一）——
-     * 一律裁成正方形再交给系统。
+     * v2.4.48 方形不透明化（机主令「强行裁剪为正方形 + 背景白色或透明，根治黑边」）：
+     * 部分国产 ROM 渲染带 alpha 的大图标时把透明像素填成黑色（圆形头像 PNG 四角/
+     * 透明底 → 机主看到「难看的黑边」）。这里统一：中心方形裁切 → 绘制到【纯白不透明】
+     * 方形画布上——无论原图什么形状，出口位图永远是方形、零透明像素，黑边从根上消失。
      */
-    public static Bitmap squareCrop(Bitmap src) {
+    public static Bitmap flattenOpaque(Bitmap src) {
         try {
             if (src == null) return null;
             int w = src.getWidth(), h = src.getHeight();
             if (w <= 0 || h <= 0) return null;
-            if (w == h) return src;
+            // ① 中心方形裁切
             int side = Math.min(w, h);
             int x = (w - side) / 2, y = (h - side) / 2;
-            Bitmap out = Bitmap.createBitmap(src, x, y, side, side);
-            return out != null ? out : src;
+            Bitmap square = (w == h) ? src : Bitmap.createBitmap(src, x, y, side, side);
+            if (square == null) square = src;
+            // ② 白底不透明画布重绘（消除全部 alpha 通道）
+            Bitmap out = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888);
+            Canvas cv = new Canvas(out);
+            cv.drawColor(Color.WHITE); // 纯白不透明底：ROM 没有任何透明可填黑
+            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+            cv.drawBitmap(square, 0, 0, p);
+            if (square != src) square.recycle();
+            return out;
         } catch (Throwable t) {
             return src;
         }
+    }
+
+    /** 方形中心裁切（v2.4.46，保留兼容旧调用）：一律再经 flattenOpaque 出口 */
+    public static Bitmap squareCrop(Bitmap src) {
+        if (src == null) return null;
+        return flattenOpaque(src);
     }
 
     // ================= v2.4.33 共用消息通知构建器（图标方向根修） =================
@@ -318,10 +336,11 @@ public final class NotifyAvatars {
     /**
      * 构建「AI 消息」通知（BgNotifyPoller 后台轮询 / localNotify 桥接两路共用）：
      *
-     * - 小图标（通知卡左上）：机主所选 APP 图标彩色位图（smallIconBmp 非空时
-     *   Icon.createWithBitmap——国产 ROM 头部原样彩色渲染）；空时回落 smallIconRes
-     *   （ic_stat_cove 单色气泡）。注意必须用 framework Notification.Builder
-     *   （NotificationCompat 无 setSmallIcon(Icon) 重载）。
+     * - 小图标（通知卡左上）：v2.4.48 固定用 smallIconRes（ic_stat_cove 纯白透明气泡
+     *   剪影 vector，机主令「左侧清理占位图——必须纯白色的透明剪影」）。旧版 v2.4.33
+     *   曾用 Icon.createWithBitmap(所选 APP 图标彩色位图)，但机主所选 3 号图标是
+     *   「Cove 情书字标」——通知左上永远显示 Cove 文字占位图，正是要清理的对象。
+     *   smallIconBmp 参数保留但不再使用（兼容既有调用签名）。
      * - 大图标（通知卡右侧）：会话角色 AI 头像（largeBmp；null 则不带）。
      * - headsUp=true：PRIORITY_MAX + CATEGORY_MESSAGE + DEFAULT_ALL（声/震/亮屏）；
      *   false：静默口径（PRIORITY_DEFAULT，不动声色——拉回兑底等安静提醒用）。
@@ -335,15 +354,9 @@ public final class NotifyAvatars {
         Notification.Builder b = Build.VERSION.SDK_INT >= 26 && channel != null
                 ? new Notification.Builder(ctx, channel)
                 : new Notification.Builder(ctx.getApplicationContext());
-        if (smallIconBmp != null) {
-            try {
-                b.setSmallIcon(Icon.createWithBitmap(smallIconBmp));
-            } catch (Throwable t) {
-                b.setSmallIcon(smallIconRes); // 个别 ROM 不认位图小图标：回落单色资源
-            }
-        } else {
-            b.setSmallIcon(smallIconRes);
-        }
+        // v2.4.48：小图标一律纯白剪影资源（Android 5.0+ 通知小图标按 alpha 蒙版渲染，
+        // 白色填充即标准白色状态栏图标——与微信/信息等主流 App 同规格）
+        b.setSmallIcon(smallIconRes);
         if (largeBmp != null) b.setLargeIcon(largeBmp);
         b.setContentTitle(title == null || title.isEmpty() ? "新消息" : title)
                 .setContentText(text == null ? "" : text)
@@ -382,10 +395,33 @@ public final class NotifyAvatars {
     /** monogram 位图 LRU（首字→位图；不同标题首字种类有限，缓存命中率高） */
     private static final LruCache<String, Bitmap> MONO_CACHE = new LruCache<>(12);
 
+    /** v2.4.48 内置默认头像（机主令「终极兜底直接读 App 内置的默认头像，绝不许留空」）
+     * 的单例缓存——res/drawable/ic_default_avatar.png 解码后方形不透明化，进程内复用 */
+    private static volatile Bitmap DEFAULT_AVATAR;
+
+    /**
+     * 内置默认头像（res/drawable/ic_default_avatar.png；青灰底 + 白色对话气泡剪影）。
+     * 解码 → 方形不透明化 → 单例缓存。任何一步失败返回 null（调用方再回落 monogram）。
+     */
+    public static Bitmap defaultAvatar(Context ctx) {
+        if (DEFAULT_AVATAR != null) return DEFAULT_AVATAR;
+        try {
+            Bitmap raw = BitmapFactory.decodeResource(ctx.getResources(), R.drawable.ic_default_avatar);
+            if (raw == null) return null;
+            Bitmap flat = flattenOpaque(raw);
+            if (flat != raw) raw.recycle();
+            DEFAULT_AVATAR = flat;
+            return flat;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
     /**
      * v2.4.34（机主令「通知右侧头像不能一会有一会没有」）：会话没上报头像/头像解码失败时，
      * 用角色名首字画一张 monogram 圆形头像位图（灰白底 + 深灰粗字 + 细描边，与锁定拦截窗
      * 的 monogram 同一风格）——通知卡右侧永远有头像可看，绝不空缺。
+     * v2.4.48 黑边根修：画布改为【不透明方形底】（旧版圆形外透明 → 部分 ROM 填黑边）。
      *
      * @param title 通知标题（角色名；取第一个 Unicode 字符）
      */
@@ -399,10 +435,14 @@ public final class NotifyAvatars {
             final int S = 128;
             Bitmap bmp = Bitmap.createBitmap(S, S, Bitmap.Config.ARGB_8888);
             Canvas cv = new Canvas(bmp);
-            // 圆底：半透明白（深色通知栏上也柔和；与拦截窗 monogram 同色系）
+            // v2.4.48 不透明方形底（根修黑边）：整张画布铺满青灰底色，零透明像素
             Paint bg = new Paint(Paint.ANTI_ALIAS_FLAG);
-            bg.setColor(Color.parseColor("#2E48525A"));
-            cv.drawCircle(S / 2f, S / 2f, S / 2f, bg);
+            bg.setColor(Color.parseColor("#FF485A68"));
+            cv.drawRect(0, 0, S, S, bg);
+            // 圆形高光区：同色系稍亮（保持圆形头像观感，但没有透明边）
+            Paint inner = new Paint(Paint.ANTI_ALIAS_FLAG);
+            inner.setColor(Color.parseColor("#FF56707E"));
+            cv.drawCircle(S / 2f, S / 2f, S / 2f - 4f, inner);
             // 首字：白色粗体居中
             Paint tp = new Paint(Paint.ANTI_ALIAS_FLAG);
             tp.setColor(Color.WHITE);
@@ -412,7 +452,7 @@ public final class NotifyAvatars {
             // 垂直居中：ascent/descent 中线校正
             float ty = S / 2f - (tp.ascent() + tp.descent()) / 2f;
             cv.drawText(head, S / 2f, ty, tp);
-            // 极细描边环（与拦截窗头像同规格）
+            // 极细描边环（与拦截窗头像同规格；画在底色上不透底）
             Paint ring = new Paint(Paint.ANTI_ALIAS_FLAG);
             ring.setStyle(Paint.Style.STROKE);
             ring.setStrokeWidth(2f);
@@ -423,5 +463,36 @@ public final class NotifyAvatars {
         } catch (Throwable t) {
             return null;
         }
+    }
+
+    /**
+     * v2.4.48 大图标终极取图（机主规格三级兜底）：
+     * ① decodeLocal（会话角色头像：内存 LRU / Cache 目录 / dataURL）
+     * ② monogram（角色名首字方形不透明头像）
+     * ③ defaultAvatar（App 内置默认头像 res/drawable/ic_default_avatar）
+     * —— 右侧大图头像绝不空白、绝不 Cove 水印、绝不黑边。
+     */
+    public static Bitmap largeIconWithFallback(Context ctx, String avatarSrc, String title) {
+        Bitmap out = null;
+        try {
+            if (avatarSrc != null && !avatarSrc.trim().isEmpty()) {
+                out = decodeLocal(ctx, avatarSrc);
+            }
+        } catch (Throwable ignored) {
+        }
+        if (out == null) {
+            try {
+                out = monogram(ctx, title == null ? "" : title);
+            } catch (Throwable ignored) {
+            }
+        }
+        if (out == null) {
+            try {
+                out = defaultAvatar(ctx);
+            } catch (Throwable ignored) {
+            }
+        }
+        // 出口统一不透明化（decodeLocal 的 dataURL/文件路径可能绕过 squareCrop）
+        return out == null ? null : flattenOpaque(out);
     }
 }

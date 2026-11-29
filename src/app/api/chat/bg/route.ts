@@ -58,6 +58,9 @@ interface PendingItem {
   /** 会话显示名（客户端 beacon 上报的联系人名；空则推送标题用 App 名） */
   title: string;
   createdAt: number;
+  /** v2.4.48：错误占位项（生成全部失败的系统提示）——只弹通知绝不落库成聊天消息
+   * （机主令「绝对禁止把错误提示当 role:assistant 塞进气泡」）*/
+  error?: boolean;
 }
 
 /** 会话元数据（beacon 上报：显示名 + 压缩后的角色头像 dataURL）→ Web Push 通知 icon 用 */
@@ -301,31 +304,40 @@ function splitSingleReply(raw: string): string[] {
  *  修 deliver 接力与边界轮询的竞态（旧实现把刚入队的新消息标记已见导致永不弹通知）。 */
 function buildRelayMessages(
   arr: PendingItem[],
-): { id: string; text: string; createdAt: number }[] {
-  const messages: { id: string; text: string; createdAt: number }[] = [];
+): { id: string; text: string; createdAt: number; error?: boolean }[] {
+  const messages: { id: string; text: string; createdAt: number; error?: boolean }[] = [];
   arr.forEach((item) => {
     if (item.single) {
       splitSingleReply(item.texts.join('')).forEach((line, i) => {
         const txt = relayPreviewText(line, 600);
-        if (txt && txt !== '[新消息]') messages.push({ id: `${item.id}#${i}`, text: txt, createdAt: item.createdAt });
+        if (txt && txt !== '[新消息]') messages.push({ id: `${item.id}#${i}`, text: txt, createdAt: item.createdAt, ...(item.error ? { error: true } : {}) });
       });
     } else {
       item.texts.forEach((t, i) => {
         const txt = relayPreviewText(t, 600);
-        if (txt && txt !== '[新消息]') messages.push({ id: `${item.id}#${i}`, text: txt, createdAt: item.createdAt });
+        if (txt && txt !== '[新消息]') messages.push({ id: `${item.id}#${i}`, text: txt, createdAt: item.createdAt, ...(item.error ? { error: true } : {}) });
       });
     }
   });
   return messages;
 }
 
-function enqueue(sessionKey: string, texts: string[], single: boolean, title: string): PendingItem {
+/** v2.4.48 后台生成失败的系统提示文案（机主令：绝不落成 TA 的聊天消息，只作系统通知） */
+const BG_FAIL_NOTICE = '〔网络不稳定，TA 暂时没能回复，稍后再试〕';
+
+/** 入队错误占位项（error:true）：只弹通知，客户端落库/投递链路一律跳过（不产生假气泡） */
+function enqueueFailNotice(sessionKey: string, title: string): void {
+  enqueue(sessionKey, [BG_FAIL_NOTICE], true, title, true);
+}
+
+function enqueue(sessionKey: string, texts: string[], single: boolean, title: string, error?: boolean): PendingItem {
   const item: PendingItem = {
     id: `bg-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
     texts,
     single,
     title,
     createdAt: Date.now(),
+    ...(error ? { error: true } : {}),
   };
   const arr = pending.get(sessionKey) ?? [];
   arr.push(item);
@@ -416,7 +428,7 @@ async function generateAndEnqueue(sessionKey: string, payload: BgPayload, title:
   try {
     const messages = Array.isArray(payload.messages) ? payload.messages : null;
     if (!messages) {
-      if (!checkCancel()) enqueue(sessionKey, ['〔对方暂时没有回复，请稍后再试〕'], true, title);
+      if (!checkCancel()) enqueueFailNotice(sessionKey, title);
       return;
     }
     const port = process.env.PORT || '3000';
@@ -536,21 +548,31 @@ async function generateAndEnqueue(sessionKey: string, payload: BgPayload, title:
     };
     // 先按用户配置的原链路生成（上游代理 / 内置模型）；失败（含局域网地址 directOnly 502、
     // 上游断网、空回复）再用内置模型兜底一次 —— 用户关页前的最后一句话必须有人接，
-    // 否则重开网页前回复永远不出现（日志实测：上游为内网地址时第一路必然 502）
-    const okStream = await streamOnce(payload.config && typeof payload.config === 'object' ? { config: payload.config } : {}).catch(() => false);
-    if (!okStream) {
+    // 否则重开网页前回复永远不出现（日志实测：上游为内网地址时第一路必然 502）。
+    // v2.4.48 三次静默重试（机主规格）：失败后 2s/4s/6s 间隔静默重发，全部失败才落
+    // error:true 系统提示项（只弹通知绝不落成聊天消息——客户端落库/投递链路按 error 跳过）
+    const RETRY_DELAYS_MS = [2000, 4000, 6000];
+    const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+    /** 一轮完整尝试：原链路 → forceSdk 兜底（与 v2.4.47 前口径一致） */
+    const attemptOnce = async (): Promise<boolean> => {
+      const okStream = await streamOnce(payload.config && typeof payload.config === 'object' ? { config: payload.config } : {}).catch(() => false);
+      if (okStream) return true;
       try {
-        const okSdk = await streamOnce({ forceSdk: true });
-        if (!okSdk && !checkCancel()) {
-          enqueue(sessionKey, ['〔对方暂时没有回复，请稍后再试〕'], true, title);
-        }
+        return await streamOnce({ forceSdk: true });
       } catch {
-        // 兜底也失败 → 占位文案
-        if (!checkCancel()) enqueue(sessionKey, ['〔对方暂时没有回复，请稍后再试〕'], true, title);
+        return false;
       }
+    };
+    let ok = await attemptOnce();
+    for (let ri = 0; !ok && ri < RETRY_DELAYS_MS.length; ri++) {
+      if (checkCancel()) return; // 等待窗口内被取消：不再重试也不落提示
+      await sleep(RETRY_DELAYS_MS[ri]);
+      if (checkCancel()) return;
+      ok = await attemptOnce();
     }
+    if (!ok && !checkCancel()) enqueueFailNotice(sessionKey, title);
   } catch {
-    if (!checkCancel()) enqueue(sessionKey, ['〔对方暂时没有回复，请稍后再试〕'], true, title);
+    if (!checkCancel()) enqueueFailNotice(sessionKey, title);
   } finally {
     generating.delete(sessionKey);
   }
@@ -682,7 +704,7 @@ export async function GET(req: Request): Promise<NextResponse> {
         title: meta?.title || first?.title || appDefaultName(key),
         ...(meta?.avatar ? { avatar: meta.avatar } : {}),
         preview: relayPreviewText(first?.texts?.[0] ?? ''),
-        ...(msgs.length > 0 ? { messages: msgs.map(({ id, text }) => ({ id, text })) } : {}),
+        ...(msgs.length > 0 ? { messages: msgs.map(({ id, text, error }) => ({ id, text, ...(error ? { error: true } : {}) })) } : {}),
       };
     });
     return wantPreview

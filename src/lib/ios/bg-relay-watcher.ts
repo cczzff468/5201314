@@ -282,8 +282,9 @@ interface RelayPreview {
   title?: string;
   avatar?: string;
   preview?: string;
-  /** v2.4.28：服务端逐条消息（id/文本）——每条消息各弹一次通知（不合并） */
-  messages?: { id: string; text: string }[];
+  /** v2.4.28：服务端逐条消息（id/文本）——每条消息各弹一次通知（不合并）。
+   *  v2.4.48：error:true = 生成失败的系统提示消息（落库跳过，只弹通知） */
+  messages?: { id: string; text: string; error?: boolean }[];
 }
 
 let peekInflight = false;
@@ -351,10 +352,25 @@ async function peekOnce(): Promise<void> {
         suppressSessionBanner(key);
         continue;
       }
-      snapRelayMessages(key, snapMsgs);
+      // v2.4.48：先分流——error 系统提示消息（生成 3 次重试全败）不落库、不弹横幅
+      // （机主令「绝不把错误提示当 TA 的消息」；回前台看到自己消息无回复即为提示），
+      // 正常消息照旧「先落库快照再逐条弹通知」
+      const normalMsgs = snapMsgs.filter((m) => m.error !== true);
+      const errMsgs = snapMsgs.filter((m) => m.error === true);
+      if (normalMsgs.length === 0) {
+        // 本批全部是错误占位：只标记已见（不重复处理），不落库不弹通知
+        for (const m of errMsgs) {
+          if (!msgSeen.has(m.id)) {
+            msgSeen.add(m.id);
+            msgSeenChanged = true;
+          }
+        }
+        continue;
+      }
+      snapRelayMessages(key, normalMsgs);
       // 逐条弹：只弹本次新到的消息 id（增量到达的第 N 条只弹第 N 条，绝不重弹旧消息）
       let anyNewMsg = false;
-      for (const m of snapMsgs) {
+      for (const m of normalMsgs) {
         if (msgSeen.has(m.id)) continue;
         msgSeen.add(m.id);
         msgSeenChanged = true;

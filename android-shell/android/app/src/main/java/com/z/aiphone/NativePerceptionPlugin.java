@@ -976,22 +976,12 @@ public class NativePerceptionPlugin extends Plugin {
             contentIntent.putExtra(EXTRA_LOCAL_NOTIFY_URL, "/");
             PendingIntent pi = PendingIntent.getActivity(ctx, 9101, contentIntent,
                     PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-            // v2.4.36 小图标 = 机主所选 APP 图标彩色位图：NotificationCompat 没有
-            // setSmallIcon(Icon) 重载，改用 framework Notification.Builder（与
-            // NotifyAvatars.buildMessageNotification 同法）；位图缺失/ROM 不认 → 回落 ic_stat_cove
+            // v2.4.48 小图标统一纯白剪影（机主令「清理 Cove 文字占位图」——所有通知
+            // 小图标一律 ic_stat_cove，不再用所选 APP 图标彩色位图）
             Notification.Builder nb = Build.VERSION.SDK_INT >= 26
                     ? new Notification.Builder(ctx, PULLBACK_CHANNEL)
                     : new Notification.Builder(ctx.getApplicationContext());
-            Icon pullbackSmIcon = currentAppSmallIcon(ctx);
-            if (pullbackSmIcon != null) {
-                try {
-                    nb.setSmallIcon(pullbackSmIcon);
-                } catch (Throwable t) {
-                    nb.setSmallIcon(R.drawable.ic_stat_cove);
-                }
-            } else {
-                nb.setSmallIcon(R.drawable.ic_stat_cove);
-            }
+            nb.setSmallIcon(R.drawable.ic_stat_cove);
             Notification n = nb
                     .setContentTitle("回来陪我说话")
                     .setContentText("点一下这里回到聊天")
@@ -4010,22 +4000,12 @@ public class NativePerceptionPlugin extends Plugin {
             Intent stopIntent = new Intent(AGENT_STOP_ACTION).setPackage(ctx.getPackageName());
             PendingIntent stopPi = PendingIntent.getBroadcast(ctx, 0, stopIntent,
                     PendingIntent.FLAG_IMMUTABLE);
-            // v2.4.36 小图标 = 机主所选 APP 图标彩色位图（NotificationCompat 无 setSmallIcon(Icon)
-            // 重载 → framework Notification.Builder；位图缺失/ROM 不认 → 回落 ic_stat_cove；
-            // 紧急停止按钮与原 NotificationCompat.Action(0,…) 完全同构）
+            // v2.4.48 小图标统一纯白剪影（机主令「清理 Cove 文字占位图」）；
+            // 紧急停止按钮与原 NotificationCompat.Action(0,…) 完全同构
             Notification.Builder builder = Build.VERSION.SDK_INT >= 26
                     ? new Notification.Builder(ctx, AGENT_NOTIFY_CHANNEL)
                     : new Notification.Builder(ctx.getApplicationContext());
-            Icon agentSmIcon = currentAppSmallIcon(ctx);
-            if (agentSmIcon != null) {
-                try {
-                    builder.setSmallIcon(agentSmIcon);
-                } catch (Throwable t) {
-                    builder.setSmallIcon(R.drawable.ic_stat_cove);
-                }
-            } else {
-                builder.setSmallIcon(R.drawable.ic_stat_cove);
-            }
+            builder.setSmallIcon(R.drawable.ic_stat_cove);
             builder.setContentTitle(title)
                     .setOngoing(true)
                     .setOnlyAlertOnce(true)
@@ -4243,52 +4223,45 @@ public class NativePerceptionPlugin extends Plugin {
                 hasDest
                         ? (PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT)
                         : PendingIntent.FLAG_IMMUTABLE);
-        // v2.4.33 小图标位图：机主所选 APP 图标（JS 侧 chosenAppIconUrl 透传的绝对 URL）。
-        // v2.4.46 通知时刻绝不联网（机主令）：decodeLocal 只读内存 LRU / Cache 目录文件 /
-        // dataURL 就地解码；未缓存本轮回落 ic_stat_cove + 后台补预取（下一条起用真图）。
-        android.graphics.Bitmap smallBmp = null;
-        if (appIcon != null && !appIcon.isEmpty()) {
+        // v2.4.48 通知图标统一口径：
+        // 小图标固定 ic_stat_cove 纯白透明气泡剪影（机主令「清理左侧 Cove 文字占位图」）；
+        // 大图标走 largeIconWithFallback 三级兜底（角色头像 → 角色名首字 monogram →
+        // App 内置默认头像），出口方形不透明化（根治「经常不显示 + 黑边」）。
+        // 未预取的 URL 头像本轮落兜底图，后台补预取（下一条通知起用真图，自愈）。
+        if (avatar != null && !avatar.isEmpty()
+                && (avatar.startsWith("http://") || avatar.startsWith("https://"))) {
             try {
-                smallBmp = NotifyAvatars.asSmallIconBitmap(NotifyAvatars.decodeLocal(ctx, appIcon));
-                if (smallBmp == null) {
-                    final Context ipCtx = ctx;
-                    final String ipUrl = appIcon;
+                final Context apCtx = ctx;
+                final String fa = avatar;
+                NOTIFY_POOL.execute(() -> {
                     try {
-                        NOTIFY_POOL.execute(() -> {
-                            try {
-                                NotifyAvatars.prefetch(ipCtx.getApplicationContext(), ipUrl);
-                            } catch (Throwable ignored) {
-                            }
-                        });
+                        NotifyAvatars.prefetch(apCtx.getApplicationContext(), fa);
                     } catch (Throwable ignored) {
                     }
-                }
+                });
             } catch (Throwable ignored) {
             }
         }
-        // v2.4.33 大图标：角色 AI 头像（机主规格「右面显示AI头像」）。
-        // v2.4.34 头像永不缺席：没传/解码失败 → 角色名首字 monogram 兜底（与
-        // BgNotifyPoller 同口径，通知卡右侧绝不空缺）。
-        android.graphics.Bitmap largeBmp = null;
-        if (avatar != null && !avatar.isEmpty()) {
+        if (appIcon != null && !appIcon.isEmpty()
+                && (appIcon.startsWith("http://") || appIcon.startsWith("https://"))) {
+            // 小图标已固定白色剪影，appIcon 预取仅为图标切换页留存缓存（不影响通知）
             try {
-                // v2.4.46：通知时刻绝不联网——dataURL 就地解码 / URL 只读本地缓存
-                largeBmp = NotifyAvatars.decodeLocal(ctx, avatar);
+                final Context ipCtx = ctx;
+                final String ipUrl = appIcon;
+                NOTIFY_POOL.execute(() -> {
+                    try {
+                        NotifyAvatars.prefetch(ipCtx.getApplicationContext(), ipUrl);
+                    } catch (Throwable ignored) {
+                    }
+                });
             } catch (Throwable ignored) {
             }
         }
         String t = (title == null || title.isEmpty()) ? "提醒" : title;
         String b = body == null ? "" : body;
-        // v2.4.34 头像永不缺席：没传/解码失败 → 角色名首字 monogram 兜底（与
-        // BgNotifyPoller 同口径，通知卡右侧绝不空缺）
-        if (largeBmp == null) {
-            try {
-                largeBmp = NotifyAvatars.monogram(ctx, t);
-            } catch (Throwable ignored) {
-            }
-        }
+        android.graphics.Bitmap largeBmp = NotifyAvatars.largeIconWithFallback(ctx, avatar, t);
         android.app.Notification n = NotifyAvatars.buildMessageNotification(
-                ctx, channel, R.drawable.ic_stat_cove, smallBmp, largeBmp,
+                ctx, channel, R.drawable.ic_stat_cove, null, largeBmp,
                 t, b, contentPi, headsUp);
         if (tag != null && !tag.isEmpty()) {
             nm.notify(tag, id, n);

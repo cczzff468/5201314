@@ -57,6 +57,8 @@ export interface BgPendingItem {
   texts: string[];
   single: boolean;
   createdAt: number;
+  /** v2.4.48：错误占位项（生成全部失败的系统提示）——聊天页投递时跳过，绝不落成聊天消息 */
+  error?: boolean;
 }
 
 // ---------------- 会话元数据（beacon 携带显示名+头像，Web Push 标题/通知头像用） ----------------
@@ -491,7 +493,7 @@ async function fetchPendingOnce(sessionKey: string): Promise<BgPendingItem[]> {
   const items: BgPendingItem[] = [];
   for (const raw of data.items) {
     if (!raw || typeof raw !== 'object') continue;
-    const rec = raw as { id?: unknown; texts?: unknown; single?: unknown; createdAt?: unknown };
+    const rec = raw as { id?: unknown; texts?: unknown; single?: unknown; createdAt?: unknown; error?: unknown };
     const texts = Array.isArray(rec.texts)
       ? rec.texts.filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
       : [];
@@ -501,6 +503,7 @@ async function fetchPendingOnce(sessionKey: string): Promise<BgPendingItem[]> {
       texts,
       single: rec.single === true,
       createdAt: typeof rec.createdAt === 'number' ? rec.createdAt : Date.now(),
+      ...(rec.error === true ? { error: true } : {}),
     });
   }
   markPeekedConsumed(sessionKey);
