@@ -592,6 +592,12 @@ async function runStream(rt: StreamRuntime, opts: BeginChatStreamOptions): Promi
   // 原文只在本模块累计（raw），不写入展示状态 —— 流式期间页面只显示「正在输入」，
   // 不再有「先全文后消失」的流式气泡；分段与展示状态完全分离（流式和分条不改同一块状态）
   const multi = typeof opts.replyCount === 'number' && opts.replyCount > 1;
+  // v2.4.46 防死锁推迟清单（吃醋切回+锁应用）：工具轮把前台打断类工具（switchToChat/
+  // lockApp/freezeRealApp）推迟到文字全部投递落盘之后执行。声明在函数体顶层——
+  // 主 try 内的 FC 分支写入、主 catch 之后的收尾门（!rt.aborted）读取；
+  // （曾两次放错层级——else 内/主 try 内——收尾读取 ReferenceError，浏览器 E2E 实测抓到）
+  let fcDeferred: Array<{ fn: string; args: Record<string, unknown> }> | null = null;
+  let fcConvo: unknown = null;
   // v2.3.0 F-11 流式关口拦截：模型把工具调用写成裸 JSON 文本流进来（非 tool_calls 通道）——
   // 分段器会把整段 JSON 当正文放出上屏（机主实测「显示 {"name": "switchToChat", …} 没反应」）。
   // segSink 投递关口先过 extractJsonToolCalls：整段就是 JSON 调用 → 扣下存 pendingJsonCalls
@@ -918,10 +924,6 @@ async function runStream(rt: StreamRuntime, opts: BeginChatStreamOptions): Promi
       // 诉求）直接走流式管线（人设自带 [手机操作:…] 标记兜底，主动用工具能力不受影响）；
       // 只有像动手任务或表情包混合任务的回合才进工具轮。
       let fcDone = false;
-      // v2.4.46 防死锁推迟清单（吃醋切回+锁应用）：工具轮把前台打断类工具推迟到文字
-      // 全部投递落盘之后执行——切回瞬间 Activity 重建/WebView 重载不再杀死回复管线
-      let fcDeferred: Array<{ fn: string; args: Record<string, unknown> }> | null = null;
-      let fcConvo: unknown = null;
       if (!opts.sessionKey.includes(':group:') && opts.sessionKey !== 'sms:assistant') {
         try {
           const { phoneFcReady, runPhoneToolRound, toolRoundNeeded } = await import('@/lib/ios/phone-tools');
