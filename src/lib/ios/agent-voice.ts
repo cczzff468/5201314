@@ -1042,7 +1042,7 @@ export function useAgentWakeLoop(opts: {
     };
     /** v2.4.45 通话闸门：系统通话中一律不监听（外层 canListen 之外再加一道；
      *  通话结束自动解锁，循环按 App 状态重建监听） */
-    const listenAllowed = (): boolean => !phoneCallActive && listenAllowed();
+    const listenAllowed = (): boolean => !phoneCallActive && optsRef.current.canListen();
     const MIC_FUSE_MSG =
       '无法访问麦克风：喊名唤醒已自动暂停，每 40 秒自动重试（允许麦克风权限后自动恢复；点悬浮球仍可对话）。若在预览/嵌入窗口里，请点「在新标签页打开」后允许麦克风';
     /** 熔断：大概率无麦克风权限/不支持录音——记录原因并进自愈探针（不再永久停摆） */
