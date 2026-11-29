@@ -253,18 +253,25 @@ export interface FcMessage {
 export interface PhoneFcOutcome {
   text: string;
   usedTools: boolean;
-  /** v2.4.46 防死锁推迟执行的前台打断类工具（switchToChat/lockApp/freezeRealApp）：
-   *  切回/锁定的瞬间 Activity 可能重建、WebView 整页重载——正在跑的工具轮（fcRequest/
-   *  桥调用）全部死在半路（机主实测「吃醋切回+锁应用后 TA 彻底没回复」）。这类工具不在
-   *  轮内执行：先回乐观结果让模型把话说完，文字全部投递落盘后再由调用方真实执行。 */
+  /** v2.4.46→v2.4.47 防死锁推迟执行的前台打断类工具（现仅 switchToChat）：
+   *  切回的瞬间 Cove 自身被拉回前台——Activity 重建 / WebView 整页重载会把正在跑的
+   *  工具轮（fcRequest/桥调用/文字投递）全部杀死（机主实测「吃醋切回+锁应用后 TA
+   *  彻底没回复」）。这类工具不在轮内执行：先回乐观结果让模型把话说完，文字全部
+   *  投递落盘后再由调用方真实执行。
+   *  v2.4.47 收窄（第 8 轮「复合指令死锁」根修）：lockApp/freezeRealApp 移出推迟
+   *  清单——锁定只是向 LockOverlayService 写原生锁定状态（遮罩只在机主点开被锁
+   *  应用那刻才弹），不重载 WebView、不杀工具轮；推迟执行反而制造新死锁（切后台
+   *  后 SSE/长连接断开 → 推迟执行器永不触发 → 锁没锁上 + 文字回复卡死）。现在
+   *  锁类工具轮内立即执行：锁定状态第一时间落盘，WebView 死不死锁都在。 */
   deferred?: Array<{ fn: string; args: Record<string, unknown> }>;
   /** 推迟工具失败后追问轮用的对话快照（含人设+工具结果，失败抱怨话术保持人设口吻） */
   convo?: FcMessage[];
 }
 
-/** v2.4.46 前台打断类工具判定（切回聊天/锁定应用会把本 App 拉回前台） */
+/** v2.4.46 前台打断类工具判定（v2.4.47 收窄：仅「把本 App 拉回前台」的切回类；
+ *  lockApp/freezeRealApp 写原生锁定状态不重载 WebView，轮内立即执行——见上方注释） */
 export function isForegroundDisruptiveTool(fn: string): boolean {
-  return fn === 'switchToChat' || fn === 'lockApp' || fn === 'freezeRealApp';
+  return fn === 'switchToChat';
 }
 
 // ---------------- FC 就绪检查（定义在自主决策模块 autonomy，此处 re-export 供聊天链路引用） ----------------
@@ -1133,6 +1140,17 @@ function zhNumber(s: string): number | null {
 export async function execWebTool(name: string, args: Record<string, unknown>): Promise<string> {
   const S = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
   const N = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : Number.NaN);
+  // v2.4.47 参数包裹解包（机主实测「音量调节工具显示调用了但实际没变」根因）：
+  // 弱模型把参数多包一层——{"parameters":{"volume":50}} / {"input":{…}} /
+  // {"arguments":{…}}（经 tool_calls 通道或 XML 形状提取转投递都可能出现）。
+  // 单键且值为对象时拆一层直达：setVolume 等读 args.volume 的执行器不再拿到
+  // undefined。全部工具参数名（app/content/hour/…）与这三个包裹键零冲突。
+  const wrapKey = ARGS_UNWRAP_KEYS.find(
+    (k) => args[k] !== undefined && args[k] !== null && typeof args[k] === 'object' && !Array.isArray(args[k]),
+  );
+  if (wrapKey && Object.keys(args).length === 1) {
+    args = { ...(args[wrapKey] as Record<string, unknown>) };
+  }
   // v2.2 需求二.1：当前工具会话上下文（contactId/app）——freezeApp/freezeRealApp
   // 冻结记录带上联系人身份，锁定全屏界面据此动态加载头像 + 【去哄哄 TA】精准跳聊天
   const ctx = getToolSessionContext();
@@ -2127,11 +2145,12 @@ async function execDetIntent(
 }
 
 /**
- * v2.4.46 推迟执行的前台打断类工具真实执行器（chat-stream-store 在文字全部投递落盘后调用）：
- * - 逐条 try/catch + 20s 超时——拉不起前台/锁不了应用（系统限制、无障碍挂了、包名没匹配上）
- *   绝不让异常外泄，气泡如实更新成失败态；
- * - 任一条失败 → 用轮内对话快照补一轮追问，让 TA 按人设把「没锁住你，气死我了」这类
- *   真实失败情绪说出来（onFollowupText 投递为额外消息），对话绝不死掉；
+ * v2.4.46→v2.4.47 推迟执行的切回类工具真实执行器（chat-stream-store 在文字全部
+ * 投递落盘后调用；lockApp/freezeRealApp 已收窄回轮内立即执行，此处只剩 switchToChat）：
+ * - 逐条 try/catch + 20s 超时——拉不起前台（系统限制、无障碍挂了）绝不让异常外泄，
+ *   气泡如实更新成失败态；
+ * - 任一条失败 → 用轮内对话快照补一轮追问，让 TA 按人设把「没把你拉回来，气死我了」
+ *   这类真实失败情绪说出来（onFollowupText 投递为额外消息），对话绝不死掉；
  * - 成功则气泡收尾 done，无后续动作。
  */
 export async function runDeferredForegroundTools(
@@ -2211,7 +2230,7 @@ function detCannedReport(results: Array<{ label: string; text: string }>): strin
  * 换成豁免说明——动手阶段免思考块，最终收尾文字不带头块也完全合法。
  */
 const TOOL_ROUND_THINK_AMEND =
-  '【工具轮专用修正】本回合你处于工具执行循环：需要动手时，直接输出工具调用（tool call），不要写任何 [思考] 块、不要只描述计划——工具执行结果会自动回传给你，你据此继续下一步直到目标完成。最后向机主汇报时：直接用自然的话说结果（如「我已经在微信上发给Z啦」），严禁在回复里输出任何底层日志格式——(内心独白：…)、(正在操作：…)、【系统提示】、工具名、执行步骤清单都不许出现，那些过程机主会从灵动岛看到，你只说人话。';
+  '【工具轮专用修正】本回合你处于工具执行循环：需要动手时，直接输出工具调用（tool call），不要写任何 [思考] 块、不要只描述计划——工具执行结果会自动回传给你，你据此继续下一步直到目标完成。最后向机主汇报时：直接用自然的话说结果（如「我已经在微信上发给Z啦」），严禁在回复里输出任何底层日志格式——(内心独白：…)、(正在操作：…)、【系统提示】、工具名、执行步骤清单都不许出现，那些过程机主会从灵动岛看到，你只说人话。同样严禁把工具调用写成文本：回复文字里绝不许出现 <工具名>…</工具名>、<function_call>、{"name":…} 这类 XML 标签或 JSON 调用形状——工具调用只能走标准 tool_calls 通道，写成文字会直接漏进聊天气泡被机主看到。';
 
 /** 从 system 文本里剥掉【深度思考】规则段（起于段标题，止于该段末句） */
 const DEEP_THINK_SECTION_RE =
@@ -2284,6 +2303,9 @@ const MALFORMED_TOOL_TEXT_RE =
 /** 工具名全集（cleanToolLogs 裸调用行剥除用）——裸 JSON 提取版在 ./json-tool-calls（v2.3.0 与 TOOL_CAPS 全量同步 52 个） */
 const TOOL_NAME_RE_SRC =
   'sendWebMessage|postForum|likePost|playMusic|getWebState|saveMemo|setAlarm|queryWeather|openScreen|freezeApp|getWebInstalledApps|getUsageStats|getRecentApps|pullBackToChat|searchWebApp|sendNotification|searchContacts|openChat|getCalendarEvents|addCalendarEvent|getTodoList|addTodo|searchRealApp|freezeRealApp|unfreezeRealApp|lockApp|setVolume|openRealApp|tapScreen|swipeScreen|inputText|pressKey|lookScreen|takeScreenshot|sendScreenshot|switchToChat|getForegroundApp|getBatteryStatus|getVolume|getRecentSMS|getRecentNotifications|setBrightness|getBrightness|setRingerMode|setRealAlarm|startCountdown|createCalendarEvent|makePhoneCall|sendSMS|searchRealContact|toggleFlashlight|getRealLocation|getStepCount|getCurrentActivity|getSleepData|listFiles|readFileContent|saveTextToFile|downloadFile|getNowPlaying|controlRealMusic|getRealCalendarEvents';
+
+/** v2.4.47 参数包裹键（execWebTool 入口单键解包用；与 json-tool-calls ARGS_KEYS 同口径） */
+const ARGS_UNWRAP_KEYS = ['parameters', 'input', 'arguments'] as const;
 
 // v2.3.0 F-11 裸 JSON 工具调用提取/剥除：纯函数抽到独立模块 json-tool-calls（防循环依赖），
 // 这里 re-export 保持既有 import 兼容
@@ -2508,17 +2530,14 @@ export async function runPhoneToolRound(
         const detResults: Array<{ label: string; text: string }> = [];
         for (const it of detPending) {
           if (shouldAbort?.()) return { text: '', usedTools };
-          // v2.4.46 防死锁：确定性兜底的切回/锁定类意图同样推迟（与模型主动调用同口径）——
-          // 代执行后还有汇报 fcRequest，切回瞬间 WebView 重载会把汇报轮一起杀死
-          if ((it.kind === 'switchChat' || it.kind === 'lock') && getAiActionTarget() === 'device') {
-            deferredCalls.push(
-              it.kind === 'lock'
-                ? { fn: 'lockApp', args: { appName: it.app, minutes: it.minutes } }
-                : { fn: 'switchToChat', args: {} },
-            );
+          // v2.4.46→v2.4.47 防死锁推迟收窄：仅「切回聊天」推迟（代执行后还有汇报
+          // fcRequest，切回瞬间 WebView 重载会把汇报轮一起杀死）；锁定类意图立即
+          // 代执行——原生锁定状态第一时间落盘，切后台/长连接断开都锁得住
+          if (it.kind === 'switchChat' && getAiActionTarget() === 'device') {
+            deferredCalls.push({ fn: 'switchToChat', args: {} });
             detSatisfied.add(detSatisfier(it)); // 推迟执行已认领，防重复
             detResults.push({
-              label: it.kind === 'lock' ? `锁定${it.app}` : '拉回聊天',
+              label: '拉回聊天',
               text: '【成功】已受理，回复送达后立即自动执行',
             });
             continue;
@@ -2645,11 +2664,14 @@ export async function runPhoneToolRound(
           pushToolStatusBubble(opts.sessionKey, { title: `${charName}正在${actionText}...`, status: 'pending' });
         }
       }
-      // v2.4.46 防死锁（机主令「AI 必须先发文字回复，再执行切回和锁应用」）：前台打断类
-      // 工具绝不在此刻执行——切回瞬间 Activity 重建 / WebView 重载会把整个工具轮杀死
-      //（后续 fcRequest 与文字投递全部死在半路 = 「彻底没有任何回复」的直接根因）。
-      // 改为：回乐观受理结果让模型继续把宣布动作的话说完 → 文字投递完成后由
-      // chat-stream-store 排进投递队列尾部真实执行（runDeferredForegroundTools）。
+      // v2.4.46→v2.4.47 防死锁推迟（现仅切回类）：切回瞬间 Cove 自身被拉回前台——
+      // Activity 重建 / WebView 重载会把整个工具轮杀死（后续 fcRequest 与文字投递
+      // 全部死在半路 = 「彻底没有任何回复」的直接根因）。改为：回乐观受理结果让
+      // 模型继续把宣布动作的话说完 → 文字投递完成后由 chat-stream-store 排进投递
+      // 队列尾部真实执行（runDeferredForegroundTools）。
+      // lockApp/freezeRealApp 已移出推迟清单（isForegroundDisruptiveTool 收窄）：
+      // 锁定只写原生锁定状态不重载 WebView，轮内走下方正常执行链——状态第一时间
+      // 落盘，切后台/长连接断开造成的推迟执行死锁彻底消失。
       if (isForegroundDisruptiveTool(fn)) {
         deferredCalls.push({ fn, args });
         // 语义记账：推迟执行已认领——确定性兜底不再代执行（防双执行）

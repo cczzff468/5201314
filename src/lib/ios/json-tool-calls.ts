@@ -21,24 +21,53 @@
  * v2.3.2 裸格式二「工具名{参数}」（机主实测「AI 定闹钟显示 setRealAlarm{"hour":17,
  * "minute":52}，切回界面/锁应用全是这样」）：部分模型不写 {"name":…,"arguments":…}
  * 包裹形状，而是**函数名直接拼参数 JSON**——setRealAlarm{"hour":17} /
- * lockApp{"packageName":"xx"}。本版四大函数全部支持该形状：
- *  - extractJsonToolCalls：span 前紧贴工具名（允许隔一个 '('）→ 该 span 就是
- *    参数对象，前缀工具名即调用名；另支持扁平形状 {"name":"setRealAlarm","hour":17}
- *    （arguments 缺省时其余键整体作为参数）；
- *  - stripJsonToolCalls：剥除时连前缀工具名（与可选 '('）一起切；
- *  - looksLikePartialToolJson / stripTrailingPartialToolJson：半截
- *    setRealAlarm{"hour":17, 也扣住/切掉，绝不放半截乱码上屏。
+ * lockApp{"packageName":"xx"}。本版四大函数全部支持该形状。
+ *
+ * v2.4.47 XML 标签形状（机主实测「聊天气泡打印 getStepCount 等尖括号标签」灾难级
+ * 泄漏）：部分模型把工具调用写成 XML 标签文本直接流进气泡。本版四大函数全部支持
+ * XML 形状，与裸 JSON 走同一条提取/剥除/扣留链路（chat-stream-store / phone-tools /
+ * web-agent 全部调用点零改动自动受益）：
+ *  - 形状 A 工具名做标签：<getStepCount></getStepCount> /
+ *    <setRealAlarm>{"hour":16,"minute":23}</setRealAlarm> /
+ *    <lockApp packageName="com.tencent.mm" minutes="30"/>（标签属性即参数；
+ *    内层 JSON 含 parameters/input/arguments 单键包裹时自动解包）；
+ *  - 形状 B 包裹标签：<function_call>{"name":…}</function_call> /
+ *     / <tool_calls>…</tool_calls>（antml: 前缀全兼容）；
+ *  - 形状 C invoke 双层：<invoke name="x"><parameter name="k">v</parameter></invoke>
+ *    （Claude 系原生格式，参数值自动还原数字/布尔）；
+ *  - 参数键解包：arguments / parameters / input 三键同权（裸 JSON 同步支持——旧版
+ *    只认 arguments，模型写 {"name":"setVolume","parameters":{"volume":50}} 时参数
+ *    整层丢失 → 机主实测「音量调了没反应」的根因之一）；
+ *  - 半截扣留扩展：未闭合的工具标签（<getStepCount> 没等来 </getStepCount>、文尾
+ *    停在 <getStepCoun 半个标签名上）与 JSON 括号不配平同口径扣住拼下一段；
+ *  - 尾部抢救：闭标签丢失但内层 JSON 参数对象完整延伸到文尾 → 照常提取执行
+ *    （后到的孤悬闭标签由剥除链路兜底清掉）。
  */
 
 /** 工具名全集（与 phone-tools TOOL_CAPS 全量同步；v2.3.0 共 52 个 + 第二十九轮 7 个感知/浏览器工具） */
 const TOOL_NAME_RE_SRC =
   'sendWebMessage|postForum|likePost|playMusic|getWebState|saveMemo|setAlarm|queryWeather|openScreen|freezeApp|getWebInstalledApps|getUsageStats|getRecentApps|pullBackToChat|searchWebApp|sendNotification|searchContacts|openChat|getCalendarEvents|addCalendarEvent|getTodoList|addTodo|searchRealApp|freezeRealApp|unfreezeRealApp|lockApp|setVolume|openRealApp|tapScreen|swipeScreen|inputText|pressKey|lookScreen|takeScreenshot|sendScreenshot|switchToChat|getForegroundApp|getBatteryStatus|getVolume|getRecentSMS|getRecentNotifications|setBrightness|getBrightness|setRingerMode|setRealAlarm|startCountdown|createCalendarEvent|makePhoneCall|sendSMS|searchRealContact|toggleFlashlight|getRealLocation|getStepCount|getCurrentActivity|getSleepData|listFiles|readFileContent|saveTextToFile|downloadFile|getNowPlaying|controlRealMusic|getRealCalendarEvents|getClipboard|getNetworkState|openWebBrowser|searchWeb|webSearch|sendWebLink|highlightWebText';
 
-/** 工具名集合（裸 JSON 提取时 O(1) 校验用） */
+/** 工具名集合（裸 JSON / XML 标签提取时 O(1) 校验用） */
 export const TOOL_NAME_SET = new Set(TOOL_NAME_RE_SRC.split('|'));
 
 /** 单个 {...} 片段的最大扫描跨度（防极端长文本死循环） */
 const MAX_SPAN = 4000;
+
+/** v2.4.47 参数包裹键：arguments / parameters / input 三键同权（弱模型三选一随机用） */
+const ARGS_KEYS = ['arguments', 'parameters', 'input'] as const;
+
+/** v2.4.47 XML 包裹标签名（形状 B；antml: 前缀变体一并收录） */
+const XML_WRAPPER_TAGS = new Set([
+  'function_call', 'function_calls', 'tool_call', 'tool_calls', 'fc',
+  'antml:function_call', 'antml:function_calls', 'antml:tool_call', 'antml:tool_calls',
+]);
+
+/** 开标签解析：<name attrs...> / <name attrs.../>（name 允许 antml: 前缀） */
+const OPEN_TAG_RE = /^<([A-Za-z_][A-Za-z0-9_:-]*)((?:[^<>]*?))(\/?)>/;
+
+/** invoke 开标签（形状 C）：<invoke name="toolName" ...> */
+const INVOKE_OPEN_RE = /^<(antml:)?invoke\s+([^<>]*?)>/;
 
 /**
  * 字符串感知的大括号配对扫描：找出文本里所有【完整闭合】的顶层 {...} 片段。
@@ -108,27 +137,35 @@ function parseToolCallShape(obj: unknown): { name: string; args: Record<string, 
   let name = '';
   let argsRaw: unknown = {};
   let flat = false;
-  if (
-    typeof o.name === 'string' &&
-    o.name &&
-    !Array.isArray(o.arguments) &&
-    // v2.3.1：arguments 允许字符串（OpenAI 流式增量形状 "arguments": "{\"k\":1}"——
-    // 模型常按这个形状把工具调用写成文本；字符串形状走下方 JSON.parse 归一）
-    (o.arguments === undefined || typeof o.arguments === 'object' || typeof o.arguments === 'string')
-  ) {
+  if (typeof o.name === 'string' && o.name) {
     name = o.name;
-    argsRaw = o.arguments ?? {};
-    // v2.3.2 扁平形状：{"name":"setRealAlarm","hour":17,"minute":52}——没有
-    // arguments 包裹时其余键整体作为参数（模型忘了嵌套层的常见病，hour/minute 不能丢）
-    flat = o.arguments === undefined;
+    // v2.4.47：arguments/parameters/input 三键同权——旧版只认 arguments，模型写
+    // {"name":"setVolume","parameters":{"volume":50}} 时参数整层丢失（音量无反应根因）
+    const key = ARGS_KEYS.find((k) => o[k] !== undefined);
+    if (key !== undefined) {
+      argsRaw = o[key];
+      flat = false;
+    } else {
+      // v2.3.2 扁平形状：{"name":"setRealAlarm","hour":17,"minute":52}——没有参数
+      // 包裹键时其余键整体作为参数（模型忘了嵌套层的常见病）
+      argsRaw = {};
+      flat = true;
+    }
   } else if (o.function && typeof o.function === 'object' && !Array.isArray(o.function)) {
     const fn = o.function as Record<string, unknown>;
     if (typeof fn.name === 'string' && fn.name) {
       name = fn.name;
-      argsRaw = fn.arguments ?? {};
+      const key = ARGS_KEYS.find((k) => fn[k] !== undefined);
+      argsRaw = key !== undefined ? fn[key] : {};
     }
   }
   if (!name || !TOOL_NAME_SET.has(name)) return null;
+  // 参数值只认对象或字符串（OpenAI 流式增量形状 "arguments": "{\"k\":1}"）；
+  // 数组/数字等 → 不是工具调用
+  if (Array.isArray(argsRaw)) return null;
+  if (argsRaw !== null && argsRaw !== undefined && typeof argsRaw !== 'object' && typeof argsRaw !== 'string') {
+    return null;
+  }
   let args: Record<string, unknown> = {};
   if (typeof argsRaw === 'string') {
     try {
@@ -207,17 +244,290 @@ function findCallSpans(text: string): CallSpanInfo[] {
   return infos;
 }
 
+// ---------------- v2.4.47 XML 标签形状 ----------------
+
+/** 从 attrs 文本里解析属性键值对（name="v" / name='v'） */
+function parseTagAttrs(raw: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!raw) return out;
+  const re = /([A-Za-z_][A-Za-z0-9_]*)\s*=\s*("([^"]*)"|'([^']*)')/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(raw))) out[m[1]] = m[3] ?? m[4] ?? '';
+  return out;
+}
+
+/** 在 from 起找闭标签 </tag…>（前缀版与去前缀版都认），返回闭区间位置；null = 没找到 */
+function findCloseTag(text: string, tag: string, from: number): { start: number; end: number } | null {
+  const base = tag.includes(':') ? tag.slice(tag.indexOf(':') + 1) : tag;
+  const candidates = base === tag ? [tag] : [tag, base];
+  let best: { start: number; end: number } | null = null;
+  for (const t of candidates) {
+    const re = new RegExp('</' + t + '\\s*>');
+    const m = re.exec(text.slice(from));
+    if (m) {
+      const start = from + m.index;
+      const end = start + m[0].length - 1;
+      if (!best || end < best.end) best = { start, end };
+    }
+  }
+  return best;
+}
+
+/** 形状 A 内容归一：内层 JSON 优先（调用形状 / parameters-input-arguments 单键解包 /
+ *  普通参数对象与属性合并）→ 属性兜底 */
+function parseToolTagContent(
+  name: string,
+  attrsRaw: string,
+  inner: string,
+): { name: string; args: Record<string, unknown> } {
+  const attrArgs: Record<string, unknown> = parseTagAttrs(attrsRaw);
+  const trimmed = inner.trim();
+  if (trimmed) {
+    try {
+      const obj = JSON.parse(trimmed) as unknown;
+      if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
+        const o = obj as Record<string, unknown>;
+        // 内容本身是完整调用形状（{"name":"setVolume","parameters":{…}}）→ 直接用
+        if (typeof o.name === 'string' && TOOL_NAME_SET.has(o.name)) {
+          const shaped = parseToolCallShape(o);
+          if (shaped) return shaped;
+        }
+        // 单键 parameters/input/arguments 包裹 → 解包一层
+        // （<setVolume>{"parameters":{"volume":50}}</setVolume> 的常见病）
+        const keys = Object.keys(o);
+        if (keys.length === 1 && (ARGS_KEYS as readonly string[]).includes(keys[0])) {
+          const v = o[keys[0]];
+          if (v && typeof v === 'object' && !Array.isArray(v)) {
+            return { name, args: v as Record<string, unknown> };
+          }
+          if (typeof v === 'string') {
+            try {
+              const p = JSON.parse(v) as unknown;
+              if (p && typeof p === 'object' && !Array.isArray(p)) {
+                return { name, args: p as Record<string, unknown> };
+              }
+            } catch {
+              /* 字符串解不开 → 当普通参数对象走 */
+            }
+          }
+        }
+        // 普通参数对象 → 与标签属性合并（JSON 优先）
+        return { name, args: { ...attrArgs, ...(o as Record<string, unknown>) } };
+      }
+    } catch {
+      /* 内容不是 JSON → 属性兜底 */
+    }
+  }
+  return { name, args: attrArgs };
+}
+
+/** 形状 C 内层参数标签：<parameter name="k">v</parameter> → {k: v}（值试 JSON 还原数字/布尔） */
+function parseInvokeParams(inner: string): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  const re = /<(antml:)?parameter\s+([^<>]*?)>([\s\S]*?)<\/(?:antml:)?parameter\s*>/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(inner))) {
+    const attrs = parseTagAttrs(m[2] ?? '');
+    const key = attrs.name ?? attrs.key ?? '';
+    if (!key) continue;
+    const rawVal = (m[3] ?? '').trim();
+    if (rawVal === '') {
+      out[key] = '';
+      continue;
+    }
+    try {
+      out[key] = JSON.parse(rawVal) as unknown;
+    } catch {
+      out[key] = rawVal;
+    }
+  }
+  return out;
+}
+
 /**
- * 从文本中提取裸 JSON 工具调用：{"name": "工具名", "arguments": {…}} /
+ * v2.4.47 XML 标签形状工具调用 span 定位（形状 A/B/C + $$ 包裹 + 尾部抢救）：
+ *  - 形状 A 工具名做标签（自闭合属性即参数 / 配对标签内层 JSON）；
+ *  - 形状 B 包裹标签（function_call 系，内层 JSON 调用，多调用并包全收）；
+ *  - 形状 C invoke 双层（antml 兼容）；
+ *  - 尾部抢救：配对闭标签没到但内层完整 JSON 参数一直延伸到文尾 → 照常收
+ *    （后到的孤悬闭标签由 stripJsonToolCalls 的残留清理兜底）。
+ * 同一范围可能产出多条 span（包裹标签内多调用）——提取全收、剥除按区间合并。
+ */
+function findXmlCallSpans(text: string): CallSpanInfo[] {
+  const infos: CallSpanInfo[] = [];
+  if (!text || text.indexOf('<') < 0) return infos;
+  let i = 0;
+  let guard = 0;
+  while (i < text.length && guard++ < 2000) {
+    const lt = text.indexOf('<', i);
+    if (lt < 0) break;
+    const head = text.slice(lt, lt + 240);
+
+    // 形状 C：invoke 双层
+    const inv = INVOKE_OPEN_RE.exec(head);
+    if (inv) {
+      const attrs = parseTagAttrs(inv[2] ?? '');
+      const invName = attrs.name ?? '';
+      if (TOOL_NAME_SET.has(invName)) {
+        const tag = (inv[1] ?? '') + 'invoke';
+        const close = findCloseTag(text, tag, lt + inv[0].length);
+        if (close && close.start - (lt + inv[0].length) <= MAX_SPAN) {
+          const args = parseInvokeParams(text.slice(lt + inv[0].length, close.start));
+          infos.push({ start: lt, end: close.end, call: { name: invName, args } });
+          i = close.end + 1;
+          continue;
+        }
+      }
+      i = lt + 1;
+      continue;
+    }
+
+    // 形状 B：包裹标签 <function_call>…</function_call> 等
+    const open = OPEN_TAG_RE.exec(head);
+    if (open && XML_WRAPPER_TAGS.has(open[1])) {
+      const tag = open[1];
+      const afterOpen = lt + open[0].length;
+      if (open[3] === '/') {
+        i = afterOpen; // 空包裹 <function_call/> 不是调用
+        continue;
+      }
+      const close = findCloseTag(text, tag, afterOpen);
+      if (close && close.start - afterOpen <= MAX_SPAN) {
+        const inner = text.slice(afterOpen, close.start);
+        const innerCalls: Array<{ name: string; args: Record<string, unknown> }> = [];
+        const direct = parseToolCallText(inner.trim());
+        if (direct) innerCalls.push(direct);
+        for (const { call } of findCallSpans(inner)) {
+          if (!innerCalls.some((c) => c.name === call.name && JSON.stringify(c.args) === JSON.stringify(call.args))) {
+            innerCalls.push(call);
+          }
+        }
+        if (innerCalls.length > 0) {
+          for (const c of innerCalls) infos.push({ start: lt, end: close.end, call: c });
+          i = close.end + 1;
+          continue;
+        }
+      }
+      i = lt + 1;
+      continue;
+    }
+
+    // 形状 A：工具名做标签
+    if (open && TOOL_NAME_SET.has(open[1])) {
+      const tag = open[1];
+      const attrsRaw = open[2] ?? '';
+      const afterOpen = lt + open[0].length;
+      if (open[3] === '/') {
+        // 自闭合：<lockApp packageName="com.tencent.mm"/>——属性即参数
+        infos.push({ start: lt, end: afterOpen - 1, call: { name: tag, args: parseTagAttrs(attrsRaw) } });
+        i = afterOpen;
+        continue;
+      }
+      const close = findCloseTag(text, tag, afterOpen);
+      if (close && close.start - afterOpen <= MAX_SPAN) {
+        const inner = text.slice(afterOpen, close.start);
+        infos.push({ start: lt, end: close.end, call: parseToolTagContent(tag, attrsRaw, inner) });
+        i = close.end + 1;
+        continue;
+      }
+      // 尾部抢救：闭标签没到但内层完整 JSON 参数对象一直延伸到文尾（流式掐断/模型忘写
+      // 闭标签）——照常收，后到的孤悬闭标签由 strip 残留清理兜底
+      const rest = text.slice(afterOpen);
+      if (rest.length > 0 && rest.length <= MAX_SPAN && /^[\s{]/.test(rest)) {
+        const trimmedRest = rest.trim();
+        try {
+          const obj = JSON.parse(trimmedRest) as unknown;
+          if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
+            const lead = rest.length - rest.replace(/^\s+/, '').length;
+            const end = afterOpen + lead + trimmedRest.length - 1;
+            infos.push({ start: lt, end, call: parseToolTagContent(tag, attrsRaw, trimmedRest) });
+            i = end + 1;
+            continue;
+          }
+        } catch {
+          /* 不是完整 JSON → 半截，扣留判定（looksLikePartialToolJson）管 */
+        }
+      }
+    }
+    i = lt + 1;
+  }
+  return infos;
+}
+
+/** 全部调用 span（裸 JSON + XML）按 start 升序（不去重叠——包裹标签内多调用共享区间） */
+function allCallSpans(text: string): CallSpanInfo[] {
+  return [...findCallSpans(text), ...findXmlCallSpans(text)].sort((a, b) => a.start - b.start);
+}
+
+/** 把完整 span 覆盖的字符替换为 NUL（下标不漂移）——未闭合判定时掩掉已配平内容用 */
+function maskSpans(text: string, spans: Array<{ start: number; end: number }>): string {
+  if (spans.length === 0) return text;
+  const chars = text.split('');
+  for (const s of spans) {
+    for (let k = Math.max(0, s.start); k <= s.end && k < chars.length; k++) chars[k] = '\u0000';
+  }
+  return chars.join('');
+}
+
+/** 文本尾部的半个标签名是否是已知工具标签的（严格或完整）前缀：<getStepCoun / <function_call */
+const KNOWN_TAG_PREFIX_NAMES = [
+  ...TOOL_NAME_SET,
+  'function_call', 'function_calls', 'tool_call', 'tool_calls', 'fc',
+  'antml:function_call', 'antml:function_calls', 'antml:tool_call', 'antml:tool_calls',
+  'invoke', 'antml:invoke', 'parameter', 'antml:parameter',
+];
+function isKnownTagPrefix(frag: string): boolean {
+  if (!frag) return true; // 裸 '<' 结尾：等下一段标签名
+  return KNOWN_TAG_PREFIX_NAMES.some((n) => n.startsWith(frag));
+}
+
+/**
+ * v2.4.47 文本里最后一个「未闭合 XML 工具标签」的起点下标（-1 = 无）：
+ *  - 开标签完整但后面没有配对闭标签（<getStepCount> 或 <setRealAlarm>{"hour":16, 半截）；
+ *  - 文尾停在没写完的开标签上（<getStepCoun）。
+ * 已配平的完整调用 span 先掩掉——那些标签对里的 '<' '>' 不算未闭合。
+ */
+function unclosedXmlToolStart(text: string): number {
+  if (!text || text.indexOf('<') < 0) return -1;
+  const complete = allCallSpans(text);
+  const masked = maskSpans(text, complete);
+  // 文尾半个开标签：<getStepCoun → 已知标签名前缀 → 未闭合
+  const tailM = /<([A-Za-z_][A-Za-z0-9_:-]*)$/.exec(masked);
+  if (tailM && isKnownTagPrefix(tailM[1])) return masked.lastIndexOf('<');
+  // 完整开标签但缺闭标签
+  const openRe = /<([A-Za-z_][A-Za-z0-9_:-]*)((?:[^<>]*?))(\/?)>/g;
+  let m: RegExpExecArray | null;
+  let unclosed = -1;
+  while ((m = openRe.exec(masked))) {
+    const tag = m[1];
+    if (m[3] === '/') continue; // 自闭合
+    if (tag === 'invoke' || tag === 'antml:invoke') {
+      const attrs = parseTagAttrs(m[2] ?? '');
+      if (!TOOL_NAME_SET.has(attrs.name ?? '')) continue;
+    } else if (tag === 'parameter' || tag === 'antml:parameter') {
+      continue; // parameter 半截由外层 invoke 未闭合规律覆盖
+    } else if (!(TOOL_NAME_SET.has(tag) || XML_WRAPPER_TAGS.has(tag))) {
+      continue;
+    }
+    const base = tag.includes(':') ? tag.slice(tag.indexOf(':') + 1) : tag;
+    const closeAlt = tag !== base ? '</(?:' + tag + '|' + base + ')\\s*>' : '</' + tag + '\\s*>';
+    if (!new RegExp(closeAlt).test(masked.slice(m.index + m[0].length))) unclosed = m.index;
+  }
+  return unclosed;
+}
+
+/**
+ * 从文本中提取裸 JSON / XML 标签工具调用：{"name": "工具名", "arguments": {…}} /
  * {"function": {"name":…}} / 代码块包裹 / 内联拼在正文里 / 工具名紧贴参数对象
- * （v2.3.2：setRealAlarm{"hour":17,"minute":52}）。提取后按真实工具调用
- * 执行——绝不把裸 JSON 当聊天消息发给机主。重复调用按 name+args 去重。
+ * （v2.3.2）/ XML 标签形状（v2.4.47：<工具名>{…}</工具名>、<function_call>{…}</function_call>、
+ * <invoke name=…><parameter …>…</invoke>、属性即参数自闭合）。提取后按真实工具调用
+ * 执行——绝不把底层调用形状当聊天消息发给机主。重复调用按 name+args 去重。
  */
 export function extractJsonToolCalls(text: string): Array<{ name: string; args: Record<string, unknown> }> {
   const out: Array<{ name: string; args: Record<string, unknown> }> = [];
-  if (!text || !text.includes('{')) return out;
+  if (!text || (!text.includes('{') && !text.includes('<'))) return out;
   const seen = new Set<string>();
-  for (const { call } of findCallSpans(text)) {
+  for (const { call } of allCallSpans(text)) {
     const key = `${call.name}:${JSON.stringify(call.args)}`;
     if (!seen.has(key)) {
       seen.add(key);
@@ -228,35 +538,52 @@ export function extractJsonToolCalls(text: string): Array<{ name: string; args: 
 }
 
 /**
- * 文本剥掉裸 JSON 工具调用片段（收尾文本/分段里不再显示裸 JSON）。
- * v2.3.1 span 式根修：工具调用 JSON 无论出现在哪（整行 / 内联拼在正文同一行 /
- * pretty-print 多行 / 代码块包裹）一律按大括号配对整体切除——旧版只删
- * 「整行恰是 JSON」的行，机主实测「定好闹钟哦{"name":"setRealAlarm",…}」
- * 这种内联拼接连一个字都剥不掉，裸 JSON 照样进气泡。
+ * 文本剥掉裸 JSON / XML 标签工具调用片段（收尾文本/分段里不再显示任何底层调用形状）。
+ * span 式剥除：调用无论出现在哪（整行 / 内联拼在正文同行 / pretty-print 多行 /
+ * 代码块包裹 / XML 标签带属性带内层 JSON）一律按区间整体切除。
+ * v2.4.47 追加：孤悬闭标签（尾部抢救后到的 </工具名>）与空包裹壳
+ * （<function_call></function_call>）一并清掉，绝不放尖括号标签上屏。
  * 返回 null = 整段全被剥空（调用方可不投递本段）。
  */
 export function stripJsonToolCalls(text: string): string | null {
   if (!text) return null;
-  if (!text.includes('{')) {
+  if (!text.includes('{') && !text.includes('<')) {
     const t = text.trim();
     return t.length > 0 ? t : null;
   }
   let out = text;
-  // 代码块包裹的 ```json ... ``` 整块删除（块内非工具调用的原样保留）：
-  // v2.3.2 块首允许「工具名{」开头（形状二）——原正则只认 "name": 或 { 开头
+  // 代码块包裹的 ```json / ```xml ... ``` 整块删除（块内非工具调用的原样保留）：
+  // v2.3.2 块首允许「工具名{」开头；v2.4.47 块首允许 '<'（XML 标签形状）——
+  // 是否真删由回调里的提取判定把关（不含工具调用的 fenced 块原样保留）
   out = out.replace(
-    new RegExp('```(?:json)?\\s*[\\r\\n]+\\s*(?:"name"\\s*:|\\{|(?:' + TOOL_NAME_RE_SRC + ')\\s*\\(?\\s*\\{)[\\s\\S]*?```', 'g'),
+    new RegExp(
+      '```(?:json|xml)?\\s*[\\r\\n]+\\s*(?:"name"\\s*:|\\{|<|(?:' + TOOL_NAME_RE_SRC + ')\\s*\\(?\\s*\\{)[\\s\\S]*?```',
+      'g',
+    ),
     (m) => (extractJsonToolCalls(m).length > 0 ? '' : m),
   );
-  // span 式内联剥除：全部完整闭合的工具调用片段从后往前切除（下标不漂移）。
-  // 覆盖：整行 JSON / 正文+JSON 同行内联 / JSON+正文同行 / 多处散布 /
-  // v2.3.2 工具名紧贴参数（setRealAlarm{…} 连工具名一起切）。
-  const infos = findCallSpans(out);
-  for (let k = infos.length - 1; k >= 0; k--) {
-    const { start, end } = infos[k];
-    out = out.slice(0, start) + out.slice(end + 1);
+  // span 式内联剥除：全部完整闭合的工具调用区间合并（重叠取最大）后从后往前切除
+  // （下标不漂移）。覆盖裸 JSON 三形状 + XML 三形状 + 尾部抢救。
+  const spans = allCallSpans(out);
+  if (spans.length > 0) {
+    const ranges: Array<[number, number]> = [];
+    for (const s of spans) {
+      const last = ranges[ranges.length - 1];
+      if (last && s.start <= last[1] + 1) {
+        if (s.end > last[1]) last[1] = s.end;
+      } else {
+        ranges.push([s.start, s.end]);
+      }
+    }
+    for (let k = ranges.length - 1; k >= 0; k--) {
+      out = out.slice(0, ranges[k][0]) + out.slice(ranges[k][1] + 1);
+    }
   }
   const trimmed = out
+    // v2.4.47 孤悬闭标签与空包裹壳：尾部抢救先收走了调用后到的 </工具名>、
+    // 内层调用被独立剥除后剩下的 <function_call></function_call> 空壳——一律清掉
+    .replace(new RegExp('</(?:' + TOOL_NAME_RE_SRC + '|(?:antml:)?(?:function_call|function_calls|tool_call|tool_calls))\\s*>', 'g'), '')
+    .replace(/<(?:antml:)?(?:function_call|function_calls|tool_call|tool_calls)\s*\/?>(?:\s*<\/(?:antml:)?(?:function_call|function_calls|tool_call|tool_calls)\s*>)?/g, '')
     .replace(/\n{3,}/g, '\n\n')
     .replace(/[ \t]{2,}/g, ' ')
     // v2.3.2 形状二剥除后的孤悬 ')'：setRealAlarm({...}) 切掉「setRealAlarm({…}」后
@@ -267,13 +594,17 @@ export function stripJsonToolCalls(text: string): string | null {
 }
 
 /**
- * 「像不像半个工具调用 JSON」：括号没配平（有未闭合的 '{'）且开头是 '{' 或出现了
- * "name"/"function" 键——流式分段扣留判定用（pretty-print 多行 JSON 会被分段器
- * 按换行撕成多条，单条看着是残缺的——扣住等后续增量拼齐再判定，绝不把半截
- * JSON 放上屏）。
+ * 「像不像半个工具调用」：JSON 括号没配平（有未闭合的 '{' 且开头是 '{' 或出现了
+ * "name"/"function" 键）或 v2.4.47 XML 工具标签没闭合（<getStepCount> 没等来
+ * </getStepCount>、文尾停在 <getStepCoun 半个标签名上）——流式分段扣留判定用
+ * （pretty-print 多行 JSON 会被分段器按换行撕成多条、XML 标签会被拦腰撕开，单条
+ * 看着都是残缺的——扣住等后续增量拼齐再判定，绝不把半截调用放上屏）。
  */
 export function looksLikePartialToolJson(text: string): boolean {
-  if (!text || !text.includes('{')) return false;
+  if (!text) return false;
+  // v2.4.47 XML 半截扣留：未闭合的工具标签先判（<getStepCount> 单独一段没有 '{'）
+  if (unclosedXmlToolStart(text) >= 0) return true;
+  if (!text.includes('{')) return false;
   const stack: number[] = [];
   let inStr = false;
   let esc = false;
@@ -301,12 +632,35 @@ export function looksLikePartialToolJson(text: string): boolean {
 }
 
 /**
- * 切掉文尾的残缺工具调用 JSON（流被掐断在半个 JSON 上：`…定好闹钟哦{"name": "setRe`）。
- * 字符串感知找最外层未闭合的 '{'：从它到文尾若像工具调用 JSON（含 "name"/"function" 键
- * 或以 '{' 开头），整段切除，保住前面的正文。返回原样 = 文尾没有残缺工具 JSON。
+ * 切掉文尾的残缺工具调用（流被掐断在半个调用上：`…定好闹钟哦{"name": "setRe` 或
+ * `…我看看哈<getStepCount>{"hour":16,`）。JSON 侧：字符串感知找最外层未闭合的 '{'，
+ * 从它到文尾若像工具调用 JSON 整段切除。XML 侧（v2.4.47）：文尾停在未闭合的工具
+ * 标签上——标签后是空/参数 JSON 残渣时从 '<' 整段切；标签后已跟成段正文时只剥掉
+ * 孤悬开标签、正文保留。返回原样 = 文尾没有残缺调用。
  */
 export function stripTrailingPartialToolJson(text: string): string {
-  if (!text || !text.includes('{')) return text;
+  if (!text) return text;
+  // v2.4.47 XML 尾巴优先（<setRealAlarm>{"hour":16, 两层都残——从 '<' 切最干净）
+  if (text.includes('<')) {
+    const p = unclosedXmlToolStart(text);
+    if (p >= 0) {
+      const openM = /^<([A-Za-z_][A-Za-z0-9_:-]*)[^<>]*?>/.exec(text.slice(p));
+      if (!openM) {
+        // 文尾半个标签名（<getStepCoun）：从 '<' 切
+        return text.slice(0, p).replace(/[\s]+$/, '');
+      }
+      const afterOpen = p + openM[0].length;
+      const rest = text.slice(afterOpen);
+      const jsonish =
+        rest.trim() === '' || /^[\s{]/.test(rest) || /"(?:name|arguments|parameters|input)"\s*:/.test(rest);
+      if (jsonish) {
+        return text.slice(0, p).replace(/[\s]+$/, '');
+      }
+      // 标签后跟着成段正文：只剥掉孤悬开标签，正文保留
+      return (text.slice(0, p) + text.slice(afterOpen)).replace(/\s{2,}/g, ' ').trimEnd();
+    }
+  }
+  if (!text.includes('{')) return text;
   // 括号栈扫描：结束时栈底元素 = 最外层未闭合 '{' 的下标
   const stack: number[] = [];
   let inStr = false;

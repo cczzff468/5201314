@@ -592,10 +592,11 @@ async function runStream(rt: StreamRuntime, opts: BeginChatStreamOptions): Promi
   // 原文只在本模块累计（raw），不写入展示状态 —— 流式期间页面只显示「正在输入」，
   // 不再有「先全文后消失」的流式气泡；分段与展示状态完全分离（流式和分条不改同一块状态）
   const multi = typeof opts.replyCount === 'number' && opts.replyCount > 1;
-  // v2.4.46 防死锁推迟清单（吃醋切回+锁应用）：工具轮把前台打断类工具（switchToChat/
-  // lockApp/freezeRealApp）推迟到文字全部投递落盘之后执行。声明在函数体顶层——
-  // 主 try 内的 FC 分支写入、主 catch 之后的收尾门（!rt.aborted）读取；
-  // （曾两次放错层级——else 内/主 try 内——收尾读取 ReferenceError，浏览器 E2E 实测抓到）
+  // v2.4.46→v2.4.47 防死锁推迟清单（现仅 switchToChat）：工具轮把切回类工具推迟到
+  // 文字全部投递落盘之后执行（lockApp/freezeRealApp 已收窄回轮内立即执行——写原生
+  // 锁定状态不重载 WebView）。声明在函数体顶层——主 try 内的 FC 分支写入、主 catch
+  // 之后的收尾门（!rt.aborted）读取；（曾两次放错层级——else 内/主 try 内——收尾
+  // 读取 ReferenceError，浏览器 E2E 实测抓到）
   let fcDeferred: Array<{ fn: string; args: Record<string, unknown> }> | null = null;
   let fcConvo: unknown = null;
   // v2.3.0 F-11 流式关口拦截：模型把工具调用写成裸 JSON 文本流进来（非 tool_calls 通道）——
@@ -608,6 +609,9 @@ async function runStream(rt: StreamRuntime, opts: BeginChatStreamOptions): Promi
   // JSON → 提取不到 → 半截 JSON 逐条上屏（机主实测第二种裸 JSON 泄漏形态）。扣留
   // 判定：括号没配平 + 开头是 '{' 或含 "name"/"function" 键 → 先扣住拼下一段；
   // 拼到配平或流结束（finalize 冲刷：是工具调用就吃掉代执行，不是才放行上屏）。
+  // v2.4.47 扩展：XML 标签形状同口径扣留（<getStepCount> 没等来闭标签、文尾停在
+  // <getStepCoun 半个标签名上）——json-tool-calls 的 looksLikePartialToolJson
+  // 已统一判定，机主实测「气泡打印 getStepCount 尖括号标签」的 XML 泄漏根修。
   let jsonHold = '';
   // v2.3.1 流中是否已有分段上屏（finalize 防重复重推的判据：混合回复的正文已上屏，
   // 剩余裸 JSON 代执行后绝不能再把净化全文重进分段器发一遍）
@@ -639,8 +643,13 @@ async function runStream(rt: StreamRuntime, opts: BeginChatStreamOptions): Promi
           for (const c of calls) pendingJsonCalls.push(c);
           return;
         }
+        // v2.4.47 零调用段也过一遍剥除再上屏：尾部抢救先收走调用后到的孤悬闭标签
+        //（</getStepCount>）、空包裹壳（<function_call></function_call>）等残骸
+        // 绝不上屏（旧版无调用时原文直投——XML 残余标签照样漏进气泡）
+        const cleanPiece = stripJsonToolCalls(piece);
+        if (cleanPiece === null) return;
         deliveredAnyText = true;
-        opts.onSegment?.(piece);
+        opts.onSegment?.(cleanPiece);
       })
     : null;
   let scanner = multi && segSink ? createReplySegmentScanner(segSink) : null;
@@ -1210,10 +1219,11 @@ async function runStream(rt: StreamRuntime, opts: BeginChatStreamOptions): Promi
         // 落盘失败不影响状态广播（与各 App 持久化失败静默的既有策略一致）
       }
     }
-    // v2.4.46 防死锁（机主令「AI 先发文字回复，再执行切回和锁应用」）：前台打断类工具
-    //（switchToChat/lockApp/freezeRealApp）此刻才真实执行——排一个空批次进本会话投递
-    // 队列尾部：它 resolve 时本回合全部消息已逐条落盘（打字节奏走完），就算切回瞬间
-    // Activity 重建/WebView 整页重载，文字早已安全在库里，绝不再出现「彻底没回复」。
+    // v2.4.46→v2.4.47 防死锁推迟收尾（现仅 switchToChat 切回类）：此刻才真实执行——
+    // 排一个空批次进本会话投递队列尾部：它 resolve 时本回合全部消息已逐条落盘（打字
+    // 节奏走完），就算切回瞬间 Activity 重建/WebView 整页重载，文字早已安全在库里，
+    // 绝不再出现「彻底没回复」。lockApp/freezeRealApp 已收窄回工具轮内立即执行
+    // （原生锁定状态不重载 WebView，第一时间落盘——切后台/长连接断开都锁得住）。
     // 并发不阻塞：工具执行不占用投递队列（空批只做时序锚点）；失败有 20s 硬超时 +
     // 失败气泡 + 人设化抱怨补话（对话不死）。
     if (fcDeferred && fcDeferred.length > 0 && !rt.aborted) {

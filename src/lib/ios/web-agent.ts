@@ -16,6 +16,7 @@
 import { useSyncExternalStore } from 'react';
 import { getAiActionTarget, buildAutonomyDirective } from './device-autonomy';
 import { buildPhoneTools, execWebTool, fcRequest, cleanToolLogs, isForegroundDisruptiveTool, withTimeout, type FcMessage } from './phone-tools';
+import { extractJsonToolCalls, stripJsonToolCalls } from './json-tool-calls';
 import { useSettings } from './store';
 
 // ============================================================
@@ -308,9 +309,10 @@ export async function runAgentTask(
   let usedTools = false;
   let resultText = '';
   let failed = false;
-  // v2.4.46 防死锁：前台打断类工具（switchToChat/lockApp/freezeRealApp）不在轮内执行——
-  // 切回瞬间 WebView 重载会把整个任务循环杀死（汇报文字再也不出来）。先回乐观结果，
-  // 任务收尾（汇报文字已生成）后再真实执行。
+  // v2.4.46→v2.4.47 防死锁推迟（现仅 switchToChat）——切回瞬间 WebView 重载会把整个
+  // 任务循环杀死（汇报文字再也不出来）。先回乐观结果，任务收尾（汇报文字已生成）后
+  // 再真实执行。lockApp/freezeRealApp 已收窄回轮内立即执行：写原生锁定状态不重载
+  // WebView，推迟反而制造「切后台后推迟执行器永不触发」的新死锁。
   const deferredCalls: Array<{ fn: string; args: Record<string, unknown> }> = [];
 
   try {
@@ -330,10 +332,27 @@ export async function runAgentTask(
         resultText = `任务中断：${e instanceof Error ? e.message : '模型请求失败'}`;
         break;
       }
-      const calls = Array.isArray(msg.tool_calls) ? msg.tool_calls : [];
+      let calls = Array.isArray(msg.tool_calls) ? msg.tool_calls : [];
+      // v2.4.47 裸 JSON/XML 形状工具调用提取（与 phone-tools 工具轮同口径）：弱模型把
+      // 调用写进 content 文本（{"name":…} / <工具名>{…}</工具名>）→ 提取出来当真实
+      // 调用执行，绝不把底层形状写进汇报/念出声
       if (calls.length === 0) {
-        // 纯文字 = 收尾汇报
-        resultText = cleanToolLogs(typeof msg.content === 'string' ? msg.content : '');
+        const content = typeof msg.content === 'string' ? msg.content : '';
+        const extracted = extractJsonToolCalls(content);
+        if (extracted.length > 0) {
+          calls = extracted.map((c, idx) => ({
+            id: `agent-json-${Date.now()}-${idx}`,
+            type: 'function' as const,
+            function: { name: c.name, arguments: JSON.stringify(c.args) },
+          }));
+        }
+      }
+      if (calls.length === 0) {
+        // 纯文字 = 收尾汇报（v2.4.47 过 strip：裸 JSON/XML 形状工具调用绝不进汇报——
+        // 汇报会被语音播报念出来，「getStepCount 尖括号标签」读出来就是灾难）
+        resultText =
+          stripJsonToolCalls(cleanToolLogs(typeof msg.content === 'string' ? msg.content : '')) ??
+          cleanToolLogs(typeof msg.content === 'string' ? msg.content : '');
         break;
       }
       // 工具调用：串行执行，结果回传
@@ -352,7 +371,8 @@ export async function runAgentTask(
           /* 参数不合法按空参数走 */
         }
         let result: string;
-        // v2.4.46 防死锁：切回/锁定类工具推迟到任务收尾后执行（见 deferredCalls 声明处注释）
+        // v2.4.46→v2.4.47 防死锁推迟（现仅切回类，见 deferredCalls 声明处注释）；
+        // lockApp/freezeRealApp 轮内立即执行——原生锁定状态第一时间落盘
         if (isForegroundDisruptiveTool(fn)) {
           deferredCalls.push({ fn, args });
           result = '【成功】操作已受理：将在任务汇报完成后立即自动执行。请继续向机主宣布你马上要做什么，不要等待执行结果。';
@@ -372,7 +392,8 @@ export async function runAgentTask(
       convo.push({ role: 'user', content: '（系统提示：已达轮数上限。请直接向机主汇报目前的执行结果，不要输出工具名或日志格式。）' });
       try {
         const fin = await fcRequest(convo, [], apiConfig);
-        resultText = cleanToolLogs(typeof fin.content === 'string' ? fin.content : '');
+        const finRaw = typeof fin.content === 'string' ? fin.content : '';
+        resultText = stripJsonToolCalls(cleanToolLogs(finRaw)) ?? cleanToolLogs(finRaw);
       } catch {
         resultText = usedTools ? '事情办了一部分，具体情况可以自己看一眼~' : '这次没能完成任务，稍后再试试？';
       }
