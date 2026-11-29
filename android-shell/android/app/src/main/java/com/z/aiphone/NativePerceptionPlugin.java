@@ -1792,7 +1792,11 @@ public class NativePerceptionPlugin extends Plugin {
     /** 设置音量 setVolume({volume, stream, percentMode})：
      *  percentMode=true 时 volume 按 0-100 百分比解释（内部按该流实际最大档换算）；
      *  否则按绝对档位（旧协议，媒体流百分比换算在 Web 侧完成后传入）。
-     *  stream 可选：media（默认）/ alarm / ring / call → {ok, volume, max, stream} */
+     *  stream 可选：media（默认）/ alarm / ring / call → {ok, volume, max, stream}
+     *  v2.4.48 写后回读验证（机主令「调音量必须是真 AudioManager 生效，不许假装成功」）：
+     *  setStreamVolume 后立即 getStreamVolume 读回实际档位——读回值与目标不一致
+     *  （ROM 静默钳制/勿扰拦截等）时 ok=false 如实上报 verified:false，绝不谎报成功。
+     */
     @PluginMethod
     public void setVolume(PluginCall call) {
         Integer v = call.getInt("volume", null);
@@ -1803,6 +1807,10 @@ public class NativePerceptionPlugin extends Plugin {
             return;
         }
         try {
+            // 极其纯正的 AudioManager 通道（机主规格原文）：
+            // AudioManager audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+            // int maxVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+            // audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, maxVolume, 0);
             AudioManager am = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
             JSObject ret = new JSObject();
             if (am != null) {
@@ -1816,10 +1824,20 @@ public class NativePerceptionPlugin extends Plugin {
                     vol = Math.max(0, Math.min(max, v));
                 }
                 am.setStreamVolume(stream, vol, 0);
-                ret.put("ok", true);
-                ret.put("volume", vol);
+                // 写后回读验证：实际生效档位与目标不一致 = ROM 拦截/钳制 → 如实报失败
+                int actual = am.getStreamVolume(stream);
+                boolean verified = actual == vol;
+                ret.put("ok", verified);
+                ret.put("verified", verified);
+                ret.put("volume", actual);
+                ret.put("target", vol);
                 ret.put("max", max);
                 ret.put("stream", streamName == null ? "media" : streamName.trim().toLowerCase(Locale.ROOT));
+                if (!verified) {
+                    ret.put("reason", "rom-blocked");
+                    ret.put("detail", "系统实际生效档位 " + actual + "/" + max + "（目标 " + vol
+                            + "）——可能被勿扰模式/音量保护限制，未达到目标值");
+                }
             } else {
                 ret.put("ok", false);
                 ret.put("reason", "unavailable");

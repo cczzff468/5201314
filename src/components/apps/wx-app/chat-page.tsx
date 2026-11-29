@@ -140,7 +140,7 @@ import { useChatDisplay } from '@/lib/ios/chat-display';
 import { fetchImGatewayStatus, useGatewayTyping } from '@/lib/ios/wx-cloud/gateway';
 import { wxIlinkLoginSnapshot } from '@/lib/ios/weixin-connect';
 import { BubbleTail } from '../bubble-tail';
-import { bubbleVisual, iosChatNew, isIosTheme, isLiquidTheme, isRetroTheme, TAIL_CLIP_LEFT, TAIL_CLIP_RIGHT } from '@/lib/ios/bubble-style';
+import { bubbleVisual, iosChatNew, isIosTheme, isLiquidTheme, isRetroTheme } from '@/lib/ios/bubble-style';
 import { chatContactKey, chatCssScopeSelector, scopeCss } from '@/lib/ios/custom-css';
 import { chatPlaceholder, resolveQuickKeys } from '@/lib/ios/chat-decor';
 import { ChatQuickBar, type QuickBarItem } from '../chat-quick-bar';
@@ -4585,7 +4585,7 @@ export function ChatPage({
       data-chat-css={wxCssKey}
       className={
         liquid
-          ? `lg-root absolute inset-0 z-20 flex h-full w-full flex-col text-black dark:text-white${iosT ? ' ios-tail-scope' : ''}`
+          ? `lg-root absolute inset-0 z-20 flex h-full w-full flex-col text-black dark:text-white${iosAny ? ' ios-tail-scope' : ''}`
           : retro
           ? 'rt-chat-bg absolute inset-0 z-20 flex h-full w-full flex-col text-black dark:text-white'
           : iosOld
@@ -5396,19 +5396,22 @@ export function ChatPage({
                             !firstOfGroup && !lastOfGroup ? (m.role === 'me' ? ' rounded-br-[4px]' : ' rounded-bl-[4px]') : ''
                           }`
                         : iosOld
-                        ? /* v2.4.47 iOS 主题气泡与信息 App 统一（第 8 轮⑦）：字号 16px +
-                             尾巴改挂【组内首条】（含单发——行容器 items-start 顶部对齐后
-                             首条正对头像，尾巴 top:16px 贴头像中心偏上，与 v2.4.45 机主令
-                             尾巴定位一致）+ 组内角收紧（非首条收顶角 5px、非首且非尾再收
-                             底角 5px，相邻气泡无缝衔接成组；首条尾巴侧底角收 5px）；
-                             保留 v2.4.45 苗条化（py-8、行高 1.4——单行泡 38px 与头像同高）；
-                             #007AFF / bg-muted 信息同款配色 */
-                          `${
-                            m.role === 'me' ? 'sms-bub-mine bg-[#007AFF] text-white' : 'sms-bub-theirs bg-muted text-foreground'
-                          } rounded-[18px] px-[14px] py-[8px] text-[16px] leading-[1.4] ${
-                            firstOfGroup ? (m.role === 'me' ? 'rounded-br-[5px]' : 'rounded-bl-[5px]') : ''
-                          }${!firstOfGroup ? (m.role === 'me' ? ' rounded-tr-[5px]' : ' rounded-tl-[5px]') : ''}${
-                            !firstOfGroup && !lastOfGroup ? (m.role === 'me' ? ' rounded-br-[5px]' : ' rounded-bl-[5px]') : ''
+                        ? /* v2.4.48 与信息 App 聊天界面完全统一（机主令）：参数一字不差对齐
+                             信息端 iosTheme 分支——20px 基圆角 + 内距 10/16 + 16px/1.4 +
+                             ios-bub-mine/theirs 完美气泡类（蓝 #007AFF / 浅灰 rgba(235,235,235,0.9)，
+                             深色自动切换）+ 伪元素弯钩尾巴挂组内首条（ios-bub-tail-*，
+                             background:inherit 随气泡底色）+ 组内角收紧（非首条收顶角 4px、
+                             非首非尾再收底角 4px；首条尾巴侧底角收 4px 衔接尾巴弧线）。
+                             旧版 18px+clipPath 弯钩尾巴彻底退役（那是「跟信息 App 不一样」的根因
+                             ——iosChatNew v2.4.43 起恒 false，微信/QQ 实际只能走到本分支） */
+                          `ios-bub-${m.role === 'me' ? 'mine' : 'theirs'} rounded-[20px] px-[16px] py-[10px] text-[16px] leading-[1.4] ${
+                            firstOfGroup
+                              ? m.role === 'me'
+                                ? 'ios-bub-tail-mine rounded-br-[4px]'
+                                : 'ios-bub-tail-theirs rounded-bl-[4px]'
+                              : ''
+                          }${!firstOfGroup ? (m.role === 'me' ? ' rounded-tr-[4px]' : ' rounded-tl-[4px]') : ''}${
+                            !firstOfGroup && !lastOfGroup ? (m.role === 'me' ? ' rounded-br-[4px]' : ' rounded-bl-[4px]') : ''
                           }`
                         : m.role === 'me'
                         ? // 第六十九轮：wx-bub-mine/theirs 语义锚点 —— 聊天设置的自定义 CSS
@@ -5420,26 +5423,9 @@ export function ChatPage({
                   >
                     {/* 气泡小尾巴：装扮纯色/七彩 = 微信原生小三角随色（用户指定不变）；
                         QQ 弯钩在 qq.tsx；毛玻璃/液态胶囊无尾巴；无装扮 = 原生绿/白三角。
-                        v2.4.45（机主令）：尾巴上提 top:16px（头像垂直中心偏上，更自然）；
-                        多行文本气泡上下撑开时尾巴钉死原高度不随行数下滑；行容器恒
-                        items-start 顶部对齐（iosAny 分支），单行泡 38px 与头像同高。
-                        v2.4.47（第 8 轮⑦与信息 App 统一）：尾巴改挂组内首条（含单发）——
-                        首条正对头像，尾巴贴头像中心偏上；组尾不再带尾 */}
-                    {iosOld && !bvis.override && firstOfGroup ? (
-                      m.role === 'me' ? (
-                        <span
-                          aria-hidden="true"
-                          className="sms-bub-tail-mine absolute -right-[6px] top-[16px] h-[16px] w-[13px] bg-[#007AFF]"
-                          style={{ clipPath: TAIL_CLIP_RIGHT }}
-                        />
-                      ) : (
-                        <span
-                          aria-hidden="true"
-                          className="sms-bub-tail-theirs absolute -left-[6px] top-[16px] h-[16px] w-[13px] bg-muted"
-                          style={{ clipPath: TAIL_CLIP_LEFT }}
-                        />
-                      )
-                    ) : bvis.tail === 'hook' ? (
+                        v2.4.48 iOS 主题尾巴 = ios-bub-tail-* 伪元素（CSS 弯钩，background:inherit
+                        随气泡底色，与信息 App 完全同款）——旧版 clipPath 弯钩 span 已退役 */}
+                    {bvis.tail === 'hook' ? (
                       /* 防御分支：微信装扮永不返回 hook（原生小三角），仅类型完备性保留
                          （第二十轮与 qq.tsx 同步：尾巴中心与头像顶端平行） */
                       <BubbleTail side={m.role === 'me' ? 'mine' : 'theirs'} color={bvis.tailColor} top="max(4px, calc(100% - 46.5px))" />
@@ -5576,24 +5562,14 @@ export function ChatPage({
                 className={`relative max-w-[calc(100%-92px)] px-3 py-2 ${
                   tvis.override
                     ? tvis.className
-                    : iosT
-                      ? /* v2.4.40 新版：正在输入气泡同款完美气泡语言（伪元素尾巴） */
+                    : iosAny
+                      ? /* v2.4.48 与信息 App 统一：正在输入气泡同款完美气泡语言
+                           （ios-bub-theirs + 伪元素尾巴，与正文气泡一字不差） */
                         'ios-bub-theirs ios-bub-tail-theirs rounded-[20px] rounded-bl-[4px]'
-                      : iosOld
-                      ? /* v2.4.40 旧版：信息 App 旧版灰气泡 + 弯钩尾巴 */
-                        'rounded-[18px] rounded-bl-[5px] bg-muted text-foreground'
                       : 'rounded-[5px] bg-white dark:bg-[#1E1E1E]'
                 }`}
                 style={tvis.override ? tvis.style : undefined}
               >
-                {/* v2.4.43：尾巴改 top:20px 头像中心对齐（多行气泡不随行数下滑） */}
-                {iosOld && !tvis.override && (
-                  <span
-                    aria-hidden="true"
-                    className="absolute -left-[6px] top-[20px] h-[18px] w-[14px] bg-muted"
-                    style={{ clipPath: TAIL_CLIP_LEFT }}
-                  />
-                )}
                 {tvis.tail === 'native' && !iosAny && (() => {
                   /* 与正文气泡尾巴同口径：古早（含自定义色）补 1px 描边偏移 + 颜色走古早色板 */
                   const retro = tvis.override && tvis.className.includes('bub-retro');

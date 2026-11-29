@@ -345,10 +345,16 @@ export async function labSetVolume(percent: number): Promise<DeviceOpResult> {
   const target = Math.max(0, Math.min(max, Math.round((pct / 100) * max)));
   const r = await nativeSetVolume(target);
   if (r === null) return { ok: false, text: '桥无响应（原生调用超时）' };
-  if (!r.ok) return { ok: false, text: `音量调节失败：${a11yGateText(r.reason)}` };
+  if (!r.ok) {
+    // v2.4.48 写后回读验证失败（ROM 拦截/钳制）：如实报告实际生效档位，绝不谎报成功
+    if (r.reason === 'rom-blocked') {
+      return { ok: false, text: `音量没调到位：系统实际生效 ${r.volume ?? '?'}/${max} 档（目标 ${target} 档）——可能被勿扰模式或音量保护限制，请让机主手动按音量键调一下` };
+    }
+    return { ok: false, text: `音量调节失败：${a11yGateText(r.reason)}` };
+  }
   const finalVol = typeof r.volume === 'number' ? r.volume : target;
   const finalPct = Math.round((finalVol / max) * 100);
-  return { ok: true, text: `媒体音量已调到 ${finalPct}%（档位 ${finalVol}/${max}）` };
+  return { ok: true, text: `媒体音量已调到 ${finalPct}%（档位 ${finalVol}/${max}，已回读系统确认生效）` };
 }
 
 /** 查屏幕亮度（Settings.System；percent 1-100 + 自动/手动模式） */
