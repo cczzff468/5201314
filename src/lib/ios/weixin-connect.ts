@@ -1115,10 +1115,16 @@ async function doPullWxCloudHistory(): Promise<{ ok: boolean; msg: string; added
     const cur = loadMsgs(login.boundContactId);
     const seen = new Set(cur.map((m) => m.id));
     const add: WxMsg[] = [];
+    // v2.4.46 排序根修（机主令「同一秒内的多条消息保留原始顺序」）：列表顺序（网关文件/云端
+    // 数组的追加序）即真实收发序——合并前先把时间戳归一成非递减（平局/回退一律 +1ms 顺位拉开），
+    // 之后任何按 time 的排序都不会把先发的句子排到后面。
+    let mergePrevTs = 0;
     for (const m of list) {
       if (!m || typeof m.content !== 'string' || !m.content.trim()) continue;
       const mine = m.role === 'user'; // 云端视角：user=真机微信上发消息的人（=机主）→ 站内 me
-      const ts = Number(m.ts) || Date.now();
+      let ts = Number(m.ts) || Date.now();
+      if (ts <= mergePrevTs) ts = mergePrevTs + 1;
+      mergePrevTs = ts;
       // 确定性 id：ts+角色+内容散列——同一云端记录重复拉取不重复入列（head 截断不撞号）
       let h = 0;
       const c = m.content.slice(0, 64);
@@ -1135,6 +1141,7 @@ async function doPullWxCloudHistory(): Promise<{ ok: boolean; msg: string; added
       add.push({ id, role: mine ? 'me' : 'peer', content: m.content.slice(0, 2000), time: ts });
     }
     if (add.length) {
+      // v2.4.46：已归一非递减，此排序仅为安全兑底（稳定排序 + 平局保序见 sortMsgsByTime）
       add.sort((a, b) => a.time - b.time);
       saveMsgs(login.boundContactId, [...cur, ...add]);
       // 聊天页开着时实时增量合并（与工具轮系统行同款事件）

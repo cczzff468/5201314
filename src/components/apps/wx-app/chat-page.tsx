@@ -2326,6 +2326,8 @@ export function ChatPage({
       ctx.quoteMap = map;
     }
     let queuedAny = false;
+    // v2.4.46 排序根修：接力投递批间单调哨兵（见 deliverOne）
+    let bgLastT = 0;
     // 接力 generate 存的是完整回复原文：按该会话自己的回复条数决定解析模式（与页面内
     // finalize 同语义）——单条(N=1)整条解析，多条(N>1)走稳定细切，不把整段挤成一个气泡
     const bgAsSingle = getReplyCount(sessionKey) <= 1;
@@ -2335,7 +2337,11 @@ export function ChatPage({
     const deliverOne = (rawText: string, asSingle: boolean) => {
       // 与 finalize 同写法：动作标记可能已改状态（cur 变化先落盘），解析出的消息排队投递
       const enforced = ensureStickerDemand(lastUserText, rawText, rawText, bgStickers);
-      const { msgs: built, cur, dirty } = buildReplyMsgs(enforced, asSingle, Date.now(), ctx);
+      // v2.4.46 排序根修：接力批同款单调哨兵——同步循环里逐条 Date.now() 同毫秒平局，
+      // 磁盘∥内存共享源合并时会把先发的段排到后发段后面；这里恒 +1 拉开
+      const bgBase = Math.max(Date.now(), bgLastT + 1);
+      const { msgs: built, cur, dirty } = buildReplyMsgs(enforced, asSingle, bgBase, ctx);
+      if (built.length > 0) bgLastT = Math.max(...built.map((x) => x.time));
       if (dirty) saveMsgs(peer.id, cur);
       if (built.length === 0) return; // 纯动作标记等解析不出消息：只落盘状态变化，不造占位消息
       queuedAny = true;
@@ -2898,6 +2904,10 @@ export function ChatPage({
     // 不再有「先全文显示、消失、再逐条重放」的流式气泡，流式与分条也不改同一块展示状态。
     let deliveredAny = false; // 本轮是否已有分段消息排队投递（决定兜底文案）
     //（batchStarted/msgIdx/wantCallSeen 移入本轮投递上下文 ctx：投递管线与接力拉取投递共用，见组件层）
+    // v2.4.46 排序根修（对齐信息端 v2.4.43 同款）：本轮时间戳单调哨兵——每个分段批的
+    // baseTime 取 max(Date.now(), 上批末条 time + 1)，同毫秒多段也不产生平局/逆序时间戳
+    //（buildReplyMsgs 批内自带 t+1 递增，跨批由这里拉平；磁盘∥内存共享源合并时同秒平局不再交错）
+    let lastSegTime = 0;
 
     /** 流中分段投递：分段器每凑齐一条完整消息回调一次，立刻解析并排队上屏（边接收边逐条显示） */
     const deliverSegment = (seg: string) => {
@@ -2911,7 +2921,10 @@ export function ChatPage({
       musicHoldRef.current = '';
       const musicCut = cutUnfinishedMusicTag(musicMerged);
       musicHoldRef.current = musicCut.held;
-      const { msgs: built, cur, dirty } = buildReplyMsgs(musicCut.text, false, Date.now(), ctx);
+      // v2.4.46：单调哨兵——后生成的分段 baseTime 恒大于先前批末条，排序后必在其下
+      const segBase = Math.max(Date.now(), lastSegTime + 1);
+      const { msgs: built, cur, dirty } = buildReplyMsgs(musicCut.text, false, segBase, ctx);
+      if (built.length > 0) lastSegTime = Math.max(...built.map((x) => x.time));
       if (dirty) saveMsgs(peer.id, cur);
       if (built.length === 0) return;
       deliveredAny = true;
@@ -3001,7 +3014,7 @@ export function ChatPage({
         const { msgs: built, cur, dirty } = buildReplyMsgs(
           ensureStickerDemand(userMsg?.content ?? '', String(content || ''), endTextWx, stickersOn ? loadStickers('wx') : []),
           replyCount <= 1,
-          Date.now(),
+          Math.max(Date.now(), lastSegTime + 1), // v2.4.46：收尾批同走单调哨兵（流中有分段时必大于其末条）
           ctx,
         );
         if (dirty) saveMsgs(peer.id, cur);

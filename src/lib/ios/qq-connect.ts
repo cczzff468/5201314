@@ -431,10 +431,15 @@ async function doPullQqCloudHistory(): Promise<{ ok: boolean; msg: string; added
     const cur = loadMsgs(login.boundContactId);
     const seen = new Set(cur.map((m) => m.id));
     const add: { id: string; role: 'me' | 'peer'; content: string; time: number }[] = [];
+    // v2.4.46 排序根修（机主令「同一秒内的多条消息保留原始顺序」）：列表顺序（网关文件/云端
+    // 数组的追加序）即真实收发序——合并前先把时间戳归一成非递减（平局/回退一律 +1ms 顺位拉开）。
+    let mergePrevTs = 0;
     for (const m of list) {
       if (!m || typeof m.id !== 'string' || !m.id) continue;
       const role: 'me' | 'peer' = m.role === 'me' || m.role === 'user' ? 'me' : 'peer';
-      const time = Number(m.ts) || Date.now();
+      let time = Number(m.ts) || Date.now();
+      if (time <= mergePrevTs) time = mergePrevTs + 1;
+      mergePrevTs = time;
       const content = String(m.content ?? '').slice(0, 2000);
       if (seen.has(m.id)) continue;
       if (
@@ -447,6 +452,7 @@ async function doPullQqCloudHistory(): Promise<{ ok: boolean; msg: string; added
       add.push({ id: m.id, role, content, time });
     }
     if (add.length) {
+      // v2.4.46：已归一非递减，此排序仅为安全兑底（稳定排序 + 平局保序见 sortMsgsByTime）
       add.sort((a, b) => a.time - b.time);
       saveMsgs(login.boundContactId, [...cur, ...add]);
       window.dispatchEvent(new CustomEvent('chat-stream-sysline', { detail: { sessionKey: `qq:${login.boundContactId}` } }));

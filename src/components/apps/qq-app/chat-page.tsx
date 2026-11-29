@@ -2843,6 +2843,9 @@ export function ChatPage({
     // 流结束后 finalize 只处理剩余的最后一条（N 条上限的第 N 条）——
     // 不再有「先全文显示、消失、再逐条重放」的流式气泡，流式与分条也不改同一块展示状态。
     let deliveredAny = false; // 本轮是否已有分段消息排队投递（决定兜底文案）
+    // v2.4.46 排序根修（对齐信息端 v2.4.43 同款）：本轮时间戳单调哨兵——每个分段批的
+    // baseTime 取 max(Date.now(), 上批末条 time + 1)，同毫秒多段也不产生平局/逆序时间戳
+    let lastSegTime = 0;
     let batchStarted = false; // 是否已排过批（首批立即上屏，后续批按打字节奏先停顿）
     let msgIdx = 0; // 本轮已构建消息数（延续 aiMsgId 与 -N 后缀的 id 序列）
     // v20 网站回复同步真机：本轮文字分段收集（投递完成后统一镜像到真机 QQ；卡片/照片/系统行不收）
@@ -2892,8 +2895,11 @@ export function ChatPage({
       musicHoldRef.current = '';
       const musicCut = cutUnfinishedMusicTag(musicMerged);
       musicHoldRef.current = musicCut.held;
-      const { msgs: built, cur, dirty, nextIdx } = buildReplyMsgs(musicCut.text, false, Date.now(), aiId, msgIdx);
+      // v2.4.46：单调哨兵——后生成的分段 baseTime 恒大于先前批末条，排序后必在其下
+      const segBase = Math.max(Date.now(), lastSegTime + 1);
+      const { msgs: built, cur, dirty, nextIdx } = buildReplyMsgs(musicCut.text, false, segBase, aiId, msgIdx);
       msgIdx = nextIdx;
+      if (built.length > 0) lastSegTime = Math.max(...built.map((x) => x.time));
       if (dirty) saveMsgs(peer.id, cur);
       if (built.length === 0) return;
       deliveredAny = true;
@@ -2981,7 +2987,7 @@ export function ChatPage({
         const { msgs: built, cur, dirty } = buildReplyMsgs(
           ensureStickerDemand(userMsg?.content ?? '', String(content || ''), endTextQq, stickersOn ? loadStickers('qq') : []),
           replyCount <= 1,
-          Date.now(),
+          Math.max(Date.now(), lastSegTime + 1), // v2.4.46：收尾批同走单调哨兵（流中有分段时必大于其末条）
           aiId,
           msgIdx,
         );
@@ -3169,6 +3175,9 @@ export function ChatPage({
       const bgStickers = stickersOn ? loadStickers('qq') : [];
       // v20 网站回复同步真机：接力投递（页面关着时完成的回复）同样收集镜像
       const bgRelayTexts: string[] = [];
+      // v2.4.46 排序根修：接力投递批间单调哨兵——同步循环里逐条 Date.now() 同毫秒平局，
+      // 磁盘∥内存合并时会把先发的段排到后发段后面；这里恒 +1 拉开
+      let bgRelayLastT = 0;
       const collectRelay = (built: QQMsg[]) => {
         for (const b of built) {
           if (b.role === 'peer' && (!b.kind || b.kind === 'text') && b.content && !b.error && !b.recalled) {
@@ -3179,7 +3188,8 @@ export function ChatPage({
       for (const item of items) {
         if (item.single) {
           const rawSingle = item.texts.join('');
-          const r = buildReplyMsgs(ensureStickerDemand(lastUserText, rawSingle, rawSingle, bgStickers), bgAsSingle, Date.now(), uid(), 0);
+          const r = buildReplyMsgs(ensureStickerDemand(lastUserText, rawSingle, rawSingle, bgStickers), bgAsSingle, Math.max(Date.now(), bgRelayLastT + 1), uid(), 0); // v2.4.46：接力批单调哨兵
+          if (r.msgs.length > 0) bgRelayLastT = Math.max(bgRelayLastT, ...r.msgs.map((x) => x.time));
           if (r.dirty) saveMsgs(peer.id, r.cur);
           collectRelay(r.msgs);
           bgEnqueueBatch(r.msgs);
@@ -3187,7 +3197,8 @@ export function ChatPage({
         } else {
           const fullMulti = item.texts.join('');
           for (const t of item.texts) {
-            const r = buildReplyMsgs(ensureStickerDemand(lastUserText, fullMulti, t, bgStickers), false, Date.now(), uid(), 0);
+            const r = buildReplyMsgs(ensureStickerDemand(lastUserText, fullMulti, t, bgStickers), false, Math.max(Date.now(), bgRelayLastT + 1), uid(), 0); // v2.4.46：接力批单调哨兵
+            if (r.msgs.length > 0) bgRelayLastT = Math.max(bgRelayLastT, ...r.msgs.map((x) => x.time));
             if (r.dirty) saveMsgs(peer.id, r.cur);
             collectRelay(r.msgs);
             bgEnqueueBatch(r.msgs);

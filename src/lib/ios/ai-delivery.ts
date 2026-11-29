@@ -411,9 +411,15 @@ export function appendWithBoundary<T extends { id: string }>(sessionKey: string,
  * 按消息创建时间稳定排序（#35 时序兜底）：落库合并/state 合并历史上可能把「上一轮还在投递
  * 队列里的回复」排到用户新消息之后（旧数据或竞态窗口），时间戳记录的是真实创建顺序，
  * 稳定排序只修复倒置、不改动正常数据（同时间戳保持原相对顺序）。历史构建与 state 合并共用。
+ * v2.4.46（机主令「同一秒内的多条消息保留原始顺序」）：平局打破显式化——decorate-sort
+ * 带原下标比较（time 相同者按原数组顺序），不再依赖引擎 sort 的稳定性实现细节；
+ * 网关整轮同毫秒时间戳的历史数据（旧病根）在稳定平局下也严格保序。
  */
 export function sortMsgsByTime<T extends { time: number }>(list: readonly T[]): T[] {
-  return [...list].sort((a, b) => a.time - b.time);
+  return list
+    .map((m, i) => ({ m, i }))
+    .sort((a, b) => a.m.time - b.m.time || a.i - b.i)
+    .map((x) => x.m);
 }
 
 /** 订阅每条投递后的 tick（返回退订函数） */
