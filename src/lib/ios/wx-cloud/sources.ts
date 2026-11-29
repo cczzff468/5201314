@@ -124,7 +124,11 @@
 // 云端写失败时游标永远停在旧值、同批每轮重收）；②游标+已回清单双写网关本机
 // （local-wx-state.json / /state 端点——Supabase 402 受限期间重启/热重载不再重收整批）。
 // 配套 im-gateway v26 热重载泄漏根治（旧循环/旧 socket 不再泄漏叠加重复回复）。
-export const CLOUD_RUNTIME_VER = 26;
+// v27：真机「只发一条」双根修——①拆条兑底对齐站内 splitPunctuationWall（无强边界的
+// 空格墙/逗号墙长文本也拆回逐条连发，与网站多条回复同口径）；②版本号提升触发云端函数
+// 升级链重部署（存量项目里 v≤26 的旧函数——旧版预算压缩/无连发指令——在 502 解除后
+// 首次同步即被换成 v27 新代码，真机连发/表情包/语音全量对齐）。
+export const CLOUD_RUNTIME_VER = 27;
 
 export const WX_CLOUD_CORE = String.raw`
 // ---- 微信云端助手核心（自动生成，勿手工编辑） ----
@@ -1263,7 +1267,49 @@ function cloudBurstSegments(text) {
 }
 
 /** 完整回复 → 连发消息段。multi（站内回复条数 > 1，运行包 multi 标志）按句界连发切分；
- *  单条模式（条数=1）只按 &&& 标记切（站内 splitReplySegments 同口径） */
+ *  单条模式（条数=1）只按 &&& 标记切（站内 splitReplySegments 同口径）。
+ *  v27 空格墙/逗号墙兑底（站内 splitPunctuationWall 同口径）：切完只剩 1 段且整段无强边界
+ *  （无 &&&/换行/句末标点）时，空格墙（每段 ≥2 字含 CJK）或逗号墙（≥16 字且 ≥2 逗/顿号）
+ *  按弱边界拆回逐条连发——同样的 LLM 回复在网站里是多条，真机也是多条（旧版根因：
+ *  弱模型无标点长文在真机被当成一整条发出，「只发一条」的直接根因之一） */
+function cloudWallSplit(text) {
+  var s = cloudTrim(String(text || ''));
+  if (!s) return null;
+  // 有强边界（&&&/换行/句末标点）：正常切分已处理，绝不插手
+  if (/&{3,}|\n|[。！？!?～〜]/.test(s)) return null;
+  var CJK = /[\u3400-\u9FFF\uF900-\uFAFF\u3040-\u30FF]/;
+  // ① 空格墙：按空白拆，每段 ≥2 字且含 CJK（防拆英文/纯数字句）
+  if (/\s/.test(s)) {
+    var phrases = [];
+    var raw = s.split(/\s+/);
+    var allCjk = raw.length >= 2;
+    for (var pi = 0; pi < raw.length; pi++) {
+      var ph = cloudTrim(raw[pi]);
+      if (!ph) { allCjk = false; break; }
+      phrases.push(ph);
+      if (ph.length < 2 || !CJK.test(ph)) allCjk = false;
+    }
+    if (allCjk && phrases.length >= 2) {
+      var dedupP = [];
+      for (var di2 = 0; di2 < phrases.length; di2++) {
+        if (di2 === 0 || phrases[di2] !== phrases[di2 - 1]) dedupP.push(phrases[di2]);
+      }
+      return dedupP.length >= 2 ? dedupP : null;
+    }
+  }
+  // ② 逗号墙：无任何句终符的长串逗号句（≥16 字且 ≥2 个逗/顿号）按逗号拆回多条
+  var commas = (s.match(/[，、]/g) || []).length;
+  if (s.length >= 16 && commas >= 2) {
+    var parts = s.split(/[，、]/);
+    var out2 = [];
+    for (var ci = 0; ci < parts.length; ci++) {
+      var p2 = cloudTrim(parts[ci]);
+      if (p2) out2.push(p2);
+    }
+    if (out2.length >= 2) return out2;
+  }
+  return null;
+}
 function cloudReplySegments(text, multi) {
   var raw = String(text || '');
   if (!multi) {
@@ -1272,7 +1318,12 @@ function cloudReplySegments(text, multi) {
     for (var i = 0; i < parts.length; i++) cloudPushSeg(out, parts[i]);
     return out;
   }
-  return cloudBurstSegments(raw);
+  var segs = cloudBurstSegments(raw);
+  if (segs.length === 1) {
+    var wall = cloudWallSplit(segs[0]);
+    if (wall && wall.length > 1) return wall;
+  }
+  return segs;
 }
 
 /** [引用:M编号] → 引用内容（站内 Task 30 引用机制的真机版：quoteMap 由编号历史构建）。

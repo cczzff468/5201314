@@ -70,7 +70,7 @@ async function relayViaCloud(app: 'wx' | 'qq', texts: string[]): Promise<RelayRe
   const supa = st.supabase;
   if (!supa?.token || !supa.ref || !supa.secret) return { ok: false, via: 'cloud', error: '云端凭证不完整' };
   if (!(supa.cronOn ?? false)) return { ok: false, via: 'none', error: '云端轮询已停用（零配额消耗）——真机主动转发跳过' };
-  if (cloudCooling()) return { ok: false, via: 'none', error: '云端写通道熔断中（15 分钟内不再尝试，网关优先）' };
+  if (cloudCooling()) return { ok: false, via: 'none', error: '正在后台重试同步中' };
   try {
     const res = await fetch('/api/cloud-deploy/supabase', {
       method: 'POST',

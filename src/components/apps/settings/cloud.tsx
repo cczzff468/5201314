@@ -76,8 +76,8 @@ import {
   wipeWxCloud,
 } from '@/lib/ios/wx-cloud/store';
 
-// v18 全局错误中心：云端失败态极简指示器（详情进弹窗）
-import { InlineErrorChip } from '../error-center';
+// v18 全局错误中心：云端失败态一行小字指示（v25 中性化；点击进详情弹窗）
+import { useErrorCenter } from '@/lib/error-center';
 
 import {
   checkServiceKey,
@@ -109,14 +109,10 @@ import {
 } from '@/lib/ios/wx-cloud/gateway';
 
 import {
-  IOS_RED,
-  TONE_BLUE,
-  TONE_GREEN,
-  TONE_RED,
+  TONE_GRAY,
   DetailShell,
   FieldLabel,
   SectionLabel,
-  GrayCard,
 } from './shared';
 
 
@@ -129,7 +125,7 @@ export const WeixinConnectPage = nextDynamic(() => import('../wx-app/connect').t
   loading: () => (
     <div className="flex h-full w-full flex-col items-center justify-center gap-2 text-[13px] text-zinc-500">
       <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
-      正在打开真机微信接入…
+      正在打开微信接入…
     </div>
   ),
 });
@@ -138,7 +134,7 @@ export const QqConnectPage = nextDynamic(() => import('../qq-app/connect').then(
   loading: () => (
     <div className="flex h-full w-full flex-col items-center justify-center gap-2 text-[13px] text-zinc-500">
       <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
-      正在打开真机 QQ 接入…
+      正在打开 QQ 接入…
     </div>
   ),
 });
@@ -197,19 +193,19 @@ export const CLOUD_INPUT_CLS =
 export const CLOUD_BTN_CLS =
   'flex h-11 w-full items-center justify-center gap-2 rounded-full bg-white/60 text-[15px] font-medium text-zinc-900 shadow-[0_6px_20px_rgba(17,24,39,0.08)] ring-1 ring-black/[0.05] backdrop-blur-2xl transition-all active:scale-[0.98] active:bg-white/85 disabled:opacity-50';
 
-/** 云端助手 · 蓝底胶囊按钮（关键动作：一键部署）——v23 胶囊化（与次级按钮同形） */
+/** 云端助手 · 主行动胶囊按钮（关键动作：一键部署）——v25 中性化：深灰黑底白字 */
 export const CLOUD_BTN_BLUE_CLS =
-  'flex h-11 w-full items-center justify-center gap-2 rounded-full bg-[#007AFF] text-[15px] font-medium text-white shadow-[0_6px_20px_rgba(0,122,255,0.28)] transition-all active:scale-[0.98] active:bg-[#0066D6] disabled:opacity-50';
+  'flex h-11 w-full items-center justify-center gap-2 rounded-full bg-zinc-900 text-[15px] font-medium text-white shadow-[0_6px_20px_rgba(17,24,39,0.18)] transition-all active:scale-[0.98] active:bg-zinc-800 disabled:opacity-50';
 
-/** 云端助手 · 表单分组卡（v23 毛玻璃胶囊统一：与 GrayCard 同配方 + 独立行距） */
+/** 云端助手 · 表单分组卡（v25 圆角统一 16px，玻璃配方不变） */
 export const CLOUD_CARD_CLS =
-  'flex flex-col gap-4 rounded-[24px] bg-white/[0.66] p-4 shadow-[0_2px_8px_rgba(24,24,27,0.03),0_14px_44px_rgba(24,24,27,0.07),inset_0_1px_0_rgba(255,255,255,0.55)] ring-1 ring-white/40 backdrop-blur-2xl';
+  'flex flex-col gap-4 rounded-[16px] bg-white/[0.66] p-4 shadow-[0_2px_8px_rgba(24,24,27,0.03),0_14px_44px_rgba(24,24,27,0.07),inset_0_1px_0_rgba(255,255,255,0.55)] ring-1 ring-white/40 backdrop-blur-2xl';
 
-/** 云端助手 · 结果提示框（绿=成功 / 红=失败） */
+/** 云端助手 · 结果提示框（v25 中性化：成功=中性灰玻璃，失败=暗红 #B94A4A 低饱和） */
 export const CLOUD_OK_BOX_CLS =
-  'rounded-[16px] border border-emerald-500/30 bg-emerald-400/15 px-4 py-3 text-[13px] leading-relaxed text-emerald-700 backdrop-blur-xl';
+  'rounded-[16px] border border-black/[0.06] bg-white/60 px-4 py-3 text-[13px] leading-relaxed text-zinc-700 backdrop-blur-xl';
 export const CLOUD_ERR_BOX_CLS =
-  'rounded-[12px] border border-[#FF453A]/30 bg-[#FF453A]/10 px-4 py-3 text-[13px] leading-relaxed text-[#FF453A]';
+  'rounded-[16px] border border-[#B94A4A]/25 bg-[#B94A4A]/[0.07] px-4 py-3 text-[13px] leading-relaxed text-[#B94A4A] backdrop-blur-xl';
 
 /** 云端助手 · 复制按钮（navigator.clipboard 优先，WebView 里 execCommand 兜底） */
 export function CloudCopyButton({
@@ -263,13 +259,39 @@ export function CloudCopyButton({
   );
 }
 
-/** 云端助手 · 简单结果提示（一键部署/HF 成功框内容多单独写；这里只包「绿/红一行消息」的结果。
- *  v18：失败态改极简指示器——机主定调「界面不铺错误长文」：失败只留可点击小胶囊，
+/** 云端操作失败 · 一行浅灰小字（v25 中性化）：暗红圆点 + 灰字「点击查看」；上报与打开
+ *  详情口径与旧 InlineErrorChip 完全一致（点击进全局错误中心弹窗） */
+function ErrDotLine({ label, msg, scope, className = '' }: { label: string; msg: string; scope: string; className?: string }) {
+  const openError = useErrorCenter((s) => s.openError);
+  const openList = useErrorCenter((s) => s.openList);
+  const errIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    errIdRef.current = useErrorCenter.getState().report(label, msg, scope);
+  }, [label, msg, scope]);
+  return (
+    <button
+      type="button"
+      aria-label={`${label}，点击查看错误详情`}
+      onClick={() => {
+        const id = errIdRef.current;
+        if (id) openError(id);
+        else openList();
+      }}
+      className={`flex w-full items-center gap-1.5 px-1 py-1 text-left text-[12px] leading-[1.5] text-zinc-500 active:opacity-70 ${className}`}
+    >
+      <span className="inline-block h-[6px] w-[6px] shrink-0 rounded-full bg-[#B94A4A]" aria-hidden="true" />
+      <span className="min-w-0 shrink">{label} · 点击查看</span>
+    </button>
+  );
+}
+
+/** 云端助手 · 简单结果提示（一键部署/HF 成功框内容多单独写；这里只包「灰/暗红一行消息」的结果。
+ *  v18：失败态改极简指示器——机主定调「界面不铺错误长文」：失败只留可点击小字行，
  *  详情（原始错误全文）进全局错误中心弹窗看） */
 export function CloudResultBox({ r, mt = false }: { r: { ok: boolean; msg: string } | null; mt?: boolean }) {
   if (!r) return null;
   if (!r.ok) {
-    return <InlineErrorChip label="云端操作失败" msg={r.msg} scope="cloud" className={mt ? 'mt-2' : ''} />;
+    return <ErrDotLine label="云端操作失败" msg={r.msg} scope="cloud" className={mt ? 'mt-2' : ''} />;
   }
   return (
     <div className={`${CLOUD_OK_BOX_CLS}${mt ? ' mt-2' : ''}`}>
@@ -834,16 +856,16 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
 
         {tab === 'cloud' && (
         <>
-        {/* 顶部状态卡（v19 简约重做）：状态点 + 一行标题 + 一行副标 + 极简指标行（label·值
-            文本对，无胶囊描边）+ 异常只留「查看」入口（错误详情进弹窗——全站错误提示统一弹窗化）。
-            长说明全收「说明」收缩区——页面主体一眼看清当前状态。 */}
-        <GrayCard>
+        {/* 顶部状态卡（v19 简约重做；v25 中性化：黑点=正常、暗红点=异常）：状态点 + 一行标题
+            + 一行副标 + 极简指标行（label·值文本对，无胶囊描边）+ 异常只留「查看」入口（错误
+            详情进弹窗——全站错误提示统一弹窗化）。长说明全收「说明」收缩区。 */}
+        <div className="rounded-[16px] bg-white/[0.66] p-4 shadow-[0_2px_8px_rgba(24,24,27,0.03),0_14px_44px_rgba(24,24,27,0.07),inset_0_1px_0_rgba(255,255,255,0.55)] ring-1 ring-white/40 backdrop-blur-2xl">
           <div className="flex items-center justify-between gap-3">
             <div className="flex min-w-0 items-center gap-2">
               <span
                 aria-hidden="true"
                 className={`inline-block h-[9px] w-[9px] shrink-0 rounded-full ${
-                  pingBad ? 'bg-[#FF453A]' : cloudOn ? 'bg-[#34C759]' : 'bg-black/25'
+                  pingBad ? 'bg-[#B94A4A]' : cloudOn ? 'bg-zinc-900' : 'bg-black/25'
                 }`}
               />
               <p className="truncate text-[15.5px] font-semibold leading-tight">{statusTitle}</p>
@@ -854,23 +876,23 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
           </div>
           <p className="mt-1.5 text-[12px] leading-relaxed text-zinc-500">{statusSub}</p>
 
-          {/* 关键指标（极简文本对：部署 / 轮询 / 加速 / 测试——一行扫完，无多余视觉噪音） */}
+          {/* 关键指标（极简文本对：部署 / 轮询 / 加速 / 测试——正常态深灰、异常暗红） */}
           <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11.5px]" aria-label="云端状态概览">
-            <span className={supaDeployed ? 'text-emerald-600' : 'text-zinc-500/70'}>
+            <span className={supaDeployed ? 'font-medium text-zinc-900' : 'text-zinc-500/70'}>
               部署{supaDeployed ? ' · 已完成' : ' · 未部署'}
             </span>
             {supaDeployed && (
-              <span className={cronOn ? (hbStale ? 'text-[#FF453A]' : 'text-emerald-600') : 'text-zinc-500/70'}>
+              <span className={cronOn ? (hbStale ? 'text-[#B94A4A]' : 'font-medium text-zinc-900') : 'text-zinc-500/70'}>
                 轮询{cronOn ? (hbStale ? ' · 无心跳' : ' · 运行中') : ' · 已停'}
               </span>
             )}
             {supaDeployed && (
-              <span className={gwOn ? (qqCh?.state === 'error' ? 'text-[#FF453A]' : 'text-emerald-600') : 'text-zinc-500/70'}>
+              <span className={gwOn ? (qqCh?.state === 'error' ? 'text-[#B94A4A]' : 'font-medium text-zinc-900') : 'text-zinc-500/70'}>
                 加速{gwOn ? (qqCh?.state === 'error' ? ' · 异常' : ' · 在线') : ' · 未开'}
               </span>
             )}
             {lastPing && (
-              <span className={lastPing.ok ? 'text-emerald-600' : 'text-[#FF453A]'}>
+              <span className={lastPing.ok ? 'font-medium text-zinc-900' : 'text-[#B94A4A]'}>
                 测试 · {lastPing.ok ? '正常' : '异常'}
               </span>
             )}
@@ -880,9 +902,9 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
             <button
               type="button"
               onClick={() => lastPing && setResultDialog({ title: '云端测试', body: lastPing.msg })}
-              className="mt-2.5 flex w-full items-center gap-1.5 rounded-[10px] bg-[#FF453A]/[0.07] px-3 py-1.5 text-left text-[12px] text-[#FF453A] active:opacity-70"
+              className="mt-2 flex w-full items-center gap-1.5 px-1 py-1 text-left text-[12px] text-zinc-500 active:opacity-70"
             >
-              <span className="inline-block h-[6px] w-[6px] shrink-0 rounded-full bg-[#FF453A]" aria-hidden />
+              <span className="inline-block h-[6px] w-[6px] shrink-0 rounded-full bg-[#B94A4A]" aria-hidden />
               <span className="min-w-0 shrink">最近一次云端测试异常 · 点击查看详情</span>
             </button>
           )}
@@ -891,13 +913,13 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
             <CloudFold title="使用说明" testid="cloud-help-fold">
               <div className="space-y-2 text-[12px] leading-relaxed text-zinc-500">
                 <p>① 填 Access Token → 读取项目 → 一键部署（自动开 24 小时收发）。</p>
-                <p>② 切到上方「真机接入」页签，给微信 / QQ 扫码带上 TA。</p>
+                <p>② 切到上方「ClawBox」页签，给微信 / QQ 扫码带上 TA。</p>
                 <p>③ 之后云端 24 小时自动收发；换角色 / 改「API 设置」会自动同步，60 秒内生效。</p>
                 <p>④ 云端函数、定时任务、聊天记录全在你的 Supabase 里——本站关了 TA 照样在线。</p>
               </div>
             </CloudFold>
           </div>
-        </GrayCard>
+        </div>
 
         {/* 挂载自动恢复在线：服务重启/重连后没人在接入页打开过时，进本页即补开
             （幂等：已在跑则什么都不做） */}
@@ -907,7 +929,7 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
             单选项的「运行平台」单选组已删——平台值恒为 supabase，存量迁移在挂载 effect 里） */}
         {cloudOn && (
           <section>
-            <SectionLabel icon={Database} tone={TONE_GREEN}>Supabase 连接</SectionLabel>
+            <SectionLabel icon={Database} tone={TONE_GRAY}>Supabase 连接</SectionLabel>
             <div className={CLOUD_CARD_CLS}>
               <p className="text-[12px] leading-relaxed text-zinc-500">
                 云端以你自己的 Supabase 为配置中心（运行包 / 聊天历史 / 心跳都存这里）：填 Token → 读取项目 → 选择项目，再一键部署。
@@ -962,7 +984,7 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
                 读取项目列表
               </button>
               {projectsError && (
-                <p className="text-[12px] leading-relaxed" style={{ color: IOS_RED }} role="alert">
+                <p className="text-[12px] leading-relaxed text-[#B94A4A]" role="alert">
                   {projectsError}
                 </p>
               )}
@@ -970,7 +992,7 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
               {/* 项目单选列表（名称 + 状态，选中即保存连接） */}
               {projects && projects.length > 0 && (
                 <div
-                  className="overflow-hidden rounded-[14px] ring-1 ring-black/[0.05]"
+                  className="overflow-hidden rounded-[16px] ring-1 ring-black/[0.05]"
                   role="radiogroup"
                   aria-label="选择 Supabase 项目"
                   data-testid="cloud-supa-proj"
@@ -991,7 +1013,7 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
                         <span
                           aria-hidden="true"
                           className={`flex h-[20px] w-[20px] shrink-0 items-center justify-center rounded-full border-[1.5px] transition-colors ${
-                            active ? 'border-[#34C759] bg-[#34C759]' : 'border-black/20'
+                            active ? 'border-zinc-900 bg-zinc-900' : 'border-black/20'
                           }`}
                         >
                           {active ? <Check className="h-3 w-3 text-white" strokeWidth={3} /> : null}
@@ -1040,7 +1062,7 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
                       testid="cloud-supa-key-fold"
                       defaultOpen
                     >
-                      <div className="rounded-[12px] bg-black/[0.03] p-3">
+                      <div className="rounded-[16px] bg-black/[0.03] p-3">
                         <p className="text-[11.5px] leading-relaxed text-zinc-500">
                           Supabase 控制台 → Project Settings → API Keys，复制 secret 类 key（sb_secret_ 开头或旧版 service_role）粘贴到下面——先验证可写再保存（publishable / anon 无写入权限不行）。
                         </p>
@@ -1068,12 +1090,12 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
                           {manualKeyChecking ? '正在验证 key…' : manualKeySaved ? '已保存，请重新点上方「一键部署」' : '验证并保存'}
                         </button>
                         {manualKeyErr && (
-                          <p className="mt-1.5 text-[11.5px] leading-relaxed" style={{ color: IOS_RED }} role="alert" data-testid="cloud-supa-manual-key-err">
+                          <p className="mt-1.5 text-[11.5px] leading-relaxed text-[#B94A4A]" role="alert" data-testid="cloud-supa-manual-key-err">
                             {manualKeyErr}
                           </p>
                         )}
                         {manualKeySaved && (
-                          <p className="mt-1.5 text-[11.5px] leading-relaxed text-emerald-600">
+                          <p className="mt-1.5 text-[11.5px] font-medium leading-relaxed text-zinc-700">
                             key 验证通过，已保存到本机密文存储：现在重新点「一键部署」即可。
                           </p>
                         )}
@@ -1093,7 +1115,7 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
                         <span className="min-w-0 flex-1">
                           <span className="block text-[14.5px] font-medium">云端轮询</span>
                           <span
-                            className={`mt-0.5 block text-[11px] leading-relaxed ${hbStale ? 'text-[#C77700]' : 'text-zinc-500'}`}
+                            className={`mt-0.5 block text-[11px] leading-relaxed ${hbStale ? 'text-[#B94A4A]' : 'text-zinc-500'}`}
                             data-testid="cloud-cron-sub"
                           >
                             {cronOn
@@ -1119,14 +1141,14 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
                     )}
                     {/* 心跳迟滞修复行（开关开着但多分钟没心跳）：幂等重建定时任务 */}
                     {hbStale && !cronBusy && (
-                      <div className="flex items-center justify-between gap-2.5 rounded-[14px] border border-[#C77700]/25 bg-[#C77700]/[0.06] px-3.5 py-2.5 text-[11.5px] leading-relaxed text-[#8a5b00]">
+                      <div className="flex items-center justify-between gap-2.5 rounded-[16px] border border-black/[0.06] bg-white/60 px-3.5 py-2.5 text-[11.5px] leading-relaxed text-zinc-500 backdrop-blur-xl">
                         <span className="min-w-0 flex-1">
                           云端轮询没有心跳：多半是部署时定时任务没建成、或后来被删过——点「修复」立即重建（跑在你的 Supabase 里，免费）
                         </span>
                         <button
                           type="button"
                           onClick={() => void repairCron()}
-                          className="flex shrink-0 items-center gap-1 rounded-full bg-[#C77700]/15 px-3.5 py-[7px] text-[12px] font-medium text-[#8a5b00] transition-colors active:bg-[#C77700]/25"
+                          className="flex shrink-0 items-center gap-1 rounded-full bg-[#B94A4A]/[0.08] px-3.5 py-[7px] text-[12px] font-medium text-[#B94A4A] transition-colors active:bg-[#B94A4A]/[0.16]"
                           data-testid="cloud-cron-repair"
                         >
                           <Wrench className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1141,7 +1163,7 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
                         testid="cloud-cron-sql-fold"
                         defaultOpen
                       >
-                        <div className="rounded-[12px] bg-black/[0.03] p-3">
+                        <div className="rounded-[16px] bg-black/[0.03] p-3">
                           <p className="text-[11.5px] leading-relaxed text-zinc-500">
                             {cronFail === 'start'
                               ? '到 Supabase 控制台 → SQL Editor 粘贴执行下面整段：建好 10 秒轮询 + QQ 保持两个定时任务，TA 全天自动回复（免费、零配置）。'
@@ -1201,12 +1223,12 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
                         <p className="flex items-center gap-1.5">
                           {(qqCh?.state === 'ready' && !qqCh.lastError) || qqCh?.state === 'disabled' ? (
                             qqCh?.state === 'ready' ? (
-                              <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#34C759]" aria-hidden="true" />
+                              <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-zinc-500" aria-hidden="true" />
                             ) : (
                               <CloudOff className="h-3.5 w-3.5 shrink-0 text-zinc-500/60" aria-hidden="true" />
                             )
                           ) : (
-                            <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[#C77700]" aria-hidden="true" />
+                            <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[#B94A4A]" aria-hidden="true" />
                           )}
                           QQ 通道：
                           {qqCh?.state === 'disabled'
@@ -1219,9 +1241,9 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
                         {(gatewayStatus?.wx?.lastError || gatewayStatus?.wx?.replied) && (
                         <p className="flex items-center gap-1.5">
                           {gatewayStatus?.wx?.lastError ? (
-                            <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[#C77700]" aria-hidden="true" />
+                            <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[#B94A4A]" aria-hidden="true" />
                           ) : (
-                            <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#34C759]" aria-hidden="true" />
+                            <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-zinc-500" aria-hidden="true" />
                           )}
                           微信通道：
                           {gatewayStatus?.wx?.lastError
@@ -1269,12 +1291,12 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
 
         {/* 底部危险区：清除云端配置（二次确认） */}
         <section>
-          <SectionLabel icon={AlertCircle} tone={TONE_RED}>危险操作</SectionLabel>
+          <SectionLabel icon={AlertCircle} tone="#B94A4A">危险操作</SectionLabel>
           <div className="flex justify-center pb-2">
             <button
               type="button"
               onClick={() => setConfirmWipe(true)}
-              className="flex items-center gap-1.5 rounded-full bg-[#FF3B30]/[0.08] px-5 py-2.5 text-[12px] font-medium text-[#FF3B30] ring-1 ring-[#FF3B30]/15 transition-colors active:bg-[#FF3B30]/[0.14]"
+              className="flex items-center gap-1.5 rounded-full bg-[#B94A4A]/[0.07] px-5 py-2.5 text-[12px] font-medium text-[#B94A4A] ring-1 ring-[#B94A4A]/15 transition-colors active:bg-[#B94A4A]/[0.13]"
               data-testid="cloud-wipe"
             >
               <Trash2 className="h-3.5 w-3.5" />
@@ -1291,9 +1313,10 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
              接入页内嵌同屏完成；行状态直读对应接入 store（登录态 + 绑定角色名）） ==================== */}
         {tab === 'device' && (
         <section>
-          <SectionLabel icon={Smartphone} tone={TONE_BLUE}>真机接入</SectionLabel>
+          <SectionLabel icon={Smartphone} tone={TONE_GRAY}>真机接入</SectionLabel>
 
-          {/* 平台胶囊切换（微信 / QQ）：选中高光白底，副状态徽章直读登录态 */}
+          {/* 平台分段控制器（微信 / QQ，v25 液体玻璃同款）：与上方页签同配方——选中纯白
+              高光底，未选透明；图标中性灰，徽章黑=已接入 / 灰=未接入 */}
           <div
             role="tablist"
             aria-label="真机接入平台"
@@ -1301,8 +1324,8 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
           >
             {(
               [
-                { id: 'wx', icon: MessageCircle, tone: '#07C160', label: '微信', name: deviceLogin.wx },
-                { id: 'qq', icon: Bot, tone: '#0099FF', label: 'QQ', name: deviceLogin.qq },
+                { id: 'wx', icon: MessageCircle, label: '微信', name: deviceLogin.wx },
+                { id: 'qq', icon: Bot, label: 'QQ', name: deviceLogin.qq },
               ] as const
             ).map((o) => {
               const active = device === o.id;
@@ -1322,19 +1345,11 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
                       : 'text-zinc-500 active:bg-black/[0.03]'
                   }`}
                 >
-                  <span
-                    aria-hidden="true"
-                    className="flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[5px]"
-                    style={{ backgroundColor: `${o.tone}1F` }}
-                  >
-                    <o.icon className="h-[12px] w-[12px]" style={{ color: o.tone }} strokeWidth={2.4} />
-                  </span>
+                  <o.icon className={`h-4 w-4 shrink-0 ${active ? 'opacity-90' : 'opacity-60'}`} strokeWidth={2.1} aria-hidden="true" />
                   {o.label}
                   <span
-                    className={`ml-0.5 inline-flex max-w-[86px] items-center truncate rounded-full px-2 py-[2px] text-[10.5px] font-medium backdrop-blur-xl ${
-                      connected
-                        ? 'bg-emerald-500/[0.1] text-emerald-600 ring-1 ring-emerald-500/20'
-                        : 'bg-black/[0.04] text-zinc-500/85 ring-1 ring-black/[0.03]'
+                    className={`ml-0.5 inline-flex max-w-[86px] items-center truncate rounded-full px-2 py-[2px] text-[10.5px] font-medium ${
+                      connected ? 'bg-zinc-900 text-white' : 'bg-black/[0.05] text-zinc-500'
                     }`}
                   >
                     {connected ? (o.name === '' ? '已接入' : o.name) : '未接入'}
@@ -1345,9 +1360,10 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
           </div>
 
           {/* 内嵌接入页（不再整页切换）：微信/QQ 接入界面直接铺在本页签里（embedded 隐藏
-              自带顶栏，各自内部滚动）；容器定高 + 圆角裁切，接入完成前未部署提示见页面内横幅 */}
+              自带顶栏，各自内部滚动）；容器只定高不描边——接入页自带卡片边界，外框描边
+              会形成「灰底包白卡」的双层容器感（机主令：去掉多余的灰色大底块） */}
           <div
-            className="relative mt-4 h-[560px] overflow-hidden rounded-[22px] ring-1 ring-black/[0.05]"
+            className="relative mt-4 h-[560px] overflow-hidden"
             data-testid={device === 'wx' ? 'cloud-device-wx-page' : 'cloud-device-qq-page'}
           >
             {device === 'wx' ? (
@@ -1358,8 +1374,9 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
           </div>
 
           {!supaDeployed && (
-            <p className="mt-3 rounded-[14px] bg-[#C77700]/[0.07] px-4 py-2.5 text-[12px] leading-relaxed text-[#8a5b00] ring-1 ring-[#C77700]/20 backdrop-blur-xl">
-              云端还没部署：先切到上方「云端助手」页签完成一键部署（免费），再回来扫码接入——否则 TA 不会在真机上回复。
+            <p className="mt-3 flex items-start gap-2 rounded-[16px] bg-white/60 px-4 py-2.5 text-[12px] leading-relaxed text-zinc-500 ring-1 ring-black/[0.05] backdrop-blur-xl">
+              <span className="mt-[5px] inline-block h-[6px] w-[6px] shrink-0 rounded-full bg-[#B94A4A]" aria-hidden="true" />
+              <span>云端还没部署：先切到上方「云端助手」页签完成一键部署（免费），再回来扫码接入——否则 TA 不会在真机上回复。</span>
             </p>
           )}
         </section>
@@ -1368,7 +1385,7 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
 
       {/* 结果弹窗（部署失败 / 云端测试结果 / 开关失败：标题 + 问题 + 知道了） */}
       <AlertDialog open={!!resultDialog} onOpenChange={(o) => { if (!o) setResultDialog(null); }}>
-        <AlertDialogContent className="w-[290px] gap-0 rounded-[14px] border-black/[0.06] bg-white! p-0 text-zinc-900! sm:w-[290px] sm:max-w-[290px]">
+        <AlertDialogContent className="w-[290px] gap-0 rounded-[16px] border-black/[0.06] bg-white! p-0 text-zinc-900! sm:w-[290px] sm:max-w-[290px]">
           <AlertDialogHeader className="gap-2 px-5 pb-4 pt-5">
             <AlertDialogTitle className="text-center text-[17px] font-semibold leading-snug text-zinc-900">
               {resultDialog?.title}
@@ -1380,7 +1397,7 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
           <AlertDialogFooter className="flex-row gap-0 border-t border-black/[0.06] sm:flex-row">
             <AlertDialogAction
               data-testid="cloud-result-dialog-ok"
-              className="h-12 w-full flex-1 rounded-none border-0 bg-transparent text-[16px] font-medium text-[#0071E3] shadow-none hover:bg-transparent focus-visible:ring-0 active:bg-black/[0.06] sm:mt-0"
+              className="h-12 w-full flex-1 rounded-none border-0 bg-transparent text-[16px] font-medium text-zinc-900 shadow-none hover:bg-transparent focus-visible:ring-0 active:bg-black/[0.06] sm:mt-0"
               onClick={() => setResultDialog(null)}
             >
               知道了
@@ -1391,7 +1408,7 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
 
       {/* 清除云端配置 · 二次确认（仿锁屏页关闭确认弹窗） */}
       <AlertDialog open={confirmWipe} onOpenChange={setConfirmWipe}>
-        <AlertDialogContent className="w-[270px] gap-0 rounded-[14px] border-black/[0.06] bg-white! p-0 text-zinc-900! sm:w-[270px] sm:max-w-[270px]">
+        <AlertDialogContent className="w-[270px] gap-0 rounded-[16px] border-black/[0.06] bg-white! p-0 text-zinc-900! sm:w-[270px] sm:max-w-[270px]">
           <AlertDialogHeader className="gap-1.5 px-5 pb-4 pt-5 sm:text-center">
             <AlertDialogTitle className="text-center text-[17px] font-semibold leading-snug text-zinc-900">
               清除云端配置？
@@ -1406,8 +1423,7 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
             </AlertDialogCancel>
             <span aria-hidden="true" className="w-px shrink-0 self-stretch bg-black/[0.06]" />
             <AlertDialogAction
-              className="h-12 flex-1 rounded-none border-0 bg-transparent text-[16px] font-medium shadow-none hover:bg-transparent focus-visible:ring-0 active:bg-black/[0.06] sm:mt-0"
-              style={{ color: IOS_RED }}
+              className="h-12 flex-1 rounded-none border-0 bg-transparent text-[16px] font-medium text-[#B94A4A] shadow-none hover:bg-transparent focus-visible:ring-0 active:bg-black/[0.06] sm:mt-0"
               onClick={() => void doWipe()}
             >
               清除

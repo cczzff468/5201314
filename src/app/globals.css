@@ -1174,9 +1174,11 @@
  *   - 尾巴：宿主用 TAIL_CLIP_LEFT/RIGHT 弯钩剪影（仅组尾一条），颜色随气泡底色。
  * ------------------------------------------------------------------------- */
 
-/* iMessage 聊天页底色 + 对方尾巴用色变量（浅 #E9E9EB / 深 #262628，随气泡底色走） */
+/* iMessage 聊天页底色 + 对方尾巴用色变量（v2.4.42：底色提亮为 iOS 信息真实纯白 #FFFFFF——
+   与机主指定的极浅气泡 rgba(235,235,235,0.9) 拉开可见对比，气泡与尾巴清晰可辨；
+   深色 #050507 + 尾巴 #262628 随气泡底色走） */
 .ios-chat-bg {
-  background: #EFEFF0;
+  background: #FFFFFF;
   --ios-tail-theirs: #E9E9EB;
 }
 .dark .ios-chat-bg {
@@ -1213,34 +1215,40 @@
     0 3px 14px rgba(0, 0, 0, 0.45);
 }
 
-/* v2.4.40 完美 iMessage 气泡（机主令「照抄完美气泡 CSS」）：
- *   - 我方 = iOS 蓝 #007AFF 纯平色（弃渐变）；对方 = 浅灰 #E9E9EB（深色 #262628 + 纯白字）；
- *   - 圆角 20px / 内距 10px 16px / 字号 17px / 行高 1.4（宿主 Tailwind 类携带）；
+/* v2.4.42 高级感 iMessage 气泡（机主令精确参数重写）：
+ *   - 我方 = iOS 蓝 #007AFF 纯平色 + 纯白字；
+ *   - 对方 = 极浅灰白 rgba(235,235,235,0.9) 带极微透明 + 深黑 #111 字（深色模式保持
+ *     #262628 + 纯白字）；字距微开（0.2px）提升阅读质感；
+ *   - 圆角 20px / 内距 10px 16px / 字号 16px / 行高 1.4（宿主 Tailwind 类携带）；
  *   - 小尾巴 = 气泡 ::before 伪元素 20×20 圆形裁剪（clip-path），background:inherit 自动
  *     随气泡底色（含深色模式/自定义色），无独立 span、无边框三角形 */
 .ios-bub-mine {
   background: #007AFF;
   color: #FFFFFF;
+  letter-spacing: 0.2px;
 }
 .dark .ios-bub-mine {
   background: #007AFF;
   color: #FFFFFF;
 }
 
-/* 对方 iMessage 气泡：浅灰（深色 #262628 + 纯白字，机主指定的暗黑质感） */
+/* 对方 iMessage 气泡：极浅灰白 0.9 微透明 + 深黑 #111 字（深色 #262628 + 纯白字，机主指定的暗黑质感） */
 .ios-bub-theirs {
-  background: #E9E9EB;
-  color: #000000;
+  background: rgba(235, 235, 235, 0.9);
+  color: #111111;
+  letter-spacing: 0.2px;
 }
 .dark .ios-bub-theirs {
   background: #262628;
   color: #FFFFFF;
 }
 
-/* 完美小尾巴（v2.4.40）：伪元素圆形 + clip-path 裁出弯钩弧度——
- *   仅「组内最后一条」气泡挂 .ios-bub-tail-theirs/-mine；
+/* 完美小尾巴（v2.4.42）：伪元素圆形 + clip-path 裁出弯钩弧度——
+ *   仅「组内最顶上一条（含单发）」气泡挂 .ios-bub-tail-theirs/-mine（机主令：顶部带尾，
+ *   后续无尾 + 相邻角收 4px 形成群组感）；
  *   20×20 圆盖住气泡尾侧底角、向下向外偏移，外缘弧线与气泡左/右缘平滑相接，
- *   尖端收在气泡外 ~5px、底边以下 ~8px；background:inherit 与气泡底色永远一致 */
+ *   尖端收在气泡外 ~5px、底边以下 ~8px；background:inherit 与气泡底色永远一致；
+ *   z-index:1 让尾巴浮在连发后续气泡之上（尾巴下段与下一条 4px 间距区自然搭接） */
 .ios-bub-tail-theirs::before,
 .ios-bub-tail-mine::before {
   content: '';
@@ -1251,13 +1259,14 @@
   border-radius: 9999px;
   background: inherit;
   pointer-events: none;
+  z-index: 1;
 }
 .ios-bub-tail-theirs::before {
-  left: -8px;
+  left: -7px;
   clip-path: path("M8 0.5 C6.2 3 4.6 6.5 4.2 10 C3.8 13 3.6 16 3.0 18.6 C5.6 17.6 8.8 14.6 11.6 9.2 Z");
 }
 .ios-bub-tail-mine::before {
-  right: -8px;
+  right: -7px;
   clip-path: path("M12 0.5 C13.8 3 15.4 6.5 15.8 10 C16.2 13 16.4 16 17.0 18.6 C14.4 17.6 11.2 14.6 8.4 9.2 Z");
 }
 

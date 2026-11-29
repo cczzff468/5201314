@@ -3667,8 +3667,8 @@ function ChatView({
                 <ChevronLeft className="h-[20px] w-[20px] text-foreground" strokeWidth={2.2} aria-hidden="true" />
               </button>
             </div>
-            {/* 居中头像 + 名字胶囊（v2.4.40 机主令：椭圆形再大一点，头像把胶囊上缘压住一点点）；
-                点头像区看对方状态 */}
+            {/* 居中头像 + 名字胶囊（v2.4.42 机主令：头像加大到 60px、胶囊与头像分离、
+                椭圆内名字垂直居中——对称 padding 让字稳稳落在椭圆形正中）；点头像区看对方状态 */}
             <div
               className={`flex flex-col items-center ${onOpenPeerStatus ? 'cursor-pointer transition-opacity active:opacity-60' : ''}`}
               onClick={onOpenPeerStatus}
@@ -3680,14 +3680,14 @@ function ChatView({
                 <img
                   src={peerAvatarSrc}
                   alt=""
-                  className="relative z-10 h-[34px] w-[34px] rounded-full object-cover ring-[2.5px] ring-[#EFEFF0] dark:ring-[#050507]"
+                  className="relative z-10 h-[60px] w-[60px] rounded-full object-cover ring-[3px] ring-[#FFFFFF] dark:ring-[#050507]"
                 />
               ) : (
-                <span className="relative z-10 inline-block rounded-full ring-[2.5px] ring-[#EFEFF0] dark:ring-[#050507]">
-                  <DefaultAvatar size={34} />
+                <span className="relative z-10 inline-block rounded-full ring-[3px] ring-[#FFFFFF] dark:ring-[#050507]">
+                  <DefaultAvatar size={60} />
                 </span>
               )}
-              <div className="ios-glass-chip -mt-[10px] flex items-center gap-[3px] rounded-full pb-[5px] pl-[13px] pr-[12px] pt-[13px] leading-none">
+              <div className="ios-glass-chip mt-[7px] flex items-center justify-center gap-[3px] rounded-full px-[14px] py-[6px] leading-none">
                 <span className="max-w-[150px] truncate text-[13px] font-semibold text-foreground">{peer.title}</span>
                 <ChevronRight className="h-[14px] w-[14px] text-muted-foreground/70" strokeWidth={2.5} aria-hidden="true" />
               </div>
@@ -3909,7 +3909,7 @@ function ChatView({
                     </span>
                   )}
                   {mine && (m.replyFail ? failBadgeOf(m) : blockedIconOf(m))}
-                  <div className={`flex max-w-[76%] flex-col ${mine ? 'items-end' : 'items-start'}`}>
+                  <div className={`flex max-w-[75%] flex-col ${mine ? 'items-end' : 'items-start'}`}>
                     <div {...bubblePress}>
                       <VoiceMsgBubble
                         msgId={m.id}
@@ -3983,7 +3983,7 @@ function ChatView({
                     </span>
                   )}
                   {mine && (m.replyFail ? failBadgeOf(m) : blockedIconOf(m))}
-                  <div className={`flex max-w-[76%] flex-col ${mine ? 'items-end' : 'items-start'}`}>
+                  <div className={`flex max-w-[75%] flex-col ${mine ? 'items-end' : 'items-start'}`}>
                     <div {...bubblePress}>
                       <button
                         type="button"
@@ -4040,7 +4040,7 @@ function ChatView({
                     </span>
                   )}
                   {mine && (m.replyFail ? failBadgeOf(m) : blockedIconOf(m))}
-                  <div className={`flex max-w-[76%] flex-col ${mine ? 'items-end' : 'items-start'}`}>
+                  <div className={`flex max-w-[75%] flex-col ${mine ? 'items-end' : 'items-start'}`}>
                     <div {...bubblePress}>
                       <TextCardBubble
                         text={m.card.text}
@@ -4090,7 +4090,7 @@ function ChatView({
                     </span>
                   )}
                   {mine && (m.replyFail ? failBadgeOf(m) : blockedIconOf(m))}
-                  <div className={`flex max-w-[76%] flex-col ${mine ? 'items-end' : 'items-start'}`}>
+                  <div className={`flex max-w-[75%] flex-col ${mine ? 'items-end' : 'items-start'}`}>
                     <div {...bubblePress}>
                       <button
                         type="button"
@@ -4147,7 +4147,7 @@ function ChatView({
                     </span>
                   )}
                   {mine && (m.replyFail ? failBadgeOf(m) : blockedIconOf(m))}
-                  <div className={`flex max-w-[76%] flex-col ${mine ? 'items-end' : 'items-start'}`}>
+                  <div className={`flex max-w-[75%] flex-col ${mine ? 'items-end' : 'items-start'}`}>
                     <div {...bubblePress}>
                       <ForumShareBubble pid={m.forumshare.pid} side={mine ? 'right' : 'left'} />
                     </div>
@@ -4191,7 +4191,7 @@ function ChatView({
                     </span>
                   )}
                   {mine && (m.replyFail ? failBadgeOf(m) : blockedIconOf(m))}
-                  <div className={`flex max-w-[76%] flex-col ${mine ? 'items-end' : 'items-start'}`}>
+                  <div className={`flex max-w-[75%] flex-col ${mine ? 'items-end' : 'items-start'}`}>
                     <div {...bubblePress}>
                       <WebLinkBubble data={m.weblink} side={mine ? 'right' : 'left'} />
                     </div>
@@ -4239,7 +4239,7 @@ function ChatView({
                 {/* 拉黑图标（红色 !）：我的消息在气泡左侧 */}
                 {mine && (m.replyFail ? failBadgeOf(m) : blockedIconOf(m))}
                 {/* 内层收缩为气泡宽度（上限76%），让「已送达」能对齐气泡左缘 */}
-                <div className={`flex max-w-[76%] flex-col ${mine ? 'items-end' : 'items-start'}`}>
+                <div className={`flex max-w-[75%] flex-col ${mine ? 'items-end' : 'items-start'}`}>
                   {/* 引用块（与微信/QQ 同款：气泡上方独立的半透明圆角胶囊，小圆角 + 细黑边框） */}
                   {m.quote && (
                     <div
@@ -4264,15 +4264,18 @@ function ChatView({
                               lastOfGroup ? (mine ? 'rounded-br-[5px]' : 'rounded-bl-[5px]') : ''
                             }`
                           : iosTheme
-                            ? /* v2.4.40 完美气泡（机主令照抄）：20px 圆角 + 内距 10/16 + 17px/1.4；
-                                 四角全部普通圆角，仅【组内最后一条】挂伪元素小尾巴（尾巴侧底角收
-                                 4px 让尾巴弧线无缝衔接）；前面的气泡尾巴角 = 普通圆角 */
-                              `ios-bub-${mine ? 'mine' : 'theirs'} rounded-[20px] px-[16px] py-[10px] text-[17px] leading-[1.4] ${
-                                lastOfGroup
+                            ? /* v2.4.42 高级感气泡（机主令精确参数）：20px 圆角 + 内距 10/16 +
+                                 16px/1.4 + 字距微开；尾巴挂【组内最顶上一条】（含单发）——尾巴侧底角收
+                                 4px 让弧线无缝衔接；后续气泡无尾巴，相邻角（顶角 + 下面还有同组时的底角）
+                                 收 4px 形成「群组感」，最后一条底角恢复 20px 大圆角 */
+                              `ios-bub-${mine ? 'mine' : 'theirs'} rounded-[20px] px-[16px] py-[10px] text-[16px] leading-[1.4] ${
+                                !grouped
                                   ? mine
                                     ? 'ios-bub-tail-mine rounded-br-[4px]'
                                     : 'ios-bub-tail-theirs rounded-bl-[4px]'
                                   : ''
+                              }${grouped ? (mine ? ' rounded-tr-[4px]' : ' rounded-tl-[4px]') : ''}${
+                                grouped && !lastOfGroup ? (mine ? ' rounded-br-[4px]' : ' rounded-bl-[4px]') : ''
                               }`
                             : mine
                               ? `sms-bub-mine rounded-[18px] px-[14px] py-[10px] text-[15px] leading-[1.5] bg-[#007AFF] text-white ${lastOfGroup ? 'rounded-br-[5px]' : ''}`

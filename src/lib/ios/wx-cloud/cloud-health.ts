@@ -35,9 +35,11 @@ export interface CloudHealthState {
   until: number;
 }
 
-/** v22 熔断参数：连续失败阈值 / 冷却时长（与网关侧 GW_SUPA_* 一致） */
+/** 熔断参数（v2.4.43 机主令调整）：连续失败阈值 3 / 冷却 2 分钟（旧版 15 分钟太长——
+ *  现在写请求已先过 cloud-queue 的指数退避 2s/4s/8s 重试，走到这里的都是重试后仍失败；
+ *  短冷却 + 半开探测让「休眠型 502」在恢复后尽快续上，失败任务另有本地队列静默重传兑底） */
 const FAIL_N = 3;
-const COOLDOWN_MS = 15 * 60_000;
+const COOLDOWN_MS = 2 * 60_000;
 const LS_KEY = 'wx-cloud-health-v1';
 
 let st: CloudHealthState = { state: 'ok', fails: 0, lastErr: '', until: 0 };
@@ -98,9 +100,9 @@ function note(ok: boolean, err: string): void {
   if (st.fails >= FAIL_N) {
     st = { ...st, state: 'cooling', until: Date.now() + COOLDOWN_MS };
     if (before !== 'cooling') {
-      console.warn('[wx-cloud] 云端熔断开启：' + st.lastErr + '——15 分钟内站内走本地通道（网关收发不受影响），到点自动探测恢复');
+      console.warn('[wx-cloud] 云端连续失败进入短冷却（2 分钟）：' + st.lastErr + '——指数退避重试已做过，恢复后自动探测；失败任务已入本地待上传队列');
     } else if (Date.now() >= beforeUntil) {
-      console.warn('[wx-cloud] 云端熔断半开探测仍失败（' + st.lastErr + '）——再冷却 15 分钟');
+      console.warn('[wx-cloud] 云端半开探测仍失败（' + st.lastErr + '）——再冷却 2 分钟');
     }
   }
   persist();

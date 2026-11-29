@@ -295,9 +295,10 @@ interface GwSupaBreaker {
   lastErr: string;
   until: number;
 }
-/** v22 熔断参数：连续失败阈值 / 冷却时长（站内 cloud-health.ts 同参数，两端一致） */
+/** 熔断参数（v2.4.43 与站内 cloud-health.ts 同步调整）：连续 3 次失败 → 短冷却 2 分钟
+ *  （旧版 15 分钟——Supabase 免费项目休眠型 502 恢复后被长冷却卡住数据不同步的根因） */
 const GW_SUPA_FAIL_N = 3;
-const GW_SUPA_COOLDOWN_MS = 15 * 60_000;
+const GW_SUPA_COOLDOWN_MS = 2 * 60_000;
 const GW_SUPA_BREAKER_SLOT = '__gwSupaBreaker';
 const GW_SUPA_FETCH_WRAPPED = '__gwSupaFetchWrapped';
 

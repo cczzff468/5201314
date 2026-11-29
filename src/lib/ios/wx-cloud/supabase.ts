@@ -16,7 +16,10 @@ import { useWxCloud, wxCloudSnapshot, ensureTaskSecret, type WxCloudSupabase } f
 import { buildRunPackage, type RunPackageResult } from './run-package';
 import { ASSISTANT_MJS, EDGE_FUNCTION_TS, CLOUD_RUNTIME_VER } from './sources';
 // v22 云端健康断路器：自动同步/云端读在 402/502 风控期间静默跳过云端、回落本地（本地直推照常）
-import { cloudCooling, cloudCoolingRemainMs, cloudHealthSnapshot, noteCloudIo } from './cloud-health';
+// v22 云端健康断路器：502 重试/队列（cloud-queue）之后仍连续失败才进入短冷却（2 分钟）
+import { cloudCooling, noteCloudIo } from './cloud-health';
+// v2.4.43 502 优化三件套：指数退避重试 / 心跳唤醒 / 本地待上传队列（静默重传）
+import { ensureCloudAwake, enqueueCloudSync, supaProxyWithRetry } from './cloud-queue';
 
 export const FUNC_SLUG = 'wx-assistant';
 export const BUCKET_PRIVATE = 'wx-cloud';
@@ -302,6 +305,10 @@ export async function syncRunPackage(): Promise<DeployResult> {
   // 网关通道的人设/连发/表情包/语音配置此刻即最新（不依赖 Storage 写入成败）
   const gwPushed = await pushRunPackageToGateway(pkg).catch(() => false);
 
+  // v2.4.43 心跳唤醒：正式写入前先发一个极小 ping——Supabase 免费项目休眠后首次写
+  // 冷启动 502 的高发根因；唤醒失败不阻断（15s 超时、60s 节流，见 cloud-queue）
+  await ensureCloudAwake();
+
   // 候选密钥：已保存的 + 自动读取的全部 secret 类 key（尽力而为，读不到不阻断——
   // 还有云端函数代写路径，它不需要项目密钥）
   const candidates: string[] = [];
@@ -313,41 +320,45 @@ export async function syncRunPackage(): Promise<DeployResult> {
     /* 读取失败不阻断：代写路径不需要密钥 */
   }
 
-  const { status, j } = await supaProxy(
-    {
-      op: 'storage-setup',
-      token: supa.token,
-      ref: supa.ref,
-      serviceKeys: candidates,
-      // 任务密钥：云端函数代写上传用它鉴权（没生成过就顺手生成并保存）
-      secret: supa.secret || ensureTaskSecret(),
-      files: [
-        { path: 'config.json', content: JSON.stringify(pkg.pkg, null, 2), bucket: BUCKET_PRIVATE, contentType: 'application/json' },
-        { path: 'assistant.mjs', content: ASSISTANT_MJS, bucket: BUCKET_PUBLIC, contentType: 'text/javascript' },
-        // v14 微信表情包（真图发送）：独立文件 emoticons.json（避开 config.json 的 800KB 单文件
-        // 上限；云端核心读它的 wechat 段，QQ 表情仍走 config.json 的 qq.emoticons 不变）
-        ...(pkg.emoticonsFile
-          ? [{ path: 'emoticons.json', content: JSON.stringify(pkg.emoticonsFile), bucket: BUCKET_PRIVATE, contentType: 'application/json' } as const]
-          : []),
-      ],
-    },
-    150_000,
+  // v2.4.43 指数退避：5xx（502/503 瞬时态）按 2s/4s/8s 重试 3 次（共 4 次尝试）——
+  // Supabase 免费项目休眠/冷启动的 502 大多在一次重试内自愈；402/401 等鉴权/付费态
+  // 不重试（重试无意义），由云端函数代写与本地队列兑底
+  const { status, j } = await supaProxyWithRetry(() =>
+    supaProxy(
+      {
+        op: 'storage-setup',
+        token: supa.token,
+        ref: supa.ref,
+        serviceKeys: candidates,
+        // 任务密钥：云端函数代写上传用它鉴权（没生成过就顺手生成并保存）
+        secret: supa.secret || ensureTaskSecret(),
+        files: [
+          { path: 'config.json', content: JSON.stringify(pkg.pkg, null, 2), bucket: BUCKET_PRIVATE, contentType: 'application/json' },
+          { path: 'assistant.mjs', content: ASSISTANT_MJS, bucket: BUCKET_PUBLIC, contentType: 'text/javascript' },
+          // v14 微信表情包（真图发送）：独立文件 emoticons.json（避开 config.json 的 800KB 单文件
+          // 上限；云端核心读它的 wechat 段，QQ 表情仍走 config.json 的 qq.emoticons 不变）
+          ...(pkg.emoticonsFile
+            ? [{ path: 'emoticons.json', content: JSON.stringify(pkg.emoticonsFile), bucket: BUCKET_PRIVATE, contentType: 'application/json' } as const]
+            : []),
+        ],
+      },
+      150_000,
+    ),
   );
   // v22 熔断证据采集：上传结果计入站内熔断器（成功即重置；402/502 连续 3 次 → 自动同步
   // 在冷却期整体跳过云端上传，本地直推照常）
   noteCloudIo(status === 200, status);
   if (status !== 200) {
     const rec = (j ?? {}) as { message?: string; error?: string };
-    // v20：云端上传失败（402/502 受限）但本机直推已成功 → 网关通道照常最新——如实报告
-    // 两条通道的状态（网关在线时真机能力全量可用，云端 Storage 文件待平台解除限制后重试）
+    // v2.4.43 文案降噪（机主令）：不再出现「网关直推」等术语——失败态只说「暂时不可用、
+    // 后台会自动重试」；本地助手功能不受影响
     if (gwPushed) {
-      const why = rec.message || rec.error || `HTTP ${status}`;
       return {
         ok: false,
-        msg: `运行包上传云端失败（${why}）——多为 Supabase 项目被平台限制（402/502）；但已直推本机网关（网站开着时真机微信/QQ 的连发/表情包/语音/识图全量可用）。到 Supabase 控制台查看项目状态/申诉解除后重试上传。`,
+        msg: '云端暂时不可用，正在后台自动重试同步——本站助手功能不受影响，恢复后自动对齐。',
       };
     }
-    return { ok: false, msg: rec.message || rec.error || `运行包上传失败（${status}）` };
+    return { ok: false, msg: rec.message || rec.error || `运行包上传失败（${status}）——正在后台自动重试` };
   }
 
   // 保存直传成功的那个 key（密文 kv，后续同步免再取）；代写成功时清掉存量坏 key
@@ -403,16 +414,15 @@ export async function autoSyncRunPackageIfDeployed(reason: string, channel: 'qq'
     } catch {
       /* 本地直推失败静默（下次再试） */
     }
-    const mm = Math.max(1, Math.round(cloudCoolingRemainMs() / 60_000));
-    useWxCloud
-      .getState()
-      .setLastAutoSync({
-        ok: false,
-        msg: `${reason}：云端写通道熔断中（${cloudHealthSnapshot().lastErr || '连续失败'}，约 ${mm} 分钟后自动恢复重试）${
-          gwPushed ? '——本机网关已直推最新配置（真机收发不受影响）' : ''
-        }`,
-        channel,
-      });
+    // v2.4.43 文案降噪（机主令）：熔断/冷却/网关直推等术语全部撤下，只留一句小字提示，
+    // 不打扰正常聊天；入本地待上传队列，网络恢复/下次启动时静默重传（最终一致性）
+    enqueueCloudSync(reason, channel);
+    useWxCloud.getState().setLastAutoSync({
+      ok: false,
+      msg: '正在后台重试同步中…',
+      channel,
+    });
+    void gwPushed;
     return null;
   }
   let r: DeployResult;
@@ -426,7 +436,14 @@ export async function autoSyncRunPackageIfDeployed(reason: string, channel: 'qq'
   if (r.ok) {
     void import('./gateway').then((m) => m.refreshImGateway()).catch(() => undefined);
   }
-  useWxCloud.getState().setLastAutoSync({ ok: r.ok, msg: r.ok ? `${reason}：云端配置已自动同步` : `${reason}后自动同步失败（${r.msg.slice(0, 80)}）——到 设置 → 云端助手 点「重新同步运行包」`, channel });
+  useWxCloud.getState().setLastAutoSync({
+    ok: r.ok,
+    // v2.4.43 降噪：成功照旧一句话；失败只留「后台重试」小字（重试/队列在后台静默进行）
+    msg: r.ok ? `${reason}：云端配置已自动同步` : '正在后台重试同步中…',
+    channel,
+  });
+  // v2.4.43 失败入队：网络恢复 / App 下次启动时静默重传（cloud-queue 幂等：同 reason 覆盖）
+  if (!r.ok) enqueueCloudSync(reason, channel);
   return r;
 }
 
