@@ -11,6 +11,9 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.telephony.PhoneStateListener;
+import android.telephony.TelephonyCallback;
+import android.telephony.TelephonyManager;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.WindowManager;
@@ -59,6 +62,80 @@ public class MainActivity extends BridgeActivity {
     /** 本 App 是否在前台（NativePerceptionPlugin.bringToFront 后台启动限制判定用） */
     public static boolean isAppInForeground() {
         return appInForeground;
+    }
+
+    // ---------------- v2.4.45 电话抢占修复（机主令：通话时对方听不到我 = WebView 麦克风被抢占） ----------------
+
+    /** 通话进行中（RINGING/OFFHOOK；NativePerceptionPlugin.notifyMicState 读它拒绝占用麦克风） */
+    private static volatile boolean phoneCallActive = false;
+
+    /** 通话是否进行中（插件麦克风占用前置检查用） */
+    public static boolean isPhoneCallActive() {
+        return phoneCallActive;
+    }
+
+    /**
+     * v2.4.45 监听系统电话状态：RINGING/OFFHOOK → ①标记通话中（notifyMicState 拒绝新的麦克风
+     * 占用）②evaluateJavascript 通知网页立刻释放所有常驻麦克风流（window.__nativePhoneCallState
+     * (true)，agent-voice.ts 接收后 closePersistent 停掉全部 track）；IDLE → 通知恢复（
+     * canListen 解锁，监听通道按 App 状态自行重建）。
+     * 注意：全程不碰 AudioManager.setMode——本 App 从不设置 MODE_IN_COMMUNICATION/
+     * MODE_IN_CALL（正常监听只活在默认 MODE_NORMAL），通话期间音频控制权完全交还系统电话。
+     */
+    private void registerPhoneCallWatcher() {
+        try {
+            TelephonyManager tm = (TelephonyManager) getSystemService(Context.TELEPHONY_SERVICE);
+            if (tm == null) return;
+            // 运行时权限未授予：先补请求（一次性系统弹窗；拒绝过也静默——监听不成立但其余功能不受影响）
+            if (ContextCompat.checkSelfPermission(this, android.Manifest.permission.READ_PHONE_STATE)
+                    != PackageManager.PERMISSION_GRANTED) {
+                try {
+                    androidx.core.app.ActivityCompat.requestPermissions(this,
+                            new String[]{android.Manifest.permission.READ_PHONE_STATE}, 4245);
+                } catch (Throwable ignored) {
+                }
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                tm.registerTelephonyCallback(getMainExecutor(), new PhoneCallCb(this));
+            } else {
+                tm.listen(new PhoneStateListener() {
+                    @Override
+                    public void onCallStateChanged(int state, String phoneNumber) {
+                        onPhoneState(state);
+                    }
+                }, PhoneStateListener.LISTEN_CALL_STATE);
+            }
+        } catch (Throwable ignored) {
+            // 无电话能力设备/权限被永久拒绝：注册失败不崩溃（App 内语音不受影响）
+        }
+    }
+
+    /** API 31+ 回调（TelephonyCallback + CallStateListener 接口） */
+    private static final class PhoneCallCb extends TelephonyCallback
+            implements TelephonyCallback.CallStateListener {
+        private final MainActivity act;
+        PhoneCallCb(MainActivity act) { this.act = act; }
+        @Override
+        public void onCallStateChanged(int state) {
+            act.onPhoneState(state);
+        }
+    }
+
+    /** 状态跃迁统一处理（回调均在主线程；evaluateJavascript 必须主线程） */
+    private void onPhoneState(int state) {
+        boolean active =
+                state == TelephonyManager.CALL_STATE_RINGING
+                        || state == TelephonyManager.CALL_STATE_OFFHOOK;
+        if (phoneCallActive == active) return;
+        phoneCallActive = active;
+        try {
+            if (getBridge() != null && getBridge().getWebView() != null) {
+                getBridge().getWebView().evaluateJavascript(
+                        "window.__nativePhoneCallState && window.__nativePhoneCallState(" + active + ")",
+                        null);
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     /** 音量键翻页直通开关（阅读 App 通过 NativePerception.setVolumeKeyTurn 同步；
@@ -321,6 +398,9 @@ public class MainActivity extends BridgeActivity {
         } catch (Throwable ignored) {
             applyStatusBarMode("transparent", false);
         }
+
+        // v2.4.45 电话状态监听（通话中释放麦克风，系统电话不再被抢占）
+        registerPhoneCallWatcher();
 
         // v2.4.23（第四十轮）：一次性别名迁移——默认图标 1 → 4（小词灵），
         // 存量设备覆盖安装后桌面图标无感切换（详见 migrateIconOnce 注释）

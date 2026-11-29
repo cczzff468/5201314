@@ -1288,7 +1288,11 @@ public class NativePerceptionPlugin extends Plugin {
     public void bridgeCapabilities(PluginCall call) {
         JSObject ret = new JSObject();
         JSArray methods = new JSArray();
-        // 与 NativePerceptionPlugin 本体同步维护（新增 @PluginMethod 后记得补进来）
+        // 与 NativePerceptionPlugin 本体同步维护（新增 @PluginMethod 后记得补进来）。
+        // v2.4.45（机主令「AI 谎称版本太旧写不进日历」根修）：旧清单只登记了 8 个方法——
+        // createCalendarEvent 等早已实现的方法没登记，前端 nativeMethodState 能力预检
+        // 恒返回 'no' → 所有写日历请求秒级短路成 {ok:false, reason:'old-apk'}，原生方法
+        // 根本没被调到（AI 只是把工具回传的「版本过旧」如实转述，不是幻觉）。本版全量补齐：
         methods.put("updateLockMessage");
         methods.put("bridgeCapabilities");
         methods.put("saveBase64Download");
@@ -1297,8 +1301,95 @@ public class NativePerceptionPlugin extends Plugin {
         methods.put("controlMedia");
         methods.put("getRealCalendarEvents");
         methods.put("getNowPlaying");
+        methods.put("createCalendarEvent");
+        methods.put("setRealAlarm");
+        methods.put("startCountdown");
+        methods.put("makePhoneCall");
+        methods.put("sendSMS");
+        methods.put("searchRealContact");
+        methods.put("toggleFlashlight");
+        methods.put("getRealLocation");
+        methods.put("getBatteryStatus");
+        methods.put("getVolume");
+        methods.put("setVolume");
+        methods.put("getBrightness");
+        methods.put("setBrightness");
+        methods.put("setRingerMode");
+        methods.put("micPermission");
+        methods.put("requestMicPermission");
+        methods.put("calendarPermission");
+        methods.put("requestCalendarPermission");
+        methods.put("notifyMicState");
+        methods.put("getPhoneCallState");
         ret.put("ok", true);
         ret.put("methods", methods);
+        call.resolve(ret);
+    }
+
+    // ---------------- v2.4.45 电话抢占修复（机主令）：音频焦点 + 通话状态桥 ----------------
+
+    /** 音频焦点持有者（abandonAudioFocus 用；请求/释放成对） */
+    private android.media.AudioManager.OnAudioFocusChangeListener micFocusListener;
+
+    /**
+     * v2.4.45 麦克风占用上报 notifyMicState({active:boolean})：
+     * - active=true：占用麦克风前先申请音频焦点（AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK，
+     *   STREAM_MUSIC——同时让其它媒体 App 暂停/压低，好公民行为）；**通话中（MainActivity
+     *   电话状态监听 RINGING/OFFHOOK）直接拒绝**返回 {ok:false, reason:'phone-call'}——
+     *   老老实实闭嘴，音频控制权交还系统电话（「打电话对方听不到我」的根修）；
+     * - active=false：释放音频焦点。
+     * 注意：本 App 从不 AudioManager.setMode(MODE_IN_COMMUNICATION / MODE_IN_CALL)——
+     * 正常监听只活在默认 MODE_NORMAL，不会劫持通话音频路由。
+     */
+    @PluginMethod
+    public void notifyMicState(PluginCall call) {
+        boolean active = Boolean.TRUE.equals(call.getBoolean("active", false));
+        try {
+            android.media.AudioManager am = (android.media.AudioManager)
+                    getContext().getSystemService(Context.AUDIO_SERVICE);
+            JSObject ret = new JSObject();
+            if (!active) {
+                try {
+                    if (micFocusListener != null && am != null) am.abandonAudioFocus(micFocusListener);
+                } catch (Throwable ignored) {
+                }
+                micFocusListener = null;
+                ret.put("ok", true);
+                call.resolve(ret);
+                return;
+            }
+            // 通话进行中：拒绝占用（系统电话优先，麦克风还给电话）
+            if (MainActivity.isPhoneCallActive()) {
+                ret.put("ok", false);
+                ret.put("reason", "phone-call");
+                call.resolve(ret);
+                return;
+            }
+            if (am != null) {
+                if (micFocusListener == null) {
+                    micFocusListener = focusChange -> { /* 焦点丢失不强制动作：真正的释放由电话状态回调驱动 */ };
+                }
+                am.requestAudioFocus(micFocusListener, android.media.AudioManager.STREAM_MUSIC,
+                        android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK);
+            }
+            ret.put("ok", true);
+            call.resolve(ret);
+        } catch (Throwable t) {
+            JSObject ret = new JSObject();
+            ret.put("ok", false);
+            ret.put("reason", t.getMessage() == null ? "audio-focus-failed" : t.getMessage());
+            call.resolve(ret);
+        }
+    }
+
+    /**
+     * v2.4.45 通话状态查询 getPhoneCallState() → {active:boolean}：网页端 visibilitychange
+     * 回前台时刷新电话状态（后台期间的状态跃迁可能因 WebView 冻结而丢失回调，查询兑底）。
+     */
+    @PluginMethod
+    public void getPhoneCallState(PluginCall call) {
+        JSObject ret = new JSObject();
+        ret.put("active", MainActivity.isPhoneCallActive());
         call.resolve(ret);
     }
 

@@ -217,6 +217,9 @@
     <!-- v1.6.1 语音唤起修复：WebView 的 getUserMedia 录音需要 RECORD_AUDIO（危险权限） -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <!-- v2.4.45 电话抢占修复（机主令）：READ_PHONE_STATE 监听通话状态（RINGING/OFFHOOK）——
+         通话中强制释放 WebView 麦克风常驻流，系统电话上行不再被抢占（对方听不到我说话的根修） -->
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
     <!-- v1.9.36 位置运行时权限（危险权限，弹系统授权框） -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />

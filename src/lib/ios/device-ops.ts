@@ -421,14 +421,16 @@ export async function labCreateCalendarEvent(opts: {
   if (!r.ok) {
     return {
       ok: false,
-      text: `日程写入失败：${
+      text: `日程写入失败（真实原因）：${
         r.reason === 'no-permission'
           ? '日历权限未开启：去 设置 › 权限给予 › 日历 开启'
           : r.reason === 'no-calendar-app'
             ? '手机上没有日历应用'
             : r.reason === 'old-apk'
-              ? '当前安装的 APK 版本过旧，没有写系统日历的能力——请到 设置 › 关于本机 › 检查更新 升级到最新 APK 后再试'
-              : '原生通道失败（若一直失败说明 APK 过旧，到 设置 › 关于本机 › 检查更新 升级后重试）'
+              ? '原生接口未挂载：当前 APK 还没带上写系统日历的方法（到 设置 › 关于本机 › 检查更新 升级后再试）'
+              : r.reason === 'phone-call'
+                ? '通话进行中，日历写入被暂停（通话结束后可重试）'
+                : `原生通道调用失败（${String(r.reason || '未知错误')}）——把括号里的错误原样告诉机主，不要猜测原因`
       }`,
     };
   }

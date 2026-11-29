@@ -915,6 +915,74 @@ async function wakeAsrTranscribe(samples: Float32Array): Promise<string> {
 }
 
 /**
+ * v2.4.45 电话抢占保护（机主令：打电话对方听不到我 = WebView 常驻麦克风流抢占上行）：
+ * 原生层 TelephonyCallback/PhoneStateListener 检测 RINGING/OFFHOOK → evaluateJavascript
+ * 调 window.__nativePhoneCallState(true) → 这里立刻 onAbort（释放全部常驻流/AudioContext）
+ * 并让 listenAllowed 恒 false（通话中不重开麦）；IDLE → 解锁，唤醒循环按 App 状态自行重建。
+ * 回前台时 visibilitychange 兑底刷新一次（后台冻结期间可能丢回调）；浏览器无原生回调时
+ * 状态永远 false，行为与旧版一致。
+ */
+let phoneCallActive = false;
+
+/** 通话中是否禁止监听（唤醒循环的 listenAllowed 与外部 canAgentWakeListen 共用） */
+export function isPhoneCallActive(): boolean {
+  return phoneCallActive;
+}
+
+/** 原生电话状态回调入口（MainActivity.evaluateJavascript 驱动）；也用于 visibilitychange 兑底 */
+function setPhoneCallActive(active: boolean): void {
+  if (phoneCallActive === active) return;
+  phoneCallActive = active;
+  if (active) {
+    // 立即释放当前通道的常驻麦克风流（onAbort 指向活跃通道的 closePersistent）
+    try {
+      activeChannelAbort?.();
+    } catch {
+      /* ignore */
+    }
+    // 顺带释放原生音频焦点（尽力而为，不 await）
+    void nativeNotifyMicState(false);
+  }
+}
+
+/** 当前活跃监听通道的释放钩子（useAgentWakeLoop 内部维护；通话开始时被调） */
+let activeChannelAbort: (() => void) | null = null;
+
+if (typeof window !== 'undefined') {
+  const w = window as unknown as Record<string, unknown>;
+  w.__nativePhoneCallState = (active: unknown) => setPhoneCallActive(!!active);
+  // 回前台兑底：后台冻结期间状态跃迁可能丢回调，主动查一次原生（浏览器里静默失败）
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') return;
+    void (async () => {
+      try {
+        const { isNativePerception, nativeCall } = await import('./native-perception');
+        if (!isNativePerception()) return;
+        const r = (await nativeCall<{ active?: boolean }>('getPhoneCallState', {}, 4000)) || {};
+        setPhoneCallActive(!!r.active);
+      } catch {
+        /* 非原生/旧 APK 无此方法：维持现状 */
+      }
+    })();
+  });
+}
+
+/**
+ * v2.4.45 麦克风占用上报（原生音频焦点 + 通话拒绝）：占用前申请音频焦点；通话中
+ * 原生返回 {ok:false, reason:'phone-call'} —— 老老实实闭嘴，不建流。
+ */
+async function nativeNotifyMicState(active: boolean): Promise<boolean> {
+  try {
+    const { isNativePerception, nativeCall } = await import('./native-perception');
+    if (!isNativePerception()) return true;
+    const r = (await nativeCall<{ ok?: boolean }>('notifyMicState', { active }, 5000)) || {};
+    return !!r.ok;
+  } catch {
+    return true; // 旧 APK 无此方法：不阻断（电话保护由 phoneCallActive 闸门承担）
+  }
+}
+
+/**
  * 连续唤醒循环（挂载即后台跑，由 enabled 一键启停；v1.8.2 自愈重构——「喊名没反应」根治）：
  *
  * 主路由循环永不静默死亡：任何通道退出都回到主循环重新择路，唯一出口是组件卸载。
@@ -964,8 +1032,17 @@ export function useAgentWakeLoop(opts: {
     let aborted = false;
     let micFails = 0;
     let micFused = false;
-    /** 通道级资源即时释放钩子（通道 C 常驻流挂这里；卸载 cleanup 调用） */
+    /** 通道级资源即时释放钩子（通道 B/C 常驻流挂这里；卸载 cleanup 调用。
+     *  v2.4.45 setAbort 同步给模块级 activeChannelAbort——系统通话开始时
+     *  setPhoneCallActive 立即调它释放全部麦克风流，交还音频控制权给系统电话） */
     let onAbort: (() => void) | null = null;
+    const setAbort = (fn: (() => void) | null): void => {
+      onAbort = fn;
+      activeChannelAbort = fn;
+    };
+    /** v2.4.45 通话闸门：系统通话中一律不监听（外层 canListen 之外再加一道；
+     *  通话结束自动解锁，循环按 App 状态重建监听） */
+    const listenAllowed = (): boolean => !phoneCallActive && listenAllowed();
     const MIC_FUSE_MSG =
       '无法访问麦克风：喊名唤醒已自动暂停，每 40 秒自动重试（允许麦克风权限后自动恢复；点悬浮球仍可对话）。若在预览/嵌入窗口里，请点「在新标签页打开」后允许麦克风';
     /** 熔断：大概率无麦克风权限/不支持录音——记录原因并进自愈探针（不再永久停摆） */
@@ -1048,8 +1125,10 @@ export function useAgentWakeLoop(opts: {
         }
         ctx = null;
         analyser = null;
+        // v2.4.45 释放原生音频焦点（占麦/还焦成对；尽力而为不 await）
+        void nativeNotifyMicState(false);
       };
-      onAbort = closePersistent;
+      setAbort(closePersistent);
 
       // 环境噪声底缓存（周期校准，同通道 C：避免每轮都花 0.5s 采样错过开口）
       let noiseCache = 0;
@@ -1058,13 +1137,18 @@ export function useAgentWakeLoop(opts: {
       let asrFails = 0;
 
       while (!aborted && !micFused) {
-        if (!optsRef.current.canListen()) {
+        if (!listenAllowed()) {
           await sleep(900); // 暂停期低频轮询；常驻流保持（免重开麦空窗，恢复即听）——忽略 VAD 不采集
           continue;
         }
         if (!isOfflineAsrReady()) return; // 模型被删/引擎失效：回主循环重新择路（自动切通道 C/A）
         // 常驻链路建立（首轮；意外释放/被拆后下轮自动重建）
         if (!stream || !ctx || !analyser) {
+          // v2.4.45 占麦前向原生申请音频焦点（通话中系统拒绝 → 本轮不占麦，老老实实闭嘴）
+          if (!(await nativeNotifyMicState(true))) {
+            await sleep(2000);
+            continue;
+          }
           // APK 原生壳：前置拿 Android 运行时麦克风权限（与通道 C 同款；WebView 权限未授予时
           // getUserMedia 被静默拒绝，不弹框也不报给人听）
           if (isNativePerception()) {
@@ -1153,7 +1237,7 @@ export function useAgentWakeLoop(opts: {
           const samples: number[] = [];
           for (let i = 0; i < 8 && !aborted && !micFused; i++) {
             await sleep(VAD_FRAME_MS);
-            if (!optsRef.current.canListen()) break;
+            if (!listenAllowed()) break;
             if (cx.state !== 'running') {
               void cx.resume().catch(() => undefined);
               continue;
@@ -1167,7 +1251,7 @@ export function useAgentWakeLoop(opts: {
           }
         }
         if (aborted || micFused) break;
-        if (!optsRef.current.canListen()) continue; // 校准被打断：重进下一轮
+        if (!listenAllowed()) continue; // 校准被打断：重进下一轮
         const vadThreshold = Math.min(0.09, Math.max(0.028, noiseCache * 2.8 + 0.008));
         // VAD 等待开口（同通道 C）：连续 4 帧超阈值视为说话（≈240ms 防误触发）；突发强音（>0.2）立即触发
         let hot = 0;
@@ -1175,7 +1259,7 @@ export function useAgentWakeLoop(opts: {
         let suspendedMs = 0; // AudioContext 被自动播放策略挂起（页面刚加载无手势）：持续 resume，超 8s 拆链重建
         while (!aborted && !micFused && !spoke) {
           await sleep(VAD_FRAME_MS);
-          if (!optsRef.current.canListen()) break;
+          if (!listenAllowed()) break;
           if (cx.state !== 'running') {
             void cx.resume().catch(() => undefined);
             suspendedMs += VAD_FRAME_MS;
@@ -1204,7 +1288,7 @@ export function useAgentWakeLoop(opts: {
         let speechFrames = 0; // 采集中超阈值帧数（真实说话时长 ≈ 帧数×60ms；预卷里的静默不算）
         while (!aborted && !micFused && Date.now() - capStart < VADB_MAX_MS) {
           await sleep(VAD_FRAME_MS);
-          if (!optsRef.current.canListen()) break;
+          if (!listenAllowed()) break;
           const r = rms();
           if (r > vadThreshold) {
             quiet = 0;
@@ -1216,7 +1300,7 @@ export function useAgentWakeLoop(opts: {
         }
         capturing = false; // 停止累积；随后的端侧转写期间新说话段忽略（见函数头注释）
         if (aborted || micFused) break;
-        if (!optsRef.current.canListen()) continue; // 暂停打断：丢弃本段
+        if (!listenAllowed()) continue; // 暂停打断：丢弃本段
         const totalSamples = capSamples;
         const speechMs = speechFrames * VAD_FRAME_MS;
         const captured = caps;
@@ -1260,7 +1344,7 @@ export function useAgentWakeLoop(opts: {
         }
       }
       closePersistent(); // 退出通道：释放常驻流
-      onAbort = null;
+      setAbort(null);
     };
 
     // —— 通道 C：VAD 说话检测 + 服务端识别 /api/wake-asr（大陆网络首选，不依赖 Google）——
@@ -1296,20 +1380,27 @@ export function useAgentWakeLoop(opts: {
         }
         ctx = null;
         analyser = null;
+        // v2.4.45 释放原生音频焦点（占麦/还焦成对；尽力而为不 await）
+        void nativeNotifyMicState(false);
       };
-      onAbort = closePersistent;
+      setAbort(closePersistent);
 
       // 环境噪声底缓存（周期校准，避免每轮都花 0.5s 采样错过开口）
       let noiseCache = 0;
       let sinceCalib = 99;
 
       while (!aborted && !micFused && serverFails < WAKE_SERVER_FAIL_DEGRADE) {
-        if (!optsRef.current.canListen()) {
+        if (!listenAllowed()) {
           await sleep(900); // 暂停期低频轮询；常驻流保持（免重开麦空窗，恢复即听）
           continue;
         }
         // 常驻链路建立（首轮；意外释放/被拆后下轮自动重建）
         if (!stream || !ctx || !rec) {
+          // v2.4.45 占麦前向原生申请音频焦点（通话中系统拒绝 → 本轮不占麦，老老实实闭嘴）
+          if (!(await nativeNotifyMicState(true))) {
+            await sleep(2000);
+            continue;
+          }
           // APK 原生壳：前置拿 Android 运行时麦克风权限（与面板录音同款）——
           // WebView 的 getUserMedia 在权限未授予时被静默拒绝，不弹框也不报给人听
           if (isNativePerception()) {
@@ -1380,7 +1471,7 @@ export function useAgentWakeLoop(opts: {
           const samples: number[] = [];
           for (let i = 0; i < 8 && !aborted && !micFused; i++) {
             await sleep(VAD_FRAME_MS);
-            if (!optsRef.current.canListen()) break;
+            if (!listenAllowed()) break;
             if (cx.state !== 'running') {
               void cx.resume().catch(() => undefined);
               continue;
@@ -1394,7 +1485,7 @@ export function useAgentWakeLoop(opts: {
           }
         }
         if (aborted || micFused) break;
-        if (!optsRef.current.canListen()) continue; // 校准被打断：重进下一轮
+        if (!listenAllowed()) continue; // 校准被打断：重进下一轮
         const vadThreshold = Math.min(0.09, Math.max(0.028, noiseCache * 2.8 + 0.008));
         // VAD 等待开口：连续 4 帧超阈值视为说话（≈240ms 防误触发）；突发强音（>0.2）立即触发
         let hot = 0;
@@ -1402,7 +1493,7 @@ export function useAgentWakeLoop(opts: {
         let suspendedMs = 0; // AudioContext 被自动播放策略挂起（页面刚加载无手势）：持续 resume，超 8s 拆链重建
         while (!aborted && !micFused && !spoke) {
           await sleep(VAD_FRAME_MS);
-          if (!optsRef.current.canListen()) break;
+          if (!listenAllowed()) break;
           if (cx.state !== 'running') {
             void cx.resume().catch(() => undefined);
             suspendedMs += VAD_FRAME_MS;
@@ -1437,7 +1528,7 @@ export function useAgentWakeLoop(opts: {
         let quiet = 0;
         while (!aborted && !micFused && Date.now() - startedAt < VAD_MAX_MS) {
           await sleep(VAD_FRAME_MS);
-          if (!optsRef.current.canListen()) break;
+          if (!listenAllowed()) break;
           quiet = rms() > vadThreshold ? 0 : quiet + 1;
           if (quiet >= VAD_OFF_FRAMES) break;
         }
@@ -1448,7 +1539,7 @@ export function useAgentWakeLoop(opts: {
         }
         await Promise.race([stopped, sleep(800)]);
         if (aborted || micFused) break;
-        if (!optsRef.current.canListen()) continue;
+        if (!listenAllowed()) continue;
         if (chunks.length === 0) {
           await sleep(VAD_GAP_MS);
           continue;
@@ -1490,7 +1581,7 @@ export function useAgentWakeLoop(opts: {
         }
       }
       closePersistent(); // 退出通道：释放常驻流
-      onAbort = null;
+      setAbort(null);
       if (aborted) return 'stop';
       if (micFused) return 'mic-fuse';
       return 'server-degraded';
@@ -1503,7 +1594,7 @@ export function useAgentWakeLoop(opts: {
     const channelWebSpeech = async (): Promise<void> => {
       let blankMs = 0; // 累计无任何识别文本的时长（健康信号）
       while (!aborted && !micFused) {
-        if (!optsRef.current.canListen()) {
+        if (!listenAllowed()) {
           await sleep(900); // 暂停期低频轮询
           continue;
         }
@@ -1547,7 +1638,7 @@ export function useAgentWakeLoop(opts: {
               break;
             }
           }
-          if (!woke && !optsRef.current.canListen()) break; // 暂停：下轮重开
+          if (!woke && !listenAllowed()) break; // 暂停：下轮重开
         }
         try {
           session.abort();
@@ -1588,7 +1679,7 @@ export function useAgentWakeLoop(opts: {
           continue;
         }
         // ② 暂停期低频轮询（面板开/通话/锁屏/朗读…），恢复空闲 1s 内续听
-        if (!optsRef.current.canListen()) {
+        if (!listenAllowed()) {
           setWakeDiag({ paused: true });
           await sleep(900);
           continue;

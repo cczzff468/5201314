@@ -507,7 +507,7 @@ function bridgeCall<T>(
 }
 
 /** 调本 APP 自研感知插件（NativePerception） */
-function nativeCall<T>(methodName: string, options: Record<string, unknown> = {}, timeoutMs = 10_000): Promise<T> {
+export function nativeCall<T>(methodName: string, options: Record<string, unknown> = {}, timeoutMs = 10_000): Promise<T> {
   return bridgeCall<T>('NativePerception', methodName, options, timeoutMs);
 }
 
