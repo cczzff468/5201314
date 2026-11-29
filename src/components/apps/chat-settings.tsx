@@ -1090,15 +1090,33 @@ export function ChatBgPage({
 }) {
   const fileRef = useRef<HTMLInputElement>(null);
   const wx = variant === 'wx';
+  const sms = variant === 'sms';
 
-  // 主题 token（与 ChatSettingsPage 一致）
+  // 主题 token（与 ChatSettingsPage 一致；信息端 = 原生 bg-background 底 + iOS 蓝 accent，同 SmsChatSettingsPage）
   const skin = useChatSkin();
-  const pageCls = skin.retro ? 'chat-set-page rt-root text-black dark:text-white' : skin.liquid ? 'chat-set-page lg-root text-black dark:text-white' : wx ? 'chat-set-page bg-[#EDEDED] text-black dark:bg-[#111111] dark:text-white' : 'chat-set-page bg-[#F5F6F8] text-[#1F2329] dark:bg-[#16171A] dark:text-white';
+  const pageCls = skin.retro
+    ? 'chat-set-page rt-root text-black dark:text-white'
+    : skin.liquid
+      ? 'chat-set-page lg-root text-black dark:text-white'
+      : wx
+        ? 'chat-set-page bg-[#EDEDED] text-black dark:bg-[#111111] dark:text-white'
+        : sms
+          ? 'chat-set-page bg-background text-foreground'
+          : 'chat-set-page bg-[#F5F6F8] text-[#1F2329] dark:bg-[#16171A] dark:text-white';
   /* chat-set-card：聊天设置页卡片锚点（自定义 CSS 示例模板可改卡底） */
-  const cardCls = skin.retro ? 'chat-set-card rounded-[6px] bg-white dark:bg-[#1A1A1A]' : wx ? 'chat-set-card rounded-[10px] bg-white dark:bg-[#1A1A1A]' : 'chat-set-card rounded-[14px] bg-white dark:bg-[#232529]';
+  const cardCls = skin.retro
+    ? 'chat-set-card rounded-[6px] bg-white dark:bg-[#1A1A1A]'
+    : wx
+      ? 'chat-set-card rounded-[10px] bg-white dark:bg-[#1A1A1A]'
+      : sms
+        ? 'chat-set-card rounded-[14px] bg-black/[0.045] dark:bg-white/[0.08]'
+        : 'chat-set-card rounded-[14px] bg-white dark:bg-[#232529]';
   const barCls = skin.retro ? 'rt-bar' : '';
-  // 选中/勾色：微信绿 / QQ 蓝
-  const accent = wx ? '#07C160' : '#0099FF';
+  // 选中/勾色：微信绿 / 信息 iOS 蓝 / QQ 蓝
+  const accent = wx ? '#07C160' : sms ? '#007AFF' : '#0099FF';
+  /** 预览卡里的我方气泡色：微信绿 / 信息 iOS 蓝 / QQ 蓝 */
+  const mineBubble = wx ? '#95EC69' : sms ? '#007AFF' : '#0099FF';
+  /** 默认底色块：信息端默认底 = 跟随系统主题（bg-background），预览与色块走主题类而非写死色值 */
   const defaultBg = wx ? WX_CHAT_BG_DEFAULT : QQ_CHAT_BG_DEFAULT;
   const titleCls = wx ? 'text-[17px] font-medium' : 'text-[17px] font-semibold';
   const headerH = wx ? 'h-11' : 'h-12';
@@ -1133,15 +1151,15 @@ export function ChatBgPage({
             className="relative mx-auto w-full max-w-[248px] overflow-hidden rounded-[14px] border border-black/10 shadow-[0_2px_12px_rgba(0,0,0,0.08)] dark:border-white/10"
             style={{ aspectRatio: '9 / 16' }}
           >
-            <div className="absolute inset-0" style={chatBgLayerStyle(bg, bgImageUrl) ?? { backgroundColor: defaultBg }} />
-            <div className={`relative flex h-full flex-col p-3 text-[11px] leading-[1.5] ${wx ? 'text-black' : 'text-[#1F2329]'}`}>
+            <div className={`absolute inset-0 ${sms ? 'bg-background' : ''}`} style={chatBgLayerStyle(bg, bgImageUrl) ?? (sms ? undefined : { backgroundColor: defaultBg })} />
+            <div className={`relative flex h-full flex-col p-3 text-[11px] leading-[1.5] ${wx ? 'text-black' : sms ? 'text-foreground' : 'text-[#1F2329]'}`}>
               <p className="text-center text-[9px] text-black/35 dark:text-white/40">昨天 20:15</p>
               <div className="mt-2 max-w-[78%] self-start rounded-[7px] bg-white/95 px-2 py-1.5 shadow-sm dark:bg-[#2A2C31]/95 dark:text-white">
                 在吗？
               </div>
               <div
                 className="mt-2 max-w-[78%] self-end rounded-[7px] px-2 py-1.5 text-black shadow-sm"
-                style={{ backgroundColor: wx ? '#95EC69' : '#0099FF', color: wx ? '#000' : '#fff' }}
+                style={{ backgroundColor: mineBubble, color: wx ? '#000' : '#fff' }}
               >
                 刚看到消息啦～
               </div>
@@ -1150,7 +1168,7 @@ export function ChatBgPage({
               </div>
               <div
                 className="mt-auto max-w-[78%] self-end rounded-[7px] px-2 py-1.5 text-black shadow-sm"
-                style={{ backgroundColor: wx ? '#95EC69' : '#0099FF', color: wx ? '#000' : '#fff' }}
+                style={{ backgroundColor: mineBubble, color: wx ? '#000' : '#fff' }}
               >
                 好呀好呀 😄
               </div>
@@ -1201,8 +1219,8 @@ export function ChatBgPage({
               aria-label="恢复默认背景"
               data-testid={`${testPrefix}-bg-default`}
               onClick={onResetBg}
-              className="relative h-14 overflow-hidden rounded-[10px] border border-black/10 active:opacity-70 dark:border-white/15"
-              style={{ backgroundColor: defaultBg }}
+              className={`relative h-14 overflow-hidden rounded-[10px] border border-black/10 active:opacity-70 dark:border-white/15 ${sms ? 'bg-background' : ''}`}
+              style={sms ? undefined : { backgroundColor: defaultBg }}
             >
               {isDefault && (
                 <span className="absolute inset-0 grid place-items-center" style={{ color: accent }}>
@@ -1719,6 +1737,10 @@ export function SmsChatSettingsPage({
   deepThinkContactId,
   /** 打开主题界面（毛玻璃胶囊：主题/气泡两个选择）；不传 = 隐藏该入口行 */
   onOpenTheme,
+  /** 打开「聊天背景」页（ChatBgPage，variant=sms：预览卡片 + 相册上传 + 内置纯色）；不传 = 隐藏该入口行 */
+  onOpenBg,
+  /** 聊天背景入口行摘要（默认 / 纯色 #xxx / 自定义图片；宿主从 chat-flags 的 bg 配置计算） */
+  bgSummary,
 }: {
   peerName: string;
   peerAvatar: string | null;
@@ -1750,6 +1772,10 @@ export function SmsChatSettingsPage({
   onOpenTranslate: () => void;
   /** 打开主题界面（毛玻璃胶囊：主题/气泡两个选择）；不传 = 隐藏入口行 */
   onOpenTheme?: () => void;
+  /** 打开「聊天背景」页（ChatBgPage，variant=sms）；不传 = 隐藏入口行 */
+  onOpenBg?: () => void;
+  /** 聊天背景入口行摘要（默认 / 纯色 / 自定义图片；不传/空 = 显示「默认」） */
+  bgSummary?: string;
   /** 打开回复条数选择页（ChatReplyCountPage，variant=sms；信息端每会话独立） */
   onOpenReplyCount: () => void;
   onToggleSentenceSend: (v: boolean) => void;
@@ -1893,6 +1919,25 @@ export function SmsChatSettingsPage({
               <span className="flex shrink-0 items-center gap-1.5">
                 <span data-testid="sms-theme-summary" className="max-w-[150px] truncate text-[14px] text-muted-foreground">
                   {themeSummary || '默认'}
+                </span>
+                <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground/50" strokeWidth={2} />
+              </span>
+            </button>
+          </div>
+        )}
+
+        {/* 聊天背景（Task 8）：独立二级页 ChatBgPage（预览卡片 + 从手机相册上传 + 内置纯色壁纸），
+            背景层垫在消息流下方；配置存在 sms-chat-flags 总线（按会话键隔离），图片本体在 IndexedDB */}
+        {onOpenBg && (
+          <div className={`${t.cardCls} mt-3`}>
+            <button type="button" data-testid="sms-settings-bg" onClick={onOpenBg} className={t.rowCls}>
+              <span className="flex items-center gap-2.5">
+                <ImageIcon className="h-[18px] w-[18px] text-muted-foreground" strokeWidth={1.9} aria-hidden="true" />
+                聊天背景
+              </span>
+              <span className="flex shrink-0 items-center gap-1.5">
+                <span data-testid="sms-bg-summary" className="max-w-[150px] truncate text-[14px] text-muted-foreground">
+                  {bgSummary || '默认'}
                 </span>
                 <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground/50" strokeWidth={2} />
               </span>

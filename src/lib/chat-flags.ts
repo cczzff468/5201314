@@ -192,3 +192,6 @@ export function useChatFlags(store: ChatFlagsStore): ChatFlagsMap {
 export const wxChatFlags = createChatFlagsStore('wx-chat-flags', 'wx-chat-pins');
 /** QQ 会话设置单例（含旧 qq-chat-pins 迁移） */
 export const qqChatFlags = createChatFlagsStore('qq-chat-flags', 'qq-chat-pins');
+/** 信息会话设置单例（Task 8 起信息端接入聊天背景；键按会话隔离：assistant / c:<联系人id>，
+ *  与微信/QQ 各存各的互不串数据；存储键 sms- 前缀 → 多账号按信息 App 当前账号自动作用域） */
+export const smsChatFlags = createChatFlagsStore('sms-chat-flags');

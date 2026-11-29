@@ -1252,22 +1252,23 @@ export async function setWxBg(key: WxBgKey, data: string): Promise<WxBgLocal> {
 }
 
 /**
- * 聊天背景图（微信 / QQ 聊天设置页「从手机上传」；本地 settings store 存 data URL，永久保存）。
+ * 聊天背景图（微信 / QQ / 信息 聊天设置页「从手机上传」；本地 settings store 存 data URL，永久保存）。
  * 图片本体较大不入 localStorage，chat-flags 表里只存 bgMode='image' 标记 + bgV 版本号。
+ * store key 含 app 前缀（chat-bg:wx: / chat-bg:qq: / chat-bg:sms:）——三端各自隔离互不串图。
  */
 const CHAT_BG_PREFIX = 'chat-bg:';
 
-export async function getChatBgImage(app: 'wx' | 'qq', contactId: string): Promise<string | null> {
+export async function getChatBgImage(app: 'wx' | 'qq' | 'sms', contactId: string): Promise<string | null> {
   const rec = await localDB.get('settings', `${CHAT_BG_PREFIX}${app}:${contactId}`);
   const data = (rec as { value?: { data?: unknown } } | undefined)?.value?.data;
   return typeof data === 'string' && data ? data : null;
 }
 
-export async function setChatBgImage(app: 'wx' | 'qq', contactId: string, data: string): Promise<void> {
+export async function setChatBgImage(app: 'wx' | 'qq' | 'sms', contactId: string, data: string): Promise<void> {
   await localDB.put('settings', { key: `${CHAT_BG_PREFIX}${app}:${contactId}`, value: { data, version: String(Date.now()) } });
 }
 
-export async function removeChatBgImage(app: 'wx' | 'qq', contactId: string): Promise<void> {
+export async function removeChatBgImage(app: 'wx' | 'qq' | 'sms', contactId: string): Promise<void> {
   await localDB.delete('settings', `${CHAT_BG_PREFIX}${app}:${contactId}`);
 }
 

@@ -1,7 +1,7 @@
 'use client';
 
 import { Fragment, useLayoutEffect, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type MouseEvent } from 'react';
-import { motion } from 'framer-motion';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowUp,
   AudioLines,
@@ -21,6 +21,7 @@ import {
   PinOff,
   Plus,
   Search,
+  Smile,
   Sparkles,
   Trash2,
   UserPlus,
@@ -71,8 +72,9 @@ import { ownerProfile, setAppRelation, cachedOwnerName } from '@/lib/ios/contact
 import { buildTimeAwareBlock as buildSmsTimeBlock } from '@/lib/time-aware';
 import { getTranslateCfg, saveTranslateCfg, requestTranslation, translateLangLabel, normalizeTranslateCfg, detectTranslateTarget, type ChatTranslateCfg } from '@/lib/chat-translate';
 import { getSentenceSend, saveSentenceSend, hasPendingBatch, markPendingBatch } from '@/lib/sentence-send';
-// 注：表情包开关已按需求从信息端设置页移除（信息端无表情包面板）——AI emoji 回到默认行为（始终允许，按人设自然使用）；
-// 历史 localStorage 键 chat-sticker-on 对 sms 会话的残留值不再被读取
+// 注：表情包开关已按需求从信息端设置页移除——AI emoji 回到默认行为（始终允许，按人设自然使用）；
+// 历史 localStorage 键 chat-sticker-on 对 sms 会话的残留值不再被读取。
+// Task 8 起信息端有了用户表情面板（输入栏 Smile 钮：内置小表情 + 收藏大表情），但仍不设开关（聊天基本功）
 import { getActionDescOn, saveActionDescOn, useActionDescOn, ACTION_DESC_RULE, ACTION_DESC_OFF_RULE, actionDescViewOf } from '@/lib/action-desc';
 // 深度思考：指令注入 + [思考]块剥离 + 开关（IndexedDB 按联系人隔离，渲染订阅版随设置页切换即时刷新）
 import { DEEP_THINK_RULE, extractThinkBlocks, getDeepThinkOn, setDeepThinkOn, useDeepThinkOn, useDeepThinkShow } from '@/lib/deep-think';
@@ -121,9 +123,16 @@ import { recallHintBlock, consumePurchaseKeywords, hasPendingPurchaseKeywords } 
 import { buildShizukuAutonomyRules, enqueuePhoneOp, phoneOpVerb, shortPhoneOpText } from '@/lib/ios/device-autonomy';
 import { pushToolStatusBubble, updateToolStatusById } from '@/lib/ios/tool-status-bubble';
 // 表情包（用户定调：聊天基本功不是工具）：信息端 AI 直接输出 [表情包:ID] 标记发真表情；
-// 标记解析/图片匹配复用微信同款管线（chat-rich parseRichParts + stickers 数据层）
+// 标记解析/图片匹配复用微信同款管线（chat-rich parseRichParts + stickers 数据层）。
+// Task 8：信息端接入用户表情发送（输入栏表情面板：内置小表情插输入框 + 收藏大表情直发）
+// 与聊天背景（聊天设置 › 聊天背景：纯色/自定义图片，与微信/QQ 同款三件套）
 import { parseRichParts } from '@/lib/chat-rich';
-import { loadStickers } from '@/lib/ios/stickers';
+import { loadStickers, type Sticker } from '@/lib/ios/stickers';
+import { BUILTIN_WX_STICKERS } from '@/lib/ios/builtin-stickers';
+import { InlineEmojiText } from './inline-emoji';
+import { SmsStickerPanel } from './sms-sticker-panel';
+// 会话级聊天设置总线（Task 8 聊天背景：bg mode/color/v 按会话键隔离存 sms-chat-flags）
+import { useChatFlags, smsChatFlags, NO_FLAGS } from '@/lib/chat-flags';
 import {
   buildPerceptionBlock,
   prewarmPerception,
@@ -150,7 +159,7 @@ import { buildMomentsChatBlock } from '@/lib/moments';
 // v33【AI 真人社交】：X论坛近况感知块（TA 发的帖/我发的帖/评论互动 → 私聊能自然提起）
 import { buildForumChatBlock } from '@/lib/forum/social';
 import { isPostMemoryOn } from '@/lib/forum/core';
-import { ChatReplyCountPage, ChatTranslatePage, ChatVoiceFreqPage, ChatVoicePage, SmsChatSettingsPage, WorldBookPickerPage } from './chat-settings';
+import { ChatBgPage, ChatReplyCountPage, ChatTranslatePage, ChatVoiceFreqPage, ChatVoicePage, SmsChatSettingsPage, WorldBookPickerPage, chatBgLayerStyle, type ChatSettingsBg } from './chat-settings';
 import { ProactiveMsgPage } from './proactive-msg-page';
 import { PerceptionSettingsPage } from './perception-settings';
 import { proactiveCfgSummary, parseReminderInstruction, reminderHintHit, reminderSysHint, buildReminderSysMsg, setActiveProactiveChat } from '@/lib/ios/proactive-msg';
@@ -165,7 +174,7 @@ import {
   wbScanText,
 } from '@/lib/ios/worldbook';
 // listContactsFor：按 App 投影联系人（sms 槽位优先，回退全局 avatar）——信息 App 内一律用它加载
-import { deleteContact, getContact, listContactsFor, ownerRealName, contactRealName, updateContact, setAppFriendFlag } from '@/lib/ios/contacts-store';
+import { deleteContact, getChatBgImage, getContact, listContactsFor, ownerRealName, contactRealName, removeChatBgImage, setChatBgImage, updateContact, setAppFriendFlag } from '@/lib/ios/contacts-store';
 import { listAlbums, getAlbum, addAlbum, addVisionDecision } from '@/lib/ios/album-store';
 // 多账号 v2（Task 40-2c）：信息端账号一律走 For('sms')，AI 来电/留言归属电话 App 当前账号（For('phone')）；
 // accLs 每次「现算」账号作用域 localStorage 键（大号原键零迁移），严禁缓存成模块级常量
@@ -661,12 +670,20 @@ function smsStickerRules(requestOnly: boolean): string[] {
   const builtin = stickers.filter((s) => s.builtin);
   const chosen = [...user.slice(0, 20), ...builtin.slice(0, 20)];
   const list = chosen.map((s) => `${s.id}${s.meaning ? `:${s.meaning}` : ''}`).join('；');
+  // Task 8 内置小表情常用名清单（BUILTIN_WX_STICKERS 前 16 个 meaning，与渲染层代码表 CODE_MAPS.sms 同源）
+  const emojiNames = BUILTIN_WX_STICKERS.slice(0, 16)
+    .map((s) => s.meaning)
+    .join('、');
   return [
     '【发表情包】你可以发表情包：在回复里单独一行原样输出 [表情包:表情ID]，ID 只能从下面的清单里选（方括号+冒号+ID，多一个字都发不出去）。' +
       '如清单里有一项「抱猫」的 ID 是 stk-abc，就输出 [表情包:stk-abc]——ID 只能原样抄下方清单里真实存在的，示例里的 stk-abc 只是格式演示，清单里没有它，照抄发不出（发不出时系统也会自动帮你挑一张，但你自己尽量选对）。不要输出 [表情包:抱猫]、[表情:抱猫]、[发送了表情：抱猫]、[发送了一个"抱抱"表情包]、[图片:一只柴犬…] 等任何变体或画面描述。' +
       '对方要你发表情包、斗图、要抱抱蹭蹭逗你开心时，唯一正确的动作就是从清单里选 ID 输出 [表情包:ID]（可以先回一句文字再跟标记）——' +
       '查手机动态、查使用状态、放歌、冻结应用、替机主/给别人发消息等任何工具或手机操作都发不出真表情包，全部禁止，不许答非所问；描述画面也发不出去，同样禁止。',
     '【收到的表情包】聊天记录里的「[发送了表情：XX]」是对方（机主）发给你的表情包存档——XX 就是表情意思（如抱猫、开心）——照常理解TA的心情自然回应，别装作没看见；想回图就从清单选 ID 输出 [表情包:ID]。',
+    // Task 8 内置小表情：与 [表情包:ID] 大表情互补——文字里穿插的小表情图（气泡渲染层 InlineEmojiText
+    // app="sms" 还原，与用户表情面板插入的代码同一套体系）；写错名字只会显示文字，所以强调名字要对
+    '【内置小表情】你可以在回复文字里穿插内置小表情代码，格式 [表情名]（如 [微笑]、[偷笑]、[亲亲]），信息端会显示成小表情图。' +
+      `名字用微信经典小表情的中文名（常用：${emojiNames} 等）。每条消息最多 2 个，只在轻松语气时用，严肃话题不要用。`,
     '【表情包清单】（ID:意思，含内置经典表情与收藏表情）：' + list,
   ];
 }
@@ -678,6 +695,23 @@ function smsStickers(): ReturnType<typeof loadStickers> {
   const seen = new Set(wx.map((s) => s.id));
   const qqUser = loadStickers('qq').filter((s) => !s.builtin && !seen.has(s.id));
   return [...wx, ...qqUser];
+}
+
+/** Task 8 聊天背景感知：当前会话背景三态（默认 / 纯色 / 自定义图片）描述注入 system——
+ *  AI 知道当前聊天氛围，机主刚换背景时能自然接话。同步读 sms-chat-flags store（不走组件闭包，
+ *  排队补跑/退出网页接力等晚到的回合也能拿到最新值）；纯色/图片模式附「自然接话、不刻意评论」指引。
+ *  注意：storeKey 是 ChatView 的 storageKey（'assistant' / 'c:<联系人id>'），不是带 sms: 前缀的 sessionKey */
+function smsBgAwarenessBlock(storeKey: string): string {
+  const f = smsChatFlags.get()[storeKey];
+  const mode = f?.bgMode;
+  const desc =
+    mode === 'color'
+      ? `机主给你们的聊天界面设置了纯色背景（${f?.bgColor ?? ''}）`
+      : mode === 'image'
+        ? '机主给你们的聊天界面换上了一张自定义图片背景'
+        : '你们当前的聊天界面是系统默认背景';
+  const tail = mode && mode !== 'default' ? '，这是只属于你们的聊天氛围——机主主动提起时自然接话，平时不必刻意评论' : '';
+  return `【环境感知·聊天背景】${desc}${tail}。`;
 }
 
 function buildPersonaPrompt(c: ContactRecord, ownerName: string | null, multiApp: boolean, npcExtra?: NpcPromptExtra | null, userReal?: string | null): string {
@@ -1322,6 +1356,30 @@ function ChatView({
   const [settingsOpen, setSettingsOpen] = useState(false);
   /** 主题界面（聊天设置 › 主题 进入）：顶部毛玻璃胶囊两个选择（主题/气泡） */
   const [themeOpen, setThemeOpen] = useState(false);
+  // ---- Task 8 聊天背景（聊天设置 › 聊天背景）：flags 在 sms-chat-flags 总线（按会话键隔离：
+  //      assistant / c:<联系人id>；与微信/QQ 各存各的），图片本体在 IndexedDB（chat-bg:sms:<会话键>）----
+  /** 聊天背景页开关（独立二级页 ChatBgPage：预览卡片 + 相册上传 + 内置纯色） */
+  const [bgOpen, setBgOpen] = useState(false);
+  /** 当前会话背景标志（bgMode/bgColor/bgV；默认 NO_FLAGS = 系统默认背景） */
+  const smsFlags = useChatFlags(smsChatFlags)[storageKey] ?? NO_FLAGS;
+  /** 背景层状态（mode + color，喂给 chatBgLayerStyle） */
+  const bg: ChatSettingsBg = { mode: smsFlags.bgMode ?? 'default', color: smsFlags.bgColor ?? '' };
+  /** 背景图片 dataURL（bgMode=image 时从 IndexedDB 异步加载） */
+  const [bgImageUrl, setBgImageUrl] = useState<string | null>(null);
+  /** 背景上传中（压缩 + 写 IndexedDB 期间按钮转圈） */
+  const [uploadingBg, setUploadingBg] = useState(false);
+  // 背景图片加载（bgMode=image 时从 IndexedDB 读；bgV 变化 = 重新上传，重读；与微信端同款）
+  useEffect(() => {
+    let alive = true;
+    if (bg.mode === 'image') {
+      void getChatBgImage('sms', storageKey).then((d) => {
+        if (alive) setBgImageUrl(d);
+      });
+    }
+    return () => {
+      alive = false;
+    };
+  }, [bg.mode, smsFlags.bgV, storageKey]);
   /** 聊天气泡装扮配置（信息 App 独立槽位，与微信/QQ 隔离）：全部气泡（文本/语音/输入中指示器+尾巴）实时跟随 */
   const bubbleStyle = useSettings((s) => s.bubbleStyle);
   /* v2.4.43（机主令）：信息 App 的 iOS 主题（「新版本」iMessage 聊天界面）已删除——
@@ -1334,6 +1392,8 @@ function ChatView({
   const [viewerSrc, setViewerSrc] = useState<string | null>(null);
   // ---- 加号面板（相机/图片/文字图片）：待发送图片预览条 + 原生相机/相册隐藏入口 ----
   const [plusOpen, setPlusOpen] = useState(false);
+  // ---- Task 8 表情面板（输入栏 Smile 钮）：内置小表情插输入框 + 收藏大表情直发；与加号面板互斥 ----
+  const [stickerOpen, setStickerOpen] = useState(false);
   const [pendingImgs, setPendingImgs] = useState<Array<{ id: string; src: string }>>([]);
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const photoInputRef = useRef<HTMLInputElement>(null);
@@ -2217,6 +2277,9 @@ function ChatView({
       perceptionBlock,
       // 第二十九轮：AI 系统感知（网络/手电筒/剪贴板/分屏浏览器当前页）——紧随既有感知块
       systemPerceptionBlock,
+      // Task 8 聊天背景感知：当前会话背景三态描述（默认/纯色/自定义图片，读 sms-chat-flags，
+      // 键 = storageKey：assistant / c:<联系人id>）——AI 知道当前聊天氛围，机主刚换背景时能自然接话
+      smsBgAwarenessBlock(storageKey),
       // v1.3 Shizuku 自主权：[手机操作:…] 教学规则按当前开关注入（总开关关/非手机APP环境 → 空，零 token）
       ...buildShizukuAutonomyRules(),
       // v54【引用存档前缀·禁止模仿】信息端 AI 无引用能力（无 [引用:M编号] 标记机制），
@@ -2238,7 +2301,10 @@ function ChatView({
       // 相册非空时额外注入【选图操作】+【相册清单】，让 AI 可用 [选图设头像:alb-xxx] 从相册挑图换头像）
       // #111 信息端仅支持 pick-album-avatar：通用 buildVisionRules 列了 3 个 pick-album-* 动作，但 chat.tsx
       // 只接 pick-album-avatar；另两个标记会被 buildReplyMsgs 静默吞掉无反馈。这里在规则末尾追加一条
-      // 信息端限制，明确禁止 [选图设背景]/[选图发送]，避免 AI 反复尝试生成不支持的标记
+      // 信息端限制，明确禁止 [选图设背景]/[选图发送]，避免 AI 反复尝试生成不支持的标记。
+      // Task 8 复核（聊天背景接入后重查）：[选图设背景] 的执行器是微信朋友圈封面/QQ 空间背景专用，
+      // 信息端聊天背景走设置页上传、无 pick-album-bg 执行路径（buildReplyMsgs 静默丢弃）→ 维持禁令不放行，
+      // 背景信息改由上方 smsBgAwarenessBlock 感知行提供
       // #30 仅申请卡模式（requestOnly）不注入视觉规则（对照微信 actionRules 处理）：正文已被拦截，
       // 提示词层面也不该诱导 AI 输出会被整段丢弃的视觉标记
       ...(wbContactId && !requestOnly
@@ -3058,6 +3124,98 @@ function ChatView({
     window.setTimeout(() => startAiTurnRef.current?.(null), 80); // 等重渲染 + ref 回填新闭包（含图片消息）
   };
 
+  // ---------------- Task 8 表情面板：内置小表情插入 / 收藏大表情直发 ----------------
+
+  /**
+   * 内置小表情插入输入框（表情面板「常用表情」点选；不直接发送）：把 [名字] 文字代码插到
+   * textarea 当前光标处（可与文字混排一起发送；发送后气泡由 InlineEmojiText app="sms"
+   * 还原成小表情图，AI 上下文也能直接读懂代码含义）。草稿箱与打字感知与手动键入同口径。
+   */
+  const insertEmojiCode = (name: string) => {
+    const code = `[${name}]`;
+    const ta = smsTaRef.current;
+    if (!ta) {
+      // 语音模式等 textarea 未挂载的场合：退化为尾部追加（打开面板时已自动切回键盘，正常不会走到）
+      const fallback = input + code;
+      setInput(fallback);
+      saveChatDraft('sms', storageKey, fallback);
+      return;
+    }
+    const start = ta.selectionStart ?? ta.value.length;
+    const end = ta.selectionEnd ?? start;
+    const next = input.slice(0, start) + code + input.slice(end);
+    setInput(next);
+    markTypingStart(sessionKey);
+    if (saveChatDraft('sms', storageKey, next) && draftWarnRef.current <= Date.now() - 5000) {
+      draftWarnRef.current = Date.now();
+      showToast(`草稿过长，仅保留前 ${CHAT_DRAFT_MAX} 字`);
+    }
+    // setState 回填 value 后再恢复焦点与光标（rAF 一帧，插到代码之后可连点多个）
+    requestAnimationFrame(() => {
+      ta.focus();
+      const pos = start + code.length;
+      ta.setSelectionRange(pos, pos);
+    });
+  };
+
+  /**
+   * 发送表情包消息（表情面板「收藏表情」点选直发；与 wx sendSticker 同款落库方式）：
+   * kind='sticker' + stk={url,meaning,sid}（sid 用表情 id，AI 侧能以 [表情包:ID] 回同款）；
+   * 与文字消息同口径触发 AI 回复（上下文存档为 [发送了表情：XX]）；分句发送开启时与
+   * 文字卡片一致只入列不触发，对方回复中/流式中入列排队补跑（#35 同口径）。
+   */
+  const sendSticker = (s: Sticker) => {
+    setStickerOpen(false);
+    // v2.4 byChar 拉黑：被角色拉黑后表情也发不出（与文字/图片同口径）
+    if (wbContactId && loadBlock('sms', wbContactId).byChar) {
+      showToast('对方已将你拉黑，无法发送');
+      return;
+    }
+    playNotifySound('send');
+    const msg: ChatMsg = { id: uid(), role: 'user', content: '', time: Date.now(), kind: 'sticker', stk: { url: s.url, meaning: s.meaning, sid: s.id } };
+    if (sentenceSend) {
+      setMsgs((prev) => [...prev, msg]);
+      setPendingDispatch(true);
+      markPendingBatch(sessionKey, true);
+      return;
+    }
+    if (isChatStreaming(sessionKey) || isAiDelivering(sessionKey)) {
+      setMsgs((prev) => [...prev, msg]);
+      markDeliverBoundary(sessionKey, msg.id);
+      enqueueQueuedTurn({ kind: 'kick' });
+      return;
+    }
+    startAiTurn(msg);
+  };
+
+  // ---------------- Task 8 聊天背景：纯色 / 重置 / 相册上传（与微信端同款三件套） ----------------
+
+  /** 选内置纯色壁纸：写 flags（bgMode=color + bgColor + bgV 版本号）即时生效 */
+  const handlePickBgColor = (c: string) => {
+    smsChatFlags.update(storageKey, { bgMode: 'color', bgColor: c, bgV: Date.now() });
+  };
+
+  /** 恢复默认背景：清 IndexedDB 图片 + flags 回 default */
+  const handleResetBg = () => {
+    void removeChatBgImage('sms', storageKey).catch(() => undefined);
+    smsChatFlags.update(storageKey, { bgMode: 'default', bgV: Date.now() });
+  };
+
+  /** 从手机相册上传背景图：压缩到 1280px dataURL → IndexedDB → flags 标 image + 版本号（触发重读） */
+  const handleUploadBg = async (file: File) => {
+    setUploadingBg(true);
+    try {
+      const data = await readSmsImageFile(file, 1280);
+      await setChatBgImage('sms', storageKey, data);
+      smsChatFlags.update(storageKey, { bgMode: 'image', bgV: Date.now() });
+      showToast('聊天背景已更新');
+    } catch {
+      showToast('图片处理失败，请重试');
+    } finally {
+      setUploadingBg(false);
+    }
+  };
+
   /**
    * 手动触发「文字图片」（Task 14 起方向反转）：文字图片是「我」发给 TA 的卡片——
    * 输入留空时让 AI 按人设+最近聊天记录代笔（/api/textcard，用户上游优先、服务端内置模型兑底）；
@@ -3662,6 +3820,16 @@ function ChatView({
 
   return (
     <div ref={pageRef} className={`relative flex h-full min-h-0 flex-col ${iosTheme ? 'ios-chat-bg' : ''}`}>
+      {/* Task 8 聊天背景层（聊天设置 › 聊天背景：纯色/自定义图片）：垫在整个页面最底（z-0），
+          消息流容器抬到 z-10、顶栏/输入栏原有 z-20 自带底色不受影响；pointer-events-none 不挡交互 */}
+      {bg.mode !== 'default' && (
+        <div
+          aria-hidden="true"
+          data-testid="sms-chat-bg-layer"
+          className="pointer-events-none absolute inset-0 z-0"
+          style={chatBgLayerStyle(bg, bgImageUrl)}
+        />
+      )}
       {/* v1.3 Shizuku：AI 使用技能 → 聊天界面正中的椭圆形胶囊浮层（pointer-events-none 不挡交互） */}
       {/* 顶栏：iOS 主题（新版本）= 悬浮玻璃圆钮（参考图同款）——左返回胶囊（带未读徽章）+
           居中头像+名字玻璃胶囊（›）+ 右视频圆钮（聊天设置入口）；旧版（默认）= 返回箭头 +
@@ -3771,7 +3939,7 @@ function ChatView({
             setVisibleCount((v) => v + WINDOW_STEP);
           }
         }}
-        className={`sms-chat-list no-scrollbar min-h-0 flex-1 overflow-y-auto px-3 pt-1 ${iosTheme ? 'pb-[130px]' : 'pb-2'}`}
+        className={`sms-chat-list no-scrollbar relative z-10 min-h-0 flex-1 overflow-y-auto px-3 pt-1 ${iosTheme ? 'pb-[130px]' : 'pb-2'}`}
       >
         {!msgs.some((m) => !m.error) && (
           <div className="flex h-full flex-col items-center justify-center gap-2.5 pb-10">
@@ -4348,7 +4516,11 @@ function ChatView({
                         const shown = cleanBubbleText(bubbleContent) || bubbleContent;
                         return (
                           <>
-                            <span className={`relative ${tr ? 'text-[13px] opacity-60' : ''} ${m.error && !mine ? 'text-[#FF3B30]' : ''}`}>{shown}</span>
+                            {/* Task 8 内置小表情：[微笑] 等代码还原成小表情图（与微信/QQ 同管线，
+                                splitEmojiCodes('sms') 命中清单才转 <img>，无代码命中时纯文本直通零变化） */}
+                            <span className={`relative ${tr ? 'text-[13px] opacity-60' : ''} ${m.error && !mine ? 'text-[#FF3B30]' : ''}`}>
+                              <InlineEmojiText app="sms" text={shown} />
+                            </span>
                             {tr ? (
                               <>
                                 <span aria-hidden="true" className="my-[5px] block h-px w-full bg-current opacity-[0.18]" />
@@ -4592,13 +4764,17 @@ function ChatView({
         }`}
       >
         {/* 加号（更多功能）：相机/图片/文字图片面板；iOS 主题 = 纯白正圆钮 + 极轻灰阴影（悬浮感），
-            默认 = iOS 同款灰色圆圈内加号，展开时旋转 45°（对齐微信加号交互） */}
+            默认 = iOS 同款灰色圆圈内加号，展开时旋转 45°（对齐微信加号交互）；
+            Task 8：与表情面板互斥（开加号面板时收起表情面板） */}
         <button
           type="button"
           aria-label={plusOpen ? '收起更多功能' : '更多功能'}
           aria-expanded={plusOpen}
           data-testid="sms-plus-button"
-          onClick={() => setPlusOpen((v) => !v)}
+          onClick={() => {
+            setPlusOpen((v) => !v);
+            setStickerOpen(false);
+          }}
           className={
             iosTheme
               ? 'flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full bg-white text-foreground shadow-[0_2px_10px_rgba(0,0,0,0.10)] transition-all active:opacity-60 dark:bg-[#1C1C1E] dark:text-white dark:shadow-[0_2px_10px_rgba(0,0,0,0.55)]'
@@ -4606,6 +4782,32 @@ function ChatView({
           }
         >
           <Plus className={`h-[19px] w-[19px] transition-transform duration-200 ${plusOpen ? 'rotate-45' : ''}`} strokeWidth={2.4} aria-hidden="true" />
+        </button>
+        {/* Task 8 表情按钮：内置小表情（插输入框）+ 收藏表情（直发）面板开关，与加号面板互斥；
+            样式与加号钮同款（视觉同尺寸），命中区四向外扩到 44px 触控目标；语音模式下打开自动切回键盘 */}
+        <button
+          type="button"
+          aria-label={stickerOpen ? '收起表情面板' : '表情'}
+          aria-expanded={stickerOpen}
+          data-testid="sms-sticker-button"
+          onClick={() => {
+            setStickerOpen((v) => !v);
+            setPlusOpen(false);
+            if (voiceMode) setVoiceMode(false);
+          }}
+          className={
+            iosTheme
+              ? 'relative flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full bg-white text-foreground shadow-[0_2px_10px_rgba(0,0,0,0.10)] transition-all active:opacity-60 dark:bg-[#1C1C1E] dark:text-white dark:shadow-[0_2px_10px_rgba(0,0,0,0.55)]'
+              : 'relative flex h-[33px] w-[33px] shrink-0 items-center justify-center rounded-full bg-white/60 text-muted-foreground shadow-sm ring-1 ring-white/70 backdrop-blur-xl transition-all active:opacity-60 dark:bg-white/[0.08] dark:ring-white/[0.1]'
+          }
+        >
+          <Smile
+            className={`h-[19px] w-[19px] transition-transform duration-200 ${stickerOpen ? 'scale-110' : ''}`}
+            strokeWidth={2.2}
+            aria-hidden="true"
+          />
+          {/* 44px 触控目标：视觉与加号钮同尺寸，命中区四向外扩（33px+5.5px×2=44 / 34px+5.5px×2=45） */}
+          <span aria-hidden="true" className="absolute -inset-[5.5px]" />
         </button>
         <div
           className={
@@ -4699,8 +4901,9 @@ function ChatView({
           )}
         </div>
       </form>
-      {/* 待发送图片预览条（加号选图后先预览，点发送键发出；面板展开时隐藏避免遮挡） */}
-      {pendingImgs.length > 0 && !plusOpen && (
+      {/* 待发送图片预览条（加号选图后先预览，点发送键发出；面板展开时隐藏避免遮挡——
+          加号/表情任一面板开着都隐藏） */}
+      {pendingImgs.length > 0 && !plusOpen && !stickerOpen && (
         <div
           className="z-20 flex shrink-0 items-center gap-2 border-t border-white/60 bg-white/60 px-3 py-2 backdrop-blur-2xl dark:border-white/[0.09] dark:bg-white/[0.06]"
           data-testid="sms-img-preview-bar"
@@ -4728,6 +4931,13 @@ function ChatView({
       )}
       {/* 加号面板（相机/图片/文字图片）+ 原生相机/相册隐藏入口（信息 App 不接入输入框自定义，保持原生） */}
       {plusOpen && <SmsPlusPanel onAction={handlePlusAction} />}
+      {/* Task 8 表情面板（输入栏 Smile 钮）：常用表情插输入框 + 收藏表情直发；
+          出现/消失 0.2s 过渡（AnimatePresence + 面板内 motion，与加号面板同位置的键盘式展开） */}
+      <AnimatePresence>
+        {stickerOpen && (
+          <SmsStickerPanel stickers={smsStickers()} onInsertCode={insertEmojiCode} onSendSticker={sendSticker} />
+        )}
+      </AnimatePresence>
       <input
         ref={cameraInputRef}
         type="file"
@@ -4846,6 +5056,9 @@ function ChatView({
             return theme + kind;
           })()}
           onOpenTheme={() => setThemeOpen(true)}
+          // Task 8 聊天背景：设置页入口行 → 独立二级页 ChatBgPage（背景层垫在消息流下方）
+          onOpenBg={() => setBgOpen(true)}
+          bgSummary={bg.mode === 'color' ? `纯色 ${bg.color}` : bg.mode === 'image' ? '自定义图片' : '默认'}
           replyCount={replyCountValue}
           onOpenReplyCount={() => setReplyCountOpen(true)}
           onToggleSentenceSend={(v) => {
@@ -4887,6 +5100,22 @@ function ChatView({
             onToast={showToast}
           />
         </div>
+      )}
+
+      {/* Task 8 聊天背景页（聊天设置 › 聊天背景）：预览卡片 + 从手机相册上传 + 内置纯色壁纸；
+          配置写 sms-chat-flags（按会话键隔离），图片存 IndexedDB（chat-bg:sms:<会话键>）——
+          与微信/QQ 各存各的互不串数据；ChatBgPage 自带 absolute inset-0 z-50，挂在设置页之后叠在其上 */}
+      {bgOpen && (
+        <ChatBgPage
+          variant="sms"
+          bg={bg}
+          bgImageUrl={bgImageUrl}
+          uploading={uploadingBg}
+          onBack={() => setBgOpen(false)}
+          onPickColor={handlePickBgColor}
+          onPickImageFile={(f) => void handleUploadBg(f)}
+          onResetBg={handleResetBg}
+        />
       )}
 
       {/* 主动发消息设置页（聊天设置二级页，仅联系人会话）：定时/事件/自主/提醒四类触发 */}

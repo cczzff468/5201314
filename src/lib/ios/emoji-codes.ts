@@ -1,21 +1,25 @@
 /**
- * 内置表情「文字代码」体系（微信 / QQ 通用）：
- * - 点面板里的内置表情 → 往输入框插入真实表情图（contentEditable 富文本输入框，见 components/apps/chat-rich-input.tsx），
- *   可与文字混排一起发送；发送时由输入框把表情序列化回文字代码（微信 [微笑] / QQ [微笑]）
+ * 内置表情「文字代码」体系（微信 / QQ / 信息通用）：
+ * - 点面板里的内置表情 → 微信/QQ 往 contentEditable 富文本输入框插入真实表情图
+ *   （见 components/apps/chat-rich-input.tsx），可与文字混排一起发送；发送时由输入框把表情
+ *   序列化回文字代码（微信 [微笑] / QQ [微笑]）；信息端（Task 8）为普通 textarea，
+ *   点选直接插入 [名字] 文字代码，发送后由气泡渲染层还原成小表情图
  *   （对照真实微信/QQ：内置表情进输入框与文字同发；用户收藏的大表情贴纸仍点选直发）
  * - 消息气泡渲染时把代码还原成表情小图（components/apps/inline-emoji.tsx，统一 22px 内联尺寸）
  * - AI 上下文天然可读（代码即含义），回复里输出同样格式即可发表情（仅限内置清单内的名字）
  * - 名字严格取自 builtin-stickers.ts 内置清单；匹配不到的 [xx] 一律按普通文字渲染
+ * - 信息端与微信同套代码（[微笑] 等微信经典表情名），CODE_MAPS.sms 即微信内置清单
  */
 
-import { BUILTIN_QQ_STICKERS, BUILTIN_WX_STICKERS, builtinStickersOf } from './builtin-stickers';
+import { BUILTIN_QQ_STICKERS, BUILTIN_WX_STICKERS } from './builtin-stickers';
 
-export type EmojiCodeApp = 'wx' | 'qq';
+export type EmojiCodeApp = 'wx' | 'qq' | 'sms';
 
 /** app → 名字/URL 映射（模块级惰性构建一次；内置清单是静态常量，永不变化） */
 const CODE_MAPS: Record<EmojiCodeApp, Map<string, string>> = {
   wx: new Map(BUILTIN_WX_STICKERS.map((s) => [s.meaning, s.url])),
   qq: new Map(BUILTIN_QQ_STICKERS.map((s) => [s.meaning, s.url])),
+  sms: new Map(BUILTIN_WX_STICKERS.map((s) => [s.meaning, s.url])),
 };
 
 /** [微笑] 文字代码（名字不含方括号，最长 12 字防止误吞长句括号） */
@@ -72,9 +76,9 @@ export function stripEmojiCodes(app: EmojiCodeApp, text: string): string {
   return text.replace(EMOJI_CODE_RE, (raw, name: string) => (CODE_MAPS[app].has(name) ? '' : raw));
 }
 
-/** 内置表情 URL 直查（渲染历史数据等场景） */
+/** 内置表情 URL 直查（渲染历史数据等场景；直接查代码表，三端通用零遍历差异） */
 export function emojiCodeUrl(app: EmojiCodeApp, name: string): string | null {
-  return builtinStickersOf(app).find((s) => s.meaning === name)?.url ?? null;
+  return CODE_MAPS[app].get(name) ?? null;
 }
 
 /**
