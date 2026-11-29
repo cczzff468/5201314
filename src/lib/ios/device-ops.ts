@@ -64,10 +64,48 @@ import {
   nativeToggleFlashlight,
   nativeUnlockApp,
 } from './native-perception';
+import {
+  activityRecognitionPermission,
+  callPhonePermission,
+  contactsPermission,
+  mediaFilesPermission,
+  requestActivityRecognitionPermission,
+  requestCallPhonePermission,
+  requestContactsPermission,
+  requestMediaFilesPermission,
+  requestSendSmsPermission,
+  requestSmsPermission,
+  sendSmsPermission,
+  smsPermission,
+  type RuntimePermResult,
+} from './native-perception';
 import { useSettings } from './store';
 import { devNotifyKeyOf, isNotifyConsumed, noteShownNotifyKeys } from './notify-consumed';
 
 export type DeviceOpResult = { ok: boolean; text: string };
+
+/**
+ * v2.4.48 工具执行时自动补授运行时权限（照 v2.4.3 日历先例推广到全部工具）：
+ * 机主实测「日历/闹钟能跑通但通讯录/短信/步数/文件用不了」的根因——这批工具是危险
+ * 权限，从没弹过授权框就没授予，原生直接 no-permission 拒绝；日历能通正是因为它执行
+ * 前会自动弹框。现在全部工具执行前探测 → 未授予自动弹系统授权框（App 恒在前台，
+ * 机主点允许即可）→ 授予后本次直接执行成功。
+ * 探测失败（浏览器/旧 APK 无对应方法）不拦执行（原生侧自有 no-permission 如实报错）。
+ * 返回 true = 已授予/探测失败不拦；false = 机主明确拒绝。
+ */
+async function ensureRuntimePermission(
+  probe: () => Promise<RuntimePermResult | null>,
+  request: () => Promise<RuntimePermResult | null>,
+): Promise<boolean> {
+  try {
+    const st = await probe();
+    if (!st || st.granted) return true; // 已授予 / 探测失败不拦执行
+    const r = await request(); // 弹系统授权框（62s 超时等机主点击）
+    return Boolean(r?.granted);
+  } catch {
+    return true; // 探测异常不拦执行（原生侧如实报错）
+  }
+}
 
 /** 本 APP 包名（锁定名单禁锁主体） */
 export const OWN_PKG = 'com.z.aiphone';
@@ -532,8 +570,10 @@ export async function labControlRealMedia(action: 'next' | 'prev' | 'play' | 'pa
   return { ok: true, text: `已${verbs[action] ?? '操作'}——机主的耳机里应该已经变了` };
 }
 
-/** 拨打电话（CALL_PHONE 已授直接拨；未授拉拨号盘预填） */
+/** 拨打电话（CALL_PHONE 已授直接拨；未授先自动弹授权框，拒绝/失败拉拨号盘预填） */
 export async function labMakePhoneCall(phoneNumber: string): Promise<DeviceOpResult> {
+  // v2.4.48 自动补授：未授时自动弹「拨打电话」授权框（App 在前台），机主点允许即直接拨
+  await ensureRuntimePermission(callPhonePermission, requestCallPhonePermission);
   const r = await nativeMakePhoneCall(phoneNumber);
   if (!r.ok) return { ok: false, text: `拨号失败：${a11yGateText(r.reason)}` };
   if (r.via === 'dialer') {
@@ -542,8 +582,10 @@ export async function labMakePhoneCall(phoneNumber: string): Promise<DeviceOpRes
   return { ok: true, text: `正在直接拨打电话：${phoneNumber}` };
 }
 
-/** 发短信（SEND_SMS 已授静默发；未授拉短信应用预填） */
+/** 发短信（SEND_SMS 已授静默发；未授先自动弹授权框，拒绝/失败拉短信应用预填） */
 export async function labSendSMS(phoneNumber: string, message: string): Promise<DeviceOpResult> {
+  // v2.4.48 自动补授：未授时自动弹「发送短信」授权框，机主点允许即静默发
+  await ensureRuntimePermission(sendSmsPermission, requestSendSmsPermission);
   const r = await nativeSendSMS(phoneNumber, message);
   if (!r.ok) return { ok: false, text: `短信发送失败：${a11yGateText(r.reason)}` };
   if (r.via === 'compose') {
@@ -552,8 +594,14 @@ export async function labSendSMS(phoneNumber: string, message: string): Promise<
   return { ok: true, text: `短信已静默发出：给 ${phoneNumber} 发了「${message.slice(0, 60)}」` };
 }
 
-/** 查真机通讯录（按名字模糊匹配；需通讯录读取权限） */
+/** 查真机通讯录（按名字模糊匹配；未授自动弹「通讯录」授权框，拒绝时如实报错） */
 export async function labSearchRealContact(name: string): Promise<DeviceOpResult> {
+  // v2.4.48 自动补授：未授时自动弹「通讯录」授权框（机主实测「查通讯录用不了」的根因
+  // ——从未弹过授权框就没授予，原生直接 no-permission 拒绝）
+  const granted = await ensureRuntimePermission(contactsPermission, requestContactsPermission);
+  if (!granted) {
+    return { ok: false, text: '通讯录查询失败：机主刚拒绝了通讯录授权（再试一次并在弹窗里点「允许」，或去 设置 › 应用 › 权限 › 通讯录 手动开启）' };
+  }
   const r = await nativeSearchRealContact(name);
   if (!r.ok) {
     return {
@@ -608,8 +656,14 @@ export async function labOpenSystemApp(name: string): Promise<DeviceOpResult> {
 
 // ================= v2.4.2 健康运动 / 文件管理 / 网络下载 / 系统设置 / 网络信息 =================
 
-/** 今日步数（TYPE_STEP_COUNTER 硬件计步 + 今日零点基线折算） */
+/** 今日步数（TYPE_STEP_COUNTER 硬件计步 + 今日零点基线折算；未授自动弹「身体活动」授权框） */
 export async function labGetStepCount(): Promise<DeviceOpResult> {
+  // v2.4.48 自动补授：未授时自动弹「身体活动」授权框（机主实测「查步数用不了」的根因
+  // ——ACTIVITY_RECOGNITION 是危险权限，从未弹框就没授予）
+  const granted = await ensureRuntimePermission(activityRecognitionPermission, requestActivityRecognitionPermission);
+  if (!granted) {
+    return { ok: false, text: '查步数失败：机主刚拒绝了身体活动授权（再试一次并在弹窗里点「允许」，或去 设置 › 应用 › 权限 › 身体活动 手动开启）' };
+  }
   const r = await nativeGetStepCount();
   if (!r.ok) {
     const why =
@@ -627,8 +681,13 @@ export async function labGetStepCount(): Promise<DeviceOpResult> {
   return { ok: true, text: `今天走了 ${steps} 步${est}` };
 }
 
-/** 当前运动状态（加速度计：静止/步行/跑步/可能乘车/活动中） */
+/** 当前运动状态（加速度计：静止/步行/跑步/可能乘车/活动中；未授自动弹授权框） */
 export async function labGetCurrentActivity(): Promise<DeviceOpResult> {
+  // v2.4.48 自动补授：与查步数同款（ACTIVITY_RECOGNITION 运行时权限）
+  const granted = await ensureRuntimePermission(activityRecognitionPermission, requestActivityRecognitionPermission);
+  if (!granted) {
+    return { ok: false, text: '运动状态识别失败：机主刚拒绝了身体活动授权（再试一次并在弹窗里点「允许」，或去 设置 › 应用 › 权限 › 身体活动 手动开启）' };
+  }
   const r = await nativeGetCurrentActivity();
   if (!r.ok) {
     const why =
@@ -675,8 +734,14 @@ function fmtFileSize(n?: number): string {
   return `${(n / 1024 / 1024).toFixed(1)}MB`;
 }
 
-/** 列公共目录文件（Download/DCIM/Pictures/Music/Movies/Documents；中文别名自动映射） */
+/** 列公共目录文件（Download/DCIM/Pictures/Music/Movies/Documents；未授自动弹媒体权限框） */
 export async function labListFiles(path: string): Promise<DeviceOpResult> {
+  // v2.4.48 自动补授：未授时自动弹媒体文件权限框（33+ 细分媒体组 / ≤32 旧存储权限——
+  // 机主实测「列文件用不了」的根因：光在 Manifest 里声明没用，必须运行时弹框授予）
+  const granted = await ensureRuntimePermission(mediaFilesPermission, requestMediaFilesPermission);
+  if (!granted) {
+    return { ok: false, text: '列目录失败：机主刚拒绝了文件访问授权（再试一次并在弹窗里点「允许」，或去 设置 › 应用 › 权限 › 照片和视频/音乐和音频 手动开启）' };
+  }
   const r = await nativeListFiles(path);
   if (!r.ok) {
     const why = r.reason === 'bad-path' ? r.detail ?? '只能看公共目录（Download/DCIM/Pictures/Music/Movies/Documents）' : a11yGateText(r.reason);
@@ -691,8 +756,13 @@ export async function labListFiles(path: string): Promise<DeviceOpResult> {
   return { ok: true, text: `「${r.path ?? path}」共 ${items.length} 项：\n${rows.join('\n')}${more}` };
 }
 
-/** 读文本文件内容（≤256KB；二进制拒读） */
+/** 读文本文件内容（≤256KB；二进制拒读；未授自动弹媒体权限框） */
 export async function labReadFileContent(path: string): Promise<DeviceOpResult> {
+  // v2.4.48 自动补授：与列文件同款（读文件同样需要媒体/存储运行时权限）
+  const granted = await ensureRuntimePermission(mediaFilesPermission, requestMediaFilesPermission);
+  if (!granted) {
+    return { ok: false, text: '读文件失败：机主刚拒绝了文件访问授权（再试一次并在弹窗里点「允许」，或去 设置 › 应用 › 权限 手动开启）' };
+  }
   const r = await nativeReadFileContent(path);
   if (!r.ok) {
     const map: Record<string, string> = {
@@ -773,8 +843,14 @@ export async function labNotificationSnapshot(limit = 10): Promise<DeviceOpResul
   return { ok: true, text: `最近通知：\n${rows.join('\n')}` };
 }
 
-/** 最近短信（ContentResolver 收件箱，需 READ_SMS） */
+/** 最近短信（ContentResolver 收件箱；未授自动弹「短信」授权框） */
 export async function labRecentSMS(limit = 10): Promise<DeviceOpResult> {
+  // v2.4.48 自动补授：未授时自动弹「短信」授权框（READ_SMS 危险权限从未弹框就没授予
+  // ——机主实测「读短信用不了」的根因）
+  const granted = await ensureRuntimePermission(smsPermission, requestSmsPermission);
+  if (!granted) {
+    return { ok: false, text: '短信读取失败：机主刚拒绝了短信授权（再试一次并在弹窗里点「允许」，或去 设置 › 应用 › 权限 › 短信 手动开启）' };
+  }
   const r = await nativeGetRecentSMS(limit);
   if (r === null) return { ok: false, text: '桥无响应（原生调用超时）' };
   if (!Array.isArray(r)) return { ok: false, text: `短信读取失败：${a11yGateText(r.error)}` };

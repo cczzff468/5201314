@@ -39,7 +39,8 @@ type UsageSnapshotResult = {
   recentApps?: { app: string; name: string; hhmm: string; opens: number; ms: number }[];
 };
 /** 麦克风 / 系统通知运行时权限查询与申请结果 */
-type RuntimePermResult = { granted?: boolean; canAsk?: boolean };
+/** 运行时权限探测/申请结果（v2.4.48 起导出：device-ops 工具执行前自动补授用） */
+export type RuntimePermResult = { granted?: boolean; canAsk?: boolean };
 
 /** 无障碍服务权限状态 */
 export interface A11yPermResult {
