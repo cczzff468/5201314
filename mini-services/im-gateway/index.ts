@@ -481,8 +481,10 @@ interface Runtime {
   gen: number;
   ref: string;
   startedAt: number;
-  /** v8：配置读写通道（relay=云端函数中继 / direct=直连 Storage） */
-  mode: 'relay' | 'direct';
+  /** v8：配置读写通道（relay=云端函数中继 / direct=直连 Storage）
+   *  v2.5.0：local=纯本地模式（local-config.json 直推配置，无任何 Supabase 凭证——
+   *  机主令「删 Supabase 接入」后网关的免费启动路径） */
+  mode: 'relay' | 'direct' | 'local';
   /** v20：连接参数快照（push-config 热重物化用——网关运行中网站直推运行包后，用同一套
    *  连接参数重新物化核心，本地注入更新，QQ/微信循环不断线） */
   supaUrl: string;
@@ -1319,7 +1321,9 @@ async function startGateway(supaUrl: string, supaKey: string, ref: string, relay
   const key = String(supaKey || '');
   const relay = String(relayUrl || '').replace(/\/+$/, '');
   const rsecret = String(relaySecret || '');
-  if (!/^https:\/\/[a-z0-9-]+\.supabase\.co$/i.test(url)) return { ok: false, msg: 'supaUrl 不是有效的 Supabase 项目地址' };
+  // v2.5.0 本地模式：无任何 Supabase 凭证（url 为空）→ 允许，走本地直推配置；
+  // url 非空但不是合法 Supabase 地址 → 报错（防拼写错静默降级本地）
+  if (url && !/^https:\/\/[a-z0-9-]+\.supabase\.co$/i.test(url)) return { ok: false, msg: 'supaUrl 不是有效的 Supabase 项目地址' };
   if (rt && rt.ref === ref) return { ok: true, msg: '网关已在运行' };
 
   // v19 级联根修：不再「先探测后停旧」——按候选通道逐个【物化 + 真读一次运行包】，全通过
@@ -1328,11 +1332,16 @@ async function startGateway(supaUrl: string, supaKey: string, ref: string, relay
   // 网关静默全灭，微信/QQ 全部下线）。现在：中继优先（任务密钥部署时注入、不随 JWT 轮换），
   // 读不成再试直连；两条都读不成 → 报错返回，【不动现有 rt】（秒回加速照常跑，页面看门狗
   // 每 6 秒会再来试——限制解除即自动恢复）。探测（probeRelayCapability）只作日志参考。
-  const candidates: Array<'relay' | 'direct'> = [];
+  const candidates: Array<'relay' | 'direct' | 'local'> = [];
   if (relay && rsecret) candidates.push('relay');
   if (key.length >= 20) candidates.push('direct');
+  // v2.5.0 本地模式候选（无凭证时）：有直推配置就能免费跑（loadConfig 本地优先）
   if (!candidates.length) {
-    return { ok: false, msg: '缺少云端凭证（任务密钥/项目密钥都没有）：请回手机 App 重新一键部署' };
+    if (readLocalConfig()) {
+      candidates.push('local');
+    } else {
+      return { ok: false, msg: '缺少启动配置：本机没有 local-config.json 直推配置，也没填云端凭证——到 设置 → 消息通道 接入一次微信或填入 QQ/企微凭证即可' };
+    }
   }
   let lastFail = '';
   for (const mode of candidates) {
@@ -1340,7 +1349,7 @@ async function startGateway(supaUrl: string, supaKey: string, ref: string, relay
       const probe = await probeRelayCapability(relay, rsecret);
       if (!probe.ok) console.log('[im-gateway] 中继探测不通过（继续真实试读兜底）：', probe.msg);
     }
-    const core = materializeCore(url, mode === 'relay' ? '' : key, mode === 'relay' ? relay : '', mode === 'relay' ? rsecret : '');
+    const core = materializeCore(mode === 'local' ? '' : url, mode === 'relay' ? '' : key, mode === 'relay' ? relay : '', mode === 'relay' ? rsecret : '');
     // v27b 热重载竞态防泄漏：物化/读包是 async 窗口（中继 25s 超时最坏）——期间模块又被
     // bun --hot 重载（连续编辑场景）则本轮启动作废（新一代已在启动）；旧版照样组装 rt
     // + 起 wxLoop/connectQq——拆除函数只拆「上一代已存在的资源」，对本代「迟到创建」的
@@ -1368,7 +1377,7 @@ async function startGateway(supaUrl: string, supaKey: string, ref: string, relay
       console.log('[im-gateway] 热重载竞态：停旧窗口内模块已重载 → 本轮启动作废（新一代已接管）');
       return { ok: false, msg: '模块已热重载：本轮启动作废（新一代已接管）' };
     }
-    // 中继模式落盘（自恢复用；直连模式不落盘——密钥不该进磁盘）
+    // 中继模式落盘（自恢复用；直连模式不落盘——密钥不该进磁盘；本地模式无凭证不落盘）
     if (mode === 'relay') {
       writePersistedState({ v: 1, supaUrl: url, ref: ref || url.replace(/^https:\/\//, '').split('.')[0], relayUrl: relay, relaySecret: rsecret, savedAt: Date.now() });
     } else {
@@ -1432,7 +1441,7 @@ async function startGateway(supaUrl: string, supaKey: string, ref: string, relay
       })
       .catch(() => undefined);
   }, 30000);
-    return { ok: true, msg: '网关已启动：QQ WebSocket 长连接 + 微信自动回复' + (mode === 'relay' ? '（云端函数中继通道）' : '') };
+    return { ok: true, msg: '网关已启动：QQ WebSocket 长连接 + 微信自动回复' + (mode === 'relay' ? '（云端函数中继通道）' : mode === 'local' ? '（本地配置模式，免云端）' : '') };
   }
   // 两条通道都读不成运行包：不动现有 rt（若有——秒回加速照常在线），如实报因；
   // 页面看门狗每 6 秒会再试（Supabase 平台限制解除即自动恢复）。

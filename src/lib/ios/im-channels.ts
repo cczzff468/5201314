@@ -1,0 +1,120 @@
+'use client';
+
+/**
+ * 消息通道前端 API 层（v2.5.0 · 机主令「MCP 三通道」）。
+ *
+ * 三通道 = 三个 mini-service（Caddy 网关 XTransformPort 直转）：
+ * - weixin :3120（im-weixin-mcp · 官方 ClawBot API · bkmashiro/weixin-mcp）
+ * - qq     :3130（im-qqbot-mcp · QQ 官方机器人 OpenAPI · Pheobe-Southwood/qqbot-mcp）
+ * - wecom  :3140（im-wecom · 企微智能机器人官方 SDK WebSocket 长连接）
+ *
+ * 消费方：
+ * - 设置 → 消息通道页（状态卡/启停/自动回复开关/测试发送）
+ * - phone-tools 的 IM 工具（sendImMessage / getImChannelsStatus → AI 主动发消息）
+ * - weixin-connect.ts 登录成功后推 token（op:save-token）
+ *
+ * 全部 fetch 都带超时与静默降级（null / {ok:false}），任何通道服务没起都不
+ * 影响主站。回复人设/LLM 由各服务端共享引擎（_shared/reply-engine）承担，
+ * 前端不管回复逻辑。
+ */
+
+export type ImChannelKind = 'weixin' | 'qq' | 'wecom';
+
+export const IM_CHANNELS: Record<ImChannelKind, { label: string; port: number; desc: string }> = {
+  weixin: { label: '微信', port: 3120, desc: '官方 ClawBot 通道（weixin-mcp）' },
+  qq: { label: 'QQ', port: 3130, desc: 'QQ 官方机器人（qqbot-mcp）' },
+  wecom: { label: '企业微信', port: 3140, desc: '智能机器人长连接（官方 SDK）' },
+};
+
+function channelUrl(kind: ImChannelKind): string {
+  return `/api/im-${kind === 'weixin' ? 'weixin-mcp' : kind === 'qq' ? 'qqbot-mcp' : 'wecom'}?XTransformPort=${IM_CHANNELS[kind].port}`;
+}
+
+// ---------------- 类型（三通道状态求并集；缺省字段为该通道不适用） ----------------
+
+export interface ImChannelStatus {
+  ok: boolean;
+  running?: boolean;            // 轮询/子进程/连接是否在跑
+  authed?: boolean;             // wecom：认证成功
+  gatewayReady?: boolean;       // qq：网关就绪
+  hasAccount?: boolean;         // weixin：有账号
+  autoReply: boolean;
+  replied: number;
+  msgCount: number;
+  lastMsgAt: number;
+  lastError?: string;
+  botId?: string;               // wecom
+  appId?: string;               // qq
+  accountId?: string;           // weixin
+  contacts?: Array<{ userId?: string; key?: string; peerType?: string; lastText?: string; msgCount?: number; count?: number; name?: string }>;
+  engine?: { personaReady: boolean; personaName: string; llmReady: boolean; llmModel: string };
+}
+
+export interface ImOpResult { ok: boolean; msg: string }
+
+// ---------------- API ----------------
+
+/** 查某通道状态（服务没起/超时 → null） */
+export async function fetchImChannelStatus(kind: ImChannelKind): Promise<ImChannelStatus | null> {
+  try {
+    const res = await fetch(channelUrl(kind), { signal: AbortSignal.timeout(6000) });
+    if (!res.ok) return null;
+    return (await res.json()) as ImChannelStatus;
+  } catch {
+    return null;
+  }
+}
+
+/** 通道操作（start/stop/auto/send/contacts/save-token…） */
+export async function imChannelOp(kind: ImChannelKind, op: string, extra: Record<string, unknown> = {}): Promise<ImOpResult> {
+  try {
+    const res = await fetch(channelUrl(kind), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ op, ...extra }),
+      signal: AbortSignal.timeout(20_000),
+    });
+    const j = (await res.json().catch(() => null)) as ImOpResult | null;
+    if (!res.ok || !j?.ok) return { ok: false, msg: j?.msg || `通道 ${IM_CHANNELS[kind].label} 操作失败（${res.status}）` };
+    return j;
+  } catch (e) {
+    return { ok: false, msg: '连不上通道服务：' + (e instanceof Error ? e.message.slice(0, 60) : String(e)) };
+  }
+}
+
+/** 主动发消息（AI 工具/测试发送）。to 缺省 = 各通道最近联系人 */
+export async function imChannelSend(kind: ImChannelKind, text: string, to?: string, targetType?: 'c2c' | 'group'): Promise<ImOpResult> {
+  const extra: Record<string, unknown> = { text };
+  if (to) extra.to = to;
+  if (to) extra.targetId = to;
+  if (targetType) extra.targetType = targetType;
+  if (kind === 'wecom') extra.chatId = to;
+  return imChannelOp(kind, 'send', extra);
+}
+
+/** 三通道状态一次拉齐（并行；设置页/AI 工具用） */
+export async function fetchAllImChannels(): Promise<Record<ImChannelKind, ImChannelStatus | null>> {
+  const [weixin, qq, wecom] = await Promise.all([
+    fetchImChannelStatus('weixin'),
+    fetchImChannelStatus('qq'),
+    fetchImChannelStatus('wecom'),
+  ]);
+  return { weixin, qq, wecom };
+}
+
+/**
+ * 微信扫码登录成功后把 botToken/baseUrl/botId 推给 weixin 通道服务
+ *（静默尽力而为：服务没起/失败都不打扰登录主流程——通道页会引导手动恢复）。
+ */
+export async function pushWeixinTokenToChannel(token: string, baseUrl: string, userId?: string): Promise<void> {
+  try {
+    await fetch(channelUrl('weixin'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ op: 'save-token', token, baseUrl, ...(userId ? { userId } : {}) }),
+      signal: AbortSignal.timeout(8000),
+    });
+  } catch {
+    /* 静默：通道服务未起时账号未同步，通道页有手动恢复入口 */
+  }
+}

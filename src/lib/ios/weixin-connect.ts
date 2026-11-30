@@ -66,6 +66,8 @@ import { fetchImGatewayStatus } from './wx-cloud/gateway';
 import { cloudCooling, noteCloudIo } from './wx-cloud/cloud-health';
 import type { ContactRecord } from '@/lib/contacts';
 import { BUILTIN_WX_STICKERS } from './builtin-stickers';
+// v2.5.0 MCP 三通道：扫码登录成功后把 token 同步给 weixin-mcp 通道服务（:3120）
+import { pushWeixinTokenToChannel } from './im-channels';
 
 // ---------------- 类型 ----------------
 
@@ -802,6 +804,8 @@ export const useWxConnect = create<WxConnectStore>((set, get) => ({
             set({ login, qr: { ...cur, status: 'confirmed', pinErr: undefined }, msgs: [], lastTest: null });
             // 扫码接入成功后默认开启本机自动回复（用户可关；24h 在线建议部署云端）
             get().setAutoReply(true);
+            // v2.5.0：同步给 weixin-mcp 通道服务（新通道即刻起轮询；服务未起静默跳过）
+            void pushWeixinTokenToChannel(login.botToken, login.baseUrl || 'https://ilinkai.weixin.qq.com', login.botId);
             // 已部署过云端则自动重推运行包（微信通道即刻生效，无需手动点同步）
             cloudAutoSync('微信接入成功');
             // v30 接入即秒回：接入成功 ≠ 网关在跑（网关 rt 可能因热重载/自恢复失败已静默丢失，

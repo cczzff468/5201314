@@ -35,6 +35,8 @@ import type { AwSnapshot } from './activitywatch';
 import { pushToolStatusBubble, updateLastToolStatus } from './tool-status-bubble';
 import { extractJsonToolCalls, stripJsonToolCalls } from './json-tool-calls';
 import { mcpAndroidToolCall } from './mcp-bridge';
+// v2.5.0 MCP 三通道（真微信 weixin-mcp / 真QQ qqbot-mcp / 企微 aibot）——AI 主动发消息/查通道
+import { imChannelSend, fetchAllImChannels, IM_CHANNELS, type ImChannelKind } from './im-channels';
 import {
   toolSendWebMessage,
   toolPostForum,
@@ -129,6 +131,8 @@ export async function toolActionText(toolName: string, args: Record<string, unkn
     setAlarm: '定闹钟',
     queryWeather: target ? `查${target}天气` : '查天气',
     sendWebMessage: target ? `给${target}发消息` : '发消息',
+    sendImMessage: target ? `用${target}发真消息` : '发真消息',
+    getImChannelsStatus: '查聊天通道在线状态',
     postForum: '发帖子',
     likePost: '点赞',
     getWebState: '看手机状态',
@@ -287,6 +291,8 @@ export { phoneFcReady };
 /** 工具名 → 中文描述（系统行/进度条用；真机工具仅在 target='device' 时注册） */
 const TOOL_CAPS: Record<string, { label: string; device?: boolean }> = {
   sendWebMessage: { label: '替机主发消息' },
+  sendImMessage: { label: '真微信/QQ/企微发消息' },
+  getImChannelsStatus: { label: '查通道在线状态' },
   postForum: { label: '论坛发帖' },
   likePost: { label: '论坛点赞' },
   playMusic: { label: '播放音乐' },
@@ -410,6 +416,24 @@ export function buildPhoneTools(): PhoneToolDef[] {
       content: strParam('消息内容原文'),
     },
     ['appName', 'contactName', 'content'],
+  );
+  // ---- v2.5.0 MCP 三通道：真微信/真QQ/企微（区别于上面的网页内微信——这是真的
+  //      发到机主手机上的微信/QQ/企业微信里，机主在真 App 里能收到） ----
+  add(
+    'sendImMessage',
+    '通过真实的外部聊天通道（真微信/真QQ/企业微信）给机主发一条消息——机主会在TA手机上真实的微信/QQ/企业微信 App 里收到，不是网页内的模拟。channel 填：微信 / QQ / 企业微信。发之前如果不确定哪个通道在线，先调 getImChannelsStatus 查。text 填消息原文（一句话就好，别加格式）。机主说「微信上跟我说」「发QQ告诉我」或你想主动到微信/QQ上找TA聊天时用这个。',
+    {
+      channel: strParam('发到哪个通道：微信 / QQ / 企业微信'),
+      text: strParam('消息内容原文（一句口语化短句）'),
+      to: strParam('（可空）对方标识：微信联系人 userId / QQ openid / 企微 chatId；不填默认发给最近和你聊的人（即机主）'),
+    },
+    ['channel', 'text'],
+  );
+  add(
+    'getImChannelsStatus',
+    '查三个真实聊天通道（真微信/真QQ/企业微信）的在线状态：哪个通道已接入、自动回复是否开着、最近有没有收到消息。想主动给机主发消息但不确定哪个通道能用时，先调这个；机主问「你微信在不在线」「QQ能收到我消息吗」时也用这个查。',
+    {},
+    [],
   );
   add(
     'postForum',
@@ -1575,6 +1599,35 @@ export async function execWebTool(name: string, args: Record<string, unknown>): 
         );
       return labText(r);
     }
+    case 'sendImMessage': {
+      // v2.5.0：解析中文通道名 → 通道 kind；不在/失败如实告知（AI 自己决定换通道）
+      const chRaw = S(args.channel) || '微信';
+      const kind: ImChannelKind = /企/i.test(chRaw) ? 'wecom' : /qq/i.test(chRaw) ? 'qq' : 'weixin';
+      const to = S(args.to) || undefined;
+      const r = await imChannelSend(kind, S(args.text), to);
+      if (r.ok)
+        rememberToolAction(
+          `你通过${IM_CHANNELS[kind].label}通道${to ? '给对方' : '给机主'}发了真消息：「${S(args.text).slice(0, 90)}」`,
+        );
+      return `${r.ok ? '【成功】' : '【失败】'}${r.msg}`.slice(0, 2000);
+    }
+    case 'getImChannelsStatus': {
+      const all = await fetchAllImChannels();
+      const lines: string[] = [];
+      for (const kind of ['weixin', 'qq', 'wecom'] as ImChannelKind[]) {
+        const st = all[kind];
+        if (!st) {
+          lines.push(`${IM_CHANNELS[kind].label}：服务未启动`);
+          continue;
+        }
+        const online = kind === 'wecom' ? st.authed : kind === 'qq' ? st.running && st.gatewayReady : st.running;
+        lines.push(
+          `${IM_CHANNELS[kind].label}：${online ? '在线' : '未接入/未连接'}${st.autoReply ? '，自动回复开' : '，只收不回'}，已回 ${st.replied} 条` +
+            (st.lastError ? `（${st.lastError.slice(0, 60)}）` : ''),
+        );
+      }
+      return '【成功】' + lines.join('；').slice(0, 2000);
+    }
     case 'postForum': {
       const r = await toolPostForum(S(args.topic), S(args.content));
       if (r.ok)
@@ -2354,11 +2407,11 @@ function wrapSystemChatNative(sysRaw: string): string {
  * v2.3.0 同步新增 8 个原生系统级工具名。
  */
 const MALFORMED_TOOL_TEXT_RE =
-  /^\s*(sendWebMessage|postForum|likePost|playMusic|getWebState|saveMemo|setAlarm|queryWeather|openScreen|freezeApp|getWebInstalledApps|getUsageStats|getRecentApps|pullBackToChat|searchWebApp|sendNotification|searchContacts|openChat|getCalendarEvents|addCalendarEvent|getTodoList|addTodo|searchRealApp|freezeRealApp|unfreezeRealApp|lockApp|setVolume|setBrightness|getBrightness|setRingerMode|openRealApp|tapScreen|swipeScreen|inputText|pressKey|lookScreen|takeScreenshot|sendScreenshot|switchToChat|getForegroundApp|getRecentSMS|getBatteryStatus|getVolume|getRecentNotifications|setRealAlarm|startCountdown|createCalendarEvent|makePhoneCall|sendSMS|searchRealContact|toggleFlashlight|getRealLocation|getStepCount|getCurrentActivity|getSleepData|listFiles|readFileContent|saveTextToFile|downloadFile|openApp|getNowPlaying|controlRealMusic|getRealCalendarEvents|createMemo|readMemos|uiObserve|uiClick|uiType|uiScroll)\s*[:：`(（]?\s*\S/m;
+  /^\s*(sendWebMessage|sendImMessage|getImChannelsStatus|postForum|likePost|playMusic|getWebState|saveMemo|setAlarm|queryWeather|openScreen|freezeApp|getWebInstalledApps|getUsageStats|getRecentApps|pullBackToChat|searchWebApp|sendNotification|searchContacts|openChat|getCalendarEvents|addCalendarEvent|getTodoList|addTodo|searchRealApp|freezeRealApp|unfreezeRealApp|lockApp|setVolume|setBrightness|getBrightness|setRingerMode|openRealApp|tapScreen|swipeScreen|inputText|pressKey|lookScreen|takeScreenshot|sendScreenshot|switchToChat|getForegroundApp|getRecentSMS|getBatteryStatus|getVolume|getRecentNotifications|setRealAlarm|startCountdown|createCalendarEvent|makePhoneCall|sendSMS|searchRealContact|toggleFlashlight|getRealLocation|getStepCount|getCurrentActivity|getSleepData|listFiles|readFileContent|saveTextToFile|downloadFile|openApp|getNowPlaying|controlRealMusic|getRealCalendarEvents|createMemo|readMemos|uiObserve|uiClick|uiType|uiScroll)\s*[:：`(（]?\s*\S/m;
 
 /** 工具名全集（cleanToolLogs 裸调用行剥除用）——裸 JSON 提取版在 ./json-tool-calls（v2.3.0 与 TOOL_CAPS 全量同步 52 个） */
 const TOOL_NAME_RE_SRC =
-  'sendWebMessage|postForum|likePost|playMusic|getWebState|saveMemo|setAlarm|queryWeather|openScreen|freezeApp|getWebInstalledApps|getUsageStats|getRecentApps|pullBackToChat|searchWebApp|sendNotification|searchContacts|openChat|getCalendarEvents|addCalendarEvent|getTodoList|addTodo|searchRealApp|freezeRealApp|unfreezeRealApp|lockApp|setVolume|openRealApp|tapScreen|swipeScreen|inputText|pressKey|lookScreen|takeScreenshot|sendScreenshot|switchToChat|getForegroundApp|getBatteryStatus|getVolume|getRecentSMS|getRecentNotifications|setBrightness|getBrightness|setRingerMode|setRealAlarm|startCountdown|createCalendarEvent|makePhoneCall|sendSMS|searchRealContact|toggleFlashlight|getRealLocation|getStepCount|getCurrentActivity|getSleepData|listFiles|readFileContent|saveTextToFile|downloadFile|getNowPlaying|controlRealMusic|getRealCalendarEvents|createMemo|readMemos';
+  'sendWebMessage|sendImMessage|getImChannelsStatus|postForum|likePost|playMusic|getWebState|saveMemo|setAlarm|queryWeather|openScreen|freezeApp|getWebInstalledApps|getUsageStats|getRecentApps|pullBackToChat|searchWebApp|sendNotification|searchContacts|openChat|getCalendarEvents|addCalendarEvent|getTodoList|addTodo|searchRealApp|freezeRealApp|unfreezeRealApp|lockApp|setVolume|openRealApp|tapScreen|swipeScreen|inputText|pressKey|lookScreen|takeScreenshot|sendScreenshot|switchToChat|getForegroundApp|getBatteryStatus|getVolume|getRecentSMS|getRecentNotifications|setBrightness|getBrightness|setRingerMode|setRealAlarm|startCountdown|createCalendarEvent|makePhoneCall|sendSMS|searchRealContact|toggleFlashlight|getRealLocation|getStepCount|getCurrentActivity|getSleepData|listFiles|readFileContent|saveTextToFile|downloadFile|getNowPlaying|controlRealMusic|getRealCalendarEvents|createMemo|readMemos';
 
 /** v2.4.47 参数包裹键（execWebTool 入口单键解包用；与 json-tool-calls ARGS_KEYS 同口径） */
 const ARGS_UNWRAP_KEYS = ['parameters', 'input', 'arguments'] as const;

@@ -27,8 +27,8 @@ export interface ImGatewayStatus {
   running: boolean;
   startedAt?: number;
   ref?: string;
-  /** v8：配置读写通道——relay=经云端函数中继（无项目密钥也能跑）/ direct=直连 Storage */
-  mode?: 'relay' | 'direct';
+  /** v8：配置读写通道——relay=经云端函数中继（无项目密钥也能跑）/ direct=直连 Storage / local=本地直推配置（v2.5.0 免云端） */
+  mode?: 'relay' | 'direct' | 'local';
   qq?: {
     state: 'disabled' | 'connecting' | 'ready' | 'error';
     sessionId?: string;
@@ -134,36 +134,33 @@ export function useGatewayTyping(channel: 'wx' | 'qq'): boolean {
   return useSyncExternalStore(subscribeGatewayTyping, () => gatewayTypingActive(channel), () => false);
 }
 
-/**
- * 开启网关（幂等：同项目已在跑则服务端直接返回「已在运行」）。
- * v9 定位：网关 = 免费加速器（本站在线时 QQ 长连接 + 微信秒回轮询）；云端 24 小时收发
- * 骨干由用户 Supabase 里的 pg_cron 定时任务承担（部署后自动建立），与本网关并发跑
- * 安全（v9 轮询锁 + 认领表，见 sources.ts）——不再「开网关就停定时任务」：定时任务是
- * 离开本站后唯一的收发通道，必须常开。
- * v8：鉴权凭证二选一——serviceKey（直连 Storage）或任务密钥（经云端函数 read-file / upload-file
- * 中继读写）。代写路径部署后 serviceKey 为空时，任务密钥中继是唯一可用通道，不能拿
- * 「还没部署」拦住网关（用户实测踩坑：部署成功了但网关静默开不起来，微信永远没人回）。
- */
+/** v8：鉴权凭证二选一——serviceKey（直连 Storage）或任务密钥（经云端函数 read-file / upload-file
+ *  中继读写）。代写路径部署后 serviceKey 为空时，任务密钥中继是唯一可用通道，不能拿
+ *  「还没部署」拦住网关（用户实测踩坑：部署成功了但网关静默开不起来，微信永远没人回）。
+ *  v2.5.0 本地模式：无任何 Supabase 凭证也允许启动——网关用本机 local-config.json
+ *  直推配置跑（mode:local，免费免部署；机主令「删 Supabase 接入」后的默认路径）。 */
 export async function startImGateway(reason: string): Promise<ImGatewayOpResult> {
   const st = wxCloudSnapshot();
   const supa = st.supabase;
-  if (!supa?.ref || !supa.projectUrl || (!supa.serviceKey && !supa.secret)) {
-    return { ok: false, msg: '还没部署云端：先到 设置 → 云端助手 完成一键部署' };
-  }
+  const hasSupa = Boolean(supa?.ref && supa.projectUrl && (supa.serviceKey || supa.secret));
   setGwUserOff(false); // 手动开启后解除「用户关闭」标记，自动拉起恢复生效
   try {
     const res = await fetch(GATEWAY_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        op: 'start',
-        supaUrl: supa.projectUrl,
-        supaKey: supa.serviceKey || '',
-        ref: supa.ref,
-        // v8 中继参数：网关无项目密钥时经云端函数读写（任务密钥鉴权；没生成过就顺手生成）
-        relayUrl: supa.projectUrl.replace(/\/+$/, '') + '/functions/v1/wx-assistant',
-        relaySecret: supa.secret || ensureTaskSecret(),
-      }),
+      body: JSON.stringify(
+        hasSupa && supa
+          ? {
+              op: 'start',
+              supaUrl: supa.projectUrl,
+              supaKey: supa.serviceKey || '',
+              ref: supa.ref,
+              // v8 中继参数：网关无项目密钥时经云端函数读写（任务密钥鉴权；没生成过就顺手生成）
+              relayUrl: supa.projectUrl.replace(/\/+$/, '') + '/functions/v1/wx-assistant',
+              relaySecret: supa.secret || ensureTaskSecret(),
+            }
+          : { op: 'start' }, // v2.5.0 本地模式：无凭证 → 网关读 local-config.json 直推配置
+      ),
       signal: AbortSignal.timeout(30_000),
     });
     const j = (await res.json().catch(() => null)) as { ok?: boolean; msg?: string } | null;
@@ -198,11 +195,10 @@ export async function stopImGateway(): Promise<ImGatewayOpResult> {
  * 不打扰已在运行的用户）。返回是否发起了开启（供 UI 提示一次性 toast）。
  * v8：serviceKey 为空（代写路径部署）也可开——中继模式只需要任务密钥。
  * v10：用户手动停止过的不再自动拉起（尊重用户选择；手动「开启」时解除标记）。
+ * v2.5.0：无 Supabase 凭证也自动拉起（本地模式）——网关免费常开。
  */
 export async function ensureImGatewayRunning(reason: string): Promise<ImGatewayOpResult | null> {
   if (gwUserOff()) return null;
-  const st = wxCloudSnapshot();
-  if (!st.supabase?.ref || !st.supabase.projectUrl || (!st.supabase.serviceKey && !st.supabase.secret)) return null;
   const cur = await fetchImGatewayStatus();
   if (cur?.running) return null;
   return startImGateway(reason);
