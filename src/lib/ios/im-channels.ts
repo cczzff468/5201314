@@ -6,7 +6,7 @@
  * 三通道 = 三个 mini-service（Caddy 网关 XTransformPort 直转）：
  * - weixin :3120（im-weixin-mcp · 官方 ClawBot API · bkmashiro/weixin-mcp）
  * - qq     :3130（im-qqbot-mcp · QQ 官方机器人 OpenAPI · Pheobe-Southwood/qqbot-mcp）
- * - wecom  :3140（im-wecom · 企微智能机器人官方 SDK WebSocket 长连接）
+ * - wecom  :3140（im-wecom · 企微「自建应用」回调模式：企业ID/AgentId/Secret/Token/EncodingAESKey，v2.5.5）
  *
  * 消费方：
  * - 设置 → ClawBot 页（状态胶囊卡/启停/自动回复开关/测试发送）
@@ -23,7 +23,7 @@ export type ImChannelKind = 'weixin' | 'qq' | 'wecom';
 export const IM_CHANNELS: Record<ImChannelKind, { label: string; port: number; desc: string }> = {
   weixin: { label: '微信', port: 3120, desc: '官方 ClawBot 通道（weixin-mcp）' },
   qq: { label: 'QQ', port: 3130, desc: 'QQ 官方机器人（qqbot-mcp）' },
-  wecom: { label: '企业微信', port: 3140, desc: '智能机器人长连接（官方 SDK）' },
+  wecom: { label: '企业微信', port: 3140, desc: '企微自建应用（回调模式）' },
 };
 
 function channelUrl(kind: ImChannelKind): string {
@@ -39,16 +39,20 @@ export interface ImChannelStatus {
   authFailed?: boolean;         // qq/wecom：凭证认证失败（自动重试已停——重新填凭证启动才能恢复）
   gatewayReady?: boolean;       // qq：网关就绪
   hasAccount?: boolean;         // weixin：有账号
+  callbackOk?: boolean;         // wecom：企微后台回调 URL 已配通（echostr 验证/消息推送到达过）
   autoReply: boolean;
   replied: number;
   msgCount: number;
   lastMsgAt: number;
   lastError?: string;
-  botId?: string;               // wecom
+  botId?: string;               // wecom（旧智能机器人模式遗留，已废弃）
+  corpId?: string;              // wecom v2.5.5：自建应用企业 ID
+  agentId?: string;             // wecom v2.5.5：自建应用 AgentId
   appId?: string;               // qq
   accountId?: string;           // weixin
+  replyCount?: number;          // 连发条数（v2.5.5 跟随网站选择，服务端回显）
   contacts?: Array<{ userId?: string; key?: string; peerType?: string; lastText?: string; msgCount?: number; count?: number; name?: string }>;
-  engine?: { personaReady: boolean; personaName: string; llmReady: boolean; llmModel: string; visionModel?: string };
+  engine?: { personaReady: boolean; personaName: string; llmReady: boolean; llmModel: string; visionModel?: string; replyCount?: number };
 }
 
 export interface ImOpResult { ok: boolean; msg: string }
@@ -91,6 +95,22 @@ export async function imChannelSend(kind: ImChannelKind, text: string, to?: stri
   if (targetType) extra.targetType = targetType;
   if (kind === 'wecom') extra.chatId = to;
   return imChannelOp(kind, 'send', extra);
+}
+
+/** 企微专用：查服务器出口 IP（填企微后台「企业可信IP」用，op:egress-ip） */
+export async function fetchWecomEgressIp(): Promise<string | null> {
+  try {
+    const res = await fetch(channelUrl('wecom'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ op: 'egress-ip' }),
+      signal: AbortSignal.timeout(12_000),
+    });
+    const j = (await res.json().catch(() => null)) as { ok?: boolean; ip?: string } | null;
+    return j?.ok && j.ip ? j.ip : null;
+  } catch {
+    return null;
+  }
 }
 
 /** 三通道状态一次拉齐（并行；设置页/AI 工具用） */

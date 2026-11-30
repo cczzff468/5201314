@@ -47,6 +47,7 @@ export interface EngineSnapshot {
   llmReady: boolean;              // LLM 配置是否齐
   llmModel: string;
   visionModel: string;            // 识图模型名（没配置时空串——收图时改用主聊天模型试）
+  replyCount?: number;            // 连发条数（v2.5.5 跟随网站选择；没同步过 = 默认 8）
 }
 
 // ---------------- 人设/LLM 配置（60s 缓存，与 im-gateway loadConfig 同节奏） ----
@@ -83,8 +84,8 @@ function loadCfg(force = false): typeof cfgCache {
   return cfgCache;
 }
 
-/** 引擎快照（状态接口用） */
-export function engineSnapshot(): EngineSnapshot {
+/** 引擎快照（状态接口用；channel 带上时顺带报该通道的连发条数，v2.5.5 跟随网站选择） */
+export function engineSnapshot(channel?: Channel): EngineSnapshot & { replyCount?: number } {
   const c = loadCfg();
   return {
     personaReady: Boolean(c?.system),
@@ -92,6 +93,7 @@ export function engineSnapshot(): EngineSnapshot {
     llmReady: Boolean(c?.llm),
     llmModel: c?.llm?.model || '',
     visionModel: c?.vision?.model || '',
+    ...(channel ? { replyCount: getChannelReplyCount(channel) } : {}),
   };
 }
 
@@ -103,7 +105,10 @@ interface HistMsg { role: 'user' | 'assistant'; content: string; ts: number }
 type HistFile = Record<string, Record<string, HistMsg[]>>;
 
 const HIST_FILE = join(GW_DIR, 'local-channel-history.json');
-const HIST_MAX_PER_PEER = 40;
+/** 每 peer 历史上限：v2.5.5 40 → 400——机主反馈「真机聊的记录有时在网页上不显示」：
+ *  AI 一轮连发 5~8 条，40 条只够五六轮，网页后台标签被浏览器限流（15s 轮询退化为分钟级）
+ *  或网页关着的那段时间一长，超出的消息被裁掉且永不补回。400 条 ≈ 几十轮，够回填 */
+const HIST_MAX_PER_PEER = 400;
 
 function loadHist(): HistFile {
   try {
@@ -164,6 +169,79 @@ export function clearHistory(channel: Channel, peer?: string): void {
   if (peer) delete h[channel][peer];
   else delete h[channel];
   saveHist(h);
+}
+
+// ---------------- 连发条数（跟随网站选择，v2.5.5） ----------------
+
+/** 连发条数档位（与网站 REPLY_COUNT_OPTIONS 同表：1/3/5/8/15/20/25/30，超出夹到最近档位） */
+const REPLY_COUNT_STEPS = [1, 3, 5, 8, 15, 20, 25, 30];
+const REPLY_COUNT_DEFAULT = 8;
+
+const SETTINGS_FILE = join(GW_DIR, 'local-channel-settings.json');
+
+interface ChannelSettings { replyCount?: Partial<Record<Channel, number>> }
+
+function clampReplyCount(n: unknown): number {
+  const v = Math.floor(Number(n));
+  if (!Number.isFinite(v) || v <= 1) return 1;
+  let best = REPLY_COUNT_STEPS[0];
+  for (const s of REPLY_COUNT_STEPS) if (Math.abs(s - v) < Math.abs(best - v)) best = s;
+  return best;
+}
+
+function loadSettings(): ChannelSettings {
+  try {
+    return JSON.parse(readFileSync(SETTINGS_FILE, 'utf8')) as ChannelSettings;
+  } catch {
+    return {};
+  }
+}
+
+/** 网站同步过来的「回复条数」落到本通道（服务 op:reply-count 调用；持久化 local-channel-settings.json） */
+export function setChannelReplyCount(channel: Channel, n: number): void {
+  const s = loadSettings();
+  if (!s.replyCount) s.replyCount = {};
+  s.replyCount[channel] = clampReplyCount(n);
+  try {
+    writeFileSync(SETTINGS_FILE, JSON.stringify(s));
+  } catch { /* 磁盘异常不拦 */ }
+}
+
+/** 本通道当前连发条数（没同步过 = 默认 8 条，与网站默认一致） */
+export function getChannelReplyCount(channel: Channel): number {
+  const s = loadSettings();
+  const v = s.replyCount?.[channel];
+  return typeof v === 'number' && REPLY_COUNT_STEPS.includes(v) ? v : REPLY_COUNT_DEFAULT;
+}
+
+// ---------------- 连发条数指令块（跟随档位） ----------------
+
+/** 人设里嵌死的静态连发块（网站 v24 定调「至少 3 条/无上限」——v2.5.5 改成跟随档位后作废）：
+ *  从【连发短消息】起，到该块结尾句「再发一遍。」整段剥掉，换成本函数调用方按档位拼的新块 */
+const STATIC_BURST_RE = /\n*【连发短消息】[\s\S]*?再发一遍。\n*/g;
+
+/** 按档位生成设备侧连发指令块（与网站 buildReplyCountPrompt 同口径：目标 min~N、尽量发够、
+ *  没话说可少发不硬凑；1 条 = 单条模式） */
+function deviceBurstPrompt(n: number): string {
+  if (n <= 1) {
+    return [
+      '【连发短消息·单条模式】本次只发一条完整消息：把想说的话一次性说完（可以是一两句话），不要拆成多条、不要一句一句连发。消息内部不要换行。',
+    ].join('\n');
+  }
+  const min = Math.min(3, n);
+  return [
+    '【连发短消息】本次回复模仿真人在手机上聊天：把想说的话拆成一条一条的短消息连发出来，一句一条、话题往前滚。',
+    `本次目标发 ${min}~${n} 条：能自然展开就往 ${n} 条靠拢、尽量发够；正常至少 ${min} 条起步——先回应TA刚说的话 → 再补充你的想法或近况 → 再追问或抛个新话题；只发一两条就停是不合格的（除非这轮真的没话说了）。`,
+    '没话说可以少发：这轮真的没话说了（话题聊尽、只剩简单回应）时，可以少发几条、自然收尾，不要硬凑条数——宁可自然少发，也不为凑数发空话、废话、重复的话或「嗯/哦/在」这类敷衍短句。',
+    '每条消息只写一句简短、口语化的话，单独占一行；消息内部不要换行，不要加序号、项目符号或任何分隔标记（方括号系统标记是操作指令，按对应功能块的说明输出，不受这条限制）。',
+    '多条消息之间要有递进：像真人连发那样把话题往前推，不要原地重复、不要车轱辘话；不允许把同一句话换个说法再发一遍。',
+  ].join('\n');
+}
+
+/** 人设 system + 按档位的连发块（静态旧块先剥掉防新旧两块打架） */
+function systemWithBurst(system: string, n: number): string {
+  const base = system.replace(STATIC_BURST_RE, '\n\n').trim();
+  return (base ? base + '\n\n' : '') + deviceBurstPrompt(n);
 }
 
 // ---------------- LLM 直调 ----------------
@@ -276,8 +354,8 @@ export interface ReplyOutcome {
 
 /**
  * 收到用户消息 → 生成回复连发条目。
- * 行为对齐 im-gateway：system（人设）+ 历史 + 用户消息 → LLM → 按行拆条
- * （上限 8 条），并写入历史。LLM 失败时 replies 为空（调用方决定是否兜底）。
+ * 行为对齐 im-gateway：system（人设 + 按档位连发块）+ 历史 + 用户消息 → LLM → 按行拆条
+ * （上限 = 网站选择的回复条数，v2.5.5），并写入历史。LLM 失败时 replies 为空（调用方决定是否兜底）。
  */
 export async function genReplies(channel: Channel, peer: string, userText: string): Promise<ReplyOutcome> {
   const clean = String(userText || '').trim();
@@ -290,15 +368,25 @@ export async function genReplies(channel: Channel, peer: string, userText: strin
   try {
     const history = readHistory(channel, peer).slice(-24).map((m) => ({ role: m.role, content: m.content }));
     // 最后一条 history 即刚 append 的用户消息，无需重复拼
+    // v2.5.5 连发条数跟随网站选择（机主令「真机上的回复条数跟随网页选择的回复条数」）：
+    // system 换成「按档位生成的连发块」版（人设里嵌死的静态块先剥掉），切分上限 = 档位 N
+    const rc = getChannelReplyCount(channel);
     const out = await llmChat([
-      { role: 'system', content: c.system },
+      { role: 'system', content: systemWithBurst(c.system, rc) },
       ...history,
     ]);
+    if (rc <= 1) {
+      // 单条模式：整段一次发完（与网站「选 1 = 一整条」同口径）
+      const single = renderStickerTags(out.split('\n').map((l) => l.trim()).filter(Boolean).join(' '));
+      const final = single ? [single] : [renderStickerTags(out)].filter(Boolean);
+      for (const r of final) appendHistory(channel, peer, 'assistant', r);
+      return { ok: true, replies: final };
+    }
     const replies = out
       .split('\n')
       .map((line) => renderStickerTags(line.trim()))
       .filter((line) => line.length > 0)
-      .slice(0, 8);
+      .slice(0, rc);
     const final = replies.length > 0 ? replies : [renderStickerTags(out)].filter(Boolean);
     for (const r of final) appendHistory(channel, peer, 'assistant', r);
     return { ok: true, replies: final };

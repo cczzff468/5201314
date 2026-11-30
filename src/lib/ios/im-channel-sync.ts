@@ -15,11 +15,14 @@
  * 实现形态（对齐 cloud-history-sync 的常驻模式：PhoneShell 副作用引入一次，模块级单例）：
  * - 每 15s 拉一次三个 MCP 通道服务（im-weixin-mcp :3120 / im-qqbot-mcp :3130 /
  *   im-wecom :3140）的全量分桶历史（op:channel-history，本地文件读取，零成本）；
+ *   同时把绑定角色会话的「回复条数」档位推给通道（op:reply-count，值变才推）——
+ *   v2.5.5 机主令「真机上的回复条数跟随网页选择的回复条数」；
  * - 微信 + 企微历史 → 合进网站微信聊天界面的「微信绑定角色」线程（wx-chat-msgs:{id}）；
  * - QQ 历史 → 合进网站 QQ 聊天界面的「QQ 绑定角色」线程（qq-chat-msgs:{id}）；
  * - 没绑定角色时跳过拉取（历史留在服务端文件里不丢，绑了角色下一轮自动补上）；
  * - 去重：确定性 id（imch-{通道}-{ts}-{u|a}-{hash}）重复拉取不重复入列；
- *   me 角色近重复防护（±150s 同内容只入一次——防网关与通道双消费同一条）；
+ *   me 跨来源近重复防护（±75s 同内容且对方来自其它来源——防网关与通道双消费同一条；
+ *   同来源真实重发不过滤，v2.5.5 修复真机记录有时不显示）；
  * - 合并后广播 chat-stream-sysline 事件：聊天页开着时实时上屏；
  * - 回前台立即补拉一轮（切回来马上看到真机上的新聊天记录，不等 15s）。
  *
@@ -104,7 +107,11 @@ interface ThreadMsg {
  * 算增量并入列（只读 cur，不动它）：
  * - 时间戳归一非递减（v2.4.46 口径：列表顺序即真实收发序，平局/回退 +1ms 顺位拉开）；
  * - 确定性 id `imch-{ch}-{ts}-{u|a}-{hash}`：同一通道记录重复拉取不重复入列；
- * - me 近重复防护（±150s 同内容只入一次，对齐 wxcloud v10 口径——防网关与通道双消费）。
+ * - me 近重复防护【v2.5.5 收窄】：只对「另一条同内容记录来自其它来源（非 imch- 前缀）」的
+ *   情况做跨路径去重（旧内置网关/云端同步与本通道双消费同一条），窗口 ±150s 收窄到 ±75s；
+ *   同来源（同为 imch-）的同内容重复是真机上的真实重发（真人「嗯」「好」连发很常见）——
+ *   保留不过滤，修复机主反馈「真机聊的记录有时在网页上不显示」。ts 相同的真重复由
+ *   确定性 id 天然去重。
  */
 function diffInto(cur: ThreadMsg[], items: FlatItem[]): ThreadMsg[] {
   const seen = new Set(cur.map((m) => m.id));
@@ -116,12 +123,30 @@ function diffInto(cur: ThreadMsg[], items: FlatItem[]): ThreadMsg[] {
     prevTs = ts;
     const id = `imch-${it.ch}-${ts}-${it.role === 'me' ? 'u' : 'a'}-${hashContent(it.content)}`;
     if (seen.has(id)) continue;
-    if (it.role === 'me' && cur.some((x) => x.role === 'me' && Math.abs((x.time ?? 0) - ts) < 150_000 && x.content === it.content)) continue;
+    if (
+      it.role === 'me' &&
+      cur.some((x) => x.role === 'me' && Math.abs((x.time ?? 0) - ts) < 75_000 && x.content === it.content && !x.id.startsWith('imch-'))
+    ) continue;
     seen.add(id);
     add.push({ id, role: it.role, content: it.content.slice(0, 2000), time: ts });
   }
   if (add.length) add.sort((a, b) => a.time - b.time);
   return add;
+}
+
+// ---------------- 回复条数跟随网站选择（v2.5.5） ----------------
+
+/** 已推送过的档位（值变了才重推；推送失败置 undefined 下一轮重试） */
+const pushedReplyCount: Partial<Record<'weixin' | 'qq' | 'wecom', number>> = {};
+
+async function pushReplyCount(
+  chanMod: typeof import('./im-channels'),
+  kind: 'weixin' | 'qq' | 'wecom',
+  n: number,
+): Promise<void> {
+  if (pushedReplyCount[kind] === n) return; // 没变：不重推
+  const r = await chanMod.imChannelOp(kind, 'reply-count', { n });
+  pushedReplyCount[kind] = r.ok ? n : undefined; // 失败：下一轮重试
 }
 
 // ---------------- 主循环 ----------------
@@ -130,15 +155,26 @@ async function tick(): Promise<void> {
   if (pulling) return;
   pulling = true;
   try {
-    const [wxMod, qqMod, chanMod] = await Promise.all([
+    const [wxMod, qqMod, chanMod, rcMod] = await Promise.all([
       import('./weixin-connect'),
       import('./qq-connect'),
       import('./im-channels'),
+      import('@/lib/reply-count'),
     ]);
     // 绑定角色：微信通道与企微通道共用「微信绑定角色」线程（机主规则：企微记录出现在微信界面）
     const wxTarget = wxMod.wxIlinkLoginSnapshot()?.boundContactId || '';
     const qqTarget = qqMod.qqBotLoginSnapshot()?.boundContactId || '';
-    // 没绑定任何角色：整体无事可做（历史留在服务端，绑了角色下一轮自动补全）
+
+    // v2.5.5 连发条数跟随网站选择（机主令「真机上的回复条数跟随网页选择的回复条数」）：
+    // 每轮把绑定角色会话的「回复条数」档位推给对应通道服务（没绑角色也推默认档——让通道
+    // 与网站默认保持一致；值变了才重推，失败下一轮重试）
+    const wxCount = wxTarget ? rcMod.getReplyCount(`wx:${wxTarget}`, rcMod.DEFAULT_REPLY_COUNT) : rcMod.DEFAULT_REPLY_COUNT;
+    const qqCount = qqTarget ? rcMod.getReplyCount(`qq:${qqTarget}`, rcMod.DEFAULT_REPLY_COUNT) : rcMod.DEFAULT_REPLY_COUNT;
+    await pushReplyCount(chanMod, 'weixin', wxCount);
+    await pushReplyCount(chanMod, 'wecom', wxCount); // 企微与微信共用微信绑定角色档位
+    await pushReplyCount(chanMod, 'qq', qqCount);
+
+    // 没绑定任何角色：历史留在服务端，绑了角色下一轮自动补全
     if (!wxTarget && !qqTarget) return;
 
     // 并行拉三通道（只拉有合并目标的那路，省请求）

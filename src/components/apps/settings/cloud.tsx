@@ -77,6 +77,7 @@ import { ensureLocalGatewayConfig } from '@/lib/ios/wx-cloud/supabase';
 // v2.5.0 MCP 三通道（真微信/真QQ/企微）：状态 + 启停 + 测试发送
 import {
   fetchAllImChannels,
+  fetchWecomEgressIp,
   imChannelOp,
   imChannelSend,
   IM_CHANNELS,
@@ -331,8 +332,12 @@ export function AutoEnsureGatewayEffect({ dep }: { dep: boolean }) {
  *   配置来自本机 local-config.json（不要求 Supabase 凭证）；
  * - 微信（weixin-mcp，:3120）：官方 ClawBot API；扫码登录在浮层完成，登录成功自动接入本通道；
  * - QQ（qqbot-mcp，:3130）：QQ 官方机器人 OpenAPI（q.qq.com 创建机器人拿 AppID/Secret）；
- * - 企业微信（im-wecom，:3140）：官方智能机器人 SDK WebSocket 长连接（企微后台创建
- *   智能机器人拿 Bot ID/Secret；免公网回调、免企业认证）。
+ * - 企业微信（im-wecom，:3140）：企微「自建应用」回调模式（v2.5.5 机主令图定调）：企微后台
+ *   建自建应用填 5 项凭证（企业ID/AgentId/Secret/Token/EncodingAESKey）+ 回调URL +
+ *   企业可信IP，大号微信扫「微信插件」二维码即可在微信里聊。
+ *
+ * 回复条数：真机各通道跟随网站对应会话选择的「回复条数」（v2.5.5，im-channel-sync
+ * 每轮推送档位；AI 主动发消息同样按档位拆条转发到真机）。
  *
  * 回复人设：四通道共用同一份（各服务端 _shared/reply-engine 读
  * im-gateway/local-config.json），换人设一处生效。模型：聊天用「API 设置」的模型，
@@ -365,14 +370,25 @@ export function ClawBoxPage({ onBack, onOpenDoc }: { onBack: () => void; onOpenD
   const [qqAppId, setQqAppId] = useState('');
   const [qqSecret, setQqSecret] = useState('');
   const [qqShowSecret, setQqShowSecret] = useState(false);
-  const [wecomBotId, setWecomBotId] = useState('');
+  // v2.5.5 企微改「自建应用」接入（机主令）：5 项凭证（企业ID/AgentId/Secret/Token/EncodingAESKey）
+  const [wecomCorpId, setWecomCorpId] = useState('');
+  const [wecomAgentId, setWecomAgentId] = useState('');
   const [wecomSecret, setWecomSecret] = useState('');
+  const [wecomToken, setWecomToken] = useState('');
+  const [wecomAesKey, setWecomAesKey] = useState('');
   const [wecomShowSecret, setWecomShowSecret] = useState(false);
+  /** 服务器出口 IP（填企微后台「企业可信IP」用；卡片展开且服务在跑时自动拉一次） */
+  const [wecomEgressIp, setWecomEgressIp] = useState<string | null>(null);
+  const wecomEgressTried = useRef(false);
   // 凭证回填标记（状态拉到已有凭证时回填一次，方便用户改）
   const credBackfilled = useRef(false);
   // —— 测试发送草稿（每通道一个） ——
   const [testDraft, setTestDraft] = useState<Record<string, string>>({});
   const [sending, setSending] = useState(false);
+
+  // v2.5.5 企微回调 URL（用户浏览器正在访问的公网地址 + 网关端口参数，企微后台「接收消息→
+  // 设置API接收」的 URL 就填它——企微服务器公网可达，保存时会来敲我们的门验 echostr）
+  const wecomCallbackUrl = typeof window !== 'undefined' ? `${window.location.origin}/api/im-wecom?XTransformPort=3140` : '';
 
   // 拉三通道状态 + 回填已存凭证（页面打开即拉；凭证回填一次）
   useEffect(() => {
@@ -386,7 +402,9 @@ export function ClawBoxPage({ onBack, onOpenDoc }: { onBack: () => void; onOpenD
         // eslint-disable-next-line react-hooks/set-state-in-effect -- 状态拉取后的一次性回填（store → 草稿）
         if (all.qq?.appId) setQqAppId(all.qq.appId);
         // eslint-disable-next-line react-hooks/set-state-in-effect
-        if (all.wecom?.botId) setWecomBotId(all.wecom.botId);
+        if (all.wecom?.corpId) setWecomCorpId(all.wecom.corpId);
+        // eslint-disable-next-line react-hooks/set-state-in-effect
+        if (all.wecom?.agentId) setWecomAgentId(all.wecom.agentId);
       }
     };
     void pull();
@@ -396,6 +414,17 @@ export function ClawBoxPage({ onBack, onOpenDoc }: { onBack: () => void; onOpenD
       window.clearInterval(timer);
     };
   }, []);
+
+  // v2.5.5 企微自建应用：服务器出口 IP 自动拉一次（填企微后台「企业可信IP」用；
+  // 通道服务在跑就拉一次，失败不再重试——手动点「重新获取」可再拉）
+  useEffect(() => {
+    if (wecomEgressTried.current) return;
+    if (!chStatus.wecom) return; // 服务没起：拉不到
+    wecomEgressTried.current = true;
+    void fetchWecomEgressIp().then((ip) => {
+      if (ip) setWecomEgressIp(ip);
+    });
+  }, [chStatus.wecom]);
 
   // —— 内置网关：状态轮询 + 掉线自愈（v2.5.0 无条件轮询——本地模式不依赖部署状态） ——
   const gwLastEnsureRef = useRef(0);
@@ -469,6 +498,8 @@ export function ClawBoxPage({ onBack, onOpenDoc }: { onBack: () => void; onOpenD
     // v2.5.2 凭证有误优先于一切（认证失败已停自动重试——重新填凭证才能恢复）
     if (st.authFailed) return { tone: 'err', text: '凭证有误' };
     const online = kind === 'wecom' ? st.authed : kind === 'qq' ? Boolean(st.running && st.gatewayReady) : Boolean(st.running);
+    // v2.5.5 企微自建应用：凭证验真通过但企微后台回调 URL 还没配通 → 「待配回调」
+    if (kind === 'wecom' && online && !st.callbackOk) return { tone: 'err', text: '待配回调' };
     if (online && st.lastError) return { tone: 'err', text: '在线（有异常）' };
     if (online) return { tone: 'ok', text: '在线' };
     if (st.lastError) return { tone: 'err', text: '异常' };
@@ -625,23 +656,34 @@ export function ClawBoxPage({ onBack, onOpenDoc }: { onBack: () => void; onOpenD
           </button>
         </ChannelCapsule>
 
-        {/* ============ 企业微信（蓝色胶囊） ============ */}
+        {/* ============ 企业微信（v2.5.5 自建应用接入，蓝色胶囊） ============ */}
         <ChannelCapsule
           testid="im-wecom-fold"
           icon={<Cloud className="h-[18px] w-[18px]" strokeWidth={2.1} aria-hidden="true" />}
           title="企业微信"
-          hint="企微后台创建智能机器人，填 Bot ID / Secret"
+          hint="企微后台建自建应用，填 5 项凭证（大号微信也能聊）"
           badge={channelBadge('wecom')}
         >
+          {/* 5 项凭证（企业ID / AgentId / Secret / Token / EncodingAESKey） */}
           <div className="space-y-2">
             <div>
-              <FieldLabel>Bot ID</FieldLabel>
+              <FieldLabel>企业 ID（CorpID）</FieldLabel>
               <Input
-                value={wecomBotId}
-                onChange={(e) => setWecomBotId(e.target.value)}
-                placeholder="企微后台 → 智能机器人"
+                value={wecomCorpId}
+                onChange={(e) => setWecomCorpId(e.target.value)}
+                placeholder="企微后台「我的企业」页最底下"
                 className={CLOUD_INPUT_CLS}
-                data-testid="im-wecom-botid"
+                data-testid="im-wecom-corpid"
+              />
+            </div>
+            <div>
+              <FieldLabel>AgentId</FieldLabel>
+              <Input
+                value={wecomAgentId}
+                onChange={(e) => setWecomAgentId(e.target.value)}
+                placeholder="应用详情页"
+                className={CLOUD_INPUT_CLS}
+                data-testid="im-wecom-agentid"
               />
             </div>
             <div>
@@ -651,7 +693,7 @@ export function ClawBoxPage({ onBack, onOpenDoc }: { onBack: () => void; onOpenD
                   type={wecomShowSecret ? 'text' : 'password'}
                   value={wecomSecret}
                   onChange={(e) => setWecomSecret(e.target.value)}
-                  placeholder="机器人密钥"
+                  placeholder="应用详情页点「查看」获取"
                   className={CLOUD_INPUT_CLS + ' pr-10'}
                   data-testid="im-wecom-secret"
                 />
@@ -660,21 +702,95 @@ export function ClawBoxPage({ onBack, onOpenDoc }: { onBack: () => void; onOpenD
                 </button>
               </div>
             </div>
+            <div>
+              <FieldLabel>Token</FieldLabel>
+              <Input
+                value={wecomToken}
+                onChange={(e) => setWecomToken(e.target.value)}
+                placeholder="应用详情页 → 接收消息 → 设置API接收 → 随机获取"
+                className={CLOUD_INPUT_CLS}
+                data-testid="im-wecom-token"
+              />
+            </div>
+            <div>
+              <FieldLabel>EncodingAESKey</FieldLabel>
+              <Input
+                value={wecomAesKey}
+                onChange={(e) => setWecomAesKey(e.target.value)}
+                placeholder="同一页点「随机获取」（43 位）"
+                className={CLOUD_INPUT_CLS}
+                data-testid="im-wecom-aeskey"
+              />
+            </div>
           </div>
           <ChannelActions
             kind="wecom"
             status={chStatus.wecom}
             busy={chBusy === 'wecom'}
             onOp={runChannelOp}
-            startExtra={{ botId: wecomBotId, secret: wecomSecret }}
-            startDisabled={!wecomBotId.trim() || !wecomSecret.trim()}
-            startHint="先填 Bot ID 和 Secret 再连接"
+            startExtra={{ corpId: wecomCorpId, agentId: wecomAgentId, secret: wecomSecret, token: wecomToken, aesKey: wecomAesKey }}
+            startDisabled={!wecomCorpId.trim() || !wecomAgentId.trim() || !wecomSecret.trim() || !wecomToken.trim() || !wecomAesKey.trim()}
+            startHint="5 项凭证都要填（企业ID / AgentId / Secret / Token / EncodingAESKey）"
             onTestText={setTestDraft}
             testDrafts={testDraft}
             sending={sending}
             setSending={setSending}
             onResult={setResultDialog}
           />
+          {/* 启动后的两步配置：回调 URL（企微后台「接收消息→设置API接收」填）+ 企业可信IP */}
+          {(chStatus.wecom?.running || chStatus.wecom?.authed) && (
+            <div className="space-y-2 rounded-[14px] bg-[#1B6DEF]/[0.05] px-3 py-2.5 text-[12px] leading-relaxed text-zinc-600">
+              <div>
+                <span className="text-zinc-500">① 企微后台「接收消息 → 设置 API 接收」URL 填：</span>
+                <button
+                  type="button"
+                  data-testid="im-wecom-callback-copy"
+                  onClick={() => {
+                    void navigator.clipboard.writeText(wecomCallbackUrl).then(
+                      () => showToast('回调 URL 已复制'),
+                      () => showToast('复制失败，长按手动复制'),
+                    );
+                  }}
+                  className="mt-1 flex w-full items-center gap-1.5 rounded-full bg-white px-3 py-1.5 text-left text-[11.5px] text-[#1B6DEF] ring-1 ring-[#2E7CF6]/15 transition active:scale-[0.99]"
+                >
+                  <span className="min-w-0 flex-1 truncate">{wecomCallbackUrl}</span>
+                  <ClipboardList className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                </button>
+                <span className="text-zinc-400">Token / EncodingAESKey 与上面填的一致，填完点保存（保存成功 = 回调配通）</span>
+              </div>
+              <div>
+                <span className="text-zinc-500">② 企微后台「企业可信 IP」填：</span>
+                <button
+                  type="button"
+                  data-testid="im-wecom-ip-copy"
+                  onClick={() => {
+                    void navigator.clipboard.writeText(wecomEgressIp || '').then(
+                      () => showToast('IP 已复制'),
+                      () => showToast('复制失败，长按手动复制'),
+                    );
+                  }}
+                  disabled={!wecomEgressIp}
+                  className="ml-1 inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1 text-[11.5px] font-medium text-[#1B6DEF] ring-1 ring-[#2E7CF6]/15 transition active:scale-[0.97] disabled:opacity-40"
+                >
+                  {wecomEgressIp ?? '获取中…'}
+                  <ClipboardList className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+                {!wecomEgressIp && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      wecomEgressTried.current = true;
+                      void fetchWecomEgressIp().then((ip) => setWecomEgressIp(ip));
+                    }}
+                    className="ml-1 text-[11.5px] font-medium text-[#1B6DEF] underline underline-offset-2"
+                  >
+                    重新获取
+                  </button>
+                )}
+              </div>
+              <div className="text-zinc-400">③ 大号微信收消息：企微后台「我的企业 → 微信插件」用大号微信扫「邀请关注」二维码</div>
+            </div>
+          )}
         </ChannelCapsule>
       </div>
 
@@ -874,7 +990,7 @@ function ChannelActions({
       </div>
       {startDisabled && !running && <p className="text-[11px] text-amber-600">{startHint}</p>}
       {/* 统计行（v2.5.4：模型标签改「模型」——就是「API 设置」里配的模型，避免「大脑」引发误解；
-          识图是「识图模型」页配的专用模型，没配时收图用主模型试看） */}
+          识图是「识图模型」页配的专用模型，没配时收图用主模型试看；v2.5.5 加连发条数回显） */}
       {status && (
         <div className="rounded-[12px] bg-[#1B6DEF]/[0.05] px-3 py-2 text-[11px] leading-relaxed text-zinc-500">
           <span>已回 {status.replied} 条 · 收到 {status.msgCount} 条</span>
@@ -883,6 +999,12 @@ function ChannelActions({
               {' '}· 模型：{status.engine.llmReady ? status.engine.llmModel : '未配置（到 API 设置里配）'}
               {status.engine.llmReady && status.engine.visionModel ? ` · 识图：${status.engine.visionModel}` : ''}
             </span>
+          )}
+          {(status.replyCount ?? status.engine?.replyCount) && (
+            <span className="text-zinc-400"> · 连发：{status.replyCount ?? status.engine?.replyCount} 条/次（跟随聊天页设置）</span>
+          )}
+          {kind === 'wecom' && status.callbackOk && (
+            <span className="text-emerald-600"> · 回调已配通</span>
           )}
           {status.contacts && status.contacts.length > 0 && (
             <span className="text-zinc-400"> · 联系人 {status.contacts.length} 个</span>

@@ -53,7 +53,7 @@ import {
 } from 'weixin-mcp/dist/api.js';
 import { loadContacts, updateContactsFromMsgs, type Contact } from 'weixin-mcp/dist/contacts.js';
 import { downloadMedia } from 'weixin-mcp/dist/cdn.js';
-import { genReplies, noteOutgoing, engineSnapshot, readChannelHistory, describeImage } from '../_shared/reply-engine';
+import { genReplies, noteOutgoing, engineSnapshot, readChannelHistory, describeImage, setChannelReplyCount, getChannelReplyCount } from '../_shared/reply-engine';
 
 const PORT = 3120;
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -263,7 +263,8 @@ function statusJson() {
       .map((c) => ({ userId: c.userId, lastText: c.lastText, msgCount: c.msgCount }))
       .sort((a, b) => b.msgCount - a.msgCount)
       .slice(0, 50),
-    engine: engineSnapshot(),
+    engine: engineSnapshot('weixin'),
+    replyCount: getChannelReplyCount('weixin'),
   };
 }
 
@@ -340,6 +341,12 @@ const server = Bun.serve({
       case 'channel-history': {
         // v2.5.1 网站单向同步：真机微信上聊的记录合进网站的微信聊天界面（只拉不推）
         return Response.json({ ok: true, channel: 'weixin', history: readChannelHistory('weixin') }, { headers: CORS });
+      }
+      case 'reply-count': {
+        // v2.5.5 连发条数跟随网站选择（im-channel-sync 每轮推送绑定角色会话的档位）
+        const n = Math.max(1, Math.min(30, Math.floor(Number(body.n) || 8)));
+        setChannelReplyCount('weixin', n);
+        return Response.json({ ok: true, msg: `连发条数已设为 ${n} 条` }, { headers: CORS });
       }
       default:
         return Response.json({ ok: false, msg: '未知 op: ' + (op || '(空)') }, { status: 400, headers: CORS });

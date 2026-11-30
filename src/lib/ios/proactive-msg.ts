@@ -1194,9 +1194,12 @@ export async function deliverProactiveMsg(
   // v16 真机跟随（机主定调「主动发消息让他跟跟随网站里面设置的」）：该角色是真机微信/QQ
   // 的绑定联系人且云端已部署 → 同一份内容转发到真机（网关优先、云端函数兜底；静默
   // best-effort，失败不影响站内投递）。QQ 平台限每月 4 条，超限该次转发自然报错略过。
+  // v2.5.5（机主令「所有 AI 主动发消息的条数都跟随选择的回复条数」）：转发改用按档位
+  // 拆好的 finalTexts（与站内上屏同口径），不再发未拆条的原始长文本；转发链路见
+  // proactive-relay（MCP 三通道优先——不要求云端部署，通道在线就能送到真机）。
   if (app === 'wx' || app === 'qq') {
     try {
-      void import('./wx-cloud/proactive-relay').then((m) => m.relayProactiveToRealDevice(app as 'wx' | 'qq', cid, texts));
+      void import('./wx-cloud/proactive-relay').then((m) => m.relayProactiveToRealDevice(app as 'wx' | 'qq', cid, finalTexts));
     } catch {
       /* 动态导入失败静默 */
     }

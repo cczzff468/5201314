@@ -22,6 +22,7 @@
 import { wxCloudSnapshot } from './store';
 import { wxIlinkLoginSnapshot } from '../weixin-connect';
 import { qqBotLoginSnapshot } from '../qq-connect';
+import { fetchImChannelStatus, imChannelSend, type ImChannelKind } from '../im-channels';
 // v22 云端健康断路器：熔断冷却期云端兑底转发直接跳过（免烧注定失败的请求）
 import { cloudCooling } from './cloud-health';
 
@@ -35,13 +36,40 @@ export interface RelayResult {
   error?: string;
 }
 
-/** 该联系人是否是真机通道的绑定角色（= 真机上 TA 就是这个角色）+ 云端已部署 */
-function relayTargetReady(app: 'wx' | 'qq', contactId: string): boolean {
-  const st = wxCloudSnapshot();
-  if (st.platform !== 'supabase' || !(st.supabase?.deployedAt ?? 0)) return false;
+/** 该联系人是否是真机通道的绑定角色（= 真机上 TA 就是这个角色）。
+ *  v2.5.5：MCP 通道优先链路不再要求云端已部署（relayViaChannels 自查通道在线）——
+ *  云端部署只作为③云端函数兑底的前置（relayTargetReady 保留原语义）。 */
+function relayBound(app: 'wx' | 'qq', contactId: string): boolean {
   if (!contactId) return false;
   if (app === 'wx') return wxIlinkLoginSnapshot()?.boundContactId === contactId;
   return qqBotLoginSnapshot()?.boundContactId === contactId;
+}
+
+/** 该联系人是否是真机通道的绑定角色 + 云端已部署（③云端函数兑底的门槛，与旧版一致） */
+function relayTargetReady(app: 'wx' | 'qq', contactId: string): boolean {
+  const st = wxCloudSnapshot();
+  if (st.platform !== 'supabase' || !(st.supabase?.deployedAt ?? 0)) return false;
+  return relayBound(app, contactId);
+}
+
+/** ① MCP 三通道转发（v2.5.5 新增，不要求云端部署）：通道在线就逐条 imChannelSend
+ *  （服务端发给最近联系人 = 真机上的机主）；任一条成功即算送达 */
+async function relayViaChannels(app: 'wx' | 'qq', texts: string[]): Promise<RelayResult> {
+  const kind: ImChannelKind = app === 'wx' ? 'weixin' : 'qq';
+  try {
+    const st = await fetchImChannelStatus(kind);
+    const online = kind === 'qq' ? Boolean(st?.running && st.gatewayReady) : Boolean(st?.running);
+    if (!st || !online) return { ok: false, via: 'none', error: '通道未在线' };
+    let sent = 0;
+    for (const t of texts) {
+      const r = await imChannelSend(kind, t);
+      if (r.ok) sent++;
+    }
+    if (sent > 0) return { ok: true, via: 'gateway', sent };
+    return { ok: false, via: 'none', error: '通道发送失败' };
+  } catch (e) {
+    return { ok: false, via: 'none', error: e instanceof Error ? e.message : String(e) };
+  }
 }
 
 /** ① 网关转发：op=send-active（网关在线时用；服务器侧零用户配额） */
@@ -92,8 +120,16 @@ async function relayViaCloud(app: 'wx' | 'qq', texts: string[]): Promise<RelayRe
  */
 export async function relayProactiveToRealDevice(app: 'wx' | 'qq', contactId: string, texts: string[]): Promise<RelayResult | null> {
   try {
-    if (!texts.length || !relayTargetReady(app, contactId)) return null;
+    if (!texts.length || !relayBound(app, contactId)) return null;
     const list = texts.map((t) => String(t).slice(0, 800));
+    // ① MCP 三通道优先（v2.5.5）：通道在线就送到真机，不烧云端配额
+    const ch = await relayViaChannels(app, list);
+    if (ch.ok) {
+      console.log('[proactive-relay] 真机' + (app === 'wx' ? '微信' : 'QQ') + '主动转发成功（通道）：' + list.length + ' 条');
+      return ch;
+    }
+    // ② 旧网关 + ③ 云端函数兜底（云端已部署才有意义；零配额/停用语义同旧版）
+    if (!relayTargetReady(app, contactId)) return null;
     const gw = await relayViaGateway(app, list);
     if (gw.ok) {
       console.log('[proactive-relay] 真机' + (app === 'wx' ? '微信' : 'QQ') + '主动转发成功（网关）：' + list.length + ' 条');

@@ -212,6 +212,27 @@ export function ClawBotDocPage({ onBack }: { onBack: () => void }) {
           </p>
         </DocStep>
 
+        {/* ============ 第 5 步 · 连接企业微信（自建应用） ============ */}
+        <DocStep n={5} title="连接企业微信（大号微信也能聊）">
+          <p className="text-[13px] leading-relaxed text-zinc-600">
+            用<strong className="font-semibold">微信小号</strong>去 work.weixin.qq.com 注册一个企业（名字随便起、不用认证），
+            后台「应用管理 → 自建 → 创建应用」建一个应用，然后把 5 个东西填进控制台的企业微信卡片：
+          </p>
+          <ul className="space-y-1 pl-1 text-[12.5px] leading-relaxed text-zinc-600">
+            <li>· <strong className="font-semibold">企业 ID</strong>：后台「我的企业」页最底下</li>
+            <li>· <strong className="font-semibold">AgentId</strong> / <strong className="font-semibold">Secret</strong>：应用详情页</li>
+            <li>· <strong className="font-semibold">Token</strong> / <strong className="font-semibold">EncodingAESKey</strong>：应用详情页 → 接收消息 → 设置 API 接收 → 点「随机获取」</li>
+          </ul>
+          <p className="text-[13px] leading-relaxed text-zinc-600">
+            点「启动」后，把卡片里的<strong className="font-semibold">回调 URL</strong> 和<strong className="font-semibold">可信 IP</strong>
+            抄回企微后台（URL 填在同一个「设置 API 接收」页；IP 填在「企业可信 IP」），点保存就通了。
+          </p>
+          <p className="text-[11.5px] leading-relaxed text-zinc-400">
+            想在常用大号微信里聊：企微后台「我的企业 → 微信插件」用大号微信扫「邀请关注」二维码，
+            之后 TA 的消息直接出现在你大号微信里。
+          </p>
+        </DocStep>
+
         {/* ============ 常见问题 ============ */}
         <section className="space-y-2">
           <div className="flex items-center gap-2.5 px-1">
