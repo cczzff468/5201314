@@ -1581,11 +1581,14 @@ async function sendWxText(cfg, toUserId, contextToken, text) {
 /** 微信：处理一条来消息，返回是否成功回复。
  *  v4：①LLM 失败重试一次（原来一次失败消息就被静默丢弃，主人看到「ai不回信息」）；
  *  ②出站文本经 sanitizeWxOutText 净化（大表情标记→经典表情代码/剥除）；
- *  ③失败原因记入 WX_MSG_ERR（心跳/ping 可见——原来逐条失败完全不可见，无法排查） */
+ *  ③失败原因记入 WX_MSG_ERR（心跳/ping 可见——原来逐条失败完全不可见，无法排查）；
+ *  v2.5.9 ④自发消息过滤加保险——iLink 更新流会回显自己发出的消息（from 含 @im.bot 后缀，
+ *  与 botId 可能不相等，官方 weixin-mcp 同款过滤），不滤掉会被当成对方来信记成 user
+ *  （网页上看起来像「AI 替机主发消息」的根因） */
 async function handleWxMsg(cfg, msg) {
   var text = extractText(msg);
   if (!text || !msg.from_user_id || !msg.context_token) return false;
-  if (msg.from_user_id === cfg.wechat.botId) return false;
+  if (msg.from_user_id === cfg.wechat.botId || String(msg.from_user_id).indexOf('@im.bot') >= 0) return false;
   // v2.4.46 消息排序根修（机主令「按发送时间戳排序」）：对方这条消息的【接收时刻】——
   // 历史落库用它，不再用整轮回完后的 Date.now()（旧版用户消息与全部回复段共享轮末同一毫秒，
   // 网站拉取后同秒平局全靠数组顺序兑底，稍一重排就乱序）。
@@ -2531,6 +2534,13 @@ async function cloudSendActive(cfg, channel, texts) {
         if (!sent) return { ok: false, sent: 0, error: ('微信主动发送失败：' + String(we && we.message)).slice(0, 140) };
         break;
       }
+    }
+    // v2.5.9 主动消息入历史（机主令「AI 替我发信息」根修）：与 QQ 分支同构——旧版只发不记，
+    // 主动消息从不在历史里以 assistant 出现；自发回显被误记 user 已由 handleWxMsg 过滤堵住。
+    if (sent > 0) {
+      var wxAct = { id: 'wa-' + Date.now(), role: 'assistant', content: ('[主动] ' + list.join(' ')).slice(0, 500), ts: Date.now() };
+      HIST_WX = (HIST_WX || []).concat([wxAct]).slice(-WX_HIST_MAX);
+      localHistPost('wx', [wxAct]);
     }
     return { ok: true, sent: sent };
   }

@@ -28,7 +28,6 @@ import { VoicePage } from './settings/voice';
 import { FontPage } from './settings/fonts';
 import { PromptEntriesPage } from './settings/prompts';
 import { ClawBoxPage } from './settings/cloud';
-import { ClawBotDocPage } from './settings/clawbot-doc';
 
 // 桶导出：各域子模块的具名导出（组件/类型/常量）统一从本入口对外再导出
 export * from './settings/shared';
@@ -115,8 +114,10 @@ export default function SettingsApp() {
         {page === 'notification' && <NotificationPage onBack={() => setPage('root')} />}
         {page === 'wallpaper' && <WallpaperPage onBack={() => setPage('root')} />}
         {page === 'api' && <ApiPage onBack={() => setPage('root')} />}
-        {page === 'cloud' && <ClawBoxPage onBack={() => setPage('root')} onOpenDoc={() => setPage('userdoc')} />}
-        {page === 'userdoc' && <ClawBotDocPage onBack={() => setPage('cloud')} />}
+        {/* v2.5.9 ClawBot 页双 tab 改版（机主令「两个 tab，毛玻璃胶囊，在底部」）：文档内嵌
+            「文档」tab（ClawBoxPage 内部管理 tab 状态），userdoc 独立路由已删（'userdoc' 联合
+            成员保留兼容 pendingSettingsPage 白名单，无写入方） */}
+        {page === 'cloud' && <ClawBoxPage onBack={() => setPage('root')} />}
         {page === 'vision' && <VisionPage onBack={() => setPage('root')} />}
         {page === 'imggen' && <ImageGenPage onBack={() => setPage('root')} />}
         {page === 'voice' && <VoicePage onBack={() => setPage('root')} />}

@@ -4294,3 +4294,26 @@ Stage Summary:
 - QQ/WX 表情图交错发送（不再等全部文字发完）；「继续聊」硬补段三处删除；网页删除真机记录永久生效（sync-deleted 对账登记）
 - ClawBot 启动按钮+自动回复开关删除（服务常驻+自动回复常开）；接入QQ页介绍卡上移
 - 关键文件：im-channels.ts、cloud.tsx、clawbot-doc.tsx、im-channel-sync.ts、sync-deleted.ts（新）、weixin-connect.ts、qq-connect.ts、phone-tools.ts、_shared/im-img.ts（新）、_shared/reply-engine.ts、im-weixin-mcp/index.ts、im-qqbot-mcp/index.ts、im-gateway/index.ts、wx-cloud/sources.ts、qq-app/connect.tsx、root-page.tsx、im-channels-keeper.sh
+
+---
+
+Task ID: 14
+Agent: 主控 Agent（Z.ai Code）
+Task: v2.5.9 机主新一轮八令——①ClawBot 界面改双 tab（毛玻璃胶囊、底部悬浮）②未读已读「没打开还显示已读」根修 ③iOS/液态主题输入区毛玻璃背景条根修（按钮独立胶囊悬浮，全界面排查）④iOS 主题气泡七彩化（QQ 七彩同机制、iOS 色板）⑤「AI 替我发消息」根修 ⑥表情包自定义放开限制 ⑦微信登录过期自动提醒 ⑧推送 GitHub
+
+Work Log:
+- 【①ClawBot 双 tab（子任务 2-b）】cloud.tsx ClawBoxPage 重构为双 tab：'通道'（状态总览卡——蓝渐变卡带微信/QQ 徽标胶囊 + 两张通道卡）与'文档'（clawbot-doc.tsx 新导出 ClawBotDocContent 内嵌，文档按钮改走 onGoChannels 切 tab）；底部 fixed 悬浮毛玻璃胶囊 tab 栏（bg-white/[0.72] + backdrop-blur-2xl + 内高光 + 蓝调弥散影，ios-glass 语言，「通道」蓝渐变选中胶囊/「文档」灰字，data-testid=clawbot-tab-chan/doc）；settings.tsx 删 onOpenDoc/userdoc 路由；全部轮询/徽标/弹窗/扫码浮层逻辑原样保留
+- 【②未读已读根修】根因有三：a) 三处同步合并（im-channel-sync diffInto / weixin-connect wxcloud- / qq-connect 网关 id）落库 peer 消息不带 unread——没打开也显示「已读」；b) 站内聊天页只有「我发消息才转已读」（markPeerRead），看了不回永远「未读」。修法：三处合并 peer 消息全部带 unread:true；wx/qq 聊天页新增「看了就算已读」effect——页面挂载 + document 可见时 peer 未读全部转已读（visibilitychange 跟随，回话转已读旧行为保留）。E2E 实证：IDB 手工标 em1/em5 unread=true → 打开聊天 → 显示「已读」（effect 生效）
+- 【③输入区背景条根修（wx+qq，iOS+液态）】机主令「按钮排下面的毛玻璃背景条去掉，按钮像一个个独立胶囊悬浮在聊天内容上（灵动岛质感）+全界面排查」：两聊天页输入容器（wx-inputbar/qq-inputbar）iOS 与液态主题统一改 absolute inset-x-0 bottom-0 悬浮（父容器全透明，消息从背后穿行；小窗 float 模式保持原样）；iOS 主题按钮全部换 ios-glass-chip 毛玻璃胶囊（语音/表情/加号独立圆钮 + 输入框 rounded-full 胶囊；QQ 六工具钮各自独立 ios-glass-chip 圆钮）；液态保持 lg-chip/lg-input；消息列表让位 pb-[132px]（wx）/pb-[186px]（qq）；顶栏全界面排查——iOS 主题整条毛玻璃顶栏同改透明悬浮（返回/小窗/菜单 ios-glass-chip 圆钮 + 名字 ios-glass-chip 胶囊 + lg-top-blur 渐变磨砂带与液态同款）；小窗模式/古早/默认主题不动
+- 【④iOS 七彩气泡】bubble-style.ts 新增 IOS_RAINBOW_COLORS（iOS 系统色 9 色：蓝/绿/靛/橙/粉/紫/青/红/薄荷）+ iosRainbowStyle(msgIndex)（与七彩同机制不同色板，YIQ 文字色）；wx/qq 聊天页文本+语音气泡无装扮（bvis 未 override）且 iosAny 时按消息序号循环取色 inline style（wx 的 ios-bub-tail-* 伪元素尾巴 background:inherit 自动随色）。E2E DOM 实证：em1=#0A84FF 蓝 → em2=#30D158 绿 → em3=#5E5CE6 靛 → em5=#FF375F 粉 → em8=#FF453A 红 逐条换色
+- 【⑤「AI 替我发消息」根修（子任务 2-c）】根因：iLink getupdates 更新流会回显机器人自己发出的消息（from 带 @im.bot 后缀，与 cfg.botId 不相等——官方 weixin-mcp 同款过滤可证），网关核心 handleWxMsg 只做 botId 全等过滤 → 机器人自发消息（sendImMessage 工具/主动消息）被当成「对方来信」记成 role:'user' → 网站合并后显示成机主自己发的。修法三处：sources.ts handleWxMsg 自发过滤加 indexOf('@im.bot') 保险；cloudSendActive 微信分支补记 assistant 历史（[主动] 前缀，与 QQ 分支同构——旧版微信主动消息完全不记历史，回显又错记 user 双重根因）；weixin-connect.ts handleIncoming 同款保险
+- 【⑥表情包自定义】run-package.ts：单张上限 60KB→160KB、总预算 512KB→1MB；无「意思」的表情不再丢弃——URL 文件名兜底取名（去扩展名/只留中日韩字母/≤12 字），再兜底「收藏表情N」；buildStickerMap 同口径兜底（[表情包:ID] 照常解析）；chat-rich.ts 教学清单用户收藏 20→40、总量 44→64
+- 【⑦微信重扫提醒（子任务 2-b）】新常驻模块 wx-rescan-reminder.ts（PhoneShell 副作用引入）：60s 轮询 + 回前台补查，微信通道/网关 lastError 命中「登录态失效/token 过期/已在别处解绑/TOKEN_EXPIRED」且通道未跑 → 系统通知（showSystemNotification tag=wx-rescan）+ 灵动岛卡片（pushToolIslandCard：微信登录过期，到 设置→ClawBot 重新扫码一次，人设和聊天记录都在）；6h 节流（localStorage wx-rescan-remind-at），恢复在线清时间戳下次秒提醒
+- 【验证】tsc 全量 0 错误；lint 0 errors（1 条 layout 基线 warning）；Agent Browser 直连 :3000 全链路 E2E（邀请码 COVE-TEST-E2E1 注册→解锁→微信 iOS 主题聊天页）：DOM 实证 iOS 七彩五色循环 ✓、输入区四件独立胶囊悬浮无背景条 ✓、顶栏透明悬浮+玻璃胶囊 ✓；QQ 登录→iOS 主题聊天页：输入胶囊+蓝↑+六工具钮全独立悬浮无背景条 ✓；液态主题：独立胶囊悬浮无背景条 ✓；ClawBot：底部双 tab 毛玻璃胶囊（通道选中/文档可切）+状态总览卡+文档 tab 内容完整（滚动到底不被 tab 栏遮挡）✓；已读回执 mark-on-view ✓；dev.log 无新增错误（直连 3000 的 XTransformPort 404 为绕过 Caddy 的测试环境现象，经 :81 网关正常转发）
+
+Stage Summary:
+- ClawBot：单页双卡 → 底部悬浮毛玻璃胶囊双 tab（通道/文档）+ 通道状态总览卡
+- 未读已读：同步进来的 TA 消息带 unread（没打开一直未读）+ 打开看了立即转已读
+- iOS/液态主题：输入区与顶栏全部透明悬浮 + 独立毛玻璃胶囊按钮（ios-glass-chip/lg-chip/lg-input），整条毛玻璃背景条在两主题全界面清零
+- iOS 主题气泡七彩化（iOS 系统色板逐条循环，尾巴随色）；「AI 替我发消息」双根修（@im.bot 回显过滤 + 主动消息补记 assistant）；表情包自定义放开（160KB/1MB/文件名取名/清单 40 条）；微信登录过期 6h 节流自动提醒
+- 关键文件：cloud.tsx、clawbot-doc.tsx、settings.tsx、wx-rescan-reminder.ts（新）、PhoneShell.tsx、bubble-style.ts、wx-app/chat-page.tsx、qq-app/chat-page.tsx、im-channel-sync.ts、weixin-connect.ts、qq-connect.ts、wx-cloud/sources.ts、wx-cloud/run-package.ts、chat-rich.ts

@@ -406,7 +406,7 @@ async function handleIncoming(st: WxConnectStore, login: WxIlinkLogin, msg: ILin
   const textItem = (msg.item_list ?? []).find((i) => i.type === 1);
   const text = (textItem?.text_item?.text ?? '').trim();
   if (!text || !msg.from_user_id || !msg.context_token) return;
-  if (msg.from_user_id === login.botId) return; // 自己发出的（多端同收）
+  if (msg.from_user_id === login.botId || msg.from_user_id.includes('@im.bot')) return; // 自己发出的（多端同收；@im.bot 后缀=机器人账号自发，与 botId 可能不同格式）
 
   const entry: WxIlinkMsg = {
     id: `${msg.message_id ?? Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -1157,12 +1157,15 @@ async function doPullWxCloudHistory(): Promise<{ ok: boolean; msg: string; added
       seen.add(id);
       // v2.5.8 带图条目 → 图片消息（kind:'image'：网页聊天界面显示真图，机主令「网页上显示
       // 的是图片描述，不是真正的图片」根修）；desc 从 content 提取（AI 历史可见）
+      // v2.5.9 已读回执（机主令「没打开还显示已读」根修）：同步进来的 TA（peer）消息带 unread: true——
+      // 没打开会话就一直显示未读，打开看了（聊天页「看了就算已读」effect）/回话才转已读。
+      // 我方（me）消息：真机上发出时多半已被回复，不带 unread（已读态）。
       if (m.img) {
         const dm = String(m.content || '').match(/对方发来一张图片：([^）]*)/) || String(m.content || '').match(/对方发的图片内容：([^）]*)/);
         const desc = dm ? dm[1].trim() : '';
-        add.push({ id, role: mine ? 'me' : 'peer', content: '[图片]', time: ts, kind: 'image', img: { src: m.img, ...(desc ? { desc } : {}) } });
+        add.push({ id, role: mine ? 'me' : 'peer', content: '[图片]', time: ts, kind: 'image', img: { src: m.img, ...(desc ? { desc } : {}) }, ...(mine ? {} : { unread: true }) });
       } else {
-        add.push({ id, role: mine ? 'me' : 'peer', content: String(m.content).slice(0, 2000), time: ts });
+        add.push({ id, role: mine ? 'me' : 'peer', content: String(m.content).slice(0, 2000), time: ts, ...(mine ? {} : { unread: true }) });
       }
     }
     if (add.length) {

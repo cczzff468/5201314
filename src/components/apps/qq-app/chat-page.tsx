@@ -80,7 +80,7 @@ import { useChatDisplay } from '@/lib/ios/chat-display';
 // v25 真机输入中/已读同步：网关 typing 快照（轮询由本页 effect 驱动）+ 真机 QQ 绑定关系
 import { fetchImGatewayStatus, useGatewayTyping } from '@/lib/ios/wx-cloud/gateway';
 import { qqBotLoginSnapshot } from '@/lib/ios/qq-connect';
-import { bubbleVisual, iosChatNew, isIosTheme, isLiquidTheme, isRetroTheme, TAIL_CLIP_LEFT, TAIL_CLIP_RIGHT } from '@/lib/ios/bubble-style';
+import { bubbleVisual, iosChatNew, isIosTheme, isLiquidTheme, isRetroTheme, TAIL_CLIP_LEFT, TAIL_CLIP_RIGHT, iosRainbowStyle } from '@/lib/ios/bubble-style';
 import { chatContactKey, chatCssScopeSelector, scopeCss } from '@/lib/ios/custom-css';
 import { chatPlaceholder, resolveQuickKeys } from '@/lib/ios/chat-decor';
 import { ChatQuickBar, type QuickBarItem } from '../chat-quick-bar';
@@ -906,6 +906,23 @@ export function ChatPage({
   useEffect(() => {
     saveMsgs(peer.id, msgs);
   }, [msgs, peer.id]);
+
+  /** v2.5.9 已读回执「看了就算已读」（机主令「没打开还显示已读」根修）：正看着本会话（页面挂载
+   *  + 浏览器可见）时，TA 的未读消息自动转已读——同步进来的 TA 消息现带 unread: true
+   *  （im-channel-sync / qq-connect 合并），没打开就一直显示未读、打开看了立即转已读；
+   *  「我发消息转已读」的旧行为保留（markPeerRead）。 */
+  const [chatDocVisible, setChatDocVisible] = useState(true);
+  useEffect(() => {
+    const on = () => setChatDocVisible(document.visibilityState === 'visible');
+    on();
+    document.addEventListener('visibilitychange', on);
+    return () => document.removeEventListener('visibilitychange', on);
+  }, []);
+  useEffect(() => {
+    if (!chatDocVisible) return;
+    if (!msgs.some((m) => m.role === 'peer' && m.unread)) return;
+    setMsgs((prev) => prev.map((x) => (x.role === 'peer' && x.unread ? { ...x, unread: false } : x)));
+  }, [msgs, chatDocVisible]);
 
   /** 群聊卡片：接受/拒绝（状态随消息持久化；接受后宿主打开群聊） */
   const decideGroupCard = useCallback(
@@ -4489,8 +4506,9 @@ export function ChatPage({
         <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-0" style={chatBgLayerStyle(bg, bgImageUrl)} />
       )}
       {/* 第四十七轮（用户指定「顶部会逐渐模糊」）：液态主题顶部渐变磨砂带——
-          消息滚入顶栏下方被渐进模糊（顶缘全模糊 → 112px 处透明；不拦截交互，顶栏铭件浮于其上） */}
-      {liquid && <div aria-hidden="true" data-testid="qq-chat-top-blur" className="lg-top-blur pointer-events-none absolute inset-x-0 top-0 z-[15] h-[112px]" />}
+          消息滚入顶栏下方被渐进模糊（顶缘全模糊 → 112px 处透明；不拦截交互，顶栏铭件浮于其上）。
+          v2.5.9 iOS 主题同款（机主令「全界面排查毛玻璃背景条」）：顶栏悬浮后同样需要 */}
+      {(liquid || iosOld) && <div aria-hidden="true" data-testid="qq-chat-top-blur" className="lg-top-blur pointer-events-none absolute inset-x-0 top-0 z-[15] h-[112px]" />}
       {/* 顶栏：返回 + 名字/徽章/在线 + 企鹅 + 菜单（对照 QQ 真机；对方回复中名字变「正在输入中…」）。
           状态栏预留收进顶栏内（与顶栏同色同层）：自定义聊天背景不再透到状态栏区域（与微信聊天页同套结构）。
           液态玻璃主题（第四十六轮，用户指定）：顶栏完全透明悬浮（无背景遮罩/模糊带），名字纯文字不包裹胶囊
@@ -4500,13 +4518,13 @@ export function ChatPage({
       <div
         className={
           'qq-topbar ' +
-          (liquid
-            ? 'pointer-events-none absolute inset-x-0 top-0 z-20 shrink-0 bg-transparent pt-[54px]'
+          (liquid || iosOld
+            ? /* 液态玻璃主题（第四十六轮，用户指定）：顶栏完全透明悬浮（无背景遮罩/模糊带）。
+                v2.5.9 iOS 主题同款悬浮（机主令「去掉毛玻璃背景条，按钮像独立胶囊悬浮——
+                全界面排查」）：顶栏不再整条毛玻璃，同样透明悬浮 + 独立玻璃胶囊钮 */
+              'pointer-events-none absolute inset-x-0 top-0 z-20 shrink-0 bg-transparent pt-[54px]'
             : retro
             ? 'relative z-10 shrink-0 pt-[54px] rt-dark text-white [&_button]:text-white'
-            : iosOld
-            ? /* v2.4.40 iOS 旧版：对准信息 App 旧版整条毛玻璃顶栏 */
-              'relative z-10 shrink-0 border-b border-white/60 bg-white/60 pt-[54px] backdrop-blur-2xl dark:border-white/[0.09] dark:bg-white/[0.06]'
             : 'relative z-10 shrink-0 pt-[54px] bg-[#F5F6F7] dark:bg-[#111214]')
         }
       >
@@ -4537,7 +4555,7 @@ export function ChatPage({
           type="button"
           aria-label="返回"
           onClick={onBack}
-          className={liquid ? 'lg-chip -ml-1 grid h-[36px] w-[36px] place-items-center rounded-full active:opacity-60' : `-ml-1 rounded-full p-1.5 active:bg-black/5${iosOld ? ' text-[#007AFF]' : ''}`}
+          className={liquid ? 'lg-chip -ml-1 grid h-[36px] w-[36px] place-items-center rounded-full active:opacity-60' : iosOld ? 'ios-glass-chip -ml-1 grid h-[36px] w-[36px] place-items-center rounded-full active:opacity-60' : `-ml-1 rounded-full p-1.5 active:bg-black/5${iosOld ? ' text-[#007AFF]' : ''}`}
         >
           <ChevronLeft className="h-6 w-6" strokeWidth={2.4} />
         </button>
@@ -4657,7 +4675,7 @@ export function ChatPage({
           type="button"
           aria-label="聊天设置"
           data-testid="qq-chat-menu"
-          className={liquid ? 'lg-chip grid h-[36px] w-[36px] place-items-center rounded-full active:opacity-60' : 'grid h-9 w-9 place-items-center rounded-full active:bg-black/5'}
+          className={liquid ? 'lg-chip grid h-[36px] w-[36px] place-items-center rounded-full active:opacity-60' : iosOld ? 'ios-glass-chip grid h-[36px] w-[36px] place-items-center rounded-full active:opacity-60' : 'grid h-9 w-9 place-items-center rounded-full active:bg-black/5'}
           onClick={() => setSettingsOpen(true)}
         >
           <Menu className={`h-[22px] w-[22px] ${retro ? 'text-white/70' : 'text-black/70 dark:text-white/70'}`} strokeWidth={2.2} />
@@ -4678,7 +4696,7 @@ export function ChatPage({
             setVisibleCount((v) => v + WINDOW_STEP);
           }
         }}
-        className={`qq-chat-list no-scrollbar relative z-10 flex-1 overflow-y-auto px-3.5 select-none ${liquid ? (iosT ? 'pb-[186px] pt-[112px]' : 'pt-[112px] pb-3') : 'py-3'}`}
+        className={`qq-chat-list no-scrollbar relative z-10 flex-1 overflow-y-auto px-3.5 select-none ${liquid || iosOld ? 'pb-[186px] pt-[112px]' : 'py-3'}`}
         data-testid="qq-chat-list"
         style={{ touchAction: 'pan-y' }}
       >
@@ -5134,7 +5152,11 @@ export function ChatPage({
                             ? bvis.style /* 古早四角统一 12px（retroQqRadius），语音泡无尾巴无需盖角 */
                             : !iosAny && m.role === 'me'
                               ? { backgroundColor: '#0099FF' }
-                              : undefined
+                              : /* v2.5.9 iOS 主题七彩（机主令「iOS 主题气泡变成 QQ 七彩那样的气泡，
+                                   就是颜色不一样」）：无装扮时按消息序号在 iOS 系统色板循环取色 */
+                                iosAny
+                                ? iosRainbowStyle(i)
+                                : undefined
                         }
                         decorApp="qq"
                         msgIndex={i}
@@ -5188,7 +5210,12 @@ export function ChatPage({
                             }
                           : mine && !iosAny
                           ? { backgroundColor: '#0099FF' }
-                          : undefined
+                          : /* v2.5.9 iOS 主题七彩（机主令「iOS 主题气泡变成 QQ 七彩那样的气泡，
+                               就是颜色不一样」）：无装扮时按消息序号在 iOS 系统色板循环取色
+                               （与七彩同机制不同色板） */
+                            iosAny
+                            ? iosRainbowStyle(i)
+                            : undefined
                       }
                     >
                       {/* v2.4.49 iOS 主题无尾巴（机主令「QQ 换了颜色的气泡」——
@@ -5441,17 +5468,14 @@ export function ChatPage({
       {/* 底部：输入行 + 六图标工具栏 + 加号面板（弹出时输入框与工具栏被整体顶起，跟随面板上浮）；多选模式下变为批量操作栏 */}
       {/* qq-inputbar：输入栏锚点（聊天设置 › 自定义CSS 示例主题可改底色/边框） */}
       <div className={`qq-inputbar ${
-        iosT
-          ? /* v2.4.40 新版悬浮（对准信息 App 新版）：整组输入铭件绝对定位浮在消息流上，
-               父容器完全透明，消息从背后穿行 */
+        liquid || iosOld
+          ? /* v2.5.9 机主令「iOS 主题和液体玻璃主题聊天界面底部输入框：按钮排下面的毛玻璃
+               背景条去掉，按钮像一个个独立胶囊悬浮在聊天内容上（灵动岛/悬浮工具条质感）」：
+               整组输入铭件绝对定位浮在消息流上，父容器完全透明（无底色/无边框/无阴影），
+               消息从背后穿行——液态主题与 iOS 主题（原为整条毛玻璃栏）统一悬浮 */
             'absolute inset-x-0 bottom-0 z-10 bg-transparent'
-          : liquid
-          ? 'relative z-10 shrink-0 bg-transparent'
           : retro
           ? 'rt-inputbar relative z-10 shrink-0'
-          : iosOld
-          ? /* v2.4.40 iOS 旧版（对准信息 App 旧版）：整条毛玻璃输入栏 */
-            'relative z-10 shrink-0 border-t border-white/60 bg-white/60 backdrop-blur-2xl dark:border-white/[0.09] dark:bg-white/[0.06]'
           : 'relative z-10 shrink-0 bg-white dark:bg-[#1B1C1F]'
       }`}>
         {selectMode ? (
@@ -5572,7 +5596,7 @@ export function ChatPage({
         )}
         {/* 液态玻璃（用户指定）：删除输入行后面的大椭圆胶囊——行本身无包裹，输入框改毛玻璃椭圆（lg-input rounded-full），
             下方六个工具按钮每个单独 lg-chip 椭圆包裹；默认主题原样 */}
-        <div className={`flex items-end ${iosT ? 'gap-3 px-3 pb-[max(8px,calc(env(safe-area-inset-bottom)+6px))]' : 'gap-2 px-3 pb-1'} pt-3`}>
+        <div className={`flex items-end ${(liquid || iosOld) ? 'gap-3 px-3 pb-[max(8px,calc(env(safe-area-inset-bottom)+6px))]' : 'gap-2 px-3 pb-1'} pt-3`}>
           <div className="relative min-w-0 flex-1">
             <ChatRichInput
               app="qq"
@@ -5605,16 +5629,13 @@ export function ChatPage({
               ariaLabel={`发送消息给${peer.name}`}
               testId="qq-chat-input"
               className={
-                iosT
-                  ? /* v2.4.40 iOS 新版：纯白胶囊输入框（对准信息 App） */
-                    'max-h-[132px] min-h-[36px] w-full overflow-y-auto rounded-full bg-white py-[9px] pl-4 pr-10 text-[15px] leading-[22px] outline-none shadow-[0_2px_10px_rgba(0,0,0,0.08)] dark:bg-[#1C1C1E] dark:shadow-[0_2px_10px_rgba(0,0,0,0.55)]'
+                iosOld
+                  ? /* v2.5.9 iOS 主题（机主令「独立胶囊悬浮」）：毛玻璃胶囊输入框 */
+                    'max-h-[132px] min-h-[36px] w-full overflow-y-auto rounded-full ios-glass-chip py-[9px] pl-4 pr-10 text-[15px] leading-[22px] outline-none'
                   : liquid
                   ? 'max-h-[132px] min-h-[40px] w-full overflow-y-auto rounded-full lg-input py-[9px] pl-4 pr-10 text-[15px] leading-[22px] outline-none'
                   : retro
                   ? 'max-h-[132px] min-h-[40px] w-full overflow-y-auto rt-input rounded-[4px] py-[9px] pl-3.5 pr-10 text-[15px] leading-[22px] outline-none text-black'
-                  : iosOld
-                  ? /* v2.4.40 iOS 旧版：信息 App 旧版半透明白输入胶囊 */
-                    'max-h-[132px] min-h-[36px] w-full overflow-y-auto rounded-[18px] bg-white/60 ring-1 ring-white/70 backdrop-blur-xl py-[9px] pl-3.5 pr-10 text-[15px] leading-[22px] outline-none dark:bg-white/[0.08] dark:ring-white/[0.1]'
                   : 'max-h-[132px] min-h-[40px] w-full overflow-y-auto rounded-[10px] border border-black/[0.07] bg-[#F6F7F8] py-[9px] pl-3.5 pr-10 text-[15px] leading-[22px] outline-none dark:border-white/[0.08] dark:bg-white/[0.07]'
               }
             />
@@ -5700,8 +5721,9 @@ export function ChatPage({
         )}
         <div
           className={
-            liquid
-              ? 'flex items-center justify-between gap-2 px-4 pb-[16px] pt-2.5 text-black/80 dark:text-white/80'
+            liquid || iosOld
+              ? /* v2.5.9（机主令「独立胶囊悬浮」）：液态/lg-chip 与 iOS/ios-glass-chip 各自独立胶囊悬浮 */
+                'flex items-center justify-between gap-2 px-4 pb-[16px] pt-2.5 text-black/80 dark:text-white/80'
               : 'flex items-center justify-between px-7 pb-[18px] pt-2 text-black/80 dark:text-white/80'
           }
         >
@@ -5716,14 +5738,14 @@ export function ChatPage({
               setPlusOpen(false);
               setStickerOpen(false);
             }}
-            className={liquid ? 'lg-chip flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-full transition-transform active:scale-95' : 'p-2 -m-2 active:opacity-60'}
+            className={liquid ? 'lg-chip flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-full transition-transform active:scale-95' : iosOld ? 'ios-glass-chip flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-full transition-transform active:scale-95' : 'p-2 -m-2 active:opacity-60'}
           >
             <Mic className={`h-[25px] w-[25px] ${voiceMode ? 'text-[#0099FF]' : ''}`} strokeWidth={1.8} aria-hidden="true" />
           </button>
-          <button type="button" aria-label="图片" data-testid="qq-tool-image" onClick={() => fileRef.current?.click()} className={liquid ? 'lg-chip flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-full transition-transform active:scale-95' : 'p-2 -m-2 active:opacity-60'}>
+          <button type="button" aria-label="图片" data-testid="qq-tool-image" onClick={() => fileRef.current?.click()} className={liquid ? 'lg-chip flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-full transition-transform active:scale-95' : iosOld ? 'ios-glass-chip flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-full transition-transform active:scale-95' : 'p-2 -m-2 active:opacity-60'}>
             <ImageIcon className="h-[25px] w-[25px]" strokeWidth={1.8} aria-hidden="true" />
           </button>
-          <button type="button" aria-label="拍摄" data-testid="qq-tool-camera" onClick={() => cameraInputRef.current?.click()} className={liquid ? 'lg-chip flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-full transition-transform active:scale-95' : 'p-2 -m-2 active:opacity-60'}>
+          <button type="button" aria-label="拍摄" data-testid="qq-tool-camera" onClick={() => cameraInputRef.current?.click()} className={liquid ? 'lg-chip flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-full transition-transform active:scale-95' : iosOld ? 'ios-glass-chip flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-full transition-transform active:scale-95' : 'p-2 -m-2 active:opacity-60'}>
             <Camera className="h-[25px] w-[25px]" strokeWidth={1.8} aria-hidden="true" />
           </button>
           <button
@@ -5735,7 +5757,7 @@ export function ChatPage({
               setStickerOpen(false);
               setLayer({ view: 'offline' });
             }}
-            className={liquid ? 'lg-chip flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-full transition-transform active:scale-95' : 'p-2 -m-2 active:opacity-60'}
+            className={liquid ? 'lg-chip flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-full transition-transform active:scale-95' : iosOld ? 'ios-glass-chip flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-full transition-transform active:scale-95' : 'p-2 -m-2 active:opacity-60'}
           >
             <Sparkles className="h-[25px] w-[25px]" strokeWidth={1.8} aria-hidden="true" />
           </button>
@@ -5751,7 +5773,7 @@ export function ChatPage({
               setPlusOpen(false);
               setStickerOpen((v) => !v);
             }}
-            className={liquid ? 'lg-chip flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-full transition-transform active:scale-95' : 'p-2 -m-2 active:opacity-60'}
+            className={liquid ? 'lg-chip flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-full transition-transform active:scale-95' : iosOld ? 'ios-glass-chip flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-full transition-transform active:scale-95' : 'p-2 -m-2 active:opacity-60'}
           >
             <Smile className={`h-[25px] w-[25px] ${stickerOpen ? 'text-[#0099FF]' : ''}`} strokeWidth={1.8} aria-hidden="true" />
           </button>
@@ -5767,7 +5789,7 @@ export function ChatPage({
               setStickerOpen(false);
               setPlusOpen((v) => !v);
             }}
-            className={liquid ? 'lg-chip flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-full transition-transform active:scale-95' : 'p-2 -m-2 active:opacity-60'}
+            className={liquid ? 'lg-chip flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-full transition-transform active:scale-95' : iosOld ? 'ios-glass-chip flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-full transition-transform active:scale-95' : 'p-2 -m-2 active:opacity-60'}
           >
             <Plus className={`h-[26px] w-[26px] transition-transform duration-200 ${plusOpen ? 'rotate-45' : ''}`} strokeWidth={1.8} aria-hidden="true" />
           </button>

@@ -120,6 +120,8 @@ interface ThreadMsg {
   /** v2.5.8 图片消息：微信 img.src / QQ content=src（两个 App 的图片消息形状不同） */
   kind?: 'image';
   img?: { src?: string; desc?: string; fromCard?: boolean; prevSrc?: string };
+  /** v2.5.9 已读回执（机主令「没打开还显示已读」根修）：同步进来的 TA 消息带未读标记 */
+  unread?: boolean;
 }
 
 /**
@@ -150,15 +152,18 @@ function diffInto(app: 'wx' | 'qq', cur: ThreadMsg[], items: FlatItem[]): Thread
       cur.some((x) => x.role === 'me' && Math.abs((x.time ?? 0) - ts) < 75_000 && x.content === it.content && !x.id.startsWith('imch-'))
     ) continue;
     seen.add(id);
+    // v2.5.9 已读回执（机主令「没打开还显示已读」根修）：同步进来的 TA（peer）消息带 unread: true——
+    // 没打开会话就一直显示未读，打开看了（聊天页「看了就算已读」effect）/回话才转已读。
+    // 我方（me）消息：真机上发出时多半已被回复，不带 unread（已读态）。
     if (it.img) {
       // v2.5.8 真图气泡：微信 App 图片消息 src 在 img.src；QQ App 图片消息 src 在 content
       if (app === 'wx') {
-        add.push({ id, role: it.role, content: '[图片]', time: ts, kind: 'image', img: { src: it.img, desc: imgDescFrom(it.content) || undefined } });
+        add.push({ id, role: it.role, content: '[图片]', time: ts, kind: 'image', img: { src: it.img, desc: imgDescFrom(it.content) || undefined }, ...(it.role === 'peer' ? { unread: true } : {}) });
       } else {
-        add.push({ id, role: it.role, content: it.img, time: ts, kind: 'image', img: { desc: imgDescFrom(it.content) || undefined } });
+        add.push({ id, role: it.role, content: it.img, time: ts, kind: 'image', img: { desc: imgDescFrom(it.content) || undefined }, ...(it.role === 'peer' ? { unread: true } : {}) });
       }
     } else {
-      add.push({ id, role: it.role, content: it.content.slice(0, 2000), time: ts });
+      add.push({ id, role: it.role, content: it.content.slice(0, 2000), time: ts, ...(it.role === 'peer' ? { unread: true } : {}) });
     }
   }
   if (add.length) add.sort((a, b) => a.time - b.time);

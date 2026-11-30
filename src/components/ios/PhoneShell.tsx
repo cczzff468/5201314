@@ -29,6 +29,10 @@ import '@/lib/ios/cloud-history-sync';
 // 网站微信聊天界面、真机 QQ 的聊天记录 → 网站 QQ 聊天界面；网站上聊的只留网站不外发。
 // 副作用引入即启动（15s 轮询三通道历史 + 回前台补拉 + chat-stream-sysline 实时上屏）
 import '@/lib/ios/im-channel-sync';
+// v2.5.9 微信登录过期自动提醒（机主令「加一个『登录过期自动提醒』」）：MCP 微信通道与
+// 内置网关微信侧报登录态失效类错且都没在跑 → 系统通知 + 灵动岛横幅提醒重扫
+// （60s 轮询；同一轮过期 6h 内不重复；恢复在线自动清账；副作用引入即启动，模块级单例）
+import '@/lib/ios/wx-rescan-reminder';
 import { shellScale } from '@/lib/ios/shell-scale';
 import StatusBar from './StatusBar';
 import HomeScreen from './HomeScreen';

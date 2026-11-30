@@ -309,6 +309,29 @@ export function yiqTextOn(bg: string): '#000000' | '#FFFFFF' {
   return (r * 299 + g * 587 + b * 114) / 1000 >= 150 ? '#000000' : '#FFFFFF';
 }
 
+/* ---------------- v2.5.9 iOS 主题七彩（机主令「iOS 主题气泡变成 QQ 七彩那样的气泡，就是颜色不一样」） ----------------
+ *  与七彩（RAINBOW_COLORS）同一机制——每条消息按序号在色板间循环取色，
+ *  只是色板换成 iOS 系统色（蓝/绿/靛/橙/粉/紫/青/红/薄荷），文字色 YIQ 自适应 */
+export const IOS_RAINBOW_COLORS = [
+  '#0A84FF', // 01 iOS 蓝
+  '#30D158', // 02 iOS 绿
+  '#5E5CE6', // 03 iOS 靛
+  '#FF9F0A', // 04 iOS 橙
+  '#FF375F', // 05 iOS 粉红
+  '#BF5AF2', // 06 iOS 紫
+  '#40C8E0', // 07 iOS 青
+  '#FF453A', // 08 iOS 红
+  '#63E6E2', // 09 iOS 薄荷
+] as const;
+
+/** iOS 主题（wx/qq）无装扮（kind=default 无自定义色）时的七彩视觉：
+ *  backgroundColor + YIQ 文字色——宿主直接塞进气泡 style，尾巴伪元素随底色（background:inherit） */
+export function iosRainbowStyle(msgIndex: number): { backgroundColor: string; color: string } {
+  const idx = ((msgIndex % IOS_RAINBOW_COLORS.length) + IOS_RAINBOW_COLORS.length) % IOS_RAINBOW_COLORS.length;
+  const c = IOS_RAINBOW_COLORS[idx];
+  return { backgroundColor: c, color: yiqTextOn(c) };
+}
+
 // ---------------- 存储读回校验（store.load 用） ----------------
 
 function normKind(v: unknown): BubbleStyleKind {

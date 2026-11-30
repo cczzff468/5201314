@@ -214,10 +214,12 @@ const CLOUD_EMOTICON_SOURCES: Array<{ name: string; url: string }> = [
   { name: '开心', url: '/stickers/leopard/68.webp' },
 ];
 
-/** 单张表情的 base64 体积上限（dataUrl 长度；QQ 富媒体上传上限 2MB，这里收严保加载快） */
-const EMOTICON_MAX_BYTES = 60 * 1024;
-/** 表情包总预算（dataUrl 总长；防 config.json 过大拖慢云端加载） */
-const EMOTICON_TOTAL_BUDGET = 512 * 1024;
+/** 单张表情的 base64 体积上限（dataUrl 长度；QQ 富媒体上传上限 2MB，这里收严保加载快；
+ *  v2.5.9 机主令「表情包自定义——AI 能用收藏的表情包」60KB → 160KB——旧限把多数用户收藏
+ *  贴纸整张拦掉，160KB 仍保 config 加载快又放行大部分收藏） */
+const EMOTICON_MAX_BYTES = 160 * 1024;
+/** 表情包总预算（dataUrl 总长；防 config.json 过大拖慢云端加载；v2.5.9 机主令「表情包自定义」512KB → 1MB） */
+const EMOTICON_TOTAL_BUDGET = 1024 * 1024;
 /** 世界书打包总预算（内容字符数；超预算条目跳过） */
 const WB_CLOUD_BUDGET = 30000;
 /** 世界书单条截断长度 */
@@ -289,10 +291,20 @@ async function buildCloudEmoticons(app: 'wx' | 'qq'): Promise<QqEmoticon[]> {
   // ① 网站表情包（v16：用户收藏 + 大贴纸包；顺序 = 面板顺序）
   try {
     const all = cloudRealStickers(loadStickers(app));
-    for (const s of all) {
+    // v2.5.9 机主令「表情包自定义——AI 能用收藏的表情包」：没意思（meaning）的表情不再整张
+    // 丢弃——按 URL 文件名兜底起名，再兜「收藏表情N」（旧版无 meaning 直接 continue，
+    // 收藏表情大面积上不了真机）。
+    for (let si = 0; si < all.length; si++) {
+      const s = all[si];
       if (total > EMOTICON_TOTAL_BUDGET) break;
-      const name = (s.meaning || '').trim().split(/[，,。.、\s]/)[0].slice(0, 12);
-      if (!name) continue; // 没意思没法点名，跳过
+      let name = (s.meaning || '').trim().split(/[，,。.、\s]/)[0].slice(0, 12);
+      if (!name) {
+        try {
+          const seg = decodeURIComponent(String(s.url || '').split('?')[0].split('#')[0]).split('/').filter(Boolean).pop() || '';
+          name = seg.replace(/\.(png|jpe?g|gif|webp|avif|bmp)$/i, '').replace(/[^\w\u4e00-\u9fa5-]/g, '').slice(0, 12);
+        } catch { /* 脏 URL 忽略 */ }
+      }
+      if (!name) name = '收藏表情' + (si + 1);
       const dataUrl = await toEmoticonDataUrl(s.url);
       push(name, s.id, dataUrl, emoticonCdnUrl(s) || undefined);
     }
@@ -314,13 +326,23 @@ async function buildCloudEmoticons(app: 'wx' | 'qq'): Promise<QqEmoticon[]> {
   return out;
 }
 
-/** 贴纸 ID 表（微信）：loadStickers 的 id→意思（真机微信把 [表情包:ID] 解析成意思、再映射经典表情） */
+/** 贴纸 ID 表（微信）：loadStickers 的 id→意思（真机微信把 [表情包:ID] 解析成意思、再映射经典表情）；
+ *  v2.5.9 机主令「表情包自定义——AI 能用收藏的表情包」：无意思的收藏贴纸也入表——意思优先、
+ *  URL 文件名兜底起名，[表情包:ID] 不再因没意思而解析失败退回剥除 */
 function buildStickerMap(app: 'wx' | 'qq'): Record<string, string> {
   const out: Record<string, string> = {};
   try {
+    let auto = 0;
     for (const s of loadStickers(app)) {
       const meaning = (s.meaning || '').trim();
-      if (s.id && meaning) out[s.id] = meaning.slice(0, 24);
+      if (s.id && meaning) { out[s.id] = meaning.slice(0, 24); continue; }
+      if (!s.id) continue;
+      let name = '';
+      try {
+        const seg = decodeURIComponent(String(s.url || '').split('?')[0].split('#')[0]).split('/').filter(Boolean).pop() || '';
+        name = seg.replace(/\.(png|jpe?g|gif|webp|avif|bmp)$/i, '').replace(/[^\w\u4e00-\u9fa5-]/g, '').slice(0, 12);
+      } catch { /* 脏 URL 忽略 */ }
+      out[s.id] = (name || `收藏表情${++auto}`).slice(0, 24);
     }
   } catch {
     /* 读取失败：空表（标记转换退回剥除） */

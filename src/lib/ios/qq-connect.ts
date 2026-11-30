@@ -443,7 +443,7 @@ async function doPullQqCloudHistory(): Promise<{ ok: boolean; msg: string; added
     const seen = new Set(cur.map((m) => m.id));
     // v2.5.8 删除保护：对账（登记过的同步 id 消失 = 已删）→ 已删的跳过不再合并
     const deletedIds = delMod.reconcileSyncSeen(delThreadKey, seen);
-    const add: { id: string; role: 'me' | 'peer'; content: string; time: number; kind?: 'image'; img?: { src?: string; desc?: string } }[] = [];
+    const add: { id: string; role: 'me' | 'peer'; content: string; time: number; kind?: 'image'; img?: { src?: string; desc?: string }; unread?: boolean }[] = [];
     // v2.4.46 排序根修（机主令「同一秒内的多条消息保留原始顺序」）：列表顺序（网关文件/云端
     // 数组的追加序）即真实收发序——合并前先把时间戳归一成非递减（平局/回退一律 +1ms 顺位拉开）。
     let mergePrevTs = 0;
@@ -464,13 +464,17 @@ async function doPullQqCloudHistory(): Promise<{ ok: boolean; msg: string; added
         continue;
       }
       seen.add(m.id);
+      // v2.5.9 已读回执（机主令「没打开还显示已读」根修）：同步进来的 TA（peer）消息带 unread: true——
+      // 没打开会话就一直显示未读，打开看了（聊天页「看了就算已读」effect）/回话才转已读。
+      // 我方（me）消息：真机上发出时多半已被回复，不带 unread（已读态）。
+      const unread = role === 'peer' ? true : undefined;
       // v2.5.8 带图条目 → 图片消息（QQ App 图片消息 src 在 content；desc 提取给 AI 历史用）
       if (m.img) {
         const dm = content.match(/对方发来一张图片：([^）]*)/) || content.match(/对方发的图片内容：([^）]*)/);
         const desc = dm ? dm[1].trim() : '';
-        add.push({ id: m.id, role, content: m.img, time, kind: 'image', img: { ...(desc ? { desc } : {}) } });
+        add.push({ id: m.id, role, content: m.img, time, kind: 'image', img: { ...(desc ? { desc } : {}) }, ...(unread ? { unread } : {}) });
       } else {
-        add.push({ id: m.id, role, content, time });
+        add.push({ id: m.id, role, content, time, ...(unread ? { unread } : {}) });
       }
     }
     if (add.length) {
