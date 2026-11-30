@@ -402,7 +402,18 @@ export async function autoSyncRunPackageIfDeployed(reason: string, channel: 'qq'
     (st.platform === 'supabase' && (supa?.deployedAt ?? 0) > 0) ||
     (st.platform === 'hf' && (st.hf?.deployedAt ?? 0) > 0) ||
     (st.platform === 'clawcloud' && !!st.clawcloudAt);
-  if (!deployed || !supa?.token || !supa.ref) return null;
+  if (!deployed || !supa?.token || !supa.ref) {
+    // v2.5.4 未部署云端时也本地直推一次（静默 best-effort）：API 设置/识图模型改完
+    // 保存 → 内置网关在线就热生效（op:push-config 落盘 local-config.json，通道引擎
+    // 60s 缓存后换模型）——本地模式（没部署云端）的用户同样吃到新配置。
+    try {
+      const pkg = await buildRunPackage();
+      if (pkg.ok) await pushRunPackageToGateway(pkg);
+    } catch {
+      /* 静默：网关没跑就算了（下次进 ClawBot 页/自愈会再推） */
+    }
+    return null;
+  }
   // v22 云端写熔断中：自动同步整体跳过云端上传链（免 402 重试风暴——接入/换绑/API 改动的
   // 后台自动重推不再连环撞墙）；本地直推照做（网关人设/表情包/语音配置照常新鲜）；到点后
   // 下一次自动同步即半开探测（成功即恢复）。手动「重新同步运行包」不受限（本身就是探测）。

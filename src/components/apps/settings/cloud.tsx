@@ -1,8 +1,9 @@
 'use client';
 
-// ClawBot 页（v2.5.3 机主令：消息通道更名 ClawBot；界面改毛玻璃胶囊风 + 收缩选择 +
-// 提示精简——四通道（内置网关/weixin-mcp/qqbot-mcp/企微）全部收成胶囊卡，默认收起，
-// 点标题行展开；详细说明收进「使用文档」单页）。
+// ClawBot 页（v2.5.4 机主令「不要分开了，简约一点，好看一点，变成蓝色风格，不要两个 tab」：
+// 去掉「通道总览/真机接入」双页签，四通道胶囊卡一页排开；扫码接入（微信/QQ）收进
+// 各自通道卡的「扫码接入」按钮 → 全屏浮层内嵌接入页（自带返回行）。整页蓝色主题重绘。
+// 详细说明仍收在「使用文档」单页。）
 
 import {
   useEffect,
@@ -13,27 +14,19 @@ import {
 import type { ReactNode } from 'react';
 
 import {
-  AlertCircle,
-  AlertTriangle,
   BookOpen,
   Bot,
-  Check,
   CheckCircle2,
   ChevronDown,
+  ChevronLeft,
   ClipboardList,
   Cloud,
   CloudOff,
-  CloudUpload,
-  Database,
   Eye,
   EyeOff,
-  ExternalLink,
   Loader2,
   MessageCircle,
-  RefreshCw,
-  Smartphone,
-  Trash2,
-  Wrench,
+  QrCode,
 } from 'lucide-react';
 
 import nextDynamic from 'next/dynamic';
@@ -133,32 +126,6 @@ export const QqConnectPage = nextDynamic(() => import('../qq-app/connect').then(
   ),
 });
 
-/** 真机接入登录态（主视图两行的副文案）：null=未接入，''=已接入未绑角色，其余=绑定角色名。
- *  store 动态 import + boot（幂等，接入页挂载会再 boot 无碍）；订阅在卸载时统一退订。 */
-export function useRealDeviceLogin(): { wx: string | null; qq: string | null } {
-  const [wx, setWx] = useState<string | null>(null);
-  const [qq, setQq] = useState<string | null>(null);
-  useEffect(() => {
-    const unsubs: Array<() => void> = [];
-    let dead = false;
-    void import('@/lib/ios/weixin-connect').then((m) => {
-      if (dead) return;
-      void m.useWxConnect.getState().boot();
-      unsubs.push(m.useWxConnect.subscribe((s) => setWx(s.login ? s.login.boundContactName || '' : null)));
-    });
-    void import('@/lib/ios/qq-connect').then((m) => {
-      if (dead) return;
-      void m.useQqConnect.getState().boot();
-      unsubs.push(m.useQqConnect.subscribe((s) => setQq(s.login ? s.login.boundContactName || '' : null)));
-    });
-    return () => {
-      dead = true;
-      while (unsubs.length) unsubs.pop()?.();
-    };
-  }, []);
-  return { wx, qq };
-}
-
 /** 真机接入子页的角色候选（kind==='char' 联系人，App 投影 + 展示名口径同微信/QQ App 内）。
  *  enabled=false（主视图）不拉取——打开子页才读 IndexedDB。 */
 export function useConnectContacts(app: 'wx' | 'qq', enabled: boolean): ContactRecord[] {
@@ -178,18 +145,17 @@ export function useConnectContacts(app: 'wx' | 'qq', enabled: boolean): ContactR
   return list;
 }
 
-/** 云端助手 · 输入框样式（毛玻璃胶囊统一配方 v23：圆角胶囊化 + 内高光） */
+/** 云端助手 · 输入框样式（v2.5.4 蓝色毛玻璃统一配方：圆角胶囊 + 内高光 + 蓝调描边） */
 export const CLOUD_INPUT_CLS =
-  'h-11 rounded-[16px] border-black/[0.06] bg-white text-[14px] shadow-[inset_0_1px_0_rgba(255,255,255,0.7),0_3px_10px_rgba(17,24,39,0.05)] backdrop-blur-2xl';
+  'h-11 rounded-[14px] border-[#2E7CF6]/15 bg-white text-[14px] shadow-[inset_0_1px_0_rgba(255,255,255,0.7),0_3px_10px_rgba(30,111,255,0.06)] backdrop-blur-2xl';
 
-/** 云端助手 · 白底胶囊按钮（次级动作：读取列表 / 重新同步 / 测试 / 停用定时）——v23 毛玻璃胶囊化
- *  （与真机接入子页按钮同一套配方：圆角胶囊 + 半透明 + 内高光 + 按下微缩） */
+/** 云端助手 · 白底胶囊按钮（次级动作）——v2.5.4 蓝色主题（蓝调描边 + 蓝影） */
 export const CLOUD_BTN_CLS =
-  'flex h-11 w-full items-center justify-center gap-2 rounded-full bg-white/60 text-[15px] font-medium text-zinc-900 shadow-[0_6px_20px_rgba(17,24,39,0.08)] ring-1 ring-black/[0.05] backdrop-blur-2xl transition-all active:scale-[0.98] active:bg-white/85 disabled:opacity-50';
+  'flex h-11 w-full items-center justify-center gap-2 rounded-full bg-white/70 text-[15px] font-medium text-zinc-800 shadow-[0_6px_20px_rgba(30,111,255,0.08)] ring-1 ring-[#2E7CF6]/12 backdrop-blur-2xl transition-all active:scale-[0.98] active:bg-white/85 disabled:opacity-50';
 
-/** 云端助手 · 主行动胶囊按钮（关键动作：一键部署）——v25 中性化：深灰黑底白字 */
+/** 云端助手 · 主行动胶囊按钮（关键动作）——v2.5.4 蓝色主题：蓝底白字 */
 export const CLOUD_BTN_BLUE_CLS =
-  'flex h-11 w-full items-center justify-center gap-2 rounded-full bg-zinc-900 text-[15px] font-medium text-white shadow-[0_6px_20px_rgba(17,24,39,0.18)] transition-all active:scale-[0.98] active:bg-zinc-800 disabled:opacity-50';
+  'flex h-11 w-full items-center justify-center gap-2 rounded-full bg-[#1B6DEF] text-[15px] font-medium text-white shadow-[0_6px_20px_rgba(27,109,239,0.30)] transition-all active:scale-[0.98] active:bg-[#1560D6] disabled:opacity-50';
 
 /** 云端助手 · 表单分组卡（v25 圆角统一 16px，玻璃配方不变） */
 export const CLOUD_CARD_CLS =
@@ -357,31 +323,27 @@ export function AutoEnsureGatewayEffect({ dep }: { dep: boolean }) {
 }
 
 /**
- * ClawBot 页（v2.5.3 · 消息通道更名 + 毛玻璃胶囊重构）：
+ * ClawBot 页（v2.5.4 · 机主令「不要分开了，简约一点，好看一点，变成蓝色风格，不要两个 tab」）：
  *
- * 通道四选一（可并存，全部收成默认收起的胶囊卡——点标题行展开）：
+ * 单页化：四通道胶囊卡一页排开，扫码接入（微信/QQ）收进各自通道卡的
+ * 「扫码接入」按钮 → 全屏浮层内嵌接入页（自带返回行）——不再用页签切换：
  * - 内置网关（本地模式）：免费·免配置——QQ 官方 WebSocket 长连接 + 微信 iLink 长轮询，
- *   配置来自本机 local-config.json（不再要求 Supabase 凭证）；
- * - 微信（weixin-mcp，:3120）：官方 ClawBot API；扫码登录在「真机接入」页签完成，
- *   登录成功自动接入本通道；
+ *   配置来自本机 local-config.json（不要求 Supabase 凭证）；
+ * - 微信（weixin-mcp，:3120）：官方 ClawBot API；扫码登录在浮层完成，登录成功自动接入本通道；
  * - QQ（qqbot-mcp，:3130）：QQ 官方机器人 OpenAPI（q.qq.com 创建机器人拿 AppID/Secret）；
  * - 企业微信（im-wecom，:3140）：官方智能机器人 SDK WebSocket 长连接（企微后台创建
  *   智能机器人拿 Bot ID/Secret；免公网回调、免企业认证）。
  *
- * 回复人设：四通道共用同一份谢予安（各服务端 _shared/reply-engine 读
+ * 回复人设：四通道共用同一份（各服务端 _shared/reply-engine 读
  * im-gateway/local-config.json），换人设一处生效。模型：聊天用「API 设置」的模型，
  * 识图优先「识图模型」（没配/不支持时主模型代看——v2.5.3）。
  * 详细说明收进「使用文档」单页（onOpenDoc 进）——页面只留操作，不铺长文。
  */
 export function ClawBoxPage({ onBack, onOpenDoc }: { onBack: () => void; onOpenDoc: () => void }) {
-  // —— v25 页签：'channels' 通道总览（默认）；'device' 真机接入（微信/QQ 内嵌）——
-  const [tab, setTab] = useState<'channels' | 'device'>('channels');
-  /** 真机接入页签内的平台胶囊：'wx' / 'qq'（切换即内嵌对应接入页） */
-  const [device, setDevice] = useState<'wx' | 'qq'>('wx');
-  /** 页签两行副文案用的登录态（null=未接入，''=已接入未绑角色，其余=角色名） */
-  const deviceLogin = useRealDeviceLogin();
-  /** 接入页角色候选（真机接入页签打开才拉取） */
-  const subContacts = useConnectContacts(device, tab === 'device');
+  /** 扫码接入浮层：null=关；'wx'/'qq'=全屏内嵌对应接入页（自带返回行） */
+  const [scan, setScan] = useState<null | 'wx' | 'qq'>(null);
+  /** 接入页角色候选（浮层打开才拉取） */
+  const subContacts = useConnectContacts(scan ?? 'wx', scan !== null);
 
   const [toastMsg, showToast] = useLocalToast();
 
@@ -412,9 +374,8 @@ export function ClawBoxPage({ onBack, onOpenDoc }: { onBack: () => void; onOpenD
   const [testDraft, setTestDraft] = useState<Record<string, string>>({});
   const [sending, setSending] = useState(false);
 
-  // 拉三通道状态 + 回填已存凭证（channels 页签激活时；tab 切回来也刷新）
+  // 拉三通道状态 + 回填已存凭证（页面打开即拉；凭证回填一次）
   useEffect(() => {
-    if (tab !== 'channels') return;
     let dead = false;
     const pull = async () => {
       const all = await fetchAllImChannels();
@@ -434,13 +395,17 @@ export function ClawBoxPage({ onBack, onOpenDoc }: { onBack: () => void; onOpenD
       dead = true;
       window.clearInterval(timer);
     };
-  }, [tab]);
+  }, []);
 
   // —— 内置网关：状态轮询 + 掉线自愈（v2.5.0 无条件轮询——本地模式不依赖部署状态） ——
   const gwLastEnsureRef = useRef(0);
   useEffect(() => {
     let dead = false;
     let timer = 0;
+    // v2.5.4 页面打开即本地直推一次最新配置（静默）：API 设置/识图模型改过但没部署云端时，
+    // 进 ClawBot 页就刷新网关配置（op:push-config 热生效，通道引擎 60s 缓存后换模型）——
+    // 不用等网关重启才吃到新模型
+    void ensureLocalGatewayConfig();
     const tick = async () => {
       const s = await fetchImGatewayStatus();
       if (dead) return;
@@ -515,238 +480,228 @@ export function ClawBoxPage({ onBack, onOpenDoc }: { onBack: () => void; onOpenD
 
   return (
     <DetailShell title="ClawBot" onBack={onBack} tone={TONE_GRAY}>
-      {/* v2.5.3 顶部：页签胶囊 + 「使用文档」入口（详细说明全部收进文档单页，页面只留操作） */}
-      <div className="sticky top-0 z-10 -mx-4 px-4 pb-2 pt-1" style={{ backdropFilter: 'blur(16px)' }}>
-        <div className="flex items-center gap-2">
-          <div className="grid flex-1 grid-cols-2 gap-1 rounded-full bg-black/[0.04] p-1">
-            {(['channels', 'device'] as const).map((t) => (
-              <button
-                key={t}
-                data-testid={`im-tab-${t}`}
-                onClick={() => setTab(t)}
-                className={`h-9 rounded-full text-[14px] font-medium transition-all active:scale-[0.97] ${
-                  tab === t ? 'bg-white text-zinc-900 shadow-sm' : 'text-zinc-500'
-                }`}
-              >
-                {t === 'channels' ? '通道总览' : '真机接入'}
-              </button>
-            ))}
+      <div className="space-y-3">
+        {/* v2.5.4 蓝色 hero（机主令「蓝色风格、简约好看、不要两个 tab」）：一句话说明 + 文档入口 */}
+        <div className="relative overflow-hidden rounded-[22px] bg-gradient-to-br from-[#4F94FF] via-[#2E7CF6] to-[#1B63E0] px-4 py-4 text-white shadow-[0_12px_32px_rgba(37,109,235,0.30)]">
+          <div className="pointer-events-none absolute -right-10 -top-14 h-36 w-36 rounded-full bg-white/[0.14] blur-2xl" aria-hidden="true" />
+          <div className="pointer-events-none absolute -bottom-16 -left-10 h-32 w-32 rounded-full bg-white/[0.08] blur-2xl" aria-hidden="true" />
+          <div className="relative flex items-center gap-3">
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[14px] bg-white/[0.16] ring-1 ring-white/25 backdrop-blur">
+              <Bot className="h-[22px] w-[22px]" strokeWidth={2} aria-hidden="true" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="text-[16px] font-semibold leading-snug">把 TA 接进你的聊天 App</p>
+              <p className="mt-1 text-[12px] leading-[1.5] text-white/85">真机上聊的自动同步到网站；网站上聊的不会发到真机</p>
+            </div>
+            <button
+              type="button"
+              data-testid="clawbot-doc-entry"
+              onClick={onOpenDoc}
+              aria-label="打开使用文档"
+              className="flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-white/[0.18] px-3.5 text-[13px] font-medium text-white ring-1 ring-white/30 backdrop-blur transition-all active:scale-[0.96] active:bg-white/25"
+            >
+              <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+              文档
+            </button>
           </div>
+        </div>
+
+        {/* ============ 内置网关（本地模式，蓝色胶囊） ============ */}
+        <ChannelCapsule
+          testid="im-gw-fold"
+          icon={<Bot className="h-[18px] w-[18px]" strokeWidth={2.1} aria-hidden="true" />}
+          title="内置网关"
+          hint="免费 · 免配置 · 本站在线时 TA 秒回"
+          rightSlot={
+            <Switch checked={Boolean(gatewayStatus?.running)} disabled={gatewayBusy} onCheckedChange={(v) => void setGateway(v)} />
+          }
+        >
+          {gatewayStatus && (
+            <div className="space-y-1 rounded-[14px] bg-[#1B6DEF]/[0.05] px-3 py-2.5 text-[12px] text-zinc-600">
+              <div className="flex items-center gap-1.5">
+                {gatewayStatus.running ? (
+                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
+                ) : (
+                  <CloudOff className="h-3.5 w-3.5 text-zinc-400" />
+                )}
+                <span>{gatewayStatus.running ? `运行中${gatewayStatus.mode === 'local' ? '（本地配置模式）' : ''}` : '未运行'}</span>
+              </div>
+              <div>QQ 通道：{qqCh?.state === 'ready' ? `已连接${qqCh.botName ? `（${qqCh.botName}）` : ''}` : qqCh?.state === 'connecting' ? '连接中…' : qqCh?.state === 'error' ? '连接失败' : '未接入'}</div>
+              <div>微信循环：{gatewayStatus.running ? `已回 ${weixinCh?.replied ?? 0} 条` : '未跑'}</div>
+            </div>
+          )}
+        </ChannelCapsule>
+
+        {/* ============ 微信（weixin-mcp，蓝色胶囊） ============ */}
+        <ChannelCapsule
+          testid="im-weixin-fold"
+          icon={<MessageCircle className="h-[18px] w-[18px]" strokeWidth={2.1} aria-hidden="true" />}
+          title="微信"
+          hint="扫码登录小号，TA 就在微信里跟你聊"
+          badge={channelBadge('weixin')}
+        >
+          <ChannelActions
+            kind="weixin"
+            status={chStatus.weixin}
+            busy={chBusy === 'weixin'}
+            onOp={runChannelOp}
+            onTestText={setTestDraft}
+            testDrafts={testDraft}
+            sending={sending}
+            setSending={setSending}
+            onResult={setResultDialog}
+          />
+          {!chStatus.weixin?.hasAccount && (
+            <button
+              type="button"
+              data-testid="im-weixin-goto-device"
+              onClick={() => setScan('wx')}
+              className="flex w-full items-center justify-center gap-1.5 rounded-full bg-[#1B6DEF] py-2.5 text-[13.5px] font-medium text-white shadow-[0_6px_18px_rgba(27,109,239,0.28)] transition-all active:scale-[0.98] active:bg-[#1560D6]"
+            >
+              <QrCode className="h-4 w-4" aria-hidden="true" />
+              去扫码接入微信
+            </button>
+          )}
+        </ChannelCapsule>
+
+        {/* ============ QQ（qqbot-mcp，蓝色胶囊） ============ */}
+        <ChannelCapsule
+          testid="im-qq-fold"
+          icon={<Bot className="h-[18px] w-[18px]" strokeWidth={2.1} aria-hidden="true" />}
+          title="QQ"
+          hint="填 q.qq.com 机器人的 AppID / AppSecret"
+          badge={channelBadge('qq')}
+        >
+          <div className="space-y-2">
+            <div>
+              <FieldLabel>AppID</FieldLabel>
+              <Input
+                value={qqAppId}
+                onChange={(e) => setQqAppId(e.target.value)}
+                placeholder="QQ 开放平台 → 机器人管理"
+                className={CLOUD_INPUT_CLS}
+                data-testid="im-qq-appid"
+              />
+            </div>
+            <div>
+              <FieldLabel>AppSecret</FieldLabel>
+              <div className="relative">
+                <Input
+                  type={qqShowSecret ? 'text' : 'password'}
+                  value={qqSecret}
+                  onChange={(e) => setQqSecret(e.target.value)}
+                  placeholder="机器人密钥"
+                  className={CLOUD_INPUT_CLS + ' pr-10'}
+                  data-testid="im-qq-secret"
+                />
+                <button onClick={() => setQqShowSecret((v) => !v)} className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-400" aria-label="切换密钥可见性">
+                  {qqShowSecret ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
+            </div>
+          </div>
+          <ChannelActions
+            kind="qq"
+            status={chStatus.qq}
+            busy={chBusy === 'qq'}
+            onOp={runChannelOp}
+            startExtra={{ appId: qqAppId, appSecret: qqSecret }}
+            startDisabled={!qqAppId.trim() || !qqSecret.trim()}
+            startHint="先填 AppID 和 AppSecret 再启动"
+            onTestText={setTestDraft}
+            testDrafts={testDraft}
+            sending={sending}
+            setSending={setSending}
+            onResult={setResultDialog}
+          />
           <button
             type="button"
-            data-testid="clawbot-doc-entry"
-            onClick={onOpenDoc}
-            aria-label="打开使用文档"
-            className="flex h-9 shrink-0 items-center gap-1 rounded-full bg-white/70 px-3 text-[13px] font-medium text-zinc-700 shadow-[0_3px_10px_rgba(17,24,39,0.06)] ring-1 ring-black/[0.05] backdrop-blur-2xl transition-all active:scale-[0.97]"
+            data-testid="im-qq-goto-device"
+            onClick={() => setScan('qq')}
+            className="flex w-full items-center justify-center gap-1.5 rounded-full bg-[#1B6DEF]/[0.08] py-2.5 text-[13px] font-medium text-[#1B6DEF] ring-1 ring-[#1B6DEF]/15 transition-all active:scale-[0.98] active:bg-[#1B6DEF]/[0.12]"
           >
-            <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
-            文档
+            <QrCode className="h-3.5 w-3.5" aria-hidden="true" />
+            扫码接入（内置网关 QQ 通道）
           </button>
-        </div>
+        </ChannelCapsule>
+
+        {/* ============ 企业微信（蓝色胶囊） ============ */}
+        <ChannelCapsule
+          testid="im-wecom-fold"
+          icon={<Cloud className="h-[18px] w-[18px]" strokeWidth={2.1} aria-hidden="true" />}
+          title="企业微信"
+          hint="企微后台创建智能机器人，填 Bot ID / Secret"
+          badge={channelBadge('wecom')}
+        >
+          <div className="space-y-2">
+            <div>
+              <FieldLabel>Bot ID</FieldLabel>
+              <Input
+                value={wecomBotId}
+                onChange={(e) => setWecomBotId(e.target.value)}
+                placeholder="企微后台 → 智能机器人"
+                className={CLOUD_INPUT_CLS}
+                data-testid="im-wecom-botid"
+              />
+            </div>
+            <div>
+              <FieldLabel>Secret</FieldLabel>
+              <div className="relative">
+                <Input
+                  type={wecomShowSecret ? 'text' : 'password'}
+                  value={wecomSecret}
+                  onChange={(e) => setWecomSecret(e.target.value)}
+                  placeholder="机器人密钥"
+                  className={CLOUD_INPUT_CLS + ' pr-10'}
+                  data-testid="im-wecom-secret"
+                />
+                <button onClick={() => setWecomShowSecret((v) => !v)} className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-400" aria-label="切换密钥可见性">
+                  {wecomShowSecret ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
+            </div>
+          </div>
+          <ChannelActions
+            kind="wecom"
+            status={chStatus.wecom}
+            busy={chBusy === 'wecom'}
+            onOp={runChannelOp}
+            startExtra={{ botId: wecomBotId, secret: wecomSecret }}
+            startDisabled={!wecomBotId.trim() || !wecomSecret.trim()}
+            startHint="先填 Bot ID 和 Secret 再连接"
+            onTestText={setTestDraft}
+            testDrafts={testDraft}
+            sending={sending}
+            setSending={setSending}
+            onResult={setResultDialog}
+          />
+        </ChannelCapsule>
       </div>
 
-      {tab === 'channels' ? (
-        <div className="space-y-3 pt-2">
-          {/* v2.5.3 提示精简：原两段说明卡收成一行，详细步骤与规则进「使用文档」 */}
-          <p className="px-1 text-[12px] leading-relaxed text-zinc-500">
-            给 TA 接入真实聊天 App：选一个或多个通道接入，TA 就在那个 App 里跟你聊。真机上聊的会自动同步到网站（约 15 秒）；网站上聊的不会发到真机。
-          </p>
-
-          {/* ============ 内置网关（本地模式，收缩胶囊） ============ */}
-          <ChannelCapsule
-            testid="im-gw-fold"
-            icon={<Bot className="h-4 w-4 shrink-0 text-zinc-400" aria-hidden="true" />}
-            title="内置网关"
-            hint="免费 · 免配置 · 本站在线时 TA 秒回"
-            rightSlot={
-              <Switch checked={Boolean(gatewayStatus?.running)} disabled={gatewayBusy} onCheckedChange={(v) => void setGateway(v)} />
-            }
-          >
-            {gatewayStatus && (
-              <div className="space-y-1 rounded-xl bg-black/[0.03] p-3 text-[12px] text-zinc-500">
-                <div className="flex items-center gap-1.5">
-                  {gatewayStatus.running ? (
-                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
-                  ) : (
-                    <CloudOff className="h-3.5 w-3.5 text-zinc-400" />
-                  )}
-                  <span>{gatewayStatus.running ? `运行中${gatewayStatus.mode === 'local' ? '（本地配置模式）' : ''}` : '未运行'}</span>
-                </div>
-                <div>QQ 通道：{qqCh?.state === 'ready' ? `已连接${qqCh.botName ? `（${qqCh.botName}）` : ''}` : qqCh?.state === 'connecting' ? '连接中…' : qqCh?.state === 'error' ? '连接失败' : '未接入'}</div>
-                <div>微信循环：{gatewayStatus.running ? `已回 ${weixinCh?.replied ?? 0} 条` : '未跑'}</div>
-              </div>
-            )}
-          </ChannelCapsule>
-
-          {/* ============ 微信（weixin-mcp，收缩胶囊） ============ */}
-          <ChannelCapsule
-            testid="im-weixin-fold"
-            icon={<MessageCircle className="h-4 w-4 shrink-0 text-emerald-500" aria-hidden="true" />}
-            title="微信"
-            hint="小号扫码登录，TA 就在微信里跟你聊"
-            badge={channelBadge('weixin')}
-          >
-            <ChannelActions
-              kind="weixin"
-              status={chStatus.weixin}
-              busy={chBusy === 'weixin'}
-              onOp={runChannelOp}
-              onTestText={setTestDraft}
-              testDrafts={testDraft}
-              sending={sending}
-              setSending={setSending}
-              onResult={setResultDialog}
-            />
-            {chStatus.weixin && !chStatus.weixin.hasAccount && (
+      {/* v2.5.4 扫码接入浮层：微信/QQ 接入页全屏内嵌（自带返回行——不再用页签切换） */}
+      {scan && (
+        <div className="fixed inset-0 z-[202] flex animate-in slide-in-from-right flex-col bg-[#EEF4FF] duration-300 ease-out">
+          <div className="shrink-0 pt-[54px]">
+            <div className="relative flex h-11 items-center justify-center px-14">
               <button
-                data-testid="im-weixin-goto-device"
-                onClick={() => setTab('device')}
-                className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-500/[0.08] py-2.5 text-[13px] font-medium text-emerald-600 active:scale-[0.98]"
+                type="button"
+                aria-label="返回 ClawBot"
+                data-testid={`im-scan-back-${scan}`}
+                onClick={() => setScan(null)}
+                className="absolute left-2 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full text-[#1B6DEF] transition active:bg-[#1B6DEF]/10"
               >
-                去扫码接入微信
-                <ChevronDown className="h-3.5 w-3.5 -rotate-90" />
+                <ChevronLeft className="h-6 w-6" strokeWidth={2.4} />
               </button>
-            )}
-          </ChannelCapsule>
-
-          {/* ============ QQ（qqbot-mcp，收缩胶囊） ============ */}
-          <ChannelCapsule
-            testid="im-qq-fold"
-            icon={<Bot className="h-4 w-4 shrink-0 text-sky-500" aria-hidden="true" />}
-            title="QQ"
-            hint="q.qq.com 创建机器人，填 AppID / Secret"
-            badge={channelBadge('qq')}
-          >
-            <div className="space-y-2">
-              <div>
-                <FieldLabel>AppID</FieldLabel>
-                <Input
-                  value={qqAppId}
-                  onChange={(e) => setQqAppId(e.target.value)}
-                  placeholder="QQ 开放平台 → 机器人管理"
-                  className={CLOUD_INPUT_CLS}
-                  data-testid="im-qq-appid"
-                />
-              </div>
-              <div>
-                <FieldLabel>AppSecret</FieldLabel>
-                <div className="relative">
-                  <Input
-                    type={qqShowSecret ? 'text' : 'password'}
-                    value={qqSecret}
-                    onChange={(e) => setQqSecret(e.target.value)}
-                    placeholder="机器人密钥"
-                    className={CLOUD_INPUT_CLS + ' pr-10'}
-                    data-testid="im-qq-secret"
-                  />
-                  <button onClick={() => setQqShowSecret((v) => !v)} className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-400" aria-label="切换密钥可见性">
-                    {qqShowSecret ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                  </button>
-                </div>
-              </div>
+              <span className="max-w-full truncate text-[17px] font-semibold text-zinc-900">{scan === 'wx' ? '接入微信' : '接入 QQ'}</span>
             </div>
-            <ChannelActions
-              kind="qq"
-              status={chStatus.qq}
-              busy={chBusy === 'qq'}
-              onOp={runChannelOp}
-              startExtra={{ appId: qqAppId, appSecret: qqSecret }}
-              startDisabled={!qqAppId.trim() || !qqSecret.trim()}
-              startHint="先填 AppID 和 AppSecret 再启动"
-              onTestText={setTestDraft}
-              testDrafts={testDraft}
-              sending={sending}
-              setSending={setSending}
-              onResult={setResultDialog}
-            />
-          </ChannelCapsule>
-
-          {/* ============ 企业微信（收缩胶囊） ============ */}
-          <ChannelCapsule
-            testid="im-wecom-fold"
-            icon={<Cloud className="h-4 w-4 shrink-0 text-blue-500" aria-hidden="true" />}
-            title="企业微信"
-            hint="企微后台创建智能机器人，填 Bot ID / Secret"
-            badge={channelBadge('wecom')}
-          >
-            <div className="space-y-2">
-              <div>
-                <FieldLabel>Bot ID</FieldLabel>
-                <Input
-                  value={wecomBotId}
-                  onChange={(e) => setWecomBotId(e.target.value)}
-                  placeholder="企微后台 → 智能机器人"
-                  className={CLOUD_INPUT_CLS}
-                  data-testid="im-wecom-botid"
-                />
-              </div>
-              <div>
-                <FieldLabel>Secret</FieldLabel>
-                <div className="relative">
-                  <Input
-                    type={wecomShowSecret ? 'text' : 'password'}
-                    value={wecomSecret}
-                    onChange={(e) => setWecomSecret(e.target.value)}
-                    placeholder="机器人密钥"
-                    className={CLOUD_INPUT_CLS + ' pr-10'}
-                    data-testid="im-wecom-secret"
-                  />
-                  <button onClick={() => setWecomShowSecret((v) => !v)} className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-400" aria-label="切换密钥可见性">
-                    {wecomShowSecret ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                  </button>
-                </div>
-              </div>
-            </div>
-            <ChannelActions
-              kind="wecom"
-              status={chStatus.wecom}
-              busy={chBusy === 'wecom'}
-              onOp={runChannelOp}
-              startExtra={{ botId: wecomBotId, secret: wecomSecret }}
-              startDisabled={!wecomBotId.trim() || !wecomSecret.trim()}
-              startHint="先填 Bot ID 和 Secret 再连接"
-              onTestText={setTestDraft}
-              testDrafts={testDraft}
-              sending={sending}
-              setSending={setSending}
-              onResult={setResultDialog}
-            />
-          </ChannelCapsule>
-        </div>
-      ) : (
-        /* ============ 真机接入页签（v24 原样保留：微信/QQ 胶囊 + 接入页内嵌） ============ */
-        <div className="pt-2">
-          <div className="grid grid-cols-2 gap-1 rounded-full bg-black/[0.04] p-1">
-            {(['wx', 'qq'] as const).map((d) => (
-              <button
-                key={d}
-                data-testid={`im-device-${d}`}
-                onClick={() => setDevice(d)}
-                className={`h-9 rounded-full text-[14px] font-medium transition-all active:scale-[0.97] ${
-                  device === d ? 'bg-white text-zinc-900 shadow-sm' : 'text-zinc-500'
-                }`}
-              >
-                {d === 'wx' ? '微信' : 'QQ'}
-              </button>
-            ))}
           </div>
-          <div className="mt-3">
-            {device === 'wx' ? (
-              <WeixinConnectPage contacts={subContacts} onBack={onBack} embedded />
+          <div className="relative min-h-0 flex-1">
+            {scan === 'wx' ? (
+              <WeixinConnectPage contacts={subContacts} onBack={() => setScan(null)} embedded />
             ) : (
-              <QqConnectPage contacts={subContacts} onBack={onBack} embedded />
+              <QqConnectPage contacts={subContacts} onBack={() => setScan(null)} embedded />
             )}
           </div>
-          {subContacts.length > 0 && (
-            <section className={`${CLOUD_CARD_CLS} mt-4`}>
-              {/* v2.5.2 根修：SectionLabel 的 icon/tone 是必填——漏传时 <Icon/> 渲染 undefined，
-                  真机接入页签一点开就整页崩（React「Element type is invalid」）。补上图标与色板 */}
-              <SectionLabel icon={Bot} tone={TONE_GRAY}>可绑定的角色（{subContacts.length}）</SectionLabel>
-              <p className="mt-1 text-[12px] leading-relaxed text-zinc-500">
-                扫码登录后，接入页会列出这些角色供绑定；绑定谁，那个微信号/QQ 里的 TA 就是谁。
-              </p>
-            </section>
-          )}
         </div>
       )}
 
@@ -791,9 +746,9 @@ function Badge({ tone, children }: { tone: 'ok' | 'off' | 'err'; children: React
   return <span className={`rounded-full px-2.5 py-1 text-[11px] font-medium ${cls}`}>{children}</span>;
 }
 
-/** v2.5.3 通道胶囊卡（机主令「毛玻璃胶囊风格 + 收缩选择」）：
- *  标题行 = 图标 + 名称 + 一行副提示 + 状态徽标 + 右侧槽（内置网关的开关）+ 展开箭头；
- *  点标题行展开/收起，内容区只留操作（提示全部收进「使用文档」，页面不再铺长文）。 */
+/** v2.5.4 通道胶囊卡（机主令「不要分开了，简约一点，好看一点，变成蓝色风格」）：
+ *  蓝色玻璃卡：标题行 = 蓝色图标芯片 + 名称/一行副提示 + 状态徽标 + 右侧槽（内置网关的
+ *  开关）+ 展开箭头；点标题行展开/收起，内容区只留操作（说明收进「使用文档」）。 */
 function ChannelCapsule({
   icon,
   title,
@@ -816,21 +771,23 @@ function ChannelCapsule({
   return (
     <Collapsible
       defaultOpen={defaultOpen}
-      className="overflow-hidden rounded-[22px] bg-white/[0.62] shadow-[0_2px_8px_rgba(24,24,27,0.03),0_14px_44px_rgba(24,24,27,0.07),inset_0_1px_0_rgba(255,255,255,0.55)] ring-1 ring-white/45 backdrop-blur-2xl"
+      className="overflow-hidden rounded-[20px] bg-white/[0.78] shadow-[0_2px_10px_rgba(30,111,255,0.06),0_12px_32px_rgba(30,111,255,0.08)] ring-1 ring-[#2E7CF6]/10 backdrop-blur-2xl"
     >
-      <div className="flex items-center gap-2 px-4 py-3">
+      <div className="flex items-center gap-2 px-3 py-2.5">
         <CollapsibleTrigger
           data-testid={testid}
-          className="group flex min-w-0 flex-1 items-center gap-2.5 rounded-full text-left"
+          className="group flex min-w-0 flex-1 items-center gap-2.5 text-left"
         >
-          {icon}
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[12px] bg-[#2E7CF6]/[0.10] text-[#1B6DEF] ring-1 ring-[#2E7CF6]/[0.12]">
+            {icon}
+          </span>
           <span className="min-w-0 flex-1">
             <span className="block truncate text-[15px] font-semibold text-zinc-900">{title}</span>
             {hint ? <span className="mt-0.5 block truncate text-[11.5px] leading-tight text-zinc-500">{hint}</span> : null}
           </span>
           {badge ? <Badge tone={badge.tone}>{badge.text}</Badge> : null}
           <ChevronDown
-            className="h-4 w-4 shrink-0 text-zinc-400 transition-transform duration-200 group-data-[state=open]:rotate-180"
+            className="h-4 w-4 shrink-0 text-[#1B6DEF]/55 transition-transform duration-200 group-data-[state=open]:rotate-180"
             strokeWidth={2.2}
             aria-hidden="true"
           />
@@ -838,13 +795,13 @@ function ChannelCapsule({
         {rightSlot}
       </div>
       <CollapsibleContent>
-        <div className="space-y-2.5 px-4 pb-4 pt-1">{children}</div>
+        <div className="space-y-2.5 px-3 pb-3.5">{children}</div>
       </CollapsibleContent>
     </Collapsible>
   );
 }
 
-/** 通道操作区：启动/停止 + 自动回复开关 + 统计行 + 测试发送 */
+/** 通道操作区：启动/停止 + 自动回复开关 + 统计行 + 测试发送（v2.5.4 蓝色主题重绘） */
 function ChannelActions({
   kind,
   status,
@@ -901,8 +858,8 @@ function ChannelActions({
               () => (running ? imChannelOp(kind, 'stop') : imChannelOp(kind, 'start', startExtra)),
             )
           }
-          className={`h-9 flex-1 rounded-xl text-[13px] font-medium transition-all active:scale-[0.98] disabled:opacity-40 ${
-            running ? 'bg-black/[0.05] text-zinc-600' : 'bg-zinc-900 text-white'
+          className={`h-9 flex-1 rounded-[12px] text-[13px] font-medium transition-all active:scale-[0.98] disabled:opacity-40 ${
+            running ? 'bg-black/[0.05] text-zinc-600' : 'bg-[#1B6DEF] text-white shadow-[0_5px_16px_rgba(27,109,239,0.25)] active:bg-[#1560D6]'
           }`}
         >
           {busy ? <Loader2 className="mx-auto h-4 w-4 animate-spin" /> : running ? '停止' : '启动'}
@@ -916,20 +873,21 @@ function ChannelActions({
         </div>
       </div>
       {startDisabled && !running && <p className="text-[11px] text-amber-600">{startHint}</p>}
-      {/* 统计行（v2.5.3 加识图模型显示：大脑用 API 设置的模型，识图用识图模型） */}
+      {/* 统计行（v2.5.4：模型标签改「模型」——就是「API 设置」里配的模型，避免「大脑」引发误解；
+          识图是「识图模型」页配的专用模型，没配时收图用主模型试看） */}
       {status && (
-        <div className="rounded-xl bg-black/[0.03] px-3 py-2 text-[11px] leading-relaxed text-zinc-500">
+        <div className="rounded-[12px] bg-[#1B6DEF]/[0.05] px-3 py-2 text-[11px] leading-relaxed text-zinc-500">
           <span>已回 {status.replied} 条 · 收到 {status.msgCount} 条</span>
           {status.engine && (
             <span className="text-zinc-400">
-              {' '}· 大脑：{status.engine.llmReady ? status.engine.llmModel : '未配置 LLM'}
+              {' '}· 模型：{status.engine.llmReady ? status.engine.llmModel : '未配置（到 API 设置里配）'}
               {status.engine.llmReady && status.engine.visionModel ? ` · 识图：${status.engine.visionModel}` : ''}
             </span>
           )}
           {status.contacts && status.contacts.length > 0 && (
             <span className="text-zinc-400"> · 联系人 {status.contacts.length} 个</span>
           )}
-          {status.lastError && <p className="mt-0.5 text-amber-600">⚠ {status.lastError.slice(0, 90)}</p>}
+          {status.lastError && <p className="mt-0.5 text-amber-600">⚠ {status.lastError.slice(0, 110)}</p>}
         </div>
       )}
       {/* 测试发送（在线才展示） */}
@@ -947,7 +905,7 @@ function ChannelActions({
             data-testid={`im-${kind}-test-send`}
             disabled={!draft.trim() || sending}
             onClick={() => void sendTest()}
-            className="h-9 shrink-0 rounded-xl bg-zinc-900 px-4 text-[13px] font-medium text-white active:scale-[0.98] disabled:opacity-40"
+            className="h-9 shrink-0 rounded-[12px] bg-[#1B6DEF] px-4 text-[13px] font-medium text-white transition-all active:scale-[0.98] active:bg-[#1560D6] disabled:opacity-40"
           >
             发送
           </button>

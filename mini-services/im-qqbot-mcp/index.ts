@@ -25,6 +25,16 @@
  * 凭证：q.qq.com 开放平台创建机器人 → AppID + AppSecret（settings 消息通道页填）。
  * 持久化：local-qq.json（明文，与 im-gateway local-config.json 同风格）。
  *
+ * v2.5.4 修复（机主反馈「QQ 显示 Event transport is websocket but the gateway…」）：
+ * - 网关非 ready 时 wait_events 抛的英文 JSON 原文糊脸 → 全部译成人话：
+ *   connecting/reconnecting（瞬时态）→「QQ 网关连接中…」；fatal / 深层错误含
+ *   「机器人不存在」等凭证错 → 判「凭证有误」停循环（机主令：认证失败不自动重试）；
+ * - 启动即验网关（最多 12s 查 event_stream_status）：凭证错当场返回 ok:false，
+ *   前端弹窗直说「AppID/AppSecret 不正确」，不用等 90s 循环才发现；
+ * - 防僵尸：bun --hot 模块重载会丢掉旧模块的子进程引用（旧子进程变成孤儿挂在
+ *   内存里）——子进程/服务器登记到 globalThis，重载时先杀上一代；启动前再扫一遍
+ *   遗留的 cli.js 孤儿（历史包袱也能清干净）。
+ *
  * 运行：bun --hot index.ts（端口硬编码 3130）
  */
 
@@ -48,6 +58,13 @@ const CORS: Record<string, string> = {
 // ---------------- 运行态 ----------------
 
 interface Cred { appId: string; appSecret: string; savedAt: number }
+
+/** v2.5.4 globalThis 登记（bun --hot 重载防孤儿）：模块重评估时上一代的子进程/服务器
+ *  引用会随旧模块一起丢，子进程却还活着 → 僵尸。登记到全局，新一代模块加载时先收掉。 */
+const G = globalThis as unknown as {
+  __qqbotBridgeProc?: Bun.Subprocess<'pipe', 'pipe', 'pipe'> | null;
+  __qqbotBridgeSrv?: { stop: (force?: boolean) => void; port: number } | null;
+};
 
 let cred: Cred | null = null;
 let proc: Bun.Subprocess<'pipe', 'pipe', 'pipe'> | null = null;
@@ -80,8 +97,9 @@ function saveCred(v: Cred): void {
 interface McpToolResult { content?: Array<{ type: string; text?: string }>; isError?: boolean }
 
 function spawnServer(): boolean {
-  if (proc) return true;
+  if (childAlive()) return true;
   if (!cred?.appId || !cred?.appSecret) { lastError = '缺 AppID/AppSecret'; return false; }
+  killOrphanChildren();
   try {
     proc = Bun.spawn(['node', QQBOT_CLI, '--mcp'], {
       cwd: HERE,
@@ -97,12 +115,14 @@ function spawnServer(): boolean {
       stdout: 'pipe',
       stderr: 'pipe',
     });
+    G.__qqbotBridgeProc = proc;
     // 逐行解析 stdout（MCP stdio：一行一个 JSON-RPC 消息）
     void pumpStdout();
     void pumpStderr();
     // 子进程意外退出：清状态（前端能看到 lastError；认证失败场景不覆盖中文提示）
     void proc.exited.then((code) => {
-      if (!authFailed) lastError = `qqbot-mcp 子进程退出（code=${code}）`;
+      if (!authFailed) lastError = `qqbot-mcp 子进程退出（code=${code}）——请重新点「启动」`;
+      if (G.__qqbotBridgeProc === proc) G.__qqbotBridgeProc = null;
       proc = null;
       gatewayReady = false;
       loopRunning = false;
@@ -114,6 +134,24 @@ function spawnServer(): boolean {
     lastError = '拉起 qqbot-mcp 失败：' + (e instanceof Error ? e.message.slice(0, 100) : String(e));
     return false;
   }
+}
+
+/** 子进程是否还活着（exitCode/signalCode 在退出后被赋值） */
+function childAlive(): boolean {
+  return Boolean(proc && proc.exitCode === null && proc.signalCode === null);
+}
+
+/** v2.5.4 清遗留孤儿：按命令行特征扫掉所有旧代 qqbot-mcp 子进程
+ *  （globalThis 登记只管得到上一代；更早/外部遗留的用 pkill 兑底清干净）。 */
+function killOrphanChildren(): void {
+  const prev = G.__qqbotBridgeProc;
+  if (prev && prev !== proc) {
+    try { prev.kill(); } catch { /* 幂等 */ }
+  }
+  G.__qqbotBridgeProc = null;
+  try {
+    Bun.spawnSync(['pkill', '-f', 'qqbot-mcp/dist/cli.js']);
+  } catch { /* 无 pkill 环境就算了（globalThis 兜底仍在） */ }
 }
 
 async function pumpStdout(): Promise<void> {
@@ -194,14 +232,50 @@ async function callTool(name: string, args: Record<string, unknown> = {}, timeou
 /**
  * 认证类失败识别（v2.5.2 机主定调：认证类失败自动重试没有意义——凭证错重试永远错，
  * 连发只会白等/触发锁定；只有人工重新填凭证才能解决）。
- * QQ 官方 API 假凭证回 `{"code":100007,"message":"appid invalid"}`，
- * qqbot-mcp 内部包装成事件流 fatal：`Event transport is websocket but the gateway is fatal.`
+ * QQ 官方 API 假凭证回 `{"code":100007,"message":"appid invalid"}` 或
+ * `机器人不存在`，qqbot-mcp 内部包装成事件流 fatal：`Event transport is websocket
+ * but the gateway is fatal.`
  */
 function isAuthFailureError(msg: string): boolean {
-  return /gateway is fatal|appid invalid|appsecret|secret invalid|invalid app|100007|10014[0-9]?|unauthorized|auth.*fail/i.test(msg);
+  return /gateway is fatal|机器人不存在|机器人被禁|appid invalid|appsecret|secret invalid|invalid app|100007|100016|10014[0-9]?|unauthorized|auth.*fail/i.test(msg);
 }
 
 const AUTH_FAIL_MSG = 'QQ 凭证认证失败：AppID / AppSecret 不正确——自动重试已停止，请到 设置 → ClawBot 核对凭证后重新点「启动」';
+
+/** wait_events 在网关非 ready 时抛的英文原文里拍出网关状态（connecting/fatal/…） */
+function parseGatewayState(msg: string): string | null {
+  const m = msg.match(/gateway is (\w+)/i);
+  return m ? m[1].toLowerCase() : null;
+}
+
+/** 查网关底层真实错误（event_stream_status → gateway.last_error，如「机器人不存在」） */
+async function probeGatewayError(): Promise<string> {
+  try {
+    const st = (await callTool('event_stream_status', {}, 12_000)) as { gateway?: { last_error?: string } };
+    return String(st?.gateway?.last_error ?? '').trim();
+  } catch { return ''; }
+}
+
+/** 启动即验网关（v2.5.4）：最多等 timeoutMs，查 event_stream_status 直到出结果。
+ * ready → 正常；fatal / 深层错误是凭证错 → 判死（机主令：认证失败不自动重试）；
+ * 超时仍在 connecting → 交 eventLoop 继续盯（90s 后查根因）。 */
+async function awaitGatewayVerdict(timeoutMs: number): Promise<{ ready: boolean; authFailed: boolean }> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline && childAlive()) {
+    try {
+      const st = (await callTool('event_stream_status', {}, 10_000)) as { gateway?: { state?: string; last_error?: string } };
+      const state = String(st?.gateway?.state ?? '');
+      const deep = String(st?.gateway?.last_error ?? '');
+      if (state === 'ready') return { ready: true, authFailed: false };
+      if (state === 'fatal' || isAuthFailureError(deep)) return { ready: false, authFailed: true };
+    } catch (e) {
+      const m = e instanceof Error ? e.message : String(e);
+      if (isAuthFailureError(m)) return { ready: false, authFailed: true };
+    }
+    await new Promise((r) => setTimeout(r, 1_500));
+  }
+  return { ready: false, authFailed: false };
+}
 
 // ---------------- 事件处理 ----------------
 
@@ -291,6 +365,8 @@ async function handleEvent(ev: QqEvent): Promise<void> {
 }
 
 /** 事件长轮询主循环（wait_events 50s 挂起；单次批量处理完再续） */
+let notReadySince = 0;   // v2.5.4 网关非 ready 起点（瞬时态静等，90s 仍连不上查根因）
+
 async function eventLoop(): Promise<void> {
   if (loopRunning) return;
   loopRunning = true;
@@ -302,6 +378,7 @@ async function eventLoop(): Promise<void> {
         limit: 20,
       }, 70_000);
       gatewayReady = true;
+      notReadySince = 0;
       lastError = '';
       const events = (res.events ?? []) as QqEvent[];
       for (const ev of events) {
@@ -309,7 +386,7 @@ async function eventLoop(): Promise<void> {
         await handleEvent(ev);
       }
     } catch (e) {
-      if (!loopRunning) break;
+      if (!loopRunning || !proc) break;
       const msg = e instanceof Error ? e.message : String(e);
       // v2.5.2 认证类失败：立即停止重试循环（凭证错重试无意义），标记「凭证有误」交人工
       if (isAuthFailureError(msg)) {
@@ -320,7 +397,33 @@ async function eventLoop(): Promise<void> {
         console.log('[im-qqbot-mcp] 认证失败（凭证错）：停止自动重试，等人工重新填凭证');
         break;
       }
-      lastError = msg.slice(0, 140);
+      // v2.5.4 译人话：wait_events 在网关非 ready 时抛英文
+      // "Event transport is websocket but the gateway is X"——原文 JSON 直接糊
+      // 用户脸上看不懂；瞬时态（connecting/reconnecting…）静等，超 90s 查根因
+      const gs = parseGatewayState(msg);
+      if (gs) {
+        if (!notReadySince) notReadySince = Date.now();
+        if (Date.now() - notReadySince > 90_000) {
+          const deep = await probeGatewayError();
+          if (isAuthFailureError(deep)) {
+            authFailed = true;
+            loopRunning = false;
+            stopProc('凭证认证失败');
+            lastError = AUTH_FAIL_MSG;
+            console.log('[im-qqbot-mcp] 认证失败（凭证错）：停止自动重试，等人工重新填凭证');
+            break;
+          }
+          lastError = deep
+            ? `QQ 网关连不上：${deep.slice(0, 80)}——请核对 AppID/AppSecret（q.qq.com 机器人管理）后重新点「启动」`
+            : 'QQ 网关长时间（90 秒+）连不上：请核对 AppID / AppSecret 是否正确后重新点「启动」';
+        } else {
+          lastError = gs === 'connecting' || gs === 'reconnecting'
+            ? 'QQ 网关连接中…'
+            : `QQ 网关状态：${gs}（等待就绪）`;
+        }
+      } else {
+        lastError = msg.slice(0, 140);
+      }
       await new Promise((r) => setTimeout(r, 4_000));
     }
   }
@@ -332,11 +435,12 @@ async function start(appId?: string, appSecret?: string): Promise<{ ok: boolean;
   const id = (appId || cred?.appId || '').trim();
   const sec = (appSecret || cred?.appSecret || '').trim();
   if (!id || !sec) return { ok: false, msg: '缺 AppID / AppSecret（q.qq.com 开放平台 → 机器人管理获取）' };
-  if (proc && cred?.appId === id) {
+  if (childAlive() && cred?.appId === id) {
     return { ok: true, msg: '已在运行' };
   }
   stopProc('换凭证');
   authFailed = false;                  // v2.5.2 重新启动即解除「凭证有误」标记
+  notReadySince = 0;
   saveCred({ appId: id, appSecret: sec, savedAt: Date.now() });
   if (!spawnServer()) return { ok: false, msg: lastError };
   try {
@@ -346,22 +450,20 @@ async function start(appId?: string, appSecret?: string): Promise<{ ok: boolean;
       clientInfo: { name: 'cove-qq-bridge', version: '1.0' },
     }, 15_000);
     try { proc!.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n'); } catch { /* 忽略 */ }
-    // 事件流 AUTOSTART 已开；bot_status 确认网关状态（fatal 事件流：认证失败交 eventLoop 的识别处理）
-    void callTool('bot_status', {}, 20_000).then((st) => {
-      const gs = (st as { gateway_state?: string }).gateway_state;
-      gatewayReady = gs === 'ready';
-      if (!gatewayReady && !authFailed) lastError = 'QQ 网关未就绪（' + String(gs) + '）：检查 AppID/Secret 与事件订阅配置';
-    }).catch((e: unknown) => {
-      const msg = e instanceof Error ? e.message : 'bot_status 失败';
-      if (isAuthFailureError(msg)) {
-        authFailed = true;
-        lastError = AUTH_FAIL_MSG;
-      } else if (!authFailed) {
-        lastError = msg.slice(0, 120);
-      }
-    });
     void eventLoop();
-    return { ok: true, msg: 'QQ 通道已启动（WebSocket 事件流）' };
+    // v2.5.4 启动即验网关（最多 12s）：凭证错当场判死返回，前端弹窗直说原因——
+    // 不用等用户看状态页的 lastError 才知道凭证错了（机主令：认证失败不自动重试）
+    const verdict = await awaitGatewayVerdict(12_000);
+    if (verdict.authFailed) {
+      authFailed = true;
+      loopRunning = false;
+      stopProc('凭证认证失败');
+      lastError = AUTH_FAIL_MSG;
+      console.log('[im-qqbot-mcp] 认证失败（凭证错）：停止自动重试，等人工重新填凭证');
+      return { ok: false, msg: AUTH_FAIL_MSG };
+    }
+    gatewayReady = verdict.ready;
+    return { ok: true, msg: verdict.ready ? 'QQ 通道已启动（网关已就绪）' : 'QQ 通道已启动，网关连接中…（就绪后自动回复）' };
   } catch (e) {
     lastError = e instanceof Error ? e.message : String(e);
     stopProc('初始化失败');
@@ -373,6 +475,7 @@ function stopProc(reason: string): void {
   loopRunning = false;
   if (proc) {
     try { proc.kill(); } catch { /* 幂等 */ }
+    if (G.__qqbotBridgeProc === proc) G.__qqbotBridgeProc = null;
     proc = null;
   }
   gatewayReady = false;
@@ -381,10 +484,22 @@ function stopProc(reason: string): void {
 
 // ---------------- HTTP ----------------
 
+// v2.5.4 收上一代（bun --hot 重载后旧代还在跑）：先杀旧子进程/停旧服务器/扫遗留孤儿，
+// 再起本代服务器——必须放在 Bun.serve 之前（放尾部会把自己刚起的服务器停掉）。
+// 保证任意时刻只有一代在干活。
+if (G.__qqbotBridgeProc && G.__qqbotBridgeProc !== proc) {
+  try { G.__qqbotBridgeProc.kill(); } catch { /* 幂等 */ }
+}
+if (G.__qqbotBridgeSrv) {
+  try { G.__qqbotBridgeSrv.stop(true); } catch { /* 幂等 */ }
+  G.__qqbotBridgeSrv = null;
+}
+killOrphanChildren();
+
 function statusJson() {
   return {
     ok: true,
-    running: Boolean(proc),
+    running: childAlive(),
     gatewayReady,
     authFailed,
     appId: cred?.appId || '',
@@ -398,7 +513,7 @@ function statusJson() {
   };
 }
 
-const server = Bun.serve({
+G.__qqbotBridgeSrv = Bun.serve({
   port: PORT,
   async fetch(req) {
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
@@ -422,7 +537,7 @@ const server = Bun.serve({
         const text = String(body.text ?? '').trim();
         const targetType = body.targetType === 'group' ? 'group' : 'c2c';
         const id = String(body.targetId ?? body.id ?? '').trim();
-        if (!proc) return Response.json({ ok: false, msg: '通道未运行' }, { headers: CORS });
+        if (!childAlive()) return Response.json({ ok: false, msg: '通道未运行' }, { headers: CORS });
         if (!text || !id) return Response.json({ ok: false, msg: '缺 targetId 或 text' }, { headers: CORS });
         try {
           await callTool('send_message', { target: { type: targetType, id }, text });
@@ -442,6 +557,7 @@ const server = Bun.serve({
     }
   },
 });
+const server = G.__qqbotBridgeSrv;
 
 // ---------------- 启动自恢复 ----------------
 
