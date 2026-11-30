@@ -148,7 +148,7 @@ function HistorySheetInner({ onClose, charId, charName }: Omit<CabinHistorySheet
                   return (
                     <div key={i} className={`flex ${isMe ? 'justify-end' : 'justify-start'}`}>
                       <div
-                        className={`max-w-[78%] whitespace-pre-wrap break-words rounded-2xl px-3.5 py-2 text-[13px] leading-relaxed shadow-sm ${
+                        className={`bub-force-break max-w-[78%] whitespace-pre-wrap break-words rounded-2xl px-3.5 py-2 text-[13px] leading-relaxed shadow-sm ${
                           isMe
                             ? 'rounded-br-md bg-[#fbdce6]/90 text-[#7c4a58] ring-1 ring-white/50'
                             : 'rounded-bl-md bg-white/75 text-[#5c4a52] ring-1 ring-white/60 dark:bg-zinc-800/75 dark:text-zinc-200 dark:ring-white/15'

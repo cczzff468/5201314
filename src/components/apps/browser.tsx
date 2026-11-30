@@ -21,6 +21,8 @@ import {
 } from 'lucide-react';
 import { BackToHome } from '@/components/ios/BackToHome';
 import { useUI } from '@/lib/ios/store';
+// 分享口令清洗：地址栏/跨 App 跳转收到 xhslink:// 等 App 专属协议时归一成 https 短链
+import { normalizeShareUrl } from '@/lib/ios/web-link-msg';
 
 /** localStorage 键：记住上次选择的搜索引擎 */
 const ENGINE_STORAGE_KEY = 'ios-browser-engine';
@@ -133,6 +135,11 @@ function resolveTarget(raw: string, engine: EngineId): string | null {
     return base + encodeURIComponent(text);
   }
   if (/^https?:\/\//i.test(text)) return text;
+  // 分享口令清洗（小红书等）：xhslink:// 等 App 专属协议归一成 https 短链再导航
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(text)) {
+    const normalized = normalizeShareUrl(text);
+    return /^https?:\/\//i.test(normalized) ? normalized : null;
+  }
   if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(text)) return null;
   return `https://${text}`;
 }
@@ -241,6 +248,8 @@ export default function BrowserApp() {
   const [draft, setDraft] = useState('');
   const [loading, setLoading] = useState(false);
   const [blocked, setBlocked] = useState(false);
+  // App 专属协议链接无法导航时的行内提示（2.6s 自动消失）
+  const [notice, setNotice] = useState<string | null>(null);
   const [nonce, setNonce] = useState(0);
   // #28：书签面板 + 书签列表
   const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
@@ -267,8 +276,9 @@ export default function BrowserApp() {
     startLoad();
   };
 
-  /** 入栈导航：截断当前指针之后的记录再压入 */
-  const navigate = (url: string) => {
+  /** 入栈导航：截断当前指针之后的记录再压入（App 专属协议先归一成 https） */
+  const navigate = (rawUrl: string) => {
+    const url = /^https?:\/\//i.test(rawUrl) ? rawUrl : normalizeShareUrl(rawUrl);
     if (!/^https?:\/\//i.test(url)) return;
     if (url === currentUrl && history.index >= 0) {
       refresh();
@@ -368,6 +378,11 @@ export default function BrowserApp() {
     setEditing(false);
     inputRef.current?.blur();
     if (!target) {
+      // App 专属协议（xhslink:// 等）归一失败：不再静默吞掉，给出明确提示（口令链接常见坑）
+      if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(draft.trim())) {
+        setNotice('该链接是 App 专属协议，浏览器无法打开，请复制到对应 App 查看');
+        window.setTimeout(() => setNotice(null), 2600);
+      }
       setDraft(displayValue);
       return;
     }
@@ -494,6 +509,13 @@ export default function BrowserApp() {
             >
               在新窗口打开
             </button>
+          </div>
+        )}
+        {notice && (
+          <div className="pointer-events-none absolute inset-x-0 bottom-6 z-30 flex justify-center px-6">
+            <span className="max-w-full truncate rounded-full bg-black/75 px-4 py-1.5 text-[12px] text-white shadow-lg backdrop-blur-sm">
+              {notice}
+            </span>
           </div>
         )}
         {srcUrl ? (

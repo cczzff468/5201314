@@ -2770,7 +2770,9 @@ export function WxGroupChatPage({
       const isMeMsg = m.role === 'me' && m.kind !== 'notice';
       const isNotice = m.kind === 'notice';
       const cur = loadGroupMsgs(gid);
-      const next = isMeMsg || isNotice ? [...cur, m] : appendWithBoundary(sKey, cur, m);
+      // （卡片沉底根治）追加后按 time 稳定排序再落盘/上屏：边界插入位置或磁盘遗留乱序
+      // 都在这里归位，不再把乱序写回存储固化
+      const next = sortMsgsByTime(isMeMsg || isNotice ? [...cur, m] : appendWithBoundary(sKey, cur, m));
       if (isMeMsg) markDeliverBoundary(sKey, m.id);
       saveGroupMsgs(gid, next);
       if (mountedRef.current) setMsgs(next);
@@ -5577,7 +5579,7 @@ export function WxGroupChatPage({
                   m,
                   <>
                     <div
-                      className={`relative w-fit max-w-full select-none rounded-[5px] px-3 py-2 text-[16px] leading-[1.45] ${
+                      className={`relative w-fit max-w-full select-none bub-force-break rounded-[5px] px-3 py-2 text-[16px] leading-[1.45] ${
                         mine
                           ? 'bg-[#95EC69] text-black dark:bg-[#3EB575] dark:text-black'
                           : 'bg-white text-black dark:bg-[#1E1E1E] dark:text-white'

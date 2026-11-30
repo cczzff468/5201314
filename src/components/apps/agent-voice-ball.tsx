@@ -1072,7 +1072,7 @@ export default function AgentVoiceBall() {
                 t.role === 'user' ? (
                   <div
                     key={t.id}
-                    className="ml-auto max-w-[82%] whitespace-pre-wrap rounded-[22px] rounded-br-md bg-white/15 px-4 py-2.5 text-[15px] leading-relaxed text-white"
+                    className="bub-force-break ml-auto max-w-[82%] whitespace-pre-wrap rounded-[22px] rounded-br-md bg-white/15 px-4 py-2.5 text-[15px] leading-relaxed text-white"
                   >
                     {t.text}
                   </div>

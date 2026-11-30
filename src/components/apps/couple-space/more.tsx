@@ -6221,7 +6221,7 @@ export function SupportPage({ close }: { close: () => void }) {
       <div className="flex-1 space-y-3 overflow-y-auto px-4 py-4">
         {msgs.map((m) => (
           <div key={m.id} className={`flex ${m.me ? 'justify-end' : 'justify-start'}`}>
-            <div className={`max-w-[75%] rounded-2xl px-4 py-2.5 text-[15px] leading-relaxed ${m.me ? 'bg-[linear-gradient(135deg,#5c5c64,#3f3f46)] text-white' : 'bg-white/80 dark:bg-zinc-800/85 backdrop-blur-xl text-[#2c2c30] dark:text-zinc-100 shadow-sm'}`}>{m.text}</div>
+            <div className={`bub-force-break max-w-[75%] rounded-2xl px-4 py-2.5 text-[15px] leading-relaxed ${m.me ? 'bg-[linear-gradient(135deg,#5c5c64,#3f3f46)] text-white' : 'bg-white/80 dark:bg-zinc-800/85 backdrop-blur-xl text-[#2c2c30] dark:text-zinc-100 shadow-sm'}`}>{m.text}</div>
           </div>
         ))}
       </div>

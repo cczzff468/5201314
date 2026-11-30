@@ -16,8 +16,9 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, ArrowUpRight, BookOpen, ChevronDown, Globe, Loader2, Search, X } from 'lucide-react';
+import { ArrowLeft, ArrowUpRight, BookOpen, ChevronDown, Copy, Globe, Loader2, Search, ShieldAlert, X } from 'lucide-react';
 import { useAIBrowser, SEARCH_ENGINES, type AIBrowserPage, type SearchEngineId } from '@/lib/ios/ai-browser-store';
+import { normalizeShareUrl } from '@/lib/ios/web-link-msg';
 
 /** 小窗尺寸（占壳比例） */
 const WIN_W = 0.78;
@@ -25,11 +26,17 @@ const WIN_H = 0.46;
 /** 拖拽把手热区（标题条） */
 const GRAB_H = 40;
 
-/** URL/搜索词归一：带协议的当网址，其余当搜索词（走当前引擎，百度主用） */
+/** URL/搜索词归一：带协议的当网址（xhslink:// 等 App 专属协议也认，归一成 https），
+ *  其余当搜索词（走当前引擎，百度主用） */
 function normalizeInput(raw: string): { url?: string; query?: string } {
   const t = raw.trim();
   if (!t) return {};
-  if (/^https?:\/\//i.test(t)) return { url: t };
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(t)) {
+    // 任何带 scheme 的输入先过分享口令清洗（xhslink:// → https://xhslink.cn/…）
+    const normalized = normalizeShareUrl(t);
+    if (/^https?:\/\//i.test(normalized)) return { url: normalized };
+    return {}; // javascript:/data: 等无关协议直接忽略（安全，不进 iframe）
+  }
   if (/^[\w-]+(\.[\w-]+)+(\/\S*)?$/.test(t) && t.includes('.')) return { url: `https://${t}` };
   return { query: t };
 }
@@ -40,6 +47,16 @@ function hostOf(url: string): string {
   } catch {
     return url.replace(/^https?:\/\//, '').split('/')[0];
   }
+}
+
+/** 该站点是否拒内嵌预判（小红书反内嵌有名）：提前弹「复制链接到外部打开」提示条 */
+function embedBlockedHint(url: string): string | null {
+  if (!url) return null;
+  const h = hostOf(url);
+  if (/(^|\.)xhslink\.cn$/i.test(h) || /(^|\.)xiaohongshu\.com$/i.test(h)) {
+    return '小红书不支持内嵌浏览，请复制链接到外部打开';
+  }
+  return null;
 }
 
 /** 阅读模式段落（带高亮命中标记） */
@@ -90,6 +107,16 @@ export default function AIBrowserWindow() {
   const [shown, setShown] = useState(false); // 入场动画态
   const [readerPage, setReaderPage] = useState<AIBrowserPage | null>(null); // 阅读模式数据
   const [iframeSlow, setIframeSlow] = useState(false); // iframe 加载缓慢/被拒嵌提示
+  const [linkCopied, setLinkCopied] = useState(false); // 「复制链接」按钮反馈（1.5s「已复制」）
+  const copyLink = (u: string): void => {
+    try {
+      void navigator.clipboard?.writeText(u);
+    } catch {
+      /* 剪贴板不可用静默 */
+    }
+    setLinkCopied(true);
+    window.setTimeout(() => setLinkCopied(false), 1500);
+  };
   const [dragging, setDragging] = useState(false);
   const dragStart = useRef<{ px: number; py: number; wx: number; wy: number } | null>(null);
   const inputFocus = useRef(false);
@@ -184,6 +211,10 @@ export default function AIBrowserWindow() {
     setDragging(false);
     dragStart.current = null;
   };
+
+  // 小红书等已知拒内嵌站点：不等 6 秒慢加载检测，直接弹「复制链接到外部打开」提示条
+  // （Hooks 规则：useMemo 必须在 early return 之前，无条件调用）
+  const embedBlocked = useMemo(() => embedBlockedHint(page?.url ?? ''), [page?.url]);
 
   if (!open) return null;
 
@@ -344,7 +375,29 @@ export default function AIBrowserWindow() {
           ) : null}
 
           {mode === 'web' ? (
-            displayUrl ? (
+            // 非 http(s) 协议拦截（xhslink:// 等深链进 iframe 只会得到 WebView「网页无法打开」
+            // 错误页）——直接渲染友好提示卡 + 复制按钮，不再白屏报错
+            displayUrl && !/^https?:\/\//i.test(displayUrl) ? (
+              <div className="flex h-full flex-col items-center justify-center gap-3 bg-gradient-to-b from-[#F5F5F7] to-[#EDEDF0] px-8 dark:from-[#1C1C1E] dark:to-[#141416]">
+                <span className="grid h-[46px] w-[46px] place-items-center rounded-[14px] bg-[#FF9F0A]/15 text-[#FF9F0A]">
+                  <ShieldAlert className="h-[22px] w-[22px]" strokeWidth={2} />
+                </span>
+                <p className="text-[13.5px] font-semibold text-black/70 dark:text-white/70">该链接是 App 专属协议</p>
+                <p className="text-center text-[11.5px] leading-relaxed text-black/40 dark:text-white/40">
+                  浏览器无法内嵌打开这个链接
+                  <br />
+                  请复制链接到对应的 App 里查看
+                </p>
+                <button
+                  type="button"
+                  onClick={() => copyLink(displayUrl)}
+                  className="mt-1 flex items-center gap-1.5 rounded-full bg-[#007AFF] px-4 py-[7px] text-[12px] font-medium text-white shadow-md active:scale-95"
+                >
+                  <Copy className="h-[13px] w-[13px]" strokeWidth={2.2} />
+                  {linkCopied ? '已复制' : '复制链接'}
+                </button>
+              </div>
+            ) : displayUrl ? (
               <>
                 <iframe
                   key={displayUrl}
@@ -355,10 +408,22 @@ export default function AIBrowserWindow() {
                   sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox"
                   className="h-full w-full border-0 bg-white"
                 />
-                {/* 慢加载/被拒嵌逃生条 */}
-                {iframeSlow ? (
+                {/* 慢加载/被拒嵌逃生条：小红书等已知拒内嵌站点立即提示（不等 6 秒），其余 6s 后提示 */}
+                {iframeSlow || embedBlocked ? (
                   <div className="absolute inset-x-0 bottom-0 z-[2] flex items-center gap-2 bg-gradient-to-t from-black/75 to-transparent px-3 pb-2.5 pt-7">
-                    <p className="flex-1 text-[11px] leading-tight text-white/90">网页加载较慢，或该站点不允许内嵌浏览。</p>
+                    <p className="flex-1 text-[11px] leading-tight text-white/90">
+                      {embedBlocked ?? '网页加载较慢，或该站点不允许内嵌浏览。'}
+                    </p>
+                    {embedBlocked ? (
+                      <button
+                        type="button"
+                        onClick={() => copyLink(displayUrl)}
+                        className="flex shrink-0 items-center gap-1 rounded-full bg-white/90 px-2.5 py-[4px] text-[11px] font-medium text-black shadow-md active:scale-95"
+                      >
+                        <Copy className="h-[11px] w-[11px]" strokeWidth={2.4} />
+                        {linkCopied ? '已复制' : '复制链接'}
+                      </button>
+                    ) : null}
                     <button
                       type="button"
                       onClick={() => setMode('reader')}

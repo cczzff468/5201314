@@ -473,7 +473,9 @@ export function ChatPage({
           const fresh = loaded.find((x) => x.id === m.id);
           return fresh && m.kind === 'tool_status' && fresh.kind === 'tool_status' ? fresh : m;
         });
-        return add.length ? [...merged, ...add] : merged;
+        // v2.4.43：合并后按 time 严格排序（消息顺序错乱根修）——卡片沉底同根：网页卡等
+        // 走本事件合并的落盘新项带的是真实 time，排序把它放回时间线位置而不是尾部追加
+        return add.length ? sortMsgsByTime([...merged, ...add]) : merged;
       });
     };
     window.addEventListener('tool-status-msgs', handler);
@@ -906,7 +908,7 @@ export function ChatPage({
       <div
         data-testid="wx-translate-row"
         data-wx-tr-bubble=""
-        className="mt-[6px] w-fit max-w-full select-none rounded-[5px] bg-white px-3 py-2 shadow-[0_1px_2px_rgba(0,0,0,0.05)] dark:bg-[#1E1E1E] dark:shadow-none"
+        className="mt-[6px] w-fit max-w-full bub-force-break select-none rounded-[5px] bg-white px-3 py-2 shadow-[0_1px_2px_rgba(0,0,0,0.05)] dark:bg-[#1E1E1E] dark:shadow-none"
       >
         <p className="whitespace-pre-wrap break-words text-[16px] leading-[1.45] text-black dark:text-white">{text}</p>
         <p className="mt-[3px] text-[11px] leading-[1.35] text-black/35 dark:text-white/35">✓ 由微信提供翻译支持</p>
@@ -935,8 +937,10 @@ export function ChatPage({
           };
         });
         // 按 id 合并：本地新增的保留，落盘新增的只会是 AI 回复
+        // （卡片沉底根修）落盘新增项按 time 排序插回时间线——跨 App 直写 kv 的卡片
+        // （分享歌曲/代付完成卡等）落盘在数组尾部，不排序会永远沉在列表最底
         const ids = new Set(prev.map((m) => m.id));
-        return [...merged, ...saved.filter((m) => !ids.has(m.id))];
+        return sortMsgsByTime([...merged, ...saved.filter((m) => !ids.has(m.id))]);
       });
       clearChatStream(sessionKey);
     });
@@ -1161,7 +1165,8 @@ export function ChatPage({
         const saved = loadMsgs(peer.id);
         setMsgs((prev) => {
           const ids = new Set(prev.map((m) => m.id));
-          return [...prev, ...saved.filter((m) => !ids.has(m.id))];
+          // （卡片沉底根修）补跑回合的落盘新消息同样按 time 排序，不再尾部追加
+          return sortMsgsByTime([...prev, ...saved.filter((m) => !ids.has(m.id))]);
         });
         // #21：wxQueueDelete 与本回调之间的 260ms 窗口内可能出现新流/新投递（窗口内新事件会直接
         // runAiTurn 抢流，本回合 beginChatStream 必失败）——到点先复查忙闲，已忙则把系统事件重新
@@ -5393,7 +5398,7 @@ export function ChatPage({
                 <div className={`flex min-w-0 max-w-[76%] flex-col ${m.role === 'me' ? 'items-end' : 'items-start'}`}>
                   <div
                     {...bubblePress}
-                    className={`relative inline-flex w-fit max-w-full shrink-0 select-none whitespace-pre-wrap break-words box-border ${
+                    className={`relative inline-flex w-fit max-w-full shrink-0 select-none whitespace-pre-wrap break-words bub-force-break box-border ${
                       bvis.override
                         ? `rounded-[5px] px-[14px] py-[10px] text-[16px] leading-[1.5] ${bvis.className}`
                         : iosAny

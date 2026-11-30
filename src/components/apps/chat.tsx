@@ -4427,8 +4427,8 @@ function ChatView({
                 )}
                 {/* 拉黑图标（红色 !）：我的消息在气泡左侧 */}
                 {mine && (m.replyFail ? failBadgeOf(m) : blockedIconOf(m))}
-                {/* 内层收缩为气泡宽度（上限76%），让「已送达」能对齐气泡左缘 */}
-                <div className={`flex max-w-[75%] flex-col ${mine ? 'items-end' : 'items-start'}`}>
+                {/* 内层收缩为气泡宽度（上限76%），让「已送达」能对齐气泡左缘；min-w-0 允许被长串内容压缩 */}
+                <div className={`flex min-w-0 max-w-[75%] flex-col ${mine ? 'items-end' : 'items-start'}`}>
                   {/* 引用块（与微信/QQ 同款：气泡上方独立的半透明圆角胶囊，小圆角 + 细黑边框） */}
                   {m.quote && (
                     <div
@@ -4446,7 +4446,7 @@ function ChatView({
                   <div
                       {...bubblePress}
                       data-testid="sms-text-bubble"
-                      className={`relative inline-flex w-fit max-w-full shrink-0 select-none whitespace-pre-wrap break-words box-border ${
+                      className={`relative inline-flex w-fit max-w-full shrink-0 select-none whitespace-pre-wrap break-words bub-force-break box-border ${
                         bvis.override
                           ? `rounded-[18px] px-[14px] py-[10px] text-[15px] leading-[1.5] ${bvis.className} ${
                               // 纯色/七彩装扮：保留原生气泡圆角与组尾小圆角（信息端 18px 不覆盖——与原生完全一致）

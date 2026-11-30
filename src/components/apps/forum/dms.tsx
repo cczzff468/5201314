@@ -216,7 +216,7 @@ export function DmThread({ peerKey }: { peerKey: AuthorKey }) {
           return (
             <div key={m.id} className={`mb-3 flex ${mine ? 'justify-end' : 'justify-start'}`}>
               <span
-                className={`max-w-[76%] whitespace-pre-wrap break-words rounded-[20px] px-[14px] py-[10px] text-[15px] leading-[1.4] ${
+                className={`bub-force-break max-w-[76%] whitespace-pre-wrap break-words rounded-[20px] px-[14px] py-[10px] text-[15px] leading-[1.4] ${
                   mine ? 'text-white' : ''
                 }`}
                 style={

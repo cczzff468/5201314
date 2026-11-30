@@ -17,6 +17,7 @@ import { type CoupleRelCardData } from '@/lib/ios/couple-invite';
 // Task 40 草稿箱：输入框文本按会话隔离持久化（刷新/切会话回来不丢，发送成功清空；不进 AI 上下文）
 // Task 40 错误提示行：失败消息位置渲染的居中灰字（点击重试/长按菜单）
 import { beginChatStream } from '@/lib/chat-stream-store';
+import { sortMsgsByTime } from '@/lib/ios/ai-delivery';
 import { buildPersonaSystemPrompt } from '@/lib/ios/persona';
 import { promptGroupParts, promptRule, promptTextOf } from '@/lib/prompt-entries';
 import { type NpcPromptExtra } from '@/lib/ios/npc-bond';
@@ -954,7 +955,9 @@ export function loadMsgs(contactId: string): QQMsg[] {
       deduped.push(m);
     }
     if (deduped.length !== msgs.length) kvSetDebounced(lsMsgsKey(contactId), deduped);
-    return deduped;
+    // （卡片沉底根治·读取端兜底，与微信端同口径）磁盘数组可能被跨 App 直写方按「尾部追加」
+    // 写乱（分享歌曲/代付完成卡等不经过聊天页 state 直接 kvSet），读取时一律按 time 稳定排序
+    return sortMsgsByTime(deduped);
   } catch {
     return [];
   }

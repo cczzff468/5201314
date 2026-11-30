@@ -60,13 +60,53 @@ export function pushWebLinkBubble(sessionKey: string, card: WebLinkCardData): st
 }
 
 /** 从一段文本里提取第一个 http(s) 链接（无 → null）。
- *  聊天发链接自动识别 + AI 判断「用户发了链接」共用。 */
+ *  聊天发链接自动识别 + AI 判断「用户发了链接」共用。
+ *  分享口令清洗（小红书「复制口令直达」根治）：
+ *  - 「…复制口令，直达【小红书】https://xhslink.cn/abc123 打开App查看…」→ 只取纯链接，
+ *    前后中文废话全部丢弃；链接尾部的全角关闭括号/书名号（】」』》）与中文标点也截掉，
+ *    防止口令文案把 URL 污染成打不开的地址；
+ *  - xhslink:// / xhsdiscover:// 等 App 专属 scheme 也认（经 normalizeShareUrl 归一成 https）。 */
 export function extractFirstUrl(text: string): string | null {
   if (!text) return null;
-  const m = String(text).match(/https?:\/\/[^\s<>"'）)\]，。！？、；]+/i);
-  if (m) return m[0];
-  // 常见裸域名写法（www.xxx.com/yyy）——仅当词独立出现才认定，防误伤普通文字
-  const m2 = String(text).match(/(?:^|[\s（(【\[])(www\.[a-z0-9-]+(?:\.[a-z]{2,})+)(\/[^\s<>"'）)\]，。！？、；]*)?/i);
+  const s = String(text);
+  // 1) 标准 http(s) 链接（截断集含全角关闭括号/引号/中文标点——口令常用它们把链接包在中间）
+  const m = s.match(/https?:\/\/[^\s<>"'`）)\]】」』》｝，。！？、；：·…]+/i);
+  if (m) return normalizeShareUrl(m[0]);
+  // 2) App 专属协议（xhslink://a/xyz 等）：认下来交给 normalizeShareUrl 强制换成 https
+  const mApp = s.match(/(?:xhslink|xhsdiscover|xiaohongshu):\/\/[^\s<>"'`）)\]】」』》｝，。！？、；：]+/i);
+  if (mApp) return normalizeShareUrl(mApp[0]);
+  // 3) 常见裸域名写法（www.xxx.com/yyy）——仅当词独立出现才认定，防误伤普通文字
+  const m2 = s.match(/(?:^|[\s（(【\[])(www\.[a-z0-9-]+(?:\.[a-z]{2,})+)(\/[^\s<>"'`）)\]】」』》｝，。！？、；：]*)?/i);
   if (m2) return `https://${m2[1]}${m2[2] ?? ''}`;
   return null;
+}
+
+/** App 专属 scheme → https 域名映射（口令清洗第二棒） */
+const APP_SCHEME_HOSTS: Record<string, string> = {
+  xhslink: 'xhslink.cn',
+  xhsdiscover: 'xiaohongshu.com',
+  xiaohongshu: 'xiaohongshu.com',
+};
+
+/** 链接协议归一：App 专属协议 → 浏览器可打开的 https 网页链接。
+ *  - xhslink://a/xyz            → https://xhslink.cn/a/xyz（scheme 后是纯路径 → 补映射域名）
+ *  - xhslink://xhslink.cn/a/xyz → https://xhslink.cn/a/xyz（scheme 后已带域名 → 只换协议）
+ *  - xhsdiscover://… / xiaohongshu://… 同理映射到 xiaohongshu.com
+ *  - http(s) 原样返回；其他未知协议原样返回（由调用方拦截提示，不进 iframe）。 */
+export function normalizeShareUrl(url: string): string {
+  const t = (url || '').trim();
+  if (!t) return t;
+  if (/^https?:\/\//i.test(t)) return t;
+  const m = t.match(/^([a-zA-Z][a-zA-Z0-9+.-]*):\/\/(.*)$/);
+  if (!m) return t;
+  const scheme = m[1].toLowerCase();
+  const host = APP_SCHEME_HOSTS[scheme];
+  if (!host) return t;
+  const rest = m[2].replace(/^\/+/, '');
+  // scheme 后面已经跟着「域名/路径」形态（xhslink://xhslink.cn/a/x）→ 只换协议；
+  // 否则当成纯路径（xhslink://a/xyz）→ 补上映射域名拼成 https 短链
+  if (/^[a-z0-9-]+(?:\.[a-z0-9-]+)+\//i.test(rest) || /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(rest)) {
+    return `https://${rest}`;
+  }
+  return `https://${host}/${rest}`;
 }

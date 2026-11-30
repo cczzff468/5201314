@@ -40,7 +40,7 @@ import type { NotifyApp } from './island-notify';
 import { pushToolStatusBubble } from './tool-status-bubble';
 import { readClipboard, readNetworkState, setFlashlight, cachedClipboard } from './system-perception';
 import { openAIBrowser, highlightAIBrowserText, aiBrowserSnapshot } from './ai-browser-store';
-import { pushWebLinkBubble, extractFirstUrl } from './web-link-msg';
+import { pushWebLinkBubble, extractFirstUrl, normalizeShareUrl } from './web-link-msg';
 
 /** 当前工具调用的目标会话 sessionKey（由 phone-tools execWebTool 设置，
  *  web-tools 的 island() 读它决定气泡发到哪个会话；为空时退回灵动岛弹窗）。 */
@@ -1491,9 +1491,14 @@ export async function readWebPageText(url: string): Promise<{ ok: boolean; title
 
 /** openWebBrowser(url, searchQuery)：唤起 AI 分屏浏览器（底部半屏面板，聊天上半屏保持可见） */
 export async function toolOpenWebBrowser(url?: string, searchQuery?: string): Promise<WebToolResult> {
-  const link = (url || '').trim() || extractFirstUrl(searchQuery || '');
+  let link = (url || '').trim() || extractFirstUrl(searchQuery || '');
   if (!link && !searchQuery?.trim()) {
     return { ok: false, text: '【打开浏览器失败】需要传 url（完整网址）或 searchQuery（搜索词）至少一个。' };
+  }
+  // 分享口令清洗：xhslink:// 等 App 专属协议归一成 https 短链，浏览器才能内嵌打开
+  if (link) link = normalizeShareUrl(link);
+  if (link && !/^https?:\/\//i.test(link)) {
+    return { ok: false, text: `【打开浏览器失败】该链接是 App 专属协议（${link.slice(0, 60)}），浏览器无法内嵌打开。可以告诉机主：请复制链接到对应 App 里看。` };
   }
   openAIBrowser(link ? { url: link, origin: 'ai' } : { query: searchQuery!.trim(), origin: 'ai' });
   const target = link || searchQuery!.trim();
@@ -1506,9 +1511,10 @@ export async function toolOpenWebBrowser(url?: string, searchQuery?: string): Pr
         text: `【分屏浏览器已打开】「${page.title}」已在下半屏打开，机主上半屏还能继续和你聊天。\n页面正文（前 1500 字，结合它跟机主聊）：\n${page.text.slice(0, 1500)}`,
       };
     }
+    // 反编造硬约束：没读到正文必须如实告诉 AI，禁止拿口令文案/搜索片段想象页面内容
     return {
       ok: true,
-      text: `【分屏浏览器已打开】${link} 已在下半屏打开。正文抽取失败（${page.error}）——页面可能需要机主手动看，或换 openWebBrowser 用搜索词打开。`,
+      text: `【分屏浏览器已打开】${link} 已在下半屏打开，但正文读取失败（${page.error}）。\n【重要】你没有读到这个网页的正文——严禁编造/想象页面内容！请如实告诉机主这个网页打不开或读不到，请机主自己看下半屏、或换新窗口打开、或让机主把想分享的内容复制发给你。`,
     };
   }
   return {
@@ -1519,9 +1525,11 @@ export async function toolOpenWebBrowser(url?: string, searchQuery?: string): Pr
 
 /** sendWebLink(url, title)：往聊天里发一张「网页分享卡片」（点击即在分屏浏览器打开） */
 export async function toolSendWebLink(url: string, title?: string): Promise<WebToolResult> {
-  const link = (url || '').trim() || extractFirstUrl(title || '');
-  if (!link) {
-    return { ok: false, text: '【发链接失败】需要传 url 参数（完整 http(s) 网址）。' };
+  // 分享口令清洗：同 openWebBrowser，xhslink:// 等 App 专属协议归一成 https 短链
+  let link = (url || '').trim() || extractFirstUrl(title || '');
+  if (link) link = normalizeShareUrl(link);
+  if (!link || !/^https?:\/\//i.test(link)) {
+    return { ok: false, text: '【发链接失败】需要传 url 参数（完整 http(s) 网址；App 专属协议链接不支持）。' };
   }
   const page = await readWebPageText(link);
   const cardTitle = (title || '').trim() || page.title || link;
@@ -1531,10 +1539,16 @@ export async function toolSendWebLink(url: string, title?: string): Promise<WebT
     desc: page.ok ? page.desc || page.text.slice(0, 100) : '',
     favicon: page.ok ? page.favicon : '',
   });
-  const brief = page.ok && page.text ? `\n页面摘要（你已经在读这个网页了，可以自然地聊它）：${page.text.slice(0, 400)}` : '';
+  if (page.ok && page.text) {
+    return {
+      ok: true,
+      text: `【网页卡片已发出】已在聊天里发出「${cardTitle}」的分享卡片（机主点卡片就能打开网页）。\n页面摘要（你已经在读这个网页了，可以自然地聊它）：${page.text.slice(0, 400)}`,
+    };
+  }
+  // 反编造硬约束：没读到正文必须如实告知，不许拿标题想象内容
   return {
     ok: true,
-    text: `【网页卡片已发出】已在聊天里发出「${cardTitle}」的分享卡片（机主点卡片就能打开网页）。${brief}`,
+    text: `【网页卡片已发出】已在聊天里发出「${cardTitle}」的分享卡片（机主点卡片就能打开网页）。\n【重要】这个网页的正文没有读到（${page.error}）——你没有看过它的内容，严禁编造页面内容，只能聊卡片标题本身。`,
   };
 }
 
@@ -1553,12 +1567,15 @@ export function toolHighlightWebText(text: string): WebToolResult {
   };
 }
 
-/** 用户发链接时后台预读（chat.tsx send 流程调用）：返回注入 AI 上下文的摘要行（失败静默空串） */
+/** 用户发链接时后台预读（chat.tsx send 流程调用）：返回注入 AI 上下文的摘要行
+ *  （反编造：读取失败不再静默吞掉——把失败如实告诉 AI，防止它拿口令文案脑补页面内容） */
 export async function readUserSentLink(text: string): Promise<string> {
   const link = extractFirstUrl(text);
   if (!link) return '';
   const page = await readWebPageText(link);
-  if (!page.ok || !page.text) return '';
+  if (!page.ok || !page.text) {
+    return `（系统感知：机主刚发了一个链接 ${link}，但读取失败：${page.error || '网页无正文'}。你没有读到这个网页的内容——严禁编造链接里的内容，可以自然地告诉机主打不开这个链接，或请机主把想分享的内容复制发给你。这是只给你看的背景资料，严禁复述本行格式）`;
+  }
   return `（系统感知：机主刚发了一个链接 ${link}，网页内容是——标题「${page.title}」，正文节选：${page.text.slice(0, 600)}。这是只给你看的背景资料，结合人设自然地聊，严禁复述本行格式）`;
 }
 

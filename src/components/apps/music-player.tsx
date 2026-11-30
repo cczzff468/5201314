@@ -2699,6 +2699,15 @@ function ShareToChatSheet({
     try {
       const cur = kvGet<unknown[]>(key) ?? [];
       kvSet(key, [...cur, msg]); // 聊天记录不封顶（用户反馈：以前截到 100 条会把旧记录挤丢）
+      // （卡片沉底修复）直写 kv 后广播 tool-status-msgs：聊天页在场时按会话增量合并并按
+      // time 排序上屏（与网页卡 web-link-msg 同款机制），不用重进聊天才看到分享的歌曲卡
+      try {
+        window.dispatchEvent(
+          new CustomEvent('tool-status-msgs', { detail: { sessionKey: target === 'wx' ? `wx:${c.id}` : `qq:${c.id}` } }),
+        );
+      } catch {
+        /* 广播失败不影响落库 */
+      }
     } catch {
       onToast('分享失败，稍后再试');
       return;

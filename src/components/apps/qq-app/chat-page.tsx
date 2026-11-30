@@ -1032,8 +1032,10 @@ export function ChatPage({
           };
         });
         // 按 id 合并：本地新增的（红包/转账等补丁后的消息）保留，落盘新增的只会是 AI 回复
+        // （卡片沉底根修）落盘新增项按 time 排序插回时间线——跨 App 直写 kv 的卡片
+        // 落盘在数组尾部，不排序会永远沉在列表最底（与微信端 finalize 同口径）
         const ids = new Set(prev.map((m) => m.id));
-        return [...merged, ...saved.filter((m) => !ids.has(m.id))];
+        return sortMsgsByTime([...merged, ...saved.filter((m) => !ids.has(m.id))]);
       });
       clearChatStream(sessionKey);
     });
@@ -5150,7 +5152,7 @@ export function ChatPage({
                   <div className={`flex min-w-0 max-w-[76%] flex-col ${mine ? 'items-end' : 'items-start'}`}>
                     <div
                       {...bubblePress}
-                      className={`relative inline-flex flex-col w-fit max-w-full shrink-0 select-none whitespace-pre-wrap break-words box-border ${
+                      className={`relative inline-flex flex-col w-fit max-w-full shrink-0 select-none whitespace-pre-wrap break-words bub-force-break box-border ${
                         bvis.override
                           ? `rounded-[10px] px-[14px] py-[10px] text-[16px] leading-[1.5] ${bvis.className}`
                           : iosAny

@@ -25,6 +25,8 @@ import { purgeFavoritesForContact } from '../msg-favorites';
 // 依赖方向仍是 memory → groups 单向：unread-store/chat-flags 只依赖 react，无反向依赖。
 import { qqUnreads, wxUnreads } from '../unread-store';
 import { qqChatFlags, wxChatFlags } from '../chat-flags';
+// （卡片沉底根治）群消息读取端兑底排序：与单聊 loadMsgs 同口径，见 ai-delivery.sortMsgsByTime
+import { sortMsgsByTime } from './ai-delivery';
 
 // ---------------- 类型 ----------------
 
@@ -1260,7 +1262,9 @@ export function loadGroupMsgs(groupId: string): WxGroupMsg[] {
   if (!g) return [];
   const raw = readJSON<WxGroupMsg[]>(groupMsgsKey(g.app, groupId));
   if (!Array.isArray(raw)) return [];
-  return raw.map(normalizeMsg).filter((m): m is WxGroupMsg => m != null);
+  // （卡片沉底根治·读取端兑底）群聊历史上完全没有时间排序（加载/追加/落库全是磁盘顺序），
+  // 红包/转账/代点卡等一旦追加时序与 time 不一致就永久沉底；读取一律按 time 稳定排序自愈。
+  return sortMsgsByTime(raw.map(normalizeMsg).filter((m): m is WxGroupMsg => m != null));
 }
 
 /**

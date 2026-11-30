@@ -2325,7 +2325,9 @@ export function QqGroupChatPage({
       const isMeMsg = m.role === 'me' && m.kind !== 'notice';
       const isNotice = m.kind === 'notice';
       const cur = loadGroupMsgs(gid);
-      const next = isMeMsg || isNotice ? [...cur, m] : appendWithBoundary(sKey, cur, m);
+      // （卡片沉底根治）追加后按 time 稳定排序再落盘/上屏：边界插入位置或磁盘遗留乱序
+      // 都在这里归位，不再把乱序写回存储固化（与微信群同口径）
+      const next = sortMsgsByTime(isMeMsg || isNotice ? [...cur, m] : appendWithBoundary(sKey, cur, m));
       if (isMeMsg) markDeliverBoundary(sKey, m.id);
       saveGroupMsgs(gid, next);
       if (mountedRef.current) setMsgs(next);
@@ -5173,7 +5175,7 @@ export function QqGroupChatPage({
                       )}
                     </span>
                     <div
-                      className={`w-fit max-w-full select-none whitespace-pre-wrap break-words rounded-[10px] px-3.5 py-[9px] text-[16px] leading-[1.5] ${
+                      className={`w-fit max-w-full select-none whitespace-pre-wrap break-words bub-force-break rounded-[10px] px-3.5 py-[9px] text-[16px] leading-[1.5] ${
                         mine ? 'text-white' : 'bg-white text-[#1F2329] dark:bg-[#2A2C31] dark:text-white'
                       }`}
                       style={mine ? { backgroundColor: '#0099FF' } : undefined}

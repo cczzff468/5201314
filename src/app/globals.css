@@ -164,6 +164,26 @@
   overflow: clip; /* 现代浏览器：彻底不可滚动的纯裁切 */
 }
 
+/* ============================================================================
+ * 聊天气泡防溢出（长链接撑爆气泡根治）
+ * ----------------------------------------------------------------------------
+ * 病根：气泡是 inline-flex，文字经 InlineEmojiText 成为 flex item（min-width:auto）。
+ *   break-words（overflow-wrap:break-word）不参与 min-content 内在宽度计算——
+ *   超长 URL/无空格长串把 item 内在宽度撑大，拒绝收缩，文字直接冲出已被
+ *   max-w 封顶的气泡盒、溢出屏幕（「我」方气泡贴右缘最明显）。
+ * 药方（三层保险，可继承，挂气泡容器即可覆盖内部全部文字节点）：
+ *   - overflow-wrap:anywhere 参与 min-content 计算，放不下的长词就地断行；
+ *   - word-break:break-all 强制任意字符处断行（专治超长英文链接）；
+ *   - min-width:0 允许 flex item 收缩到容器宽度以内。
+ *   故意不放进 @layer：非分层规则优先于 utilities 分层，稳定压过 break-words。
+ * ==========================================================================*/
+.bub-force-break {
+  overflow-wrap: anywhere;
+  word-break: break-all;
+  word-wrap: break-word;
+  min-width: 0;
+}
+
 /* 纵向滚动容器（overflow-y-auto / overflow-y-scroll）按 CSS 规范会隐式获得
    overflow-x:auto——内容哪怕只宽 1px，对角滑动就能把它横向拖出（两侧露白）。
    未显式声明横向工具类（overflow-x-*）的纵向滚动容器一律禁止横向拖动；

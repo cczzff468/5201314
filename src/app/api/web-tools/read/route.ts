@@ -31,6 +31,55 @@ const MAX_TEXT = 5000; // 正文上限（AI 上下文友好）
 const MAX_HTML = 3 * 1024 * 1024; // 3MB HTML 截断
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
+// 小红书专用移动 UA：桌面 UA 会被反爬拦截/回空壳页；移动 Safari UA 拿到的是带
+// og 元信息 + window.__INITIAL_STATE__ 的 SSR 页面，正文才有机会抽出来
+const UA_MOBILE =
+  'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1';
+
+/** 小红书域名（短链 + 主站）：需要移动 UA + __INITIAL_STATE__ 解析特殊照顾 */
+function isXhsUrl(u: URL): boolean {
+  const h = u.hostname.toLowerCase();
+  return h === 'xhslink.cn' || h.endsWith('.xhslink.cn') || h === 'xiaohongshu.com' || h.endsWith('.xiaohongshu.com');
+}
+
+/** 小红书 SSR 页 __INITIAL_STATE__ 解析（笔记标题 + 正文 desc）：
+ *  XHS 页面正文全在 window.__INITIAL_STATE__ 里，DOM 几乎没文本（cheerio 抽不到）；
+ *  实测两种结构都要兼容：分享页 state.noteData.data.noteData，网页版 state.note.noteDetailMap[noteId].note；
+ *  状态 JSON 里还有裸 undefined 值，先洗成 null 再 parse。 */
+function extractXhsNote(html: string): string {
+  try {
+    const m = html.match(/window\.__INITIAL_STATE__\s*=\s*([\s\S]*?)<\/script>/);
+    if (!m) return '';
+    const json = m[1]
+      .trim()
+      .replace(/\s*;?\s*$/, '')
+      .replace(/(:|\[|\{|,)\s*undefined(?=\s*[,\]\}])/g, '$1null');
+    const state = JSON.parse(json) as Record<string, unknown>;
+    const asObj = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' ? (v as Record<string, unknown>) : {});
+    const str = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
+    const pick = (note: Record<string, unknown>): string => {
+      const title = str(note.title);
+      const desc = str(note.desc);
+      const text = [title, desc].filter(Boolean).join('\n');
+      return text.replace(/\s/g, '').length >= 10 ? text.slice(0, MAX_TEXT) : '';
+    };
+    // 路径 1：分享页（未登录 SSR）—— noteData.data.noteData
+    const share = asObj(asObj(asObj(state.noteData).data).noteData);
+    if (share.title !== undefined || share.desc !== undefined) {
+      const hit = pick(share);
+      if (hit) return hit;
+    }
+    // 路径 2：网页版结构 —— note.noteDetailMap[noteId].note
+    const map = asObj(asObj(state.note).noteDetailMap);
+    for (const v of Object.values(map)) {
+      const hit = pick(asObj(asObj(v).note));
+      if (hit) return hit;
+    }
+  } catch {
+    /* 解析失败静默，走后面的兑底 */
+  }
+  return '';
+}
 
 /* ---------------- 限流 + 缓存 ---------------- */
 
@@ -172,12 +221,31 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const res = await fetch(cacheKey, {
-      headers: { 'User-Agent': UA, Accept: 'text/html,application/xhtml+xml,*/*;q=0.8', 'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.6' },
+    const xhs = isXhsUrl(normUrl);
+    let res = await fetch(cacheKey, {
+      headers: {
+        'User-Agent': xhs ? UA_MOBILE : UA,
+        Accept: 'text/html,application/xhtml+xml,*/*;q=0.8',
+        'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.6',
+      },
       redirect: 'follow',
       signal: AbortSignal.timeout(15_000),
       cache: 'no-store',
     });
+    // 小红书反爬重试：首个 UA 被拦（461 等）→ 换另一个 UA 再试一次，提高成功率
+    if (!res.ok && xhs) {
+      res = await fetch(cacheKey, {
+        headers: {
+          'User-Agent': UA,
+          Accept: 'text/html,application/xhtml+xml,*/*;q=0.8',
+          'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.6',
+          Referer: 'https://www.xiaohongshu.com/',
+        },
+        redirect: 'follow',
+        signal: AbortSignal.timeout(15_000),
+        cache: 'no-store',
+      });
+    }
     if (!res.ok) {
       return Response.json({ ok: false, error: `网页返回 ${res.status}` }, { status: 502 });
     }
@@ -187,17 +255,39 @@ export async function GET(req: NextRequest) {
     }
     const html = (await res.text()).slice(0, MAX_HTML);
     const extracted = extractWithCheerio(html, res.url || cacheKey);
+    let text = extracted.text;
+    // 小红书专治：SSR 壳页 DOM 正文是「打开App查看更多」刷屏重复文案（无意义），
+    // 直接改走 __INITIAL_STATE__ 笔记数据，不让他混进正文
+    if (xhs) {
+      const stateText = extractXhsNote(html);
+      if (stateText) {
+        text = stateText;
+        // 笔记作者等信息补在标题里，让 AI 能聊「谁发的」
+        if (extracted.title && extracted.title !== '小红书' && extracted.title !== '(无标题)') {
+          text = `${extracted.title}\n${text}`;
+        }
+      }
+    }
+    // JS 动态渲染页兑底（其他 SPA）：DOM 抽不到正文时用 og:title/og:description/
+    // meta description 元信息拼成最小可读文本
+    if (text.replace(/\s/g, '').length < 30) {
+      const metaBits = [extracted.title !== '(无标题)' ? extracted.title : '', extracted.desc].filter(Boolean);
+      const metaText = metaBits.join('\n').slice(0, MAX_TEXT);
+      if (metaText.replace(/\s/g, '').length >= 15) text = metaText;
+    }
     const page: WebPageRead = {
       url: res.url || cacheKey,
       ...extracted,
-      textLen: extracted.text.length,
-      truncated: extracted.text.length >= MAX_TEXT,
+      text: text.slice(0, MAX_TEXT),
+      textLen: Math.min(text.length, MAX_TEXT),
+      truncated: text.length >= MAX_TEXT,
     };
     if (page.text.replace(/\s/g, '').length < 30) {
-      return Response.json(
-        { ok: false, error: '这个网页没有可读的正文（可能是纯脚本渲染页面）', page },
-        { status: 422 },
-      );
+      // 诚实报错（反编造链路）：错误文案会透传给 AI，明确告知读不到、不许编造
+      const err = xhs
+        ? '小红书页面反爬校验/需要登录，服务端读不到正文（不要编造内容，请机主自己看或复制内容给你）'
+        : '这个网页没有可读的正文（可能是纯脚本渲染页面）';
+      return Response.json({ ok: false, error: err, page }, { status: 422 });
     }
     cache.set(cacheKey, { at: Date.now(), page });
     return Response.json({ ok: true, page });

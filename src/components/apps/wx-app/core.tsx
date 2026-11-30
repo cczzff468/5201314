@@ -385,7 +385,7 @@ export function loadMsgs(contactId: string): WxMsg[] {
     if (!Array.isArray(raw)) return [];
     const parsed: unknown = raw;
     if (!Array.isArray(parsed)) return [];
-    return parsed
+    const list = parsed
       .filter(
         (m): m is WxMsg =>
           Boolean(m) &&
@@ -537,6 +537,10 @@ export function loadMsgs(contactId: string): WxMsg[] {
         }
         return m;
       });
+    // （卡片沉底根治·读取端兜底）磁盘数组可能被跨 App 直写方按「尾部追加」写乱（分享歌曲/
+    // 代付完成卡/网页卡等不经过聊天页 state 直接 kvSet），读取时一律按 time 稳定排序，
+    // 与聊天页各合并点的排序双保险——所有读到消息的路径（渲染/上下文构建/小窗）都是统一时间线。
+    return sortMsgsByTime(list);
   } catch {
     return [];
   }

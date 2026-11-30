@@ -17,6 +17,9 @@
  */
 
 import { create } from 'zustand';
+// 分享口令清洗：openPanel 收到的 url 可能是 xhslink:// 等 App 专属协议（AI 工具直传），
+// 归一成 https 短链后 iframe 才能加载（否则 WebView 报「网页无法打开」白屏）
+import { normalizeShareUrl } from './web-link-msg';
 
 export interface AIBrowserPage {
   /** 正在加载/已加载的 URL */
@@ -169,7 +172,9 @@ export const useAIBrowser = create<AIBrowserState>()((set, get) => ({
   winPos: boot.winPos ?? null,
   used: Boolean(boot.page?.url),
   openPanel: (opts) => {
-    const url = opts?.url || (opts?.query ? searchEngineUrl(opts.query, get().engine) : '');
+    // 分享口令清洗：xhslink:// 等 App 专属协议强制换成 https（口令提取链路的最后一棒）
+    let url = opts?.url || (opts?.query ? searchEngineUrl(opts.query, get().engine) : '');
+    if (url) url = normalizeShareUrl(url);
     const prev = get().page?.url;
     set((s) => ({
       open: true,
