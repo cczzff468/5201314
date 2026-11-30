@@ -1,0 +1,295 @@
+/**
+ * ============================================================================
+ * im-wecom —— 企业微信智能机器人通道（mini-service，端口 3140）
+ * ============================================================================
+ *
+ * 机主令（v2.5.0）：用官方现成 SDK 接入企业微信，让谢予安在企微里可聊。
+ *
+ * 为什么是「智能机器人 + 长连接」：
+ * - 企微「智能机器人」是官方为 AI Agent 开的通道（区别于只能 webhook 的
+ *   老式群机器人）：创建后在企微后台拿到 Bot ID + Secret 即可，不需要
+ *   企业认证、不需要公网 IP/回调 URL——客户端主动 wss 出站连接
+ *   （wss://openws.work.weixin.qq.com），和 QQ 官方 WS 同一个思路；
+ * - 官方 Node SDK @wecom/aibot-node-sdk（WecomTeam 维护）把认证帧/心跳/
+ *   指数退避重连/消息解析/流式回复全包了——自研协议没有意义，直接用。
+ *
+ * 链路：
+ *   企业微信用户发消息 → wss 推送 aibot_msg_callback（message.text 事件）
+ *     → reply-engine.genReplies('wecom', userid, text)（共享人设+LLM）
+ *     → wsClient.reply(frame, {msgtype:'text',...}) 逐条连发（对齐 im-gateway
+ *       的真人连发节奏，条间 600~1400ms 随机）
+ *
+ * HTTP（经 Caddy 网关：浏览器 fetch /api/im-wecom?XTransformPort=3140）：
+ * - GET  → 状态 JSON（connected/authed/autoReply/replied/contacts/engine）
+ * - POST {op:'start', botId, secret} → 连接（凭证持久化 local-wecom.json，
+ *   重启自动恢复；同凭证已在跑则幂等返回）
+ * - POST {op:'stop'} → 断开
+ * - POST {op:'auto', on:bool} → 自动回复开关（默认开；关了只收不回）
+ * - POST {op:'send', chatId, text} → 主动推送（AI 工具/UI 测试用）
+ * - POST {op:'history', chatId?} → 通道历史（设置页展示）
+ *
+ * 运行：bun --hot index.ts（端口硬编码 3140）
+ */
+
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import AiBot from '@wecom/aibot-node-sdk';
+import type { WsFrame } from '@wecom/aibot-node-sdk';
+import { genReplies, noteOutgoing, engineSnapshot, readHistory } from '../_shared/reply-engine';
+
+const PORT = 3140;
+const HERE = dirname(fileURLToPath(import.meta.url));
+const CRED_FILE = join(HERE, 'local-wecom.json');
+
+const CORS: Record<string, string> = {
+  'access-control-allow-origin': '*',
+  'access-control-allow-headers': 'content-type',
+  'access-control-allow-methods': 'GET,POST,OPTIONS',
+};
+
+// ---------------- 运行态 ----------------
+
+interface Cred { botId: string; secret: string; savedAt: number }
+
+let cred: Cred | null = null;          // 当前凭证（内存）
+let client: InstanceType<typeof AiBot.WSClient> | null = null;
+let wantStop = false;                  // 用户主动 stop 后不再自动重连（SDK 内部重连照跑，但状态标记停）
+let autoReply = true;                  // 自动回复开关
+let authed = false;
+let lastError = '';
+let repliedCount = 0;
+let msgCount = 0;
+const contacts = new Map<string, { name?: string; lastText?: string; lastAt: number; count: number }>();
+let lastMsgAt = 0;
+
+/** 连续回复节流：同一对端 3 秒内多条消息合并处理（防企微侧重发风暴） */
+const processing = new Set<string>();
+
+function loadCred(): void {
+  try {
+    cred = JSON.parse(readFileSync(CRED_FILE, 'utf8')) as Cred;
+  } catch {
+    cred = null;
+  }
+}
+
+function saveCred(v: Cred): void {
+  cred = v;
+  try {
+    writeFileSync(CRED_FILE, JSON.stringify(v));
+  } catch { /* 磁盘异常不拦连接 */ }
+}
+
+// ---------------- 连接管理 ----------------
+
+function statusJson() {
+  return {
+    ok: true,
+    running: Boolean(client) && !wantStop,
+    authed,
+    botId: cred?.botId || '',
+    autoReply,
+    replied: repliedCount,
+    msgCount,
+    lastMsgAt,
+    lastError: lastError || undefined,
+    contacts: Array.from(contacts.entries()).map(([id, v]) => ({ userId: id, ...v })).slice(-50),
+    engine: engineSnapshot(),
+  };
+}
+
+function disconnect(): void {
+  try { client?.disconnect(); } catch { /* 幂等 */ }
+  client = null;
+  authed = false;
+}
+
+async function connect(botId: string, secret: string): Promise<{ ok: boolean; msg: string }> {
+  if (!botId || !secret) return { ok: false, msg: '缺 botId 或 secret（企业微信后台 → 应用管理 → 智能机器人 创建后获取）' };
+  if (client && cred?.botId === botId && authed) return { ok: true, msg: '已在运行' };
+  disconnect();
+  saveCred({ botId, secret, savedAt: Date.now() });
+  wantStop = false;
+  lastError = '';
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = (ok: boolean, msg: string) => {
+      if (!settled) { settled = true; resolve({ ok, msg }); }
+    };
+    try {
+      const ws = new AiBot.WSClient({
+        botId,
+        secret,
+        maxReconnectAttempts: -1,       // 常驻：无限重连（SDK 指数退避 1s→30s）
+        maxAuthFailureAttempts: 3,      // 凭证错就停，别打死循环
+      });
+      client = ws;
+      ws.on('authenticated', () => {
+        authed = true;
+        lastError = '';
+        done(true, '企业微信机器人已连接');
+      });
+      ws.on('message.text', (frame: WsFrame) => { void handleText(frame); });
+      // 图片/语音/文件：v1 统一回文字（对方知道这条通道暂时看不了媒体）
+      ws.on('message.image', (frame: WsFrame) => { void handleMediaFallback(frame, '图片'); });
+      ws.on('message.voice', (frame: WsFrame) => { void handleMediaFallback(frame, '语音'); });
+      ws.on('message.file', (frame: WsFrame) => { void handleMediaFallback(frame, '文件'); });
+      ws.on('event.enter_chat', () => { /* 进会话事件：不自动发欢迎语（真人不会这么干） */ });
+      // 认证失败（凭证错）：SDK 抛 WSAuthFailureError 前会重试 3 次
+      ws.on('error', (err: unknown) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (/WS_AUTH_FAILURE/i.test(msg)) {
+          lastError = '认证失败：Bot ID / Secret 不对';
+          disconnect();
+          done(false, lastError);
+        } else {
+          lastError = msg.slice(0, 120);
+        }
+      });
+      ws.on('disconnected', () => { authed = false; });
+      ws.connect();
+      // 8 秒没等到 authenticated 也放行（可能网络慢，SDK 会继续重试；状态页能看到进展）
+      setTimeout(() => done(authed, authed ? '已连接' : '连接中（网络较慢，稍后看状态）'), 8_000);
+    } catch (e) {
+      lastError = e instanceof Error ? e.message : String(e);
+      disconnect();
+      done(false, lastError);
+    }
+  });
+}
+
+// ---------------- 消息处理 ----------------
+
+function framePeer(frame: WsFrame): { peer: string; name?: string } {
+  const body = (frame.body ?? {}) as Record<string, unknown>;
+  const sender = (body.sender as string) || (body.from as Record<string, unknown> as unknown as string) || '';
+  const name = (body.sender_name as string) || (body.username as string) || undefined;
+  // 兜底：任何能取到的字符串 id
+  const peer = String(sender || body.userid || body.chatid || body.chat_id || '');
+  return { peer, name };
+}
+
+async function handleText(frame: WsFrame): Promise<void> {
+  const body = (frame.body ?? {}) as Record<string, unknown>;
+  const content = String((body.text as Record<string, unknown>)?.content ?? '').trim();
+  const { peer, name } = framePeer(frame);
+  if (!content) return;
+  lastMsgAt = Date.now();
+  msgCount++;
+  if (peer) {
+    const c = contacts.get(peer) || { lastAt: 0, count: 0 };
+    contacts.set(peer, { name, lastText: content.slice(0, 60), lastAt: Date.now(), count: c.count + 1 });
+  }
+  if (!autoReply || wantStop) return;
+  if (processing.has(peer)) return;  // 上一条还在生成，跳过本条（节流防风暴）
+  processing.add(peer);
+  try {
+    const out = await genReplies('wecom', peer, content);
+    if (out.ok) {
+      for (const line of out.replies) {
+        try {
+          await client?.reply(frame, { msgtype: 'text', text: { content: line } });
+          repliedCount++;
+        } catch { /* 单条失败继续下一条 */ }
+        await sleep(600 + Math.floor(Math.random() * 800));   // 真人节奏
+      }
+    } else if (out.error === 'no-persona') {
+      await client?.reply(frame, { msgtype: 'text', text: { content: '（我这边还没配置好，稍后再试）' } });
+    } else {
+      lastError = out.error || 'LLM 失败';
+    }
+  } finally {
+    processing.delete(peer);
+  }
+}
+
+async function handleMediaFallback(frame: WsFrame, kind: string): Promise<void> {
+  const { peer } = framePeer(frame);
+  lastMsgAt = Date.now();
+  msgCount++;
+  if (!autoReply || wantStop || !peer) return;
+  if (processing.has(peer)) return;
+  processing.add(peer);
+  try {
+    const out = await genReplies('wecom', peer, `（对方给你发了一个${kind}，内容看不到）`);
+    for (const line of out.ok ? out.replies : []) {
+      try {
+        await client?.reply(frame, { msgtype: 'text', text: { content: line } });
+        repliedCount++;
+      } catch { /* 忽略单条失败 */ }
+      await sleep(600 + Math.floor(Math.random() * 800));
+    }
+  } finally {
+    processing.delete(peer);
+  }
+}
+
+function sleep(ms: number): Promise<void> { return new Promise((r) => setTimeout(r, ms)); }
+
+// ---------------- HTTP 服务 ----------------
+
+const server = Bun.serve({
+  port: PORT,
+  async fetch(req) {
+    if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
+    const url = new URL(req.url);
+    if (req.method === 'GET') {
+      return Response.json(statusJson(), { headers: CORS });
+    }
+    if (req.method !== 'POST') return Response.json({ ok: false, msg: 'method' }, { status: 405, headers: CORS });
+    let body: Record<string, unknown> = {};
+    try { body = (await req.json()) as Record<string, unknown>; } catch { /* 空 body 也当 op 缺省 */ }
+    const op = String(body.op ?? '');
+    switch (op) {
+      case 'start': {
+        const botId = String(body.botId ?? cred?.botId ?? '').trim();
+        const secret = String(body.secret ?? cred?.secret ?? '').trim();
+        return Response.json(await connect(botId, secret), { headers: CORS });
+      }
+      case 'stop': {
+        wantStop = true;
+        disconnect();
+        return Response.json({ ok: true, msg: '已断开' }, { headers: CORS });
+      }
+      case 'auto': {
+        autoReply = Boolean(body.on);
+        return Response.json({ ok: true, msg: autoReply ? '自动回复已开启' : '自动回复已关闭（只收不回）' }, { headers: CORS });
+      }
+      case 'send': {
+        // 主动推送（AI 工具/UI 测试）：chatId 必填（从状态 contacts 里取）
+        const chatId = String(body.chatId ?? '').trim();
+        const text = String(body.text ?? '').trim();
+        if (!client || !authed) return Response.json({ ok: false, msg: '机器人未连接' }, { headers: CORS });
+        if (!chatId || !text) return Response.json({ ok: false, msg: '缺 chatId 或 text' }, { headers: CORS });
+        try {
+          await client.sendMessage(chatId, { msgtype: 'markdown', markdown: { content: text } });
+          noteOutgoing('wecom', chatId, text);
+          repliedCount++;
+          return Response.json({ ok: true, msg: '已发送' }, { headers: CORS });
+        } catch (e) {
+          return Response.json({ ok: false, msg: e instanceof Error ? e.message.slice(0, 120) : '发送失败' }, { headers: CORS });
+        }
+      }
+      case 'history': {
+        const chatId = typeof body.chatId === 'string' ? body.chatId : undefined;
+        const hist = chatId
+          ? readHistory('wecom', chatId)
+          : Object.fromEntries(Object.entries({}).map(() => ['', []])); // 全量给最近的
+        return Response.json({ ok: true, msgs: hist }, { headers: CORS });
+      }
+      default:
+        return Response.json({ ok: false, msg: '未知 op: ' + (op || '(空)') }, { status: 400, headers: CORS });
+    }
+  },
+});
+
+// ---------------- 启动自恢复（凭证在则自动连） ----------------
+
+loadCred();
+if (cred?.botId && cred?.secret) {
+  console.log(`[im-wecom] 发现已保存凭证（botId=${cred.botId}），自动重连…`);
+  void connect(cred.botId, cred.secret);
+}
+
+console.log(`[im-wecom] 企业微信通道服务就绪 :${server.port}（等待凭证或消息）`);

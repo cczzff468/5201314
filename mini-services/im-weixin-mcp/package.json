@@ -1,0 +1,12 @@
+{
+  "name": "im-weixin-mcp",
+  "version": "1.0.0",
+  "private": true,
+  "description": "微信通道（现成 MCP Server bkmashiro/weixin-mcp 官方 ClawBot API · 模块直用 · 长轮询收发）",
+  "scripts": {
+    "dev": "bun --hot index.ts"
+  },
+  "dependencies": {
+    "weixin-mcp": "^1.7.8"
+  }
+}

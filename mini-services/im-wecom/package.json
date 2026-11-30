@@ -1,0 +1,12 @@
+{
+  "name": "im-wecom",
+  "version": "1.0.0",
+  "private": true,
+  "description": "企业微信智能机器人通道（官方 @wecom/aibot-node-sdk · WebSocket 长连接 · 免公网回调 · 免企业认证）",
+  "scripts": {
+    "dev": "bun --hot index.ts"
+  },
+  "dependencies": {
+    "@wecom/aibot-node-sdk": "^1.0.7"
+  }
+}
