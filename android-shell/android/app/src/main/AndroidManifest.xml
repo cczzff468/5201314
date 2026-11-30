@@ -168,6 +168,19 @@
                 android:value="companion_keepalive_guard" />
         </service>
 
+        <!-- v2.4.51 MCP 常驻客户端服务（机主令「MCP 听你的做」）：HTTP 长轮询连
+             MCP Server（mini-services/mcp-server :3030，经网关 ?XTransformPort=3030），
+             把真机能力（通讯录/步数/音量/电量/亮度）暴露成 MCP 标准 Tools；WebView
+             退后台冻结时工具照常执行。与 KeepAliveService 同款 specialUse 类型。 -->
+        <service
+            android:name=".McpClientService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="companion_mcp_tool_channel" />
+        </service>
+
         <!-- v2.1.0 开机自启动：手机重启后自动拉起常驻守护 + 重梳重启前还活跃的吃醋锁
              （需 RECEIVE_BOOT_COMPLETED 权限；国产 ROM 需在系统设置里允许自启动） -->
         <receiver

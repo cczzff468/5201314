@@ -34,6 +34,7 @@ import type { ApiConfig } from '@/lib/ios/store';
 import type { AwSnapshot } from './activitywatch';
 import { pushToolStatusBubble, updateLastToolStatus } from './tool-status-bubble';
 import { extractJsonToolCalls, stripJsonToolCalls } from './json-tool-calls';
+import { mcpAndroidToolCall } from './mcp-bridge';
 import {
   toolSendWebMessage,
   toolPostForum,
@@ -524,7 +525,7 @@ export function buildPhoneTools(): PhoneToolDef[] {
   );
   add(
     'searchContacts',
-    '模糊搜索机主通讯录里的联系人（按名字/昵称/备注/手机号/微信号/QQ号匹配）。机主说「给小桃发消息」但你不确定全名或可用 App 时，先调这个搜索——拿到准确联系人名后，再用 sendWebMessage 发消息。绝对不要因为不记得全名就反问机主——自己调这个工具搜！',
+    '模糊搜索 Cove 网页生态里的联系人（微信/QQ/信息 App 里的好友，按名字/昵称/备注/手机号/微信号/QQ号匹配）——注意：这是 Cove 里的联系人，不是手机系统通讯录！机主说「给小桃发消息」但你不确定全名或可用 App 时，先调这个搜索——拿到准确联系人名后，再用 sendWebMessage 发消息。如果这里没搜到，而机主要查的是手机系统通讯录里存的联系人（如「查一下妍妍的电话」），改用 searchRealContact。绝对不要因为不记得全名就反问机主——自己调工具搜！',
     { keyword: strParam('联系人名/手机号/关键词，如：小桃、13800138000、凡凡') },
     ['keyword'],
   );
@@ -822,9 +823,9 @@ export function buildPhoneTools(): PhoneToolDef[] {
     );
     add(
       'searchRealContact',
-      '在机主的【真机通讯录】里搜联系人（读真实通讯录，返回名字+电话+号码类型）。机主说「打电话给妈妈但不记得号码」「查一下 XX 的电话」时先用这个，拿到号码再用 makePhoneCall / sendSMS。name 填联系人名字（支持模糊匹配，如「妈」能搜到「妈妈」「二姨妈妈」）。',
+      '在机主的【真机手机系统通讯录】里搜联系人（读真实系统通讯录 ContactsContract，返回名字+电话+号码类型；支持模糊匹配和单字匹配，如搜「妍」能找到「小妍妍」）。机主说「查一下 XX 的电话」「通讯录里有没有 XX」「打电话给妈妈但不记得号码」时用这个（微信/QQ 好友用 searchContacts 搜，别搞混）；拿到号码再用 makePhoneCall / sendSMS。',
       {
-        name: strParam('联系人名字（支持模糊，如：妈、小明、王医生）'),
+        name: strParam('联系人名字（支持模糊，如：妈、小明、王医生、妍妍）'),
       },
       ['name'],
     );
@@ -1182,6 +1183,12 @@ export async function execWebTool(name: string, args: Record<string, unknown>): 
   // 真机工具：需「AI 动手范围 = 真机」+ 原生环境就绪（requireDevice 前置；FC 分发到 device-ops 原生通道）
   if (cap.device) {
     if (getAiActionTarget() !== 'device') return DEVICE_TOOL_WEB_ONLY;
+    // v2.4.51（机主令「MCP 听你的做」）MCP 常驻通道优先：安卓 MCP 设备在线时
+    // 经 MCP Server 路由到 McpClientService（Java 常驻服务）执行——App 退后台
+    // WebView 冻结也照常跑（机主报障「查联系人/读步数/调音量全失败」的根治通道）。
+    // 零回归铁律：通道任何环节不通都返回 null → 无缝回落下方旧 WebView 桥 switch。
+    const mcp = await mcpAndroidToolCall(name, args);
+    if (mcp !== null) return labText(mcp);
     switch (name) {
       case 'openRealApp': {
         const pkg = S(args.packageName);

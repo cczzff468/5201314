@@ -59,6 +59,7 @@ import { onKeepAliveTick } from './keepalive';
 // v2.4.34：机主所选 APP 图标号随轮询配置同步给原生（通知左图标）；store 已被
 // island-notify 静态依赖，此处再引入无新增环
 import { useSettings } from './store';
+import { ensureMcpDeviceConfig } from './mcp-bridge';
 
 // ---------------- v2.4.27 原生后台通知协作（第四十七轮升级） ----------------
 
@@ -175,10 +176,13 @@ function pushNativePollConfig(): void {
 if (typeof window !== 'undefined') {
   absorbNativeNotifiedBatches();
   pushNativePollConfig();
+  // v2.4.51 MCP 常驻通道配置下发（与后台通知轮询同款时机：模块加载 + 回前台）
+  ensureMcpDeviceConfig();
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
       absorbNativeNotifiedBatches();
       pushNativePollConfig();
+      ensureMcpDeviceConfig();
     }
   });
 }

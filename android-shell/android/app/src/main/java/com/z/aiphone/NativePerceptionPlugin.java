@@ -2413,56 +2413,19 @@ public class NativePerceptionPlugin extends Plugin {
                     return;
                 }
                 String kw = name.trim();
-                java.util.ArrayList<JSONObject> out = new java.util.ArrayList<>();
-                // ① 按 display name 匹配联系人 id
-                java.util.LinkedHashSet<Long> ids = new java.util.LinkedHashSet<>();
-                try (Cursor c = ctx.getContentResolver().query(
-                        android.provider.ContactsContract.Contacts.CONTENT_URI,
-                        new String[]{android.provider.ContactsContract.Contacts._ID,
-                                android.provider.ContactsContract.Contacts.DISPLAY_NAME},
-                        android.provider.ContactsContract.Contacts.DISPLAY_NAME + " LIKE ?",
-                        new String[]{"%" + kw + "%"}, null)) {
-                    if (c != null) {
-                        while (c.moveToNext() && ids.size() < 20) {
-                            long id = c.getLong(0);
-                            String nm = c.getString(1);
-                            ids.add(id);
-                        }
+                java.util.ArrayList<JSONObject> out = queryRealContacts(ctx, kw);
+                // v2.4.51 智能重试（机主报障「查妍妍显示没有找到」的根修）：
+                // 全名 LIKE 0 条时逐字重试（「妍妍」→「妍」，兜住「小妍妍」「妍妍儿」
+                // 「A妍妍」等变体），仍 0 条再剥离常见昵称前后缀重试
+                if (out.isEmpty() && kw.length() >= 2) {
+                    for (int i = 0; i < kw.length() && out.isEmpty(); i++) {
+                        String c = String.valueOf(kw.charAt(i));
+                        if (c.matches("[\\u4e00-\\u9fa5a-zA-Z]")) out = queryRealContacts(ctx, c);
                     }
                 }
-                // ② 逐个取号码（含多号码）
-                for (long id : ids) {
-                    try (Cursor p = ctx.getContentResolver().query(
-                            android.provider.ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
-                            new String[]{android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER,
-                                    android.provider.ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
-                                    android.provider.ContactsContract.CommonDataKinds.Phone.TYPE},
-                            android.provider.ContactsContract.CommonDataKinds.Phone.CONTACT_ID + "=?",
-                            new String[]{String.valueOf(id)}, null)) {
-                        if (p != null) {
-                            while (p.moveToNext() && out.size() < 20) {
-                                String num = p.getString(0);
-                                if (num == null || num.trim().isEmpty()) continue;
-                                String nm = p.getString(1);
-                                int type = p.getInt(2);
-                                String typeLabel;
-                                switch (type) {
-                                    case android.provider.ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE:
-                                        typeLabel = "手机"; break;
-                                    case android.provider.ContactsContract.CommonDataKinds.Phone.TYPE_HOME:
-                                        typeLabel = "宅电"; break;
-                                    case android.provider.ContactsContract.CommonDataKinds.Phone.TYPE_WORK:
-                                        typeLabel = "工作"; break;
-                                    default: typeLabel = "电话"; break;
-                                }
-                                JSONObject o = new JSONObject();
-                                o.put("name", nm == null ? kw : nm);
-                                o.put("phone", num.trim());
-                                o.put("type", typeLabel);
-                                out.add(o);
-                            }
-                        }
-                    }
+                if (out.isEmpty()) {
+                    String stripped = kw.replaceFirst("^[小阿老]+", "").replaceFirst("儿$", "").trim();
+                    if (!stripped.isEmpty() && !stripped.equals(kw)) out = queryRealContacts(ctx, stripped);
                 }
                 ret.put("ok", true);
                 JSArray arr = new JSArray();
@@ -2476,6 +2439,67 @@ public class NativePerceptionPlugin extends Plugin {
                 fcall.resolve(ret);
             }
         }, "contact-search").start();
+    }
+
+    /**
+     * 通讯录查询内核（v2.4.51 从 searchRealContact 提取）：按显示名 LIKE 匹配
+     * 联系人 id → 逐个展开号码（含多号码），最多 20 条 [{name, phone, type}]。
+     * searchRealContact 的智能重试（全名→逐字→剥前后缀）复用本内核。
+     */
+    private static java.util.ArrayList<JSONObject> queryRealContacts(Context ctx, String kw) {
+        java.util.ArrayList<JSONObject> out = new java.util.ArrayList<>();
+        try {
+            // ① 按 display name 匹配联系人 id
+            java.util.LinkedHashSet<Long> ids = new java.util.LinkedHashSet<>();
+            try (Cursor c = ctx.getContentResolver().query(
+                    android.provider.ContactsContract.Contacts.CONTENT_URI,
+                    new String[]{android.provider.ContactsContract.Contacts._ID,
+                            android.provider.ContactsContract.Contacts.DISPLAY_NAME},
+                    android.provider.ContactsContract.Contacts.DISPLAY_NAME + " LIKE ?",
+                    new String[]{"%" + kw + "%"}, null)) {
+                if (c != null) {
+                    while (c.moveToNext() && ids.size() < 20) {
+                        ids.add(c.getLong(0));
+                    }
+                }
+            }
+            // ② 逐个取号码（含多号码）
+            for (long id : ids) {
+                try (Cursor p = ctx.getContentResolver().query(
+                        android.provider.ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                        new String[]{android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER,
+                                android.provider.ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                                android.provider.ContactsContract.CommonDataKinds.Phone.TYPE},
+                        android.provider.ContactsContract.CommonDataKinds.Phone.CONTACT_ID + "=?",
+                        new String[]{String.valueOf(id)}, null)) {
+                    if (p != null) {
+                        while (p.moveToNext() && out.size() < 20) {
+                            String num = p.getString(0);
+                            if (num == null || num.trim().isEmpty()) continue;
+                            String nm = p.getString(1);
+                            int type = p.getInt(2);
+                            String typeLabel;
+                            switch (type) {
+                                case android.provider.ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE:
+                                    typeLabel = "手机"; break;
+                                case android.provider.ContactsContract.CommonDataKinds.Phone.TYPE_HOME:
+                                    typeLabel = "宅电"; break;
+                                case android.provider.ContactsContract.CommonDataKinds.Phone.TYPE_WORK:
+                                    typeLabel = "工作"; break;
+                                default: typeLabel = "电话"; break;
+                            }
+                            JSONObject o = new JSONObject();
+                            o.put("name", nm == null ? kw : nm);
+                            o.put("phone", num.trim());
+                            o.put("type", typeLabel);
+                            out.add(o);
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return out;
     }
 
     /** 手电筒开关（CameraManager.setTorchMode；无需相机运行时权限） */

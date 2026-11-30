@@ -737,6 +737,22 @@ public class MainActivity extends BridgeActivity {
             }
         }
 
+        /** v2.4.51（机主令「MCP 听你的做」）MCP 常驻通道配置下发：
+         *  json = { url: "https://xxx"（服务器 origin）, enabled: bool }。
+         *  enabled=true → 拉起 McpClientService（常驻前台服务，HTTP 长轮询连 MCP Server
+         *  :3030），把真机能力（通讯录/步数/音量/电量/亮度）暴露成 MCP 标准 Tools——
+         *  WebView 退后台冻结时 AI 工具调用照常执行（旧链路 androidBridge 全部
+         *  「桥无响应」超时的根治通道）。enabled=false → 停止服务。
+         *  旧壳无此方法时网页端静默跳过，走旧 WebView 桥，行为与从前一致。 */
+        @JavascriptInterface
+        public void setMcpConfig(final String json) {
+            try {
+                McpClientService.setConfig(MainActivity.this, json);
+            } catch (Throwable ignored) {
+                // 桥异常不影响页面
+            }
+        }
+
         /** v2.4.27（第四十六轮·后台通知根修）②批次认领：返回
          *  { batchKeys: [...] }——退后台期间原生已弹过 heads-up 的批次（与网页守望者
          *  同构的去重键 `${sessionKey}#${count}#${hash}`）并清空队列；网页把它们并入

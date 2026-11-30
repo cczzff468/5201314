@@ -1,0 +1,7 @@
+{
+  "name": "mcp-server",
+  "private": true,
+  "scripts": {
+    "dev": "bun --hot index.ts"
+  }
+}

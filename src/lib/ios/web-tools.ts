@@ -1138,7 +1138,11 @@ export async function toolSearchContacts(keyword: string): Promise<WebToolResult
     );
   });
   if (matched.length === 0) {
-    return { ok: false, text: `没有找到匹配「${keyword}」的联系人` };
+    // v2.4.51（机主报障「让 AI 读联系人妍妍显示没有找到」根因之一）：AI 把网页生态
+    // 联系人当成真机通讯录查了——这里没搜到时明确告诉 AI 两者的区别与出口，
+    // 真机模式下引导改查 searchRealContact（读手机系统通讯录）
+    const extra = '（这是 Cove 网页里的微信/QQ/信息联系人；机主要查手机系统通讯录里的联系人的话，改用 searchRealContact 工具）';
+    return { ok: false, text: `Cove 网页联系人里没有找到匹配「${keyword}」的联系人${extra}` };
   }
   const lines = matched.slice(0, 15).map((c) => {
     const apps: string[] = [];
