@@ -685,7 +685,10 @@ async function handleLocalHist(req: Request): Promise<Response> {
     return Response.json({ ok: false, error: 'bad channel' }, { status: 400 });
   }
   const file = channel === 'qq' ? LOCAL_QQ_HIST_FILE : LOCAL_WX_HIST_FILE;
-  const cap = channel === 'qq' ? 200 : 60;
+  // v2.5.6 历史窗口 60/200 → 双 400——机主令「真机聊的记录有时在网页上不显示」：一轮连发
+  // 5~8 条，旧窗口只够几轮，网页关着的那段时间超窗消息被裁且永不补回（与 _shared/reply-engine
+  // 的 400 口径对齐）
+  const cap = 400;
   const cur = readLocalHist(file);
   const keyOf = (m: Record<string, any>) =>
     m.id !== undefined ? String(m.id) : JSON.stringify([m.role, m.ts, m.content]);
@@ -702,6 +705,64 @@ async function handleLocalHist(req: Request): Promise<Response> {
   writeLocalHist(file, cur.slice(-cap));
   return Response.json({ ok: true, added });
 }
+
+// ---------------- v2.5.6 连发档位（网站 op:reply-count → local-channel-settings.json） ----------------
+
+/** 连发档位文件（与 _shared/reply-engine 共用同一份）：网站 im-channel-sync 每轮把绑定
+ *  角色会话的「回复条数」档位推过来（op:reply-count）——网关核心（WX iLink / QQ WS）
+ *  通过 globalThis.__GW_REPLY_COUNT 槽位读它，真机回复条数跟随网页选择。 */
+const LOCAL_CHANNEL_SETTINGS_FILE = 'local-channel-settings.json';
+
+/** 档位读取（30s 缓存；文件没有该通道时回退 8——与网站默认档一致） */
+let chSettingsCache: { at: number; map: Record<string, number> } | null = null;
+
+function readChannelReplyCount(channel: string): number {
+  const now = Date.now();
+  if (!chSettingsCache || now - chSettingsCache.at > 30_000) {
+    let map: Record<string, number> = {};
+    try {
+      const j = JSON.parse(readFileSync(localFilePath(LOCAL_CHANNEL_SETTINGS_FILE), 'utf8')) as
+        { replyCount?: Record<string, unknown> } | null;
+      if (j?.replyCount && typeof j.replyCount === 'object') {
+        for (const [k, v] of Object.entries(j.replyCount)) {
+          const n = Math.floor(Number(v));
+          if (n >= 1 && n <= 30) map[k] = n;
+        }
+      }
+    } catch {
+      map = {};
+    }
+    chSettingsCache = { at: now, map };
+  }
+  const n = chSettingsCache.map[channel];
+  return typeof n === 'number' ? n : 8;
+}
+
+/** 写入档位（网站 op:reply-count 调用；_shared/reply-engine 读同一份文件，网关核心与
+ *  三通道服务同步跟随） */
+function writeChannelReplyCounts(vals: { weixin?: number; qq?: number }): void {
+  let j: { replyCount?: Record<string, number> } = {};
+  try {
+    j = JSON.parse(readFileSync(localFilePath(LOCAL_CHANNEL_SETTINGS_FILE), 'utf8')) as { replyCount?: Record<string, number> };
+  } catch {
+    j = {};
+  }
+  if (!j.replyCount || typeof j.replyCount !== 'object') j.replyCount = {};
+  for (const [k, raw] of Object.entries(vals)) {
+    const n = Math.floor(Number(raw));
+    if (n >= 1 && n <= 30) j.replyCount[k] = n;
+  }
+  try {
+    writeFileSync(localFilePath(LOCAL_CHANNEL_SETTINGS_FILE), JSON.stringify(j));
+    chSettingsCache = null; // 立即失效重读
+  } catch {
+    /* 磁盘异常不拦 */
+  }
+}
+
+// v2.5.6 核心档位槽位：sources.ts 的 gwReplyCountOf('weixin'|'qq') 经 globalThis 读到
+// （同进程；new Function 物化的核心闭包里 globalThis 依然指向本进程——与 __GW_CORE_LOG 同构）
+(globalThis as Record<string, unknown>).__GW_REPLY_COUNT = (ch: string) => readChannelReplyCount(ch);
 
 // ---------------- v26 WebSocket 全局注册表（热重载泄漏兜底） ----------------
 
@@ -1260,8 +1321,10 @@ function statusJson(): Record<string, unknown> {
   if (tw) typingOut.wx = tw;
   const tq = gwTypingOf('qq');
   if (tq) typingOut.qq = tq;
+  // v2.5.6 连发档位回显（网站 ClawBot 页展示「连发：N 条/次（跟随聊天页设置）」）
+  const replyCountOut = { weixin: readChannelReplyCount('weixin'), qq: readChannelReplyCount('qq') };
   if (!rt) {
-    return { running: false, qq: { state: 'disabled' }, wx: { running: false }, typing: typingOut, supaWrite: gwSupaBreakerOut() };
+    return { running: false, qq: { state: 'disabled' }, wx: { running: false }, typing: typingOut, replyCount: replyCountOut, supaWrite: gwSupaBreakerOut() };
   }
   return {
     running: true,
@@ -1273,6 +1336,8 @@ function statusJson(): Record<string, unknown> {
     qq: { ...rt.qq, hbInterval, wsAlive: ws && ws.readyState === 1 ? 1 : 0, wsTracked: [...gwWsRegistry()].filter((s) => s.readyState === 0 || s.readyState === 1).length },
     wx: { running: true, ...rt.wx },
     typing: typingOut,
+    // v2.5.6 连发档位回显
+    replyCount: replyCountOut,
     // v22 Supabase 写通道熔断状态（站内 ClawBox 通道状态源同字段消费）
     supaWrite: gwSupaBreakerOut(),
   };
@@ -1732,6 +1797,22 @@ Bun.serve({
           return Response.json({ ok: true, msg: 'QQ 凭证待重查：已发起重连' });
         }
         return Response.json({ ok: true, msg: rt && rt.qq.state !== 'disabled' ? 'QQ 已在线，无需重连' : '网关未在运行' });
+      }
+      // v2.5.6 连发档位（网站 im-channel-sync 每轮推送）：{wx?: n, qq?: n} → 写
+      // local-channel-settings.json（网关核心经 __GW_REPLY_COUNT 槽位读、_shared/reply-engine
+      // 三通道服务读同一份——真机四通道回复条数全部跟随网页选择）
+      if (op === 'reply-count') {
+        const wxN = Math.floor(Number(body.wx));
+        const qqN = Math.floor(Number(body.qq));
+        const vals: { weixin?: number; qq?: number } = {};
+        if (wxN >= 1 && wxN <= 30) vals.weixin = wxN;
+        if (qqN >= 1 && qqN <= 30) vals.qq = qqN;
+        if (!Object.keys(vals).length) {
+          return Response.json({ ok: false, msg: '档位不对（1~30）' }, { status: 200 });
+        }
+        writeChannelReplyCounts(vals);
+        glog('[im-gateway] 连发档位已更新：' + JSON.stringify(vals));
+        return Response.json({ ok: true, msg: '连发档位已更新（真机回复条数跟随网页选择）' });
       }
       return Response.json({ ok: false, msg: '未知 op：' + (op || '(空)') }, { status: 400 });
     }

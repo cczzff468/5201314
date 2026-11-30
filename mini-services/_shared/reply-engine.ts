@@ -246,22 +246,50 @@ function systemWithBurst(system: string, n: number): string {
 
 // ---------------- LLM 直调 ----------------
 
-/** OpenAI 兼容 chat/completions（非流式）。失败抛错，调用方决定兜底。 */
-export async function llmChat(messages: Array<{ role: string; content: string }>): Promise<string> {
+/** v2.5.6 max_tokens 跟随连发档位：旧版硬编码 700 对连发 8~30 条是半路截断（企微真机
+ *  「AI 只回两三条」的直接根因之一）；按档位给预算（rc=8 → ~3300，封顶 6000） */
+function llmMaxTokensFor(rc: number): number {
+  const n = Math.max(1, Math.floor(Number(rc) || 8));
+  return Math.min(6000, 900 + n * 300);
+}
+
+/** OpenAI 兼容 chat/completions（非流式）。失败抛错，调用方决定兜底。
+ *  v2.5.6 429/503 限流退避重试（机主令「企微显示 LLM 429 rate_limit_error」）：tpm/rpm
+ *  限流是短时窗的，等 2.5s / 5s 再试绝大多数能过——旧版一次 429 直接失败，整轮回复被吞。 */
+export async function llmChat(messages: Array<{ role: string; content: string }>, maxTokens = 700): Promise<string> {
   const c = loadCfg();
   if (!c?.llm) throw new Error('LLM 未配置（im-gateway/local-config.json 缺 llm 段）');
   const url = c.llm.baseUrl.replace(/\/+$/, '') + '/chat/completions';
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', authorization: 'Bearer ' + c.llm.apiKey },
-    body: JSON.stringify({ model: c.llm.model, messages, temperature: 0.85, max_tokens: 700 }),
-    signal: AbortSignal.timeout(90_000),
-  });
-  if (!res.ok) throw new Error(`LLM ${res.status}: ` + (await res.text()).slice(0, 200));
-  const j = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
-  const text = j.choices?.[0]?.message?.content;
-  if (typeof text !== 'string' || !text.trim()) throw new Error('LLM 空回复');
-  return text.trim();
+  const mt = Math.max(400, Math.min(8192, Math.floor(Number(maxTokens) || 700)));
+  let lastErr: Error = new Error('LLM 未配置');
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt > 0) {
+      // 退避：第 1 次重试等 2.5s，第 2 次等 5s
+      await new Promise((r) => setTimeout(r, 2500 * attempt));
+    }
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: 'Bearer ' + c.llm.apiKey },
+        body: JSON.stringify({ model: c.llm.model, messages, temperature: 0.85, max_tokens: mt }),
+        signal: AbortSignal.timeout(90_000),
+      });
+      if (res.status === 429 || res.status === 503) {
+        lastErr = new Error(`LLM ${res.status} 限流（重试后仍失败，稍后自动恢复）`);
+        continue; // 退避重试
+      }
+      if (!res.ok) throw new Error(`LLM ${res.status}: ` + (await res.text()).slice(0, 200));
+      const j = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
+      const text = j.choices?.[0]?.message?.content;
+      if (typeof text !== 'string' || !text.trim()) throw new Error('LLM 空回复');
+      return text.trim();
+    } catch (e) {
+      lastErr = e instanceof Error ? e : new Error(String(e));
+      // 限流外的错（4xx 配置错/鉴权错）重试无意义——直接抛
+      if (!/限流/.test(lastErr.message)) throw lastErr;
+    }
+  }
+  throw lastErr;
 }
 
 // ---------------- 识图（图片 → 文字描述） ----------------
@@ -352,10 +380,45 @@ export interface ReplyOutcome {
   error?: string;           // 失败原因（ok=false 时）
 }
 
+/** v2.5.6 句界切分（机主令「真机回复条数跟随网页选择」）：旧版只按换行切 + slice(0, rc)
+ *  硬截断——模型把多句写在同一行时切成一整条（真机只回 1~2 条的根因）、超出档位的段落
+ *  直接丢弃（内容丢失）。现在：换行 → 句末标点逐级切；超出档位时尾部并入最后一条（绝不丢
+ *  内容，与站内 splitReplySegments 同口径）；档位 ≤1 = 单条模式整段合发。 */
+function splitDeviceSegments(text: string, rc: number): string[] {
+  const segs: string[] = [];
+  for (const line of String(text || '').split(/\n+/)) {
+    const l = line.trim();
+    if (!l) continue;
+    // 单行多句：按句末标点切（标点留在前一条末尾；连续标点算一个边界）
+    const re = /[。！？!?～〜]+[”’"』」）)\]]*/g;
+    let last = 0;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(l)) !== null) {
+      const end = m.index + m[0].length;
+      segs.push(l.slice(last, end));
+      last = end;
+    }
+    if (last < l.length) segs.push(l.slice(last));
+  }
+  const out = segs.map((s) => s.trim()).filter((s) => s.length > 0);
+  // 连续重复去重
+  const dedup = out.filter((s, i) => i === 0 || s !== out[i - 1]);
+  if (!dedup.length) return [];
+  // 超出档位：尾部并入最后一条（不丢内容）
+  if (rc <= 1) return [dedup.join(' ')];
+  if (dedup.length > rc) {
+    const head = dedup.slice(0, rc - 1);
+    head.push(dedup.slice(rc - 1).join(''));
+    return head;
+  }
+  return dedup;
+}
+
 /**
  * 收到用户消息 → 生成回复连发条目。
- * 行为对齐 im-gateway：system（人设 + 按档位连发块）+ 历史 + 用户消息 → LLM → 按行拆条
- * （上限 = 网站选择的回复条数，v2.5.5），并写入历史。LLM 失败时 replies 为空（调用方决定是否兜底）。
+ * 行为对齐 im-gateway：system（人设 + 按档位连发块）+ 历史 + 用户消息 → LLM → 按句界拆条
+ * （上限 = 网站选择的回复条数，v2.5.5；超出并入末条不丢内容，v2.5.6），并写入历史。
+ * LLM 失败时 replies 为空（调用方决定是否兜底）。
  */
 export async function genReplies(channel: Channel, peer: string, userText: string): Promise<ReplyOutcome> {
   const clean = String(userText || '').trim();
@@ -369,24 +432,16 @@ export async function genReplies(channel: Channel, peer: string, userText: strin
     const history = readHistory(channel, peer).slice(-24).map((m) => ({ role: m.role, content: m.content }));
     // 最后一条 history 即刚 append 的用户消息，无需重复拼
     // v2.5.5 连发条数跟随网站选择（机主令「真机上的回复条数跟随网页选择的回复条数」）：
-    // system 换成「按档位生成的连发块」版（人设里嵌死的静态块先剥掉），切分上限 = 档位 N
+    // system 换成「按档位生成的连发块」版（人设里嵌死的静态块先剥掉），切分上限 = 档位 N；
+    // v2.5.6 max_tokens 也跟随档位（旧 700 半路截断是真机「只回两三条」的根因之一）
     const rc = getChannelReplyCount(channel);
     const out = await llmChat([
       { role: 'system', content: systemWithBurst(c.system, rc) },
       ...history,
-    ]);
-    if (rc <= 1) {
-      // 单条模式：整段一次发完（与网站「选 1 = 一整条」同口径）
-      const single = renderStickerTags(out.split('\n').map((l) => l.trim()).filter(Boolean).join(' '));
-      const final = single ? [single] : [renderStickerTags(out)].filter(Boolean);
-      for (const r of final) appendHistory(channel, peer, 'assistant', r);
-      return { ok: true, replies: final };
-    }
-    const replies = out
-      .split('\n')
-      .map((line) => renderStickerTags(line.trim()))
-      .filter((line) => line.length > 0)
-      .slice(0, rc);
+    ], llmMaxTokensFor(rc));
+    // v2.5.6 句界切分 + 超出并入末条（旧版只按换行切 + slice 硬截断丢内容）；
+    // 表情标记渲染在切分后逐段做（[表情包:ID] 标记不含句末标点，不会被切开）
+    const replies = splitDeviceSegments(out, rc).map((seg) => renderStickerTags(seg)).filter((seg) => seg.length > 0);
     const final = replies.length > 0 ? replies : [renderStickerTags(out)].filter(Boolean);
     for (const r of final) appendHistory(channel, peer, 'assistant', r);
     return { ok: true, replies: final };

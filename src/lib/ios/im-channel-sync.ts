@@ -149,6 +149,30 @@ async function pushReplyCount(
   pushedReplyCount[kind] = r.ok ? n : undefined; // 失败：下一轮重试
 }
 
+// ---------------- v2.5.6 内置网关档位推送（WX iLink / QQ WS 通道跟随网页选择） ----------------
+
+/** 已推给网关的档位快照（wx/qq 一起推；值变了才重推，失败置 null 下一轮重试） */
+let pushedGwReplyCount: { wx: number; qq: number } | null = null;
+
+const GATEWAY_URL = '/api/im-gateway?XTransformPort=3100';
+
+async function pushGatewayReplyCount(wx: number, qq: number): Promise<void> {
+  if (pushedGwReplyCount && pushedGwReplyCount.wx === wx && pushedGwReplyCount.qq === qq) return;
+  try {
+    const res = await fetch(GATEWAY_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ op: 'reply-count', wx, qq }),
+      signal: AbortSignal.timeout(8000),
+    });
+    const j = (await res.json().catch(() => null)) as { ok?: boolean } | null;
+    if (res.ok && j?.ok) pushedGwReplyCount = { wx, qq };
+    else pushedGwReplyCount = null; // 失败：下一轮重试
+  } catch {
+    pushedGwReplyCount = null;
+  }
+}
+
 // ---------------- 主循环 ----------------
 
 async function tick(): Promise<void> {
@@ -173,6 +197,9 @@ async function tick(): Promise<void> {
     await pushReplyCount(chanMod, 'weixin', wxCount);
     await pushReplyCount(chanMod, 'wecom', wxCount); // 企微与微信共用微信绑定角色档位
     await pushReplyCount(chanMod, 'qq', qqCount);
+    // v2.5.6 内置网关通道（WX iLink / QQ 官方 WS）也跟随网页选择（机主令「真机上的回复条数
+    // 跟随网页选择的回复条数」——四通道全覆盖）
+    await pushGatewayReplyCount(wxCount, qqCount);
 
     // 没绑定任何角色：历史留在服务端，绑了角色下一轮自动补全
     if (!wxTarget && !qqTarget) return;

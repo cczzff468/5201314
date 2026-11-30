@@ -43,6 +43,9 @@ export interface ImGatewayStatus {
   /** v25：真机「正在输入」——网关收到真机用户消息、调 core 生成回复期间置位（通道级条目；
    *  网关侧 120 秒陈旧兜底后自动不再输出） */
   typing?: { wx?: ImGatewayTypingEntry; qq?: ImGatewayTypingEntry };
+  /** v2.5.6：连发档位回显（网站 im-channel-sync op:reply-count 推送、网关核心按档位生成
+   *  连发指令——真机回复条数跟随网页选择） */
+  replyCount?: { weixin?: number; qq?: number };
   /** v22：Supabase 写通道熔断状态（网关侧断路器真源——fetch 层拦 *.supabase.co 写请求：
    *  连续 3 次失败（402/429/5xx/网络错）→冷却 15 分钟，期间云端写全走本地、真机收发不受影响；
    *  halfopen=冷却到期的半开探测瞬间）。站内 ClawBox 通道状态行消费它 */

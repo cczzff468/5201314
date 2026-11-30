@@ -358,6 +358,11 @@ function wxUin() {
   return (typeof btoa === 'function') ? btoa(s) : Buffer.from(s).toString('base64');
 }
 
+/** v2.5.6 微信历史窗口上限（60 → 400）：一轮连发 5~8 条，旧 60 条窗口只够几轮——网页
+ *  关着的那段时间超窗消息被裁且永不补回（机主令「真机聊的记录有时在网页上不显示」）。
+ *  LLM 上下文只取最近 16 条（见 handleWxMsg），窗口放大不涨 token。 */
+var WX_HIST_MAX = 400;
+
 async function loadWxHistory(force) {
   if (!force && HIST_WX && Date.now() - HIST_AT < 30000) return HIST_WX;
   var h = await supaGetJson('history.json');
@@ -377,8 +382,9 @@ async function loadWxHistory(force) {
 }
 
 async function saveWxHistory() {
-  // v15：30 → 60——与 v14 内存窗口同步（一轮连发就能占二三十条，旧 30 条只剩半轮）
-  await supaPutJson('history.json', { msgs: (HIST_WX || []).slice(-60), updatedAt: Date.now() });
+  // v2.5.6：60 → 400——机主反馈「真机聊的记录有时在网页上不显示」：一轮连发 5~8 条，
+  // 旧 60 条窗口只够几轮，网页关着的那段时间超窗消息被裁且永不补回；400 条 ≈ 几十轮
+  await supaPutJson('history.json', { msgs: (HIST_WX || []).slice(-WX_HIST_MAX), updatedAt: Date.now() });
 }
 
 // v22 历史云端镜像 60s 聚合器（微信）：本地文件（网关 /hist 镜像）与内存已先落全量，
@@ -650,31 +656,105 @@ function llmCandidates(baseUrl) {
   return [b + '/v1/chat/completions', b + '/chat/completions'];
 }
 
-async function callLlm(cfg, messages) {
+/** v2.5.6 网关连发条数档位读取：网关进程启动时把「读 local-channel-settings.json（网站
+ *  im-channel-sync 每轮 op:reply-count 推送）」的函数挂到 globalThis.__GW_REPLY_COUNT 槽位
+ *  （同进程，new Function 物化的核心直接可见）。云端部署（Edge/容器）没有该槽位 → 返回 0，
+ *  调用方维持运行包里打包的静态连发块（buildDeviceBurstPrompt）。 */
+function gwReplyCountOf(ch) {
+  try {
+    if (typeof globalThis !== 'undefined' && typeof globalThis.__GW_REPLY_COUNT === 'function') {
+      var n = Number(globalThis.__GW_REPLY_COUNT(ch));
+      if (n >= 1 && n <= 30) return Math.floor(n);
+    }
+  } catch (e) { /* 槽位异常按未提供处理 */ }
+  return 0;
+}
+
+/** v2.5.6 按档位生成设备侧连发指令块（机主令「真机上的回复条数跟随网页选择的回复条数」）：
+ *  与 _shared/reply-engine 的 deviceBurstPrompt(n) 同口径——目标 min~N 条、尽量发够、
+ *  没话说可少发不硬凑；1 条 = 单条模式。 */
+function deviceBurstFor(n) {
+  if (n <= 1) {
+    return '【连发短消息·单条模式】本次只发一条完整消息：把想说的话一次性说完（可以是一两句话），不要拆成多条、不要一句一句连发。消息内部不要换行。';
+  }
+  var min = Math.min(3, n);
+  return [
+    '【连发短消息】本次回复模仿真人在手机上聊天：把想说的话拆成一条一条的短消息连发出来，一句一条、话题往前滚。',
+    '本次目标发 ' + min + '~' + n + ' 条：能自然展开就往 ' + n + ' 条靠拢、尽量发够；正常至少 ' + min + ' 条起步——先回应TA刚说的话 → 再补充你的想法或近况 → 再追问或抛个新话题；只发一两条就停是不合格的（除非这轮真的没话说了）。',
+    '没话说可以少发：这轮真的没话说了（话题聊尽、只剩简单回应）时，可以少发几条、自然收尾，不要硬凑条数——宁可自然少发，也不为凑数发空话、废话、重复的话或「嗯/哦/在」这类敷衍短句。',
+    '每条消息只写一句简短、口语化的话，单独占一行；消息内部不要换行，不要加序号、项目符号或任何分隔标记（方括号系统标记是操作指令，按对应功能块的说明输出，不受这条限制）。',
+    '多条消息之间要有递进：像真人连发那样把话题往前推，不要原地重复、不要车轱辘话；不允许把同一句话换个说法再发一遍。'
+  ].join('\n');
+}
+
+/** v2.5.6 换装动态连发块：网关能读到网站选择的档位时，把运行包人设里打包的静态连发块
+ *  （buildDeviceBurstPrompt「至少 3 条无上限」——弱模型常只发 3 条，网页 5~6 条真机却
+ *  只回 2~3 条的直接根因）整段剥掉，换成按档位生成的块；读不到档位（云端部署）维持原样，
+ *  ensureBurstRule 兜底旧包没连发块的情况。 */
+var WX_STATIC_BURST_RE = /\n*【连发短消息】[\s\S]*?再发一遍。\n*/g;
+function withDynamicBurst(system, ch) {
+  var base = String(system || '');
+  var rc = gwReplyCountOf(ch);
+  if (!rc) return ensureBurstRule(base);
+  base = base.replace(WX_STATIC_BURST_RE, '\n\n').trim();
+  return (base ? base + '\n\n' : '') + deviceBurstFor(rc);
+}
+
+/** v2.5.6 max_tokens 跟随档位：连发 N 条需要足量输出预算——旧版 2400 对思考型模型 +
+ *  8~30 条连发会在半路截断（真机上「只回两三条就停」的另一半根因）。按档位给预算，
+ *  没读到档位（云端部署）维持 2400。 */
+function llmMaxTokensFor(rc) {
+  if (!rc) return 2400;
+  if (rc <= 1) return 1600;
+  if (rc <= 3) return 2400;
+  if (rc <= 5) return 3200;
+  if (rc <= 8) return 4200;
+  if (rc <= 15) return 5400;
+  return 6400;
+}
+
+async function callLlm(cfg, messages, maxTokens) {
   var llm = cfg.llm || {};
   var cands = llmCandidates(llm.baseUrl);
+  var mt = Math.max(600, Math.min(8192, Math.floor(Number(maxTokens) || 2400)));
   var lastErr = '未配置模型 API（在手机 App 设置 → API 设置里填写后重新同步）';
   for (var i = 0; i < cands.length; i++) {
-    try {
-      var r = await fetch(cands[i], {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: llm.apiKey ? 'Bearer ' + llm.apiKey : '',
-        },
-        // v14：500 → 2400——机主定调连发 3~30 条后，旧 500 token 上限会把长连发在半路截断
-        // （真机上「只回一两条就停」的原因之一）；30 条短消息 + 深度思考块约需 1500~2000 token。
-        body: JSON.stringify({ model: llm.model || 'gpt-4o-mini', messages: messages, max_tokens: 2400 }),
-        // v8：原来没有超时——模型 API 挂起时整条收发循环被拖死（消息永远不回）；75s 与
-        // /api/chat 的非流式窗口对齐，超时进 lastErr，外层 handleWxMsg 的重试链路接着兑
-        signal: AbortSignal.timeout(75000),
-      });
-      if (!r.ok) { lastErr = 'LLM ' + r.status; continue; }
-      var j = await r.json();
-      var text = j && j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content;
-      if (typeof text === 'string' && text.trim()) return text.trim();
-      lastErr = 'LLM 空回复';
-    } catch (e) { lastErr = String(e); }
+    // v2.5.6 429 限流退避重试（机主令「企微显示 LLM 429 rate_limit_error」）：tpm/rpm 限流是
+    // 短时窗的，等 2.5s / 5s 再试绝大多数能过——旧版一次 429 直接失败，整轮回复被吞。
+    var tries = 0;
+    for (;;) {
+      try {
+        var r = await fetch(cands[i], {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: llm.apiKey ? 'Bearer ' + llm.apiKey : '',
+          },
+          // v14：500 → 2400——机主定调连发 3~30 条后，旧 500 token 上限会把长连发在半路截断
+          // （真机上「只回一两条就停」的原因之一）；v2.5.6 起跟随连发档位（llmMaxTokensFor）。
+          body: JSON.stringify({ model: llm.model || 'gpt-4o-mini', messages: messages, max_tokens: mt }),
+          // v8：原来没有超时——模型 API 挂起时整条收发循环被拖死（消息永远不回）；75s 与
+          // /api/chat 的非流式窗口对齐，超时进 lastErr，外层 handleWxMsg 的重试链路接着兑
+          signal: AbortSignal.timeout(75000),
+        });
+        if (r.status === 429 || r.status === 503) {
+          if (tries < 2) {
+            tries++;
+            lastErr = 'LLM ' + r.status + ' 限流，第 ' + tries + ' 次退避重试中';
+            await coreSleep(2500 * tries);
+            continue;
+          }
+          lastErr = 'LLM ' + r.status + ' 限流（已重试 ' + tries + ' 次仍失败，稍后自动恢复）';
+          break;
+        }
+        if (!r.ok) { lastErr = 'LLM ' + r.status; break; }
+        var j = await r.json();
+        var text = j && j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content;
+        if (typeof text === 'string' && text.trim()) return text.trim();
+        lastErr = 'LLM 空回复';
+        break;
+      } catch (e) { lastErr = String(e); break; }
+    }
   }
   throw new Error(lastErr);
 }
@@ -1536,13 +1616,43 @@ async function handleWxMsg(cfg, msg) {
     sendTyping(1);
     typingTimer = setInterval(function () { sendTyping(1); }, 5000);
   }
+  // v2.5.6 对方这条先入历史（机主令「真机微信聊天记录有时不在网页上显示」根修之一）：
+  // 旧版要等整轮回完才落库——LLM 失败（429 限流/超时）/发送失败时这条消息凭空消失，
+  // 网页聊天界面永远看不到。现在与 QQ 同构：收到即先落（内存 + 网关本地文件，幂等 id
+  // = wu-{message_id}，重推/重试不会重复入列；云端镜像走轮末批量）。
+  var wxMsgKey = msg.message_id != null ? String(msg.message_id) : (Date.now() + '-' + Math.random().toString(36).slice(2));
+  var wxUserEntry = { id: 'wu-' + wxMsgKey, role: 'user', content: text.slice(0, 500), ts: recvAt };
+  var wxUserInHist = false;
+  for (var uhi = 0; uhi < (HIST_WX || []).length; uhi++) {
+    if (HIST_WX[uhi] && HIST_WX[uhi].id === wxUserEntry.id) { wxUserInHist = true; break; }
+  }
+  if (!wxUserInHist) {
+    HIST_WX = (HIST_WX || []).concat([wxUserEntry]).slice(-WX_HIST_MAX);
+    localHistPost('wx', [wxUserEntry]);
+  }
   try {
     var hist = await loadWxHistory(false);
+    // v2.5.6 早入列的对方这条不进 LLM 上下文（本轮消息由 user 位包裹追加——不排除的话
+    // 当前消息在上下文里出现两遍）
+    hist = (hist || []).filter(function (h) { return !h || h.id !== wxUserEntry.id; });
+    // v2.5.6 盖掉兜底：loadWxHistory 30s 缓存过期时会用云端旧包替换内存——早入列的对方
+    // 这条若被盖掉就重新补回（云镜像轮末批量写也需要它在内存里；网关文件按 id 幂等）
+    var wxUserStillIn = false;
+    for (var uhi2 = 0; uhi2 < (HIST_WX || []).length; uhi2++) {
+      if (HIST_WX[uhi2] && HIST_WX[uhi2].id === wxUserEntry.id) { wxUserStillIn = true; break; }
+    }
+    if (!wxUserStillIn) {
+      HIST_WX = (HIST_WX || []).concat([wxUserEntry]).slice(-WX_HIST_MAX);
+      localHistPost('wx', [wxUserEntry]);
+    }
     // v5 历史种子：云端还没存过历史时用运行包里打包的网站聊天最近 20 条（云端冷启动
     // 不失忆——回复内容与手机 App 聊天同源连续，用户反馈「网站上怎么回复的微信就怎么回」）
     if ((!hist || !hist.length) && cfg.wechat && Array.isArray(cfg.wechat.history) && cfg.wechat.history.length) {
       hist = cfg.wechat.history.slice(-20);
-      HIST_WX = hist;
+      // v2.5.6：种子不再整表盖掉内存——上面早入列的对方这条要保留（否则冷启动首轮就丢
+      // 这条消息的历史）；LLM 上下文用种子，历史内存 = 种子 + 早入列这条
+      HIST_WX = hist.concat([wxUserEntry]);
+      hist = hist.filter(function (h) { return !h || h.id !== wxUserEntry.id; });
     }
     // v15 入站引用：对方在真机上「引用」旧消息回复时被引内容进 LLM 上下文（历史仍存原文）
     var inQuote = extractInboundQuote(msg);
@@ -1553,9 +1663,9 @@ async function handleWxMsg(cfg, msg) {
       if (hist[wsi] && hist[wsi].content) scanParts.push(hist[wsi].content);
     }
     var wb = collectCloudWb(cfg.wechat.worldbook, scanParts.join('\n'));
-    // v24 连发兑底：旧运行包/未绑定人设里没有连发指令块时运行期补注入（真机「只发一条」的兑底；
-    // multi 标志不再作门槛——旧包 multi=false 也照常连发，新包 multi 恒为 true）
-    var system = buildCloudSystem(ensureBurstRule((cfg.wechat.persona && cfg.wechat.persona.system) || '你和主人在真实微信上聊天，回复简短自然，绝不透露自己是AI。'), wb);
+    // v24 连发兑底 → v2.5.6 跟随网页选择（机主令「真机上的回复条数跟随网页选择的回复条数」）：
+    // withDynamicBurst 读网关档位把静态连发块换成按档位版；云端部署没档位时 ensureBurstRule 兑底
+    var system = buildCloudSystem(withDynamicBurst((cfg.wechat.persona && cfg.wechat.persona.system) || '你和主人在真实微信上聊天，回复简短自然，绝不透露自己是AI。', 'weixin'), wb);
     // v14 兑底表情包清单：站内组装器人设自带【表情包清单】时不再重复注入——只有兑底人设
     // （没绑角色/旧运行包）才给这份精简清单教学；v24 表情克制改版（机主定调「少带点，
     // 根据他发的信息的意思带」）：兑底清单也按克制口径教——绝大多数消息不带，明确要才发
@@ -1588,9 +1698,12 @@ async function handleWxMsg(cfg, msg) {
     msgs.push({ role: 'user', content: (wb && wb.bu ? wb.bu + '\n' : '') + llmText + (wb && wb.au ? '\n' + wb.au : '') });
     var reply = '';
     var lastLlmErr = null;
+    // v2.5.6 max_tokens 跟随连发档位（llmMaxTokensFor）——旧版固定 2400 对思考型模型 +
+    // 高档位连发会在半路截断（真机上「只回两三条就停」的另一半根因）
+    var wxMaxTok = llmMaxTokensFor(gwReplyCountOf('weixin'));
     for (var att = 0; att < 2 && !reply; att++) {
       try {
-        reply = await callLlm(cfg, msgs);
+        reply = await callLlm(cfg, msgs, wxMaxTok);
       } catch (le) { lastLlmErr = le; }
     }
     if (!reply) {
@@ -1651,11 +1764,31 @@ async function handleWxMsg(cfg, msg) {
         segs.push(wxVoiceClips[wsi2].text);
       }
     }
+    // v2.5.6 网页先回（机主令「让 AI 先在网页上面回复了，然后再出现在微信上面」）：
+    // 先把整段回复落历史（内存 + 网关本地文件——网站 12s 轮询立刻拉得到），再逐条发到
+    // 真机微信。历史落【全部段落】（不再按 sentFlags 过滤）——网站永远显示完整回复；
+    // 某段发送失败只是真机少收一条，网站不少显示（v30「只落发出的段」口径按机主新令作废）。
+    var histLastTs = 0;
+    var nextHistTs = function (want) {
+      histLastTs = Math.max(Number(want) || Date.now(), histLastTs + 1);
+      return histLastTs;
+    };
+    var histAdd = [];
+    for (var wvx = 0; wvx < wxVoiceClips.length; wvx++) {
+      if (!wxVoiceClips[wvx].sent) continue;
+      histAdd.push({ id: 'wv-' + wxMsgKey + '-' + wvx, role: 'assistant', content: ('[语音] ' + wxVoiceClips[wvx].text).slice(0, 500), ts: nextHistTs(wxVoiceClips[wvx].sentAt) });
+    }
+    for (var hi = 0; hi < segs.length; hi++) {
+      histAdd.push({ id: 'wr-' + wxMsgKey + '-' + hi, role: 'assistant', content: segs[hi].slice(0, 500), ts: nextHistTs(Date.now()) });
+    }
+    HIST_WX = (HIST_WX || []).concat(histAdd).slice(-WX_HIST_MAX);
+    // v21 本地镜像（网关 /hist 落本机文件——Storage 402/502 受限期间网站拉取走网关本地通道）
+    localHistPost('wx', histAdd);
+    // v22 云端镜像写 60s 聚合（本地文件/内存已先落全量，云端只是镜像）
+    scheduleWxHistFlush();
     // v30 连发不吞段：逐条 try/catch——第 N 条失败（限流/超时/-14）不再炸掉整个循环吞掉后面
-    //  所有段；全部失败才上抛（下轮重收重试整轮）；部分成功则吞错续命（避免整轮重发造成已
-    //  收到的段重复）。历史只落真正发出的段（旧版不管发没发都落库——网站会显示没发出的段）。
+    // 所有段；v2.5.6 失败段一轮补发（瞬时 -14/限流多半能过），再失败吞错续命。
     var wxSentFlags = [];
-    var wxSentAt = []; // v2.4.46 排序根修：每段真实发出时刻（同下标对应 segs[gi]）
     var wxSendErr = null;
     coreLog('微信连发 ' + segs.length + ' 条（收到：「' + String(text || '').slice(0, 24) + '」）');
     for (var gi = 0; gi < segs.length; gi++) {
@@ -1663,7 +1796,6 @@ async function handleWxMsg(cfg, msg) {
       try {
         await sendWxText(cfg, msg.from_user_id, msg.context_token, segs[gi]);
         segOk = true;
-        wxSentAt[gi] = Date.now();
         coreLog('微信第 ' + (gi + 1) + '/' + segs.length + ' 条 ok：「' + segs[gi].slice(0, 40) + '」');
       } catch (serr) {
         wxSendErr = serr;
@@ -1672,9 +1804,24 @@ async function handleWxMsg(cfg, msg) {
       wxSentFlags.push(segOk);
       if (gi < segs.length - 1) await coreSleep(280 + Math.floor(Math.random() * 420));
     }
+    // v2.5.6 失败段补发一轮（真机收到条数向网站显示对齐）
+    for (var gi2 = 0; gi2 < segs.length; gi2++) {
+      if (wxSentFlags[gi2]) continue;
+      try {
+        await coreSleep(600 + Math.floor(Math.random() * 400));
+        await sendWxText(cfg, msg.from_user_id, msg.context_token, segs[gi2]);
+        wxSentFlags[gi2] = true;
+        coreLog('微信第 ' + (gi2 + 1) + '/' + segs.length + ' 条补发 ok');
+      } catch (serr2) { /* 补发失败吞错：网站已有全量，真机等下轮 */ }
+    }
     var wxSentAny = false;
     for (var sf = 0; sf < wxSentFlags.length; sf++) { if (wxSentFlags[sf]) { wxSentAny = true; break; } }
-    if (segs.length && !wxSentAny) throw wxSendErr || new Error('微信连发全部失败');
+    // v2.5.6 全部失败不再上抛（上抛 = 下轮重收重试 → 网站出现两份不同回复）：回复已在网站，
+    // 只记错误状态等下一轮消息恢复；原因记入 WX_MSG_ERR（心跳/ping 可见）。
+    if (segs.length && !wxSentAny) {
+      WX_MSG_ERR = ('微信连发全部失败：' + String((wxSendErr && wxSendErr.message) || wxSendErr)).slice(0, 160);
+      WX_MSG_ERR_AT = Date.now();
+    }
     // v14 表情包真图（正文发完后逐张发；单张发不出→经典表情代码文字兑底，再不行跳过不炸主流程）
     var sentEmoNames = [];
     var sentEmoAt = []; // v2.4.46 排序根修：每张表情图真实发出时刻
@@ -1696,35 +1843,15 @@ async function handleWxMsg(cfg, msg) {
       }
     }
     if (WX_MSG_ERR_AT && Date.now() - WX_MSG_ERR_AT > 600000) WX_MSG_ERR = '';
-    // v13 历史逐段落库（网站拉取展示 = 连发多条气泡，与站内聊天页一致）；v14 表情包存档行；
-    // v23 语音条 [语音] 摘要行（与 QQ 同构）
-    // v2.4.46 排序根修（机主实测「先发的句子被排到最后」）：ts 全部改用【真实收发时刻】——
-    // 用户消息=recvAt（接收时刻）、语音/文字/表情=各自发送循环里记录的 sentAt（发送时刻），
-    // 轮末单调哨兵保证批内严格递增（同毫秒也 +1 拉开），网站按 time 排序即按发送顺序。
-    var histLastTs = 0;
-    var nextHistTs = function (want) {
-      histLastTs = Math.max(Number(want) || recvAt, histLastTs + 1);
-      return histLastTs;
-    };
-    var histAdd = [{ role: 'user', content: text.slice(0, 500), ts: nextHistTs(recvAt) }];
-    for (var wvx = 0; wvx < wxVoiceClips.length; wvx++) {
-      if (!wxVoiceClips[wvx].sent) continue;
-      histAdd.push({ role: 'assistant', content: ('[语音] ' + wxVoiceClips[wvx].text).slice(0, 500), ts: nextHistTs(wxVoiceClips[wvx].sentAt) });
+    // v2.5.6 表情存档行（发送后并入——幂等 id，网关文件 /hist 追加）
+    if (sentEmoNames.length) {
+      var emoHist = [];
+      for (var emi = 0; emi < sentEmoNames.length; emi++) {
+        emoHist.push({ id: 'we-' + wxMsgKey + '-' + emi, role: 'assistant', content: ('[表情:' + sentEmoNames[emi] + ']').slice(0, 500), ts: nextHistTs(sentEmoAt[emi]) });
+      }
+      HIST_WX = (HIST_WX || []).concat(emoHist).slice(-WX_HIST_MAX);
+      localHistPost('wx', emoHist);
     }
-    for (var hi = 0; hi < segs.length; hi++) {
-      if (!wxSentFlags[hi]) continue; // v30：只落真正发出的段（没发出的不进历史/不进 AI 上下文）
-      histAdd.push({ role: 'assistant', content: segs[hi].slice(0, 500), ts: nextHistTs(wxSentAt[hi]) });
-    }
-    for (var emi = 0; emi < sentEmoNames.length; emi++) {
-      histAdd.push({ role: 'assistant', content: ('[表情:' + sentEmoNames[emi] + ']').slice(0, 500), ts: nextHistTs(sentEmoAt[emi]) });
-    }
-    // v14 落库窗口 30 → 60（一轮连发就能占二三十条，旧 30 条只剩半轮，上下文断得快）
-    HIST_WX = (HIST_WX || []).concat(histAdd).slice(-60);
-    // v21 本地镜像（网关 /hist 落本机文件——Storage 402/502 受限期间网站拉取走网关本地通道）
-    localHistPost('wx', histAdd);
-    // v22 云端镜像写改 60s 聚合（不再每轮立即写——本地文件/内存已先落，云端只是镜像；
-    // 写侧另有 fetch 断路器短路，成不成都不影响收发节奏）
-    scheduleWxHistFlush();
     return true;
   } catch (e) {
     if (!WX_MSG_ERR) {
@@ -1916,7 +2043,9 @@ async function appendQqHistory(item) {
   for (var ai = 0; ai < (HIST_QQ || []).length; ai++) {
     if (HIST_QQ[ai] && HIST_QQ[ai].id === item.id) return;
   }
-  HIST_QQ = (HIST_QQ || []).concat([item]).slice(-200);
+  // v2.5.6：200 → 400——机主反馈「真机 QQ 聊的记录有时在网页上不显示」：一轮连发 5~8 条，
+  // 旧 200 条窗口只够二三十轮，网页关着的那段时间超窗消息被裁且永不补回（与微信侧同因同修）
+  HIST_QQ = (HIST_QQ || []).concat([item]).slice(-400);
   QQ_HIST_DIRTY = true;
   // v21 本地先落（不依赖 Storage，402/502 受限期间记录不丢）；云端攒到轮末一次批量写
   localHistPost('qq', [item]);
@@ -1974,6 +2103,9 @@ function scheduleQqHistFlush() {
 
 /** QQ：被动回复（v2 接口，60 分钟内有效、每条消息最多回 5 次；seq 递增防同 msg_id 撞号） */
 var QQ_SEQ = 1;
+/** v2.5.6 QQ 连发全部失败的最近一次错误（网页先回口径：不上抛重试，只记状态；ping/心跳可见） */
+var QQ_LAST_ERR = '';
+var QQ_LAST_ERR_AT = 0;
 async function qqReply(cfg, openid, msgId, content, isGroup, groupOpenid) {
   var url = isGroup ? QQ_API + '/v2/groups/' + groupOpenid + '/messages' : QQ_API + '/v2/users/' + openid + '/messages';
   var r = await qqTokenCall(cfg, function (token) {
@@ -2315,7 +2447,9 @@ function noteQqActiveOpenid(openid) {
  *  返回 { ok, sent, error }。 */
 async function cloudSendActive(cfg, channel, texts) {
   var list = [];
-  for (var i = 0; i < (texts || []).length && list.length < 10; i++) {
+  // v2.5.6 上限 10 → 30——机主令「所有 AI 主动发消息的条数都跟随选择的回复条数」：
+  // 档位最高 30（站内 proactive-msg 已按档位拆好条传入），旧 10 会把高档位主动消息截丢后半
+  for (var i = 0; i < (texts || []).length && list.length < 30; i++) {
     var one = String((texts || [])[i] || '').trim().slice(0, 800);
     if (one) list.push(one);
   }
@@ -2744,9 +2878,10 @@ async function handleQqEvent(cfg, t, d) {
   // 托管成公网 URL 才发得出去——网关媒体端点或 SUPA 凭证（云端函数/直连）至少有一个）：
   var ttsOk = ((cfg.qq && cfg.qq.tts && cfg.qq.tts.baseUrl && cfg.qq.tts.apiKey) || TTS_LOCAL_URL || (cfg.llm && cfg.llm.baseUrl && cfg.llm.apiKey)) && !!((RELAY_URL && RELAY_SECRET && SUPA_URL) || (SUPA_URL && SUPA_KEY));
   var system = (cfg.qq.persona && cfg.qq.persona.system) || '你和主人在真实QQ上聊天，回复简短自然，绝不透露自己是AI。';
-  // v24 连发兑底（multi 常开）：旧运行包/未绑定人设没有连发指令块时运行期补注入；
-  // multi 标志不再作门槛（旧包 multi=false 也照常连发——真机不再只回一条）
-  system = ensureBurstRule(system);
+  // v24 连发兑底 → v2.5.6 跟随网页选择（机主令「真机上的回复条数跟随网页选择的回复条数」）：
+  // withDynamicBurst 读网关档位（local-channel-settings.json 的 qq 段）换静态连发块；
+  // 云端部署没档位时 ensureBurstRule 兑底
+  system = withDynamicBurst(system, 'qq');
   // 表情包指令：v13 运行包人设（站内组装器产出）自带【表情包清单】时不再重复注入——
   // 只有兑底人设（没绑角色/旧运行包）才给这份精简清单教学（ID/名字都可解析）。
   // v18：本地全量注入与云端 qq.emoticons 合并（网关运行时不再受 Storage 受限/旧包影响）
@@ -2797,7 +2932,9 @@ async function handleQqEvent(cfg, t, d) {
   // v14 上下文窗口 13 → 16（连发 3~30 条后一轮就能占二三十条，与微信同口径）
   for (var i = Math.max(0, numbered.msgs.length - 16); i < numbered.msgs.length - 1; i++) msgs.push(numbered.msgs[i]);
   msgs.push(numbered.msgs[numbered.msgs.length - 1]);
-  var reply = await callLlm(cfg, msgs);
+  // v2.5.6 max_tokens 跟随连发档位（llmMaxTokensFor）——旧版固定 2400 对思考型模型 +
+  // 高档位连发会在半路截断（真机「只回两三条就停」的另一半根因）
+  var reply = await callLlm(cfg, msgs, llmMaxTokensFor(gwReplyCountOf('qq')));
   // v13 深度思考剥除 + 引用提取（[引用:M编号] 转文字引用行，挂第一条正文前）
   var q = extractQuote(stripThinkBlocks(reply), numbered.quoteMap);
   // 拆表情标记：文字段保留、标记转图片发送（最多 3 张防刷屏）。
@@ -2895,10 +3032,10 @@ async function handleQqEvent(cfg, t, d) {
     }
   }
   // v30 连发不吞段（同微信 v30）：逐条 try/catch + 真人节奏间隔（QQ 官方接口有 QPS 限制，
-  //  裸连发易被限流掐断后续段）——旧版第 2 条起抛错就吞掉剩余所有段且不落历史。
-  //  全部失败才上抛；历史只落真正发出的段。
+  //  裸连发易被限流掐断后续段）。v2.5.6 网页先回：历史在发送循环后落【全部段落】——
+  //  网站永远显示完整回复；失败段一轮补发（真机收到条数向网站对齐）；全部失败不上抛
+  //  （上抛 = 平台重推重试 → 网站两份回复），只记 qq.lastError。
   var qqSentFlags = [];
-  var qqSentAt = []; // v2.4.46 排序根修：每段真实发出时刻（同下标对应 segs[sgi]）
   var qqSendErr = null;
   coreLog('QQ 连发 ' + segs.length + ' 条');
   for (var sgi = 0; sgi < segs.length; sgi++) {
@@ -2906,7 +3043,6 @@ async function handleQqEvent(cfg, t, d) {
     try {
       await qqReply(cfg, authorId, msgId, segs[sgi], isGroup, d.group_openid);
       qSegOk = true;
-      qqSentAt[sgi] = Date.now();
       coreLog('QQ 第 ' + (sgi + 1) + '/' + segs.length + ' 条 ok：「' + segs[sgi].slice(0, 40) + '」');
     } catch (qserr) {
       qqSendErr = qserr;
@@ -2915,9 +3051,22 @@ async function handleQqEvent(cfg, t, d) {
     qqSentFlags.push(qSegOk);
     if (sgi < segs.length - 1) await coreSleep(150 + Math.floor(Math.random() * 250));
   }
+  // v2.5.6 失败段补发一轮（真机收到条数向网站显示对齐）
+  for (var sgi2 = 0; sgi2 < segs.length; sgi2++) {
+    if (qqSentFlags[sgi2]) continue;
+    try {
+      await coreSleep(500 + Math.floor(Math.random() * 300));
+      await qqReply(cfg, authorId, msgId, segs[sgi2], isGroup, d.group_openid);
+      qqSentFlags[sgi2] = true;
+      coreLog('QQ 第 ' + (sgi2 + 1) + '/' + segs.length + ' 条补发 ok');
+    } catch (qserr2) { /* 补发失败吞错：网站已有全量 */ }
+  }
   var qqSentAny = false;
   for (var qsf = 0; qsf < qqSentFlags.length; qsf++) { if (qqSentFlags[qsf]) { qqSentAny = true; break; } }
-  if (segs.length && !qqSentAny) throw qqSendErr || new Error('QQ 连发全部失败');
+  if (segs.length && !qqSentAny) {
+    QQ_LAST_ERR = ('QQ 连发全部失败：' + String((qqSendErr && qqSendErr.message) || qqSendErr)).slice(0, 160);
+    QQ_LAST_ERR_AT = Date.now();
+  }
   var sentEmo = 0;
   var qqEmoAt = []; // v2.4.46 排序根修：每张表情图真实发出时刻
   for (var sji = 0; sji < images.length; sji++) {
@@ -2948,8 +3097,9 @@ async function handleQqEvent(cfg, t, d) {
     await appendQqHistory({ id: 'qv-' + msgId + '-' + vhi, role: 'assistant', content: ('[语音] ' + voiceClips[vhi].text).slice(0, 500), ts: nextQHistTs(voiceClips[vhi].sentAt) });
   }
   for (var hgi = 0; hgi < segs.length; hgi++) {
-    if (!qqSentFlags[hgi]) continue; // v30：只落真正发出的段
-    await appendQqHistory({ id: 'qr-' + msgId + '-' + hgi, role: 'assistant', content: segs[hgi].slice(0, 500), ts: nextQHistTs(qqSentAt[hgi]) });
+    // v2.5.6 网页先回：历史落【全部段落】——网站永远显示完整回复（v30「只落发出的段」口径
+    // 按机主令「AI 先在网页上面回复」作废）；没发出的段真机少收一条，网站不少显示
+    await appendQqHistory({ id: 'qr-' + msgId + '-' + hgi, role: 'assistant', content: segs[hgi].slice(0, 500), ts: nextQHistTs(Date.now()) });
   }
   var emoLog = [];
   for (var lei = 0; lei < sentEmo; lei++) emoLog.push('[表情:' + (images[lei] && images[lei].name ? images[lei].name : '') + ']');
