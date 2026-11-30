@@ -4246,3 +4246,25 @@ Stage Summary:
 - 微信 iOS 主题：恢复 v2.4.48 的信息 App 完美气泡（20px+伪元素弯钩尾巴+组内角），QQ 端保持 QQ 换色样式（两端按机主两轮不同指令分道）
 - AI 失忆双根修：防重复问块（20h 完整消息扫描+语义归类去重，四链路注入）+ 订单归属标注（每张单标是谁的，自己单/机主单/帮付单/帮点单四类）
 - 关键文件：recent-asks.ts（新）、mt-ai-engage.ts、mt-proxy-detail.tsx、wx-app/chat-page.tsx、qq-app/chat-page.tsx、chat.tsx、proactive-msg.ts
+
+---
+
+Task ID: 12
+Agent: 主控 Agent（Z.ai Code）
+Task: v2.5.1 聊天记录单向同步——①真机微信/企微 → 网站微信聊天界面 ②真机 QQ → 网站 QQ 聊天界面 ③网站上聊的一律不外发（机主定调单向规则）+ 企微 history op 修复
+
+Work Log:
+- 【机主规则拆解】①接入微信后真机微信的聊天记录同步到网站微信聊天界面 ②接入企业微信后企微记录出现在网站的「微信」聊天界面（与微信合流）③接入 QQ 后真机 QQ 记录出现在网站 QQ 界面 ④网站上聊的（打的字 + AI 回复）一律不发到真机微信/QQ——四条全部落地为「单向拉取 + 本地镜像」架构
+- 【服务端：三通道全量历史端点】reply-engine 新增 readChannelHistory(channel)（导出 HistMsg 类型）：读 local-channel-history.json 某通道全部分桶历史（不要求通道在跑——历史文件独立于轮询进程，断开不丢已聊记录）；三个通道服务各加 op:channel-history（weixin :3120 / qq :3130 / wecom :3140）返回 {ok, channel, history:{[peer]:[{role,content,ts}]}}
+- 【连带根修：企微 history op 返回写死空对象（v1 遗留 bug）】im-wecom 的 case 'history' 原实现 `Object.fromEntries(Object.entries({}).map(() => ['', []]))` 恒返回空——与 channel-history 同口径修复（带 chatId 返回单 peer 历史 msgs，不带返回全量分桶 history），旧 op 名保留兼容
+- 【前端：fetchImChannelHistory】im-channels.ts 新增——POST op:channel-history 拉某通道全量分桶历史，服务没起/超时 → null 静默降级（不影响主站）
+- 【前端：im-channel-sync.ts 常驻单向同步模块（新）】对齐 cloud-history-sync 常驻模式（PhoneShell 副作用引入一次，模块级单例）：每 15s 并行拉三通道历史（只拉有合并目标的那路）；微信 + 企微两路合流拍平（按 ts 排序交错成一条时间线）→ 合进网站微信界面「微信绑定角色」线程（wx-chat-msgs:{id}）；QQ 历史 → 网站 QQ 界面「QQ 绑定角色」线程（qq-chat-msgs:{id}）；没绑定角色跳过拉取（历史留服务端不丢，绑了下一轮自动补全）；确定性 id imch-{ch}-{ts}-{u|a}-{hash%9973} 重复拉取不重复入列 + me 近重复防护（±150s 同内容只入一次，防网关与通道双消费）；时间戳归一非递减（v2.4.46 口径）+ 合并后广播 chat-stream-sysline 实时上屏 + 回前台立即补拉
+- 【前端：网站上聊的不外发】website-reply-sync.ts「网站回复同步真机」开关默认值翻转：v20 默认开 → v2.5.1 默认关（return v === '1'，显式开启才转发）；用户手打的字本就不外发（send() 纯本地），AI 回复镜像默认关闭后网站上聊的（打的字 + AI 回复）完整只留网站
+- 【设置页文案】消息通道页说明卡新增单向同步规则说明（真机微信/企微 → 微信界面；真机 QQ → QQ 界面；约 15 秒内；网站上聊的只留网站）；微信/企微通道卡各补一句同步去向说明
+- 【验证】lint 0 errors（1 warning 为 layout 基线）；tsc 新改文件 0 错误；三个通道服务启动 + curl 实测 op:channel-history 三路返回正确；Agent Browser 经 Caddy 网关(:81) 全链路 E2E：种子登录态（明文 kv）+ local-channel-history.json 三通道测试数据 → 15s 内自动合并（wx 线程 +5 条：微信通道 3 条 + 企微通道 2 条合流；qq 线程 +2 条）→ 微信 App 打开谢予安会话预览显示企微消息「刚下班在路上啦，今天想吃什么？」、聊天页 5 条按时间线正确显示 → QQ App 登录（88888811）后会话列表显示「好呀好呀，等你上线！」、聊天页 QQ 通道 2 条正确显示 → 反向验证：网站 QQ 发消息「网站这条消息只留在网站哦」→ AI 在网站回复 2 条（llm-proxy 3030）→ 通道历史文件无任何 7:10-7:11 新条目 + 网络 op:send/send-active 请求数 0 → 单向规则生效；dev.log 无新增错误
+
+Stage Summary:
+- 单向同步架构：真机 IM 三通道（微信 iLink/企微 WS/QQ OpenAPI）的服务端历史（local-channel-history.json 分桶）→ 网站常驻拉取（15s/回前台补拉）→ 确定性 id 去重合并进绑定角色线程 + 广播实时上屏；企微与微信同流进微信界面（机主规则）
+- 网站侧不外发：用户打的字本就纯本地；「网站回复同步真机」默认翻转关闭——显式开启（localStorage '1'）才镜像 AI 回复
+- E2E 双向实证：真机→网站（微信 3 条+企微 2 条合流/QQ 2 条，数据+UI 双验证）；网站→真机（0 请求、0 历史条目）
+- 关键文件：_shared/reply-engine.ts、im-weixin-mcp/index.ts、im-qqbot-mcp/index.ts、im-wecom/index.ts、im-channels.ts、im-channel-sync.ts（新）、website-reply-sync.ts、PhoneShell.tsx、settings/cloud.tsx

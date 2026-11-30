@@ -1,0 +1,204 @@
+'use client';
+
+/**
+ * ============================================================================
+ * MCP 三通道聊天记录「单向同步」常驻模块（v2.5.1 · 机主定调单向规则）
+ * ============================================================================
+ *
+ * 机主规则（原文拆解）：
+ * 1. 接入微信后，真机微信上聊的聊天记录 → 同步到网站的「微信」聊天界面；
+ * 2. 接入企业微信后，企微上聊的聊天记录 → 出现在网站的「微信」聊天界面（与微信合流）；
+ * 3. 接入 QQ 后，真机 QQ 上聊的聊天记录 → 出现在网站的「QQ」聊天界面；
+ * 4. 网站上聊的（打的字 + AI 回复）一律只留在网站，绝不同步/发送到真机微信/QQ
+ *    （「网站回复同步真机」开关 v2.5.1 起默认关闭，见 website-reply-sync.ts）。
+ *
+ * 实现形态（对齐 cloud-history-sync 的常驻模式：PhoneShell 副作用引入一次，模块级单例）：
+ * - 每 15s 拉一次三个 MCP 通道服务（im-weixin-mcp :3120 / im-qqbot-mcp :3130 /
+ *   im-wecom :3140）的全量分桶历史（op:channel-history，本地文件读取，零成本）；
+ * - 微信 + 企微历史 → 合进网站微信聊天界面的「微信绑定角色」线程（wx-chat-msgs:{id}）；
+ * - QQ 历史 → 合进网站 QQ 聊天界面的「QQ 绑定角色」线程（qq-chat-msgs:{id}）；
+ * - 没绑定角色时跳过拉取（历史留在服务端文件里不丢，绑了角色下一轮自动补上）；
+ * - 去重：确定性 id（imch-{通道}-{ts}-{u|a}-{hash}）重复拉取不重复入列；
+ *   me 角色近重复防护（±150s 同内容只入一次——防网关与通道双消费同一条）；
+ * - 合并后广播 chat-stream-sysline 事件：聊天页开着时实时上屏；
+ * - 回前台立即补拉一轮（切回来马上看到真机上的新聊天记录，不等 15s）。
+ *
+ * 方向铁律：本模块只拉不推——任何「网站 → 真机」的发送都不在这里
+ * （AI 工具 sendImMessage 是显式发送功能，不是同步，另算）。
+ */
+
+// ---------------- 节奏常量 ----------------
+
+/** 拉取轮询间隔（本地 mini-service 文件读，零成本；真机聊一句最多 15s 后进网站界面） */
+const POLL_MS = 15_000;
+/** 启动延迟（避开首屏挂载高峰，等微信/QQ 接入 store boot 完） */
+const START_DELAY_MS = 6_000;
+
+// ---------------- 单例状态 ----------------
+
+let started = false;
+let timer: ReturnType<typeof setTimeout> | null = null;
+/** 拉取防重入（轮询与回前台补拉并发时共享） */
+let pulling = false;
+
+// ---------------- 拍平与去重合并 ----------------
+
+/** 拍平后的条目（ch 只用于确定性 id 前缀区分来源） */
+interface FlatItem {
+  ch: 'wx' | 'wc' | 'qq';
+  role: 'me' | 'peer';
+  content: string;
+  ts: number;
+}
+
+/** 服务端历史条目（宽松解析：坏行/空行直接跳过） */
+interface RawHistMsg {
+  role?: string;
+  content?: string;
+  ts?: number;
+}
+
+/**
+ * 把各通道分桶历史拍平成一条时间线：
+ * 服务端视角 user=真机上发消息的人（机主）→ 站内 me；assistant=TA 的回复 → peer。
+ * 按 ts 升序排好（多通道混合时微信/企微时间线交错也排得对）。
+ */
+function flatten(sources: Array<{ ch: FlatItem['ch']; hist: Record<string, RawHistMsg[]> | null }>): FlatItem[] {
+  const all: FlatItem[] = [];
+  for (const { ch, hist } of sources) {
+    if (!hist || typeof hist !== 'object') continue;
+    for (const msgs of Object.values(hist)) {
+      if (!Array.isArray(msgs)) continue;
+      for (const m of msgs) {
+        if (!m || typeof m.content !== 'string' || !m.content.trim()) continue;
+        all.push({
+          ch,
+          role: m.role === 'user' ? 'me' : 'peer',
+          content: m.content,
+          ts: Number(m.ts) || Date.now(),
+        });
+      }
+    }
+  }
+  all.sort((a, b) => a.ts - b.ts);
+  return all;
+}
+
+/** 内容散列（确定性 id 用；与 wxcloud- 的 %9973 同风格） */
+function hashContent(s: string): number {
+  let h = 0;
+  const c = s.slice(0, 64);
+  for (let i = 0; i < c.length; i++) h = (h * 31 + c.charCodeAt(i)) >>> 0;
+  return h % 9973;
+}
+
+/** 通用线程消息形状（wx-app/core 与 qq-app/core 的公共子集，结构兼容直接落库） */
+interface ThreadMsg {
+  id: string;
+  role: 'me' | 'peer';
+  content: string;
+  time: number;
+}
+
+/**
+ * 算增量并入列（只读 cur，不动它）：
+ * - 时间戳归一非递减（v2.4.46 口径：列表顺序即真实收发序，平局/回退 +1ms 顺位拉开）；
+ * - 确定性 id `imch-{ch}-{ts}-{u|a}-{hash}`：同一通道记录重复拉取不重复入列；
+ * - me 近重复防护（±150s 同内容只入一次，对齐 wxcloud v10 口径——防网关与通道双消费）。
+ */
+function diffInto(cur: ThreadMsg[], items: FlatItem[]): ThreadMsg[] {
+  const seen = new Set(cur.map((m) => m.id));
+  const add: ThreadMsg[] = [];
+  let prevTs = 0;
+  for (const it of items) {
+    let ts = it.ts;
+    if (ts <= prevTs) ts = prevTs + 1;
+    prevTs = ts;
+    const id = `imch-${it.ch}-${ts}-${it.role === 'me' ? 'u' : 'a'}-${hashContent(it.content)}`;
+    if (seen.has(id)) continue;
+    if (it.role === 'me' && cur.some((x) => x.role === 'me' && Math.abs((x.time ?? 0) - ts) < 150_000 && x.content === it.content)) continue;
+    seen.add(id);
+    add.push({ id, role: it.role, content: it.content.slice(0, 2000), time: ts });
+  }
+  if (add.length) add.sort((a, b) => a.time - b.time);
+  return add;
+}
+
+// ---------------- 主循环 ----------------
+
+async function tick(): Promise<void> {
+  if (pulling) return;
+  pulling = true;
+  try {
+    const [wxMod, qqMod, chanMod] = await Promise.all([
+      import('./weixin-connect'),
+      import('./qq-connect'),
+      import('./im-channels'),
+    ]);
+    // 绑定角色：微信通道与企微通道共用「微信绑定角色」线程（机主规则：企微记录出现在微信界面）
+    const wxTarget = wxMod.wxIlinkLoginSnapshot()?.boundContactId || '';
+    const qqTarget = qqMod.qqBotLoginSnapshot()?.boundContactId || '';
+    // 没绑定任何角色：整体无事可做（历史留在服务端，绑了角色下一轮自动补全）
+    if (!wxTarget && !qqTarget) return;
+
+    // 并行拉三通道（只拉有合并目标的那路，省请求）
+    const [wxHist, wcHist, qqHist] = await Promise.all([
+      wxTarget ? chanMod.fetchImChannelHistory('weixin') : Promise.resolve(null),
+      wxTarget ? chanMod.fetchImChannelHistory('wecom') : Promise.resolve(null),
+      qqTarget ? chanMod.fetchImChannelHistory('qq') : Promise.resolve(null),
+    ]);
+
+    // —— 微信界面：微信 + 企微两路合流进同一个绑定角色线程 ——
+    if (wxTarget && (wxHist || wcHist)) {
+      const core = await import('@/components/apps/wx-app/core');
+      const cur = core.loadMsgs(wxTarget);
+      const add = diffInto(cur, flatten([
+        { ch: 'wx', hist: wxHist },
+        { ch: 'wc', hist: wcHist },
+      ]));
+      if (add.length) {
+        core.saveMsgs(wxTarget, [...cur, ...add]);
+        window.dispatchEvent(new CustomEvent('chat-stream-sysline', { detail: { sessionKey: `wx:${wxTarget}` } }));
+      }
+    }
+
+    // —— QQ 界面：QQ 通道历史进 QQ 绑定角色线程 ——
+    if (qqTarget && qqHist) {
+      const core = await import('@/components/apps/qq-app/core');
+      const cur = core.loadMsgs(qqTarget);
+      const add = diffInto(cur, flatten([{ ch: 'qq', hist: qqHist }]));
+      if (add.length) {
+        core.saveMsgs(qqTarget, [...cur, ...add]);
+        window.dispatchEvent(new CustomEvent('chat-stream-sysline', { detail: { sessionKey: `qq:${qqTarget}` } }));
+      }
+    }
+  } catch {
+    /* 单轮失败静默：下一轮重试 */
+  } finally {
+    pulling = false;
+  }
+}
+
+function scheduleNext(): void {
+  if (timer) clearTimeout(timer);
+  timer = setTimeout(() => {
+    void tick().finally(() => scheduleNext());
+  }, POLL_MS);
+}
+
+// ---------------- 启动（PhoneShell 副作用引入） ----------------
+
+function start(): void {
+  if (typeof window === 'undefined') return; // SSR 安全：只在客户端常驻
+  if (started) return; // 幂等（模块单例）
+  started = true;
+  window.setTimeout(() => {
+    void tick().finally(() => scheduleNext());
+  }, START_DELAY_MS);
+  // 回前台立即补一轮（切回来马上看到真机上的新记录）
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') void tick();
+  });
+}
+
+start();

@@ -9,3 +9,4 @@ upload/
 .DS_Store
 .data/
 tsconfig.tsbuildinfo
+local-channel-history.json

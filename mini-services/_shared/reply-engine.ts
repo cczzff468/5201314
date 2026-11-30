@@ -126,6 +126,24 @@ export function readHistory(channel: Channel, peer: string): HistMsg[] {
   return (h[channel]?.[peer] ?? []).slice();
 }
 
+/** 历史条目类型（网站单向同步拉取用，随 readChannelHistory 一起导出） */
+export type { HistMsg };
+
+/**
+ * 读某通道全部分桶历史（v2.5.1 网站单向同步用）：
+ * 返回 { [peer]: HistMsg[] }——网站拉回去重合并进对应聊天界面
+ * （微信/企微 → 网站微信界面，QQ → 网站 QQ 界面）。
+ * 不要求通道在跑：历史文件独立于轮询进程，停了也能拉（断开不丢已聊记录）。
+ */
+export function readChannelHistory(channel: Channel): Record<string, HistMsg[]> {
+  const h = loadHist();
+  const out: Record<string, HistMsg[]> = {};
+  for (const [peer, msgs] of Object.entries(h[channel] ?? {})) {
+    if (Array.isArray(msgs)) out[peer] = msgs.slice();
+  }
+  return out;
+}
+
 /** 清某通道历史（断开/换绑时） */
 export function clearHistory(channel: Channel, peer?: string): void {
   const h = loadHist();

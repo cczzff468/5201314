@@ -33,6 +33,8 @@
  * - POST {op:'auto', on} → 自动回复开关
  * - POST {op:'send', to?, text} → 手动发（AI 工具/UI 测试；to 缺省发最近联系人）
  * - POST {op:'contacts'} → 联系人本（官方 contacts.json）
+ * - POST {op:'channel-history'} → 本通道全部分桶历史（网站单向同步拉取：真机微信的
+ *   聊天记录合进网站的微信聊天界面）
  *
  * 运行：bun --hot index.ts（端口硬编码 3120）
  */
@@ -50,7 +52,7 @@ import {
   WeixinNetworkError,
 } from 'weixin-mcp/dist/api.js';
 import { loadContacts, updateContactsFromMsgs, type Contact } from 'weixin-mcp/dist/contacts.js';
-import { genReplies, noteOutgoing, engineSnapshot } from '../_shared/reply-engine';
+import { genReplies, noteOutgoing, engineSnapshot, readChannelHistory } from '../_shared/reply-engine';
 
 const PORT = 3120;
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -292,6 +294,10 @@ const server = Bun.serve({
       }
       case 'contacts': {
         return Response.json({ ok: true, contacts: statusJson().contacts }, { headers: CORS });
+      }
+      case 'channel-history': {
+        // v2.5.1 网站单向同步：真机微信上聊的记录合进网站的微信聊天界面（只拉不推）
+        return Response.json({ ok: true, channel: 'weixin', history: readChannelHistory('weixin') }, { headers: CORS });
       }
       default:
         return Response.json({ ok: false, msg: '未知 op: ' + (op || '(空)') }, { status: 400, headers: CORS });

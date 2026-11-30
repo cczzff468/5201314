@@ -25,6 +25,10 @@ import '@/lib/ios/bg-relay-watcher';
 // v10 云端聊天记录全局自动同步：微信/QQ 云端与秒回加速的对话自动合入各自聊天界面、
 // 网关常驻自拉起、QQ 凭证缺失自愈重推（副作用引入即启动，12s 状态轮询 + 60s 全量拉取）
 import '@/lib/ios/cloud-history-sync';
+// v2.5.1 MCP 三通道聊天记录单向同步（机主定调单向规则）：真机微信/企微的聊天记录 →
+// 网站微信聊天界面、真机 QQ 的聊天记录 → 网站 QQ 聊天界面；网站上聊的只留网站不外发。
+// 副作用引入即启动（15s 轮询三通道历史 + 回前台补拉 + chat-stream-sysline 实时上屏）
+import '@/lib/ios/im-channel-sync';
 import { shellScale } from '@/lib/ios/shell-scale';
 import StatusBar from './StatusBar';
 import HomeScreen from './HomeScreen';

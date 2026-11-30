@@ -26,7 +26,8 @@
  * - POST {op:'stop'} → 断开
  * - POST {op:'auto', on:bool} → 自动回复开关（默认开；关了只收不回）
  * - POST {op:'send', chatId, text} → 主动推送（AI 工具/UI 测试用）
- * - POST {op:'history', chatId?} → 通道历史（设置页展示）
+ * - POST {op:'channel-history'} → 本通道全部分桶历史（网站单向同步拉取：企微聊天
+ *   记录合进网站的微信聊天界面；旧 op:history 保留同名返回）
  *
  * 运行：bun --hot index.ts（端口硬编码 3140）
  */
@@ -36,7 +37,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import AiBot from '@wecom/aibot-node-sdk';
 import type { WsFrame } from '@wecom/aibot-node-sdk';
-import { genReplies, noteOutgoing, engineSnapshot, readHistory } from '../_shared/reply-engine';
+import { genReplies, noteOutgoing, engineSnapshot, readHistory, readChannelHistory } from '../_shared/reply-engine';
 
 const PORT = 3140;
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -271,12 +272,14 @@ const server = Bun.serve({
           return Response.json({ ok: false, msg: e instanceof Error ? e.message.slice(0, 120) : '发送失败' }, { headers: CORS });
         }
       }
-      case 'history': {
-        const chatId = typeof body.chatId === 'string' ? body.chatId : undefined;
-        const hist = chatId
-          ? readHistory('wecom', chatId)
-          : Object.fromEntries(Object.entries({}).map(() => ['', []])); // 全量给最近的
-        return Response.json({ ok: true, msgs: hist }, { headers: CORS });
+      case 'history':
+      case 'channel-history': {
+        // v2.5.1 网站单向同步：企微上聊的记录合进网站的微信聊天界面（只拉不推）。
+        // 旧 history op 原返回写死空对象（v1 遗留 bug）——与 channel-history 同口径修复。
+        if (typeof body.chatId === 'string' && body.chatId) {
+          return Response.json({ ok: true, msgs: readHistory('wecom', body.chatId) }, { headers: CORS });
+        }
+        return Response.json({ ok: true, channel: 'wecom', history: readChannelHistory('wecom') }, { headers: CORS });
       }
       default:
         return Response.json({ ok: false, msg: '未知 op: ' + (op || '(空)') }, { status: 400, headers: CORS });

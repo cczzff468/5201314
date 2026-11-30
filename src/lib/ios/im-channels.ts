@@ -102,6 +102,38 @@ export async function fetchAllImChannels(): Promise<Record<ImChannelKind, ImChan
   return { weixin, qq, wecom };
 }
 
+// ---------------- v2.5.1 聊天记录单向同步（真机 → 网站） ----------------
+
+/** 通道历史条目（服务端 local-channel-history.json 的条目；服务端视角：user=真机上发消息的人、assistant=TA 的回复） */
+export interface ImChannelHistoryMsg {
+  role: 'user' | 'assistant';
+  content: string;
+  ts: number;
+}
+
+/**
+ * 拉某通道全部分桶历史（{ [peer]: msgs }）——网站单向同步专用：
+ * - 微信/企微通道 → 合进网站的微信聊天界面（绑定角色线程）；
+ * - QQ 通道 → 合进网站的 QQ 聊天界面（绑定角色线程）。
+ * 服务没起/超时 → null（静默降级，不影响主站）。
+ */
+export async function fetchImChannelHistory(kind: ImChannelKind): Promise<Record<string, ImChannelHistoryMsg[]> | null> {
+  try {
+    const res = await fetch(channelUrl(kind), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ op: 'channel-history' }),
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) return null;
+    const j = (await res.json()) as { ok?: boolean; history?: Record<string, ImChannelHistoryMsg[]> } | null;
+    if (!j?.ok || !j.history || typeof j.history !== 'object') return null;
+    return j.history;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * 微信扫码登录成功后把 botToken/baseUrl/botId 推给 weixin 通道服务
  *（静默尽力而为：服务没起/失败都不打扰登录主流程——通道页会引导手动恢复）。

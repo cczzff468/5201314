@@ -533,10 +533,17 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
           <section className={CLOUD_CARD_CLS}>
             <div className="flex items-start gap-2.5">
               <MessageCircle className="mt-0.5 h-4 w-4 shrink-0 text-zinc-400" />
-              <p className="text-[13px] leading-relaxed text-zinc-500">
-                给 TA 接入真实聊天 App：选一个或多个通道接入，TA 就在那个 App 里跟你聊。四个通道共用同一份人设与记忆（在「真机接入」里扫码绑定角色）。
-                <span className="text-zinc-400"> Supabase 云端接入已于 v2.5.0 下线，全部改为本地免费通道。</span>
-              </p>
+              <div className="min-w-0 space-y-1.5">
+                <p className="text-[13px] leading-relaxed text-zinc-500">
+                  给 TA 接入真实聊天 App：选一个或多个通道接入，TA 就在那个 App 里跟你聊。四个通道共用同一份人设与记忆（在「真机接入」里扫码绑定角色）。
+                    <span className="text-zinc-400"> Supabase 云端接入已于 v2.5.0 下线，全部改为本地免费通道。</span>
+                </p>
+                <p className="text-[12px] leading-relaxed text-zinc-500">
+                  <span className="font-medium text-zinc-700">聊天记录单向同步：</span>
+                  真机微信 / 企业微信上聊的 → 自动出现在网站的「微信」聊天界面；真机 QQ 上聊的 → 自动出现在网站的「QQ」聊天界面（约 15 秒内）。
+                  <span className="text-zinc-400">在网站上聊的只留在网站，不会发到真机微信/QQ 上。</span>
+                </p>
+              </div>
             </div>
           </section>
 
@@ -581,6 +588,7 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
             </div>
             <p className="mt-1.5 text-[12px] leading-relaxed text-zinc-500">
               用另一个微信号扫「真机接入」页签的二维码登录，登录成功后这个微信号就变成 TA——你用常用微信加 TA 好友直接聊。支持发文本/表情，收到图片视频会提示看不到。
+              <span className="text-zinc-400">真机上聊的会自动同步到网站的微信聊天界面。</span>
             </p>
             <ChannelActions
               kind="weixin"
@@ -674,6 +682,7 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
             </div>
             <p className="mt-1.5 text-[12px] leading-relaxed text-zinc-500">
               企微管理后台 → 应用管理 → 创建「智能机器人」（API 模式），拿到 Bot ID 和 Secret 填在下面。免公网服务器、免企业认证，企业微信里直接跟 TA 单聊。
+              <span className="text-zinc-400">企微上聊的会自动同步到网站的微信聊天界面。</span>
             </p>
             <div className="mt-2.5 space-y-2">
               <div>

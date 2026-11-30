@@ -31,7 +31,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { genReplies, noteOutgoing, engineSnapshot } from '../_shared/reply-engine';
+import { genReplies, noteOutgoing, engineSnapshot, readChannelHistory } from '../_shared/reply-engine';
 
 const PORT = 3130;
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -377,6 +377,10 @@ const server = Bun.serve({
         } catch (e) {
           return Response.json({ ok: false, msg: (e instanceof Error ? e.message : '发送失败').slice(0, 140) }, { headers: CORS });
         }
+      }
+      case 'channel-history': {
+        // v2.5.1 网站单向同步：真机 QQ 上聊的记录合进网站的 QQ 聊天界面（只拉不推）
+        return Response.json({ ok: true, channel: 'qq', history: readChannelHistory('qq') }, { headers: CORS });
       }
       default:
         return Response.json({ ok: false, msg: '未知 op: ' + (op || '(空)') }, { status: 400, headers: CORS });
