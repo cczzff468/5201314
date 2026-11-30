@@ -58,6 +58,8 @@ let client: InstanceType<typeof AiBot.WSClient> | null = null;
 let wantStop = false;                  // 用户主动 stop 后不再自动重连（SDK 内部重连照跑，但状态标记停）
 let autoReply = true;                  // 自动回复开关
 let authed = false;
+/** v2.5.2 凭证已判错（认证失败）：徽标/状态页展示「凭证有误」，重新填写凭证启动后才复位 */
+let authFailed = false;
 let lastError = '';
 let repliedCount = 0;
 let msgCount = 0;
@@ -89,6 +91,7 @@ function statusJson() {
     ok: true,
     running: Boolean(client) && !wantStop,
     authed,
+    authFailed,
     botId: cred?.botId || '',
     autoReply,
     replied: repliedCount,
@@ -112,6 +115,7 @@ async function connect(botId: string, secret: string): Promise<{ ok: boolean; ms
   disconnect();
   saveCred({ botId, secret, savedAt: Date.now() });
   wantStop = false;
+  authFailed = false;                   // v2.5.2 重新启动即解除「凭证有误」标记
   lastError = '';
   return new Promise((resolve) => {
     let settled = false;
@@ -123,11 +127,14 @@ async function connect(botId: string, secret: string): Promise<{ ok: boolean; ms
         botId,
         secret,
         maxReconnectAttempts: -1,       // 常驻：无限重连（SDK 指数退避 1s→30s）
-        maxAuthFailureAttempts: 3,      // 凭证错就停，别打死循环
+        // v2.5.2 认证类失败零重试（机主定调：凭证错重试无意义——连发 N 次只会白等；
+        // 0 = 第一次认证失败即抛 WSAuthFailureError，立即断开交人工重新填凭证）
+        maxAuthFailureAttempts: 0,
       });
       client = ws;
       ws.on('authenticated', () => {
         authed = true;
+        authFailed = false;
         lastError = '';
         done(true, '企业微信机器人已连接');
       });
@@ -137,11 +144,17 @@ async function connect(botId: string, secret: string): Promise<{ ok: boolean; ms
       ws.on('message.voice', (frame: WsFrame) => { void handleMediaFallback(frame, '语音'); });
       ws.on('message.file', (frame: WsFrame) => { void handleMediaFallback(frame, '文件'); });
       ws.on('event.enter_chat', () => { /* 进会话事件：不自动发欢迎语（真人不会这么干） */ });
-      // 认证失败（凭证错）：SDK 抛 WSAuthFailureError 前会重试 3 次
+      // 认证失败（凭证错）：v2.5.2 零重试——第一次失败即断开并标记「凭证有误」，
+      // 等人工重新填凭证（SDK 的 WSAuthFailureError message 是英文原文
+      // 「Max auth failure attempts exceeded (N)」，这里翻译成人话交 UI）
       ws.on('error', (err: unknown) => {
         const msg = err instanceof Error ? err.message : String(err);
-        if (/WS_AUTH_FAILURE/i.test(msg)) {
-          lastError = '认证失败：Bot ID / Secret 不对';
+        const isAuthFailure =
+          (err instanceof Error && err.name === 'WSAuthFailureError') ||
+          /WS_AUTH_FAILURE|Max auth failure|auth(entical)?\s*(fail|denied|invalid)/i.test(msg);
+        if (isAuthFailure) {
+          authFailed = true;
+          lastError = '认证失败：Bot ID / Secret 不正确（请重新填写后再启动；自动重试已停止）';
           disconnect();
           done(false, lastError);
         } else {
@@ -151,7 +164,10 @@ async function connect(botId: string, secret: string): Promise<{ ok: boolean; ms
       ws.on('disconnected', () => { authed = false; });
       ws.connect();
       // 8 秒没等到 authenticated 也放行（可能网络慢，SDK 会继续重试；状态页能看到进展）
-      setTimeout(() => done(authed, authed ? '已连接' : '连接中（网络较慢，稍后看状态）'), 8_000);
+      setTimeout(() => {
+        if (authFailed) return;   // 认证失败已即时返回，不覆盖结果
+        done(authed, authed ? '已连接' : '连接中（网络较慢，稍后看状态）');
+      }, 8_000);
     } catch (e) {
       lastError = e instanceof Error ? e.message : String(e);
       disconnect();

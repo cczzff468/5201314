@@ -54,6 +54,8 @@ let proc: Bun.Subprocess<'pipe', 'pipe', 'pipe'> | null = null;
 let rpcId = 0;
 let autoReply = true;
 let gatewayReady = false;
+/** v2.5.2 凭证已判错（认证失败）：状态页展示「凭证有误」，重新填凭证启动后复位 */
+let authFailed = false;
 let lastError = '';
 let lastMsgAt = 0;
 let msgCount = 0;
@@ -98,9 +100,9 @@ function spawnServer(): boolean {
     // 逐行解析 stdout（MCP stdio：一行一个 JSON-RPC 消息）
     void pumpStdout();
     void pumpStderr();
-    // 子进程意外退出：清状态（前端能看到 lastError）
+    // 子进程意外退出：清状态（前端能看到 lastError；认证失败场景不覆盖中文提示）
     void proc.exited.then((code) => {
-      lastError = `qqbot-mcp 子进程退出（code=${code}）`;
+      if (!authFailed) lastError = `qqbot-mcp 子进程退出（code=${code}）`;
       proc = null;
       gatewayReady = false;
       loopRunning = false;
@@ -189,6 +191,18 @@ async function callTool(name: string, args: Record<string, unknown> = {}, timeou
   try { return JSON.parse(text) as Record<string, unknown>; } catch { return { raw: text }; }
 }
 
+/**
+ * 认证类失败识别（v2.5.2 机主定调：认证类失败自动重试没有意义——凭证错重试永远错，
+ * 连发只会白等/触发锁定；只有人工重新填凭证才能解决）。
+ * QQ 官方 API 假凭证回 `{"code":100007,"message":"appid invalid"}`，
+ * qqbot-mcp 内部包装成事件流 fatal：`Event transport is websocket but the gateway is fatal.`
+ */
+function isAuthFailureError(msg: string): boolean {
+  return /gateway is fatal|appid invalid|appsecret|secret invalid|invalid app|100007|10014[0-9]?|unauthorized|auth.*fail/i.test(msg);
+}
+
+const AUTH_FAIL_MSG = 'QQ 凭证认证失败：AppID / AppSecret 不正确——自动重试已停止，请到 设置 → 消息通道 核对凭证后重新点「启动」';
+
 // ---------------- 事件处理 ----------------
 
 interface QqEventData {
@@ -275,7 +289,17 @@ async function eventLoop(): Promise<void> {
       }
     } catch (e) {
       if (!loopRunning) break;
-      lastError = (e instanceof Error ? e.message : String(e)).slice(0, 140);
+      const msg = e instanceof Error ? e.message : String(e);
+      // v2.5.2 认证类失败：立即停止重试循环（凭证错重试无意义），标记「凭证有误」交人工
+      if (isAuthFailureError(msg)) {
+        authFailed = true;
+        loopRunning = false;
+        stopProc('凭证认证失败');
+        lastError = AUTH_FAIL_MSG;
+        console.log('[im-qqbot-mcp] 认证失败（凭证错）：停止自动重试，等人工重新填凭证');
+        break;
+      }
+      lastError = msg.slice(0, 140);
       await new Promise((r) => setTimeout(r, 4_000));
     }
   }
@@ -291,6 +315,7 @@ async function start(appId?: string, appSecret?: string): Promise<{ ok: boolean;
     return { ok: true, msg: '已在运行' };
   }
   stopProc('换凭证');
+  authFailed = false;                  // v2.5.2 重新启动即解除「凭证有误」标记
   saveCred({ appId: id, appSecret: sec, savedAt: Date.now() });
   if (!spawnServer()) return { ok: false, msg: lastError };
   try {
@@ -300,12 +325,20 @@ async function start(appId?: string, appSecret?: string): Promise<{ ok: boolean;
       clientInfo: { name: 'cove-qq-bridge', version: '1.0' },
     }, 15_000);
     try { proc!.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n'); } catch { /* 忽略 */ }
-    // 事件流 AUTOSTART 已开；bot_status 确认网关状态
+    // 事件流 AUTOSTART 已开；bot_status 确认网关状态（fatal 事件流：认证失败交 eventLoop 的识别处理）
     void callTool('bot_status', {}, 20_000).then((st) => {
       const gs = (st as { gateway_state?: string }).gateway_state;
       gatewayReady = gs === 'ready';
-      if (!gatewayReady) lastError = 'QQ 网关未就绪（' + String(gs) + '）：检查 AppID/Secret 与事件订阅配置';
-    }).catch((e: unknown) => { lastError = e instanceof Error ? e.message.slice(0, 120) : 'bot_status 失败'; });
+      if (!gatewayReady && !authFailed) lastError = 'QQ 网关未就绪（' + String(gs) + '）：检查 AppID/Secret 与事件订阅配置';
+    }).catch((e: unknown) => {
+      const msg = e instanceof Error ? e.message : 'bot_status 失败';
+      if (isAuthFailureError(msg)) {
+        authFailed = true;
+        lastError = AUTH_FAIL_MSG;
+      } else if (!authFailed) {
+        lastError = msg.slice(0, 120);
+      }
+    });
     void eventLoop();
     return { ok: true, msg: 'QQ 通道已启动（WebSocket 事件流）' };
   } catch (e) {
@@ -332,6 +365,7 @@ function statusJson() {
     ok: true,
     running: Boolean(proc),
     gatewayReady,
+    authFailed,
     appId: cred?.appId || '',
     autoReply,
     replied: repliedCount,

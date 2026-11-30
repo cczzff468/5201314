@@ -497,6 +497,8 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
   const channelBadge = (kind: ImChannelKind): { tone: 'ok' | 'off' | 'err'; text: string } => {
     const st = chStatus[kind];
     if (!st) return { tone: 'off', text: '服务未启动' };
+    // v2.5.2 凭证有误优先于一切（认证失败已停自动重试——重新填凭证才能恢复）
+    if (st.authFailed) return { tone: 'err', text: '凭证有误' };
     const online = kind === 'wecom' ? st.authed : kind === 'qq' ? Boolean(st.running && st.gatewayReady) : Boolean(st.running);
     if (online && st.lastError) return { tone: 'err', text: '在线（有异常）' };
     if (online) return { tone: 'ok', text: '在线' };
@@ -754,7 +756,9 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
           </div>
           {subContacts.length > 0 && (
             <section className={`${CLOUD_CARD_CLS} mt-4`}>
-              <SectionLabel>可绑定的角色（{subContacts.length}）</SectionLabel>
+              {/* v2.5.2 根修：SectionLabel 的 icon/tone 是必填——漏传时 <Icon/> 渲染 undefined，
+                  真机接入页签一点开就整页崩（React「Element type is invalid」）。补上图标与色板 */}
+              <SectionLabel icon={Bot} tone={TONE_GRAY}>可绑定的角色（{subContacts.length}）</SectionLabel>
               <p className="mt-1 text-[12px] leading-relaxed text-zinc-500">
                 扫码登录后，接入页会列出这些角色供绑定；绑定谁，那个微信号/QQ 里的 TA 就是谁。
               </p>
@@ -792,15 +796,16 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
 
 /* ---------------- 通道卡片通用件 ---------------- */
 
-/** 状态徽标（在线=绿 / 未接入=灰 / 异常=橙） */
-function Badge({ tone, text }: { tone: 'ok' | 'off' | 'err'; text: string }) {
+/** 状态徽标（在线=绿 / 未接入=灰 / 异常=橙）。v2.5.2 修文本渲染：调用方用 children 传文案
+ *  （旧签名只收 text prop，三处徽标全被渲染成空壳——「凭证有误/在线」一直显示不出来） */
+function Badge({ tone, children }: { tone: 'ok' | 'off' | 'err'; children: React.ReactNode }) {
   const cls =
     tone === 'ok'
       ? 'bg-emerald-500/[0.1] text-emerald-600'
       : tone === 'err'
         ? 'bg-amber-500/[0.12] text-amber-600'
         : 'bg-black/[0.05] text-zinc-400';
-  return <span className={`rounded-full px-2.5 py-1 text-[11px] font-medium ${cls}`}>{text}</span>;
+  return <span className={`rounded-full px-2.5 py-1 text-[11px] font-medium ${cls}`}>{children}</span>;
 }
 
 /** 通道操作区：启动/停止 + 自动回复开关 + 统计行 + 测试发送 */

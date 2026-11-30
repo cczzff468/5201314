@@ -36,6 +36,7 @@ export interface ImChannelStatus {
   ok: boolean;
   running?: boolean;            // 轮询/子进程/连接是否在跑
   authed?: boolean;             // wecom：认证成功
+  authFailed?: boolean;         // qq/wecom：凭证认证失败（自动重试已停——重新填凭证启动才能恢复）
   gatewayReady?: boolean;       // qq：网关就绪
   hasAccount?: boolean;         // weixin：有账号
   autoReply: boolean;

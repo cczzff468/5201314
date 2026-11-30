@@ -27,7 +27,6 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bot,
   Check,
-  CheckCircle2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -36,7 +35,6 @@ import {
   Info,
   Loader2,
   RefreshCw,
-  ShieldCheck,
   X,
 } from 'lucide-react';
 import { useQqConnect } from '@/lib/ios/qq-connect';
@@ -57,7 +55,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { QqAvatar } from './widgets';
 
 /** 接入时间格式化（YYYY-MM-DD HH:mm） */
@@ -173,58 +170,6 @@ function Fold({
 }
 
 
-/** 一行状态横幅（v7 简约版）：图标 + 一句话 + 可选「详情」弹窗（完整解释收弹窗里） */
-function BannerLine({
-  tone,
-  text,
-  detail,
-  testid,
-  children,
-}: {
-  tone: 'ok' | 'warn';
-  text: string;
-  detail?: { title: string; paras: string[] };
-  testid?: string;
-  children?: React.ReactNode;
-}) {
-  const warn = tone === 'warn';
-  return (
-    <div
-      data-testid={testid}
-      className="flex items-center gap-2 rounded-[16px] bg-white px-4 py-2.5 shadow-[0_2px_10px_rgba(0,0,0,0.03)] dark:bg-[#1C1E23] dark:shadow-[0_2px_10px_rgba(0,0,0,0.25)]"
-    >
-      {warn ? (
-        <span className="inline-block h-[6px] w-[6px] shrink-0 rounded-full bg-[#B94A4A]" aria-hidden="true" />
-      ) : (
-        <CheckCircle2 className="h-4 w-4 shrink-0 text-zinc-400 dark:text-zinc-500" strokeWidth={2.2} aria-hidden="true" />
-      )}
-      <p className={`min-w-0 flex-1 text-[12.5px] font-medium leading-[1.4] ${warn ? 'text-zinc-500 dark:text-zinc-400' : 'text-zinc-600 dark:text-zinc-300'}`}>
-        {text}
-      </p>
-      {detail ? (
-        <Dialog>
-          <DialogTrigger asChild>
-            <button type="button" className={`shrink-0 text-[12px] font-medium underline underline-offset-2 active:opacity-60 ${warn ? 'text-zinc-500 dark:text-zinc-400' : 'text-zinc-600 dark:text-zinc-300'}`}>
-              详情
-            </button>
-          </DialogTrigger>
-          <DialogContent className="max-w-[320px] rounded-[16px]">
-            <DialogHeader>
-              <DialogTitle className="text-[16px]">{detail.title}</DialogTitle>
-            </DialogHeader>
-            <div className="space-y-2 text-[13px] leading-[1.6] text-black/70 dark:text-white/75">
-              {detail.paras.map((p, i) => (
-                <p key={i}>{p}</p>
-              ))}
-            </div>
-            {children}
-          </DialogContent>
-        </Dialog>
-      ) : null}
-    </div>
-  );
-}
-
 export function QqConnectPage({
   contacts,
   onBack,
@@ -237,7 +182,7 @@ export function QqConnectPage({
 }) {
   // store：boot 读本地凭证；test 成功（或网络不通兜底）即保存；bindContact 绑定角色；disconnect 清除；
   // qr/startQrBind/stopQrBind：官方扫码绑定会话（页面生成二维码 → 手机 QQ 扫码确认即接入）
-  const { ready, login, testing, verifying, lastTest, boot, test, verifyViaCloud, bindContact, disconnect, qr, startQrBind, stopQrBind } = useQqConnect();
+  const { ready, login, testing, lastTest, boot, test, bindContact, disconnect, qr, startQrBind, stopQrBind } = useQqConnect();
   // 本地 UI 状态：凭证草稿 / Secret 明文开关
   const [appId, setAppId] = useState('');
   const [appSecret, setAppSecret] = useState('');
@@ -253,21 +198,12 @@ export function QqConnectPage({
   const [offDialog, setOffDialog] = useState(false);
   const [bindNote, setBindNote] = useState('');
 
-  // 云端助手状态：QQ 收发靠内置网关（配置中心在 Supabase），顶部横幅依据它提示
-  const cloudReady = useWxCloud((s) => s.ready);
   // 接入/换绑/断开后的后台自动同步结果（只看 QQ 渠道；微信渠道的同步结果只在微信接入页展示）
   const lastAutoSync = useWxCloud((s) => s.lastAutoSync);
 
   // —— QQ 自动在线（v9）：内置网关的 QQ WebSocket 长连接——接入后自动开启（幂等）；
   // 手动兑底开关已下线（v21）——加速由 设置 → 云端助手 统一管理，自动拉起由
   // cloud-history-sync 常驻模块承担，本页不再重复接线。
-
-  // 「真部署过」证据：选了平台 ≠ 部署了；QQ 必须真部署（配置中心 + 历史回写都在这）
-  const cloudDeployed = useWxCloud((s) =>
-    (s.platform === 'supabase' && !!s.supabase?.deployedAt) ||
-    (s.platform === 'hf' && !!s.hf?.deployedAt) ||
-    (s.platform === 'clawcloud' && !!s.clawcloudAt),
-  );
 
   // 挂载时读一次本地凭证（已接入过则直接进已连接态）+ 云端助手状态（幂等）
   useEffect(() => {
@@ -307,9 +243,10 @@ export function QqConnectPage({
     })();
   }, [login, picked, bindContact]);
 
-  // 官方扫码绑定会话生命周期：未接入 + 停在扫码 tab + 已选好角色 + 云端就绪 → 启动轮询；
-  // 切走 tab / 接入成功 / 组件卸载 → 停止（stopQrBind 会话令牌自增，旧循环自动退出）
-  const qrActive = !login && addTab === 'scan' && cloudDeployed && !!picked;
+  // 官方扫码绑定会话生命周期：未接入 + 停在扫码 tab + 已选好角色 → 启动轮询；
+  // 切走 tab / 接入成功 / 组件卸载 → 停止（stopQrBind 会话令牌自增，旧循环自动退出）。
+  // v2.5.2 本地通道时代：不再要求部署云端（旧 cloudDeployed 拦截已删）
+  const qrActive = !login && addTab === 'scan' && !!picked;
   useEffect(() => {
     if (!qrActive) return;
     void startQrBind();
@@ -396,28 +333,7 @@ export function QqConnectPage({
       )}
 
       <div className="flex-1 overflow-y-auto px-4 pb-[44px] pt-2">
-        {/* ===== 云端状态横幅（v21 精简）：已部署绿条 / 已接入但未部署警示 ===== */}
-        {cloudReady && cloudDeployed ? (
-          <BannerLine tone="ok" text={login ? '云端在线，TA 在 QQ 上 24 小时自动收发' : '云端已就绪，接入后 TA 24 小时自动收发'} />
-        ) : cloudReady && !cloudDeployed && login ? (
-          <BannerLine
-            tone="warn"
-            text="云端未部署：QQ 收发消息已停摆"
-            detail={{ title: '云端未部署会怎样？', paras: ['QQ 收发的配置中心/聊天历史存云端——不部署云端就无法收发。', embedded ? '切到上方「云端助手」页签完成一键部署，部署完自动恢复。' : '路径：设置 → 云端助手（ClawBox 页签同屏，Supabase 一键部署即可），部署完自动恢复。'] }}
-          />
-        ) : null}
-
         {!login ? (
-          cloudReady && !cloudDeployed ? (
-            /* ===== 未部署云端 → 阻断接入（一行 + 详情弹窗） ===== */
-            <div data-testid="qq-bot-cloud-block">
-              <BannerLine
-                tone="warn"
-                text="先部署云端助手，才能接入 QQ"
-                detail={{ title: '为什么要先部署云端？', paras: ['QQ 收发消息走云端 Webhook——不部署云端就无法接入。', embedded ? '切到上方「云端助手」页签完成一键部署，再切回来扫码或填凭证。' : '路径：设置 → 云端助手（ClawBox 页签同屏，Supabase 一键部署即可），部署完回来扫码或填凭证。'] }}
-              />
-            </div>
-          ) : (
           <>
             {/* ===== v8 步骤一 · 选择角色（机主定调：步骤一在最上面，介绍卡紧随其后） ===== */}
             {!picked ? (
@@ -481,7 +397,7 @@ export function QqConnectPage({
                   <CollapsibleContent>
                     <div className="mt-2 space-y-1.5 text-[12px] leading-[1.5] text-black/45 dark:text-white/45">
                       <p>先在 q.qq.com 创建你自己的 AI（一分钟搞定，创建完 TA 就在你的 QQ 里，不用再添加），然后回来扫码连接。</p>
-                      <p>能发文字、表情包、语音条；接入后云端 24 小时自动收发（先部署云端助手）。</p>
+                      <p>能发文字、表情包、语音条；接入后 TA 在 QQ 上 24 小时自动收发（本地网关，免费）。</p>
                     </div>
                   </CollapsibleContent>
                 </Collapsible>
@@ -661,7 +577,6 @@ export function QqConnectPage({
             </>
             ) : null}
           </>
-          )
         ) : (
           <>
             {/* 云端自动同步成功行（失败态收进下方一体卡卡顶小字）：接入/换绑/断开后后台重推
@@ -720,27 +635,10 @@ export function QqConnectPage({
             ) : (
               /* 操作列表卡片：云端验证 / 更换角色（灰色箭头 >）/ 测试连接（纯蓝底白字小胶囊） */
               <div className={`${CARD_CLS} divide-y divide-black/[0.05] dark:divide-white/[0.08]`}>
-                {/* 云端验证凭证：新取凭证端点海外可达，本地两路都不通时由云端助手 verify-qq 代验 */}
-                {cloudDeployed ? (
-                  <button
-                    type="button"
-                    data-testid="qq-bot-verify-cloud"
-                    disabled={verifying}
-                    onClick={() => void verifyViaCloud()}
-                    className="flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left transition-colors active:bg-black/[0.02] disabled:opacity-60 dark:active:bg-white/[0.04]"
-                  >
-                    <span className="min-w-0 flex-1 text-[15px] font-medium">云端验证凭证</span>
-                    {verifying ? (
-                      <Loader2 className="h-[17px] w-[17px] shrink-0 animate-spin text-zinc-500" strokeWidth={2.2} aria-hidden="true" />
-                    ) : (
-                      <ShieldCheck className="h-[17px] w-[17px] shrink-0 text-black/25 dark:text-white/25" strokeWidth={2} aria-hidden="true" />
-                    )}
-                  </button>
-                ) : (
-                  <p className="px-4 py-3 text-[12.5px] leading-relaxed text-black/35 dark:text-white/35" data-testid="qq-bot-verify-hint">
-                    当前网络连不上 QQ 平台：部署云端后可验证凭证
-                  </p>
-                )}
+                {/* v2.5.2 本地验证：凭证真伪由本地 QQ 通道验证（Supabase 云端验证已下线） */}
+                <p className="px-4 py-3 text-[12.5px] leading-relaxed text-black/35 dark:text-white/35" data-testid="qq-bot-verify-hint">
+                  凭证真伪到 设置 → 消息通道 的 QQ 卡片点「启动」即可本地验证
+                </p>
 
                 {/* 更换角色：行入口 → 底部弹层（同段二网格，点选即 bindContact 生效） */}
                 <button

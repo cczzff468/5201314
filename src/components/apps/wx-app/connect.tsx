@@ -32,7 +32,7 @@ import {
   X,
 } from 'lucide-react';
 import { useWxConnect, type WxQrStatus } from '@/lib/ios/weixin-connect';
-import { useWxCloud, PLATFORM_LABELS } from '@/lib/ios/wx-cloud/store';
+import { useWxCloud } from '@/lib/ios/wx-cloud/store';
 // v18 全局错误中心：同步失败态极简指示器（v25 改卡顶小字行，点击仍进详情弹窗）
 import { useErrorCenter } from '@/lib/error-center';
 import { getContact } from '@/lib/ios/contacts-store';
@@ -49,7 +49,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { LocalToast, useLocalToast } from '../page-toast';
 
 import { WxAvatar } from './widgets';
@@ -197,17 +196,8 @@ export function WeixinConnectPage({
   const disconnect = useWxConnect((s) => s.disconnect);
   const test = useWxConnect((s) => s.test);
 
-  // 云端助手部署状态（横幅用：none=未部署提示，其余平台绿色就绪小条；boot 前不渲染避免闪黄）
-  const cloudReady = useWxCloud((s) => s.ready);
-  const cloudPlatform = useWxCloud((s) => s.platform);
   // 接入/换绑/断开后的后台自动同步结果（非空 = 已部署过云端且刚自动重推过运行包）
   const lastAutoSync = useWxCloud((s) => s.lastAutoSync);
-  // 「真部署过」证据：选了平台 ≠ 部署了（Supabase 要跑过一键部署、HF 要建过 Space、ClawCloud 要标过已部署）
-  const cloudDeployed = useWxCloud((s) =>
-    (s.platform === 'supabase' && !!s.supabase?.deployedAt) ||
-    (s.platform === 'hf' && !!s.hf?.deployedAt) ||
-    (s.platform === 'clawcloud' && !!s.clawcloudAt),
-  );
 
   // 页内 toast（本页在 App 根提前 return 的分支里，根部 toast 不渲染 → 自带）
   const [toast, showToast] = useLocalToast();
@@ -333,32 +323,6 @@ export function WeixinConnectPage({
       ) : login ? (
         /* ==================== 已连接 ==================== */
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-3 pb-10">
-          {/* 云端未部署：一行提示 + 详情弹窗（v4 简约版；详情全在弹窗里） */}
-          {cloudReady && !cloudDeployed ? (
-            <div data-testid="wx-ilink-cloud-banner" className="flex items-center gap-2 rounded-[16px] bg-white px-4 py-2.5 shadow-[0_2px_10px_rgba(0,0,0,0.03)] dark:bg-[#1C1E23] dark:shadow-[0_2px_10px_rgba(0,0,0,0.25)]">
-              <span className="inline-block h-[6px] w-[6px] shrink-0 rounded-full bg-[#B94A4A]" aria-hidden="true" />
-              <p className="min-w-0 flex-1 text-[12px] leading-[1.4] text-zinc-500 dark:text-zinc-400">
-                云端未部署：TA 暂不会在微信上回复
-              </p>
-              <Dialog>
-                <DialogTrigger asChild>
-                  <button type="button" className="shrink-0 text-[12px] font-medium text-zinc-500 underline underline-offset-2 active:opacity-60 dark:text-zinc-400">
-                    详情
-                  </button>
-                </DialogTrigger>
-                <DialogContent className="max-w-[300px] rounded-[16px]">
-                  <DialogHeader>
-                    <DialogTitle className="text-[16px]">云端未部署会怎样？</DialogTitle>
-                  </DialogHeader>
-                  <div className="space-y-2 text-[13px] leading-[1.6] text-black/70 dark:text-white/75">
-                    <p>部署云端后，TA 才会在微信上自动回复。</p>
-                    <p>{embedded ? '切到上方「云端助手」页签完成一键部署（免费）即可。' : '路径：设置 → 云端助手（ClawBox 页签同屏），一键部署（免费）即可。'}</p>
-                  </div>
-                </DialogContent>
-              </Dialog>
-            </div>
-          ) : null}
-
           {/* 云端自动同步状态行：接入/换绑/断开后后台重推运行包的结果——只看微信渠道
               （QQ 渠道的同步提示只在 QQ 接入页展示，不再串页）。
               v18：失败态不铺长文（机主定调「界面不铺错误长文”）——极简指示器，详情进错误中心弹窗 */}
@@ -453,19 +417,6 @@ export function WeixinConnectPage({
       ) : (
         /* ==================== 未连接 ==================== */
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-3 pb-10">
-          {/* 云端就绪横幅：已部署绿色小条（未部署的阻断卡在说明卡之后，取代步骤一/二） */}
-          {cloudReady && cloudDeployed ? (
-            <div
-              data-testid="wx-ilink-cloud-banner"
-              className="flex items-center gap-2 rounded-[16px] bg-white px-4 py-2.5 shadow-[0_2px_10px_rgba(0,0,0,0.03)] dark:bg-[#1C1E23] dark:shadow-[0_2px_10px_rgba(0,0,0,0.25)]"
-            >
-              <Cloud className="h-[14px] w-[14px] shrink-0 text-zinc-400 dark:text-zinc-500" strokeWidth={2} />
-              <p className="text-[12.5px] font-medium leading-[1.4] text-zinc-600 dark:text-zinc-300">
-                云端已就绪（{PLATFORM_LABELS[cloudPlatform]}）
-              </p>
-            </div>
-          ) : null}
-
           {/* 说明卡（v4 简约版：一句话 + 收缩展开完整接入说明；v25 中性玻璃卡） */}
           <div className="rounded-[16px] bg-white px-4 py-3.5 shadow-[0_2px_10px_rgba(0,0,0,0.03)] dark:bg-[#1C1E23] dark:shadow-[0_2px_10px_rgba(0,0,0,0.25)]">
             <div className="flex items-center gap-2">
@@ -495,37 +446,8 @@ export function WeixinConnectPage({
             </div>
           </div>
 
-          {cloudReady && !cloudDeployed ? (
-            /* ===== 未部署云端 → 阻断接入（一行 + 详情弹窗） ===== */
-            <div
-              data-testid="wx-ilink-cloud-block"
-              className="flex items-center gap-2 rounded-[16px] bg-white px-4 py-3 shadow-[0_2px_10px_rgba(0,0,0,0.03)] dark:bg-[#1C1E23] dark:shadow-[0_2px_10px_rgba(0,0,0,0.25)]"
-              role="alert"
-            >
-              <span className="inline-block h-[6px] w-[6px] shrink-0 rounded-full bg-[#B94A4A]" aria-hidden="true" />
-              <p className="min-w-0 flex-1 text-[13px] font-medium leading-snug text-zinc-600 dark:text-zinc-300">
-                先部署云端助手，才能接入微信
-              </p>
-              <Dialog>
-                <DialogTrigger asChild>
-                  <button type="button" className="shrink-0 text-[12px] font-medium text-zinc-500 underline underline-offset-2 active:opacity-60 dark:text-zinc-400">
-                    详情
-                  </button>
-                </DialogTrigger>
-                <DialogContent className="max-w-[300px] rounded-[16px]">
-                  <DialogHeader>
-                    <DialogTitle className="text-[16px]">为什么要先部署云端？</DialogTitle>
-                  </DialogHeader>
-                  <div className="space-y-2 text-[13px] leading-[1.6] text-black/70 dark:text-white/75">
-                    <p>TA 在微信上的消息收发由云端 7×24 接管，未部署云端时无法接入。</p>
-                    <p>{embedded ? '在上方「云端助手」页签完成一键部署后，切回本页签选角色、扫码接入。' : '路径：设置 → 云端助手（ClawBox 页签同屏，Supabase 一键部署即可），部署完回来选角色、扫码接入。'}</p>
-                  </div>
-                </DialogContent>
-              </Dialog>
-            </div>
-          ) : (
-            <>
-              {/* 步骤一：选择角色（点开底部弹层选人；弹窗里头像名字左右横排，扫码后那个微信号就「变成」TA） */}
+          {/* v2.5.2：本地通道时代——扫码接入不再依赖任何云端部署（旧「先部署云端助手」阻断已删）。
+              步骤一：选择角色（点开底部弹层选人；弹窗里头像名字左右横排，扫码后那个微信号就「变成」TA） */}
               <button
                 type="button"
                 data-testid="wx-ilink-role-entry"
@@ -668,8 +590,6 @@ export function WeixinConnectPage({
                   </div>
                 )}
               </div>
-            </>
-          )}
         </div>
       )}
 
