@@ -17,20 +17,20 @@ import {
 import type { ReactNode } from 'react';
 
 import {
+  ArrowUp,
   BookOpen,
   Bot,
   CheckCircle2,
   ChevronDown,
   ChevronLeft,
+  ChevronRight,
   ClipboardList,
   Cloud,
-  CloudOff,
   Eye,
   EyeOff,
   Loader2,
   MessageCircle,
   QrCode,
-  Send,
   Settings2,
 } from 'lucide-react';
 
@@ -100,14 +100,10 @@ import {
 } from '@/lib/ios/im-channels';
 
 // 内置 IM 网关（v7：免费·免配置——QQ 走官方 WebSocket 长连接，微信长轮询 7×24；
-// 替换旧「腾讯云境内出口」与「云端轮询 pg_cron」两条路）
-// v20 网站回复同步真机（每通道独立开关，默认开启）
+// v2.5.7 机主令「不需要开关，一直开着」：ClawBot 页挂载即拉起 + 掉线自愈常驻）
 import {
   ensureImGatewayRunning,
   fetchImGatewayStatus,
-  startImGateway,
-  stopImGateway,
-  type ImGatewayStatus,
 } from '@/lib/ios/wx-cloud/gateway';
 
 import {
@@ -296,15 +292,15 @@ export function CloudFold({
   defaultOpen?: boolean;
 }) {
   return (
-    <Collapsible defaultOpen={defaultOpen} className="rounded-[16px] bg-white/70 ring-1 ring-black/[0.05] backdrop-blur-xl">
+    <Collapsible defaultOpen={defaultOpen} className="rounded-[16px] bg-white/70 ring-1 ring-[#2E7CF6]/[0.10] backdrop-blur-xl">
       <CollapsibleTrigger
         data-testid={testid}
-        className="group flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left transition-colors active:bg-black/[0.03]"
+        className="group flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left transition-colors active:bg-[#1B6DEF]/[0.04]"
       >
         <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-zinc-800">{title}</span>
         {hint ? <span className="shrink-0 truncate text-[11.5px] text-zinc-500/80">{hint}</span> : null}
         <ChevronDown
-          className="h-[16px] w-[16px] shrink-0 text-zinc-500/70 transition-transform duration-200 group-data-[state=open]:rotate-180"
+          className="h-[16px] w-[16px] shrink-0 text-[#1B6DEF]/60 transition-transform duration-200 group-data-[state=open]:rotate-180"
           strokeWidth={2}
           aria-hidden="true"
         />
@@ -360,11 +356,7 @@ export function ClawBoxPage({ onBack, onOpenDoc }: { onBack: () => void; onOpenD
 
   const [toastMsg, showToast] = useLocalToast();
 
-  // —— 内置网关（本地模式）：状态靠轮询 /api/im-gateway（服务端是真源）；开关切换中防重入 ——
-  const [gatewayStatus, setGatewayStatus] = useState<ImGatewayStatus | null>(null);
-  const [gatewayBusy, setGatewayBusy] = useState(false);
-
-  // —— MCP 三通道状态（10s 轮询） ——
+  // v2.5.0 MCP 三通道状态（10s 轮询） ——
   const [chStatus, setChStatus] = useState<Record<ImChannelKind, ImChannelStatus | null>>({
     weixin: null,
     qq: null,
@@ -387,7 +379,10 @@ export function ClawBoxPage({ onBack, onOpenDoc }: { onBack: () => void; onOpenD
   const [wecomToken, setWecomToken] = useState('');
   const [wecomAesKey, setWecomAesKey] = useState('');
   const [wecomShowSecret, setWecomShowSecret] = useState(false);
-  /** 服务器出口 IP（填企微后台「企业可信IP」用；服务在跑时自动拉一次） */
+  /** 服务器出口 IP（填企微后台「企业可信IP」用；服务在跑时自动拉）。
+   *  v2.5.7（机主令企微不回信息的另一半根因：服务器出口 IP 会变——NAT 池，今天
+   *  123.57.40.228 明天可能 39.105.89.203，用户填了旧 IP 就 60020 发送全挂）
+   *  改为 60s 轮询刷新（出口 IP 一变弹窗里立刻是最新的，复制重填就好） */
   const [wecomEgressIp, setWecomEgressIp] = useState<string | null>(null);
   const wecomEgressTried = useRef(false);
   // 凭证回填标记（状态拉到已有凭证时回填一次，方便用户改）
@@ -425,18 +420,25 @@ export function ClawBoxPage({ onBack, onOpenDoc }: { onBack: () => void; onOpenD
     };
   }, []);
 
-  // v2.5.5 企微自建应用：服务器出口 IP 自动拉一次（填企微后台「企业可信IP」用；
-  // 通道服务在跑就拉一次，失败不再重试——手动点「重新获取」可再拉）
+  // v2.5.5 企微自建应用：服务器出口 IP 自动拉（v2.5.7 改 60s 轮询——出口 IP 会变，
+  // 旧版只拉一次：用户填了旧 IP 后发送全挂 60020，弹窗里还显示过时的 IP）
   useEffect(() => {
-    if (wecomEgressTried.current) return;
-    if (!chStatus.wecom) return; // 服务没起：拉不到
-    wecomEgressTried.current = true;
-    void fetchWecomEgressIp().then((ip) => {
-      if (ip) setWecomEgressIp(ip);
-    });
+    let dead = false;
+    const pull = async () => {
+      if (!chStatus.wecom) return; // 服务没起：拉不到
+      const ip = await fetchWecomEgressIp();
+      if (!dead && ip) setWecomEgressIp(ip);
+    };
+    void pull();
+    const timer = window.setInterval(pull, 60_000);
+    return () => {
+      dead = true;
+      window.clearInterval(timer);
+    };
   }, [chStatus.wecom]);
 
-  // —— 内置网关：状态轮询 + 掉线自愈（v2.5.0 无条件轮询——本地模式不依赖部署状态） ——
+  // —— 内置网关：状态轮询 + 掉线自愈（v2.5.0 无条件轮询——本地模式不依赖部署状态；
+  // v2.5.7 机主令「内置网关不需要开关，一直开着」：卡片/开关 UI 已删，自愈逻辑保留） ——
   const gwLastEnsureRef = useRef(0);
   useEffect(() => {
     let dead = false;
@@ -448,7 +450,6 @@ export function ClawBoxPage({ onBack, onOpenDoc }: { onBack: () => void; onOpenD
     const tick = async () => {
       const s = await fetchImGatewayStatus();
       if (dead) return;
-      setGatewayStatus(s);
       if (!s?.running && Date.now() - gwLastEnsureRef.current > 60000) {
         gwLastEnsureRef.current = Date.now();
         void ensureLocalGatewayConfig().then(() => {
@@ -465,24 +466,8 @@ export function ClawBoxPage({ onBack, onOpenDoc }: { onBack: () => void; onOpenD
     };
   }, []);
 
-  /** 内置网关开关（v2.5.0 本地模式：无云端凭证也能开——网关读 local-config.json） */
-  const setGateway = async (on: boolean) => {
-    if (gatewayBusy) return;
-    setGatewayBusy(true);
-    try {
-      const r = on ? await startImGateway('') : await stopImGateway();
-      if (!r.ok) {
-        setResultDialog({ title: on ? '开启内置网关失败' : '停止内置网关失败', body: r.msg });
-      } else {
-        showToast(on ? '内置网关已开启（本地模式 · 免费）' : '内置网关已停止');
-      }
-      setGatewayStatus(await fetchImGatewayStatus());
-    } catch (e) {
-      setResultDialog({ title: '网关操作失败', body: e instanceof Error ? e.message : String(e) });
-    } finally {
-      setGatewayBusy(false);
-    }
-  };
+  // v2.5.7 内置网关开关随卡片一起删除（机主令「不需要开关，一直开着」）：
+  // AutoEnsureGatewayEffect 挂载即拉起 + 上方轮询掉线自愈，网关 7×24 常驻
 
   /** 通道操作统一入口（busy 防重入 + 失败弹窗 + 成功后立即刷新状态） */
   const runChannelOp = async (kind: ImChannelKind, title: string, fn: () => Promise<{ ok: boolean; msg: string }>) => {
@@ -501,89 +486,45 @@ export function ClawBoxPage({ onBack, onOpenDoc }: { onBack: () => void; onOpenD
     }
   };
 
-  /** 通道状态徽标（在线/未接入/服务未启动 + 最近错误） */
-  const channelBadge = (kind: ImChannelKind): { tone: 'ok' | 'off' | 'err'; text: string } => {
+  /** 通道状态徽标（在线/未接入/服务未启动 + 最近错误；err 态带详情——点击弹窗看，机主令
+   *  v2.5.7「在线有异常弹出弹窗看，不需要显示在下面」） */
+  const channelBadge = (kind: ImChannelKind): { tone: 'ok' | 'off' | 'err'; text: string; errDetail?: string } => {
     const st = chStatus[kind];
     if (!st) return { tone: 'off', text: '服务未启动' };
     // v2.5.2 凭证有误优先于一切（认证失败已停自动重试——重新填凭证才能恢复）
-    if (st.authFailed) return { tone: 'err', text: '凭证有误' };
+    if (st.authFailed) return { tone: 'err', text: '凭证有误', errDetail: st.lastError || 'QQ 官方返回凭证不正确' };
     const online = kind === 'wecom' ? st.authed : kind === 'qq' ? Boolean(st.running && st.gatewayReady) : Boolean(st.running);
     // v2.5.5 企微自建应用：凭证验真通过但企微后台回调 URL 还没配通 → 「待配回调」
-    if (kind === 'wecom' && online && !st.callbackOk) return { tone: 'err', text: '待配回调' };
-    if (online && st.lastError) return { tone: 'err', text: '在线（有异常）' };
+    if (kind === 'wecom' && online && !st.callbackOk) return { tone: 'err', text: '待配回调', errDetail: st.lastError || '去企微后台「接收消息 → 设置 API 接收」把回调 URL 填好并保存（点卡片里的「配置」看三步指引）' };
+    if (online && st.lastError) {
+      // v2.5.7 企微 60020 专门点名（可信 IP 没配——发送全挂的直接原因，文案直达解法）
+      if (kind === 'wecom' && st.lastError.includes('可信IP')) return { tone: 'err', text: '待配可信IP', errDetail: st.lastError };
+      return { tone: 'err', text: '在线（有异常）', errDetail: st.lastError };
+    }
     if (online) return { tone: 'ok', text: '在线' };
-    if (st.lastError) return { tone: 'err', text: '异常' };
+    if (st.lastError) return { tone: 'err', text: '异常', errDetail: st.lastError };
     return { tone: 'off', text: kind === 'weixin' && !st.hasAccount ? '未接入' : '未连接' };
   };
-
-  const qqCh = gatewayStatus?.qq;
-  const weixinCh = gatewayStatus?.wx;
-  const gwRc = gatewayStatus?.replyCount;
 
   return (
     <DetailShell title="ClawBot" onBack={onBack} tone={TONE_GRAY}>
       <div className="space-y-3.5">
-        {/* v2.5.6 蓝色毛玻璃 hero：一句说明 + 文档入口 */}
-        <div className="relative overflow-hidden rounded-[26px] bg-gradient-to-br from-[#5EA2FF] via-[#2E7CF6] to-[#174FD0] px-4 py-4 text-white shadow-[0_14px_38px_rgba(37,109,235,0.35)] ring-1 ring-white/25">
-          <div className="pointer-events-none absolute -right-12 -top-16 h-40 w-40 rounded-full bg-white/[0.16] blur-2xl" aria-hidden="true" />
-          <div className="pointer-events-none absolute -bottom-20 -left-12 h-36 w-36 rounded-full bg-white/[0.09] blur-2xl" aria-hidden="true" />
-          <div className="pointer-events-none absolute inset-x-8 top-0 h-14 rounded-b-[40px] bg-white/[0.12] blur-md" aria-hidden="true" />
-          <div className="relative flex items-center gap-3">
-            <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-[18px] bg-white/[0.18] ring-1 ring-white/30 backdrop-blur-md">
-              <Bot className="h-[24px] w-[24px]" strokeWidth={2} aria-hidden="true" />
-            </span>
-            <div className="min-w-0 flex-1">
-              <p className="text-[16.5px] font-semibold leading-snug">把 TA 接进你的聊天 App</p>
-              <p className="mt-1 text-[12px] leading-[1.5] text-white/85">真机上聊的自动同步到网站；网站上聊的不会发到真机</p>
-            </div>
-            <button
-              type="button"
-              data-testid="clawbot-doc-entry"
-              onClick={onOpenDoc}
-              aria-label="打开使用文档"
-              className="flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-white/[0.2] px-3.5 text-[13px] font-medium text-white ring-1 ring-white/35 backdrop-blur-md transition-all active:scale-[0.96] active:bg-white/[0.28]"
-            >
-              <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
-              文档
-            </button>
-          </div>
-        </div>
-
-        {/* ============ 内置网关（本地模式，毛玻璃胶囊卡·直出无折叠） ============ */}
-        <GlassChannelCard
-          testid="im-gw-fold"
-          icon={<Bot className="h-[18px] w-[18px]" strokeWidth={2.1} aria-hidden="true" />}
-          title="内置网关"
-          hint="免费 · 免配置 · 本站在线时 TA 秒回"
-          rightSlot={
-            <Switch checked={Boolean(gatewayStatus?.running)} disabled={gatewayBusy} onCheckedChange={(v) => void setGateway(v)} />
-          }
+        {/* v2.5.7 文档入口胶囊条（机主令：hero 两行说明文案删除——只留入口；毛玻璃胶囊） */}
+        <button
+          type="button"
+          data-testid="clawbot-doc-entry"
+          onClick={onOpenDoc}
+          className="flex w-full items-center gap-2.5 rounded-full bg-white/[0.66] px-3.5 py-2.5 text-left shadow-[0_2px_10px_rgba(30,111,255,0.05),0_10px_30px_rgba(30,111,255,0.09),inset_0_1px_0_rgba(255,255,255,0.65)] ring-1 ring-white/60 backdrop-blur-2xl transition-all active:scale-[0.98] active:bg-white/[0.8]"
         >
-          {/* 状态胶囊条 */}
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-full bg-[#1B6DEF]/[0.06] px-3.5 py-2 text-[11.5px] leading-relaxed text-zinc-600 ring-1 ring-[#1B6DEF]/[0.08]">
-            <span className="flex shrink-0 items-center gap-1">
-              {gatewayStatus?.running ? (
-                <span className="relative flex h-[7px] w-[7px]" aria-hidden="true">
-                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-60" />
-                  <span className="relative inline-flex h-[7px] w-[7px] rounded-full bg-emerald-500" />
-                </span>
-              ) : (
-                <span className="inline-block h-[7px] w-[7px] rounded-full bg-zinc-300" aria-hidden="true" />
-              )}
-              <span className="font-medium">{gatewayStatus?.running ? `运行中${gatewayStatus.mode === 'local' ? ' · 本地配置' : ''}` : '未运行'}</span>
-            </span>
-            <span className="text-zinc-300" aria-hidden="true">·</span>
-            <span>QQ：{qqCh?.state === 'ready' ? `已连接${qqCh.botName ? `（${qqCh.botName}）` : ''}` : qqCh?.state === 'connecting' ? '连接中…' : qqCh?.state === 'error' ? '连接失败' : '未接入'}</span>
-            <span className="text-zinc-300" aria-hidden="true">·</span>
-            <span>微信：已回 {weixinCh?.replied ?? 0} 条</span>
-            {gwRc?.weixin ? (
-              <>
-                <span className="text-zinc-300" aria-hidden="true">·</span>
-                <span className="text-[#1B6DEF]/80">连发 {gwRc.weixin} 条/次（跟随聊天页设置）</span>
-              </>
-            ) : null}
-          </div>
-        </GlassChannelCard>
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#5EA2FF] to-[#1B6DEF] text-white shadow-[0_4px_12px_rgba(27,109,239,0.3),inset_0_1px_0_rgba(255,255,255,0.35)]">
+            <BookOpen className="h-4 w-4" strokeWidth={2.1} aria-hidden="true" />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-[14.5px] font-semibold leading-tight text-zinc-900">使用文档</span>
+            <span className="mt-0.5 block truncate text-[11.5px] leading-tight text-zinc-500">微信 · QQ · 企业微信 三步接进去</span>
+          </span>
+          <ChevronRight className="h-4 w-4 shrink-0 text-zinc-400" aria-hidden="true" />
+        </button>
 
         {/* ============ 微信（weixin-mcp，毛玻璃胶囊卡·直出无折叠） ============ */}
         <GlassChannelCard
@@ -592,6 +533,10 @@ export function ClawBoxPage({ onBack, onOpenDoc }: { onBack: () => void; onOpenD
           title="微信"
           hint="扫码登录小号，TA 就在微信里跟你聊"
           badge={channelBadge('weixin')}
+          onBadgeClick={() => {
+            const d = channelBadge('weixin');
+            if (d.errDetail) setResultDialog({ title: '微信通道异常详情', body: d.errDetail });
+          }}
         >
           <ChannelActions
             kind="weixin"
@@ -622,8 +567,12 @@ export function ClawBoxPage({ onBack, onOpenDoc }: { onBack: () => void; onOpenD
           testid="im-qq-fold"
           icon={<Bot className="h-[18px] w-[18px]" strokeWidth={2.1} aria-hidden="true" />}
           title="QQ"
-          hint="q.qq.com 机器人 AppID / AppSecret"
+          hint="q.qq.com 机器人 AppID / AppSecret（9~11 位纯数字 AppID）"
           badge={channelBadge('qq')}
+          onBadgeClick={() => {
+            const d = channelBadge('qq');
+            if (d.errDetail) setResultDialog({ title: 'QQ 通道异常详情', body: d.errDetail });
+          }}
           onConfigure={() => setCfgOpen('qq')}
           configureDisabled={chBusy === 'qq'}
         >
@@ -659,6 +608,10 @@ export function ClawBoxPage({ onBack, onOpenDoc }: { onBack: () => void; onOpenD
           title="企业微信"
           hint="企微后台建自建应用（大号微信也能聊）"
           badge={channelBadge('wecom')}
+          onBadgeClick={() => {
+            const d = channelBadge('wecom');
+            if (d.errDetail) setResultDialog({ title: '企业微信通道异常详情', body: d.errDetail });
+          }}
           onConfigure={() => setCfgOpen('wecom')}
           configureDisabled={chBusy === 'wecom'}
         >
@@ -887,6 +840,9 @@ export function ClawBoxPage({ onBack, onOpenDoc }: { onBack: () => void; onOpenD
                       重新获取
                     </button>
                   )}
+                  <span className="mt-1 block text-[11px] leading-relaxed text-amber-600/90">
+                    ⚠ 服务器出口 IP 偶尔会变：如果发送报「不在企业可信IP」错误，重新复制这里的最新 IP 回企微后台更新一下。
+                  </span>
                 </div>
                 <div className="text-zinc-400">③ 大号微信收消息：企微后台「我的企业 → 微信插件」用大号微信扫「邀请关注」二维码</div>
               </div>
@@ -947,8 +903,10 @@ export function ClawBoxPage({ onBack, onOpenDoc }: { onBack: () => void; onOpenD
 
 /* ---------------- 通道卡片通用件（v2.5.6 毛玻璃胶囊重绘） ---------------- */
 
-/** 状态徽标（在线=绿 / 未接入=灰 / 异常=橙；胶囊形 + 状态点） */
-function Badge({ tone, children }: { tone: 'ok' | 'off' | 'err'; children: React.ReactNode }) {
+/** 状态徽标（在线=绿 / 未接入=灰 / 异常=橙；胶囊形 + 状态点）。
+ *  v2.5.7（机主令「点击在线有异常弹出弹窗看，不需要显示在下面」）：带 onClick 时
+ *  渲染成胶囊按钮（err 态可点——弹窗看异常详情；其余态点击无动作不渲染成按钮）。 */
+function Badge({ tone, children, onClick }: { tone: 'ok' | 'off' | 'err'; children: React.ReactNode; onClick?: () => void }) {
   const dot =
     tone === 'ok'
       ? 'bg-emerald-500'
@@ -961,26 +919,39 @@ function Badge({ tone, children }: { tone: 'ok' | 'off' | 'err'; children: React
       : tone === 'err'
         ? 'bg-amber-500/[0.10] text-amber-600 ring-amber-500/[0.16]'
         : 'bg-black/[0.04] text-zinc-400 ring-black/[0.05]';
-  return (
-    <span className={`flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium ring-1 ${cls}`}>
+  const inner = (
+    <>
       <span className={`inline-block h-[5px] w-[5px] rounded-full ${dot}`} aria-hidden="true" />
       {children}
-    </span>
+    </>
   );
+  if (onClick && tone === 'err') {
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        aria-label="查看通道异常详情"
+        className={`flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium ring-1 transition-all active:scale-[0.96] ${cls}`}
+      >
+        {inner}
+      </button>
+    );
+  }
+  return <span className={`flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium ring-1 ${cls}`}>{inner}</span>;
 }
 
 /**
  * v2.5.6 毛玻璃胶囊卡（机主令「不要收缩风格，毛玻璃胶囊，怎么美观怎么来」）：
  * 蓝调白玻璃卡（rounded-[26px] + backdrop-blur-2xl + 内高光 + 蓝调弥散影 + 顶部光泽带），
- * 内容常驻直出（不再折叠）：标题行 = 渐变图标芯片 + 名称/一行副提示 + 状态徽标 + 右侧槽
- * （内置网关的开关）+ 可选「配置」胶囊按钮（QQ/企微凭证弹窗入口）。
+ * 内容常驻直出（不再折叠）：标题行 = 渐变图标芯片 + 名称/一行副提示 + 可选「配置」胶囊按钮
+ * + 状态徽标（v2.5.7：err 态可点——弹窗看异常详情，机主令「不需要显示在下面」）。
  */
 function GlassChannelCard({
   icon,
   title,
   hint,
   badge,
-  rightSlot,
+  onBadgeClick,
   onConfigure,
   configureDisabled = false,
   testid,
@@ -989,8 +960,9 @@ function GlassChannelCard({
   icon: ReactNode;
   title: string;
   hint?: string;
-  badge?: { tone: 'ok' | 'off' | 'err'; text: string };
-  rightSlot?: ReactNode;
+  badge?: { tone: 'ok' | 'off' | 'err'; text: string; errDetail?: string };
+  /** 徽标点击（err 态弹窗看异常详情，v2.5.7 机主令） */
+  onBadgeClick?: () => void;
   /** 「配置」胶囊按钮（打开凭证弹窗）；不传 = 该通道无凭证配置 */
   onConfigure?: () => void;
   configureDisabled?: boolean;
@@ -1024,8 +996,7 @@ function GlassChannelCard({
               配置
             </button>
           ) : null}
-          {badge ? <Badge tone={badge.tone}>{badge.text}</Badge> : null}
-          {rightSlot}
+          {badge ? <Badge tone={badge.tone} onClick={onBadgeClick}>{badge.text}</Badge> : null}
         </div>
         {children}
       </div>
@@ -1033,7 +1004,9 @@ function GlassChannelCard({
   );
 }
 
-/** 通道操作区（v2.5.6 毛玻璃重绘）：启动/停止 + 自动回复开关 + 统计胶囊条 + 测试发送 */
+/** 通道操作区（v2.5.7）：启动/停止 + 自动回复开关 + 测试发送（↑ 键）。
+ *  统计胶囊条已删（机主令「已回 X 条 · 收到 X 条 · 模型…那一行删除」）——异常信息改徽标
+ *  点击弹窗看（channelBadge errDetail），不再铺在卡片下方。 */
 function ChannelActions({
   kind,
   status,
@@ -1107,29 +1080,7 @@ function ChannelActions({
         </div>
       </div>
       {startDisabled && !running && <p className="text-[11px] text-amber-600">{startHint}</p>}
-      {/* 统计胶囊条（模型 = API 设置里配的模型；识图 = 识图模型；连发条数跟随聊天页设置） */}
-      {status && (
-        <div className="rounded-full bg-[#1B6DEF]/[0.05] px-3.5 py-2 text-[11px] leading-relaxed text-zinc-500 ring-1 ring-[#1B6DEF]/[0.07]">
-          <span>已回 {status.replied} 条 · 收到 {status.msgCount} 条</span>
-          {status.engine && (
-            <span className="text-zinc-400">
-              {' '}· 模型：{status.engine.llmReady ? status.engine.llmModel : '未配置（到 API 设置里配）'}
-              {status.engine.llmReady && status.engine.visionModel ? ` · 识图：${status.engine.visionModel}` : ''}
-            </span>
-          )}
-          {(status.replyCount ?? status.engine?.replyCount) && (
-            <span className="text-[#1B6DEF]/80"> · 连发：{status.replyCount ?? status.engine?.replyCount} 条/次（跟随聊天页设置）</span>
-          )}
-          {kind === 'wecom' && status.callbackOk && (
-            <span className="text-emerald-600"> · 回调已配通</span>
-          )}
-          {status.contacts && status.contacts.length > 0 && (
-            <span className="text-zinc-400"> · 联系人 {status.contacts.length} 个</span>
-          )}
-          {status.lastError && <p className="mt-0.5 text-amber-600">⚠ {status.lastError.slice(0, 110)}</p>}
-        </div>
-      )}
-      {/* 测试发送（在线才展示） */}
+      {/* 测试发送（在线才展示；v2.5.7 机主令「发送键变成 ↑」） */}
       {online && (
         <div className="flex items-center gap-2">
           <Input
@@ -1147,7 +1098,7 @@ function ChannelActions({
             aria-label="发送测试消息"
             className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#1B6DEF] text-white shadow-[0_5px_14px_rgba(27,109,239,0.25)] transition-all active:scale-[0.95] active:bg-[#1560D6] disabled:opacity-40"
           >
-            {sending ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Send className="h-4 w-4" aria-hidden="true" />}
+            {sending ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <ArrowUp className="h-[18px] w-[18px]" strokeWidth={2.4} aria-hidden="true" />}
           </button>
         </div>
       )}

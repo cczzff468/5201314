@@ -70,14 +70,17 @@ export async function fetchImChannelStatus(kind: ImChannelKind): Promise<ImChann
   }
 }
 
-/** 通道操作（start/stop/auto/send/contacts/save-token…） */
+/** 通道操作（start/stop/auto/send/contacts/save-token…）
+ *  v2.5.7 超时 20s → 45s（机主令「启动通道失败：连不上通道服务：signal timed out」根修）：
+ *  QQ 点「启动」要 spawn 子进程 + initialize + 12s 网关验定，旧版 20s 前端先掐死——
+ *  服务端其实还在跑并最终启动成功，前端却弹「连不上通道服务」把用户带沟里。 */
 export async function imChannelOp(kind: ImChannelKind, op: string, extra: Record<string, unknown> = {}): Promise<ImOpResult> {
   try {
     const res = await fetch(channelUrl(kind), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ op, ...extra }),
-      signal: AbortSignal.timeout(20_000),
+      signal: AbortSignal.timeout(45_000),
     });
     const j = (await res.json().catch(() => null)) as ImOpResult | null;
     if (!res.ok || !j?.ok) return { ok: false, msg: j?.msg || `通道 ${IM_CHANNELS[kind].label} 操作失败（${res.status}）` };

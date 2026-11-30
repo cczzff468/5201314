@@ -108,7 +108,11 @@ async function tick(): Promise<void> {
 
     const cloudSt = mods.cloud.wxCloudSnapshot();
     const deployed = cloudSt.platform === 'supabase' && (cloudSt.supabase?.deployedAt ?? 0) > 0;
-    if (!deployed) return; // 没部署云端：本模块整体无事可做（页面内回复不受影响）
+    // v2.5.7（机主令「真机聊的记录没显示在网页」根修）：旧版没部署 Supabase 时本模块
+    // 整体 return——网关（本地模式：local-config.json）处理的真机微信消息历史没有任何
+    // 常驻拉取，记录永远进不了网页聊天界面。现在 ①网关拉起 + ③计数触发拉取无条件执行
+    //（拉网关本地文件零云端成本，pullWxCloudHistory 内部云端段没凭证自动跳过），只有
+    // ②QQ 凭证自愈（云端运行包专属）保留 deployed 门槛。
 
     // —— ① 网关常驻（秒回加速）：没在跑且非用户手动停止 → 自动拉起（节流） ——
     let gwStatus = await mods.gw.fetchImGatewayStatus();
@@ -121,10 +125,10 @@ async function tick(): Promise<void> {
     const wxLogin = mods.wx.wxIlinkLoginSnapshot();
     const qqLogin = mods.qq.qqBotLoginSnapshot();
 
-    // —— ② QQ 凭证自愈：浏览器已接入 QQ、网关在跑但 QQ 通道「未接入」= 云端运行包里
-    //    还没有 QQ 凭证（旧版打包逻辑的历史遗留）→ 重推运行包（内部成功后会 refresh
-    //    网关立即重连）；冷却 5 分钟，不 await（慢操作不拖本轮节奏） ——
-    if (qqLogin?.appId && gwStatus?.running && gwStatus.qq?.state === 'disabled' && Date.now() - qqHealAt > QQ_HEAL_COOLDOWN_MS) {
+    // —— ② QQ 凭证自愈（云端运行包专属——没部署云端时无事可做）：浏览器已接入 QQ、
+    //    网关在跑但 QQ 通道「未接入」= 云端运行包里还没有 QQ 凭证 → 重推运行包
+    //    （内部成功后会 refresh 网关立即重连）；冷却 5 分钟，不 await ——
+    if (deployed && qqLogin?.appId && gwStatus?.running && gwStatus.qq?.state === 'disabled' && Date.now() - qqHealAt > QQ_HEAL_COOLDOWN_MS) {
       qqHealAt = Date.now();
       void import('./wx-cloud/supabase')
         .then((m) => m.autoSyncRunPackageIfDeployed('QQ 凭证自动补同步', 'qq'))

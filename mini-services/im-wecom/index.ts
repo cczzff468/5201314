@@ -57,6 +57,7 @@ import {
   describeImage,
   setChannelReplyCount,
   getChannelReplyCount,
+  appendHistory,
 } from '../_shared/reply-engine';
 
 const PORT = 3140;
@@ -87,7 +88,28 @@ let wantStop = false;                  // 用户主动 stop：只收不回（回
 let autoReply = true;
 let authed = false;                    // gettoken 验真通过
 let authFailed = false;                // 凭证判错（认证失败自动重试已停——改好凭证重新启动才复位）
+// v2.5.7 callbackOk 持久化（机主令「什么都填好了还亮待配回调」）：旧版内存变量——服务重启
+// （热重载/机器重启）就清零，明明企微后台回调早配通了，页面却重新亮「待配回调」误导用户；
+// 现在落盘到凭证文件旁（收到回调和 echostr 验证时写，启动时读）
 let callbackOk = false;                // 收到过企微回调（echostr 验证/消息推送）= 回调 URL 已配通
+const CALLBACK_OK_FILE = join(HERE, 'local-wecom-callback-ok.json');
+
+function loadCallbackOk(): void {
+  try {
+    const j = JSON.parse(readFileSync(CALLBACK_OK_FILE, 'utf8')) as { ok?: boolean };
+    callbackOk = Boolean(j.ok);
+  } catch {
+    callbackOk = false;
+  }
+}
+
+function saveCallbackOk(v: boolean): void {
+  if (callbackOk === v) return;
+  callbackOk = v;
+  try {
+    writeFileSync(CALLBACK_OK_FILE, JSON.stringify({ ok: v, at: Date.now() }));
+  } catch { /* 磁盘异常不拦 */ }
+}
 let lastError = '';
 let repliedCount = 0;
 let msgCount = 0;
@@ -278,7 +300,12 @@ async function handleMsgXml(xml: string): Promise<void> {
 
   contacts.set(peer, { lastText: text.slice(0, 60), lastAt: Date.now(), count: (contacts.get(peer)?.count ?? 0) + 1 });
   const lockAt = processingAt.get(peer);
-  if (lockAt && Date.now() - lockAt < PROCESSING_LOCK_MS) return; // 上一条还在生成，跳过本条（节流防风暴；5 分钟兜底解锁防卡死）
+  if (lockAt && Date.now() - lockAt < PROCESSING_LOCK_MS) {
+    // v2.5.7 锁拦不丢记录（机主令「聊的记录没显示在网页」同源修复）：上一条还在生成里，
+    // 本条不回但【仍入历史】——网站聊天界面看得到这条消息
+    appendHistory('wecom', peer, 'user', text);
+    return; // 上一条还在生成，跳过本条（节流防风暴；5 分钟兜底解锁防卡死）
+  }
   processingAt.set(peer, Date.now());
   try {
     const out = await genReplies('wecom', peer, text);
@@ -342,7 +369,7 @@ const server = Bun.serve({
       try {
         if (wxSig([cred.token, ts, nonce, echostr]) !== sig) return new Response('签名不匹配', { status: 403 });
         const plain = aesDecrypt(cred.aesKey, echostr);
-        callbackOk = true; // 企微后台保存回调 URL 成功（敲过门了）
+        saveCallbackOk(true); // 企微后台保存回调 URL 成功（敲过门了）
         return new Response(plain, { status: 200, headers: { 'content-type': 'text/plain' } });
       } catch (e) {
         return new Response('解密失败：' + (e instanceof Error ? e.message : String(e)), { status: 400 });
@@ -358,7 +385,7 @@ const server = Bun.serve({
         if (!encrypt) return new Response('', { status: 200, headers: { 'content-type': 'text/plain' } });
         if (wxSig([cred.token, ts, nonce, encrypt]) !== sig) return new Response('签名不匹配', { status: 403 });
         const msgXml = aesDecrypt(cred.aesKey, encrypt);
-        callbackOk = true;
+        saveCallbackOk(true);
         void handleMsgXml(msgXml).catch((e) => {
           lastError = (e instanceof Error ? e.message : String(e)).slice(0, 120);
         });
@@ -408,16 +435,35 @@ const server = Bun.serve({
         return Response.json({ ok: true, msg: autoReply ? '自动回复已开启' : '自动回复已关闭（只收不回）' }, { headers: CORS });
       }
       case 'send': {
-        // 主动推送（AI 工具/UI 测试）：chatId 必填（从状态 contacts 里取）
-        const chatId = String(body.chatId ?? body.to ?? '').trim();
+        // 主动推送（AI 工具/UI 测试）：chatId 缺省时兜底最近联系人（v2.5.7 修「缺 chatId 或
+        // text」——UI 测试发送不传 chatId 时旧版直接报错，现在发给最近那个和 TA 聊过的人）
+        let chatId = String(body.chatId ?? body.to ?? '').trim();
         const text = String(body.text ?? '').trim();
         if (!cred) return Response.json({ ok: false, msg: '未接入：先填凭证点「启动」' }, { headers: CORS });
-        if (!chatId || !text) return Response.json({ ok: false, msg: '缺 chatId 或 text' }, { headers: CORS });
+        if (!chatId) {
+          let best: { id: string; at: number } | null = null;
+          for (const [id, v] of contacts.entries()) {
+            if (!best || v.lastAt > best.at) best = { id, at: v.lastAt };
+          }
+          // v2.5.7 contacts 是内存变量（服务重启清零）——空时从持久化历史里找最近聊过的人
+          if (!best) {
+            try {
+              const hist = readChannelHistory('wecom');
+              for (const [peer, msgs] of Object.entries(hist)) {
+                const last = Array.isArray(msgs) && msgs.length ? Number(msgs[msgs.length - 1]?.ts) || 0 : 0;
+                if (peer && (!best || last > best.at)) best = { id: peer, at: last };
+              }
+            } catch { /* 历史读失败：走下方提示 */ }
+          }
+          if (!best) return Response.json({ ok: false, msg: '还没有联系人和 TA 聊过——先在企微里给机器人发一条消息，或填上对方的 userId' }, { headers: CORS });
+          chatId = best.id;
+        }
+        if (!text) return Response.json({ ok: false, msg: '缺 text' }, { headers: CORS });
         try {
           await sendText(chatId, text);
           noteOutgoing('wecom', chatId, text);
           repliedCount++;
-          return Response.json({ ok: true, msg: '已发送' }, { headers: CORS });
+          return Response.json({ ok: true, msg: '已发送给最近联系人：' + chatId }, { headers: CORS });
         } catch (e) {
           return Response.json({ ok: false, msg: e instanceof Error ? e.message.slice(0, 140) : '发送失败' }, { headers: CORS });
         }
@@ -458,8 +504,13 @@ const server = Bun.serve({
 // ---------------- 启动自恢复（5 项凭证齐全则自动恢复；gettoken 不在此处验——避免启动即认证循环） ----------------
 
 loadCred();
+loadCallbackOk();
 if (cred) {
   console.log(`[im-wecom] 发现自建应用凭证（corpId=${cred.corpId} agentId=${cred.agentId}），回调就绪（${server.port}）`);
+  // v2.5.7 启动后台验一次 gettoken（点亮 authed 徽标；凭证错只标记不重试——与认证失败零自动重试的机主令一致）
+  void getAccessToken()
+    .then(() => console.log('[im-wecom] 启动验 token 成功（authed=true）'))
+    .catch((e) => console.log('[im-wecom] 启动验 token 失败：' + (e instanceof Error ? e.message.slice(0, 90) : String(e))));
 } else {
   console.log('[im-wecom] 无凭证：等待 设置 → ClawBot 填 5 项凭证（企业ID/AgentId/Secret/Token/EncodingAESKey）');
 }

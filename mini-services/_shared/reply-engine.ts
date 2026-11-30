@@ -429,7 +429,9 @@ export async function genReplies(channel: Channel, peer: string, userText: strin
     return { ok: false, replies: [], error: 'no-persona' };
   }
   try {
-    const history = readHistory(channel, peer).slice(-24).map((m) => ({ role: m.role, content: m.content }));
+    // v2.5.7 上下文窗口 24 → 60（机主令「AI 记不住聊过的事」根修：一轮连发 5~8 条，24 条
+    // 只够三四轮——几轮前说过的关键信息掉出窗口 AI 反复重问；60 条 ≈ 十几轮短期记忆够用）
+    const history = readHistory(channel, peer).slice(-60).map((m) => ({ role: m.role, content: m.content }));
     // 最后一条 history 即刚 append 的用户消息，无需重复拼
     // v2.5.5 连发条数跟随网站选择（机主令「真机上的回复条数跟随网页选择的回复条数」）：
     // system 换成「按档位生成的连发块」版（人设里嵌死的静态块先剥掉），切分上限 = 档位 N；
@@ -442,7 +444,21 @@ export async function genReplies(channel: Channel, peer: string, userText: strin
     // v2.5.6 句界切分 + 超出并入末条（旧版只按换行切 + slice 硬截断丢内容）；
     // 表情标记渲染在切分后逐段做（[表情包:ID] 标记不含句末标点，不会被切开）
     const replies = splitDeviceSegments(out, rc).map((seg) => renderStickerTags(seg)).filter((seg) => seg.length > 0);
-    const final = replies.length > 0 ? replies : [renderStickerTags(out)].filter(Boolean);
+    let final = replies.length > 0 ? replies : [renderStickerTags(out)].filter(Boolean);
+    // v2.5.7 条数硬兑底（机主令「真机发条数衰减」根修，与网关同构）：切分后低于下限
+    // min(3, 档位) 时追加一轮 LLM「继续聊」把话补完——长对话里模型输出变短指令拽不回来
+    if (rc > 1 && final.length && final.length < Math.min(3, rc)) {
+      try {
+        const out2 = await llmChat([
+          { role: 'system', content: systemWithBurst(c.system, rc) },
+          ...history,
+          { role: 'assistant', content: String(out).slice(0, 400) },
+          { role: 'user', content: '继续。你刚才只发了 ' + final.length + ' 条，还没聊开：顺着刚才的话继续往下说，再发 ' + (rc - final.length) + ' 条左右（每条一句短句、单独一行、不要重复已发内容、不要总结收尾、不要打招呼）' },
+        ], llmMaxTokensFor(rc));
+        const more = splitDeviceSegments(out2, rc).map((seg) => renderStickerTags(seg)).filter((seg) => seg.length > 0);
+        if (more.length) final = final.concat(more).slice(0, rc);
+      } catch { /* 补轮失败：用原段落 */ }
+    }
     for (const r of final) appendHistory(channel, peer, 'assistant', r);
     return { ok: true, replies: final };
   } catch (e) {

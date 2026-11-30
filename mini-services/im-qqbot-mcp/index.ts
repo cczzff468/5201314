@@ -240,7 +240,7 @@ function isAuthFailureError(msg: string): boolean {
   return /gateway is fatal|机器人不存在|机器人被禁|appid invalid|appsecret|secret invalid|invalid app|100007|100016|10014[0-9]?|unauthorized|auth.*fail/i.test(msg);
 }
 
-const AUTH_FAIL_MSG = 'QQ 凭证认证失败：AppID / AppSecret 不正确——自动重试已停止，请到 设置 → ClawBot 核对凭证后重新点「启动」';
+const AUTH_FAIL_MSG = 'QQ 凭证认证失败：机器人不存在或凭证不正确——自动重试已停止。检查填的是 q.qq.com 开放平台的 AppID/AppSecret（9~11 位纯数字 AppID + 对应 Secret），企业微信的凭证不能用在 QQ。核对后重新点「启动」';
 
 /** wait_events 在网关非 ready 时抛的英文原文里拍出网关状态（connecting/fatal/…） */
 function parseGatewayState(msg: string): string | null {
@@ -258,19 +258,23 @@ async function probeGatewayError(): Promise<string> {
 
 /** 启动即验网关（v2.5.4）：最多等 timeoutMs，查 event_stream_status 直到出结果。
  * ready → 正常；fatal / 深层错误是凭证错 → 判死（机主令：认证失败不自动重试）；
- * 超时仍在 connecting → 交 eventLoop 继续盯（90s 后查根因）。 */
-async function awaitGatewayVerdict(timeoutMs: number): Promise<{ ready: boolean; authFailed: boolean }> {
+ * 超时仍在 connecting → 交 eventLoop 继续盯（90s 后查根因）。
+ * v2.5.7（机主令「启动通道失败：signal timed out」根修）：单次 callTool 超时受
+ * 剩余 deadline 约束（旧版每次最多 10s，两轮就 22s+ 超过前端 20s 超时——前端等不到
+ * 回包报「连不上通道服务：signal timed out」，其实服务还在跑）；fatal 时把深层错误带回。 */
+async function awaitGatewayVerdict(timeoutMs: number): Promise<{ ready: boolean; authFailed: boolean; deep?: string }> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline && childAlive()) {
     try {
-      const st = (await callTool('event_stream_status', {}, 10_000)) as { gateway?: { state?: string; last_error?: string } };
+      const remain = Math.max(3_000, deadline - Date.now());
+      const st = (await callTool('event_stream_status', {}, Math.min(10_000, remain))) as { gateway?: { state?: string; last_error?: string } };
       const state = String(st?.gateway?.state ?? '');
       const deep = String(st?.gateway?.last_error ?? '');
       if (state === 'ready') return { ready: true, authFailed: false };
-      if (state === 'fatal' || isAuthFailureError(deep)) return { ready: false, authFailed: true };
+      if (state === 'fatal' || isAuthFailureError(deep)) return { ready: false, authFailed: true, deep: deep || state };
     } catch (e) {
       const m = e instanceof Error ? e.message : String(e);
-      if (isAuthFailureError(m)) return { ready: false, authFailed: true };
+      if (isAuthFailureError(m)) return { ready: false, authFailed: true, deep: m };
     }
     await new Promise((r) => setTimeout(r, 1_500));
   }
@@ -399,27 +403,41 @@ async function eventLoop(): Promise<void> {
       }
       // v2.5.4 译人话：wait_events 在网关非 ready 时抛英文
       // "Event transport is websocket but the gateway is X"——原文 JSON 直接糊
-      // 用户脸上看不懂；瞬时态（connecting/reconnecting…）静等，超 90s 查根因
+      // 用户脸上看不懂；v2.5.7（机主令「一直显示正在连接」根修）：fatal 等非瞬时态
+      // 立即查根因判死（旧版不管 fatal 还是 connecting 都先等 90s——凭证错也白等 90 秒，
+      // 状态页一直挂着「连接中」）；只有 connecting/reconnecting 瞬时态才静等 90s 兜底
       const gs = parseGatewayState(msg);
       if (gs) {
-        if (!notReadySince) notReadySince = Date.now();
-        if (Date.now() - notReadySince > 90_000) {
-          const deep = await probeGatewayError();
-          if (isAuthFailureError(deep)) {
+        if (gs === 'connecting' || gs === 'reconnecting') {
+          if (!notReadySince) notReadySince = Date.now();
+          if (Date.now() - notReadySince > 90_000) {
+            const deepErr = await probeGatewayError();
+            if (isAuthFailureError(deepErr)) {
+              authFailed = true;
+              loopRunning = false;
+              stopProc('凭证认证失败');
+              lastError = AUTH_FAIL_MSG;
+              console.log('[im-qqbot-mcp] 认证失败（凭证错）：停止自动重试，等人工重新填凭证');
+              break;
+            }
+            lastError = deepErr
+              ? `QQ 网关连不上：${deepErr.slice(0, 80)}——请核对 AppID/AppSecret（q.qq.com 机器人管理）后重新点「启动」`
+              : 'QQ 网关长时间（90 秒+）连不上：请核对 AppID / AppSecret 是否正确后重新点「启动」';
+          } else {
+            lastError = 'QQ 网关连接中…';
+          }
+        } else {
+          // fatal 等终态：立即查根因（机器人不存在/凭证错 → 判死停循环；其余等下轮）
+          const deepNow = await probeGatewayError();
+          if (isAuthFailureError(deepNow) || gs === 'fatal') {
             authFailed = true;
             loopRunning = false;
             stopProc('凭证认证失败');
-            lastError = AUTH_FAIL_MSG;
-            console.log('[im-qqbot-mcp] 认证失败（凭证错）：停止自动重试，等人工重新填凭证');
+            lastError = AUTH_FAIL_MSG + (deepNow ? `（QQ 官方返回：${deepNow.slice(0, 60)}）` : '');
+            console.log('[im-qqbot-mcp] 网关终态 ' + gs + '：停止自动重试，等人工重新填凭证');
             break;
           }
-          lastError = deep
-            ? `QQ 网关连不上：${deep.slice(0, 80)}——请核对 AppID/AppSecret（q.qq.com 机器人管理）后重新点「启动」`
-            : 'QQ 网关长时间（90 秒+）连不上：请核对 AppID / AppSecret 是否正确后重新点「启动」';
-        } else {
-          lastError = gs === 'connecting' || gs === 'reconnecting'
-            ? 'QQ 网关连接中…'
-            : `QQ 网关状态：${gs}（等待就绪）`;
+          lastError = `QQ 网关状态异常：${deepNow ? deepNow.slice(0, 80) : gs}——请核对 AppID/AppSecret 后重新点「启动」`;
         }
       } else {
         lastError = msg.slice(0, 140);
@@ -458,9 +476,9 @@ async function start(appId?: string, appSecret?: string): Promise<{ ok: boolean;
       authFailed = true;
       loopRunning = false;
       stopProc('凭证认证失败');
-      lastError = AUTH_FAIL_MSG;
+      lastError = AUTH_FAIL_MSG + (verdict.deep ? `（QQ 官方返回：${verdict.deep.slice(0, 60)}）` : '');
       console.log('[im-qqbot-mcp] 认证失败（凭证错）：停止自动重试，等人工重新填凭证');
-      return { ok: false, msg: AUTH_FAIL_MSG };
+      return { ok: false, msg: lastError };
     }
     gatewayReady = verdict.ready;
     return { ok: true, msg: verdict.ready ? 'QQ 通道已启动（网关已就绪）' : 'QQ 通道已启动，网关连接中…（就绪后自动回复）' };

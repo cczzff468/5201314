@@ -204,6 +204,20 @@ async function tick(): Promise<void> {
     // 没绑定任何角色：历史留在服务端，绑了角色下一轮自动补全
     if (!wxTarget && !qqTarget) return;
 
+    // v2.5.7 网关历史常驻拉取（机主令「真机聊的记录没显示在网页聊天界面」第三轮根修）：
+    // 真机微信消息由内置网关（3100）7×24 处理，历史在网关本机文件（local-wx-history.json）
+    // ——旧链路里这份历史只有 cloud-history-sync 拉，而它没部署 Supabase 时整体 return、
+    // 有部署时也只靠 12s 计数触发 + 60s 全量，Storage 402 受限/没绑角色等场景下真机记录
+    // 永远进不了网页聊天界面。现在本模块每 15s 一轮直接调 weixin-connect / qq-connect 的
+    // 「拉取云端聊天记录」单飞管线（网关本地文件优先 + 云端镜像，与手动按钮/接入页同一条
+    // 合并路径——wxcloud-/qqcloud- 确定性 id，两条模块并发拉也不会双份入列）。
+    if (wxTarget) {
+      try { void (await import('./weixin-connect')).pullWxCloudHistory(); } catch { /* 静默 */ }
+    }
+    if (qqTarget) {
+      try { void (await import('./qq-connect')).pullQqCloudHistory(); } catch { /* 静默 */ }
+    }
+
     // 并行拉三通道（只拉有合并目标的那路，省请求）
     const [wxHist, wcHist, qqHist] = await Promise.all([
       wxTarget ? chanMod.fetchImChannelHistory('weixin') : Promise.resolve(null),

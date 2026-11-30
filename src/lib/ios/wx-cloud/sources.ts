@@ -1690,8 +1690,10 @@ async function handleWxMsg(cfg, msg) {
     // 上下文用纯 user/assistant 消息（QQ 通道保留引用，未受影响）。世界书 user 位仍包裹本轮消息
     // （v15：用带被引内容的 llmText——对方引用着旧消息提问时 AI 看得到被引的那句）
     var msgs = [{ role: 'system', content: system }];
-    // v14 上下文窗口 13 → 16（连发 3~30 条后一轮就能占二三十条，旧窗口连半轮都装不下）
-    for (var i = Math.max(0, hist.length - 16); i < hist.length; i++) {
+    // v14 上下文窗口 13 → 16 → v2.5.7 60（机主令「AI 记不住聊过的事」根修：一轮连发 5~8 条，
+    // 16 条窗口只够两三轮——几轮前说过的「我吃了」「那是你的外卖」掉出窗口，AI 反复重问。
+    // 60 条 ≈ 十几轮，短期记忆够用；条目本身 500 字截断，不会撑爆上下文）
+    for (var i = Math.max(0, hist.length - 60); i < hist.length; i++) {
       if (!hist[i] || !hist[i].content) continue;
       msgs.push({ role: hist[i].role === 'assistant' ? 'assistant' : 'user', content: String(hist[i].content).slice(0, 500) });
     }
@@ -1722,6 +1724,22 @@ async function handleWxMsg(cfg, msg) {
     var wxVoiceScan = collectVoiceMarkers(wxEmoScan.text);
     var cleaned = stripRichMarkers(wxVoiceScan.text);
     var segs = cloudReplySegments(cleaned, true);
+    // v2.5.7 条数硬兑底（机主令「真机发条数衰减：刚开始七八条后来两三条」根修）：切分后低于
+    // 下限（min(3, 档位)）时追加一轮 LLM「继续聊」把话补完——长对话里模型输出变短是常见
+    // 现象，指令说教不回来；补轮把已发段落带上，让 TA 顺着往下说，不重复已发内容）
+    var wxRcWant = gwReplyCountOf('weixin');
+    if (wxRcWant > 1 && segs.length && segs.length < Math.min(3, wxRcWant)) {
+      try {
+        var wxFollowMsgs = msgs.concat([
+          { role: 'assistant', content: String(reply).slice(0, 400) },
+          { role: 'user', content: '继续。你刚才只发了 ' + segs.length + ' 条，还没聊开：顺着刚才的话继续往下说，再发 ' + (wxRcWant - segs.length) + ' 条左右（每条一句短句、单独一行、不要重复已发内容、不要总结收尾、不要打招呼）' },
+        ]);
+        var wxReply2 = await callLlm(cfg, wxFollowMsgs, wxMaxTok);
+        var wxCleaned2 = stripRichMarkers(collectVoiceMarkers(stripThinkBlocks(wxReply2)).text);
+        var wxSegs2 = cloudReplySegments(wxCleaned2, true);
+        if (wxSegs2.length) segs = segs.concat(wxSegs2).slice(0, wxRcWant);
+      } catch (we2) { /* 补轮失败：用原段落 */ }
+    }
     if (!segs.length && !wxEmoScan.hits.length && !wxVoiceScan.clips.length) segs = [WX_EMOJI_FALLBACKS[Math.floor(Math.random() * WX_EMOJI_FALLBACKS.length)]];
     // v23 微信语音条合成（≤2 条；TTS→wav→silk，成功后经 iLink type 3 voice_item 发真语音）
     var wxVoiceClips = [];
@@ -2929,12 +2947,13 @@ async function handleQqEvent(cfg, t, d) {
   system = buildCloudSystem(system, wb);
   var numbered = cloudNumbered(recent, llmContent, wb);
   var msgs = [{ role: 'system', content: system }];
-  // v14 上下文窗口 13 → 16（连发 3~30 条后一轮就能占二三十条，与微信同口径）
-  for (var i = Math.max(0, numbered.msgs.length - 16); i < numbered.msgs.length - 1; i++) msgs.push(numbered.msgs[i]);
+  // v14 上下文窗口 13 → 16 → v2.5.7 60（机主令「AI 记不住聊过的事」根修，与微信同口径）
+  for (var i = Math.max(0, numbered.msgs.length - 60); i < numbered.msgs.length - 1; i++) msgs.push(numbered.msgs[i]);
   msgs.push(numbered.msgs[numbered.msgs.length - 1]);
   // v2.5.6 max_tokens 跟随连发档位（llmMaxTokensFor）——旧版固定 2400 对思考型模型 +
   // 高档位连发会在半路截断（真机「只回两三条就停」的另一半根因）
-  var reply = await callLlm(cfg, msgs, llmMaxTokensFor(gwReplyCountOf('qq')));
+  var qqRcWant = gwReplyCountOf('qq');
+  var reply = await callLlm(cfg, msgs, llmMaxTokensFor(qqRcWant));
   // v13 深度思考剥除 + 引用提取（[引用:M编号] 转文字引用行，挂第一条正文前）
   var q = extractQuote(stripThinkBlocks(reply), numbered.quoteMap);
   // 拆表情标记：文字段保留、标记转图片发送（最多 3 张防刷屏）。
@@ -2949,6 +2968,20 @@ async function handleQqEvent(cfg, t, d) {
   // v16：照片标记已下线（stripRichMarkers 静默剥除），语音标记已先行切走
   var cleaned = stripRichMarkers(voiceScan.text);
   var segs = cloudReplySegments(cleaned, true);
+  // v2.5.7 条数硬兑底（机主令「真机发条数衰减」根修，与微信同构）：切分后低于下限时
+  // 追加一轮 LLM「继续聊」把话补完——不重复已发内容、不总结收尾
+  if (qqRcWant > 1 && segs.length && segs.length < Math.min(3, qqRcWant)) {
+    try {
+      var qqFollowMsgs = msgs.concat([
+        { role: 'assistant', content: String(reply).slice(0, 400) },
+        { role: 'user', content: '继续。你刚才只发了 ' + segs.length + ' 条，还没聊开：顺着刚才的话继续往下说，再发 ' + (qqRcWant - segs.length) + ' 条左右（每条一句短句、单独一行、不要重复已发内容、不要总结收尾、不要打招呼）' },
+      ]);
+      var qqReply2 = await callLlm(cfg, qqFollowMsgs, llmMaxTokensFor(qqRcWant));
+      var qqCleaned2 = stripRichMarkers(collectVoiceMarkers(stripThinkBlocks(qqReply2)).text);
+      var qqSegs2 = cloudReplySegments(qqCleaned2, true);
+      if (qqSegs2.length) segs = segs.concat(qqSegs2).slice(0, qqRcWant);
+    } catch (qe2) { /* 补轮失败：用原段落 */ }
+  }
   // v18 裸标记泄漏兑底：整条回复只剩解析不到的表情标记时，旧版把【未切前的原文】
   // （含裸 [表情包:sunny-02]）当正文发出（实测裸标记泄漏的根因）——改为：清单可用时挑
   // 一张默认表情图发出（AI 想发表情没发成时的兜底，不空轮）；清单也为空才用颜文字兑底。

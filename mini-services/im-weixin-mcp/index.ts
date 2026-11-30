@@ -39,7 +39,7 @@
  * 运行：bun --hot index.ts（端口硬编码 3120）
  */
 
-import { readFileSync, writeFileSync, readdirSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, readdirSync, existsSync, mkdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { homedir } from 'node:os';
@@ -105,6 +105,9 @@ function loadLatestAccount(): { id: string; acc: WxAccount } | null {
 
 function saveAccountFile(id: string, acc: WxAccount): void {
   try {
+    // v2.5.7 修「账号落盘失败 ENOENT」（机主令）：官方 CLI 只在扫码流程里建 accounts 目录，
+    // 本服务先落 token 再等扫码时目录还不存在——写前先建（recursive 幂等）
+    mkdirSync(ACCOUNTS_DIR, { recursive: true });
     writeFileSync(join(ACCOUNTS_DIR, `${id}.json`), JSON.stringify({ ...acc, savedAt: new Date().toISOString() }, null, 2));
   } catch (e) {
     lastError = '账号落盘失败：' + (e instanceof Error ? e.message.slice(0, 80) : String(e));
