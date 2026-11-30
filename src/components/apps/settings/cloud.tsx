@@ -736,7 +736,13 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
               </button>
             ))}
           </div>
-          <div className="mt-3">{device === 'wx' ? <WeixinConnectPage embedded /> : <QqConnectPage embedded />}</div>
+          <div className="mt-3">
+            {device === 'wx' ? (
+              <WeixinConnectPage contacts={subContacts} onBack={onBack} embedded />
+            ) : (
+              <QqConnectPage contacts={subContacts} onBack={onBack} embedded />
+            )}
+          </div>
           {subContacts.length > 0 && (
             <section className={`${CLOUD_CARD_CLS} mt-4`}>
               <SectionLabel>可绑定的角色（{subContacts.length}）</SectionLabel>
