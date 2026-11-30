@@ -6,7 +6,7 @@
 # 同模式，一个脚本守护三个通道：
 #   im-weixin-mcp :3120（微信 ClawBot 通道）
 #   im-qqbot-mcp  :3130（QQ 官方机器人通道）
-#   im-wecom      :3140（企微智能机器人通道）
+#   （v2.5.8 删企微：im-wecom :3140 已下线）
 # 日志：/tmp/im-channels.log
 
 PIDFILE=/tmp/im-channels-keeper.pid
@@ -27,7 +27,7 @@ port_up() {
 }
 
 # 服务表：目录名:端口
-SERVICES="im-weixin-mcp:3120 im-qqbot-mcp:3130 im-wecom:3140"
+SERVICES="im-weixin-mcp:3120 im-qqbot-mcp:3130"
 
 while true; do
   for entry in $SERVICES; do

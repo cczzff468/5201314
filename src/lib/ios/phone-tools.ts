@@ -35,7 +35,7 @@ import type { AwSnapshot } from './activitywatch';
 import { pushToolStatusBubble, updateLastToolStatus } from './tool-status-bubble';
 import { extractJsonToolCalls, stripJsonToolCalls } from './json-tool-calls';
 import { mcpAndroidToolCall } from './mcp-bridge';
-// v2.5.0 MCP 三通道（真微信 weixin-mcp / 真QQ qqbot-mcp / 企微 aibot）——AI 主动发消息/查通道
+// v2.5.0 MCP 通道（真微信 weixin-mcp / 真QQ qqbot-mcp；v2.5.8 删企微）——AI 主动发消息/查通道
 import { imChannelSend, fetchAllImChannels, IM_CHANNELS, type ImChannelKind } from './im-channels';
 import {
   toolSendWebMessage,
@@ -291,7 +291,7 @@ export { phoneFcReady };
 /** 工具名 → 中文描述（系统行/进度条用；真机工具仅在 target='device' 时注册） */
 const TOOL_CAPS: Record<string, { label: string; device?: boolean }> = {
   sendWebMessage: { label: '替机主发消息' },
-  sendImMessage: { label: '真微信/QQ/企微发消息' },
+  sendImMessage: { label: '真微信/QQ发消息' },
   getImChannelsStatus: { label: '查通道在线状态' },
   postForum: { label: '论坛发帖' },
   likePost: { label: '论坛点赞' },
@@ -417,21 +417,21 @@ export function buildPhoneTools(): PhoneToolDef[] {
     },
     ['appName', 'contactName', 'content'],
   );
-  // ---- v2.5.0 MCP 三通道：真微信/真QQ/企微（区别于上面的网页内微信——这是真的
-  //      发到机主手机上的微信/QQ/企业微信里，机主在真 App 里能收到） ----
+  // ---- v2.5.0 MCP 通道：真微信/真QQ（区别于上面的网页内微信——这是真的发到
+  //      机主手机上的微信/QQ 里，机主在真 App 里能收到；v2.5.8 删企微） ----
   add(
     'sendImMessage',
-    '通过真实的外部聊天通道（真微信/真QQ/企业微信）给机主发一条消息——机主会在TA手机上真实的微信/QQ/企业微信 App 里收到，不是网页内的模拟。channel 填：微信 / QQ / 企业微信。发之前如果不确定哪个通道在线，先调 getImChannelsStatus 查。text 填消息原文（一句话就好，别加格式）。机主说「微信上跟我说」「发QQ告诉我」或你想主动到微信/QQ上找TA聊天时用这个。',
+    '通过真实的外部聊天通道（真微信/真QQ）给机主发一条消息——机主会在TA手机上真实的微信/QQ App 里收到，不是网页内的模拟。channel 填：微信 / QQ。发之前如果不确定哪个通道在线，先调 getImChannelsStatus 查。text 填消息原文（一句话就好，别加格式）。机主说「微信上跟我说」「发QQ告诉我」或你想主动到微信/QQ上找TA聊天时用这个。',
     {
-      channel: strParam('发到哪个通道：微信 / QQ / 企业微信'),
+      channel: strParam('发到哪个通道：微信 / QQ'),
       text: strParam('消息内容原文（一句口语化短句）'),
-      to: strParam('（可空）对方标识：微信联系人 userId / QQ openid / 企微 chatId；不填默认发给最近和你聊的人（即机主）'),
+      to: strParam('（可空）对方标识：微信联系人 userId / QQ openid；不填默认发给最近和你聊的人（即机主）'),
     },
     ['channel', 'text'],
   );
   add(
     'getImChannelsStatus',
-    '查三个真实聊天通道（真微信/真QQ/企业微信）的在线状态：哪个通道已接入、自动回复是否开着、最近有没有收到消息。想主动给机主发消息但不确定哪个通道能用时，先调这个；机主问「你微信在不在线」「QQ能收到我消息吗」时也用这个查。',
+    '查两个真实聊天通道（真微信/真QQ）的在线状态：哪个通道已接入、最近有没有收到消息（自动回复常开）。想主动给机主发消息但不确定哪个通道能用时，先调这个；机主问「你微信在不在线」「QQ能收到我消息吗」时也用这个查。',
     {},
     [],
   );
@@ -1600,9 +1600,10 @@ export async function execWebTool(name: string, args: Record<string, unknown>): 
       return labText(r);
     }
     case 'sendImMessage': {
-      // v2.5.0：解析中文通道名 → 通道 kind；不在/失败如实告知（AI 自己决定换通道）
+      // v2.5.0：解析中文通道名 → 通道 kind；不在/失败如实告知（AI 自己决定换通道）。
+      // v2.5.8 删企微：只剩微信/QQ 两通道，「企」也归到默认微信（企微功能已删）
       const chRaw = S(args.channel) || '微信';
-      const kind: ImChannelKind = /企/i.test(chRaw) ? 'wecom' : /qq/i.test(chRaw) ? 'qq' : 'weixin';
+      const kind: ImChannelKind = /qq/i.test(chRaw) ? 'qq' : 'weixin';
       const to = S(args.to) || undefined;
       const r = await imChannelSend(kind, S(args.text), to);
       if (r.ok)
@@ -1614,15 +1615,15 @@ export async function execWebTool(name: string, args: Record<string, unknown>): 
     case 'getImChannelsStatus': {
       const all = await fetchAllImChannels();
       const lines: string[] = [];
-      for (const kind of ['weixin', 'qq', 'wecom'] as ImChannelKind[]) {
+      for (const kind of ['weixin', 'qq'] as ImChannelKind[]) {
         const st = all[kind];
         if (!st) {
           lines.push(`${IM_CHANNELS[kind].label}：服务未启动`);
           continue;
         }
-        const online = kind === 'wecom' ? st.authed : kind === 'qq' ? st.running && st.gatewayReady : st.running;
+        const online = kind === 'qq' ? st.running && st.gatewayReady : st.running;
         lines.push(
-          `${IM_CHANNELS[kind].label}：${online ? '在线' : '未接入/未连接'}${st.autoReply ? '，自动回复开' : '，只收不回'}，已回 ${st.replied} 条` +
+          `${IM_CHANNELS[kind].label}：${online ? '在线' : '未接入/未连接'}（自动回复常开），已回 ${st.replied} 条` +
             (st.lastError ? `（${st.lastError.slice(0, 60)}）` : ''),
         );
       }

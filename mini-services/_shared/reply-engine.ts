@@ -15,8 +15,8 @@
  *   [表情包:ID] 标记经 stickerMap 映射成微信经典表情名（发 [名字] 文本）；
  * - LLM：OpenAI 兼容 /chat/completions 直调（local-config.json 的 llm 配置）。
  *
- * 独立成 _shared 目录：三个 mini-service（im-weixin-mcp / im-qqbot-mcp /
- * im-wecom）都从这里 import（bun 直接跑 TS，无需编译）。
+ * 独立成 _shared 目录：两个 mini-service（im-weixin-mcp / im-qqbot-mcp；
+ * v2.5.8 删企微后仅剩这两通道）都从这里 import（bun 直接跑 TS，无需编译）。
  */
 
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -101,7 +101,7 @@ export function engineSnapshot(channel?: Channel): EngineSnapshot & { replyCount
 
 export type Channel = 'weixin' | 'qq' | 'wecom';
 
-interface HistMsg { role: 'user' | 'assistant'; content: string; ts: number }
+interface HistMsg { role: 'user' | 'assistant'; content: string; ts: number; img?: string }
 type HistFile = Record<string, Record<string, HistMsg[]>>;
 
 const HIST_FILE = join(GW_DIR, 'local-channel-history.json');
@@ -126,14 +126,14 @@ function saveHist(h: HistFile): void {
   }
 }
 
-/** 追加一条历史（超出上限裁掉最旧的） */
-export function appendHistory(channel: Channel, peer: string, role: 'user' | 'assistant', content: string): void {
+/** 追加一条历史（超出上限裁掉最旧的；v2.5.8 img=入站图片的本地路径——网站拉取时渲染成真图气泡） */
+export function appendHistory(channel: Channel, peer: string, role: 'user' | 'assistant', content: string, img?: string): void {
   if (!peer) return;
   const h = loadHist();
   if (!h[channel]) h[channel] = {};
   if (!h[channel][peer]) h[channel][peer] = [];
   const arr = h[channel][peer];
-  arr.push({ role, content, ts: Date.now() });
+  arr.push({ role, content, ts: Date.now(), ...(img ? { img } : {}) });
   if (arr.length > HIST_MAX_PER_PEER) h[channel][peer] = arr.slice(-HIST_MAX_PER_PEER);
   saveHist(h);
 }
@@ -420,10 +420,10 @@ function splitDeviceSegments(text: string, rc: number): string[] {
  * （上限 = 网站选择的回复条数，v2.5.5；超出并入末条不丢内容，v2.5.6），并写入历史。
  * LLM 失败时 replies 为空（调用方决定是否兜底）。
  */
-export async function genReplies(channel: Channel, peer: string, userText: string): Promise<ReplyOutcome> {
+export async function genReplies(channel: Channel, peer: string, userText: string, img?: string): Promise<ReplyOutcome> {
   const clean = String(userText || '').trim();
-  if (!clean) return { ok: false, replies: [], error: 'empty' };
-  appendHistory(channel, peer, 'user', clean);
+  if (!clean && !img) return { ok: false, replies: [], error: 'empty' };
+  appendHistory(channel, peer, 'user', clean || '[图片]', img);
   const c = loadCfg();
   if (!c?.system || !c.llm) {
     return { ok: false, replies: [], error: 'no-persona' };
@@ -445,20 +445,7 @@ export async function genReplies(channel: Channel, peer: string, userText: strin
     // 表情标记渲染在切分后逐段做（[表情包:ID] 标记不含句末标点，不会被切开）
     const replies = splitDeviceSegments(out, rc).map((seg) => renderStickerTags(seg)).filter((seg) => seg.length > 0);
     let final = replies.length > 0 ? replies : [renderStickerTags(out)].filter(Boolean);
-    // v2.5.7 条数硬兑底（机主令「真机发条数衰减」根修，与网关同构）：切分后低于下限
-    // min(3, 档位) 时追加一轮 LLM「继续聊」把话补完——长对话里模型输出变短指令拽不回来
-    if (rc > 1 && final.length && final.length < Math.min(3, rc)) {
-      try {
-        const out2 = await llmChat([
-          { role: 'system', content: systemWithBurst(c.system, rc) },
-          ...history,
-          { role: 'assistant', content: String(out).slice(0, 400) },
-          { role: 'user', content: '继续。你刚才只发了 ' + final.length + ' 条，还没聊开：顺着刚才的话继续往下说，再发 ' + (rc - final.length) + ' 条左右（每条一句短句、单独一行、不要重复已发内容、不要总结收尾、不要打招呼）' },
-        ], llmMaxTokensFor(rc));
-        const more = splitDeviceSegments(out2, rc).map((seg) => renderStickerTags(seg)).filter((seg) => seg.length > 0);
-        if (more.length) final = final.concat(more).slice(0, rc);
-      } catch { /* 补轮失败：用原段落 */ }
-    }
+    // v2.5.8「继续聊」硬补段已删（机主令：不要低于下限时追加一轮 LLM 硬补——切分出多少条就发多少条）
     for (const r of final) appendHistory(channel, peer, 'assistant', r);
     return { ok: true, replies: final };
   } catch (e) {

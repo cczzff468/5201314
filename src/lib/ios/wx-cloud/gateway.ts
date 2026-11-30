@@ -227,12 +227,14 @@ export async function refreshImGateway(): Promise<void> {
 
 // ---------------- v21 网关本地聊天历史 ----------------
 
-/** 网关本地历史条目（核心 appendQqHistory / saveWxHistory 逐条镜像落盘的形状） */
+/** 网关本地历史条目（核心 appendQqHistory / saveWxHistory 逐条镜像落盘的形状）。
+ *  v2.5.8 img=入站图片落盘路径（/im-img/xxx，真机发的图）——合并渲染成真图气泡。 */
 export interface GatewayLocalHistMsg {
   id?: string;
   role?: string;
   content?: string;
   ts?: number;
+  img?: string;
 }
 
 /**

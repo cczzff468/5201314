@@ -186,6 +186,28 @@ var VLM_LOCAL_URL = (typeof VLM_LOCAL_URL_INJECT !== 'undefined' && VLM_LOCAL_UR
 // （op=qq-history / wx-history），云端 Storage 只是镜像而非唯一事实源。云端（Deno）不
 // 注入为空 → 行为与旧版一致（仅 Storage，同样享受批量写降频）。
 var HIST_LOCAL_URL = (typeof HIST_LOCAL_URL_INJECT !== 'undefined' && HIST_LOCAL_URL_INJECT) || '';
+// v2.5.8 网关本地入站图片落盘端点（im-gateway 注入 /im-img：base64 → public/im-img/<sha1>.<ext>）：
+// 真机微信/QQ 发来的图片字节经它落盘，历史条目带 img 路径——网站聊天界面渲染真图气泡
+// （机主令「网页上显示的是图片描述，不是真正的图片」根修）。云端（Deno）不注入为空 → 落盘跳过。
+var IMG_SAVE_URL = (typeof IMG_SAVE_URL_INJECT !== 'undefined' && IMG_SAVE_URL_INJECT) || '';
+
+/** v2.5.8 入站图片落盘（网关 /im-img 端点 → public/im-img/<sha1>.<ext>）：返回网站可用路径
+ *  （/im-img/im-xxxx.jpg）；失败/未注入/超限返回 ''（调用方退描述文本，收发不受影响）。 */
+async function saveInboundImg(bytes) {
+  try {
+    if (!bytes || !bytes.length || bytes.length > 6 * 1024 * 1024) return '';
+    var r = await fetch(IMG_SAVE_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ b64: cloudBytesToB64(bytes) }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!r.ok) return '';
+    var j = null;
+    try { j = await r.json(); } catch (e) { j = null; }
+    return j && typeof j.path === 'string' ? j.path : '';
+  } catch (e) { return ''; }
+}
 // v20 网关本地运行包直推（push-config op 落盘 local-config.json / local-emoticons.json）：
 // 网站每次同步运行包时同源直推本机网关——绕开 Supabase Storage 402/502 拒收：网关通道
 // 永远用最新人设/连发指令/表情包清单/语音配置，不依赖云端文件上传成败（Storage 受限期间
@@ -1570,12 +1592,20 @@ async function handleWxMsg(cfg, msg) {
   var recvAt = Date.now();
   // v23 入站图片识图（机主定调「真机收图 → base64 → vision 多模态 → 带图理解回复」）：
   // 网关在线（VLM_LOCAL_URL）时把 CDN 密文图下载解密 → base64 → z-ai 多模态转描述，
-  // 占位盲区换成真内容（AI 真正看得到图）；失败/纯云端模式退占位（收发不受影响）
+  // 占位盲区换成真内容（AI 真正看得到图）；失败/纯云端模式退占位（收发不受影响）。
+  // v2.5.8 入站图片落盘（机主令「网页上显示的是图片描述，不是真正的图片」根修）：下载解密
+  // 出的字节先经网关 /im-img 端点落到 public/im-img/——历史条目带上 img 路径，网站聊天
+  // 界面直接渲染真图气泡。字节只下载一次（识图与落盘共用）。
+  var wxInImg = '';
   if (text === '（对方发了一个表情包/图片，内容看不到）') {
     var wimg = extractWxImage(msg);
     if (wimg) {
-      var wdesc = await describeWxImage(wimg);
-      if (wdesc) text = '（对方发的图片内容：' + wdesc + '）';
+      var wimgBytes = await fetchWxImageBytes(wimg);
+      if (wimgBytes) {
+        wxInImg = await saveInboundImg(wimgBytes);
+        var wdesc = await describeWxImageBytes(wimgBytes);
+        if (wdesc) text = '（对方发的图片内容：' + wdesc + '）';
+      }
     }
   }
   // v16 主动消息收件凭据：记住最近一次会话的 from_user_id + context_token（站内「主动发消息」
@@ -1622,6 +1652,7 @@ async function handleWxMsg(cfg, msg) {
   // = wu-{message_id}，重推/重试不会重复入列；云端镜像走轮末批量）。
   var wxMsgKey = msg.message_id != null ? String(msg.message_id) : (Date.now() + '-' + Math.random().toString(36).slice(2));
   var wxUserEntry = { id: 'wu-' + wxMsgKey, role: 'user', content: text.slice(0, 500), ts: recvAt };
+  if (wxInImg) wxUserEntry.img = wxInImg; // v2.5.8 真图路径：网站聊天界面渲染成图片气泡
   var wxUserInHist = false;
   for (var uhi = 0; uhi < (HIST_WX || []).length; uhi++) {
     if (HIST_WX[uhi] && HIST_WX[uhi].id === wxUserEntry.id) { wxUserInHist = true; break; }
@@ -1724,22 +1755,7 @@ async function handleWxMsg(cfg, msg) {
     var wxVoiceScan = collectVoiceMarkers(wxEmoScan.text);
     var cleaned = stripRichMarkers(wxVoiceScan.text);
     var segs = cloudReplySegments(cleaned, true);
-    // v2.5.7 条数硬兑底（机主令「真机发条数衰减：刚开始七八条后来两三条」根修）：切分后低于
-    // 下限（min(3, 档位)）时追加一轮 LLM「继续聊」把话补完——长对话里模型输出变短是常见
-    // 现象，指令说教不回来；补轮把已发段落带上，让 TA 顺着往下说，不重复已发内容）
-    var wxRcWant = gwReplyCountOf('weixin');
-    if (wxRcWant > 1 && segs.length && segs.length < Math.min(3, wxRcWant)) {
-      try {
-        var wxFollowMsgs = msgs.concat([
-          { role: 'assistant', content: String(reply).slice(0, 400) },
-          { role: 'user', content: '继续。你刚才只发了 ' + segs.length + ' 条，还没聊开：顺着刚才的话继续往下说，再发 ' + (wxRcWant - segs.length) + ' 条左右（每条一句短句、单独一行、不要重复已发内容、不要总结收尾、不要打招呼）' },
-        ]);
-        var wxReply2 = await callLlm(cfg, wxFollowMsgs, wxMaxTok);
-        var wxCleaned2 = stripRichMarkers(collectVoiceMarkers(stripThinkBlocks(wxReply2)).text);
-        var wxSegs2 = cloudReplySegments(wxCleaned2, true);
-        if (wxSegs2.length) segs = segs.concat(wxSegs2).slice(0, wxRcWant);
-      } catch (we2) { /* 补轮失败：用原段落 */ }
-    }
+    // v2.5.8「继续聊」硬补段已删（机主令：不要低于下限时追加一轮 LLM 硬补——切分出多少条就发多少条）
     if (!segs.length && !wxEmoScan.hits.length && !wxVoiceScan.clips.length) segs = [WX_EMOJI_FALLBACKS[Math.floor(Math.random() * WX_EMOJI_FALLBACKS.length)]];
     // v23 微信语音条合成（≤2 条；TTS→wav→silk，成功后经 iLink type 3 voice_item 发真语音）
     var wxVoiceClips = [];
@@ -1806,6 +1822,39 @@ async function handleWxMsg(cfg, msg) {
     scheduleWxHistFlush();
     // v30 连发不吞段：逐条 try/catch——第 N 条失败（限流/超时/-14）不再炸掉整个循环吞掉后面
     // 所有段；v2.5.6 失败段一轮补发（瞬时 -14/限流多半能过），再失败吞错续命。
+    // v2.5.8 表情图交错发送（机主令「表情包总是慢半拍才出现」根修，QQ 侧同款）：旧版所有
+    // 文字连发完才逐张发表情图，现在表情图均匀插进文字流里（第 j 张插在第
+    // floor((j+1)*N/(M+1)) 条文字之后），像真人边聊边发。
+    var wxEmoList = [];
+    var wxEmoTried = 0;
+    for (var wci = 0; wci < wxEmoScan.hits.length && wxEmoTried < 3; wci++) {
+      var wst0 = wxEmoScan.hits[wci];
+      if (wst0 && wst0.dataUrl) { wxEmoList.push(wst0); wxEmoTried++; }
+    }
+    var wxImgSlots = [];
+    var wxImgSentFlags = [];
+    for (var wisj = 0; wisj < wxEmoList.length; wisj++) {
+      wxImgSentFlags.push(false);
+      wxImgSlots.push(segs.length > 0 ? Math.floor(((wisj + 1) * segs.length) / (wxEmoList.length + 1)) : -1);
+    }
+    var sentEmoNames = [];
+    var sentEmoAt = []; // v2.4.46 排序根修：每张表情图真实发出时刻
+    // v14 表情包真图（单张发不出→经典表情代码文字兑底，再不行跳过不炸主流程）
+    var wxSendEmo = async function (wst) {
+      if (!wst) return;
+      var sentOk = false;
+      try { sentOk = await wxSendSticker(cfg, msg.from_user_id, msg.context_token, wst.dataUrl); } catch (we) { sentOk = false; }
+      if (sentOk) {
+        sentEmoNames.push(wst.name || '表情');
+        sentEmoAt.push(Date.now());
+        await coreSleep(400 + Math.floor(Math.random() * 300));
+      } else {
+        var classicWx = wxStickerToClassic(cfg, wst.id || wst.name);
+        if (classicWx) {
+          try { await sendWxText(cfg, msg.from_user_id, msg.context_token, classicWx); } catch (we2) { /* 跳过 */ }
+        }
+      }
+    };
     var wxSentFlags = [];
     var wxSendErr = null;
     coreLog('微信连发 ' + segs.length + ' 条（收到：「' + String(text || '').slice(0, 24) + '」）');
@@ -1820,6 +1869,13 @@ async function handleWxMsg(cfg, msg) {
         coreLog('微信第 ' + (gi + 1) + '/' + segs.length + ' 条失败：' + String((serr && serr.message) || serr).slice(0, 90));
       }
       wxSentFlags.push(segOk);
+      // v2.5.8 交错点：轮到槽位的表情图跟着这条文字一起发（不再等全部文字发完）
+      for (var wisj2 = 0; wisj2 < wxEmoList.length; wisj2++) {
+        if (!wxImgSentFlags[wisj2] && wxImgSlots[wisj2] === gi + 1) {
+          wxImgSentFlags[wisj2] = true;
+          await wxSendEmo(wxEmoList[wisj2]);
+        }
+      }
       if (gi < segs.length - 1) await coreSleep(280 + Math.floor(Math.random() * 420));
     }
     // v2.5.6 失败段补发一轮（真机收到条数向网站显示对齐）
@@ -1840,24 +1896,11 @@ async function handleWxMsg(cfg, msg) {
       WX_MSG_ERR = ('微信连发全部失败：' + String((wxSendErr && wxSendErr.message) || wxSendErr)).slice(0, 160);
       WX_MSG_ERR_AT = Date.now();
     }
-    // v14 表情包真图（正文发完后逐张发；单张发不出→经典表情代码文字兑底，再不行跳过不炸主流程）
-    var sentEmoNames = [];
-    var sentEmoAt = []; // v2.4.46 排序根修：每张表情图真实发出时刻
-    var emoTried = 0;
-    for (var wi = 0; wi < wxEmoScan.hits.length && emoTried < 3; wi++) {
-      var wst = wxEmoScan.hits[wi];
-      emoTried++;
-      var sentOk = false;
-      try { sentOk = await wxSendSticker(cfg, msg.from_user_id, msg.context_token, wst.dataUrl); } catch (we) { sentOk = false; }
-      if (sentOk) {
-        sentEmoNames.push(wst.name || '表情');
-        sentEmoAt.push(Date.now());
-        await coreSleep(400 + Math.floor(Math.random() * 300));
-      } else {
-        var classicWx = wxStickerToClassic(cfg, wst.id || wst.name);
-        if (classicWx) {
-          try { await sendWxText(cfg, msg.from_user_id, msg.context_token, classicWx); } catch (we2) { /* 跳过 */ }
-        }
+    // v2.5.8 兜底：没有文字位（segs 空）或槽位没轮到（slot ≤ 0）的表情图，最后逐张补发
+    for (var wisj3 = 0; wisj3 < wxEmoList.length; wisj3++) {
+      if (!wxImgSentFlags[wisj3]) {
+        wxImgSentFlags[wisj3] = true;
+        await wxSendEmo(wxEmoList[wisj3]);
       }
     }
     if (WX_MSG_ERR_AT && Date.now() - WX_MSG_ERR_AT > 600000) WX_MSG_ERR = '';
@@ -2759,11 +2802,10 @@ function wxParseAesKey(imageItem) {
   return null;
 }
 
-/** v23 入站图片识图（微信）：image_item → CDN 下载（full_url 优先 / download 拼 URL）→
- *  AES-128-ECB 解密（无密钥按协议直接下明文）→ base64 → 网关本地 VLM（z-ai 多模态）转描述。
- *  任一步失败返回 null（调用方退占位文案，不影响收发主流程）。 */
-async function describeWxImage(imageItem) {
-  if (!VLM_LOCAL_URL || !imageItem) return null;
+/** v23 入站图片字节（微信）：image_item → CDN 下载（full_url 优先 / download 拼 URL）→
+ *  AES-128-ECB 解密（无密钥按协议直接下明文）→ 字节。魔数嗅探不通过/失败返回 null。
+ *  v2.5.8 从 describeWxImage 拆出：识图与落盘（saveInboundImg → 网站真图）共用一次下载。 */
+async function fetchWxImageBytes(imageItem) {
   try {
     var media = imageItem.media || {};
     var param = String(media.encrypt_query_param || imageItem.encrypt_query_param || '');
@@ -2789,6 +2831,15 @@ async function describeWxImage(imageItem) {
     }
     if (!isImg(plain) && isImg(buf)) plain = buf;
     if (!isImg(plain)) return null;
+    return plain;
+  } catch (e) { return null; }
+}
+
+/** v23 入站图片识图（微信）：下载字节 → base64 → 网关本地 VLM（z-ai 多模态）转描述。
+ *  任一步失败返回 null（调用方退占位文案，不影响收发主流程）。 */
+async function describeWxImageBytes(plain) {
+  if (!VLM_LOCAL_URL || !plain) return null;
+  try {
     var b64 = cloudBytesToB64(plain);
     var rr = await fetch(VLM_LOCAL_URL, {
       method: 'POST',
@@ -2861,6 +2912,19 @@ async function handleQqEvent(cfg, t, d) {
     content,
     qqPersona && qqPersona.contactId ? { app: 'qq', contactId: String(qqPersona.contactId) } : null,
   );
+  // v2.5.8 入站图片落盘（机主令「网页上显示的是图片描述，不是真正的图片」根修）：第一张图
+  // 下载后经网关 /im-img 端点落到 public/im-img/，历史条目带 img 路径——网站 QQ 聊天界面
+  // 渲染成真图气泡。失败不影响收发（退描述文本）。
+  var qqInImg = '';
+  if (imgUrls.length) {
+    try {
+      var qir = await fetch(imgUrls[0], { signal: AbortSignal.timeout(30000) });
+      if (qir.ok) {
+        var qib = new Uint8Array(await qir.arrayBuffer());
+        qqInImg = await saveInboundImg(qib);
+      }
+    } catch (qie) { /* 落盘失败不影响收发 */ }
+  }
   // v20 入站图片识图：有图 URL 且本地 VLM 端点可用 → 逐张转描述，占位盲区替换成真内容
   //（AI 真正看得到图——真机 QQ 上「会识图」；描述失败/端点不在退占位不影响收发主流程）
   if (imgUrls.length && VLM_LOCAL_URL) {
@@ -2882,7 +2946,9 @@ async function handleQqEvent(cfg, t, d) {
   // v21 对方这条先入历史（内存 + 本地文件；轮末批量上云）：旧版只在整轮回完后落库，
   // 中途 LLM 失败/接口失败时这条消息就凭空消失（网站 QQ 聊天界面看不到对方在真机上发的
   // 消息的直接推手）。幂等 id（q-msgid）——重推/重试不会重复入列。
-  await appendQqHistory({ id: 'q-' + msgId, role: 'user', content: content.slice(0, 500), ts: Date.now() });
+  var qqUserEntry = { id: 'q-' + msgId, role: 'user', content: content.slice(0, 500), ts: Date.now() };
+  if (qqInImg) qqUserEntry.img = qqInImg; // v2.5.8 真图路径：网站聊天界面渲染成图片气泡
+  await appendQqHistory(qqUserEntry);
   // v16 主动消息收件人：记住最近和机器人说过话的 C2C openid（站内「主动发消息」引擎用；14 天内有效）
   if (!isGroup) noteQqActiveOpenid(authorId);
   var hist = await loadQqHistory(false);
@@ -2968,20 +3034,7 @@ async function handleQqEvent(cfg, t, d) {
   // v16：照片标记已下线（stripRichMarkers 静默剥除），语音标记已先行切走
   var cleaned = stripRichMarkers(voiceScan.text);
   var segs = cloudReplySegments(cleaned, true);
-  // v2.5.7 条数硬兑底（机主令「真机发条数衰减」根修，与微信同构）：切分后低于下限时
-  // 追加一轮 LLM「继续聊」把话补完——不重复已发内容、不总结收尾
-  if (qqRcWant > 1 && segs.length && segs.length < Math.min(3, qqRcWant)) {
-    try {
-      var qqFollowMsgs = msgs.concat([
-        { role: 'assistant', content: String(reply).slice(0, 400) },
-        { role: 'user', content: '继续。你刚才只发了 ' + segs.length + ' 条，还没聊开：顺着刚才的话继续往下说，再发 ' + (qqRcWant - segs.length) + ' 条左右（每条一句短句、单独一行、不要重复已发内容、不要总结收尾、不要打招呼）' },
-      ]);
-      var qqReply2 = await callLlm(cfg, qqFollowMsgs, llmMaxTokensFor(qqRcWant));
-      var qqCleaned2 = stripRichMarkers(collectVoiceMarkers(stripThinkBlocks(qqReply2)).text);
-      var qqSegs2 = cloudReplySegments(qqCleaned2, true);
-      if (qqSegs2.length) segs = segs.concat(qqSegs2).slice(0, qqRcWant);
-    } catch (qe2) { /* 补轮失败：用原段落 */ }
-  }
+  // v2.5.8「继续聊」硬补段已删（机主令：不要低于下限时追加一轮 LLM 硬补——切分出多少条就发多少条）
   // v18 裸标记泄漏兑底：整条回复只剩解析不到的表情标记时，旧版把【未切前的原文】
   // （含裸 [表情包:sunny-02]）当正文发出（实测裸标记泄漏的根因）——改为：清单可用时挑
   // 一张默认表情图发出（AI 想发表情没发成时的兜底，不空轮）；清单也为空才用颜文字兑底。
@@ -3053,7 +3106,29 @@ async function handleQqEvent(cfg, t, d) {
   }
   // v16 QQ 出站净化：经典表情文字代码（[流泪][裂开]…）在机器人通道不渲染——剥掉再发
   for (var csi = 0; csi < segs.length; csi++) segs[csi] = qqStripClassicCodes(segs[csi]);
-  // 发送：语音条逐条（失败降级文字）→ 文字连发 → 表情图片（逐张：URL 候选直选 → 托管兜底；单张失败跳过）
+  // v2.5.8 表情图交错发送（机主令「表情包总是慢半拍才出现」根修）：旧版所有文字连发完才逐张发
+  // 表情图——AI 回 5~8 条文字时表情图要等 1.5~3 秒才冒出来。现在表情图均匀插进文字流里
+  // （第 j 张插在第 floor((j+1)*N/(M+1)) 条文字之后），像真人边聊边发。
+  var imgSlots = [];
+  var imgSentFlags = [];
+  for (var isj = 0; isj < images.length; isj++) {
+    imgSentFlags.push(false);
+    imgSlots.push(segs.length > 0 ? Math.floor(((isj + 1) * segs.length) / (images.length + 1)) : -1);
+  }
+  var sentEmo = 0;
+  var qqEmoAt = []; // v2.4.46 排序根修：每张表情图真实发出时刻
+  var qqSendImg = async function (st) {
+    if (!st || (!st.dataUrl && !st.url)) return false;
+    // v19 url 制发送（候选逐个试）：CDN 直选 → 网关托管 → 云端公桶；全失败跳过该张
+    var sentOne = await qqSendStickerImage(cfg, authorId, msgId, isGroup, d.group_openid, st);
+    if (sentOne) {
+      sentEmo++;
+      qqEmoAt.push(Date.now()); // v2.4.46 排序根修：真实发出时刻
+      await coreSleep(150 + Math.floor(Math.random() * 250));
+    }
+    return sentOne;
+  };
+  // 发送：语音条逐条（失败降级文字）→ 文字连发（表情图按槽位交错插入）→ 补发失败文字段 → 兜底剩余表情图
   for (var vSendI = 0; vSendI < voiceClips.length; vSendI++) {
     try {
       var vfi = await qqUploadMedia(cfg, authorId, isGroup, d.group_openid, 3, voiceClips[vSendI].clip.url);
@@ -3069,6 +3144,7 @@ async function handleQqEvent(cfg, t, d) {
   //  网站永远显示完整回复；失败段一轮补发（真机收到条数向网站对齐）；全部失败不上抛
   //  （上抛 = 平台重推重试 → 网站两份回复），只记 qq.lastError。
   var qqSentFlags = [];
+  var qqTextSentAt = [];
   var qqSendErr = null;
   coreLog('QQ 连发 ' + segs.length + ' 条');
   for (var sgi = 0; sgi < segs.length; sgi++) {
@@ -3076,12 +3152,21 @@ async function handleQqEvent(cfg, t, d) {
     try {
       await qqReply(cfg, authorId, msgId, segs[sgi], isGroup, d.group_openid);
       qSegOk = true;
+      qqTextSentAt.push(Date.now()); // v2.5.8 真实发出时刻（历史 ts 用）
       coreLog('QQ 第 ' + (sgi + 1) + '/' + segs.length + ' 条 ok：「' + segs[sgi].slice(0, 40) + '」');
     } catch (qserr) {
+      qqTextSentAt.push(0);
       qqSendErr = qserr;
       coreLog('QQ 第 ' + (sgi + 1) + '/' + segs.length + ' 条失败：' + String((qserr && qserr.message) || qserr).slice(0, 90));
     }
     qqSentFlags.push(qSegOk);
+    // v2.5.8 交错点：轮到槽位的表情图跟着这条文字一起发（不再等全部文字发完）
+    for (var isj2 = 0; isj2 < images.length; isj2++) {
+      if (!imgSentFlags[isj2] && imgSlots[isj2] === sgi + 1) {
+        imgSentFlags[isj2] = true;
+        await qqSendImg(images[isj2]);
+      }
+    }
     if (sgi < segs.length - 1) await coreSleep(150 + Math.floor(Math.random() * 250));
   }
   // v2.5.6 失败段补发一轮（真机收到条数向网站显示对齐）
@@ -3091,22 +3176,22 @@ async function handleQqEvent(cfg, t, d) {
       await coreSleep(500 + Math.floor(Math.random() * 300));
       await qqReply(cfg, authorId, msgId, segs[sgi2], isGroup, d.group_openid);
       qqSentFlags[sgi2] = true;
+      if (qqTextSentAt[sgi2]) qqTextSentAt[sgi2] = Date.now();
       coreLog('QQ 第 ' + (sgi2 + 1) + '/' + segs.length + ' 条补发 ok');
     } catch (qserr2) { /* 补发失败吞错：网站已有全量 */ }
+  }
+  // v2.5.8 兜底：没有文字位（segs 空）或槽位没轮到（slot ≤ 0）的表情图，最后逐张补发
+  for (var isj3 = 0; isj3 < images.length; isj3++) {
+    if (!imgSentFlags[isj3]) {
+      imgSentFlags[isj3] = true;
+      await qqSendImg(images[isj3]);
+    }
   }
   var qqSentAny = false;
   for (var qsf = 0; qsf < qqSentFlags.length; qsf++) { if (qqSentFlags[qsf]) { qqSentAny = true; break; } }
   if (segs.length && !qqSentAny) {
     QQ_LAST_ERR = ('QQ 连发全部失败：' + String((qqSendErr && qqSendErr.message) || qqSendErr)).slice(0, 160);
     QQ_LAST_ERR_AT = Date.now();
-  }
-  var sentEmo = 0;
-  var qqEmoAt = []; // v2.4.46 排序根修：每张表情图真实发出时刻
-  for (var sji = 0; sji < images.length; sji++) {
-    if (!images[sji] || (!images[sji].dataUrl && !images[sji].url)) continue;
-    // v19 url 制发送（候选逐个试）：CDN 直选 → 网关托管 → 云端公桶；全失败跳过该张
-    var sentOne = await qqSendStickerImage(cfg, authorId, msgId, isGroup, d.group_openid, images[sji]);
-    if (sentOne) { sentEmo++; qqEmoAt.push(Date.now()); } // v2.4.46 排序根修：真实发出时刻
   }
   // 历史回写（网站拉取展示）：v13 逐条连发落库（= 站内多条气泡）；语音条 [语音] 摘要；
   // v10 角色格式 user/assistant（与微信 history.json 同构，被本文件自己的 LLM 上下文消费）。
@@ -3124,7 +3209,9 @@ async function handleQqEvent(cfg, t, d) {
     qHistLastTs = Math.max(Number(want) || Date.now(), qHistLastTs + 1);
     return qHistLastTs;
   };
-  await appendQqHistory({ id: 'q-' + msgId, role: 'user', content: content.slice(0, 500), ts: nextQHistTs(qRecvAt) });
+  var qqUserEntry2 = { id: 'q-' + msgId, role: 'user', content: content.slice(0, 500), ts: nextQHistTs(qRecvAt) };
+  if (qqInImg) qqUserEntry2.img = qqInImg; // v2.5.8 真图路径（幂等：早入列的这条还在就跳过）
+  await appendQqHistory(qqUserEntry2);
   for (var vhi = 0; vhi < voiceClips.length; vhi++) {
     if (!voiceClips[vhi].sent) continue;
     await appendQqHistory({ id: 'qv-' + msgId + '-' + vhi, role: 'assistant', content: ('[语音] ' + voiceClips[vhi].text).slice(0, 500), ts: nextQHistTs(voiceClips[vhi].sentAt) });
@@ -3132,7 +3219,8 @@ async function handleQqEvent(cfg, t, d) {
   for (var hgi = 0; hgi < segs.length; hgi++) {
     // v2.5.6 网页先回：历史落【全部段落】——网站永远显示完整回复（v30「只落发出的段」口径
     // 按机主令「AI 先在网页上面回复」作废）；没发出的段真机少收一条，网站不少显示
-    await appendQqHistory({ id: 'qr-' + msgId + '-' + hgi, role: 'assistant', content: segs[hgi].slice(0, 500), ts: nextQHistTs(Date.now()) });
+    // v2.5.8 ts 用文字段各自的真实发出时刻（交错发送后与真机到达顺序一致）
+    await appendQqHistory({ id: 'qr-' + msgId + '-' + hgi, role: 'assistant', content: segs[hgi].slice(0, 500), ts: nextQHistTs(qqTextSentAt[hgi] || Date.now()) });
   }
   var emoLog = [];
   for (var lei = 0; lei < sentEmo; lei++) emoLog.push('[表情:' + (images[lei] && images[lei].name ? images[lei].name : '') + ']');

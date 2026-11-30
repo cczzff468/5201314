@@ -54,6 +54,7 @@ import {
 import { loadContacts, updateContactsFromMsgs, type Contact } from 'weixin-mcp/dist/contacts.js';
 import { downloadMedia } from 'weixin-mcp/dist/cdn.js';
 import { genReplies, noteOutgoing, engineSnapshot, readChannelHistory, describeImage, setChannelReplyCount, getChannelReplyCount } from '../_shared/reply-engine';
+import { saveInboundImage } from '../_shared/im-img';
 
 const PORT = 3120;
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -169,6 +170,26 @@ async function msgImageText(m: IlinkMsg): Promise<string | null> {
   }
 }
 
+/** v2.5.8 入站图片字节提取（微信）：直链 fetch / CDN 密文 downloadMedia（下载+AES 解密）。
+ *  失败/超限 → null。 */
+async function msgImageBytes(m: IlinkMsg): Promise<Uint8Array | null> {
+  const img = msgImage(m);
+  if (!img) return null;
+  try {
+    if (img.url) {
+      const r = await fetch(img.url, { signal: AbortSignal.timeout(30_000) });
+      if (!r.ok) return null;
+      const bytes = new Uint8Array(await r.arrayBuffer());
+      return bytes.length ? bytes : null;
+    }
+    const buf = await downloadMedia({ encryptQueryParam: img.param!, aesKey: img.aeskey! });
+    if (!buf?.length || buf.length > 8 * 1024 * 1024) return null;
+    return new Uint8Array(buf);
+  } catch {
+    return null;
+  }
+}
+
 // ---------------- 轮询循环 ----------------
 
 function stopLoop(reason: string): void {
@@ -215,20 +236,32 @@ async function handleMsg(m: IlinkMsg): Promise<void> {
   const from = String(m.from_user_id ?? '');
   if (!from || from.includes('@im.bot')) return;   // 自己发的
   let text = msgText(m);
-  // v2.5.3 入站图片识图：没文字的图片消息（表情包/图）→ 识图描述进 LLM；
-  // 识不出退「看不到」占位（与旧版行为一致）
-  if (!text) {
-    const desc = await msgImageText(m);
-    text = desc ? `（对方发来一张图片：${desc}）` : msgMediaHint(m);
+  // v2.5.8 入站图片：① 下载落盘（public/im-img）——网站聊天界面显示真图（机主令
+  // 「网页上显示的是图片描述，不是真正的图片」根修）；② 识图描述进 LLM（旧链路不变）。
+  // 图片与文字同带时也处理（旧版只处理纯图消息）。
+  let imgPath = '';
+  const hasImg = Boolean(msgImage(m));
+  if (hasImg) {
+    const bytes = await msgImageBytes(m);
+    if (bytes) imgPath = saveInboundImage(bytes) ?? '';
+    if (!text) {
+      const desc = imgPath && bytes
+        ? await describeImage({ b64: 'data:image/jpeg;base64,' + Buffer.from(bytes).toString('base64') }).catch(() => null)
+        : await msgImageText(m);
+      text = desc ? `（对方发来一张图片：${desc}）` : msgMediaHint(m);
+    }
+  } else if (!text) {
+    text = msgMediaHint(m) ?? '';
   }
-  if (!text) return;
+  if (!text && !imgPath) return;
+  if (!text) text = '（对方发来一张图片，内容看不到）';
   lastMsgAt = Date.now();
   msgCount++;
   if (!autoReply) return;
   if (processing.has(from)) return;
   processing.add(from);
   try {
-    const out = await genReplies('weixin', from, text);
+    const out = await genReplies('weixin', from, text, imgPath || undefined);
     if (out.ok) {
       for (const line of out.replies) {
         try {

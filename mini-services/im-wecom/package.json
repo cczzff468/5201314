@@ -1,9 +1,0 @@
-{
-  "name": "im-wecom",
-  "version": "2.0.0",
-  "private": true,
-  "description": "企业微信自建应用通道（回调模式：CorpID + AgentId + Secret + Token + EncodingAESKey）",
-  "scripts": {
-    "dev": "bun --hot index.ts"
-  }
-}

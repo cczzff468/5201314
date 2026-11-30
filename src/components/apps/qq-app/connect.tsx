@@ -335,39 +335,7 @@ export function QqConnectPage({
       <div className="flex-1 overflow-y-auto px-4 pb-[44px] pt-2">
         {!login ? (
           <>
-            {/* ===== v8 步骤一 · 选择角色（机主定调：步骤一在最上面，介绍卡紧随其后） ===== */}
-            {!picked ? (
-              <button
-                type="button"
-                data-testid="qq-bot-role-entry"
-                onClick={() => setRoleSheetOpen(true)}
-                className="mt-1 flex w-full items-center justify-between gap-3 rounded-[16px] bg-white px-4 py-3.5 text-left shadow-[0_2px_10px_rgba(0,0,0,0.03)] transition-colors active:bg-black/[0.02] dark:bg-[#1C1E23] dark:shadow-[0_2px_10px_rgba(0,0,0,0.25)] dark:active:bg-white/[0.04]"
-              >
-                <span className="min-w-0 flex-1">
-                  <span className="block text-[15px] font-medium">步骤一 · 选择角色</span>
-                  <span className="mt-0.5 block text-[12px] text-black/40 dark:text-white/40">先选一个 AI 角色，稍后 TA 就在 QQ 里</span>
-                </span>
-                <ChevronRight className="h-[18px] w-[18px] shrink-0 text-black/25 dark:text-white/25" strokeWidth={2} aria-hidden="true" />
-              </button>
-            ) : (
-              /* 已选角色行（步骤二期间常驻展示，点击可换） */
-              <div className="mt-1 flex items-center gap-3 rounded-[16px] bg-white px-4 py-3 shadow-[0_2px_10px_rgba(0,0,0,0.03)] dark:bg-[#1C1E23] dark:shadow-[0_2px_10px_rgba(0,0,0,0.25)]">
-                <QqAvatar src={avatarFor(picked, 'qq')} alt={displayNameOf(picked) || picked.name} size={40} />
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-[15px] font-medium leading-tight">{displayNameOf(picked) || picked.name}</p>
-                  <p className="mt-0.5 text-[11.5px] text-black/40 dark:text-white/40">已选角色 · 连接成功后自动绑定</p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setRoleSheetOpen(true)}
-                  className="shrink-0 text-[12.5px] font-medium text-zinc-500 active:opacity-60 dark:text-zinc-400"
-                >
-                  换一个
-                </button>
-              </div>
-            )}
-
-            {/* ===== 段一 · 接入介绍卡（v15：按机主反馈顺序下移——步骤一在上，介绍在下） ===== */}
+            {/* ===== 段一 · 接入介绍卡（v2.5.8 机主令「把TA带到你的QQ上应该在步骤一·选择角色的上面」） ===== */}
             <div className="mt-1 rounded-[16px] bg-white px-4 py-3.5 shadow-[0_2px_10px_rgba(0,0,0,0.03)] dark:bg-[#1C1E23] dark:shadow-[0_2px_10px_rgba(0,0,0,0.25)]">
               <div className="flex items-center gap-3">
                 <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-black/[0.05] text-zinc-500 dark:bg-white/[0.08] dark:text-zinc-300" aria-hidden="true">
@@ -403,6 +371,38 @@ export function QqConnectPage({
                 </Collapsible>
               </div>
             </div>
+
+            {/* ===== v8 步骤一 · 选择角色（v2.5.8 机主令：介绍卡在上，步骤一紧随其后） ===== */}
+            {!picked ? (
+              <button
+                type="button"
+                data-testid="qq-bot-role-entry"
+                onClick={() => setRoleSheetOpen(true)}
+                className="mt-1 flex w-full items-center justify-between gap-3 rounded-[16px] bg-white px-4 py-3.5 text-left shadow-[0_2px_10px_rgba(0,0,0,0.03)] transition-colors active:bg-black/[0.02] dark:bg-[#1C1E23] dark:shadow-[0_2px_10px_rgba(0,0,0,0.25)] dark:active:bg-white/[0.04]"
+              >
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[15px] font-medium">步骤一 · 选择角色</span>
+                  <span className="mt-0.5 block text-[12px] text-black/40 dark:text-white/40">先选一个 AI 角色，稍后 TA 就在 QQ 里</span>
+                </span>
+                <ChevronRight className="h-[18px] w-[18px] shrink-0 text-black/25 dark:text-white/25" strokeWidth={2} aria-hidden="true" />
+              </button>
+            ) : (
+              /* 已选角色行（步骤二期间常驻展示，点击可换） */
+              <div className="mt-1 flex items-center gap-3 rounded-[16px] bg-white px-4 py-3 shadow-[0_2px_10px_rgba(0,0,0,0.03)] dark:bg-[#1C1E23] dark:shadow-[0_2px_10px_rgba(0,0,0,0.25)]">
+                <QqAvatar src={avatarFor(picked, 'qq')} alt={displayNameOf(picked) || picked.name} size={40} />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-[15px] font-medium leading-tight">{displayNameOf(picked) || picked.name}</p>
+                  <p className="mt-0.5 text-[11.5px] text-black/40 dark:text-white/40">已选角色 · 连接成功后自动绑定</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setRoleSheetOpen(true)}
+                  className="shrink-0 text-[12.5px] font-medium text-zinc-500 active:opacity-60 dark:text-zinc-400"
+                >
+                  换一个
+                </button>
+              </div>
+            )}
 
             {/* 步骤二 · 连接机器人（扫码连接 / 填写凭证；先选好角色才展示） */}
             {picked ? (

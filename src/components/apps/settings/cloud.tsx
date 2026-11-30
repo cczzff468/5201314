@@ -1,11 +1,11 @@
 'use client';
 
 // ClawBot 页（v2.5.6 机主令「把 ClawBot 界面美化一下，不要收缩风格了，怎么美观怎么好看
-// 怎么来，弹窗，毛玻璃胶囊毛玻璃风格」）：
-// - 去掉通道卡的 Collapsible 收缩交互——四张毛玻璃胶囊卡一页排开，状态/统计/操作全部直出；
-// - 凭证/后台配置收进「弹窗」（毛玻璃 Dialog：QQ 凭证 / 企微 5 项凭证 + 三步配置）；
+// 怎么来，弹窗，毛玻璃胶囊毛玻璃风格」；v2.5.8 删企微 + 删启动按钮/自动回复开关）：
+// - 两张毛玻璃胶囊卡一页排开（微信 / QQ），状态/操作全部直出；
+// - 凭证收进「弹窗」（毛玻璃 Dialog：QQ 凭证「保存并启动」）；
 // - 蓝色主题 + 毛玻璃层次（胶囊圆角 26px、白玻璃 0.6~0.72、backdrop-blur-2xl、内高光、
-//   蓝调弥散影）；统计条/按钮/徽标全部胶囊化（rounded-full）。
+//   蓝调弥散影）；按钮/徽标全部胶囊化（rounded-full）。
 // （v2.5.4 单页化 + 扫码接入全屏浮层内嵌接入页的形态保留。）
 
 import {
@@ -25,7 +25,6 @@ import {
   ChevronLeft,
   ChevronRight,
   ClipboardList,
-  Cloud,
   Eye,
   EyeOff,
   Loader2,
@@ -37,8 +36,6 @@ import {
 import nextDynamic from 'next/dynamic';
 
 import { Input } from '@/components/ui/input';
-
-import { Switch } from '@/components/ui/switch';
 
 import {
   AlertDialog,
@@ -88,10 +85,10 @@ import { useErrorCenter } from '@/lib/error-center';
 // v2.5.0：Supabase 部署管线已下线（机主令）；仅保留运行包本地直推（网关 402 自愈用）
 import { ensureLocalGatewayConfig } from '@/lib/ios/wx-cloud/supabase';
 
-// v2.5.0 MCP 三通道（真微信/真QQ/企微）：状态 + 启停 + 测试发送
+// v2.5.0 MCP 两通道（真微信/真QQ）：状态 + 测试发送（v2.5.8 删企微 + 删启动按钮/自动回复
+// 开关——通道常驻自动恢复，自动回复永远开着）
 import {
   fetchAllImChannels,
-  fetchWecomEgressIp,
   imChannelOp,
   imChannelSend,
   IM_CHANNELS,
@@ -100,10 +97,11 @@ import {
 } from '@/lib/ios/im-channels';
 
 // 内置 IM 网关（v7：免费·免配置——QQ 走官方 WebSocket 长连接，微信长轮询 7×24；
-// v2.5.7 机主令「不需要开关，一直开着」：ClawBot 页挂载即拉起 + 掉线自愈常驻）
+// v2.5.7 机主令「不需要开关，一直开着」：挂载即拉起 + 掉线自愈常驻）
 import {
   ensureImGatewayRunning,
   fetchImGatewayStatus,
+  type ImGatewayStatus,
 } from '@/lib/ios/wx-cloud/gateway';
 
 import {
@@ -334,19 +332,18 @@ export function AutoEnsureGatewayEffect({ dep }: { dep: boolean }) {
 }
 
 /**
- * ClawBot 页（v2.5.6 · 机主令「毛玻璃胶囊 + 弹窗，不要收缩风格，怎么美观怎么来」）：
+ * ClawBot 页（v2.5.6 毛玻璃胶囊版；v2.5.8 删企微 + 删启动按钮/自动回复开关）。
  *
- * - 四张毛玻璃胶囊卡一页直出（无折叠交互）：内置网关（本地模式：QQ 官方 WS + 微信 iLink）/
- *   微信（weixin-mcp）/ QQ（qqbot-mcp）/ 企业微信（im-wecom 自建应用）；
- * - 状态/统计/操作全部常驻可见；凭证与后台配置收进毛玻璃弹窗（QQ 凭证 / 企微 5 项凭证 +
- *   回调 URL + 可信 IP 三步）；
- * - 扫码接入（微信/QQ）仍走全屏浮层内嵌接入页（自带返回行）。
+ * - 两张毛玻璃胶囊卡一页直出（无折叠交互）：微信（weixin-mcp）/ QQ（qqbot-mcp）；
+ * - 状态徽标与接入页统一（机主令「接入QQ微信界面显示接入成功，ClawBot界面显示未接入」
+ *   根修）：徽标并入内置网关通道状态——网关微信在跑或 MCP 微信有账号 = 在线；网关 QQ
+ *   ready 或 MCP QQ 在跑 = 在线（接入页扫码连的是网关通道，两边不再各说各话）；
+ * - 通道常驻：启动按钮/自动回复开关已删（服务自动恢复 + 自动回复永远开着）；
+ * - 凭证收进弹窗（QQ：AppID/AppSecret + 保存并启动）；扫码接入走全屏浮层。
  *
- * 回复条数：真机各通道跟随网站对应会话选择的「回复条数」（v2.5.5 起推送 MCP 三通道；
- * v2.5.6 起内置网关通道也推送——四通道全覆盖；AI 主动发消息同样按档位拆条转发到真机）。
- * 回复人设：四通道共用同一份（各服务端 _shared/reply-engine 读
- * im-gateway/local-config.json），换人设一处生效。模型：聊天用「API 设置」的模型，
- * 识图优先「识图模型」（没配/不支持时主模型代看——v2.5.3）。
+ * 回复条数：真机各通道跟随网站对应会话选择的「回复条数」。回复人设：通道共用同一份
+ * （各服务端 _shared/reply-engine 读 im-gateway/local-config.json），换人设一处生效。
+ * 模型：聊天用「API 设置」的模型，识图优先「识图模型」（没配/不支持时主模型代看）。
  */
 export function ClawBoxPage({ onBack, onOpenDoc }: { onBack: () => void; onOpenDoc: () => void }) {
   /** 扫码接入浮层：null=关；'wx'/'qq'=全屏内嵌对应接入页（自带返回行） */
@@ -356,46 +353,31 @@ export function ClawBoxPage({ onBack, onOpenDoc }: { onBack: () => void; onOpenD
 
   const [toastMsg, showToast] = useLocalToast();
 
-  // v2.5.0 MCP 三通道状态（10s 轮询） ——
+  // v2.5.0 MCP 两通道状态（10s 轮询） ——
   const [chStatus, setChStatus] = useState<Record<ImChannelKind, ImChannelStatus | null>>({
     weixin: null,
     qq: null,
-    wecom: null,
   });
   const [chBusy, setChBusy] = useState<ImChannelKind | null>(null);
   /** 结果弹窗（通道操作失败：标题 + 正文 + 「知道了」） */
   const [resultDialog, setResultDialog] = useState<{ title: string; body: string } | null>(null);
-  /** v2.5.6 配置弹窗：null=关；'qq'/'wecom'=对应通道的凭证配置（毛玻璃弹窗） */
-  const [cfgOpen, setCfgOpen] = useState<null | 'qq' | 'wecom'>(null);
+  /** v2.5.6 配置弹窗：null=关；'qq'=QQ 凭证配置（毛玻璃弹窗） */
+  const [cfgOpen, setCfgOpen] = useState<null | 'qq'>(null);
 
-  // —— QQ / 企微凭证草稿（输入框；qq 通道服务端 local-qq.json / 企微 local-wecom.json 持久化） ——
+  // —— QQ 凭证草稿（输入框；qq 通道服务端 local-qq.json 持久化） ——
   const [qqAppId, setQqAppId] = useState('');
   const [qqSecret, setQqSecret] = useState('');
   const [qqShowSecret, setQqShowSecret] = useState(false);
-  // v2.5.5 企微改「自建应用」接入（机主令）：5 项凭证（企业ID/AgentId/Secret/Token/EncodingAESKey）
-  const [wecomCorpId, setWecomCorpId] = useState('');
-  const [wecomAgentId, setWecomAgentId] = useState('');
-  const [wecomSecret, setWecomSecret] = useState('');
-  const [wecomToken, setWecomToken] = useState('');
-  const [wecomAesKey, setWecomAesKey] = useState('');
-  const [wecomShowSecret, setWecomShowSecret] = useState(false);
-  /** 服务器出口 IP（填企微后台「企业可信IP」用；服务在跑时自动拉）。
-   *  v2.5.7（机主令企微不回信息的另一半根因：服务器出口 IP 会变——NAT 池，今天
-   *  123.57.40.228 明天可能 39.105.89.203，用户填了旧 IP 就 60020 发送全挂）
-   *  改为 60s 轮询刷新（出口 IP 一变弹窗里立刻是最新的，复制重填就好） */
-  const [wecomEgressIp, setWecomEgressIp] = useState<string | null>(null);
-  const wecomEgressTried = useRef(false);
   // 凭证回填标记（状态拉到已有凭证时回填一次，方便用户改）
   const credBackfilled = useRef(false);
   // —— 测试发送草稿（每通道一个） ——
   const [testDraft, setTestDraft] = useState<Record<string, string>>({});
   const [sending, setSending] = useState(false);
 
-  // v2.5.5 企微回调 URL（用户浏览器正在访问的公网地址 + 网关端口参数，企微后台「接收消息→
-  // 设置API接收」的 URL 就填它——企微服务器公网可达，保存时会来敲我们的门验 echostr）
-  const wecomCallbackUrl = typeof window !== 'undefined' ? `${window.location.origin}/api/im-wecom?XTransformPort=3140` : '';
+  // v2.5.8 内置网关状态（与接入页统一）：既有轮询里顺带存下来——徽标与接入页同源
+  const [gwStatus, setGwStatus] = useState<ImGatewayStatus | null>(null);
 
-  // 拉三通道状态 + 回填已存凭证（页面打开即拉；凭证回填一次）
+  // 拉两通道状态 + 回填已存凭证（页面打开即拉；凭证回填一次）
   useEffect(() => {
     let dead = false;
     const pull = async () => {
@@ -406,10 +388,6 @@ export function ClawBoxPage({ onBack, onOpenDoc }: { onBack: () => void; onOpenD
         credBackfilled.current = true;
         // eslint-disable-next-line react-hooks/set-state-in-effect -- 状态拉取后的一次性回填（store → 草稿）
         if (all.qq?.appId) setQqAppId(all.qq.appId);
-        // eslint-disable-next-line react-hooks/set-state-in-effect
-        if (all.wecom?.corpId) setWecomCorpId(all.wecom.corpId);
-        // eslint-disable-next-line react-hooks/set-state-in-effect
-        if (all.wecom?.agentId) setWecomAgentId(all.wecom.agentId);
       }
     };
     void pull();
@@ -420,25 +398,9 @@ export function ClawBoxPage({ onBack, onOpenDoc }: { onBack: () => void; onOpenD
     };
   }, []);
 
-  // v2.5.5 企微自建应用：服务器出口 IP 自动拉（v2.5.7 改 60s 轮询——出口 IP 会变，
-  // 旧版只拉一次：用户填了旧 IP 后发送全挂 60020，弹窗里还显示过时的 IP）
-  useEffect(() => {
-    let dead = false;
-    const pull = async () => {
-      if (!chStatus.wecom) return; // 服务没起：拉不到
-      const ip = await fetchWecomEgressIp();
-      if (!dead && ip) setWecomEgressIp(ip);
-    };
-    void pull();
-    const timer = window.setInterval(pull, 60_000);
-    return () => {
-      dead = true;
-      window.clearInterval(timer);
-    };
-  }, [chStatus.wecom]);
-
   // —— 内置网关：状态轮询 + 掉线自愈（v2.5.0 无条件轮询——本地模式不依赖部署状态；
-  // v2.5.7 机主令「内置网关不需要开关，一直开着」：卡片/开关 UI 已删，自愈逻辑保留） ——
+  // v2.5.7 机主令「内置网关不需要开关，一直开着」：卡片/开关 UI 已删，自愈逻辑保留；
+  // v2.5.8 轮询里顺带存网关状态——徽标与接入页统一） ——
   const gwLastEnsureRef = useRef(0);
   useEffect(() => {
     let dead = false;
@@ -450,6 +412,7 @@ export function ClawBoxPage({ onBack, onOpenDoc }: { onBack: () => void; onOpenD
     const tick = async () => {
       const s = await fetchImGatewayStatus();
       if (dead) return;
+      setGwStatus(s);
       if (!s?.running && Date.now() - gwLastEnsureRef.current > 60000) {
         gwLastEnsureRef.current = Date.now();
         void ensureLocalGatewayConfig().then(() => {
@@ -465,9 +428,6 @@ export function ClawBoxPage({ onBack, onOpenDoc }: { onBack: () => void; onOpenD
       window.clearTimeout(timer);
     };
   }, []);
-
-  // v2.5.7 内置网关开关随卡片一起删除（机主令「不需要开关，一直开着」）：
-  // AutoEnsureGatewayEffect 挂载即拉起 + 上方轮询掉线自愈，网关 7×24 常驻
 
   /** 通道操作统一入口（busy 防重入 + 失败弹窗 + 成功后立即刷新状态） */
   const runChannelOp = async (kind: ImChannelKind, title: string, fn: () => Promise<{ ok: boolean; msg: string }>) => {
@@ -487,23 +447,34 @@ export function ClawBoxPage({ onBack, onOpenDoc }: { onBack: () => void; onOpenD
   };
 
   /** 通道状态徽标（在线/未接入/服务未启动 + 最近错误；err 态带详情——点击弹窗看，机主令
-   *  v2.5.7「在线有异常弹出弹窗看，不需要显示在下面」） */
+   *  v2.5.7「在线有异常弹出弹窗看，不需要显示在下面」）。
+   *  v2.5.8 与接入页统一（机主令「接入页显示接入成功、ClawBot 界面显示未接入」根修）：
+   *  徽标并入内置网关通道状态——接入页扫码连的是网关通道（微信 iLink / QQ 官方 WS），
+   *  网关在跑/ready 就算在线，不再只看 MCP 通道自己的状态。 */
   const channelBadge = (kind: ImChannelKind): { tone: 'ok' | 'off' | 'err'; text: string; errDetail?: string } => {
     const st = chStatus[kind];
-    if (!st) return { tone: 'off', text: '服务未启动' };
+    const gwWxOn = Boolean(gwStatus?.running && gwStatus.wx?.running);
+    const gwQqOn = gwStatus?.qq?.state === 'ready';
+    const gwErr = kind === 'weixin' ? gwStatus?.wx?.lastError : gwStatus?.qq?.lastError;
+    if (!st) {
+      // MCP 服务未起但网关通道在线：仍算在线（接入页成功的那条路就是网关）
+      const gwOn = kind === 'weixin' ? gwWxOn : gwQqOn;
+      if (gwOn) return { tone: 'ok', text: '在线' };
+      if (gwErr) return { tone: 'err', text: '异常', errDetail: gwErr };
+      return { tone: 'off', text: '服务未启动' };
+    }
     // v2.5.2 凭证有误优先于一切（认证失败已停自动重试——重新填凭证才能恢复）
     if (st.authFailed) return { tone: 'err', text: '凭证有误', errDetail: st.lastError || 'QQ 官方返回凭证不正确' };
-    const online = kind === 'wecom' ? st.authed : kind === 'qq' ? Boolean(st.running && st.gatewayReady) : Boolean(st.running);
-    // v2.5.5 企微自建应用：凭证验真通过但企微后台回调 URL 还没配通 → 「待配回调」
-    if (kind === 'wecom' && online && !st.callbackOk) return { tone: 'err', text: '待配回调', errDetail: st.lastError || '去企微后台「接收消息 → 设置 API 接收」把回调 URL 填好并保存（点卡片里的「配置」看三步指引）' };
-    if (online && st.lastError) {
-      // v2.5.7 企微 60020 专门点名（可信 IP 没配——发送全挂的直接原因，文案直达解法）
-      if (kind === 'wecom' && st.lastError.includes('可信IP')) return { tone: 'err', text: '待配可信IP', errDetail: st.lastError };
-      return { tone: 'err', text: '在线（有异常）', errDetail: st.lastError };
-    }
-    if (online) return { tone: 'ok', text: '在线' };
-    if (st.lastError) return { tone: 'err', text: '异常', errDetail: st.lastError };
-    return { tone: 'off', text: kind === 'weixin' && !st.hasAccount ? '未接入' : '未连接' };
+    const online = kind === 'qq' ? Boolean(st.running && st.gatewayReady) : Boolean(st.running);
+    // v2.5.8 网关通道也算在线（与接入页统一）
+    const unifiedOnline = online || (kind === 'weixin' ? gwWxOn : gwQqOn);
+    const errText = st.lastError || gwErr || '';
+    if (unifiedOnline && errText) return { tone: 'err', text: '在线（有异常）', errDetail: errText };
+    if (unifiedOnline) return { tone: 'ok', text: '在线' };
+    // v2.5.8「连接中」是瞬态不是异常——灰徽标直说（不再橙灯吓人）
+    if (errText.includes('连接中')) return { tone: 'off', text: '连接中' };
+    if (errText) return { tone: 'err', text: '异常', errDetail: errText };
+    return { tone: 'off', text: kind === 'weixin' && !st.hasAccount && !gwWxOn ? '未接入' : '未连接' };
   };
 
   return (
@@ -521,7 +492,7 @@ export function ClawBoxPage({ onBack, onOpenDoc }: { onBack: () => void; onOpenD
           </span>
           <span className="min-w-0 flex-1">
             <span className="block text-[14.5px] font-semibold leading-tight text-zinc-900">使用文档</span>
-            <span className="mt-0.5 block truncate text-[11.5px] leading-tight text-zinc-500">微信 · QQ · 企业微信 三步接进去</span>
+            <span className="mt-0.5 block truncate text-[11.5px] leading-tight text-zinc-500">微信 · QQ 两步接进去</span>
           </span>
           <ChevronRight className="h-4 w-4 shrink-0 text-zinc-400" aria-hidden="true" />
         </button>
@@ -541,15 +512,14 @@ export function ClawBoxPage({ onBack, onOpenDoc }: { onBack: () => void; onOpenD
           <ChannelActions
             kind="weixin"
             status={chStatus.weixin}
-            busy={chBusy === 'weixin'}
-            onOp={runChannelOp}
             onTestText={setTestDraft}
             testDrafts={testDraft}
             sending={sending}
             setSending={setSending}
             onResult={setResultDialog}
           />
-          {!chStatus.weixin?.hasAccount && (
+          {/* v2.5.8 扫码按钮：MCP 通道没账号且网关微信也没在跑才显示（接入页已成功的不重复引导） */}
+          {!chStatus.weixin?.hasAccount && !(gwStatus?.running && gwStatus.wx?.running) && (
             <button
               type="button"
               data-testid="im-weixin-goto-device"
@@ -579,11 +549,6 @@ export function ClawBoxPage({ onBack, onOpenDoc }: { onBack: () => void; onOpenD
           <ChannelActions
             kind="qq"
             status={chStatus.qq}
-            busy={chBusy === 'qq'}
-            onOp={runChannelOp}
-            startExtra={{ appId: qqAppId, appSecret: qqSecret }}
-            startDisabled={!qqAppId.trim() || !qqSecret.trim()}
-            startHint="先填 AppID 和 AppSecret 再启动"
             onTestText={setTestDraft}
             testDrafts={testDraft}
             sending={sending}
@@ -599,36 +564,6 @@ export function ClawBoxPage({ onBack, onOpenDoc }: { onBack: () => void; onOpenD
             <QrCode className="h-3.5 w-3.5" aria-hidden="true" />
             扫码接入（内置网关 QQ 通道）
           </button>
-        </GlassChannelCard>
-
-        {/* ============ 企业微信（v2.5.5 自建应用；毛玻璃胶囊卡·直出无折叠；凭证进弹窗） ============ */}
-        <GlassChannelCard
-          testid="im-wecom-fold"
-          icon={<Cloud className="h-[18px] w-[18px]" strokeWidth={2.1} aria-hidden="true" />}
-          title="企业微信"
-          hint="企微后台建自建应用（大号微信也能聊）"
-          badge={channelBadge('wecom')}
-          onBadgeClick={() => {
-            const d = channelBadge('wecom');
-            if (d.errDetail) setResultDialog({ title: '企业微信通道异常详情', body: d.errDetail });
-          }}
-          onConfigure={() => setCfgOpen('wecom')}
-          configureDisabled={chBusy === 'wecom'}
-        >
-          <ChannelActions
-            kind="wecom"
-            status={chStatus.wecom}
-            busy={chBusy === 'wecom'}
-            onOp={runChannelOp}
-            startExtra={{ corpId: wecomCorpId, agentId: wecomAgentId, secret: wecomSecret, token: wecomToken, aesKey: wecomAesKey }}
-            startDisabled={!wecomCorpId.trim() || !wecomAgentId.trim() || !wecomSecret.trim() || !wecomToken.trim() || !wecomAesKey.trim()}
-            startHint="5 项凭证都要填（企业ID / AgentId / Secret / Token / EncodingAESKey）"
-            onTestText={setTestDraft}
-            testDrafts={testDraft}
-            sending={sending}
-            setSending={setSending}
-            onResult={setResultDialog}
-          />
         </GlassChannelCard>
       </div>
 
@@ -666,7 +601,7 @@ export function ClawBoxPage({ onBack, onOpenDoc }: { onBack: () => void; onOpenD
           <DialogHeader className="relative gap-1 px-5 pb-3 pt-5">
             <DialogTitle className="text-[16.5px] font-semibold text-zinc-900">QQ 机器人凭证</DialogTitle>
             <DialogDescription className="text-left text-[12px] leading-relaxed text-zinc-500">
-              q.qq.com 创建机器人拿 AppID / AppSecret，填好保存后回到卡片点「启动」。
+              q.qq.com 创建机器人拿 AppID / AppSecret，填好点「保存并启动」即可（7×24 自动回复常开）。
             </DialogDescription>
           </DialogHeader>
           <div className="relative space-y-3 px-5">
@@ -716,157 +651,6 @@ export function ClawBoxPage({ onBack, onOpenDoc }: { onBack: () => void; onOpenD
               className="flex h-10 items-center justify-center gap-1.5 rounded-full bg-[#1B6DEF] px-5 text-[14px] font-medium text-white shadow-[0_5px_16px_rgba(27,109,239,0.28)] transition-all active:scale-[0.97] active:bg-[#1560D6] disabled:opacity-40"
             >
               {chBusy === 'qq' ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : null}
-              保存并启动
-            </button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* v2.5.6 企微凭证弹窗（毛玻璃）：5 项凭证 + 启动 + 三步配置 */}
-      <Dialog open={cfgOpen === 'wecom'} onOpenChange={(o) => { if (!o) setCfgOpen(null); }}>
-        <DialogContent className="max-h-[86vh] w-[320px] gap-0 overflow-hidden rounded-[26px] border-white/70 bg-white/[0.88] p-0 shadow-[0_20px_60px_rgba(30,111,255,0.22)] backdrop-blur-2xl sm:w-[320px] sm:max-w-[320px]">
-          <div className="pointer-events-none absolute inset-x-8 top-0 h-14 rounded-b-[36px] bg-gradient-to-b from-[#2E7CF6]/[0.10] to-transparent" aria-hidden="true" />
-          <DialogHeader className="relative gap-1 px-5 pb-3 pt-5">
-            <DialogTitle className="text-[16.5px] font-semibold text-zinc-900">企业微信 · 自建应用</DialogTitle>
-            <DialogDescription className="text-left text-[12px] leading-relaxed text-zinc-500">
-              企微后台建自建应用，填 5 项凭证（企业ID / AgentId / Secret / Token / EncodingAESKey）。
-            </DialogDescription>
-          </DialogHeader>
-          <div className="relative max-h-[52vh] space-y-3 overflow-y-auto px-5 pb-1">
-            <div>
-              <FieldLabel>企业 ID（CorpID）</FieldLabel>
-              <Input
-                value={wecomCorpId}
-                onChange={(e) => setWecomCorpId(e.target.value)}
-                placeholder="企微后台「我的企业」页最底下"
-                className={CLOUD_INPUT_CLS}
-                data-testid="im-wecom-corpid"
-              />
-            </div>
-            <div>
-              <FieldLabel>AgentId</FieldLabel>
-              <Input
-                value={wecomAgentId}
-                onChange={(e) => setWecomAgentId(e.target.value)}
-                placeholder="应用详情页"
-                className={CLOUD_INPUT_CLS}
-                data-testid="im-wecom-agentid"
-              />
-            </div>
-            <div>
-              <FieldLabel>Secret</FieldLabel>
-              <div className="relative">
-                <Input
-                  type={wecomShowSecret ? 'text' : 'password'}
-                  value={wecomSecret}
-                  onChange={(e) => setWecomSecret(e.target.value)}
-                  placeholder="应用详情页点「查看」获取"
-                  className={CLOUD_INPUT_CLS + ' pr-10'}
-                  data-testid="im-wecom-secret"
-                />
-                <button onClick={() => setWecomShowSecret((v) => !v)} className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-400" aria-label="切换密钥可见性">
-                  {wecomShowSecret ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                </button>
-              </div>
-            </div>
-            <div>
-              <FieldLabel>Token</FieldLabel>
-              <Input
-                value={wecomToken}
-                onChange={(e) => setWecomToken(e.target.value)}
-                placeholder="应用详情页 → 接收消息 → 设置API接收 → 随机获取"
-                className={CLOUD_INPUT_CLS}
-                data-testid="im-wecom-token"
-              />
-            </div>
-            <div>
-              <FieldLabel>EncodingAESKey</FieldLabel>
-              <Input
-                value={wecomAesKey}
-                onChange={(e) => setWecomAesKey(e.target.value)}
-                placeholder="同一页点「随机获取」（43 位）"
-                className={CLOUD_INPUT_CLS}
-                data-testid="im-wecom-aeskey"
-              />
-            </div>
-
-            {/* 启动后的三步配置（回调 URL / 可信 IP / 微信插件扫码） */}
-            {(chStatus.wecom?.running || chStatus.wecom?.authed) && (
-              <div className="space-y-2.5 rounded-[18px] bg-[#1B6DEF]/[0.05] px-3.5 py-3 text-[12px] leading-relaxed text-zinc-600 ring-1 ring-[#1B6DEF]/[0.08]">
-                <div>
-                  <span className="text-zinc-500">① 企微后台「接收消息 → 设置 API 接收」URL 填：</span>
-                  <button
-                    type="button"
-                    data-testid="im-wecom-callback-copy"
-                    onClick={() => {
-                      void navigator.clipboard.writeText(wecomCallbackUrl).then(
-                        () => showToast('回调 URL 已复制'),
-                        () => showToast('复制失败，长按手动复制'),
-                      );
-                    }}
-                    className="mt-1 flex w-full items-center gap-1.5 rounded-full bg-white px-3 py-1.5 text-left text-[11.5px] text-[#1B6DEF] ring-1 ring-[#2E7CF6]/15 transition active:scale-[0.99]"
-                  >
-                    <span className="min-w-0 flex-1 truncate">{wecomCallbackUrl}</span>
-                    <ClipboardList className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  </button>
-                  <span className="text-zinc-400">Token / EncodingAESKey 与上面填的一致，填完点保存（保存成功 = 回调配通）</span>
-                </div>
-                <div>
-                  <span className="text-zinc-500">② 企微后台「企业可信 IP」填：</span>
-                  <button
-                    type="button"
-                    data-testid="im-wecom-ip-copy"
-                    onClick={() => {
-                      void navigator.clipboard.writeText(wecomEgressIp || '').then(
-                        () => showToast('IP 已复制'),
-                        () => showToast('复制失败，长按手动复制'),
-                      );
-                    }}
-                    disabled={!wecomEgressIp}
-                    className="ml-1 inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1 text-[11.5px] font-medium text-[#1B6DEF] ring-1 ring-[#2E7CF6]/15 transition active:scale-[0.97] disabled:opacity-40"
-                  >
-                    {wecomEgressIp ?? '获取中…'}
-                    <ClipboardList className="h-3.5 w-3.5" aria-hidden="true" />
-                  </button>
-                  {!wecomEgressIp && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        wecomEgressTried.current = true;
-                        void fetchWecomEgressIp().then((ip) => setWecomEgressIp(ip));
-                      }}
-                      className="ml-1 text-[11.5px] font-medium text-[#1B6DEF] underline underline-offset-2"
-                    >
-                      重新获取
-                    </button>
-                  )}
-                  <span className="mt-1 block text-[11px] leading-relaxed text-amber-600/90">
-                    ⚠ 服务器出口 IP 偶尔会变：如果发送报「不在企业可信IP」错误，重新复制这里的最新 IP 回企微后台更新一下。
-                  </span>
-                </div>
-                <div className="text-zinc-400">③ 大号微信收消息：企微后台「我的企业 → 微信插件」用大号微信扫「邀请关注」二维码</div>
-              </div>
-            )}
-          </div>
-          <DialogFooter className="flex-row items-center justify-between gap-2 border-t border-black/[0.05] px-5 py-3.5 sm:flex-row">
-            <button
-              type="button"
-              onClick={() => setCfgOpen(null)}
-              className="h-10 rounded-full px-4 text-[14px] font-medium text-zinc-500 transition active:opacity-60"
-            >
-              关闭
-            </button>
-            <button
-              type="button"
-              data-testid="im-wecom-cfg-save"
-              disabled={chBusy === 'wecom' || !wecomCorpId.trim() || !wecomAgentId.trim() || !wecomSecret.trim() || !wecomToken.trim() || !wecomAesKey.trim()}
-              onClick={() => {
-                void runChannelOp('wecom', '启动通道失败', () => imChannelOp('wecom', 'start', { corpId: wecomCorpId, agentId: wecomAgentId, secret: wecomSecret, token: wecomToken, aesKey: wecomAesKey }))
-                  .then(() => { setCfgOpen(null); });
-              }}
-              className="flex h-10 items-center justify-center gap-1.5 rounded-full bg-[#1B6DEF] px-5 text-[14px] font-medium text-white shadow-[0_5px_16px_rgba(27,109,239,0.28)] transition-all active:scale-[0.97] active:bg-[#1560D6] disabled:opacity-40"
-            >
-              {chBusy === 'wecom' ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : null}
               保存并启动
             </button>
           </DialogFooter>
@@ -1004,17 +788,15 @@ function GlassChannelCard({
   );
 }
 
-/** 通道操作区（v2.5.7）：启动/停止 + 自动回复开关 + 测试发送（↑ 键）。
+/** 通道操作区（v2.5.8）：测试发送（↑ 键）。
+ *  启动/停止按钮与自动回复开关已删（机主令「启动按钮删除」「自动回复开关删除，一直开着」）——
+ *  通道服务常驻自动恢复（keeper + 启动自恢复），自动回复永远开着；QQ 通道的启动入口在
+ *  「配置」弹窗的「保存并启动」，微信通道在扫码接入（save-token 即起轮询）。
  *  统计胶囊条已删（机主令「已回 X 条 · 收到 X 条 · 模型…那一行删除」）——异常信息改徽标
  *  点击弹窗看（channelBadge errDetail），不再铺在卡片下方。 */
 function ChannelActions({
   kind,
   status,
-  busy,
-  onOp,
-  startExtra = {},
-  startDisabled = false,
-  startHint = '',
   onTestText,
   testDrafts,
   sending,
@@ -1023,19 +805,13 @@ function ChannelActions({
 }: {
   kind: ImChannelKind;
   status: ImChannelStatus | null;
-  busy: boolean;
-  onOp: (kind: ImChannelKind, title: string, fn: () => Promise<{ ok: boolean; msg: string }>) => Promise<void>;
-  startExtra?: Record<string, unknown>;
-  startDisabled?: boolean;
-  startHint?: string;
   onTestText: React.Dispatch<React.SetStateAction<Record<string, string>>>;
   testDrafts: Record<string, string>;
   sending: boolean;
   setSending: (v: boolean) => void;
   onResult: (d: { title: string; body: string } | null) => void;
 }) {
-  const online = kind === 'wecom' ? status?.authed : kind === 'qq' ? Boolean(status?.running && status?.gatewayReady) : Boolean(status?.running);
-  const running = Boolean(status?.running);
+  const online = kind === 'qq' ? Boolean(status?.running && status?.gatewayReady) : Boolean(status?.running);
   const draft = testDrafts[kind] ?? '';
   const sendTest = async () => {
     const text = draft.trim();
@@ -1051,36 +827,7 @@ function ChannelActions({
   };
   return (
     <div className="space-y-2.5">
-      {/* 启停 + 自动回复 */}
-      <div className="flex items-center gap-2">
-        <button
-          data-testid={`im-${kind}-${running ? 'stop' : 'start'}`}
-          disabled={busy || startDisabled}
-          onClick={() =>
-            void onOp(
-              kind,
-              running ? '停止通道失败' : '启动通道失败',
-              () => (running ? imChannelOp(kind, 'stop') : imChannelOp(kind, 'start', startExtra)),
-            )
-          }
-          className={`h-9 min-w-[86px] flex-1 rounded-full text-[13px] font-medium transition-all active:scale-[0.98] disabled:opacity-40 ${
-            running
-              ? 'bg-black/[0.05] text-zinc-600 ring-1 ring-black/[0.04]'
-              : 'bg-[#1B6DEF] text-white shadow-[0_5px_16px_rgba(27,109,239,0.25)] active:bg-[#1560D6]'
-          }`}
-        >
-          {busy ? <Loader2 className="mx-auto h-4 w-4 animate-spin" /> : running ? '停止' : '启动'}
-        </button>
-        <div className="flex items-center gap-1.5">
-          <span className="text-[11px] text-zinc-400">自动回复</span>
-          <Switch
-            checked={status?.autoReply ?? true}
-            onCheckedChange={(v) => void onOp(kind, '切换自动回复失败', () => imChannelOp(kind, 'auto', { on: v }))}
-          />
-        </div>
-      </div>
-      {startDisabled && !running && <p className="text-[11px] text-amber-600">{startHint}</p>}
-      {/* 测试发送（在线才展示；v2.5.7 机主令「发送键变成 ↑」） */}
+      {/* 测试发送（MCP 通道在线才展示；v2.5.7 机主令「发送键变成 ↑」） */}
       {online && (
         <div className="flex items-center gap-2">
           <Input

@@ -1028,11 +1028,13 @@ export function wxIlinkMsgsSnapshot(): WxIlinkMsg[] {
 
 // ---------------- 云端聊天记录拉取（云端代答的真机微信对话合进手机聊天界面） ----------------
 
-/** 云端 wx-cloud/history.json 的条目（角色视角：user=真机微信上发消息的人、assistant=TA 的回复） */
+/** 云端 wx-cloud/history.json 的条目（角色视角：user=真机微信上发消息的人、assistant=TA 的回复）。
+ *  v2.5.8 img=入站图片落盘路径（/im-img/xxx，网关通道条目）——合并渲染成真图气泡。 */
 interface WxCloudHistItem {
   role?: string;
   content?: string;
   ts?: number;
+  img?: string;
 }
 
 /**
@@ -1062,6 +1064,11 @@ async function doPullWxCloudHistory(): Promise<{ ok: boolean; msg: string; added
   const login = memLogin;
   if (!login) return { ok: false, msg: '还没接入真机微信' };
   if (!login.boundContactId) return { ok: false, msg: '还没绑定角色：请先选择一个 AI 角色' };
+  // v2.5.8 删除保护（机主令「网页上删真机聊天记录删不掉」根修）：对账 sync-deleted——
+  // 登记过的同步 id 从线程里消失 = 用户删了它 → 永久跳过（服务端历史文件里的记录永远都在，
+  // 不登记的话下一轮又合并回来）
+  const delMod = await import('./sync-deleted');
+  const delThreadKey = `wxcloud:${login.boundContactId}`;
   // v21 网关本地通道优先：网关在线期间真机微信收发的每条记录都在本机文件里（核心
   // saveWxHistory 镜像落盘，与 Supabase Storage 无关）——Storage 被 402/502 限制/项目
   // 暂停期间网站微信聊天界面照常显示。网关不在线/连不上时本通道为空，走下方云端双
@@ -1071,9 +1078,11 @@ async function doPullWxCloudHistory(): Promise<{ ok: boolean; msg: string; added
     const { fetchGatewayLocalHistory } = await import('./wx-cloud/gateway');
     const gw = await fetchGatewayLocalHistory('wx');
     for (const m of gw || []) {
-      if (m && typeof m.content === 'string' && m.content.trim()) {
-        gwList.push({ role: m.role, content: m.content, ts: Number(m.ts) || Date.now() });
-      }
+      const content = m && typeof m.content === 'string' ? m.content : '';
+      const img = m && typeof (m as { img?: string }).img === 'string' ? (m as { img?: string }).img! : '';
+      if (!content.trim() && !img) continue;
+      // v2.5.8 img=入站图片落盘路径（网关核心落 public/im-img）——合并成真图气泡
+      gwList.push({ role: m.role, content, ts: Number(m.ts) || Date.now(), ...(img ? { img } : {}) });
     }
   } catch {
     /* 网关通道失败：回退云端 */
@@ -1118,36 +1127,50 @@ async function doPullWxCloudHistory(): Promise<{ ok: boolean; msg: string; added
   if (!list.length) return { ok: false, msg: cloudMsg || '云端还没有微信聊天记录（真机微信上和 TA 聊过之后才有）' };
     const cur = loadMsgs(login.boundContactId);
     const seen = new Set(cur.map((m) => m.id));
+    // v2.5.8 删除保护：对账（登记过的同步 id 消失 = 已删）→ 已删的跳过不再合并
+    const deletedIds = delMod.reconcileSyncSeen(delThreadKey, seen);
     const add: WxMsg[] = [];
     // v2.4.46 排序根修（机主令「同一秒内的多条消息保留原始顺序」）：列表顺序（网关文件/云端
     // 数组的追加序）即真实收发序——合并前先把时间戳归一成非递减（平局/回退一律 +1ms 顺位拉开），
     // 之后任何按 time 的排序都不会把先发的句子排到后面。
     let mergePrevTs = 0;
     for (const m of list) {
-      if (!m || typeof m.content !== 'string' || !m.content.trim()) continue;
+      if (!m) continue;
+      if (!m.img && (typeof m.content !== 'string' || !m.content.trim())) continue; // v2.5.8 纯图条目（无 content 有 img）也合并
       const mine = m.role === 'user'; // 云端视角：user=真机微信上发消息的人（=机主）→ 站内 me
       let ts = Number(m.ts) || Date.now();
       if (ts <= mergePrevTs) ts = mergePrevTs + 1;
       mergePrevTs = ts;
       // 确定性 id：ts+角色+内容散列——同一云端记录重复拉取不重复入列（head 截断不撞号）
       let h = 0;
-      const c = m.content.slice(0, 64);
+      const c = (m.img ? m.img + '|' : '') + String(m.content || '').slice(0, 64);
       for (let i = 0; i < c.length; i++) h = (h * 31 + c.charCodeAt(i)) >>> 0;
       const id = `wxcloud-${ts}-${mine ? 'u' : 'a'}-${h % 9973}`;
       if (seen.has(id)) continue;
+      if (deletedIds.has(id)) continue; // v2.5.8 用户删过的不再合并回来
       // v10 近似重复防护：本机实时回复开着、云端（cron/网关）也回了同一条时，主人自己那条
       // 消息会同时从两条路落线程（本机一条 + 云端拉回一条）——同角色同内容 ±150s 内已有
       // 就不重复入列（TA 的回复两边内容不同，不去重，避免误删不同回复）。
-      if (mine && cur.some((x) => x.role === 'me' && Math.abs((x.time ?? 0) - ts) < 150_000 && x.content === m.content)) continue;
+      if (mine && !m.img && cur.some((x) => x.role === 'me' && Math.abs((x.time ?? 0) - ts) < 150_000 && x.content === m.content)) continue;
       // v11 列内去重：同 id（云端同一条被双写时确定性 id 相同）只入一次——不回填 seen
       // 的话两条都会进 add，本地出现重复 key（QQ 侧同款问题的微信版）。
       seen.add(id);
-      add.push({ id, role: mine ? 'me' : 'peer', content: m.content.slice(0, 2000), time: ts });
+      // v2.5.8 带图条目 → 图片消息（kind:'image'：网页聊天界面显示真图，机主令「网页上显示
+      // 的是图片描述，不是真正的图片」根修）；desc 从 content 提取（AI 历史可见）
+      if (m.img) {
+        const dm = String(m.content || '').match(/对方发来一张图片：([^）]*)/) || String(m.content || '').match(/对方发的图片内容：([^）]*)/);
+        const desc = dm ? dm[1].trim() : '';
+        add.push({ id, role: mine ? 'me' : 'peer', content: '[图片]', time: ts, kind: 'image', img: { src: m.img, ...(desc ? { desc } : {}) } });
+      } else {
+        add.push({ id, role: mine ? 'me' : 'peer', content: String(m.content).slice(0, 2000), time: ts });
+      }
     }
     if (add.length) {
       // v2.4.46：已归一非递减，此排序仅为安全兑底（稳定排序 + 平局保序见 sortMsgsByTime）
       add.sort((a, b) => a.time - b.time);
       saveMsgs(login.boundContactId, [...cur, ...add]);
+      // v2.5.8 删除保护：登记本轮合并的 id（下一轮它们消失 = 被用户删除）
+      delMod.noteSyncSeen(delThreadKey, add.map((m) => m.id));
       // 聊天页开着时实时增量合并（与工具轮系统行同款事件）
       window.dispatchEvent(new CustomEvent('chat-stream-sysline', { detail: { sessionKey: `wx:${login.boundContactId}` } }));
     }

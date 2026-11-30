@@ -42,6 +42,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { genReplies, noteOutgoing, engineSnapshot, readChannelHistory, describeImage, setChannelReplyCount, getChannelReplyCount } from '../_shared/reply-engine';
+import { saveInboundImage } from '../_shared/im-img';
 
 const PORT = 3130;
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -321,19 +322,33 @@ function qqImageUrls(ev: QqEvent): string[] {
   return out.slice(0, 1);
 }
 
+/** v2.5.8 入站图片落盘（public/im-img）：网站聊天界面显示真图（不只显示描述）。失败返回 ''。 */
+async function qqImageSave(url: string): Promise<string> {
+  try {
+    const r = await fetch(url, { signal: AbortSignal.timeout(30_000) });
+    if (!r.ok) return '';
+    const bytes = new Uint8Array(await r.arrayBuffer());
+    return saveInboundImage(bytes) ?? '';
+  } catch {
+    return '';
+  }
+}
+
 async function handleEvent(ev: QqEvent): Promise<void> {
   const hit = eventPeer(ev);
   let text = String(ev.data?.content ?? '').trim();
   if (!hit) return;
-  // v2.5.3 入站图片识图：content 里的 markdown 图（旧形态）+ attachments（新形态）→
-  // 识图描述拼进上下文；识不出退占位（AI 知道对方发了图但看不到）
+  // v2.5.8 入站图片：① 下载落盘（public/im-img）——网站聊天界面显示真图（机主令「网页上
+  // 显示的是图片描述，不是真正的图片」根修）；② 识图描述拼进上下文（旧链路不变）。
+  let imgPath = '';
   const imgUrls = qqImageUrls(ev);
   if (imgUrls.length > 0) {
+    imgPath = await qqImageSave(imgUrls[0]);
     const desc = await describeImage({ url: imgUrls[0] });
     const imgText = desc ? `（对方发来一张图片：${desc}）` : '（对方发来一张图片，内容看不到）';
     text = text ? `${text}\n${imgText}` : imgText;
   }
-  if (!text) return;
+  if (!text && !imgPath) return;
   lastMsgAt = Date.now();
   msgCount++;
   const key = hit.peerType + ':' + hit.peerId;
@@ -343,7 +358,7 @@ async function handleEvent(ev: QqEvent): Promise<void> {
   if (processing.has(key)) return;
   processing.add(key);
   try {
-    const out = await genReplies('qq', key, text);
+    const out = await genReplies('qq', key, text, imgPath || undefined);
     if (out.ok) {
       for (const line of out.replies) {
         try {

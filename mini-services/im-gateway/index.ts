@@ -34,6 +34,8 @@ import { fileURLToPath } from 'node:url';
 import { join, dirname } from 'node:path';
 import { WX_CLOUD_CORE } from '../../src/lib/ios/wx-cloud/sources';
 import { BUILTIN_PACK_STICKERS, stickerPackCdnUrl } from '../../src/lib/ios/sticker-packs';
+// v2.5.8 入站图片落盘（真机发的图在网站聊天界面显示真图）：/im-img 端点用同一套落盘逻辑
+import { saveInboundImage } from '../_shared/im-img';
 
 // ---------------- v30 网关日志落盘 ----------------
 
@@ -620,6 +622,8 @@ function materializeCore(supaUrl: string, supaKey: string, relayUrl: string, rel
     // v21 本地历史端点：聊天历史双写（本机磁盘先落，Storage 上传收敛为轮末批量——写放大
     // 从每轮 N 次降为 1 次；网站拉取走网关本地通道，云端只是镜像）
     `var HIST_LOCAL_URL_INJECT = ${JSON.stringify('http://127.0.0.1:' + PORT)};`,
+    // v2.5.8 入站图片落盘端点（真机微信/QQ 发的图 → public/im-img/：网站聊天界面渲染真图气泡）
+    `var IMG_SAVE_URL_INJECT = ${JSON.stringify('http://127.0.0.1:' + PORT + '/im-img')};`,
     // v18：本地表情包全量注入（与站内人设清单同源；Storage 受限/旧包时真机照发真图）
     `var LOCAL_EMOTICONS_INJECT = ${JSON.stringify(buildLocalEmoticons())};`,
     // v19：QQ 富媒体 url 制——内置包 CDN URL 表（jsdelivr 直发零托管；语音/用户表情的动态字节
@@ -699,7 +703,10 @@ async function handleLocalHist(req: Request): Promise<Response> {
     const key = keyOf(m);
     if (seen.has(key)) continue;
     seen.add(key);
-    cur.push({ id: m.id, role: m.role, content: String(m.content).slice(0, 500), ts: Number(m.ts) || Date.now() });
+    // v2.5.8 img=入站图片本地路径（public/im-img）透传——网站拉取时渲染成真图气泡
+    const item: Record<string, any> = { id: m.id, role: m.role, content: String(m.content).slice(0, 500), ts: Number(m.ts) || Date.now() };
+    if (typeof m.img === 'string' && m.img) item.img = m.img;
+    cur.push(item);
     added++;
   }
   writeLocalHist(file, cur.slice(-cap));
@@ -1649,6 +1656,21 @@ Bun.serve({
     // v21 本地历史端点（核心 appendQqHistory / saveWxHistory 镜像落盘；仅本机访问）
     if (url.pathname === '/hist' && req.method === 'POST') {
       return handleLocalHist(req);
+    }
+    // v2.5.8 入站图片落盘端点（核心 saveInboundImg 调；仅本机访问）：{ b64 } → public/im-img/
+    // 返回 { ok, path }（path = /im-img/im-<sha1>.<ext>——历史条目带 img 路径，网站渲染真图）。
+    if (url.pathname === '/im-img' && req.method === 'POST') {
+      try {
+        const body = (await req.json()) as { b64?: string };
+        const b64 = typeof body.b64 === 'string' ? body.b64.replace(/^data:[^,]+,/, '') : '';
+        if (!b64) return Response.json({ ok: false, error: 'empty b64' }, { status: 400 });
+        const bytes = new Uint8Array(Buffer.from(b64, 'base64'));
+        const path = saveInboundImage(bytes);
+        if (!path) return Response.json({ ok: false, error: 'not an image or too large' }, { status: 200 });
+        return Response.json({ ok: true, path });
+      } catch (e) {
+        return Response.json({ ok: false, error: String((e as Error)?.message || e).slice(0, 80) }, { status: 400 });
+      }
     }
     // v22 本地历史兜底读（GET /hist?channel=qq|wx）：核心云端历史读失败且内存为空时
     // 回落读本机镜像文件（sources.ts v22 的 localHistFetch 调这里）；仅本机访问（不经 Caddy 对外）

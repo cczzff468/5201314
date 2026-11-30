@@ -96,8 +96,8 @@ function DocStep({
 }
 
 /**
- * ClawBot 用户使用文档（单页 · v2.5.7 蓝色毛玻璃改版）。
- * 读者：本站用户——领个 AI Key → 连微信 → 连 QQ → 连企业微信，四步接进去。
+ * ClawBot 用户使用文档（单页 · v2.5.7 蓝色毛玻璃改版；v2.5.8 删企微——只剩微信/QQ 两步）。
+ * 读者：本站用户——领个 AI Key → 连微信 → 连 QQ，三步接进去。
  * 语言口语化；每一步都放可点的东西（链接 / 按钮 / 二维码占位）；FAQ 按报错原文命名。
  */
 export function ClawBotDocPage({ onBack }: { onBack: () => void }) {
@@ -114,8 +114,8 @@ export function ClawBotDocPage({ onBack }: { onBack: () => void }) {
             <span className="text-[17px] font-bold">快速上手（3 分钟）</span>
           </div>
           <p className="relative mt-2 text-[13px] leading-relaxed text-white/90">
-            ClawBot 让 TA 住进你的聊天 App：领个 AI Key，把微信 / QQ / 企业微信接进来，
-            TA 就能 7×24 在真机上跟你聊。就四步：领 Key → 连微信 → 连 QQ → 连企微。
+            ClawBot 让 TA 住进你的聊天 App：领个 AI Key，把微信 / QQ 接进来，
+            TA 就能 7×24 在真机上跟你聊。就三步：领 Key → 连微信 → 连 QQ。
           </p>
           <p className="relative mt-1.5 text-[12px] leading-relaxed text-white/70">
             不用买服务器、不用写代码——在本站设置里点按钮就行，每一步大概一分钟。
@@ -176,30 +176,8 @@ export function ClawBotDocPage({ onBack }: { onBack: () => void }) {
             caption="开放平台 → 机器人管理里生成的加好友二维码，扫它加机器人为好友"
           />
           <p className="text-[11.5px] leading-relaxed text-zinc-400">
-            注意：这里填的是 q.qq.com 的机器人凭证，不是企业微信的企业ID / AgentId——
+            注意：这里填的是 q.qq.com 的机器人凭证，不是别家的企业 ID / AgentId——
             填错了会一直显示「连接中」或「机器人不存在」。
-          </p>
-        </DocStep>
-
-        {/* ============ 第 4 步 · 连接企业微信（自建应用） ============ */}
-        <DocStep n={4} title="连接企业微信（大号微信也能聊）">
-          <p className="text-[13px] leading-relaxed text-zinc-600">
-            用<strong className="font-semibold">微信小号</strong>去 work.weixin.qq.com 注册一个企业（名字随便起、不用认证），
-            后台「应用管理 → 自建 → 创建应用」建一个应用，然后把 5 个东西填进 ClawBot 的企业微信凭证：
-          </p>
-          <ul className="space-y-1 pl-1 text-[12.5px] leading-relaxed text-zinc-600">
-            <li>· <strong className="font-semibold">企业 ID</strong>：后台「我的企业」页最底下</li>
-            <li>· <strong className="font-semibold">AgentId</strong> / <strong className="font-semibold">Secret</strong>：应用详情页</li>
-            <li>· <strong className="font-semibold">Token</strong> / <strong className="font-semibold">EncodingAESKey</strong>：应用详情页 → 接收消息 → 设置 API 接收 → 点「随机获取」</li>
-          </ul>
-          <p className="text-[13px] leading-relaxed text-zinc-600">
-            点「保存并启动」后，把弹窗里的<strong className="font-semibold">回调 URL</strong> 和<strong className="font-semibold">可信 IP</strong>
-            抄回企微后台（URL 填在同一个「设置 API 接收」页；IP 填在「企业可信 IP」），点保存就通了。
-          </p>
-          <p className="text-[11.5px] leading-relaxed text-zinc-400">
-            提醒：可信 IP 必须和弹窗里显示的完全一致（服务器 IP 变了要重填），不然收得到消息却一条都回不出去
-            （卡片会亮「待配可信IP」，点它看详情）。想在常用大号微信里聊：企微后台「我的企业 → 微信插件」
-            用大号微信扫「邀请关注」二维码。
           </p>
         </DocStep>
 
@@ -241,9 +219,8 @@ export function ClawBotDocPage({ onBack }: { onBack: () => void }) {
 
           <CloudFold title="Q：收不到消息 / TA 不回？" testid="doc-faq-no-msg">
             <p className="text-[13px] leading-relaxed text-zinc-600">
-              三件事检查一下：① 卡片的状态灯是不是绿的（绿的才在线）；② 橙色灯（待配回调 / 待配可信IP /
-              在线（有异常））——点状态灯弹窗看具体原因，多半是企微后台的回调 URL 或可信 IP 还没配好；
-              ③ 确认消息是发给机器人本尊的——私聊它、或在群里 @它，给别人发不算。
+              三件事检查一下：① 卡片的状态灯是不是绿的（绿的才在线）；② 橙色灯（在线（有异常））——
+              点状态灯弹窗看具体原因；③ 确认消息是发给机器人本尊的——私聊它、或在群里 @它，给别人发不算。
             </p>
           </CloudFold>
 

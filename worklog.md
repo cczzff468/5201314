@@ -4268,3 +4268,29 @@ Stage Summary:
 - 网站侧不外发：用户打的字本就纯本地；「网站回复同步真机」默认翻转关闭——显式开启（localStorage '1'）才镜像 AI 回复
 - E2E 双向实证：真机→网站（微信 3 条+企微 2 条合流/QQ 2 条，数据+UI 双验证）；网站→真机（0 请求、0 历史条目）
 - 关键文件：_shared/reply-engine.ts、im-weixin-mcp/index.ts、im-qqbot-mcp/index.ts、im-wecom/index.ts、im-channels.ts、im-channel-sync.ts（新）、website-reply-sync.ts、PhoneShell.tsx、settings/cloud.tsx
+
+---
+
+Task ID: 13
+Agent: 主控 Agent（Z.ai Code）
+Task: v2.5.8 机主八项——①删企业微信功能（整链）②ClawBot 状态与接入页统一 ③真机图片→网页显示真图 ④QQ 表情包慢半拍根修 ⑤删「继续聊」硬补段 ⑥网页删真机记录删不掉根修 ⑦ClawBot 删启动按钮+自动回复开关 ⑧接入QQ页「把TA带到你的QQ上」上移 + 推送 GitHub
+
+Work Log:
+- 【①删企业微信】im-channels.ts：ImChannelKind 删 'wecom'（IM_CHANNELS/fetchAllImChannels/imChannelSend 收窄，fetchWecomEgressIp 删除，状态类型里企微字段标注兼容旧回包）；cloud.tsx：企微卡片+企微凭证弹窗+企微 5 项状态+出口 IP 轮询全部删除（ChannelActions 同步收窄）；clawbot-doc.tsx：第 4 步「连接企业微信」整卡删除（快速上手四步→三步），FAQ 企微文案改写；root-page.tsx 副标题「微信 · QQ 接入与 7×24 自动回复」；phone-tools.ts：sendImMessage/getImChannelsStatus 工具说明与通道解析去企微（「企」归默认微信）；im-channel-sync.ts 去 'wc' 合流源；im-channels-keeper.sh SERVICES 去 im-wecom:3140；mini-services/im-wecom/ 目录删除+进程杀掉（3140 已关）
+- 【②状态统一】ClawBot 徽标并入内置网关通道状态（机主令「接入QQ微信界面显示接入成功，但是ClawBot界面显示未接入」根修）：接入页扫码连的是网关通道（微信 iLink / QQ 官方 WS），旧徽标只看 MCP 通道——网关在跑/ready 即「在线」；网关状态从既有 6s 轮询顺带存入 state（零新增请求）；「去扫码接入微信」按钮在网关微信在线时不再显示；「连接中」瞬态灰徽标直说（不再橙灯「异常」吓人）
+- 【③真图根修】服务端入站图片落盘 public/im-img/（sha1 内容散列幂等命名，≤6MB，魔数嗅探）：新 _shared/im-img.ts（MCP 服务直用）+ 网关核心经新 /im-img 端点（POST base64 → saveInboundImage → /im-img/im-xxx.{jpg,png,gif,webp}）；微信 iLink describeWxImage 拆成 fetchWxImageBytes + describeWxImageBytes（字节只下载一次，识图与落盘共用）；QQ attachments 首图下载落盘；历史条目全链带 img 字段（reply-engine appendHistory img 参数 / 网关 wu-/q- 条目 / handleLocalHist 透传 / qq-history、wx-history、channel-history 接口透传）；前端三处合并点渲染 kind:'image'（微信 img.src=图 content='[图片]'；QQ content=图 src——两 App 图片消息形状不同），desc 从「对方发来一张图片：desc」提取（AI 历史可见 [图片 ID:xx]（图片内容：desc））
+- 【④表情包慢半拍根修】网关核心 QQ+WX 发送顺序重构：旧版所有文字连发完才逐张发表情图（5~8 条文字时表情图等 1.5~3s）——现在表情图按 floor((j+1)*N/(M+1)) 槽位均匀交错插进文字流（边聊边发，真人节奏），没文字位的兜底循环补发；QQ 文字段历史 ts 改用各自真实发出时刻
+- 【⑤删「继续聊」硬补段】reply-engine genReplies / sources.ts WX+QQ 三处「切分后低于下限时追加一轮 LLM 继续聊」全部删除（机主令：不要这个硬补——切分出多少条发多少条）
+- 【⑥删不掉根修】新 src/lib/ios/sync-deleted.ts：localStorage 持久化登记每线程【合并过的同步 id】（seen）+【用户删掉的 id】（deleted，CAP 600 环形裁剪）；合并前对账——登记过的 id 从线程里消失 = 用户删了它 → 永久跳过（服务端历史文件里的记录永远都在，旧版 15s 后原样合并回来）；三处合并点接入（im-channel-sync imch-/weixin-connect wxcloud-/qq-connect 网关 id），新消息不受影响照常合并
+- 【⑦ClawBot 删按钮】ChannelActions 删「启动/停止」按钮 + 「自动回复」开关（机主令「启动按钮删除」「自动回复开关删除，一直开着」）：通道服务 keeper 常驻自愈+启动自恢复（QQ 凭证弹窗「保存并启动」保留唯一启动入口；微信扫码 save-token 即起轮询）；统计条维持已删口径
+- 【⑧接入QQ页顺序】qq-app/connect.tsx：「把 TA 带到你的 QQ 上」介绍卡（q.qq.com 链接+接入指引折叠）移到「步骤一 · 选择角色」上方（机主令原文）
+- 【验证】tsc 全量 0 错误；lint 0 errors（1 条 layout 基线 warning）；三服务 bun build 通过（gateway/weixin-mcp/qqbot-mcp+reply-engine+im-img）；网关 /im-img 端点实测（1x1 PNG → /im-img/im-b2bbe763c7e1828c750d.png → Next 200 image/png）；reply-engine appendHistory img → channel-history 接口透传实测通过；网关 /hist img 透传实测通过（测试数据已清理）；Agent Browser 经 Caddy(:81) 全链路 E2E（邀请码注册→解锁→设置→ClawBot）：无企微卡/无启动停止按钮/无自动回复开关/无统计条 ✓、微信卡绿「在线」（网关统一生效）✓、QQ 卡灰「连接中」（瞬态正确显示）✓、文档页无企微步骤（三步口径）✓、接入QQ页介绍卡在步骤一上方 ✓、console/page 零 error
+- 【推送】git branch -M main + push -u origin main → github.com/cczzff468/5201314.git
+
+Stage Summary:
+- 企业微信功能整链删除（前端卡片/弹窗/文档/AI 工具 + keeper + 服务目录+进程）；ClawBot 只剩微信/QQ 两卡
+- ClawBot 徽标与接入页统一：网关通道（接入页连的那条路）在跑即「在线」——接入成功后 ClawBot 不再「未接入」
+- 真机图片三链路落盘 public/im-img + 历史带 img + 三处合并渲染成真图气泡（微信 img.src / QQ content=src），AI 仍靠 desc 看图
+- QQ/WX 表情图交错发送（不再等全部文字发完）；「继续聊」硬补段三处删除；网页删除真机记录永久生效（sync-deleted 对账登记）
+- ClawBot 启动按钮+自动回复开关删除（服务常驻+自动回复常开）；接入QQ页介绍卡上移
+- 关键文件：im-channels.ts、cloud.tsx、clawbot-doc.tsx、im-channel-sync.ts、sync-deleted.ts（新）、weixin-connect.ts、qq-connect.ts、phone-tools.ts、_shared/im-img.ts（新）、_shared/reply-engine.ts、im-weixin-mcp/index.ts、im-qqbot-mcp/index.ts、im-gateway/index.ts、wx-cloud/sources.ts、qq-app/connect.tsx、root-page.tsx、im-channels-keeper.sh

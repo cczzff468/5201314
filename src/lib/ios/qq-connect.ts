@@ -333,12 +333,14 @@ async function qqBotMe(accessToken: string): Promise<{ id?: string; username?: s
 
 // ---------------- 云端 QQ 聊天记录拉取（合并进 QQ 聊天界面） ----------------
 
-/** 云端 qq-history.json 条目（wx-cloud/sources 的 QQ Webhook/长连接处理器写入） */
+/** 网关/云端 QQ 历史条目（角色视角：me/user=真机 QQ 上发消息的人、peer=TA 的回复）。
+ *  v2.5.8 img=入站图片落盘路径（/im-img/xxx，真机发的图）——合并渲染成真图气泡。 */
 export interface QqCloudMsg {
   id: string;
   role: 'me' | 'peer';
   content: string;
   ts: number;
+  img?: string;
 }
 
 /** v12 单飞闸：手动按钮 / 接入页 / cloud-history-sync 自动轮询 / store 动作多路并发
@@ -362,6 +364,11 @@ async function doPullQqCloudHistory(): Promise<{ ok: boolean; msg: string; added
   const login = memQqBot;
   if (!login) return { ok: false, msg: '还没接入 QQ 机器人' };
   if (!login.boundContactId) return { ok: false, msg: '还没绑定角色：请先选择一个 AI 角色' };
+  // v2.5.8 删除保护（机主令「网页上删真机聊天记录删不掉」根修）：对账 sync-deleted——
+  // 登记过的同步 id 从线程里消失 = 用户删了它 → 永久跳过（服务端历史文件里的记录永远都在，
+  // 不登记的话下一轮又合并回来）
+  const delMod = await import('./sync-deleted');
+  const delThreadKey = `qqcloud:${login.boundContactId}`;
   // v21 网关本地通道优先：网关在线期间真机 QQ 收发的每条记录都在本机文件里（核心
   // appendQqHistory 逐条镜像落盘，与 Supabase Storage 无关）——Storage 被 402/502
   // 限制/项目暂停期间网站 QQ 聊天界面照常显示（「真机 QQ 上发的消息网站里看不到」的
@@ -371,12 +378,16 @@ async function doPullQqCloudHistory(): Promise<{ ok: boolean; msg: string; added
     const { fetchGatewayLocalHistory } = await import('./wx-cloud/gateway');
     const gw = await fetchGatewayLocalHistory('qq');
     for (const m of gw || []) {
-      if (!m || typeof m.id !== 'string' || !m.id || typeof m.content !== 'string' || !m.content) continue;
+      const content = m && typeof m.content === 'string' ? m.content : '';
+      const img = m && typeof (m as { img?: string }).img === 'string' ? (m as { img?: string }).img! : '';
+      if (!m || typeof m.id !== 'string' || !m.id || (!content.trim() && !img)) continue;
+      // v2.5.8 img=入站图片落盘路径（网关核心落 public/im-img）——合并成真图气泡
       gwList.push({
         id: m.id,
         role: m.role === 'user' || m.role === 'me' ? 'me' : 'peer',
-        content: m.content,
+        content,
         ts: Number(m.ts) || Date.now(),
+        ...(img ? { img } : {}),
       });
     }
   } catch {
@@ -430,7 +441,9 @@ async function doPullQqCloudHistory(): Promise<{ ok: boolean; msg: string; added
     // v12 另有单飞闸（见 pullQqCloudHistory）拦住并发合并的竞态窗口。
     const cur = loadMsgs(login.boundContactId);
     const seen = new Set(cur.map((m) => m.id));
-    const add: { id: string; role: 'me' | 'peer'; content: string; time: number }[] = [];
+    // v2.5.8 删除保护：对账（登记过的同步 id 消失 = 已删）→ 已删的跳过不再合并
+    const deletedIds = delMod.reconcileSyncSeen(delThreadKey, seen);
+    const add: { id: string; role: 'me' | 'peer'; content: string; time: number; kind?: 'image'; img?: { src?: string; desc?: string } }[] = [];
     // v2.4.46 排序根修（机主令「同一秒内的多条消息保留原始顺序」）：列表顺序（网关文件/云端
     // 数组的追加序）即真实收发序——合并前先把时间戳归一成非递减（平局/回退一律 +1ms 顺位拉开）。
     let mergePrevTs = 0;
@@ -442,19 +455,30 @@ async function doPullQqCloudHistory(): Promise<{ ok: boolean; msg: string; added
       mergePrevTs = time;
       const content = String(m.content ?? '').slice(0, 2000);
       if (seen.has(m.id)) continue;
+      if (deletedIds.has(m.id)) continue; // v2.5.8 用户删过的不再合并回来
       if (
         role === 'me' &&
+        !m.img &&
         cur.some((x) => x.role === 'me' && Math.abs((x.time ?? 0) - time) < 150_000 && x.content === content)
       ) {
         continue;
       }
       seen.add(m.id);
-      add.push({ id: m.id, role, content, time });
+      // v2.5.8 带图条目 → 图片消息（QQ App 图片消息 src 在 content；desc 提取给 AI 历史用）
+      if (m.img) {
+        const dm = content.match(/对方发来一张图片：([^）]*)/) || content.match(/对方发的图片内容：([^）]*)/);
+        const desc = dm ? dm[1].trim() : '';
+        add.push({ id: m.id, role, content: m.img, time, kind: 'image', img: { ...(desc ? { desc } : {}) } });
+      } else {
+        add.push({ id: m.id, role, content, time });
+      }
     }
     if (add.length) {
       // v2.4.46：已归一非递减，此排序仅为安全兑底（稳定排序 + 平局保序见 sortMsgsByTime）
       add.sort((a, b) => a.time - b.time);
       saveMsgs(login.boundContactId, [...cur, ...add]);
+      // v2.5.8 删除保护：登记本轮合并的 id（下一轮它们消失 = 被用户删除）
+      delMod.noteSyncSeen(delThreadKey, add.map((m) => m.id));
       window.dispatchEvent(new CustomEvent('chat-stream-sysline', { detail: { sessionKey: `qq:${login.boundContactId}` } }));
     }
     return { ok: true, msg: add.length ? `已同步 ${add.length} 条 QQ 聊天记录` : '云端暂无新记录', added: add.length };
