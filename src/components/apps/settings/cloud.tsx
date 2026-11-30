@@ -1,6 +1,8 @@
 'use client';
 
-// 消息通道页（v2.5.0 机主令：删 Supabase 接入，改 MCP 三通道——weixin-mcp / qqbot-mcp / 企微 aibot + 内置网关本地模式 + 真机接入 nextDynamic tab）。
+// ClawBot 页（v2.5.3 机主令：消息通道更名 ClawBot；界面改毛玻璃胶囊风 + 收缩选择 +
+// 提示精简——四通道（内置网关/weixin-mcp/qqbot-mcp/企微）全部收成胶囊卡，默认收起，
+// 点标题行展开；详细说明收进「使用文档」单页）。
 
 import {
   useEffect,
@@ -13,6 +15,7 @@ import type { ReactNode } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
+  BookOpen,
   Bot,
   Check,
   CheckCircle2,
@@ -354,9 +357,9 @@ export function AutoEnsureGatewayEffect({ dep }: { dep: boolean }) {
 }
 
 /**
- * 消息通道页（v2.5.0 · 机主令「删 Supabase 接入，用现成 MCP Server 接微信/企微/QQ」）：
+ * ClawBot 页（v2.5.3 · 消息通道更名 + 毛玻璃胶囊重构）：
  *
- * 通道四选一（可并存）：
+ * 通道四选一（可并存，全部收成默认收起的胶囊卡——点标题行展开）：
  * - 内置网关（本地模式）：免费·免配置——QQ 官方 WebSocket 长连接 + 微信 iLink 长轮询，
  *   配置来自本机 local-config.json（不再要求 Supabase 凭证）；
  * - 微信（weixin-mcp，:3120）：官方 ClawBot API；扫码登录在「真机接入」页签完成，
@@ -366,10 +369,11 @@ export function AutoEnsureGatewayEffect({ dep }: { dep: boolean }) {
  *   智能机器人拿 Bot ID/Secret；免公网回调、免企业认证）。
  *
  * 回复人设：四通道共用同一份谢予安（各服务端 _shared/reply-engine 读
- * im-gateway/local-config.json），换人设一处生效。
- * v24 沿革：真机接入仍是本页第二个页签（微信/QQ 胶囊切换 + 接入页内嵌）。
+ * im-gateway/local-config.json），换人设一处生效。模型：聊天用「API 设置」的模型，
+ * 识图优先「识图模型」（没配/不支持时主模型代看——v2.5.3）。
+ * 详细说明收进「使用文档」单页（onOpenDoc 进）——页面只留操作，不铺长文。
  */
-export function ClawBoxPage({ onBack }: { onBack: () => void }) {
+export function ClawBoxPage({ onBack, onOpenDoc }: { onBack: () => void; onOpenDoc: () => void }) {
   // —— v25 页签：'channels' 通道总览（默认）；'device' 真机接入（微信/QQ 内嵌）——
   const [tab, setTab] = useState<'channels' | 'device'>('channels');
   /** 真机接入页签内的平台胶囊：'wx' / 'qq'（切换即内嵌对应接入页） */
@@ -510,60 +514,56 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
   const weixinCh = gatewayStatus?.wx;
 
   return (
-    <DetailShell title="消息通道" onBack={onBack} tone={TONE_GRAY}>
-      {/* v25 页签胶囊（毛玻璃）：通道总览 / 真机接入 */}
+    <DetailShell title="ClawBot" onBack={onBack} tone={TONE_GRAY}>
+      {/* v2.5.3 顶部：页签胶囊 + 「使用文档」入口（详细说明全部收进文档单页，页面只留操作） */}
       <div className="sticky top-0 z-10 -mx-4 px-4 pb-2 pt-1" style={{ backdropFilter: 'blur(16px)' }}>
-        <div className="grid grid-cols-2 gap-1 rounded-full bg-black/[0.04] p-1">
-          {(['channels', 'device'] as const).map((t) => (
-            <button
-              key={t}
-              data-testid={`im-tab-${t}`}
-              onClick={() => setTab(t)}
-              className={`h-9 rounded-full text-[14px] font-medium transition-all active:scale-[0.97] ${
-                tab === t ? 'bg-white text-zinc-900 shadow-sm' : 'text-zinc-500'
-              }`}
-            >
-              {t === 'channels' ? '通道总览' : '真机接入'}
-            </button>
-          ))}
+        <div className="flex items-center gap-2">
+          <div className="grid flex-1 grid-cols-2 gap-1 rounded-full bg-black/[0.04] p-1">
+            {(['channels', 'device'] as const).map((t) => (
+              <button
+                key={t}
+                data-testid={`im-tab-${t}`}
+                onClick={() => setTab(t)}
+                className={`h-9 rounded-full text-[14px] font-medium transition-all active:scale-[0.97] ${
+                  tab === t ? 'bg-white text-zinc-900 shadow-sm' : 'text-zinc-500'
+                }`}
+              >
+                {t === 'channels' ? '通道总览' : '真机接入'}
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            data-testid="clawbot-doc-entry"
+            onClick={onOpenDoc}
+            aria-label="打开使用文档"
+            className="flex h-9 shrink-0 items-center gap-1 rounded-full bg-white/70 px-3 text-[13px] font-medium text-zinc-700 shadow-[0_3px_10px_rgba(17,24,39,0.06)] ring-1 ring-black/[0.05] backdrop-blur-2xl transition-all active:scale-[0.97]"
+          >
+            <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+            文档
+          </button>
         </div>
       </div>
 
       {tab === 'channels' ? (
-        <div className="space-y-4 pt-2">
-          {/* 说明卡：四通道一次讲清 */}
-          <section className={CLOUD_CARD_CLS}>
-            <div className="flex items-start gap-2.5">
-              <MessageCircle className="mt-0.5 h-4 w-4 shrink-0 text-zinc-400" />
-              <div className="min-w-0 space-y-1.5">
-                <p className="text-[13px] leading-relaxed text-zinc-500">
-                  给 TA 接入真实聊天 App：选一个或多个通道接入，TA 就在那个 App 里跟你聊。四个通道共用同一份人设与记忆（在「真机接入」里扫码绑定角色）。
-                    <span className="text-zinc-400"> Supabase 云端接入已于 v2.5.0 下线，全部改为本地免费通道。</span>
-                </p>
-                <p className="text-[12px] leading-relaxed text-zinc-500">
-                  <span className="font-medium text-zinc-700">聊天记录单向同步：</span>
-                  真机微信 / 企业微信上聊的 → 自动出现在网站的「微信」聊天界面；真机 QQ 上聊的 → 自动出现在网站的「QQ」聊天界面（约 15 秒内）。
-                  <span className="text-zinc-400">在网站上聊的只留在网站，不会发到真机微信/QQ 上。</span>
-                </p>
-              </div>
-            </div>
-          </section>
+        <div className="space-y-3 pt-2">
+          {/* v2.5.3 提示精简：原两段说明卡收成一行，详细步骤与规则进「使用文档」 */}
+          <p className="px-1 text-[12px] leading-relaxed text-zinc-500">
+            给 TA 接入真实聊天 App：选一个或多个通道接入，TA 就在那个 App 里跟你聊。真机上聊的会自动同步到网站（约 15 秒）；网站上聊的不会发到真机。
+          </p>
 
-          {/* ============ 内置网关（本地模式） ============ */}
-          <section className={CLOUD_CARD_CLS}>
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Bot className="h-4 w-4 text-zinc-400" />
-                <span className="text-[15px] font-semibold text-zinc-900">内置网关</span>
-                <span className="rounded-full bg-black/[0.05] px-2 py-0.5 text-[10px] text-zinc-500">免费 · 免配置</span>
-              </div>
+          {/* ============ 内置网关（本地模式，收缩胶囊） ============ */}
+          <ChannelCapsule
+            testid="im-gw-fold"
+            icon={<Bot className="h-4 w-4 shrink-0 text-zinc-400" aria-hidden="true" />}
+            title="内置网关"
+            hint="免费 · 免配置 · 本站在线时 TA 秒回"
+            rightSlot={
               <Switch checked={Boolean(gatewayStatus?.running)} disabled={gatewayBusy} onCheckedChange={(v) => void setGateway(v)} />
-            </div>
-            <p className="mt-1.5 text-[12px] leading-relaxed text-zinc-500">
-              本站在线时 TA 秒回：QQ 官方 WebSocket 长连接 + 微信 iLink 长轮询（本地配置模式，不依赖任何云服务）。
-            </p>
+            }
+          >
             {gatewayStatus && (
-              <div className="mt-2.5 space-y-1 rounded-xl bg-black/[0.03] p-3 text-[12px] text-zinc-500">
+              <div className="space-y-1 rounded-xl bg-black/[0.03] p-3 text-[12px] text-zinc-500">
                 <div className="flex items-center gap-1.5">
                   {gatewayStatus.running ? (
                     <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
@@ -576,22 +576,16 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
                 <div>微信循环：{gatewayStatus.running ? `已回 ${weixinCh?.replied ?? 0} 条` : '未跑'}</div>
               </div>
             )}
-          </section>
+          </ChannelCapsule>
 
-          {/* ============ 微信（weixin-mcp） ============ */}
-          <section className={CLOUD_CARD_CLS}>
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <MessageCircle className="h-4 w-4 text-emerald-500" />
-                <span className="text-[15px] font-semibold text-zinc-900">微信</span>
-                <span className="rounded-full bg-black/[0.05] px-2 py-0.5 text-[10px] text-zinc-500">weixin-mcp · 官方 ClawBot</span>
-              </div>
-              <Badge tone={channelBadge('weixin').tone}>{channelBadge('weixin').text}</Badge>
-            </div>
-            <p className="mt-1.5 text-[12px] leading-relaxed text-zinc-500">
-              用另一个微信号扫「真机接入」页签的二维码登录，登录成功后这个微信号就变成 TA——你用常用微信加 TA 好友直接聊。支持发文本/表情，收到图片视频会提示看不到。
-              <span className="text-zinc-400">真机上聊的会自动同步到网站的微信聊天界面。</span>
-            </p>
+          {/* ============ 微信（weixin-mcp，收缩胶囊） ============ */}
+          <ChannelCapsule
+            testid="im-weixin-fold"
+            icon={<MessageCircle className="h-4 w-4 shrink-0 text-emerald-500" aria-hidden="true" />}
+            title="微信"
+            hint="小号扫码登录，TA 就在微信里跟你聊"
+            badge={channelBadge('weixin')}
+          >
             <ChannelActions
               kind="weixin"
               status={chStatus.weixin}
@@ -607,28 +601,23 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
               <button
                 data-testid="im-weixin-goto-device"
                 onClick={() => setTab('device')}
-                className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-500/[0.08] py-2.5 text-[13px] font-medium text-emerald-600 active:scale-[0.98]"
+                className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-500/[0.08] py-2.5 text-[13px] font-medium text-emerald-600 active:scale-[0.98]"
               >
                 去扫码接入微信
                 <ChevronDown className="h-3.5 w-3.5 -rotate-90" />
               </button>
             )}
-          </section>
+          </ChannelCapsule>
 
-          {/* ============ QQ（qqbot-mcp） ============ */}
-          <section className={CLOUD_CARD_CLS}>
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Bot className="h-4 w-4 text-sky-500" />
-                <span className="text-[15px] font-semibold text-zinc-900">QQ</span>
-                <span className="rounded-full bg-black/[0.05] px-2 py-0.5 text-[10px] text-zinc-500">qqbot-mcp · 官方机器人</span>
-              </div>
-              <Badge tone={channelBadge('qq').tone}>{channelBadge('qq').text}</Badge>
-            </div>
-            <p className="mt-1.5 text-[12px] leading-relaxed text-zinc-500">
-              到 <span className="text-zinc-700">q.qq.com</span> 开放平台创建机器人（个人主体即可），拿到 AppID 和 AppSecret 填在下面。QQ 里搜到机器人直接私聊或在群里 @TA。
-            </p>
-            <div className="mt-2.5 space-y-2">
+          {/* ============ QQ（qqbot-mcp，收缩胶囊） ============ */}
+          <ChannelCapsule
+            testid="im-qq-fold"
+            icon={<Bot className="h-4 w-4 shrink-0 text-sky-500" aria-hidden="true" />}
+            title="QQ"
+            hint="q.qq.com 创建机器人，填 AppID / Secret"
+            badge={channelBadge('qq')}
+          >
+            <div className="space-y-2">
               <div>
                 <FieldLabel>AppID</FieldLabel>
                 <Input
@@ -670,23 +659,17 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
               setSending={setSending}
               onResult={setResultDialog}
             />
-          </section>
+          </ChannelCapsule>
 
-          {/* ============ 企业微信 ============ */}
-          <section className={CLOUD_CARD_CLS}>
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Cloud className="h-4 w-4 text-blue-500" />
-                <span className="text-[15px] font-semibold text-zinc-900">企业微信</span>
-                <span className="rounded-full bg-black/[0.05] px-2 py-0.5 text-[10px] text-zinc-500">智能机器人 · 长连接</span>
-              </div>
-              <Badge tone={channelBadge('wecom').tone}>{channelBadge('wecom').text}</Badge>
-            </div>
-            <p className="mt-1.5 text-[12px] leading-relaxed text-zinc-500">
-              企微管理后台 → 应用管理 → 创建「智能机器人」（API 模式），拿到 Bot ID 和 Secret 填在下面。免公网服务器、免企业认证，企业微信里直接跟 TA 单聊。
-              <span className="text-zinc-400">企微上聊的会自动同步到网站的微信聊天界面。</span>
-            </p>
-            <div className="mt-2.5 space-y-2">
+          {/* ============ 企业微信（收缩胶囊） ============ */}
+          <ChannelCapsule
+            testid="im-wecom-fold"
+            icon={<Cloud className="h-4 w-4 shrink-0 text-blue-500" aria-hidden="true" />}
+            title="企业微信"
+            hint="企微后台创建智能机器人，填 Bot ID / Secret"
+            badge={channelBadge('wecom')}
+          >
+            <div className="space-y-2">
               <div>
                 <FieldLabel>Bot ID</FieldLabel>
                 <Input
@@ -728,7 +711,7 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
               setSending={setSending}
               onResult={setResultDialog}
             />
-          </section>
+          </ChannelCapsule>
         </div>
       ) : (
         /* ============ 真机接入页签（v24 原样保留：微信/QQ 胶囊 + 接入页内嵌） ============ */
@@ -808,6 +791,59 @@ function Badge({ tone, children }: { tone: 'ok' | 'off' | 'err'; children: React
   return <span className={`rounded-full px-2.5 py-1 text-[11px] font-medium ${cls}`}>{children}</span>;
 }
 
+/** v2.5.3 通道胶囊卡（机主令「毛玻璃胶囊风格 + 收缩选择」）：
+ *  标题行 = 图标 + 名称 + 一行副提示 + 状态徽标 + 右侧槽（内置网关的开关）+ 展开箭头；
+ *  点标题行展开/收起，内容区只留操作（提示全部收进「使用文档」，页面不再铺长文）。 */
+function ChannelCapsule({
+  icon,
+  title,
+  hint,
+  badge,
+  rightSlot,
+  testid,
+  defaultOpen = false,
+  children,
+}: {
+  icon: ReactNode;
+  title: string;
+  hint?: string;
+  badge?: { tone: 'ok' | 'off' | 'err'; text: string };
+  rightSlot?: ReactNode;
+  testid?: string;
+  defaultOpen?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <Collapsible
+      defaultOpen={defaultOpen}
+      className="overflow-hidden rounded-[22px] bg-white/[0.62] shadow-[0_2px_8px_rgba(24,24,27,0.03),0_14px_44px_rgba(24,24,27,0.07),inset_0_1px_0_rgba(255,255,255,0.55)] ring-1 ring-white/45 backdrop-blur-2xl"
+    >
+      <div className="flex items-center gap-2 px-4 py-3">
+        <CollapsibleTrigger
+          data-testid={testid}
+          className="group flex min-w-0 flex-1 items-center gap-2.5 rounded-full text-left"
+        >
+          {icon}
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-[15px] font-semibold text-zinc-900">{title}</span>
+            {hint ? <span className="mt-0.5 block truncate text-[11.5px] leading-tight text-zinc-500">{hint}</span> : null}
+          </span>
+          {badge ? <Badge tone={badge.tone}>{badge.text}</Badge> : null}
+          <ChevronDown
+            className="h-4 w-4 shrink-0 text-zinc-400 transition-transform duration-200 group-data-[state=open]:rotate-180"
+            strokeWidth={2.2}
+            aria-hidden="true"
+          />
+        </CollapsibleTrigger>
+        {rightSlot}
+      </div>
+      <CollapsibleContent>
+        <div className="space-y-2.5 px-4 pb-4 pt-1">{children}</div>
+      </CollapsibleContent>
+    </Collapsible>
+  );
+}
+
 /** 通道操作区：启动/停止 + 自动回复开关 + 统计行 + 测试发送 */
 function ChannelActions({
   kind,
@@ -880,13 +916,14 @@ function ChannelActions({
         </div>
       </div>
       {startDisabled && !running && <p className="text-[11px] text-amber-600">{startHint}</p>}
-      {/* 统计行 */}
+      {/* 统计行（v2.5.3 加识图模型显示：大脑用 API 设置的模型，识图用识图模型） */}
       {status && (
         <div className="rounded-xl bg-black/[0.03] px-3 py-2 text-[11px] leading-relaxed text-zinc-500">
           <span>已回 {status.replied} 条 · 收到 {status.msgCount} 条</span>
           {status.engine && (
             <span className="text-zinc-400">
               {' '}· 大脑：{status.engine.llmReady ? status.engine.llmModel : '未配置 LLM'}
+              {status.engine.llmReady && status.engine.visionModel ? ` · 识图：${status.engine.visionModel}` : ''}
             </span>
           )}
           {status.contacts && status.contacts.length > 0 && (

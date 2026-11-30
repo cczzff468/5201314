@@ -241,7 +241,7 @@ export function RootPage({ onOpen }: { onOpen: (page: Page) => void }) {
   const showDisplay = match('显示与亮度') || match('壁纸') || match('通知') || match('字体');
   const showAssist = match('默认预设（内置）');
   const showAiCtrl = match('权限给予') || match('语音助手');
-  const showCloud = match('云端助手') || match('消息通道');
+  const showCloud = match('云端助手') || match('消息通道') || match('ClawBot');
   const showIconsCard = match('APP 更新') || match('添加到主屏幕');
   const showAbout = match('关于本机');
   const anyResult =
@@ -685,13 +685,13 @@ export function RootPage({ onOpen }: { onOpen: (page: Page) => void }) {
         </>
         )}
 
-        {/* 消息通道（v2.5.0 机主令：删 Supabase 接入改 MCP 三通道）：微信/QQ/企微接入
+        {/* ClawBot（v2.5.3 机主令「消息通道改名 ClawBot」）：微信/QQ/企微接入
             与内置网关（本地模式）都在这一页；存储/备份仍在文件 App › 数据管理 */}
         {showCloud && (
         <>
         <div className="mb-2 mt-6 px-8 text-[13px] text-zinc-500">云端</div>
         <div className="mx-4 divide-y divide-black/[0.05] overflow-hidden rounded-[24px] bg-white/[0.66] shadow-[0_2px_8px_rgba(24,24,27,0.03),0_14px_44px_rgba(24,24,27,0.07),inset_0_1px_0_rgba(255,255,255,0.55)] ring-1 ring-white/40 backdrop-blur-2xl">
-          {(match('云端助手') || match('消息通道')) && (
+          {(match('云端助手') || match('消息通道') || match('ClawBot')) && (
           <button
             type="button"
             data-testid="settings-cloud-entry"
@@ -700,7 +700,7 @@ export function RootPage({ onOpen }: { onOpen: (page: Page) => void }) {
           >
             <RowIcon icon={Box} tone={TONE_ORANGE} />
             <span className="min-w-0 flex-1">
-              <span className="block truncate text-[16px]">消息通道</span>
+              <span className="block truncate text-[16px]">ClawBot</span>
               <span className="mt-0.5 block truncate text-[12px] text-zinc-500">
                 微信 · QQ · 企业微信接入与 7×24 自动回复
               </span>

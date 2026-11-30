@@ -28,6 +28,7 @@ import { VoicePage } from './settings/voice';
 import { FontPage } from './settings/fonts';
 import { PromptEntriesPage } from './settings/prompts';
 import { ClawBoxPage } from './settings/cloud';
+import { ClawBotDocPage } from './settings/clawbot-doc';
 
 // 桶导出：各域子模块的具名导出（组件/类型/常量）统一从本入口对外再导出
 export * from './settings/shared';
@@ -48,6 +49,7 @@ export * from './settings/voice';
 export * from './settings/fonts';
 export * from './settings/prompts';
 export * from './settings/cloud';
+export * from './settings/clawbot-doc';
 
 // ---------------- 根组件 ----------------
 
@@ -89,7 +91,7 @@ export default function SettingsApp() {
   // 消费清空放到挂载后的 effect 里——渲染期间写 store 会触发「渲染中更新其它组件」告警。
   const [page, setPage] = useState<Page>(() => {
     const pending = useUI.getState().pendingSettingsPage;
-    if (pending && ['root', 'account', 'profile', 'theme', 'notification', 'wallpaper', 'font', 'api', 'vision', 'imggen', 'voice', 'about', 'lock', 'prompts', 'autonomy', 'voiceagent', 'appupdate', 'cloud'].includes(pending)) {
+    if (pending && ['root', 'account', 'profile', 'theme', 'notification', 'wallpaper', 'font', 'api', 'vision', 'imggen', 'voice', 'about', 'lock', 'prompts', 'autonomy', 'voiceagent', 'appupdate', 'cloud', 'userdoc'].includes(pending)) {
       return pending as Page;
     }
     return 'root';
@@ -113,7 +115,8 @@ export default function SettingsApp() {
         {page === 'notification' && <NotificationPage onBack={() => setPage('root')} />}
         {page === 'wallpaper' && <WallpaperPage onBack={() => setPage('root')} />}
         {page === 'api' && <ApiPage onBack={() => setPage('root')} />}
-        {page === 'cloud' && <ClawBoxPage onBack={() => setPage('root')} />}
+        {page === 'cloud' && <ClawBoxPage onBack={() => setPage('root')} onOpenDoc={() => setPage('userdoc')} />}
+        {page === 'userdoc' && <ClawBotDocPage onBack={() => setPage('cloud')} />}
         {page === 'vision' && <VisionPage onBack={() => setPage('root')} />}
         {page === 'imggen' && <ImageGenPage onBack={() => setPage('root')} />}
         {page === 'voice' && <VoicePage onBack={() => setPage('root')} />}

@@ -31,7 +31,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { genReplies, noteOutgoing, engineSnapshot, readChannelHistory } from '../_shared/reply-engine';
+import { genReplies, noteOutgoing, engineSnapshot, readChannelHistory, describeImage } from '../_shared/reply-engine';
 
 const PORT = 3130;
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -201,7 +201,7 @@ function isAuthFailureError(msg: string): boolean {
   return /gateway is fatal|appid invalid|appsecret|secret invalid|invalid app|100007|10014[0-9]?|unauthorized|auth.*fail/i.test(msg);
 }
 
-const AUTH_FAIL_MSG = 'QQ 凭证认证失败：AppID / AppSecret 不正确——自动重试已停止，请到 设置 → 消息通道 核对凭证后重新点「启动」';
+const AUTH_FAIL_MSG = 'QQ 凭证认证失败：AppID / AppSecret 不正确——自动重试已停止，请到 设置 → ClawBot 核对凭证后重新点「启动」';
 
 // ---------------- 事件处理 ----------------
 
@@ -211,6 +211,8 @@ interface QqEventData {
   content?: string;
   msg_id?: string;
   timestamp?: string;
+  /** v2.5.3 入站附件（官方把用户发的图/文件以 attachments 下发，url 是 QQ 服务器直链） */
+  attachments?: Array<{ content_type?: string; url?: string; image_url?: string }>;
 }
 
 interface QqEvent { seq?: number; type?: string; data?: QqEventData }
@@ -231,10 +233,29 @@ function eventPeer(ev: QqEvent): { peerType: 'c2c' | 'group'; peerId: string; ms
   return null;
 }
 
+/** v2.5.3 入站图片 URL 提取（attachments）：官方直链（临时有效）去重后取第一张（≤2MB） */
+function qqImageUrls(ev: QqEvent): string[] {
+  const out: string[] = [];
+  for (const a of ev.data?.attachments ?? []) {
+    const u = String(a?.url || a?.image_url || '');
+    if (u && /^https?:\/\//i.test(u) && !out.includes(u)) out.push(u);
+  }
+  return out.slice(0, 1);
+}
+
 async function handleEvent(ev: QqEvent): Promise<void> {
   const hit = eventPeer(ev);
-  const text = String(ev.data?.content ?? '').trim();
-  if (!hit || !text) return;
+  let text = String(ev.data?.content ?? '').trim();
+  if (!hit) return;
+  // v2.5.3 入站图片识图：content 里的 markdown 图（旧形态）+ attachments（新形态）→
+  // 识图描述拼进上下文；识不出退占位（AI 知道对方发了图但看不到）
+  const imgUrls = qqImageUrls(ev);
+  if (imgUrls.length > 0) {
+    const desc = await describeImage({ url: imgUrls[0] });
+    const imgText = desc ? `（对方发来一张图片：${desc}）` : '（对方发来一张图片，内容看不到）';
+    text = text ? `${text}\n${imgText}` : imgText;
+  }
+  if (!text) return;
   lastMsgAt = Date.now();
   msgCount++;
   const key = hit.peerType + ':' + hit.peerId;

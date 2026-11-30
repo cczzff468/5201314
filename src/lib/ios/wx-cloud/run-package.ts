@@ -157,6 +157,9 @@ export interface WxRunPackage {
   } | null;
   /** 跟随「API 设置」的聊天 API */
   llm: { baseUrl: string; apiKey: string; model: string };
+  /** 跟随「识图模型」设置的识图 API（未配置时不带——通道收到图片时尝试用主聊天模型识图，
+   *  不支持图片的模型自动退回「看不到」占位，不影响收发） */
+  vision?: { baseUrl: string; apiKey: string; model: string };
   promptTimeZone: string;
   syncedAt: number;
 }
@@ -506,6 +509,13 @@ export async function buildRunPackage(): Promise<RunPackageResult> {
     return { ok: false, msg: '云端需要你在 设置 → API 设置 里配置自己的模型 API（BaseUrl + Key）——云端用不了 App 内置模型' };
   }
 
+  // 识图模型：跟随「识图模型」设置（可选——没配也能跑，通道收到图片时改用主聊天模型试识图）
+  const vc = useSettings.getState().visionConfig;
+  const vision =
+    vc.baseUrl.trim() && vc.apiKey.trim() && vc.model.trim()
+      ? { baseUrl: vc.baseUrl.trim(), apiKey: vc.apiKey.trim(), model: vc.model.trim() }
+      : undefined;
+
   // QQ 语音条：仅 OpenAI 兼容 TTS（/audio/speech，云端能直接调）；其它 provider 不带——
   // 内置网关在线时走网关本地合成（z-ai SDK wav），不依赖用户配置
   const ttsConfig = useSettings.getState().ttsConfig;
@@ -582,6 +592,7 @@ export async function buildRunPackage(): Promise<RunPackageResult> {
     wechat,
     qq,
     llm: { baseUrl: apiConfig.baseUrl, apiKey: apiConfig.apiKey ?? '', model: apiConfig.model ?? '' },
+    ...(vision ? { vision } : {}),
     promptTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai',
     syncedAt: Date.now(),
   };

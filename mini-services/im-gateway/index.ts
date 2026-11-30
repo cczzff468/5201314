@@ -170,6 +170,41 @@ async function handleLocalVlm(req: Request): Promise<Response> {
   const src = url || b64;
   if (!src) return Response.json({ error: 'bad url' }, { status: 400 });
   if (!/^https?:\/\//i.test(src) && !/^data:image\//i.test(src)) return Response.json({ error: 'bad url' }, { status: 400 });
+  // v2.5.3 机主令「识图模型用 API 设置里的」：local-config.json 带了 vision 段（设置 → 识图模型
+  // 随运行包同步）→ 先用用户自己的识图模型（OpenAI 兼容多模态调用）；失败/没配置再退内置 z-ai VLM。
+  const vcfg = readLocalConfig()?.vision as { baseUrl?: string; apiKey?: string; model?: string } | undefined;
+  if (vcfg?.baseUrl && vcfg?.apiKey && vcfg?.model) {
+    try {
+      const r = await fetch(String(vcfg.baseUrl).replace(/\/+$/, '') + '/chat/completions', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: 'Bearer ' + vcfg.apiKey },
+        body: JSON.stringify({
+          model: vcfg.model,
+          messages: [
+            {
+              role: 'user',
+              content: [
+                { type: 'text', text: prompt },
+                { type: 'image_url', image_url: { url: src } },
+              ],
+            },
+          ],
+          max_tokens: 400,
+        }),
+        signal: AbortSignal.timeout(60_000),
+      });
+      if (r.ok) {
+        const j = (await r.json().catch(() => null)) as { choices?: Array<{ message?: { content?: string } }> } | null;
+        const desc = j?.choices?.[0]?.message?.content;
+        if (desc && String(desc).trim()) {
+          return Response.json({ desc: String(desc).trim().slice(0, 1000), via: 'vision-config' });
+        }
+      }
+      // 用户识图模型这次失败 → 继续退内置 z-ai VLM（两条路都试完再放弃）
+    } catch {
+      /* 网络抖动/超时 → 退内置 z-ai VLM */
+    }
+  }
   try {
     if (!zaiInstance) {
       const mod: any = await import('z-ai-web-dev-sdk');
@@ -1340,7 +1375,7 @@ async function startGateway(supaUrl: string, supaKey: string, ref: string, relay
     if (readLocalConfig()) {
       candidates.push('local');
     } else {
-      return { ok: false, msg: '缺少启动配置：本机没有 local-config.json 直推配置，也没填云端凭证——到 设置 → 消息通道 接入一次微信或填入 QQ/企微凭证即可' };
+      return { ok: false, msg: '缺少启动配置：本机没有 local-config.json 直推配置，也没填云端凭证——到 设置 → ClawBot 接入一次微信或填入 QQ/企微凭证即可' };
     }
   }
   let lastFail = '';

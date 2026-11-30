@@ -35,9 +35,10 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import crypto from 'node:crypto';
 import AiBot from '@wecom/aibot-node-sdk';
 import type { WsFrame } from '@wecom/aibot-node-sdk';
-import { genReplies, noteOutgoing, engineSnapshot, readHistory, readChannelHistory } from '../_shared/reply-engine';
+import { genReplies, noteOutgoing, engineSnapshot, readHistory, readChannelHistory, describeImage } from '../_shared/reply-engine';
 
 const PORT = 3140;
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -139,8 +140,9 @@ async function connect(botId: string, secret: string): Promise<{ ok: boolean; ms
         done(true, '企业微信机器人已连接');
       });
       ws.on('message.text', (frame: WsFrame) => { void handleText(frame); });
-      // 图片/语音/文件：v1 统一回文字（对方知道这条通道暂时看不了媒体）
-      ws.on('message.image', (frame: WsFrame) => { void handleMediaFallback(frame, '图片'); });
+      // v2.5.3 图片：下载 + AES-256-CBC 解密（官方 aeskey）→ 识图模型转描述（识不出退占位）
+      ws.on('message.image', (frame: WsFrame) => { void handleImage(frame); });
+      // 语音/文件：v1 统一回文字（对方知道这条通道暂时看不了媒体）
       ws.on('message.voice', (frame: WsFrame) => { void handleMediaFallback(frame, '语音'); });
       ws.on('message.file', (frame: WsFrame) => { void handleMediaFallback(frame, '文件'); });
       ws.on('event.enter_chat', () => { /* 进会话事件：不自动发欢迎语（真人不会这么干） */ });
@@ -215,6 +217,71 @@ async function handleText(frame: WsFrame): Promise<void> {
       await client?.reply(frame, { msgtype: 'text', text: { content: '（我这边还没配置好，稍后再试）' } });
     } else {
       lastError = out.error || 'LLM 失败';
+    }
+  } finally {
+    processing.delete(peer);
+  }
+}
+
+/** v2.5.3 入站图片识图：官方 image.url（5 分钟内有效）下载 → aeskey（base64，AES-256-CBC，
+ *  IV = 密钥前 16 字节）解密（与官方 SDK decryptFile 同构）→ base64 → 识图模型转描述。
+ *  识图链路（识图模型→主模型）都失败时退占位，不影响收发。 */
+async function handleImage(frame: WsFrame): Promise<void> {
+  const body = (frame.body ?? {}) as Record<string, unknown>;
+  const { peer } = framePeer(frame);
+  lastMsgAt = Date.now();
+  msgCount++;
+  if (!autoReply || wantStop || !peer) return;
+  let desc: string | null = null;
+  try {
+    const img = (body.image ?? {}) as { url?: string; aeskey?: string };
+    const url = String(img.url || '');
+    if (url && /^https?:\/\//i.test(url)) {
+      const res = await fetch(url, { signal: AbortSignal.timeout(20_000) });
+      if (res.ok) {
+        const buf = Buffer.from(await res.arrayBuffer());
+        if (buf.length > 0 && buf.length <= 8 * 1024 * 1024) {
+          let plain = buf;
+          if (img.aeskey) {
+            try {
+              // 与 SDK decryptFile 同构：base64 密钥，IV = 密钥前 16 字节；企微对末块不满 16
+              // 字节的 padding 与 Node 默认不同——先去自动 padding 手动按 PKCS#7 剥
+              const key = Buffer.from(String(img.aeskey), 'base64');
+              const iv = key.subarray(0, 16);
+              const decipher = crypto.createDecipheriv('aes-256-cbc', key, iv);
+              decipher.setAutoPadding(false);
+              const decrypted = Buffer.concat([decipher.update(buf), decipher.final()]);
+              const padLen = decrypted[decrypted.length - 1];
+              const okPad = padLen >= 1 && padLen <= 32 && padLen <= decrypted.length;
+              const cut = okPad ? decrypted.subarray(0, decrypted.length - padLen) : decrypted;
+              // 图片魔数嗅探：解密不对（密钥不匹配/非图）时退原始字节再试
+              const isImg = (b: Buffer): boolean =>
+                b.length > 12 &&
+                ((b[0] === 0xff && b[1] === 0xd8) ||
+                  (b[0] === 0x89 && b[1] === 0x50) ||
+                  (b[0] === 0x47 && b[1] === 0x49) ||
+                  (b[8] === 0x57 && b[9] === 0x45));
+              if (isImg(cut)) plain = cut;
+              else if (isImg(buf)) plain = buf;
+            } catch { /* 解密失败退原始字节（部分场景 url 直出明文） */ }
+          }
+          desc = await describeImage({ b64: 'data:image/jpeg;base64,' + plain.toString('base64') });
+        }
+      }
+    }
+  } catch {
+    desc = null;
+  }
+  if (processing.has(peer)) return;
+  processing.add(peer);
+  try {
+    const out = await genReplies('wecom', peer, desc ? `（对方发来一张图片：${desc}）` : '（对方给你发了一个图片，内容看不到）');
+    for (const line of out.ok ? out.replies : []) {
+      try {
+        await client?.reply(frame, { msgtype: 'text', text: { content: line } });
+        repliedCount++;
+      } catch { /* 忽略单条失败 */ }
+      await sleep(600 + Math.floor(Math.random() * 800));
     }
   } finally {
     processing.delete(peer);

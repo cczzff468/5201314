@@ -637,7 +637,7 @@ export function QqConnectPage({
               <div className={`${CARD_CLS} divide-y divide-black/[0.05] dark:divide-white/[0.08]`}>
                 {/* v2.5.2 本地验证：凭证真伪由本地 QQ 通道验证（Supabase 云端验证已下线） */}
                 <p className="px-4 py-3 text-[12.5px] leading-relaxed text-black/35 dark:text-white/35" data-testid="qq-bot-verify-hint">
-                  凭证真伪到 设置 → 消息通道 的 QQ 卡片点「启动」即可本地验证
+                  凭证真伪到 设置 → ClawBot 的 QQ 卡片点「启动」即可本地验证
                 </p>
 
                 {/* 更换角色：行入口 → 底部弹层（同段二网格，点选即 bindContact 生效） */}

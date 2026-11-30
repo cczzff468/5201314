@@ -33,22 +33,31 @@ export interface LlmConfig {
   model: string;
 }
 
+/** 识图模型配置（local-config.json vision 段，与运行包同步：「识图模型」设置同步而来） */
+export interface VisionLlmConfig {
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+}
+
 /** 引擎快照（各服务 GET / 时透传给前端展示） */
 export interface EngineSnapshot {
   personaReady: boolean;          // 有没有人设（local-config.json 是否可读）
   personaName: string;            // 人设联系人名（如「谢予安」）
   llmReady: boolean;              // LLM 配置是否齐
   llmModel: string;
+  visionModel: string;            // 识图模型名（没配置时空串——收图时改用主聊天模型试）
 }
 
 // ---------------- 人设/LLM 配置（60s 缓存，与 im-gateway loadConfig 同节奏） ----
 
-let cfgCache: { at: number; system: string; name: string; stickerMap: Record<string, string>; llm: LlmConfig | null } | null = null;
+let cfgCache: { at: number; system: string; name: string; stickerMap: Record<string, string>; llm: LlmConfig | null; vision: VisionLlmConfig | null } | null = null;
 const CFG_TTL_MS = 60_000;
 
 interface LocalConfigShape {
   wechat?: { persona?: { system?: string; contactName?: string; stickerMap?: Record<string, string> } };
   llm?: { baseUrl?: string; apiKey?: string; model?: string };
+  vision?: { baseUrl?: string; apiKey?: string; model?: string };
 }
 
 function loadCfg(force = false): typeof cfgCache {
@@ -57,6 +66,7 @@ function loadCfg(force = false): typeof cfgCache {
   let name = '';
   let stickerMap: Record<string, string> = {};
   let llm: LlmConfig | null = null;
+  let vision: VisionLlmConfig | null = null;
   try {
     const raw = JSON.parse(readFileSync(join(GW_DIR, 'local-config.json'), 'utf8')) as LocalConfigShape;
     system = String(raw.wechat?.persona?.system ?? '');
@@ -64,10 +74,12 @@ function loadCfg(force = false): typeof cfgCache {
     stickerMap = raw.wechat?.persona?.stickerMap ?? {};
     const l = raw.llm;
     if (l?.baseUrl && l?.apiKey && l?.model) llm = { baseUrl: l.baseUrl, apiKey: l.apiKey, model: l.model };
+    const v = raw.vision;
+    if (v?.baseUrl && v?.apiKey && v?.model) vision = { baseUrl: v.baseUrl, apiKey: v.apiKey, model: v.model };
   } catch {
     /* local-config.json 不存在/损坏 → 引擎空跑（各服务收消息只回兜底文案） */
   }
-  cfgCache = { at: Date.now(), system, name, stickerMap, llm };
+  cfgCache = { at: Date.now(), system, name, stickerMap, llm, vision };
   return cfgCache;
 }
 
@@ -79,6 +91,7 @@ export function engineSnapshot(): EngineSnapshot {
     personaName: c?.name || '未命名',
     llmReady: Boolean(c?.llm),
     llmModel: c?.llm?.model || '',
+    visionModel: c?.vision?.model || '',
   };
 }
 
@@ -171,6 +184,68 @@ export async function llmChat(messages: Array<{ role: string; content: string }>
   const text = j.choices?.[0]?.message?.content;
   if (typeof text !== 'string' || !text.trim()) throw new Error('LLM 空回复');
   return text.trim();
+}
+
+// ---------------- 识图（图片 → 文字描述） ----------------
+
+/** OpenAI 兼容多模态调用：content 数组（文本 + image_url）。cfg 带哪套配置就用哪套模型。 */
+async function visionChat(
+  cfg: { baseUrl: string; apiKey: string; model: string },
+  imgUrl: string,
+  prompt: string,
+): Promise<string> {
+  const url = cfg.baseUrl.replace(/\/+$/, '') + '/chat/completions';
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: 'Bearer ' + cfg.apiKey },
+    body: JSON.stringify({
+      model: cfg.model,
+      messages: [
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: prompt },
+            { type: 'image_url', image_url: { url: imgUrl } },
+          ],
+        },
+      ],
+      max_tokens: 400,
+    }),
+    signal: AbortSignal.timeout(60_000),
+  });
+  if (!res.ok) throw new Error(`VLM ${res.status}: ` + (await res.text()).slice(0, 160));
+  const j = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
+  const text = j.choices?.[0]?.message?.content;
+  if (typeof text !== 'string' || !text.trim()) throw new Error('VLM 空回复');
+  return text.trim();
+}
+
+const VISION_PROMPT = '用一到两句中文描述这张图片：有什么人/物/动作/场景/情绪，图里若有文字也读出来。给聊天对方看懂用，不要客套。';
+
+/**
+ * 识图（v2.5.3 机主令「API 模型用 API 设置里的模型，还有识图模型，API 模型不支持识图就用识图模型」）：
+ * - 配置了识图模型（设置 → 识图模型，随运行包同步）→ 直接用它识图（专用，稳）；
+ * - 没配置识图模型 → 用主聊天模型（API 设置里的）试识图——模型本身支持图片就能看；
+ * - 两条路都失败（主模型不支持图片/接口报错）→ 返回 null，调用方退回「看不到」占位，不影响收发。
+ * img.url：公网可直连的图片 URL（QQ 附件）；img.b64：dataURL 或裸 base64（微信/企微解密后的图）。
+ */
+export async function describeImage(img: { url?: string; b64?: string }): Promise<string | null> {
+  const c = loadCfg();
+  let src = '';
+  if (img.url && /^https?:\/\//i.test(img.url)) src = img.url;
+  else if (img.b64) src = img.b64.startsWith('data:') ? img.b64 : 'data:image/jpeg;base64,' + img.b64;
+  if (!src) return null;
+  try {
+    if (c?.vision) return (await visionChat(c.vision, src, VISION_PROMPT)).slice(0, 300);
+  } catch {
+    /* 识图模型失败 → 继续用主聊天模型试（可能是网络抖动，也可能是配置问题——两条路都试完再放弃） */
+  }
+  try {
+    if (c?.llm) return (await visionChat(c.llm, src, VISION_PROMPT)).slice(0, 300);
+  } catch {
+    /* 主模型不支持图片（多数纯文本模型收到 image_url 会 4xx）→ 退占位 */
+  }
+  return null;
 }
 
 // ---------------- 表情包标记 → 经典表情名 ----------------

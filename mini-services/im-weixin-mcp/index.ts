@@ -52,7 +52,8 @@ import {
   WeixinNetworkError,
 } from 'weixin-mcp/dist/api.js';
 import { loadContacts, updateContactsFromMsgs, type Contact } from 'weixin-mcp/dist/contacts.js';
-import { genReplies, noteOutgoing, engineSnapshot, readChannelHistory } from '../_shared/reply-engine';
+import { downloadMedia } from 'weixin-mcp/dist/cdn.js';
+import { genReplies, noteOutgoing, engineSnapshot, readChannelHistory, describeImage } from '../_shared/reply-engine';
 
 const PORT = 3120;
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -112,14 +113,34 @@ function saveAccountFile(id: string, acc: WxAccount): void {
 
 // ---------------- 消息解析（与官方 contacts.js 同构） ----------------
 
+interface IlinkImgItem {
+  url?: string;
+  aeskey?: string;
+  media?: { encrypt_query_param?: string; full_url?: string };
+  full_url?: string;
+}
+
 interface IlinkMsg {
   from_user_id?: string;
   context_token?: string;
-  item_list?: Array<{ type?: number; text_item?: { text?: string } }>;
+  item_list?: Array<{ type?: number; text_item?: { text?: string }; image_item?: IlinkImgItem }>;
 }
 
 function msgText(m: IlinkMsg): string {
   return String(m.item_list?.find((i) => i.type === 1)?.text_item?.text ?? '').trim();
+}
+
+/** 入站图片提取（item_list type 2）：优先直链 url / full_url，其次 CDN 密文
+ *  （encrypt_query_param + aeskey，官方 downloadMedia 下载并 AES 解密） */
+function msgImage(m: IlinkMsg): { url?: string; param?: string; aeskey?: string } | null {
+  const item = m.item_list?.find((i) => i.type === 2 && i.image_item);
+  const img = item?.image_item;
+  if (!img) return null;
+  const direct = String(img.url || img.full_url || img.media?.full_url || '');
+  if (direct && /^https?:\/\//i.test(direct)) return { url: direct };
+  const param = String(img.media?.encrypt_query_param || '');
+  if (param && img.aeskey) return { param, aeskey: String(img.aeskey) };
+  return null;
 }
 
 /** 媒体消息提示（对齐 im-gateway：让对方知道这条通道暂时收不了媒体内容） */
@@ -128,6 +149,21 @@ function msgMediaHint(m: IlinkMsg): string | null {
   if (hasText) return null;
   const hasOther = (m.item_list?.length ?? 0) > 0;
   return hasOther ? '（对方发了一个表情包/图片，内容看不到）' : null;
+}
+
+/** v2.5.3 入站图片识图：直链直接给识图模型；CDN 密文先 downloadMedia（下载+AES 解密）
+ *  转 base64 再识。识图链路（识图模型→主模型）都失败时回 null，退「看不到」占位。 */
+async function msgImageText(m: IlinkMsg): Promise<string | null> {
+  const img = msgImage(m);
+  if (!img) return null;
+  try {
+    if (img.url) return await describeImage({ url: img.url });
+    const buf = await downloadMedia({ encryptQueryParam: img.param!, aesKey: img.aeskey! });
+    if (!buf?.length || buf.length > 8 * 1024 * 1024) return null;
+    return await describeImage({ b64: 'data:image/jpeg;base64,' + Buffer.from(buf).toString('base64') });
+  } catch {
+    return null;
+  }
 }
 
 // ---------------- 轮询循环 ----------------
@@ -161,7 +197,7 @@ async function startLoop(): Promise<void> {
     } catch (e) {
       if (gen !== loopGen) return;
       if (e instanceof WeixinAuthError) {
-        lastError = '登录态失效（token 过期/已在别处解绑）：请到 设置 → 消息通道 重新扫码接入';
+        lastError = '登录态失效（token 过期/已在别处解绑）：请到 设置 → ClawBot 重新扫码接入';
         stopLoop('auth');
         return;
       }
@@ -175,7 +211,13 @@ async function startLoop(): Promise<void> {
 async function handleMsg(m: IlinkMsg): Promise<void> {
   const from = String(m.from_user_id ?? '');
   if (!from || from.includes('@im.bot')) return;   // 自己发的
-  const text = msgText(m) || msgMediaHint(m);
+  let text = msgText(m);
+  // v2.5.3 入站图片识图：没文字的图片消息（表情包/图）→ 识图描述进 LLM；
+  // 识不出退「看不到」占位（与旧版行为一致）
+  if (!text) {
+    const desc = await msgImageText(m);
+    text = desc ? `（对方发来一张图片：${desc}）` : msgMediaHint(m);
+  }
   if (!text) return;
   lastMsgAt = Date.now();
   msgCount++;
@@ -258,7 +300,7 @@ const server = Bun.serve({
       case 'start': {
         if (account) { void startLoop(); return Response.json({ ok: true, msg: '已恢复轮询' }, { headers: CORS }); }
         const latest = loadLatestAccount();
-        if (!latest) return Response.json({ ok: false, msg: '没有已保存的微信账号：先在 设置 → 消息通道 扫码接入' }, { headers: CORS });
+        if (!latest) return Response.json({ ok: false, msg: '没有已保存的微信账号：先在 设置 → ClawBot 扫码接入' }, { headers: CORS });
         account = latest.acc;
         accountId = latest.id;
         void startLoop();
@@ -315,7 +357,7 @@ const server = Bun.serve({
     console.log(`[im-weixin-mcp] 发现账号 ${accountId}，自动恢复轮询`);
     void startLoop();
   } else {
-    console.log('[im-weixin-mcp] 暂无账号：等待 设置 → 消息通道 扫码接入（op:save-token）');
+    console.log('[im-weixin-mcp] 暂无账号：等待 设置 → ClawBot 扫码接入（op:save-token）');
   }
 }
 

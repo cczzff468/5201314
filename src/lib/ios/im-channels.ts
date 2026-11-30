@@ -9,7 +9,7 @@
  * - wecom  :3140（im-wecom · 企微智能机器人官方 SDK WebSocket 长连接）
  *
  * 消费方：
- * - 设置 → 消息通道页（状态卡/启停/自动回复开关/测试发送）
+ * - 设置 → ClawBot 页（状态胶囊卡/启停/自动回复开关/测试发送）
  * - phone-tools 的 IM 工具（sendImMessage / getImChannelsStatus → AI 主动发消息）
  * - weixin-connect.ts 登录成功后推 token（op:save-token）
  *
@@ -48,7 +48,7 @@ export interface ImChannelStatus {
   appId?: string;               // qq
   accountId?: string;           // weixin
   contacts?: Array<{ userId?: string; key?: string; peerType?: string; lastText?: string; msgCount?: number; count?: number; name?: string }>;
-  engine?: { personaReady: boolean; personaName: string; llmReady: boolean; llmModel: string };
+  engine?: { personaReady: boolean; personaName: string; llmReady: boolean; llmModel: string; visionModel?: string };
 }
 
 export interface ImOpResult { ok: boolean; msg: string }
