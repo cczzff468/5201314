@@ -151,13 +151,20 @@ export async function register() {
   }
 
   try {
-    // 2) 拉起音乐 API 守护链（netease 3010 / qqmusic 3011 / kugou 3012）
+    // 2) 拉起 mini-service 守护链——音乐 API（netease 3010 / qqmusic 3011 / kugou 3012）
+    //    + v2.5.2 IM 全链（内置网关 3100 / weixin 3120 / qqbot 3130 / wecom 3140 / llm-proxy 3030）。
+    //    平台整点附近会重启 dev server（全进程链更换）——instrumentation 随每次重启重跑，
+    //    keeper 各带 PID 单实例守卫（幂等），IM 服务掉线后由 keeper 秒级拉回，浏览器侧
+    //    不再出现「网关启动失败(502)」（3100 无进程时 Caddy 转发落空的 502）。
     //    Railway 等容器部署跳过：entrypoint 已直接起 netease-api 进程，
     //    且本脚本硬编码沙箱路径 /home/z/my-project（RAILWAY_SERVICE_ID 由平台自动注入）
     const keeperJobs: [string, string][] = [
       ['netease-api', 'ncm-keeper.sh'],
       ['qqmusic-api', 'qq-keeper.sh'],
       ['kugou-api', 'kg-keeper.sh'],
+      ['im-gateway', 'im-keeper.sh'],
+      ['llm-proxy', 'llm-keeper.sh'],
+      ['.', 'im-channels-keeper.sh'],
     ];
     if (!process.env.RAILWAY_SERVICE_ID) {
       for (const [dir, script] of keeperJobs) {
