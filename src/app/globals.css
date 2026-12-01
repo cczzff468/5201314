@@ -1262,12 +1262,14 @@
  *   - 小尾巴 = 气泡 ::before 伪元素 20×20 圆形裁剪（clip-path），background:inherit 自动
  *     随气泡底色（含深色模式/自定义色），无独立 span、无边框三角形 */
 .ios-bub-mine {
-  background: #007AFF;
+  /* v2.4.52（机主令「iOS 主题气泡删除重建，变成信息 App 气泡那样」）：
+     信息 App 同款 iMessage 蓝——垂直微渐变光泽（顶亮底沉，iOS 17 发送气泡质感） */
+  background: linear-gradient(180deg, #3B9BFF 0%, #147AFF 52%, #0A6BF5 100%);
   color: #FFFFFF;
   letter-spacing: 0.2px;
 }
 .dark .ios-bub-mine {
-  background: #007AFF;
+  background: linear-gradient(180deg, #2C8DFF 0%, #0A6DF2 55%, #0057DB 100%);
   color: #FFFFFF;
 }
 

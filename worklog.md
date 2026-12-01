@@ -4317,3 +4317,29 @@ Stage Summary:
 - iOS/液态主题：输入区与顶栏全部透明悬浮 + 独立毛玻璃胶囊按钮（ios-glass-chip/lg-chip/lg-input），整条毛玻璃背景条在两主题全界面清零
 - iOS 主题气泡七彩化（iOS 系统色板逐条循环，尾巴随色）；「AI 替我发消息」双根修（@im.bot 回显过滤 + 主动消息补记 assistant）；表情包自定义放开（160KB/1MB/文件名取名/清单 40 条）；微信登录过期 6h 节流自动提醒
 - 关键文件：cloud.tsx、clawbot-doc.tsx、settings.tsx、wx-rescan-reminder.ts（新）、PhoneShell.tsx、bubble-style.ts、wx-app/chat-page.tsx、qq-app/chat-page.tsx、im-channel-sync.ts、weixin-connect.ts、qq-connect.ts、wx-cloud/sources.ts、wx-cloud/run-package.ts、chat-rich.ts
+
+---
+
+Task ID: 15
+Agent: 主控 Agent（Z.ai Code）
+Task: v2.4.52 机主新一轮——工具调用链路「真实数据回传大模型」五连根修 + UI 六项（iOS 主题气泡删重建为信息App风格 / 表情面板标签单排 / ClawBot 三 tab 扁平化+QQ接入内嵌 / 开屏动画可选无 / 语音API一键访问官方 / 网页聊天记录表情包真图）
+
+Work Log:
+- 【工具调用·根修一（机主令「把真实数据还给大模型」）】chat-stream-store 流式兜底代执行路径（模型把工具调用写成裸 JSON → 系统代执行后）：旧版直接写死「已经帮你XX了」——步数/联系人/文件名/音量档位从未回到大模型手里。现改为：全部代执行真实结果作为汇报素材回传 LLM 补一轮人设化汇报（带真实数据，失败如实转述）；模型失败才降级直白数据文案（同样带数据）
+- 【工具调用·根修二】phone-tools detCannedReport（确定性兜底汇报轮失败文案）同步带真实数据——「调音量」→「调音量：媒体音量已调到 70%（档位 11/15）」，绝不再说没有数据的空话；「系统代执行」回执提示同步加「真实数据原原本本说进话里 + 原因只许复述原文」
+- 【工具调用·根修三（Prompt 双严令）】新增 TOOL_RESULT_HONESTY_RULES 注入工具轮 system（wrapSystemWithSoul / wrapSystemChatNative）+ web-agent 智能体提示词 + QQ 通道 prompt 同口径：①真实数据必须说进回复；②空数据/失败必须如实说「没查到/没办成」；③原因只许复述工具原文，绝对禁止脑补「勿扰模式」「卡在几档」借口；④成功回执要人设化（结合人设/情绪/关系说话），严禁「已经帮你调好了」客服腔
+- 【工具调用·根修四（Java 音量原生）】McpClientService + NativePerceptionPlugin 的 setStreamVolume：①catch SecurityException/IllegalStateException/IllegalArgumentException 原样上报异常类名+系统消息（旧版吞错只报 "failed"）；②删掉自带的「可能被勿扰模式/音量保护限制」猜测文案（AI 脑补借口的源头就是我们自己写的猜测）；③写后回读加 300ms 等待 + 不一致重试一次（部分 ROM 异步生效，立即回读读到旧值误报失败）；device-ops.ts labSetVolume 的 rom-blocked/system-error 文案同步（只报系统回读的客观事实）
+- 【工具调用·根修五（MCP 文件工具）】listFiles/readFileContent 上 MCP 常驻通道（mcp-bridge MCP_ANDROID_TOOLS + McpClientService 工具矩阵：公共目录规范化+File 直读+MediaStore 兜底+媒体权限检查+真实文件名清单）——App 退后台 WebView 冻结时查文件照常执行，不再「桥无响应」
+- 【UI·iOS 主题气泡删重建（机主令「变成信息App气泡那样」）】v2.5.9 七彩循环（IOS_RAINBOW_COLORS/iosRainbowStyle）整体删除——wx 文本/语音泡 + QQ 文本/语音泡/正在输入泡全部回归信息 App 完美气泡语言：20px 大圆角 + 伪元素弯钩尾巴挂组内首条 + 组内角收紧；ios-bub-mine 升级 iMessage 垂直微渐变蓝（#3B9BFF→#147AFF→#0A6BF5，iOS 17 发送气泡质感）；QQ 语音泡 theme qq→im（信息 App 布局）
+- 【UI·表情面板标签单排】StickerGroupBar 分组栏 flex-wrap 换行 → no-scrollbar + overflow-x-auto 单排横向滚动（wx/qq/表情管理页三处共用组件一处改）；标签加 shrink-0
+- 【UI·ClawBot 三 tab 重设计（机主令「把微信和QQ变成两个tab，不要接入QQ界面了，接入QQ界面让他显示在ClawBot界面」）】tab 'chan'/'doc' → 'wx'/'qq'/'doc' 三 tab：微信 tab（微信通道卡+扫码按钮）、QQ tab（QQ 通道卡 + 接入QQ界面 QqConnectPage embedded 直接内嵌——原全屏浮层退役）、文档 tab；通道总览条扁平化（蓝渐变玻璃 → 白底细边框卡，徽标胶囊点击直达对应 tab）；底部毛玻璃胶囊 tab 栏三键（微信/QQ/文档）；扫码浮层只剩微信
+- 【UI·开屏动画可选】splash-theme 类型加 'none'（validateSplashTheme/store 加载归一/store setter 白名单——setter 旧版拒绝 none 是静默吞选择的隐藏 bug 一并修掉）；BootSplash theme==='none' 整层不渲染（冷启动直接进桌面）；设置弹窗四选一（+「无开屏动画」微缩场景卡）；入口行副标题「四选一 · 可选无开屏动画」
+- 【UI·语音API一键访问官方】voice.tsx 服务商区块加「一键访问 XX 官网（注册获取密钥）」按钮（MiniMax/OpenAI/Fish Audio 各自官网直达，内置语音零配置不显示）
+- 【UI·网页聊天记录表情包真图（机主令「显示表情包，不是文字」）】服务端：微信表情存档行带 img（CDN url，sentEmoUrls 平行数组）；QQ 表情存档逐条带 img（旧「一条合并文字」退役）；前端三处合并点（im-channel-sync/qq-connect/weixin-connect）：img + [表情:名字] → kind:'sticker' + stk 贴纸消息（聊天页渲染成真表情图，不再是干巴巴文字）
+- 【连带修复】device-ops.ts labLockApp resolveOne 类型回归（avatarFor 参数 slot 类型收窄）
+- 【验证】tsc 全量改动文件零错误；lint 0 errors（1 条 layout 基线 warning）；Agent Browser E2E（邀请码注册新号 → 桌面 → 设置）：①开屏动画弹窗四选项 + 选「无开屏动画」localStorage='none' + 刷新不再播开屏 ✓ ②ClawBot 三 tab（微信/QQ/文档）+ 扁平总览徽标（点击切 tab）+ QQ tab 内嵌接入QQ界面（qq-bot-page 在 DOM，「把TA带到你的QQ上/步骤一·选择角色」直接显示）✓ ③微信聊天页 iOS 主题：5 个 ios-bub 气泡 + mine 背景实测 linear-gradient(#3B9BFF→#147AFF→#0A6BF5) iMessage 渐变蓝 + 4 个弯钩尾巴 + sticker 消息渲染真图 ✓ ④表情面板分组栏 7 胶囊 sameRow=true + flexWrap=nowrap（单排不换行）✓ ⑤语音API 页切 MiniMax 显示「一键访问 MiniMax官网（注册获取密钥）」✓ ⑥dev.log 无新增错误；APK 重打（Java 两文件改动进包）
+
+Stage Summary:
+- 工具调用链路：真实结果（步数/联系人/文件名/档位）作为 role:"tool"/汇报素材回传大模型生成人设化回复；反幻觉四条铁律注入全部提示词链路；音量原生真实异常+回读重试+删猜测文案；listFiles/readFileContent 上 MCP 常驻通道
+- UI：iOS 主题气泡 = 信息 App 完美气泡语言（20px+尾巴+组角+iMessage 渐变蓝，七彩退役）；表情分组标签单排横滚；ClawBot 微信/QQ/文档三 tab 扁平化重设计（QQ 接入内嵌）；开屏动画可选「无」；语音API一键访问官方；真机表情包在网页渲染真图贴纸气泡
+- 关键文件：chat-stream-store.ts、phone-tools.ts、web-agent.ts、device-ops.ts、mcp-bridge.ts、McpClientService.java、NativePerceptionPlugin.java、bubble-style.ts、wx-app/chat-page.tsx、qq-app/chat-page.tsx、globals.css、sticker-batch.tsx、cloud.tsx、splash-theme.ts、BootSplash.tsx、store.ts、root-page.tsx、voice.tsx、wx-cloud/sources.ts、im-channel-sync.ts、qq-connect.ts、weixin-connect.ts

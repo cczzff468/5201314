@@ -117,11 +117,21 @@ interface ThreadMsg {
   role: 'me' | 'peer';
   content: string;
   time: number;
-  /** v2.5.8 图片消息：微信 img.src / QQ content=src（两个 App 的图片消息形状不同） */
-  kind?: 'image';
+  /** v2.5.8 图片消息：微信 img.src / QQ content=src（两个 App 的图片消息形状不同）；
+   *  v2.4.52 加 sticker：真机表情包存档行合并成贴纸消息（stk 形状） */
+  kind?: 'image' | 'sticker';
   img?: { src?: string; desc?: string; fromCard?: boolean; prevSrc?: string };
+  /** v2.4.52 表情包消息（机主令「网页聊天记录显示表情包，不是文字」）：真机发表情包的
+   *  历史条目（[表情:名字] + img）→ 合并成贴纸气泡（与站内发表情同款 stk 形状） */
+  stk?: { url: string; meaning?: string };
   /** v2.5.9 已读回执（机主令「没打开还显示已读」根修）：同步进来的 TA 消息带未读标记 */
   unread?: boolean;
+}
+
+/** 从 [表情:名字] /【表情:名字】标记里提取表情名（真机表情包存档行的标记形态） */
+function stickerNameFrom(content: string): string {
+  const m = content.match(/[\[【]\s*表情\s*[:：]\s*([^\]】]{0,24})\s*[\]】]/);
+  return m ? m[1].trim() : '';
 }
 
 /**
@@ -156,6 +166,14 @@ function diffInto(app: 'wx' | 'qq', cur: ThreadMsg[], items: FlatItem[]): Thread
     // 没打开会话就一直显示未读，打开看了（聊天页「看了就算已读」effect）/回话才转已读。
     // 我方（me）消息：真机上发出时多半已被回复，不带 unread（已读态）。
     if (it.img) {
+      // v2.4.52 表情包气泡（机主令「网页上的聊天记录显示表情包，不是文字」）：AI 在真机
+      // 发的表情包（存档行 [表情:名字] + img）→ 合并成贴纸消息（两端 App 的 kind:'sticker'
+      // + stk 同款形状，聊天页渲染成真表情图，不再是文字）
+      const emoName = stickerNameFrom(it.content);
+      if (emoName) {
+        add.push({ id, role: it.role, content: '', time: ts, kind: 'sticker', stk: { url: it.img, meaning: emoName }, ...(it.role === 'peer' ? { unread: true } : {}) });
+        continue;
+      }
       // v2.5.8 真图气泡：微信 App 图片消息 src 在 img.src；QQ App 图片消息 src 在 content
       if (app === 'wx') {
         add.push({ id, role: it.role, content: '[图片]', time: ts, kind: 'image', img: { src: it.img, desc: imgDescFrom(it.content) || undefined }, ...(it.role === 'peer' ? { unread: true } : {}) });

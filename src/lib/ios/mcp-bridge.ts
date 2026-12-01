@@ -52,6 +52,10 @@ export const MCP_ANDROID_TOOLS: ReadonlySet<string> = new Set([
   'getBatteryStatus',
   'getBrightness',
   'setBrightness',
+  // v2.4.52（机主令「查文件必须返回真实文件名清单，不能空」）：文件工具上 MCP 常驻通道——
+  // App 退后台 WebView 冻结时照常执行（纯 Context 文件操作，不依赖无障碍/Activity）
+  'listFiles',
+  'readFileContent',
 ]);
 
 /** MCP 工具执行结果（与 device-ops 的 DeviceOpResult 同构） */

@@ -142,7 +142,7 @@ import { useChatDisplay } from '@/lib/ios/chat-display';
 import { fetchImGatewayStatus, useGatewayTyping } from '@/lib/ios/wx-cloud/gateway';
 import { wxIlinkLoginSnapshot } from '@/lib/ios/weixin-connect';
 import { BubbleTail } from '../bubble-tail';
-import { bubbleVisual, iosChatNew, isIosTheme, isLiquidTheme, isRetroTheme, iosRainbowStyle } from '@/lib/ios/bubble-style';
+import { bubbleVisual, iosChatNew, isIosTheme, isLiquidTheme, isRetroTheme } from '@/lib/ios/bubble-style';
 import { chatContactKey, chatCssScopeSelector, scopeCss } from '@/lib/ios/custom-css';
 import { chatPlaceholder, resolveQuickKeys } from '@/lib/ios/chat-decor';
 import { ChatQuickBar, type QuickBarItem } from '../chat-quick-bar';
@@ -5305,7 +5305,9 @@ export function ChatPage({
                       hideTail={bvis.override && bvis.tail === 'none'}
                       /* v2.5.9 iOS 主题七彩（机主令「iOS 主题气泡变成 QQ 七彩那样的气泡，就是颜色
                          不一样」）：无装扮时按消息序号在 iOS 系统色板循环取色（与七彩同机制不同色板） */
-                      style={bvis.override ? bvis.style : iosAny ? iosRainbowStyle(i) : undefined}
+                      /* v2.4.52（机主令「iOS 主题气泡删除重建，变成信息 App 气泡那样」）：七彩循环已删，
+                           回归信息 App 经典两色（ios-bub-mine 蓝 / ios-bub-theirs 浅灰） */
+                      style={bvis.override ? bvis.style : undefined}
                       decorApp="wx"
                       msgIndex={i}
                     />
@@ -5456,10 +5458,10 @@ export function ChatPage({
                           'wx-bub-mine rounded-[5px] px-[14px] py-[10px] text-[16px] leading-[1.5] bg-[#95EC69] text-black dark:bg-[#3EB575] dark:text-black'
                         : 'wx-bub-theirs rounded-[5px] px-[14px] py-[10px] text-[16px] leading-[1.5] bg-white text-black dark:bg-[#1E1E1E] dark:text-white'
                     }`}
-                    /* v2.5.9 iOS 主题七彩（机主令「iOS 主题气泡变成 QQ 七彩那样的气泡，就是颜色
-                       不一样」）：无装扮时按消息序号在 iOS 系统色板循环取色（与七彩同机制不同色板）；
-                       ios-bub-tail-* 伪元素尾巴 background:inherit 自动随色 */
-                    style={bvis.override ? bvis.style : iosAny ? iosRainbowStyle(i) : undefined}
+                    /* v2.4.52（机主令「iOS 主题气泡删除重建，变成信息 App 气泡那样」）：七彩循环覆盖已删
+                       （v2.5.9 的 iOS 系统色板循环退役）——回归信息 App 经典配色：
+                       ios-bub-mine 蓝 / ios-bub-theirs 浅灰（globals.css），尾巴 background:inherit 随底色 */
+                    style={bvis.override ? bvis.style : undefined}
                   >
                     {/* 气泡小尾巴：装扮纯色/七彩 = 微信原生小三角随色（用户指定不变）；
                         QQ 弯钩在 qq.tsx；毛玻璃/液态胶囊无尾巴；无装扮 = 原生绿/白三角。

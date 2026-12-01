@@ -1161,9 +1161,17 @@ async function doPullWxCloudHistory(): Promise<{ ok: boolean; msg: string; added
       // 没打开会话就一直显示未读，打开看了（聊天页「看了就算已读」effect）/回话才转已读。
       // 我方（me）消息：真机上发出时多半已被回复，不带 unread（已读态）。
       if (m.img) {
-        const dm = String(m.content || '').match(/对方发来一张图片：([^）]*)/) || String(m.content || '').match(/对方发的图片内容：([^）]*)/);
-        const desc = dm ? dm[1].trim() : '';
-        add.push({ id, role: mine ? 'me' : 'peer', content: '[图片]', time: ts, kind: 'image', img: { src: m.img, ...(desc ? { desc } : {}) }, ...(mine ? {} : { unread: true }) });
+        // v2.4.52 表情包气泡（机主令「网页上的聊天记录显示表情包，不是文字」）：AI 在真机
+        // 发的表情包（存档行 [表情:名字] + img）→ 合并成贴纸消息（kind:'sticker' + stk，
+        // 聊天页渲染成真表情图，不再是文字）
+        const emoName = String(m.content || '').match(/[\[【]\s*表情\s*[:：]\s*([^\]】]{0,24})\s*[\]】]/)?.[1]?.trim() ?? '';
+        if (emoName) {
+          add.push({ id, role: mine ? 'me' : 'peer', content: '', time: ts, kind: 'sticker', stk: { url: m.img, meaning: emoName }, ...(mine ? {} : { unread: true }) });
+        } else {
+          const dm = String(m.content || '').match(/对方发来一张图片：([^）]*)/) || String(m.content || '').match(/对方发的图片内容：([^）]*)/);
+          const desc = dm ? dm[1].trim() : '';
+          add.push({ id, role: mine ? 'me' : 'peer', content: '[图片]', time: ts, kind: 'image', img: { src: m.img, ...(desc ? { desc } : {}) }, ...(mine ? {} : { unread: true }) });
+        }
       } else {
         add.push({ id, role: mine ? 'me' : 'peer', content: String(m.content).slice(0, 2000), time: ts, ...(mine ? {} : { unread: true }) });
       }

@@ -732,7 +732,7 @@ export function RootPage({ onOpen }: { onOpen: (page: Page) => void }) {
             <span className="min-w-0 flex-1">
               <span className="block truncate text-[16px]">开屏动画</span>
               <span className="mt-0.5 block truncate text-[11.5px] text-zinc-500">
-                三款主题 · 选择后立即播放预览
+                四选一 · 可选无开屏动画
               </span>
             </span>
             <span className="shrink-0 text-[13px] text-zinc-500">{splashThemeName(splashTheme)}</span>
@@ -1046,9 +1046,10 @@ function BatteryModeDialog({
 }
 
 /** 开屏动画主题中文名（入口行右侧 value 展示；第三十四轮：moon 重做为雨落成诗；
- *  第三十六轮：chat 星空化改名「星空对话」；第三十九轮：机主删除星空对话——三选一） */
+ *  第三十六轮：chat 星空化改名「星空对话」；第三十九轮：机主删除星空对话；
+ *  v2.4.52：新增 none——机主令「开屏动画让他可以选择没有开屏动画」） */
 function splashThemeName(t: CoveSplashTheme): string {
-  return t === 'star' ? '星空月夜' : t === 'mist' ? '雾中远山' : '雨落成诗';
+  return t === 'star' ? '星空月夜' : t === 'mist' ? '雾中远山' : t === 'none' ? '无开屏动画' : '雨落成诗';
 }
 
 /** 三主题微缩场景底（弹窗预览卡背景——CSS 渐变近似还原各主题第一眼观感；第三十九轮删 chat） */
@@ -1073,6 +1074,13 @@ const SPLASH_THEME_PREVIEW: Record<
     fg: '#FBFCFE',
     accent: 'radial-gradient(circle at 34% 28%, rgba(255,255,255,0.9) 0%, rgba(255,255,255,0.28) 48%, rgba(105,122,142,0.16) 100%)',
     desc: '雨丝 · 水珠 · 诗行',
+  },
+  // v2.4.52（机主令「开屏动画让他可以选择没有开屏动画」）：none = 冷启动不开屏直接进桌面
+  none: {
+    bg: 'linear-gradient(168deg, #F4F4F5 0%, #E9E9EB 100%)',
+    fg: '#3F3F46',
+    accent: '#A1A1AA',
+    desc: '不开屏 · 直接进入',
   },
 };
 
@@ -1103,7 +1111,7 @@ function SplashThemeDialog({
     };
   }, [onClose]);
 
-  const options: CoveSplashTheme[] = ['star', 'mist', 'moon'];
+  const options: CoveSplashTheme[] = ['star', 'mist', 'moon', 'none'];
 
   return createPortal(
     <>
@@ -1156,7 +1164,27 @@ function SplashThemeDialog({
                       style={{ background: pv.bg }}
                       aria-hidden="true"
                     >
-                      {t === 'mist' ? (
+                      {t === 'none' ? (
+                        // 无开屏动画：浅灰底 + 中间一道直入箭头（表示直接进入桌面）
+                        <>
+                          <span
+                            className="absolute left-1/2 top-1/2 block h-[26px] w-[2px] -translate-x-1/2 -translate-y-[62%] rounded-full"
+                            style={{ background: '#A1A1AA' }}
+                          />
+                          <span
+                            className="absolute left-1/2 top-1/2 block -translate-x-1/2 -translate-y-[10%] text-[13px] font-semibold leading-none"
+                            style={{ color: '#71717A' }}
+                          >
+                            ▶
+                          </span>
+                          <span
+                            className="absolute left-[22%] bottom-[18%] block text-[8.5px] leading-none"
+                            style={{ color: '#71717A' }}
+                          >
+                            cove
+                          </span>
+                        </>
+                      ) : t === 'mist' ? (
                         // 远山：山形渐变块
                         <span
                           className="absolute inset-x-[10%] bottom-0 block h-[38%]"

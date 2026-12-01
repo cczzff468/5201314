@@ -13,6 +13,7 @@ import {
   AudioLines,
   Check,
   CheckCircle2,
+  ExternalLink,
   Eye,
   EyeOff,
   Loader2,
@@ -500,6 +501,26 @@ export function VoicePage({ onBack }: { onBack: () => void }) {
               Fish Audio
             </button>
           </div>
+          {/* v2.4.52（机主令「内置API那里添加一个一键访问官方功能」）：当前选中服务商的
+              官网直达按钮——一键跳官方注册/拿密钥；内置语音零配置不需要 */}
+          {!isBuiltin && (
+            <button
+              type="button"
+              data-testid="tts-provider-official"
+              onClick={() => {
+                const url = isMinimax
+                  ? 'https://platform.minimaxi.com'
+                  : isTtsOpenai
+                    ? 'https://platform.openai.com'
+                    : 'https://fish.audio';
+                window.open(url, '_blank', 'noopener');
+              }}
+              className="mt-2 flex items-center gap-1 rounded-full bg-[#007AFF]/[0.08] px-3 py-1.5 text-[12px] font-medium text-[#007AFF] ring-1 ring-[#007AFF]/15 transition-all active:scale-[0.97] active:bg-[#007AFF]/[0.12]"
+            >
+              <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+              一键访问{isMinimax ? ' MiniMax' : isTtsOpenai ? ' OpenAI' : ' Fish Audio'}官网（注册获取密钥）
+            </button>
+          )}
         </section>
 
         {/* 内置语音：免费零配置，男女声线网格 + 逐个试听（提示精简：一行说明 + 不支持时一行警告） */}

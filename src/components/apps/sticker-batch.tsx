@@ -443,7 +443,9 @@ export function StickerGroupBar({
           </button>
         </div>
       ) : (
-        <div className="flex flex-wrap items-center gap-1.5">
+        // v2.4.52（机主令「标签排成一排，不要换行」）：flex-wrap 换行改为单排
+        // 横向滚动（no-scrollbar 隐藏滚动条，真机表情面板同款行为）
+        <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto">
           {orderedGroups(groups).map((g) => {
             const on = g.id === activeId;
             const builtin = g.id === BUILTIN_STICKER_GROUP_ID;
@@ -455,7 +457,7 @@ export function StickerGroupBar({
                 title={builtin ? g.name : undefined}
                 data-testid={`${t('pill')}-${g.id === DEFAULT_STICKER_GROUP_ID ? 'my' : g.id}`}
                 onClick={() => onSelect(g.id)}
-                className={`h-7 whitespace-nowrap rounded-full border backdrop-blur-md transition-colors active:opacity-80 ${
+                className={`h-7 shrink-0 whitespace-nowrap rounded-full border backdrop-blur-md transition-colors active:opacity-80 ${
                   builtin ? 'flex w-9 items-center justify-center px-0' : 'px-3 text-[12.5px]'
                 } ${
                   on

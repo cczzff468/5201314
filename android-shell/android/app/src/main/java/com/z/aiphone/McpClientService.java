@@ -380,6 +380,14 @@ public class McpClientService extends Service {
             tools.put(tool("setBrightness",
                     "调节机主真机屏幕亮度（1-100 百分比）",
                     prop("percent", "目标亮度百分比 1-100")));
+            // v2.4.52（机主令「查文件必须返回真实文件名清单，不能空」）：文件工具上 MCP 常驻通道
+            // ——App 退后台 WebView 冻结时查文件照常执行（File+MediaStore 双源真实清单）
+            tools.put(tool("listFiles",
+                    "列出机主真机公共目录里的文件（Download/DCIM/Pictures/Music/Movies/Documents；返回真实文件名清单）",
+                    prop("path", "目录名（默认 Download；支持中文别名：下载/相册/图片/音乐/电影/视频/文档）")));
+            tools.put(tool("readFileContent",
+                    "读机主真机公共目录里的文本文件内容（≤256KB，二进制拒读）",
+                    prop("path", "完整文件路径（如 Download/笔记.txt；不确定文件名先 listFiles 看目录）")));
             return tools;
         }
 
@@ -420,7 +428,9 @@ public class McpClientService extends Service {
                 if ("getBatteryStatus".equals(name)) return getBatteryStatus(ctx);
                 if ("getBrightness".equals(name)) return getBrightness(ctx);
                 if ("setBrightness".equals(name)) return setBrightness(ctx, args);
-                return fail("未知工具：" + name + "（MCP 常驻通道当前支持：查联系人/查步数/查调音量/查电量/查调亮度）");
+                if ("listFiles".equals(name)) return listFiles(ctx, args);
+                if ("readFileContent".equals(name)) return readFileContent(ctx, args);
+                return fail("未知工具：" + name + "（MCP 常驻通道当前支持：查联系人/查步数/查调音量/查电量/查调亮度/列文件/读文件）");
             } catch (Throwable t) {
                 return fail("执行异常：" + (t.getMessage() == null ? "unknown" : t.getMessage()));
             }
@@ -625,11 +635,37 @@ public class McpClientService extends Service {
             int stream = streamOfName(streamName);
             int max = am.getStreamMaxVolume(stream);
             int vol = Math.max(0, Math.min(max, Math.round(pct / 100f * max)));
-            am.setStreamVolume(stream, vol, 0);
-            int actual = am.getStreamVolume(stream); // 写后回读验证：不谎报成功
+            // v2.4.52（机主令：真实异常原样上报，绝不吞错、绝不猜原因）：
+            // setStreamVolume 系统异常（SecurityException/IllegalStateException 等）原样抛出类名与
+            // 系统消息——AI 只许复述这里的原文，禁止自己编造任何理由。
+            try {
+                am.setStreamVolume(stream, vol, 0);
+            } catch (SecurityException | IllegalStateException | IllegalArgumentException e) {
+                return fail("音量调节被安卓系统拒绝（" + e.getClass().getSimpleName()
+                        + (e.getMessage() != null ? "：" + e.getMessage() : "") + "）——以上是系统返回的原始错误，请原样转述，不要添加任何猜测");
+            }
+            // v2.4.52 写后回读：部分 ROM 的 setStreamVolume 是异步生效——立即回读会读到旧值
+            // 误报「没调到位」。先等 300ms 再回读，仍不一致就再写一次 + 等 300ms（共两次机会），
+            // 之后还不一致才如实报差异（只报事实数据，不猜原因）。
+            int actual = am.getStreamVolume(stream);
             if (actual != vol) {
-                return fail("音量没调到位：系统实际生效 " + actual + "/" + max + " 档（目标 " + vol
-                        + " 档）——可能被勿扰模式或音量保护限制，请让机主手动按音量键调一下");
+                try { Thread.sleep(300); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); }
+                actual = am.getStreamVolume(stream);
+                if (actual != vol) {
+                    try {
+                        am.setStreamVolume(stream, vol, 0);
+                    } catch (SecurityException | IllegalStateException | IllegalArgumentException e) {
+                        return fail("音量调节被安卓系统拒绝（" + e.getClass().getSimpleName()
+                                + (e.getMessage() != null ? "：" + e.getMessage() : "") + "）——以上是系统返回的原始错误，请原样转述，不要添加任何猜测");
+                    }
+                    try { Thread.sleep(300); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); }
+                    actual = am.getStreamVolume(stream);
+                }
+            }
+            if (actual != vol) {
+                // 只报系统回读的客观事实（实际档位/目标档位），系统没有说明原因——绝不猜
+                return fail("音量没调到位：系统回读实际生效 " + actual + "/" + max + " 档（目标是 "
+                        + vol + " 档），系统未返回原因——请如实转述这句，让机主手动按音量键确认");
             }
             int finalPct = Math.round(actual * 100f / Math.max(1, max));
             return ok("媒体音量已调到 " + finalPct + "%（档位 " + actual + "/" + max + "，已回读系统确认生效）");
@@ -644,6 +680,131 @@ public class McpClientService extends Service {
                 case "system": case "系统": return AudioManager.STREAM_SYSTEM;
                 case "notification": case "通知": return AudioManager.STREAM_NOTIFICATION;
                 default: return AudioManager.STREAM_MUSIC;
+            }
+        }
+
+        // ---------- 文件（v2.4.52 机主令「查文件必须返回真实文件名清单」：File + MediaStore 双源） ----------
+
+        private static final String[] FILE_TOP_DIRS = {"Download", "DCIM", "Pictures", "Music", "Movies", "Documents"};
+
+        /** 公共目录路径规范化（与插件 normalizePublicPath 同口径：中文名映射 + 防目录穿越） */
+        private static String normalizePublicPath(String raw) {
+            if (raw == null) return "Download";
+            String p = raw.trim().replace("\\", "/");
+            while (p.startsWith("/")) p = p.substring(1);
+            while (p.endsWith("/")) p = p.substring(0, p.length() - 1);
+            if (p.isEmpty()) return "Download";
+            p = p.replace("下载", "Download").replace("相册", "DCIM").replace("照片", "DCIM")
+                    .replace("图片", "Pictures").replace("音乐", "Music").replace("电影", "Movies")
+                    .replace("视频", "Movies").replace("文档", "Documents");
+            if (p.contains("..")) return null;
+            int slash = p.indexOf('/');
+            String top = slash > 0 ? p.substring(0, slash) : p;
+            for (String d : FILE_TOP_DIRS) {
+                if (top.equalsIgnoreCase(d)) {
+                    return slash > 0 ? d + "/" + p.substring(slash + 1) : d;
+                }
+            }
+            return null;
+        }
+
+        /** 媒体/存储读权限（33+ 细分媒体组 / ≤32 旧存储权限）——服务层弹不了授权框，未授时如实报 */
+        private static boolean hasMediaAccess(Context ctx) {
+            if (Build.VERSION.SDK_INT >= 33) {
+                return ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED
+                        || ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED
+                        || ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.READ_MEDIA_AUDIO) == PackageManager.PERMISSION_GRANTED
+                        || ContextCompat.checkSelfPermission(ctx, "android.permission.READ_MEDIA_VISUAL_USER_SELECTED") == PackageManager.PERMISSION_GRANTED;
+            }
+            return ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
+        }
+
+        private static String fmtFileSize(long n) {
+            if (n < 1024) return n + "B";
+            if (n < 1024 * 1024) return String.format(Locale.US, "%.1fKB", n / 1024f);
+            return String.format(Locale.US, "%.1fMB", n / 1024f / 1024f);
+        }
+
+        private static JSONObject listFiles(Context ctx, JSONObject args) {
+            String path = normalizePublicPath(args.optString("path", "Download"));
+            if (path == null) return fail("只能看公共目录：Download(下载) / DCIM(相册) / Pictures / Music / Movies / Documents");
+            if (!hasMediaAccess(ctx)) {
+                return fail("文件访问权限未开启：请机主打开 Cove（网页在前台时重试会自动弹授权框点「允许」，或去 设置 › 应用 › Cove › 权限 手动开启照片视频/音乐音频）");
+            }
+            try {
+                java.io.File dir = new java.io.File(android.os.Environment.getExternalStorageDirectory(), path);
+                java.util.ArrayList<String> lines = new java.util.ArrayList<>();
+                java.util.HashSet<String> names = new java.util.HashSet<>();
+                java.io.File[] children = dir.isDirectory() && dir.canRead() ? dir.listFiles() : null;
+                if (children != null) {
+                    java.util.Arrays.sort(children, (a, b) -> {
+                        if (a.isDirectory() != b.isDirectory()) return a.isDirectory() ? -1 : 1;
+                        return a.getName().compareToIgnoreCase(b.getName());
+                    });
+                    for (java.io.File f : children) {
+                        if (f.getName().startsWith(".")) continue;
+                        if (lines.size() >= 30) break;
+                        names.add(f.getName());
+                        lines.add(f.isDirectory()
+                                ? "📁 " + f.getName() + "/"
+                                : "📄 " + f.getName() + " " + fmtFileSize(f.length()));
+                    }
+                }
+                // MediaStore 兜底（API 29+）：File 看不到的其他应用已索引文件补进来（真实清单绝不凭空为空）
+                if (Build.VERSION.SDK_INT >= 29 && lines.size() < 30) {
+                    try (android.database.Cursor c = ctx.getContentResolver().query(
+                            android.provider.MediaStore.Files.getContentUri("external"),
+                            new String[]{android.provider.MediaStore.MediaColumns.DISPLAY_NAME,
+                                    android.provider.MediaStore.MediaColumns.SIZE},
+                            android.provider.MediaStore.MediaColumns.RELATIVE_PATH + " LIKE ?",
+                            new String[]{path + "/%"}, null)) {
+                        if (c != null) {
+                            while (c.moveToNext() && lines.size() < 30) {
+                                String nm = c.getString(0);
+                                if (nm == null || nm.startsWith(".") || names.contains(nm)) continue;
+                                names.add(nm);
+                                lines.add("📄 " + nm + " " + fmtFileSize(c.getLong(1)));
+                            }
+                        }
+                    } catch (Throwable ignored) {
+                        // MediaStore 不可用：File 清单已够
+                    }
+                }
+                if (lines.isEmpty()) return ok("「" + path + "」目录是空的（或这个目录暂时没有可读文件）");
+                return ok("「" + path + "」目录的真实文件清单（共 " + lines.size() + " 项）：\n" + String.join("\n", lines));
+            } catch (Throwable t) {
+                return fail("列目录失败：" + (t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage()));
+            }
+        }
+
+        private static JSONObject readFileContent(Context ctx, JSONObject args) {
+            String path = normalizePublicPath(args.optString("path", ""));
+            if (path == null || !path.contains("/")) {
+                return fail("要填完整文件路径（如「Download/笔记.txt」）；只能读公共目录：Download / DCIM / Pictures / Music / Movies / Documents（不确定文件名先调 listFiles 看目录清单）");
+            }
+            if (!hasMediaAccess(ctx)) {
+                return fail("文件访问权限未开启：请机主打开 Cove（网页在前台时重试会自动弹授权框点「允许」，或去 设置 › 应用 › 权限 手动开启）");
+            }
+            try {
+                java.io.File f = new java.io.File(android.os.Environment.getExternalStorageDirectory(), path);
+                if (!f.isFile()) return fail("找不到这个文件：" + path + "（不确定文件名先调 listFiles 看目录清单）");
+                if (f.length() > 256 * 1024) return fail("这个文件超过 256KB，读不了");
+                byte[] data;
+                try (java.io.FileInputStream fis = new java.io.FileInputStream(f)) {
+                    data = new byte[(int) f.length()];
+                    int read = fis.read(data);
+                    if (read > 0 && read < data.length) data = java.util.Arrays.copyOf(data, read);
+                }
+                String text = new String(data, StandardCharsets.UTF_8);
+                int weird = 0;
+                for (int i = 0; i < text.length() && i < 4096; i++) {
+                    char ch = text.charAt(i);
+                    if (ch != '\n' && ch != '\r' && ch != '\t' && (ch < 0x20 || ch == 0xFFFD)) weird++;
+                }
+                if (weird > 4) return fail("这是二进制文件（图片/安装包这类），读不出文字");
+                return ok("「" + path + "」（" + fmtFileSize(f.length()) + "）内容：\n" + text);
+            } catch (Throwable t) {
+                return fail("读文件失败：" + (t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage()));
             }
         }
 

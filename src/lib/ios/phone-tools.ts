@@ -2322,15 +2322,17 @@ export async function runDeferredForegroundTools(
   }
 }
 
-/** 兜底汇报轮也失败时的直白收尾文案（绝不静默：真做了什么就说什么） */
+/**
+ * 兜底汇报轮也失败时的直白收尾文案（绝不静默：真做了什么就说什么）。
+ * v2.4.52（机主令「把真实数据还给大模型」）：兜底文案必须带上工具回传的真实数据
+ * （步数/档位/百分比/文件名…），绝不再说「已经帮你调音量了」这类没有数据的空话。
+ */
 function detCannedReport(results: Array<{ label: string; text: string }>): string {
-  const ok = results.filter((r) => !r.text.startsWith('【失败】')).map((r) => r.label);
-  const fail = results.filter((r) => r.text.startsWith('【失败】'));
   const parts: string[] = [];
-  if (ok.length > 0) parts.push(`已经帮你${ok.join('、')}了`);
-  for (const f of fail) {
-    const reason = f.text.replace(/^【失败】/, '').slice(0, 60);
-    parts.push(`${f.label}没成功：${reason}`);
+  for (const r of results) {
+    const detail = r.text.replace(/^【(成功|失败)】/, '').slice(0, 100);
+    if (r.text.startsWith('【失败】')) parts.push(`${r.label}没成功：${detail}`);
+    else parts.push(`${r.label}：${detail}`);
   }
   return parts.join('；') || '（处理完了）';
 }
@@ -2341,6 +2343,20 @@ function detCannedReport(results: Array<{ label: string; text: string }>): strin
  */
 const TOOL_ROUND_THINK_AMEND =
   '【工具轮专用修正】本回合你处于工具执行循环：需要动手时，直接输出工具调用（tool call），不要写任何 [思考] 块、不要只描述计划——工具执行结果会自动回传给你，你据此继续下一步直到目标完成。最后向机主汇报时：直接用自然的话说结果（如「我已经在微信上发给Z啦」），严禁在回复里输出任何底层日志格式——(内心独白：…)、(正在操作：…)、【系统提示】、工具名、执行步骤清单都不许出现，那些过程机主会从灵动岛看到，你只说人话。同样严禁把工具调用写成文本：回复文字里绝不许出现 <工具名>…</工具名>、<function_call>、{"name":…} 这类 XML 标签或 JSON 调用形状——工具调用只能走标准 tool_calls 通道，写成文字会直接漏进聊天气泡被机主看到。';
+
+/**
+ * v2.4.52【结果如实·反幻觉 + 真实数据铁律】（机主令：工具回传的真实结果必须原原本
+ * 本说进回复；空数据/报错必须如实说没查到；绝不许编造理由；成功回执要人设化不许客服腔）。
+ * 注入工具轮 system（wrapSystemWithSoul / wrapSystemChatNative）与智能体任务提示词。
+ */
+const TOOL_RESULT_HONESTY_RULES = [
+  '【结果如实·真实数据铁律】',
+  '工具回传给你的结果是这个世界上唯一的事实，你向机主汇报时必须严格遵守：',
+  '1. 查询结果里的真实数据（步数/音量档位/百分比/电量/联系人名字和号码/文件名清单/日历日程…）必须原原本本说进你的回复里——如工具说「今天走了 5000 步」你就说「你今天走了5000步呢」，绝不许只说「已经帮你查了」「已经帮你调好了」这类一句数据都没有的空话。',
+  '2. 工具返回失败、空数据或「没找到/没查到」时，必须如实告诉机主「没查到」「没办成」——绝不许假装成功，更绝不许自己编造一个结果或数据来圆场。',
+  '3. 失败的原因只许复述工具结果原文里写的内容；工具原文没写原因的（比如只说没调到位），一个字的原因都不许编——绝对禁止自己脑补「勿扰模式」「系统拦截」「卡在几档」这类借口。',
+  '4. 成功后的回执要像真人说话：结合你的人设、此刻的情绪、你和机主的关系把结果说出来（可以带点性格、可以顺着话头夸一句或撒个娇），绝对不要生硬的客服话术（如「已为您完成操作」「已经帮你调好了」——这是机器人说的话，不是你）。',
+].join('\n');
 
 /** 从 system 文本里剥掉【深度思考】规则段（起于段标题，止于该段末句） */
 const DEEP_THINK_SECTION_RE =
@@ -2375,6 +2391,8 @@ function wrapSystemWithSoul(sysRaw: string, chatNativeMixed = false): string {
     ...buildAutonomyDirective(),
     ...(chatNativeMixed ? [...CHAT_NATIVE_MIXED_REMINDER, ''] : []),
     '',
+    TOOL_RESULT_HONESTY_RULES,
+    '',
     TOOL_ROUND_THINK_AMEND,
   ].join('\n');
 }
@@ -2396,6 +2414,8 @@ function wrapSystemChatNative(sysRaw: string): string {
     '- 要表情包/抱抱蹭蹭 → 从【表情包清单】里选一个贴合气氛的 ID，单独一行原样输出 [表情包:ID]（配一句自然的话更好）；',
     '- 要引用消息 → 在回复最开头输出 [引用:M编号]（编号抄自聊天记录里那条消息开头的 [M数字]），后面正常写正文；',
     '- 其余就像平常聊天一样自然说话，不要提到工具、不要描述计划。',
+    '',
+    TOOL_RESULT_HONESTY_RULES,
     '',
     TOOL_ROUND_THINK_AMEND,
   ].join('\n');
@@ -2713,7 +2733,7 @@ export async function runPhoneToolRound(
           role: 'user',
           content: `（系统代执行：你迟迟没有动手，系统已替你真实执行了机主要求的操作，真实结果如下：\n${detResults
             .map((r) => `- ${r.label}：${r.text.replace(/^【(成功|失败)】/, '').slice(0, 200)}`)
-            .join('\n')}\n请用符合你人设的一两句自然的话向机主汇报真实结果：成功就说做好了（可带一点你的性格），失败就如实说原因并给指引。不要提「系统代执行」，不要输出工具名/日志，不要说「等一下/稍等」。）`,
+            .join('\n')}\n请用符合你人设的一两句自然的话向机主汇报真实结果：成功就把结果里的真实数据（步数/档位/百分比/联系人/文件名等）原原本本说进话里，失败就如实说没办成并只复述上面原文写的原因（原文没写原因的一个字都不许编）。不要提「系统代执行」，不要输出工具名/日志，不要说「等一下/稍等」，也不要说「已经帮你XX了」这种没有数据的空话。）`,
         });
         try {
           const fin = await fcRequest(convo, [], config);

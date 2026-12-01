@@ -1131,6 +1131,9 @@ async function runStream(rt: StreamRuntime, opts: BeginChatStreamOptions): Promi
   // 换号中止（abortStreamsByPrefix）：整段收尾跳过——finalize 不再落盘（finalized 已预置）；
   // activePayloads 也不删：此刻同键可能已被换号后的新流重新登记，误删会丢新流的 pagehide 接力 payload
   if (!rt.aborted) {
+    // v2.4.52 兜底汇报轮素材：本轮实际请求消息快照（delete 前取出，供下方裸 JSON 代执行
+    // 兜底路径回传 LLM 生成人设化汇报用——收尾块在 try/catch 外，requestMessages 不可及）
+    const roundPayload = activePayloads.get(rt.state.sessionKey);
     activePayloads.delete(rt.state.sessionKey);
     if (!rt.finalized) {
       rt.finalized = true;
@@ -1192,17 +1195,49 @@ async function runStream(rt: StreamRuntime, opts: BeginChatStreamOptions): Promi
               }
             }
             raw = clean;
-            // 整条回复就是裸 JSON（已代执行）：生成一句直白汇报文案兜底，
-            // 绝不让 finalize 拿到空 content 报「空回复」错误
+            // 整条回复就是裸 JSON（已代执行）：绝不让 finalize 拿到空 content 报「空回复」错误。
+            // v2.4.52（机主令「把真实数据还给大模型」）：旧版在这里直接写死
+            // 「已经帮你XX了」——工具真实执行结果（步数/联系人/文件名/音量档位）
+            // 从没回到大模型手里，机主只能听到干瘪客服话术。现在把全部代执行的
+            // 真实结果作为汇报素材回传模型，让它按人设、带真实数据自然说话；
+            // 模型失败才降级直白数据文案（同样带数据，绝不说没数据的空话）。
             if (!raw) {
-              const ok = detResults.filter((r) => !r.text.startsWith('【失败】')).map((r) => r.label);
-              const fail = detResults.filter((r) => r.text.startsWith('【失败】'));
-              const parts: string[] = [];
-              if (ok.length > 0) parts.push(`已经帮你${ok.join('、')}了`);
-              for (const f of fail.slice(0, 2)) {
-                parts.push(`${f.label}没成功：${f.text.replace(/^【失败】/, '').slice(0, 50)}`);
+              const detailLines = detResults
+                .map((r) => `- ${r.label}：${r.text.replace(/^【(成功|失败)】/, '').slice(0, 200)}`)
+                .join('\n');
+              let reported = '';
+              try {
+                const { fcRequest, cleanToolLogs } = await import('./ios/phone-tools');
+                const rep = await fcRequest(
+                  [
+                    ...(roundPayload?.messages ?? []),
+                    {
+                      role: 'user',
+                      content:
+                        `（系统代执行回执：你刚才发出的动作已经真实执行完毕，以下就是唯一的真实结果（成功失败都必须原样转述，绝不许编造结果或理由）：\n${detailLines}\n` +
+                        '请用符合你人设的一两句自然的话向机主汇报：把结果里的真实数据（步数/档位/百分比/电量/联系人/文件名等）原原本本说进话里；失败的如实说没办成，原因只许复述上面原文里写的，原文没写的原因一个字都不许编；绝不说「已经帮你查了/调好了」这类没有数据的客服空话，也不要提「系统」「工具」这些词。）',
+                    },
+                  ],
+                  [],
+                  effConfig,
+                );
+                reported = (typeof rep.content === 'string' ? rep.content : '').trim();
+                if (reported) {
+                  raw = stripJsonToolCalls(cleanToolLogs(reported)) ?? cleanToolLogs(reported);
+                }
+              } catch {
+                /* 汇报轮失败：降级直白数据文案 */
               }
-              raw = parts.join('；') || '（已经办好了）';
+              if (!raw) {
+                const parts: string[] = [];
+                for (const r of detResults.filter((x) => !x.text.startsWith('【失败】')).slice(0, 3)) {
+                  parts.push(`${r.label}好了：${r.text.replace(/^【成功】/, '').slice(0, 80)}`);
+                }
+                for (const f of detResults.filter((x) => x.text.startsWith('【失败】')).slice(0, 2)) {
+                  parts.push(`${f.label}没成功：${f.text.replace(/^【失败】/, '').slice(0, 80)}`);
+                }
+                raw = parts.join('；') || '（已经办好了）';
+              }
             }
             // v2.3.1 防重复上屏：流中已有分段上屏（deliveredAnyText）时绝不重推——
             // 旧版无条件把净化后的整段 raw 重进分段器，混合回复（正文+裸 JSON）里已上屏

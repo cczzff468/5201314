@@ -347,8 +347,14 @@ export async function labSetVolume(percent: number): Promise<DeviceOpResult> {
   if (r === null) return { ok: false, text: '桥无响应（原生调用超时）' };
   if (!r.ok) {
     // v2.4.48 写后回读验证失败（ROM 拦截/钳制）：如实报告实际生效档位，绝不谎报成功
+    // v2.4.52（机主令）：删掉「可能被勿扰模式…」猜测文案——只报系统回读的客观事实；
+    // system-error（SecurityException 等真实系统异常）原样转述类名与消息，绝不吞错
     if (r.reason === 'rom-blocked') {
-      return { ok: false, text: `音量没调到位：系统实际生效 ${r.volume ?? '?'}/${max} 档（目标 ${target} 档）——可能被勿扰模式或音量保护限制，请让机主手动按音量键调一下` };
+      return { ok: false, text: `音量没调到位：系统回读实际生效 ${r.volume ?? '?'}/${max} 档（目标 ${target} 档），系统未返回原因——可以按音量键手动确认一下` };
+    }
+    if (r.reason === 'system-error' || r.reason === 'error') {
+      const detail = typeof (r as { detail?: string }).detail === 'string' ? (r as { detail?: string }).detail : '';
+      return { ok: false, text: `音量调节失败：${detail || '系统返回了错误但没说明原因'}` };
     }
     return { ok: false, text: `音量调节失败：${a11yGateText(r.reason)}` };
   }
@@ -982,11 +988,14 @@ export async function labLockApp(
       const { listContacts } = await import('./contacts-store');
       const { avatarFor } = await import('@/lib/contacts');
       const all = await listContacts();
-      const resolveOne = (cid: string | undefined, appKind?: string) => {
+      const resolveOne = (
+        cid: string | undefined,
+        appKind?: string,
+      ): { c: (typeof all)[number]; slot: 'wx' | 'qq' | 'sms' } | null => {
         if (!cid) return null;
         const c = all.find((x) => x.id === cid);
         if (!c) return null;
-        const slot = appKind === 'wx' ? 'wx' : appKind === 'qq' ? 'qq' : 'sms';
+        const slot: 'wx' | 'qq' | 'sms' = appKind === 'wx' ? 'wx' : appKind === 'qq' ? 'qq' : 'sms';
         return { c, slot };
       };
       // ① 会话联系人优先

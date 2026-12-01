@@ -1823,9 +1823,41 @@ public class NativePerceptionPlugin extends Plugin {
                 } else {
                     vol = Math.max(0, Math.min(max, v));
                 }
-                am.setStreamVolume(stream, vol, 0);
-                // 写后回读验证：实际生效档位与目标不一致 = ROM 拦截/钳制 → 如实报失败
+                // v2.4.52（机主令：真实异常原样上报）：系统异常类名+消息原样带回——
+                // AI 只许复述原文，禁止自己编造任何理由
+                try {
+                    am.setStreamVolume(stream, vol, 0);
+                } catch (SecurityException | IllegalStateException | IllegalArgumentException e) {
+                    ret.put("ok", false);
+                    ret.put("reason", "system-error");
+                    ret.put("detail", "音量调节被安卓系统拒绝（" + e.getClass().getSimpleName()
+                            + (e.getMessage() != null ? "：" + e.getMessage() : "")
+                            + "）——以上是系统返回的原始错误");
+                    call.resolve(ret);
+                    return;
+                }
+                // 写后回读验证：部分 ROM 异步生效——立即回读会读到旧值误报失败。
+                // 等 300ms 再回读，不一致再写一次 + 等 300ms（两次机会）后才如实报差异。
                 int actual = am.getStreamVolume(stream);
+                if (actual != vol) {
+                    try { Thread.sleep(300); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); }
+                    actual = am.getStreamVolume(stream);
+                    if (actual != vol) {
+                        try {
+                            am.setStreamVolume(stream, vol, 0);
+                        } catch (SecurityException | IllegalStateException | IllegalArgumentException e) {
+                            ret.put("ok", false);
+                            ret.put("reason", "system-error");
+                            ret.put("detail", "音量调节被安卓系统拒绝（" + e.getClass().getSimpleName()
+                                    + (e.getMessage() != null ? "：" + e.getMessage() : "")
+                                    + "）——以上是系统返回的原始错误");
+                            call.resolve(ret);
+                            return;
+                        }
+                        try { Thread.sleep(300); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); }
+                        actual = am.getStreamVolume(stream);
+                    }
+                }
                 boolean verified = actual == vol;
                 ret.put("ok", verified);
                 ret.put("verified", verified);
@@ -1835,8 +1867,9 @@ public class NativePerceptionPlugin extends Plugin {
                 ret.put("stream", streamName == null ? "media" : streamName.trim().toLowerCase(Locale.ROOT));
                 if (!verified) {
                     ret.put("reason", "rom-blocked");
-                    ret.put("detail", "系统实际生效档位 " + actual + "/" + max + "（目标 " + vol
-                            + "）——可能被勿扰模式/音量保护限制，未达到目标值");
+                    // 只报系统回读的客观事实，绝不写猜测性原因（旧版「勿扰模式/音量保护」猜测已删）
+                    ret.put("detail", "系统回读实际生效档位 " + actual + "/" + max + "（目标 " + vol
+                            + "），系统未返回原因");
                 }
             } else {
                 ret.put("ok", false);
@@ -1844,9 +1877,12 @@ public class NativePerceptionPlugin extends Plugin {
             }
             call.resolve(ret);
         } catch (Throwable t) {
+            // v2.4.52：真实异常原样上报（类名 + 系统消息），绝不吞错只报 "failed"
             JSObject ret = new JSObject();
             ret.put("ok", false);
-            ret.put("reason", "failed");
+            ret.put("reason", "error");
+            ret.put("detail", t.getClass().getSimpleName()
+                    + (t.getMessage() != null ? "：" + t.getMessage() : ""));
             call.resolve(ret);
         }
     }

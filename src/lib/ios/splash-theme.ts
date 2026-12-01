@@ -18,7 +18,7 @@
  * server component（page.tsx 读 cookie）与 client（BootSplash/store）两侧均可导入。
  */
 
-export type CoveSplashTheme = 'star' | 'mist' | 'moon';
+export type CoveSplashTheme = 'star' | 'mist' | 'moon' | 'none';
 
 /** localStorage 键（同步可读：首帧换主题零闪烁） */
 export const SPLASH_THEME_KEY = 'cove-splash-theme';
@@ -27,9 +27,10 @@ export const SPLASH_THEME_KEY = 'cove-splash-theme';
 export const SPLASH_THEME_COOKIE = 'cove-splash-theme';
 
 /** 值校验（localStorage / cookie / IndexedDB 三源共用；第三十九轮：'chat' 不再合法——
- *  存量星空对话偏好自动回落默认 star） */
+ *  存量星空对话偏好自动回落默认 star；v2.4.52 新增 'none'——机主令「开屏动画让他
+ *  可以选择没有开屏动画」） */
 export function validateSplashTheme(v: unknown): CoveSplashTheme | null {
-  return v === 'mist' || v === 'moon' || v === 'star' ? v : null;
+  return v === 'mist' || v === 'moon' || v === 'star' || v === 'none' ? v : null;
 }
 
 /** 同步读持久化主题（无效值/不可用环境回默认 star）——BootSplash 首帧与设置页共用 */

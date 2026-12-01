@@ -80,7 +80,7 @@ import { useChatDisplay } from '@/lib/ios/chat-display';
 // v25 真机输入中/已读同步：网关 typing 快照（轮询由本页 effect 驱动）+ 真机 QQ 绑定关系
 import { fetchImGatewayStatus, useGatewayTyping } from '@/lib/ios/wx-cloud/gateway';
 import { qqBotLoginSnapshot } from '@/lib/ios/qq-connect';
-import { bubbleVisual, iosChatNew, isIosTheme, isLiquidTheme, isRetroTheme, TAIL_CLIP_LEFT, TAIL_CLIP_RIGHT, iosRainbowStyle } from '@/lib/ios/bubble-style';
+import { bubbleVisual, iosChatNew, isIosTheme, isLiquidTheme, isRetroTheme, TAIL_CLIP_LEFT, TAIL_CLIP_RIGHT } from '@/lib/ios/bubble-style';
 import { chatContactKey, chatCssScopeSelector, scopeCss } from '@/lib/ios/custom-css';
 import { chatPlaceholder, resolveQuickKeys } from '@/lib/ios/chat-decor';
 import { ChatQuickBar, type QuickBarItem } from '../chat-quick-bar';
@@ -5134,11 +5134,10 @@ export function ChatPage({
                         side={m.role}
                         /* v2.4.40 iOS 主题（新旧两版）：语音气泡换信息 App 同款 im 布局，
                            底色走 ios-bub-mine/theirs 类（不再 QQ 蓝底） */
-                        /* v2.4.49 机主令「iOS 主题气泡变成 QQ 换了颜色的气泡」：
-                           语音泡同步退役 im 布局（18px 胶囊）——QQ 语音几何（12px 圆角 +
-                           播放钮/波形/时长）恒定，底色走 ios-bub-mine/theirs 配色；
-                           无尾巴无组角（QQ 泡型本来就无尾，上一版弯钩尾巴编排一并退役） */
-                        theme="qq"
+                        /* v2.4.52（机主令「iOS 主题气泡删除重建，变成信息 App 气泡那样」）：
+                           语音泡同步换回信息 App 同款 im 布局（18px 胶囊 + 播放钮/波形/时长，
+                           与微信端一字不差；v2.4.49 的 QQ 语音几何退役） */
+                        theme="im"
                         bubbleClassName={
                           bvis.override
                             ? bvis.className
@@ -5152,11 +5151,9 @@ export function ChatPage({
                             ? bvis.style /* 古早四角统一 12px（retroQqRadius），语音泡无尾巴无需盖角 */
                             : !iosAny && m.role === 'me'
                               ? { backgroundColor: '#0099FF' }
-                              : /* v2.5.9 iOS 主题七彩（机主令「iOS 主题气泡变成 QQ 七彩那样的气泡，
-                                   就是颜色不一样」）：无装扮时按消息序号在 iOS 系统色板循环取色 */
-                                iosAny
-                                ? iosRainbowStyle(i)
-                                : undefined
+                              : /* v2.4.52（机主令「iOS 主题气泡删除重建，变成信息 App 气泡那样」）：
+                                   七彩循环已删——回归信息 App 经典配色（ios-bub 类） */
+                                undefined
                         }
                         decorApp="qq"
                         msgIndex={i}
@@ -5178,13 +5175,20 @@ export function ChatPage({
                         bvis.override
                           ? `rounded-[10px] px-[14px] py-[10px] text-[16px] leading-[1.5] ${bvis.className}`
                           : iosAny
-                          ? /* v2.4.49 机主令「微信/QQ iOS 主题气泡变成 QQ 换了颜色的气泡」：
-                               放弃信息 App 的 20px 大圆角+伪元素弯钩尾巴+组内角收紧
-                               （上一版 iMessage 复刻在真机截屏里尾巴凸起像渲染错误），
-                               改用 QQ 原生气泡几何——与默认分支同样的 10px 圆角 + 14/10
-                               内距 + 16px/1.5，无尾巴无组角；底色仍走 ios-bub-mine/theirs
-                               （iOS 蓝 #007AFF / 浅灰，深色自适应）=「QQ 的壳、iOS 的色」 */
-                            `ios-bub-${mine ? 'mine' : 'theirs'} rounded-[10px] px-[14px] py-[10px] text-[16px] leading-[1.5]`
+                          ? /* v2.4.52（机主令「iOS 主题气泡删除重建，变成信息 App 气泡那样」）：
+                               与微信端同步换回信息 App 完美气泡语言——20px 基圆角 + 内距 16/10 +
+                               16px/1.4 + ios-bub-mine/theirs 配色（蓝/浅灰，深色自适应）+
+                               伪元素弯钩尾巴挂组内首条（ios-bub-tail-*）+ 组内角收紧
+                               （与 v2.4.49 的「QQ 壳 iOS 色」几何退役） */
+                            `ios-bub-${mine ? 'mine' : 'theirs'} rounded-[20px] px-[16px] py-[10px] text-[16px] leading-[1.4] ${
+                              firstOfGroup
+                                ? mine
+                                  ? 'ios-bub-tail-mine rounded-br-[4px]'
+                                  : 'ios-bub-tail-theirs rounded-bl-[4px]'
+                                : ''
+                            }${!firstOfGroup ? (mine ? ' rounded-tr-[4px]' : ' rounded-tl-[4px]') : ''}${
+                              !firstOfGroup && !lastOfGroup ? (mine ? ' rounded-br-[4px]' : ' rounded-bl-[4px]') : ''
+                            }`
                           : mine
                           ? // 第六十九轮：qq-bub-mine/theirs 语义锚点 —— 聊天设置的自定义 CSS
                             // 示例主题靠它们把默认气泡整套换色（装扮泡走 bvis.className 不受影响；
@@ -5210,12 +5214,10 @@ export function ChatPage({
                             }
                           : mine && !iosAny
                           ? { backgroundColor: '#0099FF' }
-                          : /* v2.5.9 iOS 主题七彩（机主令「iOS 主题气泡变成 QQ 七彩那样的气泡，
-                               就是颜色不一样」）：无装扮时按消息序号在 iOS 系统色板循环取色
-                               （与七彩同机制不同色板） */
-                            iosAny
-                            ? iosRainbowStyle(i)
-                            : undefined
+                          : /* v2.4.52（机主令「iOS 主题气泡删除重建，变成信息 App 气泡那样」）：
+                               七彩循环覆盖已删——回归信息 App 经典配色（ios-bub 类，
+                               尾巴 ios-bub-tail-* background:inherit 随底色） */
+                            undefined
                       }
                     >
                       {/* v2.4.49 iOS 主题无尾巴（机主令「QQ 换了颜色的气泡」——
@@ -5408,9 +5410,10 @@ export function ChatPage({
                   tvis.override
                     ? tvis.className
                     : iosAny
-                      ? /* v2.4.49 机主令「iOS 主题 = QQ 换了颜色的气泡」：正在输入
-                           气泡同步 QQ 泡型（10px 圆角无尾巴，与默认分支同几何）+ ios-bub-theirs 配色 */
-                        'ios-bub-theirs rounded-[10px]'
+                      ? /* v2.4.52（机主令「iOS 主题气泡删除重建，变成信息 App 气泡那样」）：
+                           正在输入气泡同步信息 App 完美气泡语言（20px + 伪元素弯钩尾巴，
+                           与正文气泡一字不差，v2.4.49 的 QQ 几何退役） */
+                        'ios-bub-theirs ios-bub-tail-theirs rounded-[20px] rounded-bl-[4px]'
                       : 'rounded-[10px] bg-white dark:bg-[#2A2C31]'
                 }`}
                 style={

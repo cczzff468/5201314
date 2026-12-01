@@ -1842,6 +1842,7 @@ async function handleWxMsg(cfg, msg) {
     }
     var sentEmoNames = [];
     var sentEmoAt = []; // v2.4.46 排序根修：每张表情图真实发出时刻
+    var sentEmoUrls = []; // v2.4.52（机主令「网页聊天记录显示表情包，不是文字」）：每张表情图的 CDN url——历史条目带 img，网站渲染成贴纸气泡
     // v14 表情包真图（单张发不出→经典表情代码文字兑底，再不行跳过不炸主流程）
     var wxSendEmo = async function (wst) {
       if (!wst) return;
@@ -1850,6 +1851,7 @@ async function handleWxMsg(cfg, msg) {
       if (sentOk) {
         sentEmoNames.push(wst.name || '表情');
         sentEmoAt.push(Date.now());
+        sentEmoUrls.push(wst.url || '');
         await coreSleep(400 + Math.floor(Math.random() * 300));
       } else {
         var classicWx = wxStickerToClassic(cfg, wst.id || wst.name);
@@ -1908,10 +1910,14 @@ async function handleWxMsg(cfg, msg) {
     }
     if (WX_MSG_ERR_AT && Date.now() - WX_MSG_ERR_AT > 600000) WX_MSG_ERR = '';
     // v2.5.6 表情存档行（发送后并入——幂等 id，网关文件 /hist 追加）
+    // v2.4.52（机主令「网页上的聊天记录显示表情包，不是文字」）：存档行带 img（CDN url）
+    // ——网站合并端见 img + [表情:名字] 渲染成贴纸气泡（不再是干巴巴文字）
     if (sentEmoNames.length) {
       var emoHist = [];
       for (var emi = 0; emi < sentEmoNames.length; emi++) {
-        emoHist.push({ id: 'we-' + wxMsgKey + '-' + emi, role: 'assistant', content: ('[表情:' + sentEmoNames[emi] + ']').slice(0, 500), ts: nextHistTs(sentEmoAt[emi]) });
+        var emoEntry = { id: 'we-' + wxMsgKey + '-' + emi, role: 'assistant', content: ('[表情:' + sentEmoNames[emi] + ']').slice(0, 500), ts: nextHistTs(sentEmoAt[emi]) };
+        if (sentEmoUrls[emi]) emoEntry.img = sentEmoUrls[emi];
+        emoHist.push(emoEntry);
       }
       HIST_WX = (HIST_WX || []).concat(emoHist).slice(-WX_HIST_MAX);
       localHistPost('wx', emoHist);
@@ -3232,9 +3238,14 @@ async function handleQqEvent(cfg, t, d) {
     // v2.5.8 ts 用文字段各自的真实发出时刻（交错发送后与真机到达顺序一致）
     await appendQqHistory({ id: 'qr-' + msgId + '-' + hgi, role: 'assistant', content: segs[hgi].slice(0, 500), ts: nextQHistTs(qqTextSentAt[hgi] || Date.now()) });
   }
-  var emoLog = [];
-  for (var lei = 0; lei < sentEmo; lei++) emoLog.push('[表情:' + (images[lei] && images[lei].name ? images[lei].name : '') + ']');
-  if (emoLog.length) await appendQqHistory({ id: 'qe-' + msgId, role: 'assistant', content: emoLog.join(' ').slice(0, 500), ts: nextQHistTs(qqEmoAt[qqEmoAt.length - 1]) });
+  // v2.4.52（机主令「网页上的聊天记录显示表情包，不是文字」）：表情存档逐条带图
+  // （CDN url，images 的 st.url）——网站合并端渲染成贴纸气泡；旧合并式一条文字退役
+  for (var lei = 0; lei < sentEmo; lei++) {
+    var emoSt = images[lei] || {};
+    var emoEntryQ = { id: 'qe-' + msgId + '-' + lei, role: 'assistant', content: ('[表情:' + (emoSt.name || '') + ']').slice(0, 500), ts: nextQHistTs((qqEmoAt && qqEmoAt[lei]) || Date.now()) };
+    if (emoSt.url) emoEntryQ.img = emoSt.url;
+    await appendQqHistory(emoEntryQ);
+  }
   // v22 轮末批量上云再收敛为 60s 一档（一次写代替旧版逐条整文件重写；本地文件/内存
   // 已先落全量，云端镜像成不成不影响收发节奏）
   scheduleQqHistFlush();

@@ -158,6 +158,10 @@ export default function BootSplash({
   /** 点按任意处：立即进入淡出（幂等） */
   const skip = () => setPhase((p) => (p === 'hold' ? 'fade' : p));
 
+  // v2.4.52（机主令「开屏动画让他可以选择没有开屏动画」）：'none' = 不播开屏
+  // （冷启动直接进桌面；设置页预览选 none 同样不播任何东西）——整层不渲染
+  if (theme === 'none') return null;
+
   if (phase === 'gone') return null;
 
   const meta = THEME_META[theme];
