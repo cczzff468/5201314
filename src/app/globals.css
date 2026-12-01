@@ -1453,26 +1453,26 @@
 .mem-star-cross::after {
   content: '';
   position: absolute;
-  background: linear-gradient(90deg, transparent, rgba(214, 231, 255, 0.75), transparent);
+  background: linear-gradient(90deg, transparent, rgba(214, 231, 255, 0.85), transparent);
 }
 .mem-star-cross::before {
   left: 0;
   right: 0;
   top: 50%;
-  height: 1px;
+  height: 1.5px;
   transform: translateY(-50%);
 }
 .mem-star-cross::after {
   top: 0;
   bottom: 0;
   left: 50%;
-  width: 1px;
-  background: linear-gradient(180deg, transparent, rgba(214, 231, 255, 0.75), transparent);
+  width: 1.5px;
+  background: linear-gradient(180deg, transparent, rgba(214, 231, 255, 0.85), transparent);
   transform: translateX(-50%);
 }
 @keyframes mem-star-cross-breath {
-  0%, 100% { opacity: calc(var(--cross-max, 1) * 0.14); transform: scale(0.8) rotate(0deg); }
-  50% { opacity: calc(var(--cross-max, 1) * 0.55); transform: scale(1.05) rotate(8deg); }
+  0%, 100% { opacity: calc(var(--cross-max, 1) * 0.18); transform: scale(0.8) rotate(0deg); }
+  50% { opacity: calc(var(--cross-max, 1) * 0.65); transform: scale(1.05) rotate(8deg); }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1480,6 +1480,56 @@
   .mem-star-cross {
     animation: none !important;
   }
+}
+
+/* ---------------------------------------------------------------------------
+ * 星图深化（v2.5.12 机主令「星空界面全面改造」）：世界画布 3.2 倍视口 + 捏合缩放漫游。
+ * - .mem-map-viewport：手势区（单指平移 / 双指捏合 0.5x~4x / 双击空白缩放 / 滚轮缩放）
+ * - .mem-map-layer：世界坐标层（transform 由 JS 相机直写；--zoom 同步注入供标签补偿）
+ * - .mem-map-label / .mem-map-card：屏幕空间恒定大小（scale(1/--zoom) 抵消父层缩放）
+ * ------------------------------------------------------------------------- */
+.mem-map-viewport {
+  touch-action: none;
+  overscroll-behavior: contain;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.mem-map-layer {
+  transform-origin: 0 0;
+  will-change: transform;
+}
+.mem-map-label {
+  position: absolute;
+  transform-origin: 0 50%;
+  pointer-events: none;
+  white-space: nowrap;
+  max-width: 178px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  color: rgba(226, 236, 255, 0.78);
+  text-shadow: 0 1px 8px rgba(4, 8, 24, 0.95), 0 0 3px rgba(4, 8, 24, 0.9);
+}
+.mem-map-card {
+  position: absolute;
+  transform-origin: 0 50%;
+  pointer-events: none;
+  width: 178px;
+  padding: 8px 11px;
+  border-radius: 12px;
+  background: rgba(13, 18, 42, 0.88);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.10),
+    0 8px 28px rgba(0, 0, 0, 0.55);
+}
+.mem-map-card-clip {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
 }
 
 /* ---------------------------------------------------------------------------
