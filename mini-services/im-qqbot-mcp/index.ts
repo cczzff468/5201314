@@ -120,8 +120,16 @@ function spawnServer(): boolean {
     // 逐行解析 stdout（MCP stdio：一行一个 JSON-RPC 消息）
     void pumpStdout();
     void pumpStderr();
-    // 子进程意外退出：清状态（前端能看到 lastError；认证失败场景不覆盖中文提示）
-    void proc.exited.then((code) => {
+    /* 子进程意外退出：清状态（前端能看到 lastError；认证失败场景不覆盖中文提示）。
+       v2.5.11 根修「MCP 初始化失败：subprocess exited」：退出处理器只处理【自己这一代】——
+       旧代被 stopProc 杀掉后 exit 事件晚到几毫秒才触发，恰好落在新子进程 spawn 之后——
+       旧处理器无守卫会①把新子进程刚挂进 pending 的 initialize 一并 reject（start() 误报
+       「MCP 初始化失败：subprocess exited」）②无条件把模块级 proc 置空（新子进程沦为
+       无人管理的孤儿：网关其实连上了，状态页却显示未运行）。加 proc === child 守卫后，
+       旧代的退出只清旧代自己的登记，不再波及新一代。 */
+    const child = proc;
+    void child.exited.then((code) => {
+      if (proc !== child) return; // 退出的是旧代子进程——新一代已接管，安静收场
       if (!authFailed) lastError = `qqbot-mcp 子进程退出（code=${code}）——请重新点「启动」`;
       if (G.__qqbotBridgeProc === proc) G.__qqbotBridgeProc = null;
       proc = null;

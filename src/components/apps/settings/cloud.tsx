@@ -24,13 +24,11 @@ import {
   Bot,
   CheckCircle2,
   ChevronDown,
-  ChevronLeft,
   ClipboardList,
   Eye,
   EyeOff,
   Loader2,
   MessageCircle,
-  QrCode,
   Settings2,
 } from 'lucide-react';
 
@@ -355,15 +353,13 @@ export function AutoEnsureGatewayEffect({ dep }: { dep: boolean }) {
  * 模型：聊天用「API 设置」的模型，识图优先「识图模型」（没配/不支持时主模型代看）。
  */
 export function ClawBoxPage({ onBack }: { onBack: () => void }) {
-  /** 扫码接入浮层：null=关；'wx'=全屏内嵌微信接入页（自带返回行）；
-   *  v2.4.52（机主令「不要接入QQ界面了，接入QQ界面让他显示在ClawBot界面」）：
-   *  QQ 接入页不再走全屏浮层——直接内嵌在 QQ tab 里（下方 QqConnectPage embedded） */
-  const [scan, setScan] = useState<null | 'wx'>(null);
   /** v2.4.52 三 tab（机主令「把微信和QQ变成两个tab吧」）：'wx'=微信 / 'qq'=QQ（内嵌接入
-   *  界面）/ 'doc'=文档——底部悬浮毛玻璃胶囊 tab 栏切换 */
+   *  界面）/ 'doc'=文档——底部悬浮毛玻璃胶囊 tab 栏切换。
+   *  v2.5.11（机主令「微信那里为什么没有断开测试等等按钮」）：微信接入页与 QQ 同款内嵌
+   *  在微信 tab（已连接 = 角色卡/测试连接/更换角色/断开接入；未连接 = 扫码流程） */
   const [tab, setTab] = useState<'wx' | 'qq' | 'doc'>('wx');
-  /** 接入页角色候选（微信浮层打开 / QQ tab 打开时拉取） */
-  const subContacts = useConnectContacts(scan ?? (tab === 'qq' ? 'qq' : 'wx'), scan !== null || tab === 'qq');
+  /** 接入页角色候选（微信/QQ tab 打开时拉取） */
+  const subContacts = useConnectContacts(tab === 'qq' ? 'qq' : 'wx', tab !== 'doc');
 
   const [toastMsg, showToast] = useLocalToast();
 
@@ -498,11 +494,11 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
           入口胶囊已删（文档成了 tab，不再单独跳页） */}
       {tab !== 'doc' && (
         <div className="animate-in fade-in duration-200 space-y-3.5 pb-24">
-          {/* 通道总览（v2.4.52 机主令「通道总览再美化一下，要扁平的」）：去蓝色渐变玻璃
-              ——改扁平白底细边框卡，两通道状态一眼看全（口径与卡片徽标同源 channelBadge：
-              在线=绿点 / 未接入、连接中=灰点 / 异常=琥珀点），徽标胶囊点击直达对应 tab） */}
-          <section className="rounded-[16px] border border-black/[0.06] bg-white p-3.5 dark:border-white/10 dark:bg-white/[0.05]">
-            <div className="flex items-center gap-2.5">
+          {/* 通道总览（v2.5.11 机主令「ClawBot 再美化：毛玻璃胶囊/液体玻璃/弹窗」）：
+              扁平白底卡升级为液体玻璃卡——半透玻璃 + 内高光 + 蓝调弥散影 + 顶部柔光带 */}
+          <section className="relative overflow-hidden rounded-[20px] bg-white/[0.58] p-3.5 ring-1 ring-white/70 shadow-[0_2px_10px_rgba(30,111,255,0.06),0_14px_40px_rgba(30,111,255,0.10),inset_0_1px_0_rgba(255,255,255,0.80)] backdrop-blur-2xl backdrop-saturate-150 dark:bg-white/[0.07] dark:ring-white/[0.14]">
+            <div className="pointer-events-none absolute inset-x-10 top-0 h-12 rounded-b-[32px] bg-gradient-to-b from-white/60 to-transparent" aria-hidden="true" />
+            <div className="relative flex items-center gap-2.5">
               <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[#1B6DEF]/[0.10] text-[#1B6DEF]">
                 <Bot className="h-[17px] w-[17px]" strokeWidth={2.1} aria-hidden="true" />
               </span>
@@ -539,40 +535,34 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
 
           {/* ============ 微信 tab（机主令「把微信和QQ变成两个tab吧」）：微信通道卡 ============ */}
           {tab === 'wx' && (
-          <GlassChannelCard
-            testid="im-weixin-fold"
-            icon={<MessageCircle className="h-[18px] w-[18px]" strokeWidth={2.1} aria-hidden="true" />}
-            title="微信"
-            hint="扫码登录小号，TA 就在微信里跟你聊"
-            badge={channelBadge('weixin')}
-            onBadgeClick={() => {
-              const d = channelBadge('weixin');
-              if (d.errDetail) setResultDialog({ title: '微信通道异常详情', body: d.errDetail });
-            }}
-          >
-            <ChannelActions
-              kind="weixin"
-              status={chStatus.weixin}
-              onTestText={setTestDraft}
-              testDrafts={testDraft}
-              sending={sending}
-              setSending={setSending}
-              onResult={setResultDialog}
-            />
-            {/* v2.5.8 扫码按钮：MCP 通道没账号且网关微信也没在跑才显示（接入页已成功的不重复引导） */}
-            {!chStatus.weixin?.hasAccount && !(gwStatus?.running && gwStatus.wx?.running) && (
-              <button
-                type="button"
-                data-testid="im-weixin-goto-device"
-                onClick={() => setScan('wx')}
-                className="flex w-full items-center justify-center gap-1.5 rounded-full bg-[#1B6DEF] py-2.5 text-[13.5px] font-medium text-white shadow-[0_6px_18px_rgba(27,109,239,0.28)] transition-all active:scale-[0.98] active:bg-[#1560D6]"
+            <>
+              <GlassChannelCard
+                testid="im-weixin-fold"
+                icon={<MessageCircle className="h-[18px] w-[18px]" strokeWidth={2.1} aria-hidden="true" />}
+                title="微信"
+                hint="扫码登录小号，TA 就在微信里跟你聊"
+                badge={channelBadge('weixin')}
+                onBadgeClick={() => {
+                  const d = channelBadge('weixin');
+                  if (d.errDetail) setResultDialog({ title: '微信通道异常详情', body: d.errDetail });
+                }}
               >
-                <QrCode className="h-4 w-4" aria-hidden="true" />
-                去扫码接入微信
-              </button>
-            )}
-          </GlassChannelCard>
-
+                <ChannelActions
+                  kind="weixin"
+                  status={chStatus.weixin}
+                  onTestText={setTestDraft}
+                  testDrafts={testDraft}
+                  sending={sending}
+                  setSending={setSending}
+                  onResult={setResultDialog}
+                />
+              </GlassChannelCard>
+              {/* 接入微信界面（v2.5.11 机主令「微信也要有断开/测试等按钮」）：与 QQ tab 同款
+                  直接内嵌——已连接 = 角色信息卡/测试连接/更换角色/断开接入；未连接 = 扫码流程 */}
+              <div className="overflow-hidden rounded-[22px] bg-white/[0.58] ring-1 ring-white/70 shadow-[0_2px_10px_rgba(30,111,255,0.06),0_14px_40px_rgba(30,111,255,0.10),inset_0_1px_0_rgba(255,255,255,0.80)] backdrop-blur-2xl dark:bg-white/[0.07] dark:ring-white/[0.14]">
+                <WeixinConnectPage contacts={subContacts} onBack={() => undefined} embedded />
+              </div>
+            </>
           )}
 
           {/* ============ QQ tab（机主令「不要接入QQ界面了，接入QQ界面让他显示在ClawBot界面」）：
@@ -604,7 +594,7 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
               </GlassChannelCard>
               {/* 接入QQ界面（原全屏浮层/独立接入页）：直接内嵌在 ClawBot 的 QQ tab——
                   选角色 / q.qq.com 指引全流程就地完成，不再跳页 */}
-              <div className="overflow-hidden rounded-[16px] border border-black/[0.06] bg-white dark:border-white/10 dark:bg-[#16181D]">
+              <div className="overflow-hidden rounded-[22px] bg-white/[0.58] ring-1 ring-white/70 shadow-[0_2px_10px_rgba(30,111,255,0.06),0_14px_40px_rgba(30,111,255,0.10),inset_0_1px_0_rgba(255,255,255,0.80)] backdrop-blur-2xl dark:bg-white/[0.07] dark:ring-white/[0.14]">
                 <QqConnectPage contacts={subContacts} onBack={() => undefined} embedded />
               </div>
             </>
@@ -627,7 +617,7 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
           pointer-events-none（两侧空白不挡内容点击），胶囊本体 pointer-events-auto；mb 兼顾
           safe-area；层级 z-[100] 在页面内容之上、扫码浮层（z-[202]）之下；弹窗 portal 到 body 不受影响 */}
       <div className="pointer-events-none fixed inset-x-0 bottom-0 z-[100]">
-        <div className="pointer-events-auto mx-auto mb-[max(14px,calc(env(safe-area-inset-bottom)+10px))] flex w-fit items-center gap-1 rounded-full bg-white/[0.72] p-[4px] shadow-[0_10px_36px_rgba(30,111,255,0.16),inset_0_1px_0_rgba(255,255,255,0.85)] ring-1 ring-white/60 backdrop-blur-2xl">
+        <div className="pointer-events-auto mx-auto mb-[max(14px,calc(env(safe-area-inset-bottom)+10px))] flex w-fit items-center gap-1 rounded-full bg-white/[0.58] p-[4px] shadow-[0_2px_8px_rgba(30,111,255,0.10),0_14px_44px_rgba(30,111,255,0.20),inset_0_1px_0_rgba(255,255,255,0.90),inset_0_-1px_1px_rgba(255,255,255,0.30)] ring-1 ring-white/70 backdrop-blur-2xl backdrop-saturate-150">
           {([
             { key: 'wx', label: '微信', icon: MessageCircle, test: 'wx' },
             { key: 'qq', label: 'QQ', icon: Bot, test: 'qq' },
@@ -652,29 +642,7 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
         </div>
       </div>
 
-      {/* v2.5.4 扫码接入浮层      {/* v2.5.4 扫码接入浮层：微信/QQ 接入页全屏内嵌（自带返回行——不再用页签切换） */}
-      {/* 扫码接入浮层（v2.4.52 起 QQ 接入已内嵌 QQ tab——这里只剩微信全屏接入页） */}
-      {scan === 'wx' && (
-        <div className="fixed inset-0 z-[202] flex animate-in slide-in-from-right flex-col bg-[#EEF4FF] duration-300 ease-out">
-          <div className="shrink-0 pt-[54px]">
-            <div className="relative flex h-11 items-center justify-center px-14">
-              <button
-                type="button"
-                aria-label="返回 ClawBot"
-                data-testid="im-scan-back-wx"
-                onClick={() => setScan(null)}
-                className="absolute left-2 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full text-[#1B6DEF] transition active:bg-[#1B6DEF]/10"
-              >
-                <ChevronLeft className="h-6 w-6" strokeWidth={2.4} />
-              </button>
-              <span className="max-w-full truncate text-[17px] font-semibold text-zinc-900">接入微信</span>
-            </div>
-          </div>
-          <div className="relative min-h-0 flex-1">
-            <WeixinConnectPage contacts={subContacts} onBack={() => setScan(null)} embedded />
-          </div>
-        </div>
-      )}
+      {/* v2.5.11 扫码接入浮层已删：微信接入页（与 QQ 同款）直接内嵌微信 tab，不再全屏跳页 */}
 
       {/* v2.5.6 QQ 凭证弹窗（毛玻璃）：AppID / AppSecret + 启动 */}
       <Dialog open={cfgOpen === 'qq'} onOpenChange={(o) => { if (!o) setCfgOpen(null); }}>

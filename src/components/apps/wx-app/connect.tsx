@@ -296,7 +296,12 @@ export function WeixinConnectPage({
   return (
     <div
       data-testid="wx-ilink-page"
-      className={`absolute inset-0 z-20 flex h-full w-full flex-col text-black dark:text-white ${
+      /* v2.5.11 根修「微信 tab 内嵌接入页整块空白」：根节点原为 absolute inset-0（全屏页形态），
+         内嵌在 ClawBot 微信 tab 时脱离文档流 → 容器塌陷为 0 高、整页不可见——embedded 时改为
+         relative 文档流布局（高度随内容自然撑开），全屏形态维持 absolute 不变 */
+      className={`${
+        embedded ? 'relative flex h-auto w-full flex-col' : 'absolute inset-0 z-20 flex h-full w-full flex-col'
+      } text-black dark:text-white ${
         embedded ? 'bg-transparent dark:bg-transparent' : 'bg-[#F2F2F7] dark:bg-[#111113]'
       }`}
     >
