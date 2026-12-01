@@ -145,14 +145,18 @@ export function DetailShell({
   onBack,
   children,
   gray = false,
+  tone,
 }: {
   title: string;
   onBack: () => void;
   children: ReactNode;
   gray?: boolean;
+  /** 老调用点的旧色调入参（v2.4.37 起不参与视觉；保留入参兼容 clawbot-doc / cloud 存量调用） */
+  tone?: string;
 }) {
-  // v2.4.37 整页化：gray 不再参与视觉（保留入参兼容全部子页调用点）
+  // v2.4.37 整页化：gray/tone 不再参与视觉（保留入参兼容全部子页调用点）
   void gray;
+  void tone;
   const [phase, setPhase] = useState<'open' | 'closing'>('open');
   const closeTimer = useRef<number | null>(null);
   const onBackRef = useRef(onBack);

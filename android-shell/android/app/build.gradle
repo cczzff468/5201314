@@ -14,8 +14,8 @@ android {
         applicationId "com.z.aiphone"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 100         // v2.4.49 AI备忘录真机系统工具(createMemo/readMemos原生Intent+ContentResolver) + 工具轮后台接力进度同步；v99 = 2.4.48
-        versionName "2.4.49"    // v2.4.49：AI备忘录真机系统工具+后台接力修复（第10轮）
+        versionCode 101         // v2.5.13 前台服务保活根修(FOREGROUND_SERVICE_DATA_SYNC+dataSync类型+API29-33起前台分版本+覆盖安装/启动自动复活) + 常驻通知「Cove 正在守护您」；v100 = 2.4.49
+        versionName "2.5.13"    // v2.5.13：常驻守护自动关闭根修 + 通知条数上限放开 + BgNotifyPoller去重集扩容
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

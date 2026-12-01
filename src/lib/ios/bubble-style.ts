@@ -384,11 +384,12 @@ export function normalizeBubbleSchemes(v: unknown): BubbleScheme[] {
     if (typeof r.id !== 'string' || typeof r.name !== 'string' || typeof r.createdAt !== 'number') continue;
     if (r.style && typeof r.style === 'object') {
       // 新格式
+      const app: BubbleAppId = r.app === 'qq' ? 'qq' : r.app === 'sms' ? 'sms' : 'wx';
       out.push({
         id: r.id,
         name: r.name,
-        app: r.app === 'qq' ? 'qq' : r.app === 'sms' ? 'sms' : 'wx',
-        style: normalizeAppStyle(r.style),
+        app,
+        style: normalizeAppStyle(r.style, app),
         createdAt: r.createdAt,
       });
     } else if (r.config && typeof r.config === 'object') {
