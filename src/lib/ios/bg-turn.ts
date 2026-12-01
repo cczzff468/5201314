@@ -330,11 +330,8 @@ if (typeof window !== 'undefined') {
   //   （purgeDeliveryQueueExact：回前台聊天页 pullBgPending 统一投递，不双投）。
   // 仅 APK 生效：浏览器标签退后台 JS 继续跑（节流但流不冻结），无需交接。
   // 仅单聊生效：群聊不走接力（与 pagehide 口径一致），群聊流保持原样回前台续上。
-  document.addEventListener('visibilitychange', () => {
+  const handoffApkStreamsToBgRelay = () => {
     try {
-      if (document.visibilityState !== 'hidden') return;
-      const isApk = !!(window as unknown as { androidBridge?: unknown }).androidBridge;
-      if (!isApk) return;
       const streams = getActiveStreamPayloads().filter((s) => !isGroupSession(s.sessionKey));
       for (const s of streams) {
         sendBgBeacon(
@@ -361,6 +358,30 @@ if (typeof window !== 'undefined') {
       for (const key of deliverKeys) purgeDeliveryQueueExact(key);
     } catch {
       // 交接失败静默（与 pagehide 同口径）
+    }
+  };
+  document.addEventListener('visibilitychange', () => {
+    try {
+      if (document.visibilityState !== 'hidden') return;
+      const isApk = !!(window as unknown as { androidBridge?: unknown }).androidBridge;
+      if (!isApk) return;
+      handoffApkStreamsToBgRelay();
+    } catch {
+      // 交接失败静默（与 pagehide 同口径）
+    }
+  });
+
+  // v2.5.13（机主令「切后台后 AI 不回复」双保险）：Page Lifecycle 的 freeze 事件——
+  // WebView 即将被冻结前的最后一拍。正常时序上 visibilitychange→hidden 已交接并作废
+  // 本地流（freeze 到来时 getActiveStreamPayloads 为空，天然幂等零重复）；极端 ROM 上
+  // visibilitychange 不触发而 freeze 触发时，这里是流式回复不丢命的最后一道闸。
+  document.addEventListener('freeze', () => {
+    try {
+      const isApk = !!(window as unknown as { androidBridge?: unknown }).androidBridge;
+      if (!isApk) return;
+      handoffApkStreamsToBgRelay();
+    } catch {
+      // 交接失败静默
     }
   });
 }

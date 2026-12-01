@@ -3817,6 +3817,9 @@ public class NativePerceptionPlugin extends Plugin {
     public void load() {
         super.load();
         instanceRef = this; // v2.2.0 冷启动通知直达兜底用
+        // v2.5.13 常驻守护自动复活（机主令「常驻守护自动关闭」）：覆盖安装/进程被杀后
+        // 服务不会自己回来；App 每次启动（前台）时按持久化开关自动拉起，一次修复永久生效
+        try { KeepAliveService.ensureRunning(getContext()); } catch (Throwable ignored) {}
         // v2.4.43 启动静默清理：残留旧安装包全删（此时上一次安装必然已结束——覆盖安装
         // 完成的时刻就是新进程起来的时刻，不存在误删正在安装包的窗口）
         new Thread(() -> {

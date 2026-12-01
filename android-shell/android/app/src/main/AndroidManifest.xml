@@ -157,12 +157,15 @@
                 android:value="companion_app_lock_guard" />
         </service>
 
-        <!-- v2.1.0 常驻守护前台服务（防杀后台）：状态栏常驻「AI Phone 正在守候」，
-             监控/查岗/吃醋锁后台进程不被系统轻易回收；Android 14+ 强制 specialUse 类型声明 -->
+        <!-- v2.1.0 常驻守护前台服务（防杀后台）：状态栏常驻「Cove 正在守护您」，
+             监控/查岗/吃醋锁后台进程不被系统轻易回收；Android 14+ 强制 specialUse 类型声明。
+             v2.5.13 机主令（「常驻守护自动关闭」根修）：前台类型补 dataSync——specialUse
+             是 API 34+ 才加入的类型，API 29-33 的系统上传它会抛异常（服务从未真正进
+             前台态 → 被系统杀）；29-33 用 dataSync 起前台更稳，34+ 仍走 specialUse -->
         <service
             android:name=".KeepAliveService"
             android:exported="false"
-            android:foregroundServiceType="specialUse">
+            android:foregroundServiceType="specialUse|dataSync">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="companion_keepalive_guard" />
@@ -224,6 +227,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!-- v2.5.13 机主令（「常驻守护自动关闭」根修）：KeepAliveService 前台类型补 dataSync
+         所需权限（API 34+ 要求按类型授权；29-33 用 dataSync 起前台更稳，specialUse 是
+         API 34+ 才有的类型——传给 29-33 的 startForeground 会抛异常） -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- 电池优化豁免（设置 › 权限给予；后台守护不被 Doze 限制） -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />

@@ -25,13 +25,9 @@ export type BubbleStyleKind = 'default' | 'rainbow' | 'frosted' | 'liquid' | 're
 export const TAIL_CLIP_LEFT = 'path("M12 0 L12 6 C11 12 7 16 0 18 C4 13 6 8 6 2 L6 0 Z")';
 export const TAIL_CLIP_RIGHT = 'path("M2 0 L2 6 C3 12 7 16 14 18 C10 13 8 8 8 2 L8 0 Z")';
 
-/* v2.5.12 机主令「小尾巴在头像那里、应该往上延伸」——上方一对剪影的垂直镜像（y → 18-y）：
- *  顶部附着、向上扬起的版本（宽基座在气泡顶角内侧，向上向外扫出尖端）。
- *  仅微信使用：微信每行消息都有自己顶对齐的头像，七彩气泡 / iOS 主题气泡的尾巴改挂
- *  气泡【顶角】、向上延伸向头像（宿主定位 top:0 贴顶，尾巴侧顶角收 4px）。
- *  QQ 按机主令「QQ默认气泡文字变回往下延伸」保持底部 TAIL_CLIP_LEFT/RIGHT（往下延伸）。 */
-export const TAIL_CLIP_TOP_RIGHT = 'path("M2 18 L2 12 C3 6 7 2 14 0 C10 5 8 10 8 16 L8 18 Z")';
-export const TAIL_CLIP_TOP_LEFT = 'path("M12 18 L12 12 C11 6 7 2 0 0 C4 5 6 10 6 16 L6 18 Z")';
+/* v2.5.13 机主令「小尾巴在头像下面那里，和QQ的一样」——微信七彩/iOS 主题气泡的尾巴
+ *  从 v2.5.12 的顶部剪影改回【底部】这对剪影（与 QQ 装扮同款几何：消息行底对齐、
+ *  尾巴挂气泡底角向下、与最后一行文字齐平，正好落在头像下方）。QQ 保持底部不变。 */
 
 /* v2.4.39 新版 iMessage 尾巴剪影（机主参考图逐像素提取）：与上方旧弯钩不同——
  *  尾巴从气泡底边【垂到气泡底边以下】（约 12px），外缘近垂直微外倾、末端向气泡

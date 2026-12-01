@@ -31,6 +31,16 @@ public class BootReceiver extends BroadcastReceiver {
                 MainActivity.restoreIconFromPrefs(ctx);
             } catch (Throwable ignored) {
             }
+            // v2.5.13 机主令「常驻守护自动关闭」根修：覆盖安装会整体杀掉旧进程，新进程
+            // 只跑本 Receiver——此前这里只恢复图标不重启守护，每次更新 APK 后守护就
+            // 静默死了（「常驻守护自动关闭」的直接根源）。这里也尝试拉起守护
+            // （Android 12+ 从后台广播起前台服务可能被系统拒绝——try/catch 静默，
+            // 能拉起就拉起；起不来还有 App 每次启动（前台时机）的
+            // KeepAliveService.ensureRunning 兜底）。
+            try {
+                KeepAliveService.startFromBoot(ctx);
+            } catch (Throwable ignored) {
+            }
             // v2.4.43（机主令「下载后不清理旧安装包」根修）：覆盖安装完成 = 刚下载的
             // 更新包已被系统消费完毕，Download 目录里的 AI-Phone-Update-*.apk /
             // AI-Phone.apk 全部彻底无用——静默删干净，本地存储零堆积

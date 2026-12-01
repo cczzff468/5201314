@@ -77,7 +77,8 @@ import { addCharMomentPost, buildMomentsChatBlock, emitMomentsChanged, enqueuePo
 import { buildForumChatBlock } from '@/lib/forum/social';
 import { isPostMemoryOn } from '@/lib/forum/core';
 import { useChatDisplay } from '@/lib/ios/chat-display';
-// v25 真机输入中/已读同步：网关 typing 快照（轮询由本页 effect 驱动）+ 真机 QQ 绑定关系
+// v25 真机输入中同步：网关 typing 快照（轮询由本页 effect 驱动）+ 真机 QQ 绑定关系
+// （v2.5.13 机主令删除同步消息气泡下的「已读」小字——原真机已读推导已随之一并移除）
 import { fetchImGatewayStatus, useGatewayTyping } from '@/lib/ios/wx-cloud/gateway';
 import { qqBotLoginSnapshot } from '@/lib/ios/qq-connect';
 import { bubbleVisual, iosChatNew, isIosTheme, isLiquidTheme, isRetroTheme, TAIL_CLIP_LEFT, TAIL_CLIP_RIGHT } from '@/lib/ios/bubble-style';
@@ -1187,7 +1188,7 @@ export function ChatPage({
     return subscribeAiDeliveryActive(() => setDelivering(isAiDelivering(sessionKey)));
   }, [sessionKey]);
 
-  // ---- v25 真机输入中/已读同步（网关通道） ----
+  // ---- v25 真机输入中同步（网关通道） ----
   /** 当前会话是否真机 QQ 绑定角色的会话（真机历史单线索，拉回来的记录都归这个会话） */
   const isRealDeviceChat = useMemo(() => qqBotLoginSnapshot()?.boundContactId === peer.id, [peer.id]);
   /** 网关正在生成真机回复（对方正在输入）——命中才渲染底部三点气泡；订阅模块级快照（本页轮询喂） */
@@ -1203,23 +1204,6 @@ export function ChatPage({
     const timer = setInterval(poll, 4000);
     return () => clearInterval(timer);
   }, [isRealDeviceChat]);
-  /** 真机已读推导：真机历史拉回的「我」消息（q- 前缀——网关/云端 QQ 历史的确定性 id）其后存在
-   *  更新的 AI 回复（或已被网关处理——QQ 历史在认领后先落对方消息、回复逐段落库，回复未落时
-   *  不标）时，气泡角落标极小灰字「已读」。纯前端推导，不写历史；尾部倒扫 O(n) */
-  const realDevReadIds = useMemo(() => {
-    const ids = new Set<string>();
-    let hasPeerAfter = false;
-    for (let i = msgs.length - 1; i >= 0; i--) {
-      const m = msgs[i];
-      if (m.role === 'peer') {
-        hasPeerAfter = true;
-      } else if (m.role === 'me' && m.id.startsWith('q-') && hasPeerAfter) {
-        ids.add(m.id);
-      }
-    }
-    return ids;
-  }, [msgs]);
-
   /** 排队补跑：流进行中/连发投递中发来的消息（qqQueuedTurns）在「流收尾且投递队列清空」后自动触发回复。
    *  页面存活时监听流结束广播与投递状态变化；离开后流才收尾的，重进页面时补跑（消息已落盘不丢）。
    *  投递未清空时不能开新回合：上一轮的尾部消息还卡在投递队列里逐条落盘，此刻开新流——
@@ -4846,7 +4830,10 @@ export function ChatPage({
                   </div>
                 )
               ) : (
-              <div className={`${iosAny ? (lastOfGroup ? 'mb-[12px]' : 'mb-[4px]') : 'mb-3'} flex ${iosAny || m.kind === 'voice' ? 'items-start' : 'items-end'} ${
+              /* v2.5.13 机主令「QQ默认气泡文字变回往下延伸」：默认装扮（!bvis.override）行容器
+                  顶对齐（头像在顶部、文字往下延伸）；仅装扮气泡（七彩/自定义色 im 底尾巴）保持
+                  items-end 底对齐（尾巴在头像下面）；iOS 主题/语音行始终顶对齐 */
+              <div className={`${iosAny ? (lastOfGroup ? 'mb-[12px]' : 'mb-[4px]') : 'mb-3'} flex ${iosAny || m.kind === 'voice' || !bvis.override ? 'items-start' : 'items-end'} ${
                 m.kind === 'image' || m.kind === 'sticker' || m.kind === 'textcard'
                   ? 'gap-[3px]'
                   : /* 第六十轮：古早文本泡带 15px 凸出的喙状 beak——行距加宽到 18px 给尾巴让位
@@ -5312,16 +5299,6 @@ export function ChatPage({
                     {renderTranslations(m.id, m.content)}
                     {/* 显示设置 › 已读未读/时间（位置=气泡下面）：靠气泡末尾（远离头像的一侧），已读在上、时间在下 */}
                     <QqMetaUnderBubble m={m} cfg={chatDisplay} />
-                    {/* v25 真机已读：真机历史拉回的「我」消息已被网关处理（其后存在更新的 AI 回复）——
-                        气泡角落极小灰字；显示设置的已读回执开着时不重复标（那套元信息已含已读行） */}
-                    {!chatDisplay.readEnabled && mine && realDevReadIds.has(m.id) && (
-                      <span
-                        data-testid={`qq-realdev-read-${m.id}`}
-                        className="mt-[3px] self-stretch text-left whitespace-nowrap text-[10px] leading-[1.35] text-black/35 dark:text-white/40"
-                      >
-                        已读
-                      </span>
-                    )}
                   </div>
                 )}
                 {mine && (
@@ -5412,7 +5389,7 @@ export function ChatPage({
                 <ThinkLiveCard text={stream.liveThink} done={stream.thinkDone ?? false} testId="qq-think-live" />
               </div>
             ) : null}
-            <div className={`${iosAny ? 'mt-[10px]' : 'mb-3'} flex items-end justify-start ${retro ? 'gap-[15px]' : 'gap-2'}`}>
+            <div className={`${iosAny ? 'mt-[10px]' : 'mb-3'} flex ${tvis.override && tvis.tail === 'im' ? 'items-end' : 'items-start'} justify-start ${retro ? 'gap-[15px]' : 'gap-2'}`}>
               <QqAvatar src={peer.avatar} alt={peer.name} size={40} />
               <div
                 className={`relative max-w-[calc(100%-96px)] px-3.5 py-[9px] ${

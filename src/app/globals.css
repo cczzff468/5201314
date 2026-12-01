@@ -1421,72 +1421,14 @@
 }
 
 /* ---------------------------------------------------------------------------
- * 星空模式 · 自由星图（v2.5.11 机主令「记忆星空彻底星辰化」）
- * 每条记忆 = 一颗星（mem-star-map.tsx 绝对定位）：呼吸闪烁动画 + 十字星芒。
- * prefers-reduced-motion：静止星空（只画一帧，不跑动画循环）。
- * ------------------------------------------------------------------------- */
-.mem-star-dot {
-  animation-name: mem-star-twinkle;
-  animation-timing-function: ease-in-out;
-  animation-iteration-count: infinite;
-  will-change: opacity, transform;
-  /* --star-max：星光峰值亮度（内联注入：变暗 0.16 / 沉淀 0.6 / 正常 0.95）——
-     关键帧与静态回退同源，暗星永远亮不过自己的档位 */
-  opacity: var(--star-max, 0.95);
-}
-@keyframes mem-star-twinkle {
-  0%, 100% { opacity: calc(var(--star-max, 0.95) * 0.5); transform: scale(0.84); }
-  50% { opacity: var(--star-max, 0.95); transform: scale(1.12); }
-}
-
-/* 长期/核心记忆的十字星芒（导航级亮星）：两条渐隐光线正交叠在星光上 */
-.mem-star-cross {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  animation-name: mem-star-cross-breath;
-  animation-timing-function: ease-in-out;
-  animation-iteration-count: infinite;
-  opacity: calc(var(--cross-max, 1) * 0.4);
-}
-.mem-star-cross::before,
-.mem-star-cross::after {
-  content: '';
-  position: absolute;
-  background: linear-gradient(90deg, transparent, rgba(214, 231, 255, 0.85), transparent);
-}
-.mem-star-cross::before {
-  left: 0;
-  right: 0;
-  top: 50%;
-  height: 1.5px;
-  transform: translateY(-50%);
-}
-.mem-star-cross::after {
-  top: 0;
-  bottom: 0;
-  left: 50%;
-  width: 1.5px;
-  background: linear-gradient(180deg, transparent, rgba(214, 231, 255, 0.85), transparent);
-  transform: translateX(-50%);
-}
-@keyframes mem-star-cross-breath {
-  0%, 100% { opacity: calc(var(--cross-max, 1) * 0.18); transform: scale(0.8) rotate(0deg); }
-  50% { opacity: calc(var(--cross-max, 1) * 0.65); transform: scale(1.05) rotate(8deg); }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .mem-star-dot,
-  .mem-star-cross {
-    animation: none !important;
-  }
-}
-
-/* ---------------------------------------------------------------------------
- * 星图深化（v2.5.12 机主令「星空界面全面改造」）：世界画布 3.2 倍视口 + 捏合缩放漫游。
- * - .mem-map-viewport：手势区（单指平移 / 双指捏合 0.5x~4x / 双击空白缩放 / 滚轮缩放）
- * - .mem-map-layer：世界坐标层（transform 由 JS 相机直写；--zoom 同步注入供标签补偿）
- * - .mem-map-label / .mem-map-card：屏幕空间恒定大小（scale(1/--zoom) 抵消父层缩放）
+ * 星空模式 · 自由星图 v3（v2.5.13 机主令「星星改五角星 + 滑动/缩放卡顿根修」）
+ * 每条记忆 = 一颗五角星（mem-star-map.tsx 单 canvas 绘制）：
+ * - .mem-map-viewport：手势区（单指平移 / 双指捏合 0.5x~4x / 双击缩放 / 滚轮缩放）——
+ *   touch-action: none（浏览器手势不劫持，零 preventDefault）+ contain: strict
+ *   独立合成层（布局/绘制/尺寸全隔离，拖动/捏合不引发外层重排）；
+ * - .mem-map-canvas：单画布（星云/星尘/五角星记忆星/星轨连线/标签卡片全在上面）——
+ *   will-change: transform + translateZ(0) 强制 GPU 合成层，手势帧内零 React 工作、
+ *   零 setState（相机写 ref + rAF 重绘，倍数读数直写 DOM）。
  * ------------------------------------------------------------------------- */
 .mem-map-viewport {
   touch-action: none;
@@ -1494,42 +1436,17 @@
   -webkit-user-select: none;
   user-select: none;
   -webkit-tap-highlight-color: transparent;
+  contain: strict;
 }
-.mem-map-layer {
-  transform-origin: 0 0;
+.mem-map-canvas {
+  transform: translateZ(0);
   will-change: transform;
 }
-.mem-map-label {
-  position: absolute;
-  transform-origin: 0 50%;
-  pointer-events: none;
-  white-space: nowrap;
-  max-width: 178px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-size: 10.5px;
-  font-weight: 500;
-  letter-spacing: 0.02em;
-  color: rgba(226, 236, 255, 0.78);
-  text-shadow: 0 1px 8px rgba(4, 8, 24, 0.95), 0 0 3px rgba(4, 8, 24, 0.9);
-}
-.mem-map-card {
-  position: absolute;
-  transform-origin: 0 50%;
-  pointer-events: none;
-  width: 178px;
-  padding: 8px 11px;
-  border-radius: 12px;
-  background: rgba(13, 18, 42, 0.88);
-  box-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, 0.10),
-    0 8px 28px rgba(0, 0, 0, 0.55);
-}
-.mem-map-card-clip {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
+
+@media (prefers-reduced-motion: reduce) {
+  .mem-map-viewport {
+    cursor: default;
+  }
 }
 
 /* ---------------------------------------------------------------------------

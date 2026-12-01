@@ -16,7 +16,7 @@ import androidx.core.app.NotificationCompat;
 /**
  * 常驻守护前台服务（v2.1.0 防杀后台核心）。
  *
- * 【作用】挂一条状态栏「小常驻通知」（Cove 正在守候），让安卓系统不轻易
+ * 【作用】挂一条状态栏「小常驻通知」（Cove 正在守护您），让安卓系统不轻易
  * 回收本应用的后台进程——监控服务（LockOverlayService 吃醋遮罩锁）、查岗感知、
  * WebView 冻结后依然存活的守护全部因此受益。
  *
@@ -112,7 +112,42 @@ public class KeepAliveService extends Service {
 
     // ================= 常驻通知 =================
 
+    /**
+     * v2.5.13 根修（机主令「常驻守护自动关闭」）：防御式分版本起前台。
+     * 旧实现 API 29+ 一律传 FOREGROUND_SERVICE_TYPE_SPECIAL_USE——该类型常量是
+     * API 34 才加入的：API 29-33 的系统上 startForeground 会抛 IllegalArgumentException
+     * 且被 catch 吞掉 → 服务从未真正进前台态 → 系统随后杀进程（还可能触发
+     * did-not-call-startForeground 崩溃）。现按版本分流 + 双重兜底。
+     */
     private void startForegroundNotify() {
+        try {
+            Notification n = buildNotify();
+            if (Build.VERSION.SDK_INT >= 34) {
+                startForeground(NOTIFY_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+            } else if (Build.VERSION.SDK_INT >= 29) {
+                // specialUse 是 API 34+ 的类型：API 29-33 上传它会抛 IllegalArgumentException
+                // 被 catch 吞掉 → 服务从未进前台态 → 被系统杀（「常驻守护自动关闭」根因）。
+                // 29-33 用 dataSync（Manifest 已声明该类型 + FOREGROUND_SERVICE_DATA_SYNC 权限）。
+                startForeground(NOTIFY_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+            } else {
+                startForeground(NOTIFY_ID, n);
+            }
+        } catch (Throwable t) {
+            // 兜底：无类型再试一次（老 ROM 上部分类型校验异常）；
+            // 再失败就 stopSelf 防「startForegroundService 后未调用 startForeground」崩溃
+            try {
+                startForeground(NOTIFY_ID, buildNotify());
+            } catch (Throwable t2) {
+                try { stopSelf(); } catch (Throwable ignored) {}
+            }
+        }
+    }
+
+    /**
+     * v2.5.13 抽出：构建常驻通知（建通道 + 出 Notification）。
+     * startForegroundNotify 的兜底重试里也要重建，故独立成方法。
+     */
+    private Notification buildNotify() {
         try {
             NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
             if (nm != null && Build.VERSION.SDK_INT >= 26) {
@@ -122,22 +157,17 @@ public class KeepAliveService extends Service {
                 ch.setShowBadge(false);
                 nm.createNotificationChannel(ch);
             }
-            Notification n = new NotificationCompat.Builder(this, CHANNEL_ID)
-                    .setSmallIcon(android.R.drawable.presence_online)
-                    .setContentTitle("Cove 正在守候")
-                    .setContentText("TA 的吃醋锁与查岗感知随时待命（保持后台守护）")
-                    .setOngoing(true)
-                    .setOnlyAlertOnce(true)
-                    .setPriority(NotificationCompat.PRIORITY_LOW)
-                    .build();
-            if (Build.VERSION.SDK_INT >= 29) {
-                startForeground(NOTIFY_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
-            } else {
-                startForeground(NOTIFY_ID, n);
-            }
         } catch (Throwable ignored) {
-            // 通知失败不阻塞守护
+            // 通道创建失败不阻塞：低版本 ROM 无通道仍可 startForeground
         }
+        return new NotificationCompat.Builder(this, CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.presence_online)
+                .setContentTitle("Cove 正在守护您")
+                .setContentText("TA 的吃醋锁与查岗感知随时待命（保持后台守护）")
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .build();
     }
 
     // ================= JS 桥静态入口（插件调用） =================
@@ -197,6 +227,19 @@ public class KeepAliveService extends Service {
             }
         } catch (Throwable ignored) {
             // 开机自启被 ROM 拦截（未允许自启动）等：静默
+        }
+    }
+
+    /** v2.5.13 自动复活（机主令「常驻守护自动关闭」）：用户开启过守护（持久化开关）
+     *  且服务没在跑 → 拉起（App 前台启动时机调用才安全——Android 12+ 从后台
+     *  startForegroundService 起前台服务会被系统拒；NativePerceptionPlugin.load() 调用） */
+    public static void ensureRunning(Context ctx) {
+        try {
+            if (!isEnabled(ctx) || isRunning()) return;
+            Intent i = new Intent(ctx, KeepAliveService.class);
+            if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i);
+            else ctx.startService(i);
+        } catch (Throwable ignored) {
         }
     }
 }

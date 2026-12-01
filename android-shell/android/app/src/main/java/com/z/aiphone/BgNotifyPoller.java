@@ -113,12 +113,13 @@ public final class BgNotifyPoller {
      *  尽快逐条堆进通知栏；同会话也不合并，每条独立 (tag,id) 互不覆盖） */
     private static final int POST_SPACING_MS = 900;
     private static final int HTTP_TIMEOUT_MS = 10_000;
-    /** 已见 id 集合上限（超出整组淘汰，防 SharedPreferences 无限膨胀） */
-    private static final int SEEN_IDS_MAX = 400;
-    /** 待认领 batchKey 上限 */
-    private static final int PENDING_KEYS_MAX = 40;
-    /** 待认领消息 id 上限（v2.4.32：一消息一弹窗后每批可到多条，放宽到 120） */
-    private static final int PENDING_MSG_IDS_MAX = 120;
+    /** 已见 id 集合上限 400 → 1200（超出整组淘汰，防旧 id 复活重复弹；
+     *  v2.5.13 放开条数限制：AI 发几条就弹几条，去重集翻三倍防 SharedPreferences 无限膨胀） */
+    private static final int SEEN_IDS_MAX = 1200;
+    /** 待认领 batchKey 上限 40 → 120（v2.5.13 放开条数限制：多批次并发不再丢最旧 key，上限为防内存膨胀的防护垫） */
+    private static final int PENDING_KEYS_MAX = 120;
+    /** 待认领消息 id 上限 120 → 360（v2.5.13 放开条数限制：AI 连发大批消息时不再丢最旧 id，防内存膨胀的防护垫同步翻三倍） */
+    private static final int PENDING_MSG_IDS_MAX = 360;
     /** 边界判定容差：createdAt ≥ 退后台时刻-800ms 视为「新消息」（deliver beacon 竞态窗口） */
     private static final long BOUNDARY_MARGIN_MS = 800;
 

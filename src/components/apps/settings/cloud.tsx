@@ -3,7 +3,8 @@
 // ClawBot 页（v2.5.6 机主令「把 ClawBot 界面美化一下，不要收缩风格了，怎么美观怎么好看
 // 怎么来，弹窗，毛玻璃胶囊毛玻璃风格」；v2.5.8 删企微 + 删启动按钮/自动回复开关；
 // v2.5.9 机主令「变成两个 tab，毛玻璃胶囊，在底部，界面再美化一下」——通道/文档双 tab +
-// 底部悬浮毛玻璃胶囊 tab 栏 + 通道总览蓝色渐变条）：
+// 底部悬浮毛玻璃胶囊 tab 栏；v2.6.1 机主令「通道总览删除，用微信通道发一句测试…
+// 应该在下面」——通道总览卡删除、测试发送输入行挪到 tab 底部）：
 // - 两张毛玻璃胶囊卡一页排开（微信 / QQ），状态/操作全部直出；
 // - 凭证收进「弹窗」（毛玻璃 Dialog：QQ 凭证「保存并启动」）；
 // - 蓝色主题 + 毛玻璃层次（胶囊圆角 26px、白玻璃 0.6~0.72、backdrop-blur-2xl、内高光、
@@ -341,9 +342,12 @@ export function AutoEnsureGatewayEffect({ dep }: { dep: boolean }) {
  * ClawBot 页（v2.5.6 毛玻璃胶囊版；v2.5.8 删企微 + 删启动按钮/自动回复开关；
  * v2.5.9 双 tab 版——机主令「变成两个 tab，毛玻璃胶囊，在底部，界面再美化一下」）。
  *
- * - v2.5.9 两 tab：「通道」（通道总览蓝色渐变条 + 两张通道卡）/「文档」（内嵌使用文档
+ * - v2.5.9 两 tab：「通道」（两张通道卡）/「文档」（内嵌使用文档
  *   正文 ClawBotDocContent），底部悬浮毛玻璃胶囊 tab 栏切换（原顶部「使用文档」入口
  *   胶囊删除——文档成了 tab，不再单独跳页）；
+ * - v2.6.1（机主令「通道总览删除，用微信通道发一句测试…应该在下面」）：通道总览卡
+ *   删除，通道 tab 从通道卡直进；测试发送输入行挪出通道卡，放 tab 最底部（内嵌接入页
+ *   下方）；
  * - 两张毛玻璃胶囊卡一页直出（无折叠交互）：微信（weixin-mcp）/ QQ（qqbot-mcp）；
  * - 状态徽标与接入页统一（机主令「接入QQ微信界面显示接入成功，ClawBot界面显示未接入」
  *   根修）：徽标并入内置网关通道状态——网关微信在跑或 MCP 微信有账号 = 在线；网关 QQ
@@ -507,44 +511,6 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
           底色出血到边；卡片纯白 + 卡间统一 16px（space-y-4）） */}
       {tab !== 'doc' && (
         <div className="animate-in fade-in duration-200 -mx-4 -mt-1 -mb-[44px] space-y-4 bg-[#F5F8FC] px-4 pb-24 pt-3">
-          {/* 通道总览（v2.6 卡片统一：纯白卡 + 1px 描边，主色 #4A9EF5）：
-              两通道状态胶囊直出，点击切到对应 tab */}
-          <section className="relative overflow-hidden rounded-[24px] bg-white p-3.5 shadow-[0_2px_8px_rgba(24,24,27,0.03),0_14px_44px_rgba(24,24,27,0.06)] ring-1 ring-black/[0.04]">
-            <div className="relative flex items-center gap-2.5">
-              <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[#4A9EF5]/[0.10] text-[#4A9EF5]">
-                <Bot className="h-[17px] w-[17px]" strokeWidth={2.1} aria-hidden="true" />
-              </span>
-              <div className="min-w-0 flex-1">
-                <span className="block text-[14px] font-bold leading-tight text-zinc-900 dark:text-white">通道总览</span>
-                <span className="mt-0.5 block truncate text-[11px] leading-tight text-zinc-400 dark:text-white/45">自动回复 7×24 常开 · 网关常驻自愈</span>
-              </div>
-            </div>
-            <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-              {(['weixin', 'qq'] as const).map((k) => {
-                const b = channelBadge(k);
-                const dotCls = b.tone === 'ok' ? 'bg-emerald-400' : b.tone === 'err' ? 'bg-amber-400' : 'bg-zinc-300 dark:bg-white/35';
-                return (
-                  <button
-                    key={k}
-                    type="button"
-                    aria-label={`查看${IM_CHANNELS[k].label}通道`}
-                    data-testid={`im-overview-${k}`}
-                    onClick={() => setTab(k === 'weixin' ? 'wx' : 'qq')}
-                    className={`flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11.5px] font-medium transition-colors active:opacity-70 ${
-                      tab === (k === 'weixin' ? 'wx' : 'qq')
-                        ? 'bg-[#4A9EF5]/[0.10] text-[#3D8AE8] dark:bg-[#4A9EF5]/[0.16] dark:text-[#8FB8FF]'
-                        : 'bg-black/[0.045] text-zinc-500 dark:bg-white/[0.07] dark:text-white/55'
-                    }`}
-                  >
-                    {IM_CHANNELS[k].label}
-                    <span className={`inline-block h-[6px] w-[6px] rounded-full ${dotCls}`} aria-hidden="true" />
-                    {b.text}
-                  </button>
-                );
-              })}
-            </div>
-          </section>
-
           {/* ============ 微信 tab（机主令「把微信和QQ变成两个tab吧」）：微信通道卡 ============ */}
           {tab === 'wx' && (
             <>
@@ -558,24 +524,28 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
                   const d = channelBadge('weixin');
                   if (d.errDetail) setResultDialog({ title: '微信通道异常详情', body: d.errDetail });
                 }}
-              >
-                <ChannelActions
-                  kind="weixin"
-                  status={chStatus.weixin}
-                  onTestText={setTestDraft}
-                  testDrafts={testDraft}
-                  sending={sending}
-                  setSending={setSending}
-                  onResult={setResultDialog}
-                />
-              </GlassChannelCard>
+              />
               {/* 接入微信界面（v2.5.11 机主令「微信也要有断开/测试等按钮」）：与 QQ tab 同款
                   直接内嵌——已连接 = 角色信息卡/测试连接/更换角色/断开接入；未连接 = 扫码流程。
                   v2.6 卡片对齐：不再包外壳卡，负边距抵消内嵌页自身 px-4/py-3/pb-10 内衬，
-                  接入页卡片直接落在页面 16px 网格与 #F5F8FC 底色上（与上方通道卡对齐） */}
+                  接入页卡片直接落在页面 16px 网格与 #F5F8FC 底色上（与上方通道卡对齐）。
+                  v2.6.1：下方跟测试输入行——-mb-10 依旧全额抵消接入页 pb-10 尾衬，输入行
+                  作为 space-y-4 兄弟自带 16px 上距，接入页末卡到输入行正好 16px 卡间距 */}
               <div className="-mx-4 -mt-3 -mb-10">
                 <WeixinConnectPage contacts={subContacts} onBack={() => undefined} embedded />
               </div>
+              {/* 测试发送输入行（v2.6.1 机主令「用微信通道发一句测试…应该在下面」）：从通道卡
+                  挪到微信 tab 最底部（内嵌接入页下方）；不在线时本区渲染空行，页面容器
+                  pb-24 兜底避让底部悬浮 tab 栏 */}
+              <ChannelActions
+                kind="weixin"
+                status={chStatus.weixin}
+                onTestText={setTestDraft}
+                testDrafts={testDraft}
+                sending={sending}
+                setSending={setSending}
+                onResult={setResultDialog}
+              />
             </>
           )}
 
@@ -595,23 +565,27 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
                 }}
                 onConfigure={() => setCfgOpen('qq')}
                 configureDisabled={chBusy === 'qq'}
-              >
-                <ChannelActions
-                  kind="qq"
-                  status={chStatus.qq}
-                  onTestText={setTestDraft}
-                  testDrafts={testDraft}
-                  sending={sending}
-                  setSending={setSending}
-                  onResult={setResultDialog}
-                />
-              </GlassChannelCard>
+              />
               {/* 接入QQ界面（原全屏浮层/独立接入页）：直接内嵌在 ClawBot 的 QQ tab——
                   选角色 / q.qq.com 指引全流程就地完成，不再跳页。
-                  v2.6 卡片对齐：同微信 tab——负边距抵消内嵌页内衬，卡片直接落页面网格 */}
+                  v2.6 卡片对齐：同微信 tab——负边距抵消内嵌页内衬，卡片直接落页面网格。
+                  v2.6.1：下方跟测试输入行——-mb-[44px] 依旧全额抵消接入页 pb-[44px] 尾衬，
+                  输入行作为 space-y-4 兄弟自带 16px 上距，接入页末卡到输入行正好 16px 卡间距 */}
               <div className="-mx-4 -mt-2 -mb-[44px]">
                 <QqConnectPage contacts={subContacts} onBack={() => undefined} embedded />
               </div>
+              {/* 测试发送输入行（v2.6.1 机主令「用微信通道发一句测试…应该在下面」）：从通道卡
+                  挪到 QQ tab 最底部（内嵌接入页下方）；不在线时本区渲染空行，页面容器
+                  pb-24 兜底避让底部悬浮 tab 栏 */}
+              <ChannelActions
+                kind="qq"
+                status={chStatus.qq}
+                onTestText={setTestDraft}
+                testDrafts={testDraft}
+                sending={sending}
+                setSending={setSending}
+                onResult={setResultDialog}
+              />
             </>
           )}
 
@@ -795,6 +769,8 @@ function Badge({ tone, children, onClick }: { tone: 'ok' | 'off' | 'err'; childr
  * 主色 #4A9EF5——图标芯片渐变/「配置」胶囊/测试发送键同色）：
  * 内容常驻直出（不再折叠）：标题行 = 渐变图标芯片 + 名称/一行副提示 + 可选「配置」胶囊按钮
  * + 状态徽标（v2.5.7：err 态可点——弹窗看异常详情，机主令「不需要显示在下面」）。
+ * v2.6.1（机主令「用微信通道发一句测试…应该在下面」）：测试输入行挪出通道卡放 tab 底部，
+ * 通道卡只剩标题行（徽标/配置按钮直出），children 转可选（两处调用已不再传）。
  */
 function GlassChannelCard({
   icon,
@@ -817,7 +793,7 @@ function GlassChannelCard({
   onConfigure?: () => void;
   configureDisabled?: boolean;
   testid?: string;
-  children: ReactNode;
+  children?: ReactNode;
 }) {
   return (
     <section
@@ -854,6 +830,9 @@ function GlassChannelCard({
 }
 
 /** 通道操作区（v2.5.8）：测试发送（↑ 键）。
+ *  v2.6.1（机主令「用微信通道发一句测试…应该在下面」）：从通道卡 children 挪出，渲染在
+ *  各 tab 最底部（通道卡 → 内嵌接入页 → 本测试输入行）；不在线时渲染空行，底部由页面
+ *  容器 pb-24 兜底避让悬浮 tab 栏。
  *  启动/停止按钮与自动回复开关已删（机主令「启动按钮删除」「自动回复开关删除，一直开着」）——
  *  通道服务常驻自动恢复（keeper + 启动自恢复），自动回复永远开着；QQ 通道的启动入口在
  *  「配置」弹窗的「保存并启动」，微信通道在扫码接入（save-token 即起轮询）。

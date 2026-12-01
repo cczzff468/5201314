@@ -84,12 +84,15 @@ const generating = new Set<string>();
 const cancelled = new Map<string, number>();
 
 const MAX_SESSIONS = 200;
-// 单会话 pending 上限 50：客户端 Web Push 通知已发出但 pending 队列被裁掉时会出现「通知有但重开网页看不到对应消息」
-// 的不一致——拉高上限让短时多轮接力不再丢最早条
-const MAX_ITEMS_PER_SESSION = 50;
+// 单会话 pending 上限 50 → 200（v2.5.13 放开条数限制：AI 发几条就存几条，
+// 上限只是防内存无限膨胀的防护垫）：客户端 Web Push 通知已发出但 pending 队列被裁掉时会出现「通知有但重开网页看不到对应消息」
+// 的不一致——拉高上限让多轮接力不再丢最早条
+const MAX_ITEMS_PER_SESSION = 200;
 const MAX_CANCELLED = 50; // cancelled Map 上限：超过淘汰最旧条目（旧 cancel 标记对应的 generate 早已完成）
-const MAX_TEXTS = 20;
-const TEXT_MAX = 4000;
+// 会话内文案条数上限 20 → 200（v2.5.13 放开条数限制：AI 发几条文案就存几条，上限只是防内存无限膨胀的防护垫）
+const MAX_TEXTS = 200;
+// 单条文案字符上限 4000 → 12000（同步放开：防长文案被截断丢内容；上限仍是防内存无限膨胀的防护垫）
+const TEXT_MAX = 12000;
 
 /* ---------------- generate 限流（#13/#16：防随机/轮换 sessionKey 绕过 generating 去重烧内置模型） ---------------- */
 
