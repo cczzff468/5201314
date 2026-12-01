@@ -30,6 +30,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import {
   Clock,
   Gem,
+  History,
   Landmark,
   Layers,
   Loader2,
@@ -167,14 +168,16 @@ function hashStr(s: string): number {
 
 // ---------------- 记忆星星规格 ----------------
 
-/** 星点直径（世界 px @1x）：五角星规格——碎片 1.4~2.6 / 核心 3.8 / 长期 5.4
- *  （五角星外接圆略大于旧圆点直径，视觉量级与旧版一致） */
-function starDiameter(it: StarItem): number {
-  if (it.kind === 'long') return 5.4;
-  if (it.kind === 'ltm') return 3.8;
-  if (it.weight === 'high') return 2.6;
-  if (it.weight === 'low') return 1.4;
-  return 2.0;
+/** 五角星外接圆半径（屏幕 px @1x）。
+ *  v2.5.15（机主令「刚点进去星空页看不见星星」根修）：旧规格半径 1.1~4.3px——五角星本体
+ *  仅 2~8px，在 1x 视觉上与背景星尘无异（看不见轮廓）——整体放大：碎片 3~4.8 / 核心 5 /
+ *  长期 6.5，1x 打开即见明显五角星，缩放后依然锐利 */
+function starRadius(it: StarItem): number {
+  if (it.kind === 'long') return 6.5;
+  if (it.kind === 'ltm') return 5;
+  if (it.weight === 'high') return 4.8;
+  if (it.weight === 'low') return 3;
+  return 3.75;
 }
 
 /** 星色（五角星白核渐变 + 缺省光晕）：长期=暖金 / 核心=蓝白 / 碎片=柔白蓝 */
@@ -186,9 +189,9 @@ function starColor(it: StarItem): { core: string; glow: string } {
 
 const KIND_LABEL: Record<StarKind, string> = { frag: '碎片', ltm: '核心', long: '长期' };
 
-/** LOD 引导文案（v2.5.14 机主令「星海漫游变成星星，不要显示字了，记忆特写才显示字」：
- *  远/中景提示胶囊只亮一颗五角星不出文字，近景（记忆特写）才显示文字） */
-const LOD_HINT_NEAR = '记忆特写 · 点星看全文';
+// v2.5.15 机主令「星海漫游模式把下面的文字删除，只显示星星」：中景摘要文字标签已整段
+// 删除——远/中景（星海漫游）只剩五角星星点，仅近景（记忆特写）显示完整卡片；
+// 「星海漫游/记忆特写」标签提示胶囊亦已删除（lodShown/lodText 等随之退场）
 
 // ---------------- 布局：按联系人聚簇 ----------------
 
@@ -507,11 +510,7 @@ export default function MemStarMap({
   const ctxRef = useRef<CanvasRenderingContext2D | null>(null);
   const sizeRef = useRef({ w: 1, h: 1 });
   const zoomValRef = useRef<HTMLSpanElement | null>(null);
-  const lodHintRef = useRef<HTMLSpanElement | null>(null);
-  /** v2.5.14 LOD 提示文字位（胶囊里五角星旁的文字位；远/中景空、仅近景「记忆特写」填字） */
-  const lodTextRef = useRef<HTMLSpanElement | null>(null);
   const zoomShownRef = useRef(-1);
-  const lodShownRef = useRef<Lod | ''>('');
 
   // ---- 相机（手势高频直写 ref；帧内零 React） ----
   const camRef = useRef<Cam>({ scale: 1, tx: 0, ty: 0 });
@@ -635,7 +634,7 @@ export default function MemStarMap({
         p,
         core: col.core,
         glow: clusters.get(it.contactId)?.color ?? col.glow,
-        ro: starDiameter(it) * 0.8,
+        ro: starRadius(it),
         dim,
         phase: ((h >>> 7) % 6283) / 1000,
         speed: (Math.PI * 2) / (2400 + (h % 2600)),
@@ -831,34 +830,11 @@ export default function MemStarMap({
     }
     ctx.globalAlpha = 1;
 
-    // ⑤ 摘要标签（中景：长期/核心星旁联系人名+摘要，屏幕恒定字号；避开顶部胶囊/底部筛选栏）
-    if (lod === 'mid') {
-      ctx.font = FONT_LABEL;
-      ctx.textBaseline = 'middle';
-      ctx.textAlign = 'left';
-      for (const d of data) {
-        if (d.it.kind === 'frag' || d.dim) continue;
-        const sx = d.p.x * cam.scale + cam.tx;
-        const sy = d.p.y * cam.scale + cam.ty;
-        if (sy < 50 || sy > h - 34) continue;
-        if (sx < -230 || sx > w + 230) continue;
-        const text = `${d.it.contactName} · ${d.it.content.slice(0, 10)}`;
-        const tw = ctx.measureText(text).width;
-        const flip = sx + 11 + tw > w - 10;
-        ctx.globalAlpha = 1;
-        ctx.shadowColor = 'rgba(4, 8, 24, 0.95)';
-        ctx.shadowBlur = 6;
-        ctx.fillStyle =
-          d.it.kind === 'long' ? 'rgba(255, 233, 190, 0.9)' : 'rgba(226, 236, 255, 0.88)';
-        ctx.fillText(text, flip ? sx - 11 - tw : sx + 11, sy);
-      }
-      ctx.shadowBlur = 0;
-      ctx.shadowColor = 'transparent';
-      ctx.globalAlpha = 1;
-    }
+    // ⑤ （v2.5.15 已删）中景摘要文字标签——机主令「星海漫游模式只显示星星」：
+    //    远/中景只剩五角星星点，仅近景（记忆特写）画完整卡片
 
     // ⑥ 完整记忆卡片（近景：类别点 + 联系人名 + 正文两行，屏幕恒定大小；
-    //    避开顶部缩放/提示胶囊和底部类别筛选栏——被悬浮栏遮住的卡片不画）
+    //    避开顶部透明头部/悬浮搜索框/缩放钮和底部类别筛选栏——被悬浮栏遮住的卡片不画）
     if (lod === 'near') {
       ctx.textBaseline = 'middle';
       ctx.textAlign = 'left';
@@ -867,7 +843,7 @@ export default function MemStarMap({
         if (cards >= 120) break;
         const sx = d.p.x * cam.scale + cam.tx;
         const sy = d.p.y * cam.scale + cam.ty;
-        if (sy < 58 || sy > h - 66) continue;
+        if (sy < 176 || sy > h - 66) continue;
         if (sx < -CARD_W - 40 || sx > w + CARD_W + 40) continue;
         cards++;
         const lines = wrapCardLines(d.it.key, d.it.content);
@@ -930,18 +906,14 @@ export default function MemStarMap({
       }
     }
 
-    // ⑧ 实时倍数读数 + 层级提示（DOM 直写，零 React）
+    // ⑧ 实时倍数读数（DOM 直写，零 React；v2.5.15：LOD 标签提示胶囊已删，
+    //    只剩倍数读数）
     const zNow = Math.round(cam.scale * 100);
     if (zoomShownRef.current !== zNow) {
       zoomShownRef.current = zNow;
       if (zoomValRef.current) {
         zoomValRef.current.textContent = `${(zNow / 100).toFixed(2).replace(/\.?0+$/, '')}×`;
       }
-    }
-    if (lodShownRef.current !== lod) {
-      lodShownRef.current = lod;
-      // v2.5.14 机主令：远/中景提示胶囊只亮五角星不出文字，近景（记忆特写）才显示文字
-      if (lodTextRef.current) lodTextRef.current.textContent = lod === 'near' ? LOD_HINT_NEAR : '';
     }
   }, []);
 
@@ -951,12 +923,18 @@ export default function MemStarMap({
     if (!rafRef.current) rafRef.current = requestAnimationFrame(tickRef.current);
   }, []);
 
-  /** rAF 主体（经 ref 间接引用，避免闭包依赖） */
+  /** rAF 主体（经 ref 间接引用，避免闭包依赖）；v2.5.15：drawFrame 包 try/catch——
+   *  单帧绘制异常不再永久杀死 rAF 循环（旧版一次抛错=循环永停=画布静默空白，
+   *  机主令「刚点进去星空页有时候星星不渲染」的候选根因之一） */
   const tickRef = useRef<(t: number) => void>(() => {});
   tickRef.current = (t: number) => {
     rafRef.current = 0;
     stepCam();
-    drawFrame(t);
+    try {
+      drawFrame(t);
+    } catch {
+      /* 单帧绘制异常：吞掉保循环存活，下一帧继续 */
+    }
     const busy =
       !!pinchTargetRef.current || !!animRef.current || !!inertiaRef.current || dirtyRef.current;
     dirtyRef.current = false;
@@ -979,14 +957,26 @@ export default function MemStarMap({
     markDirty();
   }, [drawData, links, nebulas, selected, markDirty]);
 
-  // ---- 画布尺寸/DPR（ResizeObserver + setTransform） ----
+  // ---- 画布尺寸/DPR + 上下文自愈（v2.5.15 机主令「刚点进去星空页有时候星星不渲染」根修） ----
+  // 真机画布静默空白的三个候选根因全兜底：
+  //  a) 移动端内存压力下 getContext('2d') 偶发返回 null（旧版直接 return，画布永远空白）——获取重试；
+  //  b) 2D 上下文被系统回收（contextlost）——监听恢复事件，恢复后重取上下文 + 重测尺寸；
+  //  c) 挂载时机早于布局稳定（rect=0×0 且 ResizeObserver 未触发）——前 4s 每 400ms 尺寸看门狗。
   useEffect(() => {
     const cv = canvasRef.current;
     if (!cv) return;
-    const ctx = cv.getContext('2d');
-    if (!ctx) return;
-    ctxRef.current = ctx;
+    let dead = false;
+    let retryTimer = 0;
+    let retryCount = 0;
+    let watchdog = 0;
+    let watchdogStop = 0;
+    const ro = new ResizeObserver(() => {
+      if (!dead) resize();
+    });
+
     const resize = () => {
+      const ctx = ctxRef.current;
+      if (!ctx) return;
       const rect = cv.getBoundingClientRect();
       const cw = Math.max(1, rect.width);
       const ch = Math.max(1, rect.height);
@@ -1001,10 +991,63 @@ export default function MemStarMap({
       sizeRef.current = { w: cw, h: ch };
       markDirty();
     };
-    resize();
-    const ro = new ResizeObserver(resize);
-    ro.observe(cv);
-    return () => ro.disconnect();
+
+    /** 上下文获取（失败重试：真机内存压力下首轮可能拿不到） */
+    const acquire = () => {
+      if (dead) return;
+      const ctx = cv.getContext('2d');
+      if (!ctx) {
+        if (retryCount++ < 24) retryTimer = window.setTimeout(acquire, 250);
+        return;
+      }
+      retryCount = 0;
+      ctxRef.current = ctx;
+      resize();
+      ro.observe(cv);
+    };
+
+    /** 2D 上下文被系统回收 → preventDefault 允许恢复；恢复事件里重取上下文重测尺寸 */
+    const onLost = (e: Event) => {
+      e.preventDefault();
+      ctxRef.current = null;
+    };
+    const onRestored = () => {
+      ctxRef.current = cv.getContext('2d');
+      resize();
+    };
+    /** 回到前台补一次尺寸测量 + 重绘（后台挂起期间 RO 不触发） */
+    const onVis = () => {
+      if (document.visibilityState === 'visible') {
+        if (!ctxRef.current) acquire();
+        else resize();
+      }
+    };
+    cv.addEventListener('contextlost', onLost);
+    cv.addEventListener('contextrestored', onRestored);
+    document.addEventListener('visibilitychange', onVis);
+
+    // 尺寸看门狗：挂载后前 4s 每 400ms 复查（0×0 挂载 / 布局晚稳场景，RO 漏触兜底）
+    const checkSize = () => {
+      if (dead) return;
+      const rect = cv.getBoundingClientRect();
+      const { w } = sizeRef.current;
+      if (rect.width > 40 && Math.abs(w - rect.width) > 1) resize();
+    };
+    watchdog = window.setInterval(checkSize, 400);
+    watchdogStop = window.setTimeout(() => window.clearInterval(watchdog), 4000);
+
+    acquire();
+
+    return () => {
+      dead = true;
+      window.clearTimeout(retryTimer);
+      window.clearInterval(watchdog);
+      window.clearTimeout(watchdogStop);
+      document.removeEventListener('visibilitychange', onVis);
+      cv.removeEventListener('contextlost', onLost);
+      cv.removeEventListener('contextrestored', onRestored);
+      ro.disconnect();
+    };
   }, [markDirty]);
 
   // ---- 世界/视口变化：相机复位到世界中心（1x） ----
@@ -1235,6 +1278,12 @@ export default function MemStarMap({
   }, [clampCam, markDirty]);
 
   // ---- 编辑 / 删除（承袭 v2.5.11 弹窗流程） ----
+  /** 时间线当前节点 ref：弹窗打开/切换时把当前星滚进可视区 */
+  const tlCurRef = useRef<HTMLSpanElement | null>(null);
+  useEffect(() => {
+    tlCurRef.current?.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' });
+  }, [selected?.key]);
+
   const saveEdit = () => {
     if (!selected) return;
     const text = draft.trim();
@@ -1282,6 +1331,9 @@ export default function MemStarMap({
       state: () => ({
         cam: { ...camRef.current },
         items: drawDataRef.current.length,
+        // v2.5.15：画布诊断位（真机偶发静默空白排查用：上下文是否在手/画布尺寸）
+        ctx: !!ctxRef.current,
+        canvas: { ...sizeRef.current },
         anim: !!animRef.current,
         inertia: !!inertiaRef.current,
         pinchTarget: !!pinchTargetRef.current,
@@ -1311,40 +1363,24 @@ export default function MemStarMap({
   }, []);
 
   return (
-    <div className="relative flex h-full min-h-0 flex-col">
-      {/* 顶部：搜索胶囊（内容/联系人名双匹配，星星亮暗联动） */}
-      <div className="relative z-10 shrink-0 px-4 pt-2">
-        <div className="relative">
-          <Search
-            aria-hidden="true"
-            className="pointer-events-none absolute left-3.5 top-1/2 h-[16px] w-[16px] -translate-y-1/2 text-white/35"
-          />
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            data-testid="mem-star-search"
-            aria-label="搜索记忆内容"
-            placeholder="搜索记忆 · 星星会为你亮起"
-            className="mem-search-input h-9 w-full rounded-full bg-white/[0.07] pl-9 pr-4 text-[13.5px] text-white outline-none ring-1 ring-white/[0.12] backdrop-blur-2xl transition placeholder:text-white/30 focus:bg-white/[0.10] focus:ring-[#7FA8FF]/[0.5]"
-          />
-        </div>
-      </div>
-
+    /* v2.5.15 机主令「顶部搜索框悬浮 + 记忆库头部透明悬浮」：星图视口铺满全屏
+       （延伸到透明头部底下），搜索框改为悬浮胶囊（不占布局空间，浮在星图上方） */
+    <div className="relative h-full">
       {/* 星图视口：单 canvas 渲染（手势区：平移/捏合 0.5x~4x/双击/滚轮）。
-          contain: strict 独立合成层 + touch-action: none + 全 passive 监听（零 preventDefault） */}
+          contain: strict 独立合成层 + touch-action: none + 全 passive 监听（零 preventDefault）。
+          v2.5.15 起全屏铺满（absolute inset-0，星空一直铺到透明头部底下） */}
       <div
         ref={viewportRef}
-        className="mem-map-viewport relative mt-2 min-h-0 flex-1 overflow-hidden rounded-t-[22px]"
+        className="mem-map-viewport absolute inset-0 overflow-hidden"
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerUp}
         style={{ cursor: 'grab' }}
       >
-        {/* 实时倍数读数（右上角胶囊）：draw 循环直写 DOM，零 React */}
+        {/* 实时倍数读数（悬浮搜索框下方右侧胶囊）：draw 循环直写 DOM，零 React */}
         <div
-          className="pointer-events-auto absolute right-3 top-3 z-10 flex items-center gap-0.5 rounded-full py-[3px] pl-1.5 pr-2 backdrop-blur-2xl"
+          className="pointer-events-auto absolute right-3 top-[160px] z-10 flex items-center gap-0.5 rounded-full py-[3px] pl-1.5 pr-2 backdrop-blur-2xl"
           style={{
             background: 'rgba(12,16,38,0.66)',
             boxShadow:
@@ -1376,33 +1412,6 @@ export default function MemStarMap({
           >
             <ZoomIn className="h-[15px] w-[15px]" strokeWidth={2.2} />
           </button>
-        </div>
-
-        {/* 层级提示（顶部居中）：v2.5.14 机主令「星海漫游变成星星，不要显示字了，记忆特写
-            才显示字」——胶囊里只亮一颗五角星；拉到近景（≥2.2x 记忆特写）时星星旁才出文字。
-            文字位由 draw 循环直写 textContent（零 React），空时 empty:hidden 自动收掉 */}
-        <div className="pointer-events-none absolute inset-x-0 top-3 z-[9] flex justify-center px-24">
-          <span
-            ref={lodHintRef}
-            aria-label="星图层级提示"
-            className="flex items-center gap-[5px] rounded-full px-[10px] py-[6px] text-[11.5px] font-semibold tracking-[0.02em] text-white/95 backdrop-blur-2xl"
-            style={{
-              background: 'rgba(10,14,34,0.82)',
-              boxShadow: 'inset 0 0 0 1px rgba(255,255,255,0.18)',
-              textShadow: '0 1px 3px rgba(0,0,0,0.65)',
-            }}
-          >
-            <svg
-              viewBox="0 0 24 24"
-              className="h-[12px] w-[12px] shrink-0 drop-shadow-[0_0_4px_rgba(255,233,190,0.8)]"
-              fill="#FFE9BE"
-              aria-hidden="true"
-              focusable="false"
-            >
-              <path d="M12 2.6l2.7 6.3 6.8.5-5.2 4.5 1.6 6.6L12 16.7l-5.9 3.8 1.6-6.6-5.2-4.5 6.8-.5z" />
-            </svg>
-            <span ref={lodTextRef} className="empty:hidden"></span>
-          </span>
         </div>
 
         {/* 边缘暗角（世界边界外渐隐，营造无限深空） */}
@@ -1438,6 +1447,26 @@ export default function MemStarMap({
             </p>
           </div>
         )}
+      </div>
+
+      {/* 顶部悬浮搜索胶囊（v2.5.15 机主令「顶部的搜索框让他悬浮」）：不占布局空间，
+          悬浮在星图上方（头部 98px 下方 6px）；内容/联系人名双匹配，星星亮暗联动 */}
+      <div className="pointer-events-none absolute inset-x-4 top-[104px] z-20">
+        <div className="relative pointer-events-auto">
+          <Search
+            aria-hidden="true"
+            className="pointer-events-none absolute left-3.5 top-1/2 h-[16px] w-[16px] -translate-y-1/2 text-white/35"
+          />
+          <input
+            type="text"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            data-testid="mem-star-search"
+            aria-label="搜索记忆内容"
+            placeholder="搜索记忆 · 星星会为你亮起"
+            className="mem-search-input h-9 w-full rounded-full bg-white/[0.07] pl-9 pr-4 text-[13.5px] text-white outline-none ring-1 ring-white/[0.12] backdrop-blur-2xl transition placeholder:text-white/30 focus:bg-white/[0.10] focus:ring-[#7FA8FF]/[0.5]"
+          />
+        </div>
       </div>
 
       {/* 底部悬浮毛玻璃胶囊：类别切换（只亮对应类别，其他星星变暗） */}
@@ -1595,6 +1624,81 @@ export default function MemStarMap({
                     {' · '}
                     {KIND_LABEL[selected.kind]}记忆
                   </p>
+                  {/* 记忆的时间线（v2.5.15 机主令「星星点击弹窗加记忆的时间线——同一联系人的
+                      星星按时间连线成星座轨迹」）：同一联系人的全部记忆星按时间先后连成
+                      星座轨迹——左旧右新、当前星高亮放大，点任意节点切到那颗星 */}
+                  {(() => {
+                    const tl = items
+                      .filter((it) => it.contactId === selected.contactId)
+                      .sort((a, b) => a.createdAt - b.createdAt);
+                    if (tl.length < 2) return null;
+                    return (
+                      <div className="mt-4" data-testid="mem-star-timeline">
+                        <p className="flex items-center gap-1.5 text-[11px] font-medium text-white/40">
+                          <History className="h-3 w-3" aria-hidden="true" />
+                          记忆的时间线 · {tl.length} 颗星连成 TA 的星座
+                        </p>
+                        <div className="mem-tl-scroll mt-2.5 flex items-center overflow-x-auto pb-1">
+                          {tl.map((it, k) => {
+                            const cur = it.key === selected.key;
+                            const nodeColor =
+                              it.kind === 'long' ? '#FFE9BE' : it.kind === 'ltm' ? '#DDEBFF' : '#E6EDFC';
+                            const d = new Date(it.createdAt);
+                            return (
+                              <div key={it.key} className="flex items-center">
+                                {k > 0 && (
+                                  <span
+                                    aria-hidden="true"
+                                    className="h-px w-[18px] shrink-0 bg-gradient-to-r from-white/30 to-white/10"
+                                  />
+                                )}
+                                <button
+                                  type="button"
+                                  aria-label={`切换到 ${d.getMonth() + 1}月${d.getDate()}日 的记忆`}
+                                  aria-current={cur}
+                                  data-testid={`mem-star-tl-${k}`}
+                                  onClick={() => {
+                                    setSelected(it);
+                                    setEditing(false);
+                                    setConfirmDel(false);
+                                  }}
+                                  className="flex shrink-0 flex-col items-center gap-[3px] rounded-md px-[3px] py-[2px] transition active:scale-90"
+                                >
+                                  <span
+                                    ref={cur ? tlCurRef : undefined}
+                                    className="relative grid place-items-center"
+                                  >
+                                    {cur && (
+                                      <span
+                                        aria-hidden="true"
+                                        className="absolute -inset-[5px] rounded-full bg-[#7FA8FF]/20 ring-1 ring-[#7FA8FF]/50"
+                                      />
+                                    )}
+                                    <svg
+                                      viewBox="0 0 24 24"
+                                      width={cur ? 17 : 13}
+                                      height={cur ? 17 : 13}
+                                      fill={nodeColor}
+                                      className={`transition ${it.dim ? 'opacity-40' : ''} ${
+                                        cur ? 'drop-shadow-[0_0_5px_rgba(127,168,255,0.9)]' : 'drop-shadow-[0_0_3px_rgba(255,255,255,0.35)]'
+                                      }`}
+                                      aria-hidden="true"
+                                      focusable="false"
+                                    >
+                                      <path d="M12 2.6l2.7 6.3 6.8.5-5.2 4.5 1.6 6.6L12 16.7l-5.9 3.8 1.6-6.6-5.2-4.5 6.8-.5z" />
+                                    </svg>
+                                  </span>
+                                  <span className="text-[8.5px] leading-none tabular-nums text-white/35">
+                                    {d.getMonth() + 1}/{d.getDate()}
+                                  </span>
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })()}
                   {/* 操作行：【编辑】【删除】 */}
                   <div className="mt-4 flex gap-2">
                     <button

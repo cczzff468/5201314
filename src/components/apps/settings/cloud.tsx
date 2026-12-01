@@ -104,6 +104,8 @@ import { setAgentBallSuppressed } from '@/lib/ios/agent-ball-suppress';
 // v2.5.14 微信顶部卡「点击直达聊天」：已接入时点卡片切到微信 App 并进入 TA 的会话
 import { useUI } from '@/lib/ios/store';
 import { useWxConnect } from '@/lib/ios/weixin-connect';
+// v2.5.15 QQ 顶部卡状态感知（已接入点卡片直达 QQ 会话）：QQ 连接 store（与微信同款口径）
+import { useQqConnect } from '@/lib/ios/qq-connect';
 
 // 内置 IM 网关（v7：免费·免配置——QQ 走官方 WebSocket 长连接，微信长轮询 7×24；
 // v2.5.7 机主令「不需要开关，一直开着」：挂载即拉起 + 掉线自愈常驻）
@@ -394,6 +396,13 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
     setPendingChatContact(wxBoundId);
     switchToApp('wechat');
   };
+  // v2.5.15（QQ tab 顶部卡与微信同款状态感知）：已接入时点卡片直达 QQ 里的 TA 会话
+  const qqBoundId = useQqConnect((s) => s.login?.boundContactId ?? null);
+  const goQqChat = () => {
+    if (!qqBoundId) return;
+    setPendingChatContact(qqBoundId);
+    switchToApp('qq');
+  };
 
   // v2.5.0 MCP 两通道状态（10s 轮询） ——
   const [chStatus, setChStatus] = useState<Record<ImChannelKind, ImChannelStatus | null>>({
@@ -592,7 +601,9 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
                 testid="im-qq-fold"
                 icon={<Bot className="h-[18px] w-[18px]" strokeWidth={2.1} aria-hidden="true" />}
                 title="QQ"
-                hint="q.qq.com 机器人 AppID / AppSecret（9~11 位纯数字 AppID）"
+                hint={channelBadge('qq').tone === 'ok' ? 'TA 正在 QQ 等你 · 点击去聊天' : 'q.qq.com 机器人 AppID / AppSecret（9~11 位纯数字 AppID）'}
+                hintLive={channelBadge('qq').tone === 'ok'}
+                onCardClick={channelBadge('qq').tone === 'ok' ? goQqChat : undefined}
                 badge={channelBadge('qq')}
                 onBadgeClick={() => {
                   const d = channelBadge('qq');

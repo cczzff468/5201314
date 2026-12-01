@@ -374,8 +374,10 @@ export default function MemoryBankApp() {
         />
       ) : (
         <div className="relative flex-1 overflow-hidden">
-          {/* 毛玻璃顶栏：内容从其下穿过（星空 = 深空玻璃 .mem-top） */}
-          <header className={`absolute inset-x-0 top-0 z-20 pt-[54px] ${TOP_GLASS}`}>
+          {/* 毛玻璃顶栏：内容从其下穿过（星空 = 深空玻璃 .mem-top）。
+              v2.5.15 机主令「顶部的记忆库后面变透明、悬浮」：星空模式下顶栏不再铺
+              玻璃底色——完全透明悬浮在星图上方（星图已铺满全屏，一直延伸到头部底下） */}
+          <header className={`absolute inset-x-0 top-0 z-20 pt-[54px] ${starry ? '' : TOP_GLASS}`}>
             <div className="relative flex h-11 items-center justify-between gap-2 px-4">
               <BackToHome className="static!" />
               <span
@@ -389,8 +391,10 @@ export default function MemoryBankApp() {
           {starry ? (
             /* v2.5.11 星空模式彻底星辰化（机主令）：卡片列表 + 统计数字全部删掉——
                整屏变成自由星图（每条记忆 = 一颗星：绝对定位、点击弹毛玻璃卡、
-               底部类别胶囊只亮对应类别）；搜索改为星星亮暗联动（组件内自带搜索胶囊） */
-            <div className="absolute inset-0 top-[98px]">
+               底部类别胶囊只亮对应类别）；搜索改为星星亮暗联动（组件内自带搜索胶囊）。
+               v2.5.15 机主令「记忆库头部透明悬浮」：星图容器铺满全屏（top-0）——星空
+               一直铺到透明头部底下，头部/搜索框都悬浮在星图上方 */
+            <div className="absolute inset-0">
               <MemStarMap contacts={contacts} loaded={loaded} showToast={showToast} />
             </div>
           ) : (

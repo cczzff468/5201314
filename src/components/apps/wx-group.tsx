@@ -191,6 +191,9 @@ import { useEnterSend, setEnterSend, guardEnterToSend } from '@/lib/enter-send';
 import { applyWbUserBlocks, collectWbBlocks, wbRulesBlock, wbScanText } from '@/lib/ios/worldbook';
 import { buildLocationBlock, locationAiText, locFromRich } from '@/lib/ios/chat-location';
 import { useSettings } from '@/lib/ios/store';
+// v2.5.15（机主令「群聊气泡也接入装扮系统（目前只有私聊）」）：文本/语音气泡按
+// bubbleVisual 渲染——与私聊同一装扮语言（纯色/七彩/毛玻璃/液态/古早/iOS + 尾巴策略）
+import { bubbleVisual, TAIL_CLIP_LEFT, TAIL_CLIP_RIGHT } from '@/lib/ios/bubble-style';
 // v1.9.12 聊天滚动重做（全端共享）：进入即到底/发送必到底/贴底跟随/看历史时「有新消息」轻提示
 import { ChatNewMsgPill, useChatAutoScroll } from '@/hooks/use-chat-autoscroll';
 import { chatPlaceholder, resolveQuickKeys } from '@/lib/ios/chat-decor';
@@ -2550,6 +2553,8 @@ export function WxGroupChatPage({
   );
   // 聊天输入框自定义（本轮新增）：输入框占位文字 + 加号面板功能（与单聊共用；两种界面主题都生效）
   const chatDecorWx = useSettings((s) => s.chatDecor.wx);
+  // v2.5.15 群聊装扮（机主令「群聊气泡也接入装扮系统」）：与私聊同一配置（微信宿主）
+  const bubbleStyle = useSettings((s) => s.bubbleStyle);
   const runningRef = useRef(false);
   // react-hooks/refs：render 期需要读「回合进行中」标记（canDispatch/发送按钮态）——ref 不能在 render 读，
   // 增加 state 镜像：回合开始/收尾与 runningRef 同点置位（同一回调内连续写，批处理后渲染值一致）
@@ -5296,6 +5301,14 @@ export function WxGroupChatPage({
           // 原始全量索引（时间分隔 msgs[i-1] / 照片堆叠 stackHead/stackMember 都按全量索引计算，
           // 分窗渲染也带原索引 → 行为与全量渲染完全一致）
           const i = winStart + wi;
+          // v2.5.15 群聊装扮：按消息序号计算本条气泡视觉（七彩=序号递增循环取色；原生默认时零覆盖直通）
+          const bvis = bubbleVisual(m.role === 'me' ? 'mine' : 'theirs', bubbleStyle, i, 'wx');
+          // 组尾（同一发送者的连续消息的最后一条）：iOS 气泡样式的尾巴只挂组尾（iMessage 同款）
+          const nextMsgForGrp = msgs[i + 1];
+          const lastOfGroup =
+            nextMsgForGrp === undefined ||
+            nextMsgForGrp.role !== m.role ||
+            (nextMsgForGrp.senderId ?? nextMsgForGrp.senderName) !== (m.senderId ?? m.senderName);
           // 旧版失败占位（「（…）」空回复兜底 / 「（网络开小差了…）」整轮失败提示行）：不再渲染，
           // 失败统一改由触发消息上的红色 ! 徽标表达
           if (m.role === 'peer' && m.content === '（…）') return null;
@@ -5551,8 +5564,24 @@ export function WxGroupChatPage({
               ) : m.kind === 'voice' && m.voice ? (
                 /* 语音消息：播放/暂停 + 波形 + 时长（theme wx：我方绿/对方白，与单聊一致）；
                    长按菜单由外层行容器的 bubblePress 提供（转文字/复制/…），转写结果显示在气泡下方；
-                   voice 经 voiceViewOf 兜底重建（存储规范化不透传 synth/contactId/localText，AI 语音重载后仍可播放） */
-                renderMsgRow(m, <VoiceMsgBubble msgId={m.id} voice={voiceViewOf(m)} side={mine ? 'me' : 'peer'} theme="wx" />)
+                   voice 经 voiceViewOf 兜底重建（存储规范化不透传 synth/contactId/localText，AI 语音重载后仍可播放）。
+                   v2.5.15 群聊装扮（机主令「群聊气泡也接入装扮系统」）：语音泡与私聊同款接入
+                   bubbleVisual（decorated/bubbleClassName/style/decorApp/msgIndex；胶囊装扮无尾巴） */
+                renderMsgRow(
+                  m,
+                  <VoiceMsgBubble
+                    msgId={m.id}
+                    voice={voiceViewOf(m)}
+                    side={mine ? 'me' : 'peer'}
+                    theme="wx"
+                    bubbleClassName={bvis.override ? bvis.className : undefined}
+                    decorated={bvis.override}
+                    hideTail={bvis.override && bvis.tail === 'none'}
+                    style={bvis.override ? bvis.style : undefined}
+                    decorApp="wx"
+                    msgIndex={i}
+                  />,
+                )
               ) : m.kind === 'textcard' ? (
                 /* 「文字图片」卡片（E1 降级产物）：视觉与单聊同款（text-card-bubble，variant wx）。
                    点击不弹生成面板——群聊暂不支持生图（多成员锁脸归属未实现），toast 说明不误导；
@@ -5575,24 +5604,67 @@ export function WxGroupChatPage({
                    pending 确认/取消、confirmed 实时跟订单时间线；确认后机主自己付款 */
                 renderMsgRow(m, <MtDraftBubble did={m.mtdraft.did} onToast={onToast} />)
               ) : (
+                /* v2.5.15 群聊装扮（机主令「群聊气泡也接入装扮系统」）：文本气泡与私聊同款
+                   接入 bubbleVisual——装扮时覆盖底色/文字色/圆角 + 尾巴策略（im/ios 底部弯钩、
+                   native 顶部小三角、retro 古早弯钩、胶囊无尾）；原生默认时零覆盖直通 */
                 renderMsgRow(
                   m,
                   <>
                     <div
                       className={`relative w-fit max-w-full select-none bub-force-break rounded-[5px] px-3 py-2 text-[16px] leading-[1.45] ${
-                        mine
-                          ? 'bg-[#95EC69] text-black dark:bg-[#3EB575] dark:text-black'
-                          : 'bg-white text-black dark:bg-[#1E1E1E] dark:text-white'
+                        bvis.override
+                          ? `${bvis.className}`
+                          : mine
+                            ? 'bg-[#95EC69] text-black dark:bg-[#3EB575] dark:text-black'
+                            : 'bg-white text-black dark:bg-[#1E1E1E] dark:text-white'
                       }`}
+                      style={
+                        bvis.override
+                          ? {
+                              ...bvis.style,
+                              ...(bvis.tail === 'im'
+                                ? { borderRadius: mine ? '16px 16px 4px 16px' : '16px 16px 16px 4px' }
+                                : bvis.tail === 'ios' && lastOfGroup
+                                  ? { borderRadius: mine ? '16px 16px 4px 16px' : '16px 16px 16px 4px' }
+                                  : {}),
+                            }
+                          : undefined
+                      }
                       data-testid={mine ? 'wx-groupmsg-me' : 'wx-groupmsg-peer'}
                     >
-                      {/* 气泡小三角（微信同款，与私聊同规格） */}
-                      <span
-                        aria-hidden="true"
-                        className={`absolute top-[11px] h-[8px] w-[8px] rotate-45 ${
-                          mine ? '-right-[3px] bg-[#95EC69] dark:bg-[#3EB575]' : '-left-[3px] bg-white dark:bg-[#1E1E1E]'
-                        }`}
-                      />
+                      {/* v2.5.15 群聊装扮尾巴：im/ios（仅组尾）= 底部弯钩剪影（与私聊同几何随色） */}
+                      {(bvis.tail === 'im' || (bvis.tail === 'ios' && lastOfGroup)) && (
+                        <span
+                          aria-hidden="true"
+                          className={`absolute bottom-0 ${mine ? '-right-[6px]' : '-left-[6px]'} h-[18px] w-[14px]${bvis.tailClass ? ` ${bvis.tailClass}` : ''}`}
+                          style={{
+                            clipPath: mine ? TAIL_CLIP_RIGHT : TAIL_CLIP_LEFT,
+                            ...(bvis.tailColor ? { backgroundColor: bvis.tailColor } : {}),
+                          }}
+                        />
+                      )}
+                      {/* 气泡小三角（微信同款，与私聊同规格；装扮 native 尾巴随色/古早走 tailClass） */}
+                      {bvis.tail === 'native' && (() => {
+                        const retro = bvis.override && bvis.className.includes('bub-retro');
+                        return (
+                          <span
+                            aria-hidden="true"
+                            className={`absolute h-[8px] w-[8px] rotate-45 ${
+                              retro
+                                ? `top-[10px] ${mine ? '-right-[4px]' : '-left-[4px]'}${bvis.tailClass ? ` ${bvis.tailClass}` : ''}`
+                                : `top-[11px] ${mine ? '-right-[3px]' : '-left-[3px]'} ${
+                                    bvis.tailColor
+                                      ? ''
+                                      : mine
+                                        ? 'bg-[#95EC69] dark:bg-[#3EB575]'
+                                        : 'bg-white dark:bg-[#1E1E1E]'
+                                  }`
+                            }`}
+                            style={bvis.tailColor && !bvis.tailClass ? { backgroundColor: bvis.tailColor } : undefined}
+                          />
+                        );
+                      })()}
+                      {/* 古早 QQ 风尾巴不适用于微信宿主（wx 恒 native）——防御不渲染 */}
                       <span className="whitespace-pre-wrap break-words">
                         {/* 内置表情代码 [微笑] 还原为内联小图（混排小图/纯表情大图，真机同款） */}
                         <InlineEmojiText app="wx" text={cleanBubbleText(actBody ?? m.content)} />
@@ -5626,7 +5698,11 @@ export function WxGroupChatPage({
         {/* 正在输入指示（流式接收期间，当前发言角色）：AI 回复为「边接收边逐条显示」——
             完整分段直接作为真实消息逐条投递上屏（见 runCharTurn 的 onSegment/finalize），
             不再有先全文显示后消失的流式气泡 */}
-        {streaming && stream && (
+        {streaming && stream && (() => {
+          /* v2.5.15 群聊装扮：正在输入指示与正文气泡同一装扮视觉（序号取 msgs.length
+             接续七彩循环；native 尾巴随装扮色；胶囊装扮无尾巴） */
+          const tvis = bubbleVisual('theirs', bubbleStyle, msgs.length, 'wx');
+          return (
           <div className="mb-3 flex items-start gap-2" data-testid="wx-group-stream-typing">
             <WxAvatar src={speaker?.avatar ?? null} alt={speaker ? memberNameOf(speaker) : '…'} size={38} />
             <div className="flex min-w-0 max-w-[calc(100%-92px)] flex-col items-start">
@@ -5642,17 +5718,34 @@ export function WxGroupChatPage({
                   </span>
                 )}
               </span>
-              <div className="relative rounded-[5px] bg-white px-3 py-2 dark:bg-[#1E1E1E]">
-                <span aria-hidden="true" className="absolute -left-[3px] top-[11px] h-[8px] w-[8px] rotate-45 bg-white dark:bg-[#1E1E1E]" />
+              <div
+                className={`relative rounded-[5px] px-3 py-2 ${tvis.override ? tvis.className : 'bg-white dark:bg-[#1E1E1E]'}`}
+                style={tvis.override ? tvis.style : undefined}
+              >
+                {(tvis.tail === 'im' || tvis.tail === 'ios') && (
+                  <span
+                    aria-hidden="true"
+                    className={`absolute -left-[6px] bottom-0 h-[18px] w-[14px]${tvis.tailClass ? ` ${tvis.tailClass}` : ''}`}
+                    style={{ clipPath: TAIL_CLIP_LEFT, ...(tvis.tailColor ? { backgroundColor: tvis.tailColor } : {}) }}
+                  />
+                )}
+                {tvis.tail === 'native' && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute -left-[3px] top-[11px] h-[8px] w-[8px] rotate-45"
+                    style={tvis.tailColor ? { backgroundColor: tvis.tailColor } : undefined}
+                  />
+                )}
                 <span className="flex h-[23px] items-center gap-1" aria-label="正在输入">
-                  <span className="h-[6px] w-[6px] animate-bounce rounded-full bg-black/25 dark:bg-white/35" />
-                  <span className="h-[6px] w-[6px] animate-bounce rounded-full bg-black/25 [animation-delay:150ms] dark:bg-white/35" />
-                  <span className="h-[6px] w-[6px] animate-bounce rounded-full bg-black/25 [animation-delay:300ms] dark:bg-white/35" />
+                  <span className={`h-[6px] w-[6px] animate-bounce rounded-full ${tvis.override ? 'bg-current opacity-70' : 'bg-black/25 dark:bg-white/35'}`} />
+                  <span className={`h-[6px] w-[6px] animate-bounce rounded-full ${tvis.override ? 'bg-current opacity-70' : 'bg-black/25 [animation-delay:150ms] dark:bg-white/35'} ${tvis.override ? '[animation-delay:150ms]' : ''}`} />
+                  <span className={`h-[6px] w-[6px] animate-bounce rounded-full ${tvis.override ? 'bg-current opacity-70 [animation-delay:300ms]' : 'bg-black/25 [animation-delay:300ms] dark:bg-white/35'}`} />
                 </span>
               </div>
             </div>
           </div>
-        )}
+          );
+        })()}
         {/* v1.9.12 「有新消息 ⬇️」轻提示：上翻看历史时新消息不拽回底部，点击胶囊才回底部 */}
         <ChatNewMsgPill show={showNewMsg} onClick={scrollToBottom} />
       </div>

@@ -185,6 +185,9 @@ import { useEnterSend, setEnterSend, guardEnterToSend } from '@/lib/enter-send';
 import { applyWbUserBlocks, collectWbBlocks, wbRulesBlock, wbScanText } from '@/lib/ios/worldbook';
 import { buildLocationBlock, locationAiText, locFromRich } from '@/lib/ios/chat-location';
 import { useSettings } from '@/lib/ios/store';
+// v2.5.15（机主令「群聊气泡也接入装扮系统（目前只有私聊）」）：文本/语音气泡按
+// bubbleVisual 渲染——与私聊同一装扮语言（纯色/七彩/毛玻璃/液态/古早/iOS + 尾巴策略）
+import { bubbleVisual, TAIL_CLIP_LEFT, TAIL_CLIP_RIGHT } from '@/lib/ios/bubble-style';
 // v1.9.12 聊天滚动重做（全端共享）：进入即到底/发送必到底/贴底跟随/看历史时「有新消息」轻提示
 import { ChatNewMsgPill, useChatAutoScroll } from '@/hooks/use-chat-autoscroll';
 import { chatPlaceholder, resolveQuickKeys } from '@/lib/ios/chat-decor';
@@ -4270,6 +4273,8 @@ export function QqGroupChatPage({
   // 放到输入框上面，点一下直接触发（同一条 onClick）；未添加 = 不显示；「+」面板本身不受影响。
   // 图标/文案用 QQ_QUICK_META（黑白单色，用户指定）；行为取群面板同名项 onClick（群不支持的自动排除）
   const chatDecorQq = useSettings((s) => s.chatDecor.qq);
+  // v2.5.15 群聊装扮（机主令「群聊气泡也接入装扮系统」）：与私聊同一配置（QQ 宿主）
+  const bubbleStyle = useSettings((s) => s.bubbleStyle);
   const quickItems: QuickBarItem[] = resolveQuickKeys('qq', chatDecorQq.quickKeys)
     .map((k): QuickBarItem | null => {
       const meta = QQ_QUICK_META[k];
@@ -4925,6 +4930,14 @@ export function QqGroupChatPage({
         {msgs.slice(winStart).map((m, wi) => {
           // 原始全量索引（时间分隔 msgs[i-1] 按全量索引计算，分窗渲染也带原索引 → 行为与全量渲染完全一致）
           const i = winStart + wi;
+          // v2.5.15 群聊装扮：按消息序号计算本条气泡视觉（七彩=序号递增循环取色；原生默认时零覆盖直通）
+          const bvis = bubbleVisual(m.role === 'me' ? 'mine' : 'theirs', bubbleStyle, i, 'qq');
+          // 组尾（同一发送者的连续消息的最后一条）：iOS 气泡样式的尾巴只挂组尾（iMessage 同款）
+          const nextMsgForGrp = msgs[i + 1];
+          const lastOfGroup =
+            nextMsgForGrp === undefined ||
+            nextMsgForGrp.role !== m.role ||
+            (nextMsgForGrp.senderId ?? nextMsgForGrp.senderName) !== (m.senderId ?? m.senderName);
           // 旧版失败占位（「（…）」空回复兜底 / 「（网络开小差了…）」整轮失败提示行）：不再渲染，
           // 失败统一改由触发消息上的红色 ! 徽标表达
           if (m.role === 'peer' && m.content === '（…）') return null;
@@ -5114,7 +5127,9 @@ export function QqGroupChatPage({
                   </div>
                 )
               ) : m.kind === 'voice' && m.voice ? (
-                /* 语音消息：播放/暂停 + 波形 + 时长；行级长按（data-mid 包装层）弹菜单：转文字/复制/…；转写结果显示在气泡下方 */
+                /* 语音消息：播放/暂停 + 波形 + 时长；行级长按（data-mid 包装层）弹菜单：转文字/复制/…；转写结果显示在气泡下方。
+                   v2.5.15 群聊装扮（机主令「群聊气泡也接入装扮系统」）：语音泡与私聊同款接入
+                   bubbleVisual（decorated/bubbleClassName/style/decorApp/msgIndex；胶囊装扮无尾巴） */
                 renderMsgRow(
                   m,
                   <VoiceMsgBubble
@@ -5122,7 +5137,18 @@ export function QqGroupChatPage({
                     voice={m.voice}
                     side={m.role}
                     theme="qq"
-                    style={m.role === 'me' ? { backgroundColor: '#0099FF' } : undefined}
+                    bubbleClassName={bvis.override ? bvis.className : undefined}
+                    decorated={bvis.override}
+                    hideTail={bvis.override && bvis.tail === 'none'}
+                    style={
+                      bvis.override
+                        ? bvis.style
+                        : m.role === 'me'
+                          ? { backgroundColor: '#0099FF' }
+                          : undefined
+                    }
+                    decorApp="qq"
+                    msgIndex={i}
                   />
                 )
               ) : m.kind === 'textcard' ? (
@@ -5174,13 +5200,59 @@ export function QqGroupChatPage({
                         </span>
                       )}
                     </span>
+                    {/* v2.5.15 群聊装扮（机主令「群聊气泡也接入装扮系统」）：文本气泡与私聊同款
+                        接入 bubbleVisual——装扮时覆盖底色/文字色/圆角 + 尾巴策略（im/retro 每条
+                        气泡都带底部弯钩、ios 仅组尾、native 顶部小三角、胶囊无尾）；原生默认零覆盖 */}
                     <div
-                      className={`w-fit max-w-full select-none whitespace-pre-wrap break-words bub-force-break rounded-[10px] px-3.5 py-[9px] text-[16px] leading-[1.5] ${
-                        mine ? 'text-white' : 'bg-white text-[#1F2329] dark:bg-[#2A2C31] dark:text-white'
+                      className={`relative w-fit max-w-full select-none whitespace-pre-wrap break-words bub-force-break rounded-[10px] px-3.5 py-[9px] text-[16px] leading-[1.5] ${
+                        bvis.override
+                          ? bvis.className
+                          : mine
+                            ? 'text-white'
+                            : 'bg-white text-[#1F2329] dark:bg-[#2A2C31] dark:text-white'
                       }`}
-                      style={mine ? { backgroundColor: '#0099FF' } : undefined}
+                      style={
+                        bvis.override
+                          ? {
+                              ...bvis.style,
+                              ...(bvis.tail === 'im'
+                                ? { borderRadius: mine ? '16px 16px 4px 16px' : '16px 16px 16px 4px' }
+                                : bvis.tail === 'retro'
+                                  ? { borderRadius: mine ? '12px 12px 5px 12px' : '12px 12px 12px 5px' }
+                                  : bvis.tail === 'ios' && lastOfGroup
+                                    ? { borderRadius: mine ? '16px 16px 4px 16px' : '16px 16px 16px 4px' }
+                                    : {}),
+                            }
+                          : mine
+                            ? { backgroundColor: '#0099FF' }
+                            : undefined
+                      }
                       data-testid={mine ? 'qq-groupmsg-me' : 'qq-groupmsg-peer'}
                     >
+                      {/* v2.5.15 群聊装扮尾巴：im 每条气泡 / ios 仅组尾 = 底部弯钩剪影（与私聊同几何随色） */}
+                      {(bvis.tail === 'im' || (bvis.tail === 'ios' && lastOfGroup)) && (
+                        <span
+                          aria-hidden="true"
+                          className={`absolute bottom-0 ${mine ? '-right-[6px]' : '-left-[6px]'} h-[18px] w-[14px]${bvis.tailClass ? ` ${bvis.tailClass}` : ''}`}
+                          style={{
+                            clipPath: mine ? TAIL_CLIP_RIGHT : TAIL_CLIP_LEFT,
+                            ...(bvis.tailColor ? { backgroundColor: bvis.tailColor } : {}),
+                          }}
+                        />
+                      )}
+                      {/* 古早尾巴（retro，每条气泡都带）：与七彩 im 同几何；颜色走 .rt-beak-* 类（自定义色时 tailColor 平色） */}
+                      {bvis.tail === 'retro' && (
+                        <span
+                          aria-hidden="true"
+                          className={`absolute bottom-0 ${mine ? '-right-[6px]' : '-left-[6px]'} h-[18px] w-[14px] ${
+                            bvis.tailColor ? '' : mine ? 'rt-beak-mine' : 'rt-beak-theirs'
+                          }`}
+                          style={{
+                            clipPath: mine ? TAIL_CLIP_RIGHT : TAIL_CLIP_LEFT,
+                            ...(bvis.tailColor ? { background: bvis.tailColor } : {}),
+                          }}
+                        />
+                      )}
                       {/* QQ 引用卡（截图样式：气泡内深色圆角卡 —— 上行名字+时间+右角箭头，下行引用内容；回复内容在卡片下方） */}
                       {m.quote && (() => {
                         const qTime = m.quote.time ?? (m.quote.id ? msgs.find((x) => x.id === m.quote?.id)?.time : undefined);
@@ -5236,28 +5308,46 @@ export function QqGroupChatPage({
         {/* 正在输入指示（流式接收期间，当前发言角色）：AI 回复为「边接收边逐条显示」——
             完整分段直接作为真实消息逐条投递上屏（见 runCharTurn 的 onSegment/finalize），
             不再有先全文显示后消失的流式气泡 */}
-        {streaming && stream && (
+        {streaming && stream && (() => {
+          /* v2.5.15 群聊装扮：正在输入指示与正文气泡同一装扮视觉（序号取 msgs.length
+             接续七彩循环；胶囊装扮无尾巴） */
+          const tvis = bubbleVisual('theirs', bubbleStyle, msgs.length, 'qq');
+          return (
           <div className="mb-3 flex gap-2" data-testid="qq-group-stream-typing">
             <QqAvatar src={speaker?.avatar ?? null} alt={speaker ? memberNameOf(speaker) : '…'} size={40} />
             <div className="flex min-w-0 max-w-[calc(100%-96px)] flex-col items-start">
               <span className="mb-0.5 flex max-w-full items-center gap-1 px-1 text-[12px] leading-none text-black/40 dark:text-white/40">
                 <span className="truncate">{speaker ? memberNameOf(speaker) : '…'}</span>
               </span>
-              <div className="max-w-full rounded-[10px] bg-white px-3.5 py-[9px] dark:bg-[#2A2C31]">
+              <div
+                className={`relative max-w-full rounded-[10px] px-3.5 py-[9px] ${tvis.override ? tvis.className : 'bg-white dark:bg-[#2A2C31]'}`}
+                style={tvis.override ? tvis.style : undefined}
+              >
+                {(tvis.tail === 'im' || tvis.tail === 'retro' || tvis.tail === 'ios') && (
+                  <span
+                    aria-hidden="true"
+                    className={`absolute -left-[6px] bottom-0 h-[18px] w-[14px]${tvis.tailClass ? ` ${tvis.tailClass}` : ''}${tvis.tail === 'retro' && !tvis.tailColor ? ' rt-beak-theirs' : ''}`}
+                    style={{
+                      clipPath: TAIL_CLIP_LEFT,
+                      ...(tvis.tailColor ? { backgroundColor: tvis.tailColor } : {}),
+                    }}
+                  />
+                )}
                 <span className="inline-flex items-center gap-[5px] py-[4px]" role="status" aria-label="正在输入">
                   {[0, 1, 2].map((d) => (
                     <span
                       key={d}
                       aria-hidden="true"
-                      className="h-[7px] w-[7px] rounded-full bg-black/35 dark:bg-white/45"
-                      style={{ animation: `qqTypingDot 1.1s ${d * 0.16}s ease-in-out infinite` }}
+                      className={`h-[7px] w-[7px] rounded-full ${tvis.override ? 'bg-current' : 'bg-black/35 dark:bg-white/45'}`}
+                      style={{ animation: `qqTypingDot 1.1s ${d * 0.16}s ease-in-out infinite`, ...(tvis.override ? { opacity: 0.7 } : {}) }}
                     />
                   ))}
                 </span>
               </div>
             </div>
           </div>
-        )}
+          );
+        })()}
         {/* v1.9.12 「有新消息 ⬇️」轻提示：上翻看历史时新消息不拽回底部，点击胶囊才回底部 */}
         <ChatNewMsgPill show={showNewMsg} onClick={scrollToBottom} />
       </div>

@@ -157,11 +157,12 @@ function PreviewBubble({
       } ${className}`}
       style={vis.override ? vis.style : { backgroundColor: native }}
     >
-      {vis.tail === 'im' && (
+      {(vis.tail === 'im' || vis.tail === 'ios') && (
         /* QQ 装扮纯色/七彩（第五十一轮）：信息 App 同款底部弯钩剪影尾巴（迷你版，随 tailColor 上色）。
            v2.5.13 机主令「小尾巴在头像下面那里，和QQ的一样」：微信七彩迷你预览同步改回
            底部弯钩剪影（bottom:0 贴底、与最后一行文字齐平，同 QQ 预览几何）。
-           v2.5.14 iOS 气泡样式：无自定义色时颜色走 .ios-bub-tail-* 类（深浅自适应） */
+           v2.5.14 iOS 气泡样式：无自定义色时颜色走 .ios-bub-tail-* 类（深浅自适应）。
+           v2.5.15 iOS 气泡样式 tail='ios'（仅组尾渲染，预览单泡恒展示同款尾巴） */
         <span
           aria-hidden="true"
           className={`absolute bottom-0 ${side === 'mine' ? '-right-[4px]' : '-left-[4px]'} h-[13px] w-[10px]${vis.tailClass ? ` ${vis.tailClass}` : ''}`}
@@ -172,7 +173,8 @@ function PreviewBubble({
         />
       )}
       {vis.tail === 'native' && app !== 'qq' && (() => {
-        /* 古早（含自定义色）都带 1px 描边：迷你尾巴外移/上移 1px 补偿 + 颜色走 .rt-tail-* 类 */
+        /* 古早（含自定义色）都带 1px 描边：迷你尾巴外移/上移 1px 补偿 + 颜色走 .rt-tail-* 类。
+           v2.5.15：微信默认+自定义色同款（机主令「小尾巴和微信复古气泡的一样」——顶部小三角随色） */
         const retro = vis.override && vis.className.includes('bub-retro');
         return (
           <span

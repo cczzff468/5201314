@@ -99,7 +99,7 @@ function ReaderParagraphs({ text, highlight }: { text: string; highlight: { text
 
 export default function AIBrowserWindow() {
   const {
-    open, origin, mode, page, engine, enginePickerOpen, highlight, reading, winPos,
+    open, mode, page, engine, enginePickerOpen, highlight, reading, winPos,
     openPanel, closePanel, setMode, setEngine, setEnginePicker, setPage, setLoading, clearHighlight, goBack, setWinPos,
   } = useAIBrowser();
   const historyLen = useAIBrowser((s) => s.history.length);
@@ -365,14 +365,8 @@ export default function AIBrowserWindow() {
 
         {/* 内容区 */}
         <div className="relative min-h-0 flex-1 overflow-hidden">
-          {/* AI 唤起来源提示条（工具触发时让机主知道是 AI 打开的） */}
-          {origin === 'ai' ? (
-            <div className="pointer-events-none absolute inset-x-0 top-0 z-[2] flex justify-center">
-              <span className="mt-2 rounded-full bg-black/70 px-3 py-[4px] text-[11px] font-medium text-white shadow-lg backdrop-blur-sm">
-                TA 给你打开了这个网页
-              </span>
-            </div>
-          ) : null}
+          {/* v2.5.15 机主令「AI浏览器弹窗上面的 TA给你打开了这个网页 提示删除」：
+              AI 唤起来源提示条已整段删除（origin 仍在，仅不再渲染提示） */}
 
           {mode === 'web' ? (
             // 非 http(s) 协议拦截（xhslink:// 等深链进 iframe 只会得到 WebView「网页无法打开」

@@ -580,18 +580,24 @@ export interface BubbleVisual {
    * 小尾巴指令（尾巴策略按 App 区分）：
    *  - 'native' 保持 App 原生尾巴（微信小方块三角 · 信息弯钩剪影 · 纯色/七彩时随 tailColor 上色；QQ 原生无尾巴）
    *  - 'im'     信息 App 同款底部弯钩剪影尾巴（第五十一轮：QQ 纯色/七彩改用——气泡整体变成信息 App 同款；
-   *             14×18px 剪影随 tailColor 上色，我方右侧/对方左侧，由宿主用 TAIL_CLIP_LEFT/RIGHT 渲染）
+   *             14×18px 剪影随 tailColor 上色，我方右侧/对方左侧，由宿主用 TAIL_CLIP_LEFT/RIGHT 渲染）；
+   *             v2.5.15 机主令「每个气泡都显示小尾巴」——宿主不再按组尾限制，每条气泡都渲染
    *  - 'hook'   参考图同款弯钩尾巴（历史值：第五十一轮起 QQ 不再返回，仅类型完备性保留）
    *  - 'none'   不渲染尾巴（毛玻璃/液态胶囊）
    *  - 'retro'  古早 QQ 底部弯钩尾巴（第六十三轮）：与 'im' 同款信息式剪影（14×18px），
    *             由宿主用 TAIL_CLIP_LEFT/RIGHT 渲染（我方右侧/对方左侧，贴底悬挂）；
    *             非自定义色时颜色走 .rt-beak-* CSS 类（渐变对齐泡身底部色带 + 深色自适应），
    *             自定义色时 tailColor 携带平色。微信古早不返回此值（用 native）。
+   *  - 'ios'    v2.5.15 新增（机主令「iOS 气泡就不用每个气泡都显示小尾巴了」）：iOS 气泡样式
+   *             专用的底部弯钩尾巴——几何与 'im' 同款（TAIL_CLIP_*），但仅【组尾】气泡才渲染
+   *             （与 iMessage 真机一致：连续消息只有最后一条带尾巴），宿主按 lastOfGroup 判断。
    *  第五十八轮（用户指定「古早小尾巴变成默认气泡样式的」）：微信古早 = 'native' 默认小三角
    *  （tailClass 携带深浅自适应尾巴色）——至今保持；QQ 古早 = 'retro'（第六十三轮起为
    *  底部弯钩剪影，用户指定「小尾巴放下面，跟七彩差不多」）。
+   *  v2.5.15 机主令「微信默认自定义颜色气泡的小尾巴和微信复古气泡的小尾巴一样」：
+   *  微信默认+自定义色改回 'native' 顶部小三角随色（与古早微信同款造型）。
    */
-  tail: 'native' | 'im' | 'hook' | 'none' | 'retro';
+  tail: 'native' | 'im' | 'hook' | 'none' | 'retro' | 'ios';
   /** 尾巴填充色（hook 的 SVG fill / native 方块的 backgroundColor；无装扮时为空） */
   tailColor: string;
   /** 尾巴附加类（第五十八轮：微信古早尾巴 = .rt-tail-mine/-theirs——古早色板深浅自适应；
@@ -752,6 +758,8 @@ export function bubbleVisual(
     // 深黑字（深色 #262628 + 白字）；16px 基圆角 + 尾巴侧底角收 4px（宿主按 im 尾巴规格拼）
     // + 底部弯钩剪影尾巴（tailClass 携带深浅自适应尾巴色，与七彩 im 尾巴同几何）。
     // 自定义色 = 我方该色垂直微渐变（亮 9%→暗 9%，尾巴取渐变底色）；对方平色染。
+    // v2.5.15 机主令「iOS 气泡就不用每个气泡都显示小尾巴了」：tail 由 'im' 改 'ios'——
+    // 宿主只在组尾（连续消息最后一条）渲染尾巴与收角，与 iMessage 真机一致。
     const mine = side === 'mine';
     if (color) {
       const topC = shiftL(color, 9);
@@ -766,7 +774,7 @@ export function bubbleVisual(
           color: yiqTextOn(color),
           borderRadius: '16px',
         },
-        tail: 'im',
+        tail: 'ios',
         tailColor: mine ? botC : color,
       };
     }
@@ -774,7 +782,7 @@ export function bubbleVisual(
       override: true,
       className: mine ? 'ios-bub-mine' : 'ios-bub-theirs',
       style: {},
-      tail: 'im',
+      tail: 'ios',
       tailColor: '',
       tailClass: mine ? 'ios-bub-tail-mine' : 'ios-bub-tail-theirs',
     };
@@ -784,6 +792,10 @@ export function bubbleVisual(
   // 16px 基圆角 + 尾巴侧底角 4px，由宿主按组尾拼接）；v2.5.14 起微信同步 im 底部弯钩尾巴规格
   // （机主令「默认气泡换了颜色以后小尾巴不见了」根修：旧版微信保持顶部 3px 小三角随色——
   // 同色小三角与气泡几乎融为一体看不见；改与 QQ/七彩/iOS 同款底部弯钩尾巴随色，挂底角可见）。
+  // v2.5.15 机主令「微信默认自定义颜色气泡的小尾巴和微信复古气泡的小尾巴一样」：
+  // 微信改回 'native' 顶部小三角随色（与古早微信自定义色同款造型——小三角随色外凸可见，
+  // 宿主 native 渲染分支 top-[11px]/±[3px] 与古早分支 top-[10px]/±[4px]（1px 描边补偿后）
+  // 露出量完全一致）；QQ/信息保持 'im' 底部弯钩随色（QQ 宿主每条气泡都渲染，v2.5.15）。
   return {
     override: true,
     className: '',
@@ -792,7 +804,7 @@ export function bubbleVisual(
       color: yiqTextOn(color as string),
       borderRadius: '16px',
     },
-    tail: 'im',
+    tail: app === 'wx' ? 'native' : 'im',
     tailColor: color as string,
   };
 }

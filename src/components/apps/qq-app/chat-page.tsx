@@ -5185,13 +5185,17 @@ export function ChatPage({
                           ? {
                               ...bvis.style,
                               // v2.5.10 机主令「尾巴位于气泡底部、与最后一行文字齐平」：
-                              // 装扮纯色/七彩（im 尾巴）时组尾尾巴侧底角收 4px，基角 16px
+                              // 装扮纯色/七彩（im 尾巴）时尾巴侧底角收 4px，基角 16px
                               // （我方右下角收 / 对方左下角收，尾巴剪影贴底无缝）；
-                              // 古早（retro 尾巴）维持 12px 基角 + 5px 尾角；胶囊装扮保持 999px
+                              // 古早（retro 尾巴）12px 基角 + 5px 尾角；胶囊装扮保持 999px。
+                              // v2.5.15 机主令「每个气泡都显示小尾巴」：im/retro 尾巴每条气泡
+                              // 都渲染，尾角也每条气泡都收；iOS 气泡样式（tail='ios'）仅组尾收角
                               ...(bvis.tail === 'im'
-                                ? { borderRadius: lastOfGroup ? (mine ? '16px 16px 4px 16px' : '16px 16px 16px 4px') : '16px' }
+                                ? { borderRadius: mine ? '16px 16px 4px 16px' : '16px 16px 16px 4px' }
                                 : bvis.tail === 'retro'
-                                  ? { borderRadius: lastOfGroup ? (mine ? '12px 12px 5px 12px' : '12px 12px 12px 5px') : '12px' }
+                                  ? { borderRadius: mine ? '12px 12px 5px 12px' : '12px 12px 12px 5px' }
+                                  : bvis.tail === 'ios' && lastOfGroup
+                                  ? { borderRadius: mine ? '16px 16px 4px 16px' : '16px 16px 16px 4px' }
                                   : {}),
                             }
                           : iosAny
@@ -5207,8 +5211,11 @@ export function ChatPage({
                           QQ 泡型本来就无尾；v2.5.10 iOS 主题换七彩气泡样式，尾巴见下方 iosBottomTail）*/}
                       {/* 气泡小尾巴（v2.5.10 机主令「尾巴位于气泡底部、与最后一行文字齐平」）：
                           QQ 换色/七彩 = 信息 App 同款弯钩剪影，bottom:0 贴底定位——
-                          短消息单行时尾巴对齐该行；长消息自动跟随最后一行（无需计算行数） */}
-                      {bvis.tail === 'im' && lastOfGroup && (
+                          短消息单行时尾巴对齐该行；长消息自动跟随最后一行（无需计算行数）。
+                          v2.5.15 机主令「每个气泡都显示小尾巴」：im 尾巴不再按组尾限制，
+                          每条气泡都渲染；iOS 气泡样式（tail='ios'）仅组尾渲染
+                          （机主令「iOS 气泡就不用每个气泡都显示小尾巴了」，iMessage 同款） */}
+                      {(bvis.tail === 'im' || (bvis.tail === 'ios' && lastOfGroup)) && (
                         <span
                           aria-hidden="true"
                           className={`absolute bottom-0 ${mine ? '-right-[6px]' : '-left-[6px]'} h-[18px] w-[14px]${bvis.tailClass ? ` ${bvis.tailClass}` : ''}`}
@@ -5392,7 +5399,7 @@ export function ChatPage({
                 <ThinkLiveCard text={stream.liveThink} done={stream.thinkDone ?? false} testId="qq-think-live" />
               </div>
             ) : null}
-            <div className={`${iosAny ? 'mt-[10px]' : 'mb-3'} flex ${tvis.override && tvis.tail === 'im' ? 'items-end' : 'items-start'} justify-start ${retro ? 'gap-[15px]' : 'gap-2'}`}>
+            <div className={`${iosAny ? 'mt-[10px]' : 'mb-3'} flex ${tvis.override && (tvis.tail === 'im' || tvis.tail === 'ios') ? 'items-end' : 'items-start'} justify-start ${retro ? 'gap-[15px]' : 'gap-2'}`}>
               <QqAvatar src={peer.avatar} alt={peer.name} size={40} />
               <div
                 className={`relative max-w-[calc(100%-96px)] px-3.5 py-[9px] ${
@@ -5408,9 +5415,10 @@ export function ChatPage({
                   tvis.override
                     ? {
                         ...tvis.style,
-                        // v2.5.10 底部尾巴规格：尾巴侧底角收 4px、基角 16px（与文本气泡组尾同口径；
-                        // iOS 主题同样 inline 盖掉类圆角；古早基角 12px=retroQqRadius；胶囊装扮保持 999px）
-                        ...(tvis.tail === 'im'
+                        // v2.5.10 底部尾巴规格：尾巴侧底角收 4px、基角 16px（与文本气泡同口径；
+                        // iOS 主题同样 inline 盖掉类圆角；古早基角 12px=retroQqRadius；胶囊装扮保持 999px；
+                        // v2.5.15 iOS 气泡样式 tail='ios'——正在输入是独立尾泡，恒收尾角带尾巴）
+                        ...(tvis.tail === 'im' || tvis.tail === 'ios'
                           ? { borderRadius: '16px 16px 16px 4px' }
                           : tvis.tail === 'retro'
                             ? { borderRadius: '12px 12px 12px 5px' }
@@ -5424,8 +5432,9 @@ export function ChatPage({
                 }
               >
                 {/* v2.5.10 底部弯钩尾巴（与文本气泡同款：bottom:0 贴底、与最后一行齐平）；
-                    v2.5.14 iOS 气泡样式：无自定义色时颜色走 .ios-bub-tail-* 类（深浅自适应） */}
-                {tvis.tail === 'im' && (
+                    v2.5.14 iOS 气泡样式：无自定义色时颜色走 .ios-bub-tail-* 类（深浅自适应）；
+                    v2.5.15 iOS 气泡样式 tail='ios'（正在输入是独立尾泡，恒带尾巴） */}
+                {(tvis.tail === 'im' || tvis.tail === 'ios') && (
                   <span
                     aria-hidden="true"
                     className={`absolute -left-[6px] bottom-0 h-[18px] w-[14px]${tvis.tailClass ? ` ${tvis.tailClass}` : ''}`}

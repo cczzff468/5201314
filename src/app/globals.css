@@ -1311,8 +1311,13 @@
 .wx-online-breath {
   animation: wxOnlineBreathKf 2.4s ease-in-out infinite;
 }
+/* v2.5.15 QQ 接入页（照微信版重绘）在线绿点呼吸——与微信版同一动画别名 */
+.qq-online-breath {
+  animation: wxOnlineBreathKf 2.4s ease-in-out infinite;
+}
 @media (prefers-reduced-motion: reduce) {
-  .wx-online-breath {
+  .wx-online-breath,
+  .qq-online-breath {
     animation: none;
     opacity: 0.35;
   }
@@ -1478,6 +1483,15 @@
 .mem-map-canvas {
   transform: translateZ(0);
   will-change: transform;
+}
+
+/* 记忆的时间线横向滚动条隐藏（v2.5.15 弹窗内星座轨迹） */
+.mem-tl-scroll {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.mem-tl-scroll::-webkit-scrollbar {
+  display: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
