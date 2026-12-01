@@ -141,7 +141,7 @@ export interface WxMsg {
   /** 消息类型：默认 text；红包/转账/亲属卡为卡片消息；image 图片；location 位置卡片；sticker 表情包；notice = 红包领取通知；forward = 转发卡片；groupcard = 群聊邀请卡片；relcard = 亲密关系卡片（情侣空间邀请卡/成功卡）；
    *  sys = 拉黑等系统提示（居中灰字胶囊，不进 AI 上下文）；blockreq = 角色发起的「申请解除拉黑」卡片；voice = 语音消息（voice 字段存音频/波形/时长/转写）；call = 语音通话卡片（call 字段存状态/时长/方向）；textcard = 文字图片卡片；mtpay = 美团找人代付卡片（请求/完成）；mtshare = 美团订单分享动态卡片；tbpay = 淘宝代付卡片（请求/完成）；tbshare = 淘宝订单分享动态卡片；
    *  tool_status = 工具调用状态气泡（毛玻璃椭圆胶囊，居中显示，不进 AI 上下文/记忆/转发） */
-  kind?: 'text' | 'redpacket' | 'transfer' | 'notice' | 'family' | 'image' | 'location' | 'sticker' | 'forward' | 'groupcard' | 'sys' | 'blockreq' | 'voice' | 'call' | 'textcard' | 'song' | 'mtpay' | 'mtshare' | 'mtdraft' | 'tbpay' | 'tbshare' | 'tbdraft' | 'relcard' | 'pactcard' | 'examcard' | 'lettercard' | 'giftcard' | 'forumshare' | 'tool_status';
+  kind?: 'text' | 'redpacket' | 'transfer' | 'notice' | 'family' | 'image' | 'location' | 'sticker' | 'forward' | 'groupcard' | 'sys' | 'blockreq' | 'voice' | 'call' | 'textcard' | 'song' | 'mtpay' | 'mtshare' | 'mtdraft' | 'tbpay' | 'tbshare' | 'tbdraft' | 'relcard' | 'pactcard' | 'examcard' | 'lettercard' | 'giftcard' | 'forumshare' | 'tool_status' | 'mcpapp';
   /** 工具调用状态气泡数据（kind='tool_status'）：title 主文案 / body 副文案 / status 状态 / tool 工具名。
    *  渲染层走 ToolStatusBubble（居中毛玻璃胶囊，不带头像/无尾巴）；不进 AI 上下文/记忆/翻译/语音合成 */
   tool?: { title: string; body?: string; status: 'pending' | 'done' | 'fail'; tool?: string };
@@ -226,6 +226,9 @@ export interface WxMsg {
   mtdraft?: { did: string };
   /** 淘宝 AI 代买草稿卡（kind='tbdraft'）：did = 草稿（tb-draft:<did>），确认后 AI 付款下单 */
   tbdraft?: { did: string };
+  /** MCP 跳转卡片数据（kind='mcpapp'，v2.7）：AI 调 mcp_* 工具（外卖/地图/打车/小红书/B站…）
+   *  时系统自动发出；点卡片直达对应 App（真机深链）或网页版（AI 分屏浏览器） */
+  mcpapp?: import('@/lib/ios/mcp-card').McpAppCardData;
 }
 
 /** 朋友圈评论（replyTo = 「回复某人」的名字） */

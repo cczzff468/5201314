@@ -51,6 +51,12 @@ const TOOL_NAME_RE_SRC =
 /** 工具名集合（裸 JSON / XML 标签提取时 O(1) 校验用） */
 export const TOOL_NAME_SET = new Set(TOOL_NAME_RE_SRC.split('|'));
 
+/** v2.7 工具名总校验：静态清单 + MCP 工具族泛匹配（mcp_amap / mcp_luckin…按开关动态注册，
+ *  具体名单在 mcp-registry.ts，这里只认 mcp_ 前缀形状——零依赖防循环） */
+export function isKnownToolName(name: string): boolean {
+  return isKnownToolName(name) || /^mcp_[a-z0-9_]+$/i.test(name);
+}
+
 /** 单个 {...} 片段的最大扫描跨度（防极端长文本死循环） */
 const MAX_SPAN = 4000;
 
@@ -126,7 +132,7 @@ function toolNamePrefixOf(text: string, spanStart: number): { fn: string; start:
     seg = seg.slice(0, -1);
   }
   const m = seg.match(/[A-Za-z_][A-Za-z0-9_]*$/);
-  if (!m || !TOOL_NAME_SET.has(m[0])) return null;
+  if (!m || !isKnownToolName(m[0])) return null;
   return { fn: m[0], start: spanStart - cut - m[0].length, paren };
 }
 
@@ -159,7 +165,7 @@ function parseToolCallShape(obj: unknown): { name: string; args: Record<string, 
       argsRaw = key !== undefined ? fn[key] : {};
     }
   }
-  if (!name || !TOOL_NAME_SET.has(name)) return null;
+  if (!name || !isKnownToolName(name)) return null;
   // 参数值只认对象或字符串（OpenAI 流式增量形状 "arguments": "{\"k\":1}"）；
   // 数组/数字等 → 不是工具调用
   if (Array.isArray(argsRaw)) return null;
@@ -229,7 +235,7 @@ function findCallSpans(text: string): CallSpanInfo[] {
       // 参数对象自身是调用形状（{"name":"setRealAlarm",...} 且前面又有工具名）时以包裹形状优先，
       // 避免双重解释；前缀工具名仅在该对象不含 name 键时作为调用名
       const o = obj as Record<string, unknown>;
-      if (typeof o.name === 'string' && o.name && TOOL_NAME_SET.has(o.name)) continue;
+      if (typeof o.name === 'string' && o.name && isKnownToolName(o.name)) continue;
       // 前缀带 '(' 时后随的配对 ')' 一并吞进 span（马上setRealAlarm({...})就好 → 马上就好）
       let end = e;
       if (p.paren) {
@@ -288,7 +294,7 @@ function parseToolTagContent(
       if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
         const o = obj as Record<string, unknown>;
         // 内容本身是完整调用形状（{"name":"setVolume","parameters":{…}}）→ 直接用
-        if (typeof o.name === 'string' && TOOL_NAME_SET.has(o.name)) {
+        if (typeof o.name === 'string' && isKnownToolName(o.name)) {
           const shaped = parseToolCallShape(o);
           if (shaped) return shaped;
         }
@@ -368,7 +374,7 @@ function findXmlCallSpans(text: string): CallSpanInfo[] {
     if (inv) {
       const attrs = parseTagAttrs(inv[2] ?? '');
       const invName = attrs.name ?? '';
-      if (TOOL_NAME_SET.has(invName)) {
+      if (isKnownToolName(invName)) {
         const tag = (inv[1] ?? '') + 'invoke';
         const close = findCloseTag(text, tag, lt + inv[0].length);
         if (close && close.start - (lt + inv[0].length) <= MAX_SPAN) {
@@ -413,7 +419,7 @@ function findXmlCallSpans(text: string): CallSpanInfo[] {
     }
 
     // 形状 A：工具名做标签
-    if (open && TOOL_NAME_SET.has(open[1])) {
+    if (open && isKnownToolName(open[1])) {
       const tag = open[1];
       const attrsRaw = open[2] ?? '';
       const afterOpen = lt + open[0].length;
@@ -478,6 +484,7 @@ const KNOWN_TAG_PREFIX_NAMES = [
 ];
 function isKnownTagPrefix(frag: string): boolean {
   if (!frag) return true; // 裸 '<' 结尾：等下一段标签名
+  if (/^mcp_/i.test(frag)) return true; // v2.7：MCP 工具族标签（<mcp_amap 等）前缀泛匹配
   return KNOWN_TAG_PREFIX_NAMES.some((n) => n.startsWith(frag));
 }
 
@@ -503,10 +510,10 @@ function unclosedXmlToolStart(text: string): number {
     if (m[3] === '/') continue; // 自闭合
     if (tag === 'invoke' || tag === 'antml:invoke') {
       const attrs = parseTagAttrs(m[2] ?? '');
-      if (!TOOL_NAME_SET.has(attrs.name ?? '')) continue;
+      if (!isKnownToolName(attrs.name ?? '')) continue;
     } else if (tag === 'parameter' || tag === 'antml:parameter') {
       continue; // parameter 半截由外层 invoke 未闭合规律覆盖
-    } else if (!(TOOL_NAME_SET.has(tag) || XML_WRAPPER_TAGS.has(tag))) {
+    } else if (!(isKnownToolName(tag) || XML_WRAPPER_TAGS.has(tag))) {
       continue;
     }
     const base = tag.includes(':') ? tag.slice(tag.indexOf(':') + 1) : tag;

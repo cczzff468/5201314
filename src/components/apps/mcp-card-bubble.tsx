@@ -1,169 +1,102 @@
 'use client';
 
 /**
- * MCP App 跳转卡片气泡（v2.7.0 MCP 应用中心配套）。
+ * ============================================================================
+ * MCP 跳转卡片气泡（v2.7 · 机主令「需要发卡片的 MCP 都要发卡片」）
+ * ============================================================================
  *
- * AI 调用外卖/地图/小红书/B站等 MCP 成功后，execMcpTool 自动往会话里推
- * kind:'mcpcard' 消息（pushMcpCard），渲染成本卡片：
- * - 应用图标芯片（App 品牌色渐变 + lucide 图标）+ App 名 + MCP 徽标；
- * - 标题 + 结果摘要 + 动作词徽标；
- * - 「打开 XX ›」CTA——点击直达对应 App：
- *   原生壳（Capacitor）里先试 App 深链 scheme（2.2s 内没切走再兜底网页链接），
- *   纯网页环境直接新标签打开 https 链接（手机浏览器上很多是 App 的 Universal Link，
- *   一样会唤起 App）。
- * - 样式与 WebLinkBubble 同族（252px 宽白卡 + 箭头小方块），双向 side。
+ * AI 调用 mcp_* 工具（外卖/地图/打车/小红书/B站…）时系统自动推送 kind:'mcpapp'
+ * 消息，本组件渲染为「MCP 应用卡片」：
+ * - 品牌色渐变图标块（emoji）+ 应用名 + 状态徽标 + 标题 + 明细摘要 + 跳转按钮；
+ * - 点击卡片（或按钮）直达对应 APP：
+ *     · 真机环境 → 深链 scheme 拉起对应 App（滴滴/瑞幸/B站/小红书…），
+ *       1.5s 内没拉走（网页环境没有 scheme 处理器）自动降级网页版；
+ *     · 网页环境 → AI 分屏浏览器打开网页版（聊天上半屏保持可见）。
+ * - 双向：side='right'（我发出的）箭头指右，side='left'（AI 发来的）箭头指左；
+ * - 样式对齐 WebLinkBubble（252px 宽、白底、圆角 14、箭头小方块）。
  */
 
-import { useRef, useState } from 'react';
-import {
-  Bike,
-  BookHeart,
-  BookOpen,
-  CarTaxiFront,
-  Coffee,
-  Flame,
-  Globe,
-  HardDrive,
-  ListChecks,
-  Map,
-  MapPinned,
-  MapPin,
-  Plane,
-  TrainFront,
-  Tv,
-  UtensilsCrossed,
-  TestTube2,
-  ArrowUpRight,
-  type LucideIcon,
-} from 'lucide-react';
+import { useRef } from 'react';
+import { ArrowUpRight } from 'lucide-react';
+import { openAIBrowser } from '@/lib/ios/ai-browser-store';
+import type { McpAppCardData } from '@/lib/ios/mcp-card';
 
-export interface McpCardBubbleData {
-  appId: string;
-  appName: string;
-  title: string;
-  desc: string;
-  badge?: string;
-  kind: 'delivery' | 'map' | 'content' | 'travel' | 'info';
-  link: string;
-  scheme?: string;
-  tone: string;
-}
+export function McpAppCardBubble({ data, side = 'left' }: { data: McpAppCardData; side?: 'left' | 'right' }) {
+  const jumpedRef = useRef(false);
 
-/** appId → lucide 图标（与 mcp-apps 注册表对应） */
-const APP_ICONS: Record<string, LucideIcon> = {
-  amap: MapPin,
-  baidumap: Map,
-  tencentmap: MapPinned,
-  luckin: Coffee,
-  paotui: Bike,
-  mcd: UtensilsCrossed,
-  didi: CarTaxiFront,
-  xiaohongshu: BookHeart,
-  bilibili: Tv,
-  weread: BookOpen,
-  aihot: Flame,
-  train12306: TrainFront,
-  tuniu: Plane,
-  variflight: Plane,
-  dida: ListChecks,
-  baidunetdisk: HardDrive,
-  websearch: Globe,
-  playwright: TestTube2,
-};
-
-/** 卡片形态 → CTA 副色 */
-const KIND_HINT: Record<McpCardBubbleData['kind'], string> = {
-  delivery: '去完成支付 ›',
-  map: '打开地图查看 ›',
-  content: '进 App 看详情 ›',
-  travel: '去查询 / 下单 ›',
-  info: '查看详情 ›',
-};
-
-function darken(tone: string): string {
-  // 品牌色深化一档做渐变尾色（十六进制手工降亮，避免引入色彩库）
-  const m = tone.replace('#', '');
-  if (m.length !== 6) return tone;
-  const r = Math.max(0, parseInt(m.slice(0, 2), 16) - 36);
-  const g = Math.max(0, parseInt(m.slice(2, 4), 16) - 36);
-  const b = Math.max(0, parseInt(m.slice(4, 6), 16) - 36);
-  return `#${[r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('')}`;
-}
-
-export function McpCardBubble({ data, side = 'left' }: { data: McpCardBubbleData; side?: 'left' | 'right' }) {
-  const [opening, setOpening] = useState(false);
-  const opened = useRef(false);
-  const Icon = APP_ICONS[data.appId] ?? Globe;
-  const tone = /^#[0-9a-fA-F]{6}$/.test(data.tone) ? data.tone : '#5E5CE6';
-  const grad = `linear-gradient(135deg, ${tone}, ${darken(tone)})`;
-  const hint = KIND_HINT[data.kind] ?? '打开查看 ›';
-
-  const jump = (): void => {
-    if (opened.current) return; // 已在跳转中：防连点双开
-    opened.current = true;
-    setOpening(true);
-    const isNative = typeof window !== 'undefined' && !!(window as unknown as { AIPhoneNative?: unknown }).AIPhoneNative;
-    if (isNative && data.scheme) {
-      // 原生壳：先试深链 scheme；2.2s 内页面没被切走（App 没装/唤不起）→ 兜底网页
-      let left = true;
-      const onHide = (): void => {
-        left = false;
-      };
-      document.addEventListener('visibilitychange', onHide, { once: true });
+  const open = (): void => {
+    const { appLink, webUrl } = data;
+    // 有深链：先尝试拉起 App（真机 WebView/手机浏览器有效），1.5s 没拉走降级网页版
+    if (appLink && /^([a-zA-Z][a-zA-Z0-9+.-]*):\/\//.test(appLink) && !appLink.startsWith('http')) {
+      jumpedRef.current = false;
       try {
-        window.location.href = data.scheme;
+        window.location.href = appLink;
       } catch {
-        /* scheme 非法：走兜底 */
+        /* scheme 无处理器：静默，走定时器降级 */
       }
       window.setTimeout(() => {
-        document.removeEventListener('visibilitychange', onHide);
-        if (left && document.visibilityState === 'visible') window.open(data.link, '_blank', 'noopener');
-        setOpening(false);
-        opened.current = false;
-      }, 2_200);
+        if (!jumpedRef.current && document.visibilityState === 'visible' && webUrl) {
+          openAIBrowser({ url: webUrl, origin: 'link' });
+        }
+      }, 1500);
       return;
     }
-    // 网页环境：新标签打开（https 链接，移动端多为 Universal Link 会直接唤起 App）
-    window.open(data.link, '_blank', 'noopener');
-    window.setTimeout(() => {
-      setOpening(false);
-      opened.current = false;
-    }, 600);
+    if (webUrl) openAIBrowser({ url: webUrl, origin: 'link' });
   };
 
   return (
     <div
-      data-testid="mcp-card-bubble"
+      data-testid="mcp-app-card-bubble"
       role="button"
-      aria-label={`${data.appName}·MCP卡片：${data.title}，点击跳转 ${data.appName}`}
-      onClick={jump}
+      aria-label={`${data.appName}卡片：${data.title}，点击跳转对应应用`}
+      onClick={open}
       className="relative block w-[252px] cursor-pointer rounded-[14px] bg-white p-3 text-left shadow-[0_5px_16px_rgba(0,0,0,0.10)] transition-transform duration-150 active:scale-[0.97]"
     >
       {/* 箭头指向头像侧（我发出 → 右；AI 发来 → 左） */}
-      <span aria-hidden="true" className={`absolute top-[13px] h-[11px] w-[11px] rotate-45 rounded-[2px] bg-white ${side === 'left' ? '-left-[4px]' : '-right-[4px]'}`} />
+      <span
+        aria-hidden="true"
+        className={`absolute top-[13px] h-[11px] w-[11px] rotate-45 rounded-[2px] bg-white ${side === 'left' ? '-left-[4px]' : '-right-[4px]'}`}
+      />
 
-      {/* 头部：应用图标芯片 + App 名 + MCP 徽标 */}
+      {/* 头部：品牌色图标块 + 应用名 + 状态徽标 */}
       <span className="flex items-center gap-2">
         <span
-          className="grid h-[26px] w-[26px] shrink-0 place-items-center rounded-[7px] text-white shadow-[0_2px_6px_rgba(0,0,0,0.14)]"
-          style={{ background: grad }}
+          className="grid h-[30px] w-[30px] shrink-0 place-items-center rounded-[8px] text-[16px] shadow-[0_2px_6px_rgba(0,0,0,0.14)]"
+          style={{ backgroundColor: data.tone }}
+          aria-hidden="true"
         >
-          <Icon className="h-[15px] w-[15px]" strokeWidth={2.2} />
+          {data.icon}
         </span>
-        <span className="min-w-0 flex-1 truncate text-[13px] font-semibold text-black/70">{data.appName}</span>
-        <span className="shrink-0 rounded-[5px] bg-black/[0.055] px-[5px] py-[1.5px] text-[9.5px] font-semibold tracking-wide text-black/45">
-          MCP
-        </span>
+        <span className="min-w-0 flex-1 truncate text-[12.5px] font-semibold text-black/60">{data.appName}</span>
+        {data.badge ? (
+          <span
+            className="shrink-0 rounded-full px-[7px] py-[2px] text-[10px] font-semibold text-white"
+            style={{ backgroundColor: data.tone }}
+          >
+            {data.badge}
+          </span>
+        ) : null}
       </span>
 
-      {/* 标题 + 摘要 */}
+      {/* 标题 + 明细摘要 */}
       <p className="mt-2 line-clamp-2 text-[13.5px] font-bold leading-[1.4] text-black/90">{data.title}</p>
-      {data.desc ? <p className="mt-1 line-clamp-2 text-[12px] leading-[1.5] text-black/55">{data.desc}</p> : null}
+      {data.desc ? (
+        <p className="mt-1 line-clamp-4 whitespace-pre-line text-[12px] leading-[1.5] text-black/55">{data.desc}</p>
+      ) : null}
 
-      {/* CTA 底条 */}
-      <span className="mt-2 flex items-center gap-1 border-t border-black/[0.06] pt-1.5" style={{ color: tone }}>
-        <ArrowUpRight className="h-[11px] w-[11px] shrink-0" strokeWidth={2.6} />
-        <span className="truncate text-[11px] font-semibold">{opening ? '正在打开…' : `${hint.replace(' ›', '')} · ${data.appName} ›`}</span>
+      {/* 底部：跳转按钮 */}
+      <span
+        className="mt-2.5 flex items-center justify-between border-t border-black/[0.06] pt-1.5"
+        aria-hidden="true"
+      >
+        <span className="truncate text-[10.5px] text-black/35">MCP · 点击直达</span>
+        <span
+          className="flex shrink-0 items-center gap-[3px] rounded-full px-[10px] py-[3px] text-[10.5px] font-bold text-white"
+          style={{ backgroundColor: data.tone }}
+        >
+          {data.openText || '打开 App'}
+          <ArrowUpRight className="h-[10.5px] w-[10.5px]" strokeWidth={2.4} />
+        </span>
       </span>
     </div>
   );

@@ -35,15 +35,9 @@ import type { AwSnapshot } from './activitywatch';
 import { pushToolStatusBubble, updateLastToolStatus } from './tool-status-bubble';
 import { extractJsonToolCalls, stripJsonToolCalls } from './json-tool-calls';
 import { mcpAndroidToolCall } from './mcp-bridge';
-// v2.7.0 MCP 应用中心（机主令「接 MCP」）：外部真实服务工具注入 + 外卖互斥 + 卡片
-import {
-  buildMcpTools,
-  execMcpTool,
-  mcpDeliveryBlocksInsiteApps,
-  mcpSystemDirective,
-  mcpToolActionText,
-  MCP_INSITE_BLOCKED_APPS,
-} from './mcp-apps';
+// v2.7 MCP 扩展服务工具族（机主令「MCP 完善行动」）：注册表单一源头 + 统一执行层
+import { enabledMcpApps, nativeDeliveryBlocked } from './mcp-state';
+import { execMcpTool } from './mcp-client';
 // v2.5.0 MCP 通道（真微信 weixin-mcp / 真QQ qqbot-mcp；v2.5.8 删企微）——AI 主动发消息/查通道
 import { imChannelSend, fetchAllImChannels, IM_CHANNELS, type ImChannelKind } from './im-channels';
 import {
@@ -221,13 +215,28 @@ export async function toolActionText(toolName: string, args: Record<string, unkn
     openWebBrowser: S(args.searchQuery) || S(args.url) ? `打开「${S(args.searchQuery) || S(args.url).slice(0, 24)}」网页` : '打开分屏浏览器',
     sendWebLink: target ? `分享「${target.slice(0, 16)}」链接` : '发网页卡片',
     highlightWebText: '点亮网页里的那句话',
+    // v2.7 MCP 扩展服务工具族（过程气泡文案）
+    mcp_amap: target ? `查「${target}」的地图` : '查高德地图',
+    mcp_kg_memory: '用知识图谱记/查关系',
+    mcp_search: target ? `联网搜「${target}」` : '联网搜索',
+    mcp_luckin: target ? `点「${target}」瑞幸` : '点瑞幸咖啡',
+    mcp_didi: target ? `叫车去「${target}」` : '叫滴滴',
+    mcp_xiaohongshu: target ? `小红书搜「${target}」` : '搜小红书',
+    mcp_bilibili: target ? `B站搜「${target}」` : '搜B站',
+    mcp_weread: target ? `找《${target}》` : '搜微信读书',
+    mcp_train12306: '查火车票',
+    mcp_aihot: '查AI圈热点',
+    mcp_variflight: '查航班动态',
+    mcp_tuniu: '查旅行攻略',
+    mcp_mcd: target ? `点「${target}」麦当劳` : '点麦当劳',
+    mcp_dida: target ? `记待办「${target}」` : '记滴答待办',
+    mcp_paotui: target ? `跑腿买「${target}」` : '下跑腿单',
+    mcp_baidu_map: target ? `查「${target}」的地图` : '查百度地图',
+    mcp_tencent_map: target ? `查「${target}」的地图` : '查腾讯地图',
+    mcp_netdisk: '查百度网盘',
+    mcp_playwright: '后台打开网页',
   };
-  const mapped = map[toolName];
-  if (mapped) return mapped;
-  // v2.7.0 MCP 工具文案：mcp_* 前缀交注册表生成（如「在高德上找真实的店「火锅」」）
-  const mcpText = mcpToolActionText(toolName, args);
-  if (mcpText) return mcpText;
-  return toolName;
+  return map[toolName] || toolName;
 }
 
 /**
@@ -302,8 +311,10 @@ export { phoneFcReady };
 
 // ---------------- 工具注册表（v1.9.39：恒全量下发，无开关裁剪） ----------------
 
-/** 工具名 → 中文描述（系统行/进度条用；真机工具仅在 target='device' 时注册） */
-const TOOL_CAPS: Record<string, { label: string; device?: boolean }> = {
+/** 工具名 → 中文描述（系统行/进度条用；真机工具仅在 target='device' 时注册）
+ *  v2.7：mcp=true 的条目是 MCP 扩展服务工具（按 MCP 开关动态注册——机主令
+ *  「关闭以后 AI 就不能用了，打开以后 AI 使用 mcp」；清单源头在 mcp-registry.ts） */
+const TOOL_CAPS: Record<string, { label: string; device?: boolean; mcp?: boolean }> = {
   sendWebMessage: { label: '替机主发消息' },
   sendImMessage: { label: '真微信/QQ发消息' },
   getImChannelsStatus: { label: '查通道在线状态' },
@@ -387,6 +398,26 @@ const TOOL_CAPS: Record<string, { label: string; device?: boolean }> = {
   // ---- 系统备忘录（AI 备忘录真机工具：纯原生 Intent 方案，机主令） ----
   createMemo: { label: '写系统备忘录', device: true },
   readMemos: { label: '读系统备忘录', device: true },
+  // ---- v2.7 MCP 扩展服务工具族（按 MCP 开关动态注册；详见 mcp-registry.ts） ----
+  mcp_amap: { label: '高德地图查询', mcp: true },
+  mcp_kg_memory: { label: '知识图谱记忆', mcp: true },
+  mcp_search: { label: '联网搜索', mcp: true },
+  mcp_luckin: { label: '瑞幸咖啡下单', mcp: true },
+  mcp_didi: { label: '滴滴打车', mcp: true },
+  mcp_xiaohongshu: { label: '小红书搜索', mcp: true },
+  mcp_bilibili: { label: 'B站搜索', mcp: true },
+  mcp_weread: { label: '微信读书搜书', mcp: true },
+  mcp_train12306: { label: '查火车票', mcp: true },
+  mcp_aihot: { label: '查AI圈热点', mcp: true },
+  mcp_variflight: { label: '查航班动态', mcp: true },
+  mcp_tuniu: { label: '查旅行攻略', mcp: true },
+  mcp_mcd: { label: '麦当劳点餐', mcp: true },
+  mcp_dida: { label: '滴答清单待办', mcp: true },
+  mcp_paotui: { label: '美团跑腿下单', mcp: true },
+  mcp_baidu_map: { label: '百度地图查询', mcp: true },
+  mcp_tencent_map: { label: '腾讯地图查询', mcp: true },
+  mcp_netdisk: { label: '百度网盘查询', mcp: true },
+  mcp_playwright: { label: '后台网页浏览器', mcp: true },
 };
 
 /** 字符串参数 schema 快捷构造 */
@@ -985,14 +1016,19 @@ export function buildPhoneTools(): PhoneToolDef[] {
     );
   }
 
+  // ---- v2.7 MCP 扩展服务工具族（机主令「MCP 完善行动」）----
+  // 开关开着才注册（AI 只看得见开着的 MCP——关了的工具物理上不存在）；
+  // 工具名/描述/参数 schema 全部来自 mcp-registry.ts 单一源头。
+  for (const app of enabledMcpApps()) {
+    add(app.toolName, app.toolDesc, app.toolParams, app.toolRequired);
+  }
+
   // 服务端 sanitizeTools 上限：网页 22 + 真机 22 + v2.3.0 原生系统级 8 件 + v2.4.2 矩阵扩展 10 件
   // + v2.4.3 媒体/日历 3 件（真机模式另有网页孪生 4 件不注册）= 65，
   // 上限已同步提到 72（api/chat/route.ts sanitizeTools）
-  // + 系统备忘录 2 件（createMemo/readMemos，机主令）= 67 → 上限同步 76
-  // v2.7.0 MCP 应用中心：启用项的 mcp_* 工具追加（最多 19 项 MCP × 每项最多 3 工具）——
-  // 全关时 buildMcpTools 返回空数组，行为与从前完全一致（零回归）
-  const mcpTools = buildMcpTools();
-  return [...tools.slice(0, 76), ...mcpTools].slice(0, 76 + mcpTools.length);
+  // + 系统备忘录 2 件（createMemo/readMemos，机主令）= 67
+  // + v2.7 MCP 工具族 18 件（按开关全开时）= 85 → 上限同步 92
+  return tools.slice(0, 92);
 }
 
 // ---------------- 工具执行器（全部走 web-tools 内部路由函数） ----------------
@@ -1219,13 +1255,13 @@ export async function execWebTool(name: string, args: Record<string, unknown>): 
   // v2.2 需求二.1：当前工具会话上下文（contactId/app）——freezeApp/freezeRealApp
   // 冻结记录带上联系人身份，锁定全屏界面据此动态加载头像 + 【去哄哄 TA】精准跳聊天
   const ctx = getToolSessionContext();
-  // v2.7.0 MCP 工具分发：mcp_* 前缀交 MCP 应用中心执行（外部真实服务/本地知识图谱；
-  // 成功后自动发 App 跳转卡片）。未开启/未知工具返回失败文本给模型自查。
-  if (name.startsWith('mcp_')) {
-    return execMcpTool(name, args, ctx.sessionKey);
-  }
   const cap = TOOL_CAPS[name];
   if (!cap) return `【失败】未知工具「${name}」`;
+  // v2.7 MCP 扩展服务工具：统一走 mcp-client（http 代理/local 知识图谱/card 卡片链路）。
+  // 开关关闭时 mcp-client 里会如实拒绝（防御兜底——正常情况下关闭的工具根本不会注册）。
+  if (cap.mcp) {
+    return withTimeout(execMcpTool(name, args), TOOL_EXEC_TIMEOUT_MS, 'MCP 工具执行超时（120s）');
+  }
   // 真机工具：需「AI 动手范围 = 真机」+ 原生环境就绪（requireDevice 前置；FC 分发到 device-ops 原生通道）
   if (cap.device) {
     if (getAiActionTarget() !== 'device') return DEVICE_TOOL_WEB_ONLY;
@@ -1683,20 +1719,15 @@ export async function execWebTool(name: string, args: Record<string, unknown>): 
     }
     case 'queryWeather':
       return labText(await toolQueryWeather(S(args.city)));
-    case 'openScreen':
-      // v2.7.0 外卖互斥（机主令「打开外卖mcp后AI就不能用网站里的美团和淘宝APP了」）：
-      // 外卖类 MCP 任一开启时，站内美团/淘宝对 AI 停用——点外卖/逛淘宝一律走 MCP 工具；
-      // 全部关闭后恢复站内应用（拦截仅在 AI 工具路径，机主自己点图标不受影响）
-      if (mcpDeliveryBlocksInsiteApps()) {
-        const app = S(args.app).toLowerCase();
-        const blocked =
-          MCP_INSITE_BLOCKED_APPS.has(app) ||
-          [...MCP_INSITE_BLOCKED_APPS].some((id) => app.includes(id));
-        if (blocked) {
-          return '【失败】外卖/下单类 MCP 已开启，站内美团/淘宝已对 AI 停用（互斥）。请改用对应的 MCP 外卖工具（如 mcp_luckin_order 瑞幸下单 / mcp_paotui_errand 美团跑腿 / mcd 麦当劳 / mcp_didi_ride 滴滴叫车）；若对应工具不可用（未配端点/Key），如实告诉机主到 设置 › MCP 应用 配置。';
-        }
+    case 'openScreen': {
+      // v2.7 外卖互斥（机主令第三道闸门）：外卖类 MCP 开启时，AI 打开内置美团/淘宝
+      //（去点餐/下单/购物）也被接管拦截——如实告知改用外卖 MCP；全部关闭则照常打开。
+      const screenTarget = S(args.app);
+      if (nativeDeliveryBlocked() && /^(美团|meituan|淘宝|taobao)$/i.test(screenTarget)) {
+        return `【失败】内置${screenTarget}已由外卖 MCP 接管（外卖类 MCP 开关开着）。点餐/购物请改用外卖 MCP 工具（mcp_luckin/mcp_mcd/mcp_paotui 等，会自动发可点击的下单卡片让机主直达下单）。机主要回到网站内置体验的话，去 设置 › AI 感知与操控 › MCP 应用 把外卖类 MCP 全部关闭即可恢复。`;
       }
-      return labText(await toolOpenScreen(S(args.app)));
+      return labText(await toolOpenScreen(screenTarget));
+    }
     case 'freezeApp':
       return labText(
         await toolFreezeApp(
@@ -1922,7 +1953,7 @@ function looksLikeTaskInstruction(s: string): boolean {
   // 网络状态（是WiFi还是流量/网速怎么样）、链接（机主发链接必进工具轮让 AI 读网页）。
   // 「链接」收窄成动词/指令语气（发链接/打开链接/看看链接），防「我们之间的链接」误命中；
   // 「网络」同样收窄成查询语气（网速/信号怎么样/是WiFi还是…），裸「网络」不单飞。
-  return /发(个|条|给|一)(?!呆|毛|火|疯|麻|懵)|发送|发帖|问问|通知(我|TA|他|她|大家|群|一下|个)|搜索|搜一?下|找一?下|查(一?下|询)|记(个|一|下)|保存|备忘|闹钟|提醒(我|一?下)|(加|设|定|建)(个|一?个)提醒|(加|添加|增设|新建|创建|设|定|建|记|写|排|存)(个|一?个|点|条|些)?(日程|行程|安排|日历|事件)|(日程|行程|日历|事件)(里|上|中|APP|App|app)?(加|添|写|记|排|建|设|定|存)|(记|查|看|读|瞅)(一?下|个)?(我)?的?(日程|行程|日历|安排)|有(什么|啥)(安排|日程|行程)|在(日历|日程表?)(里|上|中|APP|App|app)?(加|添|写|记|排|建|设|定|存|标|注)|播放|放首|放一?首|来首|切歌|换歌|点(个|一)?赞|(看|刷|逛|看看)(一?下|个|逛)?(帖子|论坛)|天气(怎么样|如何|咋样|呢|吗)|(明天|后天|大后天|周末|下周|下个?星期).{0,3}天气|(查|看看?)(一?下)?天气|下雨(吗|么|没有|没)|会(不)?下雨|要下雨|几度|温度(多少|几度|呢|吗)|(查|看看?)(一?下)?温度|打开|开一?下(?!玩笑)|去(备忘录|时钟|天气|论坛|微信|QQ)|在(微信|QQ|论坛)(上|里|中)?(发|问|@|艾特)|冻(结|上|住|一下|一小时|半小时|分钟)|解冻|解锁|解开?(屏幕|手机|应用|App|app)|锁屏|锁个屏|锁定?屏幕|锁(住|上|了|一下|一?下|定|死)?(手机|屏幕|微信|QQ|抖音|快手|B站|哔哩|小红书|微博|淘宝|京东|拼多多|美团|网易云|王者|荣耀|吃鸡|原神|番茄|阅读|闹钟|时钟|备忘录|浏览器|相册|相机|设置|应用|App|app|软件|游戏|它)|(把|将|帮我).{0,8}(锁|冻|停|挂起)|没收|别让(我|俺)(再)?(玩|刷|看|打开)|强(制)?停|挂起|停(掉|了)(.{0,6}(应用|App|app))|切回(聊天|界面|APP|App|来|咱们|我们的聊天)|回到(聊天|界面|APP|App|咱们|我们的聊天)|把我(拉|拽|切|弄)回|拉(我)?回(聊天|来|APP|App)|拽回|音量|调(大|小|高|低)|静音|大点声|小点声|(大|小)声(一?点|些|点儿)|声音(大|小|高|低|响|轻)|声(音|儿)?(再)?(大|小|高|低|响|轻)(一?点|些|点儿)?|响一(点|些|点儿)|(加|开)大(一?下)?声|亮屏|熄屏|截(个|一张)?屏|截(个|一张|一?张)?图|帮我截|屏幕截图|看屏幕|看(一)?看(我|我现在)的?屏幕|看(一)?看我在(玩|看|干|做|用|听)|看(一)?看我现在在|电量(多少|还剩|剩多少|呢|吗|咋样|怎么样)|还剩多少电|还有(多少|几格)电|(查|看看?)(一?下)?电量|后台(清理|耗电|占用|占内存|运行)|(清理?|清一?下|查|看看?)(一?下)?后台|强杀|叫(?:我|俺)[^，。！？!?,.\n]{0,8}(?:起床|起来|起身|出门|上班|上学|打卡)|(?:明早|明晚|明天早|早上|午睡|睡醒|到点|闹钟|叫醒|起床)[^，。！？!?,.\n]{0,10}叫(?:我|俺)|\d{1,2}\s*[点:：时][^，。！？!?,.\n]{0,10}叫(?:我|俺)|(?:微信|QQ|抖音|快手|B站|哔哩|小红书|微博|淘宝|京东|拼多多|美团|网易云|王者|荣耀|吃鸡|原神|番茄|阅读|闹钟|时钟|备忘录|浏览器|相册|相机|设置|应用|App|app|软件|游戏)[，,、 ]{0,3}(?:给我|帮我|替我|快|赶紧|麻烦)?(?:锁|封|冻|没收|停用|封印)|(?:微信|QQ|抖音|快手|B站|哔哩|小红书|微博|淘宝|京东|拼多多|美团|网易云|王者|荣耀|吃鸡|原神|番茄|阅读|闹钟|时钟|备忘录|浏览器|相册|相机|设置|应用|App|app|软件)(?:解锁|解冻|解了)|剪贴板|粘贴板|手电筒|闪光灯|照(个|一)?亮|帮我照|网速|信号(怎么样|咋样|如何|好不好|不好|差|弱)|(查|看看?|测)(一?下)?(网络|信号|网速)|(是|用的?)(WiFi|wifi|流量|5G|5g|4G|4g)还是|浏览器|(打开|看看?|搜|读)(一?下|个|看)?(网页|链接|网址|网站)|发(个|一)?(链接|网址|网页)|链接(发|给|分享)|把(这个|这个)?链接|高亮|点亮/.test(s);
+  return /发(个|条|给|一)(?!呆|毛|火|疯|麻|懵)|发送|发帖|问问|通知(我|TA|他|她|大家|群|一下|个)|搜索|搜一?下|找一?下|查(一?下|询)|记(个|一|下)|保存|备忘|闹钟|提醒(我|一?下)|(加|设|定|建)(个|一?个)提醒|(加|添加|增设|新建|创建|设|定|建|记|写|排|存)(个|一?个|点|条|些)?(日程|行程|安排|日历|事件)|(日程|行程|日历|事件)(里|上|中|APP|App|app)?(加|添|写|记|排|建|设|定|存)|(记|查|看|读|瞅)(一?下|个)?(我)?的?(日程|行程|日历|安排)|有(什么|啥)(安排|日程|行程)|在(日历|日程表?)(里|上|中|APP|App|app)?(加|添|写|记|排|建|设|定|存|标|注)|播放|放首|放一?首|来首|切歌|换歌|点(个|一)?赞|(看|刷|逛|看看)(一?下|个|逛)?(帖子|论坛)|天气(怎么样|如何|咋样|呢|吗)|(明天|后天|大后天|周末|下周|下个?星期).{0,3}天气|(查|看看?)(一?下)?天气|下雨(吗|么|没有|没)|会(不)?下雨|要下雨|几度|温度(多少|几度|呢|吗)|(查|看看?)(一?下)?温度|打开|开一?下(?!玩笑)|去(备忘录|时钟|天气|论坛|微信|QQ)|在(微信|QQ|论坛)(上|里|中)?(发|问|@|艾特)|冻(结|上|住|一下|一小时|半小时|分钟)|解冻|解锁|解开?(屏幕|手机|应用|App|app)|锁屏|锁个屏|锁定?屏幕|锁(住|上|了|一下|一?下|定|死)?(手机|屏幕|微信|QQ|抖音|快手|B站|哔哩|小红书|微博|淘宝|京东|拼多多|美团|网易云|王者|荣耀|吃鸡|原神|番茄|阅读|闹钟|时钟|备忘录|浏览器|相册|相机|设置|应用|App|app|软件|游戏|它)|(把|将|帮我).{0,8}(锁|冻|停|挂起)|没收|别让(我|俺)(再)?(玩|刷|看|打开)|强(制)?停|挂起|停(掉|了)(.{0,6}(应用|App|app))|切回(聊天|界面|APP|App|来|咱们|我们的聊天)|回到(聊天|界面|APP|App|咱们|我们的聊天)|把我(拉|拽|切|弄)回|拉(我)?回(聊天|来|APP|App)|拽回|音量|调(大|小|高|低)|静音|大点声|小点声|(大|小)声(一?点|些|点儿)|声音(大|小|高|低|响|轻)|声(音|儿)?(再)?(大|小|高|低|响|轻)(一?点|些|点儿)?|响一(点|些|点儿)|(加|开)大(一?下)?声|亮屏|熄屏|截(个|一张)?屏|截(个|一张|一?张)?图|帮我截|屏幕截图|看屏幕|看(一)?看(我|我现在)的?屏幕|看(一)?看我在(玩|看|干|做|用|听)|看(一)?看我现在在|电量(多少|还剩|剩多少|呢|吗|咋样|怎么样)|还剩多少电|还有(多少|几格)电|(查|看看?)(一?下)?电量|后台(清理|耗电|占用|占内存|运行)|(清理?|清一?下|查|看看?)(一?下)?后台|强杀|叫(?:我|俺)[^，。！？!?,.\n]{0,8}(?:起床|起来|起身|出门|上班|上学|打卡)|(?:明早|明晚|明天早|早上|午睡|睡醒|到点|闹钟|叫醒|起床)[^，。！？!?,.\n]{0,10}叫(?:我|俺)|\d{1,2}\s*[点:：时][^，。！？!?,.\n]{0,10}叫(?:我|俺)|(?:微信|QQ|抖音|快手|B站|哔哩|小红书|微博|淘宝|京东|拼多多|美团|网易云|王者|荣耀|吃鸡|原神|番茄|阅读|闹钟|时钟|备忘录|浏览器|相册|相机|设置|应用|App|app|软件|游戏)[，,、 ]{0,3}(?:给我|帮我|替我|快|赶紧|麻烦)?(?:锁|封|冻|没收|停用|封印)|(?:微信|QQ|抖音|快手|B站|哔哩|小红书|微博|淘宝|京东|拼多多|美团|网易云|王者|荣耀|吃鸡|原神|番茄|阅读|闹钟|时钟|备忘录|浏览器|相册|相机|设置|应用|App|app|软件)(?:解锁|解冻|解了)|剪贴板|粘贴板|手电筒|闪光灯|照(个|一)?亮|帮我照|网速|信号(怎么样|咋样|如何|好不好|不好|差|弱)|(查|看看?|测)(一?下)?(网络|信号|网速)|(是|用的?)(WiFi|wifi|流量|5G|5g|4G|4g)还是|浏览器|(打开|看看?|搜|读)(一?下|个|看)?(网页|链接|网址|网站)|发(个|一)?(链接|网址|网页)|链接(发|给|分享)|把(这个|这个)?链接|(点|来|买|想喝|要)(一|个|杯)?咖啡|瑞幸|luckin|星巴克|叫(个|一)?(滴滴|车|出租)|打(个|一)?(滴滴|车|车去)|滴滴(打车|出行)|(搜|看|刷|逛|找|翻).{0,4}小红书|小红书(搜|上找|里搜|有什么)|B站(搜|找|看)|(哔哩哔哩|哔站)(搜|找|看)|微信读书(搜|找|有)|12306|火车票|高铁票|动车票|买票|车次|查票|航班(号|动态|查询)?|飞机(几点|什么时候|延误|取消)|接机|送机|飞常准|AI圈|ai圈|新鲜事|热点(新闻|资讯)|最近.{0,4}(新闻|大事)|今日(新闻|热点|大事)|跑腿|帮(我)?(买|送|取).{0,6}(奶茶|咖啡|药|文件|钥匙|东西)|点(个|一份|份)?(外卖|麦当劳|巨无霸|麦辣|汉堡)|(查|看看?)(一?下)?(网盘|百度网盘|知识图谱)|附近(有什么|哪有|的)|周边(有什么|好吃|好玩|推荐)|地图(上|里)?(查|看|找)|高德|导航去|怎么去(最|比较)?(快|方便)|从.{1,12}(到|去).{1,12}(多远|多久|多长时间|怎么走)/.test(s);
 }
 
 /**
@@ -2379,6 +2410,35 @@ const TOOL_ROUND_THINK_AMEND =
   '【工具轮专用修正】本回合你处于工具执行循环：需要动手时，直接输出工具调用（tool call），不要写任何 [思考] 块、不要只描述计划——工具执行结果会自动回传给你，你据此继续下一步直到目标完成。最后向机主汇报时：直接用自然的话说结果（如「我已经在微信上发给Z啦」），严禁在回复里输出任何底层日志格式——(内心独白：…)、(正在操作：…)、【系统提示】、工具名、执行步骤清单都不许出现，那些过程机主会从灵动岛看到，你只说人话。同样严禁把工具调用写成文本：回复文字里绝不许出现 <工具名>…</工具名>、<function_call>、{"name":…} 这类 XML 标签或 JSON 调用形状——工具调用只能走标准 tool_calls 通道，写成文字会直接漏进聊天气泡被机主看到。';
 
 /**
+ * v2.7 MCP 扩展服务教学段（机主令「让 AI 根据人设记忆上下文主动使用 mcp」）。
+ * 每轮发送时现场读取开关（即点即生效）：开关关着的 MCP 不出现在这里——AI 完全不知道
+ * 它存在；开着的按用途列出 + 主动使用铁律（含人设化举例）。
+ * 无任何 MCP 开启时返回空数组（零注入零噪音）。
+ */
+function buildMcpDirectiveLines(): string[] {
+  const on = enabledMcpApps();
+  if (on.length === 0) return [];
+  const listing = on
+    .map((a) => `${a.toolName}（${a.name}——${a.toolDesc.split('。')[0]}）`)
+    .join('\n');
+  const lines = [
+    '[MCP 扩展服务·机主已接入]',
+    `以下是机主已开启的 MCP 扩展服务（Model Context Protocol）。这些工具与手机工具平级，全部真实可用：`,
+    listing,
+    '[MCP 主动使用铁律·人设驱动]',
+    '你要结合你的【人设】、【记忆库】和【当前上下文】主动判断什么时候用 MCP，不要只等机主点名：',
+    '- 举例一：记忆里机主最近常点瑞幸生椰拿铁，且聊天里机主说「好困」/「下午还要开会」——你可以主动调 mcp_luckin 点一杯热拿铁，发卡片说「给你点了，取餐码在卡片里」；',
+    '- 举例二：人设是「操心型」，机主说「下周要去上海」——主动用 mcp_train12306 查车次、用 mcp_amap 看目的地周边，把卡片发给机主；',
+    '- 举例三：机主问的时间/新闻/新版本你不确定（或你的记忆可能过时）——先调 mcp_search 联网搜索再回答，绝不凭旧记忆磘编时间；',
+    '- 举例四：机主说「周末去哪玩」/「帮我找点灵感」——主动用 mcp_xiaohongshu 搜笔记、mcp_aihot 看 AI 圈热点，发卡片给机主点开直达；',
+    '- 需要发卡片的 MCP（外卖/打车/地图/小红书/B站等）调用后会自动把可点击的跳转卡片发进聊天，机主点卡片直达对应 App——你只管把卡片发出去，用自然的话说明卡片里有什么，不用让机主自己去 App 里找。',
+    '外卖互斥（机主定调）：上面的外卖到家类 MCP（瑞幸/麦当劳/美团跑腿）开着时，内置美团/淘宝的点餐/下单通道已被接管关闭——机主要点外卖/买吃的，一律用外卖 MCP 工具发卡片，绝不输出内置美团/淘宝的下单标记。',
+    'MCP 工具回传的结果（真实数据/演示口径/失败原因）必须如实告诉机主——结果里标注「演示口径」的要说清是建议清单，配置官方凭证后升级为真实数据；失败如实报，绝不假装成功。',
+  ];
+  return [...lines, ''];
+}
+
+/**
  * v2.4.52【结果如实·反幻觉 + 真实数据铁律】（机主令：工具回传的真实结果必须原原本
  * 本说进回复；空数据/报错必须如实说没查到；绝不许编造理由；成功回执要人设化不许客服腔）。
  * 注入工具轮 system（wrapSystemWithSoul / wrapSystemChatNative）与智能体任务提示词。
@@ -2423,8 +2483,7 @@ function wrapSystemWithSoul(sysRaw: string, chatNativeMixed = false): string {
     stripped.trim(),
     '',
     ...buildAutonomyDirective(),
-    // v2.7.0 MCP 应用中心：已开启的外部真实服务工具说明 + 外卖互斥铁律（无启用项时零注入）
-    ...(mcpSystemDirective().length > 0 ? ['', ...mcpSystemDirective()] : []),
+    ...buildMcpDirectiveLines(),
     ...(chatNativeMixed ? [...CHAT_NATIVE_MIXED_REMINDER, ''] : []),
     '',
     TOOL_RESULT_HONESTY_RULES,
@@ -2464,11 +2523,12 @@ function wrapSystemChatNative(sysRaw: string): string {
  * v2.3.0 同步新增 8 个原生系统级工具名。
  */
 const MALFORMED_TOOL_TEXT_RE =
-  /^\s*(sendWebMessage|sendImMessage|getImChannelsStatus|postForum|likePost|playMusic|getWebState|saveMemo|setAlarm|queryWeather|openScreen|freezeApp|getWebInstalledApps|getUsageStats|getRecentApps|pullBackToChat|searchWebApp|sendNotification|searchContacts|openChat|getCalendarEvents|addCalendarEvent|getTodoList|addTodo|searchRealApp|freezeRealApp|unfreezeRealApp|lockApp|setVolume|setBrightness|getBrightness|setRingerMode|openRealApp|tapScreen|swipeScreen|inputText|pressKey|lookScreen|takeScreenshot|sendScreenshot|switchToChat|getForegroundApp|getRecentSMS|getBatteryStatus|getVolume|getRecentNotifications|setRealAlarm|startCountdown|createCalendarEvent|makePhoneCall|sendSMS|searchRealContact|toggleFlashlight|getRealLocation|getStepCount|getCurrentActivity|getSleepData|listFiles|readFileContent|saveTextToFile|downloadFile|openApp|getNowPlaying|controlRealMusic|getRealCalendarEvents|createMemo|readMemos|uiObserve|uiClick|uiType|uiScroll)\s*[:：`(（]?\s*\S/m;
+  /^\s*(sendWebMessage|sendImMessage|getImChannelsStatus|postForum|likePost|playMusic|getWebState|saveMemo|setAlarm|queryWeather|openScreen|freezeApp|getWebInstalledApps|getUsageStats|getRecentApps|pullBackToChat|searchWebApp|sendNotification|searchContacts|openChat|getCalendarEvents|addCalendarEvent|getTodoList|addTodo|searchRealApp|freezeRealApp|unfreezeRealApp|lockApp|setVolume|setBrightness|getBrightness|setRingerMode|openRealApp|tapScreen|swipeScreen|inputText|pressKey|lookScreen|takeScreenshot|sendScreenshot|switchToChat|getForegroundApp|getRecentSMS|getBatteryStatus|getVolume|getRecentNotifications|setRealAlarm|startCountdown|createCalendarEvent|makePhoneCall|sendSMS|searchRealContact|toggleFlashlight|getRealLocation|getStepCount|getCurrentActivity|getSleepData|listFiles|readFileContent|saveTextToFile|downloadFile|openApp|getNowPlaying|controlRealMusic|getRealCalendarEvents|createMemo|readMemos|uiObserve|uiClick|uiType|uiScroll|mcp_[a-z0-9_]+)\s*[:：`(（]?\s*\S/m;
 
-/** 工具名全集（cleanToolLogs 裸调用行剥除用）——裸 JSON 提取版在 ./json-tool-calls（v2.3.0 与 TOOL_CAPS 全量同步 52 个） */
+/** 工具名全集（cleanToolLogs 裸调用行剥除用）——裸 JSON 提取版在 ./json-tool-calls（v2.3.0 与 TOOL_CAPS 全量同步 52 个）
+ *  v2.7：尾部追加 mcp_[a-z0-9_]+ 泛通配（MCP 工具族——裸调用行剥除/净化同步覆盖） */
 const TOOL_NAME_RE_SRC =
-  'sendWebMessage|sendImMessage|getImChannelsStatus|postForum|likePost|playMusic|getWebState|saveMemo|setAlarm|queryWeather|openScreen|freezeApp|getWebInstalledApps|getUsageStats|getRecentApps|pullBackToChat|searchWebApp|sendNotification|searchContacts|openChat|getCalendarEvents|addCalendarEvent|getTodoList|addTodo|searchRealApp|freezeRealApp|unfreezeRealApp|lockApp|setVolume|openRealApp|tapScreen|swipeScreen|inputText|pressKey|lookScreen|takeScreenshot|sendScreenshot|switchToChat|getForegroundApp|getBatteryStatus|getVolume|getRecentSMS|getRecentNotifications|setBrightness|getBrightness|setRingerMode|setRealAlarm|startCountdown|createCalendarEvent|makePhoneCall|sendSMS|searchRealContact|toggleFlashlight|getRealLocation|getStepCount|getCurrentActivity|getSleepData|listFiles|readFileContent|saveTextToFile|downloadFile|getNowPlaying|controlRealMusic|getRealCalendarEvents|createMemo|readMemos';
+  'sendWebMessage|sendImMessage|getImChannelsStatus|postForum|likePost|playMusic|getWebState|saveMemo|setAlarm|queryWeather|openScreen|freezeApp|getWebInstalledApps|getUsageStats|getRecentApps|pullBackToChat|searchWebApp|sendNotification|searchContacts|openChat|getCalendarEvents|addCalendarEvent|getTodoList|addTodo|searchRealApp|freezeRealApp|unfreezeRealApp|lockApp|setVolume|openRealApp|tapScreen|swipeScreen|inputText|pressKey|lookScreen|takeScreenshot|sendScreenshot|switchToChat|getForegroundApp|getBatteryStatus|getVolume|getRecentSMS|getRecentNotifications|setBrightness|getBrightness|setRingerMode|setRealAlarm|startCountdown|createCalendarEvent|makePhoneCall|sendSMS|searchRealContact|toggleFlashlight|getRealLocation|getStepCount|getCurrentActivity|getSleepData|listFiles|readFileContent|saveTextToFile|downloadFile|getNowPlaying|controlRealMusic|getRealCalendarEvents|createMemo|readMemos|mcp_[a-z0-9_]+';
 
 /** v2.4.47 参数包裹键（execWebTool 入口单键解包用；与 json-tool-calls ARGS_KEYS 同口径） */
 const ARGS_UNWRAP_KEYS = ['parameters', 'input', 'arguments'] as const;

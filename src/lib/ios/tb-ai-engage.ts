@@ -25,6 +25,8 @@
  * - 全部动作写事件记忆（memAddEventFragment），代付/订单互相关联（订单挂 proxy 快照）。
  */
 import { kvGet, kvSet } from './idb-kv';
+// v2.7 外卖互斥（机主令：外卖类 MCP 开启 → 内置淘宝 AI 下单/代付通道接管关闭）
+import { nativeDeliveryBlocked, buildDeliveryTakeoverNotice } from './mcp-state';
 import { getContact, ownerProfileFor, listContacts } from './contacts-store';
 import { avatarFor, isFriendIn, type ContactRecord } from '../contacts';
 import { buildPersonaSystemPrompt } from './persona';
@@ -562,6 +564,11 @@ export function buildTbEngageCtx(
   recentTexts: (string | undefined | null)[],
 ): TbEngageCtx {
   const empty: TbEngageCtx = { block: '', rules: [] };
+  // v2.7 外卖互斥（机主令）：外卖类 MCP 任一开启 → 内置淘宝的订单动态/目录/代买教学
+  // 全部不注入，换注入「已由 MCP 接管」说明；全部关闭 → 恢复注入（与美团同款闸门）。
+  if (nativeDeliveryBlocked()) {
+    return { block: buildDeliveryTakeoverNotice(), rules: [] };
+  }
   let session: ReturnType<typeof tbGetSession> = null;
   try {
     session = tbGetSession();
@@ -1002,6 +1009,11 @@ export function applyTbEngageAction(
   peer: ContactRecord,
   opts: { app: TbEngageApp; meName?: string; recentTexts?: (string | undefined | null)[] },
 ): TbEngageExecResult {
+  // v2.7 外卖互斥执行硬拦：就算模型旧上下文里残留标记输出，也绝不执行内置淘宝动作
+  //（代买/代付/取件/买票），如实返回接管提示（与美团同款兑底闸门）。
+  if (nativeDeliveryBlocked()) {
+    return { msgs: [], sys: '（内置淘宝已由外卖 MCP 接管：本条 [淘宝标记] 未执行。请改用外卖 MCP 工具（mcp_paotui 等，会发出可点击的下单卡片））' };
+  }
   const now = Date.now();
   const kind = action.kind;
   const meName = opts.meName?.trim() || ownerNameSync() || '机主';

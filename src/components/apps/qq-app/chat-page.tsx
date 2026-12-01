@@ -26,6 +26,8 @@ import { MtPayBubble, MtProxyDetailPage } from '../mt-proxy-detail';
 import { MT_PROXY_CARD_EVENT } from '@/lib/ios/mt-proxy-pay';
 // 美团×AI 联动：QQ 私聊与微信同构接入（规则注入+动作执行），历史里的代付/分享/代点卡片序列化为 AI 可读文本
 import { applyMtEngageAction, buildMtEngageCtx, isMtEngageActionKind, mtDraftHistoryLine, mtOrderShareHistoryLine, mtProxyHistoryLine, stripMtEchoText } from '@/lib/ios/mt-ai-engage';
+// v2.7 MCP 跳转卡片（机主令「需要发卡片的 MCP 都要发卡片」）：AI 调 mcp_* 工具自动推入会话
+import { McpAppCardBubble } from '../mcp-card-bubble';
 import { MtDraftBubble } from '../mt-draft-card';
 import { MT_SHARE_CARD_EVENT } from '@/lib/ios/mt-order-share';
 import { MtShareBubble } from '../mt-share-card';
@@ -2424,7 +2426,7 @@ export function ChatPage({
           m.kind !== 'tool_status' &&
           // 拍一拍系统行（Task 30）也进历史：AI 要知道被拍/拍过谁与文案（按双方名字序列化，无主语歧义）；
           // v1.3 Shizuku：手机操作结果行（sys.op）同样进历史——AI 下一轮知道自己刚才动手的结果
-          (!m.recalled && ((m.content || m.kind === 'image' || m.kind === 'textcard' || m.kind === 'voice' || m.kind === 'sticker' || m.kind === 'redpacket' || m.kind === 'transfer' || m.kind === 'family' || m.kind === 'groupcard' || m.kind === 'relcard' || m.kind === 'pactcard' || m.kind === 'examcard' || m.kind === 'lettercard' || m.kind === 'call' || m.kind === 'location' || m.kind === 'song' || (m.kind === 'sys' && (m.sys?.pat || m.sys?.op))) && !m.content.startsWith('〔') && !m.content.startsWith('（AI')))
+          (!m.recalled && ((m.content || m.kind === 'image' || m.kind === 'textcard' || m.kind === 'voice' || m.kind === 'sticker' || m.kind === 'redpacket' || m.kind === 'transfer' || m.kind === 'family' || m.kind === 'groupcard' || m.kind === 'relcard' || m.kind === 'pactcard' || m.kind === 'examcard' || m.kind === 'lettercard' || m.kind === 'call' || m.kind === 'location' || m.kind === 'song' || m.kind === 'mcpapp' || (m.kind === 'sys' && (m.sys?.pat || m.sys?.op))) && !m.content.startsWith('〔') && !m.content.startsWith('（AI')))
       )
       .slice(-historyLimitFor(getContextMode(sessionKey)))
       .map((m) => {
@@ -2524,6 +2526,9 @@ export function ChatPage({
                               ? tbShareHistoryLine(m.tbshare.sid)
                               : m.kind === 'forumshare' && m.forumshare
                                 ? forumShareHistoryLine(m.forumshare.pid, peer.id)
+                                : m.kind === 'mcpapp' && m.mcpapp
+                                ? // v2.7：MCP 跳转卡片序列化（AI 看懂自己发过什么卡片，后续能跟进）
+                                  `[MCP·${m.mcpapp.appName}]（${m.mcpapp.title}${m.mcpapp.badge ? `，状态：${m.mcpapp.badge}` : ''}${m.mcpapp.desc ? `，内容：${m.mcpapp.desc.slice(0, 150)}` : ''}。机主可以点卡片直达对应 App）`
                                 : m.kind === 'tbdraft' && m.tbdraft
                                 ? tbDraftHistoryLine(m.tbdraft.did)
                                 : m.kind === 'relcard' && m.relcard
@@ -4985,6 +4990,12 @@ export function ChatPage({
                   /* X论坛帖子分享卡片（用户分享给 AI / AI 反向分享给机主；点击卡片进论坛帖子页） */
                   <div {...bubblePress}>
                     <ForumShareBubble pid={m.forumshare.pid} side={m.role === 'me' ? 'right' : 'left'} />
+                  </div>
+                ) : m.kind === 'mcpapp' && m.mcpapp ? (
+                  /* v2.7 MCP 跳转卡片（AI 的 mcp_* 工具发出）：品牌色图标+标题+明细+跳转按钮，
+                     点卡片直达对应 App（真机深链）/网页版（分屏浏览器） */
+                  <div {...bubblePress}>
+                    <McpAppCardBubble data={m.mcpapp} side={m.role === 'me' ? 'right' : 'left'} />
                   </div>
                 ) : m.kind === 'tbdraft' && m.tbdraft ? (
                   /* 淘宝 AI 代买草稿卡（AI [帮你买] 生成；机主确认后 AI 立即付款下单） */

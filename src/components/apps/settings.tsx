@@ -28,8 +28,8 @@ import { VoicePage } from './settings/voice';
 import { FontPage } from './settings/fonts';
 import { PromptEntriesPage } from './settings/prompts';
 import { ClawBoxPage } from './settings/cloud';
-// v2.7.0 MCP 应用中心（机主令「主页面添加一个 MCP 应用」）：设置主页新分组入口 → 专页
-import { McpAppsPage } from './settings/mcp-apps';
+// v2.7 MCP 应用管理页（机主令「MCP 完善行动」）：每个 MCP 一个开关 + 互斥状态 + 可用性探测
+import { McpAppsPage } from './settings/mcp';
 
 // 桶导出：各域子模块的具名导出（组件/类型/常量）统一从本入口对外再导出
 export * from './settings/shared';
@@ -51,7 +51,7 @@ export * from './settings/fonts';
 export * from './settings/prompts';
 export * from './settings/cloud';
 export * from './settings/clawbot-doc';
-export * from './settings/mcp-apps';
+export * from './settings/mcp';
 
 // ---------------- 根组件 ----------------
 
@@ -93,7 +93,7 @@ export default function SettingsApp() {
   // 消费清空放到挂载后的 effect 里——渲染期间写 store 会触发「渲染中更新其它组件」告警。
   const [page, setPage] = useState<Page>(() => {
     const pending = useUI.getState().pendingSettingsPage;
-    if (pending && ['root', 'account', 'profile', 'theme', 'notification', 'wallpaper', 'font', 'api', 'vision', 'imggen', 'voice', 'about', 'lock', 'prompts', 'autonomy', 'voiceagent', 'appupdate', 'cloud', 'userdoc', 'mcpapps'].includes(pending)) {
+    if (pending && ['root', 'account', 'profile', 'theme', 'notification', 'wallpaper', 'font', 'api', 'vision', 'imggen', 'voice', 'about', 'lock', 'prompts', 'autonomy', 'voiceagent', 'appupdate', 'cloud', 'userdoc', 'mcp'].includes(pending)) {
       return pending as Page;
     }
     return 'root';
@@ -121,9 +121,6 @@ export default function SettingsApp() {
             「文档」tab（ClawBoxPage 内部管理 tab 状态），userdoc 独立路由已删（'userdoc' 联合
             成员保留兼容 pendingSettingsPage 白名单，无写入方） */}
         {page === 'cloud' && <ClawBoxPage onBack={() => setPage('root')} />}
-        {/* v2.7.0 MCP 应用中心：每项 MCP 一个开关（关=AI 不可用；开=AI 当真工具用）；
-            外卖类开启后 AI 停用站内美团/淘宝（互斥）；调用成功自动发 App 跳转卡片 */}
-        {page === 'mcpapps' && <McpAppsPage onBack={() => setPage('root')} />}
         {page === 'vision' && <VisionPage onBack={() => setPage('root')} />}
         {page === 'imggen' && <ImageGenPage onBack={() => setPage('root')} />}
         {page === 'voice' && <VoicePage onBack={() => setPage('root')} />}
@@ -132,6 +129,7 @@ export default function SettingsApp() {
         {page === 'prompts' && <PromptEntriesPage onBack={() => setPage('root')} />}
         {page === 'about' && <AboutPage onBack={() => setPage('root')} />}
         {page === 'autonomy' && <PermissionHubPage onBack={() => setPage('root')} />}
+        {page === 'mcp' && <McpAppsPage onBack={() => setPage('root')} />}
         {page === 'voiceagent' && <AgentVoicePage onBack={() => setPage('root')} />}
         {page === 'appupdate' && <AppUpdatePage onBack={() => setPage('root')} />}
         {page === 'pwa' && <PwaInstallPage onBack={() => setPage('root')} />}

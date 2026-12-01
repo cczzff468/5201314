@@ -41,6 +41,7 @@ import {
   X,
   ShieldCheck,
   Sparkles,
+  Unplug,
 } from 'lucide-react';
 
 import { useUI } from '@/lib/ios/store';
@@ -69,6 +70,9 @@ import { ownerRealName } from '@/lib/ios/contacts-store';
 // v1.3 AI 动手（真机自主权）+ APP 更新：设置页新入口；v1.9.36 重命名为「权限给予」；
 // v1.9.38 AI 动手能力恒开（开关全部下线）：这里只保留动手范围的读写
 import { getAiActionTarget } from '@/lib/ios/device-autonomy';
+// v2.7 MCP 应用入口（机主令「MCP 完善行动」）：主列表显示开启数徽标
+import { MCP_APPS } from '@/lib/ios/mcp-registry';
+import { allMcpStates } from '@/lib/ios/mcp-state';
 
 // C1 语音唤起智能体（v1.9.3 独立设置页：唤醒名 / 悬浮球 / 连续监听）
 import {
@@ -100,10 +104,6 @@ import {
   MainRow,
   useOwnerAvatar,
 } from './shared';
-
-// v2.7.0 MCP 应用中心（机主令「在主页面添加一个 mcp 应用」）：入口行右侧显示已开启数
-import { MCP_APPS, useMcpApps } from '@/lib/ios/mcp-apps';
-import { Puzzle } from 'lucide-react';
 
 
 /** 主列表"显示与亮度"右侧的主题短名 */
@@ -238,24 +238,21 @@ export function RootPage({ onOpen }: { onOpen: (page: Page) => void }) {
    *  头像资料卡、无线控制演示组等非导航区块整组隐藏；全组无命中时连卡片带分组标题一起隐藏 */
   const q = search.trim().toLowerCase();
   const match = (label: string): boolean => !q || label.toLowerCase().includes(q);
+  // v2.7 MCP 开启数（主列表徽标；纯客户端读取，设置 App 挂载即用户交互后）
+  const mcpOnCount = allMcpStates().filter((s) => s.on).length;
   const showProfileCard = match('账号管理');
   const showLock = match('锁屏与密码');
   const showAiService =
     match('API 配置') || match('识图模型') || match('图像生成') || match('语音 API');
   const showDisplay = match('显示与亮度') || match('壁纸') || match('通知') || match('字体');
   const showAssist = match('默认预设（内置）');
-  const showAiCtrl = match('权限给予') || match('语音助手');
+  const showAiCtrl = match('权限给予') || match('语音助手') || match('MCP 应用');
   const showCloud = match('云端助手') || match('消息通道') || match('ClawBot');
-  // v2.7.0 MCP 应用分组（搜索命中：MCP/外部服务/高德/瑞幸/滴滴/知识图谱…）
-  const showMcp = match('MCP 应用') || match('外部服务') || match('知识图谱') || match('高德') || match('瑞幸') || match('滴滴');
-  const mcpStates = useMcpApps((s) => s.states);
-  const mcpEnabledCount = MCP_APPS.filter((a) => mcpStates[a.id]?.enabled).length;
-  const mcpDeliveryOn = ['luckin', 'paotui', 'mcd', 'didi'].some((id) => mcpStates[id]?.enabled);
   const showIconsCard = match('APP 更新') || match('添加到主屏幕');
   const showAbout = match('关于本机');
   const anyResult =
     showProfileCard || showLock || showAiService || showDisplay || showAssist ||
-    showAiCtrl || showCloud || showMcp || showIconsCard || showAbout;
+    showAiCtrl || showCloud || showIconsCard || showAbout;
 
   return (
     <>
@@ -580,6 +577,24 @@ export function RootPage({ onOpen }: { onOpen: (page: Page) => void }) {
         <>
         <div className="mb-2 mt-6 px-8 text-[13px] text-zinc-500">AI 感知与操控</div>
         <div className="mx-4 divide-y divide-black/[0.05] overflow-hidden rounded-[24px] bg-white/[0.66] shadow-[0_2px_8px_rgba(24,24,27,0.03),0_14px_44px_rgba(24,24,27,0.07),inset_0_1px_0_rgba(255,255,255,0.55)] ring-1 ring-white/40 backdrop-blur-2xl">
+          {match('MCP 应用') && (
+          <button
+            type="button"
+            data-testid="settings-mcp-entry"
+            onClick={() => onOpen('mcp')}
+            className="flex min-h-[52px] w-full items-center gap-3 px-4 py-2 text-left transition-colors active:bg-black/[0.05]"
+          >
+            <RowIcon icon={Unplug} tone={TONE_PURPLE} />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-[16px]">MCP 应用</span>
+              <span className="mt-0.5 block truncate text-[12px] text-zinc-500">高德/瑞幸/滴滴/小红书/B站…第三方服务 · 每个带开关</span>
+            </span>
+            <span className="max-w-[50%] shrink-0 truncate text-[15px] text-zinc-500">
+              {mcpOnCount}/{MCP_APPS.length} 已开启
+            </span>
+            <ChevronRight className="h-5 w-5 shrink-0 text-zinc-500/60" />
+          </button>
+          )}
           {match('权限给予') && (
           <button
             type="button"
@@ -643,34 +658,6 @@ export function RootPage({ onOpen }: { onOpen: (page: Page) => void }) {
             <ChevronRight className="h-5 w-5 shrink-0 text-zinc-500/60" />
           </button>
           )}
-        </div>
-        </>
-        )}
-
-        {/* v2.7.0 MCP 应用中心（机主令「在主页面添加一个 mcp 应用，使用开关」）：
-            高德/瑞幸/滴滴/知识图谱/小红书/B站等外部真实服务一页全管——每项一个开关，
-            关闭 AI 就不能用；外卖类开启后站内美团/淘宝对 AI 停用（互斥）；
-            调用成功自动发 App 跳转卡片。排在云端（ClawBot）之下、悬浮工具之上 */}
-        {showMcp && (
-        <>
-        <div className="mb-2 mt-6 px-8 text-[13px] text-zinc-500">MCP 应用</div>
-        <div className="mx-4 divide-y divide-black/[0.05] overflow-hidden rounded-[24px] bg-white/[0.66] shadow-[0_2px_8px_rgba(24,24,27,0.03),0_14px_44px_rgba(24,24,27,0.07),inset_0_1px_0_rgba(255,255,255,0.55)] ring-1 ring-white/40 backdrop-blur-2xl">
-          <button
-            type="button"
-            data-testid="settings-mcp-entry"
-            onClick={() => onOpen('mcpapps')}
-            className="flex min-h-[52px] w-full items-center gap-3 px-4 py-2 text-left transition-colors active:bg-black/[0.05]"
-          >
-            <RowIcon icon={Puzzle} tone={TONE_BLUE} />
-            <span className="min-w-0 flex-1">
-              <span className="block truncate text-[16px]">MCP 应用</span>
-              <span className="mt-0.5 block truncate text-[12px] text-zinc-500">
-                外部真实服务 · {mcpDeliveryOn ? '外卖互斥生效中 · 站内美团/淘宝已停用' : '外卖/地图/搜索/内容 · 调用发跳转卡片'}
-              </span>
-            </span>
-            <span className="shrink-0 text-[13px] text-zinc-500">{mcpEnabledCount}/{MCP_APPS.length} 已开启</span>
-            <ChevronRight className="h-5 w-5 shrink-0 text-zinc-500/60" />
-          </button>
         </div>
         </>
         )}
