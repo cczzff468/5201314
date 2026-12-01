@@ -5242,7 +5242,9 @@ export function ChatPage({
                       {bvis.tail === 'retro' && (
                         <span
                           aria-hidden="true"
-                          className={`absolute top-[20px] ${mine ? '-right-[6px]' : '-left-[6px]'} h-[18px] w-[14px] ${
+                          /* v2.5.11 机主令「尾巴位于气泡底部、与最后一行文字齐平」：古早弯钩尾巴
+                             同样改为 bottom:0 贴底定位——与七彩 im 尾巴同几何 */
+                          className={`absolute bottom-0 ${mine ? '-right-[6px]' : '-left-[6px]'} h-[18px] w-[14px] ${
                             bvis.tailColor ? '' : mine ? 'rt-beak-mine' : 'rt-beak-theirs'
                           }`}
                           style={{
@@ -5457,11 +5459,11 @@ export function ChatPage({
                   />
                 )}
                 {tvis.tail === 'retro' && (
-                  /* 古早弯钩尾巴（v2.4.43 起 top:20px 头像中心对齐）：
-                     颜色走 .rt-beak-theirs 类（深色自适应；自定义色时 tailColor 平色） */
+                  /* 古早弯钩尾巴（v2.5.11 机主令：与七彩 im 尾巴同款 bottom:0 贴底、
+                     与最后一行文字齐平）：颜色走 .rt-beak-theirs 类（深色自适应；自定义色时 tailColor 平色） */
                   <span
                     aria-hidden="true"
-                    className={`absolute top-[20px] -left-[6px] h-[18px] w-[14px] ${tvis.tailColor ? '' : 'rt-beak-theirs'}`}
+                    className={`absolute -left-[6px] bottom-0 h-[18px] w-[14px] ${tvis.tailColor ? '' : 'rt-beak-theirs'}`}
                     style={{ clipPath: TAIL_CLIP_LEFT, ...(tvis.tailColor ? { background: tvis.tailColor } : {}) }}
                   />
                 )}

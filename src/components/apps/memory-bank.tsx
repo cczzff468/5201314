@@ -61,6 +61,7 @@ import { DefaultAvatar } from './default-avatar';
 import WheelDatePicker from './wheel-date-picker';
 import { LocalToast, useLocalToast } from './page-toast';
 import MemStarfield from './mem-starfield';
+import MemStarMap from './mem-star-map';
 import { listContacts, ownerRealNameFor } from '@/lib/ios/contacts-store';
 import { isPersonGoneEverywhere } from '@/lib/ios/friend-state';
 import { getGroup } from '@/lib/ios/groups';
@@ -273,6 +274,11 @@ export default function MemoryBankApp() {
   const apiConfig = useSettings((s) => s.apiConfig);
   const starry = memTheme === 'starry';
 
+  // v2.5.11 星空模式彻底星辰化：切到星空 → 星图接管全屏（详情页/卡片列表全部退场）
+  useEffect(() => {
+    if (starry) setActiveId(null);
+  }, [starry]);
+
   // 每日自动归纳（v2.5.10）：打开记忆面板时惰性触发——新的一天后台静默跑一次
   //（把当天的聊天补提为记忆条目 + 达阈值凝结核心/长期）；当天已跑则零开销直通
   useEffect(() => {
@@ -353,7 +359,7 @@ export default function MemoryBankApp() {
       {/* 星空版背景（v2.5.10）：星空画布铺在最底层（星星闪烁 + 星云漂移 + 偶发流星），
           内容层（relative 页根）叠在其上 */}
       {starry && <MemStarfield />}
-      {active ? (
+      {active && !starry ? (
         <MemoryDetail
           contact={active}
           ownerName={ownerName}
@@ -380,6 +386,14 @@ export default function MemoryBankApp() {
               <MemThemeToggle value={memTheme} onChange={setMemTheme} />
             </div>
           </header>
+          {starry ? (
+            /* v2.5.11 星空模式彻底星辰化（机主令）：卡片列表 + 统计数字全部删掉——
+               整屏变成自由星图（每条记忆 = 一颗星：绝对定位、点击弹毛玻璃卡、
+               底部类别胶囊只亮对应类别）；搜索改为星星亮暗联动（组件内自带搜索胶囊） */
+            <div className="absolute inset-0 top-[98px]">
+              <MemStarMap contacts={contacts} loaded={loaded} showToast={showToast} />
+            </div>
+          ) : (
           <div className="h-full overflow-y-auto overscroll-contain px-4 pb-8 pt-[112px]">
             {/* 圆角搜索条 */}
             <div className="relative">
@@ -476,6 +490,7 @@ export default function MemoryBankApp() {
               </p>
             )}
           </div>
+          )}
         </div>
       )}
       <LocalToast msg={toast} />

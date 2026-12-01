@@ -14,7 +14,7 @@ import { useMusic, mediaProxyUrl } from '@/lib/ios/music-store';
 // v1.3 Shizuku 自主权：[手机操作:命令] 标记的执行器 + 按开关动态注入的教学规则（设置 APP → AI 动手）
 // 第十六轮：AI 动态状态（情绪+作息）注入 + 送礼物情绪事件
 // v33【AI 真人社交】：X论坛近况感知块（TA 发的帖/我发的帖/评论互动 → 私聊能自然提起）
-import { fmtMsgTime, readTextOf, type ChatDisplayConfig } from '@/lib/ios/chat-display';
+import { fmtMsgTime, type ChatDisplayConfig } from '@/lib/ios/chat-display';
 import { StackFitText } from '../shrink-text';
 // 多账号 v2（Task 40-2a）：per-app 账号 API——accLs 键作用域调用时现算；switchAccountFor 切换只写标记+派发事件（不刷新网页）
 // 第三十四轮：添加账号弹层（AccountAddSheet）删除——「添加账号」改为直接用账号密码登录（LoginScreen）
@@ -86,28 +86,19 @@ export const wxMetaText = 'text-[10px] leading-[1.35] text-black/40 dark:text-wh
 export const wxMetaReadCls = 'text-black/35 dark:text-white/40';
 export const wxMetaUnreadCls = 'text-black/60 dark:text-white/75';
 
-/** 显示设置 › 已读未读 + 时间：头像下方上下两行（已读未读在上、时间在下）。
+/** 显示设置 › 时间：头像下方（v2.5.11 机主令「微信QQ所有气泡下面的已读显示删除」：已读回执整体下线，只剩时间）。
  *  用户指定：文字超宽时字号自动变小、不向屏幕内侧延伸；对齐沿袭原锚定边（我的右对齐、TA 的左对齐）。
  *  长日期模板（yyyy/MM/dd HH:mm 等）缩到下限仍放不下时改用 StackFitText——
  *  按空格/自然断点拆行堆叠（日期一行、时间一行），每行独立缩字，绝不裁字「显示不全」 */
 export function WxMetaUnderAvatar({ m, cfg }: { m: WxMsg; cfg: ChatDisplayConfig }) {
-  const showRead = cfg.readEnabled && cfg.readPosition === 'avatar' && wxMetaOk(m);
   const showTime = cfg.timeEnabled && cfg.timePosition === 'avatar' && wxMetaOk(m);
-  if (!showRead && !showTime) return null;
+  if (!showTime) return null;
   return (
     <span
       className={`mt-[3px] flex flex-col gap-y-[1px] leading-none self-stretch ${
         m.role === 'me' ? 'text-right' : 'text-left'
       }`}
     >
-      {showRead && (
-        <StackFitText
-          testId={`wx-read-${m.id}`}
-          className={`block w-full ${wxMetaText} ${m.unread ? wxMetaUnreadCls : wxMetaReadCls}`}
-        >
-          {readTextOf(cfg, m.unread === true)}
-        </StackFitText>
-      )}
       {showTime && (
         <StackFitText testId={`wx-time-${m.id}`} className={`block w-full ${wxMetaText}`}>
           {fmtMsgTime(m.time, cfg.timeFormat)}
@@ -117,28 +108,19 @@ export function WxMetaUnderAvatar({ m, cfg }: { m: WxMsg; cfg: ChatDisplayConfig
   );
 }
 
-/** 显示设置 › 已读未读 + 时间：气泡下方上下两行——靠气泡末尾（远离头像的一侧：我的=左下、TA的=右下，
- *  原生样式）；同显时上下堆叠（用户指定：已读未读在上、时间在下）。
+/** 显示设置 › 时间：气泡下方（v2.5.11 机主令：已读回执整体下线，只剩时间）。
+ *  靠气泡末尾（远离头像的一侧：我的=左下、TA的=右下，原生样式）。
  *  子项 nowrap：日期模板（yyyy/MM/dd HH:mm）等长格式也不内部折行。
  *  仅挂在文本气泡列（最常见消息形态） */
 export function WxMetaUnderBubble({ m, cfg }: { m: WxMsg; cfg: ChatDisplayConfig }) {
-  const showRead = cfg.readEnabled && cfg.readPosition === 'bubble' && wxMetaOk(m);
   const showTime = cfg.timeEnabled && cfg.timePosition === 'bubble' && wxMetaOk(m);
-  if (!showRead && !showTime) return null;
+  if (!showTime) return null;
   return (
     <span
       className={`mt-[3px] flex flex-col self-stretch gap-y-[1px] leading-none ${
         m.role === 'me' ? 'items-start' : 'items-end'
       }`}
     >
-      {showRead && (
-        <span
-          data-testid={`wx-read-${m.id}`}
-          className={`whitespace-nowrap ${wxMetaText} ${m.unread ? wxMetaUnreadCls : wxMetaReadCls}`}
-        >
-          {readTextOf(cfg, m.unread === true)}
-        </span>
-      )}
       {showTime && (
         <span data-testid={`wx-time-${m.id}`} className={`whitespace-nowrap ${wxMetaText}`}>
           {fmtMsgTime(m.time, cfg.timeFormat)}

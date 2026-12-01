@@ -20,7 +20,6 @@ import {
   chatDisplaySummary,
   fmtMsgTime,
   patchChatDisplay,
-  readTextOf,
   resetChatDisplay,
   useChatDisplay,
   type AvatarShape,
@@ -47,8 +46,6 @@ const TIME_PRESETS: readonly string[] = [
 ];
 
 /** 元信息文字双色阶：已读浅灰 / 未读深灰（本轮用户指定：未读不用品牌色） */
-const READ_CLS = 'text-black/35 dark:text-white/40';
-const UNREAD_CLS = 'text-black/60 dark:text-white/75';
 
 /** 紧凑分段选择器（浅底胶囊容器 + 白色活动块） */
 function MiniSegmented<T extends string>({
@@ -170,63 +167,46 @@ function PreviewRow({
   cfg,
   side,
   text,
-  read,
   time,
 }: {
   app: ChatDisplayAppId;
   cfg: ChatDisplayConfig;
   side: 'mine' | 'theirs';
   text: string;
-  read: boolean;
   time: string;
 }) {
-  const showRead = cfg.readEnabled;
+  /* v2.5.11 机主令「微信QQ所有气泡下面的已读显示删除」：已读回执整体下线，预览只剩时间 */
   const showTime = cfg.timeEnabled;
   /* 头像下元信息：与真实聊天同构——列宽内堆叠缩字（长模板拆行不裁字）、我的右对齐 / TA 左对齐 */
-  const avatarMeta =
-    showRead || showTime ? (
-      <span
-        className={`mt-[2px] flex w-full flex-col gap-y-[1px] leading-none ${
-          side === 'mine' ? 'text-right' : 'text-left'
-        }`}
-      >
-        {showRead && cfg.readPosition === 'avatar' && (
-          <StackFitText
-            min={5}
-            className={`block w-full text-[8.5px] leading-[1.3] ${read ? READ_CLS : UNREAD_CLS}`}
-          >
-            {readTextOf(cfg, read)}
-          </StackFitText>
-        )}
-        {showTime && cfg.timePosition === 'avatar' && (
-          <StackFitText
-            min={5}
-            className="block w-full text-[8.5px] leading-[1.3] text-black/40 dark:text-white/40"
-          >
-            {time}
-          </StackFitText>
-        )}
-      </span>
-    ) : null;
-  const bubbleMeta =
-    showRead || showTime ? (
-      <span
-        className={`mt-[2px] flex flex-col self-stretch gap-y-[1px] leading-none ${
-          side === 'mine' ? 'items-start' : 'items-end'
-        }`}
-      >
-        {showRead && cfg.readPosition === 'bubble' && (
-          <span className={`whitespace-nowrap text-[9px] leading-[1.3] ${read ? READ_CLS : UNREAD_CLS}`}>
-            {readTextOf(cfg, read)}
-          </span>
-        )}
-        {showTime && cfg.timePosition === 'bubble' && (
-          <span className="whitespace-nowrap text-[9px] leading-[1.3] text-black/40 dark:text-white/40">
-            {time}
-          </span>
-        )}
-      </span>
-    ) : null;
+  const avatarMeta = showTime ? (
+    <span
+      className={`mt-[2px] flex w-full flex-col gap-y-[1px] leading-none ${
+        side === 'mine' ? 'text-right' : 'text-left'
+      }`}
+    >
+      {showTime && cfg.timePosition === 'avatar' && (
+        <StackFitText
+          min={5}
+          className="block w-full text-[8.5px] leading-[1.3] text-black/40 dark:text-white/40"
+        >
+          {time}
+        </StackFitText>
+      )}
+    </span>
+  ) : null;
+  const bubbleMeta = showTime ? (
+    <span
+      className={`mt-[2px] flex flex-col self-stretch gap-y-[1px] leading-none ${
+        side === 'mine' ? 'items-start' : 'items-end'
+      }`}
+    >
+      {showTime && cfg.timePosition === 'bubble' && (
+        <span className="whitespace-nowrap text-[9px] leading-[1.3] text-black/40 dark:text-white/40">
+          {time}
+        </span>
+      )}
+    </span>
+  ) : null;
   return (
     <div className={`flex items-start gap-2 ${side === 'mine' ? 'flex-row-reverse' : ''}`}>
       <div className="flex shrink-0 flex-col items-center" style={{ width: PREVIEW_AVATAR_COL[app] }}>
@@ -260,9 +240,6 @@ export interface ChatDisplaySectionProps {
 export function ChatDisplaySection({ app, contactId }: ChatDisplaySectionProps) {
   const cfg = useChatDisplay(app, contactId);
   const [open, setOpen] = useState(false);
-  /** 输入框草稿（失焦/回车才提交，避免每敲一个字就广播） */
-  const [readDraft, setReadDraft] = useState<string | null>(null);
-  const [unreadDraft, setUnreadDraft] = useState<string | null>(null);
   /** 时间模板草稿（chips 点按即时提交；输入失焦/回车提交） */
   const [timeDraft, setTimeDraft] = useState<string | null>(null);
 
@@ -322,8 +299,8 @@ export function ChatDisplaySection({ app, contactId }: ChatDisplaySectionProps) 
               {/* 迷你预览：两行对话实时反映全部设置 */}
               <div className="mx-3.5 mt-0.5 rounded-[12px] bg-[#F2F3F7] px-3 py-3 dark:bg-[#141519]">
                 <div className="flex flex-col gap-[11px]">
-                  <PreviewRow app={app} cfg={cfg} side="theirs" text="在忙什么呀？" read={false} time={t} />
-                  <PreviewRow app={app} cfg={cfg} side="mine" text="刚下课，正回宿舍" read time={t} />
+                  <PreviewRow app={app} cfg={cfg} side="theirs" text="在忙什么呀？" time={t} />
+                  <PreviewRow app={app} cfg={cfg} side="mine" text="刚下课，正回宿舍" time={t} />
                 </div>
               </div>
 
@@ -342,51 +319,7 @@ export function ChatDisplaySection({ app, contactId }: ChatDisplaySectionProps) 
                 </SectionRow>
               </div>
 
-              {/* 已读未读 */}
-              <div className="mt-1">
-                <div className="flex items-center justify-between border-t border-black/[0.045] py-2.5 pl-4 pr-3.5 dark:border-white/[0.06]">
-                  <span className="text-[15px]">已读未读</span>
-                  <ChatToggleMini on={cfg.readEnabled} onChange={(v) => patch({ readEnabled: v })} testId="read-toggle" />
-                </div>
-                {cfg.readEnabled && (
-                  <>
-                    <SectionRow label="位置" indent>
-                      <MiniSegmented
-                        testId="read-position"
-                        value={cfg.readPosition}
-                        options={POSITION_OPTIONS}
-                        onChange={(v) => patch({ readPosition: v })}
-                      />
-                    </SectionRow>
-                    <SectionRow label="文字" indent>
-                      <div className="flex items-center gap-2">
-                        <LabelInput
-                          testId="read-label-input"
-                          placeholder="已读"
-                          value={readDraft ?? cfg.readLabel}
-                          onCommit={(v) => {
-                            setReadDraft(null);
-                            if (v !== cfg.readLabel) patch({ readLabel: v });
-                          }}
-                          onDraft={setReadDraft}
-                        />
-                        <LabelInput
-                          testId="unread-label-input"
-                          placeholder="未读"
-                          value={unreadDraft ?? cfg.unreadLabel}
-                          onCommit={(v) => {
-                            setUnreadDraft(null);
-                            if (v !== cfg.unreadLabel) patch({ unreadLabel: v });
-                          }}
-                          onDraft={setUnreadDraft}
-                        />
-                      </div>
-                    </SectionRow>
-                  </>
-                )}
-              </div>
-
-              {/* 时间显示 */}
+              {/* 时间显示（v2.5.11 机主令：已读回执整体下线，本节只剩时间） */}
               <div className="mt-1">
                 <div className="flex items-center justify-between border-t border-black/[0.045] py-2.5 pl-4 pr-3.5 dark:border-white/[0.06]">
                   <span className="text-[15px]">时间显示</span>

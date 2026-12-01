@@ -14,7 +14,7 @@ import { // 【fix3-d-4】引擎统一动态视图：转发弹层用显式 autho
   listMomentPosts, // 【20-d】升级图重新生成（A2）：长按/右键升级过的真图打开弹层重绘（预填上次描述）
   regenerateMomentImage } from '@/lib/moments';
 // v33【AI 真人社交】：X论坛近况感知块（TA 发的帖/我发的帖/评论互动 → 私聊能自然提起）
-import { fmtMsgTime, readTextOf, type ChatDisplayConfig } from '@/lib/ios/chat-display';
+import { fmtMsgTime, type ChatDisplayConfig } from '@/lib/ios/chat-display';
 import { StackFitText } from '../shrink-text';
 // 深度思考：指令注入 + [思考]块剥离 + 开关（IndexedDB 按联系人隔离，渲染订阅版随设置页切换即时刷新）
 // 多账号 v2（Task 40-2b）：kv 裸键自动按 qq 当前账号作用域；purge 限账号用 kvKeysByPrefix+kvDelRaw
@@ -81,31 +81,22 @@ export const qqMetaReadCls = 'text-black/35 dark:text-white/40';
 export const qqMetaUnreadCls = 'text-black/60 dark:text-white/75';
 export const qqMetaTimeCls = 'text-black/35 dark:text-white/40';
 
-/** 显示设置 › 已读未读 + 时间：头像下方上下两行（已读未读在上、时间在下）。
+/** 显示设置 › 时间：头像下方（v2.5.11 机主令「微信QQ所有气泡下面的已读显示删除」：已读回执整体下线，只剩时间）。
  *  用户指定：文字超宽时字号自动变小、不向屏幕内侧延伸；对齐沿袭原锚定边（我的右对齐、TA 的左对齐）。
  *  长日期模板（yyyy/MM/dd HH:mm 等）缩到下限仍放不下时按空格/自然断点拆行堆叠，绝不裁字 */
 export function QqMetaUnderAvatar({ m, cfg }: { m: QQMsg; cfg: ChatDisplayConfig }) {
-  const showRead = cfg.readEnabled && cfg.readPosition === 'avatar' && qqMetaOk(m);
   const showTime = cfg.timeEnabled && cfg.timePosition === 'avatar' && qqMetaOk(m);
-  if (!showRead && !showTime) return null;
+  if (!showTime) return null;
   return (
     <span
       className={`mt-[3px] flex flex-col gap-y-[1px] leading-none self-stretch ${
         m.role === 'me' ? 'text-right' : 'text-left'
       }`}
     >
-      {showRead && (
-        <StackFitText
-          testId={`qq-read-${m.id}`}
-          className={`block w-full ${qqMetaAvatarText} ${m.unread ? qqMetaUnreadCls : qqMetaReadCls}`}
-        >
-          {readTextOf(cfg, m.unread === true)}
-        </StackFitText>
-      )}
       {showTime && (
         <StackFitText
           testId={`qq-time-${m.id}`}
-          className={`block w-full ${qqMetaAvatarText} ${qqMetaTimeCls}`}
+          className={`block w-full ${qqMetaAvatarText}`}
         >
           {fmtMsgTime(m.time, cfg.timeFormat)}
         </StackFitText>
@@ -114,28 +105,19 @@ export function QqMetaUnderAvatar({ m, cfg }: { m: QQMsg; cfg: ChatDisplayConfig
   );
 }
 
-/** 显示设置 › 已读未读 + 时间：气泡下方上下两行——靠气泡末尾（远离头像的一侧：我的=左下、TA的=右下，
- *  原生样式）；同显时上下堆叠（用户指定：已读未读在上、时间在下）。
+/** 显示设置 › 时间：气泡下方（v2.5.11 机主令：已读回执整体下线，只剩时间）。
+ *  靠气泡末尾（远离头像的一侧：我的=左下、TA的=右下，原生样式）。
  *  子项 nowrap：日期模板（yyyy/MM/dd HH:mm）等长格式也不内部折行。
  *  仅挂在文本气泡列（最常见消息形态） */
 export function QqMetaUnderBubble({ m, cfg }: { m: QQMsg; cfg: ChatDisplayConfig }) {
-  const showRead = cfg.readEnabled && cfg.readPosition === 'bubble' && qqMetaOk(m);
   const showTime = cfg.timeEnabled && cfg.timePosition === 'bubble' && qqMetaOk(m);
-  if (!showRead && !showTime) return null;
+  if (!showTime) return null;
   return (
     <span
       className={`mt-[3px] flex flex-col self-stretch gap-y-[1px] leading-none ${
         m.role === 'me' ? 'items-start' : 'items-end'
       }`}
     >
-      {showRead && (
-        <span
-          data-testid={`qq-read-${m.id}`}
-          className={`${qqMetaText} ${m.unread ? qqMetaUnreadCls : qqMetaReadCls}`}
-        >
-          {readTextOf(cfg, m.unread === true)}
-        </span>
-      )}
       {showTime && (
         <span data-testid={`qq-time-${m.id}`} className={`${qqMetaText} ${qqMetaTimeCls}`}>
           {fmtMsgTime(m.time, cfg.timeFormat)}

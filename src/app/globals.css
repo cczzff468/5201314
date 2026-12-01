@@ -1421,6 +1421,68 @@
 }
 
 /* ---------------------------------------------------------------------------
+ * 星空模式 · 自由星图（v2.5.11 机主令「记忆星空彻底星辰化」）
+ * 每条记忆 = 一颗星（mem-star-map.tsx 绝对定位）：呼吸闪烁动画 + 十字星芒。
+ * prefers-reduced-motion：静止星空（只画一帧，不跑动画循环）。
+ * ------------------------------------------------------------------------- */
+.mem-star-dot {
+  animation-name: mem-star-twinkle;
+  animation-timing-function: ease-in-out;
+  animation-iteration-count: infinite;
+  will-change: opacity, transform;
+  /* --star-max：星光峰值亮度（内联注入：变暗 0.16 / 沉淀 0.6 / 正常 0.95）——
+     关键帧与静态回退同源，暗星永远亮不过自己的档位 */
+  opacity: var(--star-max, 0.95);
+}
+@keyframes mem-star-twinkle {
+  0%, 100% { opacity: calc(var(--star-max, 0.95) * 0.5); transform: scale(0.84); }
+  50% { opacity: var(--star-max, 0.95); transform: scale(1.12); }
+}
+
+/* 长期/核心记忆的十字星芒（导航级亮星）：两条渐隐光线正交叠在星光上 */
+.mem-star-cross {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  animation-name: mem-star-cross-breath;
+  animation-timing-function: ease-in-out;
+  animation-iteration-count: infinite;
+  opacity: calc(var(--cross-max, 1) * 0.4);
+}
+.mem-star-cross::before,
+.mem-star-cross::after {
+  content: '';
+  position: absolute;
+  background: linear-gradient(90deg, transparent, rgba(214, 231, 255, 0.75), transparent);
+}
+.mem-star-cross::before {
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 1px;
+  transform: translateY(-50%);
+}
+.mem-star-cross::after {
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  background: linear-gradient(180deg, transparent, rgba(214, 231, 255, 0.75), transparent);
+  transform: translateX(-50%);
+}
+@keyframes mem-star-cross-breath {
+  0%, 100% { opacity: calc(var(--cross-max, 1) * 0.14); transform: scale(0.8) rotate(0deg); }
+  50% { opacity: calc(var(--cross-max, 1) * 0.55); transform: scale(1.05) rotate(8deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mem-star-dot,
+  .mem-star-cross {
+    animation: none !important;
+  }
+}
+
+/* ---------------------------------------------------------------------------
  * 古早主题（第五十四轮）——2012-2014 年代拟物复古（微信 / QQ）
  * ---------------------------------------------------------------------------
  *  参考用户上传的三张老 App 截图逐像素提取：
