@@ -4,7 +4,7 @@
  * 星空模式 · 自由星图 v3（v2.5.13 机主令「星星改五角星 + 滑动/缩放卡顿根修」）
  * ---------------------------------------------------------------------------
  * 渲染架构（性能根修：全程单 canvas，手势帧内零 React 工作）：
- * - 星云 / 背景星尘 / 记忆星 / 星轨连线 / 摘要标签 / 记忆卡片 / 选中光环全部画在
+ * - 星云 / 记忆星 / 星轨连线 / 摘要标签 / 记忆卡片 / 选中光环全部画在
  *   【一块 canvas】上——旧版每条记忆一个 DOM 按钮 + box-shadow 光晕，几百个按钮的
  *   布局/绘制成本就是「一卡一卡」的根源；星星从 N 个 DOM 元素改为 canvas 绘制后，
  *   拖动/捏合全程只剩 GPU 合成的画布重绘（drawImage 上屏，零 filter/blur）；
@@ -133,19 +133,6 @@ interface Cam {
   ty: number;
 }
 
-/** 背景星尘（canvas 装饰层） */
-interface BgStar {
-  x: number;
-  y: number;
-  r: number; // 半径（世界 px @1x）
-  base: number; // 基础亮度
-  amp: number; // 闪烁幅度（星尘层为 0）
-  speed: number;
-  phase: number;
-  layer: 0 | 1 | 2; // 0 星尘 / 1 星 / 2 亮星（五角星）
-  warm: boolean;
-}
-
 /** 画布绘制条目（React 低频重建，draw 循环只读） */
 interface DrawItem {
   it: StarItem;
@@ -175,17 +162,8 @@ function hashStr(s: string): number {
   return h >>> 0;
 }
 
-/** mulberry32（背景星尘的固定种子伪随机：每次打开分布一致） */
-function mulberry32(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a |= 0;
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
+// v2.5.14：背景星尘三层装饰（小圆球）已整层删除——星空上只有记忆星
+// （一条记忆一颗五角星，记忆多一颗星就多一颗），mulberry32/背景尘生成器随之退场
 
 // ---------------- 记忆星星规格 ----------------
 
@@ -208,12 +186,9 @@ function starColor(it: StarItem): { core: string; glow: string } {
 
 const KIND_LABEL: Record<StarKind, string> = { frag: '碎片', ltm: '核心', long: '长期' };
 
-/** LOD 引导文案（档位切换时直写 DOM） */
-const LOD_HINT: Record<Lod, string> = {
-  far: '远观星图 · 双击拉近',
-  mid: '星海漫游 · 点星看记忆',
-  near: '记忆特写 · 点星看全文',
-};
+/** LOD 引导文案（v2.5.14 机主令「星海漫游变成星星，不要显示字了，记忆特写才显示字」：
+ *  远/中景提示胶囊只亮一颗五角星不出文字，近景（记忆特写）才显示文字） */
+const LOD_HINT_NEAR = '记忆特写 · 点星看全文';
 
 // ---------------- 布局：按联系人聚簇 ----------------
 
@@ -351,79 +326,6 @@ function computeLinks(
   return out;
 }
 
-// ---------------- 背景星尘（三层景深，canvas 绘制） ----------------
-
-/** 背景星尘生成（≤300 颗）：~82% 向联系人星系 + 随机星团聚拢（高斯散布），
- *  ~18% 全图散布 → 星团之间成片暗区。三层：星尘 70%（1~2px 圆点弱光不闪）/
- *  星 25%（2~4px 呼吸闪烁）/ 亮星 5%（4~6px 五角星精灵 + 光晕）。 */
-function makeBgStars(
-  world: { w: number; h: number },
-  clusters: Map<string, Cluster>
-): BgStar[] {
-  const rnd = mulberry32(0x5157a2);
-  const centers: { x: number; y: number; r: number }[] = [];
-  for (const c of clusters.values()) {
-    if (centers.length >= 9) break;
-    centers.push({ x: c.cx, y: c.cy, r: Math.max(150, c.r * 1.25) });
-  }
-  let guard = 0;
-  while (centers.length < 7 && guard++ < 60) {
-    const x = world.w * (0.1 + rnd() * 0.8);
-    const y = world.h * (0.1 + rnd() * 0.8);
-    if (centers.every((c) => Math.hypot(c.x - x, c.y - y) > Math.min(world.w, world.h) * 0.16)) {
-      centers.push({ x, y, r: 190 + rnd() * 150 });
-    }
-  }
-  const total = 290;
-  const out: BgStar[] = [];
-  for (let i = 0; i < total; i++) {
-    let x: number;
-    let y: number;
-    if (centers.length && rnd() < 0.82) {
-      const c = centers[Math.floor(rnd() * centers.length)];
-      const gx = (rnd() + rnd() + rnd()) / 3 - 0.5;
-      const gy = (rnd() + rnd() + rnd()) / 3 - 0.5;
-      x = c.x + gx * 2 * c.r * 1.7;
-      y = c.y + gy * 2 * c.r * 1.7;
-    } else {
-      x = rnd() * world.w;
-      y = rnd() * world.h;
-    }
-    x = Math.min(world.w - 8, Math.max(8, x));
-    y = Math.min(world.h - 8, Math.max(8, y));
-    const roll = rnd();
-    const layer: 0 | 1 | 2 = roll < 0.7 ? 0 : roll < 0.95 ? 1 : 2;
-    if (layer === 0) {
-      out.push({ x, y, r: 0.5 + rnd() * 0.5, base: 0.16 + rnd() * 0.26, amp: 0, speed: 0, phase: 0, layer, warm: rnd() < 0.18 });
-    } else if (layer === 1) {
-      out.push({
-        x,
-        y,
-        r: 1 + rnd() * 1,
-        base: 0.4 + rnd() * 0.3,
-        amp: 0.18 + rnd() * 0.3,
-        speed: 0.4 + rnd() * 1.1,
-        phase: rnd() * Math.PI * 2,
-        layer,
-        warm: rnd() < 0.2,
-      });
-    } else {
-      out.push({
-        x,
-        y,
-        r: 2 + rnd() * 1,
-        base: 0.72 + rnd() * 0.26,
-        amp: 0.14 + rnd() * 0.2,
-        speed: 0.3 + rnd() * 0.8,
-        phase: rnd() * Math.PI * 2,
-        layer,
-        warm: rnd() < 0.3,
-      });
-    }
-  }
-  return out;
-}
-
 // ---------------- 五角星精灵（预渲染 offscreen） ----------------
 
 /** 精灵设计规格：外半径 12px，光晕半径 30px（五角星本体占比更高——光晕过大会把星形
@@ -495,12 +397,6 @@ function starSprite(core: string, glow: string): HTMLCanvasElement | null {
   }
   return cv;
 }
-
-/** 背景亮星精灵（冷白 / 暖金两色，五角星小星） */
-const BG_SPRITES: Record<'cool' | 'warm', { core: string; glow: string }> = {
-  cool: { core: '#EAF2FF', glow: 'rgba(172, 200, 255, 0.85)' },
-  warm: { core: '#FFF3D8', glow: 'rgba(255, 224, 168, 0.85)' },
-};
 
 // ---------------- 记忆卡片文本换行（measureText 缓存） ----------------
 
@@ -612,6 +508,8 @@ export default function MemStarMap({
   const sizeRef = useRef({ w: 1, h: 1 });
   const zoomValRef = useRef<HTMLSpanElement | null>(null);
   const lodHintRef = useRef<HTMLSpanElement | null>(null);
+  /** v2.5.14 LOD 提示文字位（胶囊里五角星旁的文字位；远/中景空、仅近景「记忆特写」填字） */
+  const lodTextRef = useRef<HTMLSpanElement | null>(null);
   const zoomShownRef = useRef(-1);
   const lodShownRef = useRef<Lod | ''>('');
 
@@ -754,10 +652,8 @@ export default function MemStarMap({
   const linksRef = useRef(links);
   linksRef.current = links;
 
-  /** 背景星尘（固定种子，分布稳定） */
-  const bgStars = useMemo(() => makeBgStars(world, clusters), [world, clusters]);
-  const bgRef = useRef(bgStars);
-  bgRef.current = bgStars;
+  /** v2.5.14 机主令「把上面的小圆球全部删除，记忆多一个就出现一颗星」：背景星尘（三层装饰圆点/
+   *  亮星）整层删除——星空上只有记忆星（一条记忆一颗五角星），星云底色保留 */
 
   /** 星云（2 团，随相机变换）：世界坐标固定，营造深空层次 */
   const nebulas = useMemo(
@@ -894,37 +790,7 @@ export default function MemStarMap({
       ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
     }
 
-    // ② 背景星尘（三层景深；亮星层 = 五角星精灵）
-    for (const s of bgRef.current) {
-      const sx = s.x * cam.scale + cam.tx;
-      const sy = s.y * cam.scale + cam.ty;
-      if (sx < -30 || sx > w + 30 || sy < -30 || sy > h + 30) continue;
-      const a =
-        s.amp > 0
-          ? Math.max(0.04, Math.min(1, s.base + Math.sin(t / 1000 * s.speed + s.phase) * s.amp))
-          : s.base;
-      if (s.layer === 2) {
-        const sp = starSprite(
-          s.warm ? BG_SPRITES.warm.core : BG_SPRITES.cool.core,
-          s.warm ? BG_SPRITES.warm.glow : BG_SPRITES.cool.glow
-        );
-        if (!sp) continue;
-        const ro = Math.max(1.1, s.r * 1.35 * cam.scale);
-        const size = (ro / SPRITE_R) * SPRITE_SIZE;
-        ctx.globalAlpha = a;
-        ctx.drawImage(sp, sx - size / 2, sy - size / 2, size, size);
-      } else {
-        const r = s.r * cam.scale;
-        ctx.globalAlpha = 1;
-        ctx.beginPath();
-        ctx.arc(sx, sy, r, 0, Math.PI * 2);
-        ctx.fillStyle = s.warm
-          ? `rgba(255, 236, 200, ${a})`
-          : `rgba(212, 227, 255, ${a})`;
-        ctx.fill();
-      }
-    }
-    ctx.globalAlpha = 1;
+    // ② （v2.5.14 已删）背景星尘三层装饰——小圆球全部删除，一条记忆一颗五角星
 
     // ③ 星轨连线（近景：同色 = 同一个人）
     if (lod === 'near') {
@@ -1074,7 +940,8 @@ export default function MemStarMap({
     }
     if (lodShownRef.current !== lod) {
       lodShownRef.current = lod;
-      if (lodHintRef.current) lodHintRef.current.textContent = LOD_HINT[lod];
+      // v2.5.14 机主令：远/中景提示胶囊只亮五角星不出文字，近景（记忆特写）才显示文字
+      if (lodTextRef.current) lodTextRef.current.textContent = lod === 'near' ? LOD_HINT_NEAR : '';
     }
   }, []);
 
@@ -1110,7 +977,7 @@ export default function MemStarMap({
   // ---- 数据变化 → 标脏重绘（低频） ----
   useEffect(() => {
     markDirty();
-  }, [drawData, links, bgStars, nebulas, selected, markDirty]);
+  }, [drawData, links, nebulas, selected, markDirty]);
 
   // ---- 画布尺寸/DPR（ResizeObserver + setTransform） ----
   useEffect(() => {
@@ -1511,18 +1378,30 @@ export default function MemStarMap({
           </button>
         </div>
 
-        {/* 层级提示（顶部居中）：draw 循环直写 textContent（高对比，字清楚） */}
+        {/* 层级提示（顶部居中）：v2.5.14 机主令「星海漫游变成星星，不要显示字了，记忆特写
+            才显示字」——胶囊里只亮一颗五角星；拉到近景（≥2.2x 记忆特写）时星星旁才出文字。
+            文字位由 draw 循环直写 textContent（零 React），空时 empty:hidden 自动收掉 */}
         <div className="pointer-events-none absolute inset-x-0 top-3 z-[9] flex justify-center px-24">
           <span
             ref={lodHintRef}
-            className="rounded-full px-3.5 py-[5px] text-[11.5px] font-semibold tracking-[0.02em] text-white/95 backdrop-blur-2xl"
+            aria-label="星图层级提示"
+            className="flex items-center gap-[5px] rounded-full px-[10px] py-[6px] text-[11.5px] font-semibold tracking-[0.02em] text-white/95 backdrop-blur-2xl"
             style={{
               background: 'rgba(10,14,34,0.82)',
               boxShadow: 'inset 0 0 0 1px rgba(255,255,255,0.18)',
               textShadow: '0 1px 3px rgba(0,0,0,0.65)',
             }}
           >
-            {LOD_HINT.mid}
+            <svg
+              viewBox="0 0 24 24"
+              className="h-[12px] w-[12px] shrink-0 drop-shadow-[0_0_4px_rgba(255,233,190,0.8)]"
+              fill="#FFE9BE"
+              aria-hidden="true"
+              focusable="false"
+            >
+              <path d="M12 2.6l2.7 6.3 6.8.5-5.2 4.5 1.6 6.6L12 16.7l-5.9 3.8 1.6-6.6-5.2-4.5 6.8-.5z" />
+            </svg>
+            <span ref={lodTextRef} className="empty:hidden"></span>
           </span>
         </div>
 
@@ -1536,7 +1415,7 @@ export default function MemStarMap({
           }}
         />
 
-        {/* 单画布：星云 + 背景星尘 + 五角星记忆星 + 星轨连线 + 标签/卡片 + 选中光环。
+        {/* 单画布：星云 + 五角星记忆星 + 星轨连线 + 标签/卡片 + 选中光环。
             常驻渲染（加载中/空星空只是叠层）——挂载时机稳定，尺寸/DPR 观测器不会错过首帧 */}
         <canvas
           ref={canvasRef}

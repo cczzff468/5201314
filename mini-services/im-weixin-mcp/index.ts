@@ -78,6 +78,34 @@ let accountId = '';                        // 账号文件名（不含 .json）
 let loopGen = 0;                           // 循环代际（热重载/换绑拆旧循环）
 let autoReply = true;
 let polling = false;
+
+// ---------------- v2.5.14 双回复根修：内置网关在线时本服务只收不发 ----------------
+
+/** 机主令「接入微信以后在真机上聊天会多回复一次」根修：
+ *  接入扫码成功后，token 同时被推到【本服务（:3120）】和【内置网关 im-gateway（:3100）】
+ *  ——两个服务各自挂一条 getupdates 长轮询、各自调 LLM、各自 sendTextMessage → 同一条
+ *  消息被回两遍（QQ 无此问题：官方 WS 单连接，网关独占，qqbot-mcp 子进程永远连不上）。
+ *  修复：本服务回消息前先看内置网关的微信循环是否活着（15s 缓存 + 1.2s 超时探测）；
+ *  网关在线 = 它是 7×24 收发主路径，本服务只收不发（联系人本/历史照常维护——ClawBot
+ *  页的联系人列表与测试发送不受影响）；网关不在（崩溃/被停）时本服务兜底回复。 */
+const GW_STATUS_URL = 'http://127.0.0.1:3100/api/im-gateway';
+let gwWxCache: { at: number; on: boolean } | null = null;
+
+async function gatewayWxActive(): Promise<boolean> {
+  if (gwWxCache && Date.now() - gwWxCache.at < 15_000) return gwWxCache.on;
+  let on = false;
+  try {
+    const r = await fetch(GW_STATUS_URL, { signal: AbortSignal.timeout(1200) });
+    if (r.ok) {
+      const j = (await r.json().catch(() => null)) as { running?: boolean; wx?: { running?: boolean } } | null;
+      on = Boolean(j?.running && j.wx?.running);
+    }
+  } catch {
+    /* 网关没起/不可达：本服务兜底回复 */
+  }
+  gwWxCache = { at: Date.now(), on };
+  return on;
+}
 let lastError = '';
 let lastMsgAt = 0;
 let msgCount = 0;
@@ -258,6 +286,9 @@ async function handleMsg(m: IlinkMsg): Promise<void> {
   lastMsgAt = Date.now();
   msgCount++;
   if (!autoReply) return;
+  // v2.5.14 双回复根修：内置网关的微信循环在线时，本服务只收不发（网关是 7×24 收发主路径，
+  // 两条 getupdates 长轮询各自回复会「多回复一次」）——网关不在时本服务兜底回复
+  if (await gatewayWxActive()) return;
   if (processing.has(from)) return;
   processing.add(from);
   try {

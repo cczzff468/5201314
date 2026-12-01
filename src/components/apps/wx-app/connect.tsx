@@ -20,6 +20,8 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowRight,
+  BookOpen,
   Bot,
   Check,
   CheckCircle2,
@@ -29,7 +31,9 @@ import {
   Cloud,
   Info,
   Loader2,
+  PlugZap,
   RefreshCw,
+  Repeat,
   X,
 } from 'lucide-react';
 import { useWxConnect, type WxQrStatus } from '@/lib/ios/weixin-connect';
@@ -94,17 +98,22 @@ function SyncFailLine({ msg, scope }: { msg: string; scope: string }) {
   );
 }
 
-/** v2.4.43（机主令「悬浮卡片设计」）接入页统一卡片样式：纯白底 + 16px 圆角 +
- *  极微弱阴影（0 2px 10px rgba(0,0,0,0.03)）——浮在页面白底上，无描边无毛玻璃 */
+/** v2.5.14（机主规格「配色与质感统一」）接入页统一卡片样式：纯白底 + 20px 圆角 +
+ *  轻阴影（0 2px 12px rgba(0,0,0,0.04)）——浮在页面浅蓝灰底上，无描边无毛玻璃；卡间 12px */
 const CARD_CLS =
-  'rounded-[16px] bg-white shadow-[0_2px_10px_rgba(0,0,0,0.03)] dark:bg-[#1C1E23] dark:shadow-[0_2px_10px_rgba(0,0,0,0.25)]';
-/** v2.4.43 「已接入」极简绿色小圆点 + 绿字（替代黑底白字胶囊） */
-const CONNECTED_BADGE = (
-  <span className="flex shrink-0 items-center gap-1 text-[11.5px] font-medium text-[#34C759]">
-    <span className="inline-block h-[6px] w-[6px] rounded-full bg-[#34C759]" aria-hidden="true" />
-    已接入
-  </span>
-);
+  'rounded-[20px] bg-white shadow-[0_2px_12px_rgba(0,0,0,0.04)] dark:bg-[#1C1E23] dark:shadow-[0_2px_12px_rgba(0,0,0,0.25)]';
+
+/** v2.5.14（机主令「连接时间换算成人话」）：陪伴时长文案——分钟/小时/天/月递进 */
+function dwellText(connectedAt: number): string {
+  const mins = Math.floor((Date.now() - connectedAt) / 60_000);
+  if (mins < 1) return 'TA 刚住进你的微信，快去打个招呼吧';
+  if (mins < 60) return `TA 已住进你的微信 ${mins} 分钟啦`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `TA 已住进你的微信 ${hours} 小时啦`;
+  const days = Math.floor(hours / 24);
+  if (days < 30) return `TA 已住进你的微信 ${days} 天啦`;
+  return `TA 已住进你的微信 ${Math.floor(days / 30)} 个月啦`;
+}
 
 /** 角色选择列表（弹窗/底部弹层用）：头像左 + 名字右横排，选中行中性高亮（v25 去微信绿）——
  *  用户定调「不要头像名字上下，要头像名字左右的」 */
@@ -143,35 +152,6 @@ function RoleRowList({
         );
       })}
     </div>
-  );
-}
-
-/** 收缩区块外壳（v4 简约版「收缩选择」；v23 毛玻璃胶囊统一）：一行触发头 + 展开内容 */
-function Fold({
-  title,
-  hint,
-  children,
-  testid,
-  defaultOpen = false,
-}: {
-  title: string;
-  hint?: string;
-  children: React.ReactNode;
-  testid?: string;
-  defaultOpen?: boolean;
-}) {
-  return (
-    <Collapsible defaultOpen={defaultOpen} className="rounded-[16px] bg-white shadow-[0_2px_10px_rgba(0,0,0,0.03)] dark:bg-[#1C1E23] dark:shadow-[0_2px_10px_rgba(0,0,0,0.25)]">
-      <CollapsibleTrigger
-        data-testid={testid}
-        className="group flex w-full items-center justify-between gap-3 px-4 py-3 text-left active:bg-black/[0.03] dark:active:bg-white/[0.05]"
-      >
-        <span className="min-w-0 flex-1 truncate text-[15px] font-medium">{title}</span>
-        {hint ? <span className="shrink-0 truncate text-[12.5px] text-black/35 dark:text-white/35">{hint}</span> : null}
-        <ChevronDown className="h-[18px] w-[18px] shrink-0 text-black/25 transition-transform duration-200 group-data-[state=open]:rotate-180 dark:text-white/25" strokeWidth={2} aria-hidden="true" />
-      </CollapsibleTrigger>
-      <CollapsibleContent className="px-4 pb-3.5">{children}</CollapsibleContent>
-    </Collapsible>
   );
 }
 
@@ -216,6 +196,8 @@ export function WeixinConnectPage({
   const [qrErr, setQrErr] = useState('');
   /** 换绑角色弹层 */
   const [rebindOpen, setRebindOpen] = useState(false);
+  /** 使用说明行内折叠（v2.5.14 机主规格：说明收进操作列表，不再单独一张说明卡） */
+  const [helpOpen, setHelpOpen] = useState(false);
   /** 断开确认弹窗（v4：AlertDialog 弹窗替代原内联二次确认卡） */
   const [offDialog, setOffDialog] = useState(false);
   const [offBusy, setOffBusy] = useState(false);
@@ -330,15 +312,16 @@ export function WeixinConnectPage({
           <p className="text-[13px]">正在读取接入状态…</p>
         </div>
       ) : login ? (
-        /* ==================== 已连接 ==================== */
+        /* ==================== 已连接（v2.5.14 机主规格重绘：Hero 连接主视觉 + 分组操作列表
+            + 底部红字断开） ==================== */
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-3 pb-10">
           {/* 云端自动同步状态行：接入/换绑/断开后后台重推运行包的结果——只看微信渠道
               （QQ 渠道的同步提示只在 QQ 接入页展示，不再串页）。
-              v18：失败态不铺长文（机主定调「界面不铺错误长文”）——极简指示器，详情进错误中心弹窗 */}
+              v18：失败态不铺长文（机主定调「界面不铺错误长文」）——极简指示器，详情进错误中心弹窗 */}
           {lastAutoSync?.channel === 'wx' && lastAutoSync.ok ? (
             <p
               data-testid="wx-ilink-autosync"
-              className="flex items-start gap-1.5 rounded-[16px] bg-white px-3.5 py-2 text-[12px] leading-[1.5] text-zinc-500 shadow-[0_2px_10px_rgba(0,0,0,0.03)] dark:bg-[#1C1E23] dark:text-zinc-400 dark:shadow-[0_2px_10px_rgba(0,0,0,0.25)]"
+              className="flex items-start gap-1.5 rounded-[20px] bg-white px-3.5 py-2 text-[12px] leading-[1.5] text-zinc-500 shadow-[0_2px_12px_rgba(0,0,0,0.04)] dark:bg-[#1C1E23] dark:text-zinc-400 dark:shadow-[0_2px_12px_rgba(0,0,0,0.25)]"
             >
               <Cloud className="mt-[3px] h-[13px] w-[13px] shrink-0 text-zinc-400 dark:text-zinc-500" strokeWidth={2} aria-hidden="true" />
               <span className="min-w-0 break-words">
@@ -347,81 +330,127 @@ export function WeixinConnectPage({
             </p>
           ) : null}
 
-          {/* ===== v2.4.43 悬浮卡片重做（机主规格）：角色信息卡 / 操作列表卡 / 独立断开按钮 ===== */}
-
-          {/* 角色信息卡片：纯白悬浮卡——同步失败极小灰字置顶 + 头像/名字/绿点已接入 + Bot ID/连接时间 */}
+          {/* ===== Hero 卡（连接状态主视觉）：72px 头像 + 呼吸绿光环 + 在线徽标 + 陪伴时长人话；
+              Bot ID/连接时间等技术细节降级为小字灰色放头像下方 ===== */}
           <div className={CARD_CLS}>
             {lastAutoSync?.channel === 'wx' && !lastAutoSync.ok ? <SyncFailLine msg={lastAutoSync.msg} scope="sync-wx" /> : null}
-            <div className="flex items-center gap-3 px-4 py-4">
-              <WxAvatar src={boundAvatar} alt={boundName} size={54} />
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2">
-                  <span className="truncate text-[17px] font-medium leading-tight">{boundName || '未知角色'}</span>
-                  {CONNECTED_BADGE}
-                </div>
-                <p className="mt-1 text-[12px] text-black/40 dark:text-white/40">
-                  Bot ID：{login.botId.slice(0, 8)}
-                  {login.botId.length > 8 ? '…' : ''}
-                </p>
-                <p className="mt-0.5 text-[12px] text-black/40 dark:text-white/40">连接于 {new Date(login.connectedAt).toLocaleString()}</p>
-              </div>
+            <div className="relative flex flex-col items-center overflow-hidden px-5 pb-5 pt-6">
+              {/* 在线 = 生命力：底部向上渐变一抹淡绿 */}
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 bottom-0 h-[110px] bg-gradient-to-t from-[#34C77B]/[0.10] to-transparent dark:from-[#34C77B]/[0.07]"
+              />
+              {/* 头像外圈细光环（呼吸动画） */}
+              <span className="relative">
+                <span
+                  aria-hidden="true"
+                  className="wx-online-breath pointer-events-none absolute -inset-[7px] rounded-full bg-[#34C77B]/25 ring-1 ring-[#34C77B]/40"
+                />
+                <WxAvatar src={boundAvatar} alt={boundName} size={72} />
+              </span>
+              <p className="mt-3 text-[19px] font-semibold leading-tight">{boundName || '未知角色'}</p>
+              {/* 已接入 · 微信在线（绿点呼吸） */}
+              <p className="mt-1.5 flex items-center gap-[7px] text-[13px] font-medium text-[#1FA860] dark:text-[#3FD68C]">
+                <span className="relative flex h-[8px] w-[8px] shrink-0 items-center justify-center">
+                  <span aria-hidden="true" className="wx-online-breath absolute inline-flex h-full w-full rounded-full bg-[#34C77B]/60" />
+                  <span aria-hidden="true" className="relative inline-flex h-[7px] w-[7px] rounded-full bg-[#34C77B]" />
+                </span>
+                已接入 · 微信在线
+              </p>
+              {/* 陪伴时长（连接时间换算成人话） */}
+              <p className="mt-2 text-[13px] font-medium text-[#1FA860]/85 dark:text-[#3FD68C]/80">{dwellText(login.connectedAt)}</p>
+              {/* 技术细节降级为小字灰色（连接时间 / Bot ID） */}
+              <p className="mt-1 text-[10.5px] leading-[1.5] text-black/35 dark:text-white/35">
+                连接于 {new Date(login.connectedAt).toLocaleString()} · Bot {login.botId.slice(0, 8)}
+                {login.botId.length > 8 ? '…' : ''}
+              </p>
             </div>
           </div>
 
-          {/* 操作列表卡片：测试连接（右侧纯蓝底白字圆形小胶囊）/ 更换角色（右侧灰色箭头 >） */}
-          <div className={`${CARD_CLS} divide-y divide-black/[0.05] dark:divide-white/[0.08]`}>
-            {/* 测试连接 */}
-            <div>
-              <div className="flex items-center justify-between gap-3 px-4 py-3.5">
-                <span className="text-[15.5px] font-medium">测试连接</span>
-                <button
-                  type="button"
-                  data-testid="wx-ilink-test"
-                  disabled={testing}
-                  onClick={() => void test()}
-                  className="flex h-[32px] shrink-0 items-center gap-1.5 rounded-full bg-[#007AFF] px-4 text-[13px] font-medium text-white shadow-[0_4px_12px_rgba(0,122,255,0.24)] transition-all active:scale-[0.97] active:opacity-85 disabled:opacity-60"
-                >
-                  {testing ? <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={2.4} /> : null}
-                  {testing ? '测试中…' : '测试'}
-                </button>
-              </div>
-              {lastTest && (
-                <p className={`px-4 pb-3 text-[12.5px] leading-[1.45] ${lastTest.ok ? 'text-zinc-600 dark:text-zinc-300' : 'text-[#B94A4A]'}`}>{lastTest.msg}</p>
-              )}
+          {/* ===== 操作列表（重新分组：诊断 / 设置；图标统一线性 20px + 浅蓝底圆角小方块承托） ===== */}
+          <div className={`${CARD_CLS} overflow-hidden`}>
+            {/* —— 诊断 —— */}
+            <p className="bg-black/[0.015] px-5 pb-1.5 pt-2 text-[11px] font-semibold tracking-[0.06em] text-black/30 dark:bg-white/[0.03] dark:text-white/30">诊断</p>
+            <div className="flex items-center justify-between gap-3 px-4 pb-3.5 pt-1.5">
+              <span className="flex min-w-0 items-center gap-2.5">
+                <span className="grid h-[30px] w-[30px] shrink-0 place-items-center rounded-[9px] bg-[#4A9EF5]/[0.10] text-[#4A9EF5]" aria-hidden="true">
+                  <PlugZap className="h-5 w-5" strokeWidth={2} />
+                </span>
+                <span className="truncate text-[15px] font-medium">测试连接</span>
+              </span>
+              <button
+                type="button"
+                data-testid="wx-ilink-test"
+                disabled={testing}
+                onClick={() => void test()}
+                className="flex h-[32px] shrink-0 items-center gap-1.5 rounded-full bg-[#4A9EF5] px-4 text-[13px] font-medium text-white shadow-[0_4px_12px_rgba(74,158,245,0.24)] transition-all active:scale-[0.97] active:bg-[#3B8BE8] disabled:opacity-60"
+              >
+                {testing ? <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={2.4} /> : null}
+                {testing ? '测试中…' : '测试'}
+                {!testing ? <ArrowRight className="h-[13px] w-[13px]" strokeWidth={2.4} aria-hidden="true" /> : null}
+              </button>
             </div>
+            {lastTest && (
+              <p className={`px-4 pb-3 text-[12.5px] leading-[1.45] ${lastTest.ok ? 'text-zinc-600 dark:text-zinc-300' : 'text-[#E5484D]'}`}>{lastTest.msg}</p>
+            )}
 
+            {/* —— 设置 —— */}
+            <p className="border-t border-black/[0.05] bg-black/[0.015] px-5 pb-1.5 pt-2 text-[11px] font-semibold tracking-[0.06em] text-black/30 dark:border-white/[0.07] dark:bg-white/[0.03] dark:text-white/30">设置</p>
             {/* 更换角色：行入口 → 底部弹层选人（选中即 rebind，无需重新扫码） */}
             <button
               type="button"
               onClick={() => setRebindOpen(true)}
-              className="flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left active:bg-black/[0.03] dark:active:bg-white/[0.05]"
+              className="flex w-full items-center justify-between gap-3 px-4 pb-3 pt-1.5 text-left transition-colors active:bg-black/[0.03] dark:active:bg-white/[0.05]"
             >
-              <span className="text-[15.5px] font-medium">更换角色</span>
-              <span className="flex min-w-0 items-center gap-1">
-                <span className="max-w-[140px] truncate text-[13px] text-black/40 dark:text-white/40">{boundName}</span>
+              <span className="flex min-w-0 items-center gap-2.5">
+                <span className="grid h-[30px] w-[30px] shrink-0 place-items-center rounded-[9px] bg-[#4A9EF5]/[0.10] text-[#4A9EF5]" aria-hidden="true">
+                  <Repeat className="h-5 w-5" strokeWidth={2} />
+                </span>
+                <span className="truncate text-[15px] font-medium">更换角色</span>
+              </span>
+              <span className="flex min-w-0 shrink-0 items-center gap-1">
+                <span className="max-w-[130px] truncate text-[13px] text-black/40 dark:text-white/40">{boundName}</span>
                 <ChevronRight className="h-[18px] w-[18px] shrink-0 text-black/25 dark:text-white/25" strokeWidth={2} aria-hidden="true" />
               </span>
             </button>
+            {/* 使用说明：行内折叠（v2.5.14 机主规格：入口收进操作列表，不再单独一张说明卡） */}
+            <button
+              type="button"
+              data-testid="wx-ilink-help-fold"
+              onClick={() => setHelpOpen((v) => !v)}
+              aria-expanded={helpOpen}
+              className="flex w-full items-center justify-between gap-3 border-t border-black/[0.05] px-4 py-3 text-left transition-colors active:bg-black/[0.03] dark:border-white/[0.07] dark:active:bg-white/[0.05]"
+            >
+              <span className="flex min-w-0 items-center gap-2.5">
+                <span className="grid h-[30px] w-[30px] shrink-0 place-items-center rounded-[9px] bg-[#4A9EF5]/[0.10] text-[#4A9EF5]" aria-hidden="true">
+                  <BookOpen className="h-5 w-5" strokeWidth={2} />
+                </span>
+                <span className="truncate text-[15px] font-medium">使用说明</span>
+              </span>
+              <ChevronDown
+                className={`h-[18px] w-[18px] shrink-0 text-black/25 transition-transform duration-200 dark:text-white/25 ${helpOpen ? 'rotate-180' : ''}`}
+                strokeWidth={2}
+                aria-hidden="true"
+              />
+            </button>
+            {helpOpen ? (
+              <div className="space-y-1.5 border-t border-black/[0.05] px-4 py-3 text-[12px] leading-[1.5] text-black/50 dark:border-white/[0.07] dark:text-white/50">
+                <p>TA 的微信聊天会同步到手机里的微信聊天界面；官方 iLink 通道，合法、零封号风险。</p>
+                <p>断开后 Token 即废弃，重新接入再扫一次码即可。</p>
+              </div>
+            ) : null}
           </div>
 
-          {/* 断开接入（v2.4.43 机主规格）：单独拿出卡外，极简文字按钮，暗灰字、无任何
-              边框/底色，点击才变红；仍走 AlertDialog 二次确认 */}
+          {/* 断开接入（v2.5.14 机主规格）：页面最底部、红字 #E5484D（只用于断开语义）；
+              点击弹二次确认弹窗（下方 AlertDialog：「断开后 TA 将离开你的微信」） */}
           <button
             type="button"
             data-testid="wx-ilink-disconnect"
             onClick={() => setOffDialog(true)}
-            className="mx-auto block px-6 py-1 text-[14px] font-medium text-zinc-500 transition-colors active:text-[#B94A4A] dark:text-zinc-400"
+            className="mx-auto block px-6 py-1.5 text-[13.5px] font-medium text-[#E5484D] transition-opacity active:opacity-55"
           >
             断开接入
           </button>
-
-          {/* 说明收缩区（v5 精简：提示收敛为两行；v25 紧凑小字） */}
-          <Fold title="说明" testid="wx-ilink-help-fold">
-            <div className="space-y-1.5 text-[12px] leading-[1.5] text-black/50 dark:text-white/50">
-              <p>TA 的微信聊天会同步到手机里的微信聊天界面；官方 iLink 通道，合法、零封号风险。</p>
-              <p>断开后 Token 即废弃，重新接入再扫一次码即可。</p>
-            </div>
-          </Fold>
         </div>
       ) : (
         /* ==================== 未连接 ==================== */
@@ -685,7 +714,7 @@ export function WeixinConnectPage({
           <AlertDialogHeader>
             <AlertDialogTitle className="text-[16px]">断开微信接入？</AlertDialogTitle>
             <AlertDialogDescription className="text-[13px] leading-[1.6]">
-              断开后那个微信号不再是 TA，微信侧 Token 即废弃；重新接入再扫一次码即可。
+              断开后 TA 将离开你的微信；重新接入再扫一次码即可。
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter className="flex-row gap-2.5">

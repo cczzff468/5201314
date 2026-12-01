@@ -4493,7 +4493,7 @@ function ChatView({
                         <span
                           aria-hidden="true"
                           className={`sms-bub-tail-theirs absolute -left-[6px] bottom-0 h-[18px] w-[14px] ${
-                            bvis.tailColor ? '' : 'bg-muted'
+                            bvis.tailClass ? bvis.tailClass : bvis.tailColor ? '' : 'bg-muted'
                           }`}
                           style={{
                             clipPath: TAIL_CLIP_LEFT,
@@ -4505,7 +4505,7 @@ function ChatView({
                         <span
                           aria-hidden="true"
                           className={`sms-bub-tail-mine absolute -right-[6px] bottom-0 h-[18px] w-[14px] ${
-                            bvis.tailColor ? '' : 'bg-[#007AFF]'
+                            bvis.tailClass ? bvis.tailClass : bvis.tailColor ? '' : 'bg-[#007AFF]'
                           }`}
                           style={{
                             clipPath: TAIL_CLIP_RIGHT,

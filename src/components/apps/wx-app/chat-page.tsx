@@ -5461,13 +5461,18 @@ export function ChatPage({
                     {/* 气泡小尾巴（v2.5.13 机主令「和QQ的一样、小尾巴在头像下面」）：
                         七彩 = 底部弯钩剪影（bottom:0 贴底——尾巴挂气泡底角、与最后一行文字
                         齐平、在底对齐头像的下方，与 QQ 装扮同款几何；每条气泡都带尾巴，不按组尾）；
-                        装扮纯色 = 微信原生小三角随色（不变）；毛玻璃/液态胶囊无尾巴；
-                        无装扮 = 原生绿/白三角 */}
+                        v2.5.14 装扮纯色（默认+自定义色）同改 im 底部弯钩尾巴随色（机主令「换了颜色
+                        以后小尾巴不见了」根修——旧顶部 3px 小三角同色融为一体不可见）；
+                        iOS 气泡样式（v2.5.14 新增）= 同款 im 尾巴，无自定义色时颜色走
+                        .ios-bub-tail-* CSS 类（深浅自适应）；毛玻璃/液态胶囊无尾巴 */}
                     {bvis.tail === 'im' && (
                       <span
                         aria-hidden="true"
-                        className={`absolute bottom-0 ${m.role === 'me' ? '-right-[6px]' : '-left-[6px]'} h-[18px] w-[14px]`}
-                        style={{ clipPath: m.role === 'me' ? TAIL_CLIP_RIGHT : TAIL_CLIP_LEFT, backgroundColor: bvis.tailColor }}
+                        className={`absolute bottom-0 ${m.role === 'me' ? '-right-[6px]' : '-left-[6px]'} h-[18px] w-[14px]${bvis.tailClass ? ` ${bvis.tailClass}` : ''}`}
+                        style={{
+                          clipPath: m.role === 'me' ? TAIL_CLIP_RIGHT : TAIL_CLIP_LEFT,
+                          ...(bvis.tailColor ? { backgroundColor: bvis.tailColor } : {}),
+                        }}
                       />
                     )}
                     {/* iOS 主题（v2.5.10 七彩气泡样式·蓝色）：底部弯钩剪影尾巴，
@@ -5631,12 +5636,13 @@ export function ChatPage({
                 }
               >
                 {/* v2.5.13 机主令「和QQ的一样、小尾巴在头像下面」：七彩（im）底部弯钩
-                    尾巴：bottom:0 贴底、与最后一行文字齐平、在底对齐头像的下方（随色） */}
+                    尾巴：bottom:0 贴底、与最后一行文字齐平、在底对齐头像的下方（随色）；
+                    v2.5.14 iOS 气泡样式：无自定义色时颜色走 .ios-bub-tail-* 类（深浅自适应） */}
                 {tvis.tail === 'im' && (
                   <span
                     aria-hidden="true"
-                    className="absolute -left-[6px] bottom-0 h-[18px] w-[14px]"
-                    style={{ clipPath: TAIL_CLIP_LEFT, backgroundColor: tvis.tailColor }}
+                    className={`absolute -left-[6px] bottom-0 h-[18px] w-[14px]${tvis.tailClass ? ` ${tvis.tailClass}` : ''}`}
+                    style={{ clipPath: TAIL_CLIP_LEFT, ...(tvis.tailColor ? { backgroundColor: tvis.tailColor } : {}) }}
                   />
                 )}
                 {/* iOS 主题（v2.5.10 七彩气泡样式·蓝色）：底部弯钩尾巴

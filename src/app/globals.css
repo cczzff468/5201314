@@ -1281,6 +1281,43 @@
   color: #FFFFFF;
 }
 
+/* v2.5.14 iOS 气泡样式（装扮 kind，非主题）：底部弯钩剪影尾巴的深浅自适应颜色
+ * （与 ios-bub-mine/theirs 气泡底色一致，TAIL_CLIP_LEFT/RIGHT 剪影由宿主渲染） */
+.ios-bub-tail-mine {
+  background: #147AFF;
+}
+.dark .ios-bub-tail-mine {
+  background: #2C7DFF;
+}
+.ios-bub-tail-theirs {
+  background: #E9E9EB;
+}
+.dark .ios-bub-tail-theirs {
+  background: #262628;
+}
+
+/* v2.5.14 ClawBot 微信接入页 Hero：在线呼吸动画（绿点/头像光环的脉动外晕） */
+@keyframes wxOnlineBreathKf {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 0.55;
+  }
+  50% {
+    transform: scale(1.45);
+    opacity: 0.12;
+  }
+}
+.wx-online-breath {
+  animation: wxOnlineBreathKf 2.4s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .wx-online-breath {
+    animation: none;
+    opacity: 0.35;
+  }
+}
+
 /* （v2.5.10 已退役）旧的 .ios-bub-tail-theirs/-mine ::before 圆形裁剪尾巴已删除——
  *  iOS 主题气泡改七彩气泡样式后，尾巴由宿主以 TAIL_CLIP_* 剪影 span 渲染（贴底、随色无接缝） */
 

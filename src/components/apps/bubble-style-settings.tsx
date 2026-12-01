@@ -61,6 +61,7 @@ const KIND_CAPTIONS: Record<BubbleStyleKind, string> = {
   frosted: '奶白磨砂 · 隐约透底',
   liquid: '清透水膜 · 透底',
   retro: '小圆角描边 · 古早味',
+  ios: 'iMessage · 蓝灰经典',
 };
 
 /** 玻璃卡（统一材质；圆角 22px） */
@@ -159,13 +160,14 @@ function PreviewBubble({
       {vis.tail === 'im' && (
         /* QQ 装扮纯色/七彩（第五十一轮）：信息 App 同款底部弯钩剪影尾巴（迷你版，随 tailColor 上色）。
            v2.5.13 机主令「小尾巴在头像下面那里，和QQ的一样」：微信七彩迷你预览同步改回
-           底部弯钩剪影（bottom:0 贴底、与最后一行文字齐平，同 QQ 预览几何） */
+           底部弯钩剪影（bottom:0 贴底、与最后一行文字齐平，同 QQ 预览几何）。
+           v2.5.14 iOS 气泡样式：无自定义色时颜色走 .ios-bub-tail-* 类（深浅自适应） */
         <span
           aria-hidden="true"
-          className={`absolute bottom-0 ${side === 'mine' ? '-right-[4px]' : '-left-[4px]'} h-[13px] w-[10px]`}
+          className={`absolute bottom-0 ${side === 'mine' ? '-right-[4px]' : '-left-[4px]'} h-[13px] w-[10px]${vis.tailClass ? ` ${vis.tailClass}` : ''}`}
           style={{
             clipPath: side === 'mine' ? TAIL_CLIP_RIGHT : TAIL_CLIP_LEFT,
-            backgroundColor: vis.tailColor || native,
+            ...(vis.tailColor ? { backgroundColor: vis.tailColor } : {}),
           }}
         />
       )}

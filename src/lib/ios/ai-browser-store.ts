@@ -124,6 +124,10 @@ export function isBrowserUsed(): boolean {
 interface AIBrowserState {
   /** 窗口是否展开 */
   open: boolean;
+  /** v2.5.14 悬浮球可见性（生命周期根修）：球 = 浏览器的「折叠态」——
+   *  窗口打开或最小化时 true；点窗口 X 关闭 / 长按球退出 / 切 App/回桌面时 false。
+   *  与旧「用过就常驻」的 used 逻辑解耦（旧版关了浏览器球永远留在屏上点不掉——本次根修）。 */
+  ballOpen: boolean;
   /** 唤起来源 */
   origin: 'ai' | 'ball' | 'link' | 'user';
   mode: AIBrowserMode;
@@ -143,7 +147,12 @@ interface AIBrowserState {
   /** 浏览器被用过（控制悬浮球出现） */
   used: boolean;
   openPanel: (opts?: { url?: string; query?: string; origin?: 'ai' | 'ball' | 'link' | 'user'; mode?: AIBrowserMode }) => void;
+  /** 关闭窗口（X）：浏览器与悬浮球同步退场（球从 DOM 移除） */
   closePanel: () => void;
+  /** 最小化（点球收起窗口）：窗口隐藏、球保留（球的折叠态语义） */
+  minimizePanel: () => void;
+  /** 悬浮球自身退出（长按球）：同步关浏览器 + 隐藏球 */
+  dismissBall: () => void;
   setMode: (m: AIBrowserMode) => void;
   setEngine: (e: SearchEngineId) => void;
   setEnginePicker: (open: boolean) => void;
@@ -161,6 +170,7 @@ const boot = loadPersisted();
 
 export const useAIBrowser = create<AIBrowserState>()((set, get) => ({
   open: false,
+  ballOpen: false,
   origin: 'user',
   mode: boot.mode === 'reader' ? 'reader' : 'web',
   page: boot.page ?? null,
@@ -178,6 +188,7 @@ export const useAIBrowser = create<AIBrowserState>()((set, get) => ({
     const prev = get().page?.url;
     set((s) => ({
       open: true,
+      ballOpen: true,
       origin: opts?.origin ?? 'user',
       mode: opts?.mode ?? s.mode,
       ...(url && url !== prev
@@ -191,7 +202,11 @@ export const useAIBrowser = create<AIBrowserState>()((set, get) => ({
     const after = get();
     persist({ page: after.page, mode: after.mode, engine: after.engine });
   },
-  closePanel: () => set({ open: false, enginePickerOpen: false }),
+  // v2.5.14：关闭窗口 = 浏览器与悬浮球同步退场（机主令「关掉浏览器后悬浮球永远留在屏幕上
+  // 点不掉」根修——关浏览器和关悬浮球是同一件事）
+  closePanel: () => set({ open: false, enginePickerOpen: false, ballOpen: false }),
+  minimizePanel: () => set({ open: false, enginePickerOpen: false }),
+  dismissBall: () => set({ open: false, enginePickerOpen: false, ballOpen: false }),
   setMode: (m) => {
     set({ mode: m });
     persist({ mode: m });

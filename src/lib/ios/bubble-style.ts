@@ -17,7 +17,7 @@
  */
 import type { CSSProperties } from 'react';
 
-export type BubbleStyleKind = 'default' | 'rainbow' | 'frosted' | 'liquid' | 'retro';
+export type BubbleStyleKind = 'default' | 'rainbow' | 'frosted' | 'liquid' | 'retro' | 'ios';
 
 /** 信息 App 同款气泡尾巴剪影（iMessage 弯钩剪影，viewBox 14×18）——
  *  QQ 装扮（纯色/七彩）气泡改成信息 App 同款后共用这对剪影（第五十一轮）；
@@ -106,7 +106,7 @@ export const RAINBOW_COLORS = [
   '#FB9F94', // 10 珊瑚
 ] as const;
 
-export const BUBBLE_KINDS: readonly BubbleStyleKind[] = ['default', 'rainbow', 'frosted', 'liquid', 'retro'];
+export const BUBBLE_KINDS: readonly BubbleStyleKind[] = ['default', 'rainbow', 'frosted', 'liquid', 'retro', 'ios'];
 
 /** 主题列表（设置页用——全部主题的权威清单；设置页按宿主 App 取子集） */
 export const BUBBLE_THEMES: readonly BubbleTheme[] = ['default', 'liquid', 'retro', 'ios'];
@@ -316,6 +316,12 @@ export function yiqTextOn(bg: string): '#000000' | '#FFFFFF' {
 /* v2.4.52（机主令「iOS 主题气泡删除重建，变成信息 App 气泡那样」）：v2.5.9 的 iOS 七彩
  * 色板（IOS_RAINBOW_COLORS / iosRainbowStyle）已删除——回归信息 App 经典两色
  * （ios-bub-mine 蓝渐变 / ios-bub-theirs 浅灰，globals.css）。 */
+
+/** hex → 指定亮度偏移后的 #hex（iOS 气泡自定义色的垂直微渐变用） */
+function shiftL(hex: string, dl: number): string {
+  const { h, s, l } = hexToHsl(hex);
+  return hslToHex(h, s, Math.max(0, Math.min(100, l + dl)));
+}
 
 // ---------------- 存储读回校验（store.load 用） ----------------
 
@@ -537,6 +543,19 @@ export function transcriptVisual(
     };
   }
 
+  if (kind === 'ios') {
+    // iOS 面板（v2.5.14）：与 iOS 气泡同语言——我方 iOS 蓝/对方浅灰染色面板（16px 圆角）
+    const mine = side === 'mine';
+    const base = color || (mine ? '#147AFF' : '#E9E9EB');
+    return {
+      override: true,
+      className: '',
+      style: { backgroundColor: withAlpha(base, 0.92), color: yiqTextOn(base) },
+      textClass: '',
+      radius: '16px',
+    };
+  }
+
   // default + 自定义色：染色面板（与气泡同色系，略深于气泡底不透明）
   const c = color as string;
   return {
@@ -727,28 +746,65 @@ export function bubbleVisual(
     };
   }
 
+  if (kind === 'ios') {
+    // iOS 气泡（v2.5.14 机主令「微信QQ气泡再添加一个iOS气泡」）：iMessage 同款——
+    // 我方 iOS 蓝纯色 + 纯白字（深色自适应走 .ios-bub-mine CSS 类）；对方浅灰 #E9E9EB +
+    // 深黑字（深色 #262628 + 白字）；16px 基圆角 + 尾巴侧底角收 4px（宿主按 im 尾巴规格拼）
+    // + 底部弯钩剪影尾巴（tailClass 携带深浅自适应尾巴色，与七彩 im 尾巴同几何）。
+    // 自定义色 = 我方该色垂直微渐变（亮 9%→暗 9%，尾巴取渐变底色）；对方平色染。
+    const mine = side === 'mine';
+    if (color) {
+      const topC = shiftL(color, 9);
+      const botC = shiftL(color, -9);
+      return {
+        override: true,
+        className: '',
+        style: {
+          ...(mine
+            ? { background: `linear-gradient(180deg, ${topC} 0%, ${botC} 100%)` }
+            : { backgroundColor: color }),
+          color: yiqTextOn(color),
+          borderRadius: '16px',
+        },
+        tail: 'im',
+        tailColor: mine ? botC : color,
+      };
+    }
+    return {
+      override: true,
+      className: mine ? 'ios-bub-mine' : 'ios-bub-theirs',
+      style: {},
+      tail: 'im',
+      tailColor: '',
+      tailClass: mine ? 'ios-bub-tail-mine' : 'ios-bub-tail-theirs',
+    };
+  }
+
   // default + 自定义色：仅换底色/文字色；圆角：QQ 装扮后 16px（v2.5.10 机主令底部尾巴规格：
-  // 16px 基圆角 + 尾巴侧底角 4px，由宿主按组尾拼接）；微信/信息保持原生（不覆盖）。
-  // 尾巴按 App —— QQ 第五十一轮起改成信息 App 同款（'im' 底部弯钩剪影；
-  // v2.5.10 起定位改气泡底部、与最后一行文字齐平）；微信/信息保持原生尾巴（随色）
+  // 16px 基圆角 + 尾巴侧底角 4px，由宿主按组尾拼接）；v2.5.14 起微信同步 im 底部弯钩尾巴规格
+  // （机主令「默认气泡换了颜色以后小尾巴不见了」根修：旧版微信保持顶部 3px 小三角随色——
+  // 同色小三角与气泡几乎融为一体看不见；改与 QQ/七彩/iOS 同款底部弯钩尾巴随色，挂底角可见）。
   return {
     override: true,
     className: '',
     style: {
       backgroundColor: color,
       color: yiqTextOn(color as string),
-      ...(app === 'qq' ? { borderRadius: '16px' } : {}),
+      borderRadius: '16px',
     },
-    tail: app === 'qq' ? 'im' : 'native',
+    tail: 'im',
     tailColor: color as string,
   };
 }
 
-/** 样式中文名（设置页/收藏夹展示用） */
+/** 样式中文名（设置页/收藏夹展示用）。
+ *  v2.5.14 新增 ios（机主令「微信QQ气泡再添加一个iOS气泡」）：iMessage 同款——
+ *  我方 iOS 蓝/对方浅灰、16px 圆角 + 底部弯钩尾巴（作为气泡样式可选，不切主题） */
 export const BUBBLE_KIND_LABEL: Record<BubbleStyleKind, string> = {
   default: '默认',
   rainbow: '七彩',
   frosted: '毛玻璃',
   liquid: '液态',
   retro: '古早',
+  ios: 'iOS',
 };

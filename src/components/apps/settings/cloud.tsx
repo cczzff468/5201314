@@ -25,11 +25,13 @@ import {
   Bot,
   CheckCircle2,
   ChevronDown,
+  ChevronRight,
   ClipboardList,
   Eye,
   EyeOff,
   Loader2,
   MessageCircle,
+  MessageCircleHeart,
   Settings2,
 } from 'lucide-react';
 
@@ -98,6 +100,10 @@ import {
 
 // v2.6 悬浮球避让：ClawBot 页挂载期间隐藏全局语音悬浮球（步骤二二维码卡不被遮挡）
 import { setAgentBallSuppressed } from '@/lib/ios/agent-ball-suppress';
+
+// v2.5.14 微信顶部卡「点击直达聊天」：已接入时点卡片切到微信 App 并进入 TA 的会话
+import { useUI } from '@/lib/ios/store';
+import { useWxConnect } from '@/lib/ios/weixin-connect';
 
 // 内置 IM 网关（v7：免费·免配置——QQ 走官方 WebSocket 长连接，微信长轮询 7×24；
 // v2.5.7 机主令「不需要开关，一直开着」：挂载即拉起 + 掉线自愈常驻）
@@ -378,6 +384,17 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
 
   const [toastMsg, showToast] = useLocalToast();
 
+  // v2.5.14 微信顶部卡（机主令「已接入时显示 TA 正在微信等你，点击直达聊天」）：
+  // 卡片文案状态感知 + 点卡片切到微信 App 并直接进入 TA 的会话（pendingChatContact 直达）
+  const switchToApp = useUI((s) => s.switchToApp);
+  const setPendingChatContact = useUI((s) => s.setPendingChatContact);
+  const wxBoundId = useWxConnect((s) => s.login?.boundContactId ?? null);
+  const goWxChat = () => {
+    if (!wxBoundId) return;
+    setPendingChatContact(wxBoundId);
+    switchToApp('wechat');
+  };
+
   // v2.5.0 MCP 两通道状态（10s 轮询） ——
   const [chStatus, setChStatus] = useState<Record<ImChannelKind, ImChannelStatus | null>>({
     weixin: null,
@@ -475,17 +492,26 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
    *  v2.5.7「在线有异常弹出弹窗看，不需要显示在下面」）。
    *  v2.5.8 与接入页统一（机主令「接入页显示接入成功、ClawBot 界面显示未接入」根修）：
    *  徽标并入内置网关通道状态——接入页扫码连的是网关通道（微信 iLink / QQ 官方 WS），
-   *  网关在跑/ready 就算在线，不再只看 MCP 通道自己的状态。 */
+   *  网关在跑/ready 就算在线，不再只看 MCP 通道自己的状态。
+   *  v2.5.14（机主令「QQ 接入正常回复也正常，但还是显示 QQ 通道异常 · 网关连接中···」根修）：
+   *  在线时另一条重复通道（MCP 子通道）的「连接中」类瞬态残错是噪音不是异常——QQ 官方
+   *  WS 单连接，网关在线时 MCP 子通道必然互踢挂着「QQ 网关连接中…」，真收发走网关；
+   *  在线只认绿色，只有非瞬态真错误（凭证有误/网关地址失败等）才挂「在线（有异常）」。 */
   const channelBadge = (kind: ImChannelKind): { tone: 'ok' | 'off' | 'err'; text: string; errDetail?: string } => {
     const st = chStatus[kind];
     const gwWxOn = Boolean(gwStatus?.running && gwStatus.wx?.running);
     const gwQqOn = gwStatus?.qq?.state === 'ready';
     const gwErr = kind === 'weixin' ? gwStatus?.wx?.lastError : gwStatus?.qq?.lastError;
+    /** 瞬态「连接中」类文案（另一条重复通道的噪音；在线时不算异常，离线时灰徽标不吓人） */
+    const isTransient = (t: string) => !t || t.includes('连接中') || t.includes('正在连接');
     if (!st) {
       // MCP 服务未起但网关通道在线：仍算在线（接入页成功的那条路就是网关）
       const gwOn = kind === 'weixin' ? gwWxOn : gwQqOn;
       if (gwOn) return { tone: 'ok', text: '在线' };
-      if (gwErr) return { tone: 'err', text: '异常', errDetail: gwErr };
+      if (gwErr) {
+        if (isTransient(gwErr)) return { tone: 'off', text: '连接中' };
+        return { tone: 'err', text: '异常', errDetail: gwErr };
+      }
       return { tone: 'off', text: '服务未启动' };
     }
     // v2.5.2 凭证有误优先于一切（认证失败已停自动重试——重新填凭证才能恢复）
@@ -494,8 +520,12 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
     // v2.5.8 网关通道也算在线（与接入页统一）
     const unifiedOnline = online || (kind === 'weixin' ? gwWxOn : gwQqOn);
     const errText = st.lastError || gwErr || '';
-    if (unifiedOnline && errText) return { tone: 'err', text: '在线（有异常）', errDetail: errText };
-    if (unifiedOnline) return { tone: 'ok', text: '在线' };
+    if (unifiedOnline) {
+      // v2.5.14：在线即绿——瞬态「连接中」残错（MCP 子通道与网关互踢的常态噪音）不再挂
+      // 「在线（有异常）」吓人；仅非瞬态真错误才提示
+      if (errText && !isTransient(errText)) return { tone: 'err', text: '在线（有异常）', errDetail: errText };
+      return { tone: 'ok', text: '在线' };
+    }
     // v2.5.8「连接中」是瞬态不是异常——灰徽标直说（不再橙灯吓人）
     if (errText.includes('连接中')) return { tone: 'off', text: '连接中' };
     if (errText) return { tone: 'err', text: '异常', errDetail: errText };
@@ -514,11 +544,16 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
           {/* ============ 微信 tab（机主令「把微信和QQ变成两个tab吧」）：微信通道卡 ============ */}
           {tab === 'wx' && (
             <>
+              {/* v2.5.14 微信顶部卡（机主令「已接入时显示 TA 正在微信等你，点击直达聊天」）：
+                  状态感知文案——已接入 → 暖文案 + 点卡片直达微信 App 的 TA 会话；
+                  未接入才显示扫码引导文案 */}
               <GlassChannelCard
                 testid="im-weixin-fold"
                 icon={<MessageCircle className="h-[18px] w-[18px]" strokeWidth={2.1} aria-hidden="true" />}
                 title="微信"
-                hint="扫码登录小号，TA 就在微信里跟你聊"
+                hint={channelBadge('weixin').tone === 'ok' ? 'TA 正在微信等你 💬 · 点击去聊天' : '扫码登录小号，TA 就在微信里跟你聊'}
+                hintLive={channelBadge('weixin').tone === 'ok'}
+                onCardClick={channelBadge('weixin').tone === 'ok' ? goWxChat : undefined}
                 badge={channelBadge('weixin')}
                 onBadgeClick={() => {
                   const d = channelBadge('weixin');
@@ -776,8 +811,10 @@ function GlassChannelCard({
   icon,
   title,
   hint,
+  hintLive = false,
   badge,
   onBadgeClick,
+  onCardClick,
   onConfigure,
   configureDisabled = false,
   testid,
@@ -786,9 +823,13 @@ function GlassChannelCard({
   icon: ReactNode;
   title: string;
   hint?: string;
+  /** v2.5.14：hint 是否为「在线可点」的暖文案（品牌蓝上色 + 点击反馈） */
+  hintLive?: boolean;
   badge?: { tone: 'ok' | 'off' | 'err'; text: string; errDetail?: string };
   /** 徽标点击（err 态弹窗看异常详情，v2.5.7 机主令） */
   onBadgeClick?: () => void;
+  /** v2.5.14 卡片点击（已接入时点标题区直达聊天） */
+  onCardClick?: () => void;
   /** 「配置」胶囊按钮（打开凭证弹窗）；不传 = 该通道无凭证配置 */
   onConfigure?: () => void;
   configureDisabled?: boolean;
@@ -807,7 +848,21 @@ function GlassChannelCard({
           </span>
           <div className="min-w-0 flex-1">
             <span className="block truncate text-[15px] font-semibold text-zinc-900">{title}</span>
-            {hint ? <span className="mt-0.5 block truncate text-[11.5px] leading-tight text-zinc-500">{hint}</span> : null}
+            {hint ? (
+              onCardClick ? (
+                /* v2.5.14 可点直达：暖文案（品牌蓝）+ 整块可点 + 按下反馈 */
+                <button
+                  type="button"
+                  onClick={onCardClick}
+                  className="mt-0.5 -ml-1 flex max-w-full items-center gap-1 truncate rounded-full px-1 py-[2px] text-left text-[11.5px] leading-tight text-[#4A9EF5] transition-opacity active:opacity-55"
+                >
+                  <span className="truncate">{hint}</span>
+                  <ChevronRight className="h-3 w-3 shrink-0" strokeWidth={2.4} aria-hidden="true" />
+                </button>
+              ) : (
+                <span className={`mt-0.5 block truncate text-[11.5px] leading-tight ${hintLive ? 'text-[#4A9EF5]' : 'text-zinc-500'}`}>{hint}</span>
+              )
+            ) : null}
           </div>
           {onConfigure ? (
             <button
@@ -829,15 +884,15 @@ function GlassChannelCard({
   );
 }
 
-/** 通道操作区（v2.5.8）：测试发送（↑ 键）。
+/** 通道操作区（v2.5.8）：测试发送。
  *  v2.6.1（机主令「用微信通道发一句测试…应该在下面」）：从通道卡 children 挪出，渲染在
  *  各 tab 最底部（通道卡 → 内嵌接入页 → 本测试输入行）；不在线时渲染空行，底部由页面
  *  容器 pb-24 兜底避让悬浮 tab 栏。
+ *  v2.5.14（机主规格「底部输入区升级」）：有温度的 placeholder「给 TA 发条消息试试…」+
+ *  发送键禁用态浅灰/可用态品牌蓝（带按下缩放）+ 发送后「已送达微信/QQ」小字反馈。
  *  启动/停止按钮与自动回复开关已删（机主令「启动按钮删除」「自动回复开关删除，一直开着」）——
  *  通道服务常驻自动恢复（keeper + 启动自恢复），自动回复永远开着；QQ 通道的启动入口在
- *  「配置」弹窗的「保存并启动」，微信通道在扫码接入（save-token 即起轮询）。
- *  统计胶囊条已删（机主令「已回 X 条 · 收到 X 条 · 模型…那一行删除」）——异常信息改徽标
- *  点击弹窗看（channelBadge errDetail），不再铺在卡片下方。 */
+ *  「配置」弹窗的「保存并启动」，微信通道在扫码接入（save-token 即起轮询）。 */
 function ChannelActions({
   kind,
   status,
@@ -857,6 +912,13 @@ function ChannelActions({
 }) {
   const online = kind === 'qq' ? Boolean(status?.running && status?.gatewayReady) : Boolean(status?.running);
   const draft = testDrafts[kind] ?? '';
+  /** 发送成功反馈（「已送达微信/QQ」小字，2.5s 自动消失） */
+  const [sentOk, setSentOk] = useState(false);
+  useEffect(() => {
+    if (!sentOk) return;
+    const t = window.setTimeout(() => setSentOk(false), 2500);
+    return () => window.clearTimeout(t);
+  }, [sentOk]);
   const sendTest = async () => {
     const text = draft.trim();
     if (!text || sending) return;
@@ -864,33 +926,53 @@ function ChannelActions({
     try {
       const r = await imChannelSend(kind, text);
       if (!r.ok) onResult({ title: '测试发送失败', body: r.msg });
-      else onTestText((prev) => ({ ...prev, [kind]: '' }));
+      else {
+        onTestText((prev) => ({ ...prev, [kind]: '' }));
+        setSentOk(true);
+      }
     } finally {
       setSending(false);
     }
   };
   return (
-    <div className="space-y-2.5">
-      {/* 测试发送（MCP 通道在线才展示；v2.5.7 机主令「发送键变成 ↑」） */}
+    <div className="space-y-2">
+      {/* 测试发送（通道在线才展示；v2.5.14 iMessage 风输入条：白卡胶囊 + 暖 placeholder +
+          品牌蓝 ↑ 发送键——禁用态浅灰、可用态品牌蓝、按下缩放反馈） */}
       {online && (
-        <div className="flex items-center gap-2">
-          <Input
-            value={draft}
-            onChange={(e) => onTestText((prev) => ({ ...prev, [kind]: e.target.value }))}
-            onKeyDown={(e) => { if (e.key === 'Enter') void sendTest(); }}
-            placeholder={`用${IM_CHANNELS[kind].label}通道发一句测试…`}
-            className="h-10 rounded-full text-[13px] border-[#4A9EF5]/15 bg-white shadow-[inset_0_1px_0_rgba(255,255,255,0.7)] backdrop-blur-2xl"
-            data-testid={`im-${kind}-test-input`}
-          />
-          <button
-            data-testid={`im-${kind}-test-send`}
-            disabled={!draft.trim() || sending}
-            onClick={() => void sendTest()}
-            aria-label="发送测试消息"
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#4A9EF5] text-white shadow-[0_5px_14px_rgba(74,158,245,0.25)] transition-all active:scale-[0.95] active:bg-[#3B8BE8] disabled:opacity-40"
-          >
-            {sending ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <ArrowUp className="h-[18px] w-[18px]" strokeWidth={2.4} aria-hidden="true" />}
-          </button>
+        <div>
+          <div className="flex items-center gap-2 rounded-[20px] bg-white p-[6px] pl-3.5 shadow-[0_2px_12px_rgba(0,0,0,0.04)] dark:bg-[#1C1E23] dark:shadow-[0_2px_12px_rgba(0,0,0,0.25)]">
+            <MessageCircleHeart className="h-[17px] w-[17px] shrink-0 text-[#4A9EF5]/70" strokeWidth={2} aria-hidden="true" />
+            <input
+              value={draft}
+              onChange={(e) => onTestText((prev) => ({ ...prev, [kind]: e.target.value }))}
+              onKeyDown={(e) => { if (e.key === 'Enter') void sendTest(); }}
+              placeholder="给 TA 发条消息试试…"
+              aria-label={`用${IM_CHANNELS[kind].label}通道发一句测试`}
+              data-testid={`im-${kind}-test-input`}
+              className="h-9 min-w-0 flex-1 bg-transparent text-[14px] text-zinc-800 outline-none placeholder:text-zinc-400 dark:text-zinc-100 dark:placeholder:text-zinc-500"
+            />
+            <button
+              type="button"
+              data-testid={`im-${kind}-test-send`}
+              disabled={!draft.trim() || sending}
+              onClick={() => void sendTest()}
+              aria-label="发送测试消息"
+              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-all active:scale-[0.90] ${
+                draft.trim() && !sending
+                  ? 'bg-[#4A9EF5] text-white shadow-[0_4px_12px_rgba(74,158,245,0.28)] active:bg-[#3B8BE8]'
+                  : 'bg-black/[0.06] text-black/30 dark:bg-white/[0.08] dark:text-white/30'
+              }`}
+            >
+              {sending ? <Loader2 className="h-[16px] w-[16px] animate-spin" aria-hidden="true" /> : <ArrowUp className="h-[17px] w-[17px]" strokeWidth={2.6} aria-hidden="true" />}
+            </button>
+          </div>
+          {/* 发送成功反馈：「已送达微信/QQ」小字 */}
+          {sentOk ? (
+            <p className="mt-1.5 flex items-center gap-1 pl-1.5 text-[11.5px] font-medium text-[#1FA860]" data-testid={`im-${kind}-test-sent`}>
+              <CheckCircle2 className="h-[12px] w-[12px]" strokeWidth={2.4} aria-hidden="true" />
+              已送达{IM_CHANNELS[kind].label}
+            </p>
+          ) : null}
         </div>
       )}
     </div>

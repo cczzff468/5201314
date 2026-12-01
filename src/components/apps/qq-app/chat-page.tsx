@@ -5211,8 +5211,11 @@ export function ChatPage({
                       {bvis.tail === 'im' && lastOfGroup && (
                         <span
                           aria-hidden="true"
-                          className={`absolute bottom-0 ${mine ? '-right-[6px]' : '-left-[6px]'} h-[18px] w-[14px]`}
-                          style={{ clipPath: mine ? TAIL_CLIP_RIGHT : TAIL_CLIP_LEFT, backgroundColor: bvis.tailColor }}
+                          className={`absolute bottom-0 ${mine ? '-right-[6px]' : '-left-[6px]'} h-[18px] w-[14px]${bvis.tailClass ? ` ${bvis.tailClass}` : ''}`}
+                          style={{
+                            clipPath: mine ? TAIL_CLIP_RIGHT : TAIL_CLIP_LEFT,
+                            ...(bvis.tailColor ? { backgroundColor: bvis.tailColor } : {}),
+                          }}
                         />
                       )}
                       {/* iOS 主题（v2.5.10 七彩气泡样式·蓝色）：组尾底部弯钩剪影尾巴，
@@ -5420,12 +5423,13 @@ export function ChatPage({
                     : undefined
                 }
               >
-                {/* v2.5.10 底部弯钩尾巴（与文本气泡同款：bottom:0 贴底、与最后一行齐平） */}
+                {/* v2.5.10 底部弯钩尾巴（与文本气泡同款：bottom:0 贴底、与最后一行齐平）；
+                    v2.5.14 iOS 气泡样式：无自定义色时颜色走 .ios-bub-tail-* 类（深浅自适应） */}
                 {tvis.tail === 'im' && (
                   <span
                     aria-hidden="true"
-                    className="absolute -left-[6px] bottom-0 h-[18px] w-[14px]"
-                    style={{ clipPath: TAIL_CLIP_LEFT, backgroundColor: tvis.tailColor }}
+                    className={`absolute -left-[6px] bottom-0 h-[18px] w-[14px]${tvis.tailClass ? ` ${tvis.tailClass}` : ''}`}
+                    style={{ clipPath: TAIL_CLIP_LEFT, ...(tvis.tailColor ? { backgroundColor: tvis.tailColor } : {}) }}
                   />
                 )}
                 {!tvis.override && iosAny && (
