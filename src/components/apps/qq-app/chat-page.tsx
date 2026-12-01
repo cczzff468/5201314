@@ -5175,19 +5175,13 @@ export function ChatPage({
                         bvis.override
                           ? `rounded-[10px] px-[14px] py-[10px] text-[16px] leading-[1.5] ${bvis.className}`
                           : iosAny
-                          ? /* v2.4.52（机主令「iOS 主题气泡删除重建，变成信息 App 气泡那样」）：
-                               与微信端同步换回信息 App 完美气泡语言——20px 基圆角 + 内距 16/10 +
-                               16px/1.4 + ios-bub-mine/theirs 配色（蓝/浅灰，深色自适应）+
-                               伪元素弯钩尾巴挂组内首条（ios-bub-tail-*）+ 组内角收紧
-                               （与 v2.4.49 的「QQ 壳 iOS 色」几何退役） */
-                            `ios-bub-${mine ? 'mine' : 'theirs'} rounded-[20px] px-[16px] py-[10px] text-[16px] leading-[1.4] ${
-                              firstOfGroup
-                                ? mine
-                                  ? 'ios-bub-tail-mine rounded-br-[4px]'
-                                  : 'ios-bub-tail-theirs rounded-bl-[4px]'
-                                : ''
-                            }${!firstOfGroup ? (mine ? ' rounded-tr-[4px]' : ' rounded-tl-[4px]') : ''}${
-                              !firstOfGroup && !lastOfGroup ? (mine ? ' rounded-br-[4px]' : ' rounded-bl-[4px]') : ''
+                          ? /* v2.5.10（机主令「QQ/微信 iOS 主题气泡变成七彩气泡样式，
+                               颜色是蓝色、不要变色」）：七彩气泡同款几何——16px 基圆角 +
+                               组尾尾巴侧底角收 4px + 底部弯钩剪影尾巴（与最后一行文字齐平）；
+                               配色 = iOS 蓝纯色（ios-bub-mine/theirs，深色自适应），
+                               尾巴同色平色无接缝 */
+                            `ios-bub-${mine ? 'mine' : 'theirs'} rounded-[16px] px-[14px] py-[10px] text-[16px] leading-[1.5] ${
+                              lastOfGroup ? (mine ? 'rounded-br-[4px]' : 'rounded-bl-[4px]') : ''
                             }`
                           : mine
                           ? // 第六十九轮：qq-bub-mine/theirs 语义锚点 —— 聊天设置的自定义 CSS
@@ -5203,33 +5197,46 @@ export function ChatPage({
                         bvis.override
                           ? {
                               ...bvis.style,
-                              // 信息式组尾小角：装扮纯色/七彩（im 尾巴）与古早（retro 尾巴）时，
-                              // 组尾尾巴侧底角收 5px（inline borderRadius 会盖掉类圆角，故在此一并算好四角；
-                              // im 基角 18px / retro 基角 12px=retroQqRadius）；胶囊装扮保持 999px
+                              // v2.5.10 机主令「尾巴位于气泡底部、与最后一行文字齐平」：
+                              // 装扮纯色/七彩（im 尾巴）时组尾尾巴侧底角收 4px，基角 16px
+                              // （我方右下角收 / 对方左下角收，尾巴剪影贴底无缝）；
+                              // 古早（retro 尾巴）维持 12px 基角 + 5px 尾角；胶囊装扮保持 999px
                               ...(bvis.tail === 'im'
-                                ? { borderRadius: lastOfGroup ? (mine ? '18px 18px 5px 18px' : '18px 18px 18px 5px') : '18px' }
+                                ? { borderRadius: lastOfGroup ? (mine ? '16px 16px 4px 16px' : '16px 16px 16px 4px') : '16px' }
                                 : bvis.tail === 'retro'
                                   ? { borderRadius: lastOfGroup ? (mine ? '12px 12px 5px 12px' : '12px 12px 12px 5px') : '12px' }
                                   : {}),
                             }
+                          : iosAny
+                          ? /* iOS 主题（七彩样式·蓝色）：组尾尾巴侧底角同样收 4px——
+                               inline 盖掉类圆角（Tailwind 同权重 shorthand 会盖掉 rounded-*-* longhand） */
+                            { borderRadius: lastOfGroup ? (mine ? '16px 16px 4px 16px' : '16px 16px 16px 4px') : '16px' }
                           : mine && !iosAny
                           ? { backgroundColor: '#0099FF' }
-                          : /* v2.4.52（机主令「iOS 主题气泡删除重建，变成信息 App 气泡那样」）：
-                               七彩循环覆盖已删——回归信息 App 经典配色（ios-bub 类，
-                               尾巴 ios-bub-tail-* background:inherit 随底色） */
-                            undefined
+                          : undefined
                       }
                     >
                       {/* v2.4.49 iOS 主题无尾巴（机主令「QQ 换了颜色的气泡」——
-                          QQ 泡型本来就无尾；上一版 ios-bub-tail-* 伪元素弯钩与
-                          clipPath 弯钩 span 均已退役；装扮尾巴（im/retro）不受影响保留 */}
-                      {/* 气泡小尾巴（第五十一轮：QQ 换色/七彩气泡 = 信息 App 同款；v2.4.43 机主令：
-                          垂直位置改 top:20px 头像中心对齐，多行文本气泡上下撑开时尾巴钉死原高度） */}
-                      {bvis.tail === 'im' && (
+                          QQ 泡型本来就无尾；v2.5.10 iOS 主题换七彩气泡样式，尾巴见下方 iosBottomTail）*/}
+                      {/* 气泡小尾巴（v2.5.10 机主令「尾巴位于气泡底部、与最后一行文字齐平」）：
+                          QQ 换色/七彩 = 信息 App 同款弯钩剪影，bottom:0 贴底定位——
+                          短消息单行时尾巴对齐该行；长消息自动跟随最后一行（无需计算行数） */}
+                      {bvis.tail === 'im' && lastOfGroup && (
                         <span
                           aria-hidden="true"
-                          className={`absolute top-[20px] ${mine ? '-right-[6px]' : '-left-[6px]'} h-[18px] w-[14px]`}
+                          className={`absolute bottom-0 ${mine ? '-right-[6px]' : '-left-[6px]'} h-[18px] w-[14px]`}
                           style={{ clipPath: mine ? TAIL_CLIP_RIGHT : TAIL_CLIP_LEFT, backgroundColor: bvis.tailColor }}
+                        />
+                      )}
+                      {/* iOS 主题（v2.5.10 七彩气泡样式·蓝色）：组尾底部弯钩剪影尾巴，
+                          bottom:0 贴底与最后一行文字齐平，平色与气泡底一致无缝 */}
+                      {!bvis.override && iosAny && lastOfGroup && (
+                        <span
+                          aria-hidden="true"
+                          className={`absolute bottom-0 ${mine ? '-right-[6px]' : '-left-[6px]'} h-[18px] w-[14px] ${
+                            mine ? 'bg-[#147AFF] dark:bg-[#2C7DFF]' : 'bg-[#E9E9EB] dark:bg-[#262628]'
+                          }`}
+                          style={{ clipPath: mine ? TAIL_CLIP_RIGHT : TAIL_CLIP_LEFT }}
                         />
                       )}
                       {bvis.tail === 'retro' && (
@@ -5410,34 +5417,43 @@ export function ChatPage({
                   tvis.override
                     ? tvis.className
                     : iosAny
-                      ? /* v2.4.52（机主令「iOS 主题气泡删除重建，变成信息 App 气泡那样」）：
-                           正在输入气泡同步信息 App 完美气泡语言（20px + 伪元素弯钩尾巴，
-                           与正文气泡一字不差，v2.4.49 的 QQ 几何退役） */
-                        'ios-bub-theirs ios-bub-tail-theirs rounded-[20px] rounded-bl-[4px]'
+                      ? /* v2.5.10（七彩气泡样式·蓝色）：正在输入气泡同步几何——
+                           16px 基圆角 + 左下角收 4px + 底部弯钩尾巴（span 渲染） */
+                        'ios-bub-theirs rounded-[16px] rounded-bl-[4px]'
                       : 'rounded-[10px] bg-white dark:bg-[#2A2C31]'
                 }`}
                 style={
                   tvis.override
                     ? {
                         ...tvis.style,
-                        // 信息式尾巴侧底角收 5px（与文本气泡组尾同口径；im 基角 18px /
-                        // 古早基角 12px=retroQqRadius；胶囊装扮保持 999px）
+                        // v2.5.10 底部尾巴规格：尾巴侧底角收 4px、基角 16px（与文本气泡组尾同口径；
+                        // iOS 主题同样 inline 盖掉类圆角；古早基角 12px=retroQqRadius；胶囊装扮保持 999px）
                         ...(tvis.tail === 'im'
-                          ? { borderRadius: '18px 18px 18px 5px' }
+                          ? { borderRadius: '16px 16px 16px 4px' }
                           : tvis.tail === 'retro'
                             ? { borderRadius: '12px 12px 12px 5px' }
-                            : {}),
+                            : iosAny
+                              ? { borderRadius: '16px 16px 16px 4px' }
+                              : {}),
                       }
+                    : iosAny
+                    ? { borderRadius: '16px 16px 16px 4px' }
                     : undefined
                 }
               >
-                {/* v2.4.49 iOS 主题无尾巴（机主令「QQ 换了颜色的气泡」；装扮
-                    im/retro 尾巴不受影响保留） */}
+                {/* v2.5.10 底部弯钩尾巴（与文本气泡同款：bottom:0 贴底、与最后一行齐平） */}
                 {tvis.tail === 'im' && (
                   <span
                     aria-hidden="true"
-                    className="absolute -left-[6px] top-[20px] h-[18px] w-[14px]"
+                    className="absolute -left-[6px] bottom-0 h-[18px] w-[14px]"
                     style={{ clipPath: TAIL_CLIP_LEFT, backgroundColor: tvis.tailColor }}
+                  />
+                )}
+                {!tvis.override && iosAny && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute -left-[6px] bottom-0 h-[18px] w-[14px] bg-[#E9E9EB] dark:bg-[#262628]"
+                    style={{ clipPath: TAIL_CLIP_LEFT }}
                   />
                 )}
                 {tvis.tail === 'retro' && (

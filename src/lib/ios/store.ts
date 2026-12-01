@@ -524,6 +524,12 @@ interface SettingsState {
   splashTheme: CoveSplashTheme;
   /** 切换开屏动画主题（即时持久化：localStorage 同步写（下会冷启动首帧即生效）+ IndexedDB） */
   setSplashTheme: (t: CoveSplashTheme) => void;
+  /** 记忆面板 UI 主题（v2.5.10 机主令「记忆面板双主题」）：normal=极简普通版 /
+   *  starry=浪漫星空版（夜空渐变 + 星星闪烁动画 + 磨砂玻璃发光卡）；
+   *  持久化 settings.memPanelTheme，重启自动应用上次选择 */
+  memPanelTheme: 'normal' | 'starry';
+  /** 切换记忆面板主题（立即持久化；面板实时生效无需刷新） */
+  setMemPanelTheme: (t: 'normal' | 'starry') => void;
   /** 后台保活开关（v80）：开启后切到后台/锁屏时尽量保持网页运行——Worker 心跳 +
    *  无声音频双通道防节流/防冻结，AI 主动消息与后台接力轮询不中断（代价是略更耗电） */
   bgKeepAlive: boolean;
@@ -662,6 +668,7 @@ export const useSettings = create<SettingsState>((set, get) => ({
   batteryPercent: 'outside',
   appIcon: '3',
   splashTheme: 'star',
+  memPanelTheme: 'normal',
   bgKeepAlive: false,
   assistViewer: false,
   assistQuickOps: false,
@@ -678,7 +685,7 @@ export const useSettings = create<SettingsState>((set, get) => ({
   load: async () => {
     if (get().loaded) return;
     try {
-      const [themeRec, wallpaperRec, lockWallpaperRec, apiRec, presetsRec, apiFallbacksRec, visionRec, visionPresetsRec, lockRec, profileRec, iconsRec, ttsRec, sttRec, imgGenRec, imgGenPresetsRec, fontRec, fontScaleRec, fontWeightRec, statusBarRec, statusBarModeRec, iconStyleRec, goodsImgStyleRec, themeResetRec, islandPersistentRec, assistViewerRec, assistQuickOpsRec, bubbleStyleRec, bubbleSchemesRec, liquidSkinRec, iosChatVerRec, chatDecorRec, customCssRec, bgKeepAliveRec, batteryPercentRec, appIconRec, iconChosenRec, icon40Rec, icon41Rec, splashThemeRec] = await Promise.all([
+      const [themeRec, wallpaperRec, lockWallpaperRec, apiRec, presetsRec, apiFallbacksRec, visionRec, visionPresetsRec, lockRec, profileRec, iconsRec, ttsRec, sttRec, imgGenRec, imgGenPresetsRec, fontRec, fontScaleRec, fontWeightRec, statusBarRec, statusBarModeRec, iconStyleRec, goodsImgStyleRec, themeResetRec, islandPersistentRec, assistViewerRec, assistQuickOpsRec, bubbleStyleRec, bubbleSchemesRec, liquidSkinRec, iosChatVerRec, chatDecorRec, customCssRec, bgKeepAliveRec, batteryPercentRec, appIconRec, iconChosenRec, icon40Rec, icon41Rec, splashThemeRec, memPanelThemeRec] = await Promise.all([
         localDB.get('settings', 'theme'),
         localDB.get('settings', 'wallpaper'),
         localDB.get('settings', 'lockWallpaper'),
@@ -718,6 +725,7 @@ export const useSettings = create<SettingsState>((set, get) => ({
         localDB.get('settings', 'icon40'),
         localDB.get('settings', 'icon41'),
         localDB.get('settings', 'splashTheme'),
+        localDB.get('settings', 'memPanelTheme'),
       ]);
 
       // 性能：八个含敏感 Key 的字段并行解密（secret-box 的 PBKDF2 密钥进程内缓存只派生一次）——
@@ -1111,6 +1119,8 @@ export const useSettings = create<SettingsState>((set, get) => ({
             splashThemeRec?.value === 'none'
             ? splashThemeRec.value
             : readSplashTheme(),
+        // 记忆面板主题（v2.5.10 双主题）：非法值/无记录回极简普通版
+        memPanelTheme: memPanelThemeRec?.value === 'starry' ? 'starry' : 'normal',
         iconStyle,
         goodsImgStyle,
         // 聊天气泡装扮 + 收藏夹：无记录/脏数据回默认（normalize 内部校验 kind/color/结构）
@@ -1331,6 +1341,14 @@ export const useSettings = create<SettingsState>((set, get) => ({
     writeSplashThemeSync(t);
     writeSplashThemeCookie(t);
     void localDB.put('settings', { key: 'splashTheme', value: t });
+  },
+
+  setMemPanelTheme: (t) => {
+    // v2.5.10 记忆面板双主题：normal=极简普通版 / starry=浪漫星空版；非法值拒绝写入
+    if (t !== 'normal' && t !== 'starry') return;
+    set({ memPanelTheme: t });
+    // IndexedDB 持久化（本地数据库）：重启后 load 读回自动应用上次选择
+    void localDB.put('settings', { key: 'memPanelTheme', value: t });
   },
 
   setIslandPersistent: (v) => {

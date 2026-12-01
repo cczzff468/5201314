@@ -2548,6 +2548,9 @@ export function memAfterAiTurn(
 ): void {
   if (!contactId) return;
   setMemScopeForApp(app); // 多账号：按当前聊天 App 的账号写记忆
+  // 每日自动归纳（v2.5.10）：每轮聊天后顺带检查——新的一天后台静默跑一次
+  //（把当天的聊天补提为记忆条目 + 达阈值凝结核心/长期；当天已跑则零开销直通）
+  memDailyAutoMaybeStart(apiConfig);
   const scope = opts?.roundScope ? `:${opts.roundScope}` : '';
   try {
     // 时间感知：先把已到期的碎片标记归档（惰性清扫，召回/总结另有实时过滤兜底）
@@ -2670,6 +2673,35 @@ export function memAfterAiTurn(
     })();
   } catch {
     // 记忆是增强能力：任何异常都不影响聊天
+  }
+}
+
+// ---------------- 每日自动归纳（v2.5.10 机主令「记忆库自动归纳——每天把聊天自动总结成记忆条目，越聊越懂你」） ----------------
+
+/** 每日归纳的碎片阈值（不等 interval：每天一次兜底，把漏网的对话补提一遍） */
+export async function memAutoThresholdsPass(
+  contactId: string,
+  apiConfig: ApiConfig,
+  names?: MemNames | null
+): Promise<void> {
+  await maybeAutoSummarize(contactId, apiConfig, names).catch(() => null);
+  await maybeAutoLongSummarize(contactId, apiConfig, names).catch(() => null);
+}
+
+/**
+ * 每日自动归纳入口检查（每 Asia/Shanghai 自然日最多跑一次，惰性触发）：
+ * - 由 memAfterAiTurn（每轮聊天后）与记忆面板打开时调用；
+ * - 触发条件：新的一天 + 已配置 API；跑之前先占位（当天不会再跑）；
+ * - 实际执行在 mem-daily.ts（动态 import 防循环依赖）。
+ */
+export function memDailyAutoMaybeStart(apiConfig: ApiConfig): void {
+  try {
+    if (!apiConfig || !apiConfig.apiKey) return;
+    void import('@/lib/ios/mem-daily')
+      .then((m) => m.memDailyAutoSummarizeMaybe(apiConfig))
+      .catch(() => undefined);
+  } catch {
+    /* 每日归纳是增强能力：任何异常都不影响聊天 */
   }
 }
 

@@ -147,8 +147,8 @@ function PreviewBubble({
   const vis = bubbleVisual(side, cfg, index, app);
   const native = side === 'mine' ? NATIVE_BUBBLE[app].mine : NATIVE_BUBBLE[app].theirs;
   const nativeText = side === 'mine' && app !== 'wx' ? 'text-white' : 'text-black';
-  // 原生圆角与各端文本气泡同规格：微信 5px / QQ 10px / 信息 18px（iMessage 大圆角）
-  const nativeRadius = app === 'sms' ? 'rounded-[18px]' : app === 'qq' ? 'rounded-[10px]' : 'rounded-[5px]';
+  // 原生圆角与各端文本气泡同规格：微信 5px / QQ 10px / 信息 16px（v2.5.10 信息端 18px→16px 尾巴规格）
+  const nativeRadius = app === 'sms' ? 'rounded-[16px]' : app === 'qq' ? 'rounded-[10px]' : 'rounded-[5px]';
   return (
     <div
       className={`relative w-fit max-w-full whitespace-pre-wrap break-words ${nativeRadius} px-2.5 py-[7px] text-[12.5px] leading-[1.45] ${

@@ -142,7 +142,7 @@ import { useChatDisplay } from '@/lib/ios/chat-display';
 import { fetchImGatewayStatus, useGatewayTyping } from '@/lib/ios/wx-cloud/gateway';
 import { wxIlinkLoginSnapshot } from '@/lib/ios/weixin-connect';
 import { BubbleTail } from '../bubble-tail';
-import { bubbleVisual, iosChatNew, isIosTheme, isLiquidTheme, isRetroTheme } from '@/lib/ios/bubble-style';
+import { bubbleVisual, iosChatNew, isIosTheme, isLiquidTheme, isRetroTheme, TAIL_CLIP_LEFT, TAIL_CLIP_RIGHT } from '@/lib/ios/bubble-style';
 import { chatContactKey, chatCssScopeSelector, scopeCss } from '@/lib/ios/custom-css';
 import { chatPlaceholder, resolveQuickKeys } from '@/lib/ios/chat-decor';
 import { ChatQuickBar, type QuickBarItem } from '../chat-quick-bar';
@@ -5435,21 +5435,13 @@ export function ChatPage({
                       bvis.override
                         ? `rounded-[5px] px-[14px] py-[10px] text-[16px] leading-[1.5] ${bvis.className}`
                         : iosAny
-                        ? /* 第11轮机主令「微信 iOS 主题气泡要有小尾巴」：恢复信息 App 同款
-                             完美气泡语言——20px 基圆角 + 内距 10/16 + 16px/1.4 +
-                             ios-bub-mine/theirs 配色（蓝 #007AFF /浅灰，深色自适应）+
-                             伪元素弯钩尾巴挂组内首条（ios-bub-tail-*，background:inherit
-                             随气泡底色）+ 组内角收紧（非首条收顶角 4px、非首且非尾再收
-                             底角 4px；首条尾巴侧底角收 4px 衔接尾巴弧线）。
-                             v2.4.49 的「QQ 换色」几何（10px 无尾）仅保留在 QQ 端 */
-                          `ios-bub-${m.role === 'me' ? 'mine' : 'theirs'} rounded-[20px] px-[16px] py-[10px] text-[16px] leading-[1.4] ${
-                            firstOfGroup
-                              ? m.role === 'me'
-                                ? 'ios-bub-tail-mine rounded-br-[4px]'
-                                : 'ios-bub-tail-theirs rounded-bl-[4px]'
-                              : ''
-                          }${!firstOfGroup ? (m.role === 'me' ? ' rounded-tr-[4px]' : ' rounded-tl-[4px]') : ''}${
-                            !firstOfGroup && !lastOfGroup ? (m.role === 'me' ? ' rounded-br-[4px]' : ' rounded-bl-[4px]') : ''
+                        ? /* v2.5.10（机主令「QQ/微信 iOS 主题气泡变成七彩气泡样式，
+                             颜色是蓝色、不要变色」）：七彩气泡同款几何——16px 基圆角 +
+                             组尾尾巴侧底角收 4px + 底部弯钩剪影尾巴（span 渲染，
+                             与最后一行文字齐平）；配色 = iOS 蓝纯色（ios-bub-mine/theirs，
+                             深色自适应），尾巴同色平色无接缝 */
+                          `ios-bub-${m.role === 'me' ? 'mine' : 'theirs'} rounded-[16px] px-[14px] py-[10px] text-[16px] leading-[1.5] ${
+                            lastOfGroup ? (m.role === 'me' ? 'rounded-br-[4px]' : 'rounded-bl-[4px]') : ''
                           }`
                         : m.role === 'me'
                         ? // v2.4.49 默认气泡内距/字号补齐（机主截图实证：对方气泡首字被
@@ -5458,15 +5450,45 @@ export function ChatPage({
                           'wx-bub-mine rounded-[5px] px-[14px] py-[10px] text-[16px] leading-[1.5] bg-[#95EC69] text-black dark:bg-[#3EB575] dark:text-black'
                         : 'wx-bub-theirs rounded-[5px] px-[14px] py-[10px] text-[16px] leading-[1.5] bg-white text-black dark:bg-[#1E1E1E] dark:text-white'
                     }`}
-                    /* v2.4.52（机主令「iOS 主题气泡删除重建，变成信息 App 气泡那样」）：七彩循环覆盖已删
-                       （v2.5.9 的 iOS 系统色板循环退役）——回归信息 App 经典配色：
-                       ios-bub-mine 蓝 / ios-bub-theirs 浅灰（globals.css），尾巴 background:inherit 随底色 */
-                    style={bvis.override ? bvis.style : undefined}
+                    /* v2.5.10（机主令「微信QQ七彩气泡尾巴改底部、与最后一行文字齐平」）：
+                       七彩装扮气泡 16px 基圆角 + 组尾尾巴侧底角收 4px（im 底部弯钩尾巴规格）。
+                       iOS 主题（七彩样式·蓝色）：组尾同样尾巴侧底角收 4px——inline 盖掉类圆角
+                       （Tailwind 同权重 shorthand 会盖掉 rounded-br-* 的 longhand） */
+                    style={
+                      bvis.override
+                        ? {
+                            ...bvis.style,
+                            ...(bvis.tail === 'im'
+                              ? { borderRadius: lastOfGroup ? (m.role === 'me' ? '16px 16px 4px 16px' : '16px 16px 16px 4px') : '16px' }
+                              : {}),
+                          }
+                        : iosAny
+                        ? { borderRadius: lastOfGroup ? (m.role === 'me' ? '16px 16px 4px 16px' : '16px 16px 16px 4px') : '16px' }
+                        : undefined
+                    }
                   >
-                    {/* 气泡小尾巴：装扮纯色/七彩 = 微信原生小三角随色（用户指定不变）；
-                        QQ 弯钩在 qq.tsx；毛玻璃/液态胶囊无尾巴；无装扮 = 原生绿/白三角。
-                        第11轮起 iOS 主题尾巴 = ios-bub-tail-* 伪元素（CSS 弯钩，background:inherit
-                        随气泡底色，与信息 App 同款——机主令「有小尾巴的气泡」） */}
+                    {/* 气泡小尾巴（v2.5.10 机主令）：七彩 = 信息 App 同款底部弯钩剪影
+                        （bottom:0 贴底——短消息对齐该行、长消息自动跟随最后一行，无需计算行数）；
+                        装扮纯色 = 微信原生小三角随色（不变）；毛玻璃/液态胶囊无尾巴；
+                        无装扮 = 原生绿/白三角 */}
+                    {bvis.tail === 'im' && lastOfGroup && (
+                      <span
+                        aria-hidden="true"
+                        className={`absolute bottom-0 ${m.role === 'me' ? '-right-[6px]' : '-left-[6px]'} h-[18px] w-[14px]`}
+                        style={{ clipPath: m.role === 'me' ? TAIL_CLIP_RIGHT : TAIL_CLIP_LEFT, backgroundColor: bvis.tailColor }}
+                      />
+                    )}
+                    {/* iOS 主题（v2.5.10 七彩气泡样式·蓝色）：组尾底部弯钩剪影尾巴，
+                        bottom:0 贴底与最后一行文字齐平，平色与气泡底一致无缝 */}
+                    {!bvis.override && iosAny && lastOfGroup && (
+                      <span
+                        aria-hidden="true"
+                        className={`absolute bottom-0 ${m.role === 'me' ? '-right-[6px]' : '-left-[6px]'} h-[18px] w-[14px] ${
+                          m.role === 'me' ? 'bg-[#147AFF] dark:bg-[#2C7DFF]' : 'bg-[#E9E9EB] dark:bg-[#262628]'
+                        }`}
+                        style={{ clipPath: m.role === 'me' ? TAIL_CLIP_RIGHT : TAIL_CLIP_LEFT }}
+                      />
+                    )}
                     {bvis.tail === 'hook' ? (
                       /* 防御分支：微信装扮永不返回 hook（原生小三角），仅类型完备性保留
                          （第二十轮与 qq.tsx 同步：尾巴中心与头像顶端平行） */
@@ -5605,13 +5627,40 @@ export function ChatPage({
                   tvis.override
                     ? tvis.className
                     : iosAny
-                      ? /* 第11轮机主令「微信 iOS 主题气泡要有小尾巴」：正在输入气泡恢复
-                           信息 App 同款完美气泡语言（ios-bub-theirs + 伪元素尾巴，与正文气泡一字不差） */
-                        'ios-bub-theirs ios-bub-tail-theirs rounded-[20px] rounded-bl-[4px]'
+                      ? /* v2.5.10（七彩气泡样式·蓝色）：正在输入气泡同步几何——
+                           16px 基圆角 + 左下角收 4px + 底部弯钩尾巴（span 渲染） */
+                        'ios-bub-theirs rounded-[16px] rounded-bl-[4px]'
                       : 'rounded-[5px] bg-white dark:bg-[#1E1E1E]'
                 }`}
-                style={tvis.override ? tvis.style : undefined}
+                style={
+                  tvis.override
+                    ? {
+                        ...tvis.style,
+                        /* v2.5.10 底部尾巴规格：七彩（im 尾巴）/iOS 主题正在输入气泡尾巴侧底角收 4px、
+                           基角 16px——inline 盖掉类圆角（与正文气泡组尾同口径） */
+                        ...(tvis.tail === 'im' ? { borderRadius: '16px 16px 16px 4px' } : {}),
+                      }
+                    : iosAny
+                    ? { borderRadius: '16px 16px 16px 4px' }
+                    : undefined
+                }
               >
+                {/* v2.5.10 七彩（im）底部弯钩尾巴：bottom:0 贴底、与最后一行齐平（随色） */}
+                {tvis.tail === 'im' && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute -left-[6px] bottom-0 h-[18px] w-[14px]"
+                    style={{ clipPath: TAIL_CLIP_LEFT, backgroundColor: tvis.tailColor }}
+                  />
+                )}
+                {/* iOS 主题（v2.5.10 七彩气泡样式·蓝色）：底部弯钩尾巴 */}
+                {!tvis.override && iosAny && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute -left-[6px] bottom-0 h-[18px] w-[14px] bg-[#E9E9EB] dark:bg-[#262628]"
+                    style={{ clipPath: TAIL_CLIP_LEFT }}
+                  />
+                )}
                 {tvis.tail === 'native' && !iosAny && (() => {
                   /* 与正文气泡尾巴同口径：古早（含自定义色）补 1px 描边偏移 + 颜色走古早色板 */
                   const retro = tvis.override && tvis.className.includes('bub-retro');

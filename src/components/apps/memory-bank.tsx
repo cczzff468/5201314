@@ -50,6 +50,7 @@ import {
   Settings2,
   Share2,
   Sparkles,
+  Star,
   Trash2,
   Users,
   Wand2,
@@ -59,11 +60,13 @@ import { BackToHome } from '@/components/ios/BackToHome';
 import { DefaultAvatar } from './default-avatar';
 import WheelDatePicker from './wheel-date-picker';
 import { LocalToast, useLocalToast } from './page-toast';
+import MemStarfield from './mem-starfield';
 import { listContacts, ownerRealNameFor } from '@/lib/ios/contacts-store';
 import { isPersonGoneEverywhere } from '@/lib/ios/friend-state';
 import { getGroup } from '@/lib/ios/groups';
 import { displayNameOf, type ContactRecord } from '@/lib/contacts';
 import { useSettings, type ApiConfig } from '@/lib/ios/store';
+import { memDailyAutoSummarizeMaybe, memDailyLastStat } from '@/lib/ios/mem-daily';
 import {
   DEFAULT_MEM_SETTINGS,
   MEM_APP_LABEL,
@@ -169,42 +172,85 @@ function diffTimePatch(
 }
 
 // ---------------- 主题常量（蓝白灰毛玻璃：液体玻璃质感） ----------------
+// v2.5.10 双主题：每个常量串尾携带 mem-* 语义锚点类——星空模式（.mem-starry 作用域）
+// 下由 globals.css 覆盖成「夜空磨砂玻璃 + 微光边缘」质感；普通模式完全不生效（零改动）。
 
-/** 页面底色（蓝白灰柔和渐变；暗色深蓝夜幕） */
+/** 页面底色（蓝白灰柔和渐变；暗色深蓝夜幕；星空模式由 .mem-starry-bg 夜空渐变接管） */
 const PAGE_BG =
-  'bg-gradient-to-b from-[#E9F0FB] via-[#F3F6FC] to-[#ECEFF6] dark:from-[#0B0F1B] dark:via-[#0F1420] dark:to-[#0A0E18]';
-/** 毛玻璃顶栏（半透白玻璃 + 蓝调柔影；暗色深蓝玻璃） */
+  'bg-gradient-to-b from-[#E9F0FB] via-[#F3F6FC] to-[#ECEFF6] dark:from-[#0B0F1B] dark:via-[#0F1420] dark:to-[#0A0E18] mem-page';
+/** 毛玻璃顶栏（半透白玻璃 + 蓝调柔影；暗色深蓝玻璃；星空 = 深空玻璃 .mem-top） */
 const TOP_GLASS =
-  'bg-white/70 backdrop-blur-2xl shadow-[0_10px_30px_-12px_rgba(37,66,128,0.22)] dark:bg-[#131A29]/80 dark:shadow-[0_10px_30px_-12px_rgba(0,0,0,0.55)]';
-/** 底部悬浮 Dock 玻璃（白玻璃胶囊 + 内高光 + 蓝调弥散影，衬托选中蓝胶囊） */
+  'bg-white/70 backdrop-blur-2xl shadow-[0_10px_30px_-12px_rgba(37,66,128,0.22)] dark:bg-[#131A29]/80 dark:shadow-[0_10px_30px_-12px_rgba(0,0,0,0.55)] mem-top';
+/** 底部悬浮 Dock 玻璃（白玻璃胶囊 + 内高光 + 蓝调弥散影；星空 = 星光弥散 .mem-dock） */
 const DOCK_GLASS =
-  'bg-white/75 backdrop-blur-2xl shadow-[inset_0_1px_1px_rgba(255,255,255,0.75),0_12px_32px_rgba(37,66,128,0.16)] ring-1 ring-white/70 dark:bg-[#151C2C]/85 dark:shadow-[inset_0_1px_1px_rgba(255,255,255,0.08),0_12px_32px_rgba(0,0,0,0.5)] dark:ring-white/10';
+  'bg-white/75 backdrop-blur-2xl shadow-[inset_0_1px_1px_rgba(255,255,255,0.75),0_12px_32px_rgba(37,66,128,0.16)] ring-1 ring-white/70 dark:bg-[#151C2C]/85 dark:shadow-[inset_0_1px_1px_rgba(255,255,255,0.08),0_12px_32px_rgba(0,0,0,0.5)] dark:ring-white/10 mem-dock';
 
-/** 白玻璃卡片：毛玻璃 + 细白描边 + 内高光 + 蓝调弥散影（液体玻璃质感） */
+/** 白玻璃卡片：毛玻璃 + 细白描边 + 内高光 + 蓝调弥散影（液体玻璃质感；星空 = 微光玻璃 .mem-card） */
 const CARD_CLS =
-  'bg-white/65 shadow-[inset_0_1px_1px_rgba(255,255,255,0.6),0_10px_30px_rgba(37,66,128,0.09)] ring-1 ring-white/80 backdrop-blur-2xl dark:bg-white/[0.07] dark:ring-white/[0.12] dark:shadow-[inset_0_1px_1px_rgba(255,255,255,0.05),0_10px_30px_rgba(0,0,0,0.45)]';
+  'bg-white/65 shadow-[inset_0_1px_1px_rgba(255,255,255,0.6),0_10px_30px_rgba(37,66,128,0.09)] ring-1 ring-white/80 backdrop-blur-2xl dark:bg-white/[0.07] dark:ring-white/[0.12] dark:shadow-[inset_0_1px_1px_rgba(255,255,255,0.05),0_10px_30px_rgba(0,0,0,0.45)] mem-card';
 
-/** 选中/强调态：蓝调玻璃胶囊（白底蓝字 + 蓝描边；暗色亮蓝玻璃） */
+/** 选中/强调态：蓝调玻璃胶囊（白底蓝字 + 蓝描边；暗色亮蓝玻璃；星空 = 星光蓝 .mem-ink） */
 const INK =
-  'bg-[#3B76F0]/[0.10] text-[#1E5BE8] ring-1 ring-[#3B76F0]/[0.18] dark:bg-[#6C9BFF]/[0.14] dark:text-[#A9C7FF] dark:ring-[#6C9BFF]/[0.22]';
+  'bg-[#3B76F0]/[0.10] text-[#1E5BE8] ring-1 ring-[#3B76F0]/[0.18] dark:bg-[#6C9BFF]/[0.14] dark:text-[#A9C7FF] dark:ring-[#6C9BFF]/[0.22] mem-ink';
 
-/** 主操作按钮（立即总结/立即提取画像）：iOS 蓝实心胶囊 */
+/** 主操作按钮（立即总结/立即提取画像）：iOS 蓝实心胶囊（星空 = 星光蓝辉光 .mem-primary） */
 const PRIMARY_BTN =
-  'bg-[#2F6BFF] text-white shadow-[0_6px_18px_rgba(47,107,255,0.32)] active:opacity-80 dark:bg-[#4D8DFF] dark:shadow-[0_6px_18px_rgba(77,141,255,0.25)]';
+  'bg-[#2F6BFF] text-white shadow-[0_6px_18px_rgba(47,107,255,0.32)] active:opacity-80 dark:bg-[#4D8DFF] dark:shadow-[0_6px_18px_rgba(77,141,255,0.25)] mem-primary';
 
-/** 白玻璃小胶囊（统计/标签）：毛玻璃 + 蓝调柔影 */
+/** 白玻璃小胶囊（统计/标签）：毛玻璃 + 蓝调柔影（星空 = 薄玻璃微光 .mem-pill） */
 const PILL_GLASS =
-  'bg-white/65 shadow-[0_4px_14px_rgba(37,66,128,0.08)] ring-1 ring-white/80 backdrop-blur-2xl dark:bg-white/[0.08] dark:ring-white/[0.12] dark:shadow-[0_4px_14px_rgba(0,0,0,0.35)]';
+  'bg-white/65 shadow-[0_4px_14px_rgba(37,66,128,0.08)] ring-1 ring-white/80 backdrop-blur-2xl dark:bg-white/[0.08] dark:ring-white/[0.12] dark:shadow-[0_4px_14px_rgba(0,0,0,0.35)] mem-pill';
 
-/** 次级玻璃小卡（画像事实行）：比 CARD_CLS 更轻的液体玻璃 */
+/** 次级玻璃小卡（画像事实行）：比 CARD_CLS 更轻的液体玻璃（星空 = .mem-subcard） */
 const SUBCARD_CLS =
-  'bg-white/60 shadow-[inset_0_1px_1px_rgba(255,255,255,0.55),0_6px_20px_rgba(37,66,128,0.08)] ring-1 ring-white/75 backdrop-blur-2xl dark:bg-white/[0.07] dark:ring-white/[0.12] dark:shadow-[inset_0_1px_1px_rgba(255,255,255,0.04),0_6px_20px_rgba(0,0,0,0.4)]';
+  'bg-white/60 shadow-[inset_0_1px_1px_rgba(255,255,255,0.55),0_6px_20px_rgba(37,66,128,0.08)] ring-1 ring-white/75 backdrop-blur-2xl dark:bg-white/[0.07] dark:ring-white/[0.12] dark:shadow-[inset_0_1px_1px_rgba(255,255,255,0.04),0_6px_20px_rgba(0,0,0,0.4)] mem-subcard';
 
-/** 强调色文字/数字（iOS 蓝） */
-const ACCENT_TXT = 'text-[#2F6BFF] dark:text-[#7FA8FF]';
+/** 强调色文字/数字（iOS 蓝；星空 = 星光蓝 .mem-accent） */
+const ACCENT_TXT = 'text-[#2F6BFF] dark:text-[#7FA8FF] mem-accent';
 
 /** 每联系人记忆详情（五 Tab） */
 type MemTab = 'frag' | 'ltm' | 'long' | 'profile' | 'set';
+
+/** 面板主题（v2.5.10 双主题）：normal=极简普通版 / starry=浪漫星空版 */
+type MemPanelTheme = 'normal' | 'starry';
+
+/** 主题切换胶囊（列表页/详情页顶栏右上角；普通/星空两档，实时生效 + 持久化） */
+function MemThemeToggle({ value, onChange }: { value: MemPanelTheme; onChange: (v: MemPanelTheme) => void }) {
+  return (
+    <div
+      className={`flex h-8 shrink-0 items-center gap-0.5 rounded-full p-[3px] ${PILL_GLASS}`}
+      role="radiogroup"
+      aria-label="记忆面板主题"
+      data-testid="mem-theme-toggle"
+    >
+      <button
+        type="button"
+        role="radio"
+        aria-checked={value === 'normal'}
+        data-testid="mem-theme-normal"
+        onClick={() => onChange('normal')}
+        className={`h-[25px] rounded-full px-2.5 text-[11.5px] font-medium leading-none transition active:scale-95 ${
+          value === 'normal' ? INK : 'text-black/45 dark:text-white/45'
+        }`}
+      >
+        普通
+      </button>
+      <button
+        type="button"
+        role="radio"
+        aria-checked={value === 'starry'}
+        data-testid="mem-theme-starry"
+        onClick={() => onChange('starry')}
+        className={`flex h-[25px] items-center gap-1 rounded-full px-2.5 text-[11.5px] font-medium leading-none transition active:scale-95 ${
+          value === 'starry' ? INK : 'text-black/45 dark:text-white/45'
+        }`}
+      >
+        <Star className="h-3 w-3" strokeWidth={2} aria-hidden="true" />
+        星空
+      </button>
+    </div>
+  );
+}
 
 /** 记忆库只管理「别人」的记忆：user 是机主本人，不需要给自己记记忆（列表/统计一并排除）。
  *  删好友可见性门控：被删好友（微信/QQ 两端都不再是好友且有过删除）的记忆条目隐藏——
@@ -221,6 +267,17 @@ export default function MemoryBankApp() {
   const [toast, showToast] = useLocalToast();
   /** 机主真实名字（联系人 App 中 kind='user' 卡片的 name）：记忆视角统一用它指代用户 */
   const [ownerName, setOwnerName] = useState('');
+  /** v2.5.10 面板双主题（持久化 settings.memPanelTheme，重启自动应用）：普通/星空实时切换 */
+  const memTheme = useSettings((s) => s.memPanelTheme);
+  const setMemTheme = useSettings((s) => s.setMemPanelTheme);
+  const apiConfig = useSettings((s) => s.apiConfig);
+  const starry = memTheme === 'starry';
+
+  // 每日自动归纳（v2.5.10）：打开记忆面板时惰性触发——新的一天后台静默跑一次
+  //（把当天的聊天补提为记忆条目 + 达阈值凝结核心/长期）；当天已跑则零开销直通
+  useEffect(() => {
+    memDailyAutoSummarizeMaybe(apiConfig);
+  }, [apiConfig]);
 
   // 加载联系人（排除 user=机主本人，不给自己记记忆；另取机主卡片真实名字供视角统一用；
   // 被删好友——微信/QQ 两端都不是好友且有过删除——的记忆条目隐藏，数据保留，加回好友恢复）
@@ -260,6 +317,27 @@ export default function MemoryBankApp() {
     return contacts.filter((c) => (displayNameOf(c) || c.name).toLowerCase().includes(q));
   }, [contacts, query]);
 
+  // 记忆内容搜索（v2.5.10 机主令「可以搜索记忆」）：关键词不止搜联系人名，
+  // 也扫全部联系人的记忆条目（碎片/核心/长期/画像）——命中条目列在「记忆搜索结果」
+  // 区（限前 30 条防卡顿），点击直达该联系人档案
+  const memHits = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q || !loaded) return [];
+    const out: { contact: ContactRecord; kind: string; text: string }[] = [];
+    const hit = (c: ContactRecord, kind: string, text?: string) => {
+      if (out.length >= 30) return;
+      if (text && text.toLowerCase().includes(q)) out.push({ contact: c, kind, text });
+    };
+    for (const c of contacts) {
+      for (const f of listFragments(c.id)) hit(c, '碎片', f.content);
+      for (const m of listCores(c.id)) hit(c, '核心', m.content);
+      for (const l of listLongTerm(c.id)) hit(c, '长期', l.content);
+      for (const p of listProfileFacts(c.id)) hit(c, '画像', p.content);
+      if (out.length >= 30) break;
+    }
+    return out;
+  }, [contacts, query, loaded]);
+
   const handleDeleteContactGone = useCallback(() => {
     // 联系人被删（其它端删除联系人会级联清记忆）：详情页自动退回列表
     setActiveId(null);
@@ -267,11 +345,20 @@ export default function MemoryBankApp() {
   }, [reload]);
 
   return (
-    <IOSScreen className={`${PAGE_BG}! text-neutral-900 dark:text-neutral-100`}>
+    <IOSScreen
+      className={`${PAGE_BG}! text-neutral-900 dark:text-neutral-100 ${
+        starry ? 'mem-starry-bg mem-starry dark' : ''
+      }`}
+    >
+      {/* 星空版背景（v2.5.10）：星空画布铺在最底层（星星闪烁 + 星云漂移 + 偶发流星），
+          内容层（relative 页根）叠在其上 */}
+      {starry && <MemStarfield />}
       {active ? (
         <MemoryDetail
           contact={active}
           ownerName={ownerName}
+          theme={memTheme}
+          onToggleTheme={(v) => setMemTheme(v)}
           onBack={() => {
             setActiveId(null);
             void reload();
@@ -281,14 +368,16 @@ export default function MemoryBankApp() {
         />
       ) : (
         <div className="relative flex-1 overflow-hidden">
-          {/* 毛玻璃顶栏：内容从其下穿过 */}
+          {/* 毛玻璃顶栏：内容从其下穿过（星空 = 深空玻璃 .mem-top） */}
           <header className={`absolute inset-x-0 top-0 z-20 pt-[54px] ${TOP_GLASS}`}>
-            <div className="flex h-11 items-center justify-between px-4">
+            <div className="relative flex h-11 items-center justify-between gap-2 px-4">
               <BackToHome className="static!" />
-              <span className="bg-gradient-to-b from-[#3E77F2] to-[#1F5BE6] bg-clip-text text-[17px] font-semibold leading-none tracking-tight text-transparent dark:from-[#A9C7FF] dark:to-[#7FA8FF]">
+              <span
+                className={`pointer-events-none absolute left-1/2 top-1/2 max-w-[40%] -translate-x-1/2 -translate-y-1/2 truncate bg-gradient-to-b from-[#3E77F2] to-[#1F5BE6] bg-clip-text text-[17px] font-semibold leading-none tracking-tight text-transparent dark:from-[#A9C7FF] dark:to-[#7FA8FF] mem-title`}
+              >
                 记忆库
               </span>
-              <span aria-hidden className="w-11 shrink-0" />
+              <MemThemeToggle value={memTheme} onChange={setMemTheme} />
             </div>
           </header>
           <div className="h-full overflow-y-auto overscroll-contain px-4 pb-8 pt-[112px]">
@@ -303,9 +392,9 @@ export default function MemoryBankApp() {
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 data-testid="mem-search"
-                aria-label="搜索联系人"
-                placeholder="搜索联系人"
-                className="h-10 w-full rounded-full bg-white/65 pl-10 pr-4 text-[15px] shadow-[0_4px_16px_rgba(37,66,128,0.08)] outline-none ring-1 ring-white/80 backdrop-blur-2xl transition placeholder:text-black/30 focus:bg-white/85 focus:ring-[#2F6BFF]/[0.45] dark:bg-white/[0.08] dark:ring-white/[0.12] dark:placeholder:text-white/30 dark:focus:bg-white/[0.12] dark:focus:ring-[#6C9BFF]/[0.45]"
+                aria-label="搜索联系人与记忆内容"
+                placeholder="搜索联系人 / 记忆内容"
+                className="mem-search-input h-10 w-full rounded-full bg-white/65 pl-10 pr-4 text-[15px] shadow-[0_4px_16px_rgba(37,66,128,0.08)] outline-none ring-1 ring-white/80 backdrop-blur-2xl transition placeholder:text-black/30 focus:bg-white/85 focus:ring-[#2F6BFF]/[0.45] dark:bg-white/[0.08] dark:ring-white/[0.12] dark:placeholder:text-white/30 dark:focus:bg-white/[0.12] dark:focus:ring-[#6C9BFF]/[0.45] dark:text-white"
               />
             </div>
 
@@ -334,6 +423,57 @@ export default function MemoryBankApp() {
                   <ContactCard key={c.id} contact={c} onOpen={() => setActiveId(c.id)} />
                 ))}
               </div>
+            )}
+
+            {/* 记忆内容搜索结果（v2.5.10 机主令「可以搜索记忆」）：关键词命中全部联系人的
+                记忆条目（碎片/核心/长期/画像）时列出——联系名徽章 + 条目内容，点击直达档案 */}
+            {query.trim() !== '' && memHits.length > 0 && (
+              <div className="mt-4" data-testid="mem-hits">
+                <p className="px-1 pb-2 text-[12.5px] font-semibold text-black/45 dark:text-white/45">
+                  记忆搜索结果 · {memHits.length}
+                  {memHits.length >= 30 ? '+' : ''} 条
+                </p>
+                <div className="space-y-2" role="list" aria-label="记忆搜索结果">
+                  {memHits.map((h, i) => (
+                    <button
+                      key={`${h.contact.id}-${i}`}
+                      type="button"
+                      role="listitem"
+                      data-testid={`mem-hit-${i}`}
+                      onClick={() => setActiveId(h.contact.id)}
+                      className={`flex w-full items-start gap-2.5 rounded-[16px] p-3 text-left transition-transform active:scale-[0.985] mem-star-card ${SUBCARD_CLS}`}
+                    >
+                      <span
+                        className={`mt-[2px] inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-[2px] text-[10.5px] font-semibold ${INK}`}
+                      >
+                        {h.kind === '碎片' ? (
+                          <Clock className="h-3 w-3" />
+                        ) : h.kind === '核心' ? (
+                          <Gem className="h-3 w-3" />
+                        ) : h.kind === '长期' ? (
+                          <Landmark className="h-3 w-3" />
+                        ) : (
+                          <Fingerprint className="h-3 w-3" />
+                        )}
+                        {h.kind}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-center gap-1.5 text-[12px] font-semibold text-black/55 dark:text-white/55">
+                          <span className="truncate">{displayNameOf(h.contact) || h.contact.name}</span>
+                        </span>
+                        <span className="mt-[3px] line-clamp-2 block text-[13.5px] leading-relaxed text-black/75 dark:text-white/75">
+                          {h.text}
+                        </span>
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            {query.trim() !== '' && memHits.length === 0 && shown.length > 0 && (
+              <p className="mt-4 px-1 text-[12px] text-black/30 dark:text-white/30">
+                没有命中「{query.trim()}」的记忆内容（仅联系人名匹配）
+              </p>
             )}
           </div>
         </div>
@@ -443,12 +583,17 @@ function ContactCard({ contact, onOpen }: { contact: ContactRecord; onOpen: () =
 function MemoryDetail({
   contact,
   ownerName,
+  theme,
+  onToggleTheme,
   onBack,
   onContactGone,
   showToast,
 }: {
   contact: ContactRecord;
   ownerName: string;
+  /** v2.5.10 面板双主题（列表页/详情页顶栏右上角都能切换） */
+  theme: MemPanelTheme;
+  onToggleTheme: (v: MemPanelTheme) => void;
   onBack: () => void;
   onContactGone: () => void;
   showToast: (m: string) => void;
@@ -561,21 +706,22 @@ function MemoryDetail({
 
   return (
     <div className="relative flex-1 overflow-hidden">
-      {/* 毛玻璃顶栏：返回 + 联系人名 */}
+      {/* 毛玻璃顶栏：返回 + 联系人名 + 主题切换（v2.5.10） */}
       <header className={`absolute inset-x-0 top-0 z-20 pt-[54px] ${TOP_GLASS}`}>
-        <div className="relative flex h-11 items-center px-4">
+        <div className="relative flex h-11 items-center justify-between gap-2 px-4">
           <button
             type="button"
             onClick={onBack}
             aria-label="返回记忆库"
-            className="-ml-1 flex items-center text-[16px] font-medium text-[#2F6BFF] active:opacity-50 dark:text-[#7FA8FF]"
+            className="-ml-1 flex shrink-0 items-center text-[16px] font-medium text-[#2F6BFF] active:opacity-50 dark:text-[#7FA8FF]"
           >
             <ChevronLeft className="h-[22px] w-[22px]" strokeWidth={2.2} />
             记忆库
           </button>
-          <span className="pointer-events-none absolute left-1/2 top-1/2 max-w-[45%] -translate-x-1/2 -translate-y-1/2 truncate text-[17px] font-semibold tracking-tight">
+          <span className="pointer-events-none absolute left-1/2 top-1/2 max-w-[35%] -translate-x-1/2 -translate-y-1/2 truncate text-[17px] font-semibold tracking-tight">
             {name}
           </span>
+          <MemThemeToggle value={theme} onChange={onToggleTheme} />
         </div>
       </header>
 
@@ -1450,6 +1596,28 @@ function SetTab({
 
   return (
     <div className="space-y-3">
+      {/* 每日自动归纳（v2.5.10 机主令「记忆库自动归纳——每天把聊天自动总结成记忆条目，越聊越懂你」）：
+          每天把当天的聊天自动补提为记忆碎片 + 达阈值自动凝结核心/长期（后台静默，无需手动） */}
+      <section className={`rounded-[18px] p-4 ${CARD_CLS}`} data-testid="mem-set-daily">
+        <SetSectionHead title="每日自动归纳" />
+        <p className="mt-1.5 text-[12.5px] leading-relaxed text-black/40 dark:text-white/40">
+          每天自动把当天的聊天总结成记忆条目：碎片入库 → 达阈值凝结核心 / 长期记忆，越聊越懂你。
+          全程后台静默进行，不需要手动总结。
+        </p>
+        {memDailyLastStat() ? (
+          <p className="mt-2 inline-flex items-center gap-1 rounded-full px-2.5 py-[3px] text-[11.5px] font-medium tabular-nums text-black/45 dark:text-white/45">
+            <Star className="h-3 w-3 text-[#7FA8FF]" aria-hidden="true" />
+            上次自动归纳：{relTime(memDailyLastStat()!.at)} · 沉淀 {memDailyLastStat()!.fragments} 条碎片
+            {memDailyLastStat()!.contacts > 0 ? ` · ${memDailyLastStat()!.contacts} 位联系人` : ''}
+          </p>
+        ) : (
+          <p className="mt-2 inline-flex items-center gap-1 rounded-full px-2.5 py-[3px] text-[11.5px] font-medium text-black/45 dark:text-white/45">
+            <Star className="h-3 w-3 text-[#7FA8FF]" aria-hidden="true" />
+            今天还没跑过——打开记忆库或聊一轮后自动开始
+          </p>
+        )}
+      </section>
+
       {/* 对话总结频率 */}
       <section className={`rounded-[18px] p-4 ${CARD_CLS}`} data-testid="mem-set-interval">
         <SetSectionHead title="对话总结频率" />
@@ -1854,7 +2022,7 @@ function MemoryCard({
   ];
 
   return (
-    <div data-testid={testid} className={`rounded-[20px] p-4 ${CARD_CLS} ${dimCls}`}>
+    <div data-testid={testid} className={`rounded-[20px] p-4 mem-star-card ${CARD_CLS} ${dimCls}`}>
       {/* 头部：时间/徽章 + 常驻操作图标 */}
       <div className="flex min-h-8 items-center justify-between gap-2">
         {header}

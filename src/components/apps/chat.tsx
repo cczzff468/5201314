@@ -667,10 +667,11 @@ function smsStickerRules(requestOnly: boolean): string[] {
   if (requestOnly) return [];
   const stickers = smsStickers();
   if (stickers.length === 0) return [];
-  // 清单构建与微信/QQ 同口径：用户收藏前 20 + 内置经典前 20，总量 ≤ 40 防提示词过长
+  // 清单构建与微信/QQ 同口径：用户收藏不限量全进清单（v2.5.10 机主令「用户添加几条就弄几条」）+
+  // 内置经典前 20 防提示词过长（内置侧保持精选）
   const user = stickers.filter((s) => !s.builtin);
   const builtin = stickers.filter((s) => s.builtin);
-  const chosen = [...user.slice(0, 20), ...builtin.slice(0, 20)];
+  const chosen = [...user, ...builtin.slice(0, 20)];
   const list = chosen.map((s) => `${s.id}${s.meaning ? `:${s.meaning}` : ''}`).join('；');
   // Task 8 内置小表情常用名清单（BUILTIN_WX_STICKERS 前 16 个 meaning，与渲染层代码表 CODE_MAPS.sms 同源）
   const emojiNames = BUILTIN_WX_STICKERS.slice(0, 16)
@@ -4448,10 +4449,7 @@ function ChatView({
                       data-testid="sms-text-bubble"
                       className={`relative inline-flex w-fit max-w-full shrink-0 select-none whitespace-pre-wrap break-words bub-force-break box-border ${
                         bvis.override
-                          ? `rounded-[18px] px-[14px] py-[10px] text-[15px] leading-[1.5] ${bvis.className} ${
-                              // 纯色/七彩装扮：保留原生气泡圆角与组尾小圆角（信息端 18px 不覆盖——与原生完全一致）
-                              lastOfGroup ? (mine ? 'rounded-br-[5px]' : 'rounded-bl-[5px]') : ''
-                            }`
+                          ? `rounded-[16px] px-[14px] py-[10px] text-[15px] leading-[1.5] ${bvis.className}`
                           : iosTheme
                             ? /* v2.4.42 高级感气泡（机主令精确参数）：20px 圆角 + 内距 10/16 +
                                  16px/1.4 + 字距微开；尾巴挂【组内最顶上一条】（含单发）——尾巴侧底角收
@@ -4467,19 +4465,34 @@ function ChatView({
                                 grouped && !lastOfGroup ? (mine ? ' rounded-br-[4px]' : ' rounded-bl-[4px]') : ''
                               }`
                             : mine
-                              ? `sms-bub-mine rounded-[18px] px-[14px] py-[10px] text-[15px] leading-[1.5] bg-[#007AFF] text-white ${lastOfGroup ? 'rounded-br-[5px]' : ''}`
-                              : `sms-bub-theirs rounded-[18px] px-[14px] py-[10px] text-[15px] leading-[1.5] bg-muted text-foreground ${lastOfGroup ? 'rounded-bl-[5px]' : ''}`
+                              ? `sms-bub-mine rounded-[16px] px-[14px] py-[10px] text-[15px] leading-[1.5] bg-[#007AFF] text-white ${lastOfGroup ? 'rounded-br-[4px]' : ''}`
+                              : `sms-bub-theirs rounded-[16px] px-[14px] py-[10px] text-[15px] leading-[1.5] bg-muted text-foreground ${lastOfGroup ? 'rounded-bl-[4px]' : ''}`
                       }`}
-                      style={bvis.override ? bvis.style : undefined}
+                      style={
+                        bvis.override
+                          ? {
+                              ...bvis.style,
+                              // v2.5.10 机主令「尾巴位于气泡底部、与最后一行文字齐平」：组尾尾巴侧底角收 4px、
+                              // 基角 16px——inline 盖掉类圆角（Tailwind 同权重 shorthand 会盖掉 rounded-br-*
+                              // 的 longhand，故四角一并在此算好）；胶囊装扮（tail='none'）保持 999px 不动
+                              ...(bvis.tail !== 'none'
+                                ? { borderRadius: lastOfGroup ? (mine ? '16px 16px 4px 16px' : '16px 16px 16px 4px') : '16px' }
+                                : {}),
+                            }
+                          : iosTheme
+                            ? undefined
+                            : /* 原生气泡：组尾尾巴侧底角同样收 4px（inline 盖掉类圆角，与装扮同规格） */
+                            { borderRadius: lastOfGroup ? (mine ? '16px 16px 4px 16px' : '16px 16px 16px 4px') : '16px' }
+                      }
                     >
-                      {/* 气泡小尾巴：v2.4.43（机主令）尾巴垂直位置改挂【头像中心高度】——
-                          绝对定位 top:20px（约距顶 18~20px，与首行文字/头像中心对齐），
-                          多行文本气泡上下撑开时尾巴钉死原高度不随行数下滑；
-                          装扮（纯色/七彩随色，毛玻璃/液态胶囊 tail='none'）与默认主题弯钩剪影共用此定位 */}
+                      {/* 气泡小尾巴（v2.5.10 机主令「尾巴位于气泡底部、与最后一行文字齐平」）：
+                          bottom:0 贴底定位——短消息单行时尾巴对齐该行；长消息自动跟随
+                          最后一行（无需计算行数）；装扮（纯色/七彩随色，毛玻璃/液态胶囊 tail='none'）
+                          与默认主题弯钩剪影共用此定位 */}
                       {!mine && lastOfGroup && bvis.override && bvis.tail !== 'none' && (
                         <span
                           aria-hidden="true"
-                          className={`sms-bub-tail-theirs absolute -left-[6px] top-[20px] h-[18px] w-[14px] ${
+                          className={`sms-bub-tail-theirs absolute -left-[6px] bottom-0 h-[18px] w-[14px] ${
                             bvis.tailColor ? '' : 'bg-muted'
                           }`}
                           style={{
@@ -4491,7 +4504,7 @@ function ChatView({
                       {mine && lastOfGroup && bvis.override && bvis.tail !== 'none' && (
                         <span
                           aria-hidden="true"
-                          className={`sms-bub-tail-mine absolute -right-[6px] top-[20px] h-[18px] w-[14px] ${
+                          className={`sms-bub-tail-mine absolute -right-[6px] bottom-0 h-[18px] w-[14px] ${
                             bvis.tailColor ? '' : 'bg-[#007AFF]'
                           }`}
                           style={{
@@ -4500,18 +4513,18 @@ function ChatView({
                           }}
                         />
                       )}
-                      {/* 默认主题原生尾巴（v2.4.43 同样改 top:20px 头像中心对齐）：我方 iOS 蓝 / 对方 bg-muted 弯钩剪影 */}
+                      {/* 默认主题原生尾巴（v2.5.10 同步底部对齐）：我方 iOS 蓝 / 对方 bg-muted 弯钩剪影 */}
                       {!mine && lastOfGroup && !bvis.override && !iosTheme && (
                         <span
                           aria-hidden="true"
-                          className="sms-bub-tail-theirs absolute -left-[6px] top-[20px] h-[18px] w-[14px] bg-muted"
+                          className="sms-bub-tail-theirs absolute -left-[6px] bottom-0 h-[18px] w-[14px] bg-muted"
                           style={{ clipPath: TAIL_CLIP_LEFT }}
                         />
                       )}
                       {mine && lastOfGroup && !bvis.override && !iosTheme && (
                         <span
                           aria-hidden="true"
-                          className="sms-bub-tail-mine absolute -right-[6px] top-[20px] h-[18px] w-[14px] bg-[#007AFF]"
+                          className="sms-bub-tail-mine absolute -right-[6px] bottom-0 h-[18px] w-[14px] bg-[#007AFF]"
                           style={{ clipPath: TAIL_CLIP_RIGHT }}
                         />
                       )}
@@ -4610,19 +4623,30 @@ function ChatView({
             <div
               className={`relative px-4 py-3.5 ${
                 tvis.override
-                  ? `rounded-[18px] ${tvis.className}`
+                  ? `rounded-[16px] ${tvis.className}`
                   : iosTheme
                     ? /* v2.4.40：正在输入气泡同款完美气泡语言（20px 圆角 + 伪元素尾巴） */
                       'ios-bub-theirs ios-bub-tail-theirs rounded-[20px] rounded-bl-[4px]'
-                    : 'rounded-[18px] bg-muted'
+                    : 'rounded-[16px] bg-muted'
               }`}
-              style={tvis.override ? tvis.style : undefined}
+              style={
+                tvis.override
+                  ? {
+                      ...tvis.style,
+                      // v2.5.10 底部尾巴规格：尾巴侧底角收 4px、基角 16px——inline 盖掉类圆角
+                      //（胶囊装扮 tail='none' 保持 999px 不动）
+                      ...(tvis.tail !== 'none' ? { borderRadius: '16px 16px 16px 4px' } : {}),
+                    }
+                  : iosTheme
+                    ? undefined
+                    : { borderRadius: '16px 16px 16px 4px' }
+              }
             >
-              {/* 尾巴（v2.4.43 top:20px 头像中心对齐）：装扮 = 弯钩剪影随色；默认 = 原生 bg-muted 弯钩 */}
+              {/* 尾巴（v2.5.10 底部对齐：bottom:0 贴底、与最后一行齐平）：装扮 = 弯钩剪影随色；默认 = 原生 bg-muted 弯钩 */}
               {tvis.tail !== 'none' && !iosTheme && (
               <span
                 aria-hidden="true"
-                className={`absolute -left-[6px] top-[20px] h-[18px] w-[14px] ${
+                className={`absolute -left-[6px] bottom-0 h-[18px] w-[14px] ${
                   tvis.override && tvis.tailColor ? '' : 'bg-muted'
                 }`}
                 style={{

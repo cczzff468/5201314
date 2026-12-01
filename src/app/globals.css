@@ -1254,28 +1254,25 @@
     0 3px 14px rgba(0, 0, 0, 0.45);
 }
 
-/* v2.4.42 高级感 iMessage 气泡（机主令精确参数重写）：
- *   - 我方 = iOS 蓝 #007AFF 纯平色 + 纯白字；
- *   - 对方 = 极浅灰白 rgba(235,235,235,0.9) 带极微透明 + 深黑 #111 字（深色模式保持
- *     #262628 + 纯白字）；字距微开（0.2px）提升阅读质感；
- *   - 圆角 20px / 内距 10px 16px / 字号 16px / 行高 1.4（宿主 Tailwind 类携带）；
- *   - 小尾巴 = 气泡 ::before 伪元素 20×20 圆形裁剪（clip-path），background:inherit 自动
- *     随气泡底色（含深色模式/自定义色），无独立 span、无边框三角形 */
+/* v2.5.10 高级感 iMessage 气泡（机主令「iOS 主题气泡变成七彩气泡样式，颜色是蓝色、不要变色」）：
+ *   - 我方 = iOS 蓝纯色（平色保证底部弯钩尾巴与气泡底同色无缝）；纯白字；
+ *   - 对方 = 浅灰 #E9E9EB（深色 #262628 + 纯白字）；字距微开（0.2px）提升阅读质感；
+ *   - 圆角 16px 基角 + 组尾尾巴侧底角 4px / 内距 10px 14px / 字号 16px / 行高 1.5（宿主 Tailwind 类携带）；
+ *   - 小尾巴 = 底部弯钩剪影 span（TAIL_CLIP_LEFT/RIGHT，bottom:0 贴底与最后一行文字齐平），
+ *     由宿主渲染（ios-bub-tail-* 伪元素圆形尾巴已退役删除） */
 .ios-bub-mine {
-  /* v2.4.52（机主令「iOS 主题气泡删除重建，变成信息 App 气泡那样」）：
-     信息 App 同款 iMessage 蓝——垂直微渐变光泽（顶亮底沉，iOS 17 发送气泡质感） */
-  background: linear-gradient(180deg, #3B9BFF 0%, #147AFF 52%, #0A6BF5 100%);
+  background: #147AFF;
   color: #FFFFFF;
   letter-spacing: 0.2px;
 }
 .dark .ios-bub-mine {
-  background: linear-gradient(180deg, #2C8DFF 0%, #0A6DF2 55%, #0057DB 100%);
+  background: #2C7DFF;
   color: #FFFFFF;
 }
 
-/* 对方 iMessage 气泡：极浅灰白 0.9 微透明 + 深黑 #111 字（深色 #262628 + 纯白字，机主指定的暗黑质感） */
+/* 对方 iMessage 气泡：浅灰平色 + 深黑 #111 字（深色 #262628 + 纯白字） */
 .ios-bub-theirs {
-  background: rgba(235, 235, 235, 0.9);
+  background: #E9E9EB;
   color: #111111;
   letter-spacing: 0.2px;
 }
@@ -1284,34 +1281,144 @@
   color: #FFFFFF;
 }
 
-/* 完美小尾巴（v2.4.42）：伪元素圆形 + clip-path 裁出弯钩弧度——
- *   仅「组内最顶上一条（含单发）」气泡挂 .ios-bub-tail-theirs/-mine（机主令：顶部带尾，
- *   后续无尾 + 相邻角收 4px 形成群组感）；
- *   20×20 圆盖住气泡尾侧底角、向下向外偏移，外缘弧线与气泡左/右缘平滑相接，
- *   尖端收在气泡外 ~5px、底边以下 ~8px；background:inherit 与气泡底色永远一致；
- *   z-index:1 让尾巴浮在连发后续气泡之上（尾巴下段与下一条 4px 间距区自然搭接） */
-.ios-bub-tail-theirs::before,
-.ios-bub-tail-mine::before {
-  content: '';
-  position: absolute;
-  bottom: -10px;
-  width: 20px;
-  height: 20px;
-  border-radius: 9999px;
-  background: inherit;
-  pointer-events: none;
-  z-index: 1;
-}
-.ios-bub-tail-theirs::before {
-  left: -7px;
-  clip-path: path("M8 0.5 C6.2 3 4.6 6.5 4.2 10 C3.8 13 3.6 16 3.0 18.6 C5.6 17.6 8.8 14.6 11.6 9.2 Z");
-}
-.ios-bub-tail-mine::before {
-  right: -7px;
-  clip-path: path("M12 0.5 C13.8 3 15.4 6.5 15.8 10 C16.2 13 16.4 16 17.0 18.6 C14.4 17.6 11.2 14.6 8.4 9.2 Z");
+/* （v2.5.10 已退役）旧的 .ios-bub-tail-theirs/-mine ::before 圆形裁剪尾巴已删除——
+ *  iOS 主题气泡改七彩气泡样式后，尾巴由宿主以 TAIL_CLIP_* 剪影 span 渲染（贴底、随色无接缝） */
+
+/* ---------------------------------------------------------------------------
+ * 记忆面板 · 浪漫星空版（v2.5.10 机主令「记忆面板双主题：极简普通版 + 浪漫星空版」）
+ * ---------------------------------------------------------------------------
+ *  宿主：memory-bank.tsx 在星空模式下给 IOSScreen 挂 .mem-starry.dark（dark 类强制
+ *  激活面板内所有 dark: 变体 → 文字自动切纯白/浅灰，深浅色模式都恒为星空夜色）+
+ *  MemStarfield 画布（星星闪烁 + 星云漂移 + 流星）铺在最底层。
+ *  主题常量类（mem-card/mem-top/mem-dock/mem-pill/mem-ink/mem-primary/mem-subcard/
+ *  mem-accent）在 memory-bank.tsx 常量串尾部携带——本段按类名覆盖成
+ *  「半透明磨砂玻璃 + 边缘微发光」质感（backdrop-filter: blur(20px)）。
+ *  未挂 .mem-starry 时本段完全不生效（极简普通版零改动）。
+ * ------------------------------------------------------------------------- */
+
+/* 星空版页面底色：深邃夜空渐变（深蓝 → 纯黑） */
+.mem-starry-bg {
+  background: linear-gradient(180deg, #0B1026 0%, #080B1C 38%, #04050F 72%, #02030A 100%) !important;
 }
 
-/* 尾巴用色（组尾弯钩剪影的 fill/backgroundColor 由宿主内联携带——浅色 = 气泡底色） */
+/* 星空版根底色文字：dark: 变体只作用于 .dark 的后代——根元素自身在这里定死浅色，
+ *  未显式设色的文字（标题等）深浅色模式都保持可读 */
+.mem-starry {
+  color: #E8ECF6;
+}
+
+/* 星空版磨砂玻璃卡（联系人卡/统计总览/记忆条目卡）：半透玻璃 + 微弱蓝光边缘 */
+.mem-starry .mem-card {
+  background: rgba(255, 255, 255, 0.055) !important;
+  -webkit-backdrop-filter: blur(20px) saturate(150%);
+  backdrop-filter: blur(20px) saturate(150%);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.10),
+    inset 0 1px 1px rgba(255, 255, 255, 0.06),
+    0 0 20px rgba(140, 170, 255, 0.10),
+    0 10px 30px rgba(0, 0, 0, 0.35) !important;
+}
+
+/* 星空版次级小卡（画像事实行）：更轻的玻璃 */
+.mem-starry .mem-subcard {
+  background: rgba(255, 255, 255, 0.045) !important;
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  backdrop-filter: blur(18px) saturate(140%);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.08),
+    0 0 16px rgba(140, 170, 255, 0.08) !important;
+}
+
+/* 星空版顶栏：深空玻璃（透出星星） */
+.mem-starry .mem-top {
+  background: rgba(8, 11, 28, 0.66) !important;
+  -webkit-backdrop-filter: blur(24px) saturate(150%);
+  backdrop-filter: blur(24px) saturate(150%);
+  box-shadow:
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.10),
+    inset 0 -1px 0 rgba(140, 170, 255, 0.10),
+    0 10px 30px rgba(0, 0, 0, 0.45) !important;
+}
+
+/* 星空版底部 Dock：悬浮玻璃胶囊 + 蓝光弥散 */
+.mem-starry .mem-dock {
+  background: rgba(14, 18, 40, 0.62) !important;
+  -webkit-backdrop-filter: blur(24px) saturate(160%);
+  backdrop-filter: blur(24px) saturate(160%);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.12),
+    inset 0 1px 1px rgba(255, 255, 255, 0.08),
+    0 0 26px rgba(120, 150, 255, 0.14),
+    0 14px 36px rgba(0, 0, 0, 0.5) !important;
+}
+
+/* 星空版玻璃小胶囊（统计徽章）：薄玻璃 + 微光描边 */
+.mem-starry .mem-pill {
+  background: rgba(255, 255, 255, 0.065) !important;
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.10) !important;
+}
+
+/* 星空版选中/强调胶囊（蓝调玻璃 → 星光蓝） */
+.mem-starry .mem-ink {
+  background: rgba(110, 150, 255, 0.16) !important;
+  color: #C7D9FF !important;
+  box-shadow: inset 0 0 0 1px rgba(120, 160, 255, 0.32), 0 0 14px rgba(100, 140, 255, 0.16) !important;
+}
+
+/* 星空版主操作按钮（立即总结/立即提取）：星光蓝渐变 + 辉光 */
+.mem-starry .mem-primary {
+  background: linear-gradient(180deg, #4D8DFF 0%, #2F6BFF 100%) !important;
+  box-shadow: 0 6px 20px rgba(77, 141, 255, 0.42), 0 0 18px rgba(100, 150, 255, 0.28) !important;
+}
+
+/* 星空版强调色文字/数字（iOS 蓝 → 星光蓝，深底高对比） */
+.mem-starry .mem-accent {
+  color: #9FC3FF !important;
+}
+
+/* 星空版搜索条：深空玻璃输入框 */
+.mem-starry .mem-search-input {
+  background: rgba(255, 255, 255, 0.07) !important;
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12) !important;
+}
+.mem-starry .mem-search-input:focus {
+  background: rgba(255, 255, 255, 0.10) !important;
+  box-shadow: inset 0 0 0 1.5px rgba(120, 160, 255, 0.5) !important;
+}
+
+/* 星空版主屏标题（记忆库）：星光蓝渐变字 */
+.mem-starry .mem-title {
+  background: linear-gradient(180deg, #B8D2FF 0%, #7FA8FF 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+/* 星空版记忆条目卡：星轨点缀——卡片右下角一颗呼吸微光星（纯装饰，避开头部操作图标） */
+.mem-starry .mem-star-card {
+  position: relative;
+}
+.mem-starry .mem-star-card::after {
+  content: '';
+  position: absolute;
+  bottom: 10px;
+  right: 12px;
+  width: 5px;
+  height: 5px;
+  border-radius: 9999px;
+  background: radial-gradient(circle, rgba(200, 220, 255, 0.95) 0%, rgba(140, 170, 255, 0.35) 55%, transparent 75%);
+  box-shadow: 0 0 8px rgba(160, 190, 255, 0.65);
+  animation: mem-star-breath 3.2s ease-in-out infinite;
+  pointer-events: none;
+}
+@keyframes mem-star-breath {
+  0%, 100% { opacity: 0.25; transform: scale(0.75); }
+  50% { opacity: 1; transform: scale(1.15); }
+}
 
 /* ---------------------------------------------------------------------------
  * 古早主题（第五十四轮）——2012-2014 年代拟物复古（微信 / QQ）

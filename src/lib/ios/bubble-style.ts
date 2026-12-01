@@ -599,10 +599,10 @@ export function bubbleVisual(
   if (kind === 'default' && !color) return NO_VISUAL;
 
   if (kind === 'rainbow') {
-    // 七彩：参考图 9 色按消息序号循环；尾巴按 App —— 微信保持原生小三角（随色），
-    // 信息保持原生弯钩尾巴（随色）；QQ 第五十一轮改成信息 App 同款（'im' 底部弯钩剪影 +
-    // 18px 圆角，宿主渲染时另加组尾 5px 小角）——用户指定「七彩气泡变成信息 APP 一样的气泡」。
-    // 圆角：QQ 装扮后 18px（与信息原生同规格）；微信/信息保持原生
+    // 七彩：参考图 9 色按消息序号循环；尾巴按 App —— QQ 第五十一轮改成信息 App 同款
+    // （'im' 底部弯钩剪影 + 18px 圆角）；v2.5.10 机主令「微信QQ七彩气泡尾巴改底部对齐」：
+    // 微信七彩同步改 'im'（底部弯钩尾巴随色）——两 App 七彩同款造型语言。
+    // 圆角：装扮后统一 16px（v2.5.10 底部尾巴规格：尾巴侧底角由宿主收 4px）
     const idx = ((msgIndex % RAINBOW_COLORS.length) + RAINBOW_COLORS.length) % RAINBOW_COLORS.length;
     const c = RAINBOW_COLORS[idx];
     return {
@@ -611,9 +611,9 @@ export function bubbleVisual(
       style: {
         backgroundColor: c,
         color: yiqTextOn(c),
-        ...(app === 'qq' ? { borderRadius: '18px' } : {}),
+        borderRadius: '16px',
       },
-      tail: app === 'qq' ? 'im' : 'native',
+      tail: app === 'wx' || app === 'qq' ? 'im' : 'native',
       tailColor: c,
     };
   }
@@ -722,16 +722,17 @@ export function bubbleVisual(
     };
   }
 
-  // default + 自定义色：仅换底色/文字色；圆角——微信保持原生 5px、信息保持原生 18px（不覆盖），
-  // QQ 装扮后 18px（第五十一轮与信息原生同规格）。
-  // 尾巴按 App —— 微信/信息保持原生尾巴（随色）；QQ 第五十一轮改成信息 App 同款（'im' 底部弯钩剪影）
+  // default + 自定义色：仅换底色/文字色；圆角：QQ 装扮后 16px（v2.5.10 机主令底部尾巴规格：
+  // 16px 基圆角 + 尾巴侧底角 4px，由宿主按组尾拼接）；微信/信息保持原生（不覆盖）。
+  // 尾巴按 App —— QQ 第五十一轮起改成信息 App 同款（'im' 底部弯钩剪影；
+  // v2.5.10 起定位改气泡底部、与最后一行文字齐平）；微信/信息保持原生尾巴（随色）
   return {
     override: true,
     className: '',
     style: {
       backgroundColor: color,
       color: yiqTextOn(color as string),
-      ...(app === 'qq' ? { borderRadius: '18px' } : {}),
+      ...(app === 'qq' ? { borderRadius: '16px' } : {}),
     },
     tail: app === 'qq' ? 'im' : 'native',
     tailColor: color as string,

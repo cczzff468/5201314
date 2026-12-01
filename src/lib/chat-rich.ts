@@ -967,12 +967,11 @@ export function buildRichRules(stickers: Sticker[], opts?: { familyCard?: boolea
   // 表情包清单先算好（插到「发表情包·格式强调」后面用）
   const stickerListRule = (() => {
     if (stickers.length === 0) return '';
-    // 用户收藏表情永远优先（v2.5.9 前 40）；内置表情（builtin）常量数组顺序即官方经典顺序 → 高频精选。
-    // v75 大贴纸包进清单：此前 builtin.slice(0,20) 全是 wxb 经典小表情，四套内置大贴纸包
-    // （太阳小狗/小狗豹/小凑狗/古早企鹅）从未进过清单——机主要「小狗/企鹅」贴纸时 AI 清单里
-    // 根本没有（实测「ai 发的表情包，表情包里面没有」），只能拿经典小表情敷衍。现在经典表情
-    // 取前 12 + 四套包各取几张（带主体标注，AI 看得出 sunny-xx 就是小狗贴纸），总量 ≤ 44。
-    // v2.5.9 机主令「表情包自定义——AI 能用收藏的表情包」：用户收藏上限 20→40、清单总量 44→64。
+    // 用户收藏表情永远优先；内置表情（builtin）常量数组顺序即官方经典顺序 → 高频精选。
+    // v75 大贴纸包进清单：经典表情取前 12 + 四套包各取几张（带主体标注），
+    // v2.5.9 机主令「表情包自定义」：用户收藏上限 20→40；
+    // v2.5.10 机主令「AI 清单用户收藏不限量，用户添加几条就弄几条」：
+    // 用户收藏全部进清单、总量不再封顶（内置侧仍按精选裁剪防提示词过长）。
     const user = stickers.filter((s) => !s.builtin);
     const builtin = stickers.filter((s) => s.builtin);
     const classic = builtin.filter((s) => !PACK_SUBJECT_WORDS[s.groupId ?? '']).slice(0, 12);
@@ -984,7 +983,7 @@ export function buildRichRules(stickers: Sticker[], opts?: { familyCard?: boolea
       ...pickPack('pk-xcou', 3),
       ...pickPack('pk-peng', 2),
     ];
-    const chosen = [...user.slice(0, 40), ...classic, ...packPicks].slice(0, 64);
+    const chosen = [...user, ...classic, ...packPicks];
     const list = chosen
       .map((s) => {
         const subj = packSubjectLabelOf(s);
@@ -1109,22 +1108,21 @@ export function buildGroupRichRules(stickers: Sticker[]): string[] {
   ].filter(Boolean);
   let stickerList = '';
   if (stickers.length > 0) {
-    // v75 与单聊同款修复：内置大贴纸包（太阳小狗/小狗豹/小凑狗/古早企鹅）此前从未进过清单
-    // （builtin.slice(0,20) 全是 wxb 经典小表情）——机主要「小狗」贴纸时群聊清单里也没有。
-    // 经典表情取前 12 + 四套包各几张（带主体标注），总量 ≤ 44。
+    // v75 与单聊同款修复：经典表情取前 12 + 四套包各几张（带主体标注）；
+    // v2.5.10 机主令「AI 清单用户收藏不限量」：群聊清单同样用户收藏全量、不封顶
     const user = stickers.filter((s) => !s.builtin);
     const builtin = stickers.filter((s) => s.builtin);
     const classic = builtin.filter((s) => !PACK_SUBJECT_WORDS[s.groupId ?? '']).slice(0, 12);
     const packs = builtin.filter((s) => PACK_SUBJECT_WORDS[s.groupId ?? '']);
     const pickPack = (gid: string, n: number) => packs.filter((s) => s.groupId === gid).slice(0, n);
     const chosen = [
-      ...user.slice(0, 20),
+      ...user,
       ...classic,
       ...pickPack('pk-sunny', 5),
       ...pickPack('pk-leopard', 3),
       ...pickPack('pk-xcou', 3),
       ...pickPack('pk-peng', 2),
-    ].slice(0, 44);
+    ];
     stickerList = chosen
       .map((s) => {
         const subj = packSubjectLabelOf(s);
