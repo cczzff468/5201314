@@ -4,9 +4,10 @@
 // 怎么来，弹窗，毛玻璃胶囊毛玻璃风格」；v2.5.8 删企微 + 删启动按钮/自动回复开关；
 // v2.5.9 机主令「变成两个 tab，毛玻璃胶囊，在底部，界面再美化一下」——通道/文档双 tab +
 // 底部悬浮毛玻璃胶囊 tab 栏；v2.6.1 机主令「通道总览删除，用微信通道发一句测试…
-// 应该在下面」——通道总览卡删除、测试发送输入行挪到 tab 底部）：
-// - 两张毛玻璃胶囊卡一页排开（微信 / QQ），状态/操作全部直出；
-// - 凭证收进「弹窗」（毛玻璃 Dialog：QQ 凭证「保存并启动」）；
+// 应该在下面」——通道总览卡删除、测试发送输入行挪到 tab 底部；v2.6.2 机主令「ClawBot
+// 界面上面的微信和微信图标删除，QQ 和 QQ 图标删除」——微信/QQ 两张顶部通道卡整删，
+// tab 内容直接从内嵌接入页开始）：
+// - v2.6.2 顶部通道卡已删：通道状态/引导看内嵌接入页，QQ 凭证走接入页「填写凭证」；
 // - 蓝色主题 + 毛玻璃层次（胶囊圆角 26px、白玻璃 0.6~0.72、backdrop-blur-2xl、内高光、
 //   蓝调弥散影）；按钮/徽标全部胶囊化（rounded-full）。
 // （v2.5.4 单页化 + 扫码接入全屏浮层内嵌接入页的形态保留。）
@@ -26,17 +27,12 @@ import {
   CheckCircle2,
   ChevronDown,
   ClipboardList,
-  Eye,
-  EyeOff,
   Loader2,
   MessageCircle,
   MessageCircleHeart,
-  Settings2,
 } from 'lucide-react';
 
 import nextDynamic from 'next/dynamic';
-
-import { Input } from '@/components/ui/input';
 
 import {
   AlertDialog,
@@ -50,15 +46,6 @@ import {
 } from '@/components/ui/alert-dialog';
 
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
-
-import {
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
@@ -70,11 +57,6 @@ import {
   withDisplayNames,
   type ContactRecord,
 } from '@/lib/contacts';
-
-import {
-  LocalToast,
-  useLocalToast,
-} from '../page-toast';
 
 // 云端助手（微信 7x24 自动回复）：部署到用户自己的 Supabase。
 // 状态中心 + 部署管线都在 src/lib/ios/wx-cloud/，凭证只在用户浏览器密文保存。
@@ -90,7 +72,6 @@ import { ensureLocalGatewayConfig } from '@/lib/ios/wx-cloud/supabase';
 // 开关——通道常驻自动恢复，自动回复永远开着）
 import {
   fetchAllImChannels,
-  imChannelOp,
   imChannelSend,
   IM_CHANNELS,
   type ImChannelKind,
@@ -107,13 +88,11 @@ import { setAgentBallSuppressed } from '@/lib/ios/agent-ball-suppress';
 import {
   ensureImGatewayRunning,
   fetchImGatewayStatus,
-  type ImGatewayStatus,
 } from '@/lib/ios/wx-cloud/gateway';
 
 import {
   TONE_GRAY,
   DetailShell,
-  FieldLabel,
   SectionLabel,
 } from './shared';
 
@@ -163,10 +142,6 @@ export function useConnectContacts(app: 'wx' | 'qq', enabled: boolean): ContactR
   }, [app, enabled]);
   return list;
 }
-
-/** 云端助手 · 输入框样式（v2.6 主色统一 #4A9EF5：圆角胶囊 + 内高光 + 蓝调描边） */
-export const CLOUD_INPUT_CLS =
-  'h-11 rounded-[14px] border-[#4A9EF5]/15 bg-white text-[14px] shadow-[inset_0_1px_0_rgba(255,255,255,0.7),0_3px_10px_rgba(74,158,245,0.06)] backdrop-blur-2xl';
 
 /** 云端助手 · 白底胶囊按钮（次级动作）——v2.6 蓝色主题（蓝调描边 + 蓝影） */
 export const CLOUD_BTN_CLS =
@@ -351,12 +326,11 @@ export function AutoEnsureGatewayEffect({ dep }: { dep: boolean }) {
  * - v2.6.1（机主令「通道总览删除，用微信通道发一句测试…应该在下面」）：通道总览卡
  *   删除，通道 tab 从通道卡直进；测试发送输入行挪出通道卡，放 tab 最底部（内嵌接入页
  *   下方）；
- * - 两张毛玻璃胶囊卡一页直出（无折叠交互）：微信（weixin-mcp）/ QQ（qqbot-mcp）；
- * - 状态徽标与接入页统一（机主令「接入QQ微信界面显示接入成功，ClawBot界面显示未接入」
- *   根修）：徽标并入内置网关通道状态——网关微信在跑或 MCP 微信有账号 = 在线；网关 QQ
- *   ready 或 MCP QQ 在跑 = 在线（接入页扫码连的是网关通道，两边不再各说各话）；
- * - 通道常驻：启动按钮/自动回复开关已删（服务自动恢复 + 自动回复永远开着）；
- * - 凭证收进弹窗（QQ：AppID/AppSecret + 保存并启动）；扫码接入走全屏浮层。
+ * - v2.6.2（机主令「ClawBot 界面上面的微信和微信图标删除，QQ 和 QQ 图标删除」）：
+ *   微信/QQ 两张顶部通道卡整删（图标 + 标题 + 徽标 + 引导文案）——通道状态与扫码/
+ *   凭证引导由内嵌接入页自己承担，QQ 凭证走接入页「填写凭证」tab（顶部卡「配置」弹窗
+ *   随之退役）；
+ * - 通道常驻：启动按钮/自动回复开关已删（服务自动恢复 + 自动回复永远开着）。
  *
  * 回复条数：真机各通道跟随网站对应会话选择的「回复条数」。回复人设：通道共用同一份
  * （各服务端 _shared/reply-engine 读 im-gateway/local-config.json），换人设一处生效。
@@ -379,44 +353,24 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
   /** 接入页角色候选（微信/QQ tab 打开时拉取） */
   const subContacts = useConnectContacts(tab === 'qq' ? 'qq' : 'wx', tab !== 'doc');
 
-  const [toastMsg, showToast] = useLocalToast();
-
-  // v2.5.0 MCP 两通道状态（10s 轮询） ——
+  // v2.5.0 MCP 两通道状态（10s 轮询；v2.6.2 顶部通道卡删除后仅供底部测试发送行判断在线）——
   const [chStatus, setChStatus] = useState<Record<ImChannelKind, ImChannelStatus | null>>({
     weixin: null,
     qq: null,
   });
-  const [chBusy, setChBusy] = useState<ImChannelKind | null>(null);
-  /** 结果弹窗（通道操作失败：标题 + 正文 + 「知道了」） */
+  /** 结果弹窗（测试发送失败：标题 + 正文 + 「知道了」） */
   const [resultDialog, setResultDialog] = useState<{ title: string; body: string } | null>(null);
-  /** v2.5.6 配置弹窗：null=关；'qq'=QQ 凭证配置（毛玻璃弹窗） */
-  const [cfgOpen, setCfgOpen] = useState<null | 'qq'>(null);
-
-  // —— QQ 凭证草稿（输入框；qq 通道服务端 local-qq.json 持久化） ——
-  const [qqAppId, setQqAppId] = useState('');
-  const [qqSecret, setQqSecret] = useState('');
-  const [qqShowSecret, setQqShowSecret] = useState(false);
-  // 凭证回填标记（状态拉到已有凭证时回填一次，方便用户改）
-  const credBackfilled = useRef(false);
   // —— 测试发送草稿（每通道一个） ——
   const [testDraft, setTestDraft] = useState<Record<string, string>>({});
   const [sending, setSending] = useState(false);
 
-  // v2.5.8 内置网关状态（与接入页统一）：既有轮询里顺带存下来——徽标与接入页同源
-  const [gwStatus, setGwStatus] = useState<ImGatewayStatus | null>(null);
-
-  // 拉两通道状态 + 回填已存凭证（页面打开即拉；凭证回填一次）
+  // 拉两通道状态（页面打开即拉 + 10s 轮询；v2.6.2 凭证回填随顶部卡「配置」弹窗退役）
   useEffect(() => {
     let dead = false;
     const pull = async () => {
       const all = await fetchAllImChannels();
       if (dead) return;
       setChStatus(all);
-      if (!credBackfilled.current) {
-        credBackfilled.current = true;
-        // eslint-disable-next-line react-hooks/set-state-in-effect -- 状态拉取后的一次性回填（store → 草稿）
-        if (all.qq?.appId) setQqAppId(all.qq.appId);
-      }
     };
     void pull();
     const timer = window.setInterval(pull, 10_000);
@@ -428,7 +382,7 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
 
   // —— 内置网关：状态轮询 + 掉线自愈（v2.5.0 无条件轮询——本地模式不依赖部署状态；
   // v2.5.7 机主令「内置网关不需要开关，一直开着」：卡片/开关 UI 已删，自愈逻辑保留；
-  // v2.5.8 轮询里顺带存网关状态——徽标与接入页统一） ——
+  // v2.6.2 顶部通道卡删除后轮询只为掉线自愈服务，不再存网关状态） ——
   const gwLastEnsureRef = useRef(0);
   useEffect(() => {
     let dead = false;
@@ -440,7 +394,6 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
     const tick = async () => {
       const s = await fetchImGatewayStatus();
       if (dead) return;
-      setGwStatus(s);
       if (!s?.running && Date.now() - gwLastEnsureRef.current > 60000) {
         gwLastEnsureRef.current = Date.now();
         void ensureLocalGatewayConfig().then(() => {
@@ -457,67 +410,6 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
     };
   }, []);
 
-  /** 通道操作统一入口（busy 防重入 + 失败弹窗 + 成功后立即刷新状态） */
-  const runChannelOp = async (kind: ImChannelKind, title: string, fn: () => Promise<{ ok: boolean; msg: string }>) => {
-    if (chBusy) return;
-    setChBusy(kind);
-    try {
-      const r = await fn();
-      if (!r.ok) setResultDialog({ title, body: r.msg });
-      else showToast(r.msg);
-      const all = await fetchAllImChannels();
-      setChStatus(all);
-    } catch (e) {
-      setResultDialog({ title, body: e instanceof Error ? e.message : String(e) });
-    } finally {
-      setChBusy(null);
-    }
-  };
-
-  /** 通道状态徽标（在线/未接入/服务未启动 + 最近错误；err 态带详情——点击弹窗看，机主令
-   *  v2.5.7「在线有异常弹出弹窗看，不需要显示在下面」）。
-   *  v2.5.8 与接入页统一（机主令「接入页显示接入成功、ClawBot 界面显示未接入」根修）：
-   *  徽标并入内置网关通道状态——接入页扫码连的是网关通道（微信 iLink / QQ 官方 WS），
-   *  网关在跑/ready 就算在线，不再只看 MCP 通道自己的状态。
-   *  v2.5.14（机主令「QQ 接入正常回复也正常，但还是显示 QQ 通道异常 · 网关连接中···」根修）：
-   *  在线时另一条重复通道（MCP 子通道）的「连接中」类瞬态残错是噪音不是异常——QQ 官方
-   *  WS 单连接，网关在线时 MCP 子通道必然互踢挂着「QQ 网关连接中…」，真收发走网关；
-   *  在线只认绿色，只有非瞬态真错误（凭证有误/网关地址失败等）才挂「在线（有异常）」。 */
-  const channelBadge = (kind: ImChannelKind): { tone: 'ok' | 'off' | 'err'; text: string; errDetail?: string } => {
-    const st = chStatus[kind];
-    const gwWxOn = Boolean(gwStatus?.running && gwStatus.wx?.running);
-    const gwQqOn = gwStatus?.qq?.state === 'ready';
-    const gwErr = kind === 'weixin' ? gwStatus?.wx?.lastError : gwStatus?.qq?.lastError;
-    /** 瞬态「连接中」类文案（另一条重复通道的噪音；在线时不算异常，离线时灰徽标不吓人） */
-    const isTransient = (t: string) => !t || t.includes('连接中') || t.includes('正在连接');
-    if (!st) {
-      // MCP 服务未起但网关通道在线：仍算在线（接入页成功的那条路就是网关）
-      const gwOn = kind === 'weixin' ? gwWxOn : gwQqOn;
-      if (gwOn) return { tone: 'ok', text: '在线' };
-      if (gwErr) {
-        if (isTransient(gwErr)) return { tone: 'off', text: '连接中' };
-        return { tone: 'err', text: '异常', errDetail: gwErr };
-      }
-      return { tone: 'off', text: '服务未启动' };
-    }
-    // v2.5.2 凭证有误优先于一切（认证失败已停自动重试——重新填凭证才能恢复）
-    if (st.authFailed) return { tone: 'err', text: '凭证有误', errDetail: st.lastError || 'QQ 官方返回凭证不正确' };
-    const online = kind === 'qq' ? Boolean(st.running && st.gatewayReady) : Boolean(st.running);
-    // v2.5.8 网关通道也算在线（与接入页统一）
-    const unifiedOnline = online || (kind === 'weixin' ? gwWxOn : gwQqOn);
-    const errText = st.lastError || gwErr || '';
-    if (unifiedOnline) {
-      // v2.5.14：在线即绿——瞬态「连接中」残错（MCP 子通道与网关互踢的常态噪音）不再挂
-      // 「在线（有异常）」吓人；仅非瞬态真错误才提示
-      if (errText && !isTransient(errText)) return { tone: 'err', text: '在线（有异常）', errDetail: errText };
-      return { tone: 'ok', text: '在线' };
-    }
-    // v2.5.8「连接中」是瞬态不是异常——灰徽标直说（不再橙灯吓人）
-    if (errText.includes('连接中')) return { tone: 'off', text: '连接中' };
-    if (errText) return { tone: 'err', text: '异常', errDetail: errText };
-    return { tone: 'off', text: kind === 'weixin' && !st.hasAccount && !gwWxOn ? '未接入' : '未连接' };
-  };
-
   return (
     <DetailShell title="ClawBot" onBack={onBack} tone={TONE_GRAY}>
       {/* v2.5.9 双 tab（机主令「变成两个 tab，毛玻璃胶囊，在底部」）：'chan'=通道卡直出 /
@@ -527,27 +419,16 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
           底色出血到边；卡片纯白 + 卡间统一 16px（space-y-4）） */}
       {tab !== 'doc' && (
         <div className="animate-in fade-in duration-200 -mx-4 -mt-1 -mb-[44px] space-y-4 bg-[#F5F8FC] px-4 pb-24 pt-3">
-          {/* ============ 微信 tab（机主令「把微信和QQ变成两个tab吧」）：微信通道卡 ============ */}
+          {/* ============ 微信 tab（机主令「把微信和QQ变成两个tab吧」）：接入页直出 ============ */}
           {tab === 'wx' && (
             <>
-              {/* v2.5.16 机主令「微信 TA 正在微信等你·点击去聊天 · 在线，这里删除」：
-                  已接入时顶部卡不再显示暖文案、不再显示「在线」绿徽标、不再可点直达——
-                  只留标题与右侧徽标异常态（未接入时的扫码引导文案保持不变） */}
-              <GlassChannelCard
-                testid="im-weixin-fold"
-                icon={<MessageCircle className="h-[18px] w-[18px]" strokeWidth={2.1} aria-hidden="true" />}
-                title="微信"
-                hint={channelBadge('weixin').tone === 'ok' ? undefined : '扫码登录小号，TA 就在微信里跟你聊'}
-                badge={channelBadge('weixin').tone === 'ok' ? undefined : channelBadge('weixin')}
-                onBadgeClick={() => {
-                  const d = channelBadge('weixin');
-                  if (d.errDetail) setResultDialog({ title: '微信通道异常详情', body: d.errDetail });
-                }}
-              />
-              {/* 接入微信界面（v2.5.11 机主令「微信也要有断开/测试等按钮」）：与 QQ tab 同款
+              {/* v2.6.2（机主令「ClawBot 界面上面的微信和微信图标删除，QQ 和 QQ 图标删除」）：
+                  微信顶部通道卡（图标芯片 + 标题 + 状态徽标 + 扫码引导文案）整删——通道状态
+                  与扫码引导由下方内嵌接入页自己展示，tab 内容直接从接入页开始。
+                  接入微信界面（v2.5.11 机主令「微信也要有断开/测试等按钮」）：与 QQ tab 同款
                   直接内嵌——已连接 = 角色信息卡/测试连接/更换角色/断开接入；未连接 = 扫码流程。
                   v2.6 卡片对齐：不再包外壳卡，负边距抵消内嵌页自身 px-4/py-3/pb-10 内衬，
-                  接入页卡片直接落在页面 16px 网格与 #F5F8FC 底色上（与上方通道卡对齐）。
+                  接入页卡片直接落在页面 16px 网格与 #F5F8FC 底色上。
                   v2.6.1：下方跟测试输入行——-mb-10 依旧全额抵消接入页 pb-10 尾衬，输入行
                   作为 space-y-4 兄弟自带 16px 上距，接入页末卡到输入行正好 16px 卡间距 */}
               <div className="-mx-4 -mt-3 -mb-10">
@@ -569,26 +450,13 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
           )}
 
           {/* ============ QQ tab（机主令「不要接入QQ界面了，接入QQ界面让他显示在ClawBot界面」）：
-              QQ 通道卡 + 接入QQ界面直接内嵌 ============ */}
+              接入QQ界面直接内嵌 ============ */}
           {tab === 'qq' && (
             <>
-              {/* v2.5.16（与微信同款机主令）：QQ 已接入时同样不再显示「TA 正在 QQ 等你」
-                  暖文案与「在线」绿徽标——只留标题/配置钮/异常态徽标；未接入时的
-                  AppID/AppSecret 引导文案保持不变 */}
-              <GlassChannelCard
-                testid="im-qq-fold"
-                icon={<Bot className="h-[18px] w-[18px]" strokeWidth={2.1} aria-hidden="true" />}
-                title="QQ"
-                hint={channelBadge('qq').tone === 'ok' ? undefined : 'q.qq.com 机器人 AppID / AppSecret（9~11 位纯数字 AppID）'}
-                badge={channelBadge('qq').tone === 'ok' ? undefined : channelBadge('qq')}
-                onBadgeClick={() => {
-                  const d = channelBadge('qq');
-                  if (d.errDetail) setResultDialog({ title: 'QQ 通道异常详情', body: d.errDetail });
-                }}
-                onConfigure={() => setCfgOpen('qq')}
-                configureDisabled={chBusy === 'qq'}
-              />
-              {/* 接入QQ界面（原全屏浮层/独立接入页）：直接内嵌在 ClawBot 的 QQ tab——
+              {/* v2.6.2（与微信同款机主令）：QQ 顶部通道卡（图标芯片 + 标题 + 徽标 +
+                  AppID/AppSecret 引导文案 + 「配置」弹窗入口）整删——凭证填写走下方内嵌
+                  接入页的「填写凭证」tab，异常详情看接入页测试结果。
+                  接入QQ界面（原全屏浮层/独立接入页）：直接内嵌在 ClawBot 的 QQ tab——
                   选角色 / q.qq.com 指引全流程就地完成，不再跳页。
                   v2.6 卡片对齐：同微信 tab——负边距抵消内嵌页内衬，卡片直接落页面网格。
                   v2.6.1：下方跟测试输入行——-mb-[44px] 依旧全额抵消接入页 pb-[44px] 尾衬，
@@ -654,72 +522,11 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
         </div>
       </div>
 
-      {/* v2.5.11 扫码接入浮层已删：微信接入页（与 QQ 同款）直接内嵌微信 tab，不再全屏跳页 */}
+      {/* v2.5.11 扫码接入浮层已删：微信接入页（与 QQ 同款）直接内嵌微信 tab，不再全屏跳页。
+          v2.6.2 QQ 凭证弹窗（原顶部卡「配置」钮的毛玻璃 Dialog）随顶部通道卡退役——
+          AppID/AppSecret 填写走 QQ tab 内嵌接入页的「填写凭证」tab */}
 
-      {/* v2.5.6 QQ 凭证弹窗（毛玻璃）：AppID / AppSecret + 启动 */}
-      <Dialog open={cfgOpen === 'qq'} onOpenChange={(o) => { if (!o) setCfgOpen(null); }}>
-        <DialogContent className="w-[320px] gap-0 overflow-hidden rounded-[26px] border-black/[0.06] bg-white/[0.92] p-0 shadow-[0_20px_60px_rgba(74,158,245,0.20)] backdrop-blur-2xl sm:w-[320px] sm:max-w-[320px]">
-          <div className="pointer-events-none absolute inset-x-8 top-0 h-14 rounded-b-[36px] bg-gradient-to-b from-[#4A9EF5]/[0.10] to-transparent" aria-hidden="true" />
-          <DialogHeader className="relative gap-1 px-5 pb-3 pt-5">
-            <DialogTitle className="text-[16.5px] font-semibold text-zinc-900">QQ 机器人凭证</DialogTitle>
-            <DialogDescription className="text-left text-[12px] leading-relaxed text-zinc-500">
-              q.qq.com 创建机器人拿 AppID / AppSecret，填好点「保存并启动」即可（7×24 自动回复常开）。
-            </DialogDescription>
-          </DialogHeader>
-          <div className="relative space-y-3 px-5">
-            <div>
-              <FieldLabel>AppID</FieldLabel>
-              <Input
-                value={qqAppId}
-                onChange={(e) => setQqAppId(e.target.value)}
-                placeholder="QQ 开放平台 → 机器人管理"
-                className={CLOUD_INPUT_CLS}
-                data-testid="im-qq-appid"
-              />
-            </div>
-            <div>
-              <FieldLabel>AppSecret</FieldLabel>
-              <div className="relative">
-                <Input
-                  type={qqShowSecret ? 'text' : 'password'}
-                  value={qqSecret}
-                  onChange={(e) => setQqSecret(e.target.value)}
-                  placeholder="机器人密钥"
-                  className={CLOUD_INPUT_CLS + ' pr-10'}
-                  data-testid="im-qq-secret"
-                />
-                <button onClick={() => setQqShowSecret((v) => !v)} className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-400" aria-label="切换密钥可见性">
-                  {qqShowSecret ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                </button>
-              </div>
-            </div>
-          </div>
-          <DialogFooter className="flex-row items-center justify-between gap-2 border-t border-black/[0.05] px-5 py-3.5 sm:flex-row">
-            <button
-              type="button"
-              onClick={() => setCfgOpen(null)}
-              className="h-10 rounded-full px-4 text-[14px] font-medium text-zinc-500 transition active:opacity-60"
-            >
-              关闭
-            </button>
-            <button
-              type="button"
-              data-testid="im-qq-cfg-save"
-              disabled={chBusy === 'qq' || !qqAppId.trim() || !qqSecret.trim()}
-              onClick={() => {
-                void runChannelOp('qq', '启动通道失败', () => imChannelOp('qq', 'start', { appId: qqAppId, appSecret: qqSecret }))
-                  .then(() => { setCfgOpen(null); });
-              }}
-              className="flex h-10 items-center justify-center gap-1.5 rounded-full bg-[#4A9EF5] px-5 text-[14px] font-medium text-white shadow-[0_5px_16px_rgba(74,158,245,0.28)] transition-all active:scale-[0.97] active:bg-[#3B8BE8] disabled:opacity-40"
-            >
-              {chBusy === 'qq' ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : null}
-              保存并启动
-            </button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* 结果弹窗（通道操作失败：标题 + 问题 + 知道了；v2.5.6 毛玻璃重绘） */}
+      {/* 结果弹窗（测试发送失败：标题 + 问题 + 知道了；v2.5.6 毛玻璃重绘） */}
       <AlertDialog open={!!resultDialog} onOpenChange={(o) => { if (!o) setResultDialog(null); }}>
         <AlertDialogContent className="w-[290px] gap-0 overflow-hidden rounded-[26px] border-black/[0.06] bg-white/[0.94] p-0 text-zinc-900 shadow-[0_20px_56px_rgba(74,158,245,0.18)] backdrop-blur-2xl sm:w-[290px] sm:max-w-[290px]">
           <AlertDialogHeader className="gap-2 px-5 pb-4 pt-5">
@@ -742,116 +549,7 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-      <LocalToast msg={toastMsg} />
     </DetailShell>
-  );
-}
-
-/* ---------------- 通道卡片通用件（v2.5.6 毛玻璃胶囊重绘） ---------------- */
-
-/** 状态徽标（在线=绿 / 未接入=灰 / 异常=橙；胶囊形 + 状态点）。
- *  v2.5.7（机主令「点击在线有异常弹出弹窗看，不需要显示在下面」）：带 onClick 时
- *  渲染成胶囊按钮（err 态可点——弹窗看异常详情；其余态点击无动作不渲染成按钮）。 */
-function Badge({ tone, children, onClick }: { tone: 'ok' | 'off' | 'err'; children: React.ReactNode; onClick?: () => void }) {
-  const dot =
-    tone === 'ok'
-      ? 'bg-emerald-500'
-      : tone === 'err'
-        ? 'bg-amber-500'
-        : 'bg-zinc-300';
-  const cls =
-    tone === 'ok'
-      ? 'bg-emerald-500/[0.10] text-emerald-600 ring-emerald-500/[0.14]'
-      : tone === 'err'
-        ? 'bg-amber-500/[0.10] text-amber-600 ring-amber-500/[0.16]'
-        : 'bg-black/[0.04] text-zinc-400 ring-black/[0.05]';
-  const inner = (
-    <>
-      <span className={`inline-block h-[5px] w-[5px] rounded-full ${dot}`} aria-hidden="true" />
-      {children}
-    </>
-  );
-  if (onClick && tone === 'err') {
-    return (
-      <button
-        type="button"
-        onClick={onClick}
-        aria-label="查看通道异常详情"
-        className={`flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium ring-1 transition-all active:scale-[0.96] ${cls}`}
-      >
-        {inner}
-      </button>
-    );
-  }
-  return <span className={`flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium ring-1 ${cls}`}>{inner}</span>;
-}
-
-/**
- * v2.6 通道卡（卡片统一重绘：纯白底 + rounded-[24px] + 1px 极细描边 + 柔影，
- * 主色 #4A9EF5——图标芯片渐变/「配置」胶囊/测试发送键同色）：
- * 内容常驻直出（不再折叠）：标题行 = 渐变图标芯片 + 名称/一行副提示 + 可选「配置」胶囊按钮
- * + 状态徽标（v2.5.7：err 态可点——弹窗看异常详情，机主令「不需要显示在下面」）。
- * v2.6.1（机主令「用微信通道发一句测试…应该在下面」）：测试输入行挪出通道卡放 tab 底部，
- * 通道卡只剩标题行（徽标/配置按钮直出），children 转可选（两处调用已不再传）。
- */
-function GlassChannelCard({
-  icon,
-  title,
-  hint,
-  badge,
-  onBadgeClick,
-  onConfigure,
-  configureDisabled = false,
-  testid,
-  children,
-}: {
-  icon: ReactNode;
-  title: string;
-  hint?: string;
-  badge?: { tone: 'ok' | 'off' | 'err'; text: string; errDetail?: string };
-  /** 徽标点击（err 态弹窗看异常详情，v2.5.7 机主令） */
-  onBadgeClick?: () => void;
-  /** 「配置」胶囊按钮（打开凭证弹窗）；不传 = 该通道无凭证配置 */
-  onConfigure?: () => void;
-  configureDisabled?: boolean;
-  testid?: string;
-  children?: ReactNode;
-}) {
-  return (
-    <section
-      data-testid={testid}
-      className="relative overflow-hidden rounded-[24px] bg-white p-3.5 shadow-[0_2px_8px_rgba(24,24,27,0.03),0_14px_44px_rgba(24,24,27,0.06)] ring-1 ring-black/[0.04]"
-    >
-      <div className="relative flex flex-col gap-2.5">
-        <div className="flex items-center gap-2.5">
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[14px] bg-gradient-to-br from-[#6FB2F8] to-[#4A9EF5] text-white shadow-[0_5px_14px_rgba(74,158,245,0.30)]">
-            {icon}
-          </span>
-          <div className="min-w-0 flex-1">
-            <span className="block truncate text-[15px] font-semibold text-zinc-900">{title}</span>
-            {/* v2.5.16：可点直达暖文案整链下线（机主令删除「TA 正在微信/QQ 等你·点击去聊天」）——
-                hint 只剩未接入引导文案的普通灰字展示 */}
-            {hint ? (
-              <span className="mt-0.5 block truncate text-[11.5px] leading-tight text-zinc-500">{hint}</span>
-            ) : null}
-          </div>
-          {onConfigure ? (
-            <button
-              type="button"
-              onClick={onConfigure}
-              disabled={configureDisabled}
-              aria-label={`配置${title}凭证`}
-              className="flex h-8 shrink-0 items-center gap-1 rounded-full bg-[#4A9EF5]/[0.08] px-3 text-[12px] font-medium text-[#4A9EF5] ring-1 ring-[#4A9EF5]/15 transition-all active:scale-[0.96] active:bg-[#4A9EF5]/[0.13] disabled:opacity-40"
-            >
-              <Settings2 className="h-3.5 w-3.5" aria-hidden="true" />
-              配置
-            </button>
-          ) : null}
-          {badge ? <Badge tone={badge.tone} onClick={onBadgeClick}>{badge.text}</Badge> : null}
-        </div>
-        {children}
-      </div>
-    </section>
   );
 }
 
@@ -862,8 +560,9 @@ function GlassChannelCard({
  *  v2.5.14（机主规格「底部输入区升级」）：有温度的 placeholder「给 TA 发条消息试试…」+
  *  发送键禁用态浅灰/可用态品牌蓝（带按下缩放）+ 发送后「已送达微信/QQ」小字反馈。
  *  启动/停止按钮与自动回复开关已删（机主令「启动按钮删除」「自动回复开关删除，一直开着」）——
- *  通道服务常驻自动恢复（keeper + 启动自恢复），自动回复永远开着；QQ 通道的启动入口在
- *  「配置」弹窗的「保存并启动」，微信通道在扫码接入（save-token 即起轮询）。 */
+ *  通道服务常驻自动恢复（keeper + 启动自恢复），自动回复永远开着；v2.6.2 顶部通道卡删除
+ *  后 QQ 凭证/启动走接入页「填写凭证」→「测试并接入」（保存凭证 + 拉起网关），微信通道在
+ *  扫码接入（save-token 即起轮询）。 */
 function ChannelActions({
   kind,
   status,

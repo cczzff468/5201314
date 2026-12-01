@@ -563,80 +563,6 @@ export function RootPage({ onOpen }: { onOpen: (page: Page) => void }) {
           />
         )}
 
-        {/* 悬浮工具（v72）：两个开关控制手机右下角的可拖拽悬浮球——
-            提示词查看器（下一轮完整 Prompt 只读预览）与快捷操作（API/世界书一键切换）。
-            两个开关全关时不显示悬浮球；与状态栏/灵动岛同款 iOS 原生 51×31 大开关。
-            v1.9.13：默认预设入口移到「提示词查看器」上方（机主要求的排序） */}
-        {showAssist && (
-        <>
-        <div className="mb-2 mt-6 px-8 text-[13px] text-zinc-500">悬浮工具</div>
-        <div className="mx-4 divide-y divide-black/[0.05] overflow-hidden rounded-[24px] bg-white/[0.66] shadow-[0_2px_8px_rgba(24,24,27,0.03),0_14px_44px_rgba(24,24,27,0.07),inset_0_1px_0_rgba(255,255,255,0.55)] ring-1 ring-white/40 backdrop-blur-2xl">
-          {match('默认预设（内置）') && (
-          <MainRow
-            icon={Layers}
-            tone={TONE_PURPLE}
-            label="默认预设（内置）"
-            value="按 App 整理 · 501 条 · 模块 12 组"
-            onClick={() => onOpen('prompts')}
-            testId="settings-prompts-row"
-          />
-          )}
-          {!q && (
-          <div className="flex min-h-[52px] items-center gap-3 px-4 py-2">
-            <RowIcon icon={Eye} tone={TONE_CYAN} />
-            <span className="min-w-0 flex-1">
-              <span className="block truncate text-[16px]">提示词查看器</span>
-              <span className="mt-0.5 block truncate text-[11.5px] text-zinc-500">悬浮球菜单里预览下一轮完整 Prompt</span>
-            </span>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={assistViewer}
-              aria-label="提示词查看器"
-              data-testid="settings-assist-viewer-switch"
-              onClick={() => setAssistViewer(!assistViewer)}
-              className={`relative h-[31px] w-[51px] shrink-0 rounded-full transition-colors duration-200 ${
-                assistViewer ? 'bg-[#34C759]' : 'bg-black/15'
-              }`}
-            >
-              <span
-                className={`pointer-events-none absolute left-[2px] top-[2px] block h-[27px] w-[27px] rounded-full bg-white shadow-[0_2px_5px_rgba(0,0,0,0.25)] transition-transform duration-200 ${
-                  assistViewer ? 'translate-x-[20px]' : 'translate-x-0'
-                }`}
-              />
-            </button>
-          </div>
-          )}
-          {!q && (
-          <div className="flex min-h-[52px] items-center gap-3 px-4 py-2">
-            <RowIcon icon={SlidersHorizontal} tone={TONE_GREEN} />
-            <span className="min-w-0 flex-1">
-              <span className="block truncate text-[16px]">快捷操作</span>
-              <span className="mt-0.5 block truncate text-[11.5px] text-zinc-500">悬浮球菜单里快速切换 API 与世界书</span>
-            </span>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={assistQuickOps}
-              aria-label="快捷操作"
-              data-testid="settings-assist-quickops-switch"
-              onClick={() => setAssistQuickOps(!assistQuickOps)}
-              className={`relative h-[31px] w-[51px] shrink-0 rounded-full transition-colors duration-200 ${
-                assistQuickOps ? 'bg-[#34C759]' : 'bg-black/15'
-              }`}
-            >
-              <span
-                className={`pointer-events-none absolute left-[2px] top-[2px] block h-[27px] w-[27px] rounded-full bg-white shadow-[0_2px_5px_rgba(0,0,0,0.25)] transition-transform duration-200 ${
-                  assistQuickOps ? 'translate-x-[20px]' : 'translate-x-0'
-                }`}
-              />
-            </button>
-          </div>
-          )}
-        </div>
-        </>
-        )}
-
         {/* AI 感知与操控：v1.9.36「AI 动手」入口改为「权限给予」——系统权限（v2.3.0 权限中心 16 项，
             原生系统 API + 无障碍服务，无 Shizuku）/时长数据源/AI 动手范围（真机 vs 网站）一页全管；
             v1.9.38 AI 动手能力恒开（能力开关组下线）；
@@ -707,6 +633,82 @@ export function RootPage({ onOpen }: { onOpen: (page: Page) => void }) {
             </span>
             <ChevronRight className="h-5 w-5 shrink-0 text-zinc-500/60" />
           </button>
+          )}
+        </div>
+        </>
+        )}
+
+        {/* 悬浮工具（v72）：两个开关控制手机右下角的可拖拽悬浮球——
+            提示词查看器（下一轮完整 Prompt 只读预览）与快捷操作（API/世界书一键切换）。
+            两个开关全关时不显示悬浮球；与状态栏/灵动岛同款 iOS 原生 51×31 大开关。
+            v1.9.13：默认预设入口移到「提示词查看器」上方（机主要求的排序）；
+            v2.6.2（机主令「把 ClawBot 放在默认预设上面，把 AI 感知与操控放在 ClawBot 上面」）：
+            本组整块下移到「云端」（ClawBot）下方——排序：AI 感知与操控 → ClawBot → 默认预设 */}
+        {showAssist && (
+        <>
+        <div className="mb-2 mt-6 px-8 text-[13px] text-zinc-500">悬浮工具</div>
+        <div className="mx-4 divide-y divide-black/[0.05] overflow-hidden rounded-[24px] bg-white/[0.66] shadow-[0_2px_8px_rgba(24,24,27,0.03),0_14px_44px_rgba(24,24,27,0.07),inset_0_1px_0_rgba(255,255,255,0.55)] ring-1 ring-white/40 backdrop-blur-2xl">
+          {match('默认预设（内置）') && (
+          <MainRow
+            icon={Layers}
+            tone={TONE_PURPLE}
+            label="默认预设（内置）"
+            value="按 App 整理 · 501 条 · 模块 12 组"
+            onClick={() => onOpen('prompts')}
+            testId="settings-prompts-row"
+          />
+          )}
+          {!q && (
+          <div className="flex min-h-[52px] items-center gap-3 px-4 py-2">
+            <RowIcon icon={Eye} tone={TONE_CYAN} />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-[16px]">提示词查看器</span>
+              <span className="mt-0.5 block truncate text-[11.5px] text-zinc-500">悬浮球菜单里预览下一轮完整 Prompt</span>
+            </span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={assistViewer}
+              aria-label="提示词查看器"
+              data-testid="settings-assist-viewer-switch"
+              onClick={() => setAssistViewer(!assistViewer)}
+              className={`relative h-[31px] w-[51px] shrink-0 rounded-full transition-colors duration-200 ${
+                assistViewer ? 'bg-[#34C759]' : 'bg-black/15'
+              }`}
+            >
+              <span
+                className={`pointer-events-none absolute left-[2px] top-[2px] block h-[27px] w-[27px] rounded-full bg-white shadow-[0_2px_5px_rgba(0,0,0,0.25)] transition-transform duration-200 ${
+                  assistViewer ? 'translate-x-[20px]' : 'translate-x-0'
+                }`}
+              />
+            </button>
+          </div>
+          )}
+          {!q && (
+          <div className="flex min-h-[52px] items-center gap-3 px-4 py-2">
+            <RowIcon icon={SlidersHorizontal} tone={TONE_GREEN} />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-[16px]">快捷操作</span>
+              <span className="mt-0.5 block truncate text-[11.5px] text-zinc-500">悬浮球菜单里快速切换 API 与世界书</span>
+            </span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={assistQuickOps}
+              aria-label="快捷操作"
+              data-testid="settings-assist-quickops-switch"
+              onClick={() => setAssistQuickOps(!assistQuickOps)}
+              className={`relative h-[31px] w-[51px] shrink-0 rounded-full transition-colors duration-200 ${
+                assistQuickOps ? 'bg-[#34C759]' : 'bg-black/15'
+              }`}
+            >
+              <span
+                className={`pointer-events-none absolute left-[2px] top-[2px] block h-[27px] w-[27px] rounded-full bg-white shadow-[0_2px_5px_rgba(0,0,0,0.25)] transition-transform duration-200 ${
+                  assistQuickOps ? 'translate-x-[20px]' : 'translate-x-0'
+                }`}
+              />
+            </button>
+          </div>
           )}
         </div>
         </>
