@@ -11,8 +11,8 @@
  *   ——与内置网关同一份谢予安人设，换人设只改这一处，三通道同步生效；
  * - 历史：im-gateway/local-channel-history.json（按 channel+peer 分桶，
  *   每 peer 上限 40 条）；
- * - 回复行为对齐 im-gateway 口径：按行拆多条连发（上限 8 条），
- *   [表情包:ID] 标记经 stickerMap 映射成微信经典表情名（发 [名字] 文本）；
+ * - 回复行为对齐 im-gateway 口径：按行拆多条连发（v2.5.12 起不设上限——句界切分出多少条
+ *   就连发多少条），[表情包:ID] 标记经 stickerMap 映射成微信经典表情名（发 [名字] 文本）；
  * - LLM：OpenAI 兼容 /chat/completions 直调（local-config.json 的 llm 配置）。
  *
  * 独立成 _shared 目录：两个 mini-service（im-weixin-mcp / im-qqbot-mcp；
@@ -380,11 +380,11 @@ export interface ReplyOutcome {
   error?: string;           // 失败原因（ok=false 时）
 }
 
-/** v2.5.6 句界切分（机主令「真机回复条数跟随网页选择」）：旧版只按换行切 + slice(0, rc)
- *  硬截断——模型把多句写在同一行时切成一整条（真机只回 1~2 条的根因）、超出档位的段落
- *  直接丢弃（内容丢失）。现在：换行 → 句末标点逐级切；超出档位时尾部并入最后一条（绝不丢
- *  内容，与站内 splitReplySegments 同口径）；档位 ≤1 = 单条模式整段合发。 */
-function splitDeviceSegments(text: string, rc: number): string[] {
+/** v2.5.6 句界切分（机主令「真机回复条数跟随网页选择」）：换行 → 句末标点逐级切。
+ *  v2.5.12 机主令「真机显示条数与网站一致，不设上限」：去掉一切按连发档位（rc）的
+ *  合并/截断——句界切分出多少条就发多少条（rc 只进 systemWithBurst 提示词塑形生成，
+ *  不再钳制发送条数）；保留句界切分与连续重复去重。 */
+function splitDeviceSegments(text: string): string[] {
   const segs: string[] = [];
   for (const line of String(text || '').split(/\n+/)) {
     const l = line.trim();
@@ -402,22 +402,13 @@ function splitDeviceSegments(text: string, rc: number): string[] {
   }
   const out = segs.map((s) => s.trim()).filter((s) => s.length > 0);
   // 连续重复去重
-  const dedup = out.filter((s, i) => i === 0 || s !== out[i - 1]);
-  if (!dedup.length) return [];
-  // 超出档位：尾部并入最后一条（不丢内容）
-  if (rc <= 1) return [dedup.join(' ')];
-  if (dedup.length > rc) {
-    const head = dedup.slice(0, rc - 1);
-    head.push(dedup.slice(rc - 1).join(''));
-    return head;
-  }
-  return dedup;
+  return out.filter((s, i) => i === 0 || s !== out[i - 1]);
 }
 
 /**
  * 收到用户消息 → 生成回复连发条目。
  * 行为对齐 im-gateway：system（人设 + 按档位连发块）+ 历史 + 用户消息 → LLM → 按句界拆条
- * （上限 = 网站选择的回复条数，v2.5.5；超出并入末条不丢内容，v2.5.6），并写入历史。
+ * （v2.5.12 起不按档位截断/合并——机主令「真机显示条数与网站一致，不设上限」），并写入历史。
  * LLM 失败时 replies 为空（调用方决定是否兜底）。
  */
 export async function genReplies(channel: Channel, peer: string, userText: string, img?: string): Promise<ReplyOutcome> {
@@ -441,9 +432,9 @@ export async function genReplies(channel: Channel, peer: string, userText: strin
       { role: 'system', content: systemWithBurst(c.system, rc) },
       ...history,
     ], llmMaxTokensFor(rc));
-    // v2.5.6 句界切分 + 超出并入末条（旧版只按换行切 + slice 硬截断丢内容）；
+    // v2.5.12 句界切分不再按档位合并/截断（机主令「真机显示条数与网站一致，不设上限」）；
     // 表情标记渲染在切分后逐段做（[表情包:ID] 标记不含句末标点，不会被切开）
-    const replies = splitDeviceSegments(out, rc).map((seg) => renderStickerTags(seg)).filter((seg) => seg.length > 0);
+    const replies = splitDeviceSegments(out).map((seg) => renderStickerTags(seg)).filter((seg) => seg.length > 0);
     let final = replies.length > 0 ? replies : [renderStickerTags(out)].filter(Boolean);
     // v2.5.8「继续聊」硬补段已删（机主令：不要低于下限时追加一轮 LLM 硬补——切分出多少条就发多少条）
     for (const r of final) appendHistory(channel, peer, 'assistant', r);

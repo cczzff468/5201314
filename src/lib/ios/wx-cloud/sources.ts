@@ -2517,10 +2517,10 @@ function noteQqActiveOpenid(openid) {
  *  返回 { ok, sent, error }。 */
 async function cloudSendActive(cfg, channel, texts) {
   var list = [];
-  // v2.5.6 上限 10 → 30——机主令「所有 AI 主动发消息的条数都跟随选择的回复条数」：
-  // 档位最高 30（站内 proactive-msg 已按档位拆好条传入），旧 10 会把高档位主动消息截丢后半
-  for (var i = 0; i < (texts || []).length && list.length < 30; i++) {
-    var one = String((texts || [])[i] || '').trim().slice(0, 800);
+  // v2.5.12 机主令「真机微信QQ显示条数与网站一致，1:1 不设限」：去掉 30 条上限（旧 v2.5.6
+  // 的 list.length<30 会把高档位长连发截丢后半），有多少条就发多少条；单条截断 800 → 2000
+  for (var i = 0; i < (texts || []).length; i++) {
+    var one = String((texts || [])[i] || '').trim().slice(0, 2000);
     if (one) list.push(one);
   }
   if (!list.length) return { ok: false, sent: 0, error: '没有可发送的内容' };

@@ -121,7 +121,8 @@ async function relayViaCloud(app: 'wx' | 'qq', texts: string[]): Promise<RelayRe
 export async function relayProactiveToRealDevice(app: 'wx' | 'qq', contactId: string, texts: string[]): Promise<RelayResult | null> {
   try {
     if (!texts.length || !relayBound(app, contactId)) return null;
-    const list = texts.map((t) => String(t).slice(0, 800));
+    // v2.5.12 单条截断 800 → 2000（平台消息长度安全垫；条数不设限——有多少条转发多少条）
+    const list = texts.map((t) => String(t).slice(0, 2000));
     // ① MCP 三通道优先（v2.5.5）：通道在线就送到真机，不烧云端配额
     const ch = await relayViaChannels(app, list);
     if (ch.ok) {

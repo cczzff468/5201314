@@ -34,6 +34,8 @@ import {
   IOS_TAIL_CLIP_RIGHT,
   TAIL_CLIP_LEFT,
   TAIL_CLIP_RIGHT,
+  TAIL_CLIP_TOP_LEFT,
+  TAIL_CLIP_TOP_RIGHT,
   bubbleThemeLabel,
   bubbleVisual,
   hexToHsl,
@@ -157,11 +159,23 @@ function PreviewBubble({
       style={vis.override ? vis.style : { backgroundColor: native }}
     >
       {vis.tail === 'im' && (
-        /* QQ 装扮纯色/七彩（第五十一轮）：信息 App 同款底部弯钩剪影尾巴（迷你版，随 tailColor 上色） */
+        /* QQ 装扮纯色/七彩（第五十一轮）：信息 App 同款底部弯钩剪影尾巴（迷你版，随 tailColor 上色）。
+           v2.5.12 机主令「小尾巴在头像那里、应该往上延伸」：微信七彩迷你预览同步改顶部弯钩剪影
+           （top:0 贴顶、向上延伸向头像侧）；QQ 预览保持底部（机主令「QQ默认气泡文字变回往下延伸」） */
         <span
           aria-hidden="true"
-          className={`absolute bottom-0 ${side === 'mine' ? '-right-[4px]' : '-left-[4px]'} h-[13px] w-[10px]`}
-          style={{ clipPath: side === 'mine' ? TAIL_CLIP_RIGHT : TAIL_CLIP_LEFT, backgroundColor: vis.tailColor || native }}
+          className={`absolute ${app === 'wx' ? 'top-0' : 'bottom-0'} ${side === 'mine' ? '-right-[4px]' : '-left-[4px]'} h-[13px] w-[10px]`}
+          style={{
+            clipPath:
+              side === 'mine'
+                ? app === 'wx'
+                  ? TAIL_CLIP_TOP_RIGHT
+                  : TAIL_CLIP_RIGHT
+                : app === 'wx'
+                ? TAIL_CLIP_TOP_LEFT
+                : TAIL_CLIP_LEFT,
+            backgroundColor: vis.tailColor || native,
+          }}
         />
       )}
       {vis.tail === 'native' && app !== 'qq' && (() => {

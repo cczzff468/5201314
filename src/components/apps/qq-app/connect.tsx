@@ -27,12 +27,12 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bot,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   Eye,
   EyeOff,
-  Info,
   Loader2,
   RefreshCw,
   X,
@@ -56,6 +56,8 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { QqAvatar } from './widgets';
+// v2.6 二维码主视觉（白框码牌 + 蓝调柔光 + 码心头像 + 呼吸光环）：微信/QQ 接入页共用
+import { QrHero } from '../settings/qr-hero';
 
 /** 接入时间格式化（YYYY-MM-DD HH:mm） */
 function fmtConnected(t: number): string {
@@ -91,9 +93,10 @@ function SyncFailLine({ msg, scope }: { msg: string; scope: string }) {
 }
 
 /** v2.4.43（机主令「悬浮卡片设计」）接入页统一卡片样式：纯白底 + 16px 圆角 +
- *  极微弱阴影（0 2px 10px rgba(0,0,0,0.03)）——浮在页面白底上，无描边无毛玻璃 */
+ *  极微弱阴影（0 2px 10px rgba(0,0,0,0.03)）——浮在页面白底上；v2.6 加 1px 极细描边
+ *  （页面底色改 #F5F8FC 后白卡在白底宿主卡上仍有清晰边界） */
 const CARD_CLS =
-  'rounded-[16px] bg-white shadow-[0_2px_10px_rgba(0,0,0,0.03)] dark:bg-[#1C1E23] dark:shadow-[0_2px_10px_rgba(0,0,0,0.25)]';
+  'rounded-[16px] bg-white shadow-[0_2px_10px_rgba(0,0,0,0.03)] ring-1 ring-black/[0.04] dark:bg-[#1C1E23] dark:shadow-[0_2px_10px_rgba(0,0,0,0.25)] dark:ring-white/[0.06]';
 /** v2.4.43 「已接入」极简绿色小圆点 + 绿字（替代黑底白字胶囊） */
 const CONNECTED_BADGE = (
   <span className="flex shrink-0 items-center gap-1 text-[11.5px] font-medium text-[#34C759]">
@@ -320,11 +323,11 @@ export function QqConnectPage({
   return (
     <div
       data-testid="qq-bot-page"
-      className={`relative flex h-full flex-col ${embedded ? 'bg-transparent dark:bg-transparent' : 'bg-[#F2F2F7] dark:bg-[#111113]'}${embedded ? '' : ' pt-[54px]'}`}
+      className={`relative flex h-full flex-col ${embedded ? 'bg-transparent dark:bg-transparent' : 'bg-[#F5F8FC] dark:bg-[#111113]'}${embedded ? '' : ' pt-[54px]'}`}
     >
       {/* 顶部导航（v23 毛玻璃统一底色；云端助手内嵌时省略——宿主导航已在） */}
       {!embedded && (
-        <div className="relative flex h-12 shrink-0 items-center bg-[#F2F2F7] px-3 dark:bg-[#111113]">
+        <div className="relative flex h-12 shrink-0 items-center bg-[#F5F8FC] px-3 dark:bg-[#111113]">
           <button type="button" aria-label="返回" onClick={onBack} className="-ml-1 rounded-full p-1.5 active:bg-black/5 dark:active:bg-white/10">
             <ChevronLeft className="h-6 w-6" strokeWidth={2.2} />
           </button>
@@ -335,71 +338,75 @@ export function QqConnectPage({
       <div className="flex-1 overflow-y-auto px-4 pb-[44px] pt-2">
         {!login ? (
           <>
-            {/* ===== 段一 · 接入介绍卡（v2.5.8 机主令「把TA带到你的QQ上应该在步骤一·选择角色的上面」） ===== */}
-            <div className="mt-1 rounded-[16px] bg-white px-4 py-3.5 shadow-[0_2px_10px_rgba(0,0,0,0.03)] dark:bg-[#1C1E23] dark:shadow-[0_2px_10px_rgba(0,0,0,0.25)]">
-              <div className="flex items-center gap-3">
-                <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-black/[0.05] text-zinc-500 dark:bg-white/[0.08] dark:text-zinc-300" aria-hidden="true">
-                  <Bot className="h-[22px] w-[22px]" strokeWidth={2} />
-                </span>
-                <div className="min-w-0 flex-1">
-                  <p className="text-[16px] font-medium leading-tight">把 TA 带到你的 QQ 上</p>
-                  <button
-                    type="button"
-                    className="mt-0.5 text-[13px] text-zinc-500 underline underline-offset-2 active:opacity-60 dark:text-zinc-400"
-                    onClick={() => window.open('https://q.qq.com', '_blank', 'noopener')}
-                  >
-                    q.qq.com · 免费创建你的机器人
-                  </button>
-                </div>
-              </div>
-              <div className="mt-2">
-                <Collapsible defaultOpen={false}>
-                  <CollapsibleTrigger
-                    data-testid="qq-bot-help-fold"
-                    className="group flex items-center gap-1 text-[12.5px] font-medium text-zinc-500 active:opacity-60 dark:text-zinc-400"
-                  >
-                    <Info className="h-[14px] w-[14px]" strokeWidth={2} aria-hidden="true" />
-                    展开接入指引
-                    <ChevronDown className="h-[14px] w-[14px] transition-transform duration-200 group-data-[state=open]:rotate-180" strokeWidth={2} aria-hidden="true" />
-                  </CollapsibleTrigger>
-                  <CollapsibleContent>
-                    <div className="mt-2 space-y-1.5 text-[12px] leading-[1.5] text-black/45 dark:text-white/45">
-                      <p>先在 q.qq.com 创建你自己的 AI（一分钟搞定，创建完 TA 就在你的 QQ 里，不用再添加），然后回来扫码连接。</p>
-                      <p>能发文字、表情包、语音条；接入后 TA 在 QQ 上 24 小时自动收发（本地网关，免费）。</p>
-                    </div>
-                  </CollapsibleContent>
-                </Collapsible>
-              </div>
+            {/* ===== 段一 · 接入介绍卡（v2.6 机主令：压缩为一行 + 折叠入口——首屏文字只留一句，
+                 完整指引点开才展开；原「展开接入指引」小触发头并入整行卡） ===== */}
+            <div className="rounded-[16px] bg-white px-4 py-3 shadow-[0_2px_10px_rgba(0,0,0,0.03)] ring-1 ring-black/[0.04] dark:bg-[#1C1E23] dark:shadow-[0_2px_10px_rgba(0,0,0,0.25)] dark:ring-white/[0.06]">
+              <Collapsible defaultOpen={false}>
+                <CollapsibleTrigger
+                  data-testid="qq-bot-help-fold"
+                  className="group flex w-full items-center gap-3 text-left active:opacity-70"
+                >
+                  <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[#4A9EF5]/[0.10] text-[#4A9EF5]" aria-hidden="true">
+                    <Bot className="h-[19px] w-[19px]" strokeWidth={2} />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[14.5px] font-semibold leading-tight">把 TA 带到你的 QQ 上</span>
+                    <span className="mt-0.5 block truncate text-[11.5px] text-black/40 dark:text-white/40">先去 q.qq.com 免费建一个机器人，回来扫码即接</span>
+                  </span>
+                  <ChevronDown
+                    className="h-[16px] w-[16px] shrink-0 text-black/30 transition-transform duration-200 group-data-[state=open]:rotate-180 dark:text-white/30"
+                    strokeWidth={2}
+                    aria-hidden="true"
+                  />
+                </CollapsibleTrigger>
+                <CollapsibleContent>
+                  <div className="mt-2.5 space-y-1.5 border-t border-black/[0.05] pt-2.5 text-[12px] leading-[1.5] text-black/50 dark:border-white/[0.06] dark:text-white/50">
+                    <p>先在 q.qq.com 创建你自己的 AI（一分钟搞定，创建完 TA 就在你的 QQ 里，不用再添加），然后回来扫码连接。</p>
+                    <p>能发文字、表情包、语音条；接入后 TA 在 QQ 上 24 小时自动收发（本地网关，免费）。</p>
+                    <button
+                      type="button"
+                      className="mt-0.5 text-[12.5px] font-medium text-[#4A9EF5] underline underline-offset-2 active:opacity-60"
+                      onClick={() => window.open('https://q.qq.com', '_blank', 'noopener')}
+                    >
+                      q.qq.com · 免费创建你的机器人
+                    </button>
+                  </div>
+                </CollapsibleContent>
+              </Collapsible>
             </div>
 
-            {/* ===== v8 步骤一 · 选择角色（v2.5.8 机主令：介绍卡在上，步骤一紧随其后） ===== */}
+            {/* ===== v8 步骤一 · 选择角色（v2.6 机主令：横排紧凑卡——头像/名字同一行 +
+                 「点此更换」直开换角色弹层；未选时整行横排入口卡，竖排大块已删） ===== */}
             {!picked ? (
               <button
                 type="button"
                 data-testid="qq-bot-role-entry"
                 onClick={() => setRoleSheetOpen(true)}
-                className="mt-1 flex w-full items-center justify-between gap-3 rounded-[16px] bg-white px-4 py-3.5 text-left shadow-[0_2px_10px_rgba(0,0,0,0.03)] transition-colors active:bg-black/[0.02] dark:bg-[#1C1E23] dark:shadow-[0_2px_10px_rgba(0,0,0,0.25)] dark:active:bg-white/[0.04]"
+                className="mt-4 flex w-full items-center gap-3 rounded-[16px] bg-white px-4 py-3 text-left shadow-[0_2px_10px_rgba(0,0,0,0.03)] ring-1 ring-black/[0.04] transition-colors active:bg-black/[0.02] dark:bg-[#1C1E23] dark:shadow-[0_2px_10px_rgba(0,0,0,0.25)] dark:ring-white/[0.06] dark:active:bg-white/[0.04]"
               >
+                <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[#4A9EF5]/[0.10] text-[#4A9EF5]" aria-hidden="true">
+                  <Bot className="h-[20px] w-[20px]" strokeWidth={2} />
+                </span>
                 <span className="min-w-0 flex-1">
-                  <span className="block text-[15px] font-medium">步骤一 · 选择角色</span>
-                  <span className="mt-0.5 block text-[12px] text-black/40 dark:text-white/40">先选一个 AI 角色，稍后 TA 就在 QQ 里</span>
+                  <span className="block text-[14.5px] font-semibold leading-tight">步骤一 · 选择角色</span>
+                  <span className="mt-0.5 block truncate text-[11.5px] text-black/40 dark:text-white/40">先选一个 AI 角色，稍后 TA 就在 QQ 里</span>
                 </span>
                 <ChevronRight className="h-[18px] w-[18px] shrink-0 text-black/25 dark:text-white/25" strokeWidth={2} aria-hidden="true" />
               </button>
             ) : (
-              /* 已选角色行（步骤二期间常驻展示，点击可换） */
-              <div className="mt-1 flex items-center gap-3 rounded-[16px] bg-white px-4 py-3 shadow-[0_2px_10px_rgba(0,0,0,0.03)] dark:bg-[#1C1E23] dark:shadow-[0_2px_10px_rgba(0,0,0,0.25)]">
-                <QqAvatar src={avatarFor(picked, 'qq')} alt={displayNameOf(picked) || picked.name} size={40} />
+              /* 已选角色行（步骤二期间常驻展示，横排卡 + 点此更换直开弹层） */
+              <div className="mt-4 flex items-center gap-3 rounded-[16px] bg-white px-4 py-3 shadow-[0_2px_10px_rgba(0,0,0,0.03)] ring-1 ring-black/[0.04] dark:bg-[#1C1E23] dark:shadow-[0_2px_10px_rgba(0,0,0,0.25)] dark:ring-white/[0.06]">
+                <QqAvatar src={avatarFor(picked, 'qq')} alt={displayNameOf(picked) || picked.name} size={44} />
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-[15px] font-medium leading-tight">{displayNameOf(picked) || picked.name}</p>
+                  <p className="truncate text-[15px] font-semibold leading-tight">{displayNameOf(picked) || picked.name}</p>
                   <p className="mt-0.5 text-[11.5px] text-black/40 dark:text-white/40">已选角色 · 连接成功后自动绑定</p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setRoleSheetOpen(true)}
-                  className="shrink-0 text-[12.5px] font-medium text-zinc-500 active:opacity-60 dark:text-zinc-400"
+                  className="shrink-0 text-[12.5px] font-medium text-[#4A9EF5] active:opacity-60"
                 >
-                  换一个
+                  点此更换
                 </button>
               </div>
             )}
@@ -408,7 +415,7 @@ export function QqConnectPage({
             {picked ? (
             <>
             {/* 接入方式分段控制器（v25 液体玻璃同款）：选中纯白高光底，未选透明，图标/文字中性 */}
-            <p className="mt-3 px-1 text-[12.5px] font-medium text-black/40 dark:text-white/40">步骤二 · 连接机器人</p>
+            <p className="mt-4 px-1 text-[12.5px] font-medium text-black/40 dark:text-white/40">步骤二 · 连接机器人</p>
             <div
               role="tablist"
               aria-label="接入方式"
@@ -445,76 +452,80 @@ export function QqConnectPage({
             </div>
 
             {addTab === 'scan' ? (
-              /* 扫码连接 tab（v6 官方协议）：二维码 + 状态行 + 刷新 */
-              <div className="mt-2.5 rounded-[16px] bg-white px-4 py-4 shadow-[0_2px_10px_rgba(0,0,0,0.03)] dark:bg-[#1C1E23] dark:shadow-[0_2px_10px_rgba(0,0,0,0.25)]" data-testid="qq-bot-qr-card">
-                <p className="text-center text-[15px] font-medium text-black/85 dark:text-white/90">QQ 扫码连接</p>
-                {/* 二维码（白底码牌）：starting 无码转圈 / saving 盖半透明蒙层转圈 */}
-                <div
-                  className="relative mx-auto mt-3 grid aspect-square w-[min(200px,100%)] place-items-center overflow-hidden rounded-[16px] bg-white p-2.5 shadow-[inset_0_0_0_1px_rgba(0,0,0,0.06)] dark:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.08)]"
-                  data-testid="qq-bot-qr-box"
-                >
-                  {qrImg && qr.qrUrl ? (
-                    <img
-                      src={qrImg}
-                      alt="QQ 扫码连接二维码"
-                      className={`h-full w-full object-contain ${qr.phase === 'waiting' ? '' : 'opacity-30'}`}
-                    />
-                  ) : (
-                    <Loader2 className="h-7 w-7 animate-spin text-black/30 dark:text-white/30" strokeWidth={2} aria-hidden="true" />
-                  )}
-                  {qr.phase === 'saving' && (
-                    <span className="absolute inset-0 grid place-items-center bg-white/75 dark:bg-[#1B1C1F]/75">
-                      <Loader2 className="h-8 w-8 animate-spin text-zinc-500 dark:text-zinc-300" strokeWidth={2.2} aria-hidden="true" />
-                    </span>
-                  )}
-                </div>
-                {/* 状态行（按 phase 切文案） */}
+              /* 扫码连接 tab（v6 官方协议；v2.6 二维码卡升级为主视觉：浅蓝渐变卡 + 白框码牌
+                 + 蓝调柔光 + 码心嵌入已选角色头像 + 缓慢呼吸光环） */
+              <div
+                className="mt-2.5 overflow-hidden rounded-[24px] bg-gradient-to-b from-[#EAF2FF] to-[#F7FBFF] px-4 py-4 shadow-[0_2px_10px_rgba(24,24,27,0.03),0_14px_44px_rgba(24,24,27,0.07)] ring-1 ring-black/[0.04] dark:from-[#1B2637] dark:to-[#151A23] dark:shadow-[0_2px_10px_rgba(0,0,0,0.25)] dark:ring-white/[0.06]"
+                data-testid="qq-bot-qr-card"
+              >
+                <p className="text-center text-[15px] font-semibold text-zinc-900 dark:text-white">QQ 扫码连接</p>
+                {/* 二维码主视觉（白框 + 柔光 + 码心头像 + 呼吸光环；saving 盖蒙层转圈） */}
+                <QrHero
+                  testId="qq-bot-qr-box"
+                  src={qrImg && qr.qrUrl ? qrImg : null}
+                  alt="QQ 扫码连接二维码"
+                  dim={Boolean(qrImg && qr.qrUrl && qr.phase !== 'waiting')}
+                  overlay={
+                    qr.phase === 'saving' ? (
+                      <span className="absolute inset-0 grid place-items-center bg-white/75 dark:bg-[#1B1C1F]/75">
+                        <Loader2 className="h-8 w-8 animate-spin text-[#4A9EF5]" strokeWidth={2.2} aria-hidden="true" />
+                      </span>
+                    ) : null
+                  }
+                  avatar={<QqAvatar src={avatarFor(picked, 'qq')} alt={displayNameOf(picked) || picked.name} size={30} />}
+                />
+                {/* 状态行（v2.6：等待接入/已接入主状态 + 操作引导小字） */}
                 {qr.phase === 'starting' && (
-                  <p className="mt-3 text-center text-[13px] text-black/45 dark:text-white/45" data-testid="qq-bot-qr-starting">
+                  <p className="mt-3.5 text-center text-[13px] text-black/45 dark:text-white/45" data-testid="qq-bot-qr-starting">
                     正在生成二维码…
                   </p>
                 )}
                 {qr.phase === 'waiting' && (
-                  <p className="mt-3 text-center text-[13.5px] leading-relaxed text-black/60 dark:text-white/60" data-testid="qq-bot-qr-waiting">
-                    手机 QQ 扫上面的码 → 选你创建的机器人 → 确认绑定
-                  </p>
+                  <div className="mt-3.5">
+                    <p className="flex items-center justify-center gap-1.5 text-center text-[14.5px] font-medium text-zinc-800 dark:text-zinc-100" data-testid="qq-bot-qr-waiting">
+                      <span className="inline-block h-[7px] w-[7px] rounded-full bg-[#4A9EF5]" aria-hidden="true" />
+                      等待TA住进你的QQ…
+                    </p>
+                    <p className="mt-1 text-center text-[12px] leading-relaxed text-black/45 dark:text-white/45">手机 QQ 扫上面的码 → 选你创建的机器人 → 确认绑定</p>
+                  </div>
                 )}
                 {qr.phase === 'saving' && (
-                  <p className="mt-3 text-center text-[13.5px] font-medium text-zinc-900 dark:text-white" data-testid="qq-bot-qr-saving">
-                    QQ 已确认，正在接入…
+                  <p className="mt-3.5 flex items-center justify-center gap-1.5 text-center text-[14.5px] font-medium text-[#34C759]" data-testid="qq-bot-qr-saving">
+                    <CheckCircle2 className="h-[17px] w-[17px]" strokeWidth={2.2} aria-hidden="true" />
+                    已接入·开始聊天吧
                   </p>
                 )}
                 {qr.phase === 'failed' && (
-                  <div className="mt-3 text-center">
+                  <div className="mt-3.5 text-center">
                     <p className="text-[13px] leading-relaxed text-[#B94A4A]" data-testid="qq-bot-qr-failed">
                       {qr.reason}
                     </p>
                     <button
                       type="button"
                       onClick={() => void startQrBind()}
-                      className="mt-2.5 inline-flex h-[38px] items-center justify-center gap-1.5 rounded-full bg-black/[0.05] px-5 text-[13px] font-medium text-black/70 active:opacity-70 dark:bg-white/[0.08] dark:text-white/70"
+                      className="mx-auto mt-2.5 flex h-[40px] items-center justify-center gap-1.5 rounded-full bg-[#4A9EF5] px-6 text-[13.5px] font-medium text-white shadow-[0_6px_18px_rgba(74,158,245,0.30)] transition-all active:scale-[0.98] active:bg-[#3B8BE8]"
                     >
-                      <RefreshCw className="h-[15px] w-[15px]" strokeWidth={2} aria-hidden="true" />
+                      <RefreshCw className="h-4 w-4" strokeWidth={2} aria-hidden="true" />
                       重新生成二维码
                     </button>
                   </div>
                 )}
-                {/* waiting 常驻刷新（扫不出来 / 想换一个二维码） */}
+                {/* waiting 常驻刷新（扫不出来 / 想换一个二维码；v2.6 升级蓝色主按钮） */}
                 {qr.phase === 'waiting' && (
                   <button
                     type="button"
                     data-testid="qq-bot-qr-refresh"
                     onClick={() => void startQrBind()}
-                    className="mx-auto mt-2 flex h-[34px] items-center justify-center gap-1.5 rounded-full px-4 text-[12.5px] text-black/45 active:opacity-70 dark:text-white/45"
+                    className="mx-auto mt-3 flex h-[40px] items-center justify-center gap-1.5 rounded-full bg-[#4A9EF5] px-6 text-[13.5px] font-medium text-white shadow-[0_6px_18px_rgba(74,158,245,0.30)] transition-all active:scale-[0.98] active:bg-[#3B8BE8]"
                   >
-                    <RefreshCw className="h-[14px] w-[14px]" strokeWidth={2} aria-hidden="true" />
-                    刷新二维码
+                    <RefreshCw className="h-4 w-4" strokeWidth={2} aria-hidden="true" />
+                    更新二维码
                   </button>
                 )}
               </div>
             ) : (
               /* 填写凭证 tab：一行去哪找 + AppID/AppSecret 输入 + 测试并接入（扫码 tab 下不显示凭证输入） */
-              <div className="mt-2.5 rounded-[16px] bg-white px-4 py-4 shadow-[0_2px_10px_rgba(0,0,0,0.03)] dark:bg-[#1C1E23] dark:shadow-[0_2px_10px_rgba(0,0,0,0.25)]">
+              <div className="mt-2.5 rounded-[16px] bg-white px-4 py-4 shadow-[0_2px_10px_rgba(0,0,0,0.03)] ring-1 ring-black/[0.04] dark:bg-[#1C1E23] dark:shadow-[0_2px_10px_rgba(0,0,0,0.25)] dark:ring-white/[0.06]">
                 <p className="text-[12px] leading-relaxed text-black/40 dark:text-white/40">
                   q.qq.com 控制台「开发设置」可查看 AppID 与 AppSecret（Secret 忘了可随时重置）
                 </p>
@@ -561,13 +572,13 @@ export function QqConnectPage({
                   </div>
                 </div>
 
-                {/* 测试并接入（store 先本地校验格式，再双路换 token；转圈时禁用） */}
+                {/* 测试并接入（store 先本地校验格式，再双路换 token；转圈时禁用；v2.6 蓝色主按钮） */}
                 <button
                   type="button"
                   data-testid="qq-bot-test"
                   disabled={testing}
                   onClick={() => runTest(appId, appSecret)}
-                  className="mt-4 flex h-[50px] w-full items-center justify-center gap-2 rounded-full bg-zinc-900 text-[16px] font-medium text-white shadow-[0_6px_16px_rgba(17,24,39,0.16)] transition-all active:scale-[0.98] active:bg-zinc-800 disabled:opacity-60 dark:bg-white dark:text-zinc-900 dark:active:bg-zinc-100"
+                  className="mt-4 flex h-[50px] w-full items-center justify-center gap-2 rounded-full bg-[#4A9EF5] text-[16px] font-medium text-white shadow-[0_6px_18px_rgba(74,158,245,0.32)] transition-all active:scale-[0.98] active:bg-[#3B8BE8] disabled:opacity-60"
                 >
                   {testing && <Loader2 className="h-[18px] w-[18px] animate-spin" strokeWidth={2.4} aria-hidden="true" />}
                   {testing ? '正在测试连接…' : '测试并接入'}
@@ -624,7 +635,7 @@ export function QqConnectPage({
                 type="button"
                 data-testid="qq-bot-role-entry"
                 onClick={() => setRoleSheetOpen(true)}
-                className={`flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left transition-colors active:bg-black/[0.02] dark:active:bg-white/[0.04] ${CARD_CLS}`}
+                className={`mt-4 flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left transition-colors active:bg-black/[0.02] dark:active:bg-white/[0.04] ${CARD_CLS}`}
               >
                 <span className="min-w-0 flex-1">
                   <span className="block text-[15px] font-medium">选择角色</span>
@@ -633,8 +644,8 @@ export function QqConnectPage({
                 <ChevronRight className="h-[18px] w-[18px] shrink-0 text-black/25 dark:text-white/25" strokeWidth={2} aria-hidden="true" />
               </button>
             ) : (
-              /* 操作列表卡片：云端验证 / 更换角色（灰色箭头 >）/ 测试连接（纯蓝底白字小胶囊） */
-              <div className={`${CARD_CLS} divide-y divide-black/[0.05] dark:divide-white/[0.08]`}>
+              /* 操作列表卡片：云端验证 / 更换角色（灰色箭头 >）/ 测试连接（蓝底白字小胶囊，v2.6 主色 #4A9EF5） */
+              <div className={`mt-4 ${CARD_CLS} divide-y divide-black/[0.05] dark:divide-white/[0.08]`}>
                 {/* v2.5.2 本地验证：凭证真伪由本地 QQ 通道验证（Supabase 云端验证已下线） */}
                 <p className="px-4 py-3 text-[12.5px] leading-relaxed text-black/35 dark:text-white/35" data-testid="qq-bot-verify-hint">
                   凭证真伪到 设置 → ClawBot 的 QQ 卡片点「启动」即可本地验证
@@ -662,7 +673,7 @@ export function QqConnectPage({
                       data-testid="qq-bot-test"
                       disabled={testing}
                       onClick={() => runTest(login.appId, login.appSecret)}
-                      className="flex h-[32px] shrink-0 items-center gap-1.5 rounded-full bg-[#007AFF] px-4 text-[13px] font-medium text-white shadow-[0_4px_12px_rgba(0,122,255,0.24)] transition-all active:scale-[0.97] active:opacity-85 disabled:opacity-60"
+                      className="flex h-[32px] shrink-0 items-center gap-1.5 rounded-full bg-[#4A9EF5] px-4 text-[13px] font-medium text-white shadow-[0_4px_12px_rgba(74,158,245,0.28)] transition-all active:scale-[0.97] active:opacity-85 disabled:opacity-60"
                     >
                       {testing ? <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={2.4} /> : null}
                       {testing ? '测试中…' : '测试'}
@@ -740,7 +751,7 @@ export function QqConnectPage({
                 data-testid="qq-bot-pick-role"
                 disabled={!picked}
                 onClick={() => picked && setRoleSheetOpen(false)}
-                className="mt-4 flex h-[46px] w-full items-center justify-center rounded-full bg-zinc-900 text-[15px] font-medium text-white shadow-[0_6px_16px_rgba(17,24,39,0.16)] transition-all active:scale-[0.98] active:bg-zinc-800 disabled:opacity-50 dark:bg-white dark:text-zinc-900 dark:active:bg-zinc-100"
+                className="mt-4 flex h-[46px] w-full items-center justify-center rounded-full bg-[#4A9EF5] text-[15px] font-medium text-white shadow-[0_6px_18px_rgba(74,158,245,0.32)] transition-all active:scale-[0.98] active:bg-[#3B8BE8] disabled:opacity-50"
               >
                 {picked ? `就用「${displayNameOf(picked) || picked.name}」` : '先选一个角色'}
               </button>
@@ -750,7 +761,7 @@ export function QqConnectPage({
                 data-testid="qq-bot-bind"
                 disabled={!picked}
                 onClick={() => picked && void doBind(picked)}
-                className="mt-4 flex h-[46px] w-full items-center justify-center rounded-full bg-zinc-900 text-[15px] font-medium text-white shadow-[0_6px_16px_rgba(17,24,39,0.16)] transition-all active:scale-[0.98] active:bg-zinc-800 disabled:opacity-50 dark:bg-white dark:text-zinc-900 dark:active:bg-zinc-100"
+                className="mt-4 flex h-[46px] w-full items-center justify-center rounded-full bg-[#4A9EF5] text-[15px] font-medium text-white shadow-[0_6px_18px_rgba(74,158,245,0.32)] transition-all active:scale-[0.98] active:bg-[#3B8BE8] disabled:opacity-50"
               >
                 {picked ? `确认绑定「${displayNameOf(picked) || picked.name}」` : '先选一个角色'}
               </button>

@@ -22,6 +22,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bot,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -52,12 +53,15 @@ import {
 import { LocalToast, useLocalToast } from '../page-toast';
 
 import { WxAvatar } from './widgets';
+// v2.6 二维码主视觉（白框码牌 + 蓝调柔光 + 码心头像 + 呼吸光环）：微信/QQ 接入页共用
+import { QrHero } from '../settings/qr-hero';
 
-/** 扫码状态文案（v3：补 PIN / 换域 / 已绑别处三个新态；官方协议状态机见 weixin-connect.ts） */
+/** 扫码状态文案（v3：补 PIN / 换域 / 已绑别处三个新态；官方协议状态机见 weixin-connect.ts；
+ *  v2.6 主状态改主视觉口径：等待接入/已接入，操作引导下沉为次要小字） */
 const QR_STATUS_TEXT: Record<WxQrStatus, string> = {
-  wait: '打开那个微信号 → 扫一扫',
+  wait: '等待TA住进你的微信…',
   scaned: '已扫码，请在微信上点确认',
-  confirmed: '扫码成功，正在接入…',
+  confirmed: '已接入·开始聊天吧',
   expired: '二维码已过期，点重新获取',
   need_verifycode: '微信要求校验：看看手机微信上显示的数字，在下方输入',
   verify_code_blocked: '数字错太多次，正在自动换一张码…',
@@ -468,8 +472,15 @@ export function WeixinConnectPage({
                 <ChevronRight className="h-[18px] w-[18px] shrink-0 text-black/25 dark:text-white/25" strokeWidth={2} aria-hidden="true" />
               </button>
 
-              {/* 步骤二：用微信号扫码接入 */}
-              <div className="rounded-[16px] bg-white px-4 py-3.5 shadow-[0_2px_10px_rgba(0,0,0,0.03)] dark:bg-[#1C1E23] dark:shadow-[0_2px_10px_rgba(0,0,0,0.25)]">
+              {/* 步骤二：用微信号扫码接入（v2.6 二维码卡升级为主视觉：浅蓝渐变卡 + 白框码牌
+                  + 蓝调柔光 + 码心嵌入已选角色头像 + 缓慢呼吸光环；未取码前仍为普通白卡） */}
+              <div
+                className={
+                  qr
+                    ? 'rounded-[24px] bg-gradient-to-b from-[#EAF2FF] to-[#F7FBFF] px-4 py-4 shadow-[0_2px_10px_rgba(24,24,27,0.03),0_14px_44px_rgba(24,24,27,0.07)] ring-1 ring-black/[0.04] dark:from-[#1B2637] dark:to-[#151A23] dark:shadow-[0_2px_10px_rgba(0,0,0,0.25)] dark:ring-white/[0.06]'
+                    : 'rounded-[16px] bg-white px-4 py-3.5 shadow-[0_2px_10px_rgba(0,0,0,0.03)] dark:bg-[#1C1E23] dark:shadow-[0_2px_10px_rgba(0,0,0,0.25)]'
+                }
+              >
                 <p className="text-[12.5px] font-semibold text-black/40 dark:text-white/40">步骤二 · 用微信号扫码</p>
                 {!picked ? (
                   <p className="mt-2 text-[13px] text-black/40 dark:text-white/40">先选一个角色，再获取二维码</p>
@@ -480,7 +491,7 @@ export function WeixinConnectPage({
                       data-testid="wx-ilink-qr-btn"
                       disabled={qrLoading}
                       onClick={() => void fetchQr()}
-                      className="flex h-[42px] w-full items-center justify-center gap-2 rounded-full bg-zinc-900 text-[15px] font-medium text-white shadow-[0_6px_16px_rgba(17,24,39,0.16)] transition-all active:scale-[0.98] active:bg-zinc-800 disabled:opacity-60 dark:bg-white dark:text-zinc-900 dark:active:bg-zinc-100"
+                      className="flex h-[42px] w-full items-center justify-center gap-2 rounded-full bg-[#4A9EF5] text-[15px] font-medium text-white shadow-[0_6px_18px_rgba(74,158,245,0.32)] transition-all active:scale-[0.98] active:bg-[#3B8BE8] disabled:opacity-60"
                     >
                       {qrLoading ? <Loader2 className="h-[18px] w-[18px] animate-spin" strokeWidth={2} /> : null}
                       {qrLoading ? '正在获取二维码…' : `获取二维码（${displayNameOf(picked) || picked.name}）`}
@@ -489,26 +500,35 @@ export function WeixinConnectPage({
                   </div>
                 ) : (
                   <div className="mt-3 flex flex-col items-center">
-                    <img
-                      data-testid="wx-ilink-qr-img"
+                    {/* 二维码主视觉（白框 + 蓝调柔光 + 码心已选角色头像 + 呼吸光环；过期/已绑别处压暗） */}
+                    <QrHero
+                      imgTestId="wx-ilink-qr-img"
                       src={qr.img}
                       alt="接入二维码"
-                      className={`h-[200px] w-[200px] rounded-[16px] bg-white p-1.5 ${
-                        qr.status === 'expired' || qr.status === 'binded_redirect' ? 'opacity-35' : ''
-                      }`}
+                      dim={qr.status === 'expired' || qr.status === 'binded_redirect'}
+                      avatar={<WxAvatar src={avatarFor(picked, 'wx')} alt={displayNameOf(picked) || picked.name} size={30} />}
                     />
                     <p
                       data-testid="wx-ilink-qr-status"
-                      className={`mt-3 text-[13.5px] ${
+                      className={`mt-3.5 flex items-center justify-center gap-1.5 text-center text-[14px] font-medium ${
                         qr.status === 'expired' || qr.status === 'binded_redirect'
                           ? 'text-[#B94A4A]'
-                          : qr.status === 'need_verifycode'
-                            ? 'text-zinc-600 dark:text-zinc-300'
-                            : 'text-black/55 dark:text-white/55'
+                          : qr.status === 'confirmed'
+                            ? 'text-[#34C759]'
+                            : 'text-zinc-700 dark:text-zinc-200'
                       }`}
                     >
+                      {qr.status === 'confirmed' ? (
+                        <CheckCircle2 className="h-[17px] w-[17px]" strokeWidth={2.2} aria-hidden="true" />
+                      ) : qr.status === 'wait' ? (
+                        <span className="inline-block h-[7px] w-[7px] rounded-full bg-[#4A9EF5]" aria-hidden="true" />
+                      ) : null}
                       {QR_STATUS_TEXT[qr.status]}
                     </p>
+                    {/* wait 的操作引导小字（原主状态文案下沉为次要行） */}
+                    {qr.status === 'wait' ? (
+                      <p className="mt-1 text-center text-[12px] leading-relaxed text-black/45 dark:text-white/45">打开那个微信号 → 扫一扫</p>
+                    ) : null}
                     {/* 已绑别处等终态的引导（qr.hint 由协议状态机带回） */}
                     {qr.hint ? (
                       <p className="mt-1.5 max-w-[300px] text-center text-[12px] leading-[1.5] text-black/45 dark:text-white/45">
@@ -526,7 +546,7 @@ export function WeixinConnectPage({
                           onChange={(e) => setPinInput(e.target.value.replace(/\D/g, '').slice(0, 8))}
                           placeholder="输入微信上显示的数字"
                           aria-label="微信校验数字"
-                          className="h-[40px] min-w-0 flex-1 rounded-[16px] bg-white/50 px-3 text-center text-[16px] tracking-[0.2em] outline-none ring-1 ring-black/[0.06] backdrop-blur-xl focus:bg-white/70 dark:bg-white/[0.08] dark:ring-white/[0.08] dark:focus:bg-white/[0.12]"
+                          className="h-[40px] min-w-0 flex-1 rounded-[16px] bg-white/60 px-3 text-center text-[16px] tracking-[0.2em] text-zinc-900 outline-none ring-1 ring-black/[0.06] focus:bg-white dark:bg-white/[0.08] dark:text-white dark:ring-white/[0.08] dark:focus:bg-white/[0.12]"
                         />
                         <button
                           type="button"
@@ -535,7 +555,7 @@ export function WeixinConnectPage({
                             submitPin(pinInput.trim());
                             setPinInput('');
                           }}
-                          className="h-[40px] shrink-0 rounded-full bg-zinc-900 px-4 text-[13.5px] font-medium text-white active:bg-zinc-800 disabled:opacity-50 dark:bg-white dark:text-zinc-900 dark:active:bg-zinc-100"
+                          className="h-[40px] shrink-0 rounded-full bg-[#4A9EF5] px-4 text-[13.5px] font-medium text-white transition-all active:scale-[0.97] active:bg-[#3B8BE8] disabled:opacity-50"
                         >
                           继续
                         </button>
@@ -556,23 +576,23 @@ export function WeixinConnectPage({
                           data-testid="wx-ilink-status-refresh"
                           disabled={qrLoading}
                           onClick={() => void fetchQr()}
-                          className="mt-2 flex h-[38px] items-center justify-center gap-1.5 rounded-full bg-zinc-900 px-5 text-[13.5px] font-medium text-white active:bg-zinc-800 disabled:opacity-60 dark:bg-white dark:text-zinc-900 dark:active:bg-zinc-100"
+                          className="mt-2 flex h-[40px] items-center justify-center gap-1.5 rounded-full bg-[#4A9EF5] px-6 text-[13.5px] font-medium text-white shadow-[0_6px_18px_rgba(74,158,245,0.30)] transition-all active:scale-[0.98] active:bg-[#3B8BE8] disabled:opacity-60"
                         >
-                          {qrLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={2} aria-hidden="true" /> : <RefreshCw className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />}
+                          {qrLoading ? <Loader2 className="h-4 w-4 animate-spin" strokeWidth={2} aria-hidden="true" /> : <RefreshCw className="h-4 w-4" strokeWidth={2} aria-hidden="true" />}
                           更新状态
                         </button>
                       </div>
                     )}
-                    {/* 更新二维码：随时换一张新码（扫不出来 / 想重扫时用） */}
+                    {/* 更新二维码：蓝色主按钮（扫不出来 / 想换一张新码时用） */}
                     {(qr.status === 'wait' || qr.status === 'scaned' || qr.status === 'need_verifycode') && (
                       <button
                         type="button"
                         data-testid="wx-ilink-qr-refresh"
                         disabled={qrLoading}
                         onClick={() => void fetchQr()}
-                        className="mt-2.5 flex h-[34px] items-center justify-center gap-1.5 rounded-full bg-black/[0.05] px-4 text-[12.5px] font-medium text-zinc-500 active:opacity-70 disabled:opacity-60 dark:bg-white/[0.08] dark:text-zinc-400"
+                        className="mt-3 flex h-[40px] items-center justify-center gap-1.5 rounded-full bg-[#4A9EF5] px-6 text-[13.5px] font-medium text-white shadow-[0_6px_18px_rgba(74,158,245,0.30)] transition-all active:scale-[0.98] active:bg-[#3B8BE8] disabled:opacity-60"
                       >
-                        <RefreshCw className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
+                        <RefreshCw className="h-4 w-4" strokeWidth={2} aria-hidden="true" />
                         更新二维码
                       </button>
                     )}
@@ -581,15 +601,16 @@ export function WeixinConnectPage({
                         type="button"
                         disabled={qrLoading}
                         onClick={() => void fetchQr()}
-                        className="mt-2.5 flex h-[34px] items-center gap-1.5 rounded-full bg-zinc-900 px-4 text-[13px] font-medium text-white active:bg-zinc-800 disabled:opacity-60 dark:bg-white dark:text-zinc-900 dark:active:bg-zinc-100"
+                        className="mt-3 flex h-[40px] items-center gap-1.5 rounded-full bg-[#4A9EF5] px-6 text-[13.5px] font-medium text-white shadow-[0_6px_18px_rgba(74,158,245,0.30)] transition-all active:scale-[0.98] active:bg-[#3B8BE8] disabled:opacity-60"
                       >
-                        <RefreshCw className="h-3.5 w-3.5" strokeWidth={2} />
+                        <RefreshCw className="h-4 w-4" strokeWidth={2} />
                         重新获取
                       </button>
                     )}
+                    {/* 取消接入：灰色文字链接（无边框无底色），与主按钮拉开间距不并肩 */}
                     {(qr.status === 'wait' || qr.status === 'scaned' || qr.status === 'need_verifycode') && (
-                      <button type="button" onClick={cancelQr} className="mt-2.5 text-[12.5px] text-black/40 active:opacity-60 dark:text-white/40">
-                        取消
+                      <button type="button" onClick={cancelQr} className="mt-3.5 text-[12.5px] text-black/40 active:opacity-60 dark:text-white/40">
+                        取消接入
                       </button>
                     )}
                   </div>

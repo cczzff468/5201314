@@ -142,7 +142,7 @@ import { useChatDisplay } from '@/lib/ios/chat-display';
 import { fetchImGatewayStatus, useGatewayTyping } from '@/lib/ios/wx-cloud/gateway';
 import { wxIlinkLoginSnapshot } from '@/lib/ios/weixin-connect';
 import { BubbleTail } from '../bubble-tail';
-import { bubbleVisual, iosChatNew, isIosTheme, isLiquidTheme, isRetroTheme, TAIL_CLIP_LEFT, TAIL_CLIP_RIGHT } from '@/lib/ios/bubble-style';
+import { bubbleVisual, iosChatNew, isIosTheme, isLiquidTheme, isRetroTheme, TAIL_CLIP_TOP_LEFT, TAIL_CLIP_TOP_RIGHT } from '@/lib/ios/bubble-style';
 import { chatContactKey, chatCssScopeSelector, scopeCss } from '@/lib/ios/custom-css';
 import { chatPlaceholder, resolveQuickKeys } from '@/lib/ios/chat-decor';
 import { ChatQuickBar, type QuickBarItem } from '../chat-quick-bar';
@@ -1519,7 +1519,7 @@ export function ChatPage({
    *  真机绑定角色时；relayProactiveToRealDevice 内部自鉴权/静默 best-effort，失败不碰站内） */
   const relayTurnToRealDevice = (ctx: WxTurnCtx) => {
     if (!getWebsiteReplySync('wx')) return;
-    const texts = (ctx.relayTexts || []).filter(Boolean).slice(0, 10);
+    const texts = (ctx.relayTexts || []).filter(Boolean);
     if (!texts.length) return;
     void import('@/lib/ios/wx-cloud/proactive-relay').then((m) => m.relayProactiveToRealDevice('wx', peer.id, texts)).catch(() => undefined);
   };
@@ -1533,7 +1533,7 @@ export function ChatPage({
     // v20 网站回复同步真机：本轮文字分段收集（投递完成后统一镜像，卡片/照片/系统行不收）
     for (const b of built) {
       if (b.role === 'peer' && (!b.kind || b.kind === 'text') && b.content && !b.error && !b.recalled) {
-        (ctx.relayTexts ||= []).push(b.content.slice(0, 800));
+        (ctx.relayTexts ||= []).push(b.content.slice(0, 2000));
       }
     }
     void scheduleAiDelivery<WxMsg>(
@@ -3074,7 +3074,7 @@ export function ChatPage({
         // v20 网站回复同步真机：末批文字分段同样入收集（流中分段已在 enqueueBatch 收过）
         for (const b of finalBatch) {
           if (b.role === 'peer' && (!b.kind || b.kind === 'text') && b.content && !b.error && !b.recalled) {
-            (ctx.relayTexts ||= []).push(b.content.slice(0, 800));
+            (ctx.relayTexts ||= []).push(b.content.slice(0, 2000));
           }
         }
         void scheduleAiDelivery<WxMsg>(
@@ -4908,10 +4908,10 @@ export function ChatPage({
           const bubbleContent = actBody ?? m.content;
           // 第十七轮聊天气泡装扮：按消息序号计算本条气泡视觉（七彩=序号递增循环取色；原生默认时零覆盖直通）
           const bvis = bubbleVisual(m.role === 'me' ? 'mine' : 'theirs', bubbleStyle, i, 'wx');
-          // v2.4.38 iOS 主题 iMessage 气泡分组角：组尾才带弯钩尾巴，组内上下角收紧
-          const nextMsg = msgs[i + 1];
+          // v2.4.38 iOS 主题 iMessage 气泡分组：组首/组内行距收紧（组首 10px / 组内 4px，firstOfGroup）。
+          // v2.5.12 机主令「小尾巴在头像那里、应该往上延伸」：每行消息都有自己顶对齐的头像——
+          // 尾巴/收角不再按组尾（原 lastOfGroup 已删，每条气泡都带尾巴）
           const prevMsg = msgs[i - 1];
-          const lastOfGroup = nextMsg === undefined || nextMsg.role !== m.role;
           const firstOfGroup = prevMsg === undefined || prevMsg.role !== m.role;
           // 空白气泡防御：对方纯文本消息清洗后没有任何可见内容（历史脏数据/空段/纯不可见字符）
           // → 整行不渲染气泡（与「整条只有动作描写」同分支：多选模式保留勾选圈行，其余渲染为空）
@@ -5437,11 +5437,13 @@ export function ChatPage({
                         : iosAny
                         ? /* v2.5.10（机主令「QQ/微信 iOS 主题气泡变成七彩气泡样式，
                              颜色是蓝色、不要变色」）：七彩气泡同款几何——16px 基圆角 +
-                             组尾尾巴侧底角收 4px + 底部弯钩剪影尾巴（span 渲染，
-                             与最后一行文字齐平）；配色 = iOS 蓝纯色（ios-bub-mine/theirs，
-                             深色自适应），尾巴同色平色无接缝 */
+                             尾巴侧顶角收 4px + 顶部弯钩剪影尾巴（span 渲染）。
+                             v2.5.12 机主令「小尾巴在头像那里、应该往上延伸」：尾巴从底部
+                             改挂气泡【顶角】、向上延伸向头像，且每行消息都有自己的头像——
+                             每条气泡都带尾巴、都收顶角（不再按组尾）；
+                             配色 = iOS 蓝纯色（ios-bub-mine/theirs，深色自适应），尾巴同色平色无接缝 */
                           `ios-bub-${m.role === 'me' ? 'mine' : 'theirs'} rounded-[16px] px-[14px] py-[10px] text-[16px] leading-[1.5] ${
-                            lastOfGroup ? (m.role === 'me' ? 'rounded-br-[4px]' : 'rounded-bl-[4px]') : ''
+                            m.role === 'me' ? 'rounded-tr-[4px]' : 'rounded-tl-[4px]'
                           }`
                         : m.role === 'me'
                         ? // v2.4.49 默认气泡内距/字号补齐（机主截图实证：对方气泡首字被
@@ -5450,43 +5452,45 @@ export function ChatPage({
                           'wx-bub-mine rounded-[5px] px-[14px] py-[10px] text-[16px] leading-[1.5] bg-[#95EC69] text-black dark:bg-[#3EB575] dark:text-black'
                         : 'wx-bub-theirs rounded-[5px] px-[14px] py-[10px] text-[16px] leading-[1.5] bg-white text-black dark:bg-[#1E1E1E] dark:text-white'
                     }`}
-                    /* v2.5.10（机主令「微信QQ七彩气泡尾巴改底部、与最后一行文字齐平」）：
-                       七彩装扮气泡 16px 基圆角 + 组尾尾巴侧底角收 4px（im 底部弯钩尾巴规格）。
-                       iOS 主题（七彩样式·蓝色）：组尾同样尾巴侧底角收 4px——inline 盖掉类圆角
-                       （Tailwind 同权重 shorthand 会盖掉 rounded-br-* 的 longhand） */
+                    /* v2.5.12（机主令「小尾巴在头像那里、应该往上延伸」）：
+                       七彩装扮气泡 16px 基圆角 + 尾巴侧【顶】角收 4px（尾巴挂顶角、向上延伸向头像；
+                       每行消息都有自己的头像——每条气泡都带尾巴都收顶角，不再按组尾）。
+                       iOS 主题（七彩样式·蓝色）：同样尾巴侧顶角收 4px——inline 盖掉类圆角
+                       （Tailwind 同权重 shorthand 会盖掉 rounded-tr-* 的 longhand） */
                     style={
                       bvis.override
                         ? {
                             ...bvis.style,
                             ...(bvis.tail === 'im'
-                              ? { borderRadius: lastOfGroup ? (m.role === 'me' ? '16px 16px 4px 16px' : '16px 16px 16px 4px') : '16px' }
+                              ? { borderRadius: m.role === 'me' ? '16px 4px 16px 16px' : '4px 16px 16px 16px' }
                               : {}),
                           }
                         : iosAny
-                        ? { borderRadius: lastOfGroup ? (m.role === 'me' ? '16px 16px 4px 16px' : '16px 16px 16px 4px') : '16px' }
+                        ? { borderRadius: m.role === 'me' ? '16px 4px 16px 16px' : '4px 16px 16px 16px' }
                         : undefined
                     }
                   >
-                    {/* 气泡小尾巴（v2.5.10 机主令）：七彩 = 信息 App 同款底部弯钩剪影
-                        （bottom:0 贴底——短消息对齐该行、长消息自动跟随最后一行，无需计算行数）；
+                    {/* 气泡小尾巴（v2.5.12 机主令「小尾巴在头像那里、应该往上延伸」）：
+                        七彩 = 顶部弯钩剪影（top:0 贴顶——尾巴挂气泡顶角、向上延伸向
+                        行首顶对齐的头像；每行消息都有自己的头像，每条气泡都带尾巴，不按组尾）；
                         装扮纯色 = 微信原生小三角随色（不变）；毛玻璃/液态胶囊无尾巴；
                         无装扮 = 原生绿/白三角 */}
-                    {bvis.tail === 'im' && lastOfGroup && (
+                    {bvis.tail === 'im' && (
                       <span
                         aria-hidden="true"
-                        className={`absolute bottom-0 ${m.role === 'me' ? '-right-[6px]' : '-left-[6px]'} h-[18px] w-[14px]`}
-                        style={{ clipPath: m.role === 'me' ? TAIL_CLIP_RIGHT : TAIL_CLIP_LEFT, backgroundColor: bvis.tailColor }}
+                        className={`absolute top-0 ${m.role === 'me' ? '-right-[6px]' : '-left-[6px]'} h-[18px] w-[14px]`}
+                        style={{ clipPath: m.role === 'me' ? TAIL_CLIP_TOP_RIGHT : TAIL_CLIP_TOP_LEFT, backgroundColor: bvis.tailColor }}
                       />
                     )}
-                    {/* iOS 主题（v2.5.10 七彩气泡样式·蓝色）：组尾底部弯钩剪影尾巴，
-                        bottom:0 贴底与最后一行文字齐平，平色与气泡底一致无缝 */}
-                    {!bvis.override && iosAny && lastOfGroup && (
+                    {/* iOS 主题（v2.5.10 七彩气泡样式·蓝色）：顶部弯钩剪影尾巴，
+                        v2.5.12 起挂气泡顶角、向上延伸向头像，每条气泡都带，平色与气泡底一致无缝 */}
+                    {!bvis.override && iosAny && (
                       <span
                         aria-hidden="true"
-                        className={`absolute bottom-0 ${m.role === 'me' ? '-right-[6px]' : '-left-[6px]'} h-[18px] w-[14px] ${
+                        className={`absolute top-0 ${m.role === 'me' ? '-right-[6px]' : '-left-[6px]'} h-[18px] w-[14px] ${
                           m.role === 'me' ? 'bg-[#147AFF] dark:bg-[#2C7DFF]' : 'bg-[#E9E9EB] dark:bg-[#262628]'
                         }`}
-                        style={{ clipPath: m.role === 'me' ? TAIL_CLIP_RIGHT : TAIL_CLIP_LEFT }}
+                        style={{ clipPath: m.role === 'me' ? TAIL_CLIP_TOP_RIGHT : TAIL_CLIP_TOP_LEFT }}
                       />
                     )}
                     {bvis.tail === 'hook' ? (
@@ -5628,37 +5632,41 @@ export function ChatPage({
                     ? tvis.className
                     : iosAny
                       ? /* v2.5.10（七彩气泡样式·蓝色）：正在输入气泡同步几何——
-                           16px 基圆角 + 左下角收 4px + 底部弯钩尾巴（span 渲染） */
-                        'ios-bub-theirs rounded-[16px] rounded-bl-[4px]'
+                           16px 基圆角 + 左上角收 4px + 顶部弯钩剪影尾巴（span 渲染）。
+                           v2.5.12 机主令「小尾巴在头像那里、应该往上延伸」：尾巴改挂
+                           顶角、向上延伸向头像（与正文气泡同口径） */
+                        'ios-bub-theirs rounded-[16px] rounded-tl-[4px]'
                       : 'rounded-[5px] bg-white dark:bg-[#1E1E1E]'
                 }`}
                 style={
                   tvis.override
                     ? {
                         ...tvis.style,
-                        /* v2.5.10 底部尾巴规格：七彩（im 尾巴）/iOS 主题正在输入气泡尾巴侧底角收 4px、
-                           基角 16px——inline 盖掉类圆角（与正文气泡组尾同口径） */
-                        ...(tvis.tail === 'im' ? { borderRadius: '16px 16px 16px 4px' } : {}),
+                        /* v2.5.12 尾巴挂顶角规格：七彩（im 尾巴）/iOS 主题正在输入气泡
+                           尾巴侧【顶】角收 4px、基角 16px——inline 盖掉类圆角（与正文气泡同口径） */
+                        ...(tvis.tail === 'im' ? { borderRadius: '4px 16px 16px 16px' } : {}),
                       }
                     : iosAny
-                    ? { borderRadius: '16px 16px 16px 4px' }
+                    ? { borderRadius: '4px 16px 16px 16px' }
                     : undefined
                 }
               >
-                {/* v2.5.10 七彩（im）底部弯钩尾巴：bottom:0 贴底、与最后一行齐平（随色） */}
+                {/* v2.5.12 机主令「小尾巴在头像那里、应该往上延伸」：七彩（im）顶部弯钩
+                    尾巴：top:0 贴顶、向上延伸向头像（随色） */}
                 {tvis.tail === 'im' && (
                   <span
                     aria-hidden="true"
-                    className="absolute -left-[6px] bottom-0 h-[18px] w-[14px]"
-                    style={{ clipPath: TAIL_CLIP_LEFT, backgroundColor: tvis.tailColor }}
+                    className="absolute -left-[6px] top-0 h-[18px] w-[14px]"
+                    style={{ clipPath: TAIL_CLIP_TOP_LEFT, backgroundColor: tvis.tailColor }}
                   />
                 )}
-                {/* iOS 主题（v2.5.10 七彩气泡样式·蓝色）：底部弯钩尾巴 */}
+                {/* iOS 主题（v2.5.10 七彩气泡样式·蓝色）：顶部弯钩尾巴
+                    （v2.5.12 起挂顶角、向上延伸向头像，与正文气泡同口径） */}
                 {!tvis.override && iosAny && (
                   <span
                     aria-hidden="true"
-                    className="absolute -left-[6px] bottom-0 h-[18px] w-[14px] bg-[#E9E9EB] dark:bg-[#262628]"
-                    style={{ clipPath: TAIL_CLIP_LEFT }}
+                    className="absolute -left-[6px] top-0 h-[18px] w-[14px] bg-[#E9E9EB] dark:bg-[#262628]"
+                    style={{ clipPath: TAIL_CLIP_TOP_LEFT }}
                   />
                 )}
                 {tvis.tail === 'native' && !iosAny && (() => {
@@ -6053,7 +6061,10 @@ export function ChatPage({
                   '发送'
                 )}
               </button>
-            ) : !liquid ? (
+            ) : /* v2.5.12 双加号修复（机主反馈 iOS 旧版主题输入栏同时出现两颗加号）：
+                   iOS 旧版（iosOld）的加号已由上方「liquid || iosOld」分支的玻璃胶囊钮渲染
+                   （空输入时），此处兜底裸加号必须排除 iosOld——旧版不再双加号 */
+            !liquid && !iosOld ? (
               /* 第八十九轮（用户指定）：加号钮窄体化 + 负边距收紧与表情的间距（图标间距 17.5→约 7px） */
               <button
                 type="button"

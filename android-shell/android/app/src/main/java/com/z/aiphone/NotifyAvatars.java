@@ -3,6 +3,7 @@ package com.z.aiphone;
 import android.app.Notification;
 import android.app.PendingIntent;
 import android.content.Context;
+import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
@@ -159,8 +160,9 @@ public final class NotifyAvatars {
         return bmp;
     }
 
-    /** 稳定短键：src 可能是超长 dataURL，直接当 LRU key 会撑内存——取 md5 前 16 hex */
-    private static String keyOf(String src) {
+    /** 稳定短键：src 可能是超长 dataURL，直接当 LRU key 会撑内存——取 md5 前 16 hex。
+     *  v2.5.12 改 public：NotifyShortcut 用同一函数算头像变更签名（Shortcut 重推比对用）。 */
+    public static String keyOf(String src) {
         try {
             MessageDigest md = MessageDigest.getInstance("MD5");
             byte[] d = md.digest(src.getBytes(StandardCharsets.UTF_8));
@@ -230,7 +232,20 @@ public final class NotifyAvatars {
             String s = src.trim();
             if (s.isEmpty() || s.length() > SRC_MAX_CHARS) return false;
             String key = keyOf(s);
-            if (CACHE.get(key) != null) return true; // 内存已有
+            Bitmap hit = CACHE.get(key);
+            if (hit != null) {
+                // v2.5.12 「变更即落盘」补齐：内存命中但盘上缺文件（落盘失败过/系统清了 CacheDir/
+                // trimAvatarDir 刚删过）时立即补写——通知零网络承诺不依赖进程存活与否的内存缓存
+                File f = avatarFile(ctx, key);
+                if (!f.exists() || f.length() == 0) {
+                    try (FileOutputStream fo = new FileOutputStream(f)) {
+                        hit.compress(Bitmap.CompressFormat.PNG, 90, fo);
+                    } catch (Throwable ignored) {
+                        // 补写失败：内存缓存仍有效（本进程内通知可用），下次 prefetch 再试
+                    }
+                }
+                return true;
+            }
             File f = avatarFile(ctx, key);
             if (f.exists() && f.length() > 0) {
                 Bitmap fromFile = decodeFile(f);
@@ -351,6 +366,28 @@ public final class NotifyAvatars {
     public static Notification buildMessageNotification(
             Context ctx, String channel, int smallIconRes, Bitmap smallIconBmp, Bitmap largeBmp,
             String title, String text, PendingIntent contentPi, boolean headsUp) {
+        // v2.5.12：旧签名保留（兼容既有调用口径）——无角色键走原 BigTextStyle 路径
+        return buildMessageNotification(ctx, channel, smallIconRes, smallIconBmp, largeBmp,
+                title, text, contentPi, headsUp, null, null, null);
+    }
+
+    /**
+     * v2.5.12 对话通知重载（通知头像+消息条数根修）：
+     * roleKey 非空且 API 30+ 时，经 NotifyShortcut.applyConversation 套上
+     * Person（setKey+setName+setIcon）+ MessagingStyle（最新一条消息）+
+     * setShortcutId/setLocusId + longLived 动态 Shortcut（头像位图交给系统缓存——锁屏/
+     * 横幅按人显示角色头像；Shortcut 点击直达与通知 contentPi 同一 Intent）。
+     * roleKey 为空 / API &lt; 30 / Shortcut 体系任何异常 → 全部回落原 BigTextStyle 路径
+     * （v2.4.30 一消息一弹窗口径一字不变；title/text/contentPi 行为照旧）。
+     *
+     * @param roleKey       角色稳定键（BgNotifyPoller 的会话键 / localNotify target 的 contactId/groupId）
+     * @param avatarSrc     头像原始 src（NotifyShortcut 变更签名比对用；可空）
+     * @param contentIntent 点击直达 Intent（Shortcut 的 setIntent 复用；可空——为空则不推 Shortcut）
+     */
+    public static Notification buildMessageNotification(
+            Context ctx, String channel, int smallIconRes, Bitmap smallIconBmp, Bitmap largeBmp,
+            String title, String text, PendingIntent contentPi, boolean headsUp,
+            String roleKey, String avatarSrc, Intent contentIntent) {
         Notification.Builder b = Build.VERSION.SDK_INT >= 26 && channel != null
                 ? new Notification.Builder(ctx, channel)
                 : new Notification.Builder(ctx.getApplicationContext());
@@ -360,9 +397,19 @@ public final class NotifyAvatars {
         if (largeBmp != null) b.setLargeIcon(largeBmp);
         b.setContentTitle(title == null || title.isEmpty() ? "新消息" : title)
                 .setContentText(text == null ? "" : text)
-                .setStyle(new Notification.BigTextStyle().bigText(text == null ? "" : text))
                 .setAutoCancel(true)
                 .setContentIntent(contentPi);
+        // v2.5.12 对话口径（API 30+ 且有 roleKey）：Person+MessagingStyle+Shortcut
+        // 按人分组；否则（API<30 / 无角色键 / Shortcut 异常回落）原 BigTextStyle 全文展开
+        boolean conversation = false;
+        if (roleKey != null && !roleKey.trim().isEmpty() && Build.VERSION.SDK_INT >= 30) {
+            conversation = NotifyShortcut.applyConversation(ctx, b, roleKey,
+                    title == null || title.isEmpty() ? "新消息" : title,
+                    largeBmp, avatarSrc, text == null ? "" : text, contentIntent);
+        }
+        if (!conversation) {
+            b.setStyle(new Notification.BigTextStyle().bigText(text == null ? "" : text));
+        }
         if (headsUp) {
             b.setPriority(Notification.PRIORITY_MAX)
                     .setDefaults(Notification.DEFAULT_ALL)

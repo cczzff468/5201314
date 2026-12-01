@@ -2349,7 +2349,7 @@ export function ChatPage({
   const relayTurnToRealDeviceQQ = useCallback(
     (texts: string[]) => {
       if (!getWebsiteReplySync('qq')) return;
-      const list = texts.filter(Boolean).slice(0, 10);
+      const list = texts.filter(Boolean);
       if (!list.length) return;
       void import('@/lib/ios/wx-cloud/proactive-relay').then((m) => m.relayProactiveToRealDevice('qq', peer.id, list)).catch(() => undefined);
     },
@@ -2892,7 +2892,7 @@ export function ChatPage({
       // v20 网站回复同步真机：本轮文字分段收集（流中/末批统一走这里）
       for (const b of built) {
         if (b.role === 'peer' && (!b.kind || b.kind === 'text') && b.content && !b.error && !b.recalled) {
-          relayTexts.push(b.content.slice(0, 800));
+          relayTexts.push(b.content.slice(0, 2000));
         }
       }
       void scheduleAiDelivery<QQMsg>(
@@ -3042,7 +3042,7 @@ export function ChatPage({
         // v20 网站回复同步真机：末批文字分段同样入收集（流中分段已在 enqueueBatch 收过）
         for (const b of finalBatch) {
           if (b.role === 'peer' && (!b.kind || b.kind === 'text') && b.content && !b.error && !b.recalled) {
-            relayTexts.push(b.content.slice(0, 800));
+            relayTexts.push(b.content.slice(0, 2000));
           }
         }
         void scheduleAiDelivery<QQMsg>(
@@ -3207,7 +3207,7 @@ export function ChatPage({
       const collectRelay = (built: QQMsg[]) => {
         for (const b of built) {
           if (b.role === 'peer' && (!b.kind || b.kind === 'text') && b.content && !b.error && !b.recalled) {
-            bgRelayTexts.push(b.content.slice(0, 800));
+            bgRelayTexts.push(b.content.slice(0, 2000));
           }
         }
       };

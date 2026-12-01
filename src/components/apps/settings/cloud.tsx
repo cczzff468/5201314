@@ -95,6 +95,9 @@ import {
   type ImChannelStatus,
 } from '@/lib/ios/im-channels';
 
+// v2.6 悬浮球避让：ClawBot 页挂载期间隐藏全局语音悬浮球（步骤二二维码卡不被遮挡）
+import { setAgentBallSuppressed } from '@/lib/ios/agent-ball-suppress';
+
 // 内置 IM 网关（v7：免费·免配置——QQ 走官方 WebSocket 长连接，微信长轮询 7×24；
 // v2.5.7 机主令「不需要开关，一直开着」：挂载即拉起 + 掉线自愈常驻）
 import {
@@ -157,21 +160,21 @@ export function useConnectContacts(app: 'wx' | 'qq', enabled: boolean): ContactR
   return list;
 }
 
-/** 云端助手 · 输入框样式（v2.5.4 蓝色毛玻璃统一配方：圆角胶囊 + 内高光 + 蓝调描边） */
+/** 云端助手 · 输入框样式（v2.6 主色统一 #4A9EF5：圆角胶囊 + 内高光 + 蓝调描边） */
 export const CLOUD_INPUT_CLS =
-  'h-11 rounded-[14px] border-[#2E7CF6]/15 bg-white text-[14px] shadow-[inset_0_1px_0_rgba(255,255,255,0.7),0_3px_10px_rgba(30,111,255,0.06)] backdrop-blur-2xl';
+  'h-11 rounded-[14px] border-[#4A9EF5]/15 bg-white text-[14px] shadow-[inset_0_1px_0_rgba(255,255,255,0.7),0_3px_10px_rgba(74,158,245,0.06)] backdrop-blur-2xl';
 
-/** 云端助手 · 白底胶囊按钮（次级动作）——v2.5.4 蓝色主题（蓝调描边 + 蓝影） */
+/** 云端助手 · 白底胶囊按钮（次级动作）——v2.6 蓝色主题（蓝调描边 + 蓝影） */
 export const CLOUD_BTN_CLS =
-  'flex h-11 w-full items-center justify-center gap-2 rounded-full bg-white/70 text-[15px] font-medium text-zinc-800 shadow-[0_6px_20px_rgba(30,111,255,0.08)] ring-1 ring-[#2E7CF6]/12 backdrop-blur-2xl transition-all active:scale-[0.98] active:bg-white/85 disabled:opacity-50';
+  'flex h-11 w-full items-center justify-center gap-2 rounded-full bg-white/70 text-[15px] font-medium text-zinc-800 shadow-[0_6px_20px_rgba(74,158,245,0.08)] ring-1 ring-[#4A9EF5]/12 backdrop-blur-2xl transition-all active:scale-[0.98] active:bg-white/85 disabled:opacity-50';
 
-/** 云端助手 · 主行动胶囊按钮（关键动作）——v2.5.4 蓝色主题：蓝底白字 */
+/** 云端助手 · 主行动胶囊按钮（关键动作）——v2.6 主色统一：#4A9EF5 蓝底白字 */
 export const CLOUD_BTN_BLUE_CLS =
-  'flex h-11 w-full items-center justify-center gap-2 rounded-full bg-[#1B6DEF] text-[15px] font-medium text-white shadow-[0_6px_20px_rgba(27,109,239,0.30)] transition-all active:scale-[0.98] active:bg-[#1560D6] disabled:opacity-50';
+  'flex h-11 w-full items-center justify-center gap-2 rounded-full bg-[#4A9EF5] text-[15px] font-medium text-white shadow-[0_6px_20px_rgba(74,158,245,0.30)] transition-all active:scale-[0.98] active:bg-[#3B8BE8] disabled:opacity-50';
 
-/** 云端助手 · 表单分组卡（v25 圆角统一 16px，玻璃配方不变） */
+/** 云端助手 · 表单分组卡（v2.6 卡片统一：纯白底 + 1px 极细描边 + 柔影；文档 tab 步骤卡同款） */
 export const CLOUD_CARD_CLS =
-  'flex flex-col gap-4 rounded-[16px] bg-white/[0.66] p-4 shadow-[0_2px_8px_rgba(24,24,27,0.03),0_14px_44px_rgba(24,24,27,0.07),inset_0_1px_0_rgba(255,255,255,0.55)] ring-1 ring-white/40 backdrop-blur-2xl';
+  'flex flex-col gap-4 rounded-[24px] bg-white p-4 shadow-[0_2px_8px_rgba(24,24,27,0.03),0_14px_44px_rgba(24,24,27,0.06)] ring-1 ring-black/[0.04]';
 
 /** 云端助手 · 结果提示框（v25 中性化：成功=中性灰玻璃，失败=暗红 #B94A4A 低饱和） */
 export const CLOUD_OK_BOX_CLS =
@@ -293,15 +296,15 @@ export function CloudFold({
   defaultOpen?: boolean;
 }) {
   return (
-    <Collapsible defaultOpen={defaultOpen} className="rounded-[16px] bg-white/70 ring-1 ring-[#2E7CF6]/[0.10] backdrop-blur-xl">
+    <Collapsible defaultOpen={defaultOpen} className="rounded-[16px] bg-white shadow-[0_2px_10px_rgba(0,0,0,0.03)] ring-1 ring-black/[0.04] dark:bg-[#1C1E23] dark:shadow-[0_2px_10px_rgba(0,0,0,0.25)] dark:ring-white/[0.06]">
       <CollapsibleTrigger
         data-testid={testid}
-        className="group flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left transition-colors active:bg-[#1B6DEF]/[0.04]"
+        className="group flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left transition-colors active:bg-[#4A9EF5]/[0.04]"
       >
         <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-zinc-800">{title}</span>
         {hint ? <span className="shrink-0 truncate text-[11.5px] text-zinc-500/80">{hint}</span> : null}
         <ChevronDown
-          className="h-[16px] w-[16px] shrink-0 text-[#1B6DEF]/60 transition-transform duration-200 group-data-[state=open]:rotate-180"
+          className="h-[16px] w-[16px] shrink-0 text-[#4A9EF5]/60 transition-transform duration-200 group-data-[state=open]:rotate-180"
           strokeWidth={2}
           aria-hidden="true"
         />
@@ -358,6 +361,14 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
    *  v2.5.11（机主令「微信那里为什么没有断开测试等等按钮」）：微信接入页与 QQ 同款内嵌
    *  在微信 tab（已连接 = 角色卡/测试连接/更换角色/断开接入；未连接 = 扫码流程） */
   const [tab, setTab] = useState<'wx' | 'qq' | 'doc'>('wx');
+
+  // v2.6 悬浮球避让（机主反馈：悬浮球遮挡步骤二二维码卡）：本页挂载期间隐藏全局语音
+  // 悬浮球（setAgentBallSuppressed pub/sub，悬浮球订阅即时消失）；离开本页自动恢复
+  useEffect(() => {
+    setAgentBallSuppressed(true);
+    return () => setAgentBallSuppressed(false);
+  }, []);
+
   /** 接入页角色候选（微信/QQ tab 打开时拉取） */
   const subContacts = useConnectContacts(tab === 'qq' ? 'qq' : 'wx', tab !== 'doc');
 
@@ -489,17 +500,18 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
 
   return (
     <DetailShell title="ClawBot" onBack={onBack} tone={TONE_GRAY}>
-      {/* v2.5.9 双 tab（机主令「变成两个 tab，毛玻璃胶囊，在底部」）：'chan'=通道卡直出 / 
-          'doc'=内嵌文档正文；切换走底部悬浮毛玻璃胶囊 tab 栏（见下方）；原顶部「使用文档」
-          入口胶囊已删（文档成了 tab，不再单独跳页） */}
+      {/* v2.5.9 双 tab（机主令「变成两个 tab，毛玻璃胶囊，在底部」）：'chan'=通道卡直出 /
+          'doc'=内嵌文档正文；切换走底部悬浮 tab 栏（见下方）；原顶部「使用文档」
+          入口胶囊已删（文档成了 tab，不再单独跳页）。
+          v2.6 页面底色 #F5F8FC（负边距抵消 DetailShell 的 px-4/pb-44/pt-1 内衬，
+          底色出血到边；卡片纯白 + 卡间统一 16px（space-y-4）） */}
       {tab !== 'doc' && (
-        <div className="animate-in fade-in duration-200 space-y-3.5 pb-24">
-          {/* 通道总览（v2.5.11 机主令「ClawBot 再美化：毛玻璃胶囊/液体玻璃/弹窗」）：
-              扁平白底卡升级为液体玻璃卡——半透玻璃 + 内高光 + 蓝调弥散影 + 顶部柔光带 */}
-          <section className="relative overflow-hidden rounded-[20px] bg-white/[0.58] p-3.5 ring-1 ring-white/70 shadow-[0_2px_10px_rgba(30,111,255,0.06),0_14px_40px_rgba(30,111,255,0.10),inset_0_1px_0_rgba(255,255,255,0.80)] backdrop-blur-2xl backdrop-saturate-150 dark:bg-white/[0.07] dark:ring-white/[0.14]">
-            <div className="pointer-events-none absolute inset-x-10 top-0 h-12 rounded-b-[32px] bg-gradient-to-b from-white/60 to-transparent" aria-hidden="true" />
+        <div className="animate-in fade-in duration-200 -mx-4 -mt-1 -mb-[44px] space-y-4 bg-[#F5F8FC] px-4 pb-24 pt-3">
+          {/* 通道总览（v2.6 卡片统一：纯白卡 + 1px 描边，主色 #4A9EF5）：
+              两通道状态胶囊直出，点击切到对应 tab */}
+          <section className="relative overflow-hidden rounded-[24px] bg-white p-3.5 shadow-[0_2px_8px_rgba(24,24,27,0.03),0_14px_44px_rgba(24,24,27,0.06)] ring-1 ring-black/[0.04]">
             <div className="relative flex items-center gap-2.5">
-              <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[#1B6DEF]/[0.10] text-[#1B6DEF]">
+              <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[#4A9EF5]/[0.10] text-[#4A9EF5]">
                 <Bot className="h-[17px] w-[17px]" strokeWidth={2.1} aria-hidden="true" />
               </span>
               <div className="min-w-0 flex-1">
@@ -520,7 +532,7 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
                     onClick={() => setTab(k === 'weixin' ? 'wx' : 'qq')}
                     className={`flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11.5px] font-medium transition-colors active:opacity-70 ${
                       tab === (k === 'weixin' ? 'wx' : 'qq')
-                        ? 'bg-[#1B6DEF]/[0.10] text-[#1B6DEF] dark:bg-[#5EA2FF]/[0.14] dark:text-[#8FB8FF]'
+                        ? 'bg-[#4A9EF5]/[0.10] text-[#3D8AE8] dark:bg-[#4A9EF5]/[0.16] dark:text-[#8FB8FF]'
                         : 'bg-black/[0.045] text-zinc-500 dark:bg-white/[0.07] dark:text-white/55'
                     }`}
                   >
@@ -558,8 +570,10 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
                 />
               </GlassChannelCard>
               {/* 接入微信界面（v2.5.11 机主令「微信也要有断开/测试等按钮」）：与 QQ tab 同款
-                  直接内嵌——已连接 = 角色信息卡/测试连接/更换角色/断开接入；未连接 = 扫码流程 */}
-              <div className="overflow-hidden rounded-[22px] bg-white/[0.58] ring-1 ring-white/70 shadow-[0_2px_10px_rgba(30,111,255,0.06),0_14px_40px_rgba(30,111,255,0.10),inset_0_1px_0_rgba(255,255,255,0.80)] backdrop-blur-2xl dark:bg-white/[0.07] dark:ring-white/[0.14]">
+                  直接内嵌——已连接 = 角色信息卡/测试连接/更换角色/断开接入；未连接 = 扫码流程。
+                  v2.6 卡片对齐：不再包外壳卡，负边距抵消内嵌页自身 px-4/py-3/pb-10 内衬，
+                  接入页卡片直接落在页面 16px 网格与 #F5F8FC 底色上（与上方通道卡对齐） */}
+              <div className="-mx-4 -mt-3 -mb-10">
                 <WeixinConnectPage contacts={subContacts} onBack={() => undefined} embedded />
               </div>
             </>
@@ -593,8 +607,9 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
                 />
               </GlassChannelCard>
               {/* 接入QQ界面（原全屏浮层/独立接入页）：直接内嵌在 ClawBot 的 QQ tab——
-                  选角色 / q.qq.com 指引全流程就地完成，不再跳页 */}
-              <div className="overflow-hidden rounded-[22px] bg-white/[0.58] ring-1 ring-white/70 shadow-[0_2px_10px_rgba(30,111,255,0.06),0_14px_40px_rgba(30,111,255,0.10),inset_0_1px_0_rgba(255,255,255,0.80)] backdrop-blur-2xl dark:bg-white/[0.07] dark:ring-white/[0.14]">
+                  选角色 / q.qq.com 指引全流程就地完成，不再跳页。
+                  v2.6 卡片对齐：同微信 tab——负边距抵消内嵌页内衬，卡片直接落页面网格 */}
+              <div className="-mx-4 -mt-2 -mb-[44px]">
                 <QqConnectPage contacts={subContacts} onBack={() => undefined} embedded />
               </div>
             </>
@@ -605,19 +620,20 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
 
       {/* v2.5.9「文档」tab：正文内嵌 ClawBotDocContent（原独立使用文档页的正文；滚动仍走
           DetailShell 滚动区，「回 ClawBot 去扫码接入 / 都看完了，去通道干活」切回「通道」tab；
-          pb-24 避让底部悬浮 tab 栏） */}
+          pb-24 避让底部悬浮 tab 栏；v2.6 同款 #F5F8FC 底色出血） */}
       {tab === 'doc' && (
-        <div className="animate-in fade-in duration-200 pb-24">
+        <div className="animate-in fade-in duration-200 -mx-4 -mt-1 -mb-[44px] bg-[#F5F8FC] px-4 pb-24 pt-3">
           <ClawBotDocContent onGoChannels={() => setTab('wx')} />
         </div>
       )}
 
-      {/* v2.4.52 底部悬浮毛玻璃胶囊 tab 栏（机主令「把微信和QQ变成两个tab」）：微信 / QQ / 文档
-          三胶囊；PhoneShell 的 transform 让 fixed 子元素相对手机屏锚定——全宽 wrapper
-          pointer-events-none（两侧空白不挡内容点击），胶囊本体 pointer-events-auto；mb 兼顾
-          safe-area；层级 z-[100] 在页面内容之上、扫码浮层（z-[202]）之下；弹窗 portal 到 body 不受影响 */}
+      {/* v2.4.52 底部悬浮 tab 栏（v2.6 卡片风格对齐：与卡片同款 rounded-[24px] + 1px 描边，
+          白底 + backdrop-blur，选中胶囊 #4A9EF5 渐变白字）：PhoneShell 的 transform 让 fixed
+          子元素相对手机屏锚定——全宽 wrapper pointer-events-none（两侧空白不挡内容点击），
+          胶囊本体 pointer-events-auto；mb 兼顾 safe-area；层级 z-[100] 在页面内容之上、
+          扫码浮层（z-[202]）之下；弹窗 portal 到 body 不受影响 */}
       <div className="pointer-events-none fixed inset-x-0 bottom-0 z-[100]">
-        <div className="pointer-events-auto mx-auto mb-[max(14px,calc(env(safe-area-inset-bottom)+10px))] flex w-fit items-center gap-1 rounded-full bg-white/[0.58] p-[4px] shadow-[0_2px_8px_rgba(30,111,255,0.10),0_14px_44px_rgba(30,111,255,0.20),inset_0_1px_0_rgba(255,255,255,0.90),inset_0_-1px_1px_rgba(255,255,255,0.30)] ring-1 ring-white/70 backdrop-blur-2xl backdrop-saturate-150">
+        <div className="pointer-events-auto mx-auto mb-[max(14px,calc(env(safe-area-inset-bottom)+10px))] flex w-fit items-center gap-1 rounded-[24px] bg-white/85 p-[5px] shadow-[0_2px_8px_rgba(24,24,27,0.05),0_14px_44px_rgba(24,24,27,0.12)] ring-1 ring-black/[0.06] backdrop-blur-2xl backdrop-saturate-150">
           {([
             { key: 'wx', label: '微信', icon: MessageCircle, test: 'wx' },
             { key: 'qq', label: 'QQ', icon: Bot, test: 'qq' },
@@ -631,7 +647,7 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
               onClick={() => setTab(t.key)}
               className={`flex items-center gap-1.5 rounded-full px-4 py-2 text-[13px] font-medium transition-all active:scale-[0.96] ${
                 tab === t.key
-                  ? 'bg-gradient-to-br from-[#5EA2FF] to-[#1B6DEF] text-white shadow-[0_4px_12px_rgba(27,109,239,0.35)]'
+                  ? 'bg-gradient-to-br from-[#6FB2F8] to-[#4A9EF5] text-white shadow-[0_4px_12px_rgba(74,158,245,0.35)]'
                   : 'text-zinc-500'
               }`}
             >
@@ -646,8 +662,8 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
 
       {/* v2.5.6 QQ 凭证弹窗（毛玻璃）：AppID / AppSecret + 启动 */}
       <Dialog open={cfgOpen === 'qq'} onOpenChange={(o) => { if (!o) setCfgOpen(null); }}>
-        <DialogContent className="w-[320px] gap-0 overflow-hidden rounded-[26px] border-white/70 bg-white/[0.88] p-0 shadow-[0_20px_60px_rgba(30,111,255,0.22)] backdrop-blur-2xl sm:w-[320px] sm:max-w-[320px]">
-          <div className="pointer-events-none absolute inset-x-8 top-0 h-14 rounded-b-[36px] bg-gradient-to-b from-[#2E7CF6]/[0.10] to-transparent" aria-hidden="true" />
+        <DialogContent className="w-[320px] gap-0 overflow-hidden rounded-[26px] border-black/[0.06] bg-white/[0.92] p-0 shadow-[0_20px_60px_rgba(74,158,245,0.20)] backdrop-blur-2xl sm:w-[320px] sm:max-w-[320px]">
+          <div className="pointer-events-none absolute inset-x-8 top-0 h-14 rounded-b-[36px] bg-gradient-to-b from-[#4A9EF5]/[0.10] to-transparent" aria-hidden="true" />
           <DialogHeader className="relative gap-1 px-5 pb-3 pt-5">
             <DialogTitle className="text-[16.5px] font-semibold text-zinc-900">QQ 机器人凭证</DialogTitle>
             <DialogDescription className="text-left text-[12px] leading-relaxed text-zinc-500">
@@ -698,7 +714,7 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
                 void runChannelOp('qq', '启动通道失败', () => imChannelOp('qq', 'start', { appId: qqAppId, appSecret: qqSecret }))
                   .then(() => { setCfgOpen(null); });
               }}
-              className="flex h-10 items-center justify-center gap-1.5 rounded-full bg-[#1B6DEF] px-5 text-[14px] font-medium text-white shadow-[0_5px_16px_rgba(27,109,239,0.28)] transition-all active:scale-[0.97] active:bg-[#1560D6] disabled:opacity-40"
+              className="flex h-10 items-center justify-center gap-1.5 rounded-full bg-[#4A9EF5] px-5 text-[14px] font-medium text-white shadow-[0_5px_16px_rgba(74,158,245,0.28)] transition-all active:scale-[0.97] active:bg-[#3B8BE8] disabled:opacity-40"
             >
               {chBusy === 'qq' ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : null}
               保存并启动
@@ -709,7 +725,7 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
 
       {/* 结果弹窗（通道操作失败：标题 + 问题 + 知道了；v2.5.6 毛玻璃重绘） */}
       <AlertDialog open={!!resultDialog} onOpenChange={(o) => { if (!o) setResultDialog(null); }}>
-        <AlertDialogContent className="w-[290px] gap-0 overflow-hidden rounded-[26px] border-white/70 bg-white/[0.92] p-0 text-zinc-900 shadow-[0_20px_56px_rgba(30,111,255,0.20)] backdrop-blur-2xl sm:w-[290px] sm:max-w-[290px]">
+        <AlertDialogContent className="w-[290px] gap-0 overflow-hidden rounded-[26px] border-black/[0.06] bg-white/[0.94] p-0 text-zinc-900 shadow-[0_20px_56px_rgba(74,158,245,0.18)] backdrop-blur-2xl sm:w-[290px] sm:max-w-[290px]">
           <AlertDialogHeader className="gap-2 px-5 pb-4 pt-5">
             <AlertDialogTitle className="text-center text-[17px] font-semibold leading-snug text-zinc-900">
               {resultDialog?.title}
@@ -722,7 +738,7 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
             <AlertDialogCancel className="hidden" aria-hidden="true" tabIndex={-1} />
             <AlertDialogAction
               data-testid="cloud-result-dialog-ok"
-              className="h-12 w-full flex-1 rounded-none border-0 bg-transparent text-[16px] font-medium text-[#1B6DEF] shadow-none hover:bg-transparent focus-visible:ring-0 active:bg-black/[0.05] sm:mt-0"
+              className="h-12 w-full flex-1 rounded-none border-0 bg-transparent text-[16px] font-medium text-[#4A9EF5] shadow-none hover:bg-transparent focus-visible:ring-0 active:bg-black/[0.05] sm:mt-0"
               onClick={() => setResultDialog(null)}
             >
               知道了
@@ -775,8 +791,8 @@ function Badge({ tone, children, onClick }: { tone: 'ok' | 'off' | 'err'; childr
 }
 
 /**
- * v2.5.6 毛玻璃胶囊卡（机主令「不要收缩风格，毛玻璃胶囊，怎么美观怎么来」）：
- * 蓝调白玻璃卡（rounded-[26px] + backdrop-blur-2xl + 内高光 + 蓝调弥散影 + 顶部光泽带），
+ * v2.6 通道卡（卡片统一重绘：纯白底 + rounded-[24px] + 1px 极细描边 + 柔影，
+ * 主色 #4A9EF5——图标芯片渐变/「配置」胶囊/测试发送键同色）：
  * 内容常驻直出（不再折叠）：标题行 = 渐变图标芯片 + 名称/一行副提示 + 可选「配置」胶囊按钮
  * + 状态徽标（v2.5.7：err 态可点——弹窗看异常详情，机主令「不需要显示在下面」）。
  */
@@ -806,12 +822,11 @@ function GlassChannelCard({
   return (
     <section
       data-testid={testid}
-      className="relative overflow-hidden rounded-[26px] bg-white/[0.62] p-3.5 ring-1 ring-white/60 shadow-[0_2px_10px_rgba(30,111,255,0.05),0_14px_40px_rgba(30,111,255,0.10),inset_0_1px_0_rgba(255,255,255,0.65)] backdrop-blur-2xl"
+      className="relative overflow-hidden rounded-[24px] bg-white p-3.5 shadow-[0_2px_8px_rgba(24,24,27,0.03),0_14px_44px_rgba(24,24,27,0.06)] ring-1 ring-black/[0.04]"
     >
-      <div className="pointer-events-none absolute inset-x-8 top-0 h-14 rounded-b-[36px] bg-gradient-to-b from-white/50 to-transparent" aria-hidden="true" />
       <div className="relative flex flex-col gap-2.5">
         <div className="flex items-center gap-2.5">
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[14px] bg-gradient-to-br from-[#5EA2FF] to-[#1B6DEF] text-white shadow-[0_5px_14px_rgba(27,109,239,0.30),inset_0_1px_0_rgba(255,255,255,0.35)]">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[14px] bg-gradient-to-br from-[#6FB2F8] to-[#4A9EF5] text-white shadow-[0_5px_14px_rgba(74,158,245,0.30)]">
             {icon}
           </span>
           <div className="min-w-0 flex-1">
@@ -824,7 +839,7 @@ function GlassChannelCard({
               onClick={onConfigure}
               disabled={configureDisabled}
               aria-label={`配置${title}凭证`}
-              className="flex h-8 shrink-0 items-center gap-1 rounded-full bg-[#1B6DEF]/[0.08] px-3 text-[12px] font-medium text-[#1B6DEF] ring-1 ring-[#1B6DEF]/15 transition-all active:scale-[0.96] active:bg-[#1B6DEF]/[0.13] disabled:opacity-40"
+              className="flex h-8 shrink-0 items-center gap-1 rounded-full bg-[#4A9EF5]/[0.08] px-3 text-[12px] font-medium text-[#4A9EF5] ring-1 ring-[#4A9EF5]/15 transition-all active:scale-[0.96] active:bg-[#4A9EF5]/[0.13] disabled:opacity-40"
             >
               <Settings2 className="h-3.5 w-3.5" aria-hidden="true" />
               配置
@@ -885,7 +900,7 @@ function ChannelActions({
             onChange={(e) => onTestText((prev) => ({ ...prev, [kind]: e.target.value }))}
             onKeyDown={(e) => { if (e.key === 'Enter') void sendTest(); }}
             placeholder={`用${IM_CHANNELS[kind].label}通道发一句测试…`}
-            className="h-10 rounded-full text-[13px] border-[#2E7CF6]/15 bg-white shadow-[inset_0_1px_0_rgba(255,255,255,0.7)] backdrop-blur-2xl"
+            className="h-10 rounded-full text-[13px] border-[#4A9EF5]/15 bg-white shadow-[inset_0_1px_0_rgba(255,255,255,0.7)] backdrop-blur-2xl"
             data-testid={`im-${kind}-test-input`}
           />
           <button
@@ -893,7 +908,7 @@ function ChannelActions({
             disabled={!draft.trim() || sending}
             onClick={() => void sendTest()}
             aria-label="发送测试消息"
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#1B6DEF] text-white shadow-[0_5px_14px_rgba(27,109,239,0.25)] transition-all active:scale-[0.95] active:bg-[#1560D6] disabled:opacity-40"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#4A9EF5] text-white shadow-[0_5px_14px_rgba(74,158,245,0.25)] transition-all active:scale-[0.95] active:bg-[#3B8BE8] disabled:opacity-40"
           >
             {sending ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <ArrowUp className="h-[18px] w-[18px]" strokeWidth={2.4} aria-hidden="true" />}
           </button>

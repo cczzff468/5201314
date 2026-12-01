@@ -88,6 +88,11 @@ import { pushStatusBarTone, popStatusBarTone } from '@/lib/ios/status-bar-tone';
 import { assistantGreeting } from '@/lib/ios/assistant-persona';
 import { matchOpenAppIntent, openAppPage } from '@/lib/ios/agent-app-nav';
 import { matchWeatherIntent, runWeatherReport } from '@/lib/ios/agent-weather';
+// v2.6 ClawBot 页避让：ClawBot 页挂载期间抑制悬浮球显示（pub/sub，见模块注释）
+import {
+  isAgentBallSuppressed,
+  subscribeAgentBallSuppressed,
+} from '@/lib/ios/agent-ball-suppress';
 
 // Agent 运行状态探针：web-agent 引擎体量大，不能静态打进本组件包体——
 // 借道 agent-ui（PhoneShell 本就 dynamic 引它）订阅运行态，只回传一个轻量布尔
@@ -97,11 +102,12 @@ const AgentRunningProbe = dynamic(() => import('@/components/apps/agent-ui').the
 
 // ---------------- 常量 ----------------
 
-const BALL_SIZE = 44;
+const BALL_SIZE = 38;
 /** 吸边后距屏幕左右边缘的间距 */
 const BALL_EDGE = 6;
-/** 球默认锚位（bottom 偏移，与 className 同步） */
-const BALL_BOTTOM = 140;
+/** 球默认锚位（bottom 偏移，与 className 同步）——v2.6 下移：避开内容常驻区
+ *  （safe-area 之上约 110px；同步悬浮球缩小 ~15%：44 → 38） */
+const BALL_BOTTOM = 110;
 /** 位置记忆键 */
 const POS_KEY = 'agent-voice-ball-pos-v1';
 /** 点按判定位移阈值（px） */
@@ -216,7 +222,12 @@ export default function AgentVoiceBall() {
   const ballLayerOn = cfg.ball && (native ? autoOn : true);
   const layerOn = ballLayerOn;
   // 瞬时隐藏（保持挂载：唤醒循环/探针不停，只是看不见）；会话打开时层保持可见（渲染处用 layerVisible）
-  const visible = ballLayerOn && !locked && !screenOff && !switcherOpen && !agentRunning && !callActive && !incomingCall;
+  // v2.6 ClawBot 页避让：ClawBot 页挂载期间整球隐藏（步骤二二维码卡不被遮挡）；
+  // 离开页面（setAgentBallSuppressed(false)）即恢复
+  const [ballSuppressed, setBallSuppressed] = useState(isAgentBallSuppressed);
+  useEffect(() => subscribeAgentBallSuppressed(setBallSuppressed), []);
+  const visible =
+    ballLayerOn && !ballSuppressed && !locked && !screenOff && !switcherOpen && !agentRunning && !callActive && !incomingCall;
 
   // ---- 会话状态 ----
   const [sessionOpen, setSessionOpen] = useState(false);
@@ -909,6 +920,28 @@ export default function AgentVoiceBall() {
     persistPos(next);
   };
 
+  // v2.6 记忆位置夹回视口：挂载/窗口（预览壳）尺寸变化时把记忆的拖拽位置 clamp 进
+  // 当前可视区——换窗口/换设备后球绝不半出屏（机主截图：球剪在右缘）；onDragEnd 吸边语义不变
+  useEffect(() => {
+    const clampIntoView = () => {
+      setPos((prev) => {
+        if (!prev) return prev;
+        const lr = layerRef.current?.getBoundingClientRect();
+        if (!lr || lr.width < BALL_SIZE || lr.height < BALL_SIZE) return prev;
+        const yRange = Math.max(0, lr.height - BALL_BOTTOM - BALL_SIZE - BALL_EDGE);
+        const next = {
+          x: clamp(prev.x, -(lr.width - BALL_SIZE - BALL_EDGE), BALL_EDGE),
+          y: clamp(prev.y, -yRange, yRange),
+        };
+        if (next.x === prev.x && next.y === prev.y) return prev;
+        return next;
+      });
+    };
+    clampIntoView();
+    window.addEventListener('resize', clampIntoView);
+    return () => window.removeEventListener('resize', clampIntoView);
+  }, []);
+
   // ---- 动作 ----
   const openFromBall = useCallback(() => {
     clearFollowup(); // 手动开会话：不处于追问模式
@@ -1211,8 +1244,8 @@ export default function AgentVoiceBall() {
         onDragEnd={(_e, info) => onDragEnd(info)}
         animate={pos ? { x: pos.x, y: pos.y } : undefined}
         transition={{ duration: 0.16 }}
-        style={{ visibility: ballLayerOn && !sessionOpen ? 'visible' : 'hidden' }}
-        className="pointer-events-auto absolute bottom-[140px] right-0 flex h-[44px] w-[44px] touch-none select-none items-center justify-center rounded-full"
+        style={{ visibility: ballLayerOn && !sessionOpen && !ballSuppressed ? 'visible' : 'hidden' }}
+        className="pointer-events-auto absolute bottom-[110px] right-0 flex h-[38px] w-[38px] touch-none select-none items-center justify-center rounded-full"
         data-testid="agent-voice-ball"
       >
         {/* 球体：白色磨砂玻璃——白底微透 + 大半径 backdrop-blur，内壁一线高光（无任何描边/光环） */}
@@ -1221,7 +1254,7 @@ export default function AgentVoiceBall() {
           className="absolute inset-0 rounded-full bg-white/85 backdrop-blur-2xl"
           style={{ boxShadow: '0 4px 14px rgba(0,0,0,0.22), inset 0 1px 0 rgba(255,255,255,0.95)' }}
         />
-        <Mic className="relative h-[17px] w-[17px] text-black/75" strokeWidth={1.8} />
+        <Mic className="relative h-[15px] w-[15px] text-black/75" strokeWidth={1.8} />
       </motion.button>
     </div>
   );

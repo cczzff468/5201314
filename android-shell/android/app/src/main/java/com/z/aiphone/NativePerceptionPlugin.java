@@ -4337,10 +4337,27 @@ public class NativePerceptionPlugin extends Plugin {
         }
         String t = (title == null || title.isEmpty()) ? "提醒" : title;
         String b = body == null ? "" : body;
+        // v2.5.12 对话通知 roleKey：target JSON 里的 contactId/groupId（真机会话稳定键；
+        // message-notifications 逐条通知的 target 都是 {app, contactId?/groupId?}）——
+        // 没有稳定键的通用提醒（agent 完成/来电等）不套对话口径，保留原 BigTextStyle 路径。
+        String roleKey = null;
+        if (target != null && !target.trim().isEmpty()) {
+            try {
+                JSONObject tj = new JSONObject(target);
+                String cid = tj.optString("contactId", "");
+                String gid = tj.optString("groupId", "");
+                String app = tj.optString("app", "");
+                if (cid != null && !cid.isEmpty()) roleKey = "cove-" + app + "-" + cid;
+                else if (gid != null && !gid.isEmpty()) roleKey = "cove-" + app + "-g-" + gid;
+            } catch (Throwable ignored) {
+            }
+        }
         android.graphics.Bitmap largeBmp = NotifyAvatars.largeIconWithFallback(ctx, avatar, t);
+        // v2.5.12 对话通知（API 30+）：roleKey + 头像 src + contentIntent →
+        // Person+MessagingStyle+longLived Shortcut（按人分组/锁屏头像；API<30 自动回落）
         android.app.Notification n = NotifyAvatars.buildMessageNotification(
                 ctx, channel, R.drawable.ic_stat_cove, null, largeBmp,
-                t, b, contentPi, headsUp);
+                t, b, contentPi, headsUp, roleKey, avatar, contentIntent);
         if (tag != null && !tag.isEmpty()) {
             nm.notify(tag, id, n);
         } else {

@@ -459,7 +459,7 @@ public final class BgNotifyPoller {
                     anyNew = true;
                     anyPosted = true;
                     if (canPost && text != null && !text.isEmpty()) {
-                        jobs.add(new NotificationJob("bgm-" + id, title, text, avatar, target));
+                        jobs.add(new NotificationJob("bgm-" + id, key, title, text, avatar, target));
                         postedMsgIds.add(id); // v2.4.32：真实入队的消息 id 透传网页防双弹
                     }
                 }
@@ -507,6 +507,9 @@ public final class BgNotifyPoller {
     private static final class NotificationJob {
         /** 通知 tag（bgm-<消息id>：每条消息唯一，通知栏逐条独立堆叠绝不覆盖） */
         final String tag;
+        /** v2.5.12 角色稳定键（pollNative 会话键，如 wx:xxx/qq:xxx/sms:c:xxx）：
+         *  API 30+ 对话通知 Person/Shortcut 的 setKey/setId——通知按人分组+锁屏头像 */
+        final String roleKey;
         /** 通知标题（会话角色名） */
         final String title;
         /** 本条消息文本（单条；超长省略号折叠，BigTextStyle 展开全文） */
@@ -517,8 +520,9 @@ public final class BgNotifyPoller {
         final String avatar;
         final String target;
 
-        NotificationJob(String tag, String title, String text, String avatar, String target) {
+        NotificationJob(String tag, String roleKey, String title, String text, String avatar, String target) {
             this.tag = tag;
+            this.roleKey = roleKey;
             this.title = title;
             this.text = text;
             this.avatar = avatar;
@@ -654,9 +658,11 @@ public final class BgNotifyPoller {
             }
         }
         android.graphics.Bitmap large = NotifyAvatars.largeIconWithFallback(ctx, job.avatar, title);
+        // v2.5.12 对话通知（API 30+）：roleKey（会话键）+ 头像 src + contentIntent →
+        // Person+MessagingStyle+longLived Shortcut（按人分组/锁屏头像；API<30 自动回落）
         Notification n = NotifyAvatars.buildMessageNotification(
                 ctx, channel, R.drawable.ic_stat_cove, null, large,
-                title, text, contentPi, true);
+                title, text, contentPi, true, job.roleKey, job.avatar, contentIntent);
         nm.notify(job.tag, id, n);
     }
 

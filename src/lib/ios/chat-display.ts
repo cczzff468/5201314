@@ -303,10 +303,10 @@ export function fmtMsgTime(ts: number, template: string): string {
   return out.join('');
 }
 
-/** 配置摘要（聊天设置页折叠标题右侧的一行小字）：默认 / 圆形头像 / 时间 …
- *  v2.5.11 机主令：已读回执整体下线，摘要不再包含已读 */
+/** 配置摘要（聊天设置页折叠标题右侧的一行小字）：默认 / 圆形头像 / 已读 · 时间 … */
 export function chatDisplaySummary(cfg: ChatDisplayConfig): string {
   const parts: string[] = [];
+  if (cfg.readEnabled) parts.push(cfg.readLabel || '已读');
   if (cfg.timeEnabled) parts.push('时间');
   if (parts.length === 0) parts.push(cfg.avatarShape === 'circle' ? '圆形头像' : '默认');
   return parts.join(' · ');
