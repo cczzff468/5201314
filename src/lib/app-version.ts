@@ -11,7 +11,7 @@
  */
 
 /** 当前最新版本（纯网页热更时与 APK versionName 可短暂不同步，下次重打 APK 对齐） */
-export const APP_VERSION = '2.5.13';
+export const APP_VERSION = '2.7.0';
 /** 版本号数字（与 android-shell versionCode 保持一致；覆盖安装要求只增不减；纯网页热更不动） */
 export const APP_VERSION_CODE = 101;
 
@@ -24,6 +24,17 @@ export interface AppReleaseNote {
 
 /** 版本历史（新→旧；设置 › APP 更新 页渲染，最新一条即当前版本） */
 export const APP_RELEASE_NOTES: AppReleaseNote[] = [
+  {
+    version: '2.7.0',
+    date: '2026-12-01',
+    items: [
+      '【网页热更·免重装·机主令「接 MCP」】MCP 应用中心上线：设置主页新增「MCP 应用」入口（云端 ClawBot 下方），19 项外部真实服务一页全管——知识图谱 Memory、高德地图、联网搜索 Exa/Tavily、瑞幸咖啡、美团跑腿（官方开源 Skill）、麦当劳、滴滴、小红书、哔哩哔哩、微信读书、AIHOT、12306、途牛、飞常准、滴答清单、百度网盘、百度/腾讯地图、Playwright（后台）。每项一个开关：关闭 AI 完全不可用，打开 AI 当真工具用；端点/API Key 在配置里填，Key 密文存本机，连接一键可测',
+      '【网页热更·免重装】外卖互斥逻辑（机主令）：打开任一外卖类 MCP（瑞幸/美团跑腿/麦当劳/滴滴）后，AI 自动停用站内「美团」「淘宝」App（打开会被拒绝并引导改用 MCP 工具）——点外卖/买咖啡/跑腿/叫车一律走真实 MCP；全部关闭后自动恢复用站内美团和淘宝，就是这个逻辑',
+      '【网页热更·免重装】MCP App 跳转卡片：AI 调外卖/地图/小红书/B站/订票等 MCP 成功后，自动往聊天里发对应 App 的跳转卡片（品牌色图标+标题+摘要+「打开XX›」）——点卡片深链直达 App（手机上优先拉起 App，拉不起开网页），AI 发的详细界面，机主不用自己找',
+      '【网页热更·免重装】知识图谱 Memory（P0）：内置本地实现（官方 @modelcontextprotocol/server-memory 同款实体-关系-观察模型），AI 聊天中主动把人/喜好/事件记进图谱、需要时检索关系网，与星空记忆库互补；数据全在本机，无需端点无需 Key，开箱即用',
+      '【网页热更·免重装】联网搜索（Exa/Tavily，机主令「AI 认知时间不对」根治）：开启并填 Key 后 AI 遇到实时/拿不准的信息会真实搜索再答，不再凭过时认知编造',
+    ],
+  },
   {
     version: '2.5.13',
     date: '2026-12-01',

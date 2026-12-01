@@ -21,7 +21,7 @@ import { mainOwnerContact } from '@/lib/ios/contacts-store';
 
 // ---------------- 常量与类型 ----------------
 
-export type Page = 'root' | 'account' | 'profile' | 'theme' | 'notification' | 'wallpaper' | 'font' | 'api' | 'vision' | 'imggen' | 'voice' | 'about' | 'lock' | 'prompts' | 'autonomy' | 'voiceagent' | 'appupdate' | 'pwa' | 'cloud' | 'userdoc';
+export type Page = 'root' | 'account' | 'profile' | 'theme' | 'notification' | 'wallpaper' | 'font' | 'api' | 'vision' | 'imggen' | 'voice' | 'about' | 'lock' | 'prompts' | 'autonomy' | 'voiceagent' | 'appupdate' | 'pwa' | 'cloud' | 'userdoc' | 'mcpapps';
 
 export const IOS_RED = '#FF453A';
 

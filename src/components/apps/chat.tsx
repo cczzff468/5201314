@@ -150,6 +150,8 @@ import { buildSystemPerceptionBlock, prewarmSystemPerception } from '@/lib/ios/s
 import { readUserSentLink } from '@/lib/ios/web-tools';
 import { extractFirstUrl } from '@/lib/ios/web-link-msg';
 import { WebLinkBubble } from './web-link-bubble';
+// v2.7.0 MCP App 跳转卡片（AI 调外卖/地图/小红书/B站等 MCP 成功后自动发出）
+import { McpCardBubble } from './mcp-card-bubble';
 import { ToolStatusBubble } from './tool-status-bubble';
 import { kvDel, kvGet, kvSet, kvSetDebounced } from '@/lib/ios/idb-kv';
 import { getMemSettings, memAfterAiTurn, memChatRecallBlock, memConvoFromRaw, memPurgeMessageSources, memRecallBlock, memSummarizeCallNow, profileRecallBlock, setMemScopeForApp } from '@/lib/memory';
@@ -222,8 +224,10 @@ interface ChatMsg {
    *  forumshare = X 论坛帖子分享卡——粘贴帖子链接发送时自动跟在链接文字后；
    *  sticker = 表情包消息（AI 直接输出 [表情包:ID] 标记发真表情，stk 携带图片与意思）；
    *  tool_status = 工具调用状态气泡（毛玻璃椭圆胶囊，居中显示，不进 AI 上下文/记忆/转发）；
-   *  weblink = 网页分享卡片（第二十九轮：AI 的 sendWebLink 工具发出，点卡片在 AI 分屏浏览器打开）） */
-  kind?: 'text' | 'voice' | 'image' | 'textcard' | 'forumshare' | 'tool_status' | 'sticker' | 'weblink';
+   *  weblink = 网页分享卡片（第二十九轮：AI 的 sendWebLink 工具发出，点卡片在 AI 分屏浏览器打开）；
+   *  mcpcard = MCP App 跳转卡片（v2.7.0：AI 调外卖/地图/小红书/B站等 MCP 成功后自动发出，
+   *  点卡片深链直达对应 App）） */
+  kind?: 'text' | 'voice' | 'image' | 'textcard' | 'forumshare' | 'tool_status' | 'sticker' | 'weblink' | 'mcpcard';
   /** 表情包消息数据（kind==='sticker' 时有效；stk.url 图片地址、stk.meaning 意思、
    *  stk.sid 表情包唯一 ID——AI 上下文回写 [表情包:ID] 示范格式，与微信/QQ 同口径） */
   stk?: { url: string; meaning: string; sid: string };
@@ -238,6 +242,10 @@ interface ChatMsg {
    *  发出（tool-executor 经 pushWebLinkBubble 落库）；点卡片唤起 AI 分屏浏览器打开网页；
    *  AI 历史/记忆读「[网页] 标题+链接+摘要」序列化 */
   weblink?: { url: string; title: string; desc?: string; favicon?: string };
+  /** MCP App 跳转卡片数据（kind==='mcpcard' 时有效，v2.7.0）：AI 调用外卖/地图/小红书/
+   *  B站等 MCP 成功后由 execMcpTool 经 pushMcpCard 落库；点卡片深链直达对应 App
+   *  （原生壳优先 scheme，网页环境开 https 链接）；AI 历史读「[XX·MCP卡片] 标题」序列化 */
+  mcpcard?: { appId: string; appName: string; title: string; desc: string; badge?: string; kind: 'delivery' | 'map' | 'content' | 'travel' | 'info'; link: string; scheme?: string; tone: string };
   /** 语音消息数据（kind==='voice' 时有效；音频 dataURL 持久化在聊天记录里） */
   voice?: VoiceMsgData;
   /** 图片消息数据（kind==='image' 时有效；自动生图投递，src 为压缩 dataURL；
@@ -2117,7 +2125,7 @@ function ChatView({
           m.kind !== 'tool_status' &&
           // v1.3 Shizuku：手机操作结果行（sys.op）进历史——AI 必须看到自己上一轮动手的结果
           //（成功才说成功、失败如实报；否则会以为没动手而重复操作）
-          (m.content || m.sys?.op || m.kind === 'voice' || (m.kind === 'image' && m.img) || (m.kind === 'textcard' && m.card) || (m.kind === 'forumshare' && m.forumshare) || (m.kind === 'sticker' && m.stk) || (m.kind === 'weblink' && m.weblink))
+          (m.content || m.sys?.op || m.kind === 'voice' || (m.kind === 'image' && m.img) || (m.kind === 'textcard' && m.card) || (m.kind === 'forumshare' && m.forumshare) || (m.kind === 'sticker' && m.stk) || (m.kind === 'weblink' && m.weblink) || (m.kind === 'mcpcard' && m.mcpcard))
       )
       .sort((a, b) => a.time - b.time)
       .slice(-historyLimitFor(ctxMode))
@@ -2151,6 +2159,9 @@ function ChatView({
                   : m.kind === 'weblink' && m.weblink
                   ? // 第二十九轮：网页分享卡序列化（AI 能看懂卡片内容并自然地聊）
                     `[网页]（标题：${m.weblink.title}，链接：${m.weblink.url}${m.weblink.desc ? `，摘要：${m.weblink.desc.slice(0, 150)}` : ''}）`
+                  : m.kind === 'mcpcard' && m.mcpcard
+                  ? // v2.7.0：MCP App 跳转卡片序列化（AI 知道自己刚发过卡片、机主能点直达 App，不再重发链接）
+                    `[${m.mcpcard.appName}·MCP卡片]（已发送给机主：${m.mcpcard.title}${m.mcpcard.desc ? `，内容：${m.mcpcard.desc.slice(0, 120)}` : ''}，机主点卡片可直达${m.mcpcard.appName} App——无需再发链接）`
                   : m.sys?.op
                     ? // v1.3 Shizuku：操作结果行回给 AI（下一轮它知道自己刚才干了什么、成没成）。
                       // 圆括号+显式“勿复述”指引：防 AI 把反馈原文抄给机主（曾出现复述「手机操作成功：已拉起…」）
@@ -4384,6 +4395,51 @@ function ChatView({
                   <div className={`flex max-w-[75%] flex-col ${mine ? 'items-end' : 'items-start'}`}>
                     <div {...bubblePress}>
                       <WebLinkBubble data={m.weblink} side={mine ? 'right' : 'left'} />
+                    </div>
+                    {/* iMessage：已送达挂在最后一条己方消息下沿（与文本/语音/图片气泡同规则） */}
+                    {mine && i === lastUserIdx && (
+                      <p className="mt-1 self-stretch pl-1 text-left text-[11px] leading-none text-muted-foreground">已送达</p>
+                    )}
+                  </div>
+                  {!mine && blockedIconOf(m)}
+                  {selectMode && mine && (
+                    <span
+                      aria-hidden="true"
+                      data-testid={`sms-select-${m.id}`}
+                      className={`ml-2 grid h-[20px] w-[20px] shrink-0 self-center place-items-center rounded-full border ${
+                        selectedIds.includes(m.id) ? 'border-[#007AFF] bg-[#007AFF] text-white' : 'border-black/25 dark:border-white/35'
+                      }`}
+                    >
+                      {selectedIds.includes(m.id) && <CircleCheck className="h-[14px] w-[14px]" strokeWidth={2.2} />}
+                    </span>
+                  )}
+                </motion.div>
+              ) : m.kind === 'mcpcard' && m.mcpcard ? (
+                /* v2.7.0 MCP App 跳转卡片（AI 调外卖/地图/小红书/B站等 MCP 成功后自动发出）：
+                   应用品牌色图标芯片+标题+摘要+「打开XX›」CTA，点卡片深链直达对应 App
+                   （原生壳优先 scheme，网页开 https 链接）；AI 历史读 [XX·MCP卡片] 序列化；
+                   多选/拉黑图标与其它卡片消息一致 */
+                <motion.div
+                  initial={{ opacity: 0, y: 10, scale: 0.97 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  transition={{ type: 'spring', stiffness: 500, damping: 36 }}
+                  className={`flex ${mine ? 'justify-end' : 'justify-start'} ${grouped ? 'mt-[4px]' : 'mt-2.5'}`}
+                >
+                  {selectMode && !mine && (
+                    <span
+                      aria-hidden="true"
+                      data-testid={`sms-select-${m.id}`}
+                      className={`mr-2 grid h-[20px] w-[20px] shrink-0 self-center place-items-center rounded-full border ${
+                        selectedIds.includes(m.id) ? 'border-[#007AFF] bg-[#007AFF] text-white' : 'border-black/25 dark:border-white/35'
+                      }`}
+                    >
+                      {selectedIds.includes(m.id) && <CircleCheck className="h-[14px] w-[14px]" strokeWidth={2.2} />}
+                    </span>
+                  )}
+                  {mine && (m.replyFail ? failBadgeOf(m) : blockedIconOf(m))}
+                  <div className={`flex max-w-[75%] flex-col ${mine ? 'items-end' : 'items-start'}`}>
+                    <div {...bubblePress}>
+                      <McpCardBubble data={m.mcpcard} side={mine ? 'right' : 'left'} />
                     </div>
                     {/* iMessage：已送达挂在最后一条己方消息下沿（与文本/语音/图片气泡同规则） */}
                     {mine && i === lastUserIdx && (

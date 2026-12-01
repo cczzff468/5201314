@@ -35,6 +35,15 @@ import type { AwSnapshot } from './activitywatch';
 import { pushToolStatusBubble, updateLastToolStatus } from './tool-status-bubble';
 import { extractJsonToolCalls, stripJsonToolCalls } from './json-tool-calls';
 import { mcpAndroidToolCall } from './mcp-bridge';
+// v2.7.0 MCP 应用中心（机主令「接 MCP」）：外部真实服务工具注入 + 外卖互斥 + 卡片
+import {
+  buildMcpTools,
+  execMcpTool,
+  mcpDeliveryBlocksInsiteApps,
+  mcpSystemDirective,
+  mcpToolActionText,
+  MCP_INSITE_BLOCKED_APPS,
+} from './mcp-apps';
 // v2.5.0 MCP 通道（真微信 weixin-mcp / 真QQ qqbot-mcp；v2.5.8 删企微）——AI 主动发消息/查通道
 import { imChannelSend, fetchAllImChannels, IM_CHANNELS, type ImChannelKind } from './im-channels';
 import {
@@ -213,7 +222,12 @@ export async function toolActionText(toolName: string, args: Record<string, unkn
     sendWebLink: target ? `分享「${target.slice(0, 16)}」链接` : '发网页卡片',
     highlightWebText: '点亮网页里的那句话',
   };
-  return map[toolName] || toolName;
+  const mapped = map[toolName];
+  if (mapped) return mapped;
+  // v2.7.0 MCP 工具文案：mcp_* 前缀交注册表生成（如「在高德上找真实的店「火锅」」）
+  const mcpText = mcpToolActionText(toolName, args);
+  if (mcpText) return mcpText;
+  return toolName;
 }
 
 /**
@@ -975,7 +989,10 @@ export function buildPhoneTools(): PhoneToolDef[] {
   // + v2.4.3 媒体/日历 3 件（真机模式另有网页孪生 4 件不注册）= 65，
   // 上限已同步提到 72（api/chat/route.ts sanitizeTools）
   // + 系统备忘录 2 件（createMemo/readMemos，机主令）= 67 → 上限同步 76
-  return tools.slice(0, 76);
+  // v2.7.0 MCP 应用中心：启用项的 mcp_* 工具追加（最多 19 项 MCP × 每项最多 3 工具）——
+  // 全关时 buildMcpTools 返回空数组，行为与从前完全一致（零回归）
+  const mcpTools = buildMcpTools();
+  return [...tools.slice(0, 76), ...mcpTools].slice(0, 76 + mcpTools.length);
 }
 
 // ---------------- 工具执行器（全部走 web-tools 内部路由函数） ----------------
@@ -1202,6 +1219,11 @@ export async function execWebTool(name: string, args: Record<string, unknown>): 
   // v2.2 需求二.1：当前工具会话上下文（contactId/app）——freezeApp/freezeRealApp
   // 冻结记录带上联系人身份，锁定全屏界面据此动态加载头像 + 【去哄哄 TA】精准跳聊天
   const ctx = getToolSessionContext();
+  // v2.7.0 MCP 工具分发：mcp_* 前缀交 MCP 应用中心执行（外部真实服务/本地知识图谱；
+  // 成功后自动发 App 跳转卡片）。未开启/未知工具返回失败文本给模型自查。
+  if (name.startsWith('mcp_')) {
+    return execMcpTool(name, args, ctx.sessionKey);
+  }
   const cap = TOOL_CAPS[name];
   if (!cap) return `【失败】未知工具「${name}」`;
   // 真机工具：需「AI 动手范围 = 真机」+ 原生环境就绪（requireDevice 前置；FC 分发到 device-ops 原生通道）
@@ -1662,6 +1684,18 @@ export async function execWebTool(name: string, args: Record<string, unknown>): 
     case 'queryWeather':
       return labText(await toolQueryWeather(S(args.city)));
     case 'openScreen':
+      // v2.7.0 外卖互斥（机主令「打开外卖mcp后AI就不能用网站里的美团和淘宝APP了」）：
+      // 外卖类 MCP 任一开启时，站内美团/淘宝对 AI 停用——点外卖/逛淘宝一律走 MCP 工具；
+      // 全部关闭后恢复站内应用（拦截仅在 AI 工具路径，机主自己点图标不受影响）
+      if (mcpDeliveryBlocksInsiteApps()) {
+        const app = S(args.app).toLowerCase();
+        const blocked =
+          MCP_INSITE_BLOCKED_APPS.has(app) ||
+          [...MCP_INSITE_BLOCKED_APPS].some((id) => app.includes(id));
+        if (blocked) {
+          return '【失败】外卖/下单类 MCP 已开启，站内美团/淘宝已对 AI 停用（互斥）。请改用对应的 MCP 外卖工具（如 mcp_luckin_order 瑞幸下单 / mcp_paotui_errand 美团跑腿 / mcd 麦当劳 / mcp_didi_ride 滴滴叫车）；若对应工具不可用（未配端点/Key），如实告诉机主到 设置 › MCP 应用 配置。';
+        }
+      }
       return labText(await toolOpenScreen(S(args.app)));
     case 'freezeApp':
       return labText(
@@ -2389,6 +2423,8 @@ function wrapSystemWithSoul(sysRaw: string, chatNativeMixed = false): string {
     stripped.trim(),
     '',
     ...buildAutonomyDirective(),
+    // v2.7.0 MCP 应用中心：已开启的外部真实服务工具说明 + 外卖互斥铁律（无启用项时零注入）
+    ...(mcpSystemDirective().length > 0 ? ['', ...mcpSystemDirective()] : []),
     ...(chatNativeMixed ? [...CHAT_NATIVE_MIXED_REMINDER, ''] : []),
     '',
     TOOL_RESULT_HONESTY_RULES,
