@@ -330,24 +330,15 @@ export function WeixinConnectPage({
             </p>
           ) : null}
 
-          {/* ===== Hero 卡（连接状态主视觉）：72px 头像 + 呼吸绿光环 + 在线徽标 + 陪伴时长人话；
-              Bot ID/连接时间等技术细节降级为小字灰色放头像下方 ===== */}
+          {/* ===== Hero 卡（连接状态主视觉）：72px 头像 + 在线徽标 + 陪伴时长人话；
+              Bot ID/连接时间等技术细节降级为小字灰色放头像下方 =====
+              v2.5.16 机主令「把头像后面的呼吸绿光环删除，还有后面的背景图删除」：
+              底部向上淡绿渐变背景 + 头像外圈呼吸绿光环均已整段删除——头像裸排
+              （与 QQ 接入页 Hero 同款）；状态行的「已接入 · 微信在线」呼吸绿点保留 */}
           <div className={CARD_CLS}>
             {lastAutoSync?.channel === 'wx' && !lastAutoSync.ok ? <SyncFailLine msg={lastAutoSync.msg} scope="sync-wx" /> : null}
-            <div className="relative flex flex-col items-center overflow-hidden px-5 pb-5 pt-6">
-              {/* 在线 = 生命力：底部向上渐变一抹淡绿 */}
-              <span
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-x-0 bottom-0 h-[110px] bg-gradient-to-t from-[#34C77B]/[0.10] to-transparent dark:from-[#34C77B]/[0.07]"
-              />
-              {/* 头像外圈细光环（呼吸动画） */}
-              <span className="relative">
-                <span
-                  aria-hidden="true"
-                  className="wx-online-breath pointer-events-none absolute -inset-[7px] rounded-full bg-[#34C77B]/25 ring-1 ring-[#34C77B]/40"
-                />
-                <WxAvatar src={boundAvatar} alt={boundName} size={72} />
-              </span>
+            <div className="relative flex flex-col items-center px-5 pb-5 pt-6">
+              <WxAvatar src={boundAvatar} alt={boundName} size={72} />
               <p className="mt-3 text-[19px] font-semibold leading-tight">{boundName || '未知角色'}</p>
               {/* 已接入 · 微信在线（绿点呼吸） */}
               <p className="mt-1.5 flex items-center gap-[7px] text-[13px] font-medium text-[#1FA860] dark:text-[#3FD68C]">

@@ -796,13 +796,17 @@ export function bubbleVisual(
   // 微信改回 'native' 顶部小三角随色（与古早微信自定义色同款造型——小三角随色外凸可见，
   // 宿主 native 渲染分支 top-[11px]/±[3px] 与古早分支 top-[10px]/±[4px]（1px 描边补偿后）
   // 露出量完全一致）；QQ/信息保持 'im' 底部弯钩随色（QQ 宿主每条气泡都渲染，v2.5.15）。
+  // v2.5.16 机主令「微信默认自定义颜色气泡太圆了，要让和默认颜色那样的，只是颜色不一样」：
+  // 微信默认+自定义色圆角 16px → 5px——与微信原生默认气泡（rounded-[5px]）完全同形，
+  // 仅换底色/文字色（私聊/群聊宿主的默认分支同为 rounded-[5px]，装扮行内圆角不再盖形）；
+  // QQ 保持 16px（v2.5.10 装扮规格）、信息 App 保持 16px（iMessage 风格圆润口径）。
   return {
     override: true,
     className: '',
     style: {
       backgroundColor: color,
       color: yiqTextOn(color as string),
-      borderRadius: '16px',
+      borderRadius: app === 'wx' ? '5px' : '16px',
     },
     tail: app === 'wx' ? 'native' : 'im',
     tailColor: color as string,

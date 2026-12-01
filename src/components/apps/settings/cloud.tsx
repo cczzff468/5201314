@@ -25,7 +25,6 @@ import {
   Bot,
   CheckCircle2,
   ChevronDown,
-  ChevronRight,
   ClipboardList,
   Eye,
   EyeOff,
@@ -100,12 +99,8 @@ import {
 
 // v2.6 悬浮球避让：ClawBot 页挂载期间隐藏全局语音悬浮球（步骤二二维码卡不被遮挡）
 import { setAgentBallSuppressed } from '@/lib/ios/agent-ball-suppress';
-
-// v2.5.14 微信顶部卡「点击直达聊天」：已接入时点卡片切到微信 App 并进入 TA 的会话
-import { useUI } from '@/lib/ios/store';
-import { useWxConnect } from '@/lib/ios/weixin-connect';
-// v2.5.15 QQ 顶部卡状态感知（已接入点卡片直达 QQ 会话）：QQ 连接 store（与微信同款口径）
-import { useQqConnect } from '@/lib/ios/qq-connect';
+// （v2.5.16 机主令「TA 正在微信/QQ 等你·点击去聊天 · 在线，这里删除」：顶部卡直达聊天
+//  整链下线，useUI/useWxConnect/useQqConnect 三个 import 随之退役）
 
 // 内置 IM 网关（v7：免费·免配置——QQ 走官方 WebSocket 长连接，微信长轮询 7×24；
 // v2.5.7 机主令「不需要开关，一直开着」：挂载即拉起 + 掉线自愈常驻）
@@ -386,24 +381,6 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
 
   const [toastMsg, showToast] = useLocalToast();
 
-  // v2.5.14 微信顶部卡（机主令「已接入时显示 TA 正在微信等你，点击直达聊天」）：
-  // 卡片文案状态感知 + 点卡片切到微信 App 并直接进入 TA 的会话（pendingChatContact 直达）
-  const switchToApp = useUI((s) => s.switchToApp);
-  const setPendingChatContact = useUI((s) => s.setPendingChatContact);
-  const wxBoundId = useWxConnect((s) => s.login?.boundContactId ?? null);
-  const goWxChat = () => {
-    if (!wxBoundId) return;
-    setPendingChatContact(wxBoundId);
-    switchToApp('wechat');
-  };
-  // v2.5.15（QQ tab 顶部卡与微信同款状态感知）：已接入时点卡片直达 QQ 里的 TA 会话
-  const qqBoundId = useQqConnect((s) => s.login?.boundContactId ?? null);
-  const goQqChat = () => {
-    if (!qqBoundId) return;
-    setPendingChatContact(qqBoundId);
-    switchToApp('qq');
-  };
-
   // v2.5.0 MCP 两通道状态（10s 轮询） ——
   const [chStatus, setChStatus] = useState<Record<ImChannelKind, ImChannelStatus | null>>({
     weixin: null,
@@ -553,17 +530,15 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
           {/* ============ 微信 tab（机主令「把微信和QQ变成两个tab吧」）：微信通道卡 ============ */}
           {tab === 'wx' && (
             <>
-              {/* v2.5.14 微信顶部卡（机主令「已接入时显示 TA 正在微信等你，点击直达聊天」）：
-                  状态感知文案——已接入 → 暖文案 + 点卡片直达微信 App 的 TA 会话；
-                  未接入才显示扫码引导文案 */}
+              {/* v2.5.16 机主令「微信 TA 正在微信等你·点击去聊天 · 在线，这里删除」：
+                  已接入时顶部卡不再显示暖文案、不再显示「在线」绿徽标、不再可点直达——
+                  只留标题与右侧徽标异常态（未接入时的扫码引导文案保持不变） */}
               <GlassChannelCard
                 testid="im-weixin-fold"
                 icon={<MessageCircle className="h-[18px] w-[18px]" strokeWidth={2.1} aria-hidden="true" />}
                 title="微信"
-                hint={channelBadge('weixin').tone === 'ok' ? 'TA 正在微信等你 💬 · 点击去聊天' : '扫码登录小号，TA 就在微信里跟你聊'}
-                hintLive={channelBadge('weixin').tone === 'ok'}
-                onCardClick={channelBadge('weixin').tone === 'ok' ? goWxChat : undefined}
-                badge={channelBadge('weixin')}
+                hint={channelBadge('weixin').tone === 'ok' ? undefined : '扫码登录小号，TA 就在微信里跟你聊'}
+                badge={channelBadge('weixin').tone === 'ok' ? undefined : channelBadge('weixin')}
                 onBadgeClick={() => {
                   const d = channelBadge('weixin');
                   if (d.errDetail) setResultDialog({ title: '微信通道异常详情', body: d.errDetail });
@@ -597,14 +572,15 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
               QQ 通道卡 + 接入QQ界面直接内嵌 ============ */}
           {tab === 'qq' && (
             <>
+              {/* v2.5.16（与微信同款机主令）：QQ 已接入时同样不再显示「TA 正在 QQ 等你」
+                  暖文案与「在线」绿徽标——只留标题/配置钮/异常态徽标；未接入时的
+                  AppID/AppSecret 引导文案保持不变 */}
               <GlassChannelCard
                 testid="im-qq-fold"
                 icon={<Bot className="h-[18px] w-[18px]" strokeWidth={2.1} aria-hidden="true" />}
                 title="QQ"
-                hint={channelBadge('qq').tone === 'ok' ? 'TA 正在 QQ 等你 · 点击去聊天' : 'q.qq.com 机器人 AppID / AppSecret（9~11 位纯数字 AppID）'}
-                hintLive={channelBadge('qq').tone === 'ok'}
-                onCardClick={channelBadge('qq').tone === 'ok' ? goQqChat : undefined}
-                badge={channelBadge('qq')}
+                hint={channelBadge('qq').tone === 'ok' ? undefined : 'q.qq.com 机器人 AppID / AppSecret（9~11 位纯数字 AppID）'}
+                badge={channelBadge('qq').tone === 'ok' ? undefined : channelBadge('qq')}
                 onBadgeClick={() => {
                   const d = channelBadge('qq');
                   if (d.errDetail) setResultDialog({ title: 'QQ 通道异常详情', body: d.errDetail });
@@ -822,10 +798,8 @@ function GlassChannelCard({
   icon,
   title,
   hint,
-  hintLive = false,
   badge,
   onBadgeClick,
-  onCardClick,
   onConfigure,
   configureDisabled = false,
   testid,
@@ -834,13 +808,9 @@ function GlassChannelCard({
   icon: ReactNode;
   title: string;
   hint?: string;
-  /** v2.5.14：hint 是否为「在线可点」的暖文案（品牌蓝上色 + 点击反馈） */
-  hintLive?: boolean;
   badge?: { tone: 'ok' | 'off' | 'err'; text: string; errDetail?: string };
   /** 徽标点击（err 态弹窗看异常详情，v2.5.7 机主令） */
   onBadgeClick?: () => void;
-  /** v2.5.14 卡片点击（已接入时点标题区直达聊天） */
-  onCardClick?: () => void;
   /** 「配置」胶囊按钮（打开凭证弹窗）；不传 = 该通道无凭证配置 */
   onConfigure?: () => void;
   configureDisabled?: boolean;
@@ -859,20 +829,10 @@ function GlassChannelCard({
           </span>
           <div className="min-w-0 flex-1">
             <span className="block truncate text-[15px] font-semibold text-zinc-900">{title}</span>
+            {/* v2.5.16：可点直达暖文案整链下线（机主令删除「TA 正在微信/QQ 等你·点击去聊天」）——
+                hint 只剩未接入引导文案的普通灰字展示 */}
             {hint ? (
-              onCardClick ? (
-                /* v2.5.14 可点直达：暖文案（品牌蓝）+ 整块可点 + 按下反馈 */
-                <button
-                  type="button"
-                  onClick={onCardClick}
-                  className="mt-0.5 -ml-1 flex max-w-full items-center gap-1 truncate rounded-full px-1 py-[2px] text-left text-[11.5px] leading-tight text-[#4A9EF5] transition-opacity active:opacity-55"
-                >
-                  <span className="truncate">{hint}</span>
-                  <ChevronRight className="h-3 w-3 shrink-0" strokeWidth={2.4} aria-hidden="true" />
-                </button>
-              ) : (
-                <span className={`mt-0.5 block truncate text-[11.5px] leading-tight ${hintLive ? 'text-[#4A9EF5]' : 'text-zinc-500'}`}>{hint}</span>
-              )
+              <span className="mt-0.5 block truncate text-[11.5px] leading-tight text-zinc-500">{hint}</span>
             ) : null}
           </div>
           {onConfigure ? (
