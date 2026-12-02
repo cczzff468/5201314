@@ -5041,6 +5041,7 @@ public class NativePerceptionPlugin extends Plugin {
                         ? "Cove-" + System.currentTimeMillis()
                         : nameRaw.trim().replaceAll("[\\\\/:*?\"<>|\\s]", "_"));
                 if (!name.toLowerCase().endsWith(ext)) name = name + ext;
+                final String shownName = name; // lambda 引用需 effectively final
                 if (Build.VERSION.SDK_INT >= 29) {
                     android.content.ContentValues cv = new android.content.ContentValues();
                     cv.put(MediaStore.Images.Media.DISPLAY_NAME, name);
@@ -5066,14 +5067,14 @@ public class NativePerceptionPlugin extends Plugin {
                     }
                 }
                 ret.put("ok", true);
-                ret.put("path", "Pictures/" + name);
+                ret.put("path", "Pictures/" + shownName);
                 fcall.resolve(ret);
                 try {
                     final Context appCtx = ctx.getApplicationContext();
                     new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
                         try {
                             android.widget.Toast.makeText(appCtx,
-                                    "已保存到相册：" + name, android.widget.Toast.LENGTH_LONG).show();
+                                    "已保存到相册：" + shownName, android.widget.Toast.LENGTH_LONG).show();
                         } catch (Throwable ignored) {
                         }
                     });
