@@ -4516,7 +4516,9 @@ function ChatView({
                 initial={{ opacity: 0, y: 10, scale: 0.97 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 transition={{ type: 'spring', stiffness: 500, damping: 36 }}
-                className={`flex items-end ${mine ? 'justify-end' : 'justify-start'} ${grouped ? 'mt-[4px]' : 'mt-2.5'}`}
+                /* v3.4（机主令「信息 APP 默认颜色气泡文字不要往上延伸」）：行容器 items-start
+                   （文字往下延伸，气泡顶=行顶锚定）——气泡下方挂内容时顶边与尾巴坐标恒定 */
+                className={`flex items-start ${mine ? 'justify-end' : 'justify-start'} ${grouped ? 'mt-[4px]' : 'mt-2.5'}`}
               >
                 {selectMode && !mine && (
                   <span
@@ -4555,87 +4557,87 @@ function ChatView({
                           ? `rounded-[16px] px-[14px] py-[10px] text-[15px] leading-[1.5] ${bvis.className}`
                           : iosTheme
                             ? /* v2.4.42 高级感气泡（机主令精确参数）：20px 圆角 + 内距 10/16 +
-                                 16px/1.4 + 字距微开；v3.3 尾巴贴底（机主令「弯钩尾巴从底部
-                                 贴底，文字向上延伸，小尾巴位置不要变」）：尾巴挂【组尾】
-                                 （含单发）气泡的【底】角——尾巴侧底角收 4px 让弧线无缝衔接，
-                                 尖端朝下指向发送方向；译文渲染在气泡内部时气泡长高长矮
-                                 尾巴零位移；后续气泡无尾巴，相邻底角收 4px 形成「群组感」，
-                                 组首顶角恢复 20px 大圆角 */
+                                 16px/1.4 + 字距微开；v3.4 锚定规则（机主令「信息 APP 默认色气泡
+                                 文字往下延伸」+尾巴坐标恒定）：尾巴回钉【顶】（组首 top:0 +
+                                 scaleY(-1) 翻转尖端朝上，v2.6.0 验收过的恒定形态）——行容器
+                                 items-start 时组首气泡顶=行顶锚定，译文在气泡内部长高长矮
+                                 尾巴零位移；后续气泡无尾巴，相邻顶角收 4px 形成「群组感」 */
                               `ios-bub-${mine ? 'mine' : 'theirs'} rounded-[20px] px-[16px] py-[10px] text-[16px] leading-[1.4] ${
-                                lastOfGroup
+                                !grouped
                                   ? mine
-                                    ? 'ios-bub-tail-mine rounded-br-[4px]'
-                                    : 'ios-bub-tail-theirs rounded-bl-[4px]'
+                                    ? 'ios-bub-tail-mine rounded-tr-[4px]'
+                                    : 'ios-bub-tail-theirs rounded-tl-[4px]'
                                   : ''
-                              }${grouped ? (mine ? ' rounded-br-[4px]' : ' rounded-bl-[4px]') : ''}${
-                                grouped && !lastOfGroup ? (mine ? ' rounded-tr-[4px]' : ' rounded-tl-[4px]') : ''
+                              }${grouped ? (mine ? ' rounded-tr-[4px]' : ' rounded-tl-[4px]') : ''}${
+                                grouped && !lastOfGroup ? (mine ? ' rounded-br-[4px]' : ' rounded-bl-[4px]') : ''
                               }`
                             : mine
-                              ? `sms-bub-mine rounded-[16px] px-[14px] py-[10px] text-[15px] leading-[1.5] bg-[#007AFF] text-white ${lastOfGroup ? 'rounded-br-[4px]' : ''}`
-                              : `sms-bub-theirs rounded-[16px] px-[14px] py-[10px] text-[15px] leading-[1.5] bg-muted text-foreground ${lastOfGroup ? 'rounded-bl-[4px]' : ''}`
+                              ? `sms-bub-mine rounded-[16px] px-[14px] py-[10px] text-[15px] leading-[1.5] bg-[#007AFF] text-white ${!grouped ? 'rounded-tr-[4px]' : ''}`
+                              : `sms-bub-theirs rounded-[16px] px-[14px] py-[10px] text-[15px] leading-[1.5] bg-muted text-foreground ${!grouped ? 'rounded-tl-[4px]' : ''}`
                       }`}
                       style={
                         bvis.override
                           ? {
                               ...bvis.style,
-                              // v3.3 尾巴贴底（机主令「弯钩尾巴从底部贴底，文字向上延伸，
-                              // 小尾巴位置不要变」）：组尾（含单发）尾巴侧【底】角收 4px、
-                              // 基角 16px——inline 盖掉类圆角（Tailwind 同权重 shorthand 会盖掉
-                              // rounded-br-* 的 longhand，故四角一并在此算好）；
-                              // 胶囊装扮（tail='none'）保持 999px 不动
+                              // v3.4 钉顶（恒定锚）：组首（含单发）尾巴侧【顶】角收 4px、基角 16px
+                              // ——inline 盖掉类圆角（Tailwind 同权重 shorthand 会盖掉 rounded-tr-*
+                              // 的 longhand，故四角一并在此算好）；胶囊装扮（tail='none'）
+                              // 保持 999px 不动
                               ...(bvis.tail !== 'none'
-                                ? { borderRadius: lastOfGroup ? (mine ? '16px 16px 4px 16px' : '16px 16px 16px 4px') : '16px' }
+                                ? { borderRadius: !grouped ? (mine ? '16px 4px 16px 16px' : '4px 16px 16px 16px') : '16px' }
                                 : {}),
                             }
                           : iosTheme
                             ? undefined
-                            : /* 原生气泡：组尾尾巴侧底角同样收 4px（inline 盖掉类圆角，与装扮同规格） */
-                            { borderRadius: lastOfGroup ? (mine ? '16px 16px 4px 16px' : '16px 16px 16px 4px') : '16px' }
+                            : /* 原生气泡：组首尾巴侧顶角同样收 4px（inline 盖掉类圆角，与装扮同规格） */
+                            { borderRadius: !grouped ? (mine ? '16px 4px 16px 16px' : '4px 16px 16px 16px') : '16px' }
                       }
                     >
-                      {/* 气泡小尾巴 v3.3 尾巴贴底（机主令「弯钩尾巴从底部贴底，文字向上延伸，
-                          小尾巴位置不要变」）：弯钩剪影挂【底角】（bottom:0 原始剪影，
-                          尖端朝下指向发送方向）；承载泡 = 组尾（含单发，lastOfGroup）——
-                          译文在气泡内部渲染时气泡长高长矮尾巴零位移（行容器底对齐后气泡
-                          顶部向上延伸，底边与尾巴钉在同一像素）；装扮（纯色/七彩随色，
-                          毛玻璃/液态胶囊 tail='none'）与默认主题弯钩剪影共用此定位 */}
-                      {!mine && lastOfGroup && bvis.override && bvis.tail !== 'none' && (
+                      {/* 气泡小尾巴 v3.4 钉顶（机主令锚定规则恒定形态，v2.6.0 验收口径）：
+                          弯钩剪影挂【顶角】（top:0 + scaleY(-1) 翻转，尖端朝上指向头像侧）；
+                          承载泡 = 组首（含单发，!grouped）——行容器 items-start（文字往下
+                          延伸）时组首气泡顶=行顶锚定，译文在气泡内部渲染时气泡长高长矮
+                          尾巴坐标零位移；装扮（纯色/七彩随色，毛玻璃/液态胶囊 tail='none'）
+                          与默认主题弯钩剪影共用此定位 */}
+                      {!mine && !grouped && bvis.override && bvis.tail !== 'none' && (
                         <span
                           aria-hidden="true"
-                          className={`sms-bub-tail-theirs absolute -left-[6px] bottom-0 h-[18px] w-[14px] ${
+                          className={`sms-bub-tail-theirs absolute -left-[6px] top-0 h-[18px] w-[14px] ${
                             bvis.tailClass ? bvis.tailClass : bvis.tailColor ? '' : 'bg-muted'
                           }`}
                           style={{
                             clipPath: TAIL_CLIP_LEFT,
+                            transform: 'scaleY(-1)',
                             ...(bvis.tailColor ? { backgroundColor: bvis.tailColor } : {}),
                           }}
                         />
                       )}
-                      {mine && lastOfGroup && bvis.override && bvis.tail !== 'none' && (
+                      {mine && !grouped && bvis.override && bvis.tail !== 'none' && (
                         <span
                           aria-hidden="true"
-                          className={`sms-bub-tail-mine absolute -right-[6px] bottom-0 h-[18px] w-[14px] ${
+                          className={`sms-bub-tail-mine absolute -right-[6px] top-0 h-[18px] w-[14px] ${
                             bvis.tailClass ? bvis.tailClass : bvis.tailColor ? '' : 'bg-[#007AFF]'
                           }`}
                           style={{
                             clipPath: TAIL_CLIP_RIGHT,
+                            transform: 'scaleY(-1)',
                             ...(bvis.tailColor ? { backgroundColor: bvis.tailColor } : {}),
                           }}
                         />
                       )}
-                      {/* 默认主题原生尾巴（v3.3 贴底同步）：我方 iOS 蓝 / 对方 bg-muted 弯钩剪影 */}
-                      {!mine && lastOfGroup && !bvis.override && !iosTheme && (
+                      {/* 默认主题原生尾巴（v3.4 钉顶同步）：我方 iOS 蓝 / 对方 bg-muted 弯钩剪影 */}
+                      {!mine && !grouped && !bvis.override && !iosTheme && (
                         <span
                           aria-hidden="true"
-                          className="sms-bub-tail-theirs absolute -left-[6px] bottom-0 h-[18px] w-[14px] bg-muted"
-                          style={{ clipPath: TAIL_CLIP_LEFT }}
+                          className="sms-bub-tail-theirs absolute -left-[6px] top-0 h-[18px] w-[14px] bg-muted"
+                          style={{ clipPath: TAIL_CLIP_LEFT, transform: 'scaleY(-1)' }}
                         />
                       )}
-                      {mine && lastOfGroup && !bvis.override && !iosTheme && (
+                      {mine && !grouped && !bvis.override && !iosTheme && (
                         <span
                           aria-hidden="true"
-                          className="sms-bub-tail-mine absolute -right-[6px] bottom-0 h-[18px] w-[14px] bg-[#007AFF]"
-                          style={{ clipPath: TAIL_CLIP_RIGHT }}
+                          className="sms-bub-tail-mine absolute -right-[6px] top-0 h-[18px] w-[14px] bg-[#007AFF]"
+                          style={{ clipPath: TAIL_CLIP_RIGHT, transform: 'scaleY(-1)' }}
                         />
                       )}
                       {(() => {
@@ -4727,7 +4729,8 @@ function ChatView({
             initial={{ opacity: 0, y: 10, scale: 0.97 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             transition={{ type: 'spring', stiffness: 500, damping: 36 }}
-            className="mt-2.5 flex justify-start"
+            /* v3.4：typing 行同锚定规则（items-start 文字往下延伸） */
+            className="mt-2.5 flex items-start justify-start"
             data-testid="sms-deliver-typing"
           >
             <div
@@ -4736,33 +4739,34 @@ function ChatView({
                   ? `rounded-[16px] ${tvis.className}`
                   : iosTheme
                     ? /* v2.4.40：正在输入气泡同款完美气泡语言（20px 圆角 + 尾巴；
-                         v3.3 尾巴贴底：尾巴挂【底角】，组尾同款几何） */
-                      'ios-bub-theirs ios-bub-tail-theirs rounded-[20px] rounded-bl-[4px]'
+                         v3.4 钉顶：尾巴挂【顶角】，组首同款几何） */
+                      'ios-bub-theirs ios-bub-tail-theirs rounded-[20px] rounded-tl-[4px]'
                     : 'rounded-[16px] bg-muted'
               }`}
               style={
                 tvis.override
                   ? {
                       ...tvis.style,
-                      // v3.3 尾巴贴底规格：尾巴侧【底】角收 4px、基角 16px——inline 盖掉类圆角
+                      // v3.4 钉顶规格：尾巴侧【顶】角收 4px、基角 16px——inline 盖掉类圆角
                       //（胶囊装扮 tail='none' 保持 999px 不动）
-                      ...(tvis.tail !== 'none' ? { borderRadius: '16px 16px 16px 4px' } : {}),
+                      ...(tvis.tail !== 'none' ? { borderRadius: '4px 16px 16px 16px' } : {}),
                     }
                   : iosTheme
                     ? undefined
-                    : { borderRadius: '16px 16px 16px 4px' }
+                    : { borderRadius: '4px 16px 16px 16px' }
               }
             >
-              {/* 尾巴（v3.3 尾巴贴底：挂【底角】原始剪影，尖端朝下指向发送方）：
-                  装扮 = 弯钩剪影随色；默认 = 原生 bg-muted 弯钩 */}
+              {/* 尾巴（v3.4 钉顶：挂【顶角】+ scaleY(-1) 翻转，尖端朝上指向头像）：
+                  装扮 = 弯钩剪影随色；默认 = 原生 bg-muted 弯钩（与正文气泡同口径） */}
               {tvis.tail !== 'none' && !iosTheme && (
               <span
                 aria-hidden="true"
-                className={`absolute -left-[6px] bottom-0 h-[18px] w-[14px] ${
+                className={`absolute -left-[6px] top-0 h-[18px] w-[14px] ${
                   tvis.override && tvis.tailColor ? '' : 'bg-muted'
                 }`}
                 style={{
                   clipPath: TAIL_CLIP_LEFT,
+                  transform: 'scaleY(-1)',
                   ...(tvis.override && tvis.tailColor
                     ? { backgroundColor: tvis.tailColor }
                     : {}),

@@ -115,7 +115,7 @@ export function WxGiftCardBubble({
       {/* 小尾巴：菱形凸出卡外（不被裁剪），尖角处带一点点圆弧（3px），颜色取卡身右上同段渐变 */}
       <span
         aria-hidden="true"
-        className={`chat-card-tail absolute top-[12px] h-[13px] w-[13px] rotate-45 ${side === 'left' ? '-left-[3px]' : '-right-[3px]'}`}
+        className={`chat-card-tail absolute top-[24px] h-[13px] w-[13px] rotate-45 ${side === 'left' ? '-left-[3px]' : '-right-[3px]'}`}
         style={{ backgroundColor: '#2C4E92', borderRadius: side === 'left' ? '2px 2px 2px 3px' : '2px 3px 2px 2px' }}
       />
       {/* 卡身：圆角 + overflow-hidden 只裁内容层（星空/丝带/文案），不再裁掉尾巴 */}

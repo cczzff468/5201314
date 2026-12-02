@@ -113,10 +113,11 @@ export function McpAppCardBubble({
       onClick={open}
       className="relative block w-[252px] cursor-pointer rounded-[14px] bg-white p-3 text-left shadow-[0_5px_16px_rgba(0,0,0,0.10)] transition-transform duration-150 active:scale-[0.97]"
     >
-      {/* 箭头指向头像侧（我发出 → 右；AI 发来 → 左） */}
+      {/* 箭头指向头像侧（我发出 → 右；AI 发来 → 左）——v3.4 锚定规则：行顶+24px
+          （头像中心，机主令「卡片尾巴 = 行顶+头像中心」）恒定不随下方内容漂移 */}
       <span
         aria-hidden="true"
-        className={`absolute top-[13px] h-[11px] w-[11px] rotate-45 rounded-[2px] bg-white ${side === 'left' ? '-left-[4px]' : '-right-[4px]'}`}
+        className={`absolute top-[24px] h-[11px] w-[11px] rotate-45 rounded-[2px] bg-white ${side === 'left' ? '-left-[4px]' : '-right-[4px]'}`}
       />
 
       {/* 头部：品牌色图标块 + 应用名 + v3.3 演示数据黄角标（机主令：从括号小字提升为

@@ -4878,11 +4878,12 @@ export function ChatPage({
                   </div>
                 )
               ) : (
-              /* v2.6.0→v3.3 尾巴贴底（机主令「弯钩尾巴全部从底部贴底，文字向上延伸，
-                  小尾巴位置不要变」）：弯钩尾巴改回挂气泡【底角】（bottom:0 原始剪影，
-                  尖端朝下指向头像），行容器改底对齐（items-end：气泡长高时顶部向上
-                  延伸，底边与尾巴像素位置不变）；语音行同口径底对齐 */
-              <div className={`${iosAny ? (lastOfGroup ? 'mb-[12px]' : 'mb-[4px]') : 'mb-3'} flex items-end ${
+              /* v3.4 尾巴锚定规则（机主令）：尾巴坐标只由行顶/头像决定，不随气泡下方挂的内容漂移——
+                  QQ【默认色气泡】（蓝泡/白泡，非装扮非 iOS）：行容器 items-start（文字往下延伸，
+                  机主令「QQ默认颜色气泡文字不要往上延伸」）；QQ【装扮】（自定义颜色默认气泡/七彩/
+                  复古/iOS）保持 v3.3 贴底形态不变（items-end+尾巴 bottom-0 贴气泡底，机主令「不变」）；
+                  QQ 默认泡型无尾巴（真机同款）；卡片尾巴 = 行顶+24px（头像中心，cards.tsx 新增） */
+              <div className={`${iosAny ? (lastOfGroup ? 'mb-[12px]' : 'mb-[4px]') : 'mb-3'} flex ${bvis.override || iosAny ? 'items-end' : 'items-start'} ${
                 m.kind === 'image' || m.kind === 'sticker' || m.kind === 'textcard'
                   ? 'gap-[3px]'
                   : /* 第六十轮：古早文本泡带 15px 凸出的喙状 beak——行距加宽到 18px 给尾巴让位
@@ -4984,6 +4985,7 @@ export function ChatPage({
                   <div {...bubblePress}>
                     <RedPacketBubble
                       packet={m.packet}
+                      mine={mine}
                       showOpen={!mine && !rpSettled && !rpClaimedByMe}
                       onClick={() => setLayer({ view: !mine && !rpSettled && !rpClaimedByMe ? 'rp-open' : 'rp-detail', msgId: m.id })}
                     />

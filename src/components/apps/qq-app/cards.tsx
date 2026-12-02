@@ -91,7 +91,7 @@ export function RpCoverPattern() {
 }
 
 /** 聊天中的红包卡片（对照真机封面：企鹅+QQ字样+祝福语+右侧斜线纹理/圆弧/菱形/企鹅暗纹+底部亮红大弧+開/QQ红包；自己发的点开进详情，对方的先开箱） */
-export function RedPacketBubble({ packet, showOpen, onClick }: { packet: MsgPacket; showOpen: boolean; onClick: () => void }) {
+export function RedPacketBubble({ packet, showOpen, onClick, mine = false }: { packet: MsgPacket; showOpen: boolean; onClick: () => void; mine?: boolean }) {
   const claimed = (packet.claims ?? []).length > 0;
   // 终态：已领取/已退回/已拒收/已过期（24h 未领取清算，剩余金额退回发起人）
   const settled = claimed || packet.status === 'returned' || packet.status === 'rejected' || packet.expired;
@@ -120,6 +120,15 @@ export function RedPacketBubble({ packet, showOpen, onClick }: { packet: MsgPack
       }}
       aria-label={`QQ红包 ${rpNote}${settled ? '（已处理）' : ''}`}
     >
+      {/* v3.4 小尾巴（机主令「QQ转账卡片为什么没有小尾巴」——红包/转账/亲属卡三卡补齐）：
+          尾巴坐标 = 行顶+24px（头像中心，机主令锚定规则）——挂卡片本体 absolute，
+          下方挂任何内容（时间/状态行）尾巴坐标恒定；菱形 13px 与微信卡尾同几何，
+          颜色跟卡体渐变（红包主红）；终态灰卡 filter 作用于父按钮尾巴自动褪色 */}
+      <span
+        aria-hidden="true"
+        className={`chat-card-tail absolute top-[24px] h-[13px] w-[13px] rotate-45 ${mine ? '-right-[3px]' : '-left-[3px]'}`}
+        style={{ backgroundColor: '#F5455C', borderRadius: mine ? '2px 3px 2px 2px' : '2px 2px 2px 3px' }}
+      />
       {/* 封面纹样 */}
       <RpCoverPattern />
       <div className="relative flex flex-col items-center px-3 pt-[18px]">
@@ -183,6 +192,12 @@ export function TransferBubble({ packet, mine, received, onClick }: { packet: Ms
       }}
       aria-label={`转账 ${fmtMoney(packet.amount)} 元（${status}）`}
     >
+      {/* v3.4 小尾巴（机主令补齐）：行顶+24px 头像中心锚定，颜色跟卡体渐变（转账蓝起点） */}
+      <span
+        aria-hidden="true"
+        className={`chat-card-tail absolute top-[24px] h-[13px] w-[13px] rotate-45 ${mine ? '-right-[3px]' : '-left-[3px]'}`}
+        style={{ backgroundColor: '#29ABF2', borderRadius: mine ? '2px 3px 2px 2px' : '2px 2px 2px 3px' }}
+      />
       <div className="flex items-center gap-2.5 px-3.5 pb-3 pt-3.5">
         <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full border-2 border-white/85" aria-hidden="true">
           {refunded || expired ? <Undo2 className="h-5 w-5 text-white" strokeWidth={2.4} /> : received ? <Check className="h-5 w-5 text-white" strokeWidth={2.6} /> : <ArrowLeftRight className="h-5 w-5 text-white" strokeWidth={2.2} />}
@@ -213,6 +228,12 @@ export function FamilyBubble({ fam, mine, peerName, onClick }: { fam: QQFamData;
       }}
       aria-label={`亲属卡 每月额度${fam.monthlyLimit}元（${status}）`}
     >
+      {/* v3.4 小尾巴（机主令补齐）：行顶+24px 头像中心锚定，颜色跟卡体渐变（亲属卡起点金） */}
+      <span
+        aria-hidden="true"
+        className={`chat-card-tail absolute top-[24px] h-[13px] w-[13px] rotate-45 ${mine ? '-right-[3px]' : '-left-[3px]'}`}
+        style={{ backgroundColor: '#F7D488', borderRadius: mine ? '2px 3px 2px 2px' : '2px 2px 2px 3px' }}
+      />
       <div className="flex items-center gap-2.5 px-3.5 pb-3 pt-3.5">
         <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full border-2 border-white/85" aria-hidden="true">
           <Gift className="h-5 w-5 text-white" strokeWidth={2.2} />
