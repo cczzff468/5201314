@@ -180,6 +180,7 @@ export function McpAppsPage({ onBack }: { onBack: () => void }) {
   const onCount = states.filter((s) => s.on).length;
   const pendingCount = states.filter(({ app }) => keyStatusOf(app) === 'pending').length;
   const authCount = states.filter(({ app }) => keyStatusOf(app) === 'auth').length;
+  const demoCount = states.filter(({ app }) => keyStatusOf(app) === 'demo').length;
   const probeFail = probe.channels
     ? Object.values(probe.channels).filter((v) => v.includes('异常') || v.includes('不可达')).length
     : 0;
@@ -487,7 +488,7 @@ export function McpAppsPage({ onBack }: { onBack: () => void }) {
                                           <input
                                             type="date"
                                             value={ui.input && f.dateField ? (keyInputs[f.dateField]?.input || '') : ''}
-                                            onChange={(e) => setFieldUi(f.dateField, { input: e.target.value, editing: true })}
+                                            onChange={(e) => f.dateField && setFieldUi(f.dateField, { input: e.target.value, editing: true })}
                                             className="mt-1 w-full rounded-[8px] border border-black/[0.08] bg-white px-2.5 py-1.5 text-[12px] outline-none focus:border-[#007AFF]/50"
                                             aria-label="Key 有效期日期"
                                           />

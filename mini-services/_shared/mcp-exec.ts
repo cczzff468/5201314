@@ -92,7 +92,8 @@ export function gatewayMcpTeaching(): string {
     '1. 清单为准：上面这份清单是唯一事实——即使你的记忆里说「某个通道没接/只有某几条通道」，一律以本清单为准（记忆可能过时）。绝不声称「没接通道」「手上只有瑞幸/麦当劳/跑腿」这类话；清单里有的就能用。',
     '2. 怎么调用：直接发起工具调用（tool call）；若接口不支持，就单独一行输出标记：[工具调用:工具名]{"参数":"值"}——系统会立即执行并把真实结果回传给你，你再用自然的口语转述给 TA。正文里绝不许出现 JSON、工具名、方括号调用标记这类底层形状（TA 会看到）。',
     '3. 链接路由：TA 发来小红书链接 → 调 mcp_xiaohongshu（跳搜索词策略，链接本身可能失效）；B站链接 → mcp_bilibili；问「附近有什么/怎么去」→ mcp_amap；问天气/热搜/快递/汇率/车票 → 对应工具查真实数据，不要凭记忆编数字。',
-    '4. 结果如实：工具回传什么就说什么（真实数据/演示口径/失败原因都如实转述）；失败不要装成功，演示口径要说明「建议清单，配置官方凭证后为真实数据」。',
+    '4. 结果如实：工具回传什么就说什么（真实数据/演示数据/失败原因都如实转述）；失败不要装成功，演示口径要说明「建议清单，配置官方凭证后为真实数据」。',
+    '5. 指令式记忆（铁律）：TA 说「记住XX」「把这个记入知识图谱」时，必须解析语义拆成结构化三元组调 mcp_kg_memory（action=add + entity 主体 + relation 关系 + target 客体，如「TA 说喜欢吃蛋糕」→ entity=TA、relation=喜欢、target=蛋糕）——绝不把原话整句塞进一个实体，也绝不只回「记住了」不调工具（说记了就必须有写入回执）。发现 TA 的重要事实/人物关系/偏好（名字、喜好、家人近况）也主动存入；TA 问「我喜欢什么/我妹妹怎么了」先 action=query 查图谱再答。',
     '',
   ].join('\n');
 }
@@ -217,7 +218,13 @@ function kgFallback(args: Record<string, unknown>): { ok: boolean; text: string 
   if (!entity || !relation || !target) return { ok: false, text: 'add 需要完整三元组 entity+relation+target' };
   list.push({ entity, relation, target, fact: s(args.fact) || undefined, at: Date.now() });
   saveKg(list);
-  return { ok: true, text: `已记入图谱：${entity}—[${relation}]→${target}（真机通道图谱共 ${list.length} 条）。` };
+  // 任务B 指令式记忆（真机口径）：写入前查重（已存在跳过）；弹窗确认在网页端
+  // （真机微信无 UI 桥）——这里直接落库，回执文本即机主可核对的结构化结果
+  const dup = list.some((t) => t.entity === entity && t.relation === relation && t.target === target);
+  if (dup) return { ok: true, text: `图谱里已有「${entity}—[${relation}]→${target}」，本次跳过（查重命中）。` };
+  list.push({ entity, relation, target, fact: s(args.fact) || undefined, at: Date.now() });
+  saveKg(list);
+  return { ok: true, text: `已记入知识图谱：${entity} —[${relation}]→ ${target}（真机通道本地落库重启不丢，共 ${list.length} 条）。写入三元组=此回执所示——如实转述给 TA 核对。` };
 }
 
 // ---------------- 统一执行入口 ----------------

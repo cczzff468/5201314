@@ -59,6 +59,7 @@ import { ChatErrorLine } from '../chat-error-line';
 import { beginChatStream, clearChatStream, isChatStreaming, subscribeChatStreamFinalized, useChatStream, type ChatPayloadMessage } from '@/lib/chat-stream-store';
 import { promptRule } from '@/lib/prompt-entries';
 import { buildNpcPromptExtra } from '@/lib/ios/npc-bond';
+import { kgFactsBlock, refreshKgFacts } from '@/lib/ios/kg-facts';
 import OfflineMeetingPage from '@/components/apps/offline-meeting';
 import type { OfflineOnlineMsg } from '@/lib/offline-meet';
 import PeerStatusCard from '@/components/apps/peer-status-card';
@@ -607,8 +608,10 @@ export function ChatPage({
   // 感知预热：进入聊天即拉一次感知数据（天气/ActivityWatch/屏幕描述缓存），首轮对话就有数据
   useEffect(() => {
     void prewarmPerception(sessionKey);
-  }, [sessionKey]);
-  /** 当前联系人挂载的世界书 id（切换联系人/挂载变化时重读） */
+    // 任务B 双库协同预取：知识图谱 [已知事实]（search_nodes 按机主/角色名召回，90s 缓存）
+    // 任务B 双库协同预取：知识图谱 [已知事实]（search_nodes 按机主/角色名召回，90s 缓存）
+    void refreshKgFacts([me.name, peer.name], sessionKey);
+  }, [sessionKey, peer.id, me.id, me.name]);
   const [wbBound, setWbBound] = useState<string[]>(() => getBoundBookIds(peer.id));
   useEffect(() => {
     setWbBound(getBoundBookIds(peer.id));
@@ -2757,6 +2760,8 @@ export function ChatPage({
       wbBlocks.beforeSystem,
       [wbBlocks.beforeChar, system, wbBlocks.afterChar].filter(Boolean).join('\n\n'),
       memoryBlock,
+      // 任务B 双库协同：知识图谱 [已知事实]（无结果空串零成本；发送前 fire-and-forget 刷新）
+      (void refreshKgFacts([meAddrName || me.name, peer.name], sessionKey), kgFactsBlock()),
       // 第11轮「AI失忆」修复①：最近问过的话（防重复问吃饭了吗；空串零成本）
       recentAsksBlock,
       // 第十六轮：AI 动态状态（情绪+作息）——AI 带着当前心情说话（开心/吃醋/委屈…影响语气与表情选择）、

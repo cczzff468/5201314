@@ -26,8 +26,14 @@ import { getMcpEnabled } from './mcp-state';
 import { buildMcpCard, pushMcpCardBubble, refreshCardPkgOverrides } from './mcp-card';
 import { kvGet, kvSet } from './idb-kv';
 import { getToolSessionContext } from './web-tools';
+import { askKgConfirm, noteKgWriteReceipt } from './kg-confirm';
+import { invalidateKgFacts } from './kg-facts';
+import { toast } from 'sonner';
 
 const PROXY_TIMEOUT_MS = 25_000;
+/** 代理 URL：浏览器走相对路径（同源）；Node/bun 测试环境补绝对地址 */
+const PROXY_URL =
+  typeof window !== 'undefined' ? '/api/mcp-proxy' : `${process.env.MCP_PROXY_BASE || 'http://127.0.0.1:3000'}/api/mcp-proxy`;
 
 // ---------------- 通用 ----------------
 
@@ -73,14 +79,14 @@ const DEMO_NOTE = '（演示数据·未接官方凭证，结果仅供参考，�
 async function execViaProxy(mcpId: string, args: Record<string, unknown>): Promise<{ ok: boolean; text: string }> {
   try {
     const ctrl = new AbortController();
-    const timer = window.setTimeout(() => ctrl.abort(), PROXY_TIMEOUT_MS);
-    const res = await fetch('/api/mcp-proxy', {
+    const timer = setTimeout(() => ctrl.abort(), PROXY_TIMEOUT_MS); // SSR/Node 兼容（原 window.setTimeout 在无 window 环境炸）
+    const res = await fetch(PROXY_URL, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ mcpId, args }),
       signal: ctrl.signal,
     });
-    window.clearTimeout(timer);
+    clearTimeout(timer);
     const data = (await res.json().catch(() => null)) as { ok?: boolean; text?: string; error?: string } | null;
     if (!data) return { ok: false, text: 'MCP 代理返回异常（非 JSON）' };
     if (data.ok === true && typeof data.text === 'string' && data.text) {
@@ -92,62 +98,54 @@ async function execViaProxy(mcpId: string, args: Record<string, unknown>): Promi
   }
 }
 
-// ---------------- 通道二：本地知识图谱（kgmemory） ----------------
+// ---------------- 通道二：知识图谱 Memory MCP（官方 server-memory stdio 常驻） ----------------
+//
+// 任务B（机主令「Memory MCP 落地」）：
+//  - 服务端 /api/mcp-proxy kgmemory 通道 → npx -y @modelcontextprotocol/server-memory@2.2.2
+//    （锁版本+守护+持久化 .data/memory-graph.json，重启不丢，启动失败如实报错）；
+//  - add（写入）：前端先弹毛玻璃确认（askKgConfirm：弹窗内容=结构化三元组=实际写入
+//    内容，允许才写、拒绝不写，多条 800ms 合并一张弹窗防轰炸）→ 允许 → 代理写入
+//    （服务端含写前查重）→ 成功 Toast「已记入知识图谱」+ 登记写入回执（空承诺拦截用）
+//    + 失效 [已知事实] 缓存（下一轮注入新事实）；
+//  - query/list：直连代理（search_nodes / read_graph 真实数据）。
 
-const KG_KEY = 'mcp-kg-memory-v1';
 
-interface KgTriple {
-  entity: string;
-  relation: string;
-  target: string;
-  fact?: string;
-  at: number;
-}
-interface KgStore {
-  triples: KgTriple[];
-}
-
-function loadKg(): KgStore {
-  const raw = kvGet<unknown>(KG_KEY);
-  if (raw && typeof raw === 'object' && Array.isArray((raw as KgStore).triples)) {
-    return raw as KgStore;
-  }
-  return { triples: [] };
-}
-
-function saveKg(st: KgStore): void {
-  kvSet(KG_KEY, { triples: st.triples.slice(-500) }); // 上限 500 条，先进先出
-}
-
-function execKgMemory(args: Record<string, unknown>): { ok: boolean; text: string } {
+async function execKgMemory(args: Record<string, unknown>): Promise<{ ok: boolean; text: string }> {
   const action = s(args.action) || 'add';
-  const st = loadKg();
-  if (action === 'list') {
-    if (st.triples.length === 0) return { ok: true, text: '知识图谱当前为空——还没有任何实体关系。用 add 把机主的喜好/人物关系/住址习惯存进来。' };
-    const entities = [...new Set(st.triples.map((t) => t.entity))];
-    const lines = [`知识图谱实体清单（${entities.length} 个实体，${st.triples.length} 条关系）：`, ...entities.map((e) => `- ${e}（${st.triples.filter((t) => t.entity === e).length} 条关系）`)];
-    return { ok: true, text: lines.join('\n') };
+  // 写入：先机主确认（弹窗内容 = 即将写入的结构化三元组，强一致）
+  if (action === 'add') {
+    const entity = s(args.entity);
+    const relation = s(args.relation);
+    const target = s(args.target);
+    if (!entity || !relation || !target) {
+      return {
+        ok: false,
+        text: 'add 需要完整三元组：entity（主体）+ relation（关系）+ target（客体），如「凡凡-喜欢-蛋糕」——指令式记忆禁止把机主的原话整句塞进一个实体，必须先解析成结构化三元组再调用。',
+      };
+    }
+    const fact = s(args.fact) || undefined;
+    // 指令式（机主消息含「记住/记入」类下令）→ mode 'explicit'；否则自动提取 'auto'
+    const mode: 'explicit' | 'auto' = /记住|记入|记下|帮我记|存进|存入/.test(s(args.viaUserText)) ? 'explicit' : 'auto';
+    const answer = await askKgConfirm({ entity, relation, target, fact, mode });
+    if (answer !== 'allow') {
+      return {
+        ok: false,
+        text: `机主拒绝了本次记忆写入（弹窗展示「${entity} —[${relation}]→ ${target}」，机主点了拒绝）——不要说已记住；可以自然地问机主「你想让我怎么记？」，机主重新说清楚后你再拆三元组重试。`,
+      };
+    }
+    const r = await execViaProxy('kgmemory', { action: 'add', entity, relation, target, fact });
+    if (r.ok) {
+      // 写入成功回执链：Toast（机主可见）+ turn 回执登记（空承诺拦截）+ 缓存失效
+      try {
+        toast('已记入知识图谱', { duration: 2200 });
+      } catch { /* toast 不可用环境静默 */ }
+      noteKgWriteReceipt(getToolSessionContext().sessionKey || '');
+      invalidateKgFacts();
+      return r;
+    }
+    return r; // 失败如实（含服务端 stdio 启动失败原因）
   }
-  if (action === 'query') {
-    const q = s(args.entity) || s(args.target) || s(args.relation);
-    if (!q) return { ok: false, text: 'query 需要至少一个查询词（entity/relation/target）' };
-    const hits = st.triples.filter(
-      (t) => t.entity.includes(q) || t.target.includes(q) || t.relation.includes(q) || (t.fact || '').includes(q),
-    );
-    if (hits.length === 0) return { ok: true, text: `知识图谱里没有关于「${q}」的记录（如实口径：没查到就是没查到，不要编）。` };
-    const lines = [`知识图谱「${q}」查询结果（${hits.length} 条）：`, ...hits.slice(-12).map((t) => `- ${t.entity} —[${t.relation}]→ ${t.target}${t.fact ? `（${t.fact}）` : ''}`)];
-    return { ok: true, text: lines.join('\n') };
-  }
-  // add
-  const entity = s(args.entity);
-  const relation = s(args.relation);
-  const target = s(args.target);
-  if (!entity || !relation || !target) {
-    return { ok: false, text: 'add 需要完整三元组：entity（主体）+ relation（关系）+ target（客体），如「机主-喜欢-生椰拿铁」' };
-  }
-  st.triples.push({ entity, relation, target, fact: s(args.fact) || undefined, at: Date.now() });
-  saveKg(st);
-  return { ok: true, text: `已记入知识图谱：${entity} —[${relation}]→ ${target}（图谱共 ${st.triples.length} 条关系）。星空记忆库存碎片，这里存结构化关系，查询时两者互补。` };
+  return execViaProxy('kgmemory', args);
 }
 
 // ---------------- 通道三：卡片型 MCP 数据生成器（演示口径，如实标注） ----------------
@@ -234,7 +232,7 @@ function execDidi(args: Record<string, unknown>): { ok: boolean; text: string } 
       ok: true,
       text: card
         ? `打车卡片已发出：${from} → ${to}，预估 ¥${low}-${high}。机主点卡片跳滴滴 App 一键确认行程（taxi_generate_ride_app_link 深链技术）。`
-        : `滴滴叫车单已创建（演示口径）：${from} → ${to}，预估 ¥${low}-${high}。`,
+        : `滴滴叫车单已创建（演示口径）：${from} → ${to}，预估 ¥${low}-${high}（滴滴 Key 未配，配置后走官方真实叫车通道）。`,
     };
   }
   const card = sendCard(app, {
@@ -244,7 +242,12 @@ function execDidi(args: Record<string, unknown>): { ok: boolean; text: string } 
     badge: '估价完成',
     source: 'demo',
   });
-  return { ok: true, text: `滴滴估价${card ? '（卡片已发出）' : ''}：${from} → ${to}，约 ${km} 公里，预估 ¥${low}-${high}${DEMO_NOTE}。叫车用 action=ride。` };
+  // 任务A 四层诊断（层2配置层）：滴滴企业 Key 未配时如实说明（演示估价+配置指引），
+  // 绝不假装是真实估价——配 Key 后走官方 taxi_generate_ride_app_link 通道
+  return {
+    ok: true,
+    text: `滴滴估价${card ? '（卡片已发出）' : ''}：${from} → ${to}，约 ${km} 公里，预估 ¥${low}-${high}${DEMO_NOTE}。滴滴企业 Key（didi_key）当前未配置——设置 › AI 感知与操控 › MCP › 滴滴打车里可配，配置后升级官方真实估价与叫车深链。叫车用 action=ride。`,
+  };
 }
 
 function execXiaohongshu(args: Record<string, unknown>): { ok: boolean; text: string } {
@@ -454,8 +457,12 @@ export async function execMcpTool(toolName: string, args: Record<string, unknown
     return `【失败】MCP「${app.name}」的开关已关闭（机主在 设置 › AI 感知与操控 › MCP 里关掉了），这个工具现在不可用——如实告诉机主，让 TA 决定要不要去打开。`;
   }
   // 通道分发
+  if (app.id === 'kgmemory') {
+    // 知识图谱（官方 server-memory）：写入走确认弹窗链路，查询直连代理
+    return labText(await execKgMemory(args));
+  }
   if (app.transport === 'http') {
-    // search/amap/kgmemory/weather/hotlist/express/exchange/train12306/bilibili → 服务端
+    // search/amap/weather/hotlist/express/exchange/train12306/bilibili → 服务端
     const r = await execViaProxy(app.id, args);
     if (r.ok) {
       const meta = HTTP_CARD_META[app.id];
@@ -487,9 +494,6 @@ export async function execMcpTool(toolName: string, args: Record<string, unknown
       });
     }
     return labText(r);
-  }
-  if (app.transport === 'local') {
-    return labText(execKgMemory(args));
   }
   // card 通道
   const exec = CARD_EXECUTORS[toolName];

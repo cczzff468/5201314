@@ -52,20 +52,14 @@ export interface McpAppCardData {
   /** v3.3 数据真实性分层（机主令「demo/real 强制标记」）：'demo' = 演示数据 →
    *  卡片头部黄底「演示数据」角标（用户第一眼可见，非括号小字）；'real' = 真实接口数据 */
   source?: 'demo' | 'real';
-  /** v3.3 数据真实性分层（机主令「demo/real 强制标记」）：'demo' = 演示数据 →
-   *  卡片头部黄底「演示数据」角标（用户第一眼可见，非括号小字）；'real' = 真实接口数据 */
-  source?: 'demo' | 'real';
   /** 状态徽标（如「待支付」「已下单」「搜索完成」） */
   badge?: string;
   /** APP 深链（真实注册 scheme 白名单内才直拉；原生 ACTION_VIEW 原样抛给系统） */
   appLink?: string;
-  /** v3.3 搜索词策略（小红书防404）：true = 跳转优先 appLink（scheme 带搜索词），
-   *  webUrl 作为未装 App 降级兜底——演示/不可信数据 MCP 通用原则（跳搜索词不跳死链） */
-  preferAppLink?: boolean;
   /** 网页版链接（未装 App/拉起失败时系统浏览器打开；v3.1 实测必须有真实内容） */
   webUrl?: string;
   /** v3.3 搜索词策略（小红书防404）：true = 跳转优先 appLink（scheme 带搜索词），
-   *  webUrl 作为未装 App 降级兖底——演示/不可信数据 MCP 通用原则（跳搜索词不跳死链） */
+   *  webUrl 作为未装 App 降级兜底——演示/不可信数据 MCP 通用原则（跳搜索词不跳死链） */
   preferAppLink?: boolean;
   /** v3.1 包名映射（服务端可配覆盖后合入）：https 主动探测已装 → setPackage 强制拉起 */
   pkg?: string;

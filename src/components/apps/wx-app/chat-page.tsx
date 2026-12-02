@@ -51,6 +51,7 @@ import { fwdRecordDate, fwdRecordTime, fwdRecordTitle, type FwdMode, type FwdRec
 import { beginChatStream, clearChatStream, isChatStreaming, subscribeChatStreamFinalized, useChatStream, type ChatPayloadMessage } from '@/lib/chat-stream-store';
 import { promptRule } from '@/lib/prompt-entries';
 import { buildNpcPromptExtra } from '@/lib/ios/npc-bond';
+import { kgFactsBlock, refreshKgFacts } from '@/lib/ios/kg-facts';
 import { getReplyCount, saveReplyCount, buildReplyCountPrompt, splitReplySegments } from '@/lib/reply-count';
 import { buildActionRules, buildMomentPostRule, buildVisionRules, cleanBubbleText, stripMsgHandleText, extractRichActionParts, mergeRichSegments, parseRichParts, splitImageIdRefs, isQuitWinbackAction, isGroupSocialAction, ensureStickerDemand } from '@/lib/chat-rich';
 import SongMsgBubble from '../song-msg-bubble';
@@ -739,7 +740,11 @@ export function ChatPage({
   // 感知预热：进入聊天即拉一次感知数据（天气/ActivityWatch/屏幕描述缓存），首轮对话就有数据
   useEffect(() => {
     void prewarmPerception(sessionKey);
-  }, [sessionKey]);
+    // 任务B 双库协同预取：知识图谱 [已知事实]（search_nodes 按机主/角色名召回，
+    // 90s 缓存；无结果 kgFactsBlock 返回空串不注入；称呼名在 runAiTurn 现场算，
+    // 预取用真名兜底——发送时的刷新会带称呼名补齐缓存键）
+    void refreshKgFacts([me.name, peer.name], sessionKey);
+  }, [sessionKey, peer.id, me.id, me.name]);
   /** 当前联系人挂载的世界书 id（切换联系人/挂载变化时重读） */
   const [wbBound, setWbBound] = useState<string[]>(() => getBoundBookIds(peer.id));
   useEffect(() => {
@@ -2839,6 +2844,9 @@ export function ChatPage({
       wbBlocks.beforeSystem,
       [wbBlocks.beforeChar, system, wbBlocks.afterChar].filter(Boolean).join('\n\n'),
       memoryBlock,
+      // 任务B 双库协同（机主令：星空记忆库 [过往总结] + 知识图谱 [已知事实] 合并注入）：
+      // 知识图谱三元组块（无结果空串零成本；发送前 fire-and-forget 刷新供下一轮）
+      (void refreshKgFacts([meAddrName || me.name, peer.name], sessionKey), kgFactsBlock()),
       // 第11轮「AI失忆」修复①：最近问过的话（防重复问吃饭了吗；空串零成本）
       recentAsksBlock,
       // 第十六轮：AI 动态状态（情绪+作息）——AI 带着当前心情说话（开心/吃醋/委屈…影响语气与表情选择）、

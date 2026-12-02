@@ -39,6 +39,7 @@ import { extractJsonToolCalls, stripJsonToolCalls } from './json-tool-calls';
 import { mcpAndroidToolCall } from './mcp-bridge';
 import { looksLikeRawToolOutput, sanitizeRawToolNoise, RAW_OUTPUT_REWRITE_NUDGE, CARD_RECEIPT_NUDGE } from './raw-tool-output';
 import { cardReceiptsOf, resetCardReceipts } from './mcp-card';
+import { kgWriteReceiptsOf, resetKgWriteReceipts } from './kg-confirm';
 // v2.7 MCP 扩展服务工具族（机主令「MCP 完善行动」）：注册表单一源头 + 统一执行层
 import { enabledMcpApps } from './mcp-state';
 import { execMcpTool } from './mcp-client';
@@ -2014,6 +2015,18 @@ const MCP_MENTION_RE = /mcp/i;
 const CARD_CLAIM_RE =
   /(卡片|分享卡|点餐卡|订单卡|跳转卡|代付卡)[^\n]{0,14}(已发|发你|发给你|发出去|发好了|发过来|发到聊天|发过去|送你|发啦)|(已|刚)(把|将)[^\n]{0,10}(卡片|链接)[^\n]{0,8}(发|送)/;
 
+/** 任务B 指令式记忆信号（机主下令「记住XX/把这个记入知识图谱」——本轮存在记忆写入诉求） */
+export const MEMORY_INSTRUCTION_RE =
+  /记住(?!了)|记入|记一下|(?<![被他她它们])记下|帮我记|记进|存进|存入|写进(知识图谱|图谱|记忆)|记到(知识图谱|图谱|记忆)/;
+
+/** 任务B 记忆空承诺话术（说了「记住了」但系统零写入回执） */
+export const MEMORY_CLAIM_RE =
+  /(已?记住|记住了|帮你记(了|下|好)|已经记(下|入|好)|记进(了)?(图谱|知识图谱|记忆)|已存(入|好)|存好了|帮你存(了|好))/;
+
+/** 任务B 记忆核验轮注入文案（逼真写入或如实认错——弹窗会给机主核对，AI 只管拆三元组） */
+const KG_RECEIPT_NUDGE =
+  '（系统核验：你刚才说「记住了」，但本轮没有任何知识图谱写入回执——mcp_kg_memory 工具一次都没成功调用过。说了记住就必须真的写入：立刻解析机主要记的内容，拆成结构化三元组调用 mcp_kg_memory（action=add + entity 主体 + relation 关系 + target 客体，如「凡凡-喜欢-蛋糕」），系统会弹确认窗给机主核对（允许才写入）。绝不允许只回「好的我记住了」这种空话——没写入就不算记住。若刚才确实调用了但写入被机主拒绝或执行失败，就如实说明情况并询问机主想怎么记，绝不许谎报已记住。）';
+
 /** v3.2 原始输出重写轮状态（每次 runPhoneToolRound 一份：最多重写一次防循环） */
 interface RawRewriteState {
   rawRewrites: number;
@@ -2477,6 +2490,7 @@ function buildMcpDirectiveLines(): string[] {
     '- 通道清单为准铁律：回复「没有XX通道/没接入/只有3个通道」这类话之前，必须先逐个核对本轮 tools 清单——清单里有对应工具就必须直接调用；记忆/旧对话里关于通道数量的说法（如「只有瑞幸/麦当劳/跑腿」）一律过时作废，唯一事实是本轮清单。说不存在之前清单里却有的，是严重错误；',
     '- 生活琐事主动查：快递到哪了（mcp_express 真实物流轨迹）、汇率换算（mcp_exchange 欧洲央行牌价）、今天热搜（mcp_hotlist）——机主随口一问就用工具查真实数据，不要凭记忆报数字；',
     '- 需要发卡片的 MCP（外卖/打车/地图/小红书/B站/天气/热搜/快递/汇率/12306 等）调用后会自动把可点击的跳转卡片发进聊天，卡片上带「刷新」按钮（数据可实时更新）——你只管把卡片发出去，用自然的话说明卡片里有什么，不用让机主自己去 App 里找。',
+    '- 指令式记忆铁律（机主令·铁律）：机主说「记住XX」「把这个记入知识图谱」时，必须解析语义拆成结构化三元组调用 mcp_kg_memory（action=add + entity 主体 + relation 关系 + target 客体——如「我喜欢吃蛋糕，把这个记入知识图谱」→ entity=凡凡（机主）、relation=喜欢、target=蛋糕），系统会弹确认窗给机主核对（弹窗内容就是你提交的三元组，允许才写入）。两个绝对禁止：①把机主的原话整句塞进一个实体（「我喜欢吃蛋糕把这个记入知识图谱」当 observation 是严重错误）；②只回「好的记住了」却不调用工具——说了记住就必须有写入回执，系统会核验拦截。写被拒绝了就自然地问机主想怎么记。对话中发现重要事实/人物关系/偏好（机主名字、喜好、家人近况）时同样主动调 mcp_kg_memory 存入（先 query 查重，弹窗确认后写入）；机主问「我喜欢什么/我妹妹怎么了」这类已知事实问题先 query 查图谱再答。',
     '- 卡片凭证制（机主令·铁律）：卡片是系统级动作——你调 mcp_* 工具后由系统自动渲染进聊天并登记回执，你的嘴不可信、回执才算数。只有工具结果明确写着「卡片已发出」时，你才能说卡片已发/发你了；工具没调或结果没说发了，就绝不能说「卡片发你了」，更不许找借口（网络卡了/被折叠了/稍等一下）——没发就是没发，如实说「卡片还没发出去，我现在补发」。',
     '- 工具输出禁止直出（机主令·铁律）：所有工具返回的内容（词典词条/知识图谱三元组/JSON/搜索结果/工具日志）必须由你消化后用口语转述——把「adj.伟大可靠的」词条格式、JSON 键名、「实体—[关系]→客体」箭头、【成功】/【失败】日志前缀这类机器格式原样贴进聊天是严重违规：事实保留、格式重写成你自己的话。',
     ...buildMcpTimingHints(),
@@ -2712,8 +2726,12 @@ export async function runPhoneToolRound(
   // 只有 mcp-card.pushMcpCardBubble 真实写入会话 kv 才登记回执；收尾核验
   // 「文本声称已发 vs 系统回执」不符 → 凭证核验轮逼真发卡或如实认错
   resetCardReceipts(opts?.sessionKey || '');
+  // 任务B 空承诺拦截（机主令测试用例6）：知识图谱写入回执同轮重置——收尾核验
+  // 「说了记住了 vs 系统写入回执」，说记了没回执 → 强制补写核验轮
+  resetKgWriteReceipts(opts?.sessionKey || '');
   const rewriteState: RawRewriteState = { rawRewrites: 0 };
   let cardClaimNudges = 0; // 凭证核验最多 1 次（真做不到时模型会说明原因即放行）
+  let kgClaimNudges = 0; // 记忆空承诺核验最多 1 次（防循环）
   const toolsRaw = buildPhoneTools();
   if (toolsRaw.length === 0) return null;
   const convo: FcMessage[] = messages.map((m) => ({ ...m }));
@@ -2950,6 +2968,25 @@ export async function runPhoneToolRound(
         forceNext = true; // 下一轮 tool_choice:required——必须真发卡或如实认错
         continue;
       }
+      // 任务B 空承诺拦截（机主令「说了记住了但根本没调工具——光说不干同款病」）：
+      // ①本轮机主消息是指令式记忆（记住XX/记入知识图谱）+ ②文本声称记住了/已记入 +
+      // ③系统零写入回执（mcp_kg_memory 从未成功写入）→ 记忆核验轮：逼它真拆三元组
+      // 调 mcp_kg_memory 写入（弹确认给机主核对）或如实认错，最多 1 次防循环
+      if (
+        kgClaimNudges === 0 &&
+        opts?.sessionKey &&
+        enabledMcpApps().some((a) => a.id === 'kgmemory') &&
+        text.trim() &&
+        MEMORY_INSTRUCTION_RE.test(lastUserMsg) &&
+        MEMORY_CLAIM_RE.test(text) &&
+        kgWriteReceiptsOf(opts.sessionKey) === 0
+      ) {
+        kgClaimNudges += 1;
+        convo.push({ role: 'assistant', content: text });
+        convo.push({ role: 'user', content: KG_RECEIPT_NUDGE });
+        forceNext = true; // 下一轮 tool_choice:required——必须真写入或如实认错
+        continue;
+      }
       // malformed 工具文本净化：模型把工具调用写成纯文本——绝不能当聊天消息发给机主。
       if (text.trim() && MALFORMED_TOOL_TEXT_RE.test(text) && text.replace(/\s|```/g, '').length < 160) {
         text = '';
@@ -3089,7 +3126,10 @@ export async function runPhoneToolRound(
       syncFcRelayPayload(opts?.sessionKey, convo, actionText || fn);
       let result: string;
       try {
-        result = await withTimeout(execWebTool(fn, args), TOOL_EXEC_TIMEOUT_MS, '工具执行超时（120s）');
+        // 任务B 指令式记忆判定：mcp_kg_memory 写入带上机主原话（viaUserText）——
+        // 「记住XX/记入知识图谱」类下令 → 确认弹窗带「机主指令」徽标
+        const execArgs = fn === 'mcp_kg_memory' ? { ...args, viaUserText: lastUserMsg } : args;
+        result = await withTimeout(execWebTool(fn, execArgs), TOOL_EXEC_TIMEOUT_MS, '工具执行超时（120s）');
       } catch (e) {
         result = `【失败】${e instanceof Error ? e.message : '执行异常'}`;
       }

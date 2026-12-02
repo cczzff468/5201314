@@ -58,6 +58,7 @@ import {
   type ChatPayloadMessage,
 } from '@/lib/chat-stream-store';
 import { buildPersonaSystemPrompt } from '@/lib/ios/persona';
+import { kgFactsBlock, refreshKgFacts } from '@/lib/ios/kg-facts';
 import { promptGroupParts, promptRule } from '@/lib/prompt-entries';
 import { addressNameOf } from '@/lib/contacts';
 import { buildNpcPromptExtra, type NpcPromptExtra } from '@/lib/ios/npc-bond';
@@ -2284,6 +2285,8 @@ function ChatView({
       //（原来拼在 system 最末尾）；信息端发送时现场读取条数，与微信/QQ 私聊同语义
       ...(replyCount > 1 ? [buildReplyCountPrompt(replyCount)] : []),
       memoryBlock,
+      // 任务B 双库协同：知识图谱 [已知事实]（无结果空串零成本；发送前 fire-and-forget 刷新）
+      (void refreshKgFacts([cachedOwnerName() || '', peer.name || ''], sessionKey), kgFactsBlock()),
       // 第11轮「AI失忆」修复①：最近问过的话防重复块（仅联系人会话；空串零成本）
       ...(memContactId ? [buildRecentAsksBlock(askTurnsFrom(msgs))] : []),
       // 第十六轮：AI 动态状态（情绪+作息）——AI 带着当前心情说话、按 TA 记住的作息规律拿捏分寸

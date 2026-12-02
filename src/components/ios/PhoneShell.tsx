@@ -34,6 +34,7 @@ import '@/lib/ios/im-channel-sync';
 // （60s 轮询；同一轮过期 6h 内不重复；恢复在线自动清账；副作用引入即启动，模块级单例）
 import '@/lib/ios/wx-rescan-reminder';
 import '@/lib/ios/mcp-morning-brief';
+import { KgConfirmSheet } from '@/components/apps/kg-confirm-sheet';
 import '@/lib/ios/mcp-gateway-sync';
 import { shellScale } from '@/lib/ios/shell-scale';
 import StatusBar from './StatusBar';
@@ -760,6 +761,11 @@ export default function PhoneShell() {
 
         {/* v1.5 Mobile Agent：运行进度条（含紧急停止，z-60）+ 敏感操作确认弹层（z-95，Agent 运行中全局可见） */}
         {layersReady && <AgentGlobalLayers />}
+
+        {/* 任务B（机主令「Memory MCP 落地」）：知识图谱写入确认弹窗（毛玻璃 [允许][拒绝]，
+            z-120——AI 试图记住 / 机主指令式记忆「记住XX」时弹出，弹窗内容=实际写入的
+            结构化三元组；信息/微信/QQ 三端聊天页都在 PhoneShell 下，任意会话可弹） */}
+        <KgConfirmSheet />
 
         {/* C1 语音唤起智能体：悬浮球（z-57，右侧可拖动吸边）+ 语音面板，门槛见组件内注释。
             阅读器沉浸模式下隐藏（避免悬浮球压住正文文字，退出阅读自动恢复） */}

@@ -32,6 +32,7 @@ import { NextRequest } from 'next/server';
  */
 
 import { db } from '@/lib/db';
+import { kgSearchNodes, kgWriteTriple, kgReadGraph, kgStatus } from '@/lib/server/memory-graph';
 import { getSessionUser } from '@/lib/auth/server';
 
 export const runtime = 'nodejs';
@@ -941,6 +942,43 @@ export async function POST(req: NextRequest): Promise<Response> {
   }
 
   switch (mcpId) {
+    // 任务B（机主令「Memory MCP 落地」）：知识图谱走 stdio 常驻子进程
+    // npx -y @modelcontextprotocol/server-memory@2.2.2（锁版本+守护+持久化
+    // .data/memory-graph.json，重启不丢）；启动失败如实报错绝不静默。
+    // action 语义 → server-memory 原语：add→create_entities+create_relations（含
+    // 写前查重）；query→search_nodes；list→read_graph。
+    case 'kgmemory': {
+      const act = s(args.action) || 'add';
+      try {
+        if (act === 'query') {
+          const keyword = s(args.keyword) || s(args.entity) || s(args.target) || s(args.relation);
+          if (!keyword) return json({ ok: false, error: 'mcp_kg_memory query 需要查询词（keyword/entity/target）' }, 400);
+          const lines = await kgSearchNodes(keyword);
+          if (lines.length === 0) {
+            return json({ ok: true, text: `知识图谱里没有关于「${keyword}」的记录（如实口径：没查到就是没查到，不要编）。` });
+          }
+          return json({ ok: true, text: `知识图谱「${keyword}」检索结果（${lines.length} 条·Memory MCP 真实落库数据）：\n${lines.map((l) => `- ${l}`).join('\n')}` });
+        }
+        if (act === 'list') {
+          const g = await kgReadGraph();
+          const entityNames = (g.entities || []).map((e) => e.name || '').filter(Boolean);
+          const rels = g.relations || [];
+          if (entityNames.length === 0 && rels.length === 0) {
+            return json({ ok: true, text: '知识图谱当前为空——还没有任何实体关系。用 add（create_entities + create_relations）把机主的喜好/人物关系/住址习惯存进来。' });
+          }
+          return json({
+            ok: true,
+            text: `知识图谱（${entityNames.length} 个实体，${rels.length} 条关系）：\n实体：${entityNames.join('、')}\n${rels.map((r) => `- ${r.from || '?'} —[${r.relationType || '?'}]→ ${r.to || '?'}`).join('\n')}`,
+          });
+        }
+        // add（指令式/自动记忆写入；查重+结构化三元组在 kgWriteTriple 内完成）
+        const r = await kgWriteTriple(s(args.entity), s(args.relation), s(args.target), s(args.fact) || undefined);
+        return json({ ok: r.ok, text: r.text });
+      } catch (e) {
+        const st = kgStatus();
+        return json({ ok: false, error: `Memory MCP 执行失败（${e instanceof Error ? e.message : String(e)}${st.lastError ? `；子进程：${st.lastError}` : ''}）——如实告诉机主写入/查询没成功，可重试` }, 500);
+      }
+    }
     case 'search': {
       const query = s(args.query);
       if (!query) return json({ ok: false, error: 'mcp_search 缺搜索关键词（query）' }, 400);
