@@ -159,6 +159,32 @@ try {
   check('D. SKIP: AI 浏览器地址栏不可用', false);
 }
 
+// ---- E. v2.9 地址栏「删除后重渲染回填旧值」根修 ----
+// 复现路径：输入→Enter 导航（page.url 入 store）→ 删空输入 → 切阅读模式（服务端抽取
+// 回写会把 URL 规范化补尾斜杠 → page?.url 变化 → 旧代码 effect 重跑 setInput(旧值)）。
+try {
+  const addr = page.locator('input[aria-label="地址栏：搜索或输入网址"]');
+  await addr.waitFor({ state: 'visible', timeout: 8000 });
+  // 1. 导航建立 URL（无尾斜杠——阅读模式服务端回写会补斜杠，正好构造 page?.url 变化）
+  await addr.fill('https://tianqi.moji.com');
+  await addr.press('Enter');
+  await page.waitForTimeout(1500);
+  // 2. 删空输入框（机主操作：全选删除）
+  await addr.fill('');
+  await page.waitForTimeout(300);
+  const afterClear = await addr.inputValue();
+  // 3. 触发一次「重渲染/回写」：切阅读模式（服务端抽取回写规范化 URL）+ 切回
+  const readerToggle = page.locator('button[aria-label="切换到网页模式"], button[aria-label="切换到阅读模式"]').first();
+  if ((await readerToggle.count()) > 0) {
+    await readerToggle.click();
+    await page.waitForTimeout(4000); // 等抽取回写（网络慢留余量）
+  }
+  const finalVal = await addr.inputValue();
+  check('E. 删除后输入框为空（切页/重渲染不回填）', afterClear === '' && finalVal === '');
+} catch (e) {
+  check('E. SKIP: AI 浏览器地址栏不可用', false);
+}
+
 // 7. 清理（恢复 kv 备份；AI 浏览器窗关闭态重置 localStorage）
 await page.evaluate(() => {
   const openDB = () => new Promise((resolve) => {

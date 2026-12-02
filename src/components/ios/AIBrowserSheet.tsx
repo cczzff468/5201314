@@ -133,20 +133,42 @@ export default function AIBrowserWindow() {
   const inputFocus = useRef(false);
   const winRef = useRef<HTMLDivElement | null>(null);
 
+  // v2.9 地址栏「删除后重渲染回填旧值」根修（机主令：输入过 20060620，删掉又出现）：
+  // 根因是本 effect 依赖 [open, page?.url]——阅读模式抽取完成后 setPage 回写会把 URL
+  // 规范化（补尾斜杠），page?.url 变化 → effect 重跑 → setInput(旧 URL) 把用户刚删空/
+  // 编辑中的地址栏无条件覆盖（回写注释自己都承认会触发重跑）。
+  // 修复：单一真相源分离——serverData = store 的 page.url，userInput = input state：
+  //  ① 仅「URL 真实变化」才回填地址栏；与上次同步值仅差协议/尾斜杠（规范化回声）不回填；
+  //  ② 用户正在编辑（inputFocus）时永不覆盖（轮询/回写/刷新不打断输入）；
+  //  ③ 删除后的空输入没有任何 URL 变化可触发回填 → 永不复活旧值。
+  const lastSyncedUrl = useRef('');
+  const sameUrlLoose = (a: string, b: string): boolean => {
+    if (!a || !b) return false;
+    const norm = (u: string) => u.trim().replace(/\/+$/, '').replace(/^http:\/\//i, 'https://').toLowerCase();
+    return norm(a) === norm(b);
+  };
+
   // 打开时同步地址栏 + 入场动画 + 慢加载检测复位；重置阅读 loading（跨热重载/重开的脏态）
   useEffect(() => {
     if (open) {
       setShown(true);
-      setInput(page?.url ?? '');
       setIframeSlow(false);
       setLoading(false); // 开窗口即清 stale loading（zustand 模块态跨热重载/重开存留，不重置会永久卡「提取中」）
+      const url = page?.url ?? '';
+      if (url !== lastSyncedUrl.current) {
+        const isEcho = sameUrlLoose(lastSyncedUrl.current, url); // 规范化回写（补斜杠/协议升级）= 回声，不动输入框
+        lastSyncedUrl.current = url;
+        if (!isEcho && !inputFocus.current) setInput(url);
+      }
       const t = requestAnimationFrame(() => setShown(true));
       return () => cancelAnimationFrame(t);
     }
     setShown(false);
     setInput('');
+    lastSyncedUrl.current = ''; // 关窗复位同步游标：下次开窗按当前 URL 正常回填
     setReaderPage(null);
     setIframeSlow(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, page?.url, setLoading]);
 
   // 阅读模式：拉取正文（/api/web-tools/read）

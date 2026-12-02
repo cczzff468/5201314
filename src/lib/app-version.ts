@@ -11,7 +11,7 @@
  */
 
 /** 当前最新版本（纯网页热更时与 APK versionName 可短暂不同步，下次重打 APK 对齐） */
-export const APP_VERSION = '2.8.2';
+export const APP_VERSION = '2.9.0';
 /** 版本号数字（与 android-shell versionCode 保持一致；覆盖安装要求只增不减；纯网页热更不动） */
 export const APP_VERSION_CODE = 101;
 
@@ -24,6 +24,17 @@ export interface AppReleaseNote {
 
 /** 版本历史（新→旧；设置 › APP 更新 页渲染，最新一条即当前版本） */
 export const APP_RELEASE_NOTES: AppReleaseNote[] = [
+  {
+    version: '2.9.0',
+    date: '2026-12-02',
+    items: [
+      '【网页热更·机主令「配置21个MCP但AI声称只有3个通道」可观测+动态路由根修】①fcRequest 常驻 [tools] 日志：每次构建 API 请求打印本轮真实注入的工具数量/字符数/完整清单——AI 再说「没有XX通道」时先看日志，清单里有就是提示词/记忆问题，没有才是注册问题；②删光所有截断逻辑（buildPhoneTools 恒全量返回零 slice，服务端防御上限 92→128）；实测网页模式全开 52 件（31 网页工具+21 个 mcp_*）全量在场，小红书/B站/微信读书通道 AI 物理可见；③系统提示词新增「平台链接路由铁律」（发小红书/B站/微信读书/淘宝链接必须调对应解析工具）+「通道清单为准铁律」（说没有通道前必须先核对本轮 tools 清单，记忆里旧说法一律作废）；④意图加权路由（只排序不过滤）：识别到链接/外卖/地图等意图时相关工具排到数组前面，绝不删除任何工具；⑤降级通道：仅当上游确认「工具数超限」报错才降级（意图Top5+链接类消息必带全部平台解析工具，永不因路由被过滤），服务端可配开关（AppConfig mcpRouting：auto/on/off，默认 auto），10 分钟自动恢复全量',
+      '【网页热更·机主令「深链探测+黑屏计时降级」】MCP 卡片深链探测窗口 2s→1.5s（黑屏绝不超 2s）；拉起后 >1s 显示 Loading「正在唤起对应应用…」；1.5s 仍未离开（无 App handler/拉起黑屏）→ Toast「未找到对应页面，正在为您打开网页版」并自动降级系统浏览器开官方 H5（不是只弹提示不动作）；无兜底的 scheme 卡如实提示不空转；新增 [card-link] 常驻日志打印卡片按钮最终执行的完整 URL/scheme（黑屏排查看日志即知走了哪级路由）',
+      '【网页热更·机主令「H5链接清洗」】路由前 http→强制升级 https（安卓 9+ 默认禁明文，明文链接进 WebView 直接黑屏）；裸域名（www.x.com/path）补 https 头；相对路径不猜拼（禁止前端猜测拼接）；历史毒数据自愈——旧版本自拼的 mcdonalds:// 卡片点开直接忽略 scheme 走官方 https',
+      '【网页热更·机主令「跳转逻辑收口公共组件」】全部 MCP 卡片统一走 card-link-router（新公开 openExternalCard(url, fallback) 入口）：scheme→探测+计时降级 / https（App Links）→原样透传直开 / 反内嵌域（麦当劳/小红书…）禁入内嵌 WebView / 拉起后 1.5s 界面无内容→计时降级 / Loading+Toast 全套；21 个 MCP 全量体检（见 download/mcp-card-audit.md）：零自拼 scheme、零明文 http、全部 scheme 卡配官方 fallback，重点抽查美团/滴滴未装 App、地图三选一、B站/小红书链接解析卡全覆盖',
+      '【网页热更·AI浏览器地址栏「删除后重渲染又显示旧值」根修】根因：地址栏回写 effect 依赖 page.url——阅读模式抽取完成后服务端回写规范化 URL（补尾斜杠）触发 effect 重跑，把用户刚删空/编辑中的输入无条件覆盖回旧值。修复：单一真相源分离（serverData=store 的 URL / userInput=输入框）——仅「URL 真实变化且非用户编辑中」才回填；规范化回声（补斜杠/协议升级）不覆盖；删除后的空输入永不复活；同页全量排查（MCP 控制台搜索/Key 输入/桌面 Spotlight 均无此模式）',
+    ],
+  },
   {
     version: '2.8.2',
     date: '2026-12-02',
