@@ -34,6 +34,7 @@ import '@/lib/ios/im-channel-sync';
 // （60s 轮询；同一轮过期 6h 内不重复；恢复在线自动清账；副作用引入即启动，模块级单例）
 import '@/lib/ios/wx-rescan-reminder';
 import '@/lib/ios/mcp-morning-brief';
+import '@/lib/ios/mcp-gateway-sync';
 import { shellScale } from '@/lib/ios/shell-scale';
 import StatusBar from './StatusBar';
 import HomeScreen from './HomeScreen';

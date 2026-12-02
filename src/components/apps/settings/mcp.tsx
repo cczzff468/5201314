@@ -2,27 +2,31 @@
 
 /**
  * ============================================================================
- * MCP 应用管理页（v2.7 → v2.8 · 机主令「MCP 完善行动」+ 本轮四项升级）
+ * MCP 控制台（v2.8 · 机主令「每个工具管自己的钥匙」全面重构）
  * ============================================================================
  *
- * 设置 › AI 感知与操控 › MCP（v2.8 机主令「mcp应用标签变成mcp」——页名从「MCP 应用」改「MCP」）：
- *   - 每个接入的 MCP 服务一个开关（机主令「关闭以后 AI 就不能用了，打开以后 AI
- *     使用 mcp」）：关 → 工具不注册+教学不注入（AI 完全不知道它存在）；开 → 工具
- *     注册+主动使用教学（AI 可用且会按人设记忆主动用）。
- *   - 外卖到家类 MCP 任一开启 → 页面顶部提示互斥已生效（内置美团/淘宝的 AI 下单
- *     通道被接管关闭；全部关闭自动恢复——无需重启，下一轮发送现场读取）。
- *   - 「检测可用性」→ GET /api/mcp-proxy?probe=1 真实探测各服务端通道（v2.8 扩到
- *     10 通道：AIHOT/搜索/高德/Playwright/天气/热搜/快递/汇率/12306/B站），如实显示。
- *   - 【v2.8 新】Key 配置中心（机主令「网页里配 Key」）：高德 AMAP_KEY / Exa /
- *     Tavily 直接在这里填，存服务器数据库（AppConfig），即时生效不用改环境变量
- *     重启；只回掩码状态不回明文；写需要管理员登录。
- *   - 开关即点即存（localStorage mcp-apps-v1，perception.ts 同款范式），下一轮生效。
- *   - v2.8 界面美化（机主令「界面图标再美化一下」）：品牌渐变图标块（135° 双色渐变
- *     + 内高光 + 品牌投影）、分类标题彩点、卡片行距/阴影精修。
+ * 设置 › AI 感知与操控 › MCP：
+ * - 【Key 内联】删掉旧版顶部全局「Key 配置中心」——Key/授权/免费三态内联到每个
+ *   工具行的手风琴展开区：输入框 + 「免费申请→」直达链接 + 「存服务器即时生效」
+ *   提示 + 已保存打码（前6后4，点「修改」才明文编辑）；
+ * - 【三态状态机】🟢 正常（已配 Key / 官方免费）/ 🟡 待配置（开着但没 Key：功能降级
+ *   如实标注，填完即时变绿）/ ⚫ 授权类（OAuth/扫码，显示状态+接入指引）；
+ *   头部汇总「🟢N 正常 · 🟡N 待配Key · ⚫N 授权 · 🔴N 故障（探测）」；
+ * - 【Key 策略（机主定调「付费的全归用户配」）】高德/百度/腾讯地图、Exa（付费）、
+ *   Tavily、瑞幸 Token 全部用户自己配；免费直连的（麦当劳/12306/天气/热搜/快递/
+ *   汇率/B站等）标「官方·无需配置」；授权类（美团跑腿/滴答/网盘）显示授权状态；
+ * - 【瑞幸 Token 有效期】配置时一并填到期日期（dateField），到期前 3 天行内黄条
+ *   提醒、过期红字提醒；
+ * - 【界面（机主给的视觉规格）】行高 52px、图标 24px 品牌渐变方块（未配 Key 图标
+ *   右上角黄点警示）、展开区浅灰 #F7F7FA、一次只展开一个手风琴、动画 200ms、
+ *   分组标题折叠时右侧「N个待配Key」摘要、顶部外卖互斥公告一次性可关闭、
+ *   通道可用性检测收进底部唯一全局卡；
+ * - 开关即点即存（localStorage），下一轮生效；v2.8 同时直推真机网关（微信/QQ
+ *   回复引擎同步用新清单）。
  */
 
-import { useEffect, useState } from 'react';
-import { Activity, KeyRound, ShieldAlert, Wifi } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Activity, ChevronRight, KeyRound, Search, ShieldAlert, Wifi } from 'lucide-react';
 import { DetailShell, GroupCard, GrayCard } from './shared';
 import {
   MCP_CATEGORY_LABELS,
@@ -43,7 +47,14 @@ function shade(hex: string, ratio: number): string {
   return `#${((r << 16) | (g << 8) | b).toString(16).padStart(6, '0')}`;
 }
 
-/** iOS 原生 51×31 大开关（root-page 飞行模式/提示词查看器同款） */
+/** Key 全字段可选的工具（没 Key 不算降级：搜索走免费源/滴滴走卡片链路） */
+const OPTIONAL_KEY_APPS = new Set(['search', 'didi']);
+
+/** 外卖互斥公告「一次性可关闭」持久化键（存当前开启组合——组合变化重新提醒） */
+const BANNER_KEY = 'mcp-banner-dismissed-v1';
+
+// ---------------- iOS 原生大开关 ----------------
+
 function McpSwitch({ on, onChange, label }: { on: boolean; onChange: (v: boolean) => void; label: string }) {
   return (
     <button
@@ -61,60 +72,111 @@ function McpSwitch({ on, onChange, label }: { on: boolean; onChange: (v: boolean
   );
 }
 
+// ---------------- 类型 ----------------
+
 interface ProbeState {
   checking: boolean;
-  /** 通道名 → 状态文案 */
   channels?: Record<string, string>;
   error?: string;
 }
 
-/** Key 配置状态 */
-interface KeyCenterState {
-  loading: boolean;
-  /** 三项 Key 的掩码状态（空=未配置） */
-  saved: { amap: string; exa: string; tavily: string };
-  inputs: { amap: string; exa: string; tavily: string };
+/** 单个工具的 Key UI 状态 */
+interface KeyFieldUi {
+  saved: string;
+  input: string;
+  editing: boolean;
+}
+
+interface ToolKeyUi {
+  fields: Record<string, KeyFieldUi>;
   saving: boolean;
   message: string;
 }
 
-const KEY_FIELDS: Array<{ id: 'amap' | 'exa' | 'tavily'; label: string; hint: string; placeholder: string }> = [
-  {
-    id: 'amap',
-    label: '高德地图 Key',
-    hint: 'AMAP_KEY · 配好后高德返回真实 POI/路线/地理编码数据',
-    placeholder: '在高德开放平台申请的 Web 服务 Key',
-  },
-  {
-    id: 'exa',
-    label: 'Exa 搜索 Key',
-    hint: 'EXA_API_KEY · 可选，配了优先走 Exa 联网搜索',
-    placeholder: 'exa.ai 的 API Key（可选）',
-  },
-  {
-    id: 'tavily',
-    label: 'Tavily 搜索 Key',
-    hint: 'TAVILY_API_KEY · 可选，Exa 未配/失败时走它',
-    placeholder: 'tavily.com 的 API Key（可选）',
-  },
-];
+type KeyStatus = 'ok' | 'pending' | 'auth';
+
+// ---------------- 主组件 ----------------
 
 export function McpAppsPage({ onBack }: { onBack: () => void }) {
-  // 页面仅在用户交互后挂载 = 纯客户端渲染，惰性读一次快照；点开关局部更新
   const [states, setStates] = useState(() => allMcpStates());
   const [probe, setProbe] = useState<ProbeState>({ checking: false });
   const [expanded, setExpanded] = useState<string | null>(null);
-  const [keyOpen, setKeyOpen] = useState(false);
-  const [keys, setKeys] = useState<KeyCenterState>({
-    loading: false,
-    saved: { amap: '', exa: '', tavily: '' },
-    inputs: { amap: '', exa: '', tavily: '' },
-    saving: false,
-    message: '',
-  });
+  const [search, setSearch] = useState('');
+  /** 展开的分组（手风琴：一次一组 + 单工具展开互斥） */
+  const [openGroup, setOpenGroup] = useState<McpCategory | null>('memory');
+  /** Key 状态（field → 打码快照） + 每工具输入态 */
+  const [keySaved, setKeySaved] = useState<Record<string, string>>({});
+  const [keyInputs, setKeyInputs] = useState<Record<string, KeyFieldUi>>({});
+  const [keyBusy, setKeyBusy] = useState<Record<string, boolean>>({});
+  const [keyMsg, setKeyMsg] = useState<Record<string, string>>({});
+  const [bannerDismissed, setBannerDismissed] = useState(false);
+
+  const deliveryOn = enabledDeliveryMcps();
+  const bannerSig = deliveryOn.map((d) => d.id).join(',');
+
+  useEffect(() => {
+    try {
+      setBannerDismissed(window.localStorage.getItem(BANNER_KEY) === bannerSig);
+    } catch {
+      /* 忽略 */
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bannerSig]);
+
+  const dismissBanner = (): void => {
+    setBannerDismissed(true);
+    try {
+      window.localStorage.setItem(BANNER_KEY, bannerSig);
+    } catch {
+      /* 忽略 */
+    }
+  };
+
+  // ---- 拉取 Key 打码快照（挂载即拉一次；保存后重拉） ----
+  const refreshKeys = async (): Promise<void> => {
+    try {
+      const res = await fetch('/api/mcp-proxy', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ action: 'getKeys' }),
+      });
+      const data = (await res.json()) as { ok?: boolean; keys?: Record<string, string> };
+      if (data.ok && data.keys) setKeySaved(data.keys);
+    } catch {
+      /* 静默 */
+    }
+  };
+
+  useEffect(() => {
+    void refreshKeys();
+  }, []);
+
+  // ---- 工具行三态判定 ----
+  const keyStatusOf = (app: McpAppDef): KeyStatus => {
+    const kc = app.keyConfig;
+    if (!kc) return 'ok';
+    if (kc.kind === 'free') return 'ok';
+    if (kc.kind === 'auth') return 'auth';
+    if (OPTIONAL_KEY_APPS.has(app.id)) return 'ok'; // 可选 Key：没配不算降级
+    const pending = (kc.fields || []).some((f) => !keySaved[f.field]);
+    return pending ? 'pending' : 'ok';
+  };
+
+  // ---- 过滤 + 汇总 ----
+  const visibleStates = useMemo(() => {
+    const kw = search.trim().toLowerCase();
+    if (!kw) return states;
+    return states.filter(({ app }) =>
+      [app.name, app.desc, app.toolName, app.provider].some((t) => t.toLowerCase().includes(kw)),
+    );
+  }, [states, search]);
 
   const onCount = states.filter((s) => s.on).length;
-  const deliveryOn = enabledDeliveryMcps();
+  const pendingCount = states.filter(({ app }) => keyStatusOf(app) === 'pending').length;
+  const authCount = states.filter(({ app }) => keyStatusOf(app) === 'auth').length;
+  const probeFail = probe.channels
+    ? Object.values(probe.channels).filter((v) => v.includes('异常') || v.includes('不可达')).length
+    : 0;
 
   const toggle = (app: McpAppDef, v: boolean) => {
     setMcpEnabled(app.id, v);
@@ -132,48 +194,22 @@ export function McpAppsPage({ onBack }: { onBack: () => void }) {
     }
   };
 
-  // Key 配置中心：展开时拉一次当前掩码状态
-  useEffect(() => {
-    if (!keyOpen || keys.loading || keys.saved.amap || keys.saved.exa || keys.saved.tavily) return;
-    let alive = true;
-    setKeys((k) => ({ ...k, loading: true }));
-    fetch('/api/mcp-proxy', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ action: 'getKeys' }),
-    })
-      .then((r) => r.json() as Promise<{ ok?: boolean; keys?: { amap?: string; exa?: string; tavily?: string } }>)
-      .then((d) => {
-        if (!alive) return;
-        setKeys((k) => ({
-          ...k,
-          loading: false,
-          saved: {
-            amap: d.keys?.amap || '',
-            exa: d.keys?.exa || '',
-            tavily: d.keys?.tavily || '',
-          },
-        }));
-      })
-      .catch(() => {
-        if (alive) setKeys((k) => ({ ...k, loading: false }));
-      });
-    return () => {
-      alive = false;
-    };
-  }, [keyOpen, keys.loading, keys.saved.amap, keys.saved.exa, keys.saved.tavily]);
-
-  const saveKeys = async () => {
+  // ---- 保存某工具的 Key（只传本工具的字段） ----
+  const saveToolKeys = async (app: McpAppDef): Promise<void> => {
+    const kc = app.keyConfig;
+    if (!kc || kc.kind !== 'key' || !kc.fields) return;
     const payload: Record<string, string> = {};
-    for (const f of KEY_FIELDS) {
-      const v = keys.inputs[f.id].trim();
-      if (v) payload[f.id] = v;
+    for (const f of kc.fields) {
+      const ui = keyInputs[f.field];
+      const v = ui?.input.trim();
+      if (v) payload[f.field] = v;
     }
     if (Object.keys(payload).length === 0) {
-      setKeys((k) => ({ ...k, message: '没有填写任何新 Key（留空的项保持原配置不变）' }));
+      setKeyMsg((m) => ({ ...m, [app.id]: '没有填写新 Key（留空保持原配置）' }));
       return;
     }
-    setKeys((k) => ({ ...k, saving: true, message: '保存中…' }));
+    setKeyBusy((b) => ({ ...b, [app.id]: true }));
+    setKeyMsg((m) => ({ ...m, [app.id]: '保存中…' }));
     try {
       const res = await fetch('/api/mcp-proxy', {
         method: 'POST',
@@ -182,156 +218,340 @@ export function McpAppsPage({ onBack }: { onBack: () => void }) {
       });
       const data = (await res.json()) as { ok?: boolean; text?: string; error?: string };
       if (data.ok) {
-        setKeys((k) => ({
-          ...k,
-          saving: false,
-          inputs: { amap: '', exa: '', tavily: '' },
-          message: data.text || '已保存（即时生效，无需重启）',
-        }));
-        // 重新拉掩码状态
-        const r2 = await fetch('/api/mcp-proxy', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ action: 'getKeys' }),
+        // 清输入 + 重拉打码快照（状态即时 🟡→🟢）
+        setKeyInputs((prev) => {
+          const next = { ...prev };
+          for (const f of kc.fields!) delete next[f.field];
+          return next;
         });
-        const d2 = (await r2.json()) as { keys?: { amap?: string; exa?: string; tavily?: string } };
-        setKeys((k) => ({
-          ...k,
-          saved: { amap: d2.keys?.amap || '', exa: d2.keys?.exa || '', tavily: d2.keys?.tavily || '' },
-        }));
+        setKeyMsg((m) => ({ ...m, [app.id]: data.text || '已保存（即时生效，无需重启）' }));
+        await refreshKeys();
       } else {
-        setKeys((k) => ({ ...k, saving: false, message: data.error || '保存失败' }));
+        setKeyMsg((m) => ({ ...m, [app.id]: data.error || '保存失败' }));
       }
     } catch (e) {
-      setKeys((k) => ({ ...k, saving: false, message: e instanceof Error ? e.message : '保存失败' }));
+      setKeyMsg((m) => ({ ...m, [app.id]: e instanceof Error ? e.message : '保存失败' }));
+    } finally {
+      setKeyBusy((b) => ({ ...b, [app.id]: false }));
     }
   };
 
+  const fieldUi = (field: string): KeyFieldUi => keyInputs[field] ?? { saved: '', input: '', editing: false };
+  const setFieldUi = (field: string, patch: Partial<KeyFieldUi>): void => {
+    setKeyInputs((prev) => ({ ...prev, [field]: { ...fieldUi(field), ...patch } }));
+  };
+
   const probeLabel: Record<string, string> = {
-    aihot: 'AIHOT',
-    search: '联网搜索',
-    amap: '高德',
-    playwright: 'Playwright',
-    weather: '天气',
-    hotlist: '热搜',
-    express: '快递',
-    exchange: '汇率',
-    train12306: '12306',
-    bilibili: 'B站',
+    aihot: 'AIHOT', search: '搜索', amap: '高德', baidu_map: '百度地图', tencent_map: '腾讯地图',
+    playwright: 'Playwright', weather: '天气', hotlist: '热搜', express: '快递', exchange: '汇率',
+    train12306: '12306', bilibili: 'B站',
   };
 
   return (
-    <DetailShell title="MCP" onBack={onBack}>
-      {/* 顶部说明卡 */}
+    <DetailShell title="MCP 控制台" onBack={onBack}>
+      {/* 顶部状态总览 + 搜索 */}
       <div className="px-1 pt-2">
         <GrayCard>
           <div className="flex items-start gap-2.5">
             <Activity className="mt-0.5 h-[18px] w-[18px] shrink-0 text-[#007AFF]" strokeWidth={2} />
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <p className="text-[14.5px] font-semibold">
-                MCP 扩展服务 · {onCount}/{states.length} 个已开启
+                MCP 控制台 <span className="font-normal text-zinc-500">· {onCount}/{states.length} 已开启</span>
               </p>
-              <p className="mt-1 text-[12.5px] leading-[1.6] text-zinc-500">
-                开着的 MCP，AI 能用（会结合人设和记忆主动用）；关着的，AI 完全不知道它存在。开关即点即存，下一轮对话立即生效，无需重启。
+              <p className="mt-1 text-[12px] leading-[1.6] text-zinc-500">
+                开着的 AI 能用（结合人设记忆主动用），关着的 AI 完全不知道它存在。开关即点即存、下一轮生效（真机微信/QQ 同步）。
               </p>
-              {/* 外卖互斥状态行 */}
-              {deliveryOn.length > 0 ? (
-                <div className="mt-2.5 flex items-start gap-1.5 rounded-[10px] bg-[#FFF4E5] px-2.5 py-2">
-                  <ShieldAlert className="mt-0.5 h-[14px] w-[14px] shrink-0 text-[#FF9500]" strokeWidth={2.2} />
-                  <p className="text-[11.5px] leading-[1.55] text-[#9A5B00]">
-                    外卖互斥已生效：{deliveryOn.map((d) => d.name).join('、')} 开启中——AI 不再使用网站内置美团/淘宝下单，改用这些 MCP 发下单卡片。全部关闭后自动恢复内置体验。
-                  </p>
-                </div>
-              ) : null}
+              <p className="mt-1.5 text-[11.5px] font-medium" aria-label="通道状态汇总">
+                <span className={pendingCount > 0 ? 'text-[#C77700]' : 'text-[#1E8A4C]'}>🟢 {states.length - pendingCount} 正常</span>
+                {pendingCount > 0 ? <span className="ml-2 text-[#C77700]">🟡 {pendingCount} 待配Key</span> : null}
+                {authCount > 0 ? <span className="ml-2 text-zinc-500">⚫ {authCount} 待授权</span> : null}
+                {probe.channels ? (
+                  <span className={probeFail > 0 ? 'ml-2 text-[#D43030]' : 'ml-2 text-zinc-400'}>
+                    🔴 {probeFail} 故障（点底部「检测」实时探测）
+                  </span>
+                ) : null}
+              </p>
             </div>
+          </div>
+          <div className="mt-2.5 flex items-center gap-2 rounded-[10px] bg-black/[0.04] px-3 py-2">
+            <Search className="h-[14px] w-[14px] shrink-0 text-zinc-400" strokeWidth={2.2} />
+            <input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="搜索工具（如：地图 / 热搜 / 12306）"
+              className="w-full bg-transparent text-[12.5px] outline-none placeholder:text-zinc-400"
+              aria-label="搜索 MCP 工具"
+            />
           </div>
         </GrayCard>
       </div>
 
-      {/* v2.8 Key 配置中心（机主令「网页里配 Key」） */}
-      <div className="mt-3 px-1">
-        <GrayCard>
-          <button
-            type="button"
-            data-testid="mcp-key-center-toggle"
-            onClick={() => setKeyOpen((v) => !v)}
-            className="flex w-full items-center gap-2.5 text-left"
-          >
-            <KeyRound className="h-[18px] w-[18px] shrink-0 text-[#8E5BFF]" strokeWidth={2} />
-            <div className="min-w-0 flex-1">
-              <p className="text-[14.5px] font-semibold">Key 配置中心</p>
-              <p className="mt-0.5 text-[11.5px] text-zinc-500">
-                {keys.saved.amap || keys.saved.exa || keys.saved.tavily
-                  ? '已配置的 Key：' +
-                    [
-                      keys.saved.amap ? `高德${keys.saved.amap}` : '',
-                      keys.saved.exa ? `Exa${keys.saved.exa}` : '',
-                      keys.saved.tavily ? `Tavily${keys.saved.tavily}` : '',
-                    ]
-                      .filter(Boolean)
-                      .join(' · ')
-                  : '高德/Exa/Tavily 的 Key 直接在这里填，存服务器即时生效（不填也能用：搜索走免费源，高德降级卡片模式）'}
+      {/* 外卖互斥公告（一次性可关闭：关闭后同组合不再出现，组合变化重新提醒） */}
+      {deliveryOn.length > 0 && !bannerDismissed ? (
+        <div className="mt-3 px-1">
+          <GrayCard>
+            <div className="flex items-start gap-1.5">
+              <ShieldAlert className="mt-0.5 h-[14px] w-[14px] shrink-0 text-[#FF9500]" strokeWidth={2.2} />
+              <p className="min-w-0 flex-1 text-[11.5px] leading-[1.55] text-[#9A5B00]">
+                外卖互斥已生效：{deliveryOn.map((d) => d.name).join('、')} 开启中——AI 不再使用网站内置美团/淘宝下单，改用这些 MCP 发下单卡片。全部关闭后自动恢复。
               </p>
+              <button
+                type="button"
+                onClick={dismissBanner}
+                className="shrink-0 rounded-full bg-black/[0.06] px-2 py-[2px] text-[10.5px] font-medium text-zinc-500 active:bg-black/10"
+                aria-label="关闭公告（同组合不再显示）"
+              >
+                知道了
+              </button>
             </div>
-            <span className={`shrink-0 text-[12px] text-zinc-400 transition-transform duration-200 ${keyOpen ? 'rotate-90' : ''}`}>›</span>
-          </button>
-          {keyOpen ? (
-            <div className="mt-3 space-y-3 border-t border-black/[0.05] pt-3">
-              {KEY_FIELDS.map((f) => (
-                <div key={f.id}>
-                  <p className="text-[12.5px] font-semibold">
-                    {f.label}
-                    {keys.saved[f.id] ? (
-                      <span className="ml-1.5 rounded-[5px] bg-[#E8F7EE] px-1.5 py-[1px] text-[10px] font-medium text-[#1E8A4C]">{keys.saved[f.id]}</span>
-                    ) : null}
-                  </p>
-                  <p className="mt-0.5 text-[11px] leading-[1.5] text-zinc-400">{f.hint}</p>
-                  <input
-                    type="password"
-                    value={keys.inputs[f.id]}
-                    onChange={(e) => setKeys((k) => ({ ...k, inputs: { ...k.inputs, [f.id]: e.target.value }, message: '' }))}
-                    placeholder={f.placeholder}
-                    className="mt-1.5 w-full rounded-[10px] border border-black/[0.08] bg-white px-3 py-2 text-[12.5px] outline-none placeholder:text-zinc-300 focus:border-[#007AFF]/50"
-                    aria-label={f.label}
-                  />
-                </div>
-              ))}
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  data-testid="mcp-key-save"
-                  disabled={keys.saving}
-                  onClick={() => void saveKeys()}
-                  className="rounded-full bg-[#007AFF] px-4 py-2 text-[12.5px] font-semibold text-white transition-opacity active:opacity-70 disabled:opacity-50"
-                >
-                  {keys.saving ? '保存中…' : '保存（即时生效）'}
-                </button>
-                {keys.message ? <p className="min-w-0 flex-1 text-[11.5px] leading-[1.5] text-zinc-500">{keys.message}</p> : null}
-              </div>
-              <p className="text-[10.5px] leading-[1.6] text-zinc-400">
-                保存需要管理员登录；Key 存在服务器数据库里，页面只显示掩码。留空的项保持原配置不变。
-              </p>
-            </div>
-          ) : null}
-        </GrayCard>
-      </div>
+          </GrayCard>
+        </div>
+      ) : null}
 
-      {/* 可用性检测卡 */}
-      <div className="mt-3 px-1">
+      {/* 分组折叠列表（一次一组手风琴 + 组内单工具展开互斥，200ms 动画） */}
+      {MCP_CATEGORY_ORDER.map((cat: McpCategory) => {
+        const items = visibleStates.filter((s) => s.app.category === cat);
+        if (items.length === 0) return null;
+        const pendingInGroup = items.filter(({ app }) => keyStatusOf(app) === 'pending').length;
+        const open = openGroup === cat || search.trim().length > 0;
+        return (
+          <div key={cat} className="mt-3">
+            <button
+              type="button"
+              onClick={() => {
+                setOpenGroup(open && search.trim().length === 0 ? null : cat);
+                setExpanded(null);
+              }}
+              className="mb-1.5 flex w-full items-center gap-1.5 px-3 py-1 text-left"
+              aria-expanded={open}
+              aria-label={`分组 ${MCP_CATEGORY_LABELS[cat]}，${items.length} 个工具`}
+            >
+              <span className="h-[6px] w-[6px] shrink-0 rounded-full" style={{ backgroundColor: items[0]?.app.tone || '#8E8E93' }} aria-hidden="true" />
+              <span className="text-[13px] font-medium text-zinc-500">{MCP_CATEGORY_LABELS[cat]}</span>
+              <span className="text-[11px] text-zinc-400">
+                {items.length}
+                {pendingInGroup > 0 ? <span className="ml-1.5 text-[#C77700]">· {pendingInGroup}个待配Key</span> : null}
+              </span>
+              <ChevronRight
+                className={`ml-auto h-[14px] w-[14px] shrink-0 text-zinc-400 transition-transform duration-200 ${open ? 'rotate-90' : ''}`}
+                strokeWidth={2.2}
+              />
+            </button>
+            <div
+              className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${open ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'}`}
+            >
+              <div className="overflow-hidden">
+                <GroupCard>
+                  {items.map(({ app, on }) => {
+                    const status = keyStatusOf(app);
+                    const isExpanded = expanded === app.id;
+                    const kc = app.keyConfig;
+                    return (
+                      <div key={app.id}>
+                        {/* 工具行：52px 行高 + 24px 图标 + 三态点 + 开关 */}
+                        <div
+                          className={`flex min-h-[52px] w-full items-center gap-3 px-4 py-2 ${isExpanded ? 'bg-[#F7F7FA]' : ''}`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => setExpanded(isExpanded ? null : app.id)}
+                            className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                            aria-expanded={isExpanded}
+                            aria-label={`${app.name}，${status === 'ok' ? '正常' : status === 'pending' ? '待配置 Key' : '待授权'}，点击展开`}
+                          >
+                            <span className="relative shrink-0">
+                              <span
+                                className="grid h-[24px] w-[24px] place-items-center rounded-[7px] text-[13px] shadow-[0_2px_5px_rgba(0,0,0,0.14),inset_0_1px_0_rgba(255,255,255,0.35)]"
+                                style={{
+                                  background: on
+                                    ? `linear-gradient(145deg, ${app.tone} 0%, ${shade(app.tone, 0.35)} 100%)`
+                                    : 'linear-gradient(145deg, #D8D8DC 0%, #C2C2C8 100%)',
+                                }}
+                                aria-hidden="true"
+                              >
+                                {app.icon}
+                              </span>
+                              {status === 'pending' ? (
+                                <span className="absolute -right-[3px] -top-[3px] h-[9px] w-[9px] rounded-full border-2 border-white bg-[#FF9500]" aria-hidden="true" />
+                              ) : null}
+                            </span>
+                            <span className="min-w-0 flex-1">
+                              <span className="flex w-full items-center gap-1.5">
+                                <span className={`truncate text-[15px] font-medium ${on ? '' : 'text-zinc-400'}`}>{app.name}</span>
+                                {status === 'ok' && (kc?.kind === 'free' || !kc) ? (
+                                  <span className="shrink-0 rounded-[5px] bg-[#E8F7EE] px-1 py-[1px] text-[9.5px] font-medium text-[#1E8A4C]">无需Key</span>
+                                ) : null}
+                                {app.sendsCard ? (
+                                  <span className="shrink-0 rounded-[5px] bg-black/[0.06] px-1 py-[1px] text-[9.5px] font-medium text-zinc-500">发卡片</span>
+                                ) : null}
+                              </span>
+                              <span className="mt-0.5 line-clamp-1 block w-full text-[11.5px] leading-tight text-zinc-500">{app.desc}</span>
+                            </span>
+                          </button>
+                          {/* 三态点 */}
+                          <span
+                            className={`h-[8px] w-[8px] shrink-0 rounded-full ${status === 'ok' ? 'bg-[#34C759]' : status === 'pending' ? 'bg-[#FF9500]' : 'bg-zinc-400'}`}
+                            aria-hidden="true"
+                          />
+                          <McpSwitch on={on} onChange={(v) => toggle(app, v)} label={`${app.name} MCP 开关`} />
+                        </div>
+
+                        {/* 手风琴展开区（#F7F7FA · 一次只展开一个） */}
+                        <div
+                          className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${isExpanded ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'}`}
+                        >
+                          <div className="overflow-hidden">
+                            <div className="border-t border-black/[0.05] bg-[#F7F7FA] px-4 py-3">
+                              <p className="text-[11.5px] leading-[1.6] text-zinc-600">{app.longDesc}</p>
+                              <p className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10.5px] text-zinc-500">
+                                <span>提供方：{app.provider}</span>
+                                <span>工具名：{app.toolName}</span>
+                              </p>
+
+                              {/* 三态 Key 区 */}
+                              {kc && kc.kind === 'free' ? (
+                                <div className="mt-2.5 flex items-center gap-1.5 rounded-[10px] bg-[#E8F7EE] px-2.5 py-2">
+                                  <span className="text-[11px]" aria-hidden="true">🟢</span>
+                                  <p className="text-[11px] font-medium text-[#1E8A4C]">官方/免费直连 · 无需配置，开箱即用</p>
+                                </div>
+                              ) : null}
+
+                              {kc && kc.kind === 'key' && kc.fields ? (
+                                <div className="mt-2.5 space-y-3 rounded-[10px] border border-black/[0.06] bg-white px-3 py-2.5">
+                                  <p className="flex items-center gap-1 text-[11.5px] font-semibold text-zinc-600">
+                                    <KeyRound className="h-[12px] w-[12px] text-[#8E5BFF]" strokeWidth={2.2} />
+                                    {status === 'pending' ? (
+                                      <span className="text-[#C77700]">待配置 Key（当前功能降级，配置后即时恢复）</span>
+                                    ) : (
+                                      <span className="text-[#1E8A4C]">Key 已配置（存服务器，即时生效）</span>
+                                    )}
+                                  </p>
+                                  {kc.fields.map((f) => {
+                                    const ui = fieldUi(f.field);
+                                    const saved = keySaved[f.field] || '';
+                                    const editing = ui.editing || !saved;
+                                    const dateHint = f.dateField ? (keySaved[f.dateField] || '') : '';
+                                    const expiry = f.dateField ? luckinExpiryState(dateHint) : null;
+                                    return (
+                                      <div key={f.field}>
+                                        <p className="flex flex-wrap items-center gap-1.5 text-[12px] font-medium">
+                                          {f.label}
+                                          {saved && f.dateField ? (
+                                            <span className={`rounded-[5px] px-1.5 py-[1px] text-[10px] font-medium ${expiry === 'expired' ? 'bg-[#FFE8E8] text-[#D43030]' : expiry === 'soon' ? 'bg-[#FFF4E5] text-[#C77700]' : 'bg-[#E8F7EE] text-[#1E8A4C]'}`}>
+                                              {expiry === 'expired' ? '已过期' : expiry === 'soon' ? `约 ${Math.max(1, daysLeft(dateHint))} 天后到期` : `有效期至 ${dateHint}`}
+                                            </span>
+                                          ) : null}
+                                        </p>
+                                        {f.hint ? <p className="mt-0.5 text-[10.5px] leading-[1.5] text-zinc-400">{f.hint}</p> : null}
+                                        {editing ? (
+                                          <input
+                                            type="password"
+                                            value={ui.input}
+                                            onChange={(e) => setFieldUi(f.field, { input: e.target.value, editing: true })}
+                                            placeholder={f.dateField ? `${f.label}（粘贴 Token）` : '粘贴 Key 后点保存'}
+                                            className="mt-1 w-full rounded-[8px] border border-black/[0.08] bg-white px-2.5 py-1.5 text-[12px] outline-none placeholder:text-zinc-300 focus:border-[#007AFF]/50"
+                                            aria-label={f.label}
+                                          />
+                                        ) : (
+                                          <div className="mt-1 flex items-center gap-2">
+                                            <p className="min-w-0 flex-1 truncate rounded-[8px] bg-black/[0.04] px-2.5 py-1.5 text-[12px] text-zinc-500">{saved}</p>
+                                            <button
+                                              type="button"
+                                              onClick={() => setFieldUi(f.field, { editing: true })}
+                                              className="shrink-0 rounded-full bg-black/[0.06] px-2.5 py-1 text-[11px] font-medium text-zinc-600 active:bg-black/10"
+                                            >
+                                              修改
+                                            </button>
+                                          </div>
+                                        )}
+                                        {f.dateField ? (
+                                          <input
+                                            type="date"
+                                            value={ui.input && f.dateField ? (keyInputs[f.dateField]?.input || '') : ''}
+                                            onChange={(e) => setFieldUi(f.dateField, { input: e.target.value, editing: true })}
+                                            className="mt-1 w-full rounded-[8px] border border-black/[0.08] bg-white px-2.5 py-1.5 text-[12px] outline-none focus:border-[#007AFF]/50"
+                                            aria-label="Key 有效期日期"
+                                          />
+                                        ) : null}
+                                        {expiry === 'soon' || expiry === 'expired' ? (
+                                          <p className="mt-1 rounded-[6px] bg-[#FFF4E5] px-2 py-1 text-[10.5px] font-medium text-[#C77700]">
+                                            {expiry === 'expired' ? '已过期：请到瑞幸开放平台重新申请并更新' : `3 天内到期（${dateHint}）：记得去续期，过期后降级演示口径`}
+                                          </p>
+                                        ) : null}
+                                        {f.applyUrl ? (
+                                          <a
+                                            href={f.applyUrl}
+                                            target="_blank"
+                                            rel="noreferrer"
+                                            className="mt-1 inline-flex items-center gap-0.5 text-[11px] font-medium text-[#007AFF] active:opacity-70"
+                                          >
+                                            {f.applyText || '免费申请'} →
+                                          </a>
+                                        ) : null}
+                                      </div>
+                                    );
+                                  })}
+                                  <div className="flex items-center gap-2 pt-0.5">
+                                    <button
+                                      type="button"
+                                      disabled={keyBusy[app.id]}
+                                      onClick={() => void saveToolKeys(app)}
+                                      className="rounded-full bg-[#007AFF] px-3.5 py-1.5 text-[12px] font-semibold text-white transition-opacity active:opacity-70 disabled:opacity-50"
+                                    >
+                                      {keyBusy[app.id] ? '保存中…' : '保存（即时生效）'}
+                                    </button>
+                                    {keyMsg[app.id] ? <p className="min-w-0 flex-1 text-[11px] leading-[1.4] text-zinc-500">{keyMsg[app.id]}</p> : null}
+                                  </div>
+                                  <p className="text-[10px] leading-[1.5] text-zinc-400">存服务器数据库、打码显示、保存需要管理员登录；留空项保持原配置。</p>
+                                </div>
+                              ) : null}
+
+                              {kc && kc.kind === 'auth' ? (
+                                <div className="mt-2.5 flex items-start gap-1.5 rounded-[10px] bg-black/[0.04] px-2.5 py-2">
+                                  <span className="text-[11px]" aria-hidden="true">⚫</span>
+                                  <div className="min-w-0 flex-1">
+                                    <p className="text-[11px] leading-[1.5] text-zinc-600">{kc.authHint}</p>
+                                    {kc.authUrl ? (
+                                      <a href={kc.authUrl} target="_blank" rel="noreferrer" className="mt-1 inline-flex items-center gap-0.5 text-[11px] font-medium text-[#007AFF] active:opacity-70">
+                                        查看接入方式 →
+                                      </a>
+                                    ) : null}
+                                  </div>
+                                </div>
+                              ) : null}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </GroupCard>
+              </div>
+            </div>
+          </div>
+        );
+      })}
+
+      {visibleStates.length === 0 ? (
+        <p className="mt-8 px-3 text-center text-[12.5px] text-zinc-400">没有匹配「{search}」的工具</p>
+      ) : null}
+
+      {/* 底部：通道可用性检测（唯一全局项） */}
+      <div className="mt-4 px-1">
         <GrayCard>
           <div className="flex items-center justify-between gap-3">
             <div className="flex min-w-0 items-center gap-2.5">
               <Wifi className="h-[18px] w-[18px] shrink-0 text-[#32ADE6]" strokeWidth={2} />
               <div className="min-w-0">
                 <p className="text-[14.5px] font-semibold">通道可用性检测</p>
-                <p className="mt-0.5 text-[11.5px] leading-[1.5] text-zinc-500">
+                <p className="mt-0.5 text-[11px] leading-[1.5] text-zinc-500">
                   {probe.channels
                     ? Object.entries(probe.channels)
                         .map(([k, v]) => `${probeLabel[k] || k}：${v}`)
                         .join(' · ')
                     : probe.error
                       ? `探测失败：${probe.error}`
-                      : '真实探测服务端各通道（AIHOT/搜索/高德/天气/热搜/快递/汇率/12306/B站/Playwright）'}
+                      : '真实探测 12 个服务端通道（搜索/高德/百度/腾讯/天气/热搜/快递/汇率/12306/B站/AIHOT/Playwright）'}
                 </p>
               </div>
             </div>
@@ -348,76 +568,27 @@ export function McpAppsPage({ onBack }: { onBack: () => void }) {
         </GrayCard>
       </div>
 
-      {/* MCP 分类分组列表（v2.8 美化：品牌渐变图标块 + 分类彩点标题） */}
-      {MCP_CATEGORY_ORDER.map((cat: McpCategory) => {
-        const items = states.filter((s) => s.app.category === cat);
-        if (items.length === 0) return null;
-        return (
-          <div key={cat} className="mt-4">
-            <div className="mb-2 flex items-center gap-1.5 px-3">
-              <span
-                className="h-[6px] w-[6px] shrink-0 rounded-full"
-                style={{ backgroundColor: items[0]?.app.tone || '#8E8E93' }}
-                aria-hidden="true"
-              />
-              <span className="text-[13px] font-medium text-zinc-500">{MCP_CATEGORY_LABELS[cat]}</span>
-              <span className="text-[11px] text-zinc-400">
-                {items.filter((i) => i.on).length}/{items.length} 开
-              </span>
-            </div>
-            <GroupCard>
-              {items.map(({ app, on }) => (
-                <div key={app.id}>
-                  <div className="flex w-full items-center gap-3 px-4 py-3">
-                    <span
-                      className="grid h-[36px] w-[36px] shrink-0 place-items-center rounded-[10px] text-[18px] shadow-[0_3px_8px_rgba(0,0,0,0.16),inset_0_1px_0_rgba(255,255,255,0.35)]"
-                      style={{
-                        background: on
-                          ? `linear-gradient(145deg, ${app.tone} 0%, ${shade(app.tone, 0.35)} 100%)`
-                          : 'linear-gradient(145deg, #D8D8DC 0%, #C2C2C8 100%)',
-                      }}
-                      aria-hidden="true"
-                    >
-                      {app.icon}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setExpanded(expanded === app.id ? null : app.id)}
-                      className="flex min-w-0 flex-1 flex-col items-start text-left"
-                    >
-                      <span className="flex w-full items-center gap-1.5">
-                        <span className={`truncate text-[15.5px] font-medium ${on ? '' : 'text-zinc-400'}`}>{app.name}</span>
-                        {app.sendsCard ? (
-                          <span className="shrink-0 rounded-[5px] bg-black/[0.06] px-1 py-[1px] text-[9.5px] font-medium text-zinc-500">发卡片</span>
-                        ) : null}
-                      </span>
-                      <span className="mt-0.5 line-clamp-1 w-full text-[12px] leading-tight text-zinc-500">{app.desc}</span>
-                    </button>
-                    <McpSwitch on={on} onChange={(v) => toggle(app, v)} label={`${app.name} MCP 开关`} />
-                  </div>
-                  {expanded === app.id ? (
-                    <div className="border-t border-black/[0.05] bg-black/[0.02] px-4 py-3">
-                      <p className="text-[12px] leading-[1.65] text-zinc-600">{app.longDesc}</p>
-                      <p className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-zinc-500">
-                        <span>提供方：{app.provider}</span>
-                        <span>工具名：{app.toolName}</span>
-                      </p>
-                    </div>
-                  ) : null}
-                </div>
-              ))}
-            </GroupCard>
-          </div>
-        );
-      })}
-
       {/* 底部口径说明 */}
-      <p className="mt-4 px-3 pb-6 text-[11px] leading-[1.7] text-zinc-400">
-        口径说明：AIHOT/天气/热搜/快递/汇率/12306/B站为真实数据直连（实时）；联网搜索未配 Key 时走免费源；高德在上方 Key
-        配置中心填 Key 后返回真实数据，未配时降级为跳转卡片（如实标注）；瑞幸/滴滴/小红书/微信读书等的核心链路是「AI 发卡片 →
-        机主点卡片直达对应 App」，卡片深链为真实协议，天气/热搜/快递/汇率/12306/B站卡片可点「刷新」实时更新。外卖互斥：外卖到家类
-        MCP 任一开启即接管内置美团/淘宝，全部关闭自动恢复。
+      <p className="mt-3 px-3 pb-6 text-[10.5px] leading-[1.7] text-zinc-400">
+        口径说明：天气/热搜/快递/汇率/12306/B站/AIHOT 为免费直连真实数据；搜索未配 Key 自动走免费源；高德/百度/腾讯地图配 Key 后真实检索（未配降级跳转卡片，如实标注）；瑞幸/滴滴/美团跑腿/小红书等核心链路是「AI 发卡片 → 机主点卡片直达 App」；卡片可刷新（真实数据原地更新）、订单卡可取消。真机微信/QQ 回复引擎已同步接入（FC 工具 + 标记协议双通道，开关变化下一轮生效）。
       </p>
     </DetailShell>
   );
+}
+
+// ---------------- 瑞幸 Token 有效期状态 ----------------
+
+function daysLeft(dateStr: string): number {
+  const t = Date.parse(dateStr);
+  if (!Number.isFinite(t)) return 999;
+  return Math.ceil((t - Date.now()) / 86_400_000);
+}
+
+function luckinExpiryState(dateStr: string): 'soon' | 'expired' | 'valid' | null {
+  if (!dateStr) return null;
+  const d = daysLeft(dateStr);
+  if (!Number.isFinite(d) || d > 900) return null;
+  if (d < 0) return 'expired';
+  if (d <= 3) return 'soon';
+  return 'valid';
 }

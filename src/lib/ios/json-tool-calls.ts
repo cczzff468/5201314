@@ -52,9 +52,12 @@ const TOOL_NAME_RE_SRC =
 export const TOOL_NAME_SET = new Set(TOOL_NAME_RE_SRC.split('|'));
 
 /** v2.7 工具名总校验：静态清单 + MCP 工具族泛匹配（mcp_amap / mcp_luckin…按开关动态注册，
- *  具体名单在 mcp-registry.ts，这里只认 mcp_ 前缀形状——零依赖防循环） */
+ *  具体名单在 mcp-registry.ts，这里只认 mcp_ 前缀形状——零依赖防循环）。
+ *  v2.8 根修：旧版手误写成自递归 isKnownToolName(name)（RangeError 栈溢出）——裸 JSON
+ *  工具调用提取路径一进就崩，模型手写调用的文本兜底提取从不生效（泄漏链路的一环）。
+ *  本意是查静态集合：TOOL_NAME_SET.has(name)。 */
 export function isKnownToolName(name: string): boolean {
-  return isKnownToolName(name) || /^mcp_[a-z0-9_]+$/i.test(name);
+  return TOOL_NAME_SET.has(name) || /^mcp_[a-z0-9_]+$/i.test(name);
 }
 
 /** 单个 {...} 片段的最大扫描跨度（防极端长文本死循环） */
@@ -462,7 +465,101 @@ function findXmlCallSpans(text: string): CallSpanInfo[] {
 
 /** 全部调用 span（裸 JSON + XML）按 start 升序（不去重叠——包裹标签内多调用共享区间） */
 function allCallSpans(text: string): CallSpanInfo[] {
-  return [...findCallSpans(text), ...findXmlCallSpans(text)].sort((a, b) => a.start - b.start);
+  return [...findCallSpans(text), ...findXmlCallSpans(text), ...findBracketCallSpans(text)].sort((a, b) => a.start - b.start);
+}
+
+/**
+ * v2.8 形状 D：方括号标签工具调用（机主真机微信实测泄漏形状）：
+ *   [工具调用:mcp_mcd]{"query":"早餐套餐"}
+ *   [工具调用：mcp_mcd]{"query":"早餐套餐 垫肚子 随便推荐一份"}
+ *   [MCP工具:mcp_luckin]{"drink":"生椰拿铁"} / [MCP:mcp_amap]{"query":"火锅"}
+ * 模型在没有 FC 通道的链路（真机网关 reply-engine）上会自发写这种格式——
+ * 识别成真实工具调用执行（参数 = 紧跟的 JSON 对象整体当扁平参数），
+ * 绝不当聊天文本发给机主。JSON 跨行/未写到闭括号由 scanBraceSpans 的
+ * 闭合配对天然支持（闭合才提取，半截不误伤正文）。
+ */
+/** v2.8 字符串内裸换行消毒：只转义 JSON 字符串字面量里的 \n/\r（token 间空白不动）——
+ *  模型手写调用时把换行直接写进字符串值（JSON.parse 拒收），消毒后可恢复解析 */
+function sanitizeJsonStringNewlines(frag: string): string {
+  let out = '';
+  let inStr = false;
+  let esc = false;
+  for (const ch of frag) {
+    if (inStr) {
+      if (esc) { out += ch; esc = false; continue; }
+      if (ch === '\\') { out += ch; esc = true; continue; }
+      if (ch === '"') { inStr = false; out += ch; continue; }
+      if (ch === '\n') { out += '\\n'; continue; }
+      if (ch === '\r') { out += '\\r'; continue; }
+      out += ch;
+      continue;
+    }
+    if (ch === '"') inStr = true;
+    out += ch;
+  }
+  return out;
+}
+
+function findBracketCallSpans(text: string): CallSpanInfo[] {
+  const infos: CallSpanInfo[] = [];
+  if (!text || !text.includes('[') && !text.includes('【')) return infos;
+  // v2.8 修正：标签正则不吞 '{'（吞了会把参数 JSON 的开括号吃掉导致 args 丢空）；
+  // 前缀词补 plain MCP/mcp 变体；后随 '{' 由 braceStart 扫描处理
+  const labelRe = /[【[]\s*(?:工具调用|MCP工具|MCP调用|MCP|mcp工具|mcp调用|mcp)\s*[:：]\s*([A-Za-z_][A-Za-z0-9_]*)\s*[】\]]/g;
+  let m: RegExpExecArray | null;
+  while ((m = labelRe.exec(text)) !== null) {
+    const fn = m[1];
+    if (!isKnownToolName(fn)) continue;
+    // 标签整体（含可选的前置 '{'/'('）从 m.index 起算
+    const afterLabel = m.index + m[0].length;
+    // 找紧跟的参数 JSON：从标签后第一个 '{' 起（跨行也认）
+    let braceStart = -1;
+    for (let k = afterLabel; k < Math.min(text.length, afterLabel + 20); k++) {
+      const ch = text[k];
+      if (ch === '{') { braceStart = k; break; }
+      if (ch === '\n' || ch === '\r') continue; // 换行后找
+      if (/\s/.test(ch)) continue; // 空白继续找
+      if (ch === '（' || ch === '(') continue; // 半层括号包裹
+      break; // 其它字符：没参数
+    }
+    if (braceStart < 0) {
+      // 无参数 JSON：无参调用（args={}）——标签本身就是调用
+      infos.push({ start: m.index, end: m.index + m[0].length - 1, call: { name: fn, args: {} } });
+      continue;
+    }
+    const braceEnd = scanBraceSpans(text.slice(braceStart))[0];
+    if (!braceEnd) continue; // JSON 未闭合：不提取（流式半截），等下一批
+    const frag = text.slice(braceStart, braceStart + braceEnd[1] + 1);
+    let obj: unknown;
+    try {
+      obj = JSON.parse(frag);
+    } catch {
+      // v2.8 实测形状：模型在字符串值里写真实换行（"早餐套餐\n垫肚子"）——JSON.parse
+      // 拒收裸控制字符。消毒（只转义字符串内部换行，token 间空白不动）后重试一次
+      try {
+        obj = JSON.parse(sanitizeJsonStringNewlines(frag));
+      } catch {
+        continue; // 真坏了：不当调用（正文原样，后续 MALFORMED 兜底）
+      }
+    }
+    let args: Record<string, unknown> = {};
+    if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
+      const o = obj as Record<string, unknown>;
+      // {"name":...,"arguments":...} 标准形状 → 走 parseToolCallShape 口径
+      if (typeof o.name === 'string' && o.name) {
+        const shaped = parseToolCallText(frag) ?? parseToolCallText(sanitizeJsonStringNewlines(frag));
+        if (shaped) {
+          infos.push({ start: m.index, end: braceStart + braceEnd[1], call: shaped });
+          continue;
+        }
+      }
+      args = o; // 扁平参数：{"query":"早餐套餐"}
+    } else {
+      continue; // 数组/字符串：不是参数对象
+    }
+    infos.push({ start: m.index, end: braceStart + braceEnd[1], call: { name: fn, args } });
+  }
+  return infos;
 }
 
 /** 把完整 span 覆盖的字符替换为 NUL（下标不漂移）——未闭合判定时掩掉已配平内容用 */

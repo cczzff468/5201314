@@ -22,6 +22,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { enabledGatewayMcps, gatewayMcpTeaching, execGatewayMcp, parseToolCallMarkers, stripToolCallShapes } from './mcp-exec';
 
 const SHARED_DIR = dirname(fileURLToPath(import.meta.url));
 const GW_DIR = join(SHARED_DIR, '..', 'im-gateway');
@@ -407,8 +408,9 @@ function splitDeviceSegments(text: string): string[] {
 
 /**
  * 收到用户消息 → 生成回复连发条目。
- * 行为对齐 im-gateway：system（人设 + 按档位连发块）+ 历史 + 用户消息 → LLM → 按句界拆条
- * （v2.5.12 起不按档位截断/合并——机主令「真机显示条数与网站一致，不设上限」），并写入历史。
+ * 行为对齐 im-gateway：system（人设 + 按档位连发块 + MCP 教学块）+ 历史 + 用户消息 →
+ * LLM（v2.8：FC 工具环 + 标记协议拦截）→ 按句界拆条（v2.5.12 起不按档位截断/合并——
+ * 机主令「真机显示条数与网站一致，不设上限」），并写入历史。
  * LLM 失败时 replies 为空（调用方决定是否兜底）。
  */
 export async function genReplies(channel: Channel, peer: string, userText: string, img?: string): Promise<ReplyOutcome> {
@@ -423,19 +425,100 @@ export async function genReplies(channel: Channel, peer: string, userText: strin
     // v2.5.7 上下文窗口 24 → 60（机主令「AI 记不住聊过的事」根修：一轮连发 5~8 条，24 条
     // 只够三四轮——几轮前说过的关键信息掉出窗口 AI 反复重问；60 条 ≈ 十几轮短期记忆够用）
     const history = readHistory(channel, peer).slice(-60).map((m) => ({ role: m.role, content: m.content }));
-    // 最后一条 history 即刚 append 的用户消息，无需重复拼
     // v2.5.5 连发条数跟随网站选择（机主令「真机上的回复条数跟随网页选择的回复条数」）：
     // system 换成「按档位生成的连发块」版（人设里嵌死的静态块先剥掉），切分上限 = 档位 N；
     // v2.5.6 max_tokens 也跟随档位（旧 700 半路截断是真机「只回两三条」的根因之一）
     const rc = getChannelReplyCount(channel);
-    const out = await llmChat([
-      { role: 'system', content: systemWithBurst(c.system, rc) },
-      ...history,
-    ], llmMaxTokensFor(rc));
-    // v2.5.12 句界切分不再按档位合并/截断（机主令「真机显示条数与网站一致，不设上限」）；
-    // 表情标记渲染在切分后逐段做（[表情包:ID] 标记不含句末标点，不会被切开）
-    const replies = splitDeviceSegments(out).map((seg) => renderStickerTags(seg)).filter((seg) => seg.length > 0);
-    let final = replies.length > 0 ? replies : [renderStickerTags(out)].filter(Boolean);
+    // v2.8 MCP 教学块 + FC 工具环 + 标记协议拦截（机主令「工具调用指令泄漏」根修）
+    const mcpTeaching = gatewayMcpTeaching();
+    const mcpApps = enabledGatewayMcps();
+    if (mcpApps.length > 0) {
+      console.log(`[reply-engine] 本轮注入 MCP 工具 ${mcpApps.length} 个: ${mcpApps.map((a) => a.toolName).join(',')}`);
+    }
+    const sys = systemWithBurst(c.system, rc) + (mcpTeaching ? '\n' + mcpTeaching : '');
+    const fcTools = buildFcTools();
+    const useFc = fcTools.length > 0 && (fcSupported !== false || Date.now() - fcUnsupportedAt > 3600_000);
+
+    let convo: Array<FcMessage> = [{ role: 'system', content: sys }, ...history.map((h) => ({ role: h.role as FcMessage['role'], content: h.content }))];
+    /** 执行过的工具标签（状态气泡用，取最后一个） */
+    let toolLabel = '';
+    let usedTools = false;
+
+    // ---- 第一段：FC 工具环（上游支持时）----
+    let out = '';
+    if (useFc) {
+      try {
+        for (let round = 0; round < 3; round++) {
+          const r = await llmChatRaw(convo, llmMaxTokensFor(rc), round === 0 ? fcTools : fcTools);
+          fcSupported = true;
+          const calls = r.tool_calls || [];
+          if (calls.length === 0) {
+            out = r.content;
+            break;
+          }
+          // 模型发起调用 → 真实执行 → 结果回传继续
+          usedTools = true;
+          convo.push({ role: 'assistant', content: r.content || '', tool_calls: calls });
+          for (const call of calls.slice(0, 4)) {
+            const name = call.function?.name || '';
+            const argsJson = call.function?.arguments || '{}';
+            const res = await runToolCall(name, argsJson);
+            toolLabel = res.label;
+            console.log(`[reply-engine] FC 工具执行 ${name} → ${res.ok ? 'ok' : 'fail'}: ${res.text.slice(0, 80)}`);
+            convo.push({ role: 'tool', tool_call_id: call.id || name, content: (res.ok ? '【成功】' : '【失败】') + res.text.slice(0, 2000) });
+          }
+          out = r.content || '';
+        }
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        if (msg.startsWith('TOOLS_UNSUPPORTED')) {
+          fcSupported = false;
+          fcUnsupportedAt = Date.now();
+          console.log('[reply-engine] 上游不支持 FC tools → 降级标记协议');
+          out = '';
+        } else {
+          throw e;
+        }
+      }
+    }
+
+    // ---- 第二段：标记协议拦截（[工具调用:mcp_x]{…}——机主实测泄漏形状）----
+    if (!out) {
+      const r = await llmChatRaw(convo, llmMaxTokensFor(rc));
+      out = r.content;
+    }
+    const parsed = parseToolCallMarkers(out);
+    if (parsed.calls.length > 0) {
+      // 模型手写了调用标记：拦截执行，绝不把 JSON 发给用户
+      usedTools = true;
+      const results: string[] = [];
+      for (const call of parsed.calls.slice(0, 4)) {
+        const res = await runToolCall(call.name, JSON.stringify(call.args));
+        toolLabel = res.label;
+        console.log(`[reply-engine] 标记协议执行 ${call.name} → ${res.ok ? 'ok' : 'fail'}: ${res.text.slice(0, 80)}`);
+        results.push(`${call.name}：${(res.ok ? '【成功】' : '【失败】') + res.text.slice(0, 2000)}`);
+      }
+      // 结果回传 → 重新生成人设化回复（不带 tools，逼出自然文字）
+      convo.push({ role: 'assistant', content: parsed.text.trim() || '（调用工具）' });
+      convo.push({
+        role: 'user',
+        content: `（系统已替你执行了工具调用，真实结果如下：\n${results.join('\n')}\n请用符合你人设的自然口语把结果转述给 TA——真实数据原原本本说进话里，演示口径要说明，失败如实说；绝不许在回复里出现 JSON/工具名/方括号标记。）`,
+      });
+      const regen = await llmChatRaw(convo, llmMaxTokensFor(rc));
+      out = regen.content;
+    }
+
+    // ---- 第三段：拆条 + 双保险剥除 + 状态气泡 ----
+    const cleaned = stripToolCallShapes(out);
+    const replies = splitDeviceSegments(cleaned)
+      .map((seg) => renderStickerTags(seg))
+      .map((seg) => stripToolCallShapes(seg).trim()) // 单段内残留再剥一次（跨行半截）
+      .filter((seg) => seg.length > 0);
+    let final = replies.length > 0 ? replies : [renderStickerTags(cleaned)].filter(Boolean);
+    // 工具执行过 → 前置一条人设化状态短消息（可感知不裸露，机主令「🔍 查询菜单中…」口径）
+    if (usedTools && final.length > 0) {
+      final = [`🔍 查${toolLabel || '资料'}中…`, ...final];
+    }
     // v2.5.8「继续聊」硬补段已删（机主令：不要低于下限时追加一轮 LLM 硬补——切分出多少条就发多少条）
     for (const r of final) appendHistory(channel, peer, 'assistant', r);
     return { ok: true, replies: final };
@@ -448,4 +531,97 @@ export async function genReplies(channel: Channel, peer: string, userText: strin
 /** 服务端主动发消息（AI 工具调用 / UI 测试发送）也进历史 */
 export function noteOutgoing(channel: Channel, peer: string, text: string): void {
   appendHistory(channel, peer, 'assistant', text);
+}
+
+// ---------------- v2.8 MCP 工具能力（机主令「工具调用指令泄漏」根修） ----------------
+
+/** FC 能力探测结果缓存：null=未探测；false=上游不支持（1h 内不再试，纯标记协议） */
+let fcSupported: boolean | null = null;
+let fcUnsupportedAt = 0;
+
+/** FC 工具定义（OpenAI 形状，来自注册表；每轮现场重建——开关下一轮立即生效） */
+function buildFcTools(): Array<Record<string, unknown>> {
+  return enabledGatewayMcps().map((a) => ({
+    type: 'function',
+    function: {
+      name: a.toolName,
+      description: a.toolDesc.slice(0, 500),
+      parameters: a.toolParams,
+    },
+  }));
+}
+
+interface FcMessage {
+  role: 'system' | 'user' | 'assistant' | 'tool';
+  content?: string;
+  tool_calls?: Array<{ id?: string; type?: string; function?: { name?: string; arguments?: string } }>;
+  tool_call_id?: string;
+}
+
+/**
+ * OpenAI 兼容调用（带可选 FC 工具；返回完整 message——tool_calls 交给调用方执行）。
+ * 与 llmChat 同退避重试；上游不支持 tools（4xx）时抛特定错误（调用方降级纯标记协议）。
+ */
+async function llmChatRaw(
+  messages: Array<FcMessage>,
+  maxTokens: number,
+  tools?: Array<Record<string, unknown>>,
+): Promise<{ content: string; tool_calls: FcMessage['tool_calls'] }> {
+  const c = loadCfg();
+  if (!c?.llm) throw new Error('LLM 未配置（im-gateway/local-config.json 缺 llm 段）');
+  const url = c.llm.baseUrl.replace(/\/+$/, '') + '/chat/completions';
+  const mt = Math.max(400, Math.min(8192, Math.floor(Number(maxTokens) || 700)));
+  let lastErr: Error = new Error('LLM 未配置');
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt > 0) await new Promise((r) => setTimeout(r, 2500 * attempt));
+    try {
+      const body: Record<string, unknown> = {
+        model: c.llm.model,
+        messages,
+        temperature: 0.85,
+        max_tokens: mt,
+      };
+      if (tools && tools.length > 0) body.tools = tools;
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: 'Bearer ' + c.llm.apiKey },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(120_000),
+      });
+      if (res.status === 429 || res.status === 503) {
+        lastErr = new Error(`LLM ${res.status} 限流（重试后仍失败，稍后自动恢复）`);
+        continue;
+      }
+      if (!res.ok) {
+        const detail = (await res.text()).slice(0, 200);
+        // 上游不支持 tools（400「tools/parallel_tool_calls not supported」类）：标记后降级
+        if (tools && res.status === 400 && /tool|function/i.test(detail)) {
+          throw new Error('TOOLS_UNSUPPORTED:' + detail);
+        }
+        throw new Error(`LLM ${res.status}: ` + detail);
+      }
+      const j = (await res.json()) as { choices?: Array<{ message?: { content?: string; tool_calls?: FcMessage['tool_calls'] } }> };
+      const msg = j.choices?.[0]?.message;
+      const content = typeof msg?.content === 'string' ? msg.content.trim() : '';
+      const toolCalls = Array.isArray(msg?.tool_calls) ? msg.tool_calls : undefined;
+      if (!content && (!toolCalls || toolCalls.length === 0)) throw new Error('LLM 空回复');
+      return { content, tool_calls: toolCalls };
+    } catch (e) {
+      lastErr = e instanceof Error ? e : new Error(String(e));
+      if (lastErr.message.startsWith('TOOLS_UNSUPPORTED')) throw lastErr; // 降级信号不上重试
+      if (!/限流/.test(lastErr.message)) throw lastErr;
+    }
+  }
+  throw lastErr;
+}
+
+/** 一次工具调用的执行结果摘要（回传模型用） */
+async function runToolCall(name: string, argsJson: string): Promise<{ label: string; ok: boolean; text: string }> {
+  let args: Record<string, unknown> = {};
+  try {
+    const p = JSON.parse(argsJson) as unknown;
+    if (p && typeof p === 'object' && !Array.isArray(p)) args = p as Record<string, unknown>;
+  } catch { /* 参数坏 JSON → 空参数执行（工具自己报缺参） */ }
+  const r = await execGatewayMcp(name, args);
+  return { label: r.label, ok: r.ok, text: r.text };
 }

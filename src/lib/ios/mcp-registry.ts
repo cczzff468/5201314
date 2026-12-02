@@ -82,6 +82,31 @@ export interface McpAppDef {
   defaultOn: boolean;
   /** 长描述（设置页详情展开；说明真实数据通道与降级行为） */
   longDesc: string;
+  /**
+   * v2.8 Key/授权配置（机主令「每个工具管自己的钥匙」「付费的全归用户配」）：
+   * - kind='free'：官方免费/自托管，无需任何配置（行内不渲染 Key 区，标「官方·无需配置」）；
+   * - kind='key'：需要 Key/Token（行内展开渲染输入框 + 申请直达链接 + 打码保存）；
+   * - kind='auth'：需要账号授权/OAuth（渲染授权状态说明 + 接入指引链接）。
+   */
+  keyConfig?: {
+    kind: 'key' | 'auth' | 'free';
+    /** key 类的可配字段（多数 1 个；联网搜索有 Exa+Tavily 两个） */
+    fields?: Array<{
+      /** AppConfig mcpKeys 行的字段名 */
+      field: string;
+      label: string;
+      /** 申请/控制台直达链接（只放确定真实的官网） */
+      applyUrl?: string;
+      applyText?: string;
+      /** 未配时的降级说明（行内如实标注） */
+      hint?: string;
+      /** 有效期日期字段（瑞幸 Token 类：到期前 3 天行内提醒） */
+      dateField?: string;
+    }>;
+    /** auth 类：当前状态说明 + 接入指引 */
+    authHint?: string;
+    authUrl?: string;
+  };
 }
 
 // ---------------- 工具参数 schema 快捷构造 ----------------
@@ -128,6 +153,10 @@ export const MCP_APPS: McpAppDef[] = [
     defaultOn: true,
     longDesc:
       '高德开放平台 MCP（amap-mcp 通道）。已配置 AMAP_KEY 时返回真实地理数据（POI 搜索/路线规划/地理编码）；未配置 Key 时自动降级为结构化演示数据 + 跳转卡片，链路永远可用。瑞幸咖啡、滴滴打车 MCP 的经纬度底座。',
+    keyConfig: {
+      kind: 'key',
+      fields: [{ field: 'amap', label: '高德 Web 服务 Key', applyUrl: 'https://lbs.amap.com/', applyText: '免费申请', hint: '未配置：降级为跳转卡片（不给真实 POI 数据）' }],
+    },
   },
   {
     id: 'kgmemory',
@@ -158,6 +187,7 @@ export const MCP_APPS: McpAppDef[] = [
     defaultOn: true,
     longDesc:
       'Model Context Protocol 官方 memory 服务（知识图谱型）的本地实现：实体-关系三元组存本地 IndexedDB，纯离线零依赖。星空记忆库存碎片记忆，这里建结构化关系网，两者互补（机主定调 P0）。',
+    keyConfig: { kind: 'free' },
   },
   {
     id: 'search',
@@ -187,6 +217,13 @@ export const MCP_APPS: McpAppDef[] = [
     defaultOn: true,
     longDesc:
       'Exa / Tavily 搜索 MCP（机主定调 P0「AI 认知时间不对」的根治）。三通道降级：配置 EXA_API_KEY → Exa 真实搜索；配置 TAVILY_API_KEY → Tavily 真实搜索；都没配 → 免费网页搜索源（无需任何 Key，开箱可用）。',
+    keyConfig: {
+      kind: 'key',
+      fields: [
+        { field: 'exa', label: 'Exa API Key（付费）', applyUrl: 'https://exa.ai/', applyText: '前往 exa.ai', hint: '不配也行：自动走免费搜索源' },
+        { field: 'tavily', label: 'Tavily API Key（免费额度）', applyUrl: 'https://tavily.com/', applyText: '免费注册', hint: 'Exa 未配/失败时走它' },
+      ],
+    },
   },
   {
     id: 'luckin',
@@ -219,6 +256,10 @@ export const MCP_APPS: McpAppDef[] = [
     defaultOn: true,
     longDesc:
       '瑞幸官方 luckin-mcp（免费、真实下单、createOrder 返回支付码——机主选定卡片链路样板）。当前以「结构化菜单/门店数据 + 订单卡片 + 跳转支付」链路运行：AI 调工具 → 聊天出订单卡片（取餐码/金额/明细）→ 机主点卡片跳瑞幸 APP/小程序完成支付。',
+    keyConfig: {
+      kind: 'key',
+      fields: [{ field: 'luckin_token', label: '瑞幸开放平台 Token', hint: '官方 Bearer Token（约 30 天有效期，到期行内提醒）', dateField: 'luckin_expires' }],
+    },
   },
   {
     id: 'didi',
@@ -251,6 +292,10 @@ export const MCP_APPS: McpAppDef[] = [
     defaultOn: true,
     longDesc:
       '滴滴官方 diditaxi-mcp（taxi_generate_ride_app_link「跳 App 深链」工具——与美团卡片深链同一套技术，机主定调）。运行模式：AI 估价（按里程估算区间）→ 叫车出打车卡片（起点→终点+预估价+车型）→ 机主点卡片跳滴滴 APP（深链）/ 网页版（兜底）确认行程。',
+    keyConfig: {
+      kind: 'key',
+      fields: [{ field: 'didi_key', label: '滴滴开放平台 Key（企业正式接入用）', hint: '个人使用无需填（卡片链路即可用）' }],
+    },
   },
   {
     id: 'xiaohongshu',
@@ -282,6 +327,7 @@ export const MCP_APPS: McpAppDef[] = [
     defaultOn: true,
     longDesc:
       'xiaohongshu-mcp（社区开源）。运行模式：AI 按关键词出结构化笔记清单（标题/作者/摘要/热度，演示数据如实标注）→ 自动发小红书跳转卡片 → 机主点卡片跳小红书 APP（xhsdiscover 深链）或网页搜索页。',
+    keyConfig: { kind: 'free' },
   },
   {
     id: 'bilibili',
@@ -314,6 +360,7 @@ export const MCP_APPS: McpAppDef[] = [
     defaultOn: true,
     longDesc:
       'v2.8 升级为真实数据：服务端走 B站公开接口（视频搜索 + 排行榜，buvid 引导后实测可用）——标题/UP主/播放量都是真的。接口风控时自动降级排行榜，再不可用回退前端演示口径（如实标注）。卡片深链照常直达 B 站 APP。',
+    keyConfig: { kind: 'free' },
   },
   {
     id: 'weread',
@@ -345,6 +392,7 @@ export const MCP_APPS: McpAppDef[] = [
     defaultOn: true,
     longDesc:
       'mcp-server-weread（社区开源）。运行模式：AI 按关键词出书单（书名/作者/简介/评分，演示数据如实标注）→ 自动发微信读书跳转卡片 → 机主点卡片跳微信读书 APP（weread 深链）或网页搜索页。',
+    keyConfig: { kind: 'free' },
   },
   {
     id: 'train12306',
@@ -378,6 +426,7 @@ export const MCP_APPS: McpAppDef[] = [
     defaultOn: true,
     longDesc:
       'v2.8 升级为真实数据：服务端直连 12306 官方余票查询（cookie 引导 + 端点重定向跟随，实测可用）——车次/时刻/历时/余票状态都是真的。「有」=有票，数字=剩余张数。官方接口偶发限流时如实报错并回退前端演示口径（如实标注）。',
+    keyConfig: { kind: 'free' },
   },
   {
     id: 'aihot',
@@ -409,6 +458,7 @@ export const MCP_APPS: McpAppDef[] = [
     defaultOn: true,
     longDesc:
       'AIHOT 官方 MCP（https://aihot.news/api/mcp，Streamable HTTP）。已实测直连成功：aihot_get_latest / aihot_search / aihot_get_daily 等 11 个真实工具，免鉴权免 Key，数据为真实实时抓取的 AI 领域热点。',
+    keyConfig: { kind: 'free' },
   },
   {
     id: 'mcd',
@@ -440,6 +490,7 @@ export const MCP_APPS: McpAppDef[] = [
     defaultOn: false,
     longDesc:
       '麦当劳官方 MCP（mcp.mcd.cn——网关在线，MCP 路径需官方鉴权）。当前以点餐卡片链路运行：AI 按餐品出菜单/订单（演示口径如实标注）→ 自动发麦当劳跳转卡片 → 机主点卡片跳麦当劳 APP（mcdonalds 深链）或官网菜单页。',
+    keyConfig: { kind: 'free' },
   },
   {
     id: 'dida',
@@ -472,6 +523,11 @@ export const MCP_APPS: McpAppDef[] = [
     defaultOn: false,
     longDesc:
       '滴答清单官方 MCP（mcp.dida365.com——实测 401 需 OAuth 账号授权）。当前以本地待办+卡片链路运行：待办真实落库（与备忘录互补）→ 自动发滴答清单跳转卡片 → 机主点卡片跳滴答 APP（ticktick 深链）或网页版。接入官方 OAuth 后可升级为真实双向同步。',
+    keyConfig: {
+      kind: 'auth',
+      authHint: '官方 MCP 需 OAuth 账号授权（mcp.dida365.com）· 当前以本地待办模式运行',
+      authUrl: 'https://mcp.dida365.com/',
+    },
   },
   {
     id: 'paotui',
@@ -504,6 +560,11 @@ export const MCP_APPS: McpAppDef[] = [
     defaultOn: true,
     longDesc:
       '美团官方开源跑腿 Skill（github.com/meituan/MT-Paotui-For-Client——机主拍板：美团单独走 Skill 通道不走 MCP）。运行模式：AI 解析买/送诉求出订单卡片（物品+地址+跑腿费，演示口径如实标注）→ 机主点卡片跳美团跑腿（imeituan 深链）或 H5 下单页。',
+    keyConfig: {
+      kind: 'auth',
+      authHint: '官方开源 Skill（MT-Paotui-For-Client）· 首次使用时扫码授权',
+      authUrl: 'https://github.com/meituan/MT-Paotui-For-Client',
+    },
   },
   {
     id: 'baidu_map',
@@ -531,10 +592,15 @@ export const MCP_APPS: McpAppDef[] = [
       webUrl: 'https://map.baidu.com/search/{query}',
       openText: '打开百度地图',
     },
-    transport: 'card',
+    transport: 'http',
+    endpoint: 'https://api.map.baidu.com',
     defaultOn: false,
     longDesc:
-      '百度地图开放平台 MCP（REST 需 BAIDU_MAP_AK，可在服务端环境变量配置）。未配置时以结构化演示数据+跳转卡片运行，链路永远可用。',
+      '百度地图开放平台（v2.8：在网页 MCP 控制台配置 AK 后走官方地点检索真实数据；未配 Key/接口失败自动回退跳转卡片链路，如实标注）。卡片深链照常直达百度地图 APP。',
+    keyConfig: {
+      kind: 'key',
+      fields: [{ field: 'baidu_map', label: '百度开放平台 AK', applyUrl: 'https://lbsyun.baidu.com/', applyText: '免费申请', hint: '未配置：降级为跳转卡片' }],
+    },
   },
   {
     id: 'tencent_map',
@@ -562,10 +628,15 @@ export const MCP_APPS: McpAppDef[] = [
       webUrl: 'https://map.qq.com/',
       openText: '打开腾讯地图',
     },
-    transport: 'card',
+    transport: 'http',
+    endpoint: 'https://apis.map.qq.com',
     defaultOn: false,
     longDesc:
-      '腾讯位置服务 MCP（REST 需 TENCENT_MAP_KEY，可在服务端环境变量配置）。未配置时以结构化演示数据+跳转卡片运行。',
+      '腾讯位置服务（v2.8：在网页 MCP 控制台配置 Key 后走官方地点搜索真实数据；未配 Key/接口失败自动回退跳转卡片链路，如实标注）。卡片深链照常直达腾讯地图 APP。',
+    keyConfig: {
+      kind: 'key',
+      fields: [{ field: 'tencent_map', label: '腾讯位置服务 Key', applyUrl: 'https://lbs.qq.com/', applyText: '免费申请', hint: '未配置：降级为跳转卡片' }],
+    },
   },
   {
     id: 'netdisk',
@@ -597,6 +668,11 @@ export const MCP_APPS: McpAppDef[] = [
     defaultOn: false,
     longDesc:
       'baidu-netdisk/mcp（社区开源，需百度账号授权）。当前以卡片链路运行：AI 出容量/文件信息（演示口径如实标注）→ 自动发网盘跳转卡片 → 机主点卡片跳百度网盘 APP（baidunetdisk 深链）或网页版。',
+    keyConfig: {
+      kind: 'auth',
+      authHint: '需百度账号授权（baidu-netdisk/mcp）· 当前以跳转卡片模式运行',
+      authUrl: 'https://github.com/Stark-X/baidu-netdisk-mcp',
+    },
   },
   {
     id: 'playwright',
@@ -625,6 +701,7 @@ export const MCP_APPS: McpAppDef[] = [
     defaultOn: false,
     longDesc:
       '@playwright/mcp（微软官方开源免费，机主定调 P1 仅后台测试用）。服务端装了 playwright 包时真实执行（打开网页/读正文/截图）；未安装时如实返回不可用，绝不假装成功。',
+    keyConfig: { kind: 'free' },
   },
   {
     id: 'weather',
@@ -655,6 +732,7 @@ export const MCP_APPS: McpAppDef[] = [
     defaultOn: true,
     longDesc:
       'v2.8 新接入：Open-Meteo 免费无 Key（开源气象数据聚合，实测可用）。城市名→经纬度→实时天气+3天预报+穿衣建议，全链路真实数据。卡片可点「刷新」实时更新。天气数据也是早安简报的数据源之一。',
+    keyConfig: { kind: 'free' },
   },
   {
     id: 'hotlist',
@@ -685,6 +763,7 @@ export const MCP_APPS: McpAppDef[] = [
     defaultOn: true,
     longDesc:
       'v2.8 新接入：60s.viki.moe 开源聚合接口（免费无 Key，实测可用）。微博/知乎/头条三榜实时数据，热度值真实。卡片可点「刷新」拉最新榜单。AIHOT 负责垂直的 AI 领域热点，本 MCP 负责大众全网热搜，两者互补。',
+    keyConfig: { kind: 'free' },
   },
   {
     id: 'express',
@@ -716,6 +795,7 @@ export const MCP_APPS: McpAppDef[] = [
     defaultOn: true,
     longDesc:
       'v2.8 新接入：快递100 公开查询接口（免费无 Key，实测可用）。未填公司时按顺丰/中通/圆通/韵达/申通/京东/EMS/德邦/极兔逐个探测，返回真实物流轨迹（时间+节点）。单号未揽收或查不到时如实说明。卡片可点「刷新」查最新轨迹。',
+    keyConfig: { kind: 'free' },
   },
   {
     id: 'exchange',
@@ -748,6 +828,7 @@ export const MCP_APPS: McpAppDef[] = [
     defaultOn: true,
     longDesc:
       'v2.8 新接入：frankfurter.dev（免费无 Key，欧洲央行牌价，实测可用）。主流币种实时汇率+金额换算，非央行牌价币种（加密货币/卢布等）如实报不支持。实际兑换以银行结算价为准（工具结果里也注明）。',
+    keyConfig: { kind: 'free' },
   },
 ];
 

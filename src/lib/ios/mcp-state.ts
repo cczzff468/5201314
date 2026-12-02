@@ -69,11 +69,46 @@ export function getMcpEnabled(id: string): boolean {
   return typeof v === 'boolean' ? v : app.defaultOn;
 }
 
-/** 设置单个 MCP 开关（立即生效；工具注册/教学注入/互斥判定下一轮全按新值） */
+// ---------------- v2.8 真机网关同步（机主令「真机微信也能用 MCP」） ----------------
+
+/**
+ * 把当前 MCP 开关清单直推本机网关（op:mcp-state → local-config.json mcp 段）。
+ * reply-engine 60s 缓存自动吸收 → 真机微信/QQ 的回复引擎下一轮就按新清单注入工具。
+ * fire-and-forget：网关没跑/连不上静默（下次同步再推），绝不阻塞开关交互。
+ */
+export function syncMcpStateToGateway(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const on = enabledMcpApps().map((a) => a.id);
+    void fetch('/api/im-gateway?XTransformPort=3100', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ op: 'mcp-state', on }),
+      signal: AbortSignal.timeout(8000),
+    }).catch(() => undefined);
+  } catch {
+    /* 静默 */
+  }
+}
+
+/** 开关变更后的防抖同步（1.5s 内连续切换只推一次） */
+let syncTimer: ReturnType<typeof setTimeout> | null = null;
+function scheduleGatewaySync(): void {
+  if (typeof window === 'undefined') return;
+  if (syncTimer) clearTimeout(syncTimer);
+  syncTimer = setTimeout(() => {
+    syncTimer = null;
+    syncMcpStateToGateway();
+  }, 1500);
+}
+
+/** 设置单个 MCP 开关（立即生效；工具注册/教学注入/互斥判定下一轮全按新值；
+ *  v2.8：同时防抖直推真机网关——微信/QQ 通道的回复引擎下一轮也用新清单） */
 export function setMcpEnabled(id: string, on: boolean): void {
   const st = loadState();
   st.on[id] = on;
   saveState(st);
+  scheduleGatewaySync();
 }
 
 /** 全量开关快照（设置页渲染用；返回新数组避免外部篡改） */

@@ -485,6 +485,8 @@ const HTTP_CARD_META: Record<string, { badge: string; refreshable: boolean }> = 
   aihot: { badge: '实时', refreshable: true },
   search: { badge: '搜索完成', refreshable: false },
   amap: { badge: '已完成', refreshable: false },
+  baidu_map: { badge: '已完成', refreshable: false },
+  tencent_map: { badge: '已完成', refreshable: false },
   playwright: { badge: '已完成', refreshable: false },
 };
 
@@ -513,7 +515,7 @@ export async function execMcpTool(toolName: string, args: Record<string, unknown
   }
   // 通道分发
   if (app.transport === 'http') {
-    // search/aihot/amap/playwright/weather/hotlist/express/exchange/train12306/bilibili → 服务端
+    // search/aihot/amap/baidu/tencent/playwright/weather/hotlist/express/exchange/train12306/bilibili → 服务端
     const r = await execViaProxy(app.id, args);
     if (r.ok) {
       const meta = HTTP_CARD_META[app.id];

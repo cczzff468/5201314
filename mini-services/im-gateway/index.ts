@@ -1836,6 +1836,28 @@ Bun.serve({
         glog('[im-gateway] 连发档位已更新：' + JSON.stringify(vals));
         return Response.json({ ok: true, msg: '连发档位已更新（真机回复条数跟随网页选择）' });
       }
+      // v2.8 MCP 开关同步（网站 op:mcp-state 直推）：把 MCP 开关清单合进 local-config.json
+      // mcp 段（reply-engine 60s 缓存自动吸收，不重物化不断线）——真机微信/QQ 回复引擎的
+      // MCP 工具清单与网站「下一轮立即生效」同口径。
+      if (op === 'mcp-state') {
+        const on = Array.isArray(body.on) ? (body.on as unknown[]).filter((x): x is string => typeof x === 'string') : null;
+        if (on === null) {
+          return Response.json({ ok: false, msg: '缺 on 数组（当前开启的 MCP id 清单）' }, { status: 200 });
+        }
+        try {
+          const file = localFilePath(LOCAL_CONFIG_FILE);
+          let cfg: Record<string, unknown> = {};
+          try {
+            cfg = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
+          } catch { /* 无既有配置 → 空对象起步 */ }
+          cfg.mcp = { on, at: Date.now() };
+          writeFileSync(file, JSON.stringify(cfg));
+          glog('[im-gateway] MCP 开关已同步：' + on.length + ' 个开启（reply-engine 下轮生效）');
+          return Response.json({ ok: true, msg: 'MCP 状态已同步（真机回复引擎 ' + on.length + ' 个 MCP 开启，下一轮生效）' });
+        } catch (e) {
+          return Response.json({ ok: false, msg: '同步失败：' + String((e as Error)?.message || e).slice(0, 100) }, { status: 200 });
+        }
+      }
       return Response.json({ ok: false, msg: '未知 op：' + (op || '(空)') }, { status: 400 });
     }
     return Response.json({ ok: false, msg: 'method ' + req.method }, { status: 405 });

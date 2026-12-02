@@ -76,42 +76,67 @@ async function fetchT(url: string, init: RequestInit, timeoutMs = TIMEOUT_MS): P
 // ---------------- Key 中心（机主令「网页里配 Key」：DB 优先于环境变量） ----------------
 
 const MCP_KEYS_ROW = 'mcpKeys';
+/**
+ * v2.8 Key 字段全集（机主令「每个工具管自己的钥匙」「付费的全归用户配」）：
+ * amap/exa/tavily（v2.7）+ baidu_map/tencent_map（地图三选一）+ luckin_token/luckin_expires
+ * （瑞幸官方 Token+有效期）+ didi_key（滴滴企业正式接入）。
+ */
+const MCP_KEY_FIELDS = [
+  'amap', 'exa', 'tavily',
+  'baidu_map', 'tencent_map',
+  'luckin_token', 'luckin_expires',
+  'didi_key',
+] as const;
+type McpKeyField = (typeof MCP_KEY_FIELDS)[number];
+
+/** 环境变量兜底映射（DB 优先，没配走 env——机主已有 env Key 的场景行为不变） */
+const KEY_ENV_MAP: Partial<Record<McpKeyField, string>> = {
+  amap: 'AMAP_KEY',
+  exa: 'EXA_API_KEY',
+  tavily: 'TAVILY_API_KEY',
+  baidu_map: 'BAIDU_MAP_AK',
+  tencent_map: 'TENCENT_MAP_KEY',
+};
+
 /** DB Key 缓存（30s TTL：写入后即时失效，读取高频时省一次查询） */
 let dbKeysCache: { at: number; v: Record<string, string> } | null = null;
+
+function emptyKeys(): Record<string, string> {
+  const v: Record<string, string> = {};
+  for (const k of MCP_KEY_FIELDS) v[k] = '';
+  return v;
+}
 
 async function readDbKeys(): Promise<Record<string, string>> {
   const now = Date.now();
   if (dbKeysCache && now - dbKeysCache.at < 30_000) return dbKeysCache.v;
+  const v = emptyKeys();
   try {
     const row = await db.appConfig.findUnique({ where: { key: MCP_KEYS_ROW } });
-    const v: Record<string, string> = { amap: '', exa: '', tavily: '' };
     if (row?.value) {
       const parsed = JSON.parse(row.value) as Record<string, unknown>;
       if (isPlainObject(parsed)) {
-        v.amap = s(parsed.amap);
-        v.exa = s(parsed.exa);
-        v.tavily = s(parsed.tavily);
+        for (const k of MCP_KEY_FIELDS) v[k] = s(parsed[k]);
       }
     }
-    dbKeysCache = { at: now, v };
-    return v;
   } catch {
-    const v: Record<string, string> = { amap: '', exa: '', tavily: '' };
-    dbKeysCache = { at: now, v };
-    return v;
+    /* DB 异常：全空（各通道自己降级） */
   }
+  dbKeysCache = { at: now, v };
+  return v;
 }
 
 /** 有效值 = 数据库配置 || 环境变量（写库即时生效，热路径 30s 缓存） */
-async function effKey(name: 'amap' | 'exa' | 'tavily'): Promise<string> {
+async function effKey(name: McpKeyField): Promise<string> {
   const dbKeys = await readDbKeys();
-  return dbKeys[name] || process.env[name === 'amap' ? 'AMAP_KEY' : name === 'exa' ? 'EXA_API_KEY' : 'TAVILY_API_KEY'] || '';
+  const envName = KEY_ENV_MAP[name];
+  return dbKeys[name] || (envName ? process.env[envName] || '' : '');
 }
 
 async function saveDbKeys(keys: Record<string, string>): Promise<void> {
   const merged = { ...(await readDbKeys()), ...keys };
   const clean: Record<string, string> = {};
-  for (const k of ['amap', 'exa', 'tavily'] as const) {
+  for (const k of MCP_KEY_FIELDS) {
     const v = s(merged[k]);
     if (v) clean[k] = v;
   }
@@ -123,11 +148,16 @@ async function saveDbKeys(keys: Record<string, string>): Promise<void> {
   dbKeysCache = null; // 写完立即失效缓存，下一轮读取即新值
 }
 
-/** Key 掩码（只回是否已配 + 尾 4 位，绝不回明文） */
-function maskKey(v: string | undefined): string {
+/**
+ * Key 掩码（v2.8 机主口径：前 6 后 4；短 Key 全打码）——绝不回明文。
+ * luckin_expires 是日期不是密钥，原样回（UI 显示有效期）。
+ */
+function maskKey(v: string | undefined, isDate = false): string {
   const t = String(v || '').trim();
   if (!t) return '';
-  return `已配置（****${t.slice(-4)}）`;
+  if (isDate) return t;
+  if (t.length <= 12) return `已配置（****${t.slice(-2)}）`;
+  return `已配置（${t.slice(0, 6)}…${t.slice(-4)}）`;
 }
 
 // ---------------- 通道一：联网搜索（Exa → Tavily → z-ai 免费） ----------------
@@ -314,7 +344,7 @@ async function callAmap(args: Record<string, unknown>): Promise<{ ok: boolean; t
   if (!key) {
     return {
       ok: true,
-      text: `高德开放平台 Key（AMAP_KEY）未配置——当前为降级模式：地点「${query}」的跳转卡片已发出，机主点卡片直达高德查看真实地图数据。去 设置 › AI 感知与操控 › MCP › 高德地图 里填写 Key 后即可返回真实 POI/路线数据。`,
+      text: `高德开放平台 Key（AMAP_KEY）未配置——当前为降级模式：地点「${query}」的跳转卡片已发出，机主点卡片直达高德查看真实地图数据。在本页「高德地图」行展开填写 Key（存服务器即时生效）后即可返回真实 POI/路线数据。`,
     };
   }
   try {
@@ -351,6 +381,70 @@ async function callAmap(args: Record<string, unknown>): Promise<{ ok: boolean; t
     return { ok: false, text: `高德地图在 ${city} 没搜到「${query}」（如实告诉机主，可换个说法重试一次）` };
   } catch (e) {
     return { ok: false, text: `高德通道异常：${e instanceof Error ? e.message : String(e)}` };
+  }
+}
+
+// ---------------- 通道三B/三C：百度地图 / 腾讯地图（v2.8 · 配 Key 后真实地点检索） ----------------
+
+async function callBaiduMap(args: Record<string, unknown>): Promise<{ ok: boolean; text: string }> {
+  const key = await effKey('baidu_map');
+  const query = s(args.query);
+  const city = s(args.city) || '北京';
+  if (!query) return { ok: false, text: '【失败】mcp_baidu_map 缺搜索关键词（query）' };
+  if (!key) {
+    return {
+      ok: true,
+      text: `百度地图 Key 未配置——降级模式：地点「${query}」的跳转卡片已发出，机主点卡片直达百度地图看真实位置。在本页「百度地图」行展开填 AK（lbsyun.baidu.com 免费申请）后返回真实检索数据。`,
+    };
+  }
+  try {
+    const url = `https://api.map.baidu.com/place/v2/search?query=${encodeURIComponent(query)}&region=${encodeURIComponent(city)}&city_limit=true&output=json&ak=${key}`;
+    const res = await fetchT(url, { method: 'GET' }, 10000);
+    const data = (await res.json()) as { status?: number; results?: Array<{ name?: string; address?: string; province?: string; location?: { lat?: number; lng?: number } }> };
+    if (data.status === 0 && data.results && data.results.length > 0) {
+      const lines = [`百度地图「${query}」（${city}）检索结果（真实数据）：`];
+      data.results.slice(0, 6).forEach((r, i) => {
+        const loc = r.location ? ` · 坐标 ${r.location.lng ?? '?'},${r.location.lat ?? '?'}` : '';
+        lines.push(`${i + 1}. ${r.name || ''} ${r.address || ''}${r.province ? ` · ${r.province}` : ''}${loc}`);
+      });
+      lines.push('地图卡片已发出，机主点卡片直达百度地图。');
+      return { ok: true, text: lines.join('\n') };
+    }
+    if (data.status === 0) return { ok: false, text: `百度地图在 ${city} 没搜到「${query}」（如实告诉机主）` };
+    return { ok: false, text: `百度地图接口返回 status=${data.status}（常见：AK 无效/配额用完——如实告诉机主检查 Key）` };
+  } catch (e) {
+    return { ok: false, text: `百度地图通道异常：${e instanceof Error ? e.message : String(e)}` };
+  }
+}
+
+async function callTencentMap(args: Record<string, unknown>): Promise<{ ok: boolean; text: string }> {
+  const key = await effKey('tencent_map');
+  const query = s(args.query);
+  const city = s(args.city) || '北京';
+  if (!query) return { ok: false, text: '【失败】mcp_tencent_map 缺搜索关键词（query）' };
+  if (!key) {
+    return {
+      ok: true,
+      text: `腾讯地图 Key 未配置——降级模式：地点「${query}」的跳转卡片已发出，机主点卡片直达腾讯地图看真实位置。在本页「腾讯地图」行展开填 Key（lbs.qq.com 免费申请）后返回真实检索数据。`,
+    };
+  }
+  try {
+    const url = `https://apis.map.qq.com/ws/place/v1/search?keyword=${encodeURIComponent(query)}&boundary=region(${encodeURIComponent(city)},0)&page_size=6&key=${key}`;
+    const res = await fetchT(url, { method: 'GET' }, 10000);
+    const data = (await res.json()) as { status?: number; message?: string; data?: Array<{ title?: string; address?: string; location?: { lat?: number; lng?: number } }> };
+    if (data.status === 0 && data.data && data.data.length > 0) {
+      const lines = [`腾讯地图「${query}」（${city}）检索结果（真实数据）：`];
+      data.data.slice(0, 6).forEach((r, i) => {
+        const loc = r.location ? ` · 坐标 ${r.location.lng ?? '?'},${r.location.lat ?? '?'}` : '';
+        lines.push(`${i + 1}. ${r.title || ''} ${r.address || ''}${loc}`);
+      });
+      lines.push('地图卡片已发出，机主点卡片直达腾讯地图。');
+      return { ok: true, text: lines.join('\n') };
+    }
+    if (data.status === 0) return { ok: false, text: `腾讯地图在 ${city} 没搜到「${query}」（如实告诉机主）` };
+    return { ok: false, text: `腾讯地图接口返回 status=${data.status}${data.message ? `（${data.message}）` : ''}——常见：Key 无效/配额用完，如实告诉机主` };
+  } catch (e) {
+    return { ok: false, text: `腾讯地图通道异常：${e instanceof Error ? e.message : String(e)}` };
   }
 }
 
@@ -909,14 +1003,15 @@ export async function POST(req: NextRequest): Promise<Response> {
   const action = s(b.action);
   if (action === 'getKeys') {
     const dbKeys = await readDbKeys();
-    return json({
-      ok: true,
-      keys: {
-        amap: maskKey(dbKeys.amap) || (process.env.AMAP_KEY ? `环境变量（****${process.env.AMAP_KEY.slice(-4)}）` : ''),
-        exa: maskKey(dbKeys.exa) || (process.env.EXA_API_KEY ? `环境变量（****${process.env.EXA_API_KEY.slice(-4)}）` : ''),
-        tavily: maskKey(dbKeys.tavily) || (process.env.TAVILY_API_KEY ? `环境变量（****${process.env.TAVILY_API_KEY.slice(-4)}）` : ''),
-      },
-    });
+    const keys: Record<string, string> = {};
+    for (const k of MCP_KEY_FIELDS) {
+      const isDate = k === 'luckin_expires';
+      const envName = KEY_ENV_MAP[k];
+      keys[k] =
+        maskKey(dbKeys[k], isDate) ||
+        (envName && process.env[envName] ? `环境变量（${maskKey(process.env[envName], isDate)}）` : '');
+    }
+    return json({ ok: true, keys });
   }
   if (action === 'saveKeys') {
     // 管理员才可写服务端 Key（防普通注册用户改全局配置）
@@ -926,12 +1021,12 @@ export async function POST(req: NextRequest): Promise<Response> {
     }
     const keysIn = isPlainObject(b.keys) ? b.keys : {};
     const clean: Record<string, string> = {};
-    for (const k of ['amap', 'exa', 'tavily'] as const) {
+    for (const k of MCP_KEY_FIELDS) {
       const v = s(keysIn[k]);
       if (v) clean[k] = v;
     }
     if (Object.keys(clean).length === 0) {
-      return json({ ok: false, error: '没有可保存的 Key（fields: amap / exa / tavily）' }, 400);
+      return json({ ok: false, error: `没有可保存的 Key（fields: ${MCP_KEY_FIELDS.join(' / ')}）` }, 400);
     }
     try {
       await saveDbKeys(clean);
@@ -963,6 +1058,14 @@ export async function POST(req: NextRequest): Promise<Response> {
     }
     case 'amap': {
       const r = await callAmap(args);
+      return json({ ok: r.ok, text: r.text });
+    }
+    case 'baidu_map': {
+      const r = await callBaiduMap(args);
+      return json({ ok: r.ok, text: r.text });
+    }
+    case 'tencent_map': {
+      const r = await callTencentMap(args);
       return json({ ok: r.ok, text: r.text });
     }
     case 'playwright': {
@@ -1027,6 +1130,12 @@ export async function GET(req: NextRequest): Promise<Response> {
   const amap = await probe(async () =>
     dbKeys.amap || process.env.AMAP_KEY ? '在线（已配 Key，真实数据）' : '在线（Key 未配，降级卡片模式）',
   );
+  const baidu_map = await probe(async () =>
+    dbKeys.baidu_map || process.env.BAIDU_MAP_AK ? '在线（已配 AK，真实数据）' : '在线（AK 未配，降级卡片模式）',
+  );
+  const tencent_map = await probe(async () =>
+    dbKeys.tencent_map || process.env.TENCENT_MAP_KEY ? '在线（已配 Key，真实数据）' : '在线（Key 未配，降级卡片模式）',
+  );
   const playwright = await probe(async () => {
     const pw = await loadPlaywright();
     return pw ? '在线（已安装）' : '未安装（P1 后台工具）';
@@ -1059,6 +1168,6 @@ export async function GET(req: NextRequest): Promise<Response> {
   return json({
     ok: true,
     at: Date.now(),
-    channels: { aihot, search, amap, playwright, weather, hotlist, express, exchange, train12306, bilibili },
+    channels: { aihot, search, amap, baidu_map, tencent_map, playwright, weather, hotlist, express, exchange, train12306, bilibili },
   });
 }

@@ -4394,3 +4394,29 @@ Stage Summary:
 - 主动使用增强：时段/星期场景化时机建议注入工具轮；早安简报 7:00-10:30 一天一张（真实天气+AI热点+待办+系统通知）
 - 界面：标签「MCP 应用」→「MCP」（入口+页名+引导文案全链路）；品牌渐变图标块+分类彩点+Key 配置卡；移除途牛/飞常准失效项（19→21：-2+4）
 - 关键新文件：src/lib/ios/mcp-morning-brief.ts、scripts/dev-daemon.py（沙箱进程守护化）、scripts/e2e-mcp-v28.mjs、scripts/e2e-mcp-card-v28.mjs；关键修改：mcp-registry.ts（21 项/真实口径）、mcp-proxy/route.ts（10 通道+Key 中心）、mcp-card.ts（交互+原地更新）、mcp-card-bubble.tsx（三按钮）、mcp-client.ts（http 卡片+回退+取消动作）、phone-tools.ts（触发/铁律/时机/工具族）、settings/mcp.tsx（重写）、root-page.tsx、chat.tsx/wx-app/qq-app chat-page.tsx（卡片 props+合并刷新）、app-version.ts（2.8.0）、PhoneShell.tsx
+
+---
+
+Task ID: 153
+Agent: 主控 Agent（Z.ai Code）
+Task: v2.8.1 机主两 bug 根修 + 三件事——①真机微信「工具调用指令泄漏成聊天文本」（[工具调用：mcp_mcd]{…} 被当聊天发出还切成三条气泡）②「AI 声称只有 3 个通道」毒记忆 ③MCP 控制台重构（Key 内联到工具行 + 付费 Key 全归用户配）+ 推送 GitHub
+
+Work Log:
+- 【bug① 根因链（真机微信截图实证）】真机微信走 _shared/reply-engine（v2.5.0 轻量引擎）——它 system 只有人设+连发块，【从来没有 MCP 工具能力】；模型想调工具只能手写 [工具调用：mcp_mcd]{"query":"早餐套餐 垫肚子 随便推荐一份"}（字符串值里还是真实换行）→ splitDeviceSegments 按行切三条气泡发出，JSON 没闭合没执行
+- 【bug① 修复（三道闸全落）】新 _shared/mcp-exec.ts（真机通道 MCP 执行器）：①reply-engine 接 FC——llmChatRaw 支持 tools（每轮现场重建、上游 400「tools 不支持」自动降级标记协议并 1h 负缓存）、tool_calls 真实执行→role:tool 回传继续（≤3 环）→人设化收尾；②标记协议拦截——parseToolCallMarkers 解析 [工具调用[:：]mcp_x]/[MCP[:：]x]（跨行 JSON、字符串内裸换行 sanitizeJsonStringNewlines 消毒后重试）→执行→结果回传→再生成一轮人设化回复；③stripToolCallShapes 双保险剥除（标签残留/半截 JSON/裸 mcp_ 行绝不进气泡）+ 工具执行期间前置「🔍 查麦当劳中…」状态短消息（可感知不裸露）；mock LLM 端到端复现机主实测原文验证：泄漏文本→拦截执行（麦当劳菜单）→「看饿了8！推荐猪柳蛋麦满分套餐，¥13.9，要我帮你下单吗」零泄漏 ✓；FC 场景（查天气）→ 真实 4.1℃ 数据 →「北京今天4度呢，多穿点别冻着，宝宝」✓
+- 【bug② 双根因】①reply-engine 无 MCP 清单（模型只能凭记忆）；②【毒记忆】：人设记忆区有一条「（12月2日）谢予安仅有瑞幸、麦当劳、跑腿通道，小红书未通」——AI 之前的胡话被记忆系统提取成「事实」写进人设，每轮自我强化。修复：①真机回复引擎注入完整 MCP 教学块（当前清单 + 「清单为准」铁律：记忆说没接一律以清单为准，绝不声称没通道/只有三条 + 链接路由规则：小红书/B站/网页链接→mcp_playwright 提正文）；②记忆提取器（api/memory/extract）加防毒规则：AI 自称的系统状态（有什么工具/接了什么通道/能不能做某操作）一律不提取——是系统配置不是人物事实
+- 【真机通道 MCP 能力】网关新 op:mcp-state（合进 local-config.json mcp 段，reply-engine 60s 缓存吸收不断线）；网站侧 mcp-state.setMcpEnabled 开关变化 1.5s 防抖直推 + 新常驻模块 mcp-gateway-sync.ts（PhoneShell 引入：加载即推 + 5 分钟兜底 + 回前台补推）——「下一轮立即生效」兑现到真机；执行器：http 型→站内 /api/mcp-proxy（真实数据同源：天气/热搜/快递/汇率/12306/B站/AIHOT/搜索/高德/Playwright/百度/腾讯）；卡片型→文本兜底（麦当劳菜单/瑞幸报价/跑腿单，如实标注演示口径）+ 小红书/微信读书给直达链接；滴答/知识图谱→网关本地文件库（local-mcp-dida-tasks.json / local-mcp-kg-triples.json）；单元验证 7/7（泄漏解析/半截不解析/真实天气/麦当劳兜底/未开如实失败/残留剥除）
+- 【站内泄漏链连带根修（重大）】json-tool-calls.ts v2.7 版 isKnownToolName 手误写成【自递归】（RangeError 栈溢出）——裸 JSON 工具调用提取路径一进就崩（模型手写调用的兜底提取从未生效，catch 后回退流式=文本泄漏的另一条路）。根修为 TOOL_NAME_SET.has + 新增形状 D findBracketCallSpans（方括号标签格式：[工具调用：xxx]/[MCP:xxx]/跨行 JSON/消毒重试）；单元验证 5/5（机主泄漏原文提取含三行换行 JSON ✓/半截不提取 ✓/混正文剥除干净 ✓/[MCP:] 格式 ✓/普通文本零误伤 ✓）
+- 【③MCP 控制台重构（机主给的完整设计稿落地）】settings/mcp.tsx 全量重写：删旧全局「Key 配置中心」；标题「MCP 控制台」+ 顶部状态汇总（🟢N 正常 · 🟡N 待配Key · ⚫N 待授权 · 🔴N 故障）+ 工具搜索框（按名/描述/工具名过滤）；分组手风琴折叠（一次一组 + 组内单工具展开互斥、200ms grid-rows 动画、折叠标题「N个待配Key」摘要）；行高 52px/图标 24px 品牌渐变方块（🟡 待配置图标右上角黄点）；展开区 #F7F7FA：longDesc+提供方/工具名+【key 型】Key 输入（已存打码前6后4点「修改」才编辑、免费申请直达链接、瑞幸 dateField 有效期徽标+到期前 3 天黄条/过期红字、保存即时生效）【free 型】「官方/免费直连·无需配置」绿条【auth 型】授权状态说明+接入指引链接；外卖互斥公告一次性可关闭（localStorage 记组合签名，组合变化重新提醒）；通道检测收进底部唯一全局卡（12 通道）；Playwright E2E 14 项验证（入口/标题/汇总/搜索/旧中心已删/21 开关/新工具在列/途牛飞常准零残留/搜索过滤/高德 Key 行展开+申请链接/三态/天气 free 态/探测回显/零 JS 错误）
+- 【Key 策略（机主令「付费的全归用户配」）】mcp-registry 每工具 keyConfig 元数据（kind: key/auth/free + fields{field,label,applyUrl,hint,dateField}）——高德/百度/腾讯地图、Exa（付费）、Tavily、瑞幸 Token（+有效期）、滴滴企业 Key 全部用户网页自配；免费直连（麦当劳/12306/天气/热搜/快递/汇率/B站/AIHOT/小红书/微信读书/知识图谱/Playwright）标无需配置；授权类（美团跑腿 GitHub Skill/滴答 OAuth/网盘）显示状态+指引；mcp-proxy Key 字段扩 8 个（MCP_KEY_FIELDS）+ 掩码改前6后4 + getKeys/saveKeys 全字段
+- 【百度/腾讯地图升级 http】callBaiduMap（place/v2/search 官方检索）/callTencentMap（ws/place/v1/search）——配 Key 真实数据（名称/地址/坐标），未配/失败降级跳转卡片（前端 CARD_EXECUTORS 回退，如实标注）；实测无 Key 降级文案+申请指引 ✓；探测扩到 12 通道
+- 【验证】tsc 0 错误；lint 0 errors（1 条 layout 基线）；站内单元 5/5 + 网关单元 7/7 + mock LLM 全链路 2 场景（泄漏拦截+FC）；控制台 Playwright E2E 14 项全过零 JS 错误；网关 op:mcp-state 实测同步 15 个 MCP；im-weixin-mcp 热重载新引擎就绪（persona/llm 恢复真实配置）；qqbot-mcp 依赖修复（dist 缺失重装，当前停在凭证认证失败=旧凭证失效，用户重新填写即可，与代码无关）
+- 【推送】git branch -M main + push -u origin main → github.com/cczzff468/5201314.git
+
+Stage Summary:
+- 真 机 微 信 泄 漏 根 修 ：reply-engine 接 MCP（FC+标记协议双通道执行+拦截+剥除三道闸），机主实测泄漏原文端到端复现并修复——「🔍 查麦当劳中…」状态气泡+人设化结果转述，零 JSON 泄漏
+- 「只有 3 个通道」根修：真机回复引擎注入完整 MCP 清单（清单为准铁律）+ 记忆提取器防毒规则（系统状态不进记忆）——毒记忆自我强化链路斩断
+- 真机通道 MCP 全链路：网站开关→网关（op:mcp-state）→reply-engine（http 真实数据/卡片文本兜底/滴答+图谱本地库）
+- 站内泄漏连带根修：isKnownToolName 自递归栈溢出（v2.7 潜伏 bug）+ 方括号标签格式提取（跨行 JSON/裸换行消毒）
+- MCP 控制台重构：Key 内联到每个工具行（三态/黄点/分组摘要/打码前6后4/申请直达/瑞幸有效期/搜索/一次性公告/底部检测/52px 行高/200ms 手风琴）；百度腾讯地图 http 化（配 Key 官方检索）
+- 关键新文件：mini-services/_shared/mcp-exec.ts、src/lib/ios/mcp-gateway-sync.ts；关键修改：reply-engine.ts（FC 环+标记拦截+状态气泡）、im-gateway/index.ts（op:mcp-state）、mcp-state.ts（开关直推）、mcp-registry.ts（keyConfig 21 项+百度腾讯 http）、mcp-proxy/route.ts（8 Key 字段+百度腾讯通道+前6后4掩码）、json-tool-calls.ts（自递归根修+形状 D）、settings/mcp.tsx（控制台重写）、api/memory/extract/route.ts（防毒规则）、PhoneShell.tsx、app-version.ts（2.8.1）
