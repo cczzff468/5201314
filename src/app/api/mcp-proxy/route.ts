@@ -148,6 +148,36 @@ async function saveDbKeys(keys: Record<string, string>): Promise<void> {
   dbKeysCache = null; // 写完立即失效缓存，下一轮读取即新值
 }
 
+// ---------------- v2.9 工具路由降级开关（机主令「降级开关做成服务端可配」） ----------------
+
+/** AppConfig 行：mcpRouting = { degrade: 'auto' | 'on' | 'off' }
+ *  - auto（默认）：仅当上游确认因工具数过多报错（客户端熔断标记）才降级注入；
+ *  - on：强制降级（意图 Top5 + 平台解析兜底）——特定上游工具数上限很低时用；
+ *  - off：永不降级（全量注入是底线，机主令「删除所有截断逻辑」）。 */
+const MCP_ROUTING_ROW = 'mcpRouting';
+
+async function readRoutingMode(): Promise<'auto' | 'on' | 'off'> {
+  try {
+    const row = await db.appConfig.findUnique({ where: { key: MCP_ROUTING_ROW } });
+    if (row?.value) {
+      const parsed = JSON.parse(row.value) as { degrade?: unknown };
+      const d = s(parsed.degrade);
+      if (d === 'auto' || d === 'on' || d === 'off') return d;
+    }
+  } catch {
+    /* DB 异常：默认 auto */
+  }
+  return 'auto';
+}
+
+async function saveRoutingMode(degrade: 'auto' | 'on' | 'off'): Promise<void> {
+  await db.appConfig.upsert({
+    where: { key: MCP_ROUTING_ROW },
+    update: { value: JSON.stringify({ degrade }) },
+    create: { key: MCP_ROUTING_ROW, value: JSON.stringify({ degrade }) },
+  });
+}
+
 /**
  * Key 掩码（v2.8 机主口径：前 6 后 4；短 Key 全打码）——绝不回明文。
  * luckin_expires 是日期不是密钥，原样回（UI 显示有效期）。
@@ -1001,6 +1031,27 @@ export async function POST(req: NextRequest): Promise<Response> {
 
   // ---- Key 中心动作（机主令「网页里配 Key」） ----
   const action = s(b.action);
+  // v2.9 工具路由降级开关（机主令「降级开关做成服务端可配」）：getRouting 谁都可读
+  // （客户端每轮构建请求前查询，60s 缓存）；saveRouting 需管理员（防普通用户关全局路由）。
+  if (action === 'getRouting') {
+    return json({ ok: true, routing: { degrade: await readRoutingMode() } });
+  }
+  if (action === 'saveRouting') {
+    const user = await getSessionUser(req);
+    if (!user || (user.role !== 'admin' && user.role !== 'super_admin')) {
+      return json({ ok: false, error: '需要管理员登录才能配置工具路由开关' }, 403);
+    }
+    const degrade = s((b.routing as { degrade?: unknown } | undefined)?.degrade);
+    if (degrade !== 'auto' && degrade !== 'on' && degrade !== 'off') {
+      return json({ ok: false, error: 'routing.degrade 只支持 auto / on / off' }, 400);
+    }
+    try {
+      await saveRoutingMode(degrade);
+      return json({ ok: true, text: `工具降级开关已设为 ${degrade}（auto=报错才降级 / on=强制降级 / off=永不降级，客户端 60s 内生效）` });
+    } catch (e) {
+      return json({ ok: false, error: `保存失败：${e instanceof Error ? e.message : String(e)}` }, 500);
+    }
+  }
   if (action === 'getKeys') {
     const dbKeys = await readDbKeys();
     const keys: Record<string, string> = {};

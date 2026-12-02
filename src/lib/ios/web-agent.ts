@@ -16,6 +16,8 @@
 import { useSyncExternalStore } from 'react';
 import { getAiActionTarget, buildAutonomyDirective } from './device-autonomy';
 import { buildPhoneTools, execWebTool, fcRequest, cleanToolLogs, isForegroundDisruptiveTool, withTimeout, type FcMessage } from './phone-tools';
+// v2.9 工具意图路由（机主令「动态路由（加权，非硬过滤）」）：恒全量+意图加权排序
+import { applyToolRouting, looksLikeToolsOverloadError, markToolsOverload } from './tool-routing';
 import { extractJsonToolCalls, stripJsonToolCalls } from './json-tool-calls';
 import { useSettings } from './store';
 
@@ -259,7 +261,9 @@ export async function runAgentTask(
   if (!t) return { ok: false, text: '任务内容为空' };
 
   // v1.9.39：工具全量下发（网页 9 + 真机模式下额外 12），无开关裁剪
-  const tools = buildPhoneTools();
+  // v2.9 意图路由：恒全量 + 按任务文本意图加权排序（链接/外卖/地图等工具前置）；
+  // 仅当上游确认工具数超限（熔断生效）且服务端开关允许时降级——绝不静默截断。
+  const tools = await applyToolRouting(buildPhoneTools(), t);
   if (tools.length === 0) {
     return { ok: false, text: '工具清单为空（异常状态，请刷新页面重试）' };
   }
@@ -328,6 +332,8 @@ export async function runAgentTask(
           resultText = '当前 AI 接口不支持工具调用，换一个支持 Function Calling 的接口就能派任务了';
           break;
         }
+        // v2.9 直连链路错误同样判工具数超限（fcRequest 已判代理链路）
+        if (e instanceof Error && looksLikeToolsOverloadError(400, e.message)) markToolsOverload();
         failed = true;
         resultText = `任务中断：${e instanceof Error ? e.message : '模型请求失败'}`;
         break;

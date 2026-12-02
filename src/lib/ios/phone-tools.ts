@@ -30,6 +30,8 @@
  */
 
 import { getAiActionTarget, phoneFcReady, buildAutonomyDirective } from './device-autonomy';
+// v2.9 工具意图路由（加权排序/降级/超限熔断——机主令「动态路由（加权，非硬过滤）」）
+import { applyToolRouting, looksLikeToolsOverloadError, markToolsOverload } from './tool-routing';
 import type { ApiConfig } from '@/lib/ios/store';
 import type { AwSnapshot } from './activitywatch';
 import { pushToolStatusBubble, updateLastToolStatus } from './tool-status-bubble';
@@ -1028,11 +1030,13 @@ export function buildPhoneTools(): PhoneToolDef[] {
   }
 
   // 服务端 sanitizeTools 上限：网页 22 + 真机 22 + v2.3.0 原生系统级 8 件 + v2.4.2 矩阵扩展 10 件
-  // + v2.4.3 媒体/日历 3 件（真机模式另有网页孪生 4 件不注册）= 65，
-  // 上限已同步提到 72（api/chat/route.ts sanitizeTools）
+  // + v2.4.3 媒体/日历 3 件（真机模式另有网页孪生 4 件不注册）= 65
   // + 系统备忘录 2 件（createMemo/readMemos，机主令）= 67
-  // + v2.7 MCP 工具族（v2.8：21 件·按开关全开时）= 88 → 上限 92 够用
-  return tools.slice(0, 92);
+  // + v2.7 MCP 工具族（v2.8：21 件·按开关全开时）= 88
+  // v2.9（机主令「删除所有截断逻辑」）：恒全量返回，不做任何 slice/filter 裁剪——
+  // 工具只增不减（v2.8 教学注入/意图加权排序都要求全量在场）；上游因工具过多报错时
+  // 由 tool-routing 的降级通道处理（意图 Top5+平台解析兜底），绝不静默截断。
+  return tools;
 }
 
 // ---------------- 工具执行器（全部走 web-tools 内部路由函数） ----------------
@@ -1861,6 +1865,20 @@ export async function fcRequest(
 ): Promise<FcUpstreamMessage> {
   const fcKey = `${config.baseUrl.trim()}|${config.model.trim()}`;
   if (FC_UNSUPPORTED.has(fcKey)) throw new Error('TOOLS_UNSUPPORTED');
+  // v2.9 常驻日志（机主令「AI 声称只有 3 个通道」排查第一步）：每次构建 API 请求时
+  // 打印本轮真实注入的工具数量/字符数/完整清单——肉眼可验「AI 到底看见几个通道」；
+  // AI 回复「没有XX通道/只接入3个」时，先看这里：清单里有就是提示词/记忆问题，
+  // 清单里没有才是注册/截断问题。永不删除（排查通道问题的唯一事实源）。
+  if (tools.length > 0) {
+    console.log(
+      '[tools] 数量:',
+      tools.length,
+      '字符数:',
+      JSON.stringify(tools).length,
+      '清单:',
+      tools.map((t) => t.function?.name ?? '').join(','),
+    );
+  }
   // 传输形状：本地消息原样带上 tool_calls / tool_call_id（服务端 toolMode 分支透传上游）
   const body: Record<string, unknown> = {
     messages,
@@ -1903,6 +1921,10 @@ export async function fcRequest(
       FC_UNSUPPORTED.set(fcKey, Date.now() + FC_UNSUPPORTED_TTL_MS);
       throw new Error('TOOLS_UNSUPPORTED');
     }
+    // v2.9 工具数超限熔断（机主令「仅当模型确认因工具数过多出错时才启用降级」）：
+    // 上游 4xx 且错误文本点名 tools/functions 超限 → 标记熔断，本轮之后的请求走
+    // 降级注入（意图 Top5+平台解析兜底）；FC 能力本身仍在（与 TOOLS_UNSUPPORTED 不同）。
+    if (looksLikeToolsOverloadError(res.status, detail)) markToolsOverload();
     if (directOnly) return tryDirect();
     throw new Error(detail);
   }
@@ -2483,6 +2505,9 @@ function buildMcpDirectiveLines(): string[] {
     '- 举例三：机主问的时间/新闻/天气/汇率你不确定（或你的记忆可能过时）——先调 mcp_search 联网搜索 / mcp_weather 查天气 / mcp_exchange 查汇率再回答，绝不凭旧记忆磘编数字；',
     '- 举例四：机主说「周末去哪玩」/「帮我找点灵感」——主动用 mcp_xiaohongshu 搜笔记、mcp_bilibili 找视频（真实搜索结果）、mcp_hotlist 看全网热点，发卡片给机主点开直达；',
     '- 点名必应：机主消息里出现「MCP」字样（用MCP / MCP搜一下…）= 机主点名要用扩展工具——本轮必须真的调用至少一个 mcp_* 工具（按诉求选最贴切的），绝不许空口回复「我用不了/没接这个」，也绝不许拿手机工具交差；',
+    // v2.9（机主令「配置21个MCP但AI声称只有3个通道」·分支B提示词根修）：
+    '- 平台链接路由铁律：机主消息里出现平台链接（小红书 xiaohongshu.com/xhslink.com、B站 bilibili.com/b23.tv、微信读书 weread.qq.com、淘宝 taobao.com/tmall.com、抖音/微博/知乎等）时，必须调用对应平台解析工具（mcp_xiaohongshu / mcp_bilibili / mcp_weread / mcp_search 等）解析内容后再回复，绝不许只凭链接字面猜测内容，也绝不许回「我打不开链接」；',
+    '- 通道清单为准铁律：回复「没有XX通道/没接入/只有3个通道」这类话之前，必须先逐个核对本轮 tools 清单——清单里有对应工具就必须直接调用；记忆/旧对话里关于通道数量的说法（如「只有瑞幸/麦当劳/跑腿」）一律过时作废，唯一事实是本轮清单。说不存在之前清单里却有的，是严重错误；',
     '- 生活琐事主动查：快递到哪了（mcp_express 真实物流轨迹）、汇率换算（mcp_exchange 欧洲央行牌价）、今天热搜（mcp_hotlist）——机主随口一问就用工具查真实数据，不要凭记忆报数字；',
     '- 需要发卡片的 MCP（外卖/打车/地图/小红书/B站/天气/热搜/快递/汇率/12306 等）调用后会自动把可点击的跳转卡片发进聊天，卡片上带「刷新」按钮（数据可实时更新）——你只管把卡片发出去，用自然的话说明卡片里有什么，不用让机主自己去 App 里找。',
     ...buildMcpTimingHints(),
@@ -2692,8 +2717,8 @@ export async function runPhoneToolRound(
   if (opts?.sessionKey) {
     setToolSessionContext(opts.sessionKey, opts.charName);
   }
-  const tools = buildPhoneTools();
-  if (tools.length === 0) return null;
+  const toolsRaw = buildPhoneTools();
+  if (toolsRaw.length === 0) return null;
   const convo: FcMessage[] = messages.map((m) => ({ ...m }));
   // v2.6 诉求判定（先于 system 包装：纯聊天基本功直通轮要换 system 包装方式）
   /** 机主最后一条指令（零工具轮 nudge 的「像不像任务」判定用；v2.7 先剥掉表情/图片/语音
@@ -2701,6 +2726,10 @@ export async function runPhoneToolRound(
   const lastUserMsg = stripChatNativeArchives(
     [...messages].reverse().find((m) => m.role === 'user')?.content ?? '',
   );
+  // v2.9 意图路由（机主令「动态路由（加权，非硬过滤）」）：恒全量 + 按本轮机主消息
+  // 意图加权排序（链接/外卖/地图等意图的相关工具排前面，模型注意力前置）；仅当上游
+  // 确认工具数超限（熔断生效）且服务端开关允许时才降级——每轮动态重建、绝不缓存快照。
+  const tools = await applyToolRouting(toolsRaw, lastUserMsg);
   const taskyInstruction = looksLikeTaskInstruction(lastUserMsg);
   // v2.8 机主令根修「我让 AI 使用 MCP，AI 一直没用」：机主点名 MCP 而模型零工具空谈时，
   // nudge 也要逼它调 mcp_* 工具（不只是手机工具）
@@ -2806,6 +2835,8 @@ export async function runPhoneToolRound(
       msg = await fcRequest(convo, tools, config, choice);
     } catch (e) {
       if (e instanceof Error && e.message === 'TOOLS_UNSUPPORTED') return null;
+      // v2.9 直连链路（fcRequest 代理失败转 direct）错误同样判工具数超限 → 熔断降级
+      if (e instanceof Error && looksLikeToolsOverloadError(400, e.message)) markToolsOverload();
       throw e; // 网络等其他错误：交给上层回退流式
     }
     const rawCalls = Array.isArray(msg.tool_calls) ? msg.tool_calls : [];

@@ -81,12 +81,16 @@ function isValidToolRoundMessages(value: unknown): value is ToolRoundMessage[] {
 
 /** v1.9.23 工具定义收窄：只放行 type:function 且函数名/描述/参数形状合法的项
  *  （v2.4.2 上限 64→72：真机模式 22 网页 + 30 真机 + 8 系统级 + 10 矩阵扩展 = 62，留余量；
- *   v2.7 上限 76→92：+ MCP 扩展服务工具族 18 件（mcp-amap/luckin/didi…按开关动态注册）） */
+ *   v2.7 上限 76→92：+ MCP 扩展服务工具族 18 件（mcp-amap/luckin/didi…按开关动态注册）；
+ *   v2.9 上限 92→128：+ v2.8 MCP 全家 21 件后网页模式 67 / 真机模式 88——92 已贴脸，
+ *   再加 MCP 会静默截断（机主令「删除所有截断逻辑」）。128 为防御性上限（防恶意
+ *   巨型 payload），正常路径（≤88+未来扩展）永不触顶；上游真报「工具过多」由客户端
+ *   tool-routing 降级通道处理，服务端绝不截断。） */
 function sanitizeTools(value: unknown): ToolDef[] {
   if (!Array.isArray(value)) return [];
   const out: ToolDef[] = [];
   for (const item of value) {
-    if (out.length >= 92) break;
+    if (out.length >= 128) break;
     if (typeof item !== 'object' || item === null) continue;
     const rec = item as Record<string, unknown>;
     const fn = rec.function;
@@ -721,6 +725,13 @@ export async function POST(req: NextRequest) {
       );
     }
     const tools = sanitizeTools(root.tools);
+    // v2.9 常驻日志（与客户端 fcRequest 同格式）：服务端透传上游前的最终工具清单——
+    // 客户端注入 88 个而这里只剩 3 个 = 中途被截断（永不发生：无截断逻辑，仅防御上限 128）
+    if (tools.length > 0) {
+      console.log(
+        `[tools] 服务端透传 数量: ${tools.length} 字符数: ${JSON.stringify(tools).length} 清单: ${tools.map((t) => t.function.name).join(',')}`,
+      );
+    }
     // v1.9.31：空 tools 的 toolMode 请求 = 工具轮的「最终汇报轮」（客户端 runPhoneToolRound
     // 收尾用 fcRequest(convo, [], config) 请求纯文字总结）——此前被 400 秒拒，导致
     // 「TA 没说话，只是安静地摆弄了一会儿你的手机」兜底文案常年顶包。放行：不带 tools
