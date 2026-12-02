@@ -4486,3 +4486,22 @@ Stage Summary:
 - 光说不做：action-guard 统一校验（三场景共用）+6 类意图路由表+空承诺核验轮+缺 Key 如实告知
 - 关键新文件：src/lib/server/memory-graph.ts、src/lib/ios/action-guard.ts、kg-confirm.ts、kg-facts.ts、src/components/apps/kg-confirm-sheet.tsx；关键修改：三 chat-page（尾巴）、mcp-registry（14 项+demo 分层）、mcp-card/mcp-card-bubble（source 黄角标+preferAppLink）、card-link-router（搜索词路由）、mcp-client（execKgMemory 官方链路+execXiaohongshu 演示格式示例）、phone-tools（统一校验接线+意图路由+教学四铁律）、mcp-proxy（kgmemory 通道）、PhoneShell（KgConfirmSheet）、settings/mcp（demo 黄条）
 - 真机验收清单（装机后）：微信里说「记住我喜欢吃蛋糕」→回复前弹结构化确认弹窗→允许→重启 App 问「我喜欢吃什么」答出生椰拿铁和蛋糕；点小红书卡→已装进 App 搜索页/未装网页搜索页（绝不 404）；点麦当劳卡→卡片有黄角标「演示数据」；说「点个麦当劳」→卡片+话术同轮出现
+
+---
+
+Task ID: 156
+Agent: 主控 Agent（Z.ai Code）
+Task: v3.4 机主令——尾巴锚定规则重做（尾巴坐标只由行顶/头像决定，不随气泡下方挂的内容漂移）+ QQ 转账卡补尾巴 + QQ App 删除咨询（只分析不动手）
+
+Work Log:
+- [锚定规则] 根因（机主诊断原文）：尾巴 absolute 于气泡、按气泡算——气泡下挂引用/翻译/卡片时气泡结构一变尾巴坐标就漂。新规则（机主给的算法）：头像固定 48px，尾巴位置只由行/头像决定——普通气泡尾巴=行顶+28px（≈头像底部）、转账卡片尾巴=行顶+24px（头像中心），下方挂多少内容坐标恒定
+- [三端矩阵] ①默认色气泡（QQ/微信/信息非装扮非iOS）：行容器 items-start（文字往下延伸，机主令「不要往上延伸」）→气泡顶=行顶锚定——微信 native 小三角 top-[11px]→top-[28px]（装扮纯色小三角保持 11px 不变）；②QQ 装扮（自定义颜色默认气泡/七彩/复古/iOS）：机主令「不变」——保持 v3.3 贴底形态（items-end+尾巴 bottom-0）；③微信 iOS 主题（非装扮）：文字/气泡内部往上延伸（items-end）+「小尾巴不要」（弯钩尾巴整体下线，四角 16px 不收角，机主令「其他东西也不要」）；④卡片尾巴统一 top-[24px]：wx cards 三处 chat-card-tail（11px→24px）+wx-gift（12→24）+MCP 卡箭头（13→24）；⑤信息 App：回 v2.6.0 钉顶验收形态（组首 top-0+scaleY(-1)+顶角收 4px）+行容器 items-start（机主令「信息默认色文字往下延伸」，钉顶天然恒定：组首气泡顶=行顶，译文内部长高长矮零位移）；typing 气泡三端同步
+- [QQ 转账卡尾巴] 历史遗漏根因：v1.9.27 卡片拆分时 QQ cards.tsx 三卡（红包/转账/亲属卡）从未实现尾巴（微信端有 chat-card-tail）。补齐：三卡加 chat-card-tail top-[24px] 菱形 13px（红包 #F5455C/转账 #29ABF2/亲属卡 #F7D488 跟卡体渐变色；终态灰卡 filter 作用于父按钮尾巴自动褪色）；RedPacketBubble 加 mine 参数（我发=右尾/对方=左尾），调用处传 mine
+- [E2E] e2e-tail-anchor-v34.mjs：微信默认主题（小三角 top-[28px] 断言+【漂移测试】带引用块 vs 纯文本消息尾巴相对行顶 offset 恒定 Δ=0px）+微信 iOS 主题（弯钩 0+小三角 0+ios-bub 在场+items-end）+QQ/信息（账号 gate 非阻断降级，代码层+tsc 已验证）；VLM 目检：默认主题尾巴 28px 头像中下部对齐/引用块不漂移/转账卡 24px 尾巴、iOS 主题无尾巴+文字底向上排布——全过；tsc+eslint 改动文件 0 错误
+- [QQ 删除咨询（机主令「先不要做，商量商量」）] 给出分析不动代码：①真机 QQ 记录查看——网关（qqbot-mcp）独立于 QQ 网页界面，删 QQ App 后记录仍存（网关 local-qq.json+浏览器 IndexedDB qq-chat-msgs）但失去查看入口；删前需做「记录归档页」（导出通用格式在设置/信息里只读查看）；②内存账本——QQ 页面是 lazy chunk（不打开不加载），删了省的是包体积/磁盘而非运行内存；真正吃运行内存的是 PhoneShell 常驻层+聊天流 store+网关进程；「QQ 主题并进微信」要动 bubble-style+主题系统回归风险大收益小；③建议——QQ 从桌面隐藏（注册表 hidden flag，代码保留随时恢复，观感等于删除）+内存单独 profile 排查，暂缓真删
+
+Stage Summary:
+- 尾巴锚定 v3.4：默认色文字往下延伸+小三角 28px/卡片 24px 恒定（漂移测试 Δ=0px）；QQ 装扮不动；微信 iOS 无尾巴上延伸；信息回钉顶
+- QQ 三卡（红包/转账/亲属卡）尾巴补齐（top-24px 头像中心）
+- 关键修改：wx/qq/sms 三 chat-page（行容器条件化+锚点）、qq-app/cards.tsx（三卡尾巴+mine）、wx-app/cards.tsx、wx-gift.tsx、mcp-card-bubble.tsx（卡片尾 24px）、chat.tsx（钉顶回归）
+- E2E 新增：scripts/e2e-tail-anchor-v34.mjs（漂移测试+VLM 目检）
