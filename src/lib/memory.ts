@@ -1398,12 +1398,14 @@ function memRecallBlockInner(contactId: string, app: MemApp, contextText: string
     if (m.privateSource !== false) return true; // 混合来源（含私聊部分）：私聊恒可见
     return gids.some((g) => groupMemVisible(g)); // 纯群聊来源：任一来源群互通开启才可见
   };
-  /** 群聊模式下的总结可见性：本群来源恒可见；纯私聊总结在互通开时可见；其他群的总结永不可见（群间隔离） */
+  /** 群聊模式下的总结可见性：本群来源恒可见；其他群的总结永不可见（群间隔离）；
+   *  v3.7（机主令记忆互通逻辑反转）：成员的【私聊/朋友圈】总结恒带进群聊（否则成员不知道聊什么）
+   *  ——互通开关只管「群→私聊」方向（群里发生的事进不进成员的私聊记忆），不再影响「私→群」 */
   const summaryVisibleInGroup = (m: Pick<MemCore, 'groupIds' | 'privateSource'>): boolean => {
     const gids = m.groupIds ?? [];
     if (gids.includes(curGroup)) return true;
     if (gids.some((g) => g !== curGroup)) return false; // 沾了其他群来源：不进本群上下文
-    return interopOn(curGroup) && m.privateSource !== false;
+    return m.privateSource !== false; // 纯私聊/朋友圈来源：恒可见（不再受互通开关门控）
   };
   /** 碎片级可见性（来源精确到条） */
   const fragVisiblePrivate = (f: MemFragment): boolean => {
@@ -1412,7 +1414,7 @@ function memRecallBlockInner(contactId: string, app: MemApp, contextText: string
   };
   const fragVisibleInGroup = (f: MemFragment): boolean => {
     if (f.source === 'group') return f.sourceGroupId === curGroup; // 只读当前群（群间隔离）
-    return interopOn(curGroup); // 自己的私聊/朋友圈记忆：互通开启才可见
+    return true; // v3.7：自己的私聊/朋友圈记忆恒带进群聊（互通开关只管「群→私聊」方向）
   };
   // 长期记忆（顶层画像）：全量注入（安全上限 8 条防失控）；用户手动设置过期的长期不再注入；
   // 被新记忆更正（supersededAt）的旧画像不再注入（B7：新旧矛盾以新为准）
@@ -1493,7 +1495,7 @@ function memRecallBlockInner(contactId: string, app: MemApp, contextText: string
   // 头部说明按互通状态分文案（跨 App 互通修复）：角色必须被告知「多端同一个人」以及
   // 本次能看到哪些来源的记忆——否则带「·微信」标注的碎片会被当成无关信息，甚至否认在别处的对话
   const headScope = isGroupMode
-    ? '群聊模式：下面只给本群可见的共同经历'
+    ? '群聊模式：下面是本群可见的共同经历，以及你自己在私聊里的记忆（群里聊过的事进不进你的私聊记忆由互通开关决定，但你的私聊记忆始终都在）'
     : share
       ? '下面是你在微信、QQ、信息、电话、X论坛里和TA亲身经历过的事，带App标注的条目来自对应那一端'
       : '仅本App的经历（跨应用互通已关闭）：你在其他App和TA聊过的内容这里看不到';

@@ -4529,3 +4529,38 @@ Stage Summary:
 - QQ 三卡：尾巴从 overflow-hidden 内移到外层（双层结构）真正可见
 - 关键修改：wx-app/chat-page.tsx（行容器+旗帜尾巴+iOS 弯钩）、qq-app/chat-page.tsx（行容器+typing+拉黑卡行）、qq-app/cards.tsx（三卡双层结构）、voice-bubble.tsx+globals.css（语音旗帜尾）、app-version.ts（3.5.0）
 - E2E 新增：verify-v35.mjs（8 断言）、verify-decor.mjs；证据图 download/v35-fixed-*.png
+
+---
+
+## 2026-12-02 · v3.7 机主令 18 项全量落地（语音管线重做 + 人设锁定 + 群聊上下文 + 尾巴方向 + 记忆互通反转）
+
+Task ID: 158
+Agent: 主控 Agent（Z.ai Code）
+Task: 机主令 18 组问题一次收口——①SenseVoice 下载丢失 ②AI 语音转文字失败 ③群红包卡尾巴反 ④群转账接收卡 ⑤记忆互通逻辑反转 ⑥信息App尾巴方向（首个无尾/末个底尾） ⑦iOS 主题群聊气泡对齐私聊 ⑧人设锁定（性别变了） ⑨群聊上下文注入（听不懂人话） ⑩AI 语音后台合成直发语音气泡 ⑪删内置 z-ai-web-dev-sdk→文字语音  ⑫发照片要催好多遍 ⑬生图弹层输入被键盘挡/点击后立即关闭 ⑭AI 输入时拦截我干别的 ⑮群聊一个气泡两句话 ⑯群卡名字位置 ⑰群聊设置删 AI 语音频率 ⑱信息App 尾巴与 QQ/微信 iOS 主题同逻辑
+
+Work Log:
+- [SenseVoice 下载丢失根修] 病根实锤（代码级）：public/sw.js activate 清旧缓存是「白名单外全删」——sensevoice-asr-v1（240MB 端侧模型）每次 SW 版本激活（每次部署/字节变更）都被连带清掉 → 「下载完过一会儿又变未下载」。修复：activate 白名单加 /^sensevoice-asr/ 前缀豁免 + offline-asr.ts 下载前 navigator.storage.persist()（防浏览器磁盘压力静默逐出）
+- [AI 语音转文字失败根修] 病根：转文字 handler 只在 `!v.url && v.localText` 才直接用原文——AI 语音消息（synth='api' 有音频+有 localText）却走 ASR 路径（离线模型未就绪/云端 STT 未配置即「转文字失败」）。修复：五端（chat/wx/qq/qq-group/wx-group）一律 `v.localText` 优先直接显示原文（AI 语音与文字转语音的原文就是权威文本，无需识别）
+- [v3.7 AI 语音直发管线（五端重做）] ai-voice.ts 重写：新增 buildTextVoiceClip（文字语音占位：url=''、synth='builtin'、localText=清洗原文）+ upgradeVoiceInBackground（配置了语音 API 才后台合成、成功原地升级 url/synth='api'、失败静默保持文字语音）；删除 synthAiVoiceThenNotify/undoLastAiVoiceDecision/synthesizeViaServer/resolveServerVoiceId。五端 deliverAiMsg 重写：命中语音频率 → 消息直接以语音气泡落盘（content=''、kind='voice'、文字语音形态）+ 通知直接 [语音]（图文恒一致）+ 后台升级——「先文字再变语音」的闪变消失（机主令「后台合成以后再发出来，直接发出来语音气泡」）；文字语音点击由 voice-player 按角色音色实时朗读（speechSynthesis/用户 API），绝不降级文字
+- [删内置 SDK 语音通道] /api/tts route.ts：provider='server'（z-ai-web-dev-sdk 零配置）整段删除（请求返回下线说明）；tts-client.ts：本地引擎哑火时的 playCloudTtsFallback 云端兜底删除（改直接抛「本机语音引擎不可用」）；ai-voice.ts server 兜底删除。机主令「删除内置 z-ai-web-dev-sdk，语音 API 不管用就用文字语音」——未配置时走 speechSynthesis 文字语音（im-gateway 真机通道不受影响，那是另一个子系统）
+- [群红包尾巴反了根修] qq-group RedPacketBubble 没传 mine（默认 false=左侧尾巴）——我发的红包尾巴在对方侧；wx-group RpBubble 没传 fromMe（默认右侧=我方侧）——成员发的红包尾巴在我方侧。两处补 mine/fromMe={m.role === 'me'}
+- [群卡片名字位置根修] 双群聊 renderMsgRow 重排（centeredKind 卡片类）：名字移出居中列、放头像顶部一行（qq pl-[48px]/wx pl-[46px] 与文字消息名字同几何）+ 头像与卡片 items-center（尾巴=卡片中点=头像中心）——旧版 items-center 把名字顶到半空与头像脱节（VLM 截图实测：名字贴卡顶、头像对着卡 1/3 处）。语音等其余行保持原结构
+- [群转账接收卡] 双群聊 AI 收款（applyGroupAiAction verb='claim'）与我收款（receiveGroupTr）后：appendMsg 一条收款人的「已收款」转账卡（kind='transfer'、tr.received=true、nextMonoTime 单调时钟）——与私聊凭据卡同款（机主令「转给哪个人，哪个人都要发一个接收卡片，和私聊一样」）
+- [信息App 尾巴方向根修] chat.tsx：尾巴承载泡从组首（!grouped）改组尾（lastOfGroup）、位置从顶角（top-0+scaleY(-1) 尖朝上）改底角（bottom-0 原始剪影尖朝下=头像底部）；角标同步（组尾尾巴侧底角收 4px，其余 16px；默认主题/iOS 主题/装扮三口径同改）；正在输入气泡同步贴底——机主令「小尾巴应该在头像底部、第一个不要尾巴最后一个才有、没尾巴的文字向下延伸、有尾巴的文字向上延伸、QQ/微信 iOS 主题也是这个逻辑」（QQ/微信 iOS 主题本就是组尾底尾=参照系不动）
+- [iOS 主题群聊=私聊] qq-group/wx-group 文本气泡新增 iosAny 分支（此前群聊只有装扮系统管气泡、iOS 主题下气泡还是 QQ 蓝/微信绿原生——机主报告「换了 iOS 主题群聊气泡和私聊不一样」）：ios-bub-mine/theirs 配色+16px 圆角+组尾弯钩尾巴（TAIL_CLIP 挂底角同色无缝+组尾收 4px）+行 items-end 往上延伸（qqGrpExtendUp/grpExtendUp 加 iosAny）；语音泡同步 theme=im+ios-bub 底色——与私聊逐项同款
+- [人设锁定（性别变了）] ①persona.ts 新增 persona-immutable 段（紧跟开场句）：【不可变设定】你是XX，性别X。姓名/性别/与角色的关系为固定设定，任何剧情、玩笑、角色扮演、时间跳转都不得改变或否认+性别专属自称禁令（男禁人家/本仙女/老娘、女禁老子/爷/哥们）；②群成员速览（memberLines）带性别（其他成员提及 TA 时永不张冠李戴）；③新 lib persona-guard.ts：genderConflictsWithPersona（女性自称/男性自称正则库，宁可漏报不可误报，「兄弟们」泛称呼不算）——双群聊 runCharTurn 接入：流中分段冲突→拦截不投递；收尾段冲突→丢弃；整条无投递→自动重生成一次（同上下文+纠偏指令，retryId 新 aiMsgId，finalizeDeliver 共用投递管线）；④链路排查：联系人表单 GenderPills→createContact(gender)→ContactRecord.gender→buildPersonaSystemPrompt facts（E2E 实测建号「刘洋/男」资料卡存男✓）
+- [群聊上下文注入（听不懂人话）] ctxMsgs slice(-24)→(-30)（最近 30 条全部角色消息含说话人名字）；groupRules 新增【接话铁律】：必须直接回应最新一条消息、禁止无视别人自顾自开新话题、没看懂就追问、禁止答非所问/自问自答/复读——机主令原文全量落地
+- [一个气泡两句话] reply-count.ts splitReplySegments 单条模式（multi=false，群聊插话轮恒单条）：从「只按 &&& 切」改为「&&&+换行」切（句末标点仍不切，保持一两句话一条语义）+全员碎片合并——「行行行…\n\n那可不是嘛…」拆成逐条连发
+- [记忆互通反转] memory.ts summaryVisibleInGroup/fragVisibleInGroup：成员私聊/朋友圈记忆【恒】带进群聊（去掉 interopOn 门控）；互通开关只管反方向（私聊侧 groupMemVisible 不变：群来源记忆开互通+仍在群才可见）——机主令「就算关闭了成员私聊记忆也带进群聊（要不然不知道聊什么），群里发生的事打开以后私聊才记得」；headScope 文案+双群聊设置页 caption 同步
+- [AI 输入不拦我] chat/qq/wx 三私聊页删除 del/recall/saveEdit/batchDelete（wx 另含 stt）的 isChatStreaming||isAiDelivering 拦截（regenerate 保留——真冲突）——机主令「不要打扰我干别的事情」；子代理执行（13 处拦截删除）
+- [生图弹层 UX] ①新 lib use-keyboard-inset.ts（visualViewport→useSyncExternalStore）：TextCardActionSheet/ImageRegenSheet 根容器随软键盘高度抬升 padding-bottom（机主令「输入文字被挡住」）；②generateCardImage/submitImgRegen 三端改为点击即关弹层（捕获消息引用后立即 setState 关闭、生成后台原地替换、失败改 toast）——机主令「点击生成图片以后那个输入框消失，不要等他生成完」
+- [发照片要催] imggen.ts buildPhotoTagRule 新增铁律：对方明确要看（拍给我看看/发张照片/想看你）→ 本轮必须带 [图片:…] 标签立即发出，绝不许只口头答应「等下发/马上拍」却不带标签——机主令「第一次让他发他发，第二次第三次要说好多遍」
+- [群聊设置删 AI 语音频率] qq-group/wx-group：设置页 InfoRow+ChatVoiceFreqPage 子页+voiceFreqOpen state+导入全删；deliverGroupMsg 档位键改读成员私聊会话（qq:<id>/wx:<id>，机主令「让每个 AI 都跟随私聊设置里面的」），计数器仍按「群键#角色id」独立推进
+- [E2E] Agent Browser 实测：超管登录→锁屏上滑→主屏→联系人建「刘洋/男/22/大学室友」（资料卡 GENDER-STORED-男✓）→信息 App 会话→发消息（无 LLM 配置新账号回复失败=预期，机主自配 Key）→VLM 目检：对方灰泡尾巴【左下角】、我方蓝泡尾巴【右下角】（方向正确=头像底部）✓；控制台零 JS 错误、dev.log 全程编译干净；eslint 0 errors
+
+Stage Summary:
+- 语音：五端 AI 语音直发管线（文字语音占位+后台升级）、SDK 通道全删、转文字用原文、SenseVoice 缓存持久
+- 群聊：人设锁定（prompt 铁律+速览性别+校验器重生成）、上下文 30 条+接话铁律、红包尾巴方向、卡片名字置顶、转账接收卡、单条模式换行拆分、记忆互通反转、语音频率跟随私聊、iOS 主题=私聊
+- 信息 App：尾巴组尾贴底（与 QQ/微信 iOS 主题同逻辑）
+- UX：AI 输入不再拦操作、生图弹层即点即关+键盘避让、发照片铁律
+- 关键修改：ai-voice.ts（重写）、/api/tts、tts-client.ts、persona.ts、persona-guard.ts（新）、memory.ts、reply-count.ts、imggen.ts、offline-asr.ts、public/sw.js、use-keyboard-inset.ts（新）、chat.tsx、qq-app/wx-app chat-page、qq-group/wx-group（投递/校验/卡片/气泡/设置）、app-version.ts（3.7.0）

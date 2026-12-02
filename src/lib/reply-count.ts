@@ -349,9 +349,14 @@ function splitPunctuationWall(content: string): string[] | null {
  */
 export function splitReplySegments(content: string, multi = false): string[] {
   if (!multi) {
-    // v2.4.30：单条模式不按换行/句界切——泄漏的 response 分隔标记预剥成空格（不产生额外气泡）
+    // v2.4.30：单条模式不按句界切——泄漏的 response 分隔标记预剥成空格（不产生额外气泡）
+    // v3.7（机主令「一个气泡两句话」根修）：单条模式仍按【换行】切分——模型在一条回复里
+    // 写了多行/多段（如「行行行……\n\n那可不是嘛……」）时拆成逐条连发（真人在 IM 里
+    // 不会把两句话挤进同一个气泡）；句末标点边界仍不切（保持「一两句话一条」的单条语义），
+    // 切出全员碎片同样并回一条（口径与多条模式一致）
     const cleaned = content.replace(/\s*\bresponse\b\s*/gi, ' ');
-    const segs = trimSegs(cleaned.split(MARKER_RE));
+    // 单行模式专用边界：只认 &&& 标记与换行（句末标点不算——一句话内部的标点绝不撕开气泡）
+    const segs = mergeTinySegments(dedupConsecutive(trimSegs(cleaned.split(/&{3,}|\n/))));
     return segs.length > 0 ? segs : [''];
   }
   // v55：切分后全员碎片合并（「嗯」「好」「在」这种碎句不再各自成条，并成一条完整消息）

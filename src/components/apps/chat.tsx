@@ -210,7 +210,7 @@ import { CHAT_PARSE_FAIL_TEXT, CHAT_UNKNOWN_FAIL_TEXT, classifyChatError, cooldo
 import { CHAT_DRAFT_MAX, clearChatDraft, getChatDraft, saveChatDraft } from '@/lib/ios/chat-drafts';
 // Task 40 错误提示行：失败消息位置渲染的居中灰字（点击重试/长按菜单）
 import { ChatErrorLine } from './chat-error-line';
-import { decideAiVoiceMessage, getAiVoiceFreq, saveAiVoiceFreq, synthAiVoiceThenNotify, undoLastAiVoiceDecision } from '@/lib/ios/ai-voice';
+import { buildTextVoiceClip, decideAiVoiceMessage, getAiVoiceFreq, saveAiVoiceFreq, upgradeVoiceInBackground } from '@/lib/ios/ai-voice';
 import { describeVoiceId, useMyVoices } from '@/lib/ios/my-voices';
 
 // ---------------- 类型与常量 ----------------
@@ -1649,23 +1649,43 @@ function ChatView({
   const wantCallSeenRef = useRef(false);
 
   /** 单条 AI 消息投递：落盘 + 灵动岛通知 + 语音频率判定/合成（ai-delivery 调度器模块层调用，与页面是否存活无关）。
-   *  startAiTurn 的投递批次与退出网页接力的后台回复（bg-turn 拉取）共用同一套管线 */
+   *  startAiTurn 的投递批次与退出网页接力的后台回复（bg-turn 拉取）共用同一套管线。
+   *  v3.7（机主令「AI 语音后台合成以后再发出来，直接发出来语音气泡」）：命中语音频率 →
+   *  消息直接以【语音气泡】形态落盘（文字语音：url=''、点击实时朗读；不再先发文字再升级）
+   *  + 通知直接按 [语音] 发；后台配置了语音 API 才合成真实音频原地升级（synth='api'），
+   *  未配置/失败保持文字语音（不降级文字） */
   const deliverAiMsg = useCallback(
     (m: ChatMsg) => {
       // #35：有插入边界时（用户在上一轮投递中插话）插到边界用户消息之前，落库顺序即对话时序
-      saveMsgs(storageKey, appendWithBoundary(sessionKey, loadMsgs(storageKey) ?? [], m));
-      // 语音频率：每条文字消息独立判定（短路调用保持周期语义；命中 → 先合成再通知，未命中 → 常规文字预览）
-      const voiceTurn =
-        !m.error && !m.sys && !m.blkreq &&
+      // 语音频率：每条文字消息独立判定（短路调用保持周期语义；命中 → 直接语音气泡落盘）
+      const voiceClip =
+        !m.error &&
+        !m.sys &&
+        !m.blkreq &&
         (m.kind === undefined || m.kind === 'text') &&
         m.content.trim().length > 0 &&
         // B6：TTS 清洗后为空的内容（纯 *动作描写* 行等）跳过判定（不白吃语音名额）
         cleanTextForTts(m.content).trim().length > 0 &&
-        // C6：档位跟随微信设置（voiceFreqKey=wx:<id> 同键），计数器分键 sms:* 独立推进——
-        // 此前与微信共享计数器，微信聊 2 条后来信息端第 1 条就出语音（节奏串扰未在文案披露）
-        decideAiVoiceMessage(voiceFreqKey, `sms:${voiceFreqKey}`);
-      // v2.4.40 修「通知图文不符」：通知体跟随语音合成结果（成功=[语音]，失败/超时=文字预览），
-      // 不再先发 [语音] 再合成——TTS 失败消息保持文字时，通知与聊天内容曾永久不符
+        // C6：档位跟随微信设置（voiceFreqKey=wx:<id> 同键），计数器分键 sms:* 独立推进
+        decideAiVoiceMessage(voiceFreqKey, `sms:${voiceFreqKey}`)
+          ? buildTextVoiceClip(m.content)
+          : null;
+      const outMsg: ChatMsg = voiceClip
+        ? {
+            ...m,
+            content: '',
+            kind: 'voice',
+            voice: {
+              url: voiceClip.url,
+              duration: voiceClip.duration,
+              wave: voiceClip.wave,
+              localText: voiceClip.localText,
+              synth: voiceClip.synth,
+              contactId: memContactId ?? undefined,
+            },
+          }
+        : m;
+      saveMsgs(storageKey, appendWithBoundary(sessionKey, loadMsgs(storageKey) ?? [], outMsg));
       const notify = (asVoice: boolean) => {
         const body = asVoice
           ? '[语音]'
@@ -1685,32 +1705,25 @@ function ChatView({
           });
         }
       };
-      if (!voiceTurn) {
+      if (voiceClip) {
+        // v3.7 通知直接按 [语音]（气泡本来就是语音形态，图文恒一致；后台合成只是原地补真实音频）
+        notify(true);
+        // v3.7 后台合成：配置了语音 API 才请求；成功 → 原地升级 url/synth='api'；
+        // 未配置/失败/超时 → 保持文字语音（点击由 voice-player 实时朗读出声，不降级文字）
+        const targetId = m.id;
+        void upgradeVoiceInBackground({
+          text: m.content,
+          contactId: memContactId,
+          apply: (clip) => {
+            const upgrade = (list: ChatMsg[]): ChatMsg[] =>
+              list.map((x) => (x.id === targetId && x.voice ? { ...x, voice: { ...x.voice, url: clip.url, duration: clip.duration, synth: 'api' } } : x));
+            setMsgs(upgrade);
+            saveMsgs(storageKey, upgrade(loadMsgs(storageKey) ?? []));
+          },
+        });
+      } else {
         notify(false);
-        return;
       }
-      // 命中语音频率：先合成（成功后就地升级语音气泡），再按结果通知
-      const targetId = m.id;
-      synthAiVoiceThenNotify({
-        text: m.content,
-        contactId: memContactId,
-        notify,
-        undo: undoLastAiVoiceDecision, // B6：合成失败回滚计数
-        upgrade: (clip) => {
-          const voice: VoiceMsgData = {
-            url: clip.url,
-            duration: clip.duration,
-            wave: clip.wave,
-            localText: clip.localText,
-            synth: clip.synth,
-            contactId: memContactId ?? undefined,
-          };
-          const upgrade = (list: ChatMsg[]): ChatMsg[] =>
-            list.map((x) => (x.id === targetId ? { ...x, content: '', kind: 'voice' as const, voice } : x));
-          setMsgs(upgrade);
-          saveMsgs(storageKey, upgrade(loadMsgs(storageKey) ?? []));
-        },
-      });
     },
     [memContactId, peer, peerLabel, peerAvatarSrc, storageKey, voiceFreqKey],
   );
@@ -3338,6 +3351,9 @@ function ChatView({
       return;
     }
     setCardGenBusy(true);
+    // 机主令（点生成图片后输入框立即消失，不等生成完）：面板先收起，生图后台继续；
+    // 成功 → 卡片原位替换为图片 + toast；失败 → toast（面板已关，内联错误不可见）
+    setCardActionId(null);
     try {
       // 按卡片作者分叉（与长按「重新生成」submitImgRegen 同口径）：AI 的卡片（发图降级卡片）转图带角色
       // 锁脸（首次生成与重新生成都锁，前后一致）；我自己写的卡片转图不带锁脸（contactId 空 = 纯描述图）
@@ -3364,7 +3380,6 @@ function ChatView({
           })
           .catch(() => {});
       }
-      setCardActionId(null);
       showToast('图片已生成');
     } catch (e) {
       showToast(e instanceof Error ? e.message : '图片生成失败');
@@ -3640,7 +3655,7 @@ function ChatView({
           break;
         }
         // 本地已存原文的语音（AI 语音消息/文字转语音）：直接显示原文，无需识别
-        if (!v.url && v.localText) {
+        if (v.localText) {
           const local = v.localText;
           setMsgs((prev) =>
             prev.map((x) => (x.id === m.id && x.voice ? { ...x, voice: { ...x.voice, transcript: local, stt: 'done' as const } } : x)),
@@ -3724,10 +3739,7 @@ function ChatView({
         break;
       }
       case 'del': {
-        if (isChatStreaming(sessionKey) || isAiDelivering(sessionKey)) {
-          showToast('对方正在回复，请稍后再试');
-          return;
-        }
+        // 机主令（AI 正在输入时不要打扰我干别的事情）：删除/撤回/编辑/批量删除不再被流式或投递状态拦截
         setMsgs((prev) => prev.filter((x) => x.id !== m.id));
         showToast('已删除');
         break;
@@ -3749,10 +3761,6 @@ function ChatView({
         regenerate(m);
         break;
       case 'recall': {
-        if (isChatStreaming(sessionKey) || isAiDelivering(sessionKey)) {
-          showToast('对方正在回复，请稍后再试');
-          return;
-        }
         setMsgs((prev) => prev.map((x) => (x.id === m.id ? { ...x, recalled: true } : x)));
         showToast('已撤回');
         // fix3-D #12 撤回级联撤记忆（对齐微信 #17 wechat.tsx:5861 / QQ qq.tsx:4504 同口径）：
@@ -3812,6 +3820,8 @@ function ChatView({
     const desc = regenImgDesc.trim().slice(0, 400); // G1 描述长度上限与照片标签正则同口径（400 字）
     if (!target || !desc || regenImgBusy) return;
     setRegenImgBusy(true);
+    // 机主令（点重新生成后弹层立即消失）：面板先收起，生图后台继续；成功 → 原地替换 + toast；失败 → toast
+    setRegenImgId(null);
     setRegenImgError('');
     try {
       const cfg = useSettings.getState().imgGenConfig;
@@ -3824,10 +3834,10 @@ function ChatView({
       if (target.role === 'assistant' && wbContactId) {
         void addAlbum(wbContactId, r.src, { desc, origin: 'ai' });
       }
-      setRegenImgId(null);
       showToast('已重新生成图片');
     } catch (e) {
-      setRegenImgError(e instanceof Error ? e.message : '图片生成失败');
+      // 面板已随提交关闭，内联错误不可见 → 改 toast（机主令 C）
+      showToast(e instanceof Error ? e.message : '图片生成失败');
     } finally {
       setRegenImgBusy(false);
     }
@@ -3839,10 +3849,6 @@ function ChatView({
     if (!editMsg) return;
     if (!t) {
       showToast('内容不能为空');
-      return;
-    }
-    if (isChatStreaming(sessionKey) || isAiDelivering(sessionKey)) {
-      showToast('对方正在回复，请稍后再试');
       return;
     }
     if (editMsg.kind === 'voice' && editMsg.voice) {
@@ -3865,10 +3871,6 @@ function ChatView({
   /** 多选批量删除 */
   const batchDelete = () => {
     if (selectedIds.length === 0) return;
-    if (isChatStreaming(sessionKey) || isAiDelivering(sessionKey)) {
-      showToast('对方正在回复，请稍后再试');
-      return;
-    }
     const ids = new Set(selectedIds);
     setMsgs((prev) => prev.filter((x) => !ids.has(x.id)));
     showToast(`已删除 ${selectedIds.length} 条消息`);
@@ -4563,17 +4565,15 @@ function ChatView({
                                  items-start 时组首气泡顶=行顶锚定，译文在气泡内部长高长矮
                                  尾巴零位移；后续气泡无尾巴，相邻顶角收 4px 形成「群组感」 */
                               `ios-bub-${mine ? 'mine' : 'theirs'} rounded-[20px] px-[16px] py-[10px] text-[16px] leading-[1.4] ${
-                                !grouped
+                                lastOfGroup
                                   ? mine
-                                    ? 'ios-bub-tail-mine rounded-tr-[4px]'
-                                    : 'ios-bub-tail-theirs rounded-tl-[4px]'
+                                    ? 'ios-bub-tail-mine rounded-br-[4px]'
+                                    : 'ios-bub-tail-theirs rounded-bl-[4px]'
                                   : ''
-                              }${grouped ? (mine ? ' rounded-tr-[4px]' : ' rounded-tl-[4px]') : ''}${
-                                grouped && !lastOfGroup ? (mine ? ' rounded-br-[4px]' : ' rounded-bl-[4px]') : ''
                               }`
                             : mine
-                              ? `sms-bub-mine rounded-[16px] px-[14px] py-[10px] text-[15px] leading-[1.5] bg-[#007AFF] text-white ${!grouped ? 'rounded-tr-[4px]' : ''}`
-                              : `sms-bub-theirs rounded-[16px] px-[14px] py-[10px] text-[15px] leading-[1.5] bg-muted text-foreground ${!grouped ? 'rounded-tl-[4px]' : ''}`
+                              ? `sms-bub-mine rounded-[16px] px-[14px] py-[10px] text-[15px] leading-[1.5] bg-[#007AFF] text-white ${lastOfGroup ? 'rounded-br-[4px]' : ''}`
+                              : `sms-bub-theirs rounded-[16px] px-[14px] py-[10px] text-[15px] leading-[1.5] bg-muted text-foreground ${lastOfGroup ? 'rounded-bl-[4px]' : ''}`
                       }`}
                       style={
                         bvis.override
@@ -4584,60 +4584,57 @@ function ChatView({
                               // 的 longhand，故四角一并在此算好）；胶囊装扮（tail='none'）
                               // 保持 999px 不动
                               ...(bvis.tail !== 'none'
-                                ? { borderRadius: !grouped ? (mine ? '16px 4px 16px 16px' : '4px 16px 16px 16px') : '16px' }
+                                ? { borderRadius: lastOfGroup ? (mine ? '16px 16px 4px 16px' : '16px 16px 16px 4px') : '16px' }
                                 : {}),
                             }
                           : iosTheme
                             ? undefined
-                            : /* 原生气泡：组首尾巴侧顶角同样收 4px（inline 盖掉类圆角，与装扮同规格） */
-                            { borderRadius: !grouped ? (mine ? '16px 4px 16px 16px' : '4px 16px 16px 16px') : '16px' }
+                            : /* 原生气泡：组尾尾巴侧底角同样收 4px（inline 盖掉类圆角，与装扮同规格） */
+                            { borderRadius: lastOfGroup ? (mine ? '16px 16px 4px 16px' : '16px 16px 16px 4px') : '16px' }
                       }
                     >
-                      {/* 气泡小尾巴 v3.4 钉顶（机主令锚定规则恒定形态，v2.6.0 验收口径）：
-                          弯钩剪影挂【顶角】（top:0 + scaleY(-1) 翻转，尖端朝上指向头像侧）；
-                          承载泡 = 组首（含单发，!grouped）——行容器 items-start（文字往下
-                          延伸）时组首气泡顶=行顶锚定，译文在气泡内部渲染时气泡长高长矮
-                          尾巴坐标零位移；装扮（纯色/七彩随色，毛玻璃/液态胶囊 tail='none'）
-                          与默认主题弯钩剪影共用此定位 */}
-                      {!mine && !grouped && bvis.override && bvis.tail !== 'none' && (
+                      {/* 气泡小尾巴 v3.7 贴底（机主令「尾巴上下弄反了，应该在头像底部；第一个不要尾巴，
+                          最后一个才有」根修）：弯钩剪影挂【底角】（bottom:0 原始剪影，尖端朝下）、
+                          承载泡 = 组尾（含单发，lastOfGroup）——尾巴恒在头像底部同一位置；
+                          组首/组中无尾巴；装扮（纯色/七彩随色，毛玻璃/液态胶囊 tail='none'）与
+                          默认主题弯钩剪影共用此定位（与 QQ/微信 iOS 主题同口径） */}
+                      {!mine && lastOfGroup && bvis.override && bvis.tail !== 'none' && (
                         <span
                           aria-hidden="true"
-                          className={`sms-bub-tail-theirs absolute -left-[6px] top-0 h-[18px] w-[14px] ${
+                          className={`sms-bub-tail-theirs absolute -left-[6px] bottom-0 h-[18px] w-[14px] ${
                             bvis.tailClass ? bvis.tailClass : bvis.tailColor ? '' : 'bg-muted'
                           }`}
                           style={{
                             clipPath: TAIL_CLIP_LEFT,
-                            transform: 'scaleY(-1)',
                             ...(bvis.tailColor ? { backgroundColor: bvis.tailColor } : {}),
                           }}
                         />
                       )}
-                      {mine && !grouped && bvis.override && bvis.tail !== 'none' && (
+                      {mine && lastOfGroup && bvis.override && bvis.tail !== 'none' && (
                         <span
                           aria-hidden="true"
-                          className={`sms-bub-tail-mine absolute -right-[6px] top-0 h-[18px] w-[14px] ${
+                          className={`sms-bub-tail-mine absolute -right-[6px] bottom-0 h-[18px] w-[14px] ${
                             bvis.tailClass ? bvis.tailClass : bvis.tailColor ? '' : 'bg-[#007AFF]'
                           }`}
                           style={{
                             clipPath: TAIL_CLIP_RIGHT,
-                            transform: 'scaleY(-1)',
                             ...(bvis.tailColor ? { backgroundColor: bvis.tailColor } : {}),
                           }}
                         />
                       )}
-                      {/* 默认主题原生尾巴（v3.4 钉顶同步）：我方 iOS 蓝 / 对方 bg-muted 弯钩剪影 */}
-                      {!mine && !grouped && !bvis.override && !iosTheme && (
+                      {/* 默认主题原生尾巴（v3.7 贴底同步）：我方 iOS 蓝 / 对方 bg-muted 弯钩剪影 */}
+                      {!mine && lastOfGroup && !bvis.override && !iosTheme && (
                         <span
                           aria-hidden="true"
-                          className="sms-bub-tail-theirs absolute -left-[6px] top-0 h-[18px] w-[14px] bg-muted"
-                          style={{ clipPath: TAIL_CLIP_LEFT, transform: 'scaleY(-1)' }}
+                          className="sms-bub-tail-theirs absolute -left-[6px] bottom-0 h-[18px] w-[14px] bg-muted"
+                          style={{ clipPath: TAIL_CLIP_LEFT }}
                         />
                       )}
-                      {mine && !grouped && !bvis.override && !iosTheme && (
+                      {mine && lastOfGroup && !bvis.override && !iosTheme && (
                         <span
                           aria-hidden="true"
-                          className="sms-bub-tail-mine absolute -right-[6px] top-0 h-[18px] w-[14px] bg-[#007AFF]"
-                          style={{ clipPath: TAIL_CLIP_RIGHT, transform: 'scaleY(-1)' }}
+                          className="sms-bub-tail-mine absolute -right-[6px] bottom-0 h-[18px] w-[14px] bg-[#007AFF]"
+                          style={{ clipPath: TAIL_CLIP_RIGHT }}
                         />
                       )}
                       {(() => {
@@ -4749,24 +4746,23 @@ function ChatView({
                       ...tvis.style,
                       // v3.4 钉顶规格：尾巴侧【顶】角收 4px、基角 16px——inline 盖掉类圆角
                       //（胶囊装扮 tail='none' 保持 999px 不动）
-                      ...(tvis.tail !== 'none' ? { borderRadius: '4px 16px 16px 16px' } : {}),
+                      ...(tvis.tail !== 'none' ? { borderRadius: '16px 16px 16px 4px' } : {}),
                     }
                   : iosTheme
                     ? undefined
                     : { borderRadius: '4px 16px 16px 16px' }
               }
             >
-              {/* 尾巴（v3.4 钉顶：挂【顶角】+ scaleY(-1) 翻转，尖端朝上指向头像）：
-                  装扮 = 弯钩剪影随色；默认 = 原生 bg-muted 弯钩（与正文气泡同口径） */}
+              {/* 尾巴（v3.7 贴底：挂【底角】原始剪影，尖端朝下指向头像——正在输入是独立尾泡，
+                  恒收尾角带尾巴，与正文组尾同口径）：装扮 = 弯钩剪影随色；默认 = 原生 bg-muted 弯钩 */}
               {tvis.tail !== 'none' && !iosTheme && (
               <span
                 aria-hidden="true"
-                className={`absolute -left-[6px] top-0 h-[18px] w-[14px] ${
+                className={`absolute -left-[6px] bottom-0 h-[18px] w-[14px] ${
                   tvis.override && tvis.tailColor ? '' : 'bg-muted'
                 }`}
                 style={{
                   clipPath: TAIL_CLIP_LEFT,
-                  transform: 'scaleY(-1)',
                   ...(tvis.override && tvis.tailColor
                     ? { backgroundColor: tvis.tailColor }
                     : {}),

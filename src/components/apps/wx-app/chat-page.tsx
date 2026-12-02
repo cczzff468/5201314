@@ -14,7 +14,7 @@ import { appendWithBoundary, markDeliverBoundary, markSessionFlushNow, peekPendi
 // v20 网站回复同步真机（开关读取）
 import { getWebsiteReplySync } from '@/lib/ios/website-reply-sync';
 import { cleanTextForTts, stopSpeaking } from '@/lib/ios/tts-client';
-import { decideAiVoiceMessage, synthAiVoiceThenNotify, getAiVoiceFreq, saveAiVoiceFreq, undoLastAiVoiceDecision } from '@/lib/ios/ai-voice';
+import { buildTextVoiceClip, decideAiVoiceMessage, upgradeVoiceInBackground, getAiVoiceFreq, saveAiVoiceFreq } from '@/lib/ios/ai-voice';
 import { describeVoiceId, useMyVoices } from '@/lib/ios/my-voices';
 import { VoiceMsgBubble, type VoiceMsgData } from '@/components/apps/voice-bubble';
 import { RecordOverlayWx, SttPreviewOverlay, VoiceHoldBar, useSttPreview, useVoiceRecorder, type VoiceRecordResult, type VoiceRecordZone } from '@/components/apps/voice-input';
@@ -611,6 +611,9 @@ export function ChatPage({
       return;
     }
     setCardGenBusy(true);
+    // 机主令（点生成图片后输入框立即消失，不等生成完）：面板先收起，生图后台继续；
+    // 成功 → 卡片原位替换为图片 + toast；失败 → toast（面板已关，内联错误不可见）
+    setCardActionId(null);
     try {
       // 按卡片作者分叉（与长按「重新生成」submitImgRegen 同口径）：AI 的卡片（发图降级卡片）转图带角色
       // 锁脸（首次生成与重新生成都锁，前后一致）；我自己写的卡片转图不带锁脸（contactId 空 = 纯描述图）
@@ -634,7 +637,6 @@ export function ChatPage({
           })
           .catch(() => {});
       }
-      setCardActionId(null);
       onToast('图片已生成');
     } catch (e) {
       onToast(e instanceof Error ? e.message : '图片生成失败');
@@ -1430,31 +1432,47 @@ export function ChatPage({
     mountedRef.current = false;
   }, []);
 
-  /** 单条 AI 消息投递：落盘 + 灵动岛通知 + 语音频率判定/合成 + 未读角标（模块层调用，与页面是否存活无关） */
+  /** 单条 AI 消息投递：落盘 + 灵动岛通知 + 语音频率判定/合成 + 未读角标（模块层调用，与页面是否存活无关）。
+   *  v3.7（机主令「AI 语音后台合成以后再发出来，直接发出来语音气泡」）：命中语音频率 →
+   *  消息直接以【语音气泡】形态落盘（文字语音：url=''、点击实时朗读；不再先发文字再升级）
+   *  + 通知直接按 [语音]；后台配置了语音 API 才合成真实音频原地升级，未配置/失败保持文字语音 */
   const deliverAiMsg = (raw: WxMsg) => {
     // 显示设置 › 已读回执：AI 消息本身未读（我回话时转已读）；
     // AI 回复落地 = TA 读了我说的话——我的全部未读消息转已读（磁盘为权威，UI 由投递订阅同步）
     const m: WxMsg = { ...raw, unread: true };
+    // 语音频率：每条文字消息独立判定（命中 → 直接以语音气泡落盘）。
+    // 审计 #20：错误/兑底占位（error 标记或〔〕占位文案）不升级语音条——占位文本会被 TTS 念出来
+    const voiceClip =
+      (m.kind === undefined || m.kind === 'text') &&
+      m.content.trim().length > 0 &&
+      !m.error &&
+      !m.content.startsWith('〔') &&
+      // B6：TTS 清洗后为空的内容（纯 *动作描写* 行/纯标记行）跳过判定（不白吃语音名额）
+      cleanTextForTts(m.content).trim().length > 0 &&
+      decideAiVoiceMessage(sessionKey)
+        ? buildTextVoiceClip(m.content)
+        : null;
+    const outMsg: WxMsg = voiceClip
+      ? {
+          ...m,
+          content: '',
+          kind: 'voice',
+          voice: {
+            url: voiceClip.url,
+            duration: voiceClip.duration,
+            wave: voiceClip.wave,
+            localText: voiceClip.localText,
+            synth: voiceClip.synth,
+            contactId: peer.id,
+          },
+        }
+      : m;
     const base = loadMsgs(peer.id);
     const cleared = base.some((x) => x.role === 'me' && x.unread)
       ? base.map((x) => (x.role === 'me' && x.unread ? { ...x, unread: false } : x))
       : base;
     // #35：有插入边界时（用户在上一轮投递中插话）插到边界用户消息之前，落库顺序即对话时序
-    saveMsgs(peer.id, appendWithBoundary(sessionKey, cleared, m));
-    // 语音频率：每条文字消息独立判定（命中 → 先合成再通知；未命中 → 常规文字预览）。
-    // v2.4.40 修「系统通知图文不符」：通知体跟随语音合成结果——不再先发 [语音] 再合成
-    // （TTS 失败消息保持文字时，通知与聊天内容不符且点进去没有语音可播）
-    const voiceTurn =
-      (m.kind === undefined || m.kind === 'text') &&
-      m.content.trim().length > 0 &&
-      // 审计 #20：错误/兑底占位（error 标记或〔〕占位文案）不升级成语音条——占位文本会被 TTS 念出来，
-      // 且升级后 voice.localText（=占位原文）会回流进 AI 上下文（与下方历史构建的占位过滤同口径）
-      !m.error &&
-      !m.content.startsWith('〔') &&
-      // B6：TTS 清洗后为空的内容（纯 *动作描写* 行/纯标记行）跳过判定——此前会命中计数并推进/
-      // 重置周期，但合成必失败保持文字（动作行「白吃」一个语音名额，节奏漂移）
-      cleanTextForTts(m.content).trim().length > 0 &&
-      decideAiVoiceMessage(sessionKey);
+    saveMsgs(peer.id, appendWithBoundary(sessionKey, cleared, outMsg));
     const notify = (asVoice: boolean) => {
       const body = asVoice
         ? '[语音]'
@@ -1478,31 +1496,22 @@ export function ChatPage({
         });
       }
     };
-    if (!voiceTurn) {
-      notify(false);
-    } else {
-      // 命中语音频率：先合成（成功 → 升级语音气泡 + 通知 [语音]；失败/超时 → 保持文字 + 通知文字预览）
+    if (voiceClip) {
+      // v3.7：通知直接按 [语音]（气泡本来就是语音形态，图文恒一致）；后台合成成功原地补真实音频
+      notify(true);
       const targetId = m.id;
-      synthAiVoiceThenNotify({
+      void upgradeVoiceInBackground({
         text: m.content,
         contactId: peer.id,
-        notify,
-        undo: undoLastAiVoiceDecision, // B6：合成失败回滚计数（周期不被 TTS 故障永久后移）
-        upgrade: (clip) => {
-          const voice: VoiceMsgData = {
-            url: clip.url,
-            duration: clip.duration,
-            wave: clip.wave,
-            localText: clip.localText,
-            synth: clip.synth,
-            contactId: peer.id,
-          };
+        apply: (clip) => {
           const upgrade = (list: WxMsg[]): WxMsg[] =>
-            list.map((x) => (x.id === targetId ? { ...x, content: '', kind: 'voice' as const, voice } : x));
+            list.map((x) => (x.id === targetId && x.voice ? { ...x, voice: { ...x.voice, url: clip.url, duration: clip.duration, synth: 'api' } } : x));
           setMsgs(upgrade);
           saveMsgs(peer.id, upgrade(loadMsgs(peer.id)));
         },
       });
+    } else {
+      notify(false);
     }
     // 用户已退出该聊天才计数（在聊天页内实时可见，不重复计）：AI 发了几条消息角标就是几
     if (wxActiveChatId !== peer.id) wxUnreads.bump(peer.id, 1);
@@ -3903,12 +3912,6 @@ export function ChatPage({
     if (!m) return;
     switch (key) {
       case 'stt': {
-        // 审计 #37：投递进行中拒绝转文字（与删除/撤回同口径双查守卫）——投递 tick 的 loadMsgs 读旧存储，
-        // 转写结果会被投递落盘的旧内容覆盖回去
-        if (isChatStreaming(sessionKey) || isAiDelivering(sessionKey)) {
-          onToast('对方正在回复，请稍后再试');
-          return;
-        }
         // 语音消息「转文字」：已有结果 → 再点一次=取消转文字（收起结果）；否则现场识别（builtin 免配置），失败可重试
         const v = m.voice;
         if (!v) break;
@@ -3920,7 +3923,7 @@ export function ChatPage({
           break;
         }
         // 本地已存原文的语音（AI 语音消息/文字转语音）：直接显示原文，无需识别
-        if (!v.url && v.localText) {
+        if (v.localText) {
           const local = v.localText;
           setMsgs((prev) =>
             prev.map((x) => (x.id === m.id && x.voice ? { ...x, voice: { ...x.voice, transcript: local, stt: 'done' as const } } : x)),
@@ -3995,11 +3998,7 @@ export function ChatPage({
         break;
       }
       case 'del': {
-        // A-4：投递进行中同样拒绝——投递 tick 的 loadMsgs 读旧存储会把被删消息合并回来落盘（消息复活）
-        if (isChatStreaming(sessionKey) || isAiDelivering(sessionKey)) {
-          onToast('对方正在回复，请稍后再试');
-          return;
-        }
+        // 机主令（AI 正在输入时不要打扰我干别的事情）：删除/撤回/转文字/编辑/批量删除不再被流式或投递状态拦截
         // 一.5 引用联动：被删消息若被其他消息引用，引用内容改写为「原消息已删除」
         const gone = new Set([m.id]);
         setMsgs((prev) =>
@@ -4024,11 +4023,6 @@ export function ChatPage({
         setSelectedIds([m.id]);
         break;
       case 'recall': {
-        // A-4：投递进行中同样拒绝（同删除：避免投递 tick 把撤回前的内容合并回来）
-        if (isChatStreaming(sessionKey) || isAiDelivering(sessionKey)) {
-          onToast('对方正在回复，请稍后再试');
-          return;
-        }
         // 二.3：不删原始记录（标记 recalled 渲染居中灰字）；引用联动改写（原内容不再可见）
         setMsgs((prev) =>
           prev.map((x) => {
@@ -4112,6 +4106,8 @@ export function ChatPage({
     const desc = regenImgDesc.trim().slice(0, 400); // G1：描述截 400（与 imggen 照片标签描述上限同宽）
     if (!target || !desc || regenImgBusy) return;
     setRegenImgBusy(true);
+    // 机主令（点重新生成后弹层立即消失）：面板先收起，生图后台继续；成功 → 原地替换 + toast；失败 → toast
+    setRegenImgId(null);
     setRegenImgError('');
     try {
       const cfg = useSettings.getState().imgGenConfig;
@@ -4123,10 +4119,10 @@ export function ChatPage({
       setMsgs((prev) => prev.map((x) => (x.id === target.id && x.kind === 'image' ? { ...x, img: { ...x.img, src: r.src, desc, prevSrc: x.img?.src } } : x)));
       // B2 与自动生成同口径：AI 图片重新生成成功入角色相册（我的图/卡片转图不入）
       if (target.role === 'peer') void addAlbum(peer.id, r.src, { desc, origin: 'ai' });
-      setRegenImgId(null);
       onToast('已重新生成图片');
     } catch (e) {
-      setRegenImgError(e instanceof Error ? e.message : '图片生成失败');
+      // 面板已随提交关闭，内联错误不可见 → 改 toast（机主令 C）
+      onToast(e instanceof Error ? e.message : '图片生成失败');
     } finally {
       setRegenImgBusy(false);
     }
@@ -4138,11 +4134,6 @@ export function ChatPage({
     if (!editMsg) return;
     if (!t) {
       onToast('内容不能为空');
-      return;
-    }
-    // A-4：投递进行中同样拒绝（编辑写入的内容会被投递 tick 用旧存储覆盖回去）
-    if (isChatStreaming(sessionKey) || isAiDelivering(sessionKey)) {
-      onToast('对方正在回复，请稍后再试');
       return;
     }
     if (editMsg.kind === 'voice' && editMsg.voice) {
@@ -4165,11 +4156,6 @@ export function ChatPage({
   /** 多选批量删除 */
   const batchDelete = () => {
     if (selectedIds.length === 0) return;
-    // A-4：投递进行中同样拒绝（同删除：避免投递 tick 读旧存储把被删消息合并回来）
-    if (isChatStreaming(sessionKey) || isAiDelivering(sessionKey)) {
-      onToast('对方正在回复，请稍后再试');
-      return;
-    }
     const ids = new Set(selectedIds);
     // 一.5：批量删除同样触发引用联动（被删消息被引用时改写为「原消息已删除」）
     setMsgs((prev) =>

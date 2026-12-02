@@ -1,15 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 /**
- * 语音 API · 文本转语音代理（POST /api/tts）
  * POST { config: { provider, baseUrl, apiKey, groupId?, model? }, voiceId: string, text: string, speed?: number }
- * 返回音频二进制（第三方服务商 = audio/mpeg；v83 内置 server 通道 = audio/wav）；失败返回
- * JSON { error }（中文文案，不回显 API Key）。客户端统一按 blob → Audio/dataURL 处理，两种格式均可直接播放。
- * 配置由前端「设置 › 语音 API」下发，保存后下一次请求即生效（无缓存、无重启）。
+ * 返回音频二进制（audio/mpeg）；失败返回 JSON { error }（中文文案，不回显 API Key）。
+ * 客户端统一按 blob → Audio/dataURL 处理。配置由前端「设置 › 语音 API」下发，保存后下一次请求即生效（无缓存、无重启）。
  *
- * v83：provider='server'（内置 SDK 零配置兜底）恢复——由 z-ai-web-dev-sdk（audio.tts.create）
- * 在服务端合成 wav（无需任何 apiKey）；本地 speechSynthesis 哑火与 AI 语音消息的零配置兜底
- * 重新可用。MiniMax / OpenAI 兼容 / Fish Audio 三个用户自配服务商行为不变。 */
+ * v3.7（机主令「删除内置 z-ai-web-dev-sdk，语音 API 不管用就用文字语音」）：内置 'server'
+ * 零配置通道已删除——未配置语音 API / 合成失败时前端回退「文字语音」（浏览器
+ * speechSynthesis 实时朗读，见 ai-voice.ts），不再由 SDK 免费合成音频。
+ * MiniMax / OpenAI 兼容 / Fish Audio 三个用户自配服务商行为不变。 */
 
 import { fishaudioSynthesize, minimaxSynthesize, openaiSynthesize, type TtsProvider, type TtsUpstreamConfig } from '@/lib/server-tts';
 
@@ -17,36 +16,6 @@ export const runtime = 'nodejs';
 
 const MAX_TEXT = 1000;
 const PROVIDERS: TtsProvider[] = ['minimax', 'openai', 'fishaudio'];
-
-/** v83 内置 'server' 通道的 SDK 声线 id（z-ai-web-dev-sdk /audio/tts 仅认这 7 个）；
- *  传入其它（第三方音色 / 内置声线 id）一律回落 tongtong */
-const SERVER_SDK_VOICES: readonly string[] = ['tongtong', 'chuichui', 'xiaochen', 'jam', 'kazi', 'douji', 'luodo'];
-
-/** v83：内置 'server' 通道合成（z-ai-web-dev-sdk，零配置）：非流式 wav（文本上限 1024 字符，
- *  入参已按 MAX_TEXT=1000 截断，此处再保险截一次）。注：上游 /audio/tts 实测仅支持
- *  wav / pcm（mp3 报 1214「不支持当前response_format值」），wav 有容器头、浏览器 Audio
- *  可直接播放，与客户端 blob → Audio/dataURL 的既有处理链完全兼容 */
-async function serverSdkSynthesize(text: string, voiceId: string, speed: number): Promise<NextResponse> {
-  const { default: ZAI } = await import('z-ai-web-dev-sdk');
-  const zai = await ZAI.create();
-  const voice = SERVER_SDK_VOICES.includes(voiceId) ? voiceId : 'tongtong';
-  const resp = await zai.audio.tts.create({
-    input: text.slice(0, 1024),
-    voice,
-    speed,
-    response_format: 'wav',
-    stream: false,
-  });
-  const buffer = await resp.arrayBuffer();
-  return new NextResponse(new Uint8Array(buffer), {
-    status: 200,
-    headers: {
-      'Content-Type': 'audio/wav',
-      'Content-Length': String(buffer.byteLength),
-      'Cache-Control': 'no-store',
-    },
-  });
-}
 
 /** 各服务商的程序安全默认音色（角色/全局都没配时的兜底）；fishaudio 留空 = 平台默认音色 */
 export const SAFE_VOICE: Record<TtsProvider, string> = {
@@ -74,15 +43,10 @@ export async function POST(req: NextRequest) {
   const speedRaw = typeof root.speed === 'number' && Number.isFinite(root.speed) ? root.speed : 1;
   const speed = Math.min(2, Math.max(0.5, speedRaw));
 
-  // ---- v83：内置 'server' 通道（z-ai-web-dev-sdk，零配置）——本地引擎哑火时的云端兜底
-  //      与 AI 语音消息的零配置合成；无需 apiKey/baseUrl，空音色/SDK 不认识的音色一律回落 tongtong ----
+  // v3.7：内置 'server' 零配置通道已删除（机主令「删除内置 z-ai-web-dev-sdk」）——
+  // 前端未配置语音 API 时不再走本代理，直接回退「文字语音」（speechSynthesis 实时朗读）
   if (cfgRoot.provider === 'server') {
-    try {
-      return await serverSdkSynthesize(text, voiceId, speed);
-    } catch (err) {
-      const detail = err instanceof Error && err.message ? err.message : '未知错误';
-      return NextResponse.json({ error: `内置语音合成失败：${detail}` }, { status: 502 });
-    }
+    return NextResponse.json({ error: '内置语音通道已下线：请在设置 › 语音 API 配置服务商，未配置时将使用文字语音朗读' }, { status: 400 });
   }
 
   if (!provider) {

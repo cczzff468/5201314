@@ -3,6 +3,8 @@
 import { Copy, ImageIcon, Loader2 } from 'lucide-react';
 import { useState } from 'react';
 
+import { useKeyboardInset } from '@/lib/ios/use-keyboard-inset';
+
 /**
  * 「文字图片」卡片气泡（信息/微信/QQ 三端 + 朋友圈/QQ空间动态共用）：一张印着文字的纸面卡片。
  * 文字图片是「我」发给 TA 的卡片（AI 按人设+聊天记录代笔，或用户代写），点击可转成真图；
@@ -97,6 +99,7 @@ export function TextCardActionSheet({
   onToast: (m: string) => void;
   onClose: () => void;
 }) {
+  const kbInset = useKeyboardInset();
   const [copied, setCopied] = useState(false);
   /** 画面描述（预填卡片文字，生成前可修改） */
   const [desc, setDesc] = useState(text);
@@ -127,7 +130,11 @@ export function TextCardActionSheet({
     }
   };
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 px-3 pb-[max(14px,env(safe-area-inset-bottom))]" data-testid="textcard-actions-sheet">
+    <div
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 px-3 pb-[max(14px,env(safe-area-inset-bottom))]"
+      data-testid="textcard-actions-sheet"
+      style={{ paddingBottom: kbInset > 0 ? `${Math.max(14, kbInset)}px` : undefined }}
+    >
       <div className="w-full max-w-[340px]">
         <div className="overflow-hidden rounded-[14px] bg-white/95 pb-1 backdrop-blur-xl dark:bg-[#252528]/95">
           {/* 描述编辑头：卡片文字预填进输入框，生成前可改（宋体呼应卡片面） */}

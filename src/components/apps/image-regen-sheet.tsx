@@ -2,6 +2,8 @@
 
 import { Loader2, RefreshCw } from 'lucide-react';
 
+import { useKeyboardInset } from '@/lib/ios/use-keyboard-inset';
+
 /**
  * 「重新生成图片」弹层（信息/微信/QQ 长按 AI 图片弹出，三端共用）：
  * 可编辑生成描述（预填原图描述）→ 用 设置 › 图像生成 的配置 + 角色形象锁脸重新生成，
@@ -29,6 +31,7 @@ export function ImageRegenSheet({
   onSubmit: () => void;
   onClose: () => void;
 }) {
+  const kbInset = useKeyboardInset();
   return (
     <div
       className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 px-3 pb-[max(14px,env(safe-area-inset-bottom))]"
@@ -36,6 +39,7 @@ export function ImageRegenSheet({
       role="dialog"
       aria-modal="true"
       aria-label="重新生成图片"
+      style={{ paddingBottom: kbInset > 0 ? `${Math.max(14, kbInset)}px` : undefined }}
     >
       <div className="w-full max-w-[340px]">
         <div className="overflow-hidden rounded-[14px] bg-white/95 pb-1 backdrop-blur-xl dark:bg-[#252528]/95">

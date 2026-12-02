@@ -69,9 +69,10 @@ import {
 } from '@/components/apps/bubble-menu';
 import { addressNameOf, displayNameOf, isFriendIn, meTileLabel, nameVariantHit, contactNameVariants, type ContactRecord } from '@/lib/contacts';
 import { buildShizukuAutonomyRules, enqueuePhoneOp, phoneOpVerb, shortPhoneOpText } from '@/lib/ios/device-autonomy';
-import { aiVoiceFreqLabel, decideAiVoiceMessage, getAiVoiceFreq, saveAiVoiceFreq, synthAiVoiceThenNotify, undoLastAiVoiceDecision } from '@/lib/ios/ai-voice';
+import { buildTextVoiceClip, decideAiVoiceMessage, upgradeVoiceInBackground } from '@/lib/ios/ai-voice';
 import { buildNpcPromptExtra } from '@/lib/ios/npc-bond';
 import { buildPersonaSystemPrompt } from '@/lib/ios/persona';
+import { genderConflictsWithPersona } from '@/lib/ios/persona-guard';
 // 美团×AI 联动（C11 群内帮点外卖）：目录+代点教学注入 + [帮点外卖] 执行 + 草稿卡历史序列化
 import { buildMtEngageCtx, mtCreateAiDraft, mtDraftHistoryLine, mtEngageSessionUid, parseMtOrderBody } from '@/lib/ios/mt-ai-engage';
 import { MtDraftBubble } from './mt-draft-card';
@@ -117,7 +118,7 @@ import { isGroupChatSocialAction } from '@/lib/chat-rich';
 import { fwdRecordDate, fwdRecordTime, fwdRecordTitle, type FwdMode, type FwdRecord, type FwdSheetTarget } from './forward-sheet';
 import { kvGet, kvSet } from '@/lib/ios/idb-kv';
 import { qqChatFlags, useChatFlags, type ChatFlags } from '@/lib/chat-flags';
-import { ChatBgPage, ChatToggle, ChatVoiceFreqPage, chatBgLayerStyle, type ChatSettingsBg } from '@/components/apps/chat-settings';
+import { ChatBgPage, ChatToggle, chatBgLayerStyle, type ChatSettingsBg } from '@/components/apps/chat-settings';
 import { loadStickers, type Sticker } from '@/lib/ios/stickers';
 import { getStickersOn, STICKER_OFF_RULE } from '@/lib/sticker-toggle';
 import { EMOJI_CODE_RULE } from '@/lib/ios/emoji-codes';
@@ -206,6 +207,7 @@ import {
   isChatStreaming,
   useChatStream,
   type ChatPayloadMessage,
+  type ChatStreamResult,
 } from '@/lib/chat-stream-store';
 import { Input } from '@/components/ui/input';
 
@@ -844,8 +846,6 @@ export function QqGroupInfoPage({
   const [confirmClear, setConfirmClear] = useState(false);
   const [confirmQuit, setConfirmQuit] = useState(false);
   const [confirmDissolve, setConfirmDissolve] = useState(false);
-  // AI 语音频率子页（聊天信息二级页；按群独立保存，成员各自人设音色朗读，无需「他的声音」页）
-  const [voiceFreqOpen, setVoiceFreqOpen] = useState(false);
   // 回复条数已按机主令移除群聊独立设置：各成员条数直接跟随该角色私聊会话自己的「回复条数」
   //（getReplyCount(sKey) 同一存储，群引擎发送现场读取——群设置页不再有该入口）
   const [sentenceOn, setSentenceOn] = useState(() => getSentenceSend(sessionKeyOf(group.id)));
@@ -1203,7 +1203,7 @@ export function QqGroupInfoPage({
         </button>
         <SwitchRow
           label="记忆与私聊互通"
-          caption="开启后：群里发生的事，成员在私聊里也记得；成员的私聊记忆也会带进群聊。关闭则完全隔离（按群独立设置）。"
+          caption="开启后：群里发生的事，成员在私聊里也记得；关闭后群里的事不再进成员的私聊记忆。成员的私聊记忆始终会带进群聊（按群独立设置）。"
           checked={group.memoryInterop}
           onChange={(v) => {
             onUpdate({ memoryInterop: v });
@@ -1258,12 +1258,6 @@ export function QqGroupInfoPage({
 
       {/* 通用开关卡片（分句发送/时间感知；均按群独立；回复条数按机主令移除——成员条数跟随各自会话的设置） */}
       <div className="mx-3 mt-2.5 divide-y divide-black/[0.05] rounded-[12px] bg-white dark:divide-white/[0.06] dark:bg-[#1B1C1F]">
-        <InfoRow
-          label="AI 语音频率"
-          value={aiVoiceFreqLabel(getAiVoiceFreq(sessionKeyOf(gid)))}
-          onClick={() => setVoiceFreqOpen(true)}
-          testId="qq-groupinfo-voice-freq"
-        />
         <SwitchRow
           label="分句发送"
           caption="开启后：你连续发的多条消息成员都不回复，把想说的话发完、输入框为空时再点一次「发送」，成员才统一回复"
@@ -1830,21 +1824,6 @@ export function QqGroupInfoPage({
         </div>
       )}
 
-      {/* AI 语音频率页（聊天信息二级页；按群独立保存，命中频率时成员回复的第一条文字升级为语音气泡） */}
-      {voiceFreqOpen && (
-        <div className="fixed inset-0 z-50">
-          <ChatVoiceFreqPage
-            variant="qq"
-            value={getAiVoiceFreq(sessionKeyOf(gid))}
-            onBack={() => setVoiceFreqOpen(false)}
-            onSelect={(f) => {
-              saveAiVoiceFreq(sessionKeyOf(gid), f);
-              setVoiceFreqOpen(false);
-              onToast(`AI 语音频率：${aiVoiceFreqLabel(f)}`);
-            }}
-          />
-        </div>
-      )}
     </div>
   );
 }
@@ -2569,6 +2548,25 @@ export function QqGroupChatPage({
         if (verb === 'claim') {
           patchGroupMsg(m.id, { tr: { ...tr, received: true, receivedAt: Date.now() } });
           appendFundNotice('tr', `${charName}收下了${fromLabel}`, '转账');
+          // v3.7 接收凭据卡（机主令「转给哪个人，哪个人都要发一个接收卡片，和私聊一样」）：
+          // 收款成员追加一条自己的「已收款」转账卡消息（视觉与私聊收款凭据卡同款）
+          appendMsg({
+            id: uid(),
+            role: 'peer',
+            senderId: char.id,
+            senderName: charName,
+            content: '',
+            time: nextMonoTime(sKey, loadGroupMsgs(gid).reduce((mx, x) => Math.max(mx, x.time), 0)),
+            kind: 'transfer',
+            tr: {
+              amount: tr.amount,
+              note: tr.note,
+              toId: m.role === 'me' ? 'me' : m.senderId,
+              toName: fromMe ? me.name : m.senderName || '群友',
+              received: true,
+              receivedAt: Date.now(),
+            },
+          });
         } else if (verb === 'return') {
           patchGroupMsg(m.id, { tr: { ...tr, status: 'returned' } });
           if (fromMe) gainToWallet(tr.amount, '转账退回');
@@ -2709,11 +2707,13 @@ export function QqGroupChatPage({
         // #35：按创建时间稳定排序——用户在上一轮投递中插话时，队列尾巴落库晚于用户消息（落库顺序倒挂），
         // 排序把尾巴放回用户消息之前，成员读到的对话时序才正确
         const pending = peekPendingMsgs<WxGroupMsg>(sKey);
+        // v3.7 群聊上下文注入（机主令「修听不懂人话」）：最近 30 条全部角色的消息（含说话人名字）
+        // 全量注入——上一位成员的消息可能还在打字节奏投递队列里（#22 peekPendingMsgs 拼尾巴）
         const ctxMsgs = sortMsgsByTime(
           // v1.3 Shizuku：手机操作结果行（noticeText 以「手机操作」开头）保留进上下文——
           // 动手的成员下一轮要知道自己刚才干成没干成；其余 notice（进群/红包过期等群事件）照旧过滤
           [...loadGroupMsgs(gid), ...pending].filter((m) => (m.kind !== 'notice' || ((m.noticeRaw ?? m.noticeText) ?? '').startsWith('手机操作')) && !m.recalled),
-        ).slice(-24);
+        ).slice(-30);
         // 上下文映射：自己 → assistant；机主/其他成员 → 「发言者：内容」user 消息（富媒体按占位文本；
         // 任何成员引用了别的消息都带「（引用 名字：「内容」）」前缀，群里 AI 也能理解引用关系）
         const history: ChatPayloadMessage[] = ctxMsgs.map((m): ChatPayloadMessage => {
@@ -2766,6 +2766,8 @@ export function QqGroupChatPage({
           // fix3-e⑤：规则措辞与实际格式对齐——其他人的消息才带前缀、无前缀=自己说的、转发记录里自己名字开头的行也是原话
           '聊天记录里，其他人的消息都带「发言者：内容」前缀；没有前缀的消息都是你自己说的；转发来的聊天记录里以你名字开头的行也是你的原话，不要当成别人转述你。「[图片]」「[位置] …」「[发送了表情：…]」「[红包 …]」「[转账 …]」是图片/位置/表情包/红包/转账卡片消息，「[语音]」是识别不出文字的语音消息（听不到声音，按语境自然回应即可），请自然理解并回应。',
           '只以「' + charName + '」的身份和口吻发言，绝不替其他成员发言、代答或描写他们的言行。',
+          // v3.7 接话铁律（机主令「修听不懂人话」）：必须直接回应最新的发言，禁止自顾自开新话题
+          '【接话铁律】发言必须直接回应聊天记录里最新的一条消息（机主或其他成员刚说的话）：正面接住 TA 的话往下聊，禁止无视别人刚说的话自顾自开新话题；没看懂就自然地追问，禁止答非所问、禁止自问自答、禁止复读自己之前说过的话。',
           '不复制、不复述、不换说法重复其他成员刚说过的内容（群里最忌跟风复读）。',
           '可以自然称呼、回应其他成员的观点，角色之间也能互相对话，不只是跟机主说话，像真实群聊那样互动，但始终保持自己的人设与语气（群聊语气可以比私聊随意，人设不能变）。',
           '在群里点名谁就直接 @TA 的名字（如「@某某 你怎么看」），被 @ 到的成员大概率会回应你；不需要点名时别乱加 @。',
@@ -2837,7 +2839,9 @@ export function QqGroupChatPage({
           const ps = (c.persona ?? '').trim();
           const shown = memberNameOf(c);
           const real = (c.realName ?? '').trim();
-          const bits = [real && real !== shown ? `大名叫${real}` : '', rel ? `与${meName}是${rel}` : '', ps ? ps.slice(0, 48) : ''].filter(Boolean);
+          // v3.7 人设锁定：成员速览带性别（其他成员提到/称呼 TA 时性别永不张冠李戴）
+          const gd = (c.gender ?? '').trim();
+          const bits = [gd ? `性别${gd}` : '', real && real !== shown ? `大名叫${real}` : '', rel ? `与${meName}是${rel}` : '', ps ? ps.slice(0, 48) : ''].filter(Boolean);
           return `- ${shown}${bits.length ? `（${bits.join('；')}）` : ''}`;
         });
         if (memberLines.length > 0) {
@@ -2975,17 +2979,38 @@ export function QqGroupChatPage({
           const partial = pool.find((c) => memberNameOf(c).includes(n) || n.includes(memberNameOf(c)));
           return partial ? { id: partial.id, name: memberNameOf(partial) } : null;
         };
-        /** 单条成员消息投递：落盘上屏 + 灵动岛通知 + 语音频率判定/合成（模块层调用，与群聊页是否存活无关） */
+        /** 单条成员消息投递：落盘上屏 + 灵动岛通知 + 语音频率判定/合成（模块层调用，与群聊页是否存活无关）。
+         *  v3.7（机主令「AI 语音后台合成以后再发出来，直接发出来语音气泡」+「群聊删 AI 语音频率、
+         *  每个 AI 跟随私聊设置」）：档位读该成员【私聊会话】的设置（qq:<id>），计数器仍按
+         *  「群会话键#角色 id」独立推进；命中 → 消息直接以语音气泡落盘（文字语音：url=''、
+         *  点击实时朗读）+ 通知 [语音]；后台配置了语音 API 才合成真实音频原地升级 */
         const deliverGroupMsg = (m: WxGroupMsg) => {
-          appendMsg(m);
-          // 灵动岛通知（v2.4.40 修「通知图文不符」：命中语音 → 先合成再通知——成功=[语音]，
-          // 失败/超时=常规文字预览；其余常规映射，系统行不弹）
-          const voiceTurn =
+          // 语音频率：档位跟随私聊（qq:<char.id>），计数分键群聊（互不干扰节奏）
+          const voiceClip =
             (m.kind === undefined || m.kind === 'text') &&
             m.content.trim().length > 0 &&
             // B6：TTS 清洗后为空的内容（纯 *动作描写* 行等）跳过判定（不白吃语音名额）——对齐单聊 chat.tsx
             cleanTextForTts(m.content).trim().length > 0 &&
-            decideAiVoiceMessage(sKey, `${sKey}#${char.id}`);
+            decideAiVoiceMessage(`qq:${char.id}`, `${sKey}#${char.id}`)
+              ? buildTextVoiceClip(m.content)
+              : null;
+          const outMsg: WxGroupMsg = voiceClip
+            ? {
+                ...m,
+                content: '',
+                kind: 'voice',
+                voice: {
+                  url: voiceClip.url,
+                  duration: voiceClip.duration,
+                  wave: voiceClip.wave,
+                  localText: voiceClip.localText,
+                  synth: voiceClip.synth,
+                  contactId: char.id,
+                },
+              }
+            : m;
+          appendMsg(outMsg);
+          // 灵动岛通知：语音消息直接按 [语音]（气泡本来就是语音形态，图文恒一致）
           const notify = (asVoice: boolean) => {
             const body = asVoice
               ? '[语音]'
@@ -3014,24 +3039,28 @@ export function QqGroupChatPage({
               });
             }
           };
-          if (voiceTurn) {
-            // 先合成（成功 → 升级语音气泡 + 通知 [语音]；失败/超时 → 保持文字 + 通知文字预览）
+          if (voiceClip) {
+            // v3.7：语音消息直接落盘 + 通知 [语音]；后台合成成功原地补真实音频（synth='api'）
+            notify(true);
             const targetId = m.id;
-            synthAiVoiceThenNotify({
+            void upgradeVoiceInBackground({
               text: m.content,
               contactId: char.id,
-              notify,
-              undo: undoLastAiVoiceDecision,
-              upgrade: (clip) => {
-                const voice: VoiceMsgData = {
-                  url: clip.url,
-                  duration: clip.duration,
-                  wave: clip.wave,
-                  localText: clip.localText,
-                  synth: clip.synth,
-                  contactId: char.id,
-                };
-                patchGroupMsg(targetId, { content: '', kind: 'voice', voice });
+              apply: (clip) => {
+                patchGroupMsg(targetId, {
+                  voice: {
+                    ...(loadGroupMsgs(gid).find((x) => x.id === targetId)?.voice as VoiceMsgData | undefined) ?? {
+                      url: '',
+                      duration: clip.duration,
+                      wave: clip.wave,
+                      localText: clip.localText,
+                      contactId: char.id,
+                    },
+                    url: clip.url,
+                    duration: clip.duration,
+                    synth: 'api',
+                  },
+                });
               },
             });
           } else {
@@ -3248,12 +3277,21 @@ export function QqGroupChatPage({
          *  用回合级闭包变量而非组件 ref：每个成员回合是独立流，随回合生命周期自动消亡，
          *  流错误中断时残留自动丢弃，无跨回合污染。 */
         let photoCarry = '';
+        // v3.7 人设一致性校验（机主令「校验器增加人设一致性检查」）：流中分段/收尾段任一
+        // 与人设性别冲突 → 拦截（不投递）；整条都没投出去时自动重生成一次（纠偏指令）
+        let personaViolation = false;
+        let personaRetried = false;
         /** 流中分段投递：分段器每凑齐一条完整消息回调一次，立刻解析并排队上屏（边接收边逐条显示） */
         const deliverSegment = (seg: string) => {
           // E1：每段进入解析前先拼接上一段遗留的未闭合标签起始，再把新的未闭合尾部截出留存
           const merged = photoCarry + seg;
           const { send, carry } = splitUnfinishedPhotoTag(merged);
           photoCarry = carry;
+          // v3.7 人设一致性：性别冲突的分段拦截不上屏（等收尾统一重生成/丢弃）
+          if (genderConflictsWithPersona(send, char.gender)) {
+            personaViolation = true;
+            return;
+          }
           const built = buildGroupReplyMsgs(send, false, nextMonoTime(sKey));
           // v3.6：批次末条合成时间记入钟面——后续批次/机主消息必落在整批之后（跨成员/跨批次不再倒置）
           if (built.length > 0) markMonoTime(sKey, built[built.length - 1].time);
@@ -3263,55 +3301,20 @@ export function QqGroupChatPage({
           enqueueBatch(built);
         };
 
-        const ok = beginChatStream({
-          sessionKey: sKey,
-          aiMsgId,
-          messages,
-          apiConfig,
-          replyCount,
-          // 配置识图模型后：群里发的图片先识图，成员结合图片按人设回复（与单聊同管线）
-          ...(turnImageSrcs.length > 0
-            ? {
-                // fix3-e⑨：识图描述带发言者前缀（群里是机主发的图；库侧追加消息改为「{speakerLabel}发了 N 张图片…」）
-                vision: { images: turnImageSrcs.map((x) => x.src), text: lastUserText, speakerLabel: `${meName}（机主）` },
-                // 多图识图（#25）：一次识图返回的完整描述按「图N：」分行拆到本回合各张图片
-                // （splitVisionDesc 返回长度恒等于图片数），每张图的 img.desc 各自持久化，
-                // 之后的聊天历史里每张图都有内容可读，不再把整段描述只挂到最后一张
-                onVision: (desc: string) => {
-                  const parts = splitVisionDesc(desc, turnImageSrcs.length);
-                  turnImageSrcs.forEach((t, i) => {
-                    const d = (parts[i] ?? '').trim();
-                    if (!d) return;
-                    patchGroupMsg(t.id, { img: { ...(loadGroupMsgs(gid).find((m) => m.id === t.id)?.img ?? { src: t.src }), desc: d } });
-                  });
-                },
-              }
-            : {}),
-          // 边接收边逐条显示：分段器每凑齐一条完整消息立刻解析投递（多条模式）
-          onSegment: deliverSegment,
-          finalize: (result) => {
-            // #21 流失败（网络/接口错误）：本轮不落任何成员消息（也不走「（…）」占位兜底，
-            // 避免 N 个成员挨个发假消息污染聊天历史和记忆），结果标记为 'error' 交给
-            // runGroupTurn 统一收口——整轮无人成功时才落一条系统提示
-            if (result.error) {
-              // Task 40：把流失败的原始错误带出（ref 中转 → runGroupTurn 收口分类/记录）；
-              // resolve('error') 的取值语义不变，regenerate/级联等消费点零扰动
-              lastTurnErrRef.current = result.error;
-              resolve('error');
-              return;
-            }
-            const text = (result.content ?? '').trim();
-            // 人设自判沉默：整条回复是 [SKIP] 标记 → 不落盘、不提取记忆（本轮对 TA 没有发生任何社交事件）
-            if (allowSkip && SKIP_RE.test(text)) {
-              resolve('skip');
-              return;
-            }
+        /** 收尾投递（外层 finalize 与人设纠偏重试轮共用同一套管线）：错误/[SKIP] 已在调用方处理。
+         *  myAiMsgId = 本轮（或纠偏重试轮）首条消息 id（思维链 thinking 回填锚点） */
+        const finalizeDeliver = (result: ChatStreamResult, myAiMsgId: string): void => {
             // 多条模式：流中分段已通过 onSegment 逐条解析投递上屏（边接收边逐条显示），
             // 这里只处理剩余的最后一条（N 条上限的第 N 条）；单条模式：整条回复按旧管线落盘。
             // E1：收尾先把流中遗留的未闭合标签起始（photoCarry）拼回最后一段再解析；
             // 至此仍无法闭合的残留（服务端截断）由 stripUnfinishedPhotoTag 兜底剥除，不上屏
-            const mergedTail = photoCarry + (replyCount > 1 ? (result.tail ?? '') : result.content);
+            let mergedTail = photoCarry + (replyCount > 1 ? (result.tail ?? '') : result.content);
             photoCarry = '';
+            // v3.7 人设一致性：收尾段性别冲突 → 拦截丢弃不投递（纠偏重试轮仍冲突 = 按沉默收尾）
+            if (genderConflictsWithPersona(stripUnfinishedPhotoTag(mergedTail), char.gender)) {
+              personaViolation = true;
+              mergedTail = '';
+            }
             const built = buildGroupReplyMsgs(stripUnfinishedPhotoTag(mergedTail), replyCount <= 1, nextMonoTime(sKey));
             // v3.6：批次末条合成时间记入钟面（同 deliverSegment）
             if (built.length > 0) markMonoTime(sKey, built[built.length - 1].time);
@@ -3337,7 +3340,7 @@ export function QqGroupChatPage({
               // B1 群聊深度思考回填：本回合该成员的思考过程挂到其第一条消息（id=aiMsgId，分段模式
               // 下第一条分段同样用该 id）；开关关闭时字段照存不渲染（与单聊/微信群同口径，重开可回看）
               const thinkText = (result.thinking ?? '').trim();
-              if (thinkText) patchGroupMsg(aiMsgId, { thinking: thinkText });
+              if (thinkText) patchGroupMsg(myAiMsgId, { thinking: thinkText });
               // 群记忆提取（按角色 + 按群隔离轮次；碎片带群来源标记；全部消息投递完后执行，后台异步失败静默）
               void (async () => {
                 try {
@@ -3389,6 +3392,78 @@ export function QqGroupChatPage({
               })();
             });
             resolve('ok');
+        };
+
+        const ok = beginChatStream({
+          sessionKey: sKey,
+          aiMsgId,
+          messages,
+          apiConfig,
+          replyCount,
+          // 配置识图模型后：群里发的图片先识图，成员结合图片按人设回复（与单聊同管线）
+          ...(turnImageSrcs.length > 0
+            ? {
+                // fix3-e⑨：识图描述带发言者前缀（群里是机主发的图；库侧追加消息改为「{speakerLabel}发了 N 张图片…」）
+                vision: { images: turnImageSrcs.map((x) => x.src), text: lastUserText, speakerLabel: `${meName}（机主）` },
+                // 多图识图（#25）：一次识图返回的完整描述按「图N：」分行拆到本回合各张图片
+                // （splitVisionDesc 返回长度恒等于图片数），每张图的 img.desc 各自持久化，
+                // 之后的聊天历史里每张图都有内容可读，不再把整段描述只挂到最后一张
+                onVision: (desc: string) => {
+                  const parts = splitVisionDesc(desc, turnImageSrcs.length);
+                  turnImageSrcs.forEach((t, i) => {
+                    const d = (parts[i] ?? '').trim();
+                    if (!d) return;
+                    patchGroupMsg(t.id, { img: { ...(loadGroupMsgs(gid).find((m) => m.id === t.id)?.img ?? { src: t.src }), desc: d } });
+                  });
+                },
+              }
+            : {}),
+          // 边接收边逐条显示：分段器每凑齐一条完整消息立刻解析投递（多条模式）
+          onSegment: deliverSegment,
+          finalize: (result) => {
+            // #21 流失败（网络/接口错误）：本轮不落任何成员消息（也不走「（…）」占位兜底，
+            // 避免 N 个成员挨个发假消息污染聊天历史和记忆），结果标记为 'error' 交给
+            // runGroupTurn 统一收口——整轮无人成功时才落一条系统提示
+            if (result.error) {
+              // Task 40：把流失败的原始错误带出（ref 中转 → runGroupTurn 收口分类/记录）；
+              // resolve('error') 的取值语义不变，regenerate/级联等消费点零扰动
+              lastTurnErrRef.current = result.error;
+              resolve('error');
+              return;
+            }
+            const text = (result.content ?? '').trim();
+            // 人设自判沉默：整条回复是 [SKIP] 标记 → 不落盘、不提取记忆（本轮对 TA 没有发生任何社交事件）
+            if (allowSkip && SKIP_RE.test(text)) {
+              resolve('skip');
+              return;
+            }
+            // v3.7 人设一致性校验（机主令「校验器增加人设一致性检查」）：完整回复与流中分段
+            // 任一与人设性别冲突 → 拦截重生成一次——同上下文 + 纠偏指令重跑流，产物走同一套
+            // 投递管线；只在【还没有任何分段上屏】时重生成（已有合规分段落盘的场合只丢弃
+            // 冲突部分，避免重生成内容与已上屏内容重复）
+            if (genderConflictsWithPersona(text, char.gender)) personaViolation = true;
+            if (personaViolation && !personaRetried && !deliveredAny) {
+              personaRetried = true;
+              const retryId = genId();
+              const retryOk = beginChatStream({
+                sessionKey: sKey,
+                aiMsgId: retryId,
+                messages: [
+                  ...messages,
+                  {
+                    role: 'user',
+                    content: `（系统纠偏：你刚才那条回复的性别自称与你的固定设定不符——${charName}的性别是「${(char.gender ?? '').trim() || '按人设'}」，绝不能演错。请严格按你的固定人设重新回复刚才那番话：语气、内容、情绪可以保留，性别身份绝不许再错，也不要提到这次纠偏。）`,
+                  },
+                ],
+                apiConfig,
+                replyCount,
+                onSegment: deliverSegment,
+                finalize: (r2) => finalizeDeliver(r2, retryId),
+              });
+              if (!retryOk) resolve('skip');
+              return;
+            }
+            finalizeDeliver(result, aiMsgId);
           },
         });
         if (!ok) {
@@ -4214,6 +4289,24 @@ export function QqGroupChatPage({
     patchGroupMsg(m.id, { tr: { ...tr, received: true, receivedAt: Date.now() } });
     gainToWallet(tr.amount, '转账');
     appendFundNotice('tr', `你收下了${m.senderName || '群友'}发的`, '转账');
+    // v3.7 接收凭据卡（机主令）：我收款后也追加一条我的「已收款」转账卡（与 AI 收款同款）
+    appendMsg({
+      id: uid(),
+      role: 'me',
+      senderId: 'me',
+      senderName: me.name,
+      content: '',
+      time: nextMonoTime(sKey, loadGroupMsgs(gid).reduce((mx, x) => Math.max(mx, x.time), 0)),
+      kind: 'transfer',
+      tr: {
+        amount: tr.amount,
+        note: tr.note,
+        toId: m.senderId,
+        toName: m.senderName || '群友',
+        received: true,
+        receivedAt: Date.now(),
+      },
+    });
     setLayer(null);
     onToast(`已收款 ${fmtMoney(tr.amount)} 元`);
   };
@@ -4610,7 +4703,7 @@ export function QqGroupChatPage({
           break;
         }
         // 本地已存原文的语音（AI 语音消息/文字转语音）：直接显示原文，无需识别
-        if (!v.url && (v as VoiceMsgData).localText) {
+        if ((v as VoiceMsgData).localText) {
           patchGroupMsg(m.id, { voice: { ...v, transcript: (v as VoiceMsgData).localText, stt: 'done' as const } });
           onToast('已转文字');
           break;
@@ -4798,12 +4891,81 @@ export function QqGroupChatPage({
     const sender = mine ? null : m.senderId === 'unknown' ? null : memberById.get(m.senderId) ?? null;
     const senderAvatar = mine ? me.avatar : sender?.avatar ?? null;
     const roleLabel = roleLabelOfId(mine ? me.id : m.senderId);
-    /* v3.6 群聊行对齐：卡片/图片/表情（renderMsgRow 只接富媒体）与头像垂直居中；
-       语音等其余 items-start 顶对齐（与私聊同规则） */
+    /* v3.7 卡片行布局（机主令「名字会在卡片的上面」根修）：卡片/图片/表情（renderMsgRow 富媒体）
+       改为「名字在头像顶部一行（pl-48 = 头像 40+gap 8，与文字消息名字同几何）+ 头像与卡片
+       垂直居中」的两行结构——名字不再随 items-center 漂到卡片上方的半空里（与头像顶脱节），
+       尾巴（卡片垂直中点）恒对头像中心（与私聊完全同几何）；语音等其余 items-start 顶对齐 */
     const centeredKind = m.kind !== undefined && m.kind !== 'text' && m.kind !== 'voice';
-    const rowAlign = centeredKind ? 'items-center' : 'items-start';
+    /** 名字行（含群主/管理员徽标）——卡片结构与常规结构共用 */
+    const nameRow = (padCls: string) => (
+      <span className={`mb-0.5 flex max-w-full items-center gap-1 ${padCls} text-[12px] leading-none text-black/45 dark:text-white/45`}>
+        <span className="truncate">{mine ? me.name : m.senderName}</span>
+        {roleLabel && (
+          <span
+            className={`shrink-0 rounded-[3px] px-1 text-[9px] leading-[14px] ${
+              roleLabel === '群主' ? 'bg-[#FA9D3B]/15 text-[#D07818]' : 'bg-[#0099FF]/15 text-[#0072C7] dark:text-[#4AA3FF]'
+            }`}
+          >
+            {roleLabel}
+          </span>
+        )}
+      </span>
+    );
+    if (centeredKind) {
+      /* 卡片行：名字置顶（贴头像顶）+ 头像与卡片 items-center（尾巴=卡片中点=头像中心） */
+      return (
+        <div className="mb-3 flex flex-col">
+          {nameRow('pl-[48px]')}
+          <div className={`flex items-center gap-2 ${mine ? 'flex-row-reverse' : ''}`}>
+            {selectMode && isSelectable(m) && (
+              <span
+                aria-hidden="true"
+                data-testid={`qq-grp-select-${m.id}`}
+                className={`flex h-[20px] w-[20px] shrink-0 self-center items-center justify-center rounded-full border ${
+                  fwdFlow === 'choose' && mine ? 'order-last' : ''
+                } ${selectedIds.includes(m.id) ? 'border-[#0099FF] bg-[#0099FF] text-white' : 'border-black/25 dark:border-white/35'}`}
+              >
+                {selectedIds.includes(m.id) && <Check className="h-[13px] w-[13px]" strokeWidth={3} />}
+              </span>
+            )}
+            <QqAvatar src={senderAvatar} alt={mine ? me.name : m.senderName} size={40} />
+            <div className={`flex min-w-0 max-w-[72%] flex-col ${mine ? 'items-end' : 'items-start'}`}>
+              {!mine && grpThinkOn && grpShowThink && m.thinking && !m.recalled ? (
+                <div className="pl-0 pr-1 pb-[2px]">
+                  <ThinkCard text={m.thinking} testId={`qqgrp-think-${m.id}`} />
+                </div>
+              ) : null}
+              {m.quote && (
+                <div
+                  data-testid="qq-grp-quote-block"
+                  className="mb-1 max-w-full overflow-hidden rounded-[4px] border border-black/15 bg-white/75 px-2 py-[3px] text-[12px] leading-[1.4] text-black/50 dark:border-white/15 dark:bg-white/[0.13] dark:text-white/60"
+                >
+                  <p className="line-clamp-2 whitespace-pre-wrap break-all">
+                    {m.quote.name}：{m.quote.content}
+                  </p>
+                </div>
+              )}
+              {media}
+              {mine && m.replyFail ? (
+                <button
+                  type="button"
+                  data-testid={`qqgrp-replyfail-${m.id}`}
+                  aria-label="AI 回复失败，点击重试"
+                  title="AI 回复失败，点击重试"
+                  onClick={() => retryGroupTurn(m)}
+                  className="flex h-[20px] w-[20px] shrink-0 cursor-pointer self-center items-center justify-center rounded-full bg-[#FA5151] text-[13px] font-bold leading-none text-white transition-opacity active:opacity-70"
+                >
+                  !
+                </button>
+              ) : null}
+            </div>
+          </div>
+        </div>
+      );
+    }
+    /* 语音等其余富媒体：沿用原单行结构（名字在列内顶部，头像 items-start 顶对齐） */
     return (
-      <div className={`mb-3 flex ${rowAlign} gap-2 ${mine ? 'flex-row-reverse' : ''}`}>
+      <div className={`mb-3 flex items-start gap-2 ${mine ? 'flex-row-reverse' : ''}`}>
         {selectMode && isSelectable(m) && (
           <span
             aria-hidden="true"
@@ -4817,27 +4979,12 @@ export function QqGroupChatPage({
         )}
         <QqAvatar src={senderAvatar} alt={mine ? me.name : m.senderName} size={40} />
         <div className={`flex min-w-0 max-w-[72%] flex-col ${mine ? 'items-end' : 'items-start'}`}>
-          {/* 发言者名字（含机主自己）+ 群主/管理员徽标 */}
-          <span className="mb-0.5 flex max-w-full items-center gap-1 px-1 text-[12px] leading-none text-black/45 dark:text-white/45">
-            <span className="truncate">{mine ? me.name : m.senderName}</span>
-            {roleLabel && (
-              <span
-                className={`shrink-0 rounded-[3px] px-1 text-[9px] leading-[14px] ${
-                  roleLabel === '群主' ? 'bg-[#FA9D3B]/15 text-[#D07818]' : 'bg-[#0099FF]/15 text-[#0072C7] dark:text-[#4AA3FF]'
-                }`}
-              >
-                {roleLabel}
-              </span>
-            )}
-          </span>
-          {/* B1 群聊思维链卡片：成员消息携带思考过程时渲染（发言者名与气泡之间，与头像左缘对齐）；
-              开关按群隔离——关闭时不渲染但字段保留，重开开关可回看历史思考 */}
+          {nameRow('px-1')}
           {!mine && grpThinkOn && grpShowThink && m.thinking && !m.recalled ? (
             <div className="pl-0 pr-1 pb-[2px]">
               <ThinkCard text={m.thinking} testId={`qqgrp-think-${m.id}`} />
             </div>
           ) : null}
-          {/* 引用块（卡片类消息：气泡上方独立胶囊；小圆角 + 细黑边框；文字消息的引用卡在气泡内） */}
           {m.quote && (
             <div
               data-testid="qq-grp-quote-block"
@@ -4849,7 +4996,6 @@ export function QqGroupChatPage({
             </div>
           )}
           {media}
-          {/* AI 回复失败徽标（红色 !，点击重试整轮）：我的消息行（flex-row-reverse 下位于气泡左侧） */}
           {mine && m.replyFail ? (
             <button
               type="button"
@@ -5025,7 +5171,8 @@ export function QqGroupChatPage({
              垂直居中（带尾巴的卡片尾巴挂卡片垂直中点=头像中间）；③ items-start（默认/毛玻璃/液态等）：
              主内容顶=头像顶。三档互不干扰：往上延伸不影响其他的，其他的东西也不影响气泡。 */
           const plainTextKind = !m.kind || m.kind === 'text';
-          const qqGrpExtendUp = plainTextKind && bvis.override && (bvis.tail === 'im' || bvis.tail === 'retro' || bvis.tail === 'ios');
+          // v3.7 iOS 主题（非装扮）同样往上延伸（机主令「群聊气泡和私聊一样」——与私聊 qqExtendUp 同口径）
+          const qqGrpExtendUp = plainTextKind && (iosAny || (bvis.override && (bvis.tail === 'im' || bvis.tail === 'retro' || bvis.tail === 'ios')));
           const qqGrpCentered = m.kind !== undefined && m.kind !== 'text' && m.kind !== 'voice';
           const qqGrpRowAlign = qqGrpExtendUp ? 'items-end' : qqGrpCentered ? 'items-center' : 'items-start';
           // 组尾（同一发送者的连续消息的最后一条）：iOS 气泡样式的尾巴只挂组尾（iMessage 同款）
@@ -5164,6 +5311,7 @@ export function QqGroupChatPage({
                       mode: m.rp.mode === 'exclusive' ? 'dedicated' : m.rp.mode,
                       claims: m.rp.claims.map((c) => ({ name: c.name, avatar: c.avatar, amount: c.amount, ts: c.ts })),
                     }}
+                    mine={m.role === 'me'}
                     showOpen={m.senderId !== 'me' && !m.rp.expired && m.rp.claims.length < m.rp.count && !m.rp.claims.some((c) => c.contactId === 'me') && m.rp.mode !== 'exclusive'}
                     onClick={() => openRpMsg(m)}
                   />
@@ -5232,8 +5380,15 @@ export function QqGroupChatPage({
                     msgId={m.id}
                     voice={m.voice}
                     side={m.role}
-                    theme="qq"
-                    bubbleClassName={bvis.override ? bvis.className : undefined}
+                    theme={iosAny && !bvis.override ? 'im' : 'qq'}
+                    bubbleClassName={
+                      bvis.override
+                        ? bvis.className
+                        : iosAny
+                          ? /* v3.7 iOS 主题（与私聊同款）：语音泡换信息 App 同款 im 布局 + ios-bub 底色 */
+                            `ios-bub-${mine ? 'mine' : 'theirs'}`
+                          : undefined
+                    }
                     decorated={bvis.override}
                     hideTail={bvis.override && bvis.tail === 'none'}
                     style={
@@ -5300,12 +5455,19 @@ export function QqGroupChatPage({
                         接入 bubbleVisual——装扮时覆盖底色/文字色/圆角 + 尾巴策略（im/retro 每条
                         气泡都带底部弯钩、ios 仅组尾、native 顶部小三角、胶囊无尾）；原生默认零覆盖 */}
                     <div
-                      className={`relative w-fit max-w-full select-none whitespace-pre-wrap break-words bub-force-break rounded-[10px] px-3.5 py-[9px] text-[16px] leading-[1.5] ${
+                      className={`relative w-fit max-w-full select-none whitespace-pre-wrap break-words bub-force-break ${
                         bvis.override
-                          ? bvis.className
-                          : mine
-                            ? 'text-white'
-                            : 'bg-white text-[#1F2329] dark:bg-[#2A2C31] dark:text-white'
+                          ? `rounded-[10px] px-3.5 py-[9px] text-[16px] leading-[1.5] ${bvis.className}`
+                          : iosAny
+                          ? /* v3.7 iOS 主题（机主令「群聊气泡和私聊的一样」）：iMessage 同款
+                               ios-bub 配色 + 16px 圆角 + 组尾尾巴侧底角收 4px（尾巴挂底角）——
+                               与私聊 iOS 主题完全同款 */
+                            `ios-bub-${mine ? 'mine' : 'theirs'} rounded-[16px] px-[14px] py-[10px] text-[16px] leading-[1.5] ${
+                              lastOfGroup ? (mine ? 'rounded-br-[4px]' : 'rounded-bl-[4px]') : ''
+                            }`
+                          : `rounded-[10px] px-3.5 py-[9px] text-[16px] leading-[1.5] ${
+                              mine ? 'text-white' : 'bg-white text-[#1F2329] dark:bg-[#2A2C31] dark:text-white'
+                            }`
                       }`}
                       style={
                         bvis.override
@@ -5319,12 +5481,27 @@ export function QqGroupChatPage({
                                     ? { borderRadius: mine ? '16px 16px 4px 16px' : '16px 16px 16px 4px' }
                                     : {}),
                             }
+                          : iosAny
+                          ? /* iOS 主题：组尾尾巴侧底角收 4px——inline 盖掉类圆角（Tailwind 同权重
+                               shorthand 会盖掉 rounded-*-* longhand，与私聊同款处理） */
+                            { borderRadius: lastOfGroup ? (mine ? '16px 16px 4px 16px' : '16px 16px 16px 4px') : '16px' }
                           : mine
                             ? { backgroundColor: '#0099FF' }
                             : undefined
                       }
                       data-testid={mine ? 'qq-groupmsg-me' : 'qq-groupmsg-peer'}
                     >
+                      {/* v3.7 iOS 主题（非装扮）组尾弯钩尾巴：挂底角原始剪影（尖端朝下指向头像）、
+                          平色与气泡底一致无缝（与私聊 iOS 主题 iosBottomTail 同款）、仅组尾渲染 */}
+                      {!bvis.override && iosAny && lastOfGroup && (
+                        <span
+                          aria-hidden="true"
+                          className={`absolute bottom-0 ${mine ? '-right-[6px]' : '-left-[6px]'} h-[18px] w-[14px] ${
+                            mine ? 'bg-[#147AFF] dark:bg-[#2C7DFF]' : 'bg-[#E9E9EB] dark:bg-[#262628]'
+                          }`}
+                          style={{ clipPath: mine ? TAIL_CLIP_RIGHT : TAIL_CLIP_LEFT }}
+                        />
+                      )}
                       {/* v2.5.15 群聊装扮尾巴：im 每条气泡 / ios 仅组尾 = 底部弯钩剪影（与私聊同几何随色） */}
                       {(bvis.tail === 'im' || (bvis.tail === 'ios' && lastOfGroup)) && (
                         <span

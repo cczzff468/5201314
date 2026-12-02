@@ -178,6 +178,14 @@ async function ensureModelsCached(onProgress: (overall: OfflineAsrProgress) => v
   const cache = await openCache();
   const grandTotal = MODEL_FILES.reduce((s, f) => s + f.knownSize, 0);
 
+  // 持久化存储申请（防浏览器磁盘压力回收）：下载前请求 persistent storage——
+  // 用户花流量下载的 240MB 模型不该被存储压力静默逐出（被逐出 = 「过了一会儿又受未下载」）
+  try {
+    if (navigator.storage?.persist) await navigator.storage.persist();
+  } catch {
+    // 不支持/被拒忽略：尽力而为
+  }
+
   // 阶段一：缓存命中检查（已下载过的文件不重复下载、不计进度）
   const missing: { name: string; knownSize: number }[] = [];
   for (const f of MODEL_FILES) {

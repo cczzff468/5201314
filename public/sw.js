@@ -131,11 +131,13 @@ self.addEventListener('install', () => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     (async () => {
-      // 清除旧版本缓存（升级部署后自动失效：静态 + 离线壳一并重建，杜绝新旧分叉）
+      // 清除旧版本缓存（升级部署后自动失效：静态 + 离线壳一并重建，杜绝新旧分叉）。
+      // 例外白名单：端侧离线识别模型缓存（sensevoice-asr-*，约 240MB）是用户花流量下载的
+      // 持久资产——绝不能随版本激活被清掉（否则「下载完过了一会儿又变成未下载」的根因）
       try {
         const keys = await caches.keys();
         await Promise.all(
-          keys.filter((k) => k !== CACHE_VER && k !== SHELL_CACHE).map((k) => caches.delete(k)),
+          keys.filter((k) => k !== CACHE_VER && k !== SHELL_CACHE && !/^sensevoice-asr/.test(k)).map((k) => caches.delete(k)),
         );
       } catch (e) {
         /* 缓存清理失败不影响激活 */

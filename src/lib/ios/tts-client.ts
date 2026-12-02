@@ -2,7 +2,7 @@
  * 语音 API 共享客户端（电话 / 微信 / QQ 三端共用的 TTS 播放链路）：
  * - 配置来源：设置 App「语音 API」（useSettings.ttsConfig），每次播放现场读取 → 保存即生效，无需重启
  * - 服务商：内置语音 / MiniMax / OpenAI 兼容 / Fish Audio（Task 29）；
- *   v83：本地引擎哑火时的云端兜底（provider='server' → /api/tts → z-ai-web-dev-sdk，零配置）已恢复
+ *   v3.7：本地引擎哑火时的云端 SDK 兜底（provider='server' → z-ai-web-dev-sdk）已下线（机主令「删除内置 SDK」）——哑火直接报错，配置语音 API 的用户走用户服务商
  * - 音色优先级：当前角色 voiceId（每次播放实时从联系人库重读，切角色不沿用缓存；fishaudio: 前缀音色
  *   只在 Fish Audio 服务商下生效）→ 全局默认音色 → 服务商安全默认音色（Fish Audio = 平台默认音色）
  * - 文本清理：剥离舞台动作（*…*、（…）、【…】）与 Markdown/表情等不可朗读标记
@@ -17,7 +17,6 @@ import {
   isBuiltinVoiceSupported,
   isBuiltinVoiceId,
   probeBuiltinEngine,
-  resolveBuiltinPreset,
   speakBuiltin,
   stopBuiltinSpeech,
   BUILTIN_DEFAULT_FEMALE,
@@ -233,7 +232,7 @@ export interface SpeakOptions {
  * 播放一段文本（单例：自动停掉上一段）：
  * - 服务商 = 内置语音，或 API 未配置 → 浏览器本地引擎（免费、零配置）；
  *   本地引擎「哑火」（设备无中文 TTS / 网络语音被墙，国内安卓常见）→ 自动降级云端合成
- *   （provider='server'，零配置），保证一定有声音；
+ *   v3.7 已改为直接抛错（SDK 通道下线）；
  * - 否则走用户语音 API（经本站代理 /api/tts）。
  * 本地+云端都失败才抛错（含服务商中文文案）——调用方决定是否回退服务端兜底；文字聊天不受影响。
  */
@@ -304,8 +303,6 @@ export async function speakUserTts(optsIn: SpeakOptions): Promise<void> {
     if (!explicit && rv.source === 'builtin' && rv.gender) {
       voiceId = rv.gender === 'male' ? BUILTIN_DEFAULT_MALE : BUILTIN_DEFAULT_FEMALE;
     }
-    const presetGender = resolveBuiltinPreset(voiceId, rv.gender).gender;
-
     let errorMessage: string | null = null;
     let spoke = false;
     if (isBuiltinVoiceSupported() && !builtinEngineBroken && (await probeBuiltinEngine())) {
@@ -335,14 +332,11 @@ export async function speakUserTts(optsIn: SpeakOptions): Promise<void> {
     }
     if (spoke && !errorMessage) return;
     // 本地引擎不出声（无中文 TTS 引擎/网络语音被墙）或播放中途报错：
-    // 标记哑火（后续播放免探测）+ 云端兜底，保证「一定有声音」；云端也失败才抛错给调用方
+    // v3.7（机主令「删除内置 z-ai-web-dev-sdk，语音 API 不管用就用文字语音」）：云端 SDK 兜底
+    // 通道已下线——标记哑火后直接抛错给调用方（voice-player 降级静音模拟进度动画）；
+    // 用户配置了语音 API（provider 非 builtin）时本就不会走这条内置分支
     builtinEngineBroken = true;
-    try {
-      await playCloudTtsFallback(cleaned, presetGender, opts, estDurationMs, wrapped);
-      return;
-    } catch (cloudErr) {
-      throw errorMessage ? new Error(errorMessage) : cloudErr;
-    }
+    throw new Error(errorMessage || '本机语音引擎不可用（无中文 TTS 引擎）；可在设置 › 语音 API 配置服务商');
   }
 
   // ② 用户语音 API（MiniMax / OpenAI 兼容）
@@ -452,61 +446,6 @@ function playTtsAudioBlob(blob: Blob, opts: SpeakOptions, myToken: number, estDu
   });
 }
 
-/**
- * 云端 TTS 兜底（provider='server'，零配置）：本地 speechSynthesis 哑火时拉 mp3 用 Audio 播放。
- * 音色按声线性别映射（女→tongtong 温暖亲切 / 男→xiaochen 沉稳专业）；
- * 进度/收尾语义与用户 API 通道完全一致，通话状态机无感切换。
- */
-async function playCloudTtsFallback(
-  cleaned: string,
-  gender: 'male' | 'female' | null,
-  opts: SpeakOptions,
-  estDurationMs: number,
-  wrapped: SpeakOptions,
-): Promise<void> {
-  stopSpeaking();
-  if (!opts.keepOthers) stopOtherAudio('tts');
-  const myToken = playToken;
-  const cloudVoice = gender === 'male' ? 'xiaochen' : 'tongtong';
-  let res: Response;
-  try {
-    // 与主通道同款 30s 看门狗：云端合成卡死不让通话状态机无限等待
-    res = await fetch('/api/tts', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        config: { provider: 'server' },
-        voiceId: cloudVoice,
-        text: cleaned.slice(0, 900),
-        speed: opts.speed ?? 1,
-      }),
-      signal: AbortSignal.timeout(30000),
-    });
-  } catch (err) {
-    const name = (err as { name?: string } | null)?.name ?? '';
-    const msg = err instanceof Error ? err.message : String(err ?? '');
-    if (name === 'TimeoutError' || /timeout|timed out/i.test(msg)) {
-      throw new Error('云端语音合成超时，请稍后再试');
-    }
-    throw err;
-  }
-  if (!res.ok) {
-    let msg = '云端语音生成失败';
-    try {
-      const j = (await res.json()) as { error?: string } | null;
-      if (j?.error) msg = j.error;
-    } catch {
-      // 非 JSON 错误体（网关页等）用默认文案
-    }
-    throw new Error(msg);
-  }
-  const blob = await res.blob();
-  if (myToken !== playToken || opts.cancelled?.()) {
-    return; // 期间已有新播放/已取消：直接丢弃这段音频
-  }
-  await playTtsAudioBlob(blob, opts, myToken, estDurationMs, wrapped);
-  if (myToken === playToken) wrapped.onEnd?.();
-}
 
 if (typeof window !== 'undefined') {
   // 首次用户手势时预热本地引擎探针（音量为 0 的静音实测，用户无感知）：

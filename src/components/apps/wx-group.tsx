@@ -86,11 +86,12 @@ import { extractPhotoTags, splitUnfinishedPhotoTag, stripUnfinishedPhotoTag } fr
 import { synthesizeSelfVoice } from '@/lib/ios/voice-send';
 import { blobToDataUrl } from '@/lib/ios/audio-utils';
 import { stopVoicePlayback, VOICE_PLAY_ERROR_EVENT } from '@/lib/ios/voice-player';
-import { aiVoiceFreqLabel, decideAiVoiceMessage, getAiVoiceFreq, saveAiVoiceFreq, synthAiVoiceThenNotify, undoLastAiVoiceDecision } from '@/lib/ios/ai-voice';
+import { buildTextVoiceClip, decideAiVoiceMessage, upgradeVoiceInBackground } from '@/lib/ios/ai-voice';
 import { addressNameOf, displayNameOf, isFriendIn, meTileLabel, nameVariantHit, contactNameVariants, type ContactRecord } from '@/lib/contacts';
 import { buildShizukuAutonomyRules, enqueuePhoneOp, phoneOpVerb, shortPhoneOpText } from '@/lib/ios/device-autonomy';
 import { buildNpcPromptExtra } from '@/lib/ios/npc-bond';
 import { buildPersonaSystemPrompt } from '@/lib/ios/persona';
+import { genderConflictsWithPersona } from '@/lib/ios/persona-guard';
 // 美团×AI 联动（C11 群内帮点外卖）：目录+代点教学注入 + [帮点外卖] 执行 + 草稿卡历史序列化
 import { buildMtEngageCtx, mtCreateAiDraft, mtDraftHistoryLine, mtEngageSessionUid, parseMtOrderBody } from '@/lib/ios/mt-ai-engage';
 import { MtDraftBubble } from './mt-draft-card';
@@ -155,7 +156,6 @@ import { kvGet, kvSet } from '@/lib/ios/idb-kv';
 import {
   ChatBgPage,
   ChatToggle,
-  ChatVoiceFreqPage,
   chatBgLayerStyle,
   WX_CHAT_BG_DEFAULT,
   type ChatSettingsBg,
@@ -210,6 +210,7 @@ import {
   isChatStreaming,
   useChatStream,
   type ChatPayloadMessage,
+  type ChatStreamResult,
 } from '@/lib/chat-stream-store';
 import { Input } from '@/components/ui/input';
 import { getReplyCount, buildReplyCountPrompt, splitReplySegments } from '@/lib/reply-count';
@@ -958,8 +959,6 @@ export function WxGroupInfoPage({
   const [confirmClear, setConfirmClear] = useState(false);
   const [confirmQuit, setConfirmQuit] = useState(false);
   const [confirmDissolve, setConfirmDissolve] = useState(false);
-  // AI 语音频率子页（按群独立保存；群聊里各成员按「群会话键#角色 id」独立计数）
-  const [voiceFreqOpen, setVoiceFreqOpen] = useState(false);
   // 回复条数已按机主令移除群聊独立设置：各成员条数直接跟随该角色私聊会话自己的「回复条数」
   //（getReplyCount(sKey) 同一存储，群引擎发送现场读取——群设置页不再有该入口）
   const [sentenceOn, setSentenceOn] = useState(() => getSentenceSend(sessionKeyOf(group.id)));
@@ -1342,7 +1341,7 @@ export function WxGroupInfoPage({
       <div className="mt-2 divide-y divide-black/5 bg-white dark:divide-white/10 dark:bg-[#1A1A1A]">
         <SwitchRow
           label="记忆与私聊互通"
-          caption="开启后：群里发生的事，成员在私聊里也记得；成员的私聊记忆也会带进群聊。关闭则完全隔离（按群独立设置）。"
+          caption="开启后：群里发生的事，成员在私聊里也记得；关闭后群里的事不再进成员的私聊记忆。成员的私聊记忆始终会带进群聊（按群独立设置）。"
           checked={group.memoryInterop}
           onChange={(v) => {
             onUpdate({ memoryInterop: v });
@@ -1354,12 +1353,6 @@ export function WxGroupInfoPage({
 
       {/* 通用开关（分句发送/时间感知/置顶/免打扰；均按群独立；回复条数按机主令移除——成员条数跟随各自会话的设置） */}
       <div className="mt-2 divide-y divide-black/5 bg-white dark:divide-white/10 dark:bg-[#1A1A1A]">
-        <InfoRow
-          label="AI 语音频率"
-          value={aiVoiceFreqLabel(getAiVoiceFreq(sessionKeyOf(gid)))}
-          onClick={() => setVoiceFreqOpen(true)}
-          testId="wx-groupinfo-voice-freq"
-        />
         <SwitchRow
           label="分句发送"
           caption="开启后：你连续发的多条消息成员都不回复，把想说的话发完、输入框为空时再点一次「发送」，成员才统一回复"
@@ -1809,21 +1802,6 @@ export function WxGroupInfoPage({
         </div>
       )}
 
-      {/* AI 语音频率页（聊天信息二级页；按群独立保存，成员按角色独立计数） */}
-      {voiceFreqOpen && (
-        <div className="fixed inset-0 z-50">
-          <ChatVoiceFreqPage
-            variant="wx"
-            value={getAiVoiceFreq(sessionKeyOf(gid))}
-            onBack={() => setVoiceFreqOpen(false)}
-            onSelect={(f) => {
-              saveAiVoiceFreq(sessionKeyOf(gid), f);
-              setVoiceFreqOpen(false);
-              onToast(`AI 语音频率：${aiVoiceFreqLabel(f)}`);
-            }}
-          />
-        </div>
-      )}
 
       {dialog?.kind === 'name' && (
         <CenterDialog
@@ -2940,6 +2918,25 @@ export function WxGroupChatPage({
         if (verb === 'claim') {
           patchGroupMsg(m.id, { tr: { ...tr, received: true, receivedAt: Date.now() } });
           appendFundNotice('tr', `${charName}收下了${fromLabel}`, '转账');
+          // v3.7 接收凭据卡（机主令「转给哪个人，哪个人都要发一个接收卡片，和私聊一样」）：
+          // 收款成员追加一条自己的「已收款」转账卡消息（视觉与私聊收款凭据卡同款）
+          appendMsg({
+            id: uid(),
+            role: 'peer',
+            senderId: char.id,
+            senderName: charName,
+            content: '',
+            time: nextMonoTime(sKey, loadGroupMsgs(gid).reduce((mx, x) => Math.max(mx, x.time), 0)),
+            kind: 'transfer',
+            tr: {
+              amount: tr.amount,
+              note: tr.note,
+              toId: m.role === 'me' ? 'me' : m.senderId,
+              toName: fromMe ? me.name : m.senderName || '群友',
+              received: true,
+              receivedAt: Date.now(),
+            },
+          });
         } else if (verb === 'return') {
           patchGroupMsg(m.id, { tr: { ...tr, status: 'returned' } });
           if (fromMe) wxPatchBalance(tr.amount, { kind: '转账退款', amount: tr.amount });
@@ -3201,7 +3198,7 @@ export function WxGroupChatPage({
           // v1.3 Shizuku：手机操作结果行（noticeText 以「手机操作」开头）保留进上下文——
           // 动手的成员下一轮要知道自己刚才干成没干成；其余 notice（进群/红包过期等群事件）照旧过滤
           [...loadGroupMsgs(gid), ...pending].filter((m) => (m.kind !== 'notice' || ((m.noticeRaw ?? m.noticeText) ?? '').startsWith('手机操作')) && !m.recalled),
-        ).slice(-24);
+        ).slice(-30); // v3.7 群聊上下文注入（机主令）：最近 30 条全部角色消息（含说话人名字）
         // 上下文映射：自己 → assistant；机主/其他成员 → 「发言者：内容」user 消息（富媒体按占位文本；
         // 任何成员引用了别的消息都带「（引用 名字：「内容」）」前缀，群里 AI 也能理解引用关系）
         const history: ChatPayloadMessage[] = ctxMsgs.map((m): ChatPayloadMessage => {
@@ -3254,6 +3251,8 @@ export function WxGroupChatPage({
           // fix3-e⑤：规则措辞与实际格式对齐——其他人的消息才带前缀、无前缀=自己说的、转发记录里自己名字开头的行也是原话
           '聊天记录里，其他人的消息都带「发言者：内容」前缀；没有前缀的消息都是你自己说的；转发来的聊天记录里以你名字开头的行也是你的原话，不要当成别人转述你。「[图片]」「[位置] …」「[发送了表情：…]」「[红包 …]」「[转账 …]」是图片/位置/表情包/红包/转账卡片消息，请自然理解并回应。',
           '只以「' + charName + '」的身份和口吻发言，绝不替其他成员发言、代答或描写他们的言行。',
+          // v3.7 接话铁律（机主令「修听不懂人话」）：必须直接回应最新的发言，禁止自顾自开新话题
+          '【接话铁律】发言必须直接回应聊天记录里最新的一条消息（机主或其他成员刚说的话）：正面接住 TA 的话往下聊，禁止无视别人刚说的话自顾自开新话题；没看懂就自然地追问，禁止答非所问、禁止自问自答、禁止复读自己之前说过的话。',
           '不复制、不复述、不换说法重复其他成员刚说过的内容（群里最忌跟风复读）。',
           '可以自然称呼、回应其他成员的观点，角色之间也能互相对话，不只是跟机主说话，像真实群聊那样互动，但始终保持自己的人设与语气（群聊语气可以比私聊随意，人设不能变）。',
           '在群里点名谁就直接 @TA 的名字（如「@某某 你怎么看」），被 @ 到的成员大概率会回应你；不需要点名时别乱加 @。',
@@ -3325,7 +3324,9 @@ export function WxGroupChatPage({
           const ps = (c.persona ?? '').trim();
           const shown = memberNameOf(c);
           const real = (c.realName ?? '').trim();
-          const bits = [real && real !== shown ? `大名叫${real}` : '', rel ? `与${meName}是${rel}` : '', ps ? ps.slice(0, 48) : ''].filter(Boolean);
+          // v3.7 人设锁定：成员速览带性别（其他成员提到/称呼 TA 时性别永不张冠李戴）
+          const gd = (c.gender ?? '').trim();
+          const bits = [gd ? `性别${gd}` : '', real && real !== shown ? `大名叫${real}` : '', rel ? `与${meName}是${rel}` : '', ps ? ps.slice(0, 48) : ''].filter(Boolean);
           return `- ${shown}${bits.length ? `（${bits.join('；')}）` : ''}`;
         });
         if (memberLines.length > 0) {
@@ -3464,17 +3465,39 @@ export function WxGroupChatPage({
           const partial = pool.find((c) => nameVariantHit(contactNameVariants(c), n));
           return partial ? { id: partial.id, name: memberNameOf(partial) } : null;
         };
-        /** 单条成员消息投递：落盘上屏 + 灵动岛通知 + 语音频率判定/合成（模块层调用，与群聊页是否存活无关） */
+        /** 单条成员消息投递：落盘上屏 + 灵动岛通知 + 语音频率判定/合成（模块层调用，与群聊页是否存活无关）。
+         *  v3.7（机主令「AI 语音后台合成以后再发出来，直接发出来语音气泡」+「群聊删 AI 语音频率、
+         *  每个 AI 跟随私聊设置」）：档位读该成员【私聊会话】的设置（wx:<id>），计数器仍按
+         *  「群会话键#角色 id」独立推进；命中 → 消息直接以语音气泡落盘（文字语音：url=''、
+         *  点击实时朗读）+ 通知 [语音]；后台配置了语音 API 才合成真实音频原地升级 */
         const deliverGroupMsg = (m: WxGroupMsg) => {
-          appendMsg(m);
-          // 灵动岛通知（v2.4.40 修「通知图文不符」：命中语音 → 先合成再通知——成功=[语音]，
-          // 失败/超时=常规文字预览；其余常规映射，系统行不弹）
-          const voiceTurn =
+          // 语音频率：档位跟随私聊（wx:<char.id>），计数分键群聊（互不干扰节奏）
+          const voiceClip =
             (m.kind === undefined || m.kind === 'text') &&
             m.content.trim().length > 0 &&
             // B6：TTS 清洗后为空的内容（纯 *动作描写* 行等）跳过判定（不白吃语音名额）——对齐单聊 chat.tsx
             cleanTextForTts(m.content).trim().length > 0 &&
-            decideAiVoiceMessage(sKey, `${sKey}#${char.id}`);
+            decideAiVoiceMessage(`wx:${char.id}`, `${sKey}#${char.id}`)
+              ? buildTextVoiceClip(m.content)
+              : null;
+          const outMsg: WxGroupMsg = voiceClip
+            ? {
+                ...m,
+                content: '',
+                kind: 'voice',
+                voice: {
+                  url: voiceClip.url,
+                  duration: voiceClip.duration,
+                  wave: voiceClip.wave,
+                  localText: voiceClip.localText,
+                  // 朗读原文同时冗余进 transcript（存储规范化丢 localText 后仍可转文字/进上下文）
+                  transcript: voiceClip.localText,
+                  synth: voiceClip.synth,
+                  contactId: char.id,
+                },
+              }
+            : m;
+          appendMsg(outMsg);
           const notify = (asVoice: boolean) => {
             const body = asVoice
               ? '[语音]'
@@ -3503,26 +3526,28 @@ export function WxGroupChatPage({
               });
             }
           };
-          if (voiceTurn) {
-            // 先合成（成功 → 升级语音气泡 + 通知 [语音]；失败/超时 → 保持文字 + 通知文字预览；
-            // 朗读原文同时冗余进 transcript，存储规范化丢 localText 后仍可转文字/进上下文）
+          if (voiceClip) {
+            // v3.7：语音消息直接落盘 + 通知 [语音]；后台合成成功原地补真实音频（synth='api'）
+            notify(true);
             const targetId = m.id;
-            synthAiVoiceThenNotify({
+            void upgradeVoiceInBackground({
               text: m.content,
               contactId: char.id,
-              notify,
-              undo: undoLastAiVoiceDecision,
-              upgrade: (clip) => {
-                const voice: VoiceMsgData = {
-                  url: clip.url,
-                  duration: clip.duration,
-                  wave: clip.wave,
-                  localText: clip.localText,
-                  transcript: clip.localText,
-                  synth: clip.synth,
-                  contactId: char.id,
-                };
-                patchGroupMsg(targetId, { content: '', kind: 'voice', voice });
+              apply: (clip) => {
+                patchGroupMsg(targetId, {
+                  voice: {
+                    ...(loadGroupMsgs(gid).find((x) => x.id === targetId)?.voice as VoiceMsgData | undefined) ?? {
+                      url: '',
+                      duration: clip.duration,
+                      wave: clip.wave,
+                      localText: clip.localText,
+                      contactId: char.id,
+                    },
+                    url: clip.url,
+                    duration: clip.duration,
+                    synth: 'api',
+                  },
+                });
               },
             });
           } else {
@@ -3740,12 +3765,21 @@ export function WxGroupChatPage({
          *  用回合级闭包变量而非组件 ref：每个成员回合是独立流，随回合生命周期自动消亡，
          *  流错误中断时残留自动丢弃，无跨回合污染。 */
         let photoCarry = '';
+        // v3.7 人设一致性校验（机主令「校验器增加人设一致性检查」）：流中分段/收尾段任一
+        // 与人设性别冲突 → 拦截（不投递）；整条都没投出去时自动重生成一次（纠偏指令）
+        let personaViolation = false;
+        let personaRetried = false;
         /** 流中分段投递：分段器每凑齐一条完整消息回调一次，立刻解析并排队上屏（边接收边逐条显示） */
         const deliverSegment = (seg: string) => {
           // E1：每段进入解析前先拼接上一段遗留的未闭合标签起始，再把新的未闭合尾部截出留存
           const merged = photoCarry + seg;
           const { send, carry } = splitUnfinishedPhotoTag(merged);
           photoCarry = carry;
+          // v3.7 人设一致性：性别冲突的分段拦截不上屏（等收尾统一重生成/丢弃）
+          if (genderConflictsWithPersona(send, char.gender)) {
+            personaViolation = true;
+            return;
+          }
           const built = buildGroupReplyMsgs(send, false, nextMonoTime(sKey));
           // v3.6：批次末条合成时间记入钟面——后续批次/机主消息必落在整批之后（跨成员/跨批次不再倒置）
           if (built.length > 0) markMonoTime(sKey, built[built.length - 1].time);
@@ -3755,56 +3789,20 @@ export function WxGroupChatPage({
           enqueueBatch(built);
         };
 
-        const ok = beginChatStream({
-          sessionKey: sKey,
-          aiMsgId,
-          messages,
-          apiConfig,
-          replyCount,
-          // 配置识图模型后：群里发的图片先识图，成员结合图片按人设回复（与单聊同管线）；
-          // 描述经 onVision 按图拆分回写本回合各张图片消息（img.desc 持久化，之后的聊天历史 AI 都能读到）
-          ...(turnImageSrcs.length > 0
-            ? {
-                // fix3-e⑨：识图描述带发言者前缀（群里是机主发的图；库侧追加消息改为「{speakerLabel}发了 N 张图片…」）
-                vision: { images: turnImageSrcs.map((x) => x.src), text: lastUserText, speakerLabel: `${meName}（机主）` },
-                // 多图识图（#25）：一次识图返回的完整描述按「图N：」分行拆到本回合各张图片
-                // （splitVisionDesc 返回长度恒等于图片数），每张图的 img.desc 各自持久化，
-                // 不再把整段描述只挂到最后一张
-                onVision: (desc: string) => {
-                  const parts = splitVisionDesc(desc, turnImageSrcs.length);
-                  turnImageSrcs.forEach((t, i) => {
-                    const d = (parts[i] ?? '').trim();
-                    if (!d) return;
-                    patchGroupMsg(t.id, { img: { ...(loadGroupMsgs(gid).find((m) => m.id === t.id)?.img ?? { src: t.src }), desc: d } });
-                  });
-                },
-              }
-            : {}),
-          // 边接收边逐条显示：分段器每凑齐一条完整消息立刻解析投递（多条模式）
-          onSegment: deliverSegment,
-          finalize: (result) => {
-            // #21 流失败（网络/接口错误）：本轮不落任何成员消息（也不走「（…）」占位兜底，
-            // 避免 N 个成员挨个发假消息污染聊天历史和记忆），结果标记为 'error' 交给
-            // runGroupTurn 统一收口——整轮无人成功时才落一条系统提示
-            if (result.error) {
-              // Task 40：把流失败的原始错误带出（ref 中转 → runGroupTurn 收口分类/记录）；
-              // resolve('error') 的取值语义不变，regenerate/级联等消费点零扰动
-              lastTurnErrRef.current = result.error;
-              resolve('error');
-              return;
-            }
-            const text = (result.content ?? '').trim();
-            // 人设自判沉默：整条回复是 [SKIP] 标记 → 不落盘、不提取记忆（本轮对 TA 没有发生任何社交事件）
-            if (allowSkip && SKIP_RE.test(text)) {
-              resolve('skip');
-              return;
-            }
+        /** 收尾投递（外层 finalize 与人设纠偏重试轮共用同一套管线）：错误/[SKIP] 已在调用方处理。
+         *  myAiMsgId = 本轮（或纠偏重试轮）首条消息 id（思维链 thinking 回填锚点） */
+        const finalizeDeliver = (result: ChatStreamResult, myAiMsgId: string): void => {
             // 多条模式：流中分段已通过 onSegment 逐条解析投递上屏（边接收边逐条显示），
             // 这里只处理剩余的最后一条（N 条上限的第 N 条）；单条模式：整条回复按旧管线落盘。
             // E1：收尾先把流中遗留的未闭合标签起始（photoCarry）拼回最后一段再解析；
             // 至此仍无法闭合的残留（服务端截断）由 stripUnfinishedPhotoTag 兜底剥除，不上屏
-            const mergedTail = photoCarry + (replyCount > 1 ? (result.tail ?? '') : result.content);
+            let mergedTail = photoCarry + (replyCount > 1 ? (result.tail ?? '') : result.content);
             photoCarry = '';
+            // v3.7 人设一致性：收尾段性别冲突 → 拦截丢弃不投递（纠偏重试轮仍冲突 = 按沉默收尾）
+            if (genderConflictsWithPersona(stripUnfinishedPhotoTag(mergedTail), char.gender)) {
+              personaViolation = true;
+              mergedTail = '';
+            }
             const built = buildGroupReplyMsgs(stripUnfinishedPhotoTag(mergedTail), replyCount <= 1, nextMonoTime(sKey));
             // v3.6：批次末条合成时间记入钟面（同 deliverSegment）
             if (built.length > 0) markMonoTime(sKey, built[built.length - 1].time);
@@ -3830,7 +3828,7 @@ export function WxGroupChatPage({
               // B1 群聊深度思考回填：本回合该成员的思考过程挂到其第一条消息（id=aiMsgId，分段模式
               // 下第一条分段同样用该 id）；开关关闭时字段照存不渲染（与单聊同口径，重开可回看）
               const thinkText = (result.thinking ?? '').trim();
-              if (thinkText) patchGroupMsg(aiMsgId, { thinking: thinkText });
+              if (thinkText) patchGroupMsg(myAiMsgId, { thinking: thinkText });
               // 群记忆提取（按角色 + 按群隔离轮次；碎片带群来源标记；全部消息投递完后执行，后台异步失败静默）
               void (async () => {
                 try {
@@ -3882,13 +3880,85 @@ export function WxGroupChatPage({
               })();
             });
             resolve('ok');
+        };
+
+        const ok = beginChatStream({
+          sessionKey: sKey,
+          aiMsgId,
+          messages,
+          apiConfig,
+          replyCount,
+          // 配置识图模型后：群里发的图片先识图，成员结合图片按人设回复（与单聊同管线）；
+          // 描述经 onVision 按图拆分回写本回合各张图片消息（img.desc 持久化，之后的聊天历史 AI 都能读到）
+          ...(turnImageSrcs.length > 0
+            ? {
+                // fix3-e⑨：识图描述带发言者前缀（群里是机主发的图；库侧追加消息改为「{speakerLabel}发了 N 张图片…」）
+                vision: { images: turnImageSrcs.map((x) => x.src), text: lastUserText, speakerLabel: `${meName}（机主）` },
+                // 多图识图（#25）：一次识图返回的完整描述按「图N：」分行拆到本回合各张图片
+                // （splitVisionDesc 返回长度恒等于图片数），每张图的 img.desc 各自持久化，
+                // 不再把整段描述只挂到最后一张
+                onVision: (desc: string) => {
+                  const parts = splitVisionDesc(desc, turnImageSrcs.length);
+                  turnImageSrcs.forEach((t, i) => {
+                    const d = (parts[i] ?? '').trim();
+                    if (!d) return;
+                    patchGroupMsg(t.id, { img: { ...(loadGroupMsgs(gid).find((m) => m.id === t.id)?.img ?? { src: t.src }), desc: d } });
+                  });
+                },
+              }
+            : {}),
+          // 边接收边逐条显示：分段器每凑齐一条完整消息立刻解析投递（多条模式）
+          onSegment: deliverSegment,
+          finalize: (result) => {
+            // #21 流失败（网络/接口错误）：本轮不落任何成员消息（也不走「（…）」占位兜底，
+            // 避免 N 个成员挨个发假消息污染聊天历史和记忆），结果标记为 'error' 交给
+            // runGroupTurn 统一收口——整轮无人成功时才落一条系统提示
+            if (result.error) {
+              // Task 40：把流失败的原始错误带出（ref 中转 → runGroupTurn 收口分类/记录）；
+              // resolve('error') 的取值语义不变，regenerate/级联等消费点零扰动
+              lastTurnErrRef.current = result.error;
+              resolve('error');
+              return;
+            }
+            const text = (result.content ?? '').trim();
+            // 人设自判沉默：整条回复是 [SKIP] 标记 → 不落盘、不提取记忆（本轮对 TA 没有发生任何社交事件）
+            if (allowSkip && SKIP_RE.test(text)) {
+              resolve('skip');
+              return;
+            }
+            // v3.7 人设一致性校验（机主令「校验器增加人设一致性检查」）：完整回复与流中分段
+            // 任一与人设性别冲突 → 拦截重生成一次——同上下文 + 纠偏指令重跑流，产物走同一套
+            // 投递管线；只在【还没有任何分段上屏】时重生成（已有合规分段落盘的场合只丢弃
+            // 冲突部分，避免重生成内容与已上屏内容重复）
+            if (genderConflictsWithPersona(text, char.gender)) personaViolation = true;
+            if (personaViolation && !personaRetried && !deliveredAny) {
+              personaRetried = true;
+              const retryId = genId();
+              const retryOk = beginChatStream({
+                sessionKey: sKey,
+                aiMsgId: retryId,
+                messages: [
+                  ...messages,
+                  {
+                    role: 'user',
+                    content: `（系统纠偏：你刚才那条回复的性别自称与你的固定设定不符——${charName}的性别是「${(char.gender ?? '').trim() || '按人设'}」，绝不能演错。请严格按你的固定人设重新回复刚才那番话：语气、内容、情绪可以保留，性别身份绝不许再错，也不要提到这次纠偏。）`,
+                  },
+                ],
+                apiConfig,
+                replyCount,
+                onSegment: deliverSegment,
+                finalize: (r2) => finalizeDeliver(r2, retryId),
+              });
+              if (!retryOk) resolve('skip');
+              return;
+            }
+            finalizeDeliver(result, aiMsgId);
           },
         });
         if (!ok) {
           resolve('skip'); // 会话流被占用（不应发生：队列串行 + 防重入）；未落盘任何消息，不消耗语音计数
         }
       }),
-     
     [apiConfig, appendMsg, applyGroupAdminAction, applyGroupAiAction, collectGroupPending, gid, me, ownerLabelOf, sKey]
   );
 
@@ -4667,6 +4737,25 @@ export function WxGroupChatPage({
     patchGroupMsg(m.id, { tr: { ...tr, received: true, receivedAt: Date.now() } });
     wxPatchBalance(tr.amount, { kind: '转账', amount: tr.amount });
     appendFundNotice('tr', `你收下了${m.senderName || '群友'}发的`, '转账');
+    // v3.7 接收凭据卡（机主令「转给哪个人，哪个人都要发一个接收卡片，和私聊一样」）：
+    // 我收款后追加一条我的「已收款」转账卡（与 AI 收款同款）
+    appendMsg({
+      id: uid(),
+      role: 'me',
+      senderId: 'me',
+      senderName: me.name,
+      content: '',
+      time: nextMonoTime(sKey, loadGroupMsgs(gid).reduce((mx, x) => Math.max(mx, x.time), 0)),
+      kind: 'transfer',
+      tr: {
+        amount: tr.amount,
+        note: tr.note,
+        toId: m.senderId,
+        toName: m.senderName || '群友',
+        received: true,
+        receivedAt: Date.now(),
+      },
+    });
     setLayer(null);
     onToast(`已收款 ${fmtMoney(tr.amount)} 元`);
   };
@@ -5040,7 +5129,7 @@ export function WxGroupChatPage({
         }
         // 本地已存原文的语音（AI 语音消息/文字转语音）：直接显示原文，无需识别
         const localText = (v as VoiceMsgData).localText || v.transcript;
-        if (!v.url && localText) {
+        if (localText) {
           patchGroupMsg(m.id, { voice: { ...v, transcript: localText, stt: 'done' as const } });
           onToast('已转文字');
           break;
@@ -5233,7 +5322,8 @@ export function WxGroupChatPage({
        （bubbleVisual 为纯函数，此处按 index 0 重算只为取 override/tail 策略，不参与七彩取色） */
     const plainTextKind = !m.kind || m.kind === 'text';
     const gv = bubbleVisual(mine ? 'mine' : 'theirs', bubbleStyle, 0, 'wx');
-    const grpExtendUp = plainTextKind && gv.override && gv.tail === 'ios';
+    // v3.7 iOS 主题（非装扮）同样往上延伸（机主令「群聊气泡和私聊一样」——与私聊同口径）
+    const grpExtendUp = plainTextKind && (iosAny || (gv.override && gv.tail === 'ios'));
     const centeredKind = m.kind !== undefined && m.kind !== 'text' && m.kind !== 'voice';
     const rowAlign = grpExtendUp ? 'items-end' : centeredKind ? 'items-center' : 'items-start';
     const quoteBlock = m.quote && m.kind !== 'forward' ? (
@@ -5258,6 +5348,59 @@ export function WxGroupChatPage({
         !
       </button>
     ) : null;
+    /* v3.7 卡片行布局（机主令「名字会在卡片的上面」根修）：卡片/图片/表情（centeredKind）改为
+       「名字在头像顶部一行（pl-46 = 头像 38+gap 8，与文字消息名字同几何）+ 头像与卡片垂直居中」
+       两行结构——名字不再随 items-center 漂到卡片上方的半空（与头像顶脱节），尾巴（卡片垂直
+       中点）恒对头像中心（与私聊完全同几何）；语音/文字等其余行保持原结构 */
+    /** 名字行（含群主/管理员徽标）——卡片结构与常规结构共用 */
+    const nameRow = (padCls: string) => (
+      <span className={`mb-0.5 flex max-w-full items-center gap-1 ${padCls} text-[12px] leading-none text-black/40 dark:text-white/40`}>
+        <span className="truncate">{mine ? me.name : m.senderName}</span>
+        {roleLabel && (
+          <span
+            className={`shrink-0 rounded-[3px] px-1 text-[9px] leading-[14px] ${
+              roleLabel === '群主' ? 'bg-[#FA9D3B]/15 text-[#D07818]' : 'bg-[#07C160]/15 text-[#0C8B4D]'
+            }`}
+          >
+            {roleLabel}
+          </span>
+        )}
+      </span>
+    );
+    if (centeredKind) {
+      /* 卡片行：名字置顶（贴头像顶）+ 头像与卡片 items-center（尾巴=卡片中点=头像中心） */
+      return (
+        <>
+        <div className="mb-3 flex flex-col">
+          {nameRow('pl-[46px]')}
+          <div className={`flex items-center gap-2 ${mine ? 'flex-row-reverse' : ''}`}>
+            {selectMode && isSelectable(m) && (
+              <span
+                aria-hidden="true"
+                data-testid={`wx-grp-select-${m.id}`}
+                className={`flex h-[20px] w-[20px] shrink-0 self-center items-center justify-center rounded-full border ${
+                  fwdFlow === 'choose' && mine ? 'order-last' : ''
+                } ${selectedIds.includes(m.id) ? 'border-[#07C160] bg-[#07C160] text-white' : 'border-black/25 dark:border-white/35'}`}
+              >
+                {selectedIds.includes(m.id) && <Check className="h-[13px] w-[13px]" strokeWidth={3} />}
+              </span>
+            )}
+            <WxAvatar src={senderAvatar} alt={mine ? me.name : m.senderName} size={38} />
+            <div className={`flex min-w-0 max-w-[calc(100%-92px)] flex-col ${mine ? 'items-end' : 'items-start'}`}>
+              {!mine && grpThinkOn && grpShowThink && m.thinking && !m.recalled ? (
+                <div className="pl-0 pr-1 pb-[2px]">
+                  <ThinkCard text={m.thinking} testId={`wxgrp-think-${m.id}`} />
+                </div>
+              ) : null}
+              {media}
+              {quoteBlock}
+              {replyFailBadge}
+            </div>
+          </div>
+        </div>
+        </>
+      );
+    }
     return (
       <>
       <div className={`mb-3 flex ${rowAlign} gap-2 ${mine ? 'flex-row-reverse' : ''}`}>
@@ -5274,19 +5417,7 @@ export function WxGroupChatPage({
         )}
         <WxAvatar src={senderAvatar} alt={mine ? me.name : m.senderName} size={38} />
         <div className={`flex min-w-0 max-w-[calc(100%-92px)] flex-col ${mine ? 'items-end' : 'items-start'}`}>
-          {/* 发言者名字（含机主自己）+ 群主/管理员徽标 */}
-          <span className="mb-0.5 flex max-w-full items-center gap-1 px-1 text-[12px] leading-none text-black/40 dark:text-white/40">
-            <span className="truncate">{mine ? me.name : m.senderName}</span>
-            {roleLabel && (
-              <span
-                className={`shrink-0 rounded-[3px] px-1 text-[9px] leading-[14px] ${
-                  roleLabel === '群主' ? 'bg-[#FA9D3B]/15 text-[#D07818]' : 'bg-[#07C160]/15 text-[#0C8B4D]'
-                }`}
-              >
-                {roleLabel}
-              </span>
-            )}
-          </span>
+          {nameRow('px-1')}
           {/* B1 群聊思维链卡片：成员消息携带思考过程时渲染（发言者名与气泡之间，与头像左缘对齐）；
               开关按群隔离——关闭时不渲染但字段保留，重开开关可回看历史思考 */}
           {!mine && grpThinkOn && grpShowThink && m.thinking && !m.recalled ? (
@@ -5654,6 +5785,7 @@ export function WxGroupChatPage({
                 renderMsgRow(
                   m,
                   <RpBubble
+                    fromMe={m.role === 'me'}
                     blessing={m.rp.blessing}
                     sub={
                       m.rp.expired
@@ -5743,8 +5875,15 @@ export function WxGroupChatPage({
                     msgId={m.id}
                     voice={voiceViewOf(m)}
                     side={mine ? 'me' : 'peer'}
-                    theme="wx"
-                    bubbleClassName={bvis.override ? bvis.className : undefined}
+                    theme={iosAny && !bvis.override ? 'im' : 'wx'}
+                    bubbleClassName={
+                      bvis.override
+                        ? bvis.className
+                        : iosAny
+                          ? /* v3.7 iOS 主题（与私聊同款）：语音泡换信息 App 同款 im 布局 + ios-bub 底色 */
+                            `ios-bub-${mine ? 'mine' : 'theirs'}`
+                          : undefined
+                    }
                     decorated={bvis.override}
                     hideTail={bvis.override && bvis.tail === 'none'}
                     style={bvis.override ? bvis.style : undefined}
@@ -5781,12 +5920,19 @@ export function WxGroupChatPage({
                   m,
                   <>
                     <div
-                      className={`relative w-fit max-w-full select-none bub-force-break rounded-[5px] px-3 py-2 text-[16px] leading-[1.45] ${
+                      className={`relative w-fit max-w-full select-none bub-force-break ${
                         bvis.override
-                          ? `${bvis.className}`
-                          : mine
-                            ? 'bg-[#95EC69] text-black dark:bg-[#3EB575] dark:text-black'
-                            : 'bg-white text-black dark:bg-[#1E1E1E] dark:text-white'
+                          ? `rounded-[5px] px-3 py-2 text-[16px] leading-[1.45] ${bvis.className}`
+                          : iosAny
+                          ? /* v3.7 iOS 主题（机主令「群聊气泡和私聊的一样」）：iMessage 同款
+                               ios-bub 配色 + 16px 圆角 + 组尾尾巴侧底角收 4px（尾巴挂底角）——
+                               与私聊微信 iOS 主题完全同款 */
+                            `ios-bub-${mine ? 'mine' : 'theirs'} rounded-[16px] px-[14px] py-[10px] text-[16px] leading-[1.5] ${
+                              lastOfGroup ? (mine ? 'rounded-br-[4px]' : 'rounded-bl-[4px]') : ''
+                            }`
+                          : `rounded-[5px] px-3 py-2 text-[16px] leading-[1.45] ${
+                              mine ? 'bg-[#95EC69] text-black dark:bg-[#3EB575] dark:text-black' : 'bg-white text-black dark:bg-[#1E1E1E] dark:text-white'
+                            }`
                       }`}
                       style={
                         bvis.override
@@ -5798,10 +5944,24 @@ export function WxGroupChatPage({
                                   ? { borderRadius: mine ? '16px 16px 4px 16px' : '16px 16px 16px 4px' }
                                   : {}),
                             }
+                          : iosAny
+                          ? /* iOS 主题：组尾尾巴侧底角收 4px（inline 盖掉类圆角，与私聊同款处理） */
+                            { borderRadius: lastOfGroup ? (mine ? '16px 16px 4px 16px' : '16px 16px 16px 4px') : '16px' }
                           : undefined
                       }
                       data-testid={mine ? 'wx-groupmsg-me' : 'wx-groupmsg-peer'}
                     >
+                      {/* v3.7 iOS 主题（非装扮）组尾弯钩尾巴：挂底角原始剪影（尖端朝下指向头像）、
+                          平色与气泡底一致无缝（与私聊微信 iOS 主题同款）、仅组尾渲染 */}
+                      {!bvis.override && iosAny && lastOfGroup && (
+                        <span
+                          aria-hidden="true"
+                          className={`absolute bottom-0 ${mine ? '-right-[6px]' : '-left-[6px]'} h-[18px] w-[14px] ${
+                            mine ? 'bg-[#147AFF] dark:bg-[#2C7DFF]' : 'bg-[#E9E9EB] dark:bg-[#262628]'
+                          }`}
+                          style={{ clipPath: mine ? TAIL_CLIP_RIGHT : TAIL_CLIP_LEFT }}
+                        />
+                      )}
                       {/* v2.5.15 群聊装扮尾巴：im/ios（仅组尾）= 底部弯钩剪影（与私聊同几何随色） */}
                       {(bvis.tail === 'im' || (bvis.tail === 'ios' && lastOfGroup)) && (
                         <span

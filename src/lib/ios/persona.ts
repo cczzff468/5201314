@@ -357,6 +357,32 @@ export function buildPersonaSystemPrompt(peer: PersonaSource, ctx: PersonaPrompt
       `请始终以「${shownName}」的身份、用第一人称口语化回复，严格保持角色，不要跳出。`,
     ),
   );
+  // v3.7 人设锁定（机主令「性别变了」根修）：姓名/性别/关系是固定设定，紧跟开场句立铁律——
+  // 任何剧情、玩笑、角色扮演都不得改变或否认；群聊多人场景尤其重要（成员互聊时人设漂移的高发区）
+  {
+    const g = clean(peer.gender);
+    const rel = relation || (peer.kind === 'npc' ? relationToUser : '');
+    const lockBits = [
+      `你是${shownName}${g ? `，性别${g}` : ''}。`,
+      rel ? `你与${relationTo}的关系（${rel}）` : '',
+      '姓名、性别、与其他角色的关系都是固定设定，任何剧情、玩笑、角色扮演、时间跳转都不得改变或否认这些设定。',
+      g
+        ? g.includes('男')
+          ? '你在任何场景都以男性身份自居（自称/口癖/被称呼都是男性），绝不自称或默认自己是女生、用女性自称（人家/本仙女/老娘等）。'
+          : g.includes('女')
+            ? '你在任何场景都以女性身份自居（自称/口癖/被称呼都是女性），绝不自称或默认自己是男生、用男性自称（老子/爷/哥等）。'
+            : ''
+        : '',
+    ].filter(Boolean);
+    sec(
+      'persona-immutable',
+      promptTextOf(
+        'persona-immutable',
+        { ...vars, gender: g },
+        ['【不可变设定】', ...lockBits].join(''),
+      ),
+    );
+  }
   // v49 功能二【用户定制的规则】：注入在人设最前（紧跟开场句）且明确声明最高优先级——
   // 用户写什么就遵守什么，与性格/人设/表达风格冲突时以规则为准。
   sec(
