@@ -471,10 +471,12 @@ export function ChatPage({
       setMsgs((prev) => {
         const seen = new Set(prev.map((m) => m.id));
         const add = loaded.filter((m) => !seen.has(m.id));
-        // 已存在的 tool_status 消息可能内容被 update（pending→done），合并刷新 tool 字段
+        // 已存在的 tool_status / mcpapp 消息可能内容被 update（pending→done / 卡片刷新/取消），合并刷新对应字段
         const merged = prev.map((m) => {
           const fresh = loaded.find((x) => x.id === m.id);
-          return fresh && m.kind === 'tool_status' && fresh.kind === 'tool_status' ? fresh : m;
+          if (fresh && m.kind === 'tool_status' && fresh.kind === 'tool_status') return fresh;
+          if (fresh && m.kind === 'mcpapp' && fresh.kind === 'mcpapp') return fresh;
+          return m;
         });
         // v2.4.43：合并后按 time 严格排序（消息顺序错乱根修）
         return add.length ? sortMsgsByTime([...merged, ...add]) : merged;
@@ -4995,7 +4997,7 @@ export function ChatPage({
                   /* v2.7 MCP 跳转卡片（AI 的 mcp_* 工具发出）：品牌色图标+标题+明细+跳转按钮，
                      点卡片直达对应 App（真机深链）/网页版（分屏浏览器） */
                   <div {...bubblePress}>
-                    <McpAppCardBubble data={m.mcpapp} side={m.role === 'me' ? 'right' : 'left'} />
+                    <McpAppCardBubble data={m.mcpapp} side={m.role === 'me' ? 'right' : 'left'} sessionKey={sessionKey} msgId={m.id} />
                   </div>
                 ) : m.kind === 'tbdraft' && m.tbdraft ? (
                   /* 淘宝 AI 代买草稿卡（AI [帮你买] 生成；机主确认后 AI 立即付款下单） */

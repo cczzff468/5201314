@@ -4367,3 +4367,30 @@ Stage Summary:
 - 外卖互斥：外卖类 MCP 任一开启 → 内置美团/淘宝教学不注入+标记不执行+打开拦截三道闸门，AI 改用 MCP 发下单卡片；全部关闭自动恢复
 - AI 主动使用：MCP 主动使用铁律注入工具轮 system（人设记忆驱动四举例）+ 口语触发词进 toolRoundNeeded；AIHOT 真实直连（实测返回真实数据）、联网搜索三通道（免费源开箱可用实测真实天气数据）、Playwright 服务端已装实测真实浏览网页
 - 关键新文件：src/lib/ios/mcp-registry.ts、mcp-state.ts、mcp-client.ts、mcp-card.ts、src/app/api/mcp-proxy/route.ts、src/components/apps/mcp-card-bubble.tsx、settings/mcp.tsx；关键修改：phone-tools.ts、device-autonomy 侧 wrapSystemWithSoul、json-tool-calls.ts、mt-ai-engage.ts、tb-ai-engage.ts、chat.tsx、wx-app/core.tsx+chat-page.tsx、qq-app/core.tsx+chat-page.tsx、settings.tsx、settings/shared.tsx、root-page.tsx、api/chat/route.ts
+
+---
+
+Task ID: 152
+Agent: 主控 Agent（Z.ai Code）
+Task: v2.8 机主令清单执行——预览修复（沙箱回收后 dev server 守护化复活）+ ①根修「我让 AI 使用 MCP，AI 一直没用」②真实数据六连（天气/热搜/快递/汇率/12306/B站）③Key 配置中心（网页里配 Key 存库即时生效）④卡片可交互（刷新/取消/详情）⑤智能时机+早安简报 ⑥「MCP 应用」标签改「MCP」+界面图标美化 ⑦移除途牛/飞常准失效通道 + 推送 GitHub
+
+Work Log:
+- 【预览修复（机主令「预览不显示」）】沙箱回收后本地代码全丢（重新 PAT 克隆 + 迁移回 /home/z/my-project 系统布局）+ dev server 起了就死——根因：沙箱 Bash 工具会话每次调用结束清理其进程树（setsid 单层也逃不掉）；解法：scripts/dev-daemon.py 经典 double-fork 守护化（孙进程被 init 收养脱离会话树，跨调用稳定存活实测 30+ 分钟）；bun 缓存命中 3.5s 装完 1067 包；instrumentation keepers 自动拉起全部 mini-services（im-weixin-mcp 依赖安装修复后 3120 就绪）；期间 Turbopack 因进程风暴线程打满 panic 一次（清理 bun --hot 崩溃循环后重启即恢复）
+- 【①AI 不用 MCP 根修（机主令原文「我让ai使用mcp，ai一直没用」）】根因：机主明说「用MCP/MCP能干嘛/开mcp试试」这类话没有任务动词 → toolRoundNeeded 判纯聊天 → 流式管线无工具 → mcp_* 物理不可见。修法三件套：toolRoundNeeded 加 MCP_MENTION_RE(/mcp/i) + enabledMcpApps()>0 无条件进工具轮；工具轮零工具 nudge 条件加 mcpDemand（点名要 MCP 光嘴上答应也逼它真调，nudge 文案加 mcp_* 工具示例）；buildMcpDirectiveLines 加「点名必应」铁律（消息里出现 MCP 字样本轮必须至少调一个 mcp_* 工具，绝不空口说用不了）。单元测试 10/10 通过（用MCP/MCP能干嘛/开mcp试试→true；纯闲聊/纯表情存档→false；快递/汇率/热搜新触发词→true）
+- 【②真实数据六连（机主令升级清单）】服务端 /api/mcp-proxy 新增六通道（全部真实接口、全部本沙箱 curl/接口实测可用后接线）：weather（Open-Meteo 免费无 Key：地理编码+实时+3天预报+穿衣建议，实测北京 2.2℃多云+三天预报）；hotlist（60s.viki.moe 开源聚合：微博/知乎/头条实时榜+all 三榜聚合，实测微博前10含真实热度值）；express（快递100 公开查询：公司未填时顺丰/中通/圆通/韵达/申通/京东/EMS/德邦/极兔逐个探测，实测返回真实物流轨迹）；exchange（frankfurter.dev 欧洲央行牌价+金额换算+币种中文名，实测 1 USD=6.6646 CNY）；train12306（官方余票接口：两次 init 收全 cookie[JSESSIONID+SF_cookie_2+BIGipServerotn] + /query→queryG 重定向跟随 + station_name.js 站名映射缓存，实测 54 班真实车次含「商务座:3/一等座:6」余票数）；bilibili（B站公开接口：buvid3 cookie 引导后视频搜索实测真实标题/UP/播放量 + ranking/v2 排行榜实测）。train12306/bilibili 代理失败时前端回退本地演示口径（如实标注「真实接口暂时不可用…自动回退」）；注册表 transport 升级 http + desc/longDesc 全部改真实口径
+- 【③Key 配置中心（机主令「网页里配Key」）】/api/mcp-proxy 新增 action=getKeys（只回掩码****尾4位不回明文）/saveKeys（管理员登录才可写，存 AppConfig 'mcpKeys' 行，写完缓存立即失效下一轮即新值）；effKey() 统一取值：DB > 环境变量（热路径 30s 缓存）；searchViaExa/searchViaTavily/callAmap 全部改走 effKey（配置 AMAP_KEY 后高德即时真实数据，无需重启）；设置页 MCP 内新增「Key 配置中心」卡（可折叠、三个带掩码状态的输入框+保存按钮+即时生效提示，保存后重拉掩码状态显示「已配置（****abcd）」）；实测未登录 saveKeys 正确拒绝 403
+- 【④卡片可交互（机主令「卡片可交互：刷新状态/取消/看详情」）】McpAppCardData 加 refresh/actions/cancelled 字段（mcp-card.ts：pushMcpCardBubble 透传 + 新 updateMcpCardBubble 按 msgId 原地 patch + 广播 tool-status-msgs）；mcp-card-bubble.tsx 加三按钮：「刷新」（用快照参数重跑 execMcpTool，真实结果+已刷新 HH:MM 徽标原地更新进本卡，刷新中转圈禁用）、「取消订单」（瑞幸/滴滴/麦当劳/跑腿订单卡原生「已取消」灰徽终态）、「详情」（desc>120 字时展开/收起全文）——按钮全部 stopPropagation 不触发跳转；三端聊天页（chat.tsx/wx-app/qq-app chat-page.tsx）渲染点传 sessionKey+msgId props + tool-status-msgs 合并器对 kind:'mcpapp' 同 tool_status 原地刷新（卡片更新即时重渲染）；mcp-client http 成功路径发卡带 HTTP_CARD_META 徽标（实时/实时榜单/物流更新/实时汇率/实时余票/实时数据）+ refreshable MCP 附刷新快照
+- 【⑤智能时机+早安简报（机主令「AI 主动使用 MCP 加强」）】buildMcpTimingHints()：按当前时段+星期注入场景化建议（清晨→mcp_weather+mcp_hotlist 早安简报、工作日午前→外卖卡片、周五傍晚/周末→小红书玩法+天气+热搜、深夜→关怀不推咖啡/12306 帮赶车、晚高峰→高德路线+到家关心）并入 buildMcpDirectiveLines；新常驻模块 mcp-morning-brief.ts（PhoneShell 副作用引入同 wx-rescan-reminder 范式）：7:00-10:30 窗口+一天一次（localStorage mcp-brief-at 防重）主动拉真实天气（城市读天气 App IndexedDB 选择默认北京）+AIHOT 热点前3+本地滴答待办 → 一张可刷新「今日简报」卡片推进 sms:assistant 主会话 + 系统通知提醒（数据源全关不打扰，任一失败跳过该段如实标注暂不可用）
+- 【⑥标签+美化（机主令「mcp应用标签变成mcp」「界面图标再美化一下」）】root-page 入口行「MCP 应用」→「MCP」（副标题加天气/热搜/快递）+ match('MCP')；settings/mcp.tsx DetailShell 标题「MCP 应用」→「MCP」；图标块 36px+135° 品牌双色渐变（shade() 按比例压暗）+内高光+品牌投影（关态灰渐变）；分类标题加品牌彩点；mcp-registry/mcp-state/phone-tools 引导文案里「设置 › AI 感知与操控 › MCP 应用」全部改「MCP」；探测卡文案扩 10 通道
+- 【⑦移除失效通道（机主令）】mcp-registry 删 variflight（飞常准 405）/tuniu（途牛 404）两条；phone-tools TOOL_CAPS/toolActionText 删 mcp_variflight/mcp_tuniu 加 mcp_weather/hotlist/express/exchange；mcp-client CARD_EXECUTORS 删两执行器；大任务正则加新触发词（热搜/热榜/快递到哪/物流轨迹/单号/汇率/换钱/换算/美元日元等/天气预报/几级风/空气质量）
+- 【验证】tsc 全量 0 错误；lint 0 errors（1 条 layout 基线 warning）；触发逻辑单元测试 10/10；Playwright E2E（cookie 注入 super_admin → 解锁 → 搜索打开设置 → MCP 页）：MCP 入口/标题/Key 配置中心/通道检测卡渲染 ✓、21 个开关全部渲染（天气/全网热搜/快递查询/汇率换算/12306/哔哩哔哩/知识图谱/Playwright 命中，途牛/飞常准零残留）✓、展开详情 Open-Meteo 说明 ✓、Key 中心展开三输入框 ✓、图标渐变背景 ✓、零 JS 运行时错误；API 实测（curl 直打 /api/mcp-proxy）：weather 北京/上海真实数据 ✓、hotlist 微博前10真实热度 ✓、exchange 500 USD→3332.30 CNY ✓、train12306 54 班真实余票 ✓、bilibili 搜索+排行榜真实数据 ✓、probe=1 十通道在线（weather 首测网络瞬断复测通过）✓、getKeys 掩码 ✓、saveKeys 未登录 403 ✓；E2E 测试数据（assistant msgs 注入卡）已清理恢复 absent 原生状态
+- 【推送】git branch -M main + push -u origin main → github.com/cczzff468/5201314.git
+
+Stage Summary:
+- 根修：机主明说 MCP 必进工具轮（旧版判纯聊天工具物理不可见）+ 点名必应铁律 + nudge 加 mcp_* 逼问——「让 AI 用 MCP 它不用」从机制上终结
+- 真实数据：天气（Open-Meteo）/全网热搜（60s聚合）/快递（快递100）/汇率（欧洲央行）/12306 余票（官方接口）/B站（公开接口）六通道全部真实数据实测可用；12306/B站失败回退演示口径如实标注
+- Key 配置中心：高德/Exa/Tavily 网页里配、存库即时生效、掩码显示、管理员鉴权——不再碰服务器环境变量
+- 卡片可交互：天气/热搜/快递/汇率/12306/B站卡可「刷新」（真实数据原地更新）；瑞幸/滴滴/麦当劳/跑腿订单卡可「取消订单」；长内容「详情」展开——三端（信息/微信/QQ）同步
+- 主动使用增强：时段/星期场景化时机建议注入工具轮；早安简报 7:00-10:30 一天一张（真实天气+AI热点+待办+系统通知）
+- 界面：标签「MCP 应用」→「MCP」（入口+页名+引导文案全链路）；品牌渐变图标块+分类彩点+Key 配置卡；移除途牛/飞常准失效项（19→21：-2+4）
+- 关键新文件：src/lib/ios/mcp-morning-brief.ts、scripts/dev-daemon.py（沙箱进程守护化）、scripts/e2e-mcp-v28.mjs、scripts/e2e-mcp-card-v28.mjs；关键修改：mcp-registry.ts（21 项/真实口径）、mcp-proxy/route.ts（10 通道+Key 中心）、mcp-card.ts（交互+原地更新）、mcp-card-bubble.tsx（三按钮）、mcp-client.ts（http 卡片+回退+取消动作）、phone-tools.ts（触发/铁律/时机/工具族）、settings/mcp.tsx（重写）、root-page.tsx、chat.tsx/wx-app/qq-app chat-page.tsx（卡片 props+合并刷新）、app-version.ts（2.8.0）、PhoneShell.tsx

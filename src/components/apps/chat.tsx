@@ -1335,10 +1335,12 @@ function ChatView({
       setMsgs((prev) => {
         const seen = new Set(prev.map((m) => m.id));
         const add = loaded.filter((m) => !seen.has(m.id));
-        // 已存在的 tool_status 消息可能内容被 update（pending→done），合并刷新 tool 字段
+        // 已存在的 tool_status / mcpapp 消息可能内容被 update（pending→done / 卡片刷新/取消），合并刷新对应字段
         const merged = prev.map((m) => {
           const fresh = loaded.find((x) => x.id === m.id);
-          return fresh && m.kind === 'tool_status' && fresh.kind === 'tool_status' ? fresh : m;
+          if (fresh && m.kind === 'tool_status' && fresh.kind === 'tool_status') return fresh;
+          if (fresh && m.kind === 'mcpapp' && fresh.kind === 'mcpapp') return fresh;
+          return m;
         });
         // v2.4.43：合并后按 time 严格排序（同挂载时同口径）
         return add.length ? sortMsgsByTime([...merged, ...add]) : merged;
@@ -4437,7 +4439,7 @@ function ChatView({
                   {mine && (m.replyFail ? failBadgeOf(m) : blockedIconOf(m))}
                   <div className={`flex max-w-[75%] flex-col ${mine ? 'items-end' : 'items-start'}`}>
                     <div {...bubblePress}>
-                      <McpAppCardBubble data={m.mcpapp} side={mine ? 'right' : 'left'} />
+                      <McpAppCardBubble data={m.mcpapp} side={mine ? 'right' : 'left'} sessionKey={sessionKey} msgId={m.id} />
                     </div>
                     {mine && i === lastUserIdx && (
                       <p className="mt-1 self-stretch pl-1 text-left text-[11px] leading-none text-muted-foreground">已送达</p>

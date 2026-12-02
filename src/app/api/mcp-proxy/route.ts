@@ -2,24 +2,41 @@ import { NextRequest } from 'next/server';
 
 /**
  * ============================================================================
- * MCP 统一代理路由（v2.7 · 机主令「MCP 完善行动」）—— 服务端出口
+ * MCP 统一代理路由（v2.7 → v2.8 · 机主令「MCP 完善行动」+ 本轮升级）—— 服务端出口
  * ============================================================================
  *
  * 职责（前端 mcp-client.execMcpTool 的唯一后端）：
  *   POST /api/mcp-proxy  body: { mcpId, args }
  *   按 mcpId 分发到对应通道执行，统一返回 { ok, text }：
- *     - search     联网搜索三通道降级：Exa(EXA_API_KEY) → Tavily(TAVILY_API_KEY)
- *                  → 免费 z-ai web_search（机主令「AI 认知时间不对」的根治）
- *     - aihot      真实直连 https://aihot.news/api/mcp（Streamable HTTP JSON-RPC，
- *                  实测免鉴权可用：aihot_get_latest/search/daily/weekly…）
- *     - amap       高德 REST 适配（AMAP_KEY 环境变量；POI/路线/地理编码）
- *     - playwright Playwright 无头浏览器（服务端装了 playwright 才真实可用，
- *                  未装如实报不可用——绝不假装成功）
+ *     - search      联网搜索三通道降级：Exa(EXA_API_KEY) → Tavily(TAVILY_API_KEY)
+ *                   → 免费 z-ai web_search（机主令「AI 认知时间不对」的根治）
+ *     - aihot       真实直连 https://aihot.news/api/mcp（Streamable HTTP JSON-RPC，
+ *                   实测免鉴权可用：aihot_get_latest/search/daily/weekly…）
+ *     - amap        高德 REST 适配（AMAP_KEY；POI/路线/地理编码）
+ *     - playwright  Playwright 无头浏览器（服务端装了 playwright 才真实可用，
+ *                   未装如实报不可用——绝不假装成功）
+ *     - weather     【v2.8 新】Open-Meteo 免费无 Key：真实实时天气 + 3 天预报 + 穿衣建议
+ *     - hotlist     【v2.8 新】60s.viki.moe 免费聚合：微博/知乎/头条热搜榜（实测可用）
+ *     - express     【v2.8 新】快递100 公开查询：真实物流轨迹（公司自动探测）
+ *     - exchange    【v2.8 新】frankfurter.dev（欧洲央行）：真实汇率 + 金额换算
+ *     - train12306  【v2.8 升级】12306 公开余票查询：真实车次/时刻/余票（官方端点，
+ *                   cookie 引导 + queryG 重定向跟随；失败如实报并回退前端演示口径）
+ *     - bilibili    【v2.8 升级】B站公开接口：真实视频搜索（buvid 引导）/排行榜
+ *
+ *   Key 管理（机主令「网页里配 Key」）：
+ *     POST { action: 'getKeys' }  → 已配置 Key 的掩码状态（不回明文）
+ *     POST { action: 'saveKeys', keys: { amap?, exa?, tavily? } }  → 存 AppConfig
+ *           （管理员登录才可写；数据库 Key 优先于环境变量，写完即时生效无需重启）
+ *
  *   GET  /api/mcp-proxy?probe=1   各通道可用性探测（设置页状态点）
  *
- * 卡片型 MCP（瑞幸/滴滴/小红书/B站/12306…）不走本路由——前端 mcp-client 本地
- * 生成结构化数据 + 跳转卡片（链路 100% 自主可控，不依赖外部服务存活）。
+ * 卡片型 MCP（瑞幸/滴滴/小红书/微信读书…）不走本路由——前端 mcp-client 本地
+ * 生成结构化数据 + 跳转卡片；12306/B站走本路由取真实数据，代理失败时前端
+ * 回退本地演示口径（如实标注）。
  */
+
+import { db } from '@/lib/db';
+import { getSessionUser } from '@/lib/auth/server';
 
 export const runtime = 'nodejs';
 
@@ -42,6 +59,9 @@ function s(v: unknown): string {
   return typeof v === 'string' ? v.trim() : '';
 }
 
+const BROWSER_UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
+
 /** 带超时的 fetch */
 async function fetchT(url: string, init: RequestInit, timeoutMs = TIMEOUT_MS): Promise<Response> {
   const ctrl = new AbortController();
@@ -53,6 +73,63 @@ async function fetchT(url: string, init: RequestInit, timeoutMs = TIMEOUT_MS): P
   }
 }
 
+// ---------------- Key 中心（机主令「网页里配 Key」：DB 优先于环境变量） ----------------
+
+const MCP_KEYS_ROW = 'mcpKeys';
+/** DB Key 缓存（30s TTL：写入后即时失效，读取高频时省一次查询） */
+let dbKeysCache: { at: number; v: Record<string, string> } | null = null;
+
+async function readDbKeys(): Promise<Record<string, string>> {
+  const now = Date.now();
+  if (dbKeysCache && now - dbKeysCache.at < 30_000) return dbKeysCache.v;
+  try {
+    const row = await db.appConfig.findUnique({ where: { key: MCP_KEYS_ROW } });
+    const v: Record<string, string> = { amap: '', exa: '', tavily: '' };
+    if (row?.value) {
+      const parsed = JSON.parse(row.value) as Record<string, unknown>;
+      if (isPlainObject(parsed)) {
+        v.amap = s(parsed.amap);
+        v.exa = s(parsed.exa);
+        v.tavily = s(parsed.tavily);
+      }
+    }
+    dbKeysCache = { at: now, v };
+    return v;
+  } catch {
+    const v: Record<string, string> = { amap: '', exa: '', tavily: '' };
+    dbKeysCache = { at: now, v };
+    return v;
+  }
+}
+
+/** 有效值 = 数据库配置 || 环境变量（写库即时生效，热路径 30s 缓存） */
+async function effKey(name: 'amap' | 'exa' | 'tavily'): Promise<string> {
+  const dbKeys = await readDbKeys();
+  return dbKeys[name] || process.env[name === 'amap' ? 'AMAP_KEY' : name === 'exa' ? 'EXA_API_KEY' : 'TAVILY_API_KEY'] || '';
+}
+
+async function saveDbKeys(keys: Record<string, string>): Promise<void> {
+  const merged = { ...(await readDbKeys()), ...keys };
+  const clean: Record<string, string> = {};
+  for (const k of ['amap', 'exa', 'tavily'] as const) {
+    const v = s(merged[k]);
+    if (v) clean[k] = v;
+  }
+  await db.appConfig.upsert({
+    where: { key: MCP_KEYS_ROW },
+    update: { value: JSON.stringify(clean) },
+    create: { key: MCP_KEYS_ROW, value: JSON.stringify(clean) },
+  });
+  dbKeysCache = null; // 写完立即失效缓存，下一轮读取即新值
+}
+
+/** Key 掩码（只回是否已配 + 尾 4 位，绝不回明文） */
+function maskKey(v: string | undefined): string {
+  const t = String(v || '').trim();
+  if (!t) return '';
+  return `已配置（****${t.slice(-4)}）`;
+}
+
 // ---------------- 通道一：联网搜索（Exa → Tavily → z-ai 免费） ----------------
 
 interface SearchHit {
@@ -62,7 +139,7 @@ interface SearchHit {
 }
 
 async function searchViaExa(query: string): Promise<SearchHit[] | null> {
-  const key = process.env.EXA_API_KEY;
+  const key = await effKey('exa');
   if (!key) return null;
   try {
     const res = await fetchT('https://api.exa.ai/search', {
@@ -86,7 +163,7 @@ async function searchViaExa(query: string): Promise<SearchHit[] | null> {
 }
 
 async function searchViaTavily(query: string): Promise<SearchHit[] | null> {
-  const key = process.env.TAVILY_API_KEY;
+  const key = await effKey('tavily');
   if (!key) return null;
   try {
     const res = await fetchT('https://api.tavily.com/search', {
@@ -229,7 +306,7 @@ async function callAihot(action: string, keyword: string): Promise<{ ok: boolean
 // ---------------- 通道三：高德地图 REST（AMAP_KEY） ----------------
 
 async function callAmap(args: Record<string, unknown>): Promise<{ ok: boolean; text: string }> {
-  const key = process.env.AMAP_KEY || '';
+  const key = await effKey('amap');
   const query = s(args.query);
   const city = s(args.city) || '北京';
   const action = s(args.action) || 'poi';
@@ -237,7 +314,7 @@ async function callAmap(args: Record<string, unknown>): Promise<{ ok: boolean; t
   if (!key) {
     return {
       ok: true,
-      text: `高德开放平台 Key（AMAP_KEY）未配置在服务端环境变量——当前为降级模式：地点「${query}」的跳转卡片已发出，机主点卡片直达高德查看真实地图数据。配置 AMAP_KEY 后本工具将返回真实 POI/路线数据。`,
+      text: `高德开放平台 Key（AMAP_KEY）未配置——当前为降级模式：地点「${query}」的跳转卡片已发出，机主点卡片直达高德查看真实地图数据。去 设置 › AI 感知与操控 › MCP › 高德地图 里填写 Key 后即可返回真实 POI/路线数据。`,
     };
   }
   try {
@@ -339,6 +416,482 @@ async function callPlaywright(args: Record<string, unknown>): Promise<{ ok: bool
   }
 }
 
+// ---------------- 通道五：天气 Open-Meteo（v2.8 新 · 免费无 Key · 真实数据） ----------------
+
+/** WMO weather code → 中文天气描述 */
+function wmoDesc(code: number): string {
+  if (code === 0) return '晴';
+  if (code === 1 || code === 2) return '多云';
+  if (code === 3) return '阴';
+  if (code === 45 || code === 48) return '雾';
+  if (code >= 51 && code <= 57) return '毛毛雨';
+  if (code >= 61 && code <= 67) return '雨';
+  if (code >= 71 && code <= 77) return '雪';
+  if (code >= 80 && code <= 82) return '阵雨';
+  if (code === 85 || code === 86) return '阵雪';
+  if (code >= 95 && code <= 99) return '雷阵雨';
+  return '未知天气';
+}
+
+/** 气温 → 穿衣/出行建议（诚实口径：按数值给常规建议，不带傲慢的断言） */
+function clothingAdvice(temp: number, apparent: number, code: number): string {
+  const t = Math.min(temp, apparent);
+  if (t <= -5) return '天寒地冻：厚羽绒服+帽子手套围巾全副武装，尽量减少户外时间';
+  if (t <= 2) return '很冷：羽绒服或厚棉衣，注意路面结冰';
+  if (t <= 9) return '偏冷：厚外套/夹棉服，早晚温差大可加围巾';
+  if (t <= 15) return '微凉：风衣/薄外套+长袖，早晚添衣';
+  if (t <= 22) return '舒适：长袖衬衫/薄卫衣即可';
+  if (t <= 28) return '偏暖：短袖 T 恤没问题，户外注意防晒';
+  return '炎热：轻薄透气衣物，多补水，中午避免暴晒';
+}
+
+async function callWeather(args: Record<string, unknown>): Promise<{ ok: boolean; text: string }> {
+  const city = s(args.city) || s(args.query) || '北京';
+  try {
+    // 1) 城市名 → 经纬度（Open-Meteo 地理编码，中文支持实测可用）
+    const geo = await fetchT(
+      `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(city)}&count=1&language=zh&format=json`,
+      { headers: { 'user-agent': BROWSER_UA } },
+      10000,
+    );
+    const geoData = (await geo.json()) as {
+      results?: Array<{ name?: string; latitude?: number; longitude?: number; admin1?: string; country?: string }>;
+    };
+    const hit = geoData.results?.[0];
+    if (!hit || typeof hit.latitude !== 'number' || typeof hit.longitude !== 'number') {
+      return { ok: false, text: `没查到「${city}」这个城市（Open-Meteo 地理编码无结果——如实告诉机主，可换城市名重试）` };
+    }
+    // 2) 实时 + 3 天预报
+    const fc = await fetchT(
+      `https://api.open-meteo.com/v1/forecast?latitude=${hit.latitude}&longitude=${hit.longitude}` +
+        `&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m` +
+        `&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=3`,
+      { headers: { 'user-agent': BROWSER_UA } },
+      12000,
+    );
+    const fcData = (await fc.json()) as {
+      current?: {
+        temperature_2m?: number;
+        relative_humidity_2m?: number;
+        apparent_temperature?: number;
+        weather_code?: number;
+        wind_speed_10m?: number;
+      };
+      daily?: { time?: string[]; weather_code?: number[]; temperature_2m_max?: number[]; temperature_2m_min?: number[] };
+    };
+    const cur = fcData.current;
+    if (!cur || typeof cur.temperature_2m !== 'number') {
+      return { ok: false, text: `「${city}」天气数据获取失败（Open-Meteo 返回空——如实告诉机主）` };
+    }
+    const place = `${hit.name || city}${hit.admin1 && hit.admin1 !== hit.name ? `（${hit.admin1}）` : ''}`;
+    const lines = [
+      `${place}实时天气（Open-Meteo 真实数据）：${wmoDesc(cur.weather_code ?? 0)}，气温 ${cur.temperature_2m}℃（体感 ${cur.apparent_temperature ?? '?'}℃），湿度 ${cur.relative_humidity_2m ?? '?'}%，风速 ${cur.wind_speed_10m ?? '?'} km/h。`,
+    ];
+    const daily = fcData.daily;
+    if (daily?.time?.length) {
+      const dayNames = ['今天', '明天', '后天'];
+      daily.time.slice(0, 3).forEach((d, i) => {
+        const code = daily.weather_code?.[i];
+        const min = daily.temperature_2m_min?.[i];
+        const max = daily.temperature_2m_max?.[i];
+        if (typeof code === 'number' && typeof min === 'number' && typeof max === 'number') {
+          lines.push(`${dayNames[i] || d}（${d}）：${wmoDesc(code)}，${min}~${max}℃`);
+        }
+      });
+    }
+    lines.push(`穿衣/出行建议：${clothingAdvice(cur.temperature_2m, cur.apparent_temperature ?? cur.temperature_2m, cur.weather_code ?? 0)}。`);
+    return { ok: true, text: lines.join('\n') };
+  } catch (e) {
+    return { ok: false, text: `天气通道异常：${e instanceof Error ? e.message : String(e)}（可能是网络问题，可稍后重试）` };
+  }
+}
+
+// ---------------- 通道六：热搜聚合 60s.viki.moe（v2.8 新 · 免费无 Key · 实测可用） ----------------
+
+interface HotItem {
+  title: string;
+  hot_value?: number;
+  link?: string;
+}
+
+const HOTLIST_SOURCES: Record<string, { ep: string; label: string }> = {
+  weibo: { ep: 'weibo', label: '微博热搜' },
+  zhihu: { ep: 'zhihu', label: '知乎热榜' },
+  toutiao: { ep: 'toutiao', label: '今日头条' },
+};
+
+async function fetchOneHotlist(ep: string, label: string, topN: number): Promise<string> {
+  const res = await fetchT(`https://60s.viki.moe/v2/${ep}`, { headers: { 'user-agent': BROWSER_UA } }, 12000);
+  const data = (await res.json()) as { code?: number; data?: HotItem[] };
+  if (data.code !== 200 || !Array.isArray(data.data) || data.data.length === 0) {
+    throw new Error(`${label}榜单返回空`);
+  }
+  const lines = data.data.slice(0, topN).map((it, i) => {
+    const hot = typeof it.hot_value === 'number' && it.hot_value > 0 ? `（热度 ${(it.hot_value / 10000).toFixed(0)}万）` : '';
+    return `${i + 1}. ${it.title}${hot}`;
+  });
+  return `${label}（实时·前 ${lines.length} 条）：\n${lines.join('\n')}`;
+}
+
+async function callHotlist(args: Record<string, unknown>): Promise<{ ok: boolean; text: string }> {
+  const source = (s(args.source) || 'weibo').toLowerCase();
+  try {
+    if (source === 'all' || source === '全网' || source === '聚合') {
+      // 三榜各取前 6，逐个抓取（任一失败跳过该榜，其余照常）
+      const parts: string[] = [];
+      for (const { ep, label } of Object.values(HOTLIST_SOURCES)) {
+        try {
+          parts.push(await fetchOneHotlist(ep, label, 6));
+        } catch {
+          /* 单榜失败跳过 */
+        }
+      }
+      if (parts.length === 0) return { ok: false, text: '热搜聚合全部榜单都获取失败（60s 数据源不可达——如实告诉机主稍后再试）' };
+      return { ok: true, text: parts.join('\n\n') };
+    }
+    const conf = HOTLIST_SOURCES[source];
+    if (!conf) {
+      return { ok: false, text: `不支持的热榜源「${source}」——可选：weibo（微博热搜）/ zhihu（知乎热榜）/ toutiao（今日头条）/ all（三榜聚合）` };
+    }
+    const text = await fetchOneHotlist(conf.ep, conf.label, 10);
+    return { ok: true, text };
+  } catch (e) {
+    return { ok: false, text: `热搜通道异常：${e instanceof Error ? e.message : String(e)}（数据源 60s.viki.moe 可能暂时不可用）` };
+  }
+}
+
+// ---------------- 通道七：快递100 物流查询（v2.8 新 · 公开接口实测可用） ----------------
+
+const EXPRESS_COMPANIES: Array<{ code: string; names: string[] }> = [
+  { code: 'shunfeng', names: ['顺丰', 'sf', '顺丰快递', '顺丰速运'] },
+  { code: 'zhongtong', names: ['中通', 'zt', '中通快递'] },
+  { code: 'yuantong', names: ['圆通', 'yt', '圆通快递'] },
+  { code: 'yunda', names: ['韵达', 'yd', '韵达快递'] },
+  { code: 'sto', names: ['申通', 'st', '申通快递'] },
+  { code: 'jd', names: ['京东', 'jd', '京东快递', '京东物流'] },
+  { code: 'ems', names: ['ems', '邮政', '中国邮政', '邮局'] },
+  { code: 'debang', names: ['德邦', 'db', '德邦快递'] },
+  { code: 'jtexpress', names: ['极兔', 'j t', 'jt', '极兔速运'] },
+];
+
+interface KuaidiTrace {
+  time: string;
+  context: string;
+}
+
+async function queryKuaidi(company: string, number: string): Promise<{ found: boolean; com?: string; traces: KuaidiTrace[] }> {
+  const res = await fetchT(
+    `https://www.kuaidi100.com/query?type=${encodeURIComponent(company)}&postid=${encodeURIComponent(number)}&temp=${Math.random().toFixed(4)}`,
+    { headers: { 'user-agent': BROWSER_UA, referer: 'https://www.kuaidi100.com/' } },
+    12000,
+  );
+  const data = (await res.json()) as { message?: string; nu?: string; com?: string; data?: KuaidiTrace[] };
+  const traces = (data.data || []).filter((t) => t && t.context && !t.context.includes('查无结果'));
+  return { found: traces.length > 0, com: data.com, traces };
+}
+
+async function callExpress(args: Record<string, unknown>): Promise<{ ok: boolean; text: string }> {
+  const number = s(args.number) || s(args.query) || s(args.id);
+  if (!number || number.length < 6) return { ok: false, text: '【失败】mcp_express 缺快递单号（number，至少 6 位）' };
+  const companyInput = s(args.company);
+  try {
+    if (companyInput) {
+      // 指定快递公司（名称/拼音 → 代码）
+      const lower = companyInput.toLowerCase();
+      const hit = EXPRESS_COMPANIES.find((c) => c.code === lower || c.names.some((n) => n.toLowerCase() === lower || lower.includes(n.toLowerCase())));
+      if (!hit) return { ok: false, text: `不认识的快递公司「${companyInput}」——可直接给单号让系统自动探测公司` };
+      const r = await queryKuaidi(hit.code, number);
+      if (!r.found) return { ok: false, text: `快递100 没查到单号 ${number}（${companyInput}）的物流记录——如实告诉机主：单号可能还没揽收、或公司不对（可让系统自动探测）` };
+      const lines = [`快递 ${number}（${companyInput}）物流轨迹（快递100 真实数据，最新在前）：`];
+      r.traces.slice(-6).reverse().forEach((t) => lines.push(`- ${t.time} · ${t.context}`));
+      return { ok: true, text: lines.join('\n') };
+    }
+    // 未指定公司：常用快递逐个探测，取第一个有真实轨迹的
+    for (const c of EXPRESS_COMPANIES) {
+      const r = await queryKuaidi(c.code, number);
+      if (r.found) {
+        const label = c.names[0];
+        const lines = [`快递 ${number}（${label}·自动识别）物流轨迹（快递100 真实数据，最新在前）：`];
+        r.traces.slice(-6).reverse().forEach((t) => lines.push(`- ${t.time} · ${t.context}`));
+        return { ok: true, text: lines.join('\n') };
+      }
+    }
+    return {
+      ok: false,
+      text: `自动探测了顺丰/中通/圆通/韵达/申通/京东/EMS/德邦/极兔都没查到单号 ${number} 的物流——如实告诉机主：单号可能未揽收或公司不在常用列表（可带上公司名重查，如「顺丰 SF1234567890123」）`,
+    };
+  } catch (e) {
+    return { ok: false, text: `快递通道异常：${e instanceof Error ? e.message : String(e)}（可能是网络问题，可稍后重试）` };
+  }
+}
+
+// ---------------- 通道八：汇率 frankfurter.dev（v2.8 新 · 欧洲央行数据 · 实测可用） ----------------
+
+const CURRENCY_NAMES: Record<string, string> = {
+  CNY: '人民币', USD: '美元', EUR: '欧元', JPY: '日元', GBP: '英镑', HKD: '港币',
+  KRW: '韩元', SGD: '新加坡元', AUD: '澳元', CAD: '加元', CHF: '瑞士法郎', THB: '泰铢',
+};
+
+async function callExchange(args: Record<string, unknown>): Promise<{ ok: boolean; text: string }> {
+  const from = (s(args.from) || s(args.base) || 'USD').toUpperCase();
+  const to = (s(args.to) || 'CNY').toUpperCase();
+  const amount = Number(args.amount) || 0;
+  try {
+    const res = await fetchT(
+      `https://api.frankfurter.dev/v1/latest?base=${encodeURIComponent(from)}&symbols=${encodeURIComponent(to)}`,
+      { headers: { 'user-agent': BROWSER_UA } },
+      12000,
+    );
+    if (!res.ok) {
+      const body = (await res.text()).slice(0, 120);
+      return { ok: false, text: `汇率查询失败（frankfurter 返回 ${res.status}${body ? `：${body}` : ''}——常见原因：货币代码不支持，如加密货币/卢布等非欧洲央行牌价币种）` };
+    }
+    const data = (await res.json()) as { date?: string; rates?: Record<string, number> };
+    const rate = data.rates?.[to];
+    if (typeof rate !== 'number') {
+      return { ok: false, text: `没查到 ${from} → ${to} 的汇率（欧洲央行不提供该币对——如实告诉机主）` };
+    }
+    const names = (c: string): string => CURRENCY_NAMES[c] || c;
+    const lines = [
+      `实时汇率（欧洲央行 · ${data.date || '最新'}）：1 ${from}（${names(from)}）= ${rate} ${to}（${names(to)}）`,
+    ];
+    if (amount > 0) {
+      lines.push(`${amount} ${from} ≈ ${(amount * rate).toFixed(2)} ${to}（按牌价计算，实际以银行结算价为准）`);
+    }
+    lines.push('（汇率数据来自 frankfurter.dev / 欧洲央行，供参考）');
+    return { ok: true, text: lines.join('\n') };
+  } catch (e) {
+    return { ok: false, text: `汇率通道异常：${e instanceof Error ? e.message : String(e)}（可能是网络问题，可稍后重试）` };
+  }
+}
+
+// ---------------- 通道九：12306 余票查询（v2.8 升级 · 公开端点实测可用） ----------------
+
+/** 站名 ↔ 电报码映射（station_name.js，进程内缓存） */
+let stationMapCache: { at: number; name2code: Map<string, string>; code2name: Map<string, string> } | null = null;
+
+async function loadStations(): Promise<{ name2code: Map<string, string>; code2name: Map<string, string> }> {
+  if (stationMapCache && Date.now() - stationMapCache.at < 3600_000) {
+    return { name2code: stationMapCache.name2code, code2name: stationMapCache.code2name };
+  }
+  const name2code = new Map<string, string>();
+  const code2name = new Map<string, string>();
+  try {
+    const res = await fetchT('https://kyfw.12306.cn/otn/resources/js/framework/station_name.js', { headers: { 'user-agent': BROWSER_UA } }, 15000);
+    const js = await res.text();
+    // 格式：@bjb|北京北|VAP|beijingbei|bjb|0|0357|北京|||
+    const re = /@([a-z]+)\|([^|]+)\|([A-Z]+)\|/g;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(js)) !== null) {
+      name2code.set(m[2], m[3]);
+      code2name.set(m[3], m[2]);
+    }
+  } catch {
+    /* 解析失败：留空映射，查询会如实报错 */
+  }
+  stationMapCache = { at: Date.now(), name2code, code2name };
+  return { name2code, code2name };
+}
+
+/** 12306 会话 cookie（JSESSIONID + SF_cookie_2 + BIGipServerotn；两次 init 收全 + 10 分钟缓存） */
+let trainCookieCache: { at: number; cookie: string } | null = null;
+
+async function trainCookie(): Promise<string> {
+  if (trainCookieCache && Date.now() - trainCookieCache.at < 600_000) return trainCookieCache.cookie;
+  const jar = new Map<string, string>();
+  const collect = (res: Response): void => {
+    const list = typeof res.headers.getSetCookie === 'function' ? res.headers.getSetCookie() : [];
+    for (const line of list) {
+      const m = /^([^=]+=[^;]*)/.exec(line);
+      if (m) jar.set(m[1].split('=')[0], m[1]);
+    }
+  };
+  // 12306 两次 init 才发全 cookie（JSESSIONID/SF_cookie_2 + BIGipServerotn——实测单次
+  // 只拿到部分，缺 BIGipServerotn 时余票接口回 HTML 错误页）
+  for (let i = 0; i < 2; i++) {
+    try {
+      const res = await fetchT('https://kyfw.12306.cn/otn/leftTicket/init', { headers: { 'user-agent': BROWSER_UA } }, 12000);
+      collect(res);
+    } catch {
+      /* 网络异常：用现有 jar 尽力一试 */
+    }
+  }
+  const cookie = [...jar.values()].join('; ');
+  trainCookieCache = { at: Date.now(), cookie };
+  return cookie;
+}
+
+interface TrainRow {
+  code: string;
+  fromName: string;
+  toName: string;
+  dep: string;
+  arr: string;
+  duration: string;
+  canBuy: boolean;
+  seats: string;
+}
+
+/** 座位字段（queryG 行内索引 → 座位名），按 2026 实测行结构 */
+const TRAIN_SEAT_FIELDS: Array<{ idx: number; name: string }> = [
+  { idx: 32, name: '商务座' },
+  { idx: 31, name: '一等座' },
+  { idx: 30, name: '二等座' },
+  { idx: 33, name: '动卧' },
+  { idx: 23, name: '软卧' },
+  { idx: 28, name: '硬卧' },
+  { idx: 29, name: '硬座' },
+  { idx: 26, name: '无座' },
+];
+
+async function callTrain12306(args: Record<string, unknown>): Promise<{ ok: boolean; text: string }> {
+  const from = s(args.from) || s(args.from_station) || '北京';
+  const to = s(args.to) || s(args.to_station) || '上海';
+  let date = s(args.date);
+  if (!date) {
+    const d = new Date(Date.now() + 86400_000); // 默认明天
+    date = d.toISOString().slice(0, 10);
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    return { ok: false, text: `日期格式不对「${date}」——需要 YYYY-MM-DD（如 2026-12-03）` };
+  }
+  try {
+    const { name2code, code2name } = await loadStations();
+    const fromCode = name2code.get(from);
+    const toCode = name2code.get(to);
+    if (!fromCode || !toCode) {
+      return { ok: false, text: `没找到车站「${!fromCode ? from : to}」——请用完整站名（如 北京南/上海虹桥/广州南），带城市字更好匹配` };
+    }
+    const cookie = await trainCookie();
+    const qs = `leftTicketDTO.train_date=${date}&leftTicketDTO.from_station=${fromCode}&leftTicketDTO.to_station=${toCode}&purpose_codes=ADULT`;
+    const headers: Record<string, string> = { 'user-agent': BROWSER_UA, referer: 'https://kyfw.12306.cn/otn/leftTicket/init' };
+    if (cookie) headers.cookie = cookie;
+    // 12306 会在 /query 返回重定向提示 c_url（如 queryG）——跟随真实端点
+    let res = await fetchT(`https://kyfw.12306.cn/otn/leftTicket/query?${qs}`, { headers }, 15000);
+    let text = await res.text();
+    if (text.includes('"status":false') && text.includes('c_url')) {
+      const cm = /"c_url":"([^"]+)"/.exec(text);
+      if (cm) res = await fetchT(`https://kyfw.12306.cn/otn/${cm[1]}?${qs}`, { headers }, 15000);
+      text = await res.text();
+    }
+    const data = JSON.parse(text) as {
+      httpstatus?: number;
+      data?: { result?: string[]; flag?: boolean; map?: Record<string, string> };
+    };
+    const result = data.data?.result;
+    if (!Array.isArray(result) || result.length === 0) {
+      const detail = typeof data.data?.flag === 'boolean' && !data.data.flag ? '（12306 返回空结果：可能该日期/区间无车或查询受限）' : '';
+      return { ok: false, text: `12306 没查到 ${date} ${from} → ${to} 的车次${detail}——如实告诉机主` };
+    }
+    const map = data.data?.map || {}; // 12306 自带的站码 → 简名映射（兜底用）
+    const c2n = (code: string): string => code2name.get(code) || map[code] || code;
+    const rows: TrainRow[] = [];
+    for (const raw of result) {
+      const f = raw.split('|');
+      if (f.length < 31) continue;
+      rows.push({
+        code: f[3] || '',
+        fromName: c2n(f[4] || ''),
+        toName: c2n(f[5] || ''),
+        dep: f[8] || '--:--',
+        arr: f[9] || '--:--',
+        duration: f[10] || '--:--',
+        canBuy: f[11] === 'Y',
+        seats: TRAIN_SEAT_FIELDS.filter((sf) => f[sf.idx] && f[sf.idx] !== '--' && f[sf.idx] !== '')
+          .map((sf) => `${sf.name}:${f[sf.idx]}`)
+          .join(' ') || '座位信息暂缺',
+      });
+    }
+    if (rows.length === 0) {
+      return { ok: false, text: `12306 返回了 ${result.length} 行但解析不出有效车次（如实告诉机主：可换日期/站名重试）` };
+    }
+    const lines = [`${date} ${from} → ${to} 余票查询（12306 真实数据，共 ${rows.length} 班，前 8 班）：`];
+    rows.slice(0, 8).forEach((r, i) => {
+      lines.push(`${i + 1}. ${r.code} · ${r.fromName} ${r.dep} → ${r.toName} ${r.arr}（历时 ${r.duration}）${r.canBuy ? '' : '· 停售/候补'}${r.seats ? ` · ${r.seats}` : ''}`);
+    });
+    if (rows.length > 8) lines.push(`（其余 ${rows.length - 8} 班可让机主指定具体车次或车次类型再查）`);
+    lines.push('「有」=有票可买，数字=剩余张数，「无/候补」=暂无票。购票以 12306 App 实时为准。');
+    return { ok: true, text: lines.join('\n') };
+  } catch (e) {
+    return { ok: false, text: `12306 通道异常：${e instanceof Error ? e.message : String(e)}（官方接口偶发限流——如实告诉机主稍后重试，前端会自动回退演示口径）` };
+  }
+}
+
+// ---------------- 通道十：B站（v2.8 升级 · 公开接口实测可用） ----------------
+
+/** buvid3 cookie 缓存（B站反爬需要；30 分钟） */
+let biliCookieCache: { at: number; cookie: string } | null = null;
+
+async function biliCookie(): Promise<string> {
+  if (biliCookieCache && Date.now() - biliCookieCache.at < 1800_000) return biliCookieCache.cookie;
+  const res = await fetchT('https://www.bilibili.com/', { headers: { 'user-agent': BROWSER_UA } }, 12000);
+  const setCookies = res.headers.get('set-cookie') || '';
+  const m = /buvid3=([^;]+)/.exec(setCookies);
+  const cookie = m ? `buvid3=${m[1]}` : '';
+  biliCookieCache = { at: Date.now(), cookie };
+  return cookie;
+}
+
+interface BiliVideo {
+  title: string;
+  author?: string;
+  play?: number;
+  danmaku?: number;
+  duration?: string;
+  arcurl?: string;
+}
+
+async function callBilibili(args: Record<string, unknown>): Promise<{ ok: boolean; text: string }> {
+  const keyword = s(args.keyword) || s(args.query);
+  const action = s(args.action) || (keyword ? 'search' : 'rank');
+  try {
+    const headers: Record<string, string> = {
+      'user-agent': BROWSER_UA,
+      referer: 'https://www.bilibili.com/',
+    };
+    const cookie = await biliCookie();
+    if (cookie) headers.cookie = cookie;
+    if (action === 'rank') {
+      // 排行榜（无需搜索词；公开接口实测可用）
+      const res = await fetchT('https://api.bilibili.com/x/web-interface/ranking/v2', { headers }, 12000);
+      const data = (await res.json()) as { code?: number; data?: { list?: Array<{ title?: string; owner?: { name?: string }; stat?: { view?: number } }> } };
+      const list = data.data?.list || [];
+      if (data.code !== 0 || list.length === 0) return { ok: false, text: 'B站排行榜返回空（如实告诉机主）' };
+      const lines = ['B站视频排行榜（实时真实数据，前 10）：'];
+      list.slice(0, 10).forEach((v, i) => {
+        const play = typeof v.stat?.view === 'number' ? ` · 播放 ${(v.stat.view / 10000).toFixed(1)}万` : '';
+        lines.push(`${i + 1}. ${v.title || '(无标题)'}${v.owner?.name ? ` · UP：${v.owner.name}` : ''}${play}`);
+      });
+      return { ok: true, text: lines.join('\n') };
+    }
+    // 视频搜索（需要关键词；buvid 引导后实测可用）
+    if (!keyword) return { ok: false, text: '【失败】mcp_bilibili 搜索需要关键词（keyword），或用 action=rank 看排行榜' };
+    const res = await fetchT(
+      `https://api.bilibili.com/x/web-interface/search/type?search_type=video&keyword=${encodeURIComponent(keyword)}&page=1`,
+      { headers: { ...headers, referer: 'https://search.bilibili.com/' } },
+      12000,
+    );
+    const data = (await res.json()) as { code?: number; data?: { result?: Array<{ title?: string; author?: string; play?: number; duration?: string; arcurl?: string }> } };
+    const result = data.data?.result || [];
+    if (data.code !== 0 || result.length === 0) {
+      // 搜索失败（被风控/无结果）：降级排行榜如实说明
+      const rank = await callBilibili({ action: 'rank' });
+      if (rank.ok) {
+        return { ok: true, text: `B站搜「${keyword}」暂时没出结果（搜索接口偶发风控）——先给机主排行榜：\n\n${rank.text}` };
+      }
+      return { ok: false, text: `B站搜「${keyword}」没查到结果（搜索与排行榜都为空——如实告诉机主）` };
+    }
+    const lines = [`B站搜「${keyword}」结果（真实数据，前 8 条）：`];
+    result.slice(0, 8).forEach((v, i) => {
+      const play = typeof v.play === 'number' ? ` · 播放 ${(v.play / 10000).toFixed(1)}万` : '';
+      lines.push(`${i + 1}. ${(v.title || '(无标题)').replace(/<[^>]+>/g, '')}${v.author ? ` · UP：${v.author}` : ''}${v.duration ? ` · 时长 ${v.duration}` : ''}${play}`);
+    });
+    return { ok: true, text: lines.join('\n') };
+  } catch (e) {
+    return { ok: false, text: `B站通道异常：${e instanceof Error ? e.message : String(e)}（可能是网络/风控问题，可稍后重试；前端会回退演示口径）` };
+  }
+}
+
 // ---------------- POST 主入口 ----------------
 
 export async function POST(req: NextRequest): Promise<Response> {
@@ -351,6 +904,42 @@ export async function POST(req: NextRequest): Promise<Response> {
   const b = isPlainObject(body) ? body : {};
   const mcpId = s(b.mcpId);
   const args = isPlainObject(b.args) ? b.args : {};
+
+  // ---- Key 中心动作（机主令「网页里配 Key」） ----
+  const action = s(b.action);
+  if (action === 'getKeys') {
+    const dbKeys = await readDbKeys();
+    return json({
+      ok: true,
+      keys: {
+        amap: maskKey(dbKeys.amap) || (process.env.AMAP_KEY ? `环境变量（****${process.env.AMAP_KEY.slice(-4)}）` : ''),
+        exa: maskKey(dbKeys.exa) || (process.env.EXA_API_KEY ? `环境变量（****${process.env.EXA_API_KEY.slice(-4)}）` : ''),
+        tavily: maskKey(dbKeys.tavily) || (process.env.TAVILY_API_KEY ? `环境变量（****${process.env.TAVILY_API_KEY.slice(-4)}）` : ''),
+      },
+    });
+  }
+  if (action === 'saveKeys') {
+    // 管理员才可写服务端 Key（防普通注册用户改全局配置）
+    const user = await getSessionUser(req);
+    if (!user || (user.role !== 'admin' && user.role !== 'super_admin')) {
+      return json({ ok: false, error: '需要管理员登录才能配置服务端 Key' }, 403);
+    }
+    const keysIn = isPlainObject(b.keys) ? b.keys : {};
+    const clean: Record<string, string> = {};
+    for (const k of ['amap', 'exa', 'tavily'] as const) {
+      const v = s(keysIn[k]);
+      if (v) clean[k] = v;
+    }
+    if (Object.keys(clean).length === 0) {
+      return json({ ok: false, error: '没有可保存的 Key（fields: amap / exa / tavily）' }, 400);
+    }
+    try {
+      await saveDbKeys(clean);
+      return json({ ok: true, text: `已保存 ${Object.keys(clean).join('、')} 的 Key（数据库即时生效，无需重启）` });
+    } catch (e) {
+      return json({ ok: false, error: `保存失败：${e instanceof Error ? e.message : String(e)}` }, 500);
+    }
+  }
 
   switch (mcpId) {
     case 'search': {
@@ -369,8 +958,7 @@ export async function POST(req: NextRequest): Promise<Response> {
       return json({ ok: true, text: formatSearchHits(query, hits || [], source) });
     }
     case 'aihot': {
-      const action = s(args.action) || 'latest';
-      const r = await callAihot(action, s(args.keyword));
+      const r = await callAihot(s(args.action) || 'latest', s(args.keyword));
       return json({ ok: r.ok, text: r.text });
     }
     case 'amap': {
@@ -379,6 +967,30 @@ export async function POST(req: NextRequest): Promise<Response> {
     }
     case 'playwright': {
       const r = await callPlaywright(args);
+      return json({ ok: r.ok, text: r.text });
+    }
+    case 'weather': {
+      const r = await callWeather(args);
+      return json({ ok: r.ok, text: r.text });
+    }
+    case 'hotlist': {
+      const r = await callHotlist(args);
+      return json({ ok: r.ok, text: r.text });
+    }
+    case 'express': {
+      const r = await callExpress(args);
+      return json({ ok: r.ok, text: r.text });
+    }
+    case 'exchange': {
+      const r = await callExchange(args);
+      return json({ ok: r.ok, text: r.text });
+    }
+    case 'train12306': {
+      const r = await callTrain12306(args);
+      return json({ ok: r.ok, text: r.text });
+    }
+    case 'bilibili': {
+      const r = await callBilibili(args);
       return json({ ok: r.ok, text: r.text });
     }
     default:
@@ -403,24 +1015,50 @@ export async function GET(req: NextRequest): Promise<Response> {
     const r = await callAihot('latest', '');
     return r.ok ? '在线（真实数据）' : `异常：${r.text.slice(0, 40)}`;
   });
+  const dbKeys = await readDbKeys();
   const search = await probe(async () => {
-    const via = process.env.EXA_API_KEY
+    const via = dbKeys.exa || process.env.EXA_API_KEY
       ? 'Exa（已配 Key）'
-      : process.env.TAVILY_API_KEY
+      : dbKeys.tavily || process.env.TAVILY_API_KEY
         ? 'Tavily（已配 Key）'
         : '免费源（无需 Key）';
     return `在线（${via}）`;
   });
   const amap = await probe(async () =>
-    process.env.AMAP_KEY ? '在线（已配 Key，真实数据）' : '在线（Key 未配，降级卡片模式）',
+    dbKeys.amap || process.env.AMAP_KEY ? '在线（已配 Key，真实数据）' : '在线（Key 未配，降级卡片模式）',
   );
   const playwright = await probe(async () => {
     const pw = await loadPlaywright();
     return pw ? '在线（已安装）' : '未安装（P1 后台工具）';
   });
+  const weather = await probe(async () => {
+    const r = await callWeather({ city: '北京' });
+    return r.ok ? '在线（真实数据）' : `异常：${r.text.slice(0, 40)}`;
+  });
+  const hotlist = await probe(async () => {
+    const r = await callHotlist({ source: 'weibo' });
+    return r.ok ? '在线（实时榜单）' : `异常：${r.text.slice(0, 40)}`;
+  });
+  const express = await probe(async () => {
+    // 轻探测：无单号时验证快递100 域名连通（不实际查询）
+    const res = await fetchT('https://www.kuaidi100.com/', { headers: { 'user-agent': BROWSER_UA } }, 8000);
+    return res.ok || res.status === 200 ? '在线（快递100）' : `异常（HTTP ${res.status}）`;
+  });
+  const exchange = await probe(async () => {
+    const r = await callExchange({ from: 'USD', to: 'CNY' });
+    return r.ok ? '在线（欧洲央行牌价）' : `异常：${r.text.slice(0, 40)}`;
+  });
+  const train12306 = await probe(async () => {
+    const res = await fetchT('https://kyfw.12306.cn/otn/leftTicket/init', { headers: { 'user-agent': BROWSER_UA } }, 8000);
+    return res.status === 200 ? '在线（12306 官方）' : `异常（HTTP ${res.status}）`;
+  });
+  const bilibili = await probe(async () => {
+    const r = await callBilibili({ action: 'rank' });
+    return r.ok ? '在线（真实数据）' : `异常：${r.text.slice(0, 40)}`;
+  });
   return json({
     ok: true,
     at: Date.now(),
-    channels: { aihot, search, amap, playwright },
+    channels: { aihot, search, amap, playwright, weather, hotlist, express, exchange, train12306, bilibili },
   });
 }

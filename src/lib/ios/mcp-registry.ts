@@ -1,10 +1,10 @@
 /**
  * ============================================================================
- * MCP 应用注册表（v2.7 · 机主令「MCP 完善行动」）—— 纯数据模块，客户端/服务端共用
+ * MCP注册表（v2.7 · 机主令「MCP 完善行动」）—— 纯数据模块，客户端/服务端共用
  * ============================================================================
  *
  * 每个接入的第三方 MCP 服务一张「身份证」：
- *   - 设置 › AI 感知与操控 › MCP 应用：按本表渲染开关列表（开=AI 可用，关=AI 不知道它存在）
+ *   - 设置 › AI 感知与操控 › MCP：按本表渲染开关列表（开=AI 可用，关=AI 不知道它存在）
  *   - phone-tools.buildPhoneTools()：按开关把 toolName 注册进 FC 工具数组
  *   - mcp-client.execMcpTool()：按 transport 走对应通道执行
  *   - 需要发卡片的 MCP（外卖/地图/小红书/B站等）：AI 一调用，卡片自动发进聊天，
@@ -90,7 +90,7 @@ function sParam(desc: string): Record<string, unknown> {
   return { type: 'string', description: desc };
 }
 
-// ---------------- MCP 应用清单（18 个 · 机主拍板清单全量收录） ----------------
+// ---------------- MCP清单（v2.8：21 个 · 机主拍板清单 + 本轮真实数据升级） ----------------
 
 export const MCP_APPS: McpAppDef[] = [
   {
@@ -286,19 +286,19 @@ export const MCP_APPS: McpAppDef[] = [
   {
     id: 'bilibili',
     name: '哔哩哔哩',
-    desc: '搜视频发卡片（bilibili 深链 · 点卡片直达 APP）',
+    desc: '搜视频/排行榜（B站公开接口 · 真实数据）',
     category: 'video',
-    provider: 'bilibili-mcp-server',
+    provider: 'B站公开接口 + bilibili-mcp-server',
     icon: '📺',
     tone: '#FB7299',
     toolName: 'mcp_bilibili',
     toolDesc:
-      '哔哩哔哩 MCP：搜视频、找 UP 主内容。搜索后聊天里自动出现一张 B 站卡片，机主点卡片直达 B 站 APP 的搜索结果页。机主说「B站找个教程」「帮我搜罗翔说刑法」「找个做饭视频」时用它。',
+      '哔哩哔哩 MCP（真实数据）：搜视频、看排行榜。搜索后聊天里自动出现一张 B 站卡片，机主点卡片直达 B 站 APP 的搜索结果页。机主说「B站找个教程」「帮我搜罗翔说刑法」「B站今天有什么热门视频」时用它。',
     toolParams: {
       type: 'object',
       properties: {
         keyword: sParam('搜索关键词，如「PS 教程」「asmr 助眠」'),
-        action: sParam('search=搜视频（默认） / hot=今日热门'),
+        action: sParam('search=搜视频（默认） / rank=排行榜'),
       },
       required: ['keyword'],
     },
@@ -309,10 +309,11 @@ export const MCP_APPS: McpAppDef[] = [
       webUrl: 'https://search.bilibili.com/all?keyword={query}',
       openText: '去B站看视频',
     },
-    transport: 'card',
+    transport: 'http',
+    endpoint: 'https://api.bilibili.com',
     defaultOn: true,
     longDesc:
-      'bilibili-mcp-server（社区开源）。运行模式：AI 按关键词出视频清单（标题/UP主/播放量，演示数据如实标注）→ 自动发 B 站跳转卡片 → 机主点卡片跳 B 站 APP（bilibili 深链）或网页搜索页。',
+      'v2.8 升级为真实数据：服务端走 B站公开接口（视频搜索 + 排行榜，buvid 引导后实测可用）——标题/UP主/播放量都是真的。接口风控时自动降级排行榜，再不可用回退前端演示口径（如实标注）。卡片深链照常直达 B 站 APP。',
   },
   {
     id: 'weread',
@@ -348,20 +349,20 @@ export const MCP_APPS: McpAppDef[] = [
   {
     id: 'train12306',
     name: '12306 火车票',
-    desc: '查车次出购票卡片（Joooook/12306-mcp）',
+    desc: '查车次/余票（12306 官方接口 · 真实数据）',
     category: 'travel',
-    provider: 'Joooook/12306-mcp',
+    provider: '12306 官方公开接口',
     icon: '🚄',
     tone: '#2A7BF6',
     toolName: 'mcp_train12306',
     toolDesc:
-      '12306 火车票 MCP：查车次、看余票口径。查询后聊天里自动出现一张购票卡片（出发→到达 + 日期 + 车次列表），机主点卡片直达 12306 购票页。机主说「帮我看看去上海的高铁」「下周六回老家有什么车」时用它。',
+      '12306 火车票 MCP（真实数据）：查车次、时刻、余票。查询后聊天里自动出现一张购票卡片（出发→到达 + 日期 + 车次列表），机主点卡片直达 12306 购票页。机主说「帮我看看去上海的高铁」「下周六回老家有什么车」「明天去杭州还有票吗」时用它。',
     toolParams: {
       type: 'object',
       properties: {
-        from: sParam('出发城市，如「北京」'),
-        to: sParam('到达城市，如「上海」'),
-        date: sParam('出发日期（可选，如「明天」「2026-12-06」）'),
+        from: sParam('出发站名，如「北京南」「上海虹桥」'),
+        to: sParam('到达站名，如「杭州东」'),
+        date: sParam('出发日期（可选，如「2026-12-06」；默认明天）'),
       },
       required: ['from', 'to'],
     },
@@ -372,10 +373,11 @@ export const MCP_APPS: McpAppDef[] = [
       webUrl: 'https://www.12306.cn/index/',
       openText: '去 12306 买票',
     },
-    transport: 'card',
+    transport: 'http',
+    endpoint: 'https://kyfw.12306.cn',
     defaultOn: true,
     longDesc:
-      'Joooook/12306-mcp（社区开源）。运行模式：AI 按出发/到达/日期出车次清单（车次/时间/历时/票价区间，演示口径如实标注）→ 自动发 12306 购票卡片 → 机主点卡片跳 12306 APP（cn.12306 深链）或官网购票页。',
+      'v2.8 升级为真实数据：服务端直连 12306 官方余票查询（cookie 引导 + 端点重定向跟随，实测可用）——车次/时刻/历时/余票状态都是真的。「有」=有票，数字=剩余张数。官方接口偶发限流时如实报错并回退前端演示口径（如实标注）。',
   },
   {
     id: 'aihot',
@@ -407,65 +409,6 @@ export const MCP_APPS: McpAppDef[] = [
     defaultOn: true,
     longDesc:
       'AIHOT 官方 MCP（https://aihot.news/api/mcp，Streamable HTTP）。已实测直连成功：aihot_get_latest / aihot_search / aihot_get_daily 等 11 个真实工具，免鉴权免 Key，数据为真实实时抓取的 AI 领域热点。',
-  },
-  {
-    id: 'variflight',
-    name: '飞常准',
-    desc: '航班动态卡片（variflight-mcp）',
-    category: 'travel',
-    provider: 'variflight-mcp',
-    icon: '✈️',
-    tone: '#0084FF',
-    toolName: 'mcp_variflight',
-    toolDesc:
-      '飞常准 MCP：查航班动态、起降时间。查询后聊天里自动出现一张航班卡片（航班号/起降机场/计划时间），机主点卡片直达飞常准看实时轨迹。机主说「帮我看看 CA1234 几点起飞」「接机前查一下航班」时用它。',
-    toolParams: {
-      type: 'object',
-      properties: {
-        flight: sParam('航班号，如「CA1234」'),
-      },
-      required: ['flight'],
-    },
-    toolRequired: ['flight'],
-    sendsCard: true,
-    card: {
-      webUrl: 'https://www.variflight.com/flight/fnum/{query}.html',
-      openText: '去飞常准查航班',
-    },
-    transport: 'card',
-    defaultOn: true,
-    longDesc:
-      'variflight-mcp（社区开源）。官方 MCP 端点仅接受特定协议（探测 405），当前以航班卡片链路运行：AI 按航班号出动态信息（演示口径如实标注）→ 自动发飞常准跳转卡片 → 机主点卡片直达飞常准航班详情页。',
-  },
-  {
-    id: 'tuniu',
-    name: '途牛旅行',
-    desc: '旅行攻略卡片（openapi.tuniu.cn/mcp）',
-    category: 'travel',
-    provider: '途牛开放平台 MCP',
-    icon: '🏖️',
-    tone: '#00C08B',
-    toolName: 'mcp_tuniu',
-    toolDesc:
-      '途牛旅行 MCP：找旅行攻略、看目的地玩法。查询后聊天里自动出现一张途牛卡片，机主点卡片直达途牛目的地页。机主说「计划去成都玩三天怎么安排」「三亚自由行攻略」时用它。',
-    toolParams: {
-      type: 'object',
-      properties: {
-        keyword: sParam('目的地或玩法，如「成都 三天」「三亚 自由行」'),
-        action: sParam('travel=攻略（默认） / deal=特价线路'),
-      },
-      required: ['keyword'],
-    },
-    toolRequired: ['keyword'],
-    sendsCard: true,
-    card: {
-      webUrl: 'https://www.tuniu.com/',
-      openText: '去途牛看线路',
-    },
-    transport: 'card',
-    defaultOn: false,
-    longDesc:
-      '途牛开放平台 MCP（openapi.tuniu.cn/mcp——实测 /mcp 路径 404，开放平台门户在线）。当前以旅行卡片链路运行：AI 按目的地出攻略要点（演示口径如实标注）→ 自动发途牛跳转卡片 → 机主点卡片直达途牛官网。',
   },
   {
     id: 'mcd',
@@ -682,6 +625,129 @@ export const MCP_APPS: McpAppDef[] = [
     defaultOn: false,
     longDesc:
       '@playwright/mcp（微软官方开源免费，机主定调 P1 仅后台测试用）。服务端装了 playwright 包时真实执行（打开网页/读正文/截图）；未安装时如实返回不可用，绝不假装成功。',
+  },
+  {
+    id: 'weather',
+    name: '天气',
+    desc: '实时天气+3天预报+穿衣建议（Open-Meteo · 真实数据）',
+    category: 'life',
+    provider: 'Open-Meteo（免费无 Key）',
+    icon: '⛅',
+    tone: '#0095FF',
+    toolName: 'mcp_weather',
+    toolDesc:
+      '天气 MCP（真实数据）：查任意城市实时天气、未来 3 天预报、穿衣出行建议，并自动发一张天气卡片。机主说「今天天气怎么样」「明天北京冷不冷」「上海周末适合出门吗」「出差去杭州带什么衣服」时用它——气温湿度风速都是真实数据。',
+    toolParams: {
+      type: 'object',
+      properties: {
+        city: sParam('城市名，如「北京」「上海」「杭州」'),
+      },
+      required: ['city'],
+    },
+    toolRequired: ['city'],
+    sendsCard: true,
+    card: {
+      webUrl: 'https://tianqi.moji.com/',
+      openText: '看天气详情',
+    },
+    transport: 'http',
+    endpoint: 'https://api.open-meteo.com',
+    defaultOn: true,
+    longDesc:
+      'v2.8 新接入：Open-Meteo 免费无 Key（开源气象数据聚合，实测可用）。城市名→经纬度→实时天气+3天预报+穿衣建议，全链路真实数据。卡片可点「刷新」实时更新。天气数据也是早安简报的数据源之一。',
+  },
+  {
+    id: 'hotlist',
+    name: '全网热搜',
+    desc: '微博/知乎/头条热榜（实时真实数据）',
+    category: 'news',
+    provider: '60s.viki.moe（开源聚合）',
+    icon: '🔥',
+    tone: '#FF3B30',
+    toolName: 'mcp_hotlist',
+    toolDesc:
+      '全网热搜 MCP（真实数据）：看微博热搜、知乎热榜、今日头条热榜，一榜一张卡片。机主说「今天有什么热搜」「微博热搜第一是什么」「知乎大家在讨论什么」「最近有什么大事」时用它——榜单是实时抓取的真实数据。',
+    toolParams: {
+      type: 'object',
+      properties: {
+        source: sParam('weibo=微博热搜（默认） / zhihu=知乎热榜 / toutiao=今日头条 / all=三榜聚合'),
+      },
+      required: [],
+    },
+    toolRequired: [],
+    sendsCard: true,
+    card: {
+      webUrl: 'https://s.weibo.com/top/summary',
+      openText: '去看完整热榜',
+    },
+    transport: 'http',
+    endpoint: 'https://60s.viki.moe',
+    defaultOn: true,
+    longDesc:
+      'v2.8 新接入：60s.viki.moe 开源聚合接口（免费无 Key，实测可用）。微博/知乎/头条三榜实时数据，热度值真实。卡片可点「刷新」拉最新榜单。AIHOT 负责垂直的 AI 领域热点，本 MCP 负责大众全网热搜，两者互补。',
+  },
+  {
+    id: 'express',
+    name: '快递查询',
+    desc: '输单号查物流轨迹（快递100 · 真实数据）',
+    category: 'life',
+    provider: '快递100 公开查询',
+    icon: '📦',
+    tone: '#FF8C00',
+    toolName: 'mcp_express',
+    toolDesc:
+      '快递物流 MCP（真实数据）：输入快递单号查物流轨迹（到哪了/什么时候更新），支持顺丰/中通/圆通/韵达/申通/京东/EMS/德邦/极兔，公司未知时自动探测。机主说「帮我查下快递到哪了」「SF1234567890123 这个件到哪了」「我的快递怎么还不来」时用它。',
+    toolParams: {
+      type: 'object',
+      properties: {
+        number: sParam('快递单号，如「SF1562628977493」'),
+        company: sParam('快递公司（可选，如「顺丰」；不填自动探测）'),
+      },
+      required: ['number'],
+    },
+    toolRequired: ['number'],
+    sendsCard: true,
+    card: {
+      webUrl: 'https://www.kuaidi100.com/',
+      openText: '去快递100看全程',
+    },
+    transport: 'http',
+    endpoint: 'https://www.kuaidi100.com',
+    defaultOn: true,
+    longDesc:
+      'v2.8 新接入：快递100 公开查询接口（免费无 Key，实测可用）。未填公司时按顺丰/中通/圆通/韵达/申通/京东/EMS/德邦/极兔逐个探测，返回真实物流轨迹（时间+节点）。单号未揽收或查不到时如实说明。卡片可点「刷新」查最新轨迹。',
+  },
+  {
+    id: 'exchange',
+    name: '汇率换算',
+    desc: '实时汇率+金额换算（欧洲央行 · 真实数据）',
+    category: 'life',
+    provider: 'frankfurter.dev（欧洲央行数据）',
+    icon: '💱',
+    tone: '#30B0C7',
+    toolName: 'mcp_exchange',
+    toolDesc:
+      '汇率换算 MCP（真实数据）：查实时汇率、把金额在币种间换算（美元/欧元/日元/英镑/港币/韩元 等主流货币与人民币互查）。机主说「美元汇率多少」「1000 日元是多少人民币」「帮我把 500 美元换算成人民币」时用它——牌价来自欧洲央行。',
+    toolParams: {
+      type: 'object',
+      properties: {
+        from: sParam('源币种代码（默认 USD），如 USD/EUR/JPY/GBP/HKD/KRW'),
+        to: sParam('目标币种代码（默认 CNY）'),
+        amount: sParam('金额（可选，如 1000；填了直接给出换算结果）'),
+      },
+      required: [],
+    },
+    toolRequired: [],
+    sendsCard: true,
+    card: {
+      webUrl: 'https://www.boc.cn/sourcedb/whpj/',
+      openText: '看银行实时牌价',
+    },
+    transport: 'http',
+    endpoint: 'https://api.frankfurter.dev',
+    defaultOn: true,
+    longDesc:
+      'v2.8 新接入：frankfurter.dev（免费无 Key，欧洲央行牌价，实测可用）。主流币种实时汇率+金额换算，非央行牌价币种（加密货币/卢布等）如实报不支持。实际兑换以银行结算价为准（工具结果里也注明）。',
   },
 ];
 

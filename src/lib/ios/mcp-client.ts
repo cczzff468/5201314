@@ -39,8 +39,11 @@ function labText(r: { ok: boolean; text: string }): string {
   return r.ok ? `【成功】${r.text}`.slice(0, 4000) : `【失败】${r.text}`.slice(0, 4000);
 }
 
-/** 发卡片进当前会话（无会话上下文时跳过——如实在结果里说明） */
-function sendCard(app: McpAppDef, opts: { query: string; title: string; desc: string; badge?: string }): boolean {
+/** 发卡片进当前会话（无会话上下文时跳过——如实在结果里说明）；v2.8 支持交互动作 */
+function sendCard(
+  app: McpAppDef,
+  opts: { query: string; title: string; desc: string; badge?: string; refreshArgs?: Record<string, unknown>; actions?: Array<'refresh' | 'cancel'> },
+): boolean {
   const ctx = getToolSessionContext();
   if (!ctx.sessionKey) return false;
   pushMcpCardBubble(ctx.sessionKey, buildMcpCard(app, opts));
@@ -164,6 +167,7 @@ function execLuckin(args: Record<string, unknown>): { ok: boolean; text: string 
       title: `瑞幸订单 · ${drink}`,
       desc: `订单号 ${orderId} · ${code}\n${drink}${note ? `（${note}）` : ''} × 1 · ¥${price}\n待支付——点卡片去瑞幸完成下单/支付` + DEMO_NOTE,
       badge: '待支付',
+      actions: ['cancel'],
     });
     return {
       ok: true,
@@ -205,6 +209,7 @@ function execDidi(args: Record<string, unknown>): { ok: boolean; text: string } 
       title: `滴滴打车 · ${from} → ${to}`,
       desc: `预估 ¥${low}-${high}（约 ${km} 公里）\n特惠快车/快车/优享 可选\n点卡片跳滴滴 App 确认叫车（深链直达）` + DEMO_NOTE,
       badge: '待确认叫车',
+      actions: ['cancel'],
     });
     return {
       ok: true,
@@ -316,39 +321,6 @@ function execTrain12306(args: Record<string, unknown>): { ok: boolean; text: str
   };
 }
 
-function execVariflight(args: Record<string, unknown>): { ok: boolean; text: string } {
-  const app = mcpAppByToolName('mcp_variflight')!;
-  const flight = s(args.flight);
-  if (!flight) return { ok: false, text: '飞常准查询需要航班号（flight），如 CA1234' };
-  const card = sendCard(app, {
-    query: flight,
-    title: `飞常准 · ${flight.toUpperCase()} 航班动态`,
-    desc: `${flight.toUpperCase()} · 计划起飞以官方为准\n状态：计划中\n点卡片直达飞常准看实时轨迹/登机口/延误预警` + DEMO_NOTE,
-    badge: '已查询',
-  });
-  return {
-    ok: true,
-    text: `航班 ${flight.toUpperCase()} 动态${card ? '（卡片已发出，点卡片直达飞常准航班详情页）' : ''}：${DEMO_NOTE}——实时起降/登机口信息以飞常准页面为准。`,
-  };
-}
-
-function execTuniu(args: Record<string, unknown>): { ok: boolean; text: string } {
-  const app = mcpAppByToolName('mcp_tuniu')!;
-  const keyword = s(args.keyword);
-  if (!keyword) return { ok: false, text: '途牛查询需要目的地关键词（keyword）' };
-  const action = s(args.action) || 'travel';
-  const card = sendCard(app, {
-    query: keyword,
-    title: `途牛 · ${keyword} ${action === 'deal' ? '特价线路' : '旅行攻略'}`,
-    desc: `${keyword}行程要点：\n· 经典路线 + 小众玩法组合\n· 最佳出行季节与天数建议\n· 酒店档位与预算区间\n点卡片直达途牛目的地页看真实线路与报价` + DEMO_NOTE,
-    badge: '攻略已整理',
-  });
-  return {
-    ok: true,
-    text: `途牛「${keyword}」${action === 'deal' ? '特价线路' : '攻略'}${card ? '（卡片已发出）' : ''}：${DEMO_NOTE}——真实线路与报价以途牛页面为准。`,
-  };
-}
-
 function execMcd(args: Record<string, unknown>): { ok: boolean; text: string } {
   const app = mcpAppByToolName('mcp_mcd')!;
   const action = s(args.action) || 'menu';
@@ -361,6 +333,7 @@ function execMcd(args: Record<string, unknown>): { ok: boolean; text: string } {
       title: `麦当劳 · ${item}`,
       desc: `订单号 ${orderId}\n${item} × 1 · ¥${price}\n点卡片直达麦当劳 App 完成下单（官方 mcp.mcd.cn 通道）` + DEMO_NOTE,
       badge: '待下单',
+      actions: ['cancel'],
     });
     return { ok: true, text: `麦当劳点餐卡片已发出：${item} × 1，¥${price}（订单号 ${orderId}）。机主点卡片跳麦当劳 App 下单页。${DEMO_NOTE}` };
   }
@@ -430,6 +403,7 @@ function execPaotui(args: Record<string, unknown>): { ok: boolean; text: string 
     title: '美团跑腿 · 帮买',
     desc: `订单号 ${orderId}\n买：${item}\n送到：${addr}\n跑腿费 ¥${fee} 起\n点卡片直达美团跑腿下单页完成支付` + DEMO_NOTE,
     badge: '待支付',
+    actions: ['cancel'],
   });
   return {
     ok: true,
@@ -489,8 +463,6 @@ const CARD_EXECUTORS: Record<string, (args: Record<string, unknown>) => { ok: bo
   mcp_bilibili: execBilibili,
   mcp_weread: execWeread,
   mcp_train12306: execTrain12306,
-  mcp_variflight: execVariflight,
-  mcp_tuniu: execTuniu,
   mcp_mcd: execMcd,
   mcp_dida: execDida,
   mcp_paotui: execPaotui,
@@ -500,6 +472,36 @@ const CARD_EXECUTORS: Record<string, (args: Record<string, unknown>) => { ok: bo
 };
 
 /**
+ * v2.8 http 通道卡片文案（真实数据型 MCP 一律带「刷新」按钮——点卡片上刷新
+ * 按钮用原参数重跑工具，结果原地更新进本卡）。
+ */
+const HTTP_CARD_META: Record<string, { badge: string; refreshable: boolean }> = {
+  weather: { badge: '实时', refreshable: true },
+  hotlist: { badge: '实时榜单', refreshable: true },
+  express: { badge: '物流更新', refreshable: true },
+  exchange: { badge: '实时汇率', refreshable: true },
+  train12306: { badge: '实时余票', refreshable: true },
+  bilibili: { badge: '实时数据', refreshable: true },
+  aihot: { badge: '实时', refreshable: true },
+  search: { badge: '搜索完成', refreshable: false },
+  amap: { badge: '已完成', refreshable: false },
+  playwright: { badge: '已完成', refreshable: false },
+};
+
+/** http 通道取卡片标题词（各 MCP 主参数名不同） */
+function httpCardQuery(app: McpAppDef, args: Record<string, unknown>): string {
+  return (
+    s(args.city) ||
+    s(args.keyword) ||
+    s(args.number) ||
+    s(args.query) ||
+    [s(args.from), s(args.to)].filter(Boolean).join('→') ||
+    s(args.url) ||
+    ''
+  );
+}
+
+/**
  * mcp_* 工具族执行入口（execWebTool 分发）。
  * 开关关闭 → 返回失败（AI 不应注册到该工具；防御兜底）。
  */
@@ -507,22 +509,37 @@ export async function execMcpTool(toolName: string, args: Record<string, unknown
   const app = mcpAppByToolName(toolName);
   if (!app) return `【失败】未知 MCP 工具「${toolName}」`;
   if (!getMcpEnabled(app.id)) {
-    return `【失败】MCP「${app.name}」的开关已关闭（机主在 设置 › AI 感知与操控 › MCP 应用 里关掉了），这个工具现在不可用——如实告诉机主，让 TA 决定要不要去打开。`;
+    return `【失败】MCP「${app.name}」的开关已关闭（机主在 设置 › AI 感知与操控 › MCP 里关掉了），这个工具现在不可用——如实告诉机主，让 TA 决定要不要去打开。`;
   }
   // 通道分发
   if (app.transport === 'http') {
-    // search/aihot/amap/playwright → 服务端；amap/search 卡片按需补发
+    // search/aihot/amap/playwright/weather/hotlist/express/exchange/train12306/bilibili → 服务端
     const r = await execViaProxy(app.id, args);
-    if (app.sendsCard && r.ok) {
-      const query = s(args.query) || s(args.keyword) || s(args.to) || s(args.url) || '';
-      if (query && app.card.webUrl) {
-        sendCard(app, {
-          query,
-          title: `${app.name} · ${query}`,
-          desc: r.text.slice(0, 200),
-          badge: '已完成',
-        });
+    if (r.ok) {
+      const meta = HTTP_CARD_META[app.id];
+      if (app.sendsCard && meta && app.card.webUrl) {
+        const query = httpCardQuery(app, args);
+        if (query) {
+          sendCard(app, {
+            query,
+            title: `${app.name} · ${query}`,
+            desc: r.text.slice(0, 400),
+            badge: meta.badge,
+            refreshArgs: meta.refreshable ? args : undefined,
+            actions: meta.refreshable ? ['refresh'] : undefined,
+          });
+        }
       }
+      return labText(r);
+    }
+    // v2.8 代理失败：12306/B站 回退本地演示口径（如实标注，链路永远通）；
+    // 其余 http 型如实返回失败原因。
+    const fallback = CARD_EXECUTORS[toolName];
+    if (fallback) {
+      return labText({
+        ok: true,
+        text: `真实接口暂时不可用（${r.text.slice(0, 120)}），自动回退演示口径：\n${fallback(args).text}`,
+      });
     }
     return labText(r);
   }

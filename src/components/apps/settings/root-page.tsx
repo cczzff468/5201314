@@ -246,7 +246,7 @@ export function RootPage({ onOpen }: { onOpen: (page: Page) => void }) {
     match('API 配置') || match('识图模型') || match('图像生成') || match('语音 API');
   const showDisplay = match('显示与亮度') || match('壁纸') || match('通知') || match('字体');
   const showAssist = match('默认预设（内置）');
-  const showAiCtrl = match('权限给予') || match('语音助手') || match('MCP 应用');
+  const showAiCtrl = match('权限给予') || match('语音助手') || match('MCP');
   const showCloud = match('云端助手') || match('消息通道') || match('ClawBot');
   const showIconsCard = match('APP 更新') || match('添加到主屏幕');
   const showAbout = match('关于本机');
@@ -577,7 +577,7 @@ export function RootPage({ onOpen }: { onOpen: (page: Page) => void }) {
         <>
         <div className="mb-2 mt-6 px-8 text-[13px] text-zinc-500">AI 感知与操控</div>
         <div className="mx-4 divide-y divide-black/[0.05] overflow-hidden rounded-[24px] bg-white/[0.66] shadow-[0_2px_8px_rgba(24,24,27,0.03),0_14px_44px_rgba(24,24,27,0.07),inset_0_1px_0_rgba(255,255,255,0.55)] ring-1 ring-white/40 backdrop-blur-2xl">
-          {match('MCP 应用') && (
+          {match('MCP') && (
           <button
             type="button"
             data-testid="settings-mcp-entry"
@@ -586,8 +586,8 @@ export function RootPage({ onOpen }: { onOpen: (page: Page) => void }) {
           >
             <RowIcon icon={Unplug} tone={TONE_PURPLE} />
             <span className="min-w-0 flex-1">
-              <span className="block truncate text-[16px]">MCP 应用</span>
-              <span className="mt-0.5 block truncate text-[12px] text-zinc-500">高德/瑞幸/滴滴/小红书/B站…第三方服务 · 每个带开关</span>
+              <span className="block truncate text-[16px]">MCP</span>
+              <span className="mt-0.5 block truncate text-[12px] text-zinc-500">高德/瑞幸/滴滴/小红书/B站/天气/热搜/快递… · 每个带开关</span>
             </span>
             <span className="max-w-[50%] shrink-0 truncate text-[15px] text-zinc-500">
               {mcpOnCount}/{MCP_APPS.length} 已开启
