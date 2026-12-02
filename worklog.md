@@ -4443,3 +4443,22 @@ Stage Summary:
 - 三级路由「原样透传」：L1 真实 scheme 白名单直拉+2s 探测兜底 → L2 App Links/反内嵌/外卖类系统浏览器 → L3 其余进内嵌 WebView（拒嵌自动降级）；linkOverride 官方返回 URL 原样透传通道
 - 21 个 MCP 全量体检完成（探测脚本+体检表见 probe-card-links.py/probe-result.json）：删 3 自拼 scheme、换 2 失效域、4 个 App Links 实锤域、4 个反内嵌实锤域
 - 关键新文件：src/lib/ios/card-link-router.ts、src/app/api/embed-check/route.ts、scripts/probe-card-links.py、scripts/test-card-link-router.ts、scripts/e2e-card-link-v282.mjs；关键修改：mcp-registry.ts（删自拼 scheme+换域）、mcp-card.ts（linkOverride）、mcp-card-bubble.tsx（三级路由）、AIBrowserSheet.tsx（反内嵌探测+降级卡）、mcp-client.ts（sendCard linkOverride+麦当劳如实口径）、app-version.ts（2.8.2）
+
+## 2026-12-02 · v3.1/v3.2 四联修（尾巴钉顶 + 21 MCP 跳转全量体检 + 麦当劳黑屏根修 + 卡片凭证制/工具输出拦截）
+
+Task: 机主四组指令全量落地：①气泡尾巴钉顶（截图实锤："yes"气泡因下方追加翻译行，尾巴被内容顶得移位——尾巴须永远钉在气泡顶部同一像素；顺带排查红包/转账/亲属卡卡片）；②21 个 MCP 跳转链路五步法体检（盘点→四关→报告→批量修复→回归，不许只修麦当劳）；③麦当劳黑屏根修（https 不赌 App Links→主动探测+setPackage；fallback 换血；白屏终态兜底；包名映射表服务端可配）；④AI 谎报卡片（说"卡片发你了"对话里没卡）+ 工具原始输出泄漏（词条体 adj. 直出气泡）+ 气泡截断三连根修。
+
+Work Log:
+- [尾巴钉顶 v2.6.0] wx/qq/信息三端弯钩尾巴 bottom:0 贴底全部改 top:0 + scaleY(-1) 翻转挂【顶角】（尖端朝上指向头像侧，与红包/转账/亲属卡/礼物/MCP 卡 chat-card-tail top-[11px] 同一像素锚位）；尾巴侧收角底角→顶角（4px）同步打字气泡三端；chat.tsx 译文渲染在气泡【内部】（原文+分隔线+译文）——原 bottom:0 尾巴跟着内容长高走是「尾巴跟着内容走」直接病根，钉顶后零位移；信息 App sms/iOS 主题尾巴承载泡改组首（iMessage 真机同款）；行容器统一 items-start（尾巴不再伸进气泡/翻译气泡间隙）；卡片排查结论：红包/转账/亲属卡/礼物/MCP 卡全部本就 top-[11px]/top-[13px] 钉顶无此问题。E2E（e2e-tail-pinned-v260.mjs，iOS 主题+转账卡+MCP 卡+文本×4）：DOM 断言聊天尾巴 5/5 钉顶 0 底残留 + VLM 目检全部尾巴顶部尖端朝头像 + 布局零破损 + 控制台零错误
+- [21 MCP 体检 v3.1] audit-mcp-links-v31.mjs 真实 HTTP 探测（Android UA 匿名打开）全量 21 项：关1 主链接全过（B站 scheme {query} 为运行时替换非残缺）；关3 fallback 修复前 4 项不合格——麦当劳 index/Food/food HTTP 200 空壳 0 字节（App 专用路由页=用户黑屏实锤复现）、滴滴 common.diditaxi.com.cn 空壳 0 字节、小红书 search_result 匿名「你访问的页面不见了」+XFO=DENY、微信读书 web/search/global 匿名空壳无 title；批量换血：麦当劳→官网首页（实测 15KB）、滴滴→didiglobal.com（4.6KB）、小红书→发现页 explore（12KB）、微信读书→书城首页（504KB 匿名可浏览）；关4 兜底闭环：拉起失败→Toast+【打开网页版】/【重试】sonner 操作按钮+非法链接前置拦截。体检报告 download/mcp-card-audit.md（机主指定逐行格式）；唯一遗留：微博热搜 Sina Visitor System 访客墙（本探测出口境外 IP 全微博系被拦，真机国内浏览器经访客自动通行——如实标注待真机复测不作静默放行）
+- [麦当劳根修 v3.1] 原生 openUrl 三层链路重写：①pkgs 包名映射（getPackageInfo 判已装+queryIntentActivities(probe) 判能处理）→ ACTION_VIEW+setPackage 强制拉起（装了就进 App 不赌 App Links assetlinks 服务器侧不可控）；无映射→queryIntentActivities 找唯一非浏览器 handler（覆盖机主中危「装A链B」场景；多 handler 交系统选择菜单；isBrowserPackage 浏览器包判定防塞）；②探测不到→系统自决；③ActivityNotFound→自动降级 fallback；④全失败→如实回执 via:app/browser/fallback；包名 13 项全量补齐（机主提供 6+商店/官方文档核实 7：高德 com.autonavi.minimap、百度地图 com.baidu.BaiduMap、腾讯地图 com.tencent.map、小红书 com.xingin.xhs、12306 com.MobileTicket、滴答双包名 cn.ticktick.task|com.ticktick.task、百度网盘 com.baidu.netdisk）；服务端可配：AppConfig 'mcpCardPkgs' + /api/mcp-proxy getCardPkgs/saveCardPkgs（60s 缓存改包名无需发版）；APK 重打包成功（Cove.apk 7.9M）；E2E（e2e-card-pkg-v31.mjs）：包名映射 API 环（写→读→页面合并→清空回退内置）/坏链拦截 Toast/换血链接路由/pkg 透传日志/https 卡浏览器兜底开官网首页/零错误全过
+- [凭证制+拦截 v3.2] mcp-card 新增本轮渲染回执登记（pushMcpCardBubble kv 写入+广播成功=「已发送」唯一合法依据）；runPhoneToolRound 开局清零回执+收尾核验：CARD_CLAIM_RE 命中「卡片已发/发你了」但 cardReceiptsOf 零回执→凭证核验轮（forceNext tool_choice:required）逼真发卡或如实认错，禁找借口（网络/折叠），最多 1 次防循环；新增 raw-tool-output.ts 拦截器（计分制：词条词性标记/三元组箭头—[关系]→/纯 JSON 块/行首【成功】【失败】日志/结构化列表，正常聊天零误伤）；runPhoneToolRound 四个收尾路径全挂重写闸（rewriteRawOutputOnce：注入重写指令再取一次→仍不收敛 sanitizeRawToolNoise 兜底清洗剥机器格式）；提示词双铁律（MCP 块卡片凭证制+工具输出禁止直出；TOOL_RESULT_HONESTY_RULES 第 5 条口语转述）
+- [截断排查] reply-count 切分器专项回归 35 项（test-chat-guards-v32.mjs）：多句/多行/&&&/流式逐字符喂入/省略号/30 句长回复/碎句合并——全部拼回原文零字符丢失、无半句撕字路径；「加杯热的」类 ≤4 字碎句走 v55「话少不拆」合并（无损非截断）——切分器本身无截断机制（只按句末标点/换行/标记边界切），用户病例更可能是模型自己把半句写成了独立行
+- 验证：tsc 全绿 0 错（基线持平）；eslint 改动文件 0 新增；四 commit：fix(ui) 尾巴钉顶 / fix(card) 麦当劳根修+包名映射 / test(card) 全量体检+批量修复 / fix(chat) 凭证制+转述拦截+截断回归
+
+Stage Summary:
+- 尾巴钉顶：三端全部气泡/打字/卡片尾巴统一 top 锚位（翻译行/引用块/气泡高度变化零位移）+卡片排查结论（本就钉顶）
+- MCP 跳转：21 项全量体检（4 坏 fallback 换血+13 包名核实+服务端可配映射表）+原生主动探测 setPackage 三层链路+关4 兜底闭环（Toast+操作按钮）
+- 聊天可信链路：卡片发送凭证制（回执才算数）+工具原始输出拦截重写闸+谎报核验轮+切分零截断回归 35 项
+- 关键文件：wx-app/qq-app/chat 三 chat-page（尾巴钉顶）、mcp-registry（pkg/pkgs+fallback 换血）、card-link-router v3.1（pkg 透传+失败闭环）、NativePerceptionPlugin openUrl v3.1（resolveTargetPackage 主动探测）、mcp-card（回执+包名覆盖）、mcp-proxy（getCardPkgs）、phone-tools v3.2（凭证核验轮+重写闸+提示词铁律）、raw-tool-output.ts（新增）、e2e-tail-pinned-v260/e2e-card-pkg-v31/test-chat-guards-v32/audit-mcp-links-v31（新增四脚本）
+- 真机验收清单（装机后）：已装麦当劳→setPackage 直进 App（via=app 日志）；未装→浏览器开官网有内容；异常→Toast+网页版按钮；美团/滴滴/B站/瑞幸/微信读书/滴答同口径；微博热搜国内网络访客墙复测
