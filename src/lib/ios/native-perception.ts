@@ -286,9 +286,10 @@ type CapPlugin = {
   a11yInput(options: { text: string }): Promise<NativeActionResult>;
   getScreenSize(): Promise<{ ok?: boolean; width?: number; height?: number; reason?: string }>;
   getForegroundApp(): Promise<ForegroundAppResult>;
-  /** v2.0.0 拉起组（v3.0：openApp 包名拉起已删除，新增 openUrl Intent 直唤外部链接） */
+  /** v2.0.0 拉起组（v3.0：openApp 包名拉起已删除，新增 openUrl Intent 直唤外部链接）
+   *  v3.1：openUrl 新增 pkgs 包名映射（https 主动探测 + setPackage 强制拉起已装 App） */
   bringToFront(): Promise<NativeActionResult>;
-  openUrl(options: { url: string; fallback?: string }): Promise<NativeActionResult>;
+  openUrl(options: { url: string; fallback?: string; pkgs?: string[] }): Promise<NativeActionResult>;
   listInstalledApps(options?: { limit?: number }): Promise<{ ok?: boolean; apps?: { pkg: string; name: string }[] }>;
   /** v2.0.0 锁定组（LockOverlayService：UsageStats 轮询 + 全屏遮罩） */
   lockApp(options: { pkg?: string; unlockAt?: number; charName?: string; message?: string }): Promise<{ ok?: boolean; reason?: string }>;
@@ -1706,13 +1707,15 @@ export async function nativeBringToFront(): Promise<NativeActionResult | null> {
 }
 
 /**
- * v3.0 原生 Intent 直唤外部链接/深链（机主令「全权交给 MCP 卡片跳转」）：
- * ACTION_VIEW 交给系统（浏览器/App 选择菜单）；无 handler（未安装）→ 原生端自动降级
- * fallback 网页。桥不在/旧 APK 无 openUrl → 返回 null 交 Web 兜底。 */
-export async function nativeOpenUrl(url: string, fallback?: string): Promise<NativeActionResult | null> {
+ * v3.0 原生 Intent 直唤外部链接/深链（机主令「全权交给 MCP 卡片跳转」）。
+ * v3.1（机主令「https 主动探测 + setPackage」）：pkgs = 包名映射（服务端可配，主/备），
+ * 原生层 queryIntentActivities 探测已装 App → ACTION_VIEW + setPackage 强制拉起
+ * （不赌 App Links 自动验证）；未装/无 handler → 系统浏览器开 fallback 网页。
+ * 桥不在/旧 APK 无 openUrl → 返回 null 交 Web 兜底。 */
+export async function nativeOpenUrl(url: string, fallback?: string, pkgs?: string[]): Promise<NativeActionResult | null> {
   if (!isNativePerception()) return null;
   try {
-    return await nativeCall<NativeActionResult>('openUrl', { url, fallback: fallback ?? '' }, 5000);
+    return await nativeCall<NativeActionResult>('openUrl', { url, fallback: fallback ?? '', pkgs: pkgs && pkgs.length > 0 ? pkgs : undefined }, 6000);
   } catch {
     return null;
   }

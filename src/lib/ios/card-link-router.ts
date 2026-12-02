@@ -76,6 +76,10 @@ export interface CardLinkInput {
   appLink?: string;
   /** 跳转 URL：MCP 官方返回（linkOverride）优先，其次注册表 webUrl —— 原样透传 */
   webUrl?: string;
+  /** v3.1 目标 App 主包名（https 主动探测已装 → setPackage 强制拉起；服务端可配覆盖后合入） */
+  pkg?: string;
+  /** v3.1 备选包名（同应用双包名，探测逐个尝试） */
+  pkgAlt?: string;
 }
 
 /** v3.0 路由结果：一切交原生 Intent；Web 兜底只剩 scheme 探测 / 系统浏览器两态 */
@@ -163,11 +167,13 @@ export function openInSystemBrowser(url: string): void {
   }
 }
 
-/** 原生 openUrl 结果（Java NativePerceptionPlugin.openUrl 回执；fellBack 为 v3.0 新增字段） */
+/** 原生 openUrl 结果（Java NativePerceptionPlugin.openUrl 回执；fellBack/via 为 v3.1 字段） */
 interface NativeOpenUrlResult {
   ok?: boolean;
   /** 主链接拉起失败后已自动降级打开 fallback（未装 App 场景） */
   fellBack?: boolean;
+  /** v3.1 实际走通的通道：app=setPackage 强制拉起已装 App / browser=系统浏览器 / fallback=降级网页版 */
+  via?: 'app' | 'browser' | 'fallback';
   reason?: string;
 }
 
@@ -216,18 +222,19 @@ function execSchemeRoute(scheme: string, fallback: string): void {
 
 /**
  * 执行卡片跳转（MCP 卡片点击入口·唯一收口）。
- * v3.0：①非法链接拦截提示「卡片链接已失效」→ ②原生 Intent 直唤（系统弹浏览器/App
- * 选择菜单；未装 App 自动降级网页版）→ ③原生不可用才走 Web 兜底（scheme 探测 /
- * 系统浏览器）。绝不进 App 内 iframe/WebView。
- * 常驻跳转日志（机主令「打印卡片按钮最终执行的完整URL/scheme」）：黑屏排查时看
- * [card-link] 即知最终执行的是哪级路由、哪个 URL/scheme。
+ * v3.1：①非法链接拦截提示「卡片链接已失效」→ ②原生 Intent（机主令「https 主动探测 +
+ * setPackage」：原生层 queryIntentActivities 探测已装 App（包名映射表服务端可配）→
+ * ACTION_VIEW + setPackage 强制拉起，不赌 App Links 自动验证；未装 → 系统浏览器开
+ * fallback）→ ③拉起失败/降级后 Toast +【重试】【打开网页版】按钮（关4兜底闭环，无静默
+ * 黑屏）→ ④原生桥不在场才走 Web 兜底（scheme 探测 / 系统浏览器）。
+ * 常驻跳转日志（黑屏排查看 [card-link]）：最终执行哪级路由、哪个 URL/scheme、哪个包名。
  */
 export function openCardLink(input: CardLinkInput): void {
   const route = routeCardLink(input);
   console.log(
     `[card-link] ${route.kind}${input.mcpId ? `(${input.mcpId})` : ''} → ` +
       (route.kind === 'native' || route.kind === 'web-scheme'
-        ? `${'url' in route ? route.url : route.scheme}${route.fallback ? `（兜底 → ${route.fallback}）` : ''}`
+        ? `${'url' in route ? route.url : route.scheme}${route.fallback ? `（兜底 → ${route.fallback}）` : ''}${input.pkg ? `（pkg → ${input.pkg}${input.pkgAlt ? ` | ${input.pkgAlt}` : ''}）` : ''}`
         : route.kind === 'web-browser'
           ? route.url
           : `「${route.raw}」非法已拦截`),
@@ -239,10 +246,12 @@ export function openCardLink(input: CardLinkInput): void {
     return;
   }
 
-  // ② 原生 Intent 直唤（唯一主通道）
+  // ② 原生 Intent（唯一主通道）：v3.1 包名映射透传给原生层做主动探测 + setPackage
   if (route.kind === 'native') {
     void (async () => {
-      const r = (await nativeOpenUrl(route.url, route.fallback)) as NativeOpenUrlResult | null;
+      const r = (await nativeOpenUrl(route.url, route.fallback, [input.pkg, input.pkgAlt].filter(Boolean))) as
+        | NativeOpenUrlResult
+        | null;
       if (r === null) {
         // 原生桥不在/旧 APK：Web 兜底（scheme 探测直拉 / 系统浏览器）
         const web = routeWebFallback(input);
@@ -256,21 +265,49 @@ export function openCardLink(input: CardLinkInput): void {
         return;
       }
       if (r.ok) {
-        if (r.fellBack) toast('未安装对应应用，已为您打开网页版', { duration: 2600 });
-        return; // 系统已弹「浏览器 / App」选择菜单或直接拉起
+        // v3.1 通道如实播报：已装 App 直进 App（不再落浏览器）；未装自动开网页版
+        if (r.via === 'app') toast('已拉起对应 App', { duration: 1600 });
+        else if (r.fellBack) toast('未安装对应应用，已为您打开网页版', { duration: 2600 });
+        return;
       }
-      // 原生如实报失败：深链无 handler 且无兜底等场景
-      toast(r.reason === 'no-handler' ? '未安装对应应用，且卡片未提供网页版' : '未能打开对应应用，请稍后再试', { duration: 2600 });
+      // ③ 原生如实报失败（深链无 handler 且无兜底等）：Toast + 一键重试/换链路（关4兜底闭环）
+      cardLinkFailedToast(input, r.reason === 'no-handler' ? '未安装对应应用，且卡片未提供网页版' : '未能打开对应应用，请稍后再试');
     })();
     return;
   }
 
-  // ③ 纯 Web 环境兜底（routeCardLink 正常不产这两态，防御性保留）
+  // ④ 纯 Web 环境兜底（routeCardLink 正常不产这两态，防御性保留）
   if (route.kind === 'web-scheme') {
     execSchemeRoute(route.scheme, route.fallback);
     return;
   }
   openInSystemBrowser(route.url);
+}
+
+/**
+ * v3.1 关4兜底闭环（机主令「拉起失败和白屏时，要有 Toast 提示 + 一键重试/换链路按钮，
+ * 无静默黑屏」）：拉起失败 → Toast 附【重试】（原链路重跳）与【打开网页版】
+ * （换链路开 fallback）两枚操作按钮；无 fallback 时只给重试。
+ */
+function cardLinkFailedToast(input: CardLinkInput, message: string): void {
+  const route = routeCardLink(input);
+  const fallback = route.kind === 'native' || route.kind === 'web-scheme' ? route.fallback : '';
+  const retry = (): void => {
+    toast('正在重试…', { duration: 1200 });
+    openCardLink(input);
+  };
+  toast(message, {
+    duration: 4200,
+    action: fallback
+      ? {
+          label: '打开网页版',
+          onClick: (): void => {
+            toast('正在打开网页版…', { duration: 1200 });
+            openInSystemBrowser(fallback);
+          },
+        }
+      : { label: '重试', onClick: retry },
+  });
 }
 
 /**
@@ -282,8 +319,12 @@ export function openCardLink(input: CardLinkInput): void {
  *   禁止改拼 scheme）。
  * 新卡片组件一律用它，不要自己 window.open / location.href。
  */
-export function openExternalCard(url: string, fallback?: string): void {
+export function openExternalCard(url: string, fallback?: string, pkgs?: string[]): void {
   const u = (url || '').trim();
   const isDeepLink = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(u) && !/^https?:\/\//i.test(u);
-  openCardLink(isDeepLink && fallback ? { appLink: u, webUrl: fallback } : { webUrl: u });
+  openCardLink(
+    isDeepLink && fallback
+      ? { appLink: u, webUrl: fallback, pkg: pkgs?.[0], pkgAlt: pkgs?.[1] }
+      : { webUrl: u, pkg: pkgs?.[0], pkgAlt: pkgs?.[1] },
+  );
 }

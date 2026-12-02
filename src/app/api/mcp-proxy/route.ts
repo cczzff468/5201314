@@ -178,6 +178,39 @@ async function saveRoutingMode(degrade: 'auto' | 'on' | 'off'): Promise<void> {
   });
 }
 
+// ---------------- v3.1 卡片包名映射表（机主令「包名映射表服务端可配」） ----------------
+
+/** AppConfig 行：mcpCardPkgs = { <mcpId>: "pkg" | "pkg|pkgAlt", ... }
+ *  覆盖注册表内置包名（mcp-registry card.pkg/pkgAlt）；键缺失 = 回退内置值。
+ *  客户端点卡片时 getCardPkgs 拉取合并（60s 缓存）——改包名无需发版/重装 APK。 */
+const MCP_CARD_PKGS_ROW = 'mcpCardPkgs';
+
+async function readCardPkgOverrides(): Promise<Record<string, string>> {
+  try {
+    const row = await db.appConfig.findUnique({ where: { key: MCP_CARD_PKGS_ROW } });
+    if (row?.value) {
+      const parsed = JSON.parse(row.value) as Record<string, unknown>;
+      const out: Record<string, string> = {};
+      for (const [k, v] of Object.entries(parsed || {})) {
+        const val = s(v);
+        if (val && /^[a-zA-Z][a-zA-Z0-9_.]*(\|[a-zA-Z][a-zA-Z0-9_.]*)?$/.test(val)) out[k] = val;
+      }
+      return out;
+    }
+  } catch {
+    /* DB 异常：回退内置包名 */
+  }
+  return {};
+}
+
+async function saveCardPkgOverrides(map: Record<string, string>): Promise<void> {
+  await db.appConfig.upsert({
+    where: { key: MCP_CARD_PKGS_ROW },
+    update: { value: JSON.stringify(map) },
+    create: { key: MCP_CARD_PKGS_ROW, value: JSON.stringify(map) },
+  });
+}
+
 /**
  * Key 掩码（v2.8 机主口径：前 6 后 4；短 Key 全打码）——绝不回明文。
  * luckin_expires 是日期不是密钥，原样回（UI 显示有效期）。
@@ -1035,6 +1068,30 @@ export async function POST(req: NextRequest): Promise<Response> {
   // （客户端每轮构建请求前查询，60s 缓存）；saveRouting 需管理员（防普通用户关全局路由）。
   if (action === 'getRouting') {
     return json({ ok: true, routing: { degrade: await readRoutingMode() } });
+  }
+  // v3.1 包名映射表（机主令「包名映射表服务端可配」）：getCardPkgs 谁都可读（客户端点卡片时
+  // 查询合并，60s 缓存）；saveCardPkgs 需管理员。值 = "包名" 或 "主|备"（同应用双包名）。
+  if (action === 'getCardPkgs') {
+    return json({ ok: true, pkgs: await readCardPkgOverrides() });
+  }
+  if (action === 'saveCardPkgs') {
+    const user = await getSessionUser(req);
+    if (!user || (user.role !== 'admin' && user.role !== 'super_admin')) {
+      return json({ ok: false, error: '需要管理员登录才能配置卡片包名映射' }, 403);
+    }
+    const pkgsIn = isPlainObject(b.pkgs) ? b.pkgs : {};
+    const clean: Record<string, string> = {};
+    for (const [mcp, v] of Object.entries(pkgsIn)) {
+      const raw = s(v);
+      if (!raw || !/^[a-zA-Z][a-zA-Z0-9_.]*(\|[a-zA-Z][a-zA-Z0-9_.]*)?$/.test(raw)) continue;
+      clean[mcp] = raw;
+    }
+    try {
+      await saveCardPkgOverrides(clean);
+      return json({ ok: true, text: `包名映射已保存（${Object.keys(clean).length} 项，客户端点卡片时 60s 内生效；清空某项即回退注册表内置包名）` });
+    } catch (e) {
+      return json({ ok: false, error: `保存失败：${e instanceof Error ? e.message : String(e)}` }, 500);
+    }
   }
   if (action === 'saveRouting') {
     const user = await getSessionUser(req);

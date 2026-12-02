@@ -28,7 +28,7 @@
 import { useState } from 'react';
 import { ArrowUpRight, ChevronDown, ChevronUp, RefreshCw, XCircle } from 'lucide-react';
 import { openCardLink } from '@/lib/ios/card-link-router';
-import { updateMcpCardBubble, type McpAppCardData } from '@/lib/ios/mcp-card';
+import { updateMcpCardBubble, cardPkgsOf, refreshCardPkgOverrides, type McpAppCardData } from '@/lib/ios/mcp-card';
 import { execMcpTool } from '@/lib/ios/mcp-client';
 
 export function McpAppCardBubble({
@@ -50,14 +50,18 @@ export function McpAppCardBubble({
   const canCancel = !!(data.actions?.includes('cancel') && !data.cancelled && sessionKey && msgId);
 
   const open = (): void => {
-    // v2.8.2 三级路由「原样透传」：已取消订单不跳转；链接原样交给 card-link-router
-    // （L1 真实 scheme 直拉+2s 探测 → L2 App Links/反内嵌/外卖类系统浏览器 →
-    //  L3 AI 内嵌浏览器+拒嵌自动降级），禁止自拼 scheme、禁止反内嵌域进 WebView。
+    // v3.1（机主令「https 主动探测 + setPackage 拉起已装 App」）：已取消订单不跳转；
+    // 点击时应用服务端可配包名覆盖（60s 缓存，后台异步刷新下次生效）后交给
+    // card-link-router 唯一收口——原生层主动探测已装 App 强制拉起，未装自动开网页版。
     if (data.cancelled) return;
+    const pkgs = cardPkgsOf(data.mcpId, data.pkg, data.pkgAlt);
+    void refreshCardPkgOverrides();
     openCardLink({
       mcpId: data.mcpId,
       appLink: data.appLink,
       webUrl: data.linkOverride || data.webUrl,
+      pkg: pkgs[0],
+      pkgAlt: pkgs[1],
     });
   };
 

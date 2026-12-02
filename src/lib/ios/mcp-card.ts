@@ -51,10 +51,14 @@ export interface McpAppCardData {
   desc: string;
   /** 状态徽标（如「待支付」「已下单」「搜索完成」） */
   badge?: string;
-  /** APP 深链（真实注册 scheme 白名单内才直拉；三级路由 L1+2s 探测） */
+  /** APP 深链（真实注册 scheme 白名单内才直拉；原生 ACTION_VIEW 原样抛给系统） */
   appLink?: string;
-  /** 网页版链接（反内嵌/外卖类域名走系统浏览器；其余进 AI 内嵌浏览器） */
+  /** 网页版链接（未装 App/拉起失败时系统浏览器打开；v3.1 实测必须有真实内容） */
   webUrl?: string;
+  /** v3.1 包名映射（服务端可配覆盖后合入）：https 主动探测已装 → setPackage 强制拉起 */
+  pkg?: string;
+  /** v3.1 备选包名（同应用双包名，逐个尝试） */
+  pkgAlt?: string;
   /** v2.8.2 官方 MCP 返回的跳转 URL（原样透传，优先级高于 webUrl；禁止改拼） */
   linkOverride?: string;
   /** 按钮文案（默认「打开 App」） */
@@ -104,6 +108,8 @@ export function pushMcpCardBubble(sessionKey: string, card: McpAppCardData): str
       badge: card.badge || '',
       appLink: card.appLink || '',
       webUrl: card.webUrl || '',
+      pkg: card.pkg || '',
+      pkgAlt: card.pkgAlt || '',
       linkOverride: card.linkOverride || '',
       openText: card.openText || '',
       refresh: card.refresh,
@@ -172,6 +178,50 @@ export function mcpCardUrl(template: string, query: string): string {
   return template.replace('{query}', encodeURIComponent(query || ''));
 }
 
+// ---------------- v3.1 包名映射表（服务端可配·机主令） ----------------
+
+/** 服务端包名覆盖（AppConfig 'mcpCardPkgs'，/api/mcp-proxy action=getCardPkgs 下发）：
+ *  键 = MCP id，值 = 包名（主）或「主|备」（同应用双包名）；60s 缓存，接口失败静默回退
+ *  注册表内置包名（零成本兼容离线/旧 APK）。改包名无需发版。 */
+let cardPkgOverrides: { at: number; map: Record<string, string> } | null = null;
+
+/** 拉取服务端包名覆盖（60s 缓存；失败/超时静默用内置值，绝不阻塞卡片点击） */
+export async function refreshCardPkgOverrides(): Promise<void> {
+  if (cardPkgOverrides && Date.now() - cardPkgOverrides.at < 60_000) return;
+  try {
+    const res = await fetch('/api/mcp-proxy', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'getCardPkgs' }),
+      signal: AbortSignal.timeout(3000),
+    });
+    const data = (await res.json()) as { ok?: boolean; pkgs?: Record<string, string> } | null;
+    if (data?.ok && data.pkgs && typeof data.pkgs === 'object') {
+      cardPkgOverrides = { at: Date.now(), map: data.pkgs };
+    }
+  } catch {
+    /* 静默：用注册表内置包名 */
+  }
+}
+
+/** 强刷缓存（设置页改完包名立即生效用） */
+export function invalidateCardPkgOverrides(): void {
+  cardPkgOverrides = null;
+}
+
+/** 取某 MCP 的包名清单（服务端覆盖 > 注册表内置）：返回 [主包名, 备选包名]（去空去重） */
+export function cardPkgsOf(mcpId: string, builtinPkg?: string, builtinAlt?: string): string[] {
+  const raw = cardPkgOverrides?.map[mcpId] ?? '';
+  const parts = raw.split('|').map((x) => x.trim()).filter(Boolean);
+  if (parts.length > 0) return parts;
+  return [builtinPkg || '', builtinAlt || ''].filter(Boolean);
+}
+
+/** 当前包名覆盖快照（诊断/设置页展示用） */
+export function currentCardPkgOverrides(): Record<string, string> {
+  return cardPkgOverrides ? { ...cardPkgOverrides.map } : {};
+}
+
 /** buildMcpCard 的交互配置 */
 export interface McpCardOpts {
   query: string;
@@ -201,6 +251,9 @@ export function buildMcpCard(app: McpAppDef, opts: McpCardOpts): McpAppCardData 
     badge: opts.badge,
     appLink: app.card.appLink ? mcpCardUrl(app.card.appLink, opts.query) : '',
     webUrl: app.card.webUrl ? mcpCardUrl(app.card.webUrl, opts.query) : '',
+    // v3.1 包名映射：服务端可配覆盖优先，内置包名兑底（cardPkgsOf 双包名去重）
+    pkg: cardPkgsOf(app.id, app.card.pkg, app.card.pkgAlt)[0] || '',
+    pkgAlt: cardPkgsOf(app.id, app.card.pkg, app.card.pkgAlt)[1] || '',
     linkOverride: opts.linkOverride || '',
     openText: app.card.openText,
     refresh: opts.actions?.includes('refresh') && opts.refreshArgs ? { mcpId: app.id, args: opts.refreshArgs } : undefined,

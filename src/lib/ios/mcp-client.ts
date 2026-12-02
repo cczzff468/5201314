@@ -23,7 +23,7 @@
 
 import { mcpAppByToolName, type McpAppDef } from './mcp-registry';
 import { getMcpEnabled } from './mcp-state';
-import { buildMcpCard, pushMcpCardBubble } from './mcp-card';
+import { buildMcpCard, pushMcpCardBubble, refreshCardPkgOverrides } from './mcp-card';
 import { kvGet, kvSet } from './idb-kv';
 import { getToolSessionContext } from './web-tools';
 
@@ -56,6 +56,8 @@ function sendCard(
 ): boolean {
   const ctx = getToolSessionContext();
   if (!ctx.sessionKey) return false;
+  // v3.1 包名映射：发卡前异步刷新服务端覆盖（60s 缓存；首张卡用内置包名，刷新后即生效）
+  void refreshCardPkgOverrides();
   pushMcpCardBubble(ctx.sessionKey, buildMcpCard(app, opts));
   return true;
 }

@@ -997,21 +997,33 @@ public class NativePerceptionPlugin extends Plugin {
         }
     }
 
-    /** 【v3.0·机主令「全权交给 MCP 卡片跳转」】原生 Intent 直唤外部链接/深链（替代已删除的
-     *  openApp 包名拉起）：
-     *  - ACTION_VIEW + FLAG_ACTIVITY_NEW_TASK 把 URL 原样抛给系统：https 链接系统自动弹
-     *    「用浏览器打开 / 用对应 App 打开」选择菜单（App Links 声明域直达已装 App）；
-     *    深链 scheme（imeituan:// 等）装了 App 直接拉起；
-     *  - ActivityNotFoundException（未安装 App / 无 handler / scheme 无人接）→ 自动降级
-     *    ACTION_VIEW 打开 fallback 网页版（PackageManager 等价判定：没人能接就是没装）；
-     *  - 主备都失败 → 如实回 {ok:false, reason}，Web 侧提示，绝不假装成功。
+    /** 【v3.1·机主令「https 主动探测 + setPackage 拉起已装 App」】原生 Intent 直唤外部链接/深链：
+     *  三层链路（不赌 App Links 自动验证——assetlinks 服务器侧不可控）：
+     *  ① 主动探测：pkgs 包名映射（Web 侧下发，服务端可配，主/备逐个尝试）已装且声明能
+     *     处理该链接 → ACTION_VIEW + setPackage(pkg) 强制拉起对应 App（装了就进 App）；
+     *     无映射时 queryIntentActivities 找【唯一非浏览器】handler（覆盖「装了A但链接是
+     *     B 的 scheme」场景：谁声明能处理就拉谁；多个 handler 则不指定，交系统选择菜单）；
+     *  ② 探测不到 → ACTION_VIEW 原样抛给系统（浏览器 / App 选择菜单自决）；
+     *  ③ ActivityNotFoundException（无任何 handler/未装）→ 自动降级开 fallback 网页版；
+     *  主备都失败 → 如实回 {ok:false, reason}（Web 侧 Toast+重试按钮闭环，无静默黑屏）。
+     *  回执新增 via：app=强制拉起 / browser=系统自决 / fallback=降级网页版。
      *  绝不在本 App 内用 WebView/iframe 渲染卡片链接（反内嵌站点必黑屏——机主令）。 */
     @PluginMethod
     public void openUrl(PluginCall call) {
         final String urlRaw = call.getString("url", "");
         final String fbRaw = call.getString("fallback", "");
+        final JSArray pkgsRaw = call.getArray("pkgs", null);
         final String url = urlRaw == null ? "" : urlRaw.trim();
         final String fallback = fbRaw == null ? "" : fbRaw.trim();
+        final java.util.List<String> pkgs = new java.util.ArrayList<>();
+        if (pkgsRaw != null) {
+            for (int i = 0; i < pkgsRaw.length(); i++) {
+                try {
+                    String p = pkgsRaw.getString(i);
+                    if (p != null && !p.trim().isEmpty() && !pkgs.contains(p.trim())) pkgs.add(p.trim());
+                } catch (Exception ignore) { /* 跳过非法项 */ }
+            }
+        }
         if (url.isEmpty()) {
             JSObject ret = new JSObject();
             ret.put("ok", false);
@@ -1030,14 +1042,34 @@ public class NativePerceptionPlugin extends Plugin {
         }
         final Runnable doStart = () -> {
             try {
-                Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
-                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                getContext().startActivity(intent);
+                Intent base = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+                base.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                // ① v3.1 主动探测：已装 App 强制拉起（装了就进 App，不再落浏览器看白屏）
+                final String targetPkg = resolveTargetPackage(base, pkgs);
+                if (targetPkg != null) {
+                    try {
+                        Intent appIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+                        appIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        appIntent.setPackage(targetPkg);
+                        getContext().startActivity(appIntent);
+                        JSObject ret = new JSObject();
+                        ret.put("ok", true);
+                        ret.put("via", "app");
+                        ret.put("launchedPkg", targetPkg);
+                        call.resolve(ret);
+                        return;
+                    } catch (Exception e2) {
+                        // setPackage 指定目标拉起失败（个别 App 拒外链）：落到 ② 系统自决
+                    }
+                }
+                // ② 探测不到（未装/无 handler/多个 handler 交系统选择）：原样抛给系统
+                getContext().startActivity(base);
                 JSObject ret = new JSObject();
                 ret.put("ok", true);
+                ret.put("via", "browser");
                 call.resolve(ret);
             } catch (Exception e) {
-                // 主链接没人接（ActivityNotFoundException / 非法 URI）：降级 fallback 网页版
+                // ③ 主链接没人接（ActivityNotFoundException / 非法 URI）：降级 fallback 网页版
                 if (!fallback.isEmpty() && fallback.startsWith("http")) {
                     try {
                         Intent browserIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(fallback));
@@ -1046,6 +1078,7 @@ public class NativePerceptionPlugin extends Plugin {
                         JSObject ret = new JSObject();
                         ret.put("ok", true);
                         ret.put("fellBack", true);
+                        ret.put("via", "fallback");
                         call.resolve(ret);
                         return;
                     } catch (Exception e2) {
@@ -1076,6 +1109,68 @@ public class NativePerceptionPlugin extends Plugin {
             return;
         }
         doStart.run();
+    }
+
+    /**
+     * v3.1 主动探测（机主令「queryIntentActivities 查询谁声明了能处理 + setPackage 强制指定」）：
+     * ① pkgs 包名映射（服务端可配）：逐个 getPackageInfo 判已装 + queryIntentActivities(probe)
+     *    判能处理 → 命中即返回（主包名优先、备选包名兜底，覆盖国内/国际双包名）；
+     * ② 无映射/映射未装：queryIntentActivities(base) 收集【非浏览器】handler——
+     *    恰好一个 → 该包（覆盖「装了A但链接是B的scheme」：谁声明能处理就拉谁）；
+     *    多个 → null（不指定，系统弹选择菜单）；零个 → null（系统浏览器兜底）。
+     * QUERY_ALL_PACKAGES 已授予，任意包可查询。
+     */
+    private String resolveTargetPackage(Intent base, java.util.List<String> pkgs) {
+        try {
+            final PackageManager pm = getContext().getPackageManager();
+            final String self = getContext().getPackageName();
+            // ① 包名映射（主 → 备逐个尝试）
+            if (pkgs != null && !pkgs.isEmpty()) {
+                for (String pkg : pkgs) {
+                    if (pkg == null || pkg.isEmpty() || pkg.equals(self)) continue;
+                    try {
+                        pm.getPackageInfo(pkg, 0); // 未装 → NameNotFoundException 跳过
+                    } catch (Exception notInstalled) {
+                        continue;
+                    }
+                    Intent probe = new Intent(base);
+                    probe.setPackage(pkg);
+                    java.util.List<android.content.pm.ResolveInfo> canHandle = pm.queryIntentActivities(probe, 0);
+                    if (canHandle != null && !canHandle.isEmpty()) return pkg;
+                }
+            }
+            // ② 无映射可用：找唯一非浏览器 handler
+            java.util.List<android.content.pm.ResolveInfo> handlers = pm.queryIntentActivities(base, 0);
+            if (handlers == null || handlers.isEmpty()) return null;
+            String firstApp = null;
+            int appCount = 0;
+            for (android.content.pm.ResolveInfo ri : handlers) {
+                String p = ri.activityInfo != null ? ri.activityInfo.packageName : null;
+                if (p == null || p.equals(self) || isBrowserPackage(p)) continue;
+                appCount++;
+                if (firstApp == null) firstApp = p;
+            }
+            return appCount == 1 ? firstApp : null; // 多个非浏览器 handler：交系统选择菜单
+        } catch (Throwable t) {
+            return null; // 探测异常：如实走系统自决
+        }
+    }
+
+    /** 浏览器包判定（防止把 https 链接 setPackage 强塞给浏览器——那等于换皮落浏览器）：
+     *  覆盖 Chrome/三星/华为/小米/vivo/OPPO/荣耀/火狐/Edge/夸克/UC/QQ/百度/Opera 等主流包名。 */
+    private boolean isBrowserPackage(String pkg) {
+        if (pkg == null) return false;
+        final String p = pkg.toLowerCase();
+        return p.equals("com.android.browser") || p.equals("com.android.chrome")
+            || p.equals("com.chrome.beta") || p.equals("com.chrome.dev") || p.startsWith("com.google.android.apps.chrome")
+            || p.startsWith("org.mozilla.") || p.equals("com.microsoft.emmx") || p.equals("com.opera.browser")
+            || p.startsWith("com.sec.android.app.sbrowser") || p.startsWith("com.huawei.browser")
+            || p.startsWith("com.mi.globalbrowser") || p.startsWith("com.vivo.browser")
+            || p.startsWith("com.heytap.browser") || p.startsWith("com.hihonor.browser")
+            || p.equals("com.quark.browser") || p.startsWith("com.ucmobile.") || p.equals("com.UCMobile")
+            || p.equals("com.tencent.mtt") || p.equals("com.baidu.searchbox")
+            || p.startsWith("com.brave.") || p.equals("com.duckduckgo.mobile.android")
+            || p.equals("mark.via") || p.equals("info.guardianproject.orbot");
     }
 
     /** 已安装第三方应用清单（PackageManager；替代 pm list packages -3）→ {ok, apps:[{pkg,name}]} */
