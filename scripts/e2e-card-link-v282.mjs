@@ -1,16 +1,18 @@
 import { chromium } from 'playwright';
 
 /**
- * v2.8.2 · 卡片三级路由 + WebView 反内嵌降级 E2E
+ * v2.8.2 → v2.9 · 卡片三级路由 + WebView 反内嵌降级 + 1.5s 计时降级 E2E
  *
  * 注入方式说明：聊天消息 kv（kvGet）是「内存镜像 + 启动时从 IndexedDB 水合」，
  * 直写 IndexedDB 不进内存 → 注入后必须 reload 页面重新水合才会渲染。
  *
  * 链路：进小助手会话 → 注入三张测试卡（麦当劳/美团跑腿/天气）→ reload 水合 →
  *  A. 麦当劳卡点击 → window.open 官方H5（系统浏览器），绝不进内嵌 iframe
- *  B. 美团跑腿卡点击 → scheme 直拉，2s 未离开 → 兜底 window.open 美团H5
+ *  B. 美团跑腿卡点击 → scheme 直拉，1.5s 未离开 → Toast + 兜底 window.open 美团H5
  *  C. 天气卡点击 → AI 内嵌浏览器 iframe 加载（L3）
  *  D. AI 浏览器地址栏输麦当劳 URL → 反内嵌探测 blocked → 降级卡 + 自动系统浏览器打开
+ *  E. v2.9 地址栏回填旧值 bug 根修：输入→Enter→删空→阅读模式回写（URL 规范化）
+ *     → 输入框必须仍为空（旧代码会被回写回填旧值）
  * 清理：恢复会话 kv 备份。
  */
 const BASE = 'http://localhost:81';
@@ -117,13 +119,15 @@ if ((await mcdCard.count()) > 0) {
   check('A2. 未进内嵌 WebView（AI浏览器窗未开）', !aiSheetOpen);
 } else check('A. SKIP: 麦当劳卡未渲染', false);
 
-// ---- B. 美团跑腿卡：L1 scheme 直拉 + 2s 探测兜底 window.open ----
+// ---- B. 美团跑腿卡：L1 scheme 直拉 + 1.5s 计时降级 window.open + Toast ----
 if ((await paotuiCard.count()) > 0) {
   await page.evaluate(() => { window.__opens = []; });
   await paotuiCard.click({ force: true });
-  await page.waitForTimeout(3200); // 2s 探测 + 余量
+  await page.waitForTimeout(2800); // 1.5s 计时降级 + 余量
   const opens = await page.evaluate(() => window.__opens);
-  check('B. 跑腿卡 scheme 无handler→2s兜底系统浏览器', opens.some((u) => u.includes('waimai.meituan.com')));
+  check('B. 跑腿卡 scheme 无handler→1.5s计时降级系统浏览器', opens.some((u) => u.includes('waimai.meituan.com')));
+  const degradeToast = await page.locator('[data-sonner-toast]', { hasText: '未找到对应页面' }).count();
+  check('B2. 降级 Toast「未找到对应页面，正在为您打开网页版」', degradeToast > 0);
 } else check('B. SKIP: 跑腿卡未渲染', false);
 
 // ---- C. 天气卡：L3 AI 内嵌浏览器 iframe ----

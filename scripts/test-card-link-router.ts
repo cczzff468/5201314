@@ -2,9 +2,10 @@
  * v2.8.2 · 三级路由（card-link-router）单测
  * 覆盖：L1 真实 scheme 直拉 / 自拼 scheme 拒直拉 / L2 反内嵌域·外卖类·App Links 域
  * 系统浏览器 / L3 其余进 WebView / linkOverride 优先级 / 域名子域匹配。
+ * v2.9 追加：sanitizeCardLink 链接清洗（http→https / 裸域名补头 / 相对路径不猜拼）。
  * 跑法：bun scripts/test-card-link-router.ts
  */
-import { routeCardLink, schemeNameOf, cardLinkHost } from '../src/lib/ios/card-link-router';
+import { routeCardLink, schemeNameOf, cardLinkHost, sanitizeCardLink } from '../src/lib/ios/card-link-router';
 
 let pass = 0;
 let fail = 0;
@@ -94,6 +95,26 @@ t('官方返回URL(任意域)外卖类原样L2系统浏览器', [merged.level, (
 
 // ---- 空卡片 ----
 t('全空：L3不炸', routeCardLink({}).level, 3);
+
+// ---- v2.9 链接清洗（机主令四A：H5链接清洗） ----
+t('清洗：http 强制升级 https', sanitizeCardLink('http://waimai.meituan.com/'), 'https://waimai.meituan.com/');
+t('清洗：https 原样', sanitizeCardLink('https://waimai.meituan.com/'), 'https://waimai.meituan.com/');
+t('清洗：裸域名补 https 头', sanitizeCardLink('www.mcdonalds.com.cn/index/Food'), 'https://www.mcdonalds.com.cn/index/Food');
+t('清洗：裸域名带路径参数', sanitizeCardLink('waimai.meituan.com/x?a=1'), 'https://waimai.meituan.com/x?a=1');
+t('清洗：scheme 原样透传（不改拼）', sanitizeCardLink('imeituan://www.meituan.com/track?channel=paotui'), 'imeituan://www.meituan.com/track?channel=paotui');
+t('清洗：相对路径不猜拼（禁前端拼接）', sanitizeCardLink('/pages/order/index'), '/pages/order/index');
+t('清洗：空串原样', sanitizeCardLink(''), '');
+t('清洗：口令文本原样', sanitizeCardLink('7¥CZ0001 ABCDEF'), '7¥CZ0001 ABCDEF');
+
+// 清洗并入路由：http 明文 webUrl 路由前已升级（安卓 9+ 禁明文黑屏根修）
+const httpUp = routeCardLink({ mcpId: 'weather', webUrl: 'http://tianqi.moji.com/' });
+t('路由前清洗：http→https 后走 L3', [httpUp.level, httpUp.kind, httpUp.url], [3, 'webview', 'https://tianqi.moji.com/']);
+// L1 兜底也随之升级：http fallback → https fallback
+const httpFb = routeCardLink({ mcpId: 'paotui', appLink: 'imeituan://www.meituan.com/track', webUrl: 'http://waimai.meituan.com/' });
+t('L1兜底清洗：fallback 升级为 https', (httpFb as { fallback: string }).fallback, 'https://waimai.meituan.com/');
+// 历史毒数据（v2.8.2 前自拼的 mcdonalds:// 卡片）自愈：路由直接忽略自拼 scheme 走 L2
+const legacyMcd = routeCardLink({ mcpId: 'mcd', appLink: 'mcdonalds://order/legacy123', webUrl: 'https://www.mcdonalds.com.cn/index/Food/food' });
+t('历史毒数据自愈：老卡片的 mcdonalds:// 被忽略走 L2', [legacyMcd.level, (legacyMcd as { reason: string }).reason], [2, 'embed-blocked']);
 
 console.log(`\n${pass} pass / ${fail} fail`);
 process.exit(fail === 0 ? 0 : 1);
