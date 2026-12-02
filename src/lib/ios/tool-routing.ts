@@ -101,7 +101,7 @@ const DEGRADE_TOP_N = 5;
 /**
  * 降级裁剪（机主令原文：只保留意图相关 Top5 + 兜底规则）：
  * - 意图相关 Top5（无意图时取数组头部 5 个核心工具兜底，保证链路不空）；
- * - 链接类消息 → 额外并集全部平台解析工具（xiaohongshu/bilibili/weread/search/playwright），
+ * - 链接类消息 → 额外并集全部平台解析工具（xiaohongshu/bilibili/search），
  *   永不因路由被过滤；
  * 仅在 applyToolRouting 判定需要降级时才会调用，正常路径永不执行。
  */

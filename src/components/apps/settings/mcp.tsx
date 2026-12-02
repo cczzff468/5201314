@@ -250,7 +250,7 @@ export function McpAppsPage({ onBack }: { onBack: () => void }) {
 
   const probeLabel: Record<string, string> = {
     aihot: 'AIHOT', search: '搜索', amap: '高德', baidu_map: '百度地图', tencent_map: '腾讯地图',
-    playwright: 'Playwright', weather: '天气', hotlist: '热搜', express: '快递', exchange: '汇率',
+weather: '天气', hotlist: '热搜', express: '快递', exchange: '汇率',
     train12306: '12306', bilibili: 'B站',
   };
 
@@ -571,7 +571,7 @@ export function McpAppsPage({ onBack }: { onBack: () => void }) {
                         .join(' · ')
                     : probe.error
                       ? `探测失败：${probe.error}`
-                      : '真实探测 12 个服务端通道（搜索/高德/百度/腾讯/天气/热搜/快递/汇率/12306/B站/AIHOT/Playwright）'}
+                      : '真实探测 8 个服务端通道（搜索/高德/天气/热搜/快递/汇率/12306/B站）'}
                 </p>
               </div>
             </div>

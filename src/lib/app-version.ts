@@ -11,7 +11,7 @@
  */
 
 /** 当前最新版本（纯网页热更时与 APK versionName 可短暂不同步，下次重打 APK 对齐） */
-export const APP_VERSION = '3.0.0';
+export const APP_VERSION = '3.3.0';
 /** 版本号数字（与 android-shell versionCode 保持一致；覆盖安装要求只增不减；纯网页热更不动） */
 export const APP_VERSION_CODE = 102;
 
@@ -24,6 +24,18 @@ export interface AppReleaseNote {
 
 /** 版本历史（新→旧；设置 › APP 更新 页渲染，最新一条即当前版本） */
 export const APP_RELEASE_NOTES: AppReleaseNote[] = [
+  {
+    version: '3.3.0',
+    date: '2026-12-02',
+    items: [
+      '【机主令「QQ/微信/信息气泡尾巴贴底」】三端弯钩尾巴从 v2.6.0 的 top:0+scaleY(-1) 挂顶角改回【底部贴底】：尾巴 bottom:0 原始剪影（尖端朝下指向头像侧）+ 行容器 items-end 底对齐——文字向上延伸、气泡底边与尾巴钉在同一像素（尾巴位置不变）；尾巴侧底角收 4px 圆角无缝衔接；信息 App 承载泡改组尾（iMessage 真机同款）；三端正文/正在输入/iOS主题/古早装扮全同步',
+      '【机主令「下线 7 个 MCP」】腾讯地图/百度地图/百度网盘/滴答清单/Playwright/AIHOT热点/微信读书 7 个低价值/不可用 MCP 全链路删除（注册表 21→14 项）：工具注册/意图路由/执行器/服务端通道/Key 字段/真机兜底/早安简报数据源（AIHOT→微博热搜）/Web 兜底 scheme 白名单全清理零残留',
+      '【机主令「小红书 MCP 三连修复」数据假+死链接+口径误导】①口径诚实化：设置页小红书黄标「社区开源·演示数据·未接官方凭证，结果仅供参考，链接可能失效」（kind:demo，禁「官方/免费直连·开箱即用」绿条）；②卡片黄底「演示数据」角标从括号小字升级为第一眼可见；demo 标题禁编造口吻（超全攻略/踩坑总结/看完少走弯路/直接抄作业全禁）统一「演示格式示例」；③跳转改搜索词策略防 404：已装→xhsdiscover 搜索页、未装→网页版搜索页（keyword 透传）、都失败→Toast——绝不跳 xhslink.cn 死短链；④全量自查 14 个 MCP dataMode 分层（5 demo 黄标/8 real 无标/高德视 Key）',
+      '【任务A「五个 MCP 四层诊断修复」】12306/B站/快递四层实测全绿（54 班真实余票/真实视频/真实轨迹）；滴滴缺 Key 如实演示口径+配置指引；诊断表见 download/mcp-5diag-report.md',
+      '【任务B「Memory MCP 落地」】官方 @modelcontextprotocol/server-memory@2.2.2 stdio 常驻（本地包 node 直跑+npx 兜底，崩溃自动重启，MEMORY_FILE_PATH 持久化 .data/memory-graph.json 重启不丢，启动失败如实报错）；指令式记忆结构化写入（「记住XX」→拆三元组 entity+relation+target，禁止整句塞实体）+毛玻璃确认弹窗 [允许][拒绝]（弹窗内容=实际写入内容强一致，800ms 多条聚合）+Toast「已记入知识图谱」回执+写前查重；会话开始 search_nodes 注入 [已知事实]（三端+双库协同：星空记忆[过往总结]+图谱[已知事实]）；空承诺拦截（说「记住了」零写入回执→强制核验轮）；7 条测试用例 28 断言全过',
+      '【任务C「AI 光说不做根治」】统一校验组件 action-guard 三场景共用：说「帮你做」→必须有工具调用记录/说「记住了」→必须有写入回执/说「卡片发你了」→必须有渲染回执，有承诺无回执即拦截重生成；6 类意图路由表（外卖/打车/快递/小红书/B站/车票——命中即进工具轮+零工具 nudge 点名路由工具）；拉黑空承诺话术（马上帮你点/稍等哦/已经安排上了）；MCP 缺 Key 如实说原因和解决办法；单测 26 项',
+    ],
+  },
   {
     version: '3.0.0',
     date: '2026-12-02',
