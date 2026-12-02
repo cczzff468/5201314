@@ -136,11 +136,13 @@ function toggleSim(id: string, dur: number): void {
   startSimTimer(id);
 }
 
-/** 语音气泡播放失败事件（Task 40）：宿主（微信/QQ/信息页）监听后用各自 toast 提示，
+/** 语音气泡播放/合成失败事件（Task 40）：宿主（微信/QQ/信息页）监听后用各自 toast 提示，
  *  播放器本体无 UI，保持解耦；同一失败不重复弹（3s 节流） */
 export const VOICE_PLAY_ERROR_EVENT = 'chat-voice-play-error';
 let lastVoiceErrAt = 0;
-function emitVoicePlayError(message: string): void {
+/** 广播该失败事件（带 3s 节流）。v83：导出供 ai-voice 合成失败复用
+ *  （AI 语音降级文字时同通道提示，不再静默） */
+export function emitVoicePlayError(message: string): void {
   try {
     const now = Date.now();
     if (now - lastVoiceErrAt < 3000) return; // 3s 节流，防连续点击连环弹

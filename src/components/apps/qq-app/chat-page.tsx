@@ -4751,6 +4751,18 @@ export function ChatPage({
           // v2.4.38 iOS 主题 iMessage 气泡分组角：组头（上一条换人/首条）上角保持 20px
           const prevMsg = i > 0 ? msgs[i - 1] : undefined;
           const firstOfGroup = prevMsg === undefined || prevMsg.role !== m.role;
+          /* v3.6 对齐规则（机主令三档，与微信同口径）：① items-end 往上延伸——QQ 自定义色（默认+纯色）/
+             七彩/古早/iOS 气泡的文字气泡（QQ 默认气泡默认颜色不往上延伸）：气泡底=头像底钉死、文字向上
+             生长，小尾巴（挂气泡底角）恒在头像底部同一位置；翻译/元信息移到行容器下方渲染，绝不把
+             气泡顶上去；② items-center 居中——卡片/图片/表情与头像垂直居中（带尾巴的卡片尾巴挂卡片
+             垂直中点=头像中间）；③ items-start 往下延伸（QQ 默认/毛玻璃/液态等）：主内容顶=头像顶，
+             引用/翻译/元信息向下延伸。三档互不干扰：往上延伸不影响其他的，其他的东西也不影响气泡。 */
+          const plainTextKind = !m.kind || m.kind === 'text';
+          const qqExtendUp = plainTextKind && (bvis.override
+            ? bvis.tail === 'im' || bvis.tail === 'retro' || bvis.tail === 'ios'
+            : iosAny);
+          const centeredKind = m.kind !== undefined && m.kind !== 'text' && m.kind !== 'voice';
+          const rowAlign = qqExtendUp ? 'items-end' : centeredKind ? 'items-center' : 'items-start';
           // #38 拼手气红包（count>1）未领完不算结算：领完/退回/拒收/过期才收起「開」入口（与 cardIsFinal 同口径）
           const rpSettled = m.kind === 'redpacket' && m.packet ? Boolean(m.packet.status) || Boolean(m.packet.expired) || (m.packet.claims ?? []).length >= (m.packet.count ?? 1) : false;
           const rpClaimedByMe = m.kind === 'redpacket' && m.packet ? (m.packet.claims ?? []).some((c) => c.name === me.name) : false;
@@ -4884,7 +4896,8 @@ export function ChatPage({
                   装扮/iOS 的 items-end 底对齐 = 机主报告的「往上移」病根）。
                   QQ 默认泡型无尾巴（真机同款）；卡片尾巴 = 行顶+24px（cards.tsx）；
                   QQ 装扮（纯色/七彩/复古/iOS）弯钩尾巴跟随气泡本体（bottom-0 贴底角） */
-              <div className={`${iosAny ? (lastOfGroup ? 'mb-[12px]' : 'mb-[4px]') : 'mb-3'} flex items-start ${
+              <>
+              <div className={`${iosAny ? (lastOfGroup ? 'mb-[12px]' : 'mb-[4px]') : 'mb-3'} flex ${rowAlign} ${
                 m.kind === 'image' || m.kind === 'sticker' || m.kind === 'textcard'
                   ? 'gap-[3px]'
                   : /* 第六十轮：古早文本泡带 15px 凸出的喙状 beak——行距加宽到 18px 给尾巴让位
@@ -4935,7 +4948,7 @@ export function ChatPage({
                     >
                       <QqAvatar src={peer.avatar} alt={peer.name} size={40} shape={chatDisplay.avatarShape} />
                     </button>
-                    <QqMetaUnderAvatar m={m} cfg={chatDisplay} />
+                    {!qqExtendUp && <QqMetaUnderAvatar m={m} cfg={chatDisplay} />}
                   </div>
                 )}
                 {/* 拉黑图标（红色 ! 圆点）：我的消息在气泡左侧；AI 回复失败徽标（点击重试）优先于拉黑图标 */}
@@ -5369,10 +5382,14 @@ export function ChatPage({
                         </span>
                       )}
                     </div>
+                    {/* v3.6：往上延伸档（items-end）时翻译/元信息移到行容器下方渲染
+                        （见行容器 close 后的 qqExtendUp 附属块）——气泡底恒=头像底、尾巴恒在头像底部 */}
+                    {!qqExtendUp && (<>
                     {/* 翻译开启时在气泡下方显示所选语言的译文 */}
                     {renderTranslations(m.id, m.content)}
                     {/* 显示设置 › 已读未读/时间（位置=气泡下面）：靠气泡末尾（远离头像的一侧），已读在上、时间在下 */}
                     <QqMetaUnderBubble m={m} cfg={chatDisplay} />
+                    </>)}
                   </div>
                 )}
                 {mine && (
@@ -5388,7 +5405,7 @@ export function ChatPage({
                     >
                       <QqAvatar src={me.avatar} alt={me.name} size={40} shape={chatDisplay.avatarShape} />
                     </button>
-                    <QqMetaUnderAvatar m={m} cfg={chatDisplay} />
+                    {!qqExtendUp && <QqMetaUnderAvatar m={m} cfg={chatDisplay} />}
                   </div>
                 )}
                 {/* 拉黑图标（红色 ! 圆点）：对方的消息在气泡右侧 */}
@@ -5408,6 +5425,30 @@ export function ChatPage({
                   </span>
                 )}
               </div>
+              {/* v3.6 往上延伸档（items-end）附属内容：翻译/气泡下元信息/头像下元信息全部渲染在
+                  行容器【下方】（对侧留出头像宽+间距，与原列容器同口径——retro 文本行 gap 18px）——
+                  行内只有头像+气泡，气泡底=头像底恒成立（挂底角的小尾巴恒在头像底部同一位置），
+                  下方无论挂多高都不再把气泡顶上去（其他的东西不影响气泡） */}
+              {qqExtendUp && (
+                <div
+                  className={`flex flex-col ${
+                    mine
+                      ? retro
+                        ? 'items-end pr-[58px]'
+                        : 'items-end pr-[48px]'
+                      : retro
+                        ? 'items-start pl-[58px]'
+                        : 'items-start pl-[48px]'
+                  }`}
+                >
+                  <div className={`flex w-[40px] shrink-0 flex-col items-center ${mine ? 'self-end' : 'self-start'}`}>
+                    <QqMetaUnderAvatar m={m} cfg={chatDisplay} />
+                  </div>
+                  {renderTranslations(m.id, m.content)}
+                  <QqMetaUnderBubble m={m} cfg={chatDisplay} />
+                </div>
+              )}
+              </>
               )}
                   {actView?.after.map((a, k) => (
                     <ActionDescLine key={`a${k}`} text={a} testId={`qq-action-${m.id}-${k}`} />

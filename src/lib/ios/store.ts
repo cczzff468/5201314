@@ -957,7 +957,14 @@ export const useSettings = create<SettingsState>((set, get) => ({
       if (ttsRec && ttsRec.value != null) {
         const v = (ttsRead.value ?? ttsRec.value) as Partial<TtsConfig>;
         ttsConfig = {
-          provider: v.provider === 'builtin' || v.provider === 'openai' || v.provider === 'fishaudio' ? v.provider : 'minimax',
+          // v83：旧版 provider='server'（内置云端语音，v82 曾被下线）→ 'builtin'——
+          // 内置通道现带 server SDK 零配置兜底（本地哑火自动云端合成），不再误入 MiniMax 第三方路径
+          provider:
+            v.provider === 'builtin' || v.provider === 'openai' || v.provider === 'fishaudio'
+              ? v.provider
+              : (v.provider as string | undefined) === 'server'
+                ? 'builtin'
+                : 'minimax',
           baseUrl: typeof v.baseUrl === 'string' ? v.baseUrl : DEFAULT_TTS_CONFIG.baseUrl,
           apiKey: typeof v.apiKey === 'string' ? v.apiKey : '',
           groupId: typeof v.groupId === 'string' ? v.groupId : '',

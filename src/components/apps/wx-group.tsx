@@ -34,7 +34,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { promptRule } from '@/lib/prompt-entries';
 import {
   ArrowLeftRight,
-  AtSign,
+  ArrowUp,
   BellOff,
   Camera,
   Check,
@@ -76,7 +76,7 @@ import { LocalToast, useLocalToast } from './page-toast';
 import { CHAT_UNKNOWN_FAIL_TEXT, classifyChatError, cooldownRemainText, lastChatErrorDetail, recordChatFail, recordChatSuccess } from '@/lib/chat-errors';
 import { CHAT_DRAFT_MAX, clearChatDraft, getChatDraft, saveChatDraft } from '@/lib/ios/chat-drafts';
 import { ChatErrorLine } from './chat-error-line';
-import { stopSpeaking } from '@/lib/ios/tts-client';
+import { cleanTextForTts, stopSpeaking } from '@/lib/ios/tts-client';
 import { VoiceMsgBubble, type VoiceMsgData } from '@/components/apps/voice-bubble';
 import { RecordOverlayWx, SttPreviewOverlay, VoiceHoldBar, useSttPreview, useVoiceRecorder, type VoiceRecordResult, type VoiceRecordZone } from '@/components/apps/voice-input';
 import { autoTranscribeForAi, transcribeAudioBlob } from '@/lib/ios/stt-client';
@@ -154,7 +154,6 @@ import { fwdRecordDate, fwdRecordTime, fwdRecordTitle, type FwdMode, type FwdRec
 import { kvGet, kvSet } from '@/lib/ios/idb-kv';
 import {
   ChatBgPage,
-  ChatReplyCountPage,
   ChatToggle,
   ChatVoiceFreqPage,
   chatBgLayerStyle,
@@ -191,16 +190,19 @@ import { useEnterSend, setEnterSend, guardEnterToSend } from '@/lib/enter-send';
 import { applyWbUserBlocks, collectWbBlocks, wbRulesBlock, wbScanText } from '@/lib/ios/worldbook';
 import { buildLocationBlock, locationAiText, locFromRich } from '@/lib/ios/chat-location';
 import { useSettings } from '@/lib/ios/store';
+// 群设置页顶栏主题（机主令「群聊切主题后设置页顶栏也跟随」）：与私聊聊天设置页同源皮肤上下文
+// （由微信 App 根 ChatSkinProvider 下发：液态含 iOS；古早独立）
+import { useChatSkin } from '@/lib/ios/chat-skin';
 // v2.5.15（机主令「群聊气泡也接入装扮系统（目前只有私聊）」）：文本/语音气泡按
 // bubbleVisual 渲染——与私聊同一装扮语言（纯色/七彩/毛玻璃/液态/古早/iOS + 尾巴策略）
-import { bubbleVisual, TAIL_CLIP_LEFT, TAIL_CLIP_RIGHT } from '@/lib/ios/bubble-style';
+import { bubbleVisual, iosChatNew, isIosTheme, isLiquidTheme, isRetroTheme, TAIL_CLIP_LEFT, TAIL_CLIP_RIGHT } from '@/lib/ios/bubble-style';
 // v1.9.12 聊天滚动重做（全端共享）：进入即到底/发送必到底/贴底跟随/看历史时「有新消息」轻提示
 import { ChatNewMsgPill, useChatAutoScroll } from '@/hooks/use-chat-autoscroll';
 import { chatPlaceholder, resolveQuickKeys } from '@/lib/ios/chat-decor';
 import { ChatQuickBar, type QuickBarItem } from './chat-quick-bar';
 import { pushChatNotification, notifyPreviewText } from '@/lib/ios/island-notify';
 import { playNotifySound } from '@/lib/ios/notify-sound';
-import { appendWithBoundary, isAiDelivering, markDeliverBoundary, peekPendingMsgs, sortMsgsByTime, scheduleAiDelivery, subscribeAiDelivery, subscribeAiDeliveryActive, typingDelayOf } from '@/lib/ios/ai-delivery';
+import { appendWithBoundary, isAiDelivering, markDeliverBoundary, markMonoTime, nextMonoTime, peekPendingMsgs, sortMsgsByTime, scheduleAiDelivery, subscribeAiDelivery, subscribeAiDeliveryActive, typingDelayOf } from '@/lib/ios/ai-delivery';
 import { splitVisionDesc } from '@/lib/vision-client';
 import {
   beginChatStream,
@@ -210,7 +212,7 @@ import {
   type ChatPayloadMessage,
 } from '@/lib/chat-stream-store';
 import { Input } from '@/components/ui/input';
-import { getReplyCount, saveReplyCount, buildReplyCountPrompt, splitReplySegments } from '@/lib/reply-count';
+import { getReplyCount, buildReplyCountPrompt, splitReplySegments } from '@/lib/reply-count';
 import { getSentenceSend, hasPendingBatch, markPendingBatch, saveSentenceSend } from '@/lib/sentence-send';
 import {
   actionVerb,
@@ -286,9 +288,6 @@ function saveGroupMsgs(groupId: string, msgs: WxGroupMsg[]): void {
 
 /** 金额四舍五入到分 */
 const round2 = (n: number): number => Math.round(n * 100) / 100;
-
-/** 群聊单成员每轮回复条数硬上限（#10/#34）：引擎侧 Math.min(N,5)，信息页展示与设置页加注同口径 */
-const GROUP_REPLY_CAP = 5;
 
 /** 机主发的红包/转账短 ID（AI 动作标记里引用；格式如 grp-x7k2） */
 function nextGroupCid(prefix: 'rp' | 'tr'): string {
@@ -567,9 +566,18 @@ export function GroupAvatar({
 
 // ---------------- 通用小件 ----------------
 
+/** 群设置页通用导航条（机主令「群聊切主题后设置页顶栏也跟随」）：
+ *  液态/iOS = 玻璃导航条（lg-bar 半透毛玻璃，与私聊聊天设置页同语言）；古早 = rt-bar 银灰拟物导航条；
+ *  默认 = 原半透灰毛玻璃（像素级不变）。皮肤上下文与私聊 chat-settings 同源（ChatSkinProvider 下发） */
 function GroupNavBar({ title, onBack, right }: { title: string; onBack: () => void; right?: React.ReactNode }) {
+  const skin = useChatSkin();
+  const barCls = skin.retro
+    ? 'sticky top-0 z-20 shrink-0 pt-[54px] text-black rt-bar dark:text-white'
+    : skin.liquid
+    ? 'lg-bar sticky top-0 z-20 shrink-0 pt-[54px] text-black dark:text-white'
+    : 'sticky top-0 z-20 shrink-0 border-b border-black/5 bg-[#EDEDED]/95 pt-[54px] backdrop-blur dark:border-white/10 dark:bg-[#111111]/95';
   return (
-    <div className="sticky top-0 z-20 shrink-0 border-b border-black/5 bg-[#EDEDED]/95 pt-[54px] backdrop-blur dark:border-white/10 dark:bg-[#111111]/95">
+    <div className={barCls}>
       <div className="flex h-11 items-center px-3">
         <button
           type="button"
@@ -950,10 +958,10 @@ export function WxGroupInfoPage({
   const [confirmClear, setConfirmClear] = useState(false);
   const [confirmQuit, setConfirmQuit] = useState(false);
   const [confirmDissolve, setConfirmDissolve] = useState(false);
-  const [replyCountOpen, setReplyCountOpen] = useState(false);
   // AI 语音频率子页（按群独立保存；群聊里各成员按「群会话键#角色 id」独立计数）
   const [voiceFreqOpen, setVoiceFreqOpen] = useState(false);
-  const [replyCount, setReplyCount] = useState(() => getReplyCount(sessionKeyOf(group.id)));
+  // 回复条数已按机主令移除群聊独立设置：各成员条数直接跟随该角色私聊会话自己的「回复条数」
+  //（getReplyCount(sKey) 同一存储，群引擎发送现场读取——群设置页不再有该入口）
   const [sentenceOn, setSentenceOn] = useState(() => getSentenceSend(sessionKeyOf(group.id)));
   const gid = group.id;
   const [flags, setFlags] = useState<ChatFlags>(() => wxChatFlags.get());
@@ -1344,14 +1352,8 @@ export function WxGroupInfoPage({
         />
       </div>
 
-      {/* 通用开关（回复条数/分句发送/时间感知/置顶/免打扰；均按群独立） */}
+      {/* 通用开关（分句发送/时间感知/置顶/免打扰；均按群独立；回复条数按机主令移除——成员条数跟随各自会话的设置） */}
       <div className="mt-2 divide-y divide-black/5 bg-white dark:divide-white/10 dark:bg-[#1A1A1A]">
-        <InfoRow
-          label="回复条数"
-          value={`${Math.min(replyCount, GROUP_REPLY_CAP)} 条`}
-          onClick={() => setReplyCountOpen(true)}
-          testId="wx-groupinfo-replycount"
-        />
         <InfoRow
           label="AI 语音频率"
           value={aiVoiceFreqLabel(getAiVoiceFreq(sessionKeyOf(gid)))}
@@ -1807,24 +1809,6 @@ export function WxGroupInfoPage({
         </div>
       )}
 
-      {/* 回复条数页（聊天信息二级页；按群独立，与单聊互不影响；#34 groupMode 群语义：高档位按每轮 5 条生效） */}
-      {replyCountOpen && (
-        <div className="fixed inset-0 z-50">
-          <ChatReplyCountPage
-            variant="wx"
-            value={replyCount}
-            groupMode
-            onBack={() => setReplyCountOpen(false)}
-            onSelect={(n) => {
-              saveReplyCount(sessionKeyOf(gid), n);
-              setReplyCount(n);
-              setReplyCountOpen(false);
-              onToast(`回复条数已设为 ${n} 条`);
-            }}
-          />
-        </div>
-      )}
-
       {/* AI 语音频率页（聊天信息二级页；按群独立保存，成员按角色独立计数） */}
       {voiceFreqOpen && (
         <div className="fixed inset-0 z-50">
@@ -1937,9 +1921,23 @@ const GROUP_BYPASS_MAX_TURNS = 2;
 /** 群加号面板动作（与单聊加号面板同一组入口；红包/转账按群范围限定仅入口） */
 type GroupPlusAction = 'camera' | 'image' | 'voicecall' | 'videocall' | 'redpacket' | 'transfer' | 'location' | 'favorite';
 
-/** 群加号面板（与单聊 PlusPanel 同款布局与图标，共用同一套视觉；红包/转账为群内真实可用功能）。
- *  面板保持原生全部功能（用户指定「加号面板里面的功能不要动」）；自定义只影响输入框上方快捷条 */
-function WxGroupPlusPanel({ onAction }: { onAction: (a: GroupPlusAction) => void }) {
+/** 群加号面板（机主令「群聊切主题后与私聊完全一致」）：主题语言与单聊 PlusPanel 同款——
+ *  液态 = 右锚定悬浮玻璃竖列表（lg-sheet + lg-menu-row）；iOS 主题 = 毛玻璃宫格容器；
+ *  古早 = 白底硬边顶线宫格；默认 = 原灰底宫格（像素级不变）。项集保持群范围（无 offline/textcard 等） */
+function WxGroupPlusPanel({
+  onAction,
+  liquid = false,
+  retro = false,
+  glass = false,
+}: {
+  onAction: (a: GroupPlusAction) => void;
+  /** 液态玻璃主题（与私聊同款竖列表玻璃容器） */
+  liquid?: boolean;
+  /** 古早主题（白底硬边顶线） */
+  retro?: boolean;
+  /** iOS 主题（毛玻璃容器） */
+  glass?: boolean;
+}) {
   const all: Array<{ key: GroupPlusAction; label: string; icon: React.ReactNode }> = [
     { key: 'camera', label: '相机', icon: <Camera className="h-[26px] w-[26px]" strokeWidth={1.6} /> },
     { key: 'image', label: '图片', icon: <ImageIcon className="h-[26px] w-[26px]" strokeWidth={1.6} /> },
@@ -1952,25 +1950,61 @@ function WxGroupPlusPanel({ onAction }: { onAction: (a: GroupPlusAction) => void
   ];
   return (
     <div
-      className="shrink-0 border-t border-black/[0.05] bg-[#F7F7F7] px-2 pb-[max(16px,env(safe-area-inset-bottom))] pt-4 dark:border-white/[0.06] dark:bg-[#161616]"
+      className={`shrink-0 ${
+        liquid
+          ? /* 液态（与私聊同款）：竖向乳白玻璃列表（宽度由外层包裹容器右锚定 248px 控制） */
+            'lg-sheet mb-2.5 rounded-[20px] py-[4px]'
+          : retro
+          ? /* 古早（与私聊同款）：白底 + 硬边顶线 */
+            'border-t border-[#C9CBD2] bg-[#F5F5F7] px-2 pb-[max(16px,env(safe-area-inset-bottom))] pt-4 dark:border-[#3A3A44] dark:bg-[#232329]'
+          : glass
+          ? /* iOS 主题（与私聊同款）：与顶栏/输入栏同语言的毛玻璃容器 */
+            'border-t border-white/60 bg-white/60 px-2 pb-[max(16px,env(safe-area-inset-bottom))] pt-4 backdrop-blur-2xl dark:border-white/[0.09] dark:bg-white/[0.06]'
+          : 'border-t border-black/[0.05] bg-[#F7F7F7] px-2 pb-[max(16px,env(safe-area-inset-bottom))] pt-4 dark:border-white/[0.06] dark:bg-[#161616]'
+      }`}
       data-testid="wx-group-plus-panel"
     >
-      <div className="grid grid-cols-4">
-        {all.map((it) => (
-          <button
-            key={it.key}
-            type="button"
-            data-testid={`wx-group-plus-${it.key}`}
-            onClick={() => onAction(it.key)}
-            className="flex flex-col items-center gap-[7px] py-2 active:bg-black/[0.04] dark:active:bg-white/[0.06]"
-          >
-            <span className="flex h-[57px] w-[57px] items-center justify-center rounded-[14px] bg-white text-black/70 shadow-[0_1px_5px_rgba(0,0,0,0.05)] dark:bg-[#242428] dark:text-white/75">
-              {it.icon}
-            </span>
-            <span className="text-[12px] text-black/60 dark:text-white/60">{it.label}</span>
-          </button>
-        ))}
-      </div>
+      {liquid ? (
+        /* 液态竖列表（与私聊同款 lg-menu-row 行） */
+        <div className="flex flex-col">
+          {all.map((it) => (
+            <button
+              key={it.key}
+              type="button"
+              data-testid={`wx-group-plus-${it.key}`}
+              onClick={() => onAction(it.key)}
+              className="lg-menu-row flex h-[44px] w-full items-center gap-3.5 px-5 text-left text-[14.5px] font-semibold text-[#1C1C1E] dark:text-white/90"
+            >
+              <span className="flex h-[20px] w-[20px] shrink-0 items-center justify-center text-black/80 dark:text-white/85 [&_svg]:h-[20px] [&_svg]:w-[20px]">{it.icon}</span>
+              {it.label}
+            </button>
+          ))}
+        </div>
+      ) : (
+        <div className="grid grid-cols-4">
+          {all.map((it) => (
+            <button
+              key={it.key}
+              type="button"
+              data-testid={`wx-group-plus-${it.key}`}
+              onClick={() => onAction(it.key)}
+              className="flex flex-col items-center gap-[7px] py-2 active:bg-black/[0.04] dark:active:bg-white/[0.06]"
+            >
+              <span
+                className={
+                  retro
+                    ? /* 古早（与私聊同款）：无瓷贴的深灰实底圆角方块 + 深灰图标 */
+                      'flex h-[52px] w-[52px] items-center justify-center rounded-[6px] bg-[#DEE0E4] text-[#3A3E4C] dark:bg-[#2C2C34] dark:text-white/85'
+                    : 'flex h-[57px] w-[57px] items-center justify-center rounded-[14px] bg-white text-black/70 shadow-[0_1px_5px_rgba(0,0,0,0.05)] dark:bg-[#242428] dark:text-white/75'
+                }
+              >
+                {it.icon}
+              </span>
+              <span className="text-[12px] text-black/60 dark:text-white/60">{it.label}</span>
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -2555,6 +2589,31 @@ export function WxGroupChatPage({
   const chatDecorWx = useSettings((s) => s.chatDecor.wx);
   // v2.5.15 群聊装扮（机主令「群聊气泡也接入装扮系统」）：与私聊同一配置（微信宿主）
   const bubbleStyle = useSettings((s) => s.bubbleStyle);
+  // 群聊铭件主题（机主令「群聊切主题后界面要与私聊完全一致，只有顶栏头像/名字区除外」）：
+  // 与私聊 chat-page 同款判定（liquid 含 iOS 新版；iOS 旧版 iosOld 整条毛玻璃顶/底栏）——
+  // 主题只接管根底/顶栏/输入栏铭件，气泡仍由上方 bubbleStyle 装扮系统管、聊天背景层一行不动；
+  // 默认主题全部走原类（像素级保持现状）
+  const iosChatVer = useSettings((s) => s.iosChatVer.wx);
+  const liquid = isLiquidTheme(bubbleStyle, 'wx') || iosChatNew(bubbleStyle, iosChatVer, 'wx');
+  const retro = isRetroTheme(bubbleStyle, 'wx');
+  const iosT = iosChatNew(bubbleStyle, iosChatVer, 'wx');
+  const iosOld = isIosTheme(bubbleStyle, 'wx') && !iosT;
+  /** iOS 主题任一版本（新旧共用：强调色/发送键） */
+  const iosAny = iosT || iosOld;
+  // iOS 主题强调色（与私聊同款）：交互强调色从微信绿换 iOS 蓝；液态玻璃主题保持微信绿不变
+  const iosAcc = iosAny
+    ? {
+        caret: 'caret-[#0A84FF] selection:bg-[#0A84FF]/20',
+        tts: 'text-[#0A84FF]',
+        smile: 'text-[#0A84FF]',
+        send: 'bg-[#0A84FF] shadow-[0_3px_10px_rgba(10,132,255,0.35)] active:bg-[#0872DB]',
+      }
+    : {
+        caret: 'caret-[#07C160] selection:bg-[#07C160]/20',
+        tts: 'text-[#07C160]',
+        smile: 'text-[#07C160]',
+        send: 'bg-[#07C160] shadow-[0_3px_10px_rgba(7,193,96,0.35)] active:bg-[#06AD56]',
+      };
   const runningRef = useRef(false);
   // react-hooks/refs：render 期需要读「回合进行中」标记（canDispatch/发送按钮态）——ref 不能在 render 读，
   // 增加 state 镜像：回合开始/收尾与 runningRef 同点置位（同一回调内连续写，批处理后渲染值一致）
@@ -2733,11 +2792,17 @@ export function WxGroupChatPage({
   useEffect(() => {
     mountedRef.current = true;
     activeGroupKey = sKey;
+    // v3.6 单调逻辑钟续钟：重载后钟面从存储尾时间（loadGroupMsgs 已按 time 排序，尾条即最大）
+    // 续走——后续机主消息/新批次的时间戳必然落在全部存量消息之后，排序不再倒置
+    {
+      const stored = loadGroupMsgs(gid);
+      if (stored.length > 0) markMonoTime(sKey, stored[stored.length - 1].time);
+    }
     return () => {
       mountedRef.current = false;
       if (activeGroupKey === sKey) activeGroupKey = null;
     };
-  }, [sKey]);
+  }, [sKey, gid]);
 
   /** 流结束后同步落盘消息并清流（与私聊同款：页面存活与否都正确）。
    *  react-hooks/set-state-in-effect：setMsgs 同步调用会级联渲染——并入清流同一个 setTimeout 回调
@@ -2771,10 +2836,18 @@ export function WxGroupChatPage({
    *  已落库、新回合 beginChatStream 未到」窗口内消费边界插到该用户消息之前，提示行浮在用户
    *  刚发的消息上方且随存储持久化。 */
   const appendMsg = useCallback(
-    (m: WxGroupMsg) => {
-      const isMeMsg = m.role === 'me' && m.kind !== 'notice';
-      const isNotice = m.kind === 'notice';
+    (raw: WxGroupMsg) => {
+      const isMeMsg = raw.role === 'me' && raw.kind !== 'notice';
+      const isNotice = raw.kind === 'notice';
       const cur = loadGroupMsgs(gid);
+      // v3.6 单调逻辑钟（机主令「AI 群聊回复的条数弄乱了」根修，与 QQ 群同款）：机主/系统消息
+      // 落盘统一取 nextMonoTime（max(Date.now(), 钟面+1)，floor 含存储尾时间续钟）——必落在全部
+      // 存量与待投递批次的未来合成时间戳之后；AI 消息保留批次构建时的合成时间（构建时钟面已
+      // 推进到批次末条，机主消息因而落在整批之后，插入边界语义由排序自然保住）。
+      const storedMax = cur.length > 0 ? cur[cur.length - 1].time : 0;
+      const m: WxGroupMsg = isMeMsg || isNotice
+        ? { ...raw, time: nextMonoTime(sKey, Math.max(raw.time, storedMax)) }
+        : (markMonoTime(sKey, raw.time), raw);
       // （卡片沉底根治）追加后按 time 稳定排序再落盘/上屏：边界插入位置或磁盘遗留乱序
       // 都在这里归位，不再把乱序写回存储固化
       const next = sortMsgsByTime(isMeMsg || isNotice ? [...cur, m] : appendWithBoundary(sKey, cur, m));
@@ -3156,13 +3229,11 @@ export function WxGroupChatPage({
         // 动作描写（按群独立，回合现场读取）：开启下发 *...* 格式约定，关闭下发显式禁令
         const actionDescOn = getActionDescOn(sKey);
 
-        // 回复条数（按群独立，发送时现场读取）：条数约束跟随聊天设置——单条模式只发一条，
-        // 多条模式条数交给【连发短消息】指令（下方 system 拼装处），此处不再写死。
-        // #10 客户端硬上限：群聊单成员连发条数收敛 min(N,5)——提示词层 buildReplyCountPrompt groupMode
-        // 已同口径收敛，这里对传给 chat-stream-store 的分段器 cap 与 maxTokens 同步收敛（原实现把
-        // 原始 replyCount（最大 30）直接传下去，分段器 cap/maxTokens 不受限，单成员可连发 30 条刷屏）
+        // 回复条数（发送时现场读取，与私聊同一存储）：单条模式只发一条，多条模式条数交给
+        // 【连发短消息】指令（下方 system 拼装处）。按机主令移除群聊每轮 5 条上限——
+        // 各成员按该会话自己的档位连发（不设最大上限，与私聊同语义）。
         // 插话回合固定单条模式（「插话要短，一条就好」；多条连发是正常回合的节奏）
-        const replyCount = interject ? 1 : Math.min(getReplyCount(sKey), GROUP_REPLY_CAP);
+        const replyCount = interject ? 1 : getReplyCount(sKey);
         // 群聊规则（每个角色独立声明：当前是群聊、参与者有谁、只代表自己、禁复读、可互相对话）
         const others = g.memberIds
           .map((id) => contactsRef.current.find((c) => c.id === id))
@@ -3401,6 +3472,8 @@ export function WxGroupChatPage({
           const voiceTurn =
             (m.kind === undefined || m.kind === 'text') &&
             m.content.trim().length > 0 &&
+            // B6：TTS 清洗后为空的内容（纯 *动作描写* 行等）跳过判定（不白吃语音名额）——对齐单聊 chat.tsx
+            cleanTextForTts(m.content).trim().length > 0 &&
             decideAiVoiceMessage(sKey, `${sKey}#${char.id}`);
           const notify = (asVoice: boolean) => {
             const body = asVoice
@@ -3511,7 +3584,8 @@ export function WxGroupChatPage({
                       senderId: char.id,
                       senderName: charName,
                       content: '',
-                      time: Date.now(),
+                      // v3.6：结果通知走单调逻辑钟（floor 含存储尾时间）——永远落在全部存量之后
+                      time: nextMonoTime(sKey, loadGroupMsgs(gid).reduce((mx, x) => Math.max(mx, x.time), 0)),
                       kind: 'notice',
                       noticeText: `${charName} ${res.ok ? `已${verb}` : `${verb}失败`}${short ? `：${short}` : ''}`,
                       noticeRaw: `手机操作${res.ok ? '成功' : '失败'}：${res.text}`,
@@ -3672,7 +3746,9 @@ export function WxGroupChatPage({
           const merged = photoCarry + seg;
           const { send, carry } = splitUnfinishedPhotoTag(merged);
           photoCarry = carry;
-          const built = buildGroupReplyMsgs(send, false, Date.now());
+          const built = buildGroupReplyMsgs(send, false, nextMonoTime(sKey));
+          // v3.6：批次末条合成时间记入钟面——后续批次/机主消息必落在整批之后（跨成员/跨批次不再倒置）
+          if (built.length > 0) markMonoTime(sKey, built[built.length - 1].time);
           if (built.length === 0) return;
           deliveredAny = true;
           onSegmentDelivered?.(built.length); // audit4-L14：通知直调方本轮已有分段排队投递（error 收口判定用）
@@ -3729,7 +3805,9 @@ export function WxGroupChatPage({
             // 至此仍无法闭合的残留（服务端截断）由 stripUnfinishedPhotoTag 兜底剥除，不上屏
             const mergedTail = photoCarry + (replyCount > 1 ? (result.tail ?? '') : result.content);
             photoCarry = '';
-            const built = buildGroupReplyMsgs(stripUnfinishedPhotoTag(mergedTail), replyCount <= 1, Date.now());
+            const built = buildGroupReplyMsgs(stripUnfinishedPhotoTag(mergedTail), replyCount <= 1, nextMonoTime(sKey));
+            // v3.6：批次末条合成时间记入钟面（同 deliverSegment）
+            if (built.length > 0) markMonoTime(sKey, built[built.length - 1].time);
             // 剩余为空且流中也没有任何分段/动作产出 = 该成员本轮无话可说（新版不再落「（…）」占位兜底，
             // 模板文字从聊天记录消失）：按沉默收尾（不投递、不触发级联），与 [SKIP] 同语义
             if (built.length === 0 && !deliveredAny) {
@@ -5147,8 +5225,42 @@ export function WxGroupChatPage({
     const sender = mine ? null : m.senderId === 'unknown' ? null : memberById.get(m.senderId) ?? null;
     const senderAvatar = mine ? me.avatar : sender?.avatar ?? null;
     const roleLabel = roleLabelOfId(mine ? me.id : m.senderId);
+    /* v3.6 群聊行对齐三档（与私聊同规则）：① items-end 往上延伸——仅 iOS 气泡样式（装扮 kind=ios）
+       的文字气泡：气泡底=头像底钉死、文字向上生长，小尾巴（挂气泡底角）恒在头像底部；引用/失败
+       徽标移到行容器下方渲染，绝不把气泡顶上去；② items-center 居中——卡片/图片/表情与头像垂直
+       居中（带尾巴的卡片尾巴挂卡片垂直中点=头像中间）；③ items-start（默认/其他装扮）：主内容
+       顶=头像顶，引用向下延伸。三档互不干扰：往上延伸不影响其他的，其他的东西也不影响气泡。
+       （bubbleVisual 为纯函数，此处按 index 0 重算只为取 override/tail 策略，不参与七彩取色） */
+    const plainTextKind = !m.kind || m.kind === 'text';
+    const gv = bubbleVisual(mine ? 'mine' : 'theirs', bubbleStyle, 0, 'wx');
+    const grpExtendUp = plainTextKind && gv.override && gv.tail === 'ios';
+    const centeredKind = m.kind !== undefined && m.kind !== 'text' && m.kind !== 'voice';
+    const rowAlign = grpExtendUp ? 'items-end' : centeredKind ? 'items-center' : 'items-start';
+    const quoteBlock = m.quote && m.kind !== 'forward' ? (
+      <div
+        data-testid="wx-grp-quote-block"
+        className="mt-[3px] max-w-full overflow-hidden rounded-[4px] border border-black/15 bg-white/75 px-2 py-[3px] text-[12px] leading-[1.4] text-black/50 dark:border-white/15 dark:bg-white/[0.13] dark:text-white/60"
+      >
+        <p className="line-clamp-2 whitespace-pre-wrap break-all">
+          {m.quote.name}：{m.quote.content}
+        </p>
+      </div>
+    ) : null;
+    const replyFailBadge = mine && m.replyFail ? (
+      <button
+        type="button"
+        data-testid={`wxgrp-replyfail-${m.id}`}
+        aria-label="AI 回复失败，点击重试"
+        title="AI 回复失败，点击重试"
+        onClick={() => retryGroupTurn(m)}
+        className="flex h-[20px] w-[20px] shrink-0 cursor-pointer self-center items-center justify-center rounded-full bg-[#FA5151] text-[13px] font-bold leading-none text-white transition-opacity active:opacity-70"
+      >
+        !
+      </button>
+    ) : null;
     return (
-      <div className={`mb-3 flex items-start gap-2 ${mine ? 'flex-row-reverse' : ''}`}>
+      <>
+      <div className={`mb-3 flex ${rowAlign} gap-2 ${mine ? 'flex-row-reverse' : ''}`}>
         {selectMode && isSelectable(m) && (
           <span
             aria-hidden="true"
@@ -5183,47 +5295,67 @@ export function WxGroupChatPage({
             </div>
           ) : null}
           {/* 引用块（截图样式）：独立半透明胶囊统一挂在气泡/卡片下方（「名字：内容」，小圆角 + 细黑边框）；
-              文字/图片/红包等全部走这里（转发卡片自带引用展示，排除避免双渲染） */}
+              文字/图片/红包等全部走这里（转发卡片自带引用展示，排除避免双渲染）；
+              v3.6 往上延伸档（items-end）时移到行容器下方渲染（见行 close 后附属块） */}
           {media}
-          {m.quote && m.kind !== 'forward' && (
-            <div
-              data-testid="wx-grp-quote-block"
-              className="mt-[3px] max-w-full overflow-hidden rounded-[4px] border border-black/15 bg-white/75 px-2 py-[3px] text-[12px] leading-[1.4] text-black/50 dark:border-white/15 dark:bg-white/[0.13] dark:text-white/60"
-            >
-              <p className="line-clamp-2 whitespace-pre-wrap break-all">
-                {m.quote.name}：{m.quote.content}
-              </p>
-            </div>
-          )}
-          {/* AI 回复失败徽标（红色 !，点击重试整轮）：我的消息行（flex-row-reverse 下位于气泡左侧） */}
-          {mine && m.replyFail ? (
-            <button
-              type="button"
-              data-testid={`wxgrp-replyfail-${m.id}`}
-              aria-label="AI 回复失败，点击重试"
-              title="AI 回复失败，点击重试"
-              onClick={() => retryGroupTurn(m)}
-              className="flex h-[20px] w-[20px] shrink-0 cursor-pointer self-center items-center justify-center rounded-full bg-[#FA5151] text-[13px] font-bold leading-none text-white transition-opacity active:opacity-70"
-            >
-              !
-            </button>
-          ) : null}
+          {!grpExtendUp && quoteBlock}
+          {!grpExtendUp && replyFailBadge}
         </div>
       </div>
+      {/* v3.6 往上延伸档附属内容：引用/失败徽标渲染在行容器下方（对侧留头像宽+间距 46px）——
+          行内只有头像+名字+气泡，气泡底=头像底恒成立（挂底角的小尾巴恒在头像底部同一位置） */}
+      {grpExtendUp && (
+        <div className={`mb-3 flex flex-col ${mine ? 'items-end pr-[46px]' : 'items-start pl-[46px]'}`}>
+          {quoteBlock}
+          {replyFailBadge}
+        </div>
+      )}
+      </>
     );
   };
 
   return (
-    <div className="relative flex h-full flex-col bg-[#EDEDED] dark:bg-[#111111]">
+    <div
+      data-liquid-theme={liquid ? 'true' : 'false'}
+      data-rt-theme={retro ? 'true' : 'false'}
+      className={
+        liquid
+          ? /* 液态/iOS 新版（与私聊同款）：lg-root 玻璃页面底接管 */
+            `lg-root relative flex h-full flex-col text-black dark:text-white${iosAny ? ' ios-tail-scope' : ''}`
+          : retro
+          ? /* 古早（与私聊同款）：rt-chat-bg 灰底 + 深灰顶栏 */
+            'rt-chat-bg relative flex h-full flex-col text-black dark:text-white'
+          : iosOld
+          ? /* v2.4.40 iOS 旧版（与私聊同款）：iOS 分组背景浅灰页面底 */
+            'relative flex h-full flex-col bg-[#F2F2F7] text-black dark:bg-[#0E0E10] dark:text-white'
+          : 'relative flex h-full flex-col bg-[#EDEDED] text-black dark:bg-[#111111] dark:text-white'
+      }
+    >
       {/* v1.3 Shizuku：AI 使用技能 → 聊天界面正中的椭圆形胶囊浮层（pointer-events-none 不挡交互） */}
       {/* 聊天背景层（聊天信息页设置：纯色/图片；顶栏与输入栏自身有底色，不受影响；按群独立） */}
       {bg.mode !== 'default' && (
         <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-0" style={chatBgLayerStyle(bg, bgImageUrl)} />
       )}
-      {/* 顶栏：与消息区/输入栏同色无边框（同私聊，pt 与私聊会话页保持一致）；多选模式下变为「取消 + 已选计数」操作栏（与单聊一致） */}
-      <div className="relative z-10 shrink-0 bg-[#EDEDED] pt-[42px] dark:bg-[#111111]">
+      {/* 液态/iOS 主题（与私聊同款）：顶部渐变磨砂带——消息滚入顶栏下方被渐进模糊
+          （顶缘全模糊 → 96px 处透明；不拦截交互，顶栏铭件浮于其上） */}
+      {(liquid || iosOld) && (
+        <div aria-hidden="true" data-testid="wx-groupchat-top-blur" className="lg-top-blur pointer-events-none absolute inset-x-0 top-0 z-[15] h-[96px]" />
+      )}
+      {/* 顶栏：与消息区/输入栏同色无边框（同私聊，pt 与私聊会话页保持一致）；多选模式下变为「取消 + 已选计数」操作栏（与单聊一致）。
+          主题（机主令「群聊切主题后与私聊完全一致」）：液态/iOS 旧版 → 透明悬浮 + 玻璃胶囊钮；
+          古早 → rt-dark 深灰安卓顶栏；默认 → 原微信灰（像素级不变）。名字区保持群聊结构（群名+人数，居中可点） */}
+      <div
+        className={
+          'wx-group-topbar ' +
+          (liquid || iosOld
+            ? 'pointer-events-none absolute inset-x-0 top-0 z-20 shrink-0 bg-transparent pt-[42px]'
+            : retro
+            ? 'rt-dark relative z-10 shrink-0 pt-[42px] text-white [&_button]:text-white'
+            : 'relative z-10 shrink-0 bg-[#EDEDED] pt-[42px] dark:bg-[#111111]')
+        }
+      >
         {selectMode ? (
-          <div className="flex h-11 items-center px-2">
+          <div className="flex h-11 items-center px-2 [&_button]:pointer-events-auto">
             <button type="button" data-testid="wx-grp-select-cancel" onClick={exitSelect} className="flex items-center px-1 text-[16px] active:opacity-50">
               取消
             </button>
@@ -5247,14 +5379,41 @@ export function WxGroupChatPage({
             )}
           </div>
         ) : (
-        <div className="flex h-11 items-center px-2">
-          <button type="button" aria-label="返回" onClick={onBack} className="flex items-center px-1 active:opacity-50">
-            <ChevronLeft className="h-7 w-7" strokeWidth={2} />
+        <div className="flex h-11 items-center px-2 [&_button]:pointer-events-auto">
+          <button
+            type="button"
+            aria-label="返回"
+            onClick={onBack}
+            className={
+              liquid
+                ? 'lg-chip flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full active:opacity-60'
+                : iosOld
+                ? 'ios-glass-chip flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full active:opacity-60'
+                : 'flex items-center px-1 active:opacity-50'
+            }
+          >
+            <ChevronLeft className={liquid || iosOld ? 'h-[22px] w-[22px]' : 'h-7 w-7'} strokeWidth={2} />
           </button>
           <button type="button" onClick={onOpenInfo} data-testid="wx-groupchat-openinfo" className="flex min-w-0 flex-1 items-center justify-center gap-1.5 active:opacity-60">
-            <span className="max-w-[220px] truncate text-[17px] font-medium">{groupDisplayName(group)}({members.length + 1})</span>
+            <span
+              className={
+                liquid
+                  ? /* 液态（与私聊同款）：名字椭圆形玻璃胶囊包裹（黑色粗体字） */
+                    'lg-title flex min-w-0 items-center gap-1.5 truncate rounded-full px-[16px] py-[6px] text-[16px] font-semibold'
+                  : iosOld
+                  ? /* v2.5.9 iOS 主题（与私聊同款）：名字独立毛玻璃胶囊（悬浮顶栏语言） */
+                    'ios-glass-chip flex min-w-0 items-center gap-1.5 truncate rounded-full px-[16px] py-[6px] text-[16px] font-semibold'
+                  : 'max-w-[220px] truncate text-[17px] font-medium'
+              }
+            >
+              {groupDisplayName(group)}({members.length + 1})
+            </span>
             {flags[groupRowId(gid)]?.muted === true && (
-              <BellOff className="h-4 w-4 shrink-0 text-black/30 dark:text-white/30" strokeWidth={2} aria-label="消息免打扰" />
+              <BellOff
+                className={`h-4 w-4 shrink-0 ${retro ? 'text-white/60' : 'text-black/30 dark:text-white/30'}`}
+                strokeWidth={2}
+                aria-label="消息免打扰"
+              />
             )}
           </button>
           <button
@@ -5262,7 +5421,13 @@ export function WxGroupChatPage({
             aria-label="聊天信息"
             onClick={onOpenInfo}
             data-testid="wx-groupchat-info"
-            className="px-2 active:opacity-50"
+            className={
+              liquid
+                ? 'lg-chip flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full active:opacity-60'
+                : iosOld
+                ? 'ios-glass-chip flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full active:opacity-60'
+                : 'px-2 active:opacity-50'
+            }
           >
             {/* 微信同款「···」三点图标 */}
             <span className="flex items-center gap-[3px]" aria-hidden="true">
@@ -5287,7 +5452,12 @@ export function WxGroupChatPage({
             setVisibleCount((v) => v + WINDOW_STEP);
           }
         }}
-        className="no-scrollbar relative z-10 min-h-0 flex-1 overflow-y-auto px-3 py-2"
+        className={`no-scrollbar relative z-10 min-h-0 flex-1 overflow-y-auto px-3 ${
+          (liquid || iosOld)
+            ? /* 液态/iOS 旧版（与私聊同款）：顶栏/输入栏悬浮——消息区上/下让位（pt 96 避开悬浮顶栏、pb 132 避开悬浮输入栏） */
+              'pb-[132px] pt-[96px]'
+            : 'py-2'
+        }`}
         data-testid="wx-groupchat-list"
       >
         {msgs.length === 0 && (
@@ -5750,9 +5920,22 @@ export function WxGroupChatPage({
         <ChatNewMsgPill show={showNewMsg} onClick={scrollToBottom} />
       </div>
 
-      {/* 输入区：与私聊同款灰底；@ 描边圆钮；表情/加号/图片/相机/位置与单聊完全对齐（共用同一套组件）；
+      {/* 输入区（机主令「与私聊输入栏完全一致，去掉 @ 圆钮」：键入 @ 仍可唤起成员浮层）；
+          主题与私聊同款：液态/iOS 旧版 → 整组输入铭件悬浮在消息流上（父容器透明）；
+          古早 → rt-inputbar 拟物输入条；默认 → 原微信灰底（像素级不变）。
           多选模式下变为批量删除/分享/收藏操作栏（与单聊一致） */}
-      <div className="relative z-10 shrink-0 border-t border-black/[0.07] bg-[#EDEDED] dark:border-white/[0.06] dark:bg-[#111111]">
+      <div
+        className={
+          (liquid || iosOld)
+            ? /* v2.5.9 机主令「iOS 主题和液体玻璃主题聊天界面底部输入框：按钮排下面的毛玻璃
+                 背景条去掉，按钮像一个个独立胶囊悬浮在聊天内容上」：整组输入铭件绝对定位
+                 浮在消息流上，父容器完全透明，消息从背后穿行（与私聊同款悬浮） */
+              'absolute inset-x-0 bottom-0 z-10 bg-transparent'
+            : retro
+            ? 'rt-inputbar relative z-10 shrink-0'
+            : 'relative z-10 shrink-0 border-t border-black/[0.07] bg-[#EDEDED] dark:border-white/[0.06] dark:bg-[#111111]'
+        }
+      >
         {selectMode ? (
           <div className="flex items-center justify-around px-6 pb-[26px] pt-3" data-testid="wx-grp-select-bar">
             <button
@@ -5809,32 +5992,16 @@ export function WxGroupChatPage({
             </div>
           </div>
         )}
-        <div className="px-2.5 pb-[18px] pt-2">
+        <div className={liquid || iosOld ? 'px-2.5 pb-[max(14px,calc(env(safe-area-inset-bottom)+10px))] pt-1' : 'px-2.5 pb-[18px] pt-2'}>
           {/* 输入框上方快捷功能条（输入框自定义 › 输入框上方功能；群聊只含群内可用的功能） */}
           {quickItems.length > 0 && (
             <div className="mb-1.5">
-              <ChatQuickBar items={quickItems} testPrefix="wxg" className="-mx-2.5 px-2.5" />
+              <ChatQuickBar items={quickItems} liquid={liquid} retro={retro} testPrefix="wxg" className={liquid ? '-mx-2.5 px-2.5' : '-mx-2.5 px-2.5'} />
             </div>
           )}
-          <div className="flex items-end gap-2.5">
-            <button
-              type="button"
-              aria-label="提及成员"
-              data-testid="wx-groupchat-at"
-              aria-expanded={atOpen}
-              onClick={() => {
-                setStickerOpen(false);
-                setPlusOpen(false);
-                setVoiceMode(false);
-                setAtOpen((v) => !v);
-              }}
-              className={`shrink-0 active:opacity-70 ${atOpen ? 'text-[#07C160]' : ''}`}
-            >
-              <span className="flex h-9 w-9 items-center justify-center rounded-full border-[1.5px] border-black/90 text-black/85 transition-colors active:bg-black/[0.06] dark:border-white/75 dark:text-white/85 dark:active:bg-white/10">
-                <AtSign className="h-5 w-5" strokeWidth={2} />
-              </span>
-            </button>
-            {/* 语音输入切换（@ 旁边，与微信单聊同款声波圆钮）：语音模式下输入框替换为「按住 说话」胶囊 */}
+          <div className={`flex items-center ${iosT ? 'gap-3' : 'gap-2'}`}>
+            {/* 语音输入切换（与微信单聊同款声波圆钮，按主题换胶囊/拟物）：语音模式下输入框替换为「按住 说话」胶囊。
+                （机主令：@ 描边圆钮已移除——输入栏与单聊同款；键入 @ 仍唤起成员浮层） */}
             <button
               type="button"
               aria-label={voiceMode ? '切换到键盘输入' : '语音输入'}
@@ -5849,20 +6016,37 @@ export function WxGroupChatPage({
               className="shrink-0 active:opacity-70"
             >
               <span
-                className={`flex h-7 w-7 items-center justify-center rounded-full border-[1.5px] transition-colors active:bg-black/[0.05] dark:active:bg-white/10 ${
-                  voiceMode
-                    ? 'border-[#07C160]/70 bg-[#07C160]/[0.08] text-[#07C160]'
-                    : 'border-black/80 text-black/85 dark:border-white/70 dark:text-white/90'
-                }`}
+                className={
+                  iosOld
+                    ? /* v2.5.9 iOS 主题（与私聊同款）：玻璃正圆钮（ios-glass-chip 毛玻璃胶囊） */
+                      'ios-glass-chip flex h-[33px] w-[33px] items-center justify-center rounded-full text-foreground transition-transform active:scale-95 dark:text-white'
+                    : liquid
+                    ? /* 液态（与私聊同款）：玻璃圆圈包裹黑圈语音钮 */ 'lg-chip flex h-[33px] w-[33px] items-center justify-center rounded-full transition-transform active:scale-95'
+                    : retro
+                    ? /* 古早（与私聊同款）：拟物方角按钮（rt-btn 材质） */
+                      'rt-btn flex h-[32px] w-[32px] items-center justify-center text-[#3A3E4C] active:opacity-70'
+                    : /* 与单聊同款（第一百轮口径）：外圈 30px 圆钮 */ 'flex h-[30px] w-[30px] items-center justify-center rounded-full border-[1.5px] border-black/85 text-black/90 transition-colors active:bg-black/[0.05] dark:border-white/70 dark:text-white/90 dark:active:bg-white/10'
+                }
               >
-                {/* 键盘模式 → 声波图标（点按进语音）；语音模式 → 键盘图标（点按切回键盘）。
-                    第一百轮：外圈圆 h-8→h-7（32→28px）、声波 22→19px 与单聊口径一致（再调小一档） */}
-                {voiceMode ? <KeyboardGlyph size={17} /> : <VoiceWaveGlyph size={19} />}
+                {iosOld ? (
+                  voiceMode ? <KeyboardGlyph size={16} /> : <VoiceWaveGlyph size={17} />
+                ) : liquid ? (
+                  <span className="flex h-[24px] w-[24px] items-center justify-center rounded-full border-[1.5px] border-black/85 text-black/90 dark:border-white/70 dark:text-white/90">
+                    {/* 键盘模式 → 声波图标（点按进语音）；语音模式 → 键盘图标（点按切回键盘） */}
+                    {voiceMode ? <KeyboardGlyph size={15} /> : <VoiceWaveGlyph size={16} />}
+                  </span>
+                ) : retro ? (
+                  /* 古早：按钮 32px，图标按比例缩一档 */
+                  voiceMode ? <KeyboardGlyph size={16} /> : <VoiceWaveGlyph size={18} />
+                ) : (
+                  /* 键盘模式 → 声波图标（点按进语音）；语音模式 → 键盘图标（点按切回键盘） */
+                  voiceMode ? <KeyboardGlyph size={16} /> : <VoiceWaveGlyph size={17} />
+                )}
               </span>
             </button>
             {voiceMode ? (
               /* 语音输入模式：按住说话（上滑/左滑取消，右滑转文字，松开发送；转写进群成员上下文） */
-              <VoiceHoldBar rec={rec} testId="wxg-voice-hold" />
+              <VoiceHoldBar rec={rec} testId="wxg-voice-hold" glass={liquid} />
             ) : (
               <div className="relative min-w-0 flex-1">
                 <ChatRichInput
@@ -5892,7 +6076,19 @@ export function WxGroupChatPage({
                   placeholder={ttsSend ? '输入文字，发送后转为语音' : chatPlaceholder(chatDecorWx)}
                   placeholderClass="absolute inset-0 flex items-center pl-3 pr-9 text-[16px] text-black/30 dark:text-white/30"
                   testId="wx-groupchat-input"
-                  className="block max-h-[132px] min-h-[36px] w-full overflow-y-auto rounded-[5px] border border-black/[0.04] bg-white py-[7px] pl-3 pr-9 text-[16px] leading-[22px] caret-[#07C160] shadow-[0_1px_2px_rgba(0,0,0,0.04),0_5px_14px_rgba(0,0,0,0.05)] outline-none transition-all duration-200 selection:bg-[#07C160]/20 focus-visible:border-[#07C160]/40 focus-visible:shadow-[0_0_0_3.5px_rgba(7,193,96,0.13),0_5px_16px_rgba(0,0,0,0.05)] dark:border-white/[0.07] dark:bg-[#232323] dark:shadow-none dark:focus-visible:border-[#07C160]/45 dark:focus-visible:shadow-[0_0_0_3.5px_rgba(7,193,96,0.17)]"
+                  className={`block max-h-[132px] w-full overflow-y-auto py-[9px] pl-3 pr-9 text-[16px] leading-[22px] ${iosAcc.caret} outline-none transition-all duration-200 ${
+                    iosOld
+                      ? /* v2.5.9 iOS 主题（与私聊同款）：毛玻璃胶囊输入框 */
+                        'ios-glass-chip min-h-[36px] rounded-full'
+                      : liquid
+                      ? /* 液态（与私聊同款）：毛玻璃椭圆输入胶囊（比背景稍深一档 + 内阴影下陷感） */
+                        'lg-input min-h-[36px] rounded-full shadow-[inset_0_1px_3px_rgba(31,38,135,0.10)]'
+                      : retro
+                      ? /* 古早（与私聊同款）：白底内凹硬边输入框 */
+                        'rt-input min-h-[34px] rounded-[4px] text-black'
+                      : /* 与单聊同款（第九十三轮口径）：高 40px、圆角 6px、白底浅投影 */
+                        'min-h-[40px] rounded-[6px] bg-white shadow-[0_1px_3px_rgba(0,0,0,0.06)] dark:bg-[#232323] dark:shadow-none'
+                  }`}
                 />
                 {/* 文字转语音开关（声波图标收进输入框内部右侧，与单聊同款）：
                     开启后输入文字发送为语音气泡（本地仿真，无需配置语音 API，点击不出声） */}
@@ -5906,28 +6102,88 @@ export function WxGroupChatPage({
                     setTtsSend(nv);
                     onToast(nv ? '已开启文字转语音：发送后为语音气泡' : '已关闭文字转语音');
                   }}
-                  className={`absolute bottom-[2px] right-1 flex h-8 w-8 items-center justify-center rounded-full transition-colors active:opacity-60 ${ttsSend ? 'text-[#07C160]' : 'text-black/40 dark:text-white/40'}`}
+                  className={`absolute bottom-[2px] right-1 flex h-8 w-8 items-center justify-center rounded-full transition-colors active:opacity-60 ${ttsSend ? iosAcc.tts : 'text-black/40 dark:text-white/40'}`}
                 >
                   <AudioLines className="h-5 w-5" strokeWidth={ttsSend ? 2.2 : 1.8} />
                 </button>
               </div>
             )}
-            {/* 表情按钮常驻（真机微信同款排版）：有内容时排在发送键左侧，不再被发送键替换/遮挡 */}
-            <button
-              type="button"
-              aria-label="表情"
-              data-testid="wx-groupchat-sticker"
-              aria-expanded={stickerOpen}
-              onClick={() => {
-                setPlusOpen(false);
-                setAtOpen(false);
-                setStickerOpen((v) => !v);
-              }}
-              className={`flex h-9 w-9 shrink-0 items-center justify-center active:opacity-60 ${stickerOpen ? 'text-[#07C160]' : ''}`}
-            >
-              <Smile className="h-[26px] w-[26px]" strokeWidth={1.7} />
-            </button>
-            {draft.trim() || canDispatch || pendingImgs.length > 0 ? (
+            {/* 表情 + 加号：iOS 新版 = 玻璃胶囊组（表情常驻，空输入时加号在内）；
+                液态 = 共用一个玻璃椭圆包裹（无内容时加号在内，有内容时移出换发送键）；
+                iOS 旧版/默认/古早 = 表情常驻独立钮，有内容时发送键换下加号位（与私聊同款） */}
+            {liquid || iosOld ? (
+              <div className={iosOld ? 'flex shrink-0 items-center gap-2' : 'lg-chip flex shrink-0 items-center gap-1 rounded-full p-[4px]'}>
+                <button
+                  type="button"
+                  aria-label="表情"
+                  data-testid="wx-groupchat-sticker"
+                  aria-expanded={stickerOpen}
+                  onClick={() => {
+                    /* 三面板互斥（与私聊同款）：录音按住中不允许切换，开表情面板时退出语音模式并关加号面板 */
+                    if (rec.phase !== 'idle') return;
+                    setVoiceMode(false);
+                    setPlusOpen(false);
+                    setAtOpen(false);
+                    setStickerOpen((v) => !v);
+                  }}
+                  className={
+                    iosOld
+                      ? 'ios-glass-chip flex h-[33px] w-[33px] items-center justify-center rounded-full text-foreground active:opacity-60 dark:text-white'
+                      : 'flex h-[30px] w-[30px] items-center justify-center active:opacity-60'
+                  }
+                >
+                  <Smile
+                    className={`h-[21px] w-[21px] ${stickerOpen ? iosAcc.smile : 'text-black/85 dark:text-white/85'}`}
+                    strokeWidth={2}
+                  />
+                </button>
+                {!(draft.trim() || canDispatch || pendingImgs.length > 0) && (
+                  <button
+                    type="button"
+                    aria-label="更多功能"
+                    data-testid="wx-groupchat-plus"
+                    onClick={() => {
+                      /* 三面板互斥（与私聊同款）：开加号面板时退出语音模式并关表情面板 */
+                      if (rec.phase !== 'idle') return;
+                      setVoiceMode(false);
+                      setStickerOpen(false);
+                      setAtOpen(false);
+                      setPlusOpen((v) => !v);
+                    }}
+                    className={
+                      iosOld
+                        ? 'ios-glass-chip flex h-[33px] w-[33px] items-center justify-center rounded-full text-foreground active:opacity-60 dark:text-white'
+                        : 'flex h-[28px] w-[28px] items-center justify-center active:opacity-60'
+                    }
+                  >
+                    <CirclePlus
+                      className={`h-[21px] w-[21px] text-black/85 dark:text-white/85 transition-transform duration-200 ${plusOpen ? 'rotate-45' : ''}`}
+                      strokeWidth={1.8}
+                    />
+                  </button>
+                )}
+              </div>
+            ) : (
+              /* 表情钮常驻（真机微信同款排版）：有内容时排在发送键左侧，不再被发送键替换/遮挡 */
+              <button
+                type="button"
+                aria-label="表情"
+                data-testid="wx-groupchat-sticker"
+                aria-expanded={stickerOpen}
+                onClick={() => {
+                  /* 三面板互斥（与私聊同款）：录音按住中不允许切换，开表情面板时退出语音模式并关加号面板 */
+                  if (rec.phase !== 'idle') return;
+                  setVoiceMode(false);
+                  setPlusOpen(false);
+                  setAtOpen(false);
+                  setStickerOpen((v) => !v);
+                }}
+                className="flex h-10 w-[30px] shrink-0 items-center justify-center active:opacity-60"
+              >
+                <Smile className={`h-[24px] w-[24px] ${stickerOpen ? iosAcc.smile : ''}`} strokeWidth={2} />
+              </button>
+            )}
+            {(draft.trim() || canDispatch || pendingImgs.length > 0) ? (
               <button
                 type="button"
                 aria-label={ttsSend && draft.trim() ? '发送（转语音）' : pendingImgs.length > 0 ? (draft.trim() ? `发送文字和 ${pendingImgs.length} 张图片` : `发送 ${pendingImgs.length} 张图片`) : draft.trim() ? '发送' : '发送（让成员回复）'}
@@ -5938,25 +6194,45 @@ export function WxGroupChatPage({
                   if (draft.trim() || pendingImgs.length) send();
                   else dispatchBatch();
                 }}
-                className="flex h-9 shrink-0 items-center justify-center rounded-[4px] bg-[#07C160] px-4 text-[14px] font-medium text-white active:bg-[#06AD56] disabled:opacity-50"
+                className={
+                  iosAny
+                    ? /* v2.4.40 机主令「微信QQ iOS主题发送按钮变成↑蓝色」：信息 App 同款蓝色圆形 ↑ 发送键（与私聊同款） */
+                      'flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full bg-[#007AFF] text-white shadow-[0_3px_10px_rgba(0,122,255,0.35)] transition active:scale-90 disabled:opacity-50'
+                    : liquid
+                    ? /* 液态（纯液态主题保持微信绿；与私聊同款小号胶囊发送键） */
+                      `flex h-[27px] shrink-0 items-center justify-center rounded-full px-3.5 text-[12px] font-medium text-white transition-transform active:scale-95 disabled:opacity-50 ${iosAcc.send}`
+                    : retro
+                    ? /* 古早（与私聊同款）：复古绿渐变拟物发送键 */
+                      'rt-send flex h-8 shrink-0 items-center justify-center px-3 text-[13px] font-semibold text-[#1E3A0C] active:opacity-80 disabled:opacity-50'
+                    : /* 与单聊同款（v2.3/v2.4.40 口径）：小号绿发送键 */ '-ml-1.5 flex h-[26px] shrink-0 items-center justify-center rounded-[6px] bg-[#07C160] px-2.5 text-[12px] font-medium text-white active:bg-[#06AD56] disabled:opacity-50'
+                }
               >
-                发送
+                {iosAny ? (
+                  <ArrowUp className="h-[18px] w-[18px]" strokeWidth={2.6} aria-hidden="true" />
+                ) : (
+                  '发送'
+                )}
               </button>
-            ) : (
+            ) : /* 液态/iOS 旧版的加号已由上方玻璃胶囊分支渲染（空输入时），
+                   此处兜底裸加号只留给默认/古早——不再双加号（与私聊 v2.5.12 修复同口径） */
+            !liquid && !iosOld ? (
               <button
                 type="button"
                 aria-label="更多功能"
                 data-testid="wx-groupchat-plus"
                 onClick={() => {
+                  /* 三面板互斥（与私聊同款）：开加号面板时退出语音模式并关表情面板 */
+                  if (rec.phase !== 'idle') return;
+                  setVoiceMode(false);
                   setStickerOpen(false);
                   setAtOpen(false);
                   setPlusOpen((v) => !v);
                 }}
-                className="ml-1 flex h-9 w-9 shrink-0 items-center justify-center active:opacity-60"
+                className="-ml-1.5 flex h-10 w-[30px] shrink-0 items-center justify-center active:opacity-60"
               >
-                <CirclePlus className={`h-[26px] w-[26px] transition-transform duration-200 ${plusOpen ? 'rotate-45' : ''}`} strokeWidth={1.5} />
+                <CirclePlus className={`h-[24px] w-[24px] transition-transform duration-200 ${plusOpen ? 'rotate-45' : ''}`} strokeWidth={1.8} />
               </button>
-            )}
+            ) : null}
           </div>
           {/* 发图预览条（需求2）：选图后先列在输入行下方（62px 缩略图 + 右上角 × 移除），点主发送按钮才真正发出
               （可与输入框文字一起发送，见 send）；加号/表情面板打开时隐藏（面板优先展示） */}
@@ -5981,9 +6257,19 @@ export function WxGroupChatPage({
             </div>
           )}
         </div>
-        {/* 表情面板 / 加号面板（与单聊共用同一套组件与布局） */}
-        {stickerOpen && <WxStickerPanel onPick={sendSticker} onPickBuiltin={insertBuiltinEmoji} onClose={() => setStickerOpen(false)} onToast={onToast} />}
-        {plusOpen && <WxGroupPlusPanel onAction={handlePlusAction} />}
+        {/* 表情面板 / 加号面板（与单聊共用同一套组件与布局；主题按私聊同款传 liquid/glass） */}
+        {stickerOpen && <WxStickerPanel onPick={sendSticker} onPickBuiltin={insertBuiltinEmoji} onClose={() => setStickerOpen(false)} onToast={onToast} liquid={liquid} glass={iosAny} />}
+        {/* 加号面板：液态主题下悬浮在输入区上方（与私聊同款右锚定 248px 玻璃列表），
+            其余主题保持原展开行为（默认/古早/iOS 旧版与私聊同口径配色） */}
+        {plusOpen && (
+          liquid ? (
+            <div className="absolute bottom-full right-2.5 z-30 w-[248px]">
+              <WxGroupPlusPanel onAction={handlePlusAction} liquid />
+            </div>
+          ) : (
+            <WxGroupPlusPanel onAction={handlePlusAction} retro={retro} glass={iosAny} />
+          )
+        )}
         {/* @ 成员浮层：锚定输入区容器上方（含面板与引用条也不遮挡） */}
         {atOpen && (
           <>

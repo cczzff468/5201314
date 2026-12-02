@@ -969,9 +969,8 @@ export function FriendDeleteConfirmDialog({
 }
 
 /** 回复条数选择页（聊天设置二级页）：AI 像真人一样按选定条数连发多条消息。
- *  groupMode = 群聊语义（#34）：群引擎对单成员每轮硬上限 5 条（群页 Math.min(N,5)，
- *  buildReplyCountPrompt groupMode 同口径），高档位就地加注 + 页脚说明，展示不再与实际不符；
- *  单聊不传该参，行为与旧版完全一致（向后兼容）。 */
+ *  群聊已按机主令移除独立设置与每轮 5 条上限（各成员条数跟随会话自己的档位），
+ *  groupMode 参数保留向后兼容（当前无调用方传入，行为与单聊一致）。 */
 
 export function ChatReplyCountPage({
   variant,
@@ -985,7 +984,7 @@ export function ChatReplyCountPage({
   value: number;
   onBack: () => void;
   onSelect: (n: number) => void;
-  /** 群聊语义：高档位按每轮 5 条生效（群聊中每位成员每轮最多 5 条） */
+  /** 群聊语义（历史参数，已无上限收敛逻辑，保留向后兼容） */
   groupMode?: boolean;
 }) {
   const wx = variant === 'wx';
@@ -1042,10 +1041,6 @@ export function ChatReplyCountPage({
               >
                 <span>
                   {n} 条
-                  {/* #34 群聊语义：引擎单成员每轮上限 5 条（群页 runCharTurn 的 Math.min(N,5)），高档位就地加注 */}
-                  {groupMode && n > 5 && (
-                    <span className="ml-1 text-[12px] text-black/35 dark:text-white/35">群聊按 5 条生效</span>
-                  )}
                 </span>
                 {value === n && (
                   <span className="grid place-items-center" style={{ color: accent }} aria-label="已选中">
@@ -1057,9 +1052,7 @@ export function ChatReplyCountPage({
           ))}
         </div>
         <p className="px-1 pt-3 text-[12.5px] leading-[1.6] text-black/40 dark:text-white/40">
-          {groupMode
-            ? '群聊中每位成员每轮最多发 5 条（给其他成员留出发言空间，避免一个人刷屏）：选择更高档位时也按每轮 5 条生效；换一个群需要单独设置。'
-            : '对方将按选定条数像真人一样连续发送多条消息，每条独立一个气泡：话少的角色可以少发，话多的角色会放开连发；换一个聊天对象需要单独设置。'}
+          对方将按选定条数像真人一样连续发送多条消息，每条独立一个气泡：话少的角色可以少发，话多的角色会放开连发；换一个聊天对象需要单独设置。
         </p>
       </div>
     </div>

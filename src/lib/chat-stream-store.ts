@@ -901,8 +901,10 @@ async function runStream(rt: StreamRuntime, opts: BeginChatStreamOptions): Promi
     const multiCount = Math.max(1, Math.floor(Number(opts.replyCount) || 0));
     let requestMessages: ChatPayloadMessage[] = workMessages;
     if (multiCount > 1) {
+      // 群聊末端提醒：与私聊同口径条数（机主令移除群聊每轮 5 条上限）；
+      // 群聊下限钉 2（话再少也拆成回应+补充两句），私聊用 replyMinTarget
       const isGroupKey = opts.sessionKey.includes(':group:');
-      const range = isGroupKey ? `2~${Math.min(multiCount, 5)}` : `${replyMinTarget(multiCount)}~${multiCount}`;
+      const range = isGroupKey ? `2~${multiCount}` : `${replyMinTarget(multiCount)}~${multiCount}`;
       const note = isGroupKey
         ? `（系统注：这是群聊——把想说的话拆成 ${range} 条短消息连着输出，一句一条、每条单独占一行，按群聊节奏别刷屏。）`
         : `（系统注：这次像真人抱着手机连着说话——把想说的话拆成 ${range} 条短消息，一句一条、每条单独占一行；先回应对方刚说的话，再补充/追问把话题往前滚，不要一句话就结束。）`;
@@ -1068,7 +1070,7 @@ async function runStream(rt: StreamRuntime, opts: BeginChatStreamOptions): Promi
               content:
                 `（系统内部提醒，这条只给你自己看、绝不向对方提起：你这次一条消息都还没有发出去。` +
                 `现在把你想说的连发出来：先回应${isGroup ? '群里' : '他'}刚才说的最新一句，再展开说你自己想说的，` +
-                `一句一条、口语化、每条单独一行，${isGroup ? `发 2~${Math.min(opts.replyCount, 5)} 条` : `发 ${minTarget}~${opts.replyCount} 条`}；` +
+                `一句一条、口语化、每条单独一行，${isGroup ? `发 2~${opts.replyCount} 条` : `发 ${minTarget}~${opts.replyCount} 条`}；` +
                 `不要解释这条提醒、不要客套铺垫，直接输出消息本身。）`,
             },
           ];

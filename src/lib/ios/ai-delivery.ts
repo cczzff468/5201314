@@ -422,6 +422,32 @@ export function sortMsgsByTime<T extends { time: number }>(list: readonly T[]): 
     .map((x) => x.m);
 }
 
+/* ---------------- v3.6 群聊消息时间戳单调逻辑钟（机主令「AI 群聊回复的条数弄乱了」根修） ----------------
+ *  病根：群聊 AI 回复的时间戳是「合成未来时间」（每条 +600~1200ms），而下一批次/下一位成员
+ *  重新取 Date.now() 起步——排序时后来批次的真实时间早于前一批的未来时间戳 → 后来生成的回复
+ *  被排到前面（机主报告「先发出来的两条原本在后面，后来插到中间」）；机主/系统消息的真实时间
+ *  也可能落进未来窗口。私聊 v2.4.43 的 lastSegTime 哨兵只治单成员流内，群聊跨成员/跨批次缺失。
+ *  修复：会话级共享逻辑钟——AI 批次构建与机主/系统消息落盘统一取 nextMonoTime()
+ *  （max(Date.now(), 钟面+1)），钟面单调递增 → 时间戳顺序恒等于入列顺序，排序不再倒置；
+ *  页面重载后钟面由首条落盘消息的 floor（存储尾时间）续走（loadGroupMsgs 已按 time 排序，
+ *  尾条即最大值）。 */
+const monoClock = new Map<string, number>();
+
+/** 取下一个单调时间戳并推进钟面（floor：重载续钟用——传存储里最大消息时间） */
+export function nextMonoTime(sessionKey: string, floor = 0): number {
+  const last = Math.max(monoClock.get(sessionKey) ?? 0, floor);
+  const t = Math.max(Date.now(), last + 1);
+  monoClock.set(sessionKey, t);
+  return t;
+}
+
+/** 只推进钟面不取值（AI 批次构建后把批次末条合成时间记入钟面——
+ *  让随后机主消息的 nextMonoTime 必然落在整批未来时间戳之后，保住插入边界语义） */
+export function markMonoTime(sessionKey: string, t: number): void {
+  const cur = monoClock.get(sessionKey) ?? 0;
+  if (t > cur) monoClock.set(sessionKey, t);
+}
+
 /** 订阅每条投递后的 tick（返回退订函数） */
 export function subscribeAiDelivery(sessionKey: string, cb: () => void): () => void {
   let set = tickListeners.get(sessionKey);

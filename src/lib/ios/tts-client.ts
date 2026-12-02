@@ -1,7 +1,8 @@
 /**
  * 语音 API 共享客户端（电话 / 微信 / QQ 三端共用的 TTS 播放链路）：
  * - 配置来源：设置 App「语音 API」（useSettings.ttsConfig），每次播放现场读取 → 保存即生效，无需重启
- * - 服务商：内置语音 / MiniMax / OpenAI 兼容 / Fish Audio（Task 29）
+ * - 服务商：内置语音 / MiniMax / OpenAI 兼容 / Fish Audio（Task 29）；
+ *   v83：本地引擎哑火时的云端兜底（provider='server' → /api/tts → z-ai-web-dev-sdk，零配置）已恢复
  * - 音色优先级：当前角色 voiceId（每次播放实时从联系人库重读，切角色不沿用缓存；fishaudio: 前缀音色
  *   只在 Fish Audio 服务商下生效）→ 全局默认音色 → 服务商安全默认音色（Fish Audio = 平台默认音色）
  * - 文本清理：剥离舞台动作（*…*、（…）、【…】）与 Markdown/表情等不可朗读标记

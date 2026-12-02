@@ -254,7 +254,7 @@ export function VoiceMsgBubble({
   const nativeColor = decorated || bubbleClassName ? '' : mine ? t.own : t.peer;
   const bubbleCls = isWx
     ? /* v3.5：尾巴侧顶角收 1px（旗帜尾巴顶边与气泡顶齐平无缝，与文本气泡同款） */
-      `wx-voice-bubble relative h-[42px] ${hideTail ? 'rounded-[4px]' : mine ? 'rounded-[4px_1px_4px_4px]' : 'rounded-[1px_4px_4px_4px]'} px-3 ${hideTail ? '' : mine ? 'wx-voice-tail-right' : 'wx-voice-tail-left'} ${nativeColor}${isPlaying ? ' wx-voice-playing' : ''}${anchor}`
+      `wx-voice-bubble relative h-[42px] rounded-[4px] px-3 ${hideTail ? '' : mine ? 'wx-voice-tail-right' : 'wx-voice-tail-left'} ${nativeColor}${isPlaying ? ' wx-voice-playing' : ''}${anchor}`
     : theme === 'im'
       ? `rounded-[18px] ${decorated || bubbleClassName ? '' : mine ? 'text-white' : t.peer}`
       : `rounded-[12px] ${nativeColor}${anchor}`;

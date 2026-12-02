@@ -31,6 +31,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { promptRule } from '@/lib/prompt-entries';
 import {
   ArrowLeftRight,
+  ArrowUp,
   AudioLines,
   Camera,
   Check,
@@ -116,7 +117,7 @@ import { isGroupChatSocialAction } from '@/lib/chat-rich';
 import { fwdRecordDate, fwdRecordTime, fwdRecordTitle, type FwdMode, type FwdRecord, type FwdSheetTarget } from './forward-sheet';
 import { kvGet, kvSet } from '@/lib/ios/idb-kv';
 import { qqChatFlags, useChatFlags, type ChatFlags } from '@/lib/chat-flags';
-import { ChatBgPage, ChatReplyCountPage, ChatToggle, ChatVoiceFreqPage, chatBgLayerStyle, type ChatSettingsBg } from '@/components/apps/chat-settings';
+import { ChatBgPage, ChatToggle, ChatVoiceFreqPage, chatBgLayerStyle, type ChatSettingsBg } from '@/components/apps/chat-settings';
 import { loadStickers, type Sticker } from '@/lib/ios/stickers';
 import { getStickersOn, STICKER_OFF_RULE } from '@/lib/sticker-toggle';
 import { EMOJI_CODE_RULE } from '@/lib/ios/emoji-codes';
@@ -148,9 +149,9 @@ import {
   QQ_QUICK_META,
   type MsgPacket,
 } from './qq';
-import { canPay, executePayment, gainToWallet, loadBankCards, loadPayPwd, loadWallet, round2 } from './qq';
-import { getReplyCount, saveReplyCount, buildReplyCountPrompt, splitReplySegments } from '@/lib/reply-count';
-import { stopSpeaking } from '@/lib/ios/tts-client';
+import { canPay, executePayment, gainToWallet, loadBankCards, loadPayPwd, loadWallet, round2, QQ_BLUE } from './qq';
+import { getReplyCount, buildReplyCountPrompt, splitReplySegments } from '@/lib/reply-count';
+import { cleanTextForTts, stopSpeaking } from '@/lib/ios/tts-client';
 import { VoiceMsgBubble, type VoiceMsgData } from '@/components/apps/voice-bubble';
 import { QqVoicePanel, SttPreviewOverlay, useSttPreview, useVoiceRecorder, type VoiceRecordResult, type VoiceRecordZone } from '@/components/apps/voice-input';
 import { autoTranscribeForAi, transcribeAudioBlob } from '@/lib/ios/stt-client';
@@ -185,16 +186,19 @@ import { useEnterSend, setEnterSend, guardEnterToSend } from '@/lib/enter-send';
 import { applyWbUserBlocks, collectWbBlocks, wbRulesBlock, wbScanText } from '@/lib/ios/worldbook';
 import { buildLocationBlock, locationAiText, locFromRich } from '@/lib/ios/chat-location';
 import { useSettings } from '@/lib/ios/store';
+// 群设置页顶栏主题（机主令「群聊切主题后设置页顶栏也跟随」）：与私聊聊天设置页同源皮肤上下文
+// （由 QQ App 根 ChatSkinProvider 下发：液态含 iOS；古早独立）
+import { useChatSkin } from '@/lib/ios/chat-skin';
 // v2.5.15（机主令「群聊气泡也接入装扮系统（目前只有私聊）」）：文本/语音气泡按
 // bubbleVisual 渲染——与私聊同一装扮语言（纯色/七彩/毛玻璃/液态/古早/iOS + 尾巴策略）
-import { bubbleVisual, TAIL_CLIP_LEFT, TAIL_CLIP_RIGHT } from '@/lib/ios/bubble-style';
+import { bubbleVisual, iosChatNew, isIosTheme, isLiquidTheme, isRetroTheme, TAIL_CLIP_LEFT, TAIL_CLIP_RIGHT } from '@/lib/ios/bubble-style';
 // v1.9.12 聊天滚动重做（全端共享）：进入即到底/发送必到底/贴底跟随/看历史时「有新消息」轻提示
 import { ChatNewMsgPill, useChatAutoScroll } from '@/hooks/use-chat-autoscroll';
 import { chatPlaceholder, resolveQuickKeys } from '@/lib/ios/chat-decor';
 import { ChatQuickBar, type QuickBarItem } from './chat-quick-bar';
 import { pushChatNotification, notifyPreviewText } from '@/lib/ios/island-notify';
 import { playNotifySound } from '@/lib/ios/notify-sound';
-import { appendWithBoundary, isAiDelivering, markDeliverBoundary, peekPendingMsgs, sortMsgsByTime, scheduleAiDelivery, subscribeAiDelivery, subscribeAiDeliveryActive, typingDelayOf } from '@/lib/ios/ai-delivery';
+import { appendWithBoundary, isAiDelivering, markDeliverBoundary, markMonoTime, nextMonoTime, peekPendingMsgs, sortMsgsByTime, scheduleAiDelivery, subscribeAiDelivery, subscribeAiDeliveryActive, typingDelayOf } from '@/lib/ios/ai-delivery';
 import { splitVisionDesc } from '@/lib/vision-client';
 import {
   beginChatStream,
@@ -264,9 +268,6 @@ function saveGroupMsgs(groupId: string, msgs: WxGroupMsg[]): void {
 /** 群会话 id（未读/标志/隐藏等以字符串 id 为键的设施共用，与微信群同构） */
 export const qqGroupRowId = (groupId: string) => `group:${groupId}`;
 const sessionKeyOf = (groupId: string) => `qq:group:${groupId}`;
-
-/** 群聊单成员每轮回复条数硬上限（#10/#34）：引擎侧 Math.min(N,5)，信息页展示与设置页加注同口径 */
-const GROUP_REPLY_CAP = 5;
 
 /** 群消息语音数据的本地原文（AI 语音消息/文字转语音运行时携带 localText；
  *  WxGroupMsg.voice 的 lib 层同形声明未含该字段，宽松读取避免到处断言） */
@@ -529,9 +530,18 @@ export function QqGroupAvatar({
 
 // ---------------- 通用小件 ----------------
 
+/** 群设置页通用导航条（机主令「群聊切主题后设置页顶栏也跟随」）：
+ *  液态/iOS = 玻璃导航条（lg-bar 半透毛玻璃，与私聊聊天设置页同语言）；古早 = rt-bar 银灰拟物导航条；
+ *  默认 = 原半透灰毛玻璃（像素级不变）。皮肤上下文与私聊 chat-settings 同源（ChatSkinProvider 下发） */
 function GroupNavBar({ title, onBack, right }: { title: string; onBack: () => void; right?: React.ReactNode }) {
+  const skin = useChatSkin();
+  const barCls = skin.retro
+    ? 'sticky top-0 z-20 shrink-0 pt-[54px] text-black rt-bar dark:text-white'
+    : skin.liquid
+    ? 'lg-bar sticky top-0 z-20 shrink-0 pt-[54px] text-black dark:text-white'
+    : 'sticky top-0 z-20 shrink-0 border-b border-black/[0.05] bg-[#F5F6F7]/95 pt-[54px] backdrop-blur dark:border-white/[0.06] dark:bg-[#111214]/95';
   return (
-    <div className="sticky top-0 z-20 shrink-0 border-b border-black/[0.05] bg-[#F5F6F7]/95 pt-[54px] backdrop-blur dark:border-white/[0.06] dark:bg-[#111214]/95">
+    <div className={barCls}>
       <div className="flex h-12 items-center px-3">
         <button
           type="button"
@@ -834,10 +844,10 @@ export function QqGroupInfoPage({
   const [confirmClear, setConfirmClear] = useState(false);
   const [confirmQuit, setConfirmQuit] = useState(false);
   const [confirmDissolve, setConfirmDissolve] = useState(false);
-  const [replyCountOpen, setReplyCountOpen] = useState(false);
   // AI 语音频率子页（聊天信息二级页；按群独立保存，成员各自人设音色朗读，无需「他的声音」页）
   const [voiceFreqOpen, setVoiceFreqOpen] = useState(false);
-  const [replyCount, setReplyCount] = useState(() => getReplyCount(sessionKeyOf(group.id)));
+  // 回复条数已按机主令移除群聊独立设置：各成员条数直接跟随该角色私聊会话自己的「回复条数」
+  //（getReplyCount(sKey) 同一存储，群引擎发送现场读取——群设置页不再有该入口）
   const [sentenceOn, setSentenceOn] = useState(() => getSentenceSend(sessionKeyOf(group.id)));
   const gid = group.id;
   // 群号（建群时分配的唯一 9 位数字；旧群缺省时惰性补发并落盘，保证每个群的群号都不一样）。
@@ -1246,14 +1256,8 @@ export function QqGroupInfoPage({
         </div>
       )}
 
-      {/* 通用开关卡片（回复条数/分句发送/时间感知；均按群独立） */}
+      {/* 通用开关卡片（分句发送/时间感知；均按群独立；回复条数按机主令移除——成员条数跟随各自会话的设置） */}
       <div className="mx-3 mt-2.5 divide-y divide-black/[0.05] rounded-[12px] bg-white dark:divide-white/[0.06] dark:bg-[#1B1C1F]">
-        <InfoRow
-          label="回复条数"
-          value={`${Math.min(replyCount, GROUP_REPLY_CAP)} 条`}
-          onClick={() => setReplyCountOpen(true)}
-          testId="qq-groupinfo-replycount"
-        />
         <InfoRow
           label="AI 语音频率"
           value={aiVoiceFreqLabel(getAiVoiceFreq(sessionKeyOf(gid)))}
@@ -1826,24 +1830,6 @@ export function QqGroupInfoPage({
         </div>
       )}
 
-      {/* 回复条数页（聊天信息二级页；按群独立，与单聊互不影响；#34 groupMode 群语义：高档位按每轮 5 条生效） */}
-      {replyCountOpen && (
-        <div className="fixed inset-0 z-50">
-          <ChatReplyCountPage
-            variant="qq"
-            value={replyCount}
-            groupMode
-            onBack={() => setReplyCountOpen(false)}
-            onSelect={(n) => {
-              saveReplyCount(sessionKeyOf(gid), n);
-              setReplyCount(n);
-              setReplyCountOpen(false);
-              onToast(`回复条数已设为 ${n} 条`);
-            }}
-          />
-        </div>
-      )}
-
       {/* AI 语音频率页（聊天信息二级页；按群独立保存，命中频率时成员回复的第一条文字升级为语音气泡） */}
       {voiceFreqOpen && (
         <div className="fixed inset-0 z-50">
@@ -2286,11 +2272,17 @@ export function QqGroupChatPage({
   useEffect(() => {
     mountedRef.current = true;
     activeGroupKey = sKey;
+    // v3.6 单调逻辑钟续钟：重载后钟面从存储尾时间（loadGroupMsgs 已按 time 排序，尾条即最大）
+    // 续走——后续机主消息/新批次的时间戳必然落在全部存量消息之后，排序不再倒置
+    {
+      const stored = loadGroupMsgs(gid);
+      if (stored.length > 0) markMonoTime(sKey, stored[stored.length - 1].time);
+    }
     return () => {
       mountedRef.current = false;
       if (activeGroupKey === sKey) activeGroupKey = null;
     };
-  }, [sKey]);
+  }, [sKey, gid]);
 
   /** 流结束后同步落盘消息并清流（与私聊同款：页面存活与否都正确）。
    *  react-hooks/set-state-in-effect：setMsgs 同步调用会级联渲染——并入清流同一个 setTimeout 回调
@@ -2324,10 +2316,18 @@ export function QqGroupChatPage({
    *  已落库、新回合 beginChatStream 未到」窗口内消费边界插到该用户消息之前，提示行浮在用户
    *  刚发的消息上方且随存储持久化。 */
   const appendMsg = useCallback(
-    (m: WxGroupMsg) => {
-      const isMeMsg = m.role === 'me' && m.kind !== 'notice';
-      const isNotice = m.kind === 'notice';
+    (raw: WxGroupMsg) => {
+      const isMeMsg = raw.role === 'me' && raw.kind !== 'notice';
+      const isNotice = raw.kind === 'notice';
       const cur = loadGroupMsgs(gid);
+      // v3.6 单调逻辑钟（机主令「AI 群聊回复的条数弄乱了」根修）：机主/系统消息落盘统一取
+      // nextMonoTime（max(Date.now(), 钟面+1)，floor 含存储尾时间续钟）——必落在全部存量与
+      // 待投递批次的未来合成时间戳之后；AI 消息保留批次构建时的合成时间（构建时钟面已推进到
+      // 批次末条，机主消息因而落在整批之后，插入边界语义由排序自然保住）。
+      const storedMax = cur.length > 0 ? cur[cur.length - 1].time : 0;
+      const m: WxGroupMsg = isMeMsg || isNotice
+        ? { ...raw, time: nextMonoTime(sKey, Math.max(raw.time, storedMax)) }
+        : (markMonoTime(sKey, raw.time), raw);
       // （卡片沉底根治）追加后按 time 稳定排序再落盘/上屏：边界插入位置或磁盘遗留乱序
       // 都在这里归位，不再把乱序写回存储固化（与微信群同口径）
       const next = sortMsgsByTime(isMeMsg || isNotice ? [...cur, m] : appendWithBoundary(sKey, cur, m));
@@ -2741,13 +2741,11 @@ export function QqGroupChatPage({
         // 动作描写（按群独立，回合现场读取）：开启下发 *...* 格式约定，关闭下发显式禁令
         const actionDescOn = getActionDescOn(sKey);
 
-        // 回复条数（按群独立，发送时现场读取）：条数约束跟随聊天设置——单条模式只发一条，
-        // 多条模式条数交给【连发短消息】指令（下方 system 拼装处），此处不再写死。
-        // #10 客户端硬上限：群聊单成员连发条数收敛 min(N,5)——提示词层 buildReplyCountPrompt groupMode
-        // 已同口径收敛，这里对传给 chat-stream-store 的分段器 cap 与 maxTokens 同步收敛（原实现把
-        // 原始 replyCount（最大 30）直接传下去，分段器 cap/maxTokens 不受限，单成员可连发 30 条刷屏）
+        // 回复条数（发送时现场读取，与私聊同一存储）：单条模式只发一条，多条模式条数交给
+        // 【连发短消息】指令（下方 system 拼装处）。按机主令移除群聊每轮 5 条上限——
+        // 各成员按该会话自己的档位连发（不设最大上限，与私聊同语义）。
         // 插话回合固定单条模式（「插话要短，一条就好」；多条连发是正常回合的节奏）
-        const replyCount = interject ? 1 : Math.min(getReplyCount(sKey), GROUP_REPLY_CAP);
+        const replyCount = interject ? 1 : getReplyCount(sKey);
         // 群聊规则（每个角色独立声明：当前是群聊、参与者有谁、只代表自己、禁复读、可互相对话）
         const others = g.memberIds
           .map((id) => contactsRef.current.find((c) => c.id === id))
@@ -2985,6 +2983,8 @@ export function QqGroupChatPage({
           const voiceTurn =
             (m.kind === undefined || m.kind === 'text') &&
             m.content.trim().length > 0 &&
+            // B6：TTS 清洗后为空的内容（纯 *动作描写* 行等）跳过判定（不白吃语音名额）——对齐单聊 chat.tsx
+            cleanTextForTts(m.content).trim().length > 0 &&
             decideAiVoiceMessage(sKey, `${sKey}#${char.id}`);
           const notify = (asVoice: boolean) => {
             const body = asVoice
@@ -3092,7 +3092,8 @@ export function QqGroupChatPage({
                       senderId: char.id,
                       senderName: charName,
                       content: '',
-                      time: Date.now(),
+                      // v3.6：结果通知走单调逻辑钟（floor 含存储尾时间）——永远落在全部存量之后
+                      time: nextMonoTime(sKey, loadGroupMsgs(gid).reduce((mx, x) => Math.max(mx, x.time), 0)),
                       kind: 'notice',
                       noticeText: `${charName} ${res.ok ? `已${verb}` : `${verb}失败`}${short ? `：${short}` : ''}`,
                       noticeRaw: `手机操作${res.ok ? '成功' : '失败'}：${res.text}`,
@@ -3253,7 +3254,9 @@ export function QqGroupChatPage({
           const merged = photoCarry + seg;
           const { send, carry } = splitUnfinishedPhotoTag(merged);
           photoCarry = carry;
-          const built = buildGroupReplyMsgs(send, false, Date.now());
+          const built = buildGroupReplyMsgs(send, false, nextMonoTime(sKey));
+          // v3.6：批次末条合成时间记入钟面——后续批次/机主消息必落在整批之后（跨成员/跨批次不再倒置）
+          if (built.length > 0) markMonoTime(sKey, built[built.length - 1].time);
           if (built.length === 0) return;
           deliveredAny = true;
           onSegmentDelivered?.(built.length); // audit4-L14：通知直调方本轮已有分段排队投递（error 收口判定用）
@@ -3309,7 +3312,9 @@ export function QqGroupChatPage({
             // 至此仍无法闭合的残留（服务端截断）由 stripUnfinishedPhotoTag 兜底剥除，不上屏
             const mergedTail = photoCarry + (replyCount > 1 ? (result.tail ?? '') : result.content);
             photoCarry = '';
-            const built = buildGroupReplyMsgs(stripUnfinishedPhotoTag(mergedTail), replyCount <= 1, Date.now());
+            const built = buildGroupReplyMsgs(stripUnfinishedPhotoTag(mergedTail), replyCount <= 1, nextMonoTime(sKey));
+            // v3.6：批次末条合成时间记入钟面（同 deliverSegment）
+            if (built.length > 0) markMonoTime(sKey, built[built.length - 1].time);
             // 剩余为空且流中也没有任何分段/动作产出 = 该成员本轮无话可说（新版不再落「（…）」占位兜底，
             // 模板文字从聊天记录消失）：按沉默收尾（不投递、不触发级联），与 [SKIP] 同语义
             if (built.length === 0 && !deliveredAny) {
@@ -4275,6 +4280,17 @@ export function QqGroupChatPage({
   const chatDecorQq = useSettings((s) => s.chatDecor.qq);
   // v2.5.15 群聊装扮（机主令「群聊气泡也接入装扮系统」）：与私聊同一配置（QQ 宿主）
   const bubbleStyle = useSettings((s) => s.bubbleStyle);
+  // 群聊铭件主题（机主令「群聊切主题后界面要与私聊完全一致，只有顶栏头像/名字区除外」）：
+  // 与私聊 chat-page 同款判定（liquid 含 iOS 新版；iOS 旧版 iosOld 整条毛玻璃顶/底栏）——
+  // 主题只接管根底/顶栏/输入栏铭件，气泡仍由上方 bubbleStyle 装扮系统管、聊天背景层一行不动；
+  // 默认主题全部走原类（像素级保持现状）
+  const iosChatVer = useSettings((s) => s.iosChatVer.qq);
+  const liquid = isLiquidTheme(bubbleStyle, 'qq') || iosChatNew(bubbleStyle, iosChatVer, 'qq');
+  const retro = isRetroTheme(bubbleStyle, 'qq');
+  const iosT = iosChatNew(bubbleStyle, iosChatVer, 'qq');
+  const iosOld = isIosTheme(bubbleStyle, 'qq') && !iosT;
+  /** iOS 主题任一版本（新旧共用：强调色/发送键） */
+  const iosAny = iosT || iosOld;
   const quickItems: QuickBarItem[] = resolveQuickKeys('qq', chatDecorQq.quickKeys)
     .map((k): QuickBarItem | null => {
       const meta = QQ_QUICK_META[k];
@@ -4782,8 +4798,12 @@ export function QqGroupChatPage({
     const sender = mine ? null : m.senderId === 'unknown' ? null : memberById.get(m.senderId) ?? null;
     const senderAvatar = mine ? me.avatar : sender?.avatar ?? null;
     const roleLabel = roleLabelOfId(mine ? me.id : m.senderId);
+    /* v3.6 群聊行对齐：卡片/图片/表情（renderMsgRow 只接富媒体）与头像垂直居中；
+       语音等其余 items-start 顶对齐（与私聊同规则） */
+    const centeredKind = m.kind !== undefined && m.kind !== 'text' && m.kind !== 'voice';
+    const rowAlign = centeredKind ? 'items-center' : 'items-start';
     return (
-      <div className={`mb-3 flex gap-2 ${mine ? 'flex-row-reverse' : ''}`}>
+      <div className={`mb-3 flex ${rowAlign} gap-2 ${mine ? 'flex-row-reverse' : ''}`}>
         {selectMode && isSelectable(m) && (
           <span
             aria-hidden="true"
@@ -4848,7 +4868,20 @@ export function QqGroupChatPage({
   };
 
   return (
-    <div className="relative flex h-full flex-col bg-[#F5F6F7] dark:bg-[#111214]">
+    <div
+      className={`relative flex h-full flex-col ${
+        liquid
+          ? /* 液态/iOS 新版（与私聊同款）：lg-root 玻璃页面底接管 */
+            `lg-root text-black dark:text-white${iosAny ? ' ios-tail-scope' : ''}`
+          : retro
+          ? /* 古早（与私聊同款）：rt-chat-bg 灰底 + 深灰顶栏 */
+            'rt-chat-bg text-black dark:text-white'
+          : iosOld
+          ? /* v2.4.40 iOS 旧版（与私聊同款）：iOS 分组背景浅灰页面底 */
+            'bg-[#F2F2F7] text-black dark:bg-[#0E0E10] dark:text-white'
+          : 'bg-[#F5F6F7] text-black dark:bg-[#111214] dark:text-white'
+      }`}
+    >
       {/* v1.3 Shizuku：AI 使用技能 → 聊天界面正中的椭圆形胶囊浮层（pointer-events-none 不挡交互） */}
       {/* 面板上浮动画（加号/表情面板，与单聊共用同一套 keyframes） */}
       <style>{'@keyframes qqPanelIn{from{transform:translateY(65%);opacity:.35}to{transform:translateY(0);opacity:1}}'}</style>
@@ -4856,10 +4889,26 @@ export function QqGroupChatPage({
       {bg.mode !== 'default' && (
         <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-0" style={chatBgLayerStyle(bg, bgImageUrl)} />
       )}
-      {/* 顶栏（对照 QQ 私聊同款：返回 + 群名/人数 + 菜单）；多选模式下变为「取消 + 已选计数」操作栏（与单聊一致） */}
-      <div className="relative z-10 shrink-0 bg-[#F5F6F7] pt-[54px] dark:bg-[#111214]">
+      {/* 液态/iOS 主题（与私聊同款）：顶部渐变磨砂带——消息滚入顶栏下方被渐进模糊
+          （顶缘全模糊 → 112px 处透明；不拦截交互，顶栏铭件浮于其上） */}
+      {(liquid || iosOld) && (
+        <div aria-hidden="true" data-testid="qq-groupchat-top-blur" className="lg-top-blur pointer-events-none absolute inset-x-0 top-0 z-[15] h-[112px]" />
+      )}
+      {/* 顶栏（对照 QQ 私聊同款：返回 + 群名/人数 + 菜单）；多选模式下变为「取消 + 已选计数」操作栏（与单聊一致）。
+          主题（机主令「群聊切主题后与私聊完全一致」）：液态/iOS 旧版 → 透明悬浮 + 玻璃胶囊钮；
+          古早 → rt-dark 深灰安卓顶栏；默认 → 原 QQ 冷灰（像素级不变）。名字区保持群聊结构（群名+人数，居中可点） */}
+      <div
+        className={
+          'qq-group-topbar ' +
+          (liquid || iosOld
+            ? 'pointer-events-none absolute inset-x-0 top-0 z-20 shrink-0 bg-transparent pt-[54px]'
+            : retro
+            ? 'relative z-10 shrink-0 pt-[54px] rt-dark text-white [&_button]:text-white'
+            : 'relative z-10 shrink-0 pt-[54px] bg-[#F5F6F7] dark:bg-[#111214]')
+        }
+      >
         {selectMode ? (
-          <div className="flex h-12 items-center px-2">
+          <div className="flex h-12 items-center px-2 [&_button]:pointer-events-auto">
             <button type="button" data-testid="qq-grp-select-cancel" onClick={exitSelect} className="flex items-center px-1 text-[16px] active:opacity-50">
               取消
             </button>
@@ -4876,19 +4925,46 @@ export function QqGroupChatPage({
                 onClick={() => onToast('搜索转发消息暂未开放')}
                 className="grid h-9 w-9 place-items-center rounded-full active:bg-black/5 dark:active:bg-white/10"
               >
-                <Search className="h-[19px] w-[19px] text-black/70 dark:text-white/70" strokeWidth={2} />
+                <Search className={`h-[19px] w-[19px] ${retro ? 'text-white/70' : 'text-black/70 dark:text-white/70'}`} strokeWidth={2} />
               </button>
             ) : (
               <div className="w-9" />
             )}
           </div>
         ) : (
-        <div className="flex h-12 items-center gap-1 px-3">
-          <button type="button" aria-label="返回" onClick={onBack} className="-ml-1 rounded-full p-1.5 active:bg-black/5 dark:active:bg-white/10">
-            <ChevronLeft className="h-6 w-6" strokeWidth={2.4} />
+        <div className="relative flex h-12 items-center gap-1 px-3 [&_button]:pointer-events-auto">
+          <button
+            type="button"
+            aria-label="返回"
+            onClick={onBack}
+            className={
+              liquid
+                ? 'lg-chip -ml-1 grid h-[36px] w-[36px] place-items-center rounded-full active:opacity-60'
+                : iosOld
+                ? 'ios-glass-chip -ml-1 grid h-[36px] w-[36px] place-items-center rounded-full active:opacity-60'
+                : '-ml-1 rounded-full p-1.5 active:bg-black/5 dark:active:bg-white/10'
+            }
+          >
+            <ChevronLeft className={`h-6 w-6 ${retro ? 'text-white' : ''}`} strokeWidth={2.4} />
           </button>
-          <button type="button" onClick={onOpenInfo} data-testid="qq-groupchat-openinfo" className="ml-1 flex min-w-0 flex-1 items-center active:opacity-60">
-            <span className="max-w-[240px] truncate text-[17px] font-semibold leading-tight">
+          <button
+            type="button"
+            onClick={onOpenInfo}
+            data-testid="qq-groupchat-openinfo"
+            className={
+              liquid
+                ? /* 液态（与私聊同款）：群名玻璃胶囊包裹 */
+                  'lg-title ml-1 flex min-w-0 flex-1 items-center truncate rounded-full py-[4px] pl-[12px] pr-[16px] text-[15px] font-semibold active:opacity-60'
+                : 'ml-1 flex min-w-0 flex-1 items-center active:opacity-60'
+            }
+          >
+            <span
+              className={
+                liquid
+                  ? 'max-w-full truncate'
+                  : 'max-w-[240px] truncate text-[17px] font-semibold leading-tight'
+              }
+            >
               {groupDisplayName(group)}({members.length + 1})
             </span>
           </button>
@@ -4897,9 +4973,15 @@ export function QqGroupChatPage({
             aria-label="群聊设置"
             onClick={onOpenInfo}
             data-testid="qq-groupchat-info"
-            className="grid h-9 w-9 place-items-center rounded-full active:bg-black/5 dark:active:bg-white/10"
+            className={
+              liquid
+                ? 'lg-chip grid h-[36px] w-[36px] place-items-center rounded-full active:opacity-60'
+                : iosOld
+                ? 'ios-glass-chip grid h-[36px] w-[36px] place-items-center rounded-full active:opacity-60'
+                : 'grid h-9 w-9 place-items-center rounded-full active:bg-black/5 dark:active:bg-white/10'
+            }
           >
-            <Users className="h-[20px] w-[20px] text-black/70 dark:text-white/70" strokeWidth={2} />
+            <Users className={`h-[20px] w-[20px] ${retro ? 'text-white/80' : 'text-black/70 dark:text-white/70'}`} strokeWidth={2} />
           </button>
         </div>
         )}
@@ -4917,7 +4999,12 @@ export function QqGroupChatPage({
             setVisibleCount((v) => v + WINDOW_STEP);
           }
         }}
-        className="no-scrollbar relative z-10 min-h-0 flex-1 overflow-y-auto px-3.5 py-3"
+        className={`no-scrollbar relative z-10 min-h-0 flex-1 overflow-y-auto px-3.5 ${
+          (liquid || iosOld)
+            ? /* 液态/iOS 旧版（与私聊同款）：顶栏/输入栏悬浮——消息区上/下让位（pt 112 避开悬浮顶栏、pb 186 避开悬浮输入区） */
+              'pb-[186px] pt-[112px]'
+            : 'py-3'
+        }`}
         data-testid="qq-groupchat-list"
       >
         {msgs.length === 0 && (
@@ -4932,6 +5019,15 @@ export function QqGroupChatPage({
           const i = winStart + wi;
           // v2.5.15 群聊装扮：按消息序号计算本条气泡视觉（七彩=序号递增循环取色；原生默认时零覆盖直通）
           const bvis = bubbleVisual(m.role === 'me' ? 'mine' : 'theirs', bubbleStyle, i, 'qq');
+          /* v3.6 群聊行对齐三档（与私聊同规则）：① items-end 往上延伸——QQ 自定义色（默认+纯色）/
+             七彩/古早/iOS 气泡的文字气泡（QQ 默认气泡默认颜色不往上延伸）：气泡底=头像底钉死、文字
+             向上生长，小尾巴（挂气泡底角）恒在头像底部；② items-center 居中——卡片/图片/表情与头像
+             垂直居中（带尾巴的卡片尾巴挂卡片垂直中点=头像中间）；③ items-start（默认/毛玻璃/液态等）：
+             主内容顶=头像顶。三档互不干扰：往上延伸不影响其他的，其他的东西也不影响气泡。 */
+          const plainTextKind = !m.kind || m.kind === 'text';
+          const qqGrpExtendUp = plainTextKind && bvis.override && (bvis.tail === 'im' || bvis.tail === 'retro' || bvis.tail === 'ios');
+          const qqGrpCentered = m.kind !== undefined && m.kind !== 'text' && m.kind !== 'voice';
+          const qqGrpRowAlign = qqGrpExtendUp ? 'items-end' : qqGrpCentered ? 'items-center' : 'items-start';
           // 组尾（同一发送者的连续消息的最后一条）：iOS 气泡样式的尾巴只挂组尾（iMessage 同款）
           const nextMsgForGrp = msgs[i + 1];
           const lastOfGroup =
@@ -5173,7 +5269,7 @@ export function QqGroupChatPage({
                    pending 确认/取消、confirmed 实时跟订单时间线；确认后机主自己付款 */
                 renderMsgRow(m, <MtDraftBubble did={m.mtdraft.did} onToast={onToast} />)
               ) : (
-                <div className={`mb-3 flex gap-2 ${mine ? 'flex-row-reverse' : ''}`}>
+                <div className={`mb-3 flex ${qqGrpRowAlign} gap-2 ${mine ? 'flex-row-reverse' : ''}`}>
                   {selectMode && isSelectable(m) && (
                     <span
                       aria-hidden="true"
@@ -5353,8 +5449,22 @@ export function QqGroupChatPage({
       </div>
 
       {/* 输入区：与单聊同款几何（输入行 + 六图标工具栏）；键入 @ 唤起成员浮层（无独立 @ 钮）；表情/加号/图片/相机/位置与单聊完全对齐（共用同一套组件）；
-          多选模式下变为批量删除/分享/收藏操作栏（与单聊一致） */}
-      <div className="relative z-10 shrink-0 bg-white dark:bg-[#1B1C1F]">
+          多选模式下变为批量删除/分享/收藏操作栏（与单聊一致）。
+          主题（机主令「群聊切主题后与私聊完全一致」）：液态/iOS 旧版 → 整组输入铭件悬浮在消息流上（父容器透明）；
+          古早 → rt-inputbar 拟物输入条；默认 → 原 QQ 白底（像素级不变） */}
+      <div
+        className={
+          'qq-inputbar ' +
+          (liquid || iosOld
+            ? /* v2.5.9 机主令「iOS 主题和液体玻璃主题聊天界面底部输入框：按钮排下面的毛玻璃
+                 背景条去掉，按钮像一个个独立胶囊悬浮在聊天内容上」：整组输入铭件绝对定位
+                 浮在消息流上，父容器完全透明（与私聊同款悬浮） */
+              'absolute inset-x-0 bottom-0 z-10 bg-transparent'
+            : retro
+            ? 'rt-inputbar relative z-10 shrink-0'
+            : 'relative z-10 shrink-0 bg-white dark:bg-[#1B1C1F]')
+        }
+      >
         {selectMode ? (
           <div className="flex items-center justify-around px-6 pb-[22px] pt-3" data-testid="qq-grp-select-bar">
             <button
@@ -5409,10 +5519,11 @@ export function QqGroupChatPage({
             点一下与点面板里那一项等效；未添加 = 不显示；「+」面板本身不受影响 */}
         {quickItems.length > 0 && (
           <div className="pt-2">
-            <ChatQuickBar items={quickItems} testPrefix="qqg" className="px-3" />
+            <ChatQuickBar items={quickItems} liquid={liquid} retro={retro} testPrefix="qqg" className="px-3" />
           </div>
         )}
-        <div className="flex items-end gap-2 px-3 pb-1 pt-3">
+        {/* 输入行（与单聊同款几何：液态/iOS 旧版加大行距/底距，其余主题保持原样） */}
+        <div className={`flex items-end ${(liquid || iosOld) ? 'gap-3 px-3 pb-[max(8px,calc(env(safe-area-inset-bottom)+6px))]' : 'gap-2 px-3 pb-1'} pt-3`}>
           <div className="relative min-w-0 flex-1">
             <ChatRichInput
               app="qq"
@@ -5442,7 +5553,18 @@ export function QqGroupChatPage({
               placeholderClass="absolute inset-0 flex items-center pl-3.5 pr-9 text-[15px] text-black/25 dark:text-white/25"
               ariaLabel="发送群聊消息"
               testId="qq-groupchat-input"
-              className="max-h-[132px] min-h-[40px] w-full overflow-y-auto rounded-[10px] border border-black/[0.07] bg-[#F6F7F8] py-[9px] pl-3.5 pr-9 text-[15px] leading-[22px] outline-none dark:border-white/[0.08] dark:bg-white/[0.07]"
+              className={
+                iosOld
+                  ? /* v2.5.9 iOS 主题（与私聊同款）：毛玻璃胶囊输入框 */
+                    'max-h-[132px] min-h-[36px] w-full overflow-y-auto rounded-full ios-glass-chip py-[9px] pl-4 pr-9 text-[15px] leading-[22px] outline-none'
+                  : liquid
+                  ? /* 液态（与私聊同款）：毛玻璃椭圆输入胶囊 */
+                    'max-h-[132px] min-h-[40px] w-full overflow-y-auto rounded-full lg-input py-[9px] pl-3.5 pr-9 text-[15px] leading-[22px] outline-none'
+                  : retro
+                  ? /* 古早（与私聊同款）：白底内凹硬边输入框 */
+                    'max-h-[132px] min-h-[40px] w-full overflow-y-auto rt-input rounded-[4px] py-[9px] pl-3.5 pr-9 text-[15px] leading-[22px] outline-none text-black'
+                  : 'max-h-[132px] min-h-[40px] w-full overflow-y-auto rounded-[10px] border border-black/[0.07] bg-[#F6F7F8] py-[9px] pl-3.5 pr-9 text-[15px] leading-[22px] outline-none dark:border-white/[0.08] dark:bg-white/[0.07]'
+              }
             />
             {/* 文字转语音开关（声波图标收进输入框内部右侧）：开启后输入框文字发送为语音气泡 */}
             <button
@@ -5455,7 +5577,7 @@ export function QqGroupChatPage({
                 setTtsSend(nv);
                 onToast(nv ? '已开启文字转语音：发送后为语音气泡' : '已关闭文字转语音');
               }}
-              className={`absolute bottom-1.5 right-1.5 flex h-7 w-7 items-center justify-center rounded-full transition-colors active:opacity-60 ${ttsSend ? 'text-[#0099FF]' : 'text-black/40 dark:text-white/40'}`}
+              className={`absolute bottom-1.5 right-1.5 flex h-7 w-7 items-center justify-center rounded-full transition-colors active:opacity-60 ${ttsSend ? (iosAny ? 'text-[#0A84FF]' : 'text-[#0099FF]') : 'text-black/40 dark:text-white/40'}`}
             >
               <AudioLines className="h-[17px] w-[17px]" strokeWidth={ttsSend ? 2.2 : 1.8} />
             </button>
@@ -5468,12 +5590,33 @@ export function QqGroupChatPage({
                 disabled={streaming || running || (!draft.trim() && !canDispatch && pendingImgs.length === 0)}
                 data-testid="qq-groupchat-send"
                 aria-label={ttsSend ? '发送（转语音）' : '发送'}
-                className={`h-[40px] shrink-0 rounded-[12px] px-5 text-[16px] font-medium text-white transition-all duration-150 ${
-                  (draft.trim() || canDispatch || pendingImgs.length > 0) && !streaming && !running ? 'shadow-[0_2px_10px_rgba(0,153,255,0.30)] active:scale-[0.97] active:brightness-95' : 'opacity-90'
+                className={`shrink-0 ${
+                  iosAny
+                    ? /* v2.4.40 机主令「微信QQ iOS主题发送按钮变成↑蓝色」：信息 App 同款蓝色圆形 ↑（与私聊同款） */
+                      'flex h-[32px] w-[32px] items-center justify-center rounded-full text-white transition active:scale-90'
+                    : `h-[40px] ${liquid ? 'rounded-full' : retro ? 'rt-send-qq rounded-[4px]' : 'rounded-[12px]'} px-5 text-[16px] ${
+                        retro ? 'font-semibold text-[#152A42]' : 'font-medium text-white'
+                      } transition-all duration-150 ${
+                        (draft.trim() || canDispatch || pendingImgs.length > 0) && !streaming && !running
+                          ? retro
+                            ? 'active:scale-[0.97]'
+                            : 'shadow-[0_2px_10px_rgba(0,153,255,0.30)] active:scale-[0.97] active:brightness-95'
+                          : 'opacity-90'
+                      }`
                 }`}
-                style={{ backgroundColor: (draft.trim() || canDispatch || pendingImgs.length > 0) && !streaming && !running ? '#0099FF' : '#8AD4F7' }}
+                style={
+                  iosAny
+                    ? { backgroundColor: (draft.trim() || canDispatch || pendingImgs.length > 0) && !streaming && !running ? '#007AFF' : '#9CBFF0' }
+                    : retro
+                      ? undefined
+                      : { backgroundColor: (draft.trim() || canDispatch || pendingImgs.length > 0) && !streaming && !running ? QQ_BLUE : '#8AD4F7' }
+                }
               >
-                发送
+                {iosAny ? (
+                  <ArrowUp className="h-[19px] w-[19px]" strokeWidth={2.6} aria-hidden="true" />
+                ) : (
+                  '发送'
+                )}
               </button>
             </>
           ) : null}
@@ -5508,8 +5651,15 @@ export function QqGroupChatPage({
             </div>
           </div>
         )}
-        {/* 工具栏（与单聊同款六图标：语音/图片/拍摄/点缀/表情/加号） */}
-        <div className="flex items-center justify-between px-7 pb-[18px] pt-2 text-black/80 dark:text-white/80">
+        {/* 工具栏（与单聊同款六图标：语音/图片/拍摄/点缀/表情/加号；
+            液态/iOS 旧版各自独立玻璃胶囊悬浮，与私聊同款几何） */}
+        <div
+          className={
+            liquid || iosOld
+              ? 'flex items-center justify-between gap-2 px-4 pb-[16px] pt-2.5 text-black/80 dark:text-white/80'
+              : 'flex items-center justify-between px-7 pb-[18px] pt-2 text-black/80 dark:text-white/80'
+          }
+        >
           <button
             type="button"
             aria-label={voiceMode ? '切换到键盘输入' : '语音输入'}
@@ -5521,17 +5671,17 @@ export function QqGroupChatPage({
               setPlusOpen(false);
               setAtOpen(false);
             }}
-            className="p-2 -m-2 active:opacity-60"
+            className={liquid ? 'lg-chip flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-full transition-transform active:scale-95' : iosOld ? 'ios-glass-chip flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-full transition-transform active:scale-95' : 'p-2 -m-2 active:opacity-60'}
           >
             <Mic className={`h-[25px] w-[25px] ${voiceMode ? 'text-[#0099FF]' : ''}`} strokeWidth={1.8} aria-hidden="true" />
           </button>
-          <button type="button" aria-label="图片" data-testid="qq-groupchat-tool-image" onClick={() => photoInputRef.current?.click()} className="p-2 -m-2 active:opacity-60">
+          <button type="button" aria-label="图片" data-testid="qq-groupchat-tool-image" onClick={() => photoInputRef.current?.click()} className={liquid ? 'lg-chip flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-full transition-transform active:scale-95' : iosOld ? 'ios-glass-chip flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-full transition-transform active:scale-95' : 'p-2 -m-2 active:opacity-60'}>
             <ImageIcon className="h-[25px] w-[25px]" strokeWidth={1.8} aria-hidden="true" />
           </button>
-          <button type="button" aria-label="拍摄" data-testid="qq-groupchat-tool-camera" onClick={() => cameraInputRef.current?.click()} className="p-2 -m-2 active:opacity-60">
+          <button type="button" aria-label="拍摄" data-testid="qq-groupchat-tool-camera" onClick={() => cameraInputRef.current?.click()} className={liquid ? 'lg-chip flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-full transition-transform active:scale-95' : iosOld ? 'ios-glass-chip flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-full transition-transform active:scale-95' : 'p-2 -m-2 active:opacity-60'}>
             <Camera className="h-[25px] w-[25px]" strokeWidth={1.8} aria-hidden="true" />
           </button>
-          <button type="button" aria-label="点缀" onClick={() => onToast('点缀暂未开放')} className="p-2 -m-2 active:opacity-60">
+          <button type="button" aria-label="点缀" onClick={() => onToast('点缀暂未开放')} className={liquid ? 'lg-chip flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-full transition-transform active:scale-95' : iosOld ? 'ios-glass-chip flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-full transition-transform active:scale-95' : 'p-2 -m-2 active:opacity-60'}>
             <Sparkles className="h-[25px] w-[25px]" strokeWidth={1.8} aria-hidden="true" />
           </button>
           <button
@@ -5547,7 +5697,7 @@ export function QqGroupChatPage({
               setAtOpen(false);
               setStickerOpen((v) => !v);
             }}
-            className="p-2 -m-2 active:opacity-60"
+            className={liquid ? 'lg-chip flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-full transition-transform active:scale-95' : iosOld ? 'ios-glass-chip flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-full transition-transform active:scale-95' : 'p-2 -m-2 active:opacity-60'}
           >
             <Smile className={`h-[25px] w-[25px] ${stickerOpen ? 'text-[#0099FF]' : ''}`} strokeWidth={1.8} aria-hidden="true" />
           </button>
@@ -5564,25 +5714,43 @@ export function QqGroupChatPage({
               setAtOpen(false);
               setPlusOpen((v) => !v);
             }}
-            className="p-2 -m-2 active:opacity-60"
+            className={liquid ? 'lg-chip flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-full transition-transform active:scale-95' : iosOld ? 'ios-glass-chip flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-full transition-transform active:scale-95' : 'p-2 -m-2 active:opacity-60'}
           >
             <Plus className={`h-[26px] w-[26px] transition-transform duration-200 ${plusOpen ? 'rotate-45' : ''}`} strokeWidth={1.8} aria-hidden="true" />
           </button>
         </div>
-        {/* QQ 语音面板（工具栏下方展开，相当于键盘区）：「按住说话」+ 大圆麦克风（左滑转文字/右滑取消）+ 变声/对讲/录音 */}
-        {voiceMode && <QqVoicePanel rec={rec} holdTestId="qqg-voice-hold" />}
-        {/* 加号面板（与单聊共用同一套宫格；红包/转账按群范围限定提示不支持） */}
+        {/* QQ 语音面板（工具栏下方展开，相当于键盘区）：液态玻璃面板（与私聊同款传 liquid） */}
+        {voiceMode && <QqVoicePanel rec={rec} holdTestId="qqg-voice-hold" liquid={liquid} />}
+        {/* 加号面板（与单聊共用同一套宫格；红包/转账按群范围限定提示不支持）：
+            液态主题下悬浮在输入区上方（与私聊同款右锚定 248px 玻璃列表），iOS 主题毛玻璃容器，古早/默认原展开行为 */}
         {plusOpen && (
-          <div
-            data-testid="qq-group-plus-panel"
-            className="border-t border-black/[0.05] px-5 pb-6 pt-5 dark:border-white/[0.06]"
-            style={{ animation: 'qqPanelIn 0.24s ease-out' }}
-          >
-            <QqPlusGrid items={plusAllItems} />
-          </div>
+          liquid ? (
+            <div className="absolute bottom-full right-3 z-30 w-[248px]">
+              <div
+                data-testid="qq-group-plus-panel"
+                className="lg-sheet mb-2.5 rounded-[20px] py-[4px]"
+                style={{ animation: 'qqPanelIn 0.24s ease-out' }}
+              >
+                <QqPlusGrid items={plusAllItems} liquid={liquid} />
+              </div>
+            </div>
+          ) : (
+            <div
+              data-testid="qq-group-plus-panel"
+              className={
+                iosAny
+                  ? /* iOS 主题（与私聊同款）：容器毛玻璃化 */
+                    'border-t border-white/60 bg-white/60 px-5 pt-5 pb-6 backdrop-blur-2xl dark:border-white/[0.09] dark:bg-white/[0.06]'
+                  : 'border-t border-black/[0.05] px-5 pb-6 pt-5 dark:border-white/[0.06]'
+              }
+              style={{ animation: 'qqPanelIn 0.24s ease-out' }}
+            >
+              <QqPlusGrid items={plusAllItems} retro={retro} glass={iosAny} />
+            </div>
+          )
         )}
-        {/* 表情面板（与单聊共用同一套组件；表情包按群会话独立保存） */}
-        {stickerOpen && <QqStickerPanel onPick={sendSticker} onPickBuiltin={insertBuiltinEmoji} onClose={() => setStickerOpen(false)} onToast={onToast} />}
+        {/* 表情面板（与单聊共用同一套组件；表情包按群会话独立保存；主题与私聊同款传 liquid/glass） */}
+        {stickerOpen && <QqStickerPanel onPick={sendSticker} onPickBuiltin={insertBuiltinEmoji} onClose={() => setStickerOpen(false)} onToast={onToast} liquid={liquid} glass={iosAny} />}
         {/* @ 成员浮层：锚定输入区容器上方（含面板与引用条也不遮挡） */}
         {atOpen && (
           <>

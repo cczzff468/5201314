@@ -6,7 +6,8 @@ import { scopedConvKey } from './accounts';
  * AI 语音消息（AI 回复按频率用语音发送）+ AI 语音发送频率设置：
  *
  * 一、频率设置（按会话独立，localStorage 持久化；群聊按群保存）：
- *   未设置任何档位时默认 = often 经常——未配置语音 API 也照发语音条（静音展示），用户显式选过「关闭」才不发
+ *   未设置任何档位时默认 = often 经常——未配置语音 API 也照发语音条（v83：内置 server
+ *   通道零配置兜底合成真实音频），用户显式选过「关闭」才不发
  *   off      关闭        —— AI 不发语音，只发文字
  *   always   每条都发语音 —— AI 的每一条消息都是语音
  *   often    经常        —— 文字消息每 3 条出 1 条语音
@@ -27,18 +28,20 @@ import { scopedConvKey } from './accounts';
  *
  * 三、语音合成 synthesizeAiVoice（用当前角色的音色）：
  *   - 文本清洗（剥离舞台动作/表情标记等不可朗读内容）后为空 → null（保持文字）；
- *   - 内置引擎 / 未配置语音 API → 静音语音条：不出音频文件、点击由 voice-player 按 contactId
- *     用角色音色实时朗读（Task 33：配置了声音——内置语音恒可用——点击播放即出声），
- *     长按「转文字」仍可看原文；新版内置通道不再产出 synth 标记（synth='builtin' 仅历史存量）；
- *   - MiniMax / OpenAI 兼容 → 调 /api/tts 合成真实音频 → dataURL 存进消息（synth='api'，
- *     重启后仍可播放）；时长读音频元数据，读不到按字数估算；
- *   - 任何失败 → 返回 null，调用方保留文字消息（自动降级为文字，不影响聊天）。
+ *   - MiniMax / OpenAI 兼容 / Fish Audio（已配置）→ 调 /api/tts 合成真实音频 → dataURL 存进消息
+ *     （synth='api'，重启后仍可播放）；时长读音频元数据，读不到按字数估算；
+ *   - v83：内置/未配置、或第三方合成失败 → 内置 'server' 通道（z-ai-web-dev-sdk，零配置）
+ *     兜底合成真实音频（同为 dataURL / synth='api'，不再产出静音语音条）；
+ *   - 全部失败 → 广播语音失败事件（宿主 toast「AI 语音合成失败，已降级为文字」）+ 返回 null，
+ *     调用方保留文字消息（自动降级为文字，不影响聊天）；历史存量 synth='builtin' 静音语音条
+ *     点击仍由 voice-player 实时朗读（本地引擎哑火时的云端兜底 v83 已同步恢复）。
  */
 
 import { hashWaveBars } from './audio-utils';
 import { isBuiltinVoiceId, BUILTIN_DEFAULT_FEMALE, BUILTIN_DEFAULT_MALE } from './builtin-voices';
 import { cleanTextForTts, expressStyleTtsSpeed, isTtsConfigured, resolveVoiceForContact } from './tts-client';
 import { getContact } from './contacts-store';
+import { emitVoicePlayError } from './voice-player';
 import { SAFE_VOICE_BY_PROVIDER, useSettings } from './store';
 
 // ---------------- 频率设置 ----------------
@@ -90,7 +93,8 @@ function loadFreqMap(): Record<string, string> {
   }
 }
 
-/** 读取某会话的 AI 语音频率（未设置时默认『经常』——未配置语音 API 也照发语音条，静音展示；用户显式关闭过才不发；freqKey 按账号作用域） */
+/** 读取某会话的 AI 语音频率（未设置时默认『经常』——未配置语音 API 也照发语音条，v83 起由内置 server
+ *  通道零配置兜底合成真实音频；用户显式关闭过才不发；freqKey 按账号作用域） */
 export function getAiVoiceFreq(freqKey: string): AiVoiceFreq {
   return normalizeAiVoiceFreq(loadFreqMap()[scopedConvKey(freqKey)]);
 }
@@ -221,17 +225,18 @@ export function synthAiVoiceThenNotify(opts: {
 
 /** AI 语音消息数据（落库时展开进消息的 voice 字段） */
 export interface AiVoiceClip {
-  /** 音频 dataURL（服务商 TTS）；内置引擎/未配置 API 通道为空串（静音语音条，点击由
-   *  voice-player 按 contactId 用角色音色实时朗读，配置了声音即出声） */
+  /** 音频 dataURL（用户服务商或 v83 内置 server 通道合成）；全部失败时 synthesizeAiVoice
+   *  返回 null（不发语音条）。历史存量消息可能为空串（旧版静音语音条，点击由 voice-player
+   *  按 contactId 用角色音色实时朗读） */
   url: string;
   /** 秒（≥1） */
   duration: number;
   /** 静态波形（0~1，22 根，文本哈希） */
   wave: number[];
-  /** 清洗后的朗读原文（静音语音条长按转文字直接用 / 历史存量内置引擎点击朗读用） */
+  /** 清洗后的朗读原文（长按转文字直接用 / 历史存量内置引擎点击朗读用） */
   localText: string;
-  /** 'api' = 已存真实音频 dataURL；'builtin' 仅存在于历史存量消息（旧版内置引擎实时朗读），
-   *  新消息内置通道不再产出（留空 = 静音语音条，点击只走静音进度动画） */
+  /** 'api' = 已存真实音频 dataURL（v83 起新消息恒为 api——用户服务商或内置 server 通道）；
+   *  'builtin' 仅存在于历史存量消息（旧版内置引擎静音语音条，点击由 voice-player 实时朗读） */
   synth?: 'builtin' | 'api';
 }
 
@@ -294,37 +299,36 @@ export async function resolveAiVoiceIdForApi(contactId: string | null | undefine
 }
 
 /**
- * 把一段 AI 回复文本合成为语音消息数据（用当前角色的音色）：
- * 失败返回 null（调用方保留文字消息，自动降级，不影响聊天）。
+ * 解析「内置 server 通道」用的音色：优先用角色/全局配置的 voiceId（SDK 不认识的 id 由
+ * /api/tts 服务端回落 tongtong）；没配音色、或配的是内置声线（builtin:…，SDK 不认识）时
+ * 按联系人性别映射 SDK 声线（女→tongtong 温暖亲切 / 男→xiaochen 沉稳专业，
+ * 与 tts-client 云端兜底 playCloudTtsFallback 同口径）。
  */
-export async function synthesizeAiVoice(text: string, contactId: string | null | undefined): Promise<AiVoiceClip | null> {
-  const cleaned = cleanTextForTts(text ?? '').slice(0, 400);
-  if (!cleaned) return null;
-  const cfg = useSettings.getState().ttsConfig;
-  const useBuiltinEngine = cfg.provider === 'builtin' || !isTtsConfigured(cfg);
-  const wave = hashWaveBars(cleaned, 22);
+async function resolveServerVoiceId(contactId: string | null | undefined): Promise<string> {
+  const rv = await resolveVoiceForContact(contactId ?? null);
+  const v = rv.voiceId;
+  if (v && !isBuiltinVoiceId(v)) return v;
+  return rv.gender === 'male' ? 'xiaochen' : 'tongtong';
+}
 
-  // ① 内置引擎 / 未配置语音 API：静音语音条——不出音频文件；点击由 voice-player 走
-  //    角色音色实时朗读（speakUserTts：本地引擎可用用本地，哑火自动云端兜底，配了 API 用 API 音色），
-  //    长按「转文字」仍可看原文。
-  //    synth='builtin' 必带：assistant 等非联系人会话没有 contactId，历史上无标记会被
-  //    voice-player 误判为「我方文字转语音」走静音模拟——点击永远无声（用户反馈的
-  //    「Web Speech 不能用」场景之一）；带标记后所有 AI 语音条点击都真实出声
-  if (useBuiltinEngine) {
-    return { url: '', duration: estimateDuration(cleaned), wave, localText: cleaned, synth: 'builtin' };
-  }
-
-  // ② 用户语音 API（MiniMax / OpenAI 兼容）：合成真实音频 → dataURL 持久化；
-  //  B4 表达风格联动：语速按联系人「表达风格」微调（轻声细语稍慢 / 活泼元气稍快）
+/**
+ * v83 内置 'server' 通道合成（z-ai-web-dev-sdk，经 /api/tts 代理，零配置）：
+ * 用户没配第三方语音 API、或第三方合成失败时的兜底——产出真实音频 dataURL（synth='api'），
+ * 走与用户服务商通道完全相同的存储机制（blob → dataURL 落库，重启后仍可播放）。
+ * 任何失败返回 null（调用方降级文字并提示；超时看门狗由 synthAiVoiceThenNotify 的 8s 竞速兜底）。
+ */
+async function synthesizeViaServer(
+  cleaned: string,
+  contactId: string | null | undefined,
+  speed: number,
+  wave: number[],
+): Promise<AiVoiceClip | null> {
   try {
-    const voiceId = await resolveAiVoiceIdForApi(contactId ?? null);
-    const styleSpeed = contactId
-      ? expressStyleTtsSpeed((await getContact(contactId).catch(() => null))?.expressStyle)
-      : 1;
+    const voiceId = await resolveServerVoiceId(contactId);
     const res = await fetch('/api/tts', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ config: cfg, voiceId, text: cleaned, speed: styleSpeed }),
+      body: JSON.stringify({ config: { provider: 'server' }, voiceId, text: cleaned, speed }),
     });
     if (!res.ok) return null;
     const blob = await res.blob();
@@ -335,4 +339,54 @@ export async function synthesizeAiVoice(text: string, contactId: string | null |
   } catch {
     return null;
   }
+}
+
+/**
+ * 把一段 AI 回复文本合成为语音消息数据（用当前角色的音色）：
+ * 失败返回 null（调用方保留文字消息，自动降级，不影响聊天）。
+ */
+export async function synthesizeAiVoice(text: string, contactId: string | null | undefined): Promise<AiVoiceClip | null> {
+  const cleaned = cleanTextForTts(text ?? '').slice(0, 400);
+  if (!cleaned) return null;
+  const cfg = useSettings.getState().ttsConfig;
+  const useBuiltinEngine = cfg.provider === 'builtin' || !isTtsConfigured(cfg);
+  const wave = hashWaveBars(cleaned, 22);
+  // B4 表达风格联动：语速按联系人「表达风格」微调（轻声细语稍慢 / 活泼元气稍快）
+  const styleSpeed = contactId
+    ? expressStyleTtsSpeed((await getContact(contactId).catch(() => null))?.expressStyle)
+    : 1;
+
+  // ① 用户语音 API（MiniMax / OpenAI 兼容 / Fish Audio）：合成真实音频 → dataURL 持久化；
+  //    失败（配置错误/上游故障）不再直接放弃 → 落到 ② 内置 server 兜底，尽量保住语音消息
+  if (!useBuiltinEngine) {
+    try {
+      const voiceId = await resolveAiVoiceIdForApi(contactId ?? null);
+      const res = await fetch('/api/tts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ config: cfg, voiceId, text: cleaned, speed: styleSpeed }),
+      });
+      if (res.ok) {
+        const blob = await res.blob();
+        if (blob && blob.size > 0) {
+          const url = await blobToDataURL(blob);
+          const duration = await readAudioDuration(url, estimateDuration(cleaned));
+          return { url, duration, wave, localText: cleaned, synth: 'api' };
+        }
+      }
+    } catch {
+      /* 落到 ② 内置 server 兜底 */
+    }
+  }
+
+  // ② v83 内置 'server' 通道（z-ai-web-dev-sdk，零配置）：未配置语音 API、或第三方合成失败时
+  //    的兜底——同样产出真实音频（dataURL 落库，synth='api'）；不再产出旧版的静音语音条
+  //    （synth='builtin' 仅历史存量，点击由 voice-player 实时朗读兜底）
+  const clip = await synthesizeViaServer(cleaned, contactId, styleSpeed, wave);
+  if (clip) return clip;
+
+  // ③ 全部失败：v83 不再静默——广播语音失败事件（宿主 toast 提示），返回 null 保持文字消息
+  //    （调用方回滚语音频率计数、通知按文字预览发，即「合成失败降级文字」既有管线）
+  emitVoicePlayError('AI 语音合成失败，已降级为文字');
+  return null;
 }

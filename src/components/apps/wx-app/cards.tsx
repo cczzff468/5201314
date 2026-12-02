@@ -89,10 +89,10 @@ export function FamilyBubble({ title, sub, settled, fromMe, onClick }: { title: 
       style={{ filter: settled ? 'grayscale(0.62) brightness(0.97)' : undefined }}
       aria-label={`${title}（${sub}）`}
     >
-      {/* 小尾巴：白卡同色菱形（与红包/转账/礼物卡同轮统一），尖角处带一点圆弧 */}
+      {/* 小尾巴（v3.6：挂卡片垂直中点=头像中间——卡片与头像居中平行后，卡中点即头像中点）：白卡同色菱形（与红包/转账/礼物卡同轮统一），尖角处带一点圆弧 */}
       <span
         aria-hidden="true"
-        className={`chat-card-tail absolute top-[24px] h-[13px] w-[13px] rotate-45 bg-white dark:bg-[#1E1E1E] ${fromMe === false ? '-left-[3px]' : '-right-[3px]'}`}
+        className={`chat-card-tail absolute top-1/2 -translate-y-1/2 h-[13px] w-[13px] rotate-45 bg-white dark:bg-[#1E1E1E] ${fromMe === false ? '-left-[3px]' : '-right-[3px]'}`}
         style={{ borderRadius: fromMe === false ? '2px 2px 2px 3px' : '2px 3px 2px 2px' }}
       />
       <span className="chat-card-body relative block overflow-hidden rounded-[4px] bg-white dark:bg-[#1E1E1E]">
@@ -1151,10 +1151,10 @@ export function RpBubble({ blessing, sub, settled, fromMe, onClick }: { blessing
       }}
       aria-label={`红包 ${blessing}（${sub}）`}
     >
-      {/* 小尾巴：菱形凸出卡外（不被裁剪，与转账卡同款双层结构），尖角处带一点圆弧，颜色取卡身右上同段渐变 */}
+      {/* 小尾巴（v3.6：挂卡片垂直中点=头像中间）：菱形凸出卡外（不被裁剪，与转账卡同款双层结构），尖角处带一点圆弧，颜色取卡身右上同段渐变 */}
       <span
         aria-hidden="true"
-        className={`chat-card-tail absolute top-[24px] h-[13px] w-[13px] rotate-45 bg-[#EC5A42] ${fromMe === false ? '-left-[3px]' : '-right-[3px]'}`}
+        className={`chat-card-tail absolute top-1/2 -translate-y-1/2 h-[13px] w-[13px] rotate-45 bg-[#EC5A42] ${fromMe === false ? '-left-[3px]' : '-right-[3px]'}`}
         style={{ borderRadius: fromMe === false ? '2px 2px 2px 3px' : '2px 3px 2px 2px' }}
       />
       {/* 卡身：圆角 + overflow-hidden 只裁内容层（渐变/高光/底部标签），不再裁掉尾巴 */}
@@ -1201,10 +1201,10 @@ export function TrBubble({ amount, status, received, refunded, fromMe, note, set
       }}
       aria-label={`转账 ¥${fmtMoney(amount)}${received ? '（已收款）' : refunded ? '（已退还）' : ''}`}
     >
-      {/* 小尾巴：菱形凸出卡外（不被裁剪），尖角处带一点点圆弧（3px），颜色取卡身右上同段渐变 */}
+      {/* 小尾巴（v3.6：挂卡片垂直中点=头像中间）：菱形凸出卡外（不被裁剪），尖角处带一点点圆弧（3px），颜色取卡身右上同段渐变 */}
       <span
         aria-hidden="true"
-        className={`chat-card-tail absolute top-[24px] h-[13px] w-[13px] rotate-45 bg-[#F2A233] ${fromMe ? '-right-[3px]' : '-left-[3px]'}`}
+        className={`chat-card-tail absolute top-1/2 -translate-y-1/2 h-[13px] w-[13px] rotate-45 bg-[#F2A233] ${fromMe ? '-right-[3px]' : '-left-[3px]'}`}
         style={{ borderRadius: fromMe ? '2px 3px 2px 2px' : '2px 2px 2px 3px' }}
       />
       {/* 卡身：圆角 + overflow-hidden 只裁内容层（渐变/高光/底部标签），不再裁掉尾巴 */}

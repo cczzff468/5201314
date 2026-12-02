@@ -4952,12 +4952,16 @@ export function ChatPage({
           // （机主令「iOS 气泡就不用每个气泡都显示小尾巴了」，与 iMessage 真机一致）
           const nextMsg = msgs[i + 1];
           const lastOfGroup = nextMsg === undefined || nextMsg.role !== m.role;
-          // v3.5 对齐规则（机主令「气泡底部有引用/翻译/转文字时气泡往上移、没和头像平行；卡片/
-          //   表情/图片也一样」根修）：消息行容器一律 items-start——【主内容顶 = 头像顶】恒定平行。
-          //   引用/翻译/转文字/元信息挂在气泡/卡片下方向下延伸，无论多高都不再把主内容顶上去
-          //   （旧 v3.3/v3.4 装扮/iOS 主题的 items-end 底对齐在下方挂内容时把气泡顶出头像上方，
-          //   即机主报告的「往上移」病根）。尾巴跟随所属气泡/卡片本体（默认色 = 顶部旗帜小尾巴
-          //   真微信同款；装扮/iOS = 底角弯钩），坐标仍只随行顶/本体走，下方内容零漂移。
+          /* v3.6 对齐规则（机主令三档）：① items-end 往上延伸——仅微信 iOS 气泡（装扮 kind=ios /
+             iOS 主题原生蓝灰泡）的文字气泡：气泡底=头像底钉死、文字向上生长，小尾巴（挂气泡底角）
+             恒在头像底部同一位置；引用/翻译/元信息移到行容器下方渲染，绝不把气泡顶上去（其他的
+             东西不影响气泡）；② items-center 居中——卡片/图片/表情与头像垂直居中（带尾巴的卡片
+             尾巴挂卡片垂直中点=头像中间）；③ items-start 往下延伸（其余文字气泡）：主内容顶=头像顶，
+             引用/翻译/元信息向下延伸。三档互不干扰：往上延伸不影响其他的，其他的东西也不影响气泡。 */
+          const plainTextKind = !m.kind || m.kind === 'text';
+          const wxExtendUp = plainTextKind && (bvis.override ? bvis.tail === 'ios' : iosAny);
+          const centeredKind = m.kind !== undefined && m.kind !== 'text' && m.kind !== 'voice';
+          const rowAlign = wxExtendUp ? 'items-end' : centeredKind ? 'items-center' : 'items-start';
           // 空白气泡防御：对方纯文本消息清洗后没有任何可见内容（历史脏数据/空段/纯不可见字符）
           // → 整行不渲染气泡（与「整条只有动作描写」同分支：多选模式保留勾选圈行，其余渲染为空）
           const bubbleBlank =
@@ -5087,7 +5091,8 @@ export function ChatPage({
                 </div>
               )
             ) : (
-            <div className={`flex items-start ${iosAny ? (firstOfGroup ? 'mt-[10px]' : 'mt-[4px]') : 'py-1.5'} ${m.kind === 'image' || m.kind === 'sticker' || m.kind === 'textcard' ? 'gap-[3px]' : 'gap-2'} ${m.role === 'me' ? 'flex-row-reverse' : ''}`}>
+              <>
+            <div className={`flex ${rowAlign} ${iosAny ? (firstOfGroup ? 'mt-[10px]' : 'mt-[4px]') : 'py-1.5'} ${m.kind === 'image' || m.kind === 'sticker' || m.kind === 'textcard' ? 'gap-[3px]' : 'gap-2'} ${m.role === 'me' ? 'flex-row-reverse' : ''}`}>
               {selectMode && isSelectable(m) && (
                 /* 多选模式勾选圈（我的消息在行右侧、对方在行左侧；转发勾选模式全部放左侧，对照原生微信） */
                 <span
@@ -5115,7 +5120,8 @@ export function ChatPage({
                   >
                     <WxAvatar src={me.avatar} alt={me.name} size={38} shape={chatDisplay.avatarShape} />
                   </button>
-                  <WxMetaUnderAvatar m={m} cfg={chatDisplay} />
+                  {/* v3.6：往上延伸档把头像下方元信息移到行容器下方（保证头像底=气泡底零偏移） */}
+                  {!wxExtendUp && <WxMetaUnderAvatar m={m} cfg={chatDisplay} />}
                 </div>
               ) : (
                 /* 单击对方头像：弹出角色状态卡（延迟 260ms 等待可能的双击）；双击 = 拍一拍（取消状态卡）。
@@ -5143,7 +5149,8 @@ export function ChatPage({
                   >
                     <WxAvatar src={peer.avatar} alt={peer.name} size={38} shape={chatDisplay.avatarShape} />
                   </button>
-                  <WxMetaUnderAvatar m={m} cfg={chatDisplay} />
+                  {/* v3.6：往上延伸档把头像下方元信息移到行容器下方（保证头像底=气泡底零偏移） */}
+                  {!wxExtendUp && <WxMetaUnderAvatar m={m} cfg={chatDisplay} />}
                 </div>
               )}
               {m.kind === 'song' && m.song ? (
@@ -5505,9 +5512,10 @@ export function ChatPage({
                         ? // v2.4.49 默认气泡内距/字号补齐（机主截图实证：对方气泡首字被
                           // 切掉半个——默认分支只有配色类没有 px/py/text 工具类，文字直接贴
                           // 5px 圆角边渲染。与装扮分支同参数补齐：14/10 内距 + 16px/1.5）
-                          // v3.5：尾巴侧顶角收 1px（真微信同款——旗帜尾巴顶边与气泡顶齐平无缝）
-                          'wx-bub-mine rounded-[5px_1px_5px_5px] px-[14px] py-[10px] text-[16px] leading-[1.5] bg-[#95EC69] text-black dark:bg-[#3EB575] dark:text-black'
-                        : 'wx-bub-theirs rounded-[1px_5px_5px_5px] px-[14px] py-[10px] text-[16px] leading-[1.5] bg-white text-black dark:bg-[#1E1E1E] dark:text-white'
+                          // v3.6：默认小尾巴改古早同款菱形（机主令「微信默认气泡小尾巴要和复古
+                          //   气泡的小尾巴一样」）——四角统一 5px，不再为旗帜收 1px 顶角
+                          'wx-bub-mine rounded-[5px] px-[14px] py-[10px] text-[16px] leading-[1.5] bg-[#95EC69] text-black dark:bg-[#3EB575] dark:text-black'
+                        : 'wx-bub-theirs rounded-[5px] px-[14px] py-[10px] text-[16px] leading-[1.5] bg-white text-black dark:bg-[#1E1E1E] dark:text-white'
                     }`}
                     /* v3.5：默认色气泡文字往下延伸（行容器 items-start，气泡顶=行顶锚定）——
                        气泡下方挂翻译/引用/元信息时顶边不动；装扮（override）保持 v3.3 贴底口径 */
@@ -5573,27 +5581,13 @@ export function ChatPage({
                            装扮纯色（override）小三角保持 top-[11px] 不变（机主令「其他气泡不要变」）；
                            古早（含自定义色）带 .bub-retro 1px 描边——绝对定位以 padding box
                            为基准，尾巴统一外移/上移 1px 补偿 */
+                        /* v3.6 默认色小尾巴（机主令「微信气泡默认小尾巴，要和复古气泡的小尾巴一样」）：
+                           与古早/装扮纯色同一颗 8px 旋转 45° 菱形，挂 top-[11px]、±3px 外凸
+                           （与古早 top-[10px]±4px 可见外凸量一致——古早有 1px 描边补偿）；
+                           菱形左右对称无方向问题，气泡四角统一 5px 圆角。
+                           古早（含自定义色）带 .bub-retro 1px 描边——绝对定位以 padding box
+                           为基准，尾巴统一外移/上移 1px 补偿 */
                         const retro = bvis.override && bvis.className.includes('bub-retro');
-                        if (!retro && !bvis.override) {
-                          return (
-                            <span
-                              aria-hidden="true"
-                              className={`absolute top-0 h-[13px] w-[8px] ${
-                                m.role === 'me'
-                                  ? // 第六十九轮：wx-bub-tail-* 尾巴锚点 —— 示例主题让尾巴跟气泡同色
-                                    '-right-[7px] wx-bub-tail-mine bg-[#95EC69] dark:bg-[#3EB575]'
-                                  : '-left-[7px] wx-bub-tail-theirs bg-white dark:bg-[#1E1E1E]'
-                              }`}
-                              style={{
-                                /* 旗帜形：外顶点 + 内顶点 + 内底点（1px 叠进气泡内保证无缝） */
-                                clipPath:
-                                  m.role === 'me'
-                                    ? 'polygon(100% 0%, 0% 0%, 0% 100%)'
-                                    : 'polygon(0% 0%, 100% 0%, 100% 100%)',
-                              }}
-                            />
-                          );
-                        }
                         return (
                           <span
                             aria-hidden="true"
@@ -5627,11 +5621,15 @@ export function ChatPage({
                   {/* 微信引用（截图样式）：独立半透明胶囊挂在气泡下方「名字：内容」（小圆角 + 细黑边框）；
                       Task 30 扩展——图片/表情源显示迷你缩略图、语音源显示语音图标+时长（还原截图的「Z：[图]」形态），
                       源消息已被删/撤回或图挂掉时退回纯文字（quote.content 已由删除/撤回联动改写） */}
+                  {/* v3.6：往上延伸档（items-end）时引用/翻译/元信息移到行容器下方渲染
+                      （见行容器 close 后的 wxExtendUp 附属块）——气泡底恒=头像底、尾巴恒在头像底部 */}
+                  {!wxExtendUp && (<>
                   {m.quote && <WxQuoteBlock quote={m.quote} srcMsg={m.quote.id ? msgs.find((x) => x.id === m.quote?.id) ?? null : null} />}
                   {/* 翻译开启时在气泡下方显示所选语言的译文 */}
                   {renderTranslations(m.id, m.content)}
                   {/* 显示设置 › 已读未读/时间（位置=气泡下面）：靠气泡末尾（远离头像的一侧），已读在上、时间在下 */}
                   <WxMetaUnderBubble m={m} cfg={chatDisplay} />
+                  </>)}
                 </div>
               )}
               {/* AI 回复失败徽标（红色 !，点击重试）优先于拉黑图标：旧版失败落库的占位行已不再渲染 */}
@@ -5650,6 +5648,21 @@ export function ChatPage({
                 blockedIconOf(m)
               )}
             </div>
+            {/* v3.6 往上延伸档（items-end）附属内容：引用/翻译/气泡下元信息/头像下元信息全部
+                渲染在行容器【下方】（对侧留出头像宽+间距 46px，与原列容器同口径）——行内只有
+                头像+气泡，气泡底=头像底恒成立（挂底角的小尾巴恒在头像底部同一位置），
+                下方无论挂多高都不再把气泡顶上去（其他的东西不影响气泡） */}
+            {wxExtendUp && (
+              <div className={`flex flex-col ${m.role === 'me' ? 'items-end pr-[46px]' : 'items-start pl-[46px]'}`}>
+                <div className={`flex w-[38px] shrink-0 flex-col items-center ${m.role === 'me' ? 'self-end' : 'self-start'}`}>
+                  <WxMetaUnderAvatar m={m} cfg={chatDisplay} />
+                </div>
+                {m.quote && <WxQuoteBlock quote={m.quote} srcMsg={m.quote.id ? msgs.find((x) => x.id === m.quote?.id) ?? null : null} />}
+                {renderTranslations(m.id, m.content)}
+                <WxMetaUnderBubble m={m} cfg={chatDisplay} />
+              </div>
+            )}
+            </>
             )}
                 {actView?.after.map((a, k) => (
                   <ActionDescLine key={`a${k}`} text={a} testId={`wx-action-${m.id}-${k}`} />
@@ -5717,7 +5730,7 @@ export function ChatPage({
                            16px 基圆角 + v3.3 尾巴贴底：底角收 4px + 弯钩剪影尾巴
                            挂【底角】（bottom:0 原始剪影，与正文气泡同口径） */
                         'ios-bub-theirs rounded-[16px] rounded-bl-[4px]'
-                      : 'rounded-[1px_5px_5px_5px] bg-white dark:bg-[#1E1E1E]'
+                      : 'rounded-[5px] bg-white dark:bg-[#1E1E1E]'
                 }`}
                 style={
                   tvis.override
@@ -5743,18 +5756,9 @@ export function ChatPage({
                   />
                 )}
                 {tvis.tail === 'native' && !iosAny && (() => {
-                  /* 与正文气泡尾巴同口径：古早（含自定义色）补 1px 描边偏移 + 颜色走古早色板 */
+                  /* 与正文气泡尾巴同口径（v3.6：默认色=古早同款菱形 top-[11px]±3px；
+                     古早含自定义色补 1px 描边偏移 + 颜色走古早色板） */
                   const retro = tvis.override && tvis.className.includes('bub-retro');
-                  if (!retro && !tvis.override) {
-                    /* v3.5 默认色：真微信顶部旗帜小尾巴（顶边与气泡顶齐平、外凸 7px、斜边收拢到侧边 13px） */
-                    return (
-                      <span
-                        aria-hidden="true"
-                        className="wx-bub-tail-theirs absolute top-0 -left-[7px] h-[13px] w-[8px] bg-white dark:bg-[#1E1E1E]"
-                        style={{ clipPath: 'polygon(0% 0%, 100% 0%, 100% 100%)' }}
-                      />
-                    );
-                  }
                   return (
                     <span
                       aria-hidden="true"
