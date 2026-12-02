@@ -39,27 +39,23 @@ const INTENT_RULES: Array<{ re: RegExp; tools: string[] }> = [
   // ---- 平台链接（用户贴链接让 AI 解析——必调对应解析工具） ----
   { re: /xhslink\.com|xiaohongshu\.com|小红书/i, tools: ['mcp_xiaohongshu', 'mcp_search'] },
   { re: /bilibili\.com|b23\.tv|bili2233|哔哩哔哩|哔站|B站/i, tools: ['mcp_bilibili', 'mcp_search'] },
-  { re: /weread\.qq\.com|微信读书/i, tools: ['mcp_weread', 'mcp_search'] },
   { re: /taobao\.com|tmall\.com|淘宝|京东|拼多多/i, tools: ['mcp_search'] },
   { re: /weibo\.com|微博(链接|分享)|zhihu\.com|知乎(链接|回答)|douyin\.com|抖音(链接|分享)/i, tools: ['mcp_search'] },
   // ---- 泛链接（任何 http(s) 链接 → 通用解析工具前置） ----
-  { re: /https?:\/\/\S+/i, tools: ['mcp_search', 'mcp_playwright'] },
+  { re: /https?:\/\/\S+/i, tools: ['mcp_search'] },
   // ---- 外卖点餐 ----
   { re: /外卖|麦当劳|肯德基|汉堡|巨无霸|麦辣|点餐|想吃|瑞幸|星巴克|咖啡|奶茶|跑腿|帮买|帮送|帮取/i, tools: ['mcp_mcd', 'mcp_luckin', 'mcp_paotui'] },
   // ---- 地图周边 ----
-  { re: /附近|周边|哪家|火锅|餐厅|美食|地图|导航|怎么去|多远|多久|路线|高德|百度地图|腾讯地图/i, tools: ['mcp_amap', 'mcp_baidu_map', 'mcp_tencent_map'] },
+  { re: /附近|周边|哪家|火锅|餐厅|美食|地图|导航|怎么去|多远|多久|路线|高德/i, tools: ['mcp_amap'] },
   // ---- 出行票务 ----
   { re: /12306|火车票|高铁|动车|车次|余票|滴滴|打车|叫车|出租车|航班|飞机/i, tools: ['mcp_train12306', 'mcp_didi'] },
   // ---- 生活查询 ----
   { re: /快递|物流|单号|顺丰|中通|圆通|韵达|申通|极兔/i, tools: ['mcp_express'] },
   { re: /天气|下雨|气温|几度|降温/i, tools: ['mcp_weather'] },
-  { re: /热搜|热点|新闻|大事|今天.{0,4}(发生|大事)/i, tools: ['mcp_hotlist', 'mcp_aihot'] },
+  { re: /热搜|热点|新闻|大事|今天.{0,4}(发生|大事)/i, tools: ['mcp_hotlist'] },
   { re: /汇率|美元|日元|欧元|换汇|外币/i, tools: ['mcp_exchange'] },
   { re: /搜(一?下|索)|帮我查|查一下|联网/i, tools: ['mcp_search'] },
   // ---- 读写/待办 ----
-  { re: /待办|清单|提醒我|滴答/i, tools: ['mcp_dida'] },
-  { re: /网盘|百度网盘/i, tools: ['mcp_netdisk'] },
-  { re: /(看|读)完?.{0,6}书|书单|找书/i, tools: ['mcp_weread'] },
 ];
 
 /** 消息里是否带链接（降级兜底规则的判定：链接类消息必带全部平台解析工具） */
@@ -97,7 +93,7 @@ export function reorderToolsByIntent<T extends RoutableTool>(tools: T[], userTex
 // ---------------- 降级（仅模型确认工具数过多出错时启用） ----------------
 
 /** 链接类消息降级时必带的平台解析工具（机主令：永不因路由被过滤） */
-export const PLATFORM_PARSER_TOOLS = ['mcp_xiaohongshu', 'mcp_bilibili', 'mcp_weread', 'mcp_search', 'mcp_playwright'] as const;
+export const PLATFORM_PARSER_TOOLS = ['mcp_xiaohongshu', 'mcp_bilibili', 'mcp_search'] as const;
 
 /** 降级保留的意图相关工具数上限（机主令：Top5） */
 const DEGRADE_TOP_N = 5;

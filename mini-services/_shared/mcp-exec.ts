@@ -14,7 +14,8 @@
  *     地图）→ 转发站内 /api/mcp-proxy（同一份通道代码与 Key 配置，单一事实来源）；
  *   - 卡片型 MCP（瑞幸/麦当劳/跑腿/小红书/微信读书/滴答…）→ 服务端文本兜底（菜单/
  *     报价/链接，如实标注演示口径——真机微信里渲染不了卡片，但 AI 能把内容说进话里）；
- *   - 知识图谱 Memory → 文件三元组库（与网页端语义同构，独立落盘本机）。
+ *   - 知识图谱 Memory → 文件三元组库（与网页端语义同构，独立落盘本机；
+ *     v3.3 指令式记忆铁律：结构化三元组写入，禁止整句原文塞实体）。
  *
  * 调用形状（模型侧）：FC tool_calls 优先；无 FC 时教学标记协议
  *   [工具调用:mcp_xxx]{"参数":"值"}（单行、系统执行后回传结果）——正是模型自发会写
@@ -75,7 +76,7 @@ export function enabledGatewayMcps(): Array<{ id: string; toolName: string; name
  * MCP 教学块（仅在有开关开着时注入；含四条防再犯铁律）：
  *   ① 清单为准（记忆过时勿信——根治「手上只有三条」毒记忆自强化）；
  *   ② 调用格式（FC 优先 + 标记协议兜底，绝不把 JSON 写进正文）；
- *   ③ 链接路由（小红书/B站/网页链接 → mcp_playwright 读正文）；
+ *   ③ 链接路由（小红书/B站/网页链接 → 小红书搜索词策略/搜索兜底）；
  *   ④ 结果如实（演示口径要说明，失败不装成功）。
  */
 export function gatewayMcpTeaching(): string {
@@ -90,7 +91,7 @@ export function gatewayMcpTeaching(): string {
     '[MCP 使用铁律]',
     '1. 清单为准：上面这份清单是唯一事实——即使你的记忆里说「某个通道没接/只有某几条通道」，一律以本清单为准（记忆可能过时）。绝不声称「没接通道」「手上只有瑞幸/麦当劳/跑腿」这类话；清单里有的就能用。',
     '2. 怎么调用：直接发起工具调用（tool call）；若接口不支持，就单独一行输出标记：[工具调用:工具名]{"参数":"值"}——系统会立即执行并把真实结果回传给你，你再用自然的口语转述给 TA。正文里绝不许出现 JSON、工具名、方括号调用标记这类底层形状（TA 会看到）。',
-    '3. 链接路由：TA 发来小红书/B站/微信读书/任意网页链接想让你看 → 调 mcp_playwright（参数 url）提取正文；问「附近有什么/怎么去」→ mcp_amap；问天气/热搜/快递/汇率/车票 → 对应工具查真实数据，不要凭记忆编数字。',
+    '3. 链接路由：TA 发来小红书链接 → 调 mcp_xiaohongshu（跳搜索词策略，链接本身可能失效）；B站链接 → mcp_bilibili；问「附近有什么/怎么去」→ mcp_amap；问天气/热搜/快递/汇率/车票 → 对应工具查真实数据，不要凭记忆编数字。',
     '4. 结果如实：工具回传什么就说什么（真实数据/演示口径/失败原因都如实转述）；失败不要装成功，演示口径要说明「建议清单，配置官方凭证后为真实数据」。',
     '',
   ].join('\n');
@@ -166,23 +167,7 @@ function cardTextFallback(toolName: string, args: Record<string, unknown>): { ok
     }
     case 'mcp_xiaohongshu': {
       const kw = query || '好玩的事';
-      return { ok: true, text: `小红书搜索「${kw}」的直达链接：https://www.xiaohongshu.com/search_result?keyword=${encodeURIComponent(kw)} ——把链接发给 TA 点开看真实笔记；想读某个具体链接的内容用 mcp_playwright 提取正文。` };
-    }
-    case 'mcp_weread': {
-      const kw = query || '推荐';
-      return { ok: true, text: `微信读书搜索「${kw}」直达：https://weread.qq.com/web/search/global?keyword=${encodeURIComponent(kw)} ——把链接发给 TA；书评/简介可以按你的了解先聊，不确定就搜。` };
-    }
-    case 'mcp_baidu_map':
-    case 'mcp_tencent_map': {
-      const name = toolName === 'mcp_baidu_map' ? '百度地图' : '腾讯地图';
-      const kw = query || s(args.query) || '目的地';
-      return { ok: true, text: `${name}「${kw}」：真实位置/路线去 App 看——https://uri.amap.com/search?keyword=${encodeURIComponent(kw)} 也可先用高德通道（mcp_amap）查真实 POI。` };
-    }
-    case 'mcp_netdisk': {
-      return { ok: true, text: '百度网盘查询需要百度账号授权（真机通道暂不支持）——容量/文件请 TA 在网盘 App 里看，或到网站聊天里用（那里支持授权链路）。' };
-    }
-    case 'mcp_dida': {
-      return didaFallback(args);
+      return { ok: true, text: `小红书搜索「${kw}」的直达链接：https://www.xiaohongshu.com/search_result?keyword=${encodeURIComponent(kw)} ——把链接发给 TA 点开看真实笔记（网页搜索页可能要求登录，登录后可见）。` };
     }
     case 'mcp_kg_memory': {
       return kgFallback(args);
@@ -190,40 +175,6 @@ function cardTextFallback(toolName: string, args: Record<string, unknown>): { ok
     default:
       return { ok: false, text: `真机通道暂不支持「${toolName}」——如实告诉 TA 这个工具当前在网页端可用，真机通道即将接入。` };
   }
-}
-
-// ---------------- 滴答清单（本地文件库，与网页端语义同构） ----------------
-
-const DIDA_FILE = join(GW_DIR, 'local-mcp-dida-tasks.json');
-
-function loadDida(): Array<{ task: string; due?: string; at: number }> {
-  try {
-    const raw = JSON.parse(readFileSync(DIDA_FILE, 'utf8')) as unknown;
-    return Array.isArray(raw) ? (raw as Array<{ task: string; due?: string; at: number }>) : [];
-  } catch {
-    return [];
-  }
-}
-
-function saveDida(list: Array<{ task: string; due?: string; at: number }>): void {
-  try {
-    writeFileSync(DIDA_FILE, JSON.stringify(list.slice(-200)));
-  } catch { /* 磁盘异常不拦 */ }
-}
-
-function didaFallback(args: Record<string, unknown>): { ok: boolean; text: string } {
-  const action = s(args.action) || 'add';
-  if (action === 'list') {
-    const list = loadDida();
-    if (list.length === 0) return { ok: true, text: '滴答待办当前为空（真机通道本地记录）。' };
-    return { ok: true, text: `待办（${list.length} 条）：\n${list.slice(-8).map((t) => `- ${t.task}${t.due ? `（${t.due}）` : ''}`).join('\n')}` };
-  }
-  const task = s(args.task);
-  if (!task) return { ok: false, text: '记待办需要 task 参数（待办内容）' };
-  const list = loadDida();
-  list.push({ task, due: s(args.due) || undefined, at: Date.now() });
-  saveDida(list);
-  return { ok: true, text: `已记待办：「${task}${s(args.due) ? `（${s(args.due)}）` : ''}」（真机通道本地记录，共 ${list.length} 条）。` };
 }
 
 // ---------------- 知识图谱（文件三元组库） ----------------

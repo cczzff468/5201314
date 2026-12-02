@@ -10,11 +10,7 @@ import { NextRequest } from 'next/server';
  *   按 mcpId 分发到对应通道执行，统一返回 { ok, text }：
  *     - search      联网搜索三通道降级：Exa(EXA_API_KEY) → Tavily(TAVILY_API_KEY)
  *                   → 免费 z-ai web_search（机主令「AI 认知时间不对」的根治）
- *     - aihot       真实直连 https://aihot.news/api/mcp（Streamable HTTP JSON-RPC，
- *                   实测免鉴权可用：aihot_get_latest/search/daily/weekly…）
  *     - amap        高德 REST 适配（AMAP_KEY；POI/路线/地理编码）
- *     - playwright  Playwright 无头浏览器（服务端装了 playwright 才真实可用，
- *                   未装如实报不可用——绝不假装成功）
  *     - weather     【v2.8 新】Open-Meteo 免费无 Key：真实实时天气 + 3 天预报 + 穿衣建议
  *     - hotlist     【v2.8 新】60s.viki.moe 免费聚合：微博/知乎/头条热搜榜（实测可用）
  *     - express     【v2.8 新】快递100 公开查询：真实物流轨迹（公司自动探测）
@@ -78,12 +74,11 @@ async function fetchT(url: string, init: RequestInit, timeoutMs = TIMEOUT_MS): P
 const MCP_KEYS_ROW = 'mcpKeys';
 /**
  * v2.8 Key 字段全集（机主令「每个工具管自己的钥匙」「付费的全归用户配」）：
- * amap/exa/tavily（v2.7）+ baidu_map/tencent_map（地图三选一）+ luckin_token/luckin_expires
+ * amap/exa/tavily（v2.7）+ luckin_token/luckin_expires
  * （瑞幸官方 Token+有效期）+ didi_key（滴滴企业正式接入）。
  */
 const MCP_KEY_FIELDS = [
   'amap', 'exa', 'tavily',
-  'baidu_map', 'tencent_map',
   'luckin_token', 'luckin_expires',
   'didi_key',
 ] as const;
@@ -94,8 +89,6 @@ const KEY_ENV_MAP: Partial<Record<McpKeyField, string>> = {
   amap: 'AMAP_KEY',
   exa: 'EXA_API_KEY',
   tavily: 'TAVILY_API_KEY',
-  baidu_map: 'BAIDU_MAP_AK',
-  tencent_map: 'TENCENT_MAP_KEY',
 };
 
 /** DB Key 缓存（30s TTL：写入后即时失效，读取高频时省一次查询） */
@@ -324,77 +317,6 @@ function formatSearchHits(query: string, hits: SearchHit[], source: string): str
   return lines.join('\n');
 }
 
-// ---------------- 通道二：AIHOT（真实 JSON-RPC 直连） ----------------
-
-async function callAihot(action: string, keyword: string): Promise<{ ok: boolean; text: string }> {
-  const ep = 'https://aihot.news/api/mcp';
-  const toolName =
-    action === 'search'
-      ? 'aihot_search'
-      : action === 'daily'
-        ? 'aihot_get_daily'
-        : action === 'weekly'
-          ? 'aihot_get_weekly'
-          : 'aihot_get_latest';
-  const args: Record<string, unknown> = action === 'search' ? { query: keyword || 'AI', limit: 5 } : { limit: 8 };
-  try {
-    // initialize 握手（部分 Streamable HTTP 服务器要求先握手拿 sessionId）
-    const init = await fetchT(
-      ep,
-      {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
-        body: JSON.stringify({
-          jsonrpc: '2.0',
-          id: 1,
-          method: 'initialize',
-          params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'cove', version: '2.7' } },
-        }),
-      },
-      8000,
-    );
-    const sid = init.headers.get('mcp-session-id') || '';
-    const headers: Record<string, string> = { 'content-type': 'application/json', accept: 'application/json, text/event-stream' };
-    if (sid) headers['mcp-session-id'] = sid;
-    await fetchT(
-      ep,
-      { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) },
-      5000,
-    ).catch(() => undefined);
-    // tools/call
-    const call = await fetchT(
-      ep,
-      {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: toolName, arguments: args } }),
-      },
-      15000,
-    );
-    const raw = await call.text();
-    let data = raw;
-    if (raw.includes('data:')) {
-      data = raw
-        .split('\n')
-        .filter((l) => l.startsWith('data:'))
-        .map((l) => l.slice(5).trim())
-        .join('');
-    }
-    const j = JSON.parse(data) as {
-      result?: { content?: Array<{ type?: string; text?: string }>; isError?: boolean };
-      error?: { message?: string };
-    };
-    if (j.error) return { ok: false, text: `AIHOT 调用失败：${j.error.message || '未知错误'}` };
-    const text = (j.result?.content || [])
-      .map((c) => (typeof c.text === 'string' ? c.text : ''))
-      .join('\n')
-      .trim();
-    if (!text) return { ok: false, text: 'AIHOT 返回空结果（如实告诉机主没查到）' };
-    return { ok: j.result?.isError !== true, text };
-  } catch (e) {
-    return { ok: false, text: `AIHOT 通道异常：${e instanceof Error ? e.message : String(e)}` };
-  }
-}
 
 // ---------------- 通道三：高德地图 REST（AMAP_KEY） ----------------
 
@@ -444,132 +366,6 @@ async function callAmap(args: Record<string, unknown>): Promise<{ ok: boolean; t
     return { ok: false, text: `高德地图在 ${city} 没搜到「${query}」（如实告诉机主，可换个说法重试一次）` };
   } catch (e) {
     return { ok: false, text: `高德通道异常：${e instanceof Error ? e.message : String(e)}` };
-  }
-}
-
-// ---------------- 通道三B/三C：百度地图 / 腾讯地图（v2.8 · 配 Key 后真实地点检索） ----------------
-
-async function callBaiduMap(args: Record<string, unknown>): Promise<{ ok: boolean; text: string }> {
-  const key = await effKey('baidu_map');
-  const query = s(args.query);
-  const city = s(args.city) || '北京';
-  if (!query) return { ok: false, text: '【失败】mcp_baidu_map 缺搜索关键词（query）' };
-  if (!key) {
-    return {
-      ok: true,
-      text: `百度地图 Key 未配置——降级模式：地点「${query}」的跳转卡片已发出，机主点卡片直达百度地图看真实位置。在本页「百度地图」行展开填 AK（lbsyun.baidu.com 免费申请）后返回真实检索数据。`,
-    };
-  }
-  try {
-    const url = `https://api.map.baidu.com/place/v2/search?query=${encodeURIComponent(query)}&region=${encodeURIComponent(city)}&city_limit=true&output=json&ak=${key}`;
-    const res = await fetchT(url, { method: 'GET' }, 10000);
-    const data = (await res.json()) as { status?: number; results?: Array<{ name?: string; address?: string; province?: string; location?: { lat?: number; lng?: number } }> };
-    if (data.status === 0 && data.results && data.results.length > 0) {
-      const lines = [`百度地图「${query}」（${city}）检索结果（真实数据）：`];
-      data.results.slice(0, 6).forEach((r, i) => {
-        const loc = r.location ? ` · 坐标 ${r.location.lng ?? '?'},${r.location.lat ?? '?'}` : '';
-        lines.push(`${i + 1}. ${r.name || ''} ${r.address || ''}${r.province ? ` · ${r.province}` : ''}${loc}`);
-      });
-      lines.push('地图卡片已发出，机主点卡片直达百度地图。');
-      return { ok: true, text: lines.join('\n') };
-    }
-    if (data.status === 0) return { ok: false, text: `百度地图在 ${city} 没搜到「${query}」（如实告诉机主）` };
-    return { ok: false, text: `百度地图接口返回 status=${data.status}（常见：AK 无效/配额用完——如实告诉机主检查 Key）` };
-  } catch (e) {
-    return { ok: false, text: `百度地图通道异常：${e instanceof Error ? e.message : String(e)}` };
-  }
-}
-
-async function callTencentMap(args: Record<string, unknown>): Promise<{ ok: boolean; text: string }> {
-  const key = await effKey('tencent_map');
-  const query = s(args.query);
-  const city = s(args.city) || '北京';
-  if (!query) return { ok: false, text: '【失败】mcp_tencent_map 缺搜索关键词（query）' };
-  if (!key) {
-    return {
-      ok: true,
-      text: `腾讯地图 Key 未配置——降级模式：地点「${query}」的跳转卡片已发出，机主点卡片直达腾讯地图看真实位置。在本页「腾讯地图」行展开填 Key（lbs.qq.com 免费申请）后返回真实检索数据。`,
-    };
-  }
-  try {
-    const url = `https://apis.map.qq.com/ws/place/v1/search?keyword=${encodeURIComponent(query)}&boundary=region(${encodeURIComponent(city)},0)&page_size=6&key=${key}`;
-    const res = await fetchT(url, { method: 'GET' }, 10000);
-    const data = (await res.json()) as { status?: number; message?: string; data?: Array<{ title?: string; address?: string; location?: { lat?: number; lng?: number } }> };
-    if (data.status === 0 && data.data && data.data.length > 0) {
-      const lines = [`腾讯地图「${query}」（${city}）检索结果（真实数据）：`];
-      data.data.slice(0, 6).forEach((r, i) => {
-        const loc = r.location ? ` · 坐标 ${r.location.lng ?? '?'},${r.location.lat ?? '?'}` : '';
-        lines.push(`${i + 1}. ${r.title || ''} ${r.address || ''}${loc}`);
-      });
-      lines.push('地图卡片已发出，机主点卡片直达腾讯地图。');
-      return { ok: true, text: lines.join('\n') };
-    }
-    if (data.status === 0) return { ok: false, text: `腾讯地图在 ${city} 没搜到「${query}」（如实告诉机主）` };
-    return { ok: false, text: `腾讯地图接口返回 status=${data.status}${data.message ? `（${data.message}）` : ''}——常见：Key 无效/配额用完，如实告诉机主` };
-  } catch (e) {
-    return { ok: false, text: `腾讯地图通道异常：${e instanceof Error ? e.message : String(e)}` };
-  }
-}
-
-// ---------------- 通道四：Playwright 无头浏览器（服务端装了才可用） ----------------
-
-interface PlaywrightPage {
-  goto: (u: string, o?: unknown) => Promise<unknown>;
-  content: () => Promise<string>;
-  screenshot: (o?: unknown) => Promise<Buffer>;
-  close: () => Promise<void>;
-}
-interface PlaywrightBrowser {
-  newPage: () => Promise<PlaywrightPage>;
-  close: () => Promise<void>;
-}
-
-async function loadPlaywright(): Promise<{ chromium: { launch: () => Promise<PlaywrightBrowser> } } | null> {
-  try {
-    const mod = (await import(/* webpackIgnore: true */ 'playwright')) as unknown as {
-      chromium: { launch: () => Promise<PlaywrightBrowser> };
-    };
-    return mod;
-  } catch {
-    return null;
-  }
-}
-
-async function callPlaywright(args: Record<string, unknown>): Promise<{ ok: boolean; text: string }> {
-  const url = s(args.url);
-  const action = s(args.action) || 'text';
-  if (!/^https?:\/\//i.test(url)) return { ok: false, text: '【失败】mcp_playwright 缺合法网址（url）' };
-  const pw = await loadPlaywright();
-  if (!pw) {
-    return {
-      ok: false,
-      text: 'Playwright 未安装在服务端（机主定调 P1 后台工具）。需要时让机主在服务器安装 playwright 后再用；普通看网页用 openWebBrowser 分屏浏览器。',
-    };
-  }
-  try {
-    const browser = await pw.chromium.launch();
-    try {
-      const page = await browser.newPage();
-      await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 15000 });
-      if (action === 'screenshot') {
-        const buf = await page.screenshot({ type: 'png' });
-        return { ok: true, text: `网页 ${url} 截图完成（${Math.round(buf.length / 1024)}KB PNG）。` };
-      }
-      const html = await page.content();
-      const text = html
-        .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-        .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-        .replace(/<[^>]+>/g, ' ')
-        .replace(/&nbsp;/g, ' ')
-        .replace(/\s+/g, ' ')
-        .trim()
-        .slice(0, 3000);
-      return { ok: true, text: `网页 ${url} 正文（前 3000 字）：\n${text || '（页面无文本内容）'}` };
-    } finally {
-      await browser.close();
-    }
-  } catch (e) {
-    return { ok: false, text: `Playwright 执行异常：${e instanceof Error ? e.message : String(e)}` };
   }
 }
 
@@ -1160,24 +956,8 @@ export async function POST(req: NextRequest): Promise<Response> {
       }
       return json({ ok: true, text: formatSearchHits(query, hits || [], source) });
     }
-    case 'aihot': {
-      const r = await callAihot(s(args.action) || 'latest', s(args.keyword));
-      return json({ ok: r.ok, text: r.text });
-    }
     case 'amap': {
       const r = await callAmap(args);
-      return json({ ok: r.ok, text: r.text });
-    }
-    case 'baidu_map': {
-      const r = await callBaiduMap(args);
-      return json({ ok: r.ok, text: r.text });
-    }
-    case 'tencent_map': {
-      const r = await callTencentMap(args);
-      return json({ ok: r.ok, text: r.text });
-    }
-    case 'playwright': {
-      const r = await callPlaywright(args);
       return json({ ok: r.ok, text: r.text });
     }
     case 'weather': {
@@ -1222,10 +1002,6 @@ export async function GET(req: NextRequest): Promise<Response> {
       return '不可达';
     }
   };
-  const aihot = await probe(async () => {
-    const r = await callAihot('latest', '');
-    return r.ok ? '在线（真实数据）' : `异常：${r.text.slice(0, 40)}`;
-  });
   const dbKeys = await readDbKeys();
   const search = await probe(async () => {
     const via = dbKeys.exa || process.env.EXA_API_KEY
@@ -1238,16 +1014,6 @@ export async function GET(req: NextRequest): Promise<Response> {
   const amap = await probe(async () =>
     dbKeys.amap || process.env.AMAP_KEY ? '在线（已配 Key，真实数据）' : '在线（Key 未配，降级卡片模式）',
   );
-  const baidu_map = await probe(async () =>
-    dbKeys.baidu_map || process.env.BAIDU_MAP_AK ? '在线（已配 AK，真实数据）' : '在线（AK 未配，降级卡片模式）',
-  );
-  const tencent_map = await probe(async () =>
-    dbKeys.tencent_map || process.env.TENCENT_MAP_KEY ? '在线（已配 Key，真实数据）' : '在线（Key 未配，降级卡片模式）',
-  );
-  const playwright = await probe(async () => {
-    const pw = await loadPlaywright();
-    return pw ? '在线（已安装）' : '未安装（P1 后台工具）';
-  });
   const weather = await probe(async () => {
     const r = await callWeather({ city: '北京' });
     return r.ok ? '在线（真实数据）' : `异常：${r.text.slice(0, 40)}`;
@@ -1276,6 +1042,6 @@ export async function GET(req: NextRequest): Promise<Response> {
   return json({
     ok: true,
     at: Date.now(),
-    channels: { aihot, search, amap, baidu_map, tencent_map, playwright, weather, hotlist, express, exchange, train12306, bilibili },
+    channels: { search, amap, weather, hotlist, express, exchange, train12306, bilibili },
   });
 }

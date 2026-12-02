@@ -34,11 +34,9 @@ export type McpCategory =
   | 'memory'   // 记忆知识
   | 'social'   // 社区内容
   | 'video'    // 视频平台
-  | 'read'     // 阅读
   | 'life'     // 生活工具
   | 'news'     // 资讯热点
-  | 'tool';    // 开发者工具
-
+  ;
 export type McpTransport = 'http' | 'local' | 'card';
 
 /** 卡片跳转配置（v3.1 · 全量体检后）：链接原样交给 card-link-router —— 原生 Intent 主动探测
@@ -385,41 +383,7 @@ export const MCP_APPS: McpAppDef[] = [
       'v2.8 升级为真实数据：服务端走 B站公开接口（视频搜索 + 排行榜，buvid 引导后实测可用）——标题/UP主/播放量都是真的。接口风控时自动降级排行榜，再不可用回退前端演示口径（如实标注）。卡片深链照常直达 B 站 APP。',
     keyConfig: { kind: 'free' },
   },
-  {
-    id: 'weread',
-    name: '微信读书',
-    desc: '搜书发卡片（weread 深链 · 点卡片直达书页）',
-    category: 'read',
-    provider: 'mcp-server-weread',
-    icon: '📖',
-    tone: '#2E9BFF',
-    toolName: 'mcp_weread',
-    toolDesc:
-      '微信读书 MCP：搜书、查书。搜索后聊天里自动出现一张微信读书卡片，机主点卡片直达微信读书 APP 的书籍页面。机主说「帮我找本书」「微信读书有没有三体」「推荐几本心理学入门」时用它。',
-    toolParams: {
-      type: 'object',
-      properties: {
-        keyword: sParam('书名或关键词，如「三体」「亲密关系 心理学」'),
-        action: sParam('search=搜书（默认）'),
-      },
-      required: ['keyword'],
-    },
-    toolRequired: ['keyword'],
-    sendsCard: true,
-    card: {
-      appLink: 'weread://',
-      // v3.1 fallback 换血：web/search/global 匿名实测空壳（无 title）且 H5 受限严重
-      // （机主高危项）——换书城首页（实测「微信读书」50 万字节真实内容，可匿名浏览）
-      webUrl: 'https://weread.qq.com/',
-      pkg: 'com.weixin.read', // 机主提供（微信读书包名）
-      openText: '去微信读书看',
-    },
-    transport: 'card',
-    defaultOn: true,
-    longDesc:
-      'mcp-server-weread（社区开源）。运行模式：AI 按关键词出书单（书名/作者/简介/评分，演示数据如实标注）→ 自动发微信读书跳转卡片 → 机主点卡片跳微信读书 APP（weread 深链）或网页搜索页。',
-    keyConfig: { kind: 'free' },
-  },
+
   {
     id: 'train12306',
     name: '12306 火车票',
@@ -456,38 +420,7 @@ export const MCP_APPS: McpAppDef[] = [
       'v2.8 升级为真实数据：服务端直连 12306 官方余票查询（cookie 引导 + 端点重定向跟随，实测可用）——车次/时刻/历时/余票状态都是真的。「有」=有票，数字=剩余张数。官方接口偶发限流时如实报错并回退前端演示口径（如实标注）。',
     keyConfig: { kind: 'free' },
   },
-  {
-    id: 'aihot',
-    name: 'AIHOT 热点',
-    desc: 'AI 圈实时热点（真实直连 · 已实测可用）',
-    category: 'news',
-    provider: 'aihot.news/api/mcp（官方）',
-    icon: '🔥',
-    tone: '#FF6A00',
-    toolName: 'mcp_aihot',
-    toolDesc:
-      'AIHOT 热点 MCP（真实数据直连）：看过去 24 小时 AI 圈精选热点、搜具体新闻、看日报/周报。机主问「AI 圈最近有什么新鲜事」「今天有什么新闻」「XX 发布了什么」时用它——数据是真实实时抓取的，不是编的。',
-    toolParams: {
-      type: 'object',
-      properties: {
-        action: sParam('latest=24小时精选（默认） / search=搜索 / daily=日报 / weekly=周报'),
-        keyword: sParam('搜索关键词（action=search 时填）'),
-      },
-      required: ['action'],
-    },
-    toolRequired: ['action'],
-    sendsCard: true,
-    card: {
-      webUrl: 'https://aihot.news/',
-      openText: '去 AIHOT 看全文',
-    },
-    transport: 'http',
-    endpoint: 'https://aihot.news/api/mcp',
-    defaultOn: true,
-    longDesc:
-      'AIHOT 官方 MCP（https://aihot.news/api/mcp，Streamable HTTP）。已实测直连成功：aihot_get_latest / aihot_search / aihot_get_daily 等 11 个真实工具，免鉴权免 Key，数据为真实实时抓取的 AI 领域热点。',
-    keyConfig: { kind: 'free' },
-  },
+
   {
     id: 'mcd',
     name: '麦当劳',
@@ -527,45 +460,7 @@ export const MCP_APPS: McpAppDef[] = [
       '麦当劳官方 MCP（mcp.mcd.cn——网关在线，MCP 路径需官方鉴权，实测匿名 404 需 appId/token）。当前以点餐卡片链路运行：AI 按餐品出菜单/订单（演示口径如实标注）→ 自动发麦当劳跳转卡片 → 机主点卡片在系统浏览器打开官方点餐页（已装 App 系统会提示用 App 打开）。',
     keyConfig: { kind: 'free' },
   },
-  {
-    id: 'dida',
-    name: '滴答清单',
-    desc: '待办管理卡片（mcp.dida365.com · 需账号授权）',
-    category: 'life',
-    provider: 'mcp.dida365.com（官方）',
-    icon: '✅',
-    tone: '#4772FA',
-    toolName: 'mcp_dida',
-    toolDesc:
-      '滴答清单 MCP：记待办、看待办清单。记录后聊天里自动出现一张滴答清单卡片，机主点卡片直达滴答清单 APP 查看。机主说「帮我记个待办」「明天要交材料这件事记一下」「看看我还有什么没做的」时用它。',
-    toolParams: {
-      type: 'object',
-      properties: {
-        action: sParam('add=加待办（默认） / list=看待办'),
-        task: sParam('待办内容，如「下午三点取快递」'),
-        due: sParam('截止时间（可选，如「明天 18:00」）'),
-      },
-      required: ['action'],
-    },
-    toolRequired: ['action'],
-    sendsCard: true,
-    card: {
-      appLink: 'ticktick://',
-      webUrl: 'https://dida365.com/',
-      pkg: 'cn.ticktick.task', // 小米商店核实（滴答清单国内版包名）
-      pkgAlt: 'com.ticktick.task', // 国际版 TickTick 同应用双包名
-      openText: '去滴答清单看',
-    },
-    transport: 'card',
-    defaultOn: false,
-    longDesc:
-      '滴答清单官方 MCP（mcp.dida365.com——实测 401 需 OAuth 账号授权）。当前以本地待办+卡片链路运行：待办真实落库（与备忘录互补）→ 自动发滴答清单跳转卡片 → 机主点卡片跳滴答 APP（ticktick 深链）或网页版。接入官方 OAuth 后可升级为真实双向同步。',
-    keyConfig: {
-      kind: 'auth',
-      authHint: '官方 MCP 需 OAuth 账号授权（mcp.dida365.com）· 当前以本地待办模式运行',
-      authUrl: 'https://mcp.dida365.com/',
-    },
-  },
+
   {
     id: 'paotui',
     name: '美团跑腿',
@@ -606,146 +501,10 @@ export const MCP_APPS: McpAppDef[] = [
       authUrl: 'https://github.com/meituan/MT-Paotui-For-Client',
     },
   },
-  {
-    id: 'baidu_map',
-    name: '百度地图',
-    desc: '搜地点发卡片（百度开放平台 · 需 Key）',
-    category: 'map',
-    provider: '百度地图开放平台',
-    icon: '📍',
-    tone: '#3385FF',
-    toolName: 'mcp_baidu_map',
-    toolDesc:
-      '百度地图 MCP：搜地点、查周边。查询后自动发百度地图卡片，机主点卡片直达百度地图。与高德互为备选（机主习惯哪个就用哪个）。',
-    toolParams: {
-      type: 'object',
-      properties: {
-        query: sParam('搜索关键词或地点名'),
-        city: sParam('城市名（可选）'),
-      },
-      required: ['query'],
-    },
-    toolRequired: ['query'],
-    sendsCard: true,
-    card: {
-      appLink: 'bdapp://map?source=cove',
-      webUrl: 'https://map.baidu.com/search/{query}',
-      pkg: 'com.baidu.BaiduMap', // 商店核实（百度地图官方包名）
-      openText: '打开百度地图',
-    },
-    transport: 'http',
-    endpoint: 'https://api.map.baidu.com',
-    defaultOn: false,
-    longDesc:
-      '百度地图开放平台（v2.8：在网页 MCP 控制台配置 AK 后走官方地点检索真实数据；未配 Key/接口失败自动回退跳转卡片链路，如实标注）。卡片深链照常直达百度地图 APP。',
-    keyConfig: {
-      kind: 'key',
-      fields: [{ field: 'baidu_map', label: '百度开放平台 AK', applyUrl: 'https://lbsyun.baidu.com/', applyText: '免费申请', hint: '未配置：降级为跳转卡片' }],
-    },
-  },
-  {
-    id: 'tencent_map',
-    name: '腾讯地图',
-    desc: '搜地点发卡片（腾讯位置服务 · 需 Key）',
-    category: 'map',
-    provider: '腾讯位置服务',
-    icon: '🧭',
-    tone: '#13B5FF',
-    toolName: 'mcp_tencent_map',
-    toolDesc:
-      '腾讯地图 MCP：搜地点、查路线。查询后自动发腾讯地图卡片，机主点卡片直达腾讯地图。与高德/百度互为备选。',
-    toolParams: {
-      type: 'object',
-      properties: {
-        query: sParam('搜索关键词或地点名'),
-        city: sParam('城市名（可选）'),
-      },
-      required: ['query'],
-    },
-    toolRequired: ['query'],
-    sendsCard: true,
-    card: {
-      appLink: 'qqmap://',
-      webUrl: 'https://map.qq.com/',
-      pkg: 'com.tencent.map', // 商店核实（腾讯地图官方包名）
-      openText: '打开腾讯地图',
-    },
-    transport: 'http',
-    endpoint: 'https://apis.map.qq.com',
-    defaultOn: false,
-    longDesc:
-      '腾讯位置服务（v2.8：在网页 MCP 控制台配置 Key 后走官方地点搜索真实数据；未配 Key/接口失败自动回退跳转卡片链路，如实标注）。卡片深链照常直达腾讯地图 APP。',
-    keyConfig: {
-      kind: 'key',
-      fields: [{ field: 'tencent_map', label: '腾讯位置服务 Key', applyUrl: 'https://lbs.qq.com/', applyText: '免费申请', hint: '未配置：降级为跳转卡片' }],
-    },
-  },
-  {
-    id: 'netdisk',
-    name: '百度网盘',
-    desc: '文件卡片（baidu-netdisk/mcp · 需账号授权）',
-    category: 'life',
-    provider: 'baidu-netdisk/mcp',
-    icon: '☁️',
-    tone: '#06A8FF',
-    toolName: 'mcp_netdisk',
-    toolDesc:
-      '百度网盘 MCP：查网盘容量、找文件。查询后自动发网盘卡片，机主点卡片直达百度网盘 APP。机主说「帮我看看网盘还剩多少空间」「我网盘里有没有那个文件」时用它。',
-    toolParams: {
-      type: 'object',
-      properties: {
-        action: sParam('space=查容量（默认） / search=搜文件'),
-        keyword: sParam('文件名关键词（action=search 时填）'),
-      },
-      required: ['action'],
-    },
-    toolRequired: ['action'],
-    sendsCard: true,
-    card: {
-      appLink: 'baidunetdisk://',
-      webUrl: 'https://pan.baidu.com/',
-      pkg: 'com.baidu.netdisk', // 小米商店核实（百度网盘官方包名）
-      openText: '打开百度网盘',
-    },
-    transport: 'card',
-    defaultOn: false,
-    longDesc:
-      'baidu-netdisk/mcp（社区开源，需百度账号授权）。当前以卡片链路运行：AI 出容量/文件信息（演示口径如实标注）→ 自动发网盘跳转卡片 → 机主点卡片跳百度网盘 APP（baidunetdisk 深链）或网页版。',
-    keyConfig: {
-      kind: 'auth',
-      authHint: '需百度账号授权（baidu-netdisk/mcp）· 当前以跳转卡片模式运行',
-      authUrl: 'https://github.com/Stark-X/baidu-netdisk-mcp',
-    },
-  },
-  {
-    id: 'playwright',
-    name: 'Playwright 后台浏览器',
-    desc: '无头浏览器自动化（P1 · 微软官方免费 · 仅后台用）',
-    category: 'tool',
-    provider: '@playwright/mcp（微软官方）',
-    icon: '🎭',
-    tone: '#2EAD33',
-    toolName: 'mcp_playwright',
-    toolDesc:
-      'Playwright 无头浏览器 MCP（P1 · 仅后台用）：打开网页提取正文、截图。需要安静地读一个网页内容（不弹分屏浏览器打扰机主）、或机主要求「把这个网页截图给我看」时用它。执行环境装了 Playwright 才真实可用，不可用时如实报。',
-    toolParams: {
-      type: 'object',
-      properties: {
-        action: sParam('text=提取网页正文（默认） / screenshot=网页截图'),
-        url: sParam('要打开的完整网址'),
-      },
-      required: ['url'],
-    },
-    toolRequired: ['url'],
-    sendsCard: false,
-    card: { webUrl: '' },
-    transport: 'http',
-    endpoint: 'internal:playwright',
-    defaultOn: false,
-    longDesc:
-      '@playwright/mcp（微软官方开源免费，机主定调 P1 仅后台测试用）。服务端装了 playwright 包时真实执行（打开网页/读正文/截图）；未安装时如实返回不可用，绝不假装成功。',
-    keyConfig: { kind: 'free' },
-  },
+
+
+
+
   {
     id: 'weather',
     name: '天气',
@@ -900,9 +659,7 @@ export const MCP_CATEGORY_LABELS: Record<McpCategory, string> = {
   memory: '记忆知识',
   social: '社区内容',
   video: '视频平台',
-  read: '阅读',
   life: '生活工具',
-  tool: '开发者工具',
   news: '资讯热点',
 };
 
@@ -917,7 +674,5 @@ export const MCP_CATEGORY_ORDER: McpCategory[] = [
   'map',
   'social',
   'video',
-  'read',
   'life',
-  'tool',
 ];

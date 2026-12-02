@@ -8,11 +8,11 @@
  * execWebTool 的 mcp_* 工具族唯一分发入口（phone-tools execMcpTool 分支 → 本文件）。
  *
  * 通道：
- *   - 'http'（search/aihot/amap/playwright）→ POST /api/mcp-proxy 服务端执行
- *     （AIHOT 真实直连、搜索三通道降级、高德 REST、Playwright 无头浏览器）
+ *   - 'http'（search/amap/weather/hotlist/express/exchange/train12306/bilibili）→ POST
+ *     /api/mcp-proxy 服务端执行（搜索三通道降级、高德 REST、免费真实数据通道）
  *   - 'local'（kgmemory）→ 本地知识图谱（IndexedDB kv，实体-关系三元组）
- *   - 'card'（瑞幸/滴滴/小红书/B站/微信读书/12306/飞常准/途牛/麦当劳/滴答/跑腿/
- *     百度腾讯地图/百度网盘）→ 本地结构化数据生成 + 跳转卡片推送
+ *   - 'card'（瑞幸/滴滴/小红书/B站/12306/麦当劳/跑腿）→ 本地结构化演示数据
+ *     （v3.3 全量标注 source:'demo'，黄角标如实告知）+ 跳转卡片推送
  *     （数据如实标注「演示口径」，配置官方 MCP/Key 后升级为真实数据）
  *
  * 卡片链路（机主令）：sendsCard 的 MCP 一经调用，卡片自动发进当前聊天会话
@@ -292,22 +292,6 @@ function execBilibili(args: Record<string, unknown>): { ok: boolean; text: strin
   };
 }
 
-function execWeread(args: Record<string, unknown>): { ok: boolean; text: string } {
-  const app = mcpAppByToolName('mcp_weread')!;
-  const keyword = s(args.keyword);
-  if (!keyword) return { ok: false, text: '微信读书搜索需要关键词（keyword）' };
-  const items = [`《${keyword}》· 评分 8.5 · 46万人读过`, `《${keyword}（纪念版）》· 评分 8.2`, `《读懂${keyword}》· 入门导读 · 评分 7.9`, `《${keyword}研究入门》· 评分 7.6`];
-  const card = sendCard(app, {
-    query: keyword,
-    title: `微信读书 · 「${keyword}」搜书`,
-    desc: items.join('\n') + '\n' + DEMO_NOTE,
-    badge: '搜索完成',
-  });
-  return {
-    ok: true,
-    text: `微信读书「${keyword}」书单${card ? '（卡片已发出，点卡片直达书籍页面）' : ''}：\n${items.join('\n')}\n${DEMO_NOTE}`,
-  };
-}
 
 function execTrain12306(args: Record<string, unknown>): { ok: boolean; text: string } {
   const app = mcpAppByToolName('mcp_train12306')!;
@@ -370,36 +354,6 @@ function execMcd(args: Record<string, unknown>): { ok: boolean; text: string } {
   return { ok: true, text: `麦当劳菜单${card ? '（卡片已发出，点卡片直达麦当劳）' : ''}：\n${menu.join('\n')}\n${DEMO_NOTE}。点餐用 action=order + item 餐品名。` };
 }
 
-function execDida(args: Record<string, unknown>): { ok: boolean; text: string } {
-  const app = mcpAppByToolName('mcp_dida')!;
-  const action = s(args.action) || 'add';
-  if (action === 'list') {
-    const raw = kvGet<unknown[]>('mcp-dida-tasks-v1');
-    const list = Array.isArray(raw) ? (raw as Array<{ task: string; due?: string; at: number }>) : [];
-    if (list.length === 0) return { ok: true, text: '滴答清单当前没有待办（本地口径）。用 add 记录，如「明天 18:00 取快递」。' };
-    const card = sendCard(app, {
-      query: '',
-      title: '滴答清单 · 待办',
-      desc: list.slice(-8).map((t) => `· ${t.task}${t.due ? `（${t.due}）` : ''}`).join('\n'),
-      badge: `${list.length} 条待办`,
-    });
-    return { ok: true, text: `滴答清单待办（本地真实记录）：\n${list.slice(-8).map((t) => `- ${t.task}${t.due ? `（${t.due}）` : ''}`).join('\n')}${card ? '\n（卡片已发出，点卡片直达滴答清单 App）' : ''}` };
-  }
-  const task = s(args.task);
-  if (!task) return { ok: false, text: '滴答清单 add 需要待办内容（task）' };
-  const due = s(args.due);
-  const raw = kvGet<unknown[]>('mcp-dida-tasks-v1');
-  const list = Array.isArray(raw) ? (raw as Array<{ task: string; due?: string; at: number }>) : [];
-  list.push({ task, due: due || undefined, at: Date.now() });
-  kvSet('mcp-dida-tasks-v1', list.slice(-200));
-  const card = sendCard(app, {
-    query: '',
-    title: `滴答清单 · 已记录`,
-    desc: `✓ ${task}${due ? `\n截止：${due}` : ''}\n点卡片直达滴答清单 App 查看全部待办`,
-    badge: '已添加',
-  });
-  return { ok: true, text: `已记入滴答清单（本地真实落库）：${task}${due ? `（截止 ${due}）` : ''}${card ? '，卡片已发出' : ''}。官方 MCP（mcp.dida365.com）需 OAuth 授权，授权后可升级双向同步。` };
-}
 
 function execPaotui(args: Record<string, unknown>): { ok: boolean; text: string } {
   const app = mcpAppByToolName('mcp_paotui')!;
@@ -427,48 +381,8 @@ function execPaotui(args: Record<string, unknown>): { ok: boolean; text: string 
   };
 }
 
-function execBaiduMap(args: Record<string, unknown>): { ok: boolean; text: string } {
-  const app = mcpAppByToolName('mcp_baidu_map')!;
-  const query = s(args.query);
-  if (!query) return { ok: false, text: '百度地图搜索需要关键词（query）' };
-  const city = s(args.city) || '北京';
-  const card = sendCard(app, {
-    query,
-    title: `百度地图 · 「${query}」`,
-    desc: `${city} · 搜索「${query}」\n点卡片打开百度地图查看真实位置/导航/周边` + DEMO_NOTE,
-    badge: '搜索完成',
-  });
-  return { ok: true, text: `百度地图「${query}」（${city}）${card ? '卡片已发出，点卡片直达百度地图' : ''}${DEMO_NOTE}。` };
-}
 
-function execTencentMap(args: Record<string, unknown>): { ok: boolean; text: string } {
-  const app = mcpAppByToolName('mcp_tencent_map')!;
-  const query = s(args.query);
-  if (!query) return { ok: false, text: '腾讯地图搜索需要关键词（query）' };
-  const city = s(args.city) || '北京';
-  const card = sendCard(app, {
-    query,
-    title: `腾讯地图 · 「${query}」`,
-    desc: `${city} · 搜索「${query}」\n点卡片打开腾讯地图查看真实位置/路线` + DEMO_NOTE,
-    badge: '搜索完成',
-  });
-  return { ok: true, text: `腾讯地图「${query}」（${city}）${card ? '卡片已发出，点卡片直达腾讯地图' : ''}${DEMO_NOTE}。` };
-}
 
-function execNetdisk(args: Record<string, unknown>): { ok: boolean; text: string } {
-  const app = mcpAppByToolName('mcp_netdisk')!;
-  const action = s(args.action) || 'space';
-  const card = sendCard(app, {
-    query: '',
-    title: action === 'search' ? '百度网盘 · 搜文件' : '百度网盘 · 容量',
-    desc:
-      action === 'search'
-        ? `按文件名在网盘搜索\n点卡片直达百度网盘 App 查看真实文件` + DEMO_NOTE
-        : `容量使用概览\n点卡片直达百度网盘 App 查看真实容量明细` + DEMO_NOTE,
-    badge: '已查询',
-  });
-  return { ok: true, text: `百度网盘${action === 'search' ? '搜索' : '容量'}查询：真实数据需百度账号授权（baidu-netdisk/mcp）${card ? '，卡片已发出，点卡片直达网盘查看真实数据' : ''}${DEMO_NOTE}。` };
-}
 
 // ---------------- 统一入口 ----------------
 
@@ -477,14 +391,9 @@ const CARD_EXECUTORS: Record<string, (args: Record<string, unknown>) => { ok: bo
   mcp_didi: execDidi,
   mcp_xiaohongshu: execXiaohongshu,
   mcp_bilibili: execBilibili,
-  mcp_weread: execWeread,
   mcp_train12306: execTrain12306,
   mcp_mcd: execMcd,
-  mcp_dida: execDida,
   mcp_paotui: execPaotui,
-  mcp_baidu_map: execBaiduMap,
-  mcp_tencent_map: execTencentMap,
-  mcp_netdisk: execNetdisk,
 };
 
 /**
@@ -498,12 +407,8 @@ const HTTP_CARD_META: Record<string, { badge: string; refreshable: boolean }> = 
   exchange: { badge: '实时汇率', refreshable: true },
   train12306: { badge: '实时余票', refreshable: true },
   bilibili: { badge: '实时数据', refreshable: true },
-  aihot: { badge: '实时', refreshable: true },
   search: { badge: '搜索完成', refreshable: false },
   amap: { badge: '已完成', refreshable: false },
-  baidu_map: { badge: '已完成', refreshable: false },
-  tencent_map: { badge: '已完成', refreshable: false },
-  playwright: { badge: '已完成', refreshable: false },
 };
 
 /** http 通道取卡片标题词（各 MCP 主参数名不同） */
@@ -531,7 +436,7 @@ export async function execMcpTool(toolName: string, args: Record<string, unknown
   }
   // 通道分发
   if (app.transport === 'http') {
-    // search/aihot/amap/baidu/tencent/playwright/weather/hotlist/express/exchange/train12306/bilibili → 服务端
+    // search/amap/kgmemory/weather/hotlist/express/exchange/train12306/bilibili → 服务端
     const r = await execViaProxy(app.id, args);
     if (r.ok) {
       const meta = HTTP_CARD_META[app.id];

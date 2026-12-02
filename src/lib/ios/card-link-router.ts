@@ -35,14 +35,13 @@ import { nativeOpenUrl } from './native-perception';
 
 /**
  * 真实注册 scheme 白名单（公开深链资料佐证 + 注册表登记一致）：
- * imeituan(美团)/diditaxi(滴滴)/xhsdiscover(小红书)/bilibili(B站)/weread(微信读书)/
- * ticktick(滴答)/androidamap(高德)/bdapp(百度地图)/qqmap(腾讯地图)/baidunetdisk(网盘)。
+ * imeituan(美团)/diditaxi(滴滴)/xhsdiscover(小红书)/bilibili(B站)/androidamap(高德)。
+ * （v3.3：微信读书/滴答/百度地图/腾讯地图/网盘五个 MCP 已下线——白名单同步收缩）
  * v3.0：白名单只用于「原生桥不可用时的 Web 兜底直拉」——原生通道下 scheme 与 https
  * 一样直接 ACTION_VIEW，由系统 PackageManager 决定谁能接。
  */
 const REAL_SCHEMES = new Set([
-  'imeituan', 'diditaxi', 'xhsdiscover', 'bilibili', 'weread',
-  'ticktick', 'androidamap', 'bdapp', 'qqmap', 'baidunetdisk',
+  'imeituan', 'diditaxi', 'xhsdiscover', 'bilibili', 'androidamap',
 ]);
 
 // ---------------- 链接清洗（v2.9 保留：传输层卫生，不改语义） ----------------

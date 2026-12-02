@@ -8,7 +8,7 @@
  * 形态（对齐 wx-rescan-reminder 常驻模式：PhoneShell 副作用引入一次，模块级单例）：
  * - 7:00–10:30 之间打开网页（或轮询到点）且今天还没发过 → 主动发一次「今日简报」：
  *     · 真实天气（mcp_weather 服务端 Open-Meteo，城市读天气 App 的选择，默认北京）
- *     · AI 圈热点（mcp_aihot 真实直连，取前 3 条）
+ *     · 全网热搜（mcp_hotlist 微博榜，取前 3 条）
  *     · 待办汇总（本地滴答清单 mcp-dida-tasks-v1）
  *   → 一张可「刷新」的简报卡片发进 AI 主会话（sms:assistant）+ 系统通知提醒机主来看。
  * - 一天一次（localStorage mcp-brief-at 记日期，跨刷新/重开不重复）；
@@ -119,9 +119,9 @@ async function sendBrief(): Promise<void> {
   try {
     const city = await briefCity();
     const wantWeather = getMcpEnabled('weather');
-    const wantAihot = getMcpEnabled('aihot');
+    const wantHotlist = getMcpEnabled('hotlist');
     const todos = briefTodos();
-    if (!wantWeather && !wantAihot && todos.length === 0) return; // 数据源全关：不打扰
+    if (!wantWeather && !wantHotlist && todos.length === 0) return; // 数据源全关：不打扰
 
     const sections: string[] = [];
     let weatherArgs: Record<string, unknown> = { city };
@@ -134,13 +134,13 @@ async function sendBrief(): Promise<void> {
         sections.push(`【${city} · 天气】暂不可用（可稍后点卡片上的「刷新」重试）`);
       }
     }
-    if (wantAihot) {
-      const h = await callProxy('aihot', { action: 'latest' });
+    if (wantHotlist) {
+      const h = await callProxy('hotlist', { source: 'weibo' });
       if (h) {
         const lines = h.split('\n').filter((l) => l.trim()).slice(0, 4);
-        sections.push(`【AI 圈热点】\n${lines.join('\n')}`);
+        sections.push(`【全网热搜】\n${lines.join('\n')}`);
       } else {
-        sections.push('【AI 圈热点】暂不可用');
+        sections.push('【全网热搜】暂不可用');
       }
     }
     if (todos.length > 0) {

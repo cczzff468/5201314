@@ -221,20 +221,13 @@ export async function toolActionText(toolName: string, args: Record<string, unkn
     mcp_didi: target ? `叫车去「${target}」` : '叫滴滴',
     mcp_xiaohongshu: target ? `小红书搜「${target}」` : '搜小红书',
     mcp_bilibili: target ? `B站搜「${target}」` : '搜B站',
-    mcp_weread: target ? `找《${target}》` : '搜微信读书',
     mcp_train12306: '查火车票余票',
-    mcp_aihot: '查AI圈热点',
     mcp_weather: target ? `查「${target}」天气` : '查实时天气',
     mcp_hotlist: '看全网热搜',
     mcp_express: target ? `查快递「${target}」` : '查快递物流',
     mcp_exchange: '查汇率换算',
     mcp_mcd: target ? `点「${target}」麦当劳` : '点麦当劳',
-    mcp_dida: target ? `记待办「${target}」` : '记滴答待办',
     mcp_paotui: target ? `跑腿买「${target}」` : '下跑腿单',
-    mcp_baidu_map: target ? `查「${target}」的地图` : '查百度地图',
-    mcp_tencent_map: target ? `查「${target}」的地图` : '查腾讯地图',
-    mcp_netdisk: '查百度网盘',
-    mcp_playwright: '后台打开网页',
   };
   return map[toolName] || toolName;
 }
@@ -403,20 +396,13 @@ const TOOL_CAPS: Record<string, { label: string; device?: boolean; mcp?: boolean
   mcp_didi: { label: '滴滴打车', mcp: true },
   mcp_xiaohongshu: { label: '小红书搜索', mcp: true },
   mcp_bilibili: { label: 'B站搜索', mcp: true },
-  mcp_weread: { label: '微信读书搜书', mcp: true },
   mcp_train12306: { label: '查火车票余票', mcp: true },
-  mcp_aihot: { label: '查AI圈热点', mcp: true },
   mcp_weather: { label: '查实时天气', mcp: true },
   mcp_hotlist: { label: '看全网热搜', mcp: true },
   mcp_express: { label: '查快递物流', mcp: true },
   mcp_exchange: { label: '查汇率换算', mcp: true },
   mcp_mcd: { label: '麦当劳点餐', mcp: true },
-  mcp_dida: { label: '滴答清单待办', mcp: true },
   mcp_paotui: { label: '美团跑腿下单', mcp: true },
-  mcp_baidu_map: { label: '百度地图查询', mcp: true },
-  mcp_tencent_map: { label: '腾讯地图查询', mcp: true },
-  mcp_netdisk: { label: '百度网盘查询', mcp: true },
-  mcp_playwright: { label: '后台网页浏览器', mcp: true },
 };
 
 /** 字符串参数 schema 快捷构造 */
@@ -2487,7 +2473,7 @@ function buildMcpDirectiveLines(): string[] {
     '- 举例四：机主说「周末去哪玩」/「帮我找点灵感」——主动用 mcp_xiaohongshu 搜笔记、mcp_bilibili 找视频（真实搜索结果）、mcp_hotlist 看全网热点，发卡片给机主点开直达；',
     '- 点名必应：机主消息里出现「MCP」字样（用MCP / MCP搜一下…）= 机主点名要用扩展工具——本轮必须真的调用至少一个 mcp_* 工具（按诉求选最贴切的），绝不许空口回复「我用不了/没接这个」，也绝不许拿手机工具交差；',
     // v2.9（机主令「配置21个MCP但AI声称只有3个通道」·分支B提示词根修）：
-    '- 平台链接路由铁律：机主消息里出现平台链接（小红书 xiaohongshu.com/xhslink.com、B站 bilibili.com/b23.tv、微信读书 weread.qq.com、淘宝 taobao.com/tmall.com、抖音/微博/知乎等）时，必须调用对应平台解析工具（mcp_xiaohongshu / mcp_bilibili / mcp_weread / mcp_search 等）解析内容后再回复，绝不许只凭链接字面猜测内容，也绝不许回「我打不开链接」；',
+    '- 平台链接路由铁律：机主消息里出现平台链接（小红书 xiaohongshu.com/xhslink.com、B站 bilibili.com/b23.tv、淘宝 taobao.com/tmall.com、抖音/微博/知乎等）时，必须调用对应平台解析工具（mcp_xiaohongshu / mcp_bilibili / mcp_search 等）解析内容后再回复，绝不许只凭链接字面猜测内容，也绝不许回「我打不开链接」；',
     '- 通道清单为准铁律：回复「没有XX通道/没接入/只有3个通道」这类话之前，必须先逐个核对本轮 tools 清单——清单里有对应工具就必须直接调用；记忆/旧对话里关于通道数量的说法（如「只有瑞幸/麦当劳/跑腿」）一律过时作废，唯一事实是本轮清单。说不存在之前清单里却有的，是严重错误；',
     '- 生活琐事主动查：快递到哪了（mcp_express 真实物流轨迹）、汇率换算（mcp_exchange 欧洲央行牌价）、今天热搜（mcp_hotlist）——机主随口一问就用工具查真实数据，不要凭记忆报数字；',
     '- 需要发卡片的 MCP（外卖/打车/地图/小红书/B站/天气/热搜/快递/汇率/12306 等）调用后会自动把可点击的跳转卡片发进聊天，卡片上带「刷新」按钮（数据可实时更新）——你只管把卡片发出去，用自然的话说明卡片里有什么，不用让机主自己去 App 里找。',
