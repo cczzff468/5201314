@@ -41,16 +41,23 @@ export type McpCategory =
 
 export type McpTransport = 'http' | 'local' | 'card';
 
-/** 卡片跳转配置（v2.8.2 · 三级路由「原样透传」）：链接原样交给 card-link-router ——
- *  L1 真实注册 scheme 直拉（2s 探测兜底）→ L2 App Links 域/反内嵌域/外卖类走系统浏览器
- *  → L3 其余 http(s) 进 AI 内嵌浏览器（服务端反内嵌探测，拒嵌自动降级）。禁止自拼 scheme。 */
+/** 卡片跳转配置（v3.1 · 全量体检后）：链接原样交给 card-link-router —— 原生 Intent 主动探测
+ *  + setPackage 强制拉起已装 App（不赌 App Links 自动验证）→ 未装走系统浏览器开 fallback H5。 */
 export interface McpCardConfig {
   /** APP 深链 scheme（仅限真实注册白名单：imeituan/diditaxi/xhsdiscover/bilibili/weread/
    *  ticktick/androidamap/bdapp/qqmap/baidunetdisk；mcdonalds://、cn.12306://、
-   *  luckincoffee:// 无注册佐证已删——麦当劳黑屏根修）。缺省则直接走 L2/L3。 */
+   *  luckincoffee:// 无注册佐证已删——麦当劳黑屏根修）。缺省则直接走 https+setPackage。 */
   appLink?: string;
-  /** 网页版链接模板（{query} 占位符替换搜索词；反内嵌/外卖类域名自动走系统浏览器） */
+  /** 网页版链接模板（{query} 占位符替换搜索词）——【v3.1 铁律】必须「浏览器打开有真实内容」
+   *  才允许配置（禁止 App 专用路由页当 fallback：实测黑屏页已全部换血，见 mcp-card-audit.md） */
   webUrl: string;
+  /** v3.1 目标 App 包名（机主令：包名映射表，服务端可配覆盖）：https 链接主动探测已装
+   *  → ACTION_VIEW + setPackage(pkg) 强制拉起（麦当劳 com.mcdonalds.gma 实例）；
+   *  未装/探测不到 → 系统浏览器开 fallback。包名全部经商店/官方文档核实（见体检表） */
+  pkg?: string;
+  /** v3.1 备选包名（同应用国内/国际双包名场景，如滴答清单 cn.ticktick.task/com.ticktick.task）：
+   *  探测时逐个尝试，任一已装即拉起 */
+  pkgAlt?: string;
   /** 卡片按钮文案（默认「打开 App」） */
   openText?: string;
 }
@@ -151,6 +158,7 @@ export const MCP_APPS: McpAppDef[] = [
     card: {
       appLink: 'androidamap://map?sourceApplication=cove',
       webUrl: 'https://ditu.amap.com/search?query={query}',
+      pkg: 'com.autonavi.minimap', // 小米商店/LBS 官方文档核实
       openText: '打开高德地图',
     },
     transport: 'http',
@@ -255,7 +263,8 @@ export const MCP_APPS: McpAppDef[] = [
     sendsCard: true,
     card: {
       // v2.8.2 黑屏根修：删自拼 scheme「luckincoffee://」（无注册佐证）；h5.luckincoffee.com
-      // 沙箱实测 DNS 解析失败 → 换官方主域（三级路由按外卖类强制系统浏览器，不进 WebView）
+      // 沙箱实测 DNS 解析失败 → 换官方主域（实测 HTTP 200「Luckin Coffee」有真实内容）
+      pkg: 'com.lucky.luckyclient', // 机主提供（瑞幸官方包名）
       webUrl: 'https://www.luckincoffee.com/',
       openText: '去瑞幸下单',
     },
@@ -292,7 +301,10 @@ export const MCP_APPS: McpAppDef[] = [
     sendsCard: true,
     card: {
       appLink: 'diditaxi://gulf?neednav=1',
-      webUrl: 'https://common.diditaxi.com.cn/',
+      // v3.1 fallback 换血：common.diditaxi.com.cn 实测 HTTP 200 空壳（0 字节无 title）——
+      // 换滴滴官网（实测「首页-滴滴官网」有真实内容；无匿名可用打车 H5，官网可下载 App）
+      webUrl: 'https://www.didiglobal.com/',
+      pkg: 'com.sdu.didi.psnger', // 机主提供（滴滴乘客端包名）
       openText: '打开滴滴叫车',
     },
     transport: 'card',
@@ -327,7 +339,10 @@ export const MCP_APPS: McpAppDef[] = [
     sendsCard: true,
     card: {
       appLink: 'xhsdiscover://',
-      webUrl: 'https://www.xiaohongshu.com/search_result?keyword={query}',
+      // v3.1 fallback 换血：search_result 匿名实测「你访问的页面不见了」+ XFO=DENY——
+      // 换发现页（实测 HTTP 200「小红书」真实内容；搜索页反爬，卡片先落发现页）
+      webUrl: 'https://www.xiaohongshu.com/explore',
+      pkg: 'com.xingin.xhs', // 多商店核实（行吟信息科技）
       openText: '去小红书看笔记',
     },
     transport: 'card',
@@ -360,6 +375,7 @@ export const MCP_APPS: McpAppDef[] = [
     card: {
       appLink: 'bilibili://search?keyword={query}',
       webUrl: 'https://search.bilibili.com/all?keyword={query}',
+      pkg: 'tv.danmaku.bili', // 机主提供（B站官方包名）
       openText: '去B站看视频',
     },
     transport: 'http',
@@ -392,7 +408,10 @@ export const MCP_APPS: McpAppDef[] = [
     sendsCard: true,
     card: {
       appLink: 'weread://',
-      webUrl: 'https://weread.qq.com/web/search/global?keyword={query}',
+      // v3.1 fallback 换血：web/search/global 匿名实测空壳（无 title）且 H5 受限严重
+      // （机主高危项）——换书城首页（实测「微信读书」50 万字节真实内容，可匿名浏览）
+      webUrl: 'https://weread.qq.com/',
+      pkg: 'com.weixin.read', // 机主提供（微信读书包名）
       openText: '去微信读书看',
     },
     transport: 'card',
@@ -425,8 +444,9 @@ export const MCP_APPS: McpAppDef[] = [
     sendsCard: true,
     card: {
       // v2.8.2：删自拼 scheme「cn.12306://」（12306 不注册该自定义 scheme）；
-      // www.12306.cn 无有效 assetlinks → 外卖购票类强制系统浏览器开 H5（L2）
+      // v3.1 实测：www.12306.cn/index/ HTTP 200「中国铁路12306网站」有真实内容（可查车次）
       webUrl: 'https://www.12306.cn/index/',
+      pkg: 'com.MobileTicket', // 小米商店官方页核实（铁路12306 官方包名）
       openText: '去 12306 买票',
     },
     transport: 'http',
@@ -490,11 +510,15 @@ export const MCP_APPS: McpAppDef[] = [
     toolRequired: ['action'],
     sendsCard: true,
     card: {
-      // v2.8.2 黑屏根修：删自拼 scheme「mcdonalds://」（麦当劳中国 App 不注册自定义
-      // scheme——机主确认；实测 www.mcdonalds.com.cn XFO=SAMEORIGIN 反内嵌）。主按钮走
-      // 官方 https 点餐页原样透传：L2 系统浏览器直开（已装 App 时 Chrome 出 App 候选
-      // 拉起；未装开官方 H5），任何情况不进内嵌 WebView、不再黑屏。
-      webUrl: 'https://www.mcdonalds.com.cn/index/Food/food',
+      // v3.1 双根修（机主实锤「装着麦当劳App却被送去浏览器看白屏」）：
+      // ① https 链接不再赌 App Links 自动验证（assetlinks 服务器侧不可控）——原生层主动
+      //    探测已装 App（queryIntentActivities + 包名映射）→ ACTION_VIEW + setPackage
+      //    强制拉起（com.mcdonalds.gma，机主提供包名）；未装 → 系统浏览器开 fallback；
+      // ② fallback 换血：index/Food/food 实测 HTTP 200 空壳（0 字节无 title，App 专用
+      //    路由页依赖 App 内环境）——换官网首页（实测「麦当劳官网」1.5 万字节真实内容）。
+      //    v3.1 铁律：所有 fallback 必须「浏览器打开有真实内容」才允许配置。
+      webUrl: 'https://www.mcdonalds.com.cn/',
+      pkg: 'com.mcdonalds.gma', // 机主提供（麦当劳中国官方包名）
       openText: '去麦当劳下单',
     },
     transport: 'card',
@@ -528,6 +552,8 @@ export const MCP_APPS: McpAppDef[] = [
     card: {
       appLink: 'ticktick://',
       webUrl: 'https://dida365.com/',
+      pkg: 'cn.ticktick.task', // 小米商店核实（滴答清单国内版包名）
+      pkgAlt: 'com.ticktick.task', // 国际版 TickTick 同应用双包名
       openText: '去滴答清单看',
     },
     transport: 'card',
@@ -565,7 +591,9 @@ export const MCP_APPS: McpAppDef[] = [
     card: {
       appLink: 'imeituan://www.meituan.com/track?channel=paotui',
       // v2.8.2：run.waimai.meituan.com 沙箱实测 DNS 解析失败 → 换美团外卖官方主域
+      // （v3.1 实测 HTTP 200「美团外卖」2.8 万字节真实内容）
       webUrl: 'https://waimai.meituan.com/',
+      pkg: 'com.sankuai.meituan', // 机主提供（美团官方包名）
       openText: '去美团跑腿下单',
     },
     transport: 'card',
@@ -602,6 +630,7 @@ export const MCP_APPS: McpAppDef[] = [
     card: {
       appLink: 'bdapp://map?source=cove',
       webUrl: 'https://map.baidu.com/search/{query}',
+      pkg: 'com.baidu.BaiduMap', // 商店核实（百度地图官方包名）
       openText: '打开百度地图',
     },
     transport: 'http',
@@ -638,6 +667,7 @@ export const MCP_APPS: McpAppDef[] = [
     card: {
       appLink: 'qqmap://',
       webUrl: 'https://map.qq.com/',
+      pkg: 'com.tencent.map', // 商店核实（腾讯地图官方包名）
       openText: '打开腾讯地图',
     },
     transport: 'http',
@@ -674,6 +704,7 @@ export const MCP_APPS: McpAppDef[] = [
     card: {
       appLink: 'baidunetdisk://',
       webUrl: 'https://pan.baidu.com/',
+      pkg: 'com.baidu.netdisk', // 小米商店核实（百度网盘官方包名）
       openText: '打开百度网盘',
     },
     transport: 'card',
