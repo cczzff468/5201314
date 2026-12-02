@@ -8,7 +8,9 @@
  *   - phone-tools.buildPhoneTools()：按开关把 toolName 注册进 FC 工具数组
  *   - mcp-client.execMcpTool()：按 transport 走对应通道执行
  *   - 需要发卡片的 MCP（外卖/地图/小红书/B站等）：AI 一调用，卡片自动发进聊天，
- *     点击直达对应 APP（真机走深链 scheme，网页走 AI 分屏浏览器开网页版）
+ *     点击经三级路由原样透传（v2.8.2）：L1 真实注册 scheme 直拉+2s 探测兜底 →
+ *     L2 App Links 域/反内嵌域/外卖类走系统浏览器 → L3 其余进 AI 内嵌浏览器
+ *     （拒嵌自动降级系统浏览器）——详见 lib/ios/card-link-router.ts
  *
  * 通道类型（transport）：
  *   - 'http'   服务端代理直连外部 MCP/REST（aihot 实测免鉴权可用；amap REST 需 Key，
@@ -39,11 +41,15 @@ export type McpCategory =
 
 export type McpTransport = 'http' | 'local' | 'card';
 
-/** 卡片跳转配置：优先深链（真机拉起 APP），兜底网页版（AI 分屏浏览器打开） */
+/** 卡片跳转配置（v2.8.2 · 三级路由「原样透传」）：链接原样交给 card-link-router ——
+ *  L1 真实注册 scheme 直拉（2s 探测兜底）→ L2 App Links 域/反内嵌域/外卖类走系统浏览器
+ *  → L3 其余 http(s) 进 AI 内嵌浏览器（服务端反内嵌探测，拒嵌自动降级）。禁止自拼 scheme。 */
 export interface McpCardConfig {
-  /** APP 深链 scheme（真机环境拉起对应 APP；网页环境自动降级 webUrl） */
+  /** APP 深链 scheme（仅限真实注册白名单：imeituan/diditaxi/xhsdiscover/bilibili/weread/
+   *  ticktick/androidamap/bdapp/qqmap/baidunetdisk；mcdonalds://、cn.12306://、
+   *  luckincoffee:// 无注册佐证已删——麦当劳黑屏根修）。缺省则直接走 L2/L3。 */
   appLink?: string;
-  /** 网页版链接模板（{query} 占位符替换搜索词） */
+  /** 网页版链接模板（{query} 占位符替换搜索词；反内嵌/外卖类域名自动走系统浏览器） */
   webUrl: string;
   /** 卡片按钮文案（默认「打开 App」） */
   openText?: string;
@@ -248,9 +254,10 @@ export const MCP_APPS: McpAppDef[] = [
     toolRequired: ['action'],
     sendsCard: true,
     card: {
-      appLink: 'luckincoffee://',
-      webUrl: 'https://h5.luckincoffee.com/',
-      openText: '去瑞幸小程序下单',
+      // v2.8.2 黑屏根修：删自拼 scheme「luckincoffee://」（无注册佐证）；h5.luckincoffee.com
+      // 沙箱实测 DNS 解析失败 → 换官方主域（三级路由按外卖类强制系统浏览器，不进 WebView）
+      webUrl: 'https://www.luckincoffee.com/',
+      openText: '去瑞幸下单',
     },
     transport: 'card',
     defaultOn: true,
@@ -417,7 +424,8 @@ export const MCP_APPS: McpAppDef[] = [
     toolRequired: ['from', 'to'],
     sendsCard: true,
     card: {
-      appLink: 'cn.12306://',
+      // v2.8.2：删自拼 scheme「cn.12306://」（12306 不注册该自定义 scheme）；
+      // www.12306.cn 无有效 assetlinks → 外卖购票类强制系统浏览器开 H5（L2）
       webUrl: 'https://www.12306.cn/index/',
       openText: '去 12306 买票',
     },
@@ -482,14 +490,17 @@ export const MCP_APPS: McpAppDef[] = [
     toolRequired: ['action'],
     sendsCard: true,
     card: {
-      appLink: 'mcdonalds://',
+      // v2.8.2 黑屏根修：删自拼 scheme「mcdonalds://」（麦当劳中国 App 不注册自定义
+      // scheme——机主确认；实测 www.mcdonalds.com.cn XFO=SAMEORIGIN 反内嵌）。主按钮走
+      // 官方 https 点餐页原样透传：L2 系统浏览器直开（已装 App 时 Chrome 出 App 候选
+      // 拉起；未装开官方 H5），任何情况不进内嵌 WebView、不再黑屏。
       webUrl: 'https://www.mcdonalds.com.cn/index/Food/food',
       openText: '去麦当劳下单',
     },
     transport: 'card',
     defaultOn: false,
     longDesc:
-      '麦当劳官方 MCP（mcp.mcd.cn——网关在线，MCP 路径需官方鉴权）。当前以点餐卡片链路运行：AI 按餐品出菜单/订单（演示口径如实标注）→ 自动发麦当劳跳转卡片 → 机主点卡片跳麦当劳 APP（mcdonalds 深链）或官网菜单页。',
+      '麦当劳官方 MCP（mcp.mcd.cn——网关在线，MCP 路径需官方鉴权，实测匿名 404 需 appId/token）。当前以点餐卡片链路运行：AI 按餐品出菜单/订单（演示口径如实标注）→ 自动发麦当劳跳转卡片 → 机主点卡片在系统浏览器打开官方点餐页（已装 App 系统会提示用 App 打开）。',
     keyConfig: { kind: 'free' },
   },
   {
@@ -553,7 +564,8 @@ export const MCP_APPS: McpAppDef[] = [
     sendsCard: true,
     card: {
       appLink: 'imeituan://www.meituan.com/track?channel=paotui',
-      webUrl: 'https://run.waimai.meituan.com/',
+      // v2.8.2：run.waimai.meituan.com 沙箱实测 DNS 解析失败 → 换美团外卖官方主域
+      webUrl: 'https://waimai.meituan.com/',
       openText: '去美团跑腿下单',
     },
     transport: 'card',

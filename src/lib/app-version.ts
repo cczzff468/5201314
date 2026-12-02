@@ -11,7 +11,7 @@
  */
 
 /** 当前最新版本（纯网页热更时与 APK versionName 可短暂不同步，下次重打 APK 对齐） */
-export const APP_VERSION = '2.8.1';
+export const APP_VERSION = '2.8.2';
 /** 版本号数字（与 android-shell versionCode 保持一致；覆盖安装要求只增不减；纯网页热更不动） */
 export const APP_VERSION_CODE = 101;
 
@@ -24,6 +24,16 @@ export interface AppReleaseNote {
 
 /** 版本历史（新→旧；设置 › APP 更新 页渲染，最新一条即当前版本） */
 export const APP_RELEASE_NOTES: AppReleaseNote[] = [
+  {
+    version: '2.8.2',
+    date: '2026-12-02',
+    items: [
+      '【网页热更·安卓点麦当劳卡片黑屏根修】双根因：旧版自拼 scheme「mcdonalds://」（麦当劳中国 App 不注册自定义 scheme）塞给 location.href → 无 handler 报「网页无法打开」黑屏；1.5s 兑底又把 mcdonalds.com.cn（实测 X-Frame-Options: SAMEORIGIN 反内嵌）塞进 AI 内嵌浏览器 iframe 被拒 → 双重黑屏。现改为「原样透传 + 三级路由」：L1 真实注册 scheme（美团/滴滴/小红书/B站/微信读书/滴答/高德/百度腾讯地图/网盘）直拉+2s 探测兑底 → L2 App Links 域/反内嵌域/外卖点餐类走系统浏览器（已装 App 系统提示拉起，未装开官方 H5）→ L3 其余进 AI 内嵌浏览器——任何情况不再黑屏',
+      '【网页热更·机主令「禁止自拼 scheme/未经探测的深链跳」】删三个无注册佐证的自拼 scheme：mcdonalds://、cn.12306://、luckincoffee://；新增卡片 linkOverride 通道——官方 MCP 返回的跳转 URL（如麦当劳下单返回的 orderId 页面链接）原样透传为卡片主按钮，不做任何改拼',
+      '【网页热更·机主令「WebView 加反内嵌失败检测：失败自动降级系统浏览器」】新 /api/embed-check 服务端探测（解析 X-Frame-Options / CSP frame-ancestors，SSRF 防护+10 分钟缓存）：AI 内嵌浏览器打开网页前先探测，拒嵌站点不渲染 iframe、显示「该站点不允许内嵌」降级卡并自动用系统浏览器打开同一 URL（弹窗被拦留手动大按钮）；探测失败不误杀（保留 6s 慢加载逃生条），硬清单域名离线兑底',
+      '【网页热更·域名实测体检】沙箱实测 21 个 MCP 卡片域名：assetlinks.json 有效的 Android App Links 域仅 4 个（weread.qq.com/dida365.com/map.baidu.com/pan.baidu.com）；反内嵌实锤 mcdonalds.com.cn/lkcoffee.com/xiaohongshu.com/aihot.news；h5.luckincoffee.com 与 run.waimai.meituan.com DNS 失效已换官方主域（www.luckincoffee.com/waimai.meituan.com）',
+    ],
+  },
   {
     version: '2.8.1',
     date: '2026-12-02',

@@ -16,7 +16,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, ArrowUpRight, BookOpen, ChevronDown, Copy, Globe, Loader2, Search, ShieldAlert, X } from 'lucide-react';
+import { ArrowLeft, ArrowUpRight, BookOpen, ChevronDown, Copy, ExternalLink, Globe, Loader2, Search, ShieldAlert, X } from 'lucide-react';
 import { useAIBrowser, SEARCH_ENGINES, type AIBrowserPage, type SearchEngineId } from '@/lib/ios/ai-browser-store';
 import { normalizeShareUrl } from '@/lib/ios/web-link-msg';
 
@@ -49,15 +49,22 @@ function hostOf(url: string): string {
   }
 }
 
-/** 该站点是否拒内嵌预判（小红书反内嵌有名）：提前弹「复制链接到外部打开」提示条 */
+/** 该站点是否拒内嵌预判（实测硬清单，离线兑底；运行时以 /api/embed-check 探测为准）：
+ *  小红书/麦当劳/瑞幸官网/AIHOT 实测 X-Frame-Options 拒绝（2026-12-02 probe） */
 function embedBlockedHint(url: string): string | null {
   if (!url) return null;
   const h = hostOf(url);
   if (/(^|\.)xhslink\.cn$/i.test(h) || /(^|\.)xiaohongshu\.com$/i.test(h)) {
     return '小红书不支持内嵌浏览，请复制链接到外部打开';
   }
+  if (/(^|\.)mcdonalds\.com\.cn$/i.test(h) || /(^|\.)lkcoffee\.com$/i.test(h) || /(^|\.)aihot\.news$/i.test(h)) {
+    return '该站点不允许内嵌浏览，请复制链接到外部打开';
+  }
   return null;
 }
+
+/** 反内嵌探测状态（v2.8.2 · 机主令「WebView 加失败检测，失败自动降级系统浏览器」） */
+type EmbedProbe = 'checking' | 'blocked' | 'ok' | 'unknown';
 
 /** 阅读模式段落（带高亮命中标记） */
 function ReaderParagraphs({ text, highlight }: { text: string; highlight: { text: string; seq: number } | null }) {
@@ -108,6 +115,10 @@ export default function AIBrowserWindow() {
   const [readerPage, setReaderPage] = useState<AIBrowserPage | null>(null); // 阅读模式数据
   const [iframeSlow, setIframeSlow] = useState(false); // iframe 加载缓慢/被拒嵌提示
   const [linkCopied, setLinkCopied] = useState(false); // 「复制链接」按钮反馈（1.5s「已复制」）
+  // v2.8.2 反内嵌探测：blocked → 不渲染 iframe，提示卡 + 自动降级系统浏览器
+  const [embedProbe, setEmbedProbe] = useState<EmbedProbe>('unknown');
+  const [embedReason, setEmbedReason] = useState('');
+  const autoDegradeRef = useRef(''); // 已自动降级过的 URL（每页一次，防重复弹窗）
   const copyLink = (u: string): void => {
     try {
       void navigator.clipboard?.writeText(u);
@@ -177,6 +188,54 @@ export default function AIBrowserWindow() {
     setIframeSlow(false);
     const timer = window.setTimeout(() => setIframeSlow(true), 6000);
     return () => window.clearTimeout(timer);
+  }, [open, mode, page?.url]);
+
+  // v2.8.2 反内嵌探测（机主令「内嵌WebView加"该站点不允许内嵌"失败检测：失败自动降级
+  // 为系统浏览器打开」）：web 模式加载 http(s) 前先问 /api/embed-check（服务端解析
+  // XFO/CSP frame-ancestors，4.5s 超时竞速）；拒嵌 → 不渲染 iframe、提示卡 + 自动
+  // window.open 系统浏览器（弹窗被拦则留大按钮手动开）。探测失败 ≠ 拒嵌（不误杀），
+  // 硬清单域名（embedBlockedHint）作离线兑底仍显示提示条。
+  useEffect(() => {
+    if (!open || mode !== 'web' || !page?.url || !/^https?:\/\//i.test(page.url)) {
+      setEmbedProbe('unknown');
+      setEmbedReason('');
+      return;
+    }
+    let alive = true;
+    setEmbedProbe('checking');
+    setEmbedReason('');
+    const ctrl = new AbortController();
+    const timer = window.setTimeout(() => ctrl.abort(), 4500);
+    fetch(`/api/embed-check?url=${encodeURIComponent(page.url)}`, { signal: ctrl.signal, cache: 'no-store' })
+      .then((r) => r.json())
+      .then((d: { ok?: boolean; embeddable?: boolean | null; reason?: string }) => {
+        if (!alive) return;
+        if (d.ok === true && d.embeddable === false) {
+          setEmbedProbe('blocked');
+          setEmbedReason(d.reason || '');
+          // 自动降级：系统浏览器打开同一 URL（每页只自动弹一次；弹窗被拦留手动大按钮）
+          if (autoDegradeRef.current !== page.url) {
+            autoDegradeRef.current = page.url;
+            try {
+              window.open(page.url, '_blank', 'noopener');
+            } catch {
+              /* 弹窗被拦：提示卡上的「在系统浏览器打开」大按钮兑底 */
+            }
+          }
+        } else {
+          setEmbedProbe(d.ok === true ? 'ok' : 'unknown');
+        }
+      })
+      .catch(() => {
+        if (alive) setEmbedProbe('unknown');
+      })
+      .finally(() => window.clearTimeout(timer));
+    return () => {
+      alive = false;
+      ctrl.abort();
+      window.clearTimeout(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, mode, page?.url]);
 
   /* ---------------- 标题条拖拽（小窗移动） ---------------- */
@@ -391,6 +450,38 @@ export default function AIBrowserWindow() {
                   {linkCopied ? '已复制' : '复制链接'}
                 </button>
               </div>
+            ) : displayUrl && embedProbe === 'blocked' ? (
+              /* v2.8.2 反内嵌降级卡（机主令「该站点不允许内嵌」失败检测）：服务端探测确认
+                 拒嵌 → 不渲染 iframe，提示原因 + 已自动/手动用系统浏览器打开同一 URL */
+              <div className="flex h-full flex-col items-center justify-center gap-3 bg-gradient-to-b from-[#F5F5F7] to-[#EDEDF0] px-8 dark:from-[#1C1C1E] dark:to-[#141416]">
+                <span className="grid h-[46px] w-[46px] place-items-center rounded-[14px] bg-[#FF9F0A]/15 text-[#FF9F0A]">
+                  <ShieldAlert className="h-[22px] w-[22px]" strokeWidth={2} />
+                </span>
+                <p className="text-[13.5px] font-semibold text-black/70 dark:text-white/70">该站点不允许内嵌</p>
+                <p className="text-center text-[11.5px] leading-relaxed text-black/40 dark:text-white/40">
+                  {embedReason ? `${embedReason} · ` : ''}
+                  {hostOf(displayUrl)} 拒绝被嵌入浏览
+                  <br />
+                  已自动改用系统浏览器打开同一页面
+                </p>
+                <button
+                  type="button"
+                  data-testid="embed-blocked-open"
+                  onClick={() => displayUrl && window.open(displayUrl, '_blank', 'noopener')}
+                  className="mt-1 flex items-center gap-1.5 rounded-full bg-[#007AFF] px-4 py-[7px] text-[12px] font-medium text-white shadow-md active:scale-95"
+                >
+                  <ExternalLink className="h-[13px] w-[13px]" strokeWidth={2.2} />
+                  在系统浏览器打开
+                </button>
+                <button
+                  type="button"
+                  onClick={() => copyLink(displayUrl)}
+                  className="flex items-center gap-1.5 rounded-full bg-black/[0.05] px-4 py-[6px] text-[11.5px] font-medium text-black/55 transition active:scale-95 dark:bg-white/10 dark:text-white/55"
+                >
+                  <Copy className="h-[12px] w-[12px]" strokeWidth={2.2} />
+                  {linkCopied ? '已复制' : '复制链接'}
+                </button>
+              </div>
             ) : displayUrl ? (
               <>
                 <iframe
@@ -402,8 +493,9 @@ export default function AIBrowserWindow() {
                   sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox"
                   className="h-full w-full border-0 bg-white"
                 />
-                {/* 慢加载/被拒嵌逃生条：小红书等已知拒内嵌站点立即提示（不等 6 秒），其余 6s 后提示 */}
-                {iframeSlow || embedBlocked ? (
+                {/* 慢加载/被拒嵌逃生条：探测仍在进行或失败时，硬清单域名立即提示（不等 6 秒），
+                    其余 6s 后提示；v2.8.2 blocked 已整卡降级不再走这里 */}
+                {embedProbe !== 'blocked' && (iframeSlow || embedBlocked) ? (
                   <div className="absolute inset-x-0 bottom-0 z-[2] flex items-center gap-2 bg-gradient-to-t from-black/75 to-transparent px-3 pb-2.5 pt-7">
                     <p className="flex-1 text-[11px] leading-tight text-white/90">
                       {embedBlocked ?? '网页加载较慢，或该站点不允许内嵌浏览。'}

@@ -19,6 +19,12 @@
  *   - 三个聊天端（信息/微信/QQ）的 tool-status-msgs 合并器已同步支持 mcpapp
  *     原地刷新（与 tool_status 同款机制），点完立即看到卡片变化。
  *
+ * v2.8.2 原样透传（机主令）：新增 linkOverride——官方 MCP 返回的跳转 URL（如麦当劳
+ * 下单返回的 orderId 对应页面链接）原样存卡片、原样交给三级路由，不做任何改拼；
+ * 卡片点击优先级 linkOverride > webUrl > appLink（card-link-router 消费）。
+ *   - 禁止自拼 scheme（mcdonalds:// 黑屏根修）；
+ *   - 外卖/反内嵌域强制系统浏览器；其余 http(s) 进 AI 内嵌浏览器（拒嵌自动降级）。
+ *
  * 机制与 web-link-msg / tool-status-bubble 完全同款：写会话 kv 存储 + 广播
  * 'tool-status-msgs'（三端聊天页现有监听器做按会话增量合并，零新增监听）。
  */
@@ -45,10 +51,12 @@ export interface McpAppCardData {
   desc: string;
   /** 状态徽标（如「待支付」「已下单」「搜索完成」） */
   badge?: string;
-  /** APP 深链（真机拉起 App；网页环境自动降级 webUrl） */
+  /** APP 深链（真实注册 scheme 白名单内才直拉；三级路由 L1+2s 探测） */
   appLink?: string;
-  /** 网页版链接（AI 分屏浏览器打开） */
+  /** 网页版链接（反内嵌/外卖类域名走系统浏览器；其余进 AI 内嵌浏览器） */
   webUrl?: string;
+  /** v2.8.2 官方 MCP 返回的跳转 URL（原样透传，优先级高于 webUrl；禁止改拼） */
+  linkOverride?: string;
   /** 按钮文案（默认「打开 App」） */
   openText?: string;
   /** v2.8 刷新快照：点「刷新」用这组参数重跑工具并原地更新本卡 */
@@ -96,6 +104,7 @@ export function pushMcpCardBubble(sessionKey: string, card: McpAppCardData): str
       badge: card.badge || '',
       appLink: card.appLink || '',
       webUrl: card.webUrl || '',
+      linkOverride: card.linkOverride || '',
       openText: card.openText || '',
       refresh: card.refresh,
       actions: card.actions,
@@ -173,6 +182,8 @@ export interface McpCardOpts {
   refreshArgs?: Record<string, unknown>;
   /** v2.8 卡片可用操作（默认无） */
   actions?: Array<'refresh' | 'cancel'>;
+  /** v2.8.2 官方 MCP 返回的跳转 URL（原样透传为卡片主链接，禁止改拼 scheme/深链） */
+  linkOverride?: string;
 }
 
 /**
@@ -190,6 +201,7 @@ export function buildMcpCard(app: McpAppDef, opts: McpCardOpts): McpAppCardData 
     badge: opts.badge,
     appLink: app.card.appLink ? mcpCardUrl(app.card.appLink, opts.query) : '',
     webUrl: app.card.webUrl ? mcpCardUrl(app.card.webUrl, opts.query) : '',
+    linkOverride: opts.linkOverride || '',
     openText: app.card.openText,
     refresh: opts.actions?.includes('refresh') && opts.refreshArgs ? { mcpId: app.id, args: opts.refreshArgs } : undefined,
     actions: opts.actions,

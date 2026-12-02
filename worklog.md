@@ -4420,3 +4420,26 @@ Stage Summary:
 - 站内泄漏连带根修：isKnownToolName 自递归栈溢出（v2.7 潜伏 bug）+ 方括号标签格式提取（跨行 JSON/裸换行消毒）
 - MCP 控制台重构：Key 内联到每个工具行（三态/黄点/分组摘要/打码前6后4/申请直达/瑞幸有效期/搜索/一次性公告/底部检测/52px 行高/200ms 手风琴）；百度腾讯地图 http 化（配 Key 官方检索）
 - 关键新文件：mini-services/_shared/mcp-exec.ts、src/lib/ios/mcp-gateway-sync.ts；关键修改：reply-engine.ts（FC 环+标记拦截+状态气泡）、im-gateway/index.ts（op:mcp-state）、mcp-state.ts（开关直推）、mcp-registry.ts（keyConfig 21 项+百度腾讯 http）、mcp-proxy/route.ts（8 Key 字段+百度腾讯通道+前6后4掩码）、json-tool-calls.ts（自递归根修+形状 D）、settings/mcp.tsx（控制台重写）、api/memory/extract/route.ts（防毒规则）、PhoneShell.tsx、app-version.ts（2.8.1）
+
+---
+
+Task ID: 154
+Agent: 主控 Agent（Z.ai Code）
+Task: v2.8.2 机主三连令——①外卖卡片跳进 AI 内置浏览器被拒 ②安卓点麦当劳卡片黑屏（已装麦当劳App）③21 个 MCP 卡片跳转链接全量体检：官方 URL 原样透传、禁自拼 scheme、禁未经探测深链、禁反内嵌站点进 WebView
+
+Work Log:
+- 【黑屏根因（双错叠加）】旧链路两步全错：①注册表自拼 scheme「mcdonalds://」（麦当劳中国 App 不注册自定义 scheme——机主确认）直接塞 location.href，安卓 Chrome 无 handler 报「网页无法打开」→ 已装 App 也黑屏；②1.5s 兜底把 www.mcdonalds.com.cn 塞进 AI 内嵌浏览器 iframe，实测 X-Frame-Options: SAMEORIGIN 拒嵌 → 黑屏不消失
+- 【实证探测（scripts/probe-card-links.py，2026-12-02 沙箱实测）】21 个 MCP 的 webUrl 域名逐个抓 assetlinks.json + 反内嵌响应头：Android App Links 有效声明仅 4 域（weread.qq.com/dida365.com/map.baidu.com/pan.baidu.com——其余全是 SPA 兜底 HTML 假 200）；反内嵌实锤 4 域（mcdonalds.com.cn SAMEORIGIN / lkcoffee.com SAMEORIGIN / xiaohongshu.com DENY(搜索子页) / aihot.news SAMEORIGIN）；h5.luckincoffee.com 与 run.waimai.meituan.com DNS 解析失败 → 注册表换官方主域
+- 【三级路由（新 src/lib/ios/card-link-router.ts，机主令「原样透传」）】L1 真实注册 scheme（imeituan/diditaxi/xhsdiscover/bilibili/weread/ticktick/androidamap/bdapp/qqmap/baidunetdisk 白名单）→ location.href 直拉不进 WebView + 2s 探测（pagehide/visibilitychange=已拉起；未离开=无 handler）→ 系统浏览器开兜底 H5；L2 App Links 域/反内嵌域/外卖点餐类（mcd/luckin/paotui/didi/train12306）→ window.open 系统浏览器（已装 App 系统提示拉起；未装开官方 H5；弹窗被拦退 location）；L3 其余 http(s) → AI 内嵌浏览器（打开前反内嵌探测）。白名单外 scheme 一律不直拉（黑屏根修核心）
+- 【反内嵌失败检测（新 /api/embed-check）】服务端 fetch 目标 URL（跟随重定向+12s 超时+SSRF 内网防护+10 分钟缓存），解析 X-Frame-Options(DENY/SAMEORIGIN) 与 CSP frame-ancestors(非*)；前端 AIBrowserSheet web 模式加载前 4.5s 竞速探测：拒嵌 → 不渲染 iframe、「该站点不允许内嵌」降级卡（含拒绝原因+域名）+ 自动 window.open 系统浏览器（每页一次防重复弹窗；被拦留手动大按钮）；探测失败≠拒嵌不误杀（保留原 6s 慢加载逃生条）；embedBlockedHint 硬清单扩麦当劳/瑞幸官网/AIHOT 作离线兜底
+- 【注册表修正（mcp-registry.ts）】删三个无注册佐证的自拼 scheme：mcdonalds://（黑屏根因）、cn.12306://、luckincoffee://；换两个 DNS 失效域：luckin h5.luckincoffee.com→www.luckincoffee.com、paotui run.waimai.meituan.com→waimai.meituan.com；McpCardConfig 注释改三级路由口径；麦当劳 longDesc 如实标注「mcp.mcd.cn 实测匿名 404 需 appId/token」
+- 【linkOverride 原样透传通道（mcp-card.ts/mcp-client.ts/mcp-card-bubble.tsx）】McpAppCardData/McpCardOpts/sendCard 新增 linkOverride 字段：官方 MCP 返回的跳转 URL（如麦当劳下单返回 orderId 页面链接）原样存卡片原样交三级路由，禁止改拼 scheme/深链；卡片点击优先级 linkOverride>webUrl>appLink；execMcd 预留透传点（官方凭证配置后启用：已装 App 系统拉起、未装兜底外部浏览器 H5）；已取消订单点卡片不再跳转
+- 【三端生效】McpAppCardBubble 的 open() 是三端（信息/微信/QQ）唯一卡片点击入口，改一处全生效（wx-app/qq-app chat-page 透传同一 data）
+- 【验证】三级路由单测 29/29（bun scripts/test-card-link-router.ts：L1 白名单直拉/自拼拒拉/L2 三种 reason/L3 兜底/子域匹配/linkOverride 优先/空值不炸）；tsc 0 错误；lint 0 errors（1 条 layout 基线）；/api/embed-check 实测（麦当劳 blocked SAMEORIGIN ✓/天气 allow ✓/快递100 allow ✓/SSRF 内网拦截 ✓/javascript: 协议拦截 ✓）；Playwright E2E 8/8（scripts/e2e-card-link-v282.mjs：麦当劳卡→系统浏览器开官方H5且AI浏览器窗不开 ✓/跑腿卡 scheme 无 handler 2s 兜底 ✓/天气卡→L3 iframe ✓/AI 浏览器地址栏输麦当劳→反内嵌降级卡+自动系统浏览器+无 iframe 失败页 ✓）零 JS 错误；E2E 注入方式改为「直写 IndexedDB+reload 水合」（kvGet 是内存镜像，绕过 kvSet 直写不进内存——v2.8 交互卡片 E2E 没跑通的根因一并查明）
+- 【待真机复核】装/未装麦当劳 App、美团 App 各点一次卡片（沙箱 E2E 已验证浏览器侧链路：装 App 场景由系统 App Links/intent 机制接管，任何情况不进内嵌 WebView 不黑屏）
+
+Stage Summary:
+- 麦当劳黑屏根修：删自拼 mcdonalds:// + 反内嵌域强制系统浏览器 + WebView 反内嵌探测自动降级——双重黑屏两路全堵
+- 三级路由「原样透传」：L1 真实 scheme 白名单直拉+2s 探测兜底 → L2 App Links/反内嵌/外卖类系统浏览器 → L3 其余进内嵌 WebView（拒嵌自动降级）；linkOverride 官方返回 URL 原样透传通道
+- 21 个 MCP 全量体检完成（探测脚本+体检表见 probe-card-links.py/probe-result.json）：删 3 自拼 scheme、换 2 失效域、4 个 App Links 实锤域、4 个反内嵌实锤域
+- 关键新文件：src/lib/ios/card-link-router.ts、src/app/api/embed-check/route.ts、scripts/probe-card-links.py、scripts/test-card-link-router.ts、scripts/e2e-card-link-v282.mjs；关键修改：mcp-registry.ts（删自拼 scheme+换域）、mcp-card.ts（linkOverride）、mcp-card-bubble.tsx（三级路由）、AIBrowserSheet.tsx（反内嵌探测+降级卡）、mcp-client.ts（sendCard linkOverride+麦当劳如实口径）、app-version.ts（2.8.2）

@@ -2,29 +2,32 @@
 
 /**
  * ============================================================================
- * MCP 跳转卡片气泡（v2.7 → v2.8 · 机主令「需要发卡片的 MCP 都要发卡片」+ 卡片可交互）
+ * MCP 跳转卡片气泡（v2.7 → v2.8.2 · 机主令「需要发卡片的 MCP 都要发卡片」+ 卡片可交互
+ * + 原样透传三级路由）
  * ============================================================================
  *
  * AI 调用 mcp_* 工具（外卖/地图/打车/小红书/B站…）时系统自动推送 kind:'mcpapp'
  * 消息，本组件渲染为「MCP 应用卡片」：
  * - 品牌色渐变图标块（emoji）+ 应用名 + 状态徽标 + 标题 + 明细摘要 + 跳转按钮；
- * - 点击卡片（或按钮）直达对应 APP：
- *     · 真机环境 → 深链 scheme 拉起对应 App（滴滴/瑞幸/B站/小红书…），
- *       1.5s 内没拉走（网页环境没有 scheme 处理器）自动降级网页版；
- *     · 网页环境 → AI 分屏浏览器打开网页版（聊天上半屏保持可见）。
+ * - v2.8.2 点击卡片（或按钮）交给三级路由 card-link-router（原样透传，禁止自拼
+ *   scheme/未经探测的深链/反内嵌站点进 WebView——麦当劳黑屏根修）：
+ *     · L1 真实注册 scheme（imeituan/didi/xhs/bilibili…）→ location.href 直拉、
+ *       不进 WebView，2s 未离开（无 App handler）→ 系统浏览器开兜底 H5；
+ *     · L2 App Links 域 / 反内嵌域（麦当劳/小红书…） / 外卖点餐类 → 系统浏览器
+ *       直开（已装 App 时系统自动提示拉 App；未装开官方 H5）；
+ *     · L3 其余 http(s) → AI 内嵌浏览器（打开前服务端反内嵌探测，拒嵌自动降级）；
+ *     · linkOverride（官方 MCP 返回的跳转 URL）优先级最高，原样透传。
  * - v2.8 卡片可交互（机主令「卡片可交互：刷新状态/取消/看详情」）：
- *     · data.actions 含 'refresh'（天气/热搜/快递/汇率/12306/B站）→「刷新」按钮：
- *       用快照参数重跑 MCP 工具，真实结果原地更新进本卡（updateMcpCardBubble）；
- *     · data.actions 含 'cancel' 且未取消（瑞幸/滴滴/麦当劳/跑腿订单）→「取消订单」
- *       按钮：本卡原地置「已取消」终态；
- *     · 「详情」按钮：展开完整明细（卡片摘要截断时看全文）。
+ *     · data.actions 含 'refresh'（天气/热搜/快递/汇率/12306/B站）→「刷新」按钮；
+ *     · data.actions 含 'cancel' 且未取消（瑞幸/滴滴/麦当劳/跑腿订单）→「取消订单」；
+ *     · 「详情」按钮：展开完整明细（卡片摘要截断时看全文）；
  * - 双向：side='right'（我发出的）箭头指右，side='left'（AI 发来的）箭头指左；
  * - 样式对齐 WebLinkBubble（252px 宽、白底、圆角 14、箭头小方块）。
  */
 
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { ArrowUpRight, ChevronDown, ChevronUp, RefreshCw, XCircle } from 'lucide-react';
-import { openAIBrowser } from '@/lib/ios/ai-browser-store';
+import { openCardLink } from '@/lib/ios/card-link-router';
 import { updateMcpCardBubble, type McpAppCardData } from '@/lib/ios/mcp-card';
 import { execMcpTool } from '@/lib/ios/mcp-client';
 
@@ -41,30 +44,21 @@ export function McpAppCardBubble({
   /** v2.8 本条消息 id（原地更新定位用） */
   msgId?: string;
 }) {
-  const jumpedRef = useRef(false);
   const [busy, setBusy] = useState<'' | 'refresh'>('');
   const [expanded, setExpanded] = useState(false);
   const canRefresh = !!(data.actions?.includes('refresh') && data.refresh && sessionKey && msgId);
   const canCancel = !!(data.actions?.includes('cancel') && !data.cancelled && sessionKey && msgId);
 
   const open = (): void => {
-    const { appLink, webUrl } = data;
-    // 有深链：先尝试拉起 App（真机 WebView/手机浏览器有效），1.5s 没拉走降级网页版
-    if (appLink && /^([a-zA-Z][a-zA-Z0-9+.-]*):\/\//.test(appLink) && !appLink.startsWith('http')) {
-      jumpedRef.current = false;
-      try {
-        window.location.href = appLink;
-      } catch {
-        /* scheme 无处理器：静默，走定时器降级 */
-      }
-      window.setTimeout(() => {
-        if (!jumpedRef.current && document.visibilityState === 'visible' && webUrl) {
-          openAIBrowser({ url: webUrl, origin: 'link' });
-        }
-      }, 1500);
-      return;
-    }
-    if (webUrl) openAIBrowser({ url: webUrl, origin: 'link' });
+    // v2.8.2 三级路由「原样透传」：已取消订单不跳转；链接原样交给 card-link-router
+    // （L1 真实 scheme 直拉+2s 探测 → L2 App Links/反内嵌/外卖类系统浏览器 →
+    //  L3 AI 内嵌浏览器+拒嵌自动降级），禁止自拼 scheme、禁止反内嵌域进 WebView。
+    if (data.cancelled) return;
+    openCardLink({
+      mcpId: data.mcpId,
+      appLink: data.appLink,
+      webUrl: data.linkOverride || data.webUrl,
+    });
   };
 
   /** v2.8 刷新：用快照参数重跑工具，真实结果原地更新进本卡 */

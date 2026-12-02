@@ -39,10 +39,20 @@ function labText(r: { ok: boolean; text: string }): string {
   return r.ok ? `【成功】${r.text}`.slice(0, 4000) : `【失败】${r.text}`.slice(0, 4000);
 }
 
-/** 发卡片进当前会话（无会话上下文时跳过——如实在结果里说明）；v2.8 支持交互动作 */
+/** 发卡片进当前会话（无会话上下文时跳过——如实在结果里说明）；v2.8 支持交互动作；
+ *  v2.8.2 支持 linkOverride（官方 MCP 返回的跳转 URL 原样透传，禁止改拼 scheme） */
 function sendCard(
   app: McpAppDef,
-  opts: { query: string; title: string; desc: string; badge?: string; refreshArgs?: Record<string, unknown>; actions?: Array<'refresh' | 'cancel'> },
+  opts: {
+    query: string;
+    title: string;
+    desc: string;
+    badge?: string;
+    refreshArgs?: Record<string, unknown>;
+    actions?: Array<'refresh' | 'cancel'>;
+    /** v2.8.2 官方返回的跳转 URL（原样透传为卡片主链接；未配置官方凭证时不传） */
+    linkOverride?: string;
+  },
 ): boolean {
   const ctx = getToolSessionContext();
   if (!ctx.sessionKey) return false;
@@ -331,11 +341,15 @@ function execMcd(args: Record<string, unknown>): { ok: boolean; text: string } {
     const card = sendCard(app, {
       query: '',
       title: `麦当劳 · ${item}`,
-      desc: `订单号 ${orderId}\n${item} × 1 · ¥${price}\n点卡片直达麦当劳 App 完成下单（官方 mcp.mcd.cn 通道）` + DEMO_NOTE,
+      desc: `订单号 ${orderId}（演示）\n${item} × 1 · ¥${price}\n点卡片在系统浏览器打开麦当劳官方点餐页（已装 App 时系统会提示用 App 打开；未装开 H5）` + DEMO_NOTE,
       badge: '待下单',
       actions: ['cancel'],
+      // v2.8.2 原样透传通道：官方 mcp.mcd.cn 下单返回的 orderId/跳转 URL（实测匿名
+      // 404 需 appId/token）——配置官方凭证后从这里原样透传为卡片主按钮（Universal
+      // Link：已装 App 系统拉起，未装 App 兑底外部浏览器 H5），绝不改拼 mcdonalds:// 等自拼 scheme。
+      // linkOverride: officialMcdOrderUrl,
     });
-    return { ok: true, text: `麦当劳点餐卡片已发出：${item} × 1，¥${price}（订单号 ${orderId}）。机主点卡片跳麦当劳 App 下单页。${DEMO_NOTE}` };
+    return { ok: true, text: `麦当劳点餐卡片已发出：${item} × 1，¥${price}（订单号 ${orderId}）。机主点卡片在系统浏览器打开麦当劳官方点餐页（mcdonalds.com.cn 反内嵌不进内嵌浏览器；已装 App 系统提示拉 App）。官方 mcp.mcd.cn MCP 需 appId/token 凭证，配置后订单链接原样透传。${DEMO_NOTE}` };
   }
   const menu = [
     '巨无霸套餐 ¥39（巨无霸+中薯+中可）',
