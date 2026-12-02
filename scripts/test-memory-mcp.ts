@@ -17,7 +17,7 @@
 import { execMcpTool } from '../src/lib/ios/mcp-client';
 import { setToolSessionContext } from '../src/lib/ios/web-tools';
 import { askKgConfirm, answerKgConfirm, kgPendingBatch, noteKgWriteReceipt, kgWriteReceiptsOf, resetKgWriteReceipts, type KgConfirmEntry } from '../src/lib/ios/kg-confirm';
-import { MEMORY_INSTRUCTION_RE, MEMORY_CLAIM_RE } from '../src/lib/ios/phone-tools';
+import { MEMORY_INSTRUCTION_RE, MEMORY_CLAIM_RE } from '../src/lib/ios/action-guard';
 
 let pass = 0;
 let fail = 0;

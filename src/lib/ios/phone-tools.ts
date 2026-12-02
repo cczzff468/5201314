@@ -40,6 +40,10 @@ import { mcpAndroidToolCall } from './mcp-bridge';
 import { looksLikeRawToolOutput, sanitizeRawToolNoise, RAW_OUTPUT_REWRITE_NUDGE, CARD_RECEIPT_NUDGE } from './raw-tool-output';
 import { cardReceiptsOf, resetCardReceipts } from './mcp-card';
 import { kgWriteReceiptsOf, resetKgWriteReceipts } from './kg-confirm';
+// 任务C（机主令「AI 光说不做根治·三场景统一校验组件」）：承诺动作强制校验器——
+// 说了「帮你做」→必须有工具调用记录；说了「记住了」→必须有写入回执；说了「卡片发你了」
+// →必须有卡片渲染回执；有承诺无回执 → 拦截重生成。附带意图路由表（防「不知道用哪个工具」）。
+import { PROMISE_CLAIM_RE, CARD_CLAIM_RE, MEMORY_CLAIM_RE, MEMORY_INSTRUCTION_RE, MCP_INTENT_ROUTES, routeMcpIntent, detectActionClaims, type ActionClaims } from './action-guard';
 // v2.7 MCP 扩展服务工具族（机主令「MCP 完善行动」）：注册表单一源头 + 统一执行层
 import { enabledMcpApps } from './mcp-state';
 import { execMcpTool } from './mcp-client';
@@ -2010,19 +2014,6 @@ export function stripChatNativeArchives(s: string): string {
  */
 const MCP_MENTION_RE = /mcp/i;
 
-/** v3.2 卡片谎报话术（机主令「凭证制」）：声称卡片已发但系统无渲染回执 → 凭证核验轮。
- *  匹配「卡片发你了/卡片已发/已把卡片发…」等宣称形态；是否真发了看 cardReceiptsOf。 */
-const CARD_CLAIM_RE =
-  /(卡片|分享卡|点餐卡|订单卡|跳转卡|代付卡)[^\n]{0,14}(已发|发你|发给你|发出去|发好了|发过来|发到聊天|发过去|送你|发啦)|(已|刚)(把|将)[^\n]{0,10}(卡片|链接)[^\n]{0,8}(发|送)/;
-
-/** 任务B 指令式记忆信号（机主下令「记住XX/把这个记入知识图谱」——本轮存在记忆写入诉求） */
-export const MEMORY_INSTRUCTION_RE =
-  /记住(?!了)|记入|记一下|(?<![被他她它们])记下|帮我记|记进|存进|存入|写进(知识图谱|图谱|记忆)|记到(知识图谱|图谱|记忆)/;
-
-/** 任务B 记忆空承诺话术（说了「记住了」但系统零写入回执） */
-export const MEMORY_CLAIM_RE =
-  /(已?记住|记住了|帮你记(了|下|好)|已经记(下|入|好)|记进(了)?(图谱|知识图谱|记忆)|已存(入|好)|存好了|帮你存(了|好))/;
-
 /** 任务B 记忆核验轮注入文案（逼真写入或如实认错——弹窗会给机主核对，AI 只管拆三元组） */
 const KG_RECEIPT_NUDGE =
   '（系统核验：你刚才说「记住了」，但本轮没有任何知识图谱写入回执——mcp_kg_memory 工具一次都没成功调用过。说了记住就必须真的写入：立刻解析机主要记的内容，拆成结构化三元组调用 mcp_kg_memory（action=add + entity 主体 + relation 关系 + target 客体，如「凡凡-喜欢-蛋糕」），系统会弹确认窗给机主核对（允许才写入）。绝不允许只回「好的我记住了」这种空话——没写入就不算记住。若刚才确实调用了但写入被机主拒绝或执行失败，就如实说明情况并询问机主想怎么记，绝不许谎报已记住。）';
@@ -2490,6 +2481,9 @@ function buildMcpDirectiveLines(): string[] {
     '- 通道清单为准铁律：回复「没有XX通道/没接入/只有3个通道」这类话之前，必须先逐个核对本轮 tools 清单——清单里有对应工具就必须直接调用；记忆/旧对话里关于通道数量的说法（如「只有瑞幸/麦当劳/跑腿」）一律过时作废，唯一事实是本轮清单。说不存在之前清单里却有的，是严重错误；',
     '- 生活琐事主动查：快递到哪了（mcp_express 真实物流轨迹）、汇率换算（mcp_exchange 欧洲央行牌价）、今天热搜（mcp_hotlist）——机主随口一问就用工具查真实数据，不要凭记忆报数字；',
     '- 需要发卡片的 MCP（外卖/打车/地图/小红书/B站/天气/热搜/快递/汇率/12306 等）调用后会自动把可点击的跳转卡片发进聊天，卡片上带「刷新」按钮（数据可实时更新）——你只管把卡片发出去，用自然的话说明卡片里有什么，不用让机主自己去 App 里找。',
+    '- 行动强制规则（机主令·铁律·光说不做=严重违规）：机主表达明确意图（点麦当劳/点外卖/打车/查快递/搜小红书/搜B站/查车次/放歌/叫外卖/记住XX）时，你的回复必须同时包含两件事：①真实调用对应 mcp_* 工具（卡片由系统自动渲染进聊天）；②用你的人设和记忆上下文把话说好。只回话术不调工具是严重违规——「好的马上帮你点」「稍等哦」「已经安排上了」这类话后面没跟真实工具调用，一律禁止。',
+    '- 工具调不了时如实说（机主令·铁律）：MCP 故障/缺 Key（如滴滴企业 Key 未配置）时，必须如实告诉机主原因和解决办法（如「滴滴 Key 还没配置，在 设置 › AI 感知与操控 › MCP 里配上就能真实叫车了，现在我只能发演示估价卡片」）——如实说明是允许的，假装「安排上了/已发送」是禁止的。',
+    '- 意图路由表（不确定用哪个工具时查这里，不允许因不知道用啥而选择只说话）：点麦当劳/肯德基/外卖 → mcp_mcd / mcp_paotui；打车/去XX → mcp_didi；查快递/我的快递 → mcp_express；搜笔记/攻略 → mcp_xiaohongshu；搜视频/B站 → mcp_bilibili；买火车票/查票 → mcp_train12306。',
     '- 指令式记忆铁律（机主令·铁律）：机主说「记住XX」「把这个记入知识图谱」时，必须解析语义拆成结构化三元组调用 mcp_kg_memory（action=add + entity 主体 + relation 关系 + target 客体——如「我喜欢吃蛋糕，把这个记入知识图谱」→ entity=凡凡（机主）、relation=喜欢、target=蛋糕），系统会弹确认窗给机主核对（弹窗内容就是你提交的三元组，允许才写入）。两个绝对禁止：①把机主的原话整句塞进一个实体（「我喜欢吃蛋糕把这个记入知识图谱」当 observation 是严重错误）；②只回「好的记住了」却不调用工具——说了记住就必须有写入回执，系统会核验拦截。写被拒绝了就自然地问机主想怎么记。对话中发现重要事实/人物关系/偏好（机主名字、喜好、家人近况）时同样主动调 mcp_kg_memory 存入（先 query 查重，弹窗确认后写入）；机主问「我喜欢什么/我妹妹怎么了」这类已知事实问题先 query 查图谱再答。',
     '- 卡片凭证制（机主令·铁律）：卡片是系统级动作——你调 mcp_* 工具后由系统自动渲染进聊天并登记回执，你的嘴不可信、回执才算数。只有工具结果明确写着「卡片已发出」时，你才能说卡片已发/发你了；工具没调或结果没说发了，就绝不能说「卡片发你了」，更不许找借口（网络卡了/被折叠了/稍等一下）——没发就是没发，如实说「卡片还没发出去，我现在补发」。',
     '- 工具输出禁止直出（机主令·铁律）：所有工具返回的内容（词典词条/知识图谱三元组/JSON/搜索结果/工具日志）必须由你消化后用口语转述——把「adj.伟大可靠的」词条格式、JSON 键名、「实体—[关系]→客体」箭头、【成功】/【失败】日志前缀这类机器格式原样贴进聊天是严重违规：事实保留、格式重写成你自己的话。',
@@ -2749,6 +2743,10 @@ export async function runPhoneToolRound(
   // v2.8 机主令根修「我让 AI 使用 MCP，AI 一直没用」：机主点名 MCP 而模型零工具空谈时，
   // nudge 也要逼它调 mcp_* 工具（不只是手机工具）
   const mcpDemand = MCP_MENTION_RE.test(lastUserMsg) && enabledMcpApps().length > 0;
+  // 任务C（机主令【三】意图路由表）：消息命中五类外部意图（点外卖/打车/查快递/搜笔记/
+  // 搜视频/查票）= 存在真实工具诉求——零工具空谈时 nudge 点名对应 mcp_* 工具，
+  // 不允许 AI 因「不知道用哪个工具」而选择只说话
+  const extIntent = routeMcpIntent(lastUserMsg);
   // v2.5 表情包豁免：纯表情包诉求（发个表情包/斗图/要抱抱——不含其它动手动词）
   // 永不触发零工具轮 nudge——发表情包是聊天基本功不是工具，逼工具只会逼出放歌/查动态
   const pureStickerDemand = isPureStickerDemand(lastUserMsg);
@@ -2895,14 +2893,14 @@ export async function runPhoneToolRound(
       //    !usedTools 拦住永不触发，这里直接代执行补完。
       const detPending = detIntents.filter((it) => !detSatisfied.has(detSatisfier(it)));
       const detReady = !detExecuted && detPending.length > 0 && (exitNudges >= 1 || usedTools);
-      if (!detReady && !usedTools && (taskyInstruction || mcpDemand) && exitNudges < 2 && !pureStickerDemand && !stickerTried) {
+      if (!detReady && !usedTools && (taskyInstruction || mcpDemand || extIntent) && exitNudges < 2 && !pureStickerDemand && !stickerTried) {
         exitNudges += 1;
         convo.push({ role: 'assistant', content: text || '（好的，我来处理。）' });
         convo.push({
           role: 'user',
           content:
             exitNudges === 1
-              ? `（系统强制检查：你刚才没有调用任何工具就回了文字——只说不做是违规。机主要的是真实结果：立刻调用工具执行（如 sendWebMessage 发消息 / saveMemo 记备忘录 / setAlarm 定闹钟 / playMusic 放歌 / lockApp 锁应用 / setVolume 调音量 / sendScreenshot 发截图${mcpDemand ? ' / mcp_weather 查天气 / mcp_search 联网搜索 / mcp_train12306 查车票 等 mcp_* 扩展工具（机主这轮点名要 MCP，必须优先用 mcp_* 系列完成任务）' : ''}），需要多个动作就按顺序逐个调用，直到目标真正完成再汇报。绝不许用「等一下」「稍等」「马上就」「这就去」这类拖延话术敷衍——要么立刻动手，要么如实说做不到。注意：发表情包/要抱抱/引用消息不是工具——绝不能拿放歌、查手机状态、查使用时长来回应这类请求，表情包要在最终回复文本里单独一行原样输出 [表情包:表情ID] 标记、引用要在回复开头输出 [引用:M编号] 标记；若机主要了表情包且你上一条回复里已有该标记，最终汇报必须原样保留那一行。如果确实无法执行（对应能力未开启/联系人不存在等），请明确说明做不到的真实原因。）`
+              ? `（系统强制检查：你刚才没有调用任何工具就回了文字——只说不做是违规。机主要的是真实结果：立刻调用工具执行（如 sendWebMessage 发消息 / saveMemo 记备忘录 / setAlarm 定闹钟 / playMusic 放歌 / lockApp 锁应用 / setVolume 调音量 / sendScreenshot 发截图${mcpDemand ? ' / mcp_weather 查天气 / mcp_search 联网搜索 / mcp_train12306 查车票 等 mcp_* 扩展工具（机主这轮点名要 MCP，必须优先用 mcp_* 系列完成任务）' : ''}${extIntent ? ` / ${extIntent.tools}（机主这轮的意图是「${extIntent.label}」，系统路由指定必须调这几个工具发卡片/查数据，不许只说话）` : ''}），需要多个动作就按顺序逐个调用，直到目标真正完成再汇报。绝不许用「等一下」「稍等」「马上就」「这就去」这类拖延话术敷衍——要么立刻动手，要么如实说做不到。注意：发表情包/要抱抱/引用消息不是工具——绝不能拿放歌、查手机状态、查使用时长来回应这类请求，表情包要在最终回复文本里单独一行原样输出 [表情包:表情ID] 标记、引用要在回复开头输出 [引用:M编号] 标记；若机主要了表情包且你上一条回复里已有该标记，最终汇报必须原样保留那一行。如果确实无法执行（对应能力未开启/缺 Key/联系人不存在等），请明确说明做不到的真实原因和解决办法——如实说缺什么，绝不假装已完成。）`
               : '（系统最后通牒：你已经两次只说不做。本轮必须立刻发出真实的工具调用（tool call）执行机主要求——不许再回纯文字计划、不许假装已完成、不许再说「等一下/稍等/马上」。若确实无法执行，明确说明做不到的真实原因，绝不允许谎报「已完成」。）',
         });
         forceNext = true;
@@ -2985,6 +2983,28 @@ export async function runPhoneToolRound(
         convo.push({ role: 'assistant', content: text });
         convo.push({ role: 'user', content: KG_RECEIPT_NUDGE });
         forceNext = true; // 下一轮 tool_choice:required——必须真写入或如实认错
+        continue;
+      }
+      // 任务C（机主令「有承诺无工具调用即拦截重生成」）：文本含空承诺话术（马上帮你点/
+      // 已经安排上了/稍等哦），但本轮（a）从未成功调过任何工具 且（b）命中外部意图路由
+      // → 纯空承诺（调过工具但承诺的是别的动作不算）→ nudge 逼真做或如实认错。
+      // 三个场景统一走 detectActionClaims（一次扫描：promise/card/memory）。
+      const claims: ActionClaims = detectActionClaims(text);
+      if (
+        cardClaimNudges === 0 &&
+        !claims.card &&
+        claims.promise &&
+        !usedTools &&
+        extIntent &&
+        exitNudges === 0
+      ) {
+        exitNudges += 1;
+        convo.push({ role: 'assistant', content: text });
+        convo.push({
+          role: 'user',
+          content: `（系统核验·光说不做拦截：你刚才说「${text.slice(0, 60)}」这类承诺话术，但本轮一个工具都没调用——机主要的是真实结果，不是嘴上安排。立刻调用 ${extIntent.tools}（机主意图「${extIntent.label}」）真实执行并让卡片/数据发进聊天；如果做不到（缺 Key/MCP 故障），如实说明原因和解决办法，绝不许假装「安排上了」。）`,
+        });
+        forceNext = true;
         continue;
       }
       // malformed 工具文本净化：模型把工具调用写成纯文本——绝不能当聊天消息发给机主。
