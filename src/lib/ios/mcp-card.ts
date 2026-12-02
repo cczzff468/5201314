@@ -80,6 +80,29 @@ interface McpAppMsg {
   mcpapp: McpAppCardData;
 }
 
+// ---------------- v3.2 卡片渲染回执（机主令「凭证制」） ----------------
+
+/** 本轮工具环内真实渲染进会话的卡片回执（kv 写入 + tool-status-msgs 广播即视为已渲染；
+ *  runPhoneToolRound 开局 reset，收尾时比对话术核验「声称已发 vs 系统回执」） */
+let turnCardReceipts: { sessionKey: string; ids: string[] } = { sessionKey: '', ids: [] };
+
+/** 登记一张已渲染卡片（pushMcpCardBubble 写入成功时调用——只有回执才是「已发送」的依据） */
+function noteCardReceipt(sessionKey: string, msgId: string): void {
+  if (!sessionKey || !msgId) return;
+  if (turnCardReceipts.sessionKey !== sessionKey) turnCardReceipts = { sessionKey, ids: [] };
+  if (!turnCardReceipts.ids.includes(msgId)) turnCardReceipts.ids.push(msgId);
+}
+
+/** 取某会话本轮已渲染的卡片回执（空数组 = 本轮一张都没发） */
+export function cardReceiptsOf(sessionKey: string): string[] {
+  return turnCardReceipts.sessionKey === sessionKey ? [...turnCardReceipts.ids] : [];
+}
+
+/** 开局重置回执（runPhoneToolRound 每轮调用；回执只对当轮负责） */
+export function resetCardReceipts(sessionKey: string): void {
+  turnCardReceipts = { sessionKey: sessionKey || '', ids: [] };
+}
+
 /**
  * 推一张 MCP 跳转卡片进会话（返回消息 id；sessionKey 空则静默跳过——无会话上下文
  * 时卡片无处安放，如实跳过）。不加 sys 标记：mcpapp 是正常可见消息（AI 历史按
@@ -123,6 +146,8 @@ export function pushMcpCardBubble(sessionKey: string, card: McpAppCardData): str
   } catch {
     /* 忽略 */
   }
+  // v3.2 凭证制：kv 写入 + 广播成功 = 卡片真实渲染回执（「已发送」唯一合法依据）
+  noteCardReceipt(sessionKey, id);
   return id;
 }
 

@@ -37,6 +37,8 @@ import type { AwSnapshot } from './activitywatch';
 import { pushToolStatusBubble, updateLastToolStatus } from './tool-status-bubble';
 import { extractJsonToolCalls, stripJsonToolCalls } from './json-tool-calls';
 import { mcpAndroidToolCall } from './mcp-bridge';
+import { looksLikeRawToolOutput, sanitizeRawToolNoise, RAW_OUTPUT_REWRITE_NUDGE, CARD_RECEIPT_NUDGE } from './raw-tool-output';
+import { cardReceiptsOf, resetCardReceipts } from './mcp-card';
 // v2.7 MCP 扩展服务工具族（机主令「MCP 完善行动」）：注册表单一源头 + 统一执行层
 import { enabledMcpApps } from './mcp-state';
 import { execMcpTool } from './mcp-client';
@@ -2021,6 +2023,46 @@ export function stripChatNativeArchives(s: string): string {
  */
 const MCP_MENTION_RE = /mcp/i;
 
+/** v3.2 卡片谎报话术（机主令「凭证制」）：声称卡片已发但系统无渲染回执 → 凭证核验轮。
+ *  匹配「卡片发你了/卡片已发/已把卡片发…」等宣称形态；是否真发了看 cardReceiptsOf。 */
+const CARD_CLAIM_RE =
+  /(卡片|分享卡|点餐卡|订单卡|跳转卡|代付卡)[^\n]{0,14}(已发|发你|发给你|发出去|发好了|发过来|发到聊天|发过去|送你|发啦)|(已|刚)(把|将)[^\n]{0,10}(卡片|链接)[^\n]{0,8}(发|送)/;
+
+/** v3.2 原始输出重写轮状态（每次 runPhoneToolRound 一份：最多重写一次防循环） */
+interface RawRewriteState {
+  rawRewrites: number;
+}
+
+/**
+ * v3.2 工具输出禁止直出（机主令）：最终回复疑似词条/JSON/三元组/工具日志原文
+ * → 注入重写指令再取一次（不带工具，纯文本重写）；仍不收敛走 sanitizeRawToolNoise
+ * 兜底清洗（事实保留、机器格式剥除）。返回处理后的文本。
+ */
+async function rewriteRawOutputOnce(
+  convo: FcMessage[],
+  config: ApiConfig,
+  text: string,
+  state: RawRewriteState,
+  shouldAbort?: () => boolean,
+): Promise<string> {
+  if (state.rawRewrites > 0 || !text.trim() || !looksLikeRawToolOutput(text)) return text;
+  state.rawRewrites += 1;
+  if (shouldAbort?.()) return text;
+  convo.push({ role: 'assistant', content: text });
+  convo.push({ role: 'user', content: RAW_OUTPUT_REWRITE_NUDGE });
+  try {
+    const fin = await fcRequest(convo, [], config);
+    const rt = typeof fin.content === 'string' ? fin.content : '';
+    if (rt.trim()) {
+      const cleaned = stripJsonToolCalls(cleanToolLogs(rt)) ?? cleanToolLogs(rt);
+      if (cleaned.trim()) return cleaned;
+    }
+  } catch {
+    /* 重写失败：走兜底清洗 */
+  }
+  return sanitizeRawToolNoise(text);
+}
+
 export function toolRoundNeeded(userText: string): boolean {
   const normalized = stripChatNativeArchives(String(userText || ''));
   if (!normalized.trim()) return false; // 纯表情/图片/语音消息：聊天，绝不进工具轮
@@ -2449,6 +2491,8 @@ function buildMcpDirectiveLines(): string[] {
     '- 通道清单为准铁律：回复「没有XX通道/没接入/只有3个通道」这类话之前，必须先逐个核对本轮 tools 清单——清单里有对应工具就必须直接调用；记忆/旧对话里关于通道数量的说法（如「只有瑞幸/麦当劳/跑腿」）一律过时作废，唯一事实是本轮清单。说不存在之前清单里却有的，是严重错误；',
     '- 生活琐事主动查：快递到哪了（mcp_express 真实物流轨迹）、汇率换算（mcp_exchange 欧洲央行牌价）、今天热搜（mcp_hotlist）——机主随口一问就用工具查真实数据，不要凭记忆报数字；',
     '- 需要发卡片的 MCP（外卖/打车/地图/小红书/B站/天气/热搜/快递/汇率/12306 等）调用后会自动把可点击的跳转卡片发进聊天，卡片上带「刷新」按钮（数据可实时更新）——你只管把卡片发出去，用自然的话说明卡片里有什么，不用让机主自己去 App 里找。',
+    '- 卡片凭证制（机主令·铁律）：卡片是系统级动作——你调 mcp_* 工具后由系统自动渲染进聊天并登记回执，你的嘴不可信、回执才算数。只有工具结果明确写着「卡片已发出」时，你才能说卡片已发/发你了；工具没调或结果没说发了，就绝不能说「卡片发你了」，更不许找借口（网络卡了/被折叠了/稍等一下）——没发就是没发，如实说「卡片还没发出去，我现在补发」。',
+    '- 工具输出禁止直出（机主令·铁律）：所有工具返回的内容（词典词条/知识图谱三元组/JSON/搜索结果/工具日志）必须由你消化后用口语转述——把「adj.伟大可靠的」词条格式、JSON 键名、「实体—[关系]→客体」箭头、【成功】/【失败】日志前缀这类机器格式原样贴进聊天是严重违规：事实保留、格式重写成你自己的话。',
     ...buildMcpTimingHints(),
     '外卖互斥（机主定调）：上面的外卖到家类 MCP（瑞幸/麦当劳/美团跑腿）开着时，内置美团/淘宝的点餐/下单通道已被接管关闭——机主要点外卖/买吃的，一律用外卖 MCP 工具发卡片，绝不输出内置美团/淘宝的下单标记。',
     'MCP 工具回传的结果（真实数据/演示口径/失败原因）必须如实告诉机主——结果里标注「演示口径」的要说清是建议清单，配置官方凭证后升级为真实数据；失败如实报，绝不假装成功。',
@@ -2468,6 +2512,7 @@ const TOOL_RESULT_HONESTY_RULES = [
   '2. 工具返回失败、空数据或「没找到/没查到」时，必须如实告诉机主「没查到」「没办成」——绝不许假装成功，更绝不许自己编造一个结果或数据来圆场。',
   '3. 失败的原因只许复述工具结果原文里写的内容；工具原文没写原因的（比如只说没调到位），一个字的原因都不许编——绝对禁止自己脑补「勿扰模式」「系统拦截」「卡在几档」这类借口。',
   '4. 成功后的回执要像真人说话：结合你的人设、此刻的情绪、你和机主的关系把结果说出来（可以带点性格、可以顺着话头夸一句或撒个娇），绝对不要生硬的客服话术（如「已为您完成操作」「已经帮你调好了」——这是机器人说的话，不是你）。',
+  '5. 工具结果必须口语转述（v3.2 机主令）：绝不把词典词条（adj./n./vt. 词性标记）、JSON 键值、三元组箭头（—[关系]→）、行首【成功】/【失败】日志前缀等机器格式原样复制进气泡——事实信息全部保留，但要用你自己的口吻重写成人话；卡片也一样，只有工具结果说「卡片已发出」才能说发了（没发如实说没发，绝不找借口）。',
 ].join('\n');
 
 /** 从 system 文本里剥掉【深度思考】规则段（起于段标题，止于该段末句） */
@@ -2676,6 +2721,12 @@ export async function runPhoneToolRound(
   if (opts?.sessionKey) {
     setToolSessionContext(opts.sessionKey, opts.charName);
   }
+  // v3.2 凭证制（机主令「AI 禁止谎报卡片已发」）：本轮卡片渲染回执清零——
+  // 只有 mcp-card.pushMcpCardBubble 真实写入会话 kv 才登记回执；收尾核验
+  // 「文本声称已发 vs 系统回执」不符 → 凭证核验轮逼真发卡或如实认错
+  resetCardReceipts(opts?.sessionKey || '');
+  const rewriteState: RawRewriteState = { rawRewrites: 0 };
+  let cardClaimNudges = 0; // 凭证核验最多 1 次（真做不到时模型会说明原因即放行）
   const toolsRaw = buildPhoneTools();
   if (toolsRaw.length === 0) return null;
   const convo: FcMessage[] = messages.map((m) => ({ ...m }));
@@ -2777,7 +2828,11 @@ export async function runPhoneToolRound(
         text = '';
       }
       text = text.replace(/\[手机操作:[^\][]*\]/g, '');
-      if (text.trim()) return { text: stripJsonToolCalls(cleanToolLogs(text)) ?? cleanToolLogs(text), usedTools: false };
+      // v3.2 工具输出禁止直出：聊天基本功轮同样不放过词条/JSON 原文（历史工具结果回显）
+      if (text.trim()) {
+        text = await rewriteRawOutputOnce(convo, config, text, rewriteState, shouldAbort);
+        return { text: stripJsonToolCalls(cleanToolLogs(text)) ?? cleanToolLogs(text), usedTools: false };
+      }
       return null; // 文本仍为空：回退原流式管线
     } catch (e) {
       if (e instanceof Error && e.message === 'TOOLS_UNSUPPORTED') return null;
@@ -2883,10 +2938,30 @@ export async function runPhoneToolRound(
           const finText = typeof fin.content === 'string' ? fin.content : '';
           // v2.3.1 汇报文本同步剥裸 JSON（模型在汇报里回显工具调用 JSON 的算病）
           if (finText.trim()) return withDeferred({ text: stripJsonToolCalls(cleanToolLogs(finText)) ?? cleanToolLogs(finText), usedTools: true });
+          // v3.2 原始输出禁止直出：汇报轮同样过重写闸
+          const guarded = await rewriteRawOutputOnce(convo, config, finText, rewriteState, shouldAbort);
+          if (guarded.trim()) return withDeferred({ text: stripJsonToolCalls(cleanToolLogs(guarded)) ?? cleanToolLogs(guarded), usedTools: true });
         } catch {
           /* 汇报轮失败：用直白兜底文案 */
         }
         return withDeferred({ text: cleanToolLogs(detCannedReport(detResults)), usedTools: true });
+      }
+      // v3.2 卡片凭证制（机主令「AI 禁止谎报卡片已发」）：文本声称卡片已发，但系统
+      // 没有任何卡片渲染回执（本轮也没成功调过发卡 mcp_* 工具）→ 凭证核验轮：
+      // 逼它真调工具发卡（发成功登记回执）或如实认错，禁止找借口（网络/折叠）
+      if (
+        cardClaimNudges === 0 &&
+        opts?.sessionKey &&
+        enabledMcpApps().length > 0 &&
+        text.trim() &&
+        CARD_CLAIM_RE.test(text) &&
+        cardReceiptsOf(opts.sessionKey).length === 0
+      ) {
+        cardClaimNudges += 1;
+        convo.push({ role: 'assistant', content: text });
+        convo.push({ role: 'user', content: CARD_RECEIPT_NUDGE });
+        forceNext = true; // 下一轮 tool_choice:required——必须真发卡或如实认错
+        continue;
       }
       // malformed 工具文本净化：模型把工具调用写成纯文本——绝不能当聊天消息发给机主。
       if (text.trim() && MALFORMED_TOOL_TEXT_RE.test(text) && text.replace(/\s|```/g, '').length < 160) {
@@ -2908,6 +2983,8 @@ export async function runPhoneToolRound(
           /* 汇报兜底失败：按空回复交给上层空文案管线 */
         }
       }
+      // v3.2 工具输出禁止直出（机主令）：疑似词条/JSON/三元组/工具日志原文 → 一次重写轮
+      text = await rewriteRawOutputOnce(convo, config, text, rewriteState, shouldAbort);
       return withDeferred({ text: stripJsonToolCalls(cleanToolLogs(text)) ?? '', usedTools });
     }
     // 有工具调用：执行（串行——消息/帖子等操作天然有序）→ 结果回传模型
@@ -3060,11 +3137,12 @@ export async function runPhoneToolRound(
       syncFcRelayPayload(opts?.sessionKey, convo);
     }
   }
-  // 轮数用尽：强收一次不带工具的汇报（不让机主等一轮空气）
+  // 轮数用尽：强收一次不带工具的汇报（不让机主等一轮空气）；v3.2 原始输出同样过重写闸
   convo.push({ role: 'user', content: '（系统提示：已达工具调用轮数上限。请直接向机主汇报目前的执行结果，不要输出工具名或日志格式。）' });
   try {
     const fin = await fcRequest(convo, [], config);
-    return withDeferred({ text: stripJsonToolCalls(cleanToolLogs(typeof fin.content === 'string' ? fin.content : '')) ?? '', usedTools });
+    const finalText = await rewriteRawOutputOnce(convo, config, typeof fin.content === 'string' ? fin.content : '', rewriteState, shouldAbort);
+    return withDeferred({ text: stripJsonToolCalls(cleanToolLogs(finalText)) ?? '', usedTools });
   } catch {
     return { text: '', usedTools };
   }
