@@ -4952,16 +4952,12 @@ export function ChatPage({
           // （机主令「iOS 气泡就不用每个气泡都显示小尾巴了」，与 iMessage 真机一致）
           const nextMsg = msgs[i + 1];
           const lastOfGroup = nextMsg === undefined || nextMsg.role !== m.role;
-          // v3.4 尾巴锚定规则（机主令）：尾巴坐标只由【行顶/头像】决定，不随气泡下方挂的内容漂移——
-          // ①默认色气泡：行容器 items-start（文字往下延伸）→ 气泡顶=行顶锚定，
-          //   普通气泡小尾巴 = 行顶+28px（≈头像底部，挂气泡 top-[28px] 恒定）；
-          //   卡片尾巴 = 行顶+24px（头像中心）；
-          // ②装扮气泡（纯色/七彩/古早）与 QQ iOS 主题：保持 v3.3 贴底形态（items-end+
-          //   尾巴 bottom-0 贴气泡底）——机主令「不变」；
-          // ③微信 iOS 主题（非装扮）：文字/内部往上延伸（items-end）+【小尾巴不要】（
-          //   机主令明说）；
-          // 不管气泡/卡片下面挂什么（引用/翻译/状态行/多高都行），尾巴坐标恒定不变
-          const tailAnchorMode: 'flat' | 'pinned' = bvis.override || iosAny ? 'pinned' : 'flat';
+          // v3.5 对齐规则（机主令「气泡底部有引用/翻译/转文字时气泡往上移、没和头像平行；卡片/
+          //   表情/图片也一样」根修）：消息行容器一律 items-start——【主内容顶 = 头像顶】恒定平行。
+          //   引用/翻译/转文字/元信息挂在气泡/卡片下方向下延伸，无论多高都不再把主内容顶上去
+          //   （旧 v3.3/v3.4 装扮/iOS 主题的 items-end 底对齐在下方挂内容时把气泡顶出头像上方，
+          //   即机主报告的「往上移」病根）。尾巴跟随所属气泡/卡片本体（默认色 = 顶部旗帜小尾巴
+          //   真微信同款；装扮/iOS = 底角弯钩），坐标仍只随行顶/本体走，下方内容零漂移。
           // 空白气泡防御：对方纯文本消息清洗后没有任何可见内容（历史脏数据/空段/纯不可见字符）
           // → 整行不渲染气泡（与「整条只有动作描写」同分支：多选模式保留勾选圈行，其余渲染为空）
           const bubbleBlank =
@@ -5091,7 +5087,7 @@ export function ChatPage({
                 </div>
               )
             ) : (
-            <div className={`flex ${tailAnchorMode === 'pinned' ? 'items-end' : 'items-start'} ${iosAny ? (firstOfGroup ? 'mt-[10px]' : 'mt-[4px]') : 'py-1.5'} ${m.kind === 'image' || m.kind === 'sticker' || m.kind === 'textcard' ? 'gap-[3px]' : 'gap-2'} ${m.role === 'me' ? 'flex-row-reverse' : ''}`}>
+            <div className={`flex items-start ${iosAny ? (firstOfGroup ? 'mt-[10px]' : 'mt-[4px]') : 'py-1.5'} ${m.kind === 'image' || m.kind === 'sticker' || m.kind === 'textcard' ? 'gap-[3px]' : 'gap-2'} ${m.role === 'me' ? 'flex-row-reverse' : ''}`}>
               {selectMode && isSelectable(m) && (
                 /* 多选模式勾选圈（我的消息在行右侧、对方在行左侧；转发勾选模式全部放左侧，对照原生微信） */
                 <span
@@ -5500,18 +5496,20 @@ export function ChatPage({
                         : iosAny
                         ? /* v2.5.10（机主令「QQ/微信 iOS 主题气泡变成七彩气泡样式，
                              颜色是蓝色、不要变色」）：七彩气泡同款几何——16px 基圆角。
-                             v3.4（机主令「微信 iOS 气泡：文字往上延伸、气泡内部往上延伸、
-                             小尾巴不要、其他东西也不要」）：无尾巴不收角，四角统一 16px；
+                             v3.5（机主令「微信 iOS 主题气泡为什么没有小尾巴？」）：恢复组尾
+                             弯钩小尾巴（与 QQ iOS 主题同款：TAIL_CLIP 剪影挂底角 +
+                             尾巴侧底角收 4px，仅组尾渲染，iMessage 真机同款）；
                              配色 = iOS 蓝纯色（ios-bub-mine/theirs，深色自适应） */
                           `ios-bub-${m.role === 'me' ? 'mine' : 'theirs'} rounded-[16px] px-[14px] py-[10px] text-[16px] leading-[1.5]`
                         : m.role === 'me'
                         ? // v2.4.49 默认气泡内距/字号补齐（机主截图实证：对方气泡首字被
                           // 切掉半个——默认分支只有配色类没有 px/py/text 工具类，文字直接贴
                           // 5px 圆角边渲染。与装扮分支同参数补齐：14/10 内距 + 16px/1.5）
-                          'wx-bub-mine rounded-[5px] px-[14px] py-[10px] text-[16px] leading-[1.5] bg-[#95EC69] text-black dark:bg-[#3EB575] dark:text-black'
-                        : 'wx-bub-theirs rounded-[5px] px-[14px] py-[10px] text-[16px] leading-[1.5] bg-white text-black dark:bg-[#1E1E1E] dark:text-white'
+                          // v3.5：尾巴侧顶角收 1px（真微信同款——旗帜尾巴顶边与气泡顶齐平无缝）
+                          'wx-bub-mine rounded-[5px_1px_5px_5px] px-[14px] py-[10px] text-[16px] leading-[1.5] bg-[#95EC69] text-black dark:bg-[#3EB575] dark:text-black'
+                        : 'wx-bub-theirs rounded-[1px_5px_5px_5px] px-[14px] py-[10px] text-[16px] leading-[1.5] bg-white text-black dark:bg-[#1E1E1E] dark:text-white'
                     }`}
-                    /* v3.4：默认色气泡文字往下延伸（行容器 items-start，气泡顶=行顶锚定）——
+                    /* v3.5：默认色气泡文字往下延伸（行容器 items-start，气泡顶=行顶锚定）——
                        气泡下方挂翻译/引用/元信息时顶边不动；装扮（override）保持 v3.3 贴底口径 */
                     style={
                       bvis.override
@@ -5526,14 +5524,16 @@ export function ChatPage({
                               : {}),
                           }
                         : iosAny
-                        ? undefined /* v3.4 微信 iOS 主题（非装扮）：无尾巴不收角，类圆角 16px 直用 */
+                        ? /* v3.5 微信 iOS 主题（非装扮）：组尾尾巴侧底角收 4px（弯钩尾巴挂底角，
+                             与 QQ iOS 主题同口径；非组尾四角 16px 直用） */
+                          lastOfGroup
+                            ? { borderRadius: m.role === 'me' ? '16px 16px 4px 16px' : '16px 16px 16px 4px' }
+                            : undefined
                         : undefined
                     }
                   >
-                    {/* 气泡小尾巴 v3.4 锚定规则（机主令）：尾巴坐标只由行顶/头像决定，不随气泡下方
-                        挂的内容漂移——装扮（override）弯钩尾巴保持 v3.3 贴底形态不变（机主令「不变」）；
-                        微信 iOS 主题（非装扮，tail='ios'）机主令「小尾巴不要」已不渲染；
-                        默认色小三角走下方 native 分支（行顶+28px 恒定）；毛玻璃/液态胶囊无尾巴 */}
+                    {/* 气泡小尾巴 v3.5：装扮（override）弯钩尾巴保持 v3.3 贴底形态（bottom-0
+                        挂底角，随气泡本体）；毛玻璃/液态胶囊无尾巴 */}
                     {bvis.override && (bvis.tail === 'im' || (bvis.tail === 'ios' && lastOfGroup)) && (
                       <span
                         aria-hidden="true"
@@ -5544,33 +5544,67 @@ export function ChatPage({
                         }}
                       />
                     )}
-                    {/* 微信 iOS 主题（非装扮）：v3.4 机主令「小尾巴不要」——弯钩尾巴整体下线
-                        （文字/气泡内部往上延伸照旧行容器 items-end） */}
+                    {/* 微信 iOS 主题（非装扮）组尾弯钩小尾巴：v3.5 恢复（机主令「微信iOS主题气泡
+                        为什么没有小尾巴？」）——与 QQ iOS 主题 iosBottomTail 同款：TAIL_CLIP
+                        剪影挂底角、颜色与气泡底色一致（深浅自适应）、仅组尾渲染（iMessage 真机同款） */}
+                    {!bvis.override && iosAny && lastOfGroup && (
+                      <span
+                        aria-hidden="true"
+                        className={`absolute bottom-0 ${m.role === 'me' ? '-right-[6px]' : '-left-[6px]'} h-[18px] w-[14px] ${
+                          m.role === 'me'
+                            ? 'bg-[#147AFF] dark:bg-[#2C7DFF]'
+                            : 'bg-[#E9E9EB] dark:bg-[#262628]'
+                        }`}
+                        style={{ clipPath: m.role === 'me' ? TAIL_CLIP_RIGHT : TAIL_CLIP_LEFT }}
+                      />
+                    )}
                     {bvis.tail === 'hook' ? (
                       /* 防御分支：微信装扮永不返回 hook（原生小三角），仅类型完备性保留
                          （第二十轮与 qq.tsx 同步：尾巴中心与头像顶端平行） */
                       <BubbleTail side={m.role === 'me' ? 'mine' : 'theirs'} color={bvis.tailColor} top={11} />
                     ) : bvis.tail === 'native' && !iosAny ? (
                       (() => {
-                        /* v3.4 锚定规则（机主令「普通气泡尾巴 = 行顶+头像底部（≈28px处）」）：
-                           默认色气泡（非装扮）行容器 items-start → 气泡顶=行顶，小三角挂气泡
-                           top-[28px] = 行顶+28px 恒定——下方挂翻译/引用/元信息（多高都行）
-                           尾巴坐标零漂移；装扮纯色（override）小三角保持 top-[11px] 不变（
-                           机主令「其他气泡不要变」）；古早（含自定义色）带 .bub-retro 1px 描边
-                           ——绝对定位以 padding box 为基准，尾巴统一外移/上移 1px 补偿 */
+                        /* v3.5 默认色小尾巴重制（机主令「微信默认气泡小尾巴有点问题吧，反了吧？」）：
+                           旧版 8px 菱形挂 top-[28px]（气泡中部偏下，短气泡上像「尾巴挂在底部」）——
+                           重制为【真微信顶部旗帜形】：顶边与气泡顶边齐平（top-0）、向外凸 7px、
+                           斜边从外顶点收拢到气泡侧边 13px 处（clipPath 三角），尾巴侧顶角收 1px
+                           （rounded-[1px_5px_5px_5px]/[5px_1px_5px_5px]）保证旗帜顶边与气泡无缝衔接；
+                           行容器 items-start 气泡顶=行顶，尾巴跟随本体零漂移。
+                           装扮纯色（override）小三角保持 top-[11px] 不变（机主令「其他气泡不要变」）；
+                           古早（含自定义色）带 .bub-retro 1px 描边——绝对定位以 padding box
+                           为基准，尾巴统一外移/上移 1px 补偿 */
                         const retro = bvis.override && bvis.className.includes('bub-retro');
+                        if (!retro && !bvis.override) {
+                          return (
+                            <span
+                              aria-hidden="true"
+                              className={`absolute top-0 h-[13px] w-[8px] ${
+                                m.role === 'me'
+                                  ? // 第六十九轮：wx-bub-tail-* 尾巴锚点 —— 示例主题让尾巴跟气泡同色
+                                    '-right-[7px] wx-bub-tail-mine bg-[#95EC69] dark:bg-[#3EB575]'
+                                  : '-left-[7px] wx-bub-tail-theirs bg-white dark:bg-[#1E1E1E]'
+                              }`}
+                              style={{
+                                /* 旗帜形：外顶点 + 内顶点 + 内底点（1px 叠进气泡内保证无缝） */
+                                clipPath:
+                                  m.role === 'me'
+                                    ? 'polygon(100% 0%, 0% 0%, 0% 100%)'
+                                    : 'polygon(0% 0%, 100% 0%, 100% 100%)',
+                              }}
+                            />
+                          );
+                        }
                         return (
                           <span
                             aria-hidden="true"
                             className={`absolute h-[8px] w-[8px] rotate-45 ${
                               retro
                                 ? `top-[10px] ${m.role === 'me' ? '-right-[4px]' : '-left-[4px]'}${bvis.tailClass ? ` ${bvis.tailClass}` : ''}`
-                                : `${bvis.override ? 'top-[11px]' : 'top-[28px]'} ${m.role === 'me' ? '-right-[3px]' : '-left-[3px]'} ${
+                                : `top-[11px] ${m.role === 'me' ? '-right-[3px]' : '-left-[3px]'} ${
                                     bvis.tailColor
                                       ? ''
                                       : m.role === 'me'
-                                      ? // 第六十九轮：wx-bub-tail-* 尾巴锚点 —— 示例主题让小三角跟气泡同色
-                                        'wx-bub-tail-mine bg-[#95EC69] dark:bg-[#3EB575]'
+                                      ? 'wx-bub-tail-mine bg-[#95EC69] dark:bg-[#3EB575]'
                                       : 'wx-bub-tail-theirs bg-white dark:bg-[#1E1E1E]'
                                   }`
                             }`}
@@ -5671,8 +5705,8 @@ export function ChatPage({
                 <ThinkLiveCard text={stream.liveThink} done={stream.thinkDone ?? false} testId="wx-think-live" />
               </div>
             ) : null}
-            {/* v3.4 typing 行同锚定规则：装扮/iOS → items-end（贴底口径）；默认主题 → items-start */}
-            <div className={`flex ${tvis.override || iosAny ? 'items-end' : 'items-start'} gap-2 ${iosAny ? 'mt-[10px]' : 'py-1.5'}`}>
+            {/* v3.5 typing 行同对齐规则：一律 items-start（主内容顶=头像顶，下方内容不再顶上去） */}
+            <div className={`flex items-start gap-2 ${iosAny ? 'mt-[10px]' : 'py-1.5'}`}>
               <WxAvatar src={peer.avatar} alt={peer.name} size={38} />
               <div
                 className={`relative max-w-[calc(100%-92px)] px-3 py-2 ${
@@ -5683,7 +5717,7 @@ export function ChatPage({
                            16px 基圆角 + v3.3 尾巴贴底：底角收 4px + 弯钩剪影尾巴
                            挂【底角】（bottom:0 原始剪影，与正文气泡同口径） */
                         'ios-bub-theirs rounded-[16px] rounded-bl-[4px]'
-                      : 'rounded-[5px] bg-white dark:bg-[#1E1E1E]'
+                      : 'rounded-[1px_5px_5px_5px] bg-white dark:bg-[#1E1E1E]'
                 }`}
                 style={
                   tvis.override
@@ -5711,13 +5745,23 @@ export function ChatPage({
                 {tvis.tail === 'native' && !iosAny && (() => {
                   /* 与正文气泡尾巴同口径：古早（含自定义色）补 1px 描边偏移 + 颜色走古早色板 */
                   const retro = tvis.override && tvis.className.includes('bub-retro');
+                  if (!retro && !tvis.override) {
+                    /* v3.5 默认色：真微信顶部旗帜小尾巴（顶边与气泡顶齐平、外凸 7px、斜边收拢到侧边 13px） */
+                    return (
+                      <span
+                        aria-hidden="true"
+                        className="wx-bub-tail-theirs absolute top-0 -left-[7px] h-[13px] w-[8px] bg-white dark:bg-[#1E1E1E]"
+                        style={{ clipPath: 'polygon(0% 0%, 100% 0%, 100% 100%)' }}
+                      />
+                    );
+                  }
                   return (
                     <span
                       aria-hidden="true"
                       className={`absolute h-[8px] w-[8px] rotate-45 ${
                         retro
                           ? `top-[10px] -left-[4px]${tvis.tailClass ? ` ${tvis.tailClass}` : ''}`
-                          : `${tvis.override ? 'top-[11px]' : 'top-[28px]'} -left-[3px] ${tvis.tailColor ? '' : 'bg-white dark:bg-[#1E1E1E]'}`
+                          : `top-[11px] -left-[3px] ${tvis.tailColor ? '' : 'bg-white dark:bg-[#1E1E1E]'}`
                       }`}
                       style={tvis.tailColor && !tvis.tailClass ? { backgroundColor: tvis.tailColor } : undefined}
                     />

@@ -112,23 +112,25 @@ export function RedPacketBubble({ packet, showOpen, onClick, mine = false }: { p
       type="button"
       data-testid="qq-rp-bubble"
       onClick={onClick}
-      className="chat-card chat-card-rp chat-card-body relative block w-[176px] overflow-hidden rounded-[14px] text-left shadow-lg shadow-black/15 transition-all duration-300 active:scale-[0.97]"
+      className="chat-card chat-card-rp relative block w-[176px] rounded-[14px] text-left shadow-lg shadow-black/15 transition-all duration-300 active:scale-[0.97]"
       style={{
-        backgroundImage: 'linear-gradient(168deg, #FC8163 0%, #F5455C 55%, #F2394E 100%)',
         // 领取/退还/拒收后卡片颜色变灰（对照真实 QQ：已领取的红包封面褪色）
         filter: settled ? 'grayscale(0.62) brightness(0.97)' : undefined,
       }}
       aria-label={`QQ红包 ${rpNote}${settled ? '（已处理）' : ''}`}
     >
-      {/* v3.4 小尾巴（机主令「QQ转账卡片为什么没有小尾巴」——红包/转账/亲属卡三卡补齐）：
-          尾巴坐标 = 行顶+24px（头像中心，机主令锚定规则）——挂卡片本体 absolute，
-          下方挂任何内容（时间/状态行）尾巴坐标恒定；菱形 13px 与微信卡尾同几何，
-          颜色跟卡体渐变（红包主红）；终态灰卡 filter 作用于父按钮尾巴自动褪色 */}
+      {/* v3.5 小尾巴真正露出来（机主令「QQ转账卡片为什么没有小尾巴」根修）：旧版尾巴画在
+          overflow-hidden 容器内被整片裁掉——改为微信卡同款「外层无裁剪 + 内层卡身裁剪」双层结构
+          （wx cards 第22轮同根修），菱形尾巴凸出卡外。尾巴坐标 = 行顶+24px（头像中心，
+          v3.4 锚定规则）挂卡片本体 absolute，颜色跟卡体渐变（红包主红）；
+          终态灰卡 filter 作用于父按钮尾巴自动褪色 */}
       <span
         aria-hidden="true"
         className={`chat-card-tail absolute top-[24px] h-[13px] w-[13px] rotate-45 ${mine ? '-right-[3px]' : '-left-[3px]'}`}
         style={{ backgroundColor: '#F5455C', borderRadius: mine ? '2px 3px 2px 2px' : '2px 2px 2px 3px' }}
       />
+      {/* 卡身：圆角 + overflow-hidden 只裁内容层（封面纹样/弧形），不再裁掉尾巴 */}
+      <span className="chat-card-body relative block overflow-hidden rounded-[14px]" style={{ backgroundImage: 'linear-gradient(168deg, #FC8163 0%, #F5455C 55%, #F2394E 100%)' }}>
       {/* 封面纹样 */}
       <RpCoverPattern />
       <div className="relative flex flex-col items-center px-3 pt-[18px]">
@@ -147,6 +149,7 @@ export function RedPacketBubble({ packet, showOpen, onClick, mine = false }: { p
           <span className="chat-card-label absolute inset-x-0 bottom-[9px] text-center text-[11px] font-medium tracking-[0.25em] text-[#FFE3C2]">QQ红包</span>
         )}
       </div>
+      </span>
     </button>
   );
 }
@@ -184,20 +187,23 @@ export function TransferBubble({ packet, mine, received, onClick }: { packet: Ms
       type="button"
       data-testid="qq-transfer-bubble"
       onClick={onClick}
-      className="chat-card chat-card-tr chat-card-body block w-[206px] overflow-hidden rounded-[12px] text-left shadow-md shadow-black/10 transition-all duration-300 active:scale-[0.97]"
+      className="chat-card chat-card-tr relative block w-[206px] rounded-[12px] text-left shadow-md shadow-black/10 transition-all duration-300 active:scale-[0.97]"
       style={{
-        backgroundImage: 'linear-gradient(135deg, #29ABF2 0%, #0099FF 100%)',
         // 收款/退还/拒收/过期后卡片颜色变灰（对照真实 QQ：终态卡褪色）
         filter: received || packet.status || packet.expired ? 'grayscale(0.62) brightness(0.97)' : undefined,
       }}
       aria-label={`转账 ${fmtMoney(packet.amount)} 元（${status}）`}
     >
-      {/* v3.4 小尾巴（机主令补齐）：行顶+24px 头像中心锚定，颜色跟卡体渐变（转账蓝起点） */}
+      {/* v3.5 小尾巴真正露出来：外层无裁剪 + 内层卡身裁剪双层结构（旧版尾巴在 overflow-hidden
+          内被整片裁掉 = 机主报告「QQ转账卡为什么没有小尾巴」的根因）；行顶+24px 头像中心锚定，
+          颜色跟卡体渐变（转账蓝起点） */}
       <span
         aria-hidden="true"
         className={`chat-card-tail absolute top-[24px] h-[13px] w-[13px] rotate-45 ${mine ? '-right-[3px]' : '-left-[3px]'}`}
         style={{ backgroundColor: '#29ABF2', borderRadius: mine ? '2px 3px 2px 2px' : '2px 2px 2px 3px' }}
       />
+      {/* 卡身：圆角 + overflow-hidden 只裁内容层，不再裁掉尾巴 */}
+      <span className="chat-card-body relative block overflow-hidden rounded-[12px]" style={{ backgroundImage: 'linear-gradient(135deg, #29ABF2 0%, #0099FF 100%)' }}>
       <div className="flex items-center gap-2.5 px-3.5 pb-3 pt-3.5">
         <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full border-2 border-white/85" aria-hidden="true">
           {refunded || expired ? <Undo2 className="h-5 w-5 text-white" strokeWidth={2.4} /> : received ? <Check className="h-5 w-5 text-white" strokeWidth={2.6} /> : <ArrowLeftRight className="h-5 w-5 text-white" strokeWidth={2.2} />}
@@ -208,6 +214,7 @@ export function TransferBubble({ packet, mine, received, onClick }: { packet: Ms
         </span>
       </div>
       <div className="chat-card-label border-t border-white/25 px-3.5 py-1.5 text-[12.5px] text-white/95">转账</div>
+      </span>
     </button>
   );
 }
@@ -220,20 +227,22 @@ export function FamilyBubble({ fam, mine, peerName, onClick }: { fam: QQFamData;
       type="button"
       data-testid="qq-family-bubble"
       onClick={onClick}
-      className="chat-card chat-card-fam chat-card-body block w-[206px] overflow-hidden rounded-[12px] text-left shadow-md shadow-black/10 transition-all duration-300 active:scale-[0.97]"
+      className="chat-card chat-card-fam relative block w-[206px] rounded-[12px] text-left shadow-md shadow-black/10 transition-all duration-300 active:scale-[0.97]"
       style={{
-        backgroundImage: 'linear-gradient(135deg, #F7D488 0%, #EDB95E 100%)',
         // 领取/退回后卡片颜色变灰（与微信亲属卡一致）
         filter: fam.claimed || fam.rejected ? 'grayscale(0.62) brightness(0.97)' : undefined,
       }}
       aria-label={`亲属卡 每月额度${fam.monthlyLimit}元（${status}）`}
     >
-      {/* v3.4 小尾巴（机主令补齐）：行顶+24px 头像中心锚定，颜色跟卡体渐变（亲属卡起点金） */}
+      {/* v3.5 小尾巴真正露出来：外层无裁剪 + 内层卡身裁剪双层结构；行顶+24px 头像中心锚定，
+          颜色跟卡体渐变（亲属卡起点金） */}
       <span
         aria-hidden="true"
         className={`chat-card-tail absolute top-[24px] h-[13px] w-[13px] rotate-45 ${mine ? '-right-[3px]' : '-left-[3px]'}`}
         style={{ backgroundColor: '#F7D488', borderRadius: mine ? '2px 3px 2px 2px' : '2px 2px 2px 3px' }}
       />
+      {/* 卡身：圆角 + overflow-hidden 只裁内容层，不再裁掉尾巴 */}
+      <span className="chat-card-body relative block overflow-hidden rounded-[12px]" style={{ backgroundImage: 'linear-gradient(135deg, #F7D488 0%, #EDB95E 100%)' }}>
       <div className="flex items-center gap-2.5 px-3.5 pb-3 pt-3.5">
         <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full border-2 border-white/85" aria-hidden="true">
           <Gift className="h-5 w-5 text-white" strokeWidth={2.2} />
@@ -244,6 +253,7 @@ export function FamilyBubble({ fam, mine, peerName, onClick }: { fam: QQFamData;
         </span>
       </div>
       <div className="chat-card-label border-t border-white/25 px-3.5 py-1.5 text-[12.5px] text-white/95">亲属卡</div>
+      </span>
     </button>
   );
 }

@@ -4852,7 +4852,7 @@ export function ChatPage({
                 /* 申请解除拉黑卡片：40-a 双向——角色发起（左侧，头像在左，用户点同意/拒绝）/
                    用户发起（右侧机主侧，角色用 [同意/拒绝解除拉黑] 标记决策，仅展示状态不可点） */
                 m.blkreq.from === 'user' ? (
-                  <div className="mb-3 flex items-end justify-end gap-2">
+                  <div className="mb-3 flex items-start justify-end gap-2">
                     <QqBlockReqCard
                       name={me.name}
                       avatar={me.avatar}
@@ -4865,7 +4865,7 @@ export function ChatPage({
                     <QqAvatar src={me.avatar} alt={me.name} size={40} />
                   </div>
                 ) : (
-                  <div className="mb-3 flex items-end justify-start gap-2">
+                  <div className="mb-3 flex items-start justify-start gap-2">
                     <QqAvatar src={peer.avatar} alt={peer.name} size={40} />
                     <QqBlockReqCard
                       name={peer.name}
@@ -4878,12 +4878,13 @@ export function ChatPage({
                   </div>
                 )
               ) : (
-              /* v3.4 尾巴锚定规则（机主令）：尾巴坐标只由行顶/头像决定，不随气泡下方挂的内容漂移——
-                  QQ【默认色气泡】（蓝泡/白泡，非装扮非 iOS）：行容器 items-start（文字往下延伸，
-                  机主令「QQ默认颜色气泡文字不要往上延伸」）；QQ【装扮】（自定义颜色默认气泡/七彩/
-                  复古/iOS）保持 v3.3 贴底形态不变（items-end+尾巴 bottom-0 贴气泡底，机主令「不变」）；
-                  QQ 默认泡型无尾巴（真机同款）；卡片尾巴 = 行顶+24px（头像中心，cards.tsx 新增） */
-              <div className={`${iosAny ? (lastOfGroup ? 'mb-[12px]' : 'mb-[4px]') : 'mb-3'} flex ${bvis.override || iosAny ? 'items-end' : 'items-start'} ${
+              /* v3.5 对齐规则（机主令「气泡底部有引用/翻译/转文字时气泡往上移、没和头像平行；卡片/
+                  表情/图片也一样」根修）：消息行容器一律 items-start——【主内容顶 = 头像顶】恒定平行。
+                  引用/翻译/元信息挂在气泡/卡片下方向下延伸，不再把主内容顶出头像上方（旧 v3.3/v3.4
+                  装扮/iOS 的 items-end 底对齐 = 机主报告的「往上移」病根）。
+                  QQ 默认泡型无尾巴（真机同款）；卡片尾巴 = 行顶+24px（cards.tsx）；
+                  QQ 装扮（纯色/七彩/复古/iOS）弯钩尾巴跟随气泡本体（bottom-0 贴底角） */
+              <div className={`${iosAny ? (lastOfGroup ? 'mb-[12px]' : 'mb-[4px]') : 'mb-3'} flex items-start ${
                 m.kind === 'image' || m.kind === 'sticker' || m.kind === 'textcard'
                   ? 'gap-[3px]'
                   : /* 第六十轮：古早文本泡带 15px 凸出的喙状 beak——行距加宽到 18px 给尾巴让位
@@ -5462,7 +5463,8 @@ export function ChatPage({
                 <ThinkLiveCard text={stream.liveThink} done={stream.thinkDone ?? false} testId="qq-think-live" />
               </div>
             ) : null}
-            <div className={`${iosAny ? 'mt-[10px]' : 'mb-3'} flex ${tvis.override && (tvis.tail === 'im' || tvis.tail === 'ios') ? 'items-end' : 'items-start'} justify-start ${retro ? 'gap-[15px]' : 'gap-2'}`}>
+            {/* v3.5 typing 行同对齐规则：一律 items-start（主内容顶=头像顶） */}
+            <div className={`${iosAny ? 'mt-[10px]' : 'mb-3'} flex items-start justify-start ${retro ? 'gap-[15px]' : 'gap-2'}`}>
               <QqAvatar src={peer.avatar} alt={peer.name} size={40} />
               <div
                 className={`relative max-w-[calc(100%-96px)] px-3.5 py-[9px] ${

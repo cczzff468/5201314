@@ -828,26 +828,27 @@
 }
 
 /* ───────── 微信语音气泡（voice-bubble.tsx）：伪元素小尾巴 + 播放中声波波纹闪烁（第 20 轮：声波改为用户指定现成 SVG 18×18） ───────── */
-/* 尾巴菱形只挂在 .wx-voice-tail-left/right 两个类上（第二十轮修复）：
-   此前基础规则写在 .wx-voice-bubble::before 上、tail 类只补 left/right 定位——
-   毛玻璃/液态装扮隐藏尾巴（hideTail 去掉 tail 类）后 ::before 仍然生成，
-   只是没有 left/right → 落在静态位置（气泡内部左上），变成一块悬浮的白色菱形。
-   现在菱形的全部属性都在 tail 类上：无 tail 类 = 无 ::before，彻底消失。 */
+/* v3.5 语音尾巴与文本气泡同款【顶部旗帜形】（真微信同款：语音泡尾巴=文本泡尾巴）：
+   顶边与气泡顶齐平（top:0）、外凸 7px、斜边从外顶点收拢到气泡侧边 13px；
+   尾巴侧顶角由组件收 1px（rounded-[1px_4px_4px_4px]/[4px_1px_4px_4px]）保证无缝衔接。
+   此前第二十轮修复的规则保留：尾巴菱形只挂在 .wx-voice-tail-left/right 两个类上——
+   毛玻璃/液态装扮隐藏尾巴（hideTail 去掉 tail 类）后 ::before 不生成，彻底消失。 */
 .wx-voice-tail-left::before,
 .wx-voice-tail-right::before {
   content: '';
   position: absolute;
-  top: 13px; /* 10px 正方形 rotate(45deg) 后菱形中心落在 top 18px＝42px 气泡垂直居中偏上（用户指定） */
-  width: 10px;
-  height: 10px;
+  top: 0;
+  width: 8px;
+  height: 13px;
   background-color: inherit; /* 尾巴颜色与气泡背景完全一致（浅/深色模式自动跟随） */
-  transform: rotate(45deg);
 }
 .wx-voice-tail-left::before {
-  left: -4px; /* 接收方：尾巴紧贴气泡最左侧 */
+  left: -7px; /* 接收方：旗帜从气泡顶左角向外展开（1px 叠进气泡内无缝） */
+  clip-path: polygon(0% 0%, 100% 0%, 100% 100%);
 }
 .wx-voice-tail-right::before {
-  right: -4px; /* 发送方：尾巴紧贴气泡最右侧 */
+  right: -7px; /* 发送方：镜像 */
+  clip-path: polygon(100% 0%, 0% 0%, 0% 100%);
 }
 /* 静态声波弧线/锥体着色（第 22 轮：两道弧线改**纯黑**——去掉灰度衰减，不透明度 1；
    锥体保持真机微差：白气泡 .85、绿气泡 1。wx-arc-2=内弧 / wx-arc-3=外弧，锥体在最左） */

@@ -1,9 +1,10 @@
-// v3.4 尾巴锚定规则 E2E（机主令）：尾巴坐标只由行顶/头像决定，不随气泡下方挂的内容漂移。
+// v3.5 气泡对齐与尾巴 E2E（机主令四连修）：行容器一律 items-start（主内容顶=头像顶）+ 顶部旗帜尾巴。
 // 验收：
-// ①微信默认主题：行容器 items-start（文字往下延伸）+ native 小三角 top-[28px]（行顶+头像底部）；
-//   【漂移测试】带翻译行消息 vs 不带翻译行消息——小三角相对行顶的 offset 恒定相等；
-// ②微信 iOS 主题（非装扮）：无小尾巴（机主令「小尾巴不要」）+ 行容器 items-end（文字上延伸）；
-// ③QQ 默认主题：行容器 items-start；QQ 转账卡有小尾巴 top-[24px]（机主令「QQ转账卡为什么没有小尾巴」补齐）；
+// ①微信默认主题：行容器 items-start（文字往下延伸）+ native 旗帜尾巴 top-0（顶边与气泡顶齐平）；
+//   【漂移测试】带引用块消息 vs 纯文本消息——尾巴相对行顶的 offset 恒定相等；
+// ②微信 iOS 主题（非装扮）：v3.5 恢复组尾弯钩小尾巴（机主令「为什么没有小尾巴」）+
+//   行容器 items-start（对齐根修：主内容顶=头像顶）；
+// ③QQ 默认主题：行容器 items-start；QQ 转账卡尾巴凸出卡外可见（v3.5 根修 overflow-hidden 裁剪）；
 // ④信息 App：钉顶（组首 top-0+scaleY(-1)）+ 行容器 items-start；
 // ⑤装扮尾巴保持 v3.3 贴底（bottom-0）不受影响；⑥控制台零报错。
 import { chromium } from 'playwright';
@@ -139,8 +140,8 @@ const wxAudit = await page.evaluate(() => {
   return { tri, rowsFlex, hasCard: document.querySelectorAll('[data-testid="wx-tr-bubble"], .chat-card').length > 0 };
 });
 console.log('2. wx 默认主题审计:', JSON.stringify(wxAudit).slice(0, 700));
-const wxTris = wxAudit.tri.filter((x) => x.cls.includes('top-[28px]'));
-t('① wx native 小三角 top-[28px]（行顶+头像底部锚定）', wxTris.length >= 2 && wxTris.every((x) => x.cls.includes('top-[28px]')));
+const wxTris = wxAudit.tri.filter((x) => x.cls.includes('top-0'));
+t('① wx native 旗帜尾巴 top-0（顶边与气泡顶齐平，v3.5 真微信旗帜形）', wxTris.length >= 2 && wxTris.every((x) => x.cls.includes('top-0') && x.cls.includes('h-[13px]')));
 t('① wx 行容器 items-start（文字往下延伸）', wxAudit.rowsFlex.length === 0 || wxAudit.rowsFlex.every((r) => r.cls.includes('items-start')));
 // 漂移测试：两条消息（w1 无引用 / w2 有引用块）的小三角 top 坐标差应 ≈ 行高差（每条尾巴相对自己行顶恒定）
 if (wxTris.length >= 2) {
@@ -204,7 +205,7 @@ if (smsAudit.bubbleTop >= 0) {
 await page.screenshot({ path: '/tmp/render/v34-sms-top.png' });
 await backHome();
 
-// ---- ② 微信 iOS 主题（非装扮）：无尾巴 + items-end ----
+// ---- ② 微信 iOS 主题（非装扮）：v3.5 恢复组尾弯钩尾巴 + items-start 对齐 ----
 await page.evaluate(() => {
   // 切 iOS 主题后重进微信会话
   const req = indexedDB.open('ios-phone-db');
@@ -238,8 +239,9 @@ const wxIosAudit = await page.evaluate(() => {
   return { tails, tris, rows, iosBub };
 });
 console.log('5. wx iOS 主题审计:', JSON.stringify(wxIosAudit));
-t('② 微信 iOS 主题：无小尾巴（机主令「小尾巴不要」）', wxIosAudit.tails === 0 && wxIosAudit.tris === 0);
+t('② 微信 iOS 主题：v3.5 恢复组尾弯钩小尾巴（机主令）', wxIosAudit.tails >= 1);
 t('② 微信 iOS 主题：iOS 气泡渲染在场', wxIosAudit.iosBub > 0);
+t('② 微信 iOS 主题：行容器 items-start（v3.5 对齐根修）', wxIosAudit.rows === 0);
 await page.screenshot({ path: '/tmp/render/v34-wx-ios.png' });
 
 console.log('6. 控制台错误:', errors.length === 0 ? '✅ 零 JS 错误' : '✗ ' + errors.slice(0, 2).join(' | '));

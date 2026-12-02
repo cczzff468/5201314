@@ -4505,3 +4505,27 @@ Stage Summary:
 - QQ 三卡（红包/转账/亲属卡）尾巴补齐（top-24px 头像中心）
 - 关键修改：wx/qq/sms 三 chat-page（行容器条件化+锚点）、qq-app/cards.tsx（三卡尾巴+mine）、wx-app/cards.tsx、wx-gift.tsx、mcp-card-bubble.tsx（卡片尾 24px）、chat.tsx（钉顶回归）
 - E2E 新增：scripts/e2e-tail-anchor-v34.mjs（漂移测试+VLM 目检）
+
+---
+
+## 2026-12-02 · v3.5 气泡四连修（对齐根修 + 默认旗帜尾巴 + iOS 尾巴恢复 + QQ 卡尾不裁）
+
+Task ID: 157
+Agent: 主控 Agent（Z.ai Code）
+Task: 机主令四组气泡问题全量根修——①「气泡底部有引用/翻译/转文字时气泡往上移、没和头像平行；红包/转账/亲属卡所有卡片、表情包/图片都一样」②微信默认气泡小尾巴「反了吧」③微信 iOS 主题气泡为什么没有小尾巴 ④QQ 转账卡为什么没有小尾巴
+
+Work Log:
+- [对齐根修] 病根定位（E2E 复现实测）：微信/QQ 装扮与 iOS 主题的消息行容器 items-end 底对齐——气泡下方挂引用/翻译/转文字时内容列向下长高、行底钉死 → 气泡被顶出头像上方（实测 delta=-30px～-162px：带引用-30/语音转文字-38/转账卡-53/表情-72/图片-162，即机主报告的「往上移」全套病例）。根修：微信/QQ 两端消息行容器与 typing 行、拉黑申请卡行一律改 items-start——【主内容顶=头像顶】恒定平行，下方内容向下延伸不再顶上去；信息 App/群聊本就 items-start 不动。修后三主题（默认/iOS/装扮七彩/古早）E2E 全过 delta=0px
+- [默认尾巴重制] 病根：v3.4 把默认色小三角锚到 top-[28px]（气泡中部偏下）——短气泡上尾巴像「挂在底部」，即机主说的「反了」。重制为【真微信顶部旗帜形】：顶边与气泡顶边齐平（top-0）、向外凸 7px、斜边从外顶点收拢到气泡侧边 13px（clipPath polygon 三角，1px 叠进气泡内无缝）；尾巴侧顶角收 1px（我方 rounded-[5px_1px_5px_5px]/对方 [1px_5px_5px_5px]，旗帜顶边与气泡顶真衔接）；语音气泡伪元素尾巴（globals.css .wx-voice-tail-*）同步换旗帜形+组件圆角同步收 1px；正在输入气泡同口径；装扮纯色/古早小三角按 v3.4 机主令「其他气泡不要变」保持 top-[11px]/[10px] 菱形不变
+- [iOS 尾巴恢复] v3.4 曾按机主令「小尾巴不要」整体下线——本轮机主问「为什么没有小尾巴」即恢复：微信 iOS 主题（非装扮）组尾（连续同侧最后一条）渲染弯钩小尾巴，与 QQ iOS 主题 iosBottomTail 同款——TAIL_CLIP_LEFT/RIGHT 剪影挂气泡底角、颜色与气泡底色一致（我方 #147AFF/深色 #2C7DFF、对方 #E9E9EB/深色 #262628）、组尾尾巴侧底角 inline 收 4px、仅组尾渲染（iMessage 真机同款）；E2E 断言弯钩在场+VLM 放大目检尖端朝头像
+- [QQ 卡尾不裁] 病根（代码层实锤）：QQ 红包/转账/亲属卡三卡尾巴 span 画在 overflow-hidden 的卡片按钮内——-left/-right-[3px] 外凸部分被整片裁掉（微信卡第 22 轮修过双层结构、QQ 卡 v3.4 补尾巴时漏同步此坑，导致「画了但看不见」）。根修：三卡改「外层无裁剪 + 内层卡身裁剪」双层结构（微信卡同款）——尾巴挂外层按钮 absolute（凸出卡外真正可见）、卡身 span overflow-hidden 只裁封面纹样/渐变/底部标签；外层补 rounded 圆角（阴影随卡形）；终态灰卡 filter 在父层继续覆盖尾巴自动褪色
+- [E2E] scripts/verify-v35.mjs（新，8/8 全过）：微信默认主题（7 类消息 delta=0 + 旗帜尾巴 top-0 与气泡顶齐平断言）+微信 iOS 主题（delta=0 + 组尾弯钩在场）+QQ（转账卡/红包卡尾巴 DOM 断言露出卡外 + 行容器 items-start）+零 JS 错误；scripts/verify-decor.mjs（新）：七彩/古早装扮对齐 delta=0；VLM 目检四张（download/v35-*.png）：默认主题旗帜尾巴顶部角落指向头像✓/引用块不顶气泡✓/转账卡平行✓、iOS 主题弯钩放大目检在场✓、QQ 卡尾巴凸出可见✓；scripts/e2e-tail-anchor-v34.mjs 断言同步 v3.5 口径（top-0 旗帜+iOS 弯钩≥1+items-start）
+- [验证] tsc 改动文件 0 新增错误（127 条基线与本批无关）；eslint 0 errors（1 条 layout 基线 warning）；控制台零 JS 错误；版本 3.5.0（app-version.ts 补四条发版说明）
+
+Stage Summary:
+- 对齐：微信/QQ 消息行一律 items-start（主内容顶=头像顶，引用/翻译/转文字/卡片/表情/图片下方延伸零上移；实测 delta 从 -30~-162 修到全 0）
+- 默认尾巴：真微信顶部旗帜形（top-0 顶边齐平+外凸 7px+斜边收拢 13px+尾侧顶角 1px；语音/typing 同步）
+- 微信 iOS 主题：组尾弯钩尾巴恢复（与 QQ iOS 同款，TAIL_CLIP+同色+组尾 4px 收角）
+- QQ 三卡：尾巴从 overflow-hidden 内移到外层（双层结构）真正可见
+- 关键修改：wx-app/chat-page.tsx（行容器+旗帜尾巴+iOS 弯钩）、qq-app/chat-page.tsx（行容器+typing+拉黑卡行）、qq-app/cards.tsx（三卡双层结构）、voice-bubble.tsx+globals.css（语音旗帜尾）、app-version.ts（3.5.0）
+- E2E 新增：verify-v35.mjs（8 断言）、verify-decor.mjs；证据图 download/v35-fixed-*.png
