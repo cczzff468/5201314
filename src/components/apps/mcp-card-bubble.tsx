@@ -53,6 +53,7 @@ export function McpAppCardBubble({
     // v3.1（机主令「https 主动探测 + setPackage 拉起已装 App」）：已取消订单不跳转；
     // 点击时应用服务端可配包名覆盖（60s 缓存，后台异步刷新下次生效）后交给
     // card-link-router 唯一收口——原生层主动探测已装 App 强制拉起，未装自动开网页版。
+    // v3.3 preferAppLink（小红书防404三段策略）：主链接取 scheme 带搜索词，webUrl 兑底。
     if (data.cancelled) return;
     const pkgs = cardPkgsOf(data.mcpId, data.pkg, data.pkgAlt);
     void refreshCardPkgOverrides();
@@ -62,6 +63,7 @@ export function McpAppCardBubble({
       webUrl: data.linkOverride || data.webUrl,
       pkg: pkgs[0],
       pkgAlt: pkgs[1],
+      preferAppLink: data.preferAppLink,
     });
   };
 
@@ -117,7 +119,8 @@ export function McpAppCardBubble({
         className={`absolute top-[13px] h-[11px] w-[11px] rotate-45 rounded-[2px] bg-white ${side === 'left' ? '-left-[4px]' : '-right-[4px]'}`}
       />
 
-      {/* 头部：品牌色图标块 + 应用名 + 状态徽标 */}
+      {/* 头部：品牌色图标块 + 应用名 + v3.3 演示数据黄角标（机主令：从括号小字提升为
+          明显角标，黄底「演示数据」标签，用户第一眼可见）+ 状态徽标 */}
       <span className="flex items-center gap-2">
         <span
           className="grid h-[30px] w-[30px] shrink-0 place-items-center rounded-[8px] text-[16px] shadow-[0_2px_6px_rgba(0,0,0,0.14)]"
@@ -127,6 +130,15 @@ export function McpAppCardBubble({
           {data.icon}
         </span>
         <span className="min-w-0 flex-1 truncate text-[12.5px] font-semibold text-black/60">{data.appName}</span>
+        {data.source === 'demo' ? (
+          <span
+            data-testid="mcp-card-demo-badge"
+            className="shrink-0 rounded-[5px] bg-[#FFF3CD] px-[6px] py-[2px] text-[10px] font-bold leading-[1.3] text-[#8A6D00] ring-1 ring-[#F0DC8A]"
+            title="演示数据：未接官方凭证，结果仅供参考，链接可能失效"
+          >
+            演示数据
+          </span>
+        ) : null}
         {data.badge ? (
           <span
             className={`shrink-0 rounded-full px-[7px] py-[2px] text-[10px] font-semibold ${data.cancelled ? 'bg-black/25 text-white' : 'text-white'}`}
@@ -201,7 +213,9 @@ export function McpAppCardBubble({
         className="mt-2.5 flex items-center justify-between border-t border-black/[0.06] pt-1.5"
         aria-hidden="true"
       >
-        <span className="truncate text-[10.5px] text-black/35">MCP · 点击直达</span>
+        <span className="truncate text-[10.5px] text-black/35">
+          {data.source === 'demo' ? 'MCP · 演示数据 · 跳搜索词' : 'MCP · 点击直达'}
+        </span>
         <span
           className="flex shrink-0 items-center gap-[3px] rounded-full px-[10px] py-[3px] text-[10.5px] font-bold text-white"
           style={{ backgroundColor: data.cancelled ? '#B0B0B5' : data.tone }}

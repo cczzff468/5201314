@@ -95,7 +95,7 @@ interface ToolKeyUi {
   message: string;
 }
 
-type KeyStatus = 'ok' | 'pending' | 'auth';
+type KeyStatus = 'ok' | 'pending' | 'auth' | 'demo';
 
 // ---------------- 主组件 ----------------
 
@@ -157,8 +157,12 @@ export function McpAppsPage({ onBack }: { onBack: () => void }) {
   const keyStatusOf = (app: McpAppDef): KeyStatus => {
     const kc = app.keyConfig;
     if (!kc) return 'ok';
+    // v3.3 演示数据口径（机主令小红书教训：「无需Key」≠「真实数据」）：演示数据 MCP
+    // 黄标——禁止再显示绿灯「官方/免费直连·开箱即用」
+    if (kc.kind === 'demo') return 'demo';
     if (kc.kind === 'free') return 'ok';
     if (kc.kind === 'auth') return 'auth';
+    if (app.dataMode === 'demo') return 'demo';
     if (OPTIONAL_KEY_APPS.has(app.id)) return 'ok'; // 可选 Key：没配不算降级
     const pending = (kc.fields || []).some((f) => !keySaved[f.field]);
     return pending ? 'pending' : 'ok';
@@ -264,7 +268,7 @@ export function McpAppsPage({ onBack }: { onBack: () => void }) {
                 开着的 AI 能用（结合人设记忆主动用），关着的 AI 完全不知道它存在。开关即点即存、下一轮生效（真机微信/QQ 同步）。
               </p>
               <p className="mt-1.5 text-[11.5px] font-medium" aria-label="通道状态汇总">
-                <span className={pendingCount > 0 ? 'text-[#C77700]' : 'text-[#1E8A4C]'}>🟢 {states.length - pendingCount} 正常</span>
+                <span className={pendingCount > 0 ? 'text-[#C77700]' : 'text-[#1E8A4C]'}>🟢 {states.length - pendingCount - authCount - demoCount} 正常</span>{demoCount > 0 ? <span className="text-[#C77700]"> · 🟡 {demoCount} 演示数据</span> : null}
                 {pendingCount > 0 ? <span className="ml-2 text-[#C77700]">🟡 {pendingCount} 待配Key</span> : null}
                 {authCount > 0 ? <span className="ml-2 text-zinc-500">⚫ {authCount} 待授权</span> : null}
                 {probe.channels ? (
@@ -380,7 +384,9 @@ export function McpAppsPage({ onBack }: { onBack: () => void }) {
                             <span className="min-w-0 flex-1">
                               <span className="flex w-full items-center gap-1.5">
                                 <span className={`truncate text-[15px] font-medium ${on ? '' : 'text-zinc-400'}`}>{app.name}</span>
-                                {status === 'ok' && (kc?.kind === 'free' || !kc) ? (
+                                {status === 'demo' ? (
+                                  <span className="shrink-0 rounded-[5px] bg-[#FFF3CD] px-1 py-[1px] text-[9.5px] font-bold text-[#8A6D00]">演示数据</span>
+                                ) : status === 'ok' && (kc?.kind === 'free' || !kc) ? (
                                   <span className="shrink-0 rounded-[5px] bg-[#E8F7EE] px-1 py-[1px] text-[9.5px] font-medium text-[#1E8A4C]">无需Key</span>
                                 ) : null}
                                 {app.sendsCard ? (
@@ -392,7 +398,7 @@ export function McpAppsPage({ onBack }: { onBack: () => void }) {
                           </button>
                           {/* 三态点 */}
                           <span
-                            className={`h-[8px] w-[8px] shrink-0 rounded-full ${status === 'ok' ? 'bg-[#34C759]' : status === 'pending' ? 'bg-[#FF9500]' : 'bg-zinc-400'}`}
+                            className={`h-[8px] w-[8px] shrink-0 rounded-full ${status === 'ok' ? 'bg-[#34C759]' : status === 'pending' || status === 'demo' ? 'bg-[#FF9500]' : 'bg-zinc-400'}`}
                             aria-hidden="true"
                           />
                           <McpSwitch on={on} onChange={(v) => toggle(app, v)} label={`${app.name} MCP 开关`} />
@@ -410,7 +416,18 @@ export function McpAppsPage({ onBack }: { onBack: () => void }) {
                                 <span>工具名：{app.toolName}</span>
                               </p>
 
-                              {/* 三态 Key 区 */}
+                              {/* 三态 Key 区：v3.3 演示数据黄条（机主令：小红书教训——「无需Key」
+                                  ≠「真实数据」，社区开源 MCP 没接官方 API，数据 AI 生成、链接 AI
+                                  编造；黄条如实标注，禁止绿条「官方/免费直连·开箱即用」） */}
+                              {kc && kc.kind === 'demo' ? (
+                                <div className="mt-2.5 flex items-start gap-1.5 rounded-[10px] bg-[#FFF8E1] px-2.5 py-2 ring-1 ring-[#F0DC8A]">
+                                  <span className="text-[11px]" aria-hidden="true">🟡</span>
+                                  <p className="text-[11px] font-medium leading-[1.5] text-[#8A6D00]">
+                                    社区开源 · 演示数据 · 未接官方凭证，结果仅供参考，链接可能失效
+                                  </p>
+                                </div>
+                              ) : null}
+
                               {kc && kc.kind === 'free' ? (
                                 <div className="mt-2.5 flex items-center gap-1.5 rounded-[10px] bg-[#E8F7EE] px-2.5 py-2">
                                   <span className="text-[11px]" aria-hidden="true">🟢</span>
@@ -572,7 +589,7 @@ export function McpAppsPage({ onBack }: { onBack: () => void }) {
 
       {/* 底部口径说明 */}
       <p className="mt-3 px-3 pb-6 text-[10.5px] leading-[1.7] text-zinc-400">
-        口径说明：天气/热搜/快递/汇率/12306/B站/AIHOT 为免费直连真实数据；搜索未配 Key 自动走免费源；高德/百度/腾讯地图配 Key 后真实检索（未配降级跳转卡片，如实标注）；瑞幸/滴滴/美团跑腿/小红书等核心链路是「AI 发卡片 → 机主点卡片直达 App」；卡片可刷新（真实数据原地更新）、订单卡可取消。真机微信/QQ 回复引擎已同步接入（FC 工具 + 标记协议双通道，开关变化下一轮生效）。
+        口径说明：天气/热搜/快递/汇率/12306/B站/联网搜索 为免费直连真实数据（卡片无角标）；小红书/瑞幸/滴滴/麦当劳/跑腿 是演示数据（卡片黄角标「演示数据」，跳转走搜索词策略——跳搜索词不跳具体链接，防 404）；高德配 Key 后真实检索（未配降级跳转卡片，如实标注）。⚠️ 「无需Key」≠「真实数据」：免费社区开源 MCP 不需要 Key 往往是因为没接官方 API——数据靠 AI 生成，链接靠 AI 编造；判断标准永远是卡片里跳出来的链接真机点一遍。真机微信/QQ 已同步（FC+标记协议双通道）。
       </p>
     </DetailShell>
   );

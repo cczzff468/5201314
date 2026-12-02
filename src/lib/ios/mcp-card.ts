@@ -49,12 +49,24 @@ export interface McpAppCardData {
   title: string;
   /** 卡片正文摘要（订单明细/结果列表/要点） */
   desc: string;
+  /** v3.3 数据真实性分层（机主令「demo/real 强制标记」）：'demo' = 演示数据 →
+   *  卡片头部黄底「演示数据」角标（用户第一眼可见，非括号小字）；'real' = 真实接口数据 */
+  source?: 'demo' | 'real';
+  /** v3.3 数据真实性分层（机主令「demo/real 强制标记」）：'demo' = 演示数据 →
+   *  卡片头部黄底「演示数据」角标（用户第一眼可见，非括号小字）；'real' = 真实接口数据 */
+  source?: 'demo' | 'real';
   /** 状态徽标（如「待支付」「已下单」「搜索完成」） */
   badge?: string;
   /** APP 深链（真实注册 scheme 白名单内才直拉；原生 ACTION_VIEW 原样抛给系统） */
   appLink?: string;
+  /** v3.3 搜索词策略（小红书防404）：true = 跳转优先 appLink（scheme 带搜索词），
+   *  webUrl 作为未装 App 降级兜底——演示/不可信数据 MCP 通用原则（跳搜索词不跳死链） */
+  preferAppLink?: boolean;
   /** 网页版链接（未装 App/拉起失败时系统浏览器打开；v3.1 实测必须有真实内容） */
   webUrl?: string;
+  /** v3.3 搜索词策略（小红书防404）：true = 跳转优先 appLink（scheme 带搜索词），
+   *  webUrl 作为未装 App 降级兖底——演示/不可信数据 MCP 通用原则（跳搜索词不跳死链） */
+  preferAppLink?: boolean;
   /** v3.1 包名映射（服务端可配覆盖后合入）：https 主动探测已装 → setPackage 强制拉起 */
   pkg?: string;
   /** v3.1 备选包名（同应用双包名，逐个尝试） */
@@ -128,12 +140,14 @@ export function pushMcpCardBubble(sessionKey: string, card: McpAppCardData): str
       tone: card.tone || '#007AFF',
       title: card.title || '',
       desc: (card.desc || '').slice(0, 600),
+      source: card.source,
       badge: card.badge || '',
       appLink: card.appLink || '',
       webUrl: card.webUrl || '',
       pkg: card.pkg || '',
       pkgAlt: card.pkgAlt || '',
       linkOverride: card.linkOverride || '',
+      preferAppLink: card.preferAppLink,
       openText: card.openText || '',
       refresh: card.refresh,
       actions: card.actions,
@@ -253,6 +267,8 @@ export interface McpCardOpts {
   title: string;
   desc: string;
   badge?: string;
+  /** v3.3 数据真实性（缺省从注册表 dataMode 推导：demo→黄角标，real→无角标） */
+  source?: 'demo' | 'real';
   /** v2.8 刷新快照（actions 含 refresh 时必填）：重跑用的参数 */
   refreshArgs?: Record<string, unknown>;
   /** v2.8 卡片可用操作（默认无） */
@@ -273,9 +289,11 @@ export function buildMcpCard(app: McpAppDef, opts: McpCardOpts): McpAppCardData 
     tone: app.tone,
     title: opts.title,
     desc: opts.desc,
+    source: opts.source || (app.dataMode === 'demo' ? 'demo' : app.dataMode === 'real' ? 'real' : undefined),
     badge: opts.badge,
     appLink: app.card.appLink ? mcpCardUrl(app.card.appLink, opts.query) : '',
     webUrl: app.card.webUrl ? mcpCardUrl(app.card.webUrl, opts.query) : '',
+    preferAppLink: app.card.preferAppLink,
     // v3.1 包名映射：服务端可配覆盖优先，内置包名兑底（cardPkgsOf 双包名去重）
     pkg: cardPkgsOf(app.id, app.card.pkg, app.card.pkgAlt)[0] || '',
     pkgAlt: cardPkgsOf(app.id, app.card.pkg, app.card.pkgAlt)[1] || '',

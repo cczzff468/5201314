@@ -79,6 +79,10 @@ export interface CardLinkInput {
   pkg?: string;
   /** v3.1 备选包名（同应用双包名，探测逐个尝试） */
   pkgAlt?: string;
+  /** v3.3 搜索词策略（机主令「拿到不可信的具体链接时，跳搜索词（永远有效）而不是跳
+   *  链接本身（大概率死）」）：true = 主链接取 appLink（scheme 带搜索词，如小红书
+   *  xhsdiscover://discover/search/?keyword=…），webUrl 降级为未装 App 的兜底。 */
+  preferAppLink?: boolean;
 }
 
 /** v3.0 路由结果：一切交原生 Intent；Web 兜底只剩 scheme 探测 / 系统浏览器两态 */
@@ -119,6 +123,12 @@ export function routeCardLink(input: CardLinkInput): CardLinkRoute {
   const webUrl = sanitizeCardLink((input.webUrl || '').trim());
   const appLink = (input.appLink || '').trim();
   const webIsHttp = /^https?:\/\//i.test(webUrl);
+
+  // v3.3 搜索词策略：优先 appLink（scheme 带搜索词，永远有效），webUrl 只做未装 App
+  // 的降级兜底——演示/不可信数据 MCP 绝不跳「具体链接」（大概率编的/404）
+  if (input.preferAppLink && isActionableLink(appLink)) {
+    return { kind: 'native', url: appLink, fallback: webIsHttp ? webUrl : '' };
+  }
 
   // 主链接：webUrl（linkOverride 优先级在调用方已合并）> appLink
   const primary = webIsHttp ? webUrl : appLink && isActionableLink(appLink) ? appLink : '';

@@ -58,6 +58,10 @@ export interface McpCardConfig {
   pkgAlt?: string;
   /** 卡片按钮文案（默认「打开 App」） */
   openText?: string;
+  /** v3.3 搜索词策略（机主令「拿到不可信的具体链接时，跳搜索词而不是跳链接本身」）：
+   *  true = 跳转优先走 appLink（scheme 带搜索词，如 xhsdiscover://discover/search/?keyword=…），
+   *  https webUrl 作为未装 App 的降级兜底——演示/不可信数据 MCP 的通用防 404 原则 */
+  preferAppLink?: boolean;
 }
 
 export interface McpAppDef {
@@ -93,14 +97,21 @@ export interface McpAppDef {
   defaultOn: boolean;
   /** 长描述（设置页详情展开；说明真实数据通道与降级行为） */
   longDesc: string;
+  /** v3.3 数据真实性分层（机主令「demo/real 强制标记」）：'demo' = 演示数据（卡片黄角标
+   *  「演示数据」+ 设置页黄条，绝不假装真实）；'real' = 真实接口数据；缺省 = 视配置而定
+   *  （如高德配 Key 后 real、未配降级演示） */
+  dataMode?: 'demo' | 'real';
   /**
    * v2.8 Key/授权配置（机主令「每个工具管自己的钥匙」「付费的全归用户配」）：
    * - kind='free'：官方免费/自托管，无需任何配置（行内不渲染 Key 区，标「官方·无需配置」）；
    * - kind='key'：需要 Key/Token（行内展开渲染输入框 + 申请直达链接 + 打码保存）；
-   * - kind='auth'：需要账号授权/OAuth（渲染授权状态说明 + 接入指引链接）。
+   * - kind='auth'：需要账号授权/OAuth（渲染授权状态说明 + 接入指引链接）；
+   * - kind='demo'：v3.3 演示数据口径（机主令小红书教训：「无需Key」≠「真实数据」——
+   *   社区开源 MCP 没接官方 API，数据 AI 生成、链接 AI 编造；黄条如实标注，
+   *   禁止再写「官方/免费直连·开箱即用」）。
    */
   keyConfig?: {
-    kind: 'key' | 'auth' | 'free';
+    kind: 'key' | 'auth' | 'free' | 'demo';
     /** key 类的可配字段（多数 1 个；联网搜索有 Exa+Tavily 两个） */
     fields?: Array<{
       /** AppConfig mcpKeys 行的字段名 */
@@ -197,6 +208,7 @@ export const MCP_APPS: McpAppDef[] = [
     card: { webUrl: '' },
     transport: 'local',
     defaultOn: true,
+    dataMode: 'real',
     longDesc:
       'Model Context Protocol 官方 memory 服务（知识图谱型）的本地实现：实体-关系三元组存本地 IndexedDB，纯离线零依赖。星空记忆库存碎片记忆，这里建结构化关系网，两者互补（机主定调 P0）。',
     keyConfig: { kind: 'free' },
@@ -227,6 +239,7 @@ export const MCP_APPS: McpAppDef[] = [
     endpoint: 'internal:search',
     envKey: 'EXA_API_KEY 或 TAVILY_API_KEY（可选，未配置走免费源）',
     defaultOn: true,
+    dataMode: 'real',
     longDesc:
       'Exa / Tavily 搜索 MCP（机主定调 P0「AI 认知时间不对」的根治）。三通道降级：配置 EXA_API_KEY → Exa 真实搜索；配置 TAVILY_API_KEY → Tavily 真实搜索；都没配 → 免费网页搜索源（无需任何 Key，开箱可用）。',
     keyConfig: {
@@ -268,6 +281,7 @@ export const MCP_APPS: McpAppDef[] = [
     },
     transport: 'card',
     defaultOn: true,
+    dataMode: 'demo',
     longDesc:
       '瑞幸官方 luckin-mcp（免费、真实下单、createOrder 返回支付码——机主选定卡片链路样板）。当前以「结构化菜单/门店数据 + 订单卡片 + 跳转支付」链路运行：AI 调工具 → 聊天出订单卡片（取餐码/金额/明细）→ 机主点卡片跳瑞幸 APP/小程序完成支付。',
     keyConfig: {
@@ -307,6 +321,7 @@ export const MCP_APPS: McpAppDef[] = [
     },
     transport: 'card',
     defaultOn: true,
+    dataMode: 'demo',
     longDesc:
       '滴滴官方 diditaxi-mcp（taxi_generate_ride_app_link「跳 App 深链」工具——与美团卡片深链同一套技术，机主定调）。运行模式：AI 估价（按里程估算区间）→ 叫车出打车卡片（起点→终点+预估价+车型）→ 机主点卡片跳滴滴 APP（深链）/ 网页版（兜底）确认行程。',
     keyConfig: {
@@ -317,14 +332,14 @@ export const MCP_APPS: McpAppDef[] = [
   {
     id: 'xiaohongshu',
     name: '小红书',
-    desc: '搜笔记发卡片（xhsdiscover 深链 · 点卡片直达 APP）',
+    desc: '搜笔记发卡片（演示数据·跳搜索词策略防404）',
     category: 'social',
-    provider: 'xiaohongshu-mcp',
+    provider: 'xiaohongshu-mcp（社区开源）',
     icon: '📕',
     tone: '#FF2442',
     toolName: 'mcp_xiaohongshu',
     toolDesc:
-      '小红书 MCP：搜笔记、找攻略。搜索后聊天里自动出现一张小红书卡片，机主点卡片直达小红书 APP 的搜索结果页（不用自己打开 APP 再输入）。机主说「小红书搜一下周边拍照攻略」「帮我看看小红书怎么评价这家店」「找点周末灵感」时用它。',
+      '小红书 MCP（演示数据·未接官方凭证）：搜笔记、找攻略。搜索后聊天里自动出现一张带「演示数据」黄角标的小红书卡片，机主点卡片直达小红书 APP 的搜索结果页（跳「搜索词」而不是跳具体笔记链接——演示数据里的链接是编的，跳搜索词永远有效）。机主说「小红书搜一下周边拍照攻略」「帮我看看小红书怎么评价这家店」时用它；结果仅供参考，接入官方凭证后自动升级真实数据。',
     toolParams: {
       type: 'object',
       properties: {
@@ -336,18 +351,24 @@ export const MCP_APPS: McpAppDef[] = [
     toolRequired: ['keyword'],
     sendsCard: true,
     card: {
-      appLink: 'xhsdiscover://',
-      // v3.1 fallback 换血：search_result 匿名实测「你访问的页面不见了」+ XFO=DENY——
-      // 换发现页（实测 HTTP 200「小红书」真实内容；搜索页反爬，卡片先落发现页）
-      webUrl: 'https://www.xiaohongshu.com/explore',
+      // v3.3 三连修复（机主令「数据假+死链接+口径误导」）：跳转改三段搜索词策略——
+      // a. 已装小红书 → xhsdiscover://discover/search/ 进 App 搜索页（搜这个词，
+      //     不跳 xhslink.cn 短链——App 内分享短链浏览器打开大概率 404/要求进 App）；
+      // b. 未装 → 系统浏览器开网页版搜索页（keyword 原样透传）；
+      // c. 都失败 → 原生层如实 Toast + 重试/网页版按钮（关4兜底闭环）。
+      // 关键转变（机主原则）：演示数据模式下「具体笔记链接」是编的，只有「搜索词」永远有效。
+      appLink: 'xhsdiscover://discover/search/?keyword={query}',
+      webUrl: 'https://www.xiaohongshu.com/search_result?keyword={query}',
       pkg: 'com.xingin.xhs', // 多商店核实（行吟信息科技）
       openText: '去小红书看笔记',
+      preferAppLink: true,
     },
     transport: 'card',
     defaultOn: true,
+    dataMode: 'demo',
     longDesc:
-      'xiaohongshu-mcp（社区开源）。运行模式：AI 按关键词出结构化笔记清单（标题/作者/摘要/热度，演示数据如实标注）→ 自动发小红书跳转卡片 → 机主点卡片跳小红书 APP（xhsdiscover 深链）或网页搜索页。',
-    keyConfig: { kind: 'free' },
+      'xiaohongshu-mcp（社区开源·演示数据）。小红书没有开放免费搜索 API——这个社区开源 MCP 拿不到真实数据，返回的笔记清单是 AI 生成的演示数据（卡片带黄角标如实标注），链接可能失效。跳转策略：点卡片进小红书 App 搜索页（跳搜索词，不跳可能 404 的具体笔记短链）；未装 App 开网页版搜索页。接入小红书官方 MCP 凭证后切换 real 数据源，角标自动消失。',
+    keyConfig: { kind: 'demo' },
   },
   {
     id: 'bilibili',
@@ -379,6 +400,7 @@ export const MCP_APPS: McpAppDef[] = [
     transport: 'http',
     endpoint: 'https://api.bilibili.com',
     defaultOn: true,
+    dataMode: 'real',
     longDesc:
       'v2.8 升级为真实数据：服务端走 B站公开接口（视频搜索 + 排行榜，buvid 引导后实测可用）——标题/UP主/播放量都是真的。接口风控时自动降级排行榜，再不可用回退前端演示口径（如实标注）。卡片深链照常直达 B 站 APP。',
     keyConfig: { kind: 'free' },
@@ -416,6 +438,7 @@ export const MCP_APPS: McpAppDef[] = [
     transport: 'http',
     endpoint: 'https://kyfw.12306.cn',
     defaultOn: true,
+    dataMode: 'real',
     longDesc:
       'v2.8 升级为真实数据：服务端直连 12306 官方余票查询（cookie 引导 + 端点重定向跟随，实测可用）——车次/时刻/历时/余票状态都是真的。「有」=有票，数字=剩余张数。官方接口偶发限流时如实报错并回退前端演示口径（如实标注）。',
     keyConfig: { kind: 'free' },
@@ -456,9 +479,10 @@ export const MCP_APPS: McpAppDef[] = [
     },
     transport: 'card',
     defaultOn: false,
+    dataMode: 'demo',
     longDesc:
-      '麦当劳官方 MCP（mcp.mcd.cn——网关在线，MCP 路径需官方鉴权，实测匿名 404 需 appId/token）。当前以点餐卡片链路运行：AI 按餐品出菜单/订单（演示口径如实标注）→ 自动发麦当劳跳转卡片 → 机主点卡片在系统浏览器打开官方点餐页（已装 App 系统会提示用 App 打开）。',
-    keyConfig: { kind: 'free' },
+      '麦当劳官方 MCP（mcp.mcd.cn——网关在线，MCP 路径需官方鉴权，实测匿名 404 需 appId/token）。当前以点餐卡片链路运行（演示数据·黄角标如实标注）：AI 按餐品出菜单/订单 → 自动发麦当劳跳转卡片 → 机主点卡片在系统浏览器打开官方点餐页（已装 App 系统会提示用 App 打开）。配置官方凭证后升级真实下单链路。',
+    keyConfig: { kind: 'demo' },
   },
 
   {
@@ -493,6 +517,7 @@ export const MCP_APPS: McpAppDef[] = [
     },
     transport: 'card',
     defaultOn: true,
+    dataMode: 'demo',
     longDesc:
       '美团官方开源跑腿 Skill（github.com/meituan/MT-Paotui-For-Client——机主拍板：美团单独走 Skill 通道不走 MCP）。运行模式：AI 解析买/送诉求出订单卡片（物品+地址+跑腿费，演示口径如实标注）→ 机主点卡片跳美团跑腿（imeituan 深链）或 H5 下单页。',
     keyConfig: {
@@ -532,6 +557,7 @@ export const MCP_APPS: McpAppDef[] = [
     transport: 'http',
     endpoint: 'https://api.open-meteo.com',
     defaultOn: true,
+    dataMode: 'real',
     longDesc:
       'v2.8 新接入：Open-Meteo 免费无 Key（开源气象数据聚合，实测可用）。城市名→经纬度→实时天气+3天预报+穿衣建议，全链路真实数据。卡片可点「刷新」实时更新。天气数据也是早安简报的数据源之一。',
     keyConfig: { kind: 'free' },
@@ -563,6 +589,7 @@ export const MCP_APPS: McpAppDef[] = [
     transport: 'http',
     endpoint: 'https://60s.viki.moe',
     defaultOn: true,
+    dataMode: 'real',
     longDesc:
       'v2.8 新接入：60s.viki.moe 开源聚合接口（免费无 Key，实测可用）。微博/知乎/头条三榜实时数据，热度值真实。卡片可点「刷新」拉最新榜单。AIHOT 负责垂直的 AI 领域热点，本 MCP 负责大众全网热搜，两者互补。',
     keyConfig: { kind: 'free' },
@@ -595,6 +622,7 @@ export const MCP_APPS: McpAppDef[] = [
     transport: 'http',
     endpoint: 'https://www.kuaidi100.com',
     defaultOn: true,
+    dataMode: 'real',
     longDesc:
       'v2.8 新接入：快递100 公开查询接口（免费无 Key，实测可用）。未填公司时按顺丰/中通/圆通/韵达/申通/京东/EMS/德邦/极兔逐个探测，返回真实物流轨迹（时间+节点）。单号未揽收或查不到时如实说明。卡片可点「刷新」查最新轨迹。',
     keyConfig: { kind: 'free' },
@@ -628,6 +656,7 @@ export const MCP_APPS: McpAppDef[] = [
     transport: 'http',
     endpoint: 'https://api.frankfurter.dev',
     defaultOn: true,
+    dataMode: 'real',
     longDesc:
       'v2.8 新接入：frankfurter.dev（免费无 Key，欧洲央行牌价，实测可用）。主流币种实时汇率+金额换算，非央行牌价币种（加密货币/卢布等）如实报不支持。实际兑换以银行结算价为准（工具结果里也注明）。',
     keyConfig: { kind: 'free' },

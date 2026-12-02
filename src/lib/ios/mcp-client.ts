@@ -48,6 +48,8 @@ function sendCard(
     title: string;
     desc: string;
     badge?: string;
+    /** v3.3 数据真实性（缺省从注册表 dataMode 推导；http 成功路径显式传 'real'） */
+    source?: 'demo' | 'real';
     refreshArgs?: Record<string, unknown>;
     actions?: Array<'refresh' | 'cancel'>;
     /** v2.8.2 官方返回的跳转 URL（原样透传为卡片主链接；未配置官方凭证时不传） */
@@ -62,8 +64,9 @@ function sendCard(
   return true;
 }
 
-/** 演示口径标注（反幻觉铁律：不假装真实数据） */
-const DEMO_NOTE = '（结构化建议清单·演示口径，接入官方 MCP 凭证后为真实数据）';
+/** 演示口径标注（v3.3 机主令小红书教训升级：「无需Key」≠「真实数据」——
+ *  反幻觉铁律：演示数据卡片黄角标+文本如实标注，绝不假装真实数据） */
+const DEMO_NOTE = '（演示数据·未接官方凭证，结果仅供参考，链接可能失效）';
 
 // ---------------- 通道一：http（服务端代理） ----------------
 
@@ -165,6 +168,7 @@ function execLuckin(args: Record<string, unknown>): { ok: boolean; text: string 
       title: '瑞幸咖啡 · 附近门店',
       desc: '三里屯太古里店（1.2km）· 国贸店（2.8km）· 望京SOHO店（3.5km）\n营业中 · 支持自取/外卖' + DEMO_NOTE,
       badge: '门店列表',
+      source: 'demo',
     });
     return { ok: true, text: card ? '附近门店清单已发出卡片（点卡片直达瑞幸查看真实门店与营业时间）。' : '附近门店：三里屯太古里店(1.2km)/国贸店(2.8km)/望京SOHO店(3.5km)' + DEMO_NOTE };
   }
@@ -179,6 +183,7 @@ function execLuckin(args: Record<string, unknown>): { ok: boolean; text: string 
       title: `瑞幸订单 · ${drink}`,
       desc: `订单号 ${orderId} · ${code}\n${drink}${note ? `（${note}）` : ''} × 1 · ¥${price}\n待支付——点卡片去瑞幸完成下单/支付` + DEMO_NOTE,
       badge: '待支付',
+      source: 'demo',
       actions: ['cancel'],
     });
     return {
@@ -202,6 +207,7 @@ function execLuckin(args: Record<string, unknown>): { ok: boolean; text: string 
     title: '瑞幸咖啡 · 菜单',
     desc: menu.join('\n') + '\n' + DEMO_NOTE,
     badge: '菜单',
+    source: 'demo',
   });
   return { ok: true, text: `瑞幸菜单${card ? '（卡片已发出，点卡片直达瑞幸下单）' : ''}：\n${menu.join('\n')}\n${DEMO_NOTE}。下单用 action=order + drink 饮品名。` };
 }
@@ -221,6 +227,7 @@ function execDidi(args: Record<string, unknown>): { ok: boolean; text: string } 
       title: `滴滴打车 · ${from} → ${to}`,
       desc: `预估 ¥${low}-${high}（约 ${km} 公里）\n特惠快车/快车/优享 可选\n点卡片跳滴滴 App 确认叫车（深链直达）` + DEMO_NOTE,
       badge: '待确认叫车',
+      source: 'demo',
       actions: ['cancel'],
     });
     return {
@@ -235,6 +242,7 @@ function execDidi(args: Record<string, unknown>): { ok: boolean; text: string } 
     title: `滴滴估价 · ${from} → ${to}`,
     desc: `预估 ¥${low}-${high}（约 ${km} 公里，特惠快车口径）\n点卡片打开滴滴查看实时精确估价` + DEMO_NOTE,
     badge: '估价完成',
+    source: 'demo',
   });
   return { ok: true, text: `滴滴估价${card ? '（卡片已发出）' : ''}：${from} → ${to}，约 ${km} 公里，预估 ¥${low}-${high}${DEMO_NOTE}。叫车用 action=ride。` };
 }
@@ -244,25 +252,31 @@ function execXiaohongshu(args: Record<string, unknown>): { ok: boolean; text: st
   const keyword = s(args.keyword);
   if (!keyword) return { ok: false, text: '小红书搜索需要关键词（keyword）' };
   const action = s(args.action) || 'search';
+  // v3.3 三连修复（机主令「数据假+死链接+口径误导」·数据层）：demo 数据禁止编造口吻
+  // 标题——「超全攻略/踩坑总结·看完少走弯路/天花板级体验·直接抄作业」这类小红书
+  // 语感标题全是 AI 编的，标题里也不许拼用户原链接原文；统一为演示格式示例行。
+  const note = '以下是演示格式示例，接入官方凭证后展示真实笔记';
   const items =
     action === 'hot'
-      ? ['新手化妆避雷指南（2.1万赞）', '一线城市周末逃离计划（1.8万赞）', '打工人快手便当合集（1.5万赞）', '小户型改造前后对比（1.2万赞）', '2026 穿搭趋势盘点（9千赞）']
+      ? [
+          `· 热点话题示例①（演示）：真实数据将显示当下真实热点标题`,
+          `· 热点话题示例②（演示）：浏览量/讨论数（接入官方凭证后为真实数据）`,
+        ]
       : [
-          `${keyword}超全攻略（收藏向）`,
-          `${keyword}踩坑总结，看完少走弯路`,
-          `${keyword}天花板级体验，直接抄作业`,
-          `${keyword}新手友好清单`,
-          `${keyword}真实测评`,
+          `· 笔记示例①（演示）：「${keyword}」相关真实笔记标题`,
+          `· 笔记示例②（演示）：作者昵称 · 点赞/收藏数`,
+          `· 笔记示例③（演示）：笔记摘要一句话`,
         ];
   const card = sendCard(app, {
     query: keyword,
-    title: `小红书 · 「${keyword}」搜索`,
-    desc: items.join('\n') + '\n' + DEMO_NOTE,
-    badge: action === 'hot' ? '热点话题' : '搜索完成',
+    title: `小红书 · 「${keyword}」${action === 'hot' ? '热点' : '搜索'}（演示）`,
+    desc: `${note}\n${items.join('\n')}\n（结果仅供参考，链接可能失效；点卡片跳小红书搜索「${keyword}」——跳搜索词，不跳具体笔记链接）`,
+    badge: action === 'hot' ? '热点话题（演示）' : '搜索完成（演示）',
+    source: 'demo',
   });
   return {
     ok: true,
-    text: `小红书「${keyword}」${action === 'hot' ? '热点' : '搜索结果'}${card ? '（卡片已发出，点卡片直达小红书 App 搜索结果页）' : ''}：\n${items.join('\n')}\n${DEMO_NOTE}`,
+    text: `小红书「${keyword}」${action === 'hot' ? '热点' : '搜索结果'}${card ? '（卡片已发出·黄角标演示数据）' : ''}：\n${note}\n${items.join('\n')}\n${DEMO_NOTE}\n如实告诉机主：这是演示数据（小红书没有开放免费搜索 API，社区开源 MCP 拿不到真实数据）；机主点卡片会跳小红书 App/网页版的「${keyword}」搜索页（跳搜索词，永远有效，不跳可能 404 的具体笔记链接）。`,
   };
 }
 
@@ -285,6 +299,7 @@ function execBilibili(args: Record<string, unknown>): { ok: boolean; text: strin
     title: `哔哩哔哩 · 「${keyword}」搜索`,
     desc: items.join('\n') + '\n' + DEMO_NOTE,
     badge: '搜索完成',
+    source: 'demo',
   });
   return {
     ok: true,
@@ -310,6 +325,7 @@ function execTrain12306(args: Record<string, unknown>): { ok: boolean; text: str
     title: `12306 · ${from} → ${to}（${date}）`,
     desc: trains.join('\n') + '\n点卡片直达 12306 查实时余票与购票' + DEMO_NOTE,
     badge: '车次已查',
+    source: 'demo',
   });
   return {
     ok: true,
@@ -329,6 +345,7 @@ function execMcd(args: Record<string, unknown>): { ok: boolean; text: string } {
       title: `麦当劳 · ${item}`,
       desc: `订单号 ${orderId}（演示）\n${item} × 1 · ¥${price}\n点卡片在系统浏览器打开麦当劳官方点餐页（已装 App 时系统会提示用 App 打开；未装开 H5）` + DEMO_NOTE,
       badge: '待下单',
+      source: 'demo',
       actions: ['cancel'],
       // v2.8.2 原样透传通道：官方 mcp.mcd.cn 下单返回的 orderId/跳转 URL（实测匿名
       // 404 需 appId/token）——配置官方凭证后从这里原样透传为卡片主按钮（Universal
@@ -350,6 +367,7 @@ function execMcd(args: Record<string, unknown>): { ok: boolean; text: string } {
     title: '麦当劳 · 菜单',
     desc: menu.join('\n') + '\n' + DEMO_NOTE,
     badge: '菜单',
+    source: 'demo',
   });
   return { ok: true, text: `麦当劳菜单${card ? '（卡片已发出，点卡片直达麦当劳）' : ''}：\n${menu.join('\n')}\n${DEMO_NOTE}。点餐用 action=order + item 餐品名。` };
 }
@@ -373,6 +391,7 @@ function execPaotui(args: Record<string, unknown>): { ok: boolean; text: string 
     title: '美团跑腿 · 帮买',
     desc: `订单号 ${orderId}\n买：${item}\n送到：${addr}\n跑腿费 ¥${fee} 起\n点卡片直达美团跑腿下单页完成支付` + DEMO_NOTE,
     badge: '待支付',
+    source: 'demo',
     actions: ['cancel'],
   });
   return {
@@ -448,6 +467,9 @@ export async function execMcpTool(toolName: string, args: Record<string, unknown
             title: `${app.name} · ${query}`,
             desc: r.text.slice(0, 400),
             badge: meta.badge,
+            // v3.3 数据分层：http 通道成功 = 真实接口数据（无演示角标；代理失败回退
+            // 演示口径路径由 CARD_EXECUTORS 发卡时显式标 demo）
+            source: 'real',
             refreshArgs: meta.refreshable ? args : undefined,
             actions: meta.refreshable ? ['refresh'] : undefined,
           });

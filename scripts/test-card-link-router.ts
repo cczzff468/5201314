@@ -92,3 +92,22 @@ t('native兜底清洗：fallback 升级为 https', httpFb.fallback, 'https://wai
 
 console.log(`\n${pass} pass / ${fail} fail`);
 process.exit(fail === 0 ? 0 : 1);
+
+// ---- v3.3 搜索词策略（机主令「跳搜索词防404」：preferAppLink=true 时主链接走带
+// 搜索词的 scheme，webUrl 降级为未装 App 兜底——小红书三连修复核心） ----
+const xhs = routeCardLink({
+  mcpId: 'xiaohongshu',
+  appLink: 'xhsdiscover://discover/search/?keyword=%E4%B8%89%E9%87%8C%E5%9D%98%20%E6%8E%A2%E5%BA%97',
+  webUrl: 'https://www.xiaohongshu.com/search_result?keyword=%E4%B8%89%E9%87%8C%E5%9D%98%20%E6%8E%A2%E5%BA%97',
+  preferAppLink: true,
+});
+t('小红书 preferAppLink：主链接=scheme带搜索词（不跳https也不跳死短链）', xhs.kind === 'native' && xhs.url.startsWith('xhsdiscover://discover/search/?keyword='), true);
+t('小红书 preferAppLink：fallback=网页版搜索页（未装App兜底）', xhs.fallback.startsWith('https://www.xiaohongshu.com/search_result?keyword='), true);
+
+// preferAppLink 但 appLink 非法/为空 → 回退默认优先级（webUrl 为主）
+const xhsBad = routeCardLink({ mcpId: 'xiaohongshu', appLink: '', webUrl: 'https://www.xiaohongshu.com/search_result?keyword=a', preferAppLink: true });
+t('小红书 appLink 为空：回退 https 主链接', [xhsBad.kind, xhsBad.url], ['native', 'https://www.xiaohongshu.com/search_result?keyword=a']);
+
+// 不带 preferAppLink 的普通 MCP 行为不变（https 优先）
+const bili = routeCardLink({ mcpId: 'bilibili', appLink: 'bilibili://search?keyword=x', webUrl: 'https://search.bilibili.com/all?keyword=x' });
+t('B站 不带preferAppLink：https主链接（行为不变）', [bili.kind, bili.url], ['native', 'https://search.bilibili.com/all?keyword=x']);
