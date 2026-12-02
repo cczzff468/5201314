@@ -1,23 +1,26 @@
 /**
- * v2.9 · 21 个 MCP 卡片跳转全量体检（机主令任务三：盘点+统一收口+补数据）
+ * v3.0 · 21 个 MCP 卡片跳转全量体检（机主令任务三：盘点+统一收口+补数据）
  * 逐个输出 7 列体检表：MCP | 卡片按钮链接类型 | 是否自拼scheme | 是否反内嵌域 |
- * 是否配fallback | 探测/降级 | 结论
+ * 是否配fallback | 原生Intent行为 | 结论
  * 同时做硬校验（任一失败非零退出）：
  *  ① 注册表零自拼 scheme（所有 appLink 的 scheme 均在 REAL_SCHEMES 白名单内）；
  *  ② 所有 card.webUrl 均为合法 https（安卓 9+ 禁明文）；
  *  ③ 所有带 appLink 的卡片必配 fallback H5（未装 App 场景必有路可走）。
+ * v3.0 路由已全交原生 Intent（ACTION_VIEW）：无 L2/L3 之分，一律 native + 系统自决
+ * （浏览器/App 选择菜单），未装 App 时 ActivityNotFound → 原生自动降级 fallback 网页。
  * 产出：控制台表格 + download/mcp-card-audit.md
  * 跑法：bun scripts/audit-card-links.ts
  */
 import * as fs from 'node:fs';
 import { MCP_APPS } from '../src/lib/ios/mcp-registry';
-import { routeCardLink, schemeNameOf, cardLinkHost, type CardLinkInput } from '../src/lib/ios/card-link-router';
+import { routeCardLink, routeWebFallback, schemeNameOf, cardLinkHost, type CardLinkInput } from '../src/lib/ios/card-link-router';
 
-// REAL_SCHEMES / EMBED_BLOCKED_DOMAINS 未导出——从路由判定间接观测：
-// 自拼 scheme（不在白名单）时 routeCardLink 绝不返回 L1（v2.8.2 黑屏根修）。
+// REAL_SCHEMES 未导出——从 Web 兜底路由间接观测：
+// 自拼 scheme（不在白名单）时 routeWebFallback 绝不返回 web-scheme（v2.8.2 黑屏根修口径保留）。
 function isRealScheme(appLink: string): boolean {
   if (!appLink) return true; // 无 scheme 不涉及
-  return routeCardLink({ appLink, webUrl: 'https://fallback.example.com/' }).kind === 'scheme';
+  // 真实注册 scheme → Web 兜底判 web-scheme（直拉）；自拼的落 browser/invalid
+  return routeWebFallback({ appLink, webUrl: '' }).kind === 'web-scheme';
 }
 
 function classify(app: (typeof MCP_APPS)[number]): {
@@ -34,30 +37,39 @@ function classify(app: (typeof MCP_APPS)[number]): {
   const route = routeCardLink(input);
   const host = cardLinkHost(webUrl);
   const selfScheme = appLink && !isRealScheme(appLink) ? '是（残留！）' : '否';
-  // 反内嵌判定：路由 reason=embed-blocked 或已知硬清单域
-  const embedBlocked =
-    (route.kind === 'system-browser' && route.reason === 'embed-blocked') || /mcdonalds\.com\.cn|lkcoffee\.com|xiaohongshu\.com|xhslink\.cn|aihot\.news/.test(host)
-      ? '是（走L2）'
-      : '否';
+  // 反内嵌判定：v3.0 全部链接交系统（绝不进内嵌 WebView），此列仅作域名风险标注
+  const embedBlocked = /mcdonalds\.com\.cn|lkcoffee\.com|xiaohongshu\.com|xhslink\.cn|aihot\.news/.test(host)
+    ? '是（原生Intent，绝不内嵌）'
+    : '否';
   const hasFallback = webUrl.startsWith('https://') ? '是' : appLink ? '否（scheme无兜底！）' : '—（不发卡）';
-  if (route.kind === 'scheme') {
+  if (route.kind === 'native' && webUrl.startsWith('https://')) {
     return {
-      linkType: `scheme（${schemeNameOf(appLink)}://）+ H5 兜底`,
+      linkType: 'https（原样透传，webUrl 优先）',
       selfScheme,
       embedBlocked,
       fallback: hasFallback,
-      degrade: 'L1 直拉 + 1.5s 计时降级开 H5（Loading>1s+Toast）',
-      verdict: route.fallback ? '✅ 通过' : '⚠️ 无兜底（仅计时如实提示）',
+      degrade: '原生 ACTION_VIEW：系统弹「浏览器/App」选择菜单；Web 兜底=系统浏览器',
+      verdict: '✅ 通过',
     };
   }
-  if (route.kind === 'system-browser') {
+  if (route.kind === 'native') {
     return {
-      linkType: 'https（原样透传）',
+      linkType: `scheme（${schemeNameOf(appLink)}://）主链接`,
       selfScheme,
       embedBlocked,
       fallback: hasFallback,
-      degrade: `L2 系统浏览器（${route.reason}），已装 App 系统自决拉起`,
-      verdict: '✅ 通过',
+      degrade: '原生 ACTION_VIEW 抛深链：装了拉起，未装 ActivityNotFound→降级 fallback H5',
+      verdict: route.fallback ? '✅ 通过' : '⚠️ 无兜底（原生如实回 no-handler）',
+    };
+  }
+  if (route.kind === 'invalid') {
+    return {
+      linkType: webUrl || appLink ? '非法（拦截）' : '—',
+      selfScheme,
+      embedBlocked,
+      fallback: hasFallback,
+      degrade: '前端拦截提示「卡片链接已失效」',
+      verdict: '⚠️ 链接为空/相对路径（不发卡不触发）',
     };
   }
   return {
@@ -65,7 +77,7 @@ function classify(app: (typeof MCP_APPS)[number]): {
     selfScheme,
     embedBlocked,
     fallback: hasFallback,
-    degrade: 'L3 AI 内嵌浏览器 + 拒嵌自动降级系统浏览器',
+    degrade: 'Web 兜底分支（原生桥不在场时）',
     verdict: '✅ 通过',
   };
 }
@@ -92,14 +104,16 @@ const rows = MCP_APPS.map((app) => {
   return `| ${app.name}（${app.id}） | ${app.sendsCard ? c.linkType : '—（不发卡片）'} | ${app.sendsCard ? c.selfScheme : '—'} | ${app.sendsCard ? c.embedBlocked : '—'} | ${app.sendsCard ? c.fallback : '—'} | ${app.sendsCard ? c.degrade : '—'} | ${app.sendsCard ? c.verdict : '✅（无跳转行为）'} |`;
 });
 
-const header = `# 21 个 MCP 卡片跳转体检表（v2.9 · 2026-12-02）
+const header = `# 21 个 MCP 卡片跳转体检表（v3.0 · 2026-12-02）
 
 体检规则（机主令）：原样透传、禁自拼 scheme、禁未探测深链、禁反内嵌域进 WebView。
-统一收口：全部卡片按钮走 card-link-router（openCardLink / openExternalCard 公共组件），
-三级路由 + 1.5s 黑屏计时降级 + Loading>1s + Toast「未找到对应页面，正在为您打开网页版」
-+ http→https 链接清洗（安卓 9+ 禁明文根修）。
+v3.0 统一收口：全部卡片按钮走 card-link-router（openCardLink / openExternalCard 公共入口）
+→ 原生 Intent（NativePerceptionPlugin.openUrl：ACTION_VIEW + FLAG_ACTIVITY_NEW_TASK）：
+https 交系统弹「浏览器/App」选择菜单；深链未装 App → ActivityNotFound 自动降级官方 H5；
+空/非法链接前置拦截「卡片链接已失效」；绝不进 App 内 iframe/WebView（反内嵌必黑屏）。
+原生桥不在场（纯网页/旧 APK）→ Web 兜底：白名单 scheme 直拉 + 1.5s 计时降级 / 系统浏览器。
 
-| MCP | 卡片按钮链接类型 | 是否自拼scheme | 是否反内嵌域 | 是否配fallback | 探测/降级 | 结论 |
+| MCP | 卡片按钮链接类型 | 是否自拼scheme | 是否反内嵌域 | 是否配fallback | 原生Intent行为 | 结论 |
 | --- | --- | --- | --- | --- | --- | --- |
 ${rows.join('\n')}
 
@@ -109,9 +123,9 @@ ${problems.length === 0 ? '✅ 全部通过：① 零自拼 scheme；② 全部 
 
 ## 重点抽查口径（机主令）
 
-1. **美团/滴滴（有真 scheme，未装 App 是常态）**：L1 直拉 → 1.5s 未离开（无 handler）→ Toast + 自动系统浏览器开官方 H5（美团 waimai.meituan.com / 滴滴 common.diditaxi.com.cn）。黑屏不超 2s。
-2. **地图类三选一**：高德 androidamap:// / 百度 bdapp:// / 腾讯 qqmap:// 均在真实注册白名单；拉不起来（未装）→ 1.5s 降级各自网页版（ditu.amap.com / map.baidu.com / map.qq.com）。
-3. **B站/小红书（链接解析卡片 ≠ 下单卡片）**：搜索卡片（bilibili 真实数据 http 通道 + 演示口径 card 通道）都带 appLink bilibili:// + webUrl search.bilibili.com → L1；小红书 xhsdiscover:// + xiaohongshu.com（反内嵌域）→ L1 拉起失败降级时落系统浏览器（域名拒嵌所以绝不进内嵌 WebView）。
+1. **美团/滴滴（有真 scheme，未装 App 是常态）**：原生 ACTION_VIEW 抛深链 → 未装时 ActivityNotFoundException → 原生自动开官方 H5（美团 waimai.meituan.com / 滴滴 common.diditaxi.com.cn），零黑屏。
+2. **地图类三选一**：高德 androidamap:// / 百度 bdapp:// / 腾讯 qqmap:// 均在真实注册白名单；未装 → 原生降级各自网页版（ditu.amap.com / map.baidu.com / map.qq.com）。
+3. **B站/小红书（链接解析卡片 ≠ 下单卡片）**：搜索卡片 bilibili:// + search.bilibili.com、小红书 xhsdiscover:// + xiaohongshu.com——全部原样抛给系统，装了拉 App、没装落系统浏览器，绝不内嵌。
 `;
 
 fs.mkdirSync('/home/z/my-project/download', { recursive: true });
@@ -128,10 +142,14 @@ const routerSrc = fs.readFileSync('src/lib/ios/card-link-router.ts', 'utf8');
 if (!routerSrc.includes('export function openExternalCard')) {
   problems.push('card-link-router 缺 openExternalCard 公共入口');
 }
+// v3.0 新增断言：卡片链路绝不进 AI 内嵌浏览器（openAIBrowser 从 card-link-router 移除）
+if (routerSrc.includes('openAIBrowser')) {
+  problems.push('card-link-router 仍引用 openAIBrowser（机主令：卡片链接禁止进内嵌 WebView）');
+}
 
 if (problems.length > 0) {
   console.error(`\n❌ 体检失败：${problems.length} 项`);
   for (const p of problems) console.error(`  - ${p}`);
   process.exit(1);
 }
-console.log('\n✅ 体检全部通过（21 个 MCP，零自拼 scheme、零明文 http、scheme 卡片全部有 fallback）');
+console.log('\n✅ 体检全部通过（21 个 MCP，零自拼 scheme、零明文 http、scheme 卡片全部有 fallback、卡片链路零内嵌 WebView）');

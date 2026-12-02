@@ -241,6 +241,59 @@ export function downloadImageSrc(src: string, name?: string): boolean {
   }
 }
 
+/**
+ * v3.0 智能保存图片（机主令「大图弹窗【下载】调用原生桥接保存到手机真实相册」）：
+ * - 安卓壳（window.androidBridge 在场）→ 原生 saveImageToAlbum（MediaStore.Images 写入
+ *   系统相册，相册 App 即刻可见；28- 直写公共 Pictures 目录）；
+ * - 纯网页 / 旧 APK 无此方法 / 原生失败 → 回退浏览器 <a download> 下载（downloadImageSrc）；
+ * - http(s) 远程图先 fetch 转 dataURL 再入原生通道（原生方法只收 base64）。
+ * 返回 { ok, via, path, message }——调用方据此 toast（「已保存到相册」/「已开始下载」）。
+ */
+export async function saveImageToAlbumSmart(
+  src: string,
+  name?: string,
+): Promise<{ ok: boolean; via: 'native' | 'web'; path?: string; message: string }> {
+  const hasBridge =
+    typeof window !== 'undefined' &&
+    typeof (window as { androidBridge?: { postMessage?: unknown } }).androidBridge?.postMessage === 'function';
+  if (hasBridge && src) {
+    try {
+      // 远程图先转 dataURL（原生只收 base64；dataURL 原样可用）
+      let dataUrl = src;
+      if (/^https?:\/\//i.test(src)) {
+        const blob = await (await fetch(src)).blob();
+        dataUrl = await new Promise<string>((resolve, reject) => {
+          const fr = new FileReader();
+          fr.onload = () => resolve(String(fr.result));
+          fr.onerror = () => reject(new Error('read-failed'));
+          fr.readAsDataURL(blob);
+        });
+      }
+      const { nativeCall } = await import('./ios/native-perception');
+      const r = await nativeCall<{ ok?: boolean; path?: string; reason?: string }>(
+        'saveImageToAlbum',
+        {
+          base64: dataUrl,
+          filename: name || `Cove-${Date.now()}`,
+        },
+        30_000,
+      );
+      if (r?.ok) {
+        return { ok: true, via: 'native', path: r.path, message: '已保存到手机相册' };
+      }
+      // 原生如实报失败（旧 APK 无方法会超时走 catch；这里是有回执的失败）→ 回退下载
+    } catch {
+      /* 桥无响应/超时/旧壳 → 回退下载 */
+    }
+  }
+  const ok = downloadImageSrc(src, name);
+  return {
+    ok,
+    via: 'web',
+    message: ok ? '已开始下载（浏览器下载）' : '保存失败，请长按图片重试',
+  };
+}
+
 // ---------------- OpenAI 兼容生图（服务端转发 / 浏览器直连 共用参数拼装） ----------------
 
 /** 归一化基地址 → /images/generations 与 /images/edits 两个端点候选（修 /v1/v1、粘贴完整端点等常见错误） */

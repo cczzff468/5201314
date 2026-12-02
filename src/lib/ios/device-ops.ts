@@ -48,7 +48,6 @@ import {
   nativeListInstalledApps,
   nativeLockApp,
   nativeMakePhoneCall,
-  nativeOpenApp,
   nativeOpenSystemApp,
   nativeOpenSystemSetting,
   nativeReadFileContent,
@@ -232,15 +231,8 @@ export async function restoreIme(): Promise<void> {
   /* no-op */
 }
 
-/** 拉起真机 App（PackageManager LaunchIntent） */
-export async function labOpenApp(pkg: string): Promise<DeviceOpResult> {
-  if (!/^[\w.]+$/.test(pkg)) return { ok: false, text: `包名不合法（收到「${pkg}」，需要形如 com.tencent.mm）` };
-  const r = await nativeOpenApp(pkg);
-  if (r === null) return { ok: false, text: '桥无响应（原生调用超时）' };
-  if (!r.ok) return { ok: false, text: `拉起失败：${a11yGateText(r.reason)}` };
-  return { ok: true, text: `已拉起 ${pkg}` };
-}
-
+// v3.0（机主令「彻底删除原生打开 App」）：labOpenApp 已删除——拉起真机 App 的通道
+// 全面下线，外部跳转改走 card-link-router 的原生 openUrl（Intent.ACTION_VIEW）。
 /** 把本 App 强行拉到前台（吃醋拉回/切回聊天）；v2.2.0 原生侧后台启动限制三段修复 */
 export async function labBringToFront(): Promise<DeviceOpResult> {
   const r = await nativeBringToFront();

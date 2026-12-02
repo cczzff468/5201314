@@ -997,23 +997,29 @@ public class NativePerceptionPlugin extends Plugin {
         }
     }
 
-    /** 打开任意应用（PackageManager LaunchIntent，替代 monkey -p）→ {ok} / {ok:false, reason:not-found}
-     *  v2.2.0：本 App 在后台且无悬浮窗权限时后台启动会被系统静默拦截——如实报
-     *  no-overlay-permission（Web 侧话术指引进权限页开悬浮窗），不再假装成功。
-     *  v2.2.5：有悬浮窗权限时与 bringToFront 同款 BAL 豁免小窗垫底，startActivity
-     *  才真正放行（旧版有权限但无可见窗口同样被静默吞）。 */
+    /** 【v3.0·机主令「全权交给 MCP 卡片跳转」】原生 Intent 直唤外部链接/深链（替代已删除的
+     *  openApp 包名拉起）：
+     *  - ACTION_VIEW + FLAG_ACTIVITY_NEW_TASK 把 URL 原样抛给系统：https 链接系统自动弹
+     *    「用浏览器打开 / 用对应 App 打开」选择菜单（App Links 声明域直达已装 App）；
+     *    深链 scheme（imeituan:// 等）装了 App 直接拉起；
+     *  - ActivityNotFoundException（未安装 App / 无 handler / scheme 无人接）→ 自动降级
+     *    ACTION_VIEW 打开 fallback 网页版（PackageManager 等价判定：没人能接就是没装）；
+     *  - 主备都失败 → 如实回 {ok:false, reason}，Web 侧提示，绝不假装成功。
+     *  绝不在本 App 内用 WebView/iframe 渲染卡片链接（反内嵌站点必黑屏——机主令）。 */
     @PluginMethod
-    public void openApp(PluginCall call) {
-        final String pkgRaw = call.getString("pkg", "");
-        final String pkg = pkgRaw == null ? "" : pkgRaw.trim();
-        if (pkg.isEmpty() || !pkg.matches("^[\\w.]+$")) {
+    public void openUrl(PluginCall call) {
+        final String urlRaw = call.getString("url", "");
+        final String fbRaw = call.getString("fallback", "");
+        final String url = urlRaw == null ? "" : urlRaw.trim();
+        final String fallback = fbRaw == null ? "" : fbRaw.trim();
+        if (url.isEmpty()) {
             JSObject ret = new JSObject();
             ret.put("ok", false);
-            ret.put("reason", "bad-pkg");
+            ret.put("reason", "empty-url");
             call.resolve(ret);
             return;
         }
-        // 后台 + 无悬浮窗豁免 = Android 10+ 系统必然拦下（静默失败）——前置如实反馈
+        // 后台 + 无悬浮窗豁免 = Android 10+ 系统必然拦下（静默失败）——与旧 openApp 同款前置如实反馈
         final boolean appVisible = MainActivity.isAppInForeground();
         if (!appVisible && !Settings.canDrawOverlays(getContext())) {
             JSObject ret = new JSObject();
@@ -1022,48 +1028,54 @@ public class NativePerceptionPlugin extends Plugin {
             call.resolve(ret);
             return;
         }
-        try {
-            Intent launch = getContext().getPackageManager().getLaunchIntentForPackage(pkg);
-            if (launch == null) {
+        final Runnable doStart = () -> {
+            try {
+                Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                getContext().startActivity(intent);
                 JSObject ret = new JSObject();
-                ret.put("ok", false);
-                ret.put("reason", "not-found");
+                ret.put("ok", true);
                 call.resolve(ret);
-                return;
-            }
-            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            if (!appVisible) {
-                // v2.2.5 BAL 豁免：先垫可见小悬浮窗再 startActivity（同 bringToFront）
-                final android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
-                main.post(() -> {
-                    android.view.View balWin = addBalExemptionOverlay();
+            } catch (Exception e) {
+                // 主链接没人接（ActivityNotFoundException / 非法 URI）：降级 fallback 网页版
+                if (!fallback.isEmpty() && fallback.startsWith("http")) {
                     try {
-                        getContext().startActivity(launch);
-                    } catch (Throwable t) {
-                        if (balWin != null) removeViewQuietly(balWin);
-                        JSObject ret1 = new JSObject();
-                        ret1.put("ok", false);
-                        ret1.put("reason", t.getMessage() == null ? "start-failed" : t.getMessage());
-                        call.resolve(ret1);
+                        Intent browserIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(fallback));
+                        browserIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        getContext().startActivity(browserIntent);
+                        JSObject ret = new JSObject();
+                        ret.put("ok", true);
+                        ret.put("fellBack", true);
+                        call.resolve(ret);
+                        return;
+                    } catch (Exception e2) {
+                        JSObject ret = new JSObject();
+                        ret.put("ok", false);
+                        ret.put("reason", "no-handler");
+                        call.resolve(ret);
                         return;
                     }
-                    if (balWin != null) main.postDelayed(() -> removeViewQuietly(balWin), 800L);
-                    JSObject ret2 = new JSObject();
-                    ret2.put("ok", true);
-                    call.resolve(ret2);
-                });
-                return;
+                }
+                JSObject ret = new JSObject();
+                ret.put("ok", false);
+                ret.put("reason", "no-handler");
+                call.resolve(ret);
             }
-            getContext().startActivity(launch);
-            JSObject ret = new JSObject();
-            ret.put("ok", true);
-            call.resolve(ret);
-        } catch (Exception e) {
-            JSObject ret = new JSObject();
-            ret.put("ok", false);
-            ret.put("reason", e.getMessage() == null ? "start-failed" : e.getMessage());
-            call.resolve(ret);
+        };
+        if (!appVisible) {
+            // BAL 豁免：后台拉起前先垫可见小悬浮窗再 startActivity（同 bringToFront 通道）
+            final android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
+            main.post(() -> {
+                android.view.View balWin = addBalExemptionOverlay();
+                try {
+                    doStart.run();
+                } finally {
+                    if (balWin != null) main.postDelayed(() -> removeViewQuietly(balWin), 800L);
+                }
+            });
+            return;
         }
+        doStart.run();
     }
 
     /** 已安装第三方应用清单（PackageManager；替代 pm list packages -3）→ {ok, apps:[{pkg,name}]} */
@@ -4986,6 +4998,93 @@ public class NativePerceptionPlugin extends Plugin {
                 fcall.resolve(ret);
             }
         }, "save-b64").start();
+    }
+
+    /** 【v3.0·机主令「大图弹窗底部【下载】保存到手机真实相册」】base64 图片写入系统相册：
+     *  API 29+ MediaStore.Images（免权限，相册 App 即刻可见）；28- 直写公共 Pictures
+     *  目录（WRITE_EXTERNAL_STORAGE 已声明 maxSdkVersion=28）。
+     *  Web 侧传 dataURL 或纯 base64（带 data: 前缀自动剥），mime 缺省 image/png。
+     *  → {ok, path} / {ok:false, reason}，完成后系统 Toast 告知已存相册。 */
+    @PluginMethod
+    public void saveImageToAlbum(PluginCall call) {
+        final String base64Raw = call.getString("base64", "");
+        final String nameRaw = call.getString("filename", "");
+        final String mimeRaw = call.getString("mime", "image/png");
+        final PluginCall fcall = call;
+        if (base64Raw == null || base64Raw.isEmpty()) {
+            call.reject("缺少 base64 参数");
+            return;
+        }
+        new Thread(() -> {
+            JSObject ret = new JSObject();
+            try {
+                Context ctx = getContext();
+                byte[] raw;
+                String mime = mimeRaw == null || mimeRaw.isEmpty() ? "image/png" : mimeRaw;
+                try {
+                    String b64 = base64Raw;
+                    int comma = base64Raw.indexOf(',');
+                    if (base64Raw.startsWith("data:") && comma > 0) {
+                        b64 = base64Raw.substring(comma + 1);
+                        int semi = base64Raw.indexOf(';');
+                        if (semi > 5) mime = base64Raw.substring(5, semi);
+                    }
+                    raw = android.util.Base64.decode(b64, android.util.Base64.DEFAULT);
+                } catch (Throwable t) {
+                    ret.put("ok", false);
+                    ret.put("reason", "bad-base64");
+                    fcall.resolve(ret);
+                    return;
+                }
+                String ext = "image/jpeg".equals(mime) ? ".jpg" : "image/webp".equals(mime) ? ".webp" : ".png";
+                String name = (nameRaw == null || nameRaw.trim().isEmpty()
+                        ? "Cove-" + System.currentTimeMillis()
+                        : nameRaw.trim().replaceAll("[\\\\/:*?\"<>|\\s]", "_"));
+                if (!name.toLowerCase().endsWith(ext)) name = name + ext;
+                if (Build.VERSION.SDK_INT >= 29) {
+                    android.content.ContentValues cv = new android.content.ContentValues();
+                    cv.put(MediaStore.Images.Media.DISPLAY_NAME, name);
+                    cv.put(MediaStore.Images.Media.MIME_TYPE, mime);
+                    cv.put(MediaStore.Images.Media.IS_PENDING, 1);
+                    Uri uri = ctx.getContentResolver().insert(
+                            MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv);
+                    if (uri == null) throw new IllegalStateException("insert-failed");
+                    try (java.io.OutputStream os = ctx.getContentResolver().openOutputStream(uri)) {
+                        if (os == null) throw new IllegalStateException("open-failed");
+                        os.write(raw);
+                        os.flush();
+                    }
+                    android.content.ContentValues done = new android.content.ContentValues();
+                    done.put(MediaStore.Images.Media.IS_PENDING, 0);
+                    ctx.getContentResolver().update(uri, done, null, null);
+                } else {
+                    File dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES);
+                    if (!dir.exists()) dir.mkdirs();
+                    try (java.io.FileOutputStream fos = new java.io.FileOutputStream(new File(dir, name))) {
+                        fos.write(raw);
+                        fos.flush();
+                    }
+                }
+                ret.put("ok", true);
+                ret.put("path", "Pictures/" + name);
+                fcall.resolve(ret);
+                try {
+                    final Context appCtx = ctx.getApplicationContext();
+                    new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
+                        try {
+                            android.widget.Toast.makeText(appCtx,
+                                    "已保存到相册：" + name, android.widget.Toast.LENGTH_LONG).show();
+                        } catch (Throwable ignored) {
+                        }
+                    });
+                } catch (Throwable ignored) {
+                }
+            } catch (Throwable t) {
+                ret.put("ok", false);
+                ret.put("reason", t.getMessage() == null ? "save-failed" : t.getMessage());
+                fcall.resolve(ret);
+            }
+        }, "save-img").start();
     }
 
     /**

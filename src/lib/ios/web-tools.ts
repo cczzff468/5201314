@@ -14,7 +14,7 @@
  *  - saveMemo(content, title?)：把内容存进网页备忘录
  *  - setAlarm(time, label?)：在网页时钟里定闹钟
  *  - queryWeather(city?)：查天气（同步写入天气 App）
- *  - openScreen(app)：打开网页里的某个应用界面
+ *  - （v3.0 已删除 openScreen 工具；openScreenApp 仅作内部导航机器）
  *
  * 工具协议（机主需求二·多步任务 Web 化）：
  *  1. AI 先调用工具（Function Calling / Web Agent 循环）；
@@ -582,14 +582,11 @@ export async function toolQueryWeather(city?: string): Promise<WebToolResult> {
 }
 
 // ============================================================
-// 八、openScreen：打开网页里的应用（复用 agent-screen 层）
+// 八、（v3.0 已删除）openScreen：打开网页里的应用——机主令「彻底删除原生打开 App，
+// 全权交给 MCP 卡片跳转」：工具本体、执行器、TOOL_CAPS 全部下线。openScreenApp 仍
+// 作为内部导航机器保留（playMusic 放歌 / openChat 切聊天 / pullBackToChat 拉回），
+// 但不再以任何工具形式暴露给 AI。
 // ============================================================
-
-export async function toolOpenScreen(app: string): Promise<WebToolResult> {
-  const r = await openScreenApp(app);
-  if (!r.ok) island('chat', '打开应用', brief(r.text, 60));
-  return r;
-}
 
 /**
  * 冻结 / 解冻网页内应用（v2.4：支持批量）。
@@ -830,7 +827,7 @@ export async function toolSearchWebApp(keyword: string): Promise<WebToolResult> 
   });
   return {
     ok: true,
-    text: `找到 ${matched.length} 个匹配的网页应用：\n${lines.join('\n')}\n可用 openScreen 打开，或（可冻结的应用）用 freezeApp 冻结/解冻。`,
+    text: `找到 ${matched.length} 个匹配的网页应用：\n${lines.join('\n')}\n（可冻结的应用）可用 freezeApp 冻结/解冻。`,
   };
 }
 
@@ -1598,7 +1595,6 @@ if (typeof window !== 'undefined') {
     toolReadWebMemos,
     toolSetAlarm,
     toolQueryWeather,
-    toolOpenScreen,
     toolFreezeApp,
     toolGetUsageStats,
     toolGetRecentApps,

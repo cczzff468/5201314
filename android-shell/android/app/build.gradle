@@ -14,8 +14,8 @@ android {
         applicationId "com.z.aiphone"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 101         // v2.5.13 前台服务保活根修(FOREGROUND_SERVICE_DATA_SYNC+dataSync类型+API29-33起前台分版本+覆盖安装/启动自动复活) + 常驻通知「Cove 正在守护您」；v100 = 2.4.49
-        versionName "2.5.13"    // v2.5.13：常驻守护自动关闭根修 + 通知条数上限放开 + BgNotifyPoller去重集扩容
+        versionCode 102         // v3.0.0 原生打开App删除+openUrl原生Intent直唤+saveImageToAlbum存相册（重打APK生效）；v101 = 2.5.13 前台服务保活根修；v100 = 2.4.49
+        versionName "3.0.0"    // v3.0.0：删除原生openApp、新增openUrl(Intent.ACTION_VIEW)与saveImageToAlbum(MediaStore相册)
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

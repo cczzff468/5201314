@@ -186,10 +186,11 @@ import { listAlbums, getAlbum, addAlbum, addVisionDecision } from '@/lib/ios/alb
 import { ACCOUNT_CHANGED_EVENT, accLs, getAccountById, getActiveAccountFor, getActiveAccountIdFor, type AccountApp } from '@/lib/ios/accounts';
 // 生图（锁脸）：回复文本 [图片:描述]/[照片:描述] 标签 → 自动生图投递（未配置/失败降级文字图片卡片）；
 // 手动入口 = 加号面板「文字图片」——Task 13 起为纯文字卡片，不走生图
-import { buildPhotoDescHistory, buildPhotoTagRule, downloadImageSrc, extractPhotoTags, generateCharacterPhoto, imgGenConfigReady, notePhotoMemory, splitUnfinishedPhotoTag, stripUnfinishedPhotoTag, type PhotoTag } from '@/lib/imggen';
+import { buildPhotoDescHistory, buildPhotoTagRule, extractPhotoTags, generateCharacterPhoto, imgGenConfigReady, notePhotoMemory, saveImageToAlbumSmart, splitUnfinishedPhotoTag, stripUnfinishedPhotoTag, type PhotoTag } from '@/lib/imggen';
 import { autoCardText } from '@/lib/textcard';
 import { TextCardActionSheet, TextCardBubble } from '@/components/apps/text-card-bubble';
 import { ImageRegenSheet } from '@/components/apps/image-regen-sheet';
+import { ImagePendingBubble, WxPhotoViewer } from './photo-stack';
 import { displayNameOf, isFriendIn, withDisplayNames, activeAccountIdOf, relationForAccount, remarkForApp, type ContactRecord } from '@/lib/contacts';
 import { chatBadge } from '@/lib/unread-store';
 import { BUBBLE_MENU_ICONS, BubbleActionMenu, computeBubbleMenuPos, useBubbleLongPress, type BubbleMenuItem, type BubbleMenuPos } from './bubble-menu';
@@ -251,7 +252,7 @@ interface ChatMsg {
    *  desc 为照片描述——AI 历史可读「[图片]（图片内容：…）」、相册存档与决策日志共用；
    *  fromCard = 文字图片卡片转出的图（长按可重新生成；AI 卡片转图带角色锁脸，我的卡片不带）；
    *  prevSrc = 重新生成前的上一版图（支持恢复：长按菜单「恢复上一张」，src↔prevSrc 互换） */
-  img?: { src: string; desc: string; fromCard?: boolean; prevSrc?: string };
+  img?: { src: string; desc: string; fromCard?: boolean; prevSrc?: string; pending?: boolean };
   /** 文字图片卡片数据（kind==='textcard' 时有效）：印在卡片上的文字（AI 代笔/用户代写），无生图依赖 */
   card?: { text: string };
   /** 错误占位消息（历史遗留数据：旧版流失败/空回复落库的错误文案）：新版失败不再落占位消息，
@@ -1768,7 +1769,14 @@ function ChatView({
       }
       const charName = peerLabel;
       for (const job of jobs.slice(0, 2)) {
-        deliver([{ id: uid(), role: 'assistant', content: '', time: Date.now(), sys: { text: `「${charName}」正在拍照…` } }]);
+        // v3.0 生图体验重构（机主令「拒绝空白」）：立刻插入占位气泡（方形占位 + 旋转
+        // Loading），生图完成原地替换为真实图片；失败原地降级为【文字图片】卡片——
+        // 不弹红色报错、不插「生成失败」系统行。
+        const pid = uid();
+        setMsgs((prev) => [
+          ...prev,
+          { id: pid, role: 'assistant', content: '', time: Date.now(), kind: 'image' as const, img: { src: '', desc: job.desc, pending: true } },
+        ]);
         void (async () => {
           try {
             const r = await generateCharacterPhoto({ cfg, contactId: cid, desc: job.desc, charName, useRef: job.useRef });
@@ -1784,17 +1792,27 @@ function ChatView({
                     : null;
               })
               .catch(() => {});
-            deliver([{ id: uid(), role: 'assistant', content: '', time: Date.now(), kind: 'image', img: { src: r.src, desc: job.desc } }]);
+            // 原地替换：占位卡 → 真实图片气泡
+            setMsgs((prev) =>
+              prev.map((x) =>
+                x.id === pid && x.kind === 'image' && x.img?.pending
+                  ? { ...x, img: { src: r.src, desc: job.desc } }
+                  : x,
+              ),
+            );
           } catch {
-            // 生成失败：降级为文字图片卡片（先落一行系统提示说明状态，不阻塞聊天）
-            deliver([
-              { id: uid(), role: 'assistant', content: '', time: Date.now(), sys: { text: '照片生成失败，已改为文字图片' } },
-              { id: uid(), role: 'assistant', content: '', time: Date.now(), kind: 'textcard', card: { text: job.desc } },
-            ]);
+            // 生成失败优雅兜底（机主令：不弹红色报错）——占位卡原地降级为【文字图片】卡片
+            setMsgs((prev) =>
+              prev.map((x) =>
+                x.id === pid
+                  ? { ...x, kind: 'textcard' as const, img: undefined, card: { text: job.desc } }
+                  : x,
+              ),
+            );
           }
         })();
       }
-      if (overflowNote) deliver([overflowNote]); // 「正在拍照…」行之外单独投一条溢出提示
+      if (overflowNote) deliver([overflowNote]); // 占位卡之外单独投一条溢出提示
     },
     [peerLabel, wbContactId, storageKey],
   );
@@ -2721,6 +2739,18 @@ function ChatView({
   // 塞回 photoJobsRef 交 flushPhotoJobs 走正常投递（「正在拍照…」/ 降级卡片 / 相册决策记忆挂点全部复用）；
   // 投递用 bgEnqueueBatch（落库 + 通知与消息持久化 effect 完全同口径）。kv 已清，effect 重跑幂等无副作用
   useEffect(() => {
+    // v3.0 占位卡尸体清扫：生成中途进程被杀/会话被切 → 挂载时残留的 pending 占位卡
+    // 原地降级为【文字图片】卡片，不给用户留一个永远转圈的空白。
+    const stalePending = msgs.filter((m) => m.kind === 'image' && m.img?.pending);
+    if (stalePending.length > 0) {
+      setMsgs((prev) =>
+        prev.map((x) =>
+          x.kind === 'image' && x.img?.pending
+            ? { ...x, kind: 'textcard' as const, img: undefined, card: { text: x.img?.desc ?? '' } }
+            : x,
+        ),
+      );
+    }
     const rawText = kvGet<string>(`sms-photo-jobs:${storageKey}`);
     if (!rawText) return;
     try {
@@ -3728,10 +3758,17 @@ function ChatView({
         break;
       }
       case 'saveimg': {
-        // 图片保存到设备：dataURL 直接以 <a download> 触发下载；表情包同理（stk.url）
+        // v3.0（机主令「下载保存到手机真实相册」）：原生桥 saveImageToAlbum 优先（相册
+        // App 即刻可见），纯网页/旧 APK 回退浏览器下载；表情包同理（stk.url）
         const src = m.kind === 'image' ? m.img?.src ?? '' : m.kind === 'sticker' ? m.stk?.url ?? '' : '';
-        if (src && downloadImageSrc(src)) showToast('已保存到设备');
-        else showToast('保存失败');
+        if (!src) {
+          showToast('保存失败');
+          break;
+        }
+        void (async () => {
+          const r = await saveImageToAlbumSmart(src);
+          showToast(r.message);
+        })();
         break;
       }
       case 'regenimg': {
@@ -4187,6 +4224,13 @@ function ChatView({
                   {mine && (m.replyFail ? failBadgeOf(m) : blockedIconOf(m))}
                   <div className={`flex max-w-[75%] flex-col ${mine ? 'items-end' : 'items-start'}`}>
                     <div {...bubblePress}>
+                      {m.img?.pending ? (
+                        /* v3.0 生图占位卡（机主令「拒绝空白」）：方形占位 + 旋转 Loading，
+                           生成完成原地替换为真实图片气泡；失败原地降级为文字图片卡 */
+                        <span data-testid="sms-img-pending-wrap">
+                          <ImagePendingBubble desc={m.img.desc} />
+                        </span>
+                      ) : (
                       <button
                         type="button"
                         data-testid="sms-img-bubble"
@@ -4202,6 +4246,7 @@ function ChatView({
                           loading="lazy"
                         />
                       </button>
+                      )}
                     </div>
                     {/* iMessage：已送达挂在最后一条己方消息下沿（与文本/语音气泡同规则） */}
                     {mine && i === lastUserIdx && (
@@ -5332,17 +5377,46 @@ function ChatView({
         </div>
       )}
 
-      {/* 图片全屏预览（点图片气泡打开；点任意处关闭）：黑底居中大图，iMessage 图片查看器同款观感 */}
+      {/* v3.0 图片大图查看器（机主令「沉浸式交互」）：全屏毛玻璃 + 底部滑入 + 双指缩放/双击缩放
+          + 底部毛玻璃胶囊【下载】（原生存相册）/【重新生成】（弹提示词编辑弹层，提交后原地替换） */}
       {viewerSrc && (
-        <div
-          className="absolute inset-0 z-[90] flex items-center justify-center bg-black/90"
-          data-testid="sms-img-viewer"
-          role="dialog"
-          aria-label="图片预览"
-          onClick={() => setViewerSrc(null)}
-        >
-          <img src={viewerSrc} alt="图片预览" className="max-h-[80%] max-w-[92%] rounded-[6px] object-contain" />
-        </div>
+        <WxPhotoViewer
+          urls={[viewerSrc]}
+          index={0}
+          testId="sms-img-viewer"
+          onClose={() => setViewerSrc(null)}
+          onIndexChange={() => {}}
+          onSave={(src) => {
+            void (async () => {
+              const r = await saveImageToAlbumSmart(src);
+              showToast(r.message);
+            })();
+          }}
+          canRegen={(src) => {
+            const m = msgs.find((x) => x.kind === 'image' && x.img?.src === src);
+            return !!m && (m.role === 'assistant' || !!m.img?.fromCard);
+          }}
+          onRegen={(src) => {
+            const m = msgs.find((x) => x.kind === 'image' && x.img?.src === src);
+            if (!m) {
+              showToast('未找到这张图片的消息');
+              return;
+            }
+            const cfg = useSettings.getState().imgGenConfig;
+            if (!cfg.enabled || !imgGenConfigReady(cfg)) {
+              showToast('请先在 设置 › 图像生成 完成配置');
+              return;
+            }
+            if (!(m.role === 'assistant' || m.img?.fromCard)) {
+              showToast('这张图片不支持重新生成');
+              return;
+            }
+            setRegenImgDesc(m.img?.desc ?? '');
+            setRegenImgError('');
+            setRegenImgId(m.id);
+            setViewerSrc(null); // 关掉大图让提示词编辑弹层可见（提交后原地替换）
+          }}
+        />
       )}
 
       {/* 气泡长按横向菜单（横向深色卡片；点菜单项执行动作，点空白处关闭） */}

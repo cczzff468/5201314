@@ -178,7 +178,6 @@ export function toolStatusLabel(
     saveMemo: '记备忘录',
     setAlarm: '定闹钟',
     queryWeather: target ? `查${target}天气` : '查天气',
-    openScreen: target ? `打开${target}` : '打开应用',
     freezeApp: /^(全部|所有|all)/i.test(target)
       ? (arg('action') === 'unfreeze' ? '解冻全部应用' : '冻结全部应用')
       : target
@@ -196,7 +195,6 @@ export function toolStatusLabel(
     sendNotification: '发通知',
     searchContacts: '搜索联系人',
     setVolume: '调音量',
-    openRealApp: target ? `打开真机${target}` : '打开真机应用',
     openChat: target ? `打开和${target}的聊天` : '打开聊天',
     getCalendarEvents: '查日历',
     addCalendarEvent: '加日程',
@@ -235,7 +233,6 @@ export function toolStatusLabel(
     downloadFile: '下载文件',
     openSystemSetting: target ? `打开${target}设置` : '打开系统设置',
     getNetworkInfo: '查网络状态',
-    openApp: target ? `打开${target}` : '打开应用',
     // v2.4.3 真机媒体感知/控制 + 真机日历读取
     getNowPlaying: '看你在听什么歌',
     controlRealMusic: arg('action') === 'next' ? '帮你切歌' : arg('action') === 'prev' ? '帮你切回上一首' : arg('action') === 'pause' ? '暂停音乐' : arg('action') === 'play' ? '继续放歌' : '控制音乐',
@@ -255,7 +252,7 @@ export function toolStatusLabel(
 /**
  * v2.4.34 底层乱码净化：把工具失败时的底层错误串洗成人话。
  * - 剥 URL/JSON 括号段/base64 长串/英文堆栈行/控制字符；
- * - 常见底层报错映射成短中文（找不到应用/无权限/超时/离线）；
+ * - 常见底层报错映射成短中文（无权限/超时/离线；v3.0「打开应用」工具已下线，不再出现找不到应用类报错）；
  * - 净化后无有效内容返回 undefined（胶囊不带副文案，保持极简）。
  */
 function sanitizeFailText(raw: string | undefined): string | undefined {

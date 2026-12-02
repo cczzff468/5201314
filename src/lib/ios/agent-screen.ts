@@ -7,9 +7,9 @@
  * （uiautomator dump 看到的是 WebView 整体一个节点，点不到虚拟手机里的界面元素）。
  * 本层补上「这个项目自己的 APP 界面」的直接操控能力——纯 DOM 级，不需要 Shizuku：
  *
- * - openScreen：打开项目内任意 App 界面（AppId 或中文名，如「微信」「contacts」）
- *   （v1.9.5：Agent 运行进度卡等自身浮层不再遮挡观察/点按——任务期间顶部导航的
- *   完成/保存类按钮照常可见可点，任务不再总差最后一步）
+ * - （v3.0·机主令「彻底删除原生打开 App」：openScreen 工具已下线）openScreenApp
+ *   仅作为内部导航机器保留（playMusic 放歌 / openChat 切聊天 / pullBackToChat
+ *   拉回），不再以 FC 工具形式暴露给 AI，AI 无从触发「找不到应用」白名单报错。
  * - uiObserve：观察当前打开的 App 界面——枚举可点元素（按钮/列表项/标签页）与输入框，
  *   输出紧凑清单喂给 LLM（uiClick 的 args 照抄清单里的文字即可）
  * - uiClick：按文字匹配点击界面元素（pointer/touch/mouse 全事件序列，兼容 React 合成事件
@@ -71,10 +71,7 @@ export const SCREEN_APPS: ScreenAppMeta[] = [
   { id: 'forum', name: 'X论坛', aliases: ['论坛'] },
 ];
 
-/** 注入 Agent prompt 的应用清单（openScreen 的 args 可填 id 或中文名） */
-export const SCREEN_APPS_DOC = SCREEN_APPS.map((a) => `${a.id}=${a.name}`).join('/');
-
-/** 解析 LLM 给的 openScreen 参数：AppId 精确匹配 → 中文名/别名精确 → 包含匹配（≥2 字） */
+/** 解析内部导航参数（playMusic/openChat 等传入）：AppId 精确匹配 → 中文名/别名精确 → 包含匹配（≥2 字） */
 export function resolveScreenApp(raw: string): ScreenAppMeta | null {
   const q = raw.trim().toLowerCase().replace(/["'「」『』\s]/g, '');
   if (!q) return null;
@@ -158,7 +155,7 @@ function labelOf(el: HTMLElement): string {
 }
 
 // ============================================================
-// C. openScreen：打开项目内 App 界面
+// C.（v3.0 openScreen 工具已下线）openScreenApp：内部导航机器（playMusic/openChat 拉起界面用）
 // ============================================================
 
 const sleep = (ms: number): Promise<void> => new Promise<void>((r) => window.setTimeout(r, ms));
@@ -170,7 +167,7 @@ const sleep = (ms: number): Promise<void> => new Promise<void>((r) => window.set
 export async function openScreenApp(raw: string): Promise<ScreenDomResult> {
   const meta = resolveScreenApp(raw);
   if (!meta) {
-    return { ok: false, text: `找不到应用「${raw.trim()}」。可用应用：${SCREEN_APPS_DOC}` };
+    return { ok: false, text: `找不到应用「${raw.trim()}」（内部导航解析失败）` };
   }
   const ui = useUI.getState();
   if (ui.locked || ui.screenOff) {
@@ -283,14 +280,14 @@ export function observeScreenDom(): ScreenDomResult {
   const ui = useUI.getState();
   const appName = ui.activeApp ? (SCREEN_APPS.find((a) => a.id === ui.activeApp)?.name ?? ui.activeApp) : '主屏幕';
   if (!ui.activeApp) {
-    return { ok: true, text: `[界面观察] 当前在主屏幕（没有打开的应用）。桌面图标也是可点元素，uiClick 图标文字可打开应用；或用 openScreen 打开目标应用` };
+    return { ok: true, text: `[界面观察] 当前在主屏幕（没有打开的应用）。桌面图标也是可点元素，uiClick 图标文字可打开应用` };
   }
   const shellRect = root.getBoundingClientRect();
   const items = collectClickables(root, shellRect);
   const clicks = items.filter((i) => !i.isInput).slice(0, 40);
   const inputs = items.filter((i) => i.isInput).slice(0, 8);
   if (clicks.length === 0 && inputs.length === 0) {
-    return { ok: true, text: `[界面观察] 当前应用：${appName}。没有观察到可点元素/输入框（可能是加载中或纯内容页），可稍后重试或 openScreen 换应用` };
+    return { ok: true, text: `[界面观察] 当前应用：${appName}。没有观察到可点元素/输入框（可能是加载中或纯内容页），可稍后重试` };
   }
   const lines: string[] = [`[界面观察] 当前应用：${appName}`];
   if (clicks.length > 0) {

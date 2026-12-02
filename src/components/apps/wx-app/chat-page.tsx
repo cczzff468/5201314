@@ -27,7 +27,7 @@ import { stopVoicePlayback, VOICE_PLAY_ERROR_EVENT } from '@/lib/ios/voice-playe
 import { effectiveInterop } from '@/lib/ios/groups';
 import { buildCrossContextBlocks } from '@/lib/ios/cross-app-context';
 import { BUBBLE_MENU_ICONS, BubbleActionMenu, computeBubbleMenuPos, computeBubbleMenuPosLiquid, useBubbleLongPress, type BubbleMenuItem, type BubbleMenuPos } from '../bubble-menu';
-import { WxPhotoStack, WxPhotoViewer, findPhotoStackSpans, type PhotoStackItem } from '../photo-stack';
+import { WxPhotoStack, WxPhotoViewer, ImagePendingBubble, findPhotoStackSpans, type PhotoStackItem } from '../photo-stack';
 import { LocalToast, useLocalToast } from '../page-toast';
 // Task 40 错误提示优化 + 草稿箱：错误分类与连续失败冷却、会话草稿持久化、失败灰字提示行组件
 import { CHAT_PARSE_FAIL_TEXT, CHAT_UNKNOWN_FAIL_TEXT, classifyChatError, cooldownRemainText, lastChatErrorDetail, recordChatFail, recordChatSuccess } from '@/lib/chat-errors';
@@ -155,7 +155,7 @@ import { getChatBgImage, setChatBgImage, removeChatBgImage, ownerRealNameFor, co
 import { listAlbumsForChat, addAlbum, getAlbum, addVisionDecision } from '@/lib/ios/album-store';
 import { ensureAlbumDescs } from '@/lib/ios/album-vision';
 import { buildAvatarBlock, ensureAvatarDesc, noteAvatarChanged } from '@/lib/ios/avatar-ai';
-import { buildPhotoDescHistory, buildPhotoTagRule, downloadImageSrc, extractPhotoTags, generateCharacterPhoto, imgGenConfigReady, notePhotoMemory, splitUnfinishedPhotoTag, stripUnfinishedPhotoTag, type PhotoTag } from '@/lib/imggen';
+import { buildPhotoDescHistory, buildPhotoTagRule, extractPhotoTags, generateCharacterPhoto, imgGenConfigReady, notePhotoMemory, saveImageToAlbumSmart, splitUnfinishedPhotoTag, stripUnfinishedPhotoTag, type PhotoTag } from '@/lib/imggen';
 import { autoCardText } from '@/lib/textcard';
 import { TextCardActionSheet, TextCardBubble } from '@/components/apps/text-card-bubble';
 import { ImageRegenSheet } from '@/components/apps/image-regen-sheet';
@@ -1550,9 +1550,12 @@ export function ChatPage({
   const quoteLastAtRef = useRef(0);
 
   /**
-   * 消费照片任务：配置完整时每条先生「正在拍照…」系统行，异步生成成功后落照片消息 + 存相册（origin 'ai'）+
-   * 决策日志 + 记忆（30 分钟节流不刷屏）；未配置/生成失败自动降级为「文字图片」卡片（不影响聊天）。
-   * 单轮最多 2 张防刷屏。
+   * 消费照片任务（v3.0 生图体验重构·机主令）：
+   * - 配置完整 → 立刻插入【占位卡】（方形占位 + 旋转 Loading，拒绝空白），生图完成后
+   *   原地替换为真实图片气泡 + 存相册（origin 'ai'）+ 决策日志 + 记忆（30 分钟节流不刷屏）；
+   * - 生成失败 → 优雅兜底：不弹红色报错，占位卡原地降级为【文字图片】卡片（不影响聊天）；
+   * - 未配置生图 → 直接降级「文字图片」卡片（卡片即最终形态）；
+   * - 单轮最多 2 张防刷屏。
    */
   const flushPhotoJobs = (ctx: WxTurnCtx) => {
     const jobs = photoJobsRef.current;
@@ -1570,33 +1573,46 @@ export function ChatPage({
     }
     const cfg = useSettings.getState().imgGenConfig;
     if (!cfg.enabled || !imgGenConfigReady(cfg)) {
-      // 未配置生图：降级为「文字图片」卡片（无「正在拍照…」行，卡片即最终形态）
+      // 未配置生图：降级为「文字图片」卡片（无占位卡，卡片即最终形态）
       for (const job of jobs.slice(0, 2)) {
         enqueueBatch([{ id: uid(), role: 'peer', content: '', time: Date.now(), kind: 'textcard', card: { text: job.desc } }], ctx);
       }
       return;
     }
     for (const job of jobs.slice(0, 2)) {
-      enqueueBatch([{ id: uid(), role: 'peer', content: '', time: Date.now(), kind: 'sys', sys: { text: `「${peer.name}」正在拍照…` } }], ctx);
+      // v3.0 占位卡（机主令「拒绝空白」）：立刻插入占位气泡（绕过投递队列——「等待 API
+      // 返回期间必须立刻插入」），生图完成原地替换为真实图片（img.pending 翻转）。
+      const pid = uid();
+      setMsgs((prev) => [
+        ...prev,
+        { id: pid, role: 'peer', content: '', time: Date.now(), kind: 'image' as const, img: { src: '', desc: job.desc, pending: true } },
+      ]);
       void (async () => {
         try {
           const r = await generateCharacterPhoto({ cfg, contactId: peer.id, desc: job.desc, charName: peer.name, useRef: job.useRef });
           void addAlbum(peer.id, r.src, { desc: job.desc, origin: 'ai' });
           void addVisionDecision({ contactId: peer.id, app: 'wx', action: 'imggen', targetId: '', imgSrc: r.src, reason: job.desc });
           notePhotoMemory(peer.id, 'wx', job.desc);
-          enqueueBatch([{ id: uid(), role: 'peer', content: '', time: Date.now(), kind: 'image', img: { src: r.src, desc: job.desc } }], ctx);
+          // 原地替换：占位卡 → 真实图片气泡
+          setMsgs((prev) =>
+            prev.map((x) =>
+              x.id === pid && x.kind === 'image' && x.img?.pending
+                ? { ...x, img: { src: r.src, desc: job.desc } }
+                : x,
+            ),
+          );
           // 相册缓存刷新：下一轮 AI 可用 [选图发送] 把这张照片再发出来
           void listAlbumsForChat(peer.id, me.id).then((list) => {
             albumCacheRef.current = list;
           });
         } catch {
-          // 生成失败：降级为文字图片卡片（先落一行系统提示说明状态，不阻塞聊天）
-          enqueueBatch(
-            [
-              { id: uid(), role: 'peer', content: '', time: Date.now(), kind: 'sys', sys: { text: '照片生成失败，已改为文字图片' } },
-              { id: uid(), role: 'peer', content: '', time: Date.now(), kind: 'textcard', card: { text: job.desc } },
-            ],
-            ctx,
+          // 生成失败优雅兜底（机主令：不弹红色报错）——占位卡原地降级为【文字图片】卡片
+          setMsgs((prev) =>
+            prev.map((x) =>
+              x.id === pid
+                ? { ...x, kind: 'textcard' as const, img: undefined, card: { text: job.desc } }
+                : x,
+            ),
           );
         }
       })();
@@ -1607,6 +1623,18 @@ export function ChatPage({
   // peer.id 重挂载，切会话即重新挂载）时读回 → JSON 校验 → 清快照 → 用同一套后台管线补做生成
   //（flushPhotoJobs 内部走 enqueueBatch/scheduleAiDelivery 全局队列，页面随后被关也不中断）
   useEffect(() => {
+    // v3.0 占位卡尸体清扫：生成中途进程被杀/会话被切 → 挂载时残留的 pending 占位卡
+    // （等不到生成结果）原地降级为【文字图片】卡片，不给用户留一个永远转圈的空白。
+    const stalePending = msgs.filter((m) => m.kind === 'image' && m.img?.pending);
+    if (stalePending.length > 0) {
+      setMsgs((prev) =>
+        prev.map((x) =>
+          x.kind === 'image' && x.img?.pending
+            ? { ...x, kind: 'textcard' as const, img: undefined, card: { text: x.img?.desc ?? '' } }
+            : x,
+        ),
+      );
+    }
     const kvKey = `wx-photo-jobs:${sessionKey}`;
     const saved: unknown = kvGet<PhotoTag[]>(kvKey);
     kvDel(kvKey);
@@ -4029,10 +4057,17 @@ export function ChatPage({
         regenerate(m);
         break;
       case 'saveimg': {
-        // 图片保存到设备：dataURL 直接以 <a download> 触发下载
+        // v3.0（机主令「下载保存到手机真实相册」）：原生桥 saveImageToAlbum 优先（相册
+        // App 即刻可见），纯网页/旧 APK 回退浏览器下载
         const src = m.kind === 'image' ? m.img?.src ?? '' : '';
-        if (src && downloadImageSrc(src)) onToast('已保存到设备');
-        else onToast('保存失败');
+        if (!src) {
+          onToast('保存失败');
+          break;
+        }
+        void (async () => {
+          const r = await saveImageToAlbumSmart(src);
+          onToast(r.message);
+        })();
         break;
       }
       case 'restoreimg': {
@@ -5254,6 +5289,14 @@ export function ChatPage({
                         if (items) setViewer({ urls: items.map((p) => p.src), index: 0 });
                       }}
                     />
+                  </div>
+                </div>
+              ) : m.kind === 'image' && m.img?.pending ? (
+                /* v3.0 生图占位卡（机主令「拒绝空白」）：方形占位 + 旋转 Loading，
+                   生成完成原地替换为真实图片气泡；失败原地降级为文字图片卡 */
+                <div className={`flex min-w-0 max-w-[calc(100%-92px)] flex-col ${m.role === 'me' ? 'items-end' : 'items-start'}`}>
+                  <div className="min-w-0" data-testid="wx-img-pending-wrap">
+                    <ImagePendingBubble desc={m.img.desc} />
                   </div>
                 </div>
               ) : m.kind === 'image' && m.img ? (
@@ -6700,6 +6743,38 @@ export function ChatPage({
           index={viewer.index}
           onClose={() => setViewer(null)}
           onIndexChange={(i) => setViewer((v) => (v ? { ...v, index: i } : v))}
+          /* v3.0 大图操作栏（机主令）：下载走原生桥存真实相册；重新生成弹提示词编辑弹层 */
+          onSave={(src) => {
+            void (async () => {
+              const r = await saveImageToAlbumSmart(src);
+              onToast(r.message);
+            })();
+          }}
+          canRegen={(src) => {
+            const m = msgs.find((x) => x.kind === 'image' && x.img?.src === src);
+            return !!m && (m.role === 'peer' || !!m.img?.fromCard);
+          }}
+          onRegen={(src) => {
+            // 找到对应消息 → 复用长按「重新生成」的弹层（可改提示词 → 原地替换）
+            const m = msgs.find((x) => x.kind === 'image' && x.img?.src === src);
+            if (!m) {
+              onToast('未找到这张图片的消息');
+              return;
+            }
+            const cfg = useSettings.getState().imgGenConfig;
+            if (!cfg.enabled || !imgGenConfigReady(cfg)) {
+              onToast('请先在 设置 › 图像生成 完成配置');
+              return;
+            }
+            if (m.role !== 'peer' && !m.img?.fromCard) {
+              onToast('这张图片不支持重新生成');
+              return;
+            }
+            setRegenImgDesc(m.img?.desc ?? '');
+            setRegenImgError('');
+            setRegenImgId(m.id);
+            setViewer(null); // 关掉大图让提示词编辑弹层可见（提交后原地替换）
+          }}
         />
       )}
 

@@ -11,9 +11,9 @@
  */
 
 /** 当前最新版本（纯网页热更时与 APK versionName 可短暂不同步，下次重打 APK 对齐） */
-export const APP_VERSION = '2.9.0';
+export const APP_VERSION = '3.0.0';
 /** 版本号数字（与 android-shell versionCode 保持一致；覆盖安装要求只增不减；纯网页热更不动） */
-export const APP_VERSION_CODE = 101;
+export const APP_VERSION_CODE = 102;
 
 export interface AppReleaseNote {
   version: string;
@@ -24,6 +24,15 @@ export interface AppReleaseNote {
 
 /** 版本历史（新→旧；设置 › APP 更新 页渲染，最新一条即当前版本） */
 export const APP_RELEASE_NOTES: AppReleaseNote[] = [
+  {
+    version: '3.0.0',
+    date: '2026-12-02',
+    items: [
+      '【机主令「彻底删除原生打开 App·全权交给 MCP 卡片跳转」】①FC 工具列表彻底移除 openScreen/openRealApp/openApp 三个「打开应用」工具（工具定义+执行器+能力表+过程气泡文案全删）——AI 物理上不再拥有任何打开 App 的能力，「找不到应用麦当劳」白名单报错（chat=信息/wechat=微信…）随之绝迹；②底层白名单字典（SCREEN_APPS_DOC）与标记兜底 [手机操作:打开:…]/[真机打开:…] 同步下线（返回下线话术指引改用 MCP 卡片）；③系统提示词恒注入「禁止打开 App 铁律」：只能生成卡片让用户自己点跳转，机主要求打开 App 时回复「宝宝，你自己点一下桌面图标哦，或者用分享卡片跳转」；④openApp 的 Java 原生方法删除，外部跳转全走新 openUrl（Intent.ACTION_VIEW）',
+      '【机主令「暴力防黑屏·原生 Intent 直唤」根修卡片点击黑屏】①card-link-router 重写：卡片点击绝对禁止 App 内 iframe/WebView（旧 L3 内嵌路由整体删除——麦当劳等反内嵌站点必黑屏）；空链接/非法链接前置拦截提示「卡片链接已失效」；②新增原生桥 openUrl（Java：ACTION_VIEW+FLAG_ACTIVITY_NEW_TASK）：https 交系统弹「用浏览器打开/用XX App打开」选择菜单，深链未装 App（ActivityNotFoundException）自动降级 fallback 网页版（PackageManager 等价判定）；后台拉起带 BAL 悬浮窗豁免；③原生桥不在场（纯网页/旧 APK）无缝回落 Web 通道：白名单 scheme 直拉+1.5s 计时降级、https 系统浏览器；④单测 31/31 + 21 个 MCP 全量体检全绿（零自拼 scheme、零明文 http、卡片链路零内嵌 WebView）',
+      '【机主令「AI 生图体验重构」】①生成中占位卡（拒绝空白）：AI 决定生图/等 API 返回期间聊天立刻插入方形占位气泡（斜纹底+旋转 Loading+描述摘要），生图完成原地替换为真实图片气泡（微信/QQ/信息三端同步）；②生成失败优雅兜底：不弹红色报错——占位卡原地降级为「文字图片」卡片（接口报错/超时/限流都不影响聊天）；进程被杀残留的占位卡挂载时自动清扫降级；③大图预览沉浸式重构：点击图片气泡从屏幕底部平滑滑入全屏毛玻璃弹窗（bg-black/70+backdrop-blur-2xl），双指捏合缩放（1~4 倍跟手）+放大后单指平移+双击 1x/2.5x 切换，缩放回 1x 恢复左右滑动翻页；④大图操作栏：底部悬浮毛玻璃胶囊【下载】/【重新生成】——下载走原生桥 saveImageToAlbum（MediaStore 写系统相册，相册 App 即刻可见；纯网页回退浏览器下载），【重新生成】弹提示词编辑弹层（预填原描述可改写），确认后按新提示词重绘并原地替换当前图片气泡（三端同步，长按保存/重新生成同口径升级）',
+    ],
+  },
   {
     version: '2.9.0',
     date: '2026-12-02',

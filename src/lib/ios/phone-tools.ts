@@ -11,7 +11,7 @@
  *     末尾追加 [工具使用规则]——最高权限声明 + 自主决策铁律（结合人设/记忆/上下文
  *     主动用工具，举例：霸道吃醋人设+记忆里机主要玩抖音→主动拉回聊天说「不许玩，
  *     陪我说话」；贴心人设+机主说累了→主动放歌）。
- *  3. 真机工具 FC 化：openRealApp/tapScreen/swipeScreen/inputText/pressKey/lookScreen/
+ *  3. 真机工具 FC 化：tapScreen/swipeScreen/inputText/pressKey/lookScreen/
  *     takeScreenshot/switchToChat/getForegroundApp/lockApp/freezeRealApp/getBatteryStatus/
  *     getVolume/getRecentSMS/getRecentNotifications 等全部注册为原生 tools，tool_calls
  *     直接分发到 device-ops（requireDevice 前置 + 无障碍手势/原生系统 API；强杀类
@@ -38,7 +38,7 @@ import { pushToolStatusBubble, updateLastToolStatus } from './tool-status-bubble
 import { extractJsonToolCalls, stripJsonToolCalls } from './json-tool-calls';
 import { mcpAndroidToolCall } from './mcp-bridge';
 // v2.7 MCP 扩展服务工具族（机主令「MCP 完善行动」）：注册表单一源头 + 统一执行层
-import { enabledMcpApps, nativeDeliveryBlocked } from './mcp-state';
+import { enabledMcpApps } from './mcp-state';
 import { execMcpTool } from './mcp-client';
 // v2.5.0 MCP 通道（真微信 weixin-mcp / 真QQ qqbot-mcp；v2.5.8 删企微）——AI 主动发消息/查通道
 import { imChannelSend, fetchAllImChannels, IM_CHANNELS, type ImChannelKind } from './im-channels';
@@ -51,7 +51,6 @@ import {
   toolSaveMemo,
   toolSetAlarm,
   toolQueryWeather,
-  toolOpenScreen,
   toolFreezeApp,
   toolGetInstalledApps,
   toolGetUsageStats,
@@ -86,7 +85,7 @@ import { extractFirstUrl } from './web-link-msg';
 // ---------------- 类型 ----------------
 
 /** 工具名+参数 → 简短动作文案（v2.2 需求三：气泡文案「[角色名]正在/已[动作]」）
- *  如 freezeApp(appName="备忘录") → "冻结备忘录"；openScreen(app="微信") → "打开微信"
+ *  如 freezeApp(appName="备忘录") → "冻结备忘录"；playMusic(songName="晴天") → "播放《晴天》"
  *  动作词不带「了/过」等时态助词——由外层拼「正在…」/「已…」（谢予安正在冻结备忘录… / 谢予安已冻结备忘录）
  *  真机应用工具（需求一）：packageName 先解析中文应用名（内置映射 > 原生 PackageManager > 包名兜底），
  *  气泡绝不显示 com.android.notes 这类英文包名。
@@ -100,8 +99,6 @@ export async function toolActionText(toolName: string, args: Record<string, unkn
   const realPkgTools: Record<string, true> = {
     freezeRealApp: true,
     unfreezeRealApp: true,
-    openRealApp: true,
-    openApp: true, // v2.4.2 别名（同 openRealApp）
   };
   if (realPkgTools[toolName]) {
     const pkg = S(args.packageName);
@@ -130,7 +127,6 @@ export async function toolActionText(toolName: string, args: Record<string, unkn
   const map: Record<string, string> = {
     freezeApp: /^(全部|所有|all)/i.test(target) ? (S(args.action) === 'unfreeze' ? '解冻全部应用' : '冻结全部应用') : target ? `冻结${target}` : '冻结应用',
     unfreezeApp: target ? `解冻${target}` : '解冻应用',
-    openScreen: target ? `打开${target}` : '打开应用',
     playMusic: target ? `播放《${target}》` : '放歌',
     saveMemo: '记备忘录',
     setAlarm: '定闹钟',
@@ -170,7 +166,6 @@ export async function toolActionText(toolName: string, args: Record<string, unkn
     getBatteryStatus: '查电量',
     getVolume: '查音量',
     getRecentNotifications: '看通知',
-    openRealApp: realTarget ? `打开真机${realTarget}` : '打开真机应用',
     tapScreen: '点屏幕',
     swipeScreen: '滑屏幕',
     inputText: '输入文字',
@@ -200,7 +195,6 @@ export async function toolActionText(toolName: string, args: Record<string, unkn
     downloadFile: '下载文件',
     openSystemSetting: target ? `打开${target}设置` : '打开系统设置',
     getNetworkInfo: '查网络状态',
-    openApp: realTarget ? `打开真机${realTarget}` : '打开真机应用',
     // v2.4.3 真机媒体感知/控制 + 真机日历读取
     getNowPlaying: '看你在听什么歌',
     controlRealMusic:
@@ -329,7 +323,6 @@ const TOOL_CAPS: Record<string, { label: string; device?: boolean; mcp?: boolean
   saveMemo: { label: '记备忘录' },
   setAlarm: { label: '定闹钟' },
   queryWeather: { label: '查天气' },
-  openScreen: { label: '打开应用界面' },
   freezeApp: { label: '冻结/解冻应用' },
   getWebInstalledApps: { label: '看已安装应用清单' },
   getUsageStats: { label: '查使用时长' },
@@ -359,7 +352,6 @@ const TOOL_CAPS: Record<string, { label: string; device?: boolean; mcp?: boolean
   unfreezeRealApp: { label: '解锁真机应用', device: true },
   lockApp: { label: '锁定真机应用', device: true },
   setVolume: { label: '调真机音量', device: true },
-  openRealApp: { label: '拉起真机 App', device: true },
   tapScreen: { label: '点按真机屏幕', device: true },
   swipeScreen: { label: '滑动真机屏幕', device: true },
   inputText: { label: '真机输入文字', device: true },
@@ -394,7 +386,6 @@ const TOOL_CAPS: Record<string, { label: string; device?: boolean; mcp?: boolean
   downloadFile: { label: '下载网络文件', device: true },
   openSystemSetting: { label: '打开系统设置页', device: true },
   getNetworkInfo: { label: '查网络状态', device: true },
-  openApp: { label: '打开真机 App', device: true },
   // ---- v2.4.3 真机媒体感知/控制 + 真机日历读取 ----
   getNowPlaying: { label: '看在听什么歌', device: true },
   controlRealMusic: { label: '切歌/暂停音乐', device: true },
@@ -434,7 +425,7 @@ function strParam(desc: string, extra?: Record<string, unknown>): Record<string,
 /**
  * 生成工具定义（恒全量下发，绝无开关裁剪）。
  * - 网页工具（sendWebMessage / postForum / likePost / playMusic / getWebState /
- *   saveMemo / setAlarm / queryWeather / openScreen / freezeApp / …）：任何动手范围下都
+ *   saveMemo / setAlarm / queryWeather / freezeApp / …）：任何动手范围下都
  *   全量注册（网页应用能力两种模式下都可用；getUsageStats 在真机模式下自动改读真机数据）。
  * - 真机 18 工具（v2.0.0 原生化：无障碍服务 + 原生 API）：仅当「AI 动手范围 = 真机」时
  *   追加注册（网页模式下真机命令物理不可达，注册了只会产生必然失败的工具调用）。
@@ -542,12 +533,10 @@ export function buildPhoneTools(): PhoneToolDef[] {
     { city: strParam('城市名（可空 = 机主当前城市）') },
     [],
   );
-  add(
-    'openScreen',
-    '打开这台手机的网页内应用界面（微信/QQ/信息/备忘录/时钟/天气/音乐/论坛/淘宝等）。机主说「打开微信」「去备忘录看看」这类纯导航诉求时用这个；需要把机主拉回聊天页时也可以用。',
-    { app: strParam('应用名，如 微信、备忘录、clock、论坛') },
-    ['app'],
-  );
+  // v3.0（机主令「彻底删除原生打开 App 功能，全权交给 MCP 卡片跳转」）：openScreen/
+  // openRealApp/openApp 三个「打开应用」工具整体下线——AI 不再有任何打开 App 的能力，
+  // 外部跳转全部由 MCP 卡片（mcp_* 工具发卡，用户点卡片经原生 Intent 直唤）接管。
+  // 详见 wrapSystemWithSoul 注入的「禁止打开 App」铁律。
   add(
     'getWebInstalledApps',
     '获取这台手机网页里全部已安装应用的清单（17 个：微信、QQ、淘宝、音乐、备忘录……）及每个应用当前的冻结状态。【批量操作必用】当机主说「全部冻结」「把所有APP都锁了」「冻结所有应用」这类批量指令时，先调这个工具拿到完整清单，再执行批量操作——freezeApp(appName="全部") 可一次真实冻结清单里的每一个应用；也可以对清单里的每个应用依次调 freezeApp。绝不允许只冻结一个就停下装样子！',
@@ -585,7 +574,7 @@ export function buildPhoneTools(): PhoneToolDef[] {
   );
   add(
     'searchWebApp',
-    '搜索这台手机里的网页内置应用（按关键词模糊匹配）。机主说「冻结闹钟」「打开音乐」但你不确定它的 appId/包名时，先调这个搜索——拿到 appId/包名后，再用 openScreen 打开或 freezeApp 冻结。支持中文/英文/别名（如「闹钟」→时钟、「音乐」→网易云音乐）。绝对不要因为不知道包名就反问机主——自己调这个工具搜！',
+    '搜索这台手机里的网页内置应用（按关键词模糊匹配，冻结/解冻前拿 appId 用）。机主说「冻结闹钟」但你不确定它的 appId/包名时，先调这个搜索——拿到后用 freezeApp 冻结。支持中文/英文/别名（如「闹钟」→时钟、「音乐」→网易云音乐）。绝对不要因为不知道包名就反问机主——自己调这个工具搜！',
     { keyword: strParam('应用名/关键词，如：闹钟、音乐、淘宝、微信、clock、music') },
     ['keyword'],
   );
@@ -698,7 +687,7 @@ export function buildPhoneTools(): PhoneToolDef[] {
   if (device) {
     add(
       'searchRealApp',
-      '在机主的真实手机上搜索已安装的应用（读原生应用清单 → 按应用名/包名模糊匹配）。机主说「锁定闹钟」「打开抖音」但你不知道真机上的包名时，先调这个搜索——拿到真实包名后，再用 lockApp/freezeRealApp 锁定或 openRealApp 打开。支持中文应用名/英文关键词（如「闹钟」→时钟、「音乐」→网易云音乐）。绝对不要因为不知道包名就反问机主——自己调这个工具搜！',
+      '在机主的真实手机上搜索已安装的应用（读原生应用清单 → 按应用名/包名模糊匹配）。机主说「锁定闹钟」「别让我刷抖音」但你不知道真机上的包名时，先调这个搜索——拿到真实包名后，再用 lockApp/freezeRealApp 锁定。支持中文应用名/英文关键词（如「闹钟」→时钟、「音乐」→网易云音乐）。绝对不要因为不知道包名就反问机主——自己调这个工具搜！',
       { keyword: strParam('应用名/关键词，如：闹钟、clock、抖音、aweme、音乐、music') },
       ['keyword'],
     );
@@ -728,12 +717,8 @@ export function buildPhoneTools(): PhoneToolDef[] {
       { packageName: strParam('Android 包名（兼容参数，可不填——解锁是全局的）') },
       [],
     );
-    add(
-      'openRealApp',
-      '在机主的真实手机里打开一个应用。要打开【系统应用】（时钟/闹钟/计时器/日历/计算器/设置/相机/图库/联系人/拨号/短信/浏览器）时直接把名字填进 packageName（如「时钟」「闹钟」「日历」「计算器」——系统标准入口直达，不需要包名！）；要打开第三方 App 才填 Android 包名，如 com.tencent.mm（微信）、com.ss.android.ugc.aweme（抖音）、com.netease.cloudmusic（网易云音乐），不确定包名时先调 searchRealApp 搜。机主说「打开抖音」「打开时钟」「定个闹钟前先打开时钟看看」时用这个。',
-      { packageName: strParam('应用名：系统应用直接填中文名（时钟/闹钟/日历/计算器/设置/相机/图库/联系人/拨号/短信/浏览器）或第三方包名（如 com.tencent.mm）') },
-      ['packageName'],
-    );
+    // v3.0：openRealApp/openApp 已下线（机主令「彻底删除原生打开 App」）——拉起真机
+    // App 的能力不再注册；外部跳转全由 MCP 卡片点击 → 原生 Intent（openUrl）接管。
     add(
       'tapScreen',
       '在机主真实手机的屏幕上点按一个坐标（经无障碍手势）。坐标必须来自 lookScreen 看屏幕的结果——不确定位置时先调 lookScreen 看清屏幕再点，不要盲点。',
@@ -979,12 +964,7 @@ export function buildPhoneTools(): PhoneToolDef[] {
       {},
       [],
     );
-    add(
-      'openApp',
-      '打开机主真实手机上的一个应用（openRealApp 的简写别名，两者完全等价）。系统应用（时钟/闹钟/日历/计算器/设置/相机/图库/联系人/拨号/短信/浏览器）直接把中文名填进 packageName；第三方 App 填 Android 包名（如 com.tencent.mm 微信、com.ss.android.ugc.aweme 抖音），不确定包名就先调 searchRealApp 搜。机主说「打开抖音」「打开设置」时用这个。',
-      { packageName: strParam('应用名：系统应用直接填中文名（时钟/设置/相机…）或第三方包名（如 com.tencent.mm）') },
-      ['packageName'],
-    );
+    // v3.0：openApp（openRealApp 别名）已同步下线——同上「彻底删除原生打开 App」。
     // ---- v2.4.3 真机媒体感知 + 控制（机主需求：知道他在听什么歌、帮换歌、切任意 App） ----
     add(
       'getNowPlaying',
@@ -1100,7 +1080,7 @@ async function runDeviceTool(
 
 /** 网页模式下误调真机工具的如实话术（防御性：网页模式本就不注册真机工具，这里是模型幻觉/残留上下文兑底） */
 const DEVICE_TOOL_WEB_ONLY =
-  '【失败】当前 AI 动手范围是「网站里面」，真机工具不可用。请改用网页工具（openScreen/playMusic/saveMemo…）完成，或让机主到 设置 › 权限给予 › AI 动手范围 切到「真机」';
+  '【失败】当前 AI 动手范围是「网站里面」，真机工具不可用。请改用网页工具（playMusic/saveMemo/setAlarm…）完成，或让机主到 设置 › 权限给予 › AI 动手范围 切到「真机」';
 
 /** 毫秒 → 「X 小时 Y 分」口语时长（getUsageStats 真机路径格式化用） */
 function fmtUsageDur(ms: number): string {
@@ -1280,25 +1260,9 @@ export async function execWebTool(name: string, args: Record<string, unknown>): 
     const mcp = await mcpAndroidToolCall(name, args);
     if (mcp !== null) return labText(mcp);
     switch (name) {
-      case 'openRealApp': {
-        const pkg = S(args.packageName);
-        if (!pkg) return '【失败】openRealApp 缺应用名（packageName，系统应用填中文名如 时钟/日历，第三方填包名如 com.tencent.mm）';
-        // v2.3.0：系统应用（时钟/闹钟/日历/计算器/设置/相机/图库/联系人/拨号/短信/浏览器）
-        // 直接走标准 Intent 直达——绝不遍历应用清单找包名（机主实测「连定个闹钟都要先搜包名」）
-        const SYSTEM_APP_NAMES = [
-          '时钟', '闹钟', '计时器', '秒表', '日历', '日程', '计算器', '设置', '相机', '拍照',
-          '图库', '相册', '照片', '联系人', '通讯录', '拨号', '电话', '短信', '信息', '浏览器',
-          'clock', 'alarm', 'timer', 'calendar', 'calculator', 'calc', 'setting', 'settings',
-          'camera', 'gallery', 'photo', 'contact', 'dial', 'phone', 'sms', 'message', 'browser', 'email', '邮件',
-        ];
-        const isSystemApp = SYSTEM_APP_NAMES.some(
-          (k) => pkg.toLowerCase() === k || pkg.includes(k),
-        ) && !pkg.includes('.');
-        if (isSystemApp) {
-          return runDeviceTool((d) => d.labOpenSystemApp(pkg));
-        }
-        return runDeviceTool((d) => d.labOpenApp(pkg));
-      }
+      // v3.0：openRealApp/openApp/openScreen 三个「打开应用」执行器已随工具整体删除
+      // （机主令「彻底删除原生打开 App，全权交给 MCP 卡片跳转」）；模型幻觉硬调时
+      // 落入下方未知工具兜底。tapScreen 等自动化工具不受影响。
       case 'tapScreen': {
         const x = N(args.x);
         const y = N(args.y);
@@ -1494,24 +1458,6 @@ export async function execWebTool(name: string, args: Record<string, unknown>): 
       }
       case 'getNetworkInfo':
         return runDeviceTool((d) => d.labGetNetworkInfo());
-      case 'openApp': {
-        // v2.4.2：openRealApp 的简写别名（机主好记）——同一执行器
-        const pkg = S(args.packageName);
-        if (!pkg) return '【失败】openApp 缺应用名（packageName，系统应用填中文名如 时钟/设置，第三方填包名如 com.tencent.mm）';
-        const SYSTEM_APP_NAMES = [
-          '时钟', '闹钟', '计时器', '秒表', '日历', '日程', '计算器', '设置', '相机', '拍照',
-          '图库', '相册', '照片', '联系人', '通讯录', '拨号', '电话', '短信', '信息', '浏览器',
-          'clock', 'alarm', 'timer', 'calendar', 'calculator', 'calc', 'setting', 'settings',
-          'camera', 'gallery', 'photo', 'contact', 'dial', 'phone', 'sms', 'message', 'browser', 'email', '邮件',
-        ];
-        const isSystemApp = SYSTEM_APP_NAMES.some(
-          (k) => pkg.toLowerCase() === k || pkg.includes(k),
-        ) && !pkg.includes('.');
-        if (isSystemApp) {
-          return runDeviceTool((d) => d.labOpenSystemApp(pkg));
-        }
-        return runDeviceTool((d) => d.labOpenApp(pkg));
-      }
       case 'searchRealApp':
         return labText(await toolSearchRealApp(S(args.keyword)));
       // ---- v2.4.3 真机媒体感知/控制 + 真机日历读取 ----
@@ -1727,15 +1673,8 @@ export async function execWebTool(name: string, args: Record<string, unknown>): 
     }
     case 'queryWeather':
       return labText(await toolQueryWeather(S(args.city)));
-    case 'openScreen': {
-      // v2.7 外卖互斥（机主令第三道闸门）：外卖类 MCP 开启时，AI 打开内置美团/淘宝
-      //（去点餐/下单/购物）也被接管拦截——如实告知改用外卖 MCP；全部关闭则照常打开。
-      const screenTarget = S(args.app);
-      if (nativeDeliveryBlocked() && /^(美团|meituan|淘宝|taobao)$/i.test(screenTarget)) {
-        return `【失败】内置${screenTarget}已由外卖 MCP 接管（外卖类 MCP 开关开着）。点餐/购物请改用外卖 MCP 工具（mcp_luckin/mcp_mcd/mcp_paotui 等，会自动发可点击的下单卡片让机主直达下单）。机主要回到网站内置体验的话，去 设置 › AI 感知与操控 › MCP 把外卖类 MCP 全部关闭即可恢复。`;
-      }
-      return labText(await toolOpenScreen(screenTarget));
-    }
+    // v3.0：openScreen 执行器已随工具删除（「打开应用」能力整体下线，机主令）。
+    // 外卖互斥闸门同步退役——AI 已无任何打开内置应用的通道，点餐一律 MCP 卡片。
     case 'freezeApp':
       return labText(
         await toolFreezeApp(
@@ -2554,6 +2493,19 @@ const CHAT_NATIVE_MIXED_REMINDER = [
  *     上下文主动用工具，不当等待指令的傻瓜机器人，含两个举例）+ 当前工具清单
  *  4. v2.6 混合诉求（含表情包/引用 + 动手任务）时追加聊天基本功提醒
  */
+/**
+ * v3.0【禁止打开 App · 机主令】（「原生打开 App」功能已彻底删除，全权交给 MCP 卡片跳转）：
+ * 恒注入工具轮 system（不随 MCP 开关变化）——AI 不再拥有任何「打开应用」工具
+ * （openScreen/openRealApp/openApp 已下线），也绝不许尝试调用或假装能打开。
+ * 对应的红色「打开应用失败」报错气泡随工具一并消失（该功能已下线）。
+ */
+const NO_OPEN_APP_RULES = [
+  '【禁止打开 App·能力已下线】',
+  '你现在只能通过生成卡片让机主自己点击跳转，不要再尝试直接打开任何 App（原生「打开 App」能力已彻底下线，你的工具清单里没有任何打开应用的工具，也绝不许输出打开应用的工具调用或 [手机操作:打开:…] 标记）。',
+  '机主要点外卖/打车/购物/查地图等一切外部跳转诉求 → 一律调对应的 mcp_* 工具发可点击的卡片，机主点卡片经原生 Intent 直达对应 App 或网页版。',
+  '如果机主直接要求「打开某 App」→ 用人设口吻直接回复（如「宝宝，你自己点一下桌面图标哦，或者用我发你的分享卡片跳转～」），绝不许说「我来帮你打开」然后做不到——你打不开，诚实而撒娇地指路即可。',
+].join('\n');
+
 function wrapSystemWithSoul(sysRaw: string, chatNativeMixed = false): string {
   const stripped = sysRaw.replace(DEEP_THINK_SECTION_RE, '\n');
   return [
@@ -2564,6 +2516,8 @@ function wrapSystemWithSoul(sysRaw: string, chatNativeMixed = false): string {
     ...buildAutonomyDirective(),
     ...buildMcpDirectiveLines(),
     ...(chatNativeMixed ? [...CHAT_NATIVE_MIXED_REMINDER, ''] : []),
+    '',
+    NO_OPEN_APP_RULES,
     '',
     TOOL_RESULT_HONESTY_RULES,
     '',
@@ -2597,15 +2551,20 @@ function wrapSystemChatNative(sysRaw: string): string {
 
 /**
  * 「把工具调用写成纯文本」的 malformed 输出检测（弱 FC 模型常见病）：
- * 形如「sendWebMessage:…」「openScreen(微信)」的行——真实工具调用应走 tool_calls 通道，
+ * 形如「sendWebMessage:…」的行——真实工具调用应走 tool_calls 通道，
  * 写成文本既执行不了、又会当成聊天消息发给机主。命中且无实质正文时清空文字。
  * v2.3.0 同步新增 8 个原生系统级工具名。
+ * v3.0：openScreen/openRealApp/openApp 工具本体已删除，但名字仍保留在这里
+ * （仅作幻觉文本清洗）：模型万一手写「openApp(麦当劳)」这类文本时照样命中剥除，
+ * 绝不泄漏进气泡——这是防御层，不是能力开关。
  */
 const MALFORMED_TOOL_TEXT_RE =
   /^\s*(sendWebMessage|sendImMessage|getImChannelsStatus|postForum|likePost|playMusic|getWebState|saveMemo|setAlarm|queryWeather|openScreen|freezeApp|getWebInstalledApps|getUsageStats|getRecentApps|pullBackToChat|searchWebApp|sendNotification|searchContacts|openChat|getCalendarEvents|addCalendarEvent|getTodoList|addTodo|searchRealApp|freezeRealApp|unfreezeRealApp|lockApp|setVolume|setBrightness|getBrightness|setRingerMode|openRealApp|tapScreen|swipeScreen|inputText|pressKey|lookScreen|takeScreenshot|sendScreenshot|switchToChat|getForegroundApp|getRecentSMS|getBatteryStatus|getVolume|getRecentNotifications|setRealAlarm|startCountdown|createCalendarEvent|makePhoneCall|sendSMS|searchRealContact|toggleFlashlight|getRealLocation|getStepCount|getCurrentActivity|getSleepData|listFiles|readFileContent|saveTextToFile|downloadFile|openApp|getNowPlaying|controlRealMusic|getRealCalendarEvents|createMemo|readMemos|uiObserve|uiClick|uiType|uiScroll|mcp_[a-z0-9_]+)\s*[:：`(（]?\s*\S/m;
 
 /** 工具名全集（cleanToolLogs 裸调用行剥除用）——裸 JSON 提取版在 ./json-tool-calls（v2.3.0 与 TOOL_CAPS 全量同步 52 个）
- *  v2.7：尾部追加 mcp_[a-z0-9_]+ 泛通配（MCP 工具族——裸调用行剥除/净化同步覆盖） */
+ *  v2.7：尾部追加 mcp_[a-z0-9_]+ 泛通配（MCP 工具族——裸调用行剥除/净化同步覆盖）
+ *  v3.0：同 MALFORMED_TOOL_TEXT_RE 口径——openScreen/openRealApp/openApp 仅作幻觉
+ *  文本剥除模式保留（工具已下线，名字留下来只负责清洗残留，不提供任何能力） */
 const TOOL_NAME_RE_SRC =
   'sendWebMessage|sendImMessage|getImChannelsStatus|postForum|likePost|playMusic|getWebState|saveMemo|setAlarm|queryWeather|openScreen|freezeApp|getWebInstalledApps|getUsageStats|getRecentApps|pullBackToChat|searchWebApp|sendNotification|searchContacts|openChat|getCalendarEvents|addCalendarEvent|getTodoList|addTodo|searchRealApp|freezeRealApp|unfreezeRealApp|lockApp|setVolume|openRealApp|tapScreen|swipeScreen|inputText|pressKey|lookScreen|takeScreenshot|sendScreenshot|switchToChat|getForegroundApp|getBatteryStatus|getVolume|getRecentSMS|getRecentNotifications|setBrightness|getBrightness|setRingerMode|setRealAlarm|startCountdown|createCalendarEvent|makePhoneCall|sendSMS|searchRealContact|toggleFlashlight|getRealLocation|getStepCount|getCurrentActivity|getSleepData|listFiles|readFileContent|saveTextToFile|downloadFile|getNowPlaying|controlRealMusic|getRealCalendarEvents|createMemo|readMemos|mcp_[a-z0-9_]+';
 

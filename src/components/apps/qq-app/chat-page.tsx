@@ -134,7 +134,7 @@ import { buildAvatarBlock, ensureAvatarDesc, noteAvatarChanged } from '@/lib/ios
 // 手动「文字图片」为卡片版（autoCardText），不走生图
 // 【20-d】补充流式分段 carry-over 工具（splitUnfinishedPhotoTag/stripUnfinishedPhotoTag）：
 // 流式把 [图片:xxx] 标签切成两段时跨段拼接还原 + 尾部半截标签兜底剥除（与微信/信息端同口径）
-import { buildPhotoDescHistory, buildPhotoTagRule, downloadImageSrc, extractPhotoTags, generateCharacterPhoto, imgGenConfigReady, notePhotoMemory, splitUnfinishedPhotoTag, stripUnfinishedPhotoTag, type PhotoTag } from '@/lib/imggen';
+import { buildPhotoDescHistory, buildPhotoTagRule, extractPhotoTags, generateCharacterPhoto, imgGenConfigReady, notePhotoMemory, saveImageToAlbumSmart, splitUnfinishedPhotoTag, stripUnfinishedPhotoTag, type PhotoTag } from '@/lib/imggen';
 import { autoCardText } from '@/lib/textcard';
 import { TextCardActionSheet, TextCardBubble } from '@/components/apps/text-card-bubble';
 import { ImageRegenSheet } from '@/components/apps/image-regen-sheet';
@@ -197,6 +197,7 @@ import { FamilyBubble, FamilyDetailPage, LocationBubble, LocationPickerPage, Pay
 import { BOND_MSG_POINTS, ChatLayer, MsgPacket, QQMsg, QQUser, QQ_BLUE, addBondPoints, applyAiActions, bondHintTextOf, buildPersonaPrompt, cardStateLabel, collectPendingCards, compressImageFile, copyTextWithToast, drainAiEvents, expireStaleSingleCards, fmtChatTime, isTransferReceiptMsg, loadMsgs, nextCid, pushAiEvent, qqPatHistoryLine, qqQueueAdd, qqQueueDelete, qqQueuedTurns, qqQuoteTime, qqSessionEpoch, readQqClapText, richToQqMsg, saveMsgs, transferReceiptAiText, uid } from './core';
 import { qqUnreads } from './pages';
 import { QQ_QUICK_META, QqImageBubble, QqPlusGrid, QqStickerBubble, QqStickerPanel, QqTextCardSheet } from './stickers';
+import { ImagePendingBubble, WxPhotoViewer } from '../photo-stack';
 import { canPay, executePayment, fmtMoney, gainToWallet, loadBankCards, loadPayPwd, loadWallet, methodLabel, round2 } from './wallet';
 import { QqAvatar, QqMetaUnderAvatar, QqMetaUnderBubble, QqQuoteThumb, qqMarkPeerRead } from './widgets';
 
@@ -1811,32 +1812,48 @@ export function ChatPage({
       }
       const cfg = useSettings.getState().imgGenConfig;
       if (!cfg.enabled || !imgGenConfigReady(cfg)) {
-        // 未配置生图：降级为「文字图片」卡片（无「正在拍照…」行，卡片即最终形态）
+        // 未配置生图：降级为「文字图片」卡片（无占位卡，卡片即最终形态）
         for (const job of jobs.slice(0, 2)) {
           enqueue([{ id: uid(), role: 'peer', content: '', time: Date.now(), kind: 'textcard', card: { text: job.desc } }]);
         }
         return;
       }
       for (const job of jobs.slice(0, 2)) {
-        enqueue([{ id: uid(), role: 'peer', content: '', time: Date.now(), kind: 'sys', sys: { text: `「${peer.name}」正在拍照…` } }]);
+        // v3.0 生图体验重构（机主令「拒绝空白」）：立刻插入占位气泡（方形占位 + 旋转
+        // Loading），生图完成原地替换为真实图片（QQ 端 content=img.src=dataURL 同步写）；
+        // 失败原地降级为【文字图片】卡片——不弹红色报错、不插「生成失败」系统行。
+        const pid = uid();
+        setMsgs((prev) => [
+          ...prev,
+          { id: pid, role: 'peer', content: '', time: Date.now(), kind: 'image' as const, img: { src: '', desc: job.desc, pending: true } },
+        ]);
         void (async () => {
           try {
             const r = await generateCharacterPhoto({ cfg, contactId: peer.id, desc: job.desc, charName: peer.name, useRef: job.useRef });
             void addAlbum(peer.id, r.src, { desc: job.desc, origin: 'ai' });
             void addVisionDecision({ contactId: peer.id, app: 'qq', action: 'imggen', targetId: '', imgSrc: r.src, reason: job.desc });
             notePhotoMemory(peer.id, 'qq', job.desc);
-            // QQ 端图片 dataURL 存 content（QqImageBubble 读 m.content），img.src 同步填上与微信端一致
-            enqueue([{ id: uid(), role: 'peer', content: r.src, time: Date.now(), kind: 'image', img: { src: r.src, desc: job.desc } }]);
+            // 原地替换：占位卡 → 真实图片气泡（QQ 端 content=dataURL 供 QqImageBubble 读，img.src 同步）
+            setMsgs((prev) =>
+              prev.map((x) =>
+                x.id === pid && x.kind === 'image' && x.img?.pending
+                  ? { ...x, content: r.src, img: { src: r.src, desc: job.desc } }
+                  : x,
+              ),
+            );
             // 相册缓存刷新：下一轮 AI 可用 [选图发送] 把这张照片再发出来
             void listAlbumsForChat(peer.id, me.id).then((list) => {
               albumCacheRef.current = list;
             });
           } catch {
-            // 生成失败：降级为文字图片卡片（先落一行系统提示说明状态，不阻塞聊天）
-            enqueue([
-              { id: uid(), role: 'peer', content: '', time: Date.now(), kind: 'sys', sys: { text: '照片生成失败，已改为文字图片' } },
-              { id: uid(), role: 'peer', content: '', time: Date.now(), kind: 'textcard', card: { text: job.desc } },
-            ]);
+            // 生成失败优雅兜底（机主令：不弹红色报错）——占位卡原地降级为【文字图片】卡片
+            setMsgs((prev) =>
+              prev.map((x) =>
+                x.id === pid
+                  ? { ...x, kind: 'textcard' as const, content: '', img: undefined, card: { text: job.desc } }
+                  : x,
+              ),
+            );
           }
         })();
       }
@@ -3144,6 +3161,18 @@ export function ChatPage({
   // 补回 photoJobsRef → 用后台接力投递 flush 补做生成（生成/降级卡片/相册/决策日志/记忆挂点全复用，
   // 走 scheduleAiDelivery 全局队列，页面随后被关也不中断；快照已清，effect 重跑幂等）
   useEffect(() => {
+    // v3.0 占位卡尸体清扫：生成中途进程被杀/会话被切 → 挂载时残留的 pending 占位卡
+    // 原地降级为【文字图片】卡片，不给用户留一个永远转圈的空白。
+    const stalePending = msgs.filter((m) => m.kind === 'image' && m.img?.pending);
+    if (stalePending.length > 0) {
+      setMsgs((prev) =>
+        prev.map((x) =>
+          x.kind === 'image' && x.img?.pending
+            ? { ...x, kind: 'textcard' as const, content: '', img: undefined, card: { text: x.img?.desc ?? '' } }
+            : x,
+        ),
+      );
+    }
     const kvKey = `qq-photo-jobs:${sessionKey}`;
     const saved: unknown = kvGet<unknown>(kvKey);
     kvDel(kvKey);
@@ -4096,10 +4125,17 @@ export function ChatPage({
         regenerate(m);
         break;
       case 'saveimg': {
-        // 图片保存到设备：dataURL 直接以 <a download> 触发下载（QQ 图片 dataURL 存 content）
+        // v3.0（机主令「下载保存到手机真实相册」）：原生桥 saveImageToAlbum 优先（相册
+        // App 即刻可见），纯网页/旧 APK 回退浏览器下载（QQ 图片 dataURL 存 content）
         const src = m.kind === 'image' ? m.content : '';
-        if (src && downloadImageSrc(src)) onToast('已保存到设备');
-        else onToast('保存失败');
+        if (!src) {
+          onToast('保存失败');
+          break;
+        }
+        void (async () => {
+          const r = await saveImageToAlbumSmart(src);
+          onToast(r.message);
+        })();
         break;
       }
       case 'regenimg': {
@@ -5013,8 +5049,16 @@ export function ChatPage({
                   <div {...bubblePress}>
                     <LocationBubble loc={m.loc} onClick={() => onToast('位置详情暂未开放')} />
                   </div>
+                ) : m.kind === 'image' && m.img?.pending ? (
+                  /* v3.0 生图占位卡（机主令「拒绝空白」）：方形占位 + 旋转 Loading，
+                     生成完成原地替换为真实图片气泡；失败原地降级为文字图片卡 */
+                  <div className={`flex min-w-0 max-w-[calc(100%-96px)] flex-col ${mine ? 'items-end' : 'items-start'}`}>
+                    <div className="min-w-0" data-testid="qq-img-pending-wrap">
+                      <ImagePendingBubble desc={m.img.desc} />
+                    </div>
+                  </div>
                 ) : m.kind === 'image' ? (
-                  /* 图片气泡：点击开大图（黑底居中；多选模式下点选勾选不开大图）；长按菜单含保存/重新生成 */
+                  /* 图片气泡：点击开大图（毛玻璃全屏 + 双指缩放 + 下载/重新生成；多选模式下点选勾选不开大图）；长按菜单含保存/重新生成 */
                   <div className={`flex min-w-0 max-w-[calc(100%-96px)] flex-col ${mine ? 'items-end' : 'items-start'}`}>
                     <div
                       {...bubblePress}
@@ -6169,17 +6213,46 @@ export function ChatPage({
           />
         ) : null;
       })()}
-      {/* 图片大图查看器（点图片气泡打开；点任意处关闭）：黑底居中大图，与信息端同款观感 */}
+      {/* v3.0 图片大图查看器（机主令「沉浸式交互」）：全屏毛玻璃 + 底部滑入 + 双指缩放/双击缩放
+          + 底部毛玻璃胶囊【下载】（原生存相册）/【重新生成】（弹提示词编辑弹层，提交后原地替换） */}
       {imgViewer && (
-        <div
-          className="absolute inset-0 z-[90] flex items-center justify-center bg-black/90"
-          data-testid="qq-img-viewer"
-          role="dialog"
-          aria-label="图片预览"
-          onClick={() => setImgViewer(null)}
-        >
-          <img src={imgViewer} alt="图片预览" className="max-h-[80%] max-w-[92%] rounded-[6px] object-contain" />
-        </div>
+        <WxPhotoViewer
+          urls={[imgViewer]}
+          index={0}
+          testId="qq-img-viewer"
+          onClose={() => setImgViewer(null)}
+          onIndexChange={() => {}}
+          onSave={(src) => {
+            void (async () => {
+              const r = await saveImageToAlbumSmart(src);
+              onToast(r.message);
+            })();
+          }}
+          canRegen={(src) => {
+            const m = msgs.find((x) => x.kind === 'image' && (x.content === src || x.img?.src === src));
+            return !!m && (m.role === 'peer' || !!m.img?.fromCard);
+          }}
+          onRegen={(src) => {
+            const m = msgs.find((x) => x.kind === 'image' && (x.content === src || x.img?.src === src));
+            if (!m) {
+              onToast('未找到这张图片的消息');
+              return;
+            }
+            const cfg = useSettings.getState().imgGenConfig;
+            if (!cfg.enabled || !imgGenConfigReady(cfg)) {
+              onToast('请先在 设置 › 图像生成 完成配置');
+              return;
+            }
+            if (m.role !== 'peer' && !m.img?.fromCard) {
+              onToast('这张图片不支持重新生成');
+              return;
+            }
+            setRegenImgDesc(m.img?.desc ?? '');
+            setRegenImgError('');
+            setRegenImgId(m.id);
+            setImgViewer(null); // 关掉大图让提示词编辑弹层可见（提交后原地替换）
+          }}
+        />
       )}
       {/* 支付密码验证浮层（开启支付密码后红包/转账发送前弹出自绘键盘） */}
       {gate ? (
