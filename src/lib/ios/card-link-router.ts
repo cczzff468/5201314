@@ -264,3 +264,18 @@ export function openCardLink(input: CardLinkInput): void {
   openAIBrowser({ url: route.url, origin: 'link' });
 }
 
+/**
+ * v2.9 统一收口入口（机主令「抽一个公共的 openExternalCard(url, fallback)，所有
+ * MCP 卡片按钮统一调用，禁止各卡片自己写跳转」）：
+ * - url 为深链 scheme（imeituan:// 等非 http 协议）且给了 fallback → L1 直拉+1.5s
+ *   计时降级开 fallback；
+ * - url 为 https（App Links 官方域等）→ 原样透传直接打开（系统自决拉起已装 App，
+ *   禁止改拼 scheme）；
+ * - 反内嵌域 / 外卖类按路由规则走系统浏览器；其余进 AI 内嵌浏览器（拒嵌自动降级）。
+ * 新卡片组件一律用它，不要自己 window.open / location.href。
+ */
+export function openExternalCard(url: string, fallback?: string): void {
+  const u = (url || '').trim();
+  const isDeepLink = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(u) && !/^https?:\/\//i.test(u);
+  openCardLink(isDeepLink && fallback ? { appLink: u, webUrl: fallback } : { webUrl: u });
+}
