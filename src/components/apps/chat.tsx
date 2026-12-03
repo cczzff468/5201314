@@ -1946,6 +1946,7 @@ function ChatView({
                 title: `${who}正在${phoneOpVerb(cmdName)}…`,
                 status: 'pending',
                 tool: 'phone-op',
+                label: phoneOpVerb(cmdName),
                 op: argText,
               });
               void (async () => {

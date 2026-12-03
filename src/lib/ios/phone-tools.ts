@@ -34,7 +34,7 @@ import { getAiActionTarget, phoneFcReady, buildAutonomyDirective } from './devic
 import { applyToolRouting, looksLikeToolsOverloadError, markToolsOverload } from './tool-routing';
 import type { ApiConfig } from '@/lib/ios/store';
 import type { AwSnapshot } from './activitywatch';
-import { pushToolStatusBubble, updateLastToolStatus } from './tool-status-bubble';
+import { pushToolStatusBubble, updateLastToolStatus, toolPillLabel } from './tool-status-bubble';
 import { extractJsonToolCalls, stripJsonToolCalls } from './json-tool-calls';
 import { mcpAndroidToolCall } from './mcp-bridge';
 import { looksLikeRawToolOutput, sanitizeRawToolNoise, RAW_OUTPUT_REWRITE_NUDGE, CARD_RECEIPT_NUDGE } from './raw-tool-output';
@@ -2296,10 +2296,10 @@ async function execDetIntent(
       label = it.send ? '把截图发进聊天' : '截屏';
       break;
   }
-  // 气泡（与主循环同款 pending → done/fail）
+  // 气泡（与主循环同款 pending → done/fail；v3.9 胶囊主名同步携带）
   const actionText = await toolActionText(toolName, toolArgs);
   if (opts?.sessionKey) {
-    pushToolStatusBubble(opts.sessionKey, { title: `${charName}正在${actionText}...`, status: 'pending' });
+    pushToolStatusBubble(opts.sessionKey, { title: `${charName}正在${actionText}...`, status: 'pending', label: toolPillLabel(toolName, actionText) });
   }
   // v2.4.32 会话上下文补登记：确定性兜底路径此前不登记（getToolSessionContext 拿到的
   // 可能是空/残留值——锁应用等需要联系人身份的工具丢 charName/contactId，拦截窗只显「TA」）
@@ -2356,7 +2356,7 @@ export async function runDeferredForegroundTools(
       actionText = c.fn;
     }
     if (opts.sessionKey && actionText) {
-      pushToolStatusBubble(opts.sessionKey, { title: `${charName}正在${actionText}...`, status: 'pending' });
+      pushToolStatusBubble(opts.sessionKey, { title: `${charName}正在${actionText}...`, status: 'pending', label: toolPillLabel(c.fn, actionText) });
     }
     let result: string;
     try {
@@ -3107,9 +3107,10 @@ export async function runPhoneToolRound(
           updateLastToolStatus(opts.sessionKey, {
             title: coalescedBubbleTitle(charName, bubbleCoalesce!.verb, bubbleCoalesce!.names, 'pending'),
             status: 'pending',
+            label: `${bubbleCoalesce!.verb}应用`,
           });
         } else {
-          pushToolStatusBubble(opts.sessionKey, { title: `${charName}正在${actionText}...`, status: 'pending' });
+          pushToolStatusBubble(opts.sessionKey, { title: `${charName}正在${actionText}...`, status: 'pending', label: toolPillLabel(fn, actionText) });
         }
       }
       // v2.4.46→v2.4.47 防死锁推迟（现仅切回类）：切回瞬间 Cove 自身被拉回前台——
@@ -3128,6 +3129,7 @@ export async function runPhoneToolRound(
           updateLastToolStatus(opts.sessionKey, {
             title: `${charName}回复送达后就${actionText}`,
             status: 'pending',
+            label: toolPillLabel(fn, actionText),
           });
         }
         convo.push({

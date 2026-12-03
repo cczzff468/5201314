@@ -27,6 +27,7 @@
 
 import { kvGet, kvSet } from './idb-kv';
 import { genId } from './db';
+import { mcpAppByToolName } from './mcp-registry';
 
 /** 工具状态气泡的消息载荷 */
 export interface ToolStatusPayload {
@@ -38,9 +39,40 @@ export interface ToolStatusPayload {
   status: 'pending' | 'done' | 'fail';
   /** 工具名（用于合并/去重） */
   tool?: string;
+  /** v3.9 胶囊主名（机主参考图「● 已调用 · 麦当劳MCP」）：MCP 工具 → 注册表应用名+MCP；
+   *  手机操作工具 → 动作词（调音量/查步数）。缺省时组件从 title 推导兜底。 */
+  label?: string;
+  /** v3.9 通知模式：非工具调用的系统通知（如「你强制解开了微信」）——胶囊直接显 title
+   *  原文（不带「已调用 ·」前缀），状态点隐藏。 */
+  plain?: boolean;
   /** v2.4.5 长按「重新操作」：标记路径的原始命令（[手机操作:…] 的参数段）。
   *  有值的气泡才能重试（重新入队执行；FC 工具路径无 args 快照不提供重试） */
   op?: string;
+}
+
+/** v3.9（机主令「把使用 MCP 的提示变成参考图那样：● 已调用 · 麦当劳MCP」）胶囊主名：
+ *  - MCP 工具（mcp_*）→ 注册表应用名 + MCP 后缀（麦当劳 → 麦当劳MCP）；
+ *  - 手机操作/FC 工具 → 动作词（调音量/查步数…）；缺省回退工具名。 */
+export function toolPillLabel(toolName: string, actionText?: string): string {
+  if (toolName.startsWith('mcp_')) {
+    const app = mcpAppByToolName(toolName);
+    return app ? `${app.name}MCP` : 'MCP';
+  }
+  return (actionText || '').trim() || toolName;
+}
+
+/** v3.9 旧存档气泡（无 label）的胶囊名兜底：从旧文案剥离「角色名 + 正在/已/尝试…失败了」
+ *  包装词还原动作词（「谢予安正在调音量…」→「调音量」；解不出回退 undefined 走工具名）。 */
+export function pillLabelFromTitle(title: string): string | undefined {
+  const t = (title || '').trim();
+  if (!t) return undefined;
+  const m =
+    /正在(.+?)(?:\.{3}|…)?$/.exec(t) ??
+    /尝试(.+?)失败了$/.exec(t) ??
+    /回复送达后就(.+)$/.exec(t) ??
+    /^.{1,12}?已(.+)$/.exec(t);
+  const action = m?.[1]?.trim();
+  return action && action.length > 0 && action.length <= 24 ? action : undefined;
 }
 
 /** 统一的消息形状（跨三端；role 按会话所属 App 决定：sms 端用 'assistant'，wx/qq 端用 'peer'） */

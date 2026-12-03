@@ -31,6 +31,7 @@ import {
     Users as UsersIcon,
  
     BookOpen,
+  Blocks,
   } from 'lucide-react';
 import type { AppId, IconStyle } from '@/lib/ios/store';
 import { selectResolvedTheme, useSettings, useSystemDark } from '@/lib/ios/store';
@@ -85,6 +86,8 @@ const AppStoreApp = dynamic(() => import('./appstore'), {
   ssr: false,
   loading: () => <AppSplash appId="appstore" />,
 });
+// MCP 独立 App（液体玻璃控制台：由「设置 › AI 感知与操控 › MCP」升级而来）
+const McpApp = dynamic(() => import('./mcp-app'), { ssr: false, loading: () => <AppSplash appId="mcp" /> });
 const MemoryBankApp = dynamic(() => import('./memory-bank'), {
   ssr: false,
   loading: () => <AppSplash appId="memory" />,
@@ -472,6 +475,16 @@ const APP_DEFS: AppDef[] = [
     glassWindow: true,
   },
   {
+    id: 'mcp',
+    name: 'MCP',
+    // 真实图标：z-ai 生成的液体玻璃立方体（白底粉紫青虹光，任务7）
+    image: '/icons/mcp.png',
+    // 备用线条图（毛玻璃/液态样式时展示）：积木块——「可插拔的工具积木」语义
+    glyph: <Blocks className={GLYPH_CLASS} strokeWidth={GLYPH_STROKE} />,
+    component: McpApp,
+    glassWindow: true,
+  },
+  {
     id: 'memory',
     name: '记忆库',
     image: '/icons/memory-helper.png',
@@ -711,6 +724,7 @@ const APP_IMPORTERS: Record<AppId, () => Promise<unknown>> = {
   cottage: () => import('./cottage'),
   forum: () => import('./forum/forum'),
   reading: () => import('./reading/ReadingApp'),
+  mcp: () => import('./mcp-app'),
   review: () => import('./review'),
 };
 

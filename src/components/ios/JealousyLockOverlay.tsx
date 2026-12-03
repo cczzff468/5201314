@@ -266,6 +266,7 @@ export default function JealousyLockOverlay() {
         pushToolStatusBubble(sessionKey, {
           title: `你强制解开了${appNameForMsg}`,
           status: 'done',
+          plain: true,
         });
         // 「让 AI 知道」补强：tool_status 系统提示不进 AI 上下文，AI 冻结通道补写一条
         // 事件记忆（吃醋锁通道 unlockJealousy('forced') 已写戏剧性记忆，不重复写）

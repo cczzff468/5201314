@@ -42,6 +42,12 @@
  *    停在 <getStepCoun 半个标签名上）与 JSON 括号不配平同口径扣住拼下一段；
  *  - 尾部抢救：闭标签丢失但内层 JSON 参数对象完整延伸到文尾 → 照常提取执行
  *    （后到的孤悬闭标签由剥除链路兜底清掉）。
+ * v3.9 形状 E 通用包裹标签·工具名在内容里（机主实测「让 AI 看步数回复
+ *  <system>getStepCount</system>、查联系人回复 <system>searchRealContact</system>、
+ *  查位置回复 <system>getRealLocation</system>、查文件回复 <system>listFiles</system>」）：
+ *  部分模型把工具名塞进 <system>/<tool>/<function> 这类通用标签的【内容】里当文本输出。
+ *  本版四大函数全部支持——内容三形态归一（纯工具名 / 工具名+参数 JSON / 完整调用
+ *  JSON）+ 属性 name/tool 兜底；闭标签没来的半截走扣留链路（内容须像已知工具名才扣）。
  */
 
 /** 工具名全集（与 phone-tools TOOL_CAPS 全量同步；v2.3.0 共 52 个 + 第二十九轮 7 个感知/浏览器工具）
@@ -73,6 +79,13 @@ const ARGS_KEYS = ['arguments', 'parameters', 'input'] as const;
 const XML_WRAPPER_TAGS = new Set([
   'function_call', 'function_calls', 'tool_call', 'tool_calls', 'fc',
   'antml:function_call', 'antml:function_calls', 'antml:tool_call', 'antml:tool_calls',
+]);
+
+/** v3.9 形状 E 通用包裹标签名：工具名写在【标签内容】里（机主实测 <system>getStepCount</system>）。
+ *  只在内容/属性解析成已知工具调用时才算调用（防普通正文里的 <system> 误伤）。 */
+const XML_GENERIC_TAGS = new Set([
+  'system', 'tool', 'tools', 'function', 'functions',
+  'tool_use', 'use_tool', 'call_tool', 'call', 'cmd',
 ]);
 
 /** 开标签解析：<name attrs...> / <name attrs.../>（name 允许 antml: 前缀） */
@@ -356,6 +369,85 @@ function parseInvokeParams(inner: string): Record<string, unknown> {
   return out;
 }
 
+/** v3.9 形状 E 内容归一：通用包裹标签（<system>/<tool>/…）内层 → 工具调用（null = 不是调用）。
+ *  内容三形态：纯工具名（<system>getStepCount</system>）/ 工具名+参数 JSON
+ *  （<system>setVolume{"volume":15}</system>）/ 完整调用 JSON
+ *  （<system>{"name":"setVolume","arguments":{…}}</system>）；
+ *  属性 name/tool/function 携带已知工具名时兜底（<system name="getStepCount">说明文字</system>）。 */
+function parseGenericWrapperContent(
+  inner: string,
+  attrsRaw: string,
+): { name: string; args: Record<string, unknown> } | null {
+  const trimmed = inner.trim();
+  const attrArgs = parseTagAttrs(attrsRaw);
+  const attrToolName =
+    typeof attrArgs.name === 'string' && isKnownToolName(attrArgs.name)
+      ? attrArgs.name
+      : typeof attrArgs.tool === 'string' && isKnownToolName(attrArgs.tool)
+        ? attrArgs.tool
+        : typeof attrArgs.function === 'string' && isKnownToolName(attrArgs.function)
+          ? attrArgs.function
+          : '';
+  // 属性参数剔除工具名键（name/tool/function 是「指定工具」的元属性，不是业务参数）
+  const attrCallArgs: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(attrArgs)) {
+    if (k === 'name' || k === 'tool' || k === 'function') continue;
+    attrCallArgs[k] = v;
+  }
+  if (!trimmed) {
+    // 空内容：属性带已知工具名才算（<system name="getStepCount"></system>）
+    return attrToolName ? { name: attrToolName, args: attrCallArgs } : null;
+  }
+  // 形态一：纯工具名
+  if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(trimmed)) {
+    return isKnownToolName(trimmed) ? { name: trimmed, args: attrCallArgs } : null;
+  }
+  // 形态二：工具名 + 参数 JSON（参数带裸换行时消毒重试）
+  const m = /^([A-Za-z_][A-Za-z0-9_]*)\s*(\{[\s\S]*\})\s*$/.exec(trimmed);
+  if (m) {
+    if (!isKnownToolName(m[1])) return null;
+    let args: Record<string, unknown> = {};
+    let parsed = false;
+    for (const frag of [m[2], sanitizeJsonStringNewlines(m[2])]) {
+      try {
+        const obj = JSON.parse(frag) as unknown;
+        if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
+          // {"name":…,"arguments":…} 标准形状 → 走 parseToolCallShape 口径
+          const o = obj as Record<string, unknown>;
+          if (typeof o.name === 'string' && isKnownToolName(o.name)) {
+            const shaped = parseToolCallShape(o);
+            if (shaped && shaped.name === m[1]) return shaped;
+          }
+          args = obj as Record<string, unknown>;
+          parsed = true;
+          break;
+        }
+      } catch {
+        /* 下一次消毒重试 */
+      }
+    }
+    if (!parsed) {
+      // 参数 JSON 残缺（流式半截）：按纯名调用收下，参数由扣留链路后续拼齐
+      return { name: m[1], args: attrCallArgs };
+    }
+    return { name: m[1], args };
+  }
+  // 形态三：完整调用 JSON（含裸换行消毒重试）
+  const direct = parseToolCallText(trimmed);
+  if (direct) return direct;
+  try {
+    const sanitized = parseToolCallText(sanitizeJsonStringNewlines(trimmed));
+    if (sanitized) return sanitized;
+  } catch {
+    /* 消毒后也解不开 */
+  }
+  // 形态四：属性带工具名 + 内容是纯说明文字（无 JSON 花括号/尖括号）
+  if (attrToolName && /^[^{}<>]*$/.test(trimmed)) {
+    return { name: attrToolName, args: attrCallArgs };
+  }
+  return null;
+}
+
 /**
  * v2.4.47 XML 标签形状工具调用 span 定位（形状 A/B/C + $$ 包裹 + 尾部抢救）：
  *  - 形状 A 工具名做标签（自闭合属性即参数 / 配对标签内层 JSON）；
@@ -420,6 +512,41 @@ function findXmlCallSpans(text: string): CallSpanInfo[] {
           continue;
         }
       }
+      i = lt + 1;
+      continue;
+    }
+
+    // 形状 E（v3.9）：通用包裹标签，工具名在内容里——<system>getStepCount</system> /
+    // <system>setVolume{"volume":15}</system> / <system>{"name":…,"arguments":…}</system>
+    if (open && XML_GENERIC_TAGS.has(open[1])) {
+      const tag = open[1];
+      const attrsRaw = open[2] ?? '';
+      const afterOpen = lt + open[0].length;
+      if (open[3] === '/') {
+        // 自闭合 <system name="getStepCount"/>：属性带已知工具名才算调用
+        const shaped = parseGenericWrapperContent('', attrsRaw);
+        if (shaped) {
+          infos.push({ start: lt, end: afterOpen - 1, call: shaped });
+          i = afterOpen;
+          continue;
+        }
+        i = afterOpen;
+        continue;
+      }
+      const close = findCloseTag(text, tag, afterOpen);
+      if (close && close.start - afterOpen <= MAX_SPAN) {
+        const inner = text.slice(afterOpen, close.start);
+        const shaped = parseGenericWrapperContent(inner, attrsRaw);
+        if (shaped) {
+          infos.push({ start: lt, end: close.end, call: shaped });
+          i = close.end + 1;
+          continue;
+        }
+        // 内容解析不成工具调用（普通正文里的 <system>…</system>）——原样跳过不吞
+        i = afterOpen;
+        continue;
+      }
+      // 闭标签没到：半截交给扣留链路（unclosedXmlToolStart 判定内容像工具名才扣）
       i = lt + 1;
       continue;
     }
@@ -581,6 +708,8 @@ const KNOWN_TAG_PREFIX_NAMES = [
   'function_call', 'function_calls', 'tool_call', 'tool_calls', 'fc',
   'antml:function_call', 'antml:function_calls', 'antml:tool_call', 'antml:tool_calls',
   'invoke', 'antml:invoke', 'parameter', 'antml:parameter',
+  // v3.9 形状 E 通用包裹标签（<system>…半截标签名前缀）
+  ...XML_GENERIC_TAGS,
 ];
 function isKnownTagPrefix(frag: string): boolean {
   if (!frag) return true; // 裸 '<' 结尾：等下一段标签名
@@ -613,6 +742,14 @@ function unclosedXmlToolStart(text: string): number {
       if (!isKnownToolName(attrs.name ?? '')) continue;
     } else if (tag === 'parameter' || tag === 'antml:parameter') {
       continue; // parameter 半截由外层 invoke 未闭合规律覆盖
+    } else if (XML_GENERIC_TAGS.has(tag)) {
+      // v3.9 形状 E：通用包裹标签仅当后续内容像工具名/JSON 开头才按未闭合扣留
+      // （普通正文里的 <system>你好</system> 不扣）；
+      // 且闭标签得真没来（下方统一判）
+      const rest = masked.slice(m.index + m[0].length).replace(/^[\s\n\r\t]+/, '');
+      const restNameM = /^([A-Za-z_][A-Za-z0-9_]*)/.exec(rest);
+      const looksTool = rest.startsWith('{') || (restNameM !== null && isKnownTagPrefix(restNameM[1]));
+      if (!looksTool) continue;
     } else if (!(isKnownToolName(tag) || XML_WRAPPER_TAGS.has(tag))) {
       continue;
     }
@@ -689,6 +826,8 @@ export function stripJsonToolCalls(text: string): string | null {
   const trimmed = out
     // v2.4.47 孤悬闭标签与空包裹壳：尾部抢救先收走了调用后到的 </工具名>、
     // 内层调用被独立剥除后剩下的 <function_call></function_call> 空壳——一律清掉
+    // （v3.9 注：通用包裹标签 <system>/<tool> 不进此清理——非工具内容的标签对必须原样
+    // 保留；形状 E 完整调用对由 span 整体切除无残留、无尾部抢救故无孤悬闭标签）
     .replace(new RegExp('</(?:' + TOOL_NAME_RE_SRC + '|(?:antml:)?(?:function_call|function_calls|tool_call|tool_calls))\\s*>', 'g'), '')
     .replace(/<(?:antml:)?(?:function_call|function_calls|tool_call|tool_calls)\s*\/?>(?:\s*<\/(?:antml:)?(?:function_call|function_calls|tool_call|tool_calls)\s*>)?/g, '')
     .replace(/\n{3,}/g, '\n\n')
@@ -758,12 +897,19 @@ export function stripTrailingPartialToolJson(text: string): string {
       }
       const afterOpen = p + openM[0].length;
       const rest = text.slice(afterOpen);
+      // v3.9 形状 E：通用包裹标签（<system>…）后跟工具名/JSON 残渣 → 同按调用切
+      // （<system>setVolume{"volume":15 流式半截：工具名开头的正文形状）
+      const genericTag = XML_GENERIC_TAGS.has(openM[1]);
+      const genericToolish =
+        genericTag &&
+        (rest.startsWith('{') || /^[A-Za-z_][A-Za-z0-9_]*(\s*\{|$)/.test(rest.trim()));
       const jsonish =
-        rest.trim() === '' || /^[\s{]/.test(rest) || /"(?:name|arguments|parameters|input)"\s*:/.test(rest);
+        rest.trim() === '' || /^[\s{]/.test(rest) || /"(?:name|arguments|parameters|input)"\s*:/.test(rest) || genericToolish;
       if (jsonish) {
         return text.slice(0, p).replace(/[\s]+$/, '');
       }
       // 标签后跟着成段正文：只剥掉孤悬开标签，正文保留
+      // （通用包裹标签的普通正文 <system>你好 —— 保留正文同理）
       return (text.slice(0, p) + text.slice(afterOpen)).replace(/\s{2,}/g, ' ').trimEnd();
     }
   }

@@ -192,7 +192,7 @@ import { useSettings } from '@/lib/ios/store';
 import { useChatSkin } from '@/lib/ios/chat-skin';
 // v2.5.15（机主令「群聊气泡也接入装扮系统（目前只有私聊）」）：文本/语音气泡按
 // bubbleVisual 渲染——与私聊同一装扮语言（纯色/七彩/毛玻璃/液态/古早/iOS + 尾巴策略）
-import { bubbleVisual, iosChatNew, isIosTheme, isLiquidTheme, isRetroTheme, TAIL_CLIP_LEFT, TAIL_CLIP_RIGHT } from '@/lib/ios/bubble-style';
+import { bubbleVisual, iosChatNew, isIosTheme, isLiquidTheme, isRetroTheme, TAIL_CLIP_LEFT, TAIL_CLIP_RIGHT, TAIL_CLIP_TOP_LEFT, TAIL_CLIP_TOP_RIGHT } from '@/lib/ios/bubble-style';
 // v1.9.12 聊天滚动重做（全端共享）：进入即到底/发送必到底/贴底跟随/看历史时「有新消息」轻提示
 import { ChatNewMsgPill, useChatAutoScroll } from '@/hooks/use-chat-autoscroll';
 import { chatPlaceholder, resolveQuickKeys } from '@/lib/ios/chat-decor';
@@ -4891,10 +4891,10 @@ export function QqGroupChatPage({
     const sender = mine ? null : m.senderId === 'unknown' ? null : memberById.get(m.senderId) ?? null;
     const senderAvatar = mine ? me.avatar : sender?.avatar ?? null;
     const roleLabel = roleLabelOfId(mine ? me.id : m.senderId);
-    /* v3.7 卡片行布局（机主令「名字会在卡片的上面」根修）：卡片/图片/表情（renderMsgRow 富媒体）
-       改为「名字在头像顶部一行（pl-48 = 头像 40+gap 8，与文字消息名字同几何）+ 头像与卡片
-       垂直居中」的两行结构——名字不再随 items-center 漂到卡片上方的半空里（与头像顶脱节），
-       尾巴（卡片垂直中点）恒对头像中心（与私聊完全同几何）；语音等其余 items-start 顶对齐 */
+    /* v3.7 卡片行布局 → v3.8（机主令「图片表情包卡片不要在头像中间，偏下、跟真机 QQ
+       一样」）：卡片/图片/表情（renderMsgRow 富媒体）改【items-start 顶对齐】——名字在
+       头像顶部一行（pl-48 = 头像 40+gap 8，与文字消息名字同几何）+ 头像与卡片顶对齐
+       （卡片顶=头像顶、向下生长）；语音等其余行保持顶对齐 */
     const centeredKind = m.kind !== undefined && m.kind !== 'text' && m.kind !== 'voice';
     /** 名字行（含群主/管理员徽标）——卡片结构与常规结构共用 */
     const nameRow = (padCls: string) => (
@@ -4912,11 +4912,12 @@ export function QqGroupChatPage({
       </span>
     );
     if (centeredKind) {
-      /* 卡片行：名字置顶（贴头像顶）+ 头像与卡片 items-center（尾巴=卡片中点=头像中心） */
+      /* v3.8 卡片行：名字置顶（贴头像顶）+ 头像与卡片 items-start 顶对齐——
+         卡片顶=头像顶、向下生长（真机 QQ 同款，不再与头像垂直居中） */
       return (
         <div className="mb-3 flex flex-col">
           {nameRow('pl-[48px]')}
-          <div className={`flex items-center gap-2 ${mine ? 'flex-row-reverse' : ''}`}>
+          <div className={`flex items-start gap-2 ${mine ? 'flex-row-reverse' : ''}`}>
             {selectMode && isSelectable(m) && (
               <span
                 aria-hidden="true"
@@ -5170,11 +5171,13 @@ export function QqGroupChatPage({
              向上生长，小尾巴（挂气泡底角）恒在头像底部；② items-center 居中——卡片/图片/表情与头像
              垂直居中（带尾巴的卡片尾巴挂卡片垂直中点=头像中间）；③ items-start（默认/毛玻璃/液态等）：
              主内容顶=头像顶。三档互不干扰：往上延伸不影响其他的，其他的东西也不影响气泡。 */
+          /* v3.8（机主令「QQ 小尾巴放头像上面，文字往下延伸」）：行容器一律 items-start——
+             气泡顶=头像顶，顶部弯钩尾巴尖端钉在头像顶端线，文字向下生长（废除 v3.6 items-end
+             往上延伸档）；卡片/图片/表情同样顶对齐（renderMsgRow items-start）。 */
           const plainTextKind = !m.kind || m.kind === 'text';
-          // v3.7 iOS 主题（非装扮）同样往上延伸（机主令「群聊气泡和私聊一样」——与私聊 qqExtendUp 同口径）
+          // v3.7 iOS 主题（非装扮）同样带尾巴（qqGrpTailed 语义：带尾巴气泡，附属块路由用）
           const qqGrpExtendUp = plainTextKind && (iosAny || (bvis.override && (bvis.tail === 'im' || bvis.tail === 'retro' || bvis.tail === 'ios')));
-          const qqGrpCentered = m.kind !== undefined && m.kind !== 'text' && m.kind !== 'voice';
-          const qqGrpRowAlign = qqGrpExtendUp ? 'items-end' : qqGrpCentered ? 'items-center' : 'items-start';
+          const qqGrpRowAlign = 'items-start';
           // 组尾（同一发送者的连续消息的最后一条）：iOS 气泡样式的尾巴只挂组尾（iMessage 同款）
           const nextMsgForGrp = msgs[i + 1];
           const lastOfGroup =
@@ -5459,11 +5462,12 @@ export function QqGroupChatPage({
                         bvis.override
                           ? `rounded-[10px] px-3.5 py-[9px] text-[16px] leading-[1.5] ${bvis.className}`
                           : iosAny
-                          ? /* v3.7 iOS 主题（机主令「群聊气泡和私聊的一样」）：iMessage 同款
-                               ios-bub 配色 + 16px 圆角 + 组尾尾巴侧底角收 4px（尾巴挂底角）——
-                               与私聊 iOS 主题完全同款 */
+                          ? /* v3.8（机主令「QQ 小尾巴放头像上面，文字往下延伸」）：行容器 items-start
+                               （气泡顶=头像顶）+ 尾巴从底角改【顶角】——TAIL_CLIP_TOP_* 镜像剪影
+                               挂顶角（尖端钉在头像顶端线）、尾巴侧【顶】角收 4px——
+                               与私聊 QQ iOS 主题完全同款；每条气泡都带（废除组尾限制） */
                             `ios-bub-${mine ? 'mine' : 'theirs'} rounded-[16px] px-[14px] py-[10px] text-[16px] leading-[1.5] ${
-                              lastOfGroup ? (mine ? 'rounded-br-[4px]' : 'rounded-bl-[4px]') : ''
+                              mine ? 'rounded-tr-[4px]' : 'rounded-tl-[4px]'
                             }`
                           : `rounded-[10px] px-3.5 py-[9px] text-[16px] leading-[1.5] ${
                               mine ? 'text-white' : 'bg-white text-[#1F2329] dark:bg-[#2A2C31] dark:text-white'
@@ -5473,55 +5477,59 @@ export function QqGroupChatPage({
                         bvis.override
                           ? {
                               ...bvis.style,
+                              // v3.8 尾巴上提：弯钩尾巴挂【顶角】、尾巴侧【顶】角收 4/5px；
+                              // im/retro/ios 每条气泡都渲染都收角（废除组尾限制）
                               ...(bvis.tail === 'im'
-                                ? { borderRadius: mine ? '16px 16px 4px 16px' : '16px 16px 16px 4px' }
+                                ? { borderRadius: mine ? '16px 4px 16px 16px' : '4px 16px 16px 16px' }
                                 : bvis.tail === 'retro'
-                                  ? { borderRadius: mine ? '12px 12px 5px 12px' : '12px 12px 12px 5px' }
-                                  : bvis.tail === 'ios' && lastOfGroup
-                                    ? { borderRadius: mine ? '16px 16px 4px 16px' : '16px 16px 16px 4px' }
+                                  ? { borderRadius: mine ? '12px 5px 12px 12px' : '5px 12px 12px 12px' }
+                                  : bvis.tail === 'ios'
+                                    ? { borderRadius: mine ? '16px 4px 16px 16px' : '4px 16px 16px 16px' }
                                     : {}),
                             }
                           : iosAny
-                          ? /* iOS 主题：组尾尾巴侧底角收 4px——inline 盖掉类圆角（Tailwind 同权重
-                               shorthand 会盖掉 rounded-*-* longhand，与私聊同款处理） */
-                            { borderRadius: lastOfGroup ? (mine ? '16px 16px 4px 16px' : '16px 16px 16px 4px') : '16px' }
+                          ? /* v3.8 iOS 主题每条气泡带顶角尾巴：尾巴侧【顶】角恒收 4px */
+                            { borderRadius: mine ? '16px 4px 16px 16px' : '4px 16px 16px 16px' }
                           : mine
                             ? { backgroundColor: '#0099FF' }
                             : undefined
                       }
                       data-testid={mine ? 'qq-groupmsg-me' : 'qq-groupmsg-peer'}
                     >
-                      {/* v3.7 iOS 主题（非装扮）组尾弯钩尾巴：挂底角原始剪影（尖端朝下指向头像）、
-                          平色与气泡底一致无缝（与私聊 iOS 主题 iosBottomTail 同款）、仅组尾渲染 */}
-                      {!bvis.override && iosAny && lastOfGroup && (
+                      {/* v3.8 iOS 主题（非装扮）弯钩尾巴：挂【顶角】镜像剪影（尖端钉在头像
+                          顶端线、向头像侧上挑）、平色与气泡底一致无缝（与私聊 iOS 主题同款）、
+                          每条气泡都带（机主令，废除组尾限制） */}
+                      {!bvis.override && iosAny && (
                         <span
                           aria-hidden="true"
-                          className={`absolute bottom-0 ${mine ? '-right-[6px]' : '-left-[6px]'} h-[18px] w-[14px] ${
+                          className={`absolute top-0 ${mine ? '-right-[6px]' : '-left-[6px]'} h-[18px] w-[14px] ${
                             mine ? 'bg-[#147AFF] dark:bg-[#2C7DFF]' : 'bg-[#E9E9EB] dark:bg-[#262628]'
                           }`}
-                          style={{ clipPath: mine ? TAIL_CLIP_RIGHT : TAIL_CLIP_LEFT }}
+                          style={{ clipPath: mine ? TAIL_CLIP_TOP_RIGHT : TAIL_CLIP_TOP_LEFT }}
                         />
                       )}
-                      {/* v2.5.15 群聊装扮尾巴：im 每条气泡 / ios 仅组尾 = 底部弯钩剪影（与私聊同几何随色） */}
-                      {(bvis.tail === 'im' || (bvis.tail === 'ios' && lastOfGroup)) && (
+                      {/* v2.5.15 群聊装扮尾巴 → v3.8 尾巴上提：im/ios 每条气泡都带 = 顶部弯钩
+                          剪影（与私聊同几何随色；机主令「小尾巴放头像上面，文字往下延伸」） */}
+                      {(bvis.tail === 'im' || bvis.tail === 'ios') && (
                         <span
                           aria-hidden="true"
-                          className={`absolute bottom-0 ${mine ? '-right-[6px]' : '-left-[6px]'} h-[18px] w-[14px]${bvis.tailClass ? ` ${bvis.tailClass}` : ''}`}
+                          className={`absolute top-0 ${mine ? '-right-[6px]' : '-left-[6px]'} h-[18px] w-[14px]${bvis.tailClass ? ` ${bvis.tailClass}` : ''}`}
                           style={{
-                            clipPath: mine ? TAIL_CLIP_RIGHT : TAIL_CLIP_LEFT,
+                            clipPath: mine ? TAIL_CLIP_TOP_RIGHT : TAIL_CLIP_TOP_LEFT,
                             ...(bvis.tailColor ? { backgroundColor: bvis.tailColor } : {}),
                           }}
                         />
                       )}
-                      {/* 古早尾巴（retro，每条气泡都带）：与七彩 im 同几何；颜色走 .rt-beak-* 类（自定义色时 tailColor 平色） */}
+                      {/* 古早尾巴（retro，每条气泡都带）：v3.8 上提挂顶角——与七彩 im 同几何；
+                          颜色走 .rt-beak-* 类（自定义色时 tailColor 平色） */}
                       {bvis.tail === 'retro' && (
                         <span
                           aria-hidden="true"
-                          className={`absolute bottom-0 ${mine ? '-right-[6px]' : '-left-[6px]'} h-[18px] w-[14px] ${
+                          className={`absolute top-0 ${mine ? '-right-[6px]' : '-left-[6px]'} h-[18px] w-[14px] ${
                             bvis.tailColor ? '' : mine ? 'rt-beak-mine' : 'rt-beak-theirs'
                           }`}
                           style={{
-                            clipPath: mine ? TAIL_CLIP_RIGHT : TAIL_CLIP_LEFT,
+                            clipPath: mine ? TAIL_CLIP_TOP_RIGHT : TAIL_CLIP_TOP_LEFT,
                             ...(bvis.tailColor ? { background: bvis.tailColor } : {}),
                           }}
                         />
@@ -5593,17 +5601,39 @@ export function QqGroupChatPage({
                 <span className="truncate">{speaker ? memberNameOf(speaker) : '…'}</span>
               </span>
               <div
-                className={`relative max-w-full rounded-[10px] px-3.5 py-[9px] ${tvis.override ? tvis.className : 'bg-white dark:bg-[#2A2C31]'}`}
-                style={tvis.override ? tvis.style : undefined}
+                className={`relative max-w-full rounded-[10px] px-3.5 py-[9px] ${
+                  tvis.override
+                    ? tvis.className
+                    : iosAny
+                      ? /* v3.8 iOS 主题（非装扮）：与正文同款顶角尾巴（左上角收 4px） */
+                        'ios-bub-theirs rounded-[16px] rounded-tl-[4px]'
+                      : 'bg-white dark:bg-[#2A2C31]'
+                }`}
+                style={
+                  tvis.override
+                    ? { ...tvis.style, ...(tvis.tail === 'im' || tvis.tail === 'ios' ? { borderRadius: '4px 16px 16px 16px' } : tvis.tail === 'retro' ? { borderRadius: '5px 12px 12px 12px' } : {}) }
+                    : iosAny
+                      ? { borderRadius: '4px 16px 16px 16px' }
+                      : undefined
+                }
               >
+                {/* v3.8 尾巴上提（机主令「小尾巴放头像上面，文字往下延伸」）：挂【顶角】
+                    镜像剪影（尖端钉在头像顶端线向头像侧上挑） */}
                 {(tvis.tail === 'im' || tvis.tail === 'retro' || tvis.tail === 'ios') && (
                   <span
                     aria-hidden="true"
-                    className={`absolute -left-[6px] bottom-0 h-[18px] w-[14px]${tvis.tailClass ? ` ${tvis.tailClass}` : ''}${tvis.tail === 'retro' && !tvis.tailColor ? ' rt-beak-theirs' : ''}`}
+                    className={`absolute -left-[6px] top-0 h-[18px] w-[14px]${tvis.tailClass ? ` ${tvis.tailClass}` : ''}${tvis.tail === 'retro' && !tvis.tailColor ? ' rt-beak-theirs' : ''}`}
                     style={{
-                      clipPath: TAIL_CLIP_LEFT,
+                      clipPath: TAIL_CLIP_TOP_LEFT,
                       ...(tvis.tailColor ? { backgroundColor: tvis.tailColor } : {}),
                     }}
+                  />
+                )}
+                {!tvis.override && iosAny && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute -left-[6px] top-0 h-[18px] w-[14px] bg-[#E9E9EB] dark:bg-[#262628]"
+                    style={{ clipPath: TAIL_CLIP_TOP_LEFT }}
                   />
                 )}
                 <span className="inline-flex items-center gap-[5px] py-[4px]" role="status" aria-label="正在输入">

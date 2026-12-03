@@ -76,6 +76,7 @@ const TAGLINES: Record<AppId, string> = {
   cottage: '拾光小屋，把日常装进小家',
   forum: 'X论坛，大家都在聊什么',
   reading: '免费书源聚合阅读 · AI 伴读',
+  mcp: 'MCP 工具控制台 · AI 外接能力',
   review: '账号注册审核与邀请码管理（仅管理员）',
 };
 
@@ -109,6 +110,7 @@ const CATEGORY: Record<AppId, string> = {
   cottage: '生活',
   forum: '社交',
   reading: '图书',
+  mcp: '效率',
   review: '实用工具',
 };
 
@@ -118,7 +120,7 @@ const GROUPS: { title: string; ids: AppId[] }[] = [
   { title: '必装 App', ids: ['wechat', 'qq', 'chat', 'photos', 'camera', 'music', 'browser', 'weather'] },
   {
     title: '实用工具',
-    ids: ['clock', 'calculator', 'notes', 'reminders', 'calendar', 'files', 'recorder', 'contacts', 'phone', 'worldbook', 'memory', 'reading'],
+    ids: ['clock', 'calculator', 'notes', 'reminders', 'calendar', 'files', 'recorder', 'contacts', 'phone', 'worldbook', 'memory', 'reading', 'mcp'],
   },
   { title: '生活与娱乐', ids: ['meituan', 'taobao', 'couple', 'cottage', 'forum'] },
   { title: '个性定制', ids: ['themes', 'settings', 'appstore'] },

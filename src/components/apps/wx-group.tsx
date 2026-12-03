@@ -5325,7 +5325,10 @@ export function WxGroupChatPage({
     // v3.7 iOS 主题（非装扮）同样往上延伸（机主令「群聊气泡和私聊一样」——与私聊同口径）
     const grpExtendUp = plainTextKind && (iosAny || (gv.override && gv.tail === 'ios'));
     const centeredKind = m.kind !== undefined && m.kind !== 'text' && m.kind !== 'voice';
-    const rowAlign = grpExtendUp ? 'items-end' : centeredKind ? 'items-center' : 'items-start';
+    /* v3.8（机主令「图片表情包卡片不要在头像中间，偏下一点，跟真机微信一样」）：卡片/图片/
+       表情行改【items-start 顶对齐】——内容顶=头像顶、向下生长（真机微信同款），
+       不再与头像垂直居中；文字气泡维持三档不变。 */
+    const rowAlign = grpExtendUp ? 'items-end' : 'items-start';
     const quoteBlock = m.quote && m.kind !== 'forward' ? (
       <div
         data-testid="wx-grp-quote-block"
@@ -5368,12 +5371,14 @@ export function WxGroupChatPage({
       </span>
     );
     if (centeredKind) {
-      /* 卡片行：名字置顶（贴头像顶）+ 头像与卡片 items-center（尾巴=卡片中点=头像中心） */
+      /* v3.8 卡片行：名字置顶（贴头像顶）+ 头像与卡片 items-start 顶对齐（机主令「卡片/图片/
+         表情不要在头像中间，偏下、跟真机微信一样」）——卡片顶=头像顶、向下生长，
+         尾巴（卡片行顶+24px）钉在头像上半区指向头像 */
       return (
         <>
         <div className="mb-3 flex flex-col">
           {nameRow('pl-[46px]')}
-          <div className={`flex items-center gap-2 ${mine ? 'flex-row-reverse' : ''}`}>
+          <div className={`flex items-start gap-2 ${mine ? 'flex-row-reverse' : ''}`}>
             {selectMode && isSelectable(m) && (
               <span
                 aria-hidden="true"
@@ -5925,10 +5930,11 @@ export function WxGroupChatPage({
                           ? `rounded-[5px] px-3 py-2 text-[16px] leading-[1.45] ${bvis.className}`
                           : iosAny
                           ? /* v3.7 iOS 主题（机主令「群聊气泡和私聊的一样」）：iMessage 同款
-                               ios-bub 配色 + 16px 圆角 + 组尾尾巴侧底角收 4px（尾巴挂底角）——
-                               与私聊微信 iOS 主题完全同款 */
+                               ios-bub 配色 + 16px 圆角 + 尾巴侧底角收 4px（尾巴挂底角）——
+                               与私聊微信 iOS 主题完全同款；v3.8（机主令「每条气泡都加小尾巴」）
+                               不再按组尾限制，每条都收角带尾 */
                             `ios-bub-${mine ? 'mine' : 'theirs'} rounded-[16px] px-[14px] py-[10px] text-[16px] leading-[1.5] ${
-                              lastOfGroup ? (mine ? 'rounded-br-[4px]' : 'rounded-bl-[4px]') : ''
+                              mine ? 'rounded-br-[4px]' : 'rounded-bl-[4px]'
                             }`
                           : `rounded-[5px] px-3 py-2 text-[16px] leading-[1.45] ${
                               mine ? 'bg-[#95EC69] text-black dark:bg-[#3EB575] dark:text-black' : 'bg-white text-black dark:bg-[#1E1E1E] dark:text-white'
@@ -5940,20 +5946,21 @@ export function WxGroupChatPage({
                               ...bvis.style,
                               ...(bvis.tail === 'im'
                                 ? { borderRadius: mine ? '16px 16px 4px 16px' : '16px 16px 16px 4px' }
-                                : bvis.tail === 'ios' && lastOfGroup
+                                : bvis.tail === 'ios'
                                   ? { borderRadius: mine ? '16px 16px 4px 16px' : '16px 16px 16px 4px' }
                                   : {}),
                             }
                           : iosAny
-                          ? /* iOS 主题：组尾尾巴侧底角收 4px（inline 盖掉类圆角，与私聊同款处理） */
-                            { borderRadius: lastOfGroup ? (mine ? '16px 16px 4px 16px' : '16px 16px 16px 4px') : '16px' }
+                          ? /* v3.8 iOS 主题每条气泡带尾巴：尾巴侧底角恒收 4px（inline 盖掉类圆角） */
+                            { borderRadius: mine ? '16px 16px 4px 16px' : '16px 16px 16px 4px' }
                           : undefined
                       }
                       data-testid={mine ? 'wx-groupmsg-me' : 'wx-groupmsg-peer'}
                     >
-                      {/* v3.7 iOS 主题（非装扮）组尾弯钩尾巴：挂底角原始剪影（尖端朝下指向头像）、
-                          平色与气泡底一致无缝（与私聊微信 iOS 主题同款）、仅组尾渲染 */}
-                      {!bvis.override && iosAny && lastOfGroup && (
+                      {/* v3.8 iOS 主题（非装扮）弯钩尾巴（机主令「每条气泡都加上小尾巴」）：挂底角
+                          原始剪影（尖端朝下指向头像）、平色与气泡底一致无缝（与私聊微信 iOS 主题同款）、
+                          不再仅组尾——每条都渲染 */}
+                      {!bvis.override && iosAny && (
                         <span
                           aria-hidden="true"
                           className={`absolute bottom-0 ${mine ? '-right-[6px]' : '-left-[6px]'} h-[18px] w-[14px] ${
@@ -5962,8 +5969,9 @@ export function WxGroupChatPage({
                           style={{ clipPath: mine ? TAIL_CLIP_RIGHT : TAIL_CLIP_LEFT }}
                         />
                       )}
-                      {/* v2.5.15 群聊装扮尾巴：im/ios（仅组尾）= 底部弯钩剪影（与私聊同几何随色） */}
-                      {(bvis.tail === 'im' || (bvis.tail === 'ios' && lastOfGroup)) && (
+                      {/* v2.5.15 群聊装扮尾巴：im/ios = 底部弯钩剪影（与私聊同几何随色）；
+                          v3.8（机主令「iOS 主题每条气泡都加小尾巴」）ios 不再仅组尾 */}
+                      {(bvis.tail === 'im' || bvis.tail === 'ios') && (
                         <span
                           aria-hidden="true"
                           className={`absolute bottom-0 ${mine ? '-right-[6px]' : '-left-[6px]'} h-[18px] w-[14px]${bvis.tailClass ? ` ${bvis.tailClass}` : ''}`}
@@ -5973,8 +5981,11 @@ export function WxGroupChatPage({
                           }}
                         />
                       )}
-                      {/* 气泡小三角（微信同款，与私聊同规格；装扮 native 尾巴随色/古早走 tailClass） */}
-                      {bvis.tail === 'native' && (() => {
+                      {/* 气泡小三角（微信同款，与私聊同规格；装扮 native 尾巴随色/古早走 tailClass）；
+                          v3.8 菱形根修（机主令「群聊 iOS 主题气泡上面有一块菱形」）：iOS 主题时
+                          bvis 为 NO_VISUAL（tail='native'），旧版此处无 !iosAny 门控 → 微信菱形
+                          与 iOS 弯钩尾巴【双尾巴同渲染】＝顶部多出一块菱形。与私聊同款加 !iosAny。 */}
+                      {bvis.tail === 'native' && !iosAny && (() => {
                         const retro = bvis.override && bvis.className.includes('bub-retro');
                         return (
                           <span
@@ -6049,7 +6060,7 @@ export function WxGroupChatPage({
                 )}
               </span>
               <div
-                className={`relative rounded-[5px] px-3 py-2 ${tvis.override ? tvis.className : 'bg-white dark:bg-[#1E1E1E]'}`}
+                className={`relative rounded-[5px] px-3 py-2 ${tvis.override ? tvis.className : iosAny ? 'ios-bub-theirs rounded-[16px] rounded-bl-[4px]' : 'bg-white dark:bg-[#1E1E1E]'}`}
                 style={tvis.override ? tvis.style : undefined}
               >
                 {(tvis.tail === 'im' || tvis.tail === 'ios') && (
@@ -6059,7 +6070,16 @@ export function WxGroupChatPage({
                     style={{ clipPath: TAIL_CLIP_LEFT, ...(tvis.tailColor ? { backgroundColor: tvis.tailColor } : {}) }}
                   />
                 )}
-                {tvis.tail === 'native' && (
+                {/* v3.8 iOS 主题（非装扮）正在输入气泡同款带弯钩尾巴（菱形根修一并处理） */}
+                {!tvis.override && iosAny && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute -left-[6px] bottom-0 h-[18px] w-[14px] bg-[#E9E9EB] dark:bg-[#262628]"
+                    style={{ clipPath: TAIL_CLIP_LEFT }}
+                  />
+                )}
+                {/* v3.8 菱形根修：native 菱形尾巴加 !iosAny 门控（iOS 主题下不再双尾巴） */}
+                {tvis.tail === 'native' && !iosAny && (
                   <span
                     aria-hidden="true"
                     className="absolute -left-[3px] top-[11px] h-[8px] w-[8px] rotate-45"

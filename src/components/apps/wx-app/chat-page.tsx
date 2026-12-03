@@ -1926,6 +1926,7 @@ export function ChatPage({
               title: `${peer.name}正在${phoneOpVerb(cmdName)}…`,
               status: 'pending',
               tool: 'phone-op',
+              label: phoneOpVerb(cmdName),
               op: argText,
             });
             void (async () => {
@@ -4941,13 +4942,13 @@ export function ChatPage({
           /* v3.6 对齐规则（机主令三档）：① items-end 往上延伸——仅微信 iOS 气泡（装扮 kind=ios /
              iOS 主题原生蓝灰泡）的文字气泡：气泡底=头像底钉死、文字向上生长，小尾巴（挂气泡底角）
              恒在头像底部同一位置；引用/翻译/元信息移到行容器下方渲染，绝不把气泡顶上去（其他的
-             东西不影响气泡）；② items-center 居中——卡片/图片/表情与头像垂直居中（带尾巴的卡片
-             尾巴挂卡片垂直中点=头像中间）；③ items-start 往下延伸（其余文字气泡）：主内容顶=头像顶，
-             引用/翻译/元信息向下延伸。三档互不干扰：往上延伸不影响其他的，其他的东西也不影响气泡。 */
+             东西不影响气泡）；② v3.8（机主令「图片表情包卡片不要在头像中间，偏下、跟真机微信
+             一样」）：卡片/图片/表情改【items-start 顶对齐】——内容顶=头像顶、向下生长；
+             ③ items-start 往下延伸（其余文字气泡）：主内容顶=头像顶，引用/翻译/元信息向下延伸。 */
           const plainTextKind = !m.kind || m.kind === 'text';
           const wxExtendUp = plainTextKind && (bvis.override ? bvis.tail === 'ios' : iosAny);
           const centeredKind = m.kind !== undefined && m.kind !== 'text' && m.kind !== 'voice';
-          const rowAlign = wxExtendUp ? 'items-end' : centeredKind ? 'items-center' : 'items-start';
+          const rowAlign = wxExtendUp ? 'items-end' : 'items-start';
           // 空白气泡防御：对方纯文本消息清洗后没有任何可见内容（历史脏数据/空段/纯不可见字符）
           // → 整行不渲染气泡（与「整条只有动作描写」同分支：多选模式保留勾选圈行，其余渲染为空）
           const bubbleBlank =
@@ -5510,25 +5511,24 @@ export function ChatPage({
                         ? {
                             ...bvis.style,
                             /* v2.5.15：im 尾巴（七彩/装扮纯色）每条气泡都收尾角；
-                               iOS 气泡样式（tail='ios'）仅组尾收尾角（iMessage 同款） */
+                               v3.8（机主令「iOS 主题每条气泡都加小尾巴」）：iOS 气泡样式
+                               （tail='ios'）不再仅组尾收角——每条都收 */
                             ...(bvis.tail === 'im'
                               ? { borderRadius: m.role === 'me' ? '16px 16px 4px 16px' : '16px 16px 16px 4px' }
-                              : bvis.tail === 'ios' && lastOfGroup
+                              : bvis.tail === 'ios'
                               ? { borderRadius: m.role === 'me' ? '16px 16px 4px 16px' : '16px 16px 16px 4px' }
                               : {}),
                           }
                         : iosAny
-                        ? /* v3.5 微信 iOS 主题（非装扮）：组尾尾巴侧底角收 4px（弯钩尾巴挂底角，
-                             与 QQ iOS 主题同口径；非组尾四角 16px 直用） */
-                          lastOfGroup
-                            ? { borderRadius: m.role === 'me' ? '16px 16px 4px 16px' : '16px 16px 16px 4px' }
-                            : undefined
+                        ? /* v3.8 微信 iOS 主题（非装扮）每条气泡带尾巴：尾巴侧底角恒收 4px */
+                          { borderRadius: m.role === 'me' ? '16px 16px 4px 16px' : '16px 16px 16px 4px' }
                         : undefined
                     }
                   >
                     {/* 气泡小尾巴 v3.5：装扮（override）弯钩尾巴保持 v3.3 贴底形态（bottom-0
-                        挂底角，随气泡本体）；毛玻璃/液态胶囊无尾巴 */}
-                    {bvis.override && (bvis.tail === 'im' || (bvis.tail === 'ios' && lastOfGroup)) && (
+                        挂底角，随气泡本体）；毛玻璃/液态胶囊无尾巴；
+                        v3.8（机主令「iOS 主题每条气泡都加小尾巴」）ios 尾巴不再仅组尾 */}
+                    {bvis.override && (bvis.tail === 'im' || bvis.tail === 'ios') && (
                       <span
                         aria-hidden="true"
                         className={`absolute bottom-0 ${m.role === 'me' ? '-right-[6px]' : '-left-[6px]'} h-[18px] w-[14px]${bvis.tailClass ? ` ${bvis.tailClass}` : ''}`}
@@ -5538,10 +5538,11 @@ export function ChatPage({
                         }}
                       />
                     )}
-                    {/* 微信 iOS 主题（非装扮）组尾弯钩小尾巴：v3.5 恢复（机主令「微信iOS主题气泡
+                    {/* 微信 iOS 主题（非装扮）弯钩小尾巴：v3.5 恢复（机主令「微信iOS主题气泡
                         为什么没有小尾巴？」）——与 QQ iOS 主题 iosBottomTail 同款：TAIL_CLIP
-                        剪影挂底角、颜色与气泡底色一致（深浅自适应）、仅组尾渲染（iMessage 真机同款） */}
-                    {!bvis.override && iosAny && lastOfGroup && (
+                        剪影挂底角、颜色与气泡底色一致（深浅自适应）；
+                        v3.8（机主令「每条气泡都加上小尾巴」）不再仅组尾——每条都渲染 */}
+                    {!bvis.override && iosAny && (
                       <span
                         aria-hidden="true"
                         className={`absolute bottom-0 ${m.role === 'me' ? '-right-[6px]' : '-left-[6px]'} h-[18px] w-[14px] ${

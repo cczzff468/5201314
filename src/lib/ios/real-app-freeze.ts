@@ -221,6 +221,7 @@ export async function handleRealFreezeGuardEvent(ev: RealFreezeGuardEvent): Prom
         pushToolStatusBubble(sessionKey, {
           title: `你强制解开了${appName}`,
           status: 'done',
+          plain: true,
         });
       } catch {
         /* 气泡失败不影响主流程 */

@@ -1923,6 +1923,7 @@ export type AppId =
   | 'cottage'
   | 'forum'
   | 'reading'
+  | 'mcp'
   | 'review';
 
 export type AppPhase = 'closed' | 'opening' | 'open' | 'closing';

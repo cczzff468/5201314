@@ -10,7 +10,7 @@ import { useEffect, useState, type CSSProperties } from 'react';
 import { IOSScreen } from '@/components/ios/IOSNavBar';
 import { useUI } from '@/lib/ios/store';
 
-import { type Page } from './settings/shared';
+import { type Page, DetailShell, GrayCard } from './settings/shared';
 import { RootPage } from './settings/root-page';
 import { AgentVoicePage } from './settings/agent-voice';
 import { PermissionHubPage } from './settings/permission';
@@ -28,8 +28,8 @@ import { VoicePage } from './settings/voice';
 import { FontPage } from './settings/fonts';
 import { PromptEntriesPage } from './settings/prompts';
 import { ClawBoxPage } from './settings/cloud';
-// v2.7 MCP 应用管理页（机主令「MCP 完善行动」）：每个 MCP 一个开关 + 互斥状态 + 可用性探测
-import { McpAppsPage } from './settings/mcp';
+// v2.7 MCP 应用管理页：任务7 已升级为独立主屏 App（mcp-app.tsx，液体玻璃控制台）。
+// settings/mcp.tsx 原组件保留在仓库但不再在此引用（桶导出仍对外提供）。
 
 // 桶导出：各域子模块的具名导出（组件/类型/常量）统一从本入口对外再导出
 export * from './settings/shared';
@@ -87,6 +87,42 @@ const SETTINGS_LIGHT_TOKENS = {
   '--ring': '#007AFF',
 } as CSSProperties;
 
+// ---------------- MCP 过渡页（任务7：MCP 已升级为独立主屏 App） ----------------
+
+/** 设置 › AI 感知与操控 › MCP：主列表入口已改为直达独立 App（root-page 直调
+ *  useUI.switchToApp('mcp')）；本页仅作深链兑底（pendingSettingsPage='mcp' 等旧路径），
+ *  告知升级并提供「打开 MCP App」按钮（跨 App 直达用 switchToApp，设置自身在前台时
+ *  openApp 会被「已有前台 App」守卫拦下）。 */
+function McpAppTransitionPage({ onBack, onOpenApp }: { onBack: () => void; onOpenApp: () => void }) {
+  return (
+    <DetailShell title="MCP" onBack={onBack}>
+      <div className="px-1 pt-2">
+        <GrayCard>
+          <div className="flex items-start gap-2.5">
+            <span className="grid h-[44px] w-[44px] shrink-0 place-items-center rounded-[12px] bg-[linear-gradient(145deg,#A855F7,#EC4899)] text-[21px] shadow-[0_4px_12px_rgba(0,0,0,0.16)]" aria-hidden="true">
+              🧊
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="text-[14.5px] font-semibold">MCP 已升级为独立 App</p>
+              <p className="mt-1 text-[12px] leading-[1.6] text-zinc-500">
+                毛玻璃胶囊 / 液体玻璃风格的全新控制台：可折叠分组、即点即存开关、工具详情弹窗与通道检测，主屏幕图标即可打开。
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenApp}
+            className="mt-3 h-11 w-full rounded-full bg-[linear-gradient(90deg,#A855F7,#EC4899)] px-4 text-[14px] font-semibold text-white shadow-[0_6px_18px_rgba(168,85,247,0.32)] transition active:opacity-80"
+            aria-label="打开 MCP 独立应用"
+          >
+            打开 MCP App
+          </button>
+        </GrayCard>
+      </div>
+    </DetailShell>
+  );
+}
+
 export default function SettingsApp() {
   // 跨 App 跳转（X 论坛「生图模型」入口等）：别的 App switchToApp('settings') 前写入
   // pendingSettingsPage，这里挂载时读取直接进对应设置页（如 imggen 图像生成）。
@@ -129,7 +165,12 @@ export default function SettingsApp() {
         {page === 'prompts' && <PromptEntriesPage onBack={() => setPage('root')} />}
         {page === 'about' && <AboutPage onBack={() => setPage('root')} />}
         {page === 'autonomy' && <PermissionHubPage onBack={() => setPage('root')} />}
-        {page === 'mcp' && <McpAppsPage onBack={() => setPage('root')} />}
+        {page === 'mcp' && (
+          <McpAppTransitionPage
+            onBack={() => setPage('root')}
+            onOpenApp={() => useUI.getState().switchToApp('mcp')}
+          />
+        )}
         {page === 'voiceagent' && <AgentVoicePage onBack={() => setPage('root')} />}
         {page === 'appupdate' && <AppUpdatePage onBack={() => setPage('root')} />}
         {page === 'pwa' && <PwaInstallPage onBack={() => setPage('root')} />}

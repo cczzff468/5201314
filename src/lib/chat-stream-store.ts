@@ -1171,7 +1171,7 @@ async function runStream(rt: StreamRuntime, opts: BeginChatStreamOptions): Promi
             const clean = stripJsonToolCalls(raw) ?? '';
             const { execWebTool, toolActionText } = await import('@/lib/ios/phone-tools');
             const { setToolSessionContext } = await import('@/lib/ios/web-tools');
-            const { pushToolStatusBubble, updateLastToolStatus } = await import('@/lib/ios/tool-status-bubble');
+            const { pushToolStatusBubble, updateLastToolStatus, toolPillLabel } = await import('@/lib/ios/tool-status-bubble');
             const charName = opts.charName || 'TA';
             // v2.3.1：流式兜底代执行也登记工具会话上下文（记忆碎片/冻结记录带上联系人身份，
             // 与 runPhoneToolRound 主循环同口径——旧版这里漏登记，代执行的动作不进记忆）
@@ -1181,7 +1181,7 @@ async function runStream(rt: StreamRuntime, opts: BeginChatStreamOptions): Promi
               try {
                 const actionText = await toolActionText(jc.name, jc.args);
                 if (opts.sessionKey && actionText) {
-                  pushToolStatusBubble(opts.sessionKey, { title: `${charName}正在${actionText}...`, status: 'pending' });
+                  pushToolStatusBubble(opts.sessionKey, { title: `${charName}正在${actionText}...`, status: 'pending', label: toolPillLabel(jc.name, actionText) });
                 }
                 const result = await execWebTool(jc.name, jc.args);
                 detResults.push({ label: actionText || jc.name, text: result });

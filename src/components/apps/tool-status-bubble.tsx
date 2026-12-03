@@ -1,23 +1,21 @@
 'use client';
 
 /**
- * 工具调用状态气泡（毛玻璃椭圆胶囊）：v2.4.3 统一样式，v2.4.5 补长按操作。
- *
- * v2.4.5（机主需求「所有工具类的提示都统一一下，简约，长按可以复制，删除，重新操作」）：
- * - 气泡本体保持极简（图标徽章 + 主文案 + 截断副文案）；
- * - 长按（480ms，与聊天消息长按同手感）弹小操作卡：复制 / 删除 / 重新操作；
- *   · 复制 = 主文案+副文案写入剪贴板；
- *   · 删除 = 从会话 kv 移除本条气泡（removeToolStatusMsg + 事件刷新）；
- *   · 重新操作 = 仅对标记路径气泡（tool.op 存了原始 [手机操作:…] 参数）提供，
- *     点击后重新入串行队列执行，新气泡照常弹出（FC 工具路径没有参数快照，不提供）；
- * - 只有传了 msgId + sessionKey（即真正落库的气泡）才启用长按菜单——
- *   历史遗留无 id 的气泡纯展示。
+ * 工具调用状态气泡 v3.9（机主令「把使用 MCP 的提示变成参考图那样」）：
+ * 「● 已调用 · 麦当劳MCP ⌄」浅色圆角胶囊状态条（参考图同款）：
+ * - 状态点：pending=灰菊花转 / done=绿色实心圆点 / fail=红色圆点；
+ * - 主文案：调用中 · {label} / 已调用 · {label} / 调用失败 · {label}
+ *   （label = MCP 应用名+MCP 或手机操作动作词；旧存档无 label 从 title 推导）；
+ * - 右侧 ⌄ 折叠箭头：点胶囊任意处展开/收起详情卡（毛玻璃小卡：完整文案 + 结果摘要）；
+ * - 长按（480ms）弹小操作卡：复制 / 删除 / 重新操作（v2.4.5 既有语义保留）；
+ * - 只有传了 msgId + sessionKey（真正落库的气泡）才启用长按菜单。
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Check, Copy, Loader2, RotateCcw, Trash2, X } from 'lucide-react';
+import { Check, ChevronDown, Copy, Loader2, RotateCcw, Trash2, X } from 'lucide-react';
+import { AnimatePresence, motion } from 'framer-motion';
 import type { ToolStatusPayload } from '@/lib/ios/tool-status-bubble';
-import { removeToolStatusMsg } from '@/lib/ios/tool-status-bubble';
+import { pillLabelFromTitle, removeToolStatusMsg } from '@/lib/ios/tool-status-bubble';
 
 interface Props {
   tool: ToolStatusPayload;
@@ -35,6 +33,7 @@ export function ToolStatusBubble({ tool, msgId, sessionKey }: Props) {
 export default ToolStatusBubble;
 
 function ToolStatusBubbleInner({ tool, msgId, sessionKey }: Props) {
+  const [expanded, setExpanded] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const [retrying, setRetrying] = useState(false);
@@ -43,6 +42,18 @@ function ToolStatusBubbleInner({ tool, msgId, sessionKey }: Props) {
   const rootRef = useRef<HTMLDivElement | null>(null);
 
   const interactive = Boolean(msgId && sessionKey);
+
+  /* 胶囊主名：显式 label > 旧文案推导 > 工具名 */
+  const label =
+    tool.plain
+      ? tool.title
+      : tool.label?.trim() ||
+        pillLabelFromTitle(tool.title) ||
+        (tool.tool?.startsWith('mcp_') ? 'MCP' : (tool.tool || '工具'));
+
+  const statusWord = tool.status === 'pending' ? '调用中' : tool.status === 'done' ? '已调用' : '调用失败';
+  const hasDetail = Boolean(!tool.plain && (tool.title || tool.body));
+  const showDot = !tool.plain;
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -88,6 +99,13 @@ function ToolStatusBubbleInner({ tool, msgId, sessionKey }: Props) {
 
   useEffect(() => cancelPress, [cancelPress]);
 
+  /** 点击胶囊：切换展开（长按弹菜单与点击切换互不干扰——移动超阈值不算点击） */
+  const onClick = useCallback(() => {
+    if (moved.current) return;
+    if (!hasDetail) return;
+    setExpanded((v) => !v);
+  }, [hasDetail]);
+
   const handleCopy = useCallback(() => {
     const text = `${tool.title}${tool.body ? `\n${tool.body}` : ''}`;
     void navigator.clipboard?.writeText(text).catch(() => undefined);
@@ -127,30 +145,83 @@ function ToolStatusBubbleInner({ tool, msgId, sessionKey }: Props) {
       onPointerUp={cancelPress}
       onPointerLeave={cancelPress}
       onPointerMove={onMove}
+      onClick={onClick}
       onContextMenu={(e) => {
         if (interactive) e.preventDefault();
       }}
     >
-      <div
-        className="inline-flex max-w-[86%] cursor-default items-center gap-2 rounded-full bg-black/[0.045] px-3.5 py-[7px] text-[12.5px] text-black/60 backdrop-blur-xl dark:bg-white/[0.09] dark:text-white/70"
-        style={{ minHeight: 30, boxSizing: 'border-box' }}
-      >
-        {copied ? (
-          <span aria-hidden className="grid h-[18px] w-[18px] shrink-0 place-items-center rounded-full bg-emerald-500/15">
-            <Check className="h-[11px] w-[11px] text-emerald-400" strokeWidth={3} />
+      <div className="flex max-w-[86%] flex-col items-center">
+        {/* 状态胶囊（参考图同款：状态点 + 「已调用 · 麦当劳MCP」 + ⌄ 折叠箭头） */}
+        <div
+          role="button"
+          tabIndex={0}
+          aria-label={`${statusWord} ${label}${hasDetail ? '，点击展开详情' : ''}`}
+          aria-expanded={expanded}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              if (hasDetail) setExpanded((v) => !v);
+            }
+          }}
+          className="inline-flex max-w-full cursor-pointer select-none items-center gap-2 rounded-full bg-black/[0.045] px-4 py-[8px] text-[12.5px] text-black/60 backdrop-blur-xl transition-transform duration-100 active:scale-[0.97] dark:bg-white/[0.09] dark:text-white/70"
+          style={{ minHeight: 32, boxSizing: 'border-box' }}
+        >
+          {copied ? (
+            <span aria-hidden className="grid h-[16px] w-[16px] shrink-0 place-items-center rounded-full bg-emerald-500/15">
+              <Check className="h-[10px] w-[10px] text-emerald-400" strokeWidth={3} />
+            </span>
+          ) : showDot && tool.status === 'pending' ? (
+            <Loader2 className="h-[14px] w-[14px] shrink-0 animate-spin text-black/40 dark:text-white/50" aria-hidden="true" />
+          ) : showDot && tool.status === 'done' ? (
+            <span aria-hidden className="h-[8px] w-[8px] shrink-0 rounded-full bg-[#34C759] shadow-[0_0_0_3px_rgba(52,199,89,0.18)]" />
+          ) : showDot ? (
+            <span aria-hidden className="h-[8px] w-[8px] shrink-0 rounded-full bg-[#FF453A] shadow-[0_0_0_3px_rgba(255,69,58,0.15)]" />
+          ) : null}
+          <span className="min-w-0 truncate font-medium">
+            {tool.plain ? (
+              label
+            ) : (
+              <>
+                {statusWord}
+                <span className="mx-[5px] font-normal opacity-45" aria-hidden>
+                  ·
+                </span>
+                <span className="font-semibold">{label}</span>
+              </>
+            )}
           </span>
-        ) : tool.status === 'pending' ? (
-          <Loader2 className="h-[15px] w-[15px] shrink-0 animate-spin text-black/40 dark:text-white/50" aria-hidden="true" />
-        ) : tool.status === 'done' ? (
-          null // v2.4.29 机主要求：done 态不显示图标（绿色对号删除），只留文案
-        ) : (
-          <span aria-hidden className="grid h-[18px] w-[18px] shrink-0 place-items-center rounded-full bg-[#FF453A]/15">
-            <X className="h-[11px] w-[11px] text-[#FF6961]" strokeWidth={2.6} />
-          </span>
-        )}
-        <span className="min-w-0 truncate font-medium">{tool.title}</span>
-        {tool.body && <span className="min-w-0 max-w-[13rem] truncate text-black/40 dark:text-white/45">{tool.body}</span>}
-        {retrying && <Loader2 className="h-[13px] w-[13px] shrink-0 animate-spin text-black/40 dark:text-white/50" aria-hidden="true" />}
+          {hasDetail ? (
+            <ChevronDown
+              className={`h-[14px] w-[14px] shrink-0 text-black/35 transition-transform duration-200 dark:text-white/40 ${expanded ? 'rotate-180' : ''}`}
+              strokeWidth={2.2}
+              aria-hidden="true"
+            />
+          ) : null}
+          {retrying && <Loader2 className="h-[13px] w-[13px] shrink-0 animate-spin text-black/40 dark:text-white/50" aria-hidden="true" />}
+        </div>
+
+        {/* 展开详情（毛玻璃小卡：完整文案 + 结果摘要） */}
+        <AnimatePresence initial={false}>
+          {expanded && hasDetail ? (
+            <motion.div
+              key="detail"
+              initial={{ opacity: 0, height: 0, marginTop: 0 }}
+              animate={{ opacity: 1, height: 'auto', marginTop: 6 }}
+              exit={{ opacity: 0, height: 0, marginTop: 0 }}
+              transition={{ duration: 0.18, ease: 'easeOut' }}
+              className="w-full max-w-full overflow-hidden"
+            >
+              <div className="mx-auto max-w-[86%] rounded-2xl bg-black/[0.05] px-3.5 py-2.5 text-left backdrop-blur-xl dark:bg-white/[0.08]">
+                {tool.title ? (
+                  <p className="text-[12px] font-medium leading-[1.5] text-black/70 dark:text-white/75">{tool.title}</p>
+                ) : null}
+                {tool.body ? (
+                  <p className="mt-1 whitespace-pre-line break-words text-[11.5px] leading-[1.55] text-black/45 dark:text-white/50">{tool.body}</p>
+                ) : null}
+              </div>
+            </motion.div>
+          ) : null}
+        </AnimatePresence>
       </div>
 
       {menuOpen && (

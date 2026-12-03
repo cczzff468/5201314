@@ -581,13 +581,13 @@ export function RootPage({ onOpen }: { onOpen: (page: Page) => void }) {
           <button
             type="button"
             data-testid="settings-mcp-entry"
-            onClick={() => onOpen('mcp')}
+            onClick={() => useUI.getState().switchToApp('mcp')}
             className="flex min-h-[52px] w-full items-center gap-3 px-4 py-2 text-left transition-colors active:bg-black/[0.05]"
           >
             <RowIcon icon={Unplug} tone={TONE_PURPLE} />
             <span className="min-w-0 flex-1">
               <span className="block truncate text-[16px]">MCP</span>
-              <span className="mt-0.5 block truncate text-[12px] text-zinc-500">高德/瑞幸/滴滴/小红书/B站/天气/热搜/快递… · 每个带开关</span>
+              <span className="mt-0.5 block truncate text-[12px] text-zinc-500">已升级为独立 App · 高德/瑞幸/滴滴/小红书/B站/天气/热搜/快递…</span>
             </span>
             <span className="max-w-[50%] shrink-0 truncate text-[15px] text-zinc-500">
               {mcpOnCount}/{MCP_APPS.length} 已开启
