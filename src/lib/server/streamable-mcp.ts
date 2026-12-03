@@ -93,6 +93,7 @@ export async function saveMcpKeysFor(
         update: { value: JSON.stringify(keys) },
         create: { key: MCP_KEYS_ROW, value: JSON.stringify(keys) },
       });
+      conns.delete(mcpId); // 清除配置同样立即失效缓存连接
       return { ok: true, text: '已清除该 MCP 的接入配置' };
     }
     if (mcpId === 'mcd') {
@@ -125,7 +126,12 @@ export async function saveMcpKeysFor(
       update: { value: JSON.stringify(keys) },
       create: { key: MCP_KEYS_ROW, value: JSON.stringify(keys) },
     });
-    return { ok: true, text: '接入配置已保存' };
+    // v5.1 断点①根修（机主令「配置保存后工具清单没刷新进AI会话」）：连接缓存 10 分钟
+    // TTL——保存新端点/Key 后旧连接（旧端点/旧鉴权/旧工具清单）继续被用，调用全失败、
+    // AI 拿不到新部署的工具（searchNote 等）。保存即失效：下一轮调用强制重新握手，
+    // 新端点 + 新 Key + 新工具清单立刻生效。
+    conns.delete(mcpId);
+    return { ok: true, text: '接入配置已保存（通道连接已刷新，下一轮调用立即用新配置）' };
   } catch (e) {
     return { ok: false, text: `保存失败：${e instanceof Error ? e.message : String(e)}` };
   }
@@ -203,6 +209,7 @@ interface JsonRpcMsg {
   result?: unknown;
   error?: { code?: number; message?: string; data?: unknown };
   method?: string;
+  params?: unknown;
 }
 
 /** 带 code 的执行结果（key-missing 供前端决定卡片兜底） */
@@ -408,7 +415,7 @@ async function callTool(mcpId: string, toolName: string, args: Record<string, un
       text: `官方 MCP 里没有「${toolName}」这个工具。${catalogText(conn)}`,
     };
   }
-  const doCall = async (): Promise<{ status: number; msg: JsonRpcMsg | null }> =>
+  const doCall = async (): Promise<{ status: number; msg: JsonRpcMsg | null; raw: string }> =>
     postRpc(conn, {
       jsonrpc: '2.0',
       id: rpcSeq++,
@@ -430,7 +437,10 @@ async function callTool(mcpId: string, toolName: string, args: Record<string, un
     return { ok: false, text: `官方工具「${toolName}」调用被拒：${r.msg.error.message || `code ${r.msg.error.code}`}` };
   }
   if (!r.msg || r.msg.result === undefined) {
-    return { ok: false, text: `官方工具「${toolName}」无响应（HTTP ${r.status}）` };
+    // v5.1 断点②（机主令「调用失败时没有真实报错」）：非 JSON 响应也带原始片段——
+    // 报错必须可溯源（HTTP 状态 + 原文前 160 字），AI 能如实转述给机主，绝不笼统「没返回东西」。
+    const rawSnippet = r.raw ? `：${r.raw.replace(/\s+/g, ' ').slice(0, 160)}` : '';
+    return { ok: false, text: `官方工具「${toolName}」无响应（HTTP ${r.status}${rawSnippet}）` };
   }
   const res = (r.msg.result || {}) as { content?: unknown; isError?: boolean };
   const text = formatContent(res.content);

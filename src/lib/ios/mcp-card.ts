@@ -36,6 +36,45 @@ import type { McpAppDef } from './mcp-registry';
 
 // ---------------- 卡片数据 ----------------
 
+/**
+ * v5.1 付款确认卡结构化数据（机主令【二】卡片视觉重设计 + 【一】数据源切换为真实返回）：
+ * 所有字段来自官方 MCP 真实返回——拿不到的字段由渲染层【直接隐藏该行】，
+ * 禁止出现「以门店为准/以结算页为准」类占位（唯一保留：合计旁小字「金额以官方结算页为准」）。
+ */
+export interface McpPayItem {
+  /** 品项名（来自官方订单回包或机主点单原文） */
+  name: string;
+  /** 数量（官方回包 quantity；点单原文「×2」） */
+  qty: number;
+  /** 单价（官方真实价；null = 拿不到 → 该品项价格列留空） */
+  price: number | null;
+  /** 菜品缩略图（官方回包图片 URL；空 = 渲染品类图标） */
+  img?: string;
+}
+
+export interface McpPayCardData {
+  /** 门店名（官方查店返回；空 = 头部只显示品牌名） */
+  store?: string;
+  /** 门店距离（官方返回，如「1.2km」） */
+  storeDistance?: string;
+  /** 取餐方式（下单口径；卡片上可点选切换，切换只影响配送费行展示） */
+  mode: 'pickup' | 'delivery';
+  /** 品项清单 */
+  items: McpPayItem[];
+  /** 优惠说明（官方券/活动名，如「板烧买一送一」） */
+  coupon?: string;
+  /** 已省金额（官方优惠口径；null = 无优惠 → 优惠行隐藏） */
+  couponSaved?: number | null;
+  /** 小计（官方品项合计；null = 隐藏） */
+  subtotal?: number | null;
+  /** 配送费（官方外送口径；null = 隐藏） */
+  deliveryFee?: number | null;
+  /** 合计/实付（官方合计；null = 隐藏，仅保留小字提示） */
+  total?: number | null;
+  /** 订单号（官方订单号；空 = 底部不显示） */
+  orderId?: string;
+}
+
 export interface McpAppCardData {
   /** MCP id（注册表） */
   mcpId: string;
@@ -75,6 +114,8 @@ export interface McpAppCardData {
   actions?: Array<'refresh' | 'cancel'>;
   /** v2.8 取消终态（已取消后隐藏「取消订单」按钮） */
   cancelled?: boolean;
+  /** v5.1 付款确认卡结构化数据（mcd 下单路径；渲染层按新视觉分区布局） */
+  payCard?: McpPayCardData;
 }
 
 interface McpAppMsg {
@@ -134,6 +175,7 @@ export function pushMcpCardBubble(sessionKey: string, card: McpAppCardData): str
       tone: card.tone || '#007AFF',
       title: card.title || '',
       desc: (card.desc || '').slice(0, 600),
+      payCard: card.payCard,
       source: card.source,
       badge: card.badge || '',
       appLink: card.appLink || '',
@@ -189,6 +231,7 @@ export function updateMcpCardBubble(
       mcpapp: {
         ...card,
         ...patch,
+        payCard: patch.payCard ?? card.payCard,
         desc: (patch.desc ?? (card.desc || '')).slice(0, 600),
       },
     };
@@ -271,6 +314,8 @@ export interface McpCardOpts {
   linkOverride?: string;
   /** v4.4 按钮文案覆盖（麦当劳付款确认卡「去付款」；缺省用注册表 openText） */
   openText?: string;
+  /** v5.1 付款确认卡结构化数据（mcd 下单路径；渲染层按新视觉分区布局） */
+  payCard?: McpPayCardData;
 }
 
 /**
@@ -298,5 +343,6 @@ export function buildMcpCard(app: McpAppDef, opts: McpCardOpts): McpAppCardData 
     refresh: opts.actions?.includes('refresh') && opts.refreshArgs ? { mcpId: app.id, args: opts.refreshArgs } : undefined,
     actions: opts.actions,
     cancelled: false,
+    payCard: opts.payCard,
   };
 }

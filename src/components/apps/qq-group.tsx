@@ -195,7 +195,7 @@ import { useChatSkin } from '@/lib/ios/chat-skin';
 // v2.5.15（机主令「群聊气泡也接入装扮系统（目前只有私聊）」）：文本/语音气泡按
 // bubbleVisual 渲染——与私聊同一装扮语言（纯色/七彩/毛玻璃/液态/古早/iOS + 尾巴策略）
 import { bubbleVisual, iosChatNew, isIosTheme, isLiquidTheme, isRetroTheme } from '@/lib/ios/bubble-style';
-import { QqTail } from './bubble-tail';
+import { QqHookTail } from './bubble-tail';
 // v1.9.12 聊天滚动重做（全端共享）：进入即到底/发送必到底/贴底跟随/看历史时「有新消息」轻提示
 import { ChatNewMsgPill, useChatAutoScroll } from '@/hooks/use-chat-autoscroll';
 import { chatPlaceholder, resolveQuickKeys } from '@/lib/ios/chat-decor';
@@ -5290,9 +5290,12 @@ export function QqGroupChatPage({
              气泡顶=头像顶，顶部弯钩尾巴尖端钉在头像顶端线，文字向下生长（废除 v3.6 items-end
              往上延伸档）；卡片/图片/表情同样顶对齐（renderMsgRow items-start）。 */
           const plainTextKind = !m.kind || m.kind === 'text';
-          // v3.7 iOS 主题（非装扮）同样带尾巴（qqGrpTailed 语义：带尾巴气泡，附属块路由用）
+          // v3.7 iOS 主题（非装扮）同样带尾巴（qqGrpExtendUp 语义：带尾巴气泡，附属块路由用）
           const qqGrpExtendUp = plainTextKind && (iosAny || (bvis.override && (bvis.tail === 'im' || bvis.tail === 'retro' || bvis.tail === 'ios')));
-          const qqGrpRowAlign = 'items-start';
+          // v4.2 回归原样（机主令「尾巴锚定头像底部」）：带装扮尾巴的文字气泡行容器
+          // items-end——气泡底=头像底（名字行在气泡上方随列容器顶部）——底部弯钩尾巴
+          // 恒钉在头像底部；卡片/图片/表情/无尾文字泡保持 items-start 顶对齐
+          const qqGrpRowAlign = qqGrpExtendUp ? 'items-end' : 'items-start';
           // 组尾（同一发送者的连续消息的最后一条）：iOS 气泡样式的尾巴只挂组尾（iMessage 同款）
           const nextMsgForGrp = msgs[i + 1];
           const lastOfGroup =
@@ -5577,13 +5580,10 @@ export function QqGroupChatPage({
                         bvis.override
                           ? `rounded-[10px] px-3.5 py-[9px] text-[16px] leading-[1.5] ${bvis.className}`
                           : iosAny
-                          ? /* v4.1 整体式尾巴（机主令「尾巴与气泡变成一个整体」，与私聊同口径）：
-                               尾巴侧【顶】角收 0px——QQ_TAIL_PATH 外缘从顶边水平滑出，
-                               气泡+尾巴并集是一条连续轮廓（旧版 4px 圆角会在尾巴根部
-                               上沿留背景楔缝=违和感来源）；每条气泡都带尾巴 */
-                            `ios-bub-${mine ? 'mine' : 'theirs'} rounded-[16px] px-[14px] py-[10px] text-[16px] leading-[1.5] ${
-                              mine ? 'rounded-tr-none' : 'rounded-tl-none'
-                            }`
+                          ? /* v4.2 回归原样：iOS 主题 16px 基圆角（尾巴侧【底】角 4px
+                               由 inline 圆角拼，与私聊同口径）；底部弯钩剪影尾巴挂底角
+                               （QqHookTail） */
+                            `ios-bub-${mine ? 'mine' : 'theirs'} rounded-[16px] px-[14px] py-[10px] text-[16px] leading-[1.5]`
                           : `rounded-[10px] px-3.5 py-[9px] text-[16px] leading-[1.5] ${
                               mine ? 'text-white' : 'bg-white text-[#1F2329] dark:bg-[#2A2C31] dark:text-white'
                             }`
@@ -5592,40 +5592,40 @@ export function QqGroupChatPage({
                         bvis.override
                           ? {
                               ...bvis.style,
-                              // v4.1 整体式尾巴：尾巴侧【顶】角收 0px（外缘从顶边无缝滑出）、
-                              // 根部深入气泡 1px 同色覆盖——气泡与尾巴一个整体；
-                              // im/retro/ios 每条气泡都渲染（废除组尾限制）
+                              // v4.2 回归原样：尾巴侧【底】角收 4px（v3.7 原样口径，与私聊/
+                              // 微信装扮同规格）——底部弯钩剪影尾巴挂底角；
+                              // im/retro/ios 尾巴每条气泡都渲染（废除组尾限制）
                               ...(bvis.tail === 'im'
-                                ? { borderRadius: mine ? '16px 0px 16px 16px' : '0px 16px 16px 16px' }
+                                ? { borderRadius: mine ? '16px 16px 4px 16px' : '16px 16px 16px 4px' }
                                 : bvis.tail === 'retro'
-                                  ? { borderRadius: mine ? '12px 0px 12px 12px' : '0px 12px 12px 12px' }
+                                  ? { borderRadius: mine ? '12px 12px 4px 12px' : '12px 12px 12px 4px' }
                                   : bvis.tail === 'ios'
-                                    ? { borderRadius: mine ? '16px 0px 16px 16px' : '0px 16px 16px 16px' }
+                                    ? { borderRadius: mine ? '16px 16px 4px 16px' : '16px 16px 16px 4px' }
                                     : {}),
                             }
                           : iosAny
-                          ? /* v4.1 整体式尾巴：尾巴侧【顶】角收 0px */
-                            { borderRadius: mine ? '16px 0px 16px 16px' : '0px 16px 16px 16px' }
+                          ? /* v4.2 回归原样：尾巴侧【底】角收 4px（底部弯钩尾巴挂底角） */
+                            { borderRadius: mine ? '16px 16px 4px 16px' : '16px 16px 16px 4px' }
                           : mine
                             ? { backgroundColor: '#0099FF' }
                             : undefined
                       }
                       data-testid={mine ? 'qq-groupmsg-me' : 'qq-groupmsg-peer'}
                     >
-                      {/* v4.1 整体式喙形尾巴（机主令「QQ 气泡小尾巴还是有点违和，能不能
-                          让它变成一个整体」，与私聊同一几何）：外缘从气泡【顶边】水平滑出
-                          （尾巴侧顶角收 0 配套）、根部深入气泡 1px 同色覆盖，气泡+尾巴的
-                          并集轮廓连续无缝；tailClass 补齐（iOS 装扮无自定义色时
-                          tailColor 为空，旧版漏传导致黑尾巴的顺带根修） */}
+                      {/* 气泡小尾巴 v4.2 回归原样（机主令「QQ复古/七彩/iOS/默认自定义
+                          变回原样，尾巴锚定头像底部」，与私聊同一几何）：QqHookTail
+                          底部弯钩剪影（14×18px TAIL_CLIP）挂气泡【底角】，行容器
+                          items-end（气泡底=头像底）——尾巴恒钉在头像底部；
+                          im/retro/ios 尾巴每条气泡都渲染 */}
                       {!bvis.override && iosAny && (
-                        <QqTail
+                        <QqHookTail
                           side={mine ? 'mine' : 'theirs'}
                           color={mine ? '#147AFF' : '#E9E9EB'}
-                          fillClass={mine ? 'dark:fill-[#2C7DFF]' : 'dark:fill-[#262628]'}
+                          fillClass={mine ? 'dark:bg-[#2C7DFF]' : 'dark:bg-[#262628]'}
                         />
                       )}
                       {(bvis.tail === 'im' || bvis.tail === 'ios') && (
-                        <QqTail
+                        <QqHookTail
                           side={mine ? 'mine' : 'theirs'}
                           color={bvis.tailColor}
                           fillClass={bvis.tailClass}
@@ -5633,11 +5633,11 @@ export function QqGroupChatPage({
                       )}
                       {bvis.tail === 'retro' && (
                         bvis.tailColor ? (
-                          <QqTail side={mine ? 'mine' : 'theirs'} color={bvis.tailColor} />
+                          <QqHookTail side={mine ? 'mine' : 'theirs'} color={bvis.tailColor} />
                         ) : (
-                          <QqTail
+                          <QqHookTail
                             side={mine ? 'mine' : 'theirs'}
-                            fillClass={mine ? 'fill-[#C3C3C3] dark:fill-[#4E4E57]' : 'fill-[#B3CDE7] dark:fill-[#46648C]'}
+                            fillClass={mine ? 'rt-beak-mine' : 'rt-beak-theirs'}
                           />
                         )
                       )}
@@ -5701,7 +5701,9 @@ export function QqGroupChatPage({
              接续七彩循环；胶囊装扮无尾巴） */
           const tvis = bubbleVisual('theirs', bubbleStyle, msgs.length, 'qq');
           return (
-          <div className="mb-3 flex gap-2" data-testid="qq-group-stream-typing">
+          /* v4.2 回归原样（机主令尾巴锚定头像底部）：带装扮尾巴时行容器 items-end
+             （气泡底=头像底，底部弯钩尾巴钉在头像底部）；无装扮保持默认 */
+          <div className={`mb-3 flex ${tvis.tail === 'im' || tvis.tail === 'retro' || tvis.tail === 'ios' || (!tvis.override && iosAny) ? 'items-end' : ''} gap-2`} data-testid="qq-group-stream-typing">
             <QqAvatar src={speaker?.avatar ?? null} alt={speaker ? memberNameOf(speaker) : '…'} size={40} />
             <div className="flex min-w-0 max-w-[calc(100%-96px)] flex-col items-start">
               <span className="mb-0.5 flex max-w-full items-center gap-1 px-1 text-[12px] leading-none text-black/40 dark:text-white/40">
@@ -5712,32 +5714,33 @@ export function QqGroupChatPage({
                   tvis.override
                     ? tvis.className
                     : iosAny
-                      ? /* v4.1 整体式尾巴（与正文同口径）：尾巴侧顶角收 0 */
-                        'ios-bub-theirs rounded-[16px] rounded-tl-none'
+                      ? /* v4.2 回归原样：正在输入气泡 16px 基圆角（尾巴侧底角 4px
+                           inline 拼，与正文同口径） */
+                        'ios-bub-theirs rounded-[16px]'
                       : 'bg-white dark:bg-[#2A2C31]'
                 }`}
                 style={
                   tvis.override
-                    ? { ...tvis.style, ...(tvis.tail === 'im' || tvis.tail === 'ios' ? { borderRadius: '0px 16px 16px 16px' } : tvis.tail === 'retro' ? { borderRadius: '0px 12px 12px 12px' } : {}) }
+                    ? { ...tvis.style, ...(tvis.tail === 'im' || tvis.tail === 'ios' ? { borderRadius: '16px 16px 16px 4px' } : tvis.tail === 'retro' ? { borderRadius: '12px 12px 12px 4px' } : {}) }
                     : iosAny
-                      ? { borderRadius: '0px 16px 16px 16px' }
+                      ? { borderRadius: '16px 16px 16px 4px' }
                       : undefined
                 }
               >
-                {/* v4.1 整体式喙形尾巴（与正文同一几何）：外缘从顶边无缝滑出；
-                    颜色走 tailColor/tailClass 或深浅自适应 fill 类 */}
+                {/* v4.2 回归原样：底部弯钩剪影尾巴（与正文同一几何）挂底角，
+                    尾巴锚定头像底部；颜色走 tailColor/tailClass 或深浅自适应类 */}
                 {(tvis.tail === 'im' || tvis.tail === 'ios') && (
-                  <QqTail side="theirs" color={tvis.tailColor} fillClass={tvis.tailClass} />
+                  <QqHookTail side="theirs" color={tvis.tailColor} fillClass={tvis.tailClass} />
                 )}
                 {tvis.tail === 'retro' && (
-                  <QqTail
+                  <QqHookTail
                     side="theirs"
                     color={tvis.tailColor || undefined}
                     fillClass={tvis.tailColor ? undefined : 'rt-beak-theirs'}
                   />
                 )}
                 {!tvis.override && iosAny && (
-                  <QqTail side="theirs" color="#E9E9EB" fillClass="dark:fill-[#262628]" />
+                  <QqHookTail side="theirs" color="#E9E9EB" fillClass="dark:bg-[#262628]" />
                 )}
                 <span className="inline-flex items-center gap-[5px] py-[4px]" role="status" aria-label="正在输入">
                   {[0, 1, 2].map((d) => (

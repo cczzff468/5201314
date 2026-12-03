@@ -145,7 +145,7 @@ import { isPostMemoryOn } from '@/lib/forum/core';
 import { useChatDisplay } from '@/lib/ios/chat-display';
 // v25 真机输入中同步：网关 typing 快照（轮询由本页 effect 驱动）+ 真机微信绑定关系
 // （v2.5.13 机主令删除同步消息气泡下的「已读」小字——原真机已读推导已随之一并移除）
-import { fetchImGatewayStatus, useGatewayTyping } from '@/lib/ios/wx-cloud/gateway';
+import { fetchImGatewayStatus, useGatewayTyping, gatewayTypingActive } from '@/lib/ios/wx-cloud/gateway';
 import { wxIlinkLoginSnapshot } from '@/lib/ios/weixin-connect';
 import { BubbleTail } from '../bubble-tail';
 import { bubbleVisual, iosChatNew, isIosTheme, isLiquidTheme, isRetroTheme, TAIL_CLIP_LEFT, TAIL_CLIP_RIGHT } from '@/lib/ios/bubble-style';
@@ -1147,16 +1147,27 @@ export function ChatPage({
   const isRealDeviceChat = useMemo(() => wxIlinkLoginSnapshot()?.boundContactId === peer.id, [peer.id]);
   /** 网关正在生成真机回复（对方正在输入）——命中才渲染底部三点气泡；订阅模块级快照（本页轮询喂） */
   const realDevTyping = useGatewayTyping('wx') && isRealDeviceChat;
-  /** 真机会话打开期间轻量轮询网关 GET 状态（4s；AbortSignal 防悬挂在 fetchImGatewayStatus 内），
-   *  拿到状态顺手更新 typing 快照；非绑定会话不轮询（空转浪费），页面卸载清定时器 */
+  /** 真机会话打开期间轻量轮询网关 GET 状态（AbortSignal 防悬挂在 fetchImGatewayStatus 内），
+   *  拿到状态顺手更新 typing 快照；非绑定会话不轮询（空转浪费），页面卸载清定时器。
+   *  v6.0（机主令「AI 回复完最后一条消息后三个点还跳出来」根修）：轮询改自适应节奏——
+   *  typing 命中期间 1.2s 快轮（网关清 typing 后 1.2s 内快照即熄灭，三个点不再拖 4s），
+   *  空闲回落 4s 常规节奏（省流量）。自调度 setTimeout 链，卸载即停。 */
   useEffect(() => {
     if (!isRealDeviceChat) return;
-    const poll = () => {
-      void fetchImGatewayStatus();
+    let stopped = false;
+    let handle: ReturnType<typeof setTimeout> | undefined;
+    const loop = () => {
+      if (stopped) return;
+      void fetchImGatewayStatus().finally(() => {
+        if (stopped) return;
+        handle = setTimeout(loop, gatewayTypingActive('wx') ? 1200 : 4000);
+      });
     };
-    poll();
-    const timer = setInterval(poll, 4000);
-    return () => clearInterval(timer);
+    loop();
+    return () => {
+      stopped = true;
+      if (handle) clearTimeout(handle);
+    };
   }, [isRealDeviceChat]);
   /** 排队补跑：流进行中/连发投递中发来的消息（wxQueuedTurns）在「流收尾且投递队列清空」后自动触发回复。
    *  页面存活时监听流结束广播与投递状态变化；离开后流才收尾的，重进页面时补跑（消息已落盘不丢）。

@@ -280,9 +280,20 @@ export function scheduleAiDelivery<T>(
   });
 }
 
-/** 该会话是否正在投递（含排队中的批次）——聊天页用来显示「正在输入」 */
+/**
+ * 该会话是否正在投递（含排队中的批次）——聊天页用来显示「正在输入」。
+ * v6.0 根修（机主令「AI 回复完最后一条消息后三个点还跳出来」）：只统计【还有真实
+ * 待投条目】的批次——队列里仅剩空占位批（finalize 收尾/防死锁收尾排的空批，只作
+ * 「等它投完」的 Promise 锚点）时不再视为投递中，三个点随最后一条真实消息落地即灭，
+ * 不再闪跳；空批自身的 resolve/pump 链路完全不受影响（isAiDelivering 只是展示口径）。
+ */
 export function isAiDelivering(sessionKey: string): boolean {
-  return running.has(sessionKey) || (queues.get(sessionKey)?.length ?? 0) > 0;
+  const queue = queues.get(sessionKey);
+  if (queue && queue.length > 0) {
+    // 首批按已投进度扣减；后续批整批都是待投
+    return queue.some((b, i) => (i === 0 ? Math.max(0, b.items.length - b.deliveredIndex) : b.items.length) > 0);
+  }
+  return false;
 }
 
 /**

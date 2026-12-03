@@ -16,7 +16,7 @@
  * 填充：color=内联色（与气泡本体同色）；fillClass=CSS 类填充（古早渐变尾巴
  * .rt-beak-*，深浅自适应）——两者都传时 color 优先。
  */
-import { BUBBLE_TAIL_PATH, QQ_TAIL_PATH } from '@/lib/ios/bubble-style';
+import { BUBBLE_TAIL_PATH, QQ_TAIL_PATH, TAIL_CLIP_LEFT, TAIL_CLIP_RIGHT } from '@/lib/ios/bubble-style';
 
 export function BubbleTail({
   side,
@@ -99,5 +99,43 @@ export function QqTail({
     >
       <path d={QQ_TAIL_PATH} fill={color || undefined} className={fillClass} />
     </svg>
+  );
+}
+
+/**
+ * QQ 底部弯钩小尾巴（v4.2 回归原样，机主令「QQ复古/七彩/iOS/默认自定义变回原样，
+ * 尾巴锚定头像底部」）。
+ * ---------------------------------------------------------------------------
+ * 信息式 TAIL_CLIP 弯钩剪影（14×18px）挂气泡【底角】——与微信装扮尾巴同一几何
+ * （第六十三轮~v3.7 的 QQ 原样造型）。行容器 items-end（气泡底=头像底）时
+ * 尾巴恒钉在头像底部同一位置，多行消息文字向上生长。
+ * 配套（宿主责任）：气泡尾巴侧【底】角收 4px（基角 16/12px）。
+ * 填充：color=内联色（与气泡本体同色）；fillClass=CSS 类（.rt-beak-* / .ios-bub-tail-*
+ * / bg-[…] dark:bg-[…]——类携带 background/background-color 声明即可，深浅自适应）。
+ */
+export function QqHookTail({
+  side,
+  color,
+  fillClass,
+}: {
+  /** mine=我的气泡（右侧，尾巴朝右）/ theirs=TA的气泡（左侧，尾巴朝左） */
+  side: 'mine' | 'theirs';
+  /** 尾巴填充色（与气泡本体同色） */
+  color?: string;
+  /** 尾巴 CSS 填充类（color 未传时生效；需自带 background 声明） */
+  fillClass?: string;
+}) {
+  const mine = side === 'mine';
+  return (
+    <span
+      aria-hidden="true"
+      className={`pointer-events-none absolute bottom-0 ${mine ? '-right-[6px]' : '-left-[6px]'} h-[18px] w-[14px]${
+        fillClass ? ` ${fillClass}` : ''
+      }`}
+      style={{
+        clipPath: mine ? TAIL_CLIP_RIGHT : TAIL_CLIP_LEFT,
+        ...(color ? { backgroundColor: color } : {}),
+      }}
+    />
   );
 }

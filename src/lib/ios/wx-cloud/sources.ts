@@ -319,9 +319,16 @@ async function supaGetJson(path) {
       return rj && rj.ok && rj.data !== undefined ? rj.data : null;
     } catch (e) { return null; }
   }
-  var r = await fetch(SUPA_URL + '/storage/v1/object/' + BUCKET + '/' + path, { headers: supaHeaders() });
-  if (!r.ok) return null;
-  try { return await r.json(); } catch (e) { return null; }
+  // v31 本地模式守卫（真机微信「AI 不回消息」根因）：local 模式物化时 SUPA_URL=''——
+  // 旧版直接 fetch(''+path) 抛「fetch() URL is invalid」，loadWxClaims() 无 try/catch 兑底
+  // → tick() 每轮必抛 → wxLoop 无限重试、永远到不了 getupdates（消息永不被拉取）。
+  // 语义与「读失败=没有」一致：空 SUPA_URL 直接 null。
+  if (!SUPA_URL) return null;
+  try {
+    var r = await fetch(SUPA_URL + '/storage/v1/object/' + BUCKET + '/' + path, { headers: supaHeaders() });
+    if (!r.ok) return null;
+    return await r.json();
+  } catch (e) { return null; }
 }
 
 async function supaPutJson(path, obj) {
@@ -337,6 +344,9 @@ async function supaPutJson(path, obj) {
     } catch (e) { /* 心跳/历史写失败不致命 */ }
     return;
   }
+  // v31 本地模式守卫：SUPA_URL 空（local 模式）时写云端无意义且必抛
+  // 「fetch() URL is invalid」——直接跳过（本地镜像/localWxStatePost 照写）。
+  if (!SUPA_URL) return;
   try {
     await fetch(SUPA_URL + '/storage/v1/object/' + BUCKET + '/' + path, {
       method: 'POST',
@@ -773,6 +783,12 @@ async function callLlm(cfg, messages, maxTokens) {
         var j = await r.json();
         var text = j && j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content;
         if (typeof text === 'string' && text.trim()) return text.trim();
+        // v31 真实报错透传（机主令「接入后 AI 不回消息」根修）：HTTP 200 但 body 里带
+        // error（中转站 model_not_found / 余额不足 / key 失效都是这种形态）——旧版一律
+        // 报「LLM 空回复」，真实原因被吞，网关 lastError 看不出是模型下架。这里原样
+        // 提取 error.message 进 lastErr，wxLoop 落进 wx.lastError → 状态页可见真因。
+        var errMsg = j && j.error && (j.error.message || j.error.code);
+        if (errMsg) { lastErr = 'LLM 拒答：' + String(errMsg).slice(0, 120); break; }
         lastErr = 'LLM 空回复';
         break;
       } catch (e) { lastErr = String(e); break; }

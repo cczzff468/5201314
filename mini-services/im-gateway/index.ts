@@ -36,6 +36,8 @@ import { WX_CLOUD_CORE } from '../../src/lib/ios/wx-cloud/sources';
 import { BUILTIN_PACK_STICKERS, stickerPackCdnUrl } from '../../src/lib/ios/sticker-packs';
 // v2.5.8 入站图片落盘（真机发的图在网站聊天界面显示真图）：/im-img 端点用同一套落盘逻辑
 import { saveInboundImage } from '../_shared/im-img';
+// v31 引擎健康快照（statusJson 输出 engine 段——llmModel/llmReady 供客户端漂移自愈）
+import { engineSnapshot } from '../_shared/reply-engine';
 
 // ---------------- v30 网关日志落盘 ----------------
 
@@ -1330,8 +1332,12 @@ function statusJson(): Record<string, unknown> {
   if (tq) typingOut.qq = tq;
   // v2.5.6 连发档位回显（网站 ClawBot 页展示「连发：N 条/次（跟随聊天页设置）」）
   const replyCountOut = { weixin: readChannelReplyCount('weixin'), qq: readChannelReplyCount('qq') };
+  // v31 引擎健康快照（真实报错透传 + 客户端 LLM 漂移自愈用）：personaReady/llmModel 一眼
+  // 可见——网关 local-config.json 里的模型与站内 API 配置漂移（中转站下架旧模型名导致
+  // 真机零回复）时，客户端拿到 engine.llmModel 对比当前配置即可自动重推运行包。
+  const engineOut = engineSnapshot();
   if (!rt) {
-    return { running: false, qq: { state: 'disabled' }, wx: { running: false }, typing: typingOut, replyCount: replyCountOut, supaWrite: gwSupaBreakerOut() };
+    return { running: false, qq: { state: 'disabled' }, wx: { running: false }, typing: typingOut, replyCount: replyCountOut, supaWrite: gwSupaBreakerOut(), engine: engineOut };
   }
   return {
     running: true,
@@ -1347,6 +1353,8 @@ function statusJson(): Record<string, unknown> {
     replyCount: replyCountOut,
     // v22 Supabase 写通道熔断状态（站内 ClawBox 通道状态源同字段消费）
     supaWrite: gwSupaBreakerOut(),
+    // v31 引擎健康快照（llmReady/llmModel/personaReady）
+    engine: engineOut,
   };
 }
 
@@ -1624,7 +1632,19 @@ function installGwLeakTeardown(): void {
       if (!gwTeardownIsCurrent()) return; // 已被更新一代接槽：不是本代的事
       if (rt && rt.gen !== -1) return; // 已有健康 rt（本代正常启动/别代启动且未被拆）
       const ps = readPersistedState();
-      if (!ps) return; // 没有可恢复参数（网关从未启动过）：不硬造
+      if (!ps) {
+        // v31 本地模式兜底（真机微信/QQ「AI 不回消息」服务端半边根修）：local 模式无凭证
+        // 不落盘——旧版重启/热重载后槽位兜底永远等不到落盘参数，网关静默下线（QQ/微信
+        // 全断，直到手动再接入）。本地直推配置还在就足以本地模式拉起（loadConfig 本地优先）。
+        if (!readLocalConfig()) return;
+        console.log('[im-gateway] 槽位兜底：20s 内未见健康网关 → 本地模式自愈拉起（无落盘参数）');
+        void startGateway('', '', 'local', '', '')
+          .then((r) => {
+            if (r.ok) console.log('[im-gateway] 槽位兜底：本地模式网关已自愈恢复在线');
+          })
+          .catch(() => undefined);
+        return;
+      }
       console.log('[im-gateway] 槽位兜底：20s 内未见健康网关 → 用落盘参数自行拉起（评估风暴自愈）');
       void startGateway(ps.supaUrl, '', ps.ref, ps.relayUrl, ps.relaySecret)
         .then((r) => {
@@ -1868,12 +1888,18 @@ console.log('[im-gateway] listening on :3100 — QQ WebSocket + 微信 iLink 7x2
 
 // v8 启动自恢复：落盘状态存在（上次是在线状态）→ 自动拉起网关（中继模式；服务重启/
 // 热重载/进程崩溃后不再静默掉线——「有时候会断连」的根因修复）。失败只记日志，等页面拉起兑底。
+// v31 本地模式自恢复：local 模式无凭证不落盘——旧版重启后静默下线（真机微信/QQ 全断）。
+// 本地直推配置（local-config.json）在 → 本地模式直接拉起（loadConfig 本地优先，零凭证要求）。
 {
   const ps = readPersistedState();
   if (ps) {
     void startGateway(ps.supaUrl, '', ps.ref, ps.relayUrl, ps.relaySecret)
       .then((r) => console.log('[im-gateway] 自恢复：', r.ok ? '已恢复在线' : '失败 ' + r.msg))
       .catch((e) => console.log('[im-gateway] 自恢复失败：', String((e as Error)?.message || e)));
+  } else if (!rt && readLocalConfig()) {
+    void startGateway('', '', 'local', '', '')
+      .then((r) => console.log('[im-gateway] 本地模式自恢复：', r.ok ? '已恢复在线（本地直推配置）' : '失败 ' + r.msg))
+      .catch((e) => console.log('[im-gateway] 本地模式自恢复失败：', String((e as Error)?.message || e)));
   }
 }
 

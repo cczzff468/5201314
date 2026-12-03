@@ -227,6 +227,57 @@ async function pushGatewayReplyCount(wx: number, qq: number): Promise<void> {
   }
 }
 
+// ---------------- v31 网关 LLM 配置漂移自愈（「真机接入后 AI 不回消息」根修） ----------------
+
+/**
+ * 网关 local-config.json 的 llm 段（模型名/中转地址）与站内当前 API 配置漂移时
+ * 自动重推运行包。病根实测：站内换了模型（或中转站下架了旧模型名），网关还拿着
+ * 旧模型调 LLM——中转站回 HTTP 200 + error: model_not_found，旧版 callLlm 把它吞成
+ * 「LLM 空回复」，真机消息每轮生成失败、一条回复都发不出（接入后 AI 不回消息）。
+ *
+ * 本模块 15s 常驻循环顺手比对（绑定真机角色才查——没接真机不必空转）：
+ * - 网关 status 的 engine.llmModel ≠ 站内 apiConfig.model → ensureLocalGatewayConfig
+ *   直推最新运行包（网关热重载 local-config.json，下一轮回复即用新模型）；
+ * - engine.llmReady=false（llm 段缺失）→ 同样直推自愈；
+ * - 引导节流：一次会话最多自愈 3 次（重推后 model 仍不一致说明配置本身有问题，
+ *   不再刷屏——用户改对 API 设置后下一轮自然恢复）。
+ */
+let gwLlmHealCount = 0;
+const GW_LLM_HEAL_MAX = 3;
+/** 最近一次校验通过的网关模型（相同则跳过——省状态接口往返） */
+let gwLlmLastOkModel: string | null = null;
+
+async function healGatewayLlmIfNeeded(bound: boolean): Promise<void> {
+  if (!bound) return;
+  if (gwLlmHealCount >= GW_LLM_HEAL_MAX) return;
+  try {
+    const { useSettings } = await import('./store');
+    const model = useSettings.getState().apiConfig?.model?.trim() || '';
+    if (!model) return; // 站内未配置：无漂移基准，不自愈（引导配置另管）
+    if (gwLlmLastOkModel === model) return; // 上轮已对齐且站内没换过模型
+    const res = await fetch(GATEWAY_URL, { signal: AbortSignal.timeout(8000) });
+    if (!res.ok) return;
+    const st = (await res.json().catch(() => null)) as { engine?: { llmReady?: boolean; llmModel?: string } } | null;
+    const eng = st?.engine;
+    if (!eng) return; // 旧网关无 engine 字段：无法判定，不动
+    if (eng.llmReady !== false && (eng.llmModel || '') === model) {
+      gwLlmLastOkModel = model; // 对齐：记住，站内换模型前不再查
+      return;
+    }
+    // 漂移或缺失：直推最新运行包（网关热生效，local-config.json 的 llm 段换新）
+    gwLlmHealCount += 1;
+    gwLlmLastOkModel = null;
+    const { ensureLocalGatewayConfig } = await import('./wx-cloud/supabase');
+    const healed = await ensureLocalGatewayConfig();
+    console.log(
+      `[im-channel-sync] 网关 LLM 配置漂移自愈（${gwLlmHealCount}/${GW_LLM_HEAL_MAX}）：网关模型「${eng.llmModel || '(未配置)'}」≠ 站内「${model}」→ ${healed ? '运行包已重推' : '重推失败，下轮重试'}`,
+    );
+    if (!healed) gwLlmHealCount -= 1; // 失败不占额度，下一轮重试
+  } catch {
+    /* 状态查询/直推失败静默：下一轮再试 */
+  }
+}
+
 // ---------------- 主循环 ----------------
 
 async function tick(): Promise<void> {
@@ -254,6 +305,11 @@ async function tick(): Promise<void> {
     // v2.5.6 内置网关通道（WX iLink / QQ 官方 WS）也跟随网页选择（机主令「真机上的回复条数
     // 跟随网页选择的回复条数」——四通道全覆盖）
     await pushGatewayReplyCount(wxCount, qqCount);
+
+    // v31 网关 LLM 配置漂移自愈（任一通道绑定了真机角色才查）：
+    // 网关 local-config.json 的模型与站内 apiConfig.model 漂移（中转站下架旧模型名）时
+    // 自动直推最新运行包——「接入后 AI 不回消息」的配置漂移根修。
+    void healGatewayLlmIfNeeded(Boolean(wxTarget || qqTarget));
 
     // 没绑定任何角色：历史留在服务端，绑了角色下一轮自动补全
     if (!wxTarget && !qqTarget) return;
@@ -285,7 +341,7 @@ async function tick(): Promise<void> {
       // v2.5.8 删除保护：对账（登记过的同步 id 消失 = 已删）→ 已删的跳过
       const deleted = delMod.reconcileSyncSeen(`wx:${wxTarget}`, new Set(cur.map((m) => m.id)));
       const flat = flatten([{ ch: 'wx', hist: wxHist }]);
-      const addAll = diffInto('wx', cur, flat);
+      const addAll = diffInto('wx', cur as unknown as ThreadMsg[], flat) as unknown as typeof cur;
       const add = addAll.filter((m) => !deleted.has(m.id));
       if (add.length) {
         core.saveMsgs(wxTarget, [...cur, ...add]);
@@ -301,7 +357,7 @@ async function tick(): Promise<void> {
       // v2.5.8 删除保护：同微信
       const deleted = delMod.reconcileSyncSeen(`qq:${qqTarget}`, new Set(cur.map((m) => m.id)));
       const flat = flatten([{ ch: 'qq', hist: qqHist }]);
-      const addAll = diffInto('qq', cur, flat);
+      const addAll = diffInto('qq', cur as unknown as ThreadMsg[], flat) as unknown as typeof cur;
       const add = addAll.filter((m) => !deleted.has(m.id));
       if (add.length) {
         core.saveMsgs(qqTarget, [...cur, ...add]);

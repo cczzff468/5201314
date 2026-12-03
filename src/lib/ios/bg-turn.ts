@@ -182,6 +182,48 @@ export async function compressAvatarForPush(src: string, title?: string, maxChar
   return final;
 }
 
+// ---------------- v6.0 APK 环境检测（根修「切后台 AI 不回复」） ----------------
+
+/**
+ * 是否运行在 APK 原生壳里（WebView 冻结风险环境）。
+ *
+ * v6.0 根修（机主令「发完消息马上切后台 AI 不回复」）：旧版检查 window.androidBridge——
+ * 该对象【从未存在】！MainActivity 注入的桥名是 window.AIPhoneNative（见
+ * android-shell/.../MainActivity.java:502 addJavascriptInterface(nativeBridge, "AIPhoneNative")），
+ * 且 layout.tsx 预注入脚本会在 APK 里给 <html> 打 data-app-native="1" 标记。
+ * 桥名对不上 → isApk 恒 false → 退后台交接（beacon 接力 + 本地流作废 + 原生轮询通知）
+ * 在 APK 上【从未执行过】—— WebView 冻结后本地流静默死亡，既无服务端接力也无通知，
+ * 机主回前台看不到任何回复（留在聊天页能回、切后台就不回的直接根因）。
+ *
+ * 现按三重信号判定（任一命中即 APK）：
+ * ① data-app-native="1"（layout.tsx 首帧同步写入，最可靠且零时序风险）；
+ * ② window.AIPhoneNative（MainActivity 注入的原生桥本体）；
+ * ③ window.Capacitor 且 isNativePlatform()=true（Capacitor 壳内）；
+ * 兼容旧变量名 window.androidBridge（若未来某壳真注入了它）。
+ */
+function isNativeApk(): boolean {
+  try {
+    if (document.documentElement.getAttribute('data-app-native') === '1') return true;
+    const w = window as typeof window & {
+      AIPhoneNative?: unknown;
+      androidBridge?: unknown;
+      Capacitor?: { isNativePlatform?: () => boolean };
+    };
+    if (w.AIPhoneNative) return true;
+    if (w.androidBridge) return true;
+    if (w.Capacitor && typeof w.Capacitor.isNativePlatform === 'function') {
+      try {
+        if (w.Capacitor.isNativePlatform()) return true;
+      } catch {
+        /* isNativePlatform 异常按非 APK 处理 */
+      }
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 // ---------------- pagehide 上报（页面关闭瞬间的接力请求） ----------------
 
 /** 未投递消息的文本（从 ai-delivery 的已调度未落盘队列里取正文） */
@@ -320,9 +362,9 @@ if (typeof window !== 'undefined') {
     }
   });
 
-  // v2.4.27（第四十六轮·后台通知根修）：APK 退后台交接——与 pagehide 接力同一套 beacon，
-  // 但触发点是 visibilitychange→hidden（切后台/锁屏 WebView JS 即将冻结，pagehide 不触发，
-  // 机主反馈「点进 APP 通知和悬浮通知才出现」的直接根因）。
+  // v2.4.27（第四十六轮·后台通知根修）+ v6.0 桥名根修：APK 退后台交接——与 pagehide 接力
+  // 同一套 beacon，但触发点是 visibilitychange→hidden（切后台/锁屏 WebView JS 即将冻结，
+  // pagehide 不触发，机主反馈「点进 APP 通知和悬浮通知才出现」的直接根因）。
   // ① 在流会话 → beacon(mode=generate, payload) 让服务端接管生成，随后本地流作废
   //   （冻结期间网络虽续但回调全挂；回前台本地续流 + 服务端接力会双回复——直接作废本地，
   //   回复完全走服务端 pending，原生 BgNotifyPoller 轮询弹 heads-up 通知）；
@@ -363,8 +405,7 @@ if (typeof window !== 'undefined') {
   document.addEventListener('visibilitychange', () => {
     try {
       if (document.visibilityState !== 'hidden') return;
-      const isApk = !!(window as unknown as { androidBridge?: unknown }).androidBridge;
-      if (!isApk) return;
+      if (!isNativeApk()) return;
       handoffApkStreamsToBgRelay();
     } catch {
       // 交接失败静默（与 pagehide 同口径）
@@ -377,8 +418,7 @@ if (typeof window !== 'undefined') {
   // visibilitychange 不触发而 freeze 触发时，这里是流式回复不丢命的最后一道闸。
   document.addEventListener('freeze', () => {
     try {
-      const isApk = !!(window as unknown as { androidBridge?: unknown }).androidBridge;
-      if (!isApk) return;
+      if (!isNativeApk()) return;
       handoffApkStreamsToBgRelay();
     } catch {
       // 交接失败静默
