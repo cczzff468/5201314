@@ -57,7 +57,7 @@ import { buildTimeAwareBlock } from '@/lib/time-aware';
 import { extractThinkBlocks } from '@/lib/think-filter';
 import { stripLiteralQuotePrefix } from '@/lib/chat-rich';
 import { callLlmTwoTier, extractJsonObjectSafely, isProactiveChatActive } from './proactive-msg';
-import { scheduleAiDelivery } from './ai-delivery';
+import { scheduleAiDelivery, notifyAiDeliveryTick } from './ai-delivery';
 import { pushChatNotification } from './island-notify';
 import { wxUnreads, qqUnreads } from '@/lib/unread-store';
 import { addAlbum } from './album-store';
@@ -698,14 +698,18 @@ export async function generateLifeSharePhoto(prompt: string): Promise<string | n
 
 // ---------------- 投递（最近活跃端会话 + 通知 + 角标 + 相册 + 记忆） ----------------
 
-/** 落库的消息形态（三端兼容子集：text/image 两种气泡；role 按端映射 assistant/peer） */
+/** 落库的消息形态（三端兼容子集：text/image 两种气泡；role 按端映射 assistant/peer）。
+ *  v4.1 img 新增 pending 占位标记（机主令「AI 主动发消息，发图片也要有占位」）：
+ *  配图生图期间先落 pending 占位卡（三端聊天页已有 ImagePendingBubble 渲染管线），
+ *  生成完成后在 kv 里原地替换为真实图片（content 同步写 dataURL——QQ 端图片泡读
+ *  content，wx/信息端读 img.src，双写两端都对）。 */
 interface LifeShareMsg {
   id: string;
   role: 'assistant' | 'peer';
   content: string;
   time: number;
   kind?: 'text' | 'image';
-  img?: { src: string; desc: string };
+  img?: { src: string; desc: string; pending?: boolean };
 }
 
 /**
@@ -755,9 +759,12 @@ async function deliverLifeShareBatch(contact: ContactRecord, channel: LifeChanne
 }
 
 /**
- * 文字先行 + 图片跟进的统一投递流（v2.4.30「还没有发图片」修复）：
- * 文字气泡立即经 scheduleAiDelivery 发出；配图并行生成，就绪后作为跟进消息补发——
- * 图慢/失败都不拖累、不丢文字（此前先 await 生图再发文字，150s 超时能把整次分享拖没）。
+ * v4.1 配图占位根修（机主令「AI 主动发消息，发图片也要有占位」）：
+ * 文字气泡立即发出后，配图【占位卡】随文字同步落地（kind='image' + img.pending，
+ * 三端聊天页渲染生图占位卡——转圈+描述，不再「文字发了然后长时间什么都没有」）；
+ * 生图并行跑，完成后在 kv 里【原地替换】占位卡为真实图片并广播 tick（正开着的
+ * 聊天页立即可见）；生成失败则原地移除占位卡（维持「失败只发文字」口径，
+ * 不给用户留一个永远转圈的空白）。
  * 返回是否发出了内容（文字或图片至少其一）。
  */
 async function deliverShareFlow(args: {
@@ -781,16 +788,45 @@ async function deliverShareFlow(args: {
     : Promise.resolve(null);
   if (textMsgs.length > 0) await deliverLifeShareBatch(contact, channel, textMsgs);
 
-  // 图片就绪后作为跟进消息补发（第二批：只有一条图片气泡）
+  // v4.1 占位卡：文字落地后立即跟一张 pending 占位图（转圈+描述），生图完成前不再空白
+  const phId = genId();
+  if (wantPhoto) {
+    const placeholder: LifeShareMsg = {
+      id: phId,
+      role: roleOf(channel),
+      content: '',
+      time: Date.now() + 60,
+      kind: 'image',
+      img: { src: '', desc: photoDesc || scene.label, pending: true },
+    };
+    await deliverLifeShareBatch(contact, channel, [placeholder]);
+  }
+
+  // 图片就绪后【原地替换】占位卡（同 id 落盘覆盖 + 广播 tick，正开着的聊天页立即可见）
   let imgSrc: string | null = null;
   try {
     imgSrc = await imgPromise;
   } catch {
     imgSrc = null;
   }
+  const sessionKey = sessionKeyOf(channel, cid);
   if (imgSrc) {
-    const imgMsg: LifeShareMsg = { id: genId(), role: roleOf(channel), content: '', time: Date.now() + 60, kind: 'image', img: { src: imgSrc, desc: photoDesc || scene.label } };
-    await deliverLifeShareBatch(contact, channel, [imgMsg]);
+    try {
+      const key = msgsKeyOf(channel, cid);
+      const raw = kvGet<unknown[]>(key);
+      const list = Array.isArray(raw) ? raw : [];
+      kvSet(
+        key,
+        list.map((m) =>
+          m && typeof m === 'object' && (m as { id?: unknown }).id === phId
+            ? { ...m, content: imgSrc, img: { src: imgSrc, desc: photoDesc || scene.label } }
+            : m,
+        ),
+      );
+    } catch {
+      /* 落库失败静默 */
+    }
+    notifyAiDeliveryTick(sessionKey);
     // 相册联动：同一份 dataURL 写进 TA 的相册（相册 App 可见，与聊天里的图同源）
     try {
       void addAlbum(cid, imgSrc, { desc: photoDesc || scene.label, name: `生活分享 · ${scene.label}`, origin: 'ai' });
@@ -803,6 +839,20 @@ async function deliverShareFlow(args: {
     } catch {
       /* 静默 */
     }
+  } else if (wantPhoto) {
+    // 生成失败：原地移除占位卡（维持「失败只发文字」口径，不留永远转圈的空白）
+    try {
+      const key = msgsKeyOf(channel, cid);
+      const raw = kvGet<unknown[]>(key);
+      const list = Array.isArray(raw) ? raw : [];
+      kvSet(
+        key,
+        list.filter((m) => !(m && typeof m === 'object' && (m as { id?: unknown }).id === phId)),
+      );
+    } catch {
+      /* 落库失败静默 */
+    }
+    notifyAiDeliveryTick(sessionKey);
   }
   return true;
 }

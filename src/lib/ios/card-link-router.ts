@@ -41,7 +41,7 @@ import { nativeOpenUrl } from './native-perception';
  * 一样直接 ACTION_VIEW，由系统 PackageManager 决定谁能接。
  */
 const REAL_SCHEMES = new Set([
-  'imeituan', 'diditaxi', 'xhsdiscover', 'bilibili', 'androidamap',
+  'imeituan', 'diditaxi', 'xhsdiscover', 'bilibili', 'androidamap', 'mcdapp',
 ]);
 
 // ---------------- 链接清洗（v2.9 保留：传输层卫生，不改语义） ----------------

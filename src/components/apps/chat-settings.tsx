@@ -1332,7 +1332,10 @@ export function ChatSearchPage({
   const results = useMemo(() => {
     const key = kw.trim().toLowerCase();
     if (!key) return null;
-    return items.filter((it) => it.text.toLowerCase().includes(key));
+    /* v4.1（机主令「查找聊天搜索就是最新的聊天记录在上面，旧的在下面依次排序」）：
+       命中结果按时间倒序——最新的记录排最上面，旧的依次往下（旧版按消息原始
+       顺序即旧→新，用户要翻到底才看到最近聊的） */
+    return items.filter((it) => it.text.toLowerCase().includes(key)).sort((a, b) => b.time - a.time);
   }, [items, kw]);
 
   /** 命中片段高亮：按关键词切片 */

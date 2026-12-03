@@ -30,6 +30,7 @@ import { ArrowUpRight, ChevronDown, ChevronUp, RefreshCw, XCircle } from 'lucide
 import { openCardLink } from '@/lib/ios/card-link-router';
 import { updateMcpCardBubble, cardPkgsOf, refreshCardPkgOverrides, type McpAppCardData } from '@/lib/ios/mcp-card';
 import { execMcpTool } from '@/lib/ios/mcp-client';
+import { McpGlyph } from '@/components/apps/mcp-icon';
 
 export function McpAppCardBubble({
   data,
@@ -120,15 +121,16 @@ export function McpAppCardBubble({
         className={`absolute top-[24px] h-[11px] w-[11px] rotate-45 rounded-[2px] bg-white ${side === 'left' ? '-left-[4px]' : '-right-[4px]'}`}
       />
 
-      {/* 头部：品牌色图标块 + 应用名 + v3.3 演示数据黄角标（机主令：从括号小字提升为
+      {/* 头部：品牌色图标块（v4.1 emoji 退役——改 Lucide 线性图标 McpGlyph，品牌色浅底同色描线，
+          与 MCP App 韩系改版同口径）+ 应用名 + v3.3 演示数据黄角标（机主令：从括号小字提升为
           明显角标，黄底「演示数据」标签，用户第一眼可见）+ 状态徽标 */}
       <span className="flex items-center gap-2">
         <span
-          className="grid h-[30px] w-[30px] shrink-0 place-items-center rounded-[8px] text-[16px] shadow-[0_2px_6px_rgba(0,0,0,0.14)]"
-          style={{ backgroundColor: data.tone }}
+          className="grid h-[30px] w-[30px] shrink-0 place-items-center rounded-[8px]"
+          style={{ backgroundColor: `${data.tone}1F`, color: data.tone }}
           aria-hidden="true"
         >
-          {data.icon}
+          <McpGlyph mcpId={data.mcpId} className="h-[16px] w-[16px]" strokeWidth={2} />
         </span>
         <span className="min-w-0 flex-1 truncate text-[12.5px] font-semibold text-black/60">{data.appName}</span>
         {data.source === 'demo' ? (

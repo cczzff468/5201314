@@ -462,6 +462,17 @@ export function subscribeAiDelivery(sessionKey: string, cb: () => void): () => v
   };
 }
 
+/**
+ * v4.1 主动广播一次该会话的 tick（机主令「AI 主动发消息，发图片也要有占位」配套）：
+ * 消息已在 kv 里【原地变更】（不是新增投递——生图占位卡生成完成后原地替换为真实图片 /
+ * 失败时原地移除）的路径，调它让正开着的聊天页走一遍既有 tick 回调（重读落盘记录、
+ * 同 id 以落盘为准覆盖本地 state）——原地替换立即可见，不用重进会话。
+ * 无监听者时是空操作。
+ */
+export function notifyAiDeliveryTick(sessionKey: string): void {
+  emitTick(sessionKey);
+}
+
 /** 订阅投递状态变化（任意会话开始/结束投递时触发；返回退订函数） */
 export function subscribeAiDeliveryActive(cb: () => void): () => void {
   activeListeners.add(cb);

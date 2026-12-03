@@ -5480,11 +5480,14 @@ export function WxGroupChatPage({
     if (centeredKind) {
       /* v3.8 卡片行：名字置顶（贴头像顶）+ 头像与卡片 items-start 顶对齐（机主令「卡片/图片/
          表情不要在头像中间，偏下、跟真机微信一样」）——卡片顶=头像顶、向下生长，
-         尾巴（卡片行顶+24px）钉在头像上半区指向头像 */
+         尾巴（卡片行顶+24px）钉在头像上半区指向头像。
+         v4.1 名字侧向根修（机主令「我发卡片后我的名字在靠左面」）：名字行跟随发送者侧——
+         TA 的名字贴左头像（pl-46），我的名字贴右头像（justify-end + pr-46，
+         与文字消息「我的名字在右」同几何） */
       return (
         <>
         <div className="mb-3 flex flex-col">
-          {nameRow('pl-[46px]')}
+          {nameRow(mine ? 'justify-end pr-[46px]' : 'pl-[46px]')}
           <div className={`flex items-start gap-2 ${mine ? 'flex-row-reverse' : ''}`}>
             {selectMode && isSelectable(m) && (
               <span

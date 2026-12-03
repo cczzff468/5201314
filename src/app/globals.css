@@ -1282,18 +1282,24 @@
 }
 
 /* v2.5.14 iOS 气泡样式（装扮 kind，非主题）：底部弯钩剪影尾巴的深浅自适应颜色
- * （与 ios-bub-mine/theirs 气泡底色一致，TAIL_CLIP_LEFT/RIGHT 剪影由宿主渲染） */
+ * （与 ios-bub-mine/theirs 气泡底色一致，TAIL_CLIP_LEFT/RIGHT 剪影由宿主渲染）。
+ * v4.1 QQ 整体式尾巴：类同时携带 fill 声明——同一类既可用于 span 剪影（background），
+ * 也可用于 QqTail 的 SVG path（fill），深浅自适应一份维护。 */
 .ios-bub-tail-mine {
   background: #147AFF;
+  fill: #147AFF;
 }
 .dark .ios-bub-tail-mine {
   background: #2C7DFF;
+  fill: #2C7DFF;
 }
 .ios-bub-tail-theirs {
   background: #E9E9EB;
+  fill: #E9E9EB;
 }
 .dark .ios-bub-tail-theirs {
   background: #262628;
+  fill: #262628;
 }
 
 /* v2.5.14 ClawBot 微信接入页 Hero：在线呼吸动画（绿点/头像光环的脉动外晕） */
@@ -1839,15 +1845,19 @@
    与泡身过渡视觉无缝；深色成对切换——.dark 用平色 background 接管（与泡身同色对） */
 .rt-beak-mine {
   background: linear-gradient(180deg, #C3C3C3 0%, #B9B9B9 100%);
+  fill: #C3C3C3;
 }
 .rt-beak-theirs {
   background: linear-gradient(180deg, #B3CDE7 0%, #A9C9E5 100%);
+  fill: #B3CDE7;
 }
 .dark .rt-beak-mine {
   background: #4E4E57;
+  fill: #4E4E57;
 }
 .dark .rt-beak-theirs {
   background: #46648C;
+  fill: #46648C;
 }
 /* 古早实心图标色板（retro-icons.tsx RtPlus* 系列：加号面板 + 输入框上方快捷条共用）：
    浅色 = 深灰实心 + 白色镂空细节（参考图实测 #6E7474）；深色成对切换为

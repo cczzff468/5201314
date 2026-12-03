@@ -16,7 +16,7 @@
  * 填充：color=内联色（与气泡本体同色）；fillClass=CSS 类填充（古早渐变尾巴
  * .rt-beak-*，深浅自适应）——两者都传时 color 优先。
  */
-import { BUBBLE_TAIL_PATH } from '@/lib/ios/bubble-style';
+import { BUBBLE_TAIL_PATH, QQ_TAIL_PATH } from '@/lib/ios/bubble-style';
 
 export function BubbleTail({
   side,
@@ -58,6 +58,46 @@ export function BubbleTail({
         className={fillClass}
         transform={`scale(${SLIM} 1)`}
       />
+    </svg>
+  );
+}
+
+/**
+ * QQ 顶角【整体式】小尾巴（v4.1 · 机主令「小尾巴还是有点违和，让它变成一个整体」）。
+ * ---------------------------------------------------------------------------
+ * 与 BubbleTail（独立水滴弯钩）的本质区别：这条尾巴是气泡轮廓的延续，不是贴件。
+ * - 几何：QQ_TAIL_PATH 外缘从气泡【顶边】水平滑出，掠向尖端再回勾进气泡侧缘
+ *   （经典喙形；月牙缺口在尾根下方，iMessage 同款语言）；
+ * - 定位：SVG 宽 11px、定位 ±7px——根部贴边 x=8 恰好深入气泡本体 1px，同色覆盖
+ *   根缘，肉眼零接缝；我方（mine）scaleX(-1) 镜像，对称同几何；
+ * - 配套（宿主责任）：气泡尾巴侧【顶角圆角必须为 0】——顶边才能无楔缝地
+ *   续进尾巴外缘曲线，气泡+尾巴的并集是一条连续轮廓（「一个整体」的实现）；
+ * - 填充：color=内联色优先；fillClass=CSS 类填充（深浅自适应，如
+ *   .ios-bub-tail-* / .rt-beak-* 已同时携带 background 与 fill 声明）。
+ */
+export function QqTail({
+  side,
+  color,
+  fillClass,
+}: {
+  /** mine=我的气泡（右侧，尾巴朝右）/ theirs=TA的气泡（左侧，尾巴朝左） */
+  side: 'mine' | 'theirs';
+  /** 尾巴填充色（与气泡本体同色；深色自适应场景改用 fillClass） */
+  color?: string;
+  /** 尾巴 CSS 填充类（color 未传时生效；类需自带 fill 声明） */
+  fillClass?: string;
+}) {
+  const theirs = side === 'theirs';
+  return (
+    <svg
+      aria-hidden="true"
+      className="pointer-events-none absolute"
+      width="11"
+      height="9"
+      viewBox="0 0 11 9"
+      style={theirs ? { left: -7, top: 0, transform: 'none' } : { right: -7, top: 0, transform: 'scaleX(-1)' }}
+    >
+      <path d={QQ_TAIL_PATH} fill={color || undefined} className={fillClass} />
     </svg>
   );
 }

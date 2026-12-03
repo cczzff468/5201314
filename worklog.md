@@ -4586,3 +4586,29 @@ Work Log:
 - [系统提示统一胶囊] chat.tsx/wx-app/qq-app 三端 sys 行渲染改 ToolStatusBubble plain 模式（title 原文、无状态点）——拉黑/换头像/存相册/换背景/发朋友圈等提示与工具胶囊同视觉
 - [来电文案] IncomingCallLayer.tsx 全屏来电界面名字下方「语音通话邀请…」行删除
 - [验证] tsc 全绿（既有 chat.tsx stickerId/couple-space 旧错与本次无关）；bun run lint 0 error；agent-browser 实测：MCP App 打开正常（3 个 MCP、双 tab 切换、详情弹窗、无旧标签/开关/探测）、代理 weather/bilibili 通道执行正常（沙箱外网受限返回如实错误格式，删除通道返回未知通道）、建号→微信登录→与小柔会话发送消息气泡正常（AI 未配 Key 回复失败红 ! 徽标为设计行为）；dev server 无编译错误
+
+## 2026-12-03 · v4.1 QQ尾巴整体化 + 群卡片名字侧向 + 主动图占位 + MCP韩系改版 + 搜索倒序 + 低电红
+
+Task ID: 160
+Agent: 主控 Agent（Z.ai Code）
+Task: 机主令 v4.1 全量——①QQ气泡尾巴做成一个整体 ②群聊我发卡片名字靠右 ③AI主动发消息图片占位 ④MCP App灰白韩系（删绿勾/emoji图标/两段提示）⑤聊天搜索最新在上 ⑥电量≤20%内部变红 ⑦调研小红书/抖音/麦当劳MCP+veglia（只看不实现）
+
+Work Log:
+- [QQ尾巴整体化根修] 病根：旧尾巴是「贴件」——独立水滴弯钩挂在气泡外（根部仅 1.2px 搭接）+ 尾巴侧顶角 4-5px 圆角在尾巴根部上沿留背景楔缝 + iOS 装扮无自定义色时漏传 fill 导致黑尾巴。根修（bubble-style.ts 新增 QQ_TAIL_PATH + bubble-tail.tsx 新增 QqTail 组件）：①新几何=气泡轮廓本身的延续——外缘曲线从气泡【顶边】水平滑出掠向尖端（5.5px 外凸）再回勾进侧缘，月牙缺口留在尾根下方（iMessage 语言）；②根部贴边深入气泡 1px 同色覆盖（±7px 定位）+ 尾巴侧【顶】角圆角收 0（宿主 borderRadius 尾角 0px）——气泡+尾巴的并集是一条连续轮廓；③私聊/群聊/正在输入三路（im/ios 装扮、iOS 主题、古早）全部统一换 QqTail + 收 0 角；④tailClass 补传（ios-bub-tail-*/rt-beak-* 类同步加 fill 声明，黑尾巴顺带根修）；⑤QQ 语音/微信侧不动。E2E：DOM rect 实测根缘深入 1px/尖端 5.5px + 逐像素扫描连续无背景缝隙 + VLM 目检「一个整体、无接缝」
+- [群卡片名字侧向根修] 病根：双群聊 renderMsgRow 卡片行（centeredKind）名字行恒 pl-48 左对齐——机主（mine）发红包/转账/亲属卡等卡片时自己的名字挂在屏幕左侧（机主令「我发卡片后我的名字在靠左面」）。根修：nameRow 跟随发送者侧——mine 传 justify-end + pr-48/46（贴右头像，与文字消息「我的名字在右」同几何），theirs 保持 pl-48/46（qq-group/wx-group 双端同步）。E2E：DOM 实测小柚红包卡名字 x=1164（右）、谢予安 x=62（左）
+- [AI主动发消息图片占位] 病根：life-share（生活分享=AI 主动发消息的主力路径）文字先行后，配图生成期间聊天里长时间空白（生成完才补发第二条）。根修（deliverShareFlow 重写）：①文字落地后立即跟一张 pending 占位卡（kind='image'+img.pending，三端聊天页复用 ImagePendingBubble 转圈占位）；②生图完成在 kv 里【同 id 原地替换】为真实图片（content+img.src 双写——QQ 端读 content/wx·信息端读 img.src，顺带修掉 QQ 端 content 空导致图片泡空白的隐性问题）+ ai-delivery 新增 notifyAiDeliveryTick 广播（正开着的聊天页立即可见，同 id 以落盘为准覆盖）；③生成失败原地移除占位卡（维持「失败只发文字」口径，不留永远转圈的空白）；④页面挂载期的 v3.0 pending 尸体清扫对它同样生效
+- [MCP App 灰白韩系改版] mcp-app.tsx 重写：①整体灰白韩系极简（#F4F4F6 浅灰底+纯白卡片+发丝分割线+大留白，无彩色光斑/无渐变按钮/无投影堆叠；深色成对 #0F0F12+#18181B）；②删列表行绿色对号徽标（启用状态由开关表达）；③图标全面退役 emoji——新组件 mcp-icon.tsx（McpGlyph：weather=CloudSun/bilibili=MonitorPlay/mcd=UtensilsCrossed，Lucide 线性图标），MCP App 列表/详情/空态与聊天里的 MCP 跳转卡片（mcp-card-bubble）统一换用；启用=品牌色 12% 浅底同色描线、未启用=灰；④删两段提示文案（顶栏副标题「AI 的外部能力·开着的才看得见」+底部「开着的 AI 能用…」长说明）；⑤底部双 tab 保留（白底发丝分段+墨黑滑动指示条，深色反转）；⑥详情弹窗状态 chip 中性化（删绿点）；「完成」按钮墨黑胶囊。E2E：VLM 目检灰白韩系✓零绿勾✓零emoji✓零副标题✓空态/详情/双tab切换✓
+- [麦当劳深链实证修正] 调研实证（官方 APK AndroidManifest 解析）：中国版包名 com.mcdonalds.gma.cn（原登记 com.mcdonalds.gma 是国际版）+ URL scheme mcdapp://（LaunchActivity 注册）。mcp-registry mcd 卡片改 appLink='mcdapp://' + preferAppLink=true（点卡片原生 Intent 直抛拉起麦当劳 App，未装 1.5s 探测降级官网点餐页）+ pkg 主备双包名；card-link-router 白名单补 mcdapp
+- [聊天搜索最新在上] ChatSearchPage（三端共用）results 加 .sort((a,b)=>b.time-a.time) 时间倒序——最新记录排最上面（旧版按消息原始顺序=旧→新，用户要翻到底）。QQ 全局搜索页/微信搜索页本就倒序无需改。E2E：搜「你」实测 01:51→01:39→01:03 倒序✓
+- [电量≤20%变红三模式对齐] StatusBar：①阈值 level<20 → level<=20（「到了20格电」含 20 整）；②inside 模式补低电红分支（capsuleColor=low?#FF453A——此前只有充电绿，低电恒原色=机主令「不管百分比在哪，到了20格里面就变红」的直接缺口）+ 数字/光晕随彩底白字口径。E2E：outside 模式像素实测 (255,69,58) 红填充✓ + inside 模式胶囊 39 红像素✓（临时热更补丁验证后已还原）
+- [MCP 调研（只看不实现）] 子代理 GitHub API+网络搜索+curl 实测完成四主题调研：①麦当劳官方 MCP 真实存在（https://mcp.mcd.cn 根路径即端点，Streamable HTTP+Bearer Token（open.mcd.cn/mcp 手机号免费申请），33 个工具含真实点餐下单，600 次/分限流，中国大陆）；②小红书 MCP 首选 xpzouying/xiaohongshu-mcp（17.4k 星，Streamable HTTP http://host:18060/mcp，需小红书账号 Cookie 登录，Docker 部署，search_feeds/发布/评论全套真实数据）；③抖音 MCP 首选 Evil0ctal/Douyin_TikTok_Download_API（21.7k 星，Streamable HTTP http://host:8000/mcp/ + 自管 dtk_ key，免抖音登录访客池，视频搜索/作者/评论真实数据）；④veglia=自托管「AI伴侣屏幕守望桥」（Android 无障碍截屏+Python 服务端+CLI peek/summon，CC BY-NC-SA，同意优先设计立场，非 MCP、与本项目无可复用关系——机主令「不要做」已遵守，仅汇报）
+- [验证] tsc 改动文件 0 新增错误；eslint 0 errors（1 条 layout 基线 warning）；agent-browser 全程零 JS 错误；dev.log 编译干净
+
+Stage Summary:
+- QQ 尾巴：QQ_TAIL_PATH+QqTail 整体式喙形（外缘从顶边水平滑出+根深 1px+尾角 0px）三路统一（私聊/群聊/正在输入×im/ios/iOS主题/古早）
+- 群聊：卡片消息名字跟随发送者侧（mine 右/theirs 左，qq/wx 双群）
+- 主动消息：生活分享配图 pending 占位→kv 原地替换+tick 广播（三端可见）；失败原地移除
+- MCP：App 灰白韩系（零绿勾/零emoji/零提示文案）+ 卡片气泡 Lucide 图标 + 麦当劳真实深链（mcdapp://+com.mcdonalds.gma.cn）
+- 搜索：聊天记录搜索时间倒序（最新在上）
+- 电量：≤20% 三模式填充变红（inside 补齐+阈值含 20 整）
+- 关键修改：bubble-style.ts（QQ_TAIL_PATH）、bubble-tail.tsx（QqTail）、globals.css（tail 类加 fill）、qq-app/chat-page.tsx+qq-group.tsx（尾巴/收角/tailClass）、wx-group.tsx（名字侧向）、qq-group.tsx（名字侧向）、ai-delivery.ts（notifyAiDeliveryTick）、life-share.ts（占位+原地替换）、mcp-app.tsx（重写）、mcp-icon.tsx（新）、mcp-card-bubble.tsx（McpGlyph）、mcp-registry.ts+card-link-router.ts（麦当劳深链）、chat-settings.tsx（搜索倒序）、StatusBar.tsx（低电红）

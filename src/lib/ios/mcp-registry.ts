@@ -186,8 +186,16 @@ export const MCP_APPS: McpAppDef[] = [
     toolRequired: ['action'],
     sendsCard: true,
     card: {
+      /* v4.1 深链实证修正（官方 APK AndroidManifest 解析：cdn.mcd.cn/cma/download/app-release.apk）：
+       * 中国版包名 com.mcdonalds.gma.cn（原登记 com.mcdonalds.gma 是国际版包名，中国区
+       * 应用宝/官方渠道均为 .cn 后缀）；URL scheme mcdapp://（LaunchActivity 注册，任意
+       * 路径可拉起）。preferAppLink=true：点卡片原生 Intent 直抛 mcdapp:// 拉起麦当劳 App，
+       * 未装时 1.5s 探测降级官网点餐页 */
+      appLink: 'mcdapp://',
       webUrl: 'https://www.mcdonalds.com.cn/',
-      pkg: 'com.mcdonalds.gma',
+      pkg: 'com.mcdonalds.gma.cn',
+      pkgAlt: 'com.mcdonalds.gma',
+      preferAppLink: true,
       openText: '去麦当劳下单',
     },
     transport: 'card',

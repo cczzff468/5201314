@@ -33,9 +33,9 @@ function SignalBars() {
  *    （凸点永在无胶囊的最右侧，跟随边框灰段）；
  *  - 【内部电量太圆了，整体大小一样】：填充=纯方角矩形全高（不再被大圆角壳
  *    裁腰缩端），边框圆角 5.2 → 3（保留柔和小圆角但不再吃掉填充端部高度）；
- *  - 沿用：充电不变绿/低电不变红（色恒定无状态分支）、方角填充、100% 四边贴满、
- *    凸点 2.5×5.5 + 1.5px 间隙、数字 10.5px bold 反色居中 + 柔和投影、
- *    26% 轨道底、充电数字侧小闪电。 */
+ *  - 沿用：100% 四边贴满、内部电量太圆了→方角填充、凸点 2.5×5.5 + 1.5px 间隙、
+ *    数字 10.5px bold 反色居中 + 柔和投影、26% 轨道底、充电数字侧小闪电、
+ *    充电绿（v2.4.36）/低电红（v4.1）胶囊同色； */
 const IOS_BAT_H = 14.5; // 本体高
 const IOS_BAT_BODY_W = 28; // 本体宽
 const IOS_BAT_RADIUS = 4.2; // 边框圆角（第四十一轮：3 → 4.2——机主「内部外面的边框圆角跟随里面的」：外框/轨道/描边全部与内部填充同圆角，角部零错位）
@@ -85,16 +85,18 @@ export function BatteryIcon({ level, charging, low, mode, light = false }: Batte
      * v2.4.36 充电绿（机主令）：充电时胶囊填充与跟随描边变 #30D158、数字恒白
      * （绿底白字），数字侧小闪电也变绿（白色光晕保证在绿胶囊上可见）；
      * 不充电时维持原恒定色口径。 */
-    // 数字色：充电时绿胶囊 → 恒白字；常态 = 填充反色（前景浅→胶囊白→黑字，前景深→胶囊黑→白字）
-    const numColor = charging ? '#FFFFFF' : light ? '#000000' : '#FFFFFF';
-    // 柔和投影：保证数字叠在半透明轨道/绿胶囊上仍可读（反相光晕）
-    const numHalo = charging
+    // 数字色：充电绿胶囊/低电红胶囊 → 恒白字（彩底白字最清晰）；常态 = 填充反色
+    // v4.1（机主令「不管电量百分比在哪，到 20 格电里面的就变红」）：低电时胶囊填充与
+    // 跟随描边变 #FF453A（inside 模式此前只有充电变绿、低电不变色——三模式口径对齐）
+    const numColor = charging || low ? '#FFFFFF' : light ? '#000000' : '#FFFFFF';
+    // 柔和投影：保证数字叠在半透明轨道/彩胶囊上仍可读（反相光晕）
+    const numHalo = charging || low
       ? '0 0 2px rgba(0,0,0,0.30)'
       : light
         ? '0 0 2px rgba(255,255,255,0.55)'
         : '0 0 2px rgba(0,0,0,0.35)';
-    // v2.4.36 充电绿：胶囊层颜色（填充+跟随描边同色）；常态 currentColor 自适应
-    const capsuleColor = charging ? '#30D158' : undefined;
+    // v2.4.36 充电绿 / v4.1 低电红：胶囊层颜色（填充+跟随描边同色）；常态 currentColor 自适应
+    const capsuleColor = charging ? '#30D158' : low ? '#FF453A' : undefined;
     // 恒定灰（描边右段/凸点）：黑胶囊（浅底）配 40% 黑灰；白胶囊（深底）配 40% 白灰
     const gray = light ? 'rgba(255,255,255,0.40)' : 'rgba(0,0,0,0.40)';
     const digits = String(Math.round(level));
@@ -380,7 +382,8 @@ export default function StatusBar({ forceLight }: { forceLight?: boolean } = {})
 
   const now = clockSecond > 0 ? new Date(clockSecond * 1000) : null;
   const level = battery?.level ?? 100;
-  const low = level < 20 && !battery?.charging;
+  // v4.1（机主令「到了 20 格电以后里面变红」）：阈值 <20 → ≤20（20% 整也变红）
+  const low = level <= 20 && !battery?.charging;
 
   return (
     <div
