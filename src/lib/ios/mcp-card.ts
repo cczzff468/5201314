@@ -269,6 +269,8 @@ export interface McpCardOpts {
   actions?: Array<'refresh' | 'cancel'>;
   /** v2.8.2 官方 MCP 返回的跳转 URL（原样透传为卡片主链接，禁止改拼 scheme/深链） */
   linkOverride?: string;
+  /** v4.4 按钮文案覆盖（麦当劳付款确认卡「去付款」；缺省用注册表 openText） */
+  openText?: string;
 }
 
 /**
@@ -292,7 +294,7 @@ export function buildMcpCard(app: McpAppDef, opts: McpCardOpts): McpAppCardData 
     pkg: cardPkgsOf(app.id, app.card.pkg, app.card.pkgAlt)[0] || '',
     pkgAlt: cardPkgsOf(app.id, app.card.pkg, app.card.pkgAlt)[1] || '',
     linkOverride: opts.linkOverride || '',
-    openText: app.card.openText,
+    openText: opts.openText || app.card.openText,
     refresh: opts.actions?.includes('refresh') && opts.refreshArgs ? { mcpId: app.id, args: opts.refreshArgs } : undefined,
     actions: opts.actions,
     cancelled: false,

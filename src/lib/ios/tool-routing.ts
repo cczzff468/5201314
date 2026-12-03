@@ -37,18 +37,20 @@ export interface RoutableTool {
  */
 const INTENT_RULES: Array<{ re: RegExp; tools: string[] }> = [
   // ---- 平台链接（用户贴链接让 AI 解析——必调对应解析工具） ----
-  { re: /bilibili\.com|b23\.tv|bili2233|哔哩哔哩|哔站|B站/i, tools: ['mcp_bilibili'] },
+  // v4.4：B站 MCP 已删（bilibili/b23 不再路由）；抖音链接 → mcp_douyin 解析；小红书链接 → mcp_xhs
+  { re: /douyin\.com|iesdouyin\.com|v\.douyin|抖音/i, tools: ['mcp_douyin'] },
+  { re: /xhslink\.com|xiaohongshu\.com|小红书/i, tools: ['mcp_xhs'] },
   // ---- 点餐 ----
   { re: /外卖|麦当劳|肯德基|汉堡|巨无霸|麦辣|点餐|想吃|巨无霸|麦乐鸡/i, tools: ['mcp_mcd'] },
   // ---- 天气 ----
   { re: /天气|下雨|气温|几度|降温|冷不冷|带什么衣服/i, tools: ['mcp_weather'] },
-  // ---- 视频 ----
-  { re: /视频|教程|动漫|追番|无聊|好看/i, tools: ['mcp_bilibili'] },
+  // ---- 视频（v4.4：B站删后视频意图路由抖音） ----
+  { re: /视频|教程|动漫|追番|无聊|好看/i, tools: ['mcp_douyin'] },
 ];
 
 /** 消息里是否带链接（降级兜底规则的判定：链接类消息必带全部平台解析工具） */
 export function hasLinkIntent(userText: string): boolean {
-  return /https?:\/\/\S+|xhslink\.com|b23\.tv/i.test(userText || '');
+  return /https?:\/\/\S+|xhslink\.com|b23\.tv|v\.douyin\.com|douyin\.com/i.test(userText || '');
 }
 
 /**
@@ -80,8 +82,8 @@ export function reorderToolsByIntent<T extends RoutableTool>(tools: T[], userTex
 
 // ---------------- 降级（仅模型确认工具数过多出错时启用） ----------------
 
-/** 链接类消息降级时必带的解析工具 */
-export const PLATFORM_PARSER_TOOLS = ['mcp_bilibili'] as const;
+/** 链接类消息降级时必带的解析工具（v4.4：抖音/小红书接棒，B站已删） */
+export const PLATFORM_PARSER_TOOLS = ['mcp_douyin', 'mcp_xhs'] as const;
 
 /** 降级保留的意图相关工具数上限（机主令：Top5） */
 const DEGRADE_TOP_N = 5;

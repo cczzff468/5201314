@@ -598,20 +598,29 @@ export async function labSendSMS(phoneNumber: string, message: string): Promise<
   return { ok: true, text: `短信已静默发出：给 ${phoneNumber} 发了「${message.slice(0, 60)}」` };
 }
 
-/** 查真机通讯录（按名字模糊匹配；未授自动弹「通讯录」授权框，拒绝时如实报错） */
+/** 查真机通讯录（按名字模糊匹配；未授自动弹「通讯录」授权框，拒绝时如实报错）
+ *  v4.4（机主令「修复通讯录超时与失败」）：原生侧 3 秒硬超时（查询卡死不再拖满桥超时）；
+ *  每次调用打印 [原生通讯录] 排查日志（权限→查询→结果→耗时）——到底是没权限、
+ *  卡死了、还是没把数据传给大模型，一眼可见。 */
 export async function labSearchRealContact(name: string): Promise<DeviceOpResult> {
+  const t0 = Date.now();
   // v2.4.48 自动补授：未授时自动弹「通讯录」授权框（机主实测「查通讯录用不了」的根因
   // ——从未弹过授权框就没授予，原生直接 no-permission 拒绝）
   const granted = await ensureRuntimePermission(contactsPermission, requestContactsPermission);
+  console.info(`[原生通讯录] 查「${name}」· 权限=${granted ? '已授' : '未授/被拒'} · 耗时${Date.now() - t0}ms`);
   if (!granted) {
     return { ok: false, text: '通讯录查询失败：机主刚拒绝了通讯录授权（再试一次并在弹窗里点「允许」，或去 设置 › 应用 › 权限 › 通讯录 手动开启）' };
   }
   const r = await nativeSearchRealContact(name);
+  console.info(`[原生通讯录] 原生返回 ok=${r.ok} count=${r.contacts?.length ?? 0} reason=${r.reason ?? '-'} · 总耗时${Date.now() - t0}ms`);
   if (!r.ok) {
-    return {
-      ok: false,
-      text: `通讯录查询失败：${r.reason === 'no-permission' ? '通讯录权限未开启：去 设置 › 权限给予 › 通讯录 开启' : a11yGateText(r.reason)}`,
-    };
+    const why =
+      r.reason === 'no-permission'
+        ? '通讯录权限未开启：去 设置 › 权限给予 › 通讯录 开启'
+        : r.reason === 'timeout'
+          ? '通讯录查询超时（3 秒内原生查询没返回——系统通讯录库可能正被其它应用占用，稍后再试一次）'
+          : a11yGateText(r.reason);
+    return { ok: false, text: `通讯录查询失败：${why}` };
   }
   const list = r.contacts ?? [];
   if (list.length === 0) return { ok: true, text: `通讯录里没有找到叫「${name}」的联系人` };
@@ -660,15 +669,24 @@ export async function labOpenSystemApp(name: string): Promise<DeviceOpResult> {
 
 // ================= v2.4.2 健康运动 / 文件管理 / 网络下载 / 系统设置 / 网络信息 =================
 
-/** 今日步数（TYPE_STEP_COUNTER 硬件计步 + 今日零点基线折算；未授自动弹「身体活动」授权框） */
+/** 今日步数（TYPE_STEP_COUNTER 硬件计步 + 今日零点基线折算；未授自动弹「身体活动」授权框）
+ *  v4.4（机主令「修复步数读取」）：①原生日志（CoveHealth tag + [原生步数] 前端日志——
+ *  权限/传感器/原始累计值/今日基线全部可见，排查到底是没权限、传感器没数据、还是
+ *  没把数据传给大模型）；②0 步如实口径——传感器读出来是 0 就明确告诉大模型「当前
+ *  传感器无数据」，让 AI 回复「今天还没怎么动呢，显示是0步」，绝不编数字。 */
 export async function labGetStepCount(): Promise<DeviceOpResult> {
+  const t0 = Date.now();
   // v2.4.48 自动补授：未授时自动弹「身体活动」授权框（机主实测「查步数用不了」的根因
   // ——ACTIVITY_RECOGNITION 是危险权限，从未弹框就没授予）
   const granted = await ensureRuntimePermission(activityRecognitionPermission, requestActivityRecognitionPermission);
+  console.info(`[原生步数] 权限=${granted ? '已授' : '未授/被拒'} · 耗时${Date.now() - t0}ms`);
   if (!granted) {
     return { ok: false, text: '查步数失败：机主刚拒绝了身体活动授权（再试一次并在弹窗里点「允许」，或去 设置 › 应用 › 权限 › 身体活动 手动开启）' };
   }
   const r = await nativeGetStepCount();
+  console.info(
+    `[原生步数] 原生返回 ok=${r.ok} steps=${r.steps ?? '-'} totalSinceReboot=${r.totalSinceReboot ?? '-'} estimated=${r.estimated ?? '-'} reason=${r.reason ?? '-'} · 总耗时${Date.now() - t0}ms`,
+  );
   if (!r.ok) {
     const why =
       r.reason === 'no-permission'
@@ -681,6 +699,14 @@ export async function labGetStepCount(): Promise<DeviceOpResult> {
     return { ok: false, text: `查步数失败：${why}` };
   }
   const steps = r.steps ?? 0;
+  // v4.4 0 步如实口径：传感器就是读出 0 → 明确告知大模型「当前传感器无数据」，
+  // 让 AI 如实回「今天还没怎么动呢，显示是0步」——不装没查到、更不编数字
+  if (steps === 0) {
+    return {
+      ok: true,
+      text: '今天走了 0 步（当前传感器无数据：计步器今天就记录到 0 步——如实告诉机主「今天还没怎么动呢，显示是0步」，不要道歉也不要说查询失败，数据本身就是这样）',
+    };
+  }
   const est = r.estimated ? '（估算：今天第一次读取前走的步数没算进来）' : '';
   return { ok: true, text: `今天走了 ${steps} 步${est}` };
 }

@@ -5,8 +5,9 @@
  *
  * 麦当劳官方 MCP（mcp.mcd.cn · Streamable HTTP + Bearer Token · open.mcd.cn
  * 手机号免费申请 · 33 个工具含真实点餐下单 · 600 次/分钟）与小红书 MCP
- * （xpzouying/xiaohongshu-mcp 自部署 · http://127.0.0.1:18060/mcp · Cookie 登录）
- * 的统一执行层：
+ * （v4.4 起默认 SocialDataX 云端托管 https://mcp.socialdatax.com/xhs/mcp · Bearer
+ * API Key；仍兼容 xpzouying 自部署 · Cookie）的统一执行层，另含抖音 REST
+ * （Evil0ctal/Douyin_TikTok_Download_API）的端点/Key 配置读取（douyinConfigOf）：
  *
  *   ① Key/Token/Cookie 存储（AppConfig 'mcpKeys'，读取脱敏——只回尾号不回原文）；
  *   ② 通用 Streamable HTTP 客户端：initialize → notifications/initialized →
@@ -28,7 +29,10 @@ const MCP_KEYS_ROW = 'mcpKeys';
 
 export interface McpKeysJson {
   mcd?: { token?: string };
-  xhs?: { endpoint?: string; cookie?: string };
+  /** v4.4：apiKey = SocialDataX 托管通道 Bearer Key；endpoint/cookie 留空时走托管默认 */
+  xhs?: { endpoint?: string; cookie?: string; apiKey?: string };
+  /** v4.4 新：抖音自部署 REST（Evil0ctal）端点 + API Key（选填） */
+  douyin?: { endpoint?: string; apiKey?: string };
 }
 
 async function readKeys(): Promise<McpKeysJson> {
@@ -61,6 +65,11 @@ function safeEndpoint(v: string): string | null {
   }
 }
 
+/** 小红书托管默认端点（v4.4 免部署：SocialDataX 云端托管，实测在线） */
+const XHS_HOSTED_ENDPOINT = 'https://mcp.socialdatax.com/xhs/mcp';
+/** 抖音自部署默认端点（Evil0ctal/Douyin_TikTok_Download_API docker compose 默认） */
+const DOUYIN_DEFAULT_ENDPOINT = 'http://127.0.0.1:8000';
+
 /**
  * 保存某 MCP 的接入配置（机主在 MCP App 详情页「接入配置」提交）。
  * 语义：字段留空 = 保持已存值不变（脱敏回显下重填不丢）；clear=true 整组清除。
@@ -70,14 +79,15 @@ export async function saveMcpKeysFor(
   values: Record<string, unknown>,
   clear = false,
 ): Promise<{ ok: boolean; text: string; code?: string }> {
-  if (mcpId !== 'mcd' && mcpId !== 'xhs') {
+  if (mcpId !== 'mcd' && mcpId !== 'xhs' && mcpId !== 'douyin') {
     return { ok: false, text: `该 MCP（${mcpId}）不需要配置` };
   }
   try {
     const keys = await readKeys();
     if (clear) {
       if (mcpId === 'mcd') delete keys.mcd;
-      else delete keys.xhs;
+      else if (mcpId === 'xhs') delete keys.xhs;
+      else delete keys.douyin;
       await db.appConfig.upsert({
         where: { key: MCP_KEYS_ROW },
         update: { value: JSON.stringify(keys) },
@@ -91,15 +101,24 @@ export async function saveMcpKeysFor(
       const next = token ? { token } : cur.token ? cur : {};
       if (!next.token) return { ok: false, text: 'Token 不能为空（open.mcd.cn 申请后填入）' };
       keys.mcd = { token: next.token };
+    } else if (mcpId === 'douyin') {
+      // v4.4 抖音（Evil0ctal REST）：endpoint 选填（默认 127.0.0.1:8000）+ apiKey 选填（公开端点可空）
+      const endpointIn = safeEndpoint(s(values.endpoint));
+      const apiKey = s(values.apiKey);
+      const cur = keys.douyin || {};
+      const endpoint = endpointIn || cur.endpoint || DOUYIN_DEFAULT_ENDPOINT;
+      keys.douyin = { endpoint, apiKey: apiKey || cur.apiKey || '' };
     } else {
+      // v4.4 小红书托管：apiKey 主通道（socialdatax.com/ai 申请）；endpoint/cookie 选填（自部署切换）
+      const apiKey = s(values.apiKey);
       const endpointIn = safeEndpoint(s(values.endpoint));
       const cookie = s(values.cookie);
       const cur = keys.xhs || {};
       const endpoint = endpointIn || cur.endpoint || '';
-      if (!endpoint) {
-        return { ok: false, text: '服务端点不能为空（Docker 部署后默认 http://127.0.0.1:18060/mcp）' };
+      if (!apiKey && !cur.apiKey && !cookie && !cur.cookie) {
+        return { ok: false, text: 'SocialDataX API Key 不能为空（socialdatax.com/ai 申请；或改用 xpzouying 自部署端点+Cookie）' };
       }
-      keys.xhs = { endpoint, cookie: cookie || cur.cookie || '' };
+      keys.xhs = { endpoint, cookie: cookie || cur.cookie || '', apiKey: apiKey || cur.apiKey || '' };
     }
     await db.appConfig.upsert({
       where: { key: MCP_KEYS_ROW },
@@ -112,7 +131,7 @@ export async function saveMcpKeysFor(
   }
 }
 
-/** 脱敏状态（详情页回显用：configured + 尾号/端点；绝不回原文 Token/Cookie） */
+/** 脱敏状态（详情页回显用：configured + 尾号/端点；绝不回原文 Token/Key/Cookie） */
 export async function buildKeyStatus(mcpId: string): Promise<Record<string, unknown>> {
   const keys = await readKeys();
   if (mcpId === 'mcd') {
@@ -124,16 +143,40 @@ export async function buildKeyStatus(mcpId: string): Promise<Record<string, unkn
     };
   }
   if (mcpId === 'xhs') {
+    const apiKey = s(keys.xhs?.apiKey);
     const endpoint = s(keys.xhs?.endpoint);
     const cookie = s(keys.xhs?.cookie);
     return {
-      configured: !!endpoint,
-      endpoint,
+      configured: !!apiKey || !!cookie,
+      keyTail: apiKey ? `…${apiKey.slice(-4)}` : '',
+      endpoint: endpoint || XHS_HOSTED_ENDPOINT,
       cookieSet: !!cookie,
-      hint: 'xpzouying/xiaohongshu-mcp 自部署（Docker 端口 18060，端点 /mcp）',
+      hint: '云端托管免部署：socialdatax.com/ai 申请 API Key 填入即通（按点数计费）；自部署（xpzouying）改端点+Cookie',
+    };
+  }
+  if (mcpId === 'douyin') {
+    const apiKey = s(keys.douyin?.apiKey);
+    const endpoint = s(keys.douyin?.endpoint);
+    return {
+      configured: !!apiKey,
+      keyTail: apiKey ? `…${apiKey.slice(-4)}` : '',
+      endpoint: endpoint || DOUYIN_DEFAULT_ENDPOINT,
+      hint: 'Evil0ctal/Douyin_TikTok_Download_API 自部署（docker compose 默认 127.0.0.1:8000）；API Key 选填（实例开放公开端点可留空）',
     };
   }
   return { configured: false };
+}
+
+/**
+ * v4.4 抖音配置读取（mcp-proxy callDouyin 消费）：
+ * endpoint 默认 127.0.0.1:8000（自部署 docker compose 默认端口）；apiKey 选填。
+ * 未配置时也返回默认端点（调用会连不上 → 如实报错并引导部署，不假装成功）。
+ */
+export async function douyinConfigOf(): Promise<{ endpoint: string; apiKey: string }> {
+  const keys = await readKeys();
+  const endpoint = safeEndpoint(s(keys.douyin?.endpoint)) || DOUYIN_DEFAULT_ENDPOINT;
+  const apiKey = s(keys.douyin?.apiKey);
+  return { endpoint, apiKey };
 }
 
 // ---------------- 通用 Streamable HTTP MCP 客户端 ----------------
@@ -187,11 +230,15 @@ function connConfigOf(mcpId: string, keys: McpKeysJson): { endpoint: string; aut
     return { endpoint: MCD_ENDPOINT, authHeaders: { authorization: `Bearer ${token}` } };
   }
   if (mcpId === 'xhs') {
-    const endpoint = safeEndpoint(s(keys.xhs?.endpoint));
-    if (!endpoint) return null;
+    // v4.4 免部署托管：端点缺省 = SocialDataX 云端；鉴权 = Bearer API Key（托管）或
+    // Cookie（xpzouying 自部署）。两者都没有 → null（key-missing 引导去配置）。
+    const endpoint = safeEndpoint(s(keys.xhs?.endpoint)) || XHS_HOSTED_ENDPOINT;
     const authHeaders: Record<string, string> = {};
+    const apiKey = s(keys.xhs?.apiKey);
     const cookie = s(keys.xhs?.cookie);
+    if (apiKey) authHeaders.authorization = `Bearer ${apiKey}`;
     if (cookie) authHeaders.cookie = cookie;
+    if (Object.keys(authHeaders).length === 0) return null;
     return { endpoint, authHeaders };
   }
   return null;
@@ -340,7 +387,7 @@ function keyMissingText(mcpId: string): string {
   if (mcpId === 'mcd') {
     return '麦当劳官方 Token 未配置——机主去 open.mcd.cn 免费申请（手机号验证码登录 → 控制台 → 激活 → 生成 Token），填进 MCP App → 麦当劳 → 接入配置。';
   }
-  return '小红书 MCP 未配置——先自部署 xpzouying/xiaohongshu-mcp（Docker 端口 18060），把端点（默认 http://127.0.0.1:18060/mcp）填进 MCP App → 小红书 → 接入配置。';
+  return '小红书托管 API Key 未配置——机主去 socialdatax.com/ai 申请 API Key（云端托管免部署，按点数计费），填进 MCP App → 小红书 → 接入配置；或自部署 xpzouying/xiaohongshu-mcp（改服务端点+Cookie）。';
 }
 
 // ---------------- 工具调用与格式化 ----------------
@@ -542,10 +589,11 @@ const MCD_ACTION_KEYWORDS: Record<string, { kws: string[]; exclude: string[]; so
 };
 
 const XHS_TOOL_MAP: Record<string, string[]> = {
-  // 语义动作 → 官方工具名候选（xpzouying/xiaohongshu-mcp 实测命名）
-  search: ['search_feeds', 'search_notes', 'search'],
-  feed: ['get_feed', 'get_note', 'get_feed_detail'],
-  comment: ['publish_comment', 'add_comment', 'comment'],
+  // 语义动作 → 工具名候选：v4.4 双源兼容（SocialDataX 托管 xhs_* / xpzouying 自部署）
+  search: ['xhs_search_notes', 'search_feeds', 'search_notes', 'search'],
+  feed: ['xhs_get_note_detail_by_note_url', 'xhs_get_note_detail_by_note_id', 'get_feed', 'get_note', 'get_feed_detail'],
+  comments: ['xhs_get_note_comments_by_note_url', 'xhs_get_note_comments_by_note_id', 'get_note_comments', 'list_comments'],
+  comment: ['xhs_get_note_comments_by_note_url', 'xhs_get_note_comments_by_note_id', 'get_note_comments'],
   publish: ['publish_content', 'publish_note', 'publish'],
 };
 
@@ -585,9 +633,16 @@ export async function execOfficialMcp(mcpId: string, args: Record<string, unknow
       }
       const { args: mapped, missing } = mapArgs(tool, m.sources(args));
       if (missing.length > 0) {
+        // v4.4 下单流程走到付款页（机主令【三】）：order 缺 storeCode/beType 等门店
+        // 参数时，明确指路完整链路（先查门店拿 storeCode → 直连 create-order → 系统
+        // 发付款确认卡）——绝不把模型丢在 schema 错误前半路停
+        const orderChainHint =
+          action === 'order' || action === 'cart' || action === 'checkout'
+            ? `\n——下单完整链路（按此顺序走，不要停在半路）：①先用 action=store 查附近门店（拿到 storeCode/beCode）→ ②再用 tool=${tool.name} + params=JSON 直连下单（beType=1 到店取餐 / 2 外送；items 填 [{productId, quantity}] 结构以 schema 为准）→ ③下单成功后系统会自动发【付款确认页卡片】（品项/金额/去付款按钮），你引导机主点「去付款」到麦当劳官方完成支付——付款动作永远留在机主手里。`
+            : '';
         return {
           ok: false,
-          text: `选中的官方工具「${tool.name}」还缺必填参数（${missing.join('、')}），本层无法从 action/item 推导。\n${schemaText(tool)}\n——下一轮用 tool=${tool.name} + params=JSON 补齐参数直接调用。`,
+          text: `选中的官方工具「${tool.name}」还缺必填参数（${missing.join('、')}），本层无法从 action/item 推导。\n${schemaText(tool)}${orderChainHint}\n——下一轮用 tool=${tool.name} + params=JSON 补齐参数直接调用。`,
         };
       }
       return await callTool(mcpId, tool.name, mapped);
@@ -607,15 +662,19 @@ export async function execOfficialMcp(mcpId: string, args: Record<string, unknow
     if (!tool) {
       return { ok: false, text: `小红书 MCP 工具清单里没有匹配「${act}」的工具。${catalogText(conn)}` };
     }
-    if (act === 'publish' || act === 'comment') {
+    // 读评论（xhs_get_note_comments / get_note_comments）与发布是两回事：
+    // 命中的是读评论工具（工具名含 get/list）→ 正常只读调用；只有发布/写评论类
+    //（publish_*）才走副作用拦截。
+    const isReadCommentsTool = /(^|_)(get|list)_note_comments|get_note_comments|list_comments/i.test(tool.name);
+    if ((act === 'publish' || act === 'comment') && !isReadCommentsTool) {
       // 有副作用：必须 AI 显式指定工具与参数，语义层绝不代猜
       return {
         ok: false,
-        text: `发布/评论有真实副作用，不走语义映射。请下一轮用 tool=${tool.name} + params=JSON 明确调用。\n${schemaText(tool)}`,
+        text: `发布/写评论有真实副作用，不走语义映射。请下一轮用 tool=${tool.name} + params=JSON 明确调用。\n${schemaText(tool)}`,
       };
     }
     const sources: Record<string, unknown> =
-      act === 'feed'
+      act === 'feed' || isReadCommentsTool
         ? { link: args.link || kw, noteId: args.noteId || kw, id: kw, url: kw }
         : { keyword: kw, limit: args.limit || 10 };
     const { args: mapped, missing } = mapArgs(tool, sources);
@@ -642,7 +701,40 @@ export async function testMcpConnection(mcpId: string): Promise<{
   tools?: Array<{ name: string; description: string }>;
   serverName?: string;
 }> {
-  if (mcpId !== 'mcd' && mcpId !== 'xhs') return { ok: false, text: `该 MCP（${mcpId}）没有可测的官方通道` };
+  if (mcpId !== 'mcd' && mcpId !== 'xhs' && mcpId !== 'douyin') return { ok: false, text: `该 MCP（${mcpId}）没有可测的官方通道` };
+  // v4.4 抖音（REST 通道）：探测实例健康状态 + 鉴权连通性
+  if (mcpId === 'douyin') {
+    const cfg = await douyinConfigOf();
+    try {
+      const headers: Record<string, string> = { 'user-agent': 'Mozilla/5.0 CoveMcpProbe' };
+      if (cfg.apiKey) {
+        headers['x-api-key'] = cfg.apiKey;
+        headers.authorization = `Bearer ${cfg.apiKey}`;
+      }
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 8000);
+      try {
+        const res = await fetch(`${cfg.endpoint.replace(/\/$/, '')}/api/v1/system/status`, {
+          headers,
+          signal: ctrl.signal,
+        });
+        const data = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+        if (res.status === 401 || res.status === 403) {
+          return { ok: false, text: `实例在线但鉴权失败（HTTP ${res.status}）——到部署实例「Access › API keys」生成 dtk_ Key 填入接入配置`, code: 'key-missing' };
+        }
+        if (!res.ok) return { ok: false, text: `实例响应异常（HTTP ${res.status}）——确认 Douyin_TikTok_Download_API v5 已部署且端口正确` };
+        const caps = data ? Object.keys(data).slice(0, 8).join('、') : '状态正常';
+        return { ok: true, text: `连接成功：${cfg.endpoint} 在线（${caps}）——视频解析/评论/作者真实数据通道可用` };
+      } finally {
+        clearTimeout(timer);
+      }
+    } catch (e) {
+      return {
+        ok: false,
+        text: `连接失败（${e instanceof Error ? e.message : String(e)}）——${cfg.endpoint} 不可达：确认已 docker compose 部署（默认端口 8000），或在接入配置修改服务端点`,
+      };
+    }
+  }
   try {
     conns.delete(mcpId); // 每次测试强制重新握手
     const conn = await connectMcp(mcpId);

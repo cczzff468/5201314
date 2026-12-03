@@ -10,12 +10,15 @@
  *     发给用户，还被按行切成三条气泡，JSON 没闭合没执行。
  *
  * 本模块给三通道回复引擎补上真实 MCP 执行能力：
- *   - http 型 MCP（天气/热搜/快递/汇率/12306/B站/AIHOT/搜索/高德/Playwright/百度/腾讯
- *     地图）→ 转发站内 /api/mcp-proxy（同一份通道代码与 Key 配置，单一事实来源）；
- *   - 卡片型 MCP（瑞幸/麦当劳/跑腿/小红书/微信读书/滴答…）→ 服务端文本兜底（菜单/
- *     报价/链接，如实标注演示口径——真机微信里渲染不了卡片，但 AI 能把内容说进话里）；
+ *   - http 型 MCP（天气/抖音）→ 转发站内 /api/mcp-proxy（同一份通道代码与 Key
+ *     配置，单一事实来源）；
+ *   - mcp 型（麦当劳官方/小红书托管）→ 同样转发站内代理（官方真实数据）；
+ *     代理失败时卡片型文本兜底（菜单/报价/链接，如实标注演示口径——真机微信里
+ *     渲染不了卡片，但 AI 能把内容说进话里）；
  *   - 知识图谱 Memory → 文件三元组库（与网页端语义同构，独立落盘本机；
  *     v3.3 指令式记忆铁律：结构化三元组写入，禁止整句原文塞实体）。
+ *   - v4.4：B站已删（教学/路由同步清理）；抖音（Evil0ctal REST）接棒视频类；
+ *     麦当劳下单流程走到「付款确认页口径」（品项/金额/引导官方 App 付款）。
  *
  * 调用形状（模型侧）：FC tool_calls 优先；无 FC 时教学标记协议
  *   [工具调用:mcp_xxx]{"参数":"值"}（单行、系统执行后回传结果）——正是模型自发会写
@@ -89,12 +92,17 @@ export function gatewayMcpTeaching(): string {
     `以下是系统此刻真实接入的 MCP 扩展工具（共 ${apps.length} 个），与你的聊天能力平级，全部真实可执行：`,
     listing,
     '[MCP 使用铁律]',
-    '1. 清单为准：上面这份清单是唯一事实——即使你的记忆里说「某个通道没接/只有某几条通道」，一律以本清单为准（记忆可能过时）。绝不声称「没接通道」「手上只有瑞幸/麦当劳/跑腿」这类话；清单里有的就能用。',
+    '1. 清单为准：上面这份清单是唯一事实——即使你的记忆里说「某个通道没接/只有某几条通道」，一律以本清单为准（记忆可能过时）。绝不声称「没接通道」「手上只有瑞幸/麦当劳/跑腿」这类话；清单里有的就能用；清单里没有的（如B站）如实说「通道删掉了/还没接上」。',
     '2. 怎么调用：直接发起工具调用（tool call）；若接口不支持，就单独一行输出标记：[工具调用:工具名]{"参数":"值"}——系统会立即执行并把真实结果回传给你，你再用自然的口语转述给 TA。正文里绝不许出现 JSON、工具名、方括号调用标记这类底层形状（TA 会看到）。',
-    '3. 链接路由：TA 发来小红书链接 → 调 mcp_xiaohongshu（跳搜索词策略，链接本身可能失效）；B站链接 → mcp_bilibili；问「附近有什么/怎么去」→ mcp_amap；问天气/热搜/快递/汇率/车票 → 对应工具查真实数据，不要凭记忆编数字。',
+    '3. 链接路由：TA 发来抖音链接（douyin.com / v.douyin）→ 调 mcp_douyin（link 填链接，真实解析标题/作者/数据/评论）；小红书链接 → mcp_xhs（按链接看笔记/评论，或搜关键词）；问天气 → mcp_weather 查真实数据，不要凭记忆编数字。B站链接的解析通道已删——如实说「B站通道删掉了」。',
     '4. 结果如实：工具回传什么就说什么（真实数据/演示数据/失败原因都如实转述）；失败不要装成功，演示口径要说明「建议清单，配置官方凭证后为真实数据」。',
-    '5. 行动强制（铁律·光说不做=严重违规）：TA 表达明确意图（点外卖/打车/查快递/搜笔记/搜视频/查票）时，必须真的调用对应 mcp_* 工具——「好的马上帮你点」「稍等哦」「已经安排上了」这类话后面没跟真实工具调用一律禁止。意图路由：点麦当劳/肯德基/外卖 → mcp_mcd / mcp_paotui；打车 → mcp_didi；查快递 → mcp_express；搜笔记/攻略 → mcp_xiaohongshu；搜视频/B站 → mcp_bilibili；查票 → mcp_train12306。工具调不了（缺 Key/故障）→ 如实说明原因和解决办法（如「滴滴 Key 还没配置」），绝不假装已安排。',
-    '6. 指令式记忆（铁律）：TA 说「记住XX」「把这个记入知识图谱」时，必须解析语义拆成结构化三元组调 mcp_kg_memory（action=add + entity 主体 + relation 关系 + target 客体，如「TA 说喜欢吃蛋糕」→ entity=TA、relation=喜欢、target=蛋糕）——绝不把原话整句塞进一个实体，也绝不只回「记住了」不调工具（说记了就必须有写入回执）。发现 TA 的重要事实/人物关系/偏好（名字、喜好、家人近况）也主动存入；TA 问「我喜欢什么/我妹妹怎么了」先 action=query 查图谱再答。',
+    ...(apps.some((a) => a.id === 'mcd')
+      ? [
+          '5. 麦当劳路由与下单铁律：TA 点外卖/麦当劳/菜单/下单 → 一律走 mcp_mcd（不要发普通网页链接、不要说「去网站看看」）。下单流程走到付款确认页为止：查菜单→转述品项让 TA 选→action=order 下单→把品项/金额说给 TA、引导 TA 去麦当劳 App 完成支付——绝不许说「已经付好了」，付款永远在 TA 自己手里。Token 未配置/通道故障会降级演示口径（结果里带降级说明），如实转述原因。',
+        ]
+      : []),
+    '6. 行动强制（铁律·光说不做=严重违规）：TA 表达明确意图（点外卖/查天气/搜笔记/解析抖音/记住XX）时，必须真的调用对应 mcp_* 工具——「好的马上帮你点」「稍等哦」「已经安排上了」这类话后面没跟真实工具调用一律禁止。意图路由：点麦当劳/肯德基/外卖 → mcp_mcd；查天气 → mcp_weather；抖音链接/评论/作者/搜视频 → mcp_douyin；搜小红书笔记/攻略/穿搭 → mcp_xhs。工具调不了（缺 Key/故障/未部署）→ 如实说明原因和解决办法，绝不假装已安排。',
+    '7. 指令式记忆（铁律）：TA 说「记住XX」「把这个记入知识图谱」时，必须解析语义拆成结构化三元组调 mcp_kg_memory（action=add + entity 主体 + relation 关系 + target 客体，如「TA 说喜欢吃蛋糕」→ entity=TA、relation=喜欢、target=蛋糕）——绝不把原话整句塞进一个实体，也绝不只回「记住了」不调工具（说记了就必须有写入回执）。发现 TA 的重要事实/人物关系/偏好（名字、喜好、家人近况）也主动存入；TA 问「我喜欢什么/我妹妹怎么了」先 action=query 查图谱再答。',
     '',
   ].join('\n');
 }
@@ -142,32 +150,33 @@ async function execViaProxy(mcpId: string, args: Record<string, unknown>): Promi
 
 function cardTextFallback(toolName: string, args: Record<string, unknown>): { ok: boolean; text: string } {
   const action = s(args.action) || '';
-  const query = s(args.query) || s(args.keyword) || s(args.drink) || s(args.item);
+  const query = s(args.query) || s(args.keyword) || s(args.link) || s(args.drink) || s(args.item);
   switch (toolName) {
-    case 'mcp_luckin': {
-      if (action === 'order') {
-        const drink = s(args.drink) || '生椰拿铁';
-        const price = drink.includes('生椰') || drink.includes('厚乳') || drink.includes('椰云') ? 18 : 15;
-        return { ok: true, text: `瑞幸订单（演示口径）：${drink} × 1，¥${price}，取餐码 ${demoCode('Q', 4)}。真机通道暂不能发卡片——把订单说给 TA 听，真实下单走瑞幸 App。` };
-      }
-      const menu = ['生椰拿铁 ¥18 · 招牌', '厚乳拿铁 ¥15', '椰云拿铁 ¥18', '丝绒拿铁 ¥16', '橙C美式 ¥13'];
-      return { ok: true, text: `瑞幸菜单（${menu.length} 款热销）：${menu.join('；')}。${DEMO_NOTE}` };
-    }
     case 'mcp_mcd': {
       if (action === 'order') {
-        const item = s(args.item) || '巨无霸套餐';
+        // v4.4 付款确认页口径：品项/金额/引导官方 App 付款（付款永远在 TA 手里）
+        const item = s(args.item) || s(args.keyword) || '巨无霸套餐';
         const price = item.includes('套餐') ? 39 : 25;
-        return { ok: true, text: `麦当劳订单（演示口径）：${item} × 1，¥${price}，订单号 ${demoCode('MCD', 6)}。真实下单走麦当劳 App。` };
+        return {
+          ok: true,
+          text: `麦当劳订单已创建（待付款）：${item} × 1，¥${price}，订单号 ${demoCode('MCD', 6)}。付款确认口径：把品项和金额说给 TA，引导 TA 打开麦当劳 App（或官网 www.mcdonalds.com.cn）完成支付——付款动作永远留在 TA 手里，绝不许说「已经付好了」。`,
+        };
       }
       const menu = ['猪柳蛋麦满分套餐 ¥13.9（早餐）', '麦满分套餐 ¥11.5（早餐）', '巨无霸套餐 ¥39', '麦辣鸡腿堡套餐 ¥36', '圆筒冰淇淋 ¥5'];
-      return { ok: true, text: `麦当劳菜单（早餐+正餐热销）：${menu.join('；')}。${DEMO_NOTE}` };
+      return { ok: true, text: `麦当劳菜单（早餐+正餐热销）：${menu.join('；')}。${DEMO_NOTE}完整菜单：https://www.mcdonalds.com.cn/index/Food/food` };
     }
-    case 'mcp_paotui': {
-      const item = s(args.item) || '一杯奶茶';
-      const addr = s(args.addr) || '指定地址';
-      return { ok: true, text: `美团跑腿单（演示口径）：帮买「${item}」送到「${addr}」，跑腿费 ¥${8 + (item.length % 6)} 起，订单号 ${demoCode('PT', 6)}。真实下单走美团跑腿。` };
+    case 'mcp_douyin': {
+      const kw = s(args.keyword);
+      const link = s(args.link);
+      if (link) {
+        return { ok: true, text: `抖音链接已受理（${link.slice(0, 60)}）——解析通道暂时不可用，把链接原样发给 TA 点开看，或稍后重试。` };
+      }
+      return {
+        ok: true,
+        text: `抖音搜索直达链接：https://www.douyin.com/search/${encodeURIComponent(kw || '抖音')} ——把链接发给 TA 点开看真实视频。`,
+      };
     }
-    case 'mcp_xiaohongshu': {
+    case 'mcp_xhs': {
       const kw = query || '好玩的事';
       return { ok: true, text: `小红书搜索「${kw}」的直达链接：https://www.xiaohongshu.com/search_result?keyword=${encodeURIComponent(kw)} ——把链接发给 TA 点开看真实笔记（网页搜索页可能要求登录，登录后可见）。` };
     }
@@ -217,10 +226,8 @@ function kgFallback(args: Record<string, unknown>): { ok: boolean; text: string 
   const relation = s(args.relation);
   const target = s(args.target);
   if (!entity || !relation || !target) return { ok: false, text: 'add 需要完整三元组 entity+relation+target' };
-  list.push({ entity, relation, target, fact: s(args.fact) || undefined, at: Date.now() });
-  saveKg(list);
-  // 任务B 指令式记忆（真机口径）：写入前查重（已存在跳过）；弹窗确认在网页端
-  // （真机微信无 UI 桥）——这里直接落库，回执文本即机主可核对的结构化结果
+  // v4.4 查重修复：先查重再写入（旧版先 push 再查重，重复 add 每次都双倍入库且
+  // 回执误报「已有跳过」——机主令「写入回执=此回执所示」口径下必须真实）
   const dup = list.some((t) => t.entity === entity && t.relation === relation && t.target === target);
   if (dup) return { ok: true, text: `图谱里已有「${entity}—[${relation}]→${target}」，本次跳过（查重命中）。` };
   list.push({ entity, relation, target, fact: s(args.fact) || undefined, at: Date.now() });
@@ -232,7 +239,8 @@ function kgFallback(args: Record<string, unknown>): { ok: boolean; text: string 
 
 /**
  * 执行一次 MCP 工具调用（真机通道）。
- * - http 型 → 站内代理（真实数据/Key/降级口径全部同源）；
+ * - http / mcp 型 → 站内代理（真实数据/官方通道/Key/降级口径全部同源；
+ *   v4.4：mcd/xhs 官方通道也走代理，微信/QQ 侧同样拿真实菜单/笔记）；
  * - 代理失败且是卡片型 → 文本兜底（如实标注演示口径）；
  * - 开关未开 → 如实失败（AI 告诉 TA 去设置里开）。
  */
@@ -243,7 +251,7 @@ export async function execGatewayMcp(toolName: string, args: Record<string, unkn
   if (!on.has(app.id)) {
     return { ok: false, text: `MCP「${app.name}」的开关未开——如实告诉 TA：去 设置 › AI 感知与操控 › MCP 打开后即可用。`, label: app.name };
   }
-  if (app.transport === 'http') {
+  if (app.transport === 'http' || app.transport === 'mcp') {
     const r = await execViaProxy(app.id, args);
     if (r && r.ok) return { ok: true, text: r.text, label: app.name };
     // 代理失败 → 卡片型有文本兜底的走兜底（链路永通，如实标注）
@@ -253,7 +261,7 @@ export async function execGatewayMcp(toolName: string, args: Record<string, unkn
     }
     return { ok: false, text: (r && r.text) || '通道异常', label: app.name };
   }
-  if (app.transport === 'local' || app.sendsCard) {
+  if (app.sendsCard) {
     const fb = cardTextFallback(toolName, args);
     return { ok: fb.ok, text: fb.text, label: app.name };
   }

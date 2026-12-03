@@ -2,23 +2,33 @@
 
 /**
  * ============================================================================
- * MCP 统一执行层（v4.2 · 官方 MCP 数据通道）—— 前端
+ * MCP 统一执行层（v4.4 · 删B站+接抖音+麦当劳付款确认页）—— 前端
  * ============================================================================
  *
  * execWebTool 的 mcp_* 工具族唯一分发入口（phone-tools execMcpTool 分支 → 本文件）。
  *
  * 通道：
- *   - 'http'（weather/bilibili）→ POST /api/mcp-proxy 服务端执行（公开免费接口，
- *     真实数据）
+ *   - 'http'（weather/douyin）→ POST /api/mcp-proxy 服务端执行
+ *     （weather=Open-Meteo 公开免费；douyin=Evil0ctal 自部署 REST 免登录访客池——
+ *     视频解析/评论/作者真实数据）
  *   - 'mcp'（麦当劳/小红书）→ POST /api/mcp-proxy → 服务端 streamable-mcp.ts
- *     官方通道（mcp.mcd.cn Bearer Token / 自部署端点 + Cookie）。Key 未配置时按
- *     注册表 noKeyFallback 回落：麦当劳=卡片链路（体验不断）；小红书=如实失败；
+ *     官方/托管通道（mcp.mcd.cn Bearer Token / SocialDataX 云端托管 API Key）。
+ *     Key 未配置时按注册表 noKeyFallback 回落：麦当劳=卡片链路（体验不断）；
+ *     小红书=如实失败
  *   - 'card' → 点餐卡片链路（AI 出菜单/订单卡片 → 机主点卡片跳官方渠道）
  *
- * 卡片链路（机主令）：sendsCard 的 MCP 一经调用，卡片自动发进当前聊天会话
- * （getToolSessionContext 拿会话），机主点卡片直达对应 App/网页版。官方通道
- * 返回的真实数据也发卡（source=real，带刷新；官方返回的 https 链接原样透传为
- * linkOverride——不改拼铁律）。
+ * v4.4 麦当劳三点改造（机主令）：
+ *   ① 路由铁律：MCP 开启=唯一通道（教学/意图路由层强制，用户无需说「用mcp」；
+ *      仅 Token 未配置或通道故障时降级卡片链路，且必须说明降级原因——见下方
+ *      execOfficial/execMcd 的降级文案）；
+ *   ② 卡片深链分流：卡片点击 → card-link-router 原生 Intent 主动探测（pkg=
+ *      com.mcdonalds.gma.cn）→ 已装 App 深链拉起（mcdapp://），未装/拉起失败
+ *      自动降级官方网页点餐页（www.mcdonalds.com.cn，绝不弹报错）；
+ *   ③ 下单流程走到付款页：action=order → 【付款确认页卡片】（门店/取餐方式/
+ *      品项清单+小计+合计/优惠说明/醒目「去付款」按钮）——付款动作留在机主手里
+ *      （深链到麦当劳官方付款，支付安全由官方渠道承担）。
+ *
+ * v4.4 删B站：execBilibili/mcp_bilibili 整体下线（注册表已删、校验器已加 B站词）。
  *
  * 结果口径：labText 同款（【成功】/【失败】前缀 + 真实反馈原文），绝不假装成功。
  */
@@ -45,7 +55,8 @@ function labText(r: { ok: boolean; text: string }): string {
   return r.ok ? `【成功】${r.text}`.slice(0, 4000) : `【失败】${r.text}`.slice(0, 4000);
 }
 
-/** 发卡片进当前会话（无会话上下文时跳过）；v2.8 支持交互动作；v2.8.2 支持 linkOverride */
+/** 发卡片进当前会话（无会话上下文时跳过）；v2.8 支持交互动作；v2.8.2 支持 linkOverride；
+ *  v4.4 支持按钮文案覆盖（麦当劳「去付款」） */
 function sendCard(
   app: McpAppDef,
   opts: {
@@ -57,6 +68,8 @@ function sendCard(
     actions?: Array<'refresh' | 'cancel'>;
     /** 官方返回的跳转 URL（原样透传为卡片主链接） */
     linkOverride?: string;
+    /** 按钮文案覆盖（付款确认卡「去付款」） */
+    openText?: string;
   },
 ): boolean {
   const ctx = getToolSessionContext();
@@ -95,6 +108,7 @@ async function execViaProxy(
 }
 
 // ---------------- 通道二：卡片型 MCP（点餐/搜索卡片链路） ----------------
+
 /** 订单号生成（点餐卡片展示用） */
 function orderCode(prefix: string, len = 6): string {
   let n = '';
@@ -102,26 +116,92 @@ function orderCode(prefix: string, len = 6): string {
   return `${prefix}${n}`;
 }
 
-/** B站兜底口径（代理失败/接口风控时本地生成，链路保持可用） */
-function execBilibili(args: Record<string, unknown>): { ok: boolean; text: string } {
-  const app = mcpAppByToolName('mcp_bilibili')!;
+/** 麦当劳官网点餐页（卡片 web 兜底；实测 200；反内嵌域自动走系统浏览器） */
+const MCD_WEB_HOME = 'https://www.mcdonalds.com.cn/';
+/** 麦当劳官网菜单页（菜单卡片深链目标，实测 200） */
+const MCD_WEB_MENU = 'https://www.mcdonalds.com.cn/index/Food/food';
+
+/** 卡片链路参考菜单（v4.0 起与官方菜单同源口径；Token 配置后走官方真实数据） */
+const MCD_FALLBACK_MENU: Array<{ name: string; price: number }> = [
+  { name: '巨无霸套餐', price: 39 },
+  { name: '麦辣鸡腿堡套餐', price: 36 },
+  { name: '板烧鸡腿堡套餐', price: 37 },
+  { name: '双吉士堡', price: 15 },
+  { name: '麦乐鸡 5块', price: 13.5 },
+  { name: '圆筒冰淇淋', price: 5 },
+];
+
+/** 机主点的餐品串（「巨无霸套餐和麦乐鸡」）→ 品项清单（含参考价匹配） */
+function parseMcdItems(raw: string): Array<{ name: string; price: number | null }> {
+  return raw
+    .split(/[、,，和跟+/]|(?=双)|(?=巨)|(?=麦)/)
+    .map((x) => x.replace(/[×xX*]\s*\d+|x\s*\d+/g, '').trim())
+    .filter(Boolean)
+    .slice(0, 8)
+    .map((name) => {
+      const hit = MCD_FALLBACK_MENU.find((m) => name.includes(m.name.replace(/套餐|5块| /g, '').slice(0, 2)) || m.name.includes(name.slice(0, 2)));
+      return { name, price: hit ? hit.price : null };
+    });
+}
+
+/**
+ * v4.4 麦当劳付款确认页卡片（机主令【三】下单流程走到付款页）：
+ * 门店/取餐方式/品项清单+小计/配送费/优惠说明/合计 + 醒目「去付款」按钮——
+ * 付款动作留在机主手里（深链麦当劳官方渠道，支付安全由官方承担）。
+ */
+function sendMcdPayCard(args: { items: Array<{ name: string; price: number | null }>; orderId: string; real?: boolean; realText?: string }): boolean {
+  const app = mcpAppByToolName('mcp_mcd')!;
+  const subtotal = args.items.reduce((acc, it) => acc + (it.price ?? 0), 0);
+  const hasUnknown = args.items.some((it) => it.price == null);
+  const itemCount = args.items.reduce((acc, it) => acc + 1, 0);
+  const itemLines = args.items.map((it) => `· ${it.name} ×1　${it.price != null ? `¥${it.price}` : '价格以门店为准'}`);
+  const desc = [
+    `订单号 ${args.orderId}`,
+    '【门店/取餐方式】到店取餐 · 最近麦当劳门店（点卡片进麦当劳后自动定位门店，可改麦乐送外送）',
+    '【品项清单】',
+    ...itemLines,
+    `【小计】${hasUnknown ? '部分品项价格以门店结算为准' : `¥${subtotal}`}`,
+    '【配送费】到店取餐免配送费（外送以门店实收为准）',
+    args.real
+      ? '【优惠券】官方通道已自动匹配（详情见官方下单页）'
+      : '【优惠券】官方通道配好 Token 后自动匹配（当前卡片链路以官方结算页为准）',
+    `【合计】${hasUnknown ? '以官方结算页为准' : `¥${subtotal}`}`,
+    '——点「去付款」到麦当劳官方完成支付（已装 App 直接拉起，未装开官方点餐页）',
+    ...(args.realText ? ['', '【官方通道返回】', args.realText.slice(0, 260)] : []),
+  ].join('\n');
+  return sendCard(app, {
+    query: '',
+    title: `麦当劳 · 付款确认（${itemCount} 件）`,
+    desc,
+    badge: '待付款',
+    source: args.real ? 'real' : 'demo',
+    actions: ['cancel'],
+    linkOverride: MCD_WEB_HOME,
+    openText: '去付款',
+  });
+}
+
+/** v4.4 抖音兑底卡片（REST 失败时链路保持可用：点卡片直达抖音搜索页） */
+function execDouyin(args: Record<string, unknown>): { ok: boolean; text: string } {
+  const app = mcpAppByToolName('mcp_douyin')!;
+  const link = s(args.link) || s(args.url);
   const keyword = s(args.keyword);
-  if (!keyword) return { ok: false, text: 'B站搜索需要关键词（keyword）' };
-  const action = s(args.action) || 'search';
+  const query = keyword || (link ? '抖音视频' : '抖音');
   const card = sendCard(app, {
-    query: keyword,
-    title: `哔哩哔哩 · ${action === 'rank' ? '排行榜' : `「${keyword}」搜索`}`,
-    desc: action === 'rank'
-      ? '点卡片直达 B 站排行榜看完整榜单'
-      : `点卡片直达 B 站 App/网页版的「${keyword}」搜索页`,
-    badge: action === 'rank' ? '排行榜' : '搜索',
-    source: 'real',
+    query,
+    title: keyword ? `抖音 · 「${keyword}」搜索` : '抖音 · 视频解析',
+    desc: keyword
+      ? `点卡片直达抖音 App/网页版「${keyword}」搜索页`
+      : link
+        ? `解析的链接：${link.slice(0, 80)}\n点卡片打开抖音查看`
+        : '点卡片打开抖音',
+    badge: '跳转',
   });
   return {
     ok: true,
     text: card
-      ? `B站卡片已发出：机主点卡片直达「${keyword}」搜索结果页（真实搜索结果以 B 站页面为准）。`
-      : `机主可以自己打开 B 站搜「${keyword}」；接口暂时不可用，稍后可重试。`,
+      ? `抖音卡片已发出：机主点卡片直达抖音（真实解析数据通道暂时不可用，稍后可重试）。`
+      : `机主可以自己打开抖音看；解析通道暂时不可用，稍后可重试。`,
   };
 }
 
@@ -138,44 +218,40 @@ function execMcd(args: Record<string, unknown>): { ok: boolean; text: string } {
     return { ok: true, text: card ? '门店卡片已发出：机主点卡片查看附近麦当劳门店。' : '机主点麦当劳 App 可看附近门店。' };
   }
   if (action === 'order') {
-    const item = s(args.item) || '巨无霸套餐';
-    const price = item.includes('套餐') ? 39 : 25;
+    // v4.4【三】下单流程走到付款确认页：品项清单+小计+配送费+合计+「去付款」按钮
+    const itemRaw = s(args.item) || s(args.keyword) || '巨无霸套餐';
+    const items = parseMcdItems(itemRaw);
     const orderId = orderCode('MCD');
-    const card = sendCard(app, {
-      query: '',
-      title: `麦当劳 · ${item}`,
-      desc: `订单号 ${orderId}\n${item} × 1 · 约 ¥${price}\n点卡片直达麦当劳下单（已装 App 直接拉起，未装开官网点餐页）`,
-      badge: '待下单',
-      actions: ['cancel'],
-    });
+    const hasUnknown = items.some((it) => it.price == null);
+    const subtotal = items.reduce((acc, it) => acc + (it.price ?? 0), 0);
+    const card = sendMcdPayCard({ items, orderId });
+    const itemNames = items.map((it) => it.name).join('、');
     return {
       ok: true,
       text: card
-        ? `麦当劳点餐卡片已发出：${item} × 1（约 ¥${price}，订单号 ${orderId}）。机主点卡片直达麦当劳下单——已装 App 直接拉起到下单页，未装开官网点餐页，在官方渠道内完成支付。`
-        : `麦当劳点餐单：${item} × 1（约 ¥${price}）。机主可打开麦当劳 App 下单。`,
+        ? `麦当劳付款确认卡片已发出：${itemNames}（${hasUnknown ? '价格以门店结算为准' : `小计 ¥${subtotal}`}，订单号 ${orderId}）。流程停在付款确认页——付款动作留给机主：引导 TA 点卡片上的「去付款」按钮，到麦当劳官方渠道完成支付（已装 App 直接拉起，未装开官网点餐页）。不要说「已经付好了」——你只能送到付款页，付款由机主本人完成。`
+        : `麦当劳点餐单：${itemNames}（约 ¥${subtotal || '以门店为准'}）。机主可打开麦当劳 App 下单（本会话没有卡片通道，卡片没发出——如实说明）。`,
     };
   }
-  const menu = [
-    '巨无霸套餐 ¥39（巨无霸+中薯+中可）',
-    '麦辣鸡腿堡套餐 ¥36',
-    '板烧鸡腿堡套餐 ¥37',
-    '双吉士堡 ¥15',
-    '麦乐鸡 5块 ¥13.5',
-    '圆筒冰淇淋 ¥5（甜品站）',
-  ];
+  // menu（默认）：菜单卡片 + 下单流程引导（v4.4【三】查菜单→选品→下单→付款页）
+  const menuLines = MCD_FALLBACK_MENU.map((m) => `${m.name} ¥${m.price}`);
   const card = sendCard(app, {
     query: '菜单',
     title: '麦当劳 · 菜单',
-    desc: menu.join('\n') + '\n点卡片直达麦当劳看完整菜单并下单',
+    desc: menuLines.join('\n') + '\n点卡片看完整菜单并下单',
     badge: '菜单',
+    linkOverride: MCD_WEB_MENU,
   });
-  return { ok: true, text: `麦当劳菜单${card ? '（卡片已发出，点卡片直达麦当劳下单）' : ''}：\n${menu.join('\n')}\n点餐用 action=order + item 餐品名。` };
+  return {
+    ok: true,
+    text: `麦当劳菜单${card ? '（卡片已发出，点卡片直达麦当劳菜单页——已装 App 拉起，未装开官网菜单页）' : ''}：\n${menuLines.join('\n')}\n下单流程：把菜单转述给机主选品 → 机主选好后用 action=order + item 餐品名下单 → 系统发付款确认卡片（品项/金额/「去付款」按钮）——流程必须走到付款确认卡片为止，绝不半路停。`,
+  };
 }
 
 // ---------------- 统一入口 ----------------
 
 const CARD_EXECUTORS: Record<string, (args: Record<string, unknown>) => { ok: boolean; text: string }> = {
-  mcp_bilibili: execBilibili,
+  mcp_douyin: execDouyin,
   mcp_mcd: execMcd,
 };
 
@@ -185,7 +261,7 @@ const CARD_EXECUTORS: Record<string, (args: Record<string, unknown>) => { ok: bo
  */
 const HTTP_CARD_META: Record<string, { badge: string; refreshable: boolean }> = {
   weather: { badge: '实时', refreshable: true },
-  bilibili: { badge: '实时数据', refreshable: true },
+  douyin: { badge: '实时数据', refreshable: true },
 };
 
 /** v4.2 官方 MCP 通道卡片文案（真实数据；xhs 可刷新，mcd 下单类不带刷新防重复下单） */
@@ -199,6 +275,7 @@ function httpCardQuery(app: McpAppDef, args: Record<string, unknown>): string {
   return (
     s(args.city) ||
     s(args.keyword) ||
+    s(args.link) ||
     s(args.number) ||
     s(args.query) ||
     [s(args.from), s(args.to)].filter(Boolean).join('→') ||
@@ -217,8 +294,10 @@ function extractHttpsLink(text: string): string {
 /**
  * v4.2 官方 MCP 通道（麦当劳/小红书）：先走服务端官方数据通道；
  *  - 成功 → 真实数据卡片（source=real，官方 https 链接原样透传 linkOverride）+ labText；
+ *    v4.4 麦当劳 action=order 成功 → 【付款确认页卡片】（机主令【三】流程走到付款页）；
+ *    v4.4 麦当劳 action=menu 成功 → 菜单卡片带官方菜单页深链；
  *  - Key 未配（code=key-missing）→ 按注册表 noKeyFallback 回落：麦当劳=卡片链路
- *    （体验不断，同 v4.0）；小红书=如实失败引导去 MCP App 配置；
+ *    （体验不断，必须说明降级原因）；小红书=如实失败引导去配置；
  *  - 真实失败 → 麦当劳回落卡片（附真实原因）；小红书如实失败。
  */
 async function execOfficial(app: McpAppDef, args: Record<string, unknown>): Promise<string> {
@@ -226,6 +305,17 @@ async function execOfficial(app: McpAppDef, args: Record<string, unknown>): Prom
   if (r.ok) {
     const meta = OFFICIAL_CARD_META[app.id];
     if (app.sendsCard && meta && app.card.webUrl) {
+      const action = s(args.action);
+      // v4.4 麦当劳下单成功 → 付款确认页卡片（品项/金额/「去付款」；流程终点站）
+      if (app.id === 'mcd' && (action === 'order' || action === 'cart' || action === 'checkout')) {
+        const itemRaw = s(args.item) || s(args.keyword);
+        const items = itemRaw ? parseMcdItems(itemRaw) : [{ name: '本次订单品项', price: null }];
+        sendMcdPayCard({ items, orderId: orderCode('MCD'), real: true, realText: r.text });
+        return labText({
+          ok: true,
+          text: `${r.text}\n——付款确认卡片已发出（官方真实订单数据）：引导机主点卡片「去付款」到麦当劳官方完成支付；付款动作留在机主手里，绝不说「已经付好了」。`,
+        });
+      }
       const query = httpCardQuery(app, args);
       if (query) {
         sendCard(app, {
@@ -236,16 +326,20 @@ async function execOfficial(app: McpAppDef, args: Record<string, unknown>): Prom
           source: 'real',
           refreshArgs: meta.refreshable ? args : undefined,
           actions: meta.refreshable ? ['refresh'] : undefined,
-          linkOverride: extractHttpsLink(r.text) || undefined,
+          // v4.4 麦当劳菜单卡深链官网菜单页（已装 App 仍优先深链拉起）
+          linkOverride: app.id === 'mcd' ? MCD_WEB_MENU : extractHttpsLink(r.text) || undefined,
         });
       }
     }
     return labText(r);
   }
-  // Key 未配置：按回落策略分流
+  // Key 未配置：按回落策略分流（降级必须说明原因——机主令【一】路由铁律）
   if (r.code === 'key-missing') {
     if (app.noKeyFallback === 'card' && app.id === 'mcd') {
-      return labText(execMcd(args)); // 卡片链路兑底（体验不断，同 v4.0）
+      return labText({
+        ok: true,
+        text: `【降级说明】官方 Token 未配置（${r.text.slice(0, 120)}），本轮已降级卡片链路（数据为参考菜单价，非官方实时数据）：\n${execMcd(args).text}`,
+      });
     }
     return `【失败】${r.text}`;
   }
@@ -254,7 +348,7 @@ async function execOfficial(app: McpAppDef, args: Record<string, unknown>): Prom
     const fallback = execMcd(args);
     return labText({
       ok: true,
-      text: `官方通道暂时不可用（${r.text.slice(0, 160)}），已改发点餐卡片：\n${fallback.text}`,
+      text: `【降级说明】官方通道暂时不可用（${r.text.slice(0, 160)}），已降级卡片链路：\n${fallback.text}`,
     });
   }
   return labText(r);
@@ -272,7 +366,7 @@ export async function execMcpTool(toolName: string, args: Record<string, unknown
   }
   // 通道分发
   if (app.transport === 'http') {
-    // weather/bilibili → 服务端
+    // weather/douyin → 服务端
     const r = await execViaProxy(app.id, args);
     if (r.ok) {
       const meta = HTTP_CARD_META[app.id];
@@ -294,7 +388,7 @@ export async function execMcpTool(toolName: string, args: Record<string, unknown
       }
       return labText(r);
     }
-    // 代理失败：B站回退卡片链路（链路永远通）；其余 http 型如实返回失败原因。
+    // 代理失败：douyin 回退跳转卡片（链路永远通）；其余 http 型如实返回失败原因。
     const fallback = CARD_EXECUTORS[toolName];
     if (fallback) {
       return labText({
@@ -304,7 +398,7 @@ export async function execMcpTool(toolName: string, args: Record<string, unknown
     }
     return labText(r);
   }
-  // v4.2 官方 MCP 数据通道（麦当劳 mcp.mcd.cn / 小红书自部署）
+  // v4.2 官方 MCP 数据通道（麦当劳官方 / 小红书云端托管或自部署）
   if (app.transport === 'mcp') {
     return await execOfficial(app, args);
   }

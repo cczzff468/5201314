@@ -29,6 +29,7 @@ import android.os.Process;
 import android.provider.MediaStore;
 import android.provider.Settings;
 import android.service.notification.NotificationListenerService;
+import android.util.Log;
 import android.view.WindowManager;
 
 import androidx.core.app.NotificationCompat;
@@ -57,8 +58,13 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -2535,7 +2541,17 @@ public class NativePerceptionPlugin extends Plugin {
     /**
      * 查真机通讯录（ContactsContract 按显示名模糊匹配；需 READ_CONTACTS）：
      * 返回 contacts:[{name, phone}]（最多 20 条，含多号码展开）。
+     * v4.4（机主令「修复通讯录超时与失败」）：① 3 秒硬超时——查询提交单线程执行器，
+     * Future.get(3s) 超时立刻返回 {ok:false, reason:'timeout'}，不再拖满桥超时（机主
+     * 实测「查通讯录一直等一会」= 原生查询卡死 Promise 不 resolve 的根修）；
+     * ② CoveContacts logcat 日志：权限→关键词→耗时→结果条数全链路可见。
      */
+    private static final ExecutorService CONTACT_EXECUTOR = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "contact-query");
+        t.setDaemon(true);
+        return t;
+    });
+
     @PluginMethod
     public void searchRealContact(PluginCall call) {
         final String name = call.getString("name", "");
@@ -2544,17 +2560,26 @@ public class NativePerceptionPlugin extends Plugin {
             return;
         }
         final PluginCall fcall = call;
-        new Thread(() -> {
+        final long t0 = System.currentTimeMillis();
+        final Context ctx = getContext();
+        final boolean permGranted = ctx != null && ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.READ_CONTACTS)
+                == PackageManager.PERMISSION_GRANTED;
+        Log.i("CoveContacts", "searchRealContact start: name=" + name + " permission=" + (permGranted ? "granted" : "DENIED"));
+        if (!permGranted) {
+            // 权限未开启：立即明确返回（机主令：直接明确返回「权限未开启」，让 AI 提醒
+            // 机主去开权限，绝不拖着让机主「等一会」）
+            JSObject ret = new JSObject();
+            ret.put("ok", false);
+            ret.put("reason", "no-permission");
+            ret.put("count", 0);
+            Log.w("CoveContacts", "searchRealContact no-permission → 立即返回（去 设置›应用›权限›通讯录 开启）");
+            call.resolve(ret);
+            return;
+        }
+        // 查询体（含智能重试）提交执行器：3 秒硬超时
+        Future<JSObject> future = CONTACT_EXECUTOR.submit(() -> {
             JSObject ret = new JSObject();
             try {
-                Context ctx = getContext();
-                if (ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.READ_CONTACTS)
-                        != PackageManager.PERMISSION_GRANTED) {
-                    ret.put("ok", false);
-                    ret.put("reason", "no-permission");
-                    fcall.resolve(ret);
-                    return;
-                }
                 String kw = name.trim();
                 java.util.ArrayList<JSONObject> out = queryRealContacts(ctx, kw);
                 // v2.4.51 智能重试（机主报障「查妍妍显示没有找到」的根修）：
@@ -2575,13 +2600,37 @@ public class NativePerceptionPlugin extends Plugin {
                 for (JSONObject o : out) arr.put(o);
                 ret.put("contacts", arr);
                 ret.put("count", out.size());
-                fcall.resolve(ret);
             } catch (Throwable t) {
+                Log.e("CoveContacts", "query failed: " + t);
                 ret.put("ok", false);
                 ret.put("reason", t.getMessage() == null ? "failed" : t.getMessage());
-                fcall.resolve(ret);
+                ret.put("count", 0);
             }
-        }, "contact-search").start();
+            return ret;
+        });
+        try {
+            JSObject ret = future.get(3, TimeUnit.SECONDS);
+            Log.i("CoveContacts", "searchRealContact done: ok=" + ret.optBoolean("ok")
+                    + " count=" + ret.optInt("count", 0) + " elapsed=" + (System.currentTimeMillis() - t0) + "ms");
+            fcall.resolve(ret);
+        } catch (TimeoutException te) {
+            // 3 秒硬超时：立刻如实返回（future.cancel 打断后台查询；双 resolve 由
+            // Capacitor 自动忽略，绝不悬挂机主的等待）
+            future.cancel(true);
+            JSObject ret = new JSObject();
+            ret.put("ok", false);
+            ret.put("reason", "timeout");
+            ret.put("count", 0);
+            Log.e("CoveContacts", "searchRealContact TIMEOUT (>3000ms) → 如实返回 timeout（通讯库可能被占用，建议稍后重试）");
+            fcall.resolve(ret);
+        } catch (Throwable t) {
+            JSObject ret = new JSObject();
+            ret.put("ok", false);
+            ret.put("reason", t.getMessage() == null ? "failed" : t.getMessage());
+            ret.put("count", 0);
+            Log.e("CoveContacts", "searchRealContact error: " + t);
+            fcall.resolve(ret);
+        }
     }
 
     /**
@@ -3007,45 +3056,56 @@ public class NativePerceptionPlugin extends Plugin {
      * 传感器给的是「自上次开机累计值」——按「今日零点基线」折算成今日步数：
      * 基线持久化（dayKey + base + lastSeen），跨天滚动用昨天最后一次读数当新基线。
      * → {ok, steps, totalSinceReboot, estimated} / {ok:false, reason}
+     * v4.4（机主令「修复步数读取」）：① 首采样 1.5s 没数据自动重试一次（+2.5s）——
+     * 部分机型计步器首次唤醒慢（机主实测「步数有时候是0/乱码」根因之一）；
+     * ② CoveHealth logcat 日志全链路：权限→传感器→原始累计值→基线→今日步数——
+     * 排查「到底是没权限、传感器没数据、还是没传给大模型」一眼可见。
      */
     @PluginMethod
     public void getStepCount(PluginCall call) {
-        if (!hasActivityRecognition()) {
+        boolean perm = hasActivityRecognition();
+        Log.i("CoveHealth", "getStepCount start: activityRecognition=" + (perm ? "granted" : "DENIED"));
+        if (!perm) {
             call.resolve(toolFail("no-permission"));
             return;
         }
-        new Thread(() -> call.resolve(readStepCounter()), "step-counter").start();
+        new Thread(() -> {
+            JSObject r = readStepCounter();
+            Log.i("CoveHealth", "getStepCount result: ok=" + r.optBoolean("ok")
+                    + (r.optBoolean("ok")
+                        ? " steps=" + r.optInt("steps", -1) + " totalSinceReboot=" + r.optLong("totalSinceReboot", -1)
+                            + " estimated=" + r.optBoolean("estimated")
+                        : " reason=" + r.optString("reason")));
+            call.resolve(r);
+        }, "step-counter").start();
     }
 
-    /** 硬件计步传感器采样（≤1.5s 等首个事件；后台线程）+ 今日基线折算 */
+    /** 硬件计步传感器采样（≤1.5s 等首个事件，失败自动重试 +2.5s；后台线程）+ 今日基线折算 */
     private JSObject readStepCounter() {
         try {
             android.hardware.SensorManager sm =
                     (android.hardware.SensorManager) getContext().getSystemService(Context.SENSOR_SERVICE);
-            if (sm == null) return toolFail("no-sensor");
+            if (sm == null) {
+                Log.w("CoveHealth", "readStepCounter: SENSOR_SERVICE 不可用");
+                return toolFail("no-sensor");
+            }
             android.hardware.Sensor stepSensor = sm.getDefaultSensor(android.hardware.Sensor.TYPE_STEP_COUNTER);
-            if (stepSensor == null) return toolFail("no-sensor");
+            if (stepSensor == null) {
+                Log.w("CoveHealth", "readStepCounter: TYPE_STEP_COUNTER 传感器不存在（低端机型无计步器）");
+                return toolFail("no-sensor");
+            }
 
-            final CountDownLatch latch = new CountDownLatch(1);
-            final AtomicReference<Float> stepsRef = new AtomicReference<>(null);
-            android.hardware.SensorEventListener listener = new android.hardware.SensorEventListener() {
-                @Override
-                public void onSensorChanged(android.hardware.SensorEvent event) {
-                    if (event.values != null && event.values.length > 0) {
-                        stepsRef.set(event.values[0]);
-                        latch.countDown();
-                    }
-                }
-
-                @Override
-                public void onAccuracyChanged(android.hardware.Sensor sensor, int accuracy) {
-                }
-            };
-            sm.registerListener(listener, stepSensor, android.hardware.SensorManager.SENSOR_DELAY_FASTEST);
-            boolean got = latch.await(1500, TimeUnit.MILLISECONDS);
-            sm.unregisterListener(listener);
-            Float total = stepsRef.get();
-            if (!got || total == null) return toolFail("no-data"); // 部分机型首次采样慢/传感器静默
+            Float total = sampleStepCounterOnce(sm, stepSensor, 1500);
+            if (total == null) {
+                // v4.4 首采样失败重试：部分机型计步器首次唤醒慢（冷启动 1.5s 内无事件）
+                Log.i("CoveHealth", "readStepCounter: 首采样 1.5s 无事件，重试一次（+2.5s）");
+                total = sampleStepCounterOnce(sm, stepSensor, 2500);
+            }
+            if (total == null) {
+                Log.w("CoveHealth", "readStepCounter: 两次采样均无数据 → no-data（如实上报，前端会引导稍后重试）");
+                return toolFail("no-data"); // 部分机型传感器静默
+            }
+            Log.i("CoveHealth", "readStepCounter: raw totalSinceReboot=" + total);
 
             // 今日基线折算（dayKey = yyyy-MM-dd；跨天用 lastSeen 当新基线）
             Calendar cal = Calendar.getInstance();
@@ -3072,6 +3132,8 @@ public class NativePerceptionPlugin extends Plugin {
                     .putFloat("lastSeen", total)
                     .putLong("lastAt", System.currentTimeMillis())
                     .apply();
+            Log.i("CoveHealth", "readStepCounter: dayKey=" + dayKey + " base=" + todayBase
+                    + " lastSeen=" + lastSeen + " → today=" + Math.round(today) + "（estimated=" + estimated + "）");
 
             JSObject ret = new JSObject();
             ret.put("ok", true);
@@ -3080,8 +3142,33 @@ public class NativePerceptionPlugin extends Plugin {
             ret.put("estimated", estimated);
             return ret;
         } catch (Throwable t) {
+            Log.e("CoveHealth", "readStepCounter failed: " + t);
             return toolFail("failed");
         }
+    }
+
+    /** 单次计步采样：注册监听 → 等首个事件（waitMs）→ 注销 → 返回累计值（无数据 null） */
+    private Float sampleStepCounterOnce(android.hardware.SensorManager sm, android.hardware.Sensor stepSensor, long waitMs)
+            throws InterruptedException {
+        final CountDownLatch latch = new CountDownLatch(1);
+        final AtomicReference<Float> stepsRef = new AtomicReference<>(null);
+        android.hardware.SensorEventListener listener = new android.hardware.SensorEventListener() {
+            @Override
+            public void onSensorChanged(android.hardware.SensorEvent event) {
+                if (event.values != null && event.values.length > 0) {
+                    stepsRef.set(event.values[0]);
+                    latch.countDown();
+                }
+            }
+
+            @Override
+            public void onAccuracyChanged(android.hardware.Sensor sensor, int accuracy) {
+            }
+        };
+        sm.registerListener(listener, stepSensor, android.hardware.SensorManager.SENSOR_DELAY_FASTEST);
+        boolean got = latch.await(waitMs, TimeUnit.MILLISECONDS);
+        sm.unregisterListener(listener);
+        return got ? stepsRef.get() : stepsRef.get(); // 即使超时也带回已到的事件值
     }
 
     /**

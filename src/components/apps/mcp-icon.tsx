@@ -6,11 +6,11 @@
  * 统一改用 Lucide 线性图标（干净、可随深浅色/品牌色着色、无平台差异渲染问题）。
  * 新增 MCP 时在这里补一行映射（缺省兜底 Sparkles）。
  */
-import { BookHeart, CloudSun, MonitorPlay, Sparkles, UtensilsCrossed, type LucideIcon } from 'lucide-react';
+import { BookHeart, CloudSun, Music2, Sparkles, UtensilsCrossed, type LucideIcon } from 'lucide-react';
 
 const MCP_GLYPHS: Record<string, LucideIcon> = {
   weather: CloudSun,
-  bilibili: MonitorPlay,
+  douyin: Music2,
   mcd: UtensilsCrossed,
   xhs: BookHeart,
 };
