@@ -798,7 +798,7 @@ export async function directChatJson(
   messages: DirectToolMessage[],
   tools: Array<{ type: 'function'; function: { name: string; description: string; parameters: Record<string, unknown> } }>,
   timeoutMs = 110_000,
-  toolChoice: 'auto' | 'required' = 'auto',
+  toolChoice: 'auto' | 'required' | { name: string } = 'auto',
 ): Promise<DirectToolRoundResult> {
   const model = config.model.trim() || 'gpt-4o-mini';
   const candidates = buildCandidates(config.baseUrl, 'chat/completions');
@@ -811,12 +811,13 @@ export async function directChatJson(
   }));
   let useMaxCompletion = false;
   let curTemperature: number | undefined = config.temperature;
-  let curRequired = toolChoice === 'required';
+  let curChoice: 'auto' | 'required' | { type: 'function'; function: { name: string } } =
+    typeof toolChoice === 'object' ? { type: 'function', function: { name: toolChoice.name } } : toolChoice;
   const makeBody = (withTools: boolean): string =>
     JSON.stringify({
       model,
       messages: mapped,
-      ...(withTools && tools.length > 0 ? { tools, tool_choice: curRequired ? 'required' : 'auto' } : {}),
+      ...(withTools && tools.length > 0 ? { tools, tool_choice: curChoice } : {}),
       ...(curTemperature === undefined ? {} : { temperature: curTemperature }),
       ...(useMaxCompletion ? { max_completion_tokens: config.maxTokens } : { max_tokens: config.maxTokens }),
       stream: false,
@@ -853,9 +854,14 @@ export async function directChatJson(
             curTemperature = undefined;
             continue;
           }
-          // v1.9.31：上游不支持 tool_choice:'required' → 退回 auto 重试
-          if (curRequired && /tool_choice/i.test(msg)) {
-            curRequired = false;
+          // v1.9.31：上游不支持 tool_choice:'required' → 退回 auto 重试；
+          // v6.0：指定函数名（硬路由）不被支持 → 先退 required 再退 auto
+          if (typeof curChoice === 'object' && /tool_choice/i.test(msg)) {
+            curChoice = 'required';
+            continue;
+          }
+          if (curChoice === 'required' && /tool_choice/i.test(msg)) {
+            curChoice = 'auto';
             continue;
           }
           if (/tool|function.?call/i.test(msg)) {

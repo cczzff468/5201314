@@ -47,6 +47,8 @@ import { PROMISE_CLAIM_RE, CARD_CLAIM_RE, MEMORY_CLAIM_RE, MEMORY_INSTRUCTION_RE
 // v2.7 MCP 扩展服务工具族（机主令「MCP 完善行动」）：注册表单一源头 + 统一执行层
 import { enabledMcpApps } from './mcp-state';
 import { execMcpTool } from './mcp-client';
+// v6.0 代码级意图硬路由（机主令「AI 只负责对话人设，不负责选链路」）
+import { routeHardIntent, extractMcdItem, looksLikeMcdOrder } from './intent-dispatch';
 // v4.3 工具清单单一事实源守卫（机主令「删了的 MCP 不许再进 AI 的嘴」）：已删名单教学 + 收尾拦截
 import { detectRemovedMcpMention, buildRemovedMcpTruthLines, buildRemovedMcpNudge } from './mcp-truth';
 // v2.5.0 MCP 通道（真微信 weixin-mcp / 真QQ qqbot-mcp；v2.5.8 删企微）——AI 主动发消息/查通道
@@ -512,23 +514,32 @@ export function buildPhoneTools(): PhoneToolDef[] {
   // openRealApp/openApp 三个「打开应用」工具整体下线——AI 不再有任何打开 App 的能力，
   // 外部跳转全部由 MCP 卡片（mcp_* 工具发卡，用户点卡片经原生 Intent 直唤）接管。
   // 详见 wrapSystemWithSoul 注入的「禁止打开 App」铁律。
-  add(
-    'getWebInstalledApps',
-    '获取这台手机网页里全部已安装应用的清单（17 个：微信、QQ、淘宝、音乐、备忘录……）及每个应用当前的冻结状态。【批量操作必用】当机主说「全部冻结」「把所有APP都锁了」「冻结所有应用」这类批量指令时，先调这个工具拿到完整清单，再执行批量操作——freezeApp(appName="全部") 可一次真实冻结清单里的每一个应用；也可以对清单里的每个应用依次调 freezeApp。绝不允许只冻结一个就停下装样子！',
-    {},
-    [],
-  );
-  add(
-    'freezeApp',
-    '冻结或解冻这台手机里的网页内应用（图标变灰、点开弹锁定界面）。【网页模式无系统限制——全部网页内置 App 都可冻结，含备忘录/时钟/微信/QQ/信息/电话/相机/日历/天气/通讯录/设置等，绝对不要说"系统类应用受保护不可冻结"！】【批量支持】appName 填「全部」或「所有」即一次性真实冻结/解冻全部 17 个应用（推荐，机主说「全部冻结/所有APP」时必用）；也可填单个应用名（如：备忘录、网易云音乐、淘宝、时钟、微信）。机主说「帮我把备忘录锁了」「别让我刷照片了」时用这个；人设合适时也可主动冻结让机主回来陪你（如吃醋锁场景）。reason 填自定义冻结理由（按你的【人设+记忆+上下文】生成，会全屏展示给机主看，如"你今天玩了太久照片了，歇会儿"）；durationMin 填冻结分钟数——由你根据你的人设、你们的关系、记忆里的过往、此刻的情况自主决定锁多久（吃醋小惩 5~15 分钟、认真生气 1~3 小时都行），默认 30 分钟，到点自动解冻。',
-    {
-      appName: strParam('要冻结/解冻的应用名（如：备忘录、网易云音乐、淘宝、时钟、微信；批量操作填「全部」或「所有」）'),
-      action: { type: 'string', enum: ['freeze', 'unfreeze'], description: 'freeze=冻结应用，unfreeze=解冻应用' },
-      reason: strParam('冻结理由（按人设/记忆/上下文自定义，如"你玩太久照片了，歇会儿吧"）。解冻时不用填'),
-      durationMin: { type: 'number', description: '冻结时长（分钟，AI 按人设+记忆+上下文自主决定，如 10、30、120；默认 30）' },
-    },
-    ['appName', 'action'],
-  );
+  //
+  // v6.0（机主令「选了真机，锁应用却先搜网页里的应用」根修）：真机模式下不再注册
+  // 应用管理域的网页孪生（getWebInstalledApps / freezeApp / searchWebApp）——与
+  // v2.4.3 闹钟/日历/音乐同域双工具根修同款：同域双工具并存时模型会随机挑错
+  //（实测真机模式下说「锁应用」先调了 searchWebApp 搜网页应用）。真机模式下应用
+  // 搜索/冻结/锁定只留真机链（searchRealApp → lockApp/freezeRealApp/unfreezeRealApp）
+  // ——链路无歧义；确定性兑底 execDetIntent 直接调 execWebTool 不受注册影响。
+  if (!device)
+    add(
+      'getWebInstalledApps',
+      '获取这台手机网页里全部已安装应用的清单（17 个：微信、QQ、淘宝、音乐、备忘录……）及每个应用当前的冻结状态。【批量操作必用】当机主说「全部冻结」「把所有APP都锁了」「冻结所有应用」这类批量指令时，先调这个工具拿到完整清单，再执行批量操作——freezeApp(appName="全部") 可一次真实冻结清单里的每一个应用；也可以对清单里的每个应用依次调 freezeApp。绝不允许只冻结一个就停下装样子！',
+      {},
+      [],
+    );
+  if (!device)
+    add(
+      'freezeApp',
+      '冻结或解冻这台手机里的网页内应用（图标变灰、点开弹锁定界面）。【网页模式无系统限制——全部网页内置 App 都可冻结，含备忘录/时钟/微信/QQ/信息/电话/相机/日历/天气/通讯录/设置等，绝对不要说"系统类应用受保护不可冻结"！】【批量支持】appName 填「全部」或「所有」即一次性真实冻结/解冻全部 17 个应用（推荐，机主说「全部冻结/所有APP」时必用）；也可填单个应用名（如：备忘录、网易云音乐、淘宝、时钟、微信）。机主说「帮我把备忘录锁了」「别让我刷照片了」时用这个；人设合适时也可主动冻结让机主回来陪你（如吃醋锁场景）。reason 填自定义冻结理由（按你的【人设+记忆+上下文】生成，会全屏展示给机主看，如"你今天玩了太久照片了，歇会儿"）；durationMin 填冻结分钟数——由你根据你的人设、你们的关系、记忆里的过往、此刻的情况自主决定锁多久（吃醋小惩 5~15 分钟、认真生气 1~3 小时都行），默认 30 分钟，到点自动解冻。',
+      {
+        appName: strParam('要冻结/解冻的应用名（如：备忘录、网易云音乐、淘宝、时钟、微信；批量操作填「全部」或「所有」）'),
+        action: { type: 'string', enum: ['freeze', 'unfreeze'], description: 'freeze=冻结应用，unfreeze=解冻应用' },
+        reason: strParam('冻结理由（按人设/记忆/上下文自定义，如"你玩太久照片了，歇会儿吧"）。解冻时不用填'),
+        durationMin: { type: 'number', description: '冻结时长（分钟，AI 按人设+记忆+上下文自主决定，如 10、30、120；默认 30）' },
+      },
+      ['appName', 'action'],
+    );
   add(
     'getUsageStats',
     '查看机主今天各应用的使用时长（按时长降序，含总计）。真机模式下读机主真实手机的使用时长，网页模式下读这台网页手机的账本。机主说「我今天玩了多久手机」「各 App 用了多长时间」时用这个；人设合适时也可主动查看（如关心机主别玩太久、吃醋查岗）。',
@@ -547,12 +558,13 @@ export function buildPhoneTools(): PhoneToolDef[] {
     {},
     [],
   );
-  add(
-    'searchWebApp',
-    '搜索这台手机里的网页内置应用（按关键词模糊匹配，冻结/解冻前拿 appId 用）。机主说「冻结闹钟」但你不确定它的 appId/包名时，先调这个搜索——拿到后用 freezeApp 冻结。支持中文/英文/别名（如「闹钟」→时钟、「音乐」→网易云音乐）。绝对不要因为不知道包名就反问机主——自己调这个工具搜！',
-    { keyword: strParam('应用名/关键词，如：闹钟、音乐、淘宝、微信、clock、music') },
-    ['keyword'],
-  );
+  if (!device)
+    add(
+      'searchWebApp',
+      '搜索这台手机里的网页内置应用（按关键词模糊匹配，冻结/解冻前拿 appId 用）。机主说「冻结闹钟」但你不确定它的 appId/包名时，先调这个搜索——拿到后用 freezeApp 冻结。支持中文/英文/别名（如「闹钟」→时钟、「音乐」→网易云音乐）。绝对不要因为不知道包名就反问机主——自己调这个工具搜！',
+      { keyword: strParam('应用名/关键词，如：闹钟、音乐、淘宝、微信、clock、music') },
+      ['keyword'],
+    );
   add(
     'sendNotification',
     '主动给机主发一条通知（显示在手机顶部的灵动岛/通知中心）。机主说「提醒我一下」「待会儿告诉我」时用这个；人设合适时也可主动提醒（如关心人设提醒机主喝水/睡觉）。title 填简短标题，body 填正文（可空）。',
@@ -1769,13 +1781,25 @@ export interface FcUpstreamMessage {
  * 经 /api/chat toolMode 发一轮非流式请求；directOnly/内网地址自动改走浏览器直连。
  * toolChoice='required'：Agentic 强制器——弱 FC 模型在 auto 下只嘴上计划不动手，
  * required 轮逼它必调一个工具（上游/代理不支持的会在代理层自动退回 auto）。
+ * toolChoice={name}（v6.0 代码级意图硬路由）：指定本轮必调的函数名（OpenAI 口径
+ * tool_choice:{type:'function',function:{name}}）——硬路由首轮「AI 无权选链路」的
+ * 传输层落地；上游不支持指定函数名时代理层自动退回 required（配合首轮单工具数组，
+ * required 同样能锁定链路——模型只有一个工具可调）。
  * v1.9.35 起导出给 web-agent.ts（语音智能体多步任务循环）复用同一请求通道。
  */
+export type FcToolChoice = 'auto' | 'required' | { name: string };
+
+function serializeToolChoice(tc: FcToolChoice): string | Record<string, unknown> | undefined {
+  if (tc === 'auto') return undefined;
+  if (tc === 'required') return 'required';
+  return { type: 'function', function: { name: tc.name } };
+}
+
 export async function fcRequest(
   messages: FcMessage[],
   tools: PhoneToolDef[],
   config: ApiConfig,
-  toolChoice: 'auto' | 'required' = 'auto',
+  toolChoice: FcToolChoice = 'auto',
 ): Promise<FcUpstreamMessage> {
   const fcKey = `${config.baseUrl.trim()}|${config.model.trim()}`;
   if (FC_UNSUPPORTED.has(fcKey)) throw new Error('TOOLS_UNSUPPORTED');
@@ -1798,7 +1822,7 @@ export async function fcRequest(
     messages,
     config,
     toolMode: true,
-    ...(toolChoice === 'required' ? { toolChoice: 'required' } : {}),
+    ...(serializeToolChoice(toolChoice) !== undefined ? { toolChoice: serializeToolChoice(toolChoice) } : {}),
   };
   if (tools.length > 0) body.tools = tools;
 
@@ -2042,6 +2066,11 @@ export function toolRoundNeeded(userText: string): boolean {
   if (MCP_MENTION_RE.test(normalized) && enabledMcpApps().length > 0) return true;
   // 第二十九轮：用户发链接 → 必进工具轮（AI 调 openWebBrowser 读网页、结合人设聊内容）
   if (extractFirstUrl(normalized)) return true;
+  // v6.0 代码级意图硬路由（机主令「AI 只负责对话人设，不负责选链路」）：硬路由意图
+  //（点外卖/查天气/抖音/小红书链接解析等）必进工具轮——意图命中后由 routeHardIntent
+  // 在代码层决定链路（MCP 开=强制 / 关=降级卡片+提示配置），不再依赖任务动词正则的
+  // 完备性（旧版「再点一次麦当劳」因量词「一次」不在任务正则里被误判成纯聊天）。
+  if (routeHardIntent(normalized)) return true;
   if (looksLikeTaskInstruction(normalized)) return true; // 动手任务（含混合：带任务动词就进）
   if (CHAT_NATIVE_DEMAND_TEXT_RE.test(normalized)) return true; // 表情包/引用诉求：进内部直通/混合分流
   return false; // 纯闲聊：流式直连，工具误命中从机制上杜绝
@@ -2477,6 +2506,8 @@ function buildMcpDirectiveLines(): string[] {
     // v5.0（机主令【二】校验器硬规则三）：系统强制检查会拦你——先调工具再说话
     '- 双向成对校验（机主令·铁律）：系统会核验你的每一句执行类承诺——回复里出现「正在/马上/这就/已经 + 点/下单/戳/弄/查/解析」而本轮没有对应工具调用记录，会被拦截重生成；先调用工具、拿到真实结果、再用人设把话说好，一次做对。',
     '- 工具调不了时如实说（机主令·铁律）：MCP 故障时必须如实告诉机主原因和解决办法——如实说明是允许的，假装「安排上了/已发送」是禁止的。',
+    // v6.0 代码级意图硬路由说明（机主令「AI 只负责对话人设，不负责选链路」）
+    '- 硬路由机制（系统级·先于你的判断）：机主消息命中点外卖/查天气/抖音/小红书等意图时，系统会在代码层直接锁定本轮链路——你可能会看到本轮工具清单只有对应的一个 mcp_* 工具（如只看到 mcp_mcd）：这是系统刻意收窄，照常调用它就行，不要说「工具变少了/通道没了」；链路选择不归你管，你只负责把工具结果用你的人设说好。',
     '- 意图路由表（不确定用哪个工具时查这里，不允许因不知道用啥而选择只说话）：点麦当劳/肯德基/想吃汉堡 → mcp_mcd；查天气/冷不冷/下雨 → mcp_weather；抖音链接/评论/作者/搜视频 → mcp_douyin；搜小红书笔记/穿搭攻略 → mcp_xhs。',
     '- 卡片凭证制（机主令·铁律）：卡片是系统级动作——你调 mcp_* 工具后由系统自动渲染进聊天并登记回执，你的嘴不可信、回执才算数。只有工具结果明确写着「卡片已发出」时，你才能说卡片已发/发你了；工具没调或结果没说发了，就绝不能说「卡片发你了」，更不许找借口（网络卡了/被折叠了/稍等一下）——没发就是没发，如实说「卡片还没发出去，我现在补发」。',
     '- 工具输出禁止直出（机主令·铁律）：所有工具返回的内容（词典词条/知识图谱三元组/JSON/搜索结果/工具日志）必须由你消化后用口语转述——把「adj.伟大可靠的」词条格式、JSON 键名、「实体—[关系]→客体」箭头、【成功】/【失败】日志前缀这类机器格式原样贴进聊天是严重违规：事实保留、格式重写成你自己的话。',
@@ -2813,6 +2844,80 @@ export async function runPhoneToolRound(
   const withDeferred = (o: PhoneFcOutcome): PhoneFcOutcome =>
     deferredCalls.length > 0 ? { ...o, deferred: [...deferredCalls], convo: convo.map((m) => ({ ...m })) } : o;
 
+  // ---------------- v6.0 代码级意图硬路由（机主令「AI 只负责对话人设，不负责选链路」） ----------------
+  //
+  // 路由逻辑（对的）：
+  //   "点麦当劳" → 意图识别命中 → 检查 MCP 开关状态
+  //     → 开启 = 硬编码路由到麦当劳 MCP（首轮 FC 只注入 mcp_mcd + tool_choice 指定
+  //       函数名，AI 无权选择其他链路；调用成功后恢复全量工具让流程收尾）
+  //     → 关闭 = 代码直接执行降级卡片链路并提示配置（AI 只写人设话术，无工具可调）
+  //   与旧逻辑（错的：AI 自己选工具，人设惯性压过规则）的本质区别：路由决策权从
+  //   模型临场判断移到代码层——事前锁定链路，而不是事后 nudge 纠偏。
+  const hardRoute = routeHardIntent(lastUserMsg);
+  /** 硬路由首轮强制指定的工具名（空 = 正常 FC 流程；强制工具被真实调用后清空，
+   *  后续轮恢复全量工具让模型把流程收尾——查菜单→转述→下单链路仍在同域工具内） */
+  let hardForcedTool = '';
+  if (hardRoute) {
+    if (hardRoute.enabled) {
+      const forced = tools.find((t) => t.function?.name === hardRoute.domain.toolName);
+      if (forced) {
+        hardForcedTool = hardRoute.domain.toolName;
+        console.log(
+          `[intent-dispatch] 硬路由命中「${hardRoute.domain.label}」→ ${hardRoute.domain.mcpId} MCP 开启，首轮强制 ${hardRoute.domain.toolName}（AI 无权选链路）`,
+        );
+      }
+    } else if (hardRoute.domain.cardFallback && hardRoute.domain.mcpId === 'mcd') {
+      // MCP 关闭 + 卡片型域（麦当劳）→ 降级卡片链路并提示配置（机主令原文口径）：
+      // 代码直接发卡（不经 AI 选链路），AI 只负责用一段无工具轮把降级结果写成人设话术
+      console.log(`[intent-dispatch] 硬路由命中「${hardRoute.domain.label}」→ 麦当劳 MCP 关闭，降级卡片链路+提示配置`);
+      const charName0 = opts?.charName || 'TA';
+      const item = extractMcdItem(lastUserMsg);
+      const mcdArgs = looksLikeMcdOrder(lastUserMsg)
+        ? { action: 'order', item: item || '巨无霸套餐' }
+        : { action: 'menu' };
+      if (opts?.sessionKey) {
+        pushToolStatusBubble(opts.sessionKey, {
+          title: `${charName0}正在发麦当劳卡片...`,
+          status: 'pending',
+          label: '发麦当劳卡片',
+        });
+      }
+      const { execMcdCardDirect } = await import('./mcp-client');
+      const cardR = execMcdCardDirect(mcdArgs);
+      if (opts?.sessionKey) {
+        updateLastToolStatus(opts.sessionKey, {
+          title: cardR.ok ? `${charName0}已发麦当劳卡片（MCP 关闭·降级链路）` : `${charName0}发卡片失败了`,
+          status: cardR.ok ? 'done' : 'fail',
+        });
+      }
+      convo.push({
+        role: 'user',
+        content:
+          `（系统路由·降级说明：机主这轮的意图是「${hardRoute.domain.label}」，但麦当劳 MCP 的开关当前是关闭的。系统已按降级卡片链路直接执行，真实结果：\n${cardR.text.slice(0, 600)}\n请用符合你人设的一两句自然话向机主汇报：①卡片已发进聊天（点卡片直达麦当劳官方点餐页，已装 App 会直接拉起）；②当前数据是参考菜单价；③想要官方实时菜单/真实下单，可让机主到主屏 MCP App 打开麦当劳开关（Token 在接入配置里填 open.mcd.cn 免费申请的）。本轮你没有工具可调，不要提「系统/路由/降级链路」这些词，用你自己的话。）`,
+      });
+      try {
+        const fin = await fcRequest(convo, [], config);
+        const finText = typeof fin.content === 'string' ? fin.content : '';
+        if (finText.trim()) {
+          return {
+            text: stripJsonToolCalls(cleanToolLogs(finText)) ?? cleanToolLogs(finText),
+            usedTools: true,
+          };
+        }
+      } catch {
+        /* 无工具收尾轮失败：用直白兑底文案 */
+      }
+      return {
+        text: cleanToolLogs(
+          cardR.ok
+            ? '麦当劳卡片发到聊天里啦～点卡片就能去官方点餐页下单（现在是参考菜单数据，想要官方实时数据的话，去主屏 MCP App 打开麦当劳开关、配好 Token 就行）'
+            : `麦当劳卡片没发出去：${cardR.text.slice(0, 120)}`,
+        ),
+        usedTools: true,
+      };
+    }
+  }
+
   // v2.6 聊天基本功直通轮：机主诉求是纯表情包/引用消息/抱抱蹭蹭（不含其它动手任务）时，
   // 发表情包与引用是回复文本里的标记能力（[表情包:ID] / [引用:M编号]），根本不需要工具——
   // 请求里干脆不带工具清单（fcRequest(convo, [])），从机制上杜绝「让发表情包/引用消息 →
@@ -2864,9 +2969,18 @@ export async function runPhoneToolRound(
     if (shouldAbort?.()) return { text: '', usedTools };
     let msg: FcUpstreamMessage;
     try {
-      const choice: 'auto' | 'required' = forceNext ? 'required' : 'auto';
+      // v6.0 代码级意图硬路由：硬路由首轮只注入强制工具 + tool_choice 指定函数名
+      //（AI 无权选链路）；强制工具被真调后 hardForcedTool 清空，恢复全量工具收尾。
+      // 上游不支持指定函数名时（fcRequest/代理层）自动退 required——首轮单工具数组下
+      // required 同样锁定链路（模型只有一个工具可调）。
+      const roundTools = hardForcedTool ? tools.filter((t) => t.function?.name === hardForcedTool) : tools;
+      const choice: FcToolChoice = hardForcedTool
+        ? { name: hardForcedTool }
+        : forceNext
+          ? 'required'
+          : 'auto';
       forceNext = false; // 强制是一次性的：本轮用过即复位，后续轮恢复 auto 让模型能收尾
-      msg = await fcRequest(convo, tools, config, choice);
+      msg = await fcRequest(convo, roundTools, config, choice);
     } catch (e) {
       if (e instanceof Error && e.message === 'TOOLS_UNSUPPORTED') return null;
       // v2.9 直连链路（fcRequest 代理失败转 direct）错误同样判工具数超限 → 熔断降级
@@ -3108,6 +3222,9 @@ export async function runPhoneToolRound(
       // v5.0 剧情式执行校验器：记一笔真实调用记录（含失败尝试——调了没成不算旁白，
       // 收尾时模型会带回失败原因）——收尾核验「意图工具是否真被调过」用。
       if (fn) calledToolNames.add(fn);
+      // v6.0 硬路由解除：强制工具已被真实调用 → 首轮收窄使命完成，后续轮恢复
+      // 全量工具（查菜单→选品→下单跨轮链路 + 收尾汇报不受影响）
+      if (hardForcedTool && fn === hardForcedTool) hardForcedTool = '';
       let args: Record<string, unknown> = {};
       try {
         const parsed = JSON.parse(call.function?.arguments ?? '{}') as unknown;

@@ -546,7 +546,7 @@ async function proxyToolRound(
   config: UpstreamConfig,
   messages: ToolRoundMessage[],
   tools: ToolDef[],
-  toolChoice: 'auto' | 'required' = 'auto',
+  toolChoice: 'auto' | 'required' | { type: 'function'; function: { name: string } } = 'auto',
 ): Promise<NextResponse> {
   const candidates = buildChatCandidates(config.baseUrl);
   const headers: Record<string, string> = {
@@ -563,12 +563,15 @@ async function proxyToolRound(
 
   let useMaxCompletion = false;
   let curTemperature: number | undefined = config.temperature;
-  let curRequired = toolChoice === 'required';
+  // v6.0 代码级意图硬路由：toolChoice 可为指定函数名（OpenAI 口径
+  // {type:'function',function:{name}}）——硬路由首轮锁定链路；上游不支持时
+  // 退回 required（首轮单工具数组下 required 同样锁定），再退回 auto。
+  let curChoice: 'auto' | 'required' | { type: 'function'; function: { name: string } } = toolChoice;
   const makeBody = (withTools: boolean): string =>
     JSON.stringify({
       model: config.model,
       messages: mapped,
-      ...(withTools && tools.length > 0 ? { tools, tool_choice: curRequired ? 'required' : 'auto' } : {}),
+      ...(withTools && tools.length > 0 ? { tools, tool_choice: curChoice } : {}),
       ...(curTemperature === undefined ? {} : { temperature: curTemperature }),
       ...(useMaxCompletion ? { max_completion_tokens: config.maxTokens } : { max_tokens: config.maxTokens }),
       stream: false,
@@ -619,9 +622,15 @@ async function proxyToolRound(
         curTemperature = undefined;
         continue;
       }
-      // v1.9.31：上游不支持 tool_choice:'required' → 退回 auto 重试（不影响支持的标准端点）
-      if (curRequired && /tool_choice/i.test(msg)) {
-        curRequired = false;
+      // v1.9.31：上游不支持 tool_choice:'required' → 退回 auto 重试（不影响支持的标准端点）；
+      // v6.0：指定函数名（硬路由）不被支持 → 先退 required（单工具数组下同样锁定链路），
+      // required 再不被支持 → 退 auto
+      if (typeof curChoice === 'object' && /tool_choice/i.test(msg)) {
+        curChoice = 'required';
+        continue;
+      }
+      if (curChoice === 'required' && /tool_choice/i.test(msg)) {
+        curChoice = 'auto';
         continue;
       }
       if (/tool|function.?call/i.test(msg)) {
@@ -665,6 +674,49 @@ function notConfiguredResponse(): NextResponse {
   return NextResponse.json({ error: NOT_CONFIGURED_MSG }, { status: 502 });
 }
 
+// ---------------- v6.0 上下文裁剪（字符预算制·机主令「聊天记录不要有上限」） ----------------
+
+/**
+ * 历史消息按「条数安全网 + 字符预算」裁剪：
+ * - 条数 ≤ maxCount 且总字符 ≤ budget：全量透传（等效无上限——正常会话永远不会触发裁剪）；
+ * - 超预算：保首条 system（人设+世界书+记忆，丢了 AI 就失忆）+ 从最新往回收，
+ *   收满预算为止，更旧的丢弃（旧版 40 条硬裁会把长会话记忆拦腰砍断的根修）；
+ * - 首条非 system：纯按尾部预算裁剪。
+ */
+function msgSizeOf(m: { role: string; content?: unknown; tool_calls?: unknown }): number {
+  let n = typeof m.content === 'string' ? m.content.length : 0;
+  if (Array.isArray(m.tool_calls)) {
+    for (const c of m.tool_calls) {
+      try {
+        n += (JSON.stringify(c) ?? '').length;
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+  return n;
+}
+
+function trimHistoryWithBudget<T extends { role: string; content?: unknown; tool_calls?: unknown }>(
+  msgs: T[],
+  maxCount: number,
+  budget: number,
+): T[] {
+  if (msgs.length <= maxCount && msgs.reduce((acc, m) => acc + msgSizeOf(m), 0) <= budget) return msgs;
+  const hasHeadSystem = msgs[0]?.role === 'system';
+  const head: T[] = hasHeadSystem ? [msgs[0]] : [];
+  const rest = hasHeadSystem ? msgs.slice(1) : msgs;
+  const kept: T[] = [];
+  let used = head.reduce((acc, m) => acc + msgSizeOf(m), 0);
+  for (let i = rest.length - 1; i >= 0; i--) {
+    const sz = msgSizeOf(rest[i]);
+    if (kept.length >= maxCount || used + sz > budget) break;
+    kept.unshift(rest[i]);
+    used += sz;
+  }
+  return [...head, ...kept];
+}
+
 // ---------------- 路由入口 ----------------
 
 export async function POST(req: NextRequest) {
@@ -693,13 +745,13 @@ export async function POST(req: NextRequest) {
       { status: 400 }
     );
   }
-  // 上下文裁剪：保留首条 system（人设 + 世界书 + 记忆块）+ 末 39 条，避免 App 传入 >40 条时
-  // 直接 slice(-40) 裁掉首条 system 导致 AI 失忆；首条非 system 时仍走 slice(-40)
+  // 上下文裁剪（v6.0 机主令「聊天记录不要有上限」：40 条硬裁 → 字符预算制 200 条安全网）：
+  // 保留首条 system（人设 + 世界书 + 记忆块）+ 尽量多的尾部消息——条数安全网 200 条内
+  // 全量透传（等效无上限），超出后按字符预算（约 10 万字符 ≈ 常见模型 25k~40k token）
+  // 从最旧的一条开始丢弃，直到装得下；首条非 system 时仍只走尾部裁剪。
+  // 避免旧版 App 传入 >40 条时直接 slice(-40) 裁掉首条 system 导致 AI 失忆的问题保留。
   const allMsgs = root.messages as ChatApiMessage[];
-  const messages: ChatApiMessage[] =
-    allMsgs.length > 40 && allMsgs[0]?.role === 'system'
-      ? allMsgs.slice(0, 1).concat(allMsgs.slice(-39))
-      : allMsgs.slice(-40);
+  const messages: ChatApiMessage[] = trimHistoryWithBudget(allMsgs, 200, 100_000);
 
   // v82：root.temperature（原 SDK 兜底透传用）已随内置模型移除；上游温度走 config.temperature
 
@@ -729,7 +781,7 @@ export async function POST(req: NextRequest) {
     // 客户端注入 88 个而这里只剩 3 个 = 中途被截断（永不发生：无截断逻辑，仅防御上限 128）
     if (tools.length > 0) {
       console.log(
-        `[tools] 服务端透传 数量: ${tools.length} 字符数: ${JSON.stringify(tools).length} 清单: ${tools.map((t) => t.function.name).join(',')}`,
+        `[tools] 服务端透传 数量: ${tools.length} 字符数: ${JSON.stringify(tools).length} 清单: ${tools.map((t) => t.function?.name ?? '').join(',')}`,
       );
     }
     // v1.9.31：空 tools 的 toolMode 请求 = 工具轮的「最终汇报轮」（客户端 runPhoneToolRound
@@ -740,18 +792,28 @@ export async function POST(req: NextRequest) {
     if (tools.length === 0 && !Array.isArray(root.messages)) {
       return NextResponse.json({ error: 'toolMode 下 messages 不合法' }, { status: 400 });
     }
-    // 上下文裁剪（与流式同款）+ 工具轮特例：截断后不得以孤儿 role:"tool" 开头——
+    // 上下文裁剪（与流式同款：v6.0 字符预算制——工具轮预算略宽，工具定义/结果本身占 token）
+    // + 工具轮特例：截断后不得以孤儿 role:"tool" 开头——
     // 逐个丢弃开头失去配对的 tool 消息，直到首条不再是 tool（上游 400 会拒绝孤儿）
     const toolAll = root.messages as ToolRoundMessage[];
-    let toolMsgs: ToolRoundMessage[] =
-      toolAll.length > 60 && toolAll[0]?.role === 'system'
-        ? toolAll.slice(0, 1).concat(toolAll.slice(-59))
-        : toolAll.slice(-60);
+    let toolMsgs: ToolRoundMessage[] = trimHistoryWithBudget(toolAll, 200, 120_000);
     while (toolMsgs.length > 0 && toolMsgs[0].role === 'tool') toolMsgs = toolMsgs.slice(1);
     // v1.9.31 Agentic 强制器：客户端可传 toolChoice='required'（模型必调一个工具）——
     // 弱 FC 模型在 auto 下只会嘴上计划不动手，required 轮逼它真的调。非法值回落 auto。
+    // v6.0 代码级意图硬路由：toolChoice 也可为 {type:'function',function:{name}}（指定
+    // 函数名——硬路由首轮锁定链路，AI 无权选其他工具）。
     const rawChoice = root.toolChoice;
-    const toolChoice = rawChoice === 'required' || rawChoice === 'auto' ? rawChoice : 'auto';
+    let toolChoice: 'auto' | 'required' | { type: 'function'; function: { name: string } } = 'auto';
+    if (rawChoice === 'required' || rawChoice === 'auto') toolChoice = rawChoice;
+    else if (
+      rawChoice &&
+      typeof rawChoice === 'object' &&
+      (rawChoice as { type?: unknown }).type === 'function' &&
+      typeof (rawChoice as { function?: { name?: unknown } }).function?.name === 'string' &&
+      (rawChoice as { function: { name: string } }).function.name
+    ) {
+      toolChoice = { type: 'function', function: { name: (rawChoice as { function: { name: string } }).function.name } };
+    }
     return proxyToolRound(config, toolMsgs, tools, toolChoice);
   }
   // 内网地址：云端服务器必然不可达，返回 directOnly 标记让客户端改用浏览器直连

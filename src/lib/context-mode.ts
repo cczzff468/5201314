@@ -73,8 +73,15 @@ export function setContextMode(sessionKey: string, mode: ContextMode): void {
 
 /** 极简模式：聊天历史条数上限（最近 10 条） */
 export const HISTORY_LIMIT_MINIMAL = 10;
-/** 全量模式：聊天历史条数上限（最近 30 条） */
-export const HISTORY_LIMIT_FULL = 30;
+/**
+ * 全量模式：聊天历史条数上限。
+ * v6.0（机主令「聊天记录不要有上限」）：30 → 400——大幅放宽为安全网式上限：
+ * 实际使用中单轮上下文几乎不可能超过 400 条，等效于「无上限」；保留大数安全网
+ * 是为了防止超长会话（几千条）一次性打包导致请求体过大/上游 400。服务端同步放宽
+ * （/api/chat 按字符预算动态裁剪，见 route.ts），极简模式（用户主动选的省流档）
+ * 保持 10 条不变。
+ */
+export const HISTORY_LIMIT_FULL = 400;
 
 /** 按模式返回聊天历史条数上限 */
 export function historyLimitFor(mode: ContextMode): number {

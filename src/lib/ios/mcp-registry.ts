@@ -247,9 +247,11 @@ export const MCP_APPS: McpAppDef[] = [
        * 中国版包名 com.mcdonalds.gma.cn（原登记 com.mcdonalds.gma 是国际版包名，中国区
        * 应用宝/官方渠道均为 .cn 后缀）；URL scheme mcdapp://（LaunchActivity 注册，任意
        * 路径可拉起）。preferAppLink=true：点卡片原生 Intent 直抛 mcdapp:// 拉起麦当劳 App，
-       * 未装时 1.5s 探测降级官网点餐页 */
+       * 未装时 1.5s 探测降级官方点餐页。
+       * v6.0：webUrl 由 www.mcdonalds.com.cn（官网菜单页 /index/Food/food 已渲染空白、
+       * 打不开）换成 mcd.cn（官方网上订餐站，实测可正常渲染登录下单） */
       appLink: 'mcdapp://',
-      webUrl: 'https://www.mcdonalds.com.cn/',
+      webUrl: 'https://mcd.cn/',
       pkg: 'com.mcdonalds.gma.cn',
       pkgAlt: 'com.mcdonalds.gma',
       preferAppLink: true,

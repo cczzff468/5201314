@@ -116,10 +116,17 @@ function orderCode(prefix: string, len = 6): string {
   return `${prefix}${n}`;
 }
 
-/** 麦当劳官网点餐页（卡片 web 兜底；实测 200；反内嵌域自动走系统浏览器） */
-const MCD_WEB_HOME = 'https://www.mcdonalds.com.cn/';
-/** 麦当劳官网菜单页（菜单卡片深链目标，实测 200） */
-const MCD_WEB_MENU = 'https://www.mcdonalds.com.cn/index/Food/food';
+/** 麦当劳官方网上点餐页（v6.0 根修：旧 www.mcdonalds.com.cn/index/Food/food 实测
+ *  在浏览器里渲染成空白页——官网菜单页已失效，机主实测「点卡片打不开」的直接根因；
+ *  换成官方订餐站 mcd.cn（麦乐送网上点餐，实测可正常渲染登录下单）。付款卡/菜单卡
+ *  全部指向它；官网 www.mcdonalds.com.cn 仅作品牌展示页，不再作点餐兜底） */
+const MCD_WEB_HOME = 'https://mcd.cn/';
+/** 麦当劳菜单/下单页（与 HOME 同源——mcd.cn 首页即菜单点餐页） */
+const MCD_WEB_MENU = 'https://mcd.cn/';
+/** v6.0 演示卡片配置提示（机主令「降级卡片链路并提示配置」）：所有参考菜单数据的
+ *  卡片都带上 MCP 开关 + Token 配置指引，机主看到演示角标就知道去哪配真数据 */
+const MCD_DEMO_CONFIG_HINT =
+  '【提示】当前为参考菜单数据。想要官方实时菜单/真实下单：主屏 MCP App → 打开麦当劳开关，并在接入配置里填 open.mcd.cn 免费申请的 Token。';
 
 /** 卡片链路参考菜单（v4.0 起与官方菜单同源口径；Token 配置后走官方真实数据） */
 const MCD_FALLBACK_MENU: Array<{ name: string; price: number }> = [
@@ -317,7 +324,8 @@ function sendMcdPayCard(args: {
       ? '【优惠券】官方通道已自动匹配（详情见官方下单页）'
       : '【优惠券】官方通道配好 Token 后自动匹配（当前卡片链路以官方结算页为准）',
     `【实付金额/合计】${args.realTotal != null ? `¥${args.realTotal}（官方接口实时合计）` : hasUnknown ? '以官方结算页为准' : `¥${total}`}`,
-    '——点「去付款」到麦当劳官方完成支付（已装 App 直接拉起，未装开官方点餐页）',
+    '——点「去付款」到麦当劳官方完成支付（已装 App 直接拉起，未装开官方点餐页 mcd.cn）',
+    ...(args.real ? [] : ['', MCD_DEMO_CONFIG_HINT]),
     ...(args.realText ? ['', '【官方通道返回】', args.realText.slice(0, 260)] : []),
   ].join('\n');
   return sendCard(app, {
@@ -389,14 +397,23 @@ function execMcd(args: Record<string, unknown>): { ok: boolean; text: string } {
   const card = sendCard(app, {
     query: '菜单',
     title: '麦当劳 · 菜单',
-    desc: menuLines.join('\n') + '\n点卡片看完整菜单并下单',
+    desc: menuLines.join('\n') + '\n点卡片看完整菜单并下单（mcd.cn 官方点餐页）' + `\n${MCD_DEMO_CONFIG_HINT}`,
     badge: '菜单',
     linkOverride: MCD_WEB_MENU,
   });
   return {
     ok: true,
-    text: `麦当劳菜单${card ? '（卡片已发出，点卡片直达麦当劳菜单页——已装 App 拉起，未装开官网菜单页）' : ''}：\n${menuLines.join('\n')}\n下单流程：把菜单转述给机主选品 → 机主选好后用 action=order + item 餐品名下单 → 系统发付款确认卡片（品项/金额/「去付款」按钮）——流程必须走到付款确认卡片为止，绝不半路停。`,
+    text: `麦当劳菜单${card ? '（卡片已发出，点卡片直达麦当劳官方点餐页 mcd.cn——已装 App 拉起，未装开官方点餐页）' : ''}：\n${menuLines.join('\n')}\n${MCD_DEMO_CONFIG_HINT}\n下单流程：把菜单转述给机主选品 → 机主选好后用 action=order + item 餐品名下单 → 系统发付款确认卡片（品项/金额/「去付款」按钮）——流程必须走到付款确认卡片为止，绝不半路停。`,
   };
+}
+
+/**
+ * v6.0 代码级意图硬路由 · MCP 关闭时的降级发卡入口（机主令「关闭=降级卡片链路
+ * 并提示配置」）：不经 AI 选链路，由 intent-dispatch 直接调用——菜单/付款卡照发
+ * （参考菜单数据 + 配置提示），AI 只负责用这段结果写人设话术。
+ */
+export function execMcdCardDirect(args: Record<string, unknown>): { ok: boolean; text: string } {
+  return execMcd(args);
 }
 
 // ---------------- 统一入口 ----------------

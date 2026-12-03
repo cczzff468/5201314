@@ -4637,3 +4637,30 @@ Stage Summary:
 - AI 调用侧三层：语义映射（menu/order/search）→ 工具目录（action=tools 列出官方全部工具）→ 直连透传（tool+params 精确调用，缺参数自动回 schema 让 AI 修正）
 - veglia 遵指令未做任何实现
 - 关键修改：src/lib/server/streamable-mcp.ts（新）、src/app/api/mcp-proxy/route.ts、src/lib/ios/mcp-registry.ts、src/lib/ios/mcp-client.ts、src/components/apps/mcp-app.tsx、src/components/apps/mcp-icon.tsx、src/lib/ios/phone-tools.ts、src/lib/ios/action-guard.ts
+Task ID: 162
+Agent: 主控 Agent（Z.ai Code）
+Task: 代码级意图硬路由（AI 只负责对话人设，不负责选链路）+ 麦当劳卡片链接根修 + 真机锁应用链路修复 + 聊天记录去上限
+
+Work Log:
+- [硬路由·核心] 新增 src/lib/ios/intent-dispatch.ts：机主令「AI 只负责对话人设，不负责选链路；链路选择由意图路由器在代码层完成」——"点麦当劳" → 意图识别命中（麦当劳/点外卖/吃X/查天气/抖音链接/小红书链接） → 检查 MCP 开关状态 → 开启=硬编码路由到对应 MCP（首轮 FC 只注入该工具 + tool_choice 指定函数名，AI 无权选链路）→ 关闭=代码直接执行降级卡片链路并提示配置；排除规则：应用管理意图（锁/冻结/卸载某App）不硬路由、纯否定（"别点麦当劳了"）不命中、纯提及（"路过麦当劳"）不命中
+- [硬路由·传输层] fcRequest/proxyToolRound/directChatJson 三层支持 tool_choice={type:'function',function:{name}}（OpenAI 指定函数名口径）；上游不支持时自动退 required（首轮单工具数组下 required 同样锁定链路）再退 auto
+- [硬路由·主循环] runPhoneToolRound：硬路由命中且 MCP 开 → 首轮 tools 收窄为单工具 + 指定函数名；强制工具被真实调用后恢复全量工具收尾（查菜单→选品→下单跨轮链路不受影响）；MCP 关 + 麦当劳域 → 代码直接发卡（execMcdCardDirect）+ 状态气泡 + 零工具人设收尾轮（AI 只负责把降级结果说成人设话术并提示配置）；web-agent.ts 语音智能体循环同口径接入
+- [硬路由·入口门] toolRoundNeeded 接入 routeHardIntent：硬路由意图必进工具轮（旧版"再点一次麦当劳"因量词"一次"不在任务动词正则里被误判成纯聊天走了流式——根修）；mcd 正则量词组扩展（个/份/一下/一次/一单/两份/3份/几单等口语变体）
+- [麦当劳链接根修] MCD_WEB_MENU 旧值 https://www.mcdonalds.com.cn/index/Food/food 经 agent-browser 实测渲染成空白页（title/body 全空）——这就是机主实测「点卡片打不开」的直接根因；全部换成官方网上订餐站 https://mcd.cn/（实测可正常渲染登录下单），付款卡/菜单卡/注册表 webUrl/linkOverride 同步
+- [演示卡提示] 机主令「降级卡片链路并提示配置」：所有参考菜单数据卡片（菜单卡/付款卡 source=demo）带上 MCD_DEMO_CONFIG_HINT（主屏 MCP App 开开关 + open.mcd.cn 免费申请 Token 指引）
+- [真机锁应用根修] 机主令「选了真机，锁应用却先搜网页里的应用」：buildPhoneTools 真机模式下不再注册应用管理域网页孪生（getWebInstalledApps/freezeApp/searchWebApp）——与 v2.4.3 闹钟/日历/音乐同域双工具根修同款（同域双工具并存时模型会随机挑错）；真机模式应用搜索/冻结/锁定只留真机链（searchRealApp→lockApp/freezeRealApp/unfreezeRealApp），链路无歧义；device-autonomy.ts 教学文案同步按模式分流（应用搜索铁律/批量操作铁律/工具清单）
+- [天气/抖音/小红书同域治理] 天气意图+mcp_weather 开 → 强制 mcp_weather（消除 queryWeather 同域双工具漂移）；抖音链接/搜视频+mcp_douyin 开 → 强制；小红书链接/搜笔记+mcp_xhs 开 → 强制；关闭时回落正常 FC 流程（内置 queryWeather/searchWeb 既有降级）
+- [聊天记录去上限] 机主令「聊天记录不要有上限」：HISTORY_LIMIT_FULL 30→400（安全网式上限，正常使用等效无上限）；服务端 /api/chat 流式 40 条硬裁 + 工具轮 60 条硬裁 → trimHistoryWithBudget 字符预算制（200 条/10万字符流式、200 条/12万字符工具轮；保首条 system 人设+世界书+记忆，超预算从最旧丢起）——旧版 40 条硬裁把长会话记忆拦腰砍断的根修
+- [修复] 仓库 .env 的 DATABASE_URL 写死沙盒绝对路径（克隆即坏）→ file:../db/custom.db 相对路径（部署脚本本就覆盖此值，零影响）；顺手修 route.ts 既有 t.function possibly undefined
+- [验证] 单测：routeHardIntent 19 组判定全过（含排除规则）、extractMcdItem 品名提取、trimHistoryWithBudget 四边界（全量透传/超条数保system+最新/超字符预算/孤儿tool剥离）
+- [验证] Agent Browser 端到端（mock OpenAI 上游记录请求形状）：登录→解锁→微信→谢予安会话；①「点麦当劳」MCP开 → 首轮 tools=[mcp_mcd]+tool_choice={function:{name:mcp_mcd}}（console 双日志确认），mcp.mcd.cn 官方通道真实调用（免 Token 可查菜单），AI 回复到达；②「帮我点个巨无霸套餐」→ 付款确认卡片（品项/小计/合计/去付款/mcd.cn 链接/配置提示全字段验证）；③关闭麦当劳开关「再点一次麦当劳」→ 代码直接发菜单卡（link=mcd.cn+【提示】配置指引）+「已发麦当劳卡片（MCP 关闭·降级链路）」状态气泡 + mock 仅收到 1 条零工具请求（AI 完全无链路选择权）+ 降级说明人设轮；④「查下北京天气」→ tools=[mcp_weather]+指定函数名；⑤抖音链接 → tools=[mcp_douyin]+指定函数名
+- [验证] lint 0 错误（1 处既有警告）；tsc 67 错误全为上游既有基线（本次改动零新增，还修掉 1 个）
+
+Stage Summary:
+- 路由决策权从「模型临场判断+事后 nudge 纠偏」前移到「代码层事前锁定」：意图命中→查开关→开=强制 MCP（单工具+指定函数名，人设惯性再也压不过规则）/关=降级卡片+提示配置（代码直发卡，AI 只写人设话术）
+- 麦当劳卡片点击链路修复：空白页 URL → mcd.cn 官方订餐站；演示卡带配置指引
+- 真机模式锁应用不再误搜网页应用：网页孪生工具下线，链路无歧义
+- 聊天记录上下文等效无上限（400 条安全网+服务端字符预算制裁剪）
+- 关键文件：src/lib/ios/intent-dispatch.ts（新增）、phone-tools.ts、web-agent.ts、mcp-client.ts、mcp-registry.ts、device-autonomy.ts、context-mode.ts、direct-api.ts、api/chat/route.ts
+
+---
