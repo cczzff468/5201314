@@ -193,6 +193,7 @@ import { useChatSkin } from '@/lib/ios/chat-skin';
 // v2.5.15（机主令「群聊气泡也接入装扮系统（目前只有私聊）」）：文本/语音气泡按
 // bubbleVisual 渲染——与私聊同一装扮语言（纯色/七彩/毛玻璃/液态/古早/iOS + 尾巴策略）
 import { bubbleVisual, iosChatNew, isIosTheme, isLiquidTheme, isRetroTheme, TAIL_CLIP_LEFT, TAIL_CLIP_RIGHT, TAIL_CLIP_TOP_LEFT, TAIL_CLIP_TOP_RIGHT } from '@/lib/ios/bubble-style';
+import { BubbleTail } from './bubble-tail';
 // v1.9.12 聊天滚动重做（全端共享）：进入即到底/发送必到底/贴底跟随/看历史时「有新消息」轻提示
 import { ChatNewMsgPill, useChatAutoScroll } from '@/hooks/use-chat-autoscroll';
 import { chatPlaceholder, resolveQuickKeys } from '@/lib/ios/chat-decor';
@@ -344,6 +345,74 @@ function escapeRegExp(s: string): string {
 
 /** AI 自判跳过标记：整条回复只有这个标记时不落盘（不进消息、不提取记忆、不计未读） */
 const SKIP_RE = /^\[?\s*(?:SKIP|跳过)\s*\]?$/i;
+
+/**
+ * v4.0 群聊发言顺序主持人（机主令「先是艾特，再是引用，都没有就按上下文的意思
+ * 看谁该先讲话、谁不接话」）：无 @ 无引用的回合，先发一次轻量 LLM 调用，按最近
+ * 消息 + 成员人设排定本轮「谁接话、按什么顺序」（不想说话的成员直接不进名单）。
+ * 任何失败/解析不出来 → 返回 null，调用方回落成员表原顺序（老行为，绝不卡聊天）。
+ */
+async function moderateGroupOrder(
+  apiConfig: { baseUrl?: string; model?: string; apiKey?: string; maxTokens?: number },
+  meName: string,
+  members: ContactRecord[],
+  nameOf: (c: ContactRecord) => string,
+  ctxLines: string[],
+): Promise<ContactRecord[] | null> {
+  if (members.length <= 1) return null; // 单成员无需排序
+  const roster = members
+    .map((c) => {
+      const ps = (c.persona ?? '').trim();
+      return `- ${nameOf(c)}${ps ? `：${ps.slice(0, 40)}` : ''}`;
+    })
+    .join('\n');
+  const recent = ctxLines.slice(-12).join('\n');
+  const sys =
+    '你是群聊导演，安排谁先接话。只输出一行成员名字（用顿号分隔），按「谁最应该先说」排顺序；不该说话的成员不要输出。禁止输出任何解释、标点以外的内容。';
+  const usr = `【群成员】\n${roster}\n\n【最近消息】\n${recent}\n\n机主刚发了新消息（最后一条）。按上下文判断哪些成员该接话、按什么顺序——话题跟谁相关、谁被问到、谁性格上会先插嘴就先说；完全无关的不要列。只输出名字（顿号分隔），没有人该说话就输出「无」。`;
+  try {
+    const ctl = new AbortController();
+    const timer = window.setTimeout(() => ctl.abort(), 12_000);
+    try {
+      const res = await fetch('/api/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          messages: [
+            { role: 'system', content: sys },
+            { role: 'user', content: usr },
+          ],
+          config: { ...apiConfig, maxTokens: Math.max(apiConfig.maxTokens ?? 0, 120) },
+        }),
+        signal: ctl.signal,
+      });
+      if (!res.ok || !res.body) return null;
+      const reader = res.body.getReader();
+      const dec = new TextDecoder();
+      let full = '';
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        full += dec.decode(value, { stream: true });
+      }
+      const t = full.trim();
+      if (!t || /无/.test(t.slice(0, 4))) return null;
+      // 解析名字列表（顿号/逗号/空格分隔），按成员显示名匹配（长名优先防前缀吞并）
+      const names = t.split(/[、,，\s\n]+/).map((x) => x.trim()).filter(Boolean);
+      if (names.length === 0) return null;
+      const picked: ContactRecord[] = [];
+      for (const n of names) {
+        const hit = [...members].sort((a, b) => nameOf(b).length - nameOf(a).length).find((c) => nameOf(c) === n || nameOf(c).startsWith(n) || n.includes(nameOf(c)));
+        if (hit && !picked.includes(hit)) picked.push(hit);
+      }
+      return picked.length > 0 ? picked : null;
+    } finally {
+      window.clearTimeout(timer);
+    }
+  } catch {
+    return null;
+  }
+}
 
 /**
  * AI 成员发红包/转账节流（同一角色短时间不连续发多次；内存态，按群会话+角色隔离，与微信群同构）：
@@ -2378,9 +2447,13 @@ export function QqGroupChatPage({
     setAtOpen(false);
     const base = draft.endsWith('@') ? draft.slice(0, -1) : draft;
     const nv = `${base}${base && !base.endsWith(' ') ? ' ' : ''}@${memberNameOf(c)} `;
+    /* v4.0 光标根修（机主令「艾特完别人光标会移到前面」）：旧版先 setDraft 再
+       rAF 聚焦——渲染重建 DOM 时输入框尚无焦点（renderRichValue 的光标落尾逻辑
+       跳过），事后 focus() 光标默认落在【开头】。改为先同步聚焦再改值：重建时
+       hadFocus=true → 光标正确落到文本末尾，继续输入位置正确。 */
+    inputRef.current?.focus();
     setDraft(nv);
     saveChatDraft('qq-group', gid, nv);
-    requestAnimationFrame(() => inputRef.current?.focus());
   };
 
   /** 解析文本里的 @ 提及（按成员显示名匹配，@名字 后必须跟边界——audit-chat #9 前缀误匹配修复）：
@@ -3526,8 +3599,39 @@ export function QqGroupChatPage({
         // 这层交集同时挡住「被踢出群的成员残留在 mention 解析来源里」——parseMentions 读组件
         // state members（踢人后靠 onUpdate({}) 触发宿主刷新），可能短暂滞后于群成员变动
         const mentioned = (trigger ? parseMentions(trigger.content) : []).filter((m) => all.includes(m));
-        const ordered =
-          mentioned.length > 0 ? [...mentioned, ...all.filter((m) => !mentioned.includes(m))] : all;
+        /* v4.0 群聊说话顺序（机主令「先是艾特，再是引用；都没有就按上下文的意思来」）：
+         * ① 被 @ 成员必答最优先（既有行为）；
+         * ② 用户消息【引用】了某成员的消息 → 该成员紧随被 @ 者之后（引用≈点名，必答档）；
+         * ③ 无 @ 无引用 → 主持人（moderateGroupOrder）按最近上下文排定谁该先接话/
+         *    谁不接话；排序失败回落全员成员表顺序（老行为）。 */
+        const quotedMember = (trigger?.quote?.id
+          ? [...loadGroupMsgs(gid), ...peekPendingMsgs<WxGroupMsg>(sKey)].find((x) => x.id === trigger.quote?.id) ?? null
+          : null) as WxGroupMsg | null;
+        const quotedTarget =
+          quotedMember && quotedMember.role === 'peer'
+            ? all.find((m) => m.id === quotedMember.senderId) ?? null
+            : null;
+        let ordered: ContactRecord[];
+        if (mentioned.length > 0 || quotedTarget) {
+          ordered = [
+            ...mentioned,
+            ...(quotedTarget && !mentioned.includes(quotedTarget) ? [quotedTarget] : []),
+            ...all.filter((m) => !mentioned.includes(m) && m !== quotedTarget),
+          ];
+        } else if (all.length > 1) {
+          // ③ 上下文排序：主持人失败/名单空 → 回落全员原顺序
+          const ctxLines = sortMsgsByTime(
+            [...loadGroupMsgs(gid), ...peekPendingMsgs<WxGroupMsg>(sKey)].filter(
+              (m) => m.kind !== 'notice' && !m.recalled,
+            ),
+          )
+            .slice(-12)
+            .map((m) => `${m.role === 'me' ? '机主' : m.senderName || '成员'}：${msgTextOf(m)}`);
+          const moderated = await moderateGroupOrder(apiConfig, '机主', all, memberNameOf, ctxLines);
+          ordered = moderated && moderated.length > 0 ? moderated : all;
+        } else {
+          ordered = all;
+        }
         if (ordered.length === 0) {
           // #25 全员禁言零反馈修复：本轮没有人能开口也落一条系统提示（notice 不进 AI 上下文不进记忆）；
           // 空路径提前收口，finally 的排队补跑照常走（下一轮再试，禁言到期自然恢复）
@@ -3567,7 +3671,7 @@ export function QqGroupChatPage({
           if (!gNow.memberIds.includes(char.id) || isGroupMuted(gNow, char.id)) continue;
           groupSpeaker.set(sKey, char.id);
           if (mountedRef.current) setSpeakerId(char.id);
-          const r = await runCharTurn(char, !mentioned.includes(char), turnImageSrcs);
+          const r = await runCharTurn(char, !mentioned.includes(char) && char !== quotedTarget, turnImageSrcs);
           results.push(r);
           // #27 级联素材：该成员本轮最后一条产出消息（已落盘或在投递队列尾巴），供回合结束后解析 @ 提及
           if (r === 'ok') {
@@ -4410,7 +4514,12 @@ export function QqGroupChatPage({
     items.push({ key: 'copy', label: '复制', icon: B.copy });
     items.push({ key: 'del', label: '删除', icon: B.del, danger: true });
     if (isText || isVoice) items.push({ key: 'edit', label: '编辑', icon: B.edit });
-    if (isText) items.push({ key: 'quote', label: '引用', icon: B.quote });
+    /* v4.0 群聊引用对齐单聊（机主令「群聊里面 AI 发的语音不能引用」）：文字之外，
+       语音/图片/表情/文字图片/位置/歌曲也能引用——引用卡按源消息类型显示快照
+       （msgSnapshotOf：语音→[语音]+转写文本、图片→[图片]+描述） */
+    const isQuotable =
+      isText || isVoice || m.kind === 'image' || m.kind === 'sticker' || m.kind === 'textcard' || m.kind === 'location' || m.kind === 'song';
+    if (isQuotable) items.push({ key: 'quote', label: '引用', icon: B.quote });
     items.push({ key: 'multi', label: '多选', icon: B.multi });
     items.push({ key: 'recall', label: '撤回', icon: B.recall });
     items.push({ key: 'forward', label: '转发', icon: B.forward });
@@ -5499,40 +5608,34 @@ export function QqGroupChatPage({
                       {/* v3.8 iOS 主题（非装扮）弯钩尾巴：挂【顶角】镜像剪影（尖端钉在头像
                           顶端线、向头像侧上挑）、平色与气泡底一致无缝（与私聊 iOS 主题同款）、
                           每条气泡都带（机主令，废除组尾限制） */}
+                      {/* v4.0 违和修复（机主令「QQ 气泡小尾巴有点违和」）：旧版顶部剪影换成
+                          参考图同款【水滴弯钩】（与私聊/微信 BubbleTail 同一几何），挂顶角、
+                          尖端钉在头像顶端线、文字向下延伸；四路全部统一同一形状 */}
                       {!bvis.override && iosAny && (
-                        <span
-                          aria-hidden="true"
-                          className={`absolute top-0 ${mine ? '-right-[6px]' : '-left-[6px]'} h-[18px] w-[14px] ${
-                            mine ? 'bg-[#147AFF] dark:bg-[#2C7DFF]' : 'bg-[#E9E9EB] dark:bg-[#262628]'
-                          }`}
-                          style={{ clipPath: mine ? TAIL_CLIP_TOP_RIGHT : TAIL_CLIP_TOP_LEFT }}
+                        <BubbleTail
+                          side={mine ? 'mine' : 'theirs'}
+                          color={mine ? '#147AFF' : '#E9E9EB'}
+                          fillClass={mine ? 'dark:fill-[#2C7DFF]' : 'dark:fill-[#262628]'}
+                          top={2}
                         />
                       )}
-                      {/* v2.5.15 群聊装扮尾巴 → v3.8 尾巴上提：im/ios 每条气泡都带 = 顶部弯钩
-                          剪影（与私聊同几何随色；机主令「小尾巴放头像上面，文字往下延伸」） */}
                       {(bvis.tail === 'im' || bvis.tail === 'ios') && (
-                        <span
-                          aria-hidden="true"
-                          className={`absolute top-0 ${mine ? '-right-[6px]' : '-left-[6px]'} h-[18px] w-[14px]${bvis.tailClass ? ` ${bvis.tailClass}` : ''}`}
-                          style={{
-                            clipPath: mine ? TAIL_CLIP_TOP_RIGHT : TAIL_CLIP_TOP_LEFT,
-                            ...(bvis.tailColor ? { backgroundColor: bvis.tailColor } : {}),
-                          }}
+                        <BubbleTail
+                          side={mine ? 'mine' : 'theirs'}
+                          color={bvis.tailColor}
+                          top={2}
                         />
                       )}
-                      {/* 古早尾巴（retro，每条气泡都带）：v3.8 上提挂顶角——与七彩 im 同几何；
-                          颜色走 .rt-beak-* 类（自定义色时 tailColor 平色） */}
                       {bvis.tail === 'retro' && (
-                        <span
-                          aria-hidden="true"
-                          className={`absolute top-0 ${mine ? '-right-[6px]' : '-left-[6px]'} h-[18px] w-[14px] ${
-                            bvis.tailColor ? '' : mine ? 'rt-beak-mine' : 'rt-beak-theirs'
-                          }`}
-                          style={{
-                            clipPath: mine ? TAIL_CLIP_TOP_RIGHT : TAIL_CLIP_TOP_LEFT,
-                            ...(bvis.tailColor ? { background: bvis.tailColor } : {}),
-                          }}
-                        />
+                        bvis.tailColor ? (
+                          <BubbleTail side={mine ? 'mine' : 'theirs'} color={bvis.tailColor} top={2} />
+                        ) : (
+                          <BubbleTail
+                            side={mine ? 'mine' : 'theirs'}
+                            fillClass={mine ? 'fill-[#C3C3C3] dark:fill-[#4E4E57]' : 'fill-[#B3CDE7] dark:fill-[#46648C]'}
+                            top={2}
+                          />
+                        )
                       )}
                       {/* QQ 引用卡（截图样式：气泡内深色圆角卡 —— 上行名字+时间+右角箭头，下行引用内容；回复内容在卡片下方） */}
                       {m.quote && (() => {

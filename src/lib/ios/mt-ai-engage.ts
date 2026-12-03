@@ -33,7 +33,6 @@
  */
 import { kvGet, kvSet } from './idb-kv';
 // v2.7 外卖互斥（机主令：外卖类 MCP 开启 → 内置美团/淘宝 AI 下单通道接管关闭）
-import { nativeDeliveryBlocked, buildDeliveryTakeoverNotice } from './mcp-state';
 import { fireAiProductImg } from './ai-product-img';
 import { getContact, listContacts, ownerProfileFor, cachedOwnerName, cachedContactRealName } from './contacts-store';
 import { avatarFor, type ContactRecord } from '../contacts';
@@ -659,9 +658,6 @@ export function buildMtEngageCtx(
   // v2.7 外卖互斥（机主令）：外卖类 MCP 任一开启 → 内置美团的订单动态/目录/下单教学
   // 全部不注入，换注入「已由 MCP 接管」说明——AI 学不会内置标记，物理上用不了美团。
   // 全部关闭 → 恢复注入，AI 照常用网站内置美团（机主令「关闭以后 AI 用网站里面的」）。
-  if (nativeDeliveryBlocked()) {
-    return { block: buildDeliveryTakeoverNotice(), rules: [] };
-  }
   const group = opts?.scope === 'group';
   const foodHit = mtScanFoodText(recentTexts);
   let session: ReturnType<typeof mtGetSession> = null;
@@ -864,11 +860,6 @@ export function applyMtEngageAction(
   peer: ContactRecord,
   opts: { app: MtEngageApp; meName?: string; /** 保留字段（兼容调用方传参）：同意词表已删，不再消费 */ recentTexts?: (string | undefined | null)[] },
 ): MtEngageExecResult {
-  // v2.7 外卖互斥执行硬拦：教学层已经不注入了，这里兑底——就算模型旧上下文里残留
-  // 标记输出，也绝不执行内置美团动作（点外卖/代付/帮付），如实返回接管提示。
-  if (nativeDeliveryBlocked()) {
-    return { msgs: [], sys: '（内置美团已由外卖 MCP 接管：本条 [美团标记] 未执行。请改用外卖 MCP 工具（mcp_luckin/mcp_paotui 等，会发出可点击的下单卡片））' };
-  }
   const now = Date.now();
   const kind = action.kind;
   const meName = opts.meName?.trim() || cachedOwnerName() || '机主';

@@ -4564,3 +4564,25 @@ Stage Summary:
 - 信息 App：尾巴组尾贴底（与 QQ/微信 iOS 主题同逻辑）
 - UX：AI 输入不再拦操作、生图弹层即点即关+键盘避让、发照片铁律
 - 关键修改：ai-voice.ts（重写）、/api/tts、tts-client.ts、persona.ts、persona-guard.ts（新）、memory.ts、reply-count.ts、imggen.ts、offline-asr.ts、public/sw.js、use-keyboard-inset.ts（新）、chat.tsx、qq-app/wx-app chat-page、qq-group/wx-group（投递/校验/卡片/气泡/设置）、app-version.ts（3.7.0）
+
+## 2026-12-03 · v4.0 MCP 精简行动 + 群聊体验五连修 + 键盘避让根修
+
+Task ID: 159
+Agent: 主控 Agent（Z.ai Code）
+Task: 机主令 v4.0 全量——①MCP 精简（删 7 个 MCP + 记忆知识/外卖到家分类 + 标签/开关/探测全删 + 底部已启用/未启用双 tab + 只要真实可连接）②[MCP调用:mcp_mcd] 泄漏根修 ③QQ 尾巴违和 ④群聊语音可引用 ⑤群聊说话顺序（@→引用→上下文）⑥艾特光标 ⑦卡片尾巴上移 ⑧键盘挡输入框 ⑨生图重新生成占位 + 图片/表情顺序根修 ⑩工具胶囊绿点/文案 ⑪系统提示统一胶囊 ⑫来电「语音通话邀请」删除
+
+Work Log:
+- [MCP 精简行动] mcp-registry.ts 重写：清单只留 weather（Open-Meteo 免费无 Key）/ bilibili（公开接口）/ mcd（点餐卡片链路）；删 amap/search/train12306/didi/hotlist/express/exchange/kgmemory/luckin/paotui/xiaohongshu + delivery 互斥整套（mcp-state nativeDeliveryBlocked/buildDeliveryTakeoverNotice 删除、mt/tb-ai-engage 三处闸门拆除）；McpCategory 收敛 food/video/life；dataMode 字段弃用（卡片黄角标/演示标签 UI 全下线）；mcp-proxy 路由重写（通道只剩 weather/bilibili/kgmemory 内部记忆查询 + getRouting/getCardPkgs 附属动作，probe 探测整体删除，Key 中心 API 保留兼容）；phone-tools 教学提示词/标签表/tool-routing 意图表/action-guard 路由表全量同步精简
+- [MCP App 大改] mcp-app.tsx 重写：顶部只留标题+副标题「AI 的外部能力·开着的才看得见」（删模型上下文协议·X/X 开启/状态胶囊行/全部总开关）；主体平铺列表（AnimatePresence 进出场）按 tab 过滤；底部固定双 tab「已启用 N/未启用 N」（毛玻璃分段胶囊 + spring 滑动指示条 + 空态卡）；详情弹窗保留（通道/状态 chip + 提供方 + 说明 + 开关 + 完成），删全部营销标签与 Key 区；settings/mcp.tsx 收敛为兼容桶导出（渲染新 McpApp）
+- [MCP调用:mcp_mcd 泄漏根修] json-tool-calls.ts：extractJsonToolCalls/stripJsonToolCalls 的提前 return 只检查 { 和 < ——无参数的方括号标签（[MCP调用:mcp_mcd]）两个都没有 → 整段放行上屏（机主实测「点麦当劳收到 [MCP调用:mcp_mcd] 文本」的根因）。补 [ 【 入口判定；findBracketCallSpans 标签正则补「调用工具」变体；looksLikePartialToolJson 新增方括号标签半截扣留（[MCP调用:mcp_mc / [MCP调 拼下一段）；无参标签照常提取为 args={} 调用执行
+- [QQ 尾巴违和] bubble-tail.tsx 加 fillClass 支持（CSS fill 覆盖 SVG attr 实现深色自适应）；qq-app/chat-page.tsx + qq-group.tsx 三路尾巴（装扮 im/ios、iOS 主题默认、古早 retro）全部从 TAIL_CLIP_TOP_* 顶部剪影换成 BubbleTail 参考图同款水滴弯钩（top=2 挂顶角、尖端钉头像顶端线）；retro 走 fill-[#C3C3C3] dark:fill-[#4E4E57] 平色（色值=rt-beak-* 同款）
+- [群聊语音可引用] qq-group/wx-group buildMsgMenuItems：引用从 isText 扩到 isQuotable（文字/语音/图片/表情/文字图片/位置/歌曲）——与单聊口径一致；引用卡 msgSnapshotOf 语音→[语音]+转写文本
+- [群聊说话顺序] qq-group/wx-group runGroupTurn：①@ 提及必答最优先（既有）②新增引用优先——trigger.quote.id 反查源消息 senderId → 该成员紧随被 @ 者之后（必答档 allowSkip=false）③无 @ 无引用 → 新增 moderateGroupOrder 群聊导演（一次轻量 /api/chat 调用：成员人设速览+最近 12 条消息 → 输出顿号分隔的接话顺序名单，不该说话的不列）；解析失败/名单空回落成员表原顺序（绝不卡聊天）
+- [艾特光标根修] qq-group/wx-group insertMention：旧版 setDraft → rAF focus——重建 DOM 时无焦点，事后 focus 光标默认落【开头】（机主报告「艾特完别人光标移到前面」）。改为先同步 focus() 再 setDraft：renderRichValue hadFocus=true → 光标正确落文本末尾
+- [卡片尾巴上移] qq-app/cards.tsx（红包/转账/亲属卡）+ wx-app/cards.tsx（红包/亲属卡/礼物卡三处）：chat-card-tail 从 top-1/2 -translate-y-1/2（垂直居中）上移 top-[26px] -translate-y-1/2（≈头像中心线）
+- [键盘避让根修] PhoneShell 新增 visualViewport effect：基准高度 fullH 与当前 vv.height 差 >120px 判定键盘弹出 → 壳内联高度钉到可视高度（输入条随壳底抬到键盘上沿）+ scrollTo(0,0)（配合既有零滚动守卫）；键盘收起移除内联高度回落 100svh；窗口 resize（转屏）重置基准；桌面端恒 no-op——iOS Safari（布局视口不收缩）/ Android（resizes-content 下 svh 不跟随）双平台根治
+- [生图占位+顺序根修] ①photo-stack.tsx 新增 ImageRegenOverlay（旧图叠「正在重新生成」毛玻璃+菊花转）；三端 submitImgRegen：生成前置 img.regen=true、成功清除+换图、失败清除（旧图保留）②flushPhotoJobs 占位卡顺序根修：旧版绕过投递队列直接 setMsgs 追加 → 排队中的文字/表情后落盘、图片被顶错位（机主令「图片会被那个消息弄到后面，表情也是」）；改为 scheduleAiDelivery 同队列投递（fast 档 0 延迟）+ await 落位后再开跑生成（原地替换恒找得到目标）——三端（chat/wx/qq）+ QQ 端 flushPhotoJobs enqueue 参数化（void|Promise<void>）
+- [工具胶囊] tool-status-bubble.tsx：绿点/红点删除（pending 保留菊花转、复制保留对勾）；文案 v4.0 连写式「已调用麦当劳mcp / 调用中天气mcp / 调用失败B站mcp」（MCP label=应用名+小写 mcp；手机工具=已完成/正在/失败了+动作词）；toolPillLabel 返回 `${app.name}mcp`
+- [系统提示统一胶囊] chat.tsx/wx-app/qq-app 三端 sys 行渲染改 ToolStatusBubble plain 模式（title 原文、无状态点）——拉黑/换头像/存相册/换背景/发朋友圈等提示与工具胶囊同视觉
+- [来电文案] IncomingCallLayer.tsx 全屏来电界面名字下方「语音通话邀请…」行删除
+- [验证] tsc 全绿（既有 chat.tsx stickerId/couple-space 旧错与本次无关）；bun run lint 0 error；agent-browser 实测：MCP App 打开正常（3 个 MCP、双 tab 切换、详情弹窗、无旧标签/开关/探测）、代理 weather/bilibili 通道执行正常（沙箱外网受限返回如实错误格式，删除通道返回未知通道）、建号→微信登录→与小柔会话发送消息气泡正常（AI 未配 Key 回复失败红 ! 徽标为设计行为）；dev server 无编译错误

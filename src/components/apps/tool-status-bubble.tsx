@@ -1,11 +1,11 @@
 'use client';
 
 /**
- * 工具调用状态气泡 v3.9（机主令「把使用 MCP 的提示变成参考图那样」）：
- * 「● 已调用 · 麦当劳MCP ⌄」浅色圆角胶囊状态条（参考图同款）：
- * - 状态点：pending=灰菊花转 / done=绿色实心圆点 / fail=红色圆点；
- * - 主文案：调用中 · {label} / 已调用 · {label} / 调用失败 · {label}
- *   （label = MCP 应用名+MCP 或手机操作动作词；旧存档无 label 从 title 推导）；
+ * 工具调用状态气泡 v4.0（机主令「绿点删除，文案改成『已调用天气mcp / 已调用麦当劳mcp』」）：
+ * 「已调用麦当劳mcp ⌄」浅色圆角胶囊状态条：
+ * - 状态点已删除（绿点/红点不再渲染）；pending 保留菊花转（功能性反馈）；
+ * - 主文案：已调用{label} / 调用中{label} / 调用失败{label}（label = MCP 应用名+mcp
+ *   或手机操作动作词；旧存档无 label 从 title 推导）；
  * - 右侧 ⌄ 折叠箭头：点胶囊任意处展开/收起详情卡（毛玻璃小卡：完整文案 + 结果摘要）；
  * - 长按（480ms）弹小操作卡：复制 / 删除 / 重新操作（v2.4.5 既有语义保留）；
  * - 只有传了 msgId + sessionKey（真正落库的气泡）才启用长按菜单。
@@ -49,9 +49,11 @@ function ToolStatusBubbleInner({ tool, msgId, sessionKey }: Props) {
       ? tool.title
       : tool.label?.trim() ||
         pillLabelFromTitle(tool.title) ||
-        (tool.tool?.startsWith('mcp_') ? 'MCP' : (tool.tool || '工具'));
+        (tool.tool?.startsWith('mcp_') ? 'mcp' : (tool.tool || '工具'));
 
-  const statusWord = tool.status === 'pending' ? '调用中' : tool.status === 'done' ? '已调用' : '调用失败';
+  const isMcp = Boolean(tool.label?.trim().endsWith('mcp')) || Boolean(tool.tool?.startsWith('mcp_'));
+  const statusWord =
+    tool.status === 'pending' ? (isMcp ? '调用中' : '正在') : tool.status === 'done' ? (isMcp ? '已调用' : '已完成') : isMcp ? '调用失败' : '失败了';
   const hasDetail = Boolean(!tool.plain && (tool.title || tool.body));
   const showDot = !tool.plain;
 
@@ -151,7 +153,7 @@ function ToolStatusBubbleInner({ tool, msgId, sessionKey }: Props) {
       }}
     >
       <div className="flex max-w-[86%] flex-col items-center">
-        {/* 状态胶囊（参考图同款：状态点 + 「已调用 · 麦当劳MCP」 + ⌄ 折叠箭头） */}
+        {/* 状态胶囊（已调用麦当劳mcp ⌄；v4.0 状态点删除） */}
         <div
           role="button"
           tabIndex={0}
@@ -172,10 +174,6 @@ function ToolStatusBubbleInner({ tool, msgId, sessionKey }: Props) {
             </span>
           ) : showDot && tool.status === 'pending' ? (
             <Loader2 className="h-[14px] w-[14px] shrink-0 animate-spin text-black/40 dark:text-white/50" aria-hidden="true" />
-          ) : showDot && tool.status === 'done' ? (
-            <span aria-hidden className="h-[8px] w-[8px] shrink-0 rounded-full bg-[#34C759] shadow-[0_0_0_3px_rgba(52,199,89,0.18)]" />
-          ) : showDot ? (
-            <span aria-hidden className="h-[8px] w-[8px] shrink-0 rounded-full bg-[#FF453A] shadow-[0_0_0_3px_rgba(255,69,58,0.15)]" />
           ) : null}
           <span className="min-w-0 truncate font-medium">
             {tool.plain ? (
@@ -183,9 +181,6 @@ function ToolStatusBubbleInner({ tool, msgId, sessionKey }: Props) {
             ) : (
               <>
                 {statusWord}
-                <span className="mx-[5px] font-normal opacity-45" aria-hidden>
-                  ·
-                </span>
                 <span className="font-semibold">{label}</span>
               </>
             )}

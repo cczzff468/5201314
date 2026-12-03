@@ -243,6 +243,54 @@ export default function PhoneShell() {
     return () => el.removeEventListener('scroll', onScroll);
   }, []);
 
+  // v4.0 键盘避让（机主令「输入的时候输入框在底下会被键盘挡住，看不见字」根修）：
+  // iOS Safari 键盘弹出时布局视口不收缩（interactive-widget=resizes-content 只对
+  // Android Chrome 生效），壳恒为 100svh → 底部输入条留在键盘后面；且上面的零滚动
+  // 守卫会把 iOS 为聚焦输入框做的自动滚动补偿复位，双重遮挡。此处监听
+  // visualViewport：视口高度相对「历史最高」骤降 >120px 判定为键盘弹出 → 壳高度
+  // 钉到当前可视高度（输入条随壳底抬到键盘上沿），并 scrollTo(0,0) 保持文档顶格
+  // （壳已缩进可视区，无需依赖浏览器自动滚动）；键盘收起（高度回满）移除内联高度
+  // 回落 100svh 类。窗口尺寸变化（转屏/浏览器栏收放）时重置基准高度。
+  useEffect(() => {
+    const el = shellRef.current;
+    const vv = typeof window !== 'undefined' ? window.visualViewport : null;
+    if (!el || !vv) return;
+    let fullH = vv.height;
+    let raf = 0;
+    const apply = () => {
+      const kb = fullH - vv.height;
+      if (kb > 120) {
+        const h = Math.round(vv.height);
+        if (el.style.height !== `${h}px`) el.style.height = `${h}px`;
+        window.scrollTo(0, 0);
+      } else if (el.style.height) {
+        el.style.height = '';
+      }
+    };
+    const onVVResize = () => {
+      if (raf) return;
+      raf = window.requestAnimationFrame(() => {
+        raf = 0;
+        apply();
+      });
+    };
+    const onWinResize = () => {
+      // 转屏/浏览器 UI 收起：重置基准（下一帧重测），避免把短暂变化当键盘收起基准
+      window.requestAnimationFrame(() => {
+        fullH = vv.height;
+        apply();
+      });
+    };
+    vv.addEventListener('resize', onVVResize);
+    window.addEventListener('resize', onWinResize);
+    return () => {
+      vv.removeEventListener('resize', onVVResize);
+      window.removeEventListener('resize', onWinResize);
+      if (raf) window.cancelAnimationFrame(raf);
+      el.style.height = '';
+    };
+  }, []);
+
   // 启动时一次性迁移：旧版存服务端的联系人/微信背景图 → 本地 IndexedDB（先搬后删，详见 contacts-store.ts）
   useEffect(() => {
     void migrateFromServer();

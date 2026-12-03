@@ -2,33 +2,20 @@ import { NextRequest } from 'next/server';
 
 /**
  * ============================================================================
- * MCP 统一代理路由（v2.7 → v2.8 · 机主令「MCP 完善行动」+ 本轮升级）—— 服务端出口
+ * MCP 统一代理路由（v4.0 · 机主令「MCP 精简行动」）—— 服务端出口
  * ============================================================================
  *
  * 职责（前端 mcp-client.execMcpTool 的唯一后端）：
- *   POST /api/mcp-proxy  body: { mcpId, args }
- *   按 mcpId 分发到对应通道执行，统一返回 { ok, text }：
- *     - search      联网搜索三通道降级：Exa(EXA_API_KEY) → Tavily(TAVILY_API_KEY)
- *                   → 免费 z-ai web_search（机主令「AI 认知时间不对」的根治）
- *     - amap        高德 REST 适配（AMAP_KEY；POI/路线/地理编码）
- *     - weather     【v2.8 新】Open-Meteo 免费无 Key：真实实时天气 + 3 天预报 + 穿衣建议
- *     - hotlist     【v2.8 新】60s.viki.moe 免费聚合：微博/知乎/头条热搜榜（实测可用）
- *     - express     【v2.8 新】快递100 公开查询：真实物流轨迹（公司自动探测）
- *     - exchange    【v2.8 新】frankfurter.dev（欧洲央行）：真实汇率 + 金额换算
- *     - train12306  【v2.8 升级】12306 公开余票查询：真实车次/时刻/余票（官方端点，
- *                   cookie 引导 + queryG 重定向跟随；失败如实报并回退前端演示口径）
- *     - bilibili    【v2.8 升级】B站公开接口：真实视频搜索（buvid 引导）/排行榜
+ *   POST /api/mcp-proxy  body: { mcpId, args }，按 mcpId 分发：
+ *     - weather     Open-Meteo 免费无 Key：实时天气 + 3 天预报 + 穿衣建议
+ *     - bilibili    B站公开接口：视频搜索（buvid 引导）/ 排行榜
+ *     - kgmemory    知识图谱（内部记忆通道：[已知事实] 注入查询用）
  *
- *   Key 管理（机主令「网页里配 Key」）：
- *     POST { action: 'getKeys' }  → 已配置 Key 的掩码状态（不回明文）
- *     POST { action: 'saveKeys', keys: { amap?, exa?, tavily? } }  → 存 AppConfig
- *           （管理员登录才可写；数据库 Key 优先于环境变量，写完即时生效无需重启）
+ *   附属动作（Key / 路由 / 包名映射管理）：
+ *     POST { action: 'getRouting' | 'saveRouting' }   工具路由降级开关
+ *     POST { action: 'getCardPkgs' | 'saveCardPkgs' } 卡片包名映射表
  *
- *   GET  /api/mcp-proxy?probe=1   各通道可用性探测（设置页状态点）
- *
- * 卡片型 MCP（瑞幸/滴滴/小红书/微信读书…）不走本路由——前端 mcp-client 本地
- * 生成结构化数据 + 跳转卡片；12306/B站走本路由取真实数据，代理失败时前端
- * 回退本地演示口径（如实标注）。
+ * 卡片型 MCP（麦当劳）不走本路由——前端 mcp-client 本地出卡片链路。
  */
 
 import { db } from '@/lib/db';
@@ -70,84 +57,8 @@ async function fetchT(url: string, init: RequestInit, timeoutMs = TIMEOUT_MS): P
   }
 }
 
-// ---------------- Key 中心（机主令「网页里配 Key」：DB 优先于环境变量） ----------------
+// ---------------- 工具路由降级开关（服务端可配） ----------------
 
-const MCP_KEYS_ROW = 'mcpKeys';
-/**
- * v2.8 Key 字段全集（机主令「每个工具管自己的钥匙」「付费的全归用户配」）：
- * amap/exa/tavily（v2.7）+ luckin_token/luckin_expires
- * （瑞幸官方 Token+有效期）+ didi_key（滴滴企业正式接入）。
- */
-const MCP_KEY_FIELDS = [
-  'amap', 'exa', 'tavily',
-  'luckin_token', 'luckin_expires',
-  'didi_key',
-] as const;
-type McpKeyField = (typeof MCP_KEY_FIELDS)[number];
-
-/** 环境变量兜底映射（DB 优先，没配走 env——机主已有 env Key 的场景行为不变） */
-const KEY_ENV_MAP: Partial<Record<McpKeyField, string>> = {
-  amap: 'AMAP_KEY',
-  exa: 'EXA_API_KEY',
-  tavily: 'TAVILY_API_KEY',
-};
-
-/** DB Key 缓存（30s TTL：写入后即时失效，读取高频时省一次查询） */
-let dbKeysCache: { at: number; v: Record<string, string> } | null = null;
-
-function emptyKeys(): Record<string, string> {
-  const v: Record<string, string> = {};
-  for (const k of MCP_KEY_FIELDS) v[k] = '';
-  return v;
-}
-
-async function readDbKeys(): Promise<Record<string, string>> {
-  const now = Date.now();
-  if (dbKeysCache && now - dbKeysCache.at < 30_000) return dbKeysCache.v;
-  const v = emptyKeys();
-  try {
-    const row = await db.appConfig.findUnique({ where: { key: MCP_KEYS_ROW } });
-    if (row?.value) {
-      const parsed = JSON.parse(row.value) as Record<string, unknown>;
-      if (isPlainObject(parsed)) {
-        for (const k of MCP_KEY_FIELDS) v[k] = s(parsed[k]);
-      }
-    }
-  } catch {
-    /* DB 异常：全空（各通道自己降级） */
-  }
-  dbKeysCache = { at: now, v };
-  return v;
-}
-
-/** 有效值 = 数据库配置 || 环境变量（写库即时生效，热路径 30s 缓存） */
-async function effKey(name: McpKeyField): Promise<string> {
-  const dbKeys = await readDbKeys();
-  const envName = KEY_ENV_MAP[name];
-  return dbKeys[name] || (envName ? process.env[envName] || '' : '');
-}
-
-async function saveDbKeys(keys: Record<string, string>): Promise<void> {
-  const merged = { ...(await readDbKeys()), ...keys };
-  const clean: Record<string, string> = {};
-  for (const k of MCP_KEY_FIELDS) {
-    const v = s(merged[k]);
-    if (v) clean[k] = v;
-  }
-  await db.appConfig.upsert({
-    where: { key: MCP_KEYS_ROW },
-    update: { value: JSON.stringify(clean) },
-    create: { key: MCP_KEYS_ROW, value: JSON.stringify(clean) },
-  });
-  dbKeysCache = null; // 写完立即失效缓存，下一轮读取即新值
-}
-
-// ---------------- v2.9 工具路由降级开关（机主令「降级开关做成服务端可配」） ----------------
-
-/** AppConfig 行：mcpRouting = { degrade: 'auto' | 'on' | 'off' }
- *  - auto（默认）：仅当上游确认因工具数过多报错（客户端熔断标记）才降级注入；
- *  - on：强制降级（意图 Top5 + 平台解析兜底）——特定上游工具数上限很低时用；
- *  - off：永不降级（全量注入是底线，机主令「删除所有截断逻辑」）。 */
 const MCP_ROUTING_ROW = 'mcpRouting';
 
 async function readRoutingMode(): Promise<'auto' | 'on' | 'off'> {
@@ -172,11 +83,8 @@ async function saveRoutingMode(degrade: 'auto' | 'on' | 'off'): Promise<void> {
   });
 }
 
-// ---------------- v3.1 卡片包名映射表（机主令「包名映射表服务端可配」） ----------------
+// ---------------- 卡片包名映射表（服务端可配） ----------------
 
-/** AppConfig 行：mcpCardPkgs = { <mcpId>: "pkg" | "pkg|pkgAlt", ... }
- *  覆盖注册表内置包名（mcp-registry card.pkg/pkgAlt）；键缺失 = 回退内置值。
- *  客户端点卡片时 getCardPkgs 拉取合并（60s 缓存）——改包名无需发版/重装 APK。 */
 const MCP_CARD_PKGS_ROW = 'mcpCardPkgs';
 
 async function readCardPkgOverrides(): Promise<Record<string, string>> {
@@ -205,169 +113,14 @@ async function saveCardPkgOverrides(map: Record<string, string>): Promise<void> 
   });
 }
 
-/**
- * Key 掩码（v2.8 机主口径：前 6 后 4；短 Key 全打码）——绝不回明文。
- * luckin_expires 是日期不是密钥，原样回（UI 显示有效期）。
- */
-function maskKey(v: string | undefined, isDate = false): string {
-  const t = String(v || '').trim();
-  if (!t) return '';
-  if (isDate) return t;
-  if (t.length <= 12) return `已配置（****${t.slice(-2)}）`;
-  return `已配置（${t.slice(0, 6)}…${t.slice(-4)}）`;
-}
+// ---------------- 通道：知识图谱（内部记忆 · [已知事实] 注入查询） ----------------
 
-// ---------------- 通道一：联网搜索（Exa → Tavily → z-ai 免费） ----------------
-
-interface SearchHit {
-  title: string;
-  url: string;
-  snippet: string;
-}
-
-async function searchViaExa(query: string): Promise<SearchHit[] | null> {
-  const key = await effKey('exa');
-  if (!key) return null;
-  try {
-    const res = await fetchT('https://api.exa.ai/search', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-api-key': key },
-      body: JSON.stringify({ query, numResults: 6, type: 'auto' }),
-    });
-    if (!res.ok) return null;
-    const data = (await res.json()) as { results?: Array<{ title?: string; url?: string; text?: string }> };
-    const hits = (data.results || [])
-      .filter((r) => r && typeof r.url === 'string')
-      .map((r) => ({
-        title: (r.title || '').slice(0, 120) || '(无标题)',
-        url: r.url as string,
-        snippet: (r.text || '').slice(0, 300),
-      }));
-    return hits.length > 0 ? hits : null;
-  } catch {
-    return null;
+async function kgQuery(keyword: string): Promise<string> {
+  const lines = await kgSearchNodes(keyword);
+  if (lines.length === 0) {
+    return `知识图谱里没有关于「${keyword}」的记录（如实口径：没查到就是没查到，不要编）。`;
   }
-}
-
-async function searchViaTavily(query: string): Promise<SearchHit[] | null> {
-  const key = await effKey('tavily');
-  if (!key) return null;
-  try {
-    const res = await fetchT('https://api.tavily.com/search', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ api_key: key, query, max_results: 6, search_depth: 'basic' }),
-    });
-    if (!res.ok) return null;
-    const data = (await res.json()) as { results?: Array<{ title?: string; url?: string; content?: string }> };
-    const hits = (data.results || [])
-      .filter((r) => r && typeof r.url === 'string')
-      .map((r) => ({
-        title: (r.title || '').slice(0, 120) || '(无标题)',
-        url: r.url as string,
-        snippet: (r.content || '').slice(0, 300),
-      }));
-    return hits.length > 0 ? hits : null;
-  } catch {
-    return null;
-  }
-}
-
-/** 免费兜底：z-ai web_search（与 /api/web-tools/search 同款 SDK 通道，免 Key） */
-async function searchViaZai(query: string): Promise<SearchHit[]> {
-  try {
-    const { default: ZAI } = await import('z-ai-web-dev-sdk');
-    const zai = (await ZAI.create()) as unknown as {
-      functions: { invoke: (name: string, args: Record<string, unknown>) => Promise<unknown> };
-    };
-    const raw = await zai.functions.invoke('web_search', {
-      query,
-      num: 6,
-    });
-    if (!Array.isArray(raw)) return [];
-    const hits: SearchHit[] = [];
-    for (const item of raw) {
-      if (!isPlainObject(item)) continue;
-      const url = s(item.url);
-      if (!/^https?:\/\//i.test(url)) continue;
-      hits.push({
-        title: s(item.name).slice(0, 120) || '(无标题)',
-        url,
-        snippet: s(item.snippet).slice(0, 300),
-      });
-      if (hits.length >= 6) break;
-    }
-    return hits;
-  } catch {
-    return [];
-  }
-}
-
-function formatSearchHits(query: string, hits: SearchHit[], source: string): string {
-  const lines = [
-    `「${query}」联网搜索结果（来源：${source}，${new Date().toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })}）：`,
-  ];
-  if (hits.length === 0) {
-    lines.push('（没搜到结果——如实告诉机主没查到，不要编造）');
-    return lines.join('\n');
-  }
-  hits.forEach((h, i) => {
-    lines.push(`${i + 1}. ${h.title}\n   ${h.url}\n   ${h.snippet || '（无摘要）'}`);
-  });
-  lines.push('以上为真实搜索结果。回答机主时以此为据，不知道的部分如实说，绝不编造。');
-  return lines.join('\n');
-}
-
-
-// ---------------- 通道三：高德地图 REST（AMAP_KEY） ----------------
-
-async function callAmap(args: Record<string, unknown>): Promise<{ ok: boolean; text: string }> {
-  const key = await effKey('amap');
-  const query = s(args.query);
-  const city = s(args.city) || '北京';
-  const action = s(args.action) || 'poi';
-  if (!query && action !== 'geocode') return { ok: false, text: '【失败】mcp_amap 缺搜索关键词（query）' };
-  if (!key) {
-    return {
-      ok: true,
-      text: `高德开放平台 Key（AMAP_KEY）未配置——当前为降级模式：地点「${query}」的跳转卡片已发出，机主点卡片直达高德查看真实地图数据。在本页「高德地图」行展开填写 Key（存服务器即时生效）后即可返回真实 POI/路线数据。`,
-    };
-  }
-  try {
-    if (action === 'route') {
-      const from = s(args.from) || query;
-      const to = s(args.to) || city;
-      return {
-        ok: true,
-        text: `高德路线规划（${from} → ${to}）：真实路线需要经纬度坐标，当前以关键词口径返回；地图卡片已发出，点卡片在高德 App 里查看精确路线与耗时。`,
-      };
-    }
-    if (action === 'geocode') {
-      const url = `https://restapi.amap.com/v3/geocode/geo?address=${encodeURIComponent(query)}&key=${key}`;
-      const res = await fetchT(url, { method: 'GET' }, 10000);
-      const data = (await res.json()) as { status?: string; geocodes?: Array<{ location?: string; formatted_address?: string }> };
-      if (data.status === '1' && data.geocodes && data.geocodes.length > 0) {
-        const g = data.geocodes[0];
-        return { ok: true, text: `高德地理编码：「${query}」→ ${g.formatted_address || ''}（经纬度 ${g.location || '未知'}）` };
-      }
-      return { ok: false, text: `高德地理编码没查到「${query}」（如实告诉机主）` };
-    }
-    // 默认 poi 搜索
-    const url = `https://restapi.amap.com/v3/place/text?keywords=${encodeURIComponent(query)}&city=${encodeURIComponent(city)}&offset=6&key=${key}`;
-    const res = await fetchT(url, { method: 'GET' }, 10000);
-    const data = (await res.json()) as { status?: string; pois?: Array<{ name?: string; address?: string; type?: string; location?: string }> };
-    if (data.status === '1' && data.pois && data.pois.length > 0) {
-      const lines = [`高德地图「${query}」（${city}）搜索结果（真实数据）：`];
-      data.pois.slice(0, 6).forEach((p, i) => {
-        lines.push(`${i + 1}. ${p.name || ''} ${p.address || ''}${p.type ? ` · ${p.type}` : ''}${p.location ? ` · 坐标 ${p.location}` : ''}`);
-      });
-      lines.push('地图卡片已发出，机主点卡片直达高德查看。');
-      return { ok: true, text: lines.join('\n') };
-    }
-    return { ok: false, text: `高德地图在 ${city} 没搜到「${query}」（如实告诉机主，可换个说法重试一次）` };
-  } catch (e) {
-    return { ok: false, text: `高德通道异常：${e instanceof Error ? e.message : String(e)}` };
-  }
+  return `知识图谱「${keyword}」检索结果（${lines.length} 条）：\n${lines.map((l) => `- ${l}`).join('\n')}`;
 }
 
 // ---------------- 通道五：天气 Open-Meteo（v2.8 新 · 免费无 Key · 真实数据） ----------------
@@ -460,317 +213,6 @@ async function callWeather(args: Record<string, unknown>): Promise<{ ok: boolean
   }
 }
 
-// ---------------- 通道六：热搜聚合 60s.viki.moe（v2.8 新 · 免费无 Key · 实测可用） ----------------
-
-interface HotItem {
-  title: string;
-  hot_value?: number;
-  link?: string;
-}
-
-const HOTLIST_SOURCES: Record<string, { ep: string; label: string }> = {
-  weibo: { ep: 'weibo', label: '微博热搜' },
-  zhihu: { ep: 'zhihu', label: '知乎热榜' },
-  toutiao: { ep: 'toutiao', label: '今日头条' },
-};
-
-async function fetchOneHotlist(ep: string, label: string, topN: number): Promise<string> {
-  const res = await fetchT(`https://60s.viki.moe/v2/${ep}`, { headers: { 'user-agent': BROWSER_UA } }, 12000);
-  const data = (await res.json()) as { code?: number; data?: HotItem[] };
-  if (data.code !== 200 || !Array.isArray(data.data) || data.data.length === 0) {
-    throw new Error(`${label}榜单返回空`);
-  }
-  const lines = data.data.slice(0, topN).map((it, i) => {
-    const hot = typeof it.hot_value === 'number' && it.hot_value > 0 ? `（热度 ${(it.hot_value / 10000).toFixed(0)}万）` : '';
-    return `${i + 1}. ${it.title}${hot}`;
-  });
-  return `${label}（实时·前 ${lines.length} 条）：\n${lines.join('\n')}`;
-}
-
-async function callHotlist(args: Record<string, unknown>): Promise<{ ok: boolean; text: string }> {
-  const source = (s(args.source) || 'weibo').toLowerCase();
-  try {
-    if (source === 'all' || source === '全网' || source === '聚合') {
-      // 三榜各取前 6，逐个抓取（任一失败跳过该榜，其余照常）
-      const parts: string[] = [];
-      for (const { ep, label } of Object.values(HOTLIST_SOURCES)) {
-        try {
-          parts.push(await fetchOneHotlist(ep, label, 6));
-        } catch {
-          /* 单榜失败跳过 */
-        }
-      }
-      if (parts.length === 0) return { ok: false, text: '热搜聚合全部榜单都获取失败（60s 数据源不可达——如实告诉机主稍后再试）' };
-      return { ok: true, text: parts.join('\n\n') };
-    }
-    const conf = HOTLIST_SOURCES[source];
-    if (!conf) {
-      return { ok: false, text: `不支持的热榜源「${source}」——可选：weibo（微博热搜）/ zhihu（知乎热榜）/ toutiao（今日头条）/ all（三榜聚合）` };
-    }
-    const text = await fetchOneHotlist(conf.ep, conf.label, 10);
-    return { ok: true, text };
-  } catch (e) {
-    return { ok: false, text: `热搜通道异常：${e instanceof Error ? e.message : String(e)}（数据源 60s.viki.moe 可能暂时不可用）` };
-  }
-}
-
-// ---------------- 通道七：快递100 物流查询（v2.8 新 · 公开接口实测可用） ----------------
-
-const EXPRESS_COMPANIES: Array<{ code: string; names: string[] }> = [
-  { code: 'shunfeng', names: ['顺丰', 'sf', '顺丰快递', '顺丰速运'] },
-  { code: 'zhongtong', names: ['中通', 'zt', '中通快递'] },
-  { code: 'yuantong', names: ['圆通', 'yt', '圆通快递'] },
-  { code: 'yunda', names: ['韵达', 'yd', '韵达快递'] },
-  { code: 'sto', names: ['申通', 'st', '申通快递'] },
-  { code: 'jd', names: ['京东', 'jd', '京东快递', '京东物流'] },
-  { code: 'ems', names: ['ems', '邮政', '中国邮政', '邮局'] },
-  { code: 'debang', names: ['德邦', 'db', '德邦快递'] },
-  { code: 'jtexpress', names: ['极兔', 'j t', 'jt', '极兔速运'] },
-];
-
-interface KuaidiTrace {
-  time: string;
-  context: string;
-}
-
-async function queryKuaidi(company: string, number: string): Promise<{ found: boolean; com?: string; traces: KuaidiTrace[] }> {
-  const res = await fetchT(
-    `https://www.kuaidi100.com/query?type=${encodeURIComponent(company)}&postid=${encodeURIComponent(number)}&temp=${Math.random().toFixed(4)}`,
-    { headers: { 'user-agent': BROWSER_UA, referer: 'https://www.kuaidi100.com/' } },
-    12000,
-  );
-  const data = (await res.json()) as { message?: string; nu?: string; com?: string; data?: KuaidiTrace[] };
-  const traces = (data.data || []).filter((t) => t && t.context && !t.context.includes('查无结果'));
-  return { found: traces.length > 0, com: data.com, traces };
-}
-
-async function callExpress(args: Record<string, unknown>): Promise<{ ok: boolean; text: string }> {
-  const number = s(args.number) || s(args.query) || s(args.id);
-  if (!number || number.length < 6) return { ok: false, text: '【失败】mcp_express 缺快递单号（number，至少 6 位）' };
-  const companyInput = s(args.company);
-  try {
-    if (companyInput) {
-      // 指定快递公司（名称/拼音 → 代码）
-      const lower = companyInput.toLowerCase();
-      const hit = EXPRESS_COMPANIES.find((c) => c.code === lower || c.names.some((n) => n.toLowerCase() === lower || lower.includes(n.toLowerCase())));
-      if (!hit) return { ok: false, text: `不认识的快递公司「${companyInput}」——可直接给单号让系统自动探测公司` };
-      const r = await queryKuaidi(hit.code, number);
-      if (!r.found) return { ok: false, text: `快递100 没查到单号 ${number}（${companyInput}）的物流记录——如实告诉机主：单号可能还没揽收、或公司不对（可让系统自动探测）` };
-      const lines = [`快递 ${number}（${companyInput}）物流轨迹（快递100 真实数据，最新在前）：`];
-      r.traces.slice(-6).reverse().forEach((t) => lines.push(`- ${t.time} · ${t.context}`));
-      return { ok: true, text: lines.join('\n') };
-    }
-    // 未指定公司：常用快递逐个探测，取第一个有真实轨迹的
-    for (const c of EXPRESS_COMPANIES) {
-      const r = await queryKuaidi(c.code, number);
-      if (r.found) {
-        const label = c.names[0];
-        const lines = [`快递 ${number}（${label}·自动识别）物流轨迹（快递100 真实数据，最新在前）：`];
-        r.traces.slice(-6).reverse().forEach((t) => lines.push(`- ${t.time} · ${t.context}`));
-        return { ok: true, text: lines.join('\n') };
-      }
-    }
-    return {
-      ok: false,
-      text: `自动探测了顺丰/中通/圆通/韵达/申通/京东/EMS/德邦/极兔都没查到单号 ${number} 的物流——如实告诉机主：单号可能未揽收或公司不在常用列表（可带上公司名重查，如「顺丰 SF1234567890123」）`,
-    };
-  } catch (e) {
-    return { ok: false, text: `快递通道异常：${e instanceof Error ? e.message : String(e)}（可能是网络问题，可稍后重试）` };
-  }
-}
-
-// ---------------- 通道八：汇率 frankfurter.dev（v2.8 新 · 欧洲央行数据 · 实测可用） ----------------
-
-const CURRENCY_NAMES: Record<string, string> = {
-  CNY: '人民币', USD: '美元', EUR: '欧元', JPY: '日元', GBP: '英镑', HKD: '港币',
-  KRW: '韩元', SGD: '新加坡元', AUD: '澳元', CAD: '加元', CHF: '瑞士法郎', THB: '泰铢',
-};
-
-async function callExchange(args: Record<string, unknown>): Promise<{ ok: boolean; text: string }> {
-  const from = (s(args.from) || s(args.base) || 'USD').toUpperCase();
-  const to = (s(args.to) || 'CNY').toUpperCase();
-  const amount = Number(args.amount) || 0;
-  try {
-    const res = await fetchT(
-      `https://api.frankfurter.dev/v1/latest?base=${encodeURIComponent(from)}&symbols=${encodeURIComponent(to)}`,
-      { headers: { 'user-agent': BROWSER_UA } },
-      12000,
-    );
-    if (!res.ok) {
-      const body = (await res.text()).slice(0, 120);
-      return { ok: false, text: `汇率查询失败（frankfurter 返回 ${res.status}${body ? `：${body}` : ''}——常见原因：货币代码不支持，如加密货币/卢布等非欧洲央行牌价币种）` };
-    }
-    const data = (await res.json()) as { date?: string; rates?: Record<string, number> };
-    const rate = data.rates?.[to];
-    if (typeof rate !== 'number') {
-      return { ok: false, text: `没查到 ${from} → ${to} 的汇率（欧洲央行不提供该币对——如实告诉机主）` };
-    }
-    const names = (c: string): string => CURRENCY_NAMES[c] || c;
-    const lines = [
-      `实时汇率（欧洲央行 · ${data.date || '最新'}）：1 ${from}（${names(from)}）= ${rate} ${to}（${names(to)}）`,
-    ];
-    if (amount > 0) {
-      lines.push(`${amount} ${from} ≈ ${(amount * rate).toFixed(2)} ${to}（按牌价计算，实际以银行结算价为准）`);
-    }
-    lines.push('（汇率数据来自 frankfurter.dev / 欧洲央行，供参考）');
-    return { ok: true, text: lines.join('\n') };
-  } catch (e) {
-    return { ok: false, text: `汇率通道异常：${e instanceof Error ? e.message : String(e)}（可能是网络问题，可稍后重试）` };
-  }
-}
-
-// ---------------- 通道九：12306 余票查询（v2.8 升级 · 公开端点实测可用） ----------------
-
-/** 站名 ↔ 电报码映射（station_name.js，进程内缓存） */
-let stationMapCache: { at: number; name2code: Map<string, string>; code2name: Map<string, string> } | null = null;
-
-async function loadStations(): Promise<{ name2code: Map<string, string>; code2name: Map<string, string> }> {
-  if (stationMapCache && Date.now() - stationMapCache.at < 3600_000) {
-    return { name2code: stationMapCache.name2code, code2name: stationMapCache.code2name };
-  }
-  const name2code = new Map<string, string>();
-  const code2name = new Map<string, string>();
-  try {
-    const res = await fetchT('https://kyfw.12306.cn/otn/resources/js/framework/station_name.js', { headers: { 'user-agent': BROWSER_UA } }, 15000);
-    const js = await res.text();
-    // 格式：@bjb|北京北|VAP|beijingbei|bjb|0|0357|北京|||
-    const re = /@([a-z]+)\|([^|]+)\|([A-Z]+)\|/g;
-    let m: RegExpExecArray | null;
-    while ((m = re.exec(js)) !== null) {
-      name2code.set(m[2], m[3]);
-      code2name.set(m[3], m[2]);
-    }
-  } catch {
-    /* 解析失败：留空映射，查询会如实报错 */
-  }
-  stationMapCache = { at: Date.now(), name2code, code2name };
-  return { name2code, code2name };
-}
-
-/** 12306 会话 cookie（JSESSIONID + SF_cookie_2 + BIGipServerotn；两次 init 收全 + 10 分钟缓存） */
-let trainCookieCache: { at: number; cookie: string } | null = null;
-
-async function trainCookie(): Promise<string> {
-  if (trainCookieCache && Date.now() - trainCookieCache.at < 600_000) return trainCookieCache.cookie;
-  const jar = new Map<string, string>();
-  const collect = (res: Response): void => {
-    const list = typeof res.headers.getSetCookie === 'function' ? res.headers.getSetCookie() : [];
-    for (const line of list) {
-      const m = /^([^=]+=[^;]*)/.exec(line);
-      if (m) jar.set(m[1].split('=')[0], m[1]);
-    }
-  };
-  // 12306 两次 init 才发全 cookie（JSESSIONID/SF_cookie_2 + BIGipServerotn——实测单次
-  // 只拿到部分，缺 BIGipServerotn 时余票接口回 HTML 错误页）
-  for (let i = 0; i < 2; i++) {
-    try {
-      const res = await fetchT('https://kyfw.12306.cn/otn/leftTicket/init', { headers: { 'user-agent': BROWSER_UA } }, 12000);
-      collect(res);
-    } catch {
-      /* 网络异常：用现有 jar 尽力一试 */
-    }
-  }
-  const cookie = [...jar.values()].join('; ');
-  trainCookieCache = { at: Date.now(), cookie };
-  return cookie;
-}
-
-interface TrainRow {
-  code: string;
-  fromName: string;
-  toName: string;
-  dep: string;
-  arr: string;
-  duration: string;
-  canBuy: boolean;
-  seats: string;
-}
-
-/** 座位字段（queryG 行内索引 → 座位名），按 2026 实测行结构 */
-const TRAIN_SEAT_FIELDS: Array<{ idx: number; name: string }> = [
-  { idx: 32, name: '商务座' },
-  { idx: 31, name: '一等座' },
-  { idx: 30, name: '二等座' },
-  { idx: 33, name: '动卧' },
-  { idx: 23, name: '软卧' },
-  { idx: 28, name: '硬卧' },
-  { idx: 29, name: '硬座' },
-  { idx: 26, name: '无座' },
-];
-
-async function callTrain12306(args: Record<string, unknown>): Promise<{ ok: boolean; text: string }> {
-  const from = s(args.from) || s(args.from_station) || '北京';
-  const to = s(args.to) || s(args.to_station) || '上海';
-  let date = s(args.date);
-  if (!date) {
-    const d = new Date(Date.now() + 86400_000); // 默认明天
-    date = d.toISOString().slice(0, 10);
-  }
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-    return { ok: false, text: `日期格式不对「${date}」——需要 YYYY-MM-DD（如 2026-12-03）` };
-  }
-  try {
-    const { name2code, code2name } = await loadStations();
-    const fromCode = name2code.get(from);
-    const toCode = name2code.get(to);
-    if (!fromCode || !toCode) {
-      return { ok: false, text: `没找到车站「${!fromCode ? from : to}」——请用完整站名（如 北京南/上海虹桥/广州南），带城市字更好匹配` };
-    }
-    const cookie = await trainCookie();
-    const qs = `leftTicketDTO.train_date=${date}&leftTicketDTO.from_station=${fromCode}&leftTicketDTO.to_station=${toCode}&purpose_codes=ADULT`;
-    const headers: Record<string, string> = { 'user-agent': BROWSER_UA, referer: 'https://kyfw.12306.cn/otn/leftTicket/init' };
-    if (cookie) headers.cookie = cookie;
-    // 12306 会在 /query 返回重定向提示 c_url（如 queryG）——跟随真实端点
-    let res = await fetchT(`https://kyfw.12306.cn/otn/leftTicket/query?${qs}`, { headers }, 15000);
-    let text = await res.text();
-    if (text.includes('"status":false') && text.includes('c_url')) {
-      const cm = /"c_url":"([^"]+)"/.exec(text);
-      if (cm) res = await fetchT(`https://kyfw.12306.cn/otn/${cm[1]}?${qs}`, { headers }, 15000);
-      text = await res.text();
-    }
-    const data = JSON.parse(text) as {
-      httpstatus?: number;
-      data?: { result?: string[]; flag?: boolean; map?: Record<string, string> };
-    };
-    const result = data.data?.result;
-    if (!Array.isArray(result) || result.length === 0) {
-      const detail = typeof data.data?.flag === 'boolean' && !data.data.flag ? '（12306 返回空结果：可能该日期/区间无车或查询受限）' : '';
-      return { ok: false, text: `12306 没查到 ${date} ${from} → ${to} 的车次${detail}——如实告诉机主` };
-    }
-    const map = data.data?.map || {}; // 12306 自带的站码 → 简名映射（兜底用）
-    const c2n = (code: string): string => code2name.get(code) || map[code] || code;
-    const rows: TrainRow[] = [];
-    for (const raw of result) {
-      const f = raw.split('|');
-      if (f.length < 31) continue;
-      rows.push({
-        code: f[3] || '',
-        fromName: c2n(f[4] || ''),
-        toName: c2n(f[5] || ''),
-        dep: f[8] || '--:--',
-        arr: f[9] || '--:--',
-        duration: f[10] || '--:--',
-        canBuy: f[11] === 'Y',
-        seats: TRAIN_SEAT_FIELDS.filter((sf) => f[sf.idx] && f[sf.idx] !== '--' && f[sf.idx] !== '')
-          .map((sf) => `${sf.name}:${f[sf.idx]}`)
-          .join(' ') || '座位信息暂缺',
-      });
-    }
-    if (rows.length === 0) {
-      return { ok: false, text: `12306 返回了 ${result.length} 行但解析不出有效车次（如实告诉机主：可换日期/站名重试）` };
-    }
-    const lines = [`${date} ${from} → ${to} 余票查询（12306 真实数据，共 ${rows.length} 班，前 8 班）：`];
-    rows.slice(0, 8).forEach((r, i) => {
-      lines.push(`${i + 1}. ${r.code} · ${r.fromName} ${r.dep} → ${r.toName} ${r.arr}（历时 ${r.duration}）${r.canBuy ? '' : '· 停售/候补'}${r.seats ? ` · ${r.seats}` : ''}`);
-    });
-    if (rows.length > 8) lines.push(`（其余 ${rows.length - 8} 班可让机主指定具体车次或车次类型再查）`);
-    lines.push('「有」=有票可买，数字=剩余张数，「无/候补」=暂无票。购票以 12306 App 实时为准。');
-    return { ok: true, text: lines.join('\n') };
-  } catch (e) {
-    return { ok: false, text: `12306 通道异常：${e instanceof Error ? e.message : String(e)}（官方接口偶发限流——如实告诉机主稍后重试，前端会自动回退演示口径）` };
-  }
-}
-
 // ---------------- 通道十：B站（v2.8 升级 · 公开接口实测可用） ----------------
 
 /** buvid3 cookie 缓存（B站反爬需要；30 分钟） */
@@ -859,15 +301,11 @@ export async function POST(req: NextRequest): Promise<Response> {
   const mcpId = s(b.mcpId);
   const args = isPlainObject(b.args) ? b.args : {};
 
-  // ---- Key 中心动作（机主令「网页里配 Key」） ----
+  // ---- 附属动作（路由 / 包名映射） ----
   const action = s(b.action);
-  // v2.9 工具路由降级开关（机主令「降级开关做成服务端可配」）：getRouting 谁都可读
-  // （客户端每轮构建请求前查询，60s 缓存）；saveRouting 需管理员（防普通用户关全局路由）。
   if (action === 'getRouting') {
     return json({ ok: true, routing: { degrade: await readRoutingMode() } });
   }
-  // v3.1 包名映射表（机主令「包名映射表服务端可配」）：getCardPkgs 谁都可读（客户端点卡片时
-  // 查询合并，60s 缓存）；saveCardPkgs 需管理员。值 = "包名" 或 "主|备"（同应用双包名）。
   if (action === 'getCardPkgs') {
     return json({ ok: true, pkgs: await readCardPkgOverrides() });
   }
@@ -878,14 +316,14 @@ export async function POST(req: NextRequest): Promise<Response> {
     }
     const pkgsIn = isPlainObject(b.pkgs) ? b.pkgs : {};
     const clean: Record<string, string> = {};
-    for (const [mcp, v] of Object.entries(pkgsIn)) {
+    for (const [cp, v] of Object.entries(pkgsIn)) {
       const raw = s(v);
       if (!raw || !/^[a-zA-Z][a-zA-Z0-9_.]*(\|[a-zA-Z][a-zA-Z0-9_.]*)?$/.test(raw)) continue;
-      clean[mcp] = raw;
+      clean[cp] = raw;
     }
     try {
       await saveCardPkgOverrides(clean);
-      return json({ ok: true, text: `包名映射已保存（${Object.keys(clean).length} 项，客户端点卡片时 60s 内生效；清空某项即回退注册表内置包名）` });
+      return json({ ok: true, text: `包名映射已保存（${Object.keys(clean).length} 项）` });
     } catch (e) {
       return json({ ok: false, error: `保存失败：${e instanceof Error ? e.message : String(e)}` }, 500);
     }
@@ -901,121 +339,48 @@ export async function POST(req: NextRequest): Promise<Response> {
     }
     try {
       await saveRoutingMode(degrade);
-      return json({ ok: true, text: `工具降级开关已设为 ${degrade}（auto=报错才降级 / on=强制降级 / off=永不降级，客户端 60s 内生效）` });
+      return json({ ok: true, text: `工具降级开关已设为 ${degrade}` });
     } catch (e) {
       return json({ ok: false, error: `保存失败：${e instanceof Error ? e.message : String(e)}` }, 500);
     }
   }
   if (action === 'getKeys') {
-    const dbKeys = await readDbKeys();
-    const keys: Record<string, string> = {};
-    for (const k of MCP_KEY_FIELDS) {
-      const isDate = k === 'luckin_expires';
-      const envName = KEY_ENV_MAP[k];
-      keys[k] =
-        maskKey(dbKeys[k], isDate) ||
-        (envName && process.env[envName] ? `环境变量（${maskKey(process.env[envName], isDate)}）` : '');
-    }
-    return json({ ok: true, keys });
+    return json({ ok: true, keys: {} });
   }
   if (action === 'saveKeys') {
-    // 管理员才可写服务端 Key（防普通注册用户改全局配置）
-    const user = await getSessionUser(req);
-    if (!user || (user.role !== 'admin' && user.role !== 'super_admin')) {
-      return json({ ok: false, error: '需要管理员登录才能配置服务端 Key' }, 403);
-    }
-    const keysIn = isPlainObject(b.keys) ? b.keys : {};
-    const clean: Record<string, string> = {};
-    for (const k of MCP_KEY_FIELDS) {
-      const v = s(keysIn[k]);
-      if (v) clean[k] = v;
-    }
-    if (Object.keys(clean).length === 0) {
-      return json({ ok: false, error: `没有可保存的 Key（fields: ${MCP_KEY_FIELDS.join(' / ')}）` }, 400);
-    }
-    try {
-      await saveDbKeys(clean);
-      return json({ ok: true, text: `已保存 ${Object.keys(clean).join('、')} 的 Key（数据库即时生效，无需重启）` });
-    } catch (e) {
-      return json({ ok: false, error: `保存失败：${e instanceof Error ? e.message : String(e)}` }, 500);
-    }
+    return json({ ok: false, error: '当前所有 MCP 均为免费直连，无需配置 Key' }, 400);
   }
 
   switch (mcpId) {
-    // 任务B（机主令「Memory MCP 落地」）：知识图谱走 stdio 常驻子进程
-    // npx -y @modelcontextprotocol/server-memory@2.2.2（锁版本+守护+持久化
-    // .data/memory-graph.json，重启不丢）；启动失败如实报错绝不静默。
-    // action 语义 → server-memory 原语：add→create_entities+create_relations（含
-    // 写前查重）；query→search_nodes；list→read_graph。
     case 'kgmemory': {
-      const act = s(args.action) || 'add';
+      const act = s(args.action) || 'query';
       try {
         if (act === 'query') {
           const keyword = s(args.keyword) || s(args.entity) || s(args.target) || s(args.relation);
-          if (!keyword) return json({ ok: false, error: 'mcp_kg_memory query 需要查询词（keyword/entity/target）' }, 400);
-          const lines = await kgSearchNodes(keyword);
-          if (lines.length === 0) {
-            return json({ ok: true, text: `知识图谱里没有关于「${keyword}」的记录（如实口径：没查到就是没查到，不要编）。` });
-          }
-          return json({ ok: true, text: `知识图谱「${keyword}」检索结果（${lines.length} 条·Memory MCP 真实落库数据）：\n${lines.map((l) => `- ${l}`).join('\n')}` });
+          if (!keyword) return json({ ok: false, error: 'kgmemory query 需要查询词（keyword）' }, 400);
+          return json({ ok: true, text: await kgQuery(keyword) });
         }
         if (act === 'list') {
           const g = await kgReadGraph();
           const entityNames = (g.entities || []).map((e) => e.name || '').filter(Boolean);
           const rels = g.relations || [];
           if (entityNames.length === 0 && rels.length === 0) {
-            return json({ ok: true, text: '知识图谱当前为空——还没有任何实体关系。用 add（create_entities + create_relations）把机主的喜好/人物关系/住址习惯存进来。' });
+            return json({ ok: true, text: '知识图谱当前为空。' });
           }
           return json({
             ok: true,
             text: `知识图谱（${entityNames.length} 个实体，${rels.length} 条关系）：\n实体：${entityNames.join('、')}\n${rels.map((r) => `- ${r.from || '?'} —[${r.relationType || '?'}]→ ${r.to || '?'}`).join('\n')}`,
           });
         }
-        // add（指令式/自动记忆写入；查重+结构化三元组在 kgWriteTriple 内完成）
         const r = await kgWriteTriple(s(args.entity), s(args.relation), s(args.target), s(args.fact) || undefined);
         return json({ ok: r.ok, text: r.text });
       } catch (e) {
         const st = kgStatus();
-        return json({ ok: false, error: `Memory MCP 执行失败（${e instanceof Error ? e.message : String(e)}${st.lastError ? `；子进程：${st.lastError}` : ''}）——如实告诉机主写入/查询没成功，可重试` }, 500);
+        return json({ ok: false, error: `Memory MCP 执行失败（${e instanceof Error ? e.message : String(e)}${st.lastError ? `；子进程：${st.lastError}` : ''}）` }, 500);
       }
-    }
-    case 'search': {
-      const query = s(args.query);
-      if (!query) return json({ ok: false, error: 'mcp_search 缺搜索关键词（query）' }, 400);
-      let hits = await searchViaExa(query);
-      let source = 'Exa';
-      if (!hits) {
-        hits = await searchViaTavily(query);
-        source = 'Tavily';
-      }
-      if (!hits) {
-        hits = await searchViaZai(query);
-        source = '免费网页搜索';
-      }
-      return json({ ok: true, text: formatSearchHits(query, hits || [], source) });
-    }
-    case 'amap': {
-      const r = await callAmap(args);
-      return json({ ok: r.ok, text: r.text });
     }
     case 'weather': {
       const r = await callWeather(args);
-      return json({ ok: r.ok, text: r.text });
-    }
-    case 'hotlist': {
-      const r = await callHotlist(args);
-      return json({ ok: r.ok, text: r.text });
-    }
-    case 'express': {
-      const r = await callExpress(args);
-      return json({ ok: r.ok, text: r.text });
-    }
-    case 'exchange': {
-      const r = await callExchange(args);
-      return json({ ok: r.ok, text: r.text });
-    }
-    case 'train12306': {
-      const r = await callTrain12306(args);
       return json({ ok: r.ok, text: r.text });
     }
     case 'bilibili': {
@@ -1027,59 +392,8 @@ export async function POST(req: NextRequest): Promise<Response> {
   }
 }
 
-// ---------------- GET：可用性探测（设置页状态点） ----------------
+// ---------------- GET（提示信息；v4.0 通道探测功能已删） ----------------
 
 export async function GET(req: NextRequest): Promise<Response> {
-  if (req.nextUrl.searchParams.get('probe') !== '1') {
-    return json({ ok: true, hint: 'POST /api/mcp-proxy 执行 MCP 工具；GET ?probe=1 探测各通道可用性' });
-  }
-  const probe = async (fn: () => Promise<string>): Promise<string> => {
-    try {
-      return await fn();
-    } catch {
-      return '不可达';
-    }
-  };
-  const dbKeys = await readDbKeys();
-  const search = await probe(async () => {
-    const via = dbKeys.exa || process.env.EXA_API_KEY
-      ? 'Exa（已配 Key）'
-      : dbKeys.tavily || process.env.TAVILY_API_KEY
-        ? 'Tavily（已配 Key）'
-        : '免费源（无需 Key）';
-    return `在线（${via}）`;
-  });
-  const amap = await probe(async () =>
-    dbKeys.amap || process.env.AMAP_KEY ? '在线（已配 Key，真实数据）' : '在线（Key 未配，降级卡片模式）',
-  );
-  const weather = await probe(async () => {
-    const r = await callWeather({ city: '北京' });
-    return r.ok ? '在线（真实数据）' : `异常：${r.text.slice(0, 40)}`;
-  });
-  const hotlist = await probe(async () => {
-    const r = await callHotlist({ source: 'weibo' });
-    return r.ok ? '在线（实时榜单）' : `异常：${r.text.slice(0, 40)}`;
-  });
-  const express = await probe(async () => {
-    // 轻探测：无单号时验证快递100 域名连通（不实际查询）
-    const res = await fetchT('https://www.kuaidi100.com/', { headers: { 'user-agent': BROWSER_UA } }, 8000);
-    return res.ok || res.status === 200 ? '在线（快递100）' : `异常（HTTP ${res.status}）`;
-  });
-  const exchange = await probe(async () => {
-    const r = await callExchange({ from: 'USD', to: 'CNY' });
-    return r.ok ? '在线（欧洲央行牌价）' : `异常：${r.text.slice(0, 40)}`;
-  });
-  const train12306 = await probe(async () => {
-    const res = await fetchT('https://kyfw.12306.cn/otn/leftTicket/init', { headers: { 'user-agent': BROWSER_UA } }, 8000);
-    return res.status === 200 ? '在线（12306 官方）' : `异常（HTTP ${res.status}）`;
-  });
-  const bilibili = await probe(async () => {
-    const r = await callBilibili({ action: 'rank' });
-    return r.ok ? '在线（真实数据）' : `异常：${r.text.slice(0, 40)}`;
-  });
-  return json({
-    ok: true,
-    at: Date.now(),
-    channels: { search, amap, weather, hotlist, express, exchange, train12306, bilibili },
-  });
+  return json({ ok: true, hint: 'POST /api/mcp-proxy 执行 MCP 工具（weather / bilibili / kgmemory）' });
 }

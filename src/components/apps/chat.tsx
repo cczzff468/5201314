@@ -191,7 +191,7 @@ import { buildPhotoDescHistory, buildPhotoTagRule, extractPhotoTags, generateCha
 import { autoCardText } from '@/lib/textcard';
 import { TextCardActionSheet, TextCardBubble } from '@/components/apps/text-card-bubble';
 import { ImageRegenSheet } from '@/components/apps/image-regen-sheet';
-import { ImagePendingBubble, WxPhotoViewer } from './photo-stack';
+import { ImagePendingBubble, ImageRegenOverlay, WxPhotoViewer } from './photo-stack';
 import { displayNameOf, isFriendIn, withDisplayNames, activeAccountIdOf, relationForAccount, remarkForApp, type ContactRecord } from '@/lib/contacts';
 import { chatBadge } from '@/lib/unread-store';
 import { BUBBLE_MENU_ICONS, BubbleActionMenu, computeBubbleMenuPos, useBubbleLongPress, type BubbleMenuItem, type BubbleMenuPos } from './bubble-menu';
@@ -253,7 +253,7 @@ interface ChatMsg {
    *  desc 为照片描述——AI 历史可读「[图片]（图片内容：…）」、相册存档与决策日志共用；
    *  fromCard = 文字图片卡片转出的图（长按可重新生成；AI 卡片转图带角色锁脸，我的卡片不带）；
    *  prevSrc = 重新生成前的上一版图（支持恢复：长按菜单「恢复上一张」，src↔prevSrc 互换） */
-  img?: { src: string; desc: string; fromCard?: boolean; prevSrc?: string; pending?: boolean };
+  img?: { src: string; desc: string; fromCard?: boolean; prevSrc?: string; pending?: boolean; /** v4.0 重新生成中标记 */ regen?: boolean };
   /** 文字图片卡片数据（kind==='textcard' 时有效）：印在卡片上的文字（AI 代笔/用户代写），无生图依赖 */
   card?: { text: string };
   /** 错误占位消息（历史遗留数据：旧版流失败/空回复落库的错误文案）：新版失败不再落占位消息，
@@ -1745,7 +1745,7 @@ function ChatView({
    * deliver：投递函数（回合内 = startAiTurn 的 enqueueBatch；退出网页接力 = deliverBgItems 的 bgEnqueueBatch）
    */
   const flushPhotoJobs = useCallback(
-    (deliver: (built: ChatMsg[]) => void) => {
+    (deliver: (built: ChatMsg[]) => void | Promise<void>) => {
       const jobs = photoJobsRef.current;
       photoJobsRef.current = [];
       // F3 照片任务持久化：快照消费即清（入队时已在 buildReplyMsgs 同步落快照，进程被杀后挂载补发）
@@ -1783,15 +1783,13 @@ function ChatView({
       }
       const charName = peerLabel;
       for (const job of jobs.slice(0, 2)) {
-        // v3.0 生图体验重构（机主令「拒绝空白」）：立刻插入占位气泡（方形占位 + 旋转
-        // Loading），生图完成原地替换为真实图片；失败原地降级为【文字图片】卡片——
-        // 不弹红色报错、不插「生成失败」系统行。
+        /* v4.0 占位卡顺序根修（机主令「图片会被后面的消息弄到后面，表情也是」）：
+           占位卡改走投递队列（旧版绕过队列直接 setMsgs，与打字节奏排队中的文字/表情
+           顺序错乱），生图等占位卡落位后再开跑。 */
         const pid = uid();
-        setMsgs((prev) => [
-          ...prev,
-          { id: pid, role: 'assistant', content: '', time: Date.now(), kind: 'image' as const, img: { src: '', desc: job.desc, pending: true } },
-        ]);
+        const placeholder: ChatMsg = { id: pid, role: 'assistant', content: '', time: Date.now(), kind: 'image', img: { src: '', desc: job.desc, pending: true } };
         void (async () => {
+          await deliver([placeholder]);
           try {
             const r = await generateCharacterPhoto({ cfg, contactId: cid, desc: job.desc, charName, useRef: job.useRef });
             void addAlbum(cid, r.src, { desc: job.desc, origin: 'ai' });
@@ -2767,6 +2765,10 @@ function ChatView({
             : x,
         ),
       );
+    }
+    // v4.0 重新生成中断清扫：残留的 regen 遮罩清除（旧图保留）
+    if (msgs.some((m) => m.kind === 'image' && m.img?.regen)) {
+      setMsgs((prev) => prev.map((x) => (x.kind === 'image' && x.img?.regen ? { ...x, img: { ...x.img, regen: false } } : x)));
     }
     const rawText = kvGet<string>(`sms-photo-jobs:${storageKey}`);
     if (!rawText) return;
@@ -3824,6 +3826,8 @@ function ChatView({
     // 机主令（点重新生成后弹层立即消失）：面板先收起，生图后台继续；成功 → 原地替换 + toast；失败 → toast
     setRegenImgId(null);
     setRegenImgError('');
+    /* v4.0 重新生成占位（机主令「AI 重新生成图片的时候，让他有个占位，正在重新生成」） */
+    setMsgs((prev) => prev.map((x) => (x.id === target.id && x.kind === 'image' ? { ...x, img: { ...x.img, regen: true } } : x)));
     try {
       const cfg = useSettings.getState().imgGenConfig;
       const r =
@@ -3831,13 +3835,14 @@ function ChatView({
           ? await generateCharacterPhoto({ cfg, contactId: wbContactId ?? '', desc, charName: peer.name || peer.title, useRef: true })
           : await generateCharacterPhoto({ cfg, contactId: '', desc, charName: '文字图片', useRef: false });
       // G2：旧图存入 prevSrc（长按「恢复上一张」可换回）；B2：AI 图片补相册（追加式，相册保留历史版本）
-      setMsgs((prev) => prev.map((x) => (x.id === target.id && x.kind === 'image' ? { ...x, img: { ...x.img, src: r.src, desc, prevSrc: x.img?.src } } : x)));
+      setMsgs((prev) => prev.map((x) => (x.id === target.id && x.kind === 'image' ? { ...x, img: { ...x.img, src: r.src, desc, prevSrc: x.img?.src, regen: false } } : x)));
       if (target.role === 'assistant' && wbContactId) {
         void addAlbum(wbContactId, r.src, { desc, origin: 'ai' });
       }
       showToast('已重新生成图片');
     } catch (e) {
-      // 面板已随提交关闭，内联错误不可见 → 改 toast（机主令 C）
+      // 面板已随提交关闭，内联错误不可见 → 改 toast（机主令 C）；失败清除占位遮罩（旧图保留）
+      setMsgs((prev) => prev.map((x) => (x.id === target.id && x.kind === 'image' ? { ...x, img: { ...x.img, regen: false } } : x)));
       showToast(e instanceof Error ? e.message : '图片生成失败');
     } finally {
       setRegenImgBusy(false);
@@ -4109,11 +4114,9 @@ function ChatView({
                    系统行——必须放行到下方 tool_status 分支渲染 ToolStatusBubble（居中毛玻璃胶囊）；
                    v2.4.5 sys.hide=true 的行（手机操作结果原文/坐标情报）只回喂 AI，屏上不渲染 */
                 m.sys.hide ? null :
-                <div className="mt-2.5 flex justify-center" data-testid="sms-sys-row">
-                  <span className="rounded-[4px] border border-black/15 bg-black/[0.06] px-2 py-[3px] text-[12px] leading-[1.4] text-black/55 dark:border-white/15 dark:bg-white/[0.1] dark:text-white/60">
-                    {m.sys.text}
-                  </span>
-                </div>
+                /* v4.0 统一胶囊（机主令「换头像/存相册等提示与工具胶囊同款」）：ToolStatusBubble
+                   plain 模式渲染——与「已调用麦当劳mcp」同一视觉，不再各自为政 */
+                <ToolStatusBubble tool={{ title: m.sys.text, status: 'done', plain: true }} />
               ) : m.blkreq ? (
                 /* 申请解除拉黑卡片：40-a 双向——角色发起（左侧，用户点同意/拒绝）/
                    用户发起（右侧，角色用标记决策，仅展示状态） */
@@ -4236,6 +4239,24 @@ function ChatView({
                         <span data-testid="sms-img-pending-wrap">
                           <ImagePendingBubble desc={m.img.desc} />
                         </span>
+                      ) : m.img?.regen ? (
+                        /* v4.0 重新生成占位：旧图叠「正在重新生成」毛玻璃遮罩 */
+                        <ImageRegenOverlay>
+                          <button
+                            type="button"
+                            data-testid="sms-img-bubble"
+                            aria-label="图片消息"
+                            onClick={() => setViewerSrc(m.img?.src ?? null)}
+                            className="block overflow-hidden rounded-[16px] active:opacity-80"
+                          >
+                            <img
+                              src={m.img.src}
+                              alt={m.img.desc || '图片消息'}
+                              className="block max-h-[220px] w-auto min-w-[110px] max-w-[168px] object-cover"
+                              loading="lazy"
+                            />
+                          </button>
+                        </ImageRegenOverlay>
                       ) : (
                       <button
                         type="button"

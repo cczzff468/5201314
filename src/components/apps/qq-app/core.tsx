@@ -103,7 +103,7 @@ export interface QQMsg {
   /** 图片消息附加数据：desc = 识图描述（AI 历史可读「[图片]（图片内容：…）」；旧记录图片只存 content=dataURL，无此字段照常兼容）；
    *  fromCard = 文字图片卡片转出的图（长按可重新生成；AI 卡片转图带角色锁脸，我的卡片不带）；
    *  prevSrc = 重新生成替换前保留的旧图（G2「恢复上一张」长按换回，再操作一次又换回新图，可来回切换） */
-  img?: { src?: string; desc?: string; fromCard?: boolean; prevSrc?: string; pending?: boolean };
+  img?: { src?: string; desc?: string; fromCard?: boolean; prevSrc?: string; pending?: boolean; /** v4.0 重新生成中标记：气泡叠「正在重新生成」占位遮罩 */ regen?: boolean };
   /** 文字图片卡片数据（kind='textcard'）：印在卡片上的文字（AI 代笔/用户代写），无生图依赖 */
   card?: { text: string };
   /** 红包/转账消息附加数据（随消息一并 localStorage 持久化） */

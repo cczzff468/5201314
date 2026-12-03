@@ -85,6 +85,7 @@ import { useChatDisplay } from '@/lib/ios/chat-display';
 import { fetchImGatewayStatus, useGatewayTyping } from '@/lib/ios/wx-cloud/gateway';
 import { qqBotLoginSnapshot } from '@/lib/ios/qq-connect';
 import { bubbleVisual, iosChatNew, isIosTheme, isLiquidTheme, isRetroTheme, TAIL_CLIP_LEFT, TAIL_CLIP_RIGHT, TAIL_CLIP_TOP_LEFT, TAIL_CLIP_TOP_RIGHT } from '@/lib/ios/bubble-style';
+import { BubbleTail } from '../bubble-tail';
 import { chatContactKey, chatCssScopeSelector, scopeCss } from '@/lib/ios/custom-css';
 import { chatPlaceholder, resolveQuickKeys } from '@/lib/ios/chat-decor';
 import { ChatQuickBar, type QuickBarItem } from '../chat-quick-bar';
@@ -198,7 +199,7 @@ import { FamilyBubble, FamilyDetailPage, LocationBubble, LocationPickerPage, Pay
 import { BOND_MSG_POINTS, ChatLayer, MsgPacket, QQMsg, QQUser, QQ_BLUE, addBondPoints, applyAiActions, bondHintTextOf, buildPersonaPrompt, cardStateLabel, collectPendingCards, compressImageFile, copyTextWithToast, drainAiEvents, expireStaleSingleCards, fmtChatTime, isTransferReceiptMsg, loadMsgs, nextCid, pushAiEvent, qqPatHistoryLine, qqQueueAdd, qqQueueDelete, qqQueuedTurns, qqQuoteTime, qqSessionEpoch, readQqClapText, richToQqMsg, saveMsgs, transferReceiptAiText, uid } from './core';
 import { qqUnreads } from './pages';
 import { QQ_QUICK_META, QqImageBubble, QqPlusGrid, QqStickerBubble, QqStickerPanel, QqTextCardSheet } from './stickers';
-import { ImagePendingBubble, WxPhotoViewer } from '../photo-stack';
+import { ImagePendingBubble, ImageRegenOverlay, WxPhotoViewer } from '../photo-stack';
 import { canPay, executePayment, fmtMoney, gainToWallet, loadBankCards, loadPayPwd, loadWallet, methodLabel, round2 } from './wallet';
 import { QqAvatar, QqMetaUnderAvatar, QqMetaUnderBubble, QqQuoteThumb, qqMarkPeerRead } from './widgets';
 
@@ -1812,7 +1813,7 @@ export function ChatPage({
    * 接力回复传 bgEnqueueBatch——首条立即上屏），照片消息用全新 uid 不占 aiId 序列。
    */
   const flushPhotoJobs = useCallback(
-    (enqueue: (built: QQMsg[]) => void) => {
+    (enqueue: (built: QQMsg[]) => void | Promise<void>) => {
       const jobs = photoJobsRef.current;
       photoJobsRef.current = [];
       if (jobs.length === 0) return;
@@ -1832,15 +1833,13 @@ export function ChatPage({
         return;
       }
       for (const job of jobs.slice(0, 2)) {
-        // v3.0 生图体验重构（机主令「拒绝空白」）：立刻插入占位气泡（方形占位 + 旋转
-        // Loading），生图完成原地替换为真实图片（QQ 端 content=img.src=dataURL 同步写）；
-        // 失败原地降级为【文字图片】卡片——不弹红色报错、不插「生成失败」系统行。
+        /* v4.0 占位卡顺序根修（机主令「图片会被后面的消息弄到后面，表情也是」）：
+           旧版占位卡绕过投递队列直接 setMsgs 追加——还在打字节奏排队的文字/表情包
+           消息后落盘，顺序错乱。改为走同一条投递队列，生图等占位卡落位后再开跑。 */
         const pid = uid();
-        setMsgs((prev) => [
-          ...prev,
-          { id: pid, role: 'peer', content: '', time: Date.now(), kind: 'image' as const, img: { src: '', desc: job.desc, pending: true } },
-        ]);
+        const placeholder: QQMsg = { id: pid, role: 'peer', content: '', time: Date.now(), kind: 'image', img: { src: '', desc: job.desc, pending: true } };
         void (async () => {
+          await enqueue([placeholder]);
           try {
             const r = await generateCharacterPhoto({ cfg, contactId: peer.id, desc: job.desc, charName: peer.name, useRef: job.useRef });
             void addAlbum(peer.id, r.src, { desc: job.desc, origin: 'ai' });
@@ -3189,6 +3188,10 @@ export function ChatPage({
         ),
       );
     }
+    // v4.0 重新生成中断清扫：残留的 regen 遮罩清除（旧图保留）
+    if (msgs.some((m) => m.kind === 'image' && m.img?.regen)) {
+      setMsgs((prev) => prev.map((x) => (x.kind === 'image' && x.img?.regen ? { ...x, img: { ...x.img, regen: false } } : x)));
+    }
     const kvKey = `qq-photo-jobs:${sessionKey}`;
     const saved: unknown = kvGet<unknown>(kvKey);
     kvDel(kvKey);
@@ -4184,6 +4187,8 @@ export function ChatPage({
     // 机主令（点重新生成后弹层立即消失）：面板先收起，生图后台继续；成功 → 原地替换 + toast；失败 → toast
     setRegenImgId(null);
     setRegenImgError('');
+    /* v4.0 重新生成占位（机主令「AI 重新生成图片的时候，让他有个占位，正在重新生成」） */
+    setMsgs((prev) => prev.map((x) => (x.id === target.id && x.kind === 'image' ? { ...x, img: { ...x.img, regen: true } } : x)));
     try {
       const cfg = useSettings.getState().imgGenConfig;
       const r =
@@ -4195,11 +4200,12 @@ export function ChatPage({
       // 替换时把旧图存进 prevSrc（G2「恢复上一张」：长按菜单换回，可来回切换）；
       // QQ 图片 dataURL 存 content，img.src 同步更新（desc 同步，fromCard/prevSrc 标记展开保留）
       setMsgs((prev) =>
-        prev.map((x) => (x.id === target.id && x.kind === 'image' ? { ...x, content: r.src, img: { ...x.img, src: r.src, desc, prevSrc: x.img?.src } } : x)),
+        prev.map((x) => (x.id === target.id && x.kind === 'image' ? { ...x, content: r.src, img: { ...x.img, src: r.src, desc, prevSrc: x.img?.src, regen: false } } : x)),
       );
       onToast('已重新生成图片');
     } catch (e) {
-      // 面板已随提交关闭，内联错误不可见 → 改 toast（机主令 C）
+      // 面板已随提交关闭，内联错误不可见 → 改 toast（机主令 C）；失败清除占位遮罩（旧图保留）
+      setMsgs((prev) => prev.map((x) => (x.id === target.id && x.kind === 'image' ? { ...x, img: { ...x.img, regen: false } } : x)));
       onToast(e instanceof Error ? e.message : '图片生成失败');
     } finally {
       setRegenImgBusy(false);
@@ -4841,11 +4847,8 @@ export function ChatPage({
                 /* 系统提示行（拉黑/解除拉黑等状态变更）：居中半透明胶囊，与撤回行同款；
                    v2.4.5 sys.hide（手机操作结果原文/坐标情报）只回喂 AI，屏上不渲染 */
                 m.sys.hide ? null :
-                <div data-testid="qq-sys-row" className="mb-3 text-center">
-                  <span className="inline-block rounded-[4px] border border-black/15 bg-white/75 px-2 py-[3px] text-[12px] leading-[1.4] text-black/50 dark:border-white/15 dark:bg-white/[0.13] dark:text-white/60">
-                    {m.sys.text}
-                  </span>
-                </div>
+                /* v4.0 统一胶囊：ToolStatusBubble plain 模式（换头像/存相册/拉黑等提示与工具胶囊同款） */
+                <ToolStatusBubble tool={{ title: m.sys.text, status: 'done', plain: true }} />
               ) : m.kind === 'tool_status' && m.tool ? (
                 /* 工具调用状态气泡（毛玻璃椭圆胶囊）：居中显示，不带头像/不带气泡尾巴；
                    v2.3 修复：分支提前到头像行【之前】命中——之前落在头像行内部导致气泡左侧
@@ -5078,7 +5081,14 @@ export function ChatPage({
                       }}
                       className="min-w-0"
                     >
-                      <QqImageBubble src={m.content} />
+                      {m.img?.regen ? (
+                        /* v4.0 重新生成占位：旧图叠「正在重新生成」毛玻璃遮罩 */
+                        <ImageRegenOverlay>
+                          <QqImageBubble src={m.content} />
+                        </ImageRegenOverlay>
+                      ) : (
+                        <QqImageBubble src={m.content} />
+                      )}
                     </div>
                     <QqMetaUnderBubble m={m} cfg={chatDisplay} />
                   </div>
@@ -5277,39 +5287,38 @@ export function ChatPage({
                           顶端线、向头像侧上挑）——行容器 items-start 气泡顶=头像顶，尾巴
                           恒在头像顶部同一位置，文字向下延伸。
                           im/ios 尾巴每条气泡都渲染（v3.8 废除组尾限制） */}
+                      {/* 气泡小尾巴 v4.0 违和修复（机主令「QQ 气泡小尾巴有点违和」）：
+                          旧版 TAIL_CLIP_TOP_* 顶部剪影换成参考图同款【水滴弯钩】（与微信
+                          BubbleTail 同一几何——参考图验证过的自然曲线），挂顶角、尖端钉在
+                          头像顶端线、文字向下延伸；im/ios/古早/iOS 主题四路全部统一同一形状 */}
                       {(bvis.tail === 'im' || bvis.tail === 'ios') && (
-                        <span
-                          aria-hidden="true"
-                          className={`absolute top-0 ${mine ? '-right-[6px]' : '-left-[6px]'} h-[18px] w-[14px]${bvis.tailClass ? ` ${bvis.tailClass}` : ''}`}
-                          style={{
-                            clipPath: mine ? TAIL_CLIP_TOP_RIGHT : TAIL_CLIP_TOP_LEFT,
-                            ...(bvis.tailColor ? { backgroundColor: bvis.tailColor } : {}),
-                          }}
+                        <BubbleTail
+                          side={mine ? 'mine' : 'theirs'}
+                          color={bvis.tailColor}
+                          top={2}
                         />
                       )}
-                      {/* iOS 主题（七彩气泡样式·蓝色）：弯钩剪影尾巴 v3.8 上提挂顶角——
-                          每条气泡都带（尖端钉在头像顶端线），平色与气泡底一致无缝 */}
+                      {/* iOS 主题（默认蓝色泡）：水滴弯钩尾巴——每条气泡都带，平色与泡体一致 */}
                       {!bvis.override && iosAny && (
-                        <span
-                          aria-hidden="true"
-                          className={`absolute top-0 ${mine ? '-right-[6px]' : '-left-[6px]'} h-[18px] w-[14px] ${
-                            mine ? 'bg-[#147AFF] dark:bg-[#2C7DFF]' : 'bg-[#E9E9EB] dark:bg-[#262628]'
-                          }`}
-                          style={{ clipPath: mine ? TAIL_CLIP_TOP_RIGHT : TAIL_CLIP_TOP_LEFT }}
+                        <BubbleTail
+                          side={mine ? 'mine' : 'theirs'}
+                          color={mine ? '#147AFF' : '#E9E9EB'}
+                          fillClass={mine ? 'dark:fill-[#2C7DFF]' : 'dark:fill-[#262628]'}
+                          top={2}
                         />
                       )}
                       {bvis.tail === 'retro' && (
-                        <span
-                          aria-hidden="true"
-                          /* v3.8 尾巴上提：古早弯钩尾巴同样挂【顶角】——与七彩 im 尾巴同几何 */
-                          className={`absolute top-0 ${mine ? '-right-[6px]' : '-left-[6px]'} h-[18px] w-[14px] ${
-                            bvis.tailColor ? '' : mine ? 'rt-beak-mine' : 'rt-beak-theirs'
-                          }`}
-                          style={{
-                            clipPath: mine ? TAIL_CLIP_TOP_RIGHT : TAIL_CLIP_TOP_LEFT,
-                            ...(bvis.tailColor ? { background: bvis.tailColor } : {}),
-                          }}
-                        />
+                        bvis.tailColor ? (
+                          /* 古早自定义色：内联色（CSS fill 会盖过 attr——自定义色场景不传类） */
+                          <BubbleTail side={mine ? 'mine' : 'theirs'} color={bvis.tailColor} top={2} />
+                        ) : (
+                          /* 古早默认：渐变尾巴同色系平色（深色自适应走 fill 工具类，色值=rt-beak-* 同款） */
+                          <BubbleTail
+                            side={mine ? 'mine' : 'theirs'}
+                            fillClass={mine ? 'fill-[#C3C3C3] dark:fill-[#4E4E57]' : 'fill-[#B3CDE7] dark:fill-[#46648C]'}
+                            top={2}
+                          />
+                        )
                       )}
                       {/* QQ 引用卡（截图样式：气泡内深色圆角卡 —— 上行名字+时间+右角箭头，下行引用内容；回复内容在卡片下方）。
                           第十九轮修订：紧凑化（更小的内边距/字号，引用卡不再占大半个气泡）+ 引用文字用

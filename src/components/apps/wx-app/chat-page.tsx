@@ -27,7 +27,7 @@ import { stopVoicePlayback, VOICE_PLAY_ERROR_EVENT } from '@/lib/ios/voice-playe
 import { effectiveInterop } from '@/lib/ios/groups';
 import { buildCrossContextBlocks } from '@/lib/ios/cross-app-context';
 import { BUBBLE_MENU_ICONS, BubbleActionMenu, computeBubbleMenuPos, computeBubbleMenuPosLiquid, useBubbleLongPress, type BubbleMenuItem, type BubbleMenuPos } from '../bubble-menu';
-import { WxPhotoStack, WxPhotoViewer, ImagePendingBubble, findPhotoStackSpans, type PhotoStackItem } from '../photo-stack';
+import { WxPhotoStack, WxPhotoViewer, ImagePendingBubble, ImageRegenOverlay, findPhotoStackSpans, type PhotoStackItem } from '../photo-stack';
 import { LocalToast, useLocalToast } from '../page-toast';
 // Task 40 错误提示优化 + 草稿箱：错误分类与连续失败冷却、会话草稿持久化、失败灰字提示行组件
 import { CHAT_PARSE_FAIL_TEXT, CHAT_UNKNOWN_FAIL_TEXT, classifyChatError, cooldownRemainText, lastChatErrorDetail, recordChatFail, recordChatSuccess } from '@/lib/chat-errors';
@@ -1594,14 +1594,15 @@ export function ChatPage({
       return;
     }
     for (const job of jobs.slice(0, 2)) {
-      // v3.0 占位卡（机主令「拒绝空白」）：立刻插入占位气泡（绕过投递队列——「等待 API
-      // 返回期间必须立刻插入」），生图完成原地替换为真实图片（img.pending 翻转）。
+      /* v4.0 占位卡顺序根修（机主令「图片会被后面的消息弄到后面，表情也是」）：
+         旧版占位卡【绕过投递队列】直接 setMsgs 追加——前面还在打字节奏排队的文字/
+         表情包消息后落盘，占位卡被顶到它们上面（顺序错乱）。改为走同一条投递队列
+         （fast 档：0 延迟，落位即显示），生图等占位卡落位后再开跑——原地替换永远
+         找得到目标，顺序永远与文字/表情的出话顺序一致。 */
       const pid = uid();
-      setMsgs((prev) => [
-        ...prev,
-        { id: pid, role: 'peer', content: '', time: Date.now(), kind: 'image' as const, img: { src: '', desc: job.desc, pending: true } },
-      ]);
+      const placeholder: WxMsg = { id: pid, role: 'peer', content: '', time: Date.now(), kind: 'image', img: { src: '', desc: job.desc, pending: true } };
       void (async () => {
+        await scheduleAiDelivery<WxMsg>(sessionKey, [placeholder], deliverAiMsg, { initialDelay: 0, delay: () => 0 });
         try {
           const r = await generateCharacterPhoto({ cfg, contactId: peer.id, desc: job.desc, charName: peer.name, useRef: job.useRef });
           void addAlbum(peer.id, r.src, { desc: job.desc, origin: 'ai' });
@@ -1648,6 +1649,10 @@ export function ChatPage({
             : x,
         ),
       );
+    }
+    // v4.0 重新生成中断清扫：生成中途退出/刷新 → 残留的 regen 遮罩清除（旧图保留）
+    if (msgs.some((m) => m.kind === 'image' && m.img?.regen)) {
+      setMsgs((prev) => prev.map((x) => (x.kind === 'image' && x.img?.regen ? { ...x, img: { ...x.img, regen: false } } : x)));
     }
     const kvKey = `wx-photo-jobs:${sessionKey}`;
     const saved: unknown = kvGet<PhotoTag[]>(kvKey);
@@ -4110,6 +4115,9 @@ export function ChatPage({
     // 机主令（点重新生成后弹层立即消失）：面板先收起，生图后台继续；成功 → 原地替换 + toast；失败 → toast
     setRegenImgId(null);
     setRegenImgError('');
+    /* v4.0 重新生成占位（机主令「AI 重新生成图片的时候，让他有个占位，正在重新生成」）：
+       目标图片叠「正在重新生成」毛玻璃遮罩（img.regen），成功清除 + 换图、失败清除 */
+    setMsgs((prev) => prev.map((x) => (x.id === target.id && x.kind === 'image' ? { ...x, img: { ...x.img, regen: true } } : x)));
     try {
       const cfg = useSettings.getState().imgGenConfig;
       const r =
@@ -4117,12 +4125,13 @@ export function ChatPage({
           ? await generateCharacterPhoto({ cfg, contactId: peer.id, desc, charName: peer.name, useRef: true })
           : await generateCharacterPhoto({ cfg, contactId: '', desc, charName: '文字图片', useRef: false });
       // 替换时把旧图存进 prevSrc（G2「恢复上一张」：长按菜单换回，可来回切换）；desc 同步更新
-      setMsgs((prev) => prev.map((x) => (x.id === target.id && x.kind === 'image' ? { ...x, img: { ...x.img, src: r.src, desc, prevSrc: x.img?.src } } : x)));
+      setMsgs((prev) => prev.map((x) => (x.id === target.id && x.kind === 'image' ? { ...x, img: { ...x.img, src: r.src, desc, prevSrc: x.img?.src, regen: false } } : x)));
       // B2 与自动生成同口径：AI 图片重新生成成功入角色相册（我的图/卡片转图不入）
       if (target.role === 'peer') void addAlbum(peer.id, r.src, { desc, origin: 'ai' });
       onToast('已重新生成图片');
     } catch (e) {
-      // 面板已随提交关闭，内联错误不可见 → 改 toast（机主令 C）
+      // 面板已随提交关闭，内联错误不可见 → 改 toast（机主令 C）；失败清除占位遮罩（旧图保留）
+      setMsgs((prev) => prev.map((x) => (x.id === target.id && x.kind === 'image' ? { ...x, img: { ...x.img, regen: false } } : x)));
       onToast(e instanceof Error ? e.message : '图片生成失败');
     } finally {
       setRegenImgBusy(false);
@@ -5036,11 +5045,8 @@ export function ChatPage({
               /* 系统提示行（拉黑/解除拉黑等状态变更）：居中半透明胶囊，与撤回行同款；
                  v2.4.5 sys.hide（手机操作结果原文/坐标情报）只回喂 AI，屏上不渲染 */
               m.sys.hide ? null :
-              <div data-testid="wx-sys-row" className="py-1.5 text-center">
-                <span className="inline-block rounded-[4px] border border-black/15 bg-white/75 px-2 py-[3px] text-[12px] leading-[1.4] text-black/50 dark:border-white/15 dark:bg-white/[0.13] dark:text-white/60">
-                  {m.sys.text}
-                </span>
-              </div>
+              /* v4.0 统一胶囊：ToolStatusBubble plain 模式（换头像/存相册/拉黑等提示与工具胶囊同款） */
+              <ToolStatusBubble tool={{ title: m.sys.text, status: 'done', plain: true }} />
             ) : m.kind === 'tool_status' && m.tool ? (
               /* 工具调用状态气泡（毛玻璃椭圆胶囊）：居中显示，不带头像/不带气泡尾巴；
                  v2.3 修复：分支提前到头像行【之前】命中——之前落在头像行内部导致气泡左侧
@@ -5305,13 +5311,23 @@ export function ChatPage({
                   </div>
                 </div>
               ) : m.kind === 'image' && m.img ? (
-                /* 显示设置：图片/语音/表情列容器挂气泡下元信息（与文本分支同构） */
+                /* 显示设置：图片/语音/表情列容器挂气泡下元信息（与文本分支同构）；
+                    v4.0 img.regen（正在重新生成）→ 旧图上叠占位遮罩 */
                 <div className={`flex min-w-0 max-w-[calc(100%-92px)] flex-col ${m.role === 'me' ? 'items-end' : 'items-start'}`}>
                   <div className="min-w-0">
-                    <ImageMsgBubble src={m.img.src} onClick={() => {
-                      const src = m.img?.src;
-                      if (src) setViewer({ urls: [src], index: 0 }); // 空串保护：无 src 不打开
-                    }} />
+                    {m.img.regen ? (
+                      <ImageRegenOverlay>
+                        <ImageMsgBubble src={m.img.src} onClick={() => {
+                          const src = m.img?.src;
+                          if (src) setViewer({ urls: [src], index: 0 });
+                        }} />
+                      </ImageRegenOverlay>
+                    ) : (
+                      <ImageMsgBubble src={m.img.src} onClick={() => {
+                        const src = m.img?.src;
+                        if (src) setViewer({ urls: [src], index: 0 }); // 空串保护：无 src 不打开
+                      }} />
+                    )}
                   </div>
                   <WxMetaUnderBubble m={m} cfg={chatDisplay} />
                 </div>

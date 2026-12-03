@@ -126,7 +126,7 @@ export function RedPacketBubble({ packet, showOpen, onClick, mine = false }: { p
           终态灰卡 filter 作用于父按钮尾巴自动褪色 */}
       <span
         aria-hidden="true"
-        className={`chat-card-tail absolute top-1/2 -translate-y-1/2 h-[13px] w-[13px] rotate-45 ${mine ? '-right-[3px]' : '-left-[3px]'}`}
+        className={`chat-card-tail absolute top-[26px] -translate-y-1/2 h-[13px] w-[13px] rotate-45 ${mine ? '-right-[3px]' : '-left-[3px]'}`}
         style={{ backgroundColor: '#F5455C', borderRadius: mine ? '2px 3px 2px 2px' : '2px 2px 2px 3px' }}
       />
       {/* 卡身：圆角 + overflow-hidden 只裁内容层（封面纹样/弧形），不再裁掉尾巴 */}
@@ -199,7 +199,7 @@ export function TransferBubble({ packet, mine, received, onClick }: { packet: Ms
           颜色跟卡体渐变（转账蓝起点） */}
       <span
         aria-hidden="true"
-        className={`chat-card-tail absolute top-1/2 -translate-y-1/2 h-[13px] w-[13px] rotate-45 ${mine ? '-right-[3px]' : '-left-[3px]'}`}
+        className={`chat-card-tail absolute top-[26px] -translate-y-1/2 h-[13px] w-[13px] rotate-45 ${mine ? '-right-[3px]' : '-left-[3px]'}`}
         style={{ backgroundColor: '#29ABF2', borderRadius: mine ? '2px 3px 2px 2px' : '2px 2px 2px 3px' }}
       />
       {/* 卡身：圆角 + overflow-hidden 只裁内容层，不再裁掉尾巴 */}
@@ -238,7 +238,7 @@ export function FamilyBubble({ fam, mine, peerName, onClick }: { fam: QQFamData;
           颜色跟卡体渐变（亲属卡起点金） */}
       <span
         aria-hidden="true"
-        className={`chat-card-tail absolute top-1/2 -translate-y-1/2 h-[13px] w-[13px] rotate-45 ${mine ? '-right-[3px]' : '-left-[3px]'}`}
+        className={`chat-card-tail absolute top-[26px] -translate-y-1/2 h-[13px] w-[13px] rotate-45 ${mine ? '-right-[3px]' : '-left-[3px]'}`}
         style={{ backgroundColor: '#F7D488', borderRadius: mine ? '2px 3px 2px 2px' : '2px 2px 2px 3px' }}
       />
       {/* 卡身：圆角 + overflow-hidden 只裁内容层，不再裁掉尾巴 */}

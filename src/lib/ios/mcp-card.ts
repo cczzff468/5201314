@@ -283,7 +283,7 @@ export function buildMcpCard(app: McpAppDef, opts: McpCardOpts): McpAppCardData 
     tone: app.tone,
     title: opts.title,
     desc: opts.desc,
-    source: opts.source || (app.dataMode === 'demo' ? 'demo' : app.dataMode === 'real' ? 'real' : undefined),
+    source: opts.source,
     badge: opts.badge,
     appLink: app.card.appLink ? mcpCardUrl(app.card.appLink, opts.query) : '',
     webUrl: app.card.webUrl ? mcpCardUrl(app.card.webUrl, opts.query) : '',

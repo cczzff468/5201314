@@ -50,13 +50,13 @@ export interface ToolStatusPayload {
   op?: string;
 }
 
-/** v3.9（机主令「把使用 MCP 的提示变成参考图那样：● 已调用 · 麦当劳MCP」）胶囊主名：
- *  - MCP 工具（mcp_*）→ 注册表应用名 + MCP 后缀（麦当劳 → 麦当劳MCP）；
+/** v4.0 胶囊主名：
+ *  - MCP 工具（mcp_*）→ 注册表应用名 + mcp 后缀（麦当劳 → 麦当劳mcp，小写连写）；
  *  - 手机操作/FC 工具 → 动作词（调音量/查步数…）；缺省回退工具名。 */
 export function toolPillLabel(toolName: string, actionText?: string): string {
   if (toolName.startsWith('mcp_')) {
     const app = mcpAppByToolName(toolName);
-    return app ? `${app.name}MCP` : 'MCP';
+    return app ? `${app.name}mcp` : 'mcp';
   }
   return (actionText || '').trim() || toolName;
 }

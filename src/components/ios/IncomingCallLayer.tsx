@@ -436,7 +436,7 @@ function IncomingCallScreenImpl({ call }: { call: IncomingCallSnapshot }) {
         <h1 className="mt-1.5 max-w-full truncate text-[38px] font-semibold leading-[46px] tracking-tight">
           {call.name}
         </h1>
-        <p className="mt-1 text-[16px] text-white/60">语音通话邀请…</p>
+        {/* v4.0（机主令「来电界面上面的语音通话邀请···删除」）：邀请文案行移除，其余不变 */}
       </div>
 
       {/* 底部操作区：信息/提醒我 + 拒绝/接听 */}

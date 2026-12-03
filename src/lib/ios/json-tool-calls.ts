@@ -630,12 +630,15 @@ function sanitizeJsonStringNewlines(frag: string): string {
   return out;
 }
 
+/** v4.0 方括号标签前缀词全集（findBracketCallSpans 标签正则同步）——半截扣留前缀判定用 */
+const BRACKET_LABEL_WORDS = ['工具调用', 'MCP工具', 'MCP调用', '调用工具', 'mcp工具', 'mcp调用', 'MCP', 'mcp', '工具'];
+
 function findBracketCallSpans(text: string): CallSpanInfo[] {
   const infos: CallSpanInfo[] = [];
   if (!text || !text.includes('[') && !text.includes('【')) return infos;
   // v2.8 修正：标签正则不吞 '{'（吞了会把参数 JSON 的开括号吃掉导致 args 丢空）；
   // 前缀词补 plain MCP/mcp 变体；后随 '{' 由 braceStart 扫描处理
-  const labelRe = /[【[]\s*(?:工具调用|MCP工具|MCP调用|MCP|mcp工具|mcp调用|mcp)\s*[:：]\s*([A-Za-z_][A-Za-z0-9_]*)\s*[】\]]/g;
+  const labelRe = /[【[]\s*(?:工具调用|MCP工具|MCP调用|调用工具|MCP|mcp工具|mcp调用|mcp)\s*[:：]\s*([A-Za-z_][A-Za-z0-9_]*)\s*[】\]]/g;
   let m: RegExpExecArray | null;
   while ((m = labelRe.exec(text)) !== null) {
     const fn = m[1];
@@ -769,7 +772,10 @@ function unclosedXmlToolStart(text: string): number {
  */
 export function extractJsonToolCalls(text: string): Array<{ name: string; args: Record<string, unknown> }> {
   const out: Array<{ name: string; args: Record<string, unknown> }> = [];
-  if (!text || (!text.includes('{') && !text.includes('<'))) return out;
+  // v4.0：'[', '【' 也算「可能有调用」——方括号标签形状（[MCP调用:mcp_mcd]）无参数时
+  // 文本里既没有 '{' 也没有 '<'，旧版提前 return 导致无参标签调用原样泄漏进气泡
+  //（机主实测「点麦当劳收到 [MCP调用:mcp_mcd] 文本」根因）。
+  if (!text || (!text.includes('{') && !text.includes('<') && !text.includes('[') && !text.includes('【'))) return out;
   const seen = new Set<string>();
   for (const { call } of allCallSpans(text)) {
     const key = `${call.name}:${JSON.stringify(call.args)}`;
@@ -791,7 +797,9 @@ export function extractJsonToolCalls(text: string): Array<{ name: string; args: 
  */
 export function stripJsonToolCalls(text: string): string | null {
   if (!text) return null;
-  if (!text.includes('{') && !text.includes('<')) {
+  // v4.0：'[', '【' 同入判定（与 extractJsonToolCalls 同步）——无参数的
+  // [MCP调用:xx] 标签也要能被剥掉，绝不上屏。
+  if (!text.includes('{') && !text.includes('<') && !text.includes('[') && !text.includes('【')) {
     const t = text.trim();
     return t.length > 0 ? t : null;
   }
@@ -850,6 +858,17 @@ export function looksLikePartialToolJson(text: string): boolean {
   if (!text) return false;
   // v2.4.47 XML 半截扣留：未闭合的工具标签先判（<getStepCount> 单独一段没有 '{'）
   if (unclosedXmlToolStart(text) >= 0) return true;
+  // v4.0 方括号标签半截扣留：[MCP调用:mcp_mc（']' 还没来）/ [MCP调（半个前缀词）——
+  // 流式分段把标签拦腰撕开时单段不够成调用，扣住拼下一段再判定，防半截标签上屏
+  {
+    const tail = text.trimEnd();
+    const lastOpen = Math.max(tail.lastIndexOf('['), tail.lastIndexOf('【'));
+    if (lastOpen >= 0) {
+      const frag = tail.slice(lastOpen + 1).trim();
+      if (frag.length > 0 && frag.length <= 12 && BRACKET_LABEL_WORDS.some((w) => w.startsWith(frag))) return true;
+      if (/[【[]\s*(?:工具|MCP|mcp)(?:调用|工具)?\s*[:：]\s*[A-Za-z0-9_]*$/i.test(tail)) return true;
+    }
+  }
   if (!text.includes('{')) return false;
   const stack: number[] = [];
   let inStr = false;

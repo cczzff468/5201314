@@ -29,7 +29,7 @@
  *   区段长度 >3（即至少 4 张）才成堆；返回 [起,止] 闭区间下标数组。
  */
 
-import { useRef, useState } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { Loader2 } from 'lucide-react';
 
 export interface PhotoStackItem {
@@ -197,6 +197,25 @@ export function WxPhotoStack({
 }
 
 /** v3.0 生图占位卡（机主令「拒绝空白」）：方形占位 + 旋转 Loading，完成后原地替换为真实图片气泡 */
+/** v4.0 重新生成占位遮罩（机主令「AI 重新生成图片的时候，让他有个占位，正在重新生成」）：
+ *  旧图上叠半透明毛玻璃 + 菊花转 + 「正在重新生成」——生成期间不空白、不闪烁 */
+export function ImageRegenOverlay({ children }: { children: ReactNode }) {
+  return (
+    <div className="relative">
+      {children}
+      <div
+        aria-label="正在重新生成图片"
+        className="absolute inset-0 grid place-items-center overflow-hidden rounded-[6px] bg-white/60 backdrop-blur-[2px] dark:bg-black/50"
+      >
+        <span className="relative flex flex-col items-center gap-1.5">
+          <Loader2 className="h-6 w-6 animate-spin text-black/40 dark:text-white/50" strokeWidth={2} />
+          <span className="text-[11px] font-medium text-black/45 dark:text-white/50">正在重新生成</span>
+        </span>
+      </div>
+    </div>
+  );
+}
+
 export function ImagePendingBubble({ desc }: { desc?: string }) {
   return (
     <div

@@ -342,6 +342,73 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const SKIP_RE = /^\[?\s*(?:SKIP|跳过)\s*\]?$/i;
 
 /**
+ * v4.0 群聊发言顺序主持人（机主令「先是艾特，再是引用，都没有就按上下文的意思
+ * 看谁该先讲话、谁不接话」）：无 @ 无引用的回合，先发一次轻量 LLM 调用，按最近
+ * 消息 + 成员人设排定本轮「谁接话、按什么顺序」（不想说话的成员直接不进名单）。
+ * 任何失败/解析不出来 → 返回 null，调用方回落成员表原顺序（老行为，绝不卡聊天）。
+ */
+async function moderateGroupOrder(
+  apiConfig: { baseUrl?: string; model?: string; apiKey?: string; maxTokens?: number },
+  meName: string,
+  members: ContactRecord[],
+  nameOf: (c: ContactRecord) => string,
+  ctxLines: string[],
+): Promise<ContactRecord[] | null> {
+  if (members.length <= 1) return null; // 单成员无需排序
+  const roster = members
+    .map((c) => {
+      const ps = (c.persona ?? '').trim();
+      return `- ${nameOf(c)}${ps ? `：${ps.slice(0, 40)}` : ''}`;
+    })
+    .join('\n');
+  const recent = ctxLines.slice(-12).join('\n');
+  const sys =
+    '你是群聊导演，安排谁先接话。只输出一行成员名字（用顿号分隔），按「谁最应该先说」排顺序；不该说话的成员不要输出。禁止输出任何解释、标点以外的内容。';
+  const usr = `【群成员】\n${roster}\n\n【最近消息】\n${recent}\n\n机主刚发了新消息（最后一条）。按上下文判断哪些成员该接话、按什么顺序——话题跟谁相关、谁被问到、谁性格上会先插嘴就先说；完全无关的不要列。只输出名字（顿号分隔），没有人该说话就输出「无」。`;
+  try {
+    const ctl = new AbortController();
+    const timer = window.setTimeout(() => ctl.abort(), 12_000);
+    try {
+      const res = await fetch('/api/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          messages: [
+            { role: 'system', content: sys },
+            { role: 'user', content: usr },
+          ],
+          config: { ...apiConfig, maxTokens: Math.max(apiConfig.maxTokens ?? 0, 120) },
+        }),
+        signal: ctl.signal,
+      });
+      if (!res.ok || !res.body) return null;
+      const reader = res.body.getReader();
+      const dec = new TextDecoder();
+      let full = '';
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        full += dec.decode(value, { stream: true });
+      }
+      const t = full.trim();
+      if (!t || /无/.test(t.slice(0, 4))) return null;
+      const names = t.split(/[、,，\s\n]+/).map((x) => x.trim()).filter(Boolean);
+      if (names.length === 0) return null;
+      const picked: ContactRecord[] = [];
+      for (const n of names) {
+        const hit = [...members].sort((a, b) => nameOf(b).length - nameOf(a).length).find((c) => nameOf(c) === n || nameOf(c).startsWith(n) || n.includes(nameOf(c)));
+        if (hit && !picked.includes(hit)) picked.push(hit);
+      }
+      return picked.length > 0 ? picked : null;
+    } finally {
+      window.clearTimeout(timer);
+    }
+  } catch {
+    return null;
+  }
+}
+
+/**
  * AI 成员发红包/转账节流（同一角色短时间不连续发多次；内存态，按群会话+角色隔离）：
  * ① 提示词层：冷却期内注入「你刚发过，这轮别再发」规则；② 落盘层：冷却期内/同一轮里多出的
  * 红包/转账卡片直接丢弃（文字部分照常落盘）。与群规则里的「发钱纪律」配套。 */
@@ -3052,9 +3119,13 @@ export function WxGroupChatPage({
     setAtOpen(false);
     const base = draft.endsWith('@') ? draft.slice(0, -1) : draft;
     const nv = `${base}${base && !base.endsWith(' ') ? ' ' : ''}@${memberNameOf(c)} `;
+    /* v4.0 光标根修（机主令「艾特完别人光标会移到前面」）：旧版先 setDraft 再
+       rAF 聚焦——渲染重建 DOM 时输入框尚无焦点（renderRichValue 的光标落尾逻辑
+       跳过），事后 focus() 光标默认落在【开头】。改为先同步聚焦再改值：重建时
+       hadFocus=true → 光标正确落到文本末尾，继续输入位置正确。 */
+    inputRef.current?.focus();
     setDraft(nv);
     saveChatDraft('wx-group', gid, nv);
-    requestAnimationFrame(() => inputRef.current?.focus());
   };
 
   /** 解析文本里的 @ 提及（按成员显示名匹配，@名字 后必须跟边界——audit-chat #9 前缀误匹配修复）：
@@ -4014,8 +4085,39 @@ export function WxGroupChatPage({
         // 这层交集同时挡住「被踢出群的成员残留在 mention 解析来源里」——parseMentions 读组件
         // state members（踢人后靠 onUpdate({}) 触发宿主刷新），可能短暂滞后于群成员变动
         const mentioned = (trigger ? parseMentions(trigger.content) : []).filter((m) => all.includes(m));
-        const ordered =
-          mentioned.length > 0 ? [...mentioned, ...all.filter((m) => !mentioned.includes(m))] : all;
+        /* v4.0 群聊说话顺序（机主令「先是艾特，再是引用；都没有就按上下文的意思来」）：
+         * ① 被 @ 成员必答最优先（既有行为）；
+         * ② 用户消息【引用】了某成员的消息 → 该成员紧随被 @ 者之后（引用≈点名，必答档）；
+         * ③ 无 @ 无引用 → 主持人（moderateGroupOrder）按最近上下文排定谁该先接话/
+         *    谁不接话；排序失败回落全员成员表顺序（老行为）。 */
+        const quotedMember = (trigger?.quote?.id
+          ? [...loadGroupMsgs(gid), ...peekPendingMsgs<WxGroupMsg>(sKey)].find((x) => x.id === trigger.quote?.id) ?? null
+          : null) as WxGroupMsg | null;
+        const quotedTarget =
+          quotedMember && quotedMember.role === 'peer'
+            ? all.find((m) => m.id === quotedMember.senderId) ?? null
+            : null;
+        let ordered: ContactRecord[];
+        if (mentioned.length > 0 || quotedTarget) {
+          ordered = [
+            ...mentioned,
+            ...(quotedTarget && !mentioned.includes(quotedTarget) ? [quotedTarget] : []),
+            ...all.filter((m) => !mentioned.includes(m) && m !== quotedTarget),
+          ];
+        } else if (all.length > 1) {
+          // ③ 上下文排序：主持人失败/名单空 → 回落全员原顺序
+          const ctxLines = sortMsgsByTime(
+            [...loadGroupMsgs(gid), ...peekPendingMsgs<WxGroupMsg>(sKey)].filter(
+              (m) => m.kind !== 'notice' && !m.recalled,
+            ),
+          )
+            .slice(-12)
+            .map((m) => `${m.role === 'me' ? '机主' : m.senderName || '成员'}：${msgTextOf(m)}`);
+          const moderated = await moderateGroupOrder(apiConfig, '机主', all, memberNameOf, ctxLines);
+          ordered = moderated && moderated.length > 0 ? moderated : all;
+        } else {
+          ordered = all;
+        }
         if (ordered.length === 0) {
           // #25 全员禁言零反馈修复：本轮没有人能开口也落一条系统提示（notice 不进 AI 上下文不进记忆）；
           // 空路径提前收口，finally 的排队补跑照常走（下一轮再试，禁言到期自然恢复）
@@ -4055,7 +4157,7 @@ export function WxGroupChatPage({
           if (!gNow.memberIds.includes(char.id) || isGroupMuted(gNow, char.id)) continue;
           groupSpeaker.set(sKey, char.id);
           if (mountedRef.current) setSpeakerId(char.id);
-          const r = await runCharTurn(char, !mentioned.includes(char), turnImageSrcs);
+          const r = await runCharTurn(char, !mentioned.includes(char) && char !== quotedTarget, turnImageSrcs);
           results.push(r);
           // #27 级联素材：该成员本轮最后一条产出消息（已落盘或在投递队列尾巴），供回合结束后解析 @ 提及
           if (r === 'ok') {
@@ -4838,7 +4940,12 @@ export function WxGroupChatPage({
     items.push({ key: 'copy', label: '复制', icon: B.copy });
     items.push({ key: 'del', label: '删除', icon: B.del, danger: true });
     if (isText || isVoice) items.push({ key: 'edit', label: '编辑', icon: B.edit });
-    if (isText) items.push({ key: 'quote', label: '引用', icon: B.quote });
+    /* v4.0 群聊引用对齐单聊（机主令「群聊里面 AI 发的语音不能引用」）：文字之外，
+       语音/图片/表情/文字图片/位置/歌曲也能引用——引用卡按源消息类型显示快照
+       （msgSnapshotOf：语音→[语音]+转写文本、图片→[图片]+描述） */
+    const isQuotable =
+      isText || isVoice || m.kind === 'image' || m.kind === 'sticker' || m.kind === 'textcard' || m.kind === 'location' || m.kind === 'song';
+    if (isQuotable) items.push({ key: 'quote', label: '引用', icon: B.quote });
     items.push({ key: 'multi', label: '多选', icon: B.multi });
     items.push({ key: 'recall', label: '撤回', icon: B.recall });
     items.push({ key: 'forward', label: '转发', icon: B.forward });
