@@ -152,3 +152,158 @@ export function looksLikeMcdOrder(userText: string): boolean {
   // 品名里要有具体餐品词（巨无霸/麦辣/套餐/汉堡…），而不是泛词（外卖/东西/什么）
   return /(巨无霸|麦辣|板烧|麦乐鸡|薯条|可乐|圆筒|冰淇淋|汉堡|炸鸡|套餐|堡|鸡|派|可乐|咖啡|奶昔|麦旋风|派)/.test(item);
 }
+
+// ============================================================================
+// v6.2 统一意图路由器 · 设备/网页双轨域（机主令「把真机工具和网页工具分开，
+// 使用工具时先看真机有没有权限，没权限就用网页工具」）
+// ============================================================================
+//
+// 病根（机主实测）：选了真机模式问「我听了什么歌」，AI 却拿 getWebState
+// （网页手机的播放数据）回答——两套工具并存时模型随机挑错数据源。
+//
+// 根修：数据源选择权上收到代码层——
+//   真机模式 + 权限就绪  → 首轮强制真机工具（getNowPlaying 等）
+//   真机模式 + 权限缺失  → 首轮强制网页兜底工具（getWebState 等，并如实标注来源）
+//   网页模式            → 首轮强制网页工具
+// 模型只负责用人设话术转述结果，不负责选数据源。
+//
+// 新增一个真机域只需在 DEVICE_INTENT_DOMAINS 里注册一行（机主令「新接任何
+// MCP/工具只需注册一行路由，不再逐个修」的统一注册表口径）。
+
+import { getAiActionTarget } from './device-autonomy';
+
+/** 设备/网页双轨意图域 */
+export interface DeviceIntentDomain {
+  /** 域 id */
+  id: string;
+  /** 意图标签（日志/话术用） */
+  label: string;
+  /** 意图正则（动作/提问导向；命中即视为该域诉求） */
+  re: RegExp;
+  /** 真机工具名（真机模式+权限就绪时首轮强制注入的唯一工具） */
+  deviceTool: string;
+  /** 网页兜底工具名（真机无权限/网页模式时强制；空 = 该域无网页孪生，真机不就绪不硬路由） */
+  webFallbackTool?: string;
+  /**
+   * 真机就绪探测（异步；返回 true=权限就绪可走真机工具）。
+   * 缺省恒 true（无特殊权限要求的域）。探测必须轻量（读静态快照级）。
+   */
+  deviceReady?: () => Promise<boolean>;
+  /** 需要在首轮注入的系统提示（如实告知数据来源/降级原因） */
+  fallbackNote?: string;
+}
+
+/**
+ * 双轨意图域清单（顺序 = 优先级）。
+ * 正则保守设计：必须显式包含动作/疑问词，防止闲聊误命中。
+ */
+const DEVICE_INTENT_DOMAINS: DeviceIntentDomain[] = [
+  {
+    id: 'music',
+    label: '听歌数据源',
+    // 「我在听什么歌/刚才听了啥/耳机里放的什么」——问的是机主自己的收听，不是让 AI 推荐
+    re: /(我|俺)?(现在|这会儿|正|刚才|刚刚|今天)?(在)?(听|放|播|循环)(着|的)?(什么|啥|哪些|哪首)(歌|曲|音乐|歌单)|耳机?(里)?(放|播)的?(什么|啥)|now ?playing|(我|俺)(今天|刚才|刚刚)?(听)(了|过)(什么|哪些|啥)(歌|曲|音乐)/,
+    deviceTool: 'getNowPlaying',
+    webFallbackTool: 'getWebState',
+    // 探测：通知使用权（MediaListenerService 的数据源）+ 新 APK 方法在场
+    deviceReady: async () => {
+      try {
+        const { isNativePerception, nativeGetNowPlaying } = await import('./native-perception');
+        if (!isNativePerception()) return false;
+        const r = await nativeGetNowPlaying();
+        // null=非原生环境；reason=old-apk（旧壳没这方法）/needPermission（没开通知使用权）
+        if (!r) return false;
+        return r.reason !== 'old-apk' && r.reason !== 'needPermission';
+      } catch {
+        return false;
+      }
+    },
+    fallbackNote:
+      '（系统路由：真机通知使用权未授予，本轮用网页手机的数据回答。如实告诉机主：现在看到的是手机模拟器里的播放数据，想听真机的歌，去设置→通知使用权打开授权。）',
+  },
+  {
+    id: 'battery',
+    label: '电量数据源',
+    re: /(电量|还(剩|有)多少电|电池(状态|还剩|多少)|充满(电|了吗)|充电(充|到)(了多少|满)|掉电(快|严重))/,
+    deviceTool: 'getBatteryStatus',
+    webFallbackTool: 'getWebState',
+    // 电量是普通权限（无需探测），真机模式恒走真机
+    fallbackNote:
+      '（系统路由：真机通道不可用，本轮用网页手机的数据回答，并如实标注数据来自手机模拟器。）',
+  },
+  {
+    id: 'foreground',
+    label: '前台应用数据源',
+    re: /(我)?(现在|这会儿|刚才)?(在)?(用|玩|刷|开)(的)?(是)?(什么|啥|哪个)(App|应用|软件|程序)|我(在)?(干|做)(什么|啥)|(看|查)一?下(我|我?的)?(手机|屏幕)上?(在)?(开|用|跑)(着)?(什么|啥)/,
+    deviceTool: 'getForegroundApp',
+    // 前台应用无网页等价物（网页模式问「我在用什么」就是网页手机自己）——网页模式不硬路由
+    webFallbackTool: 'getWebState',
+    fallbackNote:
+      '（系统路由：真机使用情况权限未就绪，本轮看的是网页手机的当前界面，如实标注来源。）',
+  },
+  {
+    id: 'lockapp',
+    label: '锁应用（真机工具集）',
+    // 锁/冻结/封 + 应用对象；与 APP_MGMT_EXCLUDE_RE（MCP 域排除）同口径——这里正是承接方
+    re: /(锁|冻结|封|没收)(死|住|了|一下|会儿)?(这|那|个)?(抖音|小红书|红书|快手|B站|哔哩|QQ|微信|微博|贴吧|知乎|豆瓣|虎扑|王者荣耀|吃鸡|原神|淘宝|京东|拼多多|美团|饿了|滴滴|浏览器|视频|音乐|网易云|游戏|应用|App|软件|软件)|(把|给|将)[\u4e00-\u9fa5A-Za-z0-9]{1,12}(给)?(锁|冻结|封)(了|住|上|起来)/,
+    deviceTool: 'freezeRealApp',
+    // 网页模式锁网页孪生（freezeApp）；真机模式无权限时不硬路由——执行层会给出权限指引
+    webFallbackTool: 'freezeApp',
+  },
+  {
+    id: 'opensettings',
+    label: '打开系统设置',
+    re: /(打开|开|进|去|进入|调)(一?下|个)?(系统)?设置(页|面|里|中心)?|设置(页|页面)?(给)?(我)?(打|拽?)开/,
+    deviceTool: 'openSystemSetting',
+  },
+  {
+    id: 'screen',
+    label: '锁屏/熄屏',
+    re: /(锁屏|锁个屏|熄屏|息屏|把屏幕(关|熄|锁|黑)|关(掉)?屏幕|屏幕(关|黑)(掉|了)|黑屏(一?下|警告))/,
+    deviceTool: 'lockScreenPhone',
+    // 网页孪生：网页手机自己也有锁屏态（pressKey 网页版）——走 pressKey
+    webFallbackTool: 'pressKey',
+  },
+];
+
+/** 双轨域是否命中（同步、纯正则、零探测——toolRoundNeeded 判定用） */
+export function deviceIntentHit(userText: string): boolean {
+  const t = String(userText || '').trim();
+  if (!t) return false;
+  return DEVICE_INTENT_DOMAINS.some((d) => d.re.test(t));
+}
+
+export interface DeviceIntentRoute {
+  domain: DeviceIntentDomain;
+  /** 本轮强制注入的工具名（真机就绪=deviceTool；不就绪=webFallbackTool） */
+  toolName: string;
+  /** true=走真机工具；false=网页兜底 */
+  viaDevice: boolean;
+  /** 首轮注入的系统提示（数据来源/降级说明；空=无说明） */
+  note: string;
+}
+
+/**
+ * 解析双轨意图路由（异步：含权限探测）。
+ * 返回 null = 无双轨意图命中（正常 FC 流程）。
+ * 真机模式：权限就绪 → 强制真机工具；权限缺失 → 强制网页兜底（带来源说明）。
+ * 网页模式：有网页兜底的域 → 强制网页工具；无兜底的域 → null（正常流程）。
+ */
+export async function resolveDeviceRoute(userText: string): Promise<DeviceIntentRoute | null> {
+  const t = String(userText || '').trim();
+  if (!t) return null;
+  const domain = DEVICE_INTENT_DOMAINS.find((d) => d.re.test(t));
+  if (!domain) return null;
+  const deviceMode = getAiActionTarget() === 'device';
+  if (!deviceMode) {
+    // 网页模式：有网页孪生才硬路由；真机工具不注册，模型本来就只能用网页工具
+    if (!domain.webFallbackTool) return null;
+    return { domain, toolName: domain.webFallbackTool, viaDevice: false, note: '' };
+  }
+  const ready = domain.deviceReady ? await domain.deviceReady() : true;
+  if (ready) {
+    return { domain, toolName: domain.deviceTool, viaDevice: true, note: '' };
+  }
+  if (!domain.webFallbackTool) return null;
+  return { domain, toolName: domain.webFallbackTool, viaDevice: false, note: domain.fallbackNote || '' };
+}

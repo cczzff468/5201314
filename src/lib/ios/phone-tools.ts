@@ -48,7 +48,7 @@ import { PROMISE_CLAIM_RE, CARD_CLAIM_RE, MEMORY_CLAIM_RE, MEMORY_INSTRUCTION_RE
 import { enabledMcpApps } from './mcp-state';
 import { execMcpTool } from './mcp-client';
 // v6.0 代码级意图硬路由（机主令「AI 只负责对话人设，不负责选链路」）
-import { routeHardIntent, extractMcdItem, looksLikeMcdOrder } from './intent-dispatch';
+import { routeHardIntent, extractMcdItem, looksLikeMcdOrder, deviceIntentHit, resolveDeviceRoute } from './intent-dispatch';
 // v4.3 工具清单单一事实源守卫（机主令「删了的 MCP 不许再进 AI 的嘴」）：已删名单教学 + 收尾拦截
 import { detectRemovedMcpMention, buildRemovedMcpTruthLines, buildRemovedMcpNudge } from './mcp-truth';
 // v2.5.0 MCP 通道（真微信 weixin-mcp / 真QQ qqbot-mcp；v2.5.8 删企微）——AI 主动发消息/查通道
@@ -2071,6 +2071,10 @@ export function toolRoundNeeded(userText: string): boolean {
   // 在代码层决定链路（MCP 开=强制 / 关=降级卡片+提示配置），不再依赖任务动词正则的
   // 完备性（旧版「再点一次麦当劳」因量词「一次」不在任务正则里被误判成纯聊天）。
   if (routeHardIntent(normalized)) return true;
+  // v6.2 统一意图路由器·双轨域（机主令「真机工具和网页工具分开，先看权限再选链路」）：
+  // 听歌/电量/前台应用/锁应用/开设置/锁屏等双轨意图必进工具轮——链路在代码层决定
+  //（真机权限就绪=强制真机工具 / 缺失=网页兑底），模型不负责选数据源。
+  if (deviceIntentHit(normalized)) return true;
   if (looksLikeTaskInstruction(normalized)) return true; // 动手任务（含混合：带任务动词就进）
   if (CHAT_NATIVE_DEMAND_TEXT_RE.test(normalized)) return true; // 表情包/引用诉求：进内部直通/混合分流
   return false; // 纯闲聊：流式直连，工具误命中从机制上杜绝
