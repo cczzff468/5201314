@@ -302,6 +302,59 @@ export function mcpAppById(id: string): McpAppDef | undefined {
   return MCP_APPS.find((a) => a.id === id);
 }
 
+// ---------------- v4.3 工具清单单一事实源（机主令「删了的 MCP 不许再进 AI 的嘴」） ----------------
+
+/**
+ * 工具注册表版本号（单一事实源版本戳）：
+ * MCP_APPS 增删/变更时递增。客户端 mcp-truth.ts 对比本地记录的版本，不一致即触发
+ * 「三个同步点」：清 Memory 毒记忆 + 刷新教学清单 + 校验器按新名单拦截。
+ */
+export const MCP_TRUTH_VERSION = 'v4.3';
+
+/**
+ * 已删除的 MCP 能力词（v4.0 大精简 + 历轮下线的服务名/品牌词）：
+ * ——用途（三处，全部只消费这一份名单）：
+ *   1. 校验器：AI 回复里「无否定语境地提及」这些词（假装在用/声称可用）→ 拦截重生成；
+ *   2. Memory 清理：知识图谱三元组 + 记忆碎片里提及这些词的「工具可用性」毒事实 → 软删除；
+ *   3. 教学块：明确告诉 AI 这些服务已下线，机主要时如实说「没接上」。
+ * ——误杀防护：词命中≠违规。detectRemovedMcpMention 只在同句出现使用承诺/谎报/可用性
+ *   声称且无否定豁免（没接/未接入/暂不支持…）时才判违规——「瑞幸现在没接上哦」是正确话术。
+ * ——「美团」不在名单：站内美团 App 是真实能力；「知识图谱」不在名单：内部记忆通道仍真实存在。
+ */
+export const REMOVED_MCP_TERMS: readonly string[] = [
+  '瑞幸',
+  'luckin',
+  '跑腿',
+  '滴滴',
+  '12306',
+  '火车票',
+  '高铁票',
+  '车次',
+  '高德',
+  '百度地图',
+  '腾讯地图',
+  '快递查询',
+  '快递单号',
+  '汇率',
+  '热搜',
+  '热榜',
+  '全网热搜',
+  '联网搜索',
+  '微信读书',
+  'AIHOT',
+  '途牛',
+  '飞常准',
+  '滴答清单',
+  '滴答',
+  '百度网盘',
+  'Playwright',
+];
+
+/** 当前真实 MCP 能力中文名（教学块/nudge 话术拼装用；以 MCP_APPS 为唯一源头） */
+export function realMcpLabels(): string {
+  return MCP_APPS.map((a) => a.name).join('、');
+}
+
 /** 工具名 → 定义（execWebTool 分发用） */
 export function mcpAppByToolName(toolName: string): McpAppDef | undefined {
   return MCP_APPS.find((a) => a.toolName === toolName);

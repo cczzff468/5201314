@@ -47,6 +47,8 @@ import { PROMISE_CLAIM_RE, CARD_CLAIM_RE, MEMORY_CLAIM_RE, MEMORY_INSTRUCTION_RE
 // v2.7 MCP 扩展服务工具族（机主令「MCP 完善行动」）：注册表单一源头 + 统一执行层
 import { enabledMcpApps } from './mcp-state';
 import { execMcpTool } from './mcp-client';
+// v4.3 工具清单单一事实源守卫（机主令「删了的 MCP 不许再进 AI 的嘴」）：已删名单教学 + 收尾拦截
+import { detectRemovedMcpMention, buildRemovedMcpTruthLines, buildRemovedMcpNudge } from './mcp-truth';
 // v2.5.0 MCP 通道（真微信 weixin-mcp / 真QQ qqbot-mcp；v2.5.8 删企微）——AI 主动发消息/查通道
 import { imChannelSend, fetchAllImChannels, IM_CHANNELS, type ImChannelKind } from './im-channels';
 import {
@@ -2466,6 +2468,8 @@ function buildMcpDirectiveLines(): string[] {
     '- 卡片凭证制（机主令·铁律）：卡片是系统级动作——你调 mcp_* 工具后由系统自动渲染进聊天并登记回执，你的嘴不可信、回执才算数。只有工具结果明确写着「卡片已发出」时，你才能说卡片已发/发你了；工具没调或结果没说发了，就绝不能说「卡片发你了」，更不许找借口（网络卡了/被折叠了/稍等一下）——没发就是没发，如实说「卡片还没发出去，我现在补发」。',
     '- 工具输出禁止直出（机主令·铁律）：所有工具返回的内容（词典词条/知识图谱三元组/JSON/搜索结果/工具日志）必须由你消化后用口语转述——把「adj.伟大可靠的」词条格式、JSON 键名、「实体—[关系]→客体」箭头、【成功】/【失败】日志前缀这类机器格式原样贴进聊天是严重违规：事实保留、格式重写成你自己的话。',
     ...buildMcpTimingHints(),
+    // v4.3 单一事实源（同步点b：已删名单具体化——清单为准铁律从「泛声明」升级为「显式名单」）
+    ...buildRemovedMcpTruthLines(),
     'MCP 工具回传的结果与失败原因必须如实告诉机主——查到什么说什么、失败如实报，绝不假装成功。',
   ];
   return [...lines, ''];
@@ -2749,6 +2753,8 @@ export async function runPhoneToolRound(
     }
   }
   let usedTools = false;
+  // v4.3 同步点c（机主令「删了的 MCP 不许再进 AI 的嘴」）：幻觉能力拦截重生成计数（最多 1 次防循环）
+  let removedNudges = 0;
   // v2.4：默认轮次 12 → 24——批量工作流（获取清单 → 逐个冻结 17 个应用）跨轮
   // 链式调用需要更多回合，绝不因轮数上限把批量任务拦腰砍断
   const MAX_ROUNDS = opts?.maxRounds ?? 24;
@@ -2861,6 +2867,19 @@ export async function runPhoneToolRound(
       //   → 仍可 nudge 干工具部分，但提示词显式要求最终回复保留 [表情包:ID] 标记行；
       // ③ 本轮回复已带表情标记尝试 → 说明模型已正确发表情包，绝不 nudge。
       const stickerTried = ANY_STICKER_ATTEMPT_TEXT_RE.test(text);
+      // v4.3 同步点c：已删能力幻觉拦截（最优先——先于零工具空谈 nudge：机主要的是已删服务时
+      // 不该被逼去「调工具」（工具不存在，逼了只会逼出谎报），该改口为如实话术）。
+      // 命中条件：回复无否定语境地提及已删服务（假装在用/声称可用/谎报已办）且尚未拦截过。
+      // 正确话术（「这个功能现在还没接上哦」）含否定豁免词，不会被拦。
+      if (removedNudges === 0 && text.trim()) {
+        const removedHits = detectRemovedMcpMention(text);
+        if (removedHits.length > 0) {
+          removedNudges += 1;
+          convo.push({ role: 'assistant', content: text });
+          convo.push({ role: 'user', content: buildRemovedMcpNudge(removedHits) });
+          continue; // 纯文本重写轮（不 forceNext：不需要工具调用，只要改口如实）
+        }
+      }
       // v2.11 确定性兜底就绪（两条触发路径）：
       // ① 零工具路径：模型光嘴上答应被 nudge 过至少一次（exitNudges>=1）仍不动手 → 跳过第二次
       //    nudge 直接代执行（不再给模型第三次扯东扯西的机会）；

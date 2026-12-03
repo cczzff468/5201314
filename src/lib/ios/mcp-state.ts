@@ -17,7 +17,8 @@
  * ——与感知设置 perception.ts 同款范式）。
  */
 
-import { MCP_APPS, type McpAppDef } from './mcp-registry';
+import { MCP_APPS, type McpAppDef, REMOVED_MCP_TERMS, MCP_TRUTH_VERSION } from './mcp-registry';
+import { runMcpTruthSyncOnce } from './mcp-truth';
 
 const MCP_STATE_KEY = 'mcp-apps-v1';
 
@@ -74,10 +75,12 @@ export function syncMcpStateToGateway(): void {
   if (typeof window === 'undefined') return;
   try {
     const on = enabledMcpApps().map((a) => a.id);
+    // v4.3：附带已删名单与版本——网关侧回复引擎的「清单为准铁律」能拿到具体名单
+    // （未知字段旧网关忽略，零破坏）
     void fetch('/api/im-gateway?XTransformPort=3100', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ op: 'mcp-state', on }),
+      body: JSON.stringify({ op: 'mcp-state', on, removed: [...REMOVED_MCP_TERMS], truthVersion: MCP_TRUTH_VERSION }),
       signal: AbortSignal.timeout(8000),
     }).catch(() => undefined);
   } catch {
@@ -96,13 +99,29 @@ function scheduleGatewaySync(): void {
   }, 1500);
 }
 
+// v4.3 工具清单单一事实源（同步点 a+b）：开关变更 → 同步点a（清 Memory 毒记忆，
+// 防抖 2s——1.5s 内连续切换只清一次）+ 同步点b（教学清单/工具注册下一轮即新——
+// 站内每轮现场重建，无需显式刷新）。版本戳强制重跑（force）：开关变化可能伴随
+// 注册表变更，重跑一次 purge 幂等安全（无命中零删除）。
+let truthSyncTimer: ReturnType<typeof setTimeout> | null = null;
+function scheduleTruthSync(): void {
+  if (typeof window === 'undefined') return;
+  if (truthSyncTimer) clearTimeout(truthSyncTimer);
+  truthSyncTimer = setTimeout(() => {
+    truthSyncTimer = null;
+    runMcpTruthSyncOnce(true);
+  }, 2000);
+}
+
 /** 设置单个 MCP 开关（立即生效；工具注册/教学注入/互斥判定下一轮全按新值；
- *  v2.8：同时防抖直推真机网关——微信/QQ 通道的回复引擎下一轮也用新清单） */
+ *  v2.8：同时防抖直推真机网关——微信/QQ 通道的回复引擎下一轮也用新清单；
+ *  v4.3：同时触发三同步点——清 Memory 毒记忆（防抖幂等）+ 已删名单校验器自动生效） */
 export function setMcpEnabled(id: string, on: boolean): void {
   const st = loadState();
   st.on[id] = on;
   saveState(st);
   scheduleGatewaySync();
+  scheduleTruthSync();
 }
 
 /** 全量开关快照（设置页渲染用；返回新数组避免外部篡改） */

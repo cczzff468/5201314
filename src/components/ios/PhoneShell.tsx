@@ -570,6 +570,11 @@ export default function PhoneShell() {
       // v63 全局预设管理器：注册提示词状态同步读取源（kvGet 内存缓存）并同步服务端内存镜像
       //（phone/memory/moments/forum 等服务端组装提示词的路由此后读到用户设置）
       ensurePromptEntriesClientReady();
+      // v4.3 工具清单单一事实源：注册表版本升级（删/加 MCP 的代码变更）后首次开机
+      // 自动跑三同步点（清 Memory 毒记忆 + 教学清单/校验器按新名单生效）；幂等
+      //（版本一致零开销，清理失败下次开机重试）
+      const { runMcpTruthSyncOnce } = await import('@/lib/ios/mcp-truth');
+      runMcpTruthSyncOnce();
       // 多账号（Task 40）：为缺档案联系人的小号/匿名号自动建 user 档案（altOf 关联）——
       // 只读写 contacts store 与 kv，与 load()（只读 settings store）无依赖，并行省黑屏时间
       await Promise.all([ensureAccountOwnerContacts(), load()]);

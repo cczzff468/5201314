@@ -283,6 +283,103 @@ export async function kgReadGraph(): Promise<KgGraph> {
   return { entities, relations };
 }
 
+// ---------------- v4.3 单一事实源·Memory 毒记忆清理（机主令「删了的 MCP 还在嘴里」根因a） ----------------
+
+/** kgPurgeTerms 结果统计（如实汇报清了什么，绝不静默假装清过） */
+export interface KgPurgeResult {
+  ok: boolean;
+  text: string;
+  removedEntities: number;
+  removedRelations: number;
+  removedObservations: number;
+}
+
+/**
+ * 按关键词清洗知识图谱（同步点a：删除 MCP → 同步清除 Memory 里相关记忆）：
+ *  - 实体名命中（如「跑腿」「瑞幸」实体）→ delete_entities 整个删除；
+ *  - 关系任一端/关系名命中（如「用户 —[可用工具]→ 跑腿」）→ delete_relations 删除；
+ *  - observation 内容命中（实体本身是正常人物但观察值里存了工具可用性毒事实，
+ *    如「凡凡（会叫跑腿帮机主买东西）」）→ delete_observations 只删该条观察值，实体保留。
+ * 幂等：全部按当次 read_graph 快照计算，无命中即零删除（重复调用安全）。
+ * 图谱为空/子进程异常：ok=true、零删除、text 如实说明（空图谱不是错误）。
+ */
+export async function kgPurgeTerms(terms: readonly string[]): Promise<KgPurgeResult> {
+  const cleanTerms = (terms || []).map((t) => (t || '').trim()).filter(Boolean);
+  if (cleanTerms.length === 0) {
+    return { ok: true, text: '清洗词表为空，未执行任何删除。', removedEntities: 0, removedRelations: 0, removedObservations: 0 };
+  }
+  const hit = (s: string | undefined): boolean => {
+    const v = (s || '').trim();
+    if (!v) return false;
+    return cleanTerms.some((t) => v.includes(t));
+  };
+  try {
+    const g = await kgReadGraph();
+    const entities = g.entities || [];
+    const relations = g.relations || [];
+    if (entities.length === 0 && relations.length === 0) {
+      return { ok: true, text: '知识图谱当前为空，无需清理。', removedEntities: 0, removedRelations: 0, removedObservations: 0 };
+    }
+    // 1) 实体名命中（「瑞幸」「跑腿」这类毒实体——正常人物实体不会叫这些名）→ 整实体删除
+    const deadEntityNames = entities.map((e) => (e.name || '').trim()).filter((n) => hit(n));
+    const isDeadRef = (s: string | undefined): boolean => deadEntityNames.includes((s || '').trim());
+    // 2) 关系级联：任一端引用已删实体（孤儿关系一并清除——「用户 —[可用工具]→ 跑腿」
+    //    随「跑腿」实体删除；「用户 —[喜欢]→ 瑞幸」同理，验收口径「不再存在已删MCP相关事实」）
+    const deadRelations = relations.filter((r) => isDeadRef(r.from) || isDeadRef(r.to));
+    // 2b) 工具语义兜底：端点字符串命中已删词但没被级联（实体名带修饰没精确进 deadEntityNames
+    //     的场景——includes 命中即入 deadEntityNames，此路实际只接 relationType 自身含服务词
+    //     的极端写法），保持防御但不误删纯人物关系
+    const TOOL_SEM_REL_RE = /[可用工具通道能力服务MCPmcp]/;
+    const toolSemRel = relations.filter(
+      (r) => !deadRelations.includes(r) && TOOL_SEM_REL_RE.test(r.relationType || '') && (hit(r.from) || hit(r.to)),
+    );
+    // 3) observation 命中（实体名正常但观察值是工具可用性毒事实）→ 只删那条观察值
+    //    （server-memory 按精确文本匹配——contents 存的是 read_graph 原文，必然对得上）
+    const deadObservations: Array<{ entityName: string; observations: string[] }> = [];
+    for (const e of entities) {
+      const name = (e.name || '').trim();
+      if (!name || deadEntityNames.includes(name)) continue; // 整实体已删的不重复处理
+      const contents = (e.observations || []).filter((o) => hit(o));
+      if (contents.length > 0) deadObservations.push({ entityName: name, observations: contents });
+    }
+    // 执行删除（server-memory 2.2.2 原语；参数名与官方 schema 精确一致：
+    // delete_entities(entityNames) / delete_relations(relations) / delete_observations(deletions)——
+    // 任何一步失败如实报错，绝不静默）
+    if (deadEntityNames.length > 0) {
+      await callTool('delete_entities', { entityNames: deadEntityNames });
+    }
+    if (deadRelations.length + toolSemRel.length > 0) {
+      await callTool('delete_relations', { relations: [...deadRelations, ...toolSemRel] });
+    }
+    if (deadObservations.length > 0) {
+      await callTool('delete_observations', { deletions: deadObservations });
+    }
+    const total = deadEntityNames.length + deadRelations.length + toolSemRel.length + deadObservations.length;
+    const detail = [
+      deadEntityNames.length > 0 ? `实体 ${deadEntityNames.length} 个（${deadEntityNames.slice(0, 6).join('、')}）` : '',
+      deadRelations.length + toolSemRel.length > 0 ? `关系 ${deadRelations.length + toolSemRel.length} 条` : '',
+      deadObservations.length > 0 ? `观察值 ${deadObservations.reduce((n, o) => n + o.observations.length, 0)} 条` : '',
+    ]
+      .filter(Boolean)
+      .join('；');
+    return {
+      ok: true,
+      text: total === 0 ? '知识图谱扫描完成：没有提及已删 MCP 的记忆（图谱干净，零删除）。' : `知识图谱毒记忆清理完成：${detail}。`,
+      removedEntities: deadEntityNames.length,
+      removedRelations: deadRelations.length + toolSemRel.length,
+      removedObservations: deadObservations.reduce((n, o) => n + o.observations.length, 0),
+    };
+  } catch (e) {
+    return {
+      ok: false,
+      text: `知识图谱清理失败（子进程/协议异常：${e instanceof Error ? e.message : String(e)}）——下次同步会自动重试。`,
+      removedEntities: 0,
+      removedRelations: 0,
+      removedObservations: 0,
+    };
+  }
+}
+
 /** 诊断信息（体检/启动失败如实报错用） */
 export function kgStatus(): { alive: boolean; file: string; pkg: string; lastError: string } {
   return {

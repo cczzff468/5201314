@@ -24,9 +24,10 @@ import { NextRequest } from 'next/server';
  */
 
 import { db } from '@/lib/db';
-import { kgSearchNodes, kgWriteTriple, kgReadGraph, kgStatus } from '@/lib/server/memory-graph';
+import { kgSearchNodes, kgWriteTriple, kgReadGraph, kgStatus, kgPurgeTerms } from '@/lib/server/memory-graph';
 import { getSessionUser } from '@/lib/auth/server';
 import { execOfficialMcp, saveMcpKeysFor, buildKeyStatus, testMcpConnection } from '@/lib/server/streamable-mcp';
+import { REMOVED_MCP_TERMS, MCP_TRUTH_VERSION } from '@/lib/ios/mcp-registry';
 
 export const runtime = 'nodejs';
 
@@ -367,6 +368,16 @@ export async function POST(req: NextRequest): Promise<Response> {
     if (!mcpId) return json({ ok: false, error: '缺少 mcpId' }, 400);
     const r = await testMcpConnection(mcpId);
     return json({ ok: r.ok, text: r.text, tools: r.tools, serverName: r.serverName, code: r.code });
+  }
+  // v4.3 同步点a（机主令「删除MCP时同步清除Memory」）：按注册表已删名单清洗知识图谱。
+  // 版本戙5不匹配时客户端 mcp-truth 自动调这里；失败保持 ok=false（下次同步重试）。
+  if (action === 'purgeRemovedMcp') {
+    // 支持自定义词表（注册表变更前的老客户端兼容）；缺省用注册表已删名单
+    const terms = Array.isArray(b.terms)
+      ? (b.terms as unknown[]).map((t) => s(t)).filter(Boolean)
+      : [...REMOVED_MCP_TERMS];
+    const r = await kgPurgeTerms(terms);
+    return json({ ok: r.ok, text: r.text, version: MCP_TRUTH_VERSION, removed: { entities: r.removedEntities, relations: r.removedRelations, observations: r.removedObservations } });
   }
 
   switch (mcpId) {
