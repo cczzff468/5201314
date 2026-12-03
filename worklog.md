@@ -4612,3 +4612,28 @@ Stage Summary:
 - 搜索：聊天记录搜索时间倒序（最新在上）
 - 电量：≤20% 三模式填充变红（inside 补齐+阈值含 20 整）
 - 关键修改：bubble-style.ts（QQ_TAIL_PATH）、bubble-tail.tsx（QqTail）、globals.css（tail 类加 fill）、qq-app/chat-page.tsx+qq-group.tsx（尾巴/收角/tailClass）、wx-group.tsx（名字侧向）、qq-group.tsx（名字侧向）、ai-delivery.ts（notifyAiDeliveryTick）、life-share.ts（占位+原地替换）、mcp-app.tsx（重写）、mcp-icon.tsx（新）、mcp-card-bubble.tsx（McpGlyph）、mcp-registry.ts+card-link-router.ts（麦当劳深链）、chat-settings.tsx（搜索倒序）、StatusBar.tsx（低电红）
+
+---
+Task ID: 161
+Agent: 主控 Agent（Z.ai Code）
+Task: 麦当劳官方 MCP 数据通道（mcp.mcd.cn）+ 小红书 MCP（xpzouying/xiaohongshu-mcp）接入
+
+Work Log:
+- 调研实证（web search）：mcd 官方端点 https://mcp.mcd.cn（根路径即端点，Streamable HTTP + Bearer Token，open.mcd.cn 手机号免费申请，33 工具 600 次/分钟）；xhs 端口 18060（docker-compose 实证，端点 /mcp，Cookie 走部署侧 cookies.json）
+- 新建 src/lib/server/streamable-mcp.ts：通用 Streamable HTTP JSON-RPC 客户端（initialize→notifications/initialized→tools/list→tools/call；Accept 兼容 JSON/SSE 两种响应；Mcp-Session-Id 会话保持；404/410 自动重连一次；协议版本 2025-03-26→2024-11-05 逐级回落）
+- Key/Token/Cookie 存储：AppConfig 'mcpKeys'（mcd.token / xhs.endpoint+cookie）；读取脱敏只回尾号；字段留空=保持不变；clear=true 整组清除；端点强制 http(s) 校验（拒 file: 等）
+- 语义映射层：AI 用 action/item/keyword 调用 → 按官方工具名+描述打分选最匹配工具 → inputSchema 同义词映射参数（keyword/limit/page/name/city/link…）；缺必填参数时把 schema 原样吐回给 AI 下一轮修正（tool+params 直连模式，发布/评论类有副作用动作强制走直连）
+- 注册表 v4.2：mcd 升级 transport='mcp'（noKeyFallback='card'——无 Token 自动回落原卡片链路）；新增 xhs（xhsdiscover://discover/search/?keyword= 深链+com.xingin.xhs 包名，defaultOn=false）
+- /api/mcp-proxy：新增 action getKeyStatus/saveKeys/testMcp + mcd/xhs 分发（execOfficialMcp）
+- mcp-client.ts v4.2：'mcp' 通道 execOfficial（成功→source=real 卡片+官方 https 链接 linkOverride 原样透传；key-missing→mcd 卡片回落/xhs 如实失败；真实失败→mcd 卡片回落附原因）
+- MCP App 详情弹窗新增「接入配置」区（韩系灰白：KeyRound 标题+状态 chip、password 输入+Eye 切换、open.mcd.cn 申请外链、保存/测试连接/清除、测试结果滚动工具清单 max-h-40）
+- 工具注册：phone-tools（mcp_xhs 气泡文案+TOOL_CAPS+主动使用举例四/意图路由表/周末时机提示）+ action-guard（小红书意图路由）+ mcp-icon（BookHeart glyph）
+- Agent Browser 端到端验证：登录→锁屏上滑解锁→主屏翻 3 页→MCP App→双 tab（已启用 3/未启用 1）→小红书详情（填端点→保存→脱敏占位→测试连接如实报错带端点→清除）→麦当劳详情（填假 Token→保存→测试连接→真实握手 mcp.mcd.cn 返回 HTTP 401+重申请提示→清除）；weather 回归测试正常（真实天气数据）；lint 通过；无控制台错误
+
+Stage Summary:
+- 麦当劳官方 MCP 通道全链路打通：网络实测 mcp.mcd.cn 真实握手（无 Token 返回 401 如实提示「去 open.mcd.cn 重新生成」），机主申请到真 Token 填入即走 33 个官方工具真实菜单/点餐/下单数据
+- 无 Token 时麦当劳自动回落 v4.0 卡片链路（体验不断）；小红书未配置时如实失败引导去配置
+- 小红书：自部署 xpzouying/xiaohongshu-mcp（Docker 18060/mcp）填端点即接，搜索/看笔记/发布/评论全套真实工具（search_feeds/get_feed/publish_content/publish_comment 语义映射+直连透传）
+- AI 调用侧三层：语义映射（menu/order/search）→ 工具目录（action=tools 列出官方全部工具）→ 直连透传（tool+params 精确调用，缺参数自动回 schema 让 AI 修正）
+- veglia 遵指令未做任何实现
+- 关键修改：src/lib/server/streamable-mcp.ts（新）、src/app/api/mcp-proxy/route.ts、src/lib/ios/mcp-registry.ts、src/lib/ios/mcp-client.ts、src/components/apps/mcp-app.tsx、src/components/apps/mcp-icon.tsx、src/lib/ios/phone-tools.ts、src/lib/ios/action-guard.ts

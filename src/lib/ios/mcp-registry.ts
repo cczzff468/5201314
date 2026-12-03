@@ -1,32 +1,44 @@
 /**
  * ============================================================================
- * MCP注册表（v4.0 · 机主令「MCP 精简行动」）—— 纯数据模块，客户端/服务端共用
+ * MCP注册表（v4.2 · 机主令「接官方 MCP 真实数据」）—— 纯数据模块，客户端/服务端共用
  * ============================================================================
  *
- * v4.0 大精简（机主令原文）：
- *   - 删除：全网热搜 / 联网搜索 / 12306 火车票 / 滴滴打车 / 高德地图 / 快递查询 /
- *     汇率换算 7 个 MCP，以及「记忆知识」「外卖到家」两个分类（知识图谱、瑞幸、
- *     美团跑腿一并下线）；
- *   - 保留的都是真实可连接的服务：天气（Open-Meteo 免费无 Key）、哔哩哔哩
- *     （B站公开接口）、麦当劳（官方点餐卡片链路，点卡片直达 App/官网下单）；
- *   - 外卖互斥机制整体移除（delivery 分类已不存在，内置美团/淘宝通道恢复常开）；
- *   - 「演示数据」「真实数据」「官方/免费直连」等营销标签全部移除。
+ * v4.2 官方数据通道（机主调研实证）：
+ *   - 麦当劳升级 transport='mcp'：官方 https://mcp.mcd.cn（根路径即端点，Streamable
+ *     HTTP + Bearer Token，open.mcd.cn/mcp 手机号免费申请，33 个工具含真实点餐
+ *     下单，600 次/分钟）。配了 Token = 真实菜单/下单数据；没配 = 自动回落卡片
+ *     链路（深链 mcdapp:// + 包名 com.mcdonalds.gma.cn 拉起 App，未装降级官网）；
+ *   - 新增小红书：xpzouying/xiaohongshu-mcp 自部署（Docker 端口 18060，端点 /mcp，
+ *     Cookie 登录），搜索/看笔记/发布/评论全套真实数据；卡片深链 xhsdiscover:// 直达
+ *     小红书 App 搜索页；
+ *   - 卡片深链实证修正保留（v4.1）：mcdapp:// + com.mcdonalds.gma.cn（中国版包名）。
+ *
+ * v4.0 大精简（机主令原文）保留：
+ *   - 删除的 7 个 MCP 与两个分类不回潮；「演示数据」等营销标签不回潮。
  *
  * 每个接入的第三方 MCP 服务一张「身份证」：
- *   - MCP App（主屏独立应用）：按本表渲染 已启用/未启用 两个分页的开关列表；
+ *   - MCP App（主屏独立应用）：按本表渲染 已启用/未启用 两个分页的开关列表 +
+ *     keyConfig 的接入配置区（Token/端点/Cookie 可填可存可测）；
  *   - phone-tools.buildPhoneTools()：按开关把 toolName 注册进 FC 工具数组；
  *   - mcp-client.execMcpTool()：按 transport 走对应通道执行；
  *   - 需要发卡片的 MCP：AI 一调用，卡片自动发进聊天，点击经三级路由原样透传。
  *
  * 通道类型（transport）：
  *   - 'http'  服务端代理直连外部公开接口（weather / bilibili——免费无 Key，真实数据）
- *   - 'card'  卡片+点餐链路（麦当劳——AI 出菜单/订单卡片，机主点卡片跳官方渠道下单）
+ *   - 'card'  卡片链路（无真实数据通道时——AI 出卡片，机主点卡片跳官方渠道）
+ *   - 'mcp'   官方 MCP 数据通道（麦当劳 mcp.mcd.cn / 小红书自部署——Streamable HTTP
+ *             + Token/Cookie，服务端 streamable-mcp.ts 执行；Key 未配时按
+ *             mcpNoKeyFallback 决定回落策略）
  */
 
 // ---------------- 类型 ----------------
 
 export type McpCategory = 'food' | 'video' | 'life';
-export type McpTransport = 'http' | 'card';
+export type McpTransport = 'http' | 'card' | 'mcp';
+
+/** transport='mcp' 且 Key 未配置时的回落策略：'card'=发卡片链路（麦当劳）；
+ *  'fail'=如实失败引导去配置（小红书——没有可回落的卡片链路） */
+export type McpNoKeyFallback = 'card' | 'fail';
 
 /** 卡片跳转配置：链接原样交给 card-link-router —— 原生 Intent 主动探测
  *  + setPackage 强制拉起已装 App → 未装走系统浏览器开官方页。 */
@@ -70,8 +82,10 @@ export interface McpAppDef {
   sendsCard: boolean;
   card: McpCardConfig;
   transport: McpTransport;
-  /** transport='http' 时的外部端点（mcp-proxy 服务端用） */
+  /** transport='http'/'mcp' 时的外部端点（mcp-proxy 服务端用；xhs 的端点可被接入配置覆盖） */
   endpoint?: string;
+  /** transport='mcp'：Key 未配置时的回落（mcd=card / xhs=fail） */
+  noKeyFallback?: McpNoKeyFallback;
   /** 默认开关 */
   defaultOn: boolean;
   /** 详情页说明 */
@@ -82,9 +96,12 @@ export interface McpAppDef {
    */
   keyConfig?: {
     kind: 'key' | 'free';
+    /** 接入配置字段（MCP App 详情页「接入配置」区渲染输入框） */
     fields?: Array<{
       field: string;
       label: string;
+      /** 输入形态（password 脱敏显示） */
+      input?: 'text' | 'password';
       applyUrl?: string;
       applyText?: string;
       hint?: string;
@@ -98,7 +115,7 @@ function sParam(desc: string): Record<string, unknown> {
   return { type: 'string', description: desc };
 }
 
-// ---------------- MCP清单（v4.0：3 个 · 全部真实可连接） ----------------
+// ---------------- MCP清单（v4.2：4 个 · 全部真实可连接） ----------------
 
 export const MCP_APPS: McpAppDef[] = [
   {
@@ -167,19 +184,21 @@ export const MCP_APPS: McpAppDef[] = [
   {
     id: 'mcd',
     name: '麦当劳',
-    desc: '看菜单 / 点餐出卡片，直达官方渠道下单',
+    desc: '官方真实菜单 / 点餐下单（mcp.mcd.cn），卡片直达 App',
     category: 'food',
-    provider: '麦当劳 mcp.mcd.cn',
+    provider: '麦当劳 mcp.mcd.cn（官方）',
     icon: '🍔',
     tone: '#FFBC00',
     toolName: 'mcp_mcd',
     toolDesc:
-      '麦当劳 MCP：看菜单、点餐。点餐后聊天里自动出现一张麦当劳点餐卡片（餐品明细+订单），机主点卡片直达麦当劳 APP 下单页（已装 App 强制拉起，未装开官网点餐页）。机主说「帮我点个巨无霸套餐」「麦当劳有什么新品」「想吃麦当劳」时用它。',
+      '麦当劳 MCP（官方通道）：查菜单、营养、附近门店、优惠券，真实点餐下单。action=menu 查菜单（可带 item 关键词）/ order 点餐（item 餐品名）/ store 附近门店 / coupon 优惠券 / nutrition 营养 / tools 列出官方全部工具。也可 tool=官方工具名 + params=JSON 参数直连任意官方工具（工具清单用 action=tools 查看）。点餐后发点餐卡片，机主点卡片直达麦当劳 App 下单。机主说「帮我点个巨无霸套餐」「麦当劳有什么新品」「附近麦当劳在哪」「麦当劳有什么优惠」时用它。',
     toolParams: {
       type: 'object',
       properties: {
-        action: sParam('menu=看菜单（默认） / order=点餐 / store=附近门店'),
-        item: sParam('餐品名（order 时填，如「巨无霸套餐」「麦辣鸡腿堡」）'),
+        action: sParam('menu=查菜单（默认） / order=点餐 / store=附近门店 / coupon=优惠券 / nutrition=营养 / tools=列出官方全部工具'),
+        item: sParam('餐品名/关键词（如「巨无霸套餐」「麦辣鸡腿堡」「低卡」）'),
+        tool: sParam('直连模式：官方工具名（action=tools 可看全部 33 个），填了就跳过映射直连该工具'),
+        params: sParam('直连模式：该工具的参数 JSON 字符串，如 {"keyword":"巨无霸","limit":10}'),
       },
       required: ['action'],
     },
@@ -198,9 +217,81 @@ export const MCP_APPS: McpAppDef[] = [
       preferAppLink: true,
       openText: '去麦当劳下单',
     },
-    transport: 'card',
+    transport: 'mcp',
+    endpoint: 'https://mcp.mcd.cn',
+    noKeyFallback: 'card',
     defaultOn: true,
-    longDesc: '点餐链路：AI 按餐品出菜单/订单卡片 → 机主点卡片 → 已装麦当劳 App 直接拉起到下单页，未装则开官网点餐页。订单在麦当劳官方渠道内完成，支付安全可靠。',
+    longDesc:
+      '官方数据通道：mcp.mcd.cn（Streamable HTTP + Bearer Token，33 个工具含真实点餐下单）。在接入配置里填 open.mcd.cn 免费申请的 Token 后，菜单/营养/门店/优惠券/下单全部走官方真实数据；未配置 Token 时自动回落卡片链路（点卡片已装 App 直接拉起，未装开官网点餐页）。订单在麦当劳官方渠道内完成，支付安全可靠。',
+    keyConfig: {
+      kind: 'key',
+      fields: [
+        {
+          field: 'token',
+          label: 'MCP Token',
+          input: 'password',
+          applyUrl: 'https://open.mcd.cn/mcp',
+          applyText: '去 open.mcd.cn 免费申请',
+          hint: '手机号验证码登录 → 控制台 → 激活 → 生成 Token；配好即走官方真实菜单/下单数据',
+        },
+      ],
+    },
+  },
+  {
+    id: 'xhs',
+    name: '小红书',
+    desc: '搜笔记 / 看笔记 / 发布评论（自部署），卡片直达小红书',
+    category: 'life',
+    provider: 'xpzouying/xiaohongshu-mcp（自部署）',
+    icon: '📕',
+    tone: '#FF2442',
+    toolName: 'mcp_xhs',
+    toolDesc:
+      '小红书 MCP：搜索笔记、看笔记详情、发布笔记/评论（xpzouying/xiaohongshu-mcp 自部署真实数据）。keyword 搜笔记（默认 action=search）；action=feed 看笔记（keyword/link 填笔记链接）；action=tools 列出全部可用工具。也可 tool=工具名 + params=JSON 直连任意工具（search_feeds 搜笔记 / get_feed 看笔记 / publish_content 发笔记 / publish_comment 评论——发布类必须用直连模式明确参数）。搜索后发小红书卡片，机主点卡片直达小红书 App 搜索页。机主说「小红书搜冬季穿搭」「帮我看看这篇小红笔记」「发一篇小红书」时用它。',
+    toolParams: {
+      type: 'object',
+      properties: {
+        action: sParam('search=搜笔记（默认） / feed=看笔记详情 / tools=列出全部工具'),
+        keyword: sParam('搜索关键词或笔记链接，如「冬季穿搭」「东京旅行攻略」'),
+        tool: sParam('直连模式：工具名（如 search_feeds / get_feed / publish_content / publish_comment），填了就直连该工具'),
+        params: sParam('直连模式：工具参数 JSON 字符串，如 {"keyword":"穿搭","limit":10}'),
+      },
+      required: ['keyword'],
+    },
+    toolRequired: ['keyword'],
+    sendsCard: true,
+    card: {
+      /* v3.3 搜索词策略：xhsdiscover:// 带关键词（永远有效），webUrl 小红书网页搜索页
+       * 兑底；包名 com.xingin.xhs（小红书中国版包名，公开资料佐证） */
+      appLink: 'xhsdiscover://discover/search/?keyword={query}',
+      webUrl: 'https://www.xiaohongshu.com/search_result?keyword={query}',
+      pkg: 'com.xingin.xhs',
+      preferAppLink: true,
+      openText: '去小红书看',
+    },
+    transport: 'mcp',
+    endpoint: 'http://127.0.0.1:18060/mcp',
+    noKeyFallback: 'fail',
+    defaultOn: false,
+    longDesc:
+      '自部署数据通道：xpzouying/xiaohongshu-mcp（Docker 部署端口 18060，MCP 端点 /mcp，需小红书账号 Cookie 登录——部署侧挂载 cookies.json）。在接入配置里填服务端点后，搜笔记/看笔记/发布/评论全部走真实数据；搜索结果卡片深链直达小红书 App 搜索页。',
+    keyConfig: {
+      kind: 'key',
+      fields: [
+        {
+          field: 'endpoint',
+          label: '服务端点',
+          input: 'text',
+          hint: 'Docker 部署后默认 http://127.0.0.1:18060/mcp（docker run -d -p 18060:18060 xpzouying/xiaohongshu-mcp）',
+        },
+        {
+          field: 'cookie',
+          label: '小红书 Cookie（选填）',
+          input: 'password',
+          hint: '部署侧已配 cookies.json 可留空；填了将随请求透传（适合网关型部署）',
+        },
+      ],
+    },
   },
 ];
 

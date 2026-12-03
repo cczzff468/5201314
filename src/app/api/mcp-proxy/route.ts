@@ -2,7 +2,7 @@ import { NextRequest } from 'next/server';
 
 /**
  * ============================================================================
- * MCP 统一代理路由（v4.0 · 机主令「MCP 精简行动」）—— 服务端出口
+ * MCP 统一代理路由（v4.2 · 官方 MCP 数据通道）—— 服务端出口
  * ============================================================================
  *
  * 职责（前端 mcp-client.execMcpTool 的唯一后端）：
@@ -10,17 +10,23 @@ import { NextRequest } from 'next/server';
  *     - weather     Open-Meteo 免费无 Key：实时天气 + 3 天预报 + 穿衣建议
  *     - bilibili    B站公开接口：视频搜索（buvid 引导）/ 排行榜
  *     - kgmemory    知识图谱（内部记忆通道：[已知事实] 注入查询用）
+ *     - mcd         麦当劳官方 MCP（mcp.mcd.cn · Streamable HTTP + Bearer Token）
+ *     - xhs         小红书 MCP（自部署 · Streamable HTTP + Cookie）
  *
  *   附属动作（Key / 路由 / 包名映射管理）：
- *     POST { action: 'getRouting' | 'saveRouting' }   工具路由降级开关
- *     POST { action: 'getCardPkgs' | 'saveCardPkgs' } 卡片包名映射表
+ *     POST { action: 'getKeyStatus' | 'saveKeys' }     接入配置（Token/端点/Cookie）
+ *     POST { action: 'testMcp' }                        官方通道连接测试（工具清单）
+ *     POST { action: 'getRouting' | 'saveRouting' }     工具路由降级开关
+ *     POST { action: 'getCardPkgs' | 'saveCardPkgs' }   卡片包名映射表
  *
- * 卡片型 MCP（麦当劳）不走本路由——前端 mcp-client 本地出卡片链路。
+ * mcd/xhs 的实际执行在 src/lib/server/streamable-mcp.ts（通用 JSON-RPC 客户端
+ * + 语义映射 + 直连透传）。鉴权凭证只存服务端 AppConfig，读取永远脱敏（只回尾号）。
  */
 
 import { db } from '@/lib/db';
 import { kgSearchNodes, kgWriteTriple, kgReadGraph, kgStatus } from '@/lib/server/memory-graph';
 import { getSessionUser } from '@/lib/auth/server';
+import { execOfficialMcp, saveMcpKeysFor, buildKeyStatus, testMcpConnection } from '@/lib/server/streamable-mcp';
 
 export const runtime = 'nodejs';
 
@@ -344,14 +350,31 @@ export async function POST(req: NextRequest): Promise<Response> {
       return json({ ok: false, error: `保存失败：${e instanceof Error ? e.message : String(e)}` }, 500);
     }
   }
-  if (action === 'getKeys') {
-    return json({ ok: true, keys: {} });
+  if (action === 'getKeyStatus') {
+    const mcpId = s(b.mcpId);
+    if (!mcpId) return json({ ok: false, error: '缺少 mcpId' }, 400);
+    return json({ ok: true, status: await buildKeyStatus(mcpId) });
   }
   if (action === 'saveKeys') {
-    return json({ ok: false, error: '当前所有 MCP 均为免费直连，无需配置 Key' }, 400);
+    const mcpId = s(b.mcpId);
+    const values = isPlainObject(b.values) ? b.values : {};
+    const clear = b.clear === true;
+    const r = await saveMcpKeysFor(mcpId, values, clear);
+    return json({ ok: r.ok, text: r.text, error: r.ok ? undefined : r.text });
+  }
+  if (action === 'testMcp') {
+    const mcpId = s(b.mcpId);
+    if (!mcpId) return json({ ok: false, error: '缺少 mcpId' }, 400);
+    const r = await testMcpConnection(mcpId);
+    return json({ ok: r.ok, text: r.text, tools: r.tools, serverName: r.serverName, code: r.code });
   }
 
   switch (mcpId) {
+    case 'mcd':
+    case 'xhs': {
+      const r = await execOfficialMcp(mcpId, args);
+      return json({ ok: r.ok, text: r.text, error: r.ok ? undefined : r.text, code: r.code });
+    }
     case 'kgmemory': {
       const act = s(args.action) || 'query';
       try {
@@ -392,8 +415,8 @@ export async function POST(req: NextRequest): Promise<Response> {
   }
 }
 
-// ---------------- GET（提示信息；v4.0 通道探测功能已删） ----------------
+// ---------------- GET（提示信息） ----------------
 
 export async function GET(req: NextRequest): Promise<Response> {
-  return json({ ok: true, hint: 'POST /api/mcp-proxy 执行 MCP 工具（weather / bilibili / kgmemory）' });
+  return json({ ok: true, hint: 'POST /api/mcp-proxy 执行 MCP 工具（weather / bilibili / kgmemory / mcd / xhs）' });
 }

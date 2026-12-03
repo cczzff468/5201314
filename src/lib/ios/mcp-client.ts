@@ -2,7 +2,7 @@
 
 /**
  * ============================================================================
- * MCP 统一执行层（v4.0 · 机主令「MCP 精简行动」）—— 前端
+ * MCP 统一执行层（v4.2 · 官方 MCP 数据通道）—— 前端
  * ============================================================================
  *
  * execWebTool 的 mcp_* 工具族唯一分发入口（phone-tools execMcpTool 分支 → 本文件）。
@@ -10,10 +10,15 @@
  * 通道：
  *   - 'http'（weather/bilibili）→ POST /api/mcp-proxy 服务端执行（公开免费接口，
  *     真实数据）
- *   - 'card'（麦当劳）→ 点餐卡片链路（AI 出菜单/订单卡片 → 机主点卡片跳官方渠道）
+ *   - 'mcp'（麦当劳/小红书）→ POST /api/mcp-proxy → 服务端 streamable-mcp.ts
+ *     官方通道（mcp.mcd.cn Bearer Token / 自部署端点 + Cookie）。Key 未配置时按
+ *     注册表 noKeyFallback 回落：麦当劳=卡片链路（体验不断）；小红书=如实失败；
+ *   - 'card' → 点餐卡片链路（AI 出菜单/订单卡片 → 机主点卡片跳官方渠道）
  *
  * 卡片链路（机主令）：sendsCard 的 MCP 一经调用，卡片自动发进当前聊天会话
- * （getToolSessionContext 拿会话），机主点卡片直达对应 App/网页版。
+ * （getToolSessionContext 拿会话），机主点卡片直达对应 App/网页版。官方通道
+ * 返回的真实数据也发卡（source=real，带刷新；官方返回的 https 链接原样透传为
+ * linkOverride——不改拼铁律）。
  *
  * 结果口径：labText 同款（【成功】/【失败】前缀 + 真实反馈原文），绝不假装成功。
  */
@@ -24,6 +29,8 @@ import { buildMcpCard, pushMcpCardBubble, refreshCardPkgOverrides } from './mcp-
 import { getToolSessionContext } from './web-tools';
 
 const PROXY_TIMEOUT_MS = 25_000;
+/** 官方 MCP 调用超时（点餐下单链路较长） */
+const OFFICIAL_TIMEOUT_MS = 40_000;
 /** 代理 URL：浏览器走相对路径（同源）；Node/bun 测试环境补绝对地址 */
 const PROXY_URL =
   typeof window !== 'undefined' ? '/api/mcp-proxy' : `${process.env.MCP_PROXY_BASE || 'http://127.0.0.1:3000'}/api/mcp-proxy`;
@@ -61,10 +68,14 @@ function sendCard(
 
 // ---------------- 通道一：http（服务端代理） ----------------
 
-async function execViaProxy(mcpId: string, args: Record<string, unknown>): Promise<{ ok: boolean; text: string }> {
+async function execViaProxy(
+  mcpId: string,
+  args: Record<string, unknown>,
+  timeoutMs = PROXY_TIMEOUT_MS,
+): Promise<{ ok: boolean; text: string; code?: string }> {
   try {
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), PROXY_TIMEOUT_MS); // SSR/Node 兼容（原 window.setTimeout 在无 window 环境炸）
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs); // SSR/Node 兼容（原 window.setTimeout 在无 window 环境炸）
     const res = await fetch(PROXY_URL, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -72,19 +83,18 @@ async function execViaProxy(mcpId: string, args: Record<string, unknown>): Promi
       signal: ctrl.signal,
     });
     clearTimeout(timer);
-    const data = (await res.json().catch(() => null)) as { ok?: boolean; text?: string; error?: string } | null;
+    const data = (await res.json().catch(() => null)) as { ok?: boolean; text?: string; error?: string; code?: string } | null;
     if (!data) return { ok: false, text: 'MCP 代理返回异常（非 JSON）' };
     if (data.ok === true && typeof data.text === 'string' && data.text) {
-      return { ok: true, text: data.text };
+      return { ok: true, text: data.text, code: data.code };
     }
-    return { ok: false, text: data.error || data.text || 'MCP 代理执行失败' };
+    return { ok: false, text: data.error || data.text || 'MCP 代理执行失败', code: data.code };
   } catch (e) {
     return { ok: false, text: `MCP 通道异常：${e instanceof Error ? e.message : String(e)}（可能是网络问题，稍后可重试）` };
   }
 }
 
 // ---------------- 通道二：卡片型 MCP（点餐/搜索卡片链路） ----------------
-
 /** 订单号生成（点餐卡片展示用） */
 function orderCode(prefix: string, len = 6): string {
   let n = '';
@@ -178,7 +188,13 @@ const HTTP_CARD_META: Record<string, { badge: string; refreshable: boolean }> = 
   bilibili: { badge: '实时数据', refreshable: true },
 };
 
-/** http 通道取卡片标题词（各 MCP 主参数名不同） */
+/** v4.2 官方 MCP 通道卡片文案（真实数据；xhs 可刷新，mcd 下单类不带刷新防重复下单） */
+const OFFICIAL_CARD_META: Record<string, { badge: string; refreshable: boolean }> = {
+  mcd: { badge: '实时数据', refreshable: false },
+  xhs: { badge: '实时数据', refreshable: true },
+};
+
+/** http/mcp 通道取卡片标题词（各 MCP 主参数名不同） */
 function httpCardQuery(app: McpAppDef, args: Record<string, unknown>): string {
   return (
     s(args.city) ||
@@ -187,8 +203,61 @@ function httpCardQuery(app: McpAppDef, args: Record<string, unknown>): string {
     s(args.query) ||
     [s(args.from), s(args.to)].filter(Boolean).join('→') ||
     s(args.url) ||
+    s(args.item) ||
     ''
   );
+}
+
+/** 从官方返回文本提取第一条 http(s) 链接（linkOverride 原样透传给卡片，禁止改拼） */
+function extractHttpsLink(text: string): string {
+  const m = /https?:\/\/[^\s"'<>\n\u4e00-\u9fff]+/i.exec(text || '');
+  return m ? m[0] : '';
+}
+
+/**
+ * v4.2 官方 MCP 通道（麦当劳/小红书）：先走服务端官方数据通道；
+ *  - 成功 → 真实数据卡片（source=real，官方 https 链接原样透传 linkOverride）+ labText；
+ *  - Key 未配（code=key-missing）→ 按注册表 noKeyFallback 回落：麦当劳=卡片链路
+ *    （体验不断，同 v4.0）；小红书=如实失败引导去 MCP App 配置；
+ *  - 真实失败 → 麦当劳回落卡片（附真实原因）；小红书如实失败。
+ */
+async function execOfficial(app: McpAppDef, args: Record<string, unknown>): Promise<string> {
+  const r = await execViaProxy(app.id, args, OFFICIAL_TIMEOUT_MS);
+  if (r.ok) {
+    const meta = OFFICIAL_CARD_META[app.id];
+    if (app.sendsCard && meta && app.card.webUrl) {
+      const query = httpCardQuery(app, args);
+      if (query) {
+        sendCard(app, {
+          query,
+          title: `${app.name} · ${query}`,
+          desc: r.text.slice(0, 400),
+          badge: meta.badge,
+          source: 'real',
+          refreshArgs: meta.refreshable ? args : undefined,
+          actions: meta.refreshable ? ['refresh'] : undefined,
+          linkOverride: extractHttpsLink(r.text) || undefined,
+        });
+      }
+    }
+    return labText(r);
+  }
+  // Key 未配置：按回落策略分流
+  if (r.code === 'key-missing') {
+    if (app.noKeyFallback === 'card' && app.id === 'mcd') {
+      return labText(execMcd(args)); // 卡片链路兑底（体验不断，同 v4.0）
+    }
+    return `【失败】${r.text}`;
+  }
+  // 官方通道真实失败：麦当劳回落卡片链路（附真实原因），小红书如实失败
+  if (app.noKeyFallback === 'card' && app.id === 'mcd') {
+    const fallback = execMcd(args);
+    return labText({
+      ok: true,
+      text: `官方通道暂时不可用（${r.text.slice(0, 160)}），已改发点餐卡片：\n${fallback.text}`,
+    });
+  }
+  return labText(r);
 }
 
 /**
@@ -234,6 +303,10 @@ export async function execMcpTool(toolName: string, args: Record<string, unknown
       });
     }
     return labText(r);
+  }
+  // v4.2 官方 MCP 数据通道（麦当劳 mcp.mcd.cn / 小红书自部署）
+  if (app.transport === 'mcp') {
+    return await execOfficial(app, args);
   }
   // card 通道
   const exec = CARD_EXECUTORS[toolName];

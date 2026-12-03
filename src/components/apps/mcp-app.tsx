@@ -22,7 +22,8 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Inbox, X } from 'lucide-react';
+import { Eye, EyeOff, ExternalLink, Inbox, KeyRound, Loader2, PlugZap, X } from 'lucide-react';
+import { toast } from 'sonner';
 import { IOSScreen } from '@/components/ios/IOSNavBar';
 import { BackToHome } from '@/components/ios/BackToHome';
 import { McpGlyph } from '@/components/apps/mcp-icon';
@@ -46,6 +47,7 @@ const PRIMARY_BTN =
 const TRANSPORT_LABEL: Record<McpTransport, string> = {
   http: 'HTTP 直连',
   card: '卡片链路',
+  mcp: '官方 MCP 数据',
 };
 
 type Tab = 'on' | 'off';
@@ -325,6 +327,11 @@ function McpSheet({
 
             {/* 说明 */}
             <p className="mt-3 text-[13px] leading-relaxed text-zinc-700 dark:text-zinc-300">{app.longDesc}</p>
+
+            {/* v4.2 接入配置区（Token/端点/Cookie 可填可存可测——仅 keyConfig.kind='key' 渲染） */}
+            {app.keyConfig?.kind === 'key' && app.keyConfig.fields && app.keyConfig.fields.length > 0 ? (
+              <McpKeyConfigSection app={app} />
+            ) : null}
             <div className="h-1" aria-hidden="true" />
           </div>
 
@@ -342,5 +349,271 @@ function McpSheet({
         </motion.div>
       </div>
     </>
+  );
+}
+
+// ---------------- v4.2 接入配置区（Token / 端点 / Cookie） ----------------
+
+/** 服务端脱敏状态（getKeyStatus 下发；原文永不回客户端） */
+interface McpKeyStatus {
+  configured?: boolean;
+  tail?: string;
+  endpoint?: string;
+  cookieSet?: boolean;
+  hint?: string;
+}
+
+interface McpTestResult {
+  ok: boolean;
+  text: string;
+  tools?: Array<{ name: string; description: string }>;
+}
+
+/** 输入框占位文案（已配置时提示留空保持不变——脱敏回显不回原文） */
+function fieldPlaceholder(label: string, configured: boolean, status: McpKeyStatus): string {
+  if (!configured) return '';
+  if (status.tail) return `已配置（尾号 ${status.tail}），留空保持不变`;
+  if (status.cookieSet != null && label.includes('Cookie')) return '已配置，留空保持不变';
+  return '已配置，留空保持不变';
+}
+
+function McpKeyConfigSection({ app }: { app: McpAppDef }) {
+  const fields = app.keyConfig?.fields || [];
+  const [status, setStatus] = useState<McpKeyStatus | null>(null);
+  const [values, setValues] = useState<Record<string, string>>({});
+  const [show, setShow] = useState<Record<string, boolean>>({});
+  const [saving, setSaving] = useState(false);
+  const [justSaved, setJustSaved] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState<McpTestResult | null>(null);
+
+  const proxyPost = async (body: Record<string, unknown>, timeoutMs = 45_000): Promise<unknown> => {
+    const res = await fetch('/api/mcp-proxy', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    return res.json().catch(() => null);
+  };
+
+  // 打开即拉脱敏状态（快速；失败静默——表单仍可填）
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      try {
+        const data = (await proxyPost({ action: 'getKeyStatus', mcpId: app.id }, 6000)) as
+          | { ok?: boolean; status?: McpKeyStatus }
+          | null;
+        if (alive && data?.ok && data.status) setStatus(data.status);
+      } catch {
+        /* 静默 */
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [app.id]);
+
+  const configured = !!status?.configured;
+
+  const onSave = async (): Promise<void> => {
+    if (saving) return;
+    setSaving(true);
+    try {
+      const data = (await proxyPost({ action: 'saveKeys', mcpId: app.id, values })) as { ok?: boolean; text?: string } | null;
+      if (data?.ok) {
+        setJustSaved(true);
+        window.setTimeout(() => setJustSaved(false), 2400);
+        setValues({}); // 清空输入（脱敏状态重新拉）
+        setTestResult(null);
+        toast(`${app.name}接入配置已保存`, { duration: 2200 });
+        const st = (await proxyPost({ action: 'getKeyStatus', mcpId: app.id }, 6000)) as { ok?: boolean; status?: McpKeyStatus } | null;
+        if (st?.ok && st.status) setStatus(st.status);
+      } else {
+        toast(data?.text || '保存失败，请检查填写内容', { duration: 3000 });
+      }
+    } catch {
+      toast('保存失败（网络异常）', { duration: 2600 });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const onClear = async (): Promise<void> => {
+    if (saving) return;
+    setSaving(true);
+    try {
+      const data = (await proxyPost({ action: 'saveKeys', mcpId: app.id, clear: true }, 8000)) as { ok?: boolean; text?: string } | null;
+      if (data?.ok) {
+        setStatus({ configured: false });
+        setValues({});
+        setTestResult(null);
+        toast('已清除接入配置', { duration: 2200 });
+      } else {
+        toast(data?.text || '清除失败', { duration: 2600 });
+      }
+    } catch {
+      toast('清除失败（网络异常）', { duration: 2600 });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const onTest = async (): Promise<void> => {
+    if (testing) return;
+    setTesting(true);
+    setTestResult(null);
+    try {
+      const data = (await proxyPost({ action: 'testMcp', mcpId: app.id })) as McpTestResult | null;
+      setTestResult(data || { ok: false, text: '无响应（服务异常）' });
+    } catch (e) {
+      setTestResult({ ok: false, text: `测试异常：${e instanceof Error ? e.message : String(e)}` });
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  const applyField = fields.find((f) => f.applyUrl);
+
+  return (
+    <section
+      className="mt-4 rounded-[16px] border border-black/[0.06] bg-[#FAFAFB] p-4 dark:border-white/[0.08] dark:bg-[#1E1E22]"
+      aria-label={`${app.name} 接入配置`}
+    >
+      {/* 标题行：图标 + 接入配置 + 状态 chip */}
+      <div className="flex items-center gap-2">
+        <KeyRound className="h-4 w-4 shrink-0 text-zinc-400 dark:text-zinc-500" strokeWidth={1.9} aria-hidden="true" />
+        <h3 className="text-[13.5px] font-bold text-zinc-700 dark:text-zinc-200">接入配置</h3>
+        <span
+          className={`ml-auto inline-flex items-center rounded-full px-2.5 py-[3px] text-[11px] font-medium ${
+            configured
+              ? 'bg-black/[0.05] text-zinc-600 dark:bg-white/[0.09] dark:text-zinc-300'
+              : 'bg-black/[0.04] text-zinc-400 dark:bg-white/[0.06] dark:text-zinc-500'
+          }`}
+        >
+          {status == null ? '读取中…' : configured ? '已配置' : '未配置'}
+        </span>
+      </div>
+
+      {/* 字段输入 */}
+      <div className="mt-3 space-y-3">
+        {fields.map((f) => {
+          const isPwd = (f.input || 'password') === 'password';
+          const shown = !!show[f.field];
+          return (
+            <div key={f.field}>
+              <label htmlFor={`mcp-${app.id}-${f.field}`} className="block text-[11.5px] font-semibold text-zinc-500 dark:text-zinc-400">
+                {f.label}
+              </label>
+              <div className="relative mt-1.5">
+                <input
+                  id={`mcp-${app.id}-${f.field}`}
+                  type={isPwd && !shown ? 'password' : 'text'}
+                  inputMode={f.input === 'text' ? 'url' : undefined}
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={values[f.field] || ''}
+                  onChange={(e) => setValues((v) => ({ ...v, [f.field]: e.target.value }))}
+                  placeholder={fieldPlaceholder(f.label, configured, status || {})}
+                  className={`h-11 w-full rounded-[12px] border border-black/[0.08] bg-white px-3.5 pr-11 text-[13px] text-zinc-800 outline-none transition placeholder:text-zinc-300 focus:border-zinc-400 dark:border-white/[0.10] dark:bg-[#141417] dark:text-zinc-100 dark:placeholder:text-zinc-600 dark:focus:border-zinc-500 ${
+                    isPwd ? 'font-mono tracking-tight' : ''
+                  }`}
+                />
+                {isPwd ? (
+                  <button
+                    type="button"
+                    onClick={() => setShow((s) => ({ ...s, [f.field]: !s[f.field] }))}
+                    aria-label={shown ? '隐藏内容' : '显示内容'}
+                    className="absolute right-1 top-1 flex h-9 w-9 items-center justify-center rounded-full text-zinc-400 transition active:opacity-50"
+                  >
+                    {shown ? <EyeOff className="h-4 w-4" strokeWidth={1.9} /> : <Eye className="h-4 w-4" strokeWidth={1.9} />}
+                  </button>
+                ) : null}
+              </div>
+              {f.hint ? <p className="mt-1.5 text-[11px] leading-relaxed text-zinc-400 dark:text-zinc-500">{f.hint}</p> : null}
+            </div>
+          );
+        })}
+      </div>
+
+      {/* 申请入口（mcd：open.mcd.cn 免费申请） */}
+      {applyField?.applyUrl ? (
+        <a
+          href={applyField.applyUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="mt-3 inline-flex h-9 items-center gap-1.5 rounded-full border border-black/[0.08] bg-white px-3.5 text-[12px] font-semibold text-zinc-600 transition active:scale-[0.97] dark:border-white/[0.10] dark:bg-[#141417] dark:text-zinc-300"
+        >
+          <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.9} aria-hidden="true" />
+          {applyField.applyText || '去申请'}
+        </a>
+      ) : null}
+
+      {/* 操作行：保存 / 测试连接 / 清除 */}
+      <div className="mt-4 flex items-center gap-2">
+        <button
+          type="button"
+          disabled={saving}
+          onClick={() => void onSave()}
+          className={`flex h-11 flex-1 items-center justify-center gap-2 text-[13.5px] font-semibold ${PRIMARY_BTN} ${saving ? 'opacity-60' : ''}`}
+          aria-label={`保存${app.name}接入配置`}
+        >
+          {saving ? <Loader2 className="h-4 w-4 animate-spin" strokeWidth={2.2} /> : null}
+          {justSaved && !saving ? '已保存' : '保存'}
+        </button>
+        <button
+          type="button"
+          disabled={testing}
+          onClick={() => void onTest()}
+          className="flex h-11 items-center justify-center gap-2 rounded-full border border-black/[0.10] bg-white px-4 text-[13.5px] font-semibold text-zinc-700 transition active:scale-[0.97] disabled:opacity-50 dark:border-white/[0.12] dark:bg-[#141417] dark:text-zinc-200"
+          aria-label={`测试${app.name}连接`}
+        >
+          {testing ? <Loader2 className="h-4 w-4 animate-spin" strokeWidth={2.2} /> : <PlugZap className="h-4 w-4" strokeWidth={1.9} />}
+          {testing ? '测试中…' : '测试连接'}
+        </button>
+      </div>
+      {configured ? (
+        <button
+          type="button"
+          disabled={saving}
+          onClick={() => void onClear()}
+          className="mt-2 h-9 w-full text-[12px] font-medium text-zinc-400 transition active:opacity-60 dark:text-zinc-500"
+          aria-label={`清除${app.name}接入配置`}
+        >
+          清除已存配置
+        </button>
+      ) : null}
+
+      {/* 连接测试结果（成功：真实工具清单；失败：如实原因） */}
+      <AnimatePresence initial={false}>
+        {testResult ? (
+          <motion.div
+            key="mcp-test-result"
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.2 }}
+            className="mt-3 rounded-[12px] border border-black/[0.06] bg-white p-3 dark:border-white/[0.08] dark:bg-[#141417]"
+          >
+            <p className={`text-[12.5px] font-semibold ${testResult.ok ? 'text-zinc-700 dark:text-zinc-200' : 'text-[#C25050] dark:text-[#E08080]'}`}>
+              {testResult.ok ? '连接成功' : '连接失败'}
+            </p>
+            <p className="mt-1 text-[11.5px] leading-relaxed text-zinc-500 dark:text-zinc-400">{testResult.text}</p>
+            {testResult.tools && testResult.tools.length > 0 ? (
+              <ul className="no-scrollbar mt-2 max-h-40 overflow-y-auto overscroll-contain" aria-label="官方工具清单">
+                {testResult.tools.map((t) => (
+                  <li key={t.name} className="border-b border-black/[0.04] py-1.5 last:border-0 dark:border-white/[0.05]">
+                    <p className="font-mono text-[11px] font-semibold text-zinc-600 dark:text-zinc-300">{t.name}</p>
+                    {t.description ? <p className="mt-0.5 line-clamp-2 text-[10.5px] leading-snug text-zinc-400 dark:text-zinc-500">{t.description}</p> : null}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </motion.div>
+        ) : null}
+      </AnimatePresence>
+    </section>
   );
 }

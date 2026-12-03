@@ -1,0 +1,671 @@
+/**
+ * ============================================================================
+ * 官方 MCP 数据通道（v4.2 · 机主令「接官方 MCP 真实数据」）—— 服务端
+ * ============================================================================
+ *
+ * 麦当劳官方 MCP（mcp.mcd.cn · Streamable HTTP + Bearer Token · open.mcd.cn
+ * 手机号免费申请 · 33 个工具含真实点餐下单 · 600 次/分钟）与小红书 MCP
+ * （xpzouying/xiaohongshu-mcp 自部署 · http://127.0.0.1:18060/mcp · Cookie 登录）
+ * 的统一执行层：
+ *
+ *   ① Key/Token/Cookie 存储（AppConfig 'mcpKeys'，读取脱敏——只回尾号不回原文）；
+ *   ② 通用 Streamable HTTP 客户端：initialize → notifications/initialized →
+ *      tools/list → tools/call（JSON-RPC over POST；响应兼容 application/json
+ *      与 text/event-stream 两种形态；Mcp-Session-Id 会话保持；404 自动重连一次）；
+ *   ③ 语义映射：AI 用 action/item/keyword 简单参数调用 → 按官方工具名+描述打分
+ *      选最匹配的真实工具 → 按 inputSchema 映射参数 → 调用；
+ *   ④ 直连透传：tool=官方工具名 + params=JSON → 跳过映射直连（AI 看过工具清单后
+ *      可精确调用任意官方工具——订单/发布等有副作用的动作必须走这条路）；
+ *   ⑤ 口径铁律：成功/失败如实（【成功】/【失败】由上层 labText 统一加），参数
+ *      凑不齐时把官方工具的 inputSchema 原样吐回给 AI 下一轮修正，绝不假装成功。
+ */
+
+import { db } from '@/lib/db';
+
+// ---------------- Key / Token / Cookie 存储 ----------------
+
+const MCP_KEYS_ROW = 'mcpKeys';
+
+export interface McpKeysJson {
+  mcd?: { token?: string };
+  xhs?: { endpoint?: string; cookie?: string };
+}
+
+async function readKeys(): Promise<McpKeysJson> {
+  try {
+    const row = await db.appConfig.findUnique({ where: { key: MCP_KEYS_ROW } });
+    if (row?.value) {
+      const parsed = JSON.parse(row.value) as McpKeysJson;
+      if (parsed && typeof parsed === 'object') return parsed;
+    }
+  } catch {
+    /* DB 异常：视为未配置 */
+  }
+  return {};
+}
+
+function s(v: unknown): string {
+  return typeof v === 'string' ? v.trim() : '';
+}
+
+/** 校验服务端点必须是合法 http(s) URL（拒绝 file: 等危险形态） */
+function safeEndpoint(v: string): string | null {
+  const u = s(v);
+  if (!u) return null;
+  try {
+    const url = new URL(u);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+    return url.toString();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 保存某 MCP 的接入配置（机主在 MCP App 详情页「接入配置」提交）。
+ * 语义：字段留空 = 保持已存值不变（脱敏回显下重填不丢）；clear=true 整组清除。
+ */
+export async function saveMcpKeysFor(
+  mcpId: string,
+  values: Record<string, unknown>,
+  clear = false,
+): Promise<{ ok: boolean; text: string; code?: string }> {
+  if (mcpId !== 'mcd' && mcpId !== 'xhs') {
+    return { ok: false, text: `该 MCP（${mcpId}）不需要配置` };
+  }
+  try {
+    const keys = await readKeys();
+    if (clear) {
+      if (mcpId === 'mcd') delete keys.mcd;
+      else delete keys.xhs;
+      await db.appConfig.upsert({
+        where: { key: MCP_KEYS_ROW },
+        update: { value: JSON.stringify(keys) },
+        create: { key: MCP_KEYS_ROW, value: JSON.stringify(keys) },
+      });
+      return { ok: true, text: '已清除该 MCP 的接入配置' };
+    }
+    if (mcpId === 'mcd') {
+      const token = s(values.token);
+      const cur = keys.mcd || {};
+      const next = token ? { token } : cur.token ? cur : {};
+      if (!next.token) return { ok: false, text: 'Token 不能为空（open.mcd.cn 申请后填入）' };
+      keys.mcd = { token: next.token };
+    } else {
+      const endpointIn = safeEndpoint(s(values.endpoint));
+      const cookie = s(values.cookie);
+      const cur = keys.xhs || {};
+      const endpoint = endpointIn || cur.endpoint || '';
+      if (!endpoint) {
+        return { ok: false, text: '服务端点不能为空（Docker 部署后默认 http://127.0.0.1:18060/mcp）' };
+      }
+      keys.xhs = { endpoint, cookie: cookie || cur.cookie || '' };
+    }
+    await db.appConfig.upsert({
+      where: { key: MCP_KEYS_ROW },
+      update: { value: JSON.stringify(keys) },
+      create: { key: MCP_KEYS_ROW, value: JSON.stringify(keys) },
+    });
+    return { ok: true, text: '接入配置已保存' };
+  } catch (e) {
+    return { ok: false, text: `保存失败：${e instanceof Error ? e.message : String(e)}` };
+  }
+}
+
+/** 脱敏状态（详情页回显用：configured + 尾号/端点；绝不回原文 Token/Cookie） */
+export async function buildKeyStatus(mcpId: string): Promise<Record<string, unknown>> {
+  const keys = await readKeys();
+  if (mcpId === 'mcd') {
+    const token = s(keys.mcd?.token);
+    return {
+      configured: !!token,
+      tail: token ? `…${token.slice(-4)}` : '',
+      hint: 'open.mcd.cn 手机号验证码登录 → 控制台 → 激活 → 生成 Token',
+    };
+  }
+  if (mcpId === 'xhs') {
+    const endpoint = s(keys.xhs?.endpoint);
+    const cookie = s(keys.xhs?.cookie);
+    return {
+      configured: !!endpoint,
+      endpoint,
+      cookieSet: !!cookie,
+      hint: 'xpzouying/xiaohongshu-mcp 自部署（Docker 端口 18060，端点 /mcp）',
+    };
+  }
+  return { configured: false };
+}
+
+// ---------------- 通用 Streamable HTTP MCP 客户端 ----------------
+
+export interface McpToolInfo {
+  name: string;
+  description?: string;
+  inputSchema?: Record<string, unknown>;
+}
+
+interface McpConn {
+  endpoint: string;
+  authHeaders: Record<string, string>;
+  sessionId: string;
+  protocolVersion: string;
+  serverName: string;
+  tools: McpToolInfo[];
+  at: number;
+}
+
+interface JsonRpcMsg {
+  jsonrpc?: string;
+  id?: number | string | null;
+  result?: unknown;
+  error?: { code?: number; message?: string; data?: unknown };
+  method?: string;
+}
+
+/** 带 code 的执行结果（key-missing 供前端决定卡片兜底） */
+export interface McpExecResult {
+  ok: boolean;
+  text: string;
+  code?: string;
+}
+
+const conns = new Map<string, McpConn>();
+const CONN_TTL_MS = 10 * 60_000;
+const RPC_TIMEOUT_MS = 20_000;
+let rpcSeq = 1;
+
+/** 协议版本协商顺序（新版优先；400/版本错误时逐级回落） */
+const PROTOCOL_VERSIONS = ['2025-03-26', '2024-11-05'];
+
+/** 麦当劳官方端点（根路径即端点） */
+const MCD_ENDPOINT = 'https://mcp.mcd.cn';
+
+function connConfigOf(mcpId: string, keys: McpKeysJson): { endpoint: string; authHeaders: Record<string, string> } | null {
+  if (mcpId === 'mcd') {
+    const token = s(keys.mcd?.token);
+    if (!token) return null;
+    return { endpoint: MCD_ENDPOINT, authHeaders: { authorization: `Bearer ${token}` } };
+  }
+  if (mcpId === 'xhs') {
+    const endpoint = safeEndpoint(s(keys.xhs?.endpoint));
+    if (!endpoint) return null;
+    const authHeaders: Record<string, string> = {};
+    const cookie = s(keys.xhs?.cookie);
+    if (cookie) authHeaders.cookie = cookie;
+    return { endpoint, authHeaders };
+  }
+  return null;
+}
+
+/** POST 一条 JSON-RPC（Streamable HTTP：Accept 兼容 JSON 与 SSE 两种响应形态） */
+async function postRpc(
+  conn: McpConn,
+  body: JsonRpcMsg,
+  isNotification = false,
+): Promise<{ status: number; msg: JsonRpcMsg | null; raw: string }> {
+  const headers: Record<string, string> = {
+    'content-type': 'application/json',
+    accept: 'application/json, text/event-stream',
+    ...conn.authHeaders,
+  };
+  if (conn.sessionId) headers['mcp-session-id'] = conn.sessionId;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), RPC_TIMEOUT_MS);
+  try {
+    const res = await fetch(conn.endpoint, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body),
+      signal: ctrl.signal,
+      cache: 'no-store',
+    });
+    const newSession = res.headers.get('mcp-session-id');
+    if (newSession) conn.sessionId = newSession;
+    const raw = await res.text();
+    if (isNotification || res.status === 202 || !raw) {
+      return { status: res.status, msg: null, raw };
+    }
+    return { status: res.status, msg: parseRpcPayload(raw), raw };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** 解析响应体：application/json 直接 JSON.parse；text/event-stream 取带 id 的 data 帧 */
+function parseRpcPayload(raw: string): JsonRpcMsg | null {
+  const t = raw.trim();
+  if (!t) return null;
+  if (t.startsWith('{')) {
+    try {
+      return JSON.parse(t) as JsonRpcMsg;
+    } catch {
+      return null;
+    }
+  }
+  // SSE：逐行找 data: 帧，取第一条带 id 的 JSON（请求-响应模式足够）
+  for (const line of t.split(/\r?\n/)) {
+    if (!line.startsWith('data:')) continue;
+    const payload = line.slice(5).trim();
+    if (!payload || payload === '[DONE]') continue;
+    try {
+      const j = JSON.parse(payload) as JsonRpcMsg;
+      if (j && (j.id != null || j.error || j.result)) return j;
+    } catch {
+      /* 跳过非 JSON 帧 */
+    }
+  }
+  return null;
+}
+
+/** 连接（initialize → notifications/initialized → tools/list），带 10 分钟缓存 */
+async function connectMcp(mcpId: string): Promise<McpConn> {
+  const cached = conns.get(mcpId);
+  if (cached && Date.now() - cached.at < CONN_TTL_MS) return cached;
+  const keys = await readKeys();
+  const cfg = connConfigOf(mcpId, keys);
+  if (!cfg) throw new McpError('key-missing', keyMissingText(mcpId));
+  const conn: McpConn = {
+    endpoint: cfg.endpoint,
+    authHeaders: cfg.authHeaders,
+    sessionId: '',
+    protocolVersion: PROTOCOL_VERSIONS[0],
+    serverName: '',
+    tools: [],
+    at: Date.now(),
+  };
+  let initMsg: JsonRpcMsg | null = null;
+  let lastErr = '';
+  for (const pv of PROTOCOL_VERSIONS) {
+    conn.protocolVersion = pv;
+    const r = await postRpc(conn, {
+      jsonrpc: '2.0',
+      id: rpcSeq++,
+      method: 'initialize',
+      params: {
+        protocolVersion: pv,
+        capabilities: {},
+        clientInfo: { name: 'cove-mcp-client', version: '4.2.0' },
+      },
+    });
+    if (r.msg && !r.msg.error) {
+      initMsg = r.msg;
+      break;
+    }
+    lastErr = r.msg?.error?.message || `HTTP ${r.status}`;
+    // 协议版本不匹配才降级重试；其它错误（401 鉴权/网络）直接如实报
+    const versionRelated =
+      r.status === 400 || /protocol|version|unsupported/i.test(lastErr) || r.msg?.error?.code === -32600;
+    if (!versionRelated) break;
+  }
+  if (!initMsg || initMsg.error) {
+    const hint401 = /HTTP 401|Unauthorized|401/i.test(lastErr) ? '——Token 无效或已过期，去 open.mcd.cn 重新生成' : '';
+    throw new McpError('connect-failed', `initialize 失败（${lastErr || '无响应'}）${hint401}`);
+  }
+  const si = (initMsg.result || {}) as { serverInfo?: { name?: string; version?: string }; protocolVersion?: string };
+  conn.serverName = si.serverInfo?.name ? `${si.serverInfo.name}${si.serverInfo.version ? ` v${si.serverInfo.version}` : ''}` : '';
+  if (si.protocolVersion) conn.protocolVersion = si.protocolVersion;
+  // notifications/initialized（202/空体均正常）
+  await postRpc(conn, { jsonrpc: '2.0', method: 'notifications/initialized' }, true);
+  // tools/list
+  const lr = await postRpc(conn, { jsonrpc: '2.0', id: rpcSeq++, method: 'tools/list', params: {} });
+  if (!lr.msg || lr.msg.error) {
+    throw new McpError('connect-failed', `tools/list 失败（${lr.msg?.error?.message || `HTTP ${lr.status}`}）`);
+  }
+  const toolsRaw = (lr.msg.result || {}) as { tools?: unknown };
+  if (Array.isArray(toolsRaw.tools)) {
+    conn.tools = toolsRaw.tools
+      .filter((t): t is Record<string, unknown> => !!t && typeof t === 'object')
+      .map((t) => ({
+        name: s(t.name),
+        description: s(t.description),
+        inputSchema: (t.inputSchema && typeof t.inputSchema === 'object' ? t.inputSchema : undefined) as
+          | Record<string, unknown>
+          | undefined,
+      }))
+      .filter((t) => !!t.name);
+  }
+  conns.set(mcpId, conn);
+  return conn;
+}
+
+class McpError extends Error {
+  code: string;
+  constructor(code: string, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+function keyMissingText(mcpId: string): string {
+  if (mcpId === 'mcd') {
+    return '麦当劳官方 Token 未配置——机主去 open.mcd.cn 免费申请（手机号验证码登录 → 控制台 → 激活 → 生成 Token），填进 MCP App → 麦当劳 → 接入配置。';
+  }
+  return '小红书 MCP 未配置——先自部署 xpzouying/xiaohongshu-mcp（Docker 端口 18060），把端点（默认 http://127.0.0.1:18060/mcp）填进 MCP App → 小红书 → 接入配置。';
+}
+
+// ---------------- 工具调用与格式化 ----------------
+
+/** 调官方工具（404 会话失效自动重连一次再试） */
+async function callTool(mcpId: string, toolName: string, args: Record<string, unknown>): Promise<McpExecResult> {
+  let conn: McpConn;
+  try {
+    conn = await connectMcp(mcpId);
+  } catch (e) {
+    if (e instanceof McpError) return { ok: false, text: e.message, code: e.code };
+    return { ok: false, text: `MCP 连接异常：${e instanceof Error ? e.message : String(e)}` };
+  }
+  const known = conn.tools.find((t) => t.name === toolName);
+  if (!known) {
+    return {
+      ok: false,
+      text: `官方 MCP 里没有「${toolName}」这个工具。${catalogText(conn)}`,
+    };
+  }
+  const doCall = async (): Promise<{ status: number; msg: JsonRpcMsg | null }> =>
+    postRpc(conn, {
+      jsonrpc: '2.0',
+      id: rpcSeq++,
+      method: 'tools/call',
+      params: { name: toolName, arguments: args },
+    });
+  let r = await doCall();
+  if (r.status === 404 || r.status === 410) {
+    // 会话过期：丢缓存重连一次
+    conns.delete(mcpId);
+    try {
+      conn = await connectMcp(mcpId);
+      r = await doCall();
+    } catch (e) {
+      return { ok: false, text: `MCP 重连失败：${e instanceof Error ? e.message : String(e)}` };
+    }
+  }
+  if (r.msg?.error) {
+    return { ok: false, text: `官方工具「${toolName}」调用被拒：${r.msg.error.message || `code ${r.msg.error.code}`}` };
+  }
+  if (!r.msg || r.msg.result === undefined) {
+    return { ok: false, text: `官方工具「${toolName}」无响应（HTTP ${r.status}）` };
+  }
+  const res = (r.msg.result || {}) as { content?: unknown; isError?: boolean };
+  const text = formatContent(res.content);
+  if (res.isError) return { ok: false, text: `官方工具「${toolName}」返回错误：${text || '（空）'}` };
+  if (!text) return { ok: true, text: `官方工具「${toolName}」执行成功（无文本内容）` };
+  return { ok: true, text };
+}
+
+/** MCP content 数组 → 纯文本（text 拼接；非 text 项标注形态） */
+function formatContent(content: unknown): string {
+  if (typeof content === 'string') return content.trim();
+  if (!Array.isArray(content)) return '';
+  const parts: string[] = [];
+  for (const c of content) {
+    if (!c || typeof c !== 'object') continue;
+    const co = c as { type?: unknown; text?: unknown; mimeType?: unknown };
+    if (co.type === 'text' && typeof co.text === 'string') parts.push(co.text);
+    else if (co.type === 'image') parts.push('[返回图片]');
+    else if (co.type === 'resource') parts.push('[返回资源]');
+  }
+  return parts.join('\n').trim();
+}
+
+/** 工具目录文本（AI 看完可下一轮用 tool+params 精确调用） */
+function catalogText(conn: McpConn): string {
+  if (conn.tools.length === 0) return '官方工具清单为空。';
+  const lines = conn.tools.slice(0, 40).map((t) => {
+    const d = t.description ? `——${t.description.slice(0, 120)}` : '';
+    return `- ${t.name}${d}`;
+  });
+  return (
+    `官方 MCP 可用工具（${conn.tools.length} 个${conn.serverName ? ` · ${conn.serverName}` : ''}）：\n${lines.join('\n')}` +
+    (conn.tools.length > 40 ? `\n…等共 ${conn.tools.length} 个` : '')
+  );
+}
+
+// ---------------- 参数映射 ----------------
+
+/** 解析 AI 传来的 params（JSON 字符串或对象） */
+function parseParams(v: unknown): { ok: boolean; obj?: Record<string, unknown>; err?: string } {
+  if (v == null || v === '') return { ok: true, obj: {} };
+  if (typeof v === 'object' && !Array.isArray(v)) return { ok: true, obj: v as Record<string, unknown> };
+  const str = s(v);
+  if (!str) return { ok: true, obj: {} };
+  try {
+    const parsed = JSON.parse(str) as unknown;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return { ok: true, obj: parsed as Record<string, unknown> };
+    return { ok: false, err: 'params 必须是 JSON 对象（如 {"keyword":"巨无霸"}）' };
+  } catch {
+    return { ok: false, err: 'params 不是合法 JSON（如 {"keyword":"巨无霸"}）' };
+  }
+}
+
+/** 按关键词给官方工具打分选最匹配的（工具名命中 2 分 / 描述命中 1 分） */
+function pickTool(tools: McpToolInfo[], keywords: string[], exclude: string[] = []): McpToolInfo | null {
+  let best: McpToolInfo | null = null;
+  let bestScore = 0;
+  for (const t of tools) {
+    const name = t.name.toLowerCase();
+    const desc = (t.description || '').toLowerCase();
+    if (exclude.some((x) => name.includes(x))) continue;
+    let score = 0;
+    for (const kw of keywords) {
+      const k = kw.toLowerCase();
+      if (name.includes(k)) score += 2;
+      if (desc.includes(k)) score += 1;
+    }
+    if (score > bestScore) {
+      best = t;
+      bestScore = score;
+    }
+  }
+  return bestScore > 0 ? best : null;
+}
+
+/** inputSchema 摘要（缺参数时吐回给 AI，下一轮修正） */
+function schemaText(t: McpToolInfo): string {
+  const sch = t.inputSchema as { properties?: Record<string, { type?: unknown; description?: unknown; required?: unknown }>; required?: unknown } | undefined;
+  if (!sch || !sch.properties) return `${t.name}（schema 未提供）`;
+  const req = Array.isArray(sch.required) ? sch.required.map(String) : [];
+  const props = Object.entries(sch.properties)
+    .slice(0, 12)
+    .map(([k, v]) => `${k}:${typeof v.type === 'string' ? v.type : '?'}${req.includes(k) ? '（必填）' : ''}${typeof v.description === 'string' ? `——${v.description.slice(0, 60)}` : ''}`);
+  return `${t.name} 参数：${props.join('；')}${req.length ? `\n必填：${req.join('、')}` : ''}`;
+}
+
+/** 按 schema 属性名把已知值映射进参数（属性名候选 → 取值） */
+function mapArgs(
+  tool: McpToolInfo,
+  sources: Record<string, unknown>,
+): { args: Record<string, unknown>; missing: string[] } {
+  const sch = (tool.inputSchema || {}) as { properties?: Record<string, unknown>; required?: unknown };
+  const out: Record<string, unknown> = {};
+  const missing: string[] = [];
+  const required = Array.isArray(sch.required) ? sch.required.map(String) : [];
+  const props = sch.properties ? Object.keys(sch.properties) : [];
+  for (const p of props) {
+    // 候选名匹配（keyword/query/q/search/word 同义）
+    const syns: string[][] = [
+      ['keyword', 'query', 'q', 'search', 'searchKey', 'word', 'searchKeyword', 'search_key'],
+      ['limit', 'pageSize', 'page_size', 'num', 'count', 'size'],
+      ['page', 'pageIndex', 'page_index', 'offset'],
+      ['name', 'productName', 'product_name', 'item', 'food', 'title'],
+      ['city', 'cityName', 'city_name', 'address', 'location', 'district'],
+      ['link', 'url', 'noteId', 'note_id', 'feedId', 'feed_id', 'id', 'note'],
+      ['latitude', 'lat'],
+      ['longitude', 'lng', 'lon'],
+      ['content', 'text', 'body'],
+    ];
+    let hit: unknown;
+    for (const group of syns) {
+      if (group.includes(p)) {
+        for (const src of group) {
+          if (sources[src] != null && sources[src] !== '') {
+            hit = sources[src];
+            break;
+          }
+        }
+        if (hit != null) break;
+      }
+    }
+    if (hit != null) out[p] = hit;
+    else if (required.includes(p)) missing.push(p);
+  }
+  return { args: out, missing };
+}
+
+// ---------------- 语义映射（action/item/keyword → 官方工具） ----------------
+
+const MCD_ACTION_KEYWORDS: Record<string, { kws: string[]; exclude: string[]; sources: (args: Record<string, unknown>) => Record<string, unknown> }> = {
+  menu: {
+    kws: ['menu', 'product', 'food', 'catalog', 'nutrition', '菜单', '餐品'],
+    exclude: ['order', 'cart', 'cancel', 'delete'],
+    sources: (a) => ({ keyword: a.item || a.keyword || a.query, limit: 10 }),
+  },
+  order: {
+    kws: ['order', 'cart', 'checkout', 'place', '下单', '订单'],
+    exclude: ['cancel', 'delete', 'refund', 'query', 'list'],
+    sources: (a) => ({ name: a.item, keyword: a.item, productName: a.item }),
+  },
+  store: {
+    kws: ['store', 'restaurant', 'nearby', 'location', 'store', '门店', 'poi'],
+    exclude: ['order', 'cancel'],
+    sources: (a) => ({ keyword: a.query || a.item, city: a.city, latitude: a.lat, longitude: a.lng }),
+  },
+  coupon: {
+    kws: ['coupon', 'promotion', 'activity', 'calendar', '优惠', '活动'],
+    exclude: ['cancel'],
+    sources: (a) => ({ keyword: a.query || a.item }),
+  },
+  nutrition: {
+    kws: ['nutrition', 'nutrition', 'calorie', '卡路里', '营养'],
+    exclude: ['order', 'cancel'],
+    sources: (a) => ({ keyword: a.item || a.keyword, limit: 10 }),
+  },
+};
+
+const XHS_TOOL_MAP: Record<string, string[]> = {
+  // 语义动作 → 官方工具名候选（xpzouying/xiaohongshu-mcp 实测命名）
+  search: ['search_feeds', 'search_notes', 'search'],
+  feed: ['get_feed', 'get_note', 'get_feed_detail'],
+  comment: ['publish_comment', 'add_comment', 'comment'],
+  publish: ['publish_content', 'publish_note', 'publish'],
+};
+
+/** 统一执行入口（/api/mcp-proxy mcpId=mcd/xhs 分发到这里） */
+export async function execOfficialMcp(mcpId: string, args: Record<string, unknown>): Promise<McpExecResult> {
+  if (mcpId !== 'mcd' && mcpId !== 'xhs') {
+    return { ok: false, text: `未知的官方 MCP 通道：${mcpId}` };
+  }
+  // ① 直连透传：tool + params
+  const explicitTool = s(args.tool);
+  if (explicitTool) {
+    const p = parseParams(args.params);
+    if (!p.ok || !p.obj) return { ok: false, text: `【失败】params 解析失败：${p.err}` };
+    const r = await callTool(mcpId, explicitTool, p.obj);
+    if (r.ok && r.code !== 'key-missing') {
+      // 提取官方返回的 https 链接（linkOverride 透传给卡片——原样透传铁律）
+      return r;
+    }
+    return r;
+  }
+  // ② 工具目录
+  const action = s(args.action);
+  try {
+    const conn = await connectMcp(mcpId);
+    if (action === 'tools' || action === 'list') {
+      return { ok: true, text: catalogText(conn) };
+    }
+    // ③ 语义映射
+    if (mcpId === 'mcd') {
+      const m = MCD_ACTION_KEYWORDS[action || 'menu'] || MCD_ACTION_KEYWORDS.menu;
+      const tool = pickTool(conn.tools, m.kws, m.exclude);
+      if (!tool) {
+        return {
+          ok: false,
+          text: `官方 33 个工具里没有匹配「${action || 'menu'}」意图的工具。${catalogText(conn)}\n——下一轮用 tool=工具名 + params=JSON 参数直接调用。`,
+        };
+      }
+      const { args: mapped, missing } = mapArgs(tool, m.sources(args));
+      if (missing.length > 0) {
+        return {
+          ok: false,
+          text: `选中的官方工具「${tool.name}」还缺必填参数（${missing.join('、')}），本层无法从 action/item 推导。\n${schemaText(tool)}\n——下一轮用 tool=${tool.name} + params=JSON 补齐参数直接调用。`,
+        };
+      }
+      return await callTool(mcpId, tool.name, mapped);
+    }
+    // xhs 语义映射
+    const kw = s(args.keyword) || s(args.query) || s(args.item);
+    const act = action || (kw ? 'search' : 'search');
+    const candidates = XHS_TOOL_MAP[act] || [];
+    let tool: McpToolInfo | undefined;
+    for (const cand of candidates) {
+      tool = conn.tools.find((t) => t.name.toLowerCase() === cand.toLowerCase());
+      if (tool) break;
+    }
+    if (!tool) {
+      tool = pickTool(conn.tools, [act, 'search', 'feed'], ['delete', 'remove']) || undefined;
+    }
+    if (!tool) {
+      return { ok: false, text: `小红书 MCP 工具清单里没有匹配「${act}」的工具。${catalogText(conn)}` };
+    }
+    if (act === 'publish' || act === 'comment') {
+      // 有副作用：必须 AI 显式指定工具与参数，语义层绝不代猜
+      return {
+        ok: false,
+        text: `发布/评论有真实副作用，不走语义映射。请下一轮用 tool=${tool.name} + params=JSON 明确调用。\n${schemaText(tool)}`,
+      };
+    }
+    const sources: Record<string, unknown> =
+      act === 'feed'
+        ? { link: args.link || kw, noteId: args.noteId || kw, id: kw, url: kw }
+        : { keyword: kw, limit: args.limit || 10 };
+    const { args: mapped, missing } = mapArgs(tool, sources);
+    if (missing.length > 0) {
+      return {
+        ok: false,
+        text: `工具「${tool.name}」缺必填参数（${missing.join('、')}）。\n${schemaText(tool)}\n——下一轮用 tool=${tool.name} + params=JSON 直接调用。`,
+      };
+    }
+    if (act === 'search' && !kw) return { ok: false, text: '搜笔记需要关键词（keyword）' };
+    return await callTool(mcpId, tool.name, mapped);
+  } catch (e) {
+    if (e instanceof McpError) return { ok: false, text: e.message, code: e.code };
+    return { ok: false, text: `MCP 通道异常：${e instanceof Error ? e.message : String(e)}` };
+  }
+}
+
+// ---------------- 连接测试（详情页「测试连接」按钮） ----------------
+
+export async function testMcpConnection(mcpId: string): Promise<{
+  ok: boolean;
+  text: string;
+  code?: string;
+  tools?: Array<{ name: string; description: string }>;
+  serverName?: string;
+}> {
+  if (mcpId !== 'mcd' && mcpId !== 'xhs') return { ok: false, text: `该 MCP（${mcpId}）没有可测的官方通道` };
+  try {
+    conns.delete(mcpId); // 每次测试强制重新握手
+    const conn = await connectMcp(mcpId);
+    return {
+      ok: true,
+      text: `连接成功：${conn.serverName || '官方 MCP'} · 共 ${conn.tools.length} 个工具`,
+      serverName: conn.serverName,
+      tools: conn.tools.map((t) => ({ name: t.name, description: (t.description || '').slice(0, 80) })),
+    };
+  } catch (e) {
+    // 连接级异常附带端点（机主一眼看出是哪个地址连不上）
+    const keys = await readKeys();
+    const cfg = connConfigOf(mcpId, keys);
+    const where = cfg ? `（${cfg.endpoint}）` : '';
+    if (e instanceof McpError) {
+      return { ok: false, text: `${e.message}${where}`, code: e.code };
+    }
+    return { ok: false, text: `连接异常：${e instanceof Error ? e.message : String(e)}${where}` };
+  }
+}
+
+/** 从官方工具返回文本里提取第一条 http(s) 链接（卡片 linkOverride 原样透传用） */
+export function extractHttpsLink(text: string): string {
+  const m = /https?:\/\/[^\s"'<>()\u4e00-\u9fff]+/i.exec(text || '');
+  return m ? m[0] : '';
+}
