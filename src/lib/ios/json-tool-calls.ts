@@ -48,6 +48,16 @@
  *  部分模型把工具名塞进 <system>/<tool>/<function> 这类通用标签的【内容】里当文本输出。
  *  本版四大函数全部支持——内容三形态归一（纯工具名 / 工具名+参数 JSON / 完整调用
  *  JSON）+ 属性 name/tool 兜底；闭标签没来的半截走扣留链路（内容须像已知工具名才扣）。
+ *
+ * v5.0 形状 F/G（机主令「彻底终结底层代码泄露」·实测泄漏形状）：
+ *  - 形状 F 括号实参：模型把工具调用写成「工具名(参数=值)」的代码式文本——
+ *    [调用工具：setVolume(volume=0, streamType="media")] / [工具调用：queryWeather(city="濮阳")]
+ *    / 裸拼正文 setVolume(volume=0)。旧版方括号标签正则要求名字后紧跟 ']'，
+ *    括号实参形态整段不命中 → 原样漏进气泡。本版新增 findParenCallSpans：
+ *    已知工具名 + 括号内是 k=v 实参（带引号字符串/裸词/数字/布尔/JSON 值）才算调用，
+ *    前置方括号标签连同调用一起剥除，与裸 JSON 走同一条提取/剥除/扣留链路。
+ *  - 形状 G 冒号分隔：工具名与参数对象之间隔一个冒号——searchRealContact:{"name":"妍妍"}。
+ *    toolNamePrefixOf 新增冒号识别（'(' 与 ':' 同为合法分隔），提取/剥除/半截判定同步受益。
  */
 
 /** 工具名全集（与 phone-tools TOOL_CAPS 全量同步；v2.3.0 共 52 个 + 第二十九轮 7 个感知/浏览器工具）
@@ -149,6 +159,15 @@ function toolNamePrefixOf(text: string, spanStart: number): { fn: string; start:
     cut = 1;
     paren = true;
     seg = seg.slice(0, -1);
+  } else {
+    // v5.0 形状 G 冒号分隔：searchRealContact:{"name":"妍妍"} / queryWeather: {"city":"濮阳"}——
+    // 工具名与参数对象之间隔一个冒号（中英文都认，允许冒号后尾随空白）。旧版只认 '('，
+    // 冒号形状整段不命中 → 裸函数名+JSON 原样漏进气泡（机主实测 searchRealContact:{"name":"妍妍"}）。
+    const trimmed = seg.replace(/\s+$/, '');
+    if (trimmed.endsWith(':') || trimmed.endsWith('：')) {
+      cut = seg.length - (trimmed.length - 1); // 吞掉冒号及其后的尾随空白
+      seg = trimmed.slice(0, -1);
+    }
   }
   const m = seg.match(/[A-Za-z_][A-Za-z0-9_]*$/);
   if (!m || !isKnownToolName(m[0])) return null;
@@ -593,9 +612,9 @@ function findXmlCallSpans(text: string): CallSpanInfo[] {
   return infos;
 }
 
-/** 全部调用 span（裸 JSON + XML）按 start 升序（不去重叠——包裹标签内多调用共享区间） */
+/** 全部调用 span（裸 JSON + XML + 方括号标签 + v5.0 括号实参）按 start 升序（不去重叠——包裹标签内多调用共享区间） */
 function allCallSpans(text: string): CallSpanInfo[] {
-  return [...findCallSpans(text), ...findXmlCallSpans(text), ...findBracketCallSpans(text)].sort((a, b) => a.start - b.start);
+  return [...findCallSpans(text), ...findXmlCallSpans(text), ...findBracketCallSpans(text), ...findParenCallSpans(text)].sort((a, b) => a.start - b.start);
 }
 
 /**
@@ -695,6 +714,148 @@ function findBracketCallSpans(text: string): CallSpanInfo[] {
   return infos;
 }
 
+// ---------------- v5.0 形状 F：括号实参调用（工具名(参数=值)） ----------------
+
+/**
+ * 括号实参字符串 → 参数对象。支持的值形态：
+ *  - 带引号字符串：streamType="media" / city='濮阳'
+ *  - 裸词：city=濮阳（中文/英文标识符/URL）
+ *  - 数字：volume=0 / volume=0.5（负数也认）
+ *  - 布尔：on=true / on=false
+ *  - JSON 值：params={"a":1}（花括号内的逗号不切分）
+ * 键分隔：= / : / ：；对间分隔：顶层逗号（引号/括号内的逗号不切）。
+ * 解析不了（某段不是 k=v 形状）返回 null —— 调用方按「正文普通括号」处理，绝不误伤。
+ */
+function parseParenArgs(raw: string): Record<string, unknown> | null {
+  const t = raw.trim();
+  if (!t) return {};
+  const parts: string[] = [];
+  let depth = 0;
+  let quote = '';
+  let cur = '';
+  for (const ch of t) {
+    if (quote) {
+      cur += ch;
+      if (ch === quote) quote = '';
+      continue;
+    }
+    if (ch === '"' || ch === '\'') {
+      quote = ch;
+      cur += ch;
+      continue;
+    }
+    if (ch === '{' || ch === '(' || ch === '[') {
+      depth++;
+      cur += ch;
+      continue;
+    }
+    if (ch === '}' || ch === ')' || ch === ']') {
+      depth--;
+      cur += ch;
+      continue;
+    }
+    if (ch === ',' && depth === 0) {
+      parts.push(cur);
+      cur = '';
+      continue;
+    }
+    cur += ch;
+  }
+  if (cur.trim()) parts.push(cur);
+  const out: Record<string, unknown> = {};
+  for (const p of parts) {
+    const kv = p.trim();
+    if (!kv) continue;
+    const m = /^([A-Za-z_][A-Za-z0-9_]*)\s*(?:=|[:：])\s*([\s\S]*)$/.exec(kv);
+    if (!m) return null; // 不是 k=v 形状：整段不像括号实参 → 正文普通括号
+    const key = m[1];
+    let valRaw = m[2].trim();
+    // 带引号的值恒为字符串（模型显式标了类型："13800138000" 是电话号码不是数字——
+    // 数字化会丢前导零/变科学计数法）；只有裸词才尝试数字/布尔还原。
+    let quoted = false;
+    if (valRaw.length >= 2 && ((valRaw.startsWith('"') && valRaw.endsWith('"')) || (valRaw.startsWith('\'') && valRaw.endsWith('\'')))) {
+      valRaw = valRaw.slice(1, -1);
+      quoted = true;
+    }
+    if (quoted) out[key] = valRaw;
+    else if (valRaw === 'true') out[key] = true;
+    else if (valRaw === 'false') out[key] = false;
+    else if (valRaw !== '' && /^-?\d+(\.\d+)?$/.test(valRaw)) out[key] = Number(valRaw);
+    else if (valRaw.startsWith('{')) {
+      try {
+        out[key] = JSON.parse(sanitizeJsonStringNewlines(valRaw));
+      } catch {
+        out[key] = valRaw;
+      }
+    } else out[key] = valRaw;
+  }
+  return out;
+}
+
+/**
+ * v5.0 形状 F 扫描（机主实测「[调用工具：setVolume(volume=0, streamType="media")] 原样进气泡」）：
+ *  - 方括号标签形态：[调用工具：setVolume(volume=0, streamType="media")] / [工具调用：queryWeather(city="濮阳")]
+ *    ——旧版方括号正则要求名字后紧跟 ']'，此形态整段不命中 → 泄漏。本版前置标签连同调用一起剥；
+ *  - 裸函数调用形态：setVolume(volume=0) 直接拼在正文里。
+ * 判定口径：函数名必须是已知工具名（isKnownToolName）+ 括号内是 k=v 实参（或空）。
+ * 普通正文的中文括号/英文括号（「（马上就好）」「movie(2024)」）函数名不在清单 → 不命中，零误伤。
+ */
+function findParenCallSpans(text: string): CallSpanInfo[] {
+  const infos: CallSpanInfo[] = [];
+  if (!text || !/[（(]/.test(text)) return infos;
+  const re = /([A-Za-z_][A-Za-z0-9_]*)\s*[（(]/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null) {
+    const fn = m[1];
+    if (!isKnownToolName(fn)) continue;
+    const open = m.index + m[0].length - 1; // '(' / '（' 的下标
+    // 找配对闭括号（字符串感知；k=v 值里可能带 JSON/引号）
+    let depth = 0;
+    let end = -1;
+    let inStr = false;
+    let q = '';
+    for (let j = open; j < text.length && j < open + MAX_SPAN; j++) {
+      const ch = text[j];
+      if (inStr) {
+        if (ch === q) inStr = false;
+        continue;
+      }
+      if (ch === '"' || ch === '\'') {
+        inStr = true;
+        q = ch;
+        continue;
+      }
+      if (ch === '(' || ch === '（') depth++;
+      else if (ch === ')' || ch === '）') {
+        depth--;
+        if (depth === 0) {
+          end = j;
+          break;
+        }
+      }
+    }
+    if (end < 0) continue; // 未闭合：流式半截（looksLikePartialToolJson 的形状 F 扣留判定管）
+    const inner = text.slice(open + 1, end);
+    if (/[\r\n]/.test(inner)) continue; // 跨行的大段不是代码式调用（正文误伤防线）
+    const args = parseParenArgs(inner);
+    if (args === null) continue; // 括号里不是 k=v 实参（普通正文括号）
+    // 前置方括号标签：[调用工具：name(…)] —— 标签连同调用一起算进 span（剥除整体切除）
+    let start = m.index;
+    const before = text.slice(Math.max(0, m.index - 30), m.index);
+    const labelM = /[【[]\s*(?:工具调用|MCP工具|MCP调用|调用工具|MCP|mcp工具|mcp调用|mcp)\s*[:：]\s*$/.exec(before);
+    if (labelM) start = m.index - labelM[0].length;
+    // 后置闭方括号：name(…)】 —— 仅在方括号标签形态时连 ']' 一起吞（裸调用后的 ']' 属正文）
+    let stop = end;
+    if (labelM) {
+      const afterM = /^\s*[】\]]/.exec(text.slice(end + 1));
+      if (afterM) stop = end + afterM[0].length;
+    }
+    infos.push({ start, end: stop, call: { name: fn, args } });
+    re.lastIndex = stop + 1;
+  }
+  return infos;
+}
+
 /** 把完整 span 覆盖的字符替换为 NUL（下标不漂移）——未闭合判定时掩掉已配平内容用 */
 function maskSpans(text: string, spans: Array<{ start: number; end: number }>): string {
   if (spans.length === 0) return text;
@@ -775,7 +936,13 @@ export function extractJsonToolCalls(text: string): Array<{ name: string; args: 
   // v4.0：'[', '【' 也算「可能有调用」——方括号标签形状（[MCP调用:mcp_mcd]）无参数时
   // 文本里既没有 '{' 也没有 '<'，旧版提前 return 导致无参标签调用原样泄漏进气泡
   //（机主实测「点麦当劳收到 [MCP调用:mcp_mcd] 文本」根因）。
-  if (!text || (!text.includes('{') && !text.includes('<') && !text.includes('[') && !text.includes('【'))) return out;
+  // v5.0：'(' / '（' 同入判定——括号实参形状（setVolume(volume=0)）一个花括号尖括号
+  // 方括号都没有，旧版提前 return 导致泄漏（机主实测 [调用工具：setVolume(volume=0…)]）。
+  if (
+    !text ||
+    (!text.includes('{') && !text.includes('<') && !text.includes('[') && !text.includes('【') && !text.includes('(') && !text.includes('（'))
+  )
+    return out;
   const seen = new Set<string>();
   for (const { call } of allCallSpans(text)) {
     const key = `${call.name}:${JSON.stringify(call.args)}`;
@@ -799,7 +966,15 @@ export function stripJsonToolCalls(text: string): string | null {
   if (!text) return null;
   // v4.0：'[', '【' 同入判定（与 extractJsonToolCalls 同步）——无参数的
   // [MCP调用:xx] 标签也要能被剥掉，绝不上屏。
-  if (!text.includes('{') && !text.includes('<') && !text.includes('[') && !text.includes('【')) {
+  // v5.0：'(' / '（' 同入（形状 F 括号实参）。无任何括形字符时文本恒为正文，原样返回。
+  if (
+    !text.includes('{') &&
+    !text.includes('<') &&
+    !text.includes('[') &&
+    !text.includes('【') &&
+    !text.includes('(') &&
+    !text.includes('（')
+  ) {
     const t = text.trim();
     return t.length > 0 ? t : null;
   }
@@ -858,6 +1033,13 @@ export function looksLikePartialToolJson(text: string): boolean {
   if (!text) return false;
   // v2.4.47 XML 半截扣留：未闭合的工具标签先判（<getStepCount> 单独一段没有 '{'）
   if (unclosedXmlToolStart(text) >= 0) return true;
+  // v5.0 形状 F 半截扣留：文尾停在未闭合的「工具名(k=v,」上（')' / ']' 还没来）——
+  // 流式分段把代码式调用拦腰撕开时单段不构成完整调用，扣住拼下一段再判定，防半截上屏
+  //（机主实测 [调用工具：setVolume(volume=0, streamTyp 半截泄漏的同族根因）。
+  {
+    const pm = /([A-Za-z_][A-Za-z0-9_]*)\s*[（(][^（()（）\r\n]*$/.exec(text);
+    if (pm && isKnownToolName(pm[1])) return true;
+  }
   // v4.0 方括号标签半截扣留：[MCP调用:mcp_mc（']' 还没来）/ [MCP调（半个前缀词）——
   // 流式分段把标签拦腰撕开时单段不够成调用，扣住拼下一段再判定，防半截标签上屏
   {
@@ -930,6 +1112,18 @@ export function stripTrailingPartialToolJson(text: string): string {
       // 标签后跟着成段正文：只剥掉孤悬开标签，正文保留
       // （通用包裹标签的普通正文 <system>你好 —— 保留正文同理）
       return (text.slice(0, p) + text.slice(afterOpen)).replace(/\s{2,}/g, ' ').trimEnd();
+    }
+  }
+  // v5.0 形状 F 尾巴：文尾停在未闭合的「工具名(k=v,…」上（流被掐断/模型没写完 '）'）——
+  // 从工具名整段切；前置方括号标签（[调用工具：setVolume(volume=0）一并吞掉，绝不留残壳上屏
+  {
+    const pm = /([A-Za-z_][A-Za-z0-9_]*)\s*[（(][^（()（）\r\n]*$/.exec(text);
+    if (pm && isKnownToolName(pm[1])) {
+      let cutAt = pm.index;
+      const before = text.slice(Math.max(0, pm.index - 30), pm.index);
+      const labelM = /[【[]\s*(?:工具调用|MCP工具|MCP调用|调用工具|MCP|mcp工具|mcp调用|mcp)\s*[:：]\s*$/.exec(before);
+      if (labelM) cutAt = pm.index - labelM[0].length;
+      return text.slice(0, cutAt).replace(/[ \t]+$/, '').trimEnd();
     }
   }
   if (!text.includes('{')) return text;

@@ -43,7 +43,7 @@ import { kgWriteReceiptsOf, resetKgWriteReceipts } from './kg-confirm';
 // 任务C（机主令「AI 光说不做根治·三场景统一校验组件」）：承诺动作强制校验器——
 // 说了「帮你做」→必须有工具调用记录；说了「记住了」→必须有写入回执；说了「卡片发你了」
 // →必须有卡片渲染回执；有承诺无回执 → 拦截重生成。附带意图路由表（防「不知道用哪个工具」）。
-import { PROMISE_CLAIM_RE, CARD_CLAIM_RE, MEMORY_CLAIM_RE, MEMORY_INSTRUCTION_RE, MCP_INTENT_ROUTES, routeMcpIntent, detectActionClaims, type ActionClaims } from './action-guard';
+import { PROMISE_CLAIM_RE, CARD_CLAIM_RE, MEMORY_CLAIM_RE, MEMORY_INSTRUCTION_RE, MCP_INTENT_ROUTES, routeMcpIntent, detectActionClaims, detectNarrativeClaim, type ActionClaims } from './action-guard';
 // v2.7 MCP 扩展服务工具族（机主令「MCP 完善行动」）：注册表单一源头 + 统一执行层
 import { enabledMcpApps } from './mcp-state';
 import { execMcpTool } from './mcp-client';
@@ -2424,7 +2424,7 @@ function buildMcpTimingHints(): string[] {
   } else if (h >= 10 && h < 14 && !weekend) {
     hints.push('- 时机建议：临近饭点——机主说饿/忙没空时，可主动用 mcp_mcd 发点餐卡片；');
   } else if ((day === 5 && h >= 15) || (weekend && h >= 10 && h < 23)) {
-    hints.push('- 时机建议：周五傍晚/周末——机主聊「去哪玩/好无聊/找点视频看」时，主动用 mcp_bilibili 搜视频、mcp_weather 看天气适不适合出门、mcp_xhs 搜游玩攻略笔记；');
+    hints.push('- 时机建议：周五傍晚/周末——机主聊「去哪玩/好无聊/找点视频看」时，主动用 mcp_douyin 搜视频、mcp_weather 看天气适不适合出门、mcp_xhs 搜游玩攻略笔记；');
   } else if (h >= 23 || h < 6) {
     hints.push('- 时机建议：深夜——人设该关心机主早睡（深夜别推荐点外卖/安排任务）；');
   } else if (h >= 17 && h < 19) {
@@ -2466,12 +2466,16 @@ function buildMcpDirectiveLines(): string[] {
     ...(on.some((a) => a.id === 'mcd')
       ? [
           '[麦当劳路由铁律·MCP 开启=唯一通道]',
-          '麦当劳 MCP 开启时，机主所有麦当劳/点外卖/菜单/下单意图【一律且只能】走 mcp_mcd 官方通道——绝不调美团/淘宝等站内购物工具、绝不发普通网页链接、绝不走「网站里的外卖」。机主不需要说「用mcp」——默认就是 MCP；只有 Token 未配置或通道故障时系统才降级卡片链路（结果里会带【降级说明】），降级时必须把原因如实告诉机主。',
+          '麦当劳 MCP 开启时，机主所有麦当劳/点外卖/菜单/下单意图【一律且只能】走 mcp_mcd 官方通道——本轮工具清单里没有任何模拟外卖工具（网站内置美团的 [帮点外卖]/[请客点外卖]/[自己点外卖] 标记已全部停用，发了也下不了单）、绝不发普通网页链接、绝不走「网站里的外卖」。机主不需要说「用mcp」——默认就是 MCP；只有 Token 未配置或通道故障时系统才降级卡片链路（结果里会带【降级说明】），降级时必须把原因如实告诉机主。',
           '[麦当劳下单流程铁律·走到付款确认页]',
           '完整链路：查菜单（action=menu）→ 把菜单品项转述给机主选品 → 机主选好后下单（action=order + item 餐品名）→ 系统发【付款确认页卡片】（品项/金额/「去付款」按钮）→ 引导机主点「去付款」到麦当劳官方完成支付。流程任何一环都不许半路停——拿到菜单没转述选品、选完品没下单、下完单没引导付款，都是违规；也绝不许说「已经付好了/已经支付了」——付款动作永远留在机主手里，你只负责送到付款页。',
         ]
       : []),
     '- 行动强制规则（机主令·铁律·光说不做=严重违规）：机主表达明确意图（点麦当劳/查天气/解析抖音/放歌/记住XX）时，你的回复必须同时包含两件事：①真实调用对应 mcp_* 工具（卡片由系统自动渲染进聊天）；②用你的人设和记忆上下文把话说好。只回话术不调工具是严重违规——「好的马上帮你点」「稍等哦」「已经安排上了」这类话后面没跟真实工具调用，一律禁止。',
+    // v5.0（机主令「彻底终结剧情式执行」·硬规则一）：执行类请求当轮兑现——旁白=违规
+    '- 执行类请求当轮兑现（机主令·铁律·剧情式执行=严重违规）：机主让你点外卖/下单/解析链接/查数据这类执行类请求，你的本轮回复必须包含真实工具调用+调用结果——「我先去戳一下」「有动静马上告诉你」「这就去了」「手已经在戳了」「通道转起来我就盯着」「别催我一催手就抖」「成了第一个喊你」这类过程旁白后面没有跟着真实工具调用，一律禁止：旁白≠执行，没有工具调用的「正在做」全是编造；要么当轮调工具拿到真实结果，要么如实说做不到。',
+    // v5.0（机主令【二】校验器硬规则三）：系统强制检查会拦你——先调工具再说话
+    '- 双向成对校验（机主令·铁律）：系统会核验你的每一句执行类承诺——回复里出现「正在/马上/这就/已经 + 点/下单/戳/弄/查/解析」而本轮没有对应工具调用记录，会被拦截重生成；先调用工具、拿到真实结果、再用人设把话说好，一次做对。',
     '- 工具调不了时如实说（机主令·铁律）：MCP 故障时必须如实告诉机主原因和解决办法——如实说明是允许的，假装「安排上了/已发送」是禁止的。',
     '- 意图路由表（不确定用哪个工具时查这里，不允许因不知道用啥而选择只说话）：点麦当劳/肯德基/想吃汉堡 → mcp_mcd；查天气/冷不冷/下雨 → mcp_weather；抖音链接/评论/作者/搜视频 → mcp_douyin；搜小红书笔记/穿搭攻略 → mcp_xhs。',
     '- 卡片凭证制（机主令·铁律）：卡片是系统级动作——你调 mcp_* 工具后由系统自动渲染进聊天并登记回执，你的嘴不可信、回执才算数。只有工具结果明确写着「卡片已发出」时，你才能说卡片已发/发你了；工具没调或结果没说发了，就绝不能说「卡片发你了」，更不许找借口（网络卡了/被折叠了/稍等一下）——没发就是没发，如实说「卡片还没发出去，我现在补发」。',
@@ -2498,6 +2502,7 @@ const TOOL_RESULT_HONESTY_RULES = [
   '4. 成功后的回执要像真人说话：结合你的人设、此刻的情绪、你和机主的关系把结果说出来（可以带点性格、可以顺着话头夸一句或撒个娇），绝对不要生硬的客服话术（如「已为您完成操作」「已经帮你调好了」——这是机器人说的话，不是你）。',
   '5. 工具结果必须口语转述（v3.2 机主令）：绝不把词典词条（adj./n./vt. 词性标记）、JSON 键值、三元组箭头（—[关系]→）、行首【成功】/【失败】日志前缀等机器格式原样复制进气泡——事实信息全部保留，但要用你自己的口吻重写成人话；卡片也一样，只有工具结果说「卡片已发出」才能说发了（没发如实说没发，绝不找借口）。',
   '6. 绝不输出英文函数名/占位符（v4.4 机主令）：如果你调用了工具，请直接把查到的真实结果（步数/联系人/文件/评论/菜单）用中文告诉机主——回复里绝不许出现 getStepCount、searchRealContact、listFiles 这类英文函数名，也不许出现 [step]、[data]、{"steps":88} 这类参数名、占位标签或 JSON 原文；那些是系统内部的机器格式，机主只看人话。查到 88 步就说「你今天走了88步」，绝不写「getStepCount 返回 [step]」。',
+  '7. 查询结果必须人设化转述（v5.0 机主令「根据人设记忆上下文回答」）：查到通讯录就把联系人用自己的话带进对话（结合人设/记忆里和TA的关系，如「找到妍妍啦～号码是138…，你要给TA打吗？」）；查到文件就把清单用自己的话总结（如「你 Download 里主要是三个文件夹…想让我打开哪个看看？」）。绝不原样复读「通讯录找到 N 位」「共 N 项」这种机器统计行，绝不输出「名字：号码：」空模板、📁 图标清单原文、或「看手机文件好了：」这种硬回答开头——事实保留，说法全换成你自己的话。',
 ].join('\n');
 
 /** 从 system 文本里剥掉【深度思考】规则段（起于段标题，止于该段末句） */
@@ -2777,6 +2782,12 @@ export async function runPhoneToolRound(
     }
   }
   let usedTools = false;
+  // v5.0 剧情式执行校验器（机主令「彻底终结剧情式执行」）：本轮真正调用过的工具名
+  // 全集——收尾时与回复文本的「执行类动词+承诺/旁白话术」做双向成对校验：
+  // 说了「正在点/这就去/先去戳」却没调过对应意图工具 → 拦截重生成（旁白≠执行）。
+  const calledToolNames = new Set<string>();
+  /** v5.0 剧情式旁白拦截次数（最多 2 次防循环；真做不到时模型会如实说明，即放行） */
+  let narrativeNudges = 0;
   // v4.3 同步点c（机主令「删了的 MCP 不许再进 AI 的嘴」）：幻觉能力拦截重生成计数（最多 1 次防循环）
   let removedNudges = 0;
   // v2.4：默认轮次 12 → 24——批量工作流（获取清单 → 逐个冻结 17 个应用）跨轮
@@ -3026,6 +3037,36 @@ export async function runPhoneToolRound(
         forceNext = true;
         continue;
       }
+      // v5.0 剧情式执行拦截（机主令【二】双向成对校验·最重要）：回复文本含执行类动词+
+      // 承诺（点/下单/戳/去弄/解析/查/正在/马上/已经）或黑名单旁白话术（「我先去戳一下」
+      // 「有动静马上告诉你」「这就去了」「手已经在戳了」「别催我」），但本轮没有对应的
+      // 工具调用记录（意图工具从未被调过 / 甚至零工具）→ 旁白≠执行，编造「正在执行」的
+      // 过程描写是严重违规：nudge「必须先调用工具」+ forceNext 逼真调（最多 2 次防循环）。
+      // 注：调过意图工具但失败的不拦（失败原因会如实回传模型，收尾应说明原因）。
+      if (text.trim() && narrativeNudges < 2) {
+        const narrativeHit = detectNarrativeClaim(text) || claims.promise;
+        if (narrativeHit) {
+          const intentToolNames = extIntent?.toolNames ?? [];
+          // 意图工具已被真调过 → 旁白兑现中（正在点单等真实后续）不拦；
+          // 意图工具没被调过 + （有意图或点名MCP或像任务指令）→ 拦
+          const intentSatisfied = intentToolNames.some((tn) => calledToolNames.has(tn));
+          const executionDemand = extIntent || mcpDemand || taskyInstruction;
+          if (!intentSatisfied && executionDemand) {
+            narrativeNudges += 1;
+            convo.push({ role: 'assistant', content: text });
+            convo.push({
+              role: 'user',
+              content: `（系统核验·剧情式执行拦截：你刚才的回复「${text.slice(0, 80)}」全是执行旁白/过程描写，但本轮${
+                intentToolNames.length > 0 ? `从头到尾没有真正调用过 ${intentToolNames.join(' / ')}` : '没有任何工具调用记录'
+              }——旁白不等于执行，编造「正在执行/快好了/有动静告诉你」的过程描写是严重违规。执行类请求必须当轮兑现：立刻调用 ${
+                extIntent?.tools || '对应的工具'
+              }（点外卖→mcp_mcd action=menu 查菜单/action=order+item 下单；小红书链接→mcp_xhs action=feed+link 解析；抖音链接→mcp_douyin link 解析；查天气→mcp_weather）真实执行，把真实结果和卡片发进聊天后再说话。绝不许再用「我先去戳一下」「有动静马上告诉你」「这就去了」「手已经在戳了」「别催我」这类过程旁白拖延——要么立刻动手，要么如实说明做不到的真实原因。）`,
+            });
+            forceNext = true;
+            continue;
+          }
+        }
+      }
       // malformed 工具文本净化：模型把工具调用写成纯文本——绝不能当聊天消息发给机主。
       if (text.trim() && MALFORMED_TOOL_TEXT_RE.test(text) && text.replace(/\s|```/g, '').length < 160) {
         text = '';
@@ -3064,6 +3105,9 @@ export async function runPhoneToolRound(
     for (const call of calls) {
       if (shouldAbort?.()) return { text: '', usedTools };
       const fn = call.function?.name ?? '';
+      // v5.0 剧情式执行校验器：记一笔真实调用记录（含失败尝试——调了没成不算旁白，
+      // 收尾时模型会带回失败原因）——收尾核验「意图工具是否真被调过」用。
+      if (fn) calledToolNames.add(fn);
       let args: Record<string, unknown> = {};
       try {
         const parsed = JSON.parse(call.function?.arguments ?? '{}') as unknown;

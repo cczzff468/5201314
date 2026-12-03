@@ -624,8 +624,23 @@ export async function labSearchRealContact(name: string): Promise<DeviceOpResult
   }
   const list = r.contacts ?? [];
   if (list.length === 0) return { ok: true, text: `通讯录里没有找到叫「${name}」的联系人` };
-  const rows = list.slice(0, 10).map((c) => `${c.name}：${c.phone}（${c.type}）`);
-  return { ok: true, text: `通讯录找到 ${list.length} 位：\n${rows.join('\n')}` };
+  // v5.0（机主令「根据人设记忆上下文回答」）：空名字/空号码的脏记录如实处理——
+  // 全空不再输出「名字：号码：」这种空模板行；有值的正常列，末尾附人设化转述提醒
+  // （弱模型直接复读统计行的根修——工具结果里带一句汇报口径）。
+  const clean = list
+    .map((c) => ({ name: (c.name ?? '').trim(), phone: (c.phone ?? '').trim(), type: (c.type ?? '').trim() }))
+    .filter((c) => c.name || c.phone);
+  if (clean.length === 0) {
+    return {
+      ok: true,
+      text: `通讯录查到 ${list.length} 条记录但名字和号码都是空的（可能是系统通讯录被厂商权限限制或记录无姓名/号码）——如实告诉机主查到了空记录，别输出「名字：号码：」这种空模板。`,
+    };
+  }
+  const rows = clean.slice(0, 10).map((c) => `${c.name || '（未存名字）'}：${c.phone || '（未存号码）'}${c.type ? `（${c.type}）` : ''}`);
+  return {
+    ok: true,
+    text: `通讯录找到 ${clean.length} 位：\n${rows.join('\n')}\n（汇报口径：结合你的人设和记忆里跟TA的关系，用自己的话把这些联系人告诉机主——如「找到妍妍啦，号码是138…」；绝不复读「通讯录找到N位」这种机器统计行，也绝不输出空模板。）`,
+  };
 }
 
 /** 手电筒开关 */
@@ -783,7 +798,12 @@ export async function labListFiles(path: string): Promise<DeviceOpResult> {
     .slice(0, 30)
     .map((f) => `${f.dir ? '📁' : '📄'} ${f.name}${f.dir ? '/' : ` ${fmtFileSize(f.size)}`}`);
   const more = items.length > 30 ? `\n…还有 ${items.length - 30} 个` : '';
-  return { ok: true, text: `「${r.path ?? path}」共 ${items.length} 项：\n${rows.join('\n')}${more}` };
+  // v5.0（机主令「根据人设定义上下文回答」）：文件清单同样带汇报口径——用自己的话
+  // 总结给机主（如「你 Download 里主要是三个文件夹…」），绝不复读「共 N 项」机器行。
+  return {
+    ok: true,
+    text: `「${r.path ?? path}」共 ${items.length} 项：\n${rows.join('\n')}${more}\n（汇报口径：用自己的话总结这份清单给机主——哪几个文件夹、大概都是干什么的、有没有TA可能在找的东西；绝不原样复读「共 N 项」这种机器统计行和📁图标清单原文。）`,
+  };
 }
 
 /** 读文本文件内容（≤256KB；二进制拒读；未授自动弹媒体权限框） */

@@ -33,7 +33,9 @@
  */
 import { kvGet, kvSet } from './idb-kv';
 // v2.7 外卖互斥（机主令：外卖类 MCP 开启 → 内置美团/淘宝 AI 下单通道接管关闭）
+// v5.0 互斥回归落地：麦当劳 MCP 开 → 内置美团下单教学/标记执行全部停用（见 buildMtEngageCtx）
 import { fireAiProductImg } from './ai-product-img';
+import { getMcpEnabled } from './mcp-state';
 import { getContact, listContacts, ownerProfileFor, cachedOwnerName, cachedContactRealName } from './contacts-store';
 import { avatarFor, type ContactRecord } from '../contacts';
 import { getMemSettings } from '@/lib/memory';
@@ -655,9 +657,18 @@ export function buildMtEngageCtx(
   opts?: { scope?: 'dm' | 'group' },
 ): MtEngageCtx {
   const empty: MtEngageCtx = { block: '', rules: [] };
-  // v2.7 外卖互斥（机主令）：外卖类 MCP 任一开启 → 内置美团的订单动态/目录/下单教学
-  // 全部不注入，换注入「已由 MCP 接管」说明——AI 学不会内置标记，物理上用不了美团。
-  // 全部关闭 → 恢复注入，AI 照常用网站内置美团（机主令「关闭以后 AI 用网站里面的」）。
+  // v5.0 外卖互斥回归（机主令「彻底切断网页假外卖」）：麦当劳 MCP 开启 = 模拟外卖
+  // 工具整体下线——目录/下单教学一律不注入（AI 学不会 [帮点外卖] 标记，物理上用不了
+  // 网站内置美团，假外卖卡片链路切断）；换注入「已由官方 MCP 接管」说明。
+  // 关掉麦当劳 MCP → 恢复注入（机主令「关闭mcp以后，才添加上模拟外卖」）。
+  if (getMcpEnabled('mcd')) {
+    return {
+      block: '',
+      rules: [
+        '【点外卖通道已切换·麦当劳官方 MCP】机主已开启麦当劳官方 MCP（mcd_mcd 工具）：所有点外卖/点餐/麦当劳/肯德基/汉堡/下单意图【一律调 mcp_mcd 工具】（action=menu 查菜单 / action=order+item 下单，系统自动发官方卡片并走到付款确认页）。本轮工具清单里没有任何模拟外卖工具——绝不输出 [帮点外卖]/[请客点外卖]/[自己点外卖]/[给我点外卖] 任何标记（网站内置模拟外卖已停用，发了也下不了单），也绝不发模拟订单卡片、绝不走「网站里的外卖」。聊吃的可以正常聊，但一下单就只能走 mcp_mcd。',
+      ],
+    };
+  }
   const group = opts?.scope === 'group';
   const foodHit = mtScanFoodText(recentTexts);
   let session: ReturnType<typeof mtGetSession> = null;
@@ -863,6 +874,18 @@ export function applyMtEngageAction(
   const now = Date.now();
   const kind = action.kind;
   const meName = opts.meName?.trim() || cachedOwnerName() || '机主';
+  // v5.0 麦当劳 MCP 开启期间下单类标记整体停用（机主令「彻底切断网页假外卖」）：
+  // [帮点外卖]/[自己点外卖]/[请客点外卖] 不再建模拟订单——防守层（教学已不注入，
+  // 这里拦记忆残留/旧对话惯性输出的标记），点外卖唯一通道 = mcp_mcd 官方 MCP。
+  if (
+    getMcpEnabled('mcd') &&
+    (kind === 'mt-order-draft' || kind === 'mt-order-self' || kind === 'mt-order-treat')
+  ) {
+    return {
+      msgs: [],
+      sys: '（麦当劳官方 MCP 已开启：点外卖请直接说「点麦当劳 / 点份巨无霸」，会走官方 MCP 下单并发付款确认卡——模拟外卖标记已停用）',
+    };
+  }
   if (kind === 'mt-proxy-pay') {
     // [代付:pid]：AI 支付机主发来的代付请求（仅 direction 'friend' 且落在自己聊天）
     const pid = action.targetId.trim();

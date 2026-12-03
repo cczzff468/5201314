@@ -88,6 +88,8 @@ import { applyGroupCardDecision, applyGroupSocialAction, buildGroupSocialRules, 
 import { getTranslateCfg, saveTranslateCfg, requestTranslation, translateLangLabel, normalizeTranslateCfg, detectTranslateTarget, type ChatTranslateCfg } from '@/lib/chat-translate';
 // 美团×AI 联动（外卖参与/双向代付）：动作执行、上下文块、历史序列化
 import { applyMtEngageAction, buildMtEngageCtx, isMtEngageActionKind, mtDraftHistoryLine, mtOrderShareHistoryLine, mtProxyHistoryLine, parseMtAskFromText, stripMtEchoText } from '@/lib/ios/mt-ai-engage';
+// v5.0 外卖互斥（机主令「彻底切断网页假外卖」）：麦当劳 MCP 开 → 美团运行时兜底不再合成模拟下单
+import { getMcpEnabled } from '@/lib/ios/mcp-state';
 // v2.7 MCP 跳转卡片（机主令「需要发卡片的 MCP 都要发卡片」）：AI 调 mcp_* 工具自动推入会话
 import { McpAppCardBubble } from '../mcp-card-bubble';
 import { MtDraftBubble } from '../mt-draft-card';
@@ -2323,7 +2325,9 @@ export function ChatPage({
     // 机主明确让点外卖/请客，但 AI 只嘴上答应（没输出 [请客点外卖]/[帮点外卖] 标记；
     // 实测纯语音/口语回复都可能漏标记）→ 从机主原话解析「商家+菜品」，直接合成请客/代点动作执行。
     // 反向守卫：AI 明确婉拒时不强点；本轮已执行过美团标记时不重复；同一把机主原话 90s 幂等。
-    if (!mtActionDone) {
+    // v5.0 麦当劳 MCP 开启时本兜底整体跳过（机主令「彻底切断网页假外卖」）：点外卖一律走
+    // mcp_mcd 官方通道（工具轮负责），绝不合成模拟订单卡片。
+    if (!mtActionDone && !getMcpEnabled('mcd')) {
       const lastMeMt = [...cur].reverse().find((m) => m.role === 'me' && typeof m.content === 'string' && m.content.trim());
       const askMt = lastMeMt?.content ?? '';
       const wantsOrder = /(请你点|请客|给我点|帮我点|点一份|点外卖|点个外卖|来一份)/.test(askMt);

@@ -145,19 +145,170 @@ function parseMcdItems(raw: string): Array<{ name: string; price: number | null 
 }
 
 /**
+ * v5.0 官方订单数据解析（机主令【二】卡片 UI 与真实数据绑定）：从官方 MCP 返回文本里
+ * 提取真实品项/单价/合计/订单号/门店——【实付金额】【商品列表】必须真实反映官方接口
+ * 的数据，不再用参考菜单价冒充。两种口径：
+ *  ① 官方返回是 JSON（文本形态的 JSON-RPC content）→ 深度多键名容错提取；
+ *  ② 纯文本 → 行级「名称+¥价格」扫描 + 合计/订单号正则。
+ * 提不到就返回 null（调用方回落现有参考价口径并标注「以官方结算页为准」）。
+ */
+function pickFirst<T>(o: unknown, paths: string[][]): T | undefined {
+  for (const p of paths) {
+    let cur: unknown = o;
+    for (const k of p) {
+      if (cur === null || cur === undefined || typeof cur !== 'object') {
+        cur = undefined;
+        break;
+      }
+      cur = (cur as Record<string, unknown>)[k];
+    }
+    if (cur !== undefined && cur !== null && cur !== '') return cur as T;
+  }
+  return undefined;
+}
+
+function parseMcdRealOrder(text: string): {
+  items: Array<{ name: string; price: number | null }>;
+  total: number | null;
+  orderId?: string;
+  store?: string;
+} | null {
+  const t = (text || '').trim();
+  if (!t) return null;
+  // ① JSON 口径（官方 tools/call 的 content 常是 JSON 字符串；mcp.mcd.cn 会把 JSON
+  // 包在「# API Response Information …」markdown 壳里 → 先整段试，再剥第一个 {...} 试）
+  const tryObj = (obj: unknown): ReturnType<typeof parseMcdRealOrder> => {
+    if (!obj || typeof obj !== 'object') return null;
+    const itemsRaw = pickFirst<unknown[]>(obj, [
+      ['items'], ['orderItems'], ['order', 'items'], ['order', 'orderItems'],
+      ['data', 'items'], ['data', 'orderItems'], ['data', 'order', 'items'],
+      ['products'], ['goods'], ['cart', 'items'],
+    ]);
+    const items: Array<{ name: string; price: number | null }> = [];
+    if (Array.isArray(itemsRaw)) {
+      for (const it of itemsRaw.slice(0, 12)) {
+        const name = pickFirst<string>(it, [['name'], ['productName'], ['product_name'], ['title'], ['itemName'], ['foodName']]);
+        if (!name) continue;
+        const price = pickFirst<number | string>(it, [['price'], ['unitPrice'], ['unit_price'], ['amount'], ['salePrice'], ['payAmount'], ['totalPrice']]);
+        const p = typeof price === 'number' ? price : typeof price === 'string' && price !== '' && /^\d+(\.\d+)?$/.test(price) ? Number(price) : null;
+        const qty = pickFirst<number | string>(it, [['quantity'], ['qty'], ['count'], ['num']]);
+        const q = typeof qty === 'number' ? qty : typeof qty === 'string' && /^\d+$/.test(qty) ? Number(qty) : 1;
+        items.push({ name: q > 1 ? `${name} x${q}` : name, price: p });
+      }
+    }
+    const totalRaw = pickFirst<number | string>(obj, [
+      ['total'], ['totalAmount'], ['total_amount'], ['payAmount'], ['pay_amount'], ['amount'],
+      ['order', 'total'], ['order', 'payAmount'], ['data', 'total'], ['data', 'payAmount'], ['data', 'order', 'total'],
+    ]);
+    const total = typeof totalRaw === 'number' ? totalRaw : typeof totalRaw === 'string' && totalRaw !== '' && /^\d+(\.\d+)?$/.test(totalRaw) ? Number(totalRaw) : null;
+    const orderId = pickFirst<string>(obj, [
+      ['orderId'], ['order_id'], ['orderNo'], ['order_no'], ['id'],
+      ['order', 'orderId'], ['order', 'orderNo'], ['data', 'orderId'], ['data', 'order', 'orderId'],
+    ]);
+    const store = pickFirst<string>(obj, [
+      ['storeName'], ['store_name'], ['restaurantName'], ['shopName'],
+      ['order', 'storeName'], ['data', 'storeName'], ['store', 'name'],
+    ]);
+    if (items.length > 0 || total != null || orderId) {
+      return {
+        items: items.length > 0 ? items : [{ name: '本次订单品项', price: null }],
+        total,
+        orderId: orderId ? String(orderId) : undefined,
+        store: store ? String(store).slice(0, 30) : undefined,
+      };
+    }
+    return null;
+  };
+  try {
+    const direct = tryObj(JSON.parse(t) as unknown);
+    if (direct) return direct;
+  } catch {
+    /* 不是纯 JSON → 尝试从 markdown 壳里剥第一个 {...} */
+  }
+  {
+    // 字符串感知地找第一个配平的顶层 {...}（官方响应常是「# API Response…\n{"success":true,…}」）
+    const start = t.indexOf('{');
+    if (start >= 0) {
+      let depth = 0;
+      let inStr = false;
+      for (let j = start; j < t.length && j < start + 4000; j++) {
+        const ch = t[j];
+        if (inStr) {
+          if (ch === '\\') j++;
+          else if (ch === '"') inStr = false;
+          continue;
+        }
+        if (ch === '"') inStr = true;
+        else if (ch === '{') depth++;
+        else if (ch === '}') {
+          depth--;
+          if (depth === 0) {
+            try {
+              const embedded = tryObj(JSON.parse(t.slice(start, j + 1)) as unknown);
+              if (embedded) return embedded;
+            } catch {
+              /* 壳内不是合法 JSON → 继续文本扫描 */
+            }
+            break;
+          }
+        }
+      }
+    }
+  }
+  // ② 文本口径：行级「名称 + ¥价格」扫描 + 合计/订单号
+  const items: Array<{ name: string; price: number | null }> = [];
+  const lineRe = /^[^\n]{1,40}?[¥￥\s](\d+(?:\.\d+)?)\s*$/gm;
+  let lm: RegExpExecArray | null;
+  let last = 0;
+  while ((lm = lineRe.exec(t)) !== null) {
+    const name = t.slice(last, lm.index).split(/[\n\r]/).pop()?.replace(/^[\s·\-*\d.、]+/, '').trim();
+    if (name && name.length <= 24) items.push({ name, price: Number(lm[1]) });
+    last = lm.index + lm[0].length;
+  }
+  const totalM = /(?:合计|总计|实付|应付|总价|订单金额)[^\d\n]{0,8}(\d+(?:\.\d+)?)/.exec(t);
+  const idM = /(?:订单号|订单编号|order[_\s-]?id)[：:\s]*([A-Za-z0-9-]{4,24})/i.exec(t);
+  if (items.length > 0 || totalM) {
+    return {
+      items: items.length > 0 ? items.slice(0, 12) : [{ name: '本次订单品项', price: null }],
+      total: totalM ? Number(totalM[1]) : null,
+      orderId: idM ? idM[1] : undefined,
+    };
+  }
+  return null;
+}
+
+/**
  * v4.4 麦当劳付款确认页卡片（机主令【三】下单流程走到付款页）：
  * 门店/取餐方式/品项清单+小计/配送费/优惠说明/合计 + 醒目「去付款」按钮——
  * 付款动作留在机主手里（深链麦当劳官方渠道，支付安全由官方承担）。
+ * v5.0（机主令【二】真实数据绑定）：real 路径优先用官方返回的【真实品项/单价/合计】
+ * （parseMcdRealOrder 提取）——【实付金额】【商品列表】直接反映官方接口数据；
+ * 官方没给的项才回落参考价并如实标注「以官方结算页为准」。
  */
-function sendMcdPayCard(args: { items: Array<{ name: string; price: number | null }>; orderId: string; real?: boolean; realText?: string }): boolean {
+function sendMcdPayCard(args: {
+  items: Array<{ name: string; price: number | null }>;
+  orderId: string;
+  real?: boolean;
+  realText?: string;
+  /** v5.0 官方真实合计（有则【实付金额/合计】用它） */
+  realTotal?: number | null;
+  /** v5.0 官方真实订单号 */
+  realOrderId?: string;
+  /** v5.0 官方真实门店名 */
+  realStore?: string;
+}): boolean {
   const app = mcpAppByToolName('mcp_mcd')!;
   const subtotal = args.items.reduce((acc, it) => acc + (it.price ?? 0), 0);
   const hasUnknown = args.items.some((it) => it.price == null);
   const itemCount = args.items.reduce((acc, it) => acc + 1, 0);
   const itemLines = args.items.map((it) => `· ${it.name} ×1　${it.price != null ? `¥${it.price}` : '价格以门店为准'}`);
+  const total = args.realTotal != null ? args.realTotal : subtotal;
+  const orderId = args.realOrderId || args.orderId;
   const desc = [
-    `订单号 ${args.orderId}`,
-    '【门店/取餐方式】到店取餐 · 最近麦当劳门店（点卡片进麦当劳后自动定位门店，可改麦乐送外送）',
+    `订单号 ${orderId}`,
+    args.realStore
+      ? `【门店/取餐方式】${args.realStore} · ${'到店取餐（可在官方下单页改麦乐送外送）'}`
+      : '【门店/取餐方式】到店取餐 · 最近麦当劳门店（点卡片进麦当劳后自动定位门店，可改麦乐送外送）',
     '【品项清单】',
     ...itemLines,
     `【小计】${hasUnknown ? '部分品项价格以门店结算为准' : `¥${subtotal}`}`,
@@ -165,7 +316,7 @@ function sendMcdPayCard(args: { items: Array<{ name: string; price: number | nul
     args.real
       ? '【优惠券】官方通道已自动匹配（详情见官方下单页）'
       : '【优惠券】官方通道配好 Token 后自动匹配（当前卡片链路以官方结算页为准）',
-    `【合计】${hasUnknown ? '以官方结算页为准' : `¥${subtotal}`}`,
+    `【实付金额/合计】${args.realTotal != null ? `¥${args.realTotal}（官方接口实时合计）` : hasUnknown ? '以官方结算页为准' : `¥${total}`}`,
     '——点「去付款」到麦当劳官方完成支付（已装 App 直接拉起，未装开官方点餐页）',
     ...(args.realText ? ['', '【官方通道返回】', args.realText.slice(0, 260)] : []),
   ].join('\n');
@@ -300,6 +451,44 @@ function extractHttpsLink(text: string): string {
  *    （体验不断，必须说明降级原因）；小红书=如实失败引导去配置；
  *  - 真实失败 → 麦当劳回落卡片（附真实原因）；小红书如实失败。
  */
+/**
+ * v5.0 小红书笔记结构化卡片文案（机主令【三】解析结果渲染成卡片：笔记标题/正文
+ * 摘要/图片列表）：官方/托管返回的 JSON 或文本 → 【标题】+【正文摘要】+【图片】N 张
+ * +【作者】结构块；提不到结构就回落原文摘要（事实一字不丢，只是没结构块）。
+ */
+function xhsNoteCardDesc(text: string): { title: string; desc: string } {
+  const t = (text || '').trim();
+  if (!t) return { title: '小红书 · 笔记', desc: '（解析结果为空）' };
+  try {
+    const obj = JSON.parse(t) as unknown;
+    if (obj && typeof obj === 'object') {
+      const note = (pickFirst<unknown>(obj, [['data'], ['note'], ['data', 'note']]) ?? obj) as unknown;
+      const title = pickFirst<string>(note, [['title'], ['note_title'], ['xhsTitle'], ['name']]) || '';
+      const content = pickFirst<string>(note, [['desc'], ['content'], ['text'], ['note_text'], ['description']]) || '';
+      const author = pickFirst<string>(note, [['nickname'], ['author'], ['author', 'nickname'], ['user', 'nickname'], ['userName']]) || '';
+      const imagesRaw = pickFirst<unknown[]>(note, [['images'], ['image_list'], ['imageList'], ['imgs'], ['medias'], ['medias', 'images']]);
+      const images = Array.isArray(imagesRaw) ? imagesRaw.length : 0;
+      const likes = pickFirst<number | string>(note, [['likedCount'], ['liked_count'], ['likes'], ['likeCount'], ['interact_info', 'likedCount']]);
+      const lines: string[] = [];
+      if (title) lines.push(`【笔记标题】${String(title).slice(0, 40)}`);
+      if (content) lines.push(`【正文摘要】${String(content).replace(/\s+/g, ' ').slice(0, 180)}`);
+      if (images > 0) lines.push(`【图片】共 ${images} 张（点卡片进小红书看全部）`);
+      if (author) lines.push(`【作者】${String(author).slice(0, 20)}${likes != null && likes !== '' ? `（获赞 ${likes}）` : ''}`);
+      if (lines.length > 0) {
+        // 原文尾部带上（卡片正文上限 600 字，摘要优先）
+        const rest = t.slice(0, Math.max(0, 560 - lines.join('\n').length));
+        return {
+          title: title ? `小红书 · ${String(title).slice(0, 24)}` : '小红书 · 笔记',
+          desc: lines.join('\n') + (rest ? `\n\n【原文】${rest}` : ''),
+        };
+      }
+    }
+  } catch {
+    /* 不是 JSON：走文本口径 */
+  }
+  return { title: '小红书 · 笔记', desc: t.slice(0, 400) };
+}
+
 async function execOfficial(app: McpAppDef, args: Record<string, unknown>): Promise<string> {
   const r = await execViaProxy(app.id, args, OFFICIAL_TIMEOUT_MS);
   if (r.ok) {
@@ -309,15 +498,45 @@ async function execOfficial(app: McpAppDef, args: Record<string, unknown>): Prom
       // v4.4 麦当劳下单成功 → 付款确认页卡片（品项/金额/「去付款」；流程终点站）
       if (app.id === 'mcd' && (action === 'order' || action === 'cart' || action === 'checkout')) {
         const itemRaw = s(args.item) || s(args.keyword);
-        const items = itemRaw ? parseMcdItems(itemRaw) : [{ name: '本次订单品项', price: null }];
-        sendMcdPayCard({ items, orderId: orderCode('MCD'), real: true, realText: r.text });
+        // v5.0【二】真实数据绑定：优先用官方返回的真实品项/合计/订单号/门店——
+        // 【实付金额】【商品列表】直接反映官方接口数据；提不到才回落参考价口径。
+        const real = parseMcdRealOrder(r.text);
+        const items = real?.items ?? (itemRaw ? parseMcdItems(itemRaw) : [{ name: '本次订单品项', price: null }]);
+        sendMcdPayCard({
+          items,
+          orderId: orderCode('MCD'),
+          real: true,
+          realText: r.text,
+          realTotal: real?.total ?? null,
+          realOrderId: real?.orderId,
+          realStore: real?.store,
+        });
+        const itemNames = items.map((it) => it.name).join('、');
+        const realTotalLine = real?.total != null ? `，官方合计 ¥${real.total}` : '（合计以官方结算页为准）';
         return labText({
           ok: true,
-          text: `${r.text}\n——付款确认卡片已发出（官方真实订单数据）：引导机主点卡片「去付款」到麦当劳官方完成支付；付款动作留在机主手里，绝不说「已经付好了」。`,
+          text: `${r.text}\n——付款确认卡片已发出（官方真实订单数据：${itemNames}${realTotalLine}）：引导机主点卡片「去付款」到麦当劳官方完成支付；付款动作留在机主手里，绝不说「已经付好了」。`,
         });
       }
       const query = httpCardQuery(app, args);
       if (query) {
+        // v5.0【三】小红书解析结果渲染成结构化卡片（笔记标题/正文摘要/图片列表）
+        if (app.id === 'xhs') {
+          if (action === 'feed' || action === 'note' || /https?:\/\/|xhslink\.com|xiaohongshu\.com/i.test(query)) {
+            const structured = xhsNoteCardDesc(r.text);
+            sendCard(app, {
+              query,
+              title: structured.title,
+              desc: structured.desc,
+              badge: meta.badge,
+              source: 'real',
+              refreshArgs: meta.refreshable ? args : undefined,
+              actions: meta.refreshable ? ['refresh'] : undefined,
+              linkOverride: extractHttpsLink(r.text) || undefined,
+            });
+            return labText(r);
+          }
+        }
         sendCard(app, {
           query,
           title: `${app.name} · ${query}`,

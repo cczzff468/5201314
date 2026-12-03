@@ -18,19 +18,32 @@
 
 // ---------------- 意图路由表（机主令【三】） ----------------
 
-/** 高频外部意图 → 对应 MCP 工具（v4.4：weather/douyin/mcd/xhs——B站已删，抖音接棒视频类；AI 不确定时系统注入路由提示） */
+/** 高频外部意图 → 对应 MCP 工具（v4.4：weather/douyin/mcd/xhs——B站已删，抖音接棒视频类；AI 不确定时系统注入路由提示）
+ *  v5.0（机主令「打通小红书MCP/路由表补全」）：①小红书规则补链接匹配（xiaohongshu.com /
+ *  xhslink.com 短链——机主只发链接不带「小红书」三个字时也必须路由到 mcp_xhs 解析）；
+ *  ②麦当劳规则补通用外卖/点餐词（「点外卖」「叫个外卖」无品牌词时也路由 mcp_mcd——
+ *  麦当劳 MCP 开启即唯一外卖通道）。 */
 export const MCP_INTENT_ROUTES: Array<{ re: RegExp; tools: string[]; label: string }> = [
-  { re: /点(个|份|一下)?(麦当劳|肯德基|汉堡|炸鸡|巨无霸)|麦当劳(点|吃|看看)|想(吃|喝)点(什么|东西)/, tools: ['mcp_mcd'], label: '麦当劳点餐' },
-  { re: /(小红书|红书|搜(一下|个)?笔记|找(笔记|攻略|穿搭))|((看|搜).*(小红|红书))/, tools: ['mcp_xhs'], label: '小红书搜笔记' },
+  {
+    re: /(xhslink\.com|xiaohongshu\.com)|(小红书|红书|搜(一下|个)?笔记|找(笔记|攻略|穿搭))|((看|搜).*(小红|红书))/,
+    tools: ['mcp_xhs'],
+    label: '小红书链接解析/搜笔记',
+  },
+  {
+    re: /点(个|份|一下)?(麦当劳|肯德基|汉堡|炸鸡|巨无霸|麦辣|外卖|餐)|(麦当劳|肯德基)(点|吃|看看)|叫(个|一份)?外卖|点外卖|想(吃|喝)点(什么|东西)|下单/,
+    tools: ['mcp_mcd'],
+    label: '点外卖/麦当劳点餐',
+  },
   { re: /(抖音|douyin)|(搜(一下|个)?(视频|抖音)|找(视频|教程)|看(什么|什么视频)|(视频|链接)(底下|下面)?的?评论)|这条(视频|抖音)/, tools: ['mcp_douyin'], label: '抖音解析/评论/搜视频' },
   { re: /(天气|下雨|气温|几度|降温|冷不冷|带什么衣服)/, tools: ['mcp_weather'], label: '查天气' },
 ];
 
-/** 消息是否命中外部意图路由（命中 → 必进工具轮 + nudge 点名路由工具） */
-export function routeMcpIntent(userText: string): { tools: string; label: string } | null {
+/** 消息是否命中外部意图路由（命中 → 必进工具轮 + nudge 点名路由工具）。
+ *  v5.0：返回值附带 toolNames（路由工具名数组——收尾核验「意图工具是否真被调过」用） */
+export function routeMcpIntent(userText: string): { tools: string; label: string; toolNames: string[] } | null {
   const t = String(userText || '');
   for (const r of MCP_INTENT_ROUTES) {
-    if (r.re.test(t)) return { tools: r.tools.join(' / '), label: r.label };
+    if (r.re.test(t)) return { tools: r.tools.join(' / '), label: r.label, toolNames: [...r.tools] };
   }
   return null;
 }
@@ -71,4 +84,33 @@ export function detectActionClaims(text: string): ActionClaims {
     card: CARD_CLAIM_RE.test(t),
     memory: MEMORY_CLAIM_RE.test(t),
   };
+}
+
+// ---------------- v5.0 剧情式执行校验器（机主令「彻底终结剧情式执行」） ----------------
+
+/**
+ * 剧情式旁白黑名单（机主实测点麦当劳连収 7+ 条、全是旁白 0 工具调用）：
+ *   「我先去戳一下」→「有动静马上告诉你」→「这就去了」→「手已经在戳了，不带犹豫的」
+ *   →「通道转起来我就盯着」→「别催我，一催手就抖哈哈」→「成了第一个喊你」
+ * 病根：这批话术绕开了旧版 PROMISE_CLAIM_RE（不含「帮你/给你」结构词）→
+ * 零工具轮也不触发 nudge → 编造「正在执行」的过程描写全部上屏。
+ * 本黑名单与 EXECUTION_CLAIM_RE 一起构成「说了在做/要做 → 必须有工具调用记录」的
+ * 检出侧；核验侧在 runPhoneToolRound 收尾（双向成对校验）。
+ */
+export const NARRATIVE_CLAIM_RE =
+  /先去戳|去戳(一下|了|哈)|戳一(下|戳)|手已经(在|搭上|放上|伸过去)|在戳|通道(转起来|转着)|一催手就抖|别催我|有动静(马上|第一时间|一定|很快)?(告诉|喊|叫)你|这就去(了|啦|哈)|马上去(戳|点|弄|查|办|下单)|正在(点|下单|戳|查|弄|办|处理|操作|解析|盯)|盯(着|上)了|等着(结果|动静|消息|回信)|马上(就|要)(好|出)(了|结果|来)|快(好了|出结果|马上好)|去弄(了|一下)|弄着(呢|呢)|安排(上|中|着|着呢)|处理中|进行中|操作中|马上帮你(戳|点|弄|办|下单)|第一个喊你|帮你去(点|戳|弄|查|办)/;
+
+/**
+ * 执行类动词+承诺/完成标记（双向成对校验的「说了要做」侧）：
+ * 正在/马上/这就/已经 + 点/下单/订/戳/弄/查/办/安排/解析/付款 → 本轮必须有
+ * 对应工具调用记录。与 NARRATIVE_CLAIM_RE 取并集判「剧情式执行」。
+ */
+export const EXECUTION_CLAIM_RE =
+  /(正在|马上|这就|立刻|已经|已|刚)(帮(你|我)?|给(你|我)?|去)?(点|下单|订|戳|弄|查|办|安排|解析|付|处理)/;
+
+/** 剧情式执行检测（NARRATIVE 黑名单 ∪ 执行承诺）：命中且本轮无对应工具调用 → 拦截重生成。 */
+export function detectNarrativeClaim(text: string): boolean {
+  const t = String(text || '');
+  if (!t) return false;
+  return NARRATIVE_CLAIM_RE.test(t) || EXECUTION_CLAIM_RE.test(t);
 }

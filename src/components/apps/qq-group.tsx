@@ -75,6 +75,8 @@ import { buildPersonaSystemPrompt } from '@/lib/ios/persona';
 import { genderConflictsWithPersona } from '@/lib/ios/persona-guard';
 // 美团×AI 联动（C11 群内帮点外卖）：目录+代点教学注入 + [帮点外卖] 执行 + 草稿卡历史序列化
 import { buildMtEngageCtx, mtCreateAiDraft, mtDraftHistoryLine, mtEngageSessionUid, parseMtOrderBody } from '@/lib/ios/mt-ai-engage';
+// v5.0 外卖互斥（机主令「彻底切断网页假外卖」）：麦当劳 MCP 开 → 群内代点草稿也停用
+import { getMcpEnabled } from '@/lib/ios/mcp-state';
 import { MtDraftBubble } from './mt-draft-card';
 import { contactRealName, getChatBgImage, ownerRealNameFor, removeChatBgImage, setChatBgImage } from '@/lib/ios/contacts-store';
 import { genId } from '@/lib/ios/db';
@@ -3210,7 +3212,8 @@ export function QqGroupChatPage({
               // 美团代点（C11 群内帮点外卖）：[帮点外卖:商家ID|菜名x数量,...] → 代点草稿卡
               //（机主确认后才真正下单并自己付；群里不接代付/帮付/请客/自己点）。
               // 成员只帮机主代点：草稿发起人 = 当前发言成员（char），确认入口/订单归属都在机主侧
-              if (part.action.kind === 'mt-order-draft') {
+              // v5.0 麦当劳 MCP 开启时停用（机主令「彻底切断网页假外卖」）：点外卖一律走 mcp_mcd。
+              if (part.action.kind === 'mt-order-draft' && !getMcpEnabled('mcd')) {
                 const mtUidInfo = mtEngageSessionUid();
                 const mtBody = mtUidInfo ? parseMtOrderBody(part.action.targetId) : null;
                 if (mtUidInfo && mtBody) {
