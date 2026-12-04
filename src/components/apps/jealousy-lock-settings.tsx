@@ -161,10 +161,34 @@ export function JealousyLockSection({
   // v10 查岗频次档位（从联系人卡迁回：档位=上限，唯一事实源 jealousy-lock watchTier）
   const [watchSel, setWatchSel] = useState<JealousyConfig['watchTier']>(() => getJealousyConfig().watchTier);
   const [watchMinVal, setWatchMinVal] = useState<number>(() => getJealousyConfig().watchMin);
+  // v12 感知自检（真机模式通道诊断：健康状态 + 使用情况/无障碍两权限 + 去授权按钮）
+  const [senseChk, setSenseChk] = useState<null | { health: 'ok' | 'degraded' | 'web'; usageGranted: boolean; a11yActive: boolean }>(null);
   useSyncExternalStore(subscribeJealousy, getJealousyVersion); // 状态行实时刷新
 
   const deviceSense = cfg.senseMode === 'device';
   const deviceOn = cfg.enabled && deviceSense;
+
+  // v12 感知自检轮询：读 app-awareness 模块缓存的真机通道状态（getAppEvents 原生返回
+  // usageGranted/a11yActive + 轮询/事件记账；app-awareness 内部每 5s 自轮询，这里 10s 刷 UI）
+  useEffect(() => {
+    if (!deviceSense) return;
+    let alive = true;
+    const read = () => {
+      void import('@/lib/ios/app-awareness')
+        .then((m) => {
+          if (!alive) return;
+          const st = m.readNativeChannelStatus();
+          setSenseChk({ health: st.health, usageGranted: st.usageGranted, a11yActive: st.a11yActive });
+        })
+        .catch(() => null);
+    };
+    read();
+    const timer: ReturnType<typeof setInterval> = setInterval(read, 10_000);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, [deviceSense, cfg.senseMode]);
 
   // 原生吃醋守护状态轮询（真机模式 + 总开关开才查；30s 一轮，卸载/切模式清理）
   useEffect(() => {
@@ -337,6 +361,69 @@ export function JealousyLockSection({
                     真机模式经 使用情况访问+无障碍服务 读真实手机前台应用/使用时长/静默截屏，需安装 APK 并在 设置 › 权限给予 开启对应权限。
                   </span>
                 </p>
+              </div>
+            ) : null}
+            {/* v12 感知自检（机主令「权限开了还不显示，断点在哪一站」：真机模式一键显示
+                通道健康 + 使用情况/无障碍两权限状态，未授权可直接跳系统授权页——
+                不用再抓 logcat 排查「检测服务没跑还是桥接断了」。 */}
+            {deviceSense ? (
+              <div className="mt-2.5 rounded-xl bg-black/[0.04] p-2.5 dark:bg-white/[0.07]" data-testid={`${prefix}-sense-check`}>
+                <div className="flex items-center justify-between gap-2">
+                  <p className="flex items-center gap-1.5 text-[11.5px] font-medium text-black/60 dark:text-white/60">
+                    <Radar size={12} strokeWidth={2.2} aria-hidden />
+                    感知自检
+                  </p>
+                  <span
+                    data-testid={`${prefix}-sense-check-health`}
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                      senseChk?.health === 'ok'
+                        ? 'bg-emerald-500/15 text-emerald-700 dark:bg-emerald-400/20 dark:text-emerald-300'
+                        : senseChk?.health === 'web'
+                          ? 'bg-black/10 text-black/50 dark:bg-white/10 dark:text-white/50'
+                          : 'bg-amber-500/15 text-amber-700 dark:bg-amber-400/20 dark:text-amber-300'
+                    }`}
+                  >
+                    {senseChk?.health === 'ok' ? '通道正常' : senseChk?.health === 'web' ? '网页环境（无真机通道）' : senseChk ? '真机通道未连通' : '检测中…'}
+                  </span>
+                </div>
+                <div className="mt-2 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                  <span className="flex items-center gap-1.5 text-[10.5px] leading-snug text-black/55 dark:text-white/55" data-testid={`${prefix}-sense-check-usage`}>
+                    <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${senseChk?.usageGranted ? 'bg-emerald-500' : 'bg-amber-500'}`} aria-hidden />
+                    使用情况访问：{senseChk ? (senseChk.usageGranted ? '已开启' : '未开启') : '…'}
+                  </span>
+                  <span className="flex items-center gap-1.5 text-[10.5px] leading-snug text-black/55 dark:text-white/55" data-testid={`${prefix}-sense-check-a11y`}>
+                    <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${senseChk?.a11yActive ? 'bg-emerald-500' : 'bg-amber-500'}`} aria-hidden />
+                    无障碍服务：{senseChk ? (senseChk.a11yActive ? '已开启' : '未开启') : '…'}
+                  </span>
+                </div>
+                {senseChk && (!senseChk.usageGranted || !senseChk.a11yActive) ? (
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {!senseChk.usageGranted ? (
+                      <button
+                        type="button"
+                        data-testid={`${prefix}-sense-check-open-usage`}
+                        onClick={() => {
+                          void import('@/lib/ios/native-perception').then((m) => m.openNativeUsageSettings()).catch(() => null);
+                        }}
+                        className="min-h-[32px] rounded-full border border-black/[0.12] px-3 text-[11px] font-medium text-black/65 active:bg-black/[0.05] dark:border-white/[0.16] dark:text-white/70 dark:active:bg-white/[0.08]"
+                      >
+                        去开「使用情况访问」
+                      </button>
+                    ) : null}
+                    {!senseChk.a11yActive ? (
+                      <button
+                        type="button"
+                        data-testid={`${prefix}-sense-check-open-a11y`}
+                        onClick={() => {
+                          void import('@/lib/ios/native-perception').then((m) => m.openNativeAccessibilitySettings()).catch(() => null);
+                        }}
+                        className="min-h-[32px] rounded-full border border-black/[0.12] px-3 text-[11px] font-medium text-black/65 active:bg-black/[0.05] dark:border-white/[0.16] dark:text-white/70 dark:active:bg-white/[0.08]"
+                      >
+                        去开「无障碍服务」
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
               </div>
             ) : null}
           </div>

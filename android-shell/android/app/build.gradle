@@ -14,8 +14,8 @@ android {
         applicationId "com.z.aiphone"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 102         // v3.0.0 原生打开App删除+openUrl原生Intent直唤+saveImageToAlbum存相册（重打APK生效）；v101 = 2.5.13 前台服务保活根修；v100 = 2.4.49
-        versionName "3.0.0"    // v3.0.0：删除原生openApp、新增openUrl(Intent.ACTION_VIEW)与saveImageToAlbum(MediaStore相册)
+        versionCode 103         // v103 = 4.1.0 无障碍事件直推WebView+registerNotifyAvatar通知头像登记簿+通知自定义布局(头像右/App图标左/零角标)（重打APK生效）；v102 = 3.0.0
+        versionName "4.1.0"    // v4.1.0：感知直推+通知头像常驻登记+自定义通知布局
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

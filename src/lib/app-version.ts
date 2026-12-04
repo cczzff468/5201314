@@ -11,9 +11,9 @@
  */
 
 /** 当前最新版本（纯网页热更时与 APK versionName 可短暂不同步，下次重打 APK 对齐） */
-export const APP_VERSION = '4.0.0';
+export const APP_VERSION = '4.1.0';
 /** 版本号数字（与 android-shell versionCode 保持一致；覆盖安装要求只增不减；纯网页热更不动） */
-export const APP_VERSION_CODE = 102;
+export const APP_VERSION_CODE = 103;
 
 export interface AppReleaseNote {
   version: string;
@@ -24,6 +24,18 @@ export interface AppReleaseNote {
 
 /** 版本历史（新→旧；设置 › APP 更新 页渲染，最新一条即当前版本） */
 export const APP_RELEASE_NOTES: AppReleaseNote[] = [
+  {
+    version: '4.1.0',
+    date: '2026-12-04',
+    items: [
+      '【机主令「真机感知不显示」根修】无障碍事件直推：真前台切换瞬间原生层经 evaluateJavascript 直达网页感知流（毫秒级，不再依赖 JS 5 秒轮询——WebView 后台定时器被国产 ROM 冻结时轮询停摆，事件照样秒级进流）；回前台立即补拉增量（不等下一个 5 秒 tick）',
+      '【机主令「网站模式感知显示很慢」根修】播报风暴收口改「首条立即播」（旧版每条都压 30 秒计时器等满才上屏）；同 App 3 分钟去重保留防刷屏，感知气泡本地渲染零延迟、AI 接话异步',
+      '【机主令「感知自检」】吃醋锁设置真机模式卡新增感知自检：通道健康状态（正常/未连通）+ 使用情况访问/无障碍服务两权限实时显示，未授权一键跳系统授权页——不用再抓 logcat 排除断点',
+      '【机主令「通知头像常显真照片」】聊天页挂载即把压缩真头像常驻登记到原生层（登记簿+本地落盘），此后 WebView 冻结/beacon 没带上头像/后台轮询发通知时都按登记簿兜底取真照片——「谢」字文字兜底图从根上消灭',
+      '【机主令「Cove 角标压头像」】系统通知改自定义布局：左侧 = 机主所选 APP 图标，右侧 = AI 真实头像，系统不再在大图标右上角叠加白色气泡角标；标题/时间/正文走 Material 通知样式（亮暗自适应），异常自动回落系统布局',
+      '本轮含原生壳改动：重打 APK（覆盖安装）后生效——无障碍事件直推 / registerNotifyAvatar 登记 / 通知自定义布局',
+    ],
+  },
   {
     version: '4.0.0',
     date: '2026-12-03',

@@ -1293,6 +1293,44 @@ export async function nativeUpdateLockMessage(
   }
 }
 
+/**
+ * v12 通知头像常驻登记（机主令「通知头像必须常显 AI 真实照片，不许掉回文字头像」）：
+ * 聊天页挂载/头像确定时把【压缩后的真头像 dataURL】推给原生层——原生侧
+ * NotifyAvatars.prefetch 落盘 PNG + SharedPreferences 登记簿记「会话键/联系人id/
+ * 角色名 → 头像」。此后任何通知时刻（WebView 已冻结、beacon 没带上头像、
+ * BgNotifyPoller 后台轮询），原生构建通知时 avatar 参数为空或解码失败都按
+ * 登记簿兜底取真头像——从根上消灭「谢」字文字兜底图。
+ * 旧 APK 无此方法时静默失败（通知头像回落原有三级兜底，行为不变）。
+ */
+export async function registerNotifyAvatar(args: {
+  /** 登记键（会话键，如 wx:xxx / sms:c:xxx） */
+  key: string;
+  /** 联系人 id（可选；通知 target 里带的就是它，登记簿第二键） */
+  contactId?: string | null;
+  /** 角色名（可选；登记簿第三键——同联系人不同会话/仅按名通知的兜底） */
+  title?: string | null;
+  /** 压缩后的头像 dataURL（96px 满铺 JPEG） */
+  avatar: string;
+}): Promise<boolean> {
+  try {
+    if (typeof window === 'undefined' || !isNativePerception()) return false;
+    if (!args?.key || !args?.avatar) return false;
+    const r = await nativeCall<{ ok?: boolean }>(
+      'registerNotifyAvatar',
+      {
+        key: args.key,
+        contactId: args.contactId ?? undefined,
+        title: args.title ?? undefined,
+        avatar: args.avatar,
+      },
+      10_000,
+    );
+    return r?.ok === true;
+  } catch {
+    return false;
+  }
+}
+
 /** 查询 APP 内 APK 下载进度（进度弹窗轮询；旧 APK 无此方法 → status:'none'） */
 export async function nativeQueryLastApkDownload(): Promise<{
   status: 'running' | 'succeeded' | 'failed' | 'none';

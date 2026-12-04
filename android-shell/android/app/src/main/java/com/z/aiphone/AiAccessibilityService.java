@@ -83,6 +83,16 @@ public class AiAccessibilityService extends AccessibilityService {
             openEventBuf.addLast(new String[]{pkg, String.valueOf(ts)});
             while (openEventBuf.size() > OPEN_EVENT_CAP) openEventBuf.pollFirst();
         }
+        // v12 无障碍事件直推 WebView（机主令「真机打开 QQ 聊天界面不显示」根修）：
+        // 真前台切换的瞬间经 MainActivity.evaluateJavascript 触发网页
+        // window.__nativeAppEvent(pkg, ts)——毫秒级直达感知流，不依赖 JS 5 秒轮询
+        //（WebView 后台定时器被国产 ROM 冻结时轮询停摆，事件仍秒级进来；环形缓冲
+        // 照记，回前台补拉兜底，与直推事件在 JS 侧 2 秒去重合并）。静默失败不波及服务。
+        try {
+            MainActivity.pushNativeAppEvent(pkg, ts);
+        } catch (Throwable ignored) {
+            // Activity 未创建/WebView 未就绪：环形缓冲里事件仍在，轮询兜底
+        }
     }
 
     /**

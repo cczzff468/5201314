@@ -658,12 +658,27 @@ public final class BgNotifyPoller {
             } catch (Throwable ignored) {
             }
         }
-        android.graphics.Bitmap large = NotifyAvatars.largeIconWithFallback(ctx, job.avatar, title);
-        // v2.5.12 对话通知（API 30+）：roleKey（会话键）+ 头像 src + contentIntent →
-        // Person+MessagingStyle+longLived Shortcut（按人分组/锁屏头像；API<30 自动回落）
+        // v12 登记簿查询键：会话键（roleKey）+ target JSON 里的 contactId（聊天页挂载时
+        // JS 已把真照片常驻登记+落盘——beacon 没带上头像/解码失败的场合在这里兜住）
+        String regContactId = null;
+        if (job.target != null && !job.target.trim().isEmpty()) {
+            try {
+                JSONObject tj = new JSONObject(job.target);
+                regContactId = tj.optString("contactId", "");
+                if (regContactId != null && regContactId.isEmpty()) regContactId = null;
+            } catch (Throwable ignored) {
+            }
+        }
+        // v12 真照片四级链：avatar 直接解 → 登记簿 → monogram → 内置默认头像
+        android.graphics.Bitmap large = NotifyAvatars.resolveLargeIcon(
+                ctx, job.avatar, title, job.roleKey, regContactId, title);
+        // v12 通知左侧 App 图标（机主所选 设置›APP图标；下载失败回落 App 内置彩色图标）
+        android.graphics.Bitmap appIconBmp = NotifyAvatars.resolveAppIconBitmap(
+                ctx, chosenAppIconUrl(ctx));
+        // v12 自定义布局（头像右 / APP 图标左 / 零系统角标；RemoteViews 异常自动回落系统布局）
         Notification n = NotifyAvatars.buildMessageNotification(
                 ctx, channel, R.drawable.ic_stat_cove, null, large,
-                title, text, contentPi, true, job.roleKey, job.avatar, contentIntent);
+                title, text, contentPi, true, job.roleKey, job.avatar, contentIntent, appIconBmp);
         nm.notify(job.tag, id, n);
     }
 

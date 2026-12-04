@@ -5110,23 +5110,35 @@ public class NativePerceptionPlugin extends Plugin {
         // message-notifications 逐条通知的 target 都是 {app, contactId?/groupId?}）——
         // 没有稳定键的通用提醒（agent 完成/来电等）不套对话口径，保留原 BigTextStyle 路径。
         String roleKey = null;
+        String targetContactId = null;
         if (target != null && !target.trim().isEmpty()) {
             try {
                 JSONObject tj = new JSONObject(target);
                 String cid = tj.optString("contactId", "");
                 String gid = tj.optString("groupId", "");
                 String app = tj.optString("app", "");
-                if (cid != null && !cid.isEmpty()) roleKey = "cove-" + app + "-" + cid;
-                else if (gid != null && !gid.isEmpty()) roleKey = "cove-" + app + "-g-" + gid;
+                if (cid != null && !cid.isEmpty()) {
+                    roleKey = "cove-" + app + "-" + cid;
+                    targetContactId = cid;
+                } else if (gid != null && !gid.isEmpty()) {
+                    roleKey = "cove-" + app + "-g-" + gid;
+                }
             } catch (Throwable ignored) {
             }
         }
-        android.graphics.Bitmap largeBmp = NotifyAvatars.largeIconWithFallback(ctx, avatar, t);
-        // v2.5.12 对话通知（API 30+）：roleKey + 头像 src + contentIntent →
-        // Person+MessagingStyle+longLived Shortcut（按人分组/锁屏头像；API<30 自动回落）
+        // v12 真照片四级链：avatar 参数直接解 → 登记簿兜底（会话键/contactId/角色名——
+        // 聊天页挂载时 JS 已把压缩真头像 dataURL 经 registerNotifyAvatar 桥常驻登记+落盘）
+        // → monogram → 内置默认头像——「谢」字文字兜底图从根上消灭。
+        android.graphics.Bitmap largeBmp = NotifyAvatars.resolveLargeIcon(
+                ctx, avatar, t, roleKey, targetContactId, t);
+        // v12 通知左侧 App 图标（appIcon dataURL，JS 侧已转好过桥；缺失/失败由
+        // resolveAppIconBitmap 回落 App 内置彩色图标）
+        android.graphics.Bitmap appIconBmp = appIcon != null && !appIcon.isEmpty()
+                ? NotifyAvatars.resolveAppIconBitmap(ctx, appIcon) : null;
+        // v12 自定义布局（头像右 / APP 图标左 / 零系统角标；RemoteViews 异常自动回落系统布局）
         android.app.Notification n = NotifyAvatars.buildMessageNotification(
                 ctx, channel, R.drawable.ic_stat_cove, null, largeBmp,
-                t, b, contentPi, headsUp, roleKey, avatar, contentIntent);
+                t, b, contentPi, headsUp, roleKey, avatar, contentIntent, appIconBmp);
         if (tag != null && !tag.isEmpty()) {
             nm.notify(tag, id, n);
         } else {
@@ -5182,6 +5194,38 @@ public class NativePerceptionPlugin extends Plugin {
             ret.put("reason", t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage());
             call.resolve(ret);
         }
+    }
+
+    /**
+     * v12 通知头像常驻登记 registerNotifyAvatar({key, contactId?, title?, avatar})：
+     * JS 侧聊天页挂载（registerBgSession）/头像确定时调用——把【压缩后的真头像 dataURL】
+     * 交给原生层：NotifyAvatars.registerAvatarSource 三键登记（会话键/联系人id/角色名 →
+     * 头像 md5）+ 后台预取落盘 PNG。此后任何通知时刻（WebView 冻结、beacon 没带上头像、
+     * BgNotifyPoller 后台轮询）avatar 参数为空/解码失败都按登记簿兜底取真照片——
+     * 「谢」字文字兜底图从根上消灭（机主令「通知头像常显 AI 真实照片」）。
+     */
+    @PluginMethod
+    public void registerNotifyAvatar(PluginCall call) {
+        String key = call.getString("key", "");
+        String contactId = call.getString("contactId", null);
+        String title = call.getString("title", null);
+        String avatar = call.getString("avatar", null);
+        JSObject ret = new JSObject();
+        try {
+            if (key == null || key.trim().isEmpty() || avatar == null || avatar.trim().isEmpty()) {
+                ret.put("ok", false);
+                ret.put("reason", "bad-args");
+                call.resolve(ret);
+                return;
+            }
+            NotifyAvatars.registerAvatarSource(
+                    getContext().getApplicationContext(), key, contactId, title, avatar);
+            ret.put("ok", true);
+        } catch (Throwable t) {
+            ret.put("ok", false);
+            ret.put("reason", t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage());
+        }
+        call.resolve(ret);
     }
 
     /** 撤销一条本地通知 localNotifyCancel({tag}) */

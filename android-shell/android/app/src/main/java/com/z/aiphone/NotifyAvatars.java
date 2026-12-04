@@ -14,6 +14,7 @@ import android.graphics.drawable.Icon;
 import android.os.Build;
 import android.util.Base64;
 import android.util.LruCache;
+import android.widget.RemoteViews;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -462,6 +463,85 @@ public final class NotifyAvatars {
         return b.build();
     }
 
+    /**
+     * v12 通知自定义布局重载（机主令「头像放右面，APP 图标放左面，Cove 角标不许压头像」）：
+     * 系统标准通知会在 LargeIcon 右上角叠加 SmallIcon 角标（部分 ROM 上是白色气泡剪影
+     * 压在 AI 头像上）——本重载用 RemoteViews 全接管通知卡：
+     * - 左侧 nt_icon = 机主所选 APP 图标（resolveAppIconBitmap；失败回落 App 内置彩色图标）；
+     * - 右侧 nt_avatar = AI 角色头像（resolveLargeIcon 真照片四级链）；
+     * - 标题/正文/时间走 Material 通知文字样式（亮暗自适应）；正文折叠 1 行、展开 6 行；
+     * - setSmallIcon 仍设（状态栏图标必须；自定义布局下系统不再画角标）；
+     * - heads-up 用同折叠布局（setCustomHeadsUpContentView，API 26+）；
+     * - roleKey 非空仍 setShortcutId（通知按人分组能力保留）。
+     * RemoteViews 异常（布局缺失等 ROM 边角）→ 回落上一重载（系统布局保底绝不丢通知）。
+     */
+    public static Notification buildMessageNotification(
+            Context ctx, String channel, int smallIconRes, Bitmap smallIconBmp, Bitmap largeBmp,
+            String title, String text, PendingIntent contentPi, boolean headsUp,
+            String roleKey, String avatarSrc, Intent contentIntent, Bitmap appIconBmp) {
+        try {
+            Notification.Builder b = Build.VERSION.SDK_INT >= 26 && channel != null
+                    ? new Notification.Builder(ctx, channel)
+                    : new Notification.Builder(ctx.getApplicationContext());
+            b.setSmallIcon(smallIconRes);
+            b.setContentTitle(title == null || title.isEmpty() ? "新消息" : title)
+                    .setContentText(text == null ? "" : text)
+                    .setAutoCancel(true)
+                    .setContentIntent(contentPi);
+            b.setWhen(System.currentTimeMillis());
+            b.setShowWhen(true);
+            if (roleKey != null && !roleKey.trim().isEmpty()) {
+                b.setShortcutId(roleKey);
+            }
+            // 自定义布局：左 App 图标 / 右 AI 头像
+            String pkg = ctx.getPackageName();
+            RemoteViews rv = new RemoteViews(pkg, R.layout.notify_msg);
+            RemoteViews rvBig = new RemoteViews(pkg, R.layout.notify_msg_big);
+            String t = (title == null || title.isEmpty()) ? "新消息" : title;
+            String tx = text == null ? "" : text;
+            String when = "";
+            try {
+                java.text.SimpleDateFormat hm = new java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault());
+                when = hm.format(new java.util.Date());
+            } catch (Throwable ignored) {
+            }
+            Bitmap iconLeft = appIconBmp != null ? appIconBmp : resolveAppIconBitmap(ctx, null);
+            if (iconLeft != null) {
+                rv.setImageViewBitmap(R.id.nt_icon, iconLeft);
+                rvBig.setImageViewBitmap(R.id.nt_icon, iconLeft);
+            }
+            if (largeBmp != null) {
+                rv.setImageViewBitmap(R.id.nt_avatar, largeBmp);
+                rvBig.setImageViewBitmap(R.id.nt_avatar, largeBmp);
+            } else {
+                rv.setViewVisibility(R.id.nt_avatar, android.view.View.GONE);
+                rvBig.setViewVisibility(R.id.nt_avatar, android.view.View.GONE);
+            }
+            for (RemoteViews r : new RemoteViews[]{rv, rvBig}) {
+                r.setTextViewText(R.id.nt_title, t);
+                r.setTextViewText(R.id.nt_text, tx);
+                r.setTextViewText(R.id.nt_when, when);
+            }
+            b.setCustomContentView(rv);
+            b.setCustomBigContentView(rvBig);
+            if (Build.VERSION.SDK_INT >= 26) {
+                b.setCustomHeadsUpContentView(rv);
+            }
+            if (headsUp) {
+                b.setPriority(Notification.PRIORITY_MAX)
+                        .setDefaults(Notification.DEFAULT_ALL)
+                        .setCategory(Notification.CATEGORY_MESSAGE);
+            } else {
+                b.setPriority(Notification.PRIORITY_DEFAULT);
+            }
+            return b.build();
+        } catch (Throwable t) {
+            // RemoteViews 任何异常：回落系统布局（通知本体绝不丢）
+            return buildMessageNotification(ctx, channel, smallIconRes, smallIconBmp, largeBmp,
+                    title, text, contentPi, headsUp, roleKey, avatarSrc, contentIntent);
+        }
+    }
+
     /** v2.4.33：把任意位图裁成小图标友好尺寸（≈48dp·xxhdpi=144px，中心方形缩放）——
      *  所选 APP 图标 PNG（192/256px）直接做位图小图标偏大，缩一缩省内存且更清晰 */
     public static Bitmap asSmallIconBitmap(Bitmap src) {
@@ -583,5 +663,156 @@ public final class NotifyAvatars {
         }
         // 出口统一不透明化（decodeLocal 的 dataURL/文件路径可能绕过 squareCrop）
         return out == null ? null : flattenOpaque(out);
+    }
+
+    // ================= v12 通知头像常驻登记簿（机主令「通知头像常显 AI 真实照片，不许掉回文字头像」） =================
+
+    /** 登记簿存储（跨组件共享：NativePerceptionPlugin.registerNotifyAvatar 写，
+     *  BgNotifyPoller / postLocalNotify 构建通知时读——同进程同 App，MODE_PRIVATE 即共享） */
+    private static final String REG_PREFS = "notify_avatar_reg_v1";
+
+    /**
+     * 登记一条「角色 → 头像」映射（JS 侧聊天页挂载/头像确定时经 registerNotifyAvatar 桥调用）：
+     * - key（会话键）/ contactId / title 三键都指向同一头像 md5 短键（登记簿只存 16 字符
+     *   md5，不存大串 dataURL——头像本体由 prefetch 落盘 notify-avatars/&lt;md5&gt;.png）；
+     * - SHOT_EXECUTOR 后台预取落盘（通知时刻零网络承诺不变）。
+     * 此后任何通知时刻 avatar 参数为空/解码失败，都按登记簿兜底取真照片——WebView 冻结、
+     * beacon 没带上头像、BgNotifyPoller 后台轮询发通知等场景，从根上消灭「谢」字兜底图。
+     */
+    public static void registerAvatarSource(Context ctx, String key, String contactId, String title, String avatarSrc) {
+        try {
+            if (ctx == null || avatarSrc == null) return;
+            String s = avatarSrc.trim();
+            if (s.isEmpty() || s.length() > SRC_MAX_CHARS) return;
+            final String md5 = keyOf(s);
+            final Context appCtx = ctx.getApplicationContext();
+            // 落登记簿（主线程外调用安全：SharedPreferences apply 异步；此处同步提交也仅写 3 短键）
+            try {
+                android.content.SharedPreferences sp = appCtx.getSharedPreferences(REG_PREFS, Context.MODE_PRIVATE);
+                android.content.SharedPreferences.Editor ed = sp.edit();
+                if (key != null && !key.trim().isEmpty()) ed.putString(key.trim(), md5);
+                if (contactId != null && !contactId.trim().isEmpty()) ed.putString(contactId.trim(), md5);
+                if (title != null && !title.trim().isEmpty()) ed.putString("t:" + title.trim(), md5);
+                ed.apply();
+            } catch (Throwable ignored) {
+                // 登记簿写失败：落盘 PNG 仍在（decodeLocal 按 src 直接解 dataURL 依然可用）
+            }
+            SHOT_EXECUTOR.execute(() -> {
+                try {
+                    prefetch(appCtx, s);
+                } catch (Throwable ignored) {
+                    // 预取失败：登记簿已记 md5，文件缺失时 decodeByMd5Key 返回 null → 原三级兜底
+                }
+            });
+        } catch (Throwable ignored) {
+            // 登记绝不抛异常波及桥调用
+        }
+    }
+
+    /** 依次尝试多个键查登记簿（会话键 / contactId / t:角色名），返回第一个命中的头像 md5（null=未登记） */
+    public static String registeredAvatarMd5(Context ctx, String... keys) {
+        try {
+            if (ctx == null || keys == null) return null;
+            android.content.SharedPreferences sp = ctx.getApplicationContext()
+                    .getSharedPreferences(REG_PREFS, Context.MODE_PRIVATE);
+            for (String k : keys) {
+                if (k == null || k.trim().isEmpty()) continue;
+                String md5 = sp.getString(k.trim(), null);
+                if (md5 != null && !md5.isEmpty()) return md5;
+                // 标题键兜底（登记时角色名带 t: 前缀；查询方直接传角色名，这里两种都试）
+                md5 = sp.getString("t:" + k.trim(), null);
+                if (md5 != null && !md5.isEmpty()) return md5;
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    /** 按登记簿 md5 短键直读已落盘头像（内存 LRU → Cache 目录 PNG；通知时刻零网络） */
+    public static Bitmap decodeByMd5Key(Context ctx, String md5) {
+        try {
+            if (ctx == null || md5 == null || md5.isEmpty()) return null;
+            Bitmap hit = CACHE.get(md5);
+            if (hit != null) return hit;
+            Bitmap fromFile = decodeFile(avatarFile(ctx.getApplicationContext(), md5));
+            if (fromFile != null) {
+                fromFile = flattenOpaque(fromFile);
+                CACHE.put(md5, fromFile);
+                return fromFile;
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    /**
+     * v12 通知大图标统一取图（真照片四级链，替代调用方直接调 largeIconWithFallback）：
+     * ① avatar 参数直接解码（decodeLocal：dataURL 就地解 / 内存 LRU / 落盘 PNG）；
+     * ② 登记簿兜底（regKeys：会话键 / contactId / 角色名——聊天页挂载时已把真照片
+     *    常驻登记+落盘，WebView 冻结/beacon 没带上头像的场合在这里兜住）；
+     * ③ monogram（角色名首字）；
+     * ④ defaultAvatar（App 内置默认头像）——右侧头像绝不空白。
+     */
+    public static Bitmap resolveLargeIcon(Context ctx, String avatarSrc, String title, String... regKeys) {
+        try {
+            if (avatarSrc != null && !avatarSrc.trim().isEmpty()) {
+                Bitmap direct = decodeLocal(ctx, avatarSrc);
+                if (direct != null) return flattenOpaque(direct);
+            }
+            String md5 = registeredAvatarMd5(ctx, regKeys);
+            if (md5 != null) {
+                Bitmap reg = decodeByMd5Key(ctx, md5);
+                if (reg != null) return reg;
+            }
+        } catch (Throwable ignored) {
+        }
+        return largeIconWithFallback(ctx, avatarSrc, title);
+    }
+
+    // ================= v12 通知左侧 App 图标取图（自定义布局用） =================
+
+    /**
+     * 左侧 App 图标（机主所选 设置›APP图标）：
+     * - appIconSrc（dataURL，JS 侧 message-notifications 已转好过桥）→ decodeLocal；
+     * - http(s) URL（BgNotifyPoller 的 chosenAppIconUrl）→ 允许网络的唯一路径：
+     *   先 decodeLocal（预取落盘的），未预取过再同步下载一次（6s 超时；下载后落盘——
+     *   下一条通知起走本地，与头像同款零网络承诺）；
+     * - 解码失败/为空 → App 内置彩色图标 R.mipmap.ic_launcher（白色剪影状态栏图标
+     *   在通知卡上会看不见，绝不做左侧回落）。
+     */
+    public static Bitmap resolveAppIconBitmap(Context ctx, String appIconSrc) {
+        try {
+            if (ctx == null) return null;
+            if (appIconSrc != null && !appIconSrc.trim().isEmpty()) {
+                String s = appIconSrc.trim();
+                if (s.startsWith("data:image/")) {
+                    Bitmap b = squareCrop(decodeDataUrl(s));
+                    if (b != null) return b;
+                } else if (s.startsWith("http://") || s.startsWith("https://")) {
+                    Bitmap b = decodeLocal(ctx, s); // 预取落盘优先（零网络）
+                    if (b == null) {
+                        b = squareCrop(download(s)); // 首次同步下载（构建线程已在后台）
+                        if (b != null) {
+                            try {
+                                String md5 = keyOf(s);
+                                CACHE.put(md5, b);
+                                try (FileOutputStream fo = new FileOutputStream(
+                                        avatarFile(ctx.getApplicationContext(), md5))) {
+                                    b.compress(Bitmap.CompressFormat.PNG, 90, fo);
+                                } catch (Throwable ignored) {
+                                }
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                    }
+                    if (b != null) return b;
+                }
+            }
+            // 内置彩色 App 图标兜底（通知卡左侧永不空白）
+            Bitmap def = BitmapFactory.decodeResource(ctx.getResources(), R.mipmap.ic_launcher);
+            if (def != null) return asSmallIconBitmap(def);
+        } catch (Throwable ignored) {
+        }
+        return null;
     }
 }

@@ -65,6 +65,37 @@ export interface BgPendingItem {
 
 const sessionMetas = new Map<string, SessionMetaEntry>();
 
+/**
+ * v12 通知头像常驻登记（机主令「通知头像常显 AI 真实照片，不许掉回文字头像」）：
+ * 压缩出真头像 dataURL 后 fire-and-forget 推给原生层登记（registerNotifyAvatar）——
+ * 原生侧落盘 PNG + 登记簿记「会话键/联系人id/角色名 → 头像」，此后 WebView 冻结、
+ * beacon 没带上头像、BgNotifyPoller 后台轮询发通知时，都能按登记簿兜底取真照片。
+ * sessionKey（wx:xxx / qq:xxx / sms:c:xxx / assistant）解析出 contactId 一起登记。
+ */
+function pushAvatarRegistry(sessionKey: string, title: string, small: string | null): void {
+  if (!small || !small.startsWith('data:image/')) return;
+  try {
+    const contactId =
+      sessionKey.startsWith('wx:') || sessionKey.startsWith('qq:')
+        ? sessionKey.slice(3)
+        : sessionKey.startsWith('sms:c:')
+          ? sessionKey.slice(5)
+          : null;
+    void import('./native-perception')
+      .then((m) =>
+        m.registerNotifyAvatar({
+          key: sessionKey,
+          contactId,
+          title,
+          avatar: small,
+        }),
+      )
+      .catch(() => null);
+  } catch {
+    /* 登记失败静默（通知回落原有三级兜底） */
+  }
+}
+
 export function registerBgSession(sessionKey: string, meta: BgSessionMeta): void {
   sessionMetas.set(sessionKey, { title: meta.title, app: meta.app, avatarRaw: meta.avatar ?? undefined });
   // 头像预压缩（异步）：pagehide 是同步瞬间取不到异步结果，这里挂载时就压好缓存
@@ -74,10 +105,13 @@ export function registerBgSession(sessionKey: string, meta: BgSessionMeta): void
       const cur = sessionMetas.get(sessionKey);
       // 会话期间头像没被重新注册/没被清掉才回填
       if (cur && cur.avatarRaw === raw && small) cur.avatarSmall = small;
+      // v12：真头像压缩成功 → 原生登记簿常驻（通知头像断网/冻结也能拿到）
+      if (cur && cur.avatarRaw === raw && small) pushAvatarRegistry(sessionKey, meta.title, small);
     });
   } else {
     // v2.4.34 头像永不缺席：会话没头像（没传/空串）→ 用标题首字画 monogram 兜底，
     // 通知/Web Push 右侧头像绝不空缺（原生侧另有同款 monogram 双保险）
+    // v12：monogram 兜底不登记（登记簿只存真照片，monogram 留给原生三级兜底）
     void compressAvatarForPush('', meta.title).then((small) => {
       const cur = sessionMetas.get(sessionKey);
       if (cur && !cur.avatarSmall && small) cur.avatarSmall = small;

@@ -64,6 +64,42 @@ public class MainActivity extends BridgeActivity {
         return appInForeground;
     }
 
+    // ---------------- v12 感知事件直推（机主令「真机打开 QQ 聊天界面不显示」根修） ----------------
+
+    /** Activity 静态引用（AiAccessibilityService 无 Activity 上下文，经它向 WebView 推事件；
+     *  onCreate 登记 / onDestroy 清除；volatile：a11y 主线程回调读、UI 线程写） */
+    private static volatile MainActivity activeInstance = null;
+
+    /**
+     * v12 无障碍事件直推 WebView（毫秒级，不依赖 JS 5 秒轮询）：
+     * AiAccessibilityService 在「真前台切换双闸校验」通过的瞬间调用（appendOpenEvent 内），
+     * 经 evaluateJavascript 触发网页 window.__nativeAppEvent(pkg, ts)——app-awareness.ts
+     * 挂的入口把它送进同一条感知流（隐私闸/模式闸/去重全在 JS 侧统一把关）。
+     * WebView 后台定时器被国产 ROM 冻结时轮询停摆，但 a11y 服务由系统独立绑定、
+     * evaluateJavascript 投递到主线程仍执行——「切去 QQ 的瞬间」事件照样秒级进流。
+     * Activity 未创建/WebView 未就绪：静默丢弃（JS 轮询 + a11y 环形缓冲兜底补拉）。
+     */
+    public static void pushNativeAppEvent(String pkg, long ts) {
+        MainActivity act = activeInstance;
+        if (act == null) return;
+        try {
+            android.webkit.WebView wv =
+                    act.bridge != null ? act.bridge.getWebView() : null;
+            if (wv == null) return;
+            final String safePkg = pkg == null ? "" : pkg.replace("\\", "\\\\").replace("'", "\\'");
+            final String js = "try{window.__nativeAppEvent&&window.__nativeAppEvent('" + safePkg + "'," + ts + "L)}catch(e){}";
+            wv.post(() -> {
+                try {
+                    wv.evaluateJavascript(js, null);
+                } catch (Throwable ignored) {
+                    // WebView 已销毁等：静默（环形缓冲里事件仍在，回前台补拉）
+                }
+            });
+        } catch (Throwable ignored) {
+            // 任何异常不波及 a11y 服务
+        }
+    }
+
     // ---------------- v2.4.45 电话抢占修复（机主令：通话时对方听不到我 = WebView 麦克风被抢占） ----------------
 
     /** 通话进行中（RINGING/OFFHOOK；NativePerceptionPlugin.notifyMicState 读它拒绝占用麦克风） */
@@ -277,6 +313,13 @@ public class MainActivity extends BridgeActivity {
         scheduleRehideWatchdog();
     }
 
+    /** v12 感知事件直推：Activity 销毁清静态引用（旋屏/系统回收重建时 onCreate 重登记） */
+    @Override
+    protected void onDestroy() {
+        if (activeInstance == this) activeInstance = null;
+        super.onDestroy();
+    }
+
     /** v2.4.12 ③ 窗口重获焦点（权限弹窗关闭/键盘收起等）时按当前模式重申，确保不回退 */
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
@@ -359,6 +402,9 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
+        // v12 感知事件直推：登记 Activity 静态引用（AiAccessibilityService 推事件用；
+        // onDestroy 清除，Activity 重建（旋屏/回收）自然换新引用）
+        activeInstance = this;
         // 原生感知插件注册（必须先于 super.onCreate）
         registerPlugin(NativePerceptionPlugin.class);
 

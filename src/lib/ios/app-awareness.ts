@@ -845,6 +845,10 @@ interface NativeAppEventsResult {
   reason?: string;
   /** 增量事件（since 之后；原生侧已按 ts 升序） */
   events?: { pkg?: string; label?: string; ts?: number; via?: string }[];
+  /** v12 感知自检：使用情况权限是否已授（原生侧如实上报） */
+  usageGranted?: boolean;
+  /** v12 感知自检：无障碍服务是否在跑（原生侧如实上报） */
+  a11yActive?: boolean;
 }
 
 /** 循环定时器句柄（模块级单例：startAppAwarenessLoop 重复调用无害） */
@@ -941,6 +945,32 @@ export function resetAwarenessForModeSwitch(): void {
   clearAwarenessCache();
 }
 
+/**
+ * v12 真机通道状态快照（设置页「感知自检」+ 诊断用）：
+ * - usageGranted / a11yActive：最近一次 getAppEvents 原生返回的两通道权限/服务状态；
+ * - lastPollOkAt / lastNativeEventAt：轮询与事件记账（nativeChannelHealth 同源）。
+ */
+export interface NativeChannelStatus {
+  usageGranted: boolean;
+  a11yActive: boolean;
+  lastPollOkAt: number;
+  lastNativeEventAt: number;
+  health: 'ok' | 'degraded' | 'web';
+}
+let channelUsageGranted = false;
+let channelA11yActive = false;
+
+/** 同步读真机通道状态（未轮询过时权限位为 false；health 与 nativeChannelHealth 同口径） */
+export function readNativeChannelStatus(): NativeChannelStatus {
+  return {
+    usageGranted: channelUsageGranted,
+    a11yActive: channelA11yActive,
+    lastPollOkAt,
+    lastNativeEventAt,
+    health: nativeChannelHealth(),
+  };
+}
+
 /** 单轮增量轮询（循环体）：读原生 getAppEvents → 逐条 reportAppOpen 入流 */
 async function pollNativeAppEvents(): Promise<void> {
   // 总开关被中途关掉 / v7 切回网页模式：自终止（网页模式下真机 App 零感知）
@@ -961,6 +991,9 @@ async function pollNativeAppEvents(): Promise<void> {
     if (r && r.ok !== false) {
       pollFailCount = 0;
       lastPollOkAt = Date.now(); // v11 通道健康记账（r.ok===false=权限未授，不算成功）
+      // v12 感知自检记账：原生如实上报的两通道状态（设置页「感知自检」读）
+      channelUsageGranted = r.usageGranted === true;
+      channelA11yActive = r.a11yActive === true;
       let maxTs = lastPollTs;
       for (const ev of r.events ?? []) {
         if (!ev || typeof ev.pkg !== 'string' || !ev.pkg) continue;
@@ -1000,15 +1033,47 @@ async function pollNativeAppEvents(): Promise<void> {
  * 感知里只剩 sim.* 事件（网页手机的动作），AI 就说机主「在用网页里的 App」。
  * 现在模块加载即尝试启动（内部自守闸：网页模式/非 APK/总开关关 → 直接 return，
  * 重复调用无害）；APK 从后台回前台（WebView 定时器可能被系统冻结过）再拉一次。
+ *
+ * v12 双通道提速/根修（机主令「真机打开 QQ 不显示 + 网站模式显示慢」）：
+ * ① 原生事件直推入口 window.__nativeAppEvent：无障碍服务（AiAccessibilityService）
+ *   在真前台切换的瞬间经 evaluateJavascript 把事件推给本模块（毫秒级，不依赖
+ *   JS 5 秒轮询——WebView 后台定时器被国产 ROM 冻结时轮询停摆，事件仍能进来；
+ *   a11y 服务由系统独立绑定，抗进程冻结）。事件过 reportAppOpen 同一道隐私闸
+ *   与模式闸，与轮询事件 2 秒去重天然合并；
+ * ② 回前台立即补拉：旧版 visibilitychange 只调 startAppAwarenessLoop——循环
+ *   挂着时（loopTimer !== null）直接 return，要等下一个 5 秒 tick 才补增量；
+ *   现在回前台直接 pollNativeAppEvents() 立即拉（WebView 冻结期间攒下的
+ *   UsageStats 历史 + a11y 环形缓冲增量一次到位，气泡秒出）。
  */
 if (typeof window !== 'undefined') {
   try {
     startAppAwarenessLoop();
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') startAppAwarenessLoop();
+      if (document.visibilityState === 'visible') {
+        startAppAwarenessLoop();
+        void pollNativeAppEvents(); // v12：回前台立即补拉增量（不等下一 5s tick）
+      }
     });
   } catch {
     /* 自启动失败静默（发消息时仍会再启动） */
+  }
+  // v12 原生事件直推入口（MainActivity.pushNativeAppEvent → evaluateJavascript 调用）：
+  // a11y 服务事件驱动（TYPE_WINDOW_STATE_CHANGED 双闸校验后的真前台切换），毫秒级直达
+  // 感知流——与 5 秒轮询（UsageStats 增量）双通道并存，同一次打开 2 秒去重合并。
+  try {
+    const w = window as typeof window & { __nativeAppEvent?: (pkg: string, ts: number) => void };
+    if (typeof w.__nativeAppEvent !== 'function') {
+      w.__nativeAppEvent = (pkg: string, ts: number): void => {
+        reportAppOpen(
+          String(pkg ?? '').trim(),
+          '',
+          'native-a11y',
+          typeof ts === 'number' && ts > 0 ? ts : Date.now(),
+        );
+      };
+    }
+  } catch {
+    /* 直推入口挂载失败：轮询兜底仍在 */
   }
 }
 
@@ -1016,5 +1081,5 @@ if (typeof window !== 'undefined') {
 
 if (typeof window !== 'undefined' && process.env.NODE_ENV !== 'production') {
   const w = window as typeof window & { __appAwarenessTest?: unknown };
-  w.__appAwarenessTest = { reportSimAppOpen, reportAppOpen, buildAppAwarenessBlockForContact, buildAppAwarenessBlock, getPrivacySwitch, setPrivacyMaster, markAwarenessConsumed, nativeChannelHealth };
+  w.__appAwarenessTest = { reportSimAppOpen, reportAppOpen, buildAppAwarenessBlockForContact, buildAppAwarenessBlock, getPrivacySwitch, setPrivacyMaster, markAwarenessConsumed, nativeChannelHealth, readNativeChannelStatus };
 }

@@ -31,13 +31,17 @@ import { contactAppChannelOf } from './app-awareness';
 
 /** 同 App 播报去重窗口（merged 档用） */
 const SAME_PKG_DEDUP_MS = 3 * 60_000;
-/** 播报风暴收口（连开几个 App，只播最后一个；merged 档用） */
+/**
+ * v12 风暴收口窗（merged 档用）：首条【立即播】，窗口内的后续打开不逐条播，
+ * 窗口结束时只补播最后一条不同的 App（旧版把首条也压着等满 30 秒才播——
+ * 「网站模式显示很慢」的直接根因；气泡本地渲染零延迟，AI 接话本来就异步）。
+ */
 const BURST_COLLAPSE_MS = 30_000;
 
 /** 播报节流态（内存即可——刷页重播一次无害且自然） */
 const lastReport: Map<string, number> = new Map();
 let burstTimer: ReturnType<typeof setTimeout> | null = null;
-let burstPending: { app: 'wx' | 'qq' | 'sms'; contactId: string; label: string } | null = null;
+let burstPending: { app: 'wx' | 'qq' | 'sms'; contactId: string; label: string; pkg: string } | null = null;
 
 /** sessionKey → kv 键（与 tool-status-bubble.kvKeyForSession 同款三端映射） */
 function kvKeyOf(sessionKey: string): string {
@@ -90,33 +94,42 @@ export function noteAppOpenedForReport(pkg: string, label: string): void {
         if (policy === 'off') return;
         const lb = (label ?? '').trim() || p;
         const now = Date.now();
-        if (policy === 'merged') {
-          // 防刷屏：同 pkg 3 分钟内不重复
-          const last = lastReport.get(p) ?? 0;
-          if (now - last < SAME_PKG_DEDUP_MS) return;
-          lastReport.set(p, now);
-        }
         const sessionKey = chat.app === 'wx' ? `wx:${chat.contactId}` : chat.app === 'qq' ? `qq:${chat.contactId}` : `sms:c:${chat.contactId}`;
-        const push = (): void => {
-          // 机主视角播报（机主令原文口径：「我打开了xx」）
-          pushSysRow(sessionKey, `我打开了${lb}`);
-        };
         if (policy === 'merged') {
-          // 风暴收口：30 秒内的连续打开只播最后一个（防切换刷屏）
-          burstPending = { app: chat.app, contactId: chat.contactId, label: lb };
-          if (burstTimer) clearTimeout(burstTimer);
-          burstTimer = setTimeout(() => {
-            burstTimer = null;
-            const b = burstPending;
-            burstPending = null;
-            if (!b) return;
-            const sk = b.app === 'wx' ? `wx:${b.contactId}` : b.app === 'qq' ? `qq:${b.contactId}` : `sms:c:${b.contactId}`;
-            pushSysRow(sk, `我打开了${b.label}`);
-          }, BURST_COLLAPSE_MS);
-        } else {
-          // all：每次打开都立刻播（同 pkg 2 秒内同一次打开已在事件入口去重）
-          push();
+          // v12 根修（机主令「网站模式感知显示很慢」）：旧版 merged 档把【每一条】播报都
+          // 压进 30 秒风暴收口计时器（连开几个 App 只播最后一个、首条也要等满 30 秒无后续
+          // 才上屏）——感知气泡延迟 30 秒起步。新口径：
+          // - 风暴窗外首条：立即播（零延迟），播完才开 30 秒风暴窗；
+          // - 窗内后续：不逐条播，只记最后一条，窗口结束时补播（跨 App 才播，同 App 3 分钟
+          //   去重照旧防刷屏）。「气泡本地渲染永远即时」。
+          const last = lastReport.get(p) ?? 0;
+          const dedupHit = now - last < SAME_PKG_DEDUP_MS;
+          if (!burstTimer) {
+            if (dedupHit) return; // 同 App 3 分钟去重（防刷屏保留）
+            lastReport.set(p, now);
+            pushSysRow(sessionKey, `我打开了${lb}`);
+            burstTimer = setTimeout(() => {
+              burstTimer = null;
+              const b = burstPending;
+              burstPending = null;
+              if (!b) return;
+              // 尾部补播同样过同 App 去重（首条/更早已播过的不重复）
+              const lastTail = lastReport.get(b.pkg) ?? 0;
+              if (Date.now() - lastTail < SAME_PKG_DEDUP_MS) return;
+              lastReport.set(b.pkg, Date.now());
+              const sk = b.app === 'wx' ? `wx:${b.contactId}` : b.app === 'qq' ? `qq:${b.contactId}` : `sms:c:${b.contactId}`;
+              pushSysRow(sk, `我打开了${b.label}`);
+            }, BURST_COLLAPSE_MS);
+            return;
+          }
+          if (dedupHit) return; // 风暴窗内同 App 重复：不播也不排队
+          // 风暴窗内的新 App：只记最后一条（窗口结束统一补播）
+          burstPending = { app: chat.app, contactId: chat.contactId, label: lb, pkg: p };
+          return;
         }
+        // all：每次打开都立刻播（同 pkg 2 秒内同一次打开已在事件入口去重）
+        lastReport.set(p, now);
+        pushSysRow(sessionKey, `我打开了${lb}`);
       })
       .catch(() => null);
   } catch {
