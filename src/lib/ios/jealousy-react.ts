@@ -113,15 +113,25 @@ async function runReactChain(pkg: string, label: string): Promise<void> {
     //    不查岗的 v6.5 机主令口径不变，只对「巡逻」生效，不对「你切走」生效）。
     // ③ 聊天页开着（静音锁，同 tick/watch 口径）——人在聊天页里读着消息时不打扰；
     //    切去别的 App 后聊天页卸载，此闸自然放行。
-    try {
-      const { getActiveProactiveChats } = await import('./proactive-msg');
-      const activeChatsNow = getActiveProactiveChats();
-      if (activeChatsNow.length > 0) {
-        console.info('[react-chain] gate3 chat page open', activeChatsNow);
-        return;
+    //    v11 根修（机主令「你切走 App 的瞬间 TA 就知道（秒级主动发问）他为什么不发消息」）：
+    //    这道闸只对【sim.* 事件】（网页手机里切去别的内嵌 App——聊天页随之卸载，闸本就不拦）
+    //    有意义；对【真机事件】它恰恰拦反了——机主切去真实手机上的别的 App 时，Cove 整个
+    //    退到后台，聊天页组件仍然挂着（WebView 只是后台了），旧闸把它当成「人正看着聊天页」
+    //    静音 → 真机模式下的「切走瞬间发问」永远被拦死。真机事件本身就证明人已离开本 App，
+    //    直接放行。
+    if (!pkg.toLowerCase().startsWith('sim.')) {
+      // 真机事件：人在别的 App 里，聊天页挂载状态不代表「正在看」——跳过本闸
+    } else {
+      try {
+        const { getActiveProactiveChats } = await import('./proactive-msg');
+        const activeChatsNow = getActiveProactiveChats();
+        if (activeChatsNow.length > 0) {
+          console.info('[react-chain] gate3 chat page open', activeChatsNow);
+          return;
+        }
+      } catch {
+        /* 探测失败不拦直通链 */
       }
-    } catch {
-      /* 探测失败不拦直通链 */
     }
     // ④ 已有活跃锁（锁定期由巡检链管，直通不掺和）
     const rt = readJealousyRuntime();

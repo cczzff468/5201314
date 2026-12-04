@@ -267,8 +267,9 @@ export function getJealousyConfig(): JealousyConfig {
       countdownMin: clampNum(p.countdownMin, 5, 180, d.countdownMin),
       cooldownMin: clampNum(p.cooldownMin, 10, 240, d.cooldownMin),
       entertainPkgs: Array.isArray(p.entertainPkgs) ? p.entertainPkgs.filter((x) => typeof x === 'string' && /^[\w.]+$/.test(x)).slice(0, 60) : d.entertainPkgs,
-      // v1.9.28 新字段向后兼容：旧配置未存过时取默认开（老用户升级即得巡检能力）
-      patrolEnabled: p.patrolEnabled !== false,
+      // v1.9.28 新字段；v11 机主令「锁定期间主动巡检开关删除」：巡检恒开——
+      // 旧存量 false 一律归位 true（锁定后 TA 每隔几分钟看看你在干嘛，不再可关）
+      patrolEnabled: true,
       patrolMin: clampNum(p.patrolMin, 1, 15, d.patrolMin),
       pullbackEnabled: p.pullbackEnabled !== false,
       // v2.0 新字段向后兼容（旧配置全部取默认：网页模式/15 分钟暗中观察/主动查岗开）
@@ -1068,7 +1069,7 @@ async function tickInner(): Promise<void> {
       // v1.9.28 巡检调度：距锁定 ≥1 分钟后、距上次巡检 ≥ patrolMin 分钟 → 跑一轮巡检
       // v6.5 Bug 2 根修：总开关已关 → 巡检一律不跑（锁的倒计时自解照旧——那是解锁不是
       // 查岗；但巡检喊话就是查岗，机主令「关了还查」的端侧根修点之一）。
-      if (cfg.enabled && cfg.patrolEnabled && now - rt.lock.lockedAt >= PATROL_FIRST_DELAY_MS) {
+      if (cfg.enabled && cfg.patrolEnabled /* v11 恒 true（开关已删） */ && now - rt.lock.lockedAt >= PATROL_FIRST_DELAY_MS) {
         const lastPatrolAt = rt.patrol?.lastAt ?? 0;
         if (now - lastPatrolAt >= cfg.patrolMin * 60_000) {
           // v6.4 过决策闸（互斥+优先级队列：安全词>睡前>查岗>吃醋>直通>闲聊；

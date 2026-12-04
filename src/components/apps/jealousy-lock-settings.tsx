@@ -491,19 +491,22 @@ export function JealousyLockSection({
           <div className={`border-t ${dividerCls}`} />
 
 
-          {/* v1.9.28 锁定期间主动巡检（v10：巡检间隔设置下线——锁住后 TA 每隔几分钟看看
-              你在干嘛，间隔由 TA 按人设自己拿提） */}
-          <div className="flex w-full items-center justify-between gap-3 px-4 py-2.5">
+          {/* v1.9.28 锁定期间主动巡检——v11 机主令「开关删除」：锁定期巡检恒开
+              （锁住后 TA 每隔几分钟看看你在干嘛，间隔由 TA 按人设自己拿捏），
+              本区块只留说明行，不再提供开关。 */}
+          <div className="flex w-full items-center justify-between gap-3 px-4 py-2.5" data-testid={`${prefix}-patrol-block`}>
             <span className="flex min-w-0 items-center gap-2.5">
               <Eye size={17} strokeWidth={1.9} className="shrink-0 text-black/50 dark:text-white/50" aria-hidden />
               <span className="min-w-0">
                 <span className="block text-[14.5px]">锁定期间主动巡检</span>
                 <span className="mt-0.5 block text-[11.5px] leading-tight text-black/40 dark:text-white/40">
-                  锁住后 TA 每隔几分钟看看你在干嘛
+                  锁住后 TA 每隔几分钟看看你在干嘛（常开）
                 </span>
               </span>
             </span>
-            <ChatToggle on={cfg.patrolEnabled} onChange={(v) => patch({ patrolEnabled: v })} accent="#ff5c8a" testId={`${prefix}-patrol-toggle`} label="锁定期间主动巡检" />
+            <span className="shrink-0 rounded-full bg-[#ff5c8a]/12 px-2.5 py-1 text-[11px] font-medium text-[#c2255b] dark:bg-[#ff5c8a]/20 dark:text-[#ffb3c8]">
+              常开
+            </span>
           </div>
 
           <div className={`border-t ${dividerCls}`} />

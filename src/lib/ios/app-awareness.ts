@@ -404,6 +404,9 @@ export function reportAppOpen(
   }
   // ⑤ 环形缓冲
   pushEvent({ pkg: p, label: (label ?? '').trim() || fallbackLabel(p), at: ts, source, passive: passive === true });
+  // v11 通道健康记账：真机事件进流 → 原生通道确认存活（buildAwarenessBlockInner
+  // 的降级提示据此判断——通道死了不再把 sim 事件当成机主的全部动作糊给 AI）
+  if (source === 'native-usage' || source === 'native-a11y') lastNativeEventAt = ts;
   // ⑤b v6.5 感知播报（机主令：打开一个应用，聊天界面显示「我打开了xx」）：
   // 落一条 sys 系统行进最近聊天会话（不进 AI 上下文，纯机主可见的透明性提示）。
   // v6.6：被动打开（AI 自己拉起）不播报——那是你干的不算 TA 干的。
@@ -692,6 +695,15 @@ function buildAwarenessBlockInner(appFilter: string | null, contactId: string | 
     const awayMin = Math.max(1, Math.round(snap.lastAwayMs / 60_000));
     lines.push(`- 上一轮机主离开聊天 ${awayMin} 分钟才回来（可能去忙别的/刷别的了）`);
   }
+  // v11 通道降级提示（真机模式但原生通道死了）：如实告诉 AI 只看得到内嵌 App——
+  // 否则 AI 把 sim.* 事件（网页手机里的动作）当成机主在真实手机上干的事，
+  // 机主看到的正是「选了真机，TA 还说我在用网页里的 App」的错位。
+  // 浏览器预览里选真机模式同样触发（无原生通道 → 降级如实可见）。
+  if (nativeChannelHealth() === 'degraded') {
+    lines.push(
+      '（真机感知通道当前不可用：读不到真实手机的应用事件——请让机主到 设置›权限给予 开启「使用情况访问」和「无障碍服务」。下面只看得到这台手机内嵌 App 的动作，不要把它说成机主在真实手机上干的事）',
+    );
+  }
   if (lines.length === 0) return ''; // 开着但还没有任何事件 → 零 token
   // v6.3 播报水位线：本轮聚合与上一轮完全相同（机主没有任何新动作）→ 硬性防复述指令
   const sig = aggSignature(snap.recentApps);
@@ -849,6 +861,26 @@ let lastPollTs = 0;
 
 /** 降级自愈窗：过了这个时间允许重试原生轮询（毫秒） */
 const POLL_BROKEN_RETRY_MS = 5 * 60_000;
+/** v11 通道健康记账：最近一条真机事件时刻 / 最近一次原生轮询成功时刻（0=从未） */
+let lastNativeEventAt = 0;
+let lastPollOkAt = 0;
+
+/**
+ * v11 真机通道健康快照（注入块/诊断用）：
+ * - 'ok'：真机模式下原生轮询近期成功过（或刚收到过真机事件）——通道活着；
+ * - 'degraded'：真机模式下读不到任何原生信号（权限未授/桥断/循环未起）——
+ *   此时感知里只有 sim.* 事件，注入块会如实告诉 AI「只看得到内嵌 App 动作」，
+ *   绝不把网页手机的动作冒充成机主在真实手机上干的事；
+ * - 'web'：网页模式（无真机通道概念，恒健康）。
+ */
+export function nativeChannelHealth(): 'ok' | 'degraded' | 'web' {
+  if (jealousySenseModeIsWeb()) return 'web';
+  if (!isNativePerception()) return 'degraded';
+  const now = Date.now();
+  if (lastPollOkAt > 0 && now - lastPollOkAt < 30_000) return 'ok'; // 循环活着且轮询刚成功
+  if (lastNativeEventAt > 0 && now - lastNativeEventAt < CURRENT_APP_TTL) return 'ok'; // 最近还有真机事件进来
+  return 'degraded';
+}
 
 /** 降级标记是否仍应拦截采集（5 分钟自愈窗过后放行重试） */
 function pollBrokenActive(): boolean {
@@ -928,6 +960,7 @@ async function pollNativeAppEvents(): Promise<void> {
     const r = await nativeCall<NativeAppEventsResult>('getAppEvents', { since: lastPollTs }, 6_000);
     if (r && r.ok !== false) {
       pollFailCount = 0;
+      lastPollOkAt = Date.now(); // v11 通道健康记账（r.ok===false=权限未授，不算成功）
       let maxTs = lastPollTs;
       for (const ev of r.events ?? []) {
         if (!ev || typeof ev.pkg !== 'string' || !ev.pkg) continue;
@@ -958,9 +991,30 @@ async function pollNativeAppEvents(): Promise<void> {
   }
 }
 
+// ---------------- v11 自启动（开机即采集 + 回前台自愈） ----------------
+
+/**
+ * v11 感知采集自启动（机主令「应用感知有时候显示有时候不显示」根修）：
+ * 旧版采集循环只在「聊天页发消息 / 切感知模式 / 开隐私总开关」时启动——
+ * APK 冷启动后到发出第一条消息之前，真机事件永远进不来（轮询循环根本没跑），
+ * 感知里只剩 sim.* 事件（网页手机的动作），AI 就说机主「在用网页里的 App」。
+ * 现在模块加载即尝试启动（内部自守闸：网页模式/非 APK/总开关关 → 直接 return，
+ * 重复调用无害）；APK 从后台回前台（WebView 定时器可能被系统冻结过）再拉一次。
+ */
+if (typeof window !== 'undefined') {
+  try {
+    startAppAwarenessLoop();
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') startAppAwarenessLoop();
+    });
+  } catch {
+    /* 自启动失败静默（发消息时仍会再启动） */
+  }
+}
+
 // ---------------- dev 测试钩子 ----------------
 
 if (typeof window !== 'undefined' && process.env.NODE_ENV !== 'production') {
   const w = window as typeof window & { __appAwarenessTest?: unknown };
-  w.__appAwarenessTest = { reportSimAppOpen, reportAppOpen, buildAppAwarenessBlockForContact, buildAppAwarenessBlock, getPrivacySwitch, setPrivacyMaster, markAwarenessConsumed };
+  w.__appAwarenessTest = { reportSimAppOpen, reportAppOpen, buildAppAwarenessBlockForContact, buildAppAwarenessBlock, getPrivacySwitch, setPrivacyMaster, markAwarenessConsumed, nativeChannelHealth };
 }
