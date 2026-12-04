@@ -11,9 +11,9 @@
  */
 
 /** 当前最新版本（纯网页热更时与 APK versionName 可短暂不同步，下次重打 APK 对齐） */
-export const APP_VERSION = '4.4.0';
+export const APP_VERSION = '4.5.0';
 /** 版本号数字（与 android-shell versionCode 保持一致；覆盖安装要求只增不减；纯网页热更不动） */
-export const APP_VERSION_CODE = 106;
+export const APP_VERSION_CODE = 107;
 
 export interface AppReleaseNote {
   version: string;
@@ -24,6 +24,17 @@ export interface AppReleaseNote {
 
 /** 版本历史（新→旧；设置 › APP 更新 页渲染，最新一条即当前版本） */
 export const APP_RELEASE_NOTES: AppReleaseNote[] = [
+  {
+    version: '4.5.0',
+    date: '2026-12-05',
+    items: [
+      '【机主令「跟随系统返回手势/返回键逐级后退」】新虚拟返回栈：APP 端经典 onBackPressed 拦截 + evaluateJavascript 调 window.onVirtualBack()（true=弹一层模拟页面，false=原生默认）；网页端 pushState/popstate 原生 API + 栈空补哨兵防甩出',
+      '【场景】点击微信 → 聊天界面 → 聊天设置界面 → 按返回键：聊天设置→聊天界面→微信主界面→主屏幕，逐级后退不跳层',
+      '微信全链接入：会话列表/聊天页/聊天设置及全部二级页（查找/背景/回复条数/声音/翻译/世界书/主动消息/感知等）/朋友圈多级链/联系人详情/群聊页；阅读、设置、日历内部页面同步接入',
+      '【机主令「AI 头像又不显示」根修】通知补回 setLargeIcon（圆形头像）——折叠态/锁屏/不认自定义布局的 ROM 右侧不再空白；双通道（自定义布局 40dp 圆头像 + 标准模板大图标）同图显示；头部 APP 图标+APP 名+AI 名字+右侧圆头像布局理顺',
+      '本版必须重装 APK：去 设置 › APP 更新 下载 v107 覆盖安装（数据不丢）；装完在微信里进 聊天→右上角···设置，按系统返回键验证逐级后退',
+    ],
+  },
   {
     version: '4.4.0',
     date: '2026-12-05',

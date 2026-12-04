@@ -14,8 +14,8 @@ android {
         applicationId "com.z.aiphone"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 106         // v106 = 4.4.0 打开会话闸（机主令「App里上传图片不算打开、返回App不重报；返回后台再点进去才重新显示」：OpenSessionGate 会话语义[新鲜打开才播报/同会话重进不重报/桌面关会话]+子窗口流判定[相册/拍照/文件选择器=宿主App的过渡窗]接 a11y 源端与 UsageStats 兜底通道；通知「两个APP图标」删布局图标位只留 ROM 头部一枚+AI 头像 40dp 圆形）；v105 = 4.3.0 系统噪声根滤
-        versionName "4.4.0"    // v4.4.0：打开会话语义根修（上传图片的相册/拍照子窗口与返回原App不再刷屏；回桌面后再点进去才重新播报）+ 通知单图标 + 圆形小头像
+        versionCode 107         // v107 = 4.5.0 虚拟返回栈（机主令「系统返回键逐级后退：聊天设置→聊天→微信主界面→主屏」：经典 onBackPressed 拦截 + evaluateJavascript 调 window.onVirtualBack()[true=弹一层模拟页面/false=原生默认]；网页端 pushState/popstate 哨兵防甩出；wx-app/阅读/设置/日历全链接入）+ 通知 AI 头像不显示根修（补回 setLargeIcon 圆形头像——折叠态/锁屏走标准模板的 ROM 右侧不再空白）；v106 = 4.4.0 打开会话闸
+        versionName "4.5.0"    // v4.5.0：模拟页面跟随系统返回手势/返回键逐级后退 + 通知 AI 头像根修
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

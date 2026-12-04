@@ -13,6 +13,8 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+// v4.5.0 虚拟返回栈：日历子页入栈（系统返回键逐级退）
+import { pushScreen } from '@/lib/ios/virtual-back';
 import { localDB, genId, type CalendarEventRecord, type NoteRecord } from '@/lib/ios/db';
 import {
   BG,
@@ -84,10 +86,22 @@ export default function CalendarApp() {
   // 路由（dir：1 前进 / -1 返回，用于轻转场）
   const [page, setPage] = useState<Page>('month');
   const [dir, setDir] = useState(1);
+  // v4.5.0 虚拟返回栈：当前页 ref + navigate 自引用（前进入栈回「来源页」，返回不入栈）
+  const pageRef = useRef<Page>('month');
+  const navigateRef = useRef<(to: Page, direction?: number) => void>(() => {});
   const navigate = useCallback((to: Page, direction = 1) => {
+    if (direction > 0 && pageRef.current !== to) {
+      const from = pageRef.current;
+      pushScreen('cal-page-' + to, () => {
+        navigateRef.current(from, -1);
+        return true;
+      }, 'app:calendar');
+    }
     setDir(direction);
     setPage(to);
+    pageRef.current = to;
   }, []);
+  navigateRef.current = navigate;
 
   // 月历状态
   const now = new Date();

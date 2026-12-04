@@ -202,6 +202,8 @@ import { hasVideoCallMark, hasVoiceCallMark, stripVideoCallMark, stripVoiceCallM
 import { startGlobalCall, useGlobalCall } from '@/lib/ios/global-call';
 import { triggerIncomingCall, useIncomingCall } from '@/lib/ios/incoming-call';
 import { buildLocationBlock, locationAiText } from '@/lib/ios/chat-location';
+// v4.5.0 虚拟返回栈：聊天设置层及全部二级弹层入栈（系统返回键逐级后退）
+import { useVirtualLayer } from '@/lib/ios/virtual-back';
 
 import { FamilyBubble, ImageMsgBubble, LocBubble, LocViewLayer, LocationPickerPage, PlusAction, PlusPanel, RedPacketCompose, RpBubble, RpDetailPage, RpOpenLayer, TrBubble, TrDetailPage, TransferCompose, WX_QUICK_META, WxBlockReqCard, WxFcClaimPage, WxFcManagePage, WxGroupCardBubble, WxNoticeRow, WxTextCardSheet, WxTrReceivePage } from './cards';
 import { WxCardActorNames, WxMsg, WxUser, buildPersonaPrompt, copyTextWithToast, drainAiEvents, fmtChatTime, loadMsgs, nextWxCid, pushAiEvent, readImageFile, readWxClapText, richToWxMsg, saveMsgs, uid, wxActiveInstances, wxApplyAiActions, wxCanPay, wxCardStateLabel, wxCollectPendingCards, wxExecutePayment, wxExpireStalePeerCards, wxPatHistoryLine, wxPatchBalance, wxQueueAdd, wxQueueDelete, wxQueuedTurns, wxSessionMsgs, wxUnreads } from './core';
@@ -682,18 +684,27 @@ export function ChatPage({
   const runAiTurnRef = useRef<((userMsg: WxMsg | null, extra?: WxMsg[], sysEvent?: string, baseMsgs?: WxMsg[]) => void) | null>(null);
   /** 聊天设置页（右上角 ··· 进入）：信息卡片/置顶/免打扰/查找聊天记录/回复条数/聊天背景 */
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // ---------------- v4.5.0 虚拟返回栈（机主令：返回键逐级后退——聊天设置→聊天→微信主界面→主屏） ----------------
+  // 纪律 2：聊天设置层及其全部二级弹层一律走 pushScreen 入栈（弹栈只做关闭该层的幂等重渲染）
+  useVirtualLayer(settingsOpen, 'wx-chat-settings', 'app:wechat', () => setSettingsOpen(false));
   /** 角色状态卡（点击消息行对方头像弹出：心情/好感度/心声/动作/穿着/位置/时间，实时生成不影响聊天） */
   const [peerStatusOpen, setPeerStatusOpen] = useState(false);
+  useVirtualLayer(peerStatusOpen, 'wx-chat-peer-status', 'app:wechat', () => setPeerStatusOpen(false));
   /** 查找聊天记录页 */
   const [searchOpen, setSearchOpen] = useState(false);
+  useVirtualLayer(searchOpen, 'wx-chat-search', 'app:wechat', () => setSearchOpen(false));
   /** 聊天背景页（设置页「聊天背景」进入的独立二级页） */
   const [bgOpen, setBgOpen] = useState(false);
+  useVirtualLayer(bgOpen, 'wx-chat-bg', 'app:wechat', () => setBgOpen(false));
   /** 回复条数页（设置页「回复条数」进入的独立二级页，按会话隔离） */
   const [replyOpen, setReplyOpen] = useState(false);
+  useVirtualLayer(replyOpen, 'wx-chat-reply', 'app:wechat', () => setReplyOpen(false));
   /** 他的声音页（设置页「他的声音」进入）：角色音色选择 + AI 语音频率入口 */
   const [voiceOpen, setVoiceOpen] = useState(false);
+  useVirtualLayer(voiceOpen, 'wx-chat-voice', 'app:wechat', () => setVoiceOpen(false));
   /** AI 语音频率页（他的声音页入口进入，按会话隔离保存） */
   const [voiceFreqOpen, setVoiceFreqOpen] = useState(false);
+  useVirtualLayer(voiceFreqOpen, 'wx-chat-voice-freq', 'app:wechat', () => setVoiceFreqOpen(false));
   /** 我的音色库（「他的声音」入口行摘要展示名用；zustand 响应式） */
   const myVoicesForSummary = useMyVoices((s) => s.voices);
   /** 当前会话的回复条数（AI 连发多条消息；切换角色时随 sessionKey 重读） */
@@ -703,6 +714,7 @@ export function ChatPage({
   }, [sessionKey]);
   /** 翻译页（设置页「翻译」进入的独立二级页，按会话隔离） */
   const [translateOpen, setTranslateOpen] = useState(false);
+  useVirtualLayer(translateOpen, 'wx-chat-translate', 'app:wechat', () => setTranslateOpen(false));
   /** 当前会话的翻译配置（开启后文字消息气泡下方显示所选语言的译文；切换角色随 sessionKey 重读） */
   const [transCfg, setTransCfgState] = useState<ChatTranslateCfg>(() => getTranslateCfg(sessionKey));
   useEffect(() => {
@@ -744,10 +756,13 @@ export function ChatPage({
   const enterSend = useEnterSend('wx');
   /** 世界书挂载页（设置页「世界书」进入）：为联系人勾选挂载的书籍（见 @/lib/ios/worldbook） */
   const [wbOpen, setWbOpen] = useState(false);
+  useVirtualLayer(wbOpen, 'wx-chat-wb', 'app:wechat', () => setWbOpen(false));
   /** 主动发消息设置页（聊天设置二级页：定时/事件/自主/提醒四类触发） */
   const [proactiveOpen, setProactiveOpen] = useState(false);
+  useVirtualLayer(proactiveOpen, 'wx-chat-proactive', 'app:wechat', () => setProactiveOpen(false));
   /** 感知设置二级页开关（打字/电量/天气/日历/ActivityWatch 真机感知/看屏；按会话独立） */
   const [perceptionOpen, setPerceptionOpen] = useState(false);
+  useVirtualLayer(perceptionOpen, 'wx-chat-perception', 'app:wechat', () => setPerceptionOpen(false));
   // 感知预热：进入聊天即拉一次感知数据（天气/ActivityWatch/屏幕描述缓存），首轮对话就有数据
   useEffect(() => {
     void prewarmPerception(sessionKey);

@@ -9,6 +9,8 @@
 import { useEffect, useState, type CSSProperties } from 'react';
 import { IOSScreen } from '@/components/ios/IOSNavBar';
 import { useUI } from '@/lib/ios/store';
+// v4.5.0 虚拟返回栈：设置子页入栈（系统返回键逐级退）
+import { pushScreen } from '@/lib/ios/virtual-back';
 
 import { type Page, DetailShell, GrayCard } from './settings/shared';
 import { RootPage } from './settings/root-page';
@@ -139,6 +141,19 @@ export default function SettingsApp() {
   useEffect(() => {
     if (useUI.getState().pendingSettingsPage) useUI.getState().setPendingSettingsPage(null);
   }, []);
+
+  // v4.5.0 虚拟返回栈：设置子页入栈（系统返回键从子页退回主列表；再退退 App 回主屏）
+  useEffect(() => {
+    if (page === 'root') return;
+    pushScreen(
+      'st-page-' + page,
+      () => {
+        setPage('root');
+        return true;
+      },
+      'app:settings'
+    );
+  }, [page]);
 
   return (
     <div className="contents" style={SETTINGS_LIGHT_TOKENS}>

@@ -70,6 +70,8 @@ import { AddFriendPage, ApplyFriendPage, FriendDetailPage, FriendReqDetailPage, 
 // v22 接入真机微信迁到 设置 → 云端助手 → 真机接入（wx-app/connect 不再由本文件引用）
 import { WxStickersPage } from './stickers';
 import { WxAvatar, WxLiquidWidgets, WxMenuRow, WxTileIcon } from './widgets';
+// v4.5.0 虚拟返回栈：模拟页面入栈（系统返回键逐级后退——聊天设置→聊天→微信主界面→主屏）
+import { pushScreen } from '@/lib/ios/virtual-back';
 
 // ---------------- 主界面（四 tab） ----------------
 
@@ -153,6 +155,93 @@ export function MainScreen({
   /** 朋友圈页内容范围：all = 全部动态（发现页入口）；mine = 只看我发的（「我」页/自己详情页入口） */
   const [momentsScope, setMomentsScope] = useState<'all' | 'mine'>('all');
   const [menuOpen, setMenuOpen] = useState(false);
+
+  // ---------------- v4.5.0 虚拟返回栈接入（机主令：返回键逐级后退） ----------------
+  // 纪律 2：所有模拟页面一律走 pushScreen 入栈（返回只做弹栈+重渲染）。
+  // popping 窗口内的重渲染不会误入栈（virtual-back 内部保证），各层 pop 幂等（重复
+  // setState 同值无害），App 关闭时 store 侧按 'app:wechat' 整组清栈。
+
+  /** 子页面层：page 离开 main 即入栈；弹栈回「进入该页时的来源页」（朋友圈等
+   *  多级链 moments→friendMoments→friendDetail 逐级退，不跳层） */
+  const vPrevPage = useRef<Page>('main');
+  useEffect(() => {
+    if (page === 'main') {
+      vPrevPage.current = 'main';
+      return;
+    }
+    const from = vPrevPage.current;
+    pushScreen(
+      'wx-page-' + page,
+      () => {
+        setPage(from);
+        return true;
+      },
+      'app:wechat'
+    );
+    vPrevPage.current = page;
+  }, [page]);
+
+  /** 聊天页层：chatPeer 非空（微信主界面 → 聊天界面）入栈；弹栈回会话列表 */
+  useEffect(() => {
+    if (!chatPeer) return;
+    pushScreen(
+      'wx-chat-' + chatPeer.id,
+      () => {
+        setChatPeer(null);
+        return true;
+      },
+      'app:wechat'
+    );
+  }, [chatPeer]);
+
+  /** 群聊页层（groupPeer）/ 群子页（groupPage）/ 群聊信息浮层（groupInfoOpen） */
+  useEffect(() => {
+    if (!groupPeer) return;
+    pushScreen(
+      'wx-group-' + groupPeer.id,
+      () => {
+        setGroupPeer(null);
+        return true;
+      },
+      'app:wechat'
+    );
+  }, [groupPeer]);
+  useEffect(() => {
+    if (!groupPage) return;
+    pushScreen(
+      'wx-group-page-' + groupPage,
+      () => {
+        setGroupPage(null);
+        return true;
+      },
+      'app:wechat'
+    );
+  }, [groupPage]);
+  useEffect(() => {
+    if (!groupInfoOpen) return;
+    pushScreen(
+      'wx-group-info',
+      () => {
+        setGroupInfoOpen(false);
+        return true;
+      },
+      'app:wechat'
+    );
+  }, [groupInfoOpen]);
+
+  /** 联系人详情页层（detail：聊天设置信息卡片 / 通讯录进入） */
+  useEffect(() => {
+    if (!detail) return;
+    pushScreen(
+      'wx-detail-' + detail.id,
+      () => {
+        setDetail(null);
+        return true;
+      },
+      'app:wechat'
+    );
+  }, [detail]);
+
   const [moments, setMoments] = useState<WxMoment[]>(() => loadMoments());
   /**
    * 头像实时读取（换头像后所有历史展示位立即同步）：朋友圈等历史数据里存的是写入当时的头像快照，

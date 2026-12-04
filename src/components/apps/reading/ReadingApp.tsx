@@ -12,6 +12,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ChevronLeft } from 'lucide-react';
 import { useReading } from '@/lib/reading/store';
+// v4.5.0 虚拟返回栈：阅读 App 内部页面层入栈（系统返回键逐级退）
+import { pushScreen } from '@/lib/ios/virtual-back';
 import {
   SB_H,
   api,
@@ -79,7 +81,17 @@ export default function ReadingApp() {
       setNavDir('push');
       setHistory((h) => [...h, page]);
       setPage(p);
+      // v4.5.0 虚拟返回栈：阅读 App 内部每一层入栈（系统返回键与页内返回同源逐级退）
+      pushScreen(
+        'rd-page-' + p.kind + ('id' in p && p.id ? '-' + p.id : ''),
+        () => {
+          back();
+          return true;
+        },
+        'app:reading'
+      );
     },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [page],
   );
   const back = useCallback(() => {

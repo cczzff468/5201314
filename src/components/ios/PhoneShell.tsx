@@ -4,6 +4,8 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import dynamic from 'next/dynamic';
 import { AnimatePresence } from 'framer-motion';
 import { selectResolvedTheme, useSettings, useSystemDark, useUI, useWallpaperStyle, type AppId } from '@/lib/ios/store';
+// v4.5.0 虚拟返回栈：通道初始化（APK 壳=onVirtualBack / 纯网页=pushState+popstate 防甩出哨兵）
+import { initVirtualBack } from '@/lib/ios/virtual-back';
 import { useIslandNotify } from '@/lib/ios/island-notify';
 import { useImmersive } from '@/lib/ios/immersive-store';
 import { useIncomingCall } from '@/lib/ios/incoming-call';
@@ -226,6 +228,12 @@ export default function PhoneShell() {
     compute();
     window.addEventListener('resize', compute);
     return () => window.removeEventListener('resize', compute);
+  }, []);
+
+  // v4.5.0 虚拟返回栈初始化（机主令：模拟页面跟随系统返回键逐级后退）：
+  // 定通道（APK 壳=onVirtualBack / 纯网页=pushState+popstate）+ web 哨兵 + 挂 window.onVirtualBack
+  useEffect(() => {
+    initVirtualBack();
   }, []);
 
   // 壳容器零滚动守卫（第五轮「刀切边」根治）：

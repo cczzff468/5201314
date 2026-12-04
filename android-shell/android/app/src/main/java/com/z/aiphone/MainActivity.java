@@ -181,6 +181,10 @@ public class MainActivity extends BridgeActivity {
     /** 返回键/返回手势：上一次按下时间（双击退出的窗口判定） */
     private long lastBackAt = 0;
 
+    /** v4.5.0 虚拟返回栈评估中（onBackPressed → evaluateJavascript("window.onVirtualBack()")
+     *  回调未决时忽略连按；回真=弹一层模拟页面消费，回假=走 nativeBackExit） */
+    private volatile boolean vBackPending = false;
+
     /** v2.4.6 安全区缓存（CSS px，即 dp）：HTML 解析期同步可读（网页首帧即按安全区布局,
      *  消「启动瞬间一次布局下移」）；inset 监听线程写、JS 桥线程读，volatile 保证可见。 */
     private volatile int safeTop = 0, safeRight = 0, safeBottom = 0, safeLeft = 0;
@@ -372,15 +376,48 @@ public class MainActivity extends BridgeActivity {
         });
     }
 
-    /** 返回键/返回手势处理（v1.9.42 修复「点击悬浮球退出 APP」）：
-     *  语音助手悬浮球吸附在屏幕右缘，轻触时的微小位移会被 Android 手势导航
-     *  识别成「返回」——Capacitor 默认行为在 WebView 无历史（配置页经
-     *  location.replace 进入，无回退栈）时直接 finish 整个 APP，表现为
-     *  「点一下悬浮球就退出了」。现在返回一律不退出：第一次提示「再按一次
-     *  退出」，2 秒内再按才退到后台（moveTaskToBack 保活，不销毁 WebView
-     *  状态，聊天/登录态不丢）。 */
+    /** 返回键/返回手势处理（v4.5.0 机主令「模拟页面跟随系统返回键逐级后退」——
+     *  聊天设置界面 → 聊天界面 → 微信主界面 → 主屏幕）：
+     *  经典 onBackPressed 拦截 + evaluateJavascript 调 window.onVirtualBack()——
+     *  网页虚拟栈返回 true = 弹一层模拟页面（消费，不再走原生默认）；
+     *  false / 无桥 / 网页未挂（旧页面）= 原生默认行为。全 Android 版本通吃
+     *  （Manifest 未启用 enableOnBackInvokedCallback，经典通道全版本生效；
+     *  Capacitor Bridge 不注册返回键回调，本覆写是唯一入口）。
+     *  评估异步防抖：evaluateJavascript 回调未决时再按忽略（vBackPending），
+     *  3s 兜底复位防极端卡死。 */
     @Override
     public void onBackPressed() {
+        if (vBackPending) return; // 上一次评估回调未决：忽略连按
+        if (this.bridge == null || this.bridge.getWebView() == null) {
+            nativeBackExit();
+            return;
+        }
+        vBackPending = true;
+        final android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
+        h.postDelayed(() -> vBackPending = false, 3000); // 兜底复位（WebView 冻结等极端）
+        this.bridge.getWebView().post(() -> {
+            try {
+                MainActivity.this.bridge.getWebView().evaluateJavascript(
+                        "(function(){try{return typeof window.onVirtualBack==='function'&&window.onVirtualBack()===true?'true':'false'}catch(e){return 'false'}})()",
+                        value -> {
+                            MainActivity.this.runOnUiThread(() -> vBackPending = false);
+                            boolean handled = value != null && value.contains("true");
+                            if (!handled) {
+                                MainActivity.this.runOnUiThread(MainActivity.this::nativeBackExit);
+                            }
+                        });
+            } catch (Throwable t) {
+                MainActivity.this.runOnUiThread(() -> {
+                    vBackPending = false;
+                    MainActivity.this.nativeBackExit();
+                });
+            }
+        });
+    }
+
+    /** 网页虚拟栈已空（已在主屏幕）：v1.9.42 既有语义——「再按一次退到后台」
+     *  保活（moveTaskToBack 不销毁 WebView，聊天/登录态不丢；防悬浮球误触直接退出） */
+    private void nativeBackExit() {
         long now = System.currentTimeMillis();
         if (now - lastBackAt < 2000) {
             lastBackAt = 0;

@@ -516,8 +516,13 @@ public final class NotifyAvatars {
                 when = hm.format(new java.util.Date());
             } catch (Throwable ignored) {
             }
+            // v4.5.0 机主令「AI 头像又不显示了」根修：部分国产 ROM 的折叠态/锁屏/横幅
+            // 不渲染 setCustomContentView（自定义小布局只对展开态生效），而 v15 重载恰好
+            // 删掉了 setLargeIcon —— 标准模板通道右侧头像位直接空白。现补回：
+            // setLargeIcon = 同一枚圆形 AI 头像（自定义布局与标准模板双通道都显示）。
             if (largeBmp != null) {
                 Bitmap circ = circularize(largeBmp);
+                b.setLargeIcon(circ); // 标准模板右侧大图标（折叠态/锁屏/不认自定义布局的 ROM）
                 rv.setImageViewBitmap(R.id.nt_avatar, circ);
                 rvBig.setImageViewBitmap(R.id.nt_avatar, circ);
             } else {

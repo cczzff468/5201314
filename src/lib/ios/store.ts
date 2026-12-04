@@ -52,6 +52,8 @@ import { blockWebAppOpen, noteWebAppBlocked } from './web-app-lock';
 // v6.6 聊天界面锁定：聊天锁活跃时按返回/切 App/熄屏都被拦回（仅静态依赖 chat-lock，
 // 其 store 引用全部动态 import——无环，与 web-app-lock 同款约束）
 import { attemptLeaveChat } from './chat-lock';
+// v4.5.0 虚拟返回栈：主屏↔App 全局层入栈/整组清栈（模拟页面跟随系统返回键逐级后退）
+import { pushScreen, pruneVirtualStack } from './virtual-back';
 import type { AddressMode } from '../contacts';
 
 // ---------------- 密文落库边界（B1：API Key AES-GCM 加密存储） ----------------
@@ -2045,6 +2047,12 @@ export const useUI = create<UIState>((set, get) => ({
       const m = await import('@/lib/ios/app-awareness');
       m.reportSimAppOpen(id, by);
     })().catch(() => {});
+    // v4.5.0 虚拟返回栈全局层：主屏→App 这一层入栈（弹栈=closeApp 回主屏；
+    // 聊天锁拦截时 closeApp 无效但返回仍算消费——「按返回无反应+TA 知道」语义不变）
+    pushScreen('app:' + id, () => {
+      useUI.getState().closeApp();
+      return true;
+    }, 'app:' + id);
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
         if (useUI.getState().phase === 'opening') set({ phase: 'open' });
@@ -2056,6 +2064,8 @@ export const useUI = create<UIState>((set, get) => ({
     if (!get().activeApp || get().phase === 'closing') return;
     // v6.6 聊天锁：被锁在聊天 App 里按「返回/回主屏」→ 拦回（无反应）+ TA 知道（机主令方案 B）
     if (attemptLeaveChat('back', { callActive: get().callActive, alarmRinging: get().alarmRinging })) return;
+    // v4.5.0 虚拟返回栈：App 以任何途径关闭 → 该 App 贡献的全部虚拟层整组清掉
+    pruneVirtualStack('app:' + get().activeApp);
     set({ phase: 'closing' });
     window.setTimeout(() => {
       if (useUI.getState().phase === 'closing') set({ activeApp: null, phase: 'closed' });
@@ -2071,6 +2081,8 @@ export const useUI = create<UIState>((set, get) => ({
   exitForegroundApp: () => {
     // v6.6 聊天锁：底部上滑回主屏同样拦（与返回键同口径）
     if (attemptLeaveChat('home', { callActive: get().callActive, alarmRinging: get().alarmRinging })) return;
+    // v4.5.0 虚拟返回栈：上滑退主屏 = App 关闭，整组清（与 closeApp 同口径）
+    if (get().activeApp) pruneVirtualStack('app:' + get().activeApp);
     if (get().activeApp) set({ activeApp: null, phase: 'closed' });
   },
   switchToApp: (id, by) => {
@@ -2078,6 +2090,8 @@ export const useUI = create<UIState>((set, get) => ({
     // v6.6 聊天锁：锁定期跨 App 直达去别的 App → 拦回（by='ai' 的拉起放行——那是 TA 把你拽回来/拽进去）
     if (by !== 'ai' && attemptLeaveChat('switch', { callActive: get().callActive, alarmRinging: get().alarmRinging }, id)) return;
     if (blockWebAppOpen(id, by)) return; // v1.9.21：多任务切换/跨 App 跳转同样拦截冻结 App
+    // v4.5.0 虚拟返回栈：切 App = 旧 App 整组清 + 新 App 这一层入栈
+    if (get().activeApp && get().activeApp !== id) pruneVirtualStack('app:' + get().activeApp);
     set({
       activeApp: id,
       phase: 'open',
@@ -2090,11 +2104,17 @@ export const useUI = create<UIState>((set, get) => ({
       const m = await import('@/lib/ios/app-awareness');
       m.reportSimAppOpen(id, by);
     })().catch(() => {});
+    pushScreen('app:' + id, () => {
+      useUI.getState().closeApp();
+      return true;
+    }, 'app:' + id);
   },
   unlock: () => {
     set({ locked: false, screenOff: false, lockCameraOpen: false, torchOpen: false });
   },
   lock: () => {
+    // v4.5.0 虚拟返回栈：锁屏清台（关闭一切前台界面）→ 全部虚拟层清空
+    if (get().activeApp) pruneVirtualStack('app:' + get().activeApp);
     set({
       locked: true,
       screenOff: false,
@@ -2118,6 +2138,8 @@ export const useUI = create<UIState>((set, get) => ({
     if (s.screenOff) return;
     if (lockScreen) {
       // 熄屏并锁定（退出一切前台界面）
+      // v4.5.0 虚拟返回栈：熄屏锁清台 → 全部虚拟层清空
+      if (get().activeApp) pruneVirtualStack('app:' + get().activeApp);
       set({
         screenOff: true,
         locked: true,
