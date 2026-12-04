@@ -4839,3 +4839,30 @@ Stage Summary:
 - 解锁互动：问答解锁（days/preference/memory 三题型+校验+答对自动解锁+放弃回传 AI）+步数任务（真机差值验证）+ quiz 解锁通道记忆
 - 关键文件：global-singletone.ts、decision-gate.ts、decision-history.ts、jealousy-dullness.ts、jealousy-react.ts（新×5）；jealousy-lock.ts（过闸/触发PT/schema/few-shot/安全词解锁/quiz）、jealousy-query-tools.ts、sense-sim.ts、unlock-quiz.ts、promise-ledger.ts（子任务×5）；app-awareness.ts（kind/reportSenseEvent/isChatPkg/直通钩子）、phone-tools.ts（12 工具）、jealousy-sweep.ts（7 查证）、jealousy-lock-settings.tsx（三节 UI）、JealousyLockOverlay.tsx（问答解锁）、NativePerceptionPlugin.java（6 方法+耳机广播）、native-perception.ts（6 包装）、chat-stream-store.ts（安全词检测+承诺打点）、JealousyWatcher.tsx（横屏事件）、docs/tool-orchestration.md（编排总表）
 - 验证：tsc --noEmit 0 错误；bun run lint 0 error（1 既有基线 warning）；agent-browser E2E 最小闭环全链路真跑通（LLM 真模型+决策落账+队列互斥+去重）；jealousy-llm mini-service 常驻
+
+---
+
+## 2026-12-04 · v6.5 contact-sense：聊天中不查岗根修 + 查岗三层全关 + 感知按联系人隔离 + 「我打开了xx」播报
+
+Task ID: 190
+Agent: 主控 Agent（Z.ai Code）
+Task: 机主令四连——①Bug1「五分钟内在聊天还触发查岗」根修（会话活跃=在聊天界面，不止发过消息）②Bug2「关查岗开关还在查岗」三层全关（端侧停链+事件层丢弃+AI层硬注入）③应用感知按联系人隔离（target_contact_id 三档：全感知+查岗/只播报/零感知；A不知道你在和B聊；设置页进聊天设置）④打开应用聊天界面显示「我打开了xx」播报
+
+Work Log:
+- 【Bug0 顺手根修·decision-gate.ts】safewordSuppressUntil 裸变量（未定义，运行时 ReferenceError——isSafewordSuppressActive 每调必抛：直通链 react=true 投递前 L288 在 try 外 → 整链 reject 被 runExclusive 静默吞 → 「他主动发问」实际从未发出过、安全词抑制窗永远开不起来）→ 改 gs.safewordSuppressUntil（真实状态挂 globalThis）
+- 【Bug1 根修·session-active.ts】旧版只认消息心跳（最后一条消息 5 分钟内）——机主开着聊天页看/打字/思考超 5 分钟没发消息 → 判「不活跃」→ 切去看一眼抖音再回来照样触发查岗。修复=双信号融合：①消息心跳（grace 宽限）②聊天页在场（注册表+实时判定：页面开着且 document 可见 → 活跃，零心跳依赖）。新增 noteChatUiActive/noteChatUiGone/refreshChatPresence/visibleChatUi（chatUis 注册表挂 globalThis 防双实例）；isGlobalSessionActive = ②实时 OR ①宽限；sessionActivePromptLine 优先在场信号（文案「正开着聊天页和你聊——可能在看/打字/思考」）。三端聊天页挂载/卸载/visibilitychange/60s 周期打点（chat.tsx + wx/qq chat-page 各自 effect，卸载打离开心跳 → 5 分钟宽限自然兜底）。退出聊天界面/切后台 → 信号②立即消失，宽限过后才进入查岗判定（机主令口径精确落地）
+- 【Bug2 三层全关】①端侧：updateJealousyConfig 检测 patch.enabled=false → noteJealousyDisabled（决策闸清队列[只留安全词]+开 120s 终止窗）+ abortReactChain（清直通防抖 timer+冷却表）+ unlockJealousy('disabled')（解掉现存吃醋锁——锁着就是查岗）；patch.eventReact=false → abortReactChain。isJealousyPaused（安全词期 OR 终止窗 OR 总开关实时关）成为全部吃醋投递点的统一前置检查——jealousy-lock 9 处投递（决策消息/巡检/锁定/锁失败警告/warn-peek/拦截反应/breach/强制解锁nudge）+ jealousy-react 直通投递，in-flight 链 LLM 白跑但投递作废（机主零感知）；tick 锁存在分支的巡检调度补 cfg.enabled 门（旧版总开关关了巡检照喊话——「关了还查」的端侧根因之一）。②事件层：buildAwarenessBlockInner 查岗关 → 「新动向」事件行不注入（事件丢弃）+ 「最近在用/近1小时」统计保留（普通播报）+ 硬禁令「绝对不许就此质问」。③AI 层：jealousyStatusPromptLine（新导出）——enabled=false → 「禁止生成任何查岗/吃醋/质问/翻旧账话术」；watchTier=off/事件直通关/联系人 report 档位各自降级注入；三端聊天页 startAiTurn 的 baseSys 注入（appAwarenessBlock 旁，空串零 token）
+- 【联系人隔离·contact-sense.ts 新模块】三档 ContactSenseLevel（full 全感知+查岗 / report 只播报不查岗 / off 零感知），localStorage `contact-sense-cfg-v1` 按联系人 id，未配置默认 full（向后兼容）。查岗门：tickInner watch 调度+硬触发判定加 isWatchAllowedForContact(lastChat.contactId)（report/off 档位一律不判）；直通链 gate5 同口径。注入门：buildAppAwarenessBlockForContact(contactId, app)——off 整块不注入；通讯 App 事件只对通道匹配的联系人可见（eventVisibleToChannel：QQ/微信/sim.chat 事件微信联系人A看不到「打开了QQ」——A 不知道你在和B聊的互斥铁律事件层落地；非通讯 App 全可见）；report 档位数据照旧+「只播报不查岗」禁令行。互斥规则的聊天内容侧由记忆层按 contactId 一一隔离（mem-frag:{cid} 等存储键，既有机制确认）天然保证。三端聊天页 buildAppAwarenessBlockAndConsume(wbContactId, 'sms'|'wx'|'qq') 带参注入（无参旧签名保留兼容）；getAppAwarenessSnapshot/unconsumedEvents 加 appFilter（不传=全量，既有调用方行为不变）
+- 【播报·sense-report.ts 新模块】reportAppOpen ⑤b 挂钩（动态 import 防环 fire-and-forget）：过隐私闸的事件 → noteAppOpenedForReport → lastChat 会话落一条 kind:'sys' 系统行「我打开了{label}」（机主令原文口径；sys 行被 extractMsgText 过滤——不进 AI 上下文不污染记忆，纯机主可见的透明性提示；AI 侧由事件总线+注入块走正规通道）→ kvSet 直写（kvKeyOf 三端映射）+ dispatch 'tool-status-msgs'（三端聊天页既有监听自动上屏）。节流：同 App 3 分钟去重 + 30 秒风暴收口（连开几个 App 只播最后一个）。联系人隔离：off 档位不播（穿帮）；通讯 App 事件只播通道匹配联系人。查岗开关无关（播报与查岗独立——机关主令「关查岗普通播报可保留」）
+- 【设置页·perception-settings.tsx】新增 ContactSenseSection（感知设置页[聊天设置二级页]第一卡）：「TA（角色名）能感知你正在用什么 App」三档胶囊 radiogroup（全感知+查岗/只播报不查岗/零感知）+ 每档说明行 + 「切换即生效」提示；contactIdOfSessionKey 从 sessionKey 解析（wx:/qq:/sms:c: 三端；助手会话不显示）；data-testid {prefix}-contact-sense-{full|report|off}
+- 【global-singletone.ts】G.chatUis 键（在场注册表双实例收敛）
+- [验证] bun run lint 0 error（1 既有基线 warning）；dev.log 编译干净；agent-browser E2E 全链路（真实 UI+dev 钩子双轨）：①在场判定（noteChatUiActive 登记即活跃/离开即失效/5min 宽限兜底/visibleChatUi 返回登记对象）✓ ②三层关闭（noteJealousyDisabled 后 isJealousyPaused=true+队列清空；cfg=false 实时拦截；UI 点关「AI 吃醋锁」总开关 console [decision-gate] 查岗已关闭：清空等待队列+paused=true）✓ ③联系人三档（默认 full/report 查岗权=false/off 查岗权=false/改回 full=true；设置页三档卡渲染+点选 report → contact-sense-cfg-v1 落盘+选中态切换）✓ ④注入块（sms 会话含淘宝音乐不含QQ微信；qq 会话含QQ不含微信；off 零注入；report 有禁令行；查岗关无新动向+有禁令）五项全过 ✓ ⑤播报（reportSimAppOpen('music') → 30s 收口后 IndexedDB ios-chat-msgs:c:t-c1 落「我打开了音乐」sys 行；真实进谢予安聊天页后打开抖音 → kv 落库+VLM 截图目检聊天流底部居中灰字「我打开了抖音」真实上屏）✓ ⑥直通链 gate2（聊天页在场时 noteReactEvent → console [react-chain] gate2 session active 链终止=事件只入上下文不质问）✓ ⑦主链路无回归（真实发「在吗，宝宝」→已送达+AI 回复「在呀宝宝～」零报错——带参注入+状态行未破坏聊天链）✓。测试数据已清理（contact-sense-cfg-v1/t-c1 会话 kv）
+- [发现说明] 同 App 3 分钟播报去重是设计行为（E2E 中淘宝二次播报被去重吞掉属正常防刷屏机制）
+
+Stage Summary:
+- Bug1 闭环：「会话活跃 = 在聊天界面」——三端聊天页在场心跳（挂载/卸载/可见性/60s 周期）+ 实时在场判定融合进 isGlobalSessionActive → 直通链 gate2/tick 硬触发/watch 三门全收口；退出聊天页 5 分钟宽限后才进入查岗判定（「五分钟内在聊天的时候不要启用查岗」精确落地）
+- Bug2 三层全关闭环：端侧（关开关=清决策闸队列+开 120s 终止窗+清直通防抖+解吃醋锁+巡检停跑；in-flight 链 10 处投递点统一前置 isJealousyPaused 作废）+ 事件层（查岗类「新动向」事件丢弃不进上下文，普通播报保留+禁令）+ AI 层（jealousyStatusPromptLine 每次对话硬注入「禁止查岗质问话术」）——关开关 → 切走开 QQ 十分钟 → 回来一个字的查岗都不会有
+- 联系人隔离闭环：三档权限（full/report/off）× 数据（事件按通道过滤+整块注入门）× 链路（watch/硬触发/直通三处查岗门）× 播报（off 不播/通讯 App 通道匹配才播）× 记忆（既有按 cid 隔离确认）——A 不知道你切去和B聊；设置页=聊天设置→感知设置→第一卡（按会话独立）
+- 「我打开了xx」播报闭环：打开 App → 30s 风暴收口 → sys 系统行落最近聊天会话 + 三端实时上屏（不进 AI 上下文，机主透明性提示）；查岗关闭播报照常
+- Bug0 顺手根修：safewordSuppressUntil 裸变量 ReferenceError（直通链投递实际从未成功过+安全词机制失效）——tsc 之前被 OOM kill 掩盖从未报出
+- 关键文件：src/lib/ios/contact-sense.ts（新）、sense-report.ts（新）、session-active.ts（在场注册表+双信号）、decision-gate.ts（裸变量根修+终止窗）、jealousy-lock.ts（三层关+tick 三门+状态行+9 投递点）、jealousy-react.ts（abortReactChain+gate5+投递检查）、app-awareness.ts（按联系人注入+播报钩子+dev 钩子）、global-singletone.ts（chatUis 键）、chat.tsx/wx/qq chat-page.tsx（presence 挂点+带参注入+状态行）、perception-settings.tsx（三档卡）

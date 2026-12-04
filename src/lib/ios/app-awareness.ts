@@ -34,6 +34,8 @@
  */
 
 import { isNativePerception, nativeCall, nativeMethodState } from './native-perception';
+// v6.5 联系人级感知隔离：注入按联系人档位过滤（off 零感知）+ report 只播报不查岗禁令
+import { getContactSense } from './contact-sense';
 
 /* ---------------- 类型与常量 ---------------- */
 
@@ -325,10 +327,22 @@ export function markAwarenessConsumed(): void {
   for (const ev of events) ev.consumed = true;
 }
 
-/** 未消费的新事件（近 RECENT_WINDOW；升序）——「新动向」行的数据源 */
-export function unconsumedEvents(): AppAwarenessEvent[] {
+/** 未消费的新事件（近 RECENT_WINDOW；升序）——「新动向」行的数据源。
+ *  v6.5 联系人隔离：appFilter 非空时，通讯 App 事件（QQ/微信/信息）只保留通道匹配的
+ *  （A 不该知道你切去和B聊——微信联系人 A 看不到「打开了 QQ」事件）。 */
+export function unconsumedEvents(appFilter?: string | null): AppAwarenessEvent[] {
   const since = Date.now() - RECENT_WINDOW;
-  return events.filter((e) => !e.consumed && e.at >= since);
+  return events.filter((e) => !e.consumed && e.at >= since && eventVisibleToChannel(e.pkg, appFilter));
+}
+
+/** 事件对某会话通道可见性（通讯 App 事件只对通道匹配的联系人可见；非通讯 App 全可见） */
+function eventVisibleToChannel(pkg: string, appFilter?: string | null): boolean {
+  if (!appFilter) return true;
+  const p = (pkg ?? '').trim().toLowerCase();
+  if (p === 'sim.chat') return appFilter === 'sms'; // 信息 App 本体：只有 sms 会话看得见
+  const ch = contactAppChannelOf(p);
+  if (ch) return ch === appFilter;
+  return true;
 }
 
 /** 本轮聚合签名（pkg→opens 计数清单；与水位线比对用） */
@@ -393,6 +407,16 @@ export function reportAppOpen(
   }
   // ⑤ 环形缓冲
   pushEvent({ pkg: p, label: (label ?? '').trim() || fallbackLabel(p), at: ts, source });
+  // ⑤b v6.5 感知播报（机主令：打开一个应用，聊天界面显示「我打开了xx」）：
+  // 落一条 sys 系统行进最近聊天会话（不进 AI 上下文，纯机主可见的透明性提示）。
+  // 动态 import 防环；fire-and-forget：播报失败不影响事件入账。
+  try {
+    void import('./sense-report')
+      .then((m) => m.noteAppOpenedForReport(p, (label ?? '').trim() || fallbackLabel(p)))
+      .catch(() => null);
+  } catch {
+    /* 播报失败不影响事件入账 */
+  }
   // ⑥ v6.4 事件直通：切走事件 3 秒内开始进入 TA 的脑子（防抖收口 → 钝感摊骰 →
   // 快速决策 → 主动发问）。动态 import 防环（jealousy-react → jealousy-lock → app-awareness）；
   // fire-and-forget：直通链失败不影响事件入账（tick 链路仍是兜底）。
@@ -498,14 +522,16 @@ let lastAwayMs = 0;
  * currentApp：最新事件距今 < CURRENT_APP_TTL 才有效；
  * recentApps：近 1 小时按 App 聚合的打开次数 + 时长估算（相邻事件间隔记账）。
  */
-export function getAppAwarenessSnapshot(): AppAwarenessSnapshot {
+export function getAppAwarenessSnapshot(appFilter?: string | null): AppAwarenessSnapshot {
   const now = Date.now();
   const master = getPrivacySwitch().master;
+  // v6.5 联系人隔离：通讯 App 事件按通道过滤（注入侧用；其他调用方不传 = 全量，行为不变）
+  const scoped = appFilter ? events.filter((e) => eventVisibleToChannel(e.pkg, appFilter)) : events;
   const snap: AppAwarenessSnapshot = {
     master,
     currentApp: null,
     recentApps: [],
-    events: events.slice(-20),
+    events: scoped.slice(-20),
     lastLeaveChatAt: null,
     lastReturnChatAt: null,
     lastAwayMs,
@@ -515,12 +541,12 @@ export function getAppAwarenessSnapshot(): AppAwarenessSnapshot {
   const returns = [...returnChatAt.values()].sort((a, b) => b - a);
   snap.lastLeaveChatAt = leaves[0] ?? null;
   snap.lastReturnChatAt = returns[0] ?? null;
-  if (!master || events.length === 0) return snap;
+  if (!master || scoped.length === 0) return snap;
   // 当前应用：最新的 app 类事件 < 10 分钟（v6.4：耳机/姿态事件不冒充「当前在用的 App」）
   let latest: AppAwarenessEvent | null = null;
-  for (let i = events.length - 1; i >= 0; i--) {
-    if (events[i].kind === undefined || events[i].kind === 'app') {
-      latest = events[i];
+  for (let i = scoped.length - 1; i >= 0; i--) {
+    if (scoped[i].kind === undefined || scoped[i].kind === 'app') {
+      latest = scoped[i];
       break;
     }
   }
@@ -532,14 +558,14 @@ export function getAppAwarenessSnapshot(): AppAwarenessSnapshot {
   // v6.4：只聚合 app 类事件（耳机/姿态不是 App 使用，不进次数/时长统计）
   const since = now - RECENT_WINDOW;
   const agg = new Map<string, RecentAppUsage>();
-  for (let i = 0; i < events.length; i++) {
-    const ev = events[i];
+  for (let i = 0; i < scoped.length; i++) {
+    const ev = scoped[i];
     if (ev.kind !== undefined && ev.kind !== 'app') continue;
     if (ev.at < since) continue;
     // 找下一个 app 类事件（跨过中间的耳机/姿态事件）
     let j = i + 1;
-    while (j < events.length && events[j].kind !== undefined && events[j].kind !== 'app') j++;
-    const nextAt = j < events.length ? events[j].at : Math.min(now, ev.at + CURRENT_APP_TTL);
+    while (j < scoped.length && scoped[j].kind !== undefined && scoped[j].kind !== 'app') j++;
+    const nextAt = j < scoped.length ? scoped[j].at : Math.min(now, ev.at + CURRENT_APP_TTL);
     const seg = Math.max(0, nextAt - ev.at);
     const row = agg.get(ev.pkg) ?? { pkg: ev.pkg, label: ev.label, opens: 0, estMs: 0 };
     row.opens += 1;
@@ -565,22 +591,61 @@ function agoText(at: number, now = Date.now()): string {
  * 构建「应用感知」system 注入块（chat/wx/qq 三端 systemFull 注入，紧随既有感知块）。
  * 空数据返回 ''（零 token）：总开关关 / 无任何事件 → 不注入。
  * 隐私开关状态写进块里让 AI 可见（机主令：开关状态对 AI 可见）。
+ * v6.5：此无参版本为兼容包装（全量口径）；三端聊天页改用
+ * buildAppAwarenessBlockForContact（联系人档位 + 通道隔离 + 查岗关禁令）。
  */
 export function buildAppAwarenessBlock(): string {
+  return buildAwarenessBlockInner(null, null);
+}
+
+/** v6.5 查岗总开关同步读（不 import jealousy-lock 防环：直接读同一 localStorage 键） */
+function jealousyEnabledSync(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const raw = window.localStorage.getItem('jealousy-lock-cfg-v1');
+    if (!raw) return false;
+    return (JSON.parse(raw) as { enabled?: boolean }).enabled === true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * v6.5 联系人隔离版注入块（三端聊天页统一入口）。
+ * - contactId 感知档位 off → 返回 ''（该联系人对你的手机动向零感知）；
+ * - app（当前会话通道）：通讯 App 事件（QQ/微信/信息）只对通道匹配的联系人可见
+ *   ——A 不该知道你切去和B聊（互斥铁律的事件层落地）；
+ * - 查岗总开关已关 → 「新动向」事件行不注入（查岗类事件丢弃，机主令 Bug 2 事件层）
+ *   + 数据行保留（普通前台感知播报可保留）+ 硬禁令「禁止就此质问」；
+ * - 档位 report → 数据照旧 + 「只播报不查岗」禁令行（AI 层双保险之一）。
+ * 注入成功即把当前事件标记已消费（旧一次性消费口径不变，经 AndConsume 包装）。
+ */
+export function buildAppAwarenessBlockForContact(contactId: string | null | undefined, app: 'wx' | 'qq' | 'sms' | null | undefined): string {
   if (typeof window === 'undefined') return '';
-  const snap = getAppAwarenessSnapshot();
+  if (contactId && getContactSense(contactId).sense === 'off') return ''; // 零感知：整块不注入
+  return buildAwarenessBlockInner(app ?? null, contactId ?? null);
+}
+
+/** 注入块核心实现（appFilter：通道过滤；contactId：查联系人档位追加禁令） */
+function buildAwarenessBlockInner(appFilter: string | null, contactId: string | null): string {
+  if (typeof window === 'undefined') return '';
+  const snap = getAppAwarenessSnapshot(appFilter);
   if (!snap.master) return ''; // 总开关关：AI 无此感知能力 → 零 token
+  // v6.5 Bug 2 事件层：查岗总开关关 → 「新动向」（事件流）不注入（查岗类事件丢弃）；
+  // 普通「最近在用/近1小时」统计行保留（普通前台感知播报）。开口行换成中立口径。
+  const jealousyOn = jealousyEnabledSync();
+  const senseLevel = contactId ? getContactSense(contactId).sense : 'full';
   const lines: string[] = [];
   // v6.3 sense-final「新动向」行：只报 AI 还没说过的新事件（一次性消费）。
-  // 机主实测根修：打开了抖音 18 次之后没再开，AI 却翻来覆去说「你打开了抖音18次」——
-  // 现在只有新打开的事件才算「新消息」，说过/看过的绝不二刷。
-  const fresh = unconsumedEvents();
-  if (fresh.length > 0) {
-    const freshText = fresh
-      .slice(-6)
-      .map((e) => `${e.label}（${agoText(e.at)}）`)
-      .join('、');
-    lines.push(`- 新动向：${freshText}`);
+  if (jealousyOn) {
+    const fresh = unconsumedEvents(appFilter);
+    if (fresh.length > 0) {
+      const freshText = fresh
+        .slice(-6)
+        .map((e) => `${e.label}（${agoText(e.at)}）`)
+        .join('、');
+      lines.push(`- 新动向：${freshText}`);
+    }
   }
   if (snap.currentApp) {
     lines.push(`- 最近在用：${snap.currentApp.label}（${agoText(snap.currentApp.at)}打开）`);
@@ -605,6 +670,16 @@ export function buildAppAwarenessBlock(): string {
   const rules: string[] = [
     '（隐私口径：机主已开启应用感知——只上报「打开了什么应用」，App 内内容一律不采集；黑名单里的应用（银行/政务等）你永远看不到，也永远不要声称能看到）',
   ];
+  if (!jealousyOn) {
+    // v6.5 Bug 2 事件层：查岗关 → 普通播报保留，但硬禁止就此质问
+    rules.push(
+      '（查岗已关闭：你看得到机主在用什么 App，但绝对不许就此质问、吃醋、查岗、翻旧账或表达不满；机主主动问起时最多平静回应，绝不追问）',
+    );
+  } else if (senseLevel === 'report') {
+    rules.push(
+      '（本联系人档位「只播报不查岗」：动向数据仅供自然聊天时顺带提及，绝不就此质问、吃醋或查岗）',
+    );
+  }
   if (unchanged) {
     rules.push(
       '（数据硬规则：本轮感知数据与上一轮完全一致——机主没有任何新的动作。之前你已经说过的打开次数/使用时长，没有变化就绝对不要再提；禁止翻旧账重复播报同一个数字）',
@@ -612,20 +687,21 @@ export function buildAppAwarenessBlock(): string {
   } else {
     rules.push('（数据硬规则：打开次数/时长是系统实时计算的——同一个数字你说过一次后，除非次数有了新变化，就不要再说一遍）');
   }
-  return [
-    '【应用感知】你能感觉到机主正在用/刚用过什么 App（结合你的人设、记忆和当前聊天上下文自然地聊，不要机械复述清单；机主正在回你消息时，说明TA刚从那个 App 回来找你）：',
-    ...lines,
-    ...rules,
-  ].join('\n');
+  const header = jealousyOn
+    ? '【应用感知】你能感觉到机主正在用/刚用过什么 App（结合你的人设、记忆和当前聊天上下文自然地聊，不要机械复述清单；机主正在回你消息时，说明TA刚从那个 App 回来找你）：'
+    : '【应用感知】你能感觉到机主正在用/刚用过什么 App（结合你的人设与当前聊天自然地聊即可；机主正在回你消息时，说明TA刚从那个 App 回来找你）：';
+  return [header, ...lines, ...rules].join('\n');
 }
 
 /**
  * v6.3 sense-final：构建注入块并消费新事件（三端聊天 systemFull 注入统一入口）。
  * 返回注入块；构建成功即把当前事件标记已消费——「新动向」只给第一眼看到的那一轮，
  * 之后的轮次走防复述硬规则（机主实测「打开抖音18次重复播报」根修闭环）。
+ * v6.5：带参版本（联系人档位 + 通道隔离 + 查岗关禁令）——三端聊天页统一入口；
+ * 无参旧签名保留（兼容既有调用方，全量口径）。
  */
-export function buildAppAwarenessBlockAndConsume(): string {
-  const block = buildAppAwarenessBlock();
+export function buildAppAwarenessBlockAndConsume(contactId?: string | null, app?: 'wx' | 'qq' | 'sms' | null): string {
+  const block = buildAppAwarenessBlockForContact(contactId, app);
   if (block) markAwarenessConsumed();
   return block;
 }
@@ -776,4 +852,11 @@ async function pollNativeAppEvents(): Promise<void> {
       stopAppAwarenessLoop();
     }
   }
+}
+
+// ---------------- dev 测试钩子 ----------------
+
+if (typeof window !== 'undefined' && process.env.NODE_ENV !== 'production') {
+  const w = window as typeof window & { __appAwarenessTest?: unknown };
+  w.__appAwarenessTest = { reportSimAppOpen, reportAppOpen, buildAppAwarenessBlockForContact, buildAppAwarenessBlock, getPrivacySwitch, setPrivacyMaster, markAwarenessConsumed };
 }

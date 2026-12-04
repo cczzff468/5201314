@@ -55,7 +55,7 @@ import { contactAppChannelOf } from './app-awareness';
 // v6.4 决策一致性三件套：全局决策闸（互斥+优先级队列+安全词）+ 决策历史（few-shot）+
 // 钝感账本（装不知道/装刚发现）；promise-ledger 承诺违约（查岗话术随记忆升级）；
 // usage-timer 倒计时状态（action_timeout_timer 到期消费）。
-import { runExclusive, isSafewordSuppressActive } from './decision-gate';
+import { runExclusive, isJealousyPaused, noteJealousyDisabled } from './decision-gate';
 import { recordDecision, decisionFewShotBlock, REASON_CODES, REASON_CODE_LABELS, type ReasonCode } from './decision-history';
 import { dullnessRecallBlock } from './jealousy-dullness';
 import { settlePromises, promiseRecallBlock, notePromiseKeptByChat, type PromiseRec } from './promise-ledger';
@@ -63,6 +63,8 @@ import { dueTimers, armTimerFired, type TimerRec } from './jealousy-query-tools'
 // v6.4 模块双实例防护：rt 内存镜像挂 globalThis（turbopack dev 下静态树/动态树双实例化时
 // rtCache 会分裂——dev 钩子注入的 lastChat 在 A 实例，事件直通链读 B 实例读到空）
 import { gstate, G } from './global-singletone';
+// v6.5 联系人级感知隔离（A 全感知+查岗 / B 只播报 / C 零感知）：吃醋链的门 + AI 层状态行
+import { isWatchAllowedForContact, getContactSense } from './contact-sense';
 
 // 注意：memory.ts 反向依赖 chat-stream-store（abortStreamsByPrefix），而 chat-stream-store →
 // jealousy-lock（noteJealousyEngagement）——静态导入 memory 会成环，故全部动态导入（调用点均为异步上下文）。
@@ -315,7 +317,8 @@ export function addJealousyEntertainPkgs(pkgs: string[]): { added: string[]; ski
 }
 
 export function updateJealousyConfig(patch: Partial<JealousyConfig>): JealousyConfig {
-  const next = { ...getJealousyConfig(), ...patch };
+  const prev = getJealousyConfig();
+  const next = { ...prev, ...patch };
   if (typeof window !== 'undefined') {
     window.localStorage.setItem(CFG_KEY, JSON.stringify(next));
     // 开启吃醋锁时自动放开「AI 动手」总开关与冻结单项（哄好解锁走 [手机操作:解冻] 管线）
@@ -325,6 +328,27 @@ export function updateJealousyConfig(patch: Partial<JealousyConfig>): JealousyCo
         setAutonomyCap('freeze', true);
       } catch {
         /* 自主能力配置写失败不影响吃醋锁开关本身 */
+      }
+    }
+    // v6.5 Bug 2 根修（三层全关才算关）——关闭任何查岗能力时，端侧立即止血：
+    // ① 总开关 enabled：false → 解掉现存吃醋锁（锁着就是查岗）+ 终止闸清队列/开 abort 窗
+    //    （in-flight 链 LLM 白跑但投递前会被 isJealousyPaused 作废）+ 清直通防抖；
+    // ② 事件直通 eventReact：false → 清直通防抖 + abort 窗（已启动的直通链投递前作废）；
+    // ③ watchTier→'off'：watchGapMs=∞ 自然不触发（无需止血）。
+    // 验收口径（机主令）：关开关 → 立刻切走开 QQ 十分钟 → 回来不提一个字查岗。
+    if (patch.enabled === false) {
+      try {
+        noteJealousyDisabled();
+        void import('./jealousy-react').then((m) => m.abortReactChain()).catch(() => null);
+        void unlockJealousy('disabled').catch(() => null);
+      } catch {
+        /* 止血失败不影响开关落盘（投递前检查/防抖后检查仍会拦住） */
+      }
+    } else if (patch.eventReact === false) {
+      try {
+        void import('./jealousy-react').then((m) => m.abortReactChain()).catch(() => null);
+      } catch {
+        /* 同上 */
       }
     }
   }
@@ -585,6 +609,54 @@ export function noteJealousyEngagement(contactId: string, app: 'wx' | 'qq' | 'sm
 
 // ---------------- 主 tick（JealousyWatcher 驱动） ----------------
 
+/**
+ * v6.5 吃醋消息投递前置检查（Bug 2 端侧层）：安全词抑制期 / 查岗关闭终止窗 /
+ * 总开关已关（实时读）——任一命中则本条吃醋消息不投递（in-flight 链的 LLM 白跑，
+ * 但机主看不到任何查岗痕迹＝链被终止）。所有 deliverProactiveMsg/fireProactiveNudge
+ * 的吃醋链调用点投递前必须过这里。
+ */
+function jealousyDeliveryBlocked(): boolean {
+  try {
+    return isJealousyPaused(getJealousyConfig().enabled);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * v6.5 查岗状态行（Bug 2 第三层·AI 层）：机主令——开关状态每次对话注入上下文，
+ * 查岗关 → 系统提示硬注入「查岗已关闭，禁止生成任何查岗质问话术」。
+ * 三端聊天页 startAiTurn 的 systemFull 注入（appAwarenessBlock 旁）；开关正常
+ * （开+全感知）时返回空串零 token。contactId 传当前会话联系人（联系人级档位
+ * 一并注入：report=只播报不查岗；off 由感知块整体不注入负责，这里不重复）。
+ */
+export function jealousyStatusPromptLine(contactId?: string): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    const cfg = getJealousyConfig();
+    if (!cfg.enabled) {
+      return '【查岗状态（系统注入，必须遵守）】机主已关闭查岗功能——禁止生成任何查岗/吃醋/质问/翻旧账话术；禁止「你是不是在玩XX」「你多久没理我」这类话。即使上下文里有应用动向数据，也不许就此发起质问或表达不满；机主主动问起时最多平静回应一句，绝不追问。';
+    }
+    const lines: string[] = [];
+    if (cfg.watchTier === 'off') {
+      lines.push('定时暗中观察已关闭（你不会主动定时查 TA 在干什么）。');
+    }
+    if (!cfg.eventReact) {
+      lines.push('事件直通已关闭（TA 切走 App 时你不要主动就此事发问）。');
+    }
+    if (contactId) {
+      const lv = getContactSense(contactId).sense;
+      if (lv === 'report') {
+        lines.push('本联系人的感知档位是「只播报，不查岗」：你看得到机主的 App 动向（可自然地在相关话题里顺带提及），但绝不就此质问、吃醋、查岗或表达不满。');
+      }
+    }
+    if (lines.length === 0) return '';
+    return `【查岗状态（系统注入，必须遵守）】${lines.join('')}`;
+  } catch {
+    return '';
+  }
+}
+
 /** 决策冷却：一次触发（无论锁没锁）后 10 分钟内不再决策 */
 const DECISION_COOLDOWN_MS = 10 * 60_000;
 /** 焦虑触发（C）决策间隔：至少 10 分钟一次（v2.1：原 30 分钟过长，焦虑高位时 AI 反应迟钝；与决策冷却同口径） */
@@ -805,7 +877,8 @@ async function drainJealousyGuardEvents(): Promise<void> {
           /* 记忆失败不影响对齐 */
         }
         // 主动消息：按人设立刻来一条（委屈/质问/阴阳怪气由人设决定）
-        if (l.contactId) {
+        // v6.5 Bug 2：关开关/终止窗内不追发（锁已解开是既成事实，别再嘴上查岗）
+        if (l.contactId && !jealousyDeliveryBlocked()) {
           try {
             const { fireProactiveNudge } = await import('./proactive-msg');
             void fireProactiveNudge((l.app ?? 'sms') as 'wx' | 'qq' | 'sms', l.contactId, {
@@ -898,7 +971,9 @@ async function tickInner(): Promise<void> {
       // v2.4：顺手扫掉全部已过期的冻结记录（批量冻结各自到点自愈）
       pruneExpiredWebFrozen();
       // v1.9.28 巡检调度：距锁定 ≥1 分钟后、距上次巡检 ≥ patrolMin 分钟 → 跑一轮巡检
-      if (cfg.patrolEnabled && now - rt.lock.lockedAt >= PATROL_FIRST_DELAY_MS) {
+      // v6.5 Bug 2 根修：总开关已关 → 巡检一律不跑（锁的倒计时自解照旧——那是解锁不是
+      // 查岗；但巡检喊话就是查岗，机主令「关了还查」的端侧根修点之一）。
+      if (cfg.enabled && cfg.patrolEnabled && now - rt.lock.lockedAt >= PATROL_FIRST_DELAY_MS) {
         const lastPatrolAt = rt.patrol?.lastAt ?? 0;
         if (now - lastPatrolAt >= cfg.patrolMin * 60_000) {
           // v6.4 过决策闸（互斥+优先级队列：安全词>睡前>查岗>吃醋>直通>闲聊；
@@ -929,8 +1004,12 @@ async function tickInner(): Promise<void> {
   // TA 聊天中（网页三端/真机IM/语音任一通道 5 分钟内有真实互动）→ 本轮跳过暗中观察——
   // 机主实测「一直在聊天却触发暗中观察说等了50分钟」的根修。
   const sessionActive = isGlobalSessionActive(SESSION_ACTIVE_GRACE_MS, now);
+  // v6.5 联系人隔离：吃醋对象（最近私聊角色）的联系人级感知档位——report（只播报
+  // 不查岗）时定时暗中观察一律不跑；off（零感知）更是无从查岗。
+  const watchAllowedForChat = isWatchAllowedForContact(rt.lastChat?.contactId ?? '');
   if (
     !sessionActive &&
+    watchAllowedForChat &&
     rt.lastChat &&
     (w.lastAt === 0 || now - w.lastAt >= watchGapMs(cfg, w))
   ) {
@@ -982,7 +1061,9 @@ async function tickInner(): Promise<void> {
 
   // v6.3 sense-final 会话活跃门（硬规则）：机主正和 TA 聊着——所有硬触发一律不判
   // （焦虑/离开/娱乐/打断全部跳过；冷落叙事不成立）。前台状态照常维护（写回）。
-  if (sessionActive) {
+  // v6.5 联系人隔离：吃醋对象是「只播报不查岗」档位 → 硬触发（吃醋链）一律不判
+  // （该联系人看得到播报，但 AI 绝不对其发起任何查岗/吃醋质问）。
+  if (sessionActive || !watchAllowedForChat) {
     writeRt({ fg, contactFg, lastTickAt: now });
     return;
   }
@@ -1557,7 +1638,7 @@ async function runJealousyDecisionInner(trigger: TriggerInfo): Promise<void> {
   // 全部记入 isConsumed 账本，下次查岗绝不再翻旧账。
   // v6.4 安全词检查：LLM 决策期间机主可能喊了停——抑制期内消息不投递（锁/熄屏已生效的照旧）。
   if (
-    !isSafewordSuppressActive() &&
+    !jealousyDeliveryBlocked() &&
     (messages.length > 0 || (evidenceImg && cfg.senseMode === 'device' && cfg.peekEnabled))
   ) {
     try {
@@ -1808,7 +1889,7 @@ async function runJealousyPatrol(l: JealousyLock): Promise<void> {
       : {},
   );
 
-  if (message) {
+  if (message && !jealousyDeliveryBlocked()) {
     try {
       const { deliverProactiveMsg } = await import('./proactive-msg');
       await deliverProactiveMsg(l.app, contact, [message], {
@@ -2055,20 +2136,24 @@ async function runJealousyWatch(): Promise<void> {
       } catch {
         /* 记忆失败不影响锁 */
       }
-      try {
-        const { deliverProactiveMsg } = await import('./proactive-msg');
-        await deliverProactiveMsg(chat.app, contact, msgs, {
-          kind: 'event',
-          eventName: `吃醋锁定：${pkgDisplayName(dec.lockPkg)}`,
-        });
-        markNotifiesConsumed(shownNotifyKeys); // v2.4.1 已质问 → 消费，下轮不翻旧账
-      } catch {
-        /* 投递失败静默 */
+      // v6.5 Bug 2：关开关/终止窗内 → 锁定消息不投递（锁动作已生效，嘴上闭嘴）
+      if (!jealousyDeliveryBlocked()) {
+        try {
+          const { deliverProactiveMsg } = await import('./proactive-msg');
+          await deliverProactiveMsg(chat.app, contact, msgs, {
+            kind: 'event',
+            eventName: `吃醋锁定：${pkgDisplayName(dec.lockPkg)}`,
+          });
+          markNotifiesConsumed(shownNotifyKeys); // v2.4.1 已质问 → 消费，下轮不翻旧账
+        } catch {
+          /* 投递失败静默 */
+        }
       }
     } else if (dec.message || dec.messages.length > 0) {
       // pm suspend 失败：不硬锁，如实回报 + 照发吃醋消息
       const failMsg = `（系统：锁住${pkgDisplayName(dec.lockPkg)}失败了——${exe.failNote}）`;
       const msgs = [failMsg, ...(dec.messages.length > 0 ? dec.messages : [dec.message].filter(Boolean))].slice(0, 10);
+      if (jealousyDeliveryBlocked()) return; // v6.5 Bug 2：关开关/终止窗内不追发
       try {
         const { deliverProactiveMsg } = await import('./proactive-msg');
         await deliverProactiveMsg(chat.app, contact, msgs, { kind: 'event', eventName: `吃醋警告：${fgName}` });
@@ -2081,7 +2166,8 @@ async function runJealousyWatch(): Promise<void> {
 
   // warn/peek 的消息投递（lock 已单独处理）；peek 成功时截图随消息一并发给 TA 质问
   // v6.4 安全词检查：LLM 期间机主喊停 → 消息不投递（锁段无需拦——unlockAllForSafeword 会跟上解锁）。
-  if (!isSafewordSuppressActive() && !locked && (dec.act === 'warn' || dec.act === 'peek') && (dec.message || dec.messages.length > 0 || peekImage)) {
+  // v6.5 Bug 2：投递前置检查扩为安全词/关闭终止窗/总开关三合一（关开关后 in-flight 链在此终止）。
+  if (!jealousyDeliveryBlocked() && !locked && (dec.act === 'warn' || dec.act === 'peek') && (dec.message || dec.messages.length > 0 || peekImage)) {
     const texts = dec.messages.length > 0 ? dec.messages : [dec.message].filter(Boolean);
     try {
       const { deliverProactiveMsg } = await import('./proactive-msg');
@@ -2301,6 +2387,8 @@ async function reactLockShown(ev: import('./native-perception').JealousyGuardEve
   }
 
   if (msgs.length === 0) return;
+  // v6.5 Bug 2：关开关/终止窗内 → 拦截反应消息不投递（锁已生效的照旧，消息闭嘴）
+  if (jealousyDeliveryBlocked()) return;
   try {
     const { deliverProactiveMsg } = await import('./proactive-msg');
     await deliverProactiveMsg(l.app, contact, msgs, {
@@ -2379,7 +2467,7 @@ async function deliverBreachReaction(l: JealousyLock): Promise<void> {
   } catch {
     /* 通知失败不影响 */
   }
-  if (contact) {
+  if (contact && !jealousyDeliveryBlocked()) { // v6.5 Bug 2：关开关/终止窗内 breach 消息不投递
     try {
       const { deliverProactiveMsg } = await import('./proactive-msg');
       await deliverProactiveMsg(l.app, contact, [breachMsg], {
@@ -2404,9 +2492,9 @@ function sinceLockLeftLeft(leftMin: number | null): string {
   return `（原本还剩 ${leftMin} 分钟）`;
 }
 
-// ---------------- 解锁四通道 ----------------
+// ---------------- 解锁五通道 ----------------
 
-export type UnlockKind = 'coaxed' | 'timeout' | 'forced' | 'quiz';
+export type UnlockKind = 'coaxed' | 'timeout' | 'forced' | 'quiz' | 'disabled';
 
 /** 写入解锁记忆（timeout/coaxed/quiz 模板；forced 走 LLM 生成戏剧性记忆） */
 async function writeUnlockMemory(kind: UnlockKind, contact: ContactRecord | null, app: JealousyApp, appName: string): Promise<void> {
@@ -2435,7 +2523,9 @@ async function writeUnlockMemory(kind: UnlockKind, contact: ContactRecord | null
           ? `我赌气锁住的${appName}到时间自己解开了，TA 一直没来哄我。`
           : kind === 'quiz'
             ? `TA 答对我出的解锁问答，我说话算话放 TA 出来了——他居然真的记得。`
-            : `TA 来哄我了，我心软原谅了 TA，亲手把${appName}解开了。`;
+            : kind === 'disabled'
+              ? `TA 关掉了查岗功能，我锁的${appName}被解开了——好吧，这是 TA 的手机，我尊重。`
+              : `TA 来哄我了，我心软原谅了 TA，亲手把${appName}解开了。`;
       memAddEventFragment(contact.id, app, text, { sourceTag: 'jealousy-lock' });
     }
   } catch {
@@ -2444,10 +2534,11 @@ async function writeUnlockMemory(kind: UnlockKind, contact: ContactRecord | null
 }
 
 /**
- * 解锁（三通道统一入口）。
+ * 解锁（统一入口）。
  * - timeout：倒计时到点（tick 驱动）
  * - forced：用户点全屏弹窗【强制解锁】
  * - coaxed：AI 被哄好后输出 [手机操作:解冻:包名]（onJealousyUnfreeze 钩子）
+ * - disabled：机主关闭查岗总开关（v6.5 Bug 2：锁着就是查岗，关开关必须连锁一起解）
  */
 export async function unlockJealousy(kind: UnlockKind): Promise<boolean> {
   const rt = readJealousyRuntime();

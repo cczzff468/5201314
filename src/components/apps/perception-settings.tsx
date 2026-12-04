@@ -20,6 +20,7 @@ import {
   CalendarDays,
   ChevronLeft,
   CloudSun,
+  Eye,
   Keyboard,
   Music2,
 } from 'lucide-react';
@@ -33,6 +34,8 @@ import {
   type PerceptionConfig,
 } from '@/lib/perception';
 import { JealousyLockSection } from './jealousy-lock-settings';
+// v6.5 联系人级感知隔离（机主令：感知开关按联系人独立——A 全感知+查岗 / B 只播报 / C 零感知）
+import { getContactSense, setContactSense, type ContactSenseLevel } from '@/lib/ios/contact-sense';
 
 /** 开关行（图标 + 名称 + 说明 + 开关） */
 function ToggleRow({
@@ -70,6 +73,93 @@ function ToggleRow({
 
 /** 设置行左侧小图标 */
 const I = { size: 19, strokeWidth: 1.9 } as const;
+
+/** 从 sessionKey 解析联系人 id（wx:<cid> / qq:<cid> / sms:c:<cid>；助手会话返回 null 不显示联系人级卡） */
+function contactIdOfSessionKey(sessionKey: string): string | null {
+  const s = (sessionKey ?? '').trim();
+  if (s.startsWith('wx:') && s.length > 3) return s.slice(3);
+  if (s.startsWith('qq:') && s.length > 3) return s.slice(3);
+  if (s.startsWith('sms:c:') && s.length > 6) return s.slice(6);
+  if (s.startsWith('sms:assistant') || s === 'assistant') return null;
+  if (s.startsWith('c:') && s.length > 2) return s.slice(2); // 兼容直接传 storageKey 的场合
+  return null;
+}
+
+/** v6.5 联系人级感知档位卡（「本联系人对你的感知权限」——按联系人独立） */
+function ContactSenseSection({
+  accent,
+  cardCls,
+  dividerCls,
+  testPrefix,
+  contactId,
+  peerName,
+}: {
+  accent: string;
+  cardCls: string;
+  dividerCls: string;
+  testPrefix: string;
+  contactId: string;
+  peerName?: string;
+}) {
+  const [level, setLevel] = useState<ContactSenseLevel>(() => getContactSense(contactId).sense);
+  const pick = (v: ContactSenseLevel) => {
+    setLevel(v);
+    setContactSense(contactId, { sense: v });
+  };
+  const who = peerName ? `TA（${peerName}）` : 'TA';
+  return (
+    <div className={`${cardCls} mt-3 overflow-hidden`} data-testid={`${testPrefix}-contact-sense-card`}>
+      <div className="px-4 pb-1 pt-3 text-[12.5px] font-medium text-black/40 dark:text-white/40">感知权限（本联系人）</div>
+      <div className={`border-t ${dividerCls}`} />
+      <div className="w-full px-4 py-2.5">
+        <span className="flex min-w-0 items-center gap-2.5">
+          <Eye size={19} strokeWidth={1.9} className="shrink-0 text-black/50 dark:text-white/50" aria-hidden />
+          <span className="min-w-0">
+            <span className="block text-[15.5px]">{who}能感知你正在用什么 App</span>
+            <span className="mt-0.5 block text-[11.5px] leading-tight text-black/40 dark:text-white/40">
+              每个联系人独立：TA 看不到你和其他联系人的感知与聊天内容
+            </span>
+          </span>
+        </span>
+        <div className="mt-2 flex flex-wrap gap-1.5" role="radiogroup" aria-label="感知档位">
+          {([
+            ['full', '全感知 + 查岗'],
+            ['report', '只播报，不查岗'],
+            ['off', '零感知'],
+          ] as const).map(([lv, label]) => (
+            <button
+              key={lv}
+              type="button"
+              role="radio"
+              aria-checked={level === lv}
+              data-testid={`${testPrefix}-contact-sense-${lv}`}
+              onClick={() => pick(lv)}
+              className={`min-h-[36px] rounded-full border px-3 text-[12.5px] transition-colors ${
+                level === lv
+                  ? 'border-[#ff5c8a] bg-[#fff0f4] text-[#c2255c] dark:border-[#ff5c8a]/70 dark:bg-[#ff5c8a]/[0.14] dark:text-[#ffb3c8]'
+                  : 'border-black/[0.12] text-black/60 active:bg-black/[0.04] dark:border-white/[0.16] dark:text-white/60 dark:active:bg-white/[0.08]'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <p className="mt-2 text-[11.5px] leading-relaxed text-black/40 dark:text-white/40">
+          {level === 'full'
+            ? '看得到你的 App 动向，也会吃醋查岗、主动发问。'
+            : level === 'report'
+              ? '看得到你的 App 动向、聊天里会显示「我打开了xx」，但绝不查岗质问。'
+              : '对你的手机动向一无所知——不播报、不注入、不查岗。'}
+        </p>
+        {level === 'full' ? null : (
+          <p className="mt-1 text-[11px] leading-relaxed" style={{ color: accent }}>
+            切换即生效（下一轮对话/下一次打开 App 立刻按新档位执行）
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
 
 export function PerceptionSettingsPage({
   variant,
@@ -110,6 +200,9 @@ export function PerceptionSettingsPage({
     'h-10 w-full min-w-0 rounded-[10px] border border-black/[0.08] bg-white px-3.5 text-[15px] outline-none placeholder:text-black/25 focus:border-black/30 dark:border-white/[0.12] dark:bg-white/[0.05] dark:placeholder:text-white/25 dark:focus:border-white/35';
 
   const [toast, showToast] = useLocalToast();
+  // v6.5 联系人级感知隔离：当前会话的联系人（助手会话无 → 不显示联系人级卡）
+  const senseContactId = contactIdOfSessionKey(sessionKey);
+
   // 页面仅在用户交互后挂载 = 纯客户端渲染，惰性初始化（写穿持久化）
   const [cfg, setCfg] = useState<PerceptionConfig>(() => getPerception(sessionKey));
   const [userLocDraft, setUserLocDraft] = useState(cfg.userLoc);
@@ -248,6 +341,18 @@ export function PerceptionSettingsPage({
             </>
           ) : null}
         </div>
+
+        {/* v6.5 联系人级感知权限（机主令：感知按联系人独立——本联系人的三档权限） */}
+        {senseContactId ? (
+          <ContactSenseSection
+            accent={accent}
+            cardCls={cardCls}
+            dividerCls={dividerCls}
+            testPrefix={testPrefix}
+            contactId={senseContactId}
+            peerName={peerName}
+          />
+        ) : null}
 
         {/* v1.9.19 AI 吃醋锁（触发阈值/娱乐 App 清单/锁定状态；网页端可配置+模拟剧情） */}
         <JealousyLockSection accent={accent} testPrefix={testPrefix} cardCls={cardCls} dividerCls={dividerCls} />

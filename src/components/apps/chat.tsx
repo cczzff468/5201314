@@ -171,6 +171,10 @@ import { ChatBgPage, ChatReplyCountPage, ChatTranslatePage, ChatVoiceFreqPage, C
 import { ProactiveMsgPage } from './proactive-msg-page';
 import { PerceptionSettingsPage } from './perception-settings';
 import { proactiveCfgSummary, parseReminderInstruction, reminderHintHit, reminderSysHint, buildReminderSysMsg, setActiveProactiveChat } from '@/lib/ios/proactive-msg';
+// v6.5：聊天页在场心跳（Bug 1 根修挂点——人在聊天界面 = 会话活跃，不止发过消息）
+import { noteChatUiActive, noteChatUiGone, refreshChatPresence, CHAT_PRESENCE_INTERVAL_MS } from '@/lib/ios/session-active';
+// v6.5：查岗状态行（Bug 2 AI 层——开关状态每次对话注入）
+import { jealousyStatusPromptLine } from '@/lib/ios/jealousy-lock';
 import {
   WB_EMPTY_BLOCKS,
   applyWbUserBlocks,
@@ -1526,10 +1530,20 @@ function ChatView({
     void prewarmPerception(sessionKey);
   }, [sessionKey]);
   // 主动发消息角标守卫登记：用户正看着该会话时主动消息不涨角标（联系人会话才有角色，助手会话不参与）
+  // v6.5 聊天页在场心跳（Bug 1 根修）：挂载/卸载/页面可见性变化打点 + 60s 周期刷新——
+  // 「人在聊天界面」即会话活跃（哪怕还没发消息），查岗链在活跃窗口内完全不触发；
+  // 退出聊天页/切后台 → 登记移除 + 离开时刻心跳 → 5 分钟宽限后才进入查岗判定。
   useEffect(() => {
     setActiveProactiveChat('sms', wbContactId);
+    noteChatUiActive('sms', wbContactId);
+    const onVis = () => refreshChatPresence('sms', wbContactId);
+    document.addEventListener('visibilitychange', onVis);
+    const timer = window.setInterval(() => refreshChatPresence('sms', wbContactId), CHAT_PRESENCE_INTERVAL_MS);
     return () => {
       setActiveProactiveChat('sms', null);
+      noteChatUiGone('sms', wbContactId);
+      document.removeEventListener('visibilitychange', onVis);
+      window.clearInterval(timer);
     };
   }, [wbContactId]);
   // 46-g 视觉管理：头像本地覆盖（pick-album-avatar 落库后即时刷新顶栏头像；reset 入口已移除）
@@ -2274,7 +2288,10 @@ function ChatView({
     // Task 2 应用实时感知：机主正在用/刚用过什么 App 注入 system（两级隐私开关：总开关关
     // 返回空串零 token；黑名单应用永远不可见）；同时启动采集循环（模块级单例，重复调用
     // 无害——真机每 5 秒拉原生 getAppEvents 增量，网页端由模拟器 openApp 直报 web-sim）
-    const appAwarenessBlock = buildAppAwarenessBlockAndConsume();
+    // v6.5 联系人隔离：按当前会话联系人注入（off 档位零感知；通讯 App 事件只对本通道可见；
+    // 查岗关时新动向不注入+禁令）+ 查岗状态行（关开关硬禁止查岗话术——Bug 2 AI 层）。
+    const appAwarenessBlock = buildAppAwarenessBlockAndConsume(wbContactId, 'sms');
+    const jealousyStatusBlock = jealousyStatusPromptLine(wbContactId ?? undefined);
     startAppAwarenessLoop();
     // 世界书：仅联系人会话参与（AI 助手会话无联系人角色）；命中触发词条目按插入位置注入
     //（每本书独立包裹成【世界设定开始】/【世界设定结束】块；有内容时 system 末尾附带使用规则）
@@ -2337,6 +2354,9 @@ function ChatView({
       // Task 2 应用实时感知：机主正在用/刚用过什么 App（两级隐私开关状态对 AI 可见；
       // 总开关关/无事件时空串零 token）——紧随系统感知块
       appAwarenessBlock,
+      // v6.5 查岗状态（Bug 2 AI 层）：查岗关闭/档位降级时注入硬禁令——即使 AI 拿到旧事件
+      // 上下文也绝不生成查岗质问话术；开关正常时空串零 token。
+      jealousyStatusBlock,
       // Task 8 聊天背景感知：当前会话背景三态描述（默认/纯色/自定义图片，读 sms-chat-flags，
       // 键 = storageKey：assistant / c:<联系人id>）——AI 知道当前聊天氛围，机主刚换背景时能自然接话
       smsBgAwarenessBlock(storageKey),

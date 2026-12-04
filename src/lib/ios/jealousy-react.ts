@@ -24,7 +24,7 @@
  */
 
 import { getJealousyConfig, readJealousyRuntime, callJealousyLlm, isEntertainPkgInMode } from './jealousy-lock';
-import { runExclusive, isSafewordSuppressActive } from './decision-gate';
+import { runExclusive, isJealousyPaused } from './decision-gate';
 import { severityOfEvent, shouldPlayDumb, noteDullness, dullnessRecallBlock, type Severity } from './jealousy-dullness';
 import { recordDecision, decisionFewShotBlock, REASON_CODES, REASON_CODE_LABELS, type ReasonCode } from './decision-history';
 import { collectSenseIntel } from './jealousy-sense';
@@ -33,6 +33,9 @@ import { contactAppChannelOf, isChatPkg } from './app-awareness';
 import { settlePromises } from './promise-ledger';
 import { webAppOfPkg } from './web-app-lock';
 import { gstate, G } from './global-singletone';
+// v6.5 联系人级感知隔离：吃醋对象是「只播报不查岗」档位时直通链不进（事件照旧入账
+// 供播报/下次注入，但绝不对其发起质问）
+import { isWatchAllowedForContact } from './contact-sense';
 
 /** 防抖窗口：切换风暴（连开几个 App）收口后只对最后一个事件反应 */
 const REACT_DEBOUNCE_MS = 3_000;
@@ -46,6 +49,23 @@ const rd = gstate<{
   label: string;
   lastReactAt: Map<string, number>;
 }>(G.reactDebounce, () => ({ timer: null, pkg: '', label: '', lastReactAt: new Map() }));
+
+/**
+ * v6.5 立即终止直通链（关总开关/关事件直通时由 updateJealousyConfig 调）：
+ * 清掉防抖 timer（还没反应的事件直接作废）+ 冷却表视为无效。已在跑的 in-flight 链
+ * 由投递前的 isJealousyPaused 检查终止（LLM 白跑不投消息）。
+ */
+export function abortReactChain(): void {
+  try {
+    if (rd.timer) clearTimeout(rd.timer);
+    rd.timer = null;
+    rd.pkg = '';
+    rd.label = '';
+    rd.lastReactAt.clear();
+  } catch {
+    /* 静默 */
+  }
+}
 
 /**
  * 事件直通入口（app-awareness reportAppOpen 的 pushEvent 之后 fire-and-forget 调用）。
@@ -106,10 +126,11 @@ async function runReactChain(pkg: string, label: string): Promise<void> {
       console.info('[react-chain] gate4 lock exists');
       return;
     }
-    // ⑤ 无吃醋对象（没有最近私聊角色，无从主动发问）
+    // ⑤ 无吃醋对象（没有最近私聊角色，无从主动发问）；v6.5 联系人隔离：吃醋对象
+    // 是「只播报不查岗」/「零感知」档位 → 直通链不进（事件照旧入账，但绝不质问）
     const chat = rt.lastChat;
-    if (!chat) {
-      console.info('[react-chain] gate5 no lastChat');
+    if (!chat || !isWatchAllowedForContact(chat.contactId)) {
+      console.info('[react-chain] gate5 no lastChat or watch-not-allowed');
       return;
     }
     // ⑥ 同 pkg 冷却（刚反应过这个 App，别秒级连环反应）
@@ -284,8 +305,9 @@ async function runReactDecision(pkg: string, label: string, severity: Severity, 
     : [];
   if (messages.length === 0) return;
 
-  // 安全词抑制检查（LLM 期间机主可能喊了停）
-  if (isSafewordSuppressActive()) return;
+  // 安全词/关闭终止检查（LLM 期间机主可能喊了停/刚关了开关——v6.5 Bug 2：关开关后
+  // in-flight 链在此终止，投递作废，机主看不到任何查岗痕迹）
+  if (isJealousyPaused(getJealousyConfig().enabled)) return;
 
   try {
     const { deliverProactiveMsg } = await import('./proactive-msg');
@@ -312,5 +334,5 @@ async function runReactDecision(pkg: string, label: string, severity: Severity, 
 
 if (typeof window !== 'undefined' && process.env.NODE_ENV !== 'production') {
   const w = window as typeof window & { __reactTest?: unknown };
-  w.__reactTest = { noteReactEvent, REACT_DEBOUNCE_MS };
+  w.__reactTest = { noteReactEvent, REACT_DEBOUNCE_MS, abortReactChain };
 }

@@ -59,6 +59,8 @@ interface GateState {
   queue: GateJob[];
   lastEnqueuedAt: Map<string, number>;
   safewordSuppressUntil: number;
+  /** v6.5 查岗关闭终止窗：关开关后一个窗口期内吃醋链投递前全部作废 */
+  jealousAbortUntil: number;
   seq: number;
 }
 
@@ -68,6 +70,7 @@ const gs = gstate<GateState>(G.gate, () => ({
   queue: [],
   lastEnqueuedAt: new Map<string, number>(),
   safewordSuppressUntil: 0,
+  jealousAbortUntil: 0,
   seq: 0,
 }));
 
@@ -233,7 +236,10 @@ function hitSafeword(text: string, cfg: SafewordConfig): boolean {
 
 /** 决策链投递消息前的安全词检查（true=抑制期内，消息不投递） */
 export function isSafewordSuppressActive(now = Date.now()): boolean {
-  return safewordSuppressUntil > now;
+  // v6.5 根修：这里原本误写了裸变量 safewordSuppressUntil（未定义，运行时 ReferenceError
+  // ——直通链 react=true 投递前必抛错被上层吞掉，「主动发问」实际发不出去、安全词抑制窗
+  // 也永远开不起来）。真实状态在 gs 上：
+  return gs.safewordSuppressUntil > now;
 }
 
 /**
@@ -248,7 +254,7 @@ export function noteSafewordHit(text: string): void {
     if (!cfg.enabled || !hitSafeword(text, cfg)) return;
 
     const now = Date.now();
-    safewordSuppressUntil = now + 90_000;
+    gs.safewordSuppressUntil = now + 90_000;
     clearQueue();
     recordDecision({
       chain: 'safeword',
@@ -280,9 +286,44 @@ export function noteSafewordHit(text: string): void {
   }
 }
 
+// ---------------- v6.5 查岗关闭终止闸（机主令 Bug 2 三层全关的端侧层） ----------------
+
+/**
+ * 关闭查岗开关时机的终止窗（毫秒）：关开关瞬间——
+ * ① 清空决策闸等待队列；② 接下来的一个窗口期内，一切吃醋/查岗/直通链在「投递消息前」
+ * 的最终检查里直接作废（in-flight 链无法从中间打断，但投递是最后一步，投递前检查
+ * 就等于链被终止——LLM 白跑不投消息，机主看不到任何查岗痕迹）。
+ */
+const JEALOUSY_ABORT_WINDOW_MS = 120_000;
+
+/** 机主关闭查岗开关 → 立即生效：清队列 + 开终止窗（在釜抽薪，in-flight 链投递前作废） */
+export function noteJealousyDisabled(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    gs.jealousyAbortUntil = Date.now() + JEALOUSY_ABORT_WINDOW_MS;
+    gs.queue = gs.queue.filter((j) => j.p === 'safeword'); // 等待中的查岗类链全部作废（安全词永不丢）
+    console.info('[decision-gate] 查岗已关闭：清空等待队列', { queued: gs.queue.length });
+  } catch {
+    /* 静默 */
+  }
+}
+
+/**
+ * 吃醋/查岗链投递消息前的统一终止检查（true=终止，不投递）。
+ * 覅盖三层：安全词抑制期 / 查岗关闭终止窗 / 总开关已关（实时读配置，不依赖窗口）。
+ * 所有 deliverProactiveMsg/fireProactiveNudge 的吃醋链调用点投递前必须过这里。
+ */
+export function isJealousyPaused(cfgEnabled?: boolean): boolean {
+  if (typeof window === 'undefined') return false;
+  if (isSafewordSuppressActive()) return true;
+  if (gs.jealousyAbortUntil > Date.now()) return true;
+  if (cfgEnabled === false) return true; // 调用方实时读到的总开关状态（关=终止）
+  return false;
+}
+
 // ---------------- dev 测试钩子 ----------------
 
 if (typeof window !== 'undefined' && process.env.NODE_ENV !== 'production') {
   const w = window as typeof window & { __gateTest?: unknown };
-  w.__gateTest = { getGateStatus, getSafewordConfig, setSafewordConfig, noteSafewordHit, runExclusive };
+  w.__gateTest = { getGateStatus, getSafewordConfig, setSafewordConfig, noteSafewordHit, runExclusive, noteJealousyDisabled, isJealousyPaused };
 }

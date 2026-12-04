@@ -18,11 +18,16 @@
  * （同步读零 JSON 解析）。SSR/异常全静默降级（读不到=从未活跃=不拦截，保守不误杀）。
  */
 
+import { gstate, G } from './global-singletone';
+
 /** 心跳落盘键 */
 const SA_KEY = 'session-active-v1';
 
 /** 会话活跃判定窗口：最后互动在 5 分钟内 = 机主正与 TA 聊天中 */
 export const SESSION_ACTIVE_GRACE_MS = 5 * 60_000;
+
+/** v6.5 在场心跳周期：聊天页开着且页面可见时，每 60s 刷新一次活跃窗口 */
+export const CHAT_PRESENCE_INTERVAL_MS = 60_000;
 
 /** 互动来源通道（与项目聊天入口口径对齐） */
 export type EngagementApp = 'wx' | 'qq' | 'sms' | 'web' | 'voice';
@@ -92,6 +97,77 @@ export function lastEngagement(): EngagementMark | null {
   return load();
 }
 
+// ---------------- v6.5 聊天页在场注册表（Bug 1 根修核心） ----------------
+
+/**
+ * 聊天页「在场」注册表（键 `${app}:${contactId}`）：
+ * 机主令（Bug 1）：「会话活跃 = 在聊天界面」——不止是发过消息。旧版只认消息心跳，
+ * 机主开着聊天页看/打字/思考超过 5 分钟没发消息 → 被判「不活跃」→ 切去看一眼抖音
+ * 再回来，中间无消息但会话明明活跃——查岗照触发。
+ * 修复：聊天页挂载时登记在场 + 周期刷新心跳；「页面开着且可见」实时判定为活跃，
+ * 不依赖最后一条消息的年龄。退出聊天页/切后台 → 登记移除，从离开时刻起 5 分钟
+ * 宽限（grace）后进入查岗判定（「五分钟内在聊天的时候不要启用查岗」）。
+ * 双实例防护：挂 globalThis（turbopack dev 双树收敛同一份）。
+ */
+const chatUis = gstate<Map<string, { app: EngagementApp; contactId: string; at: number }>>(G.chatUis, () => new Map());
+
+/** 聊天页挂载/切回前台时登记在场 + 刷新心跳（三端聊天页 useEffect 调用） */
+export function noteChatUiActive(app: 'wx' | 'qq' | 'sms', contactId: string | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const cid = contactId ?? '';
+    // 同 App 旧登记先移除（一个 App 同时只有一个聊天对象在前台）
+    for (const k of [...chatUis.keys()]) if (k.startsWith(`${app}:`)) chatUis.delete(k);
+    if (!cid) return; // assistant 会话（无联系人）：登记本身无意义，但不抹其他通道
+    chatUis.set(`${app}:${cid}`, { app, contactId: cid, at: Date.now() });
+    noteGlobalEngagement(app, cid);
+  } catch {
+    /* 静默 */
+  }
+}
+
+/** 聊天页卸载/退出时移除在场登记 + 打一次离开心跳（5 分钟宽限的起点） */
+export function noteChatUiGone(app: 'wx' | 'qq' | 'sms', contactId: string | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const cid = contactId ?? '';
+    chatUis.delete(`${app}:${cid}`);
+    if (cid) noteGlobalEngagement(app, cid); // 离开时刻心跳 → grace 宽限自然生效
+  } catch {
+    /* 静默 */
+  }
+}
+
+/** 在场心跳刷新（仅当页面可见时才刷——切后台不算在场；聊天页 60s 周期/visibilitychange 调） */
+export function refreshChatPresence(app: 'wx' | 'qq' | 'sms', contactId: string | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (document.visibilityState !== 'visible') return;
+    noteChatUiActive(app, contactId);
+  } catch {
+    /* 静默 */
+  }
+}
+
+/** 页面可见的聊天页在场登记（无 → null；多端同时开时取最近登记的一条） */
+export function visibleChatUi(): { app: EngagementApp; contactId: string; at: number } | null {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return null;
+  try {
+    if (document.visibilityState !== 'visible') return null;
+    if (chatUis.size === 0) return null;
+    let best: { app: EngagementApp; contactId: string; at: number } | null = null;
+    for (const v of chatUis.values()) if (!best || v.at > best.at) best = v;
+    return best;
+  } catch {
+    return null;
+  }
+}
+
+/** 是否有任意聊天页开着且页面可见（实时，零心跳依赖） */
+export function isChatUiVisible(): boolean {
+  return visibleChatUi() !== null;
+}
+
 /** 距最后一次互动的毫秒数（Infinity = 从未互动） */
 export function sinceLastEngagementMs(now = Date.now()): number {
   const m = load();
@@ -104,6 +180,10 @@ export function sinceLastEngagementMs(now = Date.now()): number {
  * 「会话活跃核对」硬规则（禁止「丢下我/等了我XX分钟」话术）。
  */
 export function isGlobalSessionActive(graceMs = SESSION_ACTIVE_GRACE_MS, now = Date.now()): boolean {
+  // v6.5 双信号融合：① 消息心跳（graceMs 宽限）② 聊天页在场（页面可见即活跃，实时零心跳依赖
+  // ——Bug 1 根修：人在聊天界面但没发消息也算活跃；退出聊天页/切后台后信号②消失，
+  // 由①的 5 分钟宽限兜底，宽限过后才进入查岗判定）
+  if (isChatUiVisible()) return true;
   const m = load();
   return !!m && now - m.at <= graceMs;
 }
@@ -123,6 +203,16 @@ export function isChattingWithAiOn(app: 'wx' | 'qq', now = Date.now()): boolean 
 
 /** 会话活跃核对行（吃醋决策/暗中观察/巡检 prompt 注入用；未活跃返回空串走原口径） */
 export function sessionActivePromptLine(now = Date.now()): string {
+  // v6.5：优先「聊天页开着」实时信号（Bug 1：人在界面没发消息也算活跃）
+  const vis = visibleChatUi();
+  if (vis) {
+    const ch = vis.app === 'wx' ? '微信' : vis.app === 'qq' ? 'QQ' : vis.app === 'voice' ? '语音通话' : vis.app === 'web' ? '聊天页' : '短信';
+    return [
+      `【会话活跃核对（系统实时判定，必须遵守）】TA 此刻正开着聊天页和你聊（${ch}通道——人在聊天界面，可能正在看/打字/思考，还没发出消息）。`,
+      '你们正聊着——绝不允许说「你丢下我」「等了我XX分钟」「不理我」「一直没回我」这类与事实完全相反的话。',
+      '如果想表达在意，只能用此刻聊天里的内容自然接话。',
+    ].join('');
+  }
   const m = load();
   if (!m || now - m.at > SESSION_ACTIVE_GRACE_MS) return '';
   const sec = Math.max(1, Math.round((now - m.at) / 1000));
@@ -139,5 +229,5 @@ export function sessionActivePromptLine(now = Date.now()): string {
 
 if (typeof window !== 'undefined' && process.env.NODE_ENV !== 'production') {
   const w = window as typeof window & { __sessionActiveTest?: unknown };
-  w.__sessionActiveTest = { load, noteGlobalEngagement, isGlobalSessionActive };
+  w.__sessionActiveTest = { load, noteGlobalEngagement, isGlobalSessionActive, noteChatUiActive, noteChatUiGone, refreshChatPresence, visibleChatUi };
 }

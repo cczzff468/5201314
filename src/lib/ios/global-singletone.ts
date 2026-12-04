@@ -31,4 +31,6 @@ export const G = {
   promiseLedger: '__aiphone_promise_ledger',
   timers: '__aiphone_usage_timers',
   senseSim: '__aiphone_sense_sim',
+  /** v6.5 聊天页在场注册表（session-active）：双实例下聊天页 A 树登记、感知树读取收敛同一份 */
+  chatUis: '__aiphone_chat_uis',
 } as const;

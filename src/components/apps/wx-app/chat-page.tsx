@@ -188,6 +188,9 @@ import { ChatBgPage, ChatReplyCountPage, ChatSearchPage, ChatSettingsPage, ChatT
 import { ProactiveMsgPage } from '../proactive-msg-page';
 import { PerceptionSettingsPage } from '../perception-settings';
 import { proactiveCfgSummary, parseReminderInstruction, reminderHintHit, reminderSysHint, buildReminderSysMsg, setActiveProactiveChat } from '@/lib/ios/proactive-msg';
+// v6.5：聊天页在场心跳（Bug 1 根修——人在聊天界面 = 会话活跃）+ 查岗状态行（Bug 2 AI 层）
+import { noteChatUiActive, noteChatUiGone, refreshChatPresence, CHAT_PRESENCE_INTERVAL_MS } from '@/lib/ios/session-active';
+import { jealousyStatusPromptLine } from '@/lib/ios/jealousy-lock';
 import { applyWbUserBlocks, collectWbBlocks, getBoundBookIds, loadBooks, setBoundBookIds, wbRulesBlock, wbScanText } from '@/lib/ios/worldbook';
 import { buildBranchPromptBlock } from '@/lib/ios/branch';
 import { BranchDialog } from '../branch-dialog';
@@ -767,10 +770,18 @@ export function ChatPage({
     const cid = peer.id;
     const n = (wxActiveInstances.get(cid) ?? 0) + 1;
     wxActiveInstances.set(cid, n);
+    let onVis: (() => void) | null = null;
+    let presenceTimer: number | null = null;
     if (n === 1) {
       wxActiveChatId = cid;
       // 主动发消息角标守卫同步登记：用户正看着该会话时主动消息不涨角标（消息实时可见）
       setActiveProactiveChat('wx', cid);
+      // v6.5 聊天页在场心跳（Bug 1 根修）：人在聊天界面 = 会话活跃（哪怕没发消息），
+      // 查岗链在活跃窗口内完全不触发；退出/切后台 → 登记移除 + 离开心跳 → 5 分钟宽限。
+      noteChatUiActive('wx', cid);
+      onVis = () => refreshChatPresence('wx', cid);
+      document.addEventListener('visibilitychange', onVis);
+      presenceTimer = window.setInterval(() => refreshChatPresence('wx', cid), CHAT_PRESENCE_INTERVAL_MS);
     }
     return () => {
       const left = (wxActiveInstances.get(cid) ?? 1) - 1;
@@ -778,6 +789,9 @@ export function ChatPage({
         wxActiveInstances.delete(cid);
         if (wxActiveChatId === cid) wxActiveChatId = null;
         setActiveProactiveChat('wx', null);
+        noteChatUiGone('wx', cid);
+        if (onVis) document.removeEventListener('visibilitychange', onVis);
+        if (presenceTimer !== null) window.clearInterval(presenceTimer);
       } else {
         wxActiveInstances.set(cid, left);
       }
@@ -2821,7 +2835,10 @@ export function ChatPage({
     void prewarmPerception(sessionKey);
     // Task 2 应用实时感知：机主正在用/刚用过什么 App 注入 system（两级隐私开关：总开关关
     // 返回空串零 token；黑名单应用永远不可见）；同时启动采集循环（模块级单例，重复调用无害）
-    const appAwarenessBlock = buildAppAwarenessBlockAndConsume();
+    // v6.5 联系人隔离：按当前会话联系人注入（off 档位零感知；通讯 App 事件只对本通道可见；
+    // 查岗关时新动向不注入+禁令）+ 查岗状态行（关开关硬禁止查岗话术——Bug 2 AI 层）。
+    const appAwarenessBlock = buildAppAwarenessBlockAndConsume(peer.id, 'wx');
+    const jealousyStatusBlock = jealousyStatusPromptLine(peer.id);
     startAppAwarenessLoop();
     // 世界书：扫描「最新用户消息 + 最近 8 条上下文」，命中触发词的条目按插入位置分组注入
     //（每本书独立包裹成【世界设定开始】/【世界设定结束】块；系统/角色定义前后进 system，
@@ -2932,6 +2949,7 @@ export function ChatPage({
       // Task 2 应用实时感知：机主正在用/刚用过什么 App（两级隐私开关状态对 AI 可见；
       // 总开关关/无事件时空串零 token）——紧随既有感知块
       appAwarenessBlock,
+      jealousyStatusBlock,
       // v1.3 Shizuku 自主权：[手机操作:…] 教学规则按当前开关注入（总开关关/非手机APP环境 → 空，零 token）
       ...buildShizukuAutonomyRules(),
       wbBlocks.afterSystem,
