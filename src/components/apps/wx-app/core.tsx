@@ -553,13 +553,8 @@ export function saveMsgs(contactId: string, msgs: WxMsg[]): void {
   // 持久化写穿到 IndexedDB（内存同步；落盘防抖合并——AI 连发分段/双写路径下同一键
   // 400ms 内只落盘一次，长会话写放大从 O(条数×全量) 降到 O(1)；pagehide 自动冲刷）
   // 聊天记录不封顶（用户反馈：以前截 1000 条会挤丢旧聊天记录；kv 在 IndexedDB，纯文本容量可控）
+  // v10：云端镜像已删除（机主令：保存到 IndexedDB 就好）——只写本机 kv。
   kvSetDebounced(lsMsgsKey(contactId), msgs);
-  // v8 聊天记录云端镜像：存消息后调度一轮上行（8s 防抖收口 + 45s 兜底；预览域名更换/清存储后开机自动回填）
-  try {
-    void import('@/lib/ios/chat-cloud-mirror').then((m) => m.scheduleChatMirrorSweep()).catch(() => null);
-  } catch {
-    /* 镜像失败不影响存消息 */
-  }
   // 新消息自动恢复被「删除/不显示」的会话（真微信行为）
   try {
     const hid = loadStrList(LS_CHAT_HIDDEN);

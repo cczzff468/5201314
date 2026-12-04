@@ -4,19 +4,15 @@
  * 感知设置页（聊天设置二级页，微信/QQ/信息三端共用）。
  *
  * v7 sense-refactor（机主令：应用感知与隐私从全局设置迁入聊天设置，按联系人隔离）：
- * - 「应用感知（本联系人）」卡：总开关 / 黑名单（内容分级：内只记名外可读内容，
- *   长按删除）/ 截屏偷窥 / 查岗频次 / 播报策略——五个维度每个联系人独立一份；
- * - 旧「TA 能感知你正在用什么 App」三档 radio UI 下线（不删功能：总开关一开一关
- *   覆盖 off↔非off；「只播报不查岗」由 查岗频次=关 表达）；
+ * - 「应用感知（本联系人）」区：总开关 / 黑名单（内容分级：内只记名外可读内容，
+ *   长按删除，独立页面管理） / 播报策略——每个联系人独立一份；
  *
- * v9 设置减法（机主令：「合并后要设置的太多，不知道该设置什么」）：
- * - 「TA 的感知与吃醋」合并卡新增**吃醋浓度档位**（关 / 大度 / 正常 / 粘人）：
- *   选一个档位 = 一键把应用感知总开关/黑名单外的细项/吃醋锁/查岗频次/截屏/巡检/
- *   拉回全部配好（写入既有配置键，引擎零改动）；检测到用户改过细节 → 显示
- *   「自定义」提示，点档位即恢复该档标准组合；
- * - 黑名单独立成页（BlacklistPage）：合并卡里只留一个入口行；
- * - 原所有细项开关（应用感知总开关/截屏/查岗频次/播报/吃醋锁全组）收进
- *   「高级设置」折叠区（默认收起，想微调再展开；助手会话仍直显吃醋锁组）。
+ * v10 设置合成（机主令：两功能合成一个 + 高级设置不要收缩 + 删吃醋浓度）：
+ * - v9 的「吃醋浓度」四档预设下线（删吃醋浓度）；
+ * - v9 的「高级设置」折叠取消（不要收缩）——应用感知区 + AI 吃醋锁区全部
+ *   直显在「TA 的感知与吃醋」卡里；
+ * - 截屏读取内容 / 查岗频次档位迁入「AI 吃醋锁」区（跟随吃醋锁，唯一一处可设，
+ *   不再按联系人分叉）——两功能合成一个。
  *
  * 保留的感知开关组（按会话独立，@/lib/perception localStorage 持久化，默认全关）：
  * - 基础感知：打字思考耗时 / 设备电量 / 日历·节假日（农历+倒计时）
@@ -29,19 +25,14 @@ import { useState } from 'react';
 import {
   BatteryCharging,
   CalendarDays,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
   CloudSun,
-  Flame,
   Heart,
   Keyboard,
   Music2,
   ShieldCheck,
-  SlidersHorizontal,
-  Smile,
   Sparkles,
-  XCircle,
 } from 'lucide-react';
 import { ChatToggle } from './chat-settings';
 import { useChatSkin } from '@/lib/ios/chat-skin';
@@ -53,12 +44,11 @@ import {
   type PerceptionConfig,
 } from '@/lib/perception';
 import { JealousyLockSection } from './jealousy-lock-settings';
-// v7 联系人级「应用感知与隐私」卡（总开关/黑名单/截屏偷窥/查岗频次/播报策略，按联系人独立）
+// v7 联系人级「应用感知与隐私」区（总开关/播报策略，按联系人独立）
 import { ContactSensePrivacySection } from './contact-sense-privacy-section';
 // v9 黑名单独立页面（按联系人隔离；长按删除/推荐快加/搜索）
 import { BlacklistPage } from './blacklist-page';
-import { getContactSense, setContactSense, setContactSenseOn, contactBlacklistOf } from '@/lib/ios/contact-sense';
-import { getJealousyConfig, updateJealousyConfig } from '@/lib/ios/jealousy-lock';
+import { contactBlacklistOf } from '@/lib/ios/contact-sense';
 
 /** 开关行（图标 + 名称 + 说明 + 开关） */
 function ToggleRow({
@@ -108,85 +98,7 @@ function contactIdOfSessionKey(sessionKey: string): string | null {
   return null;
 }
 
-/* ---------------- v9 吃醋浓度档位（一键预设） ---------------- */
-
-type SensePresetId = 'off' | 'easy' | 'normal' | 'clingy';
-
-/** 档位元数据（label/desc 为展示文案；apply 写入既有配置键，引擎零改动） */
-const PRESET_META: { id: SensePresetId; label: string; icon: React.ReactNode; desc: string }[] = [
-  {
-    id: 'off',
-    label: '关',
-    icon: <XCircle size={13} strokeWidth={2.1} aria-hidden />,
-    desc: '零感知零吃醋：TA 不知道你开了什么 App，也不查岗、不吃醋、不锁。',
-  },
-  {
-    id: 'easy',
-    label: '大度',
-    icon: <Smile size={13} strokeWidth={2.1} aria-hidden />,
-    desc: 'TA 看得到你在用什么 App（聊天里播报），但不查岗、不锁；你主动说起来时口头吃醋照常。',
-  },
-  {
-    id: 'normal',
-    label: '正常',
-    icon: <Heart size={13} strokeWidth={2.1} aria-hidden />,
-    desc: '恋人日常：播报 + 查岗上限约30分钟 + 吃醋锁可用；不截屏取证、锁定期不巡检。',
-  },
-  {
-    id: 'clingy',
-    label: '粘人',
-    icon: <Flame size={13} strokeWidth={2.1} aria-hidden />,
-    desc: '吃醋全开：查岗上限10分钟 + 截屏取证（黑名单外）+ 锁 App + 锁定期每5分钟巡检、把你拉回。',
-  },
-];
-
-const PRESET_TOAST: Record<SensePresetId, string> = {
-  off: '已切到「关」：TA 零感知零吃醋',
-  easy: '已切到「大度」：只播报、不查岗不锁',
-  normal: '已切到「正常」：恋人日常档',
-  clingy: '已切到「粘人」：吃醋全开',
-};
-
-/**
- * 检测当前配置落在哪个档位（读回真实配置判定，不额外存档位标记）：
- * 改过任何细项 → 'custom'（显示「自定义」提示，点档位一键恢复标准组合）。
- */
-function detectSensePreset(contactId: string): SensePresetId | 'custom' {
-  const j = getJealousyConfig();
-  const c = getContactSense(contactId);
-  if (c.sense === 'off' && !j.enabled) return 'off';
-  if (c.sense === 'report' && !j.enabled) return 'easy';
-  if (c.sense === 'full' && j.enabled && j.patrolEnabled && (c.watchTier === '10' || c.peek === true)) return 'clingy';
-  if (c.sense === 'full' && j.enabled && !j.patrolEnabled && (c.watchTier ?? 'inherit') !== '10' && c.peek !== true) return 'normal';
-  return 'custom';
-}
-
-/**
- * 应用档位（写入既有配置键——数据层完全复用，引擎零改动）：
- * - off：本联系人感知关（全体关时采集总闸一并关）+ 吃醋锁关；
- * - easy：感知开但只播报（sense=report，无查岗权）+ 查岗档=关 + 截屏关 + 吃醋锁关；
- * - normal：全感知 + 查岗上限30分钟 + 截屏关 + 吃醋锁开（事件直通开、不巡检不拉回）；
- * - clingy：全感知 + 查岗上限10分钟 + 截屏开 + 吃醋锁全开（事件直通/巡检5分钟/允许拉回）。
- */
-function applySensePreset(contactId: string, id: SensePresetId): void {
-  if (id === 'off') {
-    setContactSenseOn(contactId, false);
-    updateJealousyConfig({ enabled: false });
-    return;
-  }
-  // 先把总开关/采集总闸拉起来（恢复关之前的档位），再覆盖细项
-  setContactSenseOn(contactId, true);
-  if (id === 'easy') {
-    setContactSense(contactId, { sense: 'report', watchTier: 'off', peek: false, reportPolicy: 'merged' });
-    updateJealousyConfig({ enabled: false });
-  } else if (id === 'normal') {
-    setContactSense(contactId, { sense: 'full', watchTier: '30', peek: false, reportPolicy: 'merged' });
-    updateJealousyConfig({ enabled: true, eventReact: true, patrolEnabled: false, pullbackEnabled: false });
-  } else {
-    setContactSense(contactId, { sense: 'full', watchTier: '10', peek: true, reportPolicy: 'merged' });
-    updateJealousyConfig({ enabled: true, eventReact: true, patrolEnabled: true, patrolMin: 5, pullbackEnabled: true });
-  }
-}
+/* ---------------- v10：吃醋浓度预设与高级折叠已下线（机主令：删吃醋浓度、高级设置不要收缩） ---------------- */
 
 export function PerceptionSettingsPage({
   variant,
@@ -230,11 +142,7 @@ export function PerceptionSettingsPage({
   // v6.5 联系人级感知隔离：当前会话的联系人（助手会话无 → 不显示联系人级卡）
   const senseContactId = contactIdOfSessionKey(sessionKey);
 
-  // v9：吃醋浓度档位版本号（应用档位后 bump → 两个设置区 remount 重读配置）
-  const [presetVer, setPresetVer] = useState(0);
-  // v9：高级设置折叠（默认收起——机主令「要设置的太多」；细项想微调再展开）
-  const [advancedOpen, setAdvancedOpen] = useState(false);
-  // v9：黑名单独立页开关 + 入口行计数
+  // v9 黑名单独立页开关 + 入口行计数（v10 保留：黑名单仍是独立页面）
   const [blacklistOpen, setBlacklistOpen] = useState(false);
   const [blCount, setBlCount] = useState<number>(() => (senseContactId ? contactBlacklistOf(senseContactId).length : 0));
 
@@ -258,28 +166,6 @@ export function PerceptionSettingsPage({
     update({ userLoc: userLocDraft.trim(), aiLoc: aiLocDraft.trim() });
     showToast('位置已保存，天气将自动更新');
   };
-
-  /** v9：应用档位（写配置 + remount 两个设置区 + 档位提示） */
-  const applyPreset = (id: SensePresetId) => {
-    if (!senseContactId) return;
-    applySensePreset(senseContactId, id);
-    setPresetVer((v) => v + 1);
-    showToast(PRESET_TOAST[id]);
-  };
-
-  // 当前档位检测（每次渲染现场读回真实配置；父级状态变化/档位应用/折叠切换都会触发刷新）
-  const detectedPreset = senseContactId ? detectSensePreset(senseContactId) : null;
-  const presetDesc =
-    detectedPreset && detectedPreset !== 'custom'
-      ? PRESET_META.find((p) => p.id === detectedPreset)?.desc
-      : '当前为自定义配置（高级设置里改过细节）——点档位可一键恢复该档标准组合。';
-
-  const presetChipCls = (selected: boolean) =>
-    `flex min-h-[36px] flex-1 items-center justify-center gap-1 rounded-full border px-2 text-[13px] font-medium transition-colors ${
-      selected
-        ? 'border-[#ff5c8a] bg-[#fff0f4] text-[#c2255c] dark:border-[#ff5c8a]/70 dark:bg-[#ff5c8a]/[0.14] dark:text-[#ffb3c8]'
-        : 'border-black/[0.12] text-black/60 active:bg-black/[0.04] dark:border-white/[0.16] dark:text-white/60 dark:active:bg-white/[0.08]'
-    }`;
 
   // z-50：与聊天设置页（z-50）同层、JSX 挂载在其后 → 后渲染盖在其上（v1.9.19 修复）。
   return (
@@ -412,8 +298,8 @@ export function PerceptionSettingsPage({
           ) : null}
         </div>
 
-        {/* v8 合并卡（机主令：应用感知和 AI 吃醋锁合到一起）+ v9 档位化减法：
-            卡顶「吃醋浓度」四档一键配好 → 黑名单独立页入口 → 高级设置（折叠）装全部细项 */}
+        {/* v8 合并卡（机主令：应用感知和 AI 吃醋锁合到一起）+ v10 直显（机主令：删吃醋
+            浓度预设、高级设置不要收缩）——黑名单独立页入口 + 两个分区全部直显 */}
         <div className={`${cardCls} mt-3 overflow-hidden`} data-testid={`${testPrefix}-sense-jealousy-card`}>
           {/* 卡头 */}
           <div className="flex items-center gap-2.5 px-4 pb-2.5 pt-3.5">
@@ -426,42 +312,13 @@ export function PerceptionSettingsPage({
             <span className="min-w-0">
               <span className="block text-[16px] font-semibold">TA 的感知与吃醋</span>
               <span className="mt-0.5 block text-[11.5px] leading-tight text-black/40 dark:text-white/40">
-                选一个浓度档位就配好了——每个联系人独立一份
+                感知与吃醋是一套：每个联系人独立一份
               </span>
             </span>
           </div>
 
           {senseContactId ? (
             <>
-              {/* v9 吃醋浓度档位（一键预设） */}
-              <div className="px-4 pb-2.5" data-testid={`${testPrefix}-preset-block`}>
-                <p className="text-[14.5px]">吃醋浓度</p>
-                <p className="mt-0.5 text-[11.5px] leading-tight text-black/40 dark:text-white/40">
-                  一键设定 TA 的感知与吃醋强度；细节想改再进高级设置
-                </p>
-                <div className="mt-2.5 grid grid-cols-4 gap-1.5" role="radiogroup" aria-label="吃醋浓度档位">
-                  {PRESET_META.map((p) => (
-                    <button
-                      key={p.id}
-                      type="button"
-                      role="radio"
-                      aria-checked={detectedPreset === p.id}
-                      data-testid={`${testPrefix}-preset-${p.id}`}
-                      onClick={() => applyPreset(p.id)}
-                      className={presetChipCls(detectedPreset === p.id)}
-                    >
-                      {p.icon}
-                      <span>{p.label}</span>
-                    </button>
-                  ))}
-                </div>
-                <p className="mt-2 text-[11.5px] leading-relaxed text-black/45 dark:text-white/45" data-testid={`${testPrefix}-preset-desc`}>
-                  {presetDesc}
-                </p>
-              </div>
-
-              <div className={`border-t ${dividerCls}`} />
-
               {/* v9 黑名单管理入口（独立页面） */}
               <button
                 type="button"
@@ -489,56 +346,23 @@ export function PerceptionSettingsPage({
 
               <div className={`border-t ${dividerCls}`} />
 
-              {/* v9 高级设置折叠（默认收起：全部细项开关都在里面） */}
-              <button
-                type="button"
-                onClick={() => setAdvancedOpen((v) => !v)}
-                data-testid={`${testPrefix}-advanced-toggle`}
-                aria-expanded={advancedOpen}
-                aria-label="展开或收起高级设置"
-                className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left active:bg-black/[0.03] dark:active:bg-white/[0.06]"
-              >
-                <span className="flex min-w-0 items-center gap-2.5">
-                  <span className="grid h-[30px] w-[30px] shrink-0 place-items-center rounded-[9px] bg-black/[0.05] text-black/45 dark:bg-white/[0.09] dark:text-white/50">
-                    <SlidersHorizontal size={16} strokeWidth={2} aria-hidden />
-                  </span>
-                  <span className="min-w-0">
-                    <span className="block text-[15px]">高级设置</span>
-                    <span className="mt-0.5 block text-[11.5px] leading-tight text-black/40 dark:text-white/40">
-                      感知总开关 · 查岗频次 · 播报 · 吃醋锁/事件直通/安全词/巡检…
-                    </span>
-                  </span>
+              {/* v10：细项全部直显（机主令：高级设置不要收缩）——应用感知区 + 吃醋锁区 */}
+              <ContactSensePrivacySection
+                accent={accent}
+                dividerCls={dividerCls}
+                testPrefix={testPrefix}
+                contactId={senseContactId}
+                peerName={peerName}
+                showToast={showToast}
+              />
+              <div className={`border-t-2 ${dividerCls}`} />
+              {/* 吃醋锁小节标（分区） */}
+              <div className="flex items-center gap-2 px-4 pb-1 pt-3">
+                <span className="flex h-[22px] items-center gap-1 rounded-full bg-black/[0.05] px-2.5 text-[11px] font-medium text-black/45 dark:bg-white/[0.09] dark:text-white/45">
+                  <Heart size={12} strokeWidth={2.1} aria-hidden /> AI 吃醋锁
                 </span>
-                <ChevronDown
-                  size={17}
-                  strokeWidth={2.2}
-                  aria-hidden
-                  className={`shrink-0 text-black/30 transition-transform dark:text-white/30 ${advancedOpen ? 'rotate-180' : ''}`}
-                />
-              </button>
-
-              {advancedOpen ? (
-                <>
-                  <div className={`border-t ${dividerCls}`} />
-                  <ContactSensePrivacySection
-                    key={`cs-${presetVer}`}
-                    accent={accent}
-                    dividerCls={dividerCls}
-                    testPrefix={testPrefix}
-                    contactId={senseContactId}
-                    peerName={peerName}
-                    showToast={showToast}
-                  />
-                  <div className={`border-t-2 ${dividerCls}`} />
-                  {/* 吃醋锁小节标（高级区内分区） */}
-                  <div className="flex items-center gap-2 px-4 pb-1 pt-3">
-                    <span className="flex h-[22px] items-center gap-1 rounded-full bg-black/[0.05] px-2.5 text-[11px] font-medium text-black/45 dark:bg-white/[0.09] dark:text-white/45">
-                      <Heart size={12} strokeWidth={2.1} aria-hidden /> AI 吃醋锁
-                    </span>
-                  </div>
-                  <JealousyLockSection key={`jl-${presetVer}`} accent={accent} testPrefix={testPrefix} dividerCls={dividerCls} />
-                </>
-              ) : null}
+              </div>
+              <JealousyLockSection accent={accent} testPrefix={testPrefix} dividerCls={dividerCls} />
             </>
           ) : (
             /* 助手会话：无联系人级卡，直显吃醋锁组（无档位/黑名单入口） */

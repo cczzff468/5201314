@@ -379,14 +379,16 @@ export function reportAppOpen(
   // ① 两级隐私开关·第一级（总开关）：关 = 事件当场丢弃（v7：入口迁入聊天设置，
   //    由各联系人总开关驱动——任一联系人开着即开闸）
   if (!getPrivacySwitch().master) return;
-  // ①b v8 感知模式显示隔离（机主令：选择网页的显示网页上面的，选择真机显示真机上面的）：
-  //    网页模式只认网页内 App（sim.*）事件——真机 App 零感知；真机模式只认真机
-  //    （native-*）事件——虚拟手机内的打开不再双计/双播报。切换时 clearAwarenessCache
-  //    清残留（updateJealousyConfig）。
+  // ①b v10 模式口径（机主令：真机模式也要在聊天界面显示「我打开了xx」）：
+  //    网页模式只认网页内 App（sim.*）事件——真机 App 零感知（不变）；
+  //    真机模式 native-* 照收 + sim.*（虚拟手机内打开的 App）也放行——两条通道
+  //    指向的是不同动作（真机切走=真实手机上的 App；sim=本手机里的内嵌 App），
+  //    不构成双计：真机上打开内嵌 App 时原生侧只有本 App 自身前台事件（SELF_PKG
+  //    已滤），同一次动作只产生一条事件。v8 的「真机只认 native」曾在无原生通道
+  //    的环境（网页预览/未授权）里把感知整条掐死——「选了真机什么都不显示」根因。
   const isSimEvent = p.toLowerCase().startsWith('sim.');
   const webMode = jealousySenseModeIsWeb();
   if (webMode && !isSimEvent) return;
-  if (!webMode && isSimEvent) return;
   // ② v7 黑名单内容分级（机主令：黑名单内只记名、黑名单外可读内容）：黑名单命中
   //    不再丢弃事件——照记「打开了什么应用」（名字层面），供播报/新动向行使用；
   //    内容读取（截屏/识图/取证）在读取侧按联系人黑名单门禁（contact-sense）。

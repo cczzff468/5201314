@@ -772,6 +772,49 @@ async function consumeStream(res: Response, onDelta: (delta: string) => void): P
 
 // ---------------- v1.9.23 工具轮直连（Function Calling 非流式） ----------------
 
+/**
+ * 浏览器直连·纯文本补全（非流式，无 tools）：给 /api/chat 代理走不通的场合
+ * （内网/本机地址被服务器 502 directOnly 拒绝、或代理暂不可用）用的最后兜底——
+ * 例如吃醋决策链（jealousy-lock.callJealousyLlm）：messages + config 直接发上游，
+ * 取回 choices[0].message.content。失败抛错（调用方静默降级）。
+ */
+export async function directCompleteText(
+  config: Pick<ApiConfig, 'baseUrl' | 'apiKey' | 'model' | 'temperature' | 'maxTokens'>,
+  messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
+  timeoutMs = 75_000,
+): Promise<string> {
+  const model = (config.model || '').trim() || 'gpt-4o-mini';
+  const candidates = buildCandidates(config.baseUrl, 'chat/completions');
+  let lastErr = '上游不可用';
+  for (const url of candidates) {
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: authHeaders(config.apiKey),
+        body: JSON.stringify({
+          model,
+          messages,
+          temperature: typeof config.temperature === 'number' ? config.temperature : 0.7,
+          max_tokens: config.maxTokens > 0 ? config.maxTokens : 2048,
+          stream: false,
+        }),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (!res.ok) {
+        lastErr = `直连 ${res.status}`;
+        continue;
+      }
+      const data: unknown = await res.json().catch(() => null);
+      const text = pickVisionText(data);
+      if (text.trim()) return text;
+      lastErr = '直连返回空内容';
+    } catch (err) {
+      lastErr = err instanceof Error ? err.message : String(err);
+    }
+  }
+  throw new Error(lastErr);
+}
+
 /** 工具轮直连消息（与 chat-stream-store 的 FcMessage 同形状） */
 interface DirectToolMessage {
   role: 'user' | 'assistant' | 'system' | 'tool';

@@ -8,7 +8,11 @@ export const runtime = 'nodejs';
  * POST { conversation: { role: 'me'|'peer', text: string, speakerPrefixed?: boolean }[], app?: string,
  *        scene?: string, userName?: string, peerName?: string, speakerPrefixed?: boolean,
  *        existing?: { id: string, content: string }[], config?: UpstreamConfig }
- * 返回 { fragments: { text, weight, eventTime?, expiresAt?, supersedes? }[] }（0-6 条；
+ * 返回 { fragments: { text, weight, eventTime?, expiresAt?, supersedes? }[] }
+ *       【v10 机主令：聊过超过 10 条消息 → 合并成 1 条记忆碎片才保存】每轮提取
+ *       窗口（累计 interval 条消息，默认 10）只产出 1 条合并碎片：把整段对话里
+ *       值得长期记住的信息凝成一段紧凑摘要（不再是 0-6 条散碎片）；三层管线
+ *       （碎片→核心→长期）与相似合并去重照旧工作。
  *       模型未给权重 / 旧格式字符串时由关键词自动分类兜底，见 memory-core.autoWeight）
  * 视角统一：对话两侧用真实名字渲染，碎片必须用同一对名字指代（禁「对方/用户/我」混用）。
  * 前缀去重（#9）：群聊轮次客户端已把「发言人：」前缀拼进 peer 侧 text（多成员归因需要），
@@ -176,12 +180,14 @@ function buildSystem(
     // 强化成「只有某几条通道」的幻觉。系统状态类断言一律不提取。
     '- AI（对方）自己声称的系统状态（有什么工具/接了什么通道/能不能做某类操作）一律【不提取】——这是系统配置信息且随版本变化，记下来会误导后续对话；只提取关于人的事实/偏好/承诺',
     '- 寒暄客套、当下情绪、不产生长期价值的内容不要',
-    '- 每条标注 weight（重要程度）：',
-    '  · high = 身份/姓名/亲缘关系、承诺约定、过敏忌口等健康禁忌、重大事实（长期稳定不变）',
-    '  · low  = 临时安排（明天/下周去哪）、近期状态（最近在做什么）、可能很快过时的偏好',
-    '  · normal = 其余一般事实与稳定偏好',
-    '- 最多 6 条，没有值得记的就给空数组',
-    '只输出 JSON：{"fragments": [{"text": "...", "weight": "high"|"normal"|"low", "eventTime": null|"YYYY-MM-DD HH:mm", "expiresAt": null|"YYYY-MM-DD HH:mm", "supersedes": []}, ...]}',
+    // v10 机主令：合并成 1 条记忆碎片才保存（聊过超过 10 条消息 → 1 条）
+    '【合并规则（本轮产出条数硬约束）】',
+    '- 把这段对话里值得长期记住的信息合并成「一条」记忆碎片：多个要点用「；」连接成一段紧凑摘要，不再拆成多条',
+    '- 这一条可以比传统碎片长（60~200 字），但必须句句有信息量：人名/数字/时间/承诺/偏好尽量保留，删掉过程性寒暄',
+    '- 整段对话没有任何值得记的 → 给空数组（不要硬凑）',
+    '- 标注一个总体 weight（这段沉淀里最重要信息的等级）',
+    '- eventTime/expiresAt 取这段里最需要时间跟进的信息（无则 null）',
+    '只输出 JSON：{"fragments": [{"text": "...", "weight": "high"|"normal"|"low", "eventTime": null|"YYYY-MM-DD HH:mm", "expiresAt": null|"YYYY-MM-DD HH:mm", "supersedes": []}]}（fragments 数组要么空、要么只有 1 条）',
   ].join('\n'),
   ) ?? '';
 }
@@ -314,20 +320,23 @@ export async function POST(req: NextRequest) {
     if (parsedOk) {
       items = collect(parsed?.fragments as unknown[], nowMs, validIds);
     }
-    // JSON 解析失败才按行兜底（解析成功但为空 = 没有值得记的，如实返回空）
+    // JSON 解析失败才按行兜底（解析成功但为空 = 没有值得记的，如实返回空）；
+    // v10 合并语义：多行兜底拼成 1 条（分号连接），不拆散
     if (items.length === 0 && !parsedOk) {
-      items = text
+      const merged = text
         .split('\n')
         .map((l) => l.replace(/^[-*\d.、\s]+/, '').trim())
-        .filter((l) => l.length >= 4 && l.length <= 80 && !l.includes('"fragments"'))
+        .filter((l) => l.length >= 4 && l.length <= 200 && !l.includes('"fragments"'))
         .slice(0, 6)
-        .map((t) => ({ text: t, weight: autoWeight(t) }));
+        .join('；');
+      items = merged ? [{ text: merged, weight: autoWeight(merged) }] : [];
     }
     return NextResponse.json({
       fragments: items
-        .slice(0, 6)
+        // v10 机主令：合并成 1 条记忆碎片才保存——哪怕模型多嘴拆了几条，也只取第一条
+        .slice(0, 1)
         .map((it) => ({
-          text: it.text.slice(0, 120),
+          text: it.text.slice(0, 400),
           weight: it.weight,
           eventTime: it.eventTime ?? null,
           expiresAt: it.expiresAt ?? null,

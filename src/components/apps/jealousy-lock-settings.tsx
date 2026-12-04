@@ -11,6 +11,10 @@
  * - v7 sense-refactor：查岗频次/截屏偷窥/主动查岗/钝感力四块 UI 从本卡下线——
  *   频次与截屏偷窥迁入「应用感知（本联系人）」卡（按联系人隔离）；主动查岗与
  *   钝感系数彻底下线（加急度由 AI 决策输出 urgency；钝感固定内部 0.3 人设驱动）；
+ * - v10（机主令：两功能合成一个，细项跟随 AI 吃醋锁）：查岗频次档位与截屏读取
+ *   内容两块从联系人卡迁回本区——档位=用户侧上限（关=只播报不查岗；上限内何时
+ *   查、查多紧由 TA 按人设记忆自定），不再按联系人分叉；巡检间隔设置下线
+ *   （锁住后 TA 每隔几分钟看看你——间隔由 TA 自己拿提）；
  * - v2.0「立刻替 TA 查一次岗」按钮：jealousyWatchNow 无视间隔强制跑一轮暗中观察，
  *   即时反馈 quiet/warn/lock/peek 徽章 + 情报摘要（ran=false 显示原因文案；10s 节流在库内）；
  * - v1.9.43 原生吃醋守护状态行（真机模式）：动态探测原生前台服务——锁到期自动解锁 /
@@ -28,6 +32,8 @@ import type { JealousyGuardStatusResult } from '@/lib/ios/native-perception';
 import {
   Heart,
   Eye,
+  Camera,
+  Clock3,
   Magnet,
   Minus,
   Monitor,
@@ -50,6 +56,7 @@ import {
   unlockJealousy,
   jealousyRemainSec,
   jealousyWatchNow,
+  type JealousyConfig,
 } from '@/lib/ios/jealousy-lock';
 // v6.4 安全词配置（事件直通/钝感力在 JealousyConfig 里走 updateJealousyConfig；
 // 安全词独立存decision-gate 的 localStorage 键）
@@ -151,6 +158,9 @@ export function JealousyLockSection({
   // v6.4：安全词（独立 localStorage 键，与 JealousyConfig 分开存）
   const [safeword, setSafeword] = useState<SafewordConfig>(() => getSafewordConfig());
   const [safewordWord, setSafewordWord] = useState(() => getSafewordConfig().word);
+  // v10 查岗频次档位（从联系人卡迁回：档位=上限，唯一事实源 jealousy-lock watchTier）
+  const [watchSel, setWatchSel] = useState<JealousyConfig['watchTier']>(() => getJealousyConfig().watchTier);
+  const [watchMinVal, setWatchMinVal] = useState<number>(() => getJealousyConfig().watchMin);
   useSyncExternalStore(subscribeJealousy, getJealousyVersion); // 状态行实时刷新
 
   const deviceSense = cfg.senseMode === 'device';
@@ -241,6 +251,14 @@ export function JealousyLockSection({
     }`;
   const modeTitleCls = (selected: boolean) =>
     selected ? 'text-[#c2255c] dark:text-[#ffb3c8]' : 'text-black/60 dark:text-white/60';
+
+  // v10 查岗频次档位胶囊（选中态样式）
+  const watchChipCls = (selected: boolean) =>
+    `min-h-[36px] rounded-full border px-3 text-[12.5px] transition-colors ${
+      selected
+        ? 'border-[#ff5c8a] bg-[#fff0f4] text-[#c2255c] dark:border-[#ff5c8a]/70 dark:bg-[#ff5c8a]/[0.14] dark:text-[#ffb3c8]'
+        : 'border-black/[0.12] text-black/60 active:bg-black/[0.04] dark:border-white/[0.16] dark:text-white/60 dark:active:bg-white/[0.08]'
+    }`;
 
   return (
     // v8 合并卡：本组件不再自带外层卡片（由感知设置页统一装进「TA 的感知与吃醋」一张卡）；
@@ -339,6 +357,93 @@ export function JealousyLockSection({
             <ChatToggle on={cfg.eventReact} onChange={(v) => patch({ eventReact: v })} accent="#ff5c8a" testId={`${prefix}-eventreact-toggle`} label="事件直通" />
           </div>
 
+          <div className={`border-t ${dividerCls}`} />
+
+          {/* v10 查岗频次档位（从联系人卡迁回本区：两功能合成一个，唯一一处可设） */}
+          <div className="w-full px-4 py-2.5" data-testid={`${prefix}-watch-tier-block`}>
+            <span className="flex min-w-0 items-center gap-2.5">
+              <span className="grid h-[28px] w-[28px] shrink-0 place-items-center rounded-[9px] bg-black/[0.05] text-black/45 dark:bg-white/[0.09] dark:text-white/50">
+                <Clock3 size={15} strokeWidth={2} aria-hidden />
+              </span>
+              <span className="min-w-0">
+                <span className="block text-[14.5px]">查岗频次</span>
+                <span className="mt-0.5 block text-[11.5px] leading-tight text-black/40 dark:text-white/40">
+                  档位=上限；何时查、查多紧由 TA 按人设记忆自己定（关=只播报不查岗）
+                </span>
+              </span>
+            </span>
+            <div className="mt-2 flex flex-wrap gap-1.5" role="radiogroup" aria-label="查岗频次档位">
+              {([
+                ['off', '关'],
+                ['10', '每10分'],
+                ['20', '每20分'],
+                ['30', '每30分'],
+                ['60', '每小时'],
+                ['custom', '自定义'],
+              ] as [JealousyConfig['watchTier'], string][]).map(([t, label]) => (
+                <button
+                  key={t}
+                  type="button"
+                  role="radio"
+                  aria-checked={watchSel === t}
+                  data-testid={`${prefix}-watch-tier-${t}`}
+                  onClick={() => {
+                    setWatchSel(t);
+                    patch({ watchTier: t });
+                  }}
+                  className={watchChipCls(watchSel === t)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            {watchSel === 'custom' ? (
+              <div className="mt-2 flex items-center gap-2.5">
+                <span className="text-[12.5px] text-black/45 dark:text-white/45">自定义间隔</span>
+                <input
+                  type="number"
+                  min={5}
+                  max={120}
+                  step={5}
+                  value={watchMinVal}
+                  aria-label="自定义查岗间隔分钟"
+                  data-testid={`${prefix}-watch-min-input`}
+                  onChange={(e) => {
+                    const v = Math.max(5, Math.min(120, Number(e.target.value) || 15));
+                    setWatchMinVal(v);
+                    patch({ watchMin: v });
+                  }}
+                  className="h-9 w-20 rounded-lg bg-black/5 px-3 text-center text-[13.5px] outline-none focus:bg-black/10 dark:bg-white/10 dark:focus:bg-white/15"
+                />
+                <span className="text-[12.5px] text-black/45 dark:text-white/45">分钟（上限）</span>
+              </div>
+            ) : null}
+          </div>
+
+          {/* v10 截屏读取内容（从联系人卡迁回本区：跟随 AI 吃醋锁，唯一一处可设） */}
+          <div className="flex w-full items-center justify-between gap-3 px-4 py-2.5">
+            <span className="flex min-w-0 items-center gap-2.5">
+              <span className="grid h-[28px] w-[28px] shrink-0 place-items-center rounded-[9px] bg-black/[0.05] text-black/45 dark:bg-white/[0.09] dark:text-white/50">
+                <Camera size={15} strokeWidth={2} aria-hidden />
+              </span>
+              <span className="min-w-0">
+                <span className="block text-[14.5px]">截屏读取内容</span>
+                <span className="mt-0.5 block text-[11.5px] leading-tight text-black/40 dark:text-white/40">
+                  TA 可截屏黑名单外 App 的屏幕取证质问（真机模式）
+                </span>
+              </span>
+            </span>
+            <ChatToggle
+              on={cfg.peekEnabled}
+              onChange={(v) => patch({ peekEnabled: v })}
+              accent="#ff5c8a"
+              testId={`${prefix}-peek-toggle`}
+              label="截屏读取内容"
+            />
+          </div>
+
+          <div className={`border-t ${dividerCls}`} />
+
           {/* v6.4 安全词（优先级最高：喊出即全解锁 + 暂停一切主动决策 90 秒） */}
           <div className="flex w-full items-center justify-between gap-3 px-4 py-2.5">
             <span className="flex min-w-0 items-center gap-2.5">
@@ -386,7 +491,8 @@ export function JealousyLockSection({
           <div className={`border-t ${dividerCls}`} />
 
 
-          {/* v1.9.28 锁定期间主动巡检 */}
+          {/* v1.9.28 锁定期间主动巡检（v10：巡检间隔设置下线——锁住后 TA 每隔几分钟看看
+              你在干嘛，间隔由 TA 按人设自己拿提） */}
           <div className="flex w-full items-center justify-between gap-3 px-4 py-2.5">
             <span className="flex min-w-0 items-center gap-2.5">
               <Eye size={17} strokeWidth={1.9} className="shrink-0 text-black/50 dark:text-white/50" aria-hidden />
@@ -399,12 +505,6 @@ export function JealousyLockSection({
             </span>
             <ChatToggle on={cfg.patrolEnabled} onChange={(v) => patch({ patrolEnabled: v })} accent="#ff5c8a" testId={`${prefix}-patrol-toggle`} label="锁定期间主动巡检" />
           </div>
-          {cfg.patrolEnabled ? (
-            <>
-              <div className={`border-t ${dividerCls}`} />
-              <Stepper label="巡检间隔" value={cfg.patrolMin} min={1} max={15} step={1} unit="分钟" onChange={(v) => patch({ patrolMin: v })} />
-            </>
-          ) : null}
 
           <div className={`border-t ${dividerCls}`} />
 

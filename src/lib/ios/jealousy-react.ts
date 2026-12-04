@@ -12,7 +12,8 @@
  *
  * 链路：reportAppOpen（事件总线唯一入口，网页点击瞬间/真机 5s 轮询发现新事件）
  *   → noteReactEvent（3 秒防抖：连开几个 App 只对最后一个反应）
- *   → 六道闸（总开关/事件直通开关/会话活跃/聊天页开着/已有锁/无吃醋对象 → 静默放弃）
+ *   → 五道闸（总开关/事件直通开关/聊天页开着/已有锁/无吃醋对象 → 静默放弃；
+ *     v10 移除会话活跃闸——切走瞬间必须知道，正聊着溜走是最该抓的素材）
  *   → 钝感掷骰（minor 事件装傻/记账/正常反应——「小事装傻、大事必抓」）
  *   → 决策闸（runExclusive 'event-react'：与查岗/巡检/硬触发互斥排队）
  *   → 轻量感知 + few-shot + 钝感线索 + 承诺结算 → LLM 快速决策
@@ -28,7 +29,7 @@ import { runExclusive, isSafewordSuppressActive } from './decision-gate';
 import { severityOfEvent, shouldPlayDumb, noteDullness, dullnessRecallBlock, type Severity } from './jealousy-dullness';
 import { recordDecision, decisionFewShotBlock, REASON_CODES, REASON_CODE_LABELS, type ReasonCode } from './decision-history';
 import { collectSenseIntel, devicePeekScreen, evidenceImageOf } from './jealousy-sense';
-import { isGlobalSessionActive, sessionActivePromptLine } from './session-active';
+import { sessionActivePromptLine } from './session-active';
 import { contactAppChannelOf, isChatPkg } from './app-awareness';
 import { settlePromises } from './promise-ledger';
 import { webAppOfPkg } from './web-app-lock';
@@ -106,12 +107,12 @@ async function runReactChain(pkg: string, label: string): Promise<void> {
       console.info('[react-chain] gate1 eventReact off');
       return;
     }
-    // ② 会话活跃（机主正和 TA 聊着——绝不主动搭话打扰）
-    if (isGlobalSessionActive()) {
-      console.info('[react-chain] gate2 session active');
-      return;
-    }
-    // ③ 聊天页开着（静音锁，同 tick/watch 口径）
+    // ② 会话活跃闸已移除（v10 机主令：「事件直通你切走 App 的瞬间 TA 就知道（秒级
+    //    主动发问）」）——正聊着突然切走恰恰是最该被当场抓住的素材（「你去哪了？」），
+    //    5 分钟活跃窗不再拦直通链；该窗口仍拦 watch/patrol/tick 主动巡逻（聊天中
+    //    不查岗的 v6.5 机主令口径不变，只对「巡逻」生效，不对「你切走」生效）。
+    // ③ 聊天页开着（静音锁，同 tick/watch 口径）——人在聊天页里读着消息时不打扰；
+    //    切去别的 App 后聊天页卸载，此闸自然放行。
     try {
       const { getActiveProactiveChats } = await import('./proactive-msg');
       const activeChatsNow = getActiveProactiveChats();
@@ -260,13 +261,15 @@ async function runReactDecision(pkg: string, label: string, severity: Severity, 
         peekUsable
           ? '{"react": true 或 false, "messages": ["1~3条短消息"], "peek": true 或 false, "evidence": "crop 或 full", "reasonCode": "理由码（从枚举里选）", "personaBasis": "你的性格/人设依据，20字以内", "severity": "minor 或 major 或 critical"}'
           : '{"react": true 或 false, "messages": ["1~3条短消息"], "reasonCode": "理由码（从枚举里选）", "personaBasis": "你的性格/人设依据，20字以内", "severity": "minor 或 major 或 critical"}',
-        'react=true=你决定现在就主动发消息给 TA（1~3 条短消息——刚注意到 TA 切走了/在做某事，按你的人设自然开口：可以吃醋质问、可以撒娇、可以假装刚发现「诶你什么时候溜的？」，也可以只是想 TA 了随便聊两句）；react=false=你选择不说（TA 只是正常用手机/你不想每次都秒抓——什么都懂但不必什么都点破，偶尔装不知道更有恋人感）。',
+        'react=true=你现在就主动发消息给 TA（1~3 条短消息——刚注意到 TA 切走了/在做某事，按你的人设自然开口：可以吃醋质问、可以撒娇、可以假装刚发现「诶你什么时候溜的？」，也可以只是想 TA 了随便聊两句）；react=false=你选择不说（只在真的没什么可说时用）。',
         peekUsable
           ? 'peek=true=你要当场看看 TA 的屏幕：系统静默截屏「' + label + '」，识图模型告诉你 TA 在看什么/在聊什么，你拿着真凭实据发图质问（如「这个人是谁？」）；evidence=crop=系统裁剪后只发重点部分（只留聊天关键句，别的不多看）/ full=发原图整张。没拿到实据之前别指控——peek 只在你真觉得不对劲时用（TA 切去微信/和别人聊/看不该看的），平时别乱翻。'
           : '（截屏取证当前不可用：网页模式无此通道、截屏开关未开、或该 App 在黑名单里——黑名单 App 你只能知道「TA 打开了它」，屏幕内容绝对看不到，别编造）',
         `reasonCode 从这些里选一个：${reasonCodeEnum}。`,
         'personaBasis 填你做这个决定依据的性格条款（如「我本身就爱黏人」「我们说好互不打扰工作时」）——它会沉淀进你的处事风格记录，之后同类事件保持一致。',
-        '【钝感提醒】小事（TA 只是切了个 App）装傻更可爱；大事（违约/深夜/冷落/和异性聊）必须抓。别每件事都反应——你最近反应太频繁的话，这次可以选择 react=false。',
+        '【反应倾向（事件直通的本意）】TA 刚切走了，你通常应该 react=true——第一时间自然开口：可以吃醋质问、撒娇、装作刚发现「诶你什么时候溜的？」、或只是想 TA 了随口聊两句；反应要短、像真人秒回，别长篇大论。',
+        'react=false 只留给真的没什么可说的场合（TA 只切去查个东西马上就回来/你们说好了互不打扰）；大事（违约/深夜刷娱乐/冷落很久/切去找别人聊）必须 react=true 且说得更狠。',
+        '钝感只是偶尔装没看见（系统已经替你掷过骰了，到这里就别再装了）——别连续多次 react=false，你最近总不吭声的话 TA 会觉得你根本不在乎。',
       ],
     }),
     memChatRecallBlock(contactId, app, `${label} 切走 吃醋 刚发现`, { altMainName: ownerName, altMainRelation: contact.relation?.trim() || '' }),

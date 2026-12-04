@@ -1343,6 +1343,29 @@ export async function callJealousyLlm(system: string, userContent: string): Prom
       raw = '';
     }
   }
+  // v10 第三路：浏览器直连兜底——内网/本机地址（llm-proxy、局域网网关）会被 /api/chat
+  // 服务器代理 502 directOnly 拒绝（云端服务器不可达），但用户浏览器可达。事件直通链
+  // 的秒级发问不能因为没有服务器中转就哑火：directCompleteText（非流式纯文本）直发上游。
+  if (!raw.trim()) {
+    try {
+      const cfg = useSettings.getState().apiConfig;
+      const { isPrivateApiUrl, directCompleteText } = await import('./direct-api');
+      if (cfg.baseUrl && isPrivateApiUrl(cfg.baseUrl)) {
+        console.info('[jeal-llm] fetch#3 browser-direct');
+        raw = await directCompleteText(
+          cfg,
+          [
+            { role: 'system', content: system },
+            { role: 'user', content: userContent },
+          ],
+        );
+        console.info('[jeal-llm] fetch#3 done len=' + raw.length);
+      }
+    } catch (e) {
+      console.warn('[jeal-llm] fetch#3 err', e);
+      raw = '';
+    }
+  }
   return raw;
 }
 

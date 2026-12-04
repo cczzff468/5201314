@@ -58,6 +58,8 @@ import {
   type ChatPayloadMessage,
 } from '@/lib/chat-stream-store';
 import { buildPersonaSystemPrompt } from '@/lib/ios/persona';
+// D2 长期记忆压缩（机主令：聊太久后 AI 记性变差的治理）：早期对话滚动摘要
+import { chatDigestBlock, maybeCompressChatDigest } from '@/lib/ios/chat-digest';
 import { kgFactsBlock, refreshKgFacts } from '@/lib/ios/kg-facts';
 import { promptGroupParts, promptRule } from '@/lib/prompt-entries';
 import { addressNameOf } from '@/lib/contacts';
@@ -449,14 +451,8 @@ function loadMsgs(sessionKey: string): ChatMsg[] | null {
 function saveMsgs(sessionKey: string, msgs: ChatMsg[]): void {
   // 持久化写穿到 IndexedDB（内存同步；落盘防抖合并，同微信/QQ 端）；旧 localStorage 键已由迁移器删除
   // 聊天记录不封顶（用户反馈：以前截 1000 条会挤丢旧聊天记录；kv 在 IndexedDB，纯文本容量可控）
+  // v10：云端镜像已删除（机主令：保存到 IndexedDB 就好）——只写本机 kv。
   kvSetDebounced(lsMsgsKey(sessionKey), msgs);
-  // v8 聊天记录云端镜像：存消息后调度一轮上行（8s 防抖收口 + 45s 兜底；
-  // 预览域名更换/清存储后开机自动回填）
-  try {
-    void import('@/lib/ios/chat-cloud-mirror').then((m) => m.scheduleChatMirrorSweep()).catch(() => null);
-  } catch {
-    /* 镜像失败不影响存消息 */
-  }
 }
 
 /** 会话内最后一条 assistant 消息（小助手未读水位键）：返回 id+时间，无 assistant 消息返回 null。
@@ -2334,6 +2330,9 @@ function ChatView({
       //（原来拼在 system 最末尾）；信息端发送时现场读取条数，与微信/QQ 私聊同语义
       ...(replyCount > 1 ? [buildReplyCountPrompt(replyCount)] : []),
       memoryBlock,
+      // D2 长期记忆压缩：早期对话滚动摘要（聊太久后早期消息被裁出窗口，摘要补上早期
+      // 历史的来龙去脉；无摘要/会话还短时空串零成本。仅联系人会话）
+      ...(memContactId ? [chatDigestBlock(storageKey, msgs)] : []),
       // 任务B 双库协同：知识图谱 [已知事实]（无结果空串零成本；发送前 fire-and-forget 刷新）
       (void refreshKgFacts([cachedOwnerName() || '', peer.name || ''], sessionKey), kgFactsBlock()),
       // 第11轮「AI失忆」修复①：最近问过的话防重复块（仅联系人会话；空串零成本）
@@ -2625,6 +2624,13 @@ function ChatView({
                 { user: owner || profileName, peer: peerReal || (peer.name ?? peer.title) }
               )
             );
+            // D2 长期记忆压缩：一轮结束后检查未压缩早期消息量（≥ RECENT_KEEP+ BATCH_MIN
+            // 触发一批滚动压缩；失败静默下轮重试，绝不影响聊天主链路）
+            maybeCompressChatDigest(storageKey, loadMsgs(storageKey) ?? [], {
+              userName: profileName,
+              peerName: peer.name ?? peer.title,
+              apiConfig,
+            });
           }
           // AI 主动打来电话（标记可能出现在流中任一分段）：剥除后按 5 分钟冷却弹出来电——
           // 全局胶囊弹窗 + iOS 全屏来电界面（PhoneShell › IncomingCallLayer），任何界面都会被覆盖。

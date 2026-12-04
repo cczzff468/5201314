@@ -586,14 +586,8 @@ export default function PhoneShell() {
       if (openParam && !useUI.getState().locked) {
         useUI.getState().openApp(openParam as never);
       }
-      // v8 聊天记录云端镜像：开机恢复（本地缺失/变少的会话从服务端回填——预览域名
-      // 更换/清存储后记录失联的根修）+ 启动周期上行（45s + pagehide 冲刷）。
-      // 不 await：网络慢不阻塞开机门控；未登录内部退避半小时零空转。
-      void import('@/lib/ios/chat-cloud-mirror')
-        .then((m) => {
-          void m.restoreChatMirrorFromServer().then(() => m.startChatMirrorLoop());
-        })
-        .catch(() => null);
+      // v10 聊天记录存储：只存本机 IndexedDB（机主令：ChatMirror 云端镜像删除，
+      // 保存到 IndexedDB 就好）——kv 写穿链路不变，无云端上行/回填。
       // 全局字体恢复（Task 33-d）：读持久化的 appFontId 写入 CSS 变量；内部全兜底，失败不阻塞开机。
       // 性能：不 await——默认系统字体是纯 CSS 零开销，自定义字体（FontFace 注册）极少数用户才有，
       // 少一拍黑屏；字体晚一瞬挂上只是首帧字体微闪，可接受

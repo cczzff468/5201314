@@ -242,22 +242,22 @@ export function isContentReadableForContact(pkg: string, contactId: string): boo
   return !contactBlacklistOf(contactId).some((b) => b.toLowerCase() === norm);
 }
 
-/** v7 生效截屏偷窥（联系人级覆盖 ?? 全局 peekEnabled） */
-export function effectivePeekFor(contactId: string, globalPeek: boolean): boolean {
-  const cfg = getContactSense(contactId);
-  return typeof cfg.peek === 'boolean' ? cfg.peek : globalPeek;
+/** v7 生效截屏偷窥（联系人级覆盖 ?? 全局 peekEnabled）
+ * v10（机主令：截屏读取内容开关跟随 AI 吃醋锁里面的那一个）——不再支持联系人级
+ * 覆盖，一律返回全局 peekEnabled（jealousy-lock 截屏读取内容开关，唯一事实源）；
+ * 字段保留只为旧数据兼容，不再被任何链路读取。 */
+export function effectivePeekFor(_contactId: string, globalPeek: boolean): boolean {
+  return globalPeek;
 }
 
-/** v7 生效查岗频次（联系人级覆盖 ?? 全局档位；返回 null=inherit） */
+/** v7 生效查岗频次（联系人级覆盖 ?? 全局档位；返回 null=inherit）
+ * v10（机主令：查岗频次档位跟随 AI 吃醋锁频次，两功能合成一个）——不再支持
+ * 联系人级覆盖，一律返回 null（用 jealousy-lock 全局 watchTier，唯一事实源）；
+ * 字段保留只为旧数据兼容，不再被任何链路读取。 */
 export function contactWatchOverride(
-  contactId: string,
+  _contactId: string,
 ): { tier: Exclude<ContactWatchTier, 'inherit'>; watchMin: number } | null {
-  const cfg = getContactSense(contactId);
-  if (!cfg.watchTier || cfg.watchTier === 'inherit') return null;
-  return {
-    tier: cfg.watchTier,
-    watchMin: typeof cfg.watchMin === 'number' ? cfg.watchMin : 15,
-  };
+  return null;
 }
 
 /** v7 播报策略（默认 merged：同App3分钟去重+风暴收口） */
