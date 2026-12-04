@@ -105,11 +105,25 @@ export type AiActionTarget = 'web' | 'device';
 
 const TARGET_KEY = 'ai-action-target-v1';
 
-/** 当前 AI 动手范围（默认 web：全部能力作用于网页生态；device：额外开放真机命令） */
+/** 当前 AI 动手范围（默认 web：全部能力作用于网页生态；device：额外开放真机命令）。
+ *  v11 根修（机主令「查岗选了真机，AI 却既不锁应用也不把我拉回来」）：
+ *  「查岗感知模式」与「AI 动手范围」曾是两个互不知情的独立开关——用户只在感知
+ *  设置里选了「真机」，AI 动手范围仍是 web → execWebTool 的 device 工具闸
+ *  （lockApp/freezeRealApp/switchToChat/screenOff…）全部返回 DEVICE_TOOL_WEB_ONLY，
+ *  真机锁/拉回永远不执行。现在统一口径：任一开到真机（动手范围显式选真机，或
+ *  查岗感知模式 senseMode='device'）→ 动手范围即真机。两处 UI 任一处切真机立即生效。 */
 export function getAiActionTarget(): AiActionTarget {
   if (typeof window === 'undefined') return 'web';
   try {
-    return window.localStorage.getItem(TARGET_KEY) === 'device' ? 'device' : 'web';
+    if (window.localStorage.getItem(TARGET_KEY) === 'device') return 'device';
+    // 查岗感知模式 = 真机 → 动手范围同步真机（直读同一 localStorage 键防 import 环，
+    // 与 app-awareness.jealousySenseModeIsWeb 同款口径）
+    const raw = window.localStorage.getItem('jealousy-lock-cfg-v1');
+    if (raw) {
+      const senseMode = (JSON.parse(raw) as { senseMode?: string }).senseMode;
+      if (senseMode === 'device') return 'device';
+    }
+    return 'web';
   } catch {
     return 'web';
   }

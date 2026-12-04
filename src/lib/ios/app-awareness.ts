@@ -837,11 +837,30 @@ interface NativeAppEventsResult {
 
 /** 循环定时器句柄（模块级单例：startAppAwarenessLoop 重复调用无害） */
 let loopTimer: number | null = null;
-/** 降级标记：确认 APK 无 getAppEvents 方法 / 连续失败 3 次 → 本会话不再轮询 */
+/** 降级标记：确认 APK 无 getAppEvents 方法 / 连续失败 3 次 → 本会话不再轮询。
+ *  v11 自愈修复：记录降级时刻——5 分钟后允许重试（原生桥在 App 冷启动早期可能
+ *  短暂无响应，连续 3 次失败把整个会话判死是过度惩罚：用户切到真机模式后
+ *  感知永远只剩 sim 事件，AI 就「不知道机主打开了什么 App」）。 */
 let pollBroken = false;
+let pollBrokenAt = 0;
 let pollFailCount = 0;
 /** 增量水位（上一次成功轮询读到的最大事件 ts） */
 let lastPollTs = 0;
+
+/** 降级自愈窗：过了这个时间允许重试原生轮询（毫秒） */
+const POLL_BROKEN_RETRY_MS = 5 * 60_000;
+
+/** 降级标记是否仍应拦截采集（5 分钟自愈窗过后放行重试） */
+function pollBrokenActive(): boolean {
+  if (!pollBroken) return false;
+  if (Date.now() - pollBrokenAt >= POLL_BROKEN_RETRY_MS) {
+    // 自愈窗已过：清降级标记，允许 startAppAwarenessLoop 重试原生通道
+    pollBroken = false;
+    pollFailCount = 0;
+    return false;
+  }
+  return true;
+}
 
 /**
  * 启动事件采集循环（模块级单例；chat 页发送消息时 + setPrivacyMaster(true) 时调用）。
@@ -854,7 +873,7 @@ let lastPollTs = 0;
 export function startAppAwarenessLoop(): void {
   if (typeof window === 'undefined') return;
   if (loopTimer !== null) return; // 单例：已启动（重复调用无害）
-  if (pollBroken) return; // 本会话已确认无原生通道（降级态）
+  if (pollBrokenActive()) return; // 本会话已确认无原生通道（降级态；5 分钟自愈窗后放行重试）
   if (!getPrivacySwitch().master) return; // 总开关关 → 循环不启动（空转都没有）
   if (!isNativePerception()) return; // 网页端：模拟器直报（web-sim），无需轮询
   // v7 网页模式：只记录网页访问（模拟器 openApp 直报），真机 App 零感知 → 不轮询原生
@@ -876,9 +895,17 @@ export function stopAppAwarenessLoop(): void {
 }
 
 /** v8 模式切换清理：停原生轮询 + 清空环形缓冲/水位线（网页↔真机事件不串流，
- *  切换后注入块/播报立即只反映新模式的事件—— jealousy-lock.updateJealousyConfig 调） */
+ *  切换后注入块/播报立即只反映新模式的事件—— jealousy-lock.updateJealousyConfig 调）。
+ *  v11 根修：同时复位降级标记 pollBroken/pollBrokenAt/pollFailCount 与增量水位线——
+ *  旧版不清降级标记，用户在网页预览/旧壳里跑过一次（连续 3 次桥超时）后再切真机
+ *  模式，startAppAwarenessLoop 永远直接 return：原生事件永远进不来，感知里只剩
+ *  sim.* 事件 →「选了真机，显示的还是网页的 App，AI 也不知道我打开了什么」。 */
 export function resetAwarenessForModeSwitch(): void {
   stopAppAwarenessLoop();
+  pollBroken = false;
+  pollBrokenAt = 0;
+  pollFailCount = 0;
+  lastPollTs = 0;
   clearAwarenessCache();
 }
 
@@ -894,6 +921,7 @@ async function pollNativeAppEvents(): Promise<void> {
     const st = await nativeMethodState('getAppEvents');
     if (st === 'no') {
       pollBroken = true;
+      pollBrokenAt = Date.now();
       stopAppAwarenessLoop();
       return;
     }
@@ -918,10 +946,13 @@ async function pollNativeAppEvents(): Promise<void> {
     }
     // r.ok === false：原生侧如实拒绝（如「使用情况」权限未授予）——静默等机主授权，不计失败
   } catch {
-    // 桥无响应（旧 APK 无方法）/ 超时 → 降级：连续 3 次失败后停轮询
+    // 桥无响应（旧 APK 无方法）/ 超时 → 降级：连续 3 次失败后停轮询（v11：记降级
+    // 时刻，5 分钟自愈窗后 startAppAwarenessLoop 会再放行重试——冷启动早期桥抖动
+    // 不再把整个会话的感知判死）
     pollFailCount += 1;
     if (pollFailCount >= 3) {
       pollBroken = true;
+      pollBrokenAt = Date.now();
       stopAppAwarenessLoop();
     }
   }

@@ -90,6 +90,8 @@ export default function JealousyLockOverlay() {
   const [tick, setTick] = useState(0); // 每秒驱动重渲染（remain 由 unlockAt 派生计算）
   const [unlocking, setUnlocking] = useState(false);
   const [avatar, setAvatar] = useState<string | null>(null);
+  // v11 名字兜底：锁记录 charName 为空/「TA」时展示的真实联系人名（全局状态解析，不依赖模型传参）
+  const [resolvedName, setResolvedName] = useState<string | null>(null);
   // v2.2 需求一：异步原生 PackageManager 解析出的中文名（{ pkg, name }；仅与当前包名匹配时生效）
   const [resolvedLabel, setResolvedLabel] = useState<{ pkg: string; name: string } | null>(null);
 
@@ -192,15 +194,19 @@ export default function JealousyLockOverlay() {
     };
   }, [targetPkg]);
 
-  // v2.2 需求二.1【头像联动】：动态读取当前聊天对象头像——contactId 精确命中优先，
-  // 无 contactId（兜底标记路径/旧记录）按角色名模糊匹配；均无才回退角色名首字（不写死）。
+  // v2.2 需求二.1【头像联动】+ v11 强制兜底（机主令「锁屏 UI 绝不依赖大模型传参」）：
+  // 动态读取当前聊天对象真实头像/名字——contactId 精确命中 → 角色名模糊匹配 →
+  // 情侣绑定恋人 → rt.lastChat 当前聊天对象 → 角色名首字兜底（不依赖模型传参）。
   useEffect(() => {
     let alive = true;
     void (async () => {
       const l = readJealousyRuntime().lock;
       const wf = !l ? getWebFrozen() : null;
       if (!l && !wf) {
-        if (alive) setAvatar(null);
+        if (alive) {
+          setAvatar(null);
+          setResolvedName(null);
+        }
         return;
       }
       try {
@@ -209,15 +215,45 @@ export default function JealousyLockOverlay() {
         const app = l?.app ?? wf?.app;
         const charName = l?.charName ?? wf?.charName ?? '';
         let c = contactId ? all.find((x) => x.id === contactId) : undefined;
-        if (!c && charName) {
+        if (!c && charName && charName !== 'TA') {
           c = all.find((x) => {
             const names = [x.name?.trim(), x.nickname?.trim(), x.remark?.trim()].filter(Boolean);
             return names.includes(charName);
           });
         }
-        if (alive) setAvatar(c ? avatarFor(c, ((app ?? 'sms') as 'wx' | 'qq' | 'sms')) : null);
+        // v11 第三道兜底：情侣绑定恋人（无任何上下文的锁——绝大多数锁场景就是恋人）
+        if (!c) {
+          try {
+            const { readInviteMeta } = await import('@/lib/ios/couple-invite');
+            const inv = readInviteMeta();
+            if (inv.partnerContactId) {
+              c = all.find((x) => x.id === inv.partnerContactId);
+            }
+          } catch {
+            /* 情侣绑定读不到不影响后续兜底 */
+          }
+        }
+        // v11 第四道兜底：当前聊天对象（rt.lastChat——最近一次聊天的 contactId+app）。
+        // 机主令「锁屏 UI 绝不依赖大模型传参」：弱模型丢参时锁屏仍显示真实头像和名字。
+        if (!c) {
+          const lastChat = readJealousyRuntime().lastChat;
+          if (lastChat?.contactId) {
+            c = all.find((x) => x.id === lastChat.contactId);
+          }
+        }
+        if (alive) {
+          setAvatar(c ? avatarFor(c, ((app ?? 'sms') as 'wx' | 'qq' | 'sms')) : null);
+          // 名字兜底：锁记录里的 charName 为空/「TA」时展示真实联系人名
+          const hasRealName = !!charName && charName !== 'TA';
+          setResolvedName(
+            !hasRealName && c ? (c.name?.trim() || c.nickname?.trim() || c.remark?.trim() || null) : null,
+          );
+        }
       } catch {
-        if (alive) setAvatar(null);
+        if (alive) {
+          setAvatar(null);
+          setResolvedName(null);
+        }
       }
     })();
     return () => {
@@ -227,7 +263,9 @@ export default function JealousyLockOverlay() {
 
   const showOverlay = visible && (lock || aiFrozen);
   const isAiFrozenMode = !lock && !!aiFrozen;
-  const charName = lock?.charName ?? aiFrozen?.charName ?? 'TA';
+  // v11 名字兜底：charName 为空/「TA」时用全局解析出的真实联系人名（不依赖模型传参）
+  const rawCharName = lock?.charName ?? aiFrozen?.charName ?? '';
+  const charName = rawCharName && rawCharName !== 'TA' ? rawCharName : resolvedName || 'TA';
   const reasonText = lock
     ? lock.reason
     : aiFrozen?.reason || `由 ${aiFrozen?.charName || 'TA'} 冻结`;

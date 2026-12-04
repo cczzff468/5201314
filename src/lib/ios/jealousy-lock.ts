@@ -39,7 +39,7 @@ import { listContacts, cachedOwnerName } from './contacts-store';
 import { getActiveProactiveChats } from './proactive-msg';
 import type { ContactRecord } from '@/lib/contacts';
 import { notifyIfHidden } from './local-notify';
-import { setAutonomyMaster, setAutonomyCap } from './device-autonomy';
+import { setAiActionTarget, setAutonomyMaster, setAutonomyCap } from './device-autonomy';
 import { webAppOfPkg, webPkgOfApp, setWebFrozen, unfreezeWebPkg, clearWebFrozenSrc, pruneExpiredWebFrozen, requestWebLockOverlay, webLockAttemptCount } from './web-app-lock';
 // v2.0 双模式感知层（模式隔离：网页/真机各自采集；v2.0.0 锁应用=全屏遮罩 / 强行拉回 bringToFront / 偷窥=无障碍截屏）
 import { collectSenseIntel, deviceLockApp, deviceUnlockApp, deviceLockState, devicePullback, devicePeekScreen, fmtMs, evidenceImageOf, type SenseIntel } from './jealousy-sense';
@@ -362,6 +362,15 @@ export function updateJealousyConfig(patch: Partial<JealousyConfig>): JealousyCo
     // 双向清残留（网页↔真机事件不串流：停轮询 + 清环形缓冲/水位线），
     // device 方向随后重启感知采集循环（内部自会按模式/权限闸）。
     if (patch.senseMode === 'device' || patch.senseMode === 'web') {
+      // v11 两开关统一根修：查岗感知模式切换时同步「AI 动手范围」——
+      // 旧版两开关互不知情（感知选真机、动手范围仍 web → lockApp/switchToChat
+      // 等真机工具全被 DEVICE_TOOL_WEB_ONLY 拦死，机主看到的就是「不锁了、
+      // 也不拉回来了」）。现在感知切真机 = 动手范围也真机（感知切回网页 = 网页）。
+      try {
+        setAiActionTarget(patch.senseMode);
+      } catch {
+        /* 同步失败不影响感知模式本身（getAiActionTarget 已有 OR 兜底口径） */
+      }
       void import('./app-awareness')
         .then((m) => {
           m.resetAwarenessForModeSwitch();
@@ -1443,12 +1452,44 @@ async function executeJealousyLock(
   const cfg = getJealousyConfig();
   if (cfg.senseMode === 'device') {
     // v2.2.0：contactId/app 透传——拦截窗【去哄哄 TA】拉起本 App 后直达对应聊天
+    // v11 头像强制兜底（机主令「锁屏 UI 绝不依赖大模型传参」）：按联系人
+    // （contactId → 情侣绑定恋人 → rt.lastChat 当前聊天对象）解析真实头像 + 名字，
+    // 压成 dataURL 过原生桥——拦截窗不再退化成「TA + 首字占位」。
+    let avatar: string | undefined;
+    let lockCharName = charName?.trim() || '';
+    let lockContactId = ident?.contactId;
+    try {
+      if (!lockContactId) {
+        const { readInviteMeta } = await import('./couple-invite');
+        const inv = readInviteMeta();
+        if (inv.partnerContactId) lockContactId = inv.partnerContactId;
+      }
+      if (!lockContactId) {
+        lockContactId = readJealousyRuntime().lastChat?.contactId;
+      }
+      if (lockContactId) {
+        const c = await findContact(lockContactId);
+        if (c && c.kind !== 'user') {
+          const slot = ident?.app === 'wx' ? 'wx' : ident?.app === 'qq' ? 'qq' : 'sms';
+          const { avatarFor } = await import('@/lib/contacts');
+          const src = avatarFor(c, slot);
+          if (src) {
+            const { compressAvatarForPush } = await import('./bg-turn');
+            avatar = (await compressAvatarForPush(src, c.name || 'TA', 200_000)) ?? undefined;
+          }
+          if (!lockCharName || lockCharName === 'TA') lockCharName = c.name || lockCharName;
+        }
+      }
+    } catch {
+      /* 头像解析失败不影响锁（原生 monogram 兜底） */
+    }
     const r = await deviceLockApp(pkg, {
       unlockAt,
-      charName,
+      charName: lockCharName || undefined,
       message,
-      contactId: ident?.contactId,
+      contactId: lockContactId,
       app: ident?.app,
+      avatar,
     });
     if (!r.ok) return { ok: false, web: false, failNote: r.text };
     // v2.2 需求一.3：真机锁若在网页里有对应体 → 同步冻结网页图标（灰显可点）。
@@ -1729,10 +1770,16 @@ async function runJealousyDecisionInner(trigger: TriggerInfo): Promise<void> {
     // 锁定必有一条剧情消息（机主规格：锁定后 AI 必须在聊天界面通知用户）
     if (messages.length === 0) messages = [reason];
     // 系统通知（用户在别的 App 里也能第一时间知道被锁了；v2.0 文案：吃醋锁定）
-    void notifyIfHidden(`${appName}被${contact.name}吃醋锁定了`, reason, {
-      tag: 'jealousy-lock',
-      target: { app: chat.app === 'wx' ? 'wechat' : chat.app === 'qq' ? 'qq' : 'chat', contactId: contact.id },
-    });
+    // v11 通知头像：从全局联系人库解析真实头像（不依赖模型传参），锁定通知右侧显示 AI 头像
+    void (async () => {
+      const { notifyAvatarOf } = await import('./bg-turn');
+      const avatar = await notifyAvatarOf(contact, chat.app === 'wx' ? 'wx' : chat.app === 'qq' ? 'qq' : 'sms', contact.name);
+      await notifyIfHidden(`${appName}被${contact.name}吃醋锁定了`, reason, {
+        tag: 'jealousy-lock',
+        target: { app: chat.app === 'wx' ? 'wechat' : chat.app === 'qq' ? 'qq' : 'chat', contactId: contact.id },
+        ...(avatar ? { avatar } : {}),
+      });
+    })().catch(() => null);
     // 写记忆：AI 之后能自然提起这次吃醋
     try {
       const { memAddEventFragment } = await import('@/lib/memory');
@@ -1936,9 +1983,16 @@ async function jealousyPullback(l: JealousyLock): Promise<boolean> {
   }
   if (ok) {
     try {
-      notifyIfHidden(`${l.charName}把你拉回来了`, '别躲了，回来陪我说话。', {
+      // v11 通知头像：拉回通知右侧带 TA 真实头像（联系人库解析，不依赖模型传参；
+      // l.charName 兜底取真实联系人名——锁记录没带名字时不再显示「TA 把你拉回来了」）
+      const { notifyAvatarOf } = await import('./bg-turn');
+      const pc = await findContact(l.contactId).catch(() => null);
+      const realName = l.charName && l.charName !== 'TA' ? l.charName : (pc?.name || l.charName);
+      const avatar = await notifyAvatarOf(pc, l.app === 'wx' ? 'wx' : l.app === 'qq' ? 'qq' : 'sms', realName);
+      await notifyIfHidden(`${realName}把你拉回来了`, '别躲了，回来陪我说话。', {
         tag: 'jealousy-pullback',
         target: { app: l.app === 'wx' ? 'wechat' : l.app === 'qq' ? 'qq' : 'chat', contactId: l.contactId },
+        ...(avatar ? { avatar } : {}),
       });
     } catch {
       /* 通知失败不影响拉回 */
@@ -2280,10 +2334,16 @@ async function runJealousyWatch(): Promise<void> {
       });
       // 锁定消息兜底 + 系统通知（吃醋锁定）+ 记忆
       const msgs = dec.messages.length > 0 ? dec.messages : [reason];
-      void notifyIfHidden(`${pkgDisplayName(dec.lockPkg)}被${contact.name}吃醋锁定了`, reason, {
-        tag: 'jealousy-lock',
-        target: { app: chat.app === 'wx' ? 'wechat' : chat.app === 'qq' ? 'qq' : 'chat', contactId: contact.id },
-      });
+      void (async () => {
+        // v11 通知头像：暗中观察锁定通知右侧带 AI 真实头像
+        const { notifyAvatarOf } = await import('./bg-turn');
+        const avatar = await notifyAvatarOf(contact, chat.app === 'wx' ? 'wx' : chat.app === 'qq' ? 'qq' : 'sms', contact.name);
+        await notifyIfHidden(`${pkgDisplayName(dec.lockPkg)}被${contact.name}吃醋锁定了`, reason, {
+          tag: 'jealousy-lock',
+          target: { app: chat.app === 'wx' ? 'wechat' : chat.app === 'qq' ? 'qq' : 'chat', contactId: contact.id },
+          ...(avatar ? { avatar } : {}),
+        });
+      })().catch(() => null);
       try {
         const { memAddEventFragment } = await import('@/lib/memory');
         memAddEventFragment(
@@ -2774,9 +2834,14 @@ async function deliverBreachReaction(l: JealousyLock): Promise<void> {
 
   // 通知 + 投递 + 记忆
   try {
-    notifyIfHidden(`${l.charName}发现你强行解锁了`, breachMsg.slice(0, 60), {
+    // v11 通知头像：强行解锁通知右侧带 TA 真实头像；名字兜底真实联系人名
+    const { notifyAvatarOf } = await import('./bg-turn');
+    const breachName = l.charName && l.charName !== 'TA' ? l.charName : (contact?.name || l.charName);
+    const avatar = await notifyAvatarOf(contact, l.app === 'wx' ? 'wx' : l.app === 'qq' ? 'qq' : 'sms', breachName);
+    await notifyIfHidden(`${breachName}发现你强行解锁了`, breachMsg.slice(0, 60), {
       tag: 'jealousy-breach',
       target: { app: l.app === 'wx' ? 'wechat' : l.app === 'qq' ? 'qq' : 'chat', contactId: l.contactId },
+      ...(avatar ? { avatar } : {}),
     });
   } catch {
     /* 通知失败不影响 */

@@ -1015,7 +1015,12 @@ export async function labLockApp(
   // ① 缺名字或缺头像时先按 contactId 解析联系人（名字 + 对应 App 槽位头像）；
   // ② contactId 缺失/解析不到时回退「情侣空间绑定的恋人」（readInviteMeta.partnerContactId
   //    + partnerApp）——锁应用的绝大多数场景就是恋人/主聊角色，兜底命中率最高；
-  // ③ 仍然拿不到才维持原样（原生用首字 monogram 兜底，绝不阻塞锁）。
+  // ③ 仍然拿不到时回退「当前聊天对象」（jealousy-lock 运行态 lastChat——最近一次
+  //    聊天的 contactId+app）。v11 根修（机主令「锁屏 UI 绝不依赖大模型传参」）：
+  //    无论上游（LLM 工具调用/吃醋链/标记兜底）有没有把 charName/avatar 传对，
+  //    只要身份不完整就在这里按联系人库解析出真实头像和名字——SenseNova 等弱模型
+  //    丢参数/传空值也不会让锁屏退化成「TA + 首字占位」。
+  // ④ 仍然拿不到才维持原样（原生用首字 monogram 兜底，绝不阻塞锁）。
   let charName = opts.charName?.trim() || '';
   let contactId = opts.contactId?.trim() || '';
   let app = opts.app;
@@ -1050,6 +1055,22 @@ export async function labLockApp(
           }
         }
       }
+      // ③ 当前聊天对象兜底（v11：LLM 丢参时锁屏仍显示真实头像和名字）
+      if (!hit) {
+        try {
+          const { readJealousyRuntime } = await import('./jealousy-lock');
+          const lastChat = readJealousyRuntime().lastChat;
+          if (lastChat?.contactId) {
+            hit = resolveOne(lastChat.contactId, lastChat.app ?? app);
+            if (hit) {
+              contactId = lastChat.contactId;
+              app = lastChat.app ?? app;
+            }
+          }
+        } catch {
+          /* jealousy-lock 运行态读不到不影响锁 */
+        }
+      }
       if (hit) {
         if (!avatar) avatar = avatarFor(hit.c, hit.slot) ?? undefined;
         if (!charName || charName === 'TA') {
@@ -1059,6 +1080,19 @@ export async function labLockApp(
       }
     } catch {
       /* 解析失败不影响锁（原生有 monogram 兜底） */
+    }
+  }
+  // v11 头像过桥压缩：原生 LockOverlayService.decodeAvatar 只认 base64 dataURL（≤500KB），
+  // avatarFor 可能给出相对路径/URL（原生侧解码必失败 → 首字 monogram 兜底）。
+  // 这里统一压成 96px JPEG dataURL 再过桥（compressAvatarForPush 自带 monogram 兜底）；
+  // 压缩失败回落原值（原生侧仍有 monogram，锁不受影响）。
+  if (avatar) {
+    try {
+      const { compressAvatarForPush } = await import('./bg-turn');
+      const dataUrl = await compressAvatarForPush(avatar, charName || 'TA', 200_000);
+      if (dataUrl) avatar = dataUrl;
+    } catch {
+      /* 头像压缩失败不影响锁（原生侧 monogram 兜底） */
     }
   }
   const r = await nativeLockApp({

@@ -1268,13 +1268,75 @@ export async function toolUnfreezeRealApp(packageName?: string): Promise<WebTool
 // 十二、发通知到灵动岛 + 搜索联系人（网页生态能力）
 // ============================================================
 
-/** 主动发一条通知到灵动岛（pushToolIslandCard）。
- *  AI 想主动提醒机主某件事（如「记得喝水」「该睡觉了」）时用这个。 */
+/**
+ * 主动发一条通知到灵动岛（pushToolIslandCard）。
+ * AI 想主动提醒机主某件事（如「记得喝水」「该睡觉了」）时用这个。
+ *
+ * v11 升级（机主令「AI 发的通知右侧要显示 TA 头像，不要只显文字头像」）：
+ * 同时补发一条真正的系统通知（notifyIfHidden：原生壳走 Android 通知栏，浏览器走 SW）——
+ * 通知右侧大图标 = 【当前聊天对象】的真实头像（全局状态解析：会话上下文 →
+ * 情侣绑定恋人 → rt.lastChat 当前聊天对象，绝不依赖 LLM 传参）；点击直达当前聊天界面。
+ * 页面在前台时系统通知静默（灵动岛卡片已可见），后台/锁屏时通知栏即达。
+ */
 export async function toolSendNotification(title: string, body: string): Promise<WebToolResult> {
   const t = (title ?? '').trim();
   const b = (body ?? '').trim();
   if (!t) return { ok: false, text: '请填通知标题' };
   island('chat', t, brief(b, 80));
+  // v11：补发真系统通知（带当前聊天对象头像；解析失败静默——灵动岛卡片已保证送达）
+  try {
+    const ctx = getToolSessionContext();
+    let contactId = ctx.contactId;
+    let app: 'wx' | 'qq' | 'sms' = ctx.app ?? 'sms';
+    if (!contactId) {
+      // 会话上下文缺失 → 情侣绑定恋人 → 最近聊天对象（全局状态兜底链）
+      try {
+        const { readInviteMeta } = await import('./couple-invite');
+        const inv = readInviteMeta();
+        if (inv.partnerContactId) {
+          contactId = inv.partnerContactId;
+          if (inv.partnerApp) app = inv.partnerApp;
+        }
+      } catch {
+        /* 情侣绑定读不到走下一道 */
+      }
+    }
+    if (!contactId) {
+      try {
+        const { readJealousyRuntime } = await import('./jealousy-lock');
+        const lastChat = readJealousyRuntime().lastChat;
+        if (lastChat?.contactId) {
+          contactId = lastChat.contactId;
+          app = lastChat.app ?? app;
+        }
+      } catch {
+        /* 运行态读不到 → 无身份通知（原生侧 monogram 兜底） */
+      }
+    }
+    let avatar: string | undefined;
+    let charName: string | undefined;
+    if (contactId) {
+      const c = (await listContacts()).find((x) => x.id === contactId);
+      if (c) {
+        const { avatarFor } = await import('@/lib/contacts');
+        const src = avatarFor(c, app);
+        charName = c.name || c.nickname || c.remark || undefined;
+        if (src) {
+          const { notifyAvatarOf } = await import('./bg-turn');
+          avatar = await notifyAvatarOf(c, app, charName || 'TA');
+        }
+      }
+    }
+    const { notifyIfHidden } = await import('./local-notify');
+    await notifyIfHidden(charName ? `${charName}：${t}` : t, b || '（AI 给你发的提醒）', {
+      tag: 'ai-notify',
+      url: '/',
+      target: { app: app === 'wx' ? 'wechat' : app === 'qq' ? 'qq' : 'chat', ...(contactId ? { contactId } : {}) },
+      ...(avatar ? { avatar } : {}),
+    });
+  } catch {
+    /* 系统通知失败不影响灵动岛卡片（island 已投递） */
+  }
   return { ok: true, text: `已发送通知：${t}${b ? `（${b}）` : ''}` };
 }
 

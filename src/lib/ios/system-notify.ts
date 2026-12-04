@@ -92,6 +92,9 @@ export interface SystemNotifyOptions {
   /** v75：通知携带数据（透传到 notification.data）——sw.js notificationclick 读取
  *  data.target 后 postMessage 回页面，实现「点击系统通知跳回对应聊天界面」 */
   data?: unknown;
+  /** v11 通知右侧大图标（角色头像 dataURL；原生壳专用）——机主令「系统通知右侧
+ *  显示 AI 头像，不要只显文字头像」。原生侧缺失时走 monogram/默认头像三级兜底。 */
+  avatar?: string;
   onclick?: () => void;
 }
 
@@ -212,6 +215,8 @@ export async function showSystemNotification(title: string, options: SystemNotif
         // v2.4.36 左图标 = 机主所选 APP 图标（dataURL 过桥；此前不传导致原生侧
         // 永远回落旧单色 ic_stat_cove，与 local-notify/message-notifications 两路断裂）
         appIcon: await chosenAppIconDataUrl(),
+        // v11 右侧大图标 = 角色头像（dataURL 过桥；不传时原生侧 monogram 兜底）
+        ...(options.avatar ? { avatar: options.avatar } : {}),
       });
       if (ok) return 'native';
       // false = 旧壳无 localNotify 方法 → 落 Web 通道（也必败，但调用方文案能分流「壳过旧」）

@@ -97,16 +97,46 @@ const AVATAR_PUSH_MAX = 2600;
 const avatarCompCache = new Map<string, string | null>();
 const AVATAR_CACHE_MAX = 64;
 
-/** 把任意头像（路径/dataURL）压成 96px 圆形 JPEG dataURL；失败/超限返回 null（通知不带头像）。
- *  v2.4.34：src 空/不可加载时用标题首字画 monogram（灰底白字圆形）兑底——
+/**
+ * v11 通知头像统一出口（机主令「APP 系统通知右侧头像显示 AI 头像，不要只显文字头像」）：
+ * 把联系人头像（App 槽位优先，回退全局默认）压成 96px 满铺 dataURL，供电/吃醋锁定/
+ * 拉回/未接留言等 notifyIfHidden 调用点直接传 opts.avatar。相对路径/URL/dataURL 源都能压；
+ * 无头像/压缩失败返回 undefined（原生侧再走 monogram/默认头像三级兜底）。
+ */
+export async function notifyAvatarOf(
+  contact: { avatar?: string | null; avatars?: { wx?: string | null; qq?: string | null; sms?: string | null; phone?: string | null } } | null | undefined,
+  app: 'wx' | 'qq' | 'sms' | 'phone',
+  fallbackTitle = 'TA',
+): Promise<string | undefined> {
+  try {
+    if (!contact) return undefined;
+    const per = contact.avatars?.[app];
+    const src = per || contact.avatar || null;
+    if (!src) return undefined;
+    return (await compressAvatarForPush(src, fallbackTitle, 200_000)) ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** 把任意头像（路径/dataURL）压成 96px dataURL；失败/超限返回 null（通知不带头像）。
+ *  v2.4.34：src 空/不可加载时用标题首字画 monogram（灰底白字）兑底——
  *  头像缺失的会话（没传头像/emoji 头像/跨域加载失败）也能带上「头像」，
  *  通知卡右侧不再一会有一会没有。
  *  v2.4.35 起导出：message-notifications（原生 localNotify 通道）与本模块共用——
  *  原生层无法下载 WebView 的 localhost URL，头像/图标必须先在 JS 侧转成 dataURL 再过桥。
  *  v2.4.46：① maxChars 参数化——Web Push 通道保持 2600（payload 4096B 上限），原生
  *  localNotify 通道放开到 200k（Capacitor 桥无 4KB 限制，旧版共用 2600 让头像频繁被
- *  丢弃 → 右侧只剩 monogram）；② 圆内先铺白底再画图——透明 PNG 导出 JPEG 时透明区
- *  变纯黑（部分 ROM 上就是「裂开的黑块」观感），白底消除。 */
+ *  丢弃 → 右侧只剩 monogram）。
+ *  v11 白边根修（机主令「通知右侧头像剪裁不要有白边」）：旧版「白底方形画布 + 圆形
+ *  clip 圆内画图」产出的是【圆形头像外露白色四角】的 JPEG——ROM 按方形/圆角渲染大
+ *  图标时白角肉眼可见（看着就是一圈白边）。新版满铺口径：
+ *  ① 先按满铺（center-crop 铺满整块方形画布）画一次；
+ *  ② 探测画布四角透明度（源头像是圆形/圆角透明底 PNG 时四角是透明像素）；
+ *  ③ 四角有透明 → 该头像本身是圆图：放大 √2 重画（圆的内接正方形恰好铺满画布——
+ *     四角落在圆上，不再有透明区），白底只作兜底垫底色，正常路径绝无白角外露；
+ *  ④ 四角不透明（普通方形照片）→ 满铺结果直接成立，无白边。
+ *  monogram 兜底同步改为整块满铺灰底（不再是圆 clip 外露白角）。 */
 export async function compressAvatarForPush(src: string, title?: string, maxChars: number = AVATAR_PUSH_MAX): Promise<string | null> {
   const cacheKey = (src || `#mono:${title ?? ''}`) + (maxChars === AVATAR_PUSH_MAX ? '' : `#${maxChars}`);
   const cached = avatarCompCache.get(cacheKey);
@@ -122,10 +152,8 @@ export async function compressAvatarForPush(src: string, title?: string, maxChar
       const drawMonogram = () => {
         try {
           const head = (title ?? '').trim().slice(0, 1) || 'TA';
-          ctx.beginPath();
-          ctx.arc(S / 2, S / 2, S / 2, 0, Math.PI * 2);
-          ctx.closePath();
-          ctx.clip();
+          // v11 满铺口径：整块画布铺满灰底（旧版圆 clip + 透明四角 → JPEG 白角），
+          // 字居中——无论 ROM 圆形/圆角/方形蒙版都不露白边
           ctx.fillStyle = '#48525A';
           ctx.fillRect(0, 0, S, S);
           ctx.fillStyle = '#FFFFFF';
@@ -145,22 +173,45 @@ export async function compressAvatarForPush(src: string, title?: string, maxChar
       const img = new Image();
       img.crossOrigin = 'anonymous';
       const timer = window.setTimeout(() => resolve(null), 4000);
+      /** 满铺绘制：中心裁切放大到铺满整块方形画布（zoom=1 常规；zoom=√2 圆图去白角） */
+      const drawFullBleed = (zoom: number) => {
+        ctx.clearRect(0, 0, S, S);
+        // 白底仅作兜底垫色（透明源头图放大后理论上全覆盖；真有露白也只是底色不是边）
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, S, S);
+        const side = (Math.min(img.width, img.height) || S) / zoom;
+        const sx = (img.width - side) / 2;
+        const sy = (img.height - side) / 2;
+        ctx.drawImage(img, sx, sy, side, side, 0, 0, S, S);
+      };
       img.onload = () => {
         window.clearTimeout(timer);
         try {
-          // v8 通知头像黑角根修：先把【整块方形画布】铺满白底，再圆裁切画图——
-          // v2.4.46 只在 clip 圆内 fill，方形画布四角仍是透明像素，JPEG（无 alpha 通道）
-          // 编码时透明角被写成黑色：ROM 按方形大图标渲染时就是「四角发黑」，
-          // 部分通知样式还能看到黑边残影。整体铺白后无论圆/方/异形蒙版都无黑区。
-          ctx.fillStyle = '#FFFFFF';
-          ctx.fillRect(0, 0, S, S);
-          // 圆形裁切铺满（系统通知里头像以圆形呈现）
-          ctx.beginPath();
-          ctx.arc(S / 2, S / 2, S / 2, 0, Math.PI * 2);
-          ctx.closePath();
-          ctx.clip();
-          const side = Math.min(img.width, img.height) || S;
-          ctx.drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, S, S);
+          // v11 满铺口径第一步：常规满铺（不再做圆形 clip——旧版就是白边根源）
+          drawFullBleed(1);
+          // 第二步：四角透明探测（圆头像 PNG 的四角是透明像素）
+          let cornersTransparent = false;
+          try {
+            const inset = 2;
+            const pts: [number, number][] = [
+              [inset, inset],
+              [S - 1 - inset, inset],
+              [inset, S - 1 - inset],
+              [S - 1 - inset, S - 1 - inset],
+            ];
+            for (const [px, py] of pts) {
+              const d = ctx.getImageData(px, py, 1, 1).data;
+              if (d[3] < 250) {
+                cornersTransparent = true;
+                break;
+              }
+            }
+          } catch {
+            /* getImageData 失败（跨域污染等）→ 当作不透明处理 */
+          }
+          // 第三步：圆图去白角——放大 √2 重画：圆的内接正方形恰好等于画布边长，
+          // 四角刚好落在圆周上，透明区被完全裁掉（√2 放大只损失圆外空白，头像主体无损）
+          if (cornersTransparent) drawFullBleed(Math.SQRT2);
           resolve(canvas.toDataURL('image/jpeg', 0.72));
         } catch {
           resolve(null); // 跨域污染画布等

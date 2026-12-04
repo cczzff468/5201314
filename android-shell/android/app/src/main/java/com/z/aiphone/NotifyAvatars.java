@@ -312,10 +312,18 @@ public final class NotifyAvatars {
     }
 
     /**
-     * v2.4.48 方形不透明化（机主令「强行裁剪为正方形 + 背景白色或透明，根治黑边」）：
-     * 部分国产 ROM 渲染带 alpha 的大图标时把透明像素填成黑色（圆形头像 PNG 四角/
-     * 透明底 → 机主看到「难看的黑边」）。这里统一：中心方形裁切 → 绘制到【纯白不透明】
-     * 方形画布上——无论原图什么形状，出口位图永远是方形、零透明像素，黑边从根上消失。
+     * v2.4.48 方形不透明化 + v11 白边根修（机主令「通知右侧头像剪裁不要有白边」）：
+     * v2.4.48 背景：部分国产 ROM 渲染带 alpha 的大图标时把透明像素填成黑色（圆形
+     * 头像 PNG 四角 → 「黑边」），旧版统一画到纯白画布上——但源头像是圆形/圆角透明底
+     * 时，透明四角被白底顶出来，ROM 按方形/圆角渲染大图标就是肉眼可见的「白边」。
+     * v11 满铺口径（与 JS 侧 compressAvatarForPush 同款）：
+     * ① 中心方形裁切；
+     * ② 探测四角透明度（圆头像的四角是透明像素）；
+     * ③ 四角透明 → 源头像是圆图：裁它的【内接正方形】（边长 side/√2）放大铺满整块
+     *    画布——圆的内接正方形恰好等于画布边长，四角刚好落在圆周上，透明区被完全
+     *    裁掉（√2 放大只损失圆外空白，头像主体无损），白边从根上消失；
+     * ④ 四角不透明（普通方形照片）→ 原样铺满画布（本来就没有白边）；
+     * 白底只作兜底垫色——正常路径整块画布被头像铺满，绝无白角外露。
      */
     public static Bitmap flattenOpaque(Bitmap src) {
         try {
@@ -327,7 +335,41 @@ public final class NotifyAvatars {
             int x = (w - side) / 2, y = (h - side) / 2;
             Bitmap square = (w == h) ? src : Bitmap.createBitmap(src, x, y, side, side);
             if (square == null) square = src;
-            // ② 白底不透明画布重绘（消除全部 alpha 通道）
+            // ② 四角透明探测（圆头像的四角是透明像素 → 白底会顶出来成白边）
+            boolean cornersTransparent = false;
+            try {
+                int inset = Math.max(1, side / 48);
+                int[][] pts = {
+                        {inset, inset}, {side - 1 - inset, inset},
+                        {inset, side - 1 - inset}, {side - 1 - inset, side - 1 - inset}
+                };
+                for (int[] pt : pts) {
+                    int px = square.getPixel(pt[0], pt[1]);
+                    if ((px >>> 24) < 250) {
+                        cornersTransparent = true;
+                        break;
+                    }
+                }
+            } catch (Throwable ignored) {
+                // getPixel 失败（硬件位图等）→ 按不透明处理（原口径）
+            }
+            // ③ 圆图去白角：裁圆的内接正方形（side/√2）放大铺满整块画布
+            if (cornersTransparent) {
+                int inner = Math.max(1, (int) Math.round(side / Math.sqrt(2d)));
+                int ix = (side - inner) / 2, iy = (side - inner) / 2;
+                Bitmap crop = Bitmap.createBitmap(square, ix, iy, inner, inner);
+                if (crop != null) {
+                    Bitmap out = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888);
+                    Canvas cv = new Canvas(out);
+                    cv.drawColor(Color.WHITE); // 兜底垫色（内接方形恰好铺满，正常不露）
+                    Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+                    cv.drawBitmap(crop, null, new android.graphics.RectF(0, 0, side, side), p);
+                    if (crop != square) crop.recycle();
+                    if (square != src) square.recycle();
+                    return out;
+                }
+            }
+            // ④ 不透明源头图：白底不透明画布重绘（消除全部 alpha 通道，防黑边）
             Bitmap out = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888);
             Canvas cv = new Canvas(out);
             cv.drawColor(Color.WHITE); // 纯白不透明底：ROM 没有任何透明可填黑

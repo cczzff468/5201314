@@ -305,10 +305,12 @@ export interface DeviceOpOutcome {
  * contactId/app v2.2.0 新增：拦截窗【去哄哄 TA】按钮拉起本 App 后直达对应聊天。
  * v2.6 多锁：src='jealousy' 标记吃醋锁来源（同 pkg=upsert 续时，不同 pkg=追加——
  * 与 AI 工具锁共存互不顶掉；吃醋锁闲时同步只拆 jealousy 锁）。
+ * v11 新增 avatar：拦截窗头像 dataURL（缺省原生 monogram 兜底——吃醋锁链此前
+ * 从不传头像，锁屏只能显示首字占位；现由 executeJealousyLock 按联系人解析后传入）。
  */
 export async function deviceLockApp(
   pkg: string,
-  opts: { unlockAt?: number; charName?: string; message?: string; contactId?: string; app?: string } = {},
+  opts: { unlockAt?: number; charName?: string; message?: string; contactId?: string; app?: string; avatar?: string } = {},
 ): Promise<DeviceOpOutcome> {
   if (!/^[\w.]+$/.test(pkg)) return { ok: false, text: `包名不合法（${pkg}）` };
   try {
@@ -320,6 +322,7 @@ export async function deviceLockApp(
       message: opts.message,
       contactId: opts.contactId,
       app: opts.app,
+      avatar: opts.avatar,
       src: 'jealousy',
     });
     if (!r.ok) return { ok: false, text: `锁应用失败：${nativeDegradeText(r.reason)}` };
