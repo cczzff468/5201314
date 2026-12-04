@@ -211,7 +211,11 @@ let privacyCache: PrivacyState | null = null;
 
 function readPrivacy(): PrivacyState {
   if (privacyCache) return privacyCache;
-  const fallback: PrivacyState = { master: false, blacklist: [...DEFAULT_BLACKLIST] };
+  // v8 根修（机主反馈「打开微信不提示、真机打开不显示」的根因之一）：总闸默认 false
+  // 但 v7 联系人开关 UI 默认显示「开」（sense=full）——两者不一致导致事件在入口
+  // 静默丢弃（无气泡/无注入/无直通）。无存储记录时默认开闸（感知生效）；
+  // 显式存过 master=false 的用户受尊重（联系人开关关→再开会写回 true）。
+  const fallback: PrivacyState = { master: true, blacklist: [...DEFAULT_BLACKLIST] };
   if (typeof window === 'undefined') return fallback;
   try {
     const raw = window.localStorage.getItem(PRIVACY_KEY);
@@ -222,7 +226,7 @@ function readPrivacy(): PrivacyState {
         const blacklist = Array.isArray(p.blacklist)
           ? p.blacklist.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
           : [...DEFAULT_BLACKLIST];
-        privacyCache = { master: p.master === true, blacklist };
+        privacyCache = { master: p.master !== false, blacklist };
         return privacyCache;
       }
     }
@@ -375,6 +379,14 @@ export function reportAppOpen(
   // ① 两级隐私开关·第一级（总开关）：关 = 事件当场丢弃（v7：入口迁入聊天设置，
   //    由各联系人总开关驱动——任一联系人开着即开闸）
   if (!getPrivacySwitch().master) return;
+  // ①b v8 感知模式显示隔离（机主令：选择网页的显示网页上面的，选择真机显示真机上面的）：
+  //    网页模式只认网页内 App（sim.*）事件——真机 App 零感知；真机模式只认真机
+  //    （native-*）事件——虚拟手机内的打开不再双计/双播报。切换时 clearAwarenessCache
+  //    清残留（updateJealousyConfig）。
+  const isSimEvent = p.toLowerCase().startsWith('sim.');
+  const webMode = jealousySenseModeIsWeb();
+  if (webMode && !isSimEvent) return;
+  if (!webMode && isSimEvent) return;
   // ② v7 黑名单内容分级（机主令：黑名单内只记名、黑名单外可读内容）：黑名单命中
   //    不再丢弃事件——照记「打开了什么应用」（名字层面），供播报/新动向行使用；
   //    内容读取（截屏/识图/取证）在读取侧按联系人黑名单门禁（contact-sense）。
@@ -859,6 +871,13 @@ export function stopAppAwarenessLoop(): void {
     window.clearInterval(loopTimer);
   }
   loopTimer = null;
+}
+
+/** v8 模式切换清理：停原生轮询 + 清空环形缓冲/水位线（网页↔真机事件不串流，
+ *  切换后注入块/播报立即只反映新模式的事件—— jealousy-lock.updateJealousyConfig 调） */
+export function resetAwarenessForModeSwitch(): void {
+  stopAppAwarenessLoop();
+  clearAwarenessCache();
 }
 
 /** 单轮增量轮询（循环体）：读原生 getAppEvents → 逐条 reportAppOpen 入流 */

@@ -423,3 +423,24 @@ model Preference {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 }
+
+/// v8 聊天记录云端镜像（机主反馈「昨天聊天记录没了」根修）：
+/// 聊天 kv 只存浏览器 IndexedDB——预览域名随平台会话更换（换 origin = 空库）、
+/// 手滑清数据、坏记录判废回写都会让记录整体失联。本表按登录账号镜像各会话消息，
+/// 本地缺失/变少时自动回填（合并准则：服务端条数更多才覆盖）。
+model ChatMirror {
+  id        String   @id @default(cuid())
+  /// 归属登录账号（cove_session uid）
+  userId    String
+  /// kv 存储键（ios-chat-msgs:c:<id> / wx-chat-msgs:<id> / qq-chat-msgs:<id> /
+  /// ios-chat-assistant-msgs；多账号后缀键原样带 --<accId>）
+  storeKey  String
+  /// 消息条数（合并/防回滚准则：incoming count ≥ stored count 才覆盖）
+  count     Int
+  /// 消息数组 JSON（超 1.5MB 从头裁掉最旧消息，只镜像最近的部分）
+  msgsJson  String
+  updatedAt DateTime @updatedAt
+
+  @@unique([userId, storeKey])
+  @@index([userId])
+}

@@ -358,9 +358,15 @@ export function updateJealousyConfig(patch: Partial<JealousyConfig>): JealousyCo
         /* 同上 */
       }
     }
-    if (patch.senseMode === 'device') {
+    // v8 感知模式切换（机主令：网页的显示网页上面的，真机显示真机上面的）：
+    // 双向清残留（网页↔真机事件不串流：停轮询 + 清环形缓冲/水位线），
+    // device 方向随后重启感知采集循环（内部自会按模式/权限闸）。
+    if (patch.senseMode === 'device' || patch.senseMode === 'web') {
       void import('./app-awareness')
-        .then((m) => m.startAppAwarenessLoop())
+        .then((m) => {
+          m.resetAwarenessForModeSwitch();
+          if (patch.senseMode === 'device') m.startAppAwarenessLoop();
+        })
         .catch(() => null);
     }
   }

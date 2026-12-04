@@ -148,15 +148,17 @@ export async function compressAvatarForPush(src: string, title?: string, maxChar
       img.onload = () => {
         window.clearTimeout(timer);
         try {
+          // v8 通知头像黑角根修：先把【整块方形画布】铺满白底，再圆裁切画图——
+          // v2.4.46 只在 clip 圆内 fill，方形画布四角仍是透明像素，JPEG（无 alpha 通道）
+          // 编码时透明角被写成黑色：ROM 按方形大图标渲染时就是「四角发黑」，
+          // 部分通知样式还能看到黑边残影。整体铺白后无论圆/方/异形蒙版都无黑区。
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(0, 0, S, S);
           // 圆形裁切铺满（系统通知里头像以圆形呈现）
           ctx.beginPath();
           ctx.arc(S / 2, S / 2, S / 2, 0, Math.PI * 2);
           ctx.closePath();
           ctx.clip();
-          // v2.4.46 白底：透明 PNG 导 JPEG 透明区变纯黑（部分 ROM 上观感即「裂开的黑块」）——
-          // 圆内先铺白再画图
-          ctx.fillStyle = '#FFFFFF';
-          ctx.fill();
           const side = Math.min(img.width, img.height) || S;
           ctx.drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, S, S);
           resolve(canvas.toDataURL('image/jpeg', 0.72));

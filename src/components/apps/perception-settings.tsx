@@ -22,8 +22,10 @@ import {
   CalendarDays,
   ChevronLeft,
   CloudSun,
+  Heart,
   Keyboard,
   Music2,
+  Sparkles,
 } from 'lucide-react';
 import { ChatToggle } from './chat-settings';
 import { useChatSkin } from '@/lib/ios/chat-skin';
@@ -170,16 +172,23 @@ export function PerceptionSettingsPage({
       </div>
 
       <div className="flex-1 overflow-y-auto px-4 pb-10 pt-2">
-        {/* 说明卡 */}
-        <div className={`${cardCls} px-4 py-3`}>
+        {/* 说明卡（v8 美化：柔和小胶囊风） */}
+        <div className={`${cardCls} flex items-start gap-2.5 px-4 py-3`}>
+          <span aria-hidden className="mt-0.5 grid h-[26px] w-[26px] shrink-0 place-items-center rounded-[8px] bg-black/[0.05] text-black/40 dark:bg-white/[0.09] dark:text-white/45">
+            <Sparkles size={14} strokeWidth={2} />
+          </span>
           <p className="text-[12.5px] leading-relaxed text-black/50 dark:text-white/50">
             开启后，AI 能感知你的真实世界（打字耗时、电量、天气、节日），仅在发送消息时采集。
           </p>
         </div>
 
-        {/* 基础感知 */}
+        {/* 基础感知（v8：小节标胶囊统一风） */}
         <div className={`${cardCls} mt-3 overflow-hidden`}>
-          <div className="px-4 pb-1 pt-3 text-[12.5px] font-medium text-black/40 dark:text-white/40">基础感知</div>
+          <div className="flex items-center gap-2 px-4 pb-1 pt-3">
+            <span className="h-[22px] rounded-full bg-black/[0.05] px-2.5 text-[11px] font-medium leading-[22px] text-black/45 dark:bg-white/[0.09] dark:text-white/45">
+              基础感知 · 本会话
+            </span>
+          </div>
           <div className={`border-t ${dividerCls}`} />
           <ToggleRow
             icon={<Keyboard size={I.size} strokeWidth={I.strokeWidth} />}
@@ -223,8 +232,14 @@ export function PerceptionSettingsPage({
           />
         </div>
 
-        {/* 天气感知 */}
+        {/* 天气感知（v8：小节标胶囊统一风） */}
         <div className={`${cardCls} mt-3 overflow-hidden`}>
+          <div className="flex items-center gap-2 px-4 pb-1 pt-3">
+            <span className="h-[22px] rounded-full bg-black/[0.05] px-2.5 text-[11px] font-medium leading-[22px] text-black/45 dark:bg-white/[0.09] dark:text-white/45">
+              天气感知 · 两座城市
+            </span>
+          </div>
+          <div className={`border-t ${dividerCls}`} />
           <ToggleRow
             icon={<CloudSun size={I.size} strokeWidth={I.strokeWidth} />}
             title="天气感知"
@@ -267,22 +282,49 @@ export function PerceptionSettingsPage({
           ) : null}
         </div>
 
-        {/* v7 联系人级「应用感知与隐私」（机主令：从全局设置迁入聊天设置，按联系人独立——
-            总开关/黑名单内容分级/截屏偷窥/查岗频次/播报策略五件套） */}
-        {senseContactId ? (
-          <ContactSensePrivacySection
-            accent={accent}
-            cardCls={cardCls}
-            dividerCls={dividerCls}
-            testPrefix={testPrefix}
-            contactId={senseContactId}
-            peerName={peerName}
-            showToast={showToast}
-          />
-        ) : null}
+        {/* v8 合并卡（机主令：应用感知和 AI 吃醋锁合到一起）：一张卡装下
+            ① 应用感知（本联系人）——总开关/黑名单内容分级/截屏读取/查岗频次/播报策略
+            ② AI 吃醋锁——总开关/查岗模式/事件直通/安全词/阈值/巡检/拉回
+            （联系人会话）；助手会话只有吃醋锁部分 */}
+        <div className={`${cardCls} mt-3 overflow-hidden`} data-testid={`${testPrefix}-sense-jealousy-card`}>
+          {/* 卡头 */}
+          <div className="flex items-center gap-2.5 px-4 pb-2.5 pt-3.5">
+            <span
+              aria-hidden
+              className="grid h-[34px] w-[34px] shrink-0 place-items-center rounded-[10px] bg-[linear-gradient(135deg,#ff7ea3,#ff5c8a)] text-white shadow-[0_3px_10px_rgba(255,92,138,0.35)]"
+            >
+              <Heart size={17} strokeWidth={2.2} fill="currentColor" />
+            </span>
+            <span className="min-w-0">
+              <span className="block text-[16px] font-semibold">TA 的感知与吃醋</span>
+              <span className="mt-0.5 block text-[11.5px] leading-tight text-black/40 dark:text-white/40">
+                TA 知道你在用什么 App，也会吃醋查岗——每个联系人独立一份
+              </span>
+            </span>
+          </div>
 
-        {/* v1.9.19 AI 吃醋锁（触发阈值/娱乐 App 清单/锁定状态；网页端可配置+模拟剧情） */}
-        <JealousyLockSection accent={accent} testPrefix={testPrefix} cardCls={cardCls} dividerCls={dividerCls} />
+          {senseContactId ? (
+            <>
+              <ContactSensePrivacySection
+                accent={accent}
+                dividerCls={dividerCls}
+                testPrefix={testPrefix}
+                contactId={senseContactId}
+                peerName={peerName}
+                showToast={showToast}
+              />
+              <div className={`border-t-2 ${dividerCls}`} />
+              {/* 吃醋锁小节标（合并卡内分区） */}
+              <div className="flex items-center gap-2 px-4 pb-1 pt-3">
+                <span className="flex h-[22px] items-center gap-1 rounded-full bg-black/[0.05] px-2.5 text-[11px] font-medium text-black/45 dark:bg-white/[0.09] dark:text-white/45">
+                  <Heart size={12} strokeWidth={2.1} aria-hidden /> AI 吃醋锁
+                </span>
+              </div>
+            </>
+          ) : null}
+
+          <JealousyLockSection accent={accent} testPrefix={testPrefix} dividerCls={dividerCls} />
+        </div>
       </div>
     </div>
   );

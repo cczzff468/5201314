@@ -125,7 +125,15 @@ await page.waitForTimeout(2500);
 const pPage = await page.locator('[data-testid="sms-perception-page"]').count();
 ok('②感知设置页打开', perceptionEntry === 'clicked' && pPage > 0, perceptionEntry.slice(0, 60));
 
-// ---- ③ 应用感知（本联系人）卡五件套 ----
+// ---- ③ 应用感知 + AI 吃醋锁合并卡 ----
+const mergedCard = await page.locator('[data-testid="sms-sense-jealousy-card"]').count();
+ok('③「TA 的感知与吃醋」合并卡渲染（应用感知+吃醋锁一张卡）', mergedCard > 0, `count=${mergedCard}`);
+const mergedText = await retryEval(page, () => {
+  const el = document.querySelector('[data-testid="sms-sense-jealousy-card"]');
+  return el ? el.textContent || '' : '';
+});
+ok('③合并卡头部「TA 的感知与吃醋」在场', mergedText.includes('TA 的感知与吃醋'));
+ok('③合并卡内含两分区（应用感知·本联系人 + AI 吃醋锁小节标）', mergedText.includes('应用感知 · 本联系人') && mergedText.includes('AI 吃醋锁'));
 const cardCount = await page.locator('[data-testid="sms-contact-sense-card"]').count();
 ok('③「应用感知（本联系人）」卡渲染', cardCount > 0, `count=${cardCount}`);
 const perText = await retryEval(page, () => {
@@ -210,21 +218,62 @@ const jTextOn = await retryEval(page, () => {
 ok('⑥吃醋卡：事件直通/安全词/查岗模式保留', jTextOn.includes('事件直通') && jTextOn.includes('安全词') && jTextOn.includes('查岗模式'));
 ok('⑥吃醋卡：AI 吃醋锁总开关保留', jText.includes('AI 吃醋锁'));
 
-// ---- ⑦ 事件链冒烟：黑名单 App 不丢弃（只记名） ----
+// ---- ⑦ 事件链冒烟：黑名单 App 不丢弃（只记名）——按当前模式上报（web 模式用 sim.* 包） ----
 await retryEval(page, () => {
   const t = window.__appAwarenessTest;
   t?.setPrivacyMaster?.(true);
-  t?.reportAppOpen('com.icbc', '工商银行', 'web-sim');
-  t?.reportAppOpen('com.ss.android.ugc.aweme', '抖音', 'web-sim');
+  const mode = (() => {
+    try {
+      return JSON.parse(localStorage.getItem('jealousy-lock-cfg-v1') || '{}').senseMode ?? 'web';
+    } catch {
+      return 'web';
+    }
+  })();
+  if (mode === 'web') {
+    t?.reportAppOpen('sim.icbc', '工商银行', 'web-sim');
+    t?.reportAppOpen('sim.music', '音乐', 'web-sim');
+  } else {
+    t?.reportAppOpen('com.icbc', '工商银行', 'native-usage');
+    t?.reportAppOpen('com.ss.android.ugc.aweme', '抖音', 'native-usage');
+  }
 });
 await page.waitForTimeout(1000);
 const awarenessCheck = await retryEval(page, () => {
   const t = window.__appAwarenessTest;
   const block = t ? t.buildAppAwarenessBlockForContact(null, null) : '';
-  return { hasIcbc: block.includes('工商银行'), hasDouyin: block.includes('抖音') };
+  return { hasIcbc: block.includes('工商银行'), hasDouyin: block.includes('音乐') || block.includes('抖音') };
 });
 ok('⑦黑名单 App（工商银行）事件不丢弃（只记名可见）', awarenessCheck.hasIcbc, JSON.stringify(awarenessCheck));
 ok('⑦非黑名单 App（抖音）照常入流', awarenessCheck.hasDouyin);
+
+// ---- ⑦d 感知模式显示隔离（网页显示网页的，真机显示真机的） ----
+const modeIso = await retryEval(page, () => {
+  const t = window.__appAwarenessTest;
+  if (!t) return { ok: false, why: 'no hook' };
+  // 回到干净态
+  try { t.setPrivacyMaster?.(true); } catch {}
+  // 网页模式（默认）：native 事件被丢弃、sim 事件入流
+  const raw = localStorage.getItem('jealousy-lock-cfg-v1') || '{}';
+  const cfg0 = JSON.parse(raw);
+  localStorage.setItem('jealousy-lock-cfg-v1', JSON.stringify({ ...cfg0, senseMode: 'web' }));
+  t.reportAppOpen('com.tencent.mm', '微信', 'native-usage');
+  t.reportAppOpen('sim.qq', 'QQ', 'web-sim');
+  const blockWeb = t.buildAppAwarenessBlockForContact(null, null) || '';
+  const webHasSim = blockWeb.includes('QQ');
+  const webHasNative = blockWeb.includes('微信');
+  // 真机模式：sim 事件被丢弃、native 事件入流
+  localStorage.setItem('jealousy-lock-cfg-v1', JSON.stringify({ ...cfg0, senseMode: 'device' }));
+  t.reportAppOpen('com.tencent.mm', '微信', 'native-usage');
+  t.reportAppOpen('sim.forum', 'X论坛', 'web-sim');
+  const blockDev = t.buildAppAwarenessBlockForContact(null, null) || '';
+  const devHasNative = blockDev.includes('微信');
+  const devHasSim = blockDev.includes('X论坛');
+  // 恢复
+  localStorage.setItem('jealousy-lock-cfg-v1', JSON.stringify({ ...cfg0, senseMode: cfg0.senseMode ?? 'web' }));
+  return { ok: webHasSim && !webHasNative && devHasNative && !devHasSim, webHasSim, webHasNative, devHasNative, devHasSim };
+});
+ok('⑦d模式隔离：网页模式只显 sim 事件（微信 native 不进）', modeIso.webHasSim === true && modeIso.webHasNative === false, JSON.stringify(modeIso));
+ok('⑦d模式隔离：真机模式只显 native 事件（sim X论坛不进）', modeIso.devHasNative === true && modeIso.devHasSim === false, '');
 
 // ---- ⑦b 决策链闸门冒烟：关吃醋总开关后事件直通链仍进（gate1 只看 eventReact） ----
 const reactGate = await retryEval(page, () => {

@@ -970,6 +970,12 @@ export function saveMsgs(contactId: string, msgs: QQMsg[]): void {
   // 持久化写穿到 IndexedDB（内存同步；落盘防抖合并，同微信端）；旧 localStorage 键已由迁移器删除
   // 聊天记录不封顶（用户反馈：以前截 1000 条会挤丢旧聊天记录；kv 在 IndexedDB，纯文本容量可控）
   kvSetDebounced(lsMsgsKey(contactId), msgs);
+  // v8 聊天记录云端镜像：存消息后调度一轮上行（8s 防抖收口 + 45s 兜底）
+  try {
+    void import('@/lib/ios/chat-cloud-mirror').then((m) => m.scheduleChatMirrorSweep()).catch(() => null);
+  } catch {
+    /* 镜像失败不影响存消息 */
+  }
 }
 
 // ---------------- 转发感知：目标会话的 AI 事件队列 ----------------

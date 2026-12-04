@@ -284,7 +284,7 @@ function recentChatBlock(contactId: string | undefined, channel: CoupleChannel, 
  * 只有「当前聊天对象就是恋人绑定联系人」时才注入（别人的记忆里不该有你们的情侣空间）。
  * 内容为空（未建立关系/全部字段空）返回空串——调用方照旧不注入。
  */
-export function coupleChatBlock(contactId: string, channel: CoupleChannel, userName: string): string {
+export function coupleChatBlock(contactId: string, channel: CoupleChannel | 'sms', userName: string): string {
   const snap = readSnap();
   if (!snap) return '';
   const meta = readInviteMeta();

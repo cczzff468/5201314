@@ -17,7 +17,7 @@
  */
 
 import { useRef, useState } from 'react';
-import { Eye, ShieldCheck } from 'lucide-react';
+import { Camera, Clock3, Eye, MessageCircleHeart, ShieldCheck } from 'lucide-react';
 import { ChatToggle } from './chat-settings';
 import {
   getContactSense,
@@ -96,7 +96,6 @@ function BlacklistRow({ pkg, onRemove }: { pkg: string; onRemove: (pkg: string) 
 /** v7 联系人级「应用感知与隐私」卡（五个维度按联系人独立） */
 export function ContactSensePrivacySection({
   accent,
-  cardCls,
   dividerCls,
   testPrefix,
   contactId,
@@ -104,7 +103,6 @@ export function ContactSensePrivacySection({
   showToast,
 }: {
   accent: string;
-  cardCls: string;
   dividerCls: string;
   testPrefix: string;
   contactId: string;
@@ -200,15 +198,25 @@ export function ContactSensePrivacySection({
     }`;
 
   return (
-    <div className={`${cardCls} mt-3 overflow-hidden`} data-testid={`${testPrefix}-contact-sense-card`}>
-      <div className="px-4 pb-1 pt-3 text-[12.5px] font-medium text-black/40 dark:text-white/40">应用感知（本联系人）</div>
-      <div className={`border-t ${dividerCls}`} />
+    // v8 合并卡：不再自带外层卡片（感知设置页统一装进「TA 的感知与吃醋」一张卡）。
+    <div data-testid={`${testPrefix}-contact-sense-card`}>
+      {/* 小节标：应用感知（本联系人） */}
+      <div className="flex items-center gap-2 px-4 pb-1 pt-3">
+        <span className="flex h-[22px] items-center gap-1 rounded-full bg-black/[0.05] px-2.5 text-[11px] font-medium text-black/45 dark:bg-white/[0.09] dark:text-white/45">
+          <Eye size={12} strokeWidth={2.1} aria-hidden /> 应用感知 · 本联系人
+        </span>
+      </div>
 
       {/* 总开关 */}
       <div className="flex w-full items-center justify-between gap-3 px-4 py-3">
         <span className="flex min-w-0 items-center gap-2.5">
-          <span aria-hidden className="shrink-0" style={{ color: on ? accent : undefined }}>
-            <Eye size={19} strokeWidth={1.9} className="text-black/55 dark:text-white/55" />
+          <span
+            aria-hidden
+            className={`grid h-[34px] w-[34px] shrink-0 place-items-center rounded-[10px] transition-colors ${
+              on ? 'bg-[#ff5c8a]/[0.12] text-[#e0447c] dark:text-[#ff9dbb]' : 'bg-black/[0.05] text-black/40 dark:bg-white/[0.08] dark:text-white/40'
+            }`}
+          >
+            <Eye size={17} strokeWidth={2} />
           </span>
           <span className="min-w-0">
             <span className="block text-[15.5px]">应用感知</span>
@@ -227,15 +235,17 @@ export function ContactSensePrivacySection({
           {/* 黑名单（内容分级） */}
           <div className="w-full px-4 py-2.5">
             <span className="flex min-w-0 items-center gap-2.5">
-              <ShieldCheck size={17} strokeWidth={1.9} className="shrink-0 text-black/50 dark:text-white/50" aria-hidden />
+              <span className="grid h-[28px] w-[28px] shrink-0 place-items-center rounded-[9px] bg-black/[0.05] text-black/45 dark:bg-white/[0.09] dark:text-white/50">
+                <ShieldCheck size={15} strokeWidth={2} aria-hidden />
+              </span>
               <span className="min-w-0">
                 <span className="block text-[14.5px]">黑名单（内容分级）</span>
                 <span className="mt-0.5 block text-[11.5px] leading-tight text-black/40 dark:text-white/40">
-                  榜单内 App 只记「打开了什么应用」，绝不读取内容；名单外可截屏读取
+                  榜单内 App 只记「打开了什么」，绝不读内容；名单外可截屏读取
                 </span>
               </span>
             </span>
-            <div className="mt-1.5 overflow-hidden rounded-xl border border-black/[0.06] dark:border-white/[0.08]" data-testid={`${testPrefix}-contact-blacklist`}>
+            <div className="mt-2 overflow-hidden rounded-xl bg-black/[0.03] ring-1 ring-black/[0.05] dark:bg-white/[0.04] dark:ring-white/[0.07]" data-testid={`${testPrefix}-contact-blacklist`}>
               {blacklist.length === 0 ? (
                 <div className="flex min-h-[44px] items-center px-4 text-[13px] text-black/40 dark:text-white/40">
                   黑名单是空的——TA 能看到你打开的每一个应用
@@ -290,10 +300,12 @@ export function ContactSensePrivacySection({
 
           <div className={`border-t ${dividerCls}`} />
 
-          {/* 截屏偷窥（联系人级） */}
+          {/* 截屏读取内容（联系人级） */}
           <div className="flex w-full items-center justify-between gap-3 px-4 py-2.5">
             <span className="flex min-w-0 items-center gap-2.5">
-              <Eye size={17} strokeWidth={1.9} className="shrink-0 text-black/50 dark:text-white/50" aria-hidden />
+              <span className="grid h-[28px] w-[28px] shrink-0 place-items-center rounded-[9px] bg-black/[0.05] text-black/45 dark:bg-white/[0.09] dark:text-white/50">
+                <Camera size={15} strokeWidth={2} aria-hidden />
+              </span>
               <span className="min-w-0">
                 <span className="block text-[14.5px]">截屏读取内容</span>
                 <span className="mt-0.5 block text-[11.5px] leading-tight text-black/40 dark:text-white/40">
@@ -318,6 +330,9 @@ export function ContactSensePrivacySection({
           {/* 查岗频次（联系人级覆盖） */}
           <div className="w-full px-4 py-2.5">
             <span className="flex min-w-0 items-center gap-2.5">
+              <span className="grid h-[28px] w-[28px] shrink-0 place-items-center rounded-[9px] bg-black/[0.05] text-black/45 dark:bg-white/[0.09] dark:text-white/50">
+                <Clock3 size={15} strokeWidth={2} aria-hidden />
+              </span>
               <span className="min-w-0">
                 <span className="block text-[14.5px]">查岗频次</span>
                 <span className="mt-0.5 block text-[11.5px] leading-tight text-black/40 dark:text-white/40">
@@ -370,6 +385,9 @@ export function ContactSensePrivacySection({
           {/* 播报策略 */}
           <div className="w-full px-4 py-2.5">
             <span className="flex min-w-0 items-center gap-2.5">
+              <span className="grid h-[28px] w-[28px] shrink-0 place-items-center rounded-[9px] bg-black/[0.05] text-black/45 dark:bg-white/[0.09] dark:text-white/50">
+                <MessageCircleHeart size={15} strokeWidth={2} aria-hidden />
+              </span>
               <span className="min-w-0">
                 <span className="block text-[14.5px]">播报策略</span>
                 <span className="mt-0.5 block text-[11.5px] leading-tight text-black/40 dark:text-white/40">

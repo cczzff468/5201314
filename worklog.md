@@ -4915,3 +4915,17 @@ Task: 机主令五块——①「应用感知与隐私」从全局设置删除�
 - 【settings.tsx + root-page.tsx + shared.tsx】「应用感知与隐私」整块从全局设置删除（入口/路由/Page 类型/桶导出/搜索索引）；privacy.tsx 文件删除（感知日志面板随之消失）
 - [验证] tsc --noEmit 0 错误；bun run lint 0 error（1 既有基线 warning）；Playwright E2E 39/39 全过（scripts/e2e-v7-sense.mjs，种子含正确 kv 键 ios-chat-msgs:c:<id>）：①全局设置无隐私入口+权限给予保留+零残留 ②信息→谢予安→聊天设置→感知设置全链 ③五件套卡渲染+旧三档 UI 零残留+旧标题已删 ④长按 900ms 删除 18→17+cfg 写入+恢复胶囊+点击回增 ⑤频次/播报/peek 写入 ⑥吃醋卡四块下线+子块（事件直通/安全词/查岗模式/AI 吃醋锁）保留 ⑦黑名单 App（工商银行）事件不丢弃（只记名可见）+非黑名单照常入流 ⑦b 查岗关时事件直通链可进 ⑦c 内容分级（icbcReadable=false/douyinReadable=true）+大小写不敏感修复回归。环境注：页面无限重载=dev server 旧实例 watcher 自持环，重启即愈（08:00 重启后 E2E 全绿）；E2E 抓到并修复真 bug：黑名单大小写失配（删不掉/门禁失效）+ privacy-constants 抽共享（基线两源不一致隐患）
 - [commit] refactor(sense): 感知设置迁入聊天级+黑名单内容分级(内只记名/外可读内容)+去30min硬编码(AI决策加急)+开关只控主动巡逻+UI减法(日志/钝感UI/删除图标移除)
+
+---
+
+## v8（机主令七连：合卡/模式显示隔离/美化/恋人感知/通知头像/聊天记录云镜像/全量审计）
+
+Task: ①应用感知和 AI 吃醋锁合到一张卡 ②感知显示按模式隔离（网页显网页的、真机显真机的；打开微信无提示根修）③感知界面美化 ④确定恋人关系 AI 不知道 ⑤APP 通知右侧头像黑色（裁剪） ⑥昨天聊天记录消失（存储） ⑦全功能+提示词审计。
+
+- 【合并卡+美化】perception-settings：新「TA 的感知与吃醋」单卡（渐变心形卡头 + 两分区胶囊小节标：应用感知·本联系人 / AI 吃醋锁）；ContactSensePrivacySection 与 JealousyLockSection 改内容模式（去外层卡）；基础感知/天气/说明卡统一小节胶囊风；子区块配图标徽章（Eye/ShieldCheck/Camera/Clock3/MessageCircleHeart/Sparkles）、黑名单内衬柔底
+- 【模式显示隔离（机主令原文实现）】reportAppOpen 入口按 senseMode 过滤：网页模式只认 sim.*（真机 App 零感知）、真机模式只认 native-*（虚拟手机不再双计双播报）；resetAwarenessForModeSwitch（停轮询+清环形缓冲/水位线，网页↔真机切换双向清残留——jealousy-lock.updateJealousyConfig 调）
+- 【感知总闸默认根修】readPrivacy 无记录时 master 默认 true（v7 联系人开关 UI 默认显示开但总闸 false → 事件入口静默丢弃：真机打开微信无气泡/无注入/无直通的根因）；显式存过 false 受尊重
+- 【恋人感知根修】couple-invite.establishRelation 同步 setAppRelation('恋人')（大号全局 relation、小号 relationByAcc——persona.ts 兜底「普通朋友」的根因消除）+ 写事件记忆「我们正式确定恋爱关系」；coupleChatBlock 扩 'sms' 通道注入信息端（此前仅 wx/qq——短信端 AI 完全不知道情侣关系）
+- 【通知头像黑角根修】compressAvatarForPush：整块方形画布先铺白再圆裁切（v2.4.46 只白化 clip 圆内 → 方形画布四角透明 → JPEG 无 alpha 编码成黑四角；ROM 按方形大图标渲染即黑角）；Java 侧三层防线复核无损（flattenOpaque/squareCrop/largeIconWithFallback 出口统一不透明化）
+- 【聊天记录云镜像（「昨天记录没了」根修）】根因=kv 只存 IndexedDB 而预览域名随平台会话更换（换 origin=空库）+ chat.tsx loadMsgs 全有或全无校验（一条坏记录→整段判 null→种子回写=静默清库）。三层修：①ChatMirror 模型+ /api/chat/mirror（POST 防回滚 count≥、GET 清单/pull；键白名单只认聊天键；2MB/8MB 体积防线）②chat-cloud-mirror.ts 客户端（开机恢复：本地缺失/变少回填 raw 键；45s+pagehide 周期上行；8s 防抖；401 退避 30min）挂 PhoneShell 开机链+三端 saveMsgs ③loadMsgs 逐条容错（坏记录丢弃而非整表判废）
+- [验证] tsc 0 错误；lint 0 error（1 基线 warning）；E2E 44/44（scripts/e2e-v7-sense.mjs：合并卡渲染+两分区/模式隔离 ⑦d web 模式微信 native 不进+device 模式 sim 不进/长按删除/恢复胶囊/频次播报 peek 写入/黑名单内容分级）；镜像 API 6/6（scripts/e2e-v8-mirror.mjs：POST→清单→pull→防回滚 count=1 不覆盖 count=3→本地删键恢复回填 3 条）；镜像验收需重启 dev server 加载新 Prisma client（老进程无 chatMirror 模型 500——已重启）

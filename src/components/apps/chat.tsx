@@ -120,6 +120,8 @@ import {
 } from '@/lib/context-mode';
 // 全局回忆触发引擎：用户消息 → 语义匹配记忆 → [回忆提示] 块注入 system
 import { recallHintBlock, consumePurchaseKeywords, hasPendingPurchaseKeywords } from '@/lib/ios/memory-recall-engine';
+// v8 恋人关系感知：信息端也注入情侣空间块（此前仅微信/QQ——短信端 AI 不知道已成恋人）
+import { coupleChatBlock } from '@/lib/ios/couple-ai';
 // v1.3 Shizuku 自主权：[手机操作:命令] 标记的执行器 + 按开关动态注入的教学规则（设置 APP → AI 动手）
 import { buildShizukuAutonomyRules, enqueuePhoneOp, phoneOpVerb, shortPhoneOpText } from '@/lib/ios/device-autonomy';
 import { pushToolStatusBubble, updateToolStatusById } from '@/lib/ios/tool-status-bubble';
@@ -396,16 +398,18 @@ function loadMsgs(sessionKey: string): ChatMsg[] | null {
     // 持久化在 IndexedDB kv store（启动时由 idb-kv 从 localStorage 迁移，内存同步读）
     const parsed: unknown = kvGet<ChatMsg[]>(lsMsgsKey(sessionKey));
     if (!Array.isArray(parsed) || parsed.length === 0) return null;
-    const ok = parsed.every(
-      (m) =>
-        m &&
+    // v8 容错加载（机主令根修「昨天聊天记录没了」隐患之一）：旧版是全有或全无校验
+    //（任何一条坏记录 → 整个历史判 null → 组件回退种子消息并全量写回 = 静默清库）。
+    // 现改为逐条容错：只丢弃坏记录，其余历史照常加载。
+    const msgs = parsed.filter(
+      (m): m is ChatMsg =>
+        !!m &&
         typeof m === 'object' &&
         typeof (m as ChatMsg).content === 'string' &&
-        ((m as ChatMsg).role === 'user' || (m as ChatMsg).role === 'assistant')
+        ((m as ChatMsg).role === 'user' || (m as ChatMsg).role === 'assistant'),
     );
-    if (!ok) return null;
+    if (msgs.length === 0) return null;
     // 聊天记录不封顶（用户反馈：以前截 1000 条会挤丢旧聊天记录；kv 在 IndexedDB，纯文本容量可控）
-    const msgs = parsed as ChatMsg[];
     // 语音消息规范化（旧记录/损坏记录兼容：既无音频 url 也无 localText 的语音降级为文本占位；
     // 文字转语音的本地仿真消息 url 为空串但带 localText —— 原样保留，重启后仍可静音重播）
     for (let i = 0; i < msgs.length; i++) {
@@ -446,6 +450,13 @@ function saveMsgs(sessionKey: string, msgs: ChatMsg[]): void {
   // 持久化写穿到 IndexedDB（内存同步；落盘防抖合并，同微信/QQ 端）；旧 localStorage 键已由迁移器删除
   // 聊天记录不封顶（用户反馈：以前截 1000 条会挤丢旧聊天记录；kv 在 IndexedDB，纯文本容量可控）
   kvSetDebounced(lsMsgsKey(sessionKey), msgs);
+  // v8 聊天记录云端镜像：存消息后调度一轮上行（8s 防抖收口 + 45s 兜底；
+  // 预览域名更换/清存储后开机自动回填）
+  try {
+    void import('@/lib/ios/chat-cloud-mirror').then((m) => m.scheduleChatMirrorSweep()).catch(() => null);
+  } catch {
+    /* 镜像失败不影响存消息 */
+  }
 }
 
 /** 会话内最后一条 assistant 消息（小助手未读水位键）：返回 id+时间，无 assistant 消息返回 null。
@@ -2338,6 +2349,9 @@ function ChatView({
       momentsBlock,
       // v33【AI 真人社交】：论坛近况（紧随动态感知块；空串时零成本）
       forumBlock,
+      // v8 恋人关系感知：情侣空间块（当前会话对象是情侣绑定联系人时注入——纪念日/想你/
+      // 协议/小事等共享小天地；空串零成本。此前信息端缺失：确定关系后 AI 不知道）
+      wbContactId ? coupleChatBlock(wbContactId, 'sms', profileName) : '',
       // 双向拉黑感知：当前会话的拉黑关系注入 system（无拉黑状态时为空串；40-a 重构后拉黑会拦截本 App 内的消息发送）
       wbContactId ? buildBlockPromptBlock('sms', wbContactId, profileName) : '',
       // 语音占位防编造：最近消息里有听不到内容的语音时注入，AI 不假装听过、不编造内容；

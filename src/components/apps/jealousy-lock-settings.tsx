@@ -134,12 +134,10 @@ function Stepper({
 export function JealousyLockSection({
   accent,
   testPrefix,
-  cardCls,
   dividerCls,
 }: {
   accent: string;
   testPrefix: string;
-  cardCls: string;
   dividerCls: string;
 }) {
   const prefix = `${testPrefix}-jealousy`;
@@ -245,7 +243,9 @@ export function JealousyLockSection({
     selected ? 'text-[#c2255c] dark:text-[#ffb3c8]' : 'text-black/60 dark:text-white/60';
 
   return (
-    <div className={`${cardCls} mt-3 overflow-hidden`} data-testid={prefix}>
+    // v8 合并卡：本组件不再自带外层卡片（由感知设置页统一装进「TA 的感知与吃醋」一张卡）；
+    // data-testid 保留（`${prefix}` = wx/qq/sms-jealousy）。
+    <div data-testid={prefix}>
       {/* 总开关 */}
       <div className="flex w-full items-center justify-between gap-3 px-4 py-3">
         <span className="flex min-w-0 items-center gap-2.5">

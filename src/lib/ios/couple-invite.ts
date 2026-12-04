@@ -319,6 +319,28 @@ async function establishRelation(channel: CoupleChannel, contactId: string): Pro
   } catch {
     /* 落盘失败静默 */
   }
+  // v8 根修（机主反馈：「跟 AI 确定关系成恋人了，他还是不知道」）：确定情侣关系时
+  // 同步写 Contact.relation（setAppRelation——大号写全局 relation、小号写 relationByAcc），
+  // 三端聊天/电话的人设 prompt 立即拿到「恋人」（persona.ts 兜底是「普通朋友」的根因消除）；
+  // 同时写一条事件记忆（AI 之后能自然回忆起「我们正式在一起了」）。
+  try {
+    const { setAppRelation } = await import('./contacts-store');
+    await setAppRelation(channel, contactId, '恋人');
+  } catch {
+    /* 关系字段写失败不影响情侣空间状态本身 */
+  }
+  try {
+    const { memAddEventFragment } = await import('@/lib/memory');
+    const app = channel === 'wx' ? 'wx' : 'qq';
+    await memAddEventFragment(
+      contactId,
+      app,
+      `我们正式确定了恋爱关系成为情侣（${channelName(channel)}表白成功，纪念日 ${typeof (kvGet<Record<string, unknown>>(STATE_KEY) ?? {}).anniversary === 'string' ? String((kvGet<Record<string, unknown>>(STATE_KEY) ?? {}).anniversary) : todayKey()}）。从这一刻起我是 TA 的恋人。`,
+      { sourceTag: 'couple-relation' },
+    );
+  } catch {
+    /* 记忆失败不影响关系建立 */
+  }
   dispatchStateEvent();
 }
 
