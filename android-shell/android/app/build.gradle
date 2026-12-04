@@ -14,8 +14,8 @@ android {
         applicationId "com.z.aiphone"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 104         // v104 = 4.2.0 感知自检如实上报补丁（上一版 v103 源码已改但 APK 忘了重打——自检恒显「未开启/未连通」、通知头像仍是旧布局的根因）；v103 = 4.1.0 无障碍事件直推WebView+registerNotifyAvatar通知头像登记簿+通知自定义布局(头像右/App图标左/零角标)；v102 = 3.0.0
-        versionName "4.2.0"    // v4.2.0：感知自检真机如实上报重打（v103 原生改动随包补达）
+        versionCode 105         // v105 = 4.3.0 系统噪声根滤（机主令「全局搜索/系统导航不该算打开的App+打开QQ不显示」：SysNoise 噪声判定器[桌面/系统搜索层/系统导航层/无抽屉启动入口]接入 a11y 双闸 + UsageStats 双通道 + 今日时长账；噪声候选绝不顶掉真应用候选——QQ 冷启动过渡期桌面层事件不再吞掉 QQ；启动过渡宽限 1.5s）；v104 = 4.2.0 感知自检如实上报补丁
+        versionName "4.3.0"    // v4.3.0：感知系统噪声根滤（全局搜索/系统导航/桌面层不再算「打开了App」；QQ 冷启动不再被桌面过渡事件吞掉）
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

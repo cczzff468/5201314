@@ -11,9 +11,9 @@
  */
 
 /** 当前最新版本（纯网页热更时与 APK versionName 可短暂不同步，下次重打 APK 对齐） */
-export const APP_VERSION = '4.2.0';
+export const APP_VERSION = '4.3.0';
 /** 版本号数字（与 android-shell versionCode 保持一致；覆盖安装要求只增不减；纯网页热更不动） */
-export const APP_VERSION_CODE = 104;
+export const APP_VERSION_CODE = 105;
 
 export interface AppReleaseNote {
   version: string;
@@ -24,6 +24,16 @@ export interface AppReleaseNote {
 
 /** 版本历史（新→旧；设置 › APP 更新 页渲染，最新一条即当前版本） */
 export const APP_RELEASE_NOTES: AppReleaseNote[] = [
+  {
+    version: '4.3.0',
+    date: '2026-12-05',
+    items: [
+      '【机主令「全局搜索/系统导航不该算打开的 App」根修】新增系统噪声判定器（原生层）：桌面/各 ROM 全局搜索层/系统导航层/负一屏/没有抽屉图标的系统组件，一律不再算「机主打开了 App」——回主屏幕、切后台不会再显示「打开了全局搜索」；今日使用时长账同样不计这些系统层',
+      '【机主令「打开 QQ 不显示」根修】QQ 冷启动过渡期，桌面/搜索层的窗口事件会把待验证的 QQ 候选无差别顶掉（350ms 后校验必然失败丢弃）——现在噪声层事件绝不顶掉真应用候选 + 启动过渡宽限 1.5 秒：打开 QQ 稳定进感知流',
+      '感知三道闸全上噪声过滤：无障碍事件流 + UsageStats 事件通道 + 网页侧兑底包名正则（不误伤真应用：百度/搜狗输入法等正常应用不受影响）',
+      '本版必须重装 APK：去 设置 › APP 更新 下载 v105 覆盖安装（数据不丢）；装完在聊天里发条消息确认感知正常（打开 QQ 应立刻显示「打开了 QQ」）',
+    ],
+  },
   {
     version: '4.2.0',
     date: '2026-12-04',

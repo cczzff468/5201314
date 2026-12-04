@@ -293,6 +293,9 @@ public class NativePerceptionPlugin extends Plugin {
                 for (Ev ev : queryEventsList(since, now)) {
                     if (ev.type != Ev.T_RESUMED || ev.pkg == null || ev.pkg.isEmpty()) continue;
                     if (ev.ts <= since || ev.ts > now + 60_000L) continue;
+                    // v14 噪声闸（机主令「全局搜索/系统导航不算打开的 App」根修）：
+                    // 桌面/系统搜索层/系统导航层/无抽屉入口的系统组件不走 UsageStats 通道报事件
+                    if (SysNoise.isNoise(getContext(), ev.pkg)) continue;
                     long[] cur = merged.get(ev.pkg);
                     if (cur == null) {
                         merged.put(ev.pkg, new long[]{ev.ts});
@@ -311,6 +314,8 @@ public class NativePerceptionPlugin extends Plugin {
                 String pkg = e[0];
                 long ts = Long.parseLong(e[1]);
                 if (pkg == null || pkg.isEmpty() || ts <= since) continue;
+                // v14 噪声闸：与 A 通道同口径（a11y 服务侧已滤，这里双保险）
+                if (SysNoise.isNoise(getContext(), pkg)) continue;
                 long[] cur = merged.get(pkg);
                 if (cur == null) {
                     merged.put(pkg, new long[]{ts});
@@ -450,7 +455,10 @@ public class NativePerceptionPlugin extends Plugin {
                     lastClosedPkg = openApp;
                     lastClosedTs = ts;
                 }
-                if (ev.pkg == null || ev.pkg.equals(launcherPkg)) {
+                if (ev.pkg == null || ev.pkg.equals(launcherPkg)
+                        // v14 噪声闸：系统搜索层/系统导航层等系统组件不进今日使用时长账
+                        //（回桌面本来就不计，全局搜索这类桌面唤起层同口径）
+                        || SysNoise.isNoise(getContext(), ev.pkg)) {
                     openApp = null;
                     continue;
                 }

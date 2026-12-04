@@ -94,9 +94,15 @@ const SELF_PKG = 'com.z.aiphone';
  * 各家输入法（inputmethod / 百度 input / 讯飞 / 搜狗）/ 安装器 / 权限弹窗 /
  * 墙纸选择器 / captive portal 登录页 / 系统通话弹层（in-call UI 是通话过程弹层，
  * 拨号行为本身由拨号盘 App 事件表达）。
+ *
+ * v14 追加（机主令「全局搜索/系统导航不算打开的 App」）：系统搜索层（各 ROM 的
+ * 全局搜索/quicksearchbox/负一屏智能助理）+ 启动过渡层（splashscreen）。原生侧
+ * SysNoise 已按「抽屉无启动入口 + 系统应用且名称含搜索/导航/助理」双口径根滤，
+ * 这里是第二道兜底——覆盖各主要 ROM 的已知搜索层包名（不误伤真应用：百度
+ * com.baidu.searchbox / 搜狗输入法 com.sogou.inputmethod 等正常应用不受影响）。
  */
 const SYSTEM_PKG_RE =
-  /(systemui|launcher|keyguard|inputmethod|sogou\.input|baidu\.input|iflytek\.input|(^|\.)(input|ime|home|homeapp)($|\.)|packageinstaller|permissioncontroller|captiveportal|wallpaper|com\.android\.shell|com\.android\.provision|incallui)/i;
+  /(systemui|launcher|keyguard|inputmethod|sogou\.input|baidu\.input|iflytek\.input|(^|\.)(input|ime|home|homeapp)($|\.)|packageinstaller|permissioncontroller|captiveportal|wallpaper|com\.android\.shell|com\.android\.provision|incallui|globalsearch|quicksearch|personalassistant|splashscreen|huawei\.search|hihonor\.search|miui\.search|heytap\.search|oplus\.search|vivo\.search|\.searchwidget)/i;
 
 /**
  * 娱乐/消遣类包名清单（正则，凌晨熬夜风险判定用）：抖音/快手/B站/王者/吃鸡/原神/

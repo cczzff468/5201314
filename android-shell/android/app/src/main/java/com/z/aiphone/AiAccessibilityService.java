@@ -136,22 +136,46 @@ public class AiAccessibilityService extends AccessibilityService {
     private static volatile long pendingAt;
     /** 候选验证延时（窗口切换过渡完成窗口期；过长拖慢真感知、过短误判悬浮窗） */
     private static final long PENDING_VALIDATE_MS = 350L;
+    /** v14 启动过渡宽限上限：候选是真应用而活跃窗口还停在桌面/系统层（QQ 冷启动慢过渡）
+     * 时，最多再等到这个毫秒数（从候选事件时刻起算）——期间每轮重验证，活跃窗口
+     * 接管真应用即过闸；超时仍没接管则丢弃（不把启动失败的候选当真切换）。 */
+    private static final long PENDING_GRACE_MS = 1500L;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final Runnable pendingValidate = new Runnable() {
         @Override
         public void run() {
             try {
                 String pkg = pendingPkg;
-                pendingPkg = null;
                 if (pkg == null || pkg.isEmpty()) return;
                 // 闸一：屏幕必须点亮（熄屏态不可能有用户真实前台切换；QQ 后台服务在熄屏时也会发窗口事件）
-                if (!isScreenInteractive()) return;
+                if (!isScreenInteractive()) {
+                    pendingPkg = null;
+                    return;
+                }
                 // 闸二：事件包名必须与当前「活跃窗口」一致（后台悬浮窗不是活跃窗口——
                 // 真前台切换 350ms 后过渡已完成，活跃窗口就是它；判不了（null）保守放行）
                 String active = activeWindowPkg();
-                if (active != null && !active.equals(pkg)) return; // 幽灵：后台悬浮窗事件
+                if (active != null && !active.equals(pkg)) {
+                    // v14 启动过渡宽限：候选是真应用而活跃窗口还停在桌面/系统层
+                    //（QQ 冷启动慢过渡期的正常现象）——再等一轮，不误杀正启动的真应用。
+                    // 宽限只在「活跃窗口是系统噪声层」时给（活跃窗口是另一个真应用 =
+                    // 幽灵后台悬浮窗或已切走，照旧立即丢弃，幽灵保护不变）。
+                    if (SysNoise.isNoise(AiAccessibilityService.this, active)
+                            && System.currentTimeMillis() - pendingAt < PENDING_GRACE_MS) {
+                        mainHandler.removeCallbacks(pendingValidate);
+                        mainHandler.postDelayed(pendingValidate, PENDING_VALIDATE_MS);
+                        return;
+                    }
+                    pendingPkg = null;
+                    return; // 幽灵：后台悬浮窗事件 / 已切走
+                }
+                pendingPkg = null;
                 stablePkg = pkg;
                 stableAt = System.currentTimeMillis();
+                // v14 噪声闸（机主令「全局搜索/系统导航不算打开的 App」根修）：
+                // 桌面/系统搜索层/系统导航层只更新 stable（供查岗读「在桌面」），
+                // 绝不产生「打开了」事件、不触发锁定拦截——回桌面不再是感知事件。
+                if (SysNoise.isNoise(AiAccessibilityService.this, pkg)) return;
                 // v6.2 应用实时感知·方案B：真前台切换入事件环形缓冲（getAppEvents 增量读取）
                 appendOpenEvent(pkg, stableAt);
                 // v2.2.0 应用锁定实时钩子：锁定名单应用一露头 → 通知 LockOverlayService
@@ -209,7 +233,21 @@ public class AiAccessibilityService extends AccessibilityService {
                 // 350ms 后经「亮屏 + 活跃窗口包名一致」双闸校验（见 pendingValidate），
                 // QQ 后台悬浮窗等幽灵事件在那里被丢弃，绝不再污染 AI 感知与锁定拦截。
                 // 连发事件去抖只跟最新一条：同包名窗口期内只刷新时间，新包名顶掉旧回调。
-                if (pkg.equals(pendingPkg) && now - pendingAt < PENDING_VALIDATE_MS) {
+                // v14 噪声候选保护（机主令「打开 QQ 不显示」根修）：桌面/系统搜索层/
+                // 系统导航层的窗口事件【绝不顶掉正在验证的真应用候选】——QQ 冷启动
+                // 过渡期桌面层还会再发窗口事件，旧版无差别顶掉 QQ 候选后校验必然
+                // 失败（活跃窗口已是 QQ ≠ 候选桌面层）→ QQ 事件永久丢失。噪声包
+                // 只在没有真候选在验证时才进待验证态（让 stable 跟到桌面态即可，
+                // 验证通过也不会产生事件——pendingValidate 噪声闸）。
+                boolean noise = SysNoise.isNoise(this, pkg);
+                if (noise) {
+                    if (pendingPkg == null) {
+                        pendingPkg = pkg;
+                        pendingAt = now;
+                        mainHandler.removeCallbacks(pendingValidate);
+                        mainHandler.postDelayed(pendingValidate, PENDING_VALIDATE_MS);
+                    }
+                } else if (pkg.equals(pendingPkg) && now - pendingAt < PENDING_VALIDATE_MS) {
                     pendingAt = now;
                 } else {
                     pendingPkg = pkg;
