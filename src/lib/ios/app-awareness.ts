@@ -47,6 +47,13 @@ export interface AppAwarenessEvent {
   at: number;
   /** 产出通道：原生 UsageStats / 原生无障碍 / 网页模拟器 */
   source: 'native-usage' | 'native-a11y' | 'web-sim';
+  /**
+   * v6.3 sense-final 一次性消费标记：事件被 AI「看过/说过」后置 true——同一条动静
+   * 绝不给 AI 第二次「新消息感」（机主实测：打开了抖音 18 次之后没再开，AI 还翻来覆去
+   * 说「你打开了抖音18次」——重复播报旧账的根修）。聚合统计（recentApps）仍含全部事件，
+   * 只有「新动向」行只算未消费事件。
+   */
+  consumed?: boolean;
 }
 
 /** 环形缓冲容量（最近 60 条打开事件；模块级，页面刷新即清——不落盘，隐私最小化） */
@@ -142,6 +149,22 @@ export const KNOWN_APP_NAMES: Record<string, string> = {
   'com.taobao.taobao': '淘宝',
   'com.sankuai.meituan': '美团',
 };
+
+/**
+ * 联系人 App 包名（v6.3 联系人隔离）：QQ/微信本体。打开它们 ≠ 去找别人——
+ * 是否「在和 TA 本人聊」由 session-active.isChattingWithAiOn 判定（通道上有没有新心跳）。
+ */
+const CONTACT_APP_PKG: Record<string, 'qq' | 'wx'> = {
+  'com.tencent.mobileqq': 'qq',
+  'com.tencent.mm': 'wx',
+  'sim.qq': 'qq',
+  'sim.wechat': 'wx',
+};
+
+/** 是否联系人类 App（QQ/微信）；是则返回对应通道，否则 null */
+export function contactAppChannelOf(pkg: string): 'qq' | 'wx' | null {
+  return CONTACT_APP_PKG[(pkg ?? '').trim().toLowerCase()] ?? null;
+}
 
 /** 网页模拟器 AppId → 应用名（与 registry.tsx / web-usage-ledger 同口径） */
 export const SIM_APP_LABELS: Record<string, string> = {
@@ -279,6 +302,32 @@ export function clearAwarenessCache(): void {
   leaveChatAt.clear();
   returnChatAt.clear();
   lastAwayMs = 0;
+  injectedSig = null; // v6.3 播报水位线一并复位
+}
+
+/* ---------------- v6.3 sense-final：一次性消费 + 播报水位线 ---------------- */
+
+/**
+ * 播报水位线（机主令「数据硬规则：所有次数/时长实时计算禁用缓存」的防重复侧）：
+ * 上一次注入 system prompt 时的聚合签名（pkg→opens 清单）。本轮签名相同 = 机主
+ * 没有任何新动作 → 注入块里明确告诉 AI「无新变化勿复述旧数字」。
+ */
+let injectedSig: string | null = null;
+
+/** 全部当前事件标记为已消费（AI 已看过/说过）——新动向从此只算之后的新事件 */
+export function markAwarenessConsumed(): void {
+  for (const ev of events) ev.consumed = true;
+}
+
+/** 未消费的新事件（近 RECENT_WINDOW；升序）——「新动向」行的数据源 */
+export function unconsumedEvents(): AppAwarenessEvent[] {
+  const since = Date.now() - RECENT_WINDOW;
+  return events.filter((e) => !e.consumed && e.at >= since);
+}
+
+/** 本轮聚合签名（pkg→opens 计数清单；与水位线比对用） */
+function aggSignature(apps: RecentAppUsage[]): string {
+  return apps.map((r) => `${r.pkg.toLowerCase()}=${r.opens}`).join('|');
 }
 
 /* ---------------- 事件入口（隐私闸 + 噪声过滤 + 环形缓冲） ---------------- */
@@ -448,6 +497,17 @@ export function buildAppAwarenessBlock(): string {
   const snap = getAppAwarenessSnapshot();
   if (!snap.master) return ''; // 总开关关：AI 无此感知能力 → 零 token
   const lines: string[] = [];
+  // v6.3 sense-final「新动向」行：只报 AI 还没说过的新事件（一次性消费）。
+  // 机主实测根修：打开了抖音 18 次之后没再开，AI 却翻来覆去说「你打开了抖音18次」——
+  // 现在只有新打开的事件才算「新消息」，说过/看过的绝不二刷。
+  const fresh = unconsumedEvents();
+  if (fresh.length > 0) {
+    const freshText = fresh
+      .slice(-6)
+      .map((e) => `${e.label}（${agoText(e.at)}）`)
+      .join('、');
+    lines.push(`- 新动向：${freshText}`);
+  }
   if (snap.currentApp) {
     lines.push(`- 最近在用：${snap.currentApp.label}（${agoText(snap.currentApp.at)}打开）`);
   }
@@ -464,11 +524,36 @@ export function buildAppAwarenessBlock(): string {
     lines.push(`- 上一轮机主离开聊天 ${awayMin} 分钟才回来（可能去忙别的/刷别的了）`);
   }
   if (lines.length === 0) return ''; // 开着但还没有任何事件 → 零 token
+  // v6.3 播报水位线：本轮聚合与上一轮完全相同（机主没有任何新动作）→ 硬性防复述指令
+  const sig = aggSignature(snap.recentApps);
+  const unchanged = sig !== null && injectedSig === sig;
+  injectedSig = sig;
+  const rules: string[] = [
+    '（隐私口径：机主已开启应用感知——只上报「打开了什么应用」，App 内内容一律不采集；黑名单里的应用（银行/政务等）你永远看不到，也永远不要声称能看到）',
+  ];
+  if (unchanged) {
+    rules.push(
+      '（数据硬规则：本轮感知数据与上一轮完全一致——机主没有任何新的动作。之前你已经说过的打开次数/使用时长，没有变化就绝对不要再提；禁止翻旧账重复播报同一个数字）',
+    );
+  } else {
+    rules.push('（数据硬规则：打开次数/时长是系统实时计算的——同一个数字你说过一次后，除非次数有了新变化，就不要再说一遍）');
+  }
   return [
     '【应用感知】你能感觉到机主正在用/刚用过什么 App（结合你的人设、记忆和当前聊天上下文自然地聊，不要机械复述清单；机主正在回你消息时，说明TA刚从那个 App 回来找你）：',
     ...lines,
-    '（隐私口径：机主已开启应用感知——只上报「打开了什么应用」，App 内内容一律不采集；黑名单里的应用（银行/政务等）你永远看不到，也永远不要声称能看到）',
+    ...rules,
   ].join('\n');
+}
+
+/**
+ * v6.3 sense-final：构建注入块并消费新事件（三端聊天 systemFull 注入统一入口）。
+ * 返回注入块；构建成功即把当前事件标记已消费——「新动向」只给第一眼看到的那一轮，
+ * 之后的轮次走防复述硬规则（机主实测「打开抖音18次重复播报」根修闭环）。
+ */
+export function buildAppAwarenessBlockAndConsume(): string {
+  const block = buildAppAwarenessBlock();
+  if (block) markAwarenessConsumed();
+  return block;
 }
 
 /* ---------------- 三场景数据底座 ---------------- */

@@ -65,6 +65,7 @@ import { collectWbBlocks, wbRulesBlock, wbScanText } from '@/lib/ios/worldbook';
 import { buildMomentsChatBlock } from '@/lib/moments';
 import { getTimeAware, buildTimeAwareBlock } from '@/lib/time-aware';
 import { expressStyleTtsSpeed, isTtsConfigured, speakUserTts, stopSpeaking } from '@/lib/ios/tts-client';
+import { noteGlobalEngagement } from '@/lib/ios/session-active';
 // 通话语音识别：Web Speech（浏览器原生实时识别）为主；第十六轮起兜底升级为 transcribeBlob
 // 三级链（① SenseVoice 端侧 ② 用户配置的 OpenAI 兼容 STT ③ 内置 z-ai ASR 免配置）
 import { transcribeBlob } from '@/lib/ios/cabin-voice';
@@ -708,6 +709,9 @@ function CallScreen({
       const proactive = opts?.proactive === true;
       setError('');
       if (userText) proactiveCountRef.current = 0; // 用户开口：主动连发计数归零
+      // v6.3 sense-final 会话活跃心跳：语音通话用户开口 = 机主与 TA 真实互动
+      // （吃醋 tick 会话活跃门语音侧点位；50 分钟误触发根修三通道之一）
+      if (userText) noteGlobalEngagement('voice', contact?.id);
       // 自己的号码（user）：对方不说话、也不用回复 —— 发出去的话只留字幕
       if (contact?.kind === 'user') {
         if (userText) {

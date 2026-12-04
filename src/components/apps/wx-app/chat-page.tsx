@@ -127,7 +127,7 @@ import {
 } from '@/lib/perception';
 import { useEnterSend, setEnterSend, guardEnterToSend } from '@/lib/enter-send';
 // Task 2 应用实时感知：机主正在用什么 App（两级隐私开关；空数据零 token）+ 采集循环启动
-import { buildAppAwarenessBlock, startAppAwarenessLoop } from '@/lib/ios/app-awareness';
+import { buildAppAwarenessBlockAndConsume, startAppAwarenessLoop } from '@/lib/ios/app-awareness';
 // v1.3 Shizuku 自主权：[手机操作:命令] 标记的执行器 + 按开关动态注入的教学规则（设置 APP → AI 动手）
 import { buildShizukuAutonomyRules, enqueuePhoneOp, phoneOpVerb, shortPhoneOpText } from '@/lib/ios/device-autonomy';
 import { pushToolStatusBubble, updateToolStatusById } from '@/lib/ios/tool-status-bubble';
@@ -2821,7 +2821,7 @@ export function ChatPage({
     void prewarmPerception(sessionKey);
     // Task 2 应用实时感知：机主正在用/刚用过什么 App 注入 system（两级隐私开关：总开关关
     // 返回空串零 token；黑名单应用永远不可见）；同时启动采集循环（模块级单例，重复调用无害）
-    const appAwarenessBlock = buildAppAwarenessBlock();
+    const appAwarenessBlock = buildAppAwarenessBlockAndConsume();
     startAppAwarenessLoop();
     // 世界书：扫描「最新用户消息 + 最近 8 条上下文」，命中触发词的条目按插入位置分组注入
     //（每本书独立包裹成【世界设定开始】/【世界设定结束】块；系统/角色定义前后进 system，

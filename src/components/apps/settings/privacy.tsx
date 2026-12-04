@@ -24,6 +24,24 @@ import {
   removeFromPrivacyBlacklist,
   setPrivacyMaster,
 } from '@/lib/ios/app-awareness';
+// v6.3 sense-final 感知日志面板（机主令：可查可清空）
+import { getAppAwarenessSnapshot, clearAwarenessCache, type AppAwarenessEvent } from '@/lib/ios/app-awareness';
+
+/** 事件时间 → 「x 分钟前」短文案（日志面板用） */
+function agoOf(at: number): string {
+  const sec = Math.max(0, Math.round((Date.now() - at) / 1000));
+  if (sec < 60) return `${sec} 秒前`;
+  const min = Math.round(sec / 60);
+  if (min < 60) return `${min} 分钟前`;
+  return `${Math.floor(min / 60)} 小时${min % 60 > 0 ? ` ${min % 60} 分` : ''}前`;
+}
+
+/** 采集通道 → 短标签 */
+const SOURCE_LABEL: Record<AppAwarenessEvent['source'], string> = {
+  'native-usage': '使用统计',
+  'native-a11y': '无障碍',
+  'web-sim': '网页',
+};
 
 /** 黑名单条目展示名：KNOWN_APP_NAMES 命中用中文名，否则裸包名 */
 function pkgName(pkg: string): string {
@@ -57,6 +75,13 @@ export function PrivacyPage({ onBack }: { onBack: () => void }) {
   const [input, setInput] = useState('');
   const [addError, setAddError] = useState('');
   const [defaultOpen, setDefaultOpen] = useState(false);
+  // v6.3 感知日志面板：最近事件（可查可清空）；开关关闭时日志永远为空（停采集+清缓存）
+  const [logEvents, setLogEvents] = useState<AppAwarenessEvent[]>(() => getAppAwarenessSnapshot().events.slice().reverse());
+  const refreshLog = (): void => setLogEvents(getAppAwarenessSnapshot().events.slice().reverse());
+  const clearLog = (): void => {
+    clearAwarenessCache();
+    refreshLog();
+  };
 
   /** 总开关：开 = 启动采集循环；关 = 停采集 + 停上报 + 清空已缓存数据（setPrivacyMaster
    * 内部一步三停：clearAwarenessCache + stopAppAwarenessLoop，页面无需重复调用） */
@@ -196,6 +221,65 @@ export function PrivacyPage({ onBack }: { onBack: () => void }) {
             </div>
           )}
         </GrayCard>
+      </div>
+
+      {/* —— v6.3 感知日志（可查可清空） —— */}
+      <div className="mt-5">
+        <SectionLabel
+          icon={Eye}
+          tone={TONE_BLUE}
+          right={
+            <span className="flex items-center gap-2">
+              <span className="text-[12px] text-zinc-500">{logEvents.length} 条</span>
+              <button
+                type="button"
+                onClick={refreshLog}
+                aria-label="刷新感知日志"
+                className="rounded-full bg-black/[0.05] px-2 py-0.5 text-[11px] text-zinc-600 transition active:bg-black/[0.1]"
+              >
+                刷新
+              </button>
+            </span>
+          }
+        >
+          感知日志（AI 看到的就是你看到的）
+        </SectionLabel>
+        <GroupCard>
+          {logEvents.length === 0 ? (
+            <div className="flex min-h-[52px] items-center px-4 text-[13.5px] text-zinc-500">
+              {master ? '还没有任何应用打开事件——总开关开着，打开 App 就会出现在这里' : '总开关已关闭——不采集、不上报、无缓存'}
+            </div>
+          ) : (
+            <div className="max-h-96 overflow-y-auto px-4 py-1" aria-label="最近感知事件列表">
+              {logEvents.map((ev, i) => (
+                <div key={`${ev.pkg}-${ev.at}-${i}`} className="flex min-h-[40px] items-center gap-2.5 border-b border-black/[0.04] py-1.5 last:border-0">
+                  <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: i === 0 ? '#34C759' : 'rgba(0,0,0,0.15)' }} aria-hidden />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[14px]">{ev.label || pkgName(ev.pkg)}</span>
+                    <span className="mt-0.5 block truncate text-[11px] text-zinc-500">{SOURCE_LABEL[ev.source] ?? ev.source} · {ev.pkg}</span>
+                  </span>
+                  <span className="shrink-0 text-[11.5px] text-zinc-500">{agoOf(ev.at)}</span>
+                </div>
+              ))}
+            </div>
+          )}
+          {logEvents.length > 0 && (
+            <div className="border-t border-black/[0.05] px-4 py-2.5">
+              <button
+                type="button"
+                onClick={clearLog}
+                aria-label="清空感知日志"
+                className="flex min-h-[36px] w-full items-center justify-center gap-1.5 rounded-[12px] bg-[#FF3B30]/10 text-[13.5px] font-medium text-[#FF3B30] transition active:bg-[#FF3B30]/20"
+              >
+                <Trash2 className="h-4 w-4" strokeWidth={2.1} aria-hidden />
+                清空全部感知记录
+              </button>
+            </div>
+          )}
+        </GroupCard>
+        <p className="mt-2 px-1 text-[12px] leading-relaxed text-zinc-500">
+          最近 20 条应用打开事件（仅内存、不落盘）。总开关关闭后这里永远为空。
+        </p>
       </div>
 
       {/* —— 隐私承诺 —— */}

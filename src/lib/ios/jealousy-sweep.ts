@@ -91,6 +91,8 @@ const SWEEP_ITEMS: SweepItem[] = [
   { name: 'getRecentNotifications', label: '真实手机通知栏', timeoutMs: SWEEP_ITEM_TIMEOUT_MS, device: true },
   { name: 'getBatteryStatus', label: '真实手机电量', timeoutMs: SWEEP_ITEM_TIMEOUT_MS, device: true },
   { name: 'getVolume', label: '真实手机音量', timeoutMs: SWEEP_ITEM_TIMEOUT_MS, device: true },
+  { name: 'getNowPlaying', label: '正在听的歌', timeoutMs: SWEEP_ITEM_TIMEOUT_MS, device: true },
+  { name: 'getStepCount', label: '今日步数', timeoutMs: SWEEP_ITEM_TIMEOUT_MS, device: true },
   { name: 'takeScreenshot', label: '真实手机截屏偷窥', timeoutMs: SWEEP_SCREENSHOT_TIMEOUT_MS, device: true },
 ];
 

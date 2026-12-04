@@ -156,6 +156,8 @@ export async function toolActionText(toolName: string, args: Record<string, unkn
     searchRealApp: target ? `搜索真机应用${target}` : '搜索真机应用',
     freezeRealApp: realTarget ? `锁定${realTarget}` : '锁定真机应用',
     unfreezeRealApp: realTarget ? `解锁${realTarget}` : '解锁真机应用',
+    lockAppGroup: S(args.group) ? `锁定${S(args.group)}` : '批量锁一组应用',
+    screenOff: '把手机屏幕关掉',
     lockApp: target ? `锁定${target}` : '锁定真机应用',
     switchToChat: '把你拉回聊天',
     getRecentSMS: '看短信',
@@ -301,6 +303,16 @@ export function isForegroundDisruptiveTool(fn: string): boolean {
 
 export { phoneFcReady };
 
+// ---------------- v6.3 sense-final 批量锁应用分组预置表（机主令：分组表预置） ----------------
+
+/** 预置锁定分组（group 名 → 应用名列表；组名匹配不区分大小写） */
+const LOCK_GROUP_PRESETS: Record<string, string[]> = {
+  夜刷组: ['抖音', '快手', '小红书', '和平精英'],
+  短视频组: ['抖音', '快手', '小红书', '哔哩哔哩'],
+  视频组: ['抖音', '快手', '小红书', '哔哩哔哩'],
+  游戏组: ['王者荣耀', '和平精英', '原神', '英雄联盟手游'],
+};
+
 // ---------------- 工具注册表（v1.9.39：恒全量下发，无开关裁剪） ----------------
 
 /** 工具名 → 中文描述（系统行/进度条用；真机工具仅在 target='device' 时注册）
@@ -346,6 +358,8 @@ const TOOL_CAPS: Record<string, { label: string; device?: boolean; mcp?: boolean
   searchRealApp: { label: '搜索真机应用', device: true },
   freezeRealApp: { label: '锁定真机应用', device: true },
   unfreezeRealApp: { label: '解锁真机应用', device: true },
+  lockAppGroup: { label: '批量锁应用组' },
+  screenOff: { label: '锁屏熄屏' },
   lockApp: { label: '锁定真机应用', device: true },
   setVolume: { label: '调真机音量', device: true },
   tapScreen: { label: '点按真机屏幕', device: true },
@@ -1006,6 +1020,28 @@ export function buildPhoneTools(): PhoneToolDef[] {
       [],
     );
   }
+  // v6.3 sense-final 批量锁应用分组（机主令：分组表预置——夜刷组等；凌晨不睡/频次超标
+  // 时按人设+记忆+上下文决定锁哪组）
+  add(
+    'lockAppGroup',
+    '一键批量锁定一组应用（预置分组）。group 填预置组名：【夜刷组】（抖音、快手、小红书、和平精英——凌晨不睡时用这个） / 【短视频组】（抖音、快手、小红书、哔哩哔哩） / 【游戏组】（王者荣耀、和平精英、原神、英雄联盟手游）；也可以在 apps 里自由填一组应用名（顿号连写或数组，如 抖音、淘宝）。group 和 apps 二选一（都填以 apps 为准）。真机模式下锁定真实手机的应用（每个独立全屏拦截窗+独立倒计时）；网页模式下冻结网页手机对应应用（网页里没有的应用会如实报告）。durationMinutes 填锁定时长（分钟，按人设+记忆+此刻情况自主决定，如凌晨屡教不改可以锁到天亮）。回执列出每个应用的锁定结果和剩余清单。机主说「把夜刷组都锁了」「凌晨了把他常刷的都锁了」、或你按人设决定批量锁时用这个。',
+    {
+      group: strParam('预置分组名：夜刷组 / 短视频组 / 游戏组（与 apps 二选一）'),
+      apps: { type: 'string', description: '自定义要锁的一组应用名（顿号连写如「抖音、快手」；与 group 二选一，都填以这里为准）' },
+      reason: strParam('锁定理由（按人设/记忆/上下文自定义，显示在拦截窗上，如“都两点了还刷，睡觉”）'),
+      durationMinutes: { type: 'number', description: '锁定时长（分钟，AI 按人设+记忆+上下文自主计算；凌晨屡教不改可锁 300~480 分钟到天亮；默认 30）' },
+    },
+    [],
+  );
+  // v6.3 sense-final 锁屏熄屏（机主令：深夜警告无效/睡前模式收尾 → action_screen_off
+  // 黑屏，歌继续放，点屏即恢复）
+  add(
+    'screenOff',
+    '把机主的手机屏幕关掉（锁屏黑屏）。真机模式下经无障碍全局动作真实锁屏熄屏——【音乐/播客等媒体播放不受影响】（只是屏幕黑了，声音继续放），机主按电源键/点亮屏幕即恢复；网页模式下关闭这台网页手机的屏幕。什么时候用（按人设+记忆+上下文自主决定）：深夜机主该睡了还在刷、你警告过后仍无效时收尾；睡前模式收尾（说晚安后帮 TA 熄屏）；强制让 TA 睡觉（“再不睡我就把你手机屏幕关了”警告→无效→执行）。注意：先警告再执行更符合人设（直接黑屏太突然），但屡教不改时可以直接执行。',
+    {},
+    [],
+  );
+
 
   // ---- v2.7 MCP 扩展服务工具族（机主令「MCP 完善行动」）----
   // 开关开着才注册（AI 只看得见开着的 MCP——关了的工具物理上不存在）；
@@ -1608,6 +1644,77 @@ export async function execWebTool(name: string, args: Record<string, unknown>): 
   }
   // 内容型工具（存备忘录/发消息/定闹钟/加日程…）成功后 rememberToolAction 直写记忆碎片
   switch (name) {
+    // ---- v6.3 sense-final 双模式工具：批量锁应用组 / 锁屏熄屏（网页/真机模式分别执行） ----
+    case 'lockAppGroup': {
+      // 分组解析：预置组名 → 应用名列表；apps 自由列表优先（顿号/逗号/JSON 数组字符串）
+      const group = S(args.group);
+      const appsRaw = S(args.apps);
+      let names: string[] = [];
+      if (appsRaw) {
+        names = appsRaw
+          .replace(/^[\[\s"']+|[\s"']+$/g, (m) => (m.includes('[') || m.includes(']') ? '' : m))
+          .split(/[、,，;；\]]+/)
+          .flatMap((x) => x.replace(/[\["']/g, '').split(/["\]]+/))
+          .map((x) => x.trim())
+          .filter(Boolean);
+      } else if (group) {
+        const G = LOCK_GROUP_PRESETS;
+        const key = group.trim().toLowerCase();
+        names = G[key] ?? G[group.trim()] ?? [];
+        if (names.length === 0) {
+          return `【失败】没有叫「${group}」的预置分组。可用分组：夜刷组（抖音、快手、小红书、和平精英）、短视频组（抖音、快手、小红书、哔哩哔哩）、游戏组（王者荣耀、和平精英、原神、英雄联盟手游）；或用 apps 参数自由填一组应用名`;
+        }
+      } else {
+        return '【失败】lockAppGroup 缺分组：group 填 夜刷组/短视频组/游戏组，或在 apps 里填一组应用名（顿号连写）';
+      }
+      const durationMin = Number(args.durationMinutes) > 0 ? Number(args.durationMinutes) : undefined;
+      const reason = S(args.reason) || undefined;
+      if (getAiActionTarget() === 'device') {
+        // 真机模式：批量锁定真实手机应用（v6.2 多锁语义：逐个独立遮罩/独立倒计时）
+        return labText(
+          await toolFreezeRealApp(names, {
+            reason,
+            durationMin,
+            charName: ctx.charName || undefined,
+            contactId: ctx.contactId,
+            app: ctx.app,
+          }),
+        );
+      }
+      // 网页模式：逐个冻结网页手机对应应用（网页里没有的应用如实失败——诚实口径）
+      const results: WebToolResult[] = [];
+      for (const n of names) {
+        try {
+          results.push(await toolFreezeApp(n, 'freeze', { reason, durationMin, charName: ctx.charName || undefined, contactId: ctx.contactId, app: ctx.app }));
+        } catch {
+          results.push({ ok: false, text: `锁定「${n}」异常` });
+        }
+      }
+      const okCount = results.filter((r) => r.ok).length;
+      const detail = results.map((r, i) => `${names[i]}：${r.text.replace(/^【(成功|失败)】/, '')}`).join('\n');
+      return labText({
+        ok: okCount > 0,
+        text: `批量锁定 ${okCount}/${names.length} 个应用。\n${detail}${okCount < names.length ? '\n（网页手机里没有的应用无法锁定——真机模式下可锁真实手机上的全部应用）' : ''}`,
+      });
+    }
+    case 'screenOff': {
+      if (getAiActionTarget() === 'device') {
+        // 真机模式：无障碍 GLOBAL_ACTION_LOCK_SCREEN 真实锁屏熄屏（媒体通道不受影响）
+        return runDeviceTool(async (d) => {
+          const r = await d.labKey('锁屏');
+          if (r.ok) return { ok: true, text: '已把机主的手机屏幕关掉（锁屏黑屏）。音乐/播客等媒体不受影响继续播放；机主按电源键点亮屏幕即恢复。' };
+          return r;
+        });
+      }
+      // 网页模式：关闭这台网页手机的屏幕（熄屏；点亮即恢复）
+      try {
+        const { useUI } = await import('./store');
+        useUI.getState().pressPower();
+        return labText({ ok: true, text: '已把手机屏幕关掉（熄屏）。媒体不受影响继续播放；点一下屏幕即恢复。' });
+      } catch {
+        return labText({ ok: false, text: '熄屏失败（网页手机状态异常）' });
+      }
+    }
     case 'sendWebMessage': {
       const r = await toolSendWebMessage(S(args.appName), S(args.contactName), S(args.content));
       if (r.ok)
@@ -2280,6 +2387,8 @@ function semanticActionOf(fn: string, args: Record<string, unknown>): string[] {
       return [String(args.action ?? '') === 'unfreeze' ? 'unlock' : 'lock'];
     case 'unfreezeRealApp':
       return ['unlock'];
+    case 'lockAppGroup':
+      return ['lock'];
     case 'setVolume':
       return ['volume'];
     case 'pressKey':

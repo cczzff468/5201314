@@ -122,7 +122,7 @@ import {
 } from '@/lib/perception';
 import { useEnterSend, setEnterSend, guardEnterToSend } from '@/lib/enter-send';
 // Task 2 应用实时感知：机主正在用什么 App（两级隐私开关；空数据零 token）+ 采集循环启动
-import { buildAppAwarenessBlock, startAppAwarenessLoop } from '@/lib/ios/app-awareness';
+import { buildAppAwarenessBlockAndConsume, startAppAwarenessLoop } from '@/lib/ios/app-awareness';
 // 多账号 v2（Task 40-2b）：kv 裸键自动按 qq 当前账号作用域；purge 限账号用 kvKeysByPrefix+kvDelRaw
 import { kvGet, kvSet, kvDel } from '@/lib/ios/idb-kv';
 // 多账号（Task 40 v2）：注册表/切换/创建走 per-app accounts API；QQ 登录态等 LS 键每次经 accLs(key,'qq')
@@ -2700,7 +2700,7 @@ export function ChatPage({
     void prewarmPerception(sessionKey);
     // Task 2 应用实时感知：机主正在用/刚用过什么 App 注入 system（两级隐私开关：总开关关
     // 返回空串零 token；黑名单应用永远不可见）；同时启动采集循环（模块级单例，重复调用无害）
-    const appAwarenessBlock = buildAppAwarenessBlock();
+    const appAwarenessBlock = buildAppAwarenessBlockAndConsume();
     startAppAwarenessLoop();
     // 世界书：扫描「最新用户消息 + 最近 8 条上下文」，命中触发词的条目按插入位置分组注入
     //（每本书独立包裹成【世界设定开始】/【世界设定结束】块；系统/角色定义前后进 system，

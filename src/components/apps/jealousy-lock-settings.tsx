@@ -319,18 +319,59 @@ export function JealousyLockSection({
 
           <div className={`border-t ${dividerCls}`} />
 
-          {/* v2.0 定时暗中观察 */}
-          <Stepper
-            label="暗中观察间隔"
-            hint="每隔多久看一眼（默认 15）"
-            value={cfg.watchMin}
-            min={5}
-            max={120}
-            step={5}
-            unit="分钟"
-            testId={`${prefix}-watch-min`}
-            onChange={(v) => patch({ watchMin: v })}
-          />
+          {/* v6.3 sense-final 查岗频次档位（机主令：关 / 每10分 / 每20分 / 每30分 / 每小时 / 自定义） */}
+          <div className="w-full px-4 py-2.5">
+            <span className="flex min-w-0 items-center gap-2.5">
+              <Clock size={17} strokeWidth={1.9} className="shrink-0 text-black/50 dark:text-white/50" aria-hidden />
+              <span className="min-w-0">
+                <span className="block text-[14.5px]">查岗频次</span>
+                <span className="mt-0.5 block text-[11.5px] leading-tight text-black/40 dark:text-white/40">
+                  TA 每隔多久暗中观察一次（会话活跃中自动跳过，绝不重复查岗）
+                </span>
+              </span>
+            </span>
+            <div className="mt-2 flex flex-wrap gap-1.5" role="radiogroup" aria-label="查岗频次档位">
+              {([
+                ['off', '关'],
+                ['10', '每10分'],
+                ['20', '每20分'],
+                ['30', '每30分'],
+                ['60', '每小时'],
+                ['custom', '自定义'],
+              ] as const).map(([tier, label]) => (
+                <button
+                  key={tier}
+                  type="button"
+                  role="radio"
+                  aria-checked={cfg.watchTier === tier}
+                  data-testid={`${prefix}-watch-tier-${tier}`}
+                  onClick={() => patch({ watchTier: tier })}
+                  className={`min-h-[36px] rounded-full border px-3 text-[12.5px] transition-colors ${
+                    cfg.watchTier === tier
+                      ? 'border-[#ff5c8a] bg-[#fff0f4] text-[#c2255c] dark:border-[#ff5c8a]/70 dark:bg-[#ff5c8a]/[0.14] dark:text-[#ffb3c8]'
+                      : 'border-black/[0.12] text-black/60 active:bg-black/[0.04] dark:border-white/[0.16] dark:text-white/60 dark:active:bg-white/[0.08]'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            {cfg.watchTier === 'custom' ? (
+              <div className="mt-2.5">
+                <Stepper
+                  label="自定义间隔"
+                  hint="每隔多久看一眼（默认 15）"
+                  value={cfg.watchMin}
+                  min={5}
+                  max={120}
+                  step={5}
+                  unit="分钟"
+                  testId={`${prefix}-watch-min`}
+                  onChange={(v) => patch({ watchMin: v })}
+                />
+              </div>
+            ) : null}
+          </div>
 
           <div className={`border-t ${dividerCls}`} />
 

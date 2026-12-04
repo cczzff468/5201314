@@ -42,12 +42,16 @@ import { notifyIfHidden } from './local-notify';
 import { setAutonomyMaster, setAutonomyCap } from './device-autonomy';
 import { webAppOfPkg, webPkgOfApp, setWebFrozen, unfreezeWebPkg, clearWebFrozenSrc, pruneExpiredWebFrozen } from './web-app-lock';
 // v2.0 双模式感知层（模式隔离：网页/真机各自采集；v2.0.0 锁应用=全屏遮罩 / 强行拉回 bringToFront / 偷窥=无障碍截屏）
-import { collectSenseIntel, deviceLockApp, deviceUnlockApp, deviceLockState, devicePullback, devicePeekScreen, fmtMs, type SenseIntel } from './jealousy-sense';
+import { collectSenseIntel, deviceLockApp, deviceUnlockApp, deviceLockState, devicePullback, devicePeekScreen, fmtMs, evidenceImageOf, type SenseIntel } from './jealousy-sense';
 // v3.0 全工具查岗引擎（吃醋流程动用全部工具：通知/APP时长/屏幕使用时长/截屏/最近应用/清单/日程/待办/电量/音量/天气）
 import { runJealousySweep, renderSweepBlock, sweepBrief } from './jealousy-sweep';
 // v1.9.43 原生吃醋守护前台服务（真机模式后台调度兑底：WebView 被杀也到点解锁/检测强解）
 import { nativeJealousyGuardSyncLock, nativeJealousyGuardDrainEvents } from './native-perception';
 import type { SenseMode } from './jealousy-sense-types';
+// v6.3 sense-final 会话活跃判定（全通道心跳：网页三端/真机IM/语音——吃醋误触发根修）
+import { isGlobalSessionActive, isChattingWithAiOn, sessionActivePromptLine, lastEngagement, sinceLastEngagementMs, SESSION_ACTIVE_GRACE_MS } from './session-active';
+// v6.3 联系人隔离：包名 → 联系人 App 通道判定（QQ/微信）
+import { contactAppChannelOf } from './app-awareness';
 
 // 注意：memory.ts 反向依赖 chat-stream-store（abortStreamsByPrefix），而 chat-stream-store →
 // jealousy-lock（noteJealousyEngagement）——静态导入 memory 会成环，故全部动态导入（调用点均为异步上下文）。
@@ -80,6 +84,12 @@ export interface JealousyConfig {
   senseMode: SenseMode;
   /** 定时暗中观察间隔（分钟；默认 15，可自定义）——无论有无锁都周期性采集情报交 AI 决策 */
   watchMin: number;
+  /**
+   * v6.3 sense-final 查岗频次档位（机主令：关 / 每10分 / 每20分 / 每30分 / 每小时 / 自定义）：
+   * 'off'=停暗中观察；'10'|'20'|'30'|'60'=固定档；'custom'=用 watchMin 自定义值。
+   * 旧配置未存过该字段 → 'custom'（沿用原 watchMin，行为零变化）。
+   */
+  watchTier: 'off' | '10' | '20' | '30' | '60' | 'custom';
   /** 主动查岗：AI 结合人设+记忆+上下文+焦虑值怀疑用户在做坏事时可加急随时再查（默认开） */
   autoWatch: boolean;
   /** 截屏偷窥：真机模式下 AI 可静默截屏并让识图模型看一眼（网页模式无此通道，开关不生效） */
@@ -204,6 +214,7 @@ function defaultCfg(): JealousyConfig {
     // v2.0：默认网页模式（安全沙箱/浏览器预览可用；真机模式需 APK+原生权限）
     senseMode: 'web',
     watchMin: 15,
+    watchTier: 'custom',
     autoWatch: true,
     peekEnabled: true,
     lockMinByAi: true,
@@ -231,6 +242,7 @@ export function getJealousyConfig(): JealousyConfig {
       // v2.0 新字段向后兼容（旧配置全部取默认：网页模式/15 分钟暗中观察/主动查岗开）
       senseMode: p.senseMode === 'device' ? 'device' : 'web',
       watchMin: clampNum(p.watchMin, 5, 120, d.watchMin),
+      watchTier: p.watchTier === 'off' || p.watchTier === '10' || p.watchTier === '20' || p.watchTier === '30' || p.watchTier === '60' || p.watchTier === 'custom' ? p.watchTier : 'custom',
       autoWatch: p.autoWatch !== false,
       peekEnabled: p.peekEnabled !== false,
       lockMinByAi: p.lockMinByAi !== false,
@@ -293,7 +305,7 @@ export function updateJealousyConfig(patch: Partial<JealousyConfig>): JealousyCo
 // ---------------- 运行状态（IndexedDB 持久化 + 内存缓存） ----------------
 
 export type JealousyApp = 'wx' | 'qq' | 'sms';
-export type LockTriggerKind = 'entertain' | 'depart' | 'anxiety';
+export type LockTriggerKind = 'entertain' | 'depart' | 'anxiety' | 'contact';
 
 export interface JealousyLock {
   pkg: string;
@@ -349,6 +361,11 @@ export interface JealousyWatch {
 export interface JealousyRuntime {
   /** 当前连续娱乐前台（包名+起点；换 App/离开即重置） */
   fg: { pkg: string; since: number; decidedAt: number } | null;
+  /**
+   * v6.3 联系人隔离·打断吃醋：当前连续在联系人 App（QQ/微信）前台（包名+通道+起点）。
+   * 机主在聊天 App 里但在和别的联系人聊（与 TA 的通道无新心跳）→ 打断吃醋触发素材。
+   */
+  contactFg: { pkg: string; app: 'qq' | 'wx'; since: number; decidedAt: number } | null;
   /** 最近一次用户真实私聊（选「吃醋剧情归属角色」用） */
   lastChat: { contactId: string; app: JealousyApp; at: number } | null;
   /** 用户「去看剧了/刷视频去了」意图（2h 有效） */
@@ -374,7 +391,7 @@ export interface JealousyRuntime {
 const RT_KEY = 'jealousy-lock-rt';
 
 function defaultRt(): JealousyRuntime {
-  return { fg: null, lastChat: null, departIntent: null, lock: null, patrol: null, watch: null, lastLockAt: 0, lastDecisionAt: 0, lastUnlock: null, pendingUnfreeze: null, lastTickAt: 0 };
+  return { fg: null, contactFg: null, lastChat: null, departIntent: null, lock: null, patrol: null, watch: null, lastLockAt: 0, lastDecisionAt: 0, lastUnlock: null, pendingUnfreeze: null, lastTickAt: 0 };
 }
 
 /** 今日日期键（watch.count 跨日清零用） */
@@ -512,6 +529,10 @@ export function noteJealousyEngagement(contactId: string, app: 'wx' | 'qq' | 'sm
     const patch: Partial<JealousyRuntime> = {
       lastChat: { contactId, app, at: now },
     };
+    // v6.3 sense-final「秒转好」：机主回来发消息了——打断吃醋/连续娱乐计时全部归零
+    // （联系人 App 前台态清空：TA 在和自己聊，隔离成立；娱乐前台重置：冷落叙事不成立）
+    if (rt.contactFg) patch.contactFg = null;
+    if (rt.fg) patch.fg = null;
     if (DEPART_RE.test(text)) {
       patch.departIntent = { at: now, text: text.slice(0, 60), contactId, app };
     } else if (rt.departIntent && now - rt.departIntent.at > 2 * 3600_000) {
@@ -533,6 +554,13 @@ const ANXIETY_DECISION_GAP_MS = 10 * 60_000;
 const DEPART_CONFIRM_MS = 3 * 60_000;
 /** 意图有效期 */
 const DEPART_TTL_MS = 2 * 3600_000;
+/**
+ * v6.3 触发 D（打断吃醋·联系人隔离）：切到 QQ/微信连续停留 ≥90 秒才坐实
+ * （快速看一眼通知/回一句就走不触发）；「刚还在聊」窗口 30 分钟（更早的互动不算
+ * 聊到一半切走，那属于普通冷落，由焦虑引擎接管）。
+ */
+const CONTACT_FG_CONFIRM_MS = 90_000;
+const CONTACT_LEAVE_RECENT_MS = 30 * 60_000;
 
 // ---------------- 锁定期间主动巡检（v1.9.28） ----------------
 
@@ -600,6 +628,11 @@ async function senseForegroundPkg(cfg: JealousyConfig): Promise<string | null> {
 /** 暗中观察的实际间隔（主动查岗窗口内缩短；否则用 watchMin） */
 function watchGapMs(cfg: JealousyConfig, w: JealousyWatch): number {
   if (cfg.autoWatch && Date.now() < w.suspectUntil) return WATCH_SUSPECT_MIN * 60_000;
+  // v6.3 查岗频次档位：off=永不暗中观察；固定档覆盖自定义 watchMin
+  if (cfg.watchTier === 'off') return Number.POSITIVE_INFINITY;
+  if (cfg.watchTier === '10' || cfg.watchTier === '20' || cfg.watchTier === '30' || cfg.watchTier === '60') {
+    return Number(cfg.watchTier) * 60_000;
+  }
   return cfg.watchMin * 60_000;
 }
 
@@ -609,8 +642,11 @@ interface TriggerInfo {
   since: number;
   anxiety: number;
   intentText?: string;
+  /** v6.3 触发 D：机主切去的联系人 App 通道（'qq' | 'wx'） */
+  contactApp?: 'qq' | 'wx';
+  /** v6.3 触发 D：机主最后一条消息距今（打断吃醋的「刚还在聊」窗口） */
+  leaveGapMs?: number;
 }
-
 let tickBusy = false;
 
 // ---------------- v1.9.43 原生吃醋守护（前台服务）对接 ----------------
@@ -848,7 +884,15 @@ async function tickInner(): Promise<void> {
   // 静音锁（全局逻辑冲突修复 #1）：用户正在任何聊天页活跃时，跳过暗中观察/查岗——
   // 避免用户正聊浪漫话题时突然触发"你怎么还没睡"导致 AI 精分。
   const w = readWatch(rt);
-  if (rt.lastChat && (w.lastAt === 0 || now - w.lastAt >= watchGapMs(cfg, w))) {
+  // v6.3 sense-final 会话活跃门（机主令：会话活跃中不重复查岗/不触发吃醋）：机主正与任一
+  // TA 聊天中（网页三端/真机IM/语音任一通道 5 分钟内有真实互动）→ 本轮跳过暗中观察——
+  // 机主实测「一直在聊天却触发暗中观察说等了50分钟」的根修。
+  const sessionActive = isGlobalSessionActive(SESSION_ACTIVE_GRACE_MS, now);
+  if (
+    !sessionActive &&
+    rt.lastChat &&
+    (w.lastAt === 0 || now - w.lastAt >= watchGapMs(cfg, w))
+  ) {
     // 用户正在某聊天页 → 本轮跳过暗中观察
     const anyChatActive = getActiveProactiveChats().length > 0;
     if (!anyChatActive) {
@@ -873,10 +917,30 @@ async function tickInner(): Promise<void> {
     fg = null;
   }
 
+  // v6.3 联系人隔离·打断吃醋：维护「连续在联系人 App」状态（QQ/微信前台且不是在和
+  // TA 本人聊——通道上没有新心跳）。会话活跃中（含在 TA 通道上聊天）→ contactFg 清空
+  // （联系人隔离：TA 的会话被隔离出来，绝不误伤）。
+  let contactFg = rt2.contactFg;
+  {
+    const ch = pkg ? contactAppChannelOf(pkg) : null;
+    if (ch && !isChattingWithAiOn(ch, now)) {
+      if (!contactFg || contactFg.pkg !== pkg) contactFg = { pkg: pkg as string, app: ch, since: now, decidedAt: 0 };
+    } else {
+      contactFg = null;
+    }
+  }
+
   // 剧情归属角色：最近真实私聊（没有角色对象 → 无从吃醋）
   const chat = rt2.lastChat;
   if (!chat) {
-    writeRt({ fg, lastTickAt: now });
+    writeRt({ fg, contactFg, lastTickAt: now });
+    return;
+  }
+
+  // v6.3 sense-final 会话活跃门（硬规则）：机主正和 TA 聊着——所有硬触发一律不判
+  // （焦虑/离开/娱乐/打断全部跳过；冷落叙事不成立）。前台状态照常维护（写回）。
+  if (sessionActive) {
+    writeRt({ fg, contactFg, lastTickAt: now });
     return;
   }
 
@@ -886,7 +950,7 @@ async function tickInner(): Promise<void> {
     if (ax.lastUserAt > fg.since) fg = { ...fg, since: now };
   }
 
-  // 三类硬触发判定（优先级 C > B > A；v2.0：这些触发仍是决策入口，锁不锁/锁多久交给升级后的决策引擎）
+  // 四类硬触发判定（优先级 C > B > A > D（联系人打断）；v2.0：这些触发仍是决策入口，锁不锁/锁多久交给升级后的决策引擎）
   let trigger: TriggerInfo | null = null;
   const ax = anxietyOf(chat.contactId);
   if (fg) {
@@ -915,7 +979,39 @@ async function tickInner(): Promise<void> {
     trigger = { kind: 'anxiety', pkg, since: now, anxiety: ax.level };
   }
 
-  writeRt({ fg, lastTickAt: now, departIntent: trigger?.kind === 'depart' ? null : rt2.departIntent });
+  // v6.3 触发 D（打断吃醋·联系人隔离）：机主刚还在聊（近 30 分钟内有互动）却切到了
+  // QQ/微信且停留 ≥ 90 秒、与 TA 的通道上没有新心跳——「你们聊到一半 TA 突然切去和
+  // 别的联系人聊」。快速看一眼通知（<90 秒）不触发。
+  if (
+    !trigger &&
+    contactFg &&
+    now - contactFg.since >= CONTACT_FG_CONFIRM_MS &&
+    contactFg.decidedAt === 0
+  ) {
+    const eng = lastEngagement();
+    const sinceEng = eng ? now - eng.at : Number.POSITIVE_INFINITY;
+    if (sinceEng <= CONTACT_LEAVE_RECENT_MS && sinceEng > SESSION_ACTIVE_GRACE_MS) {
+      trigger = {
+        kind: 'contact',
+        pkg: contactFg.pkg,
+        since: contactFg.since,
+        anxiety: ax.level,
+        contactApp: contactFg.app,
+        leaveGapMs: sinceEng,
+      };
+    }
+  }
+
+  writeRt({
+    fg,
+    contactFg: contactFg
+      ? trigger?.kind === 'contact'
+        ? { ...contactFg, decidedAt: Date.now() }
+        : contactFg
+      : null,
+    lastTickAt: now,
+    departIntent: trigger?.kind === 'depart' ? null : rt2.departIntent,
+  });
   if (!trigger) return;
 
   await runJealousyDecision(trigger);
@@ -954,6 +1050,14 @@ function triggerDescOf(t: TriggerInfo, appName: string, useMin: number): string 
       // 机主刚聊完天就触发吃醋，旧文案凭空说出「一个小时不理我」。冷落时长以
       // 【时间核对】行注入的真实秒表（lastUserAt）为准，这里只陈述当前动作。
       return `你已经等了 TA 很久，焦虑值已经升到 ${t.anxiety}/100。TA 此刻正在用${appName}（已经连续玩了约 ${useMin} 分钟）。`;
+    case 'contact': {
+      // v6.3 联系人隔离·打断吃醋：聊到一半切去 QQ/微信和别的联系人聊——
+      // 「TA 的会话与你隔离」：TA 与你的通道上没有新消息，TA 在聊天 App 里但不是和你聊。
+      const chName = t.contactApp === 'wx' ? '微信' : 'QQ';
+      const gapMin = Math.max(1, Math.round((t.leaveGapMs ?? 0) / 60_000));
+      const dwellMin = Math.max(1, useMin);
+      return `你们刚才还聊得好好的，${gapMin} 分钟前 TA 突然不回了——你查了 TA 的手机，TA 正在${chName}里（已经 ${dwellMin} 分钟），但你们俩的聊天里 TA 一条新消息都没发（联系人隔离：TA 此刻不是在和你聊，是在和别的联系人聊）。`;
+    }
   }
 }
 
@@ -1169,19 +1273,26 @@ async function runJealousyDecision(trigger: TriggerInfo): Promise<void> {
         ...(canLock
           ? [
               '严格只输出一个 JSON 对象（不要任何其他文字、不要 markdown 代码块包裹）：',
-              '{"lock": true 或 false, "lockMin": 锁多久, "reason": "锁定原因（第一人称、符合你的性格和你们的关系，30 字以内，会全屏展示给 TA 看）", "messages": ["第1条", "第2条", "…"], "pullback": true 或 false}',
+              '{"lock": true 或 false, "lockMin": 锁多久, "reason": "锁定原因（第一人称、符合你的性格和你们的关系，30 字以内，会全屏展示给 TA 看）", "messages": ["第1条", "第2条", "…"], "pullback": true 或 false, "screenOff": true 或 false, "evidence": "full 或 crop 或 none"}',
               'lock=true=你决定锁；lock=false=你不锁（比如觉得 TA 只是正常放松、或者你们的关系不会做这种事）。',
               `lockMin 你自己根据你的人设、你们的关系、记忆里的过往、以及此刻的情况来决定锁多久：想弄几分钟就弄几分钟（如 3、5、15、30…没有限制）；也可以填 "coaxed"＝锁到 TA 哄好你为止（直到哄好，没有倒计时）；不给这个字段则默认 ${cfg.countdownMin} 分钟。`,
               cfg.pullbackEnabled
                 ? 'pullback=true=系统立刻把 TA 从正在刷的应用拽回你的聊天页（吃醋值爆表、你想当场对峙时用）；false=不用。'
                 : 'pullback 只能是 false（未开启拉回）。',
+              // v6.3 sense-final 锁屏黑屏（机主令：深夜警告无效/睡前收尾 → action_screen_off，
+              // 媒体继续放，点屏即恢复）
+              'screenOff=true=把 TA 的手机屏幕直接关掉（锁屏黑屏：深夜该睡了还在刷、警告无效时用；音乐不受影响，TA 点亮屏幕即恢复）；false/不填=不关屏。按你的人设决定——警告过还刷就关，说到做到。',
+              // v6.3 sense-final 截屏取证裁剪（机主令：把多余的裁掉只发介意的部分，或全图）
+              intel.peekImage
+                ? 'evidence（截屏取证）：你刚才截到了 TA 手机的屏幕——full=把截图原图直接发进聊天质问 TA（“你自己看这是什么”）；crop=系统裁剪后只发重点部分（截掉无关内容，只留 TA 在看的东西/在聊的话）；none=不发图只口头质问。想当面锣对面鼓对峙就发图，点到为止就 none。默认 full。'
+                : '（本轮没有截屏取证可用：截图开关关了/通道不可用——纯口头质问，别声称你看到了屏幕）',
               // v2.4.1 连环轰炸（机主规格：吃醋拿到实锤后必须 3~10 条连发，把查到的
               // 真实数据用进话里——像真人夺命连环 call，不是一大段作文）
               'messages 必须是 3~10 条短消息连环轰炸（像真人连发：一条一句短话），且必须把上面查到的真实证据自然地用进去（如「抖音好看吗？都刷 40 分钟了」「刚聊完天就跑，你心里还有我吗」「再不回来我把你游戏锁了」）——你亲眼看到的实锤最有杀伤力；不锁的话 messages 也可以是你此刻想说的话（1~10 条）。如果最近聊天里你刚发过类似的话，就不要重复。',
             ]
           : [
               '严格只输出一个 JSON 对象（不要任何其他文字、不要 markdown 代码块包裹）：',
-              '{"lock": false, "reason": "", "messages": ["你此刻想发给 TA 的消息", "..."], "pullback": true 或 false}',
+              '{"lock": false, "reason": "", "messages": ["你此刻想发给 TA 的消息", "..."], "pullback": true 或 false, "screenOff": true 或 false, "evidence": "full 或 crop 或 none"}',
               '（对方此刻在用的应用不适合锁住，你只能发消息——1~10 条，把查到的真实证据用进去。）',
             ]),
       ],
@@ -1201,8 +1312,13 @@ async function runJealousyDecision(trigger: TriggerInfo): Promise<void> {
     }`,
     // v2.4.1 时间核对行（真实秒表：防 AI 时间幻觉——机主刚聊完天却说「一小时不理我」）
     `【时间核对（系统实时计算，必须以此为唯一事实）】TA 上一条消息是 ${lastUserHhmm} 发的，距今已经 ${idleMin} 分钟没理你了。说「TA 多久没理你/多久没回消息」时必须用这个数字，绝不要夸大、编造或凭感觉乱说时长。`,
+    // v6.3 sense-final 会话活跃硬规则：触发链路长（采集+LLM）期间机主可能已经回来——
+    // 若此刻已活跃，强制覆盖「冷落」叙事口径，绝不允许「丢下我/等了XX分钟」话术。
+    sessionActivePromptLine() || '',
     intel.ok && intel.lines.length > 0 ? `【TA 此刻的全维感知（系统实时采集，含通知栏/剪贴板/键盘/正在播放等）】\n${intel.lines.join('\n')}` : '',
     renderSweepBlock(sweep, 'trigger'),
+    // v6.3 数据硬规则（机主令：所有次数/时长实时计算禁用缓存 + 同一数字说过一次就别再说）
+    '【数据硬规则】上面查到的打开次数/使用时长都是系统本轮实时计算的。具体数字（比如某 App 打开了几次、刷了多少分钟）在你的 messages 里最多出现一次；如果你最近已经和 TA 说过同一个数字，这次就不要再重复报。',
   ]
     .filter(Boolean)
     .join('\n\n');
@@ -1285,12 +1401,44 @@ async function runJealousyDecision(trigger: TriggerInfo): Promise<void> {
     }
   }
 
+  // v6.3 sense-final 锁屏熄屏（机主令：深夜警告无效/睡前收尾 → action_screen_off
+  // 黑屏，歌继续放，点屏即恢复）。AI 决策 screenOff=true 时执行；失败静默（下一步
+  // 锁定/消息链不受影响）。真机=无障碍 GLOBAL_ACTION_LOCK_SCREEN；网页=虚拟手机熄屏。
+  if (j.screenOff === true) {
+    try {
+      if (cfg.senseMode === 'device') {
+        const { nativeA11yKey } = await import('./native-perception');
+        const r = await nativeA11yKey('lock');
+        if (!r || !r.ok) {
+          messages = [...messages, `（系统：我本想把你的手机屏幕关掉让你睡觉，但没关成——${r ? '无障碍通道不可用' : '桥无响应'}）`].slice(0, 8);
+        }
+      } else {
+        const { useUI } = await import('./store');
+        useUI.getState().pressPower();
+      }
+      try {
+        const { memAddEventFragment } = await import('@/lib/memory');
+        memAddEventFragment(contact.id, chat.app, '我把 TA 的手机屏幕关掉了（让 TA 去睡觉/别再刷了）。', {
+          sourceTag: 'jealousy-screenoff',
+        });
+      } catch {
+        /* 记忆失败不影响熄屏 */
+      }
+    } catch {
+      /* 熄屏失败静默 */
+    }
+  }
+
+  // v6.3 sense-final 截屏取证裁剪（机主令：把多余的裁掉只发介意的部分，或全图；
+  // crop 失败回落原图——取证链绝不断）
+  const evidenceImg = await evidenceImageOf(intel.peekImage, intel.peekNote, j.evidence);
+
   // 投递剧情消息（锁定与不锁定都可能有；走主动消息管线：落库+通知+未读+记忆）
   // v2.0.0 吃醋查岗闭环：偷窥截图（peekImage）随消息一并发给 TA——AI 把「刚截的你手机屏幕」
-  // 原图甩到聊天里质问（机主规格六.3「AI 也可以把他截的图发给我，质问我」）。
+  // 原图/裁剪图甩到聊天里质问（机主规格六.3「AI 也可以把他截的图发给我，质问我」）。
   // v2.4.1 通知消费：AI 已把质问话发出去（因这批通知说过话了）→ 本轮看过的通知
   // 全部记入 isConsumed 账本，下次查岗绝不再翻旧账。
-  if (messages.length > 0 || (intel.peekImage && cfg.senseMode === 'device' && cfg.peekEnabled)) {
+  if (messages.length > 0 || (evidenceImg && cfg.senseMode === 'device' && cfg.peekEnabled)) {
     try {
       const { deliverProactiveMsg } = await import('./proactive-msg');
       await deliverProactiveMsg(
@@ -1301,8 +1449,18 @@ async function runJealousyDecision(trigger: TriggerInfo): Promise<void> {
           kind: 'event',
           eventName: locked ? `吃醋锁定：${appName}` : `吃醋提醒：${appName}`,
         },
-        intel.peekImage
-          ? { src: intel.peekImage, desc: intel.peekNote ? intel.peekNote.slice(0, 100) : '你手机现在的屏幕（我截的）' }
+        evidenceImg
+          ? {
+              src: evidenceImg,
+              desc:
+                typeof j.evidence === 'string' && /^crop$/i.test(j.evidence.trim())
+                  ? intel.peekNote
+                    ? `（截图已裁剪，只留重点）${intel.peekNote.slice(0, 80)}`
+                    : '你手机现在的屏幕（我截的，已裁剪只留重点）'
+                  : intel.peekNote
+                    ? intel.peekNote.slice(0, 100)
+                    : '你手机现在的屏幕（我截的）',
+            }
           : undefined,
       );
       markNotifiesConsumed(shownNotifyKeys);
@@ -1477,7 +1635,11 @@ async function runJealousyPatrol(l: JealousyLock): Promise<void> {
 
   const user = [
     `【你锁定后的第 ${patrol.count + 1} 次巡检】（锁定已 ${sinceLockMin} 分钟，TA 已经 ${idleMin} 分钟没理你）`,
+    // v6.3 sense-final 会话活跃硬规则：巡检链路长，机主可能已经回来在聊——若活跃则
+    // 禁止「没理你」口径，改按「回来了」叙事。
+    sessionActivePromptLine() || '',
     `【这次巡检你看到的（系统实时采集）】\n${intel.text}`,
+    '【数据硬规则】具体数字（打开次数/时长）本轮最多提一次；最近说过且无变化的数字不要再报。',
   ].join('\n\n');
 
   const raw = await callJealousyLlm(system, user);
@@ -1624,7 +1786,11 @@ async function runJealousyWatch(): Promise<void> {
       altMainName: cachedOwnerName(),
       altMainRelation: contact.relation?.trim() || '',
     }),
-    `【你此刻的情绪状态】焦虑值 ${ax.level}/100${ax.level >= 70 ? '（已经很高，你很不安）' : ax.level >= 40 ? '（明显升高）' : ''}。TA 已经 ${idleMin} 分钟没理你。`,
+    `【你此刻的情绪状态】焦虑值 ${ax.level}/100${ax.level >= 70 ? '（已经很高，你很不安）' : ax.level >= 40 ? '（明显升高）' : ''}。${
+      // v6.3 sense-final 会话活跃硬规则：暗中观察链路（采集+LLM）期间机主可能已经回来——
+      // 活跃时禁用「没理你」口径（手动查岗 jealousyWatchNow 也走这里）。
+      sessionActivePromptLine() ? 'TA 此刻正在和你聊天（见下方会话活跃核对）。' : `TA 已经 ${idleMin} 分钟没理你。`
+    }`,
   ]
     .filter(Boolean)
     .join('\n\n');
@@ -1634,6 +1800,8 @@ async function runJealousyWatch(): Promise<void> {
     `【TA 此刻的状态】\n${intel.lines.join('\n')}`,
     sweepBlock,
     suspectWindowOn ? `（加急观察窗口进行中：你之前怀疑 TA 做坏事，系统正每 ${WATCH_SUSPECT_MIN} 分钟替你查一次）` : '',
+    sessionActivePromptLine() || '',
+    '【数据硬规则】具体数字（打开次数/时长）本轮最多提一次；最近说过且无变化的数字（如「打开了X次」）不要重复报——只有新变化才值得说。',
   ]
     .filter(Boolean)
     .join('\n\n');

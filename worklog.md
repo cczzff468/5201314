@@ -4775,3 +4775,30 @@ Stage Summary:
 - 验收铁律落实：5 用例中 ①（麦当劳硬路由+真卡片+人设话术零泄漏）③（锁应用双轨路由）全绿；②卡片渲染 VLM 目检确认（点击深链链路既有验证）；④小红书（MCP 未开启→如实回落）⑤后台回复（bg-relay 机制既有）按既有链路口径
 - 三个产品级 bug 顺手根修：菜单卡空 query 跳过（凭证制漏洞）、同签名工具循环调用刷屏、music 正则漏判
 - mock-llm 成为可复用的 FC 验收基建（请求形状断言）
+
+---
+## 2026-12-04 · v6.3 sense-final：吃醋误触发根修 + 联系人隔离 + 感知数据硬规则 + 查岗频次档位 + 截屏裁剪取证 + 批量锁分组 + 锁屏工具
+
+Task ID: 170
+Agent: 主控 Agent（Z.ai Code）
+Task: 机主令全量——①「刚说定要睡觉了，吃醋流程触发说等了50分钟，我明明一直在聊天」根修 ②「打开抖音18次，之后没开还在说18次」脏数据根修 ③应用感知变联系人隔离 ④吃醋流程用全部工具查（真机打开QQ他就知道）⑤查岗频次档位 ⑥截屏裁剪取证 ⑦批量锁应用分组+锁屏熄屏
+
+Work Log:
+- [P0-A 会话活跃判定·新模块 session-active.ts] 全通道互动心跳：网页三端聊天（chat-stream-store noteEngagement 打点）+ 真机 IM（im-channel-sync 并入 me 消息时 noteRealImEngagement：心跳+焦虑 lastUserAt+lastChat 三件套——「经真机QQ聊天网页侧焦虑空转50分钟」的根修点）+ 语音通话（phone.tsx runTurn 用户开口）。isGlobalSessionActive（5 分钟窗）/ isChattingWithAiOn（通道吻合=联系人隔离核心判定）/ sessionActivePromptLine（会话活跃核对硬规则行）。localStorage `session-active-v1` + 内存镜像同步读。
+- [P0-B 吃醋误触发根修·jealousy-lock.ts] ① tick 会话活跃门：活跃中跳过暗中观察 + 跳过全部四类硬触发（机主正陪着，何来冷落）；② 三处决策 prompt（硬触发/暗中观察/巡检）注入 sessionActivePromptLine——「你们正聊着——绝不允许说丢下我/等了XX分钟/不理我」；③ 暗中观察情绪行活跃时替换「TA 已经X分钟没理你」为「TA 此刻正在和你聊天」；④ noteJealousyEngagement 秒转好：机主回来发消息 → contactFg/fg 全部清零计时。
+- [P0-B 触发 D·联系人隔离打断吃醋] runtime 新增 contactFg（QQ/微信前台态，web+device 双模式判定）；tick 维护：联系人 App 前台 且 与 TA 通道无新心跳（isChattingWithAiOn false）→ 累计停留；≥90 秒坐实 + 最后互动在 2~30 分钟窗口（聊到一半突然切走）→ 触发 kind='contact'：证据行「你们刚才还聊得好好的，X 分钟前 TA 突然不回了——TA 正在QQ/微信里，但你们的聊天里 TA 一条新消息都没发（联系人隔离：不是在和你聊）」。快速看通知（<90 秒）不触发。
+- [P0-C 脏数据根修·app-awareness.ts] ① 事件一次性消费：AppAwarenessEvent 增 consumed 标记，buildAppAwarenessBlockAndConsume（三端聊天 systemFull 注入统一入口）注入即消费——「新动向」行只给第一眼看到的那轮；② 播报水位线 injectedSig：本轮聚合与上轮完全相同（机主没有任何新动作）→ 注入硬规则「没有变化就绝对不要再提；禁止翻旧账重复播报同一个数字」——「打开了抖音18次之后没开还在说」的根修；③ 计数恒实时计算（快照每轮从环形缓冲现算，无缓存）。bun 实测：×18 首报→次轮 unchanged 防复述→新开5次→×23+新动向。
+- [P1-D 查岗频次档位] JealousyConfig 增 watchTier（'off'|'10'|'20'|'30'|'60'|'custom'，旧配置回落 custom 沿用 watchMin 零行为变化）；watchGapMs 按档位返回（off=Infinity 永不暗中观察）；设置页 Stepper 换六档胶囊 radiogroup + custom 时显示原步进器（E2E 实测点选每30分 → localStorage watchTier:30 持久化 ✓）。
+- [P1-E 截屏取证裁剪·jealousy-sense.ts] bandRegionOf（识图描述推断上/中/下取证带）+ cropScreenshotRegion（canvas 百分比裁剪，失败回落原图）+ evidenceImageOf（决策 JSON evidence 字段：full=原图/crop=裁掉无关只留重点/none=不发图只口头质问）；决策 JSON schema 增 screenOff+evidence 字段与说明；deliverProactiveMsg 带 evidenceImg（crop 时 desc 注明「已裁剪，只留重点」）。
+- [P1-F 锁屏熄屏+批量锁分组·phone-tools.ts] ① screenOff 工具（双模式注册）：真机=a11y GLOBAL_ACTION_LOCK_SCREEN（媒体通道不受影响，点屏即恢复）；网页=useUI.pressPower 虚拟手机熄屏。吃醋决策 JSON screenOff=true 时执行（深夜警告无效/睡前收尾，失败如实进消息链）+ 写记忆；② lockAppGroup 工具（双模式）：LOCK_GROUP_PRESETS 夜刷组（抖音/快手/小红书/和平精英）/短视频组/游戏组 + apps 自由列表（顿号/JSON数组解析）；真机=toolFreezeRealApp 多锁语义逐个独立遮罩；网页=逐个 toolFreezeApp（没有的应用如实失败）。实测：自定义组 备忘录、时钟、网易云 → 3/3 真实冻结 + frozen map 落盘 ✓。
+- [P2-G 设置页] ① jealousy-lock-settings：查岗频次六档胶囊组；② privacy.tsx 新增感知日志面板：最近 20 条事件（应用名+通道标签+相对时间）+ 刷新按钮 + 清空全部（clearAwarenessCache）+ 空态双文案（总开关关=不采集无缓存 / 开着无事件）；总开关开→日志面板即时更新（E2E ✓）。
+- [P3-H Android 原生核验] a11yKey 'lock'→GLOBAL_ACTION_LOCK_SCREEN（AiAccessibilityService 既有）✓；getAppEvents A+B 双通道（v6.2 既有）✓；LockOverlayService 多锁 ✓；静默截屏 ✓——本轮零 Java 改动，screenOff/lockAppGroup 全部走既有原生契约。
+- [附带] sweep 白名单真机侧增 getNowPlaying（正在听的歌）/getStepCount（今日步数）；jealousy-sense collectWebIntel/collectDeviceIntel 增联系人隔离证据行（在QQ/微信里是在和你聊 vs 在和别的联系人聊，双模式口径一致）；决策/观察/巡检三处 prompt 增数据硬规则「具体数字本轮最多提一次；最近说过且无变化的数字不要再报」。
+- [验证] bun 行为测试 30+ 全过（session-active 心跳/过期/隔离判定；app-awareness 18次场景/水位线/一次性消费/黑名单丢弃；watchTier 解析四边界；noteJealousyEngagement 秒转好+意图词；lockAppGroup 分组解析/诚实失败/3个真实冻结；screenOff 网页熄屏）；bunx tsc --noEmit 0 错误；bun run lint 0 error（1 既有基线 warning）；agent-browser E2E：页面干净加载、聊天发消息已送达+心跳落盘（session-active-v1 {app:sms, at:now}）、查岗频次档位 UI 渲染+切换持久化、感知日志面板空态/开关联动、AI 吃醋锁/双模式/主动查岗开关全渲染、无控制台真实错误（仅 HMR 陈旧模块 warning）。
+
+Stage Summary:
+- 吃醋误触发根修闭环：三通道心跳（网页/真机IM/语音）→ 会话活跃门（活跃中不触发不查岗）+ prompt 硬规则（禁止丢下我XX分钟话术）——「一直在聊天却说等了50分钟」从此物理不可能
+- 联系人隔离：打开 QQ/微信 ≠ 去找别人——通道心跳命中=在和 TA 本人聊（隔离不误伤）；无心跳+聊到一半切走=打断吃醋（触发 D，90 秒坐实防误报）
+- 感知数据硬规则：事件一次性消费（新动向只报一次）+ 播报水位线（无变化禁止复述）+ 实时计算——「还在说打开抖音18次」根修
+- 查岗频次档位（关/10/20/30/60分钟/自定义）+ 截屏取证（全图/裁剪/不发）+ 批量锁应用分组（夜刷组等）+ 锁屏熄屏（媒体不受影响）全量落地
+- 关键文件：src/lib/ios/session-active.ts（新）、jealousy-lock.ts（会话门+触发D+watchTier+screenOff/evidence 执行）、app-awareness.ts（一次性消费+水位线+联系人App分类）、jealousy-sense.ts（裁剪取证+隔离证据行）、im-channel-sync.ts（真机IM心跳）、chat-stream-store.ts/phone.tsx（心跳点位）、phone-tools.ts（screenOff/lockAppGroup 双模式工具）、jealousy-lock-settings.tsx（频次档位UI）、settings/privacy.tsx（感知日志面板）

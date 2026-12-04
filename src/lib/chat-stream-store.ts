@@ -76,6 +76,7 @@ import { noteUserEmotion } from '@/lib/ios/user-mood';
 import { noteUserReply, noteUserActivityHeat } from '@/lib/ios/anxiety';
 import { noteJealousyEngagement } from '@/lib/ios/jealousy-lock';
 import { noteActive } from '@/lib/ios/routine';
+import { noteGlobalEngagement } from '@/lib/ios/session-active';
 
 /** 会话键 → 账号所属 App（v2 per-app 账号）：wx:* → 微信、qq:* → QQ、其余（sms 开头与 assistant 等历史键）→ 信息 */
 function streamAppOf(sessionKey: string): AccountApp {
@@ -264,6 +265,9 @@ function noteEngagement(sessionKey: string, messages: ChatPayloadMessage[]): voi
     noteUserActivityHeat();
     const bs = blockSessionOf(sessionKey);
     if (!bs) return;
+    // v6.3 sense-final 会话活跃心跳：网页三端聊天发消息 = 机主与 TA 真实互动（吃醋 tick
+    // 触发前的会话活跃门 + 联系人隔离判定共用；50 分钟误触发根修的网页侧点位）
+    noteGlobalEngagement(bs.app, bs.contactId);
     for (let i = messages.length - 1; i >= 0; i--) {
       const msg = messages[i];
       if (msg?.role === 'user' && typeof msg.content === 'string' && msg.content.trim()) {

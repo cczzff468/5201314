@@ -203,6 +203,45 @@ async function pushReplyCount(
   pushedReplyCount[kind] = r.ok ? n : undefined; // 失败：下一轮重试
 }
 
+// ---------------- v6.3 sense-final：真机 IM 会话活跃心跳 ----------------
+
+/** 真机 IM 机主新消息打点窗口：仅近 10 分钟内的「me」消息算真实互动（回灌历史不算） */
+const REALIM_ENGAGE_WINDOW_MS = 10 * 60_000;
+
+/**
+ * 真机 IM 通道机主新消息并入时的互动打点（机主实测「等了我50分钟」误触发的根修）：
+ * 机主在真机 QQ/微信上发给 TA 的消息经本模块并入网页线程——这里把三件事一次做齐：
+ * ① noteGlobalEngagement 全通道心跳（吃醋 tick 的会话活跃门）；
+ * ② noteUserReply 焦虑引擎 lastUserAt 打点（真机聊天不再被算成「冷落」）；
+ * ③ noteJealousyEngagement（lastChat 归属刷新 + 「说去看剧」意图词）。
+ * 任一步失败静默（绝不影响同步主链路）。
+ */
+async function noteRealImEngagement(app: 'wx' | 'qq', contactId: string, add: Array<{ role?: string; text?: string; content?: string; t?: number; ts?: number; time?: number }>): Promise<void> {
+  try {
+    const now = Date.now();
+    // 取最新一条近窗口内的机主消息（role=me / user 均算；时间字段宽松兼容三种形状）
+    let lastMine: { text: string; at: number } | null = null;
+    for (const m of add) {
+      const isMine = m.role === 'me' || m.role === 'user';
+      if (!isMine) continue;
+      const at = typeof m.ts === 'number' ? m.ts : typeof m.time === 'number' ? m.time : typeof m.t === 'number' ? m.t : 0;
+      const text = typeof m.text === 'string' ? m.text : typeof m.content === 'string' ? m.content : '';
+      if (!text.trim() || at <= 0 || now - at > REALIM_ENGAGE_WINDOW_MS) continue;
+      if (!lastMine || at > lastMine.at) lastMine = { text, at };
+    }
+    if (!lastMine) return;
+    const { noteGlobalEngagement } = await import('./session-active');
+    const { noteUserReply, noteUserActivityHeat } = await import('./anxiety');
+    const { noteJealousyEngagement } = await import('./jealousy-lock');
+    noteUserActivityHeat();
+    noteGlobalEngagement(app, contactId);
+    noteUserReply(contactId, app, lastMine.text.slice(0, 200));
+    noteJealousyEngagement(contactId, app, lastMine.text.slice(0, 200));
+  } catch {
+    /* 静默：打点失败绝不影响同步 */
+  }
+}
+
 // ---------------- v2.5.6 内置网关档位推送（WX iLink / QQ WS 通道跟随网页选择） ----------------
 
 /** 已推给网关的档位快照（wx/qq 一起推；值变了才重推，失败置 null 下一轮重试） */
@@ -347,6 +386,11 @@ async function tick(): Promise<void> {
         core.saveMsgs(wxTarget, [...cur, ...add]);
         delMod.noteSyncSeen(`wx:${wxTarget}`, add.map((m) => m.id));
         window.dispatchEvent(new CustomEvent('chat-stream-sysline', { detail: { sessionKey: `wx:${wxTarget}` } }));
+        // v6.3 sense-final 会话活跃心跳（真机 IM 侧点位）：机主在真机微信上发给 TA 的新消息
+        // 并入 = 真实互动——打心跳 + 焦虑引擎 lastUserAt 打点（旧版真机聊天完全不打点 →
+        // 网页侧焦虑空转 50 分钟后吃醋误触发「等了我50分钟」的根修）。仅近 10 分钟内的
+        // 机主消息才打点（首次绑定回灌的历史不算互动）。
+        noteRealImEngagement('wx', wxTarget, add);
       }
     }
 
@@ -363,6 +407,8 @@ async function tick(): Promise<void> {
         core.saveMsgs(qqTarget, [...cur, ...add]);
         delMod.noteSyncSeen(`qq:${qqTarget}`, add.map((m) => m.id));
         window.dispatchEvent(new CustomEvent('chat-stream-sysline', { detail: { sessionKey: `qq:${qqTarget}` } }));
+        // v6.3 sense-final 会话活跃心跳（真机 IM 侧点位）：同微信通道
+        noteRealImEngagement('qq', qqTarget, add);
       }
     }
   } catch {

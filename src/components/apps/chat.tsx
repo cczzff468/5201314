@@ -149,7 +149,7 @@ import { ForumShareBubble } from './forum/share-card';
 // 第二十九轮「AI 系统感知工具包 + AI 专属分屏浏览器」：感知注入 + 用户发链接预读 + 网页分享卡气泡
 import { buildSystemPerceptionBlock, prewarmSystemPerception } from '@/lib/ios/system-perception';
 // Task 2 应用实时感知：机主正在用什么 App（两级隐私开关；空数据零 token）+ 采集循环启动
-import { buildAppAwarenessBlock, startAppAwarenessLoop } from '@/lib/ios/app-awareness';
+import { buildAppAwarenessBlockAndConsume, startAppAwarenessLoop } from '@/lib/ios/app-awareness';
 import { readUserSentLink } from '@/lib/ios/web-tools';
 import { extractFirstUrl } from '@/lib/ios/web-link-msg';
 import { WebLinkBubble } from './web-link-bubble';
@@ -2274,7 +2274,7 @@ function ChatView({
     // Task 2 应用实时感知：机主正在用/刚用过什么 App 注入 system（两级隐私开关：总开关关
     // 返回空串零 token；黑名单应用永远不可见）；同时启动采集循环（模块级单例，重复调用
     // 无害——真机每 5 秒拉原生 getAppEvents 增量，网页端由模拟器 openApp 直报 web-sim）
-    const appAwarenessBlock = buildAppAwarenessBlock();
+    const appAwarenessBlock = buildAppAwarenessBlockAndConsume();
     startAppAwarenessLoop();
     // 世界书：仅联系人会话参与（AI 助手会话无联系人角色）；命中触发词条目按插入位置注入
     //（每本书独立包裹成【世界设定开始】/【世界设定结束】块；有内容时 system 末尾附带使用规则）

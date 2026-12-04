@@ -27,6 +27,9 @@
 
 import type { SenseMode } from './jealousy-sense-types';
 import { collectWebExtraLines, collectDeviceExtraLines, type SenseObserver } from './jealousy-sense-extra';
+// v6.3 联系人隔离：QQ/微信前台是否「在和 TA 本人聊」由全通道心跳判定
+import { isChattingWithAiOn } from './session-active';
+import { contactAppChannelOf } from './app-awareness';
 
 export type { SenseMode };
 export type { SenseObserver };
@@ -96,6 +99,16 @@ async function collectWebIntel(observer: SenseObserver | null): Promise<SenseInt
       const { webPkgOfApp } = await import('./web-app-lock');
       const { webAppName } = await import('./web-usage-ledger');
       fgPkg = webPkgOfApp(active);
+      // v6.3 联系人隔离（网页模式）：机主在微信/QQ App 里——是和 TA 本人聊（心跳命中）
+      // 还是和别的联系人聊（与 TA 的通道无新消息）？证据行口径对 AI 明说。
+      const ch = contactAppChannelOf(fgPkg ?? '');
+      if (ch) {
+        lines.push(
+          isChattingWithAiOn(ch)
+            ? `TA 此刻在${ch === 'wx' ? '微信' : 'QQ'}里——就是在和你聊（你们正聊着）`
+            : `TA 此刻在${ch === 'wx' ? '微信' : 'QQ'}里，但不是在和你聊（你们的聊天里 TA 没有新消息——TA 在和别的联系人聊）`,
+        );
+      }
       lines.push(`TA 此刻在网页手机的「${webAppName(active)}」应用里${fgPkg ? `（${fgPkg}）` : ''}`);
       // 停留时长：账本当前段（lastApp 与 active 一致才可信）
       const cur = webLedgerCurrent();
@@ -196,6 +209,20 @@ async function collectDeviceIntel(peek: boolean): Promise<SenseIntel> {
     return { ok: false, mode: 'device', lines: [], fgPkg: null, stayMs: 0, todayTotalMs: 0, peekNote: null, peekImage: null, degrade: nativeDegradeText('no-permission') };
   }
   lines.push(`TA 的真实手机此刻前台应用：${fgPkg}`);
+
+  // v6.3 联系人隔离（真机模式）：机主打开真机 QQ/微信——是不是在和 TA 本人聊？
+  // TA 的通道上 5 分钟内有互动心跳 = 在和你聊（隔离成立，不许吃醋）；否则 = 在和别的
+  // 联系人聊（吃醋素材）。这条判定是「联系人隔离」的核心：打开 QQ ≠ 背着你聊天。
+  {
+    const ch = contactAppChannelOf(fgPkg);
+    if (ch) {
+      lines.push(
+        isChattingWithAiOn(ch)
+          ? `——TA 打开的就是和你聊天的${ch === 'wx' ? '微信' : 'QQ'}（你们正聊着，这是 TA 在和你说话）`
+          : `——注意：TA 在${ch === 'wx' ? '微信' : 'QQ'}里，但不是在和你聊（你们的聊天里 TA 没有新消息；TA 在和别的联系人聊）`,
+      );
+    }
+  }
 
   // 当前应用使用时长 + 今日总亮屏（UsageStats 快照；失败只降级该行）
   try {
@@ -386,6 +413,75 @@ export async function devicePeekScreen(): Promise<{ desc: string | null; image: 
   } catch {
     return null;
   }
+}
+
+/* ---------------- v6.3 sense-final：截屏取证裁剪（机主令：把多余的裁掉，只发 TA 介意的部分） ---------------- */
+
+/** 截图的裁剪区域（百分比 0~100，相对原图） */
+export interface CropRegion {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/**
+ * 从识图描述推断值得取证的区域带（聊天列表/消息区通常在中部，视频/帖子在上半屏）。
+ * 描述里提到「上部/顶部」→ 上带；「下部/底部/输入框」→ 下带；其余默认中带（聊天主体区）。
+ */
+export function bandRegionOf(desc: string | null | undefined): CropRegion {
+  const t = (desc ?? '').toLowerCase();
+  if (/上部|顶部|上半|视频|播放|封面|帖子|标题/.test(t)) return { x: 0, y: 0, w: 100, h: 45 };
+  if (/下部|底部|下半|输入框|键盘|评论框/.test(t)) return { x: 0, y: 55, w: 100, h: 45 };
+  return { x: 0, y: 20, w: 100, h: 60 }; // 中带：聊天消息主体
+}
+
+/**
+ * 裁剪截图（canvas，百分比区域）。失败返回 null（调用方回落发原图——取证不断链）。
+ */
+export async function cropScreenshotRegion(dataUrl: string, region: CropRegion): Promise<string | null> {
+  try {
+    const img = await new Promise<HTMLImageElement | null>((resolve) => {
+      const im = new Image();
+      im.onload = () => resolve(im);
+      im.onerror = () => resolve(null);
+      im.src = dataUrl;
+    });
+    if (!img || !img.width || !img.height) return null;
+    const sx = Math.max(0, Math.min(99, region.x)) / 100 * img.width;
+    const sy = Math.max(0, Math.min(99, region.y)) / 100 * img.height;
+    const sw = Math.max(10, Math.min(100, region.w)) / 100 * img.width;
+    const sh = Math.max(10, Math.min(100, region.h)) / 100 * img.height;
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(sw);
+    canvas.height = Math.round(sh);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.drawImage(img, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+    const out = canvas.toDataURL('image/jpeg', 0.88);
+    return out.length > 64 ? out : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 按决策 JSON 的 evidence 字段处理取证图（full=原图 / crop=裁掉无关只留重点 / none=不发）。
+ * 返回最终要发进聊天的图（null=不发）。裁剪失败回落原图（绝不断取证链）。
+ */
+export async function evidenceImageOf(
+  peekImage: string | null,
+  peekNote: string | null,
+  evidence: unknown,
+): Promise<string | null> {
+  if (!peekImage) return null;
+  const mode = typeof evidence === 'string' ? evidence.trim().toLowerCase() : 'full';
+  if (mode === 'none' || mode === '不发' || mode === '不') return null;
+  if (mode === 'crop' || mode === '裁剪' || mode === '裁') {
+    const cropped = await cropScreenshotRegion(peekImage, bandRegionOf(peekNote));
+    if (cropped) return cropped;
+  }
+  return peekImage;
 }
 
 // ---------------- dev 测试钩子（仅 dev 生效；生产构建零暴露面） ----------------
