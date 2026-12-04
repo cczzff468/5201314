@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- v12 通知自定义布局·折叠态（机主令「头像放右面，APP 图标放左面，Cove 角标不许压头像」）：
-     系统标准通知在 LargeIcon 右上角叠加 SmallIcon 角标（部分 ROM 上即「Cove 气泡压在
-     AI 头像上」）——RemoteViews 全接管通知卡：左侧 = 机主所选 APP 图标位图，
-     右侧 = AI 角色头像位图，零系统角标叠加。文字颜色走 Material 通知系统样式
-     （亮暗模式自适应）。RemoteViews 仅支持基础 View/属性（无自定义 View/圆形裁剪），
-     头像按 v11 满铺方形口径直接展示。 -->
+<!-- v15 通知自定义布局·折叠态。
+     v12 曾按机主令放「左 App 图标 / 右 AI 头像」——v15 机主实测反馈「有两个APP图标」：
+     国产 ROM 通知头部本来就会渲染本 App 图标 + 应用名，布局里再放一枚所选 App 图标
+     就成了两张。v15 删布局图标位，只留系统头部那一枚；右侧 AI 头像按机主令
+     「变小一点、变成圆形」缩到 40dp 且位图端圆形裁切（circularize）。
+     文字颜色走 Material 通知系统样式（亮暗模式自适应）。 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
@@ -15,20 +15,11 @@
     android:paddingTop="10dp"
     android:paddingBottom="10dp">
 
-    <!-- 左：机主所选 APP 图标（构建时 setImageViewBitmap；解码失败回落 App 内置彩色图标） -->
-    <ImageView
-        android:id="@+id/nt_icon"
-        android:layout_width="34dp"
-        android:layout_height="34dp"
-        android:scaleType="fitCenter"
-        android:contentDescription="@null" />
-
-    <!-- 中：标题 + 时间 / 正文（系统通知文字样式，亮暗自适应） -->
+    <!-- 中：标题 + 时间 / 正文（系统通知文字样式，亮暗自适应；图标位已删——头部有 App 图标） -->
     <LinearLayout
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_weight="1"
-        android:layout_marginStart="12dp"
         android:layout_marginEnd="10dp"
         android:orientation="vertical">
 
@@ -65,11 +56,11 @@
             android:textAppearance="@android:style/TextAppearance.Material.Notification.Info" />
     </LinearLayout>
 
-    <!-- 右：AI 角色头像（构建时 setImageViewBitmap；真头像缺失时三级兜底 monogram/默认图） -->
+    <!-- 右：AI 角色头像（圆形位图，构建时 circularize 后 setImageViewBitmap；真头像缺失时三级兜底） -->
     <ImageView
         android:id="@+id/nt_avatar"
-        android:layout_width="46dp"
-        android:layout_height="46dp"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
         android:scaleType="fitCenter"
         android:contentDescription="@null" />
 </LinearLayout>

@@ -100,9 +100,18 @@ const SELF_PKG = 'com.z.aiphone';
  * SysNoise 已按「抽屉无启动入口 + 系统应用且名称含搜索/导航/助理」双口径根滤，
  * 这里是第二道兜底——覆盖各主要 ROM 的已知搜索层包名（不误伤真应用：百度
  * com.baidu.searchbox / 搜狗输入法 com.sogou.inputmethod 等正常应用不受影响）。
+ * v15 追加（机主实测仍见「超级截屏」气泡）：各 ROM 截屏/录屏层包名。
  */
 const SYSTEM_PKG_RE =
-  /(systemui|launcher|keyguard|inputmethod|sogou\.input|baidu\.input|iflytek\.input|(^|\.)(input|ime|home|homeapp)($|\.)|packageinstaller|permissioncontroller|captiveportal|wallpaper|com\.android\.shell|com\.android\.provision|incallui|globalsearch|quicksearch|personalassistant|splashscreen|huawei\.search|hihonor\.search|miui\.search|heytap\.search|oplus\.search|vivo\.search|\.searchwidget)/i;
+  /(systemui|launcher|keyguard|inputmethod|sogou\.input|baidu\.input|iflytek\.input|(^|\.)(input|ime|home|homeapp)($|\.)|packageinstaller|permissioncontroller|captiveportal|wallpaper|com\.android\.shell|com\.android\.provision|incallui|globalsearch|quicksearch|personalassistant|splashscreen|huawei\.search|hihonor\.search|miui\.search|heytap\.search|oplus\.search|vivo\.search|\.searchwidget|screenshot|screenrecord|screencapture)/i;
+
+/**
+ * v15 标签级系统层兜底（机主实测仍见「超级截屏/智慧桌面」）：应用名带「截屏/录屏/
+ * 桌面」字样的原生事件是系统功能层，不算「机主打开的 App」（与原生侧 SysNoise ⑤
+ * 同口径，这里拦的是原生没滤干净的边角——仅对非 sim.* 事件生效：网页手机里
+ * 打开「照片/相机」是机主的真实动作，不走这道闸）。
+ */
+const SYSTEM_LABEL_RE = /(截屏|录屏|桌面)/;
 
 /**
  * 娱乐/消遣类包名清单（正则，凌晨熬夜风险判定用）：抖音/快手/B站/王者/吃鸡/原神/
@@ -401,6 +410,12 @@ export function reportAppOpen(
   // ③ 系统 UI 噪声 + 本 App 自身（真机上打开的就是 AI 壳本身，不算「别的应用」）
   const norm = p.toLowerCase();
   if (SYSTEM_PKG_RE.test(norm) || norm === SELF_PKG) return;
+  // ③b v15 标签级系统层兜底（截屏/录屏/桌面类——原生 SysNoise 没滤干净的边角；
+  // sim.* 事件是机主在网页手机里的真实打开，不走这道闸）
+  if (!isSimEvent) {
+    const lb = (label ?? '').trim();
+    if (lb && SYSTEM_LABEL_RE.test(lb)) return;
+  }
   const ts = typeof at === 'number' && at > 0 ? at : Date.now();
   // ④ 双通道去重：同包名 2 秒内的重复事件视为同一次打开
   const last = events[events.length - 1];

@@ -293,9 +293,19 @@ public class NativePerceptionPlugin extends Plugin {
                 for (Ev ev : queryEventsList(since, now)) {
                     if (ev.type != Ev.T_RESUMED || ev.pkg == null || ev.pkg.isEmpty()) continue;
                     if (ev.ts <= since || ev.ts > now + 60_000L) continue;
+                    // v15 桌面事件先入会话闸（回主屏幕 = 结束打开会话；不进事件流）
+                    if (SysNoise.isLauncher(getContext(), ev.pkg)) {
+                        OpenSessionGate.onLauncher(ev.ts);
+                        continue;
+                    }
                     // v14 噪声闸（机主令「全局搜索/系统导航不算打开的 App」根修）：
                     // 桌面/系统搜索层/系统导航层/无抽屉入口的系统组件不走 UsageStats 通道报事件
                     if (SysNoise.isNoise(getContext(), ev.pkg)) continue;
+                    // v15 会话闸（机主令「App里上传图片/子窗口返回不该算打开，返回后台
+                    // 再点进去才重新显示」）：a11y 通道在源端已过同一道闸（共享 ts 水位线，
+                    // 同一次打开双通道天然去重）；这里是 UsageStats 兜底通道（a11y 服务
+                    // 未开时的唯一通道）的同一套口径——子窗口流不报、同会话重进不重报。
+                    if (!OpenSessionGate.onRealForeground(ev.pkg, ev.ts)) continue;
                     long[] cur = merged.get(ev.pkg);
                     if (cur == null) {
                         merged.put(ev.pkg, new long[]{ev.ts});

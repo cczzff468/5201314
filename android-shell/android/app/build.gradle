@@ -14,8 +14,8 @@ android {
         applicationId "com.z.aiphone"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 105         // v105 = 4.3.0 系统噪声根滤（机主令「全局搜索/系统导航不该算打开的App+打开QQ不显示」：SysNoise 噪声判定器[桌面/系统搜索层/系统导航层/无抽屉启动入口]接入 a11y 双闸 + UsageStats 双通道 + 今日时长账；噪声候选绝不顶掉真应用候选——QQ 冷启动过渡期桌面层事件不再吞掉 QQ；启动过渡宽限 1.5s）；v104 = 4.2.0 感知自检如实上报补丁
-        versionName "4.3.0"    // v4.3.0：感知系统噪声根滤（全局搜索/系统导航/桌面层不再算「打开了App」；QQ 冷启动不再被桌面过渡事件吞掉）
+        versionCode 106         // v106 = 4.4.0 打开会话闸（机主令「App里上传图片不算打开、返回App不重报；返回后台再点进去才重新显示」：OpenSessionGate 会话语义[新鲜打开才播报/同会话重进不重报/桌面关会话]+子窗口流判定[相册/拍照/文件选择器=宿主App的过渡窗]接 a11y 源端与 UsageStats 兜底通道；通知「两个APP图标」删布局图标位只留 ROM 头部一枚+AI 头像 40dp 圆形）；v105 = 4.3.0 系统噪声根滤
+        versionName "4.4.0"    // v4.4.0：打开会话语义根修（上传图片的相册/拍照子窗口与返回原App不再刷屏；回桌面后再点进去才重新播报）+ 通知单图标 + 圆形小头像
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

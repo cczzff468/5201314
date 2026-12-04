@@ -31,6 +31,9 @@ import java.util.concurrent.ConcurrentHashMap;
  *    某些 ROM 的全局搜索可以从桌面下拉唤起但确实没有抽屉图标之外的场景
  *    ——按「应用名」判定（任何 ROM 的中文/英文命名都命中），比包名模式可靠，
  *    且不误伤真正的用户应用（百度 com.baidu.searchbox 非系统应用，不受影响）。
+ *    v15 追加（机主实测仍见「超级截屏/智慧桌面」气泡）：截屏/录屏层（各 ROM 的
+ *    超级截屏/屏幕录制窗）+ 桌面类层（智慧桌面/智能桌面——负一屏/桌面附属组件，
+ *    名里带「桌面」的独立系统组件都是桌面层，不是机主主动打开的 App）。
  *
  * 结果进程级缓存（ConcurrentHashMap）——PackageManager 查询是 binder IPC，
  * 前台切换事件频率低，首查毫秒级、后续缓存命中零开销。
@@ -77,7 +80,10 @@ public final class SysNoise {
                 || key.contains("splashscreen")          // Android 12+ 启动过渡层
                 || key.contains("wallpaper")
                 || key.contains("incallui")
-                || key.contains("launcher")) {           // 各 ROM 桌面（com.miui.home 走②）
+                || key.contains("launcher")              // 各 ROM 桌面（com.miui.home 走②）
+                || key.contains("screenshot")            // v15 各 ROM 截屏层（超级截屏窗）
+                || key.contains("screenrecord")          // v15 屏幕录制层
+                || key.contains("screencapture")) {       // v15 截屏捕获层
             return true;
         }
         // ② 默认桌面（系统实时解析；com.miui.home / com.huawei.android.launcher 等都命中）
@@ -116,7 +122,12 @@ public final class SysNoise {
                 String l = label.toLowerCase(Locale.ROOT);
                 if (label.contains("搜索") || label.contains("导航") || label.contains("助理")
                         || label.contains("负一屏")
-                        || l.contains("search") || l.contains("navigation") || l.contains("assistant")) {
+                        // v15（机主实测仍见「超级截屏/智慧桌面」气泡）：截屏/录屏层 + 桌面类层
+                        || label.contains("截屏") || label.contains("录屏")
+                        || label.contains("桌面")
+                        || l.contains("search") || l.contains("navigation") || l.contains("assistant")
+                        || l.contains("screenshot") || l.contains("screen record")
+                        || l.contains("screenrecord")) {
                     return true;
                 }
             }
@@ -124,6 +135,25 @@ public final class SysNoise {
             // 拿不到应用信息的系统内部包已在 ④ 被拦，这里静默
         }
         return false;
+    }
+
+    /**
+     * v15 桌面层判定（OpenSessionGate.onLauncher 的口径）：包名含 launcher 子串，
+     * 或就是当前默认桌面（resolveActivity(CATEGORY_HOME) 实时解析，含各 ROM 自家桌面
+     * com.miui.home / com.huawei.android.launcher 等）——回主屏幕 = 结束打开会话。
+     * 与 isNoise ①② 同源，但独立成方法供会话闸单独调用（非桌面的系统层不关会话）。
+     */
+    public static boolean isLauncher(Context ctx, String pkg) {
+        try {
+            if (pkg == null) return false;
+            String key = pkg.trim().toLowerCase(Locale.ROOT);
+            if (key.isEmpty()) return false;
+            if (key.contains("launcher")) return true;
+            String lp = resolvedLauncher(ctx);
+            return lp != null && !lp.isEmpty() && key.equals(lp.toLowerCase(Locale.ROOT));
+        } catch (Throwable t) {
+            return false; // 判不了不当桌面（不误关会话）
+        }
     }
 
     /** 默认桌面包名（解析一次缓存；失败缓存空串 = 不排除，行为等同旧版） */

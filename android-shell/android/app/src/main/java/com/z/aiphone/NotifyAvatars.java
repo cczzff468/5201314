@@ -9,6 +9,8 @@ import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffXfermode;
 import android.graphics.Typeface;
 import android.graphics.drawable.Icon;
 import android.os.Build;
@@ -470,16 +472,18 @@ public final class NotifyAvatars {
     }
 
     /**
-     * v12 通知自定义布局重载（机主令「头像放右面，APP 图标放左面，Cove 角标不许压头像」）：
-     * 系统标准通知会在 LargeIcon 右上角叠加 SmallIcon 角标（部分 ROM 上是白色气泡剪影
-     * 压在 AI 头像上）——本重载用 RemoteViews 全接管通知卡：
-     * - 左侧 nt_icon = 机主所选 APP 图标（resolveAppIconBitmap；失败回落 App 内置彩色图标）；
-     * - 右侧 nt_avatar = AI 角色头像（resolveLargeIcon 真照片四级链）；
+     * v12 通知自定义布局重载（v15 机主令「两个APP图标→只留头部那枚；右面AI头像
+     * 小一点、变成圆形」）：
+     * 原本 v12 用 RemoteViews 放「左 App 图标 / 右 AI 头像 + 零角标」——v15 实测
+     * ROM 通知头部本来就会渲染 App 图标，布局再放一枚就是「两个APP图标」：
+     * - 删布局图标位（notify_msg / notify_msg_big 同步删 nt_icon，系统头部一枚为准）；
+     * - 右侧 AI 头像缩到 40dp 且位图圆形裁切（circularize；真头像四级链不变）；
      * - 标题/正文/时间走 Material 通知文字样式（亮暗自适应）；正文折叠 1 行、展开 6 行；
      * - setSmallIcon 仍设（状态栏图标必须；自定义布局下系统不再画角标）；
      * - heads-up 用同折叠布局（setCustomHeadsUpContentView，API 26+）；
      * - roleKey 非空仍 setShortcutId（通知按人分组能力保留）。
      * RemoteViews 异常（布局缺失等 ROM 边角）→ 回落上一重载（系统布局保底绝不丢通知）。
+     * appIconBmp 参数保留不再使用（兼容既有调用签名）。
      */
     public static Notification buildMessageNotification(
             Context ctx, String channel, int smallIconRes, Bitmap smallIconBmp, Bitmap largeBmp,
@@ -499,7 +503,8 @@ public final class NotifyAvatars {
             if (roleKey != null && !roleKey.trim().isEmpty()) {
                 b.setShortcutId(roleKey);
             }
-            // 自定义布局：左 App 图标 / 右 AI 头像
+            // 自定义布局：v15 删布局 App 图标位（机主令「有两个APP图标」——ROM 通知头部
+            // 本来就渲染一枚，布局再放一枚成两张）+ 右侧 AI 头像改小改圆（40dp 圆形位图）
             String pkg = ctx.getPackageName();
             RemoteViews rv = new RemoteViews(pkg, R.layout.notify_msg);
             RemoteViews rvBig = new RemoteViews(pkg, R.layout.notify_msg_big);
@@ -511,14 +516,10 @@ public final class NotifyAvatars {
                 when = hm.format(new java.util.Date());
             } catch (Throwable ignored) {
             }
-            Bitmap iconLeft = appIconBmp != null ? appIconBmp : resolveAppIconBitmap(ctx, null);
-            if (iconLeft != null) {
-                rv.setImageViewBitmap(R.id.nt_icon, iconLeft);
-                rvBig.setImageViewBitmap(R.id.nt_icon, iconLeft);
-            }
             if (largeBmp != null) {
-                rv.setImageViewBitmap(R.id.nt_avatar, largeBmp);
-                rvBig.setImageViewBitmap(R.id.nt_avatar, largeBmp);
+                Bitmap circ = circularize(largeBmp);
+                rv.setImageViewBitmap(R.id.nt_avatar, circ);
+                rvBig.setImageViewBitmap(R.id.nt_avatar, circ);
             } else {
                 rv.setViewVisibility(R.id.nt_avatar, android.view.View.GONE);
                 rvBig.setViewVisibility(R.id.nt_avatar, android.view.View.GONE);
@@ -545,6 +546,34 @@ public final class NotifyAvatars {
             // RemoteViews 任何异常：回落系统布局（通知本体绝不丢）
             return buildMessageNotification(ctx, channel, smallIconRes, smallIconBmp, largeBmp,
                     title, text, contentPi, headsUp, roleKey, avatarSrc, contentIntent);
+        }
+    }
+
+    /**
+     * v15 圆形头像（机主令「右面AI头像小一点、变成圆形」）：中心方形裁切 → 圆形蒙版
+     * （四角透明）。RemoteViews 的 ImageView 是自家布局渲染（透明四角如实显示，
+     * 不走系统 LargeIcon 渲染链）——透明四角不会被国产 ROM 填黑，圆形头像直接成立。
+     * 任何异常返回原位图（头像永不缺席，宁方勿无）。
+     */
+    public static Bitmap circularize(Bitmap src) {
+        try {
+            if (src == null) return null;
+            int w = src.getWidth(), h = src.getHeight();
+            if (w <= 0 || h <= 0) return src;
+            int side = Math.min(w, h);
+            int x = (w - side) / 2, y = (h - side) / 2;
+            Bitmap square = (w == h) ? src : Bitmap.createBitmap(src, x, y, side, side);
+            if (square == null) square = src;
+            Bitmap out = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888);
+            Canvas cv = new Canvas(out);
+            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+            cv.drawCircle(side / 2f, side / 2f, side / 2f, p);
+            p.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.SRC_IN));
+            cv.drawBitmap(square, 0, 0, p);
+            if (square != src && square != out) square.recycle();
+            return out;
+        } catch (Throwable t) {
+            return src;
         }
     }
 

@@ -170,17 +170,40 @@ public class AiAccessibilityService extends AccessibilityService {
                     return; // 幽灵：后台悬浮窗事件 / 已切走
                 }
                 pendingPkg = null;
+                // v15 会话闸需要「前一稳定前台」做子窗口判定的宿主信号（先取后更）
+                String prevStable = stablePkg;
                 stablePkg = pkg;
                 stableAt = System.currentTimeMillis();
                 // v14 噪声闸（机主令「全局搜索/系统导航不算打开的 App」根修）：
                 // 桌面/系统搜索层/系统导航层只更新 stable（供查岗读「在桌面」），
                 // 绝不产生「打开了」事件、不触发锁定拦截——回桌面不再是感知事件。
-                if (SysNoise.isNoise(AiAccessibilityService.this, pkg)) return;
-                // v6.2 应用实时感知·方案B：真前台切换入事件环形缓冲（getAppEvents 增量读取）
-                appendOpenEvent(pkg, stableAt);
+                // v15 追加：桌面事件同时结束「打开会话」（机主令「返回后台，再点进去
+                // 才重新显示」）——非桌面的系统层（导航/搜索过渡层）不关会话。
+                if (SysNoise.isNoise(AiAccessibilityService.this, pkg)) {
+                    if (SysNoise.isLauncher(AiAccessibilityService.this, pkg)) {
+                        OpenSessionGate.onLauncher(stableAt);
+                    }
+                    return;
+                }
                 // v2.2.0 应用锁定实时钩子：锁定名单应用一露头 → 通知 LockOverlayService
-                // 立即回桌面 + 弹拦截窗（服务未持锁时静态方法内部直接短路，零开销）
+                // 立即回桌面 + 弹拦截窗（服务未持锁时静态方法内部直接短路，零开销）。
+                // 放在会话闸之前：锁定拦截看的是「窗口露头」，与是否播报无关。
                 LockOverlayService.notifyForegroundHit(pkg);
+                // v15 子窗口流（机主令「在App里上传图片也算打开 / 返回App又报一遍」根修）：
+                // 选图/拍照/文件窗紧跟着真应用前台出现（前一稳定前台是真应用且不是它
+                // 自己）→ 是宿主应用内唤起的子窗口：不算「打开了App」、不顶会话，
+                // 宿主按「持续在场」登记——返回宿主也不会重报。
+                if (OpenSessionGate.isPickerish(pkg)
+                        && prevStable != null && !prevStable.equals(pkg)
+                        && !SysNoise.isNoise(AiAccessibilityService.this, prevStable)) {
+                    OpenSessionGate.onChildFlow(prevStable, stableAt);
+                    return;
+                }
+                // v15 会话闸（机主令「打开App→返回后台→再点进去才重新显示」）：
+                // 同会话重进（子窗口返回/系统弹层回落）不重报；桌面或别的应用之后
+                // 重新打开才播报——真前台切换经此闸入事件环形缓冲（getAppEvents 增量读取）
+                if (!OpenSessionGate.onRealForeground(pkg, stableAt)) return;
+                appendOpenEvent(pkg, stableAt);
             } catch (Throwable ignored) {
                 // 校验链路绝不 crash 服务
             }
