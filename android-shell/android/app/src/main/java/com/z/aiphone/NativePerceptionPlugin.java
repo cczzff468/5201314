@@ -55,6 +55,7 @@ import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -235,6 +236,117 @@ public class NativePerceptionPlugin extends Plugin {
             call.resolve(ret);
         } catch (Exception e) {
             call.reject("查询使用情况失败：" + e.getMessage());
+        }
+    }
+
+    /**
+     * v6.2 应用打开事件增量流（机主令「AI 感知我正在用什么 App」——A+B 结合最优方案）：
+     *
+     *  - 通道A（主，秒级带历史）：UsageStatsManager.queryEvents(since, now) 过滤
+     *    ACTIVITY_RESUMED —— PACKAGE_USAGE_STATS 权限，跨重启可回看；
+     *  - 通道B（辅，毫秒级实时）：AiAccessibilityService TYPE_WINDOW_STATE_CHANGED
+     *    双闸校验后的稳定前台切换环形缓冲 —— 无障碍权限，只补最近实时段；
+     *  - 合并去重：同 pkg 在 5 秒窗口内视为同一次打开（a11y 通道优先保留）；
+     *  - label：PackageManager 解析应用显示名（解析失败回落包名）。
+     *
+     * 契约（JS 侧 app-awareness.ts 轮询）：参数 { since: epochMs 水位线 }；
+     * 返回 { ok: true, events: [{ pkg, label, ts, via: 'usage'|'a11y' }] }。
+     *
+     * 权限语义（与 getUsageSnapshot 同口径）：使用情况权限未授予 → ok=false
+     * 如实拒绝（JS 侧静默等待机主授权，不计失败）；无障碍通道独立可用时仍吐
+     * a11y 事件（ok=true 标 a11yOnly）。隐私：两级开关（总开关+应用黑名单）在
+     * JS 侧把关——命中黑名单的事件在设备本地直接丢弃；本方法只报「打开了什么」，
+     * 绝不采集 App 内内容（感知深度红线）。
+     */
+    @PluginMethod
+    public void getAppEvents(PluginCall call) {
+        long since = 0L;
+        try {
+            Long s = call.getLong("since");
+            if (s != null) since = s;
+        } catch (Throwable ignored) {
+        }
+        long now = System.currentTimeMillis();
+        // 上限保护：水位线过早（如首次调用 since=0）→ 只回看最近 10 分钟，防全量扫描
+        if (since < now - 600_000L) since = now - 600_000L;
+
+        final PackageManager pm = getContext().getPackageManager();
+        // 合并缓冲：pkg → { ts, via }（同 pkg 5s 窗口去重，a11y 优先）
+        final Map<String, long[]> merged = new LinkedHashMap<>();
+        final Map<String, String> viaMap = new HashMap<>();
+
+        // ---- 通道A：UsageStats（权限未授予时跳过，不 reject——a11y 通道仍可吐实时段） ----
+        boolean usageGranted = checkUsagePermission();
+        if (usageGranted) {
+            try {
+                for (Ev ev : queryEventsList(since, now)) {
+                    if (ev.type != Ev.T_RESUMED || ev.pkg == null || ev.pkg.isEmpty()) continue;
+                    if (ev.ts <= since || ev.ts > now + 60_000L) continue;
+                    long[] cur = merged.get(ev.pkg);
+                    if (cur == null) {
+                        merged.put(ev.pkg, new long[]{ev.ts});
+                        viaMap.put(ev.pkg, "usage");
+                    }
+                }
+            } catch (Throwable ignored) {
+                // A 通道异常不拖垮 B 通道
+            }
+        }
+
+        // ---- 通道B：无障碍稳定前台切换（毫秒级，只补最近实时段） ----
+        List<String[]> a11yEvents = AiAccessibilityService.drainOpenEventsSince(since);
+        for (String[] e : a11yEvents) {
+            try {
+                String pkg = e[0];
+                long ts = Long.parseLong(e[1]);
+                if (pkg == null || pkg.isEmpty() || ts <= since) continue;
+                long[] cur = merged.get(pkg);
+                if (cur == null) {
+                    merged.put(pkg, new long[]{ts});
+                    viaMap.put(pkg, "a11y");
+                } else if (Math.abs(ts - cur[0]) <= 5_000L) {
+                    // 同一次打开的双通道重复报告：a11y 时间戳更准（毫秒级）+ 通道优先
+                    cur[0] = ts;
+                    viaMap.put(pkg, "a11y");
+                } else if (ts > cur[0]) {
+                    // 同 pkg 不同时刻的独立打开（间隔>5s）：只保留最早一条水位，
+                    // 后续条目在本轮丢弃（下一轮 since 前移后自然吐出）——事件流以
+                    // 「每轮每 pkg 至多一条」的节流口径输出，JS 环形缓冲照样能聚出频次
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+
+        // ---- 输出（按 ts 升序） ----
+        JSArray events = new JSArray();
+        List<Map.Entry<String, long[]>> sorted = new ArrayList<>(merged.entrySet());
+        sorted.sort((a, b) -> Long.compare(a.getValue()[0], b.getValue()[0]));
+        for (Map.Entry<String, long[]> en : sorted) {
+            String pkg = en.getKey();
+            long ts = en.getValue()[0];
+            JSObject o = new JSObject();
+            o.put("pkg", pkg);
+            o.put("label", appLabel(pm, pkg));
+            o.put("ts", ts);
+            o.put("via", viaMap.getOrDefault(pkg, "usage"));
+            events.put(o);
+        }
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        ret.put("usageGranted", usageGranted);
+        ret.put("a11yActive", AiAccessibilityService.instance != null);
+        ret.put("events", events);
+        call.resolve(ret);
+    }
+
+    /** PackageManager 解析应用显示名（失败回落空串，JS 侧用包名兜底） */
+    private String appLabel(PackageManager pm, String pkg) {
+        try {
+            ApplicationInfo ai = pm.getApplicationInfo(pkg, 0);
+            CharSequence label = pm.getApplicationLabel(ai);
+            return label == null ? "" : label.toString();
+        } catch (Throwable t) {
+            return "";
         }
     }
 
@@ -1212,38 +1324,75 @@ public class NativePerceptionPlugin extends Plugin {
     // ================= 应用锁定遮罩（替代 pm suspend） =================
 
     /**
-     * 锁定应用 lockApp({pkg, unlockAt?, charName?, message?})：
+     * 锁定应用 lockApp({pkg, unlockAt?, charName?, message?, src?})：
      * LockOverlayService 以「UsageStats 3s 轮询 + 悬浮窗全屏遮罩」拦截（无需 Shizuku）。
      * unlockAt=0/缺省=锁到哄好为止。→ {ok:true} / {ok:false, reason}
+     * v2.6 多锁（机主令「锁应用可以锁任意数量，可以同时锁」）：同 pkg=upsert 续时，
+     * 不同 pkg=追加——连续锁抖音+王者荣耀互不顶掉。src 缺省 'ai'（freezeRealApp/lockApp
+     * 工具锁；吃醋锁状态机经 jealousyGuardSyncLock 走 'jealousy'）。pkg 空=全局解锁（旧契约）。
      */
     @PluginMethod
     public void lockApp(PluginCall call) {
-        syncLockInner(call);
-    }
-
-    /** 解锁 unlockApp()：停遮罩停守护（哄好/手动解锁共用） */
-    @PluginMethod
-    public void unlockApp(PluginCall call) {
-        syncLockInner(call);
+        syncLockInner(call, "ai");
     }
 
     /**
-     * 吃醋守护锁同步 jealousyGuardSyncLock({pkg, unlockAt?, charName?, message?})：
+     * 解锁 unlockApp({unlockPkg?, scope?})（v2.6 多锁语义）：
+     * - unlockPkg 非空 = 只解该包（「把抖音解开」只解抖音，王者荣耀等保持锁定）；
+     * - unlockPkg 空 + scope='ai' = 拆全部 AI 工具锁（freezeRealApp/lockApp 建的）；
+     * - 都不传 = 全局解锁（旧契约：撤下全部遮罩——旧 WebView 不带参数调用的旧行为）。
+     * 键名 unlockPkg/scope 是新键：旧 APK 的 syncLockInner 读不到 → 走 pkg=null 全局解锁
+     * 旧行为，绝不会误当锁指令（「pkg」键语义保持「非空=建锁」不变）。
+     */
+    @PluginMethod
+    public void unlockApp(PluginCall call) {
+        String unlockPkg = null;
+        String scope = null;
+        try {
+            unlockPkg = call.getString("unlockPkg", null);
+        } catch (Throwable ignored) {
+        }
+        try {
+            scope = call.getString("scope", null);
+        } catch (Throwable ignored) {
+        }
+        JSObject ret = new JSObject();
+        try {
+            String fail = LockOverlayService.unlock(getContext(), unlockPkg, scope);
+            if (fail == null) {
+                ret.put("ok", true);
+            } else {
+                ret.put("ok", false);
+                ret.put("reason", fail);
+            }
+            call.resolve(ret);
+        } catch (Throwable t) {
+            ret.put("ok", false);
+            ret.put("reason", "解锁失败：" + (t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage()));
+            call.resolve(ret);
+        }
+    }
+
+    /**
+     * 吃醋守护锁同步 jealousyGuardSyncLock({pkg, unlockAt?, charName?, message?, src?})：
      * 与 lockApp 同内核（方法名保留：web 侧 jealousy-lock.ts 状态机零改动兼容）。
-     * pkg 空 = 解锁停守护。永不 reject，失败 {ok:false, reason}。
+     * v2.6 多锁：pkg 非空=upsert 这把吃醋锁（src 缺省 'jealousy'）；pkg 空 + src='jealousy'
+     * = 只拆吃醋锁（AI 工具锁保持锁定）；pkg 空 + 无 src = 全局解锁（旧契约，旧 WebView 行为）。
+     * 永不 reject，失败 {ok:false, reason}。
      */
     @PluginMethod
     public void jealousyGuardSyncLock(PluginCall call) {
-        syncLockInner(call);
+        syncLockInner(call, "jealousy");
     }
 
-    private void syncLockInner(PluginCall call) {
+    private void syncLockInner(PluginCall call, String defaultSrc) {
         String pkg = null;
         String charName = null;
         String message = null;
         String contactId = null;
         String appKind = null;
         String avatar = null; // v2.4.2 拦截窗头像 dataURL（网页侧联系人头像透传）
+        String src = null;   // v2.6 多锁：锁来源（'jealousy'=吃醋锁 / 'ai'=freezeRealApp 工具锁）
         long unlockAt = 0L;
         try {
             pkg = call.getString("pkg", null);
@@ -1271,13 +1420,26 @@ public class NativePerceptionPlugin extends Plugin {
         } catch (Throwable ignored) {
         }
         try {
+            src = call.getString("src", null);
+        } catch (Throwable ignored) {
+        }
+        try {
             unlockAt = call.getLong("unlockAt", 0L);
         } catch (Throwable t) {
             unlockAt = 0L;
         }
         try {
-            String fail = LockOverlayService.syncLock(getContext(), pkg, unlockAt, charName, message,
-                    contactId, appKind, avatar);
+            // v2.6 多锁：pkg 空 = 解锁。带 src → 按来源拆锁（吃醋锁闲时同步只拆自己的，
+            // AI 工具锁不受牵连）；无 src → 全局解锁（旧契约）。
+            String fail;
+            if (pkg == null || pkg.trim().isEmpty()) {
+                String effSrc = (src == null || src.trim().isEmpty()) ? null : src.trim();
+                fail = LockOverlayService.unlock(getContext(), null, effSrc);
+            } else {
+                fail = LockOverlayService.syncLock(getContext(), pkg.trim(), unlockAt, charName, message,
+                        contactId, appKind, avatar,
+                        (src == null || src.trim().isEmpty()) ? defaultSrc : src.trim());
+            }
             JSObject ret = new JSObject();
             if (fail == null) {
                 ret.put("ok", true);
@@ -1296,8 +1458,10 @@ public class NativePerceptionPlugin extends Plugin {
 
     /**
      * 守护状态查询 jealousyGuardStatus() → {running, pkg, unlockAt, eventCount,
-     * overlayShown, usageAccess, overlayPerm}：overlayShown=遮罩当前是否盖着、
+     * overlayShown, usageAccess, overlayPerm, locks}：overlayShown=遮罩当前是否盖着、
      * usageAccess/overlayPerm=两权限实时状态。查询失败不 reject，给全零安全形态。
+     * v2.6 多锁：locks=[{pkg,unlockAt,src,openAttempts}...]（全部活跃锁——新 JS 判定
+     * 锁定名单/续锁去重用）；pkg/unlockAt 保留单锁兼容口径（取主锁，旧 JS 零改动可用）。
      */
     @PluginMethod
     public void jealousyGuardStatus(PluginCall call) {
@@ -1311,6 +1475,18 @@ public class NativePerceptionPlugin extends Plugin {
             ret.put("overlayShown", snap.overlayShown);
             ret.put("usageAccess", snap.usageAccess);
             ret.put("overlayPerm", snap.overlayPerm);
+            JSArray lockArr = new JSArray();
+            if (snap.lockList != null) {
+                for (LockOverlayService.LockEntry e : snap.lockList) {
+                    JSObject l = new JSObject();
+                    l.put("pkg", e.pkg);
+                    l.put("unlockAt", e.unlockAt);
+                    l.put("src", e.src);
+                    l.put("openAttempts", e.openAttempts);
+                    lockArr.put(l);
+                }
+            }
+            ret.put("locks", lockArr);
             call.resolve(ret);
         } catch (Throwable t) {
             JSObject ret = new JSObject();
@@ -1321,6 +1497,7 @@ public class NativePerceptionPlugin extends Plugin {
             ret.put("overlayShown", false);
             ret.put("usageAccess", false);
             ret.put("overlayPerm", false);
+            ret.put("locks", new JSArray());
             ret.put("reason", t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage());
             call.resolve(ret);
         }
@@ -1355,20 +1532,26 @@ public class NativePerceptionPlugin extends Plugin {
     }
 
     /**
-     * v2.4.4 锁定期热更新留言 updateLockMessage({message})：AI 按人设/记忆/尝试次数
+     * v2.4.4 锁定期热更新留言 updateLockMessage({message, pkg?})：AI 按人设/记忆/尝试次数
      * 改写拦截窗上的锁定文案（不重置计数/倒计时；展示中的遮罩下一秒同步）。
+     * v2.6 多锁：pkg 非空 = 只改那把锁的留言（多锁互不干扰）；不传 = 全部锁（旧单锁口径）。
      * → {ok:true} / {ok:false, reason}
      */
     @PluginMethod
     public void updateLockMessage(PluginCall call) {
         String msg = null;
+        String pkg = null;
         try {
             msg = call.getString("message", null);
         } catch (Throwable ignored) {
         }
+        try {
+            pkg = call.getString("pkg", null);
+        } catch (Throwable ignored) {
+        }
         JSObject ret = new JSObject();
         try {
-            String fail = LockOverlayService.updateLockMessage(getContext(), msg);
+            String fail = LockOverlayService.updateLockMessage(getContext(), pkg, msg);
             ret.put("ok", fail == null);
             if (fail != null) ret.put("reason", fail);
         } catch (Throwable t) {

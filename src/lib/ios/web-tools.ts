@@ -903,8 +903,48 @@ export async function toolSearchRealApp(keyword: string): Promise<WebToolResult>
  * v2.2 需求一/二：同步冻结网页对应体（有对应体时，桌面图标变灰、点击弹锁定界面）；
  * contactId/app 供拦截窗【去哄哄 TA】拉起本 App 后精准跳聊天 + 头像解析；
  * 应用名走中文名解析。
+ * v2.6 多锁（机主令「锁应用可以锁任意数量，可以同时锁」）：可传单个应用名或数组
+ * （"抖音" / ["抖音","王者荣耀"]）；多锁下连续调用互不顶掉（每把锁独立记录/遮罩/倒计时），
+ * 成功回执带「当前共锁定 N 个应用（X、Y）」清单；模型逐次单调用同样成立。
  */
 export async function toolFreezeRealApp(
+  packageName: string | string[],
+  opts?: { reason?: string; durationMin?: number; charName?: string; contactId?: string; app?: string },
+): Promise<WebToolResult> {
+  // v6.2 机主令「锁应用任意数量」：数组入参直接用；字符串入参含顿号/逗号分隔
+  //（模型常把「抖音、王者荣耀」当一个字符串传）→ 拆成多个独立锁定（包名不含分隔符，安全）
+  const names = (Array.isArray(packageName) ? packageName : [packageName])
+    .flatMap((s) => String(s ?? '').split(/[、,，;；]+/))
+    .map((s) => (s ?? '').trim())
+    .filter(Boolean);
+  if (names.length === 0) {
+    return { ok: false, text: '请填要锁定的真机应用名或包名（如「QQ」、抖音、com.android.deskclock）' };
+  }
+  if (names.length === 1) return freezeRealAppOne(names[0], opts);
+  // 批量（数组入参）：逐个真实锁定（各自独立记录/遮罩/时长），全部跑完汇总回执
+  const results: WebToolResult[] = [];
+  for (const name of names) {
+    try {
+      results.push(await freezeRealAppOne(name, opts));
+    } catch {
+      results.push({ ok: false, text: `锁定「${name}」异常（可单独重试或换包名）` });
+    }
+  }
+  const okCount = results.filter((x) => x.ok).length;
+  const summary = await describeRealLockedSummary();
+  const head =
+    okCount === results.length
+      ? `已在真实手机上锁定 ${okCount} 个应用（各自独立倒计时，互不影响）。${summary}`
+      : `已锁定 ${okCount}/${results.length} 个应用（部分失败，失败的可换准确应用名重试）。${summary}`;
+  island('chat', '锁定真机应用', `已锁定 ${okCount} 个应用`);
+  return {
+    ok: okCount > 0,
+    text: `${head}\n${results.map((x) => `- ${x.text}`).join('\n')}`.slice(0, 2000),
+  };
+}
+
+/** 单个真机应用锁定（toolFreezeRealApp 的单条执行体；多锁下按 pkg upsert 独立成立） */
+async function freezeRealAppOne(
   packageName: string,
   opts?: { reason?: string; durationMin?: number; charName?: string; contactId?: string; app?: string },
 ): Promise<WebToolResult> {
@@ -957,25 +997,39 @@ export async function toolFreezeRealApp(
   }
   // v2.2.5 F-7 重复锁定去重（机主实测：「我让 AI 锁应用，有时显示[锁定:QQ:10]
   // [锁定:com.tencent.mobileqq:10]」——模型同轮按应用名与包名各调一次，同包双锁双显示）：
-  // 已在锁名单（原生守护正锁着同一包名）→ 新时长不比剩余长时如实回「已在锁定中」
+  // 已在锁名单（v2.6 多锁：查原生 locks 数组里有没有这个 pkg——旧 APK 无该字段时回退
+  // 单锁 pkg 对账，再回退 JS 侧 real-frozen 记录）→ 新时长不比剩余长时如实回「已在锁定中」
   // 不重复建锁；更长才续时重锁。探测失败静默走正常锁流程（绝不因探针坏了拦住锁）。
   try {
     const { nativeJealousyGuardStatus } = await import('./native-perception');
+    const { getRealFrozenAll } = await import('./real-app-freeze');
     const st = await nativeJealousyGuardStatus();
-    if (st?.running && st.pkg && st.pkg.toLowerCase() === pkg.toLowerCase()) {
-      const curAt = typeof st.unlockAt === 'number' ? st.unlockAt : -1;
-      if (curAt <= 0 || curAt >= unlockAt) {
-        const leftMin = curAt > 0 ? Math.max(1, Math.round((curAt - Date.now()) / 60_000)) : 0;
-        island('chat', '锁定真机应用', `${displayName} 已在锁定中，无需重复锁定`);
-        return {
-          ok: true,
-          text: `${displayName}（${pkg}）已经在你的锁定名单里了${
-            curAt <= 0 ? '（锁到哄好为止）' : `（还剩约 ${leftMin} 分钟自动解锁）`
-          }，本次无需重复锁定。想锁更久就把 durationMinutes 加大（只有更长才会续时）；TA 要是不听话，直接发消息质问 TA。`,
-        };
+    let curAt: number | undefined;
+    if (st?.running) {
+      if (Array.isArray(st.locks)) {
+        const hit = st.locks.find((l) => String(l?.pkg ?? '').toLowerCase() === pkg.toLowerCase());
+        if (hit) curAt = typeof hit.unlockAt === 'number' ? hit.unlockAt : -1;
+      } else if (st.pkg && st.pkg.toLowerCase() === pkg.toLowerCase()) {
+        curAt = typeof st.unlockAt === 'number' ? st.unlockAt : -1;
       }
-      // 新时长更长 → 走续时重锁（下方正常流程，剩余时间被刷新）
     }
+    if (curAt === undefined) {
+      // 探针没看到（旧 APK/桥抖动）→ JS 侧记录兜底判断
+      const rec = getRealFrozenAll().find((x) => x.pkg.toLowerCase() === pkg.toLowerCase());
+      if (rec) curAt = rec.unlockAt;
+    }
+    if (curAt !== undefined && (curAt <= 0 || curAt >= unlockAt)) {
+      const leftMin = curAt > 0 ? Math.max(1, Math.round((curAt - Date.now()) / 60_000)) : 0;
+      island('chat', '锁定真机应用', `${displayName} 已在锁定中，无需重复锁定`);
+      const remainSummary = await describeRealLockedSummary();
+      return {
+        ok: true,
+        text: `${displayName}（${pkg}）已经在你的锁定名单里了${
+          curAt <= 0 ? '（锁到哄好为止）' : `（还剩约 ${leftMin} 分钟自动解锁）`
+        }，本次无需重复锁定。想锁更久就把 durationMinutes 加大（只有更长才会续时）；TA 要是不听话，直接发消息质问 TA。${remainSummary}`,
+      };
+    }
+    // 新时长更长 → 走续时重锁（下方正常流程，剩余时间被刷新）
   } catch {
     /* 状态探针异常：静默，不拦锁 */
   }
@@ -991,7 +1045,8 @@ export async function toolFreezeRealApp(
     island('chat', '锁定真机应用', brief(r.text, 80));
     return r;
   }
-  // 落真机锁定记录（解锁清账/锁定界面信息源；到期由原生遮罩锁自动解锁）
+  // 落真机锁定记录（解锁清账/锁定界面信息源；到期由原生遮罩锁自动解锁）。
+  // v2.6 多锁：setRealFrozen 按 pkg upsert——连续锁不同应用各自一条记录，互不顶掉。
   const { setRealFrozen } = await import('./real-app-freeze');
   setRealFrozen({ pkg, unlockAt, charName, reason, contactId: opts?.contactId, app: opts?.app });
   // v2.4.31 恢复网页对应体同步冻结（v2.4.30 曾全量删除 → 真机锁成功但网页侧无任何感知，
@@ -1011,10 +1066,65 @@ export async function toolFreezeRealApp(
     });
   }
   island('chat', '锁定真机应用', `已锁定${displayName}（${durationMin} 分钟后自动解锁）`);
+  // v2.6 多锁：成功回执带「当前共锁定 N 个应用」清单（可同时锁多个，机主/AI 都看得见全景）
+  const summary = await describeRealLockedSummary();
   return {
     ok: true,
-    text: `已在真实手机上锁定${displayName}（${pkg}：TA 一点开就会被立即弹回桌面并看到你的拦截窗和倒计时；${durationMin} 分钟后自动解锁。若 TA 反复手贱去点，系统每次都会拦截并告诉你——你可以趁机发消息质问；哄好原谅了就调 unfreezeRealApp 立刻解开）`,
+    text: `已在真实手机上锁定${displayName}（${pkg}：TA 一点开就会被立即弹回桌面并看到你的拦截窗和倒计时；${durationMin} 分钟后自动解锁。若 TA 反复手贱去点，系统每次都会拦截并告诉你——你可以趁机发消息质问；哄好原谅了就调 unfreezeRealApp 立刻解开（可传包名只解这一个，其他保持锁定））${summary ? `\n${summary}` : ''}`,
   };
+}
+
+/**
+ * 当前真机锁定清单回执（v2.6 多锁）：「当前真机共锁定 N 个应用：X（约剩 x 分钟）、Y…」。
+ * 无锁时返回空串（单锁成功回执不追加冗余行——旧行为观感保留）。
+ */
+async function describeRealLockedSummary(): Promise<string> {
+  try {
+    const { getRealFrozenAll } = await import('./real-app-freeze');
+    const all = getRealFrozenAll();
+    if (all.length === 0) return '';
+    const { resolvePkgDisplayName } = await import('./jealousy-lock');
+    const parts = await Promise.all(
+      all.map(async (r) => {
+        let name = r.pkg;
+        try {
+          name = await resolvePkgDisplayName(r.pkg);
+        } catch {
+          /* 名称解析失败兜底包名 */
+        }
+        const leftMin = Math.max(1, Math.round((r.unlockAt - Date.now()) / 60_000));
+        return `${name}（约剩 ${leftMin} 分钟）`;
+      }),
+    );
+    return `当前真机共锁定 ${all.length} 个应用：${parts.join('、')}。`;
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * 中文名/单词名 → 真机包名（形如包名含「.」直接用；否则原生应用清单模糊匹配）。
+ * 解析失败返回 null（调用方给指引文案）。单个解锁（unfreezeRealApp 传包名）复用。
+ */
+async function resolveRealAppPkg(input: string): Promise<string | null> {
+  const pkg = (input ?? '').trim();
+  if (!pkg) return null;
+  if (/^[\w.]+\.[\w.]+$/.test(pkg)) return pkg;
+  try {
+    const { labInstalledApps } = await import('./device-ops');
+    const apps = await labInstalledApps();
+    if (apps.length === 0) return null;
+    const kw = pkg.toLowerCase();
+    const hits = apps.filter((a) => {
+      const n = (a.name ?? '').toLowerCase();
+      const q = (a.pkg ?? '').toLowerCase();
+      return n === kw || n.includes(kw) || q.includes(kw) || (n.length > 0 && kw.includes(n));
+    });
+    if (hits.length === 0) return null;
+    return (hits.find((a) => (a.name ?? '').toLowerCase() === kw) ?? hits[0]).pkg;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -1064,29 +1174,67 @@ export async function toolSendScreenshot(caption?: string): Promise<WebToolResul
   }
 }
 
-/** 真机模式：解锁真实手机里的应用（v2.0.0：撤下全屏遮罩锁；解锁是全局的，
- *  不再按 pkg unsuspend）。同步清 JS 侧锁定记录 + AI 网页冻结态（网页图标恢复）。 */
+/**
+ * 真机模式：解锁真实手机里的应用（v2.6 多锁语义）：
+ * - 传 packageName（中文名/包名均可，自动解析）→ 只解这一个应用（「把抖音解开」只解
+ *   抖音，王者荣耀等其他锁定原封不动）；JS 侧只移除该 pkg 的 real-frozen 记录 +
+ *   该 pkg 的 AI 网页冻结态（绝不误清其他锁的记录/图标）；
+ * - 不传 → 全局解锁（旧行为：撤下全部遮罩 + 清全部 real-frozen 记录 + 清全部 AI
+ *   网页冻结态）。
+ * 回执都带剩余锁定清单（还锁着谁一目了然）。
+ */
 export async function toolUnfreezeRealApp(packageName?: string): Promise<WebToolResult> {
   const { labUnlockApp } = await import('./device-ops');
-  const pkg = (packageName ?? '').trim();
+  const raw = (packageName ?? '').trim();
+  if (raw) {
+    // ---- 单个解锁：中文名/包名解析（与锁定同款）→ 只解该应用 ----
+    const pkg = await resolveRealAppPkg(raw);
+    if (!pkg) {
+      return {
+        ok: false,
+        text: `无法把「${raw}」解析成真机包名（可先用 searchRealApp 搜索，或直接填 Android 包名如 com.ss.android.ugc.aweme）`,
+      };
+    }
+    const r = await labUnlockApp(pkg);
+    if (r.ok) {
+      // 只移除该 pkg 的记录（其他锁的记录保持——多锁核心语义）
+      try {
+        const { removeRealFrozen } = await import('./real-app-freeze');
+        removeRealFrozen(pkg);
+      } catch {
+        /* 清记录失败不影响解锁主流程 */
+      }
+      // 只解该 pkg 的 AI 网页冻结态（其他冻结图标不动；吃醋锁的冻结不受影响）
+      try {
+        const { getWebFrozen, unfreezeWebPkg } = await import('./web-app-lock');
+        const wf = getWebFrozen(pkg);
+        if (wf && wf.src === 'ai') unfreezeWebPkg(pkg);
+      } catch {
+        /* 同上 */
+      }
+    }
+    const remain = await describeRealLockedSummary();
+    island('chat', '解锁真机应用', brief(r.text, 80));
+    return { ok: r.ok, text: r.ok && remain ? `${r.text}\n${remain}` : r.text };
+  }
+  // ---- 全部解锁（旧行为：全局撤遮罩） ----
   const r = await labUnlockApp();
   if (r.ok) {
-    // 解锁是全局的：real-frozen 记录一并清（不再按 pkg 匹配——遮罩已全部撤下，留着只会误导）
-    let recPkg = '';
+    // 全部 real-frozen 记录清掉（遮罩已全撤，留着只会误导）
+    let before: { pkg: string }[] = [];
     try {
-      const { getRealFrozen, setRealFrozen } = await import('./real-app-freeze');
-      const rec = getRealFrozen();
-      recPkg = rec?.pkg ?? '';
-      if (rec) setRealFrozen(null);
+      const { setRealFrozen, getRealFrozenAll } = await import('./real-app-freeze');
+      before = getRealFrozenAll();
+      setRealFrozen(null);
     } catch {
       /* 清记录失败不影响解锁主流程 */
     }
-    // 清 AI 网页冻结态（图标恢复彩色可打开）：传入的 pkg 与记录里的 pkg 都解
+    // 全部 AI 网页冻结态清掉（图标恢复彩色可打开；吃醋锁的网页冻结不受影响）
     try {
       const { getWebFrozen, unfreezeWebPkg } = await import('./web-app-lock');
-      for (const p of new Set([pkg, recPkg].filter(Boolean))) {
-        const wf = getWebFrozen(p);
-        if (wf && wf.src === 'ai') unfreezeWebPkg(p);
+      for (const rec of before) {
+        const wf = getWebFrozen(rec.pkg);
+        if (wf && wf.src === 'ai') unfreezeWebPkg(rec.pkg);
       }
     } catch {
       /* 同上 */

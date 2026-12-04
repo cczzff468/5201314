@@ -70,6 +70,8 @@ import { ownerRealName } from '@/lib/ios/contacts-store';
 // v1.3 AI 动手（真机自主权）+ APP 更新：设置页新入口；v1.9.36 重命名为「权限给予」；
 // v1.9.38 AI 动手能力恒开（开关全部下线）：这里只保留动手范围的读写
 import { getAiActionTarget } from '@/lib/ios/device-autonomy';
+// Task 2 应用感知与隐私：两级隐私开关（总开关+黑名单）状态读取
+import { getPrivacySwitch } from '@/lib/ios/app-awareness';
 // v2.7 MCP 应用入口（机主令「MCP 完善行动」）：主列表显示开启数徽标
 import { MCP_APPS } from '@/lib/ios/mcp-registry';
 import { allMcpStates } from '@/lib/ios/mcp-state';
@@ -179,6 +181,9 @@ export function RootPage({ onOpen }: { onOpen: (page: Page) => void }) {
   // v1.9.38 AI 动手恒开（无开关）：主列表入口右侧改显动手范围（localStorage 现场读取；
   // 从子页切换后返回时 RootPage 重挂载，状态自动刷新）
   const autonomyTarget = getAiActionTarget() === 'device' ? '真机' : '网站里面';
+  // Task 2 应用感知与隐私（独立设置页入口）：总开关状态（localStorage 现场读取；
+  // 从子页切换后返回时 RootPage 重挂载，状态自动刷新——同 autonomyTarget 范式）
+  const appAwareMaster = getPrivacySwitch().master;
   // v1.9.3 语音唤起智能体（独立设置页入口）：右侧状态（悬浮球/监听任一开=已开启，显示唤醒名）
   const agentVoiceCfg = useAgentVoice((s) => s.cfg);
   const agentVoiceOn = agentVoiceCfg.ball || agentVoiceCfg.listen;
@@ -246,7 +251,7 @@ export function RootPage({ onOpen }: { onOpen: (page: Page) => void }) {
     match('API 配置') || match('识图模型') || match('图像生成') || match('语音 API');
   const showDisplay = match('显示与亮度') || match('壁纸') || match('通知') || match('字体');
   const showAssist = match('默认预设（内置）');
-  const showAiCtrl = match('权限给予') || match('语音助手') || match('MCP');
+  const showAiCtrl = match('权限给予') || match('语音助手') || match('MCP') || match('应用感知与隐私');
   const showCloud = match('云端助手') || match('消息通道') || match('ClawBot');
   const showIconsCard = match('APP 更新') || match('添加到主屏幕');
   const showAbout = match('关于本机');
@@ -609,6 +614,24 @@ export function RootPage({ onOpen }: { onOpen: (page: Page) => void }) {
             </span>
             <span className="max-w-[50%] shrink-0 truncate text-[15px] text-zinc-500">
               AI 已开启 · {autonomyTarget}
+            </span>
+            <ChevronRight className="h-5 w-5 shrink-0 text-zinc-500/60" />
+          </button>
+          )}
+          {match('应用感知与隐私') && (
+          <button
+            type="button"
+            data-testid="settings-appaware-entry"
+            onClick={() => onOpen('privacy')}
+            className="flex min-h-[52px] w-full items-center gap-3 px-4 py-2 text-left transition-colors active:bg-black/[0.05]"
+          >
+            <RowIcon icon={Eye} tone={TONE_BLUE} />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-[16px]">应用感知与隐私</span>
+              <span className="mt-0.5 block truncate text-[12px] text-zinc-500">TA 能感知你正在用什么 App · 两级隐私开关 · 黑名单</span>
+            </span>
+            <span className="max-w-[50%] shrink-0 truncate text-[15px] text-zinc-500">
+              {appAwareMaster ? '已开启' : '已关闭'}
             </span>
             <ChevronRight className="h-5 w-5 shrink-0 text-zinc-500/60" />
           </button>

@@ -408,3 +408,18 @@ model AppConfig {
   value     String
   updatedAt DateTime @updatedAt
 }
+
+/// 机主偏好记忆（AI 服务层结构化存储）：点餐口味/生活习惯等，点单卡片与 system prompt 自动预填
+model Preference {
+  id        String   @id @default(cuid())
+  /// 域：food=点餐口味 / drink=饮品 / life=生活习惯 / other
+  domain    String   @default("food")
+  /// 偏好内容（自然语言短句，如"热饮要热的""蛋要现做的"）
+  content   String
+  /// 来源：chat=聊天中提取 / manual=机主手动添加
+  source    String   @default("chat")
+  /// 提取自哪句机主消息（追溯用）
+  originText String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}

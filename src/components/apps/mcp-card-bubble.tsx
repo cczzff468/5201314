@@ -181,6 +181,17 @@ function McpPayCardView({
         ))}
       </div>
 
+      {/* P1 机主令「点单卡片自动预填偏好」：口味备注行（savePreference 存的 food/drink
+          域偏好自动附上，如「口味备注：热饮要热的、蛋要现做的」）；无偏好 → 整行隐藏 */}
+      {pay.prefNote ? (
+        <div className="mx-3.5 mt-1.5 flex items-center gap-1.5 rounded-[9px] bg-[#FFF8E6] px-2.5 py-[6px]">
+          <UtensilsCrossed className="h-[12px] w-[12px] shrink-0 text-[#8A6D00]" strokeWidth={2.2} aria-hidden="true" />
+          <span className="min-w-0 flex-1 text-[11px] font-medium leading-[1.4] text-[#8A6D00]">
+            口味备注：{pay.prefNote}
+          </span>
+        </div>
+      ) : null}
+
       {/* 优惠行（绿色高亮）：官方券/活动；拿不到 → 整行隐藏 */}
       {pay.couponSaved != null && pay.couponSaved > 0 ? (
         <div className="mx-3.5 mt-1 flex items-center gap-1.5 rounded-[9px] bg-[#EAF7EC] px-2.5 py-[6px]">

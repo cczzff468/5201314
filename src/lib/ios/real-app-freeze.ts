@@ -1,25 +1,26 @@
 'use client';
 
 /**
- * 真机 App 冻结记录（v2.2 需求四：AI 自定义锁定时长）。
+ * 真机 App 冻结记录（v2.2 需求四：AI 自定义锁定时长；v2.6 多锁：锁任意数量、可同时锁）。
  *
- * AI 经 freezeRealApp（pm suspend）冻结真机应用时，同步落一份 JS 侧记录：
- * - unlockAt 到点由 RealFreezeWatcher 自动执行 pm unsuspend（解冻失败下轮重试，
- *   超过 4h 放弃自愈——绝不让记录永久悬挂）；
+ * AI 经 freezeRealApp（LockOverlayService 全屏拦截锁）冻结真机应用时，同步落一份 JS 侧
+ * 记录（多把锁各自一条，同 pkg 重复锁 = upsert 续时）：
+ * - unlockAt 到点由 RealFreezeWatcher 自动逐条解锁（解冻失败下轮重试，超过 4h 放弃
+ *   自愈——绝不让记录永久悬挂）；
  * - 锁定者信息（charName/contactId/app/reason）供锁定全屏界面复用：动态头像、
- *   【去哄哄 TA】跳聊天、【强制解锁】时一并解冻真机应用；
+ *   【去哄哄 TA】跳聊天、【强制解锁】时只解这一把锁；
  * - 被冻结的应用若在网页虚拟手机里有对应体，web-tools 会同时 setWebFrozen
- * （桌面图标变灰、点击弹锁定界面），两侧 unlockAt 同源。
+ *   （桌面图标变灰、点击弹锁定界面），两侧 unlockAt 同源，按 pkg 各自独立。
  *
- * 存储：localStorage `ai-real-frozen-v1`（单条记录：一次只冻一个应用，与
- * web-app-lock 的 WebFrozenRec 同款约束）。失败兜底与网页冻结态同构：
- * unlockAt 后仍有宽限判定（这里宽限即重试窗口，见 STALE_MS）。
+ * 存储：localStorage `ai-real-frozen-v1`（v2.6 升级为数组存多把锁；读侧自动识别旧
+ * 单条格式并迁移成数组）。失败兜底与网页冻结态同构：unlockAt 后仍有宽限判定
+ * （这里宽限即重试窗口，见 STALE_MS）。
  */
 
 export interface RealFrozenRec {
-  /** 被冻结的真机应用包名（pm suspend 的对象） */
+  /** 被冻结的真机应用包名（拦截锁对象；多把锁按 pkg 各存一条） */
   pkg: string;
-  /** 倒计时到点时间戳（到期自动 pm unsuspend） */
+  /** 倒计时到点时间戳（到期自动解锁） */
   unlockAt: number;
   /** 锁定者角色名（锁定界面文案用） */
   charName: string;
@@ -36,113 +37,175 @@ const KEY = 'ai-real-frozen-v1';
 /** 过期后仍保留 4 小时作解冻重试窗口；超过即放弃自愈清记录（防永久悬挂） */
 const STALE_MS = 4 * 60 * 60_000;
 
-let rec: RealFrozenRec | null | undefined;
+/** 多锁记录表（null=未读；读侧自动从旧单条格式迁移） */
+let recs: RealFrozenRec[] | null = null;
 
-function readRec(): RealFrozenRec | null {
-  if (rec !== undefined) return rec;
-  if (typeof window === 'undefined') return (rec = null);
+function isRec(v: unknown): v is RealFrozenRec {
+  return !!v && typeof v === 'object' && typeof (v as RealFrozenRec).pkg === 'string'
+    && typeof (v as RealFrozenRec).unlockAt === 'number';
+}
+
+function readList(): RealFrozenRec[] {
+  if (recs !== null) return recs;
+  if (typeof window === 'undefined') return (recs = []);
+  const out: RealFrozenRec[] = [];
   try {
     const raw = window.localStorage.getItem(KEY);
-    rec = raw ? (JSON.parse(raw) as RealFrozenRec) : null;
+    if (raw) {
+      const parsed = JSON.parse(raw) as unknown;
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) if (isRec(item)) out.push(item);
+      } else if (isRec(parsed)) {
+        // 旧单条格式 → 迁移成数组（内存态；下次写盘自然落新格式，键名沿用）
+        out.push(parsed);
+      }
+    }
   } catch {
-    rec = null;
+    /* 存储损坏：按空表处理 */
   }
-  return rec;
+  return (recs = out);
 }
 
-/** 当前冻结记录（已过 STALE_MS 视同无） */
-export function getRealFrozen(): RealFrozenRec | null {
-  const r = readRec();
-  if (!r || typeof r.unlockAt !== 'number') return null;
-  return Date.now() < r.unlockAt + STALE_MS ? r : null;
+function alive(r: RealFrozenRec): boolean {
+  return Date.now() < r.unlockAt + STALE_MS;
 }
 
-/** 写冻结记录（null 清除）；写盘失败仅本会话生效（与 web-app-lock 同款容错） */
+/** 写盘（失败仅本会话生效——与 web-app-lock 同款容错） */
+function persist(next: RealFrozenRec[]): void {
+  try {
+    if (next.length === 0) window.localStorage.removeItem(KEY);
+    else window.localStorage.setItem(KEY, JSON.stringify(next));
+  } catch {
+    /* 隐私模式静默 */
+  }
+}
+
+/** 全部存活冻结记录（v2.6 多锁：逐条独立；过期视同无） */
+export function getRealFrozenAll(): RealFrozenRec[] {
+  return readList().filter(alive);
+}
+
+/**
+ * 读冻结记录（v2.6 多锁兼容语义）：
+ * - 传 pkg：返回该包名的记录（无/过期 → null）；
+ * - 不传：返回「最紧急的一条」（unlockAt 最早到期的——到期守护/旧单锁调用方的口径）。
+ */
+export function getRealFrozen(pkg?: string): RealFrozenRec | null {
+  const all = readList().filter(alive);
+  if (pkg !== undefined) return all.find((r) => r.pkg === pkg) ?? null;
+  let best: RealFrozenRec | null = null;
+  for (const r of all) {
+    if (!best || r.unlockAt < best.unlockAt) best = r;
+  }
+  return best;
+}
+
+/**
+ * 写冻结记录（v2.6 多锁：按 pkg upsert——连续锁抖音+王者荣耀互不顶掉，同 pkg 重复锁
+ * = 续时/换文案）。传 null 清空全部（旧全解锁语义保留）。写盘失败仅本会话生效。
+ */
 export function setRealFrozen(next: RealFrozenRec | null): void {
   if (typeof window === 'undefined') return;
   if (next) {
-    if (rec && rec.pkg === next.pkg && rec.unlockAt === next.unlockAt && rec.charName === next.charName) return;
-    rec = next;
-    try {
-      window.localStorage.setItem(KEY, JSON.stringify(next));
-    } catch {
-      /* 隐私模式静默 */
+    const cur = readList();
+    const i = cur.findIndex((r) => r.pkg === next.pkg);
+    if (i >= 0) {
+      if (cur[i].unlockAt === next.unlockAt && cur[i].charName === next.charName && cur[i].reason === next.reason) {
+        return; // 同值去重（不白 bump）
+      }
+      cur[i] = next;
+    } else {
+      cur.push(next);
     }
+    recs = [...cur];
+    persist(recs);
   } else {
-    if (readRec() === null) {
-      rec = null;
-      return;
-    }
-    rec = null;
-    try {
-      window.localStorage.removeItem(KEY);
-    } catch {
-      /* 同上 */
-    }
+    if (readList().length === 0) return; // 本来就没有：不白 bump
+    recs = [];
+    persist([]);
   }
+  bump();
+}
+
+/**
+ * v2.6 单个解锁时移除该包名的一条记录（其余锁保持）；无该包/已过期时幂等无操作。
+ */
+export function removeRealFrozen(pkg: string): void {
+  if (typeof window === 'undefined' || !pkg) return;
+  const cur = readList();
+  const i = cur.findIndex((r) => r.pkg === pkg);
+  if (i < 0) return;
+  const next = [...cur];
+  next.splice(i, 1);
+  recs = next;
+  persist(next);
   bump();
 }
 
 /**
  * v2.4.4 只改锁定留言（AI 按人设/记忆/尝试次数改写拦截窗文案）：不动包名/解锁时间/
  * 锁定者（setRealFrozen 的同锁去重会拦掉纯 reason 变更，这里绕开它直写）。
+ * v2.6 多锁：传 pkg 只改那把锁的留言（拦截事件驱动的 nudge 知道是哪把锁）；
+ * 不传 = 最紧急的一条（旧单锁口径）。
  */
-export function updateRealFrozenReason(reason: string): void {
+export function updateRealFrozenReason(reason: string, pkg?: string): void {
   if (typeof window === 'undefined') return;
-  const r = readRec();
-  if (!r || !reason.trim()) return;
-  rec = { ...r, reason: reason.trim() };
-  try {
-    window.localStorage.setItem(KEY, JSON.stringify(rec));
-  } catch {
-    /* 隐私模式静默 */
-  }
+  if (!reason.trim()) return;
+  const cur = readList();
+  const target = pkg !== undefined ? cur.find((r) => r.pkg === pkg) : getRealFrozen();
+  if (!target) return;
+  const i = cur.indexOf(target);
+  cur[i] = { ...target, reason: reason.trim() };
+  recs = [...cur];
+  persist(recs);
   bump();
 }
 
 // ---------------- 到期自动解冻（RealFreezeWatcher 每 30s 调用） ----------------
 
-/** 单飞闸：解冻（pm unsuspend + 桥超时）进行中时避免重入 */
+/** 单飞闸：解冻（解锁 + 桥超时）进行中时避免重入 */
 let unfreezing = false;
 
 /**
- * 到期检查：unlockAt 已到 → pm unsuspend 真机应用 + 清记录 + 清同包名的 AI 网页冻结态。
- * 解冻失败（Shizuku 断连等）保留记录，下一轮重试（宽限窗口内）；超过 STALE_MS 放弃并自愈。
+ * 到期检查（v2.6 多锁：逐条扫——各自到期各自解，互不影响）：
+ * 某条 unlockAt 已到 → 解锁该真机应用 + 移除该条记录 + 清同包名的 AI 网页冻结态
+ * （其余锁原封不动）。解锁失败（桥断连等）保留记录，下一轮重试（宽限窗口内）；
+ * 超过 STALE_MS 放弃并自愈。
  */
 export async function checkRealFreezeExpiry(): Promise<void> {
   if (typeof window === 'undefined') return;
-  const r = readRec();
-  if (!r || typeof r.unlockAt !== 'number') return;
-
-  // 未到期：无事可做
-  if (Date.now() < r.unlockAt) return;
-
-  // 超出宽限窗口：放弃解冻重试，直接自愈清记录（绝不让记录永久悬挂）
-  if (Date.now() >= r.unlockAt + STALE_MS) {
-    setRealFrozen(null);
-    return;
-  }
-
+  const due = readList().filter((r) => typeof r.unlockAt === 'number' && Date.now() >= r.unlockAt);
+  if (due.length === 0) return;
   if (unfreezing) return;
   unfreezing = true;
   try {
     const { labUnsuspendApp } = await import('./device-ops');
-    const res = await labUnsuspendApp(r.pkg);
-    if (res.ok) {
-      setRealFrozen(null);
-      // 同包名的 AI 网页冻结态一并清（真机已解，网页图标不该继续灰；
-      // v2.4 多应用冻结：只解这一个包，不动 AI 批量冻结的其他记录）
+    for (const r of due) {
+      // 超出宽限窗口：放弃解冻重试，直接自愈清该条（绝不让记录永久悬挂）
+      if (Date.now() >= r.unlockAt + STALE_MS) {
+        removeRealFrozen(r.pkg);
+        continue;
+      }
       try {
-        const { getWebFrozen, unfreezeWebPkg } = await import('./web-app-lock');
-        const wf = getWebFrozen(r.pkg);
-        if (wf && wf.src === 'ai') unfreezeWebPkg(r.pkg);
+        // v2.6：labUnsuspendApp(pkg) 只解这一个包（多锁下不动其他锁）
+        const res = await labUnsuspendApp(r.pkg);
+        if (res.ok) {
+          removeRealFrozen(r.pkg);
+          // 同包名的 AI 网页冻结态一并清（真机已解，网页图标不该继续灰；
+          // 只解这一个包，不动 AI 批量冻结的其他记录）
+          try {
+            const { getWebFrozen, unfreezeWebPkg } = await import('./web-app-lock');
+            const wf = getWebFrozen(r.pkg);
+            if (wf && wf.src === 'ai') unfreezeWebPkg(r.pkg);
+          } catch {
+            /* 网页态清理失败不影响主流程 */
+          }
+        }
+        // 失败：保留记录，下轮重试
       } catch {
-        /* 网页态清理失败不影响主流程 */
+        /* 桥异常：保留记录，下轮重试 */
       }
     }
-    // 失败：保留记录，下轮重试
-  } catch {
-    /* 桥异常：保留记录，下轮重试 */
   } finally {
     unfreezing = false;
   }
@@ -152,9 +215,8 @@ export async function checkRealFreezeExpiry(): Promise<void> {
 
 // ---------------- v2.2.0 需求三：AI 感知强行突破（拦截事件驱动 AI 反应） ----------------
 
-/** 本次锁期间的拦截次数（原生 lock-attempt 事件累计；解锁/换锁时归零） */
-let attemptCount = 0;
-let attemptLockKey = '';
+/** 各把锁的拦截次数（原生 lock-attempt 事件累计；解锁/换锁时归零）。v2.6 多锁：按锁身份独立计数 */
+const attemptCounts = new Map<string, number>();
 
 export interface RealFreezeGuardEvent {
   ts: number;
@@ -164,25 +226,27 @@ export interface RealFreezeGuardEvent {
 }
 
 /**
- * 处理单条原生守护事件（freezeRealApp 锁的专用处理器）：
- * - lock-shown / lock-attempt + pkg 匹配当前冻结记录 → 拦截计数++ → 每次都驱动
+ * 处理单条原生守护事件（freezeRealApp 锁的专用处理器；v2.6 多锁：按 ev.pkg 匹配到
+ * 具体那条冻结记录——多把锁的拦截信号各自驱动各自的 AI 反应）：
+ * - lock-shown / lock-attempt + pkg 命中冻结记录 → 拦截计数++ → 每次都驱动
  *   AI 反应（v2.4.4 删节流：fireProactiveNudge 按人设/记忆/次数自主决定发几条，
  *   还可经 [锁定留言:…] 指令热改拦截窗文案 + 写事件记忆）；
- * - native-unlock + pkg 匹配 → 原生已到期解锁（WebView 死过一段）→ JS 对齐清记录；
- * - force-unlock + pkg 匹配 → v2.2.5 F-6：机主在拦截窗点【强制解锁】（没哄直接强解）→
- *   JS 对齐清记录 + 聊天气泡 + 事件记忆 + 立刻驱动 AI 按人设发消息（委屈/质问/阴阳怪气）。
+ * - native-unlock + pkg 命中 → 原生已到期解锁（WebView 死过一段）→ JS 对齐移除该条；
+ * - force-unlock + pkg 命中 → v2.2.5 F-6：机主在拦截窗点【强制解锁】（没哄直接强解）→
+ *   JS 对齐移除该条 + 聊天气泡 + 事件记忆 + 立刻驱动 AI 按人设发消息（委屈/质问/阴阳怪气）。
  * 返回 true=事件属于本处理器（已消费）。
  * 注：jealousy-lock 的 drainJealousyGuardEvents 也会把事件先转到这里——双 drain
  * 入口谁先取到都不丢 freezeRealApp 锁的拦截信号。
  */
 export async function handleRealFreezeGuardEvent(ev: RealFreezeGuardEvent): Promise<boolean> {
   if (typeof window === 'undefined') return false;
-  const r = readRec();
-  if (!r || !r.pkg || r.pkg !== ev.pkg) return false;
+  if (!ev || !ev.pkg) return false;
+  const r = getRealFrozen(ev.pkg);
+  if (!r) return false;
 
   if (ev.type === 'native-unlock') {
-    // 原生守护已到期自解（WebView 可能死过）→ JS 对齐：清记录 + 清网页冻结态
-    setRealFrozen(null);
+    // 原生守护已到期自解（WebView 可能死过）→ JS 对齐：移除该条 + 清该包网页冻结态
+    removeRealFrozen(r.pkg);
     try {
       const { getWebFrozen, unfreezeWebPkg } = await import('./web-app-lock');
       const wf = getWebFrozen(r.pkg);
@@ -196,7 +260,7 @@ export async function handleRealFreezeGuardEvent(ev: RealFreezeGuardEvent): Prom
   // v2.2.5 F-6：机主在拦截窗点了【强制解锁】——没哄、直接强解。TA 都动手掀桌了，
   // AI 必须立刻知道（气泡提示 + 事件记忆 + 主动消息三件套，与网页侧强制解锁同款体验）。
   if (ev.type === 'force-unlock') {
-    setRealFrozen(null);
+    removeRealFrozen(r.pkg);
     try {
       const { getWebFrozen, unfreezeWebPkg } = await import('./web-app-lock');
       const wf = getWebFrozen(r.pkg);
@@ -254,13 +318,11 @@ export async function handleRealFreezeGuardEvent(ev: RealFreezeGuardEvent): Prom
 
   if (ev.type !== 'lock-shown' && ev.type !== 'lock-attempt') return false;
 
-  // 同一把锁的计数器；换锁（重新 freezeRealApp）归零
+  // 同一把锁的计数器；换锁（重新 freezeRealApp 同 pkg 不同 unlockAt）归零。
+  // v2.6 多锁：锁身份 = pkg:unlockAt，多把锁互不串计数。
   const lockKey = `${r.pkg}:${r.unlockAt}`;
-  if (lockKey !== attemptLockKey) {
-    attemptLockKey = lockKey;
-    attemptCount = 0;
-  }
-  attemptCount += 1;
+  const attemptCount = (attemptCounts.get(lockKey) ?? 0) + 1;
+  attemptCounts.set(lockKey, attemptCount);
 
   // v2.4.4 机主规格：删掉「3 分钟节流、一把锁最多 3 次」闸门——每一次真实尝试都让
   // AI 知道（事件记忆 + 主动消息）；发不发、发几条、什么态度由 AI 按人设/记忆/尝试
@@ -308,13 +370,13 @@ export async function handleRealFreezeGuardEvent(ev: RealFreezeGuardEvent): Prom
               // 热更新：原生拦截窗下一秒就换新文案 + JS 侧记录同步（AI 下轮上下文里是新留言）
               try {
                 void import('./native-perception').then(({ nativeUpdateLockMessage }) =>
-                  nativeUpdateLockMessage(newMsg),
+                  nativeUpdateLockMessage(newMsg, r.pkg),
                 );
               } catch {
                 /* 桥不可用：仅 JS 侧更新 */
               }
               try {
-                updateRealFrozenReason(newMsg);
+                updateRealFrozenReason(newMsg, r.pkg);
               } catch {
                 /* 记录更新失败不影响发消息 */
               }
@@ -333,13 +395,12 @@ export async function handleRealFreezeGuardEvent(ev: RealFreezeGuardEvent): Prom
 }
 
 /**
- * drain 原生守护事件（RealFreezeWatcher 每 30s 调用；有冻结记录才拉取）：
+ * drain 原生守护事件（RealFreezeWatcher 每 30s 调用；有任一冻结记录才拉取）：
  * freezeRealApp 锁不依赖吃醋锁配置——这里是它独立的拦截信号源。
  */
 export async function drainRealFreezeGuardEvents(): Promise<void> {
   if (typeof window === 'undefined') return;
-  const r = readRec();
-  if (!r) return;
+  if (getRealFrozenAll().length === 0) return;
   try {
     const { nativeJealousyGuardDrainEvents } = await import('./native-perception');
     const events = await nativeJealousyGuardDrainEvents();

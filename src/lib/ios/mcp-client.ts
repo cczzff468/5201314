@@ -37,6 +37,15 @@ import { mcpAppByToolName, type McpAppDef } from './mcp-registry';
 import { getMcpEnabled } from './mcp-state';
 import { buildMcpCard, pushMcpCardBubble, refreshCardPkgOverrides, type McpPayCardData } from './mcp-card';
 import { getToolSessionContext } from './web-tools';
+// P1 偏好记忆（偏好列表拉取与缓存）+ P3 链路可视化（分步进度气泡，写入同款 kv 通道）
+import {
+  pushToolStatusBubble,
+  updateLastToolStatus,
+  updateToolStatusById,
+  kvKeyForSession,
+  toolPillLabel,
+} from './tool-status-bubble';
+import { kvGet } from './idb-kv';
 
 const PROXY_TIMEOUT_MS = 25_000;
 /** 官方 MCP 调用超时（点餐下单链路较长） */
@@ -81,6 +90,105 @@ function sendCard(
   void refreshCardPkgOverrides();
   pushMcpCardBubble(ctx.sessionKey, buildMcpCard(app, opts));
   return true;
+}
+
+// ---------------- P1 机主偏好记忆（点单卡片自动预填 · 机主令「偏好记忆要落地存 DB」） ----------------
+
+/** 偏好接口地址（浏览器走相对路径；Node 环境补绝对地址——与 PROXY_URL 同款兑底） */
+const PREF_URL =
+  typeof window !== 'undefined' ? '/api/preferences' : `${process.env.MCP_PROXY_BASE || 'http://127.0.0.1:3000'}/api/preferences`;
+/** 偏好缓存刷新间隔：60 秒内不重复拉（点单高频场景别打爆接口） */
+const PREF_REFRESH_INTERVAL_MS = 60_000;
+/** food/drink 域偏好缓存（同步供卡片链路读；最多 5 条） */
+let mcdPrefCache: string[] = [];
+let mcdPrefCacheAt = 0;
+
+/**
+ * 拉取机主偏好（GET /api/preferences，取 food/drink 域最多 5 条）刷新缓存。
+ * 任何失败一律静默跳过——偏好接口挂了卡片照发，绝不因它断点单链路（机主令）。
+ * savePreference 工具存完也会调它立即刷新（phone-tools 执行器内）；执行 mcd 工具
+ * 且缓存过期时在 execMcpTool 入口同步 await 一次（3s 超时，失败保旧值）。
+ */
+export async function refreshMcdPrefCache(): Promise<void> {
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 3000);
+    const res = await fetch(PREF_URL, { signal: ctrl.signal });
+    clearTimeout(timer);
+    const data = (await res.json().catch(() => null)) as
+      | { preferences?: Array<{ domain?: string; content?: string }> }
+      | null;
+    if (data && Array.isArray(data.preferences)) {
+      mcdPrefCache = data.preferences
+        .filter((p) => (p.domain === 'food' || p.domain === 'drink') && typeof p.content === 'string' && p.content.trim())
+        .map((p) => p.content.trim())
+        .slice(0, 5);
+    }
+  } catch {
+    /* 偏好接口失败：静默跳过（缓存保持旧值，卡片照发） */
+  }
+  mcdPrefCacheAt = Date.now();
+}
+
+/** 点单卡片口味备注串（缓存快照；最多 5 条顿号连接，空 = 无偏好不预填） */
+function mcdPrefNote(): string {
+  return mcdPrefCache.slice(0, 5).join('、');
+}
+
+// 模块加载即预热一次（浏览器侧）：MCP 关闭时 phone-tools 直发的降级卡片链路不经
+// execMcpTool 的刷新点，预热保证那条路也能带上偏好（失败静默，不影响任何链路）
+if (typeof window !== 'undefined') void refreshMcdPrefCache();
+
+// ---------------- P3 链路可视化（mcd 分步进度气泡 · 机主令「点麦当劳看到分步进度」） ----------------
+
+/** mcd 分步进度气泡句柄（ownId = 接管/自推气泡的消息 id；收尾按 id 精确回写防串台） */
+interface McdStepBubble {
+  sessionKey: string;
+  ownId?: string;
+}
+
+/**
+ * mcd 菜单/下单执行前推「正在查询…」pending 气泡（执行前 push，返回后 update）：
+ * - 主循环（runPhoneToolRound）为本轮工具调用已推了一条 pending 气泡 → 原地接管
+ *   （分步改文案，绝不另推新气泡把外层那条晾成永远转圈）；
+ * - 没有活的 pending 气泡（proactive/语音智能体等无外层气泡路径）→ 自己推一条并记 id；
+ * - 拿不到会话上下文 → 返回 null 整体跳过，不影响主链路（机主令）。
+ */
+function mcdStepBegin(title: string): McdStepBubble | null {
+  const ctx = getToolSessionContext();
+  const sessionKey = ctx.sessionKey;
+  if (!sessionKey) return null;
+  const label = toolPillLabel('mcp_mcd');
+  try {
+    const list = kvGet<unknown[]>(kvKeyForSession(sessionKey));
+    if (Array.isArray(list)) {
+      for (let i = list.length - 1; i >= 0; i--) {
+        const m = list[i] as Record<string, unknown>;
+        if (m && m.kind === 'tool_status' && typeof m.tool === 'object' && m.tool) {
+          const t = m.tool as { status?: string };
+          if (t.status === 'pending') {
+            // 最近一条是活的 pending：接管它（有消息 id 按 id 回写更稳，无 id 兑底 updateLast）
+            const id = typeof m.id === 'string' ? m.id : undefined;
+            if (id) updateToolStatusById(sessionKey, id, { title, status: 'pending', label });
+            else updateLastToolStatus(sessionKey, { title, status: 'pending', label });
+            return { sessionKey, ownId: id };
+          }
+          break; // 最近一条已终态：没有活的 pending 气泡，走自己推一条
+        }
+      }
+    }
+  } catch {
+    /* 读取失败：按无活气泡处理（自己推） */
+  }
+  const id = pushToolStatusBubble(sessionKey, { title, status: 'pending', label });
+  return id ? { sessionKey, ownId: id } : null;
+}
+
+/** mcd 官方返回后收尾气泡（done/fail；无句柄直接跳过） */
+function mcdStepEnd(step: McdStepBubble | null, title: string, status: 'done' | 'fail'): void {
+  if (!step) return;
+  if (step.ownId) updateToolStatusById(step.sessionKey, step.ownId, { title, status });
+  else updateLastToolStatus(step.sessionKey, { title, status });
 }
 
 // ---------------- 通道一：http（服务端代理） ----------------
@@ -441,6 +549,9 @@ function sendMcdPayCard(args: {
   mode?: 'pickup' | 'delivery';
   /** 官方返回的支付/订单页链接（原样透传，点击直达） */
   payUrl?: string;
+  /** P1 机主令「点单卡片自动预填偏好」：机主口味偏好备注串（savePreference 存的
+   *  food/drink 域偏好，最多 5 条顿号连接；空 = 无偏好/拉取失败则不预填） */
+  prefNote?: string;
 }): boolean {
   const app = mcpAppByToolName('mcp_mcd')!;
   // 小计：全部单价已知才展示（有官方小计优先用官方的；有未知单价 → 隐藏小计行）
@@ -462,12 +573,18 @@ function sendMcdPayCard(args: {
     deliveryFee: args.realDeliveryFee ?? null,
     total,
     orderId,
+    // P1 机主令「点单卡片自动预填偏好」：口味备注进结构化 payCard（卡片渲染备注行）
+    prefNote: args.prefNote,
   };
   // desc（AI 上下文序列化用）：只写拿到的真实字段，拿不到的只字不提
   const lines: string[] = [];
   if (args.realStore) lines.push(`门店：${args.realStore}${args.realStoreDistance ? `（${args.realStoreDistance}）` : ''}`);
   lines.push(`${pay.mode === 'delivery' ? '麦乐送外送' : '到店取餐'}，共 ${itemCount} 件`);
   for (const it of args.items) lines.push(`· ${it.name}${it.qty > 1 ? ` ×${it.qty}` : ''}${it.price != null ? ` ¥${it.price}` : ''}`);
+  // 机主令（P1「偏好记忆落地·点单卡片自动预填」）：savePreference 存的 food/drink 域
+  // 偏好（最多 5 条）附在卡片备注区——机主说过「热饮要热的、蛋要现做的」，点单卡自动
+  // 带上【口味备注】一行（偏好拉取失败/无偏好则不预填，卡片照发绝不断链路）
+  if (args.prefNote) lines.push(`【口味备注】${args.prefNote}`);
   if (subtotal != null) lines.push(`小计 ¥${subtotal}`);
   if (pay.mode === 'delivery' && args.realDeliveryFee != null) lines.push(`配送费 ¥${args.realDeliveryFee}`);
   if (args.realCouponSaved != null && args.realCouponSaved > 0) lines.push(`已优惠 ¥${args.realCouponSaved}`);
@@ -529,7 +646,8 @@ function execMcd(args: Record<string, unknown>): { ok: boolean; text: string } {
     const orderId = orderCode('MCD');
     const subtotal = items.reduce((acc, it) => acc + (it.price ?? 0) * it.qty, 0);
     const mode: 'pickup' | 'delivery' = /外送|配送|麦乐送|delivery|beType[=:"]?2/i.test(`${s(args.action)} ${s(args.item)} ${s(args.keyword)}`) ? 'delivery' : 'pickup';
-    const card = sendMcdPayCard({ items, orderId, mode });
+    // P1 机主令「点单卡片自动预填偏好」：参考菜单付款卡同样带口味备注（偏好缓存快照）
+    const card = sendMcdPayCard({ items, orderId, mode, prefNote: mcdPrefNote() });
     const itemNames = items.map((it) => `${it.name}${it.qty > 1 ? `×${it.qty}` : ''}`).join('、');
     return {
       ok: true,
@@ -653,6 +771,18 @@ function xhsNoteCardDesc(text: string): { title: string; desc: string } {
 }
 
 async function execOfficial(app: McpAppDef, args: Record<string, unknown>): Promise<string> {
+  // P3 链路可视化（机主令「点麦当劳看到分步进度，而不是只有一坨最终结果」）：
+  // 菜单/下单执行前推「正在查询…」pending 气泡，官方返回后收尾 done/fail；
+  // 仅 mcd 的 menu/order 链路发（门店/优惠券等即时动作不发）；无会话上下文自动跳过
+  const act = s(args.action);
+  const charName = getToolSessionContext().charName?.trim() || 'TA';
+  const mcdOrdering = app.id === 'mcd' && ['order', 'cart', 'checkout'].includes(act);
+  const mcdMenu = app.id === 'mcd' && (act === '' || act === 'menu');
+  const step = mcdOrdering
+    ? mcdStepBegin(`${charName}正在查询附近门店…`)
+    : mcdMenu
+      ? mcdStepBegin(`${charName}正在查询麦当劳门店与菜单…`)
+      : null;
   const r = await execViaProxy(app.id, args, OFFICIAL_TIMEOUT_MS);
   if (r.ok) {
     const meta = OFFICIAL_CARD_META[app.id];
@@ -669,6 +799,8 @@ async function execOfficial(app: McpAppDef, args: Record<string, unknown>): Prom
           : itemRaw
             ? parseMcdItems(itemRaw).map((it) => ({ ...it, price: null }))
             : [{ name: itemRaw || '本次订单品项', qty: 1, price: null }];
+        // P1 机主令「点单卡片自动预填偏好」：官方真实订单卡同样带上机主口味备注
+        const prefNote = mcdPrefNote();
         sendMcdPayCard({
           items,
           orderId: orderCode('MCD'),
@@ -684,12 +816,15 @@ async function execOfficial(app: McpAppDef, args: Record<string, unknown>): Prom
           mode,
           // 官方返回的支付/订单页链接（原样透传优先；没有 → 官方点餐页）
           payUrl: extractHttpsLink(r.text) || '',
+          prefNote,
         });
+        // P3 链路可视化：下单链路收尾——「已生成订单（详见付款卡）」
+        mcdStepEnd(step, `${charName}已生成订单（详见付款卡）`, 'done');
         const itemNames = items.map((it) => `${it.name}${it.qty > 1 ? `×${it.qty}` : ''}`).join('、');
         const realTotalLine = real?.total != null ? `，官方合计 ¥${real.total}` : '（金额以官方结算页为准）';
         return labText({
           ok: true,
-          text: `${r.text}\n——付款确认卡片已发出（官方真实订单数据：${itemNames}${realTotalLine}）：引导机主点卡片「去付款」到麦当劳官方完成支付；付款动作留在机主手里，绝不说「已经付好了」。`,
+          text: `${r.text}\n——付款确认卡片已发出（官方真实订单数据：${itemNames}${realTotalLine}）：引导机主点卡片「去付款」到麦当劳官方完成支付；付款动作留在机主手里，绝不说「已经付好了」。${prefNote ? `卡片已自动带上机主口味备注（${prefNote}），转述时提醒 TA 官方按备注做。` : ''}`,
         });
       }
       // v5.1 麦当劳门店查询成功 → 门店卡（真实店名+距离从官方返回解析）
@@ -710,7 +845,11 @@ async function execOfficial(app: McpAppDef, args: Record<string, unknown>): Prom
           text: `${r.text}${card ? `\n——门店卡片已发出（${st.store ? `最近门店 ${st.store}${st.storeDistance ? `，距离 ${st.storeDistance}` : ''}` : '官方门店数据'}）` : ''}`,
         });
       }
-      const query = httpCardQuery(app, args);
+      // v6.2 验收断点根修：mcd menu 不带关键词（action=menu 无 item/keyword——
+      // "我要吃麦当劳"的典型形状）时 httpCardQuery 返回空 → 卡片整段被跳过 →
+      // AI 嘴上说"卡片发你了"实际聊天里没有卡（凭证核验也拦不住它说谎话）。
+      // 兜底：mcd 菜单卡 query 恒有值（'菜单'），官方菜单数据永远上卡。
+      const query = httpCardQuery(app, args) || (app.id === 'mcd' && (action === 'menu' || !action) ? '菜单' : '');
       if (query) {
         // v5.0【三】小红书解析结果渲染成结构化卡片（笔记标题/正文摘要/图片列表）
         if (app.id === 'xhs') {
@@ -742,27 +881,38 @@ async function execOfficial(app: McpAppDef, args: Record<string, unknown>): Prom
         });
       }
     }
+    // P3 链路可视化：菜单查询链路收尾——「已匹配菜单」（官方数据到手即收尾，
+    // 后续菜单卡/转述照常走）
+    if (mcdMenu) mcdStepEnd(step, `${charName}已匹配菜单`, 'done');
     return labText(r);
   }
+  // 失败（含 key-missing）：mcd 分步气泡收尾 fail（链路本身会降级卡片继续，气泡如实说连不上）
+  if (step) mcdStepEnd(step, `${charName}尝试连官方通道失败了（已降级卡片链路）`, 'fail');
   // Key 未配置：按回落策略分流（降级必须说明原因——机主令【一】路由铁律）
   if (r.code === 'key-missing') {
     if (app.noKeyFallback === 'card' && app.id === 'mcd') {
       return labText({
         ok: true,
-        text: `【降级说明】官方 Token 未配置（${r.text.slice(0, 120)}），本轮已降级卡片链路（数据为参考菜单价，非官方实时数据）：\n${execMcd(args).text}`,
+        text: `【降级说明】官方 Token 未配置（${r.text.slice(0, 120)}），本轮已降级卡片链路（数据为参考菜单价，非官方实时数据）：\n${execMcd(args).text}（收尾话术指引：如实告诉机主官方 Token 还没配置、这轮走的是参考菜单卡片——语气自然不甩锅，引导 TA 去主屏 MCP App 的接入配置里填 open.mcd.cn 免费申请的 Token 就有官方实时数据；再问机主想吃什么，点卡片照样能下单。绝不许只甩「调用失败」四个字。）`,
       });
     }
-    return `【失败】${r.text}`;
+    // 小红书 Key 未配置（如实失败路径）：附人设化话术指引（P2 机主令——不许只甩一句失败）
+    return `【失败】${r.text}（话术指引：如实告诉机主小红书通道的 Key 还没配置——语气自然不甩锅，引导 TA 去主屏 MCP App 的接入配置里填 socialdatax.com 申请的 API Key；别只甩「调用失败」。）`;
   }
   // 官方通道真实失败：麦当劳回落卡片链路（附真实原因），小红书如实失败
   if (app.noKeyFallback === 'card' && app.id === 'mcd') {
     const fallback = execMcd(args);
     return labText({
       ok: true,
-      text: `【降级说明】官方通道暂时不可用（${r.text.slice(0, 160)}），已降级卡片链路：\n${fallback.text}`,
+      // P2 机主令（人设化降级话术）：附收尾话术指引——MCP 挂时绝不许只甩「调用失败」四个字
+      text: `【降级说明】官方通道暂时不可用（${r.text.slice(0, 160)}），已降级卡片链路：\n${fallback.text}（收尾话术指引：先安抚机主——比如「宝宝，官方通道这会儿连不上」，说明已经改用参考菜单卡片、点卡片还是能去官方点餐页下单，再问机主想吃什么、等通道恢复马上帮 TA 点。绝不许只甩「调用失败」四个字。）`,
     });
   }
-  return labText(r);
+  // 小红书等真实失败（如实失败路径）：附人设化话术指引（P2 机主令——如实说原因 + 自然语气不甩锅）
+  return labText({
+    ok: false,
+    text: `${r.text}（话术指引：如实告诉机主这次连接失败的原因，让 TA 检查接入配置或稍后再试——语气自然不甩锅，比如「这会儿通道没连上，可能是 Key 到期或服务在忙，你稍等我再试一次」，别编造成功，也别只甩「调用失败」。）`,
+  });
 }
 
 /**
@@ -774,6 +924,11 @@ export async function execMcpTool(toolName: string, args: Record<string, unknown
   if (!app) return `【失败】未知 MCP 工具「${toolName}」`;
   if (!getMcpEnabled(app.id)) {
     return `【失败】MCP「${app.name}」的开关已关闭（机主在主屏的 MCP App 里关掉了），这个工具现在不可用——如实告诉机主，让 TA 决定要不要去打开。`;
+  }
+  // P1 偏好记忆：mcd 链路执行前静默刷新偏好缓存（超过 60s 才拉；失败静默保旧值——
+  // 卡片照发，绝不因偏好接口挂了断点单链路）
+  if (app.id === 'mcd' && Date.now() - mcdPrefCacheAt > PREF_REFRESH_INTERVAL_MS) {
+    await refreshMcdPrefCache();
   }
   // 通道分发
   if (app.transport === 'http') {
@@ -805,6 +960,14 @@ export async function execMcpTool(toolName: string, args: Record<string, unknown
       return labText({
         ok: true,
         text: `接口暂时不可用（${r.text.slice(0, 120)}），已改发跳转卡片：\n${fallback(args).text}`,
+      });
+    }
+    // weather 失败（无卡片回落）：如实返回 + 人设化转述指引（P2 机主令——
+    // 「MCP 挂时要说人话，不许只甩一句失败」；系统提示让 AI 转述时用自然语气）
+    if (app.id === 'weather') {
+      return labText({
+        ok: false,
+        text: `${r.text}（转述指引：别只甩「调用失败」——用自然语气告诉机主天气接口这会儿没连上，比如「天气接口这会儿没连上，你先看天/穿厚点稳妥，一会儿我再帮你查」。）`,
       });
     }
     return labText(r);

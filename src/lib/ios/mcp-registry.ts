@@ -229,7 +229,7 @@ export const MCP_APPS: McpAppDef[] = [
     tone: '#FFBC00',
     toolName: 'mcp_mcd',
     toolDesc:
-      '麦当劳 MCP（官方通道）：查菜单、营养、附近门店、优惠券，真实点餐下单。action=menu 查菜单（可带 item 关键词）/ order 点餐（item 餐品名）/ store 附近门店 / coupon 优惠券 / nutrition 营养 / tools 列出官方全部工具。也可 tool=官方工具名 + params=JSON 参数直连任意官方工具（工具清单用 action=tools 查看）。点餐流程必须走到底：查菜单→机主选品→action=order 下单→系统发【付款确认页卡片】（品项/金额/去付款按钮）引导机主付款——流程任何一环不许半路停下说「安排上了」。机主说「帮我点个巨无霸套餐」「麦当劳有什么新品」「附近麦当劳在哪」「麦当劳有什么优惠」时用它。',
+      '麦当劳 MCP（官方通道）：查菜单、营养、附近门店、优惠券，真实点餐下单。action=menu 查菜单（可带 item 关键词）/ order 点餐（item 餐品名）/ store 附近门店 / coupon 优惠券 / nutrition 营养 / tools 列出官方全部工具。也可 tool=官方工具名 + params=JSON 参数直连任意官方工具（工具清单用 action=tools 查看）。点餐流程必须走到底：查菜单→机主选品→action=order 下单→系统发【付款确认页卡片】（品项/金额/去付款按钮）引导机主付款——流程任何一环不许半路停下说「安排上了」。点单时会自动带上机主的口味偏好（savePreference 存的）。机主说「帮我点个巨无霸套餐」「麦当劳有什么新品」「附近麦当劳在哪」「麦当劳有什么优惠」时用它。',
     toolParams: {
       type: 'object',
       properties: {

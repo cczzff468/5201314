@@ -241,16 +241,18 @@ export default function JealousyLockOverlay() {
         // v2.4 多应用冻结：只解当前展示的这个 App（AI 批量冻结的其他应用保持锁定）
         unfreezeWebPkg(aiFrozen.pkg);
       }
-      // v2.2 需求二.3：AI 真机冻结（freezeRealApp 记录）→ 强制解锁同步 pm unsuspend 真机应用
+      // v2.2 需求二.3：AI 真机冻结（freezeRealApp 记录）→ 强制解锁同步解锁真机应用。
+      // v2.6 多锁：只解当前展示的这个包（getRealFrozen(targetPkg) 精确取这条记录；
+      // AI 批量冻结的其他应用保持锁定——强制解锁绝不连坐清全部）。
       const targetPkg = lock?.pkg ?? aiFrozen?.pkg;
       if (targetPkg) {
         try {
-          const { getRealFrozen, setRealFrozen } = await import('@/lib/ios/real-app-freeze');
-          const rf = getRealFrozen();
+          const { getRealFrozen, removeRealFrozen } = await import('@/lib/ios/real-app-freeze');
+          const rf = getRealFrozen(targetPkg);
           if (rf && rf.pkg === targetPkg) {
             const { labUnsuspendApp } = await import('@/lib/ios/device-ops');
             const r = await labUnsuspendApp(rf.pkg);
-            if (r.ok) setRealFrozen(null);
+            if (r.ok) removeRealFrozen(rf.pkg);
             // 失败：保留记录，RealFreezeWatcher 下轮自动补刀解冻
           }
         } catch {

@@ -626,7 +626,9 @@ function syncJealousyGuard(pkg: string | null, unlockAt: number, charName: strin
   if (cfg.senseMode !== 'device') return; // 网页锁在网页内部，原生守护无意义
   const l = pkg ? readJealousyRuntime().lock : null;
   if (!pkg) {
-    void nativeJealousyGuardSyncLock({}).catch(() => null);
+    // v2.6 多锁：src='jealousy' → 新 APK 只拆吃醋锁（AI 工具锁不受牵连）；
+    // 旧/中代 APK 读不到 src 键 → 全局解锁（旧行为，单锁时代等价）。
+    void nativeJealousyGuardSyncLock({ src: 'jealousy' }).catch(() => null);
     return;
   }
   // v2.4.2 拦截窗头像：按联系人取对应 App 槽位头像（拿不到原生用角色名首字兜底）
@@ -652,6 +654,8 @@ function syncJealousyGuard(pkg: string | null, unlockAt: number, charName: strin
       app: l?.app ?? undefined,
       message: l?.reason ?? undefined,
       avatar,
+      // v2.6 多锁：吃醋锁来源标记（同 pkg=upsert 续时，不同 pkg=追加；闲时拆锁只拆自己的）
+      src: 'jealousy',
     }).catch(() => null);
   })();
 }
@@ -781,11 +785,12 @@ async function tickInner(): Promise<void> {
   await drainJealousyGuardEvents();
 
   // v2.0：真机锁的解锁补刀重试（原生通道失联时 unlockJealousy 落 pendingUnfreeze；
-  // 这里每 tick 重试 pm unsuspend，成功即清；4h 过期放弃——网页锁解冻恒成功不受影响）
+  // 这里每 tick 重试解锁，成功即清；4h 过期放弃——网页锁解冻恒成功不受影响）。
+  // v2.6 多锁：补刀只解 pendingUnfreeze 记的那个包（不再全局拆锁误伤 AI 工具锁）。
   const rt0 = readJealousyRuntime();
   if (rt0.pendingUnfreeze && now - rt0.pendingUnfreeze.since < 4 * 3600_000) {
     const pu = rt0.pendingUnfreeze;
-    void deviceUnlockApp().then((r) => {
+    void deviceUnlockApp(pu.pkg).then((r) => {
       if (r.ok) writeRt({ pendingUnfreeze: null });
     });
   } else {
@@ -2123,11 +2128,12 @@ export async function unlockJealousy(kind: UnlockKind): Promise<boolean> {
   // v2.4 多应用冻结：只解自己锁的那个包——AI 批量冻结的其他应用记录不受吃醋锁解锁影响
   unfreezeWebPkg(l.pkg);
 
-  // v2.0.0 真机解锁链路（遮罩锁）：解锁=停掉 LockOverlayService（收遮罩停守护）。
+  // v2.0.0 真机解锁链路（遮罩锁）：解锁=只拆这一把吃醋锁（v2.6 多锁：传 l.pkg——
+  // AI 工具锁/其他锁定不受牵连；旧 APK 收不到 unlockPkg 时按全局解锁旧行为兜底）。
   // 解锁失败（桥断/旧 APK）→ 落 pendingUnfreeze 由 tick 每 30s 补刀重试，绝不丢。
   let pending: { pkg: string; since: number } | null = null;
   if (!l.web) {
-    const r = await deviceUnlockApp();
+    const r = await deviceUnlockApp(l.pkg);
     if (!r.ok) pending = { pkg: l.pkg, since: Date.now() };
   }
 
@@ -2164,9 +2170,10 @@ export function onJealousyUnfreeze(pkg: string): void {
     return;
   }
   unfreezeWebPkg(pkg); // v1.9.21：网页冻结态同步解除（哄好解锁也是真解锁；v2.4 只解这一个包）
-  // v2.0.0：真机锁停遮罩守护（异步补刀；失败落 pendingUnfreeze 由 tick 重试）
+  // v2.0.0：真机锁停遮罩守护（异步补刀；失败落 pendingUnfreeze 由 tick 重试）。
+  // v2.6 多锁：只解这把锁的 pkg（不再全局拆锁误伤 AI 工具锁）。
   if (!l.web) {
-    void deviceUnlockApp().then((r) => {
+    void deviceUnlockApp(pkg).then((r) => {
       if (!r.ok) writeRt({ pendingUnfreeze: { pkg, since: Date.now() } });
     });
   }

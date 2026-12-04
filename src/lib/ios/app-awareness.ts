@@ -1,0 +1,620 @@
+'use client';
+
+/**
+ * 应用实时感知（Task 2「应用实时感知 + 两级隐私开关 + 上下文融合三场景数据底座」）。
+ *
+ * 机主令背景：AI 要能感知「他正在用什么 App」——
+ * - 方案A（主）：UsageStatsManager（PACKAGE_USAGE_STATS 权限 + queryEvents() 拿
+ *   ACTIVITY_RESUMED 事件 + PackageManager 查应用 label，秒级延迟）；
+ * - 方案B（辅）：AccessibilityService（TYPE_WINDOW_STATE_CHANGED 事件，毫秒级但权限敏感）；
+ *   真机侧两通道结合（原生桥 getAppEvents 方法，事件带 via 标记产出通道），本模块只管
+ *   消费与隐私闸。
+ *
+ * 两级隐私开关（机主令铁律）：
+ * ① 总开关（master，默认关——机主要显式打开）：关 = 停采集（采集循环不启动/自终止）
+ *    + 停上报（事件入口直接丢弃）+ 清缓存（环形缓冲清空）；
+ * ② 应用级黑名单：命中包名本地丢弃不离开设备（银行/政务/系统工具类默认进黑名单）。
+ * 开关状态注入 system prompt（buildAppAwarenessBlock），对 AI 可见。
+ *
+ * 感知深度分级：只上报「打开了什么应用」（pkg + 应用名），绝不采集 App 内内容。
+ *
+ * 网页端（手机模拟器）等价感知：模拟器 openApp/switchToApp 时直接调
+ * reportSimAppOpen(source 'web-sim')，事件进同一条感知流——AI 在网页里同样
+ * 「知道机主刚打开了哪个 App」。
+ *
+ * 三场景数据底座（供上层模块消费）：
+ * - midnightRisk()：凌晨 0-5 点 + 当前 App 是短视频/游戏类（熬夜提醒/关心场景）；
+ * - usageFreq(pkg)：近 1 小时该 App 打开次数（沉迷/陪伴场景）；
+ * - interruptedChat()/awayMs()：机主离开聊天去别的 App 又回来的时长
+ *   （「打断吃醋」场景；chat 页配合调 markLeaveChat/markReturnChat，本版仅留 API）。
+ *
+ * 架构范式对齐 system-perception.ts：模块级缓存 + 同步读（buildAppAwarenessBlock
+ * 供 system prompt 注入，空数据返回 '' 零 token）+ startAppAwarenessLoop 异步采集
+ * （模块级单例，chat 页发送消息时启动，重复调用无害）。
+ */
+
+import { isNativePerception, nativeCall, nativeMethodState } from './native-perception';
+
+/* ---------------- 类型与常量 ---------------- */
+
+/** 一条应用打开事件（已过隐私闸 + 已过滤系统 UI 噪声；source = 采集通道） */
+export interface AppAwarenessEvent {
+  /** Android 包名（网页模拟器事件为 sim.<appId> 命名空间） */
+  pkg: string;
+  /** 应用中文名（无 label 时回退包名尾段） */
+  label: string;
+  /** 事件时间戳（毫秒；native 事件带原生 ts，web-sim 事件取当下） */
+  at: number;
+  /** 产出通道：原生 UsageStats / 原生无障碍 / 网页模拟器 */
+  source: 'native-usage' | 'native-a11y' | 'web-sim';
+}
+
+/** 环形缓冲容量（最近 60 条打开事件；模块级，页面刷新即清——不落盘，隐私最小化） */
+const RING_MAX = 60;
+
+/** 当前应用有效期：最新事件距今 10 分钟内才算「正在用/刚用过」 */
+const CURRENT_APP_TTL = 10 * 60_000;
+
+/** 近 1 小时聚合窗口 */
+const RECENT_WINDOW = 60 * 60_000;
+
+/** 本 APP 自身包名（android-shell applicationId）：自己的前台事件不算「别的应用」 */
+const SELF_PKG = 'com.z.aiphone';
+
+/**
+ * 系统 UI 噪声包名清单（正则，不区分大小写）：这些「应用」是桌面/输入法/系统弹层，
+ * 不是机主主动打开的 App——事件入口直接过滤（与黑名单同效：本地丢弃，不进缓存不上报）。
+ * 覆盖：systemui（各 ROM 前缀）/ 桌面 launcher（含 launcher3、*.home）/ 锁屏 /
+ * 各家输入法（inputmethod / 百度 input / 讯飞 / 搜狗）/ 安装器 / 权限弹窗 /
+ * 墙纸选择器 / captive portal 登录页 / 系统通话弹层（in-call UI 是通话过程弹层，
+ * 拨号行为本身由拨号盘 App 事件表达）。
+ */
+const SYSTEM_PKG_RE =
+  /(systemui|launcher|keyguard|inputmethod|sogou\.input|baidu\.input|iflytek\.input|(^|\.)(input|ime|home|homeapp)($|\.)|packageinstaller|permissioncontroller|captiveportal|wallpaper|com\.android\.shell|com\.android\.provision|incallui)/i;
+
+/**
+ * 娱乐/消遣类包名清单（正则，凌晨熬夜风险判定用）：抖音/快手/B站/王者/吃鸡/原神/
+ * 微博/小红书/网易云 + 网页模拟器等价物（sim.* 命名空间）。
+ */
+const RECREATION_PKG_RE =
+  /(ugc\.aweme|smile\.gifmaker|kuaishou|nebula|danmaku\.bili|bilibili|tmgp\.sgame|tmgp\.pubgm|pubgmhd|mihoyo|genshinimpact|yuanshen|sina\.weibo|xingin\.xhs|netease\.cloudmusic|sim\.music|sim\.forum)/i;
+
+/**
+ * 默认黑名单（两级隐私开关第二级的出厂值）：银行/支付/政务/系统工具类。
+ * 机主令：这些应用默认就进黑名单，AI 永远看不到机主打开它们；设置页可增删。
+ * 包名为常用渠道包名（启发式清单，个别渠道/马甲包可能有出入，机主可自行补充）。
+ */
+export const DEFAULT_BLACKLIST: string[] = [
+  // —— 支付/银行（转账、余额、账单属高敏）——
+  'com.eg.android.AlipayGphone', // 支付宝
+  'com.icbc', // 中国工商银行（工行手机银行）
+  'com.chinamworld.main', // 中国建设银行（建行手机银行）
+  'com.android.bankabc', // 中国农业银行（农行掌上银行）
+  'com.chinamworld.bocmbci', // 中国银行（中行手机银行）
+  'cmb.pb', // 招商银行（掌上银行）
+  'com.bankcomm.mbank', // 交通银行（交行手机银行）
+  'com.psbc.app', // 中国邮政储蓄银行（邮储手机银行）
+  'com.cebbank.emb', // 中国光大银行（光大手机银行）
+  'com.spdb.mobile', // 浦发银行（浦发手机银行）
+  'com.unionpay', // 银联云闪付
+  // —— 政务（证件/税务/社保/违章办理）——
+  'com.tmri.trafficpolice', // 交管 12123（驾照/车辆/违章政务办理）
+  // —— 系统工具（通讯录/拨号/短信/设置：系统层操作，不属「日常在用什么App」）——
+  'com.android.contacts', // 系统联系人（含通话记录入口）
+  'com.android.dialer', // 系统拨号
+  'com.android.incallui', // 系统通话界面
+  'com.android.mms', // 系统短信
+  'com.android.phone', // 系统电话（telecom 层）
+  'com.android.settings', // 系统设置
+];
+
+/** 默认黑名单 + 常用应用 包名 → 中文名（设置页展示 + prompt 块里兜底用） */
+export const KNOWN_APP_NAMES: Record<string, string> = {
+  'com.eg.android.AlipayGphone': '支付宝',
+  'com.icbc': '工商银行',
+  'com.chinamworld.main': '建设银行',
+  'com.android.bankabc': '农业银行',
+  'com.chinamworld.bocmbci': '中国银行',
+  'cmb.pb': '招商银行',
+  'com.bankcomm.mbank': '交通银行',
+  'com.psbc.app': '邮储银行',
+  'com.cebbank.emb': '光大银行',
+  'com.spdb.mobile': '浦发银行',
+  'com.unionpay': '云闪付',
+  'com.tmri.trafficpolice': '交管12123',
+  'com.android.contacts': '系统联系人',
+  'com.android.dialer': '系统拨号',
+  'com.android.incallui': '系统通话界面',
+  'com.android.mms': '系统短信',
+  'com.android.phone': '系统电话',
+  'com.android.settings': '系统设置',
+  // 常用应用（黑名单/感知块里出现时的友好名）
+  'com.tencent.mm': '微信',
+  'com.tencent.mobileqq': 'QQ',
+  'com.ss.android.ugc.aweme': '抖音',
+  'com.smile.gifmaker': '快手',
+  'tv.danmaku.bili': '哔哩哔哩',
+  'com.tencent.tmgp.sgame': '王者荣耀',
+  'com.miHoYo.Yuanshen': '原神',
+  'com.sina.weibo': '微博',
+  'com.xingin.xhs': '小红书',
+  'com.netease.cloudmusic': '网易云音乐',
+  'com.taobao.taobao': '淘宝',
+  'com.sankuai.meituan': '美团',
+};
+
+/** 网页模拟器 AppId → 应用名（与 registry.tsx / web-usage-ledger 同口径） */
+export const SIM_APP_LABELS: Record<string, string> = {
+  chat: '信息',
+  wechat: '微信',
+  qq: 'QQ',
+  taobao: '淘宝',
+  phone: '电话',
+  photos: '照片',
+  camera: '相机',
+  music: '音乐',
+  browser: '浏览器',
+  weather: '天气',
+  clock: '时钟',
+  themes: '主题',
+  files: '文件',
+  reminders: '提醒事项',
+  calculator: '计算器',
+  notes: '备忘录',
+  calendar: '日历',
+  recorder: '语音备忘录',
+  contacts: '联系人',
+  settings: '设置',
+  appstore: 'App Store',
+  memory: '记忆库',
+  worldbook: '世界书',
+  meituan: '美团',
+  couple: '情侣空间',
+  cottage: '拾光小屋',
+  reading: '阅读',
+  forum: 'X论坛',
+  mcp: 'MCP',
+  review: '审核',
+};
+
+/* ---------------- 两级隐私开关（localStorage 持久化） ---------------- */
+
+/** localStorage 键：{ master: boolean, blacklist: string[] }（JSON） */
+const PRIVACY_KEY = 'app-awareness-privacy';
+
+interface PrivacyState {
+  /** 总开关：false（默认）= 停采集+停上报+清缓存 */
+  master: boolean;
+  /** 应用级黑名单（包名小写；出厂 = DEFAULT_BLACKLIST） */
+  blacklist: string[];
+}
+
+/** 模块级缓存（同步读快；写时刷盘 + 更新缓存） */
+let privacyCache: PrivacyState | null = null;
+
+function readPrivacy(): PrivacyState {
+  if (privacyCache) return privacyCache;
+  const fallback: PrivacyState = { master: false, blacklist: [...DEFAULT_BLACKLIST] };
+  if (typeof window === 'undefined') return fallback;
+  try {
+    const raw = window.localStorage.getItem(PRIVACY_KEY);
+    if (raw) {
+      const p = JSON.parse(raw) as Partial<PrivacyState>;
+      if (p && typeof p === 'object') {
+        // 落盘后完全以存储为准：默认项可被机主删除，删了不复活（尊重显式选择）
+        const blacklist = Array.isArray(p.blacklist)
+          ? p.blacklist.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+          : [...DEFAULT_BLACKLIST];
+        privacyCache = { master: p.master === true, blacklist };
+        return privacyCache;
+      }
+    }
+  } catch {
+    /* 存储损坏回落默认（不写回，等首次修改时再落盘） */
+  }
+  privacyCache = fallback;
+  return fallback;
+}
+
+function writePrivacy(s: PrivacyState): void {
+  privacyCache = s;
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(PRIVACY_KEY, JSON.stringify(s));
+  } catch {
+    /* 隐私模式写入失败静默（内存态继续有效，本会话内开关仍然生效） */
+  }
+}
+
+/** 总开关状态（默认 false：机主必须显式打开才开始采集） */
+export function getPrivacySwitch(): { master: boolean } {
+  return { master: readPrivacy().master };
+}
+
+/**
+ * 设置总开关。开 → 启动采集循环；关 → 停采集（自终止循环）+ 清空已缓存数据
+ * （机主令：关 = 停采集+停上报+清缓存，三停一步到位）。
+ */
+export function setPrivacyMaster(on: boolean): void {
+  const cur = readPrivacy();
+  writePrivacy({ ...cur, master: on });
+  if (on) {
+    startAppAwarenessLoop();
+  } else {
+    clearAwarenessCache();
+    stopAppAwarenessLoop();
+  }
+}
+
+/** 当前黑名单（包名列表副本） */
+export function getPrivacyBlacklist(): string[] {
+  return [...readPrivacy().blacklist];
+}
+
+function isBlacklisted(pkg: string): boolean {
+  const norm = pkg.trim().toLowerCase();
+  if (!norm) return false;
+  return readPrivacy().blacklist.some((b) => b.toLowerCase() === norm);
+}
+
+/** 加入黑名单（规范化：去空白 + 小写；重复静默） */
+export function addToPrivacyBlacklist(pkg: string): void {
+  const norm = pkg.trim().toLowerCase();
+  if (!norm) return;
+  const cur = readPrivacy();
+  if (cur.blacklist.some((b) => b.toLowerCase() === norm)) return;
+  writePrivacy({ ...cur, blacklist: [...cur.blacklist, norm] });
+}
+
+/** 移出黑名单（默认项也可移除——移除后 AI 就能看到该应用了） */
+export function removeFromPrivacyBlacklist(pkg: string): void {
+  const norm = pkg.trim().toLowerCase();
+  const cur = readPrivacy();
+  writePrivacy({ ...cur, blacklist: cur.blacklist.filter((b) => b.toLowerCase() !== norm) });
+}
+
+/** 清空感知缓存（环形缓冲 + 离开/回来聊天辅助态；总开关关闭时调用） */
+export function clearAwarenessCache(): void {
+  events.length = 0;
+  leaveChatAt.clear();
+  returnChatAt.clear();
+  lastAwayMs = 0;
+}
+
+/* ---------------- 事件入口（隐私闸 + 噪声过滤 + 环形缓冲） ---------------- */
+
+/** 环形缓冲（最近 RING_MAX 条，模块级；按时间升序，web-sim/native 事件混排） */
+const events: AppAwarenessEvent[] = [];
+
+/** 无 label 时的兜底应用名：包名尾段 / KNOWN_APP_NAMES 命中 */
+function fallbackLabel(pkg: string): string {
+  return KNOWN_APP_NAMES[pkg] ?? KNOWN_APP_NAMES[pkg.toLowerCase()] ?? (pkg.split('.').pop() || pkg);
+}
+
+/** 追加进环形缓冲（保持时间升序 + 容量裁剪） */
+function pushEvent(ev: AppAwarenessEvent): void {
+  events.push(ev);
+  // web-sim（当下时间）与 native（原生 ts）混流可能乱序：保一次排序纠偏（≤60 条，代价可忽略）
+  for (let i = events.length - 1; i > 0; i--) {
+    if (events[i].at < events[i - 1].at) {
+      const t = events[i];
+      events[i] = events[i - 1];
+      events[i - 1] = t;
+    } else break;
+  }
+  if (events.length > RING_MAX) events.splice(0, events.length - RING_MAX);
+}
+
+/**
+ * 应用打开事件入口（机主令：所有通道的事件统一走这里过隐私闸）。
+ * - 总开关关 → 丢弃（事件根本不进入缓存，即「停上报」）；
+ * - 黑名单命中 → 本地丢弃，绝不离开设备；
+ * - 系统 UI 噪声 / 本 App 自身前台事件 → 过滤；
+ * - 双通道（usage + a11y）2 秒内重复报同一次打开 → 去重（保留更好的 label）。
+ * at 可选：native 事件传原生 ts（毫秒），缺省取当下。
+ */
+export function reportAppOpen(
+  pkg: string,
+  label: string,
+  source: AppAwarenessEvent['source'],
+  at?: number,
+): void {
+  if (typeof window === 'undefined') return;
+  const p = (pkg ?? '').trim();
+  if (!p) return;
+  // ① 两级隐私开关·第一级（总开关）：关 = 事件当场丢弃
+  if (!getPrivacySwitch().master) return;
+  // ② 两级隐私开关·第二级（应用级黑名单）：命中本地丢弃不离开设备
+  if (isBlacklisted(p)) return;
+  // ③ 系统 UI 噪声 + 本 App 自身（真机上打开的就是 AI 壳本身，不算「别的应用」）
+  const norm = p.toLowerCase();
+  if (SYSTEM_PKG_RE.test(norm) || norm === SELF_PKG) return;
+  const ts = typeof at === 'number' && at > 0 ? at : Date.now();
+  // ④ 双通道去重：同包名 2 秒内的重复事件视为同一次打开
+  const last = events[events.length - 1];
+  if (last && last.pkg.toLowerCase() === norm && Math.abs(ts - last.at) < 2_000) {
+    if (label && label !== p && last.label === fallbackLabel(last.pkg)) last.label = label.trim();
+    return;
+  }
+  // ⑤ 环形缓冲
+  pushEvent({ pkg: p, label: (label ?? '').trim() || fallbackLabel(p), at: ts, source });
+}
+
+/** 网页模拟器打开 App 的统一上报口（store.openApp/switchToApp 调用）：sim.<appId> 命名空间 */
+export function reportSimAppOpen(id: string): void {
+  const key = (id ?? '').trim();
+  if (!key) return;
+  reportAppOpen(`sim.${key}`, SIM_APP_LABELS[key] ?? key, 'web-sim');
+}
+
+/* ---------------- 感知快照（同步读，system prompt 注入用） ---------------- */
+
+/** 近 1 小时某 App 聚合（打开次数 + 前台时长估算） */
+export interface RecentAppUsage {
+  pkg: string;
+  label: string;
+  opens: number;
+  /** 前台时长估算（毫秒）：相邻事件间隔记账，最后一段封顶 10 分钟 */
+  estMs: number;
+}
+
+/** 感知快照（buildAppAwarenessBlock / 三场景数据底座共用） */
+export interface AppAwarenessSnapshot {
+  /** 总开关状态（关 = 无任何感知数据） */
+  master: boolean;
+  /** 当前应用（最新事件距今 < 10 分钟才有效；null = 无有效数据） */
+  currentApp: { pkg: string; label: string; at: number; source: AppAwarenessEvent['source'] } | null;
+  /** 近 1 小时按 App 聚合（时长降序，最多 8 个） */
+  recentApps: RecentAppUsage[];
+  /** 原始事件（最近 20 条，升序；调试/上层展示用） */
+  events: AppAwarenessEvent[];
+  /** 机主最近一次离开聊天的时刻（markLeaveChat 写入；null = 从未离开） */
+  lastLeaveChatAt: number | null;
+  /** 机主最近一次回到聊天的时刻（markReturnChat 写入） */
+  lastReturnChatAt: number | null;
+  /** 最近一次「离开→回来」的时长（毫秒；用于「打断吃醋」场景） */
+  lastAwayMs: number;
+}
+
+/** 最近 leave/return 记录（按会话键隔离，暂只留 API 供 chat 页接入） */
+const leaveChatAt = new Map<string, number>();
+const returnChatAt = new Map<string, number>();
+let lastAwayMs = 0;
+
+/**
+ * 同步读感知快照（system prompt 注入用，零异步零等待）。
+ * currentApp：最新事件距今 < CURRENT_APP_TTL 才有效；
+ * recentApps：近 1 小时按 App 聚合的打开次数 + 时长估算（相邻事件间隔记账）。
+ */
+export function getAppAwarenessSnapshot(): AppAwarenessSnapshot {
+  const now = Date.now();
+  const master = getPrivacySwitch().master;
+  const snap: AppAwarenessSnapshot = {
+    master,
+    currentApp: null,
+    recentApps: [],
+    events: events.slice(-20),
+    lastLeaveChatAt: null,
+    lastReturnChatAt: null,
+    lastAwayMs,
+  };
+  // 离开/回来聊天：取全量会话里最近的一次（「打断吃醋」场景辅助字段）
+  const leaves = [...leaveChatAt.values()].sort((a, b) => b - a);
+  const returns = [...returnChatAt.values()].sort((a, b) => b - a);
+  snap.lastLeaveChatAt = leaves[0] ?? null;
+  snap.lastReturnChatAt = returns[0] ?? null;
+  if (!master || events.length === 0) return snap;
+  // 当前应用：最新事件 < 10 分钟
+  const latest = events[events.length - 1];
+  if (latest && now - latest.at < CURRENT_APP_TTL) {
+    snap.currentApp = { pkg: latest.pkg, label: latest.label, at: latest.at, source: latest.source };
+  }
+  // 近 1 小时聚合：相邻事件间隔记账（事件 i 到事件 i+1 之间的前台时间记在 i 头上；
+  // 最后一段封顶 10 分钟——currentApp 有效期同口径，过期不算「还开着」）
+  const since = now - RECENT_WINDOW;
+  const agg = new Map<string, RecentAppUsage>();
+  for (let i = 0; i < events.length; i++) {
+    const ev = events[i];
+    if (ev.at < since) continue;
+    const nextAt = i + 1 < events.length ? events[i + 1].at : Math.min(now, ev.at + CURRENT_APP_TTL);
+    const seg = Math.max(0, nextAt - ev.at);
+    const row = agg.get(ev.pkg) ?? { pkg: ev.pkg, label: ev.label, opens: 0, estMs: 0 };
+    row.opens += 1;
+    row.estMs += seg;
+    if (ev.label && ev.label !== ev.pkg) row.label = ev.label;
+    agg.set(ev.pkg, row);
+  }
+  snap.recentApps = [...agg.values()].sort((a, b) => b.estMs - a.estMs).slice(0, 8);
+  return snap;
+}
+
+/* ---------------- System Prompt 注入块 ---------------- */
+
+/** 「x 分钟前」文案（0 分钟 = 「刚刚」） */
+function agoText(at: number, now = Date.now()): string {
+  const m = Math.max(0, Math.round((now - at) / 60_000));
+  if (m <= 0) return '刚刚';
+  if (m < 60) return `${m} 分钟前`;
+  return `${Math.floor(m / 60)} 小时${m % 60 > 0 ? ` ${m % 60} 分` : ''}前`;
+}
+
+/**
+ * 构建「应用感知」system 注入块（chat/wx/qq 三端 systemFull 注入，紧随既有感知块）。
+ * 空数据返回 ''（零 token）：总开关关 / 无任何事件 → 不注入。
+ * 隐私开关状态写进块里让 AI 可见（机主令：开关状态对 AI 可见）。
+ */
+export function buildAppAwarenessBlock(): string {
+  if (typeof window === 'undefined') return '';
+  const snap = getAppAwarenessSnapshot();
+  if (!snap.master) return ''; // 总开关关：AI 无此感知能力 → 零 token
+  const lines: string[] = [];
+  if (snap.currentApp) {
+    lines.push(`- 最近在用：${snap.currentApp.label}（${agoText(snap.currentApp.at)}打开）`);
+  }
+  if (snap.recentApps.length > 0) {
+    const detail = snap.recentApps
+      .slice(0, 5)
+      .map((r) => `${r.label} ×${r.opens} 次（约 ${Math.max(1, Math.round(r.estMs / 60_000))} 分钟）`)
+      .join('、');
+    lines.push(`- 近 1 小时：${detail}`);
+  }
+  // 「打断吃醋」辅助：机主离开聊天又回来（chat 页接入 markLeaveChat/markReturnChat 后生效）
+  if (snap.lastAwayMs >= 30_000 && snap.lastReturnChatAt && Date.now() - snap.lastReturnChatAt < CURRENT_APP_TTL) {
+    const awayMin = Math.max(1, Math.round(snap.lastAwayMs / 60_000));
+    lines.push(`- 上一轮机主离开聊天 ${awayMin} 分钟才回来（可能去忙别的/刷别的了）`);
+  }
+  if (lines.length === 0) return ''; // 开着但还没有任何事件 → 零 token
+  return [
+    '【应用感知】你能感觉到机主正在用/刚用过什么 App（结合你的人设、记忆和当前聊天上下文自然地聊，不要机械复述清单；机主正在回你消息时，说明TA刚从那个 App 回来找你）：',
+    ...lines,
+    '（隐私口径：机主已开启应用感知——只上报「打开了什么应用」，App 内内容一律不采集；黑名单里的应用（银行/政务等）你永远看不到，也永远不要声称能看到）',
+  ].join('\n');
+}
+
+/* ---------------- 三场景数据底座 ---------------- */
+
+/**
+ * 场景①「熬夜风险」：凌晨 0-5 点 且 当前应用是短视频/游戏类
+ * （RECREATION_PKG_RE：抖音/快手/B站/王者/吃鸡/原神/微博/小红书/网易云 + 模拟器等价物）。
+ */
+export function midnightRisk(now = Date.now()): boolean {
+  const h = new Date(now).getHours();
+  if (h < 0 || h >= 5) return false; // 仅 0:00-4:59 算凌晨
+  const snap = getAppAwarenessSnapshot();
+  return !!snap.currentApp && RECREATION_PKG_RE.test(snap.currentApp.pkg);
+}
+
+/** 场景②「使用频率」：近 1 小时该 App 的打开次数 */
+export function usageFreq(pkg: string): number {
+  const norm = (pkg ?? '').trim().toLowerCase();
+  if (!norm) return 0;
+  const since = Date.now() - RECENT_WINDOW;
+  return events.reduce((n, e) => (e.at >= since && e.pkg.toLowerCase() === norm ? n + 1 : n), 0);
+}
+
+/**
+ * 场景③「打断吃醋」：机主离开聊天去别的 App 又回来的判定。
+ * chat 页配合调用：切走聊天/打开别的 App 时 markLeaveChat(sessionKey)、
+ * 回到聊天发消息时 markReturnChat(sessionKey)（本版仅留 API，接入点后续版本补）。
+ */
+export function markLeaveChat(chatSessionKey: string): void {
+  if (!chatSessionKey) return;
+  leaveChatAt.set(chatSessionKey, Date.now());
+}
+
+export function markReturnChat(chatSessionKey: string): void {
+  if (!chatSessionKey) return;
+  const left = leaveChatAt.get(chatSessionKey);
+  if (left != null) {
+    const away = Date.now() - left;
+    if (away > 0) lastAwayMs = away;
+    returnChatAt.set(chatSessionKey, Date.now());
+  }
+}
+
+/** 离开超过 30 秒算一次「真离开」（回来 = 打断吃醋场景成立；还没回来也算离开中） */
+export function interruptedChat(chatSessionKey: string): boolean {
+  const left = leaveChatAt.get(chatSessionKey);
+  if (left == null) return false;
+  const ret = returnChatAt.get(chatSessionKey);
+  if (ret != null && ret > left) return ret - left >= 30_000;
+  return Date.now() - left >= 30_000;
+}
+
+/** 最近一次「离开→回来」的时长（毫秒；从未离开返回 0） */
+export function awayMs(): number {
+  return lastAwayMs;
+}
+
+/* ---------------- 采集循环（真机增量轮询；网页端无循环直报） ---------------- */
+
+/** 原生 getAppEvents 返回契约（android-shell 侧 NativePerception 新方法） */
+interface NativeAppEventsResult {
+  ok?: boolean;
+  reason?: string;
+  /** 增量事件（since 之后；原生侧已按 ts 升序） */
+  events?: { pkg?: string; label?: string; ts?: number; via?: string }[];
+}
+
+/** 循环定时器句柄（模块级单例：startAppAwarenessLoop 重复调用无害） */
+let loopTimer: number | null = null;
+/** 降级标记：确认 APK 无 getAppEvents 方法 / 连续失败 3 次 → 本会话不再轮询 */
+let pollBroken = false;
+let pollFailCount = 0;
+/** 增量水位（上一次成功轮询读到的最大事件 ts） */
+let lastPollTs = 0;
+
+/**
+ * 启动事件采集循环（模块级单例；chat 页发送消息时 + setPrivacyMaster(true) 时调用）。
+ * - 总开关关 → 直接 return 不采集（机主令：关 = 停采集）；
+ * - 网页端 → 无需轮询（模拟器 openApp 直接调 reportSimAppOpen，事件主动进流）；
+ * - 真机 → 每 5 秒调原生桥 'getAppEvents'（传 since=lastPollTs 读增量事件），
+ *   每条过 reportAppOpen 隐私闸后入环形缓冲；APK 无该方法（旧壳）→ 桥抛错/超时 →
+ *   catch 后降级（nativeMethodState 三态探测 'no' 秒级回退；unknown 连续失败 3 次停）。
+ */
+export function startAppAwarenessLoop(): void {
+  if (typeof window === 'undefined') return;
+  if (loopTimer !== null) return; // 单例：已启动（重复调用无害）
+  if (pollBroken) return; // 本会话已确认无原生通道（降级态）
+  if (!getPrivacySwitch().master) return; // 总开关关 → 循环不启动（空转都没有）
+  if (!isNativePerception()) return; // 网页端：模拟器直报（web-sim），无需轮询
+  // 增量窗口从 2 分钟前起：首轮即能拿到「刚在用什么」而不会灌入开机以来的海量历史
+  lastPollTs = Math.max(lastPollTs, Date.now() - 120_000);
+  loopTimer = window.setInterval(() => {
+    void pollNativeAppEvents();
+  }, 5_000);
+  void pollNativeAppEvents(); // 立即跑首轮
+}
+
+/** 停止采集循环（setPrivacyMaster(false) / 降级 / 测试用；重复调用无害） */
+export function stopAppAwarenessLoop(): void {
+  if (loopTimer !== null && typeof window !== 'undefined') {
+    window.clearInterval(loopTimer);
+  }
+  loopTimer = null;
+}
+
+/** 单轮增量轮询（循环体）：读原生 getAppEvents → 逐条 reportAppOpen 入流 */
+async function pollNativeAppEvents(): Promise<void> {
+  // 总开关被中途关掉：自终止（机主令「关 = 停采集」，不等下一轮发送才停）
+  if (!getPrivacySwitch().master) {
+    stopAppAwarenessLoop();
+    return;
+  }
+  try {
+    // 三态能力探测：新 APK 确认没有 getAppEvents → 秒级降级，省每 5 秒一次的桥超时
+    const st = await nativeMethodState('getAppEvents');
+    if (st === 'no') {
+      pollBroken = true;
+      stopAppAwarenessLoop();
+      return;
+    }
+    const r = await nativeCall<NativeAppEventsResult>('getAppEvents', { since: lastPollTs }, 6_000);
+    if (r && r.ok !== false) {
+      pollFailCount = 0;
+      let maxTs = lastPollTs;
+      for (const ev of r.events ?? []) {
+        if (!ev || typeof ev.pkg !== 'string' || !ev.pkg) continue;
+        const ts = typeof ev.ts === 'number' && ev.ts > 0 ? ev.ts : Date.now();
+        if (ts <= lastPollTs) continue; // 增量去重（水位线以下不重放）
+        if (ts > maxTs) maxTs = ts;
+        // via=a11y → 无障碍通道（方案B 毫秒级）；否则 UsageStats 通道（方案A 秒级）
+        reportAppOpen(
+          ev.pkg,
+          typeof ev.label === 'string' && ev.label.trim() ? ev.label.trim() : '',
+          ev.via === 'a11y' ? 'native-a11y' : 'native-usage',
+          ts,
+        );
+      }
+      lastPollTs = maxTs;
+    }
+    // r.ok === false：原生侧如实拒绝（如「使用情况」权限未授予）——静默等机主授权，不计失败
+  } catch {
+    // 桥无响应（旧 APK 无方法）/ 超时 → 降级：连续 3 次失败后停轮询
+    pollFailCount += 1;
+    if (pollFailCount >= 3) {
+      pollBroken = true;
+      stopAppAwarenessLoop();
+    }
+  }
+}

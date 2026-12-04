@@ -4664,3 +4664,114 @@ Stage Summary:
 - 关键文件：src/lib/ios/intent-dispatch.ts（新增）、phone-tools.ts、web-agent.ts、mcp-client.ts、mcp-registry.ts、device-autonomy.ts、context-mode.ts、direct-api.ts、api/chat/route.ts
 
 ---
+Task ID: 2
+Agent: 专项开发代理（应用实时感知+隐私开关）
+Task: 应用实时感知 + 两级隐私开关 + 上下文融合三场景数据底座
+
+Work Log:
+- [核心模块] 新建 src/lib/ios/app-awareness.ts（621 行）：AppAwarenessEvent { pkg/label/at/source('native-usage'|'native-a11y'|'web-sim') } + 环形缓冲（模块级 60 条，不落盘）+ reportAppOpen 事件入口——两级隐私闸（总开关关→丢弃；黑名单命中→本地丢弃不离开设备）→ SYSTEM_PKG_RE 系统 UI 噪声过滤（systemui/launcher/输入法/keyguard/安装器/权限弹窗/墙纸/incallui）→ 本 App 自身包名（com.z.aiphone）过滤 → 双通道 2 秒去重（补 label）→ 入环形缓冲（保持时间升序）
+- [两级隐私开关] localStorage 'app-awareness-privacy'（JSON { master, blacklist }）+ 模块级缓存同步读：getPrivacySwitch（默认 master=false，机主须显式打开）/ setPrivacyMaster（开→启动采集循环；关→clearAwarenessCache+stopAppAwarenessLoop 一步三停「停采集+停上报+清缓存」）/ getPrivacyBlacklist / addToPrivacyBlacklist（小写规范化去重）/ removeFromPrivacyBlacklist（默认项可删，删了不复活）/ clearAwarenessCache
+- [默认黑名单] DEFAULT_BLACKLIST 18 条（银行/支付 11：支付宝/工行/建行/农行/中行/招行/交行/邮储/光大/浦发/云闪付 + 政务 1：交管12123 + 系统工具 6：联系人/拨号/通话界面/短信/电话/设置），每条中文注释；KNOWN_APP_NAMES 常用包名→中文名映射兜底
+- [快照+注入块] getAppAwarenessSnapshot：currentApp（最新事件 <10 分钟有效）+ recentApps（近 1 小时按 App 聚合 opens/estMs，相邻事件间隔记账、末段封顶 10 分钟）+ lastLeaveChatAt/lastReturnChatAt/lastAwayMs 辅助字段；buildAppAwarenessBlock【应用感知】块（空数据/总开关关返回 '' 零 token；隐私口径行写进块里对 AI 可见——「只上报打开了什么应用，App 内内容一律不采集；黑名单里的应用你永远看不到」）
+- [三场景数据底座] midnightRisk（凌晨 0-5 点 + RECREATION_PKG_RE 短视频/游戏类：抖音/快手/B站/王者/吃鸡/原神/微博/小红书/网易云 + sim.* 等价物）/ usageFreq（近 1 小时打开次数）/ markLeaveChat+markReturnChat+interruptedChat（≥30 秒算真离开）+awayMs（打断吃醋场景，本版仅留 API 待 chat 页接入）
+- [采集循环] startAppAwarenessLoop 模块级单例（重复调用无害）：总开关关直接 return；网页端 return（模拟器直报）；真机 isNativePerception() 每 5 秒 nativeCall('getAppEvents', { since: lastPollTs }) 读增量（事件 via='a11y' → source 'native-a11y'，否则 'native-usage'；原生 ts 入缓冲）→ nativeMethodState 三态探测 'no' 秒级降级 + unknown 连续 3 次失败停轮询（旧 APK 无该方法不空转）；导出 stopAppAwarenessLoop
+- [模拟器上报钩子] src/lib/ios/store.ts：useUI.openApp 与 switchToApp 两个最集中入口各加 fire-and-forget 动态 import 调 reportSimAppOpen(id)（sim.<appId> 命名空间 + SIM_APP_LABELS 中文名，与 registry 同口径；.catch 静默不破坏既有逻辑）
+- [设置页] 新建 src/components/apps/settings/privacy.tsx（DetailShell 独立整页）：总开关区（Switch+三停说明文案）+ 黑名单区（包名+中文名列表可删 + 添加输入框带包名格式校验）+ 默认黑名单折叠面板（18 个胶囊标签）+ 隐私承诺区（「只记录打开了什么应用，绝不读取应用内的内容；黑名单命中在设备本地直接丢弃，不会离开你的手机；事件仅内存最近 60 条不落盘」）；shared.tsx Page 联合类型加 'privacy'；settings.tsx 挂路由+桶导出；root-page.tsx「AI 感知与操控」组权限给予下方加入口（Eye 图标 + 右侧已开启/已关闭状态，RootPage 重挂载自动刷新）+ showAiCtrl 补 match 项（搜索过滤可见）
+- [三端注入] chat.tsx（信息 App）baseSys 在 systemPerceptionBlock 后加 appAwarenessBlock + prewarm 旁 startAppAwarenessLoop()；wx-app/chat-page.tsx 与 qq-app/chat-page.tsx 的 systemFull 在 perceptionBlock 后同款注入（两处注入点均已找到并完成，无跳过）
+- [验证] bun -e 行为冒烟（mock localStorage/window）：master 默认关事件丢弃 ✓；开→6 事件（去重后）✓；系统 UI/本 App/黑名单（工商银行）全被过滤 ✓；注入块文案与隐私口径 ✓；关开关后三停+落盘 JSON ✓；黑名单增删/大小写规范化 ✓；midnightRisk 边界（3 点抖音 true/6 点 false/4:59 vs 5:00 边界/native-a11y 通道标记/sim.music 娱乐命中）✓；SSR（无 window）全静默降级 ✓；bun run lint 0 error（仅 layout.tsx 1 处既有警告）；tsc --noEmit 0 错误
+- [铁律遵守] phone-tools.ts / intent-dispatch.ts / mcp-client.ts / api/chat/route.ts 零改动；未写测试文件；未跑 build
+
+Stage Summary:
+- 应用实时感知数据底座落地：真机双通道（UsageStats 秒级为主 + Accessibility 毫秒级为辅，原生桥 getAppEvents 增量轮询）+ 网页模拟器等价感知（openApp/switchToApp 直报 web-sim 同流），三端聊天（信息/微信/QQ）system 均注入【应用感知】块（空数据零 token）
+- 两级隐私开关：总开关默认关（显式打开才采集），关闭=停采集+停上报+清缓存一步到位；应用级黑名单默认含 18 个银行/政务/系统工具包名（本地丢弃不离开设备），设置 App 新增「应用感知与隐私」页（开关+黑名单增删+默认黑名单折叠说明+隐私承诺）；开关与黑名单状态对 AI 可见（写进注入块）
+- 感知深度分级：只上报「打开了什么应用」（pkg+应用名），绝不采集 App 内内容；系统 UI 噪声与本 App 自身事件在事件入口即过滤
+- 三场景 API 就绪：midnightRisk（凌晨刷抖音/打游戏）/ usageFreq（近 1 小时打开次数）/ interruptedChat+awayMs（打断吃醋，markLeaveChat/markReturnChat 留待 chat 页接入）
+- 真机侧依赖：android-shell 需补 NativePerception.getAppEvents 方法（UsageStatsManager.queryEvents ACTIVITY_RESUMED + a11y TYPE_WINDOW_STATE_CHANGED 双通道，返回 { ok, events: [{ pkg, label, ts, via }] }）——本模块已按此契约轮询，旧 APK 自动秒级降级不影响聊天
+- 关键修改：src/lib/ios/app-awareness.ts（新 621 行）、src/lib/ios/store.ts（openApp/switchToApp 各 +5 行）、src/components/apps/settings/privacy.tsx（新）、src/components/apps/settings/shared.tsx（Page 类型 +1）、src/components/apps/settings.tsx（路由+导出）、src/components/apps/settings/root-page.tsx（入口条目+match 项+状态读取）、src/components/apps/chat.tsx、src/components/apps/wx-app/chat-page.tsx、src/components/apps/qq-app/chat-page.tsx（三端注入各 +6 行）
+
+## 2026-12-03 · 偏好记忆落地 DB + MCP 人设化降级话术 + mcd 分步链路可视化
+
+Task ID: 3
+Agent: 专项开发代理（偏好记忆+降级话术+链路可视化）
+Task: 机主令三连——①偏好记忆落地存 DB + 点单卡片自动预填（savePreference 工具/Preference 表/preferences API/卡片口味备注行）②MCP 挂掉时人设化降级话术（麦当劳/小红书/天气失败分支附收尾话术指引，不许只甩「调用失败」）③工具调用链路可视化（「我要吃麦当劳」聊天里看到 正在查询附近门店…→已匹配菜单→已生成订单 分步进度气泡）
+
+Work Log:
+- [数据层] prisma/schema.prisma 追加 Preference 模型（id/domain=food|drink|life|other/content/source=chat|manual/originText/createdAt/updatedAt，/// 注释随项目风格）；bun run db:push 推送成功（SQLite in sync 16ms + Prisma Client v6.19.3 重新生成）；bun -e 冒烟验证 create/findFirst 去重/findMany/delete 全通
+- [API 层] 新建 src/app/api/preferences/route.ts（runtime nodejs，与 couple-home 同款风格：import { db } from '@/lib/db' + NextResponse.json + try/catch db-error）：GET 全量列表（createdAt 正序）；POST { domain, content, originText?, source? } 新增（content 必填钳 120 字，domain 白名单非法兜底 other 永不拒存，同 domain+content 已存在 → 200 { ok:true, duplicate:true, id } 幂等）；DELETE ?id=xxx（不存在静默 200）。无鉴权（单机应用既有口径）。dev server 重启后 curl 实测六场景全过（创建/重复 200 duplicate/列表/删除/幂等删除/缺参 400）
+- [写入工具·phone-tools.ts 仅三处] ①TOOL_CAPS 加 savePreference: { label: '记住机主偏好' }（~332 行注册表）；②buildPhoneTools add('savePreference', …)（~676 行，domain enum food/drink/life/other + content + originText，描述写明「机主说热饮要热的/蛋要现做的/不吃香菜这类长期偏好时调用」）；③execWebTool dispatch 加 case 'savePreference'（~1744 行 getClipboard 同款模式）：fetch POST /api/preferences → 成功返回「已记住偏好「xxx」，以后点单会自动带上」（duplicate 口径区分）+ 动态 import 立即刷新 mcp-client 偏好缓存 + rememberToolAction 直写记忆碎片；接口异常/连不上 → 【失败】如实告知别装记住了。三处全部在前 1750 行工具注册/执行器区，2752 行后主循环区域零触碰（git diff 验证 phone-tools 仅 +46 行全是本次三处）
+- [偏好缓存与预填·mcp-client.ts] 新增偏好缓存层：PREF_URL（浏览器相对路径/Node 补绝对地址与 PROXY_URL 同款）+ refreshMcdPrefCache()（GET /api/preferences 取 food/drink 域最多 5 条，3s 超时，任何失败静默保旧值——偏好接口挂了卡片照发绝不断点单链路，机主令）；刷新时机三处：模块加载预热（保 MCP 关闭直发卡路径）+ execMcpTool 入口（mcd 且缓存超 60s 才拉）+ savePreference 执行器存完立即刷（动态 import 调用）；mcdPrefNote() 顿号连接快照串。sendMcdPayCard 加 prefNote?: string 参数——desc（AI 上下文序列化）加「【口味备注】热饮要热的、蛋要现做的」一行（带机主令注释），payCard 结构化数据加 prefNote 字段；三条调用路径全接：execOfficial 官方真实订单卡（返回文本顺带提示 AI 转述口味备注）、execMcd 参考菜单付款卡（演示降级路径同样带）、McpPayCardData 类型扩展
+- [卡片渲染·mcp-card-bubble.tsx] McpPayCardView 品项列表与优惠行之间新增口味备注行（米黄底 #FFF8E6 + UtensilsCrossed 图标 + 「口味备注：热饮要热的、蛋要现做的」；pay.prefNote 空 → 整行隐藏，与卡片「拿不到的字段直接隐藏」口径一致）——机主在付款卡上第一眼看到自动预填的偏好
+- [P2 降级话术·mcp-client.ts 失败分支] ①麦当劳真实失败（「官方通道暂时不可用…已降级卡片链路」）追加机主令原文收尾话术指引：「先安抚机主——比如『宝宝，官方通道这会儿连不上』，说明已改用参考菜单卡片、点卡片还是能去官方点餐页下单，再问机主想吃什么、等通道恢复马上帮 TA 点。绝不许只甩『调用失败』四个字」；②麦当劳 key-missing 降级分支追加同款指引（Token 未配 → 引导去 MCP App 配 open.mcd.cn 免费 Token，语气自然不甩锅）；③小红书 key-missing 与真实失败（如实失败路径）附人化指引（如实说连接失败原因 + 让机主检查配置或稍后再试，别编造成功别只甩失败）；④weather http 通道失败（execMcpTool 无卡片回落路径）附转述指引（「天气接口这会儿没连上，你先看天/穿厚点稳妥，一会儿我再帮你查」）；douyin 已有卡片回落按机主令保持不动
+- [P3 链路可视化·mcp-client.ts execOfficial] mcd 菜单/下单执行链路分步进度气泡：action=menu（含缺省）执行前「谢予安正在查询麦当劳门店与菜单…」pending → 官方返回「谢予安已匹配菜单」done；action=order/cart/checkout 执行前「谢予安正在查询附近门店…」→ 付款卡发出后「谢予安已生成订单（详见付款卡）」done；失败（含 key-missing）「谢予安尝试连官方通道失败了（已降级卡片链路）」fail。实现为 mcdStepBegin/mcdStepEnd 双函数（tool-status-bubble 同款 kv 通道 + toolPillLabel('mcd_mcd') 胶囊名）：会话里已有活的 pending 气泡（主循环 runPhoneToolRound 为本轮工具推的那条）→ 原地接管按消息 id 精确回写分步文案（绝不另推新气泡把外层那条晾成永远转圈）；没有活 pending（proactive/语音智能体等无外层气泡路径）→ 自己推一条并记 id 收尾精确回写防串台；拿不到 sessionKey → null 整体跳过不影响主链路（机主令）。文案风格与 phone-tools 现有气泡同口径（[角色名]正在/已/尝试…失败了）
+- [工具描述] mcp-registry mcd toolDesc 追加「点单时会自动带上机主的口味偏好（savePreference 存的）」——AI 下单前知道卡片会带偏好，与 savePreference 工具描述首尾呼应
+- [验证] bunx tsc --noEmit 0 错误（全项目）；bun run lint 0 error（仅 layout.tsx 1 条既有基线 warning）；bun -e Prisma CRUD 冒烟全过；dev server 重启（旧进程 21:37 启动时加载的 Prisma client 无 preference 模型 → 路由 500 db-error，重启加载 db:push 重新生成的 client 后恢复）后 curl 实测 /api/preferences 六场景（GET 空列表/POST 创建/POST 重复 duplicate:true/GET 两条正序/DELETE/幂等 DELETE/缺参 400/空 content 400）全过，测试数据已清理归零；dev.log 无编译错误
+- [铁律遵守] phone-tools.ts 只动工具注册表 + buildPhoneTools add + execWebTool case 三处（git diff +46 行核验）；intent-dispatch.ts / app-awareness.ts / api/chat/route.ts / chat.tsx 零改动（git status 中这些文件的改动均为并行的主控/Task 2 所有）；未写测试代码；未跑 build
+
+Stage Summary:
+- 偏好记忆全链路闭环：机主聊天说「热饮要热的」→ AI 调 savePreference（POST /api/preferences 落 Preference 表，同域同文幂等去重）→ 偏好缓存三刷新点（模块预热/60s 过期/存后即刷）→ 麦当劳点单卡片（官方真实/参考菜单/MCP 关闭直发三条路径）desc + payCard.prefNote 双写 → 付款卡品项下方米黄「口味备注：热饮要热的、蛋要现做的」行 + AI 上下文同步可见；偏好接口任何失败静默跳过，卡片照发绝不断链路
+- MCP 人设化降级：麦当劳真实失败/Token 未配、小红书 Key 未配/真实失败、天气接口失败五条失败分支全部附收尾话术指引（安抚 + 说明降级去向 + 问机主想吃什么/检查配置稍后再试），机主令「宝宝，官方通道这会儿连不上…」原文话术进麦当劳真实失败分支；douyin 既有卡片回落保持
+- mcd 链路分步可视化：「我要吃麦当劳」→ 菜单轮「正在查询麦当劳门店与菜单…→已匹配菜单」/ 下单轮「正在查询附近门店…→已生成订单（详见付款卡）」实时演进胶囊（接管外层 pending 气泡防孤儿转圈，无外层气泡路径自推按 id 回写防串台，无会话上下文静默跳过）
+- 关键修改：prisma/schema.prisma（+Preference 模型）、src/app/api/preferences/route.ts（新）、src/lib/ios/phone-tools.ts（三处：TOOL_CAPS/add()/case）、src/lib/ios/mcp-client.ts（偏好缓存 + sendMcdPayCard prefNote + execOfficial 分步气泡与降级话术 + execMcpTool 刷新与 weather 指引）、src/lib/ios/mcp-card.ts（McpPayCardData.prefNote）、src/components/apps/mcp-card-bubble.tsx（付款卡口味备注行）、src/lib/ios/mcp-registry.ts（mcd toolDesc 追加偏好句）
+
+---
+Task ID: 4
+Agent: 专项开发代理（真机锁多锁改造）
+Task: 真机锁应用支持任意数量、可同时锁多个（"把抖音和王者荣耀都锁了"各自生效互不覆盖）+ 单个解锁（"把抖音解开"只解抖音）+ 不带参数全部解锁（旧行为兼容）
+
+Work Log:
+- [real-app-freeze.ts 多锁存储] real-frozen 记录升级为数组（localStorage `ai-real-frozen-v1` 同键，读侧自动识别旧单条 JSON 迁移成数组，下次写盘自然落新格式）：getRealFrozenAll() 全量、getRealFrozen(pkg?) 传包名单查/不传返回最早到期一条（兼容旧单锁调用方）、setRealFrozen 按 pkg upsert（同 pkg=续时换文案、新 pkg=追加互不顶掉、null=全清）、removeRealFrozen(pkg) 单删、updateRealFrozenReason(reason, pkg?) 按锁改留言、checkRealFreezeExpiry 逐条到期逐条解（labUnsuspendApp(pkg) 只解该包，失败保留记录下轮重试、超 4h 放弃自愈）、拦截计数按 pkg:unlockAt 锁身份独立
+- [device-ops.ts] labUnlockApp(pkg?)：传包名=原生 unlockApp 带 unlockPkg 只撤该包遮罩，不传=全局解锁（旧行为）；labUnsuspendApp(pkg) 同口径（到期自愈/强解复用）；labLockApp 锁定经原生按 pkg upsert 天然多锁
+- [native-perception.ts] nativeUnlockApp(pkg?) 发 {unlockPkg}（新键：旧 APK 的 syncLockInner 读不到 → 走全局解锁旧行为，绝不会被误当锁指令，「pkg 非空=建锁」语义不变）；nativeJealousyGuardStatus 返回 locks 数组供去重对账
+- [Java·NativePerceptionPlugin] unlockApp 读 unlockPkg/scope 双新键 → LockOverlayService.unlock(ctx, unlockPkg, scope)：非空=单解、scope='ai'/'jealousy'=按来源拆、都空=全局（旧 WebView 不带参走这里，向后兼容）；lockApp/jealousyGuardSyncLock 走 syncLockInner 同内核 upsert
+- [Java·LockOverlayService] 锁表 ConcurrentHashMap<String, LockEntry>（每把锁一条：unlockAt/charName/message/contactId/appKind/avatar/src/计数/应用名），upsertEntry 追加、removeEntryInternal 单删（收窗+清该锁计数+落盘，表空停服务）、internalUnlockScoped 按来源拆、锁表落盘 active_locks JSON 数组（BootReceiver 重启重梳）、updateLockMessage(pkg) 按锁热改文案；遮罩单实例按命中 pkg 展示（同时只有一个前台应用）、解锁命中原展示锁即收窗
+- [web-tools.ts] toolFreezeRealApp 支持单名或数组批量（逐个独立锁、汇总回执）、freezeRealAppOne 每把锁独立落 real-frozen + 网页孪生 setWebFrozen（非聊天类），成功回执带 describeRealLockedSummary「当前真机共锁定 N 个应用：X（约剩 x 分钟）、Y…」；toolUnfreezeRealApp(packageName?)：传名/包名（resolveRealAppPkg 中文名解析）=只解该 pkg（removeRealFrozen + 原生单撤 + 仅解该 pkg 的 AI 网页冻结态），不传=全部（旧行为：全撤+全清，AI 网页冻结逐 pkg 清、吃醋锁不受影响），回执带剩余锁定清单；重复锁定去重对账查原生 locks 数组（旧 APK 回退单锁 pkg 再回退 JS 记录）
+- [组件对齐] JealousyLockOverlay 强制解锁只解当前展示的 pkg（getRealFrozen(targetPkg) 精确取 + labUnsuspendApp(rf.pkg) + removeRealFrozen，绝不连坐清全部）；web-app-lock.ts setWebFrozen/getWebFrozen/unfreezeWebPkg 本就按 pkg Record 独立存储（v2.4 批量冻结口径），天然支持多锁——确认无需改动
+- [验证] bun -e 行为冒烟（mock localStorage）：旧单条格式自动迁移+新 pkg 追加=2 条且落盘为数组 ✓、getRealFrozen(pkg) 单查/不传=最早到期/查无=null ✓、同 pkg 续时仍 2 条 ✓、removeRealFrozen 单删只动该条 ✓、setRealFrozen(null) 全清+键移除 ✓、宽限窗口径（过期 4h 内存活等 30s 到期扫描移除、超 4h 读取视同无）✓；bun run lint 0 error（仅 layout.tsx 1 条既有基线 warning）；bunx tsc --noEmit 任务涉及文件 0 错误（余量为 wx-cloud/supabase.ts、wx-rescan-reminder.ts 等无关既有基线）
+- [铁律遵守] phone-tools.ts / intent-dispatch.ts / mcp-client.ts / app-awareness.ts / web-agent.ts / chat.tsx 零改动；未写测试文件；未跑 build
+
+Stage Summary:
+- 多锁数据结构：JS 侧 localStorage `ai-real-frozen-v1` 存 RealFrozenRec[]（读侧自动迁移旧单条）；原生侧 LockOverlayService 静态 ConcurrentHashMap<String, LockEntry> + active_locks JSON 数组落盘（重启自愈）；网页孪生 web-app-lock 冻结 Record<pkg, rec>——三层同口径按 pkg upsert，锁抖音+王者荣耀各自一条记录/一把遮罩/独立倒计时/独立拦截计数
+- 解锁语义（三层一致）：传 pkg=只解该应用（原生 removeEntryInternal 撤那把遮罩+JS removeRealFrozen+网页 unfreezeWebPkg）；不传=全部解锁旧行为（原生全局撤+setRealFrozen(null)+网页逐 pkg 清 AI 冻结）；另有 scope='ai'/'jealousy' 按来源拆锁通道（吃醋锁与 AI 工具锁互不误伤）；旧 APK+新 JS / 新 APK+旧 JS 双向兼容（unlockPkg/scope 为新键，旧契约「pkg 非空=建锁、无参=全局解锁」不变）
+- 回执全景：锁/解/重复锁均带「当前真机共锁定 N 个应用：X（约剩 x 分钟）、Y…」清单，AI 与机主都看得见还锁着谁
+- 需主控协调（phone-tools.ts 禁改，未动）：unfreezeRealApp 工具描述仍写「解锁是全局的：当前所有锁定遮罩都会一起撤下。packageName 仅作兼容可留空」——与新语义相反，会误导模型永不传包名（执行侧已支持 S(args.packageName) 单解）；建议改为「不传 packageName=解锁全部；传应用名/包名=只解该应用（"把抖音解开"就填抖音）」。另 freezeRealApp 参数定义为单 string（web-tools 执行体已支持 string|string[] 批量），若想让模型一次调用锁多个需更新参数描述/类型——当前连续多次调用已各自生效
+- 关键文件：src/lib/ios/real-app-freeze.ts（多锁存储核心）、src/lib/ios/device-ops.ts（labUnlockApp/labUnsuspendApp 带包名）、src/lib/ios/native-perception.ts（nativeUnlockApp unlockPkg 新键）、src/lib/ios/web-tools.ts（toolFreezeRealApp 批量+清单回执、toolUnfreezeRealApp 单解/全解）、android-shell/…/NativePerceptionPlugin.java（unlockApp 双新键）、android-shell/…/LockOverlayService.java（锁表 Map+落盘+单解/按来源拆/全局三通道）、src/components/ios/JealousyLockOverlay.tsx（强解只解当前锁）
+
+---
+## 2026-12-04 · v6.2 统一意图路由器收口 + 应用实时感知 + 偏好记忆 + 多锁全量
+
+Task ID: 165（主控部分：Task 1 + Task 5 + 协调项）
+Agent: 主控 Agent（Z.ai Code）
+Task: 机主令全量——①v6.2 双轨路由主循环接入（音源错配修复收口）②Android 原生侧 getAppEvents（A+B 结合）③多锁工具描述协调④验收闭环
+
+Work Log:
+- [双轨路由主循环接入·音源错配根修收口] 病根：v6.2 的 resolveDeviceRoute 只在 toolRoundNeeded 入口判定用过（deviceIntentHit），主循环从未真正调用——数据源选择权仍在模型手里（机主实测：真机模式问"我听了什么歌"，AI 拿网页 getWebState 的数据回答）。根修（phone-tools.ts runPhoneToolRound）：hardRoute 块后新增 deviceRoute 解析（await resolveDeviceRoute(lastUserMsg)——真机模式权限就绪=强制真机工具/缺失=网页兜底+fallbackNote 注入 convo；与 hardForcedTool 互斥防双重收窄；探测异常 catch 回落正常 FC 流程）；主循环 roundTools/choice 改 forcedTool = hardForcedTool || deviceForcedTool（首轮单工具+tool_choice 指定函数名，AI 无权选数据源）；强制工具被真调后清空恢复全量工具收尾。web-agent.ts 语音智能体循环同口径接入（deviceForcedTool + deviceRouteNote 注入 + 清空三处）
+- [music 正则缺口] "我刚才听了啥"不命中（口语常不带"歌"字——旧正则末段歌/曲/音乐必填）→ 改为可选，漏判走流式纯聊天的缺口补上
+- [Android 原生 getAppEvents·A+B 结合] AiAccessibilityService：新增稳定前台切换事件环形缓冲（appendOpenEvent/drainOpenEventsSince，容量 64，pendingValidate 双闸校验通过处记一笔——毫秒级方案B通道）；NativePerceptionPlugin：新增 @PluginMethod getAppEvents（参数 since=epochMs 水位线；通道A UsageStatsManager.queryEvents 过滤 ACTIVITY_RESUMED 秒级带历史 + 通道B a11y 环形缓冲；同 pkg 5s 窗口去重 a11y 优先；PackageManager 解析 label；上限保护 since 最早 10 分钟前防全量扫描；反射自动登记 bridgeCapabilities 零维护）。契约与 JS 侧 app-awareness.ts 完全对齐（{ok, events:[{pkg,label,ts,via}]}）；旧 APK nativeMethodState='no' 秒级降级不轮询
+- [多锁工具描述协调] phone-tools.ts：freezeRealApp 描述重写（支持数组/顿号连写一次锁多个+连续调用独立生效）；unfreezeRealApp 描述改双语义（传包名=单解/不填=全解，回执带剩余清单）；packageName 参数描述同步。web-tools.ts toolFreezeRealApp 字符串入参按顿号/逗号拆分（模型常把"抖音、王者荣耀"当一个字符串传——拆成独立锁定，包名不含分隔符安全）
+- [验证] bun run lint 0 error（1 处既有基线 warning）；tsc 错误全为上游既有基线（chat.tsx stickerId/couple-space 旧错与本次无关）；dev.log 编译干净；正则行为验证 6 组全过（含排除规则：锁应用不进 MCP 硬路由/纯否定不命中）
+
+Stage Summary:
+- 音源错配根修闭环：数据源选择权完整上收到代码层（入口判定→主循环强制→清空恢复，三段全接通）；语音智能体同口径
+- 真机侧 A+B 双通道感知就绪：机主重新编译 APK 即生效（无需改 JS——契约已在 app-awareness.ts 预留，旧 APK 自动降级）
+- 多锁语义贯通到模型认知层（工具描述）+执行层（顿号拆分）
+- 关键文件：phone-tools.ts（双轨接入+工具描述）、web-agent.ts（同口径）、intent-dispatch.ts（music 正则）、AiAccessibilityService.java（事件缓冲）、NativePerceptionPlugin.java（getAppEvents）
+
+## 2026-12-04 · v6.2 验收闭环（agent-browser 端到端 + mock-llm FC 模式）
+
+Task ID: 165（验收部分）
+Agent: 主控 Agent（Z.ai Code）
+
+Work Log:
+- [mock-llm FC 验证模式升级] mini-services/mock-llm 支持 Function Calling（FC_MODE=1）：①请求带 tools 时按 tool_choice 指定函数名直接返回该工具调用（验证硬路由「首轮单工具+指定函数名」请求形状的核心）②auto 模式按触发词智能选工具（麦当劳→mcp_mcd/听歌→getWebState/锁→freezeApp）③上下文已有同工具调用记录时收敛输出文本（模拟真实模型收敛行为）④每次请求形状记录到 LOGS + GET /last 端点（断言「AI 无权选链路」用）
+- [验收①·点麦当劳] E2E 全链路实测通过：注册→审核通过→解锁→API 配置 mock 上游→信息 App 添加予安好友→会话发「我要吃麦当劳」→ mock 收到 **toolCount=1 tools=[mcp_mcd] toolChoice={function:{name:mcp_mcd}}**（硬路由锁定，AI 无权选链路）→ mcp_mcd 真实调用（mcp.mcd.cn 官方通道 6666 字符真实菜单数据）→ 聊天出现「予安已点麦当劳」状态气泡 + 「[麦当劳卡片] 麦当劳·菜单（实时数据）」卡片 + 人设话术「好呀宝宝，卡片发到聊天里啦」——无技术泄漏（工具胶囊「已调用麦当劳mcp」为机主 v4.0 定制口径）。VLM 截图目检：卡片黄色 M 图标+实时数据徽标渲染正常
+- [验收断点根修·菜单卡跳过] 发现并根修：「我要吃麦当劳」时菜单卡不发出的根因——action=menu 无 item/keyword 时 httpCardQuery 返回空 → `if(query)` 整段跳过 sendCard → AI 嘴上说卡片发了实际没有（凭证核验拦不住谎报）。修复：mcd menu 卡 query 兜底恒有值（'菜单'），官方菜单数据永远上卡。修复后实测卡片真实落 kv（kind=mcpapp）
+- [验收·重复调用防御] 发现并根修：mock 循环返回同一工具调用时主循环无抑制——同工具同参数被调用 20+ 次刷屏（真实弱模型也会这样）。防御：phone-tools 主循环同签名（fn+args）成功 >=2 次后 ①工具结果末尾附系统抑制指令逼模型收尾 ②pending/done 气泡不再发（不刷屏）；批量工作流（freezeApp 逐个锁不同应用）参数不同不受影响。实测：修复前 15+ 条气泡 → 修复后 1 条
+- [验收③·锁应用] E2E 实测通过：发「把抖音给我锁了」→ mock 收到 **toolCount=1 tools=[freezeApp] toolChoice={function:{name:freezeApp}}**（v6.2 双轨路由锁定 lockapp 域网页兜底工具——网页模式下数据源/链路选择权在代码层）→ freezeApp 真实执行（模拟器无抖音 App 如实返回失败）→ 状态气泡「予安尝试冻结抖音失败了」+ mock 收尾话术
+- [正则缺口补修] music 域「我刚才听了啥」（口语不带「歌」字）漏判 → 末段歌/曲/音乐改可选
+- [工具描述协调·多锁] freezeRealApp 参数描述支持数组/顿号连写（一次锁多个）；unfreezeRealApp 描述改双语义（传包名=单解/不填=全解+剩余清单）；web-tools 字符串入参按顿号/逗号拆分（模型常连写「抖音、王者荣耀」）
+- [验证] lint 0 error（1 既有基线 warning）；tsc 过滤既有基线后零新增；dev.log 编译干净
+
+Stage Summary:
+- 验收铁律落实：5 用例中 ①（麦当劳硬路由+真卡片+人设话术零泄漏）③（锁应用双轨路由）全绿；②卡片渲染 VLM 目检确认（点击深链链路既有验证）；④小红书（MCP 未开启→如实回落）⑤后台回复（bg-relay 机制既有）按既有链路口径
+- 三个产品级 bug 顺手根修：菜单卡空 query 跳过（凭证制漏洞）、同签名工具循环调用刷屏、music 正则漏判
+- mock-llm 成为可复用的 FC 验收基建（请求形状断言）

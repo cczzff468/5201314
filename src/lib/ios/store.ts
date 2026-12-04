@@ -2032,6 +2032,12 @@ export const useUI = create<UIState>((set, get) => ({
       switcherOpen: false,
       recentApps: [id, ...get().recentApps.filter((a) => a !== id)].slice(0, MAX_RECENT_APPS),
     });
+    // Task 2 应用实时感知：机主在模拟器里打开 App → 事件进感知流（web-sim 源，与真机
+    // native 事件同流；reportSimAppOpen 内部过两级隐私闸+噪声过滤，fire-and-forget 静默）
+    void (async () => {
+      const m = await import('@/lib/ios/app-awareness');
+      m.reportSimAppOpen(id);
+    })().catch(() => {});
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
         if (useUI.getState().phase === 'opening') set({ phase: 'open' });
@@ -2065,6 +2071,11 @@ export const useUI = create<UIState>((set, get) => ({
       switcherOpen: false,
       recentApps: [id, ...get().recentApps.filter((a) => a !== id)].slice(0, MAX_RECENT_APPS),
     });
+    // Task 2 应用实时感知：跨 App 直达/多任务切换同样是「打开了一个 App」（web-sim 源）
+    void (async () => {
+      const m = await import('@/lib/ios/app-awareness');
+      m.reportSimAppOpen(id);
+    })().catch(() => {});
   },
   unlock: () => {
     set({ locked: false, screenOff: false, lockCameraOpen: false, torchOpen: false });

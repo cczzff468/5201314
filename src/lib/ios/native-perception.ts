@@ -291,14 +291,15 @@ type CapPlugin = {
   bringToFront(): Promise<NativeActionResult>;
   openUrl(options: { url: string; fallback?: string; pkgs?: string[] }): Promise<NativeActionResult>;
   listInstalledApps(options?: { limit?: number }): Promise<{ ok?: boolean; apps?: { pkg: string; name: string }[] }>;
-  /** v2.0.0 锁定组（LockOverlayService：UsageStats 轮询 + 全屏遮罩） */
-  lockApp(options: { pkg?: string; unlockAt?: number; charName?: string; message?: string }): Promise<{ ok?: boolean; reason?: string }>;
-  unlockApp(): Promise<{ ok?: boolean; reason?: string }>;
-  jealousyGuardSyncLock(options: { pkg?: string; unlockAt?: number; charName?: string; message?: string }): Promise<{ ok?: boolean; reason?: string }>;
+  /** v2.0.0 锁定组（LockOverlayService：UsageStats 轮询 + 全屏遮罩；v2.6 多锁：src 标记
+   *  锁来源（'ai'=freezeRealApp 工具锁 / 'jealousy'=吃醋锁），unlockApp 可带 unlockPkg 单个解） */
+  lockApp(options: { pkg?: string; unlockAt?: number; charName?: string; message?: string; src?: 'ai' | 'jealousy' }): Promise<{ ok?: boolean; reason?: string }>;
+  unlockApp(options?: { unlockPkg?: string; scope?: 'ai' | 'jealousy' }): Promise<{ ok?: boolean; reason?: string }>;
+  jealousyGuardSyncLock(options: { pkg?: string; unlockAt?: number; charName?: string; message?: string; src?: 'ai' | 'jealousy' }): Promise<{ ok?: boolean; reason?: string }>;
   jealousyGuardStatus(): Promise<JealousyGuardStatusResult>;
   jealousyGuardDrainEvents(): Promise<{ events?: JealousyGuardEvent[] }>;
-  /** v2.4.4 锁定期热更新留言（AI 按人设/记忆/尝试次数改拦截窗文案） */
-  updateLockMessage(options: { message: string }): Promise<{ ok?: boolean; reason?: string }>;
+  /** v2.4.4 锁定期热更新留言（AI 按人设/记忆/尝试次数改拦截窗文案；v2.6 多锁：pkg 可选——只改那把锁） */
+  updateLockMessage(options: { message: string; pkg?: string }): Promise<{ ok?: boolean; reason?: string }>;
   /** v2.4.4 桥能力探测（旧 APK 调不存在方法会挂到超时——先探测再调用，秒级回退） */
   bridgeCapabilities(): Promise<{ ok?: boolean; methods?: string[] }>;
   /** v2.4.4 APP 内 APK 下载进度查询（进度弹窗轮询） */
@@ -567,9 +568,9 @@ function bridgePlugin(): CapPlugin {
     bringToFront: () => nativeCall<NativeActionResult>('bringToFront'),
     openUrl: (options) => nativeCall<NativeActionResult>('openUrl', options ?? {}, 6000),
     listInstalledApps: (options) => nativeCall<{ ok?: boolean; apps?: { pkg: string; name: string }[] }>('listInstalledApps', options ?? {}, 15_000),
-    // v2.0.0 锁定组
+    // v2.0.0 锁定组（v2.6 多锁：options 直接透传——src 标记来源 / unlockPkg 单个解 / scope 按来源拆）
     lockApp: (options) => nativeCall<{ ok?: boolean; reason?: string }>('lockApp', options ?? {}, 10_000),
-    unlockApp: () => nativeCall<{ ok?: boolean; reason?: string }>('unlockApp', {}, 10_000),
+    unlockApp: (options) => nativeCall<{ ok?: boolean; reason?: string }>('unlockApp', options ?? {}, 10_000),
     jealousyGuardSyncLock: (options) => nativeCall<{ ok?: boolean; reason?: string }>('jealousyGuardSyncLock', options ?? {}, 10_000),
     updateLockMessage: (options) => nativeCall<{ ok?: boolean; reason?: string }>('updateLockMessage', options ?? {}, 8000),
     bridgeCapabilities: () => nativeCall<{ ok?: boolean; methods?: string[] }>('bridgeCapabilities', {}, 4000),
@@ -1267,11 +1268,19 @@ export async function nativeMethodState(method: string): Promise<'yes' | 'no' | 
   }
 }
 
-/** 锁定期热更新拦截窗留言（AI 按人设/记忆/尝试次数改写；旧 APK 无此方法时静默失败不影响发消息） */
-export async function nativeUpdateLockMessage(message: string): Promise<{ ok: boolean; reason?: string }> {
+/** 锁定期热更新拦截窗留言（AI 按人设/记忆/尝试次数改写；旧 APK 无此方法时静默失败不影响发消息）。
+ *  v2.6 多锁：传 pkg 只改那把锁的留言（多锁互不干扰）；不传 = 全部锁（旧单锁口径）。 */
+export async function nativeUpdateLockMessage(
+  message: string,
+  pkg?: string,
+): Promise<{ ok: boolean; reason?: string }> {
   if (!isNativePerception()) return { ok: false, reason: 'not-native' };
   try {
-    const r = await nativeCall<{ ok?: boolean; reason?: string }>('updateLockMessage', { message }, 8000);
+    const r = await nativeCall<{ ok?: boolean; reason?: string }>(
+      'updateLockMessage',
+      pkg ? { message, pkg } : { message },
+      8000,
+    );
     return { ok: r?.ok === true, reason: r?.reason };
   } catch {
     return { ok: false, reason: '桥无响应' };
@@ -2220,7 +2229,8 @@ export interface JealousyGuardEvent {
 export interface JealousyGuardStatusResult {
   /** 守护服务是否在运行 */
   running: boolean;
-  /** 正在守护（锁定）的应用包名（null=无锁） */
+  /** 正在守护（锁定）的应用包名（null=无锁；v2.6 多锁：主锁口径——吃醋锁优先，
+   *  无吃醋锁时取最早到期的一条。旧单锁调用方兼容字段） */
   pkg?: string | null;
   /** 锁定到期时间（epoch ms；-1=无锁） */
   unlockAt?: number;
@@ -2232,6 +2242,9 @@ export interface JealousyGuardStatusResult {
   usageAccess?: boolean;
   /** 悬浮窗权限实时状态 */
   overlayPerm?: boolean;
+  /** v2.6 多锁：全部活跃锁 [{pkg, unlockAt, src, openAttempts}]（新 APK 返回；
+   *  旧 APK 无此字段——判锁定名单时旧调用方回退 pkg 单锁口径） */
+  locks?: { pkg: string; unlockAt?: number; src?: string; openAttempts?: number }[];
 }
 
 let guardBridgeState: boolean | null = null; // null=未探测；false=旧 APK
@@ -2257,7 +2270,10 @@ export async function nativeJealousyGuardSupported(): Promise<boolean> {
  * 全屏拦截窗，无需 Shizuku）：
  * - pkg + unlockAt（0=直到哄好）+ charName + message（拦截窗上的 AI 质问文案）；
  * - v2.2.0 新增 contactId/app：拦截窗【去哄哄 TA】按钮拉起本 App 后直达对应聊天；
- * - 不传 pkg → 解锁（停拦截窗停守护）。
+ * - 不传 pkg → 解锁（停拦截窗停守护）；
+ * - v2.6 多锁（机主令「锁应用可以锁任意数量，可以同时锁」）：同 pkg=upsert 续时，
+ *   不同 pkg=追加——连续锁不同应用互不顶掉；src='ai'（freezeRealApp/lockApp 工具锁）
+ *   或 'jealousy'（吃醋锁状态机）标记锁来源，按来源拆锁/单锁解锁用。
  * 返回 ok（false=旧 APK/桥断/无悬浮窗权限等，reason 给人话）。
  */
 export async function nativeLockApp(opts: {
@@ -2268,6 +2284,7 @@ export async function nativeLockApp(opts: {
   contactId?: string;
   app?: string;
   avatar?: string;
+  src?: 'ai' | 'jealousy';
 }): Promise<{ ok: boolean; reason?: string }> {
   if (!isNativePerception()) return { ok: false, reason: 'not-native' };
   if (!(await nativeJealousyGuardSupported())) return { ok: false, reason: 'old-apk' };
@@ -2279,12 +2296,17 @@ export async function nativeLockApp(opts: {
   }
 }
 
-/** 解锁应用（停遮罩停守护；哄好/手动解锁共用） */
-export async function nativeUnlockApp(): Promise<{ ok: boolean; reason?: string }> {
+/**
+ * 解锁应用（v2.6 多锁语义）：传 pkg = 只解该应用（「把抖音解开」只解抖音，其他锁
+ * 保持）；不传 = 全局解锁（旧行为：撤下全部遮罩）。哄好/手动解锁/工具解冻共用。
+ */
+export async function nativeUnlockApp(pkg?: string): Promise<{ ok: boolean; reason?: string }> {
   if (!isNativePerception()) return { ok: false, reason: 'not-native' };
   if (!(await nativeJealousyGuardSupported())) return { ok: false, reason: 'old-apk' };
   try {
-    const r = await nativeCall<{ ok?: boolean; reason?: string }>('unlockApp', {}, 10_000);
+    // unlockPkg 是新键（旧 APK 的 syncLockInner 读不到它 → 走 pkg=null 全局解锁旧行为，
+    // 绝不会被误当锁指令——「pkg」键语义保持「非空=建锁」不变）
+    const r = await nativeCall<{ ok?: boolean; reason?: string }>('unlockApp', pkg ? { unlockPkg: pkg } : {}, 10_000);
     return { ok: r?.ok === true, reason: r?.reason };
   } catch {
     return { ok: false, reason: '桥无响应' };
@@ -2294,6 +2316,8 @@ export async function nativeUnlockApp(): Promise<{ ok: boolean; reason?: string 
 /**
  * 同步锁状态给原生守护服务（jealousy-lock 锁定/解锁/更新时调用；与 lockApp 同内核，
  * 方法名保留：旧调用方零改动兼容）。v2.2.0 新增 contactId/app 透传（去哄哄直达聊天）。
+ * v2.6 多锁：pkg 空 + src='jealousy' = 只拆吃醋锁（AI 工具锁不受牵连）；src 缺省时
+ * 原生按 'jealousy' 口径建锁。
  */
 export async function nativeJealousyGuardSyncLock(opts: {
   pkg?: string;
@@ -2303,6 +2327,7 @@ export async function nativeJealousyGuardSyncLock(opts: {
   contactId?: string;
   app?: string;
   avatar?: string;
+  src?: 'ai' | 'jealousy';
 }): Promise<{ ok: boolean; reason?: string }> {
   if (!isNativePerception()) return { ok: false, reason: 'not-native' };
   if (!(await nativeJealousyGuardSupported())) return { ok: false, reason: 'old-apk' };

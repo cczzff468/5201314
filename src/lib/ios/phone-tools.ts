@@ -330,6 +330,8 @@ const TOOL_CAPS: Record<string, { label: string; device?: boolean; mcp?: boolean
   addCalendarEvent: { label: '加日历日程' },
   getTodoList: { label: '看备忘录待办' },
   addTodo: { label: '加备忘录待办' },
+  // ---- P1 偏好记忆（机主令「偏好记忆落地存 DB」）：AI 聊天中提取机主长期偏好 → 点单卡片自动预填 ----
+  savePreference: { label: '记住机主偏好' },
   // ---- 第二十九轮：AI 系统感知 + 分屏浏览器（网页工具，两种模式恒注册；
   //      toggleFlashlight 双模式：真机模式走原生闪光灯、网页模式走 Torch API） ----
   getClipboard: { label: '读剪贴板' },
@@ -669,6 +671,18 @@ export function buildPhoneTools(): PhoneToolDef[] {
     { text: strParam('待办内容，如「明天买牛奶」「周五交报告」') },
     ['text'],
   );
+  // ---- P1 机主令「偏好记忆要落地存 DB」：AI 在聊天里提取机主长期偏好（口味/习惯）→
+  //      永久入库；之后麦当劳点单卡片自动带上这些备注（见 mcp-client sendMcdPayCard） ----
+  add(
+    'savePreference',
+    '把机主表达的偏好（口味/习惯）永久记住。机主说「热饮要热的」「蛋要现做的」「不吃香菜」这类长期偏好时调用（只记长期偏好，别把临时想法记进去）。domain 填：food=点餐口味 / drink=饮品 / life=生活习惯 / other=其他；content 填偏好内容短句；originText 填机主原话。存好之后点麦当劳点单卡片会自动带上这些备注。',
+    {
+      domain: { type: 'string', enum: ['food', 'drink', 'life', 'other'], description: '偏好域：food=点餐口味 / drink=饮品 / life=生活习惯 / other=其他' },
+      content: strParam('偏好内容短句，如「热饮要热的」「蛋要现做的」「不吃香菜」'),
+      originText: strParam('机主原话（追溯用，可空）'),
+    },
+    ['content'],
+  );
 
   // ---- 真机工具（v2.0.0 原生化：仅「AI 动手范围 = 真机」时全量注册，经无障碍服务/原生 API 作用于真实手机） ----
   if (device) {
@@ -690,9 +704,13 @@ export function buildPhoneTools(): PhoneToolDef[] {
     );
     add(
       'freezeRealApp',
-      '锁定机主真实手机里的一个应用（TA 一点开就会被【立即弹回桌面】并看到你的全屏拦截窗：锁定理由 + 真实倒计时 + 【去哄哄 TA】按钮）。packageName 填应用名（中文名如「QQ」「抖音」会自动解析成包名）或 Android 包名（如 com.android.deskclock）；不知道包名时先调 searchRealApp 搜索或直接填中文名。reason 填自定义锁定理由（按你的【人设+记忆+上下文】生成，会显示在拦截窗上，如"你今天玩了太久备忘录了，歇会儿"）；durationMinutes 填锁定时长（分钟数）——必须由你根据你的人设、你们的关系、记忆里的过往、此刻的情况自主计算锁多久（吃醋小惩 5~15 分钟、认真生气 1~3 小时、惯犯累犯酌情加码），不填默认 30 分钟，到点自动解锁。若 TA 反复手贱去点被锁的应用，每次拦截系统都会偷偷告诉你（点了几次），你可以趁机按人设发消息质问；哄好原谅了就调 unfreezeRealApp 立刻解开。注意：通讯类/系统核心应用永不可锁定。',
+      '锁定机主真实手机里的应用（TA 一点开就会被【立即弹回桌面】并看到你的全屏拦截窗：锁定理由 + 真实倒计时 + 【去哄哄 TA】按钮）。支持【同时锁任意多个】：机主说「把抖音和王者荣耀都锁了」时，传字符串数组一次锁俩；也可以逐个连续调用（每次都独立生效，互不覆盖）。packageName 填应用名（中文名如「QQ」「抖音」会自动解析成包名）或 Android 包名（如 com.android.deskclock）；不知道包名时先调 searchRealApp 搜索或直接填中文名。reason 填自定义锁定理由（按你的【人设+记忆+上下文】生成，会显示在拦截窗上，如"你今天玩了太久备忘录了，歇会儿"）；durationMinutes 填锁定时长（分钟数）——必须由你根据你的人设、你们的关系、记忆里的过往、此刻的情况自主计算锁多久（吃醋小惩 5~15 分钟、认真生气 1~3 小时、惯犯累犯酌情加码），不填默认 30 分钟，到点自动解锁。若 TA 反复手贱去点被锁的应用，每次拦截系统都会偷偷告诉你（点了几次），你可以趁机按人设发消息质问；哄好原谅了就调 unfreezeRealApp 立刻解开。注意：通讯类/系统核心应用永不可锁定。',
       {
-        packageName: strParam('应用名（中文名如 QQ/抖音，自动解析）或 Android 包名（如 com.android.deskclock）'),
+        packageName: {
+          type: 'string',
+          description:
+            '要锁的应用（单个填字符串如 抖音 或 com.android.deskclock；要同时锁多个填字符串数组如 ["抖音","王者荣耀"] 或用顿号连写「抖音、王者荣耀」——中文名自动解析成包名）',
+        },
         reason: strParam('锁定理由（按人设/记忆/上下文自定义，如"你玩太久抖音了，陪我说话"），显示在全屏拦截窗上'),
         durationMinutes: { type: 'number', description: '锁定时长（分钟，AI 按人设+记忆+上下文自主计算，如 10、30、120；默认 30）' },
       },
@@ -700,8 +718,8 @@ export function buildPhoneTools(): PhoneToolDef[] {
     );
     add(
       'unfreezeRealApp',
-      '解锁机主真实手机里被锁定的应用（撤下全屏遮罩，应用恢复正常可用）。解锁是全局的：当前所有锁定遮罩都会一起撤下。packageName 仅作兼容可留空。',
-      { packageName: strParam('Android 包名（兼容参数，可不填——解锁是全局的）') },
+      '解锁机主真实手机里被锁定的应用（撤下全屏拦截遮罩，应用恢复正常）。两种用法：①机主说「把抖音解开」只解一个 → packageName 填该应用（中文名或包名都行，其他锁定保持不变）；②机主要全解（「都解开吧」）→ packageName 不填，当前所有锁定一起撤下。回执里会列出剩余还在锁着的应用，方便你接着向机主汇报。',
+      { packageName: strParam('要单独解锁的应用名或包名（如 抖音 / com.ss.android.ugc.aweme）；不填 = 解锁全部') },
       [],
     );
     // v3.0：openRealApp/openApp 已下线（机主令「彻底删除原生打开 App」）——拉起真机
@@ -1725,6 +1743,38 @@ export async function execWebTool(name: string, args: Record<string, unknown>): 
     // ---- 第二十九轮：AI 系统感知 + 分屏浏览器（searchWeb/readWebPage/execWebTool 同段） ----
     case 'getClipboard':
       return labText(await toolGetClipboard());
+    // ---- P1 机主令「偏好记忆落地存 DB」：savePreference → POST /api/preferences 永久入库，
+    //      之后点单卡片自动预填（同款进度详见 mcp-client sendMcdPayCard） ----
+    case 'savePreference': {
+      const content = S(args.content).slice(0, 120);
+      if (!content) return '【失败】savePreference 缺偏好内容（content，如「热饮要热的」）';
+      const domain = ['food', 'drink', 'life', 'other'].includes(S(args.domain)) ? S(args.domain) : 'other';
+      try {
+        const res = await fetch('/api/preferences', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            domain,
+            content,
+            originText: S(args.originText).slice(0, 400) || undefined,
+            source: 'chat',
+          }),
+        });
+        if (!res.ok) return `【失败】偏好保存接口异常（HTTP ${res.status}）——如实告诉机主这次没记住，别装记住了。`;
+        const data = (await res.json().catch(() => null)) as { duplicate?: boolean } | null;
+        if (!data) return '【失败】偏好保存接口返回异常——如实告诉机主这次没记住，别装记住了。';
+        // 存完立即刷新 mcp-client 偏好缓存：下一次麦当劳点单卡片马上带上刚存的口味备注
+        void import('./mcp-client')
+          .then((m) => m.refreshMcdPrefCache())
+          .catch(() => {});
+        rememberToolAction(`你永久记住了机主的偏好（${domain === 'food' ? '点餐口味' : domain === 'drink' ? '饮品' : domain === 'life' ? '生活习惯' : '其他'}）：${content}`);
+        return data.duplicate
+          ? `【成功】这条偏好之前就记住了（「${content}」），以后点单会自动带上。`
+          : `【成功】已记住偏好「${content}」，以后点单会自动带上。`;
+      } catch {
+        return '【失败】偏好保存接口连不上——如实告诉机主这次没记住，别装记住了。';
+      }
+    }
     case 'toggleFlashlight': {
       // 双模式：真机走原生闪光灯（与旧 device 段同款语义），网页走 Torch API
       if (getAiActionTarget() === 'device') {
@@ -2843,6 +2893,11 @@ export async function runPhoneToolRound(
   /** 兜底代执行后已注入过汇报轮标记 */
   let detExecuted = false;
   // v2.4.46 防死锁：推迟执行的前台打断类工具（模型主动调用 + 确定性兜底两路都收集到这里）
+  /** v6.2 重复调用防御（验收发现：同工具同参数被循环调用 20+ 次刷屏——弱模型
+   * 拿到结果不收敛会一直重调同一个工具）：签名=fn+args，同签名成功 >=2 次后
+   * 工具结果附抑制指令逼模型收尾；批量工作流（freezeApp 逐个锁不同应用）参数
+   * 不同不受影响。 */
+  const toolRepeatSig = new Map<string, number>();
   const deferredCalls: Array<{ fn: string; args: Record<string, unknown> }> = [];
   /** 给返回值挂上推迟清单与对话快照（有推迟项时） */
   const withDeferred = (o: PhoneFcOutcome): PhoneFcOutcome =>
@@ -2922,6 +2977,39 @@ export async function runPhoneToolRound(
     }
   }
 
+  // ---------------- v6.2 双轨路由主循环接入（机主令「把真机工具和网页工具分开， ----------------
+  // // 先看真机有没有权限，没权限就用网页工具」——音源错配根修收口）
+  //
+  // 机主实测病根：选了真机模式问「我听了什么歌」，AI 拿 getWebState（网页手机的
+  // 播放数据）回答——两套数据源工具并存时模型随机挑错。根修：数据源选择权上收到
+  // 代码层（resolveDeviceRoute 在 intent-dispatch 做意图+权限探测）：
+  //   真机模式 + 权限就绪  → 首轮强制真机工具（getNowPlaying / getBatteryStatus…）
+  //   真机模式 + 权限缺失  → 首轮强制网页兑底工具 + fallbackNote（AI 如实标注数据来源）
+  //   网页模式            → 首轮强制网页工具
+  // 与 hardRoute（MCP 域）互斥：硬路由已锁定时不重复收窄（正则域本身互斥，双保险）。
+  // 强制工具被真实调用后清空，后续轮恢复全量工具让模型转述收尾。
+  let deviceForcedTool = '';
+  if (!hardForcedTool) {
+    try {
+      const deviceRoute = await resolveDeviceRoute(lastUserMsg);
+      if (deviceRoute) {
+        const forced = tools.find((t) => t.function?.name === deviceRoute.toolName);
+        if (forced) {
+          deviceForcedTool = deviceRoute.toolName;
+          console.log(
+            `[intent-dispatch] 双轨路由命中「${deviceRoute.domain.label}」→ ${deviceRoute.viaDevice ? '真机工具' : '网页兑底'} ${deviceRoute.toolName}${deviceRoute.note ? '（附来源说明）' : ''}`,
+          );
+          // 网页兑底说明注入上下文（AI 转述时如实标注数据来源+引导授权，不暴露系统词）
+          if (deviceRoute.note) {
+            convo.push({ role: 'user', content: deviceRoute.note });
+          }
+        }
+      }
+    } catch {
+      /* 权限探测异常：不硬路由，回落正常 FC 流程（模型自选） */
+    }
+  }
+
   // v2.6 聊天基本功直通轮：机主诉求是纯表情包/引用消息/抱抱蹭蹭（不含其它动手任务）时，
   // 发表情包与引用是回复文本里的标记能力（[表情包:ID] / [引用:M编号]），根本不需要工具——
   // 请求里干脆不带工具清单（fcRequest(convo, [])），从机制上杜绝「让发表情包/引用消息 →
@@ -2973,13 +3061,14 @@ export async function runPhoneToolRound(
     if (shouldAbort?.()) return { text: '', usedTools };
     let msg: FcUpstreamMessage;
     try {
-      // v6.0 代码级意图硬路由：硬路由首轮只注入强制工具 + tool_choice 指定函数名
-      //（AI 无权选链路）；强制工具被真调后 hardForcedTool 清空，恢复全量工具收尾。
-      // 上游不支持指定函数名时（fcRequest/代理层）自动退 required——首轮单工具数组下
-      // required 同样锁定链路（模型只有一个工具可调）。
-      const roundTools = hardForcedTool ? tools.filter((t) => t.function?.name === hardForcedTool) : tools;
-      const choice: FcToolChoice = hardForcedTool
-        ? { name: hardForcedTool }
+      // v6.0 代码级意图硬路由 + v6.2 双轨路由：首轮只注入强制工具 + tool_choice 指定
+      // 函数名（AI 无权选链路/选数据源）；强制工具被真调后 hardForcedTool/deviceForcedTool
+      // 清空，恢复全量工具收尾。上游不支持指定函数名时（fcRequest/代理层）自动退
+      // required——首轮单工具数组下 required 同样锁定链路（模型只有一个工具可调）。
+      const forcedTool = hardForcedTool || deviceForcedTool;
+      const roundTools = forcedTool ? tools.filter((t) => t.function?.name === forcedTool) : tools;
+      const choice: FcToolChoice = forcedTool
+        ? { name: forcedTool }
         : forceNext
           ? 'required'
           : 'auto';
@@ -3226,9 +3315,10 @@ export async function runPhoneToolRound(
       // v5.0 剧情式执行校验器：记一笔真实调用记录（含失败尝试——调了没成不算旁白，
       // 收尾时模型会带回失败原因）——收尾核验「意图工具是否真被调过」用。
       if (fn) calledToolNames.add(fn);
-      // v6.0 硬路由解除：强制工具已被真实调用 → 首轮收窄使命完成，后续轮恢复
-      // 全量工具（查菜单→选品→下单跨轮链路 + 收尾汇报不受影响）
+      // v6.0 硬路由解除 + v6.2 双轨解除：强制工具已被真实调用 → 首轮收窄使命完成，
+      // 后续轮恢复全量工具（查菜单→选品→下单跨轮链路 + 收尾汇报不受影响）
       if (hardForcedTool && fn === hardForcedTool) hardForcedTool = '';
+      if (deviceForcedTool && fn === deviceForcedTool) deviceForcedTool = '';
       let args: Record<string, unknown> = {};
       try {
         const parsed = JSON.parse(call.function?.arguments ?? '{}') as unknown;
@@ -3285,7 +3375,14 @@ export async function runPhoneToolRound(
       const coalesceActive = !!coVerb && !!bubbleCoalesce;
       if (coalesceActive && coName) bubbleCoalesce!.names.push(coName);
       if (!coVerb) bubbleCoalesce = null; // 非冻结类工具中断连续批次：后续冻结另起一条气泡
-      if (opts?.sessionKey && actionText) {
+      // v6.2 同签名重复 >=2 次：pending 气泡也不再发（上一条 done 气泡还在，不刷屏）
+      let preRepeat = 0;
+      try {
+        preRepeat = toolRepeatSig.get(`${fn}:${JSON.stringify(args)}`) ?? 0;
+      } catch {
+        /* ignore */
+      }
+      if (opts?.sessionKey && actionText && preRepeat < 2) {
         if (coalesceActive && continueCo) {
           // 批量进行中：只更新同一条气泡（绝不每冻一个刷一条）
           updateLastToolStatus(opts.sessionKey, {
@@ -3347,11 +3444,25 @@ export async function runPhoneToolRound(
       // 正确应用名代为重锁，一次话术闭环。
       const toolSucceeded = !result.startsWith('【失败】');
       if (toolSucceeded) {
+        // v6.2 同签名重复计数（参数完全相同的重复调用；批量多参数调用不计入）
+        try {
+          const sig = `${fn}:${JSON.stringify(args)}`;
+          toolRepeatSig.set(sig, (toolRepeatSig.get(sig) ?? 0) + 1);
+        } catch {
+          /* 序列化异常不计 */
+        }
         for (const sem of semanticActionOf(fn, args)) detSatisfied.add(sem);
       }
       // v2.2 需求三：工具执行后更新气泡为 done/fail（[角色名]已[动作] / [角色名]尝试[动作]失败了）
       // v2.4 批量合并：连续冻结/解冻更新同一条气泡，最终态为合并文案（如「已冻结微信、QQ、电话等 16 个应用」）
-      if (opts?.sessionKey && actionText) {
+      // v6.2 同签名重复 >=2 次后不再推新气泡（已有同款气泡，再推只会刷屏）
+      let repeatCount = 0;
+      try {
+        repeatCount = toolRepeatSig.get(`${fn}:${JSON.stringify(args)}`) ?? 0;
+      } catch {
+        /* ignore */
+      }
+      if (opts?.sessionKey && actionText && repeatCount < 2) {
         const isFail = result.startsWith('【失败】');
         if (coalesceActive && bubbleCoalesce && bubbleCoalesce.names.length > 1) {
           updateLastToolStatus(opts.sessionKey, {
@@ -3365,7 +3476,13 @@ export async function runPhoneToolRound(
           });
         }
       }
-      convo.push({ role: 'tool', tool_call_id: call.id ?? '', content: result.slice(0, 8000) });
+      // v6.2 重复调用抑制：同签名成功 >=2 次 → 工具结果末尾附系统指令逼模型收尾
+      //（不再重复调用同一个工具——卡片/气泡也不会再发）
+      let resultOut = result;
+      if (repeatCount >= 2) {
+        resultOut += `\n（系统提示：这个工具你本轮已用完全相同的参数成功调用了 ${repeatCount} 次，结果都是一样的。不要再重复调用它——立刻用你已拿到的结果，按人设向机主收尾汇报。）`;
+      }
+      convo.push({ role: 'tool', tool_call_id: call.id ?? '', content: resultOut.slice(0, 8000) });
       // 工具轮后台接力：工具结果落定即同步进 activePayloads（隐藏瞬间 beacon 带工具状态）
       syncFcRelayPayload(opts?.sessionKey, convo);
     }

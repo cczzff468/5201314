@@ -70,11 +70,13 @@ import java.util.List;
  *      取走 → AI 收到信号按人设记忆发消息（网页侧 real-app-freeze 处理）。
  *   4) 到期（unlockAt）自动解锁并落盘 native-unlock 事件（JS 对账清记录）。
  *
- * 【与 JS 侧分工】建锁/续锁/哄好解锁都由 JS 发起（经插件 jealousyGuardSyncLock /
- * lockApp 把 pkg/unlockAt/charName/message/contactId/app 同步过来；pkg 空 = 解锁停服务）。
+ * 【与 JS 侧分工】建锁/续锁/解锁都由 JS 发起（经插件 lockApp / jealousyGuardSyncLock /
+ * unlockApp 把 pkg/unlockAt/charName/message/contactId/app/src 同步过来；v2.6 多锁：
+ * 同 pkg=upsert 续时、不同 pkg=追加——可同时锁任意数量；解锁可带 unlockPkg（单个解）
+ * 或 scope=jealousy/ai（按来源拆锁）或不带（全局解，旧契约））。
  * 本服务只负责原生兜底：WebView 被杀/冻结时锁依然生效（前台服务独立于 WebView 存活）。
  *
- * 【安全】只锁 JS 指定的单个包名（^[\w.]+$ 校验）；遮罩只覆盖不劫持数据；
+ * 【安全】只锁 JS 指定的包名（^[\w.]+$ 校验，多锁逐把校验）；遮罩只覆盖不劫持数据；
  * 永不锁 com.android.systemui / 自身 / 拨号（锁屏界面被盖住会变成砖）。
  */
 public class LockOverlayService extends Service {
@@ -90,31 +92,87 @@ public class LockOverlayService extends Service {
     private static final String EXTRA_APP_KIND = "appKind";
     /** v2.4.2 极简黑白灰拦截窗：锁定者头像 dataURL（网页侧联系人头像透传；空 = 首字 monogram 兜底） */
     private static final String EXTRA_AVATAR = "avatar";
+    /** v2.6 多锁：锁来源（'jealousy'=吃醋锁状态机 / 'ai'=freezeRealApp 工具锁）。
+     *  吃醋锁闲时同步只拆自己的锁，AI 工具锁互不干扰——「锁任意数量、同时锁」的共存基石。 */
+    private static final String EXTRA_SRC = "src";
+    /** v2.6 多锁：单锁解锁指令的 extras——「解锁哪个包」「按来源范围解（jealousy/ai）」。
+     *  注意键名刻意不复用「pkg」（旧 syncLockInner 只认 pkg 且非空=建锁：新键对旧 APK
+     *  完全不可见 → 旧 APK 行为 = 全局解锁旧行为，绝不误当锁指令）。 */
+    private static final String EXTRA_UNLOCK_PKG = "unlockPkg";
+    private static final String EXTRA_SCOPE = "scope";
+    /** v2.6 多锁：intent 模式（"unlock"=解锁指令；缺省=旧锁契约） */
+    private static final String EXTRA_MODE = "mode";
+    private static final String MODE_UNLOCK = "unlock";
 
-    /** 静态锁状态（跨实例共享；JS 经插件读写） */
-    private static volatile String lockPkg = null;
-    private static volatile long unlockAt = 0L; // 0 = 直到哄好（不判到期）
-    private static volatile String charName = "";
-    private static volatile String message = "";
-    private static volatile String contactId = "";
-    private static volatile String appKind = ""; // 'wx' | 'qq' | 'sms'（空 = 无去哄哄按钮）
-    /** v2.2.5 F-2：被锁应用的中文应用名（PackageManager 标题；拦截窗标题用，不再裸显包名） */
-    private static volatile String appLabel = "";
+    /** 静态锁状态（跨实例共享；JS 经插件读写）→ v2.6 多锁：全部并入 LockEntry 按包名存表 */
+
+    /** v2.6 多锁（机主令「锁应用可以锁任意数量，可以同时锁」）：单锁时代的全部 static
+     *  字段（lockPkg/unlockAt/charName/…）收进 LockEntry，按 pkg 存入 ConcurrentHashMap；
+     *  同一 pkg 重复建锁 = upsert（续时/换文案），不同 pkg 互不顶掉。快照/桥层保留
+     *  单锁兼容形态（snapshot.pkg/unlockAt 取「主锁」），旧 WebView 零改动可用。 */
+    public static final class LockEntry {
+        public String pkg = "";
+        /** 0 = 直到哄好（不判到期） */
+        public long unlockAt = 0L;
+        public String charName = "";
+        public String message = "";
+        public String contactId = "";
+        /** 'wx' | 'qq' | 'sms'（空 = 无去哄哄按钮） */
+        public String appKind = "";
+        /** v2.2.5 F-2：被锁应用的中文应用名（PackageManager 标题；拦截窗标题用，不再裸显包名） */
+        public String appLabel = "";
+        /** 'jealousy' | 'ai'（缺省视为吃醋锁——旧单锁无从判来源） */
+        public String src = "jealousy";
+        /** v2.4.2 头像 dataURL（syncLock 透传；引擎线程解码成 avatarBmp） */
+        public String avatarData = "";
+        /** 头像位图（解码缓存；null = 用角色名首字 monogram 兜底） */
+        public volatile Bitmap avatarBmp;
+        /** 遮罩期间用户真实点开该被锁 App 的总次数（v2.4.2 语义：只在「真实进入」时 +1） */
+        public int openAttempts = 0;
+        /** v2.4.2 尝试次数语义根修：只有「不在→在」的真实跳变才算一次新尝试（字段语义见类头注释） */
+        public boolean onLockedSticky = false;
+        /** 两次尝试计数的最小间隔时间戳（防 kickHome 瞬间 ROM 把应用带回前台的抖动连计） */
+        public long lastAttemptCountAt = 0L;
+    }
+
+    /** 活跃锁表（pkg → LockEntry；跨实例共享，JS 经插件读写）。静态表是多锁唯一事实源：
+     *  syncLock/unlock 在桥线程直接 upsert/remove + 落盘，服务实例只负责轮询/遮罩。 */
+    private static final java.util.concurrent.ConcurrentHashMap<String, LockEntry> locks =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    /** 锁表读写的互斥锁（upsert/解锁/重梳串行化，防并发写盘交叉覆盖） */
+    private static final Object LOCKS_MUTEX = new Object();
+
     private static volatile boolean serviceRunning = false;
     private static volatile boolean overlayShowing = false;
-    /** 遮罩期间用户真实点开被锁 App 的总次数（v2.4.2 语义：只在「真实进入」时 +1） */
-    private static volatile int openAttempts = 0;
-    /** v2.4.2 头像 dataURL（syncLock 透传；引擎线程解码成 avatarBmp） */
-    private static volatile String avatarData = "";
-    /** 头像位图（解码缓存；null = 用角色名首字 monogram 兜底） */
-    private static volatile Bitmap avatarBmp;
-    /** v2.4.2 尝试次数语义根修（机主实测「没动它次数也一直涨」）：旧版轮询每 700ms 命中
-     *  就 +1（kickHome 失败/停在原地时每 1.4s 涨一次，机主根本没碰手机）；新口径 =
-     *  只在「不在→在」的真实跳变才算一次新尝试，停在被锁 App 上的重复命中绝不计数。 */
-    private static volatile boolean onLockedSticky = false;
+    /** v2.6：当前遮罩展示的是哪把锁的拦截窗（换锁目标时先撤旧窗再上新窗） */
+    private static volatile String overlayPkg = null;
     /** 两次尝试计数的最小间隔（防 kickHome 瞬间 ROM 把应用带回前台的抖动连计） */
     private static final long MIN_ATTEMPT_INTERVAL_MS = 2_500L;
-    private static volatile long lastAttemptCountAt = 0L;
+
+    /** 按包名取锁（无 = null） */
+    static LockEntry entryOf(String pkg) {
+        return pkg == null ? null : locks.get(pkg);
+    }
+
+    /** 主锁（快照/旧单锁兼容字段取值）：吃醋锁优先（旧 JS deviceLockState 按 st.pkg
+     *  对账的是吃醋锁）；无吃醋锁时取最早到期的一条（最紧急）。表空 = null。 */
+    static LockEntry primaryEntry() {
+        LockEntry best = null;
+        for (LockEntry e : locks.values()) {
+            boolean bestJealousy = best != null && "jealousy".equals(best.src);
+            if ("jealousy".equals(e.src)) {
+                if (best == null || !bestJealousy || urgency(e) < urgency(best)) best = e;
+            } else if (best == null || !bestJealousy) {
+                if (best == null || urgency(e) < urgency(best)) best = e;
+            }
+        }
+        return best;
+    }
+
+    /** 到期紧急度（unlockAt=0 锁到哄好 → 视为最不紧急） */
+    private static long urgency(LockEntry e) {
+        return e.unlockAt == 0 ? Long.MAX_VALUE : e.unlockAt;
+    }
 
     /** 事件落盘（协议与旧 JealousyGuardService 兼容：native-unlock / lock-shown / lock-attempt / degrade） */
     private static final String PREFS_NAME = "jealousy_guard"; // 沿用旧文件名：旧事件一并兼容
@@ -123,20 +181,48 @@ public class LockOverlayService extends Service {
 
     /** v2.4.34 拦截计数全局同步（机主令「计数器必须全局同步」）：同一把锁
      *  （pkg+unlockAt 相同 = 同一次锁定事件）的尝试次数落盘，服务重启/START_STICKY
-     *  回拉重梳后计数接续累计，不再归零重来（旧版每次重梳 openAttempts=0，AI 口径
-     *  「第 N 次」与拦截窗展示次数前后矛盾）。换锁（不同 pkg/unlockAt）自然从 0 起算。 */
+     *  回拉重梳后计数接续累计，不再归零重来。换锁（不同 pkg/unlockAt）自然从 0 起算。 */
     private static final String KEY_ATTEMPTS_COUNT = "attempts_count";
     private static final String KEY_ATTEMPTS_LOCK = "attempts_lock_id";
+    /** v2.6 多锁计数表：{ "pkg#unlockAt": count }（v2.4.34 单槽字段迁移为 JSON Map——
+     *  多把锁各自独立累计互不覆盖；旧单槽首读自动迁入） */
+    private static final String KEY_ATTEMPTS_MAP = "attempts_map";
 
-    /** 同一把锁的尝试计数落盘（pkg#unlockAt 为锁身份；计 1 存 1，绝不丢） */
+    /** 读计数表（含 v2.4.34 旧单槽迁移：首读把旧 attempts_count/attempts_lock_id 并入） */
+    private static JSONObject attemptsMap(SharedPreferences sp) {
+        JSONObject m = new JSONObject();
+        try {
+            String raw = sp.getString(KEY_ATTEMPTS_MAP, null);
+            if (raw != null) {
+                JSONObject parsed = new JSONObject(raw);
+                java.util.Iterator<String> it = parsed.keys();
+                while (it.hasNext()) {
+                    String k = it.next();
+                    m.put(k, parsed.optInt(k, 0));
+                }
+            } else {
+                // 旧单槽迁移（迁入后旧键顺手清掉，幂等）
+                String legacyId = sp.getString(KEY_ATTEMPTS_LOCK, "");
+                int legacyCount = sp.getInt(KEY_ATTEMPTS_COUNT, 0);
+                if (!legacyId.isEmpty() && legacyCount > 0) {
+                    m.put(legacyId, legacyCount);
+                    sp.edit().remove(KEY_ATTEMPTS_COUNT).remove(KEY_ATTEMPTS_LOCK).apply();
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return m;
+    }
+
+    /** 同一把锁的尝试计数落盘（pkg#unlockAt 为锁身份；计 1 存 1，绝不丢；多锁各存各的） */
     private static void saveAttempts(Context ctx, String pkg, long ua, int count) {
         try {
             Context app = ctx != null ? ctx : appCtx;
             if (app == null) return;
-            app.getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-                    .edit().putInt(KEY_ATTEMPTS_COUNT, count)
-                    .putString(KEY_ATTEMPTS_LOCK, pkg + "#" + ua)
-                    .apply();
+            SharedPreferences sp = app.getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+            JSONObject m = attemptsMap(sp);
+            m.put(pkg + "#" + ua, Math.max(0, count));
+            sp.edit().putString(KEY_ATTEMPTS_MAP, m.toString()).apply();
         } catch (Throwable ignored) {
         }
     }
@@ -147,27 +233,50 @@ public class LockOverlayService extends Service {
             Context app = ctx != null ? ctx : appCtx;
             if (app == null) return 0;
             SharedPreferences sp = app.getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
-            String id = pkg + "#" + ua;
-            if (!id.equals(sp.getString(KEY_ATTEMPTS_LOCK, ""))) return 0;
-            return Math.max(0, sp.getInt(KEY_ATTEMPTS_COUNT, 0));
+            return Math.max(0, attemptsMap(sp).optInt(pkg + "#" + ua, 0));
         } catch (Throwable t) {
             return 0;
         }
     }
 
-    /** 解锁时清掉尝试计数落盘（下次建锁从 0 起算） */
-    private static void clearAttempts(Context ctx) {
+    /** v2.6 解锁时清掉该把锁的尝试计数（下次建锁从 0 起算；不动其他锁的计数） */
+    private static void clearAttemptsFor(Context ctx, String pkg) {
+        try {
+            Context app = ctx != null ? ctx : appCtx;
+            if (app == null || pkg == null) return;
+            SharedPreferences sp = app.getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+            JSONObject m = attemptsMap(sp);
+            String prefix = pkg + "#";
+            boolean changed = false;
+            java.util.Iterator<String> it = m.keys();
+            while (it.hasNext()) {
+                if (it.next().startsWith(prefix)) {
+                    it.remove();
+                    changed = true;
+                }
+            }
+            if (changed) sp.edit().putString(KEY_ATTEMPTS_MAP, m.toString()).apply();
+            sp.edit().remove(KEY_ATTEMPTS_COUNT).remove(KEY_ATTEMPTS_LOCK).apply(); // 旧单槽顺手清
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 全部计数清空（全局解锁用） */
+    private static void clearAttemptsAll(Context ctx) {
         try {
             Context app = ctx != null ? ctx : appCtx;
             if (app == null) return;
             app.getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-                    .edit().remove(KEY_ATTEMPTS_COUNT).remove(KEY_ATTEMPTS_LOCK).apply();
+                    .edit().remove(KEY_ATTEMPTS_MAP)
+                    .remove(KEY_ATTEMPTS_COUNT).remove(KEY_ATTEMPTS_LOCK).apply();
         } catch (Throwable ignored) {
         }
     }
 
     /** v2.1.0 锁状态持久化（重启重梳用）：syncLock 建锁时写入、解锁时清空；
-     * BootReceiver 开机后据此把重启前还活跃的吃醋锁重新武装 */
+     * BootReceiver 开机后据此把重启前还活跃的吃醋锁重新武装。
+     * v2.6 多锁：新键 active_locks = JSON 数组（每把锁一条对象）；下列旧单锁键保留作
+     * 迁移源（首读并入数组后即清——本 APK 重梳只读新键）。 */
     private static final String KEY_ACTIVE_PKG = "active_pkg";
     private static final String KEY_ACTIVE_UNLOCK_AT = "active_unlock_at";
     private static final String KEY_ACTIVE_CHAR = "active_char";
@@ -176,6 +285,118 @@ public class LockOverlayService extends Service {
     private static final String KEY_ACTIVE_APP_KIND = "active_app_kind";
     /** v2.4.2 拦截窗头像（重启重梳后头像不丢；超大头像不落盘只走会话内透传） */
     private static final String KEY_ACTIVE_AVATAR = "active_avatar";
+    /** v2.6 多锁：活跃锁数组（[{pkg,unlockAt,charName,message,contactId,appKind,appLabel,src,avatar}]） */
+    private static final String KEY_ACTIVE_LOCKS = "active_locks";
+
+    /** 锁表落盘（静态表 → active_locks JSON 数组；表空则移除键） */
+    private static void persistLocks(Context ctx) {
+        try {
+            Context app = ctx != null ? ctx : appCtx;
+            if (app == null) return;
+            JSONArray arr = new JSONArray();
+            for (LockEntry e : locks.values()) {
+                JSONObject o = new JSONObject();
+                o.put("pkg", e.pkg);
+                o.put("unlockAt", e.unlockAt);
+                o.put("charName", e.charName);
+                o.put("message", e.message);
+                o.put("contactId", e.contactId);
+                o.put("appKind", e.appKind);
+                o.put("appLabel", e.appLabel);
+                o.put("src", e.src);
+                // 头像 ≤ 300KB 才落盘（与旧 KEY_ACTIVE_AVATAR 同款约束；超大只走会话内透传）
+                o.put("avatar", e.avatarData != null && e.avatarData.length() <= 300_000 ? e.avatarData : "");
+                arr.put(o);
+            }
+            SharedPreferences.Editor ed = app.getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit();
+            if (arr.length() == 0) {
+                ed.remove(KEY_ACTIVE_LOCKS);
+                // 旧单锁键一并清（迁移完成/表空的共同出口）
+                ed.remove(KEY_ACTIVE_PKG).remove(KEY_ACTIVE_UNLOCK_AT).remove(KEY_ACTIVE_CHAR)
+                        .remove(KEY_ACTIVE_MSG).remove(KEY_ACTIVE_CONTACT)
+                        .remove(KEY_ACTIVE_APP_KIND).remove(KEY_ACTIVE_AVATAR);
+            } else {
+                ed.putString(KEY_ACTIVE_LOCKS, arr.toString());
+            }
+            ed.apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 读持久化锁列表（新键优先；无新键时读旧单锁键迁移成一条；包名非法/脏数据丢弃） */
+    private static List<LockEntry> loadPersistedLocks(Context ctx) {
+        List<LockEntry> out = new ArrayList<>();
+        try {
+            Context app = ctx != null ? ctx : appCtx;
+            if (app == null) return out;
+            SharedPreferences sp = app.getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+            String raw = sp.getString(KEY_ACTIVE_LOCKS, null);
+            if (raw != null) {
+                JSONArray arr = new JSONArray(raw);
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject o = arr.getJSONObject(i);
+                    LockEntry e = entryFromJson(o);
+                    if (e != null) out.add(e);
+                }
+                return out;
+            }
+            // 旧单锁迁移（一次性；下次 persistLocks 落新格式并顺手清旧键）
+            String p = sp.getString(KEY_ACTIVE_PKG, null);
+            if (p != null && p.trim().matches("^[\\w.]+$")) {
+                JSONObject o = new JSONObject();
+                o.put("pkg", p.trim());
+                o.put("unlockAt", sp.getLong(KEY_ACTIVE_UNLOCK_AT, 0L));
+                o.put("charName", sp.getString(KEY_ACTIVE_CHAR, ""));
+                o.put("message", sp.getString(KEY_ACTIVE_MSG, ""));
+                o.put("contactId", sp.getString(KEY_ACTIVE_CONTACT, ""));
+                o.put("appKind", sp.getString(KEY_ACTIVE_APP_KIND, ""));
+                o.put("appLabel", "");
+                o.put("src", "jealousy"); // 旧单锁无从判来源，按吃醋锁口径（全局解锁同样能解）
+                o.put("avatar", sp.getString(KEY_ACTIVE_AVATAR, ""));
+                LockEntry e = entryFromJson(o);
+                if (e != null) out.add(e);
+            }
+        } catch (Throwable ignored) {
+        }
+        return out;
+    }
+
+    /** JSON → LockEntry（包名非法返回 null） */
+    private static LockEntry entryFromJson(JSONObject o) {
+        try {
+            String pkg = o.optString("pkg", "").trim();
+            if (!pkg.matches("^[\\w.]+$")) return null;
+            LockEntry e = new LockEntry();
+            e.pkg = pkg;
+            e.unlockAt = o.optLong("unlockAt", 0L);
+            e.charName = o.optString("charName", "");
+            e.message = o.optString("message", "");
+            e.contactId = o.optString("contactId", "");
+            e.appKind = o.optString("appKind", "");
+            e.appLabel = o.optString("appLabel", "");
+            e.src = o.optString("src", "jealousy");
+            if (!"ai".equals(e.src)) e.src = "jealousy";
+            e.avatarData = o.optString("avatar", "");
+            return e;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** 清掉持久化的全部锁（全局解锁链路共用；ctx 显式传入——服务未运行的解锁路径 appCtx 可能还没建） */
+    private static void clearPersistedLocks(Context ctx) {
+        try {
+            Context app = ctx != null ? ctx : appCtx;
+            if (app == null) return;
+            app.getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                    .edit().remove(KEY_ACTIVE_LOCKS)
+                    .remove(KEY_ACTIVE_PKG).remove(KEY_ACTIVE_UNLOCK_AT)
+                    .remove(KEY_ACTIVE_CHAR).remove(KEY_ACTIVE_MSG)
+                    .remove(KEY_ACTIVE_CONTACT).remove(KEY_ACTIVE_APP_KIND)
+                    .remove(KEY_ACTIVE_AVATAR).apply();
+        } catch (Throwable ignored) {
+        }
+    }
 
     /** 常驻前台通知（IMPORTANCE_LOW 静默） */
     private static final String CHANNEL_ID = "lock_guard";
@@ -216,8 +437,133 @@ public class LockOverlayService extends Service {
     private FrameLayout overlayView;
 
     /** v2.4.1 极速拦截：建锁时【预构建】好的拦截窗视图——命中时只剩 wm.addView（几毫秒），
-     * 不再现场造 20+ 个 View（旧版从命中到可见的延迟大头）；参数变化/解锁时作废。 */
+     * 不再现场造 20+ 个 View（旧版从命中到可见的延迟大头）；参数变化/解锁时作废。
+     * v2.6 多锁：预构建属于 prebuiltOverlayPkg 那把锁——命中别的锁时现场重建（老路）。 */
     private FrameLayout prebuiltOverlay;
+    private volatile String prebuiltOverlayPkg = null;
+
+    // ================= v2.6 多锁：锁表写入（桥线程/服务线程共用收口） =================
+
+    /**
+     * upsert 一把锁（v2.6 多锁核心写入口）：同 pkg = 更新（续时/换文案/接续计数），
+     * 新 pkg = 追加（原有多把锁原封不动）——「锁任意数量、可同时锁」在这里落地。
+     * 桥线程（syncLock）与服务线程（onStartCommand 幂等补齐）都走这里，互斥串行防
+     * 并发写盘交叉；写完落盘 + 服务实例活着时预热头像/预构建视图。
+     */
+    private static void upsertEntry(Context ctx, String pkg, long ua, String charName, String message,
+                                    String contactId, String appKind, String avatar, String src) {
+        LockEntry e;
+        synchronized (LOCKS_MUTEX) {
+            e = locks.get(pkg);
+            if (e == null) {
+                e = new LockEntry();
+                e.pkg = pkg;
+                locks.put(pkg, e);
+            }
+            e.unlockAt = ua;
+            e.charName = charName == null ? "" : charName.trim();
+            e.message = message == null ? "" : message.trim();
+            e.contactId = contactId == null ? "" : contactId.trim();
+            e.appKind = appKind == null ? "" : appKind.trim();
+            e.src = (src == null || src.trim().isEmpty()) ? "jealousy" : src.trim();
+            e.appLabel = resolveAppLabel(ctx, pkg); // v2.2.5 F-2：拦截窗标题用中文应用名
+            // v2.4.34 计数全局同步：同一把锁（pkg+unlockAt 相同）接续累计，换锁才归零
+            e.openAttempts = restoreAttempts(ctx, pkg, ua);
+            e.onLockedSticky = false; // v2.4.2 尝试计数从「真实进入」重新起算
+            e.lastAttemptCountAt = 0L;
+            e.avatarData = avatar == null ? "" : avatar.trim();
+            persistLocks(ctx);
+        }
+        // 头像解码走引擎线程（不卡桥线程返回）；服务未起时由 onStartCommand 路径再补
+        LockOverlayService svc = instance;
+        if (svc != null && svc.engine != null) {
+            final LockEntry fe = e;
+            svc.engine.post(() -> {
+                try {
+                    svc.decodeAvatar(fe);
+                } catch (Throwable ignored) {
+                }
+            });
+        }
+    }
+
+    /**
+     * v2.6 移除一把锁（过期/单个解锁/强解）：该锁的拦截计数落盘一并清；
+     * 遮罩正展示这把锁 → 收窗；表空 → 停服务。线程安全（桥线程/引擎线程都可调）。
+     */
+    private static void removeEntryInternal(Context ctx, String pkg, String reason) {
+        if (pkg == null || pkg.isEmpty()) return;
+        synchronized (LOCKS_MUTEX) {
+            if (locks.remove(pkg) == null) return;
+            clearAttemptsFor(ctx, pkg);
+            persistLocks(ctx);
+        }
+        LockOverlayService svc = instance;
+        if (svc != null) {
+            svc.onEntryRemoved(pkg);
+        }
+    }
+
+    /** v2.6 实例侧收尾：收窗（这把锁正在屏上）+ 表空停服务（服务线程外调用安全） */
+    private void onEntryRemoved(final String pkg) {
+        try {
+            if (pkg.equals(overlayPkg)) {
+                removeOverlay();
+            }
+            if (locks.isEmpty()) {
+                internalUnlockAll("locks-empty");
+            }
+        } catch (Throwable ignored) {
+            // 收尾链路绝不 crash
+        }
+    }
+
+    /**
+     * v2.6 范围解锁：scope='jealousy'/'ai' 只拆该来源的锁（另一来源保持锁定）；
+     * scope 空 = 全局解锁（旧契约兜底）。吃醋锁状态机闲时同步用 scope=jealousy，
+     * 绝不再误拆 freezeRealApp 锁的多把锁。
+     */
+    private static void internalUnlockScoped(Context ctx, String scope, String reason) {
+        if (scope == null || scope.trim().isEmpty()) {
+            internalUnlockAll(reason);
+            return;
+        }
+        List<String> victims = new ArrayList<>();
+        synchronized (LOCKS_MUTEX) {
+            for (LockEntry e : locks.values()) {
+                if (scope.equals(e.src)) victims.add(e.pkg);
+            }
+        }
+        for (String p : victims) {
+            removeEntryInternal(ctx, p, reason);
+        }
+    }
+
+    /** 全局解锁：收遮罩、清锁表/计数/持久化、停服务（reason 只用于日志口径，不落盘） */
+    private static void internalUnlockAll(String reason) {
+        synchronized (LOCKS_MUTEX) {
+            locks.clear();
+        }
+        LockOverlayService svc = instance;
+        if (svc != null) {
+            try {
+                svc.prebuiltOverlay = null;
+                svc.prebuiltOverlayPkg = null;
+                svc.removeOverlay();
+            } catch (Throwable ignored) {
+            }
+        }
+        instance = null;
+        if (svc != null) {
+            try {
+                svc.stopForeground(STOP_FOREGROUND_REMOVE);
+                svc.stopSelf();
+            } catch (Throwable ignored) {
+            }
+        }
+        clearAttemptsAll(appCtx);
+        clearPersistedLocks(appCtx);
+    }
 
     // ================= 生命周期 =================
 
@@ -247,11 +593,26 @@ public class LockOverlayService extends Service {
         // 避免与本次 onStartCommand 重入竞态）；无记录/已到期/权限缺失才干净解锁停服务。
         if (intent == null) {
             if (rearmLockInPlace()) {
-                persistEvent("sticky-rearm", lockPkg, "START_STICKY 回拉后原地重梳武装");
+                LockEntry p0 = primaryEntry();
+                persistEvent("sticky-rearm", p0 != null ? p0.pkg : "", "START_STICKY 回拉后原地重梳武装");
                 return START_STICKY;
             }
-            internalUnlock("sticky-no-lock");
+            internalUnlockAll("sticky-no-lock");
             return START_NOT_STICKY;
+        }
+        // v2.6 多锁：显式解锁指令（mode=unlock；unlockPkg/scope 是新键——旧 APK 读不到
+        // 它们、也不认识 mode，行为=旧锁契约不受影响）。只有新插件会带这些 extras 调进来。
+        if (MODE_UNLOCK.equals(intent.getStringExtra(EXTRA_MODE))) {
+            String up = intent.getStringExtra(EXTRA_UNLOCK_PKG);
+            String scope = intent.getStringExtra(EXTRA_SCOPE);
+            if (up != null && !up.trim().isEmpty()) {
+                removeEntryInternal(this, up.trim(), "js-unlock-pkg");
+            } else if (scope != null && !scope.trim().isEmpty()) {
+                internalUnlockScoped(this, scope.trim(), "js-unlock-scope");
+            } else {
+                internalUnlockAll("js-unlock");
+            }
+            return locks.isEmpty() ? START_NOT_STICKY : START_STICKY;
         }
         String pkg = intent.getStringExtra(EXTRA_PKG);
         long ua = intent.getLongExtra(EXTRA_UNLOCK_AT, 0L);
@@ -260,40 +621,27 @@ public class LockOverlayService extends Service {
         String cid = intent.getStringExtra(EXTRA_CONTACT_ID);
         String ak = intent.getStringExtra(EXTRA_APP_KIND);
         String av = intent.getStringExtra(EXTRA_AVATAR);
+        String src = intent.getStringExtra(EXTRA_SRC);
 
         if (pkg == null || pkg.trim().isEmpty() || !pkg.matches("^[\\w.]+$")) {
-            // pkg 空 = JS 显式解锁：收遮罩、停服务
-            internalUnlock("js-unlock");
+            // pkg 空 = JS 显式全局解锁（旧契约）：收遮罩、停服务
+            internalUnlockAll("js-unlock");
             return START_NOT_STICKY;
         }
-        // 永不锁名单：如实拒绝（JS 侧也有同款名单，这里兜底）
+        // 永不锁名单：如实拒绝（JS 侧也有同款名单，这里兜底；v2.6 只拒这把锁，其他锁不动）
         for (String bad : NEVER_LOCK) {
             if (bad.equals(pkg)) {
-                internalUnlock("never-lock-" + pkg);
-                return START_NOT_STICKY;
+                removeEntryInternal(this, pkg, "never-lock-" + pkg);
+                return locks.isEmpty() ? START_NOT_STICKY : START_STICKY;
             }
         }
 
-        lockPkg = pkg;
-        unlockAt = ua;
-        charName = cn == null ? "" : cn.trim();
-        message = msg == null ? "" : msg.trim();
-        contactId = cid == null ? "" : cid.trim();
-        appKind = ak == null ? "" : ak.trim();
-        appLabel = resolveAppLabel(pkg); // v2.2.5 F-2：拦截窗标题用中文应用名
-        // v2.4.34 计数全局同步：同一把锁（pkg+unlockAt 相同）接续累计，换锁才归零
-        openAttempts = restoreAttempts(this, pkg, ua);
-        onLockedSticky = false; // v2.4.2 尝试计数从「真实进入」重新起算
-        lastAttemptCountAt = 0L;
-        avatarData = av == null ? "" : av.trim();
-        if (engine != null) {
-            engine.post(this::decodeAvatar); // 引擎线程解码头像，绝不卡主线程/秒踢速度
-        } else {
-            decodeAvatar();
-        }
+        // v2.6 多锁：upsert 这一把（syncLock 已在桥线程写过一次，这里幂等补齐——
+        // 服务直接被 startService 拉起的路径也能建锁），其余锁互不动。
+        upsertEntry(this, pkg, ua, cn, msg, cid, ak, av, src);
         startForegroundNotify();
         scheduleTick(0L); // 立即首轮
-        prebuildOverlay(); // v2.4.1 极速拦截：整棵 View 树建锁时就造好并预热
+        prebuildOverlay(entryOf(pkg)); // v2.4.1 极速拦截：整棵 View 树建锁时就造好并预热
         return START_STICKY;
     }
 
@@ -301,17 +649,22 @@ public class LockOverlayService extends Service {
      * v2.4.1 预构建拦截窗视图（机主规格：拦截时才建 View/加载资源会卡顿——把 UI 预热
      * 挪到建锁时）：主线程一次性建好整棵树缓存住，命中时只剩 addView 即刻可见。
      * 构建失败不致命（命中时现场重建的老路还在）。
+     * v2.6 多锁：预构建绑定到指定锁（预缓存「最后建/最后拦」的那把；包名不匹配的
+     * 命中现场重建，老路仍在，绝不互抢）。
      */
-    private void prebuildOverlay() {
+    private void prebuildOverlay(LockEntry e) {
+        if (e == null || e.pkg == null || e.pkg.isEmpty()) return;
         try {
             final LockOverlayService svc = this;
+            final String pkg = e.pkg;
             final Handler main = new Handler(Looper.getMainLooper());
             main.post(() -> {
                 try {
-                    FrameLayout v = svc.buildOverlayView();
-                    if (lockPkg != null && !lockPkg.isEmpty()) {
-                        svc.prebuiltOverlay = v; // 解锁/换锁目标会先走 internalUnlock 或重新 arm（重建）
-                    }
+                    LockEntry cur = locks.get(pkg);
+                    if (cur == null) return; // 已解锁
+                    FrameLayout v = svc.buildOverlayView(cur);
+                    svc.prebuiltOverlay = v;
+                    svc.prebuiltOverlayPkg = pkg;
                 } catch (Throwable ignored) {
                     // 预构建失败：命中时走现场构建老路
                 }
@@ -321,10 +674,12 @@ public class LockOverlayService extends Service {
         }
     }
 
-    /** v2.2.5 F-2：解析被锁应用的中文应用名（PackageManager；失败回空串） */
-    private String resolveAppLabel(String pkg) {
+    /** v2.2.5 F-2：解析被锁应用的中文应用名（PackageManager；失败回空串；静态版——桥线程 upsert 也要用） */
+    private static String resolveAppLabel(Context ctx, String pkg) {
         try {
-            PackageManager pm = getPackageManager();
+            Context c = ctx != null ? ctx : appCtx;
+            if (c == null) return "";
+            PackageManager pm = c.getPackageManager();
             ApplicationInfo ai = pm.getApplicationInfo(pkg, 0);
             CharSequence label = pm.getApplicationLabel(ai);
             return label == null ? "" : label.toString();
@@ -333,11 +688,13 @@ public class LockOverlayService extends Service {
         }
     }
 
-    /** v2.4.2 头像解码：dataURL → Bitmap（引擎线程调用；超 500KB/解码失败 = null → monogram 兜底） */
-    private void decodeAvatar() {
+    /** v2.4.2 头像解码：dataURL → Bitmap（引擎线程调用；超 500KB/解码失败 = null → monogram 兜底）。
+     *  v2.6 多锁：逐锁解码（每把锁自己的头像缓存），互不覆盖。 */
+    private void decodeAvatar(LockEntry e) {
+        if (e == null) return;
         Bitmap bmp = null;
         try {
-            String dataUrl = avatarData;
+            String dataUrl = e.avatarData;
             if (dataUrl != null && !dataUrl.isEmpty() && dataUrl.length() <= 500_000) {
                 String b64 = dataUrl;
                 int comma = dataUrl.indexOf(',');
@@ -349,12 +706,12 @@ public class LockOverlayService extends Service {
         } catch (Throwable t) {
             bmp = null;
         }
-        avatarBmp = bmp;
+        e.avatarBmp = bmp;
         // 头像到位后重预构建一次（解码完成时树可能已按 monogram 建好——重建覆盖；
-        // removeOverlay 后 prebuiltOverlay 会被复用场景同样受益）
-        if (lockPkg != null && !overlayShowing) {
+        // 该锁不在屏时才预热——展中树走每秒文本刷新，不重建防闪烁）
+        if (!overlayShowing || !e.pkg.equals(overlayPkg)) {
             try {
-                prebuildOverlay();
+                prebuildOverlay(e);
             } catch (Throwable ignored) {
             }
         }
@@ -363,6 +720,7 @@ public class LockOverlayService extends Service {
     @Override
     public void onDestroy() {
         serviceRunning = false;
+        instance = null; // v2.6：实例回收（静态锁表/持久化由重梳链路接管）
         removeOverlay();
         if (engine != null) engine.removeCallbacksAndMessages(null);
         if (uiTickHandler != null) uiTickHandler.removeCallbacksAndMessages(null);
@@ -386,18 +744,18 @@ public class LockOverlayService extends Service {
 
     /**
      * 无障碍事件流实时回调：TYPE_WINDOW_STATE_CHANGED 检测到包名进入前台。
-     * 只在本服务持锁（lockPkg 非空）且包名命中时行动——零轮询延迟，露头即拦。
+     * 只在本服务持锁（v2.6 多锁：包名在锁表内）时行动——零轮询延迟，露头即拦。
      * 服务未运行时静默（无锁可拦）。
      */
     public static void notifyForegroundHit(String pkg) {
-        if (!serviceRunning || lockPkg == null) return;
-        if (pkg == null || !pkg.equals(lockPkg)) return;
+        if (!serviceRunning || pkg == null || pkg.isEmpty()) return;
+        if (!locks.containsKey(pkg)) return;
         final LockOverlayService svc = instance;
         if (svc == null || svc.engine == null) return;
         // 转发到引擎线程执行（无障碍事件在主线程回调，拦截逻辑统一走引擎线程防竞态）
         svc.engine.post(() -> {
             try {
-                svc.handleLockHit("a11y");
+                svc.handleLockHit(pkg, "a11y");
             } catch (Throwable ignored) {
                 // 拦截链路绝不 crash
             }
@@ -415,12 +773,15 @@ public class LockOverlayService extends Service {
 
     private void tick() {
         try {
-            // ① 到期自动解锁（unlockAt=0 表示直到哄好，不判到期）
-            if (unlockAt != 0 && System.currentTimeMillis() >= unlockAt) {
-                persistEvent("native-unlock", lockPkg, "");
-                internalUnlock("expired");
-                return;
+            // ① 逐把到期自动解锁（v2.6 多锁：各自到期各自解、互不影响；unlockAt=0 锁到哄好不判）
+            long now = System.currentTimeMillis();
+            for (LockEntry e : locks.values()) {
+                if (e.unlockAt != 0 && now >= e.unlockAt) {
+                    persistEvent("native-unlock", e.pkg, "");
+                    removeEntryInternal(this, e.pkg, "expired");
+                }
             }
+            if (locks.isEmpty()) return; // 最后一把已到期：removeEntryInternal 已停服务收尾
 
             // ② 权限自检：使用情况 / 悬浮窗（丢失 → degrade 事件，节流）
             if (!hasUsageAccess()) {
@@ -434,16 +795,17 @@ public class LockOverlayService extends Service {
                 return;
             }
 
-            // ③ 前台判定（UsageStats 事件流，取最近一条 RESUMED 的包名）——无障碍钩子的兜底通道
+            // ③ 前台判定（UsageStats 事件流，取最近一条 RESUMED 的包名）——无障碍钩子的兜底通道。
+            //  v2.6 多锁：前台包名命中锁表里任意一把 → 拦那把；各锁的「真实进入」粘滞位各自归位。
             String fg = currentForegroundPkg();
-            boolean onLocked = fg != null && fg.equals(lockPkg);
+            LockEntry hit = fg != null ? locks.get(fg) : null;
+            for (LockEntry e : locks.values()) {
+                if (hit == null || !e.pkg.equals(hit.pkg)) e.onLockedSticky = false;
+            }
 
-            if (onLocked) {
-                handleLockHit("poll"); // v2.2.0：检测到 → 立即回桌面 + 弹拦截窗
+            if (hit != null) {
+                handleLockHit(hit.pkg, "poll"); // v2.2.0：检测到 → 立即回桌面 + 弹拦截窗
             } else {
-                // v2.4.2 尝试计数语义根修：已离开锁定 App（含 fg=null）——下一次「真实进入」
-                // 才算一次新尝试；停在被锁 App 上的重复命中绝不计数
-                onLockedSticky = false;
                 // v2.4.3 封印页常驻：不再自动收窗（机主实测 15s 自动消失的根因）。
                 // 只有前台切回本 App 才立即收（绝不盖住自家聊天界面）。
                 if (overlayShowing) {
@@ -456,7 +818,7 @@ public class LockOverlayService extends Service {
         } catch (Throwable ignored) {
             // 引擎绝不 crash
         }
-        scheduleTick(POLL_MS);
+        if (!locks.isEmpty()) scheduleTick(POLL_MS);
     }
 
     /**
@@ -467,16 +829,16 @@ public class LockOverlayService extends Service {
      * 延迟 350ms 复核一次（真打开时 RESUMED 可能晚几百毫秒落账），仍不过 = 幽灵，丢弃。
      * 无使用情况权限时无法验证 → 保守放行（首闸的活跃窗口校验仍生效）。
      */
-    private void handleLockHit(String via) {
+    private void handleLockHit(String pkg, String via) {
         try {
-            if (lockPkg == null) return;
-            if ("a11y".equals(via) && hasUsageAccess() && !freshResumedWithin(lockPkg, FRESH_RESUME_MS)) {
-                final String target = lockPkg;
+            if (pkg == null || !locks.containsKey(pkg)) return;
+            if ("a11y".equals(via) && hasUsageAccess() && !freshResumedWithin(pkg, FRESH_RESUME_MS)) {
+                final String target = pkg;
                 engine.postDelayed(() -> {
                     try {
-                        if (lockPkg == null || !lockPkg.equals(target)) return;
-                        if (!hasUsageAccess() || freshResumedWithin(lockPkg, FRESH_RESUME_MS)) {
-                            handleLockHitConfirmed("a11y-recheck");
+                        if (!locks.containsKey(target)) return; // 锁已解/已换
+                        if (!hasUsageAccess() || freshResumedWithin(target, FRESH_RESUME_MS)) {
+                            handleLockHitConfirmed(target, "a11y-recheck");
                         }
                         // 复核仍无新鲜 RESUMED → 幽灵事件（后台悬浮窗），静默丢弃：不弹窗、不计数
                     } catch (Throwable ignored) {
@@ -485,7 +847,7 @@ public class LockOverlayService extends Service {
                 }, 350L);
                 return;
             }
-            handleLockHitConfirmed(via);
+            handleLockHitConfirmed(pkg, via);
         } catch (Throwable ignored) {
             // 拦截链路绝不 crash
         }
@@ -524,15 +886,17 @@ public class LockOverlayService extends Service {
      *    可见窗口——旧版先 goHome 后加窗，Home intent 被静默吞掉：机主实测「拦截窗
      *    显示太慢 / 弹不出来」正是这个）→ ③ 每次「真实进入」才计数（v2.4.2 语义修）。
      */
-    private void handleLockHitConfirmed(String via) {
+    private void handleLockHitConfirmed(String pkg, String via) {
         try {
+            final LockEntry e = locks.get(pkg);
+            if (e == null) return;
             long now = System.currentTimeMillis();
             // v2.3.0 F-10 到期硬闸（机主实测「到时间了点击应用还是会有弹窗」）：
             // 无障碍实时钩子可能在到期与下一轮 tick（1s）之间的窗口期命中——到期
             // 的锁绝不弹窗，直接走到期解锁链路（免得弹一个秒收的幽灵窗）。
-            if (unlockAt != 0 && now >= unlockAt) {
-                persistEvent("native-unlock", lockPkg, "");
-                internalUnlock("expired");
+            if (e.unlockAt != 0 && now >= e.unlockAt) {
+                persistEvent("native-unlock", e.pkg, "");
+                removeEntryInternal(this, e.pkg, "expired");
                 return;
             }
             // 双通道防抖：800ms 内无障碍 + 轮询同时命中只算一次拦截
@@ -542,30 +906,30 @@ public class LockOverlayService extends Service {
             // v2.4.2 尝试次数语义根修（机主实测「没动它次数也一直涨」）：
             // 只有「上一刻不在锁定 App → 现在在」的真实跳变才算一次新尝试；
             // kickHome 失败/停在原地时轮询每 700ms 的重复命中、被锁 App 内部
-            // 弹窗触发的无障碍事件，一律不再重复计数。
-            boolean freshEntry = !onLockedSticky;
-            onLockedSticky = true;
-            if (freshEntry && now - lastAttemptCountAt >= MIN_ATTEMPT_INTERVAL_MS) {
-                lastAttemptCountAt = now;
-                openAttempts++;
+            // 弹窗触发的无障碍事件，一律不再重复计数。（v2.6 多锁：计数/粘滞位逐锁独立）
+            boolean freshEntry = !e.onLockedSticky;
+            e.onLockedSticky = true;
+            if (freshEntry && now - e.lastAttemptCountAt >= MIN_ATTEMPT_INTERVAL_MS) {
+                e.lastAttemptCountAt = now;
+                e.openAttempts++;
                 // v2.4.34 计数落盘（服务重启/重梳后接续，机主令「计数器必须全局同步」）
-                saveAttempts(getApplicationContext(), lockPkg, unlockAt, openAttempts);
+                saveAttempts(getApplicationContext(), e.pkg, e.unlockAt, e.openAttempts);
                 // 每次真实尝试都落盘 lock-attempt（带累计次数——JS 醒来后驱动
                 // AI 按人设质问「又去点了？」）
-                persistEvent("lock-attempt", lockPkg, "第" + openAttempts + "次想打开");
+                persistEvent("lock-attempt", e.pkg, "第" + e.openAttempts + "次想打开");
             }
 
             // v2.4.1 先踢后弹（机主规格：旧版先弹窗后跳转，弹窗卡在被锁 App 上显得极慢）：
             // ① 秒踢：无障碍 GLOBAL_ACTION_HOME —— 系统无障碍通道执行，【不受 Android 10+
             //    后台 Activity 启动限制】、无需可见窗口豁免，被锁 App 瞬间退后台；
             // ② 瞬弹：预构建好的拦截窗（TYPE_APPLICATION_OVERLAY 最高层级）addView 即刻
-            //    可见，无任何入场动画延迟（旧版从纯黑淡入 180ms 拖慢感知）；
+            //    可见；v2.6 多锁：在屏的是别的锁 → 撤旧窗换上这把锁的窗（换锁目标场景）；
             // ③ 无障碍不可用兜底：先弹窗拿到「可见窗口」豁免后台启动限制，再补 Home
             //    intent（顺序不能反：没有可见窗口时 Home intent 会被系统静默吞掉）。
             boolean kicked = AiAccessibilityService.kickHome();
-            if (!overlayShowing) {
-                persistEvent("lock-shown", lockPkg, message);
-                showOverlay();
+            if (!overlayShowing || !pkg.equals(overlayPkg)) {
+                persistEvent("lock-shown", e.pkg, e.message);
+                showOverlayFor(e);
             }
             if (!kicked) goHome();
             refreshOverlayTexts();
@@ -586,48 +950,16 @@ public class LockOverlayService extends Service {
         }
     }
 
-    /** 内部解锁：收遮罩 + 清锁状态（含持久化）+ 停服务（reason 只用于日志口径，不落盘） */
-    private void internalUnlock(String reason) {
-        prebuiltOverlay = null; // v2.4.1：解锁作废预构建视图（下一把锁重新预热）
-        removeOverlay();
-        instance = null;
-        lockPkg = null;
-        unlockAt = 0L;
-        message = "";
-        contactId = "";
-        appKind = "";
-        appLabel = "";
-        openAttempts = 0;
-        onLockedSticky = false;
-        lastAttemptCountAt = 0L;
-        avatarData = "";
-        avatarBmp = null;
-        clearAttempts(getApplicationContext()); // v2.4.34 计数落盘随锁一并清
-        clearPersistedLock(getApplicationContext());
-        stopForeground(STOP_FOREGROUND_REMOVE);
-        stopSelf();
-    }
+    /** v2.6：旧 internalUnlock/clearPersistedLock 已由 removeEntryInternal/internalUnlockScoped/
+     *  internalUnlockAll/clearPersistedLocks 取代（多锁各自收尾，不再一锅端）。 */
 
-    /** v2.1.0 清掉持久化的活跃锁（解锁链路共用；ctx 显式传入——服务未运行的解锁路径 appCtx 可能还没建） */
-    private static void clearPersistedLock(Context ctx) {
-        try {
-            Context app = ctx != null ? ctx : appCtx;
-            if (app == null) return;
-            app.getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-                    .edit().remove(KEY_ACTIVE_PKG).remove(KEY_ACTIVE_UNLOCK_AT)
-                    .remove(KEY_ACTIVE_CHAR).remove(KEY_ACTIVE_MSG)
-                    .remove(KEY_ACTIVE_CONTACT).remove(KEY_ACTIVE_APP_KIND)
-                    .remove(KEY_ACTIVE_AVATAR).apply();
-        } catch (Throwable ignored) {
-        }
-    }
-
-    /** 权限失效 degrade 事件（节流） */
+    /** 权限失效 degrade 事件（节流；v2.6 多锁：pkg 记主锁口径） */
     private void degradeNow(String reason) {
         long now = System.currentTimeMillis();
         if (now - lastDegradeEventAt < DEGRADE_EVENT_MS) return;
         lastDegradeEventAt = now;
-        persistEvent("degrade", lockPkg, reason);
+        LockEntry p = primaryEntry();
+        persistEvent("degrade", p != null ? p.pkg : "", reason);
     }
 
     // ================= 前台判定（UsageStats 事件流） =================
@@ -667,13 +999,27 @@ public class LockOverlayService extends Service {
 
     // ================= 全屏拦截窗（SYSTEM_ALERT_WINDOW） =================
 
-    private void showOverlay() {
-        if (overlayShowing || wm == null) return;
+    /** v2.6 多锁：弹出指定锁的拦截窗（同一时刻只可能有一个前台被锁 App → 单窗口；
+     *  在屏的是别的锁 → 先撤旧窗再上新窗，防双窗叠加）。 */
+    private void showOverlayFor(LockEntry entry) {
+        if (entry == null || wm == null) return;
+        final String pkg = entry.pkg;
         // v2.4.1 极速上屏：视图统一在主线程构建/上屏（a11y 回调本就在主线程；轮询路径
         // post 过来最多等一帧）。旧版从纯黑 setAlpha(0) 淡入 180ms 的入场动画已删——
         // 机主规格「瞬间弹窗」：addView 即刻可见，被锁 App 在同帧内已被秒踢回桌面。
         Runnable add = () -> {
-            if (overlayShowing || wm == null) return;
+            if (wm == null) return;
+            LockEntry e = locks.get(pkg);
+            if (e == null) return; // 已解锁
+            if (overlayShowing && pkg.equals(overlayPkg)) return; // 同一把锁已在屏
+            if (overlayView != null) { // 换锁目标：先撤旧窗（同线程顺序执行，无双父风险）
+                try {
+                    wm.removeView(overlayView);
+                } catch (Throwable ignored) {
+                }
+                overlayView = null;
+                overlayShowing = false;
+            }
             try {
                 int type = Build.VERSION.SDK_INT >= 26
                         ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -721,8 +1067,12 @@ public class LockOverlayService extends Service {
                     }
                 }
 
-                FrameLayout view = prebuiltOverlay != null ? prebuiltOverlay : buildOverlayView();
+                // v2.6 多锁：预构建树只在本锁匹配时复用（别的锁的树字段对不上）；
+                // 不匹配 → 现场构建（老路），预缓存作废。
+                FrameLayout view = (prebuiltOverlay != null && pkg.equals(prebuiltOverlayPkg))
+                        ? prebuiltOverlay : buildOverlayView(e);
                 prebuiltOverlay = null; // 一次性：已上屏的树不再复用（防 WindowManager 双父）
+                prebuiltOverlayPkg = null;
                 // v2.4.27（锁屏沉浸式）：根视图挂 LAYOUT_STABLE/LAYOUT_FULLSCREEN/
                 // LAYOUT_HIDE_NAVIGATION（部分国产 ROM 对 overlay 窗口认这套，双保险；
                 // 不支持的 ROM 静默——FLAG_LAYOUT_NO_LIMITS 主通道已生效）
@@ -735,6 +1085,7 @@ public class LockOverlayService extends Service {
                 }
                 wm.addView(view, lp);
                 overlayView = view;
+                overlayPkg = pkg; // v2.6：在屏的是哪把锁的窗
                 overlayShowing = true;
                 refreshOverlayTexts(); // 预构建视图上的倒计时/次数可能已过期，上屏即校准
                 startUiTick(); // v2.2.0：遮罩期间倒计时每秒刷新
@@ -754,16 +1105,17 @@ public class LockOverlayService extends Service {
      * 纯白粗体 → 理由副题（浅灰）→ 纤细倒计时「剩余 X分Y秒 自动解锁」→ 暗红尝试
      * 次数（#FF453A）→ 毛玻璃胶囊【去哄哄】/ 深灰胶囊【返回主屏幕】/ 极弱下划线
      * 【强制解锁】（点击弹窗内二次确认卡）。全程无彩色（唯一暖色：#FF453A 警示红）。
+     * v2.6 多锁：视图按 LockEntry 的字段构建（谁锁的什么、谁的头像、哪把锁的倒计时）。
      */
-    private FrameLayout buildOverlayView() {
+    private FrameLayout buildOverlayView(final LockEntry e) {
         final Context ctx = this;
         FrameLayout root = new FrameLayout(ctx);
         // v2.4.2 机主规格：全屏深色遮罩 rgba(0,0,0,0.7)（毛玻璃由窗口 FLAG_BLUR_BEHIND 承担）
         root.setBackgroundColor(Color.parseColor("#B3000000"));
 
-        final String who = charName == null || charName.isEmpty() ? "TA" : charName;
-        final String what = appLabel == null || appLabel.isEmpty() ? "这个应用" : appLabel;
-        final String reason = message == null || message.isEmpty() ? "被我没收啦，说了要专心陪我。" : message;
+        final String who = e.charName == null || e.charName.isEmpty() ? "TA" : e.charName;
+        final String what = e.appLabel == null || e.appLabel.isEmpty() ? "这个应用" : e.appLabel;
+        final String reason = e.message == null || e.message.isEmpty() ? "被我没收啦，说了要专心陪我。" : e.message;
 
         ScrollView sc = new ScrollView(ctx);
         sc.setFillViewport(true);
@@ -789,7 +1141,7 @@ public class LockOverlayService extends Service {
         LinearLayout.LayoutParams avLp = new LinearLayout.LayoutParams(dp(104), dp(104));
         avLp.gravity = Gravity.CENTER_HORIZONTAL;
         avLp.topMargin = dp(10);
-        Bitmap bmp = avatarBmp;
+        Bitmap bmp = e.avatarBmp;
         boolean avatarOk = false;
         if (bmp != null) {
             try {
@@ -856,7 +1208,7 @@ public class LockOverlayService extends Service {
         countdown.setGravity(Gravity.CENTER);
         countdown.setPadding(dp(16), dp(22), dp(16), 0);
         countdown.setTag("countdown");
-        countdown.setText(countdownText());
+        countdown.setText(countdownText(e)); // v2.6 多锁：这把锁自己的倒计时
         box.addView(countdown);
 
         // 尝试次数（柔和暗红 #FF453A——机主规格「这是你第 N 次想打开它了」）
@@ -883,7 +1235,7 @@ public class LockOverlayService extends Service {
         coax.setBackground(coaxBg);
         coax.setOnClickListener((v) -> {
             try {
-                openChatWithTarget();
+                openChatWithTarget(e);
             } catch (Throwable ignored) {
             }
             // 立即收窗去聊天（锁仍然生效，遮罩绝不盖住自家聊天界面；再点被锁 App 露头即再弹）
@@ -939,8 +1291,9 @@ public class LockOverlayService extends Service {
         });
         box.addView(force);
 
-        // ===== 强制解锁·二次确认卡（窗内浮层——遮罩窗口不可聚焦，不能用系统 Dialog） =====
-        root.addView(buildForceConfirmLayer(ctx, who, what), new FrameLayout.LayoutParams(
+        // ===== 强制解锁·二次确认卡（窗内浮层——遮罩窗口不可聚焦，不能用系统 Dialog）。
+        //  v2.6 多锁：强解只解 e 这一把锁（其他锁照常拦截）。 =====
+        root.addView(buildForceConfirmLayer(ctx, who, what, e), new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
         return root;
@@ -963,8 +1316,8 @@ public class LockOverlayService extends Service {
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
     }
 
-    /** 强制解锁二次确认卡：全屏半透明黑浮层 + 居中深色圆角卡（取消 / 解锁 胶囊双钮） */
-    private FrameLayout buildForceConfirmLayer(Context ctx, String who, String what) {
+    /** 强制解锁二次确认卡：全屏半透明黑浮层 + 居中深色圆角卡（取消 / 解锁 胶囊双钮）。 */
+    private FrameLayout buildForceConfirmLayer(Context ctx, String who, String what, final LockEntry e) {
         FrameLayout layer = new FrameLayout(ctx);
         layer.setTag("confirmLayer");
         layer.setVisibility(View.GONE);
@@ -1036,14 +1389,15 @@ public class LockOverlayService extends Service {
         confirmBg.setColor(Color.WHITE);
         confirm.setBackground(confirmBg);
         confirm.setOnClickListener((v) -> {
-            // 解锁前先落事件（internalUnlock 会清 lockPkg）——AI 感知强解的信号源
+            // 解锁前先落事件（removeEntryInternal 会移锁）——AI 感知强解的信号源。
+            // v2.6 多锁：只强解 e 这一把（其他锁照常拦截）。
             try {
-                persistEvent("force-unlock", lockPkg,
-                        "机主没有哄，直接强制解锁（期间共拦截 " + openAttempts + " 次）");
+                persistEvent("force-unlock", e.pkg,
+                        "机主没有哄，直接强制解锁（期间共拦截 " + e.openAttempts + " 次）");
             } catch (Throwable ignored) {
             }
             try {
-                internalUnlock("user-force");
+                removeEntryInternal(getApplicationContext(), e.pkg, "user-force");
             } catch (Throwable ignored) {
             }
             try {
@@ -1071,8 +1425,11 @@ public class LockOverlayService extends Service {
      * 冷启动（App 被杀过）由 MainActivity.onCreate 的 extras 兜底处理。
      * v2.2.5 F-5：contactId 缺失（AI 没带会话上下文）时不再不显示按钮——
      * 直接拉起 App 首页（聊天列表所在），TA 自己点进去哄。
+     * v2.6 多锁：按 e 这把锁的锁定者跳转（多把锁各自的联系人各回各家）。
      */
-    private void openChatWithTarget() {
+    private void openChatWithTarget(LockEntry e) {
+        final String contactId = e.contactId;
+        final String appKind = e.appKind;
         try {
             if (contactId == null || contactId.isEmpty()) {
                 Intent home = new Intent(this, MainActivity.class);
@@ -1104,7 +1461,8 @@ public class LockOverlayService extends Service {
         }
     }
 
-    /** v2.2.0 倒计时每秒刷新（uiTickHandler 驱动；到期即时解锁免等下一轮 tick） */
+    /** v2.2.0 倒计时每秒刷新（uiTickHandler 驱动；到期即时解锁免等下一轮 tick）。
+     *  v2.6 多锁：在屏那把锁到期即时解（其余锁由 tick 逐把扫）。 */
     private void startUiTick() {
         if (uiTickHandler == null) return;
         uiTickHandler.removeCallbacksAndMessages(null);
@@ -1113,10 +1471,12 @@ public class LockOverlayService extends Service {
             public void run() {
                 try {
                     if (!overlayShowing || uiTickHandler == null) return;
+                    LockEntry e = overlayPkg != null ? locks.get(overlayPkg) : null;
+                    if (e == null) return; // 在屏锁已解（收窗在路上）
                     // 到期即时解锁（倒计时最后一秒落地，免等 2s 轮询）
-                    if (unlockAt != 0 && System.currentTimeMillis() >= unlockAt) {
-                        persistEvent("native-unlock", lockPkg, "");
-                        internalUnlock("expired");
+                    if (e.unlockAt != 0 && System.currentTimeMillis() >= e.unlockAt) {
+                        persistEvent("native-unlock", e.pkg, "");
+                        removeEntryInternal(getApplicationContext(), e.pkg, "expired");
                         return;
                     }
                     refreshOverlayTexts();
@@ -1140,30 +1500,33 @@ public class LockOverlayService extends Service {
     private void refreshOverlayTextsInner() {
         try {
             if (overlayView == null) return;
+            LockEntry e = overlayPkg != null ? locks.get(overlayPkg) : null;
+            if (e == null) return; // 在屏锁已解除（收窗在路上）
             TextView countdown = (TextView) overlayView.findViewWithTag("countdown");
             if (countdown != null) {
-                countdown.setText(countdownText());
+                countdown.setText(countdownText(e));
             }
             TextView attempts = (TextView) overlayView.findViewWithTag("attempts");
             if (attempts != null) {
-                attempts.setText(openAttempts >= 2
-                        ? "这是你第 " + openAttempts + " 次想打开它了"
+                attempts.setText(e.openAttempts >= 2
+                        ? "这是你第 " + e.openAttempts + " 次想打开它了"
                         : "");
             }
             // v2.4.4 锁定留言热更新：AI 按人设/记忆/尝试次数改写 message 后（updateLockMessage），
             // 展示中的遮罩下一秒即同步新文案（不重建 View 树，防闪烁）。
             TextView subtitle = (TextView) overlayView.findViewWithTag("subtitle");
-            if (subtitle != null && message != null && !message.isEmpty()
-                    && !message.equals(subtitle.getText().toString())) {
-                subtitle.setText(message);
+            if (subtitle != null && e.message != null && !e.message.isEmpty()
+                    && !e.message.equals(subtitle.getText().toString())) {
+                subtitle.setText(e.message);
             }
         } catch (Throwable ignored) {
         }
     }
 
-    private String countdownText() {
-        if (unlockAt == 0) return "哄好 " + (charName == null || charName.isEmpty() ? "TA" : charName) + " 之前，它就归我管";
-        long left = unlockAt - System.currentTimeMillis();
+    /** v2.6 多锁：逐锁的倒计时文案（在屏那把锁的 unlockAt/charName） */
+    private String countdownText(LockEntry e) {
+        if (e.unlockAt == 0) return "哄好 " + (e.charName == null || e.charName.isEmpty() ? "TA" : e.charName) + " 之前，它就归我管";
+        long left = e.unlockAt - System.currentTimeMillis();
         if (left <= 0) return "马上解锁…";
         long min = left / 60_000L;
         long sec = (left % 60_000L) / 1000L;
@@ -1174,6 +1537,8 @@ public class LockOverlayService extends Service {
     private void removeOverlay() {
         // v2.4.1：视图上屏/移除统一主线程（addView 绑定的 ViewRoot 线程必须一致）；
         // 收窗后立刻预构建下一发（用户再手贼点被锁 App 时又是零构建 addView）。
+        // v2.6 多锁：预构建绑定最后在屏的那把锁（锁仍在表内才预热）。
+        final String lastPkg = overlayPkg;
         Runnable rm = () -> {
             try {
                 if (uiTickHandler != null) uiTickHandler.removeCallbacksAndMessages(null);
@@ -1182,7 +1547,10 @@ public class LockOverlayService extends Service {
             }
             overlayView = null;
             overlayShowing = false;
-            prebuildOverlay();
+            overlayPkg = null;
+            prebuiltOverlay = null; // 旧锁的预缓存一并作废（换锁目标时现场重建）
+            prebuiltOverlayPkg = null;
+            if (lastPkg != null) prebuildOverlay(locks.get(lastPkg));
         };
         if (Looper.myLooper() == Looper.getMainLooper()) rm.run();
         else new Handler(Looper.getMainLooper()).post(rm);
@@ -1254,53 +1622,48 @@ public class LockOverlayService extends Service {
 
     // ================= JS 桥静态入口（插件调用） =================
 
-    /** 建锁/续锁/解锁（pkg 空=解锁停服务）；返回 null=ok，否则失败原因。
-     *  v2.4.2 新增 avatar（拦截窗头像 dataURL；空 = 角色名首字 monogram） */
+    /**
+     * 建锁/续锁（v2.6 多锁：upsert 这一把，其余锁不动；pkg 空=全局解锁停服务——旧契约）。
+     * 返回 null=ok，否则失败原因。v2.4.2 新增 avatar（拦截窗头像 dataURL；空 = 角色名
+     * 首字 monogram）；v2.6 新增 src（'jealousy'=吃醋锁 / 'ai'=freezeRealApp 工具锁，
+     * 缺省 jealousy——旧单锁无从判来源的口径）。
+     */
     public static String syncLock(Context ctx, String pkg, long ua, String charName, String message,
-                                  String contactId, String appKind, String avatar) {
+                                  String contactId, String appKind, String avatar, String src) {
         try {
             if (pkg == null || pkg.trim().isEmpty()) {
-                // 解锁：服务可能未运行（无锁可解）也算成功
+                // 解锁（旧契约：pkg 空 = 全局）：服务可能未运行（无锁可解）也算成功
                 if (serviceRunning) {
                     Intent stop = new Intent(ctx, LockOverlayService.class);
-                    stop.putExtra(EXTRA_PKG, ""); // 空包名走解锁分支
+                    stop.putExtra(EXTRA_PKG, ""); // 空包名走全局解锁分支
                     if (Build.VERSION.SDK_INT >= 26) {
                         ctx.startForegroundService(stop);
                     } else {
                         ctx.startService(stop);
                     }
                 } else {
-                    lockPkg = null;
-                    unlockAt = 0L;
+                    synchronized (LOCKS_MUTEX) {
+                        locks.clear();
+                    }
                 }
-                clearPersistedLock(ctx); // v2.1.0 同步清掉持久化锁
+                clearAttemptsAll(ctx);
+                clearPersistedLocks(ctx); // v2.1.0 同步清掉持久化锁
                 return null;
             }
             if (!pkg.matches("^[\\w.]+$")) return "bad-pkg";
             if (!Settings.canDrawOverlays(ctx)) return "no-overlay-permission";
-            // v2.1.0 锁状态持久化：重启后 BootReceiver 据此重梳还活跃的吃醋锁
-            try {
-                String avTrim = avatar == null ? "" : avatar.trim();
-                ctx.getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-                        .edit().putString(KEY_ACTIVE_PKG, pkg)
-                        .putLong(KEY_ACTIVE_UNLOCK_AT, ua)
-                        .putString(KEY_ACTIVE_CHAR, charName == null ? "" : charName)
-                        .putString(KEY_ACTIVE_MSG, message == null ? "" : message)
-                        .putString(KEY_ACTIVE_CONTACT, contactId == null ? "" : contactId)
-                        .putString(KEY_ACTIVE_APP_KIND, appKind == null ? "" : appKind)
-                        // v2.4.2 头像持久化（≤300KB 才落盘，超大头像只走会话内透传）
-                        .putString(KEY_ACTIVE_AVATAR, avTrim.length() <= 300_000 ? avTrim : "")
-                        .apply();
-            } catch (Throwable ignored) {
-            }
+            // v2.6 多锁：锁表 upsert + 落盘在桥线程先落（服务没拉起也先保住持久化，
+            // BootReceiver/JS 自愈有据可查），再拉服务（onStartCommand 幂等补齐 + 起轮询）。
+            upsertEntry(ctx, pkg.trim(), ua, charName, message, contactId, appKind, avatar, src);
             Intent i = new Intent(ctx, LockOverlayService.class);
-            i.putExtra(EXTRA_PKG, pkg);
+            i.putExtra(EXTRA_PKG, pkg.trim());
             i.putExtra(EXTRA_UNLOCK_AT, ua);
             i.putExtra(EXTRA_CHAR_NAME, charName == null ? "" : charName);
             i.putExtra(EXTRA_MESSAGE, message == null ? "" : message);
             i.putExtra(EXTRA_CONTACT_ID, contactId == null ? "" : contactId);
             i.putExtra(EXTRA_APP_KIND, appKind == null ? "" : appKind);
             i.putExtra(EXTRA_AVATAR, avatar == null ? "" : avatar);
+            i.putExtra(EXTRA_SRC, src == null ? "" : src);
             if (Build.VERSION.SDK_INT >= 26) {
                 ctx.startForegroundService(i);
             } else {
@@ -1313,29 +1676,80 @@ public class LockOverlayService extends Service {
         }
     }
 
-    /** v2.4.4 锁定期热更新留言（AI 按人设/记忆/尝试次数改写拦截窗文案）：
+    /**
+     * v2.6 解锁（新通道，机主令「把抖音解开」只解抖音）：
+     * - unlockPkg 非空 = 只解该包（该锁的计数/持久化/遮罩一并收，其他锁不动）；
+     * - unlockPkg 空 + scope='jealousy'/'ai' = 按来源拆锁（吃醋锁闲时同步只拆自己的；
+     *   AI unfreezeRealApp 全解只拆 ai 锁）；
+     * - 两者都空 = 全局解锁（旧契约兜底，旧 WebView 调 unlockApp() 不带参数走这里）。
+     * 键名 unlockPkg/scope 对旧 APK 的 syncLockInner 不可见（它只认 pkg 且非空=建锁）——
+     * 旧 APK + 新 WebView 组合下行为=旧行为（全局解锁），绝不会被误当锁指令。
+     * 服务未运行（锁表必空）时直接清持久化，幂等成功。
+     */
+    public static String unlock(Context ctx, String unlockPkg, String scope) {
+        try {
+            boolean single = unlockPkg != null && !unlockPkg.trim().isEmpty();
+            boolean scoped = !single && scope != null && !scope.trim().isEmpty();
+            if (serviceRunning) {
+                Intent i = new Intent(ctx, LockOverlayService.class);
+                i.putExtra(EXTRA_MODE, MODE_UNLOCK);
+                if (single) {
+                    i.putExtra(EXTRA_UNLOCK_PKG, unlockPkg.trim());
+                } else if (scoped) {
+                    i.putExtra(EXTRA_SCOPE, scope.trim());
+                }
+                if (Build.VERSION.SDK_INT >= 26) {
+                    ctx.startForegroundService(i);
+                } else {
+                    ctx.startService(i);
+                }
+                return null;
+            }
+            // 服务未运行：锁表必为空（internalUnlockAll/移除路径都清过表）——
+            // 防御性直改静态表 + 清持久化（幂等成功，绝不报错）
+            if (single) {
+                removeEntryInternal(ctx, unlockPkg.trim(), "js-unlock-pkg");
+            } else if (scoped) {
+                internalUnlockScoped(ctx, scope.trim(), "js-unlock-scope");
+            } else {
+                synchronized (LOCKS_MUTEX) {
+                    locks.clear();
+                }
+                clearAttemptsAll(ctx);
+                clearPersistedLocks(ctx);
+            }
+            return null;
+        } catch (Throwable t) {
+            return t.getMessage() == null ? "unlock-failed" : t.getMessage();
+        }
+    }
+
+    /**
+     * v2.4.4 锁定期热更新留言（AI 按人设/记忆/尝试次数改写拦截窗文案）：
      * 只改 message + 持久化（重启重梳/下次弹窗都用新文案），绝不重置尝试计数/解锁时间；
-     * 遮罩在展 → 下一秒 refreshOverlayTextsInner 同步；未展 → 重新预构建下一发。 */
-    public static String updateLockMessage(Context ctx, String msg) {
+     * 遮罩在展 → 下一秒 refreshOverlayTextsInner 同步；未展 → 重新预构建下一发。
+     * v2.6 多锁：pkg 非空 = 只改那把锁的留言（旧调用不带 pkg = 全部锁，含旧单锁口径）。
+     */
+    public static String updateLockMessage(Context ctx, String pkg, String msg) {
         try {
             if (msg == null) msg = "";
             msg = msg.trim();
             if (msg.isEmpty()) return "empty-message";
-            if (lockPkg == null || lockPkg.isEmpty()) return "no-active-lock";
-            message = msg;
-            // 持久化同步（BootReceiver 重梳后也是新文案）
-            try {
-                Context app = ctx != null ? ctx : appCtx;
-                if (app != null) {
-                    app.getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-                            .edit().putString(KEY_ACTIVE_MSG, msg).apply();
+            if (locks.isEmpty()) return "no-active-lock";
+            boolean any = false;
+            synchronized (LOCKS_MUTEX) {
+                for (LockEntry e : locks.values()) {
+                    if (pkg != null && !pkg.trim().isEmpty() && !pkg.equals(e.pkg)) continue;
+                    e.message = msg;
+                    any = true;
                 }
-            } catch (Throwable ignored) {
+                if (any) persistLocks(ctx);
             }
+            if (!any) return "no-active-lock";
             LockOverlayService svc = instance;
             if (svc != null) {
                 svc.refreshOverlayTexts(); // 展示中的遮罩即时换文案
-                svc.prebuildOverlay();     // 未展示的下一发也用新文案
+                if (svc.overlayPkg != null) svc.prebuildOverlay(locks.get(svc.overlayPkg)); // 未展示的下一发也用新文案
             }
             return null;
         } catch (Throwable t) {
@@ -1343,7 +1757,7 @@ public class LockOverlayService extends Service {
         }
     }
 
-    /** 守护状态快照 */
+    /** 守护状态快照（v2.6 多锁：单锁兼容字段取「主锁」；lockList=全部活跃锁） */
     public static class Snapshot {
         public boolean running;
         public String pkg;
@@ -1353,15 +1767,21 @@ public class LockOverlayService extends Service {
         public boolean usageAccess;
         public boolean overlayPerm;
         public int openAttempts;
+        /** v2.6：全部活跃锁（新 JS 判定锁定名单/续锁去重用；旧 JS 读不到就走 pkg 兼容字段） */
+        public List<LockEntry> lockList = new ArrayList<>();
     }
 
     public static Snapshot snapshot(Context ctx) {
         Snapshot s = new Snapshot();
-        s.running = serviceRunning;
-        s.pkg = lockPkg;
-        s.unlockAt = unlockAt;
+        s.running = serviceRunning && !locks.isEmpty();
+        LockEntry primary = primaryEntry();
+        s.pkg = primary != null ? primary.pkg : null;
+        s.unlockAt = primary != null ? primary.unlockAt : 0L;
         s.overlayShown = overlayShowing;
-        s.openAttempts = openAttempts;
+        s.openAttempts = primary != null ? primary.openAttempts : 0;
+        for (LockEntry e : locks.values()) {
+            s.lockList.add(e);
+        }
         s.eventCount = 0;
         try {
             SharedPreferences sp = ctx.getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
@@ -1400,42 +1820,59 @@ public class LockOverlayService extends Service {
 
     /**
      * v2.4.13 START_STICKY 回拉原地重梳（onStartCommand intent==null 时调用）：
-     * 读持久化锁，未到期且不在永不锁名单→【现场重新武装】（与建锁路径同构，但不再二次
-     * startService，避免与本次 onStartCommand 重入竞态）；无记录/已到期/包名非法→false
-     * （调用方走干净解锁停服务）。头像/留言/角色名等全部从持久化恢复，重梳后拦截窗
-     * 体验与更新前完全一致。
+     * 读持久化锁表（v2.6 多锁：逐条恢复），未到期的【现场重新武装】（与建锁路径同构，
+     * 但不再二次 startService，避免与本次 onStartCommand 重入竞态）；无记录/全部已到期/
+     * 权限缺失→false（调用方走干净解锁停服务）。头像/留言/角色名/计数全部从持久化恢复，
+     * 重梳后拦截窗体验与更新前完全一致。
      */
     private boolean rearmLockInPlace() {
         try {
             if (!Settings.canDrawOverlays(this)) return false; // 悬浮窗权限被系统重置→交 JS 自愈重锁
-            SharedPreferences sp = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
-            String p = sp.getString(KEY_ACTIVE_PKG, null);
-            if (p == null || p.trim().isEmpty() || !p.matches("^[\\w.]+$")) return false;
-            long ua = sp.getLong(KEY_ACTIVE_UNLOCK_AT, 0L);
-            if (ua != 0 && System.currentTimeMillis() >= ua) return false; // 已到期
-            for (String bad : NEVER_LOCK) {
-                if (bad.equals(p)) return false;
+            List<LockEntry> persisted = loadPersistedLocks(this);
+            long now = System.currentTimeMillis();
+            boolean any = false;
+            synchronized (LOCKS_MUTEX) {
+                locks.clear();
+                for (LockEntry e : persisted) {
+                    if (e.unlockAt != 0 && now >= e.unlockAt) continue; // 已到期：不重梳
+                    boolean never = false;
+                    for (String bad : NEVER_LOCK) {
+                        if (bad.equals(e.pkg)) {
+                            never = true;
+                            break;
+                        }
+                    }
+                    if (never) continue;
+                    // v2.4.34 计数全局同步：重梳同一把锁时接续累计（不同锁身份 restore 返回 0）
+                    e.openAttempts = restoreAttempts(this, e.pkg, e.unlockAt);
+                    e.onLockedSticky = false;
+                    e.lastAttemptCountAt = 0L;
+                    if (e.appLabel == null || e.appLabel.isEmpty()) {
+                        e.appLabel = resolveAppLabel(this, e.pkg); // v2.2.5 F-2：拦截窗标题用中文应用名
+                    }
+                    locks.put(e.pkg, e);
+                    any = true;
+                }
+                if (any) persistLocks(this);
             }
-            lockPkg = p;
-            unlockAt = ua;
-            charName = sp.getString(KEY_ACTIVE_CHAR, "");
-            message = sp.getString(KEY_ACTIVE_MSG, "");
-            contactId = sp.getString(KEY_ACTIVE_CONTACT, "");
-            appKind = sp.getString(KEY_ACTIVE_APP_KIND, "");
-            avatarData = sp.getString(KEY_ACTIVE_AVATAR, "");
-            appLabel = resolveAppLabel(p);
-            // v2.4.34 计数全局同步：重梳同一把锁时接续累计（不同锁身份 restore 返回 0）
-            openAttempts = restoreAttempts(this, p, ua);
-            onLockedSticky = false;
-            lastAttemptCountAt = 0L;
+            if (!any) {
+                clearPersistedLocks(this); // 全部到期/非法：清干净（JS drain 事件对账自然收敛）
+                return false;
+            }
             if (engine != null) {
-                engine.post(this::decodeAvatar);
-            } else {
-                decodeAvatar();
+                final List<LockEntry> snapshotList = new ArrayList<>(locks.values());
+                engine.post(() -> {
+                    for (LockEntry e : snapshotList) {
+                        try {
+                            decodeAvatar(e);
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                });
             }
             startForegroundNotify();
             scheduleTick(0L);
-            prebuildOverlay();
+            prebuildOverlay(primaryEntry());
             return true;
         } catch (Throwable t) {
             return false;
@@ -1443,30 +1880,36 @@ public class LockOverlayService extends Service {
     }
 
     /**
-     * 重启后重梳持久化的活跃吃醋锁：重启前没到期（或锁到哄好 unlockAt=0）的锁
-     * 重新武装遮罩锁；已过期/无锁则只清持久化记录。权限缺失（悬浮窗被系统回收）
-     * 时 syncLock 会返回失败原因——静默保留持久化，用户重开 App 后 JS 侧自愈重锁。
+     * 重启后重梳持久化的活跃锁（v2.6 多锁：逐把重梳）：重启前没到期（或锁到哄好
+     * unlockAt=0）的锁重新武装遮罩锁；已过期/无锁则只清持久化记录。权限缺失（悬浮窗
+     * 被系统回收）时 syncLock 会返回失败原因——静默保留持久化，用户重开 App 后 JS 侧
+     * 自愈重锁。
      */
     public static void rearmFromPrefs(Context ctx) {
         try {
-            SharedPreferences sp = ctx.getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
-            String pkg = sp.getString(KEY_ACTIVE_PKG, null);
-            if (pkg == null || pkg.trim().isEmpty() || !pkg.matches("^[\\w.]+$")) {
-                clearPersistedLock(ctx);
+            List<LockEntry> persisted = loadPersistedLocks(ctx);
+            if (persisted.isEmpty()) {
+                clearPersistedLocks(ctx);
                 return;
             }
-            long ua = sp.getLong(KEY_ACTIVE_UNLOCK_AT, 0L);
-            // 已到期：不重梳，清记录（JS 醒来后 drain 事件对账自然收敛）
-            if (ua != 0 && System.currentTimeMillis() >= ua) {
-                clearPersistedLock(ctx);
-                return;
+            long now = System.currentTimeMillis();
+            boolean any = false;
+            for (LockEntry e : persisted) {
+                // 已到期：不重梳（JS 醒来后 drain 事件对账自然收敛）
+                if (e.unlockAt != 0 && now >= e.unlockAt) continue;
+                boolean never = false;
+                for (String bad : NEVER_LOCK) {
+                    if (bad.equals(e.pkg)) {
+                        never = true;
+                        break;
+                    }
+                }
+                if (never) continue;
+                String fail = syncLock(ctx, e.pkg, e.unlockAt, e.charName, e.message,
+                        e.contactId, e.appKind, e.avatarData, e.src);
+                if (fail == null) any = true;
             }
-            String ch = sp.getString(KEY_ACTIVE_CHAR, "");
-            String msg = sp.getString(KEY_ACTIVE_MSG, "");
-            String cid = sp.getString(KEY_ACTIVE_CONTACT, "");
-            String ak = sp.getString(KEY_ACTIVE_APP_KIND, "");
-            String av = sp.getString(KEY_ACTIVE_AVATAR, ""); // v2.4.2 重启后头像不丢
-            syncLock(ctx, pkg, ua, ch, msg, cid, ak, av);
+            if (!any) clearPersistedLocks(ctx);
         } catch (Throwable ignored) {
             // 开机重梳绝不 crash
         }

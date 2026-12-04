@@ -73,6 +73,9 @@ export interface McpPayCardData {
   total?: number | null;
   /** 订单号（官方订单号；空 = 底部不显示） */
   orderId?: string;
+  /** P1 机主令「点单卡片自动预填偏好」：机主口味备注串（savePreference 存的
+   *  food/drink 域偏好，最多 5 条顿号连接；空 = 无偏好/拉取失败 → 整行隐藏） */
+  prefNote?: string;
 }
 
 export interface McpAppCardData {

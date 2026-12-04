@@ -19,7 +19,7 @@ import { buildPhoneTools, execWebTool, fcRequest, cleanToolLogs, isForegroundDis
 // v2.9 工具意图路由（机主令「动态路由（加权，非硬过滤）」）：恒全量+意图加权排序
 import { applyToolRouting, looksLikeToolsOverloadError, markToolsOverload } from './tool-routing';
 // v6.0 代码级意图硬路由（机主令「AI 只负责对话人设，不负责选链路」）
-import { routeHardIntent } from './intent-dispatch';
+import { routeHardIntent, resolveDeviceRoute } from './intent-dispatch';
 import { extractJsonToolCalls, stripJsonToolCalls } from './json-tool-calls';
 import { useSettings } from './store';
 
@@ -281,6 +281,24 @@ export async function runAgentTask(
       emit('say', `已锁定${hardRoute.domain.label}链路`);
     }
   }
+  // v6.2 双轨路由同口径（语音智能体循环）：真机权限就绪→强制真机工具 / 缺失→网页兑底
+  //（与 runPhoneToolRound 同一套 resolveDeviceRoute 决策，数据源选择权不在模型）
+  let deviceForcedTool = '';
+  let deviceRouteNote = '';
+  if (!hardForcedTool) {
+    try {
+      const deviceRoute = await resolveDeviceRoute(t);
+      if (deviceRoute) {
+        const forced = tools.find((x) => x.function?.name === deviceRoute.toolName);
+        if (forced) {
+          deviceForcedTool = deviceRoute.toolName;
+          deviceRouteNote = deviceRoute.note;
+        }
+      }
+    } catch {
+      /* 探测异常：回落正常 FC 流程 */
+    }
+  }
 
   // ---- 敏感任务确认（公开发帖/支付类词命中先弹卡） ----
   if (DANGER_PATTERNS.test(t)) {
@@ -323,6 +341,8 @@ export async function runAgentTask(
     { role: 'system', content: webAgentSystemPrompt(opts?.ctx?.recentChat) },
     { role: 'user', content: t },
   ];
+  // 网页兑底说明注入（AI 汇报时如实标注数据来源，与 runPhoneToolRound 同口径）
+  if (deviceRouteNote) convo.push({ role: 'user', content: deviceRouteNote });
 
   let usedTools = false;
   let resultText = '';
@@ -339,12 +359,14 @@ export async function runAgentTask(
       patchAgentState({ round, narration: `第 ${round}/${maxRounds} 轮·思考下一步…` });
       let msg: Awaited<ReturnType<typeof fcRequest>>;
       try {
-        // v6.0 硬路由首轮：只注入强制工具 + 指定函数名 tool_choice（AI 无权选链路）
+        // v6.0 硬路由 + v6.2 双轨路由首轮：只注入强制工具 + 指定函数名 tool_choice
+        //（AI 无权选链路/选数据源；强制工具真调后恢复全量工具收尾）
+        const forcedTool = hardForcedTool || deviceForcedTool;
         msg = await fcRequest(
           convo,
-          hardForcedTool ? tools.filter((x) => x.function?.name === hardForcedTool) : tools,
+          forcedTool ? tools.filter((x) => x.function?.name === forcedTool) : tools,
           apiConfig,
-          hardForcedTool ? { name: hardForcedTool } : 'auto',
+          forcedTool ? { name: forcedTool } : 'auto',
         );
       } catch (e) {
         if (e instanceof Error && e.message === 'TOOLS_UNSUPPORTED') {
@@ -389,6 +411,8 @@ export async function runAgentTask(
         const fn = call.function?.name ?? '';
         // v6.0 硬路由解除：强制工具被真调 → 后续轮恢复全量工具收尾
         if (hardForcedTool && fn === hardForcedTool) hardForcedTool = '';
+        // v6.2 双轨解除：强制工具被真调 → 恢复全量工具收尾（与 runPhoneToolRound 同口径）
+        if (deviceForcedTool && fn === deviceForcedTool) deviceForcedTool = '';
         patchAgentState({ stepIndex: round, stepDesc: fn, narration: `正在执行：${fn}` });
         emit('step', `执行 ${fn}`);
         let args: Record<string, unknown> = {};

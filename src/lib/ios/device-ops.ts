@@ -1074,11 +1074,21 @@ export async function labLockApp(
   return { ok: true, text: `已在真实手机上锁定 ${pkg}${dur}：一点开就会被立即弹回桌面并看到你的拦截窗` };
 }
 
-/** 解锁应用（停遮罩停守护） */
-export async function labUnlockApp(): Promise<DeviceOpResult> {
-  const r = await nativeUnlockApp();
+/**
+ * 解锁应用（v2.6 多锁语义）：传 pkg = 只解该应用（「把抖音解开」只解抖音，其他锁
+ * 原封不动）；不传 = 全局解锁（旧行为：撤下全部遮罩）。旧 APK 收不到 unlockPkg
+ * 新键时按全局解锁旧行为兜底。
+ */
+export async function labUnlockApp(pkg?: string): Promise<DeviceOpResult> {
+  const target = (pkg ?? '').trim() || undefined;
+  const r = await nativeUnlockApp(target);
   if (!r.ok && r.reason !== undefined) return { ok: false, text: `解锁失败：${a11yGateText(r.reason)}` };
-  return { ok: true, text: '已解锁（应用恢复正常可用）' };
+  return {
+    ok: true,
+    text: target
+      ? `已解锁 ${target}（该应用恢复正常可用；其余锁定不受影响）`
+      : '已解锁（应用恢复正常可用）',
+  };
 }
 
 /** 真机「冻结」应用（v2.0.0 语义变更：pm suspend 退役 → 全屏拦截锁；函数名保留兼容） */
@@ -1086,9 +1096,9 @@ export async function labSuspendApp(pkg: string): Promise<DeviceOpResult> {
   return labLockApp(pkg);
 }
 
-/** 真机「解冻」应用（v2.0.0 语义变更：解锁拦截锁；函数名保留兼容） */
-export async function labUnsuspendApp(_pkg: string): Promise<DeviceOpResult> {
-  return labUnlockApp();
+/** 真机「解冻」应用（v2.0.0 语义变更：解锁拦截锁；v2.6 多锁：只解该 pkg 的那把锁） */
+export async function labUnsuspendApp(pkg: string): Promise<DeviceOpResult> {
+  return labUnlockApp(pkg);
 }
 
 // ================= 系统备忘录（AI 备忘录真机工具：纯原生 Intent 方案，机主令） =================

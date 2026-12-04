@@ -276,6 +276,8 @@ export interface DeviceOpOutcome {
  * 锁真机应用（v2.0.0：LockOverlayService 全屏拦截锁，替代 pm suspend；
  * v2.2.0 检测到即立即回桌面 + 弹拦截窗 + 拦截事件逐次落盘）。
  * contactId/app v2.2.0 新增：拦截窗【去哄哄 TA】按钮拉起本 App 后直达对应聊天。
+ * v2.6 多锁：src='jealousy' 标记吃醋锁来源（同 pkg=upsert 续时，不同 pkg=追加——
+ * 与 AI 工具锁共存互不顶掉；吃醋锁闲时同步只拆 jealousy 锁）。
  */
 export async function deviceLockApp(
   pkg: string,
@@ -291,6 +293,7 @@ export async function deviceLockApp(
       message: opts.message,
       contactId: opts.contactId,
       app: opts.app,
+      src: 'jealousy',
     });
     if (!r.ok) return { ok: false, text: `锁应用失败：${nativeDegradeText(r.reason)}` };
     return { ok: true, text: `已在真实手机上锁住 ${pkg}（TA 一点开就会被立即弹回桌面并看到你的拦截窗，直到倒计时结束或哄好）` };
@@ -299,11 +302,14 @@ export async function deviceLockApp(
   }
 }
 
-/** 解锁真机应用（停遮罩停守护；哄好/手动解锁共用） */
-export async function deviceUnlockApp(): Promise<DeviceOpOutcome> {
+/**
+ * 解锁真机应用（v2.6 多锁：传 pkg = 只解该把锁——吃醋锁解锁不再误拆 AI 工具锁；
+ * 不传 = 全局解锁旧行为）。哄好/手动解锁共用。
+ */
+export async function deviceUnlockApp(pkg?: string): Promise<DeviceOpOutcome> {
   try {
     const { nativeUnlockApp } = await import('./native-perception');
-    const r = await nativeUnlockApp();
+    const r = await nativeUnlockApp(pkg?.trim() || undefined);
     if (!r.ok && r.reason) return { ok: false, text: `解锁失败：${nativeDegradeText(r.reason)}` };
     return { ok: true, text: '已解锁（应用恢复正常可用）' };
   } catch {
@@ -318,6 +324,8 @@ export const deviceUnsuspendApp = (): Promise<DeviceOpOutcome> => deviceUnlockAp
 /**
  * 查询真机锁定状态（v2.0.0：LockOverlayService 快照，替代 dumpsys package suspended 轮询）。
  * 返回：true=锁仍活跃 / false=锁已不在（到期/已解锁） / null=查询失败（不判定）。
+ * v2.6 多锁：新 APK 返回 locks 数组 → 按「这个 pkg 在不在锁表」判；旧 APK 无该字段
+ * 时回退单锁 pkg 对账（旧行为）。
  */
 export async function deviceLockState(pkg: string): Promise<boolean | null> {
   if (!/^[\w.]+$/.test(pkg)) return null;
@@ -326,6 +334,9 @@ export async function deviceLockState(pkg: string): Promise<boolean | null> {
     const st = await nativeJealousyGuardStatus();
     if (!st || typeof st.running !== 'boolean') return null;
     if (!st.running) return false;
+    if (Array.isArray(st.locks)) {
+      return st.locks.some((l) => !!l && String(l.pkg ?? '') === pkg);
+    }
     return st.pkg === pkg;
   } catch {
     return null;

@@ -17,6 +17,9 @@ import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
 
 import java.io.ByteArrayOutputStream;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 
@@ -55,6 +58,43 @@ public class AiAccessibilityService extends AccessibilityService {
     private static volatile String lastWindowPkg;
     /** lastWindowPkg 对应事件时间（epoch ms） */
     private static volatile long lastWindowAt;
+
+    // ---------------- v6.2 应用实时感知·方案B 通道（机主令「感知打开什么应用」） ----------------
+    //
+    // 稳定前台切换事件环形缓冲（毫秒级）：pendingValidate 双闸校验通过的「真前台切换」
+    // 在这里各记一条（pkg + ts）——NativePerceptionPlugin.getAppEvents 增量读取与
+    // UsageStatsManager 通道（方案A，秒级带历史）合并去重。只记「打开了什么」，
+    // 绝不采集窗口内容（感知深度红线）；两级隐私开关（总开关+黑名单）在 JS 侧
+    // app-awareness.ts 把关，命中黑名单的事件本地丢弃不离开设备。
+    private static final int OPEN_EVENT_CAP = 64;
+    private static final ArrayDeque<String[]> openEventBuf = new ArrayDeque<>();
+    private static final Object openEventLock = new Object();
+
+    /** 记一条稳定前台切换事件（pendingValidate 校验通过处调用） */
+    private static void appendOpenEvent(String pkg, long ts) {
+        if (pkg == null || pkg.isEmpty()) return;
+        synchronized (openEventLock) {
+            openEventBuf.addLast(new String[]{pkg, String.valueOf(ts)});
+            while (openEventBuf.size() > OPEN_EVENT_CAP) openEventBuf.pollFirst();
+        }
+    }
+
+    /**
+     * 读取 since 之后的前台切换事件（增量水位线口径，与 JS 侧 lastPollTs 配对；
+     * 缓冲不清空——水位线由调用方管理，重复轮询天然幂等）。
+     */
+    public static List<String[]> drainOpenEventsSince(long since) {
+        List<String[]> out = new ArrayList<>();
+        synchronized (openEventLock) {
+            for (String[] e : openEventBuf) {
+                try {
+                    if (Long.parseLong(e[1]) > since) out.add(e);
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        return out;
+    }
 
     /**
      * 稳定前台包名：对瞬态窗口（输入法/对话框/系统弹层）做 1.2s 防抖——
@@ -96,6 +136,8 @@ public class AiAccessibilityService extends AccessibilityService {
                 if (active != null && !active.equals(pkg)) return; // 幽灵：后台悬浮窗事件
                 stablePkg = pkg;
                 stableAt = System.currentTimeMillis();
+                // v6.2 应用实时感知·方案B：真前台切换入事件环形缓冲（getAppEvents 增量读取）
+                appendOpenEvent(pkg, stableAt);
                 // v2.2.0 应用锁定实时钩子：锁定名单应用一露头 → 通知 LockOverlayService
                 // 立即回桌面 + 弹拦截窗（服务未持锁时静态方法内部直接短路，零开销）
                 LockOverlayService.notifyForegroundHit(pkg);
