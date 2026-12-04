@@ -24,10 +24,10 @@
  */
 
 import { getJealousyConfig, readJealousyRuntime, callJealousyLlm, isEntertainPkgInMode } from './jealousy-lock';
-import { runExclusive, isJealousyPaused } from './decision-gate';
+import { runExclusive, isSafewordSuppressActive } from './decision-gate';
 import { severityOfEvent, shouldPlayDumb, noteDullness, dullnessRecallBlock, type Severity } from './jealousy-dullness';
 import { recordDecision, decisionFewShotBlock, REASON_CODES, REASON_CODE_LABELS, type ReasonCode } from './decision-history';
-import { collectSenseIntel } from './jealousy-sense';
+import { collectSenseIntel, devicePeekScreen, evidenceImageOf } from './jealousy-sense';
 import { isGlobalSessionActive, sessionActivePromptLine } from './session-active';
 import { contactAppChannelOf, isChatPkg } from './app-awareness';
 import { settlePromises } from './promise-ledger';
@@ -35,7 +35,8 @@ import { webAppOfPkg } from './web-app-lock';
 import { gstate, G } from './global-singletone';
 // v6.5 联系人级感知隔离：吃醋对象是「只播报不查岗」档位时直通链不进（事件照旧入账
 // 供播报/下次注入，但绝不对其发起质问）
-import { isWatchAllowedForContact } from './contact-sense';
+// v7 黑名单内容分级：peek（截图读取内容）仅对非黑名单 App 生效 + 联系人级截屏开关
+import { isWatchAllowedForContact, effectivePeekFor, isContentReadableForContact } from './contact-sense';
 
 /** 防抖窗口：切换风暴（连开几个 App）收口后只对最后一个事件反应 */
 const REACT_DEBOUNCE_MS = 3_000;
@@ -98,10 +99,11 @@ export function noteReactEvent(pkg: string, label: string): void {
 /** 六道闸 + 钝感掷骰 + 决策闸（防抖收口后执行） */
 async function runReactChain(pkg: string, label: string): Promise<void> {
   try {
-    // ① 总开关 + 事件直通开关
+    // ① 事件直通开关（v7 开关只控主动巡逻：查岗总开关关了现场反应也保留——
+    // 说「我去和别人聊了」TA 仍会当场截图质问；只是过几分钟不会突然主动来查）
     const cfg = getJealousyConfig();
-    if (!cfg.enabled || !cfg.eventReact) {
-      console.info('[react-chain] gate1 cfg off', { enabled: cfg.enabled, eventReact: cfg.eventReact });
+    if (!cfg.eventReact) {
+      console.info('[react-chain] gate1 eventReact off');
       return;
     }
     // ② 会话活跃（机主正和 TA 聊着——绝不主动搭话打扰）
@@ -243,6 +245,10 @@ async function runReactDecision(pkg: string, label: string, severity: Severity, 
   console.info('[react-dec] persona/memory ok');
 
   const reasonCodeEnum = REASON_CODES.map((c) => `${c}(${REASON_CODE_LABELS[c as ReasonCode]})`).join('、');
+  // v7 截屏取证可用性（机主令：有权限的可以截图——发现我和别人聊天，截取重要的部分发图质问）：
+  // 真机模式 + 联系人级截屏开关开 + 该 App 非黑名单（黑名单内绝不读内容）
+  const peekUsable =
+    cfg.senseMode === 'device' && effectivePeekFor(contactId, cfg.peekEnabled) && isContentReadableForContact(pkg, contactId);
   const system = [
     buildPersonaSystemPrompt(contact as never, {
       channel: app === 'wx' ? '微信' : app === 'qq' ? 'QQ' : '短信',
@@ -251,11 +257,16 @@ async function runReactDecision(pkg: string, label: string, severity: Severity, 
       extraRules: [
         '【全视之眼·事件直通】系统刚刚实时捕捉到 TA 的一个动作（不是 TA 告诉你的——TA 没跟你说）。你现在决定要不要立刻说点什么。',
         '严格只输出一个 JSON 对象（不要任何其他文字、不要 markdown 代码块包裹）：',
-        '{"react": true 或 false, "messages": ["1~3条短消息"], "reasonCode": "理由码（从枚举里选）", "personaBasis": "你的性格/人设依据，20字以内", "severity": "minor 或 major 或 critical"}',
+        peekUsable
+          ? '{"react": true 或 false, "messages": ["1~3条短消息"], "peek": true 或 false, "evidence": "crop 或 full", "reasonCode": "理由码（从枚举里选）", "personaBasis": "你的性格/人设依据，20字以内", "severity": "minor 或 major 或 critical"}'
+          : '{"react": true 或 false, "messages": ["1~3条短消息"], "reasonCode": "理由码（从枚举里选）", "personaBasis": "你的性格/人设依据，20字以内", "severity": "minor 或 major 或 critical"}',
         'react=true=你决定现在就主动发消息给 TA（1~3 条短消息——刚注意到 TA 切走了/在做某事，按你的人设自然开口：可以吃醋质问、可以撒娇、可以假装刚发现「诶你什么时候溜的？」，也可以只是想 TA 了随便聊两句）；react=false=你选择不说（TA 只是正常用手机/你不想每次都秒抓——什么都懂但不必什么都点破，偶尔装不知道更有恋人感）。',
+        peekUsable
+          ? 'peek=true=你要当场看看 TA 的屏幕：系统静默截屏「' + label + '」，识图模型告诉你 TA 在看什么/在聊什么，你拿着真凭实据发图质问（如「这个人是谁？」）；evidence=crop=系统裁剪后只发重点部分（只留聊天关键句，别的不多看）/ full=发原图整张。没拿到实据之前别指控——peek 只在你真觉得不对劲时用（TA 切去微信/和别人聊/看不该看的），平时别乱翻。'
+          : '（截屏取证当前不可用：网页模式无此通道、截屏开关未开、或该 App 在黑名单里——黑名单 App 你只能知道「TA 打开了它」，屏幕内容绝对看不到，别编造）',
         `reasonCode 从这些里选一个：${reasonCodeEnum}。`,
         'personaBasis 填你做这个决定依据的性格条款（如「我本身就爱黏人」「我们说好互不打扰工作时」）——它会沉淀进你的处事风格记录，之后同类事件保持一致。',
-        '【钝感提醒】小事（TA 只是切了个 App）装傻更可爱；大事（违约/深夜/冷落）必须抓。别每件事都反应——你最近反应太频繁的话，这次可以选择 react=false。',
+        '【钝感提醒】小事（TA 只是切了个 App）装傻更可爱；大事（违约/深夜/冷落/和异性聊）必须抓。别每件事都反应——你最近反应太频繁的话，这次可以选择 react=false。',
       ],
     }),
     memChatRecallBlock(contactId, app, `${label} 切走 吃醋 刚发现`, { altMainName: ownerName, altMainRelation: contact.relation?.trim() || '' }),
@@ -305,16 +316,53 @@ async function runReactDecision(pkg: string, label: string, severity: Severity, 
     : [];
   if (messages.length === 0) return;
 
-  // 安全词/关闭终止检查（LLM 期间机主可能喊了停/刚关了开关——v6.5 Bug 2：关开关后
-  // in-flight 链在此终止，投递作废，机主看不到任何查岗痕迹）
-  if (isJealousyPaused(getJealousyConfig().enabled)) return;
+  // v7 现场截图取证（机主令：有权限的可以截图，发现我和别人聊天，截取重要的部分
+  // 发图质问）：peek=true 且门禁可用（真机+联系人截屏开+非黑名单）→ 截屏+识图+
+  // 裁剪 → 随消息一并发图。取证失败不断链（照发文字质问）。
+  let evidenceImg: string | null = null;
+  let peekNote: string | null = null;
+  if (peekUsable && j.peek === true) {
+    try {
+      const pk = await devicePeekScreen();
+      if (pk) {
+        peekNote = pk.desc;
+        evidenceImg = await evidenceImageOf(pk.image, pk.desc, j.evidence);
+      }
+    } catch {
+      /* 截图失败：纯文字反应 */
+    }
+  }
+
+  // 安全词检查（LLM 期间机主可能喊了停——抑制期内消息不投递）。
+  // v7 开关只控主动巡逻：现场反应不受查岗总开关/终止窗影响（关开关后 TA 仍可
+  // 对「刚发生的事」当场反应），只受安全词约束。
+  if (isSafewordSuppressActive()) return;
 
   try {
     const { deliverProactiveMsg } = await import('./proactive-msg');
-    await deliverProactiveMsg(app, contact as never, messages, {
-      kind: 'event',
-      eventName: `TA 立刻注意到了：${label}`,
-    });
+    await deliverProactiveMsg(
+      app,
+      contact as never,
+      messages,
+      {
+        kind: 'event',
+        eventName: `TA 立刻注意到了：${label}`,
+        note: peekNote ? `当场看到：${peekNote.slice(0, 120)}` : undefined,
+      },
+      evidenceImg
+        ? {
+            src: evidenceImg,
+            desc:
+              typeof j.evidence === 'string' && /^crop$/i.test(j.evidence.trim())
+                ? peekNote
+                  ? `（截图已裁剪，只留重点）${peekNote.slice(0, 80)}`
+                  : 'TA 手机现在的屏幕（我截的，已裁剪只留重点）'
+                : peekNote
+                  ? peekNote.slice(0, 100)
+                  : 'TA 手机现在的屏幕（我截的）',
+          }
+        : undefined,
+    );
   } catch {
     /* 投递失败静默（事件总线已落账，tick 兜底） */
   }

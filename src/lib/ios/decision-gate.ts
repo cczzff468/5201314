@@ -296,13 +296,16 @@ export function noteSafewordHit(text: string): void {
  */
 const JEALOUSY_ABORT_WINDOW_MS = 120_000;
 
-/** 机主关闭查岗开关 → 立即生效：清队列 + 开终止窗（在釜抽薪，in-flight 链投递前作废） */
+/** 机主关闭查岗开关 → 立即生效：清队列 + 开终止窗（在釜抽薪，in-flight 主动链投递前作废）；
+ *  v7 开关只控主动巡逻：等待中的事件直通（现场反应）链保留——关开关后 TA 对刚发生的
+ *  事仍可当场反应，只是不再主动查岗 */
 export function noteJealousyDisabled(): void {
   if (typeof window === 'undefined') return;
   try {
     gs.jealousyAbortUntil = Date.now() + JEALOUSY_ABORT_WINDOW_MS;
-    gs.queue = gs.queue.filter((j) => j.p === 'safeword'); // 等待中的查岗类链全部作废（安全词永不丢）
-    console.info('[decision-gate] 查岗已关闭：清空等待队列', { queued: gs.queue.length });
+    // 等待中的主动链（watch/patrol/jealousy）作废；安全词永不丢；事件直通保留（现场反应在线）
+    gs.queue = gs.queue.filter((j) => j.p === 'safeword' || j.p === 'event-react');
+    console.info('[decision-gate] 查岗已关闭：主动链队列消空（事件直通保留）', { queued: gs.queue.length });
   } catch {
     /* 静默 */
   }
@@ -311,7 +314,9 @@ export function noteJealousyDisabled(): void {
 /**
  * 吃醋/查岗链投递消息前的统一终止检查（true=终止，不投递）。
  * 覅盖三层：安全词抑制期 / 查岗关闭终止窗 / 总开关已关（实时读配置，不依赖窗口）。
- * 所有 deliverProactiveMsg/fireProactiveNudge 的吃醋链调用点投递前必须过这里。
+ * 所有主动链（watch/patrol/jealousy/巡检）的 deliverProactiveMsg 调用点投递前必须过这里。
+ * v7 注意：事件直通（jealousy-react 现场反应）不用本函数——它只受安全词抑制
+ * （开关只控主动巡逻，现场反应在开关关闭时依然在线）。
  */
 export function isJealousyPaused(cfgEnabled?: boolean): boolean {
   if (typeof window === 'undefined') return false;

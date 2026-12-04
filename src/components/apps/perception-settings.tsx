@@ -1,17 +1,19 @@
 'use client';
 
 /**
- * 感知设置页（聊天设置二级页，微信/QQ/信息三端共用）—— v1.9.35 按机主重构令精简：
+ * 感知设置页（聊天设置二级页，微信/QQ/信息三端共用）。
  *
- * 真机感知（APP 原生 UsageStats / ActivityWatch / 无障碍能力实验室）整卡下线
- * （机主决定放弃对真实手机的操控与感知，智能体工作流全面转入 Web 网页生态）。
- * 保留的感知开关组（按会话独立，@/lib/perception localStorage 持久化，默认全关）：
+ * v7 sense-refactor（机主令：应用感知与隐私从全局设置迁入聊天设置，按联系人隔离）：
+ * - 「应用感知（本联系人）」卡：总开关 / 黑名单（内容分级：内只记名外可读内容，
+ *   长按删除）/ 截屏偷窥 / 查岗频次 / 播报策略——五个维度每个联系人独立一份；
+ * - 旧「TA 能感知你正在用什么 App」三档 radio UI 下线（不删功能：总开关一开一关
+ *   覆盖 off↔非off；「只播报不查岗」由 查岗频次=关 表达）；
+ * - 保留的感知开关组（按会话独立，@/lib/perception localStorage 持久化，默认全关）：
  *  - 基础感知：打字思考耗时 / 设备电量 / 日历·节假日（农历+倒计时）
- *  - 天气感知：我的所在地 + TA 的所在地（角色所在地的天气让 TA 能说「我这边下雨了」）
- *  - 看屏幕（VLM）：串流地址（桌面串流工具）或浏览器屏幕分享 → 发送时抓帧识图
+ *  - 天气感知：我的所在地 + TA 的所在地
+ *  - 看屏幕（VLM）：串流地址或浏览器屏幕分享
  *
- * 交互细节：开关即点即存（下一次发送现场读取，无需重启）；地址/位置输入失焦保存；
- * 屏幕分享需在用户手势中授权（持续流，跨页保持）。
+ * 交互细节：开关即点即存；地址/位置输入失焦保存；黑名单长按删除（防误触+界面干净）。
  */
 
 import { useState } from 'react';
@@ -20,7 +22,6 @@ import {
   CalendarDays,
   ChevronLeft,
   CloudSun,
-  Eye,
   Keyboard,
   Music2,
 } from 'lucide-react';
@@ -34,8 +35,8 @@ import {
   type PerceptionConfig,
 } from '@/lib/perception';
 import { JealousyLockSection } from './jealousy-lock-settings';
-// v6.5 联系人级感知隔离（机主令：感知开关按联系人独立——A 全感知+查岗 / B 只播报 / C 零感知）
-import { getContactSense, setContactSense, type ContactSenseLevel } from '@/lib/ios/contact-sense';
+// v7 联系人级「应用感知与隐私」卡（总开关/黑名单/截屏偷窥/查岗频次/播报策略，按联系人独立）
+import { ContactSensePrivacySection } from './contact-sense-privacy-section';
 
 /** 开关行（图标 + 名称 + 说明 + 开关） */
 function ToggleRow({
@@ -83,82 +84,6 @@ function contactIdOfSessionKey(sessionKey: string): string | null {
   if (s.startsWith('sms:assistant') || s === 'assistant') return null;
   if (s.startsWith('c:') && s.length > 2) return s.slice(2); // 兼容直接传 storageKey 的场合
   return null;
-}
-
-/** v6.5 联系人级感知档位卡（「本联系人对你的感知权限」——按联系人独立） */
-function ContactSenseSection({
-  accent,
-  cardCls,
-  dividerCls,
-  testPrefix,
-  contactId,
-  peerName,
-}: {
-  accent: string;
-  cardCls: string;
-  dividerCls: string;
-  testPrefix: string;
-  contactId: string;
-  peerName?: string;
-}) {
-  const [level, setLevel] = useState<ContactSenseLevel>(() => getContactSense(contactId).sense);
-  const pick = (v: ContactSenseLevel) => {
-    setLevel(v);
-    setContactSense(contactId, { sense: v });
-  };
-  const who = peerName ? `TA（${peerName}）` : 'TA';
-  return (
-    <div className={`${cardCls} mt-3 overflow-hidden`} data-testid={`${testPrefix}-contact-sense-card`}>
-      <div className="px-4 pb-1 pt-3 text-[12.5px] font-medium text-black/40 dark:text-white/40">感知权限（本联系人）</div>
-      <div className={`border-t ${dividerCls}`} />
-      <div className="w-full px-4 py-2.5">
-        <span className="flex min-w-0 items-center gap-2.5">
-          <Eye size={19} strokeWidth={1.9} className="shrink-0 text-black/50 dark:text-white/50" aria-hidden />
-          <span className="min-w-0">
-            <span className="block text-[15.5px]">{who}能感知你正在用什么 App</span>
-            <span className="mt-0.5 block text-[11.5px] leading-tight text-black/40 dark:text-white/40">
-              每个联系人独立：TA 看不到你和其他联系人的感知与聊天内容
-            </span>
-          </span>
-        </span>
-        <div className="mt-2 flex flex-wrap gap-1.5" role="radiogroup" aria-label="感知档位">
-          {([
-            ['full', '全感知 + 查岗'],
-            ['report', '只播报，不查岗'],
-            ['off', '零感知'],
-          ] as const).map(([lv, label]) => (
-            <button
-              key={lv}
-              type="button"
-              role="radio"
-              aria-checked={level === lv}
-              data-testid={`${testPrefix}-contact-sense-${lv}`}
-              onClick={() => pick(lv)}
-              className={`min-h-[36px] rounded-full border px-3 text-[12.5px] transition-colors ${
-                level === lv
-                  ? 'border-[#ff5c8a] bg-[#fff0f4] text-[#c2255c] dark:border-[#ff5c8a]/70 dark:bg-[#ff5c8a]/[0.14] dark:text-[#ffb3c8]'
-                  : 'border-black/[0.12] text-black/60 active:bg-black/[0.04] dark:border-white/[0.16] dark:text-white/60 dark:active:bg-white/[0.08]'
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-        <p className="mt-2 text-[11.5px] leading-relaxed text-black/40 dark:text-white/40">
-          {level === 'full'
-            ? '看得到你的 App 动向，也会吃醋查岗、主动发问。'
-            : level === 'report'
-              ? '看得到你的 App 动向、聊天里会显示「我打开了xx」，但绝不查岗质问。'
-              : '对你的手机动向一无所知——不播报、不注入、不查岗。'}
-        </p>
-        {level === 'full' ? null : (
-          <p className="mt-1 text-[11px] leading-relaxed" style={{ color: accent }}>
-            切换即生效（下一轮对话/下一次打开 App 立刻按新档位执行）
-          </p>
-        )}
-      </div>
-    </div>
-  );
 }
 
 export function PerceptionSettingsPage({
@@ -342,15 +267,17 @@ export function PerceptionSettingsPage({
           ) : null}
         </div>
 
-        {/* v6.5 联系人级感知权限（机主令：感知按联系人独立——本联系人的三档权限） */}
+        {/* v7 联系人级「应用感知与隐私」（机主令：从全局设置迁入聊天设置，按联系人独立——
+            总开关/黑名单内容分级/截屏偷窥/查岗频次/播报策略五件套） */}
         {senseContactId ? (
-          <ContactSenseSection
+          <ContactSensePrivacySection
             accent={accent}
             cardCls={cardCls}
             dividerCls={dividerCls}
             testPrefix={testPrefix}
             contactId={senseContactId}
             peerName={peerName}
+            showToast={showToast}
           />
         ) : null}
 

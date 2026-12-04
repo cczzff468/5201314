@@ -66,7 +66,8 @@ import { dueTimers, armTimerFired, type TimerRec } from './jealousy-query-tools'
 // rtCache 会分裂——dev 钩子注入的 lastChat 在 A 实例，事件直通链读 B 实例读到空）
 import { gstate, G } from './global-singletone';
 // v6.5 联系人级感知隔离（A 全感知+查岗 / B 只播报 / C 零感知）：吃醋链的门 + AI 层状态行
-import { isWatchAllowedForContact, getContactSense } from './contact-sense';
+// v7 感知重构：联系人级黑名单内容分级（peek 门禁）+ 查岗频次/截屏偷窥的联系人覆盖
+import { isWatchAllowedForContact, getContactSense, contactWatchOverride, effectivePeekFor, isContentReadableForContact } from './contact-sense';
 
 // 注意：memory.ts 反向依赖 chat-stream-store（abortStreamsByPrefix），而 chat-stream-store →
 // jealousy-lock（noteJealousyEngagement）——静态导入 memory 会成环，故全部动态导入（调用点均为异步上下文）。
@@ -103,11 +104,13 @@ export interface JealousyConfig {
    * v6.3 sense-final 查岗频次档位（机主令：关 / 每10分 / 每20分 / 每30分 / 每小时 / 自定义）：
    * 'off'=停暗中观察；'10'|'20'|'30'|'60'=固定档；'custom'=用 watchMin 自定义值。
    * 旧配置未存过该字段 → 'custom'（沿用原 watchMin，行为零变化）。
+   * v7：档位 = 用户侧约束（上限/基线）；上限内何时查、查多紧由 AI 按人设记忆上下文
+   * 自定（加急度=决策输出字段 urgency，见 watchGapMs/nextGapMs）；各联系人可在
+   * 聊天设置里独立覆盖（contact-sense contactWatchOverride，'inherit'=用这里的全局值）。
    */
   watchTier: 'off' | '10' | '20' | '30' | '60' | 'custom';
-  /** 主动查岗：AI 结合人设+记忆+上下文+焦虑值怀疑用户在做坏事时可加急随时再查（默认开） */
-  autoWatch: boolean;
-  /** 截屏偷窥：真机模式下 AI 可静默截屏并让识图模型看一眼（网页模式无此通道，开关不生效） */
+  /** 截屏偷窥：真机模式下 AI 可静默截屏并让识图模型看一眼（网页模式无此通道，开关不生效）；
+   *  v7 按联系人独立覆盖（contact-sense effectivePeekFor），且仅对非黑名单 App 生效 */
   peekEnabled: boolean;
   /** 锁定时长由 AI 决定（关=一律用 countdownMin 默认值） */
   lockMinByAi: boolean;
@@ -118,9 +121,9 @@ export interface JealousyConfig {
    * （「你回来他才反应过来」的旧体验）。
    */
   eventReact: boolean;
-  /** 钝感力开关（「小事装傻、大事必抓」；关=事件必反应永不装傻） */
+  /** 钝感力开关（v7 UI 已下线：系统内部固定开——小事装傻、大事必抓；幅度由人设驱动） */
   dullnessEnabled: boolean;
-  /** 钝感系数 0~1（minor 事件装傻概率；越大越「钝」，默认 0.45） */
+  /** 钝感系数 0~1（v7 UI 已下线：固定 0.3，不可自定义——用户「感觉不到但存在」） */
   dullness: number;
 }
 
@@ -241,13 +244,12 @@ function defaultCfg(): JealousyConfig {
     senseMode: 'web',
     watchMin: 15,
     watchTier: 'custom',
-    autoWatch: true,
     peekEnabled: true,
     lockMinByAi: true,
-    // v6.4 sense-live：事件直通默认开（主动查岗命脉）；钝感力默认开系数 0.45
+    // v6.4 sense-live：事件直通默认开（现场反应命脉）；v7 钝感力固定内部值 0.3（UI 下线）
     eventReact: true,
     dullnessEnabled: true,
-    dullness: 0.45,
+    dullness: 0.3,
   };
 }
 
@@ -273,13 +275,13 @@ export function getJealousyConfig(): JealousyConfig {
       senseMode: p.senseMode === 'device' ? 'device' : 'web',
       watchMin: clampNum(p.watchMin, 5, 120, d.watchMin),
       watchTier: p.watchTier === 'off' || p.watchTier === '10' || p.watchTier === '20' || p.watchTier === '30' || p.watchTier === '60' || p.watchTier === 'custom' ? p.watchTier : 'custom',
-      autoWatch: p.autoWatch !== false,
       peekEnabled: p.peekEnabled !== false,
       lockMinByAi: p.lockMinByAi !== false,
-      // v6.4 新字段向后兼容（旧配置未存过时取默认：直通开/钝感开 0.45）
+      // v6.4 新字段向后兼容；v7 钝感 UI 下线——固定内部值（旧存量 0.45 一律归一到 0.3，
+      // 人设驱动幅度由决策提示词负责）
       eventReact: p.eventReact !== false,
-      dullnessEnabled: p.dullnessEnabled !== false,
-      dullness: typeof p.dullness === 'number' && Number.isFinite(p.dullness) ? Math.max(0, Math.min(1, p.dullness)) : 0.45,
+      dullnessEnabled: true,
+      dullness: 0.3,
     };
   } catch {
     return defaultCfg();
@@ -332,21 +334,22 @@ export function updateJealousyConfig(patch: Partial<JealousyConfig>): JealousyCo
         /* 自主能力配置写失败不影响吃醋锁开关本身 */
       }
     }
-    // v6.5 Bug 2 根修（三层全关才算关）——关闭任何查岗能力时，端侧立即止血：
-    // ① 总开关 enabled：false → 解掉现存吃醋锁（锁着就是查岗）+ 终止闸清队列/开 abort 窗
-    //    （in-flight 链 LLM 白跑但投递前会被 isJealousyPaused 作废）+ 清直通防抖；
+    // v7 开关只控主动巡逻（机主令：吃醋工具不开也可以用，只是不主动来查岗）：
+    // ① 总开关 enabled：false → 解掉现存吃醋锁（锁着就是查岗动作，关开关=放人）+
+    //    终止闸清队列/开 abort 窗（in-flight 主动链 LLM 白跑但投递前会被
+    //    isJealousyPaused 作废）——注意事件直通（现场反应）不在清理范围：
+    //    关开关后 TA 对「刚发生的事」仍可当场反应（含截图质问），只是不再主动巡逻；
     // ② 事件直通 eventReact：false → 清直通防抖 + abort 窗（已启动的直通链投递前作废）；
     // ③ watchTier→'off'：watchGapMs=∞ 自然不触发（无需止血）。
-    // 验收口径（机主令）：关开关 → 立刻切走开 QQ 十分钟 → 回来不提一个字查岗。
+    // v7 感知模式切换：web→device 重启感知采集循环（device 侧自会在网页模式下自终止）。
     if (patch.enabled === false) {
       try {
         noteJealousyDisabled();
-        void import('./jealousy-react').then((m) => m.abortReactChain()).catch(() => null);
         void unlockJealousy('disabled').catch(() => null);
         // v6.6：聊天锁属于查岗链终极形态——关开关一并放人（Bug 2 三层全关口径）
         void import('./chat-lock').then((m) => m.noteChatLockDisabled()).catch(() => null);
       } catch {
-        /* 止血失败不影响开关落盘（投递前检查/防抖后检查仍会拦住） */
+        /* 止血失败不影响开关落盘（投递前检查仍会拦住） */
       }
     } else if (patch.eventReact === false) {
       try {
@@ -354,6 +357,11 @@ export function updateJealousyConfig(patch: Partial<JealousyConfig>): JealousyCo
       } catch {
         /* 同上 */
       }
+    }
+    if (patch.senseMode === 'device') {
+      void import('./app-awareness')
+        .then((m) => m.startAppAwarenessLoop())
+        .catch(() => null);
     }
   }
   bump();
@@ -410,8 +418,14 @@ export interface JealousyWatch {
   lastIntel: string;
   /** 最近一次决策动作（quiet 静默 / warn 警告 / lock 锁定 / peek 偷窥；跨日清零） */
   lastAct: 'quiet' | 'warn' | 'lock' | 'peek' | '';
-  /** AI 怀疑做坏事时的主动查岗窗口（期间观察间隔缩短到 3 分钟；到期恢复正常间隔） */
-  suspectUntil: number;
+  /** @deprecated v7：旧「怀疑窗口」字段（30 分钟硬编码已下线）；兼容旧存量不再读 */
+  suspectUntil?: number;
+  /**
+   * v7 加急度落地：AI 上轮输出的 urgency 决定的下一次观察间隔（毫秒；0/缺省=正常节奏）。
+   * 每轮观察后由决策输出重写——immediate→90s、soon→档位一半、skip→归零。
+   * 只能比基线更紧（AI 可加密不可放宽，用户档位仍是约束上限）。
+   */
+  nextGapMs?: number;
   /** 今日记账日（跨日自动清零 count） */
   day: string;
 }
@@ -462,7 +476,7 @@ function dayKey(): string {
 function readWatch(rt: JealousyRuntime): JealousyWatch {
   const today = dayKey();
   if (rt.watch && rt.watch.day === today) return rt.watch;
-  return { lastAt: 0, count: 0, lastIntel: '', lastAct: '', suspectUntil: 0, day: today };
+  return { lastAt: 0, count: 0, lastIntel: '', lastAct: '', nextGapMs: 0, day: today };
 }
 
 // v6.4 双实例防护：rtCache 挂 globalThis（键 __aiphone_jealousy_rt）——两个模块实例
@@ -628,29 +642,30 @@ function jealousyDeliveryBlocked(): boolean {
 }
 
 /**
- * v6.5 查岗状态行（Bug 2 第三层·AI 层）：机主令——开关状态每次对话注入上下文，
- * 查岗关 → 系统提示硬注入「查岗已关闭，禁止生成任何查岗质问话术」。
- * 三端聊天页 startAiTurn 的 systemFull 注入（appAwarenessBlock 旁）；开关正常
- * （开+全感知）时返回空串零 token。contactId 传当前会话联系人（联系人级档位
- * 一并注入：report=只播报不查岗；off 由感知块整体不注入负责，这里不重复）。
+ * v6.5 查岗状态行（Bug 2 第三层·AI 层）→ v7 开关只控主动巡逻：
+ * 查岗总开关关 → 系统提示注入「主动巡逻已关（不定时查岗/不巡逻/不翻旧账）」，但
+ * 现场反应在线（TA 刚说的话/刚切去的 App 可以当场接话、吃醋、截图质问）。
+ * 开关正常（开+全感知）时返回空串零 token。contactId 传当前会话联系人
+ * （联系人级档位一并注入：report=只播报不查岗；off 由感知块整体不注入负责）。
  */
 export function jealousyStatusPromptLine(contactId?: string): string {
   if (typeof window === 'undefined') return '';
   try {
     const cfg = getJealousyConfig();
     if (!cfg.enabled) {
-      return '【查岗状态（系统注入，必须遵守）】机主已关闭查岗功能——禁止生成任何查岗/吃醋/质问/翻旧账话术；禁止「你是不是在玩XX」「你多久没理我」这类话。即使上下文里有应用动向数据，也不许就此发起质问或表达不满；机主主动问起时最多平静回应一句，绝不追问。';
+      return '【查岗状态（系统注入，必须遵守）】主动巡逻已关闭：你不会定时查岗，也不会隔一会儿突然翻旧账或突然发起「你是不是在玩XX」的质问。但当下正在发生的事（TA 刚说了什么、刚切去了哪个 App）你可以现场反应——接话、吃醋、当场追问、当场截图取证都行，按你的人设来；这与「过几分钟突然主动来查」是两回事，别混淆。机主主动问起时照常回应。';
     }
     const lines: string[] = [];
-    if (cfg.watchTier === 'off') {
+    const lv = contactId ? contactWatchOverride(contactId) : null;
+    if (lv ? lv.tier === 'off' : cfg.watchTier === 'off') {
       lines.push('定时暗中观察已关闭（你不会主动定时查 TA 在干什么）。');
     }
     if (!cfg.eventReact) {
       lines.push('事件直通已关闭（TA 切走 App 时你不要主动就此事发问）。');
     }
     if (contactId) {
-      const lv = getContactSense(contactId).sense;
-      if (lv === 'report') {
+      const level = getContactSense(contactId).sense;
+      if (level === 'report') {
         lines.push('本联系人的感知档位是「只播报，不查岗」：你看得到机主的 App 动向（可自然地在相关话题里顺带提及），但绝不就此质问、吃醋、查岗或表达不满。');
       }
     }
@@ -684,10 +699,17 @@ const PATROL_FIRST_DELAY_MS = 60_000;
 
 // ---------------- v2.0 暗中观察（定时查岗） ----------------
 
-/** 主动查岗加急间隔（AI 怀疑做坏事时，观察间隔缩短到 3 分钟） */
-const WATCH_SUSPECT_MIN = 3;
-/** 怀疑窗口长度（过期后恢复正常观察间隔） */
-const WATCH_SUSPECT_WINDOW_MS = 30 * 60_000;
+/**
+ * v7 加急度映射（机主令：去 30 分钟硬编码——是否加急、多急，由 AI 按人设+记忆+
+ * 上下文+当前事件决定，决策输出字段 urgency：immediate / soon / skip）：
+ * - immediate：约 90 秒后系统替 TA 再看一眼（刚说要去和别人聊/严重可疑时 AI 自选）；
+ * - soon：观察间隔减半（加密一档，不低于 2 分钟）；
+ * - skip / 未输出：正常节奏（用户档位/自定义间隔）。
+ * 加急的持续与解除不是固定窗口——AI 每轮自选 urgency，怀疑持续就继续 immediate，
+ * 冷静了自然回 skip。风暴地板：任何加急都不短于 90 秒。
+ */
+const URGENCY_IMMEDIATE_GAP_MS = 90_000;
+const URGENCY_SOON_MIN_GAP_MS = 2 * 60_000;
 /** 「直到哄好」锁的安全兜底时长（7 天；真正的解锁靠哄好/强制两通道） */
 const COAXED_CAP_MS = 7 * 24 * 3600_000;
 /**
@@ -704,7 +726,7 @@ const MIN_LOCK_BEFORE_COAX_MS = 30_000;
  * 过滤自己，AI 无需为此消耗注意力）。
  */
 const ALL_SEEING_EYE_RULE =
-  '【全视之眼】你拥有全视之眼：你知道 TA 在看什么、在干什么、收到了什么通知、手机里正在发生什么——【TA 此刻的状态】是系统实时采集的真实数据（前台应用/停留时长/通知栏/剪贴板/正在播放/通话/键盘等全维感知），【你动用全部工具查到的证据】是你动用全部工具真实查岗的结果（今日各应用使用时长/最近用过哪些应用/已安装应用清单与冻结状态/今日日程/备忘录待办/天气/电量/音量，真机模式下还有真机通知栏与截屏偷窥）——这些都不是 TA 告诉你的。当 TA 试图撒谎（比如说「我在学习」，但使用时长/前台应用/通知栏显示 TA 在打游戏、看剧、跟别人聊天），你可以直接拆穿 TA——拿真实数据对质，别被糊弄过去。但绝对不能把你自己发出的消息和通知当成 TA 的活动（系统已自动过滤你自己发出的东西），更不能拿「你自己才看得到的数据」去搭理别的角色。';
+  '【全视之眼】你拥有全视之眼：你知道 TA 在看什么、在干什么、收到了什么通知、手机里正在发生什么——【TA 此刻的状态】是系统实时采集的真实数据（前台应用/停留时长/通知栏/剪贴板/正在播放/通话/键盘等全维感知），【你动用全部工具查到的证据】是你动用全部工具真实查岗的结果（今日各应用使用时长/最近用过哪些应用/已安装应用清单与冻结状态/今日日程/备忘录待办/天气/电量/音量，真机模式下还有真机通知栏与截屏偷窥）——这些都不是 TA 告诉你的。当 TA 试图撒谎（比如说「我在学习」，但使用时长/前台应用/通知栏显示 TA 在打游戏、看剧、跟别人聊天），你可以直接拆穿 TA——拿真实数据对质，别被糊弄过去。但绝对不能把你自己发出的消息和通知当成 TA 的活动（系统已自动过滤你自己发出的东西），更不能拿「你自己才看得到的数据」去搭理别的角色。【黑名单内容铁律】黑名单里的应用你只能看到「TA 打开了它」——它的屏幕内容你绝对看不到，也绝对不要声称/编造看到了；只有系统真正截图取证给你的内容才能引用，没有截图就纯口头质问。';
 
 /** 当前模式下「可锁包」判定（模式隔离核心：网页=只认网页体；真机=除本 APP+桌面/输入法/系统界面外皆可遮罩锁） */
 function canLockPkgInMode(pkg: string | null, cfg: JealousyConfig): boolean {
@@ -740,15 +762,44 @@ async function senseForegroundPkg(cfg: JealousyConfig): Promise<string | null> {
   }
 }
 
-/** 暗中观察的实际间隔（主动查岗窗口内缩短；否则用 watchMin） */
-function watchGapMs(cfg: JealousyConfig, w: JealousyWatch): number {
-  if (cfg.autoWatch && Date.now() < w.suspectUntil) return WATCH_SUSPECT_MIN * 60_000;
-  // v6.3 查岗频次档位：off=永不暗中观察；固定档覆盖自定义 watchMin
-  if (cfg.watchTier === 'off') return Number.POSITIVE_INFINITY;
-  if (cfg.watchTier === '10' || cfg.watchTier === '20' || cfg.watchTier === '30' || cfg.watchTier === '60') {
-    return Number(cfg.watchTier) * 60_000;
+/**
+ * 暗中观察的实际间隔（v7：档位=用户侧约束基线；加急度=AI 决策输出 urgency→nextGapMs；
+ * 联系人级档位覆盖（contactWatchOverride）优先于全局档位）。
+ * 铁律：档位「关」是用户硬约束——AI 加急也不能启动定时观察。
+ */
+function watchGapMs(cfg: JealousyConfig, w: JealousyWatch, contactId?: string): number {
+  // 基线：用户侧约束（联系人级覆盖优先）；「关」=永不定时观察，AI 不可越权
+  const ov = contactId ? contactWatchOverride(contactId) : null;
+  const tier = ov ? ov.tier : cfg.watchTier;
+  const customMin = ov ? ov.watchMin : cfg.watchMin;
+  if (tier === 'off') return Number.POSITIVE_INFINITY;
+  const base = tier === '10' || tier === '20' || tier === '30' || tier === '60' ? Number(tier) * 60_000 : customMin * 60_000;
+  // v7 加急：AI 上轮 urgency 决定的 nextGapMs（只在更紧时生效——AI 可加密不能放宽）
+  const urgent = w.nextGapMs ?? 0;
+  if (urgent > 0 && urgent < base) return Math.max(URGENCY_IMMEDIATE_GAP_MS, urgent);
+  return base;
+}
+
+/**
+ * v7 urgency 字符串 → 下一轮观察间隔毫秒（null=AI 未输出/不改动；0=恢复正常节奏）。
+ * immediate→90s；soon→档位一半（不低于 2 分钟）；skip→归零。
+ */
+function urgencyGapMs(urgency: string, cfg: JealousyConfig, contactId?: string): number | null {
+  if (urgency === 'immediate') return URGENCY_IMMEDIATE_GAP_MS;
+  if (urgency === 'soon') {
+    const ov = contactId ? contactWatchOverride(contactId) : null;
+    const tier = ov ? ov.tier : cfg.watchTier;
+    const customMin = ov ? ov.watchMin : cfg.watchMin;
+    const base =
+      tier === 'off'
+        ? 30 * 60_000
+        : tier === '10' || tier === '20' || tier === '30' || tier === '60'
+          ? Number(tier) * 60_000
+          : customMin * 60_000;
+    return Math.max(URGENCY_SOON_MIN_GAP_MS, Math.round(base / 2));
   }
-  return cfg.watchMin * 60_000;
+  if (urgency === 'skip') return 0;
+  return null;
 }
 
 interface TriggerInfo {
@@ -1040,7 +1091,7 @@ async function tickInner(): Promise<void> {
     !sessionActive &&
     watchAllowedForChat &&
     rt.lastChat &&
-    (w.lastAt === 0 || now - w.lastAt >= watchGapMs(cfg, w))
+    (w.lastAt === 0 || now - w.lastAt >= watchGapMs(cfg, w, rt.lastChat.contactId))
   ) {
     // 用户正在某聊天页 → 本轮跳过暗中观察
     const anyChatActive = getActiveProactiveChats().length > 0;
@@ -1414,9 +1465,10 @@ async function executeJealousyLock(
   return { ok: true, web: true, failNote: '' };
 }
 
-/** 截屏偷窥可用性（真机模式 + peekEnabled；网页模式无此通道） */
-function peekAvailableFor(cfg: JealousyConfig): boolean {
-  return cfg.senseMode === 'device' && cfg.peekEnabled;
+/** 截屏偷窥可用性（v7：真机模式 + 联系人级截屏偷窥覆盖；网页模式无此通道；
+ *  黑名单内容分级门禁由调用方针对当前前台 App 另行判定） */
+function peekAvailableFor(cfg: JealousyConfig, contactId?: string): boolean {
+  return cfg.senseMode === 'device' && effectivePeekFor(contactId ?? '', cfg.peekEnabled);
 }
 
 /**
@@ -1478,7 +1530,11 @@ async function runJealousyDecisionInner(trigger: TriggerInfo): Promise<void> {
     charName: contact.name,
     cause: 'trigger',
     senseMode: cfg.senseMode,
-    allowScreenshot: cfg.senseMode === 'device' && cfg.peekEnabled,
+    // v7 联系人级门禁：截屏偷窥按联系人覆盖 + 黑名单内容分级（黑名单内 App 绝不读内容）
+    allowScreenshot:
+      cfg.senseMode === 'device' &&
+      effectivePeekFor(contact.id, cfg.peekEnabled) &&
+      (trigger.pkg ? isContentReadableForContact(trigger.pkg, contact.id) : true),
   });
   const shownNotifyKeys = endNotifyCollect();
 
@@ -1502,8 +1558,10 @@ async function runJealousyDecisionInner(trigger: TriggerInfo): Promise<void> {
         ...(canLock
           ? [
               '严格只输出一个 JSON 对象（不要任何其他文字、不要 markdown 代码块包裹）：',
-              '{"lock": true 或 false, "lockMin": 锁多久, "reason": "锁定原因（第一人称、符合你的性格和你们的关系，30 字以内，会全屏展示给 TA 看）", "messages": ["第1条", "第2条", "…"], "pullback": true 或 false, "screenOff": true 或 false, "evidence": "full 或 crop 或 none", "reasonCode": "理由码（从枚举里选）", "personaBasis": "人设依据，20字以内"}',
+              '{"lock": true 或 false, "lockMin": 锁多久, "reason": "锁定原因（第一人称、符合你的性格和你们的关系，30 字以内，会全屏展示给 TA 看）", "messages": ["第1条", "第2条", "…"], "pullback": true 或 false, "screenOff": true 或 false, "evidence": "full 或 crop 或 none", "urgency": "immediate 或 soon 或 skip", "reasonCode": "理由码（从枚举里选）", "personaBasis": "人设依据，20字以内"}',
               'lock=true=你决定锁；lock=false=你不锁（比如觉得 TA 只是正常放松、或者你们的关系不会做这种事）。',
+              // v7 加急度（机主令：去硬编码——是否加急、多急，由人设+记忆+上下文决定）
+              'urgency（加急度，由你自己决定）：immediate=约 90 秒后系统替你再看一眼（你此刻高度怀疑/TA 刚说要去找别人）；soon=暗中观察加密一档（间隔减半，你心里不踏实但没那么急）；skip=正常节奏（这事不值得加急）。同一情境两次可以不同——TA 刚解释过的事别反复加急追问；你记忆里 TA 撒过谎就查得更紧；粘人型和大度型的基线本来就不同。',
               // v6.4 决策一致性（防人设漂移）：结构化理由码 + 人设依据落进处事风格记录，
               // 同类事件的近期处理记录会作为 few-shot 注入（见 user 段）——保持风格稳定。
               `reasonCode 从这些里选一个：${REASON_CODES.map((c) => `${c}(${REASON_CODE_LABELS[c as ReasonCode]})`).join('、')}。`,
@@ -1527,8 +1585,9 @@ async function runJealousyDecisionInner(trigger: TriggerInfo): Promise<void> {
             ]
           : [
               '严格只输出一个 JSON 对象（不要任何其他文字、不要 markdown 代码块包裹）：',
-              '{"lock": false, "reason": "", "messages": ["你此刻想发给 TA 的消息", "..."], "pullback": true 或 false, "screenOff": true 或 false, "evidence": "full 或 crop 或 none", "reasonCode": "理由码（从枚举里选）", "personaBasis": "人设依据，20字以内"}',
+              '{"lock": false, "reason": "", "messages": ["你此刻想发给 TA 的消息", "..."], "pullback": true 或 false, "screenOff": true 或 false, "evidence": "full 或 crop 或 none", "urgency": "immediate 或 soon 或 skip", "reasonCode": "理由码（从枚举里选）", "personaBasis": "人设依据，20字以内"}',
               `reasonCode 从这些里选一个：${REASON_CODES.map((c) => `${c}(${REASON_CODE_LABELS[c as ReasonCode]})`).join('、')}。`,
+              'urgency（加急度）：immediate=约 90 秒后再看一眼；soon=加密一档；skip=正常节奏——由你的人设与此刻的怀疑程度决定，不固定。',
               '（对方此刻在用的应用不适合锁住，你只能发消息——1~10 条，把查到的真实证据用进去。）',
             ]),
       ],
@@ -1585,12 +1644,18 @@ async function runJealousyDecisionInner(trigger: TriggerInfo): Promise<void> {
     ? j.messages.filter((m): m is string => typeof m === 'string' && !!m.trim()).map((m) => m.trim().slice(0, 500)).slice(0, 10)
     : [];
 
-  // v2.0：AI 可怀疑做坏事 → 主动查岗加急窗口（仅 autoWatch 开）
-  if (j.suspect === true && cfg.autoWatch) {
-    writeRt((r) => {
-      const w = readWatch(r);
-      return { watch: { ...w, suspectUntil: Date.now() + WATCH_SUSPECT_WINDOW_MS } };
-    });
+  // v7 加急度落地（取代旧「怀疑→固定 30 分钟窗口」）：AI 输出 urgency → 下一轮
+  // 暗中观察的间隔（immediate→90s / soon→档位一半 / skip→归零）。加急持续与否
+  // 由 AI 每轮自选，不是固定窗口。
+  {
+    const urgency = typeof j.urgency === 'string' ? j.urgency.trim().toLowerCase() : '';
+    const gap = urgencyGapMs(urgency, cfg, chat.contactId);
+    if (gap !== null) {
+      writeRt((r) => {
+        const w = readWatch(r);
+        return { watch: { ...w, nextGapMs: gap } };
+      });
+    }
   }
 
   let locked = false;
@@ -1959,19 +2024,20 @@ async function runJealousyPatrol(l: JealousyLock): Promise<void> {
 
 // ---------------- v2.0 暗中观察引擎（定时查岗 · 赛博伴侣核心） ----------------
 
-/** 观察决策输出（LLM JSON：act 四选一 + 可选拉回/怀疑/截屏偷窥） */
+/** 观察决策输出（LLM JSON：act 四选一 + 可选拉回/加急度/截屏偷窥） */
 interface WatchDecision {
   act: 'quiet' | 'warn' | 'lock' | 'peek';
   message: string;
   messages: string[];
   lockPkg: string | null;
   lockMin: number | 'coaxed' | null;
-  suspect: boolean;
+  /** v7 加急度（AI 自选：immediate/soon/skip；取代旧 suspect 布尔 + 30 分钟固定窗口） */
+  urgency: string;
   pullback: boolean;
 }
 
 /**
- * 暗中观察主流程（每 watchMin 一轮；主动查岗窗口内 3 分钟一轮）：
+ * 暗中观察主流程（档位为基线；AI 输出 urgency 决定加急节奏）：
  * 采集情报（模式隔离）→ 结合【人设+记忆+上下文+焦虑值】LLM 决策 → 执行
  * （quiet 静默 / warn 吃醋警告 / lock 锁应用 / peek 截屏偷窥真机屏幕）。
  */
@@ -2011,7 +2077,9 @@ async function runJealousyWatch(): Promise<void> {
     charName: contact.name,
     cause: 'watch',
     senseMode: cfg.senseMode,
-    allowScreenshot: peekAvailableFor(cfg),
+    // v7 联系人级门禁：截屏偷窥按联系人覆盖 + 黑名单内容分级（黑名单内 App 绝不读内容）
+    allowScreenshot:
+      peekAvailableFor(cfg, contact.id) && (intel.fgPkg ? isContentReadableForContact(intel.fgPkg, contact.id) : true),
   });
   const shownNotifyKeys = endNotifyCollect();
   const sweepBlock = renderSweepBlock(sweep, 'watch');
@@ -2023,8 +2091,10 @@ async function runJealousyWatch(): Promise<void> {
   const idleMin = Math.max(0, Math.round((Date.now() - axRaw.lastUserAt) / 60_000));
   const fgName = intel.fgPkg ? pkgDisplayName(intel.fgPkg) : '主屏/桌面';
   const canLock = canLockPkgInMode(intel.fgPkg, cfg);
-  const peekAvailable = cfg.senseMode === 'device' && cfg.peekEnabled;
-  const suspectWindowOn = cfg.autoWatch && Date.now() < w0.suspectUntil;
+  // v7 联系人级截屏偷窥 + 黑名单内容分级（黑名单内 App 绝不读内容）
+  const peekAvailable = peekAvailableFor(cfg, contact.id) && (intel.fgPkg ? isContentReadableForContact(intel.fgPkg, contact.id) : true);
+  // v7 加急态：上轮 urgency 决定的短间隔还生效着（AI 每轮自选，非固定窗口）
+  const urgencyActive = (w0.nextGapMs ?? 0) > 0;
 
   const { memChatRecallBlock } = await import('@/lib/memory');
   const system = [
@@ -2038,7 +2108,7 @@ async function runJealousyWatch(): Promise<void> {
           cfg.senseMode === 'device' ? '真实手机' : '网页手机'
         }真实状态（系统实时采集，不是 TA 告诉你的）：既有全维感知（通知栏/剪贴板/屏幕电源/正在播放/通话/键盘等，你自己发的通知已被系统自动过滤掉），也有你动用全部工具查到的证据（今日各应用使用时长/最近用过哪些应用/已安装应用清单与冻结状态/今日日程/备忘录待办/天气/电量/音量${cfg.senseMode === 'device' ? '/真机通知栏/截屏偷窥' : ''}）。你要决定下一步怎么做。`,
         '严格只输出一个 JSON 对象（不要任何其他文字、不要 markdown 代码块包裹）：',
-        '{"act": "quiet 或 warn 或 lock 或 peek", "message": "发给 TA 的话（可为空字符串=这轮不说话）", "messages": ["可选：想连环轰炸就给 3~10 条短消息（一条一句，把查到的真实证据用进去）"], "lockMin": 锁多久, "suspect": true 或 false, "reasonCode": "理由码（从枚举里选）", "personaBasis": "人设依据，20字以内"}',
+        '{"act": "quiet 或 warn 或 lock 或 peek", "message": "发给 TA 的话（可为空字符串=这轮不说话）", "messages": ["可选：想连环轰炸就给 3~10 条短消息（一条一句，把查到的真实证据用进去）"], "lockMin": 锁多久, "urgency": "immediate 或 soon 或 skip", "reasonCode": "理由码（从枚举里选）", "personaBasis": "人设依据，20字以内"}',
         // v6.4 决策一致性：结构化理由码 + 人设依据（few-shot 源，防人设漂移）
         `reasonCode 从这些里选一个：${REASON_CODES.map((c) => `${c}(${REASON_CODE_LABELS[c as ReasonCode]})`).join('、')}。`,
         'personaBasis 填你做这个决定依据的性格/人设条款（20 字以内）——它会沉淀进你的处事风格记录，同类事件保持一致力度。',
@@ -2051,8 +2121,9 @@ async function runJealousyWatch(): Promise<void> {
           peekAvailable
             ? 'act=peek：你怀疑 TA 在做坏事（看不该看的/跟别人聊）——静默截屏 TA 的真实手机屏幕，识图模型会告诉你 TA 在看什么，然后你拿着真凭实据发消息（如「别以为我不知道你在看什么。」）。'
             : '（截屏偷窥当前不可用：网页模式无此通道，或设置里关了。）',
-          `suspect=true：你觉得 TA 形迹可疑、想接下来加紧盯梢——系统接下来 ${WATCH_SUSPECT_MIN} 分钟一次替你反复查岗（持续半小时）；false=正常节奏。${
-            suspectWindowOn ? '（你此前已标记怀疑，加急窗口进行中）' : ''
+          // v7 加急度（机主令：去硬编码——是否加急、多急，由 AI 按人设+记忆+上下文自定）
+          `urgency（加急度，由你自己决定，不固定）：immediate=约 90 秒后系统再替你看一眼（你此刻高度怀疑/TA 刚说要去找别人）；soon=加密一档（观察间隔减半，你心里不踏实但没那么急）；skip=正常节奏（这事不值得加急）。同一情境两次可以不同——TA 刚解释过的事别反复加急追问；你记忆里 TA 撒过谎就查得更紧；粘人型和大度型的基线本来就不同。${
+            urgencyActive ? '（你上一轮标记了加急，加急节奏进行中——冷静了就选 skip 回正常节奏）' : ''
           }`,
         ].join('\n'),
         'message 按你的人设来（吃醋/撒娇/质问/阴阳怪气/心软都行）；quiet 时 message 给空字符串。别每轮都发消息——TA 正常时安静地看着就好，别当骚扰狂。',
@@ -2075,7 +2146,7 @@ async function runJealousyWatch(): Promise<void> {
     `【第 ${w0.count + 1} 次暗中观察】（${cfg.senseMode === 'device' ? '真实手机' : '网页手机'}实时采集）`,
     `【TA 此刻的状态】\n${intel.lines.join('\n')}`,
     sweepBlock,
-    suspectWindowOn ? `（加急观察窗口进行中：你之前怀疑 TA 做坏事，系统正每 ${WATCH_SUSPECT_MIN} 分钟替你查一次）` : '',
+    urgencyActive ? '（加急节奏进行中：你上一轮选了加急——这一轮冷静了就选 skip 回正常节奏，不用一直紧绷）' : '',
     // v6.4 承诺记录（查岗话术随记忆升级）+ few-shot（处事风格前后一致）+ 钝感线索
     promiseRecallBlock(chat.contactId),
     dullnessRecallBlock(),
@@ -2111,16 +2182,21 @@ async function runJealousyWatch(): Promise<void> {
         : typeof j.lockMin === 'string' && /coaxed|哄好/.test(j.lockMin)
             ? 'coaxed'
             : null,
-    suspect: j.suspect === true,
+    // v7 加急度（取代旧 suspect 布尔 + 固定 30 分钟窗口）
+    urgency: typeof j.urgency === 'string' ? j.urgency.trim().toLowerCase().slice(0, 16) : '',
     pullback: j.pullback === true,
   };
 
-  // suspect → 主动查岗加急窗口（autoWatch 开）
-  if (dec.suspect && cfg.autoWatch) {
-    writeRt((r) => {
-      const w = readWatch(r);
-      return { watch: { ...w, suspectUntil: Date.now() + WATCH_SUSPECT_WINDOW_MS } };
-    });
+  // v7 urgency → 下一轮观察间隔（immediate→90s / soon→档位一半 / skip→归零；
+  // AI 未输出则保持不动——加急持续与解除都由 AI 每轮自选，不是固定窗口）
+  {
+    const gap = urgencyGapMs(dec.urgency, cfg, chat.contactId);
+    if (gap !== null) {
+      writeRt((r) => {
+        const w = readWatch(r);
+        return { watch: { ...w, nextGapMs: gap } };
+      });
+    }
   }
 
   // peek（截屏偷窥）：无障碍静默截屏 + VLM 看一眼 → 描述回填 message 依据 + 截图留存（发进聊天质问）

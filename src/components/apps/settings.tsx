@@ -23,8 +23,8 @@ import { VisionPage } from './settings/vision';
 import { ImageGenPage } from './settings/imagegen';
 import { LockPage } from './settings/lock';
 import { PwaInstallPage } from './settings/pwa';
-// Task 2 应用感知与隐私：两级隐私开关（总开关+黑名单）设置页
-import { PrivacyPage } from './settings/privacy';
+// v7 sense-refactor（机主令）：应用感知与隐私整块从全局设置下线——迁入聊天设置
+// （按联系人隔离，见 components/apps/contact-sense-privacy-section.tsx）；这里不再挂载。
 import { AboutPage, AccountSwitchPage, ProfilePage } from './settings/profile';
 import { VoicePage } from './settings/voice';
 import { FontPage } from './settings/fonts';
@@ -47,7 +47,6 @@ export * from './settings/vision';
 export * from './settings/imagegen';
 export * from './settings/lock';
 export * from './settings/pwa';
-export * from './settings/privacy';
 export * from './settings/profile';
 export * from './settings/voice';
 export * from './settings/fonts';
@@ -132,7 +131,7 @@ export default function SettingsApp() {
   // 消费清空放到挂载后的 effect 里——渲染期间写 store 会触发「渲染中更新其它组件」告警。
   const [page, setPage] = useState<Page>(() => {
     const pending = useUI.getState().pendingSettingsPage;
-    if (pending && ['root', 'account', 'profile', 'theme', 'notification', 'wallpaper', 'font', 'api', 'vision', 'imggen', 'voice', 'about', 'lock', 'prompts', 'autonomy', 'voiceagent', 'appupdate', 'cloud', 'userdoc', 'mcp', 'privacy'].includes(pending)) {
+    if (pending && ['root', 'account', 'profile', 'theme', 'notification', 'wallpaper', 'font', 'api', 'vision', 'imggen', 'voice', 'about', 'lock', 'prompts', 'autonomy', 'voiceagent', 'appupdate', 'cloud', 'userdoc', 'mcp'].includes(pending)) {
       return pending as Page;
     }
     return 'root';
@@ -177,7 +176,6 @@ export default function SettingsApp() {
         {page === 'voiceagent' && <AgentVoicePage onBack={() => setPage('root')} />}
         {page === 'appupdate' && <AppUpdatePage onBack={() => setPage('root')} />}
         {page === 'pwa' && <PwaInstallPage onBack={() => setPage('root')} />}
-        {page === 'privacy' && <PrivacyPage onBack={() => setPage('root')} />}
       </IOSScreen>
     </div>
   );

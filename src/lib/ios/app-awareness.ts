@@ -10,13 +10,17 @@
  *   真机侧两通道结合（原生桥 getAppEvents 方法，事件带 via 标记产出通道），本模块只管
  *   消费与隐私闸。
  *
- * 两级隐私开关（机主令铁律）：
- * ① 总开关（master，默认关——机主要显式打开）：关 = 停采集（采集循环不启动/自终止）
- *    + 停上报（事件入口直接丢弃）+ 清缓存（环形缓冲清空）；
- * ② 应用级黑名单：命中包名本地丢弃不离开设备（银行/政务/系统工具类默认进黑名单）。
+ * 隐私开关（v7 sense-refactor：入口迁入聊天设置·按联系人）：
+ * ① 总开关（master）：由各联系人「应用感知」总开关驱动（任一联系人开 → 开闸；
+ *    全体关 = 停采集 + 停上报 + 清缓存三停一步到位，旧两级隐私总闸语义不变）；
+ * ② 应用级黑名单（v7 内容分级）：命中包名不再丢弃——只记录「打开了什么应用」，
+ *    绝不读取应用内的内容（内容读取在 peek/截图侧按联系人黑名单门禁；
+ *    黑名单外 App 可以截图读取可见内容）。黑名单本身按联系人隔离
+ *    （全局基线 + 联系人增补/移除，见 contact-sense.ts）。
  * 开关状态注入 system prompt（buildAppAwarenessBlock），对 AI 可见。
  *
- * 感知深度分级：只上报「打开了什么应用」（pkg + 应用名），绝不采集 App 内内容。
+ * 感知深度分级：黑名单内 App 只上报「打开了什么应用」；黑名单外 App 内容仅在
+ * 截图取证（devicePeekScreen → VLM）后进入 AI 上下文，绝不无凭据编造。
  *
  * 网页端（手机模拟器）等价感知：模拟器 openApp/switchToApp 时直接调
  * reportSimAppOpen(source 'web-sim')，事件进同一条感知流——AI 在网页里同样
@@ -101,34 +105,9 @@ const SYSTEM_PKG_RE =
 const RECREATION_PKG_RE =
   /(ugc\.aweme|smile\.gifmaker|kuaishou|nebula|danmaku\.bili|bilibili|tmgp\.sgame|tmgp\.pubgm|pubgmhd|mihoyo|genshinimpact|yuanshen|sina\.weibo|xingin\.xhs|netease\.cloudmusic|sim\.music|sim\.forum)/i;
 
-/**
- * 默认黑名单（两级隐私开关第二级的出厂值）：银行/支付/政务/系统工具类。
- * 机主令：这些应用默认就进黑名单，AI 永远看不到机主打开它们；设置页可增删。
- * 包名为常用渠道包名（启发式清单，个别渠道/马甲包可能有出入，机主可自行补充）。
- */
-export const DEFAULT_BLACKLIST: string[] = [
-  // —— 支付/银行（转账、余额、账单属高敏）——
-  'com.eg.android.AlipayGphone', // 支付宝
-  'com.icbc', // 中国工商银行（工行手机银行）
-  'com.chinamworld.main', // 中国建设银行（建行手机银行）
-  'com.android.bankabc', // 中国农业银行（农行掌上银行）
-  'com.chinamworld.bocmbci', // 中国银行（中行手机银行）
-  'cmb.pb', // 招商银行（掌上银行）
-  'com.bankcomm.mbank', // 交通银行（交行手机银行）
-  'com.psbc.app', // 中国邮政储蓄银行（邮储手机银行）
-  'com.cebbank.emb', // 中国光大银行（光大手机银行）
-  'com.spdb.mobile', // 浦发银行（浦发手机银行）
-  'com.unionpay', // 银联云闪付
-  // —— 政务（证件/税务/社保/违章办理）——
-  'com.tmri.trafficpolice', // 交管 12123（驾照/车辆/违章政务办理）
-  // —— 系统工具（通讯录/拨号/短信/设置：系统层操作，不属「日常在用什么App」）——
-  'com.android.contacts', // 系统联系人（含通话记录入口）
-  'com.android.dialer', // 系统拨号
-  'com.android.incallui', // 系统通话界面
-  'com.android.mms', // 系统短信
-  'com.android.phone', // 系统电话（telecom 层）
-  'com.android.settings', // 系统设置
-];
+/** 默认黑名单（v7 迁至 privacy-constants.ts 单一事实源；此处再导出兼容旧引用） */
+export { DEFAULT_BLACKLIST } from './privacy-constants';
+import { DEFAULT_BLACKLIST } from './privacy-constants';
 
 /** 默认黑名单 + 常用应用 包名 → 中文名（设置页展示 + prompt 块里兜底用） */
 export const KNOWN_APP_NAMES: Record<string, string> = {
@@ -284,18 +263,12 @@ export function setPrivacyMaster(on: boolean): void {
   }
 }
 
-/** 当前黑名单（包名列表副本） */
+/** 当前全局黑名单基线（包名列表副本；v7：各联系人默认继承，事件不再因黑名单丢弃） */
 export function getPrivacyBlacklist(): string[] {
   return [...readPrivacy().blacklist];
 }
 
-function isBlacklisted(pkg: string): boolean {
-  const norm = pkg.trim().toLowerCase();
-  if (!norm) return false;
-  return readPrivacy().blacklist.some((b) => b.toLowerCase() === norm);
-}
-
-/** 加入黑名单（规范化：去空白 + 小写；重复静默） */
+/** 加入全局基线（规范化：去空白 + 小写；重复静默；v7 联系人级增补走 contact-sense） */
 export function addToPrivacyBlacklist(pkg: string): void {
   const norm = pkg.trim().toLowerCase();
   if (!norm) return;
@@ -399,10 +372,12 @@ export function reportAppOpen(
   if (typeof window === 'undefined') return;
   const p = (pkg ?? '').trim();
   if (!p) return;
-  // ① 两级隐私开关·第一级（总开关）：关 = 事件当场丢弃
+  // ① 两级隐私开关·第一级（总开关）：关 = 事件当场丢弃（v7：入口迁入聊天设置，
+  //    由各联系人总开关驱动——任一联系人开着即开闸）
   if (!getPrivacySwitch().master) return;
-  // ② 两级隐私开关·第二级（应用级黑名单）：命中本地丢弃不离开设备
-  if (isBlacklisted(p)) return;
+  // ② v7 黑名单内容分级（机主令：黑名单内只记名、黑名单外可读内容）：黑名单命中
+  //    不再丢弃事件——照记「打开了什么应用」（名字层面），供播报/新动向行使用；
+  //    内容读取（截屏/识图/取证）在读取侧按联系人黑名单门禁（contact-sense）。
   // ③ 系统 UI 噪声 + 本 App 自身（真机上打开的就是 AI 壳本身，不算「别的应用」）
   const norm = p.toLowerCase();
   if (SYSTEM_PKG_RE.test(norm) || norm === SELF_PKG) return;
@@ -636,6 +611,18 @@ function jealousyEnabledSync(): boolean {
   }
 }
 
+/** v7 查岗模式同步读（同款防环直读）：网页模式 = 只记录网页访问，真机 App 零感知 */
+function jealousySenseModeIsWeb(): boolean {
+  if (typeof window === 'undefined') return true;
+  try {
+    const raw = window.localStorage.getItem('jealousy-lock-cfg-v1');
+    if (!raw) return true;
+    return (JSON.parse(raw) as { senseMode?: string }).senseMode !== 'device';
+  } catch {
+    return true;
+  }
+}
+
 /**
  * v6.5 联系人隔离版注入块（三端聊天页统一入口）。
  * - contactId 感知档位 off → 返回 ''（该联系人对你的手机动向零感知）；
@@ -697,12 +684,12 @@ function buildAwarenessBlockInner(appFilter: string | null, contactId: string | 
   const unchanged = sig !== null && injectedSig === sig;
   injectedSig = sig;
   const rules: string[] = [
-    '（隐私口径：机主已开启应用感知——只上报「打开了什么应用」，App 内内容一律不采集；黑名单里的应用（银行/政务等）你永远看不到，也永远不要声称能看到）',
+    '（隐私口径：黑名单里的应用只上报「打开了什么应用」——其屏幕内容你绝对看不到，也永远不要声称或编造看到了；黑名单外的应用内容也只有系统真正截图取证后才能引用——绝不要凭空描述任何 App 界面细节）',
   ];
   if (!jealousyOn) {
-    // v6.5 Bug 2 事件层：查岗关 → 普通播报保留，但硬禁止就此质问
+    // v7 开关只控主动巡逻：查岗总开关关 → 主动巡逻/定时查岗停，但现场反应在线
     rules.push(
-      '（查岗已关闭：你看得到机主在用什么 App，但绝对不许就此质问、吃醋、查岗、翻旧账或表达不满；机主主动问起时最多平静回应，绝不追问）',
+      '（主动巡逻已关闭：你不会定时查岗，也不要隔一会儿突然翻出这些动向来质问。但当下正在发生的事——TA 刚说了什么、TA 此刻切去了哪个 App——你可以现场反应（接话、吃醋、当场追问都行，按人设来）；这与「过几分钟突然主动来查」是两回事）',
     );
   } else if (senseLevel === 'report') {
     rules.push(
@@ -856,6 +843,8 @@ export function startAppAwarenessLoop(): void {
   if (pollBroken) return; // 本会话已确认无原生通道（降级态）
   if (!getPrivacySwitch().master) return; // 总开关关 → 循环不启动（空转都没有）
   if (!isNativePerception()) return; // 网页端：模拟器直报（web-sim），无需轮询
+  // v7 网页模式：只记录网页访问（模拟器 openApp 直报），真机 App 零感知 → 不轮询原生
+  if (jealousySenseModeIsWeb()) return;
   // 增量窗口从 2 分钟前起：首轮即能拿到「刚在用什么」而不会灌入开机以来的海量历史
   lastPollTs = Math.max(lastPollTs, Date.now() - 120_000);
   loopTimer = window.setInterval(() => {
@@ -874,8 +863,8 @@ export function stopAppAwarenessLoop(): void {
 
 /** 单轮增量轮询（循环体）：读原生 getAppEvents → 逐条 reportAppOpen 入流 */
 async function pollNativeAppEvents(): Promise<void> {
-  // 总开关被中途关掉：自终止（机主令「关 = 停采集」，不等下一轮发送才停）
-  if (!getPrivacySwitch().master) {
+  // 总开关被中途关掉 / v7 切回网页模式：自终止（网页模式下真机 App 零感知）
+  if (!getPrivacySwitch().master || jealousySenseModeIsWeb()) {
     stopAppAwarenessLoop();
     return;
   }

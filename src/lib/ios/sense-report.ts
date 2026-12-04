@@ -26,12 +26,12 @@
 
 import { genId } from './db';
 import { kvGet, kvSet } from './idb-kv';
-import { isSenseVisibleForContact } from './contact-sense';
+import { isSenseVisibleForContact, reportPolicyOf } from './contact-sense';
 import { contactAppChannelOf } from './app-awareness';
 
-/** 同 App 播报去重窗口 */
+/** 同 App 播报去重窗口（merged 档用） */
 const SAME_PKG_DEDUP_MS = 3 * 60_000;
-/** 播报风暴收口（连开几个 App，只播最后一个） */
+/** 播报风暴收口（连开几个 App，只播最后一个；merged 档用） */
 const BURST_COLLAPSE_MS = 30_000;
 
 /** 播报节流态（内存即可——刷页重播一次无害且自然） */
@@ -85,24 +85,38 @@ export function noteAppOpenedForReport(pkg: string, label: string): void {
         // 通讯 App 隔离：A 不该知道你切去和B聊——QQ/微信事件只播给通道匹配的联系人
         const ch = contactAppChannelOf(p);
         if (ch && ch !== chat.app) return;
+        // v7 播报策略（按联系人独立）：off=不播 / all=每次都播 / merged=去重+风暴收口
+        const policy = reportPolicyOf(chat.contactId);
+        if (policy === 'off') return;
         const lb = (label ?? '').trim() || p;
-        // 防刷屏：同 pkg 3 分钟内不重复
         const now = Date.now();
-        const last = lastReport.get(p) ?? 0;
-        if (now - last < SAME_PKG_DEDUP_MS) return;
-        lastReport.set(p, now);
-        // 风暴收口：30 秒内的连续打开只播最后一个（防切换刷屏）
-        burstPending = { app: chat.app, contactId: chat.contactId, label: lb };
-        if (burstTimer) clearTimeout(burstTimer);
-        burstTimer = setTimeout(() => {
-          burstTimer = null;
-          const b = burstPending;
-          burstPending = null;
-          if (!b) return;
-          const sessionKey = b.app === 'wx' ? `wx:${b.contactId}` : b.app === 'qq' ? `qq:${b.contactId}` : `sms:c:${b.contactId}`;
+        if (policy === 'merged') {
+          // 防刷屏：同 pkg 3 分钟内不重复
+          const last = lastReport.get(p) ?? 0;
+          if (now - last < SAME_PKG_DEDUP_MS) return;
+          lastReport.set(p, now);
+        }
+        const sessionKey = chat.app === 'wx' ? `wx:${chat.contactId}` : chat.app === 'qq' ? `qq:${chat.contactId}` : `sms:c:${chat.contactId}`;
+        const push = (): void => {
           // 机主视角播报（机主令原文口径：「我打开了xx」）
-          pushSysRow(sessionKey, `我打开了${b.label}`);
-        }, BURST_COLLAPSE_MS);
+          pushSysRow(sessionKey, `我打开了${lb}`);
+        };
+        if (policy === 'merged') {
+          // 风暴收口：30 秒内的连续打开只播最后一个（防切换刷屏）
+          burstPending = { app: chat.app, contactId: chat.contactId, label: lb };
+          if (burstTimer) clearTimeout(burstTimer);
+          burstTimer = setTimeout(() => {
+            burstTimer = null;
+            const b = burstPending;
+            burstPending = null;
+            if (!b) return;
+            const sk = b.app === 'wx' ? `wx:${b.contactId}` : b.app === 'qq' ? `qq:${b.contactId}` : `sms:c:${b.contactId}`;
+            pushSysRow(sk, `我打开了${b.label}`);
+          }, BURST_COLLAPSE_MS);
+        } else {
+          // all：每次打开都立刻播（同 pkg 2 秒内同一次打开已在事件入口去重）
+          push();
+        }
       })
       .catch(() => null);
   } catch {

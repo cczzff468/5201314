@@ -8,9 +8,9 @@
  * - v2.0 查岗模式选择：网页模式（TA 只读网页手机内部状态，只锁网页内 App，图标变灰）/
  *   真机模式（使用情况访问+无障碍服务读真实手机前台应用/使用时长；全屏遮罩拦住被锁
  *   应用、拽回本 APP、无障碍静默截屏 + 识图偷窥；浏览器打开自动降级，如实回报不冒充）；
- * - v2.0 观察参数：暗中观察间隔 watchMin（5~120 分钟，默认 15）/ 主动查岗 autoWatch
- *   （TA 怀疑你做坏事时 30 分钟加急、每 3 分钟一次）/ 截屏偷窥 peekEnabled（仅真机）/
- *   AI 自定锁定时长 lockMinByAi（3/5/15/30 分钟、直到哄好；关=固定 countdownMin）；
+ * - v7 sense-refactor：查岗频次/截屏偷窥/主动查岗/钝感力四块 UI 从本卡下线——
+ *   频次与截屏偷窥迁入「应用感知（本联系人）」卡（按联系人隔离）；主动查岗与
+ *   钝感系数彻底下线（加急度由 AI 决策输出 urgency；钝感固定内部 0.3 人设驱动）；
  * - v2.0「立刻替 TA 查一次岗」按钮：jealousyWatchNow 无视间隔强制跑一轮暗中观察，
  *   即时反馈 quiet/warn/lock/peek 徽章 + 情报摘要（ran=false 显示原因文案；10s 节流在库内）；
  * - v1.9.43 原生吃醋守护状态行（真机模式）：动态探测原生前台服务——锁到期自动解锁 /
@@ -26,11 +26,8 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { JealousyGuardStatusResult } from '@/lib/ios/native-perception';
 import {
-  Camera,
-  Clock,
-  Eye,
-  Feather,
   Heart,
+  Eye,
   Magnet,
   Minus,
   Monitor,
@@ -328,77 +325,7 @@ export function JealousyLockSection({
 
           <div className={`border-t ${dividerCls}`} />
 
-          {/* v6.3 sense-final 查岗频次档位（机主令：关 / 每10分 / 每20分 / 每30分 / 每小时 / 自定义） */}
-          <div className="w-full px-4 py-2.5">
-            <span className="flex min-w-0 items-center gap-2.5">
-              <Clock size={17} strokeWidth={1.9} className="shrink-0 text-black/50 dark:text-white/50" aria-hidden />
-              <span className="min-w-0">
-                <span className="block text-[14.5px]">查岗频次</span>
-                <span className="mt-0.5 block text-[11.5px] leading-tight text-black/40 dark:text-white/40">
-                  TA 每隔多久暗中观察一次（会话活跃中自动跳过，绝不重复查岗）
-                </span>
-              </span>
-            </span>
-            <div className="mt-2 flex flex-wrap gap-1.5" role="radiogroup" aria-label="查岗频次档位">
-              {([
-                ['off', '关'],
-                ['10', '每10分'],
-                ['20', '每20分'],
-                ['30', '每30分'],
-                ['60', '每小时'],
-                ['custom', '自定义'],
-              ] as const).map(([tier, label]) => (
-                <button
-                  key={tier}
-                  type="button"
-                  role="radio"
-                  aria-checked={cfg.watchTier === tier}
-                  data-testid={`${prefix}-watch-tier-${tier}`}
-                  onClick={() => patch({ watchTier: tier })}
-                  className={`min-h-[36px] rounded-full border px-3 text-[12.5px] transition-colors ${
-                    cfg.watchTier === tier
-                      ? 'border-[#ff5c8a] bg-[#fff0f4] text-[#c2255c] dark:border-[#ff5c8a]/70 dark:bg-[#ff5c8a]/[0.14] dark:text-[#ffb3c8]'
-                      : 'border-black/[0.12] text-black/60 active:bg-black/[0.04] dark:border-white/[0.16] dark:text-white/60 dark:active:bg-white/[0.08]'
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-            {cfg.watchTier === 'custom' ? (
-              <div className="mt-2.5">
-                <Stepper
-                  label="自定义间隔"
-                  hint="每隔多久看一眼（默认 15）"
-                  value={cfg.watchMin}
-                  min={5}
-                  max={120}
-                  step={5}
-                  unit="分钟"
-                  testId={`${prefix}-watch-min`}
-                  onChange={(v) => patch({ watchMin: v })}
-                />
-              </div>
-            ) : null}
-          </div>
-
-          <div className={`border-t ${dividerCls}`} />
-
-          {/* v2.0 主动查岗 */}
-          <div className="flex w-full items-center justify-between gap-3 px-4 py-2.5">
-            <span className="flex min-w-0 items-center gap-2.5">
-              <Clock size={17} strokeWidth={1.9} className="shrink-0 text-black/50 dark:text-white/50" aria-hidden />
-              <span className="min-w-0">
-                <span className="block text-[14.5px]">主动查岗</span>
-                <span className="mt-0.5 block text-[11.5px] leading-tight text-black/40 dark:text-white/40">
-                  怀疑你时 30 分钟内加急查岗
-                </span>
-              </span>
-            </span>
-            <ChatToggle on={cfg.autoWatch} onChange={(v) => patch({ autoWatch: v })} accent="#ff5c8a" testId={`${prefix}-autowatch-toggle`} label="主动查岗" />
-          </div>
-
-          {/* v6.4 sense-live 事件直通（主动查岗成立的命脉：切走事件 3 秒内到 TA 脑子） */}
+          {/* v6.4 事件直通（主动查岗成立的命脉：切走事件 3 秒内到 TA 脑子） */}
           <div className="flex w-full items-center justify-between gap-3 px-4 py-2.5">
             <span className="flex min-w-0 items-center gap-2.5">
               <Zap size={17} strokeWidth={1.9} className="shrink-0 text-black/50 dark:text-white/50" aria-hidden />
@@ -411,38 +338,6 @@ export function JealousyLockSection({
             </span>
             <ChatToggle on={cfg.eventReact} onChange={(v) => patch({ eventReact: v })} accent="#ff5c8a" testId={`${prefix}-eventreact-toggle`} label="事件直通" />
           </div>
-
-          {/* v6.4 钝感力（小事装傻、大事必抓） */}
-          <div className="flex w-full items-center justify-between gap-3 px-4 py-2.5">
-            <span className="flex min-w-0 items-center gap-2.5">
-              <Feather size={17} strokeWidth={1.9} className="shrink-0 text-black/50 dark:text-white/50" aria-hidden />
-              <span className="min-w-0">
-                <span className="block text-[14.5px]">钝感力</span>
-                <span className="mt-0.5 block text-[11.5px] leading-tight text-black/40 dark:text-white/40">
-                  小事装傻、偶尔装作刚发现（大事必抓）
-                </span>
-              </span>
-            </span>
-            <ChatToggle on={cfg.dullnessEnabled} onChange={(v) => patch({ dullnessEnabled: v })} accent="#ff5c8a" testId={`${prefix}-dullness-toggle`} label="钝感力" />
-          </div>
-          {cfg.dullnessEnabled ? (
-            <>
-              <div className={`border-t ${dividerCls}`} />
-              <Stepper
-                label="钝感系数"
-                hint="越大越容易「装没看见」（0.45=约一半小事不吭声）"
-                value={Math.round(cfg.dullness * 20)}
-                min={0}
-                max={10}
-                step={1}
-                unit="/10"
-                testId={`${prefix}-dullness-level`}
-                onChange={(v) => patch({ dullness: v / 20 })}
-              />
-            </>
-          ) : null}
-
-          <div className={`border-t ${dividerCls}`} />
 
           {/* v6.4 安全词（优先级最高：喊出即全解锁 + 暂停一切主动决策 90 秒） */}
           <div className="flex w-full items-center justify-between gap-3 px-4 py-2.5">
@@ -482,28 +377,9 @@ export function JealousyLockSection({
             </div>
           ) : null}
 
-          {/* v2.0 截屏偷窥（仅真机模式显示） */}
-          {deviceSense ? (
-            <>
-              <div className={`border-t ${dividerCls}`} />
-              <div className="flex w-full items-center justify-between gap-3 px-4 py-2.5">
-                <span className="flex min-w-0 items-center gap-2.5">
-                  <Camera size={17} strokeWidth={1.9} className="shrink-0 text-black/50 dark:text-white/50" aria-hidden />
-                  <span className="min-w-0">
-                    <span className="block text-[14.5px]">截屏偷窥</span>
-                    <span className="mt-0.5 block text-[11.5px] leading-tight text-black/40 dark:text-white/40">
-                      无障碍静默截屏你的真实手机屏幕
-                    </span>
-                  </span>
-                </span>
-                <ChatToggle on={cfg.peekEnabled} onChange={(v) => patch({ peekEnabled: v })} accent="#ff5c8a" testId={`${prefix}-peek-toggle`} label="截屏偷窥" />
-              </div>
-            </>
-          ) : null}
-
           <div className={`border-t ${dividerCls}`} />
 
-          {/* 阈值配置 */}
+          {/* 阈值配置（v7：截屏偷窥与查岗频次已迁入「应用感知（本联系人）」卡） */}
           <Stepper label="连续刷娱乐触发" value={cfg.entertainMin} min={5} max={180} step={5} unit="分钟" onChange={(v) => patch({ entertainMin: v })} />
           <Stepper label="焦虑危险阈值" value={cfg.anxietyThreshold} min={50} max={100} step={5} unit="/100" onChange={(v) => patch({ anxietyThreshold: v })} />
 
