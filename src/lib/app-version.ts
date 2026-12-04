@@ -11,9 +11,9 @@
  */
 
 /** 当前最新版本（纯网页热更时与 APK versionName 可短暂不同步，下次重打 APK 对齐） */
-export const APP_VERSION = '4.3.0';
+export const APP_VERSION = '4.4.0';
 /** 版本号数字（与 android-shell versionCode 保持一致；覆盖安装要求只增不减；纯网页热更不动） */
-export const APP_VERSION_CODE = 105;
+export const APP_VERSION_CODE = 106;
 
 export interface AppReleaseNote {
   version: string;
@@ -24,6 +24,17 @@ export interface AppReleaseNote {
 
 /** 版本历史（新→旧；设置 › APP 更新 页渲染，最新一条即当前版本） */
 export const APP_RELEASE_NOTES: AppReleaseNote[] = [
+  {
+    version: '4.4.0',
+    date: '2026-12-05',
+    items: [
+      '【机主令「App 里上传图片也算打开」根修】新增打开会话闸（OpenSessionGate）：会话语义按机主令定——只有「打开 App → 返回桌面/后台 → 再点进去」才重新播报「打开了xx」；同一会话内一切窗口切换一律不触发',
+      '【根修】App 里上传图片弹出的系统相册/拍照/文件选择器 = 宿主 App 的过渡子窗口，不算「打开了新 App」；App 内返回后再上传图片，不会再重复显示一遍播报',
+      '【机主令「通知出现两个 APP 图标」根修】自定义通知布局删掉布局内图标位，只留 ROM 头部一枚；右侧 AI 头像改 40dp 圆形（小一点）',
+      '附：截屏/录屏/桌面类标签根滤，不再进入感知流',
+      '本版必须重装 APK：去 设置 › APP 更新 下载 v106 覆盖安装（数据不丢）；装完在 App 里上传一张图片验证不再误报，再回桌面重进 App 验证才重新播报',
+    ],
+  },
   {
     version: '4.3.0',
     date: '2026-12-05',
