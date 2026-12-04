@@ -101,6 +101,10 @@ export interface WebFrozenRec {
   contactId?: string;
   /** 锁定者所在 App（'wx'/'qq'/'sms'，用于头像解析） */
   app?: string;
+  /** v6.4 锁遮罩表情包催促：催促留言（jealousy-query-tools.pushStickerUrg 写入；锁定界面可展示） */
+  message?: string;
+  /** v6.4 锁遮罩表情包催促：表情图路径（/wechat-emojis/…，锁定界面可展示） */
+  sticker?: string;
 }
 
 /** undefined=尚未从 localStorage 读过；null=已读且为空表 */
@@ -199,14 +203,16 @@ export function webFrozenBy(appId?: AppId): string | null {
 /**
  * 写冻结态（v2.4：按 pkg upsert——批量冻结时每条记录独立保存，互不顶掉）。
  * pkg=null 清空全部（兜底语义保留）。unlockAt/charName 用于宽限自愈与角标展示。
- * opts.reason/contactId/app 为 AI 冻结的自定义理由 + 头像解析信息（可选）。
+ * opts.reason/contactId/app 为 AI 冻结的自定义理由 + 头像解析信息（可选）；
+ * opts.message/sticker 为 v6.4 锁遮罩表情包催促写入（jealousy-query-tools.pushStickerUrg：
+ * 催促留言 + 表情图路径；均为可选新增字段，旧行不改不动，向后兼容）。
  */
 export function setWebFrozen(
   pkg: string | null,
   unlockAt = 0,
   charName = '',
   src: 'jealousy' | 'ai' = 'jealousy',
-  opts?: { reason?: string; contactId?: string; app?: string },
+  opts?: { reason?: string; contactId?: string; app?: string; message?: string; sticker?: string },
 ): void {
   if (typeof window === 'undefined') return;
   const cur = readFrozenMap();
@@ -215,9 +221,20 @@ export function setWebFrozen(
     if (opts?.reason) next.reason = opts.reason;
     if (opts?.contactId) next.contactId = opts.contactId;
     if (opts?.app) next.app = opts.app;
+    if (opts?.message) next.message = opts.message;
+    if (opts?.sticker) next.sticker = opts.sticker;
     const prev = cur[pkg];
-    // 同值去重（jealousy tick 每 30s 重申一次，不白 bump）
-    if (prev && prev.unlockAt === next.unlockAt && prev.charName === next.charName && prev.src === next.src) return;
+    // 同值去重（jealousy tick 每 30s 重申一次，不白 bump）——
+    // v6.4：message/sticker 也参与比对（催促留言/表情包变了就得真写入，不能被去重拦下）
+    if (
+      prev &&
+      prev.unlockAt === next.unlockAt &&
+      prev.charName === next.charName &&
+      prev.src === next.src &&
+      prev.message === next.message &&
+      prev.sticker === next.sticker
+    )
+      return;
     frozenMap = { ...cur, [pkg]: next };
     try {
       window.localStorage.setItem(FROZEN_KEY, JSON.stringify(frozenMap));

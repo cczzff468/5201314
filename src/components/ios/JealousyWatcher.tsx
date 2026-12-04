@@ -19,6 +19,7 @@ import { useEffect } from 'react';
 import { runJealousyTick } from '@/lib/ios/jealousy-lock';
 import { initWebUsageLedger } from '@/lib/ios/web-usage-ledger';
 import { initAnxietyEvents } from '@/lib/ios/anxiety-events';
+import { startSenseExtrasEvents } from '@/lib/ios/sense-extras-events';
 
 /** tick 间隔（前台 30s；Worker 与主线程兜底同节拍） */
 const JEALOUSY_TICK_MS = 30_000;
@@ -39,6 +40,8 @@ export default function JealousyWatcher() {
     initWebUsageLedger();
     // v1.9.29：焦虑非时间事件引擎（论坛吃醋/朋友圈破防/刷App孤独；内部自带单例守卫）
     initAnxietyEvents();
+    // v6.4：横竖屏/游戏姿态感知事件（orientation 进 app-awareness 事件流；内部自带单例守卫）
+    startSenseExtrasEvents();
 
     const loop = async () => {
       if (stopped) return;

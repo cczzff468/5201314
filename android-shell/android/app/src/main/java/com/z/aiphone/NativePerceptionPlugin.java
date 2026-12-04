@@ -1,6 +1,7 @@
 package com.z.aiphone;
 
 import android.app.Activity;
+import android.app.AlarmManager;
 import android.app.AppOpsManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -8,6 +9,11 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.usage.UsageEvents;
 import android.app.usage.UsageStatsManager;
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothDevice;
+import android.bluetooth.BluetoothManager;
+import android.bluetooth.BluetoothProfile;
+import android.content.ActivityNotFoundException;
 import android.content.BroadcastReceiver;
 import android.content.ComponentName;
 import android.content.Context;
@@ -17,10 +23,12 @@ import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.content.res.Configuration;
 import android.database.Cursor;
 import android.graphics.drawable.Icon;
 import android.media.AudioManager;
 import android.net.Uri;
+import android.net.wifi.WifiManager;
 import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Environment;
@@ -2183,6 +2191,255 @@ public class NativePerceptionPlugin extends Plugin {
         }
     }
 
+    // ================= v2.7 真机感知扩展（Wi-Fi/蓝牙耳机 / 勿扰 / 下个闹钟 / 横竖屏 / 省电引导 / 耳机插拔） =================
+
+    /** 耳机插拔事件环形缓冲上限（超限丢最旧） */
+    private static final int HEADSET_EVENTS_CAP = 50;
+    /** 耳机插拔事件缓冲：元素 [0]=1 插入/0 拔出，[1]=epochMs（同步块保护；getHeadsetEvents 取后即清） */
+    private final List<long[]> headsetEvents = new ArrayList<>();
+    /** 耳机插拔广播 receiver（load() 注册 / handleOnDestroy() 反注册） */
+    private BroadcastReceiver headsetReceiver;
+
+    /**
+     * v2.7 Wi-Fi 名 + 蓝牙耳机连接名（吃醋查岗场景「TA 在哪个网、戴着谁的耳机」）：
+     *  - wifi：WifiManager.getConnectionInfo().getSSID()（去引号）。Android 8+ 无定位权限
+     *    时系统只回 &lt;unknown ssid&gt; → wifi="&lt;unknown&gt;" + note 说明需定位权限
+     *    （ACCESS_FINE_LOCATION 已在 Manifest 声明）；
+     *  - bt：BluetoothManager.getAdapter() 未开蓝牙 → null；Android 12+ 需 BLUETOOTH_CONNECT
+     *    运行时权限（SecurityException 降级 bt=null + note）。取 HEADSET + A2DP 两个音频
+     *    profile 的已连接设备名（SDK 无 BluetoothProfile.HEADPHONE 常量，A2DP 即立体声
+     *    蓝牙耳机通道）；蓝牙开着但没连耳机 → bt=null。
+     * → { wifi, bt, ok, note? }
+     */
+    @PluginMethod
+    public void getWifiBtState(PluginCall call) {
+        JSObject ret = new JSObject();
+        String note = null;
+        // ---- Wi-Fi SSID ----
+        String wifi = "<unknown>";
+        try {
+            WifiManager wm = (WifiManager) getContext().getApplicationContext()
+                    .getSystemService(Context.WIFI_SERVICE);
+            String ssid = wm == null ? null : wm.getConnectionInfo().getSSID();
+            if (ssid != null) ssid = ssid.replace("\"", "").trim();
+            if (ssid != null && !ssid.isEmpty() && !"<unknown ssid>".equalsIgnoreCase(ssid)) {
+                wifi = ssid;
+            } else {
+                note = "读 Wi-Fi 名需要定位权限（Android 8+ 系统限制，未授权时只回 <unknown ssid>）";
+            }
+        } catch (SecurityException se) {
+            wifi = "<unknown>";
+            note = "读 Wi-Fi 名需要定位权限（系统拒绝：" + se.getClass().getSimpleName() + "）";
+        } catch (Throwable t) {
+            wifi = "<unknown>";
+            note = "Wi-Fi 状态读取失败（" + t.getClass().getSimpleName() + "）";
+        }
+        // ---- 蓝牙耳机（HEADSET + A2DP profile 已连接设备名） ----
+        String bt = null;
+        try {
+            BluetoothManager bm = (BluetoothManager) getContext()
+                    .getSystemService(Context.BLUETOOTH_SERVICE);
+            BluetoothAdapter adapter = bm == null ? null : bm.getAdapter();
+            if (adapter != null && adapter.isEnabled()) {
+                List<BluetoothDevice> devs = new ArrayList<>();
+                try {
+                    devs.addAll(bm.getConnectedDevices(BluetoothProfile.HEADSET));
+                    devs.addAll(bm.getConnectedDevices(BluetoothProfile.A2DP));
+                } catch (SecurityException se) {
+                    // Android 12+ BLUETOOTH_CONNECT 运行时权限未授予（Manifest 已声明）
+                    devs.clear();
+                    note = "读蓝牙耳机名需要「附近的设备」运行时权限（Android 12+ BLUETOOTH_CONNECT，未授予）";
+                }
+                if (!devs.isEmpty()) {
+                    String name = null;
+                    try {
+                        name = devs.get(0).getName();
+                    } catch (SecurityException ignored) {
+                        // 同上：权限缺失时设备名也读不出（保持 bt=null 降级）
+                    } catch (Throwable ignored) {
+                    }
+                    bt = (name == null || name.isEmpty()) ? "已连接蓝牙耳机" : name;
+                }
+            }
+        } catch (Throwable t) {
+            bt = null; // 无蓝牙模块/系统服务不可用等，静默降级
+        }
+        ret.put("wifi", wifi);
+        ret.put("bt", bt == null ? JSONObject.NULL : bt);
+        ret.put("ok", true);
+        if (note != null) ret.put("note", note);
+        call.resolve(ret);
+    }
+
+    /**
+     * v2.7 勿扰模式状态：NotificationManager.getCurrentInterruptionFilter()
+     * == INTERRUPTION_FILTER_ALL → dnd=false（关闭）；其余（PRIORITY/NONE/ALARMS/UNKNOWN）
+     * → dnd=true，filter 给人话名。→ { dnd, filter }
+     */
+    @PluginMethod
+    public void getDndState(PluginCall call) {
+        JSObject ret = new JSObject();
+        boolean dnd;
+        String filter;
+        try {
+            NotificationManager nm = (NotificationManager) getContext()
+                    .getSystemService(Context.NOTIFICATION_SERVICE);
+            int f = nm == null ? NotificationManager.INTERRUPTION_FILTER_ALL
+                    : nm.getCurrentInterruptionFilter();
+            switch (f) {
+                case NotificationManager.INTERRUPTION_FILTER_ALL:
+                    dnd = false;
+                    filter = "关闭（全部提醒正常响）";
+                    break;
+                case NotificationManager.INTERRUPTION_FILTER_PRIORITY:
+                    dnd = true;
+                    filter = "仅优先级";
+                    break;
+                case NotificationManager.INTERRUPTION_FILTER_NONE:
+                    dnd = true;
+                    filter = "全部勿扰";
+                    break;
+                case NotificationManager.INTERRUPTION_FILTER_ALARMS:
+                    dnd = true;
+                    filter = "仅闹钟";
+                    break;
+                case NotificationManager.INTERRUPTION_FILTER_UNKNOWN:
+                default:
+                    dnd = true;
+                    filter = "未知（按勿扰处理）";
+                    break;
+            }
+        } catch (Throwable t) {
+            dnd = false;
+            filter = "读取失败（" + t.getClass().getSimpleName() + "）";
+        }
+        ret.put("dnd", dnd);
+        ret.put("filter", filter);
+        call.resolve(ret);
+    }
+
+    /**
+     * v2.7 下一个系统闹钟：AlarmManager.getNextAlarmClock().getTriggerTime()；
+     * 没设闹钟 → triggerAt=null label=null。label 在 Java 侧格式化为
+     * 「今天 07:30 / 明天 07:30 / 后天 07:30 / 3 天外 M月d日 HH:mm」人话。→ { triggerAt, label }
+     */
+    @PluginMethod
+    public void getNextAlarm(PluginCall call) {
+        JSObject ret = new JSObject();
+        try {
+            AlarmManager am = (AlarmManager) getContext().getSystemService(Context.ALARM_SERVICE);
+            AlarmManager.AlarmClockInfo next = am == null ? null : am.getNextAlarmClock();
+            if (next == null) {
+                ret.put("triggerAt", JSONObject.NULL);
+                ret.put("label", JSONObject.NULL);
+            } else {
+                long at = next.getTriggerTime();
+                ret.put("triggerAt", at);
+                ret.put("label", alarmHumanLabel(at));
+            }
+        } catch (Throwable t) {
+            ret.put("triggerAt", JSONObject.NULL);
+            ret.put("label", JSONObject.NULL);
+        }
+        call.resolve(ret);
+    }
+
+    /** 闹钟时刻人话化（SimpleDateFormat HH:mm + 今天/明天/后天判断；复用 startOfDay 对齐零点） */
+    private String alarmHumanLabel(long triggerAt) {
+        try {
+            long nowDay = startOfDay(System.currentTimeMillis());
+            long atDay = startOfDay(triggerAt);
+            long diffDays = Math.round((atDay - nowDay) / 86_400_000.0);
+            String hm = new SimpleDateFormat("HH:mm", Locale.CHINA).format(new Date(triggerAt));
+            if (diffDays <= 0) return "今天 " + hm;
+            if (diffDays == 1) return "明天 " + hm;
+            if (diffDays == 2) return "后天 " + hm;
+            return new SimpleDateFormat("M月d日 HH:mm", Locale.CHINA).format(new Date(triggerAt));
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    /**
+     * v2.7 屏幕方向：configuration.orientation==ORIENTATION_LANDSCAPE → landscape=true；
+     * fullscreen 用 isInMultiWindowMode() 取反做**近似判定**（分屏/多窗口=非全屏，
+     * 拿不到 Activity 时 null）——刻意不做 SYSTEM_UI_FLAG 深挖，聊天场景够用。
+     * → { landscape, fullscreen }
+     */
+    @PluginMethod
+    public void getOrientation(PluginCall call) {
+        JSObject ret = new JSObject();
+        try {
+            boolean landscape = getContext().getResources().getConfiguration().orientation
+                    == Configuration.ORIENTATION_LANDSCAPE;
+            ret.put("landscape", landscape);
+            Boolean fullscreen = null;
+            try {
+                Activity act = getActivity();
+                if (act != null) fullscreen = !act.isInMultiWindowMode();
+            } catch (Throwable ignored) {
+            }
+            ret.put("fullscreen", fullscreen == null ? JSONObject.NULL : fullscreen);
+        } catch (Throwable t) {
+            ret.put("landscape", false);
+            ret.put("fullscreen", JSONObject.NULL);
+        }
+        call.resolve(ret);
+    }
+
+    /**
+     * v2.7 省电模式引导（诚实降级语义）：普通应用无权直接切换系统省电模式，
+     * 只能 startActivity(Settings.ACTION_BATTERY_SAVER_SETTINGS) 带 TA 到省电设置页。
+     * 成功 → ok=true + 诚实文案；ActivityNotFound → ok:false 如实上报。→ { ok, text }
+     */
+    @PluginMethod
+    public void enableLowPowerGuide(PluginCall call) {
+        JSObject ret = new JSObject();
+        try {
+            Intent i = new Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(i);
+            ret.put("ok", true);
+            ret.put("text", "已打开省电模式设置页（需要 TA 自己点一下开关——普通应用无权直接切换）");
+        } catch (ActivityNotFoundException anfe) {
+            ret.put("ok", false);
+            ret.put("text", "这台手机没有系统省电设置页（ActivityNotFoundException）");
+        } catch (Throwable t) {
+            ret.put("ok", false);
+            ret.put("text", "打开省电设置页失败（" + t.getClass().getSimpleName() + "）");
+        }
+        call.resolve(ret);
+    }
+
+    /**
+     * v2.7 耳机插拔事件流（取后即清，与 getAppEvents 增量语义一致）：receiver 在
+     * load() 里注册（ACTION_HEADSET_PLUG state 1=插入 0=拔出；
+     * AudioManager.ACTION_AUDIO_BECOMING_NOISY=拔出信号），事件进插件内环形列表
+     * （ArrayList 上限 50，同步块）。注：HEADSET_PLUG 是粘性广播——注册瞬间系统会
+     * 回放当前插拔状态，首个事件即当前态（正好当初始态，特性而非 bug）。
+     * 耳机事件**不合流**进 getAppEvents：那边聚合按 pkg 键控、事件 schema 固定
+     * {pkg,label,ts,via}，且被 app-awareness 每 5 秒轮询（取后即清会吃掉耳机事件，
+     * 饿死本方法的独立 JS 消费方）——耳机走本方法独立通道。→ { events: [ { plugged, at } ] }
+     */
+    @PluginMethod
+    public void getHeadsetEvents(PluginCall call) {
+        List<long[]> drained = new ArrayList<>();
+        synchronized (headsetEvents) {
+            drained.addAll(headsetEvents);
+            headsetEvents.clear(); // 取后即清
+        }
+        JSArray events = new JSArray();
+        for (long[] e : drained) {
+            JSObject o = new JSObject();
+            o.put("plugged", e[0] == 1L);
+            o.put("at", e[1]);
+            events.put(o);
+        }
+        JSObject ret = new JSObject();
+        ret.put("events", events);
+        call.resolve(ret);
+    }
+
     // ================= 应用名解析 =================
 
     /**
@@ -4206,6 +4463,47 @@ public class NativePerceptionPlugin extends Plugin {
             }
         }, "apk-startup-cleanup").start();
         if (agentStopReceiver != null) return; // 防重入（每 bridge 实例只 load 一次）
+        // v2.7 耳机插拔广播注册（getWifiBtState/getHeadsetEvents 同族能力）：
+        // ACTION_HEADSET_PLUG（state 1=插入 0=拔出）+ AudioManager.ACTION_AUDIO_BECOMING_NOISY
+        // （音频即将外放=拔出信号）。两者都是系统 protected broadcast（只有系统能发）——
+        // API 33+ 强制显式声明 exported 标志，这里用 RECEIVER_EXPORTED 兼容写法：
+        // 广播源是系统不受「自定义导出」影响，RECEIVER_EXPORTED 在旧 API 上由
+        // ContextCompat 自动忽略标志，不引入行为差异。
+        if (headsetReceiver == null) {
+            headsetReceiver = new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context context, Intent intent) {
+                    if (intent == null) return;
+                    String action = intent.getAction();
+                    boolean plugged;
+                    if (Intent.ACTION_HEADSET_PLUG.equals(action)) {
+                        int state = intent.getIntExtra("state", -1);
+                        if (state != 0 && state != 1) return; // 非法载荷丢弃
+                        plugged = state == 1; // 1=插入 0=拔出
+                    } else if (AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(action)) {
+                        plugged = false; // 拔出耳机后音频即将外放
+                    } else {
+                        return;
+                    }
+                    long at = System.currentTimeMillis();
+                    synchronized (headsetEvents) {
+                        if (headsetEvents.size() >= HEADSET_EVENTS_CAP) {
+                            headsetEvents.remove(0); // 环形：超上限丢最旧
+                        }
+                        headsetEvents.add(new long[]{plugged ? 1L : 0L, at});
+                    }
+                }
+            };
+            try {
+                IntentFilter headsetFilter = new IntentFilter(Intent.ACTION_HEADSET_PLUG);
+                headsetFilter.addAction(AudioManager.ACTION_AUDIO_BECOMING_NOISY);
+                ContextCompat.registerReceiver(getContext(), headsetReceiver, headsetFilter,
+                        ContextCompat.RECEIVER_EXPORTED);
+            } catch (Throwable ignored) {
+                // 注册失败（极端 ROM 限制）→ getHeadsetEvents 一直回空列表，不影响其他能力
+                headsetReceiver = null;
+            }
+        }
         agentStopReceiver = new BroadcastReceiver() {
             @Override
             public void onReceive(Context context, Intent intent) {
@@ -4218,6 +4516,14 @@ public class NativePerceptionPlugin extends Plugin {
 
     @Override
     protected void handleOnDestroy() {
+        if (headsetReceiver != null) {
+            // v2.7 耳机插拔 receiver 反注册（与 agentStopReceiver 同生命周期）
+            try {
+                getContext().unregisterReceiver(headsetReceiver);
+            } catch (Throwable ignored) {
+            }
+            headsetReceiver = null;
+        }
         if (agentStopReceiver != null) {
             try {
                 getContext().unregisterReceiver(agentStopReceiver);

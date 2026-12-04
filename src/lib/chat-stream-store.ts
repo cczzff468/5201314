@@ -281,6 +281,12 @@ function noteEngagement(sessionKey: string, messages: ChatPayloadMessage[]): voi
         noteUserReply(bs.contactId, bs.app, msg.content);
         // v1.9.19 吃醋锁：记录最近私聊会话 + 检测「去看剧/刷视频后消失」意图（触发 B）
         noteJealousyEngagement(bs.contactId, bs.app, msg.content);
+        // v2.7 承诺违约追踪：聊天流打点（「就刷十分钟/最后一把」类口头承诺入账本；
+        // 动态 import 防依赖环，解析失败/SSR 一律静默，绝不影响聊天主流程）
+        try { void import('./ios/promise-ledger').then((m) => m.notePromiseFromChat(bs.contactId, bs.app, msg.content)).catch(() => null); } catch { /* 静默 */ }
+        // v6.4 安全词检测（机主令优先级第一：安全词>睡前>查岗>闲聊）：命中 →
+        // decision-gate noteSafewordHit（解锁全部+清决策队列+90s 抑制窗+TA 的回应）。
+        try { void import('./ios/decision-gate').then((m) => m.noteSafewordHit(msg.content)).catch(() => null); } catch { /* 静默 */ }
         return;
       }
     }

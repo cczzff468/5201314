@@ -1810,6 +1810,103 @@ export async function nativeSetVolume(volume: number): Promise<{ ok?: boolean; v
   }
 }
 
+// ---------------- v2.7 真机感知扩展组（Wi-Fi/蓝牙耳机 / 勿扰 / 下个闹钟 / 横竖屏 / 省电引导 / 耳机插拔） ----------------
+// 全部走 nativeCall + nativeMethodState 三态探测：非原生环境/旧 APK 确认无此方法 → null，绝不 throw。
+
+/** Wi-Fi 名 + 蓝牙耳机连接名（查岗场景「TA 在哪个网、戴着谁的耳机」）。
+ *  Android 8+ 读 SSID 需定位权限 → wifi="<unknown>" + note；蓝牙未开/未授权 → bt=null。 */
+export async function nativeGetWifiBtState(): Promise<{ wifi: string; bt: string | null; ok: boolean; note?: string } | null> {
+  if (!isNativePerception()) return null;
+  if ((await nativeMethodState('getWifiBtState')) === 'no') return null;
+  try {
+    const r = await nativeCall<{ wifi?: string; bt?: string | null; ok?: boolean; note?: string }>('getWifiBtState', {}, 8000);
+    if (!r) return null;
+    return {
+      wifi: typeof r.wifi === 'string' ? r.wifi : '<unknown>',
+      bt: typeof r.bt === 'string' ? r.bt : null,
+      ok: r.ok === true,
+      note: typeof r.note === 'string' ? r.note : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** 勿扰模式状态（dnd=true 开启中；filter 人话名：关闭/仅优先级/全部勿扰/仅闹钟…） */
+export async function nativeGetDndState(): Promise<{ dnd: boolean; filter: string } | null> {
+  if (!isNativePerception()) return null;
+  if ((await nativeMethodState('getDndState')) === 'no') return null;
+  try {
+    const r = await nativeCall<{ dnd?: boolean; filter?: string }>('getDndState', {}, 6000);
+    if (!r) return null;
+    return { dnd: r.dnd === true, filter: typeof r.filter === 'string' ? r.filter : '' };
+  } catch {
+    return null;
+  }
+}
+
+/** 下一个系统闹钟（triggerAt=epochMs；没设闹钟 → triggerAt=null label=null；
+ *  label 为 Java 侧格式化好的「明天 07:30」式人话） */
+export async function nativeGetNextAlarm(): Promise<{ triggerAt: number | null; label: string | null } | null> {
+  if (!isNativePerception()) return null;
+  if ((await nativeMethodState('getNextAlarm')) === 'no') return null;
+  try {
+    const r = await nativeCall<{ triggerAt?: number | null; label?: string | null }>('getNextAlarm', {}, 6000);
+    if (!r) return null;
+    return {
+      triggerAt: typeof r.triggerAt === 'number' ? r.triggerAt : null,
+      label: typeof r.label === 'string' ? r.label : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** 屏幕方向（landscape=横屏；fullscreen 为 isInMultiWindowMode 取反的近似判定，拿不到时 null） */
+export async function nativeGetOrientation(): Promise<{ landscape: boolean; fullscreen: boolean | null } | null> {
+  if (!isNativePerception()) return null;
+  if ((await nativeMethodState('getOrientation')) === 'no') return null;
+  try {
+    const r = await nativeCall<{ landscape?: boolean; fullscreen?: boolean | null }>('getOrientation', {}, 6000);
+    if (!r) return null;
+    return {
+      landscape: r.landscape === true,
+      fullscreen: typeof r.fullscreen === 'boolean' ? r.fullscreen : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** 省电模式引导（诚实降级：只能带 TA 到系统省电设置页，无权直接切换；text 为原生诚实文案） */
+export async function nativeEnableLowPowerGuide(): Promise<{ ok: boolean; text: string } | null> {
+  if (!isNativePerception()) return null;
+  if ((await nativeMethodState('enableLowPowerGuide')) === 'no') return null;
+  try {
+    const r = await nativeCall<{ ok?: boolean; text?: string }>('enableLowPowerGuide', {}, 8000);
+    if (!r) return null;
+    return { ok: r.ok === true, text: typeof r.text === 'string' ? r.text : '' };
+  } catch {
+    return null;
+  }
+}
+
+/** 耳机插拔事件流（原生侧取后即清：ACTION_HEADSET_PLUG + AUDIO_BECOMING_NOISY 环形缓冲）。
+ *  空数组=本轮无新事件（有效数据，非降级）；降级（非原生/方法不存在）→ null。 */
+export async function nativeGetHeadsetEvents(): Promise<{ plugged: boolean; at: number }[] | null> {
+  if (!isNativePerception()) return null;
+  if ((await nativeMethodState('getHeadsetEvents')) === 'no') return null;
+  try {
+    const r = await nativeCall<{ events?: Array<{ plugged?: boolean; at?: number }> }>('getHeadsetEvents', {}, 6000);
+    if (!r || !Array.isArray(r.events)) return null;
+    return r.events.filter(
+      (e): e is { plugged: boolean; at: number } => typeof e?.plugged === 'boolean' && typeof e?.at === 'number',
+    );
+  } catch {
+    return null;
+  }
+}
+
 /**
  * 弹一条 Android 系统通知栏通知（localNotify 原生通道）：
  * 非原生壳 → null；旧壳无该方法 → false。

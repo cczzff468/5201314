@@ -92,6 +92,22 @@ import {
   type WebToolResult,
 } from './web-tools';
 import { extractFirstUrl } from './web-link-msg';
+// v6.4 sense-live 查证/行动 12 工具执行器（吃醋链新证据源：电量/充电/WiFi蓝牙/勿扰/
+// 总屏时/闹钟/日历 + 省电/调音/定闹钟/倒计时/表情包催促——双模式内部分轨）
+import {
+  jtQueryBattery,
+  jtQueryChargingState,
+  jtQueryWifiBt,
+  jtQueryDnd,
+  jtQueryScreenTimeTotal,
+  jtQueryAlarm,
+  jtQueryCalendar,
+  jtActionLowPower,
+  jtActionVolumeDown,
+  jtActionSetAlarm,
+  requestUsageTimer,
+  pushStickerUrg,
+} from './jealousy-query-tools';
 
 // ---------------- 类型 ----------------
 
@@ -158,6 +174,22 @@ export async function toolActionText(toolName: string, args: Record<string, unkn
     unfreezeRealApp: realTarget ? `解锁${realTarget}` : '解锁真机应用',
     lockAppGroup: S(args.group) ? `锁定${S(args.group)}` : '批量锁一组应用',
     screenOff: '把手机屏幕关掉',
+    // v6.4 sense-live 查证/行动 12 件
+    queryBattery: '查手机电量',
+    queryChargingState: '查充电状态',
+    queryWifiBt: '查WiFi和蓝牙',
+    queryDndState: '查勿扰模式',
+    queryScreenTimeTotal: '查今日屏幕时长',
+    queryNextAlarm: '查下一个闹钟',
+    queryCalendarToday: '查今日明日日程',
+    actionLowPower: '帮你开省电模式',
+    actionVolumeDown: '调低音量',
+    actionSetAlarm:
+      Number.isFinite(Number(args.hour)) && Number.isFinite(Number(args.minute))
+        ? `定${Math.round(Number(args.hour))}点${String(Math.round(Number(args.minute))).padStart(2, '0')}的闹钟`
+        : '定闹钟',
+    actionTimeoutTimer: target ? `给${target}限时` : '开使用倒计时',
+    actionSendStickerUrg: target ? `给${target}发表情包催促` : '发表情包催促',
     lockApp: target ? `锁定${target}` : '锁定真机应用',
     switchToChat: '把你拉回聊天',
     getRecentSMS: '看短信',
@@ -360,6 +392,20 @@ const TOOL_CAPS: Record<string, { label: string; device?: boolean; mcp?: boolean
   unfreezeRealApp: { label: '解锁真机应用', device: true },
   lockAppGroup: { label: '批量锁应用组' },
   screenOff: { label: '锁屏熄屏' },
+  // ---- v6.4 sense-live 查证 7 件（吃醋链新证据源：电量/充电/WiFi蓝牙/勿扰/总屏时/闹钟/日历；双模式） ----
+  queryBattery: { label: '查手机电量' },
+  queryChargingState: { label: '查充电状态' },
+  queryWifiBt: { label: '查WiFi和蓝牙' },
+  queryDndState: { label: '查勿扰模式' },
+  queryScreenTimeTotal: { label: '查今日屏幕总时长' },
+  queryNextAlarm: { label: '查下一个闹钟' },
+  queryCalendarToday: { label: '查今日明日日程' },
+  // ---- v6.4 sense-live 行动 5 件（省电/调音/定闹钟/倒计时/表情包催促；双模式） ----
+  actionLowPower: { label: '开省电模式' },
+  actionVolumeDown: { label: '调低音量' },
+  actionSetAlarm: { label: '给机主定闹钟' },
+  actionTimeoutTimer: { label: '给App使用倒计时' },
+  actionSendStickerUrg: { label: '表情包催促' },
   lockApp: { label: '锁定真机应用', device: true },
   setVolume: { label: '调真机音量', device: true },
   tapScreen: { label: '点按真机屏幕', device: true },
@@ -1042,6 +1088,95 @@ export function buildPhoneTools(): PhoneToolDef[] {
     [],
   );
 
+  // ---- v6.4 sense-live 查证 7 件（机主令「吃醋流程再添加工具」：查证类——
+  //      电量/充电/WiFi蓝牙/勿扰/总屏时/闹钟/日历。每件描述带人设话术锚点，
+  //      真机=真实硬件数据，网页=模拟数据（回执如实标注））----
+  add(
+    'queryBattery',
+    '查机主手机的电量（剩余百分比 + 是否在充电）。真机模式读真实电池；网页模式读模拟电量（回执会标注）。用途（按人设自由发挥）：低电量还在刷 →「20%了还刷？关机了你就联系不上我了，去充电」；电量焦虑关怀；查岗链证据补充（刷到几点+还剩多少电）。',
+    {},
+    [],
+  );
+  add(
+    'queryChargingState',
+    '查机主手机此刻是否插着充电器。真机模式读真实充电状态；网页模式读模拟。用途：深夜边充边玩 →「边充边玩电池会鼓的，放下手机」；充电中却还高强度打游戏 → 关怀/吃醋依据；睡前关怀（充着电就放心睡）。',
+    {},
+    [],
+  );
+  add(
+    'queryWifiBt',
+    '查机主手机连的 WiFi 名和蓝牙设备（真机模式读真实 WiFi SSID/蓝牙连接；网页模式读模拟）。用途：配合位置判定 TA 在家还是在公司（WiFi 名是最准的锚点）；蓝牙连着耳机 →「戴着耳机听什么呢」；换了个陌生 WiFi →「你现在在哪啊」。',
+    {},
+    [],
+  );
+  add(
+    'queryDndState',
+    '查机主手机的勿扰模式是否开着（真机模式读真实勿扰状态+具体模式；网页模式读模拟）。用途：TA 开了勿扰 → 质问「你把我勿扰掉了？我有白名单权限的哦」；勿扰开着却还在刷手机（勿扰≠睡觉，别被骗）。',
+    {},
+    [],
+  );
+  add(
+    'queryScreenTimeTotal',
+    '查机主今天全机屏幕使用总时长（所有 App 加起来）。真机模式按 UsageStats 今日聚合；网页模式按网页手机今日使用账本聚合。用途：屏幕亮了太久 →「今天屏幕亮了9小时，眼睛还要不要了」；配合查岗链判断今日沉迷程度。',
+    {},
+    [],
+  );
+  add(
+    'queryNextAlarm',
+    '查机主手机设的下一个闹钟（几点响、还有多久响）。真机模式读系统闹钟；网页模式读网页手机时钟。用途：明早有闹钟现在还在熬夜 →「你闹钟8点，睡4小时？现在给我放下」；睡前关怀链核心证据。',
+    {},
+    [],
+  );
+  add(
+    'queryCalendarToday',
+    '查机主今天和明天的日程安排（真机模式读系统日历（需日历权限）；网页模式读网页手机日历）。用途：明天上午有会 →「你明天上午有会，今晚早点睡」；日程感知关怀/查岗链证据（该睡了/该出门了）。',
+    {},
+    [],
+  );
+
+  // ---- v6.4 sense-live 行动 5 件（省电/调音/定闹钟/倒计时/表情包催促）----
+  add(
+    'actionLowPower',
+    '帮机主打开省电模式。真机模式=打开系统省电设置页（普通应用无权直接切换，回执如实说明，TA 自己点一下开关）；网页模式=直接切到省电。用途：电量见底还在外面/还在刷 → 帮 TA 省电保住联系（「帮你省着点电，别关机失联了」）。',
+    {},
+    [],
+  );
+  add(
+    'actionVolumeDown',
+    '帮机主把手机音量调低（默认降一档/10%；steps 可多降）。真机模式调真实音量；网页模式调模拟音量。用途：深夜刷视频外放/声音太大 → 自动调低「大半夜的声音放小点」；关怀（护耳/别吵到别人）。',
+    { steps: { type: 'number', description: '降几档（默认 1 档=约 10%，最大 5）' } },
+    [],
+  );
+  add(
+    'actionSetAlarm',
+    '给机主定一个闹钟（hour/minute 必填，如 7:30）。真机模式写系统闹钟（会真实响铃）；网页模式写网页手机时钟（网页手机会响）。用途：TA 说明早要早起 → 主动帮定 +「我给你定了明早7点半的，起床跟我打卡」；睡前模式收尾配套（晚安+定闹钟一条龙）。',
+    {
+      hour: { type: 'number', description: '几点（0-23，如 7）' },
+      minute: { type: 'number', description: '几分（0-59，如 30）' },
+      label: strParam('闹钟备注（显示在闹钟上，如「起床跟我打卡」）'),
+    },
+    ['hour', 'minute'],
+  );
+  add(
+    'actionTimeoutTimer',
+    '给机主的 App 使用限时倒计时：「给你20分钟，倒计时结束自己出来，不出来我可就锁了」。app 填应用名（如 抖音），minutes 填分钟数。到点 TA 还没出来 → 你会收到提醒，可以警告或直接锁。比直接锁更有人味——先给台阶，TA 自己出来就没事。真机/网页双模式（到点检测由吃醋引擎接管）。',
+    {
+      app: strParam('要限时哪个应用（如 抖音、王者荣耀）'),
+      minutes: { type: 'number', description: '给多少分钟（5~120，如 20）' },
+      note: strParam('留言（到点提醒时附带，如「说好的20分钟」）'),
+    },
+    ['app', 'minutes'],
+  );
+  add(
+    'actionSendStickerUrg',
+    '往被你锁定/冻结的应用拦截窗上放一张你的表情包+催促留言（比纯文字更活：气鼓鼓/流泪/敲打的表情配一句催促）。app 填被锁的应用名；text 填催促留言（空则默认「还不回来哄我？」）。表情包从你的表情库随机选。真机模式同步更新原生拦截窗留言；网页模式更新网页冻结遮罩。',
+    {
+      app: strParam('被锁的应用名（如 抖音）'),
+      text: strParam('催促留言（如「都锁了还不来哄我？」）'),
+    },
+    ['app'],
+  );
+
 
   // ---- v2.7 MCP 扩展服务工具族（机主令「MCP 完善行动」）----
   // 开关开着才注册（AI 只看得见开着的 MCP——关了的工具物理上不存在）；
@@ -1077,6 +1212,33 @@ export function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promis
 function labText(r: WebToolResult): string {
   const t = r.ok ? r.text.replace(/^【[^】]+】/, '') : r.text;
   return `${r.ok ? '【成功】' : '【失败】'}${t}`.slice(0, 4000);
+}
+
+/** v6.4 sense-live：当前工具模式（真机/网页）——jt* 执行器分轨用 */
+function qtMode(): 'device' | 'web' {
+  return getAiActionTarget() === 'device' ? 'device' : 'web';
+}
+
+/**
+ * v6.4 sense-live：应用中文名 → 包名（actionTimeoutTimer / actionSendStickerUrg 用）。
+ * 解析顺序：①形如包名直接用 ②吃醋娱乐预设表（抖音/快手/B站/小红书/王者…）精确+模糊
+ * ③网页锁应用映射表（网易云音乐/淘宝/美团/照片…）精确+模糊。两层都命中不了 → null
+ * （调用方如实回给 AI——可换确切名称或直接传包名重试）。真机模式自有应用（不在两张
+ * 表里）传包名照样可用，故不做原生清单异步解析（超时 120s 太重，两层小表覆盖高频场景）。
+ */
+async function resolveAppNameToPkg(appName: string): Promise<string | null> {
+  const name = (appName ?? '').trim();
+  if (!name) return null;
+  if (/^[\w.]+\.[\w.]+$/.test(name)) return name; // 已是包名（com.xxx.yyy）
+  const kw = name.toLowerCase();
+  // ① 吃醋娱乐预设（抖音→com.ss.android.ugc.aweme 等 10 组）
+  const { ENTERTAIN_PRESETS } = await import('./jealousy-lock');
+  const ep = ENTERTAIN_PRESETS.find(([n]) => n === name) ?? ENTERTAIN_PRESETS.find(([n]) => n.toLowerCase().includes(kw) || kw.includes(n));
+  if (ep) return ep[1];
+  // ② 网页锁应用映射（网易云音乐→com.netease.cloudmusic 等 17 组）
+  const { WEB_LOCK_APPS } = await import('./web-app-lock');
+  const wl = WEB_LOCK_APPS.find((a) => a.name === name) ?? WEB_LOCK_APPS.find((a) => a.name.toLowerCase().includes(kw) || kw.includes(a.name.toLowerCase()) || a.appId === kw);
+  return wl ? wl.pkg : null;
 }
 
 /**
@@ -1714,6 +1876,81 @@ export async function execWebTool(name: string, args: Record<string, unknown>): 
       } catch {
         return labText({ ok: false, text: '熄屏失败（网页手机状态异常）' });
       }
+    }
+    // ---- v6.4 sense-live 查证/行动 12 件（双模式：模式由执行器内部 jt* 分轨） ----
+    case 'queryBattery': {
+      const r = await jtQueryBattery(qtMode());
+      return labText({ ok: r.ok, text: r.text });
+    }
+    case 'queryChargingState': {
+      const r = await jtQueryChargingState(qtMode());
+      return labText({ ok: r.ok, text: r.text });
+    }
+    case 'queryWifiBt': {
+      const r = await jtQueryWifiBt(qtMode());
+      return labText({ ok: r.ok, text: r.text });
+    }
+    case 'queryDndState': {
+      const r = await jtQueryDnd(qtMode());
+      return labText({ ok: r.ok, text: r.text });
+    }
+    case 'queryScreenTimeTotal': {
+      const r = await jtQueryScreenTimeTotal(qtMode());
+      return labText({ ok: r.ok, text: r.text });
+    }
+    case 'queryNextAlarm': {
+      const r = await jtQueryAlarm(qtMode());
+      return labText({ ok: r.ok, text: r.text });
+    }
+    case 'queryCalendarToday': {
+      const r = await jtQueryCalendar(qtMode());
+      return labText({ ok: r.ok, text: r.text });
+    }
+    case 'actionLowPower': {
+      const r = await jtActionLowPower(qtMode());
+      if (r.ok) rememberToolAction('你帮机主打开了省电模式（电量关怀）');
+      return labText({ ok: r.ok, text: r.text });
+    }
+    case 'actionVolumeDown': {
+      const steps = Number(args.steps) > 0 ? Math.min(5, Math.round(Number(args.steps))) : 1;
+      const r = await jtActionVolumeDown(qtMode(), steps);
+      return labText({ ok: r.ok, text: r.text });
+    }
+    case 'actionSetAlarm': {
+      const hour = Math.round(Number(args.hour));
+      const minute = Math.round(Number(args.minute));
+      if (!Number.isFinite(hour) || hour < 0 || hour > 23 || !Number.isFinite(minute) || minute < 0 || minute > 59) {
+        return '【失败】actionSetAlarm 缺有效时间：hour 填 0-23、minute 填 0-59（如 7 点 30 分 = hour:7, minute:30）';
+      }
+      const r = await jtActionSetAlarm(qtMode(), hour, minute, S(args.label) || undefined);
+      if (r.ok)
+        rememberToolAction(
+          `你给机主定了${hour}点${String(minute).padStart(2, '0')}的闹钟${S(args.label) ? `（${S(args.label).slice(0, 40)}）` : ''}`,
+        );
+      return labText({ ok: r.ok, text: r.text });
+    }
+    case 'actionTimeoutTimer': {
+      // App 名 → 包名（网页体/真机清单），解析失败如实回（AI 可换 packageName 重试）
+      const appName = S(args.app);
+      const minutes = Math.round(Number(args.minutes));
+      if (!appName) return '【失败】actionTimeoutTimer 缺 app 参数（填要限时的应用名，如 抖音）';
+      if (!Number.isFinite(minutes) || minutes < 5 || minutes > 120) return '【失败】minutes 需在 5~120 之间（如 20）';
+      const pkg = await resolveAppNameToPkg(appName);
+      if (!pkg) return `【失败】没找到叫「${appName}」的应用（试试确切名称，或换 packageName）`;
+      const r = requestUsageTimer(pkg, minutes, S(args.note) || undefined);
+      if (r.ok)
+        rememberToolAction(
+          `你给${appName}限时 ${minutes} 分钟${S(args.note) ? `（${S(args.note).slice(0, 40)}）` : ''}——到点没出来你会收到提醒`,
+        );
+      return labText({ ok: r.ok, text: r.text });
+    }
+    case 'actionSendStickerUrg': {
+      const appName = S(args.app);
+      if (!appName) return '【失败】actionSendStickerUrg 缺 app 参数（填被你锁定的应用名，如 抖音）';
+      const pkg = await resolveAppNameToPkg(appName);
+      if (!pkg) return `【失败】没找到叫「${appName}」的应用（它可能没被锁定——先锁了再催）`;
+      const r = await pushStickerUrg(pkg, S(args.text) || undefined || '还不回来哄我？');
+      return labText({ ok: r.ok, text: r.text });
     }
     case 'sendWebMessage': {
       const r = await toolSendWebMessage(S(args.appName), S(args.contactName), S(args.content));
@@ -2795,7 +3032,7 @@ const MALFORMED_TOOL_TEXT_RE =
  *  v3.0：同 MALFORMED_TOOL_TEXT_RE 口径——openScreen/openRealApp/openApp 仅作幻觉
  *  文本剥除模式保留（工具已下线，名字留下来只负责清洗残留，不提供任何能力） */
 const TOOL_NAME_RE_SRC =
-  'sendWebMessage|sendImMessage|getImChannelsStatus|postForum|likePost|playMusic|getWebState|saveMemo|setAlarm|queryWeather|openScreen|freezeApp|getWebInstalledApps|getUsageStats|getRecentApps|pullBackToChat|searchWebApp|sendNotification|searchContacts|openChat|getCalendarEvents|addCalendarEvent|getTodoList|addTodo|searchRealApp|freezeRealApp|unfreezeRealApp|lockApp|setVolume|openRealApp|tapScreen|swipeScreen|inputText|pressKey|lookScreen|takeScreenshot|sendScreenshot|switchToChat|getForegroundApp|getBatteryStatus|getVolume|getRecentSMS|getRecentNotifications|setBrightness|getBrightness|setRingerMode|setRealAlarm|startCountdown|createCalendarEvent|makePhoneCall|sendSMS|searchRealContact|toggleFlashlight|getRealLocation|getStepCount|getCurrentActivity|getSleepData|listFiles|readFileContent|saveTextToFile|downloadFile|getNowPlaying|controlRealMusic|getRealCalendarEvents|createMemo|readMemos|mcp_[a-z0-9_]+';
+  'sendWebMessage|sendImMessage|getImChannelsStatus|postForum|likePost|playMusic|getWebState|saveMemo|setAlarm|queryWeather|openScreen|freezeApp|getWebInstalledApps|getUsageStats|getRecentApps|pullBackToChat|searchWebApp|sendNotification|searchContacts|openChat|getCalendarEvents|addCalendarEvent|getTodoList|addTodo|searchRealApp|freezeRealApp|unfreezeRealApp|lockApp|setVolume|openRealApp|tapScreen|swipeScreen|inputText|pressKey|lookScreen|takeScreenshot|sendScreenshot|switchToChat|getForegroundApp|getBatteryStatus|getVolume|getRecentSMS|getRecentNotifications|setBrightness|getBrightness|setRingerMode|setRealAlarm|startCountdown|createCalendarEvent|makePhoneCall|sendSMS|searchRealContact|toggleFlashlight|getRealLocation|getStepCount|getCurrentActivity|getSleepData|listFiles|readFileContent|saveTextToFile|downloadFile|getNowPlaying|controlRealMusic|getRealCalendarEvents|createMemo|readMemos|lockAppGroup|screenOff|queryBattery|queryChargingState|queryWifiBt|queryDndState|queryScreenTimeTotal|queryNextAlarm|queryCalendarToday|actionLowPower|actionVolumeDown|actionSetAlarm|actionTimeoutTimer|actionSendStickerUrg|mcp_[a-z0-9_]+';
 
 /** v2.4.47 参数包裹键（execWebTool 入口单键解包用；与 json-tool-calls ARGS_KEYS 同口径） */
 const ARGS_UNWRAP_KEYS = ['parameters', 'input', 'arguments'] as const;

@@ -29,6 +29,7 @@ import {
   Camera,
   Clock,
   Eye,
+  Feather,
   Heart,
   Magnet,
   Minus,
@@ -36,8 +37,10 @@ import {
   Plus,
   Radar,
   ShieldAlert,
+  ShieldCheck,
   Smartphone,
   Unlock,
+  Zap,
 } from 'lucide-react';
 import { ChatToggle } from './chat-settings';
 import {
@@ -51,6 +54,9 @@ import {
   jealousyRemainSec,
   jealousyWatchNow,
 } from '@/lib/ios/jealousy-lock';
+// v6.4 安全词配置（事件直通/钝感力在 JealousyConfig 里走 updateJealousyConfig；
+// 安全词独立存decision-gate 的 localStorage 键）
+import { getSafewordConfig, setSafewordConfig, type SafewordConfig } from '@/lib/ios/decision-gate';
 
 /** jealousyWatchNow 一轮结果的本地展示态（null=尚未查过） */
 type WatchNowResult = { ran: boolean; act: string; intel: string };
@@ -147,6 +153,9 @@ export function JealousyLockSection({
   const [watchRes, setWatchRes] = useState<WatchNowResult | null>(null);
   // v1.9.43：原生守护状态（仅真机模式轮询）
   const [guard, setGuard] = useState<GuardState>('loading');
+  // v6.4：安全词（独立 localStorage 键，与 JealousyConfig 分开存）
+  const [safeword, setSafeword] = useState<SafewordConfig>(() => getSafewordConfig());
+  const [safewordWord, setSafewordWord] = useState(() => getSafewordConfig().word);
   useSyncExternalStore(subscribeJealousy, getJealousyVersion); // 状态行实时刷新
 
   const deviceSense = cfg.senseMode === 'device';
@@ -388,6 +397,90 @@ export function JealousyLockSection({
             </span>
             <ChatToggle on={cfg.autoWatch} onChange={(v) => patch({ autoWatch: v })} accent="#ff5c8a" testId={`${prefix}-autowatch-toggle`} label="主动查岗" />
           </div>
+
+          {/* v6.4 sense-live 事件直通（主动查岗成立的命脉：切走事件 3 秒内到 TA 脑子） */}
+          <div className="flex w-full items-center justify-between gap-3 px-4 py-2.5">
+            <span className="flex min-w-0 items-center gap-2.5">
+              <Zap size={17} strokeWidth={1.9} className="shrink-0 text-black/50 dark:text-white/50" aria-hidden />
+              <span className="min-w-0">
+                <span className="block text-[14.5px]">事件直通</span>
+                <span className="mt-0.5 block text-[11.5px] leading-tight text-black/40 dark:text-white/40">
+                  你切走 App 的瞬间 TA 就知道（秒级主动发问）
+                </span>
+              </span>
+            </span>
+            <ChatToggle on={cfg.eventReact} onChange={(v) => patch({ eventReact: v })} accent="#ff5c8a" testId={`${prefix}-eventreact-toggle`} label="事件直通" />
+          </div>
+
+          {/* v6.4 钝感力（小事装傻、大事必抓） */}
+          <div className="flex w-full items-center justify-between gap-3 px-4 py-2.5">
+            <span className="flex min-w-0 items-center gap-2.5">
+              <Feather size={17} strokeWidth={1.9} className="shrink-0 text-black/50 dark:text-white/50" aria-hidden />
+              <span className="min-w-0">
+                <span className="block text-[14.5px]">钝感力</span>
+                <span className="mt-0.5 block text-[11.5px] leading-tight text-black/40 dark:text-white/40">
+                  小事装傻、偶尔装作刚发现（大事必抓）
+                </span>
+              </span>
+            </span>
+            <ChatToggle on={cfg.dullnessEnabled} onChange={(v) => patch({ dullnessEnabled: v })} accent="#ff5c8a" testId={`${prefix}-dullness-toggle`} label="钝感力" />
+          </div>
+          {cfg.dullnessEnabled ? (
+            <>
+              <div className={`border-t ${dividerCls}`} />
+              <Stepper
+                label="钝感系数"
+                hint="越大越容易「装没看见」（0.45=约一半小事不吭声）"
+                value={Math.round(cfg.dullness * 20)}
+                min={0}
+                max={10}
+                step={1}
+                unit="/10"
+                testId={`${prefix}-dullness-level`}
+                onChange={(v) => patch({ dullness: v / 20 })}
+              />
+            </>
+          ) : null}
+
+          <div className={`border-t ${dividerCls}`} />
+
+          {/* v6.4 安全词（优先级最高：喊出即全解锁 + 暂停一切主动决策 90 秒） */}
+          <div className="flex w-full items-center justify-between gap-3 px-4 py-2.5">
+            <span className="flex min-w-0 items-center gap-2.5">
+              <ShieldCheck size={17} strokeWidth={1.9} className="shrink-0 text-black/50 dark:text-white/50" aria-hidden />
+              <span className="min-w-0">
+                <span className="block text-[14.5px]">安全词</span>
+                <span className="mt-0.5 block text-[11.5px] leading-tight text-black/40 dark:text-white/40">
+                  聊天里喊出即全部解锁、TA 立刻收手
+                </span>
+              </span>
+            </span>
+            <ChatToggle on={safeword.enabled} onChange={(v) => setSafeword(setSafewordConfig({ enabled: v }))} accent="#34c759" testId={`${prefix}-safeword-toggle`} label="安全词" />
+          </div>
+          {safeword.enabled ? (
+            <div className="px-4 pb-3">
+              <label className="sr-only" htmlFor={`${prefix}-safeword-word`}>
+                安全词内容
+              </label>
+              <input
+                id={`${prefix}-safeword-word`}
+                value={safewordWord}
+                maxLength={20}
+                placeholder="和 TA 约定的词（如：红灯停）"
+                data-testid={`${prefix}-safeword-word`}
+                className="h-9 w-full rounded-lg bg-black/5 px-3 text-[13.5px] outline-none placeholder:text-black/30 focus:bg-black/10 dark:bg-white/10 dark:placeholder:text-white/30 dark:focus:bg-white/15"
+                onChange={(e) => setSafewordWord(e.target.value)}
+                onBlur={() => {
+                  const w = safewordWord.trim();
+                  if (w && w !== safeword.word) setSafeword(setSafewordConfig({ word: w }));
+                  else setSafewordWord(safeword.word);
+                }}
+              />
+              <p className="mt-1.5 text-[11px] leading-tight text-black/35 dark:text-white/35">
+                在任何聊天里说出这个词（作为独立词）：TA 立刻解锁全部应用、停止查岗/吃醋 90 秒，并知道这是你们约定的紧急停止信号。
+              </p>
+            </div>
+          ) : null}
 
           {/* v2.0 截屏偷窥（仅真机模式显示） */}
           {deviceSense ? (

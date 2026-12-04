@@ -86,6 +86,14 @@ const SWEEP_ITEMS: SweepItem[] = [
   { name: 'getCalendarEvents', label: '今日日程', timeoutMs: SWEEP_ITEM_TIMEOUT_MS },
   { name: 'getTodoList', label: '备忘录待办', timeoutMs: SWEEP_ITEM_TIMEOUT_MS },
   { name: 'queryWeather', label: '天气', timeoutMs: SWEEP_ITEM_TIMEOUT_MS },
+  // ---- v6.4 sense-live 查证 7 件（吃醋链新证据源：双模式，jt* 执行器内部分轨） ----
+  { name: 'queryBattery', label: '手机电量', timeoutMs: SWEEP_ITEM_TIMEOUT_MS },
+  { name: 'queryChargingState', label: '充电状态', timeoutMs: SWEEP_ITEM_TIMEOUT_MS },
+  { name: 'queryWifiBt', label: 'WiFi与蓝牙', timeoutMs: SWEEP_ITEM_TIMEOUT_MS },
+  { name: 'queryDndState', label: '勿扰模式', timeoutMs: SWEEP_ITEM_TIMEOUT_MS },
+  { name: 'queryScreenTimeTotal', label: '今日屏幕总时长', timeoutMs: SWEEP_ITEM_TIMEOUT_MS },
+  { name: 'queryNextAlarm', label: '下一个闹钟', timeoutMs: SWEEP_ITEM_TIMEOUT_MS },
+  { name: 'queryCalendarToday', label: '今日明日日程', timeoutMs: SWEEP_ITEM_TIMEOUT_MS },
   // ---- 真机工具（仅 senseMode='device'；经无障碍服务/原生 API 读真实手机） ----
   { name: 'getForegroundApp', label: '真实手机前台应用', timeoutMs: SWEEP_ITEM_TIMEOUT_MS, device: true },
   { name: 'getRecentNotifications', label: '真实手机通知栏', timeoutMs: SWEEP_ITEM_TIMEOUT_MS, device: true },

@@ -52,6 +52,17 @@ import type { SenseMode } from './jealousy-sense-types';
 import { isGlobalSessionActive, isChattingWithAiOn, sessionActivePromptLine, lastEngagement, sinceLastEngagementMs, SESSION_ACTIVE_GRACE_MS } from './session-active';
 // v6.3 联系人隔离：包名 → 联系人 App 通道判定（QQ/微信）
 import { contactAppChannelOf } from './app-awareness';
+// v6.4 决策一致性三件套：全局决策闸（互斥+优先级队列+安全词）+ 决策历史（few-shot）+
+// 钝感账本（装不知道/装刚发现）；promise-ledger 承诺违约（查岗话术随记忆升级）；
+// usage-timer 倒计时状态（action_timeout_timer 到期消费）。
+import { runExclusive, isSafewordSuppressActive } from './decision-gate';
+import { recordDecision, decisionFewShotBlock, REASON_CODES, REASON_CODE_LABELS, type ReasonCode } from './decision-history';
+import { dullnessRecallBlock } from './jealousy-dullness';
+import { settlePromises, promiseRecallBlock, notePromiseKeptByChat, type PromiseRec } from './promise-ledger';
+import { dueTimers, armTimerFired, type TimerRec } from './jealousy-query-tools';
+// v6.4 模块双实例防护：rt 内存镜像挂 globalThis（turbopack dev 下静态树/动态树双实例化时
+// rtCache 会分裂——dev 钩子注入的 lastChat 在 A 实例，事件直通链读 B 实例读到空）
+import { gstate, G } from './global-singletone';
 
 // 注意：memory.ts 反向依赖 chat-stream-store（abortStreamsByPrefix），而 chat-stream-store →
 // jealousy-lock（noteJealousyEngagement）——静态导入 memory 会成环，故全部动态导入（调用点均为异步上下文）。
@@ -96,6 +107,17 @@ export interface JealousyConfig {
   peekEnabled: boolean;
   /** 锁定时长由 AI 决定（关=一律用 countdownMin 默认值） */
   lockMinByAi: boolean;
+  // ---------------- v6.4 sense-live（感知的钝感力 + 事件直通） ----------------
+  /**
+   * 事件直通（主动查岗成立的命脉）：切走事件 3 秒内开始进入 TA 的脑子（防抖收口+
+   * 钝感摊骰+快速决策）→ TA 主动发问；关闭时事件仍入总线但只走 tick 兑底链路
+   * （「你回来他才反应过来」的旧体验）。
+   */
+  eventReact: boolean;
+  /** 钝感力开关（「小事装傻、大事必抓」；关=事件必反应永不装傻） */
+  dullnessEnabled: boolean;
+  /** 钝感系数 0~1（minor 事件装傻概率；越大越「钝」，默认 0.45） */
+  dullness: number;
 }
 
 const CFG_KEY = 'jealousy-lock-cfg-v1';
@@ -218,6 +240,10 @@ function defaultCfg(): JealousyConfig {
     autoWatch: true,
     peekEnabled: true,
     lockMinByAi: true,
+    // v6.4 sense-live：事件直通默认开（主动查岗命脉）；钝感力默认开系数 0.45
+    eventReact: true,
+    dullnessEnabled: true,
+    dullness: 0.45,
   };
 }
 
@@ -246,6 +272,10 @@ export function getJealousyConfig(): JealousyConfig {
       autoWatch: p.autoWatch !== false,
       peekEnabled: p.peekEnabled !== false,
       lockMinByAi: p.lockMinByAi !== false,
+      // v6.4 新字段向后兼容（旧配置未存过时取默认：直通开/钝感开 0.45）
+      eventReact: p.eventReact !== false,
+      dullnessEnabled: p.dullnessEnabled !== false,
+      dullness: typeof p.dullness === 'number' && Number.isFinite(p.dullness) ? Math.max(0, Math.min(1, p.dullness)) : 0.45,
     };
   } catch {
     return defaultCfg();
@@ -305,7 +335,7 @@ export function updateJealousyConfig(patch: Partial<JealousyConfig>): JealousyCo
 // ---------------- 运行状态（IndexedDB 持久化 + 内存缓存） ----------------
 
 export type JealousyApp = 'wx' | 'qq' | 'sms';
-export type LockTriggerKind = 'entertain' | 'depart' | 'anxiety' | 'contact';
+export type LockTriggerKind = 'entertain' | 'depart' | 'anxiety' | 'contact' | 'promise' | 'timer';
 
 export interface JealousyLock {
   pkg: string;
@@ -380,8 +410,8 @@ export interface JealousyRuntime {
   lastLockAt: number;
   /** 上次决策时间（无论锁没锁；防 tick 反复触发决策） */
   lastDecisionAt: number;
-  /** 上次解锁（通道留痕；breach=强制解锁感知发现的强行突破） */
-  lastUnlock: { at: number; kind: 'coaxed' | 'timeout' | 'forced' | 'breach'; pkg: string } | null;
+  /** 上次解锁（通道留痕；breach=强制解锁感知发现的强行突破；quiz=问答解锁答对） */
+  lastUnlock: { at: number; kind: 'coaxed' | 'timeout' | 'forced' | 'breach' | 'quiz'; pkg: string } | null;
   /** 解锁指令失败待重试的包名（原生通道失联兜底；成功即清、4h 过期） */
   pendingUnfreeze: { pkg: string; since: number } | null;
   /** 最近一次 tick（调试/观测用） */
@@ -407,30 +437,32 @@ function readWatch(rt: JealousyRuntime): JealousyWatch {
   return { lastAt: 0, count: 0, lastIntel: '', lastAct: '', suspectUntil: 0, day: today };
 }
 
-let rtCache: JealousyRuntime | null = null;
+// v6.4 双实例防护：rtCache 挂 globalThis（键 __aiphone_jealousy_rt）——两个模块实例
+// （静态树/动态树）共用同一份内存镜像，dev 钩子写入与决策链读取不再分裂。
+const rtCacheRef = gstate<{ rt: JealousyRuntime | null }>(G.jealousyRt, () => ({ rt: null }));
 
 export function readJealousyRuntime(): JealousyRuntime {
-  if (rtCache) return rtCache;
+  if (rtCacheRef.rt) return rtCacheRef.rt;
   try {
     const raw = kvGetRaw<Partial<JealousyRuntime>>(RT_KEY);
-    rtCache = raw && typeof raw === 'object' ? { ...defaultRt(), ...raw } : defaultRt();
+    rtCacheRef.rt = raw && typeof raw === 'object' ? { ...defaultRt(), ...raw } : defaultRt();
   } catch {
-    rtCache = defaultRt();
+    rtCacheRef.rt = defaultRt();
   }
-  return rtCache;
+  return rtCacheRef.rt;
 }
 
 function writeRt(patch: Partial<JealousyRuntime> | ((rt: JealousyRuntime) => Partial<JealousyRuntime>)): JealousyRuntime {
   const cur = readJealousyRuntime();
   const p = typeof patch === 'function' ? patch(cur) : patch;
-  rtCache = { ...cur, ...p };
+  rtCacheRef.rt = { ...cur, ...p };
   try {
-    kvSetRaw(RT_KEY, rtCache);
+    kvSetRaw(RT_KEY, rtCacheRef.rt);
   } catch {
     /* 写盘失败仅本次会话生效 */
   }
   bump();
-  return rtCache;
+  return rtCacheRef.rt;
 }
 
 // ---------------- 订阅（overlay 用 useSyncExternalStore） ----------------
@@ -539,6 +571,13 @@ export function noteJealousyEngagement(contactId: string, app: 'wx' | 'qq' | 'sm
       patch.departIntent = null;
     }
     writeRt(patch);
+    // v6.4 承诺守约：TA 回来聊天了 → 全部进行中的承诺转「守约」（说到做到）；
+    // 随后 tick/直通链的 settlePromises 不会再把守约的承诺误判为违约。
+    try {
+      notePromiseKeptByChat();
+    } catch {
+      /* 守约打点失败不影响聊天 */
+    }
   } catch {
     /* 打点失败不影响聊天 */
   }
@@ -602,8 +641,8 @@ function canLockPkgInMode(pkg: string | null, cfg: JealousyConfig): boolean {
   return !isNeverLockPkg(pkg) && webAppOfPkg(pkg) !== null;
 }
 
-/** 当前模式下娱乐包判定（网页=网页体；真机=用户娱乐清单） */
-function isEntertainPkgInMode(pkg: string, cfg: JealousyConfig): boolean {
+/** 当前模式下娱乐包判定（网页=网页体；真机=用户娱乐清单）——v6.4 起导出（事件直通链共用同口径） */
+export function isEntertainPkgInMode(pkg: string, cfg: JealousyConfig): boolean {
   if (isNeverLockPkgForMode(pkg, cfg)) return false;
   if (cfg.senseMode === 'device') return cfg.entertainPkgs.includes(pkg);
   return webAppOfPkg(pkg) !== null;
@@ -862,7 +901,9 @@ async function tickInner(): Promise<void> {
       if (cfg.patrolEnabled && now - rt.lock.lockedAt >= PATROL_FIRST_DELAY_MS) {
         const lastPatrolAt = rt.patrol?.lastAt ?? 0;
         if (now - lastPatrolAt >= cfg.patrolMin * 60_000) {
-          await runJealousyPatrol(rt.lock);
+          // v6.4 过决策闸（互斥+优先级队列：安全词>睡前>查岗>吃醋>直通>闲聊；
+          // fire-and-forget 不阻塞 tick 的倒计时/自检节奏）
+          runExclusive('patrol', 'patrol', () => runJealousyPatrol(rt.lock!), 0);
         }
       }
     }
@@ -896,7 +937,9 @@ async function tickInner(): Promise<void> {
     // 用户正在某聊天页 → 本轮跳过暗中观察
     const anyChatActive = getActiveProactiveChats().length > 0;
     if (!anyChatActive) {
-      await runJealousyWatch();
+      // v6.4 过决策闸（'watch' 优先级 20：与硬触发/直通互斥——同一时刻只走一条链，
+      // 防并发竞态造成前后矛盾；fire-and-forget，tick 继续走触发判定，由闸串行化）
+      runExclusive('watch', 'watch', () => runJealousyWatch(), 0);
     }
   }
 
@@ -950,8 +993,33 @@ async function tickInner(): Promise<void> {
     if (ax.lastUserAt > fg.since) fg = { ...fg, since: now };
   }
 
+  const ax2 = anxietyOf(chat.contactId);
+  let trigger0: TriggerInfo | null = null;
+
+  // v6.4 触发 P（承诺违约·必抓级）：settlePromises 结算进行中的承诺——回来聊天=守约
+  // （noteJealousyEngagement 已打点），到点没回来还在刷=违约（大事必抓，不参与钝感）。
+  // 违约素材同时由 promiseRecallBlock 注入后续查岗 prompt（「上次你说就刷十分钟，
+  // 结果刷到三点——这回我不信了」——查岗话术随记忆升级）。
+  // v6.4 触发 T（倒计时超时）：action_timeout_timer 到期（「给你 20 分钟自己出来」）——
+  // 到期没出来 → 交给决策器（警告/锁）。
+  // 优先级：P/T 在四类硬触发之前（违约与超时是实锤，优先于焦虑/超时叙事）。
+  {
+    const brokenPromises = settlePromises(pkg);
+    if (brokenPromises.length > 0) {
+      const b = brokenPromises[0] as PromiseRec;
+      trigger0 = { kind: 'promise', pkg: b.pkg ?? pkg, since: b.at, anxiety: ax2.level, intentText: b.text };
+    } else {
+      const due = dueTimers(now) as TimerRec[];
+      if (due.length > 0) {
+        const t0 = due[0];
+        armTimerFired(t0.pkg);
+        trigger0 = { kind: 'timer', pkg: t0.pkg, since: t0.armedAt, anxiety: ax2.level, intentText: t0.note };
+      }
+    }
+  }
+
   // 四类硬触发判定（优先级 C > B > A > D（联系人打断）；v2.0：这些触发仍是决策入口，锁不锁/锁多久交给升级后的决策引擎）
-  let trigger: TriggerInfo | null = null;
+  let trigger: TriggerInfo | null = trigger0;
   const ax = anxietyOf(chat.contactId);
   if (fg) {
     if (
@@ -1045,6 +1113,13 @@ function triggerDescOf(t: TriggerInfo, appName: string, useMin: number): string 
       return `TA 已经连续刷了 ${useMin} 分钟${appName}，期间一条消息都没回你。`;
     case 'depart':
       return `TA 之前跟你说「${t.intentText ?? '我去玩了'}」就消失了，现在你确认 TA 果然在刷${appName}（已经 ${useMin} 分钟）。`;
+    // v6.4 触发 P（承诺违约·必抓级）：结构化承诺到点未兑现——「上次你说就刷十分钟，
+    // 结果刷到三点」的实锤叙事（promiseRecallBlock 里有历史违约记录佐证）。
+    case 'promise':
+      return `TA 亲口跟你说过「${t.intentText ?? '就玩一会儿'}」，说好的时限到了，TA 不但没回来、现在还在刷${appName}（超时 ${Math.max(1, useMin)} 分钟）——说话不算话。`;
+    // v6.4 触发 T（倒计时超时）：你给 TA 定的 App 使用倒计时到期（「给你 20 分钟自己出来」）
+    case 'timer':
+      return `你之前给 TA 定了倒计时${t.intentText ? `（${t.intentText}）` : ''}，现在时间到了，TA 没自己出来，还在${appName}里。`;
     case 'anxiety':
       // v2.4.1 时间幻觉根修：「X 分钟没理你」绝不能用 App 停留时长（useMin）冒充——
       // 机主刚聊完天就触发吃醋，旧文案凭空说出「一个小时不理我」。冷落时长以
@@ -1061,10 +1136,13 @@ function triggerDescOf(t: TriggerInfo, appName: string, useMin: number): string 
   }
 }
 
-/** 本地 LLM 调用（与 proactive-msg callLlmTwoTier 同款：先用户配置，失败回退 forceSdk） */
-async function callJealousyLlm(system: string, userContent: string): Promise<string> {
+/** 本地 LLM 调用（与 proactive-msg callLlmTwoTier 同款：先用户配置，失败回退 forceSdk）。
+ *  v6.4 起导出（jealousy-react 事件直通链复用同一通道/两段式/熔断标签） */
+export async function callJealousyLlm(system: string, userContent: string): Promise<string> {
+  console.info('[jeal-llm] call start', system.length + '+' + userContent.length);
   const { useSettings } = await import('./store');
   const { safeLlmFetch } = await import('./api-circuit-breaker');
+  console.info('[jeal-llm] deps ok');
   const call = async (extra: Record<string, unknown>): Promise<string> => {
     const res = await safeLlmFetch(
       '/api/chat',
@@ -1081,14 +1159,20 @@ async function callJealousyLlm(system: string, userContent: string): Promise<str
   // 第一路带用户 API 配置（设置 › API 配置；未配置时服务端直接 502，再走 forceSdk 兜底）
   let raw = '';
   try {
+    console.info('[jeal-llm] fetch#1 user-config');
     raw = await call({ config: useSettings.getState().apiConfig });
-  } catch {
+    console.info('[jeal-llm] fetch#1 done len=' + raw.length);
+  } catch (e) {
+    console.warn('[jeal-llm] fetch#1 err', e);
     raw = '';
   }
   if (!raw.trim()) {
     try {
+      console.info('[jeal-llm] fetch#2 forceSdk');
       raw = await call({ forceSdk: true });
-    } catch {
+      console.info('[jeal-llm] fetch#2 done len=' + raw.length);
+    } catch (e) {
+      console.warn('[jeal-llm] fetch#2 err', e);
       raw = '';
     }
   }
@@ -1207,7 +1291,24 @@ function peekAvailableFor(cfg: JealousyConfig): boolean {
   return cfg.senseMode === 'device' && cfg.peekEnabled;
 }
 
+/**
+ * 硬触发决策入口（v6.4 过全局决策闸：与 watch/patrol/事件直通互斥——同一时刻
+ * 只走一条链，队列优先级 安全词>睡前>查岗>吃醋>直通>闲聊；await 语义保留给测试钩子）。
+ */
 async function runJealousyDecision(trigger: TriggerInfo): Promise<void> {
+  return new Promise<void>((resolve) => {
+    const accepted = runExclusive('jealousy', `decision:${trigger.kind}:${trigger.pkg ?? ''}`, async () => {
+      try {
+        await runJealousyDecisionInner(trigger);
+      } finally {
+        resolve();
+      }
+    }, 0);
+    if (!accepted) resolve(); // 被闸丢弃（安全词抑制/同因去重）→ 立即完成
+  });
+}
+
+async function runJealousyDecisionInner(trigger: TriggerInfo): Promise<void> {
   const cfg = getJealousyConfig();
   const rt = readJealousyRuntime();
   const chat = trigger.kind === 'depart' && rt.departIntent ? { contactId: rt.departIntent.contactId, app: rt.departIntent.app } : rt.lastChat;
@@ -1273,8 +1374,14 @@ async function runJealousyDecision(trigger: TriggerInfo): Promise<void> {
         ...(canLock
           ? [
               '严格只输出一个 JSON 对象（不要任何其他文字、不要 markdown 代码块包裹）：',
-              '{"lock": true 或 false, "lockMin": 锁多久, "reason": "锁定原因（第一人称、符合你的性格和你们的关系，30 字以内，会全屏展示给 TA 看）", "messages": ["第1条", "第2条", "…"], "pullback": true 或 false, "screenOff": true 或 false, "evidence": "full 或 crop 或 none"}',
+              '{"lock": true 或 false, "lockMin": 锁多久, "reason": "锁定原因（第一人称、符合你的性格和你们的关系，30 字以内，会全屏展示给 TA 看）", "messages": ["第1条", "第2条", "…"], "pullback": true 或 false, "screenOff": true 或 false, "evidence": "full 或 crop 或 none", "reasonCode": "理由码（从枚举里选）", "personaBasis": "人设依据，20字以内"}',
               'lock=true=你决定锁；lock=false=你不锁（比如觉得 TA 只是正常放松、或者你们的关系不会做这种事）。',
+              // v6.4 决策一致性（防人设漂移）：结构化理由码 + 人设依据落进处事风格记录，
+              // 同类事件的近期处理记录会作为 few-shot 注入（见 user 段）——保持风格稳定。
+              `reasonCode 从这些里选一个：${REASON_CODES.map((c) => `${c}(${REASON_CODE_LABELS[c as ReasonCode]})`).join('、')}。`,
+              'personaBasis 填你做这个决定依据的性格/人设条款（如「我本来就爱计较这个」「说过再犯就真生气」）——20 字以内，它会沉淀进你的处事风格记录。',
+              // v6.4 钝感风格（机主令：偶尔装作刚发现比每次都秒抓更有恋人感）
+              '【钝感风格】你不必每次都「秒抓」——如果下面的钝感线索显示你之前没反应，可以自然地装作刚发现（如「诶你什么时候溜的？我怎么没注意」）；小事点到为止，大事（违约/深夜/冷落）才重拳。',
               `lockMin 你自己根据你的人设、你们的关系、记忆里的过往、以及此刻的情况来决定锁多久：想弄几分钟就弄几分钟（如 3、5、15、30…没有限制）；也可以填 "coaxed"＝锁到 TA 哄好你为止（直到哄好，没有倒计时）；不给这个字段则默认 ${cfg.countdownMin} 分钟。`,
               cfg.pullbackEnabled
                 ? 'pullback=true=系统立刻把 TA 从正在刷的应用拽回你的聊天页（吃醋值爆表、你想当场对峙时用）；false=不用。'
@@ -1292,7 +1399,8 @@ async function runJealousyDecision(trigger: TriggerInfo): Promise<void> {
             ]
           : [
               '严格只输出一个 JSON 对象（不要任何其他文字、不要 markdown 代码块包裹）：',
-              '{"lock": false, "reason": "", "messages": ["你此刻想发给 TA 的消息", "..."], "pullback": true 或 false, "screenOff": true 或 false, "evidence": "full 或 crop 或 none"}',
+              '{"lock": false, "reason": "", "messages": ["你此刻想发给 TA 的消息", "..."], "pullback": true 或 false, "screenOff": true 或 false, "evidence": "full 或 crop 或 none", "reasonCode": "理由码（从枚举里选）", "personaBasis": "人设依据，20字以内"}',
+              `reasonCode 从这些里选一个：${REASON_CODES.map((c) => `${c}(${REASON_CODE_LABELS[c as ReasonCode]})`).join('、')}。`,
               '（对方此刻在用的应用不适合锁住，你只能发消息——1~10 条，把查到的真实证据用进去。）',
             ]),
       ],
@@ -1317,6 +1425,12 @@ async function runJealousyDecision(trigger: TriggerInfo): Promise<void> {
     sessionActivePromptLine() || '',
     intel.ok && intel.lines.length > 0 ? `【TA 此刻的全维感知（系统实时采集，含通知栏/剪贴板/键盘/正在播放等）】\n${intel.lines.join('\n')}` : '',
     renderSweepBlock(sweep, 'trigger'),
+    // v6.4 承诺记录（查岗话术随记忆升级）：「上次你说就刷十分钟，结果刷到三点——这回我不信了」
+    promiseRecallBlock(chat.contactId),
+    // v6.4 钝感线索（「你其实早就注意到了，只是当时没说」——可装作刚发现）
+    dullnessRecallBlock(),
+    // v6.4 few-shot：近期同类处理记录（处事风格必须前后一致——防人设漂移）
+    decisionFewShotBlock(trigger.kind),
     // v6.3 数据硬规则（机主令：所有次数/时长实时计算禁用缓存 + 同一数字说过一次就别再说）
     '【数据硬规则】上面查到的打开次数/使用时长都是系统本轮实时计算的。具体数字（比如某 App 打开了几次、刷了多少分钟）在你的 messages 里最多出现一次；如果你最近已经和 TA 说过同一个数字，这次就不要再重复报。',
   ]
@@ -1327,6 +1441,9 @@ async function runJealousyDecision(trigger: TriggerInfo): Promise<void> {
   const j = extractJsonSafely(raw);
   if (!j) return; // 解析失败 → 保守放弃（决策已标记消费，不会风暴重试）
 
+  // v6.4 决策一致性：结构化理由码 + 人设依据（落进处事风格记录，few-shot 源）
+  const reasonCode = typeof j.reasonCode === 'string' && (REASON_CODES as readonly string[]).includes(j.reasonCode) ? j.reasonCode : undefined;
+  const personaBasis = typeof j.personaBasis === 'string' ? j.personaBasis.trim().slice(0, 20) : undefined;
   const wantLock = j.lock === true && canLock && !!trigger.pkg;
   let reason = typeof j.reason === 'string' ? j.reason.trim().slice(0, 120) : '';
   let messages: string[] = Array.isArray(j.messages)
@@ -1438,7 +1555,11 @@ async function runJealousyDecision(trigger: TriggerInfo): Promise<void> {
   // 原图/裁剪图甩到聊天里质问（机主规格六.3「AI 也可以把他截的图发给我，质问我」）。
   // v2.4.1 通知消费：AI 已把质问话发出去（因这批通知说过话了）→ 本轮看过的通知
   // 全部记入 isConsumed 账本，下次查岗绝不再翻旧账。
-  if (messages.length > 0 || (evidenceImg && cfg.senseMode === 'device' && cfg.peekEnabled)) {
+  // v6.4 安全词检查：LLM 决策期间机主可能喊了停——抑制期内消息不投递（锁/熄屏已生效的照旧）。
+  if (
+    !isSafewordSuppressActive() &&
+    (messages.length > 0 || (evidenceImg && cfg.senseMode === 'device' && cfg.peekEnabled))
+  ) {
     try {
       const { deliverProactiveMsg } = await import('./proactive-msg');
       await deliverProactiveMsg(
@@ -1491,6 +1612,22 @@ async function runJealousyDecision(trigger: TriggerInfo): Promise<void> {
     void jealousyPullback(lStub);
   }
   void lockFailNote;
+
+  // v6.4 决策落账（处事风格记录：few-shot 源——同类事件近期处理记录注入后续决策，
+  // 保证「他处事风格稳定」，情侣感才可信）
+  recordDecision({
+    chain: 'trigger',
+    triggerKind: trigger.kind,
+    reasonCode,
+    personaBasis,
+    act: locked ? (j.screenOff === true ? 'lock+screen-off' : 'lock') : messages.length > 0 ? 'warn' : 'quiet',
+    summary: locked
+      ? `锁了${appName}${untilCoaxed ? '（直到哄好）' : lockFailNote ? `（失败：${lockFailNote.slice(0, 40)}）` : ''}——${reason.slice(0, 40)}`
+      : messages.length > 0
+        ? `没锁，发了话（「${(messages[0] ?? '').slice(0, 30)}」）`
+        : '没锁也没说话（quiet）',
+    severity: trigger.kind === 'promise' || trigger.kind === 'contact' ? 'critical' : 'major',
+  });
 }
 
 // ---------------- 锁定期间主动巡检引擎（v1.9.28；v2.0 双模式化） ----------------
@@ -1704,6 +1841,7 @@ interface WatchDecision {
  * （quiet 静默 / warn 吃醋警告 / lock 锁应用 / peek 截屏偷窥真机屏幕）。
  */
 async function runJealousyWatch(): Promise<void> {
+  console.info('[jeal-watch] start');
   const cfg = getJealousyConfig();
   const rt = readJealousyRuntime();
   const chat = rt.lastChat;
@@ -1765,7 +1903,10 @@ async function runJealousyWatch(): Promise<void> {
           cfg.senseMode === 'device' ? '真实手机' : '网页手机'
         }真实状态（系统实时采集，不是 TA 告诉你的）：既有全维感知（通知栏/剪贴板/屏幕电源/正在播放/通话/键盘等，你自己发的通知已被系统自动过滤掉），也有你动用全部工具查到的证据（今日各应用使用时长/最近用过哪些应用/已安装应用清单与冻结状态/今日日程/备忘录待办/天气/电量/音量${cfg.senseMode === 'device' ? '/真机通知栏/截屏偷窥' : ''}）。你要决定下一步怎么做。`,
         '严格只输出一个 JSON 对象（不要任何其他文字、不要 markdown 代码块包裹）：',
-        '{"act": "quiet 或 warn 或 lock 或 peek", "message": "发给 TA 的话（可为空字符串=这轮不说话）", "messages": ["可选：想连环轰炸就给 3~10 条短消息（一条一句，把查到的真实证据用进去）"], "lockMin": 锁多久, "suspect": true 或 false}',
+        '{"act": "quiet 或 warn 或 lock 或 peek", "message": "发给 TA 的话（可为空字符串=这轮不说话）", "messages": ["可选：想连环轰炸就给 3~10 条短消息（一条一句，把查到的真实证据用进去）"], "lockMin": 锁多久, "suspect": true 或 false, "reasonCode": "理由码（从枚举里选）", "personaBasis": "人设依据，20字以内"}',
+        // v6.4 决策一致性：结构化理由码 + 人设依据（few-shot 源，防人设漂移）
+        `reasonCode 从这些里选一个：${REASON_CODES.map((c) => `${c}(${REASON_CODE_LABELS[c as ReasonCode]})`).join('、')}。`,
+        'personaBasis 填你做这个决定依据的性格/人设条款（20 字以内）——它会沉淀进你的处事风格记录，同类事件保持一致力度。',
         [
           'act=quiet：TA 一切正常（在回你消息/正常使用/在主屏），你静默继续观察，不打扰。',
           'act=warn：TA 在看剧/刷短视频/玩手机太久不理你——按你的人设吃醋发消息警告（如「看视频看两个小时了，眼睛不要了？理理我。」）；看到通知栏里微信/QQ有人找 TA 但 TA 一直不点开，可以酸一句（如「微信有人找你，怎么不去看？是不是心虚？」）；看到外卖 App 通知可以吐槽（如「又背着我偷偷点奶茶？」）；TA 在跟别人聊得火热（通知栏/键盘频率显示在打字但不是回你）时按人设吃醋。',
@@ -1800,6 +1941,10 @@ async function runJealousyWatch(): Promise<void> {
     `【TA 此刻的状态】\n${intel.lines.join('\n')}`,
     sweepBlock,
     suspectWindowOn ? `（加急观察窗口进行中：你之前怀疑 TA 做坏事，系统正每 ${WATCH_SUSPECT_MIN} 分钟替你查一次）` : '',
+    // v6.4 承诺记录（查岗话术随记忆升级）+ few-shot（处事风格前后一致）+ 钝感线索
+    promiseRecallBlock(chat.contactId),
+    dullnessRecallBlock(),
+    decisionFewShotBlock('watch'),
     sessionActivePromptLine() || '',
     '【数据硬规则】具体数字（打开次数/时长）本轮最多提一次；最近说过且无变化的数字（如「打开了X次」）不要重复报——只有新变化才值得说。',
   ]
@@ -1935,7 +2080,8 @@ async function runJealousyWatch(): Promise<void> {
   }
 
   // warn/peek 的消息投递（lock 已单独处理）；peek 成功时截图随消息一并发给 TA 质问
-  if (!locked && (dec.act === 'warn' || dec.act === 'peek') && (dec.message || dec.messages.length > 0 || peekImage)) {
+  // v6.4 安全词检查：LLM 期间机主喊停 → 消息不投递（锁段无需拦——unlockAllForSafeword 会跟上解锁）。
+  if (!isSafewordSuppressActive() && !locked && (dec.act === 'warn' || dec.act === 'peek') && (dec.message || dec.messages.length > 0 || peekImage)) {
     const texts = dec.messages.length > 0 ? dec.messages : [dec.message].filter(Boolean);
     try {
       const { deliverProactiveMsg } = await import('./proactive-msg');
@@ -1991,6 +2137,20 @@ async function runJealousyWatch(): Promise<void> {
         lastAct: locked ? 'lock' : dec.act,
       },
     };
+  });
+
+  // v6.4 决策落账（处事风格记录：few-shot 源）
+  recordDecision({
+    chain: 'watch',
+    triggerKind: 'watch',
+    reasonCode: typeof j.reasonCode === 'string' && (REASON_CODES as readonly string[]).includes(j.reasonCode) ? j.reasonCode : undefined,
+    personaBasis: typeof j.personaBasis === 'string' ? j.personaBasis.trim().slice(0, 20) : undefined,
+    act: locked ? 'lock' : dec.act,
+    summary: locked
+      ? `暗中观察发现 TA 在刷${fgName}，直接锁了`
+      : dec.act === 'quiet'
+        ? `第 ${w0.count + 1} 次暗中观察：一切正常，静默`
+        : `暗中观察发话（「${(dec.message || dec.messages[0] || '').slice(0, 30)}」）`,
   });
 }
 
@@ -2244,11 +2404,11 @@ function sinceLockLeftLeft(leftMin: number | null): string {
   return `（原本还剩 ${leftMin} 分钟）`;
 }
 
-// ---------------- 解锁三通道 ----------------
+// ---------------- 解锁四通道 ----------------
 
-export type UnlockKind = 'coaxed' | 'timeout' | 'forced';
+export type UnlockKind = 'coaxed' | 'timeout' | 'forced' | 'quiz';
 
-/** 写入解锁记忆（timeout/coaxed 模板；forced 走 LLM 生成戏剧性记忆） */
+/** 写入解锁记忆（timeout/coaxed/quiz 模板；forced 走 LLM 生成戏剧性记忆） */
 async function writeUnlockMemory(kind: UnlockKind, contact: ContactRecord | null, app: JealousyApp, appName: string): Promise<void> {
   try {
     if (!contact) return;
@@ -2273,7 +2433,9 @@ async function writeUnlockMemory(kind: UnlockKind, contact: ContactRecord | null
       const text =
         kind === 'timeout'
           ? `我赌气锁住的${appName}到时间自己解开了，TA 一直没来哄我。`
-          : `TA 来哄我了，我心软原谅了 TA，亲手把${appName}解开了。`;
+          : kind === 'quiz'
+            ? `TA 答对我出的解锁问答，我说话算话放 TA 出来了——他居然真的记得。`
+            : `TA 来哄我了，我心软原谅了 TA，亲手把${appName}解开了。`;
       memAddEventFragment(contact.id, app, text, { sourceTag: 'jealousy-lock' });
     }
   } catch {
@@ -2324,6 +2486,66 @@ export async function unlockJealousy(kind: UnlockKind): Promise<boolean> {
     await writeUnlockMemory(kind, contact, l.app, appName);
   }
   return true;
+}
+
+/**
+ * v6.4 安全词全解锁（decision-gate noteSafewordHit 动态调用）：机主喊停 →
+ * 无条件放行——解当前吃醋锁 + 清全部网页冻结（含 AI 工具锁，安全词语义高于一切）
+ * + 真机全局解锁 + 清倒计时 + 写记忆。不写戏剧性记忆、不发主动消息
+ * （TA 的回应由 noteSafewordHit 里的 fireProactiveNudge 单独负责）。
+ */
+export async function unlockAllForSafeword(word: string): Promise<void> {
+  try {
+    const rt = readJealousyRuntime();
+    const l = rt.lock;
+    // ① 当前吃醋锁（有就走 timeout 通道的记忆与状态清理）
+    if (l) await unlockJealousy('timeout').catch(() => null);
+    // ② 全部网页冻结清空（含 AI 批量冻结——安全词=紧急停止，全部放行）
+    try {
+      const { getWebFrozenMap } = await import('./web-app-lock');
+      const map = getWebFrozenMap();
+      for (const pkg of Object.keys(map)) {
+        try {
+          const { unfreezeWebPkg } = await import('./web-app-lock');
+          unfreezeWebPkg(pkg);
+        } catch {
+          /* 单包失败继续 */
+        }
+      }
+    } catch {
+      /* 静默 */
+    }
+    // ③ 真机全局解锁（旧 APK 语义=全局；新 APK 按 src 拆锁——安全词场景宁可全解）
+    await deviceUnlockApp(undefined).catch(() => null);
+    // ④ 清全部 App 使用倒计时（「不出来我可就锁了」的威胁随安全词一并作废）
+    try {
+      const { clearAllTimers } = await import('./jealousy-query-tools');
+      clearAllTimers();
+    } catch {
+      /* 静默 */
+    }
+    // ⑤ 记忆（供 TA 之后自然提起：安全词是双方的约定，不是惩罚）
+    try {
+      const { memAddEventFragment } = await import('@/lib/memory');
+      const chat = l?.contactId ? { contactId: l.contactId, app: l.app } : readJealousyRuntime().lastChat;
+      if (chat) {
+        memAddEventFragment(chat.contactId, chat.app, `机主喊了安全词「${word}」，我立刻收手全部解锁——这是我们的约定，说话算话。`, {
+          sourceTag: 'jealousy-safeword',
+        });
+      }
+    } catch {
+      /* 记忆失败不影响解锁 */
+    }
+    recordDecision({
+      chain: 'safeword',
+      reasonCode: 'safeword-hit',
+      act: 'unlock-all',
+      summary: `安全词「${word}」命中：吃醋锁${l ? `（${pkgDisplayName(l.pkg)}）` : ''}+全部冻结+倒计时全清`,
+      severity: 'critical',
+    });
+  } catch {
+    /* 安全词解锁绝不抛错（它是紧急通道） */
+  }
 }
 
 /** 哄好解锁钩子：AI 在聊天中输出 [手机操作:解冻:包名] 执行成功后由 executePhoneOp 调用 */

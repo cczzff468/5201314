@@ -54,6 +54,12 @@ export interface AppAwarenessEvent {
    * 只有「新动向」行只算未消费事件。
    */
   consumed?: boolean;
+  /**
+   * v6.4 事件类别：app=应用打开（缺省，含旧事件兼容）/ headset=耳机插拔 /
+   * orientation=横竖屏·姿态（游戏检测）。非 app 类事件进「新动向」叙事，
+   * 但不进 currentApp/recentApps 应用统计。
+   */
+  kind?: 'app' | 'headset' | 'orientation';
 }
 
 /** 环形缓冲容量（最近 60 条打开事件；模块级，页面刷新即清——不落盘，隐私最小化） */
@@ -387,6 +393,63 @@ export function reportAppOpen(
   }
   // ⑤ 环形缓冲
   pushEvent({ pkg: p, label: (label ?? '').trim() || fallbackLabel(p), at: ts, source });
+  // ⑥ v6.4 事件直通：切走事件 3 秒内开始进入 TA 的脑子（防抖收口 → 钝感摊骰 →
+  // 快速决策 → 主动发问）。动态 import 防环（jealousy-react → jealousy-lock → app-awareness）；
+  // fire-and-forget：直通链失败不影响事件入账（tick 链路仍是兜底）。
+  try {
+    void import('./jealousy-react')
+      .then((m) => m.noteReactEvent(p, (label ?? '').trim() || fallbackLabel(p)))
+      .catch(() => null);
+  } catch {
+    /* 动态失败不影响事件入账 */
+  }
+}
+
+/**
+ * v6.4 非 App 类感知事件入口（耳机插拔 / 横竖屏·姿态）：与 App 打开事件同一条流
+ * （同隐私总闸、同环形缓冲、同「新动向」一次性消费叙事），但 kind 标记区分类别——
+ * 不进 currentApp/recentApps 应用统计。真机侧耳机事件由感知轮询从原生桥取后上报；
+ * 网页侧横竖屏由 sense-extras-events 监听后上报。
+ */
+export function reportSenseEvent(
+  kind: 'headset' | 'orientation',
+  detail: string,
+  at?: number,
+  source: AppAwarenessEvent['source'] = 'web-sim',
+): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const d = (detail ?? '').trim().slice(0, 80);
+    if (!d) return;
+    // 同一道隐私总闸（耳机/姿态事件也是感知，开关关 = 不采集）
+    if (!getPrivacySwitch().master) return;
+    const ts = typeof at === 'number' && at > 0 ? at : Date.now();
+    // 防抖：同类别同 detail 30 秒内不重复上报（上报侧已有防抖，这里是第二道防线）
+    const last = events[events.length - 1];
+    if (last && last.pkg === `sense.${kind}` && last.label === d && Math.abs(ts - last.at) < 30_000) return;
+    pushEvent({ pkg: `sense.${kind}`, label: d, at: ts, source, kind });
+  } catch {
+    /* 静默 */
+  }
+}
+
+/**
+ * v6.4 聊天/信息类 App 判定（sim.chat=信息 App + 真机通讯三件套）：
+ * 打开这些 App = 回来找 AI（或处理正事）——事件直通链不把它当「切走」吃醋素材。
+ * QQ/微信由 contactAppChannelOf 单独判（那走触发 D 联系人隔离链）。
+ */
+const CHAT_PKG_SET = new Set([
+  'sim.chat',
+  'com.android.mms',
+  'com.android.dialer',
+  'com.android.contacts',
+  'com.android.incallui',
+]);
+export function isChatPkg(pkg: string): boolean {
+  const p = (pkg ?? '').trim().toLowerCase();
+  if (!p) return false;
+  if (CHAT_PKG_SET.has(p)) return true;
+  return contactAppChannelOf(p) !== null;
 }
 
 /** 网页模拟器打开 App 的统一上报口（store.openApp/switchToApp 调用）：sim.<appId> 命名空间 */
@@ -453,19 +516,30 @@ export function getAppAwarenessSnapshot(): AppAwarenessSnapshot {
   snap.lastLeaveChatAt = leaves[0] ?? null;
   snap.lastReturnChatAt = returns[0] ?? null;
   if (!master || events.length === 0) return snap;
-  // 当前应用：最新事件 < 10 分钟
-  const latest = events[events.length - 1];
+  // 当前应用：最新的 app 类事件 < 10 分钟（v6.4：耳机/姿态事件不冒充「当前在用的 App」）
+  let latest: AppAwarenessEvent | null = null;
+  for (let i = events.length - 1; i >= 0; i--) {
+    if (events[i].kind === undefined || events[i].kind === 'app') {
+      latest = events[i];
+      break;
+    }
+  }
   if (latest && now - latest.at < CURRENT_APP_TTL) {
     snap.currentApp = { pkg: latest.pkg, label: latest.label, at: latest.at, source: latest.source };
   }
   // 近 1 小时聚合：相邻事件间隔记账（事件 i 到事件 i+1 之间的前台时间记在 i 头上；
   // 最后一段封顶 10 分钟——currentApp 有效期同口径，过期不算「还开着」）
+  // v6.4：只聚合 app 类事件（耳机/姿态不是 App 使用，不进次数/时长统计）
   const since = now - RECENT_WINDOW;
   const agg = new Map<string, RecentAppUsage>();
   for (let i = 0; i < events.length; i++) {
     const ev = events[i];
+    if (ev.kind !== undefined && ev.kind !== 'app') continue;
     if (ev.at < since) continue;
-    const nextAt = i + 1 < events.length ? events[i + 1].at : Math.min(now, ev.at + CURRENT_APP_TTL);
+    // 找下一个 app 类事件（跨过中间的耳机/姿态事件）
+    let j = i + 1;
+    while (j < events.length && events[j].kind !== undefined && events[j].kind !== 'app') j++;
+    const nextAt = j < events.length ? events[j].at : Math.min(now, ev.at + CURRENT_APP_TTL);
     const seg = Math.max(0, nextAt - ev.at);
     const row = agg.get(ev.pkg) ?? { pkg: ev.pkg, label: ev.label, opens: 0, estMs: 0 };
     row.opens += 1;
