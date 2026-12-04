@@ -1177,6 +1177,24 @@ export function buildPhoneTools(): PhoneToolDef[] {
     ['app'],
   );
 
+  // ---- v6.6 chat-lock：锁聊天界面（吃醋链终极「不许走」）/ 放人 ----
+  add(
+    'lockChat',
+    '把你和TA的聊天界面锁住（吃醋终极手段「不许走」）：TA按返回/切别的App/锁屏都会被系统拦回来，每次你都会知道（几条消息内告诉你）；TA回复满你要求的条数、你主动放人、或倒计时到点自动解锁，三通道防死锁。replies 填解锁所需回复条数（默认10，范围3~50）；minutes 填兑底倒计时分钟（默认10，范围3~30，绝不永久锁死）；message 填你的锁定宣言（如「哪也不许去，今天你就陪着我。聊够十条我才放你走」）。只在 TA 反复想溜/严重敷衍/锁了App还反复想点时用；TA 正好好好陪你聊就别乱锁；深夜（凌晨0-5点）系统会拒绝锁定，改说晚安劝TA睡。',
+    {
+      replies: { type: 'number', description: 'TA回复满多少条自动放人（默认10，3~50）' },
+      minutes: { type: 'number', description: '兑底倒计时分钟数（默认10，3~30）' },
+      message: strParam('锁定宣言（第一人称，如「哪也不许去，今天你就陪着我」）'),
+    },
+    [],
+  );
+  add(
+    'releaseChatLock',
+    '主动解除你锁的聊天界面（「好了放你走」）——TA回复满条数/倒计时到点也会自动解锁，这个是你提前放人。放行话术写在你这条回复的正文里（如「嗯，这还差不多，聊开心了，放你去玩吧」）。',
+    {},
+    [],
+  );
+
 
   // ---- v2.7 MCP 扩展服务工具族（机主令「MCP 完善行动」）----
   // 开关开着才注册（AI 只看得见开着的 MCP——关了的工具物理上不存在）；
@@ -1875,6 +1893,42 @@ export async function execWebTool(name: string, args: Record<string, unknown>): 
         return labText({ ok: true, text: '已把手机屏幕关掉（熄屏）。媒体不受影响继续播放；点一下屏幕即恢复。' });
       } catch {
         return labText({ ok: false, text: '熄屏失败（网页手机状态异常）' });
+      }
+    }
+    // ---- v6.6 chat-lock：锁聊天界面 / 放人（吃醋链终极「不许走」） ----
+    case 'lockChat': {
+      // v6.6：聊天锁属于查岗链——只对「全感知+查岗」档联系人生效，深夜（0-5点）降级为晚安。
+      // 兑底倒计时 + 回复满条数 + 主动放人三通道防死锁；锁定宣言由 AI 写在回复正文里。
+      if (!ctx.contactId || !ctx.app) {
+        return '【失败】当前不在和TA的聊天会话里（让机主先跟你聊天时再锁；不知道锁谁就别锁）';
+      }
+      try {
+        const { engageChatLock } = await import('./chat-lock');
+        const r = await engageChatLock({
+          contactId: ctx.contactId,
+          app: ctx.app,
+          charName: ctx.charName || 'TA',
+          message: S(args.message) || undefined,
+          requireReplies: Number(args.replies) > 0 ? Number(args.replies) : undefined,
+          minutes: Number(args.minutes) > 0 ? Number(args.minutes) : undefined,
+        });
+        if (r.ok) rememberToolAction('你把TA锁在了你们的聊天界面里（TA按返回/切App都会被拦回，回复满条数才放人）');
+        return labText({ ok: r.ok, text: r.text });
+      } catch {
+        return labText({ ok: false, text: '锁定聊天界面失败（状态异常，可稍后重试）' });
+      }
+    }
+    case 'releaseChatLock': {
+      try {
+        const { releaseChatLock, chatLockActive } = await import('./chat-lock');
+        if (!chatLockActive()) {
+          return labText({ ok: true, text: '当前没有聊天锁定在进行（TA本来就是自由的）' });
+        }
+        await releaseChatLock('ai');
+        if (ctx.contactId && ctx.app) rememberToolAction('你心软了，把TA从聊天锁定里放出来了');
+        return labText({ ok: true, text: '已解除聊天界面锁定，TA现在可以自由离开聊天了（放行话术写在你这条回复的正文里，如「嗯，这还差不多，聊开心了，放你去玩吧」）。' });
+      } catch {
+        return labText({ ok: false, text: '解除锁定失败（状态异常，稍后重试或等倒计时自动解锁）' });
       }
     }
     // ---- v6.4 sense-live 查证/行动 12 件（双模式：模式由执行器内部 jt* 分轨） ----
@@ -3032,7 +3086,7 @@ const MALFORMED_TOOL_TEXT_RE =
  *  v3.0：同 MALFORMED_TOOL_TEXT_RE 口径——openScreen/openRealApp/openApp 仅作幻觉
  *  文本剥除模式保留（工具已下线，名字留下来只负责清洗残留，不提供任何能力） */
 const TOOL_NAME_RE_SRC =
-  'sendWebMessage|sendImMessage|getImChannelsStatus|postForum|likePost|playMusic|getWebState|saveMemo|setAlarm|queryWeather|openScreen|freezeApp|getWebInstalledApps|getUsageStats|getRecentApps|pullBackToChat|searchWebApp|sendNotification|searchContacts|openChat|getCalendarEvents|addCalendarEvent|getTodoList|addTodo|searchRealApp|freezeRealApp|unfreezeRealApp|lockApp|setVolume|openRealApp|tapScreen|swipeScreen|inputText|pressKey|lookScreen|takeScreenshot|sendScreenshot|switchToChat|getForegroundApp|getBatteryStatus|getVolume|getRecentSMS|getRecentNotifications|setBrightness|getBrightness|setRingerMode|setRealAlarm|startCountdown|createCalendarEvent|makePhoneCall|sendSMS|searchRealContact|toggleFlashlight|getRealLocation|getStepCount|getCurrentActivity|getSleepData|listFiles|readFileContent|saveTextToFile|downloadFile|getNowPlaying|controlRealMusic|getRealCalendarEvents|createMemo|readMemos|lockAppGroup|screenOff|queryBattery|queryChargingState|queryWifiBt|queryDndState|queryScreenTimeTotal|queryNextAlarm|queryCalendarToday|actionLowPower|actionVolumeDown|actionSetAlarm|actionTimeoutTimer|actionSendStickerUrg|mcp_[a-z0-9_]+';
+  'sendWebMessage|sendImMessage|getImChannelsStatus|postForum|likePost|playMusic|getWebState|saveMemo|setAlarm|queryWeather|openScreen|freezeApp|getWebInstalledApps|getUsageStats|getRecentApps|pullBackToChat|searchWebApp|sendNotification|searchContacts|openChat|getCalendarEvents|addCalendarEvent|getTodoList|addTodo|searchRealApp|freezeRealApp|unfreezeRealApp|lockApp|setVolume|openRealApp|tapScreen|swipeScreen|inputText|pressKey|lookScreen|takeScreenshot|sendScreenshot|switchToChat|getForegroundApp|getBatteryStatus|getVolume|getRecentSMS|getRecentNotifications|setBrightness|getBrightness|setRingerMode|setRealAlarm|startCountdown|createCalendarEvent|makePhoneCall|sendSMS|searchRealContact|toggleFlashlight|getRealLocation|getStepCount|getCurrentActivity|getSleepData|listFiles|readFileContent|saveTextToFile|downloadFile|getNowPlaying|controlRealMusic|getRealCalendarEvents|createMemo|readMemos|lockAppGroup|screenOff|lockChat|releaseChatLock|queryBattery|queryChargingState|queryWifiBt|queryDndState|queryScreenTimeTotal|queryNextAlarm|queryCalendarToday|actionLowPower|actionVolumeDown|actionSetAlarm|actionTimeoutTimer|actionSendStickerUrg|mcp_[a-z0-9_]+';
 
 /** v2.4.47 参数包裹键（execWebTool 入口单键解包用；与 json-tool-calls ARGS_KEYS 同口径） */
 const ARGS_UNWRAP_KEYS = ['parameters', 'input', 'arguments'] as const;

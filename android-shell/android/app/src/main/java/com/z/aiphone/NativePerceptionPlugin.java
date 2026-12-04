@@ -93,6 +93,9 @@ import java.util.concurrent.atomic.AtomicReference;
  * ③ 应用锁定遮罩组（新，替代 pm suspend）：lockApp / unlockApp +
  *    jealousyGuardSyncLock / jealousyGuardStatus / jealousyGuardDrainEvents ——
  *    LockOverlayService 以 UsageStats 3s 轮询 + SYSTEM_ALERT_WINDOW 全屏遮罩实现拦截。
+ *    v6.6 聊天锁原生守护：chatLockStart / chatLockStop —— 机主被锁在本 App 聊天里，切走
+ *    真机 App → 踢回+拉回本 App + 逃逸计数（chat-lock-attempt / chat-lock-released 事件，
+ *    同一 drainEvents 通道）。
  *
  * ④ 主动拉起（新，替代 am start）：bringToFront（FLAG_ACTIVITY_NEW_TASK 拉回本
  *    App 聊天）/ openApp（任意应用 LaunchIntent）。
@@ -1514,7 +1517,9 @@ public class NativePerceptionPlugin extends Plugin {
     /**
      * 取走守护事件 jealousyGuardDrainEvents() → {events:[{ts,type,pkg,text}...]}：
      * 事件类型：native-unlock（到期自动解锁）/ lock-shown（用户打开锁定 App，遮罩已弹）/
-     * lock-attempt（遮罩期间仍想开）/ degrade（权限丢失）。旧事件/脏数据兼容为空数组。
+     * lock-attempt（遮罩期间仍想开）/ degrade（权限丢失）。
+     * v6.6 新增：passive-open（系统/广告自动拉起被锁 App，不计次数）/ chat-lock-attempt
+     * （聊天锁逃逸计数）/ chat-lock-released（聊天锁到期/手动解除）。旧事件/脏数据兼容为空数组。
      */
     @PluginMethod
     public void jealousyGuardDrainEvents(PluginCall call) {
@@ -1567,6 +1572,84 @@ public class NativePerceptionPlugin extends Plugin {
             ret.put("reason", t.getMessage() == null ? "update-failed" : t.getMessage());
         }
         call.resolve(ret);
+    }
+
+    /**
+     * v6.6 聊天锁原生守护 chatLockStart({unlockAt?, charName?, message?, contactId?, app?})：
+     * 机主被锁在本 App 聊天：切走真机 App → 无障碍踢回+拉起本 App + 逃逸计数+事件
+     * （chat-lock-attempt / 到期 chat-lock-released，同 jealousyGuardDrainEvents 通道）。
+     * 电话/系统弹窗/输入法等白名单放行不拦截。unlockAt=0/缺省=锁到手动解除为止。
+     * （charName/message/contactId/app 为预留参数，原生侧暂只做状态+逃逸判定）
+     * → {ok:true} / {ok:false, reason}，永不 reject。
+     */
+    @PluginMethod
+    public void chatLockStart(PluginCall call) {
+        String charName = null;
+        String message = null;
+        String contactId = null;
+        String app = null;
+        long unlockAt = 0L;
+        try {
+            charName = call.getString("charName", null);
+        } catch (Throwable ignored) {
+        }
+        try {
+            message = call.getString("message", null);
+        } catch (Throwable ignored) {
+        }
+        try {
+            contactId = call.getString("contactId", null);
+        } catch (Throwable ignored) {
+        }
+        try {
+            app = call.getString("app", null);
+        } catch (Throwable ignored) {
+        }
+        try {
+            unlockAt = call.getLong("unlockAt", 0L);
+        } catch (Throwable t) {
+            unlockAt = 0L;
+        }
+        JSObject ret = new JSObject();
+        try {
+            String fail = LockOverlayService.chatLockStart(getContext(), unlockAt, charName, message,
+                    contactId, app);
+            if (fail == null) {
+                ret.put("ok", true);
+            } else {
+                ret.put("ok", false);
+                ret.put("reason", fail);
+            }
+            call.resolve(ret);
+        } catch (Throwable t) {
+            ret.put("ok", false);
+            ret.put("reason", "聊天锁开启失败：" + (t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage()));
+            call.resolve(ret);
+        }
+    }
+
+    /**
+     * v6.6 聊天锁解除 chatLockStop() → {ok:true} / {ok:false, reason}，永不 reject。
+     * 清聊天锁状态+持久化（锁表里有 App 锁则服务继续为锁站岗）；之前确实活跃才落
+     * chat-lock-released 事件（幂等重复调用不双发）。
+     */
+    @PluginMethod
+    public void chatLockStop(PluginCall call) {
+        JSObject ret = new JSObject();
+        try {
+            String fail = LockOverlayService.chatLockStop(getContext());
+            if (fail == null) {
+                ret.put("ok", true);
+            } else {
+                ret.put("ok", false);
+                ret.put("reason", fail);
+            }
+            call.resolve(ret);
+        } catch (Throwable t) {
+            ret.put("ok", false);
+            ret.put("reason", "聊天锁解除失败：" + (t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage()));
+            call.resolve(ret);
+        }
     }
 
     /**

@@ -59,6 +59,12 @@ public class AiAccessibilityService extends AccessibilityService {
     /** lastWindowPkg 对应事件时间（epoch ms） */
     private static volatile long lastWindowAt;
 
+    /** v6.6 触摸证据——机主真实点击才有：TYPE_VIEW_CLICKED / TYPE_VIEW_LONG_CLICKED /
+     *  TYPE_TOUCH_INTERACTION_START（手指真实按下）刚发生的时刻（epoch ms）。系统/广告
+     *  自动拉起没有这些触摸事件 → LockOverlayService 被动打开判定的依据（被动打开不计
+     *  TA 的尝试次数）。 */
+    public static volatile long lastUserTouchAt = 0L;
+
     // ---------------- v6.2 应用实时感知·方案B 通道（机主令「感知打开什么应用」） ----------------
     //
     // 稳定前台切换事件环形缓冲（毫秒级）：pendingValidate 双闸校验通过的「真前台切换」
@@ -169,7 +175,17 @@ public class AiAccessibilityService extends AccessibilityService {
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
         try {
-            if (event.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return;
+            int et = event.getEventType();
+            // v6.6 触摸证据——机主真实点击才有：TYPE_VIEW_CLICKED / TYPE_VIEW_LONG_CLICKED /
+            // TYPE_TOUCH_INTERACTION_START 只在手指真实点击/按下时发出，系统/广告自动拉起应用
+            // 没有这些事件 → LockOverlayService 计数口径判定依据（5s 内有真实点击 = TA 主动
+            // 打开计一次；否则是被动打开，不计 TA 头上）。
+            if (et == AccessibilityEvent.TYPE_VIEW_CLICKED
+                    || et == AccessibilityEvent.TYPE_VIEW_LONG_CLICKED
+                    || et == AccessibilityEvent.TYPE_TOUCH_INTERACTION_START) {
+                lastUserTouchAt = System.currentTimeMillis();
+            }
+            if (et != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return;
             CharSequence pkgCs = event.getPackageName();
             String pkg = pkgCs == null ? null : pkgCs.toString();
             if (pkg == null || pkg.isEmpty()) return;

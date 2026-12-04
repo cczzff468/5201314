@@ -31,6 +31,10 @@ import { getActiveAccountIdFor, scopedKvKey, type AccountApp } from './accounts'
 import { listContacts, ownerProfileFor, cachedOwnerName } from './contacts-store';
 import { avatarFor, type ContactAvatarApp, type ContactRecord } from '@/lib/contacts';
 import { buildPersonaSystemPrompt } from './persona';
+// v6.6 计数一致性（防嘴演：AI 说「点了X次」必须对得上真实计数，对不上重生成）
+import { buildCountGroundingBlock, generateWithCountIntegrity } from './count-integrity';
+// v6.6 聊天界面锁定：锁主角色注入锁定事实/进度/放人教学
+import { buildChatLockBlock } from './chat-lock';
 // 第十六轮：AI 动态状态（情绪+作息）——主动消息也带着当前心情、按作息拿撑时机
 import { buildDynamicStateBlocks } from './ai-mood';
 // v51 焦虑值系统 + v56 追发引擎（动态插值排程：阈值/最短/最长等待接入定时器任务）
@@ -888,7 +892,7 @@ async function generateProactiveTexts(app: ProactiveApp, contact: ContactRecord,
   // 第11轮「AI失忆」修复①：主动消息同样要记得最近问过什么——最近的主动消息只带 12 条对话，
   // 「吃饭了吗」间隔拉长就忘；扫最近 20h 完整消息注入防重复块
   const recentAsksBlock = buildRecentAsksBlock(askTurnsFromNorm(norm));
-  const system = [persona, memoryBlock, crossAppBlock, momentsBlock, timeBlock, buildDynamicStateBlocks(contact.id, { userPresent: false }), trigger.kind === 'anxiety' ? buildAnxietyFireBlock(contact.id) : '', recentAsksBlock].filter(Boolean).join('\n\n');
+  const system = [persona, memoryBlock, crossAppBlock, momentsBlock, timeBlock, buildDynamicStateBlocks(contact.id, { userPresent: false }), trigger.kind === 'anxiety' ? buildAnxietyFireBlock(contact.id) : '', recentAsksBlock, buildCountGroundingBlock(), buildChatLockBlock(contact.id)].filter(Boolean).join('\n\n');
 
   // user prompt：情境 + 最近对话 + 防重复
   const recent = convoLines(norm, 12, contact.name, userName);
@@ -917,7 +921,13 @@ async function generateProactiveTexts(app: ProactiveApp, contact: ContactRecord,
   );
   const user = parts.join('\n\n');
 
-  const raw = await callLlmTwoTier(system, user, useSettings.getState().apiConfig);
+  // v6.6 防嘴演：生成→校验→（嘴演则）带真实计数重生成一次→（仍嘴演）确定性纠数。
+  // 主动消息是「TA 点了 X 次」类虚报的重灾区（锁反应/吃醋质问全走这里）——机主令落地点。
+  const raw = await generateWithCountIntegrity(
+    (s, u) => callLlmTwoTier(s, u, useSettings.getState().apiConfig),
+    system,
+    user,
+  );
   // 清洗：[思考]块兜底剥离（模型跨链路模仿单聊习惯偶发输出思考块，主动消息链路未注入思考指令，
   // 但会话历史可能带偏——不过一遍会原样泄漏进微信/QQ聊天气泡）→ 去引号包裹/前缀说明；
   // v53 不再截断长度（用户规格：一个气泡不要有数字限制）

@@ -186,9 +186,9 @@ export async function openScreenApp(raw: string): Promise<ScreenDomResult> {
     return { ok: true, text: `已在「${meta.name}」内` };
   }
   if (ui.activeApp || ui.phase !== 'closed') {
-    useUI.getState().switchToApp(meta.id);
+    useUI.getState().switchToApp(meta.id, 'ai'); // v6.6：AI 屏幕导航拉起
   } else {
-    useUI.getState().openApp(meta.id);
+    useUI.getState().openApp(meta.id, 'ai'); // v6.6：AI 屏幕导航拉起
   }
   // 等 App 完全展开（openApp 有两帧 rAF 的 opening→open；冷启动还有 dynamic chunk 拉取）
   const deadline = Date.now() + 5000;

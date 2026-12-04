@@ -48,6 +48,7 @@ import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Pattern;
 
 /**
  * 应用锁定遮罩服务（v2.0.0 去 Shizuku 化核心 / v2.2.0 「点击立即弹回桌面」重构）：
@@ -68,6 +69,9 @@ import java.util.List;
  *   3) 每拦截一次（用户反复手贱点被锁 App）→ openAttempts++ 且逐次落盘
  *      lock-attempt 事件（带第 N 次），JS 醒来后经 jealousyGuardDrainEvents
  *      取走 → AI 收到信号按人设记忆发消息（网页侧 real-app-freeze 处理）。
+ *      v6.6 计数口径根修：① engage 时刻（锁决定下达时机主正在被锁 App 里，TA 没点）
+ *      不计数，踢出+弹窗立即执行；② 5s 内无真实触摸证据 = 被动打开（系统/广告自动拉起）
+ *      不计数，落 passive-open 事件备查。
  *   4) 到期（unlockAt）自动解锁并落盘 native-unlock 事件（JS 对账清记录）。
  *
  * 【与 JS 侧分工】建锁/续锁/解锁都由 JS 发起（经插件 lockApp / jealousyGuardSyncLock /
@@ -75,6 +79,11 @@ import java.util.List;
  * 同 pkg=upsert 续时、不同 pkg=追加——可同时锁任意数量；解锁可带 unlockPkg（单个解）
  * 或 scope=jealousy/ai（按来源拆锁）或不带（全局解，旧契约））。
  * 本服务只负责原生兜底：WebView 被杀/冻结时锁依然生效（前台服务独立于 WebView 存活）。
+ *
+ * 【v6.6 聊天锁（chat-lock）】JS 经插件 chatLockStart / chatLockStop 下发：机主被锁在本
+ * App 聊天里——切到任何真机 App（白名单：电话/系统弹窗/输入法/安装器放行）→ 秒踢回桌面 +
+ * 1.5s 后拉回本 App + 逃逸计数（chat-lock-attempt 事件）；倒计时到点/手动解除 →
+ * chat-lock-released 事件。独立于锁表（locks）——两套机制并行互不干扰。
  *
  * 【安全】只锁 JS 指定的包名（^[\w.]+$ 校验，多锁逐把校验）；遮罩只覆盖不劫持数据；
  * 永不锁 com.android.systemui / 自身 / 拨号（锁屏界面被盖住会变成砖）。
@@ -103,6 +112,8 @@ public class LockOverlayService extends Service {
     /** v2.6 多锁：intent 模式（"unlock"=解锁指令；缺省=旧锁契约） */
     private static final String EXTRA_MODE = "mode";
     private static final String MODE_UNLOCK = "unlock";
+    /** v6.6 聊天锁：intent 模式（"chat-lock"=聊天锁拉起指令——只点亮轮询循环，不建锁/不解锁） */
+    private static final String MODE_CHAT_LOCK = "chat-lock";
 
     /** 静态锁状态（跨实例共享；JS 经插件读写）→ v2.6 多锁：全部并入 LockEntry 按包名存表 */
 
@@ -141,6 +152,77 @@ public class LockOverlayService extends Service {
             new java.util.concurrent.ConcurrentHashMap<>();
     /** 锁表读写的互斥锁（upsert/解锁/重梳串行化，防并发写盘交叉覆盖） */
     private static final Object LOCKS_MUTEX = new Object();
+
+    // ================= v6.6 聊天锁原生守护（chat-lock） =================
+
+    /**
+     * v6.6 聊天锁（机主被锁在本 App 聊天里）：独立于锁表（locks）——两套机制并行互不干扰。
+     * tick 轮询里做逃逸判定（fg 既非本 App 又非放行白名单 → 踢回 + 拉回本 App + 逃逸计数）。
+     * 状态落自己的 "chat_lock" prefs（active+unlockAt+attempts 三键最小集——服务重启/
+     * START_STICKY 回拉后重梳接续，直到到期才清）。
+     */
+    private static volatile boolean chatLockActive = false;
+    private static volatile long chatLockUnlockAt = 0L;
+    private static volatile int chatLockAttempts = 0;
+    /** v6.6 聊天锁动作防抖（踢回+拉回共用时刻：3s 内只动作一次，防事件风暴/连环踢） */
+    private static volatile long lastChatLockAt = 0L;
+
+    /**
+     * v6.6 聊天锁放行白名单（永不拦截）：电话/系统弹窗/输入法/安装器必须放行——
+     * 来电和系统授权弹窗总不能拦。自身包名由 fg 判定本身放行。
+     */
+    private static final Pattern CHAT_LOCK_WHITELIST = Pattern.compile(
+            "(incallui|dialer|contacts|mms|telecom|systemui|keyguard|inputmethod|packageinstaller|permissioncontroller)",
+            Pattern.CASE_INSENSITIVE);
+
+    /** v6.6 聊天锁持久化文件 + 键（镜像 jealousy_guard 的 prefs 存法） */
+    private static final String CHAT_PREFS_NAME = "chat_lock";
+    private static final String KEY_CHAT_ACTIVE = "chat_active";
+    private static final String KEY_CHAT_UNLOCK_AT = "chat_unlock_at";
+    private static final String KEY_CHAT_ATTEMPTS = "chat_attempts";
+
+    /** v6.6 聊天锁状态落盘（active 时写入三键；非 active 整文件清空；start/stop/到期/计数时调用） */
+    private static void persistChatLock(Context ctx) {
+        try {
+            Context app = ctx != null ? ctx : appCtx;
+            if (app == null) return;
+            SharedPreferences.Editor ed = app.getSharedPreferences(CHAT_PREFS_NAME, MODE_PRIVATE).edit();
+            if (chatLockActive) {
+                ed.putBoolean(KEY_CHAT_ACTIVE, true);
+                ed.putLong(KEY_CHAT_UNLOCK_AT, chatLockUnlockAt);
+                ed.putInt(KEY_CHAT_ATTEMPTS, chatLockAttempts);
+            } else {
+                ed.clear();
+            }
+            ed.apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /**
+     * v6.6 读持久化聊天锁状态（返回 true = 原地恢复；已到期/脏数据 → 清记录返回 false）。
+     * 仅在 onStartCommand 重梳路径调用（进程回收后静态位已重置，appCtx 必已赋值）。
+     */
+    private static boolean loadChatLock(Context ctx) {
+        try {
+            Context app = ctx != null ? ctx : appCtx;
+            if (app == null) return false;
+            SharedPreferences sp = app.getSharedPreferences(CHAT_PREFS_NAME, MODE_PRIVATE);
+            if (!sp.getBoolean(KEY_CHAT_ACTIVE, false)) return false;
+            long ua = sp.getLong(KEY_CHAT_UNLOCK_AT, 0L);
+            if (ua != 0 && System.currentTimeMillis() >= ua) {
+                // 已到期：直接清陈旧记录（JS 侧自有 unlockAt 对账；不另发事件免与 tick 到期事件重复）
+                sp.edit().clear().apply();
+                return false;
+            }
+            chatLockUnlockAt = ua;
+            chatLockAttempts = Math.max(0, sp.getInt(KEY_CHAT_ATTEMPTS, 0));
+            chatLockActive = true;
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
 
     private static volatile boolean serviceRunning = false;
     private static volatile boolean overlayShowing = false;
@@ -453,6 +535,8 @@ public class LockOverlayService extends Service {
     private static void upsertEntry(Context ctx, String pkg, long ua, String charName, String message,
                                     String contactId, String appKind, String avatar, String src) {
         LockEntry e;
+        // v6.6 engage 时刻前台证据：被锁 App 当前是否正在前台（=机主正在里面）——锁互斥内读出判定粘滞位
+        String engageFg = null;
         synchronized (LOCKS_MUTEX) {
             e = locks.get(pkg);
             if (e == null) {
@@ -469,7 +553,10 @@ public class LockOverlayService extends Service {
             e.appLabel = resolveAppLabel(ctx, pkg); // v2.2.5 F-2：拦截窗标题用中文应用名
             // v2.4.34 计数全局同步：同一把锁（pkg+unlockAt 相同）接续累计，换锁才归零
             e.openAttempts = restoreAttempts(ctx, pkg, ua);
-            e.onLockedSticky = false; // v2.4.2 尝试计数从「真实进入」重新起算
+            // v6.6 engage 时刻判定：锁指令下达时（AI 决定锁）机主当前正在被锁 App 里 → 不算 TA 的
+            // 一次尝试（TA 没点、App 本来就开着），粘滞置位；否则旧规则：计数从「真实进入」重新起算。
+            engageFg = instance != null ? instance.currentForegroundPkg() : null;
+            e.onLockedSticky = engageFg != null && engageFg.equals(pkg); // v6.6 机主在被锁 App 里被锁：不算 TA 的一次尝试（TA 没点），踢出+弹窗立即执行
             e.lastAttemptCountAt = 0L;
             e.avatarData = avatar == null ? "" : avatar.trim();
             persistLocks(ctx);
@@ -484,6 +571,24 @@ public class LockOverlayService extends Service {
                 } catch (Throwable ignored) {
                 }
             });
+        }
+        // v6.6 engage 时刻踢出+弹窗：锁指令落地瞬间机主就在被锁 App 里——不等下一轮 tick 的最多 700ms
+        // （无障碍未开启纯轮询场景），直接 post 引擎线程秒踢回主屏 + 弹拦截窗（via=engage：粘滞位已屏蔽
+        // 计数、lock-shown 也不双发）。桥线程路径服务未起（instance==null）→ 由 onStartCommand 的重入
+        // upsert 在这里补枪。
+        try {
+            if (engageFg != null && engageFg.equals(pkg) && svc != null && svc.engine != null) {
+                final String target = pkg;
+                svc.engine.post(() -> {
+                    try {
+                        svc.handleLockHit(target, "engage");
+                    } catch (Throwable ignored) {
+                        // engage 链路绝不 crash
+                    }
+                });
+            }
+        } catch (Throwable ignored) {
+            // engage 链路绝不 crash
         }
     }
 
@@ -553,6 +658,14 @@ public class LockOverlayService extends Service {
             } catch (Throwable ignored) {
             }
         }
+        // v6.6 聊天锁：锁表已清但聊天锁还活跃 → 服务必须继续活（聊天锁逃逸判定/到期都在
+        // 服务实例的 tick 循环里），只收拾锁表本身：不停服务、不动聊天锁状态
+        // （聊天锁解除时的停服务由 chatLockStop 发空 pkg 指令完成）。
+        if (chatLockActive) {
+            clearAttemptsAll(appCtx);
+            clearPersistedLocks(appCtx);
+            return;
+        }
         instance = null;
         if (svc != null) {
             try {
@@ -592,9 +705,23 @@ public class LockOverlayService extends Service {
         // 现在：先读持久化锁，未到期则【原地重新武装】（不走 syncLock 二次 startService，
         // 避免与本次 onStartCommand 重入竞态）；无记录/已到期/权限缺失才干净解锁停服务。
         if (intent == null) {
-            if (rearmLockInPlace()) {
-                LockEntry p0 = primaryEntry();
-                persistEvent("sticky-rearm", p0 != null ? p0.pkg : "", "START_STICKY 回拉后原地重梳武装");
+            boolean lockRearmed = rearmLockInPlace();
+            // v6.6 聊天锁：锁表空但聊天锁记录仍活跃（START_STICKY 回拉/进程回收）→ 从持久化恢复静态位；
+            // 锁表已重梳（tick/前台通知已起）→ 只恢复状态，不双启动轮询循环。
+            boolean chatRearmed = false;
+            try {
+                chatRearmed = loadChatLock(this);
+            } catch (Throwable ignored) {
+            }
+            if (lockRearmed || chatRearmed) {
+                if (lockRearmed) {
+                    LockEntry p0 = primaryEntry();
+                    persistEvent("sticky-rearm", p0 != null ? p0.pkg : "", "START_STICKY 回拉后原地重梳武装");
+                } else {
+                    // 聊天锁单独重梳：前台通知 + 轮询循环需要手动点亮
+                    startForegroundNotify();
+                    scheduleTick(0L);
+                }
                 return START_STICKY;
             }
             internalUnlockAll("sticky-no-lock");
@@ -612,7 +739,15 @@ public class LockOverlayService extends Service {
             } else {
                 internalUnlockAll("js-unlock");
             }
-            return locks.isEmpty() ? START_NOT_STICKY : START_STICKY;
+            return (locks.isEmpty() && !chatLockActive) ? START_NOT_STICKY : START_STICKY;
+        }
+        // v6.6 聊天锁拉起指令（mode=chat-lock）：chatLockStart 已在桥线程写好状态+落盘，这里只
+        // 点亮轮询循环（逃逸判定/到期的入口）。绝不能走「空 pkg=全局解锁」旧路径（否则聊天锁
+        // 被自己的拉起指令掐死），也不建任何 App 锁。
+        if (MODE_CHAT_LOCK.equals(intent.getStringExtra(EXTRA_MODE))) {
+            startForegroundNotify();
+            scheduleTick(0L); // 立即首轮
+            return START_STICKY;
         }
         String pkg = intent.getStringExtra(EXTRA_PKG);
         long ua = intent.getLongExtra(EXTRA_UNLOCK_AT, 0L);
@@ -625,14 +760,15 @@ public class LockOverlayService extends Service {
 
         if (pkg == null || pkg.trim().isEmpty() || !pkg.matches("^[\\w.]+$")) {
             // pkg 空 = JS 显式全局解锁（旧契约）：收遮罩、停服务
+            // （v6.6：聊天锁还活跃时 internalUnlockAll 会保服务，返回 sticky 让系统拉回）
             internalUnlockAll("js-unlock");
-            return START_NOT_STICKY;
+            return chatLockActive ? START_STICKY : START_NOT_STICKY;
         }
         // 永不锁名单：如实拒绝（JS 侧也有同款名单，这里兜底；v2.6 只拒这把锁，其他锁不动）
         for (String bad : NEVER_LOCK) {
             if (bad.equals(pkg)) {
                 removeEntryInternal(this, pkg, "never-lock-" + pkg);
-                return locks.isEmpty() ? START_NOT_STICKY : START_STICKY;
+                return (locks.isEmpty() && !chatLockActive) ? START_NOT_STICKY : START_STICKY;
             }
         }
 
@@ -781,7 +917,46 @@ public class LockOverlayService extends Service {
                     removeEntryInternal(this, e.pkg, "expired");
                 }
             }
-            if (locks.isEmpty()) return; // 最后一把已到期：removeEntryInternal 已停服务收尾
+            if (locks.isEmpty() && !chatLockActive) return; // 最后一把已到期：removeEntryInternal 已停服务收尾（v6.6：聊天锁还活跃 → 服务继续心跳做聊天锁逃逸判定）
+
+            // ================= v6.6 聊天锁守护（机主被锁在本 App 聊天里，与锁表机制独立） =================
+            // 放在锁到期循环之后、权限自检之前：倒计时到期不需要任何权限；逃逸判定自身以 fg!=null
+            // 兜底（权限丢失的 return 路径永远无法无限期扣着聊天锁不放人）。
+            try {
+                if (chatLockActive) {
+                    if (chatLockUnlockAt != 0 && now >= chatLockUnlockAt) {
+                        // 倒计时到点自动放人：清状态+落盘+事件（JS 侧 drain 对账）
+                        chatLockActive = false;
+                        chatLockUnlockAt = 0L;
+                        chatLockAttempts = 0;
+                        persistChatLock(this);
+                        persistEvent("chat-lock-released", "", "倒计时到点自动放人");
+                        if (locks.isEmpty()) {
+                            internalUnlockAll("chat-lock-expired"); // 锁表也空：使命完成，服务退役
+                        }
+                    } else {
+                        // 逃逸判定：fg 既非本 App 又非放行白名单（电话/系统弹窗/输入法/安装器）→ 溜了：
+                        // 踢回主屏 + 1.5s 后拉回本 App 聊天 + 逃逸计数 + 事件（3s 防抖防事件风暴）
+                        String cfg = currentForegroundPkg();
+                        if (cfg != null && !cfg.equals(getPackageName())
+                                && !CHAT_LOCK_WHITELIST.matcher(cfg).find()
+                                && now - lastChatLockAt > 3_000L) {
+                            lastChatLockAt = now;
+                            chatLockAttempts++;
+                            persistChatLock(this); // 次数即时落盘（服务重启重梳接续累计）
+                            persistEvent("chat-lock-attempt", cfg, "第" + chatLockAttempts + "次想溜");
+                            boolean kicked = AiAccessibilityService.kickHome();
+                            if (!kicked) goHome();
+                            if (engine != null) {
+                                // 先踢回主屏，1.5s 后再拉回本 App（防两枚 intent 撞车被 ROM 吞）
+                                engine.postDelayed(this::relaunchOurChat, 1500L);
+                            }
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {
+                // 聊天锁判定链路绝不 crash
+            }
 
             // ② 权限自检：使用情况 / 悬浮窗（丢失 → degrade 事件，节流）
             if (!hasUsageAccess()) {
@@ -818,7 +993,8 @@ public class LockOverlayService extends Service {
         } catch (Throwable ignored) {
             // 引擎绝不 crash
         }
-        if (!locks.isEmpty()) scheduleTick(POLL_MS);
+        // v6.6：锁表里有锁或聊天锁活跃，轮询循环都续命（空锁表+聊天锁活跃是合法形态）
+        if (!locks.isEmpty() || chatLockActive) scheduleTick(POLL_MS);
     }
 
     /**
@@ -910,13 +1086,25 @@ public class LockOverlayService extends Service {
             boolean freshEntry = !e.onLockedSticky;
             e.onLockedSticky = true;
             if (freshEntry && now - e.lastAttemptCountAt >= MIN_ATTEMPT_INTERVAL_MS) {
-                e.lastAttemptCountAt = now;
-                e.openAttempts++;
-                // v2.4.34 计数落盘（服务重启/重梳后接续，机主令「计数器必须全局同步」）
-                saveAttempts(getApplicationContext(), e.pkg, e.unlockAt, e.openAttempts);
-                // 每次真实尝试都落盘 lock-attempt（带累计次数——JS 醒来后驱动
-                // AI 按人设质问「又去点了？」）
-                persistEvent("lock-attempt", e.pkg, "第" + e.openAttempts + "次想打开");
+                // v6.6 被动打开判定（机主令：被动打开不计次数，AI 话术不算 TA 头上）：5s 内有真实
+                // 触摸证据（TYPE_VIEW_CLICKED 等，见 AiAccessibilityService.lastUserTouchAt）才计数；
+                // 系统/广告自动拉起没有触摸证据 → 只踢出+弹窗，不加次数、不发 lock-attempt，另落
+                // 一条 passive-open 事件备查（AI 据此换话术）。（无障碍未开启 → 触摸证据通道不存在、
+                // 判不了：保守旧规则计数，绝不漏记 TA 的真实手贱）
+                long lastTouch = AiAccessibilityService.lastUserTouchAt;
+                boolean touchEvidence = lastTouch > 0 && now - lastTouch < 5000L;
+                if (touchEvidence || !AiAccessibilityService.isConnected()) {
+                    e.lastAttemptCountAt = now;
+                    e.openAttempts++;
+                    // v2.4.34 计数落盘（服务重启/重梳后接续，机主令「计数器必须全局同步」）
+                    saveAttempts(getApplicationContext(), e.pkg, e.unlockAt, e.openAttempts);
+                    // 每次真实尝试都落盘 lock-attempt（带累计次数——JS 醒来后驱动
+                    // AI 按人设质问「又去点了？」）
+                    persistEvent("lock-attempt", e.pkg, "第" + e.openAttempts + "次想打开");
+                } else {
+                    // v6.6 机主令：被动打开不计次数，AI 话术不算 TA 头上
+                    persistEvent("passive-open", e.pkg, "系统/广告自动拉起，不计入TA的次数");
+                }
             }
 
             // v2.4.1 先踢后弹（机主规格：旧版先弹窗后跳转，弹窗卡在被锁 App 上显得极慢）：
@@ -928,7 +1116,11 @@ public class LockOverlayService extends Service {
             //    intent（顺序不能反：没有可见窗口时 Home intent 会被系统静默吞掉）。
             boolean kicked = AiAccessibilityService.kickHome();
             if (!overlayShowing || !pkg.equals(overlayPkg)) {
-                persistEvent("lock-shown", e.pkg, e.message);
+                // v6.6 engage 不双发：锁建立瞬间的锁决定消息（via=engage）已告诉 AI 会弹拦截窗，
+                // 不再另发 lock-shown（防 AI 收到假「TA 点开了被锁 App」信号）；拦截窗照弹。
+                if (!"engage".equals(via)) {
+                    persistEvent("lock-shown", e.pkg, e.message);
+                }
                 showOverlayFor(e);
             }
             if (!kicked) goHome();
@@ -947,6 +1139,23 @@ public class LockOverlayService extends Service {
             startActivity(i);
         } catch (Throwable ignored) {
             // 个别 ROM 拦截：遮罩仍然弹出，用户点【我知道了】回桌面
+        }
+    }
+
+    /**
+     * v6.6 聊天锁：拉回本 App（回聊天界面；踢回主屏后 1.5s 再拉——防 Home 与拉回两枚
+     * intent 撞车被 ROM 吞）。本 App 持有 SYSTEM_ALERT_WINDOW（锁遮罩的前置）→
+     * 后台 startActivity 豁免，不受 Android 10+ 后台启动限制。
+     */
+    private void relaunchOurChat() {
+        try {
+            Intent i = new Intent(this, MainActivity.class);
+            i.setPackage(getPackageName());
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+                    | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            startActivity(i);
+        } catch (Throwable ignored) {
+            // 拉回失败：至少踢回已生效（下一轮 tick 的 3s 防抖会再动作）
         }
     }
 
@@ -1721,6 +1930,92 @@ public class LockOverlayService extends Service {
             return null;
         } catch (Throwable t) {
             return t.getMessage() == null ? "unlock-failed" : t.getMessage();
+        }
+    }
+
+    // ================= v6.6 聊天锁 JS 桥静态入口（插件 chatLockStart / chatLockStop 调用） =================
+
+    /**
+     * v6.6 聊天锁开启（插件桥 chatLockStart 调用）：置状态 + 落盘 + 拉服务（mode=chat-lock
+     * 指令——绝不会被误当锁指令/全局解锁指令），逃逸判定/到期都落在 tick 轮询里。
+     * unlockAt=0 = 锁到手动解除为止。charName/message/contactId/appKind 为预留参数
+     * （未来聊天锁弹窗文案/直达聊天用——聊天锁本身无遮罩）。返回 null=ok / 失败原因。
+     */
+    public static String chatLockStart(Context ctx, long unlockAt, String charName, String message,
+                                       String contactId, String appKind) {
+        try {
+            if (ctx == null) return "no-context";
+            // 逃逸判定依赖 UsageStats 前台判定（currentForegroundPkg）：无使用情况权限循环就是瞎的——
+            // 如实报原因（无障碍只是踢回通道的增强，无障碍缺失只弱化踢回、不影响瞎不瞎）。
+            try {
+                AppOpsManager aom = (AppOpsManager) ctx.getSystemService(Context.APP_OPS_SERVICE);
+                boolean usage = aom != null && aom.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS,
+                        Process.myUid(), ctx.getPackageName()) == AppOpsManager.MODE_ALLOWED;
+                if (!usage) return "no-usage-permission";
+            } catch (Throwable ignored) {
+                // 判不了：放行走老路（tick 的 degrade 路径有兜底）
+            }
+            chatLockUnlockAt = unlockAt;
+            chatLockAttempts = 0; // 每次开启从头计数（续锁=新一轮）
+            chatLockActive = true;
+            lastChatLockAt = 0L; // 防抖清零：第一次逃逸立即动作
+            persistChatLock(ctx);
+            // 拉服务（镜像 syncLock 的启动模式；显式 mode=chat-lock 防止空 intent 被误当
+            // 「空 pkg=全局解锁」把聊天锁掐死）。服务已运行 → 重发 intent 点亮轮询循环。
+            Intent i = new Intent(ctx, LockOverlayService.class);
+            i.putExtra(EXTRA_MODE, MODE_CHAT_LOCK);
+            if (Build.VERSION.SDK_INT >= 26) {
+                ctx.startForegroundService(i);
+            } else {
+                ctx.startService(i);
+            }
+            return null;
+        } catch (Throwable t) {
+            return t.getMessage() == null ? "start-failed" : t.getMessage();
+        }
+    }
+
+    /**
+     * v6.6 聊天锁解除（插件桥 chatLockStop 调用）：清状态 + 清持久化；锁表也空 → 停服务
+     * （聊天锁活跃时 internalUnlockAll 会保服务，所以这里自己发空 pkg 指令收尾）。
+     * 仅之前确实活跃（内存静态位或持久化记录——进程重启后静态位重置但记录仍在，须可清可
+     * 事件）时落 chat-lock-released 事件，幂等重复调用不双发。返回 null=ok / 失败原因。
+     */
+    public static String chatLockStop(Context ctx) {
+        try {
+            if (ctx == null) return "no-context";
+            boolean wasActive = chatLockActive;
+            if (!wasActive) {
+                // 进程重启后静态位已重置而记录仍在：按持久化记录判活跃（要清干净+要发事件）
+                try {
+                    Context app = ctx != null ? ctx : appCtx;
+                    if (app != null) {
+                        wasActive = app.getSharedPreferences(CHAT_PREFS_NAME, MODE_PRIVATE)
+                                .getBoolean(KEY_CHAT_ACTIVE, false);
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            chatLockActive = false;
+            chatLockUnlockAt = 0L;
+            chatLockAttempts = 0;
+            persistChatLock(ctx);
+            if (wasActive) {
+                persistEvent("chat-lock-released", "", "手动解除");
+            }
+            // 锁表也空 → 服务退役（还持有 App 锁则服务继续为锁表站岗）
+            if (locks.isEmpty() && serviceRunning) {
+                Intent stop = new Intent(ctx, LockOverlayService.class);
+                stop.putExtra(EXTRA_PKG, ""); // 空包名走全局解锁路径（收遮罩+停服务）
+                if (Build.VERSION.SDK_INT >= 26) {
+                    ctx.startForegroundService(stop);
+                } else {
+                    ctx.startService(stop);
+                }
+            }
+            return null;
+        } catch (Throwable t) {
+            return t.getMessage() == null ? "stop-failed" : t.getMessage();
         }
     }
 

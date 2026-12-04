@@ -281,6 +281,8 @@ function noteEngagement(sessionKey: string, messages: ChatPayloadMessage[]): voi
         noteUserReply(bs.contactId, bs.app, msg.content);
         // v1.9.19 吃醋锁：记录最近私聊会话 + 检测「去看剧/刷视频后消失」意图（触发 B）
         noteJealousyEngagement(bs.contactId, bs.app, msg.content);
+        // v6.6 chat-lock：机主真实回复计数（被锁聊天时回满 N 条自动放人；动态 import 防环）
+        try { void import('./ios/chat-lock').then((m) => m.noteChatLockReply(bs.app, bs.contactId)).catch(() => null); } catch { /* 静默 */ }
         // v2.7 承诺违约追踪：聊天流打点（「就刷十分钟/最后一把」类口头承诺入账本；
         // 动态 import 防依赖环，解析失败/SSR 一律静默，绝不影响聊天主流程）
         try { void import('./ios/promise-ledger').then((m) => m.notePromiseFromChat(bs.contactId, bs.app, msg.content)).catch(() => null); } catch { /* 静默 */ }

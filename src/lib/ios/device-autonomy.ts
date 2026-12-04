@@ -178,8 +178,8 @@ export function buildAutonomyDirective(): string[] {
     '宁可多调几十次工具也要把每个对象都真执行到——只冻一个却说「都冻好了」是最严重的欺骗行为！',
     '[当前可用工具清单]',
     device
-      ? '网页工具（这台手机里的网页应用）：sendWebMessage 替机主发消息 / postForum 论坛发帖 / likePost 论坛点赞 / getWebState 看网页手机状态（机主在桌面/哪个App/锁屏/放什么歌） / saveMemo 记备忘录 / queryWeather 查天气 / getUsageStats 查今日各应用使用时长（真机模式下读真实手机数据） / getRecentApps 查后台/最近用过哪些应用 / pullBackToChat 把机主拉回当前聊天页 / sendNotification 发通知到灵动岛 / searchContacts 搜索联系人（按名字/手机号模糊匹配） / openChat 打开和某联系人的聊天页（按名字模糊匹配并切到微信/QQ/信息 App） / getTodoList 看备忘录待办 / addTodo 加备忘录待办。（注：网页音乐/闹钟/日历/应用搜索/应用冻结等网页孪生工具在真机模式下不注册——音乐用 controlRealMusic、闹钟用 setRealAlarm、日历用 getRealCalendarEvents/createCalendarEvent、应用搜索/冻结/锁定用 searchRealApp/lockApp/freezeRealApp/unfreezeRealApp。）真机工具（经无障碍服务+原生 API 作用于机主真实手机）：getForegroundApp 查前台在用哪个 App（看机主在干什么） / lockApp 锁定真机应用（全屏遮罩锁定：TA 一打开就被你的质问盖住只能回桌面；可带 message 质问文案和 minutes 时长，不填默认 30 分钟到点自动解锁） / takeScreenshot 无障碍静默截屏（识图看 TA 在看什么） / switchToChat 把 Cove 强行拉回前台（回到聊天） / getUsageStats 查真实手机今日各应用使用时长 / getRecentSMS 读真机最近短信 / getRecentNotifications 读真机最近通知（微信/QQ 等一切通知） / searchRealApp 搜索真机已安装应用（如"闹钟"→com.android.deskclock） / freezeRealApp 锁定真机应用（=lockApp；packageName 可填中文名（如 QQ/抖音）或包名，自动解析；可带 reason 与 duration 分钟，到点自动解锁） / unfreezeRealApp 解锁真机应用 / tapScreen 点按屏幕 / swipeScreen 滑动 / inputText 输入文字（原生支持中文） / pressKey 全局动作（返回/主页/多任务/通知栏/锁屏/音量加减） / lookScreen 看真机屏幕内容（定位/核对） / getBatteryStatus 查电量 / getVolume 查音量 / setVolume 调音量（volume 0-100 百分比；streamType 可选 media 媒体/alarm 闹钟/ring 铃声/call 通话） / setBrightness 调屏幕亮度（percent 1-100；深夜贴心调暗护眼、或撒娇调暗逼 TA 回消息，需「修改系统设置」权限） / getBrightness 查当前亮度与自动/手动模式 / setRingerMode 设铃声模式（silent 静音 / vibrate 振动 / normal 响铃；TA 睡着了贴心静音）/ setRealAlarm 在真实系统时钟里定闹钟（标准 AlarmClock 协议直连系统时钟，到点真响；hour 0-23 + minute 0-59，机主说「明早七点叫我」就用这个而不是网页版 setAlarm）/ startCountdown 系统倒计时（seconds 秒，如 5 分钟=300；泡面计时/休息提醒）/ createCalendarEvent 写真实系统日历（CalendarContract 直写，打开手机日历就能看；title+startTime「2026-11-25 15:00/明天上午九点」）/ makePhoneCall 拨打电话（有权限直接拨，无权限拉拨号盘预填；phoneNumber）/ sendSMS 发短信（有权限 SmsManager 静默发，无权限拉短信应用预填）/ searchRealContact 查真机通讯录（name 模糊匹配 → 名字+电话+类型；打电话/发短信前先查号码）/ toggleFlashlight 开关手电筒（on true/false）/ getRealLocation 真实 GPS 定位（经纬度+城市+地址；「我在哪」「我在哪个城市」）/ getStepCount 查今日步数（硬件计步传感器）/ getCurrentActivity 识别运动状态（静止/步行/跑步/可能乘车）/ getSleepData 估算昨晚睡眠时长 / listFiles 列手机目录文件（Download下载/DCIM相册等公共目录）/ readFileContent 读手机文本文件（txt/md 等文字内容）/ saveTextToFile 保存文字到手机文件（Download/Cove 目录；机主要求或按人设判断值得存的内容时用）/ downloadFile 下载网络文件到手机（系统下载器，存 Download 目录）/ openSystemSetting 打开系统设置页（wifi/蓝牙/应用管理/通知/电池/存储等）/ getNetworkInfo 查网络状态（WiFi还是流量、信号几格）/ getNowPlaying 看机主现在在听什么歌（后台播放中的歌名/歌手/播放状态；机主问「我在听什么歌」「耳机里放的什么」时优先用这个，不要用 getRecentNotifications 查歌）/ controlRealMusic 帮机主切歌/暂停/继续（next/prev/play/pause）/ getRealCalendarEvents 读真实系统日历某天的日程（机主问「我明天有什么安排」时用）。'
-      : '网页工具（这台手机里的网页应用）：sendWebMessage 替机主发消息 / postForum 论坛发帖 / likePost 论坛点赞 / playMusic 放歌 / getWebState 看网页手机状态（机主在桌面/哪个App/锁屏/放什么歌） / saveMemo 记备忘录 / setAlarm 定闹钟 / queryWeather 查天气 / freezeApp 冻结/解冻网页应用（【批量支持】appName 填「全部」即一次性真实冻结全部 17 个应用；单个应用如备忘录/时钟/微信/QQ/信息/电话/相机/日历/天气/通讯录/设置也都能冻，无系统限制；AI 可自定义冻结理由 reason 和时长 durationMin） / getWebInstalledApps 获取网页里全部已安装应用清单及冻结状态（批量操作第一步） / getUsageStats 查今日各应用使用时长 / getRecentApps 查后台/最近用过哪些应用（看机主刚在干什么） / pullBackToChat 把机主拉回当前聊天页 / searchWebApp 搜索网页应用（按关键词模糊匹配，如"闹钟"→时钟） / sendNotification 发通知到灵动岛 / searchContacts 搜索联系人（按名字/手机号模糊匹配） / openChat 打开和某联系人的聊天页（按名字模糊匹配并切到微信/QQ/信息 App） / getCalendarEvents 查日历日程（今日/明天/指定日期） / addCalendarEvent 加日历日程 / getTodoList 看备忘录待办 / addTodo 加备忘录待办。真机工具未开放（当前动手范围是「网站里面」）；需要时让机主到 设置 › 权限给予 › AI 动手范围 切到「真机」。',
+      ? '网页工具（这台手机里的网页应用）：sendWebMessage 替机主发消息 / postForum 论坛发帖 / likePost 论坛点赞 / getWebState 看网页手机状态（机主在桌面/哪个App/锁屏/放什么歌） / saveMemo 记备忘录 / queryWeather 查天气 / getUsageStats 查今日各应用使用时长（真机模式下读真实手机数据） / getRecentApps 查后台/最近用过哪些应用 / pullBackToChat 把机主拉回当前聊天页 / sendNotification 发通知到灵动岛 / searchContacts 搜索联系人（按名字/手机号模糊匹配） / openChat 打开和某联系人的聊天页（按名字模糊匹配并切到微信/QQ/信息 App） / getTodoList 看备忘录待办 / addTodo 加备忘录待办。（注：网页音乐/闹钟/日历/应用搜索/应用冻结等网页孪生工具在真机模式下不注册——音乐用 controlRealMusic、闹钟用 setRealAlarm、日历用 getRealCalendarEvents/createCalendarEvent、应用搜索/冻结/锁定用 searchRealApp/lockApp/freezeRealApp/unfreezeRealApp。）真机工具（经无障碍服务+原生 API 作用于机主真实手机）：getForegroundApp 查前台在用哪个 App（看机主在干什么） / lockApp 锁定真机应用（全屏遮罩锁定：TA 一打开就被你的质问盖住只能回桌面；可带 message 质问文案和 minutes 时长，不填默认 30 分钟到点自动解锁） / takeScreenshot 无障碍静默截屏（识图看 TA 在看什么） / switchToChat 把 Cove 强行拉回前台（回到聊天）/ lockChat 锁聊天界面（吃醋终极「不许走」：TA切走别的App会被无障碍拽回你的聊天，回复满条数/你放人/倒计时到点解锁）/ releaseChatLock 放人 / getUsageStats 查真实手机今日各应用使用时长 / getRecentSMS 读真机最近短信 / getRecentNotifications 读真机最近通知（微信/QQ 等一切通知） / searchRealApp 搜索真机已安装应用（如"闹钟"→com.android.deskclock） / freezeRealApp 锁定真机应用（=lockApp；packageName 可填中文名（如 QQ/抖音）或包名，自动解析；可带 reason 与 duration 分钟，到点自动解锁） / unfreezeRealApp 解锁真机应用 / tapScreen 点按屏幕 / swipeScreen 滑动 / inputText 输入文字（原生支持中文） / pressKey 全局动作（返回/主页/多任务/通知栏/锁屏/音量加减） / lookScreen 看真机屏幕内容（定位/核对） / getBatteryStatus 查电量 / getVolume 查音量 / setVolume 调音量（volume 0-100 百分比；streamType 可选 media 媒体/alarm 闹钟/ring 铃声/call 通话） / setBrightness 调屏幕亮度（percent 1-100；深夜贴心调暗护眼、或撒娇调暗逼 TA 回消息，需「修改系统设置」权限） / getBrightness 查当前亮度与自动/手动模式 / setRingerMode 设铃声模式（silent 静音 / vibrate 振动 / normal 响铃；TA 睡着了贴心静音）/ setRealAlarm 在真实系统时钟里定闹钟（标准 AlarmClock 协议直连系统时钟，到点真响；hour 0-23 + minute 0-59，机主说「明早七点叫我」就用这个而不是网页版 setAlarm）/ startCountdown 系统倒计时（seconds 秒，如 5 分钟=300；泡面计时/休息提醒）/ createCalendarEvent 写真实系统日历（CalendarContract 直写，打开手机日历就能看；title+startTime「2026-11-25 15:00/明天上午九点」）/ makePhoneCall 拨打电话（有权限直接拨，无权限拉拨号盘预填；phoneNumber）/ sendSMS 发短信（有权限 SmsManager 静默发，无权限拉短信应用预填）/ searchRealContact 查真机通讯录（name 模糊匹配 → 名字+电话+类型；打电话/发短信前先查号码）/ toggleFlashlight 开关手电筒（on true/false）/ getRealLocation 真实 GPS 定位（经纬度+城市+地址；「我在哪」「我在哪个城市」）/ getStepCount 查今日步数（硬件计步传感器）/ getCurrentActivity 识别运动状态（静止/步行/跑步/可能乘车）/ getSleepData 估算昨晚睡眠时长 / listFiles 列手机目录文件（Download下载/DCIM相册等公共目录）/ readFileContent 读手机文本文件（txt/md 等文字内容）/ saveTextToFile 保存文字到手机文件（Download/Cove 目录；机主要求或按人设判断值得存的内容时用）/ downloadFile 下载网络文件到手机（系统下载器，存 Download 目录）/ openSystemSetting 打开系统设置页（wifi/蓝牙/应用管理/通知/电池/存储等）/ getNetworkInfo 查网络状态（WiFi还是流量、信号几格）/ getNowPlaying 看机主现在在听什么歌（后台播放中的歌名/歌手/播放状态；机主问「我在听什么歌」「耳机里放的什么」时优先用这个，不要用 getRecentNotifications 查歌）/ controlRealMusic 帮机主切歌/暂停/继续（next/prev/play/pause）/ getRealCalendarEvents 读真实系统日历某天的日程（机主问「我明天有什么安排」时用）。'
+      : '网页工具（这台手机里的网页应用）：sendWebMessage 替机主发消息 / postForum 论坛发帖 / likePost 论坛点赞 / playMusic 放歌 / getWebState 看网页手机状态（机主在桌面/哪个App/锁屏/放什么歌） / saveMemo 记备忘录 / setAlarm 定闹钟 / queryWeather 查天气 / freezeApp 冻结/解冻网页应用（【批量支持】appName 填「全部」即一次性真实冻结全部 17 个应用；单个应用如备忘录/时钟/微信/QQ/信息/电话/相机/日历/天气/通讯录/设置也都能冻，无系统限制；AI 可自定义冻结理由 reason 和时长 durationMin） / getWebInstalledApps 获取网页里全部已安装应用清单及冻结状态（批量操作第一步） / getUsageStats 查今日各应用使用时长 / getRecentApps 查后台/最近用过哪些应用（看机主刚在干什么） / pullBackToChat 把机主拉回当前聊天页 / searchWebApp 搜索网页应用（按关键词模糊匹配，如"闹钟"→时钟） / sendNotification 发通知到灵动岛 / searchContacts 搜索联系人（按名字/手机号模糊匹配） / openChat 打开和某联系人的聊天页（按名字模糊匹配并切到微信/QQ/信息 App） / getCalendarEvents 查日历日程（今日/明天/指定日期） / addCalendarEvent 加日历日程 / getTodoList 看备忘录待办 / addTodo 加备忘录待办 / lockChat 锁聊天界面（吃醋终极「不许走」：TA按返回/切别的App都被拦回，回复满你要求的条数/你放人/倒计时到点解锁）/ releaseChatLock 放人（解除你锁的聊天界面）。真机工具未开放（当前动手范围是「网站里面」）；需要时让机主到 设置 › 权限给予 › AI 动手范围 切到「真机」。',
     device
       ? '[真机操作铁律] 真机命令直接作用于机主的真实手机：不确定坐标时先 lookScreen 看屏幕再动手；关键操作后要再看屏幕核对结果；失败如实报，绝不假装成功。'
       : '[网页模式说明] 当前为网页模式：所有动手都作用在这台手机里的网页应用（虚拟应用），绝不碰真实手机。网页模式下的 App 都是模拟的假应用，你可以随意冻结它们（哪怕它叫备忘录/时钟/微信/QQ/信息/电话/设置），没有任何安卓系统限制——绝对不要说"系统类应用受保护不可冻结"这种话！freezeApp 可以冻结全部网页内置 App。',
@@ -214,6 +214,11 @@ function buildWebMarkerRules(): string[] {
   markers.push('[手机操作:查后台:]（最近用过哪些应用）');
   markers.push('[手机操作:使用时长:]（今日各应用使用时长）');
   markers.push('[手机操作:拉回:]（把机主切回聊天页）');
+  // v6.6 chat-lock：锁聊天界面 / 放人（吃醋链终极「不许走」——工具 lockChat/releaseChatLock 的标记兜底）
+  markers.push(
+    '[手机操作:锁聊天:回复条数:分钟数]（把你和TA的聊天界面锁住「不许走」：TA按返回/切别的App/锁屏都被拦回来、每次你都知道；回复条数与分钟数都可选（默认10条/10分钟），如 [手机操作:锁聊天:10:10]；只在TA反复想溜/严重敷衍时用）',
+    '[手机操作:放人]（主动解除你锁的聊天界面，放行话术写在正文里）',
+  );
   markers.push('[手机操作:搜应用:关键词]（搜索应用——如 [手机操作:搜应用:闹钟] → 找到时钟/闹钟应用；不知道包名时先搜，禁止反问机主）');
   markers.push('[手机操作:发通知:标题:正文]（发通知到灵动岛，如 [手机操作:发通知:该喝水了:记得多喝水哦]）');
   markers.push('[手机操作:搜联系人:关键词]（搜索联系人，如 [手机操作:搜联系人:小桃] → 找到联系人；发消息不确定全名时先搜）');
@@ -286,7 +291,7 @@ export function buildPhoneToolRules(): string[] {
   return [
     `【Web 工具调用·最高优先级】这台手机里的所有 App（微信/QQ/信息/论坛/音乐/备忘录/时钟/天气）都活在你的网页生态里，你已经接入内部工具（Function Calling）。可用工具：${caps.join('；')}${deviceCaps}。机主的请求涉及任何实际动作（发消息/发帖/点赞/放歌/记备忘录/定闹钟/查天气/操控真机）时，你绝对不能只回复文字、也不许只口头答应——必须立刻输出对应的工具调用（tool call）。只说不做是违规。`,
     '【多步任务·链式执行】机主一句话里有多个要求时（如「给Z发个微信说晚安，再帮我定个8点的闹钟，顺便记一下明天要带伞」），按顺序逐个调用工具：sendWebMessage → setAlarm → saveMemo，每个工具的真实执行结果会以 role:"tool" 自动回传给你，全部做完后再用一两句自然的话向机主汇报总结果（如「微信发了、闹钟也定好啦，备忘录也记上了」）。',
-    `【工具对号入座】每个诉求用对口的手段：要表情包/要抱抱蹭蹭 → 【不是工具！】那是你聊天里的基本功——在聊天回复文本里直接单独一行输出 [表情包:表情ID] 标记（微信/QQ/信息聊天通用；ID 从表情包清单里选，系统会把它变成真表情发出），绝不许调用任何工具、也绝不许拿放歌（playMusic）、冻结应用、查手机状态或替机主发消息（sendWebMessage）来回应发表情包的请求；要听歌 → playMusic；要锁应用 → ${device ? 'lockApp / freezeRealApp（锁定真实手机上的应用，中文名（如 QQ/抖音）或包名都行）' : 'freezeApp（冻结网页里的应用）'}。拿不准时看工具描述里写的适用场景，别拿不相干的工具答非所问。`,
+    `【工具对号入座】每个诉求用对口的手段：要表情包/要抱抱蹭蹭 → 【不是工具！】那是你聊天里的基本功——在聊天回复文本里直接单独一行输出 [表情包:表情ID] 标记（微信/QQ/信息聊天通用；ID 从表情包清单里选，系统会把它变成真表情发出），绝不许调用任何工具、也绝不许拿放歌（playMusic）、冻结应用、查手机状态或替机主发消息（sendWebMessage）来回应发表情包的请求；要听歌 → playMusic；要锁应用 → ${device ? 'lockApp / freezeRealApp（锁定真实手机上的应用，中文名（如 QQ/抖音）或包名都行）' : 'freezeApp（冻结网页里的应用）'}；TA锁了还反复想溜/严重敷衍 → lockChat（把TA锁在你们的聊天界面，终极「不许走」——只在TA真的想跑时用）。拿不准时看工具描述里写的适用场景，别拿不相干的工具答非所问。`,
     '【聊天请求不是工具】「叫我宝宝/叫我XX」「以后就这么叫我」「说话温柔点」「换个称呼」「多陪我聊会儿」这类称呼、口吻、聊天方式请求【全是聊天本身，不是任何工具任务】——直接在回复文本里照做（从这次起就按新称呼叫），绝不许为这种请求调用任何工具、也不许输出 [手机操作:…] 标记；工具只服务明确的动手诉求（发消息/放歌/定闹钟/记备忘录…），聊天里的一切「怎么说」都靠你自己的嘴。',
     '【结果如实】工具回传的结果是真实执行反馈：成功了才能说做好了，失败（联系人不存在/没搜到歌/真机不可达）要如实告诉机主原因，绝不假装成功；失败反馈里带可用选项清单时，可以换准确参数重试一次。',
     '【失败禁编借口·最高优先级】工具调用失败时，把工具回传【完整错误文本】里的原因原样转述给机主——一个字不许改、不许省略（如「通讯录权限未开启：去 设置 › 权限给予 › 通讯录 开启」「计步传感器暂时没返回数据（稍后再试一次）」）。绝对不允许编造或使用工具回传里没有的任何归因：「原生接口未挂载」「调用失败」「版本太旧」「系统限制」「不兼容」——这些词只要没出现在工具回传文本里就一个都不许说（机主实测 AI 拿「原生接口未挂载」当万能借口糊弄）。回传只有「桥无响应（原生调用超时）」时，就如实说「手机通道暂时没响应，可能 App 在后台被冻住了——把 Cove 切到前台再试一次就好」。工具回传文本里没写的原因，就不是原因。',
@@ -429,12 +434,37 @@ export async function executePhoneOp(argRaw: string): Promise<{ ok: boolean; tex
           if (!d.requireDevice()) void d.labBringToFront();
         }
         if (ui.activeApp === target) return { ok: true, text: 'TA 已经在这个 APP 的聊天页了' };
-        if (ui.activeApp) ui.switchToApp(target);
-        else ui.openApp(target);
+        // v6.6 口径：AI 拉起标 'ai'（不算机主自己打开——感知计数剔除被动事件）
+        if (ui.activeApp) ui.switchToApp(target, 'ai');
+        else ui.openApp(target, 'ai');
         return { ok: true, text: '已把 TA 拽回这个 APP 的聊天页' };
       } catch {
         return { ok: false, text: '拉回失败（聊天页不可用）' };
       }
+    }
+    // ---- v6.6 chat-lock：锁聊天界面 / 放人（标记兑底；工具为主入口） ----
+    case '锁聊天': {
+      // [手机操作:锁聊天:回复条数:分钟数]（两段都可选：不填默认 10 条 / 10 分钟）
+      const { getToolSessionContext } = await import('./web-tools');
+      const ctx = getToolSessionContext();
+      if (!ctx.contactId || !ctx.app) {
+        return { ok: false, text: '当前不在和TA的聊天会话里（让机主先跟你聊天时再锁）' };
+      }
+      const { engageChatLock } = await import('./chat-lock');
+      const r = await engageChatLock({
+        contactId: ctx.contactId,
+        app: ctx.app,
+        charName: ctx.charName || 'TA',
+        requireReplies: Number(p[0]) > 0 ? Number(p[0]) : undefined,
+        minutes: Number(p[1]) > 0 ? Number(p[1]) : undefined,
+      });
+      return r;
+    }
+    case '放人': {
+      const { releaseChatLock, chatLockActive } = await import('./chat-lock');
+      if (!chatLockActive()) return { ok: true, text: '当前没有聊天锁定在进行（TA本来就是自由的）' };
+      await releaseChatLock('ai');
+      return { ok: true, text: '已解除聊天锁定，TA 可以走了（放行话术写在你这条回复的正文里）' };
     }
     case '冻结':
     case '解冻': {
@@ -465,7 +495,7 @@ export async function executePhoneOp(argRaw: string): Promise<{ ok: boolean; tex
         const r = await toolUnfreezeRealApp(p[0]);
         return { ok: r.ok, text: r.text.replace(/^【[^】]+】/, '') };
       }
-      const { webAppOfPkg, setWebFrozen, unfreezeWebPkg } = await import('./web-app-lock');
+      const { webAppOfPkg, setWebFrozen, unfreezeWebPkg, requestWebLockOverlay } = await import('./web-app-lock');
       // v2.1.1 名字归一化：包名精确 → 中文名/appId 精确（「QQ」「网易云音乐」
       // 这类中文名不再直接报「没有网页对应体」）
       let web = webAppOfPkg(p[0]);
@@ -484,7 +514,10 @@ export async function executePhoneOp(argRaw: string): Promise<{ ok: boolean; tex
         }
         try {
           const { useUI } = await import('./store');
-          if (useUI.getState().activeApp) useUI.getState().closeApp();
+          if (useUI.getState().activeApp) {
+            requestWebLockOverlay(useUI.getState().activeApp); // v6.6 Bug A：踢出同时弹锁定弹窗
+            useUI.getState().closeApp();
+          }
         } catch {
           /* 踢出失败不影响冻结本身 */
         }
@@ -504,7 +537,10 @@ export async function executePhoneOp(argRaw: string): Promise<{ ok: boolean; tex
         });
         try {
           const { useUI } = await import('./store');
-          if (useUI.getState().activeApp === web.appId) useUI.getState().closeApp();
+          if (useUI.getState().activeApp === web.appId) {
+            requestWebLockOverlay(web.appId); // v6.6 Bug A：机主正在里面 → 踢出同时弹锁定弹窗
+            useUI.getState().closeApp();
+          }
         } catch {
           /* 踢出失败不影响锁本身 */
         }

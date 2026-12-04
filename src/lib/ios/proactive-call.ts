@@ -813,7 +813,7 @@ async function tickInner(): Promise<void> {
       // 接听了 AI 的电话：拒接负反馈清零（B5）
       clearRejectStreak(contact.id);
       setPendingPhoneAnswer({ contact, number, name, proactiveContext: decision.reason, ...(callMedia === 'video' ? { media: callMedia } : {}) });
-      useUI.getState().switchToApp('phone');
+      useUI.getState().switchToApp('phone', 'ai'); // v6.6：来电接听流程拉起，不算机主主动打开
     },
     // 拒绝 / 响铃 25 秒超时：落未接记录 + AI 语音留言（人设化解释，照抄 chat.tsx 同款链路）
     onMissed: (reason) => {
@@ -861,7 +861,7 @@ export function triggerBlockCall(contact: ContactRecord, contextHint: string): b
       contact,
       onAnswer: () => {
         setPendingPhoneAnswer({ contact, number, name, proactiveContext: contextHint });
-        useUI.getState().switchToApp('phone');
+        useUI.getState().switchToApp('phone', 'ai'); // v6.6：来电接听流程拉起，不算机主主动打开
       },
       onMissed: (reason) => {
         void recordMissedPhoneCall(contact, number, name, reason);

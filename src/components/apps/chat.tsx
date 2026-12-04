@@ -173,6 +173,8 @@ import { PerceptionSettingsPage } from './perception-settings';
 import { proactiveCfgSummary, parseReminderInstruction, reminderHintHit, reminderSysHint, buildReminderSysMsg, setActiveProactiveChat } from '@/lib/ios/proactive-msg';
 // v6.5：聊天页在场心跳（Bug 1 根修挂点——人在聊天界面 = 会话活跃，不止发过消息）
 import { noteChatUiActive, noteChatUiGone, refreshChatPresence, CHAT_PRESENCE_INTERVAL_MS } from '@/lib/ios/session-active';
+// v6.6 聊天界面锁定：锁定横幅（被 TA 锁在聊天里时的状态条）
+import ChatLockBanner from '@/components/apps/chat-lock-banner';
 // v6.5：查岗状态行（Bug 2 AI 层——开关状态每次对话注入）
 import { jealousyStatusPromptLine } from '@/lib/ios/jealousy-lock';
 import {
@@ -3918,6 +3920,8 @@ function ChatView({
 
   return (
     <div ref={pageRef} className={`relative flex h-full min-h-0 flex-col ${iosTheme ? 'ios-chat-bg' : ''}`}>
+      {/* v6.6 聊天锁横幅：被 TA 锁在聊天里（回复进度/倒计时/被拦次数；助手会话无联系人不锁） */}
+      {wbContactId && <ChatLockBanner app="sms" contactId={wbContactId} />}
       {/* Task 8 聊天背景层（聊天设置 › 聊天背景：纯色/自定义图片）：垫在整个页面最底（z-0），
           消息流容器抬到 z-10、顶栏/输入栏原有 z-20 自带底色不受影响；pointer-events-none 不挡交互 */}
       {bg.mode !== 'default' && (

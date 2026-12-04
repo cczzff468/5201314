@@ -111,7 +111,7 @@ export function openAppPage(appId: AppId): boolean {
   try {
     const ui = useUI.getState();
     if (ui.locked || ui.screenOff || ui.switcherOpen) return false;
-    ui.switchToApp(appId);
+    ui.switchToApp(appId, 'ai'); // v6.6：AI 导航拉起——不算机主自己打开
     return true;
   } catch {
     return false;

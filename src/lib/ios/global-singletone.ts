@@ -33,4 +33,8 @@ export const G = {
   senseSim: '__aiphone_sense_sim',
   /** v6.5 聊天页在场注册表（session-active）：双实例下聊天页 A 树登记、感知树读取收敛同一份 */
   chatUis: '__aiphone_chat_uis',
+  /** v6.6 聊天界面锁定（chat-lock）：状态/倒计时/版本收敛同一份 */
+  chatLock: '__aiphone_chat_lock',
+  /** v6.6 网页锁尝试计数（web-app-lock）：双实例共用同一份计数表 */
+  webLockAttempts: '__aiphone_web_lock_attempts',
 } as const;

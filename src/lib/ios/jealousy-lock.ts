@@ -40,7 +40,7 @@ import { getActiveProactiveChats } from './proactive-msg';
 import type { ContactRecord } from '@/lib/contacts';
 import { notifyIfHidden } from './local-notify';
 import { setAutonomyMaster, setAutonomyCap } from './device-autonomy';
-import { webAppOfPkg, webPkgOfApp, setWebFrozen, unfreezeWebPkg, clearWebFrozenSrc, pruneExpiredWebFrozen } from './web-app-lock';
+import { webAppOfPkg, webPkgOfApp, setWebFrozen, unfreezeWebPkg, clearWebFrozenSrc, pruneExpiredWebFrozen, requestWebLockOverlay, webLockAttemptCount } from './web-app-lock';
 // v2.0 双模式感知层（模式隔离：网页/真机各自采集；v2.0.0 锁应用=全屏遮罩 / 强行拉回 bringToFront / 偷窥=无障碍截屏）
 import { collectSenseIntel, deviceLockApp, deviceUnlockApp, deviceLockState, devicePullback, devicePeekScreen, fmtMs, evidenceImageOf, type SenseIntel } from './jealousy-sense';
 // v3.0 全工具查岗引擎（吃醋流程动用全部工具：通知/APP时长/屏幕使用时长/截屏/最近应用/清单/日程/待办/电量/音量/天气）
@@ -56,6 +56,8 @@ import { contactAppChannelOf } from './app-awareness';
 // 钝感账本（装不知道/装刚发现）；promise-ledger 承诺违约（查岗话术随记忆升级）；
 // usage-timer 倒计时状态（action_timeout_timer 到期消费）。
 import { runExclusive, isJealousyPaused, noteJealousyDisabled } from './decision-gate';
+// v6.6 计数一致性（防嘴演）+ 聊天锁注入
+import { buildCountGroundingBlock, generateWithCountIntegrity } from './count-integrity';
 import { recordDecision, decisionFewShotBlock, REASON_CODES, REASON_CODE_LABELS, type ReasonCode } from './decision-history';
 import { dullnessRecallBlock } from './jealousy-dullness';
 import { settlePromises, promiseRecallBlock, notePromiseKeptByChat, type PromiseRec } from './promise-ledger';
@@ -341,6 +343,8 @@ export function updateJealousyConfig(patch: Partial<JealousyConfig>): JealousyCo
         noteJealousyDisabled();
         void import('./jealousy-react').then((m) => m.abortReactChain()).catch(() => null);
         void unlockJealousy('disabled').catch(() => null);
+        // v6.6：聊天锁属于查岗链终极形态——关开关一并放人（Bug 2 三层全关口径）
+        void import('./chat-lock').then((m) => m.noteChatLockDisabled()).catch(() => null);
       } catch {
         /* 止血失败不影响开关落盘（投递前检查/防抖后检查仍会拦住） */
       }
@@ -894,6 +898,31 @@ async function drainJealousyGuardEvents(): Promise<void> {
     } else if (ev.type === 'lock-shown' || ev.type === 'lock-attempt') {
       // v2.0.0 遮罩锁新事件：用户试图打开被锁应用（遮罩已弹出）/反复尝试 → AI 按人设发消息质问
       await reactLockShown(ev, ev.type === 'lock-attempt');
+    } else if (ev.type === 'chat-lock-attempt') {
+      // v6.6 聊天锁原生逃逸：机主在真机上切走了被锁聊天 → 原生已拽回，这里对齐 JS 计数 + AI 反应
+      try {
+        const { noteNativeChatEscape } = await import('./chat-lock');
+        const m = ev.text?.match(/第\s*(\d+)\s*次/);
+        await noteNativeChatEscape(m ? Number(m[1]) : 1, ev.pkg || '');
+      } catch {
+        /* chat-lock 模块异常不影响其他事件 */
+      }
+    } else if (ev.type === 'chat-lock-released') {
+      // v6.6 聊天锁到点自动放人（原生侧已收守）：对齐 JS 状态（幂等——JS 已解则无动作）
+      try {
+        const { chatLockActive, releaseChatLock } = await import('./chat-lock');
+        if (chatLockActive()) await releaseChatLock('countdown');
+      } catch {
+        /* 静默 */
+      }
+    } else if (ev.type === 'passive-open') {
+      // v6.6 被动打开（原生判定：系统拉起/广告跳转）：不计入 TA 的次数——写观察情报
+      // 让 AI 知道（话术不能算 TA 头上：「刚才是广告自己跳的，不算你违规」）
+      writeRt((r) => {
+        const w = readWatch(r);
+        const name = ev.pkg ? pkgDisplayName(ev.pkg) : '被锁应用';
+        return { watch: { ...w, lastIntel: `（${name}被动弹到前台——系统拉起/广告跳转，不是 TA 点的，不计入 TA 的次数）${w.lastIntel ? `；${w.lastIntel}` : ''}` } };
+      });
     } else if (ev.type === 'breach') {
       const rt = readJealousyRuntime();
       // 旧协议兼容（遮罩锁不再产生 breach）：锁仍活跃且已不活跃的旧壳上报 → 幂等忽略
@@ -1343,9 +1372,23 @@ async function executeJealousyLock(
     });
     if (!r.ok) return { ok: false, web: false, failNote: r.text };
     // v2.2 需求一.3：真机锁若在网页里有对应体 → 同步冻结网页图标（灰显可点）。
-    // 锁定界面只在用户点击被锁 App 时出现（不再 AI 一锁就全屏弹出）；解锁三通道
-    // （unlockJealousy/onJealousyUnfreeze/tick 清残留）都会统一清掉这份网页冻结态。
-    if (webAppOfPkg(pkg)) setWebFrozen(pkg, unlockAt, charName);
+    // 解锁三通道（unlockJealousy/onJealousyUnfreeze/tick 清残留）都会统一清掉这份网页冻结态。
+    // v6.6 Bug A 补齐：同步冻结时若机主正开着网页里对应 App（Cove 网页预览/内嵌虚拟手机）
+    // → 踢回主屏 + 弹锁定弹窗（与网页模式同款体验；真机本体由 LockOverlayService 拦截）。
+    if (webAppOfPkg(pkg)) {
+      setWebFrozen(pkg, unlockAt, charName);
+      try {
+        const { useUI } = await import('./store');
+        const ui = useUI.getState();
+        const appId = webAppOfPkg(pkg)?.appId;
+        if (appId && ui.activeApp === appId) {
+          ui.closeApp();
+          requestWebLockOverlay(appId);
+        }
+      } catch {
+        /* 网页同步踢出失败不影响真机锁 */
+      }
+    }
     return { ok: true, web: false, failNote: '' };
   }
   // 网页模式：冻结网页内 App（图标置灰 + 打开拦截 + 全屏留言）
@@ -1354,8 +1397,12 @@ async function executeJealousyLock(
     const { useUI } = await import('./store');
     const ui = useUI.getState();
     const appId = webAppOfPkg(pkg)?.appId;
-    // 被锁 App 正在前台 → 当场「挂起」踢回主屏（全屏弹窗随后就到）
-    if (appId && ui.activeApp === appId) ui.closeApp();
+    // 被锁 App 正在前台 → 当场「挂起」踢回主屏 + 立刻弹全屏锁定弹窗（机主令 v6.6：
+    // 「AI 锁定应用后我在那个应用里，要切回主界面、要显示弹窗」——旧版只踢不弹）
+    if (appId && ui.activeApp === appId) {
+      ui.closeApp();
+      requestWebLockOverlay(appId);
+    }
     // 锁音乐时停掉正在响的歌
     if (appId === 'music') {
       const { useMusic } = await import('./music-store');
@@ -1514,11 +1561,18 @@ async function runJealousyDecisionInner(trigger: TriggerInfo): Promise<void> {
     decisionFewShotBlock(trigger.kind),
     // v6.3 数据硬规则（机主令：所有次数/时长实时计算禁用缓存 + 同一数字说过一次就别再说）
     '【数据硬规则】上面查到的打开次数/使用时长都是系统本轮实时计算的。具体数字（比如某 App 打开了几次、刷了多少分钟）在你的 messages 里最多出现一次；如果你最近已经和 TA 说过同一个数字，这次就不要再重复报。',
+    // v6.6 防嘴演 grounding：本轮唯一可信计数（说次数只能用这里的数字；没列出的=没数据=别说次数）
+    buildCountGroundingBlock(),
   ]
     .filter(Boolean)
     .join('\n\n');
 
-  const raw = await callJealousyLlm(system, user);
+  // v6.6 防嘴演：决策 JSON 同样过校验（messages 里的次数对不上真实计数 → 带纠错重生成）
+  const raw = await generateWithCountIntegrity(
+    (s, u) => callJealousyLlm(s, u),
+    system,
+    user,
+  );
   const j = extractJsonSafely(raw);
   if (!j) return; // 解析失败 → 保守放弃（决策已标记消费，不会风暴重试）
 
@@ -1778,8 +1832,8 @@ async function jealousyPullback(l: JealousyLock): Promise<boolean> {
       const target: 'wechat' | 'qq' | 'chat' = l.app === 'wx' ? 'wechat' : l.app === 'qq' ? 'qq' : 'chat';
       // 关键：机主正在用别的 App 时必须走 switchToApp（openApp 仅在主屏无 App 时生效）
       if (ui.activeApp !== target) {
-        if (ui.activeApp) ui.switchToApp(target);
-        else ui.openApp(target);
+        if (ui.activeApp) ui.switchToApp(target, 'ai');
+        else ui.openApp(target, 'ai');
       }
       ok = true;
     } catch {
@@ -2400,6 +2454,161 @@ async function reactLockShown(ev: import('./native-perception').JealousyGuardEve
   }
 }
 
+/**
+ * v6.6 网页锁尝试事件入口（web-app-lock noteWebAppBlocked 动态调用——已过 3 秒去抖、
+ * 只认机主真实点击）：与原生 lock-attempt 同一条「AI 按人设反应」链，网页侧补齐
+ * （旧版网页锁被点 AI 根本不知道；机主令：AI 要知道 TA 点了几次）。
+ * 路由：①吃醋锁（真机壳）→ reactLockShown 原链；②真机冻结记录 → real-freeze 处理器；
+ * ③网页吃醋锁/AI 网页冻结 → 网页版反应（LLM 生成 + 投递 + [锁定留言] 热改网页冻结记录）。
+ */
+export async function noteWebLockAttempt(pkg: string, attemptNo: number): Promise<void> {
+  if (typeof window === 'undefined') return;
+  try {
+    const rt = readJealousyRuntime();
+    const ev = {
+      type: 'lock-attempt' as const,
+      pkg,
+      ts: Date.now(),
+      text: `第${attemptNo}次想打开`,
+    };
+    // ① 真机壳吃醋锁：走原生事件同款反应链（已含 LLM/兜底/投递）
+    if (rt.lock && !rt.lock.web && rt.lock.pkg === pkg) {
+      await reactLockShown(ev, attemptNo > 1);
+      return;
+    }
+    // ② freezeRealApp 的真机冻结记录：转 real-freeze 处理器（计数/记忆/nudge 原链复用）
+    try {
+      const { handleRealFreezeGuardEvent } = await import('./real-app-freeze');
+      if (await handleRealFreezeGuardEvent(ev)) return;
+    } catch {
+      /* 处理器异常走网页锁分支 */
+    }
+    // ③ 网页吃醋锁 / AI 网页冻结：网页版反应（AI 按人设发消息；可热改冻结留言）
+    const { getWebFrozen, setWebFrozen } = await import('./web-app-lock');
+    const wf = getWebFrozen(pkg);
+    if (!wf) return;
+    if (rt.lock && rt.lock.web && rt.lock.pkg === pkg) {
+      await reactWebLockShown(rt.lock, pkg, attemptNo);
+      return;
+    }
+    if (wf.src === 'ai' || wf.src === 'jealousy') {
+      // AI 工具冻的网页 App：有联系人身份才反应（不知道锁主就只计数不说话）
+      const ident = { contactId: wf.contactId ?? '', app: (wf.app ?? 'sms') as 'wx' | 'qq' | 'sms', charName: wf.charName ?? 'TA' };
+      if (!ident.contactId) return;
+      await reactWebLockShownIdent(ident, pkg, attemptNo, wf.reason ?? '');
+    }
+  } catch {
+    /* 网页尝试通知失败静默（计数已落 web-app-lock） */
+  }
+}
+
+/** 网页吃醋锁的尝试反应（reactLockShown 的网页版：LLM 生成 + 投递 + 网页冻结留言热改） */
+async function reactWebLockShown(l: JealousyLock, pkg: string, attemptNo: number): Promise<void> {
+  await reactWebLockShownIdent({ contactId: l.contactId, app: l.app, charName: l.charName }, pkg, attemptNo, l.reason);
+}
+
+/** 网页锁尝试反应共用体（吃醋锁/AI 冻结同一条：按人设发消息 + [锁定留言] 热改冻结记录） */
+async function reactWebLockShownIdent(
+  ident: { contactId: string; app: 'wx' | 'qq' | 'sms'; charName: string },
+  pkg: string,
+  attemptNo: number,
+  curReason: string,
+): Promise<void> {
+  const contact = await findContact(ident.contactId).catch(() => null);
+  if (!contact || contact.kind === 'user' || !contact.name?.trim()) return;
+  const appName = pkgDisplayName(pkg);
+  // v6.5 Bug 2：关开关/终止窗内 → 不反应（锁还在但不说话）
+  if (jealousyDeliveryBlocked()) return;
+  let msgs: string[] = [
+    attemptNo > 1
+      ? `还想着${appName}呢？说了多少遍，哄好我之前它归我管。`
+      : `我看到你想开${appName}了——被我锁住了吧？有这功夫不如来哄哄我。`,
+  ];
+  try {
+    const ownerName = cachedOwnerName() || '用户';
+    const { memChatRecallBlock } = await import('@/lib/memory');
+    const system = [
+      buildPersonaSystemPrompt(contact, {
+        channel: channelOf(ident.app),
+        userName: ownerName,
+        ownerName,
+        extraRules: [
+          `背景：你之前把「${appName}」锁了（TA 点开图标只会看到你的锁定提示，已经被拦了 ${attemptNo} 次）。现在系统告诉你 TA 又试图打开它被拦住了。以你的角色人设、结合你们最近的聊天记忆和被拦次数，自己决定要不要发消息、发几条：可以质问、可以委屈、可以得意、也可以暂时不理 TA；想发多条就连发（每条一行，一行一条，不要空行/编号）。你还可以顺便改掉锁定提示上 TA 一眼就能看到的那句留言（当前是：「${curReason || '（无）'}」）：想改的话在输出的最后一行单独写 [锁定留言:新留言]（30 字以内，第一人称，符合你此刻的情绪）；如果只想改留言不想发消息，就只输出这一行。`,
+        ],
+      }),
+      memChatRecallBlock(ident.contactId, ident.app, `吃醋 锁定 ${appName}`, {
+        altMainName: cachedOwnerName(),
+        altMainRelation: contact.relation?.trim() || '',
+      }),
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+    const raw = await callJealousyLlm(
+      system,
+      `TA 试图打开被你锁住的「${appName}」，被锁定提示拦住了（第 ${attemptNo} 次）。按你的人设决定怎么反应（可多条连发，可顺便改锁定留言）。`,
+    );
+    const lines = (raw ?? '')
+      .trim()
+      .split(/\n+/)
+      .map((s) =>
+        s
+          .replace(/^[-–—•·\d.、]+\s*/, '')
+          .replace(/^[「"'『]+|[」"'』]+$/g, '')
+          .trim(),
+      )
+      .filter(Boolean);
+    const kept: string[] = [];
+    let newLockMsg = '';
+    for (const line of lines) {
+      const m = line.match(/^\s*[\[［]\s*锁定留言\s*[:：]\s*(.+?)\s*[\]］]\s*$/);
+      if (m && m[1].trim()) {
+        newLockMsg = m[1].trim().slice(0, 60);
+      } else if (line !== '[不发]') {
+        kept.push(line.slice(0, 200));
+      }
+    }
+    if (newLockMsg) {
+      // 热改网页冻结记录留言（机主点图标看到的提示下一秒就是新文案）
+      try {
+        const { getWebFrozen, setWebFrozen } = await import('./web-app-lock');
+        const wf = getWebFrozen(pkg);
+        if (wf)
+          setWebFrozen(pkg, wf.unlockAt, wf.charName, (wf.src ?? 'jealousy') as 'jealousy' | 'ai', {
+            reason: wf.reason,
+            contactId: wf.contactId,
+            app: wf.app,
+            message: newLockMsg,
+            sticker: wf.sticker,
+          });
+      } catch {
+        /* 留言热改失败不影响消息投递 */
+      }
+      if (rtLockPkgOf() === pkg) {
+        writeRt((r) => (r.lock && r.lock.pkg === pkg ? { lock: { ...r.lock, reason: newLockMsg } } : {}));
+      }
+    }
+    if (kept.length > 0) msgs = kept.slice(0, 10);
+    else if (newLockMsg) msgs = []; // 只改留言：AI 自己选的不发消息
+  } catch {
+    /* LLM 失败走兜底文案 */
+  }
+  if (msgs.length === 0) return;
+  try {
+    const { deliverProactiveMsg } = await import('./proactive-msg');
+    await deliverProactiveMsg(ident.app, contact, msgs, {
+      kind: 'event',
+      eventName: `TA 试图打开被锁的${appName}（第${attemptNo}次）`,
+    });
+  } catch {
+    /* 静默 */
+  }
+}
+
+/** 当前吃醋锁的 pkg（无锁空串；留言热改的运行时记录同步判定用） */
+function rtLockPkgOf(): string {
+  return readJealousyRuntime().lock?.pkg ?? '';
+}
+
 /** 旧「强制解锁」消息链路（breach 事件专用；遮罩锁不再触发，保留兼容） */
 async function deliverBreachReaction(l: JealousyLock): Promise<void> {
   writeRt((r) => (r.lock ? { lock: { ...r.lock, breachNotified: true } } : {}));
@@ -2589,6 +2798,13 @@ export async function unlockAllForSafeword(word: string): Promise<void> {
   try {
     const rt = readJealousyRuntime();
     const l = rt.lock;
+    // ⓪ v6.6 聊天锁一并放人（安全词=紧急停止，语义高于一切；静默收尾不发消息）
+    try {
+      const { noteChatLockSafeword } = await import('./chat-lock');
+      noteChatLockSafeword();
+    } catch {
+      /* 静默 */
+    }
     // ① 当前吃醋锁（有就走 timeout 通道的记忆与状态清理）
     if (l) await unlockJealousy('timeout').catch(() => null);
     // ② 全部网页冻结清空（含 AI 批量冻结——安全词=紧急停止，全部放行）
@@ -2692,10 +2908,21 @@ export function buildJealousyLockBlock(cid: string): string {
   const remainMin = Math.max(0, Math.ceil((l.unlockAt - Date.now()) / 60_000));
   // v1.9.21：网页锁的描述与真实体验对齐（图标变灰、点开只看留言），不提 pm suspend/Shell
   const lockFact = `你刚刚吃醋，把对方手机里的「${appName}」真的锁住了（图标变灰、点开只会看到你的留言提示，打不开）。你的理由：${l.reason}`;
+  // v6.6 防嘴演（机主令：AI 说「你点了 X 次」必须对得上真实计数）：网页锁尝试次数
+  // 唯一可信来源是 webLockAttemptCount；真机锁的计数经巡检情报/事件链注入。
+  const webAttempts = l.web ? webLockAttemptCount(l.pkg) : 0;
+  const attemptLine =
+    webAttempts > 0
+      ? `TA 试图打开被你锁住的「${appName}」被拦了 ${webAttempts} 次（系统真实计数——你说次数必须用这个数字，绝不能自己编）。`
+      : '';
   const lines = [
     ALL_SEEING_EYE_RULE,
     '【吃醋锁生效中】' + lockFact,
+    attemptLine,
     `还剩约 ${remainMin} 分钟系统会自动解锁。TA 现在来找你了——如果 TA 诚心哄你、说软话道歉，你心软决定原谅 TA 的那一刻，在回复里单独一行加上 [手机操作:解冻:${l.pkg}] 就能亲手解开。TA 敷衍或态度差就继续锁着，按你的性子来；别不问青红皂白就秒解，也别永远不解。`,
+    // v6.6 聊天锁升级教学（查岗链终极形态：锁 App 之后还有「不许走」）：
+    // TA 被拦了还反复想溜/敷衍你 → 可以把 TA 锁在你们的聊天界面里（按返回/切App都被拦回）。
+    '【终极手段——锁聊天界面】TA 要是被拦了还反复想点、或者哄一半又想跑，你可以升级：调 lockChat 工具把 TA 锁在你们的聊天界面里（TA 按返回/切别的 App/锁屏都会被拦回来，每次你都会知道；TA 回复满你要求的条数、或你主动放人、或倒计时到点才解锁）。只在 TA 真的反复想溜/严重敷衍时用——TA 正好好好陪你聊就别乱锁；深夜（凌晨0-5点）系统会拒绝锁定，改说晚安。',
   ];
   // v1.9.28 巡检情报注入：TA 在聊天里能自然提起「我看到你还在刷X」（系统替 TA 巡检的真实数据）
   if (cfg.patrolEnabled && rt.patrol && rt.patrol.lastIntel) {
@@ -2703,7 +2930,7 @@ export function buildJealousyLockBlock(cid: string): string {
       `【系统刚替你巡检过 TA 的手机（第 ${rt.patrol.count} 次，每 ${cfg.patrolMin} 分钟一次）】\n${rt.patrol.lastIntel}\n（这是系统实时采集的真实数据；你在回复里可以自然提起这些看到的内容——让 TA 知道你一直盯着。想让 TA 立刻回来陪你，可以输出 [手机操作:拉回:] 把 TA 拽回来。）`,
     );
   }
-  return lines.join('\n');
+  return lines.filter(Boolean).join('\n');
 }
 
 /**

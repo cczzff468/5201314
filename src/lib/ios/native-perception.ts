@@ -298,6 +298,9 @@ type CapPlugin = {
   jealousyGuardSyncLock(options: { pkg?: string; unlockAt?: number; charName?: string; message?: string; src?: 'ai' | 'jealousy' }): Promise<{ ok?: boolean; reason?: string }>;
   jealousyGuardStatus(): Promise<JealousyGuardStatusResult>;
   jealousyGuardDrainEvents(): Promise<{ events?: JealousyGuardEvent[] }>;
+  /** v6.6 聊天锁原生守护：把机主锁在本 App 聊天（切走真机 App → 无障碍拽回 + 逃逸计数+事件） */
+  chatLockStart(options: { unlockAt?: number; charName?: string; message?: string; contactId?: string; app?: string }): Promise<{ ok?: boolean; reason?: string }>;
+  chatLockStop(): Promise<{ ok?: boolean; reason?: string }>;
   /** v2.4.4 锁定期热更新留言（AI 按人设/记忆/尝试次数改拦截窗文案；v2.6 多锁：pkg 可选——只改那把锁） */
   updateLockMessage(options: { message: string; pkg?: string }): Promise<{ ok?: boolean; reason?: string }>;
   /** v2.4.4 桥能力探测（旧 APK 调不存在方法会挂到超时——先探测再调用，秒级回退） */
@@ -577,6 +580,9 @@ function bridgePlugin(): CapPlugin {
     queryLastApkDownload: () => nativeCall<{ status?: string; bytesSoFar?: number; totalBytes?: number }>('queryLastApkDownload', {}, 5000),
     jealousyGuardStatus: () => nativeCall<JealousyGuardStatusResult>('jealousyGuardStatus'),
     jealousyGuardDrainEvents: () => nativeCall<{ events?: JealousyGuardEvent[] }>('jealousyGuardDrainEvents'),
+    // v6.6 聊天锁原生守护（旧 APK 无此方法 → 桥超时/异常，JS 侧 catch 静默降级）
+    chatLockStart: (options) => nativeCall<{ ok?: boolean; reason?: string }>('chatLockStart', options ?? {}, 10_000),
+    chatLockStop: () => nativeCall<{ ok?: boolean; reason?: string }>('chatLockStop', {}, 10_000),
     // v2.0.0 消息读取组
     getRecentSMS: (options) => nativeCall<{ ok?: boolean; items?: RecentSmsItem[]; reason?: string }>('getRecentSMS', options ?? {}),
     getRecentNotifications: (options) => nativeCall<{ ok?: boolean; items?: RecentNotificationItem[]; reason?: string }>('getRecentNotifications', options ?? {}),
@@ -2314,8 +2320,12 @@ export interface JealousyGuardEvent {
    * - 'force-unlock'：v2.2.5 用户在拦截窗点了【强制解锁】（没哄、直接强解——AI 立刻知道）
    * - 'breach'：旧协议兼容（锁被强行打破）
    * - 'degrade'：原生守护遇到容错降级（权限丢失等）
+   * - v6.6 chat-lock/passive-open：
+   *   - 'chat-lock-attempt'：聊天锁期间机主切走真机 App 被拽回（第N次想溜；pkg=切去的包名）
+   *   - 'chat-lock-released'：聊天锁到点原生侧自动收守（JS 对齐状态）
+   *   - 'passive-open'：被锁 App 被系统/广告拉到前台（无触摸证据）——不计入机主次数
    */
-  type: 'native-unlock' | 'lock-shown' | 'lock-attempt' | 'force-unlock' | 'breach' | 'degrade';
+  type: 'native-unlock' | 'lock-shown' | 'lock-attempt' | 'force-unlock' | 'breach' | 'degrade' | 'chat-lock-attempt' | 'chat-lock-released' | 'passive-open';
   /** 涉事应用包名 */
   pkg: string;
   /** 人话说明（进 AI 决策与通知链路） */

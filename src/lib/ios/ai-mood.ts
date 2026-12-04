@@ -201,6 +201,10 @@ import { buildRoutineBlock } from './routine';
 import { buildUserMoodBlock } from './user-mood';
 import { buildAnxietyChatBlock } from './anxiety';
 import { buildJealousyLockBlock, buildJealousyWatchBlock } from './jealousy-lock';
+// v6.6 聊天界面锁定：锁主角色的锁定事实/拦了几次/回复进度/放人教学（三端聊天/主动消息自动带上）
+import { buildChatLockBlock } from './chat-lock';
+// v6.6 防嘴演 grounding：本轮唯一可信计数（「TA 点了 X 次」只能引用这里的数字）
+import { buildCountGroundingBlock } from './count-integrity';
 
 /**
  * AI 动态状态块 = 情绪块 + 作息块（第十六轮）+ 用户情绪感知块（v49 功能四）+ 焦虑情绪带入块（v51）。
@@ -228,6 +232,8 @@ export function buildDynamicStateBlocks(cid: string, opts?: { userPresent?: bool
     buildAnxietyChatBlock(cid, opts),
     buildRoutineBlock(),
     buildJealousyLockBlock(cid),
+    buildChatLockBlock(cid),
+    buildCountGroundingBlock(),
     ...(opts?.excludeWatch ? [] : [buildJealousyWatchBlock(cid)]),
   ]
     .filter(Boolean)

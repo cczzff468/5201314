@@ -50,6 +50,13 @@ export interface AppAwarenessEvent {
   /** 产出通道：原生 UsageStats / 原生无障碍 / 网页模拟器 */
   source: 'native-usage' | 'native-a11y' | 'web-sim';
   /**
+   * v6.6 口径根修（机主令「我没点它，AI 却说我点了 2 次」）：被动打开标记——
+   * AI/工具自己拉起 App（拉回聊天/深链直达/自主导航）不算「机主主动打开」，
+   * 次数统计（recentApps.opens / usageFreq）一律剔除 passive 事件；事件流叙事保留
+   * （AI 知道自己拉起过，但绝不能算在机主头上）。
+   */
+  passive?: boolean;
+  /**
    * v6.3 sense-final 一次性消费标记：事件被 AI「看过/说过」后置 true——同一条动静
    * 绝不给 AI 第二次「新消息感」（机主实测：打开了抖音 18 次之后没再开，AI 还翻来覆去
    * 说「你打开了抖音18次」——重复播报旧账的根修）。聚合统计（recentApps）仍含全部事件，
@@ -387,6 +394,7 @@ export function reportAppOpen(
   label: string,
   source: AppAwarenessEvent['source'],
   at?: number,
+  passive?: boolean,
 ): void {
   if (typeof window === 'undefined') return;
   const p = (pkg ?? '').trim();
@@ -406,26 +414,32 @@ export function reportAppOpen(
     return;
   }
   // ⑤ 环形缓冲
-  pushEvent({ pkg: p, label: (label ?? '').trim() || fallbackLabel(p), at: ts, source });
+  pushEvent({ pkg: p, label: (label ?? '').trim() || fallbackLabel(p), at: ts, source, passive: passive === true });
   // ⑤b v6.5 感知播报（机主令：打开一个应用，聊天界面显示「我打开了xx」）：
   // 落一条 sys 系统行进最近聊天会话（不进 AI 上下文，纯机主可见的透明性提示）。
+  // v6.6：被动打开（AI 自己拉起）不播报——那是你干的不算 TA 干的。
   // 动态 import 防环；fire-and-forget：播报失败不影响事件入账。
-  try {
-    void import('./sense-report')
-      .then((m) => m.noteAppOpenedForReport(p, (label ?? '').trim() || fallbackLabel(p)))
-      .catch(() => null);
-  } catch {
-    /* 播报失败不影响事件入账 */
+  if (passive !== true) {
+    try {
+      void import('./sense-report')
+        .then((m) => m.noteAppOpenedForReport(p, (label ?? '').trim() || fallbackLabel(p)))
+        .catch(() => null);
+    } catch {
+      /* 播报失败不影响事件入账 */
+    }
   }
   // ⑥ v6.4 事件直通：切走事件 3 秒内开始进入 TA 的脑子（防抖收口 → 钝感摊骰 →
   // 快速决策 → 主动发问）。动态 import 防环（jealousy-react → jealousy-lock → app-awareness）；
   // fire-and-forget：直通链失败不影响事件入账（tick 链路仍是兜底）。
-  try {
-    void import('./jealousy-react')
-      .then((m) => m.noteReactEvent(p, (label ?? '').trim() || fallbackLabel(p)))
-      .catch(() => null);
-  } catch {
-    /* 动态失败不影响事件入账 */
+  // v6.6：被动打开（AI 拉起）不进直通链——不是机主切走，没醋可吃。
+  if (passive !== true) {
+    try {
+      void import('./jealousy-react')
+        .then((m) => m.noteReactEvent(p, (label ?? '').trim() || fallbackLabel(p)))
+        .catch(() => null);
+    } catch {
+      /* 动态失败不影响事件入账 */
+    }
   }
 }
 
@@ -476,20 +490,24 @@ export function isChatPkg(pkg: string): boolean {
   return contactAppChannelOf(p) !== null;
 }
 
-/** 网页模拟器打开 App 的统一上报口（store.openApp/switchToApp 调用）：sim.<appId> 命名空间 */
-export function reportSimAppOpen(id: string): void {
+/** 网页模拟器打开 App 的统一上报口（store.openApp/switchToApp 调用）：sim.<appId> 命名空间。
+ *  v6.6：by='ai'（AI/工具拉起）→ passive 标记（不算机主自己打开） */
+export function reportSimAppOpen(id: string, by?: 'user' | 'ai'): void {
   const key = (id ?? '').trim();
   if (!key) return;
-  reportAppOpen(`sim.${key}`, SIM_APP_LABELS[key] ?? key, 'web-sim');
+  reportAppOpen(`sim.${key}`, SIM_APP_LABELS[key] ?? key, 'web-sim', undefined, by === 'ai');
 }
 
 /* ---------------- 感知快照（同步读，system prompt 注入用） ---------------- */
 
-/** 近 1 小时某 App 聚合（打开次数 + 前台时长估算） */
+/** 近 1 小时按 App 聚合（v6.6：opens 只数机主主动打开 + 同 App 3 秒去抖；时长记账不变） */
 export interface RecentAppUsage {
   pkg: string;
   label: string;
+  /** 机主主动打开次数（passive 剔除 + 3 秒去抖——「TA 点了 X 次」的唯一口径） */
   opens: number;
+  /** AI/系统被动拉起次数（不算机主头上；注入块单独标注） */
+  passiveOpens: number;
   /** 前台时长估算（毫秒）：相邻事件间隔记账，最后一段封顶 10 分钟 */
   estMs: number;
 }
@@ -558,6 +576,8 @@ export function getAppAwarenessSnapshot(appFilter?: string | null): AppAwareness
   // v6.4：只聚合 app 类事件（耳机/姿态不是 App 使用，不进次数/时长统计）
   const since = now - RECENT_WINDOW;
   const agg = new Map<string, RecentAppUsage>();
+  // v6.6 去抖水位（同 App 3 秒内重复打开只算 1 次——机主令去抖规格）
+  const lastOpenAt = new Map<string, number>();
   for (let i = 0; i < scoped.length; i++) {
     const ev = scoped[i];
     if (ev.kind !== undefined && ev.kind !== 'app') continue;
@@ -567,8 +587,14 @@ export function getAppAwarenessSnapshot(appFilter?: string | null): AppAwareness
     while (j < scoped.length && scoped[j].kind !== undefined && scoped[j].kind !== 'app') j++;
     const nextAt = j < scoped.length ? scoped[j].at : Math.min(now, ev.at + CURRENT_APP_TTL);
     const seg = Math.max(0, nextAt - ev.at);
-    const row = agg.get(ev.pkg) ?? { pkg: ev.pkg, label: ev.label, opens: 0, estMs: 0 };
-    row.opens += 1;
+    const row = agg.get(ev.pkg) ?? { pkg: ev.pkg, label: ev.label, opens: 0, passiveOpens: 0, estMs: 0 };
+    if (ev.passive) {
+      row.passiveOpens += 1;
+    } else {
+      const lastAt = lastOpenAt.get(ev.pkg);
+      if (lastAt === undefined || ev.at - lastAt >= 3_000) row.opens += 1;
+      if (lastAt === undefined || ev.at > lastAt) lastOpenAt.set(ev.pkg, ev.at);
+    }
     row.estMs += seg;
     if (ev.label && ev.label !== ev.pkg) row.label = ev.label;
     agg.set(ev.pkg, row);
@@ -653,7 +679,10 @@ function buildAwarenessBlockInner(appFilter: string | null, contactId: string | 
   if (snap.recentApps.length > 0) {
     const detail = snap.recentApps
       .slice(0, 5)
-      .map((r) => `${r.label} ×${r.opens} 次（约 ${Math.max(1, Math.round(r.estMs / 60_000))} 分钟）`)
+      .map((r) => {
+        const passivePart = r.passiveOpens > 0 ? `（另有 ${r.passiveOpens} 次是你自己拉起的，不算 TA 主动）` : '';
+        return `${r.label} ×${r.opens} 次（约 ${Math.max(1, Math.round(r.estMs / 60_000))} 分钟）${passivePart}`;
+      })
       .join('、');
     lines.push(`- 近 1 小时：${detail}`);
   }
@@ -719,12 +748,46 @@ export function midnightRisk(now = Date.now()): boolean {
   return !!snap.currentApp && RECREATION_PKG_RE.test(snap.currentApp.pkg);
 }
 
-/** 场景②「使用频率」：近 1 小时该 App 的打开次数 */
+/** 场景②「使用频率」：近 1 小时该 App 的打开次数（v6.6：只数机主主动打开 + 同 App 3 秒去抖） */
 export function usageFreq(pkg: string): number {
   const norm = (pkg ?? '').trim().toLowerCase();
   if (!norm) return 0;
   const since = Date.now() - RECENT_WINDOW;
-  return events.reduce((n, e) => (e.at >= since && e.pkg.toLowerCase() === norm ? n + 1 : n), 0);
+  let count = 0;
+  let lastAt: number | undefined;
+  for (const e of events) {
+    if (e.at < since) continue;
+    if (e.kind !== undefined && e.kind !== 'app') continue;
+    if (e.pkg.toLowerCase() !== norm) continue;
+    if (e.passive) continue; // AI 拉起不算机主次数
+    if (lastAt !== undefined && e.at - lastAt < 3_000) continue; // 3 秒去抖
+    count += 1;
+    lastAt = e.at;
+  }
+  return count;
+}
+
+/** v6.6 计数底座（count-integrity 防嘴演用）：某 App 近 1 小时主动/被动打开次数 */
+export function openCountOf(pkg: string): { active: number; passive: number } {
+  const norm = (pkg ?? '').trim().toLowerCase();
+  if (!norm) return { active: 0, passive: 0 };
+  const since = Date.now() - RECENT_WINDOW;
+  let active = 0;
+  let passive = 0;
+  let lastAt: number | undefined;
+  for (const e of events) {
+    if (e.at < since) continue;
+    if (e.kind !== undefined && e.kind !== 'app') continue;
+    if (e.pkg.toLowerCase() !== norm) continue;
+    if (e.passive) {
+      passive += 1;
+      continue;
+    }
+    if (lastAt !== undefined && e.at - lastAt < 3_000) continue;
+    active += 1;
+    lastAt = e.at;
+  }
+  return { active, passive };
 }
 
 /**

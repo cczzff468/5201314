@@ -188,6 +188,8 @@ import { PerceptionSettingsPage } from '../perception-settings';
 import { proactiveCfgSummary, parseReminderInstruction, reminderHintHit, reminderSysHint, buildReminderSysMsg, setActiveProactiveChat } from '@/lib/ios/proactive-msg';
 // v6.5：聊天页在场心跳（Bug 1 根修——人在聊天界面 = 会话活跃）+ 查岗状态行（Bug 2 AI 层）
 import { noteChatUiActive, noteChatUiGone, refreshChatPresence, CHAT_PRESENCE_INTERVAL_MS } from '@/lib/ios/session-active';
+// v6.6 聊天界面锁定：锁定横幅（被 TA 锁在聊天里时的状态条）
+import ChatLockBanner from '@/components/apps/chat-lock-banner';
 import { jealousyStatusPromptLine } from '@/lib/ios/jealousy-lock';
 import { buildTextVoiceClip, decideAiVoiceMessage, getAiVoiceFreq, saveAiVoiceFreq, upgradeVoiceInBackground } from '@/lib/ios/ai-voice';
 import { describeVoiceId, useMyVoices } from '@/lib/ios/my-voices';
@@ -4563,6 +4565,8 @@ export function ChatPage({
         swipe.current = null;
       }}
     >
+      {/* v6.6 聊天锁横幅：被 TA 锁在聊天里（回复进度/倒计时/被拦次数） */}
+      <ChatLockBanner app="qq" contactId={peer.id} />
       {/* v1.3 Shizuku：AI 使用技能 → 聊天界面正中的椭圆形胶囊浮层（pointer-events-none 不挡滑动返回等手势） */}
       {/* 自定义 CSS（聊天作用域，按联系人隔离）：只影响本联系人的聊天页；前缀
           [data-phone-shell] [data-chat-css="qq:联系人ID"] 比全局多一级属性 → 特异性压制全局 */}

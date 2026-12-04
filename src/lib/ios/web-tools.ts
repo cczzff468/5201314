@@ -601,7 +601,7 @@ export async function toolFreezeApp(
   action: 'freeze' | 'unfreeze',
   opts?: { reason?: string; durationMin?: number; charName?: string; contactId?: string; app?: string },
 ): Promise<WebToolResult> {
-  const { WEB_LOCK_APPS, setWebFrozen, getWebFrozenMap, unfreezeWebPkg } = await import('./web-app-lock');
+  const { WEB_LOCK_APPS, setWebFrozen, getWebFrozenMap, unfreezeWebPkg, requestWebLockOverlay } = await import('./web-app-lock');
   const { matchWebAppByPackage } = await import('./agent-app-nav');
   const name = (appName ?? '').trim();
   if (!name) {
@@ -623,10 +623,14 @@ export async function toolFreezeApp(
           app: opts?.app,
         });
       }
-      // 正开着的 App 只要是被冻结清单里的 → 踢回主屏（与单冻同款体验）
+      // 正开着的 App 只要是被冻结清单里的 → 踢回主屏 + 弹锁定弹窗（v6.6 Bug A：锁定瞬间
+      // 机主正在里面，必须看得见——踢出+弹窗双反馈）
       try {
         const ui = useUI.getState();
-        if (ui.activeApp && WEB_LOCK_APPS.some((a) => a.appId === ui.activeApp)) ui.closeApp();
+        if (ui.activeApp && WEB_LOCK_APPS.some((a) => a.appId === ui.activeApp)) {
+          ui.closeApp();
+          requestWebLockOverlay(ui.activeApp);
+        }
       } catch {
         /* 踢出失败不影响冻结本身 */
       }
@@ -692,11 +696,15 @@ export async function toolFreezeApp(
       contactId: opts?.contactId,
       app: opts?.app,
     });
-    // 冻结后把当前打开的 App 踢回主屏（如果正开着被冻结的 App）
+    // 冻结后把当前打开的 App 踢回主屏 + 弹锁定弹窗（如果正开着被冻结的 App）
+    // v6.6 Bug A 根修：机主令「AI 锁定应用后我当时在那个应用里，要切回主界面、要显示弹窗」
     try {
       const activeApp = useUI.getState().activeApp;
       const lockApp = WEB_LOCK_APPS.find((a) => a.pkg === pkg);
-      if (lockApp && activeApp === lockApp.appId) useUI.getState().closeApp();
+      if (lockApp && activeApp === lockApp.appId) {
+        useUI.getState().closeApp();
+        requestWebLockOverlay(lockApp.appId);
+      }
     } catch {
       /* 踢出失败不影响冻结本身 */
     }
@@ -762,8 +770,8 @@ export async function toolPullBackToChat(): Promise<WebToolResult> {
     if (ui.activeApp === target) {
       return { ok: true, text: '机主已经在这个 App 的聊天页了，无需拉回' };
     }
-    if (ui.activeApp) ui.switchToApp(target);
-    else ui.openApp(target);
+    if (ui.activeApp) ui.switchToApp(target, 'ai');
+    else ui.openApp(target, 'ai');
     island('chat', '拉回聊天', `已把机主切回${target === 'wechat' ? '微信' : target === 'qq' ? 'QQ' : '信息'}聊天页`);
     return { ok: true, text: `已把机主切回${target === 'wechat' ? '微信' : target === 'qq' ? 'QQ' : '信息'}的聊天页` };
   } catch {
@@ -1064,6 +1072,18 @@ async function freezeRealAppOne(
       contactId: opts?.contactId,
       app: opts?.app,
     });
+    // v6.6 Bug A 补齐：机主正开着网页里对应 App（Cove 网页预览）→ 踢回主屏 + 弹锁定弹窗
+    try {
+      const { useUI } = await import('./store');
+      const { requestWebLockOverlay } = await import('./web-app-lock');
+      const ui = useUI.getState();
+      if (ui.activeApp === web.appId) {
+        ui.closeApp();
+        requestWebLockOverlay(web.appId);
+      }
+    } catch {
+      /* 网页同步踢出失败不影响真机锁 */
+    }
   }
   island('chat', '锁定真机应用', `已锁定${displayName}（${durationMin} 分钟后自动解锁）`);
   // v2.6 多锁：成功回执带「当前共锁定 N 个应用」清单（可同时锁多个，机主/AI 都看得见全景）

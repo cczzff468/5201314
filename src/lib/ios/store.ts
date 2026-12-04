@@ -48,7 +48,10 @@ import { decryptValue } from './secure-store';
 import { encryptSecret, decryptSecret, isEncrypted } from './secret-box';
 import { clearAllChatCooldowns } from '../chat-errors';
 // v1.9.21 吃醋锁网页降级：openApp/switchToApp 拦截被冻结的网页 App（web-app-lock 零运行时依赖，无循环引用）
-import { blockWebAppOpen } from './web-app-lock';
+import { blockWebAppOpen, noteWebAppBlocked } from './web-app-lock';
+// v6.6 聊天界面锁定：聊天锁活跃时按返回/切 App/熄屏都被拦回（仅静态依赖 chat-lock，
+// 其 store 引用全部动态 import——无环，与 web-app-lock 同款约束）
+import { attemptLeaveChat } from './chat-lock';
 import type { AddressMode } from '../contacts';
 
 // ---------------- 密文落库边界（B1：API Key AES-GCM 加密存储） ----------------
@@ -1952,7 +1955,8 @@ interface UIState {
   callActive: boolean;
   /** 主屏幕编辑（抖动）模式进行中：底部边缘上滑手势不触发回主屏 */
   homeEdit: boolean;
-  openApp: (id: AppId) => void;
+  /** by='ai'（缺省 'user'）：AI/工具自主拉起——感知计数不算机主自己打开（v6.6 口径根修） */
+  openApp: (id: AppId, by?: 'user' | 'ai') => void;
   closeApp: () => void;
   /** 【已废弃】切换器已删——保留空实现防旧调用点报错（恒无动作） */
   openSwitcher: () => void;
@@ -1960,8 +1964,8 @@ interface UIState {
   closeSwitcher: () => void;
   /** 退出前台 App 回主屏幕（底部上滑手势调用——iOS 同语义） */
   exitForegroundApp: () => void;
-  /** 跨 App 直达：切到该 App（无论当前是否已有 App 在前台） */
-  switchToApp: (id: AppId) => void;
+  /** 跨 App 直达：切到该 App（无论当前是否已有 App 在前台）；by 同 openApp（AI 拉起不计机主次数） */
+  switchToApp: (id: AppId, by?: 'user' | 'ai') => void;
   /** 解锁（锁屏上滑验证通过） */
   unlock: () => void;
   /** 立即锁定（关闭一切 App/切换器/锁屏相机，回到锁屏） */
@@ -2021,11 +2025,13 @@ export const useUI = create<UIState>((set, get) => ({
   setPendingSettingsPage: (v) => {
     set({ pendingSettingsPage: v });
   },
-  openApp: (id) => {
+  openApp: (id, by) => {
     if (get().locked) return; // 锁屏时禁止打开 App（锁屏直达相机走 lockCameraOpen）
     if (get().activeApp || get().phase !== 'closed') return;
+    // v6.6 聊天锁：锁定期切去别的 App（非白名单）→ 拦回 + TA 知道次数（目标即聊天 App 本身放行）
+    if (attemptLeaveChat('switch', { callActive: get().callActive, alarmRinging: get().alarmRinging }, id)) return;
     // v1.9.21 吃醋锁网页降级：被 TA 冻结的 App 拦截打开，并弹全屏锁定提示（与真机 pm suspend 后点灰图标同体验）
-    if (blockWebAppOpen(id)) return;
+    if (blockWebAppOpen(id, by)) return;
     set({
       activeApp: id,
       phase: 'opening',
@@ -2034,9 +2040,10 @@ export const useUI = create<UIState>((set, get) => ({
     });
     // Task 2 应用实时感知：机主在模拟器里打开 App → 事件进感知流（web-sim 源，与真机
     // native 事件同流；reportSimAppOpen 内部过两级隐私闸+噪声过滤，fire-and-forget 静默）
+    // v6.6 口径：by='ai' 标记被动打开（AI 拉起不算「TA 点了 X 次」）
     void (async () => {
       const m = await import('@/lib/ios/app-awareness');
-      m.reportSimAppOpen(id);
+      m.reportSimAppOpen(id, by);
     })().catch(() => {});
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
@@ -2047,6 +2054,8 @@ export const useUI = create<UIState>((set, get) => ({
   closeApp: () => {
     if (get().locked) return;
     if (!get().activeApp || get().phase === 'closing') return;
+    // v6.6 聊天锁：被锁在聊天 App 里按「返回/回主屏」→ 拦回（无反应）+ TA 知道（机主令方案 B）
+    if (attemptLeaveChat('back', { callActive: get().callActive, alarmRinging: get().alarmRinging })) return;
     set({ phase: 'closing' });
     window.setTimeout(() => {
       if (useUI.getState().phase === 'closing') set({ activeApp: null, phase: 'closed' });
@@ -2060,11 +2069,15 @@ export const useUI = create<UIState>((set, get) => ({
     // 同上：恒无动作（switcherOpen 永远 false）
   },
   exitForegroundApp: () => {
+    // v6.6 聊天锁：底部上滑回主屏同样拦（与返回键同口径）
+    if (attemptLeaveChat('home', { callActive: get().callActive, alarmRinging: get().alarmRinging })) return;
     if (get().activeApp) set({ activeApp: null, phase: 'closed' });
   },
-  switchToApp: (id) => {
+  switchToApp: (id, by) => {
     if (get().locked) return;
-    if (blockWebAppOpen(id)) return; // v1.9.21：多任务切换/跨 App 跳转同样拦截冻结 App
+    // v6.6 聊天锁：锁定期跨 App 直达去别的 App → 拦回（by='ai' 的拉起放行——那是 TA 把你拽回来/拽进去）
+    if (by !== 'ai' && attemptLeaveChat('switch', { callActive: get().callActive, alarmRinging: get().alarmRinging }, id)) return;
+    if (blockWebAppOpen(id, by)) return; // v1.9.21：多任务切换/跨 App 跳转同样拦截冻结 App
     set({
       activeApp: id,
       phase: 'open',
@@ -2072,9 +2085,10 @@ export const useUI = create<UIState>((set, get) => ({
       recentApps: [id, ...get().recentApps.filter((a) => a !== id)].slice(0, MAX_RECENT_APPS),
     });
     // Task 2 应用实时感知：跨 App 直达/多任务切换同样是「打开了一个 App」（web-sim 源）
+    // v6.6 口径：by='ai' 标记被动打开（AI 拉起不算「TA 点了 X 次」）
     void (async () => {
       const m = await import('@/lib/ios/app-awareness');
-      m.reportSimAppOpen(id);
+      m.reportSimAppOpen(id, by);
     })().catch(() => {});
   },
   unlock: () => {
@@ -2095,9 +2109,14 @@ export const useUI = create<UIState>((set, get) => ({
     const s = get();
     const lockScreen = useSettings.getState().lockConfig.lockScreen;
     if (s.screenOff) {
-      // 熄屏 → 亮屏：有锁屏回锁定界面；无锁屏保持原界面
+      // 熄屏 → 亮屏：有锁屏回锁定界面；无锁屏保持原界面（亮屏不算逃逸——可能是回来回消息）
       set(lockScreen ? { screenOff: false, locked: true } : { screenOff: false });
-    } else if (lockScreen) {
+    } else {
+      // v6.6 聊天锁：醒着按电源键=想熄屏跑路 → 拦回 + TA 知道（来电/闹钟白名单在 attemptLeaveChat 内）
+      if (attemptLeaveChat('power', { callActive: s.callActive, alarmRinging: s.alarmRinging })) return;
+    }
+    if (s.screenOff) return;
+    if (lockScreen) {
       // 熄屏并锁定（退出一切前台界面）
       set({
         screenOff: true,

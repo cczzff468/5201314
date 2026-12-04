@@ -31,6 +31,7 @@
  */
 
 import type { AppId } from './store';
+import { gstate, G } from './global-singletone';
 
 export interface WebLockApp {
   appId: AppId;
@@ -256,7 +257,8 @@ export function setWebFrozen(
   bump();
 }
 
-/** 只解冻一个包名（v2.4：批量冻结时强制解锁/工具解冻单点生效，不动其他冻结记录） */
+/** 只解冻一个包名（v2.4：批量冻结时强制解锁/工具解冻单点生效，不动其他冻结记录）。
+ *  v6.6：连带清掉该包的尝试计数（解锁了旧计数作废，防复述旧账） */
 export function unfreezeWebPkg(pkg: string): void {
   if (typeof window === 'undefined') return;
   const cur = readFrozenMap();
@@ -270,6 +272,7 @@ export function unfreezeWebPkg(pkg: string): void {
   } catch {
     /* 写盘失败仅本会话生效 */
   }
+  clearWebLockAttempts(pkg);
   bump();
 }
 
@@ -319,11 +322,54 @@ export function pruneExpiredWebFrozen(): void {
 /**
  * openApp/switchToApp 拦截：被冻结返回 true（调用方中止打开），同时请求弹全屏锁定提示。
  * 与真机体验对齐：遮罩锁后点灰图标 → TA 的吃醋锁定遮罩 → 这里弹 TA 的留言。
+ * v6.6 计数口径根修（机主令「我没点它，AI 却说我点了 2 次」）：
+ * - by='ai'（AI/工具拉起）不计数——那是系统/AI 自己干的，不算机主点击；
+ * - by='user'（缺省，机主点图标）才计数，且同 App 3 秒去抖（快速重复点击算 1 次）；
+ * - 每次真实计数都通知 AI（动态 import jealousy-lock，与原生 lock-attempt 同款反应链）。
  */
-export function blockWebAppOpen(appId: AppId): boolean {
+export function blockWebAppOpen(appId: AppId, by?: 'user' | 'ai'): boolean {
   if (!isWebAppFrozen(appId)) return false;
+  if (by !== 'ai') noteWebAppBlocked(appId);
   requestWebLockOverlay(appId);
   return true;
+}
+
+/** v6.6 网页锁尝试计数（双实例收敛）：pkg → { 次数, 上次计数时刻 } */
+const webAttempts = gstate<Map<string, { n: number; lastAt: number }>>(G.webLockAttempts, () => new Map());
+
+/** 机主点击被冻结 App 被拦：计数（3 秒去抖）+ 通知 AI（fire-and-forget） */
+function noteWebAppBlocked(appId: AppId): void {
+  const pkg = PKG_OF_APP.get(appId);
+  if (!pkg) return;
+  const now = Date.now();
+  const cur = webAttempts.get(pkg) ?? { n: 0, lastAt: 0 };
+  // 3 秒去抖：同 App 快速重复点击算 1 次（与原生 ACTIVITY_RESUMED 去抖同口径）
+  if (now - cur.lastAt < 3_000) {
+    webAttempts.set(pkg, { ...cur, lastAt: now });
+    return;
+  }
+  const n = cur.n + 1;
+  webAttempts.set(pkg, { n, lastAt: now });
+  bump();
+  try {
+    void import('./jealousy-lock')
+      .then((m) => m.noteWebLockAttempt(pkg, n))
+      .catch(() => null);
+  } catch {
+    /* 通知失败不影响拦截本身（弹窗照弹） */
+  }
+}
+
+/** 某包名的网页锁尝试计数（防嘴演 grounding / 拦截窗展示用） */
+export function webLockAttemptCount(pkg: string): number {
+  return webAttempts.get(pkg)?.n ?? 0;
+}
+
+/** 清某包名的尝试计数（解锁/换锁时调，防旧计数叠加复述） */
+export function clearWebLockAttempts(pkg: string): void {
+  if (!webAttempts.has(pkg)) return;
+  webAttempts.delete(pkg);
+  bump();
 }
 
 // ---------------- 全屏提示请求（点冻结图标 → JealousyLockOverlay 复弹） ----------------
