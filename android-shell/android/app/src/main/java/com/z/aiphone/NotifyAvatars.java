@@ -63,6 +63,12 @@ public final class NotifyAvatars {
         }
     };
 
+    /** v13 编译修复：v12 登记簿 registerAvatarSource 曾引用本类不存在的 SHOT_EXECUTOR
+     *  （那是 AiAccessibilityService 的线程池名）——补本类专用预取线程（单线程串行足量：
+     *  聊天页挂载登记 + prefetch 落盘都是轻活，进程级单例）。 */
+    private static final java.util.concurrent.ExecutorService REG_PREFETCH_EXECUTOR =
+            java.util.concurrent.Executors.newSingleThreadExecutor();
+
     private NotifyAvatars() {
     }
 
@@ -675,7 +681,7 @@ public final class NotifyAvatars {
      * 登记一条「角色 → 头像」映射（JS 侧聊天页挂载/头像确定时经 registerNotifyAvatar 桥调用）：
      * - key（会话键）/ contactId / title 三键都指向同一头像 md5 短键（登记簿只存 16 字符
      *   md5，不存大串 dataURL——头像本体由 prefetch 落盘 notify-avatars/&lt;md5&gt;.png）；
-     * - SHOT_EXECUTOR 后台预取落盘（通知时刻零网络承诺不变）。
+     * - REG_PREFETCH_EXECUTOR 后台预取落盘（通知时刻零网络承诺不变）。
      * 此后任何通知时刻 avatar 参数为空/解码失败，都按登记簿兜底取真照片——WebView 冻结、
      * beacon 没带上头像、BgNotifyPoller 后台轮询发通知等场景，从根上消灭「谢」字兜底图。
      */
@@ -697,7 +703,7 @@ public final class NotifyAvatars {
             } catch (Throwable ignored) {
                 // 登记簿写失败：落盘 PNG 仍在（decodeLocal 按 src 直接解 dataURL 依然可用）
             }
-            SHOT_EXECUTOR.execute(() -> {
+            REG_PREFETCH_EXECUTOR.execute(() -> {
                 try {
                     prefetch(appCtx, s);
                 } catch (Throwable ignored) {

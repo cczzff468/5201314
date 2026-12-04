@@ -11,9 +11,9 @@
  */
 
 /** 当前最新版本（纯网页热更时与 APK versionName 可短暂不同步，下次重打 APK 对齐） */
-export const APP_VERSION = '4.1.0';
+export const APP_VERSION = '4.2.0';
 /** 版本号数字（与 android-shell versionCode 保持一致；覆盖安装要求只增不减；纯网页热更不动） */
-export const APP_VERSION_CODE = 103;
+export const APP_VERSION_CODE = 104;
 
 export interface AppReleaseNote {
   version: string;
@@ -24,6 +24,17 @@ export interface AppReleaseNote {
 
 /** 版本历史（新→旧；设置 › APP 更新 页渲染，最新一条即当前版本） */
 export const APP_RELEASE_NOTES: AppReleaseNote[] = [
+  {
+    version: '4.2.0',
+    date: '2026-12-04',
+    items: [
+      '【根因：v103 的原生改动忘了重打 APK】你手机上装的还是 v102 旧包——感知自检恒显「使用情况访问/无障碍服务：未开启 + 真机通道未连通」、真机打开 QQ 不上报、通知头像仍是「谢」字文字图 + Cove 角标压头像，全部皆因旧包里没有这些新代码。本版（v104）真正重打 APK：覆盖安装后以上全部生效',
+      '【机主令「选了真机，还是显示网页里面的 App」】真机模式只认真实手机的应用事件（原生通道）——内嵌手机里打开的 App 不再进入感知流；网页模式反之。通道断时 AI 会如实说「读不到真机动向」，绝不再拿内嵌手机的动作冒充',
+      '【机主令「UI 删除」】吃醋锁设置里的「原生吃醋守护（前台服务）」状态行下线——原生守护服务本体照旧在后台静默跑（锁到期自动解锁/强解检测），只是设置页不再显示这条状态',
+      '【上一版 v103 原生改动随包补达】无障碍事件直推（真前台切换毫秒级直达感知流）+ 通知头像常驻登记簿（落盘真照片，断网/WebView 冻结也拿得到）+ 通知自定义布局（左 APP 图标 / 右 AI 真实头像 / 零系统角标）',
+      '本版必须重装 APK：去 设置 › APP 更新 下载 v104 覆盖安装（数据不丢）；装完去 设置›权限给予 确认「使用情况访问」和「无障碍服务」两项已开启',
+    ],
+  },
   {
     version: '4.1.0',
     date: '2026-12-04',

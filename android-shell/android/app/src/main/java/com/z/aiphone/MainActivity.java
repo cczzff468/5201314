@@ -313,9 +313,11 @@ public class MainActivity extends BridgeActivity {
         scheduleRehideWatchdog();
     }
 
-    /** v12 感知事件直推：Activity 销毁清静态引用（旋屏/系统回收重建时 onCreate 重登记） */
+    /** v12 感知事件直推：Activity 销毁清静态引用（旋屏/系统回收重建时 onCreate 重登记）。
+     *  v13 编译修复：BridgeActivity（Capacitor 8）的 onDestroy 是 public——protected
+     *  降权覆盖编译不过（重打 APK 时才发现），对齐 public。 */
     @Override
-    protected void onDestroy() {
+    public void onDestroy() {
         if (activeInstance == this) activeInstance = null;
         super.onDestroy();
     }

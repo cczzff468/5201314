@@ -5379,15 +5379,9 @@ public class NativePerceptionPlugin extends Plugin {
         }
     }
 
-    private String appLabel(PackageManager pm, String pkg) {
-        try {
-            ApplicationInfo ai = pm.getApplicationInfo(pkg, 0);
-            CharSequence label = pm.getApplicationLabel(ai);
-            return label != null ? label.toString() : pkg;
-        } catch (Exception e) {
-            return pkg;
-        }
-    }
+    // v13 编译修复：此处曾重复定义 appLabel(PackageManager,String)（v12 在上文 §采集
+    // 新增过一份，失败回落空串语义统一；JS 侧旧消费点均有 name||app 兜底）——重复定义
+    // 编译不过，删除本份。
 
     // ================= 媒体感知（正在听什么歌） =================
 

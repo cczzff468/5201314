@@ -17,8 +17,8 @@
  *   （锁住后 TA 每隔几分钟看看你——间隔由 TA 自己拿提）；
  * - v2.0「立刻替 TA 查一次岗」按钮：jealousyWatchNow 无视间隔强制跑一轮暗中观察，
  *   即时反馈 quiet/warn/lock/peek 徽章 + 情报摘要（ran=false 显示原因文案；10s 节流在库内）；
- * - v1.9.43 原生吃醋守护状态行（真机模式）：动态探测原生前台服务——锁到期自动解锁 /
- *   强解检测，WebView 被杀也活；30s 轮询，旧 APK/浏览器如实显示「无原生守护」；
+ * - v13（机主令「UI 删除」）：v1.9.43 原生吃醋守护状态行下线——原生守护服务本体
+ *   照旧在后台静默跑（锁到期自动解锁/强解检测），但设置页不再显示运行状态行；
  * - 既有：触发阈值四项（连续刷娱乐触发 / 焦虑危险阈值 / 倒计时自动解锁 / 锁定冷却）、
  *   娱乐 App 清单、当前状态（活跃锁 App/角色/剩余倒计时/立即解锁 与冷却提示）。
  *
@@ -28,7 +28,6 @@
  */
 
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import type { JealousyGuardStatusResult } from '@/lib/ios/native-perception';
 import {
   Heart,
   Eye,
@@ -64,9 +63,6 @@ import { getSafewordConfig, setSafewordConfig, type SafewordConfig } from '@/lib
 
 /** jealousyWatchNow 一轮结果的本地展示态（null=尚未查过） */
 type WatchNowResult = { ran: boolean; act: string; intel: string };
-
-/** 原生守护探测态：'loading'=查询中；对象=已取到状态（v2.0.0 含遮罩/权限实时字段）；null=旧 APK / 非原生环境 */
-type GuardState = 'loading' | JealousyGuardStatusResult | null;
 
 /** ran=true 时本轮动作徽章文案（act 取自 watch.lastAct） */
 const WATCH_ACT_LABEL: Record<string, string> = {
@@ -153,8 +149,6 @@ export function JealousyLockSection({
   // v2.0：手动查岗（结果本地态；再次点击清空重查）
   const [watchBusy, setWatchBusy] = useState(false);
   const [watchRes, setWatchRes] = useState<WatchNowResult | null>(null);
-  // v1.9.43：原生守护状态（仅真机模式轮询）
-  const [guard, setGuard] = useState<GuardState>('loading');
   // v6.4：安全词（独立 localStorage 键，与 JealousyConfig 分开存）
   const [safeword, setSafeword] = useState<SafewordConfig>(() => getSafewordConfig());
   const [safewordWord, setSafewordWord] = useState(() => getSafewordConfig().word);
@@ -166,7 +160,6 @@ export function JealousyLockSection({
   useSyncExternalStore(subscribeJealousy, getJealousyVersion); // 状态行实时刷新
 
   const deviceSense = cfg.senseMode === 'device';
-  const deviceOn = cfg.enabled && deviceSense;
 
   // v12 感知自检轮询：读 app-awareness 模块缓存的真机通道状态（getAppEvents 原生返回
   // usageGranted/a11yActive + 轮询/事件记账；app-awareness 内部每 5s 自轮询，这里 10s 刷 UI）
@@ -190,29 +183,6 @@ export function JealousyLockSection({
     };
   }, [deviceSense, cfg.senseMode]);
 
-  // 原生吃醋守护状态轮询（真机模式 + 总开关开才查；30s 一轮，卸载/切模式清理）
-  useEffect(() => {
-    if (!deviceOn) return;
-    let alive = true;
-    const poll = async () => {
-      try {
-        const m = await import('@/lib/ios/native-perception');
-        const st = await m.nativeJealousyGuardStatus(); // 内部 5s 超时；null=旧 APK/非原生环境
-        if (alive) setGuard(st && typeof st.running === 'boolean' ? st : null);
-      } catch {
-        if (alive) setGuard(null);
-      }
-    };
-    void poll();
-    const timer: ReturnType<typeof setInterval> = setInterval(() => {
-      void poll();
-    }, 30_000);
-    return () => {
-      alive = false;
-      clearInterval(timer);
-    };
-  }, [deviceOn]);
-
   const rt = readJealousyRuntime();
   const remain = jealousyRemainSec();
   const remainMin = remain !== null ? Math.ceil(remain / 60) : null;
@@ -221,9 +191,8 @@ export function JealousyLockSection({
     setCfg(updateJealousyConfig(p));
   };
 
-  // 切到真机模式：守护状态行先回到「查询中」，由下方 effect 轮询拿到真实值
+  // 切换查岗模式（v13：原生守护状态行已删，不再有守护态联动）
   const switchSenseMode = (mode: 'web' | 'device') => {
-    if (mode === 'device') setGuard('loading');
     patch({ senseMode: mode });
   };
 
@@ -240,31 +209,6 @@ export function JealousyLockSection({
       setWatchBusy(false);
     }
   };
-
-  // v2.0.0：守护状态取全量（running/overlayShown/usageAccess/overlayPerm），派生徽章与文案
-  const guardSt = guard !== 'loading' && guard !== null ? guard : null;
-  const guardRunning = guardSt?.running === true;
-  const guardPermMissing = guardRunning && (guardSt.usageAccess === false || guardSt.overlayPerm === false);
-  const guardText =
-    guard === 'loading'
-      ? '正在查询原生守护状态…'
-      : guard === null
-        ? '当前环境无原生守护（浏览器/旧 APK，锁定仅靠网页 tick）'
-        : guardRunning
-          ? guardPermMissing
-            ? '原生守护运行中，但权限缺失（去 设置 › 权限给予 开启「使用情况访问/悬浮窗」）'
-            : '原生守护运行中（锁到期自动解锁/强解检测，WebView 关着也活）'
-          : '原生守护未运行（无活跃锁时为正常；锁存在时说明启动失败）';
-  const guardDot =
-    guard === null
-      ? 'bg-black/20 dark:bg-white/25'
-      : guard === 'loading'
-        ? 'animate-pulse bg-black/25 dark:bg-white/30'
-        : guardRunning
-          ? guardPermMissing
-            ? 'bg-amber-500' // 运行中但权限缺失：黄点提醒
-            : 'bg-emerald-500'
-          : 'bg-amber-500';
 
   // 查岗模式胶囊卡（选中态样式）
   const modeCardCls = (selected: boolean) =>
@@ -304,7 +248,6 @@ export function JealousyLockSection({
         <ChatToggle
           on={cfg.enabled}
           onChange={(v) => {
-            if (v) setGuard('loading'); // 重新开启时守护行回到「查询中」，effect 会立刻重新探测
             patch({ enabled: v });
           }}
           accent="#ff5c8a"
@@ -683,38 +626,6 @@ export function JealousyLockSection({
                     {forceBusy ? '正在解开…' : '立即解锁'}
                   </button>
                 </div>
-              </div>
-            </>
-          ) : null}
-
-          {/* v1.9.43 原生吃醋守护状态行（仅真机模式） */}
-          {deviceSense ? (
-            <>
-              <div className={`border-t ${dividerCls}`} />
-              <div className="px-4 py-2.5" data-testid={`${prefix}-guard-status`}>
-                <p className="flex flex-wrap items-center gap-2 text-[14px]">
-                  <span aria-hidden className={`h-2 w-2 shrink-0 rounded-full ${guardDot}`} />
-                  原生吃醋守护（前台服务）
-                  {guardRunning && guardSt.overlayShown ? (
-                    <span
-                      className="rounded-full bg-[#ff5c8a]/15 px-2 py-0.5 text-[10.5px] font-medium text-[#c2255c] dark:bg-[#ff5c8a]/25 dark:text-[#ffb3c8]"
-                      data-testid={`${prefix}-guard-overlay`}
-                    >
-                      全屏拦截中
-                    </span>
-                  ) : null}
-                  {guardPermMissing ? (
-                    <span
-                      className="rounded-full bg-[#FF9500]/15 px-2 py-0.5 text-[10.5px] font-medium text-[#C25000] dark:text-[#FF9F0A]"
-                      data-testid={`${prefix}-guard-perm-missing`}
-                    >
-                      权限缺失
-                    </span>
-                  ) : null}
-                </p>
-                <p className="mt-0.5 text-[11.5px] leading-snug text-black/45 dark:text-white/45" data-testid={`${prefix}-guard-status-text`}>
-                  {guardText}
-                </p>
               </div>
             </>
           ) : null}

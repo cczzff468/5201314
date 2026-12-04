@@ -66,7 +66,10 @@ const eslintConfig = [...nextCoreWebVitals, ...nextTypescript, {
     "no-useless-escape": "off",
   },
 }, {
-  ignores: ["node_modules/**", ".next/**", "out/**", "build/**", "next-env.d.ts", "examples/**", "skills", "upload", "tests", "mini-services/**", "download/**", "e2e-tmp/**", "repo-5201314/**", "public/**", "scripts/**", "*.cjs"]
+  ignores: ["node_modules/**", ".next/**", "out/**", "build/**", "next-env.d.ts", "examples/**", "skills", "upload", "tests", "mini-services/**", "download/**", "e2e-tmp/**", "repo-5201314/**", "public/**", "scripts/**", "*.cjs",
+    // v13：android-shell Gradle 构建产物（app/build/intermediates——apk:build 后混入
+    // mergeDebugAssets 下的 native-bridge.js 等，全是生成文件不是源码，lint 扫到全是噪音）
+    "android-shell/android/**/build/**"]
 }];
 
 export default eslintConfig;
