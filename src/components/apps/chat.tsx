@@ -45,6 +45,8 @@ import { ThemeStylePage } from './bubble-style-settings';
 import { pushChatNotification, notifyPreviewText, takeNotifyNavigation, ISLAND_NAV_EVENT } from '@/lib/ios/island-notify';
 import { playNotifySound } from '@/lib/ios/notify-sound';
 import { appendWithBoundary, markDeliverBoundary, markSessionFlushNow, peekPendingMsgs, purgeDeliveryQueueByPrefix, sortMsgsByTime, scheduleAiDelivery, subscribeAiDelivery, subscribeAiDeliveryActive, isAiDelivering, typingDelayOf } from '@/lib/ios/ai-delivery';
+// v4.6.0 聊天消息行 CSS 淡入（收到即渲染配套；新到/回前台补投的消息行批量轻淡入）
+import { msgRowFadeClass } from '@/lib/ios/msg-fade';
 import { consumeBgPending, onBgPageVisible, peekBgBadgeCounts, pullBgPending, registerBgSession, unregisterBgSession, type BgPendingItem } from '@/lib/ios/bg-turn';
 // v2.4.31 接力快照接管：正式投递入口清掉 bgsnap- 快照（快照与正式版本绝不共存）
 import { clearRelaySnaps } from '@/lib/ios/relay-snap';
@@ -4105,6 +4107,7 @@ function ChatView({
             <Fragment key={m.id}>
             <div
               data-mid={m.id}
+              className={msgRowFadeClass(m.id)}
               onClickCapture={
                 selectMode && !m.recalled && !m.sys && !m.blkreq
                   ? (e) => {

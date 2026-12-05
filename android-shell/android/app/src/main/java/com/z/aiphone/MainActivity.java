@@ -100,6 +100,35 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    /**
+     * v4.6.0 原生聊天交接回调（ChatStreamRelay.onAppBackgrounded 原生 POST /api/chat/bg
+     * 成功后调用）：作废 WebView 本地流——服务端 pending 队列是唯一事实源，防解冻后
+     * 本地流继续落盘与服务端补投双回复。与 JS 侧 handoffStreamsToBgRelay 同一作废口径
+     * （window.onNativeChatHandoff → handoffStreamsToBgRelay([sessionKey])）。
+     * WebView 冻结期间 evaluateJavascript 排队，解冻时执行（不会丢）；Activity 未创建/
+     * WebView 未就绪：静默（冻结的本地流本就不跑，作废与否无区别）。
+     */
+    public static void pushNativeChatHandoff(String sessionKey) {
+        MainActivity act = activeInstance;
+        if (act == null) return;
+        try {
+            android.webkit.WebView wv =
+                    act.bridge != null ? act.bridge.getWebView() : null;
+            if (wv == null) return;
+            final String safeKey = sessionKey == null ? "" : sessionKey.replace("\\", "\\\\").replace("'", "\\'");
+            final String js = "try{window.onNativeChatHandoff&&window.onNativeChatHandoff('" + safeKey + "')}catch(e){}";
+            wv.post(() -> {
+                try {
+                    wv.evaluateJavascript(js, null);
+                } catch (Throwable ignored) {
+                    // WebView 已销毁等：静默（服务端队列已是唯一事实源）
+                }
+            });
+        } catch (Throwable ignored) {
+            // 任何异常不波及交接流程
+        }
+    }
+
     // ---------------- v2.4.45 电话抢占修复（机主令：通话时对方听不到我 = WebView 麦克风被抢占） ----------------
 
     /** 通话进行中（RINGING/OFFHOOK；NativePerceptionPlugin.notifyMicState 读它拒绝占用麦克风） */
@@ -210,6 +239,12 @@ public class MainActivity extends BridgeActivity {
             BgNotifyPoller.onAppForegrounded();
         } catch (Throwable ignored) {
         }
+        // v4.6.0：回前台——聊天接力保活服务收摊（前台进程本来就活着，通知交还网页 JS；
+        // 服务端 pending 队列仍在，聊天页 pullBgPending 照常补投）
+        try {
+            ChatRelayService.stopIfRunning(this);
+        } catch (Throwable ignored) {
+        }
     }
 
     @Override
@@ -222,6 +257,15 @@ public class MainActivity extends BridgeActivity {
         // id 记为「已见」不弹（前台时网页已弹过横幅），此后新到消息才弹 heads-up
         try {
             BgNotifyPoller.onAppBackgrounded(this);
+        } catch (Throwable ignored) {
+        }
+        // v4.6.0（机主令「App 切后台 AI 不回复」根修）：原生交接链——Activity onStop 是原生
+        // 回调（永远触发，不依赖 WebView JS 存活），把活跃聊天流交接给服务端接力生成；
+        // 「秒冻结」ROM 上 visibilitychange/pagehide/freeze 三个 JS 交接闸全没跑成的场景
+        // 在这里兜住。POST 成功后经 pushNativeChatHandoff 作废本地流 + 拉起 ChatRelayService
+        // （dataSync 前台服务）保进程——退后台期间 BgNotifyPoller 轮询弹 heads-up 通知。
+        try {
+            ChatStreamRelay.onAppBackgrounded(this);
         } catch (Throwable ignored) {
         }
     }

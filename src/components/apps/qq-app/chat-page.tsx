@@ -10,6 +10,8 @@ import { ChatNewMsgPill, useChatAutoScroll } from '@/hooks/use-chat-autoscroll';
 import { pushChatNotification, notifyPreviewText } from '@/lib/ios/island-notify';
 import { playNotifySound } from '@/lib/ios/notify-sound';
 import { appendWithBoundary, markDeliverBoundary, markSessionFlushNow, peekPendingMsgs, sortMsgsByTime, scheduleAiDelivery, subscribeAiDelivery, subscribeAiDeliveryActive, isAiDelivering, typingDelayOf } from '@/lib/ios/ai-delivery';
+// v4.6.0 聊天消息行 CSS 淡入（收到即渲染配套；新到/回前台补投的消息行批量轻淡入）
+import { msgRowFadeClass } from '@/lib/ios/msg-fade';
 // v20 网站回复同步真机（开关读取）
 import { getWebsiteReplySync } from '@/lib/ios/website-reply-sync';
 import { consumeBgPending, onBgPageVisible, pullBgPending, registerBgSession, unregisterBgSession, type BgPendingItem } from '@/lib/ios/bg-turn';
@@ -4832,7 +4834,7 @@ export function ChatPage({
               }
               className={`rounded-[12px] transition-colors duration-500 ${
                 highlightId === m.id ? 'bg-[#0099FF]/10 ring-1 ring-[#0099FF]/50' : ''
-              }`}
+              } ${msgRowFadeClass(m.id)}`}
             >
               {showTime && (
                 <div className="my-2 text-center">

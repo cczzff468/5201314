@@ -11,9 +11,9 @@
  */
 
 /** 当前最新版本（纯网页热更时与 APK versionName 可短暂不同步，下次重打 APK 对齐） */
-export const APP_VERSION = '4.5.0';
+export const APP_VERSION = '4.6.0';
 /** 版本号数字（与 android-shell versionCode 保持一致；覆盖安装要求只增不减；纯网页热更不动） */
-export const APP_VERSION_CODE = 107;
+export const APP_VERSION_CODE = 108;
 
 export interface AppReleaseNote {
   version: string;
@@ -24,6 +24,17 @@ export interface AppReleaseNote {
 
 /** 版本历史（新→旧；设置 › APP 更新 页渲染，最新一条即当前版本） */
 export const APP_RELEASE_NOTES: AppReleaseNote[] = [
+  {
+    version: '4.6.0',
+    date: '2026-12-05',
+    items: [
+      '【机主令「App 切后台 AI 不回复」根修】新增原生交接链：Activity onStop（原生回调，永远触发）时原生 POST /api/chat/bg 接管生成——秒冻结 ROM 上 visibilitychange/pagehide/freeze 三个 JS 交接闸全没跑成也照样交接；ChatRelayService（dataSync 前台服务）保活窗口期，退后台期间通知即到即弹',
+      '【机主令「变成普通那样的 APP 系统通知布局」】删自定义 RemoteViews 布局——标准系统模板唯一通道：右侧 AI 头像 setLargeIcon（圆形）+ 时间/标题/正文系统标准位置，与主流 IM 通知同款',
+      '【AI 头像真照片根修】JS 侧 monogram 影子登记删除（加载失败不再拿灰底首字图顶替真照片登记）+ 服务端会话元数据落盘（重启后通知仍带头像与名字）',
+      '【机主令「收到即渲染 + CSS 淡入」】删打字节奏定时器队列——消息到达即落盘即上屏（CSS 淡入接管观感）；回前台积压消息唰地全出来，与网页行为一致（wx/QQ/信息/两群聊五端同款）',
+      '本版必须重装 APK：去 设置 › APP 更新 下载 v108 覆盖安装（数据不丢）；验证：发消息后立刻切后台——AI 回复照常生成并弹通知；通知布局与右侧圆头像；回 APP 消息一次性全部显示',
+    ],
+  },
   {
     version: '4.5.0',
     date: '2026-12-05',

@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { NextResponse } from 'next/server';
 import { pushToAllSubscribers } from '@/lib/server/push-send';
 import { broadcastEvent } from '@/lib/server/event-bus';
@@ -70,11 +72,67 @@ interface SessionMeta {
   avatar?: string;
 }
 
-/** 会话键 → 最近一次 beacon 上报的元数据（内存态；Web Push 通知头像/标题用） */
+/**
+ * v4.6.0 会话元数据落盘（机主令「通知右侧头像还是不显示」根修之一）：
+ * 旧版 sessionMetas 纯内存——开发服务重启 / 沙箱重建后整表清空，pollNative 视图
+ * 一律不带 avatar/title，通知侧只剩「谢」字首字兑底图。现在落盘到 .data/（gitignore
+ * 已排除），进程启动懒加载、写侧 800ms 防抖全量覆写（条目小：≤200 条 × ≤2.6KB）。
+ * 读写失败全部静默回落纯内存行为（绝不影响主流程）。
+ */
+const META_STORE = path.join(process.cwd(), '.data', 'notify-session-metas.json');
 const sessionMetas = new Map<string, SessionMeta>();
 const MAX_METAS = 200;
 /** 头像 dataURL 硬上限（客户端已压缩到 ~96px JPEG；超限截断丢弃，宁可不带头像也不能超 Web Push 4KB payload） */
 const AVATAR_MAX_CHARS = 2600;
+
+/** 落盘已加载标记（懒加载一次；失败=纯内存模式） */
+let metaStoreLoaded = false;
+/** 落盘写防抖定时器 */
+let metaStoreFlushTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** 启动后首次读元数据时懒加载落盘文件（同步 fs——元数据必须在首个 pollNative 前就位） */
+function metaStoreEnsureLoaded(): void {
+  if (metaStoreLoaded) return;
+  metaStoreLoaded = true;
+  try {
+    const raw = fs.readFileSync(META_STORE, 'utf8');
+    const obj = JSON.parse(raw) as Record<string, SessionMeta> | null;
+    if (obj && typeof obj === 'object') {
+      for (const [k, v] of Object.entries(obj)) {
+        if (k && v && typeof v.title === 'string' && sessionMetas.size < MAX_METAS) {
+          sessionMetas.set(k, typeof v.avatar === 'string' && v.avatar.length <= AVATAR_MAX_CHARS ? v : { title: v.title });
+        }
+      }
+    }
+  } catch {
+    /* 文件缺失/损坏：纯内存模式（与旧行为一致） */
+  }
+}
+
+/** 防抖落盘全量覆写（任何登记变更后调度；失败静默，下轮再试） */
+function metaStoreScheduleFlush(): void {
+  try {
+    if (metaStoreFlushTimer) return;
+    metaStoreFlushTimer = setTimeout(() => {
+      metaStoreFlushTimer = null;
+      try {
+        const obj: Record<string, SessionMeta> = {};
+        sessionMetas.forEach((v, k) => {
+          obj[k] = v;
+        });
+        fs.mkdirSync(path.dirname(META_STORE), { recursive: true });
+        fs.writeFileSync(META_STORE, JSON.stringify(obj), 'utf8');
+      } catch {
+        /* 写失败静默（下轮登记再试） */
+      }
+    }, 800);
+  } catch {
+    /* 调度失败静默 */
+  }
+}
+
+/* 模块加载即恢复历史元数据（首个 pollNative/peekAll 视图就能带上头像与标题） */
+metaStoreEnsureLoaded();
 
 /** 会话键 → 待拉取消息（内存态；服务重启清空） */
 const pending = new Map<string, PendingItem[]>();
@@ -604,6 +662,7 @@ export async function POST(req: Request): Promise<NextResponse> {
   // generate/deliver 都带 meta；头像必须以 data:image/ 开头且不超上限（超限丢弃，宁缺勿炸 payload）。
   if (title || (typeof body.meta?.avatar === 'string' && body.meta.avatar.startsWith('data:image/'))) {
     const rawAvatar = typeof body.meta?.avatar === 'string' ? body.meta.avatar : undefined;
+    // v4.6.0：覆盖语义（同名新头像替换旧登记）+ 落盘（服务重启后通知头像/标题仍在）
     sessionMetas.set(sessionKey, {
       title,
       ...(rawAvatar && rawAvatar.length <= AVATAR_MAX_CHARS ? { avatar: rawAvatar } : {}),
@@ -612,6 +671,7 @@ export async function POST(req: Request): Promise<NextResponse> {
       const first = sessionMetas.keys().next().value;
       if (first) sessionMetas.delete(first);
     }
+    metaStoreScheduleFlush();
   }
 
   if (body.mode === 'generate') {

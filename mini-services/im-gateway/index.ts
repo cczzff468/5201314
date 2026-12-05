@@ -1714,7 +1714,21 @@ Bun.serve({
       if (!buf) return Response.json({ ok: false, error: 'empty buf' }, { status: 400 });
       const seen = Array.isArray(body.seen) ? (body.seen as unknown[]).map((x) => String(x)).slice(0, 200) : [];
       try {
-        writeFileSync(localFilePath(LOCAL_WX_STATE_FILE), JSON.stringify({ buf, seen, at: Number(body.at) || Date.now() }));
+        const file = localFilePath(LOCAL_WX_STATE_FILE);
+        // v4.6.0 dev watcher protection: cursor and already-seen list both unchanged → skip write.
+        // Previously, every poll wrote at a fresh timestamp; the file content changed every time → the Next dev
+        // watcher kept rebuilding infinitely (logged-in web/APP page reloads infinitely, E2E and real-device preview both affected).
+        // The at field is only a "last real change" marker; when state is unchanged it stays at the old value.
+        let prev: { buf?: unknown; seen?: unknown } | null = null;
+        try {
+          prev = JSON.parse(readFileSync(file, 'utf8')) as { buf?: unknown; seen?: unknown };
+        } catch { /* never written */ }
+        const prevBuf = prev && typeof prev.buf === 'string' ? prev.buf : '';
+        const prevSeen = prev && Array.isArray(prev.seen) ? (prev.seen as unknown[]).map((x) => String(x)).join('\u0000') : '';
+        if (prevBuf === buf && prevSeen === seen.join('\u0000')) {
+          return Response.json({ ok: true, unchanged: true });
+        }
+        writeFileSync(file, JSON.stringify({ buf, seen, at: Number(body.at) || Date.now() }));
         return Response.json({ ok: true });
       } catch (e) {
         return Response.json({ ok: false, error: String((e as Error)?.message || e).slice(0, 80) }, { status: 503 });
@@ -1870,6 +1884,14 @@ Bun.serve({
           try {
             cfg = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
           } catch { /* 无既有配置 → 空对象起步 */ }
+          // v4.6.0 dev watcher protection: on list unchanged → skip write (at is just a sync timestamp; writing every poll
+          // makes the Next dev watcher keep rebuilding infinitely — same root cause as /state).
+          const curOn = cfg.mcp && Array.isArray((cfg.mcp as { on?: unknown[] }).on)
+            ? ((cfg.mcp as { on: unknown[] }).on).map((x) => String(x)).join(',')
+            : '';
+          if (curOn === on.join(',')) {
+            return Response.json({ ok: true, unchanged: true, msg: 'MCP 开关未变化（跳过落盘）' });
+          }
           cfg.mcp = { on, at: Date.now() };
           writeFileSync(file, JSON.stringify(cfg));
           glog('[im-gateway] MCP 开关已同步：' + on.length + ' 个开启（reply-engine 下轮生效）');

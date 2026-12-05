@@ -1,31 +1,32 @@
 /**
- * AI 回复逐条投递调度器（模拟真人连发）：
- * finalize 解析出的多条消息不再一次性落盘上屏，而是按真人打字节奏逐条投递——
+ * AI 回复逐条投递调度器（收到即投递）：
  * 每条到达时才落盘（IndexedDB/localStorage）+ 弹灵动岛通知 + 语音频率判定，
  * 每条投递后广播 tick，让聊天页把新落盘的消息合并进本地 state。
  *
  * 调度器在模块层运行，与聊天页是否存活无关（退出聊天页/切 App 都继续投递，重进后无缝接上）。
  * 同一会话的批次串行排队（上一批投完才跑下一批），保证多轮/群聊多角色的消息上屏顺序与落盘顺序一致。
  *
- * v1.9.12 快速投递（修「通知在后台有时慢 3-4 秒」）：会话没被机主看着（在别的 App / 主屏 /
- * 页面隐藏）时，逐条打字节奏纯属浪费——用户只关心通知什么时候到。此时把节奏压缩到
- * FAST_DELIVER_GAP_MS，消息即到即落盘即弹横幅；机主正看着该会话 → 保留真人节奏。
+ * v4.6.0（机主令「删掉JS定时器队列——出问题的部件整个不存在了，不是修是删」）：
+ * 旧版按真人打字节奏逐条停顿（setTimeout 链 450ms~1.4s/条），后台被 Chromium 节流成分钟级，
+ * 回前台消息一条一条蹦出来（网页直接全显示）。现删掉全部打字节奏：收到即投递（同步连投，
+ * 仅按 CHUNK=5 分块 + MessageChannel 让出保住主线程不卡、顺序不乱），新消息上屏观感由
+ * 聊天页的 CSS 淡入（.msg-fade-in）接管——动画由渲染进程合成器驱动，后台冻结期间积压的
+ * DOM 变更回前台批量触发淡入，网页/App 同一套行为。
+ * delay/initialDelay/flushNow/shouldFastDeliver 等节奏参数全部失效（保留入参兼容既有调用方）。
  */
 
-import { useUI } from './store';
 // v1.9.17 后台通知停深根治：页面隐藏/失焦判定与系统通知同口径（visibilityState + focus 双信号）；
 // 后台页 setTimeout 会被 Chromium 强节流（先 1s 对齐、约 5 分钟后降到 1 次/分钟）甚至暂停，
 // 所有「页面不在前台」的调度路径一律改走 MessageChannel 让出（非定时器任务源，后台不被节流）
+// v4.6.0：打字节奏删除后投递路径统一为「同步分块连投」，MessageChannel 让出只为大批次不卡主线程；
+// useUI 导入随 shouldFastDeliver 节奏判定一并删除（收到即投，无前后台之分）。
 import { isPageBackground } from './system-notify';
 
-/** 单批投递选项 */
+/** 单批投递选项（v4.6.0 起节奏字段全部失效——收到即投递，无定时器） */
 export interface AiDeliveryOptions {
-  /** 第 index 条（0 起）与上一条之间的停顿 ms（首条之前是首延迟）；缺省按内容长度模拟打字节奏 */
+  /** @deprecated v4.6.0 打字节奏已删——收到即投递，此参数被忽略 */
   delay?: (index: number, total: number) => number;
-  /**
-   * 本批第一条投递前的停顿 ms（模拟对方正在打字；首批传 0 立即上屏）。
-   * 分段流式投递（边接收边逐条显示）时，第二批起的停顿让消息像真人连发一样逐条冒出。
-   */
+  /** @deprecated v4.6.0 打字节奏已删——首批也立即投递，此参数被忽略 */
   initialDelay?: number;
   /**
    * 本批从队列移除（投递完成或被失效丢弃）时的收尾回调：与 resolve 同步触发、
@@ -57,18 +58,17 @@ const activeListeners = new Set<() => void>();
  *  剩下的消息一条一条挤出来）；队列清空时自动解除。 */
 const flushNowKeys = new Set<string>();
 
-/** 默认停顿：各端通常传 typingDelayOf 按内容长度模拟打字；这里给一个保守的通用节奏 */
-function defaultDelay(): number {
-  return 450 + Math.random() * 350;
-}
-
 /**
- * 页面不在前台（切走标签页 / 最小化 / APP 退后台 / 桌面切到别的窗口）——与系统通知同口径：
- * v1.9.17 由「仅 visibilityState=hidden」改为 isPageBackground 双信号（曾聚焦后失焦也算）：
- * 失焦但页可见时 setTimeout 同样被节流，且用户不在看着，投递应走即时通道。
+ * 页面不在前台（切走标签页 / 最小化 / APP 退后台 / 桌面切到别的窗口）——与系统通知同口径。
+ * v4.6.0：仅用于 dev 测试钩子暴露；投递节奏已统一（收到即投），不再分前后台通道。
  */
 function isPageHidden(): boolean {
   return isPageBackground();
+}
+
+/** @deprecated v4.6.0 打字节奏已删（保留导出兼容旧调用方，恒返 0） */
+export function typingDelayOf(_text: string): number {
+  return 0;
 }
 
 /**
@@ -92,44 +92,15 @@ export function yieldToEventLoop(): Promise<void> {
   });
 }
 
-// ---------------- v1.9.12 快速投递（会话没被看着时跳过打字节奏） ----------------
+// ---------------- v4.6.0 节奏删除（收到即投递） ----------------
 
-/** 快速投递时的条间最小间隔（保持投递顺序 + 给通知队列留出让位时间） */
-const FAST_DELIVER_GAP_MS = 80;
-
-/** 会话键 → 通知归属 App（与 island-notify/bg-relay-watcher 的前缀约定一致） */
-function sessionAppOf(sessionKey: string): 'wechat' | 'qq' | 'chat' | null {
+/** 会话键 → 通知归属 App（与 island-notify/bg-relay-watcher 的前缀约定一致）
+ *  v4.6.0：仅保留给外部同构判定复用，不再参与投递节奏。 */
+export function sessionAppOf(sessionKey: string): 'wechat' | 'qq' | 'chat' | null {
   if (sessionKey.startsWith('wx:')) return 'wechat';
   if (sessionKey.startsWith('qq:')) return 'qq';
   if (sessionKey.startsWith('sms:')) return 'chat';
   return null;
-}
-
-/**
- * 该会话当前是否应该快速投递：
- * - 页面隐藏（切走标签页/最小化/APP 退后台）→ 快（已有隐藏分块通道，双保险）；
- * - 会话归属 App 不是当前前台 App（机主在主屏/别的 App）→ 快：消息对机主不可见，
- *   逐条打字节奏只会推迟通知到达；
- * - 机主正看着该会话（activeApp === 归属 App）→ 慢（保留真人节奏，看得到逐条冒出）。
- * store 读取异常按慢速兜底（不改变历史行为）。
- */
-function shouldFastDeliver(sessionKey: string): boolean {
-  if (isPageHidden()) return true;
-  const app = sessionAppOf(sessionKey);
-  if (!app) return false;
-  try {
-    return useUI.getState().activeApp !== app;
-  } catch {
-    return false;
-  }
-}
-
-/** 按内容长度估算停顿（各端文字消息用；卡片类消息走默认）。
- *  v1.9.9 提速一档（机主反馈通知/连发偏慢）：480ms 起步 + 22ms/字（原 850+45/字）、
- *  上限 2.4s→1.4s——保留逐条冒出的真人节奏感，多条回复的整体等待近乎减半 */
-export function typingDelayOf(text: string): number {
-  const len = text.trim().length;
-  return Math.min(1400, 480 + len * 22 + Math.random() * 250);
 }
 
 function emitActive(): void {
@@ -142,7 +113,10 @@ function emitTick(sessionKey: string): void {
   for (const fn of [...set]) fn();
 }
 
-/** 泵：跑掉队列里的一批；批内逐条 setTimeout 链式投递 */
+/** 泵：跑掉队列里的一批；v4.6.0 收到即投递（零定时器）——
+ *  同步分块连投（CHUNK=5/块 + MessageChannel 让出），无任何 setTimeout 节奏链：
+ *  消息到达即落盘即上屏（上屏观感由聊天页 .msg-fade-in CSS 淡入接管），
+ *  后台定时器节流/冻结对投递彻底免疫（冻结期间本就不投，解冻后一次连投）。 */
 function pump(sessionKey: string): void {
   const queue = queues.get(sessionKey);
   const batch = queue?.[0];
@@ -154,102 +128,45 @@ function pump(sessionKey: string): void {
     emitActive();
     return;
   }
-  const { items, deliver, opts, resolve } = batch;
-  const delayOf = opts?.delay ?? defaultDelay;
+  const { items, deliver, resolve } = batch;
   let index = 0;
-  const step = (): void => {
-    // 批可能被 flush/purge 清空：每步重新校验
-    const q = queues.get(sessionKey);
-    if (!q || q[0] !== batch) {
-      resolve();
-      batch.opts?.onDrained?.();
-      pump(sessionKey);
-      return;
-    }
-    if (index >= items.length) {
-      q.shift();
-      resolve();
-      batch.opts?.onDrained?.();
-      pump(sessionKey);
-      return;
-    }
-    // 页面不可见：跳过打字节奏，分块异步投完本批剩余（后台定时器被强节流，逐条等会是分钟级；
-    // 每条投递都会立刻走 Web Notification 弹系统通知，与真机离开屏幕时收通知的体验一致）；
-    // 大批量（如 30 条）若一次性 while 同步投完会阻塞主线程，按 CHUNK=5 分块、每块后
-    // await new Promise(r => setTimeout(r, 0)) 让出事件循环，保持投递顺序不变
-    if (isPageHidden()) {
-      const CHUNK = 5;
-      void (async () => {
-        while (index < items.length) {
-          // 每块迭代开头（尤其 await 让出后）重新校验队列头：purge/失效后旧批停止投递，
-          // 与同步 step 的失效路径同款收尾（resolve + onDrained + 泵下一批 + 退出）——
-          // 否则换号/清队列后旧批的剩余消息仍会在后台继续落盘（L8 重入校验缺口）
-          const head = queues.get(sessionKey);
-          if (!head || head[0] !== batch) {
-            resolve();
-            batch.opts?.onDrained?.();
-            pump(sessionKey);
-            return;
-          }
-          for (let k = 0; k < CHUNK && index < items.length; k++) {
-            const item = items[index];
-            try {
-              deliver(item, index);
-            } catch {
-              // 单条投递异常不阻断后续
-            }
-            batch.deliveredIndex = index + 1;
-            emitTick(sessionKey);
-            index += 1;
-          }
-          if (index < items.length) {
-            // v1.9.17：MessageChannel 让出替代 setTimeout(0)——后台页定时器被强节流/暂停时
-            // 分块投递不再停深（旧实现点进 APP 才一次性冒出来的直接根因）
-            await yieldToEventLoop();
-          }
-        }
-        const q = queues.get(sessionKey);
-        if (q && q[0] === batch) q.shift();
+  running.add(sessionKey);
+  emitActive();
+  void (async () => {
+    while (index < items.length) {
+      // 每块迭代开头（尤其 await 让出后）重新校验队列头：purge/失效后旧批停止投递，
+      // 与旧实现的失效路径同款收尾（resolve + onDrained + 泵下一批 + 退出）——
+      // 否则换号/清队列后旧批的剩余消息仍会继续落盘（L8 重入校验缺口）
+      const head = queues.get(sessionKey);
+      if (!head || head[0] !== batch) {
         resolve();
         batch.opts?.onDrained?.();
         pump(sessionKey);
-      })();
-      return;
+        return;
+      }
+      for (let k = 0; k < 5 && index < items.length; k++) {
+        const item = items[index];
+        try {
+          deliver(item, index);
+        } catch {
+          // 单条投递异常不阻断后续
+        }
+        batch.deliveredIndex = index + 1;
+        emitTick(sessionKey);
+        index += 1;
+      }
+      if (index < items.length) {
+        // MessageChannel 让出替代 setTimeout(0)——非定时器任务源，后台不被节流；
+        // 大批量（如 30 条）分块连投不阻塞主线程，顺序不变
+        await yieldToEventLoop();
+      }
     }
-    const item = items[index];
-    try {
-      deliver(item, index);
-    } catch {
-      // 单条投递异常不阻断后续（与逐条落盘的容错口径一致）
-    }
-    batch.deliveredIndex = index + 1;
-    emitTick(sessionKey);
-    index += 1;
-    // v1.9.12：会话没被机主看着 → 快速投递（80ms 条间），通知即到即弹；
-    // 机主正看着 → 按内容长度模拟打字节奏（逐条冒出的真人节奏）；
-    // v2.4.35 flushNow：机主刚点进该会话 → 0ms 连投（消息已在，不再看它们挤牙膏）
-    const wait = flushNowKeys.has(sessionKey)
-      ? 0
-      : shouldFastDeliver(sessionKey)
-        ? FAST_DELIVER_GAP_MS
-        : Math.max(0, Math.round(delayOf(index - 1, items.length)));
-    window.setTimeout(step, wait);
-  };
-  running.add(sessionKey);
-  emitActive();
-  // 首条前停顿（分段投递的批间打字节奏）；期间 running 保持，聊天页「正在输入」不闪断。
-  // 页面不可见 / 机主没看着该会话 / 刚点进该会话（v2.4.35 flush）时跳过停顿
-  if (
-    opts?.initialDelay &&
-    opts.initialDelay > 0 &&
-    !isPageHidden() &&
-    !shouldFastDeliver(sessionKey) &&
-    !flushNowKeys.has(sessionKey)
-  ) {
-    window.setTimeout(step, Math.round(opts.initialDelay));
-  } else {
-    step();
-  }
+    const q = queues.get(sessionKey);
+    if (q && q[0] === batch) q.shift();
+    resolve();
+    batch.opts?.onDrained?.();
+    pump(sessionKey);
+  })();
 }
 
 /**
@@ -297,16 +214,11 @@ export function isAiDelivering(sessionKey: string): boolean {
 }
 
 /**
- * v2.4.35「点进聊天消息已在」（机主令）：机主打开某会话（聊天页挂载/切回）时调用——
- * 该会话投递队列里剩余的连发消息立即投完（0ms 连投），不再按打字节奏逐条挤。
- * 通知早已逐条弹过；点进聊天页就该看到全部消息。队列为空时无操作、不标记
- * （标记只对已有队列生效，防后续新回合被误加速——新回合由流式分段驱动，节奏照旧）。
+ * v2.4.35「点进聊天消息已在」→ v4.6.0 无操作化：打字节奏已删，所有消息本就收到即投，
+ * 无需再标记加速（保留导出兼容既有调用方，幂等空操作）。
  */
-export function markSessionFlushNow(sessionKey: string): void {
-  if (!sessionKey) return;
-  const q = queues.get(sessionKey);
-  if (!q || q.length === 0) return;
-  flushNowKeys.add(sessionKey);
+export function markSessionFlushNow(_sessionKey: string): void {
+  /* v4.6.0：节奏已删，收到即投 */
 }
 
 /** 全部正在投递（含排队）的会话键快照：pagehide 时逐会话上报未落盘尾部（bg-turn 接力用） */

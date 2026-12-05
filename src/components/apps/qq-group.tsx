@@ -203,6 +203,8 @@ import { ChatQuickBar, type QuickBarItem } from './chat-quick-bar';
 import { pushChatNotification, notifyPreviewText } from '@/lib/ios/island-notify';
 import { playNotifySound } from '@/lib/ios/notify-sound';
 import { appendWithBoundary, isAiDelivering, markDeliverBoundary, markMonoTime, nextMonoTime, peekPendingMsgs, sortMsgsByTime, scheduleAiDelivery, subscribeAiDelivery, subscribeAiDeliveryActive, typingDelayOf } from '@/lib/ios/ai-delivery';
+// v4.6.0 聊天消息行 CSS 淡入（收到即渲染配套；新到/回前台补投的消息行批量轻淡入）
+import { msgRowFadeClass } from '@/lib/ios/msg-fade';
 import { splitVisionDesc } from '@/lib/vision-client';
 import {
   beginChatStream,
@@ -5344,6 +5346,7 @@ export function QqGroupChatPage({
             <Fragment key={m.id}>
             <div
               data-mid={m.id}
+              className={msgRowFadeClass(m.id)}
               onClickCapture={
                 selectMode && isSelectable(m)
                   ? (e) => {

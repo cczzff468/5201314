@@ -184,6 +184,16 @@
                 android:value="companion_mcp_tool_channel" />
         </service>
 
+        <!-- v4.6.0 聊天接力前台服务（dataSync，机主令「App 切后台 AI 不回复」根修配套）：
+             聊天流刚交接给服务端的窗口期（退后台后服务端生成 ~30-90s）保住本进程——
+             系统不冻结/不 Doze，BgNotifyPoller 轮询线程持续在跑，接力回复一入队通知即到即弹。
+             窗口期过后自动收摊（回前台/静默 120s/硬上限 10 分钟三条件任一）绝不常驻；
+             前台聊天不弹任何常驻通知（只在真正退后台且有活跃流交接时短暂出现）。 -->
+        <service
+            android:name=".ChatRelayService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
         <!-- v2.1.0 开机自启动：手机重启后自动拉起常驻守护 + 重梳重启前还活跃的吃醋锁
              （需 RECEIVE_BOOT_COMPLETED 权限；国产 ROM 需在系统设置里允许自启动） -->
         <receiver

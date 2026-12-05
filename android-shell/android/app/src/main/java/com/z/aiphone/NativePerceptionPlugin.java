@@ -5149,14 +5149,11 @@ public class NativePerceptionPlugin extends Plugin {
         // → monogram → 内置默认头像——「谢」字文字兜底图从根上消灭。
         android.graphics.Bitmap largeBmp = NotifyAvatars.resolveLargeIcon(
                 ctx, avatar, t, roleKey, targetContactId, t);
-        // v12 通知左侧 App 图标（appIcon dataURL，JS 侧已转好过桥；缺失/失败由
-        // resolveAppIconBitmap 回落 App 内置彩色图标）
-        android.graphics.Bitmap appIconBmp = appIcon != null && !appIcon.isEmpty()
-                ? NotifyAvatars.resolveAppIconBitmap(ctx, appIcon) : null;
-        // v12 自定义布局（头像右 / APP 图标左 / 零系统角标；RemoteViews 异常自动回落系统布局）
+        // v4.6.0（机主令「变成普通那样的 APP 系统通知布局」）：标准系统模板唯一通道——
+        // 右侧 AI 头像 setLargeIcon（圆形）+ 系统排版；自定义 RemoteViews 布局已删。
         android.app.Notification n = NotifyAvatars.buildMessageNotification(
                 ctx, channel, R.drawable.ic_stat_cove, null, largeBmp,
-                t, b, contentPi, headsUp, roleKey, avatar, contentIntent, appIconBmp);
+                t, b, contentPi, headsUp, roleKey, avatar, contentIntent);
         if (tag != null && !tag.isEmpty()) {
             nm.notify(tag, id, n);
         } else {
@@ -5238,6 +5235,54 @@ public class NativePerceptionPlugin extends Plugin {
             }
             NotifyAvatars.registerAvatarSource(
                     getContext().getApplicationContext(), key, contactId, title, avatar);
+            ret.put("ok", true);
+        } catch (Throwable t) {
+            ret.put("ok", false);
+            ret.put("reason", t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage());
+        }
+        call.resolve(ret);
+    }
+
+    /**
+     * v4.6.0（机主令「App 切后台 AI 不回复」根修·原生交接链）：
+     * 流开始/进行中登记 noteChatStreamActive({sessionKey, body})——
+     * body = 与 JS beacon 完全同构的 /api/chat/bg POST 请求体 JSON
+     * （{mode:'generate', sessionKey, payload:{messages, config}, meta:{...}}）。
+     * MainActivity.onStop（原生生命周期回调，不依赖 WebView JS 存活）时由
+     * ChatStreamRelay.onAppBackgrounded 原生 POST 交接——「秒冻结」ROM 上三个 JS
+     * 交接闸全没跑成的场景在这里兜住。旧 APK 无此方法时 JS 静默失败（行为同旧版）。
+     */
+    @PluginMethod
+    public void noteChatStreamActive(PluginCall call) {
+        String sessionKey = call.getString("sessionKey", "");
+        String body = call.getString("body", null);
+        JSObject ret = new JSObject();
+        try {
+            if (sessionKey == null || sessionKey.trim().isEmpty() || body == null || body.trim().isEmpty()) {
+                ret.put("ok", false);
+                ret.put("reason", "bad-args");
+                call.resolve(ret);
+                return;
+            }
+            ChatStreamRelay.noteActive(getContext().getApplicationContext(), sessionKey, body);
+            ret.put("ok", true);
+        } catch (Throwable t) {
+            ret.put("ok", false);
+            ret.put("reason", t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage());
+        }
+        call.resolve(ret);
+    }
+
+    /**
+     * v4.6.0：流结束撤销登记 noteChatStreamDone({sessionKey})——
+     * finalize/error/换号中止/JS 侧已交接时调用，onStop 不再原生交接（防双发）。
+     */
+    @PluginMethod
+    public void noteChatStreamDone(PluginCall call) {
+        String sessionKey = call.getString("sessionKey", "");
+        JSObject ret = new JSObject();
+        try {
+            ChatStreamRelay.noteDone(sessionKey == null ? "" : sessionKey);
             ret.put("ok", true);
         } catch (Throwable t) {
             ret.put("ok", false);

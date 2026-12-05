@@ -14,8 +14,8 @@ android {
         applicationId "com.z.aiphone"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 107         // v107 = 4.5.0 虚拟返回栈（机主令「系统返回键逐级后退：聊天设置→聊天→微信主界面→主屏」：经典 onBackPressed 拦截 + evaluateJavascript 调 window.onVirtualBack()[true=弹一层模拟页面/false=原生默认]；网页端 pushState/popstate 哨兵防甩出；wx-app/阅读/设置/日历全链接入）+ 通知 AI 头像不显示根修（补回 setLargeIcon 圆形头像——折叠态/锁屏走标准模板的 ROM 右侧不再空白）；v106 = 4.4.0 打开会话闸
-        versionName "4.5.0"    // v4.5.0：模拟页面跟随系统返回手势/返回键逐级后退 + 通知 AI 头像根修
+        versionCode 108         // v108 = 4.6.0 后台回复根修三连（机主令）：①App切后台AI不回复——Activity onStop 原生交接链 ChatStreamRelay（POST /api/chat/bg mode:generate + evaluateJavascript 作废本地流 + ChatRelayService dataSync 前台服务保活，BgNotifyPoller 轮询即弹通知） ②通知标准模板布局（删自定义 RemoteViews——右侧 AI 头像 setLargeIcon 圆形 + 系统排版）+ 头像真照片根修（JS 侧 monogram 影子登记删除 + 服务端 sessionMetas 落盘） ③收到即渲染+CSS 淡入（删打字节奏定时器队列——回前台消息唰地全出来，与网页一致）；v107 = 4.5.0 虚拟返回栈
+        versionName "4.6.0"    // v4.6.0：原生交接链(切后台AI照回) + 通知标准布局与头像根修 + 收到即渲染CSS淡入
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

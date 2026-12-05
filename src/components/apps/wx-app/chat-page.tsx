@@ -11,6 +11,8 @@ import { ChatNewMsgPill, useChatAutoScroll } from '@/hooks/use-chat-autoscroll';
 import { pushChatNotification, notifyPreviewText } from '@/lib/ios/island-notify';
 import { playNotifySound } from '@/lib/ios/notify-sound';
 import { appendWithBoundary, markDeliverBoundary, markSessionFlushNow, peekPendingMsgs, sortMsgsByTime, scheduleAiDelivery, subscribeAiDelivery, subscribeAiDeliveryActive, isAiDelivering, typingDelayOf } from '@/lib/ios/ai-delivery';
+// v4.6.0 聊天消息行 CSS 淡入（收到即渲染配套；新到/回前台补投的消息行批量轻淡入）
+import { msgRowFadeClass } from '@/lib/ios/msg-fade';
 // v20 网站回复同步真机（开关读取）
 import { getWebsiteReplySync } from '@/lib/ios/website-reply-sync';
 import { cleanTextForTts, stopSpeaking } from '@/lib/ios/tts-client';
@@ -5041,7 +5043,7 @@ export function ChatPage({
             }
             className={`rounded-[10px] transition-colors duration-500 ${
               highlightId === m.id ? 'bg-[#07C160]/15 ring-1 ring-[#07C160]/50' : ''
-            }`}
+            } ${msgRowFadeClass(m.id)}`}
           >
             {/* 时间分隔（截图样式：居中半透明胶囊；液态主题 = 参考图纯文字浮层）；
                 显示设置 › 时间开启后每条消息单独显示时间，此间隔条退场（冗余） */}

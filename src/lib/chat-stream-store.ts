@@ -789,6 +789,8 @@ async function runStream(rt: StreamRuntime, opts: BeginChatStreamOptions): Promi
       streams.delete(rt.state.sessionKey);
       activePayloads.delete(rt.state.sessionKey);
       emit();
+      // v4.6.0：换号中止——同步撤销原生交接登记（旧账号会话不交接）
+      noteStreamDoneNative(rt.state.sessionKey);
       return;
     }
     if (altDigest) baseMessages = mergeAltDigestIntoMessages(messages, altDigest);
@@ -1117,6 +1119,8 @@ async function runStream(rt: StreamRuntime, opts: BeginChatStreamOptions): Promi
         }
       }
       patchState(rt, { status: 'done' });
+      // v4.6.0：流结束即撤销原生交接登记（与状态同步推进，把 onStop 误接力的窗口压到最小）
+      noteStreamDoneNative(rt.state.sessionKey);
     }
   } catch (err) {
     // 换号中止后不再补救：旧账号会话的回复已整体作废（SDK 兜底请求与错误状态一并跳过）
@@ -1140,6 +1144,8 @@ async function runStream(rt: StreamRuntime, opts: BeginChatStreamOptions): Promi
       status: 'error',
       error: err instanceof Error && err.message ? err.message : '消息没有送达，请稍后重试',
     });
+    // v4.6.0：错误也是流结束——同步撤销原生交接登记
+    noteStreamDoneNative(rt.state.sessionKey);
   }
   // ---- 收尾（status 补丁与 finalize 在同一微任务里，订阅方重渲染时落盘已完成）----
   // 换号中止（abortStreamsByPrefix）：整段收尾跳过——finalize 不再落盘（finalized 已预置）；
@@ -1392,6 +1398,9 @@ export function beginChatStream(opts: BeginChatStreamOptions): boolean {
   // 流一开始就登记初始 payload：pagehide 接力不再漏掉识图前置阶段（发图后立刻关页的窗口）。
   // 识图成功后 runStream 会用 workMessages/effConfig 覆盖为实际 payload。
   activePayloads.set(opts.sessionKey, { messages: opts.messages, config: opts.apiConfig });
+  // v4.6.0：流开始即登记原生交接（ChatStreamRelay）——Activity onStop 原生 POST /api/chat/bg
+  // {mode:'generate'}，WebView 秒冻结（visibilitychange/pagehide/freeze 三闸都没跑成）也照样交接
+  noteStreamActiveNative(opts.sessionKey);
   void runStream(rt, opts);
   return true;
 }
@@ -1411,6 +1420,30 @@ export interface ActiveStreamPayload {
   sessionKey: string;
   messages: ChatPayloadMessage[];
   config: ApiConfig;
+}
+
+/** v4.6.0 原生交接登记包装（动态 import 防环：bg-turn 静态 import 本模块）——
+ *  把接力请求体交给原生 ChatStreamRelay（Activity onStop 原生 POST /api/chat/bg）；
+ *  旧 APK / 非壳环境静默失败（bg-turn 内部已防抖）。 */
+function noteStreamActiveNative(sessionKey: string): void {
+  try {
+    void import('./ios/bg-turn')
+      .then((m) => m.noteNativeStreamActive(sessionKey))
+      .catch(() => null);
+  } catch {
+    /* 静默（非 APK 环境 / 旧壳） */
+  }
+}
+
+/** v4.6.0 原生交接撤销包装（流结束/中止/已交接时调用） */
+function noteStreamDoneNative(sessionKey: string): void {
+  try {
+    void import('./ios/bg-turn')
+      .then((m) => m.noteNativeStreamDone(sessionKey))
+      .catch(() => null);
+  } catch {
+    /* 静默 */
+  }
 }
 
 /** 全部进行中流的 payload 快照（仅 status==='streaming'；已结束的不返回） */
@@ -1438,6 +1471,8 @@ export function updateActiveStreamPayloadForRelay(sessionKey: string, messages: 
   const p = activePayloads.get(sessionKey);
   if (!p) return;
   activePayloads.set(sessionKey, { ...p, messages: messages as ChatPayloadMessage[] });
+  // v4.6.0：工具轮快照已换血——原生交接登记同步刷新（带最新工具执行状态交接，不从零重来）
+  noteStreamActiveNative(sessionKey);
 }
 
 /** 清除某会话已结束的流状态（页面完成落盘同步后调用；进行中的流不可清除） */
@@ -1478,6 +1513,8 @@ export function abortStreamsByPrefix(prefix: string): number {
       activePayloads.delete(key);
     }
     emit();
+    // v4.6.0：换号整批中止——同步撤销全部原生交接登记
+    for (const key of keys) noteStreamDoneNative(key);
   }
   return aborted;
 }
@@ -1511,6 +1548,9 @@ export function handoffStreamsToBgRelay(only?: string[]): string[] {
       activePayloads.delete(key);
     }
     emit();
+    // v4.6.0：JS 侧已交接（beacon 已发）——同步撤销原生登记，Activity onStop 不再原生 POST
+    // （服务端 generating 集合虽可去重，但省掉一次无谓生成请求；本地流也已作废，交接已无意义）
+    for (const key of keys) noteStreamDoneNative(key);
   }
   return keys;
 }

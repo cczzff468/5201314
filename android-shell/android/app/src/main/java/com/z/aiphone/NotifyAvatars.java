@@ -16,7 +16,6 @@ import android.graphics.drawable.Icon;
 import android.os.Build;
 import android.util.Base64;
 import android.util.LruCache;
-import android.widget.RemoteViews;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -445,7 +444,9 @@ public final class NotifyAvatars {
         // v2.4.48：小图标一律纯白剪影资源（Android 5.0+ 通知小图标按 alpha 蒙版渲染，
         // 白色填充即标准白色状态栏图标——与微信/信息等主流 App 同规格）
         b.setSmallIcon(smallIconRes);
-        if (largeBmp != null) b.setLargeIcon(largeBmp);
+        // v4.6.0（机主令「变成普通那样的 APP 系统通知布局」）：标准模板唯一通道——
+        // 右侧 AI 头像走 setLargeIcon（圆形裁切，与主流 IM 通知同款观感）
+        if (largeBmp != null) b.setLargeIcon(circularize(largeBmp));
         b.setContentTitle(title == null || title.isEmpty() ? "新消息" : title)
                 .setContentText(text == null ? "" : text)
                 .setAutoCancel(true)
@@ -456,7 +457,8 @@ public final class NotifyAvatars {
         if (roleKey != null && !roleKey.trim().isEmpty() && Build.VERSION.SDK_INT >= 30) {
             conversation = NotifyShortcut.applyConversation(ctx, b, roleKey,
                     title == null || title.isEmpty() ? "新消息" : title,
-                    largeBmp, avatarSrc, text == null ? "" : text, contentIntent);
+                    largeBmp == null ? null : circularize(largeBmp), avatarSrc,
+                    text == null ? "" : text, contentIntent);
         }
         if (!conversation) {
             b.setStyle(new Notification.BigTextStyle().bigText(text == null ? "" : text));
@@ -472,93 +474,10 @@ public final class NotifyAvatars {
     }
 
     /**
-     * v12 通知自定义布局重载（v15 机主令「两个APP图标→只留头部那枚；右面AI头像
-     * 小一点、变成圆形」）：
-     * 原本 v12 用 RemoteViews 放「左 App 图标 / 右 AI 头像 + 零角标」——v15 实测
-     * ROM 通知头部本来就会渲染 App 图标，布局再放一枚就是「两个APP图标」：
-     * - 删布局图标位（notify_msg / notify_msg_big 同步删 nt_icon，系统头部一枚为准）；
-     * - 右侧 AI 头像缩到 40dp 且位图圆形裁切（circularize；真头像四级链不变）；
-     * - 标题/正文/时间走 Material 通知文字样式（亮暗自适应）；正文折叠 1 行、展开 6 行；
-     * - setSmallIcon 仍设（状态栏图标必须；自定义布局下系统不再画角标）；
-     * - heads-up 用同折叠布局（setCustomHeadsUpContentView，API 26+）；
-     * - roleKey 非空仍 setShortcutId（通知按人分组能力保留）。
-     * RemoteViews 异常（布局缺失等 ROM 边角）→ 回落上一重载（系统布局保底绝不丢通知）。
-     * appIconBmp 参数保留不再使用（兼容既有调用签名）。
-     */
-    public static Notification buildMessageNotification(
-            Context ctx, String channel, int smallIconRes, Bitmap smallIconBmp, Bitmap largeBmp,
-            String title, String text, PendingIntent contentPi, boolean headsUp,
-            String roleKey, String avatarSrc, Intent contentIntent, Bitmap appIconBmp) {
-        try {
-            Notification.Builder b = Build.VERSION.SDK_INT >= 26 && channel != null
-                    ? new Notification.Builder(ctx, channel)
-                    : new Notification.Builder(ctx.getApplicationContext());
-            b.setSmallIcon(smallIconRes);
-            b.setContentTitle(title == null || title.isEmpty() ? "新消息" : title)
-                    .setContentText(text == null ? "" : text)
-                    .setAutoCancel(true)
-                    .setContentIntent(contentPi);
-            b.setWhen(System.currentTimeMillis());
-            b.setShowWhen(true);
-            if (roleKey != null && !roleKey.trim().isEmpty()) {
-                b.setShortcutId(roleKey);
-            }
-            // 自定义布局：v15 删布局 App 图标位（机主令「有两个APP图标」——ROM 通知头部
-            // 本来就渲染一枚，布局再放一枚成两张）+ 右侧 AI 头像改小改圆（40dp 圆形位图）
-            String pkg = ctx.getPackageName();
-            RemoteViews rv = new RemoteViews(pkg, R.layout.notify_msg);
-            RemoteViews rvBig = new RemoteViews(pkg, R.layout.notify_msg_big);
-            String t = (title == null || title.isEmpty()) ? "新消息" : title;
-            String tx = text == null ? "" : text;
-            String when = "";
-            try {
-                java.text.SimpleDateFormat hm = new java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault());
-                when = hm.format(new java.util.Date());
-            } catch (Throwable ignored) {
-            }
-            // v4.5.0 机主令「AI 头像又不显示了」根修：部分国产 ROM 的折叠态/锁屏/横幅
-            // 不渲染 setCustomContentView（自定义小布局只对展开态生效），而 v15 重载恰好
-            // 删掉了 setLargeIcon —— 标准模板通道右侧头像位直接空白。现补回：
-            // setLargeIcon = 同一枚圆形 AI 头像（自定义布局与标准模板双通道都显示）。
-            if (largeBmp != null) {
-                Bitmap circ = circularize(largeBmp);
-                b.setLargeIcon(circ); // 标准模板右侧大图标（折叠态/锁屏/不认自定义布局的 ROM）
-                rv.setImageViewBitmap(R.id.nt_avatar, circ);
-                rvBig.setImageViewBitmap(R.id.nt_avatar, circ);
-            } else {
-                rv.setViewVisibility(R.id.nt_avatar, android.view.View.GONE);
-                rvBig.setViewVisibility(R.id.nt_avatar, android.view.View.GONE);
-            }
-            for (RemoteViews r : new RemoteViews[]{rv, rvBig}) {
-                r.setTextViewText(R.id.nt_title, t);
-                r.setTextViewText(R.id.nt_text, tx);
-                r.setTextViewText(R.id.nt_when, when);
-            }
-            b.setCustomContentView(rv);
-            b.setCustomBigContentView(rvBig);
-            if (Build.VERSION.SDK_INT >= 26) {
-                b.setCustomHeadsUpContentView(rv);
-            }
-            if (headsUp) {
-                b.setPriority(Notification.PRIORITY_MAX)
-                        .setDefaults(Notification.DEFAULT_ALL)
-                        .setCategory(Notification.CATEGORY_MESSAGE);
-            } else {
-                b.setPriority(Notification.PRIORITY_DEFAULT);
-            }
-            return b.build();
-        } catch (Throwable t) {
-            // RemoteViews 任何异常：回落系统布局（通知本体绝不丢）
-            return buildMessageNotification(ctx, channel, smallIconRes, smallIconBmp, largeBmp,
-                    title, text, contentPi, headsUp, roleKey, avatarSrc, contentIntent);
-        }
-    }
-
-    /**
-     * v15 圆形头像（机主令「右面AI头像小一点、变成圆形」）：中心方形裁切 → 圆形蒙版
-     * （四角透明）。RemoteViews 的 ImageView 是自家布局渲染（透明四角如实显示，
-     * 不走系统 LargeIcon 渲染链）——透明四角不会被国产 ROM 填黑，圆形头像直接成立。
-     * 任何异常返回原位图（头像永不缺席，宁方勿无）。
+     * v15/v4.6.0 圆形头像（机主令「右面显示 AI 头像、变成圆形」）：中心方形裁切 →
+     * 圆形蒙版（四角透明）。v4.6.0 起标准模板唯一通道——setLargeIcon 出口统一过这里，
+     * 右侧头像与主流 IM 通知同款圆形观感（部分 ROM 给 LargeIcon 自带圆/圆角蒙版，
+     * 圆形位图二次蒙版无损）。任何异常返回原位图（头像永不缺席，宁方勿无）。
      */
     public static Bitmap circularize(Bitmap src) {
         try {

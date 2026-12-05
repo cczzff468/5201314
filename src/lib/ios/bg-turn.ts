@@ -154,9 +154,12 @@ export async function notifyAvatarOf(
 }
 
 /** 把任意头像（路径/dataURL）压成 96px dataURL；失败/超限返回 null（通知不带头像）。
- *  v2.4.34：src 空/不可加载时用标题首字画 monogram（灰底白字）兑底——
- *  头像缺失的会话（没传头像/emoji 头像/跨域加载失败）也能带上「头像」，
- *  通知卡右侧不再一会有一会没有。
+ *  v4.6.0（机主令「右侧头像还是不显示」根修）：删掉 JS 侧 monogram 兑底——旧版
+ *  src 空/加载失败时画灰底白字首字 dataURL 当「头像」上报，恰好把真照片从整条链上挤掉：
+ *  beacon meta/原生登记簿（registerNotifyAvatar）拿到的是 monogram，此后所有通知都拿
+ *  登记簿里的 monogram 兑底，真照片永远没机会落盘。现在加载失败一律返回 null，原生侧
+ *  按自己的四级链（登记簿真照片 → monogram → 默认头像）兑底，首张真照片一旦压缩成功
+ *  就会覆盖登记，不再被 monogram 影子登记永久遮蔽。
  *  v2.4.35 起导出：message-notifications（原生 localNotify 通道）与本模块共用——
  *  原生层无法下载 WebView 的 localhost URL，头像/图标必须先在 JS 侧转成 dataURL 再过桥。
  *  v2.4.46：① maxChars 参数化——Web Push 通道保持 2600（payload 4096B 上限），原生
@@ -171,8 +174,8 @@ export async function notifyAvatarOf(
  *     四角落在圆上，不再有透明区），白底只作兜底垫底色，正常路径绝无白角外露；
  *  ④ 四角不透明（普通方形照片）→ 满铺结果直接成立，无白边。
  *  monogram 兜底同步改为整块满铺灰底（不再是圆 clip 外露白角）。 */
-export async function compressAvatarForPush(src: string, title?: string, maxChars: number = AVATAR_PUSH_MAX): Promise<string | null> {
-  const cacheKey = (src || `#mono:${title ?? ''}`) + (maxChars === AVATAR_PUSH_MAX ? '' : `#${maxChars}`);
+export async function compressAvatarForPush(src: string, _title?: string, maxChars: number = AVATAR_PUSH_MAX): Promise<string | null> {
+  const cacheKey = (src || '#empty') + (maxChars === AVATAR_PUSH_MAX ? '' : `#${maxChars}`);
   const cached = avatarCompCache.get(cacheKey);
   if (cached !== undefined) return cached;
   const out = await new Promise<string | null>((resolve) => {
@@ -183,25 +186,8 @@ export async function compressAvatarForPush(src: string, title?: string, maxChar
       canvas.height = S;
       const ctx = canvas.getContext('2d');
       if (!ctx) return resolve(null);
-      const drawMonogram = () => {
-        try {
-          const head = (title ?? '').trim().slice(0, 1) || 'TA';
-          // v11 满铺口径：整块画布铺满灰底（旧版圆 clip + 透明四角 → JPEG 白角），
-          // 字居中——无论 ROM 圆形/圆角/方形蒙版都不露白边
-          ctx.fillStyle = '#48525A';
-          ctx.fillRect(0, 0, S, S);
-          ctx.fillStyle = '#FFFFFF';
-          ctx.font = 'bold 46px system-ui, -apple-system, sans-serif';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(head, S / 2, S / 2 + 2);
-          resolve(canvas.toDataURL('image/jpeg', 0.72));
-        } catch {
-          resolve(null);
-        }
-      };
       if (!src) {
-        drawMonogram(); // v2.4.34：无头像源 → monogram 兑底
+        resolve(null); // v4.6.0：无头像源 → null（不再画 monogram；原生侧四级链兑底）
         return;
       }
       const img = new Image();
@@ -253,7 +239,7 @@ export async function compressAvatarForPush(src: string, title?: string, maxChar
       };
       img.onerror = () => {
         window.clearTimeout(timer);
-        drawMonogram(); // v2.4.34：头像加载失败 → monogram 兑底（不再空手而归）
+        resolve(null); // v4.6.0：头像加载失败 → null（不再画 monogram；原生侧四级链兑底）
       };
       img.src = src;
     } catch {
@@ -511,6 +497,90 @@ if (typeof window !== 'undefined') {
       // 交接失败静默
     }
   });
+}
+
+// ---------------- v4.6.0 原生聊天流交接（ChatStreamRelay 配套） ----------------
+
+/**
+ * 构造与 pagehide/visibilitychange beacon 完全同构的接力请求体（mode:'generate'）。
+ * 流不在（已结束/已交接）返回 null。
+ */
+export function buildBgRelayBody(sessionKey: string): Record<string, unknown> | null {
+  try {
+    if (typeof window === 'undefined') return null;
+    const s = getActiveStreamPayloads().find((x) => x.sessionKey === sessionKey);
+    if (!s) return null;
+    return {
+      mode: 'generate',
+      sessionKey: s.sessionKey,
+      payload: { messages: s.messages, config: s.config },
+      meta: beaconMeta(s.sessionKey),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * v4.6.0（机主令「App 切后台 AI 不回复」根修·原生交接链）：
+ * 流开始/进行中时把【接力请求体】登记给原生 ChatStreamRelay——
+ * Activity onStop（原生生命周期回调，不依赖 WebView JS 存活）时由原生直接
+ * POST /api/chat/bg {mode:'generate'}：WebView 被秒冻结、visibilitychange/
+ * pagehide/freeze 三个 JS 交接闸都没来得及跑的场景，原生侧照样交接成功
+ * （服务端接管生成 → pending 队列 → BgNotifyPoller 轮询弹通知 → 回前台
+ * pullBgPending 统一投递）。与 JS beacon 同构，先到者生效（服务端 generating
+ * 集合去重），双发幂等。旧 APK 无 noteChatStreamActive 方法时静默失败（行为同旧版）。
+ */
+export function noteNativeStreamActive(sessionKey: string): void {
+  try {
+    if (typeof window === 'undefined') return;
+    const body = buildBgRelayBody(sessionKey);
+    if (!body) return;
+    const bodyJson = fitBeaconPayload(body);
+    void import('./native-perception')
+      .then((m) =>
+        m.nativeCall<{ ok?: boolean }>('noteChatStreamActive', { sessionKey, body: bodyJson }, 8000),
+      )
+      .catch(() => null);
+  } catch {
+    /* 静默（旧 APK 无此方法） */
+  }
+}
+
+/**
+ * 流结束（finalize/error/中止/JS 侧已交接）：撤销原生登记——
+ * Activity onStop 时不再原生 POST（服务端可能已在生成中，防无谓双发；
+ * 本地流已结束也无接力意义）。fire-and-forget，旧 APK 静默失败。
+ */
+export function noteNativeStreamDone(sessionKey: string): void {
+  try {
+    if (typeof window === 'undefined') return;
+    void import('./native-perception')
+      .then((m) => m.nativeCall<{ ok?: boolean }>('noteChatStreamDone', { sessionKey }, 5000))
+      .catch(() => null);
+  } catch {
+    /* 静默 */
+  }
+}
+
+/**
+ * 原生交接回调（ChatStreamRelay 原生 POST 成功后经 evaluateJavascript 调入；
+ * WebView 冻结期间注入的脚本排队，解冻时执行）：
+ * 本地流作废（不再喂分段/不 finalize 落盘）——回复完全走服务端 pending 队列 →
+ * 原生 BgNotifyPoller 轮询弹通知 + 回前台聊天页 pullBgPending 统一投递（防双回复）。
+ * 与 JS 侧 visibilitychange 交接（handoffApkStreamsToBgRelay）同一作废口径，幂等。
+ */
+if (typeof window !== 'undefined') {
+  const w = window as typeof window & { onNativeChatHandoff?: (sessionKey: string) => void };
+  if (!w.onNativeChatHandoff) {
+    w.onNativeChatHandoff = (sessionKey: string) => {
+      try {
+        handoffStreamsToBgRelay([sessionKey]);
+      } catch {
+        /* 冻结解冻边缘异常吞掉（服务端队列已是唯一事实源） */
+      }
+    };
+  }
 }
 
 // ---------------- SSE 长连接（/api/events；废除接力窗口轮询） ----------------
