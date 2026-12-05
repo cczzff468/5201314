@@ -14,8 +14,8 @@ android {
         applicationId "com.z.aiphone"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 109         // v109 = 4.7.0 通知布局统一+微信自动接管+ClawBot美化（机主令）：①通知两个布局混排根修——删 Person/MessagingStyle/Shortcut 对话口径（HyperOS 上 MessagingStyle 把头像渲染在左侧替代App图标位、右侧大图标被忽略），全部通知标准系统模板：App图标左 + AI头像圆形右；②微信「已连到其它环境」自动接管——服务端 token 登记簿（接入成功即落库，网关/官方账号目录自动并入）+ 取码 local_token_list 合并 + binded_redirect 拿原 token 校验直接复用绑定（等效自动断开旧的接入新的）；③ClawBot 页背景统一（DetailShell pageTone 整页同色）+ 角色选择/换绑弹窗 fixed 全屏定位（不再悬在屏幕中间）+ 最小化聊天胶囊夹回视口（半出屏只露半个头像圆根修）；④主动消息真机转发解除绑定角色门槛（通道在线就转发）；v108 = 4.6.0 后台回复根修三连
-        versionName "4.7.0"    // v4.7.0：通知标准布局统一(AI头像右侧) + 微信binded_redirect自动接管 + ClawBot界面美化 + 主动消息全量真机跟随
+        versionCode 110         // v110 = 4.8.0 回复通知头像根修+通知文案全套换新+真机QQ感知根修（机主令）：①回复通知头像断链根修——头像压缩预算 2600→24K 字符（旧版 96px 真照片 3~8K 一律超限被丢，后台回复通知只剩首字兑底图；主动消息 200K 预算所以一直正常），服务端 sessionMetas 上限 2600→30K，beacon meta/原生登记簿全部吃到真照片；②后台接力保活通知换新装「你的宝宝正在回复⌯>𖥦<⌯💬/i love u〃•ω‹〃ovu cove」+右侧 TA 圆形头像（noteLastChatSession 桥同步最近会话，ChatRelayService 按登记簿取真照片）；③常驻守护通知换新装「cove正在守护世界づ♡ど/一切順利好運常在」；④真机打开 QQ 聊天不显示「我打开了QQ」根修——JS 侧通讯 App 通道隔离退役（旧版 QQ/微信事件只显示给同通道会话），真机打开 QQ/微信与其他 App 同口径照显；v109 = 4.7.0 通知布局统一+微信自动接管+ClawBot美化
+        versionName "4.8.0"    // v4.8.0：回复通知头像根修(预算链) + 保活/守护通知文案换新 + 真机QQ感知根修
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

@@ -27,7 +27,6 @@
 import { genId } from './db';
 import { kvGet, kvSet } from './idb-kv';
 import { isSenseVisibleForContact, reportPolicyOf } from './contact-sense';
-import { contactAppChannelOf } from './app-awareness';
 
 /** 同 App 播报去重窗口（merged 档用） */
 const SAME_PKG_DEDUP_MS = 3 * 60_000;
@@ -86,9 +85,10 @@ export function noteAppOpenedForReport(pkg: string, label: string): void {
         if (!chat) return; // 无最近会话 → 没有播报对象
         // 联系人隔离：off 档位不播（TA 什么都不知道）
         if (!isSenseVisibleForContact(chat.contactId)) return;
-        // 通讯 App 隔离：A 不该知道你切去和B聊——QQ/微信事件只播给通道匹配的联系人
-        const ch = contactAppChannelOf(p);
-        if (ch && ch !== chat.app) return;
+        // v4.7.0 通讯 App 隔离根修（机主令「真机打开 QQ 聊天里不显示我打开了QQ，其他都
+        // 可以显示」）：旧版「QQ/微信事件只播给通道匹配的联系人」把 QQ/微信打开事件在
+        // 非同通道会话里全部吞掉（默认信息会话/微信会话里永远看不到「我打开了QQ」）。
+        // 播报行本就是机主自己看的透明性提示——任何会话都照播，QQ/微信与其他 App 同口径。
         // v7 播报策略（按联系人独立）：off=不播 / all=每次都播 / merged=去重+风暴收口
         const policy = reportPolicyOf(chat.contactId);
         if (policy === 'off') return;

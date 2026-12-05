@@ -98,10 +98,26 @@ function pushAvatarRegistry(sessionKey: string, title: string, small: string | n
 
 export function registerBgSession(sessionKey: string, meta: BgSessionMeta): void {
   sessionMetas.set(sessionKey, { title: meta.title, app: meta.app, avatarRaw: meta.avatar ?? undefined });
-  // 头像预压缩（异步）：pagehide 是同步瞬间取不到异步结果，这里挂载时就压好缓存
+  // v4.7.0 最近会话同步给原生（ChatRelayService 前台通知「你的宝宝正在回复」右侧头像
+  // 按会话键从头像登记簿取真照片；旧壳无此桥时静默跳过）
+  try {
+    const N = (window as unknown as { AIPhoneNative?: { noteLastChatSession?: (json: string) => void } }).AIPhoneNative;
+    if (N && typeof N.noteLastChatSession === 'function') {
+      N.noteLastChatSession(JSON.stringify({ sessionKey, title: meta.title ?? '' }));
+    }
+  } catch {
+    /* 旧壳无此桥：静默 */
+  }
+  // 头像预压缩（异步）：pagehide 是同步瞬间取不到异步结果，这里挂载时就压好缓存。
+  // v4.7.0 预算根修：旧版用默认 2600 字符（Web Push 4KB payload 时代的限制），
+  // 96px JPEG 真照片普遍 3~8K 字符——一律超限返回 null → beacon meta 不带头像 →
+  // 服务端 sessionMetas/pollNative 无头像 → 原生登记簿也没登记 → BgNotifyPoller
+  // 后台弹的回复通知右侧只剩 monogram 首字兑底图（机主令「回复通知不显示头像」
+  // 直接根因；主动消息走 localNotify 200K 预算所以一直正常）。beacon 预算 55K，
+  // 头像给 24K 上限：真照片绰绰有余，消息体仍留 ~30K 空间。
   const raw = meta.avatar;
   if (raw) {
-    void compressAvatarForPush(raw, meta.title).then((small) => {
+    void compressAvatarForPush(raw, meta.title, 24_000).then((small) => {
       const cur = sessionMetas.get(sessionKey);
       // 会话期间头像没被重新注册/没被清掉才回填
       if (cur && cur.avatarRaw === raw && small) cur.avatarSmall = small;

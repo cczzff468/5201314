@@ -908,6 +908,21 @@ public class MainActivity extends BridgeActivity {
             }
         }
 
+        /** v4.7.0 最近聊天会话同步：json = { sessionKey, title }——聊天页挂载时
+         *  （registerBgSession）上报，ChatRelayService 前台通知「你的宝宝正在回复」
+         *  据此从头像登记簿取该角色的真照片放通知右侧（圆形）。旧壳无此方法时
+         *  网页端静默跳过（状态行不带头像，消息通知不受影响）。 */
+        @JavascriptInterface
+        public void noteLastChatSession(final String json) {
+            try {
+                org.json.JSONObject o = new org.json.JSONObject(json == null ? "{}" : json);
+                ChatRelayService.noteLastSession(
+                        o.optString("sessionKey", ""), o.optString("title", ""));
+            } catch (Throwable ignored) {
+                // 桥异常不影响页面
+            }
+        }
+
         /** v2.4.9 壳版本桥：网页据 getShellInfo 是否存在区分新旧壳——新壳系统状态栏已隐藏
          *  （网页自绘状态栏回归显示）；旧壳无此方法，网页维持 v2.4.8 行为（自绘状态栏
          *  隐藏、系统状态栏融入），避免旧 APK 先拿到新 CSS 时出现双状态栏。

@@ -11,9 +11,9 @@
  */
 
 /** 当前最新版本（纯网页热更时与 APK versionName 可短暂不同步，下次重打 APK 对齐） */
-export const APP_VERSION = '4.7.0';
+export const APP_VERSION = '4.8.0';
 /** 版本号数字（与 android-shell versionCode 保持一致；覆盖安装要求只增不减；纯网页热更不动） */
-export const APP_VERSION_CODE = 109;
+export const APP_VERSION_CODE = 110;
 
 export interface AppReleaseNote {
   version: string;
@@ -24,6 +24,17 @@ export interface AppReleaseNote {
 
 /** 版本历史（新→旧；设置 › APP 更新 页渲染，最新一条即当前版本） */
 export const APP_RELEASE_NOTES: AppReleaseNote[] = [
+  {
+    version: '4.8.0',
+    date: '2026-12-05',
+    items: [
+      '【机主令「我给他发信息再切后台他就不显示头像了」根修】回复通知头像断链根修——旧版头像压缩预算 2600 字符（Web Push 4KB 时代遗留），96px 真照片普遍 3~8K 一律超限被丢：后台回复通知（BgNotifyPoller 轮询）右侧只剩首字兜底图，而主动消息走 200K 预算一直正常——现 beacon/登记簿预算放开到 24K、服务端上限 30K，后台弹的每条回复通知右侧都显示 TA 真实头像（圆形）',
+      '【机主令「Cove 正在接收回复…换文案」】后台接力保活通知换新装：标题「你的宝宝正在回复⌯>𖥦<⌯💬」/ 正文「i love u〃•ω‹〃ovu cove」，右侧带 TA 圆形头像（按最近聊天角色从头像登记簿取真照片）',
+      '【机主令「Cove 正在守护您换文案」】常驻守护通知换新装：标题「cove正在守护世界づ♡ど」/ 正文「一切順利好運常在」',
+      '【机主令「真机打开 QQ 聊天里不显示我打开了QQ」根修】通讯 App 通道隔离退役——旧版 QQ/微信打开事件只显示给同通道会话（默认会话里永远看不到「我打开了QQ」），现真机打开 QQ/微信与其他 App 同口径：聊天里照显「我打开了QQ/微信」，AI 感知块同步可见',
+      '本版必须重装 APK：去 设置 › APP 更新 下载 v110 覆盖安装（数据不丢）；验证：发消息后马上切后台，回复通知右侧显示 TA 真头像；真机打开 QQ 聊天里出现「我打开了QQ」',
+    ],
+  },
   {
     version: '4.7.0',
     date: '2026-12-05',

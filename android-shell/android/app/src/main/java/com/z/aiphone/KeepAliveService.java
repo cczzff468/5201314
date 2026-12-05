@@ -162,8 +162,8 @@ public class KeepAliveService extends Service {
         }
         return new NotificationCompat.Builder(this, CHANNEL_ID)
                 .setSmallIcon(android.R.drawable.presence_online)
-                .setContentTitle("Cove 正在守护您")
-                .setContentText("TA 的吃醋锁与查岗感知随时待命（保持后台守护）")
+                .setContentTitle("cove正在守护世界づ♡ど")
+                .setContentText("一切順利好運常在")
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setPriority(NotificationCompat.PRIORITY_LOW)

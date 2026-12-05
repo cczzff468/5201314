@@ -53,6 +53,8 @@ public final class ChatStreamRelay {
     private static final Map<String, String> ACTIVE = new HashMap<>();
     /** 最近一次登记/交接/撤销时刻（ChatRelayService 静默期判定用） */
     private static volatile long lastActivityAt = 0L;
+    /** 进程级应用上下文（noteActive 时缓存；ChatRelayService 读 bg_notify 配置用） */
+    private static volatile Context appCtx = null;
 
     private ChatStreamRelay() {
     }
@@ -79,6 +81,7 @@ public final class ChatStreamRelay {
             if (ctx == null || sessionKey == null || sessionKey.trim().isEmpty()) return;
             if (bodyJson == null || bodyJson.trim().isEmpty()) return;
             if (bodyJson.length() > BODY_MAX_BYTES) return; // 防御性：异常巨体直接不登记（不炸内存）
+            appCtx = ctx.getApplicationContext(); // v4.7.0：进程级上下文缓存（ChatRelayService 读配置用）
             synchronized (ChatStreamRelay.class) {
                 ACTIVE.put(sessionKey, bodyJson);
             }
@@ -86,6 +89,11 @@ public final class ChatStreamRelay {
         } catch (Throwable ignored) {
             // 登记绝不抛异常波及桥调用
         }
+    }
+
+    /** 进程级应用上下文（未初始化返回 null；跨组件静态可见） */
+    public static Context lastAppContext() {
+        return appCtx;
     }
 
     /** 流结束（finalize/error/换号中止/JS 侧已交接）：撤销登记——onStop 不再原生交接（防双发） */

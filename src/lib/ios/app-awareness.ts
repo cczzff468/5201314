@@ -334,13 +334,16 @@ export function unconsumedEvents(appFilter?: string | null): AppAwarenessEvent[]
   return events.filter((e) => !e.consumed && e.at >= since && eventVisibleToChannel(e.pkg, appFilter));
 }
 
-/** 事件对某会话通道可见性（通讯 App 事件只对通道匹配的联系人可见；非通讯 App 全可见） */
+/** 事件对某会话通道可见性。
+ *  v4.7.0 通讯 App 隔离根修（机主令「真机打开 QQ 聊天里不显示我打开了QQ」）：
+ *  旧版把 QQ/微信事件按通道隔离（微信会话看不到「打开了 QQ」）——播报行与注入块
+ *  双双被吞，机主在默认会话里永远看不到 QQ 动向。现 QQ/微信与其他 App 同口径全通道
+ *  可见（播报行是机主透明性提示；注入块让 AI 也能感知到「TA 打开了 QQ」现场反应）。
+ *  仅保留 信息 App 本体（sim.chat）→ 只在 sms 会话可见（那是 sms 通道自己的 UI）。 */
 function eventVisibleToChannel(pkg: string, appFilter?: string | null): boolean {
   if (!appFilter) return true;
   const p = (pkg ?? '').trim().toLowerCase();
   if (p === 'sim.chat') return appFilter === 'sms'; // 信息 App 本体：只有 sms 会话看得见
-  const ch = contactAppChannelOf(p);
-  if (ch) return ch === appFilter;
   return true;
 }
 

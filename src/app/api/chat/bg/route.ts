@@ -82,8 +82,11 @@ interface SessionMeta {
 const META_STORE = path.join(process.cwd(), '.data', 'notify-session-metas.json');
 const sessionMetas = new Map<string, SessionMeta>();
 const MAX_METAS = 200;
-/** 头像 dataURL 硬上限（客户端已压缩到 ~96px JPEG；超限截断丢弃，宁可不带头像也不能超 Web Push 4KB payload） */
-const AVATAR_MAX_CHARS = 2600;
+/** v4.7.0 头像 dataURL 硬上限：客户端压缩预算 24K 字符（旧版 2600 是 Web Push 4KB
+ *  payload 时代的限制，96px JPEG 真照片普遍 3~8K 字符一律超限被丢——后台回复通知右侧
+ *  只剩首字兑底图的直接根因）。sessionMetas 只进 peekAll/pollNative 两个普通 HTTP JSON
+ *  视图，无 4KB 约束；Web Push 有自己的 ICON_MAX_CHARS 拦在 push-send 层。 */
+const AVATAR_MAX_CHARS = 30_000;
 
 /** 落盘已加载标记（懒加载一次；失败=纯内存模式） */
 let metaStoreLoaded = false;
