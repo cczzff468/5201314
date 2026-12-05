@@ -3,7 +3,6 @@ package com.z.aiphone;
 import android.app.Notification;
 import android.app.PendingIntent;
 import android.content.Context;
-import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
@@ -12,7 +11,6 @@ import android.graphics.Paint;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffXfermode;
 import android.graphics.Typeface;
-import android.graphics.drawable.Icon;
 import android.os.Build;
 import android.util.Base64;
 import android.util.LruCache;
@@ -401,10 +399,13 @@ public final class NotifyAvatars {
     /**
      * 构建「AI 消息」通知（BgNotifyPoller 后台轮询 / localNotify 桥接两路共用）：
      *
-     * - 小图标（通知卡左上）：v2.4.48 固定用 smallIconRes（ic_stat_cove 纯白透明气泡
-     *   剪影 vector，机主令「左侧清理占位图——必须纯白色的透明剪影」）。旧版 v2.4.33
-     *   曾用 Icon.createWithBitmap(所选 APP 图标彩色位图)，但机主所选 3 号图标是
-     *   「Cove 情书字标」——通知左上永远显示 Cove 文字占位图，正是要清理的对象。
+     * v4.7.0（机主令「通知有两个布局，一个好的一个坏的，把 AI 头像统一放右面」）：
+     * 删掉 v2.5.12 的 Person+MessagingStyle+Shortcut 对话口径——HyperOS/MIUI 上
+     * MessagingStyle 通知把 Person 头像渲染在【左】侧替代 App 图标位（带小角标）、
+     * setLargeIcon 的大头像被系统忽略（右侧空空），与标准模板（App 图标左 + AI 头像
+     * 右）形成两种混排布局。现在标准系统模板是唯一通道。
+     *
+     * - 小图标（通知卡左上）：smallIconRes（ic_stat_cove 纯白透明气泡剪影）。
      *   smallIconBmp 参数保留但不再使用（兼容既有调用签名）。
      * - 大图标（通知卡右侧）：会话角色 AI 头像（largeBmp；null 则不带）。
      * - headsUp=true：PRIORITY_MAX + CATEGORY_MESSAGE + DEFAULT_ALL（声/震/亮屏）；
@@ -416,53 +417,20 @@ public final class NotifyAvatars {
     public static Notification buildMessageNotification(
             Context ctx, String channel, int smallIconRes, Bitmap smallIconBmp, Bitmap largeBmp,
             String title, String text, PendingIntent contentPi, boolean headsUp) {
-        // v2.5.12：旧签名保留（兼容既有调用口径）——无角色键走原 BigTextStyle 路径
-        return buildMessageNotification(ctx, channel, smallIconRes, smallIconBmp, largeBmp,
-                title, text, contentPi, headsUp, null, null, null);
-    }
-
-    /**
-     * v2.5.12 对话通知重载（通知头像+消息条数根修）：
-     * roleKey 非空且 API 30+ 时，经 NotifyShortcut.applyConversation 套上
-     * Person（setKey+setName+setIcon）+ MessagingStyle（最新一条消息）+
-     * setShortcutId/setLocusId + longLived 动态 Shortcut（头像位图交给系统缓存——锁屏/
-     * 横幅按人显示角色头像；Shortcut 点击直达与通知 contentPi 同一 Intent）。
-     * roleKey 为空 / API &lt; 30 / Shortcut 体系任何异常 → 全部回落原 BigTextStyle 路径
-     * （v2.4.30 一消息一弹窗口径一字不变；title/text/contentPi 行为照旧）。
-     *
-     * @param roleKey       角色稳定键（BgNotifyPoller 的会话键 / localNotify target 的 contactId/groupId）
-     * @param avatarSrc     头像原始 src（NotifyShortcut 变更签名比对用；可空）
-     * @param contentIntent 点击直达 Intent（Shortcut 的 setIntent 复用；可空——为空则不推 Shortcut）
-     */
-    public static Notification buildMessageNotification(
-            Context ctx, String channel, int smallIconRes, Bitmap smallIconBmp, Bitmap largeBmp,
-            String title, String text, PendingIntent contentPi, boolean headsUp,
-            String roleKey, String avatarSrc, Intent contentIntent) {
+        // 旧签名保留（兼容既有调用口径）——参数 roleKey/avatarSrc/contentIntent 的重载已删
         Notification.Builder b = Build.VERSION.SDK_INT >= 26 && channel != null
                 ? new Notification.Builder(ctx, channel)
                 : new Notification.Builder(ctx.getApplicationContext());
         // v2.4.48：小图标一律纯白剪影资源（Android 5.0+ 通知小图标按 alpha 蒙版渲染，
         // 白色填充即标准白色状态栏图标——与微信/信息等主流 App 同规格）
         b.setSmallIcon(smallIconRes);
-        // v4.6.0（机主令「变成普通那样的 APP 系统通知布局」）：标准模板唯一通道——
-        // 右侧 AI 头像走 setLargeIcon（圆形裁切，与主流 IM 通知同款观感）
+        // v4.7.0：右侧 AI 头像唯一通道——setLargeIcon（圆形裁切），标准模板排版
         if (largeBmp != null) b.setLargeIcon(circularize(largeBmp));
         b.setContentTitle(title == null || title.isEmpty() ? "新消息" : title)
                 .setContentText(text == null ? "" : text)
                 .setAutoCancel(true)
-                .setContentIntent(contentPi);
-        // v2.5.12 对话口径（API 30+ 且有 roleKey）：Person+MessagingStyle+Shortcut
-        // 按人分组；否则（API<30 / 无角色键 / Shortcut 异常回落）原 BigTextStyle 全文展开
-        boolean conversation = false;
-        if (roleKey != null && !roleKey.trim().isEmpty() && Build.VERSION.SDK_INT >= 30) {
-            conversation = NotifyShortcut.applyConversation(ctx, b, roleKey,
-                    title == null || title.isEmpty() ? "新消息" : title,
-                    largeBmp == null ? null : circularize(largeBmp), avatarSrc,
-                    text == null ? "" : text, contentIntent);
-        }
-        if (!conversation) {
-            b.setStyle(new Notification.BigTextStyle().bigText(text == null ? "" : text));
-        }
+                .setContentIntent(contentPi)
+                .setStyle(new Notification.BigTextStyle().bigText(text == null ? "" : text));
         if (headsUp) {
             b.setPriority(Notification.PRIORITY_MAX)
                     .setDefaults(Notification.DEFAULT_ALL)

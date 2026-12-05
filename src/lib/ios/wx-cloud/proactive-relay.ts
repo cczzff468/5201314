@@ -2,9 +2,11 @@
 
 /**
  * 主动消息真机跟随（v16，机主定调「主动发消息让他跟跟随网站里面设置的」）：
- * 网站的「主动发消息」引擎（ProactiveMsgWatcher：定时/事件/自主/提醒/焦虑关怀五类触发）
- * 每次给角色投递主动消息时——该角色恰好是「真机微信/QQ 已接入的绑定联系人」且云端
- * 已部署，就把同一份内容转发到真机微信/QQ，让真机上的 TA 跟着网站设置一起主动开口。
+ * 网站的「主动发消息」引擎（ProactiveMsgWatcher：定时/事件/自主/提醒/焦虑关怀五类触发；
+ * 情侣空间作息提醒经 fireProactiveNudge 同样汇入）每次给角色投递主动消息时，就把同一份
+ * 内容转发到真机微信/QQ，让真机上的 TA 跟着网站设置一起主动开口。
+ * v4.7.0（机主令「只要是主动发信息的都让他也可以发到真机微信QQ里面」）：转发不再要求
+ * 该联系人恰好是「绑定角色」——通道在线就转发（全部主动消息都到真机）。
  *
  * 转发链路（两级，静默 best-effort，绝不阻塞站内投递）：
  * ① 本站内置 IM 网关（/api/im-gateway?XTransformPort=3100，op=send-active）：网关在线时
@@ -20,8 +22,6 @@
  */
 
 import { wxCloudSnapshot } from './store';
-import { wxIlinkLoginSnapshot } from '../weixin-connect';
-import { qqBotLoginSnapshot } from '../qq-connect';
 import { fetchImChannelStatus, imChannelSend, type ImChannelKind } from '../im-channels';
 // v22 云端健康断路器：熔断冷却期云端兑底转发直接跳过（免烧注定失败的请求）
 import { cloudCooling } from './cloud-health';
@@ -36,20 +36,14 @@ export interface RelayResult {
   error?: string;
 }
 
-/** 该联系人是否是真机通道的绑定角色（= 真机上 TA 就是这个角色）。
- *  v2.5.5：MCP 通道优先链路不再要求云端已部署（relayViaChannels 自查通道在线）——
- *  云端部署只作为③云端函数兑底的前置（relayTargetReady 保留原语义）。 */
-function relayBound(app: 'wx' | 'qq', contactId: string): boolean {
-  if (!contactId) return false;
-  if (app === 'wx') return wxIlinkLoginSnapshot()?.boundContactId === contactId;
-  return qqBotLoginSnapshot()?.boundContactId === contactId;
-}
-
-/** 该联系人是否是真机通道的绑定角色 + 云端已部署（③云端函数兑底的门槛，与旧版一致） */
-function relayTargetReady(app: 'wx' | 'qq', contactId: string): boolean {
+/** 该联系人是否是真机通道的绑定角色 + 云端已部署（③云端函数兑底的门槛，与旧版一致）。
+ *  v4.7.0（机主令「只要是主动发信息的都让他也可以发到真机微信QQ里面」）：
+ *  ①MCP 通道转发不再看绑定角色——通道在线就转发（手机端登录态丢了/换浏览器了也照转，
+ *  通道服务端自己知道发谁）。relayBound 仅保留给③云端函数兑底链路。 */
+function relayTargetReady(_app: 'wx' | 'qq', _contactId: string): boolean {
   const st = wxCloudSnapshot();
   if (st.platform !== 'supabase' || !(st.supabase?.deployedAt ?? 0)) return false;
-  return relayBound(app, contactId);
+  return true;
 }
 
 /** ① MCP 三通道转发（v2.5.5 新增，不要求云端部署）：通道在线就逐条 imChannelSend
@@ -116,11 +110,14 @@ async function relayViaCloud(app: 'wx' | 'qq', texts: string[]): Promise<RelayRe
 
 /**
  * 站内主动消息 → 真机转发（deliverProactiveMsg 调用；fire-and-forget 静默 best-effort）。
- * 返回结果仅供日志/调试；失败不影响站内投递（站内的消息照常落库上屏）。
+ * v4.7.0（机主令「只要是主动发信息的都让他也可以发到真机微信QQ里面」）：不再要求
+ * 该联系人恰好是手机端记录的「绑定角色」——手机登录态丢了/换设备了主动消息照样到真机
+ * （①MCP 通道在线即转发：定时/事件/自主/提醒/焦虑/情侣作息提醒全部走 deliverProactiveMsg，
+ * 全部随转发）。返回结果仅供日志/调试；失败不影响站内投递（站内的消息照常落库上屏）。
  */
 export async function relayProactiveToRealDevice(app: 'wx' | 'qq', contactId: string, texts: string[]): Promise<RelayResult | null> {
   try {
-    if (!texts.length || !relayBound(app, contactId)) return null;
+    if (!texts.length || !contactId) return null;
     // v2.5.12 单条截断 800 → 2000（平台消息长度安全垫；条数不设限——有多少条转发多少条）
     const list = texts.map((t) => String(t).slice(0, 2000));
     // ① MCP 三通道优先（v2.5.5）：通道在线就送到真机，不烧云端配额

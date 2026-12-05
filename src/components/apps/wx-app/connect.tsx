@@ -69,7 +69,9 @@ const QR_STATUS_TEXT: Record<WxQrStatus, string> = {
   expired: '二维码已过期，点重新获取',
   need_verifycode: '微信要求校验：看看手机微信上显示的数字，在下方输入',
   verify_code_blocked: '数字错太多次，正在自动换一张码…',
-  binded_redirect: '这个微信号已连到其它环境，先在那边解绑',
+  // v4.7.0（机主令「能不能让他能自动断开，接入新的」）：binded_redirect 不再是死胡同——
+  // 状态机会自动接管服务端登记簿里的原有绑定（复用原 token，微信侧绑定本来就是同一条）
+  binded_redirect: '这个微信号已连到本环境，正在自动接管…',
 };
 
 /** 云端同步失败 · 卡顶一行极小灰字（v2.4.43 机主规格：极小灰色文字放卡片最上方，
@@ -587,10 +589,14 @@ export function WeixinConnectPage({
                         {qr.pinErr}
                       </p>
                     ) : null}
-                    {/* 已绑别处：解绑后自动/手动更新状态（用户定调：自动更新 + 手动按钮兑底） */}
+                    {/* 已绑本环境：自动接管中原态（v4.7.0 机主令「自动断开旧的接入新的」）——
+                        状态机会拿服务端登记簿里的原 token 校验接管；失败自动 15s 重试，
+                        「立即重试」按钮兑底（重试会合并最新 token 再取码/接管） */}
                     {qr.status === 'binded_redirect' && (
                       <div className="mt-3 flex w-full flex-col items-center" data-testid="wx-ilink-bind-redirect">
-                        <p className="text-[12px] leading-relaxed text-black/45 dark:text-white/45">已在那边解绑？页面会自动更新，或点下方按钮立即更新</p>
+                        <p className="text-[12px] leading-relaxed text-black/45 dark:text-white/45">
+                          {qr.hint?.includes('没能自动接管') ? '正在自动重试接管，也可以点下方按钮立即重试' : '正在自动接管原有接入，无需重新扫码'}
+                        </p>
                         <button
                           type="button"
                           data-testid="wx-ilink-status-refresh"
@@ -599,7 +605,7 @@ export function WeixinConnectPage({
                           className="mt-2 flex h-[40px] items-center justify-center gap-1.5 rounded-full bg-[#4A9EF5] px-6 text-[13.5px] font-medium text-white shadow-[0_6px_18px_rgba(74,158,245,0.30)] transition-all active:scale-[0.98] active:bg-[#3B8BE8] disabled:opacity-60"
                         >
                           {qrLoading ? <Loader2 className="h-4 w-4 animate-spin" strokeWidth={2} aria-hidden="true" /> : <RefreshCw className="h-4 w-4" strokeWidth={2} aria-hidden="true" />}
-                          更新状态
+                          立即重试接管
                         </button>
                       </div>
                     )}
@@ -639,12 +645,15 @@ export function WeixinConnectPage({
         </div>
       )}
 
-      {/* 步骤一 · 选择角色弹窗（底部半屏：头像+名字左右横排；点选即返回步骤二） */}
+      {/* 步骤一 · 选择角色弹窗（v4.7.0 修复：fixed inset-0 全屏定位——内嵌在 ClawBot 页时旧版
+          absolute inset-0 只覆盖接入页内容区（内容矮时弹窗悬在屏幕中间、下方大片空白，
+          机主截图实测）；PhoneShell 的 transform 使 fixed 相对手机屏锚定，z-[210] 压过
+          DetailShell（z-[201]）。底部半屏：头像+名字左右横排；点选即返回步骤二） */}
       {roleSheetOpen && !login && (
         <div
           role="dialog"
           aria-label="步骤一 · 选择角色"
-          className="absolute inset-0 z-30 flex flex-col justify-end bg-black/40"
+          className="fixed inset-0 z-[210] flex flex-col justify-end bg-black/40"
           onClick={() => setRoleSheetOpen(false)}
         >
           <div className="max-h-[72%] overflow-y-auto rounded-t-[16px] bg-[#F2F2F7]/95 px-4 pb-8 pt-4 backdrop-blur-2xl dark:bg-[#1C1C1E]/95" onClick={(e) => e.stopPropagation()}>
@@ -673,12 +682,12 @@ export function WeixinConnectPage({
         </div>
       )}
 
-      {/* 换绑角色弹层（底部半屏：同款左右横排列表，选中即生效） */}
+      {/* 换绑角色弹层（v4.7.0 同款 fixed 全屏定位）：底部半屏，选中即生效 */}
       {rebindOpen && login && (
         <div
           role="dialog"
           aria-label="更换角色"
-          className="absolute inset-0 z-30 flex flex-col justify-end bg-black/40"
+          className="fixed inset-0 z-[210] flex flex-col justify-end bg-black/40"
           onClick={() => setRebindOpen(false)}
         >
           <div className="max-h-[72%] overflow-y-auto rounded-t-[16px] bg-[#F2F2F7]/95 px-4 pb-8 pt-4 backdrop-blur-2xl dark:bg-[#1C1C1E]/95" onClick={(e) => e.stopPropagation()}>

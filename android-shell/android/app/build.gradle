@@ -14,8 +14,8 @@ android {
         applicationId "com.z.aiphone"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 108         // v108 = 4.6.0 后台回复根修三连（机主令）：①App切后台AI不回复——Activity onStop 原生交接链 ChatStreamRelay（POST /api/chat/bg mode:generate + evaluateJavascript 作废本地流 + ChatRelayService dataSync 前台服务保活，BgNotifyPoller 轮询即弹通知） ②通知标准模板布局（删自定义 RemoteViews——右侧 AI 头像 setLargeIcon 圆形 + 系统排版）+ 头像真照片根修（JS 侧 monogram 影子登记删除 + 服务端 sessionMetas 落盘） ③收到即渲染+CSS 淡入（删打字节奏定时器队列——回前台消息唰地全出来，与网页一致）；v107 = 4.5.0 虚拟返回栈
-        versionName "4.6.0"    // v4.6.0：原生交接链(切后台AI照回) + 通知标准布局与头像根修 + 收到即渲染CSS淡入
+        versionCode 109         // v109 = 4.7.0 通知布局统一+微信自动接管+ClawBot美化（机主令）：①通知两个布局混排根修——删 Person/MessagingStyle/Shortcut 对话口径（HyperOS 上 MessagingStyle 把头像渲染在左侧替代App图标位、右侧大图标被忽略），全部通知标准系统模板：App图标左 + AI头像圆形右；②微信「已连到其它环境」自动接管——服务端 token 登记簿（接入成功即落库，网关/官方账号目录自动并入）+ 取码 local_token_list 合并 + binded_redirect 拿原 token 校验直接复用绑定（等效自动断开旧的接入新的）；③ClawBot 页背景统一（DetailShell pageTone 整页同色）+ 角色选择/换绑弹窗 fixed 全屏定位（不再悬在屏幕中间）+ 最小化聊天胶囊夹回视口（半出屏只露半个头像圆根修）；④主动消息真机转发解除绑定角色门槛（通道在线就转发）；v108 = 4.6.0 后台回复根修三连
+        versionName "4.7.0"    // v4.7.0：通知标准布局统一(AI头像右侧) + 微信binded_redirect自动接管 + ClawBot界面美化 + 主动消息全量真机跟随
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

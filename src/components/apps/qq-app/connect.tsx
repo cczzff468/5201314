@@ -754,13 +754,14 @@ export function QqConnectPage({
         {!ready && <p className="mt-3 px-1 text-center text-[12px] text-black/25 dark:text-white/25">正在读取本机接入状态…</p>}
       </div>
 
-      {/* 角色选择弹窗（底部半屏：头像+名字左右横排；v8 未接入时是步骤一选角色、选中即关窗，
-          已接入未绑定时是补选角色、确认后绑定） */}
+      {/* 角色选择弹窗（v4.7.0 修复：fixed inset-0 全屏定位——内嵌 ClawBot 页时旧版 absolute 只覆盖
+          内容区，弹窗悬在屏幕中间；底部半屏：头像+名字左右横排；v8 未接入时是步骤一选角色、
+          选中即关窗，已接入未绑定时是补选角色、确认后绑定） */}
       {roleSheetOpen && (!login || !login.boundContactId) && (
         <div
           role="dialog"
           aria-label={!login ? '选择 AI 角色' : '选择角色'}
-          className="absolute inset-0 z-30 flex flex-col justify-end bg-black/40"
+          className="fixed inset-0 z-[210] flex flex-col justify-end bg-black/40"
           onClick={() => setRoleSheetOpen(false)}
         >
           <div className="max-h-[72%] overflow-y-auto rounded-t-[16px] bg-[#F2F2F7]/95 px-4 pb-8 pt-4 backdrop-blur-2xl dark:bg-[#1C1C1E]/95" onClick={(e) => e.stopPropagation()}>
@@ -802,12 +803,12 @@ export function QqConnectPage({
         </div>
       )}
 
-      {/* 更换角色弹层（底部半屏：同款左右横排列表，点选即 bindContact 生效） */}
+      {/* 更换角色弹层（v4.7.0 同款 fixed 全屏定位）：底部半屏，点选即 bindContact 生效 */}
       {rebindOpen && login && (
         <div
           role="dialog"
           aria-label="更换角色"
-          className="absolute inset-0 z-30 flex flex-col justify-end bg-black/40"
+          className="fixed inset-0 z-[210] flex flex-col justify-end bg-black/40"
           onClick={() => setRebindOpen(false)}
         >
           <div className="max-h-[72%] overflow-y-auto rounded-t-[16px] bg-[#F2F2F7]/95 px-4 pb-8 pt-4 backdrop-blur-2xl dark:bg-[#1C1C1E]/95" onClick={(e) => e.stopPropagation()}>

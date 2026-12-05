@@ -48,6 +48,10 @@ const TOP_MIN = 54;
 const BOTTOM_MARGIN = 14;
 /** 底部「松手关闭」热区高度 */
 const CLOSE_ZONE = 104;
+/** v4.7.0 最小化胶囊安全尺寸（px）：胶囊最大宽 ~168（头像+名字+角标 max-w）+ 高 46——
+ *  位置夹取用（胶囊实际尺寸渲染前就能算，杜绝「胶囊半出屏只露半个头像圆」） */
+const CAPSULE_SAFE_W = 178;
+const CAPSULE_H = 46;
 
 interface DragState {
   px: number;
@@ -180,6 +184,21 @@ export default function ChatFloatWindow() {
     [layerSize, winW, winH],
   );
 
+  /** v4.7.0 胶囊位置夹取（机主截图：最小化胶囊贴右缘半出屏、只露出半个头像圆）：
+   *  位置是按【窗口】尺寸夹取的（窗口宽 70% 屏宽）——窗口贴右时胶囊左沿在窗口左上，
+   *  本应整颗可见；但换设备/预览窗口变窄后持久化坐标不再合法，胶囊可能大半出屏。
+   *  最小化态渲染前按胶囊安全尺寸（CAPSULE_SAFE_W × CAPSULE_H）夹回层内，窗口态不受影响。 */
+  const clampCapsulePos = useCallback(
+    (p: ChatFloatPos): ChatFloatPos => {
+      if (!layerSize) return p;
+      return {
+        x: clampNum(p.x, EDGE, Math.max(EDGE, layerSize.w - CAPSULE_SAFE_W - EDGE)),
+        y: clampNum(p.y, TOP_MIN, Math.max(TOP_MIN, layerSize.h - CAPSULE_H - BOTTOM_MARGIN)),
+      };
+    },
+    [layerSize],
+  );
+
   // 挂载首帧：恢复持久化位置（钳回层内自愈越界老数据）
   const posInitRef = useRef(false);
   useEffect(() => {
@@ -191,9 +210,21 @@ export default function ChatFloatWindow() {
     }
   }, [layerSize, clampPos, setPos]);
 
-  /** 渲染位置：拖动实时值 > store 值 > 默认右上角 */
-  const renderPos: ChatFloatPos =
-    livePos ?? storePos ?? (layerSize ? { x: layerSize.w - winW - EDGE - 4, y: TOP_MIN + 10 } : { x: 0, y: 0 });
+  // v4.7.0 尺寸变化/最小化切换：胶囊坐标重夹回视口（窗口↔胶囊尺寸差一次钳位；
+  // 与悬浮球 clampIntoView 同款自愈——记忆位置绝不半出屏；夹过即落盘，重启也不再越界）
+  useEffect(() => {
+    if (!layerSize || !storePos) return;
+    const clamped = clampCapsulePos(storePos);
+    if (clamped.x !== storePos.x || clamped.y !== storePos.y) {
+      setPos(clamped);
+      saveChatFloatPos(clamped);
+    }
+  }, [layerSize, minimized, storePos, clampCapsulePos, setPos]);
+
+  /** 渲染位置：拖动实时值 > store 值 > 默认右上角；最小化胶囊按胶囊安全尺寸夹回（半出屏根修） */
+  const renderPos: ChatFloatPos = minimized
+    ? clampCapsulePos(livePos ?? storePos ?? (layerSize ? { x: layerSize.w - winW - EDGE - 4, y: TOP_MIN + 10 } : { x: 0, y: 0 }))
+    : (livePos ?? storePos ?? (layerSize ? { x: layerSize.w - winW - EDGE - 4, y: TOP_MIN + 10 } : { x: 0, y: 0 }));
 
   // ---------------- 拖拽（标题条 / 胶囊共用；实时位置进 state，聊天子树 memo 跳过） ----------------
   const beginDrag = (e: React.PointerEvent<HTMLDivElement>) => {

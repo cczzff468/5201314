@@ -11,9 +11,9 @@
  */
 
 /** 当前最新版本（纯网页热更时与 APK versionName 可短暂不同步，下次重打 APK 对齐） */
-export const APP_VERSION = '4.6.0';
+export const APP_VERSION = '4.7.0';
 /** 版本号数字（与 android-shell versionCode 保持一致；覆盖安装要求只增不减；纯网页热更不动） */
-export const APP_VERSION_CODE = 108;
+export const APP_VERSION_CODE = 109;
 
 export interface AppReleaseNote {
   version: string;
@@ -24,6 +24,17 @@ export interface AppReleaseNote {
 
 /** 版本历史（新→旧；设置 › APP 更新 页渲染，最新一条即当前版本） */
 export const APP_RELEASE_NOTES: AppReleaseNote[] = [
+  {
+    version: '4.7.0',
+    date: '2026-12-05',
+    items: [
+      '【机主令「通知两个布局，一个好的一个坏的，AI头像放右面」根修】删 Person+MessagingStyle+Shortcut 对话口径——HyperOS 上它把头像渲染在左侧替代App图标位、右侧大图被忽略，出现「有头像右置/无头像左置」两种混排；现在全部通知统一标准系统模板：App图标左 + AI头像圆形右',
+      '【机主令「已连到其它环境，能不能自动断开接入新的」】微信扫码遇「已连接到其它环境」自动接管：服务端 token 登记簿常驻（接入成功即落库），取码时合并上报认环境亲缘；遇绑死时拿原 token 校验直接复用原有绑定——等效自动断开旧的、接入新的，无需再扫',
+      '【机主令「ClawBot 界面再美化，后面背景不统一」】整页背景同色（内容不满一屏下方不再露白）；「步骤一·选择角色」等弹窗 fixed 全屏定位（不再悬在屏幕中间留下方大空白）；最小化聊天胶囊位置夹回视口（半出屏只露半个头像圆根修）',
+      '【机主令「只要是主动发信息的都发到真机微信QQ里面」】主动消息真机转发解除「绑定角色」门槛——通道在线就转发（定时/事件/自主/提醒/焦虑/作息提醒全部跟随，手机登录态丢了也照转）',
+      '本版必须重装 APK：去 设置 › APP 更新 下载 v109 覆盖安装（数据不丢）；验证：AI 消息通知头像统一在右侧圆形；ClawBot 页背景上下一致；微信断开后再扫码自动接管恢复已连接',
+    ],
+  },
   {
     version: '4.6.0',
     date: '2026-12-05',

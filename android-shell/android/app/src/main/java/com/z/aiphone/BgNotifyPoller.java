@@ -672,13 +672,13 @@ public final class BgNotifyPoller {
         // v12 真照片四级链：avatar 直接解 → 登记簿 → monogram → 内置默认头像
         android.graphics.Bitmap large = NotifyAvatars.resolveLargeIcon(
                 ctx, job.avatar, title, job.roleKey, regContactId, title);
-        // v4.6.0（机主令「变成普通那样的 APP 系统通知布局」）：标准系统模板唯一通道——
-        // 小图标 ic_stat_cove（状态栏/头部）+ 右侧 AI 头像 setLargeIcon（圆形）+ 系统排版
-        // （时间/标题/正文系统标准位置）。自定义 RemoteViews 布局已删（v12~v17 的
-        // 自定义布局路线上通知头像/时间排版曾被 ROM 随意摆放，标准模板全部交给系统）。
+        // v4.7.0（机主令「把 AI 头像统一放右面」）：标准系统模板唯一通道——小图标
+        // ic_stat_cove（状态栏/头部）+ 右侧 AI 头像 setLargeIcon（圆形）+ 系统排版
+        // （BigTextStyle 全文展开；时间/标题/正文系统标准位置）。v2.5.12 的
+        // Person+MessagingStyle 对话口径已删（HyperOS 上头像渲染在左侧、右侧空置）。
         Notification n = NotifyAvatars.buildMessageNotification(
                 ctx, channel, R.drawable.ic_stat_cove, null, large,
-                title, text, contentPi, true, job.roleKey, job.avatar, contentIntent);
+                title, text, contentPi, true);
         nm.notify(job.tag, id, n);
     }
 

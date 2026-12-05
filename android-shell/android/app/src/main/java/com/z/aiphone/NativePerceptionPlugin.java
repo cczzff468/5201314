@@ -5149,11 +5149,12 @@ public class NativePerceptionPlugin extends Plugin {
         // → monogram → 内置默认头像——「谢」字文字兜底图从根上消灭。
         android.graphics.Bitmap largeBmp = NotifyAvatars.resolveLargeIcon(
                 ctx, avatar, t, roleKey, targetContactId, t);
-        // v4.6.0（机主令「变成普通那样的 APP 系统通知布局」）：标准系统模板唯一通道——
-        // 右侧 AI 头像 setLargeIcon（圆形）+ 系统排版；自定义 RemoteViews 布局已删。
+        // v4.7.0（机主令「把 AI 头像统一放右面」）：标准系统模板唯一通道——右侧 AI 头像
+        // setLargeIcon（圆形）+ 系统排版；自定义 RemoteViews 与 Person+MessagingStyle
+        // 对话口径均已删（HyperOS 上 MessagingStyle 头像渲染在左侧、右侧空置）。
         android.app.Notification n = NotifyAvatars.buildMessageNotification(
                 ctx, channel, R.drawable.ic_stat_cove, null, largeBmp,
-                t, b, contentPi, headsUp, roleKey, avatar, contentIntent);
+                t, b, contentPi, headsUp);
         if (tag != null && !tag.isEmpty()) {
             nm.notify(tag, id, n);
         } else {

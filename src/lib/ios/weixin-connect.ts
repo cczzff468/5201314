@@ -237,6 +237,84 @@ function loadTokenHistory(): void {
   }
 }
 
+// ---------------- v4.7.0 服务端 token 登记簿（binded_redirect 自动接管的根基） ----------------
+
+/** 机主令「已连到其它环境能不能自动断开，接入新的」：
+ *  iLink 协议没有解绑 API——断开只清本地凭证，微信侧绑定一直活着；手机 KV 丢了再扫
+ *  同一个微信号会得到 binded_redirect（已绑定到当前环境，不再签发新凭证）。官方插件的
+ *  处理是「复用本地已有凭证」；本地丢了就卡死。服务端登记簿（/api/weixin-ilink/tokens）
+ *  把每次接入成功的 token 都记在服务器上（网关配置/官方账号目录里的也会被自动并入）：
+ *  ① 取码时并入 local_token_list（后端认环境亲缘，换机/清数据也认得出来）；
+ *  ② binded_redirect 时逐个校验登记簿 token，第一个活的 = 原有绑定 → 直接采纳接管。 */
+
+/** 服务端登记簿快照缓存（30s：取码长轮询里多次合并不重复打接口） */
+let serverTokensCache: { at: number; tokens: string[] } | null = null;
+
+/** 服务端登记簿候选 token（含 botId/baseUrl 附件；GET 失败/未登录静默空表） */
+async function fetchServerTokenRegistry(): Promise<Array<{ token: string; botId?: string; baseUrl?: string }>> {
+  try {
+    const res = await fetch('/api/weixin-ilink/tokens', { signal: AbortSignal.timeout(8000) });
+    if (!res.ok) return [];
+    const j = (await res.json().catch(() => null)) as { tokens?: Array<{ token?: string; botId?: string; baseUrl?: string }> } | null;
+    return (j?.tokens ?? []).filter((t) => t && typeof t.token === 'string' && t.token);
+  } catch {
+    return [];
+  }
+}
+
+/** local_token_list 合并口径：本机历史 + 服务端登记簿（去重，最新在前，上限 10） */
+async function mergedTokenList(): Promise<string[]> {
+  const list: string[] = [];
+  const seen = new Set<string>();
+  for (const t of tokenHistorySnapshot()) {
+    if (!seen.has(t)) {
+      seen.add(t);
+      list.push(t);
+    }
+  }
+  try {
+    if (!serverTokensCache || Date.now() - serverTokensCache.at > 30_000) {
+      const reg = await fetchServerTokenRegistry();
+      serverTokensCache = { at: Date.now(), tokens: reg.map((r) => r.token) };
+    }
+    for (const t of serverTokensCache.tokens) {
+      if (!seen.has(t)) {
+        seen.add(t);
+        list.push(t);
+      }
+    }
+  } catch {
+    /* 服务端不可达：只用本机历史（原口径） */
+  }
+  return list.slice(0, TOKEN_HISTORY_CAP);
+}
+
+/** 把新 token 登记到服务端（接入成功后调用；fire-and-forget 静默） */
+function registerTokenToServer(token: string, botId?: string, baseUrl?: string): void {
+  if (!token) return;
+  void fetch('/api/weixin-ilink/tokens', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token, ...(botId ? { botId } : {}), ...(baseUrl ? { baseUrl } : {}) }),
+    signal: AbortSignal.timeout(8000),
+  }).catch(() => undefined);
+}
+
+/** 单个候选 token 校验（getupdates 空游标一次：活 token 快速返回，过期/无效抛错或 code -14） */
+async function probeTokenAlive(token: string, baseUrl?: string): Promise<boolean> {
+  try {
+    const d = await ilink<{ ret?: number; error_code?: number }>('/ilink/bot/getupdates', {
+      botToken: token,
+      host: hostOf(baseUrl),
+      timeoutMs: 12_000,
+      body: { get_updates_buf: '', base_info: BASE_INFO },
+    });
+    return d.error_code !== -14;
+  } catch {
+    return false;
+  }
+}
+
 // ---------------- 聊天线程同步（真机微信 ↔ 手机 App 聊天界面） ----------------
 
 /** 往绑定联系人的微信聊天线程追加一条消息，并广播刷新事件（正在开着的聊天页实时上屏） */
@@ -738,12 +816,15 @@ export const useWxConnect = create<WxConnectStore>((set, get) => ({
     set({ qrLoading: true, qr: null });
     try {
       await ensureKvReady();
+      // v4.7.0 取码前重查服务端登记簿（binded_redirect 自动接管的候选集保持最新）
+      serverTokensCache = null;
       // 换码重试外环（expired / verify_code_blocked ≤ 3 次）
       for (let refresh = 0; refresh <= 3 && qrGen === myGen; refresh++) {
         const d = await ilink<{ qrcode?: string; qrcode_img_content?: string; ret?: number }>(
           '/ilink/bot/get_bot_qrcode?bot_type=3',
-          // local_token_list：本机 token 历史（协议：最多 10 个，后端认环境亲缘用）
-          { body: { local_token_list: tokenHistorySnapshot() } },
+          // local_token_list：本机 token 历史 + 服务端登记簿（v4.7.0 合并口径——后端认
+          // 环境亲缘的依据；协议上限 10 个）
+          { body: { local_token_list: await mergedTokenList() } },
         );
         if (qrGen !== myGen) return;
         if (!d.qrcode || !d.qrcode_img_content) throw new Error('iLink 未返回二维码');
@@ -797,6 +878,8 @@ export const useWxConnect = create<WxConnectStore>((set, get) => ({
             memLogin = login;
             await writeEncJson(LOGIN_KEY, login);
             rememberToken(login.botToken);
+            // v4.7.0 服务端登记簿：新 token 落服务器（换机/清数据后 binded_redirect 自动接管的候选）
+            registerTokenToServer(login.botToken, login.botId, login.baseUrl);
             personaCache = null;
             lastCtx = null;
             updatesBuf = '';
@@ -863,14 +946,28 @@ export const useWxConnect = create<WxConnectStore>((set, get) => ({
             if (cur.status !== 'scaned') set({ qr: { ...cur, status: 'scaned', pinErr: undefined } });
             continue;
           }
-          // ⑥ 已绑到其它环境（终态）：给解绑引导，停止轮询
+          // ⑥ 已绑到本环境（v4.7.0 自动接管）：官方语义是「这个 Bot 已绑定到当前 OpenClaw，
+          //    不再签发新凭证——复用本地已有凭证」。本地凭证丢了就取服务端登记簿候选逐个
+          //    校验，第一个活的 = 原有绑定 → 直接采纳（重存登录态 + 推网关/通道 + 恢复
+          //    已连接视图）——「自动断开旧的、接入新的」的等价实现（绑定本来就是同一条）。
+          //    没有活候选才落回原终态引导。
           if (status === 'binded_redirect') {
             pinResolve = null;
             set({
               qr: {
                 ...cur,
                 status: 'binded_redirect',
-                hint: '这个微信号已连接到其它环境（比如之前连过别处的机器人）：先在那边断开/解绑，或换一个微信号扫码',
+                hint: '这个微信号已连接到本环境——正在自动接管原有接入…',
+              },
+            });
+            const adopted = await adoptExistingBinding(contactId, contactName);
+            if (adopted && qrGen === myGen) return; // 接管成功：confirmed 语义已接管（已连接视图）
+            if (qrGen !== myGen) return;
+            set({
+              qr: {
+                ...cur,
+                status: 'binded_redirect',
+                hint: '没能自动接管：换一个微信号扫，或稍后再试（绑定还活在原环境里）',
               },
             });
             return;
@@ -1020,6 +1117,66 @@ export const useWxConnect = create<WxConnectStore>((set, get) => ({
     }
   },
 }));
+
+// ---------------- v4.7.0 binded_redirect 自动接管（机主令「自动断开旧的，接入新的」） ----------------
+
+/**
+ * 采纳服务端登记簿里的原有绑定（startQr 遇 binded_redirect 时调用）：
+ * 候选 = 服务端登记簿（最新在前）+ 本机 KV 历史，逐个 getupdates 空游标校验；
+ * 第一个活的 token 就是微信侧还活着的原绑定 → 直接当 confirmed 采纳（同
+ * confirmed 语义全套：落登录态 + 开自动回复 + 推通道服务 + 云同步 + 拉起网关）。
+ * 返回 true = 已接管（调用方按 confirmed 收场）；false = 没有活候选（回终态引导）。
+ */
+async function adoptExistingBinding(contactId: string, contactName: string): Promise<boolean> {
+  try {
+    // 候选集：服务端登记簿（绕过缓存取最新）在前，本机历史兜底
+    serverTokensCache = null;
+    const registry = await fetchServerTokenRegistry();
+    const byToken = new Map<string, { token: string; botId?: string; baseUrl?: string }>(
+      registry.map((r) => [r.token, r]),
+    );
+    for (const t of tokenHistorySnapshot()) if (!byToken.has(t)) byToken.set(t, { token: t });
+    const candidates = [...byToken.values()];
+    for (const cand of candidates) {
+      if (!(await probeTokenAlive(cand.token, cand.baseUrl))) continue;
+      // 活 token = 原有绑定：按 confirmed 同款语义采纳
+      const login: WxIlinkLogin = {
+        botToken: cand.token,
+        botId: cand.botId ?? '',
+        ...(cand.baseUrl ? { baseUrl: cand.baseUrl } : {}),
+        boundContactId: contactId,
+        boundContactName: contactName,
+        connectedAt: Date.now(),
+      };
+      memLogin = login;
+      await writeEncJson(LOGIN_KEY, login);
+      rememberToken(login.botToken);
+      registerTokenToServer(login.botToken, login.botId, login.baseUrl);
+      personaCache = null;
+      lastCtx = null;
+      updatesBuf = '';
+      pinResolve = null;
+      const curQr = useWxConnect.getState().qr;
+      useWxConnect.setState({
+        login,
+        qr: curQr ? { ...curQr, status: 'confirmed', pinErr: undefined, hint: '已自动接管原有接入' } : null,
+        msgs: [],
+        lastTest: null,
+      });
+      useWxConnect.getState().setAutoReply(true);
+      void pushWeixinTokenToChannel(login.botToken, login.baseUrl || 'https://ilinkai.weixin.qq.com', login.botId);
+      cloudAutoSync('微信自动接管接入');
+      void import('./wx-cloud/gateway')
+        .then((m) => m.ensureImGatewayRunning('微信自动接管接入'))
+        .catch(() => undefined);
+      console.log('[weixin-connect] binded_redirect 自动接管成功：已复用原有绑定 token');
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
 
 /** 读消息日志（云部署模块组运行包历史用；同步读内存态） */
 export function wxIlinkMsgsSnapshot(): WxIlinkMsg[] {

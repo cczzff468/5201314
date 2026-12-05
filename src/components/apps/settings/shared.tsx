@@ -146,6 +146,7 @@ export function DetailShell({
   children,
   gray = false,
   tone,
+  pageTone,
 }: {
   title: string;
   onBack: () => void;
@@ -153,6 +154,10 @@ export function DetailShell({
   gray?: boolean;
   /** 老调用点的旧色调入参（v2.4.37 起不参与视觉；保留入参兼容 clawbot-doc / cloud 存量调用） */
   tone?: string;
+  /** v4.7.0 内容区底色（背景统一根修）：整页滚动区刷同一底色——内容不满一屏时下方不再露出
+   *  壳层白色（机主反馈「ClawBot 界面后面背景不统一」的直接根因：内容包一层浅蓝灰底色
+   *  只随内容高度走，下方大片白）。传 Tailwind 背景类名，如 'bg-[#F5F8FC]'。 */
+  pageTone?: string;
 }) {
   // v2.4.37 整页化：gray/tone 不再参与视觉（保留入参兼容全部子页调用点）
   void gray;
@@ -220,8 +225,9 @@ export function DetailShell({
           <span className="max-w-full truncate text-[17px] font-semibold text-zinc-900">{title}</span>
         </div>
       </div>
-      {/* 内容滚动区：保留字面 overflow-y-auto——useModelPanelReveal 靠它找滚动容器 */}
-      <div className="no-scrollbar relative flex-1 overflow-y-auto">
+      {/* 内容滚动区：保留字面 overflow-y-auto——useModelPanelReveal 靠它找滚动容器；
+          v4.7.0 pageTone：整页刷同一底色（内容不满一屏时下方不再露壳层白色） */}
+      <div className={`no-scrollbar relative flex-1 overflow-y-auto ${pageTone ?? ''}`}>
         <div className="px-4 pb-[44px] pt-1">{children}</div>
       </div>
     </div>

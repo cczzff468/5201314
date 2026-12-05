@@ -411,14 +411,13 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
   }, []);
 
   return (
-    <DetailShell title="ClawBot" onBack={onBack} tone={TONE_GRAY}>
-      {/* v2.5.9 双 tab（机主令「变成两个 tab，毛玻璃胶囊，在底部」）：'chan'=通道卡直出 /
-          'doc'=内嵌文档正文；切换走底部悬浮 tab 栏（见下方）；原顶部「使用文档」
-          入口胶囊已删（文档成了 tab，不再单独跳页）。
-          v2.6 页面底色 #F5F8FC（负边距抵消 DetailShell 的 px-4/pb-44/pt-1 内衬，
-          底色出血到边；卡片纯白 + 卡间统一 16px（space-y-4）） */}
+    /* v4.7.0（机主令「ClawBot 界面后面背景不统一」根修）：DetailShell 的内容滚动区整页刷
+       #F5F8FC——旧版只给 tab 内容包一层底色，内容不满一屏时（未接入视图只有三张卡）下方
+       露出大片壳层白色，页面被切成「上浅蓝下白」两截。现在 pageTone 直刷滚动区，整页同色；
+       tab 容器不再自带底色（跟壳层同色），负边距出血保留（卡片落页面网格）。 */
+    <DetailShell title="ClawBot" onBack={onBack} tone={TONE_GRAY} pageTone="bg-[#F5F8FC]">
       {tab !== 'doc' && (
-        <div className="animate-in fade-in duration-200 -mx-4 -mt-1 -mb-[44px] space-y-4 bg-[#F5F8FC] px-4 pb-24 pt-3">
+        <div className="animate-in fade-in duration-200 -mx-4 -mt-1 -mb-[44px] space-y-4 px-4 pb-24 pt-3">
           {/* ============ 微信 tab（机主令「把微信和QQ变成两个tab吧」）：接入页直出 ============ */}
           {tab === 'wx' && (
             <>
@@ -484,9 +483,9 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
 
       {/* v2.5.9「文档」tab：正文内嵌 ClawBotDocContent（原独立使用文档页的正文；滚动仍走
           DetailShell 滚动区，「回 ClawBot 去扫码接入 / 都看完了，去通道干活」切回「通道」tab；
-          pb-24 避让底部悬浮 tab 栏；v2.6 同款 #F5F8FC 底色出血） */}
+          pb-24 避让底部悬浮 tab 栏；v4.7.0 底色由 pageTone 整页承担（容器不再自带） */}
       {tab === 'doc' && (
-        <div className="animate-in fade-in duration-200 -mx-4 -mt-1 -mb-[44px] bg-[#F5F8FC] px-4 pb-24 pt-3">
+        <div className="animate-in fade-in duration-200 -mx-4 -mt-1 -mb-[44px] px-4 pb-24 pt-3">
           <ClawBotDocContent onGoChannels={() => setTab('wx')} />
         </div>
       )}
