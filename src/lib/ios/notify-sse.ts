@@ -44,6 +44,13 @@ function sysNotifyEnabled(): boolean {
   }
 }
 
+declare global {
+  interface Window {
+    /** v4.9.2 HMR 防泄漏守卫：挂在 window 上的通知长连接（热更换新不累积） */
+    __notifySseES?: EventSource | null;
+  }
+}
+
 // ---------------- E2E 自测钩子（不参与业务逻辑；agent-browser 验证长连接/广播链路用） ----------------
 
 const sseDebug = {
@@ -60,12 +67,21 @@ if (typeof window !== 'undefined') {
 
 let started = false;
 
-/** 建立通知长连接（幂等；页面/PhoneShell 加载与首次推送都会调它） */
+/** 建立通知长连接（幂等；页面/PhoneShell 加载与首次推送都会调它）。
+ *  v4.9.2 HMR 防泄漏：开发环境热更后本模块重评估（started 复位为 false）——先关掉
+ *  window 上挂的旧连接再开新的，每次热更 = 换一条连接，不再多条累积占满浏览器
+ *  对同源 6 条连接池（多标签/多次热更后页面卡死的根因）。生产单次加载无影响。 */
 export function ensureNotifySse(): void {
   if (started || typeof window === 'undefined' || typeof EventSource === 'undefined') return;
   started = true;
   try {
+    window.__notifySseES?.close();
+  } catch {
+    /* 旧连接已失效：忽略 */
+  }
+  try {
     const es = new EventSource('/api/notify/stream');
+    window.__notifySseES = es;
     const syncState = () => {
       sseDebug.connected = es.readyState;
     };

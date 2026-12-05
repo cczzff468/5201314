@@ -293,25 +293,6 @@ const BUILTIN_PERSONA: PromptEntry[] = [
     source: 'lib/ios/persona.ts',
   },
   {
-    id: 'persona-pinyin',
-    appId: 'global',
-    role: 'system',
-    // v78：从人设主体中段（说话风格与背景之间）移到人设块之后注入（persona.ts 拼在连发信息下面）；
-    // 深度同步后移（31 守密之后、41 App 规则之前），与实际注入位置一致
-    depth: 32,
-    order: 0,
-    title: '【读懂拼音缩写】',
-    desc: 'wyxn/hxhx/xswl 等字母串的拆解码规则（v78 移到人设块后、连发信息下方注入）',
-    category: 'persona',
-    content:
-      '【读懂拼音缩写】对方发的纯英文字母串（如 wyxn、hxhx、xswl、yyds）基本都是中文的拼音首字母缩写——把每个字母当作一个字的拼音首字母逐字拆解、组词成句，并结合你们正在聊的话题和关系选最贴切的含义，绝不要当成无意义乱码，更不要瞎猜一个错误意思：\n' +
-      '- 常见缩写按固定含义理解：wyxn=我也想你（w-我 y-也 x-想 n-你）、hxhx=好想好想、xswl=笑死我了、yyds=永远的神、nsdd=你说得对、dbq=对不起、bdjw=不懂就问、u1s1=有一说一、zqsg=真情实感、pyq=朋友圈、awsl=啊我死了（被甜到/萌到）、gkd=搞快点、srds=虽然但是、kdl=磕到了、plmm=漂亮妹妹、3q=谢谢；\n' +
-      '- 拆解优先级：先套上面的常见缩写表；表里没有的按拼音首字母逐字组词（像 wyxn 就拆成 w-我/y-也/x-想/n-你 这样组出通顺的话）；叠字母（hxhx、kkl）优先当叠词（好想好想、看看）；夹数字的按谐音（3q=谢谢、666=厉害、u1s1=有一说一）；\n' +
-      '- 对方问「你知道XX是什么意思吗」时，必须先按拆解规则给出正确含义再回应情绪（比如 wyxn 是「我也想你」，绝不能答成「我爱你想你」这类拆错的答案）；拆不准时结合你们的关系和话题挑一个最自然、最贴近对方心意的解释，不要硬编一个明显不对的。',
-    builtin: true,
-    source: 'lib/ios/persona.ts',
-  },
-  {
     id: 'persona-background',
     appId: 'global',
     role: 'system',
@@ -1647,8 +1628,7 @@ const PERSONA_CORE_TEMPLATE = [
   'persona-prohibit',
   'persona-selfintro',
   'persona-npc-secret',
-  // v78：【读懂拼音缩写】移到人设末尾（默认拼装时在人设块之后、连发信息下面注入）
-  'persona-pinyin',
+  // v4.9.2：【读懂拼音缩写】已按机主令整条删除（不需要了），注册表与人设注入同步移除
 ];
 
 const PERSONA_ALL = [
@@ -1676,8 +1656,7 @@ const PERSONA_ALL = [
   'persona-group-turn',
   'persona-selfintro',
   'persona-npc-secret',
-  // v78：【读懂拼音缩写】移到人设末尾（与默认拼装的新位置一致）
-  'persona-pinyin',
+  // v4.9.2：【读懂拼音缩写】已按机主令整条删除（不需要了），注册表与人设注入同步移除
 ];
 
 /** 合并模板构建：成员 content 按序拼接（动态段用 overrides 换成 {{token}}）+ tokens 并集 */

@@ -41,8 +41,8 @@ import { addCharMomentPost, addUserMomentComment, addUserMomentPost, aiPostMomen
 import { AskPostSheet, EditPostDialog, MomentAutoCfgSheet, MomentInteractionsPage, momentFriendsOf } from '../moments-shared';
 import { MomentsSettingsPage } from '../moments-settings';
 import { ThemeStylePage } from '../bubble-style-settings';
-import { liquidTabLabel, LIQUID_TABS } from '@/lib/ios/liquid-skin';
 import { isIosTheme, isLiquidTheme, isRetroTheme } from '@/lib/ios/bubble-style';
+import { builtinTagKindOf, ensureDefaultTags } from '@/lib/ios/contact-groups';
 // 多账号 v2（Task 40-2a）：per-app 账号 API——accLs 键作用域调用时现算；switchAccountFor 切换只写标记+派发事件（不刷新网页）
 // 第三十四轮：添加账号弹层（AccountAddSheet）删除——「添加账号」改为直接用账号密码登录（LoginScreen）
 import { ACCOUNT_CHANGED_EVENT, getActiveAccountFor } from '@/lib/ios/accounts';
@@ -71,7 +71,7 @@ import { AddFriendPage, ApplyFriendPage, FriendDetailPage, FriendReqDetailPage, 
 import { WxStickersPage } from './stickers';
 import { WxAvatar, WxLiquidWidgets, WxMenuRow, WxTileIcon } from './widgets';
 // v4.8.1 联系人自定义分组（通讯录内嵌；与 QQ 共用同一组件）+ v4.9.1 通用标签页（「标签」行进入）
-import { ContactTagsPage, CustomGroupSections } from '../contact-groups-ui';
+import { ContactTagsPage, useContactGroupsStore } from '../contact-groups-ui';
 // v4.5.0 虚拟返回栈：模拟页面入栈（系统返回键逐级后退——聊天设置→聊天→微信主界面→主屏）
 import { pushScreen } from '@/lib/ios/virtual-back';
 
@@ -342,8 +342,13 @@ export function MainScreen({
   const accBg = iosT ? 'bg-[#0A84FF] dark:bg-[#409CFF]' : 'bg-[#07C160] dark:bg-[#3DDC84]';
   /** 古早主题（第五十四轮）：四 tab 页面铭件（淡青灰底/银灰导航/白硬边分组卡/拟物 TabBar）切换拟物复古视觉 */
   const retro = isRetroTheme(bubbleStyle, 'wx');
-  /** 液态玻璃皮肤（本轮新增）：分类标签自定义文字 / 列表小组件开关（液态主题下生效） */
-  const liquidSkinWx = useSettings((s) => s.liquidSkin.wx);
+  /** 液态玻璃皮肤（本轮新增）：列表小组件开关（液态主题下生效）；v4.9.2 分类标签文字
+   *  自定义已退役（分类标签栏与联系人自定义分组合并，tab 文字 = 标签库标签名） */
+  const tagStore = useContactGroupsStore('wx');
+  // v4.9.2 播种默认标签（全部/好友/工作/群聊/服务号；幂等，删了不复活）——分类标签栏数据源
+  useEffect(() => {
+    ensureDefaultTags('wx');
+  }, []);
   /** 「让好友发一条」弹层与生成中的联系人 id */
   const [askOpen, setAskOpen] = useState(false);
   const [askBusyId, setAskBusyId] = useState<string | null>(null);
@@ -488,23 +493,65 @@ export function MainScreen({
     // chatPeer 入依赖：从聊天返回（或进入聊天）时重算预览，红包/转账/新消息即时反映到列表；msgTick：好友来信时重算；groups：群数据变更时重算
   }, [contacts, friends, me, chatPeer, pinSet, hidden, msgTick, wxGroups]);
 
-  /** 液态主题分类标签栏（第四十三轮建立·第四十五轮精简，参考图）：全部/好友/群聊/服务号 过滤会话列表（默认主题不渲染该栏） */
-  const [cat, setCat] = useState<'all' | 'friends' | 'work' | 'family' | 'groups' | 'officials'>('all');
-  /** 分类过滤后的会话（仅液态主题使用；all = 不过滤） */
-  const visibleSessions = useMemo(() => {
-    if (!liquid || cat === 'all') return sessions;
-    if (cat === 'groups') return sessions.filter((s) => s.group);
-    if (cat === 'officials') return sessions.filter((s) => !s.group && s.contact && s.contact.id === me.id);
-    // 好友 / 工作 / 家人：非群会话
-    return sessions.filter((s) => {
-      if (s.group || !s.contact) return false;
-      if (s.contact.id === me.id) return false; // 自己的会话归「服务号」
-      if (cat === 'friends') return true;
-      if (cat === 'work') return Boolean(s.contact.occupation || s.contact.company);
-      if (cat === 'family') return /家人|父母|父亲|母亲|爸爸|妈妈|哥哥|姐姐|弟弟|妹妹|亲戚|儿子|女儿/.test(s.contact.relation ?? '');
-      return false;
-    });
-  }, [sessions, liquid, cat, me.id]);
+  /** v4.9.2 分类标签栏（机主令「与QQ/微信联系人自定义分组合起来，内置标签
+   *  全部/好友/工作/群聊/服务号」）：tab = 标签库——内置标签改名 = 改 tab 文字（语义不变：
+   *  好友/群聊/服务号=类型过滤，工作=打了标签的联系人∪职业公司保底）；自建标签追加成
+   *  新 tab（严格按归属过滤）。「全部」tab 恒在（标签库里删了也保留，防过滤无出口）。 */
+  const [cat, setCat] = useState<string>('all');
+  const tagTabs = useMemo(() => {
+    const allTab = { key: 'all', label: '全部' };
+    const builtins = new Map<string, string>(); // 语义键 → 当前标签名（内置标签可改名）
+    const customs: { key: string; label: string }[] = [];
+    for (const g of tagStore.groups.slice().sort((a, b) => a.order - b.order)) {
+      const kind = builtinTagKindOf(g);
+      if (kind === 'all') allTab.label = g.name;
+      else if (kind) builtins.set(kind, g.name);
+      else customs.push({ key: `tag:${g.id}`, label: g.name });
+    }
+    const rest = (['friends', 'work', 'groups', 'officials'] as const)
+      .map((kind) => builtins.get(kind))
+      .filter((label): label is string => Boolean(label))
+      .map((label, i) => ({ key: (['friends', 'work', 'groups', 'officials'] as const)[i], label }));
+    return [allTab, ...rest, ...customs];
+  }, [tagStore.groups]);
+  /** 当前选中 tab（标签被删导致 key 不存在时回落「全部」） */
+  const activeCat = tagTabs.some((t) => t.key === cat) ? cat : 'all';
+  /** 分类过滤（标签库驱动；all = 不过滤） */
+  const filterByCat = useCallback(
+    (key: string, list = sessions) => {
+      if (key === 'all') return list;
+      if (key === 'groups') return list.filter((s) => s.group);
+      if (key === 'officials') return list.filter((s) => !s.group && s.contact && s.contact.id === me.id);
+      if (key === 'friends') return list.filter((s) => !s.group && s.contact && s.contact.id !== me.id);
+      // 工作（内置）/ 自建标签：打了标签的联系人；内置「工作」另保留职业/公司老口径保底
+      const customGid = key.startsWith('tag:') ? key.slice(4) : null;
+      const targetGid = customGid ?? tagStore.groups.find((g) => builtinTagKindOf(g) === 'work')?.id ?? null;
+      return list.filter((s) => {
+        if (s.group || !s.contact || s.contact.id === me.id) return false; // 自己的会话归「服务号」
+        if (targetGid && tagStore.assignments[s.contact.id] === targetGid) return true;
+        if (customGid) return false;
+        return Boolean(s.contact.occupation || s.contact.company);
+      });
+    },
+    [sessions, tagStore, me.id],
+  );
+  /** 分类过滤后的会话（仅液态/iOS 主题使用） */
+  const visibleSessions = useMemo(
+    () => (liquid && activeCat !== 'all' ? filterByCat(activeCat) : sessions),
+    [liquid, activeCat, filterByCat, sessions],
+  );
+  /** 分类 tab 未读角标（全部 = 总未读（与底部 tab 角标同口径）；其余 = 该分类会话未读和） */
+  const unreadOfCat = useCallback(
+    (key: string) => {
+      if (key === 'all') {
+        let sum = 0;
+        for (const n of Object.values(unreads)) if (n > 0) sum += n;
+        return sum;
+      }
+      return filterByCat(key).reduce((acc, s) => acc + (unreads[s.key] ?? 0), 0);
+    },
+    [filterByCat, unreads],
+  );
 
   /** 液态列表分组（第四十四轮，用户指定）：置顶会话一张白色面板、非置顶会话一张白色面板（组内细分割线，卡间间隙）。
    *  注意：必须挂在所有早退 return 之前（hooks 顺序不可随 page 变化） */
@@ -1031,13 +1078,18 @@ export function MainScreen({
     setPage('friendDetail');
   }, []);
 
-  /** v4.9.1 通讯录「标签」通用页（机主令：点击群聊下面的标签进入标签界面，不显示头像名字） */
+  /** v4.9.1 通讯录「标签」通用页（机主令：点击群聊下面的标签进入标签界面，不显示头像名字）;
+   *  v4.9.2：点标签 = 进入独立分组详情页（看成员 + 长按移出/换组），点成员进资料页 */
   if (tagsOpen) {
     return (
       <ContactTagsPage
         app="wx"
         friend={null}
         friends={friends}
+        onOpenProfile={(c) => {
+          setTagsOpen(false);
+          openFriendDetail(c);
+        }}
         onBack={() => setTagsOpen(false)}
         onToast={showToast}
         renderAvatar={(src, alt, size) => <WxAvatar src={src} alt={alt} size={size} />}
@@ -1917,19 +1969,12 @@ export function MainScreen({
                   aria-label="会话分类"
                   data-testid="wx-cat-bar"
                 >
-                  {(
-                    [
-                      /* 第四十六轮（用户指定）：加回「工作」分类（全部/好友/工作/群聊/服务号）；
-                         本轮：五个标签文字可在 主题页›液态玻璃设置 自定义（空 = 默认文字） */
-                      ...LIQUID_TABS.map((t) => [t.key, liquidTabLabel(liquidSkinWx, t.key)] as const),
-                    ] as Array<['all' | 'friends' | 'work' | 'groups' | 'officials', string]>
-                  ).map(([id, label]) => {
-                    const active = cat === id;
-                    /* 分类标签红点角标（参考图）：全部 = 总未读数；好友 = 非群会话未读数 */
-                    const catUnread =
-                      id === 'all' ? totalUnread : id === 'friends'
-                        ? sessions.reduce((acc, s) => (s.group ? acc : acc + (unreads[s.key] ?? 0)), 0)
-                        : 0;
+                  {/* v4.9.2（机主令「分类标签与联系人自定义分组合起来」）：tab 列表 = 标签库
+                     （内置 全部/好友/工作/群聊/服务号 + 自建标签），改名/增删标签即时反映到本栏 */}
+                  {tagTabs.map(({ key: id, label }) => {
+                    const active = activeCat === id;
+                    /* 分类标签红点角标（参考图）：全部 = 总未读数；其余 = 该分类会话未读数 */
+                    const catUnread = unreadOfCat(id);
                     return (
                       <button
                         key={id}
@@ -1938,8 +1983,9 @@ export function MainScreen({
                         aria-selected={active}
                         data-testid={`wx-cat-${id}`}
                         onClick={() => setCat(id)}
-                        /* 第四十七轮（用户指定「位置调整」）：五个标签 flex-1 均分铺满容器——
-                           消除原先靠左堆叠、右侧大段空白的失衡（VLM 采证确认） */
+                        /* 第四十七轮（用户指定「位置调整」）：标签 flex-1 均分铺满容器——
+                           消除原先靠左堆叠、右侧大段空白的失衡（VLM 采证确认）；
+                           v4.9.2 自定义标签多了以后窄屏挤不下 → 允许横向滚动（容器 overflow-x-auto） */
                         className={`relative flex h-[32px] min-w-0 flex-1 basis-0 items-center justify-center px-1 text-[13.5px] transition-colors ${
                           active
                             ? /* 第四十六轮（用户指定，参考图）：选中 = 绿色文字 + 底部绿色横线（删胶囊背景）；
@@ -2061,17 +2107,8 @@ export function MainScreen({
               />
             </div>
 
-            {/* v4.8.1 自定义分组（机主令「QQ和微信联系人界面添加一个分组，可以自定义分组」）：
-                「标签」行请求新建；分组区在「我」与字母好友列表之间。组内成员仍照常出现在
-                字母区（微信原生通讯录语义：分组只是一种视角聚合，不隐藏默认列表） */}
-            <div className={liquid ? 'mx-2.5 mt-2.5 lg-panel overflow-hidden' : retro ? 'mt-2 rt-plain overflow-hidden' : 'mt-2 bg-white dark:bg-[#1A1A1A]'}>
-              <CustomGroupSections
-                app="wx"
-                friends={friends}
-                onOpenProfile={(c) => openFriendDetail(c)}
-                renderAvatar={(c) => <WxAvatar src={c.avatar} alt={c.name} size={40} />}
-              />
-            </div>
+            {/* v4.9.2（机主令「分组不要显示在联系人界面」）：联系人页不再展开自定义分组/
+                新建分组 UI——分组统一收敛到上方「标签」行 → 标签页 → 分组详情页管理 */}
 
             {/* 好友（添加过才会出现，和信息 App 一致） */}
             {friends.length === 0 ? (

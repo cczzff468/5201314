@@ -88,10 +88,18 @@ export default function NotesApp() {
       try {
         const all = await localDB.getAll('notes');
         all.sort((a, b) => b.updatedAt - a.updatedAt);
+        // v4.9.2 最近删除 30 天自动清理（机主令「删了就删了，不会到期自动清」根修）：
+        // 启动加载时把 deletedAt 超过 30 天的回收站记录真正永久删除（此前只标记不清理）
+        const cutoff = Date.now() - 30 * 24 * 60 * 60 * 1000;
+        const expired = all.filter((n) => typeof n.deletedAt === 'number' && (n.deletedAt ?? 0) > 0 && (n.deletedAt ?? 0) < cutoff);
+        for (const n of expired) {
+          void localDB.delete('notes', n.id).catch(() => undefined);
+        }
+        const rest = expired.length ? all.filter((n) => !expired.some((e) => e.id === n.id)) : all;
         // 幽灵空记录清扫（跳过回收站记录）：与编辑器空正文归一口径一致
-        const kept = all.filter((n) => n.deletedAt !== undefined || !isBlankNote(n));
-        if (kept.length !== all.length) {
-          for (const n of all) {
+        const kept = rest.filter((n) => n.deletedAt !== undefined || !isBlankNote(n));
+        if (kept.length !== rest.length) {
+          for (const n of rest) {
             if (n.deletedAt === undefined && isBlankNote(n)) {
               void localDB.delete('notes', n.id).catch(() => undefined);
             }

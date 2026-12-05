@@ -430,9 +430,8 @@ export function buildPersonaSystemPrompt(peer: PersonaSource, ctx: PersonaPrompt
     promptTextOf('persona-personality', vars, `【性格】${vars.persona}`),
   );
   sec('persona-speak-style', promptTextOf('persona-speak-style', vars, `【说话风格】${vars.style}`));
-  // v78：【读懂拼音缩写】移出人设主体（原夹在【说话风格】与【背景】之间，打断人设连续阅读）——
-  // 改到人设块之后注入（见下方 pinyinRule：连发信息之后、extraRules 之前）
-  // 背景：有数据才注入（条目关闭=即使有数据也不注入）
+  // 背景：有数据才注入（条目关闭=即使有数据也不注入）；
+  // v4.9.2：【读懂拼音缩写】已按机主令整条删除（原在下方独立注入，注册表同步移除）
   sec(
     'persona-background',
     background ? promptTextOf('persona-background', vars, `【背景】${background}`) : null,
@@ -617,16 +616,8 @@ export function buildPersonaSystemPrompt(peer: PersonaSource, ctx: PersonaPrompt
     return sorted.join('\n');
   });
 
-  // v78：【读懂拼音缩写】独立注入（机主定的顺序：人设 → 连发信息 → 读懂拼音缩写 → App 沉浸规则）。
-  // persona-core 组被编辑（模板已含该段）或整组关闭时 isPromptGroupMemberSuppressed 命中 → null 不注入（不重复）；
-  // 条目被单独关闭 → null；被单独编辑 → 编辑版文本。
-  const pinyinRule =
-    promptTextOf('persona-pinyin', vars, [
-      '【读懂拼音缩写】对方发的纯英文字母串（如 wyxn、hxhx、xswl、yyds）基本都是中文的拼音首字母缩写——把每个字母当作一个字的拼音首字母逐字拆解、组词成句，并结合你们正在聊的话题和关系选最贴切的含义，绝不要当成无意义乱码，更不要瞎猜一个错误意思：',
-      '- 常见缩写按固定含义理解：wyxn=我也想你（w-我 y-也 x-想 n-你）、hxhx=好想好想、xswl=笑死我了、yyds=永远的神、nsdd=你说得对、dbq=对不起、bdjw=不懂就问、u1s1=有一说一、zqsg=真情实感、pyq=朋友圈、awsl=啊我死了（被甜到/萌到）、gkd=搞快点、srds=虽然但是、kdl=磕到了、plmm=漂亮妹妹、3q=谢谢；',
-      '- 拆解优先级：先套上面的常见缩写表；表里没有的按拼音首字母逐字组词（像 wyxn 就拆成 w-我/y-也/x-想/n-你 这样组出通顺的话）；叠字母（hxhx、kkl）优先当叠词（好想好想、看看）；夹数字的按谐音（3q=谢谢、666=厉害、u1s1=有一说一）；',
-      '- 对方问「你知道XX是什么意思吗」时，必须先按拆解规则给出正确含义再回应情绪（比如 wyxn 是「我也想你」，绝不能答成「我爱你想你」这类拆错的答案）；拆不准时结合你们的关系和话题挑一个最自然、最贴近对方心意的解释，不要硬编一个明显不对的。',
-    ].join('\n')) ?? '';
+  // v4.9.2：【读懂拼音缩写】已按机主令整条删除（不需要了）——原在此（人设 → 连发信息
+  // → 读懂拼音缩写 → App 沉浸规则）独立注入，注册表 persona-pinyin 条目同步移除。
 
   // extraRules（各 App 沉浸规则，接入方各自走注册表 lookup）：人设块之后独立成行——
   // persona-core 关闭/编辑时 App 规则不受影响（wx-rules/qq-rules 等组各自管辖）
@@ -635,11 +626,5 @@ export function buildPersonaSystemPrompt(peer: PersonaSource, ctx: PersonaPrompt
     const r = clean(rule);
     if (r) ruleLines.push(`- ${r}`);
   }
-  // v78 顺序（机主定）：人设块 → 连发信息（afterPersona）→ 读懂拼音缩写 → App 沉浸规则行
-  return [
-    ...(personaBlock ? [personaBlock] : []),
-    ...(ctx.afterPersona ? [ctx.afterPersona] : []),
-    ...(pinyinRule ? [pinyinRule] : []),
-    ...ruleLines,
-  ].join('\n');
+  return [...(personaBlock ? [personaBlock] : []), ...(ctx.afterPersona ? [ctx.afterPersona] : []), ...ruleLines].join('\n');
 }

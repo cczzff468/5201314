@@ -6,7 +6,7 @@
  *   文件夹列表（金色文件夹线性图标+条数+>，最近删除红金垃圾桶）、底部工具栏
  * - ListPage 备忘录列表（页2）：置顶+时间分组卡片流；批量选择模式（页7）
  * - SearchPage 搜索备忘录（页8）：自动聚焦搜索框、找到 N 条、关键词高亮
- * - TrashPage 最近删除（页9）：灰色卡片 + 恢复/永久删除（30 天自动清理暂未实现，见 TODO）
+ * - TrashPage 最近删除（页9）：灰色卡片 + 恢复/永久删除（v4.9.2 起 30 天自动清理：启动加载时永久删除到期记录）
  */
 
 import { useMemo, useState } from 'react';
@@ -621,7 +621,7 @@ export function TrashPage({
   const allIds = useMemo(() => notes.map((n) => n.id), [notes]);
   const allSelected = selIds.size > 0 && selIds.size === allIds.length;
 
-  // TODO（30 天自动清理）：deletedAt 超过 30 天的备忘录应在启动时自动永久删除，暂未实现。
+  // v4.9.2 30 天自动清理已实现（notes.tsx 启动加载时永久删除 deletedAt 超 30 天的记录）。
 
   function exitSelect() {
     setSelectMode(false);

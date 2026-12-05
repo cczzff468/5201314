@@ -2758,12 +2758,12 @@ export function ChatPage({
 
     // 回复条数（本会话独立设置，发送时现场读取）：>1 时拼【连发短消息】指令；
     // v78 机主定的顺序：连发信息放在人设下面——经 buildPersonaPrompt 的 afterPersona 拼进人设块正下方
-    //（原来拼在 system 最末尾），人设 → 连发 → 读懂拼音缩写 → 沉浸规则自然衔接；
+    //（原来拼在 system 最末尾），人设 → 连发 → 沉浸规则自然衔接（v4.9.2 拼音缩写条目已删）；
     // 特殊消息规则（红包/转账/亲属卡/位置/表情包标记 + 表情包 ID 清单）随表情包清单一起注入；
     // 我发给 AI 的待处理红包/转账/亲属卡 → 注入处理动作规则与待处理清单（AI 用 [领取红包:ID:…] 等标记处理）
     const replyCount = getReplyCount(sessionKey);
     // v78 机主定的顺序：连发信息放在人设下面——经 buildPersonaPrompt 的 afterPersona 拼进人设块正下方
-    //（原来拼在 system 最末尾），人设 → 连发 → 读懂拼音缩写 → 沉浸规则自然衔接
+    //（原来拼在 system 最末尾），人设 → 连发 → 沉浸规则自然衔接（v4.9.2 拼音缩写条目已删）
     const replyCountBlock = replyCount > 1 ? buildReplyCountPrompt(replyCount) : '';
     const stickers = loadStickers('wx');
     // 表情包开关（本会话独立，发送时现场读取；关闭后 AI 不发表情包也不发 emoji）

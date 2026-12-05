@@ -640,11 +640,27 @@ export function startBgSse(): void {
   ensureBgSse();
 }
 
+declare global {
+  interface Window {
+    /** v4.9.2 HMR 防泄漏守卫：挂在 window 上的接力长连接（热更换新不累积） */
+    __bgSseES?: EventSource | null;
+  }
+}
+
 function ensureBgSse(): void {
   if (sseStarted || typeof window === 'undefined' || typeof EventSource === 'undefined') return;
   sseStarted = true;
+  // v4.9.2 HMR 防泄漏：开发环境热更后本模块重评估（sseStarted 复位）——先关掉 window
+  // 上挂的旧连接再开新的，每次热更 = 换一条连接，不再多条累积占满浏览器对同源 6 条
+  // 连接池（多标签/多次热更后页面卡死的根因）。生产单次加载无影响。
+  try {
+    window.__bgSseES?.close();
+  } catch {
+    /* 旧连接已失效：忽略 */
+  }
   try {
     const es = new EventSource('/api/events');
+    window.__bgSseES = es;
     es.addEventListener('bg-pending', (ev) => {
       let key = '';
       try {

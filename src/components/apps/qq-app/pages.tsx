@@ -44,7 +44,7 @@ import { useWeatherSnapshot, weatherCodeInfo } from '../weather-core';
 import { useUnreadMap, qqUnreads as qqUnreadStore } from '@/lib/unread-store';
 import { useChatFlags, qqChatFlags as qqChatFlagsStore } from '@/lib/chat-flags';
 import { ChatToggle, type ChatSearchItem } from '../chat-settings';
-import { ContactTagChip, TagPickerSheet, useAssignedTag } from '../contact-groups-ui';
+import { ContactTagChip, TagPickerSheet, useAssignedTag, useContactGroupsStore } from '../contact-groups-ui';
 import { loadFavorites, removeFavorite, type MsgFavorite } from '@/lib/msg-favorites';
 import { LocalToast, useLocalToast } from '../page-toast';
 import { QqGroupAvatar, qqGroupRowId } from '../qq-group';
@@ -57,8 +57,6 @@ import { qqBotLoginSnapshot } from '@/lib/ios/qq-connect';
 import { LS_FRIEND_LIKE, LS_SESSION, QQMsg, QQUser, QQ_BLUE, TAB_ACTIVE, bondDays, compressImageFile, fmtChatTime, fmtListTime, loadBondStat, loadMsgs, lsMsgsKey, maskPhone, msgPreview, qqQueueDelete, readQqClapText, saveMsgs, writeQqClapText } from './core';
 import { LoginScreen } from './login';
 import { OnlineBadge, QqAvatar, QqBadgeWall, QqCheckinPills, QqHeader, QqSearch } from './widgets';
-// v4.8.1 联系人自定义分组（QQ「分组」tab 内嵌；与微信共用同一组件）
-import { CustomGroupSections } from '../contact-groups-ui';
 
 // ---------------- 好友标识页（聊天页消息区左滑进入） ----------------
 
@@ -1752,6 +1750,7 @@ export function ContactsPage({
   onOpenNewFriends,
   newFriendsUnread = 0,
   onOpenGroup,
+  onOpenTags,
   onToast,
 }: {
   me: QQUser;
@@ -1769,12 +1768,16 @@ export function ContactsPage({
   newFriendsUnread?: number;
   /** 打开某个 QQ 群聊 */
   onOpenGroup: (g: ChatGroup) => void;
+  /** v4.9.2 进入标签页（分组管理收敛到 标签页 → 分组详情页；联系人页不再展开分组） */
+  onOpenTags: () => void;
   onToast: (m: string) => void;
 }) {
   const [q, setQ] = useState('');
   const [tab, setTab] = useState<CtTab>('分组');
   const [expandSpecial, setExpandSpecial] = useState(false);
   const [expandFriends, setExpandFriends] = useState(true);
+  // v4.9.2 标签库（联系人自定义分组）：「标签」入口行的标签计数（只读）
+  const tagStore = useContactGroupsStore('qq');
   // QQ 群聊（联系人 › 群聊 tab；tab 切换会重挂载本页，现场读取即最新）
   const chatGroups = useMemo(() => listChatGroups('qq'), []);
   const filteredGroups = useMemo(() => {
@@ -1870,6 +1873,26 @@ export function ContactsPage({
 
         {tab === '分组' && (
           <div className={liquid ? 'lg-panel mx-2.5 mt-2.5 overflow-hidden' : retro ? 'mx-2 mt-2 rt-panel overflow-hidden' : ''}>
+            {/* v4.9.2 标签入口行（机主令「分组不要显示在联系人界面」）：分组展示/新建
+                全部收敛到标签页；本行 = 唯一入口（点进标签页 → 分组详情页管理成员） */}
+            <button
+              type="button"
+              data-testid="qq-ct-tags-entry"
+              onClick={onOpenTags}
+              className="flex w-full items-center gap-3 border-b border-black/[0.05] px-4 py-3.5 text-left active:bg-black/[0.04] dark:border-white/[0.06] dark:active:bg-white/[0.05]"
+            >
+              <span
+                className="grid h-[26px] w-[26px] shrink-0 place-items-center rounded-[8px] bg-[#1E6FFF]/[0.12] text-[#1E6FFF] dark:bg-[#4AA3FF]/[0.16] dark:text-[#4AA3FF]"
+                aria-hidden="true"
+              >
+                <Tag className="h-[16px] w-[16px]" strokeWidth={2.1} />
+              </span>
+              <span className="text-[16px] font-medium">标签</span>
+              {tagStore.groups.length > 0 && (
+                <span className="text-[13px] text-black/30 dark:text-white/30">{tagStore.groups.length} 个</span>
+              )}
+              <ChevronRight className="ml-auto h-5 w-5 text-black/25 dark:text-white/25" aria-hidden="true" />
+            </button>
             {/* 特别关心 */}
             <button
               type="button"
@@ -1944,15 +1967,6 @@ export function ContactsPage({
                 ))}
               </>
             )}
-            {/* v4.8.1 自定义分组（机主令「QQ和微信联系人界面添加一个分组，可以自定义分组」）：
-                分组头（折叠/计数/重命名/管理成员/删除）＋成员行＋新建分组行；
-                弹层与管理逻辑全在 CustomGroupSections 内部（QQ/微信共用同一组件） */}
-            <CustomGroupSections
-              app="qq"
-              friends={friends}
-              onOpenProfile={onOpenProfile}
-              renderAvatar={(c) => <QqAvatar src={c.avatar} alt={c.name} size={42} />}
-            />
           </div>
         )}
 

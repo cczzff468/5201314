@@ -157,18 +157,6 @@ export function assignContactGroup(app: ContactGroupApp, contactId: string, grou
   persist(app, store);
 }
 
-/** 批量设置（成员管理 sheet 保存用：把整组名单一次性写入） */
-export function setGroupMembers(app: ContactGroupApp, groupId: string, memberIds: string[]): void {
-  const store = loadContactGroups(app);
-  if (!store.groups.some((x) => x.id === groupId)) return;
-  const set = new Set(memberIds);
-  for (const cid of Object.keys(store.assignments)) {
-    if (store.assignments[cid] === groupId && !set.has(cid)) delete store.assignments[cid];
-  }
-  for (const cid of set) store.assignments[cid] = groupId;
-  persist(app, store);
-}
-
 /** 分组按 order 升序 */
 export function orderedGroups(app: ContactGroupApp): CustomContactGroup[] {
   return loadContactGroups(app).groups.slice().sort((a, b) => a.order - b.order);
@@ -186,11 +174,18 @@ export function onContactGroupsChanged(cb: () => void): () => void {
   return () => window.removeEventListener(CHANGED_EVENT, cb as EventListener);
 }
 
-/** 请求打开「新建分组」弹层（微信「标签」行等外部入口触发；分组区监听） */
-export function requestCreateContactGroup(app: ContactGroupApp): void {
-  try {
-    window.dispatchEvent(new CustomEvent('contact-groups-create-req', { detail: { app } }));
-  } catch {
-    /* 静默 */
-  }
+/**
+ * 内置标签语义键（v4.9.2）：播种时默认标签 order 恒为 1~5（全部/好友/工作/群聊/服务号），
+ * 自建分组 order = Date.now() 恒大于 5 —— 因此 order 1~5 即内置标签的稳定标识（改名不变语义，
+ * 删掉后重建的同名标签 = 普通自定义标签）。微信液体玻璃/iOS 主题分类标签栏据此映射过滤语义。
+ */
+export type BuiltinTagKind = 'all' | 'friends' | 'work' | 'groups' | 'officials';
+
+export function builtinTagKindOf(g: CustomContactGroup): BuiltinTagKind | null {
+  if (g.order === 1) return 'all';
+  if (g.order === 2) return 'friends';
+  if (g.order === 3) return 'work';
+  if (g.order === 4) return 'groups';
+  if (g.order === 5) return 'officials';
+  return null;
 }

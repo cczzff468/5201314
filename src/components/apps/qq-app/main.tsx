@@ -36,7 +36,7 @@ import { updateContact } from '@/lib/ios/contacts-store';
 // 【20-d】补充流式分段 carry-over 工具（splitUnfinishedPhotoTag/stripUnfinishedPhotoTag）：
 // 流式把 [图片:xxx] 标签切成两段时跨段拼接还原 + 尾部半截标签兜底剥除（与微信/信息端同口径）
 import { genId } from '@/lib/ios/db';
-import { contactByRef, displayNameOf, liveAvatarOf } from '@/lib/contacts';
+import { contactByRef, displayNameOf, isFriendIn, liveAvatarOf } from '@/lib/contacts';
 import type { ContactRecord } from '@/lib/contacts';
 import { addFriendReq, isFriendDeleted, loadFriendReqs, rejectFriendReq, removeFriendByUser, restoreFriendship, setFriendReqStatus, SOURCE_SEARCH_QQ, subscribeFriendReqs, charWelcomeReplyToApply, processAltFriendReq, clearFriendDelState, FRIEND_STATE_APPLIED_EVENT, type FriendReqEntry, type FriendReqExtras } from '@/lib/ios/friend-state';
 import { setUserBlock } from '@/lib/ios/block-state';
@@ -55,6 +55,9 @@ import { pushScreen, virtualBack } from '@/lib/ios/virtual-back';
 import { ChatPage } from './chat-page';
 import { LS_QQ_CHECKIN, LS_WALLET, LS_WALLET_BILLS, LS_WALLET_CARDS, LS_ZONE_COMMENTS, LS_ZONE_LIKES, LS_ZONE_POSTS, QQUser, RtTabIconOf, TAB_ACTIVE, bumpQqSessionEpoch, consumedQqAiEvents, expireStaleSingleCards, loadMsgs, qqQueuedTurns, queuedTurnsKey, saveMsgs } from './core';
 import { AddFriendPage, ApplyFriendPage, ContactsPage, DiscoverPage, FriendBondPage, FriendProfilePage, FriendReqDetailPage, LS_CHAT_HIDDEN, MeDrawer, MessagesPage, NewFriendsPage, ProfilePage, QqFavoritesPage, QqSearchPage, SecurityPage, SettingsPage, qqUnreads } from './pages';
+// v4.9.2 联系人标签页（分组详情页共用组件；分组不再在联系人页展开）
+import { ContactTagsPage } from '../contact-groups-ui';
+import { ensureDefaultTags } from '@/lib/ios/contact-groups';
 import { QqStickersPage } from './stickers';
 // v22 接入QQ 迁到 设置 → 云端助手 → 真机接入（qq-app/connect 不再由本文件引用）
 import { LS_VAULT_EARN, QQ_LS_PAY_PWD_LOCK } from './wallet';
@@ -91,7 +94,8 @@ export type MainRoute =
   | { page: 'group-chat'; groupId: string }
   | { page: 'group-info'; groupId: string }
   | { page: 'album'; albumContactId: string; albumTitle: string }
-  | { page: 'vision-log'; logContactId: string; logTitle: string };
+  | { page: 'vision-log'; logContactId: string; logTitle: string }
+  | { page: 'contact-tags' };
 
 /** v4.9.0 路由深比较（导航栈判重/陈旧判定用：page 相同 + 业务参数相同） */
 function routeEq(a: MainRoute | undefined, b: MainRoute | undefined): boolean {
@@ -165,6 +169,10 @@ export function MainScreen({
       'app:qq',
     );
   }, [route]);
+  // v4.9.2 播种默认标签（全部/好友/工作/群聊/服务号；幂等，删了不复活）——标签页/分组详情页数据源
+  useEffect(() => {
+    ensureDefaultTags('qq');
+  }, []);
   /** Task 28-b 资料页通话桥：好友资料页「音视频通话」ActionSheet 选语音/视频后暂存待拨通话——
    *  宿主关资料页并路由到对应聊天页时下发，ChatPage 挂载后消费拨号（openVoiceCall 全链路） */
   const [pendingCall, setPendingCall] = useState<{ contactId: string; media: 'voice' | 'video' } | null>(null);
@@ -866,6 +874,17 @@ export function MainScreen({
           title={route.logTitle}
           onClose={virtualBack}
         />
+      ) : route.page === 'contact-tags' ? (
+        /* v4.9.2 联系人「标签」页（机主令：分组收敛到 标签页 → 分组详情页；点成员进资料页） */
+        <ContactTagsPage
+          app="qq"
+          friend={null}
+          friends={contacts.filter((c) => c.kind !== 'user' && isFriendIn(c, 'qq'))}
+          onOpenProfile={(c) => setRoute({ page: 'friend-profile', contactId: c.id })}
+          onBack={virtualBack}
+          onToast={showToast}
+          renderAvatar={(src, alt, size) => <QqAvatar src={src} alt={alt} size={size} />}
+        />
       ) : route.page === 'tabs' || staleGroupRoute || staleZonePeer ? (
         <>
           <div className="min-h-0 flex-1 overflow-hidden pt-[54px]">
@@ -898,6 +917,7 @@ export function MainScreen({
                 onOpenNewFriends={() => setRoute({ page: 'newfriends' })}
                 newFriendsUnread={qqReqs.filter((r) => r.unread).length}
                 onOpenGroup={openGroupOf}
+                onOpenTags={() => setRoute({ page: 'contact-tags' })}
                 onToast={showToast}
               />
             )}

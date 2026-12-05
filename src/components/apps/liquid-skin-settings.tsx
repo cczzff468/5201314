@@ -4,28 +4,26 @@
  * 液态玻璃主题 · 皮肤设置（本轮重构：独立整页 → 主题页内联收缩面板）
  * ---------------------------------------------------------------------------
  * 位置：主题页 › 液态玻璃主题卡下方（LiquidSkinPanel，无独立界面）。
- * 形态：三段可收缩区块（点标题行展开/收起，默认全部收起，简约）——
+ * 形态：两段可收缩区块（点标题行展开/收起，默认全部收起，简约）——
  *  1. 聊天顶栏名字：四种模式（名字 / 头像+名字 / 双头像 / 双头像+名字），
  *     每格带迷你预览；双头像模式可自定义中间文字；头像+名字模式可隐藏名字。
- *  2. （仅微信）分类标签文字：五个输入框（空 = 默认文字）。
- *  3. （仅微信）列表小组件：网易云音乐 / 日历 / 自定义 CSS。
+ *  2. （仅微信）列表小组件：网易云音乐 / 日历 / 自定义 CSS。
+ *  （v4.9.2：分类标签文字自定义已退役——分类标签栏与联系人自定义分组合并，
+ *   tab 文字 = 标签库标签名，管理入口在 微信通讯录›标签）
  *
  * 修改即时写入 useSettings.setLiquidSkin（App 隔离）并持久化，聊天页/列表实时跟随。
  */
 import { useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { CalendarDays, Camera, Check, ChevronRight, LayoutGrid, Music2, Paintbrush, PanelTop, RotateCcw, Tags, X } from 'lucide-react';
+import { CalendarDays, Camera, Check, ChevronRight, LayoutGrid, Music2, Paintbrush, PanelTop, X } from 'lucide-react';
 import { Switch } from '@/components/ui/switch';
 import { useSettings } from '@/lib/ios/store';
 import { fileToAvatarDataUrl } from '@/lib/ios/avatar-upload';
 import {
   LIQUID_CUSTOM_WIDGET_EXAMPLE,
   LIQUID_HEADER_MODE_LABEL,
-  LIQUID_TABS,
-  liquidTabLabel,
   type LiquidHeaderMode,
   type LiquidSkinSettings,
-  type LiquidTabKey,
 } from '@/lib/ios/liquid-skin';
 import type { BubbleAppId } from '@/lib/ios/bubble-style';
 
@@ -234,18 +232,14 @@ export function LiquidSkinPanel({ app, onToast, wxMe }: LiquidSkinPanelProps) {
 
   const skin: LiquidSkinSettings = liquidSkin[app];
 
-  /** 三段区块独立收缩（默认全收起，简约） */
-  const [sec, setSec] = useState<'header' | 'tabs' | 'widgets' | null>(null);
-  const toggle = (k: 'header' | 'tabs' | 'widgets') => setSec((v) => (v === k ? null : k));
+  /** 两段区块独立收缩（默认全收起，简约；v4.9.2 分类标签文字段已退役） */
+  const [sec, setSec] = useState<'header' | 'widgets' | null>(null);
+  const toggle = (k: 'header' | 'widgets') => setSec((v) => (v === k ? null : k));
 
   const patch = (p: Partial<LiquidSkinSettings>) => setLiquidSkin(app, p);
-  const patchTab = (key: LiquidTabKey, v: string) => {
-    patch({ tabLabels: { ...skin.tabLabels, [key]: v } });
-  };
 
   const modes = Object.keys(LIQUID_HEADER_MODE_LABEL) as LiquidHeaderMode[];
   const isWx = app === 'wx';
-  const customTabCount = LIQUID_TABS.filter((t) => (skin.tabLabels[t.key] ?? '').length > 0).length;
   const widgetOnCount = [skin.widgetMusic, skin.widgetCalendar, skin.widgetCustom].filter(Boolean).length;
 
   return (
@@ -327,46 +321,7 @@ export function LiquidSkinPanel({ app, onToast, wxMe }: LiquidSkinPanelProps) {
         <p className="mt-1.5 px-1 text-[11px] leading-tight text-black/35 dark:text-white/35">仅液态主题聊天页生效；群聊保持群名。</p>
       </CollapseSection>
 
-      {/* ---------- 2. 分类标签文字（仅微信） ---------- */}
-      {isWx && (
-        <CollapseSection
-          testId="liquid-sec-tabs"
-          accent={meta.accent}
-          icon={<Tags className="h-[15px] w-[15px]" style={{ color: meta.accent }} strokeWidth={2.1} aria-hidden="true" />}
-          title="分类标签文字"
-          summary={customTabCount > 0 ? `已自定义 ${customTabCount} 项` : '默认'}
-          open={sec === 'tabs'}
-          onToggle={() => toggle('tabs')}
-        >
-          <div className="space-y-2">
-            {LIQUID_TABS.map((t) => (
-              <div key={t.key} className="flex items-center gap-2.5">
-                <span className="w-[46px] shrink-0 text-[12.5px] text-black/45 dark:text-white/45">{t.fallback}</span>
-                <input
-                  data-testid={`liquid-tab-${t.key}`}
-                  value={skin.tabLabels[t.key] ?? ''}
-                  onChange={(e) => patchTab(t.key, e.target.value.slice(0, 12))}
-                  placeholder={`默认「${t.fallback}」`}
-                  className="h-9 min-w-0 flex-1 rounded-[10px] bg-black/[0.04] px-3 text-[14px] text-black/85 outline-none placeholder:text-black/25 focus:ring-2 focus:ring-black/[0.08] dark:bg-white/[0.08] dark:text-white/90 dark:placeholder:text-white/25 dark:focus:ring-white/[0.12]"
-                />
-                {(skin.tabLabels[t.key] ?? '').length > 0 && (
-                  <button
-                    type="button"
-                    aria-label={`恢复${t.fallback}默认文字`}
-                    onClick={() => patchTab(t.key, '')}
-                    className="flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full bg-black/20 text-white active:bg-black/35 dark:bg-white/25"
-                  >
-                    <RotateCcw className="h-[10px] w-[10px]" strokeWidth={2.6} />
-                  </button>
-                )}
-              </div>
-            ))}
-          </div>
-          <p className="mt-1.5 px-1 text-[11px] leading-tight text-black/35 dark:text-white/35">留空即用默认文字。</p>
-        </CollapseSection>
-      )}
-
-      {/* ---------- 3. 列表小组件（仅微信） ---------- */}
+      {/* ---------- 2. 列表小组件（仅微信） ---------- */}
       {isWx && (
         <CollapseSection
           testId="liquid-sec-widgets"
@@ -507,10 +462,4 @@ export function LiquidSkinPanel({ app, onToast, wxMe }: LiquidSkinPanelProps) {
       )}
     </div>
   );
-}
-
-/** 分类标签生效文字（会话列表渲染用；从 store 读） */
-export function useWxTabLabels(): (key: LiquidTabKey) => string {
-  const skin = useSettings((s) => s.liquidSkin.wx);
-  return (key: LiquidTabKey) => liquidTabLabel(skin, key);
 }

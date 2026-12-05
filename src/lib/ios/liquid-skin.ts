@@ -9,8 +9,9 @@
  *     - avatarName 头像 + 名字（名字可关 → 只剩头像）
  *     - dual       双头像（TA 的 + 我的），中间可插自定义文字（可空 = 只有两个头像）
  *     - dualName   双头像 + 中间文字 + TA 的名字
- *  2. 微信会话列表分类标签文字可自定义（空 = 默认 全部/好友/工作/群聊/服务号）
- *  3. 微信会话列表搜索框下可开三个小组件：网易云音乐（装饰性播放器）/ 日历 / 自定义 CSS 内容
+ *  2. 微信会话列表搜索框下可开三个小组件：网易云音乐（装饰性播放器）/ 日历 / 自定义 CSS 内容
+ *     （v4.9.2：分类标签文字自定义已退役——分类标签栏与联系人自定义分组合并，
+ *      tab 文字 = 标签库标签名，管理入口在 通讯录›标签）
  *
  * 持久化：zustand useSettings → IndexedDB settings.liquidSkin（与 bubbleStyle 分键互不影响）。
  */
@@ -18,18 +19,6 @@ import type { BubbleAppId } from './bubble-style';
 
 /** 聊天页顶栏名字区模式 */
 export type LiquidHeaderMode = 'text' | 'avatarName' | 'dual' | 'dualName';
-
-/** 微信会话列表分类标签（可自定义文字的五个键） */
-export type LiquidTabKey = 'all' | 'friends' | 'work' | 'groups' | 'officials';
-
-/** 分类标签默认文字（顺序即渲染顺序） */
-export const LIQUID_TABS: readonly { key: LiquidTabKey; fallback: string }[] = [
-  { key: 'all', fallback: '全部' },
-  { key: 'friends', fallback: '好友' },
-  { key: 'work', fallback: '工作' },
-  { key: 'groups', fallback: '群聊' },
-  { key: 'officials', fallback: '服务号' },
-];
 
 /** 单个 App 的液态玻璃皮肤设置 */
 export interface LiquidSkinSettings {
@@ -39,8 +28,6 @@ export interface LiquidSkinSettings {
   headerMiddleText: string;
   /** 头像+名字 模式是否显示名字（false = 只显示头像） */
   headerShowName: boolean;
-  /** 分类标签自定义文字（wx 专用；空串 = 用默认文字） */
-  tabLabels: Record<LiquidTabKey, string>;
   /** 会话列表小组件：网易云音乐 */
   widgetMusic: boolean;
   /** 网易云小组件顶部身份（头像+昵称）跟随微信登录账号（true = 跟随，false = 用自定义） */
@@ -61,7 +48,6 @@ export const DEFAULT_LIQUID_SKIN: LiquidSkinSettings = {
   headerMode: 'text',
   headerMiddleText: '',
   headerShowName: true,
-  tabLabels: { all: '', friends: '', work: '', groups: '', officials: '' },
   widgetMusic: false,
   musicFollowWx: true,
   musicName: '',
@@ -129,24 +115,16 @@ export const LIQUID_CUSTOM_WIDGET_EXAMPLE = `<style>
   <span class="liquid-demo-heart">💗</span>
 </div>`;
 
-/** 任意来源（IndexedDB 旧档/脏数据）→ 合法设置；不合法回默认 */
+/** 任意来源（IndexedDB 旧档/脏数据）→ 合法设置；不合法回默认（v4.9.2：tabLabels 已退役丢弃） */
 export function normalizeLiquidSkin(v: unknown): LiquidSkinSettings {
   const o = (v ?? {}) as Partial<LiquidSkinSettings>;
   const mode = o.headerMode;
-  const labels = (o.tabLabels ?? {}) as Record<string, unknown>;
   const str = (x: unknown, max = 60): string => (typeof x === 'string' ? x.slice(0, max) : '');
   return {
     headerMode:
       mode === 'avatarName' || mode === 'dual' || mode === 'dualName' ? mode : 'text',
     headerMiddleText: str(o.headerMiddleText, 24),
     headerShowName: o.headerShowName !== false,
-    tabLabels: {
-      all: str(labels.all, 12),
-      friends: str(labels.friends, 12),
-      work: str(labels.work, 12),
-      groups: str(labels.groups, 12),
-      officials: str(labels.officials, 12),
-    },
     widgetMusic: o.widgetMusic === true,
     musicFollowWx: o.musicFollowWx !== false,
     musicName: str(o.musicName, 24),
@@ -162,9 +140,9 @@ export type LiquidSkinConfig = Record<BubbleAppId, LiquidSkinSettings>;
 
 export function defaultLiquidSkinConfig(): LiquidSkinConfig {
   return {
-    wx: { ...DEFAULT_LIQUID_SKIN, tabLabels: { ...DEFAULT_LIQUID_SKIN.tabLabels } },
-    qq: { ...DEFAULT_LIQUID_SKIN, tabLabels: { ...DEFAULT_LIQUID_SKIN.tabLabels } },
-    sms: { ...DEFAULT_LIQUID_SKIN, tabLabels: { ...DEFAULT_LIQUID_SKIN.tabLabels } },
+    wx: { ...DEFAULT_LIQUID_SKIN },
+    qq: { ...DEFAULT_LIQUID_SKIN },
+    sms: { ...DEFAULT_LIQUID_SKIN },
   };
 }
 
@@ -176,10 +154,4 @@ export function normalizeLiquidSkinConfig(v: unknown): LiquidSkinConfig {
     qq: normalizeLiquidSkin(o.qq),
     sms: normalizeLiquidSkin(o.sms),
   };
-}
-
-/** 分类标签生效文字（自定义空串回默认） */
-export function liquidTabLabel(skin: LiquidSkinSettings, key: LiquidTabKey): string {
-  const custom = skin.tabLabels[key]?.trim();
-  return custom || LIQUID_TABS.find((t) => t.key === key)?.fallback || '';
 }
