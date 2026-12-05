@@ -5217,8 +5217,9 @@ export function QqGroupChatPage({
             data-testid="qq-groupchat-openinfo"
             className={
               liquid
-                ? /* 液态（与私聊同款）：群名玻璃胶囊包裹 */
-                  'lg-title ml-1 flex min-w-0 flex-1 items-center truncate rounded-full py-[4px] pl-[12px] pr-[16px] text-[15px] font-semibold active:opacity-60'
+                ? /* v4.8.1（机主令「QQ液体玻璃主题群聊界面，名字那里把椭圆形胶囊删除」）：
+                     群名改纯文字——去掉 lg-title 椭圆玻璃胶囊与圆角包裹，字号/点按反馈保留 */
+                  'ml-1 flex min-w-0 flex-1 items-center truncate text-[15px] font-semibold active:opacity-60'
                 : 'ml-1 flex min-w-0 flex-1 items-center active:opacity-60'
             }
           >

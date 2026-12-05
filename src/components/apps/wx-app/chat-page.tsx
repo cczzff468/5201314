@@ -182,7 +182,7 @@ import { DEFAULT_STICKER_GROUP_ID, loadStickers, newStickerId, saveStickers } fr
 import type { Sticker } from '@/lib/ios/stickers';
 // v73 AI 聊天悬浮小窗：顶栏「小窗模式」按钮入口（打开全局小窗并退出全屏聊天）
 import { openChatFloat } from '@/lib/ios/chat-float-store';
-import { consumeBgPending, onBgPageVisible, pullBgPending, registerBgSession, unregisterBgSession, type BgPendingItem } from '@/lib/ios/bg-turn';
+import { consumeBgPending, onBgPageVisible, pullBgPending, registerBgSession, unregisterBgSession, relayArriveBaseMs, type BgPendingItem } from '@/lib/ios/bg-turn';
 // v2.4.31 接力快照接管：正式投递入口清掉 bgsnap- 快照（快照与正式版本绝不共存）
 import { clearRelaySnaps } from '@/lib/ios/relay-snap';
 import { useChatFlags, NO_FLAGS, wxChatFlags as wxChatFlagsStore } from '@/lib/chat-flags';
@@ -2442,14 +2442,22 @@ export function ChatPage({
     // finalize 同语义）——单条(N=1)整条解析，多条(N>1)走稳定细切，不把整段挤成一个气泡
     const bgAsSingle = getReplyCount(sessionKey) <= 1;
     // 表情包需求兑底（enforcer）：接力回合拿不到原始 userMsg，用存储里最后一条我的消息近似
-    const lastUserText = [...loadMsgs(peer.id)].reverse().find((m) => m.role === 'me' && !m.recalled)?.content ?? '';
+    // （v4.8.1：同时取它的 time 作下钳——回复不得早于它回答的提问）
+    const lastUserMsg = [...loadMsgs(peer.id)].reverse().find((m) => m.role === 'me' && !m.recalled);
+    const lastUserText = lastUserMsg?.content ?? '';
     const bgStickers = stickersOn ? loadStickers('wx') : [];
-    const deliverOne = (rawText: string, asSingle: boolean) => {
+    const deliverOne = (rawText: string, asSingle: boolean, arrivedItem?: Pick<BgPendingItem, 'createdAt'>) => {
       // 与 finalize 同写法：动作标记可能已改状态（cur 变化先落盘），解析出的消息排队投递
       const enforced = ensureStickerDemand(lastUserText, rawText, rawText, bgStickers);
       // v2.4.46 排序根修：接力批同款单调哨兵——同步循环里逐条 Date.now() 同毫秒平局，
-      // 磁盘∥内存共享源合并时会把先发的段排到后发段后面；这里恒 +1 拉开
-      const bgBase = Math.max(Date.now(), bgLastT + 1);
+      // 磁盘∥内存共享源合并时会把先发的段排到后发段后面；这里恒 +1 拉开。
+      // v4.8.1 时间线根修：批基座改用【真实到达时刻】（item.createdAt 服务端入队时刻）而非
+      // 拉取投递时刻 Date.now()——否则先到的回复在重开 APP 时拿到更晚的时间戳，被排到
+      // 后到但先落库的主动消息下面（机主令「回复在下面、主动发来的在上面，弄反了」）。
+      const bgBase = Math.max(
+        arrivedItem ? relayArriveBaseMs(arrivedItem, (lastUserMsg?.time ?? 0) + 1) : Date.now(),
+        bgLastT + 1,
+      );
       const { msgs: built, cur, dirty } = buildReplyMsgs(enforced, asSingle, bgBase, ctx);
       if (built.length > 0) bgLastT = Math.max(...built.map((x) => x.time));
       if (dirty) saveMsgs(peer.id, cur);
@@ -2463,9 +2471,9 @@ export function ChatPage({
       // （机主令「绝对禁止把错误提示当 TA 的消息塞进气泡」）
       if (item.error === true) continue;
       if (item.single) {
-        deliverOne(item.texts.join(''), bgAsSingle);
+        deliverOne(item.texts.join(''), bgAsSingle, item);
       } else {
-        for (const t of item.texts) deliverOne(t, false);
+        for (const t of item.texts) deliverOne(t, false, item);
       }
     }
     // 空段保护：整批拉取都没解析出任何消息 → 静默收尾（新版不再落兜底占位文案：失败统一由

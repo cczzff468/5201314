@@ -70,6 +70,9 @@ import { AddFriendPage, ApplyFriendPage, FriendDetailPage, FriendReqDetailPage, 
 // v22 接入真机微信迁到 设置 → 云端助手 → 真机接入（wx-app/connect 不再由本文件引用）
 import { WxStickersPage } from './stickers';
 import { WxAvatar, WxLiquidWidgets, WxMenuRow, WxTileIcon } from './widgets';
+// v4.8.1 联系人自定义分组（通讯录内嵌；与 QQ 共用同一组件）
+import { CustomGroupSections } from '../contact-groups-ui';
+import { requestCreateContactGroup } from '@/lib/ios/contact-groups';
 // v4.5.0 虚拟返回栈：模拟页面入栈（系统返回键逐级后退——聊天设置→聊天→微信主界面→主屏）
 import { pushScreen } from '@/lib/ios/virtual-back';
 
@@ -1960,7 +1963,8 @@ export function MainScreen({
               />
               <WxMenuRow
                 label="标签"
-                onClick={() => showToast('「标签」暂未开放')}
+                testId="wx-tags-entry"
+                onClick={() => requestCreateContactGroup('wx')}
                 icon={
                   <WxTileIcon bg="#4D9CF8">
                     <Tag className="h-[21px] w-[21px]" strokeWidth={2} />
@@ -1997,6 +2001,18 @@ export function MainScreen({
                   openFriendDetail(contacts.find((c) => c.id === me.id) ?? meAsContact(me));
                 }}
                 icon={<WxAvatar src={me.avatar} alt={me.name} size={38} />}
+              />
+            </div>
+
+            {/* v4.8.1 自定义分组（机主令「QQ和微信联系人界面添加一个分组，可以自定义分组」）：
+                「标签」行请求新建；分组区在「我」与字母好友列表之间。组内成员仍照常出现在
+                字母区（微信原生通讯录语义：分组只是一种视角聚合，不隐藏默认列表） */}
+            <div className={liquid ? 'mx-2.5 mt-2.5 lg-panel overflow-hidden' : retro ? 'mt-2 rt-plain overflow-hidden' : 'mt-2 bg-white dark:bg-[#1A1A1A]'}>
+              <CustomGroupSections
+                app="wx"
+                friends={friends}
+                onOpenProfile={(c) => openFriendDetail(c)}
+                renderAvatar={(c) => <WxAvatar src={c.avatar} alt={c.name} size={40} />}
               />
             </div>
 

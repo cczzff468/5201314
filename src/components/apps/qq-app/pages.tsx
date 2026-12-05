@@ -56,6 +56,8 @@ import { qqBotLoginSnapshot } from '@/lib/ios/qq-connect';
 import { LS_FRIEND_LIKE, LS_SESSION, QQMsg, QQUser, QQ_BLUE, TAB_ACTIVE, bondDays, compressImageFile, fmtChatTime, fmtListTime, loadBondStat, loadMsgs, lsMsgsKey, maskPhone, msgPreview, qqQueueDelete, readQqClapText, saveMsgs, writeQqClapText } from './core';
 import { LoginScreen } from './login';
 import { OnlineBadge, QqAvatar, QqBadgeWall, QqCheckinPills, QqHeader, QqSearch } from './widgets';
+// v4.8.1 联系人自定义分组（QQ「分组」tab 内嵌；与微信共用同一组件）
+import { CustomGroupSections } from '../contact-groups-ui';
 
 // ---------------- 好友标识页（聊天页消息区左滑进入） ----------------
 
@@ -1913,6 +1915,15 @@ export function ContactsPage({
                 ))}
               </>
             )}
+            {/* v4.8.1 自定义分组（机主令「QQ和微信联系人界面添加一个分组，可以自定义分组」）：
+                分组头（折叠/计数/重命名/管理成员/删除）＋成员行＋新建分组行；
+                弹层与管理逻辑全在 CustomGroupSections 内部（QQ/微信共用同一组件） */}
+            <CustomGroupSections
+              app="qq"
+              friends={friends}
+              onOpenProfile={onOpenProfile}
+              renderAvatar={(c) => <QqAvatar src={c.avatar} alt={c.name} size={42} />}
+            />
           </div>
         )}
 

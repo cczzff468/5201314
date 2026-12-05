@@ -4959,3 +4959,17 @@ Task: ①「他主动发来消息会显示头像，我给他发信息然后再�
 - 【APK v110】build.gradle versionCode 109→110 / versionName 4.8.0；JDK21+SDK36+gradle assembleDebug BUILD SUCCESSFUL 35s/123 tasks（Java 四文件改动零错误编译验证）→ public/Cove.apk 7.8M（aapt2 实证 versionCode=110 versionName=4.8.0；cp 原地写保硬链——my-project/cove-run 两路径同 APK）；版本发布 app-version.ts 4.8.0/110 五条更新说明
 - [验证] lint 基线持平（6103 problems 全前基线，改动文件 bunx eslint 0 输出）；curl 实证 ①服务端 5023 字符头像落 sessionMetas 成功（旧限 2600 必拒）②/api/app-version 4.8.0/110 ③页面 200（48ms）；agent-browser 实证 ①injectChat(sms)+reportAppOpen(com.tencent.mobileqq,native-a11y) → AI 感知块 sms/wx 双通道均含「QQ（刚刚）」②聊天 kv 落 sys 行「我打开了QQ」（信息会话内）③同步回环（probe 文件 12s 内建+删双向）；浏览器崩溃一次（4G 内存压力下标签页 OOM）重开后全过
 - [commit] feat(v110): 回复通知头像根修(压缩预算链2600→24K/服务端30K) + 保活/守护通知文案换新+保活通知TA头像 + 真机QQ感知根修(通讯App通道隔离退役) + cove-run运行树固化(keeper守护+rsync同步自愈)
+
+---
+
+## v111 / 4.8.1（机主令四连：时间线倒挂根修 + 通知文案再换新 + QQ/微信联系人自定义分组 + 群聊名字去胶囊）
+
+Task: ①「发消息切后台等回复，又来主动消息，重开APP回复在下面、主动发来的在上面——弄反了」时间线根修 ②通知文案三连换新（小宝正在輸入中/使用工具统治世界/不萌则已一萌惊人）③「QQ和微信联系人界面添加一个分组，可以自定义分组」④「QQ液体玻璃主题群聊界面，名字那里把椭圆形胶囊删除」。
+
+- 【① 时间线倒挂根修·到达时刻】病根=三端 deliverBgItems 用 Date.now()（重开APP后的拉取投递时刻）作 buildReplyMsgs 的 baseTime——先到的回复 A（服务端入队 createdAt 早）在重开时拿到更晚的投递时间戳，被排到后到但先落库的主动消息 B 下面（B 走 ProactiveMsgWatcher 用真实发送时间落库）。修=新 relayArriveBaseMs（bg-turn 导出）：item.createdAt（服务端入队时刻）上钳 Date.now()（服务端时钟超前不给未来时间戳）+ 下钳本会话最后一条「我」的消息+1（回复不得早于提问）+ 调用方批哨兵 bgLastT/bgRelayLastT 保批内跨批单调；chat.tsx（补上原本没有的批哨兵）/wx deliverOne（加 arrivedItem 参数）/qq-app 三端统一接入
+- 【② 通知文案三连】ChatRelayService「你的宝宝正在回复⌯>𖥦<⌯💬」→「小宝正在輸入中^•𖥦<^੭」（正文 i love u〃•ω‹〃ovu cove 不变）；McpClientService「Cove 工具通道运行中/AI 可随时调用手机能力（通讯录/步数/音量等）」→「使用工具统治世界ᗜ𖥦ᗜ/不萌则已 一萌惊人⌯ᕑᗢᓫ⌯」；app-version 发布说明同步
+- 【③ QQ/微信联系人自定义分组】新 lib/ios/contact-groups.ts（idb-kv 持久化，app 命名空间隔离：QQ/WX 分组各自独立；groups+assignments 双表、创建/重命名/删除/成员批量写、contact-groups-changed 事件同步、contact-groups-create-req 外部新建请求）+ 共用组件 components/apps/contact-groups.tsx CustomGroupSections（可折叠分组头[计数 n/m]＋重命名✎/管理成员＋/删除🗑 三操作钮 + 成员行 + 新建分组行；NameSheet 输入弹层/MembersSheet 好友多选底部弹层/DeleteSheet 确认弹层）；QQ「联系人›分组」tab 我的好友后内嵌；WX 通讯录「我」与字母好友区之间内嵌＋「标签」行从 toast 暂未开放 改为 requestCreateContactGroup('wx') 直开新建弹层
+- 【④ QQ 液体玻璃群聊名字去胶囊】qq-group.tsx 顶栏群名按钮 liquid 分支去掉 lg-title 椭圆玻璃胶囊+rounded-full 包裹，改纯文字（text-[15px] font-semibold 保留）；私聊名字胶囊不受影响（机主只点名群聊界面）
+- 【APK v111】gradle BUILD SUCCESSFUL 33s（aapt2 实证 versionCode=111 versionName=4.8.1；cp 原地写保硬链双路径同 APK）；版本发布 app-version.ts 4.8.1/111 五条说明
+- [验证] eslint 改动文件 0 输出；页面 200；agent-browser 全链真跑通：QQ 登录（99111 首登写密）→联系人›分组→新建「我的宝们」→管理成员弹层勾选安安+乐乐→保存（2/2）→组内两行渲染；WX 登录（wechatPassword 种子）→通讯录 tab→分组区渲染（QQ 的组不串 WX=命名空间隔离实证）→「标签」行直开新建→「心上人」创建成功；环境坑：keeper rsync 批量推送后 cove-run HMR 状态损坏（页面无限整页重载、开屏永不结束——.next 旧 manifest 引用已删模块）→ rm -rf cove-run/.next + keeper 重启冷编译即愈；微信登录 QQ 密码已设时 wechatPassword 首登直写被拦（other 字段已设走不进首登分支）——种子场景直写 wechatPassword 解决
+- [commit] feat(v111): 接力回复时间线根修(relayArriveBaseMs到达时刻三端统一) + 通知文案三连(小宝輸入中/统治世界/一萌惊人) + QQ微信联系人自定义分组(共用组件+命名空间隔离) + QQ液体玻璃群聊名字去胶囊

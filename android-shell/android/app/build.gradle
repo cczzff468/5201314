@@ -14,8 +14,8 @@ android {
         applicationId "com.z.aiphone"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 110         // v110 = 4.8.0 回复通知头像根修+通知文案全套换新+真机QQ感知根修（机主令）：①回复通知头像断链根修——头像压缩预算 2600→24K 字符（旧版 96px 真照片 3~8K 一律超限被丢，后台回复通知只剩首字兑底图；主动消息 200K 预算所以一直正常），服务端 sessionMetas 上限 2600→30K，beacon meta/原生登记簿全部吃到真照片；②后台接力保活通知换新装「你的宝宝正在回复⌯>𖥦<⌯💬/i love u〃•ω‹〃ovu cove」+右侧 TA 圆形头像（noteLastChatSession 桥同步最近会话，ChatRelayService 按登记簿取真照片）；③常驻守护通知换新装「cove正在守护世界づ♡ど/一切順利好運常在」；④真机打开 QQ 聊天不显示「我打开了QQ」根修——JS 侧通讯 App 通道隔离退役（旧版 QQ/微信事件只显示给同通道会话），真机打开 QQ/微信与其他 App 同口径照显；v109 = 4.7.0 通知布局统一+微信自动接管+ClawBot美化
-        versionName "4.8.0"    // v4.8.0：回复通知头像根修(预算链) + 保活/守护通知文案换新 + 真机QQ感知根修
+        versionCode 111         // v111 = 4.8.1 时间线根修+通知文案再换新+联系人自定义分组+群聊名字去胶囊（机主令）：①后台接力回复时间戳改用服务端入队 createdAt（relayArriveBaseMs 三端统一：上钳当下/下钳我的消息+1/批哨兵单调）——先到的回复不再被排到后到先落库的主动消息下面（「回复在下面、主动发来的在上面，弄反了」根修）；②保活通知「小宝正在輸入中^•𖥦<^੭」+工具通道通知「使用工具统治世界ᗜ𖥦ᗜ/不萌则已 一萌惊人⌯ᕑᗢᓫ⌯」；③QQ/微信联系人自定义分组（新建/重命名/删除/移入移出/权重排序）；④QQ液体玻璃群聊成员名字去椭圆形胶囊改纯文字；v110 = 4.8.0 回复通知头像根修(预算链) + 保活/守护通知文案换新 + 真机QQ感知根修
+        versionName "4.8.1"    // v4.8.1：接力回复时间线根修 + 通知文案再换新 + 联系人自定义分组 + 群聊名字去胶囊
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

@@ -14,7 +14,7 @@ import { appendWithBoundary, markDeliverBoundary, markSessionFlushNow, peekPendi
 import { msgRowFadeClass } from '@/lib/ios/msg-fade';
 // v20 网站回复同步真机（开关读取）
 import { getWebsiteReplySync } from '@/lib/ios/website-reply-sync';
-import { consumeBgPending, onBgPageVisible, pullBgPending, registerBgSession, unregisterBgSession, type BgPendingItem } from '@/lib/ios/bg-turn';
+import { consumeBgPending, onBgPageVisible, pullBgPending, registerBgSession, unregisterBgSession, relayArriveBaseMs, type BgPendingItem } from '@/lib/ios/bg-turn';
 // v2.4.31 接力快照接管：正式投递入口清掉 bgsnap- 快照（快照与正式版本绝不共存）
 import { clearRelaySnaps } from '@/lib/ios/relay-snap';
 import { cleanTextForTts, stopSpeaking } from '@/lib/ios/tts-client';
@@ -3276,7 +3276,9 @@ export function ChatPage({
       // 接力 generate 存的是完整回复原文：按该会话自己的回复条数决定解析模式（与 finalize 同语义）
       const bgAsSingle = getReplyCount(sessionKey) <= 1;
       // 表情包需求兑底（enforcer）：接力回合拿不到原始 userMsg，用存储里最后一条我的消息近似
-      const lastUserText = [...loadMsgs(peer.id)].reverse().find((m) => m.role === 'me' && !m.recalled)?.content ?? '';
+      // （v4.8.1：同时取它的 time 作下钳——回复不得早于它回答的提问）
+      const lastUserMsg = [...loadMsgs(peer.id)].reverse().find((m) => m.role === 'me' && !m.recalled);
+      const lastUserText = lastUserMsg?.content ?? '';
       const bgStickers = stickersOn ? loadStickers('qq') : [];
       // v20 网站回复同步真机：接力投递（页面关着时完成的回复）同样收集镜像
       const bgRelayTexts: string[] = [];
@@ -3296,7 +3298,11 @@ export function ChatPage({
         if (item.error === true) continue;
         if (item.single) {
           const rawSingle = item.texts.join('');
-          const r = buildReplyMsgs(ensureStickerDemand(lastUserText, rawSingle, rawSingle, bgStickers), bgAsSingle, Math.max(Date.now(), bgRelayLastT + 1), uid(), 0); // v2.4.46：接力批单调哨兵
+          // v4.8.1 时间线根修：批基座改用【真实到达时刻】（item.createdAt 服务端入队时刻）而非
+          // 拉取投递时刻 Date.now()——否则先到的回复在重开 APP 时拿到更晚的时间戳，被排到
+          // 后到但先落库的主动消息下面（机主令「回复在下面、主动发来的在上面，弄反了」）
+          const arrivedBase = Math.max(relayArriveBaseMs(item, (lastUserMsg?.time ?? 0) + 1), bgRelayLastT + 1);
+          const r = buildReplyMsgs(ensureStickerDemand(lastUserText, rawSingle, rawSingle, bgStickers), bgAsSingle, arrivedBase, uid(), 0); // v2.4.46 接力批单调哨兵 + v4.8.1 到达时刻
           if (r.msgs.length > 0) bgRelayLastT = Math.max(bgRelayLastT, ...r.msgs.map((x) => x.time));
           if (r.dirty) saveMsgs(peer.id, r.cur);
           collectRelay(r.msgs);
@@ -3305,7 +3311,8 @@ export function ChatPage({
         } else {
           const fullMulti = item.texts.join('');
           for (const t of item.texts) {
-            const r = buildReplyMsgs(ensureStickerDemand(lastUserText, fullMulti, t, bgStickers), false, Math.max(Date.now(), bgRelayLastT + 1), uid(), 0); // v2.4.46：接力批单调哨兵
+            const segBase = Math.max(relayArriveBaseMs(item, (lastUserMsg?.time ?? 0) + 1), bgRelayLastT + 1);
+            const r = buildReplyMsgs(ensureStickerDemand(lastUserText, fullMulti, t, bgStickers), false, segBase, uid(), 0); // v2.4.46 接力批单调哨兵 + v4.8.1 到达时刻
             if (r.msgs.length > 0) bgRelayLastT = Math.max(bgRelayLastT, ...r.msgs.map((x) => x.time));
             if (r.dirty) saveMsgs(peer.id, r.cur);
             collectRelay(r.msgs);

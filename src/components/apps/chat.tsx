@@ -47,7 +47,7 @@ import { playNotifySound } from '@/lib/ios/notify-sound';
 import { appendWithBoundary, markDeliverBoundary, markSessionFlushNow, peekPendingMsgs, purgeDeliveryQueueByPrefix, sortMsgsByTime, scheduleAiDelivery, subscribeAiDelivery, subscribeAiDeliveryActive, isAiDelivering, typingDelayOf } from '@/lib/ios/ai-delivery';
 // v4.6.0 聊天消息行 CSS 淡入（收到即渲染配套；新到/回前台补投的消息行批量轻淡入）
 import { msgRowFadeClass } from '@/lib/ios/msg-fade';
-import { consumeBgPending, onBgPageVisible, peekBgBadgeCounts, pullBgPending, registerBgSession, unregisterBgSession, type BgPendingItem } from '@/lib/ios/bg-turn';
+import { consumeBgPending, onBgPageVisible, peekBgBadgeCounts, pullBgPending, registerBgSession, unregisterBgSession, relayArriveBaseMs, type BgPendingItem } from '@/lib/ios/bg-turn';
 // v2.4.31 接力快照接管：正式投递入口清掉 bgsnap- 快照（快照与正式版本绝不共存）
 import { clearRelaySnaps } from '@/lib/ios/relay-snap';
 import {
@@ -2740,7 +2740,14 @@ function ChatView({
       // 小助手会话同口径按设置连发——无人设不再恒单条）
       const bgAsSingle = getReplyCount(sessionKey) <= 1;
       // 表情包需求兜底（enforcer）：接力回合拿不到原始 userMsg，用存储里最后一条我的消息近似
-      const lastUserText = [...(loadMsgs(storageKey) ?? [])].reverse().find((m) => m.role === 'user' && !m.recalled)?.content ?? '';
+      // （v4.8.1：同时取它的 time 作下钳——回复不得早于它回答的提问）
+      const lastUserMsg = [...(loadMsgs(storageKey) ?? [])].reverse().find((m) => m.role === 'user' && !m.recalled);
+      const lastUserText = lastUserMsg?.content ?? '';
+      // v4.8.1 时间线根修（机主令「回复在下面、主动发来的在上面，弄反了」）：时间戳改用
+      // 【真实到达时刻】（item.createdAt 服务端入队时刻）而非拉取投递时刻（Date.now）——
+      // 否则先到的回复 A 在重开 APP 时拿到更晚的投递时间戳，被排到后到但先落库的
+      // 主动消息 B 下面（时间线倒挂）；批哨兵 bgLastT 保持批内/跨批单调。
+      let bgLastT = 0;
       for (const item of items) {
         // v2.4.48：错误占位项（后台生成 3 次重试全败的系统提示）绝不投递成聊天消息
         // （机主令「绝对禁止把错误提示当 role:assistant 塞进气泡」）
@@ -2748,16 +2755,18 @@ function ChatView({
         if (item.single) {
           // F1 兜底：接力文本非流式分段，但服务端截断可能留下尾部未闭合的照片标签起始——剥除防上屏
           const rawSingle = stripUnfinishedPhotoTag(item.texts.join(''));
-          bgEnqueueBatch(
-            buildReplyMsgs(ensureStickerDemand(lastUserText, rawSingle, rawSingle, smsStickers()), bgAsSingle, Date.now(), uid(), 0).msgs,
-          );
+          const arrivedBase = Math.max(relayArriveBaseMs(item, (lastUserMsg?.time ?? 0) + 1), bgLastT + 1);
+          const built = buildReplyMsgs(ensureStickerDemand(lastUserText, rawSingle, rawSingle, smsStickers()), bgAsSingle, arrivedBase, uid(), 0).msgs;
+          if (built.length > 0) bgLastT = Math.max(bgLastT, ...built.map((x) => x.time));
+          bgEnqueueBatch(built);
           flushPhotoJobs(bgEnqueueBatch); // 生图（锁脸）：接力回复里的照片标签同样异步生成投递
         } else {
           const fullMulti = item.texts.join('');
           for (const t of item.texts) {
-            bgEnqueueBatch(
-              buildReplyMsgs(ensureStickerDemand(lastUserText, fullMulti, stripUnfinishedPhotoTag(t), smsStickers()), false, Date.now(), uid(), 0).msgs,
-            );
+            const segBase = Math.max(relayArriveBaseMs(item, (lastUserMsg?.time ?? 0) + 1), bgLastT + 1);
+            const built = buildReplyMsgs(ensureStickerDemand(lastUserText, fullMulti, stripUnfinishedPhotoTag(t), smsStickers()), false, segBase, uid(), 0).msgs;
+            if (built.length > 0) bgLastT = Math.max(bgLastT, ...built.map((x) => x.time));
+            bgEnqueueBatch(built);
             flushPhotoJobs(bgEnqueueBatch); // 生图（锁脸）：接力回复里的照片标签同样异步生成投递
           }
         }

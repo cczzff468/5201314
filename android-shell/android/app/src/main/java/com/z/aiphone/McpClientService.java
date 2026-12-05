@@ -337,8 +337,8 @@ public class McpClientService extends Service {
         }
         Notification n = new NotificationCompat.Builder(this, CHANNEL_ID)
                 .setSmallIcon(android.R.drawable.presence_online)
-                .setContentTitle("Cove 工具通道运行中")
-                .setContentText("AI 可随时调用手机能力（通讯录/步数/音量等）")
+                .setContentTitle("使用工具统治世界ᗜ𖥦ᗜ")
+                .setContentText("不萌则已 一萌惊人⌯ᕑᗢᓫ⌯")
                 .setOngoing(true)
                 .setPriority(NotificationCompat.PRIORITY_LOW)
                 .build();

@@ -39,7 +39,7 @@ import android.os.Looper;
  * 取图链（NotifyAvatars.resolveLargeIcon 四级链：登记簿真照片 → 角色名首字 →
  * 内置默认头像）——最近聊天的角色键在登记簿里（聊天页挂载时 registerNotifyAvatar
  * 常驻登记），这里按「最近会话」取到后 setLargeIcon 圆形展示；文案换机主新令：
- * 标题「你的宝宝正在回复⌯>𖥦<⌯💬」/正文「i love u〃•ω‹〃ovu cove」。
+ * 标题「小宝正在輸入中^•𖥦<^੭」/正文「i love u〃•ω‹〃ovu cove」（v4.8.1 机主令再换新）。
  */
 public class ChatRelayService extends Service {
 
@@ -157,7 +157,7 @@ public class ChatRelayService extends Service {
                     ? new Notification.Builder(this, CHANNEL_ID)
                     : new Notification.Builder(getApplicationContext());
             b.setSmallIcon(R.drawable.ic_stat_cove)
-                    .setContentTitle("你的宝宝正在回复⌯>𖥦<⌯💬")
+                    .setContentTitle("小宝正在輸入中^•𖥦<^੭")
                     .setContentText("i love u〃•ω‹〃ovu cove")
                     .setPriority(Notification.PRIORITY_MIN)
                     .setOngoing(true)

@@ -747,6 +747,27 @@ async function fetchPendingOnce(sessionKey: string): Promise<BgPendingItem[]> {
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
 /**
+ * v4.8.1 时间线根修（机主令「他回复我的信息在下面，他主动发来的消息在上面，弄反了」）：
+ * 后台接力回复的落库时间戳必须用它【真实到达时刻】（服务端入队 createdAt），不能拿
+ * 「重开 APP 后拉取投递的时刻」（Date.now()）——否则先到的回复 A（createdAt 早）反而在
+ * 重开 APP 时拿到更晚的投递时间戳，被排到后到但先落库的主动消息 B 下面（时间线倒挂）。
+ * 三端 deliverBgItems 统一取本函数返回值作 buildReplyMsgs 的 baseTime：
+ * - 正常：item.createdAt（服务端入队时刻 = 回复真实到达时间）；
+ * - 上钳 Date.now()：服务端时钟超前时不落未来时间戳（后来的真实消息不会倒插到它前面）；
+ * - 下钳 floorMs（本会话最后一条「我」的消息 time + 1）：回复不得早于它回答的提问
+ *   （服务端时钟滞后时防倒挂到提问上面；floorMs 超过 now 时按 now 收口防未来时间戳）；
+ * - createdAt 缺失/异常：回落 Date.now()（与旧行为一致）。
+ * 批内单调（多条拆分逐条 +1ms）仍由 buildReplyMsgs 的 t += 1 与调用方批哨兵保证；
+ * 跨批单调由调用方 `Math.max(本值, 批上次末条 time + 1)` 兜底。
+ */
+export function relayArriveBaseMs(item: Pick<BgPendingItem, 'createdAt'>, floorMs: number): number {
+  const now = Date.now();
+  const arrived = typeof item.createdAt === 'number' && item.createdAt > 0 ? item.createdAt : now;
+  const floor = Math.min(floorMs, now); // 下钳自身不超 now（防「我的消息」时间戳异常超前把回复顶到未来）
+  return Math.max(Math.min(arrived, now), floor);
+}
+
+/**
  * 拉取本会话的接力消息（只读，不清除；调用方确认接手投递后需调 consumeBgPending 清除服务端队列）。
  * 聊天页挂载与回前台时调用；会话正有活跃流/投递时跳过（等下一轮回前台再拉，避免与新回复交错）。
  *
