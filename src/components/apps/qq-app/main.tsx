@@ -47,6 +47,11 @@ import { QqGroupChatPage, QqGroupCreatePage, QqGroupInfoPage } from '../qq-group
 import AlbumPage from '../album';
 import VisionLogPage from '../vision-log';
 import { dissolveGroup as dissolveGroupRecord, quitGroup as quitGroupRecord, getGroup, listGroups as listChatGroups, updateGroup as updateGroupRecord, type ChatGroup } from '@/lib/ios/groups';
+// v4.9.0 导航栈根修（机主令：对齐「单 Activity + Navigation Compose」——页面切换一律入虚拟栈，
+// 页内零返回代码，系统返回/手势由 virtual-back 框架逐层 pop；QQ 此前完全没接入，
+// 返回直接把整个 App 弹掉回主屏）
+import { pushScreen, virtualBack } from '@/lib/ios/virtual-back';
+import { ContactTagsPage } from '../contact-groups-ui';
 
 import { ChatPage } from './chat-page';
 import { LS_QQ_CHECKIN, LS_WALLET, LS_WALLET_BILLS, LS_WALLET_CARDS, LS_ZONE_COMMENTS, LS_ZONE_LIKES, LS_ZONE_POSTS, QQUser, RtTabIconOf, TAB_ACTIVE, bumpQqSessionEpoch, consumedQqAiEvents, expireStaleSingleCards, loadMsgs, qqQueuedTurns, queuedTurnsKey, saveMsgs } from './core';
@@ -68,6 +73,7 @@ export type MainRoute =
   | { page: 'chat'; contactId: string }
   | { page: 'bond'; contactId: string }
   | { page: 'friend-profile'; contactId: string }
+  | { page: 'friend-tags'; contactId: string }
   | { page: 'addfriend' }
   | { page: 'newfriends' }
   | { page: 'apply-friend'; contactId: string }
@@ -89,6 +95,26 @@ export type MainRoute =
   | { page: 'album'; albumContactId: string; albumTitle: string }
   | { page: 'vision-log'; logContactId: string; logTitle: string };
 
+/** v4.9.0 路由深比较（导航栈判重/陈旧判定用：page 相同 + 业务参数相同） */
+function routeEq(a: MainRoute | undefined, b: MainRoute | undefined): boolean {
+  if (!a || !b) return false;
+  if (a.page !== b.page) return false;
+  if (a.page === 'tabs' && b.page === 'tabs') return a.tab === b.tab;
+  if (a.page === 'chat' && b.page === 'chat') return a.contactId === b.contactId;
+  if (a.page === 'bond' && b.page === 'bond') return a.contactId === b.contactId;
+  if (a.page === 'friend-profile' && b.page === 'friend-profile') return a.contactId === b.contactId;
+  if (a.page === 'friend-tags' && b.page === 'friend-tags') return a.contactId === b.contactId;
+  if (a.page === 'apply-friend' && b.page === 'apply-friend') return a.contactId === b.contactId;
+  if (a.page === 'friend-req-profile' && b.page === 'friend-req-profile') return a.contactId === b.contactId;
+  if (a.page === 'friend-req' && b.page === 'friend-req') return a.reqId === b.reqId;
+  if (a.page === 'zone-peer' && b.page === 'zone-peer') return a.contactId === b.contactId;
+  if (a.page === 'group-chat' && b.page === 'group-chat') return a.groupId === b.groupId;
+  if (a.page === 'group-info' && b.page === 'group-info') return a.groupId === b.groupId;
+  if (a.page === 'album' && b.page === 'album') return a.albumContactId === b.albumContactId;
+  if (a.page === 'vision-log' && b.page === 'vision-log') return a.logContactId === b.logContactId;
+  return true; // 无参数页面（profile/search/wallet/…）：page 相同即相同
+}
+
 export function MainScreen({
   me,
   contacts,
@@ -106,6 +132,42 @@ export function MainScreen({
   onLoginAccount: (u: QQUser) => void;
 }) {
   const [route, setRoute] = useState<MainRoute>({ page: 'tabs', tab: '消息' });
+
+  // ---------------- v4.9.0 虚拟返回栈接入（导航栈根修，对齐 Navigation Compose） ----------------
+  // 机主令方案（单 Activity + Navigation Compose 的网页侧等价物）：QQ 内所有页面切换
+  // 一律走 setRoute（navigate）→ 本 effect 自动压一层虚拟栈；系统返回/手势 = 框架 pop
+  // 一层 → 回「进入该页时的来源页」；页内返回按钮统一 virtualBack()（与系统返回同源同栈），
+  // 页面零返回逻辑。层已陈旧（当前 route 已不是本层页面——被 tab 重置/旁路关闭）时 pop
+  // 返回 false 自动跳过——绝不出现「按返回直接跳回主界面」的跳层。
+  // suppressNextPush：pop 回来源页引发的重渲染不算新进入（virtual-back 的 popping 窗口
+  // 之外的第二道保险——不依赖 React 调度时机）。
+  const routeRef = useRef(route);
+  routeRef.current = route;
+  const prevRouteRef = useRef<MainRoute>({ page: 'tabs', tab: '消息' });
+  const navSeqRef = useRef(0);
+  const suppressNextPushRef = useRef(false);
+  useEffect(() => {
+    const from = prevRouteRef.current;
+    prevRouteRef.current = route;
+    if (route.page === 'tabs') return; // 根（三 tab）不入栈；tab 间切换也不入
+    if (routeEq(from, route)) return; // 同页同参（重复导航）不压层
+    if (suppressNextPushRef.current) {
+      suppressNextPushRef.current = false; // 弹栈回来源页的重渲染：只更新来源记录，不入栈
+      return;
+    }
+    const target = route;
+    const seq = (navSeqRef.current += 1);
+    pushScreen(
+      `qq-nav-${seq}-${route.page}`,
+      () => {
+        if (!routeEq(routeRef.current, target)) return false; // 陈旧层：当前已不是本层页面，跳过
+        suppressNextPushRef.current = true;
+        setRoute(from);
+        return true;
+      },
+      'app:qq',
+    );
+  }, [route]);
   /** Task 28-b 资料页通话桥：好友资料页「音视频通话」ActionSheet 选语音/视频后暂存待拨通话——
    *  宿主关资料页并路由到对应聊天页时下发，ChatPage 挂载后消费拨号（openVoiceCall 全链路） */
   const [pendingCall, setPendingCall] = useState<{ contactId: string; media: 'voice' | 'video' } | null>(null);
@@ -470,7 +532,7 @@ export function MainScreen({
           contacts={contacts}
           ownerName={ownerNameOf(chatPeer)}
           otherUnread={chatOtherUnread}
-          onBack={() => openTabs('消息')}
+          onBack={virtualBack} // v4.9.0：页内返回与系统返回同源（弹一层虚拟栈，回来源页）
           onOpenBond={() => setRoute({ page: 'bond', contactId: chatPeer.id })}
           onOpenFriendProfile={() => setRoute({ page: 'friend-profile', contactId: chatPeer.id })}
           onOpenGroup={(gid) => {
@@ -516,7 +578,7 @@ export function MainScreen({
         <FriendBondPage
           me={me}
           peer={chatPeer}
-          onBack={() => openChatOf(chatPeer)}
+          onBack={virtualBack}
           onOpenProfile={() => setRoute({ page: 'profile' })}
           onToast={showToast}
         />
@@ -524,7 +586,8 @@ export function MainScreen({
         <FriendProfilePage
           me={me}
           peer={chatPeer}
-          onBack={() => openTabs('联系人')}
+          onBack={virtualBack}
+          onOpenTags={() => setRoute({ page: 'friend-tags', contactId: chatPeer.id })}
           onOpenChat={() => openChatOf(chatPeer)}
           onOpenBond={() => setRoute({ page: 'bond', contactId: chatPeer.id })}
           onOpenZone={() => setRoute({ page: 'zone-peer', contactId: chatPeer.id })}
@@ -536,12 +599,38 @@ export function MainScreen({
           }}
           onToast={showToast}
         />
+      ) : route.page === 'friend-tags' ? (
+        (() => {
+          // v4.9.0 联系人详情页「标签」独立页（点标签换标签/长按管理/新建；与微信共用组件）
+          const target = contacts.find((c) => c.id === route.contactId) ?? null;
+          if (!target) {
+            return (
+              <div className="flex h-full flex-col bg-white pt-[54px] dark:bg-[#111214]">
+                <div className="relative flex h-12 shrink-0 items-center px-3">
+                  <button type="button" aria-label="返回" onClick={() => openTabs('联系人')} className="-ml-1 rounded-full p-1.5 active:bg-black/5">
+                    <ChevronLeft className="h-6 w-6" strokeWidth={2.2} />
+                  </button>
+                </div>
+                <p className="mt-16 text-center text-[13px] text-black/30 dark:text-white/30">该联系人不存在</p>
+              </div>
+            );
+          }
+          return (
+            <ContactTagsPage
+              app="qq"
+              friend={target}
+              onBack={virtualBack}
+              onToast={showToast}
+              renderAvatar={(src, alt, size) => <QqAvatar src={src} alt={alt} size={size} />}
+            />
+          );
+        })()
       ) : route.page === 'search' ? (
         <QqSearchPage
           me={me}
           contacts={contacts}
           groups={listChatGroups('qq')}
-          onClose={() => openTabs('消息')}
+          onClose={virtualBack}
           onOpenChat={openChatOf}
           onOpenGroup={openGroupOf}
           onAddFriend={() => setRoute({ page: 'addfriend' })}
@@ -551,7 +640,7 @@ export function MainScreen({
       ) : route.page === 'profile' ? (
         <ProfilePage
           me={me}
-          onBack={() => openTabs('消息')}
+          onBack={virtualBack}
           onOpenZone={() => setRoute({ page: 'zone', scope: 'mine', from: 'profile' })}
           onOpenSettings={() => setRoute({ page: 'settings' })}
           onOpenChat={meContact ? () => openChatOf(meContact) : () => showToast('找不到当前账号的联系人资料')}
@@ -562,7 +651,7 @@ export function MainScreen({
         <AddFriendPage
           me={me}
           contacts={contacts}
-          onBack={() => openTabs('联系人')}
+          onBack={virtualBack}
           onOpenApply={(c) => setRoute({ page: 'apply-friend', contactId: c.id })}
           onOpenReqDetail={(c) => setRoute({ page: 'friend-req-profile', contactId: c.id })}
           onOpenChat={openChatOf}
@@ -587,7 +676,7 @@ export function MainScreen({
             <FriendReqDetailPage
               req={null}
               contact={target}
-              onBack={() => setRoute({ page: 'addfriend' })}
+              onBack={virtualBack}
               onAccept={(r) => void acceptFriendReqAction(r)}
               onReject={rejectFriendReqAction}
               onBlock={blockFriendReqAction}
@@ -615,7 +704,7 @@ export function MainScreen({
             <ApplyFriendPage
               me={me}
               target={target}
-              onBack={() => setRoute({ page: 'addfriend' })}
+              onBack={virtualBack}
               onSend={(payload) => {
                 void (async () => {
                   const fresh = await handleApplySent(target, payload);
@@ -623,7 +712,7 @@ export function MainScreen({
                     // 发送后进申请详情（已同意 + 验证消息线程，AI 欢迎回复稍后到达）
                     setRoute({ page: 'friend-req', reqId: fresh.id });
                   } else {
-                    setRoute({ page: 'addfriend' });
+                    virtualBack(); // 发送失败退回好友列表（与页内返回同源弹栈）
                   }
                 })();
               }}
@@ -651,7 +740,7 @@ export function MainScreen({
             <FriendReqDetailPage
               req={req}
               contact={reqContact}
-              onBack={() => setRoute({ page: 'newfriends' })}
+              onBack={virtualBack}
               onAccept={(r) => void acceptFriendReqAction(r)}
               onReject={rejectFriendReqAction}
               onBlock={blockFriendReqAction}
@@ -665,7 +754,7 @@ export function MainScreen({
           me={me}
           contacts={contacts}
           reqs={qqReqs}
-          onBack={() => openTabs('联系人')}
+          onBack={virtualBack}
           onOpenAdd={() => setRoute({ page: 'addfriend' })}
           onOpenChat={openChatOf}
           onOpenApply={(c) => setRoute({ page: 'apply-friend', contactId: c.id })}
@@ -678,7 +767,7 @@ export function MainScreen({
           me={me}
           contacts={contacts}
           mineOnly={route.scope === 'mine'}
-          onBack={route.from === 'profile' ? () => setRoute({ page: 'profile' }) : () => openTabs('动态')}
+          onBack={virtualBack} // 弹栈自动回来源页（profile 语境→个人资料；动态 tab 语境→根）
           onCompose={() => setRoute({ page: 'zone-compose', scope: route.scope, from: route.from })}
           onToast={showToast}
           askOpen={askOpen}
@@ -692,7 +781,7 @@ export function MainScreen({
           me={me}
           contacts={contacts}
           owner={zonePeer}
-          onBack={() => setRoute({ page: 'friend-profile', contactId: zonePeer.id })}
+          onBack={virtualBack}
           onCompose={() => setRoute({ page: 'zone-compose' })}
           onToast={showToast}
           askOpen={false}
@@ -703,7 +792,7 @@ export function MainScreen({
       ) : route.page === 'zone-compose' ? (
         <WritePostPage
           me={me}
-          onBack={() => setRoute({ page: 'zone', scope: zoneScope, from: zoneFrom })}
+          onBack={virtualBack}
           onPublish={handlePublishZonePost}
           onToast={showToast}
         />
@@ -712,17 +801,17 @@ export function MainScreen({
           platform="qq"
           title="空间消息"
           notices={qqNoticesLive}
-          onBack={() => openTabs('动态')}
+          onBack={virtualBack}
           onReply={replyToQqNotice}
           renderAvatar={(src, name, size) => <QqAvatar src={src} alt={name} size={size} />}
         />
       ) : route.page === 'dress' ? (
         // 主题界面（个性装扮：顶部毛玻璃胶囊两个选择——主题 / 气泡）
-        <ThemeStylePage app="qq" title="个性装扮" onBack={() => openTabs('消息')} onToast={showToast} />
+        <ThemeStylePage app="qq" title="个性装扮" onBack={virtualBack} onToast={showToast} />
       ) : route.page === 'momentsSettings' ? (
         <MomentsSettingsPage
           app="qq"
-          onBack={() => openTabs('动态')}
+          onBack={virtualBack}
           onToast={showToast}
           onOpenPostNow={() => {
             setAskOpen(true);
@@ -730,26 +819,26 @@ export function MainScreen({
           }}
         />
       ) : route.page === 'wallet' ? (
-        <WalletPage me={me} onBack={() => openTabs('消息')} onToast={showToast} />
+        <WalletPage me={me} onBack={virtualBack} onToast={showToast} />
       ) : route.page === 'stickers' ? (
-        <QqStickersPage onBack={() => openTabs('消息')} onToast={showToast} />
+        <QqStickersPage onBack={virtualBack} onToast={showToast} />
       ) : route.page === 'favorites' ? (
-        <QqFavoritesPage onBack={() => openTabs('消息')} onToast={showToast} />
+        <QqFavoritesPage onBack={virtualBack} onToast={showToast} />
       ) : route.page === 'settings' ? (
         <SettingsPage
           me={me}
-          onBack={() => openTabs('消息')}
+          onBack={virtualBack}
           onOpenSecurity={() => setRoute({ page: 'security' })}
           onOpenDress={() => setRoute({ page: 'dress' })}
           onLogout={onLogout}
           onToast={showToast}
         />
       ) : route.page === 'security' ? (
-        <SecurityPage me={me} onBack={() => setRoute({ page: 'settings' })} onToast={showToast} onLoginOther={onLoginAccount} />
+        <SecurityPage me={me} onBack={virtualBack} onToast={showToast} onLoginOther={onLoginAccount} />
       ) : route.page === 'group-create' ? (
         <QqGroupCreatePage
           contacts={contacts}
-          onBack={() => openTabs('联系人')}
+          onBack={virtualBack}
           onCreated={(g) => setRoute({ page: 'group-chat', groupId: g.id })}
         />
       ) : route.page === 'group-info' && groupPeer ? (
@@ -757,7 +846,7 @@ export function MainScreen({
           key={`ginfo-${groupPeer.id}`}
           group={groupPeer}
           contacts={contacts}
-          onBack={() => setRoute({ page: 'group-chat', groupId: groupPeer.id })}
+          onBack={virtualBack}
           onUpdate={(patch) => patchGroup(groupPeer.id, patch)}
           onQuit={() => {
             quitGroupRecord(groupPeer.id);
@@ -778,7 +867,7 @@ export function MainScreen({
           me={{ id: me.id, name: me.name, avatar: me.avatar, realName: me.realName, nickname: me.nickname }}
           contacts={contacts}
           ownerLabelOf={ownerNameOf}
-          onBack={() => openTabs('消息')}
+          onBack={virtualBack}
           onUpdate={(patch) => patchGroup(groupPeer.id, patch)}
           onOpenInfo={() => setRoute({ page: 'group-info', groupId: groupPeer.id })}
           onQuit={() => {
@@ -797,7 +886,7 @@ export function MainScreen({
         <AlbumPage
           contactId={route.albumContactId}
           title={route.albumTitle}
-          onClose={() => openTabs('消息')}
+          onClose={virtualBack}
           allowEdit={route.albumContactId === me.id}
           onToast={showToast}
         />
@@ -805,7 +894,7 @@ export function MainScreen({
         <VisionLogPage
           contactId={route.logContactId}
           title={route.logTitle}
-          onClose={() => openTabs('消息')}
+          onClose={virtualBack}
         />
       ) : route.page === 'tabs' || staleGroupRoute || staleZonePeer ? (
         <>

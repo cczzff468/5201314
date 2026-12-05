@@ -75,6 +75,7 @@ import { CustomGroupSections } from '../contact-groups-ui';
 import { requestCreateContactGroup } from '@/lib/ios/contact-groups';
 // v4.5.0 虚拟返回栈：模拟页面入栈（系统返回键逐级后退——聊天设置→聊天→微信主界面→主屏）
 import { pushScreen } from '@/lib/ios/virtual-back';
+import { ContactTagsPage } from '../contact-groups-ui';
 
 // ---------------- 主界面（四 tab） ----------------
 
@@ -163,19 +164,27 @@ export function MainScreen({
   // 纪律 2：所有模拟页面一律走 pushScreen 入栈（返回只做弹栈+重渲染）。
   // popping 窗口内的重渲染不会误入栈（virtual-back 内部保证），各层 pop 幂等（重复
   // setState 同值无害），App 关闭时 store 侧按 'app:wechat' 整组清栈。
+  //
+  // v4.9.0 陈旧跳过（导航栈根修）：每层 pop 前先核对该层对应的页面状态还在——
+  // 页内按钮已关闭的层 pop 返回 false，弹栈循环自动跳过，不再吃一次空返回
+  //（此前「页内返回后再按系统返回 = 没反应按一次」的根源）。
 
   /** 子页面层：page 离开 main 即入栈；弹栈回「进入该页时的来源页」（朋友圈等
    *  多级链 moments→friendMoments→friendDetail 逐级退，不跳层） */
   const vPrevPage = useRef<Page>('main');
+  const pageRef = useRef<Page>('main');
+  pageRef.current = page;
   useEffect(() => {
     if (page === 'main') {
       vPrevPage.current = 'main';
       return;
     }
     const from = vPrevPage.current;
+    const target = page;
     pushScreen(
       'wx-page-' + page,
       () => {
+        if (pageRef.current !== target) return false; // 陈旧：该页已被页内按钮关闭
         setPage(from);
         return true;
       },
@@ -185,11 +194,15 @@ export function MainScreen({
   }, [page]);
 
   /** 聊天页层：chatPeer 非空（微信主界面 → 聊天界面）入栈；弹栈回会话列表 */
+  const chatPeerRef = useRef(chatPeer);
+  chatPeerRef.current = chatPeer;
   useEffect(() => {
     if (!chatPeer) return;
+    const targetId = chatPeer.id;
     pushScreen(
-      'wx-chat-' + chatPeer.id,
+      'wx-chat-' + targetId,
       () => {
+        if (chatPeerRef.current?.id !== targetId) return false;
         setChatPeer(null);
         return true;
       },
@@ -198,33 +211,44 @@ export function MainScreen({
   }, [chatPeer]);
 
   /** 群聊页层（groupPeer）/ 群子页（groupPage）/ 群聊信息浮层（groupInfoOpen） */
+  const groupPeerRef = useRef(groupPeer);
+  groupPeerRef.current = groupPeer;
   useEffect(() => {
     if (!groupPeer) return;
+    const targetId = groupPeer.id;
     pushScreen(
-      'wx-group-' + groupPeer.id,
+      'wx-group-' + targetId,
       () => {
+        if (groupPeerRef.current?.id !== targetId) return false;
         setGroupPeer(null);
         return true;
       },
       'app:wechat'
     );
   }, [groupPeer]);
+  const groupPageRef = useRef(groupPage);
+  groupPageRef.current = groupPage;
   useEffect(() => {
     if (!groupPage) return;
+    const target = groupPage;
     pushScreen(
       'wx-group-page-' + groupPage,
       () => {
+        if (groupPageRef.current !== target) return false;
         setGroupPage(null);
         return true;
       },
       'app:wechat'
     );
   }, [groupPage]);
+  const groupInfoOpenRef = useRef(groupInfoOpen);
+  groupInfoOpenRef.current = groupInfoOpen;
   useEffect(() => {
     if (!groupInfoOpen) return;
     pushScreen(
       'wx-group-info',
       () => {
+        if (!groupInfoOpenRef.current) return false;
         setGroupInfoOpen(false);
         return true;
       },
@@ -233,17 +257,39 @@ export function MainScreen({
   }, [groupInfoOpen]);
 
   /** 联系人详情页层（detail：聊天设置信息卡片 / 通讯录进入） */
+  const detailRef = useRef(detail);
+  detailRef.current = detail;
   useEffect(() => {
     if (!detail) return;
+    const targetId = detail.id;
     pushScreen(
-      'wx-detail-' + detail.id,
+      'wx-detail-' + targetId,
       () => {
+        if (detailRef.current?.id !== targetId) return false;
         setDetail(null);
         return true;
       },
       'app:wechat'
     );
   }, [detail]);
+
+  /** v4.9.0 详情页「标签」独立页层（点标签换标签/长按管理/新建；与 QQ 共用组件） */
+  const [tagsPeer, setTagsPeer] = useState<ContactRecord | null>(null);
+  const tagsPeerRef = useRef(tagsPeer);
+  tagsPeerRef.current = tagsPeer;
+  useEffect(() => {
+    if (!tagsPeer) return;
+    const targetId = tagsPeer.id;
+    pushScreen(
+      'wx-detail-tags-' + targetId,
+      () => {
+        if (tagsPeerRef.current?.id !== targetId) return false;
+        setTagsPeer(null);
+        return true;
+      },
+      'app:wechat'
+    );
+  }, [tagsPeer]);
 
   const [moments, setMoments] = useState<WxMoment[]>(() => loadMoments());
   /**
@@ -988,6 +1034,19 @@ export function MainScreen({
     setPage('friendDetail');
   }, []);
 
+  /** v4.9.0 详情页「标签」独立页（覆盖在详情页之上；返回回详情页） */
+  if (tagsPeer) {
+    return (
+      <ContactTagsPage
+        app="wx"
+        friend={tagsPeer}
+        onBack={() => setTagsPeer(null)}
+        onToast={showToast}
+        renderAvatar={(src, alt, size) => <WxAvatar src={src} alt={alt} size={size} />}
+      />
+    );
+  }
+
   if (page === 'friendDetail' && detail) {
     // Task 37 角色分支：详情页展示分支身份 + 提供删除入口（仅分支角色可见）
     const branchMeta = getBranchMeta(detail.id);
@@ -1003,6 +1062,7 @@ export function MainScreen({
             setDetail(null);
             setPage('main');
           }}
+          onOpenTags={() => setTagsPeer(detail)}
           onDeleteContact={
             detail.kind === 'user'
               ? undefined

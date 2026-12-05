@@ -211,6 +211,7 @@ import { QQ_QUICK_META, QqImageBubble, QqPlusGrid, QqStickerBubble, QqStickerPan
 import { ImagePendingBubble, ImageRegenOverlay, WxPhotoViewer } from '../photo-stack';
 import { canPay, executePayment, fmtMoney, gainToWallet, loadBankCards, loadPayPwd, loadWallet, methodLabel, round2 } from './wallet';
 import { QqAvatar, QqMetaUnderAvatar, QqMetaUnderBubble, QqQuoteThumb, qqMarkPeerRead } from './widgets';
+import { useVirtualLayer } from '@/lib/ios/virtual-back';
 
 /** 当前正在查看的 QQ 聊天（ChatPage 挂载时写入/卸载时清除）：AI 回复落盘时不在该会话 → 未读角标 +1 
  * （v1.9.27 任务10 拆分：全部读写都在 ChatPage 内，声明随迁至此） */
@@ -615,6 +616,20 @@ export function ChatPage({
   const [proactiveOpen, setProactiveOpen] = useState(false);
   /** 感知设置二级页开关（打字/电量/天气/日历/ActivityWatch 真机感知/看屏；按会话独立） */
   const [perceptionOpen, setPerceptionOpen] = useState(false);
+  // ---------------- v4.9.0 虚拟返回栈接入（对齐微信端 11 层：聊天设置→聊天→…逐级后退） ----------------
+  // 机主令导航栈根修：此前 QQ 聊天页全部二级页都没入栈——从聊天设置按系统返回直接把
+  // 整个 QQ App 弹回主屏。现在设置页及其全部二级页一律入栈（与 wx-app/chat-page 完全同款）。
+  useVirtualLayer(settingsOpen, 'qq-chat-settings', 'app:qq', () => setSettingsOpen(false));
+  useVirtualLayer(peerStatusOpen, 'qq-chat-peer-status', 'app:qq', () => setPeerStatusOpen(false));
+  useVirtualLayer(searchOpen, 'qq-chat-search', 'app:qq', () => setSearchOpen(false));
+  useVirtualLayer(bgOpen, 'qq-chat-bg', 'app:qq', () => setBgOpen(false));
+  useVirtualLayer(replyOpen, 'qq-chat-reply', 'app:qq', () => setReplyOpen(false));
+  useVirtualLayer(voiceOpen, 'qq-chat-voice', 'app:qq', () => setVoiceOpen(false));
+  useVirtualLayer(voiceFreqOpen, 'qq-chat-voice-freq', 'app:qq', () => setVoiceFreqOpen(false));
+  useVirtualLayer(translateOpen, 'qq-chat-translate', 'app:qq', () => setTranslateOpen(false));
+  useVirtualLayer(wbOpen, 'qq-chat-wb', 'app:qq', () => setWbOpen(false));
+  useVirtualLayer(proactiveOpen, 'qq-chat-proactive', 'app:qq', () => setProactiveOpen(false));
+  useVirtualLayer(perceptionOpen, 'qq-chat-perception', 'app:qq', () => setPerceptionOpen(false));
   // 感知预热：进入聊天即拉一次感知数据（天气/ActivityWatch/屏幕描述缓存），首轮对话就有数据
   useEffect(() => {
     void prewarmPerception(sessionKey);

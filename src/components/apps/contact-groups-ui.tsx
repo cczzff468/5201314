@@ -12,10 +12,12 @@
  * 数据见 lib/ios/contact-groups.ts（idb-kv 持久化 + 事件同步）。
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Check, ChevronDown, Pencil, Plus, Trash2, UserPlus, X } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Check, ChevronDown, ChevronLeft, ChevronRight, Pencil, Plus, Tag as TagIcon, Trash2, UserPlus, X } from 'lucide-react';
 import type { ContactRecord } from '@/lib/contacts';
+import { useChatSkin } from '@/lib/ios/chat-skin';
 import {
+  assignContactGroup,
   createContactGroup,
   deleteContactGroup,
   loadContactGroups,
@@ -373,5 +375,371 @@ export function CustomGroupSections({
           );
         })()}
     </>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// v4.9.0 联系人详情页「标签」（机主令：分组 = 分类标签，放在联系人详细界面）：
+// 标签成为独立界面（ContactTagsPage），长按删除、可换标签、可新建。
+// ---------------------------------------------------------------------------
+
+/** 标签配色（按名字哈希稳定取色；深浅两套，浅底深字） */
+const TAG_CHIP_COLORS: { bg: string; fg: string }[] = [
+  { bg: 'rgba(30,111,255,0.10)', fg: '#1E6FFF' },
+  { bg: 'rgba(7,193,96,0.10)', fg: '#07C160' },
+  { bg: 'rgba(250,81,81,0.10)', fg: '#FA5151' },
+  { bg: 'rgba(240,154,45,0.13)', fg: '#D9800E' },
+  { bg: 'rgba(139,87,255,0.10)', fg: '#8B57FF' },
+  { bg: 'rgba(0,176,180,0.10)', fg: '#00A0A4' },
+  { bg: 'rgba(240,112,138,0.12)', fg: '#E05C7E' },
+  { bg: 'rgba(90,144,80,0.13)', fg: '#4E8044' },
+];
+
+function tagColorOf(name: string): { bg: string; fg: string } {
+  let h = 0;
+  for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0;
+  return TAG_CHIP_COLORS[h % TAG_CHIP_COLORS.length];
+}
+
+/** 小标签 chip（详情页当前标签值 + 标签页列表共用；名字长度自适应） */
+export function ContactTagChip({ name, size = 'md' }: { name: string; size?: 'md' | 'sm' }) {
+  const c = tagColorOf(name);
+  return (
+    <span
+      className={`inline-flex max-w-full items-center rounded-[6px] font-medium ${
+        size === 'md' ? 'h-[24px] px-[8px] text-[12px]' : 'h-[20px] px-[6px] text-[11px]'
+      }`}
+      style={{ backgroundColor: c.bg, color: c.fg }}
+    >
+      <span className="truncate">{name}</span>
+    </span>
+  );
+}
+
+/** 订阅某联系人当前所在标签（详情页行 + 标签页勾选态共用；变更事件实时刷新） */
+export function useAssignedTag(app: ContactGroupApp, contactId: string): CustomContactGroup | null {
+  const [gid, setGid] = useState<string | null>(() => loadContactGroups(app).assignments[contactId] ?? null);
+  const [groups, setGroups] = useState<CustomContactGroup[]>(() => loadContactGroups(app).groups);
+  const reload = useCallback(() => {
+    const s = loadContactGroups(app);
+    setGid(s.assignments[contactId] ?? null);
+    setGroups(s.groups);
+  }, [app, contactId]);
+  useEffect(() => onContactGroupsChanged(reload), [reload]);
+  return useMemo(() => (gid ? groups.find((g) => g.id === gid) ?? null : null), [gid, groups]);
+}
+
+/** 长按检测（450ms；触控 pointerdown 计时 + 桌面右键 onContextMenu；触发后吞掉随后的 click） */
+function useLongPress(onLongPress: () => void, ms = 450) {
+  const timer = useRef<number | null>(null);
+  const suppressClick = useRef(false);
+  const clear = useCallback(() => {
+    if (timer.current !== null) {
+      window.clearTimeout(timer.current);
+      timer.current = null;
+    }
+  }, []);
+  useEffect(() => clear, [clear]);
+  return {
+    longPressHandlers: {
+      onPointerDown: () => {
+        clear();
+        timer.current = window.setTimeout(() => {
+          timer.current = null;
+          suppressClick.current = true;
+          onLongPress();
+        }, ms);
+      },
+      onPointerUp: clear,
+      onPointerLeave: clear,
+      onPointerCancel: clear,
+      onContextMenu: (e: React.MouseEvent) => {
+        e.preventDefault();
+        clear();
+        suppressClick.current = true;
+        onLongPress();
+      },
+    },
+    /** 点击处理器包装：长按刚触发过 → 吞掉本次 click */
+    guardClick: (onClick: () => void) => () => {
+      if (suppressClick.current) {
+        suppressClick.current = false;
+        return;
+      }
+      onClick();
+    },
+  };
+}
+
+/** 标签行（列表内单行；独立组件以合法使用长按 hook）：tap=换标签/移出，长按=操作菜单 */
+function TagRow({
+  on,
+  group,
+  memberCount,
+  heightCls,
+  onToggle,
+  onLongPress,
+}: {
+  on: boolean;
+  group: CustomContactGroup;
+  memberCount: number;
+  heightCls: string;
+  onToggle: () => void;
+  onLongPress: () => void;
+}) {
+  const { longPressHandlers, guardClick } = useLongPress(onLongPress);
+  return (
+    <button
+      type="button"
+      aria-pressed={on}
+      aria-label={`标签 ${group.name}，${memberCount} 人${on ? '，已选择' : ''}，长按管理`}
+      data-testid={`contact-tag-row-${group.name}`}
+      onClick={guardClick(onToggle)}
+      {...longPressHandlers}
+      className={`flex w-full items-center gap-3 px-4 ${heightCls} text-left active:bg-black/[0.04] dark:active:bg-white/[0.06]`}
+    >
+      <TagIcon className="h-[18px] w-[18px] shrink-0 text-black/55 dark:text-white/55" strokeWidth={1.9} aria-hidden="true" />
+      <span className="min-w-0 flex-1 truncate text-[16px]">{group.name}</span>
+      <span className="shrink-0 text-[13px] text-black/30 dark:text-white/30">{memberCount} 人</span>
+      <span
+        className={`grid h-[22px] w-[22px] shrink-0 place-items-center rounded-full ${
+          on ? 'bg-[#1E6FFF] text-white dark:bg-[#4AA3FF]' : 'border border-black/15 dark:border-white/20'
+        }`}
+        aria-hidden="true"
+      >
+        {on ? <Check className="h-[13px] w-[13px]" strokeWidth={3} /> : null}
+      </span>
+    </button>
+  );
+}
+
+/** 长按操作菜单（底部 ActionSheet：重命名 / 删除 / 取消） */
+function TagActionSheet({ name, onRename, onDelete, onClose }: { name: string; onRename: () => void; onDelete: () => void; onClose: () => void }) {
+  return (
+    <div className="fixed inset-0 z-[320] flex flex-col justify-end bg-black/40" role="dialog" aria-label={`标签 ${name} 操作`} onClick={onClose}>
+      <div
+        className="mx-auto w-full max-w-[360px] rounded-t-[22px] bg-white pb-[max(14px,env(safe-area-inset-bottom))] dark:bg-[#1C1E23]"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <p className="px-5 pb-1 pt-4 text-center text-[13px] text-black/40 dark:text-white/40">标签「{name}」</p>
+        <button
+          type="button"
+          onClick={() => {
+            onRename();
+            onClose();
+          }}
+          className="flex h-[52px] w-full items-center justify-center gap-2 text-[16px] text-black active:bg-black/[0.04] dark:text-white dark:active:bg-white/[0.06]"
+        >
+          <Pencil className="h-[17px] w-[17px]" strokeWidth={2.2} aria-hidden="true" />
+          重命名
+        </button>
+        <div className="h-px bg-black/[0.06] dark:bg-white/[0.08]" aria-hidden="true" />
+        <button
+          type="button"
+          onClick={() => {
+            onDelete();
+            onClose();
+          }}
+          className="flex h-[52px] w-full items-center justify-center gap-2 text-[16px] text-[#FA5151] active:bg-black/[0.04] dark:active:bg-white/[0.06]"
+        >
+          <Trash2 className="h-[17px] w-[17px]" strokeWidth={2.2} aria-hidden="true" />
+          删除标签
+        </button>
+        <div className="h-2 bg-black/[0.03] dark:bg-white/[0.04]" aria-hidden="true" />
+        <button type="button" onClick={onClose} className="h-[52px] w-full text-[16px] font-medium text-black/60 active:bg-black/[0.04] dark:text-white/60 dark:active:bg-white/[0.06]">
+          取消
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * 独立标签管理页（联系人详情页「标签」行进入；QQ 好友资料页 / 微信好友详情页共用）。
+ * - 点击标签 = 给当前联系人换标签（再点当前标签 = 移出标签）；
+ * - 长按标签（或桌面右键）= 操作菜单：重命名 / 删除标签（成员回默认列表）；
+ * - 底部「新建标签」行（NameSheet 复用）。
+ * @param app    命名空间（qq / wx 各自独立标签）
+ * @param friend 当前联系人（页头展示 + 勾选态判定）
+ * @param renderAvatar 头像渲染器（QQ/WX 各自的头像组件）
+ */
+export function ContactTagsPage({
+  app,
+  friend,
+  onBack,
+  onToast,
+  renderAvatar,
+}: {
+  app: ContactGroupApp;
+  friend: ContactRecord;
+  onBack: () => void;
+  onToast: (m: string) => void;
+  renderAvatar: (src: string | null, alt: string, size: number) => React.ReactNode;
+}) {
+  const skin = useChatSkin();
+  const qq = app === 'qq';
+  const [store, setStore] = useState(() => loadContactGroups(app));
+  /** 操作菜单目标（长按） */
+  const [menuFor, setMenuFor] = useState<CustomContactGroup | null>(null);
+  /** 弹层态：null / {kind:'create'} / {kind:'rename',g} / {kind:'delete',g} */
+  const [sheet, setSheet] = useState<null | { kind: 'create' } | { kind: 'rename'; id: string } | { kind: 'delete'; id: string }>(null);
+
+  const reload = useCallback(() => setStore(loadContactGroups(app)), [app]);
+  useEffect(() => onContactGroupsChanged(reload), [reload]);
+
+  const groups = useMemo(() => store.groups.slice().sort((a, b) => a.order - b.order), [store.groups]);
+  const memberCountOf = useCallback(
+    (groupId: string) => Object.values(store.assignments).filter((g) => g === groupId).length,
+    [store.assignments],
+  );
+  const assignedId = store.assignments[friend.id] ?? null;
+
+  const pageCls = skin.retro
+    ? 'rt-root text-black dark:text-white'
+    : skin.liquid
+    ? 'lg-root text-black dark:text-white'
+    : qq
+    ? 'bg-[#F5F6F8] text-[#1F2329] dark:bg-[#16171A] dark:text-white'
+    : 'bg-[#EDEDED] text-black dark:bg-[#111111] dark:text-white';
+  const cardCls = skin.retro
+    ? 'rounded-[6px] bg-white dark:bg-[#1A1A1A]'
+    : skin.liquid
+    ? 'lg-panel rounded-[14px] bg-white/85 dark:bg-white/[0.09]'
+    : qq
+    ? 'rounded-[14px] bg-white dark:bg-[#232529]'
+    : 'rounded-[10px] bg-white dark:bg-[#1A1A1A]';
+
+  return (
+    <div className={`absolute inset-0 z-40 flex h-full w-full flex-col ${pageCls}`} data-testid={`contact-tags-page-${app}`}>
+      {/* 顶栏 */}
+      <div className={`shrink-0 pt-[54px] ${skin.retro ? 'rt-bar' : ''}`}>
+        <div className={`flex ${qq ? 'h-12' : 'h-11'} items-center px-2`}>
+          <button type="button" aria-label="返回" data-testid={`contact-tags-back-${app}`} onClick={onBack} className="flex items-center rounded-full px-1 active:opacity-50">
+            <ChevronLeft className={qq ? 'h-6 w-6' : 'h-7 w-7'} strokeWidth={2.2} />
+          </button>
+          <div className={`flex-1 pr-8 text-center text-[17px] ${qq ? 'font-semibold' : 'font-medium'}`}>标签</div>
+        </div>
+      </div>
+
+      <div className="flex-1 overflow-y-auto px-4 pb-8 pt-2">
+        {/* 联系人卡片 */}
+        <div className={`${cardCls} flex items-center gap-3 px-4 py-3.5`}>
+          {renderAvatar(friend.avatar, friend.name, 46)}
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-[16px] font-semibold">{friend.name}</p>
+            <p className="mt-0.5 text-[13px] text-black/40 dark:text-white/40">
+              {assignedId ? '已分组到对应标签' : '还没有标签，点一个标签给 TA'}
+            </p>
+          </div>
+          {assignedId &&
+            (() => {
+              const g = groups.find((x) => x.id === assignedId);
+              return g ? <ContactTagChip name={g.name} /> : null;
+            })()}
+        </div>
+
+        {/* 标签列表 */}
+        <div className={`${cardCls} mt-3 overflow-hidden`}>
+          {groups.length === 0 ? (
+            <p className="px-4 py-8 text-center text-[13px] text-black/35 dark:text-white/35">还没有标签，点下方「新建标签」建一个</p>
+          ) : (
+            groups.map((g, idx) => (
+              <div key={g.id} className={idx > 0 ? 'border-t border-black/[0.05] dark:border-white/[0.06]' : ''}>
+                <TagRow
+                  on={assignedId === g.id}
+                  group={g}
+                  memberCount={memberCountOf(g.id)}
+                  heightCls={qq ? 'h-[54px]' : 'py-3.5'}
+                  onToggle={() => {
+                    if (assignedId === g.id) {
+                      assignContactGroup(app, friend.id, null);
+                      onToast(`已把 ${friend.name} 移出「${g.name}」`);
+                    } else {
+                      assignContactGroup(app, friend.id, g.id);
+                      onToast(`已把 ${friend.name} 分到「${g.name}」`);
+                    }
+                  }}
+                  onLongPress={() => setMenuFor(g)}
+                />
+              </div>
+            ))
+          )}
+        </div>
+
+        {/* 新建标签行 */}
+        <button
+          type="button"
+          data-testid={`contact-tag-new-${app}`}
+          onClick={() => setSheet({ kind: 'create' })}
+          className={`${cardCls} mt-3 flex w-full items-center gap-3 px-4 py-3.5 text-left active:bg-black/[0.04] dark:active:bg-white/[0.06]`}
+        >
+          <span className="grid h-[22px] w-[22px] shrink-0 place-items-center rounded-[7px] bg-[#1E6FFF]/[0.12] text-[#1E6FFF] dark:bg-[#4AA3FF]/[0.16] dark:text-[#4AA3FF]" aria-hidden="true">
+            <Plus className="h-[14px] w-[14px]" strokeWidth={2.6} />
+          </span>
+          <span className="text-[16px] font-medium">新建标签</span>
+          <ChevronRight className="ml-auto h-[18px] w-[18px] text-black/20 dark:text-white/20" aria-hidden="true" />
+        </button>
+
+        <p className="mt-3 px-1 text-[12px] leading-relaxed text-black/30 dark:text-white/30">
+          点标签 = 给 {friend.name} 换标签（再点一次移出）；长按标签 = 重命名 / 删除。
+        </p>
+      </div>
+
+      {/* 长按操作菜单 */}
+      {menuFor && (
+        <TagActionSheet
+          name={menuFor.name}
+          onClose={() => setMenuFor(null)}
+          onRename={() => setSheet({ kind: 'rename', id: menuFor.id })}
+          onDelete={() => setSheet({ kind: 'delete', id: menuFor.id })}
+        />
+      )}
+
+      {/* 新建 / 重命名 / 删除弹层 */}
+      {sheet?.kind === 'create' && (
+        <NameSheet
+          title="新建标签"
+          placeholder="标签名称（最多12字）"
+          onClose={() => setSheet(null)}
+          onOk={(name) => {
+            const g = createContactGroup(app, name);
+            if (g) onToast(`已创建标签「${g.name}」`);
+            setSheet(null);
+          }}
+        />
+      )}
+      {sheet?.kind === 'rename' &&
+        (() => {
+          const g = groups.find((x) => x.id === sheet.id);
+          if (!g) return null;
+          return (
+            <NameSheet
+              title="重命名标签"
+              initial={g.name}
+              onClose={() => setSheet(null)}
+              onOk={(name) => {
+                renameContactGroup(app, g.id, name);
+                setSheet(null);
+              }}
+            />
+          );
+        })()}
+      {sheet?.kind === 'delete' &&
+        (() => {
+          const g = groups.find((x) => x.id === sheet.id);
+          if (!g) return null;
+          return (
+            <DeleteSheet
+              group={g}
+              onClose={() => setSheet(null)}
+              onOk={() => {
+                deleteContactGroup(app, g.id);
+                onToast(`已删除标签「${g.name}」，成员回到默认列表`);
+                setSheet(null);
+              }}
+            />
+          );
+        })()}
+    </div>
   );
 }

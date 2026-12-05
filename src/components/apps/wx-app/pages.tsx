@@ -28,6 +28,7 @@ import type { ContactRecord } from '@/lib/contacts';
 import { SOURCE_SEARCH_WX, appendReqThread, clearReqUnread, genCharThreadReply, processAltFriendReq, shouldUseAltDecisionFlow, type FriendReqExtras, type FriendReqThreadMsg } from '@/lib/ios/friend-state';
 // v73 AI 聊天悬浮小窗：顶栏「小窗模式」按钮入口（打开全局小窗并退出全屏聊天）
 import { ChatToggle, type ChatSearchItem } from '../chat-settings';
+import { ContactTagChip, useAssignedTag } from '../contact-groups-ui';
 import { formatBranchDate } from '@/lib/ios/branch';
 
 import { LS_SESSION, WxFriendReq, WxMoment, WxMsg, WxUser, compressImageFile, fmtChatTime, fmtReqDayLabel, loadMsgs, loadStrList, maskPhone, readWxClapText, saveStrList, writeWxClapText } from './core';
@@ -991,6 +992,7 @@ export function AddFriendPage({
 export function FriendDetailPage({
   friend,
   onBack,
+  onOpenTags,
   onOpenChat,
   onOpenMoments,
   onCall,
@@ -1001,6 +1003,8 @@ export function FriendDetailPage({
 }: {
   friend: ContactRecord;
   onBack: () => void;
+  /** v4.9.0 标签独立页（分组 = 分类标签：换标签/长按删除/新建） */
+  onOpenTags: () => void;
   onOpenChat: (c: ContactRecord) => void;
   onOpenMoments: (c: ContactRecord) => void;
   /** Task 28-b 「音视频通话」ActionSheet 选项回调（voice/video）：宿主关详情页并经聊天页拨号（openVoiceCall 全链路） */
@@ -1018,6 +1022,8 @@ export function FriendDetailPage({
   const setPendingContactEdit = useUI((s) => s.setPendingContactEdit);
   // Task 28-b 「音视频通话」底部 ActionSheet（语音通话/视频通话 + 取消；点遮罩也可取消）
   const [callSheetOpen, setCallSheetOpen] = useState(false);
+  // v4.9.0 当前标签（详情页行展示；标签页里改了这里实时刷）
+  const assignedTag = useAssignedTag('wx', friend.id);
   return (
     <div className="wx-fdetail-page absolute inset-0 z-20 flex h-full w-full flex-col bg-[#EDEDED] text-black dark:bg-[#111111] dark:text-white">
       {/* 顶栏：返回 + ··· */}
@@ -1083,6 +1089,22 @@ export function FriendDetailPage({
                 添加朋友的备注名、电话、标签、备忘、照片等，并设置朋友权限。
               </span>
             </span>
+            <ChevronRight className="h-[18px] w-[18px] shrink-0 text-black/25 dark:text-white/25" strokeWidth={2} />
+          </button>
+        </div>
+
+        {/* v4.9.0 标签行（分组 = 分类标签）：当前标签 chip → 独立标签页（点换标签/长按管理/新建） */}
+        <div className="mt-2 bg-white dark:bg-[#1A1A1A]">
+          <button
+            type="button"
+            data-testid="wx-fdetail-tags"
+            onClick={onOpenTags}
+            className="flex w-full items-center gap-3 px-4 py-3.5 text-left active:bg-black/[0.04] dark:active:bg-white/[0.06]"
+          >
+            <span className="flex-1 text-[16px]">标签</span>
+            {assignedTag ? <ContactTagChip name={assignedTag.name} /> : (
+              <span className="text-[13px] text-black/35 dark:text-white/35">未设置</span>
+            )}
             <ChevronRight className="h-[18px] w-[18px] shrink-0 text-black/25 dark:text-white/25" strokeWidth={2} />
           </button>
         </div>

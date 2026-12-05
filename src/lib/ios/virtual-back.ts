@@ -19,7 +19,7 @@
  * 移除后继续弹下一层——栈与 UI 永远收敛一致。
  */
 
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { isNativeShell } from './native-shell';
 
 /** 一层虚拟页面 */
@@ -195,12 +195,21 @@ function attachDebug(): void {
  * active 为 true 时以 key 入栈，弹栈时执行 exit()（幂等重渲染到下一层）。
  * active 为 false 时无动作（web 通道 history 由返回自然消费，不主动 back——
  * 旁路关闭后残留历史只会在哨兵层被补回，无副作用）。
+ *
+ * v4.9.0 陈旧跳过：层还在栈里但该浮层已被页内按钮关闭（active=false）时，
+ * pop() 返回 false 让弹栈循环自动跳过本层继续弹下一层——「页内返回后按系统返回」
+ * 不再多按一次空返回（这正是「返回直接回主界面」类 bug 的根源之一）。
  */
 export function useVirtualLayer(active: boolean, key: string, owner: string, exit: () => void): void {
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  const exitRef = useRef(exit);
+  exitRef.current = exit;
   useEffect(() => {
     if (!active) return;
     pushScreen(key, () => {
-      exit();
+      if (!activeRef.current) return false; // 已被页内按钮关闭 → 陈旧层，跳过
+      exitRef.current();
       return true;
     }, owner);
     // eslint-disable-next-line react-hooks/exhaustive-deps

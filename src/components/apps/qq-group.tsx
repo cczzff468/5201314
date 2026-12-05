@@ -186,6 +186,7 @@ import { qqUnreads } from '@/lib/unread-store';
 import { getMemSettings, memAfterAiTurn, memPurgeMessageSources, memRecallBlock, setMemScopeForApp } from '@/lib/memory';
 import { getTimeAware, setTimeAware, buildTimeAwareBlock } from '@/lib/time-aware';
 import { useEnterSend, setEnterSend, guardEnterToSend } from '@/lib/enter-send';
+import { useVirtualLayer, pushScreen } from '@/lib/ios/virtual-back';
 import { applyWbUserBlocks, collectWbBlocks, wbRulesBlock, wbScanText } from '@/lib/ios/worldbook';
 import { buildLocationBlock, locationAiText, locFromRich } from '@/lib/ios/chat-location';
 import { useSettings } from '@/lib/ios/store';
@@ -957,6 +958,12 @@ export function QqGroupInfoPage({
   const enterSend = useEnterSend('qq');
   const fileRef = useRef<HTMLInputElement>(null);
   const [bgOpen, setBgOpen] = useState(false);
+  // ---------------- v4.9.0 虚拟返回栈（群设置页内全部全屏子页入栈：公告/群管理/邀请/移除/背景逐级后退） ----------------
+  useVirtualLayer(annOpen, 'qq-ginfo-ann', 'app:qq', () => setAnnOpen(false));
+  useVirtualLayer(mgmtOpen !== null, 'qq-ginfo-mgmt', 'app:qq', () => setMgmtOpen(null));
+  useVirtualLayer(inviteOpen, 'qq-ginfo-invite', 'app:qq', () => setInviteOpen(false));
+  useVirtualLayer(removeOpen, 'qq-ginfo-remove', 'app:qq', () => setRemoveOpen(false));
+  useVirtualLayer(bgOpen, 'qq-ginfo-bg', 'app:qq', () => setBgOpen(false));
 
   // ---- 聊天背景（按群独立：标志在 qqChatFlags 的 group:<gid> 键，图片本体在 IndexedDB；与单聊互不影响） ----
   const rowFlags = flags[qqGroupRowId(gid)];
@@ -2207,6 +2214,23 @@ export function QqGroupChatPage({
     | { view: 'rp-detail'; msgId: string }
     | { view: 'tr-detail'; msgId: string }
   >(null);
+  // v4.9.0 虚拟返回栈：群红包/转账全部全屏子页入栈（发红包/选人/转账/开箱/详情逐级后退）；
+  // 视图链切换（如发完红包→详情）时旧视图层自动陈旧跳过（pop 只关「当前还是本视图」的层）。
+  const layerRef = useRef(layer);
+  layerRef.current = layer;
+  useEffect(() => {
+    if (!layer) return;
+    const targetView = layer.view;
+    pushScreen(
+      `qq-gchat-${targetView}`,
+      () => {
+        if (layerRef.current?.view !== targetView) return false; // 已切别的子页/已页内关闭 → 跳过
+        setLayer(null);
+        return true;
+      },
+      'app:qq',
+    );
+  }, [layer]);
   // 支付密码验证中的支付（与单聊同规则）
   const [gate, setGate] = useState<null | { kind: 'redpacket' | 'transfer'; label: string; amount: number; methodId: string; packet?: MsgPacket; tr?: { member: ContactRecord; amount: number; note: string } }>(null);
   // 分句发送（按群独立；开启后连发消息不触发回复，空输入点「发送」统一触发）

@@ -75,8 +75,11 @@ while true; do
   fi
   echo "$(date '+%F %T') port 3000 down, starting next dev in $RUN_DIR..." >> "$LOG"
   cd "$RUN_DIR" || { sleep 5; continue; }
-  # 堆上限 1GB：防止 dev server 内存膨胀再次触发 OOM
-  NODE_OPTIONS="--max-old-space-size=1024" bun run dev >> /tmp/next-keeper.log 2>&1
-  echo "$(date '+%F %T') next dev exited code=$?, restarting in 3s" >> "$LOG"
-  sleep 3
+  # v4.9.0 修复：dev 改后台拉起——此前前台阻塞（bun run dev 不退出则守护循环停摆，
+  # 源码同步跟着停，my-project 改动不再进 cove-run）；后台化后守护循环持续跑，
+  # 同步每 5s 一次 + 端口失联自动重拉（自愈能力不变）。堆上限 1GB 防 OOM。
+  NODE_OPTIONS="--max-old-space-size=1024" nohup bun run dev >> /tmp/next-keeper.log 2>&1 &
+  disown 2>/dev/null || true
+  sleep 12 # 等启动绑定端口；下轮循环 port_up 未过会再重拉
+  cd /home/z/my-project || true
 done

@@ -3,7 +3,7 @@
 /** 好友标识/资料/搜索/消息/联系人/动态/个人/抽屉/加好友/新朋友/申请/设置/收藏等页面 —— v1.9.27 任务10 从 qq.tsx 按功能域拆分；顶层声明全部导出供兄弟模块与入口桶引用。 */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Bell, BellOff, BookOpen, Check, ChevronLeft, ChevronRight, Compass, CloudSun, FileText, Gamepad2, Image as ImageIcon, Info, KeyRound, LayoutGrid, Link2, LockKeyhole, LogOut, MailOpen, MapPin, Menu, MessageSquarePlus, MonitorSmartphone, Moon, Phone, Pin, PinOff, Plus, FolderOutput, Hash, JapaneseYen, QrCode, Radio, ScanLine, Search, Settings, ShieldCheck, Shirt, SlidersHorizontal, Smartphone, Smile, SmilePlus, Sparkles, SquarePen, Star, ThumbsUp, Trash2, User, UserPlus, Users, Video, Wallet, X } from 'lucide-react';
+import { Bell, BellOff, BookOpen, Check, ChevronLeft, ChevronRight, Compass, CloudSun, FileText, Gamepad2, Image as ImageIcon, Info, KeyRound, LayoutGrid, Link2, LockKeyhole, LogOut, MailOpen, MapPin, Menu, MessageSquarePlus, MonitorSmartphone, Moon, Phone, Pin, PinOff, Plus, FolderOutput, Hash, JapaneseYen, QrCode, Radio, ScanLine, Search, Settings, ShieldCheck, Shirt, SlidersHorizontal, Smartphone, Smile, SmilePlus, Sparkles, SquarePen, Star, Tag, ThumbsUp, Trash2, User, UserPlus, Users, Video, Wallet, X } from 'lucide-react';
 import { useUI } from '@/lib/ios/store';
 // v1.9.12 聊天滚动重做（全端共享）：进入即到底/发送必到底/贴底跟随/看历史时「有新消息」轻提示
 import { openScan } from '../mt-scan';
@@ -44,6 +44,7 @@ import { useWeatherSnapshot, weatherCodeInfo } from '../weather-core';
 import { useUnreadMap, qqUnreads as qqUnreadStore } from '@/lib/unread-store';
 import { useChatFlags, qqChatFlags as qqChatFlagsStore } from '@/lib/chat-flags';
 import { ChatToggle, type ChatSearchItem } from '../chat-settings';
+import { ContactTagChip, useAssignedTag } from '../contact-groups-ui';
 import { loadFavorites, removeFavorite, type MsgFavorite } from '@/lib/msg-favorites';
 import { LocalToast, useLocalToast } from '../page-toast';
 import { QqGroupAvatar, qqGroupRowId } from '../qq-group';
@@ -549,6 +550,7 @@ export function FriendProfilePage({
   me,
   peer,
   onBack,
+  onOpenTags,
   onOpenChat,
   onOpenBond,
   onOpenZone,
@@ -558,6 +560,8 @@ export function FriendProfilePage({
   me: QQUser;
   peer: ContactRecord;
   onBack: () => void;
+  /** v4.9.0 标签独立页（分组 = 分类标签：换标签/长按删除/新建） */
+  onOpenTags: () => void;
   onOpenChat: () => void;
   onOpenBond: () => void;
   /** 他的QQ空间：进该好友的空间动态页（只显示 TA 发的动态） */
@@ -629,6 +633,8 @@ export function FriendProfilePage({
     }
     onToast(`已点赞 ${peer.name}`);
   };
+  // v4.9.0 当前标签（详情页行展示；标签页里改了这里实时刷）——机主自己不给分组（分组好友才有意义）
+  const assignedTag = useAssignedTag('qq', peer.id);
 
   return (
     <div className="relative flex h-full w-full flex-col overflow-hidden bg-white dark:bg-[#1B1C1F]">
@@ -734,6 +740,22 @@ export function FriendProfilePage({
             <span className="truncate">点亮你们的第一个标识</span>
             <span aria-hidden="true">🌸</span>
           </span>
+          <ChevronRight className="h-5 w-5 shrink-0 text-black/25 dark:text-white/25" aria-hidden="true" />
+        </button>
+
+        {/* v4.9.0 标签行（分组 = 分类标签）：当前标签 chip → 独立标签页（点换标签/长按管理/新建） */}
+        <div className="-mx-5 h-2 bg-black/[0.045] dark:bg-white/[0.05]" aria-hidden="true" />
+        <button
+          type="button"
+          data-testid="qq-fprofile-tags"
+          onClick={onOpenTags}
+          className="flex h-[54px] w-full items-center gap-3 text-left active:opacity-70"
+        >
+          <Tag className="h-5 w-5 shrink-0 text-black/70 dark:text-white/70" strokeWidth={1.9} aria-hidden="true" />
+          <span className="flex-1 text-[15px]">标签</span>
+          {assignedTag ? <ContactTagChip name={assignedTag.name} /> : (
+            <span className="text-[13px] text-black/40 dark:text-white/40">未设置</span>
+          )}
           <ChevronRight className="h-5 w-5 shrink-0 text-black/25 dark:text-white/25" aria-hidden="true" />
         </button>
 
