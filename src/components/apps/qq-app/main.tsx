@@ -51,7 +51,6 @@ import { dissolveGroup as dissolveGroupRecord, quitGroup as quitGroupRecord, get
 // 页内零返回代码，系统返回/手势由 virtual-back 框架逐层 pop；QQ 此前完全没接入，
 // 返回直接把整个 App 弹掉回主屏）
 import { pushScreen, virtualBack } from '@/lib/ios/virtual-back';
-import { ContactTagsPage } from '../contact-groups-ui';
 
 import { ChatPage } from './chat-page';
 import { LS_QQ_CHECKIN, LS_WALLET, LS_WALLET_BILLS, LS_WALLET_CARDS, LS_ZONE_COMMENTS, LS_ZONE_LIKES, LS_ZONE_POSTS, QQUser, RtTabIconOf, TAB_ACTIVE, bumpQqSessionEpoch, consumedQqAiEvents, expireStaleSingleCards, loadMsgs, qqQueuedTurns, queuedTurnsKey, saveMsgs } from './core';
@@ -73,7 +72,6 @@ export type MainRoute =
   | { page: 'chat'; contactId: string }
   | { page: 'bond'; contactId: string }
   | { page: 'friend-profile'; contactId: string }
-  | { page: 'friend-tags'; contactId: string }
   | { page: 'addfriend' }
   | { page: 'newfriends' }
   | { page: 'apply-friend'; contactId: string }
@@ -103,7 +101,6 @@ function routeEq(a: MainRoute | undefined, b: MainRoute | undefined): boolean {
   if (a.page === 'chat' && b.page === 'chat') return a.contactId === b.contactId;
   if (a.page === 'bond' && b.page === 'bond') return a.contactId === b.contactId;
   if (a.page === 'friend-profile' && b.page === 'friend-profile') return a.contactId === b.contactId;
-  if (a.page === 'friend-tags' && b.page === 'friend-tags') return a.contactId === b.contactId;
   if (a.page === 'apply-friend' && b.page === 'apply-friend') return a.contactId === b.contactId;
   if (a.page === 'friend-req-profile' && b.page === 'friend-req-profile') return a.contactId === b.contactId;
   if (a.page === 'friend-req' && b.page === 'friend-req') return a.reqId === b.reqId;
@@ -587,7 +584,6 @@ export function MainScreen({
           me={me}
           peer={chatPeer}
           onBack={virtualBack}
-          onOpenTags={() => setRoute({ page: 'friend-tags', contactId: chatPeer.id })}
           onOpenChat={() => openChatOf(chatPeer)}
           onOpenBond={() => setRoute({ page: 'bond', contactId: chatPeer.id })}
           onOpenZone={() => setRoute({ page: 'zone-peer', contactId: chatPeer.id })}
@@ -599,32 +595,6 @@ export function MainScreen({
           }}
           onToast={showToast}
         />
-      ) : route.page === 'friend-tags' ? (
-        (() => {
-          // v4.9.0 联系人详情页「标签」独立页（点标签换标签/长按管理/新建；与微信共用组件）
-          const target = contacts.find((c) => c.id === route.contactId) ?? null;
-          if (!target) {
-            return (
-              <div className="flex h-full flex-col bg-white pt-[54px] dark:bg-[#111214]">
-                <div className="relative flex h-12 shrink-0 items-center px-3">
-                  <button type="button" aria-label="返回" onClick={() => openTabs('联系人')} className="-ml-1 rounded-full p-1.5 active:bg-black/5">
-                    <ChevronLeft className="h-6 w-6" strokeWidth={2.2} />
-                  </button>
-                </div>
-                <p className="mt-16 text-center text-[13px] text-black/30 dark:text-white/30">该联系人不存在</p>
-              </div>
-            );
-          }
-          return (
-            <ContactTagsPage
-              app="qq"
-              friend={target}
-              onBack={virtualBack}
-              onToast={showToast}
-              renderAvatar={(src, alt, size) => <QqAvatar src={src} alt={alt} size={size} />}
-            />
-          );
-        })()
       ) : route.page === 'search' ? (
         <QqSearchPage
           me={me}

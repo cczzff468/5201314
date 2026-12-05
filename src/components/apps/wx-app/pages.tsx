@@ -28,7 +28,7 @@ import type { ContactRecord } from '@/lib/contacts';
 import { SOURCE_SEARCH_WX, appendReqThread, clearReqUnread, genCharThreadReply, processAltFriendReq, shouldUseAltDecisionFlow, type FriendReqExtras, type FriendReqThreadMsg } from '@/lib/ios/friend-state';
 // v73 AI 聊天悬浮小窗：顶栏「小窗模式」按钮入口（打开全局小窗并退出全屏聊天）
 import { ChatToggle, type ChatSearchItem } from '../chat-settings';
-import { ContactTagChip, useAssignedTag } from '../contact-groups-ui';
+import { ContactTagChip, TagPickerSheet, useAssignedTag } from '../contact-groups-ui';
 import { formatBranchDate } from '@/lib/ios/branch';
 
 import { LS_SESSION, WxFriendReq, WxMoment, WxMsg, WxUser, compressImageFile, fmtChatTime, fmtReqDayLabel, loadMsgs, loadStrList, maskPhone, readWxClapText, saveStrList, writeWxClapText } from './core';
@@ -992,7 +992,6 @@ export function AddFriendPage({
 export function FriendDetailPage({
   friend,
   onBack,
-  onOpenTags,
   onOpenChat,
   onOpenMoments,
   onCall,
@@ -1003,8 +1002,6 @@ export function FriendDetailPage({
 }: {
   friend: ContactRecord;
   onBack: () => void;
-  /** v4.9.0 标签独立页（分组 = 分类标签：换标签/长按删除/新建） */
-  onOpenTags: () => void;
   onOpenChat: (c: ContactRecord) => void;
   onOpenMoments: (c: ContactRecord) => void;
   /** Task 28-b 「音视频通话」ActionSheet 选项回调（voice/video）：宿主关详情页并经聊天页拨号（openVoiceCall 全链路） */
@@ -1024,6 +1021,8 @@ export function FriendDetailPage({
   const [callSheetOpen, setCallSheetOpen] = useState(false);
   // v4.9.0 当前标签（详情页行展示；标签页里改了这里实时刷）
   const assignedTag = useAssignedTag('wx', friend.id);
+  // v4.9.1 标签弹窗（机主令：联系人详细界面点击标签出现一个弹窗，上面显示添加的标签）
+  const [tagPickerOpen, setTagPickerOpen] = useState(false);
   return (
     <div className="wx-fdetail-page absolute inset-0 z-20 flex h-full w-full flex-col bg-[#EDEDED] text-black dark:bg-[#111111] dark:text-white">
       {/* 顶栏：返回 + ··· */}
@@ -1093,12 +1092,12 @@ export function FriendDetailPage({
           </button>
         </div>
 
-        {/* v4.9.0 标签行（分组 = 分类标签）：当前标签 chip → 独立标签页（点换标签/长按管理/新建） */}
+        {/* v4.9.1 标签行（机主令：点击标签 → 弹窗显示已添加的标签，点选换标签/长按管理/新建） */}
         <div className="mt-2 bg-white dark:bg-[#1A1A1A]">
           <button
             type="button"
             data-testid="wx-fdetail-tags"
-            onClick={onOpenTags}
+            onClick={() => setTagPickerOpen(true)}
             className="flex w-full items-center gap-3 px-4 py-3.5 text-left active:bg-black/[0.04] dark:active:bg-white/[0.06]"
           >
             <span className="flex-1 text-[16px]">标签</span>
@@ -1245,6 +1244,15 @@ export function FriendDetailPage({
           </div>
         </div>
       )}
+
+      {/* v4.9.1 标签弹窗（常驻挂载、open 开关）：点标签行弹出，列出已添加的标签 */}
+      <TagPickerSheet
+        app="wx"
+        open={tagPickerOpen}
+        friend={friend}
+        onClose={() => setTagPickerOpen(false)}
+        onToast={onToast}
+      />
     </div>
   );
 }

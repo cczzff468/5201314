@@ -20,6 +20,7 @@ import {
   assignContactGroup,
   createContactGroup,
   deleteContactGroup,
+  ensureDefaultTags,
   loadContactGroups,
   onContactGroupsChanged,
   renameContactGroup,
@@ -27,6 +28,7 @@ import {
   type ContactGroupApp,
   type CustomContactGroup,
 } from '@/lib/ios/contact-groups';
+import { useVirtualLayer } from '@/lib/ios/virtual-back';
 
 /** 输入弹层（新建/重命名共用）：居中卡片 + 输入框 + 取消/保存 */
 function NameSheet({
@@ -205,6 +207,10 @@ export function CustomGroupSections({
 
   const reload = useCallback(() => setStore(loadContactGroups(app)), [app]);
   useEffect(() => onContactGroupsChanged(reload), [reload]);
+  // v4.9.1 默认标签播种（全部/好友/工作/群聊/服务号；幂等，删了不复活）
+  useEffect(() => {
+    ensureDefaultTags(app);
+  }, [app]);
   // 外部「新建分组」请求（微信「标签」行等入口）——只响应本命名空间
   useEffect(() => {
     const h = (e: Event) => {
@@ -555,23 +561,28 @@ function TagActionSheet({ name, onRename, onDelete, onClose }: { name: string; o
 }
 
 /**
- * 独立标签管理页（联系人详情页「标签」行进入；QQ 好友资料页 / 微信好友详情页共用）。
- * - 点击标签 = 给当前联系人换标签（再点当前标签 = 移出标签）；
- * - 长按标签（或桌面右键）= 操作菜单：重命名 / 删除标签（成员回默认列表）；
- * - 底部「新建标签」行（NameSheet 复用）。
+ * 独立标签页（QQ 好友资料页 / 微信通讯录「标签」行共用）。
+ * - 好友模式（friend 非空，详情页进入）：点标签 = 给当前联系人换标签（再点当前 = 移出）；
+ * - 通用模式（friend 为空，通讯录「标签」行进入，v4.9.1 机主令「这个就不用显示头像名字了」）：
+ *   不展示联系人卡片；点标签 = 弹成员管理多选弹层；
+ * - 两种模式都支持：长按标签（或桌面右键）= 重命名 / 删除；底部「新建标签」行（NameSheet 复用）；
+ * - v4.9.1 默认标签（全部/好友/工作/群聊/服务号）挂载时播种。
  * @param app    命名空间（qq / wx 各自独立标签）
- * @param friend 当前联系人（页头展示 + 勾选态判定）
- * @param renderAvatar 头像渲染器（QQ/WX 各自的头像组件）
+ * @param friend 当前联系人（好友模式页头展示 + 勾选态判定；通用模式不传）
+ * @param friends 本 App 全部好友（通用模式成员管理候选池）
+ * @param renderAvatar 头像渲染器（成员管理弹层用）
  */
 export function ContactTagsPage({
   app,
   friend,
+  friends = [],
   onBack,
   onToast,
   renderAvatar,
 }: {
   app: ContactGroupApp;
-  friend: ContactRecord;
+  friend?: ContactRecord | null;
+  friends?: ContactRecord[];
   onBack: () => void;
   onToast: (m: string) => void;
   renderAvatar: (src: string | null, alt: string, size: number) => React.ReactNode;
@@ -581,18 +592,33 @@ export function ContactTagsPage({
   const [store, setStore] = useState(() => loadContactGroups(app));
   /** 操作菜单目标（长按） */
   const [menuFor, setMenuFor] = useState<CustomContactGroup | null>(null);
-  /** 弹层态：null / {kind:'create'} / {kind:'rename',g} / {kind:'delete',g} */
-  const [sheet, setSheet] = useState<null | { kind: 'create' } | { kind: 'rename'; id: string } | { kind: 'delete'; id: string }>(null);
+  /** 弹层态：null / {kind:'create'} / {kind:'rename',g} / {kind:'delete',g} / {kind:'members',g}（通用模式成员管理） */
+  const [sheet, setSheet] = useState<null | { kind: 'create' } | { kind: 'rename'; id: string } | { kind: 'delete'; id: string } | { kind: 'members'; id: string }>(null);
 
   const reload = useCallback(() => setStore(loadContactGroups(app)), [app]);
   useEffect(() => onContactGroupsChanged(reload), [reload]);
+  // v4.9.1 默认标签播种（幂等）
+  useEffect(() => {
+    ensureDefaultTags(app);
+  }, [app]);
 
   const groups = useMemo(() => store.groups.slice().sort((a, b) => a.order - b.order), [store.groups]);
   const memberCountOf = useCallback(
     (groupId: string) => Object.values(store.assignments).filter((g) => g === groupId).length,
     [store.assignments],
   );
-  const assignedId = store.assignments[friend.id] ?? null;
+  const assignedId = friend ? store.assignments[friend.id] ?? null : null;
+  /** 通用模式：某标签的成员名单（联系人对象） */
+  const memberRecordsOf = useCallback(
+    (groupId: string) => {
+      const byId = new Map(friends.map((c) => [c.id, c]));
+      return Object.keys(store.assignments)
+        .filter((cid) => store.assignments[cid] === groupId)
+        .map((cid) => byId.get(cid))
+        .filter((c): c is ContactRecord => Boolean(c));
+    },
+    [store.assignments, friends],
+  );
 
   const pageCls = skin.retro
     ? 'rt-root text-black dark:text-white'
@@ -622,24 +648,26 @@ export function ContactTagsPage({
       </div>
 
       <div className="flex-1 overflow-y-auto px-4 pb-8 pt-2">
-        {/* 联系人卡片 */}
-        <div className={`${cardCls} flex items-center gap-3 px-4 py-3.5`}>
-          {renderAvatar(friend.avatar, friend.name, 46)}
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-[16px] font-semibold">{friend.name}</p>
-            <p className="mt-0.5 text-[13px] text-black/40 dark:text-white/40">
-              {assignedId ? '已分组到对应标签' : '还没有标签，点一个标签给 TA'}
-            </p>
+        {/* 联系人卡片（仅好友模式；通用模式不显示——机主令「这个就不用显示头像名字了」） */}
+        {friend && (
+          <div className={`${cardCls} flex items-center gap-3 px-4 py-3.5`}>
+            {renderAvatar(friend.avatar, friend.name, 46)}
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-[16px] font-semibold">{friend.name}</p>
+              <p className="mt-0.5 text-[13px] text-black/40 dark:text-white/40">
+                {assignedId ? '已分组到对应标签' : '还没有标签，点一个标签给 TA'}
+              </p>
+            </div>
+            {assignedId &&
+              (() => {
+                const g = groups.find((x) => x.id === assignedId);
+                return g ? <ContactTagChip name={g.name} /> : null;
+              })()}
           </div>
-          {assignedId &&
-            (() => {
-              const g = groups.find((x) => x.id === assignedId);
-              return g ? <ContactTagChip name={g.name} /> : null;
-            })()}
-        </div>
+        )}
 
         {/* 标签列表 */}
-        <div className={`${cardCls} mt-3 overflow-hidden`}>
+        <div className={`${cardCls} ${friend ? 'mt-3' : ''} overflow-hidden`}>
           {groups.length === 0 ? (
             <p className="px-4 py-8 text-center text-[13px] text-black/35 dark:text-white/35">还没有标签，点下方「新建标签」建一个</p>
           ) : (
@@ -651,12 +679,17 @@ export function ContactTagsPage({
                   memberCount={memberCountOf(g.id)}
                   heightCls={qq ? 'h-[54px]' : 'py-3.5'}
                   onToggle={() => {
-                    if (assignedId === g.id) {
-                      assignContactGroup(app, friend.id, null);
-                      onToast(`已把 ${friend.name} 移出「${g.name}」`);
+                    if (friend) {
+                      if (assignedId === g.id) {
+                        assignContactGroup(app, friend.id, null);
+                        onToast(`已把 ${friend.name} 移出「${g.name}」`);
+                      } else {
+                        assignContactGroup(app, friend.id, g.id);
+                        onToast(`已把 ${friend.name} 分到「${g.name}」`);
+                      }
                     } else {
-                      assignContactGroup(app, friend.id, g.id);
-                      onToast(`已把 ${friend.name} 分到「${g.name}」`);
+                      // 通用模式：点标签 = 管理该标签的成员（头像多选弹层）
+                      setSheet({ kind: 'members', id: g.id });
                     }
                   }}
                   onLongPress={() => setMenuFor(g)}
@@ -681,7 +714,9 @@ export function ContactTagsPage({
         </button>
 
         <p className="mt-3 px-1 text-[12px] leading-relaxed text-black/30 dark:text-white/30">
-          点标签 = 给 {friend.name} 换标签（再点一次移出）；长按标签 = 重命名 / 删除。
+          {friend
+            ? `点标签 = 给 ${friend.name} 换标签（再点一次移出）；长按标签 = 重命名 / 删除。`
+            : '点标签 = 管理该标签的成员；长按标签 = 重命名 / 删除。'}
         </p>
       </div>
 
@@ -694,6 +729,26 @@ export function ContactTagsPage({
           onDelete={() => setSheet({ kind: 'delete', id: menuFor.id })}
         />
       )}
+
+      {/* 通用模式：成员管理弹层 */}
+      {sheet?.kind === 'members' &&
+        (() => {
+          const g = groups.find((x) => x.id === sheet.id);
+          if (!g) return null;
+          const gWithIds = { ...g, _memberIds: memberRecordsOf(g.id).map((c) => c.id) } as CustomContactGroup & { _memberIds: string[] };
+          return (
+            <MembersSheet
+              group={gWithIds}
+              friends={friends}
+              renderAvatar={(c) => renderAvatar(c.avatar, c.name, 40)}
+              onClose={() => setSheet(null)}
+              onOk={(ids) => {
+                setGroupMembers(app, g.id, ids);
+                setSheet(null);
+              }}
+            />
+          );
+        })()}
 
       {/* 新建 / 重命名 / 删除弹层 */}
       {sheet?.kind === 'create' && (
@@ -740,6 +795,177 @@ export function ContactTagsPage({
             />
           );
         })()}
+    </div>
+  );
+}
+
+/**
+ * v4.9.1 联系人详情页「标签」弹窗（机主令：联系人详细界面点击标签出现一个弹窗，
+ * 上面显示添加的标签）——QQ 好友资料页 / 微信好友详情页共用，替换原来的整页跳转。
+ *
+ * - 底部弹层列出全部已添加的标签（勾选 = 当前联系人的标签）；
+ * - 点标签 = 换标签（再点当前标签 = 移出）——实时刷新，不自动关闭；
+ * - 长按标签（或桌面右键）= 重命名 / 删除（复用 TagActionSheet）；
+ * - 底部「新建标签」行：建好即分给当前联系人；
+ * - 系统返回/弹层外点击关闭（useVirtualLayer 接入虚拟返回栈）。
+ *
+ * 注意：必须常驻挂载（用 open 开关），不能条件卸载——否则虚拟层闭包拿不到
+ * active=false 的陈旧标记，系统返回会误消费。
+ */
+export function TagPickerSheet({
+  app,
+  open,
+  friend,
+  onClose,
+  onToast,
+}: {
+  app: ContactGroupApp;
+  open: boolean;
+  friend: ContactRecord;
+  onClose: () => void;
+  onToast: (m: string) => void;
+}) {
+  const [store, setStore] = useState(() => loadContactGroups(app));
+  const [menuFor, setMenuFor] = useState<CustomContactGroup | null>(null);
+  const [creating, setCreating] = useState(false);
+  /** 重命名目标（长按菜单 → 重命名；复用 NameSheet） */
+  const [renameFor, setRenameFor] = useState<CustomContactGroup | null>(null);
+
+  const reload = useCallback(() => setStore(loadContactGroups(app)), [app]);
+  useEffect(() => onContactGroupsChanged(reload), [reload]);
+  // 打开时播种默认标签（幂等）
+  useEffect(() => {
+    if (open) ensureDefaultTags(app);
+  }, [open, app]);
+  // 系统返回 = 关弹窗（不弹详情页）
+  useVirtualLayer(open, `contact-tag-picker-${app}-${friend.id}`, app === 'qq' ? 'app:qq' : 'app:wechat', onClose);
+
+  const groups = useMemo(() => store.groups.slice().sort((a, b) => a.order - b.order), [store.groups]);
+  const memberCountOf = useCallback(
+    (groupId: string) => Object.values(store.assignments).filter((g) => g === groupId).length,
+    [store.assignments],
+  );
+  const assignedId = store.assignments[friend.id] ?? null;
+
+  if (!open) return null;
+
+  return (
+    <div
+      className="fixed inset-0 z-[300] flex flex-col justify-end bg-black/40"
+      role="dialog"
+      aria-label={`${friend.name} 的标签`}
+      onClick={onClose}
+    >
+      <div
+        className="mx-auto flex max-h-[76%] w-full max-w-[360px] flex-col rounded-t-[22px] bg-white pb-[max(14px,env(safe-area-inset-bottom))] dark:bg-[#1C1E23]"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex shrink-0 items-center justify-between px-5 pb-1 pt-4">
+          <p className="text-[16px] font-semibold text-black dark:text-white">
+            标签
+            <span className="ml-1.5 text-[13px] font-normal text-black/40 dark:text-white/40">{friend.name}</span>
+          </p>
+          <button
+            type="button"
+            aria-label="关闭"
+            onClick={onClose}
+            className="grid h-8 w-8 place-items-center rounded-full text-black/40 active:bg-black/5 dark:text-white/40"
+          >
+            <X className="h-[18px] w-[18px]" strokeWidth={2.2} />
+          </button>
+        </div>
+
+        {/* 已添加的标签列表（勾选 = 当前联系人的标签） */}
+        <div className="min-h-0 flex-1 overflow-y-auto pb-1">
+          {groups.length === 0 ? (
+            <p className="py-8 text-center text-[13px] text-black/35 dark:text-white/35">还没有标签，点下方「新建标签」建一个</p>
+          ) : (
+            groups.map((g, idx) => (
+              <div key={g.id} className={idx > 0 ? 'border-t border-black/[0.05] dark:border-white/[0.06]' : ''}>
+                <TagRow
+                  on={assignedId === g.id}
+                  group={g}
+                  memberCount={memberCountOf(g.id)}
+                  heightCls="h-[52px]"
+                  onToggle={() => {
+                    if (assignedId === g.id) {
+                      assignContactGroup(app, friend.id, null);
+                      onToast(`已把 ${friend.name} 移出「${g.name}」`);
+                    } else {
+                      assignContactGroup(app, friend.id, g.id);
+                      onToast(`已把 ${friend.name} 分到「${g.name}」`);
+                    }
+                  }}
+                  onLongPress={() => setMenuFor(g)}
+                />
+              </div>
+            ))
+          )}
+        </div>
+
+        {/* 新建标签行：建好即分给当前联系人 */}
+        <button
+          type="button"
+          data-testid={`contact-tag-picker-new-${app}`}
+          onClick={() => setCreating(true)}
+          className="flex h-[52px] w-full shrink-0 items-center gap-3 border-t border-black/[0.05] px-4 text-left active:bg-black/[0.04] dark:border-white/[0.06] dark:active:bg-white/[0.06]"
+        >
+          <span className="grid h-[22px] w-[22px] shrink-0 place-items-center rounded-[7px] bg-[#1E6FFF]/[0.12] text-[#1E6FFF] dark:bg-[#4AA3FF]/[0.16] dark:text-[#4AA3FF]" aria-hidden="true">
+            <Plus className="h-[14px] w-[14px]" strokeWidth={2.6} />
+          </span>
+          <span className="text-[16px] font-medium text-black dark:text-white">新建标签</span>
+        </button>
+        <p className="shrink-0 px-5 pb-1 pt-2 text-[12px] leading-relaxed text-black/30 dark:text-white/30">
+          点标签 = 换标签（再点一次移出）；长按标签 = 重命名 / 删除。
+        </p>
+      </div>
+
+      {/* 长按操作菜单 */}
+      {menuFor && (
+        <TagActionSheet
+          name={menuFor.name}
+          onClose={() => setMenuFor(null)}
+          onRename={() => {
+            setCreating(false);
+            setMenuFor(null);
+            // 重命名直接复用 NameSheet：以 creating=false + 待重命名对象表达
+            setRenameFor(menuFor);
+          }}
+          onDelete={() => {
+            deleteContactGroup(app, menuFor.id);
+            onToast(`已删除标签「${menuFor.name}」，成员回到默认列表`);
+            setMenuFor(null);
+          }}
+        />
+      )}
+
+      {/* 新建 / 重命名弹层 */}
+      {creating && (
+        <NameSheet
+          title="新建标签"
+          placeholder="标签名称（最多12字）"
+          onClose={() => setCreating(false)}
+          onOk={(name) => {
+            const g = createContactGroup(app, name);
+            if (g) {
+              assignContactGroup(app, friend.id, g.id);
+              onToast(`已创建标签「${g.name}」并分给 ${friend.name}`);
+            }
+            setCreating(false);
+          }}
+        />
+      )}
+      {renameFor && (
+        <NameSheet
+          title="重命名标签"
+          initial={renameFor.name}
+          onClose={() => setRenameFor(null)}
+          onOk={(name) => {
+            renameContactGroup(app, renameFor.id, name);
+            setRenameFor(null);
+          }}
+        />
+      )}
     </div>
   );
 }

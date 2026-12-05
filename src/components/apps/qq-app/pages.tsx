@@ -44,7 +44,7 @@ import { useWeatherSnapshot, weatherCodeInfo } from '../weather-core';
 import { useUnreadMap, qqUnreads as qqUnreadStore } from '@/lib/unread-store';
 import { useChatFlags, qqChatFlags as qqChatFlagsStore } from '@/lib/chat-flags';
 import { ChatToggle, type ChatSearchItem } from '../chat-settings';
-import { ContactTagChip, useAssignedTag } from '../contact-groups-ui';
+import { ContactTagChip, TagPickerSheet, useAssignedTag } from '../contact-groups-ui';
 import { loadFavorites, removeFavorite, type MsgFavorite } from '@/lib/msg-favorites';
 import { LocalToast, useLocalToast } from '../page-toast';
 import { QqGroupAvatar, qqGroupRowId } from '../qq-group';
@@ -550,7 +550,6 @@ export function FriendProfilePage({
   me,
   peer,
   onBack,
-  onOpenTags,
   onOpenChat,
   onOpenBond,
   onOpenZone,
@@ -560,8 +559,6 @@ export function FriendProfilePage({
   me: QQUser;
   peer: ContactRecord;
   onBack: () => void;
-  /** v4.9.0 标签独立页（分组 = 分类标签：换标签/长按删除/新建） */
-  onOpenTags: () => void;
   onOpenChat: () => void;
   onOpenBond: () => void;
   /** 他的QQ空间：进该好友的空间动态页（只显示 TA 发的动态） */
@@ -635,6 +632,8 @@ export function FriendProfilePage({
   };
   // v4.9.0 当前标签（详情页行展示；标签页里改了这里实时刷）——机主自己不给分组（分组好友才有意义）
   const assignedTag = useAssignedTag('qq', peer.id);
+  // v4.9.1 标签弹窗（机主令：联系人详细界面点击标签出现一个弹窗，上面显示添加的标签）
+  const [tagPickerOpen, setTagPickerOpen] = useState(false);
 
   return (
     <div className="relative flex h-full w-full flex-col overflow-hidden bg-white dark:bg-[#1B1C1F]">
@@ -743,12 +742,12 @@ export function FriendProfilePage({
           <ChevronRight className="h-5 w-5 shrink-0 text-black/25 dark:text-white/25" aria-hidden="true" />
         </button>
 
-        {/* v4.9.0 标签行（分组 = 分类标签）：当前标签 chip → 独立标签页（点换标签/长按管理/新建） */}
+        {/* v4.9.1 标签行（机主令：点击标签 → 弹窗显示已添加的标签，点选换标签/长按管理/新建） */}
         <div className="-mx-5 h-2 bg-black/[0.045] dark:bg-white/[0.05]" aria-hidden="true" />
         <button
           type="button"
           data-testid="qq-fprofile-tags"
-          onClick={onOpenTags}
+          onClick={() => setTagPickerOpen(true)}
           className="flex h-[54px] w-full items-center gap-3 text-left active:opacity-70"
         >
           <Tag className="h-5 w-5 shrink-0 text-black/70 dark:text-white/70" strokeWidth={1.9} aria-hidden="true" />
@@ -862,6 +861,14 @@ export function FriendProfilePage({
           </div>
         </div>
       )}
+      {/* v4.9.1 标签弹窗（常驻挂载、open 开关）：点标签行弹出，列出已添加的标签 */}
+      <TagPickerSheet
+        app="qq"
+        open={tagPickerOpen}
+        friend={peer}
+        onClose={() => setTagPickerOpen(false)}
+        onToast={onToast}
+      />
       <span className="sr-only">{me.name}查看{peer.name}的个人资料</span>
     </div>
   );

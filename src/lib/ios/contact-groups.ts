@@ -32,6 +32,8 @@ export interface ContactGroupStore {
   groups: CustomContactGroup[];
   /** 联系人 id → 分组 id（未分配 = 不在键里） */
   assignments: Record<string, string>;
+  /** v4.9.1 默认标签已播种标记（true = 不再重复播种；删掉的默认标签不会复活） */
+  seeded?: boolean;
 }
 
 const CHANGED_EVENT = 'contact-groups-changed';
@@ -63,7 +65,7 @@ export function loadContactGroups(app: ContactGroupApp): ContactGroupStore {
         if (typeof gid === 'string' && groups.some((g) => g.id === gid)) assignments[cid] = gid;
       }
     }
-    return { groups, assignments };
+    return { groups, assignments, seeded: r.seeded === true };
   } catch {
     return emptyStore();
   }
@@ -81,6 +83,31 @@ function persist(app: ContactGroupApp, store: ContactGroupStore): void {
 /** 生成短 id（时间基 + 随机） */
 function genId(): string {
   return `cg-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+/** v4.9.1 默认标签（机主令：默认标签有「全部/好友/工作/群聊/服务号」；可删，删后不复活） */
+export const DEFAULT_TAG_NAMES = ['全部', '好友', '工作', '群聊', '服务号'] as const;
+
+/**
+ * 播种默认标签（幂等；每个 app 命名空间只播一次）：
+ * - 首次（store 无 seeded 标记）补齐缺失的默认标签，order 用 1~5 —— 恒小于任何
+ *   自建分组的 Date.now()，默认标签永远排在自建前面；
+ * - 已播种后用户删掉默认标签 → seeded 已置位，不会复活；
+ * - 由分组/标签 UI 挂载时调用（渲染期 loadContactGroups 保持纯读）。 */
+export function ensureDefaultTags(app: ContactGroupApp): void {
+  let store: ContactGroupStore;
+  try {
+    store = loadContactGroups(app);
+  } catch {
+    return;
+  }
+  if (store.seeded) return;
+  DEFAULT_TAG_NAMES.forEach((name, i) => {
+    if (store.groups.some((g) => g.name === name)) return;
+    store.groups.push({ id: genId(), name, order: i + 1, createdAt: Date.now() });
+  });
+  store.seeded = true;
+  persist(app, store);
 }
 
 /** 新建分组（重名不拦——QQ/微信原生分组也允许同名，靠 id 区分）；名字钳 1~12 字 */

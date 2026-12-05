@@ -4973,3 +4973,16 @@ Task: ①「发消息切后台等回复，又来主动消息，重开APP回复�
 - 【APK v111】gradle BUILD SUCCESSFUL 33s（aapt2 实证 versionCode=111 versionName=4.8.1；cp 原地写保硬链双路径同 APK）；版本发布 app-version.ts 4.8.1/111 五条说明
 - [验证] eslint 改动文件 0 输出；页面 200；agent-browser 全链真跑通：QQ 登录（99111 首登写密）→联系人›分组→新建「我的宝们」→管理成员弹层勾选安安+乐乐→保存（2/2）→组内两行渲染；WX 登录（wechatPassword 种子）→通讯录 tab→分组区渲染（QQ 的组不串 WX=命名空间隔离实证）→「标签」行直开新建→「心上人」创建成功；环境坑：keeper rsync 批量推送后 cove-run HMR 状态损坏（页面无限整页重载、开屏永不结束——.next 旧 manifest 引用已删模块）→ rm -rf cove-run/.next + keeper 重启冷编译即愈；微信登录 QQ 密码已设时 wechatPassword 首登直写被拦（other 字段已设走不进首登分支）——种子场景直写 wechatPassword 解决
 - [commit] feat(v111): 接力回复时间线根修(relayArriveBaseMs到达时刻三端统一) + 通知文案三连(小宝輸入中/统治世界/一萌惊人) + QQ微信联系人自定义分组(共用组件+命名空间隔离) + QQ液体玻璃群聊名字去胶囊
+
+---
+
+## v112 / 4.9.1（机主令三连：默认标签播种 + 通讯录「标签」行进通用标签页 + 详情页点标签弹窗）
+
+Task: ①「默认标签不是有全部，好友，工作，群聊，服务号」②「点击群聊下面的标签进入标签界面，这个就不用显示头像名字了」③「联系人详细界面点击标签出现一个弹窗，上面显示添加的标签」。
+
+- 【① 默认标签播种】contact-groups.ts 新 DEFAULT_TAG_NAMES（全部/好友/工作/群聊/服务号）+ ensureDefaultTags(app)（幂等：store 无 seeded 标记才播种；order 用 1~5 恒小于自建分组的 Date.now()——默认标签永远排自建前面；删除后 seeded 已置位不复活；QQ/WX 命名空间各自独立播种）；ContactGroupSections/ContactTagsPage/TagPickerSheet 挂载时调用（渲染期 loadContactGroups 保持纯读）
+- 【② 通讯录「标签」通用标签页】ContactTagsPage 改双模式：friend 可选——通用模式（WX 通讯录「标签」行进入）不渲染联系人卡片（机主令「不用显示头像名字」）；点标签 = MembersSheet 成员管理（好友头像多选）；长按 = TagActionSheet 重命名/删除；新建标签行保留；WX main 标签行 onClick 从 requestCreateContactGroup（直开新建弹层）改 setTagsOpen(true) 进标签页（pushScreen 虚拟层 wx-tags-page）；tagsPeer（好友模式整页）退役删除
+- 【③ 详情页标签弹窗】新 TagPickerSheet（QQ FriendProfilePage/WX FriendDetailPage 共用、常驻挂载 open 开关）：底部弹层列出全部已添加标签（TagRow 勾选=TA 当前标签）；点标签换标签（再点当前=移出）实时刷新；新建标签建好即分给 TA；长按重命名/删除（复用 TagActionSheet/NameSheet）；useVirtualLayer 接入虚拟返回栈（系统返回先关弹窗不退页）；QQ main friend-tags 路由 + onOpenTags prop 整链删除（弹窗内全量管理，整页跳转退役）
+- 【版本】纯网页热更 4.9.1（versionCode 111 不动）；app-version.ts 四条发布说明
+- [验证] eslint 改动文件 0 输出；served chunks 实证新代码（setTagsOpen/TagPickerSheet/ensureDefaultTags/contact-tag-picker 层；friend-tags 路由 0 残留）；agent-browser E2E：WX 登录→通讯录「标签」→通用标签页（5 默认标签无头像卡片）→点「好友」弹成员管理→关闭→我详情页点「标签」→弹窗（5 标签+新建）→点「工作」换标签 chip 实时刷→onVirtualBack（APK 同款返回）只关弹窗详情页保留→再退逐层回通讯录；QQ 登录→联系人分组 tab→5 默认分组+三操作钮渲染（命名空间隔离：QQ/WX 各自独立播种）；QQ 好友资料页弹窗未真机跑（无好友开不了资料页）——与 WX 共用同一 TagPickerSheet，静态链路验证。环境坑：keeper rsync 后 turbopack watcher 不感知（serve 旧 chunk）→ kill dev server 冷重启即愈；重载循环复发（.next 旧 manifest）→ rm -rf cove-run/.next + keeper 拉起冷编译即愈（上轮同款坑）；agent-browser 的 browser back 在长会话污染历史（22 entries 跨文档）下一次退多层——APK 真实通道是 onVirtualBack 直调 popScreens，行为验证以它为准
+- [commit] feat(v112): 默认标签播种(全部/好友/工作/群聊/服务号) + WX通讯录标签行进通用标签页(无头像卡片) + 联系人详情页标签弹窗(TagPickerSheet+虚拟返回层+退役整页跳转)

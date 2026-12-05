@@ -70,12 +70,10 @@ import { AddFriendPage, ApplyFriendPage, FriendDetailPage, FriendReqDetailPage, 
 // v22 接入真机微信迁到 设置 → 云端助手 → 真机接入（wx-app/connect 不再由本文件引用）
 import { WxStickersPage } from './stickers';
 import { WxAvatar, WxLiquidWidgets, WxMenuRow, WxTileIcon } from './widgets';
-// v4.8.1 联系人自定义分组（通讯录内嵌；与 QQ 共用同一组件）
-import { CustomGroupSections } from '../contact-groups-ui';
-import { requestCreateContactGroup } from '@/lib/ios/contact-groups';
+// v4.8.1 联系人自定义分组（通讯录内嵌；与 QQ 共用同一组件）+ v4.9.1 通用标签页（「标签」行进入）
+import { ContactTagsPage, CustomGroupSections } from '../contact-groups-ui';
 // v4.5.0 虚拟返回栈：模拟页面入栈（系统返回键逐级后退——聊天设置→聊天→微信主界面→主屏）
 import { pushScreen } from '@/lib/ios/virtual-back';
-import { ContactTagsPage } from '../contact-groups-ui';
 
 // ---------------- 主界面（四 tab） ----------------
 
@@ -273,23 +271,22 @@ export function MainScreen({
     );
   }, [detail]);
 
-  /** v4.9.0 详情页「标签」独立页层（点标签换标签/长按管理/新建；与 QQ 共用组件） */
-  const [tagsPeer, setTagsPeer] = useState<ContactRecord | null>(null);
-  const tagsPeerRef = useRef(tagsPeer);
-  tagsPeerRef.current = tagsPeer;
+  /** v4.9.1 通讯录「标签」通用页层（群聊下方「标签」行进入；无联系人卡片，点标签管成员） */
+  const [tagsOpen, setTagsOpen] = useState(false);
+  const tagsOpenRef = useRef(tagsOpen);
+  tagsOpenRef.current = tagsOpen;
   useEffect(() => {
-    if (!tagsPeer) return;
-    const targetId = tagsPeer.id;
+    if (!tagsOpen) return;
     pushScreen(
-      'wx-detail-tags-' + targetId,
+      'wx-tags-page',
       () => {
-        if (tagsPeerRef.current?.id !== targetId) return false;
-        setTagsPeer(null);
+        if (!tagsOpenRef.current) return false;
+        setTagsOpen(false);
         return true;
       },
       'app:wechat'
     );
-  }, [tagsPeer]);
+  }, [tagsOpen]);
 
   const [moments, setMoments] = useState<WxMoment[]>(() => loadMoments());
   /**
@@ -1034,13 +1031,14 @@ export function MainScreen({
     setPage('friendDetail');
   }, []);
 
-  /** v4.9.0 详情页「标签」独立页（覆盖在详情页之上；返回回详情页） */
-  if (tagsPeer) {
+  /** v4.9.1 通讯录「标签」通用页（机主令：点击群聊下面的标签进入标签界面，不显示头像名字） */
+  if (tagsOpen) {
     return (
       <ContactTagsPage
         app="wx"
-        friend={tagsPeer}
-        onBack={() => setTagsPeer(null)}
+        friend={null}
+        friends={friends}
+        onBack={() => setTagsOpen(false)}
         onToast={showToast}
         renderAvatar={(src, alt, size) => <WxAvatar src={src} alt={alt} size={size} />}
       />
@@ -1062,7 +1060,6 @@ export function MainScreen({
             setDetail(null);
             setPage('main');
           }}
-          onOpenTags={() => setTagsPeer(detail)}
           onDeleteContact={
             detail.kind === 'user'
               ? undefined
@@ -2024,7 +2021,7 @@ export function MainScreen({
               <WxMenuRow
                 label="标签"
                 testId="wx-tags-entry"
-                onClick={() => requestCreateContactGroup('wx')}
+                onClick={() => setTagsOpen(true)}
                 icon={
                   <WxTileIcon bg="#4D9CF8">
                     <Tag className="h-[21px] w-[21px]" strokeWidth={2} />
