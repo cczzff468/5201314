@@ -145,6 +145,13 @@ export async function areFriends(a: string, b: string): Promise<boolean> {
   return !!row;
 }
 
+/** v4.9.37 好友关系的来源 App（wx|qq）：这对好友在哪个 App 里加的——发消息时头像/名字按该 App 槽位链兑底 */
+export async function friendshipSrcApp(a: string, b: string): Promise<'wx' | 'qq'> {
+  const [x, y] = a < b ? [a, b] : [b, a];
+  const row = await db.friendship.findUnique({ where: { userA_userB: { userA: x, userB: y } } });
+  return row?.srcApp === 'qq' ? 'qq' : 'wx';
+}
+
 /** 群成员（user 身份）是否在群 */
 export async function isGroupUserMember(groupId: string, userId: string): Promise<boolean> {
   const row = await db.onlineGroupMember.findFirst({ where: { groupId, kind: 'user', userId } });
@@ -190,12 +197,15 @@ export function msgToJson(m: MsgRow): Record<string, unknown> {
  *  服务端所有「带人的列表/推送」统一走这，头像跟随平台不再漏。 */
 export function displayAvatarFor(
   p: { avatar?: string | null; wxAvatar?: string | null; qqAvatar?: string | null; infoAvatar?: string | null; musicAvatar?: string | null } | null | undefined,
-  app: 'wx' | 'qq',
+  app: 'wx' | 'qq' | 'music',
 ): string {
   if (!p) return '';
+  // v4.9.37 'music'：音乐 App 槽位优先（一起听链路——邀请/回执/房间消息头像），兑底链与前端 platformAvatar 同口径
   const order: Array<keyof typeof p> = app === 'wx'
     ? ['wxAvatar', 'qqAvatar', 'infoAvatar', 'musicAvatar']
-    : ['qqAvatar', 'wxAvatar', 'infoAvatar', 'musicAvatar'];
+    : app === 'qq'
+      ? ['qqAvatar', 'wxAvatar', 'infoAvatar', 'musicAvatar']
+      : ['musicAvatar', 'wxAvatar', 'qqAvatar', 'infoAvatar'];
   for (const k of order) {
     const v = p[k];
     if (v) return v;

@@ -278,6 +278,9 @@ export interface TogetherSessionLike {
   since: number;
   /** 本次段落真实开始时间（用于「这次听过的歌」过滤与退出时累加） */
   segStart?: number;
+  /** v4.9.37 联机一起听标记：会话由联机 listenRoom 驱动（非 AI kv 会话）——
+   *  播放器聊天读房间消息流、发送走 onlineApi、退出走 listenLeave，AI 回复管线旁路 */
+  online?: { roomId: string; peerUserId: string; hostId: string; joined: boolean; pending: boolean };
 }
 export interface TogetherMsgLike {
   id: string;

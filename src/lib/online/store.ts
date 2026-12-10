@@ -24,6 +24,8 @@ import { playNotifySound } from '@/lib/ios/notify-sound';
 // 好友申请/一起听/群邀请/新消息/被@ 从灵动岛原位形变弹出，不再用自制白卡横幅
 import { pushOnlineIslandCard } from '@/lib/ios/island-notify';
 import { useUI } from '@/lib/ios/store';
+// v4.9.37 一起听房间消息通知点击 → 跳音乐 App 播放器（一起听聊天界面）
+import { useMusic } from '@/lib/ios/music-store';
 import { navigateToOnlineConv } from '@/lib/online/nav';
 // v141 息屏/后台通知：页面不可见时新消息弹真系统通知（SW/原生壳/Notification 三通道自适应）
 import { notifyIfHidden } from '@/lib/ios/local-notify';
@@ -623,6 +625,8 @@ export const useOnline = create<OnlineState>((set, get) => ({
             handlers.__onlineListenHandler(d.room);
           } else if (d.kind === 'accepted' && d.room) {
             set({ listenRoom: d.room });
+            // v4.9.37 接受后立即驱动同步引擎（被邀方马上跟随房主当前歌曲/进度，不再等 host 下一次心跳推送）
+            if (handlers.__onlineListenHandler) handlers.__onlineListenHandler(d.room);
           } else if (d.kind === 'ended' || d.kind === 'declined' || d.kind === 'expired') {
             set({ listenRoom: null });
             if (handlers.__onlineListenHandler) handlers.__onlineListenHandler(null as unknown as OnlineListenRoom);
@@ -1003,22 +1007,31 @@ export const useOnline = create<OnlineState>((set, get) => ({
       if (convKey) {
         const me = get().me;
         const [t, a, b] = convKey.split(':');
-        const nav =
-          t === 'd' && me
-            ? { convType: 'direct' as const, targetId: a === me.userId ? b : a }
-            : t === 'g'
-              ? { convType: 'group' as const, targetId: a }
-              : t === 'l'
-                ? { convType: 'listen' as const, targetId: a }
+        if (t === 'l') {
+          // v4.9.37 一起听房间消息：点击跳音乐 App 播放器的一起听界面（聊天在那里进行——
+          // 「一起听·聊天」独立聊天界面退役，会话列表也不再出现「一起听中」条目）
+          app = 'music';
+          onActivate = () => {
+            const ui = useUI.getState();
+            if (ui.activeApp !== 'music') ui.switchToApp('music');
+            window.setTimeout(() => useMusic.getState().openPlayer(), 450);
+          };
+        } else {
+          const nav =
+            t === 'd' && me
+              ? { convType: 'direct' as const, targetId: a === me.userId ? b : a }
+              : t === 'g'
+                ? { convType: 'group' as const, targetId: a }
                 : null;
-        // v146 跳转跟随好友来源 App：QQ 里加的好友，通知点击跳 QQ（旧版写死微信）
-        const peerId = nav?.convType === 'direct' ? nav.targetId : '';
-        const peer = peerId ? get().friendById(peerId) : null;
-        if (peer?.srcApp === 'qq') app = 'qq';
-        onActivate = () => {
-          useUI.getState().switchToApp(app === 'qq' ? 'qq' : 'wechat');
-          if (nav) navigateToOnlineConv(nav);
-        };
+          // v146 跳转跟随好友来源 App：QQ 里加的好友，通知点击跳 QQ（旧版写死微信）
+          const peerId = nav?.convType === 'direct' ? nav.targetId : '';
+          const peer = peerId ? get().friendById(peerId) : null;
+          if (peer?.srcApp === 'qq') app = 'qq';
+          onActivate = () => {
+            useUI.getState().switchToApp(app === 'qq' ? 'qq' : 'wechat');
+            if (nav) navigateToOnlineConv(nav);
+          };
+        }
       } else if (p.kind === 'listen-invite') {
         const from = d.from as { userId?: string } | undefined;
         const peerId = from?.userId ?? '';
@@ -1131,13 +1144,14 @@ async function onlineApiSync(since: string): Promise<SyncPayload> {
   return (await res.json()) as SyncPayload;
 }
 
-/** 会话列表构建（消息 tab 用）：好友单聊 + 群 + 一起听，按最后消息时间排序 */
+/** 会话列表构建（消息 tab 用）：好友单聊 + 群，按最后消息时间排序。
+ *  v4.9.37 联机一起听会话不再出现在会话列表（「一起听中」条目退役）——
+ *  聊天在音乐 App 播放器的一起听界面里进行（机主令：不要多出来的一起听·聊天界面）。 */
 export function conversationList(s: {
   friends: OnlineFriendInfo[];
   groups: OnlineGroupInfo[];
   msgs: Record<string, OnlineMsg[]>;
   me: OnlineProfileInfo | null;
-  listenRoom: OnlineListenRoom | null;
 }): Array<{ convKey: string; kind: 'direct' | 'group' | 'listen'; name: string; avatar: string; online?: boolean; last?: OnlineMsg; unread: number; meta?: unknown }> {
   const items: Array<{ convKey: string; kind: 'direct' | 'group' | 'listen'; name: string; avatar: string; online?: boolean; last?: OnlineMsg; unread: number; meta?: unknown }> = [];
   for (const f of s.friends) {
@@ -1149,11 +1163,6 @@ export function conversationList(s: {
     const key = groupKey(g.id);
     const list = s.msgs[key] ?? [];
     items.push({ convKey: key, kind: 'group', name: g.name, avatar: g.avatar, last: list[list.length - 1], unread: 0, meta: g });
-  }
-  if (s.listenRoom && s.listenRoom.status === 'active') {
-    const key = `l:${s.listenRoom.id}`;
-    const list = s.msgs[key] ?? [];
-    items.push({ convKey: key, kind: 'listen', name: '一起听中', avatar: s.listenRoom.cover, last: list[list.length - 1], unread: 0, meta: s.listenRoom });
   }
   return items;
 }

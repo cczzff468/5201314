@@ -136,7 +136,8 @@ export function RequestsPage({ onBack, onOpenChat }: { onBack: () => void; onOpe
         {incoming.length === 0 && <div className="bg-white py-6 text-center text-[13px] text-neutral-400 dark:bg-[#1C1C1E]">暂无新申请</div>}
         {incoming.map((r) => (
           <div key={r.id} className="flex items-center gap-3 bg-white px-4 py-3 dark:bg-[#1C1C1E]">
-            <AvatarImg src={r.user.avatar || undefined} name={r.user.nickname} size={46} />
+            {/* v4.9.37 头像跟随平台：displayAvatar（按申请来源 App 兑底槽位链，只设任一 App 头像不再灰剪影） */}
+            <AvatarImg src={r.user.displayAvatar || r.user.avatar || undefined} name={r.user.nickname} size={46} />
             <div className="min-w-0 flex-1">
               <div className="truncate text-[15px] font-medium text-neutral-900 dark:text-neutral-50">{r.user.nickname}</div>
               <div className="truncate text-[11px] text-neutral-400">{r.message || '请求加你为好友'}</div>
@@ -177,7 +178,7 @@ export function RequestsPage({ onBack, onOpenChat }: { onBack: () => void; onOpe
         <div className="px-4 pb-1 pt-4 text-[12px] font-medium text-neutral-400">我发出的申请（{outgoing.length}）</div>
         {outgoing.map((r) => (
           <div key={r.id} className="flex items-center gap-3 bg-white px-4 py-3 dark:bg-[#1C1C1E]">
-            <AvatarImg src={r.user.avatar || undefined} name={r.user.nickname} size={42} />
+            <AvatarImg src={r.user.displayAvatar || r.user.avatar || undefined} name={r.user.nickname} size={42} />
             <div className="min-w-0 flex-1">
               <div className="truncate text-[15px] font-medium text-neutral-900 dark:text-neutral-50">{r.user.nickname}</div>
               <div className="truncate text-[11px] text-neutral-400">等待对方处理</div>

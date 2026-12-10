@@ -13,7 +13,7 @@ import { getSessionUser } from '@/lib/auth/server';
 import { db } from '@/lib/db';
 import { pushToUsers } from '@/lib/server/online-bus';
 import {
-  areFriends, directConvKey, ensureProfile, fail, groupConvKey, groupUserIds, groupAiOwners,
+  areFriends, directConvKey, ensureProfile, fail, friendshipSrcApp, groupConvKey, groupUserIds, groupAiOwners,
   insertSystemMsg, isBlockedEither, isGroupUserMember, listenConvKey, msgToJson, ok, ONLINE_PAYLOAD_MAX,
   ONLINE_TEXT_MAX, rateAllow, safeParse, displayAvatarFor,
 } from '@/lib/server/online-core';
@@ -285,8 +285,8 @@ export async function POST(req: NextRequest): Promise<Response> {
     }
     convKey = directConvKey(user.id, peerId);
     senderName = myProfile.nickname;
-    // v143 展示头像：微信槽位优先（聊天气泡不再因对方只设平台头像而显灰剪影）
-    senderAvatar = displayAvatarFor(myProfile, 'wx');
+    // v4.9.37 头像跟好友关系来源 App：QQ 里加的好友，消息头像用 QQ 槽位链（对方在 QQ 里看到你的 QQ 头像）
+    senderAvatar = displayAvatarFor(myProfile, await friendshipSrcApp(user.id, peerId));
     notify = [user.id, peerId];
   } else if (convType === 'group') {
     groupId = String(body.groupId ?? '');
@@ -322,7 +322,8 @@ export async function POST(req: NextRequest): Promise<Response> {
     }
     convKey = listenConvKey(roomId);
     senderName = myProfile.nickname;
-    senderAvatar = displayAvatarFor(myProfile, 'wx');
+    // v4.9.37 一起听房间消息头像跟音乐 App 槽位（聊天在音乐 App 播放器里进行）
+    senderAvatar = displayAvatarFor(myProfile, 'music');
     const memberRows = await db.listenMember.findMany({ where: { roomId }, select: { userId: true } });
     notify = [...new Set([room.hostId, room.peerId, ...memberRows.map((m) => m.userId)].filter(Boolean))];
   } else {

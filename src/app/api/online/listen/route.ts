@@ -135,8 +135,8 @@ export async function POST(req: NextRequest): Promise<Response> {
       pushToUsers([user.id, peerId], 'msg', msgToJson(row));
       pushToUsers([peerId], 'listen', {
         kind: 'invite', roomId: myRoom.id,
-        // v4.9.36 灵动岛头像全槽位兑底（只设 QQ/音乐头像的玩家也显示）
-        from: { userId: user.id, nickname: myProfile.nickname, avatar: displayAvatarFor(myProfile, 'wx') },
+        // v4.9.37 灵动岛头像跟音乐 App 槽位（一起听来自音乐 App——音乐头像优先，未设回退其它槽位）
+        from: { userId: user.id, nickname: myProfile.nickname, avatar: displayAvatarFor(myProfile, 'music') },
         songName: myRoom.songName, artist: myRoom.artist,
       });
       return ok({ room: await roomWithMembersJson(myRoom) });
@@ -166,8 +166,8 @@ export async function POST(req: NextRequest): Promise<Response> {
     pushToUsers([user.id, peerId], 'msg', msgToJson(row));
     pushToUsers([peerId], 'listen', {
       kind: 'invite', roomId: room.id,
-      // v4.9.36 灵动岛头像全槽位兑底
-      from: { userId: user.id, nickname: myProfile.nickname, avatar: displayAvatarFor(myProfile, 'wx') },
+      // v4.9.37 灵动岛头像跟音乐 App 槽位（一起听来自音乐 App）
+      from: { userId: user.id, nickname: myProfile.nickname, avatar: displayAvatarFor(myProfile, 'music') },
       songName: room.songName, artist: room.artist,
     });
     // v141 息屏推送：被邀人不在线 → Web Push（点开进音乐 App 接受）
@@ -224,7 +224,8 @@ export async function POST(req: NextRequest): Promise<Response> {
       data: {
         convType: 'direct', convKey: directConvKey(room.hostId, user.id),
         senderId: user.id, senderKind: 'user',
-        senderName: myProfile.nickname, senderAvatar: displayAvatarFor(myProfile, 'wx'),
+        // v4.9.37 接受回执卡头像跟音乐 App 槽位（一起听链路统一）
+        senderName: myProfile.nickname, senderAvatar: displayAvatarFor(myProfile, 'music'),
         kind: 'listeninvite', content: '',
         payload: JSON.stringify({
           roomId, songName: fresh.songName, artist: fresh.artist, cover: fresh.cover,

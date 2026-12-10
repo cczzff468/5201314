@@ -96,6 +96,8 @@ import {
   useTogetherLive,
 } from '@/lib/ios/music-ai';
 import { lastChatAppOf, sendUserTogetherInvite } from '@/lib/ios/together-flow';
+// v4.9.37 联机一起听桥接：房间消息视图映射 / 联机发送 / 退出房间
+import { leaveOnlineTogether, mapRoomMsgs, sendOnlineTogetherText } from '@/lib/ios/together-online';
 import type { ContactRecord } from '@/lib/contacts';
 import { MINI_MODE_LABELS, useMiniPlayer } from '@/components/ios/MusicGlobalMini';
 import { AddToSongSheet, CoverImg, fmtClock } from './music-shared';
@@ -310,6 +312,16 @@ export function MusicPlayer() {
     };
   }, [curId, current]);
 
+  // v4.9.37 联机一起听：消息视图取房间消息流（l:{roomId}→me/peer 映射）；AI 会话仍用本地 togetherMsgs
+  // （须在早退 return 之前调用——Hooks 顺序恒定）
+  const onlineRoomId = together?.online?.roomId ?? null;
+  const onlineRoomMsgs = useOnline((s) => (onlineRoomId ? s.msgs[`l:${onlineRoomId}`] : undefined));
+  const onlineMyId = useOnline((s) => s.me?.userId ?? '');
+  const tgViewMsgs = useMemo(
+    () => (onlineRoomId ? mapRoomMsgs(onlineRoomMsgs, onlineMyId) : togetherMsgs),
+    [onlineRoomId, onlineRoomMsgs, onlineMyId, togetherMsgs],
+  );
+
   if (!current) {
     return (
       <div className="relative flex h-full flex-col bg-[#101010]">
@@ -332,10 +344,15 @@ export function MusicPlayer() {
   const liked = likedIds.has(current.id);
   const chatMode = !!(together && showChat);
 
-  // 快聊发送（不切视图，直接发 → 气泡显示在头像下 5 秒）
+  // 快聊发送（不切视图，直接发 → 气泡显示在头像下 5 秒）；联机会话发到房间（不走 AI 回复管线）
   const sendQuick = () => {
     const t = quickText.trim();
     if (!t || !together) return;
+    if (together.online) {
+      void sendOnlineTogetherText(t).catch((e: Error) => setMoreToast(String(e?.message || '发送失败')));
+      setQuickText('');
+      return;
+    }
     sendTogetherText(t);
     setQuickText('');
   };
@@ -399,15 +416,22 @@ export function MusicPlayer() {
   );
 
   const togetherHead = together ? (
-    <TogetherHead session={togetherLive ?? together} msgs={togetherMsgs} showBubbles={!showChat} />
+    <TogetherHead session={togetherLive ?? together} msgs={tgViewMsgs} showBubbles={!showChat} />
   ) : null;
   // 歌曲操作面板「正在一起听」格子展示的双头像（在一起听时才传）
   const tgAvatars = together
     ? { peer: (togetherLive ?? together).avatar, mine: myAvatarOf(loginUid, loginAvatar) }
     : null;
 
-  // 结束一起听（⋮ 菜单内）
+  // 结束一起听（⋮ 菜单内）：联机会话退房间（host 退出=房间结束通知全员）；AI 会话走 kv 累计
   const endTogether = () => {
+    if (together?.online) {
+      void (async () => {
+        await leaveOnlineTogether();
+        setChatOverride(false);
+      })();
+      return;
+    }
     void (async () => {
       await stopTogether();
       setChatOverride(false);
@@ -463,7 +487,7 @@ export function MusicPlayer() {
           {/* 顶部不再有「音乐界面」胶囊（第十四轮反馈）：切回音乐视图走底部 tab */}
           <PlayerTopBar onClose={close} light onMenu={openTgMenu} dense />
           {/* 双头像 + 相距/累计时长（红色计时徽章已按第十五轮反馈删除） */}
-          <TogetherHead session={togetherLive ?? together} msgs={togetherMsgs} showBubbles={false} />
+          <TogetherHead session={togetherLive ?? together} msgs={tgViewMsgs} showBubbles={false} />
           {/* 正在听的歌：歌名+歌手+关注 | 红心热度 + 播放列表（参考截图样式） */}
           <div className="flex items-end justify-between gap-3 px-5 pb-2.5 pt-2">
             <div className="min-w-0 flex-1">
@@ -590,7 +614,7 @@ export function MusicPlayer() {
 
         {/* 查看一起听记录（聊天态） */}
         {showTgRecord && (
-          <TgRecordSheet session={together!} msgs={togetherMsgs} onClose={() => setShowTgRecord(false)} />
+          <TgRecordSheet session={together!} msgs={tgViewMsgs} onClose={() => setShowTgRecord(false)} />
         )}
 
         {moreToast && (
@@ -885,7 +909,7 @@ export function MusicPlayer() {
 
       {/* 查看一起听记录（自己听无会话 → 空态） */}
       {showTgRecord && (
-        <TgRecordSheet session={together} msgs={togetherMsgs} onClose={() => setShowTgRecord(false)} />
+        <TgRecordSheet session={together} msgs={tgViewMsgs} onClose={() => setShowTgRecord(false)} />
       )}
 
       {moreToast && (
@@ -1712,6 +1736,10 @@ function TogetherHead({
         )}{' '}
         公里 · 一起听了 {durText}
       </p>
+      {/* v4.9.37 联机一起听：主叫发出邀请、对方未接受时的轻提示（联机房间待接受态） */}
+      {session.online?.pending && (
+        <p className="mt-[2px] text-[11px] text-amber-300/85">等待对方接受邀请…</p>
+      )}
       {/* 头像下气泡（音乐视图）：绝对定位悬浮在唱片上方，不挤动任何布局——
           TTL 内双方全部消息都堆叠显示（用户反馈：不要只显示 3 条，当前回复的全部显示），
           最新在最上依次排序，每条 10 秒后各自消失（不同时消失）；
