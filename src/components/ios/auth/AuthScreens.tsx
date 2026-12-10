@@ -66,6 +66,15 @@ import { fileToAvatarDataUrl } from '@/lib/ios/avatar-upload';
 /** 分段控制器（v4.9.22 机主令「再美化」：主 segment 改现代胶囊式——选中项浅色胶囊底
  *  + 文字加粗、未选灰，旧底部粗指示线退役，胶囊经 framer-motion layout 在两项间滑动；
  *  次级 tab 仍保留小字细线，维持主/次双层级不至于「两行选项卡长得一样」） */
+// v4.9.34 客户端密码强度预检（与服务端 checkPasswordStrength 同口径：至少两类字符）
+// 返回错误文案；通过返回 null。服务端仍是最终防线，这里只是提前反馈不挫败提交后再改。
+function pwWeak(pw: string): string | null {
+  if (pw.length < 6) return '密码长度需至少 6 位';
+  const classes = [/[a-zA-Z]/.test(pw), /[0-9]/.test(pw), /[^a-zA-Z0-9]/.test(pw)].filter(Boolean).length;
+  if (classes < 2) return '密码需同时包含字母和数字（或符号）——纯数字/纯字母容易被猜到';
+  return null;
+}
+
 function Segment<T extends string>({
   value,
   onChange,
@@ -297,14 +306,23 @@ export default function AuthScreen() {
     }
   };
 
+  // v4.9.34 网络失败必须显性化：旧版 call 无 catch——fetch 网络异常（预览域名失效/
+  // 断网/服务重启瞬间）直接穿透，表单「转完圈什么都没发生」，用户误判为「邀请码无效」。
+  // 现在网络失败返回明确话术，且与业务错误（401/400 JSON）严格区分。
   const call = async (url: string, body: Record<string, unknown>): Promise<{ ok: boolean; user?: AuthUser; message?: string }> => {
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    });
+    let res: Response;
+    try {
+      res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(30_000),
+      });
+    } catch {
+      return { ok: false, message: '无法连接服务器：请检查网络；若用的是旧链接/旧入口，请打开最新预览链接重试' };
+    }
     const data = (await res.json().catch(() => ({}))) as { user?: AuthUser; error?: string };
-    return { ok: res.ok, user: data.user, message: data.error || '操作失败，请稍后重试' };
+    return { ok: res.ok, user: data.user, message: data.error || (res.ok ? '' : '操作失败，请稍后重试') };
   };
 
   // 发送验证码（注册/登录/重置密码共用；v4.9.31 内置 QQ SMTP 永远真实发信）
@@ -327,6 +345,7 @@ export default function AuthScreen() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: email.trim() }),
+        signal: AbortSignal.timeout(30_000),
       });
       const data = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
       if (res.ok) {
@@ -336,7 +355,7 @@ export default function AuthScreen() {
         setError(data.error || '验证码发送失败');
       }
     } catch {
-      setError('网络异常，请稍后重试');
+      setError('无法连接服务器：请检查网络；旧链接可能已失效，请打开最新预览链接重试');
     } finally {
       setSending(false);
     }
@@ -386,8 +405,10 @@ export default function AuthScreen() {
       setError('请输入 QQ 邮箱和 6 位验证码');
       return;
     }
-    if (regPassword.length < 6) {
-      setError('密码长度需至少 6 位');
+    // v4.9.34 客户端预检：与服务端同口径，提前反馈不至提交后才报
+    const weak = pwWeak(regPassword);
+    if (weak) {
+      setError(weak);
       return;
     }
     if (regPassword !== regPassword2) {
@@ -420,8 +441,9 @@ export default function AuthScreen() {
       setError('请填写邀请码和 2~20 位名字');
       return;
     }
-    if (invitePassword.length < 6) {
-      setError('密码长度需至少 6 位');
+    const weak = pwWeak(invitePassword);
+    if (weak) {
+      setError(weak);
       return;
     }
     if (invitePassword !== invitePassword2) {
@@ -453,8 +475,9 @@ export default function AuthScreen() {
       setError('请输入 QQ 邮箱和 6 位验证码');
       return;
     }
-    if (newPassword.length < 6) {
-      setError('新密码长度需至少 6 位');
+    const weakNew = pwWeak(newPassword);
+    if (weakNew) {
+      setError(weakNew);
       return;
     }
     if (newPassword !== newPassword2) {

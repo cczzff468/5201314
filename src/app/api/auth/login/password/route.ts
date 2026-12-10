@@ -14,6 +14,7 @@ import {
   SESSION_COOKIE,
   toSessionUser,
 } from '@/lib/auth/server';
+import { lockRemainingMs, noteFailure, noteSuccess, lockMessage } from '@/lib/auth/login-guard';
 
 export const runtime = 'nodejs';
 
@@ -32,6 +33,12 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: '请输入密码' }, { status: 400 });
   }
 
+  // v4.9.34 登录安全加固：锁定期内直接拒绝（不查库不比密码，防暴力枚举）
+  const lockedFor = lockRemainingMs(account);
+  if (lockedFor > 0) {
+    return NextResponse.json({ error: lockMessage(lockedFor) }, { status: 429 });
+  }
+
   await ensureSuperAdmin();
 
   // 邮箱优先（唯一索引精确匹配），再按用户名匹配——避免用户名与邮箱字符串歧义
@@ -40,10 +47,20 @@ export async function POST(req: NextRequest) {
     (await db.authUser.findUnique({ where: { email: key.toLowerCase() } })) ??
     (await db.authUser.findFirst({ where: { name: key } }));
   if (!user || !verifyPassword(password, user.password)) {
+    // v4.9.34 失败计数：连续 5 次失败锁 10 分钟（防暴力破解；成功登录会清零）
+    const lockMs = noteFailure(account);
     // 用户不存在与密码错误统一话术（防账号枚举）
-    return NextResponse.json({ error: '账号或密码不正确' }, { status: 401 });
+    return NextResponse.json(
+      {
+        error: lockMs > 0
+          ? lockMessage(lockMs)
+          : '账号或密码不正确' + (user ? '（连续 5 次失败将临时锁定 10 分钟）' : ''),
+      },
+      { status: lockMs > 0 ? 429 : 401 },
+    );
   }
 
+  noteSuccess(account);
   const { token, maxAge } = issueToken(user.id, 'password');
   const res = NextResponse.json({ user: toSessionUser(user, 'password') });
   res.cookies.set(SESSION_COOKIE, token, { httpOnly: true, sameSite: 'lax', path: '/', maxAge });
