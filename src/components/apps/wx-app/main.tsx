@@ -192,6 +192,8 @@ export function MainScreen({
   /** 朋友圈页内容范围：all = 全部动态（发现页入口）；mine = 只看我发的（「我」页/自己详情页入口） */
   const [momentsScope, setMomentsScope] = useState<'all' | 'mine'>('all');
   const [menuOpen, setMenuOpen] = useState(false);
+  /** v4.9.35 主界面「扫一扫」直达真扫码：递增即让 AddFriendPage 自动呼出扫码（扫二维码名片加联机好友） */
+  const [autoScanTick, setAutoScanTick] = useState(0);
 
   // ---------------- v134 联机并入微信：真人好友的会话/聊天/管理 ----------------
   /** 联机会话行（好友单聊/联机群/一起听；未登录为空数组不渲染） */
@@ -1953,6 +1955,7 @@ export function MainScreen({
       <AddFriendPage
         contacts={contacts}
         me={me}
+        autoScanKey={autoScanTick}
         onBack={() => setPage('main')}
         onOpenReqDetail={(c) => {
           setSearchProfile(c);
@@ -2426,7 +2429,7 @@ export function MainScreen({
                 [
                   ['group', '发起群聊', <Users key="i" className="h-[19px] w-[19px]" strokeWidth={2} />, () => { setMenuOpen(false); setGroupPage('create'); }],
                   ['addfriend', '添加朋友', <UserPlus key="i" className="h-[19px] w-[19px]" strokeWidth={2} />, () => { setMenuOpen(false); setPage('addFriend'); }],
-                  ['scan', '扫一扫', <ScanLine key="i" className="h-[19px] w-[19px]" strokeWidth={2} />, () => { setMenuOpen(false); openScan('wechat'); }],
+                  ['scan', '扫一扫', <ScanLine key="i" className="h-[19px] w-[19px]" strokeWidth={2} />, () => { setMenuOpen(false); setAutoScanTick((t) => t + 1); setPage('addFriend'); }],
                   ['pay', '收付款', <Banknote key="i" className="h-[19px] w-[19px]" strokeWidth={2} />, () => { setMenuOpen(false); showToast('「收付款」暂未开放'); }],
                   ['mini', '小程序', <AppWindow key="i" className="h-[19px] w-[19px]" strokeWidth={2} />, () => { setMenuOpen(false); showToast('「小程序」暂未开放'); }],
                   ['readall', '一键已读', <CheckCheck key="i" className="h-[19px] w-[19px]" strokeWidth={2} />, () => { setMenuOpen(false); sessions.forEach((s) => wxUnreads.clear(s.key)); showToast('已一键清除全部未读'); }],
@@ -2476,7 +2479,8 @@ export function MainScreen({
               data-testid="wx-menu-scan"
               onClick={() => {
                 setMenuOpen(false);
-                openScan('wechat');
+                setAutoScanTick((t) => t + 1);
+                setPage('addFriend');
               }}
               className={`flex w-full items-center gap-2.5 border-t px-4 py-[11px] text-left text-[15.5px] ${retro ? 'border-black/[0.08] active:bg-black/[0.06]' : 'border-white/10 active:bg-white/10'}`}
             >
