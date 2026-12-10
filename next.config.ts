@@ -7,6 +7,26 @@ const nextConfig: NextConfig = {
   experimental: {
     agentUpgrade: "security",
   },
+  // 【预览反复刷新根因修复】Turbopack watch 默认盯着整个项目目录：
+  // dev.log（每个请求 tee 都会写）、db/**（Prisma 每次读写 SQLite 都变）、
+  // tool-results/**（工具输出）这些「运行时持续变化」的文件被误判为源码变化
+  // → 无限触发重编译 → HMR 升级为整页 reload → 刷新又写日志 → 死循环
+  // （git 干净状态下 574 次无意义编译的元凶）。把这些路径从 watch 中排除。
+  turbopack: {
+    watchOptions: {
+      ignore: [
+        "dev.log",
+        "tool-results/**",
+        "db/**",
+        "db/**/**",
+        ".data/**",
+        ".data/**/**",
+        "mini-services/**/node_modules/**",
+        "e2e-*.png",
+        "deploy/**/logs/**",
+      ],
+    },
+  },
   typescript: {
     ignoreBuildErrors: true,
   },
