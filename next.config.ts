@@ -1,0 +1,76 @@
+import type { NextConfig } from "next";
+
+const nextConfig: NextConfig = {
+  output: "standalone",
+  /* config options here */
+  // next upgrade --agent=security：标记本应用已按安全代理指引升级（16.4.3 → 16.4.6）
+  experimental: {
+    agentUpgrade: "security",
+  },
+  typescript: {
+    ignoreBuildErrors: true,
+  },
+  reactStrictMode: false,
+  // 预览面板通过代理域名访问 dev server（域名随平台会话变化，无法穷举）；
+  // Next 16 dev server 默认只允许 localhost，不匹配的 Origin/Referer 请求 /_next 静态
+  // chunk 时会被 403 拦截 → 页面 HTML 能出但 CSS/JS 加载失败 → 预览白屏/卡启动屏。
+  // 对策：除已知域名外，用递归通配符 **.tld 覆盖所有常见顶级域，任何预览域名都放行。
+  // （**.tld 经 isCsrfOriginAllowed 匹配任意深度子域，裸 * 无效，必须带 TLD）
+  allowedDevOrigins: [
+    // 已知平台域名
+    "*.space.zhipuaidemo.cn",
+    "space.zhipuaidemo.cn",
+    "*.zhipuaidemo.cn",
+    "zhipuaidemo.cn",
+    "*.monkeycode-ai.online",
+    "monkeycode-ai.online",
+    "localhost",
+    "127.0.0.1",
+    // 常见 TLD 递归通配（预览域名兜底）
+    "**.com", "**.cn", "**.net", "**.org", "**.io", "**.ai", "**.dev",
+    "**.app", "**.online", "**.site", "**.space", "**.cloud", "**.tech",
+    "**.xyz", "**.me", "**.cc", "**.co", "**.info", "**.live", "**.pro",
+    "**.run", "**.sh", "**.fun", "**.top", "**.vip", "**.club", "**.link",
+    "**.work", "**.zone", "**.wiki", "**.world", "**.studio", "**.tools",
+    "**.codes", "**.today", "**.net.cn", "**.com.cn", "**.org.cn",
+  ],
+  // 触发 dev server 进程内重启以加载 src/instrumentation.ts（拉起 ncm-keeper 守护网易云 API）
+  outputFileTracingIncludes: {},
+  // 4GB 沙箱内存紧张：Next 16.4 已移除 experimental.turbopackMemoryLimit
+  //（16.1 可用），靠默认缓存驱逐策略即可
+  // 关闭开发模式悬浮指示器（左下角黑色 N 圆钮）：会遮挡应用底部 TabBar 视觉验收
+  devIndicators: false,
+  // v79 预览提速：dev 下静态资源与 /_next/image 默认 max-age=0，预览走外网网关时
+  // 每次刷新 100+ 图标都要逐个重验证（每张一个 RTT），观感就是「图标慢慢冒出来」。
+  // 这些资源内容不变（图标/贴纸/表情按文件名寻址），给 1 天强缓存 + 7 天 SWR，
+  // 浏览器二次加载直接走本地缓存，不再发请求。
+  async headers() {
+    const cache = [
+      { key: "Cache-Control", value: "public, max-age=86400, stale-while-revalidate=604800" },
+    ];
+    const staticPaths = [
+      "/icons/:path*",
+      "/icons-dark/:path*",
+      "/wallpapers/:path*",
+      "/home/:path*",
+      "/images/:path*",
+      "/stickers/:path*",
+      "/qq-emojis/:path*",
+      "/avatar-library/:path*",
+      "/tarot/:path*",
+      "/board-bg/:path*",
+      "/board-cards/:path*",
+      "/pets/:path*",
+      "/mt/:path*",
+      "/couriers/:path*",
+      "/fonts/:path*",
+    ];
+    return [
+      // next/image 优化器输出按「源图+参数」内容寻址，可安全长缓存
+      { source: "/_next/image", headers: cache },
+      ...staticPaths.map((source) => ({ source, headers: cache })),
+    ];
+  },
+};
+
+export default nextConfig;

@@ -1,0 +1,314 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <application
+        android:allowBackup="true"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:supportsRtl="true"
+        android:theme="@style/AppTheme">
+
+        <activity
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation|density"
+            android:name=".MainActivity"
+            android:label="@string/title_activity_main"
+            android:theme="@style/AppTheme.NoActionBarLaunch"
+            android:launchMode="singleTask"
+            android:exported="true"
+            android:windowSoftInputMode="adjustResize">
+            <!-- v2.4.27（第四十六轮·键盘跟随根修）：windowSoftInputMode=adjustResize。
+                 根因：MainActivity 全屏沉浸（decorFitsSystemWindows=false + 旧版无该项）
+                 下软键盘弹出时窗口不缩，Chromium 键盘只覆盖在 WebView 上——输入条被压住
+                 （机主反馈「输入的时候输入框不跟随系统键盘弹起来」）。加 adjustResize 后：
+                 API 30+ 窗口不缩但 IME insets 会被派发到 insets 监听（并入 app-sab 下发，
+                 内容层底边随键盘抬升）；API <30 窗口实际缩、WebView 重排（visualViewport
+                 同步收缩）。MainActivity 另有全局布局兜底测高（旧 ROM/不派发 IME insets 时
+                 用可见显示框差值补 app-sab）。 -->
+            <!-- v2.4.21 一键无感换图标（Activity Alias）：MAIN/LAUNCHER 入口从 MainActivity
+                 本体迁到下方 activity-alias——启动器桌面图标由「当前启用的别名」决定；
+                 网页桥 AIPhoneNative.switchAppIcon(alias) 经 PackageManager 切换启用态实现
+                 不重装换图标（切换后 App 强制退回桌面，启动器即时重查 launcher 组件）。
+                 MainActivity 本体不再挂 launcher 过滤器（否则本体+别名会在桌面出多个图标）。 -->
+        </activity>
+
+        <!-- ============ v2.4.21 图标别名（一键换图标）：五变体，同一 MainActivity ============
+             （第三十九轮曾收敛两变体 → 第四十轮四变体 → 第四十一轮：机主换 3 号原图 +
+               新增 5 号元气气泡，五变体且 3 号情书字标为默认）
+             规则：默认只开启 3 号（情书字标·机主原图·第四十一轮起新默认），其余 enabled=false；
+             切换由原生桥 setComponentEnabledSetting 完成（先启目标再关其余，全程
+             DONT_KILL_APP，收尾 HOME Intent + System.exit 强制回桌面刷新启动器图标）。
+             覆盖安装新 APK 后各别名启用态重置回本清单默认（3 号）；原生侧另有
+             一次性别名迁移（存量设备其它号 → 3，见 MainActivity migrateIconOnce）。 -->
+        <activity-alias
+            android:name=".MainActivityIcon1"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_1"
+            android:roundIcon="@mipmap/ic_launcher_1_round"
+            android:label="@string/app_name"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <!-- 2 号：弧 C 微笑 -->
+        <activity-alias
+            android:name=".MainActivityIcon2"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_2"
+            android:roundIcon="@mipmap/ic_launcher_2_round"
+            android:label="@string/app_name"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <!-- 3 号：情书字标（第四十一轮：换机主原图 Cove 字标设计稿）——默认 -->
+        <activity-alias
+            android:name=".MainActivityIcon3"
+            android:enabled="true"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_3"
+            android:roundIcon="@mipmap/ic_launcher_3_round"
+            android:label="@string/app_name"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <!-- 4 号：小词灵（第四十轮新增·白底灰线 cove 小生物+对话气泡） -->
+        <activity-alias
+            android:name=".MainActivityIcon4"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_4"
+            android:roundIcon="@mipmap/ic_launcher_4_round"
+            android:label="@string/app_name"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <!-- 5 号：元气气泡（第四十一轮新增·机主原图：萌系对话气泡） -->
+        <activity-alias
+            android:name=".MainActivityIcon5"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_5"
+            android:roundIcon="@mipmap/ic_launcher_5_round"
+            android:label="@string/app_name"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <!-- 屏幕捕获前台服务（Android 14+ 强制 mediaProjection 类型声明；无障碍截屏的备选通道） -->
+        <service
+            android:name=".ScreenCaptureService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
+
+        <!-- 媒体+通知感知：读取音乐 App 的媒体通知与最近通知环形缓冲（「通知使用权」授权后系统绑定） -->
+        <service
+            android:name=".MediaListenerService"
+            android:label="正在收听检测"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
+        <!-- v2.0.0 AI 无障碍服务（去 Shizuku 化核心）：静默截屏（API 30+）/ 模拟点击与滑动 /
+             全局按键 / 文本注入 / 前台应用事件流追踪。用户在系统设置 › 无障碍 手动开启。 -->
+        <service
+            android:name=".AiAccessibilityService"
+            android:label="AI 手机操控与感知"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/accessibility_service_config" />
+        </service>
+
+        <!-- v2.0.0 应用锁定遮罩服务（替代 pm suspend）：UsageStats 3s 轮询前台应用 +
+             SYSTEM_ALERT_WINDOW 全屏遮罩拦截（AI 质问文案 + 回到桌面按钮），到期自动解锁，
+             事件落盘供 JS 对账 -->
+        <service
+            android:name=".LockOverlayService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <!-- Android 14+ 强制：specialUse 类型必须声明子类型 -->
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="companion_app_lock_guard" />
+        </service>
+
+        <!-- v2.1.0 常驻守护前台服务（防杀后台）：状态栏常驻「Cove 正在守护您」，
+             监控/查岗/吃醋锁后台进程不被系统轻易回收；Android 14+ 强制 specialUse 类型声明。
+             v2.5.13 机主令（「常驻守护自动关闭」根修）：前台类型补 dataSync——specialUse
+             是 API 34+ 才加入的类型，API 29-33 的系统上传它会抛异常（服务从未真正进
+             前台态 → 被系统杀）；29-33 用 dataSync 起前台更稳，34+ 仍走 specialUse -->
+        <service
+            android:name=".KeepAliveService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse|dataSync">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="companion_keepalive_guard" />
+        </service>
+
+        <!-- v2.4.51 MCP 常驻客户端服务（机主令「MCP 听你的做」）：HTTP 长轮询连
+             MCP Server（mini-services/mcp-server :3030，经网关 ?XTransformPort=3030），
+             把真机能力（通讯录/步数/音量/电量/亮度）暴露成 MCP 标准 Tools；WebView
+             退后台冻结时工具照常执行。与 KeepAliveService 同款 specialUse 类型。 -->
+        <service
+            android:name=".McpClientService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="companion_mcp_tool_channel" />
+        </service>
+
+        <!-- v4.6.0 聊天接力前台服务（dataSync，机主令「App 切后台 AI 不回复」根修配套）：
+             聊天流刚交接给服务端的窗口期（退后台后服务端生成 ~30-90s）保住本进程——
+             系统不冻结/不 Doze，BgNotifyPoller 轮询线程持续在跑，接力回复一入队通知即到即弹。
+             窗口期过后自动收摊（回前台/静默 120s/硬上限 10 分钟三条件任一）绝不常驻；
+             前台聊天不弹任何常驻通知（只在真正退后台且有活跃流交接时短暂出现）。 -->
+        <service
+            android:name=".ChatRelayService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <!-- v2.1.0 开机自启动：手机重启后自动拉起常驻守护 + 重梳重启前还活跃的吃醋锁
+             （需 RECEIVE_BOOT_COMPLETED 权限；国产 ROM 需在系统设置里允许自启动） -->
+        <receiver
+            android:name=".BootReceiver"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <!-- 第四十五轮：覆盖安装完成 → 静默恢复机主所选桌面图标（更新后别名启用态
+                     会被重置回 Manifest 默认 3 号情书字标） -->
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths"></meta-data>
+        </provider>
+    </application>
+
+    <!-- Permissions -->
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- 真机感知：使用情况统计（AppOps 特殊权限，运行时引导到系统设置开启）——
+         前台应用轮询（应用锁定）与使用时长共用 -->
+    <uses-permission
+        android:name="android.permission.PACKAGE_USAGE_STATS"
+        tools:ignore="ProtectedPermissions" />
+    <!-- 分App列表/应用名解析需要（Android 11+ 包可见性） -->
+    <uses-permission
+        android:name="android.permission.QUERY_ALL_PACKAGES"
+        tools:ignore="QueryAllPackagesPermission" />
+    <!-- 全屏遮罩拦截（应用锁定）：在其他应用上层显示 -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- 前台服务（屏幕捕获 / 应用锁定守护） -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!-- v2.5.13 机主令（「常驻守护自动关闭」根修）：KeepAliveService 前台类型补 dataSync
+         所需权限（API 34+ 要求按类型授权；29-33 用 dataSync 起前台更稳，specialUse 是
+         API 34+ 才有的类型——传给 29-33 的 startForeground 会抛异常） -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- 电池优化豁免（设置 › 权限给予；后台守护不被 Doze 限制） -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- v1.6.1 语音唤起修复：WebView 的 getUserMedia 录音需要 RECORD_AUDIO（危险权限） -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <!-- v2.4.45 电话抢占修复（机主令）：READ_PHONE_STATE 监听通话状态（RINGING/OFFHOOK）——
+         通话中强制释放 WebView 麦克风常驻流，系统电话上行不再被抢占（对方听不到我说话的根修） -->
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+    <!-- v1.9.36 位置运行时权限（危险权限，弹系统授权框） -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <!-- v2.0.0 读取短信（getRecentSMS 工具 / 权限中心） -->
+    <uses-permission android:name="android.permission.READ_SMS" />
+    <!-- v2.0.0 通讯录读写（权限中心） -->
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <uses-permission android:name="android.permission.WRITE_CONTACTS" />
+    <!-- v2.0.0 日历读写（权限中心） -->
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <uses-permission android:name="android.permission.WRITE_CALENDAR" />
+    <!-- v2.0.0 闹钟与计时器（精确闹钟；API 31+ 默认拒绝需引导到系统授权页） -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <!-- v2.1.0 开机自启动：重启后 BootReceiver 自动拉起守护服务（普通权限，安装即授予；
+         国产 ROM 的自启动管理需用户在系统设置里另行允许） -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- v2.1.0 修改系统设置：AI 调节屏幕亮度（SCREEN_BRIGHTNESS）/ 切手动亮度模式；
+         铃声静音经 AudioManager（设置静音在部分 ROM 需勿扰访问，失败自动降级零铃声量） -->
+    <uses-permission
+        android:name="android.permission.WRITE_SETTINGS"
+        tools:ignore="ProtectedPermissions" />
+    <!-- v2.0.0 文件读写与媒体访问（33+ 细分媒体权限组；32- 旧存储权限） -->
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32" />
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28"
+        tools:ignore="ScopedStorage" />
+    <!-- v2.3.0 原生系统级工具：发送短信（SmsManager 静默发送；危险权限，运行时弹框） -->
+    <uses-permission android:name="android.permission.SEND_SMS" />
+    <!-- v2.3.0 原生系统级工具：直接拨打电话（ACTION_CALL；危险权限，运行时弹框，未授权降级拉拨号盘） -->
+    <uses-permission android:name="android.permission.CALL_PHONE" />
+    <!-- v2.3.0 原生系统级工具：写入系统闹钟（AlarmClock.ACTION_SET_ALARM；普通权限安装即授予） -->
+    <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
+    <!-- v2.3.0 原生系统级工具：手电筒（CameraManager.setTorchMode，部分 ROM 需要） -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera.flash" android:required="false" />
+    <!-- v2.4.2 健康运动工具（getStepCount / getCurrentActivity）：身体活动识别
+         （API 29+ 危险权限运行时弹框；28- 为普通权限安装即授予） -->
+    <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />
+    <!-- v2.4.2 网络信息工具（getNetworkInfo）：网络状态 + Wi-Fi 信号 -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <!-- v2.4.2 网络下载工具（downloadFile 走系统 DownloadManager，免存储权限写公共下载目录） -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- v2.4.3 APP 内更新安装（downloadAndInstallApk 调起包安装器；Android 8+ 还需
+         机主在「安装未知应用」页允许本 APP，插件会自动跳转授权页） -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- v2.7 真机感知扩展（getWifiBtState）：读蓝牙耳机连接名——Android 12+ 运行时
+         权限（「附近的设备」，未授予时原生 try/catch SecurityException 降级 bt=null+note） -->
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <!-- v2.7 旧版本蓝牙（Android 11-：读耳机 profile 连接态所需；12+ 由
+         BLUETOOTH_CONNECT 取代） -->
+    <uses-permission
+        android:name="android.permission.BLUETOOTH"
+        android:maxSdkVersion="30" />
+    <!-- （ACCESS_WIFI_STATE / ACCESS_FINE_LOCATION 已在上文声明：读 SSID 两项都要） -->
+</manifest>

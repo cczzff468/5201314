@@ -1,0 +1,128 @@
+/* 设置 App 深色模式覆盖层（v129 机主令：「深色模式设置APP界面怎么不变黑」）。
+ * 作用域：.settings-dark（settings.tsx 根调度器在解析主题为深色时挂给包装层，
+ * 参照淘宝/美团 shop-dark.css 先例的作用域 CSS 覆盖方案）。
+ * 规则：白面/浅灰面翻深色玻璃面（页面底 #1C1C1E / 卡片 rgba(44,44,46,·)）、
+ * 黑字翻白字（zinc-900→#F4F4F5 …）、浅黑芯片/按压态翻白系低透明覆盖、
+ * divide 分割线与 ring 描边翻白系低透明；品牌色（iOS 蓝 #007AFF/#0A84FF、
+ * 警示红、TONE_* 图标底、白色高光玻璃顶光 bg-white/10~[0.16]）保持原样。
+ * 覆盖来源：src/components/apps/settings/ 全部子页（root-page / shared / voice /
+ * api / vision / imagegen / lock / notifications / prompts / profile / theme /
+ * fonts / updates / pwa / permission / agent-voice / cloud / clawbot-doc /
+ * wallpaper / float-assistant / qr-hero / app-icon-grid）。
+ * 注意：选择器里类名的 / [ ] # : . 均按 CSS 反斜杠转义写法（与 shop-dark.css 同款）；
+ * ring 用 --tw-ring-color 变量参与 box-shadow 计算（不整体覆盖 box-shadow，保 ring 宽度）。
+ */
+
+.settings-dark { color-scheme: dark; }
+
+/* ---------------- 文字：黑字翻白/灰 ---------------- */
+
+.settings-dark .text-zinc-900 { color: #F4F4F5; }
+.settings-dark .text-zinc-800 { color: #E8E8EA; }
+.settings-dark .text-zinc-700 { color: #D6D6DA; }
+.settings-dark .text-zinc-600 { color: #A8A8AE; }
+.settings-dark .text-zinc-500 { color: #98989F; }
+.settings-dark .text-zinc-400 { color: #7C7C83; }
+
+/* 带透明度的次文字（root-page chevron / 各子页说明字） */
+.settings-dark .text-zinc-900\/60 { color: #A8A8AE; }
+.settings-dark .text-zinc-800\/85 { color: #C6C6CC; }
+.settings-dark .text-zinc-500\/80 { color: #929299; }
+.settings-dark .text-zinc-500\/70 { color: #8A8A91; }
+.settings-dark .text-zinc-500\/60 { color: #7C7C83; }
+
+/* 黑字（电池预览标签 / 头像占位字）翻白系 */
+.settings-dark .text-black { color: #F2F2F4; }
+.settings-dark .text-black\/25 { color: rgba(255,255,255,0.30); }
+.settings-dark .text-black\/30 { color: rgba(255,255,255,0.34); }
+
+/* ---------------- 背景：白面翻深色玻璃面 ---------------- */
+
+.settings-dark .bg-white { background-color: #1F1F21; }
+.settings-dark .bg-white\/\[0\.66\] { background-color: rgba(44,44,46,0.72); }
+/* 斜杠数字透明度变体：按原透明度递减映射（/60→0.55 … /95→0.88） */
+.settings-dark .bg-white\/60 { background-color: rgba(44,44,46,0.55); }
+.settings-dark .bg-white\/65 { background-color: rgba(44,44,46,0.58); }
+.settings-dark .bg-white\/70 { background-color: rgba(44,44,46,0.62); }
+.settings-dark .bg-white\/75 { background-color: rgba(44,44,46,0.68); }
+.settings-dark .bg-white\/80 { background-color: rgba(44,44,46,0.72); }
+.settings-dark .bg-white\/85 { background-color: rgba(44,44,46,0.76); }
+.settings-dark .bg-white\/90 { background-color: rgba(44,44,46,0.82); }
+.settings-dark .bg-white\/95 { background-color: rgba(44,44,46,0.88); }
+/* 方括号透明度变体（root-page 弹窗卡 / 各子页玻璃面，扫描补充） */
+.settings-dark .bg-white\/\[0\.68\] { background-color: rgba(44,44,46,0.60); }
+.settings-dark .bg-white\/\[0\.72\] { background-color: rgba(44,44,46,0.65); }
+.settings-dark .bg-white\/\[0\.75\] { background-color: rgba(44,44,46,0.68); }
+.settings-dark .bg-white\/\[0\.8\] { background-color: rgba(44,44,46,0.72); }
+.settings-dark .bg-white\/\[0\.82\] { background-color: rgba(44,44,46,0.74); }
+.settings-dark .bg-white\/\[0\.84\] { background-color: rgba(44,44,46,0.75); }
+.settings-dark .bg-white\/\[0\.85\] { background-color: rgba(44,44,46,0.76); }
+.settings-dark .bg-white\/\[0\.86\] { background-color: rgba(44,44,46,0.77); }
+.settings-dark .bg-white\/\[0\.9\] { background-color: rgba(44,44,46,0.82); }
+.settings-dark .bg-white\/\[0\.92\] { background-color: rgba(44,44,46,0.84); }
+.settings-dark .bg-white\/\[0\.94\] { background-color: rgba(44,44,46,0.86); }
+/* 低透明白面（voice/api 等次级面板），同曲线向低端延伸 */
+.settings-dark .bg-white\/55 { background-color: rgba(44,44,46,0.52); }
+.settings-dark .bg-white\/50 { background-color: rgba(44,44,46,0.46); }
+.settings-dark .bg-white\/45 { background-color: rgba(44,44,46,0.42); }
+.settings-dark .bg-white\/40 { background-color: rgba(44,44,46,0.38); }
+/* 注：bg-white/10~15 与 [0.05]~[0.16] 是玻璃顶光高亮（白系低透明），
+   深色下天然成立，不覆盖；bg-black/45~62 是遮罩，同样保持原样。 */
+
+/* 浅灰页面底（根页/子页 pageTone 底色）→ iOS 深色页面底 */
+.settings-dark .bg-\[\#F2F2F7\] { background-color: #1C1C1E; }
+.settings-dark .bg-\[\#F2F2F7\]\/\[0\.9\] { background-color: rgba(28,28,30,0.92); }
+.settings-dark .bg-\[\#F5F8FC\] { background-color: #1C1C1E; }
+
+/* 浅色贴片（profile 头像占位底）：同调翻深，配对字色见下方 text-[#hex] */
+.settings-dark .bg-\[\#E4E4E9\] { background-color: #2C2C2E; }
+.settings-dark .bg-\[\#D5F0EC\] { background-color: #1E2B27; }
+.settings-dark .text-\[\#55555C\] { color: #A8A8AE; }
+.settings-dark .text-\[\#0E7C6B\] { color: #63C7B0; }
+
+/* ---------------- 浅黑芯片/按压态 → 白系低透明 ---------------- */
+
+.settings-dark .bg-black\/\[0\.02\] { background-color: rgba(255,255,255,0.04); }
+.settings-dark .bg-black\/\[0\.03\] { background-color: rgba(255,255,255,0.05); }
+.settings-dark .bg-black\/\[0\.04\] { background-color: rgba(255,255,255,0.06); }
+.settings-dark .bg-black\/\[0\.045\] { background-color: rgba(255,255,255,0.065); }
+.settings-dark .bg-black\/\[0\.05\] { background-color: rgba(255,255,255,0.07); }
+.settings-dark .bg-black\/\[0\.06\] { background-color: rgba(255,255,255,0.08); }
+.settings-dark .bg-black\/\[0\.07\] { background-color: rgba(255,255,255,0.09); }
+.settings-dark .bg-black\/\[0\.08\] { background-color: rgba(255,255,255,0.10); }
+.settings-dark .bg-black\/10 { background-color: rgba(255,255,255,0.12); }
+.settings-dark .bg-black\/15 { background-color: rgba(255,255,255,0.17); }
+
+/* active: 按压态（Tailwind 编译成 .active\:bg-black\/…:active，覆盖补上同款伪类） */
+.settings-dark .active\:bg-black\/\[0\.04\]:active { background-color: rgba(255,255,255,0.08); }
+.settings-dark .active\:bg-black\/\[0\.05\]:active { background-color: rgba(255,255,255,0.09); }
+.settings-dark .active\:bg-black\/\[0\.06\]:active { background-color: rgba(255,255,255,0.10); }
+.settings-dark .active\:bg-black\/\[0\.07\]:active { background-color: rgba(255,255,255,0.11); }
+.settings-dark .active\:bg-black\/\[0\.08\]:active { background-color: rgba(255,255,255,0.12); }
+
+/* ---------------- 边框 / 分割线 / 描边 ---------------- */
+
+.settings-dark .border-black\/\[0\.05\] { border-color: rgba(255,255,255,0.09); }
+.settings-dark .border-black\/\[0\.06\] { border-color: rgba(255,255,255,0.10); }
+.settings-dark .border-black\/\[0\.08\] { border-color: rgba(255,255,255,0.12); }
+.settings-dark .border-black\/10 { border-color: rgba(255,255,255,0.14); }
+.settings-dark .border-black\/15 { border-color: rgba(255,255,255,0.19); }
+.settings-dark .border-black\/20 { border-color: rgba(255,255,255,0.24); }
+.settings-dark .border-black\/25 { border-color: rgba(255,255,255,0.29); }
+.settings-dark .border-white\/50 { border-color: rgba(255,255,255,0.15); }
+
+/* divide 分割线：Tailwind4 编译成给子元素上 border-color，这里对子代补同款选择器 + !important */
+.settings-dark .divide-black\/\[0\.04\] > :not(:last-child) { border-color: rgba(255,255,255,0.10) !important; }
+.settings-dark .divide-black\/\[0\.05\] > :not(:last-child) { border-color: rgba(255,255,255,0.10) !important; }
+.settings-dark .divide-black\/\[0\.06\] > :not(:last-child) { border-color: rgba(255,255,255,0.10) !important; }
+
+/* ring 描边：只改 --tw-ring-color（参与 box-shadow 计算，不动宽度变量） */
+.settings-dark .ring-white\/25 { --tw-ring-color: rgba(255,255,255,0.08); }
+.settings-dark .ring-white\/40 { --tw-ring-color: rgba(255,255,255,0.12); }
+.settings-dark .ring-white\/50 { --tw-ring-color: rgba(255,255,255,0.15); }
+.settings-dark .ring-white\/60 { --tw-ring-color: rgba(255,255,255,0.16); }
+.settings-dark .ring-white\/70 { --tw-ring-color: rgba(255,255,255,0.18); }
+.settings-dark .ring-white\/80 { --tw-ring-color: rgba(255,255,255,0.20); }
+.settings-dark .ring-black\/\[0\.04\] { --tw-ring-color: rgba(255,255,255,0.10); }
+.settings-dark .ring-black\/\[0\.05\] { --tw-ring-color: rgba(255,255,255,0.10); }
+.settings-dark .ring-black\/\[0\.06\] { --tw-ring-color: rgba(255,255,255,0.10); }

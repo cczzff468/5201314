@@ -1,0 +1,827 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// Looking for ways to speed up your queries, or scale easily with your serverless or edge functions?
+// Try Prisma Accelerate: https://pris.ly/cli/accelerate-init
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  name      String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Post {
+  id        String   @id @default(cuid())
+  title     String
+  content   String?
+  published Boolean  @default(false)
+  authorId  String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+/// 微信 App 背景图（key：'moments'=朋友圈封面 / 'me'=「我」页背景），data 为压缩后的 data URL，永久保存在数据库
+model WxBackground {
+  key       String   @id
+  data      String
+  updatedAt DateTime @updatedAt
+}
+
+/// 网上表情包搜索缓存（关键词 → 结果 JSON；24h 过期，命中免出站爬取）
+model StickerSearchCache {
+  keyword   String   @id
+  /// 结果条目 JSON 数组（[{thumb, image, source}]）
+  items     String
+  /// 命中的数据源（fabiaoqing / bing / both）
+  source    String   @default("")
+  updatedAt DateTime @updatedAt
+}
+
+/// 联系人 App：CHAR（AI 角色）/ USER（用户自己的人设）/ NPC（配角，归属某个 CHAR 或 USER）
+model Contact {
+  id             String   @id @default(cuid())
+  /// 'char' | 'user' | 'npc'
+  kind           String
+  /// NPC 归属的 CHAR/USER 的 id；非 NPC 为空
+  ownerId        String?
+  name           String
+  gender         String?
+  age            String?
+  height         String?
+  weight         String?
+  /// 人设
+  persona        String?
+  /// 背景
+  background     String?
+  /// 职业
+  occupation     String?
+  /// 公司（电话 App「新建联系人」界面用）
+  company        String?
+  /// 地区
+  region         String?
+  /// 关系（NPC=与归属对象的关系；CHAR/USER=与用户的关系）
+  relation       String?
+  phone          String?
+  wechatId       String?
+  wechatPassword String?
+  qqId           String?
+  qqPassword     String?
+  /// 头像（客户端压缩后的 data URL；空 = 用首字母占位）
+  avatar         String?
+  /// 是否已添加为好友（CHAR/NPC 创建后默认 false，添加好友后才进联系人列表与信息 App；USER 恒为 true）
+  isFriend       Boolean  @default(false)
+  /// 浏览器工作区 ID（每个浏览器 localStorage 各持有一个 UUID；同浏览器多 App 共享、跨浏览器互相隔离；'default' = 历史存量）
+  workspaceId    String   @default("default")
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([kind])
+  @@index([workspaceId])
+}
+/// 情侣小家：每个浏览器工作区一行的完整家快照（家具实例/小人/昼夜，JSON），金币单独存列
+model CoupleHome {
+  /// 浏览器工作区 ID（X-Workspace-Id 请求头）
+  workspaceId String   @id
+  /// 家数据 JSON（HomeState：furniture 数组 + chars 位置 + night）
+  data        String
+  /// 装修金币（交互赚币 + 买家具扣币）
+  coins       Int      @default(0)
+  /// 服务端版本号（乐观并发：客户端带上匹配的 rev 才允许覆盖，防旧数据回写）
+  rev         Int      @default(0)
+  updatedAt   DateTime @updatedAt
+}
+
+/// ===== 阅读 App（书源聚合阅读器 + AI 陪读） =====
+/// 书源：内置源（isBuiltin=true，随代码分发）与用户源（自定义/URL导入/文件上传）同表
+model BookSource {
+  id          String   @id @default(cuid())
+  /// 书源名（如「笔趣阁①」）
+  name        String
+  /// bookSourceUrl（站点根，含 http(s)://）
+  url         String
+  /// 分组名（小说/正版/轻小说/API…）
+  group       String   @default("小说")
+  enabled     Boolean  @default(true)
+  /// Legado 3.0 书源完整 JSON（searchUrl/ruleSearch/ruleToc/ruleContent 等）
+  config      String
+  isBuiltin   Boolean  @default(false)
+  sortOrder   Int      @default(0)
+  /// 用户置顶（列表固定最前；置顶区内部按置顶时间倒序）
+  pinned      Boolean  @default(false)
+  /// 置顶时间（置顶区排序用；取消置顶清空 → 精确回到原位置）
+  pinnedAt    DateTime?
+  /// 最近一次健康检查：ok / fail / 空=未检查
+  checkStatus String?
+  lastCheckAt DateTime?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([enabled])
+}
+
+/// 书架书籍：加入书架的书（记录进度 + 缓存目录）；按书源区分（bookUrl 为源内唯一键）
+model ShelfBook {
+  id              String   @id @default(cuid())
+  name            String
+  author          String?
+  coverUrl        String?
+  intro           String?
+  /// 当前使用的书源 id
+  sourceId        String
+  sourceName      String?
+  /// 书籍详情/目录页 URL（同书多源时作为换源匹配键）
+  bookUrl         String
+  /// 自定义分组名（空 = 未分组）
+  customGroup     String?
+  /// 目录（缓存 JSON：[{title,url}]）
+  chapters        String   @default("[]")
+  totalChapters   Int      @default(0)
+  lastChapterTitle String?
+  /// 阅读进度：章节下标（0-based）
+  lastReadChapter Int      @default(0)
+  /// 阅读进度：章内页码（0-based，分页模式记忆）
+  lastPage        Int      @default(0)
+  lastReadAt      DateTime @default(now())
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@unique([bookUrl])
+}
+
+/// 阅读历史：所有打开读过的书自动进历史（与书架独立；按书源区分）
+model ReadHistory {
+  id              String   @id @default(cuid())
+  name            String
+  author          String?
+  coverUrl        String?
+  sourceId        String
+  sourceName      String?
+  bookUrl         String
+  totalChapters   Int      @default(0)
+  lastReadChapter Int      @default(0)
+  lastPage        Int      @default(0)
+  lastChapterTitle String?
+  lastReadAt      DateTime @default(now())
+  /// 目录缓存 JSON（"[{title,url}]"，再点秒开）
+  chapters        String   @default("[]")
+
+  @@unique([bookUrl])
+}
+
+/// 章节正文缓存（含 AI 摘要；同 URL 去重）
+model ChapterCache {
+  id           String   @id @default(cuid())
+  bookUrl      String
+  chapterIndex Int
+  chapterUrl   String
+  title        String
+  /// 净化后的正文（纯文本，\n 分段）
+  content      String
+  /// AI 章节摘要（~100字，翻章时后台静默生成）
+  summary      String?
+  fetchedAt    DateTime @default(now())
+
+  @@unique([chapterUrl])
+  @@index([bookUrl])
+}
+
+/// 阅读器排版设置（单行单例）
+model ReadingSetting {
+  id            String   @id @default("singleton")
+  fontSize      Int      @default(19)
+  /// 字体：system/songti/kaiti/heiti/fangsong/custom
+  fontFamily    String   @default("system")
+  /// normal | bold | light
+  fontWeight    String   @default("normal")
+  /// 阅读背景主题：paper/green/night/cream/.../custom
+  bgTheme       String   @default("paper")
+  /// 自定义背景 dataURL（bgTheme=custom 时用）
+  bgCustom      String?
+  /// 自定义字体 dataURL（fontFamily=custom 时用）
+  fontCustom    String?
+  /// App 主题风格（海洋蓝玻璃/极光紫/暗夜黑/少女粉/翡翠绿）
+  appTheme      String   @default("ocean")
+  letterSpacing Float    @default(0)
+  /// 行间距（倍数 1.2-3.0）
+  lineSpacing   Float    @default(1.9)
+  /// 段间距（em 0-2）
+  paraSpacing   Float    @default(0.9)
+  marginLeft    Float    @default(5)
+  marginRight   Float    @default(5)
+  marginTop     Float    @default(4)
+  marginBottom  Float    @default(4)
+  /// 标题位置 left|center|hidden
+  titlePosition String   @default("left")
+  justify       Boolean  @default(true)
+  bottomAlign   Boolean  @default(false)
+  underline     Boolean  @default(false)
+  /// 我的资料：昵称 / 自定义ID / 头像（dataURL）
+  profileName   String?
+  profileId     String?
+  profileAvatar String?
+  /// 书架自定义分组名列表（JSON 数组字符串）
+  customGroups  String   @default("[]")
+  /// 阅读页脚：显示时间
+  showTime      Boolean  @default(true)
+  /// 阅读页脚：显示电量
+  showBattery   Boolean  @default(true)
+  /// 翻页动画：slide 平移 | cover 覆盖 | none 无动画 | fade 淡入 | curl 仿真 | scroll 滚动
+  pageAnim      String   @default("slide")
+  /// 音量键翻页
+  keyTurn       Boolean  @default(false)
+  /// 全屏点击翻页（左右1/3翻页·中间1/3菜单）
+  clickTurn     Boolean  @default(true)
+  /// 段首缩进（字数 0~4）
+  textIndent    Int      @default(2)
+  /// 中文排版优化（justify 时字符间挤压更整齐）
+  cjkOptimize   Boolean  @default(false)
+  /// 适配正文特殊标记（[newpage] 等）
+  specialTags   Boolean  @default(true)
+  /// 繁简转换 off | s2t | t2s
+  s2t           String   @default("off")
+  /// 屏幕亮度 0-100（自定义遮罩；brightnessAuto=true 时不生效）
+  brightness    Int      @default(100)
+  /// 亮度跟随系统
+  brightnessAuto Boolean @default(true)
+  /// 阅读时屏幕常亮
+  keepScreenOn  Boolean  @default(false)
+  /// 自动阅读：每 N 秒翻一页（0=关）
+  autoReadSec   Int      @default(0)
+  /// 排版预设列表（JSON 数组字符串 [{id,name,data:{...}}]）
+  presets       String   @default("[]")
+  updatedAt     DateTime @updatedAt
+}
+
+/// 阅读批注：书签（bookmark）+ 划线笔记（highlight，含样式与笔记）
+model ReaderNote {
+  id           String   @id @default(cuid())
+  /// 归属书（bookUrl 为键；换源时由 API 迁移）
+  bookUrl      String
+  name         String
+  kind         String
+  chapterIndex Int
+  chapterTitle String?
+  /// 章内页码（书签跳转用；划线不依赖）
+  pageIndex    Int      @default(0)
+  /// 划线：段落下标（content.split('\n') 过滤后的数组下标）
+  paraIndex    Int      @default(-1)
+  /// 划线：段内字符区间 [startOff, endOff)
+  startOff     Int      @default(0)
+  endOff       Int      @default(0)
+  /// 书签标签 / 划线文本
+  text         String   @default("")
+  /// 划线样式：line 直线 | wavy 波浪 | box 框选
+  style        String?
+  note         String?
+  createdAt    DateTime @default(now())
+
+  @@index([bookUrl])
+  @@index([bookUrl, kind])
+}
+
+/// 本地导入书籍（txt / epub，从手机上传）
+model LocalBook {
+  id             String   @id @default(cuid())
+  name           String
+  author         String?
+  coverUrl       String?
+  intro          String?
+  totalChapters  Int      @default(0)
+  /// 书籍来源文件名（导入时留档）
+  fileName       String?
+  lastReadAt     DateTime @default(now())
+  createdAt      DateTime @default(now())
+}
+
+/// 本地书籍章节正文（bookId+idx 唯一；章节 URL 形如 local:{bookId}:{idx}）
+model LocalChapter {
+  id      String @id
+  bookId  String
+  idx     Int
+  title   String
+  content String
+
+  @@unique([bookId, idx])
+}
+
+/// 阅读时长统计（单行单例，秒）
+model ReadStat {
+  id          String   @id @default("singleton")
+  readSeconds Int      @default(0)
+  updatedAt   DateTime @updatedAt
+}
+
+/// 精选书封面缓存（服务端解析、永久缓存：书名 → 封面 URL + 来源 id）
+model FeaturedCover {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  coverUrl  String
+  sourceId  String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+/// AI 陪读记忆：章节摘要 / 聊天记录 / 读书里程碑
+model ReadingMemory {
+  id           String   @id @default(cuid())
+  bookUrl      String
+  /// book：读完一本书 | summary：章节摘要 | chat：聊天 | milestone：进度里程碑
+  kind         String
+  chapterIndex Int?
+  /// user | assistant | system
+  role         String?
+  content      String
+  createdAt    DateTime @default(now())
+
+  @@index([bookUrl, kind])
+}
+
+/// ===== 账号系统（注册审核/邀请码/双登录/忘记密码）=====
+/// 登录账号：邮箱唯一注册；密码 scrypt 哈希存储（禁止明文）；
+/// status: pending 待审核（强制拦截主界面）| approved 已通过（解锁全部功能）
+/// role: user 普通用户 | admin 管理员（可审核/发邀请码，不能设管理员）
+///      | super_admin 超级管理员（机主邮箱写死，可设/撤管理员，永久已通过）
+/// 邮箱验证码注册的账号默认 pending+user；邀请码注册的账号直接 approved；
+/// 超管邮箱写死在代码（ensureSuperAdmin 自动建号占位，任何人无法抢注）
+model AuthUser {
+  id           String    @id @default(cuid())
+  /// 登录邮箱（QQ邮箱；邀请码注册可无邮箱，凭用户名+密码登录）
+  email        String?   @unique
+  /// 用户名（邀请码注册的登录名；与邮箱二选一登录）
+  name         String?
+  /// scrypt 哈希（salt:hex 格式，绝不存明文）
+  password     String
+  /// 'user' 普通用户 | 'admin' 管理员 | 'super_admin' 超级管理员（写死）
+  role         String    @default("user")
+  /// 'pending' | 'approved'
+  status       String    @default("pending")
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@index([status])
+}
+
+/// 邮箱验证码（一次性）：邮箱 + 哈希 + 用途 + 10 分钟过期，验证成功立即作废；
+/// code 存 HMAC 哈希（不存明文，防库泄露后被扫描撞码）
+model VerificationCode {
+  id        String   @id @default(cuid())
+  email     String
+  /// HMAC-SHA256(code) 十六进制
+  codeHash  String
+  /// 'register' 注册 | 'login' 验证码登录 | 'reset' 忘记密码重置
+  purpose   String
+  used      Boolean  @default(false)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([email, purpose])
+}
+
+/// 邀请码（管理员手动授权）：COVE-xxxx-xxxx（随机大小写字母+数字）
+/// 单次使用；注册成功即标记 used 并记录使用者
+model InviteCode {
+  id        String    @id @default(cuid())
+  /// COVE-XXXX-XXXX（区分大小写）
+  code      String    @unique
+  used      Boolean   @default(false)
+  /// 使用者（用户名或邮箱）
+  usedBy    String?
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+}
+
+/// App 全局配置（key-value）：当前存 PWA 图标选择（key='appIcon'，value='1'|'2'|'3'），
+/// /api/pwa/manifest 动态读取返回所选图标（浏览器安装 PWA 时拉取）
+model AppConfig {
+  key       String   @id
+  value     String
+  updatedAt DateTime @updatedAt
+}
+
+/// 机主偏好记忆（AI 服务层结构化存储）：点餐口味/生活习惯等，点单卡片与 system prompt 自动预填
+model Preference {
+  id        String   @id @default(cuid())
+  /// 域：food=点餐口味 / drink=饮品 / life=生活习惯 / other
+  domain    String   @default("food")
+  /// 偏好内容（自然语言短句，如"热饮要热的""蛋要现做的"）
+  content   String
+  /// 来源：chat=聊天中提取 / manual=机主手动添加
+  source    String   @default("chat")
+  /// 提取自哪句机主消息（追溯用）
+  originText String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+/// ===== 联机社交（v132：真实用户互加好友 / 建群拉 AI / 联机红包转账 / 一起听）=====
+/// 全部数据存服务器 SQLite（免费、无外部服务依赖、单文件随磁盘扩容、几千用户量级足够）
+/// 联机档案：每个已登录用户一行（首次访问联机功能自动建档）
+model OnlineProfile {
+  /// AuthUser.id
+  userId     String   @id
+  nickname   String
+  /// 头像 dataURL（客户端压缩 256×256，≤400KB）
+  avatar     String   @default("")
+  /// v140 头像跟随平台：本机各 App 的账号头像（对方设备自动同步；在某 App 里展示该 App 槽位头像，
+  /// 没设置时回退 avatar——微信里看微信头像、QQ 里看 QQ 头像、信息里看信息头像、一起听看音乐 App 头像）
+  wxAvatar   String   @default("")
+  qqAvatar   String   @default("")
+  infoAvatar String   @default("")
+  musicAvatar String  @default("")
+  /// v146 名字跟随平台：本机微信/QQ 里的显示名（对方设备自动同步；在微信里看 TA 的微信名、
+  /// QQ 里看 QQ 名，改名后 60s 对账/事件即时跟随；没设置回退 nickname）
+  wxNickname String   @default("")
+  qqNickname String   @default("")
+  signature  String   @default("")
+  /// 搜索码（6 位数字，注册档案时随机分配，可凭码精确搜索加好友）
+  searchCode String   @unique
+  /// v136 批次四：正在听的歌「歌名|歌手」（好友列表/聊天页展示；nowPlayingAt 60s 内有效）
+  nowPlaying   String    @default("")
+  nowPlayingAt DateTime?
+  lastSeenAt DateTime @default(now())
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+}
+
+/// 好友申请：pending 待处理 | accepted 已通过 | rejected 已拒绝（同对用户唯一防重复发）
+model FriendRequest {
+  id         String   @id @default(cuid())
+  fromUserId String
+  toUserId   String
+  message    String   @default("")
+  status     String   @default("pending")
+  /// v146 好友来源 App（wx|qq）：申请从哪个 App 发出，通过后好友会话只出现在该 App（聊天记录按渠道隔离）
+  srcApp     String   @default("wx")
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@unique([fromUserId, toUserId])
+  @@index([toUserId, status])
+}
+
+/// 好友关系（一行一对，userA < userB 字典序，双向查询走 OR）
+/// v134 亲密度：msgCount 累计互发消息数 / firstMsgAt 相识起点 / streakDays 连续聊天天数 / lastChatDay 断档重算用
+model Friendship {
+  id         String    @id @default(cuid())
+  userA      String
+  userB      String
+  msgCount   Int       @default(0)
+  firstMsgAt DateTime?
+  lastMsgAt  DateTime?
+  streakDays Int       @default(0)
+  lastChatDay String   @default("")
+  /// v146 好友来源 App（wx|qq）：这对好友在哪个 App 里加的——单聊会话只出现在那个 App
+  /// （微信里加的好友聊天不出现在 QQ；老数据默认 wx——加好友入口此前只在微信）
+  srcApp     String    @default("wx")
+  createdAt  DateTime  @default(now())
+
+  @@unique([userA, userB])
+  @@index([userA])
+  @@index([userB])
+}
+
+/// 联机群：真实用户群（与本地模拟群 groups.ts 无关），群内可混住真实用户与 AI 角色
+model OnlineGroup {
+  id           String    @id @default(cuid())
+  name         String
+  avatar       String    @default("")
+  ownerId      String
+  announcement String    @default("")
+  /// 上一次 AI 回合时间（服务端触发 AI 任务时的冷却参考）
+  lastAiTurnAt DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@index([ownerId])
+}
+
+/// 联机群成员：user=真实用户（userId=AuthUser.id）；ai=AI 角色（快照载体，ownerUserId 谁的浏览器负责跑回合）
+model OnlineGroupMember {
+  id      String   @id @default(cuid())
+  groupId String
+  /// user 成员：AuthUser.id；ai 成员：空（用本行 id 当发言身份）
+  userId  String?
+  /// user | ai
+  kind    String
+  name    String
+  avatar  String   @default("")
+  /// ai 成员：角色快照 JSON（persona/gender/age/… ContactRecord 子集）
+  charSnapshot String @default("{}")
+  /// ai 成员：归属用户（ownerUserId 的浏览器执行 AI 回合 + 记忆写进他的记忆库）
+  ownerUserId  String?
+  /// ai 成员：归属用户本地联系人 id（记忆/世界书挂载键）
+  localCharId  String?
+  /// owner | admin | member
+  role    String   @default("member")
+  /// v149 群禁言到期时间（null/过去 = 未禁言；群主/管理员对普通成员设置）
+  mutedUntil DateTime?
+  joinedAt DateTime @default(now())
+
+  @@index([groupId])
+  @@index([userId])
+  @@index([ownerUserId])
+}
+
+/// 联机消息：direct 单聊 / group 群聊 / listen 一起听房间，统一一张表按 convKey 分区
+model OnlineMessage {
+  id        String   @id @default(cuid())
+  /// direct | group | listen
+  convType  String
+  /// direct: "d:{小uid}:{大uid}"；group: "g:{groupId}"；listen: "l:{roomId}"
+  convKey   String
+  /// user=AuthUser.id；ai=群成员行 id；system=空
+  senderId  String   @default("")
+  /// user | ai | system
+  senderKind String  @default("user")
+  senderName String
+  senderAvatar String @default("")
+  /// text|image|redpacket|transfer|familycard|listeninvite|sharecard|giftcard|system
+  kind      String   @default("text")
+  content   String   @default("")
+  /// 富媒体/卡片负载 JSON（img/voice 数据 URL、rp/tr 金额、卡片 id 等；上限 ~600KB）
+  payload   String   @default("{}")
+  recalled  Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([convKey, createdAt])
+}
+
+/// 联机会话已读位（v134 已读回执：每用户每会话一行——lastReadAt 即「我读到这里」；
+/// 对端拿它与自己的末条消息比较即可得已读/未读，无需逐消息存储阅读状态）
+model OnlineConvRead {
+  userId     String
+  convKey    String
+  lastReadAt DateTime @default(now())
+
+  @@id([userId, convKey])
+  @@index([convKey])
+}
+
+/// 联机资金卡（红包/转账/亲属卡/礼物）：服务端钱包记账 + 状态机（pending→opened/returned…）
+model OnlineCard {
+  id         String    @id @default(cuid())
+  messageId  String?
+  /// redpacket | transfer | familycard | gift（v135 实物礼物：美团/淘宝买了送好友，收方 claim 收下）
+  type       String
+  fromUserId String
+  /// direct：收款人；群红包：空（先到先得）；群转账：目标成员
+  toUserId   String?
+  groupId    String?
+  amount     Float
+  note       String    @default("")
+  /// pending | opened | returned | received | refunded | rejected | active
+  status     String    @default("pending")
+  /// 亲属卡：{monthlyLimit, usedThisMonth, month, relation}；拼手气红包：{mode,parts,taken}；礼物：{source,title,image,detail,countLabel,claimedName}
+  extra      String    @default("{}")
+  /// 拼手气红包已领份数（乐观锁：并发抢红包按 takenCount 条件更新，抢不上=没抢到）
+  takenCount Int       @default(0)
+  /// v146 状态变更时间（领取/退还/收下都会刷新；sync 据此带回最新卡片消息，SSE 'card' 丢帧兜底）
+  updatedAt  DateTime  @updatedAt @default(now())
+  createdAt  DateTime  @default(now())
+  openedAt   DateTime?
+  expiresAt  DateTime?
+
+  @@index([toUserId, status])
+  @@index([fromUserId])
+  @@index([updatedAt])
+}
+
+/// 联机钱包（每个用户一行；首次访问种子 ¥888，每日可领 ¥100）
+model OnlineWallet {
+  userId      String    @id
+  balance     Float     @default(0)
+  lastClaimAt DateTime?
+  updatedAt   DateTime  @updatedAt
+}
+
+/// 联机账单（钱包流水）
+model OnlineBill {
+  id        String   @id @default(cuid())
+  userId    String
+  /// claim 每日领取 | redpacket | transfer | familycard | refund
+  kind      String
+  amount    Float
+  peerName  String   @default("")
+  createdAt DateTime @default(now())
+
+  @@index([userId, createdAt])
+}
+
+/// 一起听房间（host 权威同步播放状态；v136 批次四：3 人以上房间追加 ListenMember 行，
+/// 老双人房保持 hostId+peerId 不变，新成员一律走 ListenMember）
+model ListenRoom {
+  id        String   @id @default(cuid())
+  hostId    String
+  peerId    String
+  songId    String   @default("")
+  songName  String   @default("")
+  artist    String   @default("")
+  cover     String   @default("")
+  platform  String   @default("netease")
+  positionSec Float  @default(0)
+  isPlaying Boolean  @default(false)
+  /// 播放位置锚点（对端按 anchorAt + 流逝时间外推校准）
+  anchorAt  DateTime @default(now())
+  /// active | ended
+  status    String   @default("active")
+  /// 被邀请方是否已接受（接受后才开始同步）
+  peerAccepted Boolean @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([hostId, status])
+  @@index([peerId, status])
+}
+
+/// v136 批次四：一起听房间成员（第 3 人起；host 不占行，初代 peer 也不占行——房间表那两列兼容老双人房）
+model ListenMember {
+  id       String   @id @default(cuid())
+  roomId   String
+  userId   String
+  nickname String
+  avatar   String   @default("")
+  /// 受邀后是否已接受（未接受 2 分钟自动踢出，与老 peerAccepted 超时口径一致）
+  accepted Boolean  @default(false)
+  joinedAt DateTime @default(now())
+
+  @@unique([roomId, userId])
+  @@index([userId])
+}
+
+/// AI 回合任务（群消息触发 → 推给 AI 归属人的浏览器执行；90s 过期自动作废）
+model AiTurnTask {
+  id          String   @id @default(cuid())
+  groupId     String
+  triggerMsgId String
+  /// 任务归属：AI 归属用户（谁的浏览器该跑这一轮）
+  ownerUserId String
+  done        Boolean  @default(false)
+  createdAt   DateTime @default(now())
+
+  @@index([ownerUserId, done, createdAt])
+  @@index([groupId])
+}
+
+/// ===== v136 批次五：联机朋友圈（真人好友动态 + AI 点赞评论）=====
+/// 动态行：作者=我或任意好友（真人）；文本 + ≤3 张图（data URL JSON 数组）
+model OnlineMoment {
+  id           String   @id @default(cuid())
+  /// AuthUser.id（作者本人）
+  authorId     String
+  authorName   String
+  authorAvatar String   @default("")
+  text         String   @default("")
+  /// JSON：string[]（图片 data URL，≤3 张）
+  images       String   @default("[]")
+  createdAt    DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([authorId, createdAt])
+}
+
+/// 动态点赞（每用户每动态一行；AI 点赞时 userId=「ai:{taskId 片段}」避免撞真人 id）
+model OnlineMomentLike {
+  momentId  String
+  /// 真人=AuthUser.id；AI=「ai-」前缀 + 快照名哈希（同一角色对同动态只赞一次）
+  userId    String
+  /// 展示名（真人昵称 / AI 角色名）
+  name      String   @default("")
+  createdAt DateTime @default(now())
+
+  @@id([momentId, userId])
+  @@index([momentId])
+}
+
+/// 动态评论（真人评论 + AI 评论混排；authorKind 区分，AI 带徽标）
+model OnlineMomentComment {
+  id           String   @id @default(cuid())
+  momentId     String
+  /// user | ai
+  authorKind   String   @default("user")
+  /// 真人=AuthUser.id；AI=「ai-」前缀 + 名字（同动态同角色可多评）
+  authorId     String   @default("")
+  authorName   String
+  authorAvatar String   @default("")
+  text         String
+  createdAt    DateTime @default(now())
+
+  @@index([momentId, createdAt])
+}
+
+/// ===== v138 真人通话 / 会话设置 / 黑名单 / 收藏 =====
+/// 真人通话记录（v138：WebRTC P2P 实时语音/视频 + 分段对讲降级；信令走 SSE 直推不落库）
+model OnlineCall {
+  id        String    @id @default(cuid())
+  /// direct 单聊会话键（通话只会发生在两个好友之间）
+  convKey   String
+  callerId  String
+  calleeId  String
+  /// voice | video
+  media     String    @default("voice")
+  /// ringing | active | ended | rejected | cancelled | missed | busy
+  status    String    @default("ringing")
+  /// 连接方式：p2p = WebRTC 直连成功；walkie = 网络不佳降级分段对讲；空 = 未接通
+  channel   String    @default("")
+  /// 通话时长（秒；未接通为 0）
+  durationSec Int     @default(0)
+  /// 挂断时落进聊天记录的 callcard 消息 id（通话卡）
+  messageId String?
+  createdAt DateTime  @default(now())
+  acceptedAt DateTime?
+  endedAt   DateTime?
+
+  @@index([callerId, createdAt])
+  @@index([calleeId, createdAt])
+  @@index([convKey, createdAt])
+}
+
+/// v141 群语音通话（mesh WebRTC 多人语音）：发起即建房，成员可中途进出
+model OnlineGroupCall {
+  id        String   @id @default(cuid())
+  groupId   String
+  /// ringing | active | ended
+  status    String   @default("ringing")
+  createdAt DateTime @default(now())
+  /// 首人加入（=发起人建房即算接通开始计时）
+  startedAt DateTime?
+  endedAt   DateTime?
+  members   OnlineGroupCallMember[]
+
+  @@index([groupId, status])
+}
+
+/// v141 群通话成员（进出自由；leftAt 非空 = 已退出）
+model OnlineGroupCallMember {
+  id       String   @id @default(cuid())
+  callId   String
+  userId   String
+  nickname String
+  avatar   String   @default("")
+  micMuted Boolean  @default(false)
+  joinedAt DateTime @default(now())
+  leftAt   DateTime?
+  call     OnlineGroupCall @relation(fields: [callId], references: [id], onDelete: Cascade)
+
+  @@unique([callId, userId])
+}
+
+/// 会话级用户设置（v138：置顶 / 消息免打扰；跨设备同步）
+model OnlineConvSetting {
+  userId  String
+  convKey String
+  pinned  Boolean @default(false)
+  muted   Boolean @default(false)
+  /// v146 不显示该聊天/删除该聊天（新消息到达自动取消隐藏，微信同款语义）
+  hidden  Boolean @default(false)
+
+  @@id([userId, convKey])
+  @@index([userId])
+}
+
+/// 联机黑名单（v138：单向拉黑；被拉黑方发单聊消息被拒收、无法呼叫/邀请）
+model OnlineBlock {
+  userId    String
+  blockedId String
+  createdAt DateTime @default(now())
+
+  @@id([userId, blockedId])
+  @@index([blockedId])
+}
+
+/// 联机消息收藏（v138：长按收藏；快照落库，删原消息不影响收藏内容）
+model OnlineFavorite {
+  id        String   @id @default(cuid())
+  userId    String
+  /// JSON 快照：{msgId, convType, convKey, kind, content, senderName, senderAvatar, payload(裁剪), createdAt}
+  snapshot  String
+  createdAt DateTime @default(now())
+
+  @@index([userId, createdAt])
+}
+
+/// 朋友圈 AI 互动任务（发布者选定自己的 AI 角色 → 任务推给发布者浏览器执行；5 分钟过期作废）
+model OnlineMomentAiTask {
+  id          String   @id @default(cuid())
+  momentId    String
+  /// AI 快照 JSON：{name, avatar, localCharId, snapshot(persona 七要素)}
+  aiSnapshot String   @default("{}")
+  /// 任务归属：发布者本人（自己的浏览器跑自己的 AI）
+  ownerUserId String
+  done        Boolean  @default(false)
+  createdAt   DateTime @default(now())
+
+  @@index([ownerUserId, done, createdAt])
+  @@index([momentId])
+}
+

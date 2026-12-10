@@ -1,0 +1,76 @@
+apply plugin: 'com.android.application'
+
+android {
+    namespace = "com.z.aiphone"
+    compileSdk = rootProject.ext.compileSdkVersion
+    buildFeatures {
+        // v2.0.0：Shizuku UserService（IPerceptionShellService AIDL）整体移除，
+        // 真机能力全部改由原生系统 API + 无障碍服务实现，不再需要 AIDL
+    }
+    // v2.4.6：钉 36.0.0（沙箱已装且与 compileSdk 36 对齐；AGP 8.13 默认 35 未装会触发联网安装/license 校验）
+    buildToolsVersion "36.0.0"
+
+    defaultConfig {
+        applicationId "com.z.aiphone"
+        minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        versionCode 111         // v111 = 4.8.1 时间线根修+通知文案再换新+联系人自定义分组+群聊名字去胶囊（机主令）：①后台接力回复时间戳改用服务端入队 createdAt（relayArriveBaseMs 三端统一：上钳当下/下钳我的消息+1/批哨兵单调）——先到的回复不再被排到后到先落库的主动消息下面（「回复在下面、主动发来的在上面，弄反了」根修）；②保活通知「小宝正在輸入中^•𖥦<^੭」+工具通道通知「使用工具统治世界ᗜ𖥦ᗜ/不萌则已 一萌惊人⌯ᕑᗢᓫ⌯」；③QQ/微信联系人自定义分组（新建/重命名/删除/移入移出/权重排序）；④QQ液体玻璃群聊成员名字去椭圆形胶囊改纯文字；v110 = 4.8.0 回复通知头像根修(预算链) + 保活/守护通知文案换新 + 真机QQ感知根修
+        versionName "4.8.1"    // v4.8.1：接力回复时间线根修 + 通知文案再换新 + 联系人自定义分组 + 群聊名字去胶囊
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        aaptOptions {
+             // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
+             // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
+            ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+    }
+    signingConfigs {
+        debug {
+            // v2.4.46 签名密钥固定化：仓库内 debug.keystore（storepass cove-debug-2026）——
+            // 旧版每台构建机各生成各的 debug 密钥，跨机重打的 APK 签名不一致 → 覆盖安装
+            // 报「应用未安装」只能卸载重装（数据全丢）。入库后任何环境重打签名恒定，
+            // 覆盖安装永远可用。首次从 v96 及更早升级仍需卸载一次（旧密钥已不可恢复）。
+            storeFile file('../../debug.keystore')
+            storePassword 'cove-debug-2026'
+            keyAlias 'cove'
+            keyPassword 'cove-debug-2026'
+        }
+    }
+    buildTypes {
+        debug {
+            signingConfig signingConfigs.debug
+        }
+        release {
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+        }
+    }
+}
+
+repositories {
+    flatDir{
+        dirs '../capacitor-cordova-android-plugins/src/main/libs', 'libs'
+    }
+}
+
+dependencies {
+    implementation fileTree(include: ['*.jar'], dir: 'libs')
+    implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
+    implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
+    implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
+    implementation project(':capacitor-android')
+    testImplementation "junit:junit:$junitVersion"
+    androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
+    androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
+    implementation project(':capacitor-cordova-android-plugins')
+}
+
+apply from: 'capacitor.build.gradle'
+
+try {
+    def servicesJSON = file('google-services.json')
+    if (servicesJSON.text) {
+        apply plugin: 'com.google.gms.google-services'
+    }
+} catch(Exception e) {
+    logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
+}

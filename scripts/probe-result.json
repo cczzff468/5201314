@@ -1,0 +1,194 @@
+[
+ {
+  "mcp": "amap",
+  "button_link": "scheme:androidamap://map?sourceApplication=cove",
+  "webUrl": "https://ditu.amap.com/search?query=x",
+  "assetlinks": "no(status=200 )",
+  "embed": "allow(未见拒绝头)",
+  "http_status": 200
+ },
+ {
+  "mcp": "kgmemory",
+  "button_link": "(无卡片)",
+  "webUrl": "",
+  "assetlinks": "",
+  "embed": "(无卡片)",
+  "http_status": 0
+ },
+ {
+  "mcp": "search",
+  "button_link": "(无卡片)",
+  "webUrl": "",
+  "assetlinks": "",
+  "embed": "(无卡片)",
+  "http_status": 0
+ },
+ {
+  "mcp": "luckin",
+  "button_link": "scheme:luckincoffee://",
+  "webUrl": "https://h5.luckincoffee.com/",
+  "assetlinks": "no(status=0 URLError: <urlopen error [Errno -2] Name or service not know)",
+  "embed": "fetch失败 URLError: <urlopen error [Errno -2] Name or service not known>",
+  "http_status": 0
+ },
+ {
+  "mcp": "didi",
+  "button_link": "scheme:diditaxi://gulf?neednav=1",
+  "webUrl": "https://common.diditaxi.com.cn/",
+  "assetlinks": "no(status=0 HTTPError: HTTP Error 404: Not Found)",
+  "embed": "allow(未见拒绝头)",
+  "http_status": 200
+ },
+ {
+  "mcp": "xiaohongshu",
+  "button_link": "scheme:xhsdiscover://",
+  "webUrl": "https://www.xiaohongshu.com/search_result?keyword=x",
+  "assetlinks": "no(status=200 )",
+  "embed": "BLOCK XFO=DENY",
+  "http_status": 200
+ },
+ {
+  "mcp": "bilibili",
+  "button_link": "scheme:bilibili://search?keyword=x",
+  "webUrl": "https://search.bilibili.com/all?keyword=x",
+  "assetlinks": "no(status=0 HTTPError: HTTP Error 404: Not Found)",
+  "embed": "allow(未见拒绝头)",
+  "http_status": 200
+ },
+ {
+  "mcp": "weread",
+  "button_link": "scheme:weread://",
+  "webUrl": "https://weread.qq.com/web/search/global?keyword=x",
+  "assetlinks": "YES([{\n  \"relation\": [\"delegate_permission/common.handle_all_urls\"],\n  \"target\": {\n    \"namespace\": \"android_app\",\n    \"package_name\": \"com.tencent.weread)",
+  "embed": "allow(未见拒绝头)",
+  "http_status": 200
+ },
+ {
+  "mcp": "train12306",
+  "button_link": "scheme:cn.12306://",
+  "webUrl": "https://www.12306.cn/index/",
+  "assetlinks": "no(status=200 )",
+  "embed": "allow(未见拒绝头)",
+  "http_status": 200
+ },
+ {
+  "mcp": "aihot",
+  "button_link": "(无scheme)",
+  "webUrl": "https://aihot.news/",
+  "assetlinks": "no(status=0 HTTPError: HTTP Error 404: Not Found)",
+  "embed": "BLOCK XFO=SAMEORIGIN",
+  "http_status": 200
+ },
+ {
+  "mcp": "mcd",
+  "button_link": "scheme:mcdonalds://",
+  "webUrl": "https://www.mcdonalds.com.cn/index/Food/food",
+  "assetlinks": "no(status=200 )",
+  "embed": "BLOCK XFO=SAMEORIGIN",
+  "http_status": 200
+ },
+ {
+  "mcp": "mcd-h5",
+  "button_link": "(麦当劳App的H5域名)",
+  "webUrl": "https://i.mcdonalds.com.cn/",
+  "assetlinks": "no(status=0 URLError: <urlopen error [Errno -2] Name or service not know)",
+  "embed": "fetch失败 URLError: <urlopen error [Errno -2] Name or service not known>",
+  "http_status": 0
+ },
+ {
+  "mcp": "mcd-link",
+  "button_link": "(麦当劳短链域)",
+  "webUrl": "https://mcd.cn/",
+  "assetlinks": "no(status=200 )",
+  "embed": "allow(未见拒绝头)",
+  "http_status": 200
+ },
+ {
+  "mcp": "dida",
+  "button_link": "scheme:ticktick://",
+  "webUrl": "https://dida365.com/",
+  "assetlinks": "YES([\n  {\n    \"relation\": [\n      \"delegate_permission/common.handle_all_urls\",\n      \"delegate_permission/common.get_login_creds\"\n    ],\n    \"target\": {\n)",
+  "embed": "allow(未见拒绝头)",
+  "http_status": 200
+ },
+ {
+  "mcp": "paotui",
+  "button_link": "scheme:imeituan://www.meituan.com/track?channel=paotui",
+  "webUrl": "https://run.waimai.meituan.com/",
+  "assetlinks": "no(status=0 URLError: <urlopen error [Errno -2] Name or service not know)",
+  "embed": "fetch失败 URLError: <urlopen error [Errno -2] Name or service not known>",
+  "http_status": 0
+ },
+ {
+  "mcp": "meituan-h5",
+  "button_link": "(美团主域)",
+  "webUrl": "https://www.meituan.com/",
+  "assetlinks": "no(status=0 HTTPError: HTTP Error 404: Not Found)",
+  "embed": "allow(未见拒绝头)",
+  "http_status": 200
+ },
+ {
+  "mcp": "baidu_map",
+  "button_link": "scheme:bdapp://map?source=cove",
+  "webUrl": "https://map.baidu.com/search/x",
+  "assetlinks": "YES([{\n  \"relation\": [\"delegate_permission/common.handle_all_urls\"],\n  \"target\": {\n    \"namespace\": \"android_app\",\n    \"package_name\": \"com.baidu.BaiduMap)",
+  "embed": "allow(未见拒绝头)",
+  "http_status": 200
+ },
+ {
+  "mcp": "tencent_map",
+  "button_link": "scheme:qqmap://",
+  "webUrl": "https://map.qq.com/",
+  "assetlinks": "no(status=200 )",
+  "embed": "allow(未见拒绝头)",
+  "http_status": 200
+ },
+ {
+  "mcp": "netdisk",
+  "button_link": "scheme:baidunetdisk://",
+  "webUrl": "https://pan.baidu.com/",
+  "assetlinks": "YES([{\"relation\":[\"delegate_permission/common.handle_all_urls\"],\"target\":{\"namespace\":\"android_app\",\"package_name\":\"com.baidu.netdisk\",\"sha256_cert_finger)",
+  "embed": "allow(未见拒绝头)",
+  "http_status": 200
+ },
+ {
+  "mcp": "playwright",
+  "button_link": "(无卡片)",
+  "webUrl": "",
+  "assetlinks": "",
+  "embed": "(无卡片)",
+  "http_status": 0
+ },
+ {
+  "mcp": "weather",
+  "button_link": "(无scheme)",
+  "webUrl": "https://tianqi.moji.com/",
+  "assetlinks": "no(status=200 )",
+  "embed": "allow(未见拒绝头)",
+  "http_status": 200
+ },
+ {
+  "mcp": "hotlist",
+  "button_link": "(无scheme)",
+  "webUrl": "https://s.weibo.com/top/summary",
+  "assetlinks": "no(status=200 )",
+  "embed": "allow(未见拒绝头)",
+  "http_status": 200
+ },
+ {
+  "mcp": "express",
+  "button_link": "(无scheme)",
+  "webUrl": "https://www.kuaidi100.com/",
+  "assetlinks": "no(status=0 HTTPError: HTTP Error 404: Not Found)",
+  "embed": "allow(未见拒绝头)",
+  "http_status": 200
+ },
+ {
+  "mcp": "exchange",
+  "button_link": "(无scheme)",
+  "webUrl": "https://www.boc.cn/sourcedb/whpj/",
+  "assetlinks": "no(status=200 )",
+  "embed": "allow(未见拒绝头)",
+  "http_status": 200
+ }
+]
