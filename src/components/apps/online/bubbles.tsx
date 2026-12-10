@@ -556,10 +556,13 @@ export function MsgBubble({ msg, fromMe, isGroup, onOpenImage, onOpenCard, onLon
               <div className="flex items-center gap-2.5 px-3 py-3">
                 <div className="flex h-9 w-9 items-center justify-center rounded-full bg-white/25 text-lg">🎧</div>
                 <div className="min-w-0 flex-1">
-                  <div className="text-[14px] font-medium">一起听邀请</div>
+                  {/* v4.9.37 接受回执卡（receiptOf=peer）文案与 AI 版统一：已同意一起听 */}
+                  <div className="text-[14px] font-medium">
+                    {msg.payload.receiptOf === 'peer' ? '已同意一起听' : '一起听邀请'}
+                  </div>
                   <div className="truncate text-[11px] text-white/85">
-                    {msg.payload.songName ? `《${msg.payload.songName}》` : '邀请你一起听歌'}
-                    {msg.payload.status === 'accepted' ? ' · 已接受' : msg.payload.status === 'declined' ? ' · 已婉拒' : msg.payload.status === 'ended' ? ' · 已结束' : ''}
+                    {msg.payload.songName ? `《${msg.payload.songName}》` : msg.payload.receiptOf === 'peer' ? '现在正在实时同步收听' : '邀请你一起听歌'}
+                    {msg.payload.receiptOf !== 'peer' && (msg.payload.status === 'accepted' ? ' · 已接受' : msg.payload.status === 'declined' ? ' · 已婉拒' : msg.payload.status === 'ended' ? ' · 已结束' : '')}
                   </div>
                 </div>
               </div>

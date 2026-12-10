@@ -67,18 +67,20 @@ import { WritePostPage, ZonePage } from './zone';
 // v134 联机并入 QQ：会话行投影 / 聊天页嵌入 / 联机中心（加好友/申请/建群/档案钱包）——真人好友跟普通联系人一样出现在 QQ 里
 import { useOnlineEmbed, OnlineChatEmbed } from '../online/online-embed';
 // v147 备注即时刷新：改备注后 QQ 会话列表/空间/聊天标题名字立刻重算
-import { useRemarksTick, onlineDisplayName } from '@/lib/online/remarks';
+import { useRemarksTick, onlineDisplayName, setOnlineRemark } from '@/lib/online/remarks';
 // v147 联机群统一 UI：联机群进入同一 QqGroupChatPage（伪造 ChatGroup + 成员投影）
 import { onlineGroupAsChatGroup, onlineGroupMemberContacts, onlineGroupRef, pruneOnlineGroupRegistrations, ON_GROUP_GID } from '@/lib/online/group-bridge';
 import { onlineApi } from '@/lib/online/api';
 
-import { OnlineListenPage } from '../online/listen-page';
+// v4.9.37 一起听房间页退役（联机一起听统一在音乐 App 播放器，桥接层驱动）
 import { directKey as onlineDirectKey, platformAvatar } from '@/lib/online/types';
 // v146 灵动岛通知点击直达联机会话（QQ 加的好友跳 QQ）
 import { takePendingOnlineConv } from '@/lib/online/nav';
 import { useOnline } from '@/lib/online/store';
 // v140 联机 IM 统一桥：联机好友以伪造 ContactRecord 进入同一 QQ ChatPage
 import { onlineFriendAsContact } from '@/lib/online/im-bridge';
+// v4.9.37 一起听跳音乐 App 播放器（卡片点击/会话点击进一起听界面）
+import { useMusic } from '@/lib/ios/music-store';
 // v140 朋友圈统一：联机动态与本地动态同一流混排（发布/映射/互动路由）
 import { onlineMomentToZonePost, publishMomentUnified, useOnlineMoments } from '@/lib/online/moments-bridge';
 
@@ -167,9 +169,8 @@ export function MainScreen({
     if (useOnline.getState().me) pruneOnlineGroupRegistrations('qq');
   }, [onlineGroupsTick]);
   const [onlineGroupInfo, setOnlineGroupInfo] = useState<string | null>(null);
-  const [onlineListen, setOnlineListen] = useState<string | null>(null);
   /** 打开联机聊天：v140 起单聊走同一 QQ ChatPage（伪造 ContactRecord + 镜像桥）；
-   *  v147 起联机群走同一 QqGroupChatPage（伪造 ChatGroup + 成员投影 + group-bridge 镜像/发送路由）；一起听仍走嵌入页 */
+   *  v147 起联机群走同一 QqGroupChatPage；v4.9.37 起一起听不再开聊天页——跳音乐 App 播放器 */
   const openOnlineChat = useCallback((convType: 'direct' | 'group' | 'listen', targetId: string) => {
     const meOnline = useOnline.getState().me;
     if (!meOnline) return;
@@ -183,7 +184,12 @@ export function MainScreen({
       return;
     }
     if (convType === 'group') setOnlineGroupChat(targetId);
-    else setOnlineChat({ convType, convKey: `l:${targetId}`, targetId });
+    else {
+      // v4.9.37 一起听会话点击 → 音乐 App 播放器（一起听界面，聊天在那里进行）
+      const ui = useUI.getState();
+      if (ui.activeApp !== 'music') ui.switchToApp('music');
+      window.setTimeout(() => useMusic.getState().openPlayer(), 450);
+    }
   }, []);
 
   // v146 灵动岛通知点击直达联机会话：QQ 里加的好友 → 跳 QQ 打开会话（旧版只有微信消费事件）。
@@ -275,21 +281,6 @@ export function MainScreen({
       'app:qq'
     );
   }, [onlineGroupInfo]);
-  const onlineListenRef = useRef(onlineListen);
-  onlineListenRef.current = onlineListen;
-  useEffect(() => {
-    if (!onlineListen) return;
-    const rid = onlineListen;
-    pushScreen(
-      'qq-online-listen-' + rid,
-      () => {
-        if (onlineListenRef.current !== rid) return false;
-        setOnlineListen(null);
-        return true;
-      },
-      'app:qq'
-    );
-  }, [onlineListen]);
   // v4.9.5 机主令「QQ 联系人标签 5 个删除、QQ 标签功能删除」：不再播种五个内置标签，
   // 挂载时清空 QQ 标签库（标签与归属一并清除；微信侧 ensureBuiltinTags('wx') 不受影响）
   useEffect(() => {
@@ -344,12 +335,25 @@ export function MainScreen({
     []
   );
 
-  /** 确认删除联系人：删除好友关系（记录/记忆/空间/通话保留不可见，AI 稍后可能申请加回） */
+  /** 确认删除联系人：删除好友关系（记录/记忆/空间/通话保留不可见，AI 稍后可能申请加回）。
+   *  v4.9.37 联机好友（on: 伪造 id）：旧版 removeFriendByUser 对假 id 静默失败、服务端好友关系还在
+   *  （刷新后好友复活）——改为走服务端 friendDelete + 联机列表刷新。 */
   const confirmRemoveFriend = useCallback(async () => {
     if (!delTarget) return;
     const { contact, after } = delTarget;
     setDelTarget(null);
     after();
+    if (contact.id.startsWith('on:')) {
+      try {
+        await onlineApi.friendDelete(contact.id.slice(3));
+      } catch {
+        /* 服务端失败静默（下次刷新对账） */
+      }
+      await useOnline.getState().refreshAll();
+      await refreshContacts();
+      showToast(`已删除「${displayNameOf(contact)}」`);
+      return;
+    }
     await removeFriendByUser('qq', contact.id);
     await refreshContacts();
     setQqReqs(loadFriendReqs('qq'));
@@ -681,14 +685,7 @@ export function MainScreen({
     { id: '动态', label: '动态', icon: <Star className="h-[21px] w-[21px]" strokeWidth={1.9} aria-hidden="true" /> },
   ];
 
-  // v134 联机子页：聊天/群信息/一起听房间（全屏子页，返回键由虚拟栈处理）
-  if (onlineListen) {
-    return (
-      <div className="qq-root relative h-full w-full">
-        <OnlineListenPage roomId={onlineListen} onBack={() => setOnlineListen(null)} onLeaveChat={() => setOnlineListen(null)} />
-      </div>
-    );
-  }
+  // v134 联机子页：聊天/群信息（全屏子页，返回键由虚拟栈处理）；v4.9.37 一起听房间页退役（统一在音乐 App 里）
   /* v148 群设置 UI 统一（机主令）：联机群设置直接用 QqGroupInfoPage（与 AI 群聊同一套 UI/功能），
    *  资料与成员动作经 online 分支路由服务端；旧 OnlineGroupInfoPage（第三种中性风格）退役 */
   if (onlineGroupInfo) {
@@ -757,7 +754,12 @@ export function MainScreen({
           targetId={onlineChat.targetId}
           onBack={() => setOnlineChat(null)}
           onOpenGroupInfo={(gid) => setOnlineGroupInfo(gid)}
-          onEnterListen={(rid) => setOnlineListen(rid)}
+          onEnterListen={() => {
+            // v4.9.37 卡片点击进音乐 App 播放器的一起听界面（不再开一起听聊天页）
+            const ui = useUI.getState();
+            if (ui.activeApp !== 'music') ui.switchToApp('music');
+            window.setTimeout(() => useMusic.getState().openPlayer(), 450);
+          }}
         />
       </div>
     );
@@ -800,6 +802,13 @@ export function MainScreen({
           }}
           onSaveRemark={async (v) => {
             try {
+              if (chatPeer.id.startsWith('on:')) {
+                // v4.9.37 联机好友备注走本地槽位（旧版 updateContact 对伪造 id 静默失败——「保存了但不显示」根因，与微信侧同口径）
+                setOnlineRemark(chatPeer.id.slice(3), 'qq', v);
+                await refreshContacts();
+                showToast(v ? '备注已保存' : '备注已清除');
+                return;
+              }
               // 第四十八轮：备注按 App 隔离——QQ 里的备注只写 qq 槽位，微信/信息不受影响
               await updateContact(chatPeer.id, { remarks: { qq: v || null } });
               await refreshContacts();

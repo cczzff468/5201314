@@ -48,6 +48,8 @@ import { useOnlineCall } from '@/lib/online/call';
 // v147 联机来电横幅名字备注优先（好友备注 > 平台昵称 > 档案昵称=账号名）
 import { useOnline } from '@/lib/online/store';
 import { onlineDisplayName, useRemarksTick } from '@/lib/online/remarks';
+// v4.9.37 来电横幅头像实时跟随（平台槽位链，不再用服务端快照）
+import { platformAvatar } from '@/lib/online/types';
 
 // iOS 全屏来电页较重，按需加载（无来电不进包）
 const IncomingCallScreen = dynamic(() => Promise.resolve(IncomingCallScreenImpl), { ssr: false });
@@ -198,7 +200,11 @@ export default function IncomingCallLayer() {
           id: `online-${onlineCall.id}`,
           source: 'online',
           name: onlineCallName,
-          avatar: onlineCall.peer.avatar || null,
+          // v4.9.37 头像跟随平台槽位（与全屏通话页同一解析：好友当前头像，改头像后立即跟随）
+          avatar:
+            (onlineCallFriend ? platformAvatar(onlineCallFriend, onlineCallFriend.srcApp === 'qq' ? 'qq' : 'wx') : '') ||
+            onlineCall.peer.avatar ||
+            null,
           media: onlineCall.media,
           contact: null,
           bannerStage: onlineStage,

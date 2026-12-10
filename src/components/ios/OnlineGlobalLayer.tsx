@@ -17,6 +17,8 @@ import { installOnlineMomentAiRunner } from '@/lib/online/moment-ai';
 import { installNowPlayingWatcher } from '@/lib/online/now-playing';
 // v140 一起听统一：同步引擎全局常驻（不依赖一起听房间页在场），房间活跃期间 host 心跳补报
 import { installListenSync, startListenHeartbeat, stopListenHeartbeat } from '@/lib/online/listen-sync';
+// v4.9.37 一起听桥接：listenRoom → 播放器 together 会话（邀请/接受即进音乐 App 一起听界面）
+import { installOnlineTogetherBridge } from '@/lib/ios/together-online';
 import { useUI } from '@/lib/ios/store';
 import { navigateToOnlineConv } from '@/lib/online/nav';
 // v144 联机弹窗统一灵动岛（机主令）：本层不再渲染自制白卡横幅——好友申请/一起听/
@@ -143,6 +145,8 @@ export default function OnlineGlobalLayer() {
   useEffect(() => {
     if (phase !== 'authed') return undefined;
     const off = installListenSync();
+    // v4.9.37 一起听桥接：房间驱动播放器会话（主叫邀请/被邀接受即自动进一起听界面）
+    const offBridge = installOnlineTogetherBridge();
     let hbOn = false;
     const check = (room: { status?: string } | null): void => {
       const me = useOnline.getState().me?.userId;
@@ -162,6 +166,7 @@ export default function OnlineGlobalLayer() {
     return () => {
       unsub();
       off();
+      offBridge();
       stopListenHeartbeat();
     };
   }, [phase]);

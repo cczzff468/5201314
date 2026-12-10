@@ -4,7 +4,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Banknote, BellOff, CheckCheck, AppWindow, EyeOff, MailOpen, MessageCircle, Newspaper, Phone, Pin, PinOff, Plus, QrCode, ScanLine, Search, Tag, Trash2, User, UserPlus, Users, Wallet, ChevronLeft, ChevronRight } from 'lucide-react';
-import { useSettings } from '@/lib/ios/store';
+import { useSettings, useUI } from '@/lib/ios/store';
 // v1.9.12 聊天滚动重做（全端共享）：进入即到底/发送必到底/贴底跟随/看历史时「有新消息」轻提示
 import { openScan } from '../mt-scan';
 import { takeNotifyNavigation, ISLAND_NAV_EVENT } from '@/lib/ios/island-notify';
@@ -86,7 +86,7 @@ import { takePendingOnlineConv } from '@/lib/online/nav';
 import type { OnlineEmbedRow } from '../online/online-embed';
 import { AvatarImg } from '../online/bubbles';
 import { FriendProfilePage as OnlineFriendProfilePage } from '../online/pages';
-import { OnlineListenPage } from '../online/listen-page';
+// v4.9.37 一起听房间页退役（联机一起听统一在音乐 App 播放器，桥接层驱动）
 import { directKey as onlineDirectKey, platformAvatar } from '@/lib/online/types';
 import type { OnlineFriendInfo } from '@/lib/online/types';
 import { useOnline } from '@/lib/online/store';
@@ -94,6 +94,8 @@ import { useOnline } from '@/lib/online/store';
 import { onlineDisplayName, setOnlineRemark } from '@/lib/online/remarks';
 // v140 联机 IM 统一桥：联机好友以伪造 ContactRecord 进入同一 ChatPage/FriendDetailPage
 import { onlineFriendAsContact } from '@/lib/online/im-bridge';
+// v4.9.37 一起听跳音乐 App 播放器（卡片点击/会话点击进一起听界面）
+import { useMusic } from '@/lib/ios/music-store';
 // v147 联机群统一 UI：联机群进入同一 WxGroupChatPage（伪造 ChatGroup + 成员联系人；发送/AI 回合路由服务端）
 import { onlineGroupAsChatGroup, onlineGroupMemberContacts, onlineGroupRef, pruneOnlineGroupRegistrations, ON_GROUP_GID } from '@/lib/online/group-bridge';
 // v140 朋友圈统一：联机动态与本地动态同一流混排（发布/点赞/评论/删除按 onm: 前缀路由服务端）
@@ -209,13 +211,12 @@ export function MainScreen({
   useEffect(() => {
     if (useOnline.getState().me) pruneOnlineGroupRegistrations('wx');
   }, [onlineGroupsTick]);
-  /** 联机群信息页 / 一起听房间页（从联机聊天页头部入口进入） */
+  /** 联机群信息页（从联机聊天页头部入口进入）；v4.9.37 一起听房间页退役（统一在音乐 App 里） */
   const [onlineGroupInfo, setOnlineGroupInfo] = useState<string | null>(null);
-  const [onlineListen, setOnlineListen] = useState<string | null>(null);
 
   /** 打开联机聊天（会话行/搜索/新的朋友入口调用）：v140 起单聊走同一 ChatPage（伪造
    *  ContactRecord + 镜像桥）；v147 起联机群走同一 WxGroupChatPage（伪造 ChatGroup + 成员投影 +
-   * group-bridge 镜像/发送路由）；一起听房间仍走嵌入页 */
+   * group-bridge 镜像/发送路由）；v4.9.37 起一起听房间不再开独立聊天页——跳音乐 App 播放器 */
   const openOnlineChat = useCallback((convType: 'direct' | 'group' | 'listen', targetId: string) => {
     const meOnline = useOnline.getState().me;
     if (!meOnline) return;
@@ -229,7 +230,12 @@ export function MainScreen({
       return;
     }
     if (convType === 'group') setOnlineGroupChat(targetId);
-    else setOnlineChat({ convType, convKey: `l:${targetId}`, targetId });
+    else {
+      // v4.9.37 一起听会话点击 → 音乐 App 播放器（一起听界面，聊天在那里进行）
+      const ui = useUI.getState();
+      if (ui.activeApp !== 'music') ui.switchToApp('music');
+      window.setTimeout(() => useMusic.getState().openPlayer(), 450);
+    }
   }, []);
 
   // ---------------- v4.5.0 虚拟返回栈接入（机主令：返回键逐级后退） ----------------
@@ -384,21 +390,6 @@ export function MainScreen({
       'app:wechat'
     );
   }, [onlineGroupInfo]);
-  const onlineListenRef = useRef(onlineListen);
-  onlineListenRef.current = onlineListen;
-  useEffect(() => {
-    if (!onlineListen) return;
-    const rid = onlineListen;
-    pushScreen(
-      'wx-online-listen-' + rid,
-      () => {
-        if (onlineListenRef.current !== rid) return false;
-        setOnlineListen(null);
-        return true;
-      },
-      'app:wechat'
-    );
-  }, [onlineListen]);
 
   /** 联系人详情页层（detail：聊天设置信息卡片 / 通讯录进入） */
   const detailRef = useRef(detail);
@@ -1587,15 +1578,8 @@ export function MainScreen({
       </>
     );
   }
-  if (onlineListen) {
-    return (
-      <OnlineListenPage
-        roomId={onlineListen}
-        onBack={() => setOnlineListen(null)}
-        onLeaveChat={() => setOnlineListen(null)}
-      />
-    );
-  }
+  /* v4.9.37 一起听房间页退役：联机一起听统一在音乐 App 播放器里（桥接层驱动 together 会话），
+   * 这里不再挂 OnlineListenPage（机主令：不要多出来的一起听·聊天界面） */
   /* v148 群设置 UI 统一（机主令「群聊天设置界面和 AI 联系人群聊共用一套 UI，功能一样」）：
    *  联机群设置直接用 WxGroupInfoPage（同一套 UI/开关/成员格点/邀请页），资料与成员动作
    *  经 online 分支路由服务端；旧 OnlineGroupInfoPage 不再使用 */
@@ -1660,7 +1644,12 @@ export function MainScreen({
         targetId={onlineChat.targetId}
         onBack={() => setOnlineChat(null)}
         onOpenGroupInfo={(gid) => setOnlineGroupInfo(gid)}
-        onEnterListen={(rid) => setOnlineListen(rid)}
+        onEnterListen={() => {
+          // v4.9.37 卡片点击进音乐 App 播放器的一起听界面（不再开一起听聊天页）
+          const ui = useUI.getState();
+          if (ui.activeApp !== 'music') ui.switchToApp('music');
+          window.setTimeout(() => useMusic.getState().openPlayer(), 450);
+        }}
       />
     );
   }

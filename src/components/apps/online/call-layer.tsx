@@ -293,6 +293,8 @@ export default function OnlineCallLayer() {
   const engine: CallScreenEngine = {
     phase: phase === 'ringing-in' ? 'incoming' : phase === 'active' ? 'active' : phase === 'ended' ? 'ended' : 'dialing',
     status: 'connecting',
+    // v4.9.37 机主令「正在说话提示显示在头像下面，不要绿色」：接通中对端说话时状态行（头像下那行
+    // 普通 text-white/60 提示）显示「正在说话…」；绿色居中指示条已删除（壳层 statusLine 同一位展示）
     statusText:
       phase === 'ringing-out'
         ? '等待对方接受邀请'
@@ -302,6 +304,8 @@ export default function OnlineCallLayer() {
           : '邀请你语音通话'
         : phase === 'ended'
         ? endText ?? '通话结束'
+        : phase === 'active' && peerTalking && !micMuted
+        ? '正在说话…'
         : undefined,
     seconds: durationSec,
     muted: micMuted,
@@ -362,7 +366,8 @@ export default function OnlineCallLayer() {
       </>
     ) : undefined;
 
-  /* v4.9.36 中继状态面板：麦克风异常提示（黄条）+ 对端正在说话指示；正常情况无占位（沉浸通话） */
+  /* v4.9.37 中继状态面板：麦克风异常提示（黄条）；对端「正在说话」不再单独居中指示（机主令删除
+     绿色指示条——改为头像下方普通状态行「正在说话…」，由 engine.statusText 驱动壳层 statusLine 位） */
   const centerSlot =
     phase === 'active' ? (
       <>
@@ -371,16 +376,6 @@ export default function OnlineCallLayer() {
             {micError}
             <br />
             <span className="text-amber-300/60">通话保持中：你可以听到对方、可以打字聊天</span>
-          </div>
-        )}
-        {peerTalking && !micMuted && (
-          <div className="flex items-center gap-2 text-[13px] text-emerald-400" aria-live="polite">
-            <span className="flex items-end gap-[3px]">
-              {[0, 1, 2].map((i) => (
-                <span key={i} className="w-[3px] animate-pulse rounded-full bg-emerald-400" style={{ height: 8 + i * 4, animationDelay: `${i * 120}ms` }} />
-              ))}
-            </span>
-            {peerName} 正在说话…
           </div>
         )}
       </>

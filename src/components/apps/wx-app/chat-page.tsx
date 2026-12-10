@@ -210,6 +210,8 @@ import { useVirtualLayer } from '@/lib/ios/virtual-back';
 import { FamilyBubble, ImageMsgBubble, LocBubble, LocViewLayer, LocationPickerPage, PlusAction, PlusPanel, RedPacketCompose, RpBubble, RpDetailPage, RpOpenLayer, TrBubble, TrDetailPage, TransferCompose, WX_QUICK_META, WxBlockReqCard, WxFcClaimPage, WxFcManagePage, WxGroupCardBubble, WxNoticeRow, WxTextCardSheet, WxTrReceivePage } from './cards';
 // v140 联机 IM 统一桥：联机好友与 AI 联系人同一聊天页（消息镜像/发送/领取/撤回/一起听/通话分叉）
 import { obClaimCard, obListenInvite, obRecall, obSendCard, obSendImage, obSendLocation, obSendPat, obSendSticker, obSendText, obSendVoice, obStartCall, onlineFriendOf, useOnlineChatSession } from '@/lib/online/im-bridge';
+// v4.9.37 联机一起听卡片点击：待接受 → 接受并进音乐 App；已接受 → 直接进一起听界面
+import { acceptOnlineTogether, jumpToMusicPlayer } from '@/lib/ios/together-online';
 import { noteMsgDeleted, noteMsgEdited } from '@/lib/online/msg-overrides';
 import { useOnline } from '@/lib/online/store';
 import { WxCardActorNames, WxMsg, WxUser, buildPersonaPrompt, copyTextWithToast, drainAiEvents, fmtChatTime, loadMsgs, nextWxCid, pushAiEvent, readImageFile, readWxClapText, richToWxMsg, saveMsgs, uid, wxActiveInstances, wxApplyAiActions, wxCanPay, wxCardStateLabel, wxCollectPendingCards, wxExecutePayment, wxExpireStalePeerCards, wxPatHistoryLine, wxPatchBalance, wxQueueAdd, wxQueueDelete, wxQueuedTurns, wxSessionMsgs, wxUnreads } from './core';
@@ -396,6 +398,18 @@ export function ChatPage({
   // v140 联机会话：peer.id 为 on:<userId> 时启用镜像桥（服务端消息→本地会话存储，oid 去重），
   // 已读置位 + 未读停增；AI 回合/流式/投递管线对联机好友完全不触发（发送走 onlineApi）
   const online = useOnlineChatSession(peer.id);
+  // v4.9.37 联机一起听卡片点击（聊天里的邀请卡/已同意卡）：待接受 → 接受并进音乐 App；已接受 → 直接进一起听界面
+  const onOnlineListenCard = (m: WxMsg) => {
+    const roomId = m.song?.listenRoomId;
+    if (!roomId) return;
+    if (m.song?.listenPending && m.role === 'peer') {
+      void acceptOnlineTogether(roomId)
+        .then(() => jumpToMusicPlayer())
+        .catch((e: Error) => onToast(String((e as Error)?.message || '接受失败，请重试')));
+      return;
+    }
+    jumpToMusicPlayer();
+  };
   // 40-b 跨 App 环境感知：会话打开即预热（其他三个 App 最近原始消息 + 共同群近况），
   // 每轮 AI 回合开头再异步刷新一次；回合内同步读最近一次构建结果（systemFull 拼装是同步的）——
   // 首轮流通常发生在打开会话数秒后，预热必已就绪；空结果时对应块不注入，不阻断发送
@@ -5377,8 +5391,9 @@ export function ChatPage({
               )}
               {m.kind === 'song' && m.song ? (
                 /* 歌曲卡片（Task 68 音乐 × AI）：封面+歌名+歌手+播放按钮，点击直接播放；
-                   行容器自带 bubblePress 长按（复制/删除/转发走通用菜单，内容快照见 quoteContentOf） */
-                <div {...bubblePress} className="max-w-[236px]">
+                   行容器自带 bubblePress 长按（复制/删除/转发走通用菜单，内容快照见 quoteContentOf）；
+                   v4.9.37 联机一起听卡片：点击卡片 → 待接受则接受邀请并进音乐 App，已接受直接进一起听界面 */
+                <div {...bubblePress} className="max-w-[236px]" onClickCapture={m.song.listenRoomId ? (e: React.MouseEvent) => { e.stopPropagation(); onOnlineListenCard(m); } : undefined}>
                   <SongMsgBubble
                     msgId={m.id}
                     role={m.role}

@@ -6,6 +6,8 @@
  *   双方气泡同色（深灰半透明），AI 组织回复时显示三个跳动点；不显示逐条时间戳；
  * - TogetherChatInput：输入条（说点什么… + 笑脸/发送 + 语音圆钮）+ 推荐入口；
  * AI 回复/主动评论/记忆写入逻辑在 music-ai.ts；此组件纯视图 + 调用入口。
+ * - v4.9.37 联机一起听：online 会话消息直接读房间消息流（l:{roomId}→me/peer 映射），
+ *   发送走 onlineApi（真人互聊，无 AI 回复/推荐/打字点）；头像实时跟随（桥接层重派生会话）。
  */
 
 import { useState } from 'react';
@@ -15,15 +17,26 @@ import { retryTogetherReply, sendTogetherText, togetherRecommend, useTogetherLiv
 import { CoverImg } from './music-shared';
 // v1.9.12 聊天滚动重做（全端共享）：进入即到底/发送必到底/贴底跟随/看历史时「有新消息」轻提示
 import { ChatNewMsgPill, useChatAutoScroll } from '@/hooks/use-chat-autoscroll';
+// v4.9.37 联机一起听：房间消息映射 / 联机发送
+import { mapRoomMsgs, sendOnlineTogetherText } from '@/lib/ios/together-online';
+import { useOnline } from '@/lib/online/store';
 
 export function TogetherChat() {
-  const msgs = useMusic((s) => s.togetherMsgs);
+  const togetherState = useMusic((s) => s.together);
+  const onlineRoomId = togetherState?.online?.roomId ?? null;
+  const myUserId = useOnline((s) => s.me?.userId ?? '');
+  const roomMsgs = useOnline((s) => (onlineRoomId ? s.msgs[`l:${onlineRoomId}`] : undefined));
+  const onlineMsgs = mapRoomMsgs(roomMsgs, myUserId);
+  // AI 会话：本地 togetherMsgs；联机会话：房间消息映射（两个 Hook 均恒定调用，顺序稳定）
+  const aiMsgs = useMusic((s) => s.togetherMsgs);
+  const msgs = onlineRoomId ? onlineMsgs : aiMsgs;
   const aiBusy = useMusic((s) => s.tgAiBusy);
   const playSong = useMusic((s) => s.playSong);
   const loginUid = useMusic((s) => s.loginUid);
   const loginAvatar = useMusic((s) => s.loginAvatar);
-  // 对方信息跟随全局联系人（改头像/昵称立即同步）
-  const together = useTogetherLive();
+  // 对方信息跟随全局联系人（改头像/昵称立即同步）；联机会话由桥接层重派生（好友资料变化即更新）
+  const aiLive = useTogetherLive();
+  const together = onlineRoomId ? togetherState : (aiLive ?? togetherState);
   const cid = together?.contactId ?? '';
   const myAvatar = loginUid ? loginAvatar : getGuestAvatar();
 
@@ -31,7 +44,7 @@ export function TogetherChat() {
   // 只滚动消息流容器自身（scrollIntoView 会冒泡滚动外层播放容器，把整页顶出屏幕）；
   // 平滑滚底改 scrollTop 直赋（不再有漫长滚动动画）
   const { scrollRef: listRef, scrollToBottom, showNewMsg } = useChatAutoScroll(
-    `${msgs.length}:${msgs[msgs.length - 1]?.id ?? ''}:${aiBusy ? 1 : 0}`,
+    `${msgs.length}:${msgs[msgs.length - 1]?.id ?? ''}:${aiBusy && !onlineRoomId ? 1 : 0}`,
     { mine: msgs[msgs.length - 1]?.role === 'me' },
   );
 
@@ -128,8 +141,8 @@ export function TogetherChat() {
         );
       })}
 
-      {/* AI 正在组织回复：对方头像 + 三个跳动点气泡 */}
-      {aiBusy && (
+      {/* AI 正在组织回复：对方头像 + 三个跳动点气泡（联机真人聊天无此项） */}
+      {aiBusy && !onlineRoomId && (
         <div className="flex items-end gap-2.5" data-testid="music-tg-typing">
           <CoverImg src={together.avatar} className="h-9 w-9 shrink-0" rounded="rounded-full" alt={together.name} />
           <div className="flex items-center gap-1.5 rounded-2xl rounded-bl-md bg-white/10 px-4 py-3.5 backdrop-blur-xl">
@@ -145,16 +158,31 @@ export function TogetherChat() {
   );
 }
 
-/** 一起听聊天输入条：说点什么…（右侧笑脸，有字时变红色发送钮）+ 语音圆钮；左侧保留「让 TA 推荐歌曲」入口 */
+/** 一起听聊天输入条：说点什么…（右侧笑脸，有字时变红色发送钮）+ 语音圆钮；左侧保留「让 TA 推荐歌曲」入口（联机真人聊天隐藏推荐） */
 export function TogetherChatInput({ onToast }: { onToast?: (m: string) => void }) {
   const together = useTogetherLive();
+  // 联机标记读 store 会话（useTogetherLive 的 AI 返回类型不带 online；桥接层写入的 store 会话带）
+  const togetherState = useMusic((s) => s.together);
+  const online = !!togetherState?.online;
   const [text, setText] = useState('');
   const [recBusy, setRecBusy] = useState(false);
+  const [sendBusy, setSendBusy] = useState(false);
   const cid = together?.contactId ?? '';
 
   const send = () => {
-    if (!text.trim() || !cid) return;
-    sendTogetherText(text.trim());
+    const t = text.trim();
+    if (!t || !cid) return;
+    if (online) {
+      // v4.9.37 联机一起听：发到房间会话（真人互聊，无 AI 回复管线）
+      if (sendBusy) return;
+      setSendBusy(true);
+      void sendOnlineTogetherText(t)
+        .catch((e: Error) => onToast?.(String(e?.message || '发送失败，稍后再试')))
+        .finally(() => setSendBusy(false));
+      setText('');
+      return;
+    }
+    sendTogetherText(t);
     setText('');
   };
 
@@ -168,22 +196,24 @@ export function TogetherChatInput({ onToast }: { onToast?: (m: string) => void }
 
   return (
     <div className="flex shrink-0 items-center gap-2.5 px-4 pb-2 pt-1">
-      <button
-        type="button"
-        onClick={askRecommend}
-        disabled={recBusy}
-        data-testid="music-tg-recommend"
-        aria-label="让 TA 推荐歌曲"
-        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-white/15 bg-white/10 text-white/80 backdrop-blur-xl disabled:opacity-50 active:scale-95"
-      >
-        {recBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Music4 className="h-4 w-4" />}
-      </button>
+      {!online && (
+        <button
+          type="button"
+          onClick={askRecommend}
+          disabled={recBusy}
+          data-testid="music-tg-recommend"
+          aria-label="让 TA 推荐歌曲"
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-white/15 bg-white/10 text-white/80 backdrop-blur-xl disabled:opacity-50 active:scale-95"
+        >
+          {recBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Music4 className="h-4 w-4" />}
+        </button>
+      )}
       <div className="flex h-10 min-w-0 flex-1 items-center rounded-full border border-white/15 bg-white/10 pl-4 pr-2 backdrop-blur-2xl">
         <input
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter') send();
+            if (e.key === 'Enter' && !e.nativeEvent.isComposing) send();
           }}
           placeholder="说点什么..."
           data-testid="music-tg-input"
@@ -195,9 +225,10 @@ export function TogetherChatInput({ onToast }: { onToast?: (m: string) => void }
             onClick={send}
             data-testid="music-tg-send"
             aria-label="发送"
-            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#EC4141] text-white active:scale-95"
+            disabled={sendBusy}
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#EC4141] text-white active:scale-95 disabled:opacity-60"
           >
-            <SendHorizonal className="h-3.5 w-3.5" />
+            {sendBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <SendHorizonal className="h-3.5 w-3.5" />}
           </button>
         ) : (
           <span className="flex h-7 w-7 shrink-0 items-center justify-center text-white/45">
@@ -207,7 +238,7 @@ export function TogetherChatInput({ onToast }: { onToast?: (m: string) => void }
       </div>
       <button
         type="button"
-        onClick={() => onToast?.('语音消息即将上线')}
+        onClick={() => onToast?.(online ? '正在实时收听，直接打字聊吧' : '语音消息即将上线')}
         aria-label="语音消息"
         data-testid="music-tg-voice"
         className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-white/15 bg-white/10 text-white/85 backdrop-blur-xl active:scale-95"

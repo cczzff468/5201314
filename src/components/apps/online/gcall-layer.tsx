@@ -17,6 +17,8 @@ import { AvatarImg } from './bubbles';
 import { useOnline } from '@/lib/online/store';
 import { useRemarksTick } from '@/lib/online/remarks';
 import { onlineUserName } from '@/lib/online/im-bridge';
+// v4.9.37 群语音宫格头像实时跟随（平台槽位链，不再用服务端快照）
+import { platformAvatar } from '@/lib/online/types';
 
 function fmtDur(sec: number): string {
   return `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
@@ -37,6 +39,11 @@ export default function GroupCallLayer() {
   const friends = useOnline((s) => s.friends);
   useRemarksTick();
   const memberName = (m: { userId: string; nickname: string }): string => onlineUserName(m.userId, m.nickname);
+  // v4.9.37 成员头像实时跟随：好友当前平台头像（改头像立即生效），非好友回退快照
+  const memberAvatar = (m: { userId: string; avatar: string }): string => {
+    const f = friends.find((x) => x.userId === m.userId);
+    return (f ? platformAvatar(f, f.srcApp === 'qq' ? 'qq' : 'wx') : '') || m.avatar;
+  };
   useEffect(() => {
     if (!call || !inRoom) return;
     const t = setInterval(() => setTick((v) => v + 1), 1000);
@@ -78,7 +85,7 @@ export default function GroupCallLayer() {
               <div key={m.userId} className="flex flex-col items-center gap-2">
                 <div className={`rounded-full p-[3px] transition-all duration-200 ${isSpeaking && !off ? 'bg-emerald-400' : 'bg-transparent'}`}>
                   <div className={`rounded-full ${isSpeaking && !off ? 'p-[2px]' : ''}`}>
-                    <AvatarImg src={m.avatar || undefined} name={memberName(m)} size={62} />
+                    <AvatarImg src={memberAvatar(m) || undefined} name={memberName(m)} size={62} />
                   </div>
                 </div>
                 <div className="flex items-center gap-1 text-[12px] text-white/80">

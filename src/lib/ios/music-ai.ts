@@ -150,8 +150,15 @@ export function loadActiveTogether(): TogetherSession | null {
 }
 
 /** 自定义一起听距离（第三十八轮）：用户点击「相距 N 公里」的数字后手动填写。
- *  写活跃会话快照 + store 立即生效 + 按角色持久化（重新邀请同一角色时沿用）；无活跃会话时静默。 */
+ *  写活跃会话快照 + store 立即生效 + 按角色持久化（重新邀请同一角色时沿用）；无活跃会话时静默。
+ *  v4.9.37 联机会话：无 kv 角色，只写内存会话（当次一起听期间生效）。 */
 export function setTogetherDistance(km: number): void {
+  const curState = useMusic.getState().together;
+  if (curState?.online) {
+    if (!Number.isFinite(km) || km <= 0) return;
+    useMusic.setState({ together: { ...curState, distanceKm: Math.min(9_999_999, Math.round(km)) } });
+    return;
+  }
   const s = loadActiveTogether();
   if (!s || !Number.isFinite(km) || km <= 0) return;
   const next: TogetherSession = { ...s, distanceKm: Math.min(9_999_999, Math.round(km)) };
