@@ -10,6 +10,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { consumeCode } from '@/lib/auth/code';
 import { hashPassword, isAdminEmail, ensureSuperAdmin, issueToken, SESSION_COOKIE, toSessionUser } from '@/lib/auth/server';
+import { checkPasswordStrength } from '@/lib/auth/password-strength';
 
 export const runtime = 'nodejs';
 
@@ -36,6 +37,11 @@ export async function POST(req: NextRequest) {
   }
   if (typeof password !== 'string' || password.length < 6 || password.length > 72) {
     return NextResponse.json({ error: '密码长度需为 6~72 位' }, { status: 400 });
+  }
+  // v4.9.34 密码强度校验：纯数字/纯字母/弱密表直接拦截（机主令「弱密码也能注册」）
+  const weak = checkPasswordStrength(password);
+  if (weak) {
+    return NextResponse.json({ error: weak }, { status: 400 });
   }
 
   const normalized = email.trim().toLowerCase();

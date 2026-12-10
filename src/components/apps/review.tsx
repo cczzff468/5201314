@@ -154,6 +154,19 @@ export default function ReviewApp() {
     }
   }, [isAdmin, isSuper, loadPending, loadInvites, loadUsers]);
 
+  /** v4.9.34 待审核自动对账：审核页开着时每 30s 重拉待审核/邀请码列表——
+   *  新用户注册（另一台手机/另一标签页）后待审核自动浮上来，管理员不用
+   *  退出重进审核 App 才看得到（机主令「另一台手机注册的号审核界面不显示」
+   *  的体验根因之一：旧列表只在打开瞬间拉一次，之后永不更新）。 */
+  useEffect(() => {
+    if (!isAdmin) return;
+    const t = setInterval(() => {
+      void loadPending();
+      void loadInvites();
+    }, 30_000);
+    return () => clearInterval(t);
+  }, [isAdmin, loadPending, loadInvites]);
+
   /** v4.9.29 邀请码列表自动对账：切到邀请码 tab 时重拉一次——码可能已被使用/
    *  新生成（另一设备/另一标签页操作），旧列表会误显「可用」（机主令
    *  「上面显示可使用但用的时候提示无效」的排查加固：列表永远开 tab 即新鲜）。 */
