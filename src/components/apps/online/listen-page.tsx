@@ -119,28 +119,12 @@ export function OnlineListenPage({ roomId, onBack, onLeaveChat }: { roomId: stri
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [roomMsgs.length]);
 
-  if (!room || room.status !== 'active') {
-    return (
-      <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-gradient-to-b from-[#1C2430] to-[#0D1117] text-white">
-        <span className="text-4xl">🎧</span>
-        <div className="text-[15px] font-semibold">一起听已结束</div>
-        <button type="button" className="mt-2 rounded-full bg-white/15 px-6 py-2 text-[14px]" onClick={onLeaveChat}>
-          返回
-        </button>
-      </div>
-    );
-  }
-
-  // 进度（host 用本机播放器；peer 用房间锚点外推）
-  const anchorMs = new Date(room.anchorAt).getTime();
-  const elapsed = room.isPlaying ? (Date.now() - anchorMs) / 1000 : 0;
-  const pos = isHost ? music.position : Math.min(room.positionSec + elapsed, music.duration || room.positionSec + elapsed);
-  const dur = music.duration || 240;
-  const songName = isHost ? (music.current?.name ?? room.songName) : room.songName || music.current?.name;
-  const artistRaw = isHost
-    ? (music.current ? (music.current.ar ?? (music.current.artists ?? []).map((a) => a.name).join('/')) : room.artist)
-    : room.artist || (music.current ? (music.current.ar ?? (music.current.artists ?? []).map((a) => a.name).join('/')) : '');
-  const artist = typeof artistRaw === 'string' ? artistRaw : String(artistRaw ?? '');
+  // 进度（host 用本机播放器；peer 用房间锚点外推）——v4.9.30 提前计算（Hooks 须在早退 return 之前调用）
+  const anchorMs = room ? new Date(room.anchorAt).getTime() : 0;
+  const elapsed = room?.isPlaying ? (Date.now() - anchorMs) / 1000 : 0;
+  const pos = isHost
+    ? music.position
+    : Math.min((room?.positionSec ?? 0) + elapsed, music.duration || (room?.positionSec ?? 0) + elapsed);
 
   // v136 批次四：歌词当前行（按播放位置二分查找最后一条 t<=pos）
   const curLyricIdx = useMemo(() => {
@@ -158,6 +142,25 @@ export function OnlineListenPage({ roomId, onBack, onLeaveChat }: { roomId: stri
     const el = lyricRefs.current[curLyricIdx];
     if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }, [curLyricIdx]);
+
+  if (!room || room.status !== 'active') {
+    return (
+      <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-gradient-to-b from-[#1C2430] to-[#0D1117] text-white">
+        <span className="text-4xl">🎧</span>
+        <div className="text-[15px] font-semibold">一起听已结束</div>
+        <button type="button" className="mt-2 rounded-full bg-white/15 px-6 py-2 text-[14px]" onClick={onLeaveChat}>
+          返回
+        </button>
+      </div>
+    );
+  }
+
+  const dur = music.duration || 240;
+  const songName = isHost ? (music.current?.name ?? room.songName) : room.songName || music.current?.name;
+  const artistRaw = isHost
+    ? (music.current ? (music.current.ar ?? (music.current.artists ?? []).map((a) => a.name).join('/')) : room.artist)
+    : room.artist || (music.current ? (music.current.ar ?? (music.current.artists ?? []).map((a) => a.name).join('/')) : '');
+  const artist = typeof artistRaw === 'string' ? artistRaw : String(artistRaw ?? '');
 
   const iAmAccepted = isHost || (!!room.peerId && room.peerId === myUserId && room.peerAccepted) || (room.members ?? []).some((m) => m.userId === myUserId && m.accepted);
 
