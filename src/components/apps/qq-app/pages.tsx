@@ -7,6 +7,8 @@ import { Bell, BellOff, BookOpen, Check, ChevronLeft, ChevronRight, Compass, Clo
 import { useUI } from '@/lib/ios/store';
 // v1.9.12 聊天滚动重做（全端共享）：进入即到底/发送必到底/贴底跟随/看历史时「有新消息」轻提示
 import { openScan } from '../mt-scan';
+// v4.9.35 QQ 扫二维码名片加联机好友：真扫码覆盖（与微信同源 online/qr）
+import { QrScannerOverlay, parseFriendQrPayload } from '../online/qr';
 import { peekBgBadgeCounts } from '@/lib/ios/bg-turn';
 // 美团×AI 联动：QQ 私聊与微信同构接入（规则注入+动作执行），历史里的代付/分享/代点卡片序列化为 AI 可读文本
 import { COUPLE_STATE_EVENT, readInviteMeta, sendMyInvite } from '@/lib/ios/couple-invite';
@@ -1206,6 +1208,7 @@ export function MessagesPage({
   onAddFriend,
   onCreateGroup,
   onOpenSearch,
+  onScanQrCard,
   onToast,
 }: {
   me: QQUser;
@@ -1228,6 +1231,8 @@ export function MessagesPage({
   onCreateGroup: () => void;
   /** 点击搜索框：进全屏搜索页（对照真 QQ，搜索在独立页里做） */
   onOpenSearch: () => void;
+  /** v4.9.35 加号菜单「扫一扫」：扫二维码名片加联机好友（跳添加好友页自动呼出真扫码） */
+  onScanQrCard: () => void;
   onToast: (m: string) => void;
 }) {
   // 右上角加号菜单（对照真 QQ：创建群聊/创建频道/加好友/群/扫一扫/传文件/收付款）
@@ -1479,7 +1484,7 @@ export function MessagesPage({
     { key: 'create-group', label: '创建群聊', icon: <MessageSquarePlus className="h-[21px] w-[21px]" strokeWidth={1.9} />, action: () => { setPlusMenu(false); onCreateGroup(); } },
     { key: 'create-channel', label: '创建频道', icon: <Hash className="h-[21px] w-[21px]" strokeWidth={1.9} />, action: () => { setPlusMenu(false); onToast('创建频道暂未开放'); } },
     { key: 'add-friend', label: '加好友/群', icon: <UserPlus className="h-[21px] w-[21px]" strokeWidth={1.9} />, action: () => { setPlusMenu(false); onAddFriend(); } },
-    { key: 'scan', label: '扫一扫', icon: <ScanLine className="h-[21px] w-[21px]" strokeWidth={1.9} />, action: () => { setPlusMenu(false); openScan('qq'); } },
+    { key: 'scan', label: '扫一扫', icon: <ScanLine className="h-[21px] w-[21px]" strokeWidth={1.9} />, action: () => { setPlusMenu(false); onScanQrCard(); } },
     { key: 'send-file', label: '传文件', icon: <FolderOutput className="h-[21px] w-[21px]" strokeWidth={1.9} />, action: () => { setPlusMenu(false); onToast('传文件暂未开放'); } },
     { key: 'pay', label: '收付款', icon: <JapaneseYen className="h-[21px] w-[21px]" strokeWidth={1.9} />, action: () => { setPlusMenu(false); onToast('收付款暂未开放'); } },
   ] as const;
@@ -3014,6 +3019,7 @@ export function AddFriendPage({
   onOpenReqDetail,
   onOpenChat,
   onToast,
+  autoScanKey,
 }: {
   me: QQUser;
   contacts: ContactRecord[];
@@ -3024,9 +3030,40 @@ export function AddFriendPage({
   onOpenReqDetail: (c: ContactRecord) => void;
   onOpenChat: (c: ContactRecord) => void;
   onToast: (m: string) => void;
+  /** v4.9.35 主界面/七宫格「扫一扫」直达：进入本页即自动呼出真扫码（扫二维码名片加联机好友） */
+  autoScanKey?: number;
 }) {
   const [kw, setKw] = useState('');
   const [tab, setTab] = useState<'找人' | '找群'>('找人');
+
+  /* v4.9.35 真扫一扫（QQ 侧与微信同源能力）：相机实时识别（jsQR）+ 相册上传 + 手输兑底；
+     识别到 wxon: 名片码自动搜人 → 底部弹层资料卡 + 加好友（srcApp='qq'） */
+  const [scanOpen, setScanOpen] = useState(false);
+  const [scanUsers, setScanUsers] = useState<Array<OnlineProfileInfo & { isFriend: boolean }>>([]);
+  const [scanSent, setScanSent] = useState<Record<string, boolean>>({});
+  const [scanText, setScanText] = useState('');
+  const handleScanResult = (raw: string): void => {
+    const uid = parseFriendQrPayload(raw);
+    if (uid) {
+      void onlineApi
+        .search(uid, 'qq')
+        .then((r) => {
+          setScanUsers(r.users);
+          if (r.users.length === 0) onToast('没找到该玩家，可能已注销');
+        })
+        .catch(() => onToast('搜索失败，稍后再试'));
+    } else {
+      setScanText(raw);
+    }
+  };
+  useEffect(() => {
+    if (autoScanKey) {
+      setScanUsers([]);
+      setScanText('');
+      setScanOpen(true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoScanKey]);
 
   // v146 真人好友（联机）搜索：QQ 也能搜真人发好友申请（srcApp='qq'——通过后会话只出现在 QQ）
   const authPhase = useAuth((s) => s.phase);
@@ -3086,7 +3123,7 @@ export function AddFriendPage({
     <button
       key={g.label}
       type="button"
-      onClick={() => (g.label === '扫一扫' ? openScan('qq') : onToast(`${g.label}暂未开放`))}
+      onClick={() => (g.label === '扫一扫' ? (setScanUsers([]), setScanText(''), setScanOpen(true)) : onToast(`${g.label}暂未开放`))}
       className="flex w-full flex-col items-center gap-2 py-2.5 text-black/85 active:opacity-60 dark:text-white/85"
     >
       {g.icon}
@@ -3134,7 +3171,7 @@ export function AddFriendPage({
     );
 
   return (
-    <div className="flex h-full flex-col bg-white pt-[54px] dark:bg-[#111214]">
+    <div className="relative flex h-full flex-col bg-white pt-[54px] dark:bg-[#111214]">
       {/* 顶栏：返回 + 找人/找群 分段（对照 QQ 真机添加好友页） */}
       <div className="relative flex h-12 shrink-0 items-center px-3">
         <button type="button" aria-label="返回" onClick={onBack} className="-ml-1 rounded-full p-1.5 active:bg-black/5">
@@ -3292,6 +3329,72 @@ export function AddFriendPage({
           </div>
         )}
       </div>
+
+      {/* v4.9.35 真扫一扫（与微信同源能力）：相机实时识别名片码 */}
+      <QrScannerOverlay
+        open={scanOpen}
+        onClose={() => setScanOpen(false)}
+        onResult={(text) => {
+          setScanOpen(false);
+          handleScanResult(text);
+        }}
+      />
+
+      {/* v4.9.35 扫码结果：名片码 → 底部弹层资料卡 + 加好友（srcApp='qq'）；普通文本/链接 → 内容卡 */}
+      {(scanUsers.length > 0 || scanText) && (
+        <div
+          className="absolute inset-0 z-[60] flex flex-col justify-end bg-black/40"
+          onClick={() => {
+            setScanUsers([]);
+            setScanText('');
+          }}
+        >
+          <div
+            className="max-h-[60%] overflow-y-auto rounded-t-[16px] bg-white p-4 dark:bg-[#2A2C31]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <p className="pb-3 text-center text-[15px] font-medium text-black dark:text-white">扫码结果</p>
+            {scanUsers.map((u) => (
+              <div key={u.userId} className="flex items-center gap-3 border-b border-black/[0.05] py-3 last:border-b-0 dark:border-white/[0.06]">
+                <QqAvatar src={platformAvatar(u, 'qq') || null} alt={u.nickname} size={52} />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-[16px] font-medium text-black dark:text-white">{u.nickname}</p>
+                  <p className="mt-0.5 truncate text-[12.5px] text-black/35 dark:text-white/35">
+                    {u.account ? `账号：${u.account}` : '联机用户'}{u.isFriend ? ' · 已是好友' : ''}
+                  </p>
+                  {u.signature && <p className="mt-0.5 truncate text-[12px] text-black/30 dark:text-white/30">{u.signature}</p>}
+                </div>
+                {!u.isFriend && !scanSent[u.userId] ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void onlineApi
+                        .friendRequest(u.userId, `我是QQ里的朋友`, 'qq')
+                        .then(() => {
+                          setScanSent((s) => ({ ...s, [u.userId]: true }));
+                          onToast(`已向 ${u.nickname} 发送好友申请（QQ）`);
+                        })
+                        .catch((e: Error) => onToast(e.message));
+                    }}
+                    className="h-9 shrink-0 rounded-full px-5 text-[14px] font-medium text-white active:brightness-95"
+                    style={{ backgroundColor: QQ_BLUE }}
+                  >
+                    加好友
+                  </button>
+                ) : (
+                  <span className="shrink-0 text-[13px] text-black/35 dark:text-white/35">{u.isFriend ? '已是好友' : '已申请'}</span>
+                )}
+              </div>
+            ))}
+            {scanText && (
+              <div className="rounded-[12px] bg-black/[0.03] p-3 dark:bg-white/[0.06]">
+                <p className="text-[12px] text-black/35 dark:text-white/35">扫码内容（非名片码）</p>
+                <p className="mt-1 break-all text-[14.5px] text-black dark:text-white">{scanText}</p>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -3408,6 +3511,7 @@ export function NewFriendsPage({
   onOpenReq,
   onAccept,
   onToast,
+  onOpenOnlineChat,
 }: {
   me: QQUser;
   contacts: ContactRecord[];
@@ -3423,8 +3527,17 @@ export function NewFriendsPage({
   /** 直接同意（列表内「同意」按钮） */
   onAccept: (r: FriendReqEntry) => void;
   onToast: (m: string) => void;
+  /** v4.9.35 联机好友申请：接受后直接进联机聊天（QQ 侧与微信同款体验） */
+  onOpenOnlineChat?: (userId: string) => void;
 }) {
   const [showSync, setShowSync] = useState(true);
+  /* v4.9.35 联机好友申请融入 QQ 新朋友页：与 AI 好友通知同列展示（微信侧同款）。
+  *  头像跟随平台（displayAvatar 服务端按申请来源 App 兑底）；已处理行保留为添加历史。 */
+  const phase = useAuth((s) => s.phase);
+  const onlineReqs = useOnline((s) => s.requests);
+  const refreshOnline = useOnline((s) => s.refreshAll);
+  const onlineIn = phase === 'authed' ? onlineReqs.filter((r) => r.direction === 'in') : [];
+  const [responding, setResponding] = useState<string | null>(null);
 
   // 推荐：未加 QQ 好友的人（char/npc，排除自己；QQ 好友独立，微信/信息里加过的不算）
   const suggestions = useMemo(() => contacts.filter((c) => !isFriendIn(c, 'qq') && c.id !== me.id).slice(0, 8), [contacts, me.id]);
@@ -3475,6 +3588,79 @@ export function NewFriendsPage({
 
         <div className="h-2.5 bg-black/[0.035] dark:bg-white/[0.05]" aria-hidden="true" />
 
+        {/* v4.9.35 联机好友通知（真人申请）：行内同意/拒绝；已处理行保留为添加历史 */}
+        {onlineIn.length > 0 && (
+          <div className="pb-1">
+            <p className="px-4 pb-1 pt-3 text-[17px] font-semibold">联机好友通知</p>
+            {onlineIn.map((r) => {
+              const st = r.status ?? 'pending';
+              return (
+                <div
+                  key={`onl-${r.id}`}
+                  data-testid={`qq-req-online-${r.user.nickname}`}
+                  className="flex w-full items-center gap-3 border-b border-black/[0.05] px-4 py-3 text-left dark:border-white/[0.06]"
+                >
+                  <span className="shrink-0">
+                    <QqAvatar src={r.user.displayAvatar || r.user.avatar} alt={r.user.nickname} size={48} />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-[16px] font-medium">{r.user.nickname}</p>
+                    <p className="mt-0.5 truncate text-[13.5px] text-black/60 dark:text-white/60">{r.message || '请求加你为好友'}</p>
+                    <p className="mt-0.5 truncate text-[12.5px] text-black/35 dark:text-white/35">来源：联机好友申请</p>
+                  </div>
+                  {st === 'pending' ? (
+                    <>
+                      <button
+                        type="button"
+                        data-testid={`qq-req-online-accept-${r.user.nickname}`}
+                        disabled={responding === r.id}
+                        className="h-9 shrink-0 rounded-full px-5 text-[15px] font-medium text-white active:brightness-95 disabled:opacity-50"
+                        style={{ backgroundColor: QQ_BLUE }}
+                        onClick={() => {
+                          setResponding(r.id);
+                          void onlineApi
+                            .friendRespond(r.id, true)
+                            .then(async () => {
+                              onToast(`已同意 ${r.user.nickname} 的好友申请`);
+                              await refreshOnline();
+                              onOpenOnlineChat?.(r.user.userId);
+                            })
+                            .catch((e: Error) => onToast(e.message))
+                            .finally(() => setResponding(null));
+                        }}
+                      >
+                        同意
+                      </button>
+                      <button
+                        type="button"
+                        disabled={responding === r.id}
+                        className="h-9 shrink-0 rounded-full border border-black/15 px-4 text-[15px] text-black/45 active:bg-black/5 disabled:opacity-50 dark:border-white/20 dark:text-white/45 dark:active:bg-white/10"
+                        onClick={() => {
+                          setResponding(r.id);
+                          void onlineApi
+                            .friendRespond(r.id, false)
+                            .then(async () => {
+                              onToast('已拒绝');
+                              await refreshOnline();
+                            })
+                            .catch((e: Error) => onToast(e.message))
+                            .finally(() => setResponding(null));
+                        }}
+                      >
+                        拒绝
+                      </button>
+                    </>
+                  ) : (
+                    <span className="shrink-0 text-[14px] text-black/35 dark:text-white/35">
+                      {st === 'rejected' ? '已拒绝' : '已添加'}
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+
         {/* 好友通知（AI 加回申请 / 手动添加记录）：待处理可同意，点行进详情 */}
         <div className="flex items-center justify-between px-4 pb-1 pt-3">
           <span className="text-[17px] font-semibold">好友通知</span>
@@ -3483,7 +3669,7 @@ export function NewFriendsPage({
             <ChevronRight className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
-        {reqs.length === 0 ? (
+        {reqs.length === 0 && onlineIn.length === 0 ? (
           <p className="py-8 text-center text-[13px] text-black/30 dark:text-white/30" data-testid="qq-newfriends-empty">
             暂无好友通知，去「添加」认识新朋友吧
           </p>

@@ -10,7 +10,7 @@ import { db } from '@/lib/db';
 import { isUserOnline, callSignalsFor } from '@/lib/server/online-bus';
 import {
   CALL_RING_TIMEOUT_MS, callToJson, directConvKey, ensureProfile, ensureWallet, groupConvKey,
-  listenConvKey, listenRoomJson, msgToJson, ok, sweepExpiredCards, sweepStaleListenRooms, sweepStaleCalls, wxDisplayAvatar, accountsOf,
+  listenConvKey, listenRoomJson, msgToJson, ok, sweepExpiredCards, sweepStaleListenRooms, sweepStaleCalls, wxDisplayAvatar, accountsOf, displayAvatarFor,
 } from '@/lib/server/online-core';
 
 export const dynamic = 'force-dynamic';
@@ -19,6 +19,9 @@ export async function GET(req: NextRequest): Promise<Response> {
   const user = await getSessionUser(req);
   if (!user || user.status !== 'approved') return Response.json({ ok: false, error: '未登录' }, { status: 401 });
   const me = await ensureProfile(user.id, user.name);
+  // v4.9.35 名片账号用注册账号（机主令「账号不要单独弄一个」）：sync 的 me 附带登录账号
+  // （auth.name / 邮箱前缀；旧版漏了 account → 名片回退 6 位搜索码 = 「单独弄一个账号」观感）
+  const myAccount = (await accountsOf([user.id])).get(user.id) ?? '';
   await db.onlineProfile.update({ where: { userId: user.id }, data: { lastSeenAt: new Date() } }).catch(() => undefined);
 
   // 我的全部会话键：好友单聊 + 我在的群 + 我的一起听房间（v136：含 ListenMember 身份的房间）
@@ -119,19 +122,20 @@ export async function GET(req: NextRequest): Promise<Response> {
     }
   }
 
-  // 待处理申请
+  // 待处理申请 + 近 90 天已处理（v4.9.35 添加历史与头像跟随平台：与 friends GET 同口径）
   const reqRows = await db.friendRequest.findMany({
-    where: { OR: [{ fromUserId: user.id }, { toUserId: user.id }], status: 'pending' },
-    orderBy: { createdAt: 'desc' }, take: 50,
+    where: { OR: [{ fromUserId: user.id }, { toUserId: user.id }], createdAt: { gt: new Date(Date.now() - 90 * 24 * 3600 * 1000) } },
+    orderBy: { createdAt: 'desc' }, take: 80,
   });
   const requests: Array<Record<string, unknown>> = [];
   for (const r of reqRows) {
     const otherId = r.fromUserId === user.id ? r.toUserId : r.fromUserId;
     const p = await db.onlineProfile.findUnique({ where: { userId: otherId } });
+    const srcApp = r.srcApp === 'qq' ? 'qq' : 'wx';
     requests.push({
       id: r.id, direction: r.fromUserId === user.id ? 'out' : 'in', message: r.message,
-      createdAt: r.createdAt.toISOString(),
-      user: p ? { userId: otherId, nickname: p.nickname, avatar: p.avatar, searchCode: p.searchCode, account: (await accountsOf([otherId])).get(otherId) ?? '' } : { userId: otherId, nickname: '已注销用户', avatar: '', searchCode: '', account: '' },
+      createdAt: r.createdAt.toISOString(), status: r.status, srcApp,
+      user: p ? { userId: otherId, nickname: p.nickname, avatar: p.avatar, searchCode: p.searchCode, account: (await accountsOf([otherId])).get(otherId) ?? '', wxAvatar: p.wxAvatar, qqAvatar: p.qqAvatar, wxNickname: p.wxNickname, qqNickname: p.qqNickname, displayAvatar: displayAvatarFor(p, srcApp) } : { userId: otherId, nickname: '已注销用户', avatar: '', searchCode: '', account: '', displayAvatar: '' },
     });
   }
 
@@ -257,7 +261,7 @@ export async function GET(req: NextRequest): Promise<Response> {
     listenRoom: room,
     aiTasks: aiTasks.map((t) => ({ id: t.id, groupId: t.groupId, triggerMessageId: t.triggerMsgId })),
     momentTasks: momentTasks.map((t) => ({ id: t.id, momentId: t.momentId })),
-    profile: me,
+    profile: { ...me, account: myAccount },
     peerReadAt,
     myReads,
     convSettings,

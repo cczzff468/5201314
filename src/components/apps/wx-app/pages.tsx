@@ -146,60 +146,73 @@ export function NewFriendsPage({
               <p className="px-4 pb-1 pt-3 text-[13px] text-black/45 dark:text-white/45">{label}</p>
               <div className="bg-white dark:bg-[#1A1A1A]">
                 {list.map((row) =>
-                  row.kind === 'online' ? (
-                    /* v139 联机好友申请行：与本地申请同列展示，行内接受/拒绝（与普通微信一致的样子） */
-                    <div
-                      key={`onl-${row.r.id}`}
-                      data-testid={`wx-req-online-${row.r.user.nickname}`}
-                      className="flex w-full items-center gap-3 border-b border-black/[0.05] px-4 py-2.5 text-left last:border-b-0 dark:border-white/[0.08]"
-                    >
-                      <span className="shrink-0">
-                        <WxAvatar src={row.r.user.avatar} alt={row.r.user.nickname} size={42} />
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-[16px]">{row.r.user.nickname}</p>
-                        <p className="mt-0.5 truncate text-[13px] text-black/40 dark:text-white/40">{row.r.message || '请求加你为好友'}</p>
+                  row.kind === 'online' ? (() => {
+                    /* v139 联机好友申请行：与本地申请同列展示，行内接受/拒绝（与普通微信一致的样子）
+                     *  v4.9.35 头像跟随平台（displayAvatar 服务端已按申请来源 App 兑底）；
+                     *  已处理行保留为「添加历史」：已添加/已拒绝角标与 AI 好友申请同款 */
+                    const st = row.r.status ?? 'pending';
+                    return (
+                      <div
+                        key={`onl-${row.r.id}`}
+                        data-testid={`wx-req-online-${row.r.user.nickname}`}
+                        className="flex w-full items-center gap-3 border-b border-black/[0.05] px-4 py-2.5 text-left last:border-b-0 dark:border-white/[0.08]"
+                      >
+                        <span className="shrink-0">
+                          <WxAvatar src={row.r.user.displayAvatar || row.r.user.avatar} alt={row.r.user.nickname} size={42} />
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-[16px]">{row.r.user.nickname}</p>
+                          <p className="mt-0.5 truncate text-[13px] text-black/40 dark:text-white/40">{row.r.message || '请求加你为好友'}</p>
+                        </div>
+                        {st === 'pending' ? (
+                          <>
+                            <button
+                              type="button"
+                              data-testid={`wx-req-online-accept-${row.r.user.nickname}`}
+                              disabled={responding === row.r.id}
+                              className="shrink-0 rounded-[4px] bg-[#07C160] px-3.5 py-1.5 text-[14px] font-medium text-white active:opacity-70 disabled:opacity-50"
+                              onClick={() => {
+                                setResponding(row.r.id);
+                                void onlineApi
+                                  .friendRespond(row.r.id, true)
+                                  .then(async () => {
+                                    showToast(`已同意 ${row.r.user.nickname} 的好友申请`);
+                                    await refreshOnline();
+                                    onOpenOnlineChat?.(row.r.user.userId);
+                                  })
+                                  .catch((e: Error) => showToast(e.message))
+                                  .finally(() => setResponding(null));
+                              }}
+                            >
+                              接受
+                            </button>
+                            <button
+                              type="button"
+                              disabled={responding === row.r.id}
+                              className="shrink-0 rounded-[4px] border border-black/15 px-3 py-1.5 text-[14px] text-black/45 active:bg-black/5 disabled:opacity-50 dark:border-white/20 dark:text-white/45 dark:active:bg-white/10"
+                              onClick={() => {
+                                setResponding(row.r.id);
+                                void onlineApi
+                                  .friendRespond(row.r.id, false)
+                                  .then(async () => {
+                                    showToast('已拒绝');
+                                    await refreshOnline();
+                                  })
+                                  .catch((e: Error) => showToast(e.message))
+                                  .finally(() => setResponding(null));
+                              }}
+                            >
+                              拒绝
+                            </button>
+                          </>
+                        ) : (
+                          <span className="shrink-0 text-[14px] text-black/35 dark:text-white/35">
+                            {st === 'rejected' ? '已拒绝' : '已添加'}
+                          </span>
+                        )}
                       </div>
-                      <button
-                        type="button"
-                        data-testid={`wx-req-online-accept-${row.r.user.nickname}`}
-                        disabled={responding === row.r.id}
-                        className="shrink-0 rounded-[4px] bg-[#07C160] px-3.5 py-1.5 text-[14px] font-medium text-white active:opacity-70 disabled:opacity-50"
-                        onClick={() => {
-                          setResponding(row.r.id);
-                          void onlineApi
-                            .friendRespond(row.r.id, true)
-                            .then(async () => {
-                              showToast(`已同意 ${row.r.user.nickname} 的好友申请`);
-                              await refreshOnline();
-                              onOpenOnlineChat?.(row.r.user.userId);
-                            })
-                            .catch((e: Error) => showToast(e.message))
-                            .finally(() => setResponding(null));
-                        }}
-                      >
-                        接受
-                      </button>
-                      <button
-                        type="button"
-                        disabled={responding === row.r.id}
-                        className="shrink-0 rounded-[4px] border border-black/15 px-3 py-1.5 text-[14px] text-black/45 active:bg-black/5 disabled:opacity-50 dark:border-white/20 dark:text-white/45 dark:active:bg-white/10"
-                        onClick={() => {
-                          setResponding(row.r.id);
-                          void onlineApi
-                            .friendRespond(row.r.id, false)
-                            .then(async () => {
-                              showToast('已拒绝');
-                              await refreshOnline();
-                            })
-                            .catch((e: Error) => showToast(e.message))
-                            .finally(() => setResponding(null));
-                        }}
-                      >
-                        拒绝
-                      </button>
-                    </div>
-                  ) : (() => {
+                    );
+                  })() : (() => {
                     const r = row.r;
                     const status = r.status ?? 'accepted';
                     return (
@@ -902,6 +915,7 @@ export function AddFriendPage({
   onOpenChat,
   onToast,
   onOpenOnlineChat,
+  autoScanKey,
 }: {
   contacts: ContactRecord[];
   me: WxUser;
@@ -913,6 +927,8 @@ export function AddFriendPage({
   onToast: (m: string) => void;
   /** v139 统一搜索：点真人玩家「发消息」→ 进联机聊天 */
   onOpenOnlineChat?: (userId: string) => void;
+  /** v4.9.35 主界面右上角「扫一扫」直达：进入本页即自动呼出真扫码（扫二维码名片加联机好友） */
+  autoScanKey?: number;
 }) {
   const [q, setQ] = useState('');
   const [err, setErr] = useState('');
@@ -960,6 +976,15 @@ export function AddFriendPage({
   const [scanText, setScanText] = useState('');
   /** v143 我的名片页（名字/ID/头像 + 真二维码 + 保存到相册） */
   const [myCardOpen, setMyCardOpen] = useState(false);
+  /* v4.9.35 主界面右上角「扫一扫」直达：挂载/autoScanKey 变化即自动呼出真扫码 */
+  useEffect(() => {
+    if (autoScanKey) {
+      setScanResult([]);
+      setScanText('');
+      setScanOpen(true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoScanKey]);
   const handleScanResult = (raw: string): void => {
     const uid = parseFriendQrPayload(raw);
     if (uid) {

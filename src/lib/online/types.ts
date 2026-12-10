@@ -97,7 +97,23 @@ export interface OnlineFriendRequest {
   direction: 'in' | 'out';
   message: string;
   createdAt: string;
-  user: { userId: string; nickname: string; avatar: string; searchCode: string };
+  /** v4.9.35 申请状态（含已处理行 = 添加历史）：pending 待处理 / accepted 已添加 / rejected 已拒绝 */
+  status?: 'pending' | 'accepted' | 'rejected';
+  /** 申请来源 App（头像/昵称跟随平台） */
+  srcApp?: 'wx' | 'qq';
+  user: {
+    userId: string;
+    nickname: string;
+    avatar: string;
+    searchCode: string;
+    account?: string;
+    wxAvatar?: string;
+    qqAvatar?: string;
+    wxNickname?: string;
+    qqNickname?: string;
+    /** 服务端按 srcApp 兑底好的展示头像（槽位链回退） */
+    displayAvatar?: string;
+  };
 }
 
 export interface OnlineCharSnapshot {

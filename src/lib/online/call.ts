@@ -94,11 +94,18 @@ interface CallEngine {
   pendingOffer: RTCSessionDescriptionInit | null;
   pendingIce: RTCIceCandidateInit[];
   connected: boolean;
+  /** v4.9.35 信令指纹去重：服务端把每条信令「SSE 直推」+「轮询缓冲」各发一遍，
+   *  旧版无去重 → 重复 offer/answer 把 WebRTC 状态机打崩（第二次 answer 在 stable
+   *  状态 setRemoteDescription 抛 InvalidStateError → 无条件降级对讲——「接通失败」根因）。 */
+  seenSignals: Set<string>;
+  /** v4.9.35 最近处理过的 offer sdp（同帧重放直接忽略） */
+  lastOfferSdp: string | null;
 }
 const g = globalThis as unknown as { __onlineCallEngine?: CallEngine };
 const eng: CallEngine = (g.__onlineCallEngine ??= {
   pc: null, localStream: null, watchdog: null, ringTimeout: null, ringTimer: null, ringCtx: null,
   pendingOffer: null, pendingIce: [], connected: false,
+  seenSignals: (g.__onlineCallEngine?.seenSignals ?? new Set()), lastOfferSdp: null,
 });
 
 /** v142 免费零配置 ICE：Google/Cloudflare STUN 打洞 + Open Relay（metered.ca）免费 TURN 中继。
@@ -184,6 +191,9 @@ function teardown(subtle = false): void {
   eng.pendingOffer = null;
   eng.pendingIce = [];
   eng.connected = false;
+  if (eng.seenSignals.size > 400) {
+    for (const s of [...eng.seenSignals].slice(0, 200)) eng.seenSignals.delete(s);
+  }
   if (!subtle) {
     useOnlineCall.setState({ remoteStream: null, micMuted: false, camOff: false, walkieRecording: false });
   }
@@ -278,6 +288,8 @@ function createPc(callId: string): RTCPeerConnection {
     if (st === 'connected') {
       markConnected();
     } else if (st === 'failed' || st === 'disconnected') {
+      // v4.9.35 旧 pc（重复 offer 重建后泄漏的那只）的回调不再误伤：只有「当前 pc」断链才降对讲
+      if (eng.pc !== pc) return;
       const cur = useOnlineCall.getState().call;
       if (!cur || cur.phase === 'ended') return;
       if (eng.connected) {
@@ -323,6 +335,12 @@ async function callerStartHandshake(callId: string): Promise<void> {
 }
 
 async function calleeHandleOffer(callId: string, sdp: string): Promise<void> {
+  // v4.9.35 offer 幂等：同帧重放（SSE+轮询双通道各到一次）直接忽略；本通话已处理过
+  //  offer 且 pc 还在（本应用无重协商场景）也忽略——重复处理会重建 pc（旧 pc 泄漏）
+  //  再发第二个 answer，被主叫 setRemote 拒绝即误降对讲
+  if (eng.lastOfferSdp === sdp) return;
+  if (eng.pc && eng.pc.remoteDescription) return;
+  eng.lastOfferSdp = sdp;
   const cur = useOnlineCall.getState().call;
   if (!cur) return;
   try {
@@ -456,13 +474,25 @@ function handleCallEvent(ev: CallEvent): void {
     case 'signal': {
       if (!cur || cur.id !== ev.callId) return;
       const d = ev.data;
+      // v4.9.35 信令指纹去重（SSE 直推与轮询兑底各送一遍同一帧；指纹=callId+类型+内容）——
+      //  重复 offer/answer 是「接通失败已切换为对讲模式」的确定性根因，此处统一拦截
+      const fp = `${ev.callId}|${d.t ?? ''}|${d.sdp ?? ''}|${d.candidate ? JSON.stringify(d.candidate) : ''}`;
+      if (eng.seenSignals.has(fp)) return;
+      eng.seenSignals.add(fp);
       if (d.t === 'offer' && d.sdp) {
         void calleeHandleOffer(ev.callId, d.sdp);
       } else if (d.t === 'mediadegraded') {
         // v144 对端摄像头不可用降语音：同步切语音 UI（视频区收起，头像出现）
         useOnlineCall.setState((s) => (s.call && s.call.media === 'video' ? { call: { ...s.call, media: 'voice' } } : {}));
       } else if (d.t === 'answer' && d.sdp && eng.pc) {
-        void eng.pc.setRemoteDescription({ type: 'answer', sdp: d.sdp }).catch(() => downgradeToWalkie('接通失败，已切换为对讲模式'));
+        // v4.9.35 answer 守卫：只在「已发 offer 等答案」状态下接收；重复/迟到帧静默忽略——
+        //  旧版无条件 setRemoteDescription，stable 态抛 InvalidStateError 即降对讲，
+        //  即使 P2P 已接通也会被重复帧拆链（用户「接通失败变对讲」的直接报错点）
+        if (eng.connected || eng.pc.signalingState !== 'have-local-offer') return;
+        void eng.pc.setRemoteDescription({ type: 'answer', sdp: d.sdp }).catch(() => {
+          // 只有「从未接通」的失败才降对讲；已接通后的异常帧一律忽略（链路活着不动它）
+          if (!eng.connected) downgradeToWalkie('接通失败，已切换为对讲模式');
+        });
       } else if (d.t === 'ice' && d.candidate) {
         if (eng.pc && eng.pc.remoteDescription) {
           void eng.pc.addIceCandidate(d.candidate).catch(() => undefined);

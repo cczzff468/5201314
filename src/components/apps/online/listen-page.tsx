@@ -21,6 +21,8 @@ import { platformAvatar } from '@/lib/online/types';
 // v147 名字备注优先（一起听成员/邀请名单不再显示账号ID）
 import { onlineDisplayName } from '@/lib/online/remarks';
 import { getGuestAvatar } from '@/lib/ios/music-store';
+// v4.9.35 AI 一起听同款头部（时长格式化与 AI 同源）
+import { fmtTogetherDur } from '@/lib/ios/music-ai';
 import { useLocalToast, LocalToast } from '@/components/apps/page-toast';
 
 function fmtSec(s: number): string {
@@ -164,6 +166,23 @@ export function OnlineListenPage({ roomId, onBack, onLeaveChat }: { roomId: stri
 
   const iAmAccepted = isHost || (!!room.peerId && room.peerId === myUserId && room.peerAccepted) || (room.members ?? []).some((m) => m.userId === myUserId && m.accepted);
 
+  // v4.9.35 AI 一起听同款头部素材：主对端（others[0]）= 双头像另一半；距离按对端 userId 稳定种子（50~1800km）；
+  // 时长 = 本房间开播至今（fmtTogetherDur 与 AI 同源格式）；多人房其余成员小头像行。
+  const primary = others[0] ?? null;
+  // 纯函数稳定种子（非 Hook——本组件在 room 判空后有早退 return，Hook 须在其之前）
+  const distSeed = primary?.userId ?? '';
+  let distHash = 0;
+  for (let i = 0; i < distSeed.length; i++) distHash = (distHash * 31 + distSeed.charCodeAt(i)) >>> 0;
+  const distKm = 50 + (distHash % 1750);
+  const roomStart = Date.parse(room.createdAt) || Date.now();
+  const tog = (): void => {
+    music.toggle();
+    setTimeout(() => reportListenState(true), 250);
+  };
+  const skip = (dir: 1 | -1): void => {
+    void (dir === 1 ? music.next(true) : music.prev()).then(() => reportListenState(true));
+  };
+
   const send = async (): Promise<void> => {
     const text = input.trim();
     if (!text) return;
@@ -220,44 +239,66 @@ export function OnlineListenPage({ roomId, onBack, onLeaveChat }: { roomId: stri
         </button>
       </div>
 
-      {/* 成员横排（v136 多人：我 + host/peer/members；播放中声波动画连接） */}
-      <div className="shrink-0 px-4">
-        <div className="flex items-center justify-center gap-4 overflow-x-auto py-2">
-          <div className="flex flex-col items-center gap-1">
-            {/* v140 头像跟随平台：一起听里我用音乐 App 头像（未登录用访客头像） */}
-            <AvatarImg src={music.loginAvatar || getGuestAvatar()} name={me?.nickname ?? '我'} size={46} ring />
-            <span className="text-[10px] text-white/70">{me?.nickname}</span>
-          </div>
-          <svg width="46" height="26" viewBox="0 0 46 26" fill="none" className="shrink-0">
-            <path d="M3 13 C 12 2, 18 2, 23 13 S 34 24, 43 13" stroke={room.isPlaying ? '#34D399' : '#6B7280'} strokeWidth="1.5" strokeLinecap="round">
-              {room.isPlaying && <animate attributeName="stroke-dasharray" values="0 120;26 94;0 120" dur="2.4s" repeatCount="indefinite" />}
-            </path>
+      {/* v4.9.35 AI 一起听同款头部：双头像 + 耳机线 + 「相距 N 公里 · 一起听了 X」（与 AI TogetherHead 同一套视觉） */}
+      <div className="shrink-0 px-5 pt-1">
+        <div className="relative flex items-center justify-center pt-2" data-testid="online-tg-head">
+          <svg
+            viewBox="0 0 118 48"
+            className="pointer-events-none absolute top-[32px] z-0 h-[48px] w-[170px]"
+            fill="none"
+            aria-hidden="true"
+          >
+            <defs>
+              <linearGradient id="otg-wire-fade" gradientUnits="userSpaceOnUse" x1="0" y1="18" x2="0" y2="40">
+                <stop offset="0" stopColor="#ffffff" stopOpacity="0.95" />
+                <stop offset="0.5" stopColor="#ffffff" stopOpacity="0.55" />
+                <stop offset="1" stopColor="#ffffff" stopOpacity="0" />
+              </linearGradient>
+            </defs>
+            <path d="M 0 1 C 1 9, 3 18, 6.5 26 C 9.5 33, 11.5 38, 12.5 43" stroke="url(#otg-wire-fade)" strokeWidth="1.6" strokeLinecap="round" />
+            <path d="M 118 1 C 117 9, 115 18, 111.5 26 C 108.5 33, 106.5 38, 105.5 43" stroke="url(#otg-wire-fade)" strokeWidth="1.6" strokeLinecap="round" />
           </svg>
-          {others.length === 0 && (
-            <span className="text-[11px] text-white/35">{isHost ? '还没人进来 · 顶栏邀好友' : '等待对方…'}</span>
+          {primary ? (
+            <span className="relative">
+              <AvatarImg src={primary.avatar || undefined} name={primary.nickname} size={64} ring={primary.accepted} />
+              {!primary.accepted && (
+                <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-[4px] bg-amber-500 px-1 text-[8px] font-bold leading-[13px] text-white">待接受</span>
+              )}
+            </span>
+          ) : (
+            <span className="flex h-16 w-16 items-center justify-center rounded-full bg-white/10 text-xl">🎧</span>
           )}
-          {others.map((o) => (
-            <div key={o.userId} className="flex flex-col items-center gap-1">
-              <div className="relative">
-                <AvatarImg src={o.avatar || undefined} name={o.nickname} size={46} ring={o.accepted} />
-                {!o.accepted && (
-                  <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-[4px] bg-amber-500 px-1 text-[8px] font-bold leading-[13px] text-white">
-                    待接受
-                  </span>
-                )}
-              </div>
-              <span className="max-w-[64px] truncate text-[10px] text-white/70">{o.nickname}</span>
-            </div>
-          ))}
+          <span className="relative -ml-2.5">
+            <AvatarImg src={music.loginAvatar || getGuestAvatar()} name={me?.nickname ?? '我'} size={64} ring />
+          </span>
         </div>
+        <p className="mt-[8px] text-center text-[11px] text-white/70" data-testid="online-tg-dist">
+          相距 {distKm} 公里 · 一起听了 {fmtTogetherDur(Date.now() - roomStart)}
+        </p>
+        {/* 多人房（3 人以上）：其余成员小头像行（主对端已在双头像里） */}
+        {others.length > 1 && (
+          <div className="mt-1.5 flex items-center justify-center gap-3 overflow-x-auto pb-1">
+            {others.slice(1).map((o) => (
+              <span key={o.userId} className="flex shrink-0 flex-col items-center gap-0.5">
+                <span className="relative">
+                  <AvatarImg src={o.avatar || undefined} name={o.nickname} size={34} ring={o.accepted} />
+                  {!o.accepted && (
+                    <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-[4px] bg-amber-500 px-1 text-[8px] font-bold leading-[13px] text-white">待接受</span>
+                  )}
+                </span>
+                <span className="max-w-[56px] truncate text-[9px] text-white/60">{o.nickname}</span>
+              </span>
+            ))}
+          </div>
+        )}
       </div>
 
-      {/* 歌曲卡 */}
+      {/* 歌曲卡 + 控制（AI 同款：上一首/播放/下一首 + 进度条 + 时间；双方都可控制，操作即上报） */}
       <div className="shrink-0 px-5 pt-2">
         <div className="mx-auto max-w-sm rounded-2xl bg-white/[0.07] p-3.5 backdrop-blur">
           <div className="flex items-center gap-3">
             {music.current ? (
-              <div className="relative h-14 w-14">
+              <div className="relative h-14 w-14 shrink-0">
                 <img
                   src={(music.current.al?.picUrl) || ''}
                   alt=""
@@ -266,28 +307,46 @@ export function OnlineListenPage({ roomId, onBack, onLeaveChat }: { roomId: stri
                 />
               </div>
             ) : (
-              <div className="flex h-14 w-14 items-center justify-center rounded-lg bg-white/10 text-2xl">🎵</div>
+              <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-lg bg-white/10 text-2xl">🎵</div>
             )}
             <div className="min-w-0 flex-1">
               <div className="truncate text-[15px] font-semibold">{songName || '还没有在放歌'}</div>
               <div className="truncate text-[11px] text-white/50">{artist || '—'}</div>
             </div>
+          </div>
+          {/* 控制行：上一首 / 播放暂停 / 下一首（v4.9.35 双方可换歌可前进后退） */}
+          <div className="mt-2.5 flex items-center justify-center gap-7">
             <button
               type="button"
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-emerald-500/90 text-white"
-              onClick={() => {
-                music.toggle();
-                if (isHost) setTimeout(() => reportListenState(true), 250);
-              }}
+              aria-label="上一首"
+              className="text-white/85 active:opacity-60"
+              onClick={() => skip(-1)}
+            >
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2v12H6zM19 6l-9.5 6L19 18z" /></svg>
+            </button>
+            <button
+              type="button"
+              aria-label={music.playing ? '暂停' : '播放'}
+              data-testid="online-tg-toggle"
+              className="flex h-12 w-12 items-center justify-center rounded-full bg-emerald-500/90 text-white active:scale-95"
+              onClick={tog}
             >
               {music.playing ? (
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1" /><rect x="14" y="4" width="4" height="16" rx="1" /></svg>
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1" /><rect x="14" y="4" width="4" height="16" rx="1" /></svg>
               ) : (
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z" /></svg>
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z" /></svg>
               )}
             </button>
+            <button
+              type="button"
+              aria-label="下一首"
+              className="text-white/85 active:opacity-60"
+              onClick={() => skip(1)}
+            >
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M16 6h2v12h-2zM5 6l9.5 6L5 18z" /></svg>
+            </button>
           </div>
-          <div className="mt-2.5">
+          <div className="mt-2">
             <input
               type="range"
               min={0}
@@ -297,7 +356,7 @@ export function OnlineListenPage({ roomId, onBack, onLeaveChat }: { roomId: stri
               onChange={(e) => {
                 const v = Number(e.target.value);
                 music.seek(v);
-                if (isHost) setTimeout(() => reportListenState(true), 250);
+                setTimeout(() => reportListenState(true), 250);
               }}
               className="w-full accent-emerald-400"
             />
@@ -313,7 +372,7 @@ export function OnlineListenPage({ roomId, onBack, onLeaveChat }: { roomId: stri
               onClick={async () => {
                 try {
                   const r = await onlineApi.listenAccept(roomId);
-                  // v146 凭据卡即并入（接受方气泡侧「已加入」凭据卡，双方可见）
+                  // v146 凭据卡即并入（接受方气泡侧「已加入」凭据卡，双方可见——与 AI 接受卡片同款语义）
                   if (r?.receipt) useOnline.getState().appendMsg(r.receipt);
                   toast('已连接，开始同步收听');
                 } catch (e) {
@@ -350,7 +409,7 @@ export function OnlineListenPage({ roomId, onBack, onLeaveChat }: { roomId: stri
                 }`}
                 onClick={() => {
                   music.seek(Math.max(0, l.t - 0.4));
-                  if (isHost) setTimeout(() => reportListenState(true), 250);
+                  setTimeout(() => reportListenState(true), 250);
                 }}
               >
                 {l.text || '♪'}

@@ -264,7 +264,14 @@ export async function POST(req: NextRequest): Promise<Response> {
 
   if (action === 'state') {
     if (room.status !== 'active') return fail('房间已结束');
-    if (!isHost) return fail('只有发起方可以同步播放状态');
+    // v4.9.35 机主令「双方可以换歌、前进后退」：状态同步放开为「任一已接受成员都可上报」——
+    //  host/初代 peer/已接受成员的播放态都作为权威态推全员（对端跟随）。
+    //  旧版 host-only：被邀方按播放/切歌/进度毫无反制，UI 有按钮也不生效。
+    const iAmAccepted =
+      isHost ||
+      (isPeer && room.peerAccepted) ||
+      (myMember?.accepted === true);
+    if (!iAmAccepted) return fail('接受邀请后才能同步播放状态');
     const patch: Record<string, unknown> = { anchorAt: new Date() };
     if (typeof body.songId === 'string') patch.songId = body.songId.slice(0, 40);
     if (typeof body.songName === 'string') patch.songName = body.songName.slice(0, 80);

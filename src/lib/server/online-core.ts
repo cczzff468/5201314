@@ -186,6 +186,33 @@ export function msgToJson(m: MsgRow): Record<string, unknown> {
   };
 }
 
+/** v4.9.35 按来源 App 取展示头像（与前端 platformAvatar 同款兑底链：槽位→其它槽位→全局）——
+ *  服务端所有「带人的列表/推送」统一走这，头像跟随平台不再漏。 */
+export function displayAvatarFor(
+  p: { avatar?: string | null; wxAvatar?: string | null; qqAvatar?: string | null; infoAvatar?: string | null; musicAvatar?: string | null } | null | undefined,
+  app: 'wx' | 'qq',
+): string {
+  if (!p) return '';
+  const order: Array<keyof typeof p> = app === 'wx'
+    ? ['wxAvatar', 'qqAvatar', 'infoAvatar', 'musicAvatar']
+    : ['qqAvatar', 'wxAvatar', 'infoAvatar', 'musicAvatar'];
+  for (const k of order) {
+    const v = p[k];
+    if (v) return v;
+  }
+  return p.avatar || '';
+}
+
+/** v4.9.35 按来源 App 取展示昵称（槽位昵称→全局昵称；与前端 platformName 同口径） */
+export function displayNameFor(
+  p: { nickname?: string | null; wxNickname?: string | null; qqNickname?: string | null } | null | undefined,
+  app: 'wx' | 'qq',
+): string {
+  if (!p) return '';
+  const slot = (app === 'qq' ? p.qqNickname : p.wxNickname)?.trim();
+  return slot || (p.nickname ?? '').trim();
+}
+
 /** 写入一条系统消息并推送给会话相关用户 */
 export async function insertSystemMsg(
   convType: 'direct' | 'group' | 'listen',
@@ -195,6 +222,23 @@ export async function insertSystemMsg(
 ): Promise<void> {
   const row = await db.onlineMessage.create({
     data: { convType, convKey, senderKind: 'system', senderName: '', kind: 'system', content: text },
+  });
+  pushToUsers(notifyUserIds, 'msg', msgToJson(row));
+}
+
+/** 写入一条「用户消息」（服务端代插入；v4.9.35 加好友开场白用：申请人的「我是xx」
+ *  以真人消息落库，接受方看到对方主动打招呼，申请人看到自己发的开场白） */
+export async function insertUserMsg(
+  convType: 'direct' | 'group' | 'listen',
+  convKey: string,
+  senderUserId: string,
+  senderName: string,
+  senderAvatar: string,
+  content: string,
+  notifyUserIds: string[],
+): Promise<void> {
+  const row = await db.onlineMessage.create({
+    data: { convType, convKey, senderId: senderUserId, senderKind: 'user', senderName, senderAvatar, kind: 'text', content },
   });
   pushToUsers(notifyUserIds, 'msg', msgToJson(row));
 }

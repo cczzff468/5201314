@@ -14,7 +14,7 @@ import { pushToUsers } from '@/lib/server/online-bus';
 import { isUserOnline } from '@/lib/server/online-bus';
 import { pushToUser } from '@/lib/server/push-send';
 import {
-  areFriends, directConvKey, ensureProfile, fail, friendOnlineState, insertSystemMsg, isBlockedEither, ok, rateAllow, accountsOf, wxDisplayAvatar,
+  areFriends, directConvKey, ensureProfile, fail, friendOnlineState, insertSystemMsg, insertUserMsg, isBlockedEither, ok, rateAllow, accountsOf, wxDisplayAvatar, displayAvatarFor, displayNameFor,
 } from '@/lib/server/online-core';
 
 export async function GET(req: NextRequest): Promise<Response> {
@@ -48,23 +48,28 @@ export async function GET(req: NextRequest): Promise<Response> {
       lastSeenAt: state.lastSeenAt,
     });
   }
+  // v4.9.35 申请列表 = 待处理 + 近 90 天已处理（添加历史：已添加/已拒绝角标与 AI 好友同款）；
+  //  头像带全槽位 + 按申请来源 App 兑底好的 displayAvatar（头像跟随平台，「新的朋友」不再灰剪影）
   const reqRows = await db.friendRequest.findMany({
-    where: { OR: [{ fromUserId: user.id }, { toUserId: user.id }], status: 'pending' },
+    where: { OR: [{ fromUserId: user.id }, { toUserId: user.id }], createdAt: { gt: new Date(Date.now() - 90 * 24 * 3600 * 1000) } },
     orderBy: { createdAt: 'desc' },
-    take: 50,
+    take: 80,
   });
   const requests: Array<Record<string, unknown>> = [];
   for (const r of reqRows) {
     const otherId = r.fromUserId === user.id ? r.toUserId : r.fromUserId;
     const p = await db.onlineProfile.findUnique({ where: { userId: otherId } });
+    const srcApp = r.srcApp === 'qq' ? 'qq' : 'wx';
     requests.push({
       id: r.id,
       direction: r.fromUserId === user.id ? 'out' : 'in',
       message: r.message,
       createdAt: r.createdAt.toISOString(),
+      status: r.status,
+      srcApp,
       user: p
-        ? { userId: otherId, nickname: p.nickname, avatar: p.avatar, searchCode: p.searchCode, account: (await accountsOf([otherId])).get(otherId) ?? '' }
-        : { userId: otherId, nickname: '已注销用户', avatar: '', searchCode: '', account: '' },
+        ? { userId: otherId, nickname: p.nickname, avatar: p.avatar, searchCode: p.searchCode, account: (await accountsOf([otherId])).get(otherId) ?? '', wxAvatar: p.wxAvatar, qqAvatar: p.qqAvatar, wxNickname: p.wxNickname, qqNickname: p.qqNickname, displayAvatar: displayAvatarFor(p, srcApp) }
+        : { userId: otherId, nickname: '已注销用户', avatar: '', searchCode: '', account: '', displayAvatar: '' },
     });
   }
   return ok({ friends, requests });
@@ -130,7 +135,20 @@ export async function POST(req: NextRequest): Promise<Response> {
         const p1 = await ensureProfile(row.fromUserId, null);
         const p2 = await ensureProfile(user.id, user.name);
         const key = directConvKey(a, b);
-        await insertSystemMsg('direct', key, `你和 ${p1.nickname}、${p2.nickname} 已成为好友，现在可以开始聊天了`, [row.fromUserId, user.id]);
+        const srcApp = row.srcApp === 'qq' ? 'qq' : 'wx';
+        // v4.9.35 机主令「加好友提示变成跟 AI 那样」：开场白换成真人消息 + 好友提示两段——
+        //  ① 申请人以真人消息发一句「我是{平台昵称}」（接受方看到对方主动打招呼，与 AI 好友
+        //     通过后发「我是xx」同款体验；申请人自己侧看是自己发的开场白）；
+        //  ② 居中灰字提示「我们已经是好友了，现在可以聊天了」。
+        //  旧文案「你和 X、Y 已成为好友」展示的是双方昵称串（QQ 里也显微信名），不再用。
+        const greetName1 = displayNameFor(p1, srcApp) || p1.nickname;
+        await insertUserMsg(
+          'direct', key,
+          row.fromUserId, greetName1, displayAvatarFor(p1, srcApp),
+          `我是${greetName1}`,
+          [row.fromUserId, user.id],
+        );
+        await insertSystemMsg('direct', key, '我们已经是好友了，现在可以聊天了', [row.fromUserId, user.id]);
         pushToUsers([row.fromUserId, user.id], 'frnd', { kind: 'friend-added' });
       }
     } else {

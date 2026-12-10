@@ -150,6 +150,8 @@ export function MainScreen({
   onLoginAccount: (u: QQUser) => void;
 }) {
   const [route, setRoute] = useState<MainRoute>({ page: 'tabs', tab: '消息' });
+  /** v4.9.35 加号菜单「扫一扫」直达真扫码：递增即让 AddFriendPage 自动呼出扫码（扫二维码名片加联机好友） */
+  const [autoScanTick, setAutoScanTick] = useState(0);
 
   // ---------------- v134 联机并入 QQ：真人好友的会话/聊天/管理 ----------------
   const online = useOnlineEmbed('qq');
@@ -880,6 +882,7 @@ export function MainScreen({
         <AddFriendPage
           me={me}
           contacts={contacts}
+          autoScanKey={autoScanTick}
           onBack={virtualBack}
           onOpenApply={(c) => setRoute({ page: 'apply-friend', contactId: c.id })}
           onOpenReqDetail={(c) => setRoute({ page: 'friend-req-profile', contactId: c.id })}
@@ -990,6 +993,7 @@ export function MainScreen({
           onOpenReq={(r) => setRoute({ page: 'friend-req', reqId: r.id })}
           onAccept={(r) => void acceptFriendReqAction(r)}
           onToast={showToast}
+          onOpenOnlineChat={(userId) => openOnlineChat('direct', userId)}
         />
       ) : route.page === 'zone' ? (
         <ZonePage
@@ -1146,6 +1150,10 @@ export function MainScreen({
                 onAddFriend={() => setRoute({ page: 'addfriend' })}
                 onCreateGroup={() => setRoute({ page: 'group-create' })}
                 onOpenSearch={() => setRoute({ page: 'search' })}
+                onScanQrCard={() => {
+                  setAutoScanTick((t) => t + 1);
+                  setRoute({ page: 'addfriend' });
+                }}
                 onToast={showToast}
               />
             )}

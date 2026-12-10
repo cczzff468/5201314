@@ -18,12 +18,20 @@ const syncState = globalThis as unknown as {
   __listenSyncRoom?: string | null;
 };
 
-/** host：上报当前播放状态（防抖 900ms；song 变化立即上报） */
+/** 上报当前播放状态（防抖 900ms；song 变化立即上报）。
+ *  v4.9.35 机主令「双方可以换歌、前进后退」：上报方放开为「任一已接受成员」——
+ *  host 心跳照旧，被邀方在手动操作（切歌/上/下一首/进度/暂停）时 force 上报，对端跟随。 */
 export function reportListenState(force = false): void {
   const room = useOnline.getState().listenRoom;
   if (!room || room.status !== 'active') return;
   const me = useOnline.getState().me?.userId;
-  if (!me || me !== room.hostId) return; // 只有 host 上报
+  if (!me) return;
+  // 任一已接受成员都可上报（host 天然已接受；peer/成员需已接受）
+  const iAmAccepted =
+    me === room.hostId ||
+    (!!room.peerId && room.peerId === me && room.peerAccepted) ||
+    (room.members ?? []).some((m) => m.userId === me && m.accepted);
+  if (!iAmAccepted) return;
   const st = useMusic.getState();
   const song = st.current;
   const songId = song ? String(song.id) : '';
@@ -49,12 +57,28 @@ export function reportListenState(force = false): void {
     .catch(() => undefined);
 }
 
-/** peer：把 host 的房间状态作用到本地播放器 */
+/** 把对端上报的房间状态作用到本地播放器（v4.9.35：host 也跟随——双向同步）。
+ *  自我回声防护：房间态与「我最近上报的快照」一致（同歌/同播放态/位置在 5s 内）时跳过——
+ *  自己 force 上报的广播回到自己不再重放（防自激）；对端真实变更（不同内容）仍照常应用。 */
 function applyRoomState(room: OnlineListenRoom | null): void {
   if (!room || room.status !== 'active') return;
   const me = useOnline.getState().me?.userId;
-  if (!me || me === room.hostId) return; // host 不跟随自己
-  if (!room.peerAccepted) return; // 未接受前不抢播放器
+  if (!me) return;
+  const iAmAcceptedOrHost =
+    me === room.hostId ||
+    (!!room.peerId && room.peerId === me && room.peerAccepted) ||
+    (room.members ?? []).some((m) => m.userId === me && m.accepted);
+  if (!iAmAcceptedOrHost) return; // 未接受前不抢播放器
+  // 自我回声：与我最近上报的一致 → 跳过（内容相同，应用也是空操作，跳过更稳）
+  const last = syncState.__listenSyncLast;
+  if (
+    last &&
+    String(room.songId) === last.songId &&
+    room.isPlaying === last.isPlaying &&
+    Math.abs(room.positionSec - last.position) < 5
+  ) {
+    return;
+  }
   const st = useMusic.getState();
   const songId = Number(room.songId || 0);
   // 1) 切歌
