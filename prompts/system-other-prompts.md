@@ -98,13 +98,12 @@
 【名字】{{name}}
 ```
 
-- **动态三行版**（persona.ts:195-202，realName ≠ shownName 时）：
+- **动态一行版**（v153 机主令精简，realName ≠ shownName 时）：
 
 ```
-【名字】你的真实名字是「${realName}」；软件上显示的「${shownName}」只是昵称，不是真实名字。
-「${realName}」和「${shownName}」都是你，别人用哪个名字叫你都是在叫你；被叫到大名时可以按人设害羞、嫌弃或假装不习惯，但不能不知道、更不能否认「${realName}」就是你自己。
-别人问「你是谁」「你叫什么名字」这类问题时，报你的真实名字「${realName}」（可以顺带说平时大家都叫你「${shownName}」）。
+【名字】你的真实名字是「${realName}」昵称是${shownName}，
 ```
+（旧三行版全部删除，只留一行。）
 
 ### 1-7. persona-identity 【身份】段
 - **文件+行号**：src/lib/prompt-entries.ts:239-252

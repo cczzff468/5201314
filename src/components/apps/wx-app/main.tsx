@@ -8,7 +8,7 @@ import { useSettings } from '@/lib/ios/store';
 // v1.9.12 聊天滚动重做（全端共享）：进入即到底/发送必到底/贴底跟随/看历史时「有新消息」轻提示
 import { openScan } from '../mt-scan';
 import { takeNotifyNavigation, ISLAND_NAV_EVENT } from '@/lib/ios/island-notify';
-import { groupPreview, getGroup, listGroups, updateGroup as updateGroupRecord, dissolveGroup as dissolveGroupRecord, quitGroup as quitGroupRecord, type ChatGroup } from '@/lib/ios/groups';
+import { groupPreview, getGroup, listGroups, saveGroupMsgs, updateGroup as updateGroupRecord, dissolveGroup as dissolveGroupRecord, quitGroup as quitGroupRecord, type ChatGroup } from '@/lib/ios/groups';
 import { WxGroupChatPage, WxGroupCreatePage, WxGroupInfoPage, WxGroupListPage, GroupAvatar, groupRowId } from '../wx-group';
 // Task 40 错误提示优化 + 草稿箱：错误分类与连续失败冷却、会话草稿持久化、失败灰字提示行组件
 import { useChatStreamFinalized } from '@/lib/chat-stream-store';
@@ -577,6 +577,12 @@ export function MainScreen({
   useEffect(() => wxUnreads.subscribe(() => setMsgTick((t) => t + 1)), []);
   // 全局流式回复落盘 tick：聊天页外收到的 AI 回复写入存储后刷新会话预览/排序
   useChatStreamFinalized('wx:', () => setMsgTick((t) => t + 1));
+  // v4.9.29 新消息自动恢复「不显示/删除」的会话行（联系人 + 本地 AI 群统一口径）：
+  // saveMsgs / saveGroupMsgs 落新消息时会把恢复的行从 LS 隐藏列表移除——消息 tick 变化时
+  // 重读一次隐藏列表，恢复的行无需进出聊天页就能当场回到列表（微信同款即时性）
+  useEffect(() => {
+    setHidden(loadStrList(LS_CHAT_HIDDEN));
+  }, [msgTick]);
   // 退出网页后继续回复（服务端接力）：挂载时拉各会话「待达消息」条数点亮未读角标
   //（同一批条目只在第一次查询时提示，正式拉取投递后自动解除；群聊会话不上报接力，天然无待达）
   useEffect(() => {
@@ -587,8 +593,12 @@ export function MainScreen({
       }
     });
   }, []);
-  /** 长按菜单（QQ 同款竖向卡片：标为未读/置顶该聊天/不显示该聊天/删除该聊天；浅色白底黑字/深色深底白字） */
-  const [ctx, setCtx] = useState<null | { contact: ContactRecord; x: number; y: number }>(null);
+  /** 长按菜单（QQ 同款竖向卡片：标为未读/置顶该聊天/不显示该聊天/删除该聊天；浅色白底黑字/深色深底白字）
+   *  v4.9.29 机主令「群聊长按没有置顶/不显示/删除，让群聊也跟普通联系人一样」：
+   *  ctx 改为同时可携带联系人或本地 AI 群（ChatGroup），菜单四项对群会话同样生效
+   *  （群行键 group:<gid> 与联系人 id 同用 flags/未读/隐藏设施）；联机群会话行走
+   *  row.online 分支自带同款菜单（v146），本分支覆盖的是本地 AI 群。 */
+  const [ctx, setCtx] = useState<null | { contact: ContactRecord | null; group: ChatGroup | null; x: number; y: number }>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const pressRef = useRef<{ timer: number | null; x: number; y: number }>({ timer: null, x: 0, y: 0 });
   const suppressClickRef = useRef(false);
@@ -616,6 +626,13 @@ export function MainScreen({
     setHidden(loadStrList(LS_CHAT_HIDDEN));
     setChatPeer(null);
   };
+
+  // v4.9.29 群会话行自动恢复补口：从群聊页/群列表/任意子页回到会话列表时重读一次隐藏列表——
+  // 群新消息落库时 saveGroupMsgs 已把恢复的行从 LS 隐藏列表移除，重读后行当场回到列表
+  //（旧版只有联系人路径的 backToList 会重读，群路径回来要等下一次消息 tick）
+  useEffect(() => {
+    setHidden(loadStrList(LS_CHAT_HIDDEN));
+  }, [tab, chatPeer, groupPeer, groupPage, page, onlineGroupChat, onlineChat]);
 
   /** v138 横幅点击直达联机会话：OnlineGlobalLayer 发 'online-open-conv' 事件（微信为主入口）；
    *  微信未挂载时点击（主屏横幅）→ nav.ts 存 pending，微信挂载后这里消费直接进会话 */
@@ -810,7 +827,7 @@ export function MainScreen({
       pressRef.current.timer = null;
     }
   };
-  const onSessionPointerDown = (e: React.PointerEvent, c: ContactRecord) => {
+  const onSessionPointerDown = (e: React.PointerEvent, contact: ContactRecord | null, group: ChatGroup | null) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     clearPress();
     pressRef.current = { x: e.clientX, y: e.clientY, timer: null };
@@ -827,7 +844,7 @@ export function MainScreen({
       const MENU_H = liquid ? 118 : 190;
       const x = Math.min(Math.max(px - MENU_W / 2, 10), Math.max(rootW - MENU_W - 10, 10));
       const y = Math.min(py, Math.max(rootH - MENU_H - 10, 10));
-      setCtx({ contact: c, x, y });
+      setCtx({ contact, group, x, y });
       // 长按后拦截紧随的 click（不进入会话）
       suppressClickRef.current = true;
     }, 480);
@@ -868,6 +885,18 @@ export function MainScreen({
     setHidden(nextHidden);
     wxChatFlagsStore.reset(id); // 置顶/免打扰/聊天背景一并清除
     if (unreads[id]) wxUnreads.clear(id);
+    showToast('已删除该聊天');
+  };
+  /** v4.9.29 群会话「删除该聊天」：清空群聊天记录 + 隐藏（群本体保留，新消息自动恢复行）；
+   *  记忆碎片不清（删会话 ≠ 删 AI 记忆，与联系人同口径） */
+  const deleteGroupSession = (g: ChatGroup) => {
+    const key = groupRowId(g.id);
+    saveGroupMsgs(g.id, []);
+    const nextHidden = hidden.includes(key) ? hidden : [...hidden, key];
+    saveStrList(LS_CHAT_HIDDEN, nextHidden);
+    setHidden(nextHidden);
+    wxChatFlagsStore.reset(key);
+    if (unreads[key]) wxUnreads.clear(key);
     showToast('已删除该聊天');
   };
 
@@ -2070,13 +2099,23 @@ export function MainScreen({
           key={o.key}
           type="button"
           data-testid={`wx-online-chat-item-${o.targetId}`}
-          onClick={() => openOnlineChat(o.convType, o.targetId)}
+          onClick={() => {
+            // v4.9.29 长按弹菜单后拦截紧随的 click（不误进会话，QQ 侧同款处理）
+            if (suppressClickRef.current) {
+              suppressClickRef.current = false;
+              return;
+            }
+            openOnlineChat(o.convType, o.targetId);
+          }}
           onContextMenu={(e) => {
             e.preventDefault();
             setOnlineRowMenu(o);
           }}
           onPointerDown={() => {
-            holdTimerRef.current = window.setTimeout(() => setOnlineRowMenu(o), 550);
+            holdTimerRef.current = window.setTimeout(() => {
+              suppressClickRef.current = true;
+              setOnlineRowMenu(o);
+            }, 550);
           }}
           onPointerUp={() => {
             if (holdTimerRef.current) clearTimeout(holdTimerRef.current);
@@ -2129,7 +2168,7 @@ export function MainScreen({
       );
     }
     if (row.group) {
-      // 群会话行（无长按菜单；点开进群聊页）
+      // 群会话行（v4.9.29 起长按弹同款菜单：标为未读/置顶/不显示/删除，与普通联系人一致；点开进群聊页）
       const g = row.group;
       const gid = groupRowId(g.id);
       return (
@@ -2145,6 +2184,11 @@ export function MainScreen({
             markRead(gid);
             setGroupPeer(g);
           }}
+          onPointerDown={(e) => onSessionPointerDown(e, null, g)}
+          onPointerMove={onSessionPointerMove}
+          onPointerUp={clearPress}
+          onPointerCancel={clearPress}
+          onPointerLeave={clearPress}
           className={
             liquid
               ? `wx-session-row flex w-full select-none items-center gap-3 px-4 py-[13px] text-left active:bg-black/[0.04] dark:active:bg-white/[0.06] ${
@@ -2201,7 +2245,7 @@ export function MainScreen({
           markRead(contact.id);
           setChatPeer(contact);
         }}
-        onPointerDown={(e) => onSessionPointerDown(e, contact)}
+        onPointerDown={(e) => onSessionPointerDown(e, contact, null)}
         onPointerMove={onSessionPointerMove}
         onPointerUp={clearPress}
         onPointerCancel={clearPress}
@@ -2994,8 +3038,13 @@ export function MainScreen({
         </div>
       </div>
 
-      {/* 长按会话菜单（标为未读/置顶/不显示/删除；默认 = 浅色白底卡片，液态 = 横向 2×2 玻璃网格，点空白处关闭） */}
-      {ctx && (
+      {/* 长按会话菜单（标为未读/置顶/不显示/删除；默认 = 浅色白底卡片，液态 = 横向 2×2 玻璃网格，点空白处关闭；
+          v4.9.29 起联系人与本地 AI 群共用——群行键 group:<gid> 同用 flags/未读/隐藏设施，删除清群消息 */}
+      {ctx && (() => {
+        // 联系人 → 联系人 id；群 → group:<gid>（两套设施同用一键）
+        const ctxKey = ctx.contact ? ctx.contact.id : ctx.group ? groupRowId(ctx.group.id) : '';
+        if (!ctxKey) return null;
+        return (
         <div
           className="absolute inset-0 z-40"
           data-testid="wx-session-ctx-overlay"
@@ -3019,7 +3068,7 @@ export function MainScreen({
               role="menuitem"
               data-testid="wx-ctx-unread"
               onClick={() => {
-                toggleUnread(ctx.contact.id);
+                toggleUnread(ctxKey);
                 closeCtx();
               }}
               className={
@@ -3029,14 +3078,14 @@ export function MainScreen({
               }
             >
               <MailOpen className={liquid ? 'h-[21px] w-[21px] shrink-0' : 'h-4 w-4 shrink-0'} strokeWidth={2} aria-hidden="true" />
-              {unreads[ctx.contact.id] ? '标为已读' : '标为未读'}
+              {unreads[ctxKey] ? '标为已读' : '标为未读'}
             </button>
             <button
               type="button"
               role="menuitem"
               data-testid="wx-ctx-pin"
               onClick={() => {
-                togglePin(ctx.contact.id);
+                togglePin(ctxKey);
                 closeCtx();
               }}
               className={
@@ -3045,19 +3094,19 @@ export function MainScreen({
                   : 'flex h-[46px] w-full items-center gap-2.5 border-b border-black/[0.06] px-4 text-left text-[15px] active:bg-black/[0.05] dark:border-white/10 dark:active:bg-white/10'
               }
             >
-              {pinSet.has(ctx.contact.id) ? (
+              {pinSet.has(ctxKey) ? (
                 <PinOff className={liquid ? 'h-[21px] w-[21px] shrink-0' : 'h-4 w-4 shrink-0'} strokeWidth={2} aria-hidden="true" />
               ) : (
                 <Pin className={liquid ? 'h-[21px] w-[21px] shrink-0' : 'h-4 w-4 shrink-0'} strokeWidth={2} aria-hidden="true" />
               )}
-              {pinSet.has(ctx.contact.id) ? '取消置顶' : '置顶该聊天'}
+              {pinSet.has(ctxKey) ? '取消置顶' : '置顶该聊天'}
             </button>
             <button
               type="button"
               role="menuitem"
               data-testid="wx-ctx-hide"
               onClick={() => {
-                hideSession(ctx.contact.id);
+                hideSession(ctxKey);
                 closeCtx();
               }}
               className={
@@ -3074,7 +3123,8 @@ export function MainScreen({
               role="menuitem"
               data-testid="wx-ctx-delete"
               onClick={() => {
-                deleteSession(ctx.contact.id);
+                if (ctx.contact) deleteSession(ctx.contact.id);
+                else if (ctx.group) deleteGroupSession(ctx.group);
                 closeCtx();
               }}
               className={
@@ -3088,7 +3138,8 @@ export function MainScreen({
             </button>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* v146 联机会话行长按菜单：与 AI 联系人同款四项（标为已读/置顶/不显示该聊天/删除该聊天）+ 免打扰（服务端 convSettings 持久）*/}
       {onlineRowMenu && (() => {

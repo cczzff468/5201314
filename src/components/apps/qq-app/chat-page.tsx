@@ -1518,7 +1518,8 @@ export function ChatPage({
       lastCallMediaRef.current = opts?.media ?? 'voice';
       startGlobalCall({
         variant: 'qq',
-        name: peer.name,
+        // v153 通话全屏页名字备注优先（仅显示层；prompt 侧恒用 peer.name 真名不受影响）
+        name: displayNameOf(peer, 'qq') || peer.name,
         avatar: peer.avatar ?? null,
         // Task 27：用户自己的头像——视频通话关摄像头时显示它（不再显示「摄像头已关」占位）
         myAvatar: me.avatar ?? null,
@@ -1616,11 +1617,13 @@ export function ChatPage({
               // 25s 幽灵铃声必未接），来电直接展开 QQ 全屏来电页（响铃/接听/拒绝/超时未接由通话引擎自理）。
               // 全局来电横幅（IncomingCallLayer 的 'qq' 来源）并列注册：全屏来电页不在前台时
               //（如锁屏）由横幅兜底显示响铃 UI；微信路径同构参照 wechat.tsx triggerAiVoiceCall
+              // v153 来电弹窗名字备注优先（App 槽位）：displayNameOf(peer, 'qq') 读 QQ 备注槽→全局备注→昵称→真名
+              // （旧版直用 peer.name，备注/昵称都不读——机主反馈「来电弹窗不显示备注」）
               triggerIncomingCall({
                 // incoming-call.ts 的快照类型联合未列 'qq'（该文件不在本任务允许修改清单内）：
                 // 运行时写入 'qq'，IncomingCallLayer 按字符串宽化识别并渲染 QQ 来电横幅
                 source: 'qq' as unknown as IncomingCallSnapshot['source'],
-                name: peer.name,
+                name: displayNameOf(peer, 'qq') || peer.name,
                 avatar: peer.avatar ?? null,
                 contact: peer,
                 bannerStage: 'big',
@@ -1652,7 +1655,7 @@ export function ChatPage({
               triggerIncomingCall({
                 // 同语音块：'qq' 不在 incoming-call.ts 快照类型联合内，运行时写入由 IncomingCallLayer 宽化识别
                 source: 'qq' as unknown as IncomingCallSnapshot['source'],
-                name: peer.name,
+                name: displayNameOf(peer, 'qq') || peer.name,
                 avatar: peer.avatar ?? null,
                 contact: peer,
                 bannerStage: 'big',

@@ -59,7 +59,7 @@ import { onlineFriendAsContact } from '@/lib/online/im-bridge';
 import { useAuth } from '@/lib/auth/store';
 import { platformAvatar } from '@/lib/online/types';
 import type { OnlineProfileInfo } from '@/lib/online/types';
-import { groupPreview, listGroups as listChatGroups, loadGroupMsgs, type ChatGroup } from '@/lib/ios/groups';
+import { groupPreview, listGroups as listChatGroups, loadGroupMsgs, saveGroupMsgs, type ChatGroup } from '@/lib/ios/groups';
 // v147 联机群登记前缀（本地群列表过滤防重复）
 import { ON_GROUP_GID } from '@/lib/online/group-bridge';
 // v25 真机输入中：会话列表副标题临时显示（网关 typing 快照，本页零额外轮询）
@@ -1341,11 +1341,14 @@ export function MessagesPage({
         const last = lastRealMsgOf(c.id);
         return { key: c.id, name: c.name, contact: c, group: null, text: msgPreview(last), time: last?.time ?? 0 };
       });
-    // 群会话行（群聊与私聊是两类会话，各自独立显示；隐藏后不再出现，可从联系人 › 群聊 再进）
+    // 群会话行（群聊与私聊是两类会话，各自独立显示；v4.9.29 隐藏语义与微信对齐：
+    //  隐藏即不显示（群消息与聊天记录保留，可从联系人 › 群聊 再进）；来新消息自动恢复
+    //  行——saveGroupMsgs 落新消息时从 LS 隐藏列表移除 + 消息 tick 重读 + 返回重挂载双保险）
     for (const g of chatGroups) {
-      if (hiddenSet.has(qqGroupRowId(g.id))) continue;
+      const gid = qqGroupRowId(g.id);
+      if (hiddenSet.has(gid)) continue;
       const p = groupPreview(g.id);
-      rows.push({ key: qqGroupRowId(g.id), name: g.remark?.trim() || g.name, contact: null, group: g, text: p.text, time: p.time });
+      rows.push({ key: gid, name: g.remark?.trim() || g.name, contact: null, group: g, text: p.text, time: p.time });
     }
     // v134：联机会话行混排（预览/时间/未读由 useOnlineEmbed 投影；未登录 onlineRows 为空）
     for (const r of onlineRows) {
@@ -1381,6 +1384,11 @@ export function MessagesPage({
   }, []);
 
   // 长按检测：按住 480ms 弹出会话操作菜单；移动超 12px 视为滚动取消
+  // v4.9.29 新消息自动恢复「不显示/删除」的群会话行：消息 tick 变化时重读隐藏列表
+  // （saveGroupMsgs 落新消息时已把恢复的行从 LS 移除，重读后行当场回到列表）
+  useEffect(() => {
+    setHidden(loadStrList(accLs(LS_CHAT_HIDDEN, 'qq')));
+  }, [msgTick]);
   const clearPress = () => {
     if (pressRef.current.timer) {
       window.clearTimeout(pressRef.current.timer);
@@ -1446,14 +1454,24 @@ export function MessagesPage({
     //（记忆碎片本体保留：删除会话 ≠ 删除记忆；异步不阻塞主流程）
     void memResetConvoCounters(id);
   };
-  /** 群会话删除：只从消息列表移除该行（群本体与聊天记录保留，可从联系人 › 群聊 再进） */
+  /** 群会话删除（v4.9.29 与联系人「删除」同口径）：清空群聊天记录 + 隐藏（群本体保留，
+   *  可从联系人 › 群聊 再进；来新消息自动恢复行） */
   const removeGroupSession = (key: string) => {
+    const gid = key.startsWith('group:') ? key.slice(6) : key;
+    saveGroupMsgs(gid, []);
     const nextHidden = hidden.includes(key) ? hidden : [...hidden, key];
     saveStrList(accLs(LS_CHAT_HIDDEN, 'qq'), nextHidden);
     setHidden(nextHidden);
     qqChatFlagsStore.reset(key);
     qqUnreads.clear(key);
-    onToast('已从列表移除，群聊保留在联系人 › 群聊');
+    onToast('已删除该聊天');
+  };
+  /** v4.9.29 群会话「不显示该聊天」：只隐藏行不清记录（恢复后聊天记录仍在） */
+  const hideGroupSession = (key: string) => {
+    const nextHidden = hidden.includes(key) ? hidden : [...hidden, key];
+    saveStrList(accLs(LS_CHAT_HIDDEN, 'qq'), nextHidden);
+    setHidden(nextHidden);
+    onToast('已不显示该聊天，可在联系人 › 群聊 找回');
   };
 
   /** 消息页右上角加号下拉菜单项（默认白色卡与液态玻璃竖列两个分支共用；图标 21px，液态分支用 CSS 缩到 18px 保默认主题零变化） */
@@ -1761,7 +1779,10 @@ export function MessagesPage({
                 role="menu"
                 aria-label="会话操作"
                 data-testid="qq-session-ctx"
-                className="relative flex w-[234px] divide-x divide-black/[0.08] overflow-hidden rounded-[10px] border border-black/[0.08] bg-white/95 text-black shadow-[0_12px_36px_rgba(0,0,0,0.18)] backdrop-blur-md dark:divide-white/15 dark:border-white/[0.08] dark:bg-[#4C4C4C]/95 dark:text-white dark:shadow-[0_12px_36px_rgba(0,0,0,0.35)]"
+                className={`relative flex divide-x divide-black/[0.08] overflow-hidden rounded-[10px] border border-black/[0.08] bg-white/95 text-black shadow-[0_12px_36px_rgba(0,0,0,0.18)] backdrop-blur-md dark:divide-white/15 dark:border-white/[0.08] dark:bg-[#4C4C4C]/95 dark:text-white dark:shadow-[0_12px_36px_rgba(0,0,0,0.35)] ${
+                  /* v4.9.29 群会话四项（置顶/标为未读/不显示/删除，与机主令对齐）：菜单加宽一列；联系人保持三列不变 */
+                  ctx.row.group ? 'w-[292px]' : 'w-[234px]'
+                }`}
               >
                 <button
                   type="button"
@@ -1793,6 +1814,22 @@ export function MessagesPage({
                   <MailOpen className="h-[19px] w-[19px]" strokeWidth={1.9} aria-hidden="true" />
                   {unreads[ctx.row.key] ? '标为已读' : '标为未读'}
                 </button>
+                {/* v4.9.29 群会话专属：「不显示该聊天」——只隐藏不清记录（与微信同款语义，来新消息自动恢复行） */}
+                {ctx.row.group && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-testid="qq-ctx-hide"
+                    onClick={() => {
+                      hideGroupSession(ctx.row.key);
+                      closeCtx();
+                    }}
+                    className="flex h-[64px] flex-1 flex-col items-center justify-center gap-[5px] text-[11px] active:bg-black/[0.05] dark:active:bg-white/10"
+                  >
+                    <EyeOff className="h-[19px] w-[19px]" strokeWidth={1.9} aria-hidden="true" />
+                    不显示
+                  </button>
+                )}
                 <button
                   type="button"
                   role="menuitem"
@@ -1805,7 +1842,7 @@ export function MessagesPage({
                   className="flex h-[64px] flex-1 flex-col items-center justify-center gap-[5px] text-[11px] text-[#F5455C] active:bg-black/[0.05] dark:text-[#FF9A97] dark:active:bg-white/10"
                 >
                   <Trash2 className="h-[19px] w-[19px]" strokeWidth={1.9} aria-hidden="true" />
-                  {ctx.row.group ? '移除会话' : '删除'}
+                  删除
                 </button>
               </div>
             </div>
