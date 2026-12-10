@@ -833,11 +833,29 @@ export interface FireTrigger {
 }
 
 /**
+ * v153（机主令「该分段的没有分段」）：主动消息逐行再过一遍句界切分。
+ * 复用聊天回复同一套 splitReplySegments(multi)——句末标点/&&& 切句 + 动作描写独立成条 +
+ * 空格墙/逗号墙兜底（标点剥离人设把七八句话用空格挤一行时拆回逐条气泡）+ 碎片并回。
+ * 短句/单词/无边界行原样返回（「在干嘛」绝不误拆）；切分异常静默回退原行。
+ */
+async function splitBySentenceSafe(lines: string[]): Promise<string[]> {
+  if (lines.length === 0) return lines;
+  try {
+    const { splitReplySegments } = await import('@/lib/reply-count');
+    return lines.flatMap((l) => splitReplySegments(l, true)).filter((t) => t.trim().length > 0);
+  } catch {
+    return lines;
+  }
+}
+
+/**
  * 生成主动消息正文（失败返回空数组）。
  * system = 人设（含生成规则）+ 记忆召回 + 时间感知；user = 触发情境 + 近期对话 + 防重复提示。
  * v53 全触发多形态（用户规格：「全部的多条信息发送可以发送一大段消息，可以多条信息发送，
  * 一个气泡不要有数字限制」）：五类触发统一支持两种形态——模型输出多行 = 按行拆成多条气泡
  * （每条长短不限）；输出单行长文（含一大段）= 整条进一个气泡。单条长度不设任何数字上限。
+ * v153 修订：单行内多句同样拆条（splitBySentenceSafe）——「该分段的没有分段」根治，
+ * 最后一行不再是挤了七八句话的大气泡。
  */
 async function generateProactiveTexts(app: ProactiveApp, contact: ContactRecord, trigger: FireTrigger, npcExtra: Record<string, unknown> | null): Promise<string[]> {
   const sessionKey = app === 'wx' ? `wx:${contact.id}` : app === 'qq' ? `qq:${contact.id}` : `sms:c:${contact.id}`;
@@ -940,15 +958,19 @@ async function generateProactiveTexts(app: ProactiveApp, contact: ContactRecord,
       .replace(/^[-–—•·\d.、]+\s*/, '') // 兜底剥掉模型偶尔带的列表符号
       .replace(/^[「"'『]+|[」"'』]+$/g, '')
       .trim();
-  // v53 五类触发统一多形态：多行 = 多条气泡（一行一条，同轮内去重；条数保护上限 MAX_BURST_COUNT
-  // 防模型失控）；单行（含一大段长文）= 整条进一个气泡，长度不设上限。
+  // v153（机主令「该分段的没有分段」）：多行 = 多条气泡（一行一条），且单行内多句也拆条——
+  // 与聊天回复同口径（句末标点/&&& 切句 + 空格墙/逗号墙兜底）：模型把七八句话用空格
+  // 挤在最后一行时（标点剥离人设的典型输出），全部拆成逐条气泡，不再整行塞进一个大气泡。
   const lines = text
     .split(/\n+/)
     .map(cleanLine)
     .filter(Boolean);
   const uniq: string[] = [];
   for (const l of lines) if (!uniq.includes(l)) uniq.push(l); // 同轮内去重
-  if (uniq.length > 0) return uniq.slice(0, MAX_BURST_COUNT);
+  const burst = await splitBySentenceSafe(uniq);
+  const uniq2: string[] = [];
+  for (const l of burst) if (!uniq2.includes(l)) uniq2.push(l); // 句界拆分后再去重
+  if (uniq2.length > 0) return uniq2.slice(0, MAX_BURST_COUNT);
   return [text].filter(Boolean);
 }
 
@@ -1640,12 +1662,16 @@ async function fireProactive(
         return false;
       }
       // v53 自主触发同样多形态：message 里带换行 = 多条连发（一行一条，条数保护上限同口径）；
-      // 整段长文（无换行）= 单个大气泡，长度不设上限；v54 同样剥字面引用前缀
-      texts = decision.message
+      // 整段长文同样过句界拆分（v153 机主令：单行多句也拆条，与 generateProactiveTexts 同口径）；
+      // v54 剩字面引用前缀、v53 条数保护上限 MAX_BURST_COUNT 防模型失控
+      const autoLines = decision.message
         .split(/\n+/)
         .map((s) => stripLiteralQuotePrefix(s).replace(/^[-–—•·\d.、]+\s*/, '').replace(/^[「"'『]+|[」"'』]+$/g, '').trim())
-        .filter(Boolean)
-        .slice(0, MAX_BURST_COUNT);
+        .filter(Boolean);
+      const autoBurst = await splitBySentenceSafe(autoLines);
+      const autoUniq: string[] = [];
+      for (const l of autoBurst) if (!autoUniq.includes(l)) autoUniq.push(l); // 同轮内去重
+      texts = autoUniq.slice(0, MAX_BURST_COUNT);
     } else {
       try {
         texts = await generateProactiveTexts(app, contact, trigger, npcExtra);

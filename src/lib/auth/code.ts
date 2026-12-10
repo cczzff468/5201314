@@ -68,14 +68,20 @@ export function generateInviteCode(): string {
   return `COVE-${seg()}-${seg()}`;
 }
 
-/** 批量生成邀请码（库内查重重试，冲突概率极低）；返回创建的明文码列表 */
+/** 批量生成邀请码（库内查重重试，冲突概率极低）；返回创建的明文码列表
+ *  v4.9.29 查重改大小写不敏感：注册查找是 lower() 大小写不敏感（SQLite lower() 只处理 ASCII，
+ *  码表恰好全 ASCII），旧查重用 findUnique({code}) 大小写敏感——理论上能生成出仅大小写不同
+ *  的两个码，注册时 lower() 命中错的那一条（如已用的那条）→ 「码可用却注册失败」的幽灵 bug。 */
 export async function generateInviteCodes(count: number): Promise<string[]> {
   const created: string[] = [];
   for (let i = 0; i < count; i++) {
     let code = generateInviteCode();
     for (let retry = 0; retry < 5; retry++) {
-      const exists = await db.inviteCode.findUnique({ where: { code } });
-      if (!exists) break;
+      // 大小写不敏感查重（与注册侧 lower() 查找同口径）
+      const exists = await db.$queryRaw<Array<{ id: string }>>`
+        SELECT id FROM InviteCode WHERE lower(code) = lower(${code}) LIMIT 1
+      `;
+      if (exists.length === 0) break;
       code = generateInviteCode();
     }
     await db.inviteCode.create({ data: { code } });

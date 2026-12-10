@@ -28,7 +28,12 @@
  *     ——重置成功后旧密码立即报废，下次用新密码登录
  *   · 所有密码框带眼睛图标切换明文/密文
  *   · SMTP 未配置（授权码未填）时验证码开发回显：直接显示在表单里方便调试，
- *     机主填入 QQ_SMTP_AUTH_CODE 后自动切换为真实邮件发送
+ *     管理员在 审核 App › 邮箱发信 填入发件账号+授权码后自动切换为真实邮件发送
+ *     （v4.9.29 安全加固：仅注册保留回显；验证码登录/重置密码未配置时直接拒绝——
+ *     回显 = 任何人可凭邮箱接管任意既有账号/改任意密码）
+ *   · v4.9.29 机主令「把名字变成账号」：登录/忘记密码视图卡顶只留一行账号实时预览
+ *     （空态灰字「账号」占位；「输入账号（邮箱或用户名）」「登录后显示名字」两段文案删除）；
+ *     注册视图保持名字主行 + 账号辅助行
  * - PendingReviewScreen：待审核强制拦截页——仅展示「管理员正在审核，请稍后」，
  *   无任何聊天/设置/功能入口；每 30 秒静默轮询会话，审核通过后自动解锁。
  *
@@ -208,14 +213,35 @@ function SendCodeButton({ countdown, onClick, busy }: { countdown: number; onCli
 
 /** SMTP 未配置时的开发回显卡片（v4.9.20 改版：机主问「这是怎么回事」——
  *  从琥珀色警示条改为灰白说明卡：一句说清「服务器未配置邮箱发信，验证码直接显示」，
- *  验证码大字 + 一键填入 / 复制两个实用按钮；配置授权码后此卡自动消失） */
+ *  验证码大字 + 一键填入 / 复制两个实用按钮；配置授权码后此卡自动消失。
+ *  v4.9.29：仅注册流程回显（验证码登录/重置密码未配置时直接拒绝不回显——回显 = 任何人
+ *  可凭邮箱接管任意账号）；配置入口改指 审核 App › 邮箱发信；复制加 execCommand 兼容兜底） */
 function DevCodeHint({ code, onFill }: { code: string; onFill: () => void }) {
   const [copied, setCopied] = useState(false);
+  const markCopied = () => {
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1600);
+  };
   const copy = () => {
-    void navigator.clipboard.writeText(code).then(() => {
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1600);
-    }).catch(() => {});
+    void navigator.clipboard
+      .writeText(code)
+      .then(markCopied)
+      .catch(() => {
+        // 沙箱预览 iframe 里 clipboard API 可能被拒——退回 execCommand 兜底
+        try {
+          const ta = document.createElement('textarea');
+          ta.value = code;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          document.body.removeChild(ta);
+          markCopied();
+        } catch {
+          // 忽略
+        }
+      });
   };
   return (
     <div className="rounded-[14px] border border-black/[0.08] bg-black/[0.03] px-3.5 py-2.5 dark:border-white/10 dark:bg-white/[0.05]">
@@ -247,7 +273,7 @@ function DevCodeHint({ code, onFill }: { code: string; onFill: () => void }) {
         </span>
       </div>
       <p className="mt-1 text-[10.5px] leading-relaxed text-black/40 dark:text-white/40">
-        管理员配置 QQ 邮箱授权码后，验证码将改为邮件发送（10 分钟内有效）
+        管理员可在 审核 App › 邮箱发信 里配置 QQ 邮箱与授权码，验证码将改为邮件发送（10 分钟内有效）
       </p>
     </div>
   );
@@ -547,19 +573,19 @@ export default function AuthScreen() {
     }
   };
 
-  // v4.9.21 名字/账号两行（v140 机主令「登录界面把名字变成账号」）：登录/重置视图主行改为
-  // 账号（实时跟随输入刷新），名字降为小字辅助行；注册视图保持名字主行 + 账号小字（创建期名字优先）
-  const loginMain =
+  // v4.9.29 机主令「把名字变成账号」：登录/重置视图卡顶只留一行「账号」实时预览
+  //（空态灰字「账号」占位；「输入账号（邮箱或用户名）」「登录后显示名字」两段文案删除）；
+  // 注册视图保持名字主行 + 账号小字（创建期名字优先）
+  const loginAccountText =
     mode === 'forgot'
-      ? forgotEmail.trim() || '账号 · 注册的 QQ 邮箱'
+      ? forgotEmail.trim()
       : loginTab === 'password'
-        ? account.trim() || '输入账号（邮箱或用户名）'
-        : loginEmail.trim() || '账号 · QQ 邮箱';
-  const loginSub = profile.name || '登录后显示名字';
+        ? account.trim()
+        : loginEmail.trim();
   const displayName =
     mode === 'register'
       ? regName.trim() || inviteName.trim() || '新账号'
-      : loginMain;
+      : loginAccountText;
   const displayAccount =
     mode === 'register'
       ? regTab === 'email'
@@ -567,7 +593,7 @@ export default function AuthScreen() {
         : inviteName.trim()
           ? `将用「${inviteName.trim()}」登录`
           : '注册后以名字登录'
-      : loginSub;
+      : '';
 
   return (
     <div className="relative flex h-full w-full flex-col overflow-y-auto overscroll-none">
@@ -658,14 +684,28 @@ export default function AuthScreen() {
                 )}
               </div>
             )}
-            {/* 名字（昵称）居中主行；账号（登录凭据）小字辅助行——实时跟随输入刷新 */}
+            {/* v4.9.29 机主令「把名字变成账号」：登录/忘记密码视图只留一行账号实时预览
+                （空态灰字「账号」占位；「输入账号（邮箱或用户名）」「登录后显示名字」已删）；
+                注册视图保持名字主行 + 账号辅助行（创建期名字优先） */}
             <div className="mt-2 w-full text-center">
-              <div className="truncate text-[15px] font-semibold leading-tight text-zinc-900 dark:text-white">
-                {displayName}
-              </div>
-              <div className="mt-[3px] truncate text-[11px] leading-tight text-black/40 dark:text-white/40" data-testid="auth-account-preview">
-                {displayAccount}
-              </div>
+              {mode === 'register' ? (
+                <>
+                  <div className="truncate text-[15px] font-semibold leading-tight text-zinc-900 dark:text-white">
+                    {displayName}
+                  </div>
+                  <div className="mt-[3px] truncate text-[11px] leading-tight text-black/40 dark:text-white/40" data-testid="auth-account-preview">
+                    {displayAccount}
+                  </div>
+                </>
+              ) : displayName ? (
+                <div className="truncate text-[15px] font-semibold leading-tight text-zinc-900 dark:text-white" data-testid="auth-account-preview">
+                  {displayName}
+                </div>
+              ) : (
+                <div className="truncate text-[13px] font-medium leading-tight tracking-[0.3em] text-black/30 dark:text-white/30" data-testid="auth-account-preview">
+                  账号
+                </div>
+              )}
             </div>
           </div>
           {/* 名字/账号区与表单区的细分隔线（hairline 渐变，两端淡出更轻盈） */}

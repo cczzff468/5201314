@@ -1,7 +1,8 @@
 /**
  * POST /api/auth/reset/send-code —— 忘记密码·第一步：向已注册邮箱发重置验证码
  * body: { email }：必须是已注册的 QQ 邮箱（注册时预留的邮箱才能重置）。
- * SMTP 未配置（机主未填授权码）时进入开发回显：验证码直接返回给前端显示。
+ * v4.9.29 安全加固：SMTP 未配置时不再开发回显验证码（回显 = 任何人可凭邮箱改掉任意
+ * 账号的密码——机主令点名的漏洞），直接拒绝并提示联系管理员在 审核 App 配置邮箱发信。
  */
 
 import { NextRequest, NextResponse } from 'next/server';
@@ -40,14 +41,8 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const { dev } = await sendCodeOrDev(normalized, code, 'reset');
-    if (dev) {
-      return NextResponse.json({
-        ok: true,
-        devCode: code,
-        message: 'SMTP 未配置（开发模式）：验证码已直接显示，填入授权码后将改为邮件发送',
-      });
-    }
+    // reset 用途：SMTP 未配置时 mailer 直接抛错（不回显验证码）——见 sendCodeOrDev v4.9.29 策略
+    await sendCodeOrDev(normalized, code, 'reset');
   } catch (e) {
     const message = e instanceof Error ? e.message : '验证码邮件发送失败，请稍后重试';
     return NextResponse.json({ error: message }, { status: 503 });

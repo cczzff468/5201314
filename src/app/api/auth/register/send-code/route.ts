@@ -47,7 +47,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({
         ok: true,
         devCode: code,
-        message: 'SMTP 未配置（开发模式）：验证码已直接显示，填入授权码后将改为邮件发送',
+        message: 'SMTP 未配置（开发模式）：验证码已直接显示；管理员在 审核 App › 邮箱发信 配置后将改为邮件发送',
       });
     }
   } catch (e) {

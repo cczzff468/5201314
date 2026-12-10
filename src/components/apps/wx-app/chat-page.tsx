@@ -1430,7 +1430,8 @@ export function ChatPage({
       lastCallMediaRef.current = opts?.media ?? 'voice';
       startGlobalCall({
         variant: 'wx',
-        name: peer.name,
+        // v153 通话全屏页名字备注优先（仅显示层；prompt 侧恒用 peer.name 真名不受影响）
+        name: displayNameOf(peer, 'wx') || peer.name,
         avatar: peer.avatar ?? null,
         // Task 27：用户自己的头像——视频通话关摄像头时显示它（不再显示「摄像头已关」占位）
         myAvatar: me.avatar ?? null,
@@ -1742,9 +1743,11 @@ export function ChatPage({
           // 旧通话的卡片/记录/续聊/记忆总结全部静默丢失）——来电弹窗还在响或已有全局通话进行中就整跳取消
           if (useIncomingCall.getState().call) return;
           if (useGlobalCall.getState().session) return;
+          // v153 来电弹窗名字备注优先（App 槽位）：displayNameOf(peer, 'wx') 读微信备注槽→全局备注→昵称→真名——
+          // 旧版漏传 app 参数读不到 wx 槽位备注，弹窗显示昵称（机主反馈「来电弹窗不显示备注显示昵称」）
           triggerIncomingCall({
             source: 'wx',
-            name: displayNameOf(peer) || peer.name,
+            name: displayNameOf(peer, 'wx') || peer.name,
             avatar: peer.avatar ?? null,
             contact: peer,
             bannerStage: 'big',
@@ -1782,7 +1785,7 @@ export function ChatPage({
           if (useGlobalCall.getState().session) return;
           triggerIncomingCall({
             source: 'wx',
-            name: displayNameOf(peer) || peer.name,
+            name: displayNameOf(peer, 'wx') || peer.name,
             avatar: peer.avatar ?? null,
             contact: peer,
             media: 'video',

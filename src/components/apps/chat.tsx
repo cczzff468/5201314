@@ -529,7 +529,7 @@ async function recordMissedPhoneCall(
   reason: 'declined' | 'timeout',
 ): Promise<void> {
   const contactId = contact?.id ?? null;
-  const displayName = contact?.name ?? fallbackName;
+  const displayName = contact ? displayNameOf(contact, 'sms') || contact.name : fallbackName;
   try {
     await localDB.put('call-logs', {
       id: genId(),
@@ -2650,7 +2650,8 @@ function ChatView({
                   // B-9：联系人无手机号（null/空串）时用 id 派生的稳定占位号，来电界面与
                   // 通话记录/留言不出现空串（电话 App 联系人列表同场景显示「无号码」）
                   const number = contact?.phone || derivePlaceholderNumber(contact?.id ?? 'sms-ai');
-                  const name = contact?.name ?? peerLabel;
+                  // v153 来电名字备注优先（App 槽位）：displayNameOf(contact, 'sms') 读信息备注槽→全局备注→昵称→真名
+                  const name = contact ? displayNameOf(contact, 'sms') || contact.name : peerLabel;
                   window.setTimeout(() => {
                     // B-2：幂等防御（对齐 qq.tsx/wechat.tsx 既有双查口径）——上一通来电还在响铃
                     // （useIncomingCall.call）、微信/QQ 全局通话进行中（useGlobalCall.session）或
