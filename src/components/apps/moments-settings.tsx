@@ -646,12 +646,15 @@ export function MomentsSettingsPage({
             <button
               type="button"
               onClick={() => {
-                if (window.confirm(`确定将${meta.scopeName}设置恢复为默认值？${meta.otherName}的设置不受影响。`)) {
-                  const next = resetMomentsSettings(app);
-                  setSettings(next);
-                  setCustomMode(false);
-                  onToast('已恢复默认设置');
-                }
+                // v4.9.36 应用内确认弹窗
+                void requestUserConfirm('恢复默认设置', `确定将${meta.scopeName}设置恢复为默认值？${meta.otherName}的设置不受影响。`, { confirmText: '恢复' })
+                  .then((okGo) => {
+                    if (!okGo) return;
+                    const next = resetMomentsSettings(app);
+                    setSettings(next);
+                    setCustomMode(false);
+                    onToast('已恢复默认设置');
+                  });
               }}
               className="flex min-h-[50px] w-full items-center justify-center text-[16px] text-[#FF3B30] transition-colors active:bg-muted/50 dark:text-[#FF453A]"
             >

@@ -22,7 +22,7 @@ import { pushToUsers } from '@/lib/server/online-bus';
 import {
   areFriends, CARD_EXPIRE_MS, directConvKey, ensureProfile, fail, groupConvKey, groupUserIds,
   insertSystemMsg, isGroupUserMember, msgToJson, ok, ONLINE_AVATAR_MAX, rateAllow, safeParse,
-  splitLuckyParts, type LuckyExtra, walletGain, walletSpend, wxDisplayAvatar,
+  splitLuckyParts, type LuckyExtra, walletGain, walletSpend, displayAvatarFor,
 } from '@/lib/server/online-core';
 
 interface FamilyExtra {
@@ -330,7 +330,7 @@ export async function POST(req: NextRequest): Promise<Response> {
           data: {
             convType: 'direct', convKey: directConvKey(card.fromUserId, user.id),
             senderId: user.id, senderKind: 'user',
-            senderName: myProfile.nickname, senderAvatar: wxDisplayAvatar(myProfile),
+            senderName: myProfile.nickname, senderAvatar: displayAvatarFor(myProfile, 'wx'),
             kind: 'familycard', content: card.note,
             payload: JSON.stringify({
               cardId: card.id, monthlyLimit: card.amount, relation: extra.relation ?? '亲属',
@@ -431,7 +431,7 @@ export async function POST(req: NextRequest): Promise<Response> {
         data: {
           convType: card.groupId ? 'group' : 'direct', convKey: receiptKey,
           senderId: user.id, senderKind: 'user',
-          senderName: myProfile.nickname, senderAvatar: wxDisplayAvatar(myProfile),
+          senderName: myProfile.nickname, senderAvatar: displayAvatarFor(myProfile, 'wx'),
           kind: 'transfer', content: card.note,
           payload: JSON.stringify({
             cardId: card.id, amount: card.amount, status: 'received', receiptOf: 'peer',

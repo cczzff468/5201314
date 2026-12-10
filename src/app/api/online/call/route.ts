@@ -1,15 +1,21 @@
 /**
- * 真人通话（v138）：WebRTC P2P 语音/视频 + 分段对讲降级。
+ * 真人通话（v4.9.36 中继直连）：服务器中继实时语音（PCM 分段）+ 低帧率视频帧。
  *
  * GET  /api/online/call?limit=60 → 我的通话记录（呼出/呼入混排，含对方昵称头像）
  * POST /api/online/call {action}
  *   - invite {peerId, media:'voice'|'video'} → 校验好友/拉黑/忙线 → 建 OnlineCall(ringing)
  *       + SSE 'call' {kind:'invite'} 推给对方（对方全局来电页）
- *   - accept {callId}   → 被叫接听（ringing→active）+ SSE 通知主叫开始 WebRTC 握手
+ *   - accept {callId}   → 被叫接听（ringing→active）+ SSE 通知主叫开始中继
  *   - reject {callId}   → 被叫拒绝 → 落 callcard（对方已拒绝）
  *   - cancel {callId}   → 主叫在响铃中取消 → 落 callcard（已取消）
  *   - end {callId, durationSec, channel} → 任一方挂断 → 落 callcard（通话时长）+ SSE 'end'
- *   - signal {callId, data} → WebRTC 信令转发（offer/answer/ice candidates；不落库，SSE 直推对端）
+ *   - voice {callId, chunk, seq} → v4.9.36 中继语音帧：16kHz 单声道 int16 PCM base64，
+ *       服务端不落库不缓冲，SSE 直推对端（约 600ms/帧 ~26KB；WebRTC P2P 在双端
+ *       国内移动网络下打洞/TURN 不可达，「接通失败降对讲」永久复现，改为服务器
+ *       中继后接通成为确定性事件——无握手无看门狗）
+ *   - vframe {callId, frame}    → v4.9.36 中继视频帧：JPEG dataURL（约 2.5s/帧），
+ *       SSE 直推对端（低帧率但真实可用的视频通话）
+ *   - signal {callId, data} → 兼容旧客户端的 WebRTC 信令转发（新客户端不再发送）
  *
  * 超时清算（sweepStaleCalls）：响铃 60s 无人接听 → missed（sync 路由顺带调用）。
  */
@@ -21,8 +27,8 @@ import { pushToUsers } from '@/lib/server/online-bus';
 import { appendCallSignal, isUserOnline } from '@/lib/server/online-bus';
 import { pushToUser } from '@/lib/server/push-send';
 import {
-  areFriends, callToJson, directConvKey, ensureProfile, fail, finalizeCall,
-  isBlockedEither, ok, rateAllow, sweepStaleCalls, wxDisplayAvatar,
+  areFriends, callToJson, directConvKey, displayAvatarFor, ensureProfile, fail, finalizeCall,
+  isBlockedEither, ok, rateAllow, sweepStaleCalls,
 } from '@/lib/server/online-core';
 
 export const dynamic = 'force-dynamic';
@@ -47,8 +53,8 @@ export async function GET(req: NextRequest): Promise<Response> {
     return {
       ...callToJson(r),
       outgoing,
-      // v143 展示头像：微信槽位优先（只设平台头像的玩家不再显示灰剪影）
-      peer: { userId: outgoing ? r.calleeId : r.callerId, nickname: peer?.nickname ?? '好友', avatar: wxDisplayAvatar(peer) },
+      // v4.9.36 展示头像：全槽位兑底（只设 QQ/音乐头像的玩家不再灰剪影）
+      peer: { userId: outgoing ? r.calleeId : r.callerId, nickname: peer?.nickname ?? '好友', avatar: displayAvatarFor(peer, 'wx') },
     };
   });
   return ok({ calls });
@@ -59,8 +65,13 @@ export async function POST(req: NextRequest): Promise<Response> {
   if (!user || user.status !== 'approved') return fail('未登录', 401);
   const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
   const action = String(body.action ?? '');
-  // 信令是高频小包（ICE 候选逐个发），单独限频桶；其余动作低频
-  if (action === 'signal') {
+  // v4.9.36 中继语音帧是高频小包（约 100 次/分钟），单独限频桶；视频帧约 24 次/分钟
+  if (action === 'voice') {
+    if (!rateAllow(`callvce:${user.id}`, 300, 60_000)) return fail('语音发送过于频繁', 429);
+  } else if (action === 'vframe') {
+    if (!rateAllow(`callframe:${user.id}`, 90, 60_000)) return fail('视频发送过于频繁', 429);
+  } else if (action === 'signal') {
+    // 信令是高频小包（ICE 候选逐个发），单独限频桶；其余动作低频
     if (!rateAllow(`callsig:${user.id}`, 150, 60_000)) return fail('信令发送过于频繁', 429);
   } else if (!rateAllow(`call:${user.id}`, 40, 60_000)) {
     return fail('操作太频繁，稍后再试', 429);
@@ -91,18 +102,19 @@ export async function POST(req: NextRequest): Promise<Response> {
     pushToUsers([peerId], 'call', {
       kind: 'invite',
       call: callToJson(row),
-      from: { userId: user.id, nickname: me.nickname, avatar: wxDisplayAvatar(me) },
+      // v4.9.36 头像全槽位兑底（对方只设 QQ/音乐头像也不再灰剪影）
+      from: { userId: user.id, nickname: me.nickname, avatar: displayAvatarFor(me, 'wx') },
     });
     // v141 息屏来电：被叫不在线 → Web Push（点开即见接听页；60s 响铃超时未接自动 missed）
     if (!isUserOnline(peerId)) {
-      const dispAvatar = wxDisplayAvatar(me);
+      const dispAvatar = displayAvatarFor(me, 'wx');
       void pushToUser(peerId, {
         title: me.nickname,
         icon: dispAvatar.startsWith('data:image/') ? dispAvatar : undefined,
         url: '/',
       }, [`邀请你${media === 'video' ? '视频' : '语音'}通话`]);
     }
-    return ok({ call: callToJson(row), peer: { userId: peerId, nickname: peer.nickname, avatar: wxDisplayAvatar(peer) } });
+    return ok({ call: callToJson(row), peer: { userId: peerId, nickname: peer.nickname, avatar: displayAvatarFor(peer, 'wx') } });
   }
 
   const callId = String(body.callId ?? '');
@@ -141,7 +153,7 @@ export async function POST(req: NextRequest): Promise<Response> {
   if (action === 'end') {
     if (call.callerId !== user.id && call.calleeId !== user.id) return fail('无权操作', 403);
     const durationSec = Math.max(0, Math.floor(Number(body.durationSec ?? 0)) || 0);
-    const channel = String(body.channel ?? 'p2p') === 'walkie' ? 'walkie' : 'p2p';
+    const channel = ['walkie', 'relay', 'p2p'].includes(String(body.channel)) ? String(body.channel) : 'relay';
     const peerId = call.callerId === user.id ? call.calleeId : call.callerId;
     pushToUsers([peerId], 'call', { kind: 'end', callId: call.id, durationSec, channel });
     // 接通前的挂断（没 accept 过）= 已取消/未接听口径
@@ -153,7 +165,30 @@ export async function POST(req: NextRequest): Promise<Response> {
     return ok();
   }
 
-  // ---- WebRTC 信令转发（offer / answer / ice） ----
+  // ---- v4.9.36 中继语音帧（不落库不缓冲：SSE 直推对端；丢帧=短促静音，可接受） ----
+  if (action === 'voice') {
+    if (call.callerId !== user.id && call.calleeId !== user.id) return fail('无权操作', 403);
+    if (call.status !== 'active') return fail('通话已结束');
+    const chunk = String(body.chunk ?? '');
+    const seq = Math.max(0, Math.floor(Number(body.seq ?? 0)) || 0);
+    if (!chunk || chunk.length > 60_000) return fail('语音帧无效');
+    const peerId = call.callerId === user.id ? call.calleeId : call.callerId;
+    pushToUsers([peerId], 'call', { kind: 'voice', callId: call.id, from: user.id, seq, chunk });
+    return ok();
+  }
+
+  // ---- v4.9.36 中继视频帧（JPEG dataURL，SSE 直推对端） ----
+  if (action === 'vframe') {
+    if (call.callerId !== user.id && call.calleeId !== user.id) return fail('无权操作', 403);
+    if (call.status !== 'active') return fail('通话已结束');
+    const frame = String(body.frame ?? '');
+    if (!frame.startsWith('data:image/') || frame.length > 120_000) return fail('视频帧无效');
+    const peerId = call.callerId === user.id ? call.calleeId : call.callerId;
+    pushToUsers([peerId], 'call', { kind: 'vframe', callId: call.id, from: user.id, frame });
+    return ok();
+  }
+
+  // ---- WebRTC 信令转发（offer / answer / ice；兼容旧客户端） ----
   if (action === 'signal') {
     if (call.callerId !== user.id && call.calleeId !== user.id) return fail('无权操作', 403);
     if (call.status !== 'active' && call.status !== 'ringing') return fail('通话已结束');

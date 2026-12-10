@@ -13,6 +13,7 @@ import { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { X } from 'lucide-react';
 import { sfx } from './sfx';
+import { requestUserConfirm } from '@/lib/ios/web-agent';
 
 export interface CabinHistorySheetProps {
   open: boolean;
@@ -83,14 +84,18 @@ function HistorySheetInner({ onClose, charId, charName }: Omit<CabinHistorySheet
   /** 清空聊天记录：confirm 确认 → 移除 localStorage 存档 → 清空列表 */
   const handleClear = () => {
     sfx.tap();
-    if (!window.confirm(`确定清空和${charName}的全部聊天记忆吗？此操作不可恢复。`)) return;
-    try {
-      window.localStorage.removeItem(`cabin-chat-${charId}`);
-    } catch {
-      /* 移除失败就算了（隐私模式），列表照常清空 */
-    }
-    setTurns([]);
-    setTs(0);
+    // v4.9.36 应用内确认弹窗
+    void requestUserConfirm('清空聊天记忆', `确定清空和${charName}的全部聊天记忆吗？此操作不可恢复。`, { confirmText: '清空', danger: true })
+      .then((okGo) => {
+        if (!okGo) return;
+        try {
+          window.localStorage.removeItem(`cabin-chat-${charId}`);
+        } catch {
+          /* 移除失败就算了（隐私模式），列表照常清空 */
+        }
+        setTurns([]);
+        setTs(0);
+      });
   };
 
   const timeText = ts > 0 ? ` · 最近聊天 ${new Date(ts).toLocaleString('zh-CN')}` : '';

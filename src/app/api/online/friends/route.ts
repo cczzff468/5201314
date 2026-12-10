@@ -14,7 +14,7 @@ import { pushToUsers } from '@/lib/server/online-bus';
 import { isUserOnline } from '@/lib/server/online-bus';
 import { pushToUser } from '@/lib/server/push-send';
 import {
-  areFriends, directConvKey, ensureProfile, fail, friendOnlineState, insertSystemMsg, insertUserMsg, isBlockedEither, ok, rateAllow, accountsOf, wxDisplayAvatar, displayAvatarFor, displayNameFor,
+  areFriends, directConvKey, ensureProfile, fail, friendOnlineState, insertSystemMsg, insertUserMsg, isBlockedEither, ok, rateAllow, accountsOf, displayAvatarFor, displayNameFor,
 } from '@/lib/server/online-core';
 
 export async function GET(req: NextRequest): Promise<Response> {
@@ -105,8 +105,8 @@ export async function POST(req: NextRequest): Promise<Response> {
     const myProfile = await ensureProfile(user.id, user.name);
     pushToUsers([toUserId], 'req', {
       kind: 'friend-request',
-      // v146 灵动岛头像跟随平台槽位（旧版全局 avatar 常为空 → 灰底首字占位）
-      from: { userId: user.id, nickname: myProfile.nickname, avatar: wxDisplayAvatar(myProfile), message },
+      // v4.9.36 灵动岛头像全槽位兑底（按申请来源 App 优先；任一 App 设过头像都显示）
+      from: { userId: user.id, nickname: myProfile.nickname, avatar: displayAvatarFor(myProfile, srcApp), message },
     });
     // v141 息屏推送：对方不在线 → Web Push 好友申请通知
     if (!isUserOnline(toUserId)) {

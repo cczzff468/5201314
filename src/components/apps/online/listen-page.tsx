@@ -24,6 +24,8 @@ import { getGuestAvatar } from '@/lib/ios/music-store';
 // v4.9.35 AI 一起听同款头部（时长格式化与 AI 同源）
 import { fmtTogetherDur } from '@/lib/ios/music-ai';
 import { useLocalToast, LocalToast } from '@/components/apps/page-toast';
+// v4.9.36 应用内确认弹窗（沙箱 iframe 吞 window.confirm 根因修复）
+import { requestUserConfirm } from '@/lib/ios/web-agent';
 
 function fmtSec(s: number): string {
   const v = Math.max(0, Math.floor(s));
@@ -226,7 +228,9 @@ export function OnlineListenPage({ roomId, onBack, onLeaveChat }: { roomId: stri
           type="button"
           className="rounded-full px-2 py-1 text-[12px] text-red-300"
           onClick={async () => {
-            if (!window.confirm('退出这次一起听？')) return;
+            // v4.9.36 应用内确认弹窗（退出一起听）
+            const okGo = await requestUserConfirm('退出一起听', '退出这次一起听？', { confirmText: '退出', danger: true });
+            if (!okGo) return;
             try {
               await onlineApi.listenLeave(roomId);
               onLeaveChat();

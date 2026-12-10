@@ -106,6 +106,10 @@ export interface DangerConfirmRequest {
   id: number;
   title: string;
   detail: string;
+  /** v4.9.36 确认按钮文案（默认「确认执行」；删除/清空类传入对应动词） */
+  confirmText?: string;
+  /** v4.9.36 危险操作标记（确认钮红色；非危险操作绿色） */
+  danger?: boolean;
   resolve: (ok: boolean) => void;
 }
 
@@ -148,7 +152,29 @@ export function requestDangerConfirm(title: string, detail: string): Promise<boo
     return Promise.resolve(window.confirm(`${title}\n\n${detail}`));
   }
   return new Promise<boolean>((resolve) => {
-    dangerRequests = [...dangerRequests, { id: dangerSeq++, title, detail, resolve }];
+    dangerRequests = [...dangerRequests, { id: dangerSeq++, title, detail, danger: true, resolve }];
+    emitDanger();
+  });
+}
+
+/** v4.9.36 通用应用内确认弹窗（同一张 AgentConfirmHost 卡）：
+ *  沙箱预览 iframe 的跨域限制会吞掉 window.confirm/alert 原生弹窗（「点删除没反应，
+ *  点返回才弹出来」的根因）——所有二步确认统一改走这张应用内卡片，视觉与 iOS 系统弹窗
+ *  一致，任何环境都能弹。confirmText 自定义确认按钮文案（默认「确认」），danger 控制
+ *  确认钮颜色（删除/清空类红色，普通确认绿色）。 */
+export function requestUserConfirm(title: string, detail: string, opts?: { confirmText?: string; danger?: boolean }): Promise<boolean> {
+  if (typeof window !== 'undefined' && !dangerHostMounted) {
+    return Promise.resolve(window.confirm(`${title}\n\n${detail}`));
+  }
+  return new Promise<boolean>((resolve) => {
+    dangerRequests = [...dangerRequests, {
+      id: dangerSeq++,
+      title,
+      detail,
+      confirmText: opts?.confirmText,
+      danger: opts?.danger ?? false,
+      resolve,
+    }];
     emitDanger();
   });
 }

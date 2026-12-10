@@ -20,6 +20,7 @@ import { genId, localDB, type PhotoRecord } from '@/lib/ios/db';
 import { useSettings } from '@/lib/ios/store';
 import { IOSNavBar, IOSTextButton } from '@/components/ios/IOSNavBar';
 import { BackToHome } from '@/components/ios/BackToHome';
+import { requestUserConfirm } from '@/lib/ios/web-agent';
 
 /**
  * 相册 App（iOS 18 风格）：底部毛玻璃胶囊三 tab（照片/相册/收藏）+
@@ -446,7 +447,9 @@ export default function PhotosApp() {
 
   /** 删除相册：仅删相册记录，照片本体不动 */
   const handleDeleteAlbum = async (alb: PhotoAlbum) => {
-    if (!window.confirm(`删除相册「${alb.name}」？照片不会删除。`)) return;
+    // v4.9.36 应用内确认弹窗
+    const okGo = await requestUserConfirm('删除相册', `删除相册「${alb.name}」？照片不会删除。`, { confirmText: '删除', danger: true });
+    if (!okGo) return;
     const next = albums.filter((a) => a.id !== alb.id);
     await writeAlbums(next);
     if (next.length === 0) setAlbumsEditMode(false);
@@ -620,7 +623,9 @@ export default function PhotosApp() {
   const handleDelete = async () => {
     const rec = viewerPhoto;
     if (!rec) return;
-    if (!window.confirm('确定删除这张照片？删除后无法恢复。')) return;
+    // v4.9.36 应用内确认弹窗
+    const okGo1 = await requestUserConfirm('删除照片', '确定删除这张照片？删除后无法恢复。', { confirmText: '删除', danger: true });
+    if (!okGo1) return;
     const next = visiblePhotos[viewerIdx + 1] ?? visiblePhotos[viewerIdx - 1] ?? null;
     setViewerId(next ? next.id : null);
     await localDB.delete('photos', rec.id);
@@ -632,7 +637,9 @@ export default function PhotosApp() {
   const handleBatchDelete = async () => {
     const ids = Array.from(selectedIds);
     if (ids.length === 0) return;
-    if (!window.confirm(`删除所选 ${ids.length} 张照片？删除后无法恢复。`)) return;
+    // v4.9.36 应用内确认弹窗
+    const okGo = await requestUserConfirm('删除照片', `删除所选 ${ids.length} 张照片？删除后无法恢复。`, { confirmText: '删除', danger: true });
+    if (!okGo) return;
     setViewerId(null);
     setSelectMode(false);
     setSelectedIds(new Set());

@@ -17,6 +17,7 @@ import { motion } from 'framer-motion';
 import { BookOpen, X } from 'lucide-react';
 import { sfx } from './sfx';
 import { clearTaDiary, loadTaDiary, type TaDiaryEntry } from './ta-diary';
+import { requestUserConfirm } from '@/lib/ios/web-agent';
 
 export interface TaDiarySheetProps {
   open: boolean;
@@ -52,9 +53,13 @@ function TaDiarySheetInner({ onClose, charId, charName }: Omit<TaDiarySheetProps
   /** 清空日记：confirm 确认 → 移除 localStorage 存档 → 清空列表 */
   const handleClear = () => {
     sfx.tap();
-    if (!window.confirm(`确定清空${charName}写过的全部日记吗？此操作不可恢复。`)) return;
-    clearTaDiary(charId);
-    setEntries([]);
+    // v4.9.36 应用内确认弹窗
+    void requestUserConfirm('清空日记', `确定清空${charName}写过的全部日记吗？此操作不可恢复。`, { confirmText: '清空', danger: true })
+      .then((okGo) => {
+        if (!okGo) return;
+        clearTaDiary(charId);
+        setEntries([]);
+      });
   };
 
   return (

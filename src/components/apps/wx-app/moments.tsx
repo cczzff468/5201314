@@ -24,6 +24,7 @@ import { ImageRegenSheet } from '@/components/apps/image-regen-sheet';
 import { LocationPickerPage } from './cards';
 import { WxMoment, WxMomentComment, WxUser, fmtMomentsTime, readImageFile } from './core';
 import { WxAvatar } from './widgets';
+import { requestUserConfirm } from '@/lib/ios/web-agent';
 
 // ---------------- 朋友圈页 ----------------
 
@@ -594,7 +595,9 @@ export function MomentsPage({
   /** 好友朋友圈「恢复默认封面」：清掉 peer 专属背景 → 刷新 cover state */
   const resetPeerCover = async () => {
     if (!peerId) return;
-    if (!window.confirm('确定恢复该好友的默认朋友圈封面？')) return;
+    // v4.9.36 应用内确认弹窗
+    const okGo = await requestUserConfirm('恢复默认封面', '确定恢复该好友的默认朋友圈封面？', { confirmText: '恢复' });
+    if (!okGo) return;
     setCoverBusy(true);
     try {
       await removePeerBg('wx', peerId);

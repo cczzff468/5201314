@@ -194,9 +194,11 @@ export function AgentConfirmHost() {
           <button
             type="button"
             onClick={() => resolveDangerRequest(cur.id, true)}
-            className="h-11 flex-1 rounded-full bg-red-500 text-[13px] font-medium text-white transition active:scale-95"
+            className={`h-11 flex-1 rounded-full text-[13px] font-medium text-white transition active:scale-95 ${
+              cur.danger === false ? 'bg-[#07C160]' : 'bg-red-500'
+            }`}
           >
-            确认执行
+            {cur.confirmText ?? (cur.danger === false ? '确认' : '确认执行')}
           </button>
         </div>
       </div>
