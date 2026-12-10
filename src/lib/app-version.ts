@@ -11,9 +11,9 @@
  */
 
 /** 当前最新版本（纯网页热更时与 APK versionName 可短暂不同步，下次重打 APK 对齐） */
-export const APP_VERSION = '4.9.31';
+export const APP_VERSION = '4.9.32';
 /** 版本号数字（与 android-shell versionCode 保持一致；覆盖安装要求只增不减；纯网页热更不动） */
-export const APP_VERSION_CODE = 121;
+export const APP_VERSION_CODE = 122;
 
 export interface AppReleaseNote {
   version: string;
@@ -24,6 +24,14 @@ export interface AppReleaseNote {
 
 /** 版本历史（新→旧；设置 › APP 更新 页渲染，最新一条即当前版本） */
 export const APP_RELEASE_NOTES: AppReleaseNote[] = [
+  {
+    version: '4.9.32',
+    date: '2026-12-10',
+    items: [
+      '【邮箱发信收口】只用 QQ 信箱：发件账号（3024996594@qq.com）与 SMTP 授权码内置代码，永远真实发信免配置；审核 App 的「邮箱发信」配置页删除；注册/验证码登录/重置密码的「开发回显卡片」彻底移除——不再有模拟发信',
+      '【SMTP 通道加固】实测 QQ SMTP 465 SSL 直连在云环境出口会被掐断，改用 587 STARTTLS（自动升级加密，QQ 官方同样支持），发信更稳',
+    ],
+  },
   {
     version: '4.9.31',
     date: '2026-12-10',

@@ -27,10 +27,8 @@
  *   · 忘记密码：QQ邮箱 → 验证码（旁挂获取按钮）→ 新密码 → 确认新密码
  *     ——重置成功后旧密码立即报废，下次用新密码登录
  *   · 所有密码框带眼睛图标切换明文/密文
- *   · SMTP 未配置（授权码未填）时验证码开发回显：直接显示在表单里方便调试，
- *     管理员在 审核 App › 邮箱发信 填入发件账号+授权码后自动切换为真实邮件发送
- *     （v4.9.29 安全加固：仅注册保留回显；验证码登录/重置密码未配置时直接拒绝——
- *     回显 = 任何人可凭邮箱接管任意既有账号/改任意密码）
+ *   · v4.9.31：验证码全部真实邮件发送（内置 QQ 邮箱 SMTP，见 lib/auth/mailer.ts）——
+ *     开发回显卡片已随「未配置」分支一并删除
  *   · v4.9.29 机主令「把名字变成账号」：登录/忘记密码视图卡顶只留一行账号实时预览
  *     （空态灰字「账号」占位；「输入账号（邮箱或用户名）」「登录后显示名字」两段文案删除）；
  *     注册视图保持名字主行 + 账号辅助行
@@ -44,17 +42,14 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import {
   Camera,
   ChevronLeft,
-  Copy,
   Eye,
   EyeOff,
-  FlaskConical,
   Hourglass,
   KeyRound,
   Loader2,
   LogIn,
   Mail,
   MessageCircleHeart,
-  PenLine,
   Ticket,
   User,
   UserPlus,
@@ -211,74 +206,6 @@ function SendCodeButton({ countdown, onClick, busy }: { countdown: number; onCli
   );
 }
 
-/** SMTP 未配置时的开发回显卡片（v4.9.20 改版：机主问「这是怎么回事」——
- *  从琥珀色警示条改为灰白说明卡：一句说清「服务器未配置邮箱发信，验证码直接显示」，
- *  验证码大字 + 一键填入 / 复制两个实用按钮；配置授权码后此卡自动消失。
- *  v4.9.29：仅注册流程回显（验证码登录/重置密码未配置时直接拒绝不回显——回显 = 任何人
- *  可凭邮箱接管任意账号）；配置入口改指 审核 App › 邮箱发信；复制加 execCommand 兼容兜底） */
-function DevCodeHint({ code, onFill }: { code: string; onFill: () => void }) {
-  const [copied, setCopied] = useState(false);
-  const markCopied = () => {
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 1600);
-  };
-  const copy = () => {
-    void navigator.clipboard
-      .writeText(code)
-      .then(markCopied)
-      .catch(() => {
-        // 沙箱预览 iframe 里 clipboard API 可能被拒——退回 execCommand 兜底
-        try {
-          const ta = document.createElement('textarea');
-          ta.value = code;
-          ta.style.position = 'fixed';
-          ta.style.opacity = '0';
-          document.body.appendChild(ta);
-          ta.select();
-          document.execCommand('copy');
-          document.body.removeChild(ta);
-          markCopied();
-        } catch {
-          // 忽略
-        }
-      });
-  };
-  return (
-    <div className="rounded-[14px] border border-black/[0.08] bg-black/[0.03] px-3.5 py-2.5 dark:border-white/10 dark:bg-white/[0.05]">
-      <p className="flex items-center gap-1 text-[11px] font-medium text-black/55 dark:text-white/55">
-        <FlaskConical className="h-3.5 w-3.5" />
-        开发模式 · 服务器未配置邮箱发信，验证码直接显示
-      </p>
-      <div className="mt-1 flex items-center justify-between gap-2">
-        <span className="font-mono text-[17px] font-bold leading-none tracking-[0.26em] text-black dark:text-white">
-          {code}
-        </span>
-        <span className="flex shrink-0 items-center gap-1.5">
-          <button
-            type="button"
-            onClick={onFill}
-            className="flex items-center gap-1 rounded-full bg-black/[0.07] px-2.5 py-1 text-[11px] font-semibold text-black/70 transition-colors active:bg-black/15 dark:bg-white/12 dark:text-white/80 dark:active:bg-white/22"
-          >
-            <PenLine className="h-3 w-3" />
-            填入
-          </button>
-          <button
-            type="button"
-            onClick={copy}
-            className="flex items-center gap-1 rounded-full bg-black/[0.07] px-2.5 py-1 text-[11px] font-semibold text-black/70 transition-colors active:bg-black/15 dark:bg-white/12 dark:text-white/80 dark:active:bg-white/22"
-          >
-            {copied ? <Eye className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-            {copied ? '已复制' : '复制'}
-          </button>
-        </span>
-      </div>
-      <p className="mt-1 text-[10.5px] leading-relaxed text-black/40 dark:text-white/40">
-        管理员可在 审核 App › 邮箱发信 里配置 QQ 邮箱与授权码，验证码将改为邮件发送（10 分钟内有效）
-      </p>
-    </div>
-  );
-}
-
 // ---------------- 登录/注册/忘记密码页 ----------------
 
 type Mode = 'login' | 'register' | 'forgot';
@@ -321,8 +248,6 @@ export default function AuthScreen() {
   const [busy, setBusy] = useState(false);
   const [sending, setSending] = useState(false);
   const [countdown, setCountdown] = useState(0);
-  /** SMTP 未配置时开发回显的验证码（填授权码后不再出现） */
-  const [devCode, setDevCode] = useState('');
 
   // 机主令：账号登录界面加账号名+头像，头像从手机相册上传（注册可传，登录只读展示）
   const profile = useSettings((s) => s.profile);
@@ -355,11 +280,10 @@ export default function AuthScreen() {
     return () => clearTimeout(t);
   }, [countdown]);
 
-  /** 切视图：清错误 + 清开发回显（倒计时保留防刷） */
+  /** 切视图：清错误（倒计时保留防刷） */
   const switchTo = (next: Mode, loginTabNext?: LoginTab, regTabNext?: RegTab) => {
     setMode(next);
     setError('');
-    setDevCode('');
     if (loginTabNext) setLoginTab(loginTabNext);
     if (regTabNext) setRegTab(regTabNext);
   };
@@ -383,7 +307,7 @@ export default function AuthScreen() {
     return { ok: res.ok, user: data.user, message: data.error || '操作失败，请稍后重试' };
   };
 
-  // 发送验证码（注册/登录/重置密码共用；SMTP 未配置时开发回显直接显示验证码）
+  // 发送验证码（注册/登录/重置密码共用；v4.9.31 内置 QQ SMTP 永远真实发信）
   const sendCode = async (purpose: 'register' | 'login' | 'reset') => {
     const email = purpose === 'register' ? regEmail : purpose === 'login' ? loginEmail : forgotEmail;
     if (!email.trim()) {
@@ -391,7 +315,6 @@ export default function AuthScreen() {
       return;
     }
     setError('');
-    setDevCode('');
     setSending(true);
     try {
       const url =
@@ -405,16 +328,10 @@ export default function AuthScreen() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: email.trim() }),
       });
-      const data = (await res.json().catch(() => ({}))) as { error?: string; message?: string; devCode?: string };
+      const data = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
       if (res.ok) {
         setCountdown(60);
-        if (data.devCode) {
-          setDevCode(data.devCode);
-          // 开发回显卡自带「填入/复制」+ 原因说明——不再额外弹 toast（曾与卡顶部 tab 视觉重叠）
-        } else {
-          setDevCode('');
-          toast.success(data.message || '验证码已发送，请查收邮件');
-        }
+        toast.success(data.message || '验证码已发送，请查收邮件');
       } else {
         setError(data.error || '验证码发送失败');
       }
@@ -745,7 +662,6 @@ export default function AuthScreen() {
                 />
                 <SendCodeButton countdown={countdown} busy={sending} onClick={() => sendCode('reset')} />
               </div>
-              {devCode && mode === 'forgot' && <DevCodeHint code={devCode} onFill={() => setForgotCode(devCode)} />}
               <PasswordField
                 placeholder="新密码（至少 6 位）"
                 value={newPassword}
@@ -837,7 +753,6 @@ export default function AuthScreen() {
                         />
                         <SendCodeButton countdown={countdown} busy={sending} onClick={() => sendCode('login')} />
                       </div>
-                      {devCode && mode === 'login' && <DevCodeHint code={devCode} onFill={() => setLoginCode(devCode)} />}
                       <PrimaryButton busy={busy} onClick={submitLoginCode}>
                         <LogIn className="h-[18px] w-[18px]" />
                         登录
@@ -900,7 +815,6 @@ export default function AuthScreen() {
                         />
                         <SendCodeButton countdown={countdown} busy={sending} onClick={() => sendCode('register')} />
                       </div>
-                      {devCode && mode === 'register' && regTab === 'email' && <DevCodeHint code={devCode} onFill={() => setRegCode(devCode)} />}
                       <PasswordField
                         placeholder="设置密码（至少 6 位）"
                         value={regPassword}

@@ -2,7 +2,9 @@
  * POST /api/auth/register/send-code —— 邮箱验证码注册·第一步：发验证码
  * body: { email }
  * 规则：QQ邮箱（@qq.com / @foxmail.com）、未注册过、60 秒内不重发；
- * 验证码 6 位、10 分钟有效（单次使用）。SMTP 未配置时进入开发回显。
+ * 验证码 6 位、10 分钟有效（单次使用）。
+ * v4.9.31：发信通道内置 QQ 邮箱 SMTP（机主邮箱 3024996594@qq.com），永远真实发信——
+ * 不再有「开发回显」模拟模式（回显 = 验证码直接显示在页面上，等于没验证）。
  * ensureSuperAdmin 先行：机主邮箱永远已注册（被占位），任何人都无法抢注。
  */
 
@@ -42,14 +44,8 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const { dev } = await sendCodeOrDev(normalized, code, 'register');
-    if (dev) {
-      return NextResponse.json({
-        ok: true,
-        devCode: code,
-        message: 'SMTP 未配置（开发模式）：验证码已直接显示；管理员在 审核 App › 邮箱发信 配置后将改为邮件发送',
-      });
-    }
+    // v4.9.31 起内置 QQ SMTP 永远真实发信（sendCodeOrDev 不再有 dev 回显分支）
+    await sendCodeOrDev(normalized, code, 'register');
   } catch (e) {
     const message = e instanceof Error ? e.message : '验证码邮件发送失败，请稍后重试';
     return NextResponse.json({ error: message }, { status: 503 });
