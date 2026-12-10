@@ -15,7 +15,7 @@ import { pushToUsers } from '@/lib/server/online-bus';
 import {
   areFriends, directConvKey, ensureProfile, fail, groupConvKey, groupUserIds, groupAiOwners,
   insertSystemMsg, isBlockedEither, isGroupUserMember, listenConvKey, msgToJson, ok, ONLINE_PAYLOAD_MAX,
-  ONLINE_TEXT_MAX, rateAllow, safeParse, wxDisplayAvatar,
+  ONLINE_TEXT_MAX, rateAllow, safeParse, displayAvatarFor,
 } from '@/lib/server/online-core';
 // v141 息屏推送：接收方无 SSE（浏览器已关/息屏）→ Web Push 系统通知
 import { isUserOnline } from '@/lib/server/online-bus';
@@ -286,7 +286,7 @@ export async function POST(req: NextRequest): Promise<Response> {
     convKey = directConvKey(user.id, peerId);
     senderName = myProfile.nickname;
     // v143 展示头像：微信槽位优先（聊天气泡不再因对方只设平台头像而显灰剪影）
-    senderAvatar = wxDisplayAvatar(myProfile);
+    senderAvatar = displayAvatarFor(myProfile, 'wx');
     notify = [user.id, peerId];
   } else if (convType === 'group') {
     groupId = String(body.groupId ?? '');
@@ -308,7 +308,7 @@ export async function POST(req: NextRequest): Promise<Response> {
       senderAvatar = aiMember.avatar;
     } else {
       senderName = myProfile.nickname;
-      senderAvatar = wxDisplayAvatar(myProfile);
+      senderAvatar = displayAvatarFor(myProfile, 'wx');
     }
     notify = await groupUserIds(groupId);
   } else if (convType === 'listen') {
@@ -322,7 +322,7 @@ export async function POST(req: NextRequest): Promise<Response> {
     }
     convKey = listenConvKey(roomId);
     senderName = myProfile.nickname;
-    senderAvatar = wxDisplayAvatar(myProfile);
+    senderAvatar = displayAvatarFor(myProfile, 'wx');
     const memberRows = await db.listenMember.findMany({ where: { roomId }, select: { userId: true } });
     notify = [...new Set([room.hostId, room.peerId, ...memberRows.map((m) => m.userId)].filter(Boolean))];
   } else {

@@ -8,6 +8,13 @@ import type {
   OnlineWalletInfo, OnlineConvSettings,
 } from './types';
 
+// v4.9.36 一起听邀请回执槽（store 初始化时注入：主叫立即认领房间；
+// api 不静态依赖 store，避免循环依赖——与 call.ts 的注册器同款模式）
+let onListenInvited: ((room: OnlineListenRoom) => void) | null = null;
+export function setListenInviteSink(fn: ((room: OnlineListenRoom) => void) | null): void {
+  onListenInvited = fn;
+}
+
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`/api/online/${path}`, {
     ...init,
@@ -137,8 +144,17 @@ export const onlineApi = {
 
   // ---- 一起听 ----
   listen: () => call<{ room: OnlineListenRoom | null }>('listen'),
-  listenInvite: (peerId: string, song?: { songId?: string; songName?: string; artist?: string; cover?: string }) =>
-    call<{ room: OnlineListenRoom }>('listen', { method: 'POST', body: JSON.stringify({ action: 'invite', peerId, ...song }) }),
+  listenInvite: async (peerId: string, song?: { songId?: string; songName?: string; artist?: string; cover?: string }) => {
+    const r = await call<{ room: OnlineListenRoom }>('listen', { method: 'POST', body: JSON.stringify({ action: 'invite', peerId, ...song }) });
+    // v4.9.36 主叫立即认领房间：不用等 12s sync / 对端接受后的 SSE 回声——
+    // 邀请发出就会话列表即出现「一起听中」、音乐 App 同步引擎即刻接管（「点击没反应」根因）
+    try {
+      onListenInvited?.(r.room);
+    } catch {
+      /* 回调失败不影响主流程 */
+    }
+    return r;
+  },
   listenAccept: (roomId: string) => call<{ room: OnlineListenRoom; receipt?: OnlineMsg }>('listen', { method: 'POST', body: JSON.stringify({ action: 'accept', roomId }) }),
   listenDecline: (roomId: string) => call<Record<string, never>>('listen', { method: 'POST', body: JSON.stringify({ action: 'decline', roomId }) }),
   listenState: (roomId: string, state: { songId?: string; songName?: string; artist?: string; cover?: string; positionSec?: number; isPlaying?: boolean }) =>
@@ -188,11 +204,16 @@ export const onlineApi = {
   callAccept: (callId: string) => call<Record<string, never>>('call', { method: 'POST', body: JSON.stringify({ action: 'accept', callId }) }),
   callReject: (callId: string) => call<Record<string, never>>('call', { method: 'POST', body: JSON.stringify({ action: 'reject', callId }) }),
   callCancel: (callId: string) => call<Record<string, never>>('call', { method: 'POST', body: JSON.stringify({ action: 'cancel', callId }) }),
-  callEnd: (callId: string, durationSec: number, channel: 'p2p' | 'walkie') =>
+  callEnd: (callId: string, durationSec: number, channel: 'relay' | 'p2p' | 'walkie') =>
     call<Record<string, never>>('call', { method: 'POST', body: JSON.stringify({ action: 'end', callId, durationSec, channel }) }),
-  /** WebRTC 信令转发（offer/answer/ice） */
+  /** WebRTC 信令转发（v4.9.36 中继模式下已不再使用；保留兼容） */
   callSignal: (callId: string, data: Record<string, unknown>) =>
     call<Record<string, never>>('call', { method: 'POST', body: JSON.stringify({ action: 'signal', callId, data }) }),
+  // ---- v4.9.36 中继实时语音/视频帧（SSE 直推对端，不落库） ----
+  callVoiceChunk: (callId: string, chunk: string, seq: number) =>
+    call<Record<string, never>>('call', { method: 'POST', body: JSON.stringify({ action: 'voice', callId, chunk, seq }) }),
+  callVideoFrame: (callId: string, frame: string) =>
+    call<Record<string, never>>('call', { method: 'POST', body: JSON.stringify({ action: 'vframe', callId, frame }) }),
   callList: (limit?: number) => call<{ calls: Array<OnlineCallInfo & { outgoing: boolean; peer: { userId: string; nickname: string; avatar: string } }> }>(`call${limit ? `?limit=${limit}` : ''}`),
 
   // ---- v138 会话设置（置顶/免打扰） ----

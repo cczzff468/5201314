@@ -11,7 +11,7 @@
 import type { NextRequest } from 'next/server';
 import { getSessionUser } from '@/lib/auth/server';
 import { db } from '@/lib/db';
-import { ensureProfile, fail, ok, areFriends, directConvKey, groupConvKey, wxDisplayAvatar, accountOfAuthUser } from '@/lib/server/online-core';
+import { ensureProfile, fail, ok, areFriends, directConvKey, groupConvKey, displayAvatarFor, accountOfAuthUser } from '@/lib/server/online-core';
 
 /** v149 渠道隔离：好友关系是否来自指定 App（srcApp=wx/qq）。
  *  QQ 搜人时只认 QQ 里加的好友（微信里加的显示「加好友」而不是「已是好友」——
@@ -144,7 +144,8 @@ export async function GET(req: NextRequest): Promise<Response> {
       userId: r.userId,
       nickname: r.nickname,
       // v143 展示头像：微信槽位优先（与其它界面同口径）
-      avatar: wxDisplayAvatar(r),
+      // v4.9.36 头像全槽位兑底（微信/QQ 搜索结果一致；只设任一 App 头像的玩家不再灰剪影）
+      avatar: displayAvatarFor(r, srcApp === 'qq' ? 'qq' : 'wx'),
       signature: r.signature,
       searchCode: r.searchCode,
       account,

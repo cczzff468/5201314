@@ -23,7 +23,7 @@ import { isUserOnline } from '@/lib/server/online-bus';
 import { pushToUser } from '@/lib/server/push-send';
 import {
   areFriends, directConvKey, ensureProfile, fail, insertSystemMsg, isBlockedEither, listenConvKey, listenRoomJson,
-  msgToJson, ok, rateAllow, safeParse, wxDisplayAvatar,
+  msgToJson, ok, rateAllow, safeParse, displayAvatarFor,
 } from '@/lib/server/online-core';
 
 type RoomRow = {
@@ -135,8 +135,8 @@ export async function POST(req: NextRequest): Promise<Response> {
       pushToUsers([user.id, peerId], 'msg', msgToJson(row));
       pushToUsers([peerId], 'listen', {
         kind: 'invite', roomId: myRoom.id,
-        // v146 灵动岛头像跟随平台槽位（旧版全局 avatar 常为空 → 灰底首字占位）
-        from: { userId: user.id, nickname: myProfile.nickname, avatar: wxDisplayAvatar(myProfile) },
+        // v4.9.36 灵动岛头像全槽位兑底（只设 QQ/音乐头像的玩家也显示）
+        from: { userId: user.id, nickname: myProfile.nickname, avatar: displayAvatarFor(myProfile, 'wx') },
         songName: myRoom.songName, artist: myRoom.artist,
       });
       return ok({ room: await roomWithMembersJson(myRoom) });
@@ -166,8 +166,8 @@ export async function POST(req: NextRequest): Promise<Response> {
     pushToUsers([user.id, peerId], 'msg', msgToJson(row));
     pushToUsers([peerId], 'listen', {
       kind: 'invite', roomId: room.id,
-      // v146 灵动岛头像跟随平台槽位
-      from: { userId: user.id, nickname: myProfile.nickname, avatar: wxDisplayAvatar(myProfile) },
+      // v4.9.36 灵动岛头像全槽位兑底
+      from: { userId: user.id, nickname: myProfile.nickname, avatar: displayAvatarFor(myProfile, 'wx') },
       songName: room.songName, artist: room.artist,
     });
     // v141 息屏推送：被邀人不在线 → Web Push（点开进音乐 App 接受）
@@ -224,7 +224,7 @@ export async function POST(req: NextRequest): Promise<Response> {
       data: {
         convType: 'direct', convKey: directConvKey(room.hostId, user.id),
         senderId: user.id, senderKind: 'user',
-        senderName: myProfile.nickname, senderAvatar: wxDisplayAvatar(myProfile),
+        senderName: myProfile.nickname, senderAvatar: displayAvatarFor(myProfile, 'wx'),
         kind: 'listeninvite', content: '',
         payload: JSON.stringify({
           roomId, songName: fresh.songName, artist: fresh.artist, cover: fresh.cover,

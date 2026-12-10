@@ -8,7 +8,7 @@
  * - v138：会话设置（置顶/免打扰）+ 发送失败重试队列（SSE 重连自动补发）。
  */
 import { create } from 'zustand';
-import { onlineApi } from './api';
+import { onlineApi, setListenInviteSink } from './api';
 import type {
   OnlineFriendInfo, OnlineFriendRequest, OnlineGroupInfo, OnlineListenRoom,
   OnlineMsg, OnlineProfileInfo, OnlineWalletInfo, OnlineConvSettings, OnlineCallInfo,
@@ -149,6 +149,36 @@ export function setMomentTaskHandler(fn: MomentTaskHandler | null): void {
 
 let popupSeq = 1;
 
+// v4.9.36 一起听邀请通知去重（SSE 'listen' invite 事件与消息合并兑底两条路都会触发；
+// 同一房间 120s 内只弹一次灵动岛，不重复打扰）
+const engineG = globalThis as unknown as { __listenInviteNotifiedAt?: Map<string, number> };
+const listenInviteNotifiedAt: Map<string, number> = (engineG.__listenInviteNotifiedAt ??= new Map());
+
+/** v4.9.36 一起听邀请通知（去重后推灵动岛）：SSE 直推与消息合并兑底共用 */
+function notifyListenInviteOnce(
+  roomId: string,
+  from: { userId?: string; nickname: string; avatar?: string },
+  songName?: string,
+): void {
+  if (!roomId) return;
+  const last = listenInviteNotifiedAt.get(roomId) ?? 0;
+  if (Date.now() - last < 120_000) return;
+  listenInviteNotifiedAt.set(roomId, Date.now());
+  if (listenInviteNotifiedAt.size > 60) {
+    for (const [k, t] of [...listenInviteNotifiedAt]) {
+      if (Date.now() - t > 300_000) listenInviteNotifiedAt.delete(k);
+    }
+  }
+  const st = useOnline.getState();
+  st.pushPopup({
+    kind: 'listen-invite',
+    title: '一起听邀请',
+    body: `${from.nickname} 邀请你一起听${songName ? `《${songName}》` : '歌'}`,
+    avatar: from.avatar || undefined,
+    data: { roomId, from: { ...from, userId: from.userId ?? '' }, songName },
+  });
+}
+
 // ---------------- v146 未读重算 + 卡片状态补丁 ----------------
 
 // v147 来电人展示名注册器（备注优先）：store 初始化时把好友查询器注入 call 模块
@@ -156,6 +186,12 @@ let popupSeq = 1;
 setCallFriendNameResolver((userId) => {
   const f = useOnline.getState().friendById(userId);
   return f ? onlineDisplayName(f, f.srcApp === 'qq' ? 'qq' : 'wx') : null;
+});
+
+// v4.9.36 一起听主叫立即认领房间（api.listenInvite 成功即写入 listenRoom——
+// 会话列表立即出现「一起听中」、音乐 App 同步引擎即刻接管，不再等 12s sync/接受后回声）
+setListenInviteSink((room) => {
+  useOnline.setState({ listenRoom: room });
 });
 
 /** 卡片终态（不可回退到 pending/active）：接收方已收钱的证据 */
@@ -580,13 +616,8 @@ export const useOnline = create<OnlineState>((set, get) => ({
             artist?: string;
           };
           if (d.kind === 'invite' && d.from) {
-            get().pushPopup({
-              kind: 'listen-invite',
-              title: '一起听邀请',
-              body: `${d.from.nickname} 邀请你一起听${d.songName ? `《${d.songName}》` : '歌'}`,
-              avatar: d.from.avatar,
-              data: { roomId: d.roomId, from: d.from, songName: d.songName, artist: d.artist },
-            });
+            // v4.9.36 去重后的灵动岛邀请（SSE 直推路径；轮询兑底在 mergeMessages 里走同一去重器）
+            notifyListenInviteOnce(String(d.roomId ?? ''), d.from, d.songName);
           } else if (d.kind === 'state' && d.room && handlers.__onlineListenHandler) {
             set({ listenRoom: d.room });
             handlers.__onlineListenHandler(d.room);
@@ -826,6 +857,8 @@ export const useOnline = create<OnlineState>((set, get) => ({
       const msgs = { ...s.msgs };
       const unread = { ...s.unread };
       const banners: Array<{ key: number; m: OnlineMsg }> = [];
+      // v4.9.36 一起听邀请兑底弹通知（去重器共用；SSE/轮询双路径不重复）
+      const listenInvites: OnlineMsg[] = [];
       // v146 隐藏会话来了新消息 → 自动取消隐藏（微信「不显示该聊天」语义：来消息重新出现）
       const unhideKeys = new Set<string>();
       for (const m of list) {
@@ -876,6 +909,26 @@ export const useOnline = create<OnlineState>((set, get) => ({
           banners.push({ key: banners.length, m });
         }
         if (m.senderKind !== 'system' && s.convSettings[m.convKey]?.hidden) unhideKeys.add(m.convKey);
+        // v4.9.36 一起听邀请兑底：SSE 'listen' 事件断线时，邀请卡消息（消息通道有轮询兑底）
+        // 合并时也弹灵动岛通知——被邀请方不再因 SSE 掉线完全无感「点击没反应」
+        if (
+          m.kind === 'listeninvite' && !fromMe && m.senderKind === 'user'
+          && (m.payload?.status ?? 'pending') === 'pending'
+        ) {
+          listenInvites.push(m);
+        }
+      }
+      if (listenInvites.length > 0) {
+        const invites = listenInvites;
+        setTimeout(() => {
+          for (const m of invites) {
+            notifyListenInviteOnce(String(m.payload?.roomId ?? ''), {
+              userId: m.senderId,
+              nickname: m.senderName,
+              avatar: m.senderAvatar,
+            }, String(m.payload?.songName ?? ''));
+          }
+        }, 0);
       }
       if (unhideKeys.size > 0) {
         setTimeout(() => {

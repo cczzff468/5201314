@@ -10,7 +10,7 @@ import { db } from '@/lib/db';
 import { isUserOnline, callSignalsFor } from '@/lib/server/online-bus';
 import {
   CALL_RING_TIMEOUT_MS, callToJson, directConvKey, ensureProfile, ensureWallet, groupConvKey,
-  listenConvKey, listenRoomJson, msgToJson, ok, sweepExpiredCards, sweepStaleListenRooms, sweepStaleCalls, wxDisplayAvatar, accountsOf, displayAvatarFor,
+  listenConvKey, listenRoomJson, msgToJson, ok, sweepExpiredCards, sweepStaleListenRooms, sweepStaleCalls, accountsOf, displayAvatarFor,
 } from '@/lib/server/online-core';
 
 export const dynamic = 'force-dynamic';
@@ -225,7 +225,7 @@ export async function GET(req: NextRequest): Promise<Response> {
     myCallIds.push(row.id);
     calls.push({
       call: callToJson(row),
-      from: { userId: otherId, nickname: other.nickname, avatar: wxDisplayAvatar(other) },
+      from: { userId: otherId, nickname: other.nickname, avatar: displayAvatarFor(other, 'wx') },
     });
   }
   // v143 信令缓冲：我参与的通话近 30s 内的信令（offer/answer/ICE；seq 去重交给客户端）

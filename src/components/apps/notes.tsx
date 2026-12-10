@@ -339,16 +339,24 @@ export default function NotesApp() {
   /** 永久删除（真删，二次确认） */
   function purgeByIds(ids: string[], confirmFirst: boolean) {
     const label = ids.length > 1 ? `${ids.length} 条备忘录` : `“${displayTitle(notes.find((n) => n.id === ids[0]) ?? { title: '备忘录' } as NoteRecord)}”`;
-    if (confirmFirst && !window.confirm(`永久删除${label}？此操作不可撤销。`)) return;
-    void (async () => {
-      try {
-        for (const id of ids) await localDB.delete('notes', id);
-        await reloadNotes();
-        showToast('已永久删除');
-      } catch {
-        /* 忽略 */
-      }
-    })();
+    // v4.9.36 应用内确认弹窗（同步函数内包一层）
+    const run = (): void => {
+      void (async () => {
+        try {
+          for (const id of ids) await localDB.delete('notes', id);
+          await reloadNotes();
+          showToast('已永久删除');
+        } catch {
+          /* 忽略 */
+        }
+      })();
+    };
+    if (!confirmFirst) {
+      run();
+      return;
+    }
+    void requestUserConfirm('永久删除', `永久删除${label}？此操作不可撤销。`, { confirmText: '删除', danger: true })
+      .then((okGo) => { if (okGo) run(); });
   }
 
   // ---------------- 渲染 ----------------

@@ -28,6 +28,8 @@ import {
   noteMatches,
   type FolderInfo,
 } from './notes-shared';
+// v4.9.36 应用内确认弹窗（沙箱 iframe 吞 window.confirm 根因修复）
+import { requestUserConfirm } from '@/lib/ios/web-agent';
 import {
   BottomToolbar,
   EmptyHint,
@@ -175,9 +177,10 @@ export function FoldersPage({
                       onClick={(e) => {
                         e.stopPropagation();
                         const f = folders.find((x) => x.id === r.id);
-                        if (f && window.confirm(`删除文件夹「${f.name}」？其中的备忘录将移回「备忘录」。`)) {
-                          onDeleteFolder(f);
-                        }
+                        if (!f) return;
+                        // v4.9.36 应用内确认弹窗
+                        void requestUserConfirm('删除文件夹', `删除文件夹「${f.name}」？其中的备忘录将移回「备忘录」。`, { confirmText: '删除', danger: true })
+                          .then((okGo) => { if (okGo) onDeleteFolder(f); });
                       }}
                       className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#ff3b30] text-white transition-transform active:scale-90"
                     >
@@ -289,9 +292,10 @@ export function FoldersPage({
                   onClick={() => {
                     const f = menuFolder;
                     setMenuFolder(null);
-                    if (window.confirm(`删除文件夹「${f.name}」？其中的备忘录将移回「备忘录」。`)) {
-                      onDeleteFolder(f);
-                    }
+                    if (!f) return;
+                    // v4.9.36 应用内确认弹窗
+                    void requestUserConfirm('删除文件夹', `删除文件夹「${f.name}」？其中的备忘录将移回「备忘录」。`, { confirmText: '删除', danger: true })
+                      .then((okGo) => { if (okGo) onDeleteFolder(f); });
                   }}
                   className="flex h-[50px] w-full items-center justify-center border-t border-black/[0.06] text-[16px] transition-colors active:bg-black/[0.04] dark:border-white/[0.07] dark:active:bg-white/[0.06]"
                   style={{ color: WARM_RED }}

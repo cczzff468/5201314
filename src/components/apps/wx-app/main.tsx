@@ -1855,6 +1855,7 @@ export function MainScreen({
     if (of) {
       const record = onlineFriendAsContact(of);
       return (
+        <>
         <FriendDetailPage
           friend={record}
           onBack={() => setPage('main')}
@@ -1886,14 +1887,37 @@ export function MainScreen({
           }
           onToast={showToast}
         />
+        {/* v4.9.36 机主令「点删除联系人不出现弹窗、点返回才出现」根因：本分支提前 return
+            绕过了根部的 delTarget 弹窗——删除确认补挂在本分支内，点击立即弹出。 */}
+        {delTarget && (
+          <FriendDeleteConfirmDialog
+            variant="wx"
+            peerName={displayNameOf(delTarget.contact)}
+            onCancel={() => setDelTarget(null)}
+            onConfirm={() => void confirmRemoveFriend()}
+          />
+        )}
+        </>
       );
     }
     return (
-      <OnlineFriendProfilePage
-        userId={onlineFriendId}
-        onBack={() => setPage('main')}
-        onOpenChat={(uid) => openOnlineChat('direct', uid)}
-      />
+      <>
+        <OnlineFriendProfilePage
+          userId={onlineFriendId}
+          onBack={() => setPage('main')}
+          onOpenChat={(uid) => openOnlineChat('direct', uid)}
+        />
+        {/* v4.9.36 机主令「点删除联系人不出现弹窗、点返回才出现」根因：onlineFriend 分支提前
+            return 绕过了根部的 delTarget 弹窗。本分支与上方 FriendDetailPage 分支统一补挂。 */}
+        {delTarget && (
+          <FriendDeleteConfirmDialog
+            variant="wx"
+            peerName={displayNameOf(delTarget.contact)}
+            onCancel={() => setDelTarget(null)}
+            onConfirm={() => void confirmRemoveFriend()}
+          />
+        )}
+      </>
     );
   }
   // v139 通话记录（微信通讯录 › 通话记录；未接/呼出/已接+时长，一键回拨）
