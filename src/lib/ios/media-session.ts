@@ -12,6 +12,9 @@
  *
  * 元数据随切歌/播放暂停实时刷新；进度经 setPositionState 告知系统（播放中 5s 校准一次）。
  * 全程静默失败：不支持 MediaSession 的环境只走通知通道，互不影响。
+ *
+ * v4.9.41 封面兑底：部分歌曲（现场版/B 站源等）无专辑封面时，系统媒体卡不留空，
+ * 改展 App 主屏图标（icon-3，与 PWA manifest/favicon 同源）——网易云无封面时也用自家 logo 卡片。
  */
 
 import { useMusic, mediaProxyUrl } from './music-store';
@@ -19,10 +22,14 @@ import { songAlbumText, songArtistText, songCover, type NcmSong } from './music-
 import { PLATFORM_FULL } from './music-multi';
 import { notifyIfHidden } from './local-notify';
 
-/** http 封面走同源流代理（规避 https 预览环境混合内容拦截，与 SongCoverImg 同口径） */
+/** App 主屏图标（无封面歌曲的媒体卡兑底，与 manifest/favicon 同源） */
+const APP_ICON = '/icons/app/icon-3-256.png';
+
+/** http 封面走同源流代理（规避 https 预览环境混合内容拦截，与 SongCoverImg 同口径）；
+ *  无封面歌曲用 App 图标兑底（sizes/mime 按实际资源填，系统据此选最优档） */
 function artworkOf(song: NcmSong): Array<{ src: string; sizes: string; type: string }> {
   const raw = songCover(song);
-  if (!raw) return [];
+  if (!raw) return [{ src: APP_ICON, sizes: '256x256', type: 'image/png' }];
   const url = raw.startsWith('http://') ? mediaProxyUrl(raw) : raw;
   return [{ src: url, sizes: '300x300', type: 'image/jpeg' }];
 }
@@ -96,7 +103,7 @@ function bindActionHandlers(): void {
   }
 }
 
-/** 后台切歌的网易云同款「正在播放」系统通知（同 tag 替换，前台静默不弹） */
+/** 后台切歌的网易云同款「正在播放」系统通知（同 tag 替换，前台静默不弹；无封面时同展 App 图标） */
 function notifySongChange(song: NcmSong): void {
   try {
     const cover = artworkOf(song)[0]?.src ?? '';

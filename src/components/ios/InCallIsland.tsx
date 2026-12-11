@@ -9,6 +9,13 @@
  * · AI 微信/QQ 通话（useGlobalCall 引擎 active 且非全屏）→ expand() 回全屏通话页；
  * · 联机真人 1v1（useOnlineCall active 且在小窗态）→ setPip(false) 回全屏通话页。
  *
+ * v4.9.41 胶囊内置「挂断」快捷钮（机主令「现在点击只回通话页，挂断要去通话页里点」）：
+ * 胶囊尾部红色小圆钮直挂，无需先进通话页。三类通话各自接真实收尾路径：
+ * · 联机 1v1 → hangup()（向对端发 end，双端同收尾）；
+ * · AI 通话 → engine.finishByReplacement()（三态映射：接通中=hangup 正常结束，幂等）；
+ * · 电话 App → setCallActive(false)（CallScreen 卸载守卫走与「通话页点挂断」完全相同的收尾：
+ *   通话卡片 + AI 续聊 + 记忆总结 + 对话存档）。胶囊主体点击仍回通话页。
+ *
  * 响铃阶段不显示（IncomingCallLayer 的来电横幅 z-94 已占岛）；群语音恒全屏无最小化态，不适用。
  * 层级 z-[81]（与音乐岛同层）：来电横幅 z-94/通知卡 z-93 都能盖住它；
  * 音乐岛可见时（边听歌边打电话）让位到堆叠下一槽位，互不遮挡。
@@ -16,6 +23,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion, type Transition } from 'framer-motion';
+import { PhoneOff } from 'lucide-react';
 import { useUI } from '@/lib/ios/store';
 import { useMusic } from '@/lib/ios/music-store';
 import { useGlobalCall } from '@/lib/ios/global-call';
@@ -126,27 +134,63 @@ export default function InCallIsland() {
     useUI.getState().switchToApp('phone');
   };
 
+  /** 胶囊内直挂（不动通话页）：三类通话各自接真实收尾路径，见文件头注释 */
+  const hangupNow = (): void => {
+    if (oActive) {
+      useOnlineCall.getState().hangup();
+      return;
+    }
+    if (gActive) {
+      // finishByReplacement 按当前阶段三态映射（接通中=hangup），与通话页挂断钮同一收尾，幂等
+      useGlobalCall.getState().engine?.finishByReplacement();
+      return;
+    }
+    // 电话 App：关 callActive → CallScreen 卸载守卫自动走「用户点挂断」同款完整收尾
+    useUI.getState().setCallActive(false);
+  };
+
   return (
     <AnimatePresence>
       {showing ? (
-        <motion.button
-          type="button"
+        <motion.div
           key="incall-island"
           initial={{ scale: 0.72, opacity: 0 }}
           animate={{ scale: 1, opacity: 1 }}
           exit={{ scale: 0.72, opacity: 0, transition: { duration: 0.18 } }}
           transition={SPRING}
           onClick={backToCall}
-          aria-label={`通话中 ${fmtDur(durSec)}，点击返回通话`}
+          role="button"
+          tabIndex={0}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              backToCall();
+            }
+          }}
+          aria-label={`通话中 ${fmtDur(durSec)}，点击返回通话，右端按钮挂断`}
           data-testid="incall-island"
-          className="pointer-events-auto absolute left-1/2 z-[81] flex cursor-pointer items-center justify-center gap-2 overflow-hidden bg-black text-white outline-none"
-          style={{ top, x: '-50%', width: 118, height: 33, borderRadius: 16.5 }}
+          className="pointer-events-auto absolute left-1/2 z-[81] flex cursor-pointer select-none items-center justify-center gap-2.5 overflow-hidden bg-black text-white outline-none"
+          style={{ top, x: '-50%', width: 152, height: 33, borderRadius: 16.5 }}
         >
           <Waveform active />
           <span className="text-[12.5px] font-medium leading-none tabular-nums tracking-wide text-white/95">
             {fmtDur(durSec)}
           </span>
-        </motion.button>
+          {/* 挂断快捷钮：红色圆钮 + 白色挂断图（与通话页挂断钮同色 #FF3B30）；
+              stopPropagation 避免触发胶囊主体的「返回通话」 */}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              hangupNow();
+            }}
+            aria-label="挂断当前通话"
+            data-testid="incall-island-hangup"
+            className="flex h-[25px] w-[25px] shrink-0 cursor-pointer items-center justify-center rounded-full bg-[#FF3B30] text-white transition-transform active:scale-90"
+          >
+            <PhoneOff className="h-3 w-3" strokeWidth={2.4} aria-hidden="true" />
+          </button>
+        </motion.div>
       ) : null}
     </AnimatePresence>
   );
