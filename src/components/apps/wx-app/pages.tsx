@@ -43,7 +43,7 @@ import { useAuth } from '@/lib/auth/store';
 import { useOnline } from '@/lib/online/store';
 import { onlineApi } from '@/lib/online/api';
 // v143 名片码头像用微信槽位兑底（与其它界面同口径）
-import { platformAvatar } from '@/lib/online/types';
+import { platformAvatar, platformName } from '@/lib/online/types';
 import { AvatarImg } from '../online/bubbles';
 // v141 收藏转发：转发面板（好友/群点选即发）
 import ForwardSheet, { isForwardable, type ForwardMsg } from '../online/forward-sheet';
@@ -151,6 +151,9 @@ export function NewFriendsPage({
                      *  v4.9.35 头像跟随平台（displayAvatar 服务端已按申请来源 App 兑底）；
                      *  已处理行保留为「添加历史」：已添加/已拒绝角标与 AI 好友申请同款 */
                     const st = row.r.status ?? 'pending';
+                    // v4.9.39 昵称跟平台（机主令「在微信里加的显示微信昵称，在QQ里加的显示QQ昵称」）：
+                    // 申请行展示名 = 申请人按申请来源 App 的槽位昵称（未设置回退全局昵称，不再是账号）
+                    const reqName = platformName(row.r.user, row.r.srcApp === 'qq' ? 'qq' : 'wx');
                     return (
                       <div
                         key={`onl-${row.r.id}`}
@@ -158,10 +161,10 @@ export function NewFriendsPage({
                         className="flex w-full items-center gap-3 border-b border-black/[0.05] px-4 py-2.5 text-left last:border-b-0 dark:border-white/[0.08]"
                       >
                         <span className="shrink-0">
-                          <WxAvatar src={row.r.user.displayAvatar || row.r.user.avatar} alt={row.r.user.nickname} size={42} />
+                          <WxAvatar src={row.r.user.displayAvatar || row.r.user.avatar} alt={reqName} size={42} />
                         </span>
                         <div className="min-w-0 flex-1">
-                          <p className="truncate text-[16px]">{row.r.user.nickname}</p>
+                          <p className="truncate text-[16px]">{reqName}</p>
                           <p className="mt-0.5 truncate text-[13px] text-black/40 dark:text-white/40">{row.r.message || '请求加你为好友'}</p>
                         </div>
                         {st === 'pending' ? (
@@ -176,7 +179,7 @@ export function NewFriendsPage({
                                 void onlineApi
                                   .friendRespond(row.r.id, true)
                                   .then(async () => {
-                                    showToast(`已同意 ${row.r.user.nickname} 的好友申请`);
+                                    showToast(`已同意 ${reqName} 的好友申请`);
                                     await refreshOnline();
                                     onOpenOnlineChat?.(row.r.user.userId);
                                   })
@@ -939,7 +942,7 @@ export function AddFriendPage({
   const onlineAuthed = phase === 'authed';
   const refreshOnline = useOnline((s) => s.refreshAll);
   const myOnlineNickname = useOnline((s) => s.me?.nickname ?? '');
-  const [onlineUsers, setOnlineUsers] = useState<Array<{ userId: string; nickname: string; avatar: string; signature: string; searchCode: string; account?: string; isFriend: boolean }>>([]);
+  const [onlineUsers, setOnlineUsers] = useState<Array<{ userId: string; nickname: string; wxNickname?: string; qqNickname?: string; avatar: string; signature: string; searchCode: string; account?: string; isFriend: boolean }>>([]);
   const [onlineLoading, setOnlineLoading] = useState(false);
   const [onlineSent, setOnlineSent] = useState<Set<string>>(new Set());
 
@@ -970,7 +973,7 @@ export function AddFriendPage({
   /* v143 真扫一扫：相机实时识别（jsQR）+ 相册上传 + 手输兑底；识别到 wxon: 名片码自动搜人加好友，
      普通文本/链接码展示内容（可复制/打开） */
   const [scanOpen, setScanOpen] = useState(false);
-  const [scanResult, setScanResult] = useState<Array<{ userId: string; nickname: string; avatar: string; signature: string; searchCode: string; account?: string; isFriend: boolean }>>([]);
+  const [scanResult, setScanResult] = useState<Array<{ userId: string; nickname: string; wxNickname?: string; qqNickname?: string; avatar: string; signature: string; searchCode: string; account?: string; isFriend: boolean }>>([]);
   const [scanSent, setScanSent] = useState<Set<string>>(new Set());
   /** 非名片码的扫码内容（文本/链接）展示卡 */
   const [scanText, setScanText] = useState('');
@@ -1136,15 +1139,18 @@ export function AddFriendPage({
               {!onlineLoading && onlineUsers.length > 0 && (
                 <div className="mt-1">
                   <p className="px-4 pb-1 pt-3 text-[13px] text-black/45 dark:text-white/45">玩家</p>
-                  {onlineUsers.map((u) => (
+                  {onlineUsers.map((u) => {
+                    // v4.9.39 昵称跟平台：微信里搜到的人优先显示 TA 的微信名（未设置回退全局昵称）
+                    const uname = platformName(u, 'wx');
+                    return (
                     <div
                       key={u.userId}
                       data-testid={`wx-add-online-${u.nickname}`}
                       className="flex w-full items-center gap-3 border-b border-black/[0.06] px-4 py-2.5 dark:border-white/[0.08]"
                     >
-                      <WxAvatar src={u.avatar} alt={u.nickname} size={44} />
+                      <WxAvatar src={u.avatar} alt={uname} size={44} />
                       <div className="min-w-0 flex-1">
-                        <p className="truncate text-[16px]">{u.nickname}</p>
+                        <p className="truncate text-[16px]">{uname}</p>
                         <p className="mt-0.5 truncate text-[12.5px] text-black/40 dark:text-white/40">
                           账号：{u.account || u.searchCode}
                           {u.signature ? ` · ${u.signature}` : ''}
@@ -1181,7 +1187,8 @@ export function AddFriendPage({
                         </button>
                       )}
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
               {!onlineLoading && !onlineAuthed && (
@@ -1291,9 +1298,9 @@ export function AddFriendPage({
                 <p className="mb-2 text-center text-[12px] font-medium text-[#07C160]">识别到联机名片</p>
                 {scanResult.map((u) => (
                   <div key={u.userId} className="flex items-center gap-3 border-b border-black/[0.06] py-3 dark:border-white/[0.08]">
-                    <AvatarImg src={u.avatar || undefined} name={u.nickname} size={46} />
+                    <AvatarImg src={u.avatar || undefined} name={platformName(u, 'wx')} size={46} />
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-[16px]">{u.nickname}</p>
+                      <p className="truncate text-[16px]">{platformName(u, 'wx')}</p>
                       <p className="mt-0.5 truncate text-[12.5px] text-black/40 dark:text-white/40">
                         账号：{u.account || u.searchCode}{u.signature ? ` · ${u.signature}` : ''}
                       </p>
