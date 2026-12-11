@@ -28,13 +28,13 @@ import { getContact, listContacts, ownerProfileFor } from './contacts-store';
 import { getActiveAccountFor } from './accounts';
 import { avatarFor, displayNameOf, socialNameOf, type ContactRecord } from '@/lib/contacts';
 import { pushChatNotification } from './island-notify';
-import { wxUnreads, qqUnreads } from '@/lib/unread-store';
+import { wxUnreads } from '@/lib/unread-store';
 import { isProactiveChatActive } from './proactive-msg';
 
 // ---------------- 类型 ----------------
 
-/** 邀请渠道：微信 / QQ */
-export type CoupleChannel = 'wx' | 'qq';
+/** 邀请渠道：微信（QQ 渠道已随 QQ App 下线） */
+export type CoupleChannel = 'wx';
 
 /** 亲密关系卡片数据（挂在消息 relcard 字段；仿 QQ 亲密关系卡） */
 export interface CoupleRelCardData {
@@ -134,7 +134,7 @@ export const COUPLE_CARD_EVENT = 'couple-card-inserted';
 export const COUPLE_STATE_EVENT = 'couple-state-changed';
 
 const STATE_KEY = 'couple-space:state'; // 无 wx-/qq- 前缀 → 全局作用域（不随账号切换）
-const CHAT_HIDDEN_KEY: Record<CoupleChannel, string> = { wx: 'wx-chat-hidden', qq: 'qq-chat-hidden' };
+const CHAT_HIDDEN_KEY: Record<CoupleChannel, string> = { wx: 'wx-chat-hidden' };
 
 // ---------------- 全局邀请元数据读写 ----------------
 
@@ -153,11 +153,11 @@ export function readInviteMeta(): CoupleInviteMeta {
         : null;
     return {
       partnerContactId: typeof inv?.partnerContactId === 'string' && inv.partnerContactId ? inv.partnerContactId : null,
-      partnerApp: inv?.partnerApp === 'wx' || inv?.partnerApp === 'qq' ? inv.partnerApp : null,
+      partnerApp: inv?.partnerApp === 'wx' ? inv.partnerApp : null,
       pendingInvite: okPending,
       invitedOnce: Array.isArray(inv?.invitedOnce)
         ? (inv?.invitedOnce as CoupleInviteHistory[]).filter(
-            (x) => x && typeof x.contactId === 'string' && (x.app === 'wx' || x.app === 'qq'),
+            (x) => x && typeof x.contactId === 'string' && x.app === 'wx',
           )
         : [],
     };
@@ -253,17 +253,16 @@ function patchCardInMsgs(channel: CoupleChannel, contactId: string, msgId: strin
 /** 灵动岛通知 + 未读角标（正在查看的会话不 bump，与主动消息口径一致） */
 function notifyCard(channel: CoupleChannel, contact: ContactRecord, body: string): void {
   try {
-    const notifyApp = channel === 'wx' ? ('wechat' as const) : ('qq' as const);
     pushChatNotification({
       sessionKey: `${channel}:${contact.id}`,
-      app: notifyApp,
+      app: 'wechat',
       title: displayNameOf(contact),
       avatar: avatarFor(contact, channel),
       body,
-      target: { app: notifyApp, contactId: contact.id },
+      target: { app: 'wechat', contactId: contact.id },
     });
     if (!isProactiveChatActive(channel, contact.id)) {
-      (channel === 'wx' ? wxUnreads : qqUnreads).bump(contact.id, 1);
+      wxUnreads.bump(contact.id, 1);
     }
   } catch {
     /* 通知失败静默 */
@@ -275,7 +274,7 @@ function sysRow(text: string): Record<string, unknown> {
 }
 
 function channelName(channel: CoupleChannel): string {
-  return channel === 'wx' ? '微信' : 'QQ';
+  return '微信';
 }
 
 async function myNameOf(channel: CoupleChannel): Promise<string> {
@@ -331,7 +330,7 @@ async function establishRelation(channel: CoupleChannel, contactId: string): Pro
   }
   try {
     const { memAddEventFragment } = await import('@/lib/memory');
-    const app = channel === 'wx' ? 'wx' : 'qq';
+    const app = channel;
     await memAddEventFragment(
       contactId,
       app,

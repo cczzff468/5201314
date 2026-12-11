@@ -528,9 +528,9 @@ export default function CoupleSpaceApp() {
                 {pickSheet === 'send' ? '选择渠道和要邀请的 AI 好友，TA 会稍后同意你的邀请' : '选择渠道和 AI 好友，TA 会稍后向你发起邀请'}
               </div>
 
-              {/* 渠道分段选择（用户邀请 AI 可选微信还是 QQ） */}
+              {/* 渠道分段选择（QQ 渠道已随 QQ App 下线，只剩微信） */}
               <div className="mt-4 grid grid-cols-2 gap-2">
-                {(['wx', 'qq'] as CoupleChannel[]).map((ch) => (
+                {(['wx'] as CoupleChannel[]).map((ch) => (
                   <button
                     key={ch}
                     type="button"
@@ -542,7 +542,7 @@ export default function CoupleSpaceApp() {
                         : 'bg-[#f3f3f5] dark:bg-zinc-900/70 text-[#4a4a52] dark:text-zinc-200 active:bg-[#ececef] dark:active:bg-zinc-900/80'
                     }`}
                   >
-                    {ch === 'wx' ? '通过微信邀请' : '通过QQ邀请'}
+                    通过微信邀请
                   </button>
                 ))}
               </div>

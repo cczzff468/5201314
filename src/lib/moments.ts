@@ -55,7 +55,7 @@ import { addAlbum } from '@/lib/ios/album-store';
 
 // ---------------- 统一数据模型（视图层） ----------------
 
-export type MomentPlatform = 'wx' | 'qq';
+export type MomentPlatform = 'wx';
 export type MomentAuthor = 'user' | 'char';
 
 export interface MomentLikeView {
@@ -162,14 +162,14 @@ export interface MomentNotice {
 }
 
 /** 平台中文标签（prompt/记忆标注用） */
-export const MOMENT_PLATFORM_LABEL: Record<MomentPlatform, string> = { wx: '朋友圈', qq: 'QQ动态' };
+export const MOMENT_PLATFORM_LABEL: Record<MomentPlatform, string> = { wx: '朋友圈' };
 
 function uid(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 9)}`;
 }
 
 function isMomentPlatform(v: unknown): v is MomentPlatform {
-  return v === 'wx' || v === 'qq';
+  return v === 'wx';
 }
 
 // ---------------- 底层存储适配（保持旧键旧形状，原位兼容） ----------------
@@ -293,7 +293,7 @@ interface QqRawPost {
   onlineSyncId?: unknown;
 }
 
-const PLATFORM_USER_NAMES: Record<MomentPlatform, string> = { wx: '', qq: '' };
+const PLATFORM_USER_NAMES: Record<MomentPlatform, string> = { wx: '' };
 
 let userNamesLoaded = false;
 
@@ -304,7 +304,6 @@ function loadUserNames(): void {
     const raw = kvGet<Partial<Record<MomentPlatform, string>>>(USER_NAMES_KEY);
     if (raw && typeof raw === 'object') {
       if (typeof raw.wx === 'string') PLATFORM_USER_NAMES.wx = raw.wx;
-      if (typeof raw.qq === 'string') PLATFORM_USER_NAMES.qq = raw.qq;
     }
   } catch {
     // 忽略
@@ -317,7 +316,7 @@ export function rememberMomentUserName(platform: MomentPlatform, name: string): 
   loadUserNames();
   PLATFORM_USER_NAMES[platform] = name;
   try {
-    kvSet(USER_NAMES_KEY, { wx: PLATFORM_USER_NAMES.wx, qq: PLATFORM_USER_NAMES.qq });
+    kvSet(USER_NAMES_KEY, { wx: PLATFORM_USER_NAMES.wx });
   } catch {
     // 忽略
   }
@@ -632,42 +631,11 @@ function loadNoticesSafe(platform: MomentPlatform): MomentNotice[] | null {
   }
 }
 
-/** QQ 空间首次打开收件箱时种一条官方欢迎消息（「官方」分类内容；微信无官方分类不种） */
-function seedOfficialNotice(platform: MomentPlatform, now: number): MomentNotice[] {
-  if (platform !== 'qq') return [];
-  return [
-    {
-      id: uid(),
-      platform,
-      kind: 'official',
-      actorName: 'QQ空间官方',
-      actorKind: 'char',
-      actorPeerId: null,
-      actorAvatar: null,
-      postId: '',
-      postAuthorName: '',
-      postSummary: '',
-      postImage: null,
-      content: '欢迎来到QQ空间！好友的新动态会实时更新在这里，去逛逛吧。',
-      createdAt: now - 60_000,
-      read: false,
-    },
-  ];
-}
-
-/** 读收件箱（新消息在前；QQ 首次读取自动种一条官方欢迎消息） */
+/** 读收件箱（新消息在前） */
 export function listMomentNotices(platform: MomentPlatform): MomentNotice[] {
   const existing = loadNoticesSafe(platform);
   if (existing !== null) return existing;
-  const seeded = seedOfficialNotice(platform, Date.now());
-  if (seeded.length > 0) {
-    try {
-      kvSet(noticesKey(platform), seeded);
-    } catch {
-      // 忽略
-    }
-  }
-  return seeded;
+  return [];
 }
 
 function saveNotices(platform: MomentPlatform, list: MomentNotice[]): void {
@@ -776,11 +744,11 @@ function isInteractionByPeer(
 
 /** 平台 → 记忆 App 标记（动态来源记忆的 app 字段：互通关闭时按平台过滤召回） */
 function platformApp(platform: MomentPlatform): MemApp {
-  return platform === 'wx' ? 'wx' : 'qq';
+  return 'wx';
 }
 
-/** 平台 → 完整 App 名（记忆/注入块标注「在哪个 App 发的」：朋友圈=微信、QQ动态=QQ空间，杜绝只写「朋友圈」时归属含糊） */
-const MOMENT_APP_FULL_LABEL: Record<MomentPlatform, string> = { wx: '微信朋友圈', qq: 'QQ空间' };
+/** 平台 → 完整 App 名（记忆/注入块标注「在哪个 App 发的」：朋友圈=微信） */
+const MOMENT_APP_FULL_LABEL: Record<MomentPlatform, string> = { wx: '微信朋友圈' };
 
 /**
  * 动态记忆里的绝对时间标注（「什么时间发的」）：M月D日 HH:mm；跨年补年份。
@@ -1979,7 +1947,7 @@ function agoLabelOf(ts: number): string {
  */
 function ownRecentPostsOf(peerId: string, limit = 6): { label: string; raw: string }[] {
   const out: { platform: MomentPlatform; content: string; createdAt: number }[] = [];
-  for (const platform of ['wx', 'qq'] as MomentPlatform[]) {
+  for (const platform of ['wx'] as MomentPlatform[]) {
     for (const p of listMomentPosts(platform)) {
       if (p.author !== 'char' || p.peerId !== peerId || p.repostOf) continue;
       out.push({ platform, content: p.content, createdAt: p.createdAt });
@@ -2001,7 +1969,7 @@ function ownRecentPostsOf(peerId: string, limit = 6): { label: string; raw: stri
  */
 function recentSelfTextsOf(peerId: string, limit = 8): string[] {
   const items: { text: string; createdAt: number }[] = [];
-  for (const platform of ['wx', 'qq'] as MomentPlatform[]) {
+  for (const platform of ['wx'] as MomentPlatform[]) {
     for (const p of listMomentPosts(platform)) {
       if (p.author === 'char' && p.peerId === peerId && p.repostOf) {
         items.push({ text: p.content, createdAt: p.createdAt });
@@ -2441,9 +2409,8 @@ export interface MomentTickDeps {
   apiConfig: ApiConfig;
   /** 全部联系人（真实名字；调度器异步加载传入） */
   contacts: ContactRecord[];
-  /** 机主展示名（wx/qq 平台各一个；空串跳过对应平台） */
+  /** 机主展示名（空串跳过平台） */
   wxUserName: string;
-  qqUserName: string;
 }
 
 let ticking = false;
@@ -2570,7 +2537,7 @@ async function drainInteractions(
       return true;
     };
     try {
-      const userName = item.platform === 'wx' ? deps.wxUserName : deps.qqUserName;
+      const userName = deps.wxUserName;
       // 传 contacts：legacy 数据的角色动态也能解析出 peerId（发帖人排除/记忆归属都依赖它；M2：用 fresh 列表）
       const post = listMomentPosts(item.platform, userName, freshContacts).find((p) => p.id === item.postId);
       if (!post) continue; // 已删除
@@ -2621,16 +2588,6 @@ async function drainInteractions(
             await aiCommentOnMoment({ apiConfig: deps.apiConfig, platform: item.platform, peer, post, userName });
             produced = true;
           }
-          // QQ 空间转发（新）：好友刷到你的动态，可能转发到 TA 的空间（带一句转发理由）；
-          // 只转用户的原创动态，转发会让原动态作者收到「空间消息·转发」通知。
-          // #42：转发概率读本平台设置（0-100 百分比，缺省 22），不再硬编码 22%
-          if (item.platform === 'qq' && post.author === 'user' && !post.repostOf && Math.random() < settings.repostProbability / 100) {
-            try {
-              if (await aiRepostMoment({ apiConfig: deps.apiConfig, platform: 'qq', peer, post, userName })) produced = true;
-            } catch {
-              // 转发失败不影响点赞/评论
-            }
-          }
         } catch (err) {
           // 单个角色失败不影响其他角色（是否重试由下方「整体零互动产生」判定统一兜住）
           console.warn('[moments] 单个角色互动失败', peer.name, err);
@@ -2660,12 +2617,12 @@ async function runAutoPosts(deps: MomentTickDeps, now: number): Promise<void> {
     /* kv 异常不拦发帖 */
   }
   const plan: { peer: ContactRecord; platform: MomentPlatform; cfg: MomentAutoCfg; hint?: string }[] = [];
-  for (const platform of ['wx', 'qq'] as MomentPlatform[]) {
+  for (const platform of ['wx'] as MomentPlatform[]) {
     const settings = getMomentsSettings(platform);
     if (!settings.autoPostEnabled) continue;
     const minMs = settings.minPostInterval * 60_000; // 分钟 → 毫秒
     const maxMs = settings.maxPostInterval * 60_000;
-    const userName = platform === 'wx' ? deps.wxUserName : deps.qqUserName;
+    const userName = deps.wxUserName;
     if (!userName) continue;
     for (const peer of peersForPlatform(deps.contacts, platform)) {
       // Task 38（1A）：出生静默期的分支角色暂不自动发帖（创建后 24h 内、或用户尚未主动聊过天）
@@ -2725,7 +2682,7 @@ async function runAutoPosts(deps: MomentTickDeps, now: number): Promise<void> {
   } catch {
     // 忽略
   }
-  const userName = pick.platform === 'wx' ? deps.wxUserName : deps.qqUserName;
+  const userName = deps.wxUserName;
   try {
     kvSet(aKey, now);
     await aiPostMoment({
@@ -2875,9 +2832,9 @@ export function buildMomentsChatBlock(args: {
   let allowed: MomentPlatform[] = [];
   try {
     const { share } = getMemSettings(contactId);
-    allowed = share ? ['wx', 'qq'] : app === 'wx' ? ['wx'] : app === 'qq' ? ['qq'] : [];
+    allowed = share ? ['wx'] : app === 'wx' ? ['wx'] : [];
   } catch {
-    allowed = ['wx', 'qq'];
+    allowed = ['wx'];
   }
   if (allowed.length === 0) return '';
   const posts: MomentPostView[] = [];
@@ -2999,7 +2956,7 @@ export function repairLegacyMomentData(): void {
   void (async () => {
     try {
       const contacts = await listContacts();
-      for (const platform of ['wx', 'qq'] as MomentPlatform[]) {
+      for (const platform of ['wx'] as MomentPlatform[]) {
         if (!hasLegacySelfReplyRaw(platform)) continue;
         persistMomentPosts(platform, listMomentPosts(platform, undefined, contacts));
       }
@@ -3027,7 +2984,7 @@ export async function stripMomentAvatarSnapshots(): Promise<void> {
     const contacts = await listContacts();
     if (contacts.length === 0) return;
     let changed = false;
-    for (const platform of ['wx', 'qq'] as MomentPlatform[]) {
+    for (const platform of ['wx'] as MomentPlatform[]) {
       const list = listMomentPosts(platform, undefined, contacts);
       let postsChanged = false;
       const nextPosts = list.map((p) => {
@@ -3127,7 +3084,6 @@ export async function repairMomentIdentityData(): Promise<void> {
     if (contacts.length === 0) return;
     // 1) 先清数据层的历史自评论/自点赞（评论没了 → 下一步对应的错误记忆碎片会被删除）
     stripSelfInteractionsFromPosts('wx', contacts);
-    stripSelfInteractionsFromPosts('qq', contacts);
     // 2) 记忆碎片逐条纠错
     // 多账号 v2：修复器横跨 wx/qq 两平台逐联系人重算，无单一 App 上下文，且只重写既有碎片文本
     // （不新建账号视角的记忆）→ 维持恒机主真名口径 ownerRealName()，不按账号切换
@@ -3135,10 +3091,9 @@ export async function repairMomentIdentityData(): Promise<void> {
     const realNameOf = new Map(contacts.map((c) => [c.id, c.name?.trim() || '']));
     const postsByPlatform: Record<MomentPlatform, MomentPostView[]> = {
       wx: listMomentPosts('wx', undefined, contacts),
-      qq: listMomentPosts('qq', undefined, contacts),
     };
     const findPost = (postId: string): MomentPostView | undefined =>
-      postsByPlatform.wx.find((p) => p.id === postId) ?? postsByPlatform.qq.find((p) => p.id === postId);
+      postsByPlatform.wx.find((p) => p.id === postId);
     for (const contact of contacts) {
       if (contact.kind === 'user') continue; // 记忆库都挂在角色（char/npc）名下
       const frags = listFragments(contact.id).filter((f) => f.source === 'moments');
@@ -3227,7 +3182,7 @@ export async function repairMomentIdentityData(): Promise<void> {
 export function purgeMomentsForContact(contactId: string): void {
   if (!contactId) return;
   try {
-    for (const platform of ['wx', 'qq'] as MomentPlatform[]) {
+    for (const platform of ['wx'] as MomentPlatform[]) {
       const list = listMomentPosts(platform);
       const hadPost = list.some((p) => p.author === 'char' && p.peerId === contactId);
       const hadInteraction = list.some((p) => p.likes.some((l) => l.peerId === contactId) || p.comments.some((c) => c.peerId === contactId));
@@ -3249,7 +3204,6 @@ export function purgeMomentsForContact(contactId: string): void {
     const q = loadQueueSafe().filter((x) => x.type !== 'reply' || x.peerId !== contactId);
     saveQueue(q);
     kvDel(attemptKey(contactId, 'wx'));
-    kvDel(attemptKey(contactId, 'qq'));
   } catch {
     // 忽略
   }

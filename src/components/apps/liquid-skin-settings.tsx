@@ -29,7 +29,6 @@ import type { BubbleAppId } from '@/lib/ios/bubble-style';
 
 const PLATFORM_META: Record<BubbleAppId, { name: string; accent: string }> = {
   wx: { name: '微信', accent: '#07C160' },
-  qq: { name: 'QQ', accent: '#0099FF' },
   sms: { name: '信息', accent: '#007AFF' },
 };
 

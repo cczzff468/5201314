@@ -7,7 +7,7 @@
  *   view='pip'（小窗化）/ view='hidden'（微信 AI 来电响铃中）时不可见；
  *   通话引擎（useChatCall）生命周期与 App 切换完全解耦 —— 退出聊天页 / 打开别的 App 电话不断；
  * - 悬浮小窗（z-[64]，对照用户截图）：微信 = 白色圆角卡 + 绿色电话图标 + 绿色时长；
- *   QQ = 白色圆角卡 + 蓝色带波电话图标 + 蓝色时长 + 底部麦克风/摄像头灰色图标条。
+ *   QQ = 白色圆角卡 + 蓝色带波电话图标 + 蓝色时长 + 底部麦克风/摄像头灰色图标条（QQ 皮肤已随 QQ App 下线）。
  *   点小窗回全屏通话页；可拖动；把小窗顶着左右边缘往里划（越过边缘再推进）才吸附隐藏，
  *   只露一条边缘；拖到边缘松手不隐藏，小窗停在边缘处照常显示；
  * - 边缘条：小窗被「往边缘里划」吸附后只显示一个边缘，点边缘恢复完整小窗（再次点小窗进全屏）。
@@ -16,7 +16,7 @@
 
 import { useEffect, useRef } from 'react';
 import dynamic from 'next/dynamic';
-import { MicOff, Phone, PhoneCall, Video, VideoOff } from 'lucide-react';
+import { Phone, Video } from 'lucide-react';
 import { formatCallDuration } from '@/lib/ios/chat-call';
 import { useCallSeconds, useGlobalCall } from '@/lib/ios/global-call';
 import { navigateToChatSession } from '@/lib/ios/island-notify';
@@ -33,10 +33,10 @@ const VideoCallScreen = dynamic(
   { ssr: false },
 );
 
-/** 小窗宽度（两皮肤一致）；高度：微信 82 / QQ 106（多一条底部图标栏） */
+/** 小窗宽度（两皮肤一致）；高度统一 82（QQ 小窗已随 QQ App 下线） */
 const PIP_W = 72;
 const PIP_RADIUS = 12;
-const pipHeightOf = (variant: 'wx' | 'qq' | 'phone'): number => (variant === 'qq' ? 106 : 82);
+const PIP_H = 82;
 /** 往边缘里面划：拖动中越过边缘再往里推 ≥该像素 → 吸附隐藏（只露一条边缘）。
  *  注意：只是拖到边缘松手不会隐藏，必须是「顶着边缘往里划」这个主动手势；
  *  阈值给足余量，避免贴边拖动时的轻微越界被误判成往里划 */
@@ -74,14 +74,14 @@ export default function GlobalCallLayer() {
     if (useGlobalCall.getState().pipPos) return;
     const el = rootRef.current;
     const w = el?.clientWidth ?? 390;
-    useGlobalCall.getState().setPipPos(clampPipPos(el, w - PIP_W - 12, 120, pipHeightOf(session.variant)));
+    useGlobalCall.getState().setPipPos(clampPipPos(el, w - PIP_W - 12, 120, PIP_H));
   }, [session, view, seq]);
 
   if (!session) return null;
   const variant = session.variant;
   const isVideo = session.media === 'video';
-  // 语音通话页只有 wx/qq 两皮肤；variant='phone' 仅用于视频（电话 App 视频走全局层），窄化给 VoiceCallScreen
-  const voiceVariant: 'wx' | 'qq' = variant === 'phone' ? 'wx' : variant;
+  // 语音通话页只有 wx 皮肤；variant='phone' 仅用于视频（电话 App 视频走全局层），窄化给 VoiceCallScreen
+  const voiceVariant: 'wx' = variant === 'phone' ? 'wx' : variant;
 
   return (
     <div ref={rootRef} className="pointer-events-none absolute inset-0" data-testid="global-call-layer">
@@ -118,15 +118,15 @@ export default function GlobalCallLayer() {
             multiApp={session.multiApp}
             onFollowup={session.onFollowup}
             onMinimize={() => useGlobalCall.getState().minimize()}
-            // 消息回复（Task 23 视频来电页新增，对照微信截图）：拒接来电并跳回微信/QQ 聊天会话
+            // 消息回复（Task 23 视频来电页新增，对照微信截图）：拒接来电并跳回微信聊天会话
             // （灵动岛通知同款导航总线：未打开时挂载后自动进会话，已打开时事件驱动立即打开）
             onMessageReply={
               variant === 'phone'
                 ? undefined
                 : () => {
                     const contactId = session.contact?.id;
-                    if (contactId) navigateToChatSession(variant === 'qq' ? 'qq' : 'wechat', contactId);
-                    else useUI.getState().switchToApp(variant === 'qq' ? 'qq' : 'wechat');
+                    if (contactId) navigateToChatSession('wechat', contactId);
+                    else useUI.getState().switchToApp('wechat');
                   }
             }
             onEnd={(r) => {
@@ -156,19 +156,6 @@ export default function GlobalCallLayer() {
           multiApp={session.multiApp}
           onFollowup={session.onFollowup}
           onMinimize={() => useGlobalCall.getState().minimize()}
-          // QQ 来电「消息回复」：通话页已先 call.reject()（拒接 +「已拒绝」卡片落盘），
-          // 这里切到 QQ App 并打开与该来电联系人的聊天会话（灵动岛通知同款导航总线：
-          // switchToApp + pending 导航——QQ 未打开时挂载后自动进会话，已打开时事件驱动立即打开；
-          // 旧实现传空函数，拒接后停在原界面什么都不发生）
-          onMessageReply={
-            voiceVariant === 'qq'
-              ? () => {
-                  const contactId = session.contact?.id;
-                  if (contactId) navigateToChatSession('qq', contactId);
-                  else useUI.getState().switchToApp('qq');
-                }
-              : undefined
-          }
           onEnd={(r) => {
             // 宿主直写通话卡片（聊天页卸载了也能落盘），随后清理全局会话
             const s = useGlobalCall.getState().session;
@@ -196,8 +183,8 @@ function CallPipWindow({
   media = 'voice',
   rootRef,
 }: {
-  variant: 'wx' | 'qq' | 'phone';
-  /** 通话媒体（Task 22）：video 小窗显示摄像机图标（绿/蓝同款配色） */
+  variant: 'wx' | 'phone';
+  /** 通话媒体（Task 22）：video 小窗显示摄像机图标 */
   media?: 'voice' | 'video';
   rootRef: React.RefObject<HTMLDivElement | null>;
 }) {
@@ -206,8 +193,7 @@ function CallPipWindow({
   const setPipPos = useGlobalCall((s) => s.setPipPos);
   const expand = useGlobalCall((s) => s.expand);
   const dock = useGlobalCall((s) => s.dock);
-  const pipH = pipHeightOf(variant);
-  const isQQ = variant === 'qq';
+  const pipH = PIP_H;
   const isVideo = media === 'video';
 
   /** 拖拽状态：起点 + 小窗原始位置 + 是否移动过（区分点击与拖动） */
@@ -278,25 +264,6 @@ function CallPipWindow({
       onPointerCancel={onPointerUp}
       onContextMenu={(e) => e.preventDefault()}
     >
-      {isQQ ? (
-        <div className="flex h-full flex-col">
-          <div className="flex flex-1 flex-col items-center justify-center gap-1">
-            {isVideo ? (
-              <Video className="h-[25px] w-[25px] text-[#0099FF]" strokeWidth={2.1} aria-hidden="true" />
-            ) : (
-              <PhoneCall className="h-[25px] w-[25px] text-[#0099FF]" strokeWidth={2.1} aria-hidden="true" />
-            )}
-            <span className="text-[15px] font-medium leading-none tabular-nums text-[#0099FF]" data-testid="qq-pip-duration">
-              {formatCallDuration(seconds)}
-            </span>
-          </div>
-          {/* 底部图标条（对照截图：灰色麦克风静音 / 摄像头关闭） */}
-          <div className="flex h-[26px] items-center justify-around border-t border-black/[0.06] bg-black/[0.035]">
-            <MicOff className="h-[12px] w-[12px] text-black/25" strokeWidth={2} aria-hidden="true" />
-            <VideoOff className={`h-[12px] w-[12px] ${isVideo ? 'text-[#0099FF]' : 'text-black/25'}`} strokeWidth={2} aria-hidden="true" />
-          </div>
-        </div>
-      ) : (
         <div className="flex h-full flex-col items-center justify-center gap-1">
           {isVideo ? (
             <Video className="h-[25px] w-[25px] text-[#07C160]" strokeWidth={2} aria-hidden="true" />
@@ -307,7 +274,6 @@ function CallPipWindow({
             {formatCallDuration(seconds)}
           </span>
         </div>
-      )}
     </div>
   );
 }

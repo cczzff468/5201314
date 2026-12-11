@@ -570,7 +570,7 @@ export async function buildGroupRecentBlock(contactId: string, userName: string)
     // 全是系统事件行/撤回的群跳过（无可读对话）
     const sections: BlockSection[] = groups
       .map(({ g, msgs }) => ({
-        header: `▶ ${g.app === 'qq' ? 'QQ群' : '微信群'}「${(g.name ?? '').trim() || '未命名群聊'}」：`,
+        header: `▶ 微信群「${(g.name ?? '').trim() || '未命名群聊'}」：`,
         lines: groupMsgLines(msgs),
       }))
       .filter((s) => s.lines.length > 0);

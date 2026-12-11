@@ -748,7 +748,7 @@ export const useSettings = create<SettingsState>((set, get) => ({
   bgKeepAlive: false,
   iconStyle: 'real',
   goodsImgStyle: 'cartoon',
-  bubbleStyle: { wx: { ...DEFAULT_BUBBLE_STYLE.wx }, qq: { ...DEFAULT_BUBBLE_STYLE.qq }, sms: { ...DEFAULT_BUBBLE_STYLE.sms } },
+  bubbleStyle: { wx: { ...DEFAULT_BUBBLE_STYLE.wx }, sms: { ...DEFAULT_BUBBLE_STYLE.sms } },
   bubbleSchemes: [],
   liquidSkin: defaultLiquidSkinConfig(),
   iosChatVer: defaultIosChatVerConfig(),
@@ -1431,7 +1431,7 @@ export const useSettings = create<SettingsState>((set, get) => ({
   },
 
   setIosChatVer: (app, ver) => {
-    if (app !== 'wx' && app !== 'qq') return; // v2.4.43：iOS 主题「新版」聊天页已全端删除，档位恒 old（此 setter 仅存档兼容）
+    if (app !== 'wx') return; // v2.4.43：iOS 主题「新版」聊天页已全端删除，档位恒 old（此 setter 仅存档兼容）
     const cur = get().iosChatVer;
     const next = normalizeIosChatVerConfig({ ...cur, [app]: ver });
     set({ iosChatVer: next });
@@ -2289,7 +2289,6 @@ export function useSystemDark(): boolean {
 export type AppId =
   | 'chat'
   | 'wechat'
-  | 'qq'
   | 'taobao'
   | 'phone'
   | 'photos'
@@ -2370,7 +2369,7 @@ interface UIState {
   /** 跨 App 跳转：电话 App 联系人详情点「信息」→ 打开信息 App 后自动进入该联系人会话（相当于添加好友），消费后置回 null */
   pendingChatContact: string | null;
   setPendingChatContact: (id: string | null) => void;
-  /** 跨 App 跳转：QQ 好友资料页「编辑资料」/ 微信好友详情页「朋友资料」→ 打开联系人 App 后直接进入该联系人的编辑页，消费后置回 null */
+  /** 跨 App 跳转：微信好友详情页「朋友资料」→ 打开联系人 App 后直接进入该联系人的编辑页，消费后置回 null */
   pendingContactEdit: string | null;
   setPendingContactEdit: (id: string | null) => void;
   /** 跨 App 跳转：世界书「绑定角色」名单为空的「去创建」→ 打开联系人 App 后直接进入对应类型的新建表单（恒为 char），消费后置回 null */

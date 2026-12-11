@@ -27,7 +27,7 @@ import { addressNameOf, displayNameOf, isFriendIn, type ContactRecord } from '..
 import { memRecallBlock, getMemSettings } from '../memory';
 import { cleanBubbleText, extractRichActionParts, type RichAction } from '../chat-rich';
 import { beginChatStream, isChatStreaming, type ChatPayloadMessage } from '../chat-stream-store';
-import { qqUnreads, wxUnreads } from '../unread-store';
+import { wxUnreads } from '../unread-store';
 import { useSettings } from './store';
 import { genId } from './db';
 import { listContacts, ownerRealNameFor } from './contacts-store';
@@ -180,8 +180,8 @@ export function ensureQuitHook(): void {
 /** 机主展示名缓存（每 App 独立，tick 时刷新；退群背景段同步读取用，未就绪时回退「机主」）。
  *  v2 per-app 账号：wx/qq 账号独立——会话联系人查不到时按各自 App 当前账号的「我」回退
  *  （cachedOwnerNames，ownerRealNameFor 解析：大号=机主、小号/匿名号=其档案名） */
-let cachedMeNames: { wx: string; qq: string } = { wx: '', qq: '' };
-let cachedOwnerNames: { wx: string; qq: string } = { wx: '', qq: '' };
+let cachedMeNames: { wx: string } = { wx: '' };
+let cachedOwnerNames: { wx: string } = { wx: '' };
 
 function meNameOf(app: GroupApp): string {
   return cachedMeNames[app] || cachedOwnerNames[app] || '机主';
@@ -204,12 +204,9 @@ export function refreshMeNameCache(contacts: ContactRecord[]): void {
     // 私信人设/退群背景/历史标注统一用称呼名指代机主，与聊天主链路同口径
     const mode = useSettings.getState().addressMode;
     const wxId = window.localStorage.getItem('wx-session-user-id');
-    const qqId = window.localStorage.getItem('qq-session-user-id');
     const wxHit = wxId ? contacts.find((c) => c.id === wxId && c.kind === 'user') : null;
-    const qqHit = qqId ? contacts.find((c) => c.id === qqId && c.kind === 'user') : null;
     cachedMeNames = {
       wx: wxHit ? addressNameOf(wxHit, mode) : '',
-      qq: qqHit ? addressNameOf(qqHit, mode) : '',
     };
   } catch {
     // 忽略
@@ -218,11 +215,6 @@ export function refreshMeNameCache(contacts: ContactRecord[]): void {
   void ownerRealNameFor('wx')
     .then((n) => {
       if (n) cachedOwnerNames.wx = n;
-    })
-    .catch(() => undefined);
-  void ownerRealNameFor('qq')
-    .then((n) => {
-      if (n) cachedOwnerNames.qq = n;
     })
     .catch(() => undefined);
 }
@@ -340,7 +332,7 @@ function restoreFlowGroup(st: QuitFlowState): Promise<void> {
   const p = (async () => {
     try {
       // 先挂群未读再恢复：宿主列表监听恢复事件刷新后，幽灵未读清理才不会把它当成列表外残留删掉
-      (st.app === 'wx' ? wxUnreads : qqUnreads).bump(`group:${st.gid}`, 1);
+      wxUnreads.bump(`group:${st.gid}`, 1);
       // 多账号 v2：拉回群落「机主加入了群聊」事件，名字按该群所属 App 的当前账号取「我」
       const owner = await ownerRealNameFor(st.app);
       restoreQuitGroup(st.snapshot, st.recentMsgs, { joinName: owner || '机主' });
@@ -475,7 +467,7 @@ function persistPrivateAiMsg(app: GroupApp, cid: string, msg: { id: string; cont
         // 忽略
       }
     }
-    (app === 'wx' ? wxUnreads : qqUnreads).bump(cid, 1);
+    wxUnreads.bump(cid, 1);
   } catch {
     // 忽略
   }
@@ -525,7 +517,7 @@ async function sendQuitDm(st: QuitFlowState, contacts: ContactRecord[]): Promise
   if (isChatStreaming(sKey)) return 'retry'; // 机主正和 TA 聊着（AI 回合中）：下一 tick 再试
 
   const meName = meNameOf(app);
-  const channel = app === 'wx' ? '微信' : 'QQ';
+  const channel = '微信';
   const npcExtra = buildNpcPromptExtra(contact, contacts);
   const share = getMemSettings(contact.id).share;
   const quitFact = st.kicked
@@ -613,11 +605,11 @@ async function sendQuitDm(st: QuitFlowState, contacts: ContactRecord[]): Promise
       // 灵动岛全局通知：AI 主动私信也弹（App 不打开也会推送；点击跳对应私聊）
       pushChatNotification({
         sessionKey: `${app}:${contact.id}`,
-        app: app === 'wx' ? 'wechat' : 'qq',
+        app: 'wechat',
         title: contact.name,
         avatar: contact.avatar ?? null,
         body: finalText,
-        target: app === 'wx' ? { app: 'wechat', contactId: contact.id } : { app: 'qq', contactId: contact.id },
+        target: { app: 'wechat', contactId: contact.id },
       });
       const cur2 = loadState(st.gid);
       if (cur2 && cur2.quitAt === quitAt && !cur2.dm.sentAt) {

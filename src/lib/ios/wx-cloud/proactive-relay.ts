@@ -40,7 +40,7 @@ export interface RelayResult {
  *  v4.7.0（机主令「只要是主动发信息的都让他也可以发到真机微信QQ里面」）：
  *  ①MCP 通道转发不再看绑定角色——通道在线就转发（手机端登录态丢了/换浏览器了也照转，
  *  通道服务端自己知道发谁）。relayBound 仅保留给③云端函数兑底链路。 */
-function relayTargetReady(_app: 'wx' | 'qq', _contactId: string): boolean {
+function relayTargetReady(_app: 'wx', _contactId: string): boolean {
   const st = wxCloudSnapshot();
   if (st.platform !== 'supabase' || !(st.supabase?.deployedAt ?? 0)) return false;
   return true;
@@ -48,11 +48,11 @@ function relayTargetReady(_app: 'wx' | 'qq', _contactId: string): boolean {
 
 /** ① MCP 三通道转发（v2.5.5 新增，不要求云端部署）：通道在线就逐条 imChannelSend
  *  （服务端发给最近联系人 = 真机上的机主）；任一条成功即算送达 */
-async function relayViaChannels(app: 'wx' | 'qq', texts: string[]): Promise<RelayResult> {
-  const kind: ImChannelKind = app === 'wx' ? 'weixin' : 'qq';
+async function relayViaChannels(app: 'wx', texts: string[]): Promise<RelayResult> {
+  const kind: ImChannelKind = 'weixin';
   try {
     const st = await fetchImChannelStatus(kind);
-    const online = kind === 'qq' ? Boolean(st?.running && st.gatewayReady) : Boolean(st?.running);
+    const online = Boolean(st?.running);
     if (!st || !online) return { ok: false, via: 'none', error: '通道未在线' };
     let sent = 0;
     for (const t of texts) {
@@ -67,7 +67,7 @@ async function relayViaChannels(app: 'wx' | 'qq', texts: string[]): Promise<Rela
 }
 
 /** ① 网关转发：op=send-active（网关在线时用；服务器侧零用户配额） */
-async function relayViaGateway(app: 'wx' | 'qq', texts: string[]): Promise<RelayResult> {
+async function relayViaGateway(app: 'wx', texts: string[]): Promise<RelayResult> {
   try {
     const r = await fetch(GW_URL, {
       method: 'POST',
@@ -87,7 +87,7 @@ async function relayViaGateway(app: 'wx' | 'qq', texts: string[]): Promise<Relay
 /** ② 云端函数转发：action=send-active（经 /api/cloud-deploy/supabase 同源代理）——
  *  仅云端轮询开着时兜底（停用=零配额语义）；v22 熔断冷却期直接跳过（云端也正在受限，
  *  烧请求注定失败——站内投递已保证，网关通道优先在上一步已试过） */
-async function relayViaCloud(app: 'wx' | 'qq', texts: string[]): Promise<RelayResult> {
+async function relayViaCloud(app: 'wx', texts: string[]): Promise<RelayResult> {
   const st = wxCloudSnapshot();
   const supa = st.supabase;
   if (!supa?.token || !supa.ref || !supa.secret) return { ok: false, via: 'cloud', error: '云端凭证不完整' };
@@ -115,7 +115,7 @@ async function relayViaCloud(app: 'wx' | 'qq', texts: string[]): Promise<RelayRe
  * （①MCP 通道在线即转发：定时/事件/自主/提醒/焦虑/情侣作息提醒全部走 deliverProactiveMsg，
  * 全部随转发）。返回结果仅供日志/调试；失败不影响站内投递（站内的消息照常落库上屏）。
  */
-export async function relayProactiveToRealDevice(app: 'wx' | 'qq', contactId: string, texts: string[]): Promise<RelayResult | null> {
+export async function relayProactiveToRealDevice(app: 'wx', contactId: string, texts: string[]): Promise<RelayResult | null> {
   try {
     if (!texts.length || !contactId) return null;
     // v2.5.12 单条截断 800 → 2000（平台消息长度安全垫；条数不设限——有多少条转发多少条）

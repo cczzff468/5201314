@@ -58,7 +58,6 @@ const TAGLINES: Record<AppId, string> = {
   reminders: '待办事项与提醒',
   files: '文件管理',
   wechat: '与好友保持联系',
-  qq: 'QQ，乐在沟通',
   contacts: '联系人管理',
   phone: '拨号与通话记录',
   settings: '系统设置',
@@ -96,7 +95,6 @@ const CATEGORY: Record<AppId, string> = {
   reminders: '效率',
   files: '实用工具',
   wechat: '社交',
-  qq: '社交',
   contacts: '实用工具',
   phone: '社交',
   settings: '实用工具',
@@ -121,7 +119,7 @@ const CATEGORY: Record<AppId, string> = {
 /** App 标签页分组（v2.4.39：补齐全部 App——机主反馈「有好几个APP都不显示」，
  *  美团/淘宝/情侣空间/拾光小屋/X论坛/阅读/记忆库 此前不在任何分组里，App 页看不到） */
 const GROUPS: { title: string; ids: AppId[] }[] = [
-  { title: '必装 App', ids: ['wechat', 'qq', 'chat', 'photos', 'camera', 'music', 'browser', 'weather'] },
+  { title: '必装 App', ids: ['wechat', 'chat', 'photos', 'camera', 'music', 'browser', 'weather'] },
   {
     title: '实用工具',
     ids: ['clock', 'calculator', 'notes', 'reminders', 'calendar', 'files', 'recorder', 'contacts', 'phone', 'worldbook', 'memory', 'reading', 'mcp'],

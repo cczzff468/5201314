@@ -131,7 +131,7 @@ export interface ChatCallReveal {
 }
 
 export interface UseChatCallOptions {
-  app: 'wx' | 'qq' | 'phone';
+  app: 'wx' | 'phone';
   /** 通话对端联系人（人设/音色来源；kind='user' 时对端不说话，仅保留聆听状态） */
   contact: ContactRecord | null;
   direction: 'out' | 'in';
@@ -256,7 +256,7 @@ function phaseWasConnected(endReason: ChatCallEndReason): boolean {
  * 陌生来电时：机主身份/记忆/跨App近况/世界书/朋友圈/多端感知全部不下发。
  */
 function phoneCallerUnknown(
-  app: 'wx' | 'qq' | 'phone',
+  app: 'wx' | 'phone',
   direction: 'in' | 'out',
   contact: { relationByAcc?: Record<string, string> | null } | null | undefined
 ): boolean {
@@ -269,8 +269,8 @@ function phoneCallerUnknown(
 }
 
 /** 拉黑状态读取（引擎内统一入口）：仅 wx/qq 有拉黑体系；phone（全局视频通话）与其余端返回 null=不拦 */
-function blockEntryOf(app: 'wx' | 'qq' | 'phone', contactId?: string | null): BlockEntry | null {
-  if (app !== 'wx' && app !== 'qq') return null;
+function blockEntryOf(app: 'wx' | 'phone', contactId?: string | null): BlockEntry | null {
+  if (app !== 'wx') return null;
   if (!contactId) return null;
   return loadBlock(app, contactId);
 }
@@ -747,7 +747,7 @@ export function useChatCall(opts: UseChatCallOptions): ChatCallApi {
     // 全程对话转写快照（空内容过滤）：随 onEnd 交宿主落聊天记录（微信/QQ 聊天页 + 电话存档）
     const transcript = chatLogRef.current.filter((m) => m.content.trim().length > 0);
     onEndRef.current({
-      direction: optsRef.current.app === 'wx' || optsRef.current.app === 'qq' ? direction : 'out',
+      direction: optsRef.current.app === 'wx' ? direction : 'out',
       endReason,
       connected,
       duration: secondsRef.current,

@@ -55,7 +55,7 @@ function previewOf(
  * 与原独立 App 需登录的门槛一致）。订阅 useOnline 单一数据源，SSE/轮询实时反映。
  * v140 头像跟随平台：app 槽位优先（微信里看微信头像、QQ 里看 QQ 头像）。
  */
-export function useOnlineEmbed(app: 'wx' | 'qq' = 'wx') {
+export function useOnlineEmbed(app: 'wx' = 'wx') {
   const phase = useAuth((s) => s.phase);
   const me = useOnline((s) => s.me);
   const friends = useOnline((s) => s.friends);
@@ -84,10 +84,6 @@ export function useOnlineEmbed(app: 'wx' | 'qq' = 'wx') {
     const groupSenderName = (m: OnlineMsg): string =>
       m.senderKind === 'user' ? onlineUserName(m.senderId, m.senderName, app) : m.senderName;
     for (const f of friends) {
-      // v146 聊天记录按渠道隔离：微信里加的好友会话只出现在微信、QQ 加的只出现在 QQ
-      // （一对好友一个会话流；来源 App 记在 Friendship.srcApp，老数据默认 wx）
-      const fApp = f.srcApp === 'qq' ? 'qq' : 'wx';
-      if (fApp !== app) continue;
       const key = directKey(me.userId, f.userId);
       // v146 不显示该聊天/删除该聊天：列表隐藏（新消息到达自动取消，微信同款语义）
       if (convSettings[key]?.hidden) continue;
