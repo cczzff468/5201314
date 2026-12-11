@@ -419,6 +419,77 @@ export function mcpAppByToolName(toolName: string): McpAppDef | undefined {
   return MCP_APPS.find((a) => a.toolName === toolName);
 }
 
+// ---------------- v4.9.43 工具名模糊归一（机主实测泄漏根因之二） ----------------
+
+/**
+ * 弱模型手写工具调用时经常把工具名抄错（机主实测泄漏形状：
+ * [mcd_mcd(action="order", item="双层吉士汉堡套餐,大份薯条,冰可乐", address="凡凡老地方")]——
+ * 名字少了个 p，写成 mcd_mcd）。调用不执行 → 卡片不发 → AI 嘴上说「点好了」全是空话。
+ * 本函数把这类近似名归一成注册表里的真名：
+ *  - 精确命中 → 原样返回；
+ *  - 剥掉手误前缀（mcd_/mc_/mp_…）后按 id 命中：mcd_mcd → mcp_mcd / mcd_weather → mcp_weather；
+ *  - 「id 双写」形态（mcd_mcd / weather_weather）取尾段按 id 命中；
+ *  - 与真名编辑距离 ≤ 1 的近似名（mcp_mds → mcp_mcd）。
+ * 归不出来的返回 null（调用方按未知处理）。只对 MCP 族做模糊——手机工具名近形词多，
+ * 模糊匹配误伤风险高，保持精确匹配不动。
+ */
+function levenshtein1(a: string, b: string): boolean {
+  if (a === b) return true;
+  const [short, long] = a.length <= b.length ? [a, b] : [b, a];
+  if (long.length - short.length > 1) return false;
+  // 一次遍历双指针判定 替换/插入/删除 ≤1
+  let i = 0;
+  let j = 0;
+  let diff = 0;
+  while (i < short.length && j < long.length) {
+    if (short[i] === long[j]) {
+      i++;
+      j++;
+      continue;
+    }
+    if (++diff > 1) return false;
+    if (short.length === long.length) {
+      i++;
+      j++;
+    } else {
+      j++; // 插入/删除：长串多走一格
+    }
+  }
+  return diff <= 1 && long.length - j <= 1;
+}
+
+export function resolveMcpToolName(name: string): string | null {
+  const n = String(name || '').trim().toLowerCase();
+  if (!n || !/^[a-z0-9_]+$/.test(n)) return null;
+  const exact = MCP_APPS.find((a) => a.toolName === n);
+  if (exact) return exact.toolName;
+  if (!/^m[a-z]*_/.test(n) && !n.startsWith('mcp')) {
+    // 不带 mcp 前缀的裸 id（weather(…)/mcd(…) 形态）也认——按 id 直配
+    const byBareId = MCP_APPS.find((a) => a.id === n);
+    if (byBareId) return byBareId.toolName;
+  }
+  // 手误前缀剥除：mcd_/mc_/mp_/cp_/pc_/pm_ → 剩余段按 id 配
+  const stripped = n.replace(/^(?:mcp|mcd|mc|mp|cp|pc|pm)_?/, '').replace(/^_+/, '');
+  const byId = MCP_APPS.find((a) => a.id === stripped);
+  if (byId) return byId.toolName;
+  // id 双写形态：mcd_mcd / weather_weather → 尾段按 id 配
+  const segs = n.split('_').filter(Boolean);
+  if (segs.length >= 2) {
+    const last = segs[segs.length - 1];
+    const byTail = MCP_APPS.find((a) => a.id === last);
+    if (byTail) return byTail.toolName;
+    // 前段按 id 配（mcd_order 这类：前段 mcd 命中，后段当动作词忽略）
+    const head = segs[0];
+    const byHead = MCP_APPS.find((a) => a.id === head);
+    if (byHead && head.length >= 3) return byHead.toolName;
+  }
+  // 编辑距离 ≤ 1 全名近似（mcp_mds → mcp_mcd）
+  for (const a of MCP_APPS) {
+    if (levenshtein1(n, a.toolName)) return a.toolName;
+  }
+  return null;
+}
+
 /** 分类中文名 */
 export const MCP_CATEGORY_LABELS: Record<McpCategory, string> = {
   food: '餐饮点餐',

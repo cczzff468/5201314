@@ -58,7 +58,16 @@
  *    前置方括号标签连同调用一起剥除，与裸 JSON 走同一条提取/剥除/扣留链路。
  *  - 形状 G 冒号分隔：工具名与参数对象之间隔一个冒号——searchRealContact:{"name":"妍妍"}。
  *    toolNamePrefixOf 新增冒号识别（'(' 与 ':' 同为合法分隔），提取/剥除/半截判定同步受益。
+ * v6.1 形状 H + 工具名模糊归一（机主实测泄漏「[mcd_mcd(action="order", item="双层吉士汉堡套餐,大
+ * 薯条,冰可乐", address="凡凡老地方")]原样进气泡，AI 还嘴上说点好了」双根因）：
+ *   - 形状 H：方括号包裹的括号实参调用（v5.0 已用 G 指冒号分隔形状，此版顺延为 H），无任何前缀标签——[mcd_mcd(action=…)]。
+ *     连同方括号整体提取/剥除，绝不残留孤立的「[]」；
+ *   - 工具名抄错（mcd_mcd 少个 p）旧版 isKnownToolName 不认 → 整段不命中 → 泄漏。
+ *     本版经 mcp-registry.resolveMcpToolName 模糊归一：mcd_mcd/mcd_weather/weather_weather
+ *     都归到真名，提取出的调用名一律归一后交给执行层（phone-tools execWebTool 同步归一双保险）。
  */
+
+import { resolveMcpToolName } from './mcp-registry';
 
 /** 工具名全集（与 phone-tools TOOL_CAPS 全量同步；v2.3.0 共 52 个 + 第二十九轮 7 个感知/浏览器工具）
  *  v3.0（机主令「彻底删除原生打开 App」）：openScreen/openRealApp/openApp 从提取清单移除
@@ -76,7 +85,11 @@ export const TOOL_NAME_SET = new Set(TOOL_NAME_RE_SRC.split('|'));
  *  工具调用提取路径一进就崩，模型手写调用的文本兜底提取从不生效（泄漏链路的一环）。
  *  本意是查静态集合：TOOL_NAME_SET.has(name)。 */
 export function isKnownToolName(name: string): boolean {
-  return TOOL_NAME_SET.has(name) || /^mcp_[a-z0-9_]+$/i.test(name);
+  if (TOOL_NAME_SET.has(name)) return true;
+  if (/^mcp_[a-z0-9_]+$/i.test(name)) return true;
+  // v6.1 近似名也算已知（mcd_mcd 这类手误）——形状匹配关口放行，
+  // 提取层负责把名字归一成真名再交给执行层。
+  return resolveMcpToolName(name) != null;
 }
 
 /** 单个 {...} 片段的最大扫描跨度（防极端长文本死循环） */
@@ -850,6 +863,19 @@ function findParenCallSpans(text: string): CallSpanInfo[] {
       const afterM = /^\s*[】\]]/.exec(text.slice(end + 1));
       if (afterM) stop = end + afterM[0].length;
     }
+    // v6.1 形状 H：无标签的方括号包裹 [mcd_mcd(action="order", item="…")]（机主实测
+    // 泄漏形状）：名字直接跟在 '[' 后（至多隔空白）、闭括号后紧跟 ']'/'】' →
+    // 连方括号一起吞（否则剥除后正文里残留孤立的「[]」）。
+    if (!labelM) {
+      const openM = /[【[]\s*$/.exec(before);
+      if (openM) {
+        const closeM = /^\s*[】\]]/.exec(text.slice(end + 1));
+        if (closeM) {
+          start = m.index - openM[0].length;
+          stop = end + closeM[0].length;
+        }
+      }
+    }
     infos.push({ start, end: stop, call: { name: fn, args } });
     re.lastIndex = stop + 1;
   }
@@ -945,10 +971,13 @@ export function extractJsonToolCalls(text: string): Array<{ name: string; args: 
     return out;
   const seen = new Set<string>();
   for (const { call } of allCallSpans(text)) {
-    const key = `${call.name}:${JSON.stringify(call.args)}`;
+    // v6.1 工具名归一：提取出的调用必须能被执行层认出来——mcd_mcd 这类手误名
+    // 归一成 mcp_mcd（手机工具名本就精确命中，不受影响）。
+    const canonical = TOOL_NAME_SET.has(call.name) ? call.name : (resolveMcpToolName(call.name) ?? call.name);
+    const key = `${canonical}:${JSON.stringify(call.args)}`;
     if (!seen.has(key)) {
       seen.add(key);
-      out.push(call);
+      out.push({ name: canonical, args: call.args });
     }
   }
   return out;
@@ -1123,6 +1152,12 @@ export function stripTrailingPartialToolJson(text: string): string {
       const before = text.slice(Math.max(0, pm.index - 30), pm.index);
       const labelM = /[【[]\s*(?:工具调用|MCP工具|MCP调用|调用工具|MCP|mcp工具|mcp调用|mcp)\s*[:：]\s*$/.exec(before);
       if (labelM) cutAt = pm.index - labelM[0].length;
+      // v6.1 形状 H 尾巴：无标签方括号半截 [mcd_mcd(item="双层吉… —— '[' 与名字直接
+      // 紧贴时连同一起切（不切的话剥除后残留孤 '['）。
+      if (!labelM) {
+        const openChar = text.slice(Math.max(0, cutAt - 1), cutAt);
+        if (openChar === '[' || openChar === '【') cutAt -= 1;
+      }
       return text.slice(0, cutAt).replace(/[ \t]+$/, '').trimEnd();
     }
   }
