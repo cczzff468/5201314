@@ -2814,7 +2814,10 @@ export function MainScreen({
               <WxMenuRow
                 first
                 label="游戏"
-                onClick={() => showToast('「游戏」暂未开放')}
+                onClick={() => {
+                  // v4.9.44 微信发现-游戏：直进跳一跳（小游戏中心；斗地主在主屏第 4 页）
+                  useUI.getState().switchToApp('jumpjump');
+                }}
                 icon={retro ? <RetroIc tone={RETRO_ICON_TONES.games}><RtWGames /></RetroIc> : <WxIcGames />}
               />
             </div>

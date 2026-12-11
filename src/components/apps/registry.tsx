@@ -33,6 +33,8 @@ import {
     BookOpen,
   Blocks,
   Globe,
+  Gamepad2,
+  Spade,
   } from 'lucide-react';
 import type { AppId, IconStyle } from '@/lib/ios/store';
 import { selectResolvedTheme, useSettings, useSystemDark } from '@/lib/ios/store';
@@ -120,6 +122,9 @@ const ReadingApp = dynamic(() => import('./reading/ReadingApp'), {
 });
 // 审核 App（账号系统管理员后台：仅 admin 可见——可见性过滤在 HomeScreen 渲染层）
 const ReviewApp = dynamic(() => import('./review'), { ssr: false, loading: () => <AppSplash appId="review" /> });
+// v4.9.44 联机游戏：跳一跳 + 斗地主
+const JumpJumpApp = dynamic(() => import('./jump-jump'), { ssr: false, loading: () => <AppSplash appId="jumpjump" /> });
+const DouDizhuApp = dynamic(() => import('./ddz'), { ssr: false, loading: () => <AppSplash appId="ddz" /> });
 // v132 联机：真实用户社交（好友/建群拉 AI/联机红包/一起听）
 
 export interface AppMeta {
@@ -567,6 +572,20 @@ const APP_DEFS: AppDef[] = [
     glyph: <ShieldCheck className={GLYPH_CLASS} strokeWidth={GLYPH_STROKE} />,
     component: ReviewApp,
   },
+  {
+    id: 'jumpjump',
+    name: '跳一跳',
+    image: '/icons/jumpjump.png',
+    glyph: <Gamepad2 className={GLYPH_CLASS} strokeWidth={GLYPH_STROKE} />,
+    component: JumpJumpApp,
+  },
+  {
+    id: 'ddz',
+    name: '斗地主',
+    image: '/icons/ddz.png',
+    glyph: <Spade className={GLYPH_CLASS} strokeWidth={GLYPH_STROKE} />,
+    component: DouDizhuApp,
+  },
 ];
 
 /** appId → 真实图标原图路径（有 image 字段的 App），供卡片底色场景（AppIconTile）复用 */
@@ -728,6 +747,8 @@ const APP_IMPORTERS: Record<AppId, () => Promise<unknown>> = {
   reading: () => import('./reading/ReadingApp'),
   mcp: () => import('./mcp-app'),
   review: () => import('./review'),
+  jumpjump: () => import('./jump-jump'),
+  ddz: () => import('./ddz'),
 };
 
 /** 预载指定 App 的 chunk（幂等、失败静默）：图标按下/悬停时调用 */
