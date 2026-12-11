@@ -16,6 +16,10 @@ const syncState = globalThis as unknown as {
   __listenSyncLast?: { songId: string; isPlaying: boolean; position: number; at: number };
   __listenSyncTimer?: ReturnType<typeof setInterval> | null;
   __listenSyncRoom?: string | null;
+  /** v4.9.38 回声抑制：刚应用完对端推送的房间态时刻（此窗口内不把应用结果再上报） */
+  __listenApplyingAt?: number;
+  /** v4.9.38 音乐库订阅卸载器（安装时挂、卸载时清） */
+  __listenSyncMusicUnsub?: (() => void) | null;
 };
 
 /** 上报当前播放状态（防抖 900ms；song 变化立即上报）。
@@ -79,6 +83,8 @@ function applyRoomState(room: OnlineListenRoom | null): void {
   ) {
     return;
   }
+  // v4.9.38 回声抑制：应用对端态会触发音乐库订阅，订阅在窗口内不把应用结果再上报
+  syncState.__listenApplyingAt = Date.now();
   const st = useMusic.getState();
   const songId = Number(room.songId || 0);
   // 1) 切歌
@@ -111,7 +117,51 @@ function applyRoomState(room: OnlineListenRoom | null): void {
 
 let installed = false;
 
-/** 安装一起听同步处理器（listen-page 挂载时调用） */
+/** v4.9.38 音乐库变更自动上报（机主令「我们换歌/前进后退/打开关闭播放，对方也要跟随我们」）：
+ *  订阅 useMusic——换歌 / 播放暂停 / 进度跳变（上一首下一一首/拖进度/自动连播都触发）即上报；
+ *  自然播放推进（每步 ≤1s）不算；应用对端态后的 2.6s 回声抑制窗口内不报（防 A→B→A 循环）。 */
+function isSignificantMusicChange(
+  prev: { current: { id: number | string } | null; playing: boolean; position: number },
+  st: { current: { id: number | string } | null; playing: boolean; position: number },
+): boolean {
+  const songId = st.current ? String(st.current.id) : '';
+  const prevSongId = prev.current ? String(prev.current.id) : '';
+  if (songId !== prevSongId) return true; // 换歌（上下一首/点歌/自动连播）
+  if (st.playing !== prev.playing) return true; // 播放/暂停（打开/关闭歌曲）
+  if (!st.current || !prev.current) return false;
+  return Math.abs(st.position - prev.position) > 2.5; // 手动拖进度 / seek
+}
+
+function installMusicWatcher(): () => void {
+  /** 换歌上报延迟器：换歌瞬间播放器的 position 还是旧歌的进度（归零稍滞后）——
+   *  延 600ms 等进度归零后再报，对端跟随的锚点才是新歌的真实位置 */
+  let songChangeTimer: ReturnType<typeof setTimeout> | null = null;
+  const unsub = useMusic.subscribe((st, prev) => {
+    const room = useOnline.getState().listenRoom;
+    if (!room || room.status !== 'active') return;
+    if (syncState.__listenApplyingAt && Date.now() - syncState.__listenApplyingAt < 2600) return; // 回声抑制
+    const songId = st.current ? String(st.current.id) : '';
+    const prevSongId = prev.current ? String(prev.current.id) : '';
+    if (songId !== prevSongId) {
+      if (songChangeTimer) clearTimeout(songChangeTimer);
+      songChangeTimer = setTimeout(() => {
+        songChangeTimer = null;
+        reportListenState(true);
+      }, 600);
+      return;
+    }
+    if (!isSignificantMusicChange(prev, st)) return;
+    reportListenState(true);
+  });
+  return () => {
+    if (songChangeTimer) clearTimeout(songChangeTimer);
+    songChangeTimer = null;
+    unsub();
+    syncState.__listenApplyingAt = 0;
+  };
+}
+
+/** 安装一起听同步处理器（OnlineGlobalLayer 登录后常驻安装；listen-page 退役后唯一入口） */
 export function installListenSync(): () => void {
   if (installed) return () => undefined;
   installed = true;
@@ -119,9 +169,12 @@ export function installListenSync(): () => void {
     if (!room) return;
     applyRoomState(room);
   });
+  syncState.__listenSyncMusicUnsub = installMusicWatcher();
   return () => {
     installed = false;
     setListenStateHandler(null);
+    syncState.__listenSyncMusicUnsub?.();
+    syncState.__listenSyncMusicUnsub = null;
   };
 }
 

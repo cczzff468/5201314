@@ -449,6 +449,11 @@ model OnlineProfile {
   /// v136 批次四：正在听的歌「歌名|歌手」（好友列表/聊天页展示；nowPlayingAt 60s 内有效）
   nowPlaying   String    @default("")
   nowPlayingAt DateTime?
+  /// v4.9.38 真实距离（联机一起听）：授权位置后才写入（仅用于双方计算相距公里数；
+  /// locSharedAt 非空 = 已授权；撤回授权清空三字段）
+  lat          Float?
+  lng          Float?
+  locSharedAt  DateTime?
   lastSeenAt DateTime @default(now())
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt

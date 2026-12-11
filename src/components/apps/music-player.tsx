@@ -249,6 +249,8 @@ export function MusicPlayer() {
   const [showQuickInput, setShowQuickInput] = useState(false);
   const [quickText, setQuickText] = useState('');
   const [showTgRecord, setShowTgRecord] = useState(false);
+  // v4.9.38 真实距离授权弹窗（联机一起听；进会话自动弹一次，点距离文案可再开）
+  const [locSheet, setLocSheet] = useState(false);
   // 重新匹配入口打开时，邀请面板标题切换
   const [inviteTitle, setInviteTitle] = useState('邀请一起听');
   // 一起听进入时默认显示音乐界面；用户手动切换后以手动值为准（chatOverride=null 表示跟随默认）
@@ -321,6 +323,16 @@ export function MusicPlayer() {
     () => (onlineRoomId ? mapRoomMsgs(onlineRoomMsgs, onlineMyId) : togetherMsgs),
     [onlineRoomId, onlineRoomMsgs, onlineMyId, togetherMsgs],
   );
+  // v4.9.38 真实距离授权：进联机一起听会话且我未授权 → 自动弹一次（每房间一次）；
+  // 双方各自在自己的设备上弹（机主令「要添加一个授权弹窗，双方都授权才可以」）
+  const meLocShared = useOnline((s) => !!(s.me && (s.me.locShared === true || s.me.locSharedAt != null)));
+  const locAskedRoomRef = useRef('');
+  useEffect(() => {
+    if (!onlineRoomId || meLocShared) return;
+    if (locAskedRoomRef.current === onlineRoomId) return;
+    locAskedRoomRef.current = onlineRoomId;
+    setLocSheet(true);
+  }, [onlineRoomId, meLocShared]);
 
   if (!current) {
     return (
@@ -416,7 +428,12 @@ export function MusicPlayer() {
   );
 
   const togetherHead = together ? (
-    <TogetherHead session={togetherLive ?? together} msgs={tgViewMsgs} showBubbles={!showChat} />
+    <TogetherHead
+      session={togetherLive ?? together}
+      msgs={tgViewMsgs}
+      showBubbles={!showChat}
+      onLocAuth={() => setLocSheet(true)}
+    />
   ) : null;
   // 歌曲操作面板「正在一起听」格子展示的双头像（在一起听时才传）
   const tgAvatars = together
@@ -487,7 +504,7 @@ export function MusicPlayer() {
           {/* 顶部不再有「音乐界面」胶囊（第十四轮反馈）：切回音乐视图走底部 tab */}
           <PlayerTopBar onClose={close} light onMenu={openTgMenu} dense />
           {/* 双头像 + 相距/累计时长（红色计时徽章已按第十五轮反馈删除） */}
-          <TogetherHead session={togetherLive ?? together} msgs={tgViewMsgs} showBubbles={false} />
+          <TogetherHead session={togetherLive ?? together} msgs={tgViewMsgs} showBubbles={false} onLocAuth={() => setLocSheet(true)} />
           {/* 正在听的歌：歌名+歌手+关注 | 红心热度 + 播放列表（参考截图样式） */}
           <div className="flex items-end justify-between gap-3 px-5 pb-2.5 pt-2">
             <div className="min-w-0 flex-1">
@@ -616,6 +633,9 @@ export function MusicPlayer() {
         {showTgRecord && (
           <TgRecordSheet session={together!} msgs={tgViewMsgs} onClose={() => setShowTgRecord(false)} />
         )}
+
+        {/* v4.9.38 真实距离授权弹窗（聊天态） */}
+        <LocationAuthSheet open={locSheet} onClose={() => setLocSheet(false)} onToast={setMoreToast} />
 
         {moreToast && (
           <div className="pointer-events-none absolute bottom-24 left-1/2 z-[80] -translate-x-1/2 rounded-full bg-white/20 px-4 py-1.5 text-[12px] text-white backdrop-blur">
@@ -911,6 +931,9 @@ export function MusicPlayer() {
       {showTgRecord && (
         <TgRecordSheet session={together} msgs={tgViewMsgs} onClose={() => setShowTgRecord(false)} />
       )}
+
+      {/* v4.9.38 真实距离授权弹窗（音乐唱片视图） */}
+      <LocationAuthSheet open={locSheet} onClose={() => setLocSheet(false)} onToast={setMoreToast} />
 
       {moreToast && (
         <div className="pointer-events-none absolute bottom-24 left-1/2 z-[80] -translate-x-1/2 rounded-full bg-white/20 px-4 py-1.5 text-[12px] text-white backdrop-blur">
@@ -1605,11 +1628,14 @@ function TogetherHead({
   session,
   msgs,
   showBubbles = false,
+  onLocAuth,
 }: {
   session: TogetherSessionLike;
   /** 一起听消息（音乐视图下取 TTL 内双方全部消息，头像下堆叠气泡，每条 10 秒后各自消失） */
   msgs?: TogetherMsgLike[];
   showBubbles?: boolean;
+  /** v4.9.38 联机会话：未授权真实距离时点击距离文案弹授权弹窗 */
+  onLocAuth?: () => void;
 }) {
   const loginUid = useMusic((s) => s.loginUid);
   const loginAvatar = useMusic((s) => s.loginAvatar);
@@ -1703,38 +1729,71 @@ function TogetherHead({
           第三十八轮 mt-[14px]→mt-[8px] 再上移 6px（用户「往上移一点点」），
           耳机线尾渐变同步收紧（y2 43→40，容器 y≈72 已完全透明），时长行上缘（y≈76）不相交 */}
       <p className={`mt-[8px] text-[11px] text-white/70 ${hasBubble ? 'invisible' : 'visible'}`}>
-        相距{' '}
-        {distEditing ? (
-          <input
-            ref={distInputRef}
-            value={distDraft}
-            onChange={(e) => setDistDraft(e.target.value)}
-            onBlur={commitDist}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') commitDist();
-              if (e.key === 'Escape') setDistEditing(false);
-            }}
-            inputMode="numeric"
-            aria-label="自定义距离（公里）"
-            data-testid="music-tg-dist-input"
-            className="w-14 rounded-[4px] border border-white/30 bg-white/15 px-1 text-center text-[11px] tabular-nums text-white outline-none"
-          />
-        ) : (
-          <button
-            type="button"
-            onClick={() => {
-              setDistDraft(String(session.distanceKm));
-              setDistEditing(true);
-            }}
-            aria-label="点击自定义距离"
-            title="点击自定义距离"
-            data-testid="music-tg-dist"
-            className="leading-none tabular-nums active:opacity-60"
-          >
-            {session.distanceKm}
-          </button>
-        )}{' '}
-        公里 · 一起听了 {durText}
+        {/* v4.9.38 联机一起听真实距离：双方都授权 → 真实公里数（不可自定义）；未都授权 → 点击授权弹窗；
+            AI 会话照旧虚构距离 + 点击自定义（第三十八轮自定义距离保留在 AI 侧） */}
+        {session.online
+          ? session.online.loc === 'both' && session.distanceKm != null
+            ? (
+              <>
+                相距{' '}<span className="tabular-nums" data-testid="music-tg-dist">{session.distanceKm}</span>{' '}公里
+              </>
+            )
+            : session.online.loc === 'me'
+              ? (
+                <button
+                  type="button"
+                  onClick={onLocAuth}
+                  aria-label="位置已授权，等对方也授权"
+                  data-testid="music-tg-dist"
+                  className="leading-none text-white/70 underline decoration-white/30 underline-offset-2 active:opacity-60"
+                >
+                  已授权位置 · 等对方开启后显示真实距离
+                </button>
+              )
+              : (
+                <button
+                  type="button"
+                  onClick={onLocAuth}
+                  aria-label="授权后显示真实距离"
+                  data-testid="music-tg-dist"
+                  className="leading-none text-emerald-300 underline decoration-emerald-300/40 underline-offset-2 active:opacity-60"
+                >
+                  点击授权 · 显示真实距离
+                </button>
+              )
+          : distEditing
+            ? (
+              <input
+                ref={distInputRef}
+                value={distDraft}
+                onChange={(e) => setDistDraft(e.target.value)}
+                onBlur={commitDist}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') commitDist();
+                  if (e.key === 'Escape') setDistEditing(false);
+                }}
+                inputMode="numeric"
+                aria-label="自定义距离（公里）"
+                data-testid="music-tg-dist-input"
+                className="w-14 rounded-[4px] border border-white/30 bg-white/15 px-1 text-center text-[11px] tabular-nums text-white outline-none"
+              />
+            )
+            : (
+              <button
+                type="button"
+                onClick={() => {
+                  setDistDraft(String(session.distanceKm));
+                  setDistEditing(true);
+                }}
+                aria-label="点击自定义距离"
+                title="点击自定义距离"
+                data-testid="music-tg-dist"
+                className="leading-none tabular-nums active:opacity-60"
+              >
+                {session.distanceKm}
+              </button>
+            )}{' '}
+        {session.online ? '' : '公里'} · 一起听了 {durText}
       </p>
       {/* v4.9.37 联机一起听：主叫发出邀请、对方未接受时的轻提示（联机房间待接受态） */}
       {session.online?.pending && (
@@ -1768,6 +1827,71 @@ function TogetherHead({
 /** 我的头像（登录 > 游客自定义/全局） */
 function myAvatarOf(loginUid: number | null, loginAvatar: string): string {
   return loginUid ? loginAvatar : getGuestAvatar();
+}
+
+// ---------------- v4.9.38 真实距离授权弹窗（联机一起听） ----------------
+
+/** 位置授权弹窗（机主令「距离按照真实的距离，要添加一个授权弹窗，双方都授权才可以」）：
+ *  同意 → 浏览器定位（失败有提示）→ PATCH 档案 {lat,lng,locShared}（服务端精度限 ~1km + 广播好友）；
+ *  对端收到广播拉同步拿到我的坐标；双方都授权后一起听头部显示 haversine 真实公里数。 */
+function LocationAuthSheet({ open, onClose, onToast }: { open: boolean; onClose: () => void; onToast: (t: string) => void }) {
+  const [busy, setBusy] = useState(false);
+  if (!open) return null;
+  const agree = () => {
+    if (busy) return;
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      onToast('此设备不支持定位');
+      return;
+    }
+    setBusy(true);
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        try {
+          const res = await onlineApi.updateProfile({ lat: pos.coords.latitude, lng: pos.coords.longitude, locShared: true });
+          // 本机 me 即时更新（不等下一轮 12s 同步），一起听头部当场重算授权态/距离
+          const me = useOnline.getState().me;
+          if (me && res.profile) useOnline.setState({ me: { ...me, ...res.profile, locShared: true } });
+          onToast('已授权，等对方也授权后显示真实距离');
+          onClose();
+        } catch (e) {
+          onToast(`授权失败：${(e as Error).message}`);
+        } finally {
+          setBusy(false);
+        }
+      },
+      () => {
+        setBusy(false);
+        onToast('获取位置失败，请允许浏览器定位权限');
+      },
+      { timeout: 9000, maximumAge: 300000 },
+    );
+  };
+  return (
+    <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/60 px-8" onClick={onClose} role="dialog" aria-label="真实距离授权">
+      <div className="w-full max-w-xs rounded-3xl bg-[#1C1C1E] p-5 text-white shadow-2xl" onClick={(e) => e.stopPropagation()}>
+        <div className="text-center text-[16px] font-semibold">显示真实距离</div>
+        <p className="mt-2 text-center text-[12px] leading-relaxed text-white/60">
+          和 TA 一起听时显示真实相距公里数，需要<b className="text-white/85">双方都授权</b>位置。
+          坐标精度约 1 公里，仅用于计算相距距离，不会展示具体位置。
+        </p>
+        <button
+          type="button"
+          disabled={busy}
+          className="mt-4 w-full rounded-xl bg-emerald-500 py-2.5 text-[14px] font-semibold text-white active:scale-[0.98] disabled:opacity-50"
+          onClick={agree}
+        >
+          {busy ? '正在获取位置…' : '同意并授权'}
+        </button>
+        <button
+          type="button"
+          className="mt-2 w-full rounded-xl bg-white/10 py-2.5 text-[14px] text-white/75 active:scale-[0.98]"
+          onClick={onClose}
+        >
+          暂不
+        </button>
+      </div>
+    </div>
+  );
 }
 
 // ---------------- 音乐界面底部快聊输入条（点信息图标弹出） ----------------

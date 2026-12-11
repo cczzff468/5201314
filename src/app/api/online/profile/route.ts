@@ -6,7 +6,7 @@
 import type { NextRequest } from 'next/server';
 import { getSessionUser } from '@/lib/auth/server';
 import { db } from '@/lib/db';
-import { ensureProfile, ensureWallet, fail, ok, ONLINE_AVATAR_MAX, rateAllow, accountOfAuthUser } from '@/lib/server/online-core';
+import { ensureProfile, ensureWallet, fail, ok, ONLINE_AVATAR_MAX, rateAllow, accountOfAuthUser, broadcastProfileUpdated } from '@/lib/server/online-core';
 
 export async function GET(req: NextRequest): Promise<Response> {
   const user = await getSessionUser(req);
@@ -48,8 +48,8 @@ export async function PATCH(req: NextRequest): Promise<Response> {
   const user = await getSessionUser(req);
   if (!user || user.status !== 'approved') return fail('未登录', 401);
   if (!rateAllow(`profile:${user.id}`, 12, 60_000)) return fail('改得太频繁了，稍后再试', 429);
-  const body = (await req.json().catch(() => ({}))) as { nickname?: unknown; avatar?: unknown; signature?: unknown; wxAvatar?: unknown; qqAvatar?: unknown; infoAvatar?: unknown; musicAvatar?: unknown; wxNickname?: unknown; qqNickname?: unknown };
-  const patch: { nickname?: string; avatar?: string; signature?: string; wxAvatar?: string; qqAvatar?: string; infoAvatar?: string; musicAvatar?: string; wxNickname?: string; qqNickname?: string } = {};
+  const body = (await req.json().catch(() => ({}))) as { nickname?: unknown; avatar?: unknown; signature?: unknown; wxAvatar?: unknown; qqAvatar?: unknown; infoAvatar?: unknown; musicAvatar?: unknown; wxNickname?: unknown; qqNickname?: unknown; lat?: unknown; lng?: unknown; locShared?: unknown };
+  const patch: { nickname?: string; avatar?: string; signature?: string; wxAvatar?: string; qqAvatar?: string; infoAvatar?: string; musicAvatar?: string; wxNickname?: string; qqNickname?: string; lat?: number; lng?: number; locSharedAt?: Date | null } = {};
   if (typeof body.nickname === 'string') {
     const name = body.nickname.trim().slice(0, 20);
     if (!name) return fail('昵称不能为空');
@@ -71,9 +71,28 @@ export async function PATCH(req: NextRequest): Promise<Response> {
   for (const [key, val] of [['wxNickname', body.wxNickname], ['qqNickname', body.qqNickname]] as const) {
     if (typeof val === 'string') patch[key] = val.trim().slice(0, 24);
   }
+  // v4.9.38 真实距离（联机一起听）：位置授权 + 粗坐标（仅双方计算相距公里数用，不展示具体位置）
+  if (body.locShared === false) {
+    // 撤回授权：坐标与授权时间一并清空
+    patch.lat = null;
+    patch.lng = null;
+    patch.locSharedAt = null;
+  } else {
+    const lat = typeof body.lat === 'number' ? body.lat : NaN;
+    const lng = typeof body.lng === 'number' ? body.lng : NaN;
+    if (Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) {
+      // 精度限到 ~1km（位置隐私：算距离够用，不泄露精确位置）
+      patch.lat = Math.round(lat * 100) / 100;
+      patch.lng = Math.round(lng * 100) / 100;
+      patch.locSharedAt = new Date();
+    }
+  }
   if (Object.keys(patch).length === 0) return fail('没有要改的内容');
   await ensureProfile(user.id, user.name);
   const profile = await db.onlineProfile.update({ where: { userId: user.id }, data: patch });
   const auth = await db.authUser.findUnique({ where: { id: user.id }, select: { name: true, email: true } });
+  // v4.9.38 档案变更实时广播：头像/槽位头像/昵称/位置授权任一变更 → 好友设备即刻拉同步，
+  // 一起听双头像/聊天列表头像「对方换头像我们这边立马显示」（机主令）
+  await broadcastProfileUpdated(user.id).catch(() => undefined);
   return ok({ profile: { ...profile, account: accountOfAuthUser(auth) || profile.userId.slice(0, 8) } });
 }

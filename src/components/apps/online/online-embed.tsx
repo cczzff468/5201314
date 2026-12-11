@@ -121,30 +121,21 @@ export function useOnlineEmbed(app: 'wx' | 'qq' = 'wx') {
         unread: unread[key] ?? 0,
       });
     }
-    if (listenRoom && listenRoom.status === 'active') {
-      const key = `l:${listenRoom.id}`;
-      if (!convSettings[key]?.hidden) {
-        const last = (msgs[key] ?? []).at(-1);
-        out.push({
-          key,
-          convType: 'listen',
-          targetId: listenRoom.id,
-          name: '一起听',
-          avatar: listenRoom.cover,
-          preview: previewOf(last, me.userId, 'listen', groupSenderName) || '一起听进行中',
-          time: last ? Date.parse(last.createdAt) : Date.now(),
-          unread: unread[key] ?? 0,
-        });
-      }
-    }
+    // v4.9.38 机主令「和联机好友一起听的时候，微信QQ列表不要多出来一个一起听」：
+    // 一起听会话行退役——一起听进行中不再在微信/QQ 列表多出一行「一起听」
+    // （聊天在音乐 App 播放器里进行；邀请卡/接受回执仍落在好友单聊会话里可点入）。
     return out;
   }, [authed, me, friends, groups, msgs, unread, listenRoom, typingMap, app, convSettings, remarksTick]);
 
-  /** 联机总未读（微信/QQ 图标角标与底部 tab 角标并入项；任一聊天页打开即清零） */
+  /** 联机总未读（微信/QQ 图标角标与底部 tab 角标并入项；任一聊天页打开即清零）。
+   *  v4.9.38 一起听会话（l: 前缀）不计入：行已退役（聊天在音乐 App 内），
+   *  一起听消息不再推高角标造成「有未读却点不到」的幽灵角标 */
   const unreadTotal = useMemo(() => {
     if (!authed) return 0;
     let sum = 0;
-    for (const n of Object.values(unread)) if (n > 0) sum += n;
+    for (const [k, n] of Object.entries(unread)) {
+      if (n > 0 && !k.startsWith('l:')) sum += n;
+    }
     return sum;
   }, [unread, authed]);
 
