@@ -5425,3 +5425,17 @@ Task: 「联机好友改了备注显示的好慢，朋友圈不显示备注只�
 - 【服务端】moments 组装 likes 带 userId/comments 带 authorId；群转账 payload 带 toUserId（「待你收款」判定）；群消息 mentionIds 显式提及（展示名可能是备注，按昵称匹配会漏）；WxGroupMsg 类型/normalizeMsg 透传 oid/ocid（服务端消息/卡片 id，镜像路由用）
 - [验证] tsc 改动文件 0 新增错误（基线存量不变）；eslint 改动文件 0 错误（listen-page 3 条条件 hook 为基线遗留）；scripts/e2e-v147.mjs 33 PASS / 0 FAIL：API（点赞带 userId/评论带 authorId、建群真人+AI、mentionIds、AI 任务派发归属人、群转账 toUserId+B 收款、拼手气 mode/count 进 payload+B 抢一份+领取明细同步）；UI 微信（会话列表群行+备注、联机群进同一 WxGroupChatPage（wx-groupchat-info）、既有消息/提及消息/转账卡渲染、群语音入口、统一页发消息上屏（服务端回执→镜像）、单聊页标题备注、朋友圈作者备注、来电横幅备注、无 pageerror）；UI QQ（会话列表群行、同一 QqGroupChatPage、既有消息、无 pageerror）；VLM 目检五图（群页顶栏电话+···/群主徽标/转账卡已收款/拼手气 1/2 进度/AI 回复贴纸、朋友圈作者=备注+赞评、来电横幅备注+三按钮、QQ 群页转账红包卡与功能栏）；测试数据全部清理
 - [commit] feat(v147)
+
+## v4.9.38（机主令：一起听双向同步 + 真实距离授权 + 头像实时跟随 + 列表不再多一起听 + QQ返回主界面 + 悬浮球耳机）
+
+Task: 「联机好友一起听：对方换头像我们这边立马显示；对方换歌/前进后退/关闭打开歌曲我们跟随，我们操作对方也跟随；距离按真实距离，加授权弹窗双方都授权才可以；和联机好友一起听时微信QQ列表不要多出来一个一起听；QQAPP点击左上角头像名字返回主界面；悬浮球听歌耳机不像不好看；（问）聊天/听歌记录存哪里、1000人够不够用；（问）联机打电话 5-6 人一起打 1000 用户容量够不够」。
+
+- 【一起听双向同步（机主令「谁操作都跟随」）】listen-sync 新增音乐库订阅上报：订阅 useMusic——换歌（换瞬间进度还是旧歌的 → 延 600ms 等归零再报，对端跟随的锚点才是新歌真实位置）/播放暂停/拖进度（>2.5s 跳变）即 force 上报，自然推进不报；应用对端推送态后的 2.6s 回声抑制窗（applyRoomState 打 __listenApplyingAt 戳，防 A→B→A 自激）。播放器任意入口（唱片页按钮/聊天态/锁屏）操作都生效——旧版只有 host 心跳+手点按钮上报，播放器自己的下一首/暂停对端毫无反应（本轮根修）。
+- 【真实距离（机主令「按真实的距离 + 授权弹窗 + 双方都授权才可以」）】schema：OnlineProfile 增 lat/lng/locSharedAt（db push）；profile PATCH 收 locShared+坐标（精度钳 ~1km 防泄露精确位置，locShared:false 撤回清空）；friends GET/sync 序列化 lat/lng/locShared；deriveOnlineSession：双方都授权 → haversine 真实公里数（Math.max(1, round)），任一方未授权 → distanceKm=null + online.loc 状态（both/me/peer/none）；播放器头部：both=真实公里数（联机不可自定义距离）、me=「已授权·等对方开启」、peer/none=「点击授权·显示真实距离」；LocationAuthSheet 授权弹窗（进会话自动弹一次/每房间一次，点距离文案可再开）：浏览器定位 → PATCH 档案 → 本机 me 即时更新；AI 会话虚构距离+自定义距离照旧不受影响。
+- 【头像实时跟随（机主令「对方换头像我们这边立马显示」）】online-core 新增 broadcastProfileUpdated：profile PATCH 任一字段（头像/槽位/昵称/位置）变更后 push 'frnd' 给全部好友 → 对端 store 'frnd' 监听 refreshAll → 好友列表刷新 → together 桥接（订阅扩到 me 变化）重派生会话 → 一起听双头像/会话列表头像即时跟随（旧版只能等 12s 轮询甚至更久）。
+- 【列表不再多出「一起听」（机主令）】useOnlineEmbed 删除 listen 房间会话行投影——一起听进行中微信/QQ 列表不再多一行「一起听」（聊天在音乐 App 播放器里；邀请卡/接受回执仍落好友单聊会话可点入跳播放器）；unreadTotal 排除 l: 前缀（防「有未读点不到」幽灵角标）。
+- 【QQ 返回主界面（机主令「点击左上角的头像名字返回主界面」）】QQ 消息页顶栏 onAvatar=closeApp（退出 QQ 回手机主屏幕）；QqHeader 标题（名字）与头像同走 onAvatar（点头像或名字都退）；联系人/动态页头像仍开个人资料抽屉（入口保留）。
+- 【悬浮球耳机重绘（机主令「不像、不好看」）】HeadphoneProp v4.9.38 重制：bw 从球宽 ~37% 提到 ~96%（真戴头上而不是贴眼前）、viewBox 100×46；几何收敛为经典耳机轮廓——墨色粗头带弧 + 内侧白高光细弧 + 两只圆润竖长耳罩（竖向渐变软塑料壳 + 内侧耳垫软棉 + 顶部小高光）；删掉光晕/白晕底/铰链点/logo 点四层微细节（小尺寸涟成噪点）；锚点 top 从 cy-9% 调 cy-13% 配合放大；入场「落下戴上」+跟拍点头动效零改动。
+- [验证] tsc 全量 82 错误=存量基线零新增（改动文件 0 新增）；eslint 改动文件 0 错误；.zscripts/e2e-v438.ts 10 PASS / 0 FAIL（A 授权位置→B sync 好友带坐标、A 邀 B 听→B 接受、B 非 host 换歌→A 侧房间跟随、A 换歌→B 侧跟随、B 授权→A 侧坐标可见、房间消息入库、B 离开房间结束、A 撤回授权清空；测试数据清理）；双浏览器会话（e2e666×v66机主 真实 cookie）实测：真机 UI 邀请一起听→自动进播放器一起听界面（双头像+耳机线）→授权弹窗自动弹→stub 定位授权→「已授权·等对方开启」→B 侧 PATCH 北京坐标→A 头部 1 个刷新周期内显示「相距 1067 公里」（上海↔北京 haversine 实算）；A 点下一首→房间切笑止千万（订阅上报）；B curl state 切回→A 播放器跟随切回（进度 0:11 对齐）；A 暂停→房间 isPlaying=false；B 改头像→A 一起听头部头像即时换新；QQ 建本地号后消息页点头像→回手机主屏幕；QQ 列表（一起听进行中）只有 v66机主 行（预览 [一起听] ロックスター様）无单独「一起听」行；主屏悬浮球听歌戴上新耳机（VLM 目检：头带弧+双侧耳罩「比例协调、像真实头戴式耳机」）；双会话零 pageerror、dev.log 重启后零新错误（旧 PrismaClientValidationError 为重启前旧 client 残留日志）。
+- [commit] feat(v210)
+

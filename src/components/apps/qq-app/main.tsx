@@ -1153,9 +1153,9 @@ export function MainScreen({
                 onOpenChat={openChatOf}
                 onOpenGroup={openGroupOf}
                 onOpenDrawer={() => setDrawerOpen(true)}
-                /* v149 修复：消息页顶栏头像点了关闭整个 QQ（v148 笔误 onAvatar={closeApp}）——
-                 *  与联系人/动态页同款：点头像开左侧抽屉（个人资料入口） */
-                onAvatar={() => setDrawerOpen(true)}
+                /* v4.9.38 机主令「QQAPP点击左上角的头像名字返回主界面」：消息页顶栏头像（含名字）
+                 *  点了退出 QQ 回手机主屏幕；个人资料抽屉仍可从「联系人/动态」页头像进入 */
+                onAvatar={() => closeApp()}
                 onAddFriend={() => setRoute({ page: 'addfriend' })}
                 onCreateGroup={() => setRoute({ page: 'group-create' })}
                 onOpenSearch={() => setRoute({ page: 'search' })}

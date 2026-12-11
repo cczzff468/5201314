@@ -18,6 +18,11 @@ export interface OnlineProfileInfo {
   searchCode: string;
   /** v144 联机 ID = 账号：登录账号（用户名/邮箱前缀）——「玩家ID」退役，展示与搜索统一走它 */
   account?: string;
+  /** v4.9.38 真实距离（联机一起听）：我的位置授权态 + 粗坐标（~1km 精度，只用于算相距公里数） */
+  lat?: number | null;
+  lng?: number | null;
+  locShared?: boolean;
+  locSharedAt?: string | null;
   lastSeenAt: string;
 }
 

@@ -36,7 +36,7 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
 export const onlineApi = {
   // ---- 档案 ----
   profile: () => call<{ profile: OnlineProfileInfo; wallet: { balance: number; lastClaimAt: string | null }; stats: { friends: number; groups: number; messages: number } }>('profile'),
-  updateProfile: (patch: { nickname?: string; avatar?: string; signature?: string; wxAvatar?: string; qqAvatar?: string; infoAvatar?: string; musicAvatar?: string; wxNickname?: string; qqNickname?: string }) =>
+  updateProfile: (patch: { nickname?: string; avatar?: string; signature?: string; wxAvatar?: string; qqAvatar?: string; infoAvatar?: string; musicAvatar?: string; wxNickname?: string; qqNickname?: string; lat?: number; lng?: number; locShared?: boolean }) =>
     call<{ profile: OnlineProfileInfo }>('profile', { method: 'PATCH', body: JSON.stringify(patch) }),
   // ---- 搜索 ----
   /** v149 srcApp（wx|qq）：QQ 搜人时 isFriend 只认 QQ 加的好友（渠道隔离） */

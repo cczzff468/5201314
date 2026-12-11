@@ -46,14 +46,41 @@ function joinedIn(room: OnlineListenRoom, myUserId: string): boolean {
   return (room.members ?? []).some((m) => m.userId === myUserId && m.accepted);
 }
 
-/** 从联机房间派生播放器一起听会话（对端资料实时取好友列表；距离与旧房间页同口径种子） */
+/** v4.9.38 真实距离（机主令「距离如果是联机好友那就按照真实的距离」）：haversine 公里数 */
+function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const rad = (d: number): number => (d * Math.PI) / 180;
+  const dLat = rad(lat2 - lat1);
+  const dLng = rad(lng2 - lng1);
+  const a = Math.sin(dLat / 2) ** 2 + Math.cos(rad(lat1)) * Math.cos(rad(lat2)) * Math.sin(dLng / 2) ** 2;
+  return 2 * 6371 * Math.asin(Math.sqrt(a));
+}
+
+/** 位置授权态：both=双方已授权（可算真实距离）；me=我已授权对端没有；peer=对端已授权我没有；none=都没 */
+function locStateOf(me: OnlineProfileInfoLike, peer: OnlineFriendInfo | null): 'both' | 'me' | 'peer' | 'none' {
+  const meOk = !!(me && (me.locShared === true || me.locSharedAt != null) && typeof me.lat === 'number' && typeof me.lng === 'number');
+  const peerOk = !!(peer && peer.locShared === true && typeof peer.lat === 'number' && typeof peer.lng === 'number');
+  if (meOk && peerOk) return 'both';
+  if (meOk) return 'me';
+  if (peerOk) return 'peer';
+  return 'none';
+}
+
+type OnlineProfileInfoLike = { locShared?: boolean; locSharedAt?: string | null; lat?: number | null; lng?: number | null } | null | undefined;
+
+/** 从联机房间派生播放器一起听会话（对端资料实时取好友列表）。
+ *  v4.9.38 距离改真实：双方都授权位置 → haversine 真实公里数；任一方未授权 → distanceKm=null，
+ *  UI 显示「点击授权真实距离」（授权弹窗双方各自弹，都授权才显示；AI 会话照旧虚构距离）。 */
 export function deriveOnlineSession(room: OnlineListenRoom, myUserId: string, friends: OnlineFriendInfo[]): TogetherSessionLike | null {
   const others = othersOf(room, myUserId, friends);
   const primary = others[0];
   if (!primary) return null;
-  let h = 0;
-  for (let i = 0; i < primary.userId.length; i++) h = (h * 31 + primary.userId.charCodeAt(i)) >>> 0;
-  const distanceKm = 50 + (h % 1750);
+  const pf = friends.find((f) => f.userId === primary.userId) ?? null;
+  const myMe = useOnline.getState().me ?? null;
+  const loc = locStateOf(myMe, pf);
+  const distanceKm =
+    loc === 'both' && pf && myMe && pf.lat != null && pf.lng != null && myMe.lat != null && myMe.lng != null
+      ? Math.max(1, Math.round(haversineKm(myMe.lat, myMe.lng, pf.lat, pf.lng)))
+      : null;
   const pending = !others.some((o) => o.accepted);
   return {
     contactId: `on:${primary.userId}`,
@@ -61,7 +88,7 @@ export function deriveOnlineSession(room: OnlineListenRoom, myUserId: string, fr
     avatar: primary.avatar,
     distanceKm,
     since: Date.parse(room.createdAt) || Date.now(),
-    online: { roomId: room.id, peerUserId: primary.userId, hostId: room.hostId, joined: joinedIn(room, myUserId), pending },
+    online: { roomId: room.id, peerUserId: primary.userId, hostId: room.hostId, joined: joinedIn(room, myUserId), pending, loc },
   };
 }
 
@@ -153,11 +180,14 @@ function applySession(room: OnlineListenRoom | null): void {
   }
   const meta = session.online;
   if (cur?.online?.roomId === meta.roomId) {
+    // 同房间：资料（头像/昵称）/接受态/真实距离/授权态变化时更新会话（换头像、双方授权后即时跟随）
     if (
       cur.name !== session.name ||
       cur.avatar !== session.avatar ||
       cur.online.pending !== meta.pending ||
-      cur.online.joined !== meta.joined
+      cur.online.joined !== meta.joined ||
+      cur.online.loc !== meta.loc ||
+      cur.distanceKm !== session.distanceKm
     ) {
       useMusic.setState({ together: session });
     }
@@ -186,7 +216,8 @@ export function installOnlineTogetherBridge(): () => void {
       const rid = room && room.status === 'active' ? room.id : null;
       if (rid && rid !== lastRoomId) jumpToMusicPlayer();
       lastRoomId = rid;
-    } else if (s.listenRoom && s.friends !== prev.friends) {
+    } else if (s.listenRoom && (s.friends !== prev.friends || s.me !== prev.me)) {
+      // 对端换头像/授权位置（friends 变）或我自己授权位置（me 变）→ 重派生会话，双头像/真实距离即时跟随
       applySession(s.listenRoom);
     }
   });

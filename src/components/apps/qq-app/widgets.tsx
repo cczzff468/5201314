@@ -189,15 +189,17 @@ export function QqHeader({
   retro?: boolean;
 }) {
   return (
-    /* qq-head：QQ 页面头部（头像+大标题+右上按钮）锚点 */
+    /* qq-head：QQ 页面头部（头像+大标题+右上按钮）锚点。
+     *  v4.9.38 机主令「点击左上角的头像名字返回主界面」：标题（名字）与头像同走 onAvatar——
+     *  消息页点头像/名字退出 QQ 回手机主屏，联系人/动态页开抽屉（各自入口语义由 MainScreen 决定） */
     <div className={`qq-head flex items-center gap-3 px-4 pb-2 pt-1 ${retro ? 'rt-bar' : ''}`}>
       <button type="button" aria-label="个人资料" onClick={onAvatar} className="rounded-full active:opacity-70">
         <QqAvatar src={user.avatar} alt={user.name} size={44} />
       </button>
-      <div className="min-w-0 flex-1">
+      <button type="button" className="min-w-0 flex-1 text-left active:opacity-70" onClick={onAvatar}>
         <div className="truncate text-[20px] font-semibold leading-tight">{title}</div>
         {subtitle ?? null}
-      </div>
+      </button>
       {action ?? null}
     </div>
   );

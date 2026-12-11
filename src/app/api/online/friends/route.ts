@@ -41,6 +41,10 @@ export async function GET(req: NextRequest): Promise<Response> {
       qqAvatar: p.qqAvatar,
       infoAvatar: p.infoAvatar,
       musicAvatar: p.musicAvatar,
+      // v4.9.38 真实距离：好友的位置授权态 + 粗坐标（一起听算相距公里数用）
+      lat: p.lat,
+      lng: p.lng,
+      locShared: p.locSharedAt != null,
       signature: p.signature,
       searchCode: p.searchCode,
       account: accountById.get(fid) ?? '',

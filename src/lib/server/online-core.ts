@@ -145,6 +145,19 @@ export async function areFriends(a: string, b: string): Promise<boolean> {
   return !!row;
 }
 
+/** v4.9.38 我的好友 id 全集（档案变更广播收件人） */
+export async function friendIdsOf(userId: string): Promise<string[]> {
+  const rows = await db.friendship.findMany({ where: { OR: [{ userA: userId }, { userB: userId }] }, select: { userA: true, userB: true } });
+  return rows.map((r) => (r.userA === userId ? r.userB : r.userA)).filter((x): x is string => !!x);
+}
+
+/** v4.9.38 档案变更实时广播：任一字段（头像/槽位头像/昵称/位置授权…）变更后推给全部好友——
+ *  对端 store 的 'frnd' 监听会拉一次全量同步，好友列表/一起听双头像即时跟随（机主令「对方换头像我们这边立马显示」） */
+export async function broadcastProfileUpdated(userId: string): Promise<void> {
+  const ids = await friendIdsOf(userId);
+  if (ids.length > 0) pushToUsers(ids, 'frnd', { kind: 'profile-updated' });
+}
+
 /** v4.9.37 好友关系的来源 App（wx|qq）：这对好友在哪个 App 里加的——发消息时头像/名字按该 App 槽位链兑底 */
 export async function friendshipSrcApp(a: string, b: string): Promise<'wx' | 'qq'> {
   const [x, y] = a < b ? [a, b] : [b, a];

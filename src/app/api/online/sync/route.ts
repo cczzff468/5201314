@@ -74,6 +74,8 @@ export async function GET(req: NextRequest): Promise<Response> {
       userId: fid, nickname: p.nickname, avatar: p.avatar, wxAvatar: p.wxAvatar, qqAvatar: p.qqAvatar, infoAvatar: p.infoAvatar, musicAvatar: p.musicAvatar,
       // v146 名字跟随平台：微信/QQ 槽位昵称（对方设备同步；App 内展示对应槽位名，改名后跟随）
       wxNickname: p.wxNickname, qqNickname: p.qqNickname,
+      // v4.9.38 真实距离：位置授权态 + 粗坐标（一起听算相距公里数用）
+      lat: p.lat, lng: p.lng, locShared: p.locSharedAt != null,
       // v146 好友来源 App（wx|qq）：客户端据此把单聊会话只放进对应 App（聊天记录按渠道隔离）
       srcApp: ship?.srcApp === 'qq' ? 'qq' : 'wx',
       signature: p.signature, searchCode: p.searchCode, account: accountById.get(fid) ?? '', online, lastSeenAt: p.lastSeenAt.toISOString(),
