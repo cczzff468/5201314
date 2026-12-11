@@ -56,7 +56,6 @@ export default function MomentsScheduler() {
           apiConfig: useSettings.getState().apiConfig,
           contacts,
           wxUserName: sessionName(contacts, 'wx'),
-          qqUserName: sessionName(contacts, 'qq'),
         };
         await runMomentsTick(deps);
       } catch {

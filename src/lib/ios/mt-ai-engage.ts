@@ -69,14 +69,14 @@ import { memChatRecallBlock, memAddEventFragment } from '@/lib/memory';
 import { buildTimeAwareBlock, getTimeAware } from '@/lib/time-aware';
 import { libPromptTextMulti } from '@/lib/prompt-entries';
 import { pushChatNotification } from './island-notify';
-import { wxUnreads, qqUnreads } from '@/lib/unread-store';
+import { wxUnreads } from '@/lib/unread-store';
 import { scheduleAiDelivery } from './ai-delivery';
 import { useSettings } from './store';
 import { safeLlmFetch } from './api-circuit-breaker';
 import { mtGetShare, mtCreateOrderShare } from './mt-order-share';
 import type { RichAction } from '@/lib/chat-rich';
 
-export type MtEngageApp = 'wx' | 'qq';
+export type MtEngageApp = 'wx';
 
 // ---------------- 主动参与（第十三轮用户反馈）----------------
 // 第十三轮用户反馈：美团参与冷却（原 5min/角色引擎级冷却 MT_ENGAGE_COOLDOWN_MS）整体删除——
@@ -158,7 +158,7 @@ export function mtGetDraft(did: string): MtAiDraft | null {
     note: typeof d.note === 'string' && d.note ? d.note : undefined,
     charId: typeof d.charId === 'string' ? d.charId : '',
     charName: typeof d.charName === 'string' ? d.charName : '好友',
-    app: d.app === 'qq' ? 'qq' : 'wx',
+    app: 'wx' as const,
     status: d.status === 'confirmed' ? 'confirmed' : d.status === 'declined' ? 'declined' : 'pending',
     createdAt: typeof d.createdAt === 'number' ? d.createdAt : Date.now(),
     orderId: typeof d.orderId === 'string' ? d.orderId : undefined,
@@ -1111,7 +1111,7 @@ async function mtAiPaidOrderFlow(
     return;
   }
   // 灵动岛通知 + 未读角标（聊天不在场也能感知；与主动消息同管线）
-  const notifyApp = opts.app === 'wx' ? ('wechat' as const) : ('qq' as const);
+  const notifyApp = 'wechat' as const;
   const itemSummary = paidOrder.items.map((i) => `${i.name}${i.qty > 1 ? `x${i.qty}` : ''}`).join('、');
   try {
     pushChatNotification({
@@ -1129,7 +1129,6 @@ async function mtAiPaidOrderFlow(
     const { isProactiveChatActive } = await import('./proactive-msg');
     if (!isProactiveChatActive(opts.app, peer.id)) {
       if (opts.app === 'wx') wxUnreads.bump(peer.id, 1);
-      else qqUnreads.bump(peer.id, 1);
     }
   } catch {
     /* 忽略 */
@@ -1377,13 +1376,13 @@ async function runProxyDecision(pid: string): Promise<void> {
     contact = null;
   }
   if (!contact || contact.kind === 'user') return;
-  const app = p.idp;
+  const app: MtEngageApp = 'wx';
   const sessionKey = `${app}:${contact.id}`;
   const owner = await ownerProfileFor(app as AccountApp).catch(() => null);
   const meName = owner?.realName || p.fromName || '机主';
 
   const persona = buildPersonaSystemPrompt(contact, {
-    channel: app === 'wx' ? '微信' : 'QQ',
+    channel: '微信',
     userName: owner?.realName || null,
     ownerName: owner?.realName || null,
     accountId: getActiveAccountIdFor(app as AccountApp),
@@ -1440,7 +1439,7 @@ async function runProxyDecision(pid: string): Promise<void> {
 async function deliverPeerMsgs(app: MtEngageApp, contact: ContactRecord, msgs: { id: string; role: 'me' | 'peer'; content: string; time: number; kind?: string; mtpay?: { pid: string; role: 'req' | 'done' } }[]): Promise<void> {
   const cid = contact.id;
   const sessionKey = `${app}:${cid}`;
-  const notifyApp = app === 'wx' ? ('wechat' as const) : ('qq' as const);
+  const notifyApp = 'wechat' as const;
   const { isProactiveChatActive } = await import('./proactive-msg');
   await scheduleAiDelivery<(typeof msgs)[number]>(
     sessionKey,
@@ -1464,7 +1463,6 @@ async function deliverPeerMsgs(app: MtEngageApp, contact: ContactRecord, msgs: {
       });
       if (!isProactiveChatActive(app, cid)) {
         if (app === 'wx') wxUnreads.bump(cid, 1);
-        else qqUnreads.bump(cid, 1);
       }
     },
     { initialDelay: 0 },

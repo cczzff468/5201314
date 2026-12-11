@@ -18,7 +18,7 @@ import { memChatRecallBlock, memAddEventFragment } from '@/lib/memory';
 import { getTimeAware, buildTimeAwareBlock } from '@/lib/time-aware';
 import { scheduleAiDelivery } from './ai-delivery';
 import { pushChatNotification } from './island-notify';
-import { wxUnreads, qqUnreads } from '@/lib/unread-store';
+import { wxUnreads } from '@/lib/unread-store';
 import { useSettings } from './store';
 import { getActiveAccountIdFor, type AccountApp } from './accounts';
 import { tbDeclineProxy, tbGetProxy, tbProxyPayOrder, tbProxyChannelName } from './tb-share-proxy';
@@ -108,7 +108,7 @@ async function runProxyDecision(pid: string): Promise<void> {
     contact = null;
   }
   if (!contact || contact.kind === 'user') return;
-  const app = p.idp;
+  const app: 'wx' = 'wx';
   const sessionKey = `${app}:${contact.id}`;
   const owner = await ownerProfileFor(app as AccountApp).catch(() => null);
   const meName = owner?.realName || p.fromName || '机主';
@@ -199,10 +199,10 @@ async function runProxyDecision(pid: string): Promise<void> {
 }
 
 /** 决策消息投递（落库 + 灵动岛通知 + 未读角标；与主动消息同管线）；tb-ai-engage 复用 */
-export async function deliverPeerMsgs(app: 'wx' | 'qq', contact: ContactRecord, msgs: { id: string; role: 'me' | 'peer'; content: string; time: number; kind?: string; tbpay?: { pid: string; role: 'req' | 'done' } }[]): Promise<void> {
+export async function deliverPeerMsgs(app: 'wx', contact: ContactRecord, msgs: { id: string; role: 'me' | 'peer'; content: string; time: number; kind?: string; tbpay?: { pid: string; role: 'req' | 'done' } }[]): Promise<void> {
   const cid = contact.id;
   const sessionKey = `${app}:${cid}`;
-  const notifyApp = app === 'wx' ? ('wechat' as const) : ('qq' as const);
+  const notifyApp = 'wechat' as const;
   const { isProactiveChatActive } = await import('./proactive-msg');
   await scheduleAiDelivery<(typeof msgs)[number]>(
     sessionKey,
@@ -225,8 +225,7 @@ export async function deliverPeerMsgs(app: 'wx' | 'qq', contact: ContactRecord, 
         target: { app: notifyApp, contactId: cid },
       });
       if (!isProactiveChatActive(app, cid)) {
-        if (app === 'wx') wxUnreads.bump(cid, 1);
-        else qqUnreads.bump(cid, 1);
+        wxUnreads.bump(cid, 1);
       }
     },
     { initialDelay: 0 },

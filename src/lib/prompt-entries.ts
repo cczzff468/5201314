@@ -36,7 +36,6 @@ import {
 export type PromptAppId =
   | 'global'
   | 'wechat'
-  | 'qq'
   | 'chat'
   | 'phone'
   | 'forum'
@@ -107,7 +106,6 @@ export const EMPTY_PROMPT_STATE: PromptEntryState = {
 export const PROMPT_APPS: { id: PromptAppId; label: string; short: string }[] = [
   { id: 'global', label: '全局·核心人设', short: '全局' },
   { id: 'wechat', label: '微信', short: '微信' },
-  { id: 'qq', label: 'QQ', short: 'QQ' },
   { id: 'chat', label: '信息（短信）', short: '信息' },
   { id: 'phone', label: '电话·语音视频', short: '电话' },
   { id: 'forum', label: 'X 论坛', short: '论坛' },
@@ -547,8 +545,8 @@ const BUILTIN_PERSONA: PromptEntry[] = [
 const AI_VOICE_RULE_TEXT =
   '（你的文字消息有时会以语音条的形式送达对方——这是正常的送达方式，不用在意；但不要在正文里说「我给你发条语音」这类话，也不要主动承诺发语音，用文字自然聊就好。）';
 
-function chatRuleEntries(app: 'wechat' | 'qq', label: string): PromptEntry[] {
-  const p = app === 'wechat' ? 'wx' : 'qq';
+function chatRuleEntries(app: 'wechat', label: string): PromptEntry[] {
+  const p = 'wx';
   return [
     {
       id: `${p}-rich-rules`,
@@ -641,14 +639,13 @@ function chatRuleEntries(app: 'wechat' | 'qq', label: string): PromptEntry[] {
       category: 'immersion',
       content: AI_VOICE_RULE_TEXT,
       builtin: true,
-      source: `components/apps/${app === 'wechat' ? 'wechat' : 'qq'}.tsx AI_VOICE_DELIVERY_RULE`,
+      source: `components/apps/wechat.tsx AI_VOICE_DELIVERY_RULE`,
     },
   ];
 }
 
 const BUILTIN_APP_RULES: PromptEntry[] = [
   ...chatRuleEntries('wechat', '微信'),
-  ...chatRuleEntries('qq', 'QQ'),
   {
     id: 'sms-ai-voice',
     appId: 'chat',
@@ -1800,16 +1797,6 @@ export const PROMPT_GROUPS: PromptGroup[] = [
     members: ['wx-rich-rules', 'wx-emoji-code', 'wx-sticker-off', 'wx-action-desc', 'wx-action-desc-off', 'wx-ai-voice'],
     templateMembers: ['wx-rich-rules', 'wx-emoji-code', 'wx-action-desc', 'wx-ai-voice'],
     templateOverrides: { 'wx-rich-rules': '{{richRules}}' },
-  },
-  {
-    id: 'qq-rules',
-    appId: 'qq',
-    kind: 'merged',
-    title: 'QQ',
-    desc: 'QQ 聊天规则整块（特殊消息/小表情/表情包/动作描写/语音条告知；v78 顺序：特殊消息在前、内置小表情随后）',
-    members: ['qq-rich-rules', 'qq-emoji-code', 'qq-sticker-off', 'qq-action-desc', 'qq-action-desc-off', 'qq-ai-voice'],
-    templateMembers: ['qq-rich-rules', 'qq-emoji-code', 'qq-action-desc', 'qq-ai-voice'],
-    templateOverrides: { 'qq-rich-rules': '{{richRules}}' },
   },
   {
     id: 'sms-rules',

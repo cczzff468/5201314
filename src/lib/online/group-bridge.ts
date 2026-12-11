@@ -130,7 +130,7 @@ function strangerMemberAsContact(m: OnlineMemberInfo): ContactRecord {
 /** 联机群 → 伪造 ChatGroup（WxGroupChatPage/QqGroupChatPage 直接渲染；机主隐式、成员走 contacts 投影）。
  *  v147b：伪造群必须登记进宿主群池（upsertOnlineGroup）——群消息存储按 getGroup(gid).app 定键，
  *  不登记则 loadGroupMsgs/saveGroupMsgs 静默不读写（镜像落空的根修） */
-export function onlineGroupAsChatGroup(g: OnlineGroupInfo, meContactId: string, app: 'wx' | 'qq' = 'wx'): ChatGroup {
+export function onlineGroupAsChatGroup(g: OnlineGroupInfo, meContactId: string, app: 'wx' = 'wx'): ChatGroup {
   const myUserId = useOnline.getState().me?.userId ?? '';
   const memberIds = g.members
     .filter((m) => !(m.kind === 'user' && m.userId === myUserId))
@@ -158,7 +158,7 @@ export function onlineGroupAsChatGroup(g: OnlineGroupInfo, meContactId: string, 
 }
 
 /** 清理失效的联机群登记（服务端已退/已散的群：从宿主池与消息存储移除；wx main 挂载/同步时调用） */
-export function pruneOnlineGroupRegistrations(app: 'wx' | 'qq'): void {
+export function pruneOnlineGroupRegistrations(app: 'wx'): void {
   const registered = listGroups(app).filter((g) => g.id.startsWith(ON_GROUP_GID));
   if (registered.length === 0) return;
   const live = new Set(useOnline.getState().groups.map((g) => `${ON_GROUP_GID}${g.id}`));

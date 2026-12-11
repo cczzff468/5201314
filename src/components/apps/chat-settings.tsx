@@ -49,7 +49,7 @@ import {
   type ContextMode,
 } from '@/lib/context-mode';
 
-export type ChatSettingsVariant = 'wx' | 'qq' | 'sms';
+export type ChatSettingsVariant = 'wx' | 'sms';
 
 /** 当前聊天背景状态（从 chat-flags 取） */
 export interface ChatSettingsBg {

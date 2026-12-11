@@ -37,7 +37,6 @@ import {
   Layers,
   Loader2,
   Lock,
-  MessageCircle,
   MessageSquare,
   Minus,
   Moon,
@@ -106,7 +105,6 @@ interface QuickItem {
 const QUICK_ITEM_POOL: QuickItem[] = [
   { key: 'home', label: '回主屏', icon: House, act: () => useUI.getState().closeApp() },
   { key: 'lock', label: '锁屏', icon: Lock, act: () => useUI.getState().lock() },
-  { key: 'qq', label: 'QQ', icon: MessageCircle, act: () => { const ui = useUI.getState(); if (ui.activeApp === 'qq') return; ui.closeApp(); window.setTimeout(() => useUI.getState().openApp('qq'), 90); } },
   { key: 'wechat', label: '微信', icon: MessageSquare, act: () => { const ui = useUI.getState(); if (ui.activeApp === 'wechat') return; ui.closeApp(); window.setTimeout(() => useUI.getState().openApp('wechat'), 90); } },
   { key: 'music', label: '音乐', icon: Music, act: () => undefined }, // 宫格内由 onOpenMusic 覆盖（打开音乐控制面板）
   { key: 'theme', label: '日夜间', icon: Sun, act: () => { const cur = useSettings.getState().theme; useSettings.getState().setTheme(cur === 'dark' ? 'light' : 'dark'); } },
@@ -115,7 +113,7 @@ const QUICK_ITEM_POOL: QuickItem[] = [
 ];
 
 /** 默认宫格（v146 机主令：QQ/微信相邻） */
-const DEFAULT_QUICK_ITEMS = ['home', 'lock', 'theme', 'qq', 'wechat', 'music'];
+const DEFAULT_QUICK_ITEMS = ['home', 'lock', 'theme', 'wechat', 'music'];
 const QUICK_ITEMS_KEY = 'assist-quick-items';
 
 /** 读取用户自定义顺序（过滤失效 key；空数组回默认） */
@@ -261,7 +259,7 @@ function QuickOpsSheet({ onClose }: { onClose: () => void }) {
 
   // 书单/当前聊天都是同步 kv 读：懒初始化，不用 effect（打开弹窗时给首帧，无级联渲染）
   const [books, setBooks] = useState<WorldBook[] | null>(() => loadBooks());
-  const [activeChat, setActiveChat] = useState<{ app: 'wx' | 'qq' | 'sms'; cid: string; name: string } | null>(() => {
+  const [activeChat, setActiveChat] = useState<{ app: 'wx' | 'sms'; cid: string; name: string } | null>(() => {
     const act = getActiveProactiveChats();
     return act.length > 0 ? { app: act[act.length - 1].app, cid: act[act.length - 1].cid, name: act[act.length - 1].cid } : null;
   });
@@ -394,7 +392,7 @@ function QuickOpsSheet({ onClose }: { onClose: () => void }) {
         {activeChat ? (
           <span className="ml-auto flex min-w-0 items-center gap-2">
             <span className="truncate text-[11px] text-muted-foreground">
-              当前聊天：{activeChat.app === 'wx' ? '微信' : activeChat.app === 'qq' ? 'QQ' : '信息'} · {activeChat.name}
+              当前聊天：{activeChat.app === 'wx' ? '微信' : '信息'} · {activeChat.name}
             </span>
             <button type="button" onClick={clearBindings} className="shrink-0 rounded-full bg-zinc-500/10 px-2.5 py-[3px] text-[11px] font-semibold text-zinc-600 active:bg-zinc-500/20 dark:bg-white/10 dark:text-zinc-200 dark:active:bg-white/20">
               清空
@@ -1207,7 +1205,7 @@ function MusicPanelSheet({ onClose }: { onClose: () => void }) {
 function PromptViewerSheet({ onClose }: { onClose: () => void }) {
   /** 可选角色（异步加载；含当前活跃聊天置顶） */
   const [contacts, setContacts] = useState<Array<{ id: string; name: string; avatar?: string }>>([]);
-  const [sel, setSel] = useState<{ app: 'wx' | 'qq' | 'sms'; cid: string; name: string } | null>(null);
+  const [sel, setSel] = useState<{ app: 'wx' | 'sms'; cid: string; name: string } | null>(null);
   const [result, setResult] = useState<PreviewResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [copied, setCopied] = useState(false);

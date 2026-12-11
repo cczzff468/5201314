@@ -21,10 +21,9 @@ import { useAuth } from '@/lib/auth/store';
 import { resolveAuthor, type ForumPost } from '@/lib/forum/core';
 import { XAvatar, useXTheme } from './shared';
 
-/** 平台选项（真机分享面板口径：微信/QQ/联机朋友 三入口；v137 联机 = 分享给真人好友） */
-const PLATFORMS: { v: 'wx' | 'qq' | 'online'; name: string; icon: string; hint: string }[] = [
+/** 平台选项（真机分享面板口径：微信/联机朋友 两入口；v137 联机 = 分享给真人好友） */
+const PLATFORMS: { v: 'wx' | 'online'; name: string; icon: string; hint: string }[] = [
   { v: 'wx', name: '微信', icon: '/icons/wechat.png', hint: '分享给微信好友' },
-  { v: 'qq', name: 'QQ', icon: '/icons/qq.png', hint: '分享给QQ好友' },
   { v: 'online', name: '联机朋友', icon: '/icons/wechat.png', hint: '分享给真人好友（服务器同步）' },
 ];
 
@@ -40,7 +39,7 @@ export function ForumShareSheet({
   const t = useXTheme();
   /** step：null = 关闭（父级已卸载）；'plat' = 选平台；'contact' = 选联系人 */
   const [step, setStep] = useState<'plat' | 'contact'>('plat');
-  const [plat, setPlat] = useState<'wx' | 'qq' | 'online' | null>(null);
+  const [plat, setPlat] = useState<'wx' | 'online' | null>(null);
   const [contactId, setContactId] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   /** 平台好友列表（第二步异步加载；列表与加载键一起落 state，切平台不闪旧列表） */
@@ -68,7 +67,7 @@ export function ForumShareSheet({
   }, [step, plat]);
 
   const author = resolveAuthor(post.authorKey);
-  const platName = plat === 'wx' ? '微信' : plat === 'qq' ? 'QQ' : '联机';
+  const platName = plat === 'wx' ? '微信' : '联机';
 
   /** 发送：帖子卡进所选聊天（微信/QQ = AI 好友 + 记忆 + AI 回复；联机 = 快照卡发真人好友）；成功后关面板 */
   const send = async () => {

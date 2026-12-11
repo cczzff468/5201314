@@ -53,8 +53,8 @@ import { triggerBlockCall } from './proactive-call';
 import { deliverProactiveMsg } from './proactive-msg';
 import { insertCharDirectPost } from '@/lib/forum/engine';
 
-/** 拥有「删除好友」能力的 App（微信 / QQ；信息 App 无好友概念） */
-export type FriendDelApp = 'wx' | 'qq';
+/** 拥有「删除好友」能力的 App（微信；信息 App 无好友概念，QQ 侧已随 QQ App 下线） */
+export type FriendDelApp = 'wx';
 
 /** 删除状态（有键 = 已删除好友；字段全部可选向后兼容） */
 export interface FriendDelState {
@@ -105,7 +105,6 @@ function readDelIndex(): Record<FriendDelApp, string[]> {
   const raw = kvGet<Partial<Record<FriendDelApp, string[]>>>(DEL_INDEX_KEY);
   return {
     wx: Array.isArray(raw?.wx) ? raw.wx.filter((x) => typeof x === 'string') : [],
-    qq: Array.isArray(raw?.qq) ? raw.qq.filter((x) => typeof x === 'string') : [],
   };
 }
 
@@ -166,13 +165,11 @@ export async function restoreFriendship(app: FriendDelApp, contactId: string): P
 export async function isPersonGoneEverywhere(contactId: string): Promise<boolean> {
   if (!contactId) return false;
   const wx = friendDelStateOf('wx', contactId);
-  const qq = friendDelStateOf('qq', contactId);
-  if (!wx && !qq) return false;
+  if (!wx) return false;
   const c = await getContact(contactId).catch(() => null);
   if (!c || c.kind === 'user') return false;
   const friendWx = c.friendWx === true || (c.friendWx === undefined && c.isFriend === true);
-  const friendQq = c.friendQq === true || (c.friendQq === undefined && c.isFriend === true);
-  return !friendWx && !friendQq;
+  return !friendWx;
 }
 
 // ---------------- 好友申请列表（新的朋友 / 好友通知共用数据源） ----------------
@@ -236,10 +233,9 @@ export interface FriendReqExtras {
   hideTheirs?: boolean;
 }
 
-const REQ_LS_KEY: Record<FriendDelApp, string> = { wx: 'wx-friend-reqs', qq: 'qq-friend-reqs' };
+const REQ_LS_KEY: Record<FriendDelApp, string> = { wx: 'wx-friend-reqs' };
 export const SOURCE_CHAR_REQ = '朋友验证消息';
 export const SOURCE_SEARCH_WX = '搜索账号添加';
-export const SOURCE_SEARCH_QQ = 'QQ号查找';
 
 function normalizeReq(r: Partial<FriendReqEntry>): FriendReqEntry | null {
   if (!r || typeof r !== 'object') return null;
@@ -449,7 +445,7 @@ export function scheduleCharReAddReq(app: FriendDelApp, contactId: string, delay
  *  - 处于被拒等待期：按剩余退避时间补跑（lastActionAt + backoff - now，到点即行动）；
  *  - 已按人设放弃（gaveUp）：不再行动（转移阵地已完成，加好友循环终点） */
 export function runFriendReqCatchUp(): void {
-  for (const app of ['wx', 'qq'] as FriendDelApp[]) {
+  for (const app of ['wx'] as FriendDelApp[]) {
     for (const id of deletedFriendIds(app)) {
       const st = friendDelStateOf(app, id);
       if (!st) continue;
@@ -470,7 +466,7 @@ export function runFriendReqCatchUp(): void {
  *  用户同意后进入聊天可见（验证消息持久保留，重启不丢）；写入失败不影响申请本身 */
 function writeGreetMsgToChat(app: FriendDelApp, contactId: string, message: string): void {
   try {
-    const chatKey = `${app === 'wx' ? 'wx-chat-msgs:' : 'qq-chat-msgs:'}${contactId}`;
+    const chatKey = `wx-chat-msgs:${contactId}`;
     const existing = kvGet<unknown[]>(chatKey);
     const list = Array.isArray(existing) ? [...existing] : [];
     list.push({ id: genId(), role: 'peer', content: message, time: Date.now(), kind: 'text', fr: 'greet' });
@@ -835,7 +831,7 @@ async function landCharGiveUp(app: FriendDelApp, contact: ContactRecord, decisio
       const userName = await momentsOwnerName(app);
       if (!userName) continue; // 该 App 未登录：动态没地方落
       try {
-        addCharMomentPost(app === 'wx' ? 'wx' : 'qq', { peer: contact, userName, content: decision.message });
+        addCharMomentPost('wx', { peer: contact, userName, content: decision.message });
         return;
       } catch {
         continue; // 落库失败换阵地
@@ -1074,9 +1070,9 @@ export function clearFriendDelState(app: FriendDelApp, contactId: string): void 
 
 /** 大号（main 账号）是否添加过该角色（legacy 全局标记 + main 分账号标记同口径） */
 function mainAccountKnowsChar(contact: ContactRecord, app: FriendDelApp): boolean {
-  const byAcc = app === 'wx' ? contact.friendWxByAcc : contact.friendQqByAcc;
+  const byAcc = contact.friendWxByAcc;
   if (byAcc && typeof byAcc[MAIN_ACCOUNT_ID] === 'boolean') return byAcc[MAIN_ACCOUNT_ID];
-  const legacy = app === 'wx' ? contact.friendWx : contact.friendQq;
+  const legacy = contact.friendWx;
   return typeof legacy === 'boolean' ? legacy : !!contact.isFriend;
 }
 
@@ -1290,7 +1286,7 @@ export async function processAltFriendReq(app: FriendDelApp, reqId: string, cont
     // 同意回复不只留在验证消息线程里——打开聊天就能看到对方通过后说的第一句话
     //（sys 提示在前，AI 回复紧随其后；写入失败不影响好友状态）
     try {
-      const chatKey = `${app === 'wx' ? 'wx-chat-msgs:' : 'qq-chat-msgs:'}${contactId}`;
+      const chatKey = `wx-chat-msgs:${contactId}`;
       const existing = kvGet<unknown[]>(chatKey);
       const list = Array.isArray(existing) ? [...existing] : [];
       const now = Date.now();

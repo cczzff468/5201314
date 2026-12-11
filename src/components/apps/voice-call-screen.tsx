@@ -139,24 +139,8 @@ export function VoiceCallScreen(props: VoiceCallScreenProps) {
           网页端四变量恒 0，与壳同矩形零变化。 */}
       <div data-safe-inset="" className="absolute inset-0 flex flex-col">
         <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top,rgba(255,255,255,0.07),transparent_55%)]" />
-        {variant === 'wx' ? (
-          props.engine ? (
-            <WxCallScreenShell
-              name={props.name}
-              avatar={props.avatar}
-              direction={props.direction}
-              call={props.engine}
-              onMinimize={props.onMinimize}
-              onMessageReply={props.onMessageReply}
-              mediaLayer={props.mediaLayer}
-              centerSlot={props.centerSlot}
-              chatPanel={props.chatPanel}
-            />
-          ) : (
-            <WxCallScreen {...props} />
-          )
-        ) : props.engine ? (
-          <QqCallScreenShell
+        {props.engine ? (
+          <WxCallScreenShell
             name={props.name}
             avatar={props.avatar}
             direction={props.direction}
@@ -168,7 +152,7 @@ export function VoiceCallScreen(props: VoiceCallScreenProps) {
             chatPanel={props.chatPanel}
           />
         ) : (
-          <QqCallScreen {...props} />
+          <WxCallScreen {...props} />
         )}
       </div>
     </div>
@@ -683,7 +667,7 @@ export function WxCallScreenShell({ name, avatar, direction, call, onMinimize, m
 // ---------------- QQ 皮肤 ----------------
 
 function QqCallScreen({ name, avatar, contact, direction, initialHistory, memoryBlock, memoryBlockFn, worldbookBlock, momentsBlock, timeBlock, locBlock, multiApp, onEnd, onFollowup, onMinimize, onMessageReply }: VoiceCallScreenProps) {
-  const call = useChatCall({ app: 'qq', contact, direction, initialHistory, memoryBlock, memoryBlockFn, worldbookBlock, momentsBlock, timeBlock, locBlock, multiApp, onEnd: onEnd ?? (() => undefined), onFollowup });
+  const call = useChatCall({ app: 'wx', contact, direction, initialHistory, memoryBlock, memoryBlockFn, worldbookBlock, momentsBlock, timeBlock, locBlock, multiApp, onEnd: onEnd ?? (() => undefined), onFollowup });
   /* v148 皮肤外壳复用：AI 引擎 + AI 专属插槽 */
   return (
     <QqCallScreenShell

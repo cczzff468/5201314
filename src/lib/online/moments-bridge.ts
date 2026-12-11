@@ -18,7 +18,6 @@ import type { OnlineMomentItem, OnlineCharSnapshot } from '@/lib/online/types';
 import { addUserMomentPost, enqueuePostInteractions } from '@/lib/moments';
 import type { ContactRecord } from '@/lib/contacts';
 import type { WxMoment } from '@/components/apps/wx-app/core';
-import type { ZonePost } from '@/components/apps/qq-app/core';
 
 /** 联机动态在统一流里的 id 前缀（服务端 moment id 拼接） */
 export const ONM = 'onm:';
@@ -91,30 +90,6 @@ export function onlineMomentToWxPost(
   } as WxMoment;
 }
 
-/** → QQ空间形状（ZonePage 直接渲染；likedByMe 时把本端名字并入名单——QQ 端红心按本端名字判定；
- *  好友动态头像按 QQ 槽位解析，未提供回退服务端快照；v147 作者/点赞名按备注解析） */
-export function onlineMomentToZonePost(
-  m: OnlineMomentItem,
-  me: { name: string; avatar: string | null; userId?: string },
-  friendAvatarOf?: (authorId: string) => string,
-  nameOf?: OnlineNameOf,
-): ZonePost {
-  const resolve = (id: string, snapshot: string): string =>
-    id === me.userId ? me.name : (nameOf?.(id, snapshot) || snapshot);
-  const likes = m.likes.map((l) => resolve(l.userId ?? '', l.name));
-  return {
-    id: `${ONM}${m.id}`,
-    authorName: m.mine ? me.name : resolve(m.authorId, m.authorName),
-    avatar: (m.mine ? me.avatar : friendAvatarOf?.(m.authorId) || m.authorAvatar) || null,
-    author: m.mine ? 'user' : undefined,
-    content: m.text,
-    time: new Date(m.createdAt).toLocaleString('zh-CN', { hour12: false }),
-    createdAt: Date.parse(m.createdAt) || Date.now(),
-    likedBy: m.likedByMe && !likes.includes(me.name) ? [...likes, me.name] : likes,
-    images: m.images,
-  } as ZonePost;
-}
-
 // ---------------- 互动路由（onm: 前缀 → 服务端；错误向上抛由调用方 toast） ----------------
 
 export async function onlineMomentToggleLike(id: string): Promise<void> {
@@ -146,7 +121,7 @@ function snapshotOf(c: ContactRecord): Record<string, unknown> {
 }
 
 export interface UnifiedMomentPublishArgs {
-  platform: 'wx' | 'qq';
+  platform: 'wx';
   userName: string;
   avatar: string | null;
   content: string;
