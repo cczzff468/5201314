@@ -292,7 +292,7 @@ export default function CoupleSpaceApp() {
       const r = mode === 'send' ? await sendMyInvite(ch, contactId) : await aiInvitesMe(ch, contactId);
       if (r.ok) {
         setPickSheet(null);
-        showToast(mode === 'send' ? `邀请已发送到${ch === 'wx' ? '微信' : 'QQ'}，等 TA 同意 ♡` : '好，TA 稍后会向你发起邀请 ♡');
+        showToast(mode === 'send' ? `邀请已发送到微信，等 TA 同意 ♡` : '好，TA 稍后会向你发起邀请 ♡');
       } else {
         showToast(r.error);
       }
@@ -470,7 +470,7 @@ export default function CoupleSpaceApp() {
           ) : sendPend ? (
             <>
               <div className="mt-5 text-[14px] text-[#6e6e76] dark:text-zinc-300">
-                已向「{sendPend.toName}」发出{sendPend.app === 'wx' ? '微信' : 'QQ'}邀请
+                已向「{sendPend.toName}」发出微信邀请
               </div>
               <button
                 type="button"

@@ -164,7 +164,7 @@ export async function POST(req: NextRequest) {
   const lastInteractionLabel =
     typeof root.lastInteractionLabel === 'string' ? root.lastInteractionLabel.trim().slice(0, 40) : '';
   const now = typeof root.now === 'string' ? root.now.trim().slice(0, 60) : '';
-  // G-2 跨 App 拉黑情境：用户在微信/QQ拉黑了该角色（来电路径不受影响）——决策端要感知
+  // G-2 跨 App 拉黑情境：用户在微信拉黑了该角色（来电路径不受影响）——决策端要感知
   //「这次来电可能是被拉黑后来电话找机主」，call 时 reason 带上这层动机作为接通开场
   const crossBlockedIn = typeof root.crossBlockedIn === 'string' ? root.crossBlockedIn.trim().slice(0, 20) : '';
 

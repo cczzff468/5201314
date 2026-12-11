@@ -60,7 +60,7 @@ const AlarmWatcher = dynamic(() => import('@/components/apps/clock').then((m) =>
 // 提醒事项/日历到期全局监听：轮询 IndexedDB，到期弹横幅+系统通知+提示音（App 不打开也生效）
 const ReminderWatcher = dynamic(() => import('./ReminderWatcher'), { ssr: false });
 
-// 朋友圈/QQ动态全局调度（AI 互动结算 + 自动发布）：同样懒加载，挂载即后台运行
+// 朋友圈全局调度（AI 互动结算 + 自动发布；QQ动态已随 QQ App 下线）：同样懒加载，挂载即后台运行
 const MomentsScheduler = dynamic(() => import('./MomentsScheduler'), { ssr: false });
 
 // v33【AI 真人社交】X论坛全局调度（角色主动发帖/互动/神回复的延迟任务结算）：同样懒加载，挂载即后台运行
@@ -956,7 +956,7 @@ export default function PhoneShell() {
             {/* 全局提醒事项/日历到期监听：到点弹横幅 + 系统通知 + 短提示音（App 不打开也生效） */}
             <ReminderWatcher />
 
-            {/* 朋友圈/QQ动态全局调度：AI 好友的点赞/评论/回复延迟队列结算 + 三种触发自动发动态（App 不打开也生效） */}
+            {/* 朋友圈全局调度：AI 好友的点赞/评论/回复延迟队列结算 + 三种触发自动发动态（App 不打开也生效） */}
             <MomentsScheduler />
             <ForumScheduler />
 

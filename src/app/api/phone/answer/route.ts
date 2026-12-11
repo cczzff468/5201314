@@ -3,12 +3,12 @@ import { NextRequest, NextResponse } from 'next/server';
 export const runtime = 'nodejs';
 
 /**
- * 通话接听决策（AI 决定接听 / 拒绝 / 不接）——微信 / QQ / 电话 App 三端共用：
+ * 通话接听决策（AI 决定接听 / 拒绝 / 不接）——微信 / 电话 App 共用（QQ 端已随 QQ App 下线）：
  *
  * 机主打给 AI 联系人时，响铃期间调用本 API，让 AI 基于
  * 人设 / 与机主的关系 / 当前时间与状态（深夜、忙碌、睡觉、生病、刚吵完架…）/ 最近聊天内容
  * 决定：接听（answer）· 拒绝（reject，几声铃后挂断）· 不接（miss，响到超时无人接听）。
- * 拒绝 / 不接时附一条 afterText——「稍后」AI 会以文字（微信/QQ）或语音留言（电话 App）
+ * 拒绝 / 不接时附一条 afterText——「稍后」AI 会以文字（微信）或语音留言（电话 App）
  * 主动解释为什么没接。
  *
  * POST { contact, number, recentChat, timeBlock?, config, callerUnknown? }

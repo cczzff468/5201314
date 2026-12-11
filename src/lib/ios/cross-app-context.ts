@@ -454,7 +454,7 @@ export async function buildCrossAppBlock(contactId: string, currentApp: CrossApp
     } catch {
       charName = '';
     }
-    const others = (['wx', 'qq', 'sms', 'phone', 'music'] as CrossAppId[]).filter((a) => a !== currentApp);
+    const others = (['wx', 'sms', 'phone', 'music'] as CrossAppId[]).filter((a) => a !== currentApp);
     const sections: BlockSection[] = [];
     for (const app of others) {
       const lines =

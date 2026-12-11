@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { completeWithFallback, extractUpstreamConfig, readJsonBody, type LLMMessage } from '@/lib/server-llm';
 
 /**
- * 线下模式（约会）生成接口（QQ / 微信 / 信息三端共用）。
+ * 线下模式（约会）生成接口（微信 / 信息共用；QQ 端已随 QQ App 下线）。
  *
  * POST body：
  * - config?:  用户在设置 App「API 设置」里配置的 OpenAI 兼容接口（客户端随请求传入，服务端不读任何设置存储）

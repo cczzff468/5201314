@@ -13,6 +13,7 @@ import { isWebAppFrozen, subscribeWebLock, getWebLockVersion } from '@/lib/ios/w
 import { useUnreadTotal, useBadge, wxUnreads, chatBadge, phoneBadge } from '@/lib/unread-store';
 // v134 联机并入微信：主屏 IM 图标角标并入联机未读
 import { useOnline } from '@/lib/online/store';
+import { directKey } from '@/lib/online/types';
 import { DOCK_APPS, APPS, APP_MAP, AppIconById, AppMiniIcon, preloadApp } from '../apps/registry';
 import { isAdminRole, useAuth } from '@/lib/auth/store';
 import {
@@ -1013,7 +1014,7 @@ function DeleteBadge({
 
 /** 网格时钟小组件：主屏与画廊共用的通栏大数字钟（实现在 WidgetGallery.tsx，此处引入） */
 
-/** 主屏 App 未读角标（iOS 同款：图标右上角红底白字数字，微信/QQ 会话未读 + 信息/电话未读实时同步） */
+/** 主屏 App 未读角标（iOS 同款：图标右上角红底白字数字，微信/信息/电话会话未读实时同步） */
 function AppUnreadBadge({
   appId,
   count,
@@ -1346,23 +1347,47 @@ export default function HomeScreen() {
   const customIcons = useSettings((s) => s.customIcons);
   // 微信会话未读总数（与 App 内未读总线实时同步 → 主屏图标红角标）
   const wxUnreadTotal = useUnreadTotal(wxUnreads);
-  // v134 联机并入微信：联机未读并入微信 IM 图标角标（任一端进聊天即清，单一事实源 useOnline.unread）
-  // v4.9.39 一起听会话（l: 前缀）不计入：会话行已退役（聊天在音乐 App 内），未读无处可点 →
-  // 不再出现「角标点掉了过一会儿又出现」的幽灵未读（与 online-embed unreadTotal 同口径）
-  const onlineUnreadTotal = useOnline((s) => {
+  // v4.9.45 联机未读按渠道拆分（qq 渠道好友由信息 App 承接）：
+  // - smsOnlineUnread：qq 渠道好友单聊未读 → 并入「信息」图标（d: 键无法直接知道对端，
+  //   用好友清单 directKey(me.userId, f.userId) 逐个换算）；
+  // - wxOnlineUnread：其余联机未读（wx 渠道单聊 + 群聊 g: + 其他非 l: 键）→ 并入「微信」图标。
+  // 一起听会话（l: 前缀）仍不计入：会话行已退役（聊天在音乐 App 内），避免「角标点掉了
+  // 过一会儿又出现」的幽灵角标（useOnline.unread 单一事实源，任一端进聊天即同清）
+  const smsOnlineUnread = useOnline((s) => {
+    const me = s.me?.userId;
+    if (!me) return 0;
     let sum = 0;
-    for (const [k, n] of Object.entries(s.unread)) if (n > 0 && !k.startsWith('l:')) sum += n;
+    for (const f of s.friends) {
+      if (f.srcApp !== 'qq') continue;
+      const n = s.unread[directKey(me, f.userId)] ?? 0;
+      if (n > 0) sum += n;
+    }
     return sum;
+  });
+  const wxOnlineUnread = useOnline((s) => {
+    let total = 0;
+    for (const [k, n] of Object.entries(s.unread)) {
+      if (n > 0 && !k.startsWith('l:')) total += n;
+    }
+    const me = s.me?.userId;
+    if (!me) return total;
+    let sms = 0;
+    for (const f of s.friends) {
+      if (f.srcApp !== 'qq') continue;
+      const n = s.unread[directKey(me, f.userId)] ?? 0;
+      if (n > 0) sms += n;
+    }
+    return Math.max(0, total - sms);
   });
   // 信息/电话 App 角标（App 内未读状态镜像总线，挂载时下方 effect 会从真实数据源校准一次）
   const chatUnread = useBadge(chatBadge);
   const phoneUnread = useBadge(phoneBadge);
-  /** App 图标未读角标数（微信会话未读 + 联机未读 + 信息小助手未读 + 电话未读留言） */
+  /** App 图标未读角标数（微信 = 微信会话 + wx 渠道联机未读；信息 = 小助手 + qq 渠道联机未读；电话 = 未读留言） */
   const appUnreadOf = (id: AppId) =>
     id === 'wechat'
-      ? wxUnreadTotal + onlineUnreadTotal
+      ? wxUnreadTotal + wxOnlineUnread
       : id === 'chat'
-        ? chatUnread
+        ? chatUnread + smsOnlineUnread
         : id === 'phone'
           ? phoneUnread
           : 0;
@@ -3079,7 +3104,7 @@ export default function HomeScreen() {
   };
 
   // ---------------- 渲染 ----------------
-  // Spotlight 全量列表（审核 App 普通用户不可见；v134 联机 App 退役——功能并入微信/QQ，图标不再独立上屏）；
+  // Spotlight 全量列表（审核 App 普通用户不可见；v134 联机 App 退役——功能并入微信/信息，图标不再独立上屏）；
   // 主屏页面同样按角色过滤审核 App（visiblePages，非 admin 时剔除 id='review' 的 tile），
   // 旧版持久化布局里可能残留已退役的 'online' tile——按字符串同样剔除，防止幽灵图标
   const results = APPS.filter((a) => isAdmin || a.id !== 'review');
