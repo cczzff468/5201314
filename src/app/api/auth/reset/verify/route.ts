@@ -9,6 +9,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { consumeCode } from '@/lib/auth/code';
 import { hashPassword } from '@/lib/auth/server';
+import { checkPasswordStrength } from '@/lib/auth/password-strength';
 
 export const runtime = 'nodejs';
 
@@ -30,6 +31,11 @@ export async function POST(req: NextRequest) {
   }
   if (typeof newPassword !== 'string' || newPassword.length < 6 || newPassword.length > 72) {
     return NextResponse.json({ error: '新密码长度需为 6~72 位' }, { status: 400 });
+  }
+  // v4.9.34 新密码同样过强度校验（与注册同口径，防重置回弱密码）
+  const weak = checkPasswordStrength(newPassword);
+  if (weak) {
+    return NextResponse.json({ error: weak }, { status: 400 });
   }
 
   const normalized = email.trim().toLowerCase();

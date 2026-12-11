@@ -74,9 +74,10 @@ const SPRING_WITH_BG: Transition = { ...SPRING, backgroundColor: { duration: 0.2
 function useIncomingCallPresenting(): boolean {
   const call = useIncomingCall((s) => s.call);
   const enginePhase = useGlobalCall((s) => s.enginePhase);
-  if (call?.source === 'phone') return true;
-  // v144 联机真人来电响铃（灵动岛弹窗/全屏来电页占住锚位）期间暂缓
+  // v144 联机真人来电响铃（灵动岛弹窗/全屏来电页占住锚位）期间暂缓——
+  // v4.9.30 hook 提到所有条件 return 之前（条件调用 Hook 会被 React 抛错/顺序错乱）
   const onlineRing = useOnlineCall((s) => s.call?.phase === 'ringing-in');
+  if (call?.source === 'phone') return true;
   if (onlineRing) return true;
   // 微信/QQ 来电同口径：页内引擎响铃阶段暂缓通知展示（L10 补 'qq'——快照类型联合未列该值，
   // 运行时由 qq.tsx 触发处写入，字符串宽化比对与 IncomingCallLayer 同口径）

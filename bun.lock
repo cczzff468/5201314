@@ -110,6 +110,7 @@
         "bun-types": "^1.3.4",
         "eslint": "^9",
         "eslint-config-next": "16.4.6",
+        "playwright": "^1.65.2",
         "pngjs": "^7.0.0",
         "tailwindcss": "^4",
         "tw-animate-css": "^1.3.5",
@@ -1921,6 +1922,10 @@
     "pinyin-pro": ["pinyin-pro@3.29.5", "https://registry.npmmirror.com/pinyin-pro/-/pinyin-pro-3.29.5.tgz", {}, "sha512-Fk5YoRmtdHqJWqAuzYVG/NzvzeCbaG+ZEwbY6Nbps3QAIrvQQEtcm49frcyCM8i2b5najnzPDtYqrHRYTTiuwQ=="],
 
     "pkg-types": ["pkg-types@2.4.0", "https://registry.npmmirror.com/pkg-types/-/pkg-types-2.4.0.tgz", { "dependencies": { "confbox": "^0.3.1", "exsolve": "^1.1.3", "pathe": "^2.0.3" } }, "sha512-07Fys7iVx0X6TcviMOgogM1Lk33ZyqOezMnU79S+kffWqwolG/5W9V8EgQSeYCIfFTYVgssRbnH630Oa2+soBA=="],
+
+    "playwright": ["playwright@1.65.2", "https://registry.npmmirror.com/playwright/-/playwright-1.65.2.tgz", { "dependencies": { "playwright-core": "1.65.2" }, "bin": { "playwright": "cli.js" } }, "sha512-Bfg9lfUnqknFzjWrvz2GMckl656TWYwDHiR+T8MQK1V+Sp1D+ODuxpcsnMQ31BYH+LBiKs6kXRMInesqO8F41w=="],
+
+    "playwright-core": ["playwright-core@1.65.2", "https://registry.npmmirror.com/playwright-core/-/playwright-core-1.65.2.tgz", { "bin": { "playwright-core": "cli.js" } }, "sha512-aHu9F46Mx5ha9iiB+VLZMUUtex3PBw4am9MHptc0IXaJhz++6YXsH96eEyThwCwMkIUiB8TdZcwXqnb3xKDzmA=="],
 
     "plist": ["plist@3.1.1", "https://registry.npmmirror.com/plist/-/plist-3.1.1.tgz", { "dependencies": { "@xmldom/xmldom": "^0.9.10", "base64-js": "^1.5.1", "xmlbuilder": "^15.1.1" } }, "sha512-ZIfcLJC+7E7FBFnDxm9MPmt7D+DidyQ26lewieO75AdhA2ayMtsJSES0iWzqJQbcVRSrTufQoy0DR94xHue0oA=="],
 

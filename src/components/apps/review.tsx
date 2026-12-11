@@ -11,6 +11,8 @@
  *   列表展示使用状态、一键复制（手动授权模式：私发给指定用户）；
  * - Tab3 用户管理（仅超级管理员可见——管理员不可以设管理员，机主定夺）：
  *   全部账号列表 + 【设为管理员】/【取消管理员】；超管本人显示金色徽章不可变更。
+ * - v4.9.31：邮箱发信配置页已删除——发信通道收口为内置 QQ 邮箱 SMTP（见 lib/auth/mailer.ts），
+ *   注册/验证码登录/重置密码全部真实发信，不再有应用内配置界面。
  */
 
 import { useCallback, useEffect, useState } from 'react';
@@ -147,8 +149,30 @@ export default function ReviewApp() {
     if (!isAdmin) return;
     void loadPending();
     void loadInvites();
-    if (isSuper) void loadUsers();
+    if (isSuper) {
+      void loadUsers();
+    }
   }, [isAdmin, isSuper, loadPending, loadInvites, loadUsers]);
+
+  /** v4.9.34 待审核自动对账：审核页开着时每 30s 重拉待审核/邀请码列表——
+   *  新用户注册（另一台手机/另一标签页）后待审核自动浮上来，管理员不用
+   *  退出重进审核 App 才看得到（机主令「另一台手机注册的号审核界面不显示」
+   *  的体验根因之一：旧列表只在打开瞬间拉一次，之后永不更新）。 */
+  useEffect(() => {
+    if (!isAdmin) return;
+    const t = setInterval(() => {
+      void loadPending();
+      void loadInvites();
+    }, 30_000);
+    return () => clearInterval(t);
+  }, [isAdmin, loadPending, loadInvites]);
+
+  /** v4.9.29 邀请码列表自动对账：切到邀请码 tab 时重拉一次——码可能已被使用/
+   *  新生成（另一设备/另一标签页操作），旧列表会误显「可用」（机主令
+   *  「上面显示可使用但用的时候提示无效」的排查加固：列表永远开 tab 即新鲜）。 */
+  useEffect(() => {
+    if (isAdmin && tab === 'invites') void loadInvites();
+  }, [tab, isAdmin, loadInvites]);
 
   // 通过审核：pending → approved（服务端二次校验管理员权限）
   const approve = async (u: PendingUser) => {
@@ -225,7 +249,20 @@ export default function ReviewApp() {
       await navigator.clipboard.writeText(code);
       toast.success('已复制到剪贴板');
     } catch {
-      toast.error('复制失败，请手动复制');
+      // v4.9.29 沙箱预览 iframe 里 clipboard API 可能被拒——退回 execCommand 兜底
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = code;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+        toast.success('已复制到剪贴板');
+      } catch {
+        toast.error('复制失败，请手动记录邀请码');
+      }
     }
   };
 

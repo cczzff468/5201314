@@ -196,13 +196,11 @@ export function buildPersonaSystemPrompt(peer: PersonaSource, ctx: PersonaPrompt
   const realName =
     clean(peer.realName) || (nick && nick !== name ? clean(peer.name) : '');
   const shownName = nick || name;
+  // v153（机主令：名字段精简）：有真名/昵称区分时只注入一行「你的真实名字是X昵称是Y」——
+  // 旧三行版（昵称只是显示/都是你/被问报真名）全部删除，信息量一行足够。
   const nameLines =
     realName && realName !== shownName
-      ? [
-          `【名字】你的真实名字是「${realName}」；软件上显示的「${shownName}」只是昵称，不是真实名字。`,
-          `「${realName}」和「${shownName}」都是你，别人用哪个名字叫你都是在叫你；被叫到大名时可以按人设害羞、嫌弃或假装不习惯，但不能不知道、更不能否认「${realName}」就是你自己。`,
-          `别人问「你是谁」「你叫什么名字」这类问题时，报你的真实名字「${realName}」（可以顺带说平时大家都叫你「${shownName}」）。`,
-        ]
+      ? [`【名字】你的真实名字是「${realName}」昵称是${shownName}，`]
       : [`【名字】${name}`];
   const persona = clean(peer.persona);
   const background = clean(peer.background);

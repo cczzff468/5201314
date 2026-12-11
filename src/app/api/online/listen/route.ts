@@ -23,7 +23,7 @@ import { isUserOnline } from '@/lib/server/online-bus';
 import { pushToUser } from '@/lib/server/push-send';
 import {
   areFriends, directConvKey, ensureProfile, fail, insertSystemMsg, isBlockedEither, listenConvKey, listenRoomJson,
-  msgToJson, ok, rateAllow, safeParse, wxDisplayAvatar,
+  msgToJson, ok, rateAllow, safeParse, displayAvatarFor,
 } from '@/lib/server/online-core';
 
 type RoomRow = {
@@ -135,8 +135,8 @@ export async function POST(req: NextRequest): Promise<Response> {
       pushToUsers([user.id, peerId], 'msg', msgToJson(row));
       pushToUsers([peerId], 'listen', {
         kind: 'invite', roomId: myRoom.id,
-        // v146 灵动岛头像跟随平台槽位（旧版全局 avatar 常为空 → 灰底首字占位）
-        from: { userId: user.id, nickname: myProfile.nickname, avatar: wxDisplayAvatar(myProfile) },
+        // v4.9.37 灵动岛头像跟音乐 App 槽位（一起听来自音乐 App——音乐头像优先，未设回退其它槽位）
+        from: { userId: user.id, nickname: myProfile.nickname, avatar: displayAvatarFor(myProfile, 'music') },
         songName: myRoom.songName, artist: myRoom.artist,
       });
       return ok({ room: await roomWithMembersJson(myRoom) });
@@ -166,8 +166,8 @@ export async function POST(req: NextRequest): Promise<Response> {
     pushToUsers([user.id, peerId], 'msg', msgToJson(row));
     pushToUsers([peerId], 'listen', {
       kind: 'invite', roomId: room.id,
-      // v146 灵动岛头像跟随平台槽位
-      from: { userId: user.id, nickname: myProfile.nickname, avatar: wxDisplayAvatar(myProfile) },
+      // v4.9.37 灵动岛头像跟音乐 App 槽位（一起听来自音乐 App）
+      from: { userId: user.id, nickname: myProfile.nickname, avatar: displayAvatarFor(myProfile, 'music') },
       songName: room.songName, artist: room.artist,
     });
     // v141 息屏推送：被邀人不在线 → Web Push（点开进音乐 App 接受）
@@ -224,7 +224,8 @@ export async function POST(req: NextRequest): Promise<Response> {
       data: {
         convType: 'direct', convKey: directConvKey(room.hostId, user.id),
         senderId: user.id, senderKind: 'user',
-        senderName: myProfile.nickname, senderAvatar: wxDisplayAvatar(myProfile),
+        // v4.9.37 接受回执卡头像跟音乐 App 槽位（一起听链路统一）
+        senderName: myProfile.nickname, senderAvatar: displayAvatarFor(myProfile, 'music'),
         kind: 'listeninvite', content: '',
         payload: JSON.stringify({
           roomId, songName: fresh.songName, artist: fresh.artist, cover: fresh.cover,
@@ -264,7 +265,14 @@ export async function POST(req: NextRequest): Promise<Response> {
 
   if (action === 'state') {
     if (room.status !== 'active') return fail('房间已结束');
-    if (!isHost) return fail('只有发起方可以同步播放状态');
+    // v4.9.35 机主令「双方可以换歌、前进后退」：状态同步放开为「任一已接受成员都可上报」——
+    //  host/初代 peer/已接受成员的播放态都作为权威态推全员（对端跟随）。
+    //  旧版 host-only：被邀方按播放/切歌/进度毫无反制，UI 有按钮也不生效。
+    const iAmAccepted =
+      isHost ||
+      (isPeer && room.peerAccepted) ||
+      (myMember?.accepted === true);
+    if (!iAmAccepted) return fail('接受邀请后才能同步播放状态');
     const patch: Record<string, unknown> = { anchorAt: new Date() };
     if (typeof body.songId === 'string') patch.songId = body.songId.slice(0, 40);
     if (typeof body.songName === 'string') patch.songName = body.songName.slice(0, 80);

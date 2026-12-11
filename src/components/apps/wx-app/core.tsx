@@ -158,7 +158,12 @@ export interface WxMsg {
   fam?: WxFamData;
   /** 歌曲卡片（kind='song'，Task 68 音乐 × AI）：name/artist 必填，cover/songId 落库时已知可带（免搜索），
    *  note = 分享语，autoPlay = AI 点播（投递后自动播放），invite = 同时触发过全局一起听邀请（防重复触发） */
-  song?: { name: string; artist: string; cover?: string; songId?: number; note?: string; autoPlay?: boolean; inviteDone?: boolean; agree?: boolean };
+  song?: { name: string; artist: string; cover?: string; songId?: number; note?: string; autoPlay?: boolean; inviteDone?: boolean; agree?: boolean;
+    /** v4.9.37 联机一起听卡片：房间 id（点击卡片 → 待接受则接受并进音乐 App；已接受直接进一起听界面） */
+    listenRoomId?: string;
+    /** 待接受状态（联机邀请卡）：点击卡片 = 接受 */
+    listenPending?: boolean;
+  };
   /** 图片消息（kind='image'）：src = 压缩 dataURL；desc = 识图描述（AI 历史可读「[图片]（图片内容：…）」，旧记录无此字段照常兼容）；
    *  fromCard = 文字图片卡片转出的图（长按可重新生成；AI 卡片转图带角色锁脸，我的卡片不带）；
    *  prevSrc = 「重新生成」替换前保留的旧图（长按菜单「恢复上一张」换回，可来回切换） */

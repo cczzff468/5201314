@@ -93,8 +93,9 @@ export interface QQMsg {
   examcard?: CoupleExamCardData;
   /** 情书信封卡片（kind='lettercard'；第十八轮：我分享情书给TA/TA寄信给我，由 couple-letter-share 落库，点击进情侣空间信件页） */
   lettercard?: CoupleLetterCardData;
-  /** 歌曲卡片（kind='song'，Task 68 音乐 × AI）：结构同微信端 */
-  song?: { name: string; artist: string; cover?: string; songId?: number; note?: string; autoPlay?: boolean; inviteDone?: boolean; agree?: boolean };
+  /** 歌曲卡片（kind='song'，Task 68 音乐 × AI）：结构同微信端。
+   *  v4.9.37 联机一起听卡片：listenRoomId 待接受 → 点击卡片 = 接受并进音乐 App */
+  song?: { name: string; artist: string; cover?: string; songId?: number; note?: string; autoPlay?: boolean; inviteDone?: boolean; agree?: boolean; listenRoomId?: string; listenPending?: boolean };
   /** 语音消息数据（kind='voice'；音频 dataURL + 时长 + 波形 + 转写，与微信端共用 VoiceMsgData 结构） */
   voice?: VoiceMsgData;
   /** 语音通话卡片（kind='call'）：state 卡片状态 / duration 接通秒数 / direction 主叫方向（me=我拨打）；
