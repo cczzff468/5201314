@@ -5,7 +5,7 @@
 import type {
   OnlineCallInfo, OnlineFavoriteItem, OnlineFriendInfo, OnlineFriendRequest, OnlineGroupInfo,
   OnlineListenRoom, OnlineMomentComment, OnlineMomentItem, OnlineMsg, OnlineProfileInfo,
-  OnlineWalletInfo, OnlineConvSettings,
+  OnlineWalletInfo, OnlineConvSettings, GameRoomView,
 } from './types';
 
 // v4.9.36 一起听邀请回执槽（store 初始化时注入：主叫立即认领房间；
@@ -237,4 +237,47 @@ export const onlineApi = {
       groups: Array<{ groupId: string; name: string; avatar: string }>;
       messages: Array<{ id: string; convKey: string; convType: string; convName: string; senderName: string; content: string; createdAt: string }>;
     }>(`search?q=${encodeURIComponent(q)}&scope=chat`),
+
+  // ---- v4.9.44 联机游戏（跳一跳/斗地主） ----
+  game: () => call<{ room: GameRoomView | null }>('game'),
+  gameCall: (action: string, payload: Record<string, unknown> = {}) =>
+    call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action, ...payload }) }),
+  gameCreate: (kind: 'jumpjump' | 'ddz') => call<{ room: GameRoomView }>('game', { method: 'POST', body: JSON.stringify({ action: 'create', kind }) }),
+  gameInvite: (roomId: string, peerId: string) => call<Record<string, never>>('game', { method: 'POST', body: JSON.stringify({ action: 'invite', roomId, peerId }) }),
+  gameAddAi: (roomId: string, member: Record<string, unknown>) =>
+    call<{ room: GameRoomView; memberRowId: string }>('game', { method: 'POST', body: JSON.stringify({ action: 'addAi', roomId, member }) }),
+  gameRemoveMember: (roomId: string, memberRowId: string) =>
+    call<Record<string, never>>('game', { method: 'POST', body: JSON.stringify({ action: 'removeMember', roomId, memberRowId }) }),
+  gameAccept: (roomId: string) => call<{ room: GameRoomView }>('game', { method: 'POST', body: JSON.stringify({ action: 'accept', roomId }) }),
+  gameDecline: (roomId: string) => call<Record<string, never>>('game', { method: 'POST', body: JSON.stringify({ action: 'decline', roomId }) }),
+  gameStart: (roomId: string) => call<{ room: GameRoomView }>('game', { method: 'POST', body: JSON.stringify({ action: 'start', roomId }) }),
+  gameRestart: (roomId: string) => call<{ room: GameRoomView }>('game', { method: 'POST', body: JSON.stringify({ action: 'restart', roomId }) }),
+  gameJumpScore: (roomId: string, score: number) =>
+    call<Record<string, never>>('game', { method: 'POST', body: JSON.stringify({ action: 'jumpScore', roomId, score }) }),
+  gameAiScore: (roomId: string, memberRowId: string, score: number, finished: boolean) =>
+    call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'aiScore', roomId, memberRowId, score, finished }) }),
+  gameFinishRun: (roomId: string) => call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'finishRun', roomId }) }),
+  gameDdzBid: (roomId: string, memberRowId: string, bid: number) =>
+    call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'ddzBid', roomId, memberRowId, bid }) }),
+  gameDdzPass: (roomId: string, memberRowId: string) =>
+    call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'ddzPass', roomId, memberRowId }) }),
+  gameDdzPlay: (roomId: string, memberRowId: string, cards: number[]) =>
+    call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'ddzPlay', roomId, memberRowId, cards }) }),
+  gameLeave: (roomId: string) => call<{ ended?: boolean }>('game', { method: 'POST', body: JSON.stringify({ action: 'leave', roomId }) }),
+  gameMatch: (kind: 'jumpjump' | 'ddz') =>
+    call<{ queued?: boolean; players?: number; room?: GameRoomView }>('game', { method: 'POST', body: JSON.stringify({ action: 'match', kind }) }),
+  gameCancelMatch: (kind: 'jumpjump' | 'ddz') =>
+    call<Record<string, never>>('game', { method: 'POST', body: JSON.stringify({ action: 'cancelMatch', kind }) }),
+  /** 游戏房内聊天（真人发送） */
+  gameChatSend: (roomId: string, kind: string, content: string, payload?: Record<string, unknown>) =>
+    call<{ message: OnlineMsg }>('messages', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'send', convType: 'game', roomId, kind, content, payload }),
+    }),
+  /** 游戏房内 AI 代发（归属人浏览器执行完 LLM 后代发） */
+  gameChatSendAi: (roomId: string, aiMemberId: string, kind: string, content: string, payload?: Record<string, unknown>) =>
+    call<{ message: OnlineMsg }>('messages', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'send', convType: 'game', roomId, senderKind: 'ai', aiMemberId, kind, content, payload }),
+    }),
 };

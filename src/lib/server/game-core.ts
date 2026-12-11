@@ -1,0 +1,249 @@
+/**
+ * 联机游戏房间服务端核心（v4.9.44 跳一跳/斗地主）：
+ * - 房间/成员读写与个性化视图（斗地主手牌只发给本人/AI 归属人——服务端权威）；
+ * - 匹配队列（内存 globalThis；人不够自动补 AI 路人）；
+ * - 僵死房间清扫（全员离线超时自动散场）；
+ * - 聊天会话键 k:{roomId}（消息走既有 /api/online/messages）。
+ */
+import { db } from '@/lib/db';
+import { isUserOnline } from './online-bus';
+
+export type GameKind = 'jumpjump' | 'ddz';
+
+export function gameConvKey(roomId: string): string {
+  return `k:${roomId}`;
+}
+
+export interface GameMemberRow {
+  id: string; roomId: string; userId: string; kind: string; seat: number; name: string; avatar: string;
+  charSnapshot: string; ownerUserId: string | null; localCharId: string | null;
+  score: number; finished: boolean; joinedAt: Date;
+}
+
+export interface GameRoomRow {
+  id: string; kind: string; status: string; hostUserId: string; seed: string;
+  stateJson: string; resultJson: string; isMatch: boolean; createdAt: Date; updatedAt: Date;
+}
+
+/** 房间相关推送目标：真人成员 userId + AI 成员归属人（去重） */
+export function gameRoomUserIds(members: GameMemberRow[]): string[] {
+  const set = new Set<string>();
+  for (const m of members) {
+    if (m.kind === 'user') set.add(m.userId);
+    else if (m.ownerUserId) set.add(m.ownerUserId);
+  }
+  return [...set];
+}
+
+/** 我的成员行：真人成员本人 或 我拥有的 AI（用于「该我行动」判定与手牌下发） */
+export function myMemberRows(members: GameMemberRow[], userId: string): GameMemberRow[] {
+  return members.filter((m) => (m.kind === 'user' && m.userId === userId) || (m.kind === 'ai' && m.ownerUserId === userId));
+}
+
+/** 个性化视图：斗地主只把「我的手牌 + 我代跑的 AI 手牌」下发 */
+export function gameRoomView(room: GameRoomRow, members: GameMemberRow[], forUserId: string): Record<string, unknown> {
+  const sorted = [...members].sort((a, b) => a.seat - b.seat);
+  let ddz: Record<string, unknown> | null = null;
+  let myHand: number[] | null = null;
+  const myAiHands: Record<string, number[]> = {};
+  if (room.kind === 'ddz') {
+    const st = safeParse<DdzStateLite>(room.stateJson, null as unknown as DdzStateLite);
+    if (st && st.players) {
+      const seatMember = new Map<string, GameMemberRow>();
+      for (const m of sorted) seatMember.set(m.id, m);
+      const lastPlay = st.lastPlay
+        ? {
+            memberRowId: seatMember.get(st.players[st.lastPlay.by]?.key)?.id ?? '',
+            name: seatMember.get(st.players[st.lastPlay.by]?.key)?.name ?? '',
+            type: st.lastPlay.shape.type,
+            rank: st.lastPlay.shape.rank,
+            len: st.lastPlay.shape.len,
+            cards: st.lastPlay.shape.cards,
+          }
+        : null;
+      ddz = {
+        phase: st.phase,
+        landlordMemberRowId: st.landlord >= 0 ? (st.players[st.landlord]?.key ?? '') : '',
+        turnMemberRowId: st.turn >= 0 ? (st.players[st.turn]?.key ?? '') : '',
+        lastPlay,
+        passes: st.passes,
+        multiplier: st.multiplier,
+        baseUnit: st.baseUnit,
+        bombCount: st.bombCount,
+        handLens: st.handLens ?? st.players.map((p) => p.hand?.length ?? 0),
+        bids: st.bids ?? st.players.map((p) => p.bid ?? 0),
+        playedCounts: st.playedCounts ?? st.players.map((p) => p.playedCount ?? 0),
+        result: st.result ?? null,
+        bottom: st.phase === 'playing' || st.phase === 'ended' ? (st.bottom ?? []) : [],
+        history: (st.history ?? []).slice(-30).map((h: { by: number; shape: { type: string; rank: number; len: number; cards: number[] }; at: number }) => ({
+          memberRowId: st.players[h.by]?.key ?? '',
+          type: h.shape.type, rank: h.shape.rank, len: h.shape.len, cards: h.shape.cards, at: h.at,
+        })),
+        seatKeys: st.players.map((p: { key: string }) => p.key),
+        redeal: st.redeal ?? 0,
+        seed: st.seed,
+      };
+      // 我的真人座位手牌（叫分阶段也发——AI 归属人要替 AI 叫分）
+      for (const m of sorted) {
+        if (m.kind === 'user' && m.userId === forUserId) {
+          const idx = st.players.findIndex((p: { key: string }) => p.key === m.id);
+          if (idx >= 0) myHand = st.players[idx]?.hand ?? null;
+        } else if (m.kind === 'ai' && m.ownerUserId === forUserId) {
+          const idx = st.players.findIndex((p: { key: string }) => p.key === m.id);
+          if (idx >= 0) myAiHands[m.id] = st.players[idx]?.hand ?? [];
+        }
+      }
+    }
+  }
+  return {
+    id: room.id,
+    kind: room.kind,
+    status: room.status,
+    hostUserId: room.hostUserId,
+    isMatch: room.isMatch,
+    seed: room.seed,
+    resultJson: safeParse(room.resultJson, {}),
+    members: sorted.map((m) => ({
+      id: m.id, seat: m.seat, kind: m.kind, name: m.name, avatar: m.avatar,
+      score: m.score, finished: m.finished,
+      isMe: m.kind === 'user' && m.userId === forUserId,
+      mine: m.kind === 'ai' && m.ownerUserId === forUserId,
+      localCharId: m.localCharId ?? null,
+      snapshot: m.kind === 'ai' ? safeParse(m.charSnapshot, {}) : null,
+    })),
+    ddz,
+    myHand,
+    myAiHands,
+  };
+}
+
+function safeParse<T>(raw: string | null | undefined, fallback: T): T {
+  if (!raw) return fallback;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+interface DdzStateLite {
+  phase: string;
+  seed: string;
+  players: Array<{ key: string; name: string; hand: number[]; playedCount: number; bid: number; isOut: boolean }>;
+  bottom: number[];
+  landlord: number;
+  turn: number;
+  lastPlay: { by: number; shape: { type: string; rank: number; len: number; cards: number[] } } | null;
+  passes: number;
+  multiplier: number;
+  baseUnit: number;
+  bombCount: number;
+  history: Array<{ by: number; shape: { type: string; rank: number; len: number; cards: number[] }; at: number }>;
+  result: Record<string, unknown> | null;
+  bidTurn: number;
+  redeal: number;
+  handLens?: number[];
+  bids?: number[];
+  playedCounts?: number[];
+}
+
+/** 我的进行中房间（任一身份：真人成员 / AI 归属人） */
+export async function myActiveGameRoom(userId: string): Promise<GameRoomRow | null> {
+  const mine = await db.gameMember.findMany({
+    where: { OR: [{ kind: 'user', userId }, { kind: 'ai', ownerUserId: userId }] },
+    orderBy: { joinedAt: 'desc' },
+    select: { roomId: true },
+  });
+  if (mine.length === 0) return null;
+  const rooms = await db.gameRoom.findMany({
+    where: { id: { in: mine.map((m) => m.roomId) }, status: { in: ['waiting', 'playing'] } },
+    orderBy: { createdAt: 'desc' },
+  });
+  return rooms[0] ?? null;
+}
+
+/** 僵死房间清扫：waiting >15 分钟全员离线 → ended；playing 斗地主全员离线 >6 分钟 → ended（中断） */
+export async function sweepStaleGameRooms(): Promise<void> {
+  const staleWaiting = await db.gameRoom.findMany({
+    where: { status: 'waiting', createdAt: { lt: new Date(Date.now() - 15 * 60_000) } },
+    take: 20,
+  });
+  const stalePlaying = await db.gameRoom.findMany({
+    where: { status: 'playing', kind: 'ddz', updatedAt: { lt: new Date(Date.now() - 6 * 60_000) } },
+    take: 20,
+  });
+  for (const room of [...staleWaiting, ...stalePlaying]) {
+    const members = (await db.gameMember.findMany({ where: { roomId: room.id } })) as GameMemberRow[];
+    const ids = gameRoomUserIds(members);
+    const profiles = await db.onlineProfile.findMany({ where: { userId: { in: ids } }, select: { userId: true, lastSeenAt: true } });
+    const lastSeenOf = new Map(profiles.map((p) => [p.userId, p.lastSeenAt.getTime()]));
+    const anyAlive = ids.some((uid) => isUserOnline(uid) || Date.now() - (lastSeenOf.get(uid) ?? 0) < 120_000);
+    if (anyAlive) continue;
+    await db.gameRoom.update({ where: { id: room.id }, data: { status: 'ended' } }).catch(() => undefined);
+    await db.onlineMessage.create({
+      data: {
+        convType: 'game', convKey: gameConvKey(room.id), senderId: '', senderKind: 'system', senderName: '',
+        kind: 'system', content: '房间长时间无人在线，已自动解散',
+      },
+    }).catch(() => undefined);
+  }
+}
+
+// ---------------- 匹配队列（内存；人不够自动补 AI 路人） ----------------
+
+export const MATCH_TIMEOUT_MS = 15_000;
+
+interface MatchEntry {
+  userId: string;
+  at: number;
+  timer?: ReturnType<typeof setTimeout> | null;
+}
+
+const matchStore = globalThis as unknown as { __gameMatchQueue?: Map<string, MatchEntry[]> };
+export const matchQueue: Map<string, MatchEntry[]> = (matchStore.__gameMatchQueue ??= new Map());
+
+export function queueSweep(kind: string): MatchEntry[] {
+  const q = matchQueue.get(kind) ?? [];
+  const alive = q.filter((e) => Date.now() - e.at < 60_000 && isUserOnline(e.userId));
+  matchQueue.set(kind, alive);
+  return alive;
+}
+
+export function removeFromQueue(kind: string, userId: string): void {
+  const q = matchQueue.get(kind) ?? [];
+  for (const e of q) {
+    if (e.timer) clearTimeout(e.timer);
+  }
+  matchQueue.set(kind, q.filter((e) => e.userId !== userId));
+}
+
+/** AI 路人池（匹配陌生人不够时自动补位） */
+export const STRANGER_POOL: Array<{ name: string; persona: string; expressStyle: string }> = [
+  { name: '阿星', persona: '网吧认识的游戏搭子，性格开朗爱开玩笑，牌品好输了也不恼', expressStyle: '简短口语，偶尔玩梗' },
+  { name: '老铁', persona: '东北来出差的老哥，豪爽实在，喜欢称兄道弟', expressStyle: '东北味，爱说老铁/整挺好' },
+  { name: '小鹿', persona: '大学生，晚上宿舍开黑，游戏里话不多但出手果断', expressStyle: '偶尔蹦一句，多用表情词' },
+  { name: '半糖', persona: '奶茶店上班的姑娘，围观高手直播学的打法，胜负心不强', expressStyle: '软妹语气，爱用哈哈' },
+  { name: '大熊', persona: '健身房认识的壮哥，打牌慢半拍但记性极好', expressStyle: '嗓门大，爱发语音样子的大字' },
+  { name: '落日', persona: '夜猫子自由职业者，斗地主十年老玩家', expressStyle: '淡定，喜欢说稳了' },
+  { name: '阿豪', persona: '烧烤店老板，收摊后打两把放松', expressStyle: '市井热心肠，爱催出牌' },
+  { name: '浮生', persona: '图书馆管理员，安静但暗藏胜负欲', expressStyle: '文绉绉偶尔冒成语' },
+];
+
+export function strangerAiMember(presentUsers: string[], usedNames: Set<string>): Record<string, unknown> {
+  const pool = STRANGER_POOL.filter((p) => !usedNames.has(p.name));
+  const pick = (pool.length > 0 ? pool : STRANGER_POOL)[Math.floor(Math.random() * Math.max(1, pool.length))] ?? STRANGER_POOL[0];
+  usedNames.add(pick.name);
+  return {
+    kind: 'ai',
+    name: pick.name,
+    avatar: '',
+    localCharId: null,
+    snapshot: JSON.stringify({
+      persona: pick.persona,
+      expressStyle: pick.expressStyle,
+      occupation: '匹配认识的路人玩家',
+      region: null, gender: null, age: null,
+    }),
+    ownerUserId: presentUsers[Math.floor(Math.random() * presentUsers.length)] ?? null,
+  };
+}

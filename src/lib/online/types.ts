@@ -427,3 +427,53 @@ export interface OnlineFavoriteItem {
   payload?: Record<string, unknown>;
   msgCreatedAt?: string;
 }
+
+/** v4.9.44 游戏房间视图（个性化：斗地主手牌只带本人/我代跑的 AI） */
+export interface GameMemberView {
+  id: string;
+  seat: number;
+  kind: 'user' | 'ai';
+  name: string;
+  avatar: string;
+  score: number;
+  finished: boolean;
+  isMe: boolean;
+  /** AI 归属我（我浏览器代跑回合） */
+  mine: boolean;
+  localCharId: string | null;
+  snapshot: Record<string, unknown> | null;
+}
+
+export interface GameDdzView {
+  phase: 'bidding' | 'playing' | 'ended';
+  landlordMemberRowId: string;
+  turnMemberRowId: string;
+  lastPlay: { memberRowId: string; name: string; type: string; rank: number; len: number; cards: number[] } | null;
+  passes: number;
+  multiplier: number;
+  baseUnit: number;
+  bombCount: number;
+  handLens: number[];
+  bids: number[];
+  playedCounts: number[];
+  result: { winner: number; landlordWon: boolean; scores: number[]; spring: boolean; antiSpring: boolean } | null;
+  bottom: number[];
+  history: Array<{ memberRowId: string; type: string; rank: number; len: number; cards: number[]; at: number }>;
+  seatKeys: string[];
+  redeal: number;
+  seed: string;
+}
+
+export interface GameRoomView {
+  id: string;
+  kind: 'jumpjump' | 'ddz';
+  status: 'waiting' | 'playing' | 'ended';
+  hostUserId: string;
+  isMatch: boolean;
+  seed: string;
+  resultJson: Record<string, unknown>;
+  members: GameMemberView[];
+  ddz: GameDdzView | null;
+  myHand: number[] | null;
+  myAiHands: Record<string, number[]>;
+}
