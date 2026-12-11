@@ -40,7 +40,7 @@ const BURST_COLLAPSE_MS = 30_000;
 /** 播报节流态（内存即可——刷页重播一次无害且自然） */
 const lastReport: Map<string, number> = new Map();
 let burstTimer: ReturnType<typeof setTimeout> | null = null;
-let burstPending: { app: 'wx' | 'qq' | 'sms'; contactId: string; label: string; pkg: string } | null = null;
+let burstPending: { app: 'wx' | 'sms'; contactId: string; label: string; pkg: string } | null = null;
 
 /** sessionKey → kv 键（与 tool-status-bubble.kvKeyForSession 同款三端映射） */
 function kvKeyOf(sessionKey: string): string {
@@ -94,7 +94,7 @@ export function noteAppOpenedForReport(pkg: string, label: string): void {
         if (policy === 'off') return;
         const lb = (label ?? '').trim() || p;
         const now = Date.now();
-        const sessionKey = chat.app === 'wx' ? `wx:${chat.contactId}` : chat.app === 'qq' ? `qq:${chat.contactId}` : `sms:c:${chat.contactId}`;
+        const sessionKey = chat.app === 'wx' ? `wx:${chat.contactId}` : `sms:c:${chat.contactId}`;
         if (policy === 'merged') {
           // v12 根修（机主令「网站模式感知显示很慢」）：旧版 merged 档把【每一条】播报都
           // 压进 30 秒风暴收口计时器（连开几个 App 只播最后一个、首条也要等满 30 秒无后续
@@ -117,7 +117,7 @@ export function noteAppOpenedForReport(pkg: string, label: string): void {
               const lastTail = lastReport.get(b.pkg) ?? 0;
               if (Date.now() - lastTail < SAME_PKG_DEDUP_MS) return;
               lastReport.set(b.pkg, Date.now());
-              const sk = b.app === 'wx' ? `wx:${b.contactId}` : b.app === 'qq' ? `qq:${b.contactId}` : `sms:c:${b.contactId}`;
+              const sk = b.app === 'wx' ? `wx:${b.contactId}` : `sms:c:${b.contactId}`;
               pushSysRow(sk, `我打开了${b.label}`);
             }, BURST_COLLAPSE_MS);
             return;

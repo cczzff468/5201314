@@ -152,7 +152,7 @@ export async function register() {
 
   try {
     // 2) 拉起 mini-service 守护链——音乐 API（netease 3010 / qqmusic 3011 / kugou 3012）
-    //    + v2.5.2 IM 全链（内置网关 3100 / weixin 3120 / qqbot 3130 / llm-proxy 3030；v2.5.8 删企微 3140）。
+    //    + v2.5.2 IM 全链（内置网关 3100 / weixin 3120 / llm-proxy 3030；v2.5.8 删企微 3140；v4.9.45 删 QQ 通道 3130）。
     //    平台整点附近会重启 dev server（全进程链更换）——instrumentation 随每次重启重跑，
     //    keeper 各带 PID 单实例守卫（幂等），IM 服务掉线后由 keeper 秒级拉回，浏览器侧
     //    不再出现「网关启动失败(502)」（3100 无进程时 Caddy 转发落空的 502）。

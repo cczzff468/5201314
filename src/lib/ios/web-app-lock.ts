@@ -62,7 +62,6 @@ export const WEB_LOCK_APPS: WebLockApp[] = [
   { appId: 'contacts', pkg: 'com.android.contacts', name: '通讯录' },
   { appId: 'settings', pkg: 'com.android.settings', name: '设置' },
   { appId: 'wechat', pkg: 'com.tencent.mm', name: '微信' },
-  { appId: 'qq', pkg: 'com.tencent.mobileqq', name: 'QQ' },
   { appId: 'chat', pkg: 'com.android.sms', name: '信息' },
   { appId: 'phone', pkg: 'com.android.dialer', name: '电话' },
 ];

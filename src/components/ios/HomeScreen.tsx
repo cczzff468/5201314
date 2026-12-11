@@ -10,9 +10,10 @@ import { useHomeWallpaperLight } from '@/lib/ios/foreground';
 import { localDB, genId } from '@/lib/ios/db';
 // v1.9.21 吃醋锁网页降级：冻结 App 图标置灰 + 小锁角标 + 「由 XX 管理」标签
 import { isWebAppFrozen, subscribeWebLock, getWebLockVersion } from '@/lib/ios/web-app-lock';
-import { useUnreadTotal, useBadge, wxUnreads, qqUnreads, chatBadge, phoneBadge } from '@/lib/unread-store';
-// v134 联机并入微信/QQ：主屏 IM 图标角标并入联机未读
+import { useUnreadTotal, useBadge, wxUnreads, chatBadge, phoneBadge } from '@/lib/unread-store';
+// v134 联机并入微信：主屏 IM 图标角标并入联机未读
 import { useOnline } from '@/lib/online/store';
+import { directKey } from '@/lib/online/types';
 import { DOCK_APPS, APPS, APP_MAP, AppIconById, AppMiniIcon, preloadApp } from '../apps/registry';
 import { isAdminRole, useAuth } from '@/lib/auth/store';
 import {
@@ -95,7 +96,7 @@ const WeatherWidget = dynamic(() => import('@/components/apps/weather').then((m)
  *   第 2 页 = 信息卡片小组件（顶部通栏大名片）+ 气泡小组件（双头像 + 各自头顶气泡，无边框浮在壁纸上）
  *   + 日历小组件（周几+大字日期+最近一条日程，占 2×2 格，v11 起默认上屏）
  *   + 提醒事项/语音备忘录/日历/时钟（用户指定顺序）；
- *   第 3 页 = 网易云小组件（黑胶唱片播放器卡，点击开音乐 App）+ 音乐/微信/App Store/QQ/记忆/世界书
+ *   第 3 页 = 网易云小组件（黑胶唱片播放器卡，点击开音乐 App）+ 音乐/微信/App Store/记忆/世界书
  *   （用户指定顺序，世界书自 v9 起纳入页尾）；
  *   日记/一起听/对话气泡/黑胶/iCity/表盘时钟/拍立得七枚小组件默认收起（hidden 记录，不占页；
  *   v9 起 widgets-7 新加的四个不上屏——用户要求新添加的小组件不显示；v11 起日历小组件
@@ -403,12 +404,12 @@ const LAYOUT_VERSION = 12;
 const PAGE1_APP_IDS: AppId[] = ['weather', 'themes', 'browser', 'notes', 'camera', 'photos', 'files', 'calculator'];
 /** 第 2 页 App（用户指定顺序；信息卡片/气泡小组件在其上方；音乐/微信移至第 3 页） */
 const PAGE2_APP_IDS: AppId[] = ['reminders', 'recorder', 'calendar', 'clock'];
-/** 第 3 页 App（用户指定：音乐/微信/App Store[在 QQ 左侧]/QQ；网易云小组件在其上方；
+/** 第 3 页 App（用户指定：音乐/微信/App Store[在 QQ 左侧]；QQ App 已下线；网易云小组件在其上方；
  *  世界书自 v9 起纳入页尾——否则 v9 重置路径提前 return 不会走 App 补位逻辑，世界书会从主屏消失；
  *  美团自 v10 起纳入页尾——存量布局走 sanitize 的「缺失 App 补位」自动上屏；
  *  情侣空间随后纳入页尾（不升版：存量布局同样走「缺失 App 补位」自动上屏））；
  *  拾光小屋自 v12 起迁往第 4 页独立成页（机主指定「把拾光小屋放在第四页」） */
-const PAGE3_APP_IDS: AppId[] = ['music', 'wechat', 'appstore', 'qq', 'memory', 'worldbook', 'meituan', 'couple', 'forum', 'reading'];
+const PAGE3_APP_IDS: AppId[] = ['music', 'wechat', 'appstore', 'memory', 'worldbook', 'meituan', 'couple', 'forum', 'reading'];
 /** 第 4 页 App（v12：拾光小屋独立成页——机主指定；后续新增 App 的默认补位仍从末页往后找空间；
  *  审核App（账号系统管理员后台）也在第 4 页——仅 admin 可见，非 admin 由渲染层过滤） */
 const PAGE4_APP_IDS: AppId[] = ['cottage', 'review', 'jumpjump', 'ddz'];
@@ -1013,7 +1014,7 @@ function DeleteBadge({
 
 /** 网格时钟小组件：主屏与画廊共用的通栏大数字钟（实现在 WidgetGallery.tsx，此处引入） */
 
-/** 主屏 App 未读角标（iOS 同款：图标右上角红底白字数字，微信/QQ 会话未读 + 信息/电话未读实时同步） */
+/** 主屏 App 未读角标（iOS 同款：图标右上角红底白字数字，微信/信息/电话会话未读实时同步） */
 function AppUnreadBadge({
   appId,
   count,
@@ -1344,31 +1345,52 @@ export default function HomeScreen() {
   const dark = selectResolvedTheme(useSettings((s) => s.theme), useSystemDark()) === 'dark';
   // 主题页设置的自定义 App 图标（无则用默认 icon）
   const customIcons = useSettings((s) => s.customIcons);
-  // 微信/QQ 会话未读总数（与 App 内未读总线实时同步 → 主屏图标红角标）
+  // 微信会话未读总数（与 App 内未读总线实时同步 → 主屏图标红角标）
   const wxUnreadTotal = useUnreadTotal(wxUnreads);
-  const qqUnreadTotal = useUnreadTotal(qqUnreads);
-  // v134 联机并入微信/QQ：联机未读并入两个 IM 图标角标（任一端进聊天即清，单一事实源 useOnline.unread）
-  // v4.9.39 一起听会话（l: 前缀）不计入：会话行已退役（聊天在音乐 App 内），未读无处可点 →
-  // 不再出现「角标点掉了过一会儿又出现」的幽灵未读（与 online-embed unreadTotal 同口径）
-  const onlineUnreadTotal = useOnline((s) => {
+  // v4.9.45 联机未读按渠道拆分（qq 渠道好友由信息 App 承接）：
+  // - smsOnlineUnread：qq 渠道好友单聊未读 → 并入「信息」图标（d: 键无法直接知道对端，
+  //   用好友清单 directKey(me.userId, f.userId) 逐个换算）；
+  // - wxOnlineUnread：其余联机未读（wx 渠道单聊 + 群聊 g: + 其他非 l: 键）→ 并入「微信」图标。
+  // 一起听会话（l: 前缀）仍不计入：会话行已退役（聊天在音乐 App 内），避免「角标点掉了
+  // 过一会儿又出现」的幽灵角标（useOnline.unread 单一事实源，任一端进聊天即同清）
+  const smsOnlineUnread = useOnline((s) => {
+    const me = s.me?.userId;
+    if (!me) return 0;
     let sum = 0;
-    for (const [k, n] of Object.entries(s.unread)) if (n > 0 && !k.startsWith('l:')) sum += n;
+    for (const f of s.friends) {
+      if (f.srcApp !== 'qq') continue;
+      const n = s.unread[directKey(me, f.userId)] ?? 0;
+      if (n > 0) sum += n;
+    }
     return sum;
+  });
+  const wxOnlineUnread = useOnline((s) => {
+    let total = 0;
+    for (const [k, n] of Object.entries(s.unread)) {
+      if (n > 0 && !k.startsWith('l:')) total += n;
+    }
+    const me = s.me?.userId;
+    if (!me) return total;
+    let sms = 0;
+    for (const f of s.friends) {
+      if (f.srcApp !== 'qq') continue;
+      const n = s.unread[directKey(me, f.userId)] ?? 0;
+      if (n > 0) sms += n;
+    }
+    return Math.max(0, total - sms);
   });
   // 信息/电话 App 角标（App 内未读状态镜像总线，挂载时下方 effect 会从真实数据源校准一次）
   const chatUnread = useBadge(chatBadge);
   const phoneUnread = useBadge(phoneBadge);
-  /** App 图标未读角标数（微信/QQ 会话未读 + 联机未读 + 信息小助手未读 + 电话未读留言） */
+  /** App 图标未读角标数（微信 = 微信会话 + wx 渠道联机未读；信息 = 小助手 + qq 渠道联机未读；电话 = 未读留言） */
   const appUnreadOf = (id: AppId) =>
     id === 'wechat'
-      ? wxUnreadTotal + onlineUnreadTotal
-      : id === 'qq'
-        ? qqUnreadTotal + onlineUnreadTotal
-        : id === 'chat'
-          ? chatUnread
-          : id === 'phone'
-            ? phoneUnread
-            : 0;
+      ? wxUnreadTotal + wxOnlineUnread
+      : id === 'chat'
+        ? chatUnread + smsOnlineUnread
+        : id === 'phone'
+          ? phoneUnread
+          : 0;
   // 挂载校准：信息 App 未读态（ios-chat-assistant-read）与电话未读留言（IndexedDB voicemarks）直接读源，
   // 保证还没打开过 App 时角标也是准的（App 内打开后会经总线 set() 持续同步）
   useEffect(() => {
@@ -3082,7 +3104,7 @@ export default function HomeScreen() {
   };
 
   // ---------------- 渲染 ----------------
-  // Spotlight 全量列表（审核 App 普通用户不可见；v134 联机 App 退役——功能并入微信/QQ，图标不再独立上屏）；
+  // Spotlight 全量列表（审核 App 普通用户不可见；v134 联机 App 退役——功能并入微信/信息，图标不再独立上屏）；
   // 主屏页面同样按角色过滤审核 App（visiblePages，非 admin 时剔除 id='review' 的 tile），
   // 旧版持久化布局里可能残留已退役的 'online' tile——按字符串同样剔除，防止幽灵图标
   const results = APPS.filter((a) => isAdmin || a.id !== 'review');

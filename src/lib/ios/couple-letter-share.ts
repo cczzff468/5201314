@@ -21,7 +21,7 @@ import { genId } from './db';
 import { getContact } from './contacts-store';
 import { avatarFor, displayNameOf } from '@/lib/contacts';
 import { pushChatNotification } from './island-notify';
-import { wxUnreads, qqUnreads } from '@/lib/unread-store';
+import { wxUnreads } from '@/lib/unread-store';
 import { isProactiveChatActive } from './proactive-msg';
 import { COUPLE_CARD_EVENT, readInviteMeta, type CoupleChannel } from './couple-invite';
 
@@ -106,17 +106,16 @@ async function notifyCard(channel: CoupleChannel, contactId: string, body: strin
   try {
     const c = await getContact(contactId);
     if (!c) return;
-    const notifyApp = channel === 'wx' ? ('wechat' as const) : ('qq' as const);
     pushChatNotification({
       sessionKey: `${channel}:${contactId}`,
-      app: notifyApp,
+      app: 'wechat',
       title: displayNameOf(c),
       avatar: avatarFor(c, channel),
       body,
-      target: { app: notifyApp, contactId },
+      target: { app: 'wechat', contactId },
     });
     if (!isProactiveChatActive(channel, contactId)) {
-      (channel === 'wx' ? wxUnreads : qqUnreads).bump(contactId, 1);
+      wxUnreads.bump(contactId, 1);
     }
   } catch {
     /* 通知失败静默 */

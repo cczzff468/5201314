@@ -20,8 +20,8 @@ import {
 } from '@/lib/ios/moments-settings';
 
 export interface MomentsSettingsPageProps {
-  /** 平台：wx=朋友圈设置 / qq=空间动态设置（feat-64：两个 App 的设置各自独立存储，互不影响） */
-  app: 'wx' | 'qq';
+  /** 平台：wx=朋友圈设置 */
+  app: 'wx';
   /** 返回上一级 */
   onBack: () => void;
   /** 弹一条本地提示 */
@@ -30,23 +30,16 @@ export interface MomentsSettingsPageProps {
   onOpenPostNow: () => void;
 }
 
-/** 平台主题：wx 微信绿 / qq QQ 蓝（分段选中、滑杆填充、立即发帖文字）+ 文案 */
+/** 平台主题：wx 微信绿（分段选中、滑杆填充、立即发帖文字）+ 文案 */
 const PLATFORM_META: Record<
-  'wx' | 'qq',
+  'wx',
   { accent: string; title: string; scopeName: string; otherName: string; postAction: string }
 > = {
   wx: {
     accent: '#07C160',
     title: '朋友圈设置',
     scopeName: '微信朋友圈',
-    otherName: 'QQ空间',
-    postAction: '立即发帖',
-  },
-  qq: {
-    accent: '#0099FF',
-    title: '空间动态设置',
-    scopeName: 'QQ空间',
-    otherName: '微信朋友圈',
+    otherName: '朋友圈',
     postAction: '立即发帖',
   },
 };

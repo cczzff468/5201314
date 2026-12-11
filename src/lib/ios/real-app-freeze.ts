@@ -276,8 +276,8 @@ export async function handleRealFreezeGuardEvent(ev: RealFreezeGuardEvent): Prom
       /* 名称解析失败兜底包名 */
     }
     const contactId = r.contactId ?? '';
-    const app = (r.app ?? 'sms') as 'wx' | 'qq' | 'sms';
-    const sessionKey = app === 'wx' ? `wx:${contactId}` : app === 'qq' ? `qq:${contactId}` : `sms:c:${contactId}`;
+    const app = (r.app ?? 'sms') as 'wx' | 'sms';
+    const sessionKey = app === 'wx' ? `wx:${contactId}` : `sms:c:${contactId}`;
     // 聊天里弹系统提示条「你强制解开了XX」（机主在聊天里看到 TA 已经知道了）
     if (contactId) {
       try {
@@ -328,7 +328,7 @@ export async function handleRealFreezeGuardEvent(ev: RealFreezeGuardEvent): Prom
   // AI 知道（事件记忆 + 主动消息）；发不发、发几条、什么态度由 AI 按人设/记忆/尝试
   // 次数自己决定（去重/拉黑/幻觉过滤等质量闸仍在 fireProactiveNudge 内保留）。
   const contactId = r.contactId ?? '';
-  const app = (r.app ?? 'sms') as 'wx' | 'qq' | 'sms';
+  const app = (r.app ?? 'sms') as 'wx' | 'sms';
   let appName = r.pkg;
   try {
     const { resolvePkgDisplayName } = await import('./jealousy-lock');

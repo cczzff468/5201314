@@ -217,10 +217,6 @@ function parseSessionTarget(sessionKey: string): { app: NotifyApp; target: Notif
   if (m) return { app: 'wechat', target: { app: 'wechat', groupId: m[1] } };
   m = /^wx:(.+)$/.exec(sessionKey);
   if (m) return { app: 'wechat', target: { app: 'wechat', contactId: m[1] } };
-  m = /^qq:group:(.+)$/.exec(sessionKey);
-  if (m) return { app: 'qq', target: { app: 'qq', groupId: m[1] } };
-  m = /^qq:(.+)$/.exec(sessionKey);
-  if (m) return { app: 'qq', target: { app: 'qq', contactId: m[1] } };
   m = /^sms:(.+)$/.exec(sessionKey);
   if (m) {
     const key = m[1];

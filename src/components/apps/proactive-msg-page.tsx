@@ -268,13 +268,13 @@ export function ProactiveMsgPage({
   contactName,
   onBack,
 }: {
-  variant: 'wx' | 'qq' | 'sms';
+  variant: 'wx' | 'sms';
   contactId: string;
   contactName: string;
   onBack: () => void;
 }) {
   const wx = variant === 'wx';
-  const app = variant as ProactiveApp;
+  const app: ProactiveApp = variant;
 
   // 主题 token（与 ChatSettingsPage 一致 + 玻璃 tokens）
   // 第五十六轮：古早/液态皮肤（信息 App 无主题，永远默认）——古早 = 复古纸底 + 银灰导航条 +
@@ -291,7 +291,7 @@ export function ProactiveMsgPage({
   const titleCls = wx ? 'text-[17px] font-medium' : 'text-[17px] font-semibold';
   const headerH = wx ? 'h-11' : 'h-12';
   const testPrefix = variant;
-  const accent = wx ? '#07C160' : variant === 'sms' ? '#34C759' : '#0099FF';
+  const accent = wx ? '#07C160' : '#34C759';
 
   // 毛玻璃 tokens（Task 51 二次美化：更轻的阴影与边框，更简约）；古早换成复古硬边白卡
   const glassCard = skin.retro

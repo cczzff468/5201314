@@ -1,11 +1,11 @@
 'use client';
 
 /**
- * 跳一跳 App（v4.9.44）：
- * - 单人挑战（canvas 等轴测渲染：蓄力起跳/完美连击/经典计分）；
- * - 多人房间：房主邀联机好友 + 拉自己的 AI 角色同局竞速（全员同一种子序列，
- *   实时比分排行；AI 归属人浏览器模拟 AI 跳跃节奏代报比分）；
- * - 匹配陌生人（15s 凑不满自动补 AI 路人开局）；
+ * 跳一跳 App（v4.9.45 仿微信原版视觉）：
+ * - 白色方块世界 + 黑色棋子（原版质感）；特殊方块：井盖+5 / 魔方+10 / 便利店+15 / 音乐盒+30；
+ *   完美中心连击 +2/4/6/8…；分数顶栏居中大字；蓄力时棋子+方块同步压缩；轻音效（完美叮/特殊风铃/失误闷响）。
+ * - 单人挑战 / 多人房间（房主邀联机好友 + 拉自己的 AI 同局竞速，全员同一序列实时比分）
+ *   / 匹配陌生人（15s 凑不满自动补 AI 路人开局）；匹配中有明确的等待浮层与倒计时。
  * - 赛后记忆写入（AI 视角的比分经过写进角色记忆库）。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -14,30 +14,74 @@ import {
 } from 'lucide-react';
 import { IOSNavBar, IOSScreen } from '@/components/ios/IOSNavBar';
 import { AvatarImg } from '@/components/apps/online/bubbles';
+import { GameMatchOverlay } from '@/components/apps/game-match-overlay';
 import { onlineApi } from '@/lib/online/api';
 import { useOnline } from '@/lib/online/store';
 import { listContactsFor } from '@/lib/ios/contacts-store';
 import type { ContactRecord } from '@/lib/contacts';
 import type { GameRoomView } from '@/lib/online/types';
-import { genSequence, landingOf, powerOf, scoreFor, aiTargetScore, type JjSequence } from '@/lib/games/jumpjump';
+import {
+  genSequence, landingOf, powerOf, scoreFor, aiTargetScore, SPECIAL_NAME,
+  type JjSequence, type JjSpecial,
+} from '@/lib/games/jumpjump';
 import { gameMemoryWrite } from '@/lib/games/game-ai';
 
 type Screen = 'home' | 'lobby' | 'solo' | 'room';
 
-// ---------------- 等轴测渲染 ----------------
+// ---------------- 等轴测渲染（微信原版风：白块 + 黑棋子） ----------------
 const ISO_X = 0.866; // 30°
 const ISO_Y = 0.5;
 const BLOCK_SCALE = 0.9; // 世界单位 → 像素缩放
+/** 普通方块：白瓷面为主（顶亮/左中/右暗），偶发极淡的冷暖色偏 */
 const PALETTE: Array<[string, string, string]> = [
-  ['#f2f0f5', '#d8d4de', '#c2bdc9'],
-  ['#e8e4ee', '#cfc8db', '#b8b0c6'],
-  ['#dff0ea', '#c2dcd2', '#a8c6b6'],
-  ['#fdeee6', '#f2d8c8', '#e2bfae'],
-  ['#e6eef6', '#cdd9e8', '#b2c2d4'],
-  ['#f5e9f0', '#e2cdd9', '#cdb4c2'],
+  ['#fafafc', '#e3e3e8', '#cfcfd6'], // 纯白
+  ['#fafafc', '#e3e3e8', '#cfcfd6'],
+  ['#f8f8fa', '#e0e3e6', '#ccd2d6'], // 冷灰微青
+  ['#fbfaf8', '#e5e2de', '#d2cec8'], // 暖灰微米
+  ['#faf9fb', '#e2e0e8', '#cfccd8'], // 淡紫灰
+  ['#f9faf8', '#e1e6e0', '#cdd4cd'], // 淡豆绿
 ];
-const PIECE_MAIN = '#8f7ae6';
-const PIECE_DARK = '#6d5bc7';
+const PIECE_MAIN = '#232329'; // 黑棋子（原版）
+const PIECE_LIGHT = '#3d3d47';
+
+// ---------------- 轻音效（WebAudio，首次交互后启用） ----------------
+let audioCtx: AudioContext | null = null;
+function ensureAudio(): AudioContext | null {
+  try {
+    if (!audioCtx) {
+      const Ctor = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!Ctor) return null;
+      audioCtx = new Ctor();
+    }
+    if (audioCtx.state === 'suspended') void audioCtx.resume();
+    return audioCtx;
+  } catch {
+    return null;
+  }
+}
+function tone(freqs: number[], dur = 0.16, gain = 0.05, type: OscillatorType = 'sine', gap = 0.085): void {
+  const ctx = ensureAudio();
+  if (!ctx) return;
+  const t0 = ctx.currentTime;
+  freqs.forEach((f, i) => {
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = type;
+    osc.frequency.value = f;
+    const st = t0 + i * gap;
+    g.gain.setValueAtTime(0.0001, st);
+    g.gain.exponentialRampToValueAtTime(gain, st + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, st + dur);
+    osc.connect(g);
+    g.connect(ctx.destination);
+    osc.start(st);
+    osc.stop(st + dur + 0.05);
+  });
+}
+const SND_PERFECT = (): void => tone([1318], 0.14, 0.05);
+const SND_SPECIAL = (): void => tone([784, 1046], 0.2, 0.05);
+const SND_JUMP = (): void => tone([320], 0.05, 0.02, 'triangle');
+const SND_DEAD = (): void => tone([147, 98], 0.3, 0.06, 'triangle');
 
 export default function JumpJumpApp() {
   const [screen, setScreen] = useState<Screen>('home');
@@ -48,6 +92,7 @@ export default function JumpJumpApp() {
   const [sheet, setSheet] = useState<'none' | 'friends' | 'ai'>('none');
   const [busy, setBusy] = useState(false);
   const [toastMsg, setToastMsg] = useState('');
+  const [matchState, setMatchState] = useState<{ open: boolean; players: number; at: number } | null>(null);
 
   const toast = useCallback((m: string) => {
     setToastMsg(m);
@@ -58,6 +103,11 @@ export default function JumpJumpApp() {
     const v = Number(localStorage.getItem('jj-best') ?? '0');
     if (Number.isFinite(v)) setBest(v);
   }, []);
+
+  // 匹配成功（SSE 'matched' → gameRoom 落地）→ 关等待浮层自动进对局
+  useEffect(() => {
+    if (matchState && gameRoom?.kind === 'jumpjump') setMatchState(null);
+  }, [gameRoom?.id, gameRoom?.kind, matchState]);
 
   // 进入时已有进行中的跳一跳房间 → 直接进房
   useEffect(() => {
@@ -105,7 +155,8 @@ export default function JumpJumpApp() {
         useOnline.getState().setGameRoom(r.room as GameRoomView);
         setScreen('room');
       } else {
-        toast('匹配中…人不够会自动补 AI 路人开局');
+        // 已入队：展示等待浮层（人数 + 倒计时 + 自动补 AI 说明）
+        setMatchState({ open: true, players: r.players ?? 1, at: Date.now() });
       }
     } catch (e) {
       toast((e as Error).message);
@@ -114,12 +165,18 @@ export default function JumpJumpApp() {
     }
   };
 
+  const cancelMatch = async (): Promise<void> => {
+    await onlineApi.gameCancelMatch('jumpjump').catch(() => undefined);
+    setMatchState(null);
+    toast('已取消匹配');
+  };
+
   const kindRoom = gameRoom?.kind === 'jumpjump' ? gameRoom : null;
   const inRoomLobby = (screen === 'lobby' || screen === 'home') && kindRoom && kindRoom.status === 'waiting';
   const inRoomPlaying = (screen === 'room' || screen === 'lobby') && kindRoom && (kindRoom.status === 'playing' || kindRoom.status === 'ended');
 
   return (
-    <IOSScreen className="bg-[#eef0f4] dark:bg-[#101013]">
+    <IOSScreen className="bg-[#eceff1] dark:bg-[#101013]">
       {toastMsg && (
         <div className="absolute left-1/2 top-[120px] z-50 -translate-x-1/2 rounded-full bg-black/70 px-4 py-2 text-[13px] text-white">{toastMsg}</div>
       )}
@@ -139,6 +196,14 @@ export default function JumpJumpApp() {
       {sheet !== 'none' && kindRoom && (
         <InviteSheet room={kindRoom} mode={sheet} onClose={() => setSheet('none')} onToast={toast} />
       )}
+      {matchState?.open && (
+        <GameMatchOverlay
+          gameName="跳一跳"
+          players={matchState.players}
+          startedAt={matchState.at}
+          onCancel={() => void cancelMatch()}
+        />
+      )}
     </IOSScreen>
   );
 }
@@ -154,12 +219,13 @@ function HomeScreen({ best, busy, authed, onCreate, onSolo, onMatch }: {
       <div className="flex-1 overflow-y-auto px-6 pb-10">
         <div className="mt-2 flex items-center justify-center">
           <div className="relative">
-            <div className="h-16 w-16 rounded-full bg-gradient-to-b from-[#a794ec] to-[#6d5bc7] shadow-lg" />
-            <div className="absolute -top-3 left-1/2 h-8 w-8 -translate-x-1/2 rounded-full bg-[#b7a5f2] shadow" />
+            <div className="h-16 w-16 rounded-full bg-gradient-to-b from-[#3d3d47] to-[#191920] shadow-lg" />
+            <div className="absolute -top-3 left-1/2 h-8 w-8 -translate-x-1/2 rounded-full bg-[#2a2a33] shadow" />
+            <div className="absolute top-5 left-1/2 h-2 w-2 -translate-x-[6px] rounded-full bg-white/40" />
           </div>
         </div>
         <p className="mt-4 text-center text-[13px] text-neutral-500 dark:text-neutral-400">
-          长按蓄力，松手起跳。跳得准，连击加分。
+          长按蓄力，松手起跳。跳进方块中心连击加分，停靠特殊方块有惊喜。
         </p>
         <div className="mt-6 rounded-2xl bg-white p-4 shadow-sm dark:bg-[#1C1C1E]">
           <div className="flex items-center justify-between">
@@ -167,6 +233,9 @@ function HomeScreen({ best, busy, authed, onCreate, onSolo, onMatch }: {
               <Trophy className="h-5 w-5 text-amber-500" /> 最高分
             </div>
             <div className="text-[24px] font-bold tabular-nums">{best}</div>
+          </div>
+          <div className="mt-3 flex items-center gap-3 text-[11px] text-neutral-400">
+            <span>井盖 +5</span><span>魔方 +10</span><span>便利店 +15</span><span>音乐盒 +30</span>
           </div>
         </div>
 
@@ -397,7 +466,7 @@ function InviteSheet({ room, mode, onClose, onToast }: {
   );
 }
 
-// ---------------- 游戏画布（单人与联机共用） ----------------
+// ---------------- 游戏画布（单人与联机共用；微信原版风渲染） ----------------
 function GameCanvas({ seq, onDeath, onScoreChange }: {
   seq: JjSequence;
   onDeath: (finalScore: number) => void;
@@ -424,9 +493,11 @@ function GameCanvas({ seq, onDeath, onScoreChange }: {
     camTU: 0,
     camTV: 0,
     squash: 1,
-    particles: [] as Array<{ x: number; y: number; vx: number; vy: number; life: number; hue: number }>,
-    floatText: [] as Array<{ x: number; y: number; text: string; life: number }>,
+    blockSquash: 1, // 蓄力时脚下方块同步压缩（原版手感）
+    particles: [] as Array<{ x: number; y: number; vx: number; vy: number; life: number; gold: boolean }>,
+    floatText: [] as Array<{ x: number; y: number; text: string; life: number; color: string; size: number }>,
     deadT: 0,
+    landingT: 0, // 落地回弹小动画
   });
 
   useEffect(() => {
@@ -455,9 +526,54 @@ function GameCanvas({ seq, onDeath, onScoreChange }: {
       return [(du - dv) * ISO_X, (du + dv) * ISO_Y];
     };
 
-    const drawBlock = (b: { u: number; v: number; w: number; h: number; ci: number }, camU: number, camV: number, cx: number, cy: number): void => {
+    /** 魔方顶面配色（确定性；避开蓝紫，用红橙黄绿白） */
+    const CUBE_COLORS = ['#e35d5d', '#f2a04c', '#f5d25e', '#67b25c', '#f7f7f9'];
+
+    /** 普通方块（白瓷面柱体）+ 特殊方块（井盖/魔方/便利店/音乐盒） */
+    const drawBlock = (
+      b: { u: number; v: number; w: number; h: number; ci: number; sp?: JjSpecial },
+      camU: number, camV: number, cx: number, cy: number, squash: number,
+    ): void => {
       const half = b.w / 2;
-      // 顶面四角（世界）
+      const hPix = b.h * BLOCK_SCALE * 1.15 * squash;
+      const sp = b.sp;
+      // 井盖：深灰圆柱
+      if (sp === 'manhole') {
+        const [x0, y0] = proj(b.u, b.v, camU, camV);
+        const x = cx + x0;
+        const y = cy + y0;
+        const rx = b.w * BLOCK_SCALE * ISO_X;
+        const ry = b.w * BLOCK_SCALE * ISO_Y;
+        // 侧壁
+        ctx.fillStyle = '#34343b';
+        ctx.beginPath();
+        ctx.moveTo(x - rx, y);
+        ctx.lineTo(x - rx, y + hPix);
+        ctx.ellipse(x, y + hPix, rx, ry, 0, Math.PI, 0, true);
+        ctx.lineTo(x + rx, y);
+        ctx.closePath();
+        ctx.fill();
+        // 顶面
+        ctx.fillStyle = '#494952';
+        ctx.beginPath();
+        ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
+        ctx.fill();
+        // 顶面同心圆纹
+        ctx.strokeStyle = '#5d5d67';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.ellipse(x, y, rx * 0.62, ry * 0.62, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.ellipse(x, y, rx * 0.3, ry * 0.3, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        return;
+      }
+      // ---- 方块柱体（普通 / 魔方 / 便利店 / 音乐盒共用几何） ----
+      const pal = PALETTE[b.ci % PALETTE.length];
+      const top = sp === 'cube' ? '#f0f0f2' : pal[0];
+      const left = sp === 'store' ? '#e8e4e0' : pal[1];
+      const right = sp === 'store' ? '#d9d4ce' : pal[2];
       const pN = proj(b.u - half, b.v - half, camU, camV);
       const pE = proj(b.u + half, b.v - half, camU, camV);
       const pS = proj(b.u + half, b.v + half, camU, camV);
@@ -466,10 +582,8 @@ function GameCanvas({ seq, onDeath, onScoreChange }: {
       const xE = cx + pE[0]; const yE = cy + pE[1];
       const xS = cx + pS[0]; const yS = cy + pS[1];
       const xW = cx + pW[0]; const yW = cy + pW[1];
-      const hPix = b.h * BLOCK_SCALE * 1.15;
-      const pal = PALETTE[b.ci % PALETTE.length];
       // 左侧脸（W→S 边下垂）
-      ctx.fillStyle = pal[2];
+      ctx.fillStyle = left;
       ctx.beginPath();
       ctx.moveTo(xW, yW);
       ctx.lineTo(xS, yS);
@@ -478,7 +592,7 @@ function GameCanvas({ seq, onDeath, onScoreChange }: {
       ctx.closePath();
       ctx.fill();
       // 右侧脸（S→E 边下垂）
-      ctx.fillStyle = pal[1];
+      ctx.fillStyle = right;
       ctx.beginPath();
       ctx.moveTo(xS, yS);
       ctx.lineTo(xE, yE);
@@ -487,7 +601,7 @@ function GameCanvas({ seq, onDeath, onScoreChange }: {
       ctx.closePath();
       ctx.fill();
       // 顶面
-      ctx.fillStyle = pal[0];
+      ctx.fillStyle = top;
       ctx.beginPath();
       ctx.moveTo(xN, yN);
       ctx.lineTo(xE, yE);
@@ -495,18 +609,99 @@ function GameCanvas({ seq, onDeath, onScoreChange }: {
       ctx.lineTo(xW, yW);
       ctx.closePath();
       ctx.fill();
-      ctx.strokeStyle = 'rgba(0,0,0,0.05)';
+      ctx.strokeStyle = 'rgba(0,0,0,0.04)';
       ctx.lineWidth = 1;
       ctx.stroke();
+
+      if (sp === 'cube') {
+        // 魔方：顶面 3×3 色块（双线性插值铺满菱形顶面）
+        for (let i = 0; i < 3; i++) {
+          for (let j = 0; j < 3; j++) {
+            const lerp2 = (ax: number, ay: number, bx: number, by: number, t: number): [number, number] => [ax + (bx - ax) * t, ay + (by - ay) * t];
+            const c00 = lerp2(xW, yW, xS, yS, i / 3);
+            const c01 = lerp2(xW, yW, xS, yS, (i + 1) / 3);
+            const c10 = lerp2(xN, yN, xE, yE, i / 3);
+            const c11 = lerp2(xN, yN, xE, yE, (i + 1) / 3);
+            const a = lerp2(c00[0], c00[1], c10[0], c10[1], j / 3);
+            const bP = lerp2(c10[0], c10[1], c11[0], c11[1], j / 3);
+            const c = lerp2(c01[0], c01[1], c11[0], c11[1], j / 3);
+            const dP = lerp2(c00[0], c00[1], c01[0], c01[1], j / 3);
+            ctx.fillStyle = CUBE_COLORS[(i * 3 + j + b.ci) % CUBE_COLORS.length];
+            ctx.beginPath();
+            ctx.moveTo(a[0], a[1]);
+            ctx.lineTo(bP[0], bP[1]);
+            ctx.lineTo(c[0], c[1]);
+            ctx.lineTo(dP[0], dP[1]);
+            ctx.closePath();
+            ctx.fill();
+          }
+        }
+        // 魔方侧面黑色网格线
+        ctx.strokeStyle = 'rgba(30,30,34,0.5)';
+        ctx.lineWidth = 1;
+        for (const face of [[[xW, yW, xS, yS]], [[xS, yS, xE, yE]]]) {
+          const [x1, y1, x2, y2] = face[0];
+          for (let i = 1; i < 3; i++) {
+            const t = i / 3;
+            ctx.beginPath();
+            ctx.moveTo(x1 + (x2 - x1) * t, y1 + (y2 - y1) * t);
+            ctx.lineTo(x1 + (x2 - x1) * t, y1 + (y2 - y1) * t + hPix);
+            ctx.stroke();
+          }
+        }
+      } else if (sp === 'store') {
+        // 便利店：正面红白遮阳篷横带 + 小门
+        const bandY = yS + hPix * 0.3;
+        const bandH = Math.max(6, hPix * 0.16);
+        for (let s = 0; s < 4; s++) {
+          ctx.fillStyle = s % 2 === 0 ? '#e35d5d' : '#f7f7f9';
+          const t0 = s / 4;
+          const t1 = (s + 1) / 4;
+          ctx.beginPath();
+          ctx.moveTo(xW + (xS - xW) * t0, yW + (yS - yW) * t0 + hPix * 0.3);
+          ctx.lineTo(xW + (xS - xW) * t1, yW + (yS - yW) * t1 + hPix * 0.3);
+          ctx.lineTo(xW + (xS - xW) * t1, yW + (yS - yW) * t1 + hPix * 0.3 + bandH);
+          ctx.lineTo(xW + (xS - xW) * t0, yW + (yS - yW) * t0 + hPix * 0.3 + bandH);
+          ctx.closePath();
+          ctx.fill();
+        }
+        void bandY;
+        // 小门（右脸中部）
+        ctx.fillStyle = '#4b4b55';
+        const dx = xS + (xE - xS) * 0.35;
+        const dy = yS + (yE - yS) * 0.35 + hPix * 0.45;
+        ctx.fillRect(dx, dy, Math.max(8, b.w * BLOCK_SCALE * 0.14), Math.max(12, hPix * 0.3));
+      } else if (sp === 'music') {
+        // 音乐盒：顶面音符
+        ctx.save();
+        const [tx, ty] = proj(b.u, b.v, camU, camV);
+        ctx.fillStyle = '#3d3d47';
+        ctx.font = `bold ${Math.max(20, b.w * BLOCK_SCALE * 0.34)}px system-ui, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('♪', cx + tx, cy + ty);
+        ctx.restore();
+        // 金色小边
+        ctx.strokeStyle = 'rgba(212,175,55,0.65)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(xN, yN);
+        ctx.lineTo(xE, yE);
+        ctx.lineTo(xS, yS);
+        ctx.lineTo(xW, yW);
+        ctx.closePath();
+        ctx.stroke();
+      }
     };
 
+    /** 黑色棋子（原版质感：圆头 + 坐姿收腰 + 底座） */
     const drawPiece = (u: number, v: number, z: number, squash: number, camU: number, camV: number, cx: number, cy: number, alpha: number, tilt: number): void => {
       const [x0, y0] = proj(u, v, camU, camV);
       const x = cx + x0;
       const y = cy + y0;
-      // 影子
+      // 影子（随高度变淡缩小）
       ctx.save();
-      ctx.globalAlpha = alpha * 0.22 * (1 - Math.min(1, z / 140));
+      ctx.globalAlpha = alpha * 0.18 * (1 - Math.min(1, z / 150));
       ctx.fillStyle = '#000';
       ctx.beginPath();
       ctx.ellipse(x, y + 1, 13, 6, 0, 0, Math.PI * 2);
@@ -516,30 +711,62 @@ function GameCanvas({ seq, onDeath, onScoreChange }: {
       ctx.globalAlpha = alpha;
       ctx.translate(x, y);
       ctx.rotate(tilt);
-      const bodyH = 34 * squash;
-      const bodyW = 13 / Math.max(0.55, squash) ** 0.5;
-      const headR = 9;
-      const grad = ctx.createLinearGradient(-bodyW, 0, bodyW, 0);
-      grad.addColorStop(0, PIECE_DARK);
+      const bodyH = 36 * squash;
+      const headR = 9.5;
+      const waist = 8 * (2 - Math.min(1.9, squash)) * 0.9;
+      const base = 11.5;
+      const grad = ctx.createLinearGradient(-base, 0, base, 0);
+      grad.addColorStop(0, PIECE_MAIN);
+      grad.addColorStop(0.32, PIECE_LIGHT);
       grad.addColorStop(0.5, PIECE_MAIN);
-      grad.addColorStop(1, PIECE_DARK);
+      grad.addColorStop(1, '#141418');
       ctx.fillStyle = grad;
+      // 坐姿棋子剪影：底座 → 收腰 → 颈 → 头
       ctx.beginPath();
-      ctx.moveTo(-bodyW, 0);
-      ctx.lineTo(-4, -bodyH);
-      ctx.lineTo(4, -bodyH);
-      ctx.lineTo(bodyW, 0);
+      ctx.moveTo(-base, 0);
+      ctx.quadraticCurveTo(-waist * 0.8, -bodyH * 0.38, -waist, -bodyH * 0.66);
+      ctx.quadraticCurveTo(-waist * 1.05, -bodyH * 0.9, -7, -bodyH);
+      ctx.lineTo(7, -bodyH);
+      ctx.quadraticCurveTo(waist * 1.05, -bodyH * 0.9, waist, -bodyH * 0.66);
+      ctx.quadraticCurveTo(waist * 0.8, -bodyH * 0.38, base, 0);
       ctx.closePath();
       ctx.fill();
-      ctx.fillStyle = PIECE_MAIN;
+      // 底座椭圆收边
+      ctx.fillStyle = '#191920';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, base, base * ISO_Y * 1.05, 0, 0, Math.PI * 2);
+      ctx.fill();
+      // 圆头
+      const hg = ctx.createLinearGradient(-headR, -bodyH - headR, headR, -bodyH + headR);
+      hg.addColorStop(0, PIECE_LIGHT);
+      hg.addColorStop(0.5, PIECE_MAIN);
+      hg.addColorStop(1, '#141418');
+      ctx.fillStyle = hg;
       ctx.beginPath();
       ctx.arc(0, -bodyH - headR + 1, headR, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = 'rgba(255,255,255,0.35)';
+      // 高光点
+      ctx.fillStyle = 'rgba(255,255,255,0.5)';
       ctx.beginPath();
-      ctx.arc(-3, -bodyH - headR - 2, 3, 0, Math.PI * 2);
+      ctx.arc(-3.2, -bodyH - headR - 2.5, 3, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
+    };
+
+    /** 方块下的柔影（贴地椭圆） */
+    const drawBlockShadow = (b: { u: number; v: number; w: number }, camU: number, camV: number, cx: number, cy: number): void => {
+      const [x0, y0] = proj(b.u, b.v, camU, camV);
+      const x = cx + x0;
+      const y = cy + y0 + 6;
+      const rx = b.w * BLOCK_SCALE * ISO_X * 1.12;
+      const ry = b.w * BLOCK_SCALE * ISO_Y * 1.12;
+      const g = ctx.createRadialGradient(x, y, 0, x, y, rx);
+      g.addColorStop(0, 'rgba(60,60,70,0.13)');
+      g.addColorStop(1, 'rgba(60,60,70,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fill();
     };
 
     const settleLanding = (): void => {
@@ -547,32 +774,42 @@ function GameCanvas({ seq, onDeath, onScoreChange }: {
       if (s.state !== 'idle') return;
       const W = canvas.width / dpr;
       const H = canvas.height / dpr;
-      const cx = W * 0.38;
-      const cy = H * 0.62;
+      const cx = W * 0.42;
+      const cy = H * 0.6;
       const { hitIdx, accuracy } = landingOf(seq, s.blockIdx, s.power);
       if (hitIdx > s.blockIdx) {
-        const r = scoreFor(accuracy, s.combo);
+        const target = seq.blocks[hitIdx];
+        const r = scoreFor(accuracy, s.combo, target.sp);
         s.blockIdx = hitIdx;
         s.score += Math.max(1, r.score);
+        s.landingT = 1;
         if (r.perfect) {
           s.combo = r.combo;
-          s.floatText.push({ x: cx, y: cy - 70, text: `完美 +${r.score}`, life: 1 });
-          for (let i = 0; i < 12; i++) {
-            s.particles.push({ x: cx + (Math.random() - 0.5) * 34, y: cy + (Math.random() - 0.5) * 16, vx: (Math.random() - 0.5) * 2.4, vy: -Math.random() * 2.4, life: 1, hue: 1 });
+          s.floatText.push({ x: cx, y: cy - 78, text: `+${Math.min(r.combo * 2, 32)}`, life: 1, color: '#3d3d47', size: 17 });
+          for (let i = 0; i < 10; i++) {
+            s.particles.push({ x: cx + (Math.random() - 0.5) * 30, y: cy + (Math.random() - 0.5) * 12, vx: (Math.random() - 0.5) * 2.2, vy: -Math.random() * 2.2, life: 1, gold: false });
           }
+          SND_PERFECT();
         } else {
           s.combo = 0;
-          for (let i = 0; i < 6; i++) {
-            s.particles.push({ x: cx + (Math.random() - 0.5) * 26, y: cy + 8, vx: (Math.random() - 0.5) * 1.8, vy: -Math.random() * 1.3, life: 1, hue: 0 });
+        }
+        if (target.sp) {
+          // 特殊方块停靠加成（原版规则：落在上面即可）
+          s.floatText.push({
+            x: cx, y: cy - 100, text: `+${r.bonus} ${SPECIAL_NAME[target.sp]}`, life: 1.2, color: '#c9862a', size: 15,
+          });
+          for (let i = 0; i < 14; i++) {
+            s.particles.push({ x: cx + (Math.random() - 0.5) * 34, y: cy + (Math.random() - 0.5) * 14, vx: (Math.random() - 0.5) * 2.6, vy: -Math.random() * 2.8, life: 1, gold: true });
           }
+          SND_SPECIAL();
         }
         cbRef.current.onScoreChange(s.score);
-        const cur = seq.blocks[hitIdx];
-        s.camTU = cur.u;
-        s.camTV = cur.v;
+        s.camTU = target.u;
+        s.camTV = target.v;
       } else {
         s.state = 'dead';
         s.deadT = 0;
+        SND_DEAD();
         window.setTimeout(() => {
           if (st.current.state === 'dead') {
             st.current.state = 'over';
@@ -587,11 +824,14 @@ function GameCanvas({ seq, onDeath, onScoreChange }: {
       const W = canvas.width / dpr;
       const H = canvas.height / dpr;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      // 背景：素净浅灰（原版）
       const bgGrad = ctx.createLinearGradient(0, 0, 0, H);
-      bgGrad.addColorStop(0, '#edeff4');
-      bgGrad.addColorStop(1, '#e1e2ea');
+      bgGrad.addColorStop(0, '#eef0f2');
+      bgGrad.addColorStop(1, '#e6e8ec');
       ctx.fillStyle = bgGrad;
       ctx.fillRect(0, 0, W, H);
+      const cx = W * 0.42;
+      const cy = H * 0.6;
 
       // 摄像机平滑跟随当前块
       s.camU += (s.camTU - s.camU) * 0.10;
@@ -602,19 +842,30 @@ function GameCanvas({ seq, onDeath, onScoreChange }: {
         if (s.jumpT >= 1) {
           s.jumpT = 1;
           s.state = 'idle';
-          s.squash = 0.78;
+          s.squash = 0.74;
+          s.landingT = 1;
         }
       } else if (s.state === 'charging') {
         s.power = powerOf(t - s.chargeStart);
         s.squash = 1 - 0.42 * s.power;
+        s.blockSquash = 1 - 0.16 * s.power;
       } else if (s.state === 'dead') {
         s.deadT += 0.028;
       }
       s.squash += (1 - s.squash) * 0.16;
+      s.blockSquash += (1 - s.blockSquash) * 0.2;
+      if (s.landingT > 0) s.landingT -= 0.06;
+      const landingBounce = Math.max(0, s.landingT) * 3.2; // 落地轻微下坐回弹
 
-      // 可见块
-      for (let i = Math.max(0, s.blockIdx - 3); i <= Math.min(seq.blocks.length - 1, s.blockIdx + 6); i++) {
-        drawBlock(seq.blocks[i], s.camU, s.camV, W * 0.38, H * 0.62);
+      // 可见块（先画影子层再画块体）
+      const from = Math.max(0, s.blockIdx - 3);
+      const to = Math.min(seq.blocks.length - 1, s.blockIdx + 7);
+      for (let i = from; i <= to; i++) drawBlockShadow(seq.blocks[i], s.camU, s.camV, cx, cy);
+      const curSquash = s.blockSquash;
+      for (let i = from; i <= to; i++) {
+        // 当前块：蓄力压缩 + 落地回弹
+        const sq = i === s.blockIdx ? curSquash - Math.min(0.1, landingBounce * 0.06) : 1;
+        drawBlock(seq.blocks[i], s.camU, s.camV, cx, cy, sq);
       }
 
       // 棋子
@@ -638,10 +889,11 @@ function GameCanvas({ seq, onDeath, onScoreChange }: {
         pieceU = cur.u;
         pieceV = cur.v;
       }
+      const pieceSquash = Math.max(0.5, s.squash - Math.min(0.16, landingBounce * 0.1));
       const alpha = s.state === 'dead' ? Math.max(0, 1 - s.deadT * 0.75) : 1;
-      if (alpha > 0.02) drawPiece(pieceU, pieceV, z, s.squash, s.camU, s.camV, W * 0.38, H * 0.62, alpha, tilt);
+      if (alpha > 0.02) drawPiece(pieceU, pieceV, z, pieceSquash, s.camU, s.camV, cx, cy, alpha, tilt);
 
-      // 粒子
+      // 粒子（完美=白，特殊=金）
       s.particles = s.particles.filter((p) => p.life > 0);
       for (const p of s.particles) {
         p.x += p.vx;
@@ -649,45 +901,35 @@ function GameCanvas({ seq, onDeath, onScoreChange }: {
         p.vy += 0.16;
         p.life -= 0.028;
         ctx.globalAlpha = Math.max(0, p.life);
-        ctx.fillStyle = p.hue === 0 ? '#c9bfae' : '#b9a8f2';
+        ctx.fillStyle = p.gold ? '#d9a93f' : '#ffffff';
         ctx.beginPath();
-        ctx.arc(p.x, p.y, 2.4, 0, Math.PI * 2);
+        ctx.arc(p.x, p.y, p.gold ? 2.6 : 2.2, 0, Math.PI * 2);
         ctx.fill();
       }
       ctx.globalAlpha = 1;
 
       // 浮字
       ctx.textAlign = 'center';
-      ctx.font = 'bold 15px system-ui, -apple-system, sans-serif';
       s.floatText = s.floatText.filter((f) => f.life > 0);
       for (const f of s.floatText) {
-        ctx.globalAlpha = Math.max(0, f.life);
-        ctx.fillStyle = '#7d64d8';
+        ctx.globalAlpha = Math.max(0, Math.min(1, f.life));
+        ctx.font = `bold ${f.size}px system-ui, -apple-system, sans-serif`;
+        ctx.fillStyle = f.color;
         ctx.fillText(f.text, f.x, f.y);
         f.y -= 0.7;
         f.life -= 0.014;
       }
       ctx.globalAlpha = 1;
 
-      // 蓄力环
-      if (s.state === 'charging') {
-        const [px, py] = proj(cur.u, cur.v, s.camU, s.camV);
-        ctx.beginPath();
-        ctx.arc(W * 0.38 + px, H * 0.62 + py, 24, -Math.PI / 2, -Math.PI / 2 + s.power * Math.PI * 2);
-        ctx.strokeStyle = 'rgba(143,122,230,0.6)';
-        ctx.lineWidth = 4;
-        ctx.stroke();
-      }
-
-      // 分数
-      ctx.textAlign = 'left';
-      ctx.font = 'bold 42px system-ui, -apple-system, sans-serif';
-      ctx.fillStyle = 'rgba(58,48,78,0.9)';
-      ctx.fillText(String(s.score), 18, H * 0.20);
+      // 分数（原版：顶栏居中大号细体）
+      ctx.textAlign = 'center';
+      ctx.font = '300 56px system-ui, -apple-system, sans-serif';
+      ctx.fillStyle = 'rgba(45,45,52,0.82)';
+      ctx.fillText(String(s.score), W / 2, H * 0.16);
       if (s.combo >= 2 && s.state !== 'dead' && s.state !== 'over') {
-        ctx.font = 'bold 13px system-ui, sans-serif';
-        ctx.fillStyle = 'rgba(125,100,216,0.95)';
-        ctx.fillText(`连击 ${s.combo}`, 20, H * 0.20 + 24);
+        ctx.font = '500 13px system-ui, sans-serif';
+        ctx.fillStyle = 'rgba(90,90,100,0.9)';
+        ctx.fillText(`连击 ${s.combo} · 中心再跳 +${Math.min((s.combo + 1) * 2, 32)}`, W / 2, H * 0.16 + 24);
       }
 
       raf = requestAnimationFrame(loop);
@@ -696,6 +938,7 @@ function GameCanvas({ seq, onDeath, onScoreChange }: {
 
     const onDown = (e: PointerEvent): void => {
       e.preventDefault();
+      ensureAudio();
       const s = st.current;
       if (s.state !== 'idle') return;
       s.state = 'charging';
@@ -720,11 +963,14 @@ function GameCanvas({ seq, onDeath, onScoreChange }: {
       s.jumpT = 0;
       s.jumpDur = 430 + power * 250;
       s.state = 'jumping';
+      SND_JUMP();
       window.setTimeout(() => settleLanding(), s.jumpDur + 30);
     };
+    const onCtx = (e: Event): void => e.preventDefault();
     wrap.addEventListener('pointerdown', onDown);
     wrap.addEventListener('pointerup', onUp);
     wrap.addEventListener('pointercancel', onUp);
+    wrap.addEventListener('contextmenu', onCtx);
 
     return () => {
       cancelAnimationFrame(raf);
@@ -732,6 +978,7 @@ function GameCanvas({ seq, onDeath, onScoreChange }: {
       wrap.removeEventListener('pointerdown', onDown);
       wrap.removeEventListener('pointerup', onUp);
       wrap.removeEventListener('pointercancel', onUp);
+      wrap.removeEventListener('contextmenu', onCtx);
     };
   }, [seq]);
 
@@ -883,7 +1130,7 @@ function RoomGame({ room, onExit, onToast }: { room: GameRoomView; onExit: () =>
         <GameCanvas seq={seq} onDeath={handleDeath} onScoreChange={reportScore} />
       )}
       {(iDied || ended) && (
-        <div className="flex h-full w-full items-center justify-center bg-[#eef0f4] px-6 dark:bg-[#101013]">
+        <div className="flex h-full w-full items-center justify-center bg-[#eceff1] px-6 dark:bg-[#101013]">
           <div className="w-full max-w-xs rounded-3xl bg-white p-6 shadow-xl dark:bg-[#1C1C1E]">
             <div className="text-center text-[17px] font-semibold">{ended ? '本局结果' : '你已跳完'}</div>
             <div className="mt-4 space-y-2">

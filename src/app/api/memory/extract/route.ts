@@ -251,7 +251,7 @@ export async function POST(req: NextRequest) {
 
   // 【fix3-a 3】场景说明（此前 body.app 从未被使用）：app 映射 + 群聊标注 + 调用方自带 scene，
   // 拼成一行注入 system，让模型知道对话发生在哪、把「在电话里/在微信群里」写进碎片
-  const MEM_APP_SCENE: Record<string, string> = { wx: '微信', qq: 'QQ', sms: '手机短信', phone: '电话' };
+  const MEM_APP_SCENE: Record<string, string> = { wx: '微信', sms: '手机短信', phone: '电话' };
   const appLabel = typeof body.app === 'string' ? MEM_APP_SCENE[body.app] ?? null : null;
   const scene = typeof body.scene === 'string' ? body.scene.trim().slice(0, 120) : '';
   const sceneParts: string[] = [];

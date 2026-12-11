@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 export const runtime = 'nodejs';
 
 /**
- * 电话 App · AI 通话对话轮次（微信 / QQ / 电话 App 三端共用）
+ * 电话 App · AI 通话对话轮次（微信 / 电话 App 共用；QQ 端已随 QQ App 下线）
  * POST { contact?: { name, kind, gender, age, occupation, region, relation, persona, background },
  *        number: string, greeting?: boolean,
  *        proactiveAttempt?: number,          // AI 主动开口：用户超过几秒没说话后的第 N 次主动（1 起）
@@ -60,7 +60,7 @@ function buildCallSystemPrompt(
   proactiveAttempt: number,
   npcExtra?: { ownerLabel?: string; npcCircle?: InlineContact['npcCircle']; ownerCard?: string[]; backgroundNotes?: string[] },
   multiApp?: boolean,
-  /** 调用方附加规则（微信/QQ 语音通话注入主动挂断标记规则等；电话 App 复用同一套） */
+  /** 调用方附加规则（微信语音通话注入主动挂断标记规则等；电话 App 复用同一套） */
   extraRules?: string[],
   /** 机主称呼（前端直传真名；用户规则：AI 永远不知道机主昵称，body 里的 userNickname 忽略） */
   user?: { name: string | null },
@@ -261,7 +261,7 @@ export async function POST(req: NextRequest) {
   // 世界书块：前端与文字聊天同一套 collectWbBlocks 组装（全局/局部/专属命中条目 + 使用规则），
   // 附加在人设之后、记忆之前（优先级：人设/世界设定 > 记忆，与文字聊天 systemFull 顺序一致）
   const worldbookBlock = typeof root.worldbookBlock === 'string' ? root.worldbookBlock.trim() : '';
-  // 社交动态块：前端按互通开关现场构建的「最近朋友圈/QQ动态 + 相关互动」（动态与聊天记忆双向打通）
+  // 社交动态块：前端按互通开关现场构建的「最近朋友圈动态 + 相关互动」（动态与聊天记忆双向打通）
   const momentsBlock = typeof root.momentsBlock === 'string' ? root.momentsBlock.trim() : '';
   // 归属红线（用户实测：语音通话里 AI 把自己发的朋友圈当成对方发的，「朋友圈看到你说…」）：
   // 通话场景的动态信息有两个来源——社交动态块（自带归属标注+尾注）与记忆碎片（char-post 句式带
@@ -269,7 +269,7 @@ export async function POST(req: NextRequest) {
   // 规则一并省略）。措辞覆盖「动态内容里提到对方」这种最易看反的形态
   const momentsRule = callerUnknown
     ? ''
-    : '【社交动态归属红线】你的记忆和社交动态里提到的朋友圈/QQ空间动态都带归属标注：「（AI角色本人）」= 你自己发的，就算动态内容里提到了对方，发动态的人也是你自己，绝不能说成「在朋友圈看到你发了/你说」；「（用户本人）」的才是对方发的。开口提任何动态前先确认归属，看不清就不提。';
+    : '【社交动态归属红线】你的记忆和社交动态里提到的朋友圈动态都带归属标注：「（AI角色本人）」= 你自己发的，就算动态内容里提到了对方，发动态的人也是你自己，绝不能说成「在朋友圈看到你发了/你说」；「（用户本人）」的才是对方发的。开口提任何动态前先确认归属，看不清就不提。';
   // 时间感知块：前端按联系人开关现场构建（当前时间/季节/节日/事件时长/上次聊天间隔），附加在记忆之后
   const timeBlock = typeof root.timeBlock === 'string' ? root.timeBlock.trim() : '';
   // 位置感知块：前端与文字聊天同一套 buildLocationBlock（用户最近发过的位置：名称/地址/经纬度/时间）

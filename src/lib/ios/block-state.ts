@@ -1,7 +1,7 @@
 'use client';
 
 /**
- * 双向拉黑状态（QQ / 微信 / 信息三个 App 的单聊；按 App × 角色 ID 隔离持久化）：
+ * 双向拉黑状态（微信 / 信息两个 App 的单聊；按 App × 角色 ID 隔离持久化；QQ 侧已随 QQ App 下线）：
  *
  * - 两方向独立：byUser = 用户拉黑了角色；byChar = 角色拉黑了用户（可同时为真 = 互拉）。
  * - 40-a 重构：拉黑会拦截「本 App 内」的消息发送——byUser=true 时角色不能给用户发任何消息
@@ -10,7 +10,7 @@
  *   唯一例外是「解除拉黑申请卡片」：双向都可以发（角色用 [申请解除拉黑:理由] 标记，
  *   用户用输入区上方的「发送解除申请」入口），由对方决定同意或拒绝——
  *   角色侧决策标记 [同意解除拉黑]/[拒绝解除拉黑] 由 AI 在回复里输出。
- *   拉黑只限制当前 App：微信拉黑不影响 QQ/信息/电话联系（存储键即隔离边界，跨 App 天然不受限）。
+ *   拉黑只限制当前 App：微信拉黑不影响 信息/电话联系（存储键即隔离边界，跨 App 天然不受限）。
  * - v2.4 byChar 语义重构（机主实测「AI 把我拉黑以后：AI 不能给我发消息；我可以给 AI 发
  *   消息但 AI 收不到，我发的消息气泡要有红色感叹号」）：byChar=true 时对齐微信真实语义——
  *   ① 角色的普通消息发不出去（各 App 的 AI 回合入口拦截，仅用户 pending 解除申请时放行
@@ -19,8 +19,8 @@
  *     提示行，微信同款），但不触发 AI 回合（角色收不到）；
  *   ③ 跨 App 求和好：用户被微信拉黑后去 QQ 找角色，角色据人设记忆决定是否解除微信拉黑
  *     （[解除拉黑:微信] 跨 App 标记，也可以选择不解除）。
- * - 单聊和群聊完全独立：群聊不读不写这里的任何状态；三个 App 之间也互相独立
- *   （存储键即隔离边界：wx-block:<id> / qq-block:<id> / sms-block:<id>）。
+ * - 单聊和群聊完全独立：群聊不读不写这里的任何状态；两个 App 之间也互相独立
+ *   （存储键即隔离边界：wx-block:<id> / sms-block:<id>）。
  * - 持久化在 IndexedDB kv store（idb-kv 内存同步读 + 异步写穿），重启 App 后保留。
  * - 角色可主动 [拉黑] / [解除拉黑]，所有状态变更都生成系统消息。
  * - 无拉黑状态时 system 也会注入「拉黑能力声明」（buildBlockPromptBlock）：告知角色可以
@@ -34,10 +34,10 @@
 import { kvGet, kvSet, kvDel } from './idb-kv';
 import type { RichAction } from '@/lib/chat-rich';
 
-export type BlockApp = 'wx' | 'qq' | 'sms';
+export type BlockApp = 'wx' | 'sms';
 
-/** 各 App 的场景名（system 注入用） */
-export const BLOCK_CHANNEL: Record<BlockApp, string> = { wx: '微信', qq: 'QQ', sms: '短信' };
+/** 各 App 的场景名（system 注入用；QQ 通道已随 QQ App 下线） */
+export const BLOCK_CHANNEL: Record<BlockApp, string> = { wx: '微信', sms: '短信' };
 
 /** 一段已结束（或当前进行中）的拉黑区间 [at, until)；until 缺省 = 仍在拉黑中（仅 Hist 归档外使用） */
 export interface BlockSpan {
@@ -97,11 +97,11 @@ export const BLOCK_REQ_MAX_REJECTED = 3;
  * - 含「把我拉黑/拉黑我/被拉黑」不算——那是用户要求被拉黑或询问，方向相反；
  * - 「你把我拉黑吧/你拉黑我」由 AI 自主决定是否照做（既有 [拉黑] 标记链路），不在此拦截。
  */
-/** B2：用户是否在任一文字 App（wx/qq/sms）拉黑了该联系人——跨域 AI 自发 engage 的
+/** B2：用户是否在任一文字 App（wx/sms）拉黑了该联系人——跨域 AI 自发 engage 的
  *  全局静默闸：单聊拉黑后，AI 通过其他 App 的「自发邀约/自主下单」通道找用户会穿帮
  *  （聊天回合与标记类动作已被回合入口守卫/白名单拦住，这里补齐调度型自发行为的全域停） */
 export function userBlockedAnywhere(contactId: string): boolean {
-  for (const app of ['wx', 'qq', 'sms'] as BlockApp[]) {
+  for (const app of ['wx', 'sms'] as BlockApp[]) {
     try {
       if (loadBlock(app, contactId).byUser) return true;
     } catch {
@@ -367,7 +367,6 @@ export function parseUnblockTargets(raw: string | undefined): BlockApp[] | 'all'
   for (const part of t.split(/[,，、;；/\s]+/).filter(Boolean)) {
     const p = part.trim().toLowerCase();
     if (/^(微信|weixin|wx|wechat)$/.test(p)) apps.push('wx');
-    else if (/^(qq|腾讯qq)$/.test(p)) apps.push('qq');
     else if (/^(短信|信息|sms|彩信|短息)$/.test(p)) apps.push('sms');
   }
   return apps.length ? Array.from(new Set(apps)) : null;

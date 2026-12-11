@@ -59,22 +59,19 @@ export function getToolCharName(): string {
 /**
  * v2.2 需求二.1：当前工具会话完整上下文（freezeApp/freezeRealApp 冻结时记录
  * contactId/app，锁定全屏界面据此动态加载聊天对象头像 + 【去哄哄 TA】精准跳聊天）。
- * sessionKey 形如 wx:<contactId> / qq:<contactId> / sms:c:<contactId> / sms:assistant。
+ * sessionKey 形如 wx:<contactId> / sms:c:<contactId> / sms:assistant。
  */
 export function getToolSessionContext(): {
   sessionKey: string;
   charName: string;
   contactId?: string;
-  app?: 'wx' | 'qq' | 'sms';
+  app?: 'wx' | 'sms';
 } {
   let contactId: string | undefined;
-  let app: 'wx' | 'qq' | 'sms' | undefined;
+  let app: 'wx' | 'sms' | undefined;
   const sk = currentToolSessionKey;
   if (sk.startsWith('wx:')) {
     app = 'wx';
-    contactId = sk.slice(3) || undefined;
-  } else if (sk.startsWith('qq:')) {
-    app = 'qq';
     contactId = sk.slice(3) || undefined;
   } else if (sk.startsWith('sms:')) {
     app = 'sms';
@@ -116,19 +113,18 @@ function brief(s: string, n = 60): string {
 }
 
 // ============================================================
-// 一、sendWebMessage：网页微信/QQ/信息里替机主发消息
+// 一、sendWebMessage：网页微信/信息里替机主发消息
 // ============================================================
 
-type ChatAppKind = 'wx' | 'qq' | 'sms';
+type ChatAppKind = 'wx' | 'sms';
 
-const APP_LABEL: Record<ChatAppKind, string> = { wx: '微信', qq: 'QQ', sms: '信息' };
+const APP_LABEL: Record<ChatAppKind, string> = { wx: '微信', sms: '信息' };
 
-/** LLM 口语化 App 名 → 聊天 App 种类（微信/wx/weixin → wx；qq → qq；信息/短信/imessage → sms） */
+/** LLM 口语化 App 名 → 聊天 App 种类（微信/wx/weixin → wx；信息/短信/imessage → sms） */
 function resolveChatApp(raw: string): ChatAppKind | null {
   const q = raw.trim().toLowerCase();
   if (!q) return null;
   if (/微信|weixin|wechat|^wx$/.test(q)) return 'wx';
-  if (/qq|^q{1,2}$/.test(q)) return 'qq';
   if (/信息|短信|短讯|imessage|^sms$|^chat$/.test(q)) return 'sms';
   return null;
 }
@@ -190,9 +186,6 @@ export async function toolSendWebMessage(appName: string, contactName: string, c
   if (app === 'wx') {
     kvKey = `wx-chat-msgs:${cid}`;
     sessionKey = `wx:${cid}`;
-  } else if (app === 'qq') {
-    kvKey = `qq-chat-msgs:${cid}`;
-    sessionKey = `qq:${cid}`;
   } else {
     kvKey = `ios-chat-msgs:c:${cid}`;
     sessionKey = `sms:c:${cid}`;
@@ -212,22 +205,17 @@ export async function toolSendWebMessage(appName: string, contactName: string, c
     return { ok: false, text: `消息落库失败：${e instanceof Error ? e.message : '存储异常'}` };
   }
 
-  // 给对方 AI 排感知事件（微信/QQ）：机主打开那个聊天时 TA 会回应这条消息
+  // 给对方 AI 排感知事件（微信）：机主打开那个聊天时 TA 会回应这条消息
   if (app !== 'sms') {
     try {
-      if (app === 'wx') {
-        const { pushAiEvent } = await import('@/components/apps/wx-app/core');
-        pushAiEvent(cid, `（系统事件：机主的 AI 助手刚刚替机主给你发来了这条消息：「${brief(text, 80)}」。请按你的人设自然地回应它，别提「AI 助手」这个词，就当是机主亲口对你说的。）`);
-      } else {
-        const { pushAiEvent } = await import('@/components/apps/qq-app/core');
-        pushAiEvent(cid, `（系统事件：机主的 AI 助手刚刚替机主给你发来了这条消息：「${brief(text, 80)}」。请按你的人设自然地回应它，别提「AI 助手」这个词，就当是机主亲口对你说的。）`);
-      }
+      const { pushAiEvent } = await import('@/components/apps/wx-app/core');
+      pushAiEvent(cid, `（系统事件：机主的 AI 助手刚刚替机主给你发来了这条消息：「${brief(text, 80)}」。请按你的人设自然地回应它，别提「AI 助手」这个词，就当是机主亲口对你说的。）`);
     } catch {
       /* 事件失败不影响消息本身 */
     }
   }
 
-  const notifyApp: NotifyApp = app === 'wx' ? 'wechat' : app === 'qq' ? 'qq' : 'chat';
+  const notifyApp: NotifyApp = app === 'wx' ? 'wechat' : 'chat';
   island(notifyApp, '替你发消息', `已在${APP_LABEL[app]}给「${label}」发送：${brief(text)}`);
   return {
     ok: true,
@@ -382,7 +370,7 @@ export async function toolGetWebState(): Promise<WebToolResult> {
   else if (ui.screenOff) parts.push('手机熄屏中');
   else if (ui.activeApp) {
     const names: Record<string, string> = {
-      wechat: '微信', qq: 'QQ', chat: '信息', music: '音乐', forum: 'X论坛', notes: '备忘录',
+      wechat: '微信', chat: '信息', music: '音乐', forum: 'X论坛', notes: '备忘录',
       clock: '时钟', weather: '天气', calendar: '日历', photos: '照片', camera: '相机', taobao: '淘宝',
       meituan: '美团', browser: '浏览器', settings: '设置', contacts: '通讯录', phone: '电话',
       couple: '情侣空间', cottage: '拾光小屋', memory: '记忆库', worldbook: '世界书', files: '文件',
@@ -765,15 +753,15 @@ export async function toolPullBackToChat(): Promise<WebToolResult> {
   try {
     const { readJealousyRuntime } = await import('./jealousy-lock');
     const lastChat = readJealousyRuntime().lastChat;
-    const target: 'wechat' | 'qq' | 'chat' = lastChat?.app === 'wx' ? 'wechat' : lastChat?.app === 'qq' ? 'qq' : 'chat';
+    const target: 'wechat' | 'chat' = lastChat?.app === 'wx' ? 'wechat' : 'chat';
     const ui = useUI.getState();
     if (ui.activeApp === target) {
       return { ok: true, text: '机主已经在这个 App 的聊天页了，无需拉回' };
     }
     if (ui.activeApp) ui.switchToApp(target, 'ai');
     else ui.openApp(target, 'ai');
-    island('chat', '拉回聊天', `已把机主切回${target === 'wechat' ? '微信' : target === 'qq' ? 'QQ' : '信息'}聊天页`);
-    return { ok: true, text: `已把机主切回${target === 'wechat' ? '微信' : target === 'qq' ? 'QQ' : '信息'}的聊天页` };
+    island('chat', '拉回聊天', `已把机主切回${target === 'wechat' ? '微信' : '信息'}聊天页`);
+    return { ok: true, text: `已把机主切回${target === 'wechat' ? '微信' : '信息'}的聊天页` };
   } catch {
     return { ok: false, text: '拉回失败（聊天页不可用）' };
   }
@@ -794,7 +782,6 @@ const WEB_APP_ALIASES: { appId: string; pkg: string; name: string; aliases: stri
   { appId: 'photos', pkg: 'com.android.gallery3d', name: '照片', aliases: ['照片', '相册', '图库', 'gallery', 'photos', 'photo'] },
   { appId: 'forum', pkg: 'com.x.forum', name: 'X论坛', aliases: ['论坛', 'x论坛', 'forum', '社区'] },
   { appId: 'wechat', pkg: 'com.tencent.mm', name: '微信', aliases: ['微信', 'wechat', 'weixin', '聊天'] },
-  { appId: 'qq', pkg: 'com.tencent.mobileqq', name: 'QQ', aliases: ['qq', 'QQ', '企鹅'] },
   { appId: 'chat', pkg: 'com.android.sms', name: '信息', aliases: ['信息', '短信', 'sms', 'chat', 'message'] },
   { appId: 'phone', pkg: 'com.android.dialer', name: '电话', aliases: ['电话', '拨号', 'phone', 'dialer', '通话'] },
   { appId: 'clock', pkg: 'com.android.deskclock', name: '时钟', aliases: ['时钟', '闹钟', 'clock', 'alarm', '时间', '计时'] },
@@ -1065,7 +1052,7 @@ async function freezeRealAppOne(
   // 一起灰掉（v2.4.30「真机锁 QQ 不再连坐网页 QQ」的修复语义保留）。
   const { webAppOfPkg, setWebFrozen } = await import('./web-app-lock');
   const web = webAppOfPkg(pkg);
-  const CHAT_APP_IDS: ReadonlySet<string> = new Set(['wechat', 'qq', 'chat', 'phone']);
+  const CHAT_APP_IDS: ReadonlySet<string> = new Set(['wechat', 'chat', 'phone']);
   if (web && !CHAT_APP_IDS.has(web.appId)) {
     setWebFrozen(pkg, unlockAt, charName, 'ai', {
       reason,
@@ -1169,7 +1156,7 @@ export async function toolSendScreenshot(caption?: string): Promise<WebToolResul
     const existing = kvGet<unknown[]>(key);
     const list = Array.isArray(existing) ? existing : [];
     const role: 'assistant' | 'peer' =
-      ctx.sessionKey.startsWith('wx:') || ctx.sessionKey.startsWith('qq:') ? 'peer' : 'assistant';
+      ctx.sessionKey.startsWith('wx:') ? 'peer' : 'assistant';
     const msg = {
       id: genId(),
       role,
@@ -1287,7 +1274,7 @@ export async function toolSendNotification(title: string, body: string): Promise
   try {
     const ctx = getToolSessionContext();
     let contactId = ctx.contactId;
-    let app: 'wx' | 'qq' | 'sms' = ctx.app ?? 'sms';
+    let app: 'wx' | 'sms' = ctx.app ?? 'sms';
     if (!contactId) {
       // 会话上下文缺失 → 情侣绑定恋人 → 最近聊天对象（全局状态兜底链）
       try {
@@ -1331,7 +1318,7 @@ export async function toolSendNotification(title: string, body: string): Promise
     await notifyIfHidden(charName ? `${charName}：${t}` : t, b || '（AI 给你发的提醒）', {
       tag: 'ai-notify',
       url: '/',
-      target: { app: app === 'wx' ? 'wechat' : app === 'qq' ? 'qq' : 'chat', ...(contactId ? { contactId } : {}) },
+      target: { app: app === 'wx' ? 'wechat' : 'chat', ...(contactId ? { contactId } : {}) },
       ...(avatar ? { avatar } : {}),
     });
   } catch {
@@ -1374,7 +1361,6 @@ export async function toolSearchContacts(keyword: string): Promise<WebToolResult
   const lines = matched.slice(0, 15).map((c) => {
     const apps: string[] = [];
     if (c.wechatId) apps.push('微信');
-    if (c.qqId) apps.push('QQ');
     if (c.phone) apps.push('信息');
     return `- ${c.name}${c.nickname && c.nickname !== c.name ? `（昵称：${c.nickname}）` : ''}${c.phone ? ` 手机:${c.phone}` : ''}${apps.length ? ` 可用App:${apps.join('/')}` : ''}`;
   });
@@ -1402,17 +1388,16 @@ export async function toolOpenChat(contactName: string): Promise<WebToolResult> 
     return { ok: false, text: `没找到叫「${who}」的联系人，请换准确的名字重试` };
   }
   // 优先选有聊天 App 好友关系的联系人；其次任取第一条
-  const target = hits.find((c) => isFriendIn(c, 'wx') || isFriendIn(c, 'qq') || (c.kind !== 'user' && c.phone)) ?? hits[0];
+  const target = hits.find((c) => isFriendIn(c, 'wx') || (c.kind !== 'user' && c.phone)) ?? hits[0];
   const label = friendLabelOf(target, 'wx').label;
-  // 决定打开哪个 App：优先微信，其次 QQ，再次信息
+  // 决定打开哪个 App：优先微信，其次信息
   let app: ChatAppKind | null = null;
   if (isFriendIn(target, 'wx')) app = 'wx';
-  else if (isFriendIn(target, 'qq')) app = 'qq';
   else if (target.kind !== 'user' && target.phone) app = 'sms';
   if (!app) {
-    return { ok: false, text: `找到了联系人「${label}」，但 TA 不是微信/QQ/信息里的好友，没法打开聊天` };
+    return { ok: false, text: `找到了联系人「${label}」，但 TA 不是微信/信息里的好友，没法打开聊天` };
   }
-  const screenApp = app === 'wx' ? 'wechat' : app === 'qq' ? 'qq' : 'chat';
+  const screenApp = app === 'wx' ? 'wechat' : 'chat';
   const r = await openScreenApp(screenApp);
   if (!r.ok) {
     return { ok: false, text: `打开${APP_LABEL[app]}失败：${r.text}` };

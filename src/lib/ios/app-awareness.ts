@@ -163,15 +163,13 @@ export const KNOWN_APP_NAMES: Record<string, string> = {
  * 联系人 App 包名（v6.3 联系人隔离）：QQ/微信本体。打开它们 ≠ 去找别人——
  * 是否「在和 TA 本人聊」由 session-active.isChattingWithAiOn 判定（通道上有没有新心跳）。
  */
-const CONTACT_APP_PKG: Record<string, 'qq' | 'wx'> = {
-  'com.tencent.mobileqq': 'qq',
+const CONTACT_APP_PKG: Record<string, 'wx'> = {
   'com.tencent.mm': 'wx',
-  'sim.qq': 'qq',
   'sim.wechat': 'wx',
 };
 
-/** 是否联系人类 App（QQ/微信）；是则返回对应通道，否则 null */
-export function contactAppChannelOf(pkg: string): 'qq' | 'wx' | null {
+/** 是否联系人类 App（微信）；是则返回对应通道，否则 null */
+export function contactAppChannelOf(pkg: string): 'wx' | null {
   return CONTACT_APP_PKG[(pkg ?? '').trim().toLowerCase()] ?? null;
 }
 

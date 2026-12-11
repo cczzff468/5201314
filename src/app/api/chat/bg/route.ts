@@ -202,8 +202,7 @@ function generateRateLimited(sessionKey: string): boolean {
 function appDefaultName(sessionKey: string): string {
   if (sessionKey.startsWith('wx:group:')) return '微信群聊';
   if (sessionKey.startsWith('wx:')) return '微信';
-  if (sessionKey.startsWith('qq:group:')) return 'QQ群聊';
-  if (sessionKey.startsWith('qq:')) return 'QQ';
+  // qq:* 会话键已随 QQ App 下线（历史键不再产生，兜底仍返回「信息」名）
   return '信息';
 }
 

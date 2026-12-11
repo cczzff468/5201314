@@ -1,10 +1,10 @@
 /**
- * 聊天输入框自定义（微信 / QQ 两 App 隔离；信息 App 不接入——用户指定）——核心库
+ * 聊天输入框自定义（微信 App；信息 App 不接入——用户指定）——核心库
  * ---------------------------------------------------------------------------
  *
  * 两项自定义（默认 / 液态玻璃两种界面主题下都生效）：
  *   1. 输入框占位文字（inputPlaceholder）：不打字时输入框里显示的灰色文字，
- *      如「♡*·☆ 1314 day with U·+°♡」；空串 = 原生默认（微信/QQ 输入框为空）。
+ *      如「♡*·☆ 1314 day with U·+°♡」；空串 = 原生默认（微信输入框为空）。
  *      文字转语音开启时仍优先显示「输入文字，发送后转为语音」。
  *   2. 输入框上方快捷功能（quickKeys）：把「+」面板里的功能以小胶囊放到输入框上面，
  *      点一下直接触发（与点加号面板里那一项完全等效）；「+」面板本身保持原样不动
@@ -41,22 +41,11 @@ export const PLUS_FEATURE_LABELS: Record<DecorAppId, Record<string, string>> = {
     together: '一起听',
     gift: '礼物',
   },
-  qq: {
-    call: '语音通话',
-    video: '视频通话',
-    rp: '红包',
-    transfer: '转账',
-    loc: '位置',
-    textcard: '文字图片',
-    together: '一起听',
-    express: '快递',
-  },
 };
 
-/** 设置页「可添加」功能池的展示顺序（与各端加号面板原生顺序一致） */
+/** 设置页「可添加」功能池的展示顺序（与微信加号面板原生顺序一致） */
 export const PLUS_POOL_KEYS: Record<DecorAppId, readonly string[]> = {
   wx: ['camera', 'image', 'voicecall', 'videocall', 'redpacket', 'transfer', 'location', 'offline', 'textcard', 'together', 'gift'],
-  qq: ['call', 'video', 'rp', 'transfer', 'loc', 'textcard', 'together', 'express'],
 };
 
 export const DEFAULT_CHAT_DECOR: ChatDecorSettings = {
@@ -76,13 +65,12 @@ export function normalizeChatDecor(v: unknown): ChatDecorSettings {
   };
 }
 
-/** 接入 App 全量（仅微信 / QQ；信息 App 不接入） */
+/** 接入 App 全量（仅微信；信息 App 不接入） */
 export type ChatDecorConfig = Record<DecorAppId, ChatDecorSettings>;
 
 export function defaultChatDecorConfig(): ChatDecorConfig {
   return {
     wx: { ...DEFAULT_CHAT_DECOR },
-    qq: { ...DEFAULT_CHAT_DECOR },
   };
 }
 
@@ -91,7 +79,6 @@ export function normalizeChatDecorConfig(v: unknown): ChatDecorConfig {
   const o = v as Record<string, unknown>;
   return {
     wx: normalizeChatDecor(o.wx),
-    qq: normalizeChatDecor(o.qq),
   };
 }
 

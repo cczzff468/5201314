@@ -28,7 +28,6 @@
 
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
-  Bird,
   BookOpen,
   Brain,
   ChevronDown,
@@ -123,7 +122,6 @@ const BTN_GHOST =
 /** App 分组 → 图标 / 主色（参照系统各 App 品牌色） */
 const APP_META: Record<string, { icon: LucideIcon; tone: string }> = {
   wechat: { icon: MessageCircle, tone: '#34C759' },
-  qq: { icon: Bird, tone: '#12B7F5' },
   chat: { icon: MessageSquareText, tone: '#34C759' },
   taobao: { icon: ShoppingBag, tone: '#FF6A00' },
   meituan: { icon: UtensilsCrossed, tone: '#FFC300' },

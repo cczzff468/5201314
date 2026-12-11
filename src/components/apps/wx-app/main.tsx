@@ -632,7 +632,8 @@ export function MainScreen({
   useEffect(() => {
     const open = (d: { convType: 'direct' | 'group' | 'listen'; targetId: string } | null): void => {
       if (!d) return;
-      // v146 渠道隔离：QQ 里加的好友由 QQ main 消费（微信不代开，两边不串扰）
+      // v146 渠道隔离（v4.9.45 qq 渠道由信息 App 承接，微信不代开）：
+      // qq 渠道好友的单聊跳转由信息 App 消费，两边不串扰
       if (d.convType === 'direct') {
         const f = useOnline.getState().friendById(d.targetId);
         if (f && f.srcApp === 'qq') return;

@@ -1,7 +1,7 @@
 'use client';
 
 /**
- * 角色状态卡（三端共用：微信 / QQ / 信息）——点击聊天界面的对方头像弹出。
+ * 角色状态卡（微信 / 信息两端共用）——点击聊天界面的对方头像弹出。
  *
  * - 打开即向后端 /api/character-status 实时生成（每次点击 + 「换一换」都重新请求，
  *   依据：联系人人设 + 最近聊天 + 记忆召回块 + 当前时间 + App 场景），内容随近况变化但不脱离人设；
@@ -47,7 +47,7 @@ interface StatusCard {
   location: string;
 }
 
-const APP_LABEL: Record<'wx' | 'qq' | 'sms', string> = { wx: '微信', qq: 'QQ', sms: '短信' };
+const APP_LABEL: Record<'wx' | 'sms', string> = { wx: '微信', sms: '短信' };
 
 /** 加载中的随机提示文案（避免每次点开都是同一句） */
 const LOAD_TIPS = ['正在整理此刻的状态…', '正在感受当下的心情…', '正在回想你们最近的事…', '正在从回忆里找线索…'];
@@ -96,8 +96,8 @@ export default function PeerStatusCard({
   /** 对方联系人（完整记录：人设/关系/头像；null 时不出卡） */
   contact: ContactRecord | null;
   /** 当前所在 App（生成上下文与来源标注用） */
-  app: 'wx' | 'qq' | 'sms';
-  /** 好感锚定提示（QQ 端传密友值/好友天数等；wx/sms 不传） */
+  app: 'wx' | 'sms';
+  /** 好感锚定提示（可选；不传则不展示） */
   bondHint?: string | null;
 }) {
   const [phase, setPhase] = useState<'loading' | 'ok' | 'error'>('loading');
@@ -139,7 +139,7 @@ export default function PeerStatusCard({
       // 机主称呼：恒真名（用户规则：AI 永远不知道机主昵称，userNickname 不再下传）
       const realName = op?.realName || '';
       const userName = addressNameOf({ name: realName, realName }, st.addressMode);
-      // 最近聊天（kv 快照实时；wx/qq 私聊为空时记忆库自带群聊兜底）
+      // 最近聊天（kv 快照实时；wx 私聊为空时记忆库自带群聊兜底）
       const convo = memRecentConvo(contact.id, app).slice(-10);
       const recentChats = convo.map((t) => ({ role: t.role === 'me' ? ('user' as const) : ('assistant' as const), text: t.text }));
       const memoryBlock = memRecallBlock(contact.id, app, convo.slice(-4).map((t) => t.text).join(' ')) || '';
@@ -238,10 +238,10 @@ export default function PeerStatusCard({
 
   const peerName = contact ? contact.nickname || contact.name : '';
   const avatarShape = app === 'sms' ? 'rounded-full' : 'rounded-[10px]';
-  /** 液态玻璃主题（第四十三轮，参考图）：乳白强模糊玻璃卡 + 玻璃按钮（仅 wx/qq 有主题；sms 恒原生）。
+  /** 液态玻璃主题（第四十三轮，参考图）：乳白强模糊玻璃卡 + 玻璃按钮（仅 wx 有主题；sms 恒原生）。
    *  useSettings 必须无条件调用（hooks 规则），主题判定只在使用处分流 */
   const bubbleStyle = useSettings((s) => s.bubbleStyle);
-  const liquid = app !== 'sms' && isLiquidTheme(bubbleStyle, app);
+  const liquid = app === 'wx' && isLiquidTheme(bubbleStyle, app);
 
   return (
     <AnimatePresence>

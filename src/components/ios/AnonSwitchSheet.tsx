@@ -299,7 +299,7 @@ export function AnonSwitchSheet({
               <p className="text-[16px] font-semibold">删除匿名号码</p>
               <p className="mt-1.5 text-[13px] leading-[1.6] text-muted-foreground">
                 将删除「{accountDisplayName(delTarget)} {maskAnonPhone(delTarget.phone)}」：该号码的
-                {app === 'phone' ? '通话记录' : '短信与聊天记录'}等本地数据会一并清除；正在使用它的微信 / QQ 等会自动退出该账号。此操作不可恢复。
+                {app === 'phone' ? '通话记录' : '短信与聊天记录'}等本地数据会一并清除；正在使用它的微信等会自动退出该账号。此操作不可恢复。
               </p>
               {delErr && (
                 <p data-testid="anon-delete-error" className="mt-2 text-[12.5px] leading-relaxed text-[#FF3B30]">

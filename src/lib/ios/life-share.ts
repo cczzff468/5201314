@@ -59,7 +59,7 @@ import { stripLiteralQuotePrefix } from '@/lib/chat-rich';
 import { callLlmTwoTier, extractJsonObjectSafely, isProactiveChatActive } from './proactive-msg';
 import { scheduleAiDelivery, notifyAiDeliveryTick } from './ai-delivery';
 import { pushChatNotification } from './island-notify';
-import { wxUnreads, qqUnreads } from '@/lib/unread-store';
+import { wxUnreads } from '@/lib/unread-store';
 import { addAlbum } from './album-store';
 import { generateFreePhoto, compressImageSrc, imgGenConfigReady, notePhotoMemory } from '@/lib/imggen';
 import { useSettings } from './store';
@@ -121,16 +121,16 @@ const IMG_TIMEOUT_MS = 150_000;
 // ---------------- 投递端（v2.4.30：不再固定信息 App，发到最近聊过天的那端） ----------------
 
 /** 生活分享的投递端：微信 / QQ / 信息（= 最近活跃的聊天端） */
-type LifeChannel = 'wx' | 'qq' | 'sms';
+type LifeChannel = 'wx' | 'sms';
 
 /** 三端消息库 key（wx-chat-msgs:<cid> / qq-chat-msgs:<cid> / ios-chat-msgs:c:<cid>） */
 function msgsKeyOf(channel: LifeChannel, cid: string): string {
-  return channel === 'wx' ? `wx-chat-msgs:${cid}` : channel === 'qq' ? `qq-chat-msgs:${cid}` : `ios-chat-msgs:c:${cid}`;
+  return channel === 'wx' ? `wx-chat-msgs:${cid}` : `ios-chat-msgs:c:${cid}`;
 }
 
 /** 三端会话 key（ai-delivery / 通知合并键口径：wx:<cid> / qq:<cid> / sms:c:<cid>） */
 function sessionKeyOf(channel: LifeChannel, cid: string): string {
-  return channel === 'wx' ? `wx:${cid}` : channel === 'qq' ? `qq:${cid}` : `sms:c:${cid}`;
+  return channel === 'wx' ? `wx:${cid}` : `sms:c:${cid}`;
 }
 
 /** 消息角色形态：信息端是 assistant，微信/QQ 端是 peer（与三端聊天入库形态一致） */
@@ -140,7 +140,7 @@ function roleOf(channel: LifeChannel): 'assistant' | 'peer' {
 
 /** 人设里的端名（persona ctx.channel 用） */
 function channelNameOf(channel: LifeChannel): string {
-  return channel === 'wx' ? '微信' : channel === 'qq' ? 'QQ' : '短信';
+  return channel === 'wx' ? '微信' : '短信';
 }
 
 /**
@@ -150,7 +150,7 @@ function channelNameOf(channel: LifeChannel): string {
 function pickChannel(cid: string): LifeChannel {
   let best: LifeChannel = 'sms';
   let bestAt = -1;
-  for (const ch of ['wx', 'qq', 'sms'] as const) {
+  for (const ch of ['wx', 'sms'] as const) {
     try {
       const raw = kvGet<unknown[]>(msgsKeyOf(ch, cid));
       if (!Array.isArray(raw)) continue;
@@ -452,7 +452,7 @@ function lastAssistantAt(channel: LifeChannel, cid: string): number {
 /** 三端任一端有聊天记录（成本闸：从没聊过天的角色不启动生活分享） */
 function hasAnyChatHistory(cid: string): boolean {
   try {
-    for (const ch of ['wx', 'qq', 'sms'] as const) {
+    for (const ch of ['wx', 'sms'] as const) {
       const raw = kvGet<unknown[]>(msgsKeyOf(ch, cid));
       if (Array.isArray(raw) && raw.length > 0) return true;
     }
@@ -721,7 +721,7 @@ async function deliverLifeShareBatch(contact: ContactRecord, channel: LifeChanne
   if (msgs.length === 0) return;
   const cid = contact.id;
   const sessionKey = sessionKeyOf(channel, cid);
-  const notifyApp = channel === 'wx' ? ('wechat' as const) : channel === 'qq' ? ('qq' as const) : ('chat' as const);
+  const notifyApp = channel === 'wx' ? ('wechat' as const) : ('chat' as const);
 
   const saveOne = (m: LifeShareMsg): void => {
     try {
@@ -751,7 +751,6 @@ async function deliverLifeShareBatch(contact: ContactRecord, channel: LifeChanne
       // 微信/QQ 端：用户没正开着该会话 → 涨未读角标（正在看不计数，与主动消息同口径）
       if (!isProactiveChatActive(channel, cid)) {
         if (channel === 'wx') wxUnreads.bump(cid, 1);
-        else if (channel === 'qq') qqUnreads.bump(cid, 1);
       }
     },
     { initialDelay: 0 },

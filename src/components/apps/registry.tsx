@@ -15,7 +15,6 @@ import {
     Compass,
     FileText,
     Folder,
-    Ghost,
     Heart as HeartIcon,
     House as HouseIcon,
     Image as ImageIcon,
@@ -84,7 +83,6 @@ const ContactsApp = dynamic(() => import('./contacts'), {
 });
 const PhoneApp = dynamic(() => import('./phone'), { ssr: false, loading: () => <AppSplash appId="phone" /> });
 const WeChatApp = dynamic(() => import('./wechat'), { ssr: false, loading: () => <AppSplash appId="wechat" /> });
-const QQApp = dynamic(() => import('./qq'), { ssr: false, loading: () => <AppSplash appId="qq" /> });
 const AppStoreApp = dynamic(() => import('./appstore'), {
   ssr: false,
   loading: () => <AppSplash appId="appstore" />,
@@ -402,14 +400,6 @@ const APP_DEFS: AppDef[] = [
     image: '/icons/wechat.png',
     glyph: <WeChatGlyph />,
     component: WeChatApp,
-  },
-  {
-    id: 'qq',
-    name: 'QQ',
-    image: '/icons/qq.png',
-    // 备用线条图（有 image 时不会展示）：幽灵轮廓贴近 QQ 企鹅剪影
-    glyph: <Ghost className={GLYPH_CLASS} strokeWidth={GLYPH_STROKE} />,
-    component: QQApp,
   },
   {
     id: 'contacts',
@@ -735,7 +725,6 @@ const APP_IMPORTERS: Record<AppId, () => Promise<unknown>> = {
   contacts: () => import('./contacts'),
   phone: () => import('./phone'),
   wechat: () => import('./wechat'),
-  qq: () => import('./qq'),
   appstore: () => import('./appstore'),
   memory: () => import('./memory-bank'),
   worldbook: () => import('./worldbook'),
@@ -760,12 +749,12 @@ export function preloadApp(id: AppId): void {
 /**
  * 解锁后预热「高频 App」（解决「点击进入界面要等一会」）：
  * 所有 App 组件都是 dynamic 懒加载，chunk 只在首次点开时才拉取——dev 下未压缩
- * chunk 高达 2~3MB（QQ/微信/美团/情侣空间），每次代码改动后 hash 变化还要重新
+ * chunk 高达 2~3MB（微信/美团/情侣空间），每次代码改动后 hash 变化还要重新
  * 下载+解析+执行，用户点开要干等 1~3 秒。
  *
  * v77.3 收敛：此前预热全部 29 个 App（首屏后台拉 190+ chunk / 6.6MB JS），把网络与
  * 主线程打满——锁屏动画/上滑手势发卡、「锁屏加载慢」的直接元凶。现改为：
- * ① 只预热高频 5 个（信息/微信/QQ/音乐/美团，覆盖绝大多数点击）；
+ * ① 只预热高频 5 个（信息/微信/音乐/美团，覆盖绝大多数点击）；
  * ② 仅在「解锁进入主屏后」由 PhoneShell 调度（锁屏期间零后台拉取，锁屏百分百流畅）；
  * ③ 低频 App 不预热——靠图标 pointerdown/hover 抢跑（preloadApp）+ AppSplash
  *    启动屏兑底，点啥拉啥，不再首屏全量预载。
@@ -774,7 +763,6 @@ export function preloadHeavyApps(): void {
   // 高频 App（从重到轻；只列真正常点开的，其余一律不预热）
   const heavyImports: Array<() => Promise<unknown>> = [
     () => import('./wechat'),
-    () => import('./qq'),
     () => import('./meituan'),
     () => import('./chat'),
     () => import('./music'),

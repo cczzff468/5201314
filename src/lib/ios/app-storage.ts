@@ -65,15 +65,6 @@ export const APP_MODULES: AppModuleDef[] = [
     lsPrefixes: [],
   },
   {
-    id: 'qq',
-    label: 'QQ',
-    icon: '/icons/qq.png',
-    path: '/apps/qq',
-    stores: [],
-    kvPrefixes: ['qq'],
-    lsPrefixes: [],
-  },
-  {
     id: 'forum',
     label: 'X论坛',
     icon: '/icons/forum.png',

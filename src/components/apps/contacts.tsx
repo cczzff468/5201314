@@ -37,7 +37,6 @@ import { createAccount, getAccounts, updateAccount, type PhoneAccount } from '@/
 import {
   formatBirthday,
   genPhone,
-  genQQ,
   genWechatId,
   type ContactKind,
   type ContactRecord,
@@ -53,7 +52,7 @@ import { useUI } from '@/lib/ios/store';
  *   只能在「信息」App 右上角「+」凭手机号搜索并添加好友后，
  *   才会出现在联系人主列表与信息 App（USER 恒为好友）
  * - 表单：长方形边框输入框（年龄/身高/体重/职业/地区两列平行）、头像本机上传（默认黑白灰小人）、
- *   人设/背景、手机号/微信号/QQ号可生成（留空保存时本地自动生成）
+ *   人设/背景、手机号/微信号可生成（留空保存时本地自动生成）
  * - 详情页：渐变头部 + 类型胶囊 + 带图标分组卡片 + 编辑 + 导出全部资料（txt，全部字段）+ 删除（删除主体时名下 NPC 级联删除）
  * - 导入/导出闭环：列表页右上角「导入」（加号左侧）可从 txt/md 文件导入联系人（导入即好友）；
  *   详情页「导出全部资料」导出全部字段（名字/类型/基础信息/账号/人设/背景），与导入同一格式、可直接再导入
@@ -149,7 +148,7 @@ function BoxField({
   className = '',
 }: {
   label: string;
-  /** 必填标记：标签尾随红色 *（微信密码/QQ密码用） */
+  /** 必填标记：标签尾随红色 *（微信密码用） */
   required?: boolean;
   children: React.ReactNode;
   className?: string;
@@ -195,17 +194,17 @@ function GenderPills({ value, onChange }: { value: string; onChange: (v: string)
   );
 }
 
-/** 名字输入框提示语（按 tab 类型区分）：USER 的名字=真实姓名（昵称另填在「昵称」字段，只用于 QQ/微信/美团/淘宝显示，AI 不知道） */
+/** 名字输入框提示语（按 tab 类型区分）：USER 的名字=真实姓名（昵称另填在「昵称」字段，只用于微信/美团/淘宝显示，AI 不知道） */
 const NAME_PLACEHOLDERS: Record<ContactKind, string> = {
   char: '给 AI 角色起个名字',
   user: '你的名字',
   npc: '配角的名字',
 };
 
-/** 昵称输入框提示语（按 tab 类型区分）：机主/小号=QQ/微信/美团/淘宝里显示的名字（AI 不可见） */
+/** 昵称输入框提示语（按 tab 类型区分）：机主/小号=微信/美团/淘宝里显示的名字（AI 不可见） */
 const NICKNAME_PLACEHOLDERS: Record<ContactKind, string> = {
-  char: 'QQ/微信里显示的名字（选填）',
-  user: 'QQ/微信/美团/淘宝里显示的名字（选填，AI 不知道）',
+  char: '微信里显示的名字（选填）',
+  user: '微信/美团/淘宝里显示的名字（选填，AI 不知道）',
   npc: '社交 App 里显示的名字（选填）',
 };
 
@@ -255,7 +254,7 @@ function GenBoxField({
  * 名字：乐乐
  * 类型：CHAR                                ← CHAR / USER / NPC
  * 性别：男 / 年龄：22 / 身高 / 体重 / 职业 / 地区 / 生日 / 关系 / 与用户的关系（仅 NPC）/ 归属（NPC 归属主人名）
- * 手机号 / 微信号 / 微信密码 / QQ号 / QQ密码
+ * 手机号 / 微信号 / 微信密码（QQ号/QQ密码输入已随 QQ App 下线；粘贴卡里含 QQ 号仅作历史数据保留）
  * 人设：                                    ← 多行块，到下一个标签或区块结束
  * ……
  * 背景：
@@ -1163,7 +1162,7 @@ function ContactFormView({
   const [ownerPickerOpen, setOwnerPickerOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
-  /** 账号冲突警示（手机号/微信号/QQ号重复，审计 #12）：非空 = 已警示待确认，再点一次「仍要保存」才落库 */
+  /** 账号冲突警示（手机号/微信号重复，审计 #12）：非空 = 已警示待确认，再点一次「仍要保存」才落库 */
   const [conflictMsg, setConflictMsg] = useState('');
   const fileRef = useRef<HTMLInputElement | null>(null);
   const personaFileRef = useRef<HTMLInputElement | null>(null);
@@ -1226,27 +1225,23 @@ function ContactFormView({
         setError('请选择为谁添加 NPC');
         return;
       }
-      // 密码规则：密码只是微信/QQ 的登录凭据，仅 kind='user' 需要——
+      // 密码规则：密码只是微信的登录凭据，仅 kind='user' 需要——
       // CHAR/NPC 不能登录，不再强制填密码（否则「只改个人设/背景」也会被拦死，实测复现）；
-      // 编辑 USER 时清空密码框 = 保持原密码（表单已回显原值，误清会导致无法登录，按未修改处理）
+      // 编辑 USER 时清空密码框 = 保持原密码（表单已回显原值，误清会导致无法登录，按未修改处理）；
+      // QQ 密码字段已随 QQ App 下线：编辑时始终回落库中原值（历史数据不丢），新建时留空
       const wechatPassword = form.wechatPassword.trim() || (editing && initial ? initial.wechatPassword ?? '' : '');
-      const qqPassword = form.qqPassword.trim() || (editing && initial ? initial.qqPassword ?? '' : '');
+      const qqPassword = (editing && initial ? initial.qqPassword ?? '' : '');
       if (kind === 'user' && !wechatPassword) {
         setError('请填写微信密码（密码为必填项）');
-        return;
-      }
-      if (kind === 'user' && !qqPassword) {
-        setError('请填写QQ密码（密码为必填项）');
         return;
       }
       // 账号唯一性查重（审计 #12）：登录与电话拨号都按值取第一个命中，重复账号会静默串号——
       // 首次保存先警示，点「仍要保存」二次确认后才落库；空值（新建留空自动生成）不查；
       // 编辑时传 excludeId 排除自身，不误报
       if (!conflictMsg) {
-        const dupChecks: Array<{ kind: 'phone' | 'wxid' | 'qq'; label: string; value: string }> = [
+        const dupChecks: Array<{ kind: 'phone' | 'wxid'; label: string; value: string }> = [
           { kind: 'phone', label: '手机号', value: form.phone },
           { kind: 'wxid', label: '微信号', value: form.wechatId },
-          { kind: 'qq', label: 'QQ号', value: form.qqId },
         ];
         const dupMsgs: string[] = [];
         for (const f of dupChecks) {
@@ -1610,7 +1605,7 @@ function ContactFormView({
           </BoxField>
         </div>
 
-        {/* 账号信息：ID 可自动生成，密码自己填写并牢记 */}
+        {/* 账号信息：ID 可自动生成，密码自己填写并牢记（QQ 号/QQ 密码字段已随 QQ App 下线，数据保留在库中不再展示） */}
         <SectionTitle>账号信息</SectionTitle>
         <div className="flex flex-col gap-3.5">
           <GenBoxField label="手机号" value={form.phone} onChange={set('phone')} onGen={() => set('phone')(genPhone())} placeholder="留空自动生成" />
@@ -1618,17 +1613,13 @@ function ContactFormView({
           <BoxField label="微信密码" required={kind === 'user'}>
             <input value={form.wechatPassword} onChange={(e) => set('wechatPassword')(e.target.value)} placeholder={kind === 'user' ? (editing ? '密码已回显，留空保持不变' : '必填，请牢记密码') : '选填（该角色不用于登录）'} aria-label="微信密码" className={boxInputCls} />
           </BoxField>
-          <GenBoxField label="QQ号" value={form.qqId} onChange={set('qqId')} onGen={() => set('qqId')(genQQ())} placeholder="留空自动生成" />
-          <BoxField label="QQ密码" required={kind === 'user'}>
-            <input value={form.qqPassword} onChange={(e) => set('qqPassword')(e.target.value)} placeholder={kind === 'user' ? (editing ? '密码已回显，留空保持不变' : '必填，请牢记密码') : '选填（该角色不用于登录）'} aria-label="QQ密码" className={boxInputCls} />
-          </BoxField>
         </div>
         <p className="px-1 pt-3 text-center text-[12px] leading-[18px] text-muted-foreground/60">
           {editing
             ? kind === 'user'
-              ? '手机号 / 微信号 / QQ号 / 密码编辑后按原样保存；USER 密码为必填项，清空密码框视为保持原密码'
+              ? '手机号 / 微信号 / 密码编辑后按原样保存；USER 密码为必填项，清空密码框视为保持原密码'
               : 'CHAR / NPC 不用于登录，无需填写密码；只改人设、背景等资料可直接保存'
-            : '手机号 / 微信号 / QQ号 留空自动生成；USER 的微信密码、QQ密码为必填项，请填写并牢记'}
+            : '手机号 / 微信号 留空自动生成；USER 的微信密码为必填项，请填写并牢记'}
         </p>
       </div>
     </>
@@ -1834,9 +1825,8 @@ function DetailView({
           {contact.phone && <DetailRow label="手机号" value={contact.phone} />}
           {contact.wechatId && <DetailRow label="微信号" value={contact.wechatId} />}
           {contact.wechatPassword && <DetailRow label="微信密码" value={contact.wechatPassword} />}
-          {contact.qqId && <DetailRow label="QQ号" value={contact.qqId} />}
-          {contact.qqPassword && <DetailRow label="QQ密码" value={contact.qqPassword} />}
-          {!contact.phone && !contact.wechatId && !contact.qqId && (
+          {/* QQ号/QQ密码展示已随 QQ App 下线（数据仍在库中，不再展示） */}
+          {!contact.phone && !contact.wechatId && (
             <p className="px-4 py-3 text-[13px] text-muted-foreground/60">未生成账号信息</p>
           )}
         </CardGroup>

@@ -454,7 +454,7 @@ export async function buildCrossAppBlock(contactId: string, currentApp: CrossApp
     } catch {
       charName = '';
     }
-    const others = (['wx', 'qq', 'sms', 'phone', 'music'] as CrossAppId[]).filter((a) => a !== currentApp);
+    const others = (['wx', 'sms', 'phone', 'music'] as CrossAppId[]).filter((a) => a !== currentApp);
     const sections: BlockSection[] = [];
     for (const app of others) {
       const lines =
@@ -570,7 +570,7 @@ export async function buildGroupRecentBlock(contactId: string, userName: string)
     // 全是系统事件行/撤回的群跳过（无可读对话）
     const sections: BlockSection[] = groups
       .map(({ g, msgs }) => ({
-        header: `▶ ${g.app === 'qq' ? 'QQ群' : '微信群'}「${(g.name ?? '').trim() || '未命名群聊'}」：`,
+        header: `▶ 微信群「${(g.name ?? '').trim() || '未命名群聊'}」：`,
         lines: groupMsgLines(msgs),
       }))
       .filter((s) => s.lines.length > 0);

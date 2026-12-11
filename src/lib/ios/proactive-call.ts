@@ -723,7 +723,7 @@ async function tickInner(): Promise<void> {
 
   // G-2：跨 App 拉黑情境（wx/qq 被用户拉黑 → 这次来电可能是「被拉黑后来电话找机主」，
   // 与 G-1 消息版同语义；sms 拉黑已在上游候选阶段排除，不需要传）
-  const crossBlockedIn = (['wx', 'qq'] as const)
+  const crossBlockedIn = (['wx'] as const)
     .filter((a) => loadBlock(a, contact.id).byUser === true)
     .map((a) => BLOCK_CHANNEL[a])
     .join('、');

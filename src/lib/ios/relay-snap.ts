@@ -28,7 +28,7 @@
  */
 
 import { kvGet, kvSetDebounced } from './idb-kv';
-import { qqUnreads, wxUnreads } from '../unread-store';
+import { wxUnreads } from '../unread-store';
 
 /** 快照消息 id 前缀（聊天页正式投递接管时按前缀整批清除） */
 export const SNAP_ID_PREFIX = 'bgsnap-';
@@ -41,7 +41,7 @@ export interface SnapMsg {
   error?: boolean;
 }
 
-/** 各端消息存储键（与 wx-app/core.tsx lsMsgsKey、qq-app/core.tsx lsMsgsKey、chat.tsx lsMsgsKey 同构） */
+/** 各端消息存储键（与 wx-app/core.tsx lsMsgsKey、chat.tsx lsMsgsKey 同构） */
 function storeKeyOf(sessionKey: string): string | null {
   if (sessionKey.startsWith('wx:')) return `wx-chat-msgs:${sessionKey.slice(3)}`;
   if (sessionKey.startsWith('qq:')) return `qq-chat-msgs:${sessionKey.slice(3)}`;
@@ -119,7 +119,7 @@ export function snapRelayMessages(sessionKey: string, msgs: SnapMsg[]): number {
     // 未读角标：落库时聊天页必然未挂载（挂载即拉走 pending），不会与投递路径双计
     if (added > 0) {
       if (sessionKey.startsWith('wx:')) wxUnreads.bump(sessionKey.slice(3), added);
-      else if (sessionKey.startsWith('qq:')) qqUnreads.bump(sessionKey.slice(3), added);
+
       // 信息端未读：chat.tsx 挂载时按既有水位（lastAssistantMarkOf）重算，快照天然计入
     }
     return added;

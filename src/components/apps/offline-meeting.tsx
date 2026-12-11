@@ -1,7 +1,7 @@
 'use client';
 
 /**
- * 线下模式（约会）—— 全屏见面页（QQ / 微信两端共用；信息端入口已移除，历史 sms 数据仍兼容回看）。
+ * 线下模式（约会）—— 全屏见面页（微信端；信息端入口已移除，历史 sms 数据仍兼容回看）。
  *
  * 结构（对照需求与参考截图，整体毛玻璃/胶囊玻璃风格）：
  * - 环境：纯色底（氛围光斑已按需求全局移除），所有卡片/按钮均为毛玻璃（backdrop-blur）；
@@ -112,7 +112,7 @@ import { LocalToast, useLocalToast } from '@/components/apps/page-toast';
 export interface OfflineMeetingPageProps {
   /** 来源 App（决定记忆库的 app 键与文案） */
   app: OfflineApp;
-  /** 渠道名（微信 / QQ / 短信，人设注入用） */
+  /** 渠道名（微信 / 短信，人设注入用） */
   channel: string;
   /** 当前角色（联系人）id —— 线下见面按角色 ID 隔离 */
   contactId: string;
@@ -120,7 +120,7 @@ export interface OfflineMeetingPageProps {
   userName: string;
   /** 机主真实姓名（人设称呼用；用户规则：昵称不再传入，AI 永远不知道机主昵称） */
   userRealName?: string | null;
-  /** 机主头像（用户消息头显示用；微信/QQ 传 me.avatar，信息端传资料头像） */
+  /** 机主头像（用户消息头显示用；微信传 me.avatar，信息端传资料头像） */
   userAvatar?: string | null;
   /** 读取最近 n 条线上聊天（宿主按各 App 消息结构映射） */
   loadRecentMsgs: (n: number) => OfflineOnlineMsg[];
@@ -1243,10 +1243,12 @@ export default function OfflineMeetingPage({ app, channel, contactId, userName, 
   const toastFn = onToast ?? showToast;
 
   // 第六十五轮：线下界面跟随宿主 App 的界面主题（古早 = 银灰拟物 rt-*；液态 = 清透玻璃 lg-*；
-  // 默认 = 原毛玻璃暖米色）；主题换页内所有面板/按钮/输入框同步切换（OfflineSkinProvider 下发 token）
+  // 默认 = 原毛玻璃暖米色）；主题换页内所有面板/按钮/输入框同步切换（OfflineSkinProvider 下发 token）。
+  // 历史 qq 端记录的装扮按微信端口径回看（QQ App 已下线）
   const bubbleStyleCfg = useSettings((s) => s.bubbleStyle);
-  const skinRetro = isRetroTheme(bubbleStyleCfg as BubbleStyleConfig, app);
-  const skinLiquid = isLiquidTheme(bubbleStyleCfg as BubbleStyleConfig, app);
+  const skinApp = app === 'sms' ? 'sms' : 'wx';
+  const skinRetro = isRetroTheme(bubbleStyleCfg as BubbleStyleConfig, skinApp);
+  const skinLiquid = isLiquidTheme(bubbleStyleCfg as BubbleStyleConfig, skinApp);
   const skin = useMemo(() => resolveOfflineSkin(skinRetro, skinLiquid), [skinRetro, skinLiquid]);
   // 自定义 CSS（线下作用域）：只作用于线下所有界面（根节点挂 data-offline-css）
   const offlineCustomCss = useSettings((s) => s.customCss.offline);

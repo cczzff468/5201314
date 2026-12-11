@@ -440,7 +440,7 @@ export async function executePhoneOp(argRaw: string): Promise<{ ok: boolean; tex
         const { readJealousyRuntime } = await import('./jealousy-lock');
         const ui = useUI.getState();
         const lastChat = readJealousyRuntime().lastChat;
-        const target: 'wechat' | 'qq' | 'chat' = lastChat?.app === 'wx' ? 'wechat' : lastChat?.app === 'qq' ? 'qq' : 'chat';
+        const target: 'wechat' | 'chat' = lastChat?.app === 'wx' ? 'wechat' : 'chat';
         // v2.0.0 真机模式：除了网页内切聊天页，还要把 Cove 真正拉到前台
         // （TA 可能在别的真实 App 里，switchToApp 只是网页内导航）
         if (getAiActionTarget() === 'device') {

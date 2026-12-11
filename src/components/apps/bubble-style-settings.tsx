@@ -50,7 +50,6 @@ import {
 
 const PLATFORM_META: Record<BubbleAppId, { name: string; accent: string }> = {
   wx: { name: '微信', accent: '#07C160' },
-  qq: { name: 'QQ', accent: '#0099FF' },
   sms: { name: '信息', accent: '#007AFF' },
 };
 
@@ -148,8 +147,8 @@ function PreviewBubble({
   const vis = bubbleVisual(side, cfg, index, app);
   const native = side === 'mine' ? NATIVE_BUBBLE[app].mine : NATIVE_BUBBLE[app].theirs;
   const nativeText = side === 'mine' && app !== 'wx' ? 'text-white' : 'text-black';
-  // 原生圆角与各端文本气泡同规格：微信 5px / QQ 10px / 信息 16px（v2.5.10 信息端 18px→16px 尾巴规格）
-  const nativeRadius = app === 'sms' ? 'rounded-[16px]' : app === 'qq' ? 'rounded-[10px]' : 'rounded-[5px]';
+  // 原生圆角与各端文本气泡同规格：微信 5px / 信息 16px（v2.5.10 信息端 18px→16px 尾巴规格）
+  const nativeRadius = app === 'sms' ? 'rounded-[16px]' : 'rounded-[5px]';
   return (
     <div
       className={`relative w-fit max-w-full whitespace-pre-wrap break-words ${nativeRadius} px-2.5 py-[7px] text-[12.5px] leading-[1.45] ${
@@ -172,7 +171,7 @@ function PreviewBubble({
           }}
         />
       )}
-      {vis.tail === 'native' && app !== 'qq' && (() => {
+      {vis.tail === 'native' && (() => {
         /* 古早（含自定义色）都带 1px 描边：迷你尾巴外移/上移 1px 补偿 + 颜色走 .rt-tail-* 类。
            v2.5.15：微信默认+自定义色同款（机主令「小尾巴和微信复古气泡的一样」——顶部小三角随色） */
         const retro = vis.override && vis.className.includes('bub-retro');
@@ -570,10 +569,9 @@ function ThemeMiniThumb({ theme, accent, app }: { theme: BubbleTheme; accent: st
   const liquid = theme === 'liquid';
   const retro = theme === 'retro';
   const ios = theme === 'ios';
-  // 古早迷你泡：微信 = 亮绿/纯白；QQ = 灰渐变/浅蓝渐变（第五十六轮新色板）
-  const retroMine =
-    app === 'qq' ? 'bg-[#C4C4C4]' : 'bg-[#9EE75A]';
-  const retroTheirs = app === 'qq' ? 'bg-[#B4CDE7]' : 'bg-white';
+  // 古早迷你泡：微信 = 亮绿/纯白（第五十六轮新色板）
+  const retroMine = 'bg-[#9EE75A]';
+  const retroTheirs = 'bg-white';
   const solid = 'bg-white shadow-[0_1px_2px_rgba(0,0,0,0.06)] dark:bg-[#2A2B30] dark:shadow-none';
 
   /* iOS 主题迷你缩图（v2.4.38 · 机主参考图 iMessage）：独立返一块——

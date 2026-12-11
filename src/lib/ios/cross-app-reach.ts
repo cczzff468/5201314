@@ -6,16 +6,16 @@
  * 用户在某 App 把角色拉黑（byUser 从无到有的跃迁，由 block-state.setUserBlock 的触发钩子进入）后，
  * 角色「立刻、无冷却」到其余未被拉黑的 App 主动发一条消息找用户：
  *
- * - 目标 App：wx / qq / sms 三端私聊中 `loadBlock(app, contactId).byUser !== true` 的全部
+ * - 目标 App：wx / sms 两端私聊中 `loadBlock(app, contactId).byUser !== true` 的全部
  *   （byChar 不排除——角色拉黑用户时仍可给用户发消息，与 block-state 既有口径一致；
- *   byUser 的 App 必须排除——去了也会被回合入口守卫拦截，发了也白发）；
+ *   byUser 的 App 必须排除——去了也会被回合入口守卫拦截，发了也白发；QQ 侧已随 QQ App 下线）；
  * - prompt 明确告知「你在 XX 被拉黑了，所以来这边找 TA」（用户验收预期：角色必须知道
  *   自己为什么换 App 来找），语气按人设 + 记忆 + 跨 App 近况生成；
  * - 无冷却：没有时间节流，每次拉黑事件（含解除后重新拉黑 = 新跃迁）各触发一轮；角色后续
  *   的「反复找」由既有通道自然承担（用户在其他 App 说话 → 正常聊天回合回应；主动来电调度
- *   → G-2 口径修正后不再被 wx/qq 拉黑排除）；
- * - 结果持久化：消息直接落各端会话 kv（wx-chat-msgs / qq-chat-msgs / ios-chat-msgs，消息
- *   结构与各端 loadMsgs 校验器一致，封顶 100 条同口径；wx/qq 同步恢复被「删除」的会话行，
+ *   → G-2 口径修正后不再被 wx 拉黑排除）；
+ * - 结果持久化：消息直接落各端会话 kv（wx-chat-msgs / ios-chat-msgs，消息
+ *   结构与各端 loadMsgs 校验器一致，封顶 100 条同口径；wx 同步恢复被「删除」的会话行，
  *   与各端 saveMsgs 的真微信行为一致）+ 灵动岛通知（pushChatNotification，点击直达会话）；
  * - 落库前复核目标 App 拉黑状态（生成期间用户又把该 App 也拉黑 → 放弃，不白发）；
  * - 不写记忆：拉黑/找人的状态本身不进记忆（与既有口径一致——AI 对拉黑的感知全部来自
@@ -75,16 +75,16 @@ const CALL_DELAY_JITTER_MS = 18_000;
 
 /** 各端会话 kv 键（与各 App 落盘键 / cross-app-context 读取键严格一致） */
 function msgsKey(app: BlockApp, contactId: string): string {
-  return app === 'wx' ? `wx-chat-msgs:${contactId}` : app === 'qq' ? `qq-chat-msgs:${contactId}` : `ios-chat-msgs:c:${contactId}`;
+  return app === 'wx' ? `wx-chat-msgs:${contactId}` : `ios-chat-msgs:c:${contactId}`;
 }
 
-/** 通知归属 App（island-notify 的 NotifyApp 三值） */
-const NOTIFY_APP_OF: Record<BlockApp, NotifyApp> = { wx: 'wechat', qq: 'qq', sms: 'chat' };
+/** 通知归属 App（island-notify 的 NotifyApp） */
+const NOTIFY_APP_OF: Record<BlockApp, NotifyApp> = { wx: 'wechat', sms: 'chat' };
 
-/** wx/qq「删除会话」隐藏列表键（与各端 LS_CHAT_HIDDEN 常量一致） */
-const CHAT_HIDDEN_KEY: Record<'wx' | 'qq', string> = { wx: 'wx-chat-hidden', qq: 'qq-chat-hidden' };
+/** wx「删除会话」隐藏列表键（与微信端 LS_CHAT_HIDDEN 常量一致） */
+const WX_CHAT_HIDDEN_KEY = 'wx-chat-hidden';
 
-/** localStorage 字符串数组读写（与 wechat.tsx/qq.tsx 本地 loadStrList/saveStrList 同格式） */
+/** localStorage 字符串数组读写（与 wechat.tsx 本地 loadStrList/saveStrList 同格式） */
 function removeStrListItem(key: string, value: string): void {
   try {
     const raw = window.localStorage.getItem(key);
@@ -122,7 +122,7 @@ function splitReachTexts(raw: string): string[] {
   return parts.map((s, i) => (parts.length > 1 ? s.slice(0, 200) : s.slice(0, 400)));
 }
 
-/** 落库一条角色消息（结构与各端 loadMsgs 校验器一致；wx/qq role='peer'、sms role='assistant'；聊天记录不封顶）。
+/** 落库一条角色消息（结构与各端 loadMsgs 校验器一致；wx role='peer'、sms role='assistant'；聊天记录不封顶）。
  *  多账号（Task 40-2d v2）：跨 App 触达落的是「目标 App 当前账号」的会话——读写都用 kvGetScoped/
  *  kvSetScoped 显式按目标 App 作用域（该 App 当前登着哪个账号，消息就落在哪个账号名下） */
 function appendPeerMsg(app: BlockApp, contactId: string, content: string): void {
@@ -135,8 +135,8 @@ function appendPeerMsg(app: BlockApp, contactId: string, content: string): void 
       : { id: genId(), role: 'peer', content, time: Date.now() },
   );
   kvSetScoped(key, list, app); // 聊天记录不封顶（此前截 100 条会把该会话旧记录整体挤丢）
-  // wx/qq：新消息自动恢复被「删除/不显示」的会话行（与各端 saveMsgs 的真微信行为一致）
-  if (app !== 'sms') removeStrListItem(CHAT_HIDDEN_KEY[app], contactId);
+  // wx：新消息自动恢复被「删除/不显示」的会话行（与各端 saveMsgs 的真微信行为一致）
+  if (app === 'wx') removeStrListItem(WX_CHAT_HIDDEN_KEY, contactId);
 }
 
 /** 弹灵动岛通知（点击直达该会话；免打扰会话由 pushChatNotification 内部闸门兜住） */
@@ -224,7 +224,7 @@ async function reachOne(
           `- 你决定在这里主动找 TA。让这些消息自然地体现「${BLOCK_CHANNEL[blockedApp]}被拉黑了，所以来${BLOCK_CHANNEL[targetApp]}找 TA」这件事。`,
           `- 像真人被拉黑后急着找人那样**连发多条短消息**（2~4 条）：比如先叫 TA、再问为什么不理你、再说自己只好来这边找……每条都短，像随手打出来的。`,
           `- 结合你们最近的聊天和你记得的事，让这些消息有来处，像真人会说的话。`,
-          `输出格式：多条消息之间用 ||| 分隔，例如：你在干嘛|||微信上怎么不理我|||我只能来QQ找你了。只输出消息正文本身（含 ||| 分隔），不要编号、不要引号、不要任何 [标记]，不要动作描写，不要括号说明。`,
+          `输出格式：多条消息之间用 ||| 分隔，例如：你在干嘛|||微信上怎么不理我|||我只能来信息找你了。只输出消息正文本身（含 ||| 分隔），不要编号、不要引号、不要任何 [标记]，不要动作描写，不要括号说明。`,
         ].join('\n')
       : [
           `【重要情境】你刚刚在「${BLOCK_CHANNEL[blockedApp]}」上把 ${userName} 拉黑了（一时生气）。`,
@@ -352,7 +352,7 @@ const callArmed = new Set<string>();
 
 /** 拉黑时刻起用户在三端有没有回过话（消息没人理才打电话——回了话就不再打） */
 function userRepliedSince(contactId: string, since: number): boolean {
-  for (const app of ['wx', 'qq', 'sms'] as BlockApp[]) {
+  for (const app of ['wx', 'sms'] as BlockApp[]) {
     try {
       const raw = kvGetScoped<unknown[]>(msgsKey(app, contactId), app);
       const list = Array.isArray(raw) ? raw : [];
@@ -416,14 +416,14 @@ async function runReach(blockedApp: BlockApp, contactId: string, direction: Reac
   const contact = await getContact(contactId).catch(() => null);
   if (!contact || contact.kind === 'user') return;
   // 没人设不再直接放弃（加固）：reachOne 会用本地兑底文案落库，保证「一定来找」
-  const targets = (['wx', 'qq', 'sms'] as BlockApp[]).filter((a) => {
+  const targets = (['wx', 'sms'] as BlockApp[]).filter((a) => {
     if (a === blockedApp) return false;
     const b = loadBlock(a, contactId);
     if (b.byUser === true) return false; // 被用户拉黑的 App 去了也发不出
     if (direction === 'byChar' && b.byChar === true) return false; // 自己在那边也拉黑着用户：不去
     return true;
   });
-  if (targets.length === 0) return; // 三个 App 全不可去（群聊按设计不参与拉黑）
+  if (targets.length === 0) return; // 全部 App 不可去（群聊按设计不参与拉黑）
   // 多账号（Task 40-2d v2）：机主身份改由 reachOne 按各自目标 App 的当前账号现取
   // （不同目标 App 可能登着不同账号，不能共用一份全局机主资料）
   await Promise.allSettled(targets.map((t) => reachOne(t, blockedApp, contact, direction)));

@@ -25,7 +25,7 @@ import { clearContactBinding } from './worldbook';
 // 避免把 3300+ 行的记忆库模块（及其依赖）拖进 PhoneShell 开机关键路径
 // const { memPurgeContact } = await import('@/lib/memory')
 import { wxChatFlags, qqChatFlags } from '@/lib/chat-flags';
-import { phoneBadge, qqUnreads, wxUnreads } from '@/lib/unread-store';
+import { phoneBadge, wxUnreads } from '@/lib/unread-store';
 import { wsHeaders } from './workspace';
 import {
   avatarFor,
@@ -845,7 +845,6 @@ function purgeChatTracesFor(id: string, survivingContactIds: readonly string[], 
   // 会话未读角标：走 unread-store 总线 clear（内存单例 + localStorage + 订阅广播同步）
   try {
     wxUnreads.clear(id);
-    qqUnreads.clear(id);
   } catch {
     // 清理失败不阻塞删除
   }

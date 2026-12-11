@@ -1,11 +1,10 @@
 /**
- * 美团支付层：复用现有微信/QQ 钱包的支付逻辑（需求「支付复用现有支付逻辑」）：
+ * 美团支付层：复用现有微信钱包的支付逻辑（需求「支付复用现有支付逻辑」）：
  * - 微信支付 → wxExecutePayment（零钱 / 银行卡 / 亲属卡 fcin-*，含跨月重置与多卡分摊）；
  *   亲属卡成功后走 recordFcSpend（账本流水 + 按赠卡人写记忆碎片 channel='美团'）+ 赠卡人聊天通知行
  *   ——AI 下一轮聊天经记忆召回自然知道「用户花钱了」（与微信内商户消费同一套感知管线）；
- * - QQ 支付 → qq.executePayment（QQ钱包余额 / 银行卡，写 QQ 钱包账单）；
  * - 钱包模块较大，全部动态 import（美团 App 是懒加载 chunk，支付只在拉起支付时才拉钱包模块）；
- * - 渠道列表带可用余额与「额度不足」预检（wxCanPay / qq.canPay 同源），亲属卡不足 →
+ * - 渠道列表带可用余额和「额度不足」预检（wxCanPay 同源），亲属卡不足 →
  *   渠道灰显 + 提示切换其他支付方式（需求 6.4）。
  */
 import { ownerRealNameFor } from '@/lib/ios/contacts-store';
@@ -14,8 +13,8 @@ import type { MtOrder } from './meituan-store';
 export interface MtPayChannel {
   /** 列表内唯一键 */
   key: string;
-  idp: 'wx' | 'qq';
-  /** 传给 wxExecutePayment / qq.executePayment 的 methodId */
+  idp: 'wx';
+  /** 传给 wxExecutePayment 的 methodId */
   methodId: string;
   label: string;
   sub: string;
@@ -45,9 +44,9 @@ const fmt2 = (n: number): string => {
   return s.endsWith('.00') ? String(Math.round(n)) : s;
 };
 
-/** 拉取某端的可选支付渠道（带余额/额度预检） */
-export async function mtListPayChannels(idp: 'wx' | 'qq', amount: number): Promise<MtPayChannel[]> {
-  if (idp === 'wx') {
+/** 拉取微信可选支付渠道（带余额/额度预检） */
+export async function mtListPayChannels(idp: 'wx', amount: number): Promise<MtPayChannel[]> {
+  {
     const ww = await import('@/components/apps/wechat-wallet');
     const w = await import('@/components/apps/wechat');
     const chans: MtPayChannel[] = [];
@@ -92,29 +91,14 @@ export async function mtListPayChannels(idp: 'wx' | 'qq', amount: number): Promi
     }
     return chans;
   }
-  const qq = await import('@/components/apps/qq');
-  const chans: MtPayChannel[] = [];
-  const bal = qq.loadWallet().balance;
-  chans.push({ key: 'qq:balance', idp: 'qq', methodId: 'balance', label: 'QQ钱包余额', sub: `可用 ¥${fmt2(bal)}`, insufficient: !qq.canPay('balance', amount) });
-  for (const c of qq.loadBankCards()) {
-    chans.push({
-      key: `qq:${c.id}`,
-      idp: 'qq',
-      methodId: c.id,
-      label: c.bank || '银行卡',
-      sub: `尾号${c.last4} · 可用 ¥${fmt2(c.balance ?? 0)}`,
-      insufficient: !qq.canPay(c.id, amount),
-    });
-  }
-  return chans;
 }
 
 /**
- * 执行美团支付（复用微信/QQ 扣款）。
+ * 执行美团支付（复用微信扣款）。
  * randomFail = 模拟偶发网络失败（支付失败 → 提示重试；失败发生在扣款前，不产生资金变动）。
  */
 export async function mtExecutePay(
-  idp: 'wx' | 'qq',
+  idp: 'wx',
   channel: MtPayChannel,
   amount: number,
   merchantName: string,
@@ -122,7 +106,7 @@ export async function mtExecutePay(
 ): Promise<MtPayResult> {
   if (!(amount > 0)) return { ok: false, error: '支付金额异常，请重试' };
   if (randomFail) return { ok: false, error: '网络异常，支付失败，请重试' };
-  if (idp === 'wx') {
+  {
     const w = await import('@/components/apps/wechat');
     const ww = await import('@/components/apps/wechat-wallet');
     if (!w.wxCanPay(channel.methodId, amount)) {
@@ -157,10 +141,6 @@ export async function mtExecutePay(
     }
     return { ok: true };
   }
-  const qq = await import('@/components/apps/qq');
-  if (!qq.canPay(channel.methodId, amount)) return { ok: false, error: '余额不足，支付失败，请重试或更换支付方式' };
-  const ok = qq.executePayment(channel.methodId, amount, '美团外卖', { avatar: null });
-  return ok ? { ok: true } : { ok: false, error: '余额不足，支付失败，请重试或更换支付方式' };
 }
 
 /**
@@ -168,7 +148,6 @@ export async function mtExecutePay(
  * - 微信零钱 → 零钱回补 + 零钱明细写一条「美团外卖」收入；
  * - 微信银行卡 → 卡余额回补 + 零钱明细写一条「美团外卖」退款收入（与支付侧写账单对称）；
  * - 微信亲属卡 → 按支付时各卡分摊（payFcParts）回补本月可用额度；
- * - QQ余额 → QQ钱包余额入账 + 账单（kind=refund）；QQ银行卡 → 卡余额回补 + 账单；
  * - 美团支付·余额（payIdp='mt' + methodId='mt-balance'）→ 美团钱包余额入账 + 钱包账单；
  * - 美团支付·银行卡（methodId='mt-card:{id}'）→ 钱包银行卡余额回补 + 钱包账单。
  */
@@ -237,12 +216,8 @@ export async function mtRefundToOrigin(order: MtOrder): Promise<boolean> {
       // 银行卡退款：卡余额回补 + 零钱明细写退款收入（此前只回补卡余额不写账单，与支付侧不对称）
       return w.wxRefundToBankCard(methodId, amount, '美团外卖', { peer: order.merchantName });
     }
-    const qq = await import('@/components/apps/qq');
-    if (methodId === 'balance') {
-      qq.gainToWallet(amount, '美团外卖-退款', { kind: 'refund' });
-      return true;
-    }
-    return qq.refundToBankCard(methodId, amount);
+    // QQ 钱包已下线：历史 QQ 渠道订单不再原路退回
+    return false;
   } catch {
     return false;
   }

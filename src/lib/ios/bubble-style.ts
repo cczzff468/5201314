@@ -3,10 +3,10 @@
  * ---------------------------------------------------------------------------
  *
  * 宿主 App（装扮完全隔离，各持一份互不影响）：
- *  - wx  微信 / qq QQ / sms 信息（iMessage 风格）
+ *  - wx  微信 / sms 信息（iMessage 风格）
  *
  * 四种内置样式（样式对两侧同时生效，不分 TA/我）：
- *  - default  纯色气泡（无自定义色 = 跟随 App 原生配色；微信我方绿 / QQ 我方蓝 / 信息我方 iOS 蓝）
+ *  - default  纯色气泡（无自定义色 = 跟随 App 原生配色；微信我方绿 / 信息我方 iOS 蓝）
  *             自定义色后：仅换底色/文字色，圆角不覆盖——与各 App 原生气泡完全一致
  *  - rainbow  七彩气泡：每条消息按序号在参考图 9 色间循环取色
  *  - frosted  毛玻璃：真实磨砂（奶白半透底 + 噪点纹理 + 柔和投影；胶囊无尾巴）
@@ -66,8 +66,8 @@ export const IOS_TAIL_CLIP_RIGHT = 'path("M3 0 L22 0 C22 5.2 22.5 9.4 23.8 11.9 
  *  信息 = 「新版本」主题（信息聊天页两套界面：默认 = 旧版保持现状，ios = 新版） */
 export type BubbleTheme = 'default' | 'liquid' | 'retro' | 'ios';
 
-/** 装扮宿主 App 标识（微信 / QQ / 信息） */
-export type BubbleAppId = 'wx' | 'qq' | 'sms';
+/** 装扮宿主 App 标识（微信 / 信息） */
+export type BubbleAppId = 'wx' | 'sms';
 
 /** 单个 App 的装扮：样式（不分侧） + 两侧独立自定义色 + 界面主题 */
 export interface BubbleAppStyle {
@@ -80,10 +80,9 @@ export interface BubbleAppStyle {
   theirsColor?: string;
 }
 
-/** 全量装扮配置：微信 / QQ / 信息 三 App 完全隔离 */
+/** 全量装扮配置：微信 / 信息 两 App 完全隔离 */
 export interface BubbleStyleConfig {
   wx: BubbleAppStyle;
-  qq: BubbleAppStyle;
   sms: BubbleAppStyle;
 }
 
@@ -118,12 +117,11 @@ export const BUBBLE_KINDS: readonly BubbleStyleKind[] = ['default', 'rainbow', '
 /** 主题列表（设置页用——全部主题的权威清单；设置页按宿主 App 取子集） */
 export const BUBBLE_THEMES: readonly BubbleTheme[] = ['default', 'liquid', 'retro', 'ios'];
 
-/** 各 App 提供的主题子集：微信/QQ = 默认+液态玻璃+古早+iOS；信息 = 仅默认（v2.4.43 机主令：
+/** 各 App 提供的主题子集：微信 = 默认+液态玻璃+古早+iOS；信息 = 仅默认（v2.4.43 机主令：
  *  信息 App 的 iOS 主题（即「新版本」iMessage 界面）删除，只保留原生旧版界面；
- *  微信/QQ 的 iOS 主题保留，但聊天页恒为旧版（原生界面）——新版 iMessage 聊天页已删） */
+ *  微信的 iOS 主题保留，但聊天页恒为旧版（原生界面）——新版 iMessage 聊天页已删） */
 export const THEMES_OF_APP: Record<BubbleAppId, readonly BubbleTheme[]> = {
   wx: ['default', 'liquid', 'retro', 'ios'],
-  qq: ['default', 'liquid', 'retro', 'ios'],
   sms: ['default'],
 };
 
@@ -136,7 +134,7 @@ export const BUBBLE_THEME_LABEL: Record<BubbleTheme, string> = {
 };
 
 /** 主题名按宿主 App 取（v2.4.38）：信息 App 的 ios 主题叫「新版本」（两套聊天界面：旧版/新版），
- *  微信/QQ 的 ios 主题叫「iOS」（全界面液态玻璃 + 聊天页换 iMessage 风） */
+ *  微信的 ios 主题叫「iOS」（全界面液态玻璃 + 聊天页换 iMessage 风） */
 export function bubbleThemeLabel(app: BubbleAppId, theme: BubbleTheme): string {
   if (theme === 'ios') return app === 'sms' ? '新版本' : 'iOS';
   return BUBBLE_THEME_LABEL[theme];
@@ -161,11 +159,11 @@ export function normalizeIosChatVer(v: unknown): IosChatVer {
 export type IosChatVerConfig = Record<BubbleAppId, IosChatVer>;
 
 export function defaultIosChatVerConfig(): IosChatVerConfig {
-  return { wx: 'old', qq: 'old', sms: 'old' };
+  return { wx: 'old', sms: 'old' };
 }
 
 export function normalizeIosChatVerConfig(v: unknown): IosChatVerConfig {
-  return { wx: 'old', qq: 'old', sms: 'old' };
+  return { wx: 'old', sms: 'old' };
 }
 
 /** iOS 主题（且该 App 启用「新版」聊天界面）时聊天页走 iMessage 风：
@@ -180,44 +178,32 @@ export function isLiquidTheme(cfg: BubbleStyleConfig | undefined, app: BubbleApp
   return cfg?.[app]?.theme === 'liquid';
 }
 
-/** 该 App 是否启用了古早主题（页面铭件读此值切换拟物复古视觉；仅微信/QQ 生效） */
+/** 该 App 是否启用了古早主题（页面铭件读此值切换拟物复古视觉；仅微信生效） */
 export function isRetroTheme(cfg: BubbleStyleConfig | undefined, app: BubbleAppId): boolean {
-  return cfg?.[app]?.theme === 'retro' && (app === 'wx' || app === 'qq');
+  return cfg?.[app]?.theme === 'retro' && app === 'wx';
 }
 
 /** 各 App 原生默认气泡底色（kind=default 且未自定义色时还原成它）
  *  （theirs 灰色系仅作为设置页滑条元生位置的参考，聊天页原生仍走 bg-muted 类） */
 export const NATIVE_BUBBLE: Record<BubbleAppId, { mine: string; theirs: string }> = {
   wx: { mine: '#95EC69', theirs: '#FFFFFF' },
-  qq: { mine: '#0099FF', theirs: '#FFFFFF' },
   sms: { mine: '#007AFF', theirs: '#E9E9EB' },
 };
 
 /** 古早气泡色板（第五十六轮：两张参考图逐像素精修二round）：
  *  微信（图2）：我方亮绿 #9EE75A 近黑字、4px 方角；对方纯白 #FFFFFF 无描边近黑字
  *  （旧微信白泡直接坐在 #EBEBEB 灰底上）。
- *  QQ（图1）：我方灰泡垂直渐变（顶 #D0D0D0 → 底 #B9B9B9，旧版安卓 QQ 同款），
- *  对方浅蓝渐变（顶 #C2D8EC → 底 #A9C9E5）；第六十轮美化——QQ 泡无描边
- *  （参考图实测边缘干净无描边线，.bub-retro-qq 置 border-width:0）、
- *  四角统一 12px 圆角（retroQqRadius）；第六十三轮起尾巴为底部弯钩剪影（与七彩 im 同款）。
  *  mine/theirs 字段 = 渐变顶色。 */
 export const RETRO_BUBBLE: Record<
   BubbleAppId,
   { mine: string; mineBorder: string; mineText: string; theirs: string; theirsBorder: string; theirsText: string; radius: string; mineBg?: string; theirsBg?: string }
 > = {
   wx: { mine: '#9EE75A', mineBorder: 'transparent', mineText: '#1E3A0E', theirs: '#FFFFFF', theirsBorder: 'transparent', theirsText: '#26282E', radius: '4px' },
-  qq: { mine: '#D0D0D0', mineBorder: 'transparent', mineText: '#1A1A1A', theirs: '#C2D8EC', theirsBorder: 'transparent', theirsText: '#1F2A36', radius: '12px', mineBg: 'linear-gradient(180deg, #D0D0D0 0%, #C4C4C4 55%, #B9B9B9 100%)', theirsBg: 'linear-gradient(180deg, #C2D8EC 0%, #B4CDE7 55%, #A9C9E5 100%)' },
   sms: { mine: '#CFE3F5', mineBorder: '#A9C7E4', mineText: '#1F3347', theirs: '#F8F8F9', theirsBorder: '#DBDBDF', theirsText: '#33352E', radius: '10px' },
 };
 
-/** 古早 QQ 圆角（第六十轮美化，参考图实测）：四角统一 12px（参考图泡高 112px 圆角 ~28px ≈ 25%，
- *  折算到本项目 42px 单行泡 ≈ 12px）——第六十三轮起组尾消息的尾巴侧底角由宿主收 5px
- *  （信息式同口径），底部弯钩尾巴贴底悬挂（与七彩 im 尾巴同几何） */
-export const retroQqRadius = (mine: boolean) => (mine ? '12px' : '12px');
-
 export const DEFAULT_BUBBLE_STYLE: BubbleStyleConfig = {
   wx: { kind: 'default' },
-  qq: { kind: 'default' },
   sms: { kind: 'default' },
 };
 
@@ -230,19 +216,6 @@ export const DEFAULT_BUBBLE_STYLE: BubbleStyleConfig = {
  */
 export const BUBBLE_TAIL_PATH =
   'M11 3.7 C8.2 1.85 5.2 0.6 3 0.78 C1.55 0.92 0.7 1.18 0.55 1.55 C0.45 1.8 0.4 1.9 0.33 2.02 C0.62 2.18 1.05 2.4 1.6 2.72 C3.2 3.85 6.6 7.6 11 12.6 Z';
-
-/** v4.1 QQ 顶角【整体式】尾巴（机主令「小尾巴还是有点违和，能不能让它变成一个整体」）：
- *  与 BUBBLE_TAIL_PATH（独立水滴弯钩、根部仅 1.2px 搭接）不同——这条路径把尾巴
- *  做成气泡轮廓本身的延续：
- *  - 外缘曲线从气泡【顶边】水平出发（起点 (8,0) 落在顶边线上、切线水平），向左下
- *    掠向尖端（约 5.5px 外凸）；
- *  - 根部贴边 x=8（宿主把 SVG 定位在 ±7px，即根部深入气泡本体 1px 同色覆盖）；
- *  - 配套把气泡尾巴侧【顶角圆角收 0】（宿主 borderRadius 尾角 0px）——外缘曲线
- *    从顶边无缝滑出，气泡与尾巴的并集轮廓是一条连续曲线，无接缝、无背景楔缝；
- *  - 内缘从尖端回勾到贴边 y≈8.9，与气泡左缘之间留经典月牙缺口（iMessage 同款）。
- *  视觉结果：尾巴不是「贴在气泡上的水滴」，而是「气泡顶角长出来的喙」。 */
-export const QQ_TAIL_PATH =
-  'M8 0 C5.9 0.08 3.7 0.5 2.55 1.3 C1.95 1.72 1.6 1.95 1.5 2.3 C1.55 2.9 2 3.7 2.85 4.45 C4.15 5.75 6 7.2 8 8.9 Z';
 
 /** 预设色板（全色彩盘快捷区：参考图 9 色打头 + 常用色补充，共 24 色） */
 export const PRESET_SWATCHES: readonly string[] = [
@@ -375,13 +348,12 @@ function normalizeAppStyle(v: unknown, app: BubbleAppId): BubbleAppStyle {
 
 /** 任何来源（IndexedDB 旧档/脏数据）→ 合法配置；不合法回默认。含第十七轮旧档自动迁移。 */
 export function normalizeBubbleStyle(v: unknown): BubbleStyleConfig {
-  if (!v || typeof v !== 'object') return { wx: { kind: 'default' }, qq: { kind: 'default' }, sms: { kind: 'default' } };
+  if (!v || typeof v !== 'object') return { wx: { kind: 'default' }, sms: { kind: 'default' } };
   const o = v as Record<string, unknown>;
-  // 新格式：{ wx, qq, sms }（sms 为后续接入：旧档缺失时补默认，不影响已有装扮）
-  if (o.wx || o.qq || o.sms) {
+  // 新格式：{ wx, sms }（旧档里遗留的 qq 槽位随 QQ App 下线一并忽略）
+  if (o.wx || o.sms) {
     return {
       wx: normalizeAppStyle(o.wx, 'wx'),
-      qq: normalizeAppStyle(o.qq, 'qq'),
       sms: normalizeAppStyle(o.sms, 'sms'),
     };
   }
@@ -395,7 +367,7 @@ export function normalizeBubbleStyle(v: unknown): BubbleStyleConfig {
     mineColor: normColor(oldMine.color),
     theirsColor: normColor(oldTheirs.color),
   };
-  return { wx: { ...migrated }, qq: { ...migrated }, sms: { kind: 'default' } };
+  return { wx: { ...migrated }, sms: { kind: 'default' } };
 }
 
 /* v2.4.43 收藏方案里的 sms 'ios' 主题同样迁移（保存的方案载入/应用时经 normalizeAppStyle） */
@@ -409,8 +381,8 @@ export function normalizeBubbleSchemes(v: unknown): BubbleScheme[] {
     const r = s as Record<string, unknown>;
     if (typeof r.id !== 'string' || typeof r.name !== 'string' || typeof r.createdAt !== 'number') continue;
     if (r.style && typeof r.style === 'object') {
-      // 新格式
-      const app: BubbleAppId = r.app === 'qq' ? 'qq' : r.app === 'sms' ? 'sms' : 'wx';
+      // 新格式（旧档里遗留的 qq 方案随 QQ App 下线归并到 wx）
+      const app: BubbleAppId = r.app === 'sms' ? 'sms' : 'wx';
       out.push({
         id: r.id,
         name: r.name,
@@ -466,8 +438,8 @@ export interface TranscriptVisual {
 const NO_TRANSCRIPT: TranscriptVisual = { override: false, className: '', style: {}, textClass: '', radius: '' };
 
 /** 各 App 装扮后（纯色/七彩）的气泡圆角——与 bubbleVisual 同口径：
- *  微信/信息保持原生（语音气泡 4px / 18px）；QQ 装扮后 18px（第五十轮：用户指定「再圆一点」，14→18px） */
-const DECOR_BUBBLE_RADIUS: Record<BubbleAppId, string> = { wx: '4px', qq: '18px', sms: '18px' };
+ *  微信/信息保持原生（语音气泡 4px / 18px） */
+const DECOR_BUBBLE_RADIUS: Record<BubbleAppId, string> = { wx: '4px', sms: '18px' };
 
 /** 计算语音转文字面板视觉：与所属语音气泡同一装扮语言。
  *  - 默认无色：原生白面板（微信大字白面板/两端小面板，不变）
@@ -540,22 +512,19 @@ export function transcriptVisual(
     const rb = RETRO_BUBBLE[app];
     const mine = side === 'mine';
     const sideCls = color
-      ? `bub-retro bub-retro-custom${app === 'qq' ? ' bub-retro-qq' : ''}`
-      : `bub-retro bub-retro-${mine ? 'mine' : 'theirs'}${app === 'qq' ? ' bub-retro-qq' : ''}`;
+      ? 'bub-retro bub-retro-custom'
+      : `bub-retro bub-retro-${mine ? 'mine' : 'theirs'}`;
     return {
       override: true,
       className: sideCls,
       style: {
         ...(color
           ? { backgroundColor: color, color: yiqTextOn(color), borderColor: color }
-          : app === 'qq'
-            ? // QQ 渐变由 .bub-retro-qq 类携带（inline 只给文字色，深色类 background 简写接管）
-              { color: mine ? rb.mineText : rb.theirsText }
-            : {
-                backgroundColor: mine ? rb.mine : rb.theirs,
-                color: mine ? rb.mineText : rb.theirsText,
-                borderColor: mine ? rb.mineBorder : rb.theirsBorder,
-              }),
+          : {
+              backgroundColor: mine ? rb.mine : rb.theirs,
+              color: mine ? rb.mineText : rb.theirsText,
+              borderColor: mine ? rb.mineBorder : rb.theirsBorder,
+            }),
         borderRadius: rb.radius,
       },
       textClass: '',
@@ -663,7 +632,7 @@ export function bubbleVisual(
         color: yiqTextOn(c),
         borderRadius: '16px',
       },
-      tail: app === 'wx' || app === 'qq' ? 'im' : 'native',
+      tail: app === 'wx' ? 'im' : 'native',
       tailColor: c,
     };
   }
@@ -722,20 +691,14 @@ export function bubbleVisual(
 
   if (kind === 'retro') {
     // 古早气泡（第五十六轮两张参考图逐像素精修二round）：
-    //  微信（图2）我方亮绿 #9EE75A + 近黑字，4px 方角；对方纯白无描边；
-    //  QQ（图1）我方灰渐变/对方浅蓝渐变（渐变由 .bub-retro-qq.bub-retro-mine/-theirs CSS 类携带
-    //  ——深色类用 background 简写 !important 接管）。
+    //  微信（图2）我方亮绿 #9EE75A + 近黑字，4px 方角；对方纯白无描边。
     //  自定义色 = bub-retro-custom（inline 平色）。
     //  第五十八轮：微信尾巴回归默认小三角（'native'，非自定义色时走 tailClass 深浅自适应）——至今保持。
-    //  第五十九~六十二轮：QQ 顶部 beak 尾巴多轮迭代（已弃用）；第六十三轮（用户指定
-    //  「小尾巴放下面，跟七彩差不多」）：QQ 改为信息式底部弯钩剪影（'retro'，与七彩同几何，
-    //  非自定义色时颜色走 .rt-beak-* CSS 类深浅自适应）。
-    //  第六十轮：QQ 泡去描边、圆角统一 12px（retroQqRadius）。
     const rb = RETRO_BUBBLE[app];
     const mine = side === 'mine';
     const sideCls = color
-      ? `bub-retro bub-retro-custom${app === 'qq' ? ' bub-retro-qq' : ''}`
-      : `bub-retro bub-retro-${mine ? 'mine' : 'theirs'}${app === 'qq' ? ' bub-retro-qq' : ''}`;
+      ? 'bub-retro bub-retro-custom'
+      : `bub-retro bub-retro-${mine ? 'mine' : 'theirs'}`;
     if (color) {
       return {
         override: true,
@@ -744,7 +707,7 @@ export function bubbleVisual(
           backgroundColor: color,
           color: yiqTextOn(color),
           borderColor: color,
-          borderRadius: app === 'qq' ? retroQqRadius(mine) : rb.radius,
+          borderRadius: rb.radius,
         },
         tail: app === 'wx' ? 'native' : 'retro',
         tailColor: color,
@@ -754,18 +717,12 @@ export function bubbleVisual(
       override: true,
       className: sideCls,
       style: {
-        ...(app === 'qq'
-          ? // QQ：渐变交给 CSS 类（深色类 background 简写接管）；inline 只给文字色
-            { color: mine ? rb.mineText : rb.theirsText }
-          : {
-              backgroundColor: mine ? rb.mine : rb.theirs,
-              color: mine ? rb.mineText : rb.theirsText,
-              borderColor: mine ? rb.mineBorder : rb.theirsBorder,
-            }),
-        borderRadius: app === 'qq' ? retroQqRadius(mine) : rb.radius,
+        backgroundColor: mine ? rb.mine : rb.theirs,
+        color: mine ? rb.mineText : rb.theirsText,
+        borderColor: mine ? rb.mineBorder : rb.theirsBorder,
+        borderRadius: rb.radius,
       },
       // 微信：默认小三角尾巴；颜色走 .rt-tail-* CSS 类（深色模式跟随古早色板，inline 会脱色）。
-      // QQ：底部弯钩尾巴（第六十三轮与七彩同款剪影；颜色走 .rt-beak-* CSS 类深浅自适应）
       ...(app === 'wx'
         ? { tail: 'native' as const, tailColor: '', tailClass: mine ? 'rt-tail-mine' : 'rt-tail-theirs' }
         : { tail: 'retro' as const, tailColor: '' }),

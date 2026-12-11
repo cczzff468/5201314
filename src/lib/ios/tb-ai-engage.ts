@@ -34,7 +34,7 @@ import { memChatRecallBlock, memAddEventFragment } from '@/lib/memory';
 import { getTimeAware, buildTimeAwareBlock } from '@/lib/time-aware';
 import { libPromptTextMulti } from '@/lib/prompt-entries';
 import { pushChatNotification } from './island-notify';
-import { wxUnreads, qqUnreads } from '@/lib/unread-store';
+import { wxUnreads } from '@/lib/unread-store';
 import { getActiveAccountIdFor, getActiveAccountFor, type AccountApp } from './accounts';
 import { productById, shopById, tbSearchPool, tbShopIdForTag, type TbCatId, type TbProduct } from './taobao-data';
 import { fireAiProductImg } from './ai-product-img';
@@ -80,7 +80,7 @@ import { tbPersistAiProducts } from './tb-ai-store';
 import { tbSkuForTag } from './tb-product-gen';
 import type { RichAction } from '@/lib/chat-rich';
 
-export type TbEngageApp = 'wx' | 'qq';
+export type TbEngageApp = 'wx';
 
 /** 礼物说明的追溯窗口（分享后 2 小时内说「给你买的」都算） */
 const GIFT_WINDOW_MS = 2 * 60 * 60_000;
@@ -404,7 +404,7 @@ export function tbGetDraft(did: string): TbAiDraft | null {
     items,
     charId: typeof d.charId === 'string' ? d.charId : '',
     charName: typeof d.charName === 'string' ? d.charName : '好友',
-    app: d.app === 'qq' ? 'qq' : 'wx',
+    app: 'wx' as const,
     status: d.status === 'confirmed' ? 'confirmed' : d.status === 'declined' ? 'declined' : 'pending',
     createdAt: typeof d.createdAt === 'number' ? d.createdAt : Date.now(),
     orderId: typeof d.orderId === 'string' ? d.orderId : undefined,
@@ -1293,7 +1293,7 @@ async function tbPickRecentAiChat(): Promise<{ app: TbEngageApp; contact: Contac
     let best: { app: TbEngageApp; contact: ContactRecord; t: number } | null = null;
     for (const c of all) {
       if (c.kind === 'user') continue;
-      for (const app of ['wx', 'qq'] as const) {
+      for (const app of ['wx'] as const) {
         if (!isFriendIn(c, app)) continue;
         const msgs = kvGet<{ time?: number }[]>(`${app}-chat-msgs:${c.id}`);
         const t = Array.isArray(msgs) && msgs.length > 0 ? (msgs[msgs.length - 1]?.time ?? 0) : 0;
@@ -1406,7 +1406,7 @@ export async function tbRunPickup(uid: string, orderId: string): Promise<void> {
   } catch {
     contact = null;
   }
-  const app: TbEngageApp = pick.app === 'qq' ? 'qq' : 'wx';
+  const app: TbEngageApp = 'wx';
   const meName = ownerNameSync();
   const summary = order.items.map((i) => `${i.title.slice(0, 12)}${i.qty > 1 ? `x${i.qty}` : ''}`).join('、');
   const now = Date.now();
@@ -1516,7 +1516,7 @@ async function runProactivePayEngage(uid: string, orderId: string): Promise<void
   }
   try {
     const { isProactiveChatActive } = await import('./proactive-msg');
-    const notifyApp = app === 'wx' ? ('wechat' as const) : ('qq' as const);
+    const notifyApp = 'wechat' as const;
     await deliverPeerMsgs(app, contact, outMsgs);
     void pushChatNotification({
       sessionKey,
@@ -1528,7 +1528,6 @@ async function runProactivePayEngage(uid: string, orderId: string): Promise<void
     });
     if (!isProactiveChatActive(app, contact.id)) {
       if (app === 'wx') wxUnreads.bump(contact.id, outMsgs.length);
-      else qqUnreads.bump(contact.id, outMsgs.length);
     }
   } catch {
     /* 投递失败静默 */
@@ -1610,7 +1609,7 @@ export function tbSchedulePickupResponse(sid: string): void {
       if (!share || !share.pickupReq) return;
       const contact = await getContact(share.contactId);
       if (!contact || contact.kind === 'user') return;
-      const app: TbEngageApp = share.idp;
+      const app: TbEngageApp = 'wx';
       const uid = share.uid;
       const order = tbLoadOrders(uid).find((o) => o.id === share.orderId);
       if (!order || order.status === 'cancelled') return;

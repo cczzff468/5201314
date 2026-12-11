@@ -39,7 +39,7 @@ export interface CharacterStatusCard {
   location: string;
 }
 
-const APP_CHANNEL: Record<string, string> = { wx: '微信', qq: 'QQ', sms: '短信' };
+const APP_CHANNEL: Record<string, string> = { wx: '微信', sms: '短信' };
 
 /** 最近聊天条目（前端组装；user/me=机主、assistant/peer=角色本人，与主动来电决策同口径） */
 interface RecentChatItem {

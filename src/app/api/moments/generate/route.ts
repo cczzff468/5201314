@@ -4,7 +4,7 @@ import { promptTextOf } from '@/lib/prompt-entries';
 export const runtime = 'nodejs';
 
 /**
- * 朋友圈/QQ动态 · AI 内容生成（发动态 / 评论 / 回复评论 共用一个端点）。
+ * 朋友圈动态 · AI 内容生成（发动态 / 评论 / 回复评论 共用一个端点；QQ空间已随 QQ App 下线）。
  *
  * POST {
  *   config?: UpstreamConfig,           // 用户 API 配置（设置 App 里配的；缺省服务端 SDK 兜底）
@@ -71,7 +71,7 @@ function cleanName(v: unknown, fallback: string): string {
   return t || fallback;
 }
 
-const PLATFORM_LABEL: Record<string, string> = { wx: '微信朋友圈', qq: 'QQ空间' };
+const PLATFORM_LABEL: Record<string, string> = { wx: '微信朋友圈' };
 
 /**
  * 北京时间（UTC+8）当前时刻 + 时段一行（发动态/评论/回复/转发 prompt 通用的时间感知注入）。
@@ -488,7 +488,7 @@ export async function POST(req: Request) {
     const { text } = await completeWithFallback(config, messages);
     // [思考]块兜底剥离（A1）：动态/评论链路未注入思考指令，但模型会跨链路模仿单聊输出习惯
     // 偶发在正文前裹 [思考]…[/思考]——必须先剥再做双语拆分（思考块里若含 | 会污染分隔判定）
-    // 与 cleanContent，否则思考内容会原样泄漏进朋友圈/QQ空间动态正文
+    // 与 cleanContent，否则思考内容会原样泄漏进朋友圈动态正文
     const textClean = extractThinkBlocks(text).text;
     // #47：发动态 / 评论 / 回复统一硬性剥 emoji——朋友圈文字干净；提示词禁令之外再剥一次（模型偶尔无视禁令）
     // 48-3 / 53：bilingual=true 时 LLM 按「原文|中文译文」格式输出，splitBilingual 按 | 拆分；中文正文无 | 则 contentZh=''

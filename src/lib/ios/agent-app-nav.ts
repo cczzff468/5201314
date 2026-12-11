@@ -29,7 +29,6 @@ interface AppEntry {
 /** 有序表：同义词长的放前面（避免「通讯录」被「电话」截胡之类） */
 const APP_ENTRIES: AppEntry[] = [
   { id: 'wechat', label: '微信', keys: ['微信', 'weixin', 'wechat'] },
-  { id: 'qq', label: 'QQ', keys: ['qq'] },
   { id: 'taobao', label: '淘宝', keys: ['淘宝'] },
   { id: 'meituan', label: '美团', keys: ['美团', '外卖'] },
   { id: 'contacts', label: '通讯录', keys: ['通讯录', '联系人'] },
@@ -133,8 +132,6 @@ const PKG_TO_APP: [string, AppId, string][] = [
   ['com.tencent.mm', 'wechat', '微信'],
   ['微信', 'wechat', '微信'],
   ['weixin', 'wechat', '微信'],
-  ['com.tencent.mobileqq', 'qq', 'QQ'],
-  ['qq', 'qq', 'QQ'],
   ['com.taobao.taobao', 'taobao', '淘宝'],
   ['淘宝', 'taobao', '淘宝'],
   ['taobao', 'taobao', '淘宝'],

@@ -47,21 +47,16 @@ import { getMemSettings, memChatRecallBlock, setMemScopeForApp } from '@/lib/mem
 import { getContact, listContacts, ownerProfileFor } from '../contacts-store';
 import { useSettings } from '../store';
 import { wxIlinkLoginSnapshot, useWxConnect } from '../weixin-connect';
-import { qqBotLoginSnapshot, useQqConnect } from '../qq-connect';
 import { wxCloudSnapshot, ensureTaskSecret } from './store';
 import { loadMsgs as loadWxThreadMsgs } from '@/components/apps/wx-app/core';
-import { loadMsgs as loadQqThreadMsgs } from '@/components/apps/qq-app/core';
-// v13 真机同源提示词：直接复用站内两端的组装器（人设 + 连发 + 沉浸规则 + 注册表用户编辑）
+// v13 真机同源提示词：直接复用站内组装器（人设 + 连发 + 沉浸规则 + 注册表用户编辑）
 import { buildPersonaPrompt as buildWxPersonaPrompt, type WxUser } from '@/components/apps/wx-app/core';
-import { buildPersonaPrompt as buildQqPersonaPrompt, type QQUser } from '@/components/apps/qq-app/core';
 import { buildNpcPromptExtra } from '../npc-bond';
 import { getDeepThinkOn, DEEP_THINK_RULE } from '@/lib/deep-think';
 import { promptRule } from '@/lib/prompt-entries';
 import { buildDeviceBurstPrompt } from '@/lib/reply-count';
 import { getStickersOn } from '@/lib/sticker-toggle';
 import { getActionDescOn } from '@/lib/action-desc';
-import { getAiVoiceFreq } from '../ai-voice';
-import { getQqStickerBattle } from '../qq-cloud-features';
 import { loadStickers, type Sticker } from '../stickers';
 import { loadBooks, getBoundBookIds } from '../worldbook';
 
@@ -71,26 +66,17 @@ export interface WxRunPersona {
   system: string;
 }
 
-/** 云端 QQ 表情包（打包进运行包：AI 输出 [表情包:ID/名字]，云端转图片经官方富媒体接口发出）
+/** 云端表情包（打包进运行包：AI 输出 [表情包:ID/名字]，云端转图片发出）
  *  v13：带 id——站内表情清单教的是 [表情包:ID]，云端按 ID 直选；name 仍是意思首词（自然语句变体解析用）
- *  v19：带 url（公网 CDN URL）——QQ 官方 v2 files 接口是 url 制（QQ 服务器来拉取 URL），
- *  内置大贴纸包随 GitHub 仓库发布，jsdelivr CDN 直发零托管；用户收藏的没有稳定公网源，
+ *  v19：带 url（公网 CDN URL）——内置大贴纸包随 GitHub 仓库发布，jsdelivr CDN 直发零托管；用户收藏的没有稳定公网源，
  *  云端用 dataUrl 字节托管（网关媒体端点/云端函数公桶直写）后发。 */
 export interface QqEmoticon {
   name: string;
   id: string;
   /** data URL（体积小：微信官方面 PNG + 包表情 webp） */
   dataUrl: string;
-  /** v19 公网 CDN URL（QQ 富媒体上传直选用；内置大贴纸包才有） */
+  /** v19 公网 CDN URL（内置大贴纸包才有） */
   url?: string;
-}
-
-/** 云端 QQ 语音条 TTS（OpenAI 兼容 /audio/speech，wav → silk → 官方富媒体 file_type=3） */
-export interface QqTtsConfig {
-  baseUrl: string;
-  apiKey: string;
-  model: string;
-  voice: string;
 }
 
 /** 云端历史种子（网站聊天最近 20 条：me→user / peer→assistant；云端冷启动续上下文） */
@@ -135,26 +121,6 @@ export interface WxRunPackage {
     /** v13 连发标志（站内回复条数 > 1）：云端按句界切分逐条连发 */
     multi?: boolean;
   } | null;
-  qq: {
-    appId: string;
-    appSecret: string;
-    botName?: string;
-    persona: WxRunPersona;
-    /** v5 历史种子：同微信 */
-    history?: WxSeedMsg[];
-    /** 内置+收藏表情包全量（空数组=不发）；失败/超预算自动截断 */
-    emoticons?: QqEmoticon[];
-    /** 配置了 OpenAI 兼容 TTS 才有：云端合成真语音条（未配置时内置网关在线走本地合成） */
-    tts?: QqTtsConfig;
-    /** 语音条频率：每 N 条纯文字出 1 条语音（3=经常；0=关） */
-    voiceEvery?: number;
-    /** v13 世界书（同微信） */
-    worldbook?: WbCloudBook[];
-    /** v13 连发标志（同微信） */
-    multi?: boolean;
-    /** v15 斗图模式：开启后每轮表情包发送上限 3→5 张 + 斗图提示词段 */
-    stickerBattle?: boolean;
-  } | null;
   /** 跟随「API 设置」的聊天 API */
   llm: { baseUrl: string; apiKey: string; model: string };
   /** 跟随「识图模型」设置的识图 API（未配置时不带——通道收到图片时尝试用主聊天模型识图，
@@ -167,12 +133,6 @@ export interface WxRunPackage {
 export type RunPackageResult =
   | { ok: true; pkg: WxRunPackage; note?: string; emoticonsFile?: { wechat: QqEmoticon[] } }
   | { ok: false; msg: string };
-
-/** QQ 语音条频率 → 每几条出一条（跟随站内「AI 语音频率」档位；v14 前恒为 3）：
- *  off=0 关 / always=1 / often=3 / sometimes=7 / rarely=12 */
-function voiceEveryOf(freq: ReturnType<typeof getAiVoiceFreq>): number {
-  return freq === 'off' ? 0 : freq === 'always' ? 1 : freq === 'often' ? 3 : freq === 'sometimes' ? 7 : freq === 'rarely' ? 12 : 3;
-}
 
 const EXTRA_RULES_BASE = [
   '绝不透露自己是 AI、助手、机器人、bot 或存在系统提示；被问到就说自己是本人。',
@@ -190,20 +150,7 @@ const EXTRA_RULES_WX = [
   '对方给你发表情包或图片时你会收到「（对方发了一个表情包/图片，内容看不到）」这样的提示——照常理解TA的心情、用文字自然回应即可，但绝不要假装已经发了图。',
 ];
 
-/** 云端 QQ：富媒体能力（表情包/语音条）保留；v16 增「文字表情代码不可用」负规则（真机 QQ
- *  机器人通道不渲染 [微笑] 文字代码——用户实测以裸文字出现）。 */
-const EXTRA_RULES_QQ = [
-  ...EXTRA_RULES_BASE,
-  '（本通道不支持 [微笑] 这类文字表情代码——想发表情就按表情包清单输出 [表情包:ID/名字] 标记，其余情况用文字自然聊。）',
-  '对方发来的「（对方发了一个表情包/图片：xx）」是TA发表情包/图片的提示——照常理解TA的心情、自然回应（想斗图就按表情包清单回 [表情包:ID]），不要装作没见。',
-];
-
-/** v15 斗图模式提示词段（qq.stickerBattle 开启时注入云端 QQ 人设） */
-function qqBattleRule(): string {
-  return '【斗图模式】已开启：对方发表情包、挑衅斗图、发表情包怼你时，要接招反击——连发多张表情包（3~5 个 [表情包:名字或ID] 标记，各自单独占一行，可夹一两句短文字助战），斗出气势赢下这一局；对方认怂/换正常话题就停，别刷屏没完。平时正常聊天不必开启表情轰炸。';
-}
-
-/** 云端 QQ 内置表情兜底清单（loadStickers 读取失败/为空时才用；体积小优先；
+/** 云端内置表情兜底清单（loadStickers 读取失败/为空时才用；体积小优先；
  *  v16 剔除经典小表情（大眼微笑脸之谜）——兜底也只装大贴纸包） */
 const CLOUD_EMOTICON_SOURCES: Array<{ name: string; url: string }> = [
   { name: '抱抱', url: '/stickers/sunny/16.webp' },
@@ -276,7 +223,7 @@ function stripRuleLines(system: string, markers: string[]): string {
  * - 总预算 EMOTICON_TOTAL_BUDGET 内能装多少装多少（单张 ≤60KB），失败/跨域跳过不阻塞同步；
  * - 读取失败/一张都没装上时退回精选兜底清单（v16 兜底也只装大贴纸包）。
  */
-async function buildCloudEmoticons(app: 'wx' | 'qq'): Promise<QqEmoticon[]> {
+async function buildCloudEmoticons(app: 'wx'): Promise<QqEmoticon[]> {
   const out: QqEmoticon[] = [];
   const seen = new Set<string>();
   let total = 0;
@@ -329,7 +276,7 @@ async function buildCloudEmoticons(app: 'wx' | 'qq'): Promise<QqEmoticon[]> {
 /** 贴纸 ID 表（微信）：loadStickers 的 id→意思（真机微信把 [表情包:ID] 解析成意思、再映射经典表情）；
  *  v2.5.9 机主令「表情包自定义——AI 能用收藏的表情包」：无意思的收藏贴纸也入表——意思优先、
  *  URL 文件名兜底起名，[表情包:ID] 不再因没意思而解析失败退回剥除 */
-function buildStickerMap(app: 'wx' | 'qq'): Record<string, string> {
+function buildStickerMap(app: 'wx'): Record<string, string> {
   const out: Record<string, string> = {};
   try {
     let auto = 0;
@@ -397,15 +344,12 @@ function buildWorldbookPack(contactId: string): WbCloudBook[] {
 async function buildPersona(
   loginBoundId: string,
   fallbackName: string,
-  channel: '微信' | 'QQ',
+  channel: '微信',
   contextText: string,
 ): Promise<WxRunPersona> {
-  // v15 斗图模式：QQ 通道且站内开关开启时，斗图提示词段随人设上云（云端核心按它连发表情包反击）
-  const qqBattleOn = channel === 'QQ' ? getQqStickerBattle() : false;
-  const extraRules = channel === '微信' ? EXTRA_RULES_WX : qqBattleOn ? [...EXTRA_RULES_QQ, qqBattleRule()] : EXTRA_RULES_QQ;
+  const extraRules = EXTRA_RULES_WX;
   // v6 兑底人设：还没绑定角色时也有一套说得过去的基础人设（凭证照上云、网关照连接——
-  // 旧版直接要求 boundContactId 才把 QQ 段打进包，没绑角色时云端永远看不到 QQ 凭证，
-  // 网关 QQ 通道永远「正在连接」，用户实测踩坑）。绑好角色后 autoSync 自动重推完整人设。
+  // 绑好角色后 autoSync 自动重推完整人设。
   // v24：兑底人设也带设备专用连发指令（至少 3 条、无上限、没话可少发）——真机不再只回一条。
   const fallbackSystem = `你和主人在真实${channel}上聊天，回复简短自然、口语化，严格保持角色，绝不透露自己是AI${fallbackName ? `；你在${channel}上的昵称是「${fallbackName}」` : ''}。`;
   let system = [fallbackSystem, buildDeviceBurstPrompt(), ...extraRules].filter(Boolean).join('\n\n');
@@ -413,7 +357,7 @@ async function buildPersona(
   const contact = loginBoundId ? await getContact(loginBoundId).catch(() => null) : null;
   if (contact) {
     contactName = contact.nickname || contact.name;
-    const app: 'wx' | 'qq' = channel === '微信' ? 'wx' : 'qq';
+    const app = 'wx' as const;
     const sessionKey = `${app}:${contact.id}`;
     // v13：站内组装器原样复用——人设七要素 + 连发 + 沉浸规则 + 表情清单 + 引用教学 +
     // 全局预设管理器里用户的编辑与开关全部生效（与网页聊天同一套 system 文本）
@@ -427,8 +371,8 @@ async function buildPersona(
     // v24 连发条数块（机主定调「最少发三条，最多没有上限，实在没话可说了可以少发」）：
     // 真机通道固定注入设备专用连发指令，不看会话档位（选 1 也不能让真机只回一条）
     const replyCountBlock = buildDeviceBurstPrompt();
-    // QQ 通道有语音条能力（云端 TTS / 网关本地合成）→ 文字升级语音条告知一并带上；微信通道发不了语音
-    const aiVoiceOn = app === 'qq' ? getAiVoiceFreq(sessionKey) !== 'off' : false;
+    // 微信通道发不了语音
+    const aiVoiceOn = false;
     // 机主身份最小化桩（组装器只取称呼名 addressNameOf：真名 > 显示名）
     const me = {
       id: 'owner',
@@ -444,20 +388,7 @@ async function buildPersona(
     // 记忆作用域先行（站内 B8 同款：召回读账号作用域前显式落位）
     setMemScopeForApp(app);
     const npcExtra = buildNpcPromptExtra(contact, await listContacts().catch(() => []));
-    const persona =
-      app === 'wx'
-        ? buildWxPersonaPrompt(contact, me, ownerName, stickers, stickersOn, actionDescOn, npcExtra, aiVoiceOn, replyCountBlock)
-        : buildQqPersonaPrompt(
-            contact,
-            me as unknown as QQUser,
-            ownerName,
-            stickers,
-            stickersOn,
-            actionDescOn,
-            npcExtra,
-            aiVoiceOn,
-            replyCountBlock,
-          );
+    const persona = buildWxPersonaPrompt(contact, me, ownerName, stickers, stickersOn, actionDescOn, npcExtra, aiVoiceOn, replyCountBlock);
     // 情绪/作息动态状态（站内 chat-page 的 buildDynamicStateBlocks 同款，全视之眼不进真机）
     const mood = buildDynamicStateBlocks(contact.id, { excludeWatch: true });
     // 记忆召回：真实最近上下文 + 互通开关 + 小号披露门控（站内私聊同参数语义）
@@ -472,20 +403,17 @@ async function buildPersona(
     });
     // 深度思考开关（站内三端单聊同款；云端核心发送前剥掉 [思考] 块）
     const deepThink = getDeepThinkOn(contact.id) ? promptRule('deep-think', DEEP_THINK_RULE) ?? '' : '';
-    // v16 真机差异化行剥：QQ 剥【内置小表情】代码约定行（真机 QQ 不渲染文字表情代码），
     // 微信剥【引用回复】教学行（微信通道引用下线）——EXTRA_RULES 里的负规则兜底
     const rawSystem = [persona, mood, memRecall, deepThink, ...extraRules].filter(Boolean).join('\n\n');
-    system = app === 'qq'
-      ? stripRuleLines(rawSystem, ['【内置小表情】'])
-      : stripRuleLines(rawSystem, ['【引用回复·按需使用】']);
+    system = stripRuleLines(rawSystem, ['【引用回复·按需使用】']);
   }
   return { contactId: loginBoundId, contactName, system };
 }
 
 /** 线程消息 → 历史种子（v5：最近 20 条文字消息；me→user / peer→assistant） */
-function threadSeed(contactId: string, channel: 'wx' | 'qq'): WxSeedMsg[] {
+function threadSeed(contactId: string): WxSeedMsg[] {
   try {
-    const list = channel === 'wx' ? loadWxThreadMsgs(contactId) : loadQqThreadMsgs(contactId);
+    const list = loadWxThreadMsgs(contactId);
     const msgs = (Array.isArray(list) ? list : []) as Array<{ role?: string; content?: string; time?: number; kind?: string }>;
     return msgs
       .filter((m) => (m.role === 'me' || m.role === 'peer') && typeof m.content === 'string' && m.content.trim() && (!m.kind || m.kind === 'text'))
@@ -509,20 +437,16 @@ function threadContext(seed: WxSeedMsg[]): string {
  *  未接入微信/QQ 时不再阻断——依赖方向是「先部署云端 → 再接入微信/QQ」，接入成功会
  *  自动重新同步运行包（autoSyncRunPackageIfDeployed），这里只带一条引导提示。 */
 export async function buildRunPackage(): Promise<RunPackageResult> {
-  // v11 boot 竞态修复：打包前先等微信/QQ 登录 store boot 完（幂等——已 boot 直通）。
-  // 旧版在 boot 未完成时就读快照（解密 kv 是异步的）：已接入 QQ 的浏览器也会打包出
-  // qq:null 的空包上云 → 网关/云端永远拿不到 QQ 凭证 → QQ 通道永远「正在连接/未接入」。
+  // v11 boot 竞态修复：打包前先等微信登录 store boot 完（幂等——已 boot 直通）。
   try {
-    await useWxConnect.getState().boot();
-    await useQqConnect.getState().boot();
+  // v11 boot 竞态修复：打包前先等微信登录 store boot 完（幂等——已 boot 直通）。
   } catch {
     /* boot 失败不阻断打包：按当前快照出包 */
   }
   const wxLogin = wxIlinkLoginSnapshot();
-  const qqLogin = qqBotLoginSnapshot();
   const note =
-    !wxLogin && !qqLogin
-      ? '（提示：还没接入真机微信/QQ——先部署，之后到 微信 → 我 → 接入真机微信 或 QQ → 动态 → 接入QQ 扫码/填写接入即可，接入成功会自动同步到云端）'
+    !wxLogin
+      ? '（提示：还没接入真机微信——先部署，之后到 微信 → 我 → 接入真机微信 扫码即可，接入成功会自动同步到云端）'
       : undefined;
 
   // 模型 API：跟随「API 设置」（云端运行时用不了内置 SDK）
@@ -538,22 +462,9 @@ export async function buildRunPackage(): Promise<RunPackageResult> {
       ? { baseUrl: vc.baseUrl.trim(), apiKey: vc.apiKey.trim(), model: vc.model.trim() }
       : undefined;
 
-  // QQ 语音条：仅 OpenAI 兼容 TTS（/audio/speech，云端能直接调）；其它 provider 不带——
-  // 内置网关在线时走网关本地合成（z-ai SDK wav），不依赖用户配置
-  const ttsConfig = useSettings.getState().ttsConfig;
-  const cloudTts: QqTtsConfig | null =
-    ttsConfig.provider === 'openai' && ttsConfig.baseUrl.trim() && ttsConfig.apiKey.trim()
-      ? {
-          baseUrl: ttsConfig.baseUrl.trim(),
-          apiKey: ttsConfig.apiKey.trim(),
-          model: ttsConfig.model.trim() || 'tts-1',
-          voice: ttsConfig.defaultVoiceId.trim() || 'alloy',
-        }
-      : null;
 
   // v5 历史种子：绑定联系人线程的最近 20 条（云端冷启动续上下文 + 记忆召回的真实上下文）
-  const wxSeed = wxLogin?.boundContactId ? threadSeed(wxLogin.boundContactId, 'wx') : [];
-  const qqSeed = qqLogin?.boundContactId ? threadSeed(qqLogin.boundContactId, 'qq') : [];
+  const wxSeed = wxLogin?.boundContactId ? threadSeed(wxLogin.boundContactId) : [];
 
   const wechat = wxLogin
     ? {
@@ -580,44 +491,16 @@ export async function buildRunPackage(): Promise<RunPackageResult> {
   const wxEmoticons = wxLogin ? await buildCloudEmoticons('wx') : [];
   const emoticonsFile = wxEmoticons.length ? { wechat: wxEmoticons } : undefined;
 
-  const qq = qqLogin
-    ? {
-        appId: qqLogin.appId,
-        appSecret: qqLogin.appSecret,
-        botName: qqLogin.botName,
-        // v6：不再要求已绑角色——凭证必须无条件上云（网关拿到凭证才能连 QQ，
-        // 没绑角色时用兑底人设；绑好后 autoSync 重推完整人设）。与微信段同构。
-        persona: await buildPersona(qqLogin.boundContactId || '', qqLogin.boundContactName || '', 'QQ', threadContext(qqSeed)),
-        ...(qqSeed.length ? { history: qqSeed } : {}),
-        // 表情包（网站全量带 ID）+ 语音条 + 世界书 + 连发标志（云端 QQ 能力：图片/语音走官方富媒体接口；
-        // 加载失败静默降级文字；v14 voiceEvery 跟随站内「AI 语音频率」档位——机主表格里
-        // 「语音频率可调：现在每 3 条 1 条，可做成设置档位」的落地）
-        emoticons: await buildCloudEmoticons('qq'),
-        voiceEvery: voiceEveryOf(getAiVoiceFreq(qqLogin.boundContactId ? `qq:${qqLogin.boundContactId}` : 'qq:default')),
-        // v15 斗图模式（站内开关随包上云，云端核心消费；旧运行时读到只是忽略不出错）。
-        // v16：qq.proactive（定时主动）字段已删除——主动消息改站内引擎驱动（send-active）
-        stickerBattle: getQqStickerBattle(),
-        ...(qqLogin.boundContactId
-          ? {
-              worldbook: buildWorldbookPack(qqLogin.boundContactId),
-              // v24：真机连发恒开（至少 3 条、无上限），不再随会话回复条数档位
-              multi: true,
-            }
-          : {}),
-        ...(cloudTts ? { tts: cloudTts } : {}),
-      }
-    : null;
 
   const pkg: WxRunPackage = {
     version: 2,
     secret: ensureTaskSecret(),
     wechat,
-    qq,
     llm: { baseUrl: apiConfig.baseUrl, apiKey: apiConfig.apiKey ?? '', model: apiConfig.model ?? '' },
     ...(vision ? { vision } : {}),
     promptTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai',
     syncedAt: Date.now(),
   };
-  // v14：微信表情包（emoticons.json 独立文件，同步端另传；QQ 表情仍在 pkg.qq.emoticons）
+  // v14：微信表情包（emoticons.json 独立文件，同步端另传）
   return { ok: true, pkg, ...(note ? { note } : {}), ...(emoticonsFile ? { emoticonsFile } : {}) };
 }

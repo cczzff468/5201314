@@ -24,7 +24,7 @@ import { memAddForumFragment, memHasForumFragment, getMemSettings } from '@/lib/
 import { buildMoodBlock } from '@/lib/ios/ai-mood';
 import { scheduleAiDelivery } from '@/lib/ios/ai-delivery';
 import { pushChatNotification } from '@/lib/ios/island-notify';
-import { wxUnreads, qqUnreads } from '@/lib/unread-store';
+import { wxUnreads } from '@/lib/unread-store';
 import { useSettings } from '@/lib/ios/store';
 import { getActiveAccountIdFor, type AccountApp } from '@/lib/ios/accounts';
 import { isPostMemoryOn, likesOf, isPostVisible, type ForumPost } from '@/lib/forum/core';
@@ -106,22 +106,20 @@ export async function maybeCrossAppPing(brief: ForumCharBrief, post: ForumPost, 
     // 帖子仍可见（删帖不开话）
     if (!isPostVisible(post, now)) return;
 
-    // 渠道：角色在哪个 App 是好友就发哪个（wx 优先，qq 兜底）
+    // 渠道：角色在微信是好友就发微信（QQ 兠底已随 QQ App 下线）
     const contact = await getContact(brief.contactId).catch(() => null);
     if (!contact || contact.kind !== 'char') return;
-    const app: 'wx' | 'qq' | null = isFriendIn(contact, 'wx')
+    const app: 'wx' | null = isFriendIn(contact, 'wx')
       ? 'wx'
-      : isFriendIn(contact, 'qq')
-        ? 'qq'
-        : null;
-    if (!app) return; // 哪都不是好友：不私聊
+      : null;
+    if (!app) return; // 不是微信好友：不私聊
 
     lastPingAt.set(brief.contactId, now);
 
     const owner = await ownerProfileFor(app as AccountApp).catch(() => null);
     const meName = owner?.realName || '机主';
     const persona = buildPersonaSystemPrompt(contact, {
-      channel: app === 'wx' ? '微信' : 'QQ',
+      channel: '微信',
       userName: owner?.realName || null,
       ownerName: owner?.realName || null,
       accountId: getActiveAccountIdFor(app as AccountApp),
@@ -134,7 +132,7 @@ export async function maybeCrossAppPing(brief: ForumCharBrief, post: ForumPost, 
     const user = [
       `你刚在X论坛刷到${meName}发的帖子（${likesOf(post)} 赞），${engageComment ? `你还评论了一句：「${engageComment.slice(0, 60)}」` : '你给TA点了赞'}。`,
       `帖子内容：「${bodyText}」`,
-      `现在你想直接去${app === 'wx' ? '微信' : 'QQ'}私聊TA——顺着这个帖子自然开话（可以接着你刚才的评论聊、可以问个具体的问题、可以吐槽或关心一句）。像平时给朋友发消息那样，1~2 句（10~60字），口语化，可以带一点点你的口头禅。不要复述帖子原文，不要说「我看到你的帖子」这种生硬开场白（真人不这么说）。`,
+      `现在你想直接去微信私聊TA——顺着这个帖子自然开话（可以接着你刚才的评论聊、可以问个具体的问题、可以吐槽或关心一句）。像平时给朋友发消息那样，1~2 句（10~60字），口语化，可以带一点点你的口头禅。不要复述帖子原文，不要说「我看到你的帖子」这种生硬开场白（真人不这么说）。`,
       '输出 JSON：{"text":"要发给TA的私信"}，除 JSON 外禁止任何文字。',
     ].join('\n');
 
@@ -152,7 +150,7 @@ export async function maybeCrossAppPing(brief: ForumCharBrief, post: ForumPost, 
 
     // 投递：延迟数秒 + 灵动岛通知 + 未读角标（与分享回应同管线）
     const sessionKey = `${app}:${contact.id}`;
-    const notifyApp = app === 'wx' ? ('wechat' as const) : ('qq' as const);
+    const notifyApp = 'wechat' as const;
     const { isProactiveChatActive } = await import('@/lib/ios/proactive-msg');
     await scheduleAiDelivery<{ id: string; role: 'peer'; content: string; time: number }>(
       sessionKey,
@@ -174,8 +172,7 @@ export async function maybeCrossAppPing(brief: ForumCharBrief, post: ForumPost, 
           target: { app: notifyApp, contactId: contact.id },
         });
         if (!isProactiveChatActive(app, contact.id)) {
-          if (app === 'wx') wxUnreads.bump(contact.id, 1);
-          else qqUnreads.bump(contact.id, 1);
+          wxUnreads.bump(contact.id, 1);
         }
       },
       { initialDelay: 4000 + Math.random() * 9000 },
@@ -187,7 +184,7 @@ export async function maybeCrossAppPing(brief: ForumCharBrief, post: ForumPost, 
       if (isPostMemoryOn()) {
         memAddForumFragment(
           contact.id,
-          `我在X论坛看到${meName}发的帖子（「${bodyText.slice(0, 50)}」）后，主动去${app === 'wx' ? '微信' : 'QQ'}找TA聊了这个事`,
+          `我在X论坛看到${meName}发的帖子（「${bodyText.slice(0, 50)}」）后，主动去微信找TA聊了这个事`,
           { postId: post.id, kind: 'share', commentId: PING_MEM_KIND },
         );
       }

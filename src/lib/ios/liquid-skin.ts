@@ -1,7 +1,7 @@
 /**
  * 液态玻璃主题 · 皮肤自定义（本轮新增）——核心库
  * ---------------------------------------------------------------------------
- * 宿主 App：wx 微信 / qq QQ（sms 无液态主题，不参与）。
+ * 宿主 App：wx 微信（sms 无液态主题，不参与）。
  *
  * 用户需求：
  *  1. 聊天页顶栏（液态主题）名字区四种模式：
@@ -135,13 +135,12 @@ export function normalizeLiquidSkin(v: unknown): LiquidSkinSettings {
   };
 }
 
-/** 三 App 全量（sms 恒默认，无 UI 入口） */
+/** 全量（sms 恒默认，无 UI 入口） */
 export type LiquidSkinConfig = Record<BubbleAppId, LiquidSkinSettings>;
 
 export function defaultLiquidSkinConfig(): LiquidSkinConfig {
   return {
     wx: { ...DEFAULT_LIQUID_SKIN },
-    qq: { ...DEFAULT_LIQUID_SKIN },
     sms: { ...DEFAULT_LIQUID_SKIN },
   };
 }
@@ -151,7 +150,6 @@ export function normalizeLiquidSkinConfig(v: unknown): LiquidSkinConfig {
   const o = v as Record<string, unknown>;
   return {
     wx: normalizeLiquidSkin(o.wx),
-    qq: normalizeLiquidSkin(o.qq),
     sms: normalizeLiquidSkin(o.sms),
   };
 }

@@ -24,8 +24,6 @@ import { onlineRemarkMapOf, onlineDisplayName } from '@/lib/online/remarks';
 import type { ContactRecord } from '@/lib/contacts';
 import type { WxMsg } from '@/components/apps/wx-app/core';
 import { wxSessionMsgs } from '@/components/apps/wx-app/core';
-import type { QQMsg } from '@/components/apps/qq-app/core';
-import { loadMsgs as qqLoadMsgs, saveMsgs as qqSaveMsgs } from '@/components/apps/qq-app/core';
 
 /** 单聊会话 id 前缀（联机好友在微信/QQ 里以普通联系人形态出现，id 不与本地联系人冲突） */
 export const ON_DIRECT = 'on:';
@@ -264,49 +262,6 @@ export function mapOnlineToWx(m: OnlineMsg, myUserId: string): WxMsg {
   }
 }
 
-/** OnlineMsg → QQMsg（QQ 聊天页：packet 口径 + loc 字段名差异） */
-export function mapOnlineToQq(m: OnlineMsg, myUserId: string): QQMsg {
-  const w = mapOnlineToWx(m, myUserId);
-  const fromMe = mine(m, myUserId);
-  const qq: QQMsg = {
-    id: w.id,
-    oid: m.id,
-    ...(str(m.payload.cardId) ? { ocid: str(m.payload.cardId) } : {}),
-    role: w.role,
-    content: w.content,
-    time: w.time,
-    kind: w.kind === 'family' ? 'family' : (w.kind ?? 'text'),
-    quote: m.payload.quote ? { name: m.payload.quote.name, content: m.payload.quote.content, id: m.payload.quote.id ? `onm:${m.payload.quote.id}` : undefined } : undefined,
-    recalled: m.recalled ? true : undefined,
-  } as QQMsg;
-  if (w.kind === 'redpacket' && w.rp) {
-    qq.packet = { type: 'redpacket', amount: w.rp.amount, note: w.rp.blessing, received: w.rp.opened, claims: w.rp.openedBy ? [{ name: w.rp.openedBy, avatar: null, amount: w.rp.amount, ts: ts(m) }] : [] } as QQMsg['packet'];
-  }
-  if (w.kind === 'transfer' && w.tr) {
-    qq.packet = { type: 'transfer', amount: w.tr.amount, note: w.tr.note, received: w.tr.received, receiptOf: w.tr.receiptOf } as QQMsg['packet'];
-  }
-  if (w.kind === 'family' && w.fam) {
-    (qq as QQMsg & { fam?: unknown }).fam = w.fam;
-  }
-  if (w.kind === 'image') (qq as QQMsg & { img?: unknown }).img = w.img;
-  if (w.kind === 'sticker' && w.stk) (qq as QQMsg & { stk?: unknown }).stk = w.stk;
-  if (w.kind === 'voice' && w.voice) (qq as QQMsg & { voice?: unknown }).voice = w.voice;
-  if (w.kind === 'location' && w.loc) {
-    (qq as QQMsg & { loc?: unknown }).loc = { name: w.loc.name, addr: w.loc.address, lat: w.loc.lat, lng: w.loc.lng } as QQMsg['loc'];
-  }
-  if (w.kind === 'song' && w.song) (qq as QQMsg & { song?: unknown }).song = w.song;
-  if (w.kind === 'sys' && w.sys) (qq as QQMsg & { sys?: unknown }).sys = w.sys;
-  if (w.kind === 'call' && w.call) (qq as QQMsg & { call?: unknown }).call = w.call;
-  if (w.kind === 'giftcard' && w.gift) {
-    (qq as QQMsg & { kind?: unknown }).kind = 'forward';
-    qq.content = `[礼物] ${w.gift.name}`;
-  }
-  if (w.kind === 'textcard' && w.card) {
-    qq.content = w.card.text;
-  }
-  return qq;
-}
-
 // ---------------- 镜像引擎 ----------------
 
 /** v146 终态保护：镜像行是否已处于不可回退的卡片终态（已收款/已领取/已收下/已接受） */
@@ -343,7 +298,7 @@ function mergeByOid<T extends { oid?: string; time: number }>(prev: T[], incomin
 }
 
 export interface OnlineMirrorOpts {
-  app: 'wx' | 'qq';
+  app: 'wx';
   sessionId: string;
   convKey: string;
 }
@@ -352,7 +307,7 @@ export interface OnlineMirrorOpts {
 export function installOnlineMirror({ app, sessionId, convKey }: OnlineMirrorOpts): () => void {
   const myUserId = useOnline.getState().me?.userId ?? '';
   type MappedMsg = WxMsg & { oid?: string };
-  const map = (m: OnlineMsg): MappedMsg => (app === 'wx' ? mapOnlineToWx(m, myUserId) : (mapOnlineToQq(m, myUserId) as unknown as MappedMsg));
+  const map = (m: OnlineMsg): MappedMsg => mapOnlineToWx(m, myUserId);
 
   const apply = () => {
     const raw = useOnline.getState().msgs[convKey];
@@ -362,25 +317,13 @@ export function installOnlineMirror({ app, sessionId, convKey }: OnlineMirrorOpt
     const list = applyMsgOverrides(convKey, raw).filter((m) => !m.payload?.walkie);
     if (list.length === 0) {
       // 全部被删除：本地会话也清空（防旧镜像残留）
-      if (app === 'wx') wxSessionMsgs.commit(sessionId, []);
-      else {
-        qqSaveMsgs(sessionId, []);
-        window.dispatchEvent(new CustomEvent('online-mirror-qq', { detail: { sessionId, msgs: [] } }));
-      }
+      wxSessionMsgs.commit(sessionId, []);
       return;
     }
     const incoming = list.map(map);
-    if (app === 'wx') {
-      const prev = (wxSessionMsgs.get(sessionId) ?? []) as WxMsg[];
-      const next = mergeByOid(prev as Array<WxMsg & { oid?: string; time: number }>, incoming as Array<WxMsg & { oid?: string; time: number }>) as unknown as WxMsg[];
-      wxSessionMsgs.commit(sessionId, next);
-    } else {
-      const prev = qqLoadMsgs(sessionId) as QQMsg[];
-      const next = mergeByOid(prev as Array<QQMsg & { oid?: string; time: number }>, incoming as Array<QQMsg & { oid?: string; time: number }>) as unknown as QQMsg[];
-      qqSaveMsgs(sessionId, next);
-      // QQ ChatPage 无会话订阅机制：广播镜像结果，在线聊天页监听后 setMsgs
-      window.dispatchEvent(new CustomEvent('online-mirror-qq', { detail: { sessionId, msgs: next } }));
-    }
+    const prev = (wxSessionMsgs.get(sessionId) ?? []) as WxMsg[];
+    const next = mergeByOid(prev as Array<WxMsg & { oid?: string; time: number }>, incoming as Array<WxMsg & { oid?: string; time: number }>) as unknown as WxMsg[];
+    wxSessionMsgs.commit(sessionId, next);
   };
 
   const st = useOnline.getState();
@@ -429,31 +372,6 @@ export function useOnlineChatSession(peerId: string): OnlineSessionRef | null {
   }, [ref, peerId]);
 
   return ref;
-}
-
-/** QQ 版（qq-app/chat-page 用；镜像写 QQ 自己的消息存储） */
-export function useOnlineChatSessionQq(peerId: string): OnlineSessionRef | null {
-  const ref = useOnlineChatSessionRef(peerId);
-  useEffect(() => {
-    if (!ref) return undefined;
-    useOnline.getState().setOpenConv(ref.convKey);
-    void onlineApi.markRead(ref.convKey).catch(() => {});
-    const off = installOnlineMirror({ app: 'qq', sessionId: peerId, convKey: ref.convKey });
-    return () => {
-      off();
-      if (useOnline.getState().openConvKey === ref.convKey) useOnline.getState().setOpenConv(null);
-    };
-  }, [ref, peerId]);
-  return ref;
-}
-
-function useOnlineChatSessionRef(peerId: string): OnlineSessionRef | null {
-  return useMemo(() => {
-    const me = useOnline.getState().me;
-    if (!me || !peerId.startsWith(ON_DIRECT)) return null;
-    const userId = peerId.slice(ON_DIRECT.length);
-    return userId ? onlineDirectSession(me.userId, userId) : null;
-  }, [peerId]);
 }
 
 // ---------------- 发送/领取/撤回（全部走服务端，回包 appendMsg → 镜像回写） ----------------
@@ -554,7 +472,7 @@ export async function obStartCall(ref: OnlineSessionRef, media: 'voice' | 'video
  *  v140 头像跟随平台：app 槽位优先（微信里看 TA 的微信头像、QQ 里看 QQ 头像），没设置回退档案默认头像。
  *  v146 名字跟随平台 + 本地备注：name = 备注 > 平台昵称（在微信里加的 → 显示 TA 的微信名/改名后跟随）；
  *  remarks 槽位随 App 隔离 → 聊天页标题/资料页/搜索全部备注优先（与 AI 联系人同款口径） */
-export function onlineFriendAsContact(f: OnlineFriendInfo, app: 'wx' | 'qq' = 'wx'): ContactRecord {
+export function onlineFriendAsContact(f: OnlineFriendInfo, app: 'wx' = 'wx'): ContactRecord {
   const pname = platformName(f, app);
   const remarkMap = onlineRemarkMapOf(f.userId);
   const rk = (remarkMap[app] ?? '').trim();
@@ -602,7 +520,7 @@ export function onlineFriendOf(peerId: string): OnlineFriendInfo | null {
  * 没设置过就是账号名——「只显示账号ID」的老口径，仅作最后兜底）。
  * 非好友（群里的陌生人等）直接回退快照名。
  */
-export function onlineUserName(userId: string, fallbackName: string, app: 'wx' | 'qq' = 'wx'): string {
+export function onlineUserName(userId: string, fallbackName: string, app: 'wx' = 'wx'): string {
   if (!userId) return fallbackName;
   const f = useOnline.getState().friendById(userId);
   return f ? onlineDisplayName(f, app) : fallbackName;

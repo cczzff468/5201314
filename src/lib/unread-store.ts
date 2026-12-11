@@ -154,7 +154,6 @@ export function useUnreadTotal(store: UnreadStore): number {
 /** 微信会话未读单例（微信 App 与主屏图标角标共用同一实例，实时同步） */
 export const wxUnreads = createUnreadStore('wx-chat-unreads');
 /** QQ 会话未读单例（QQ App 与主屏图标角标共用同一实例，实时同步） */
-export const qqUnreads = createUnreadStore('qq-chat-unreads');
 
 // ---------------- 轻量数字角标（信息 / 电话 App 主屏图标角标） ----------------
 

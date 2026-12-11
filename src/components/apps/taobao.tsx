@@ -187,7 +187,6 @@ import { tbExecutePay, tbListPayChannels, tbRefundToOrigin, type TbPayChannel } 
 import { BillPage, FliggyPage, MoviePage, SeckillPage, SignInPage, SubsidyPage, TicketDetailPage } from './taobao-channels';
 import { TbMsgChatPage } from './taobao-msg-chat';
 import { WxPayPwdGate, wxLoadPayPwd } from './wechat-wallet';
-import { PayPwdGate as QqPayPwdGate, loadPayPwd as qqLoadPayPwd } from './qq';
 import { TbPullIndicator, useTbPullRefresh } from './tb-pull-refresh';
 import { LocalToast, useLocalToast } from './page-toast';
 import { TbImg } from './tb-img';
@@ -789,21 +788,21 @@ function tbTrackPhaseText(nodeIdx: number): string {
 function LoginPage({ onLogin, onToast }: { onLogin: (s: TbSession) => void; onToast: (m: string) => void }) {
   const closeApp = useUI((s) => s.closeApp);
   const [agree, setAgree] = useState(true);
-  const [auth, setAuth] = useState<{ idp: 'wx' | 'qq'; contactId: string; name: string; avatar: string | null } | null>(null);
+  const [auth, setAuth] = useState<{ idp: 'wx'; contactId: string; name: string; avatar: string | null } | null>(null);
   const [busy, setBusy] = useState(false);
-  const [idp, setIdp] = useState<'wx' | 'qq' | null>(null);
+  const [idp, setIdp] = useState<'wx' | null>(null);
   const [account, setAccount] = useState('');
   const [pwd, setPwd] = useState('');
   const [pwdErr, setPwdErr] = useState('');
 
-  const tapIdp = async (v: 'wx' | 'qq') => {
+  const tapIdp = async (v: 'wx') => {
     if (busy) return;
     if (!agree) {
       onToast('请先阅读并同意《淘宝用户协议》和《隐私政策》');
       return;
     }
     if (!tbIdpLoggedIn(v)) {
-      onToast(v === 'wx' ? '微信尚未登录，请先登录微信后再试' : 'QQ尚未登录，请先登录QQ后再试');
+      onToast('微信尚未登录，请先登录微信后再试');
       return;
     }
     setBusy(true);
@@ -826,7 +825,7 @@ function LoginPage({ onLogin, onToast }: { onLogin: (s: TbSession) => void; onTo
     }
   };
 
-  const pickIdp = (v: 'wx' | 'qq') => {
+  const pickIdp = (v: 'wx') => {
     if (busy) return;
     setPwdErr('');
     setIdp((cur) => (cur === v ? null : v));
@@ -834,7 +833,7 @@ function LoginPage({ onLogin, onToast }: { onLogin: (s: TbSession) => void; onTo
     setPwd('');
   };
 
-  /** 账号密码登录（校验对应微信/QQ 的真实账密，与微信/QQ App 同源） */
+  /** 账号密码登录（校验对应微信的真实账密，与微信 App 同源） */
   const pwdLogin = async () => {
     if (busy || !idp) return;
     if (!agree) {
@@ -848,8 +847,8 @@ function LoginPage({ onLogin, onToast }: { onLogin: (s: TbSession) => void; onTo
     setBusy(true);
     setPwdErr('');
     try {
-      const { loginWechat, loginQQ } = await import('@/lib/ios/contacts-store');
-      const res = idp === 'wx' ? await loginWechat('wechat', account.trim(), pwd) : await loginQQ('account', account.trim(), pwd);
+      const { loginWechat } = await import('@/lib/ios/contacts-store');
+      const res = await loginWechat('wechat', account.trim(), pwd);
       if (!res.ok) {
         setPwdErr(res.error);
         return;
@@ -883,61 +882,36 @@ function LoginPage({ onLogin, onToast }: { onLogin: (s: TbSession) => void; onTo
 
       {/* 一键授权登录 */}
       <div className="px-8">
-        <div className="grid grid-cols-2 gap-3">
-          <button
-            type="button"
-            onClick={() => tapIdp('wx')}
-            disabled={busy}
-            className="flex h-12 items-center justify-center gap-2 rounded-xl bg-[#07C160] text-[15px] font-medium text-white active:opacity-80 disabled:opacity-60"
-          >
-            <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <ellipse cx="9.8" cy="8.6" rx="6.6" ry="5.7" />
-              <circle cx="16.6" cy="14.4" r="4.7" />
-            </svg>
-            微信一键登录
-          </button>
-          <button
-            type="button"
-            onClick={() => tapIdp('qq')}
-            disabled={busy}
-            className="flex h-12 items-center justify-center gap-2 rounded-xl bg-[#12B7F5] text-[15px] font-medium text-white active:opacity-80 disabled:opacity-60"
-          >
-            <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M12 3c3.6 0 5.5 2.6 5.5 6 0 .9 0 1.7.5 2.8.6 1.4 1.6 2.7 1.6 3.4 0 .9-1.4 1-2.3 1.5-.7.4-1.4 1.2-2.6 1.2" />
-              <path d="M12 3C8.4 3 6.5 5.6 6.5 9c0 .9 0 1.7-.5 2.8-.6 1.4-1.6 2.7-1.6 3.4 0 .9 1.4 1 2.3 1.5.7.4 1.4 1.2 2.6 1.2" />
-              <path d="M9.5 18.5c.7 1 1.5 2 2.5 2s1.8-1 2.5-2" />
-            </svg>
-            QQ一键登录
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={() => tapIdp('wx')}
+          disabled={busy}
+          className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#07C160] text-[15px] font-medium text-white active:opacity-80 disabled:opacity-60"
+        >
+          <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <ellipse cx="9.8" cy="8.6" rx="6.6" ry="5.7" />
+            <circle cx="16.6" cy="14.4" r="4.7" />
+          </svg>
+          微信一键登录
+        </button>
         <div className="mt-4 text-center text-[13px] text-black/40">— 或使用账号密码登录 —</div>
 
         {/* 账密登录 */}
         <div className="mt-3">
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={() => pickIdp('wx')}
-              className={`flex h-10 items-center justify-center gap-1.5 rounded-lg border text-[14px] ${idp === 'wx' ? 'border-[#07C160] bg-[#07C160]/10 text-[#07C160]' : 'border-black/10 text-black/70'}`}
-            >
-              <span className={`h-2 w-2 rounded-full ${idp === 'wx' ? 'bg-[#07C160]' : 'bg-black/20'}`} />
-              微信账密
-            </button>
-            <button
-              type="button"
-              onClick={() => pickIdp('qq')}
-              className={`flex h-10 items-center justify-center gap-1.5 rounded-lg border text-[14px] ${idp === 'qq' ? 'border-[#12B7F5] bg-[#12B7F5]/10 text-[#12B7F5]' : 'border-black/10 text-black/70'}`}
-            >
-              <span className={`h-2 w-2 rounded-full ${idp === 'qq' ? 'bg-[#12B7F5]' : 'bg-black/20'}`} />
-              QQ账密
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => pickIdp('wx')}
+            className={`flex h-10 w-full items-center justify-center gap-1.5 rounded-lg border text-[14px] ${idp === 'wx' ? 'border-[#07C160] bg-[#07C160]/10 text-[#07C160]' : 'border-black/10 text-black/70'}`}
+          >
+            <span className={`h-2 w-2 rounded-full ${idp === 'wx' ? 'bg-[#07C160]' : 'bg-black/20'}`} />
+            微信账密
+          </button>
           {idp ? (
             <div className="mt-3 space-y-2">
               <input
                 value={account}
                 onChange={(e) => setAccount(e.target.value)}
-                placeholder={idp === 'wx' ? '微信号/QQ号/手机号' : 'QQ号'}
+                placeholder="微信号/手机号"
                 className="h-11 w-full rounded-xl bg-black/[0.04] px-4 text-[15px] outline-none placeholder:text-black/30"
               />
               <input
@@ -985,7 +959,7 @@ function LoginPage({ onLogin, onToast }: { onLogin: (s: TbSession) => void; onTo
               )}
               <div className="min-w-0">
                 <div className="truncate text-[15px] font-medium">{auth.name}</div>
-                <div className="text-[12px] text-black/40">{auth.idp === 'wx' ? '微信授权' : 'QQ授权'} · {auth.contactId ? '已实名' : '未实名'}</div>
+                <div className="text-[12px] text-black/40">微信授权 · {auth.contactId ? '已实名' : '未实名'}</div>
               </div>
             </div>
             <div className="mt-3 text-[12px] leading-5 text-black/45">淘宝将获得你的昵称、头像，用于创建淘宝账号；购物数据按账号独立隔离保存。</div>
@@ -3243,7 +3217,7 @@ function CheckoutPage({
           </div>
         </div>
         <div className="mx-4 mt-3 rounded-xl bg-black/[0.03] p-3 text-[12px] leading-5 text-black/40">
-          提交订单后请在 30 分钟内完成支付，超时订单将自动取消；支持 QQ钱包（余额/银行卡）与微信支付（零钱/银行卡/亲属卡）。
+          提交订单后请在 30 分钟内完成支付，超时订单将自动取消；支持微信支付（零钱/银行卡/亲属卡）。
         </div>
       </div>
       <div className="absolute inset-x-0 bottom-0 z-30 flex items-center justify-between border-t border-black/[0.06] bg-white/95 px-4 pb-6 pt-2 backdrop-blur-md">
@@ -3323,11 +3297,11 @@ function PaySheet({
   const [errMsg, setErrMsg] = useState('');
   /** 应付金额（凑一半功能已删除，收银台始终支付订单全额） */
   const due = amount;
-  /** 渠道支付密码门：微信/QQ App 里开启了支付密码时，收银台付款前先验对应密码（三者独立，与美团同交互） */
-  const [idpGate, setIdpGate] = useState<'wx' | 'qq' | null>(null);
+  /** 渠道支付密码门：微信 App 里开启了支付密码时，收银台付款前先验对应密码（与美团同交互） */
+  const [idpGate, setIdpGate] = useState<'wx' | null>(null);
   // 找人代付：plat = 选平台 / contact = 选好友；null = 关闭（与美团收银台「帮付」同交互）
   const [proxyStep, setProxyStep] = useState<'plat' | 'contact' | null>(null);
-  const [proxyPlat, setProxyPlat] = useState<'wx' | 'qq' | null>(null);
+  const [proxyPlat, setProxyPlat] = useState<'wx' | null>(null);
   const [proxyContact, setProxyContact] = useState<string | null>(null);
   const [proxySending, setProxySending] = useState(false);
   /** 已发出代付请求的收款好友名（订单挂 proxy 快照后徽标显示「已请 TA 代付」） */
@@ -3337,10 +3311,9 @@ function PaySheet({
 
   useEffect(() => {
     void (async () => {
-      const [wx, qq] = await Promise.all([tbListPayChannels('wx', due).catch(() => [] as TbPayChannel[]), tbListPayChannels('qq', due).catch(() => [] as TbPayChannel[])]);
-      const all = [...wx, ...qq];
-      setChans(all);
-      const firstOk = all.find((c) => !c.insufficient);
+      const wx = await tbListPayChannels('wx', due).catch(() => [] as TbPayChannel[]);
+      setChans(wx);
+      const firstOk = wx.find((c) => !c.insufficient);
       setSel(firstOk?.key ?? null);
     })();
   }, [due]);
@@ -3362,7 +3335,7 @@ function PaySheet({
         onError?.(res.error ?? '支付失败');
         return;
       }
-      const labelMap: Record<string, string> = { balance: selChan.idp === 'wx' ? '微信零钱' : 'QQ钱包余额' };
+      const labelMap: Record<string, string> = { balance: '微信零钱' };
       tbMarkPaid(uid, orderId, {
         payIdp: selChan.idp,
         payChannelLabel: selChan.isFc ? selChan.label : labelMap[selChan.methodId] ?? selChan.label,
@@ -3385,7 +3358,7 @@ function PaySheet({
     }
   };
 
-  /** 点击支付：微信渠道且微信开了支付密码 → 验微信密码；QQ 渠道同理（密码互不通用，验过才扣款） */
+  /** 点击支付：微信渠道且微信开了支付密码 → 验微信密码（验过才扣款） */
   const pay = async () => {
     if (!selChan || paying) return;
     if (selChan.insufficient) {
@@ -3394,10 +3367,6 @@ function PaySheet({
     }
     if (selChan.idp === 'wx' && wxLoadPayPwd().enabled) {
       setIdpGate('wx');
-      return;
-    }
-    if (selChan.idp === 'qq' && qqLoadPayPwd().enabled) {
-      setIdpGate('qq');
       return;
     }
     await payNow();
@@ -3471,16 +3440,16 @@ function PaySheet({
           ) : chans.length === 0 ? (
             <div className="mt-3 rounded-2xl bg-white py-8 text-center text-[14px] text-black/40">
               暂无可用支付方式
-              <div className="mt-1 text-[12px] text-black/35">请先在微信/QQ 中开通钱包或添加银行卡</div>
+              <div className="mt-1 text-[12px] text-black/35">请先在微信中开通钱包或添加银行卡</div>
             </div>
           ) : (
             <div className="mt-3 space-y-3">
-              {(['wx', 'qq'] as const).map((idp) => {
+              {(['wx'] as const).map((idp) => {
                 const list = chans.filter((c) => c.idp === idp);
                 if (list.length === 0) return null;
                 return (
                   <div key={idp} className="overflow-hidden rounded-2xl bg-white px-2 py-1 shadow-[0_1px_3px_rgba(0,0,0,0.04)]">
-                    <div className="px-2.5 pb-0.5 pt-2 text-[12px] font-medium text-black/35">{idp === 'wx' ? '微信支付' : 'QQ支付'}</div>
+                    <div className="px-2.5 pb-0.5 pt-2 text-[12px] font-medium text-black/35">微信支付</div>
                     {list.map((c) => (
                       <button
                         key={c.key}
@@ -3492,9 +3461,9 @@ function PaySheet({
                         }}
                         className={`flex w-full items-center gap-3 rounded-xl px-2.5 py-3 text-left transition-colors ${sel === c.key && !c.insufficient ? 'bg-[#FFF3EC]' : ''} ${c.insufficient ? 'opacity-45' : 'active:bg-black/[0.03]'}`}
                       >
-                        {/* 用户反馈：微信/QQ 图标换成主界面同款真实 App 图标（wechat.png/qq.png） */}
+                        {/* 用户反馈：微信图标换成主界面同款真实 App 图标（wechat.png） */}
                         <span className="relative h-9 w-9 shrink-0 overflow-hidden rounded-[10px] shadow-sm ring-1 ring-black/[0.06]">
-                          <img src={c.idp === 'wx' ? '/icons/wechat.png' : '/icons/qq.png'} alt={c.idp === 'wx' ? '微信支付' : 'QQ支付'} className="h-full w-full select-none object-cover" draggable={false} />
+                          <img src="/icons/wechat.png" alt="微信支付" className="h-full w-full select-none object-cover" draggable={false} />
                         </span>
                         <span className="min-w-0 flex-1">
                           <span className="block truncate text-[15px] font-medium text-black/85">{c.label}</span>
@@ -3512,7 +3481,7 @@ function PaySheet({
             </div>
           )}
           {errMsg && !paid ? <div className="pt-2 text-center text-[12px] text-red-500">{errMsg}</div> : null}
-          {/* 找人代付（发给微信/QQ好友帮付；与美团收银台「帮付」同交互） */}
+          {/* 找人代付（发给微信好友帮付；与美团收银台「帮付」同交互） */}
           {!paid ? (
             <div className="mt-3 overflow-hidden rounded-2xl bg-white px-2 py-1 shadow-[0_1px_3px_rgba(0,0,0,0.04)]">
               <button
@@ -3530,7 +3499,7 @@ function PaySheet({
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="block text-[15px] font-medium text-black/85">找人代付</span>
-                  <span className="block truncate text-[12px] text-black/40">发给微信/QQ好友，帮你支付本单</span>
+                  <span className="block truncate text-[12px] text-black/40">发给微信好友，帮你支付本单</span>
                 </span>
                 {proxyName ? (
                   <span data-testid="tb-pay-proxy-badge" className="shrink-0 rounded-full bg-[#FFF1E6] px-2 py-1 text-[10px] font-medium text-[#FF5000]">已请{proxyName}代付</span>
@@ -3563,7 +3532,7 @@ function PaySheet({
               )}
             </button>
             {selChan?.isFc && !paid ? <div className="pt-1.5 text-center text-[11px] text-black/35">使用亲属卡支付后，赠卡人将收到消费通知</div> : null}
-            <div className="pt-2.5 text-center text-[11px] text-black/30">由微信支付 / QQ钱包提供安全保障 · 支付即同意《淘宝支付规则》</div>
+            <div className="pt-2.5 text-center text-[11px] text-black/30">由微信支付提供安全保障 · 支付即同意《淘宝支付规则》</div>
           </div>
         </div>
       </div>
@@ -3594,17 +3563,6 @@ function PaySheet({
       {/* 微信支付密码验证浮层（微信 App 开了支付密码时：淘宝用微信支付验微信的密码，与美团同交互） */}
       {idpGate === 'wx' && (
         <WxPayPwdGate
-          label={`向淘宝支付 ¥${fmtMoney(amount)}`}
-          onOk={() => {
-            setIdpGate(null);
-            void payNow();
-          }}
-          onClose={() => setIdpGate(null)}
-        />
-      )}
-      {/* QQ支付密码验证浮层（QQ App 开了支付密码时：淘宝用QQ支付验QQ的密码，与美团同交互） */}
-      {idpGate === 'qq' && (
-        <QqPayPwdGate
           label={`向淘宝支付 ¥${fmtMoney(amount)}`}
           onOk={() => {
             setIdpGate(null);
@@ -3644,7 +3602,7 @@ function TbContactPickSheet({
   /** null = 关闭；'plat' = 选平台；'contact' = 选联系人 */
   step: 'plat' | 'contact' | null;
   /** v144 新增 'online'：联机真人好友（useOnline 实时列表） */
-  plat: 'wx' | 'qq' | null;
+  plat: 'wx' | null;
   contactId: string | null;
   sending: boolean;
   /** 第一步标题 */
@@ -3657,7 +3615,7 @@ function TbContactPickSheet({
   sendTestId: string;
   platTestIdPrefix: string;
   contactTestIdPrefix: string;
-  onPickPlat: (v: 'wx' | 'qq') => void;
+  onPickPlat: (v: 'wx') => void;
   onPickContact: (id: string) => void;
   onBack: () => void;
   onClose: () => void;
@@ -3689,7 +3647,7 @@ function TbContactPickSheet({
   }, [step, plat]);
 
   if (!step) return null;
-  const platName = plat === 'wx' ? '微信' : 'QQ';
+  const platName = '微信';
   return (
     <div className="absolute inset-0 z-[70] flex flex-col justify-end bg-black/45" onClick={onClose} data-testid={step === 'plat' ? `${platTestIdPrefix}-sheet` : undefined}>
       <div
@@ -3705,8 +3663,7 @@ function TbContactPickSheet({
           <div className="mt-4 grid grid-cols-2 gap-2">
             {([
               ['wx', '/icons/wechat.png', '通过微信发送'],
-              ['qq', '/icons/qq.png', '通过QQ发送'],
-            ] as ['wx' | 'qq', string, string][]).map(([v, img, name]) => (
+            ] as ['wx', string, string][]).map(([v, img, name]) => (
               <button
                 key={v}
                 type="button"
@@ -3722,7 +3679,7 @@ function TbContactPickSheet({
         ) : (
           <div className="mt-4 max-h-[44vh] space-y-1 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {(() => {
-              /* v146 联机真人混进微信/QQ 列表（机主令：不单独联机入口；联机行 id 带 on: 前缀由父层路由） */
+              /* v146 联机真人混进微信列表（机主令：不单独联机入口；联机行 id 带 on: 前缀由父层路由） */
               if (friends === null) {
                 return <p className="py-8 text-center text-[12px] text-black/35">正在获取好友列表…</p>;
               }
@@ -3732,8 +3689,8 @@ function TbContactPickSheet({
                       .filter((f) => (f.srcApp ?? 'wx') === plat)
                       .map((f) => ({
                         id: `on:${f.userId}`,
-                        name: onlineDisplayName(f, plat === 'qq' ? 'qq' : 'wx'),
-                        avatar: platformAvatar(f, plat === 'qq' ? 'qq' : 'wx') || f.avatar,
+                        name: onlineDisplayName(f, 'wx'),
+                        avatar: platformAvatar(f, 'wx') || f.avatar,
                         sub: '联机真人',
                         online: true,
                       }))
@@ -7593,13 +7550,13 @@ function SettingsPage({ session, onBack, onToast, onLogout }: { session: TbSessi
       <TopBar title="设置" onBack={onBack} />
       <div className="flex-1 overflow-y-auto pb-10">
         <div className="mt-2 bg-white">
-          <button type="button" onClick={() => onToast('个人资料在对应微信/QQ App 内修改')} className="flex w-full items-center gap-3 border-b border-black/[0.04] px-4 py-3.5 text-left active:opacity-70">
+          <button type="button" onClick={() => onToast('个人资料在对应微信 App 内修改')} className="flex w-full items-center gap-3 border-b border-black/[0.04] px-4 py-3.5 text-left active:opacity-70">
             <User className="h-5 w-5 text-black/60" strokeWidth={2} />
             <span className="flex-1 text-[15px] text-black/85">个人资料</span>
             <span className="text-[13px] text-black/35">{session.name}</span>
             <ChevronRight className="h-4 w-4 text-black/25" />
           </button>
-          <button type="button" onClick={() => onToast(`当前账号：${session.idp === 'phone' ? `手机号 ${session.phone}` : session.idp === 'wx' ? '微信授权' : 'QQ授权'}`)} className="flex w-full items-center gap-3 border-b border-black/[0.04] px-4 py-3.5 text-left active:opacity-70">
+          <button type="button" onClick={() => onToast(`当前账号：${session.idp === 'phone' ? `手机号 ${session.phone}` : '微信授权'}`)} className="flex w-full items-center gap-3 border-b border-black/[0.04] px-4 py-3.5 text-left active:opacity-70">
             <Wallet className="h-5 w-5 text-black/60" strokeWidth={2} />
             <span className="flex-1 text-[15px] text-black/85">账号与安全</span>
             <ChevronRight className="h-4 w-4 text-black/25" />
@@ -7631,7 +7588,7 @@ function SettingsPage({ session, onBack, onToast, onLogout }: { session: TbSessi
             退出登录
           </button>
           <div className="pt-3 text-center text-[11px] leading-5 text-black/30">
-            退出后本账号购物数据将保留，重新登录同一账号即可恢复；购物支付复用微信/QQ 钱包。
+            退出后本账号购物数据将保留，重新登录同一账号即可恢复；购物支付复用微信钱包。
           </div>
         </div>
       </div>
@@ -7772,7 +7729,7 @@ function TbShareOrderSheet({
   onToast: (m: string) => void;
 }) {
   const [step, setStep] = useState<'plat' | 'contact'>('plat');
-  const [plat, setPlat] = useState<'wx' | 'qq' | null>(null);
+  const [plat, setPlat] = useState<'wx' | null>(null);
   const [contactId, setContactId] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const pickup = mode === 'pickup';

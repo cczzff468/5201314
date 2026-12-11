@@ -217,7 +217,7 @@ function notifyListenInviteOnce(
 // （store→call 已有依赖边，反向查询走注册器避免循环依赖）
 setCallFriendNameResolver((userId) => {
   const f = useOnline.getState().friendById(userId);
-  return f ? onlineDisplayName(f, f.srcApp === 'qq' ? 'qq' : 'wx') : null;
+  return f ? onlineDisplayName(f, 'wx') : null;
 });
 
 // v4.9.36 一起听主叫立即认领房间（api.listenInvite 成功即写入 listenRoom——
@@ -799,7 +799,7 @@ export const useOnline = create<OnlineState>((set, get) => ({
           const title = useOnline.getState().convTitle(d.convKey);
           // v147 提醒人按备注解析（「XX @了你」不再显示账号ID；非好友回退快照名）
           const friend = d.fromId ? useOnline.getState().friends.find((x) => x.userId === d.fromId) : undefined;
-          const fromName = friend ? onlineDisplayName(friend, friend.srcApp === 'qq' ? 'qq' : 'wx') : d.from;
+          const fromName = friend ? onlineDisplayName(friend, 'wx') : d.from;
           const mentionTitle = `${fromName} @了你`;
           const mentionBody = `在「${title.name}」里提到你：${d.text.slice(0, 40)}`;
           get().pushPopup({
@@ -1087,7 +1087,7 @@ export const useOnline = create<OnlineState>((set, get) => ({
             const bannerTitle = m.convType === 'group'
               ? (() => {
                   const friend = m.senderKind === 'user' ? st.friends.find((x) => x.userId === m.senderId) : undefined;
-                  const senderLabel = friend ? onlineDisplayName(friend, friend.srcApp === 'qq' ? 'qq' : 'wx') : m.senderName;
+                  const senderLabel = friend ? onlineDisplayName(friend, 'wx') : m.senderName;
                   return `${senderLabel}（${title.name}）`;
                 })()
               : title.name;
@@ -1136,7 +1136,7 @@ export const useOnline = create<OnlineState>((set, get) => ({
     try {
       const d = (p.data ?? {}) as Record<string, unknown>;
       const convKey = typeof d.convKey === 'string' ? d.convKey : '';
-      let app: 'wechat' | 'qq' | 'music' = 'wechat';
+      let app: 'wechat' | 'music' = 'wechat';
       let onActivate: () => void;
       if (convKey) {
         const me = get().me;
@@ -1157,21 +1157,16 @@ export const useOnline = create<OnlineState>((set, get) => ({
               : t === 'g'
                 ? { convType: 'group' as const, targetId: a }
                 : null;
-          // v146 跳转跟随好友来源 App：QQ 里加的好友，通知点击跳 QQ（旧版写死微信）
-          const peerId = nav?.convType === 'direct' ? nav.targetId : '';
-          const peer = peerId ? get().friendById(peerId) : null;
-          if (peer?.srcApp === 'qq') app = 'qq';
           onActivate = () => {
-            useUI.getState().switchToApp(app === 'qq' ? 'qq' : 'wechat');
+            useUI.getState().switchToApp('wechat');
             if (nav) navigateToOnlineConv(nav);
           };
         }
       } else if (p.kind === 'listen-invite') {
         const from = d.from as { userId?: string } | undefined;
         const peerId = from?.userId ?? '';
-        if (get().friendById(peerId)?.srcApp === 'qq') app = 'qq';
         onActivate = () => {
-          useUI.getState().switchToApp(app === 'qq' ? 'qq' : 'wechat');
+          useUI.getState().switchToApp('wechat');
           if (peerId) navigateToOnlineConv({ convType: 'direct', targetId: peerId });
         };
       } else if (p.kind === 'listen-ended') {
@@ -1208,7 +1203,7 @@ export const useOnline = create<OnlineState>((set, get) => ({
     const f = s.friends.find((x) => x.userId === peerId);
     if (f) {
       // v146 名字/头像跟随平台槽位 + 本地备注优先（在微信加的 → 看 TA 的微信名/微信头像）
-      const app: 'wx' | 'qq' = f.srcApp === 'qq' ? 'qq' : 'wx';
+      const app = 'wx' as const;
       return { name: onlineDisplayName(f, app), avatar: platformAvatar(f, app), kind: 'direct' as const, online: f.online, srcApp: app };
     }
     return { name: '好友', avatar: '', kind: 'direct' as const };
