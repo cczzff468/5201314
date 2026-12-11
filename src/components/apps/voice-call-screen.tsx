@@ -986,8 +986,11 @@ export function CallCardBubble({
   /** 通话媒体（Task 22 视频通话）：video 显示摄像机图标+「视频通话时长」文案；缺省语音电话图标 */
   media?: CallCardMedia;
   /** v143 主题气泡跟随：聊天气泡装扮开启时（bvis.override），通话卡与文本气泡同款染色
-   *  （背景/文字色/圆角/尾巴色）——不再硬编码微信绿/QQ 蓝。 */
-  theme?: { className?: string; style?: React.CSSProperties; tailColor?: string };
+   *  （背景/文字色/圆角/尾巴色）——不再硬编码微信绿/QQ 蓝。
+   *  v4.9.39 iOS 主题（机主令「iOS 主题通话气泡显示的是默认主题的电话气泡」）：无装扮 + iOS 主题时
+   *  宿主传 ios-bub-mine/theirs 底色 + iMessage 弯钩尾巴（tailClip + tailClassName），
+   *  通话卡与文本气泡同一套 iOS 视觉。 */
+  theme?: { className?: string; style?: React.CSSProperties; tailColor?: string; tailClassName?: string; tailClip?: string };
   onRedial?: () => void;
 }) {
   const mine = direction === 'out';
@@ -1030,8 +1033,16 @@ export function CallCardBubble({
       } ${clickable ? 'cursor-pointer active:opacity-70' : 'cursor-default'}`}
       style={themed ? theme?.style : variant === 'qq' && mine ? { backgroundColor: '#0099FF' } : undefined}
     >
-      {/* 小三角尾巴（微信同款；QQ 无尾巴）；v143 主题时尾巴随装扮色 */}
-      {isWx && (
+      {/* 尾巴（微信同款；QQ 无尾巴）；v143 主题时尾巴随装扮色；
+          v4.9.39 iOS 主题：tailClip = iMessage 弯钩剪影（与文本气泡同款几何，挂底角） */}
+      {isWx && (theme?.tailClip ? (
+        <span
+          aria-hidden="true"
+          data-testid="wx-call-card-tail"
+          className={`absolute bottom-0 ${mine ? '-right-[6px]' : '-left-[6px]'} h-[18px] w-[14px] ${theme.tailClassName ?? ''}`}
+          style={{ clipPath: theme.tailClip }}
+        />
+      ) : (
         <span
           aria-hidden="true"
           data-themed-tail={themed ? '1' : undefined}
@@ -1042,7 +1053,7 @@ export function CallCardBubble({
           }`}
           style={themed ? { backgroundColor: theme?.tailColor || themeBg || undefined } : undefined}
         />
-      )}
+      ))}
       {iconFirst && phoneIcon}
       <span className="whitespace-nowrap" data-testid={`${variant}-call-card-sub`}>
         {text}

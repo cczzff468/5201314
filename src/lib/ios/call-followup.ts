@@ -19,6 +19,7 @@
 import { useSettings } from './store';
 import { directChatStream } from './direct-api';
 import { extractThinkBlocks } from '@/lib/think-filter';
+import { splitReplySegments } from '@/lib/reply-count';
 
 /** 前端直传的联系人资料（与 turn API 的 InlineContact 同形；联系人存浏览器本地 IndexedDB） */
 export interface CallFollowupContact {
@@ -73,7 +74,7 @@ export interface CallFollowupPayload {
   worldbookBlock?: string;
   timeBlock?: string;
   multiApp?: boolean;
-  /** 续聊条数上限（第四十四轮起恒为 1：挂断后只留一条言，全部想说的话在这条里说完；传值仅为兼容旧调用点） */
+  /** 续聊条数上限（v4.9.39：= 该会话聊天设置「回复条数」；>1 时续聊文字按聊天同款分段逐条连发） */
   replyCount?: number;
   /** 通话媒体（Task 22 视频通话）：video=视频通话——服务端补媒体说明，AI 续聊文字按视频口径；缺省语音 */
   media?: 'voice' | 'video';
@@ -86,10 +87,12 @@ export interface CallFollowupPayload {
   callerUnknown?: boolean;
 }
 
-/** 条数硬约束（第四十四轮）：挂断后 AI 只留一条留言——把想说的全部说完在这条里；
- *  此前按会话「回复条数」上限多发（回退 2），用户反馈要只留一次言；兼容旧调用点仍接收 replyCount 但不再消费 */
-function followupMax(_n: unknown): number {
-  return 1;
+/** 条数上限：该会话聊天设置「回复条数」（拨出引擎现场读取直传；钳 1~6——机主令
+ *  v4.9.39「打完电话他发消息要跟平时聊天一样分段发送」：恢复多条模式，条数与聊天设置同源；
+ *  replyCount 缺省/非法时回退 2（短留言默认节奏） */
+function followupMax(n: unknown): number {
+  const v = typeof n === 'number' && Number.isFinite(n) ? Math.floor(n) : NaN;
+  return Number.isFinite(v) ? Math.min(6, Math.max(1, v)) : 2;
 }
 
 /** 从模型文本提取续聊留言（宽松：JSON 平衡块优先，失败按行拆；去标记/符号/包裹引号）。
@@ -160,9 +163,14 @@ export function parseFollowupText(raw: string, max = 2): string[] {
   );
 }
 
-/** 请求挂断续聊文字（fire-and-forget 友好：所有失败静默返回 []，由调用方决定总结时序） */
+/** 请求挂断续聊文字（fire-and-forget 友好：所有失败静默返回 []，由调用方决定总结时序）。
+ *  v4.9.39 分段发送（机主令「打完电话他发消息要跟平时聊天一样分段发送」）：多条模式下把
+ *  续聊文字过一遍聊天同款分段器（&&& 标记 + 换行 + 句末标点 + 动作描写切分）——即使模型
+ *  输出一整段，也拆成多条像真人连发；单条模式保持「一条把全部说完」。 */
 export async function requestCallFollowup(p: CallFollowupPayload): Promise<string[]> {
   const max = followupMax(p.replyCount);
+  const segmentize = (texts: string[]): string[] =>
+    max > 1 && texts.length > 0 ? texts.flatMap((t) => splitReplySegments(t, true)) : texts;
   try {
     const res = await fetch('/api/phone/followup', {
       method: 'POST',
@@ -181,17 +189,19 @@ export async function requestCallFollowup(p: CallFollowupPayload): Promise<strin
     if (res.ok && data.directOnly && Array.isArray(data.messages) && data.messages.length > 0) {
       try {
         const full = await directChatStream(useSettings.getState().apiConfig, data.messages as Parameters<typeof directChatStream>[1], () => undefined);
-        return parseFollowupText(full, max);
+        return segmentize(parseFollowupText(full, max));
       } catch {
         return [];
       }
     }
     if (res.ok && Array.isArray(data.messages)) {
       // 服务端直接产出的续聊文字：同口径过一遍思考块剥离（防御缺口 A1，与 parseFollowupText 一致）
-      return (data.messages as unknown[])
-        .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
-        .map((x) => extractThinkBlocks(x).text.trim().slice(0, max <= 1 ? 600 : 200))
-        .slice(0, max);
+      return segmentize(
+        (data.messages as unknown[])
+          .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+          .map((x) => extractThinkBlocks(x).text.trim().slice(0, max <= 1 ? 600 : 200))
+          .slice(0, max),
+      );
     }
     return [];
   } catch {

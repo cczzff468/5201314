@@ -143,6 +143,9 @@ export async function GET(req: NextRequest): Promise<Response> {
     users.push({
       userId: r.userId,
       nickname: r.nickname,
+      // v4.9.39 槽位昵称下发：微信/QQ 加好友后显示对方在该 App 里的显示名（无槽位回退全局昵称）
+      wxNickname: r.wxNickname || undefined,
+      qqNickname: r.qqNickname || undefined,
       // v143 展示头像：微信槽位优先（与其它界面同口径）
       // v4.9.36 头像全槽位兑底（微信/QQ 搜索结果一致；只设任一 App 头像的玩家不再灰剪影）
       avatar: displayAvatarFor(r, srcApp === 'qq' ? 'qq' : 'wx'),
