@@ -1,7 +1,8 @@
 /**
  * POST /api/auth/login/send-code —— 邮箱验证码登录·第一步：向已注册邮箱发验证码
  * body: { email }：必须是已注册的账号 QQ 邮箱（含待审核账号）。
- * SMTP 未配置（机主未填授权码）时进入开发回显：验证码直接返回给前端显示。
+ * v4.9.29 安全加固：SMTP 未配置时不再开发回显验证码（回显 = 任何人可凭邮箱接管任意
+ * 既有账号——机主令点名的漏洞），直接拒绝并提示改用账号密码登录/联系管理员配置。
  */
 
 import { NextRequest, NextResponse } from 'next/server';
@@ -37,14 +38,8 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const { dev } = await sendCodeOrDev(normalized, code, 'login');
-    if (dev) {
-      return NextResponse.json({
-        ok: true,
-        devCode: code,
-        message: 'SMTP 未配置（开发模式）：验证码已直接显示，填入授权码后将改为邮件发送',
-      });
-    }
+    // login 用途：SMTP 未配置时 mailer 直接抛错（不回显验证码）——见 sendCodeOrDev v4.9.29 策略
+    await sendCodeOrDev(normalized, code, 'login');
   } catch (e) {
     const message = e instanceof Error ? e.message : '验证码邮件发送失败，请稍后重试';
     return NextResponse.json({ error: message }, { status: 503 });

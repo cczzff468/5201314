@@ -145,6 +145,26 @@ export async function areFriends(a: string, b: string): Promise<boolean> {
   return !!row;
 }
 
+/** v4.9.38 我的好友 id 全集（档案变更广播收件人） */
+export async function friendIdsOf(userId: string): Promise<string[]> {
+  const rows = await db.friendship.findMany({ where: { OR: [{ userA: userId }, { userB: userId }] }, select: { userA: true, userB: true } });
+  return rows.map((r) => (r.userA === userId ? r.userB : r.userA)).filter((x): x is string => !!x);
+}
+
+/** v4.9.38 档案变更实时广播：任一字段（头像/槽位头像/昵称/位置授权…）变更后推给全部好友——
+ *  对端 store 的 'frnd' 监听会拉一次全量同步，好友列表/一起听双头像即时跟随（机主令「对方换头像我们这边立马显示」） */
+export async function broadcastProfileUpdated(userId: string): Promise<void> {
+  const ids = await friendIdsOf(userId);
+  if (ids.length > 0) pushToUsers(ids, 'frnd', { kind: 'profile-updated' });
+}
+
+/** v4.9.37 好友关系的来源 App（wx|qq）：这对好友在哪个 App 里加的——发消息时头像/名字按该 App 槽位链兑底 */
+export async function friendshipSrcApp(a: string, b: string): Promise<'wx' | 'qq'> {
+  const [x, y] = a < b ? [a, b] : [b, a];
+  const row = await db.friendship.findUnique({ where: { userA_userB: { userA: x, userB: y } } });
+  return row?.srcApp === 'qq' ? 'qq' : 'wx';
+}
+
 /** 群成员（user 身份）是否在群 */
 export async function isGroupUserMember(groupId: string, userId: string): Promise<boolean> {
   const row = await db.onlineGroupMember.findFirst({ where: { groupId, kind: 'user', userId } });
@@ -186,6 +206,36 @@ export function msgToJson(m: MsgRow): Record<string, unknown> {
   };
 }
 
+/** v4.9.35 按来源 App 取展示头像（与前端 platformAvatar 同款兑底链：槽位→其它槽位→全局）——
+ *  服务端所有「带人的列表/推送」统一走这，头像跟随平台不再漏。 */
+export function displayAvatarFor(
+  p: { avatar?: string | null; wxAvatar?: string | null; qqAvatar?: string | null; infoAvatar?: string | null; musicAvatar?: string | null } | null | undefined,
+  app: 'wx' | 'qq' | 'music',
+): string {
+  if (!p) return '';
+  // v4.9.37 'music'：音乐 App 槽位优先（一起听链路——邀请/回执/房间消息头像），兑底链与前端 platformAvatar 同口径
+  const order: Array<keyof typeof p> = app === 'wx'
+    ? ['wxAvatar', 'qqAvatar', 'infoAvatar', 'musicAvatar']
+    : app === 'qq'
+      ? ['qqAvatar', 'wxAvatar', 'infoAvatar', 'musicAvatar']
+      : ['musicAvatar', 'wxAvatar', 'qqAvatar', 'infoAvatar'];
+  for (const k of order) {
+    const v = p[k];
+    if (v) return v;
+  }
+  return p.avatar || '';
+}
+
+/** v4.9.35 按来源 App 取展示昵称（槽位昵称→全局昵称；与前端 platformName 同口径） */
+export function displayNameFor(
+  p: { nickname?: string | null; wxNickname?: string | null; qqNickname?: string | null } | null | undefined,
+  app: 'wx' | 'qq',
+): string {
+  if (!p) return '';
+  const slot = (app === 'qq' ? p.qqNickname : p.wxNickname)?.trim();
+  return slot || (p.nickname ?? '').trim();
+}
+
 /** 写入一条系统消息并推送给会话相关用户 */
 export async function insertSystemMsg(
   convType: 'direct' | 'group' | 'listen',
@@ -195,6 +245,23 @@ export async function insertSystemMsg(
 ): Promise<void> {
   const row = await db.onlineMessage.create({
     data: { convType, convKey, senderKind: 'system', senderName: '', kind: 'system', content: text },
+  });
+  pushToUsers(notifyUserIds, 'msg', msgToJson(row));
+}
+
+/** 写入一条「用户消息」（服务端代插入；v4.9.35 加好友开场白用：申请人的「我是xx」
+ *  以真人消息落库，接受方看到对方主动打招呼，申请人看到自己发的开场白） */
+export async function insertUserMsg(
+  convType: 'direct' | 'group' | 'listen',
+  convKey: string,
+  senderUserId: string,
+  senderName: string,
+  senderAvatar: string,
+  content: string,
+  notifyUserIds: string[],
+): Promise<void> {
+  const row = await db.onlineMessage.create({
+    data: { convType, convKey, senderId: senderUserId, senderKind: 'user', senderName, senderAvatar, kind: 'text', content },
   });
   pushToUsers(notifyUserIds, 'msg', msgToJson(row));
 }

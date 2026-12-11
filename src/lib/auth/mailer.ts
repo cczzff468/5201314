@@ -1,8 +1,10 @@
 /**
- * QQ 邮箱 SMTP 验证码发信（需求第六节）：
- * - 服务器 smtp.qq.com:465 SSL，写死在代码；
- * - 发件账号/授权码从环境变量读取（QQ_SMTP_USER / QQ_SMTP_AUTH_CODE），机主后续自行填入；
- * - 未配置时抛出友好错误（前端提示改用邀请码注册），不静默吞错；
+ * QQ 邮箱 SMTP 验证码发信（v4.9.31 机主令收口）：
+ * - 只用 QQ 信箱：发件账号与 SMTP 授权码内置在代码里（机主 QQ：3024996594@qq.com），
+ *   服务器 smtp.qq.com:587 STARTTLS（实测 465 SSL 直连在部分云环境出口会被掐断），无需任何应用内配置/环境变量；
+ * - 审核 App 里的「邮箱发信」配置页已删除（不再有 AppConfig 读取、多服务商预设）；
+ * - 注册 / 验证码登录 / 忘记密码三条链路全部真实发信——不再有「开发回显」模拟模式
+ *   （回显 = 任何人可凭邮箱接管任意账号，v4.9.29 起封死的漏洞）；
  * - 邮件话术「复杂化、不使用直白明文验证话术」：验证码以「星尘序列」形式分组呈现
  *   （数字间夹圆点），并混入无关叙述——邮件扫描器难以直接抓出"验证码是 xxx"。
  */
@@ -10,43 +12,59 @@
 import nodemailer from 'nodemailer';
 import type { Transporter } from 'nodemailer';
 
-const SMTP_HOST = 'smtp.qq.com';
-const SMTP_PORT = 465;
+/** 内置发信配置（QQ 邮箱专用通道；587 = STARTTLS——实测 465 SSL 直连在部分
+ *  云环境出口会被掐断，587 更稳，QQ 官方同样支持且自动升级加密） */
+const QQ_SMTP = {
+  /** 发件账号（机主 QQ 邮箱） */
+  user: '3024996594@qq.com',
+  /** SMTP 授权码（非 QQ 登录密码） */
+  authCode: 'yjimkkdaeoasdeah',
+  host: 'smtp.qq.com',
+  port: 587,
+  secure: false,
+} as const;
 
-/** 是否已配置发信账号（两个变量都非空才算配置完成） */
-export function isSmtpConfigured(): boolean {
-  return Boolean(process.env.QQ_SMTP_USER && process.env.QQ_SMTP_AUTH_CODE);
+export interface SmtpConfig {
+  user: string;
+  authCode: string;
+  host: string;
+  port: number;
+  secure: boolean;
+}
+
+/** 当前生效的发信配置（内置 QQ 通道，永远就绪） */
+export function resolveSmtpConfig(): SmtpConfig {
+  return { ...QQ_SMTP };
 }
 
 let cached: Transporter | null = null;
+let cachedFor = '';
 
-function getTransporter(): Transporter {
-  if (cached) return cached;
+function getTransporter(cfg: SmtpConfig): Transporter {
+  const sig = `${cfg.host}:${cfg.port}:${cfg.user}:${cfg.authCode.length}`;
+  if (cached && cachedFor === sig) return cached;
   cached = nodemailer.createTransport({
-    host: SMTP_HOST,
-    port: SMTP_PORT,
-    secure: true, // 465 SSL
+    host: cfg.host,
+    port: cfg.port,
+    secure: cfg.secure, // false = STARTTLS 自动协商升级（QQ 587 端口）
     auth: {
-      user: process.env.QQ_SMTP_USER as string,
-      pass: process.env.QQ_SMTP_AUTH_CODE as string,
+      user: cfg.user,
+      pass: cfg.authCode,
     },
   });
+  cachedFor = sig;
   return cached;
 }
 
-/**
- * 发送 6 位数字验证码邮件（10 分钟内有效）。
- * 授权码未配置时抛 Error（message 会被前端 toast 直接展示）。
- * purpose：register 注册 | login 验证码登录 | reset 忘记密码重置
- */
+/** 发送 6 位数字验证码邮件（10 分钟内有效）。
+ *  purpose：register 注册 | login 验证码登录 | reset 忘记密码重置 */
 export async function sendVerifyCodeEmail(
   email: string,
   code: string,
   purpose: 'register' | 'login' | 'reset',
+  cfg?: SmtpConfig,
 ): Promise<void> {
-  if (!isSmtpConfigured()) {
-    throw new Error('验证码邮件服务尚未配置（管理员未填入QQ邮箱授权码），请暂时使用邀请码注册或账号密码登录');
-  }
+  const conf = cfg ?? resolveSmtpConfig();
   // 星尘序列：数字间夹圆点 + 前后无"验证码"字样，避免被邮件明文扫描直接提取
   const spaced = code.split('').join('·');
   const subject =
@@ -75,9 +93,9 @@ export async function sendVerifyCodeEmail(
     '—— Cove 星港自动信使',
   ].join('\n');
 
-  const transporter = getTransporter();
+  const transporter = getTransporter(conf);
   await transporter.sendMail({
-    from: `"Cove 星港" <${process.env.QQ_SMTP_USER}>`,
+    from: `"Cove 星港" <${conf.user}>`,
     to: email,
     subject,
     text,
@@ -85,20 +103,14 @@ export async function sendVerifyCodeEmail(
 }
 
 /**
- * 发验证码（自动适配 SMTP 配置状态）：
- * - 已配置授权码 → 真实发信，返回 { dev: false }
- * - 未配置 → 不发信、返回 { dev: true }，由路由层把验证码直接回显给前端（开发模式），
- *   机主填入 QQ_SMTP_AUTH_CODE 后自动切换为真实邮件发送，无需改代码。
+ * 发验证码（v4.9.31 起永远真实发信）：内置 QQ 通道随时可用，
+ * 不存在「未配置」分支，也不再有开发回显——注册/登录/重置一视同仁。
  */
 export async function sendCodeOrDev(
   email: string,
   code: string,
   purpose: 'register' | 'login' | 'reset',
 ): Promise<{ dev: boolean }> {
-  if (!isSmtpConfigured()) {
-    console.log(`[auth] SMTP 未配置（开发回显模式）→ ${email} ${purpose} 验证码：${code}`);
-    return { dev: true };
-  }
   await sendVerifyCodeEmail(email, code, purpose);
   return { dev: false };
 }

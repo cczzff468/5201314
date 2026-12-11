@@ -26,6 +26,7 @@ import { IOSNavBar, IOSScreen, IOSTextButton } from '@/components/ios/IOSNavBar'
 import { listAlbums, addAlbum, updateAlbum, deleteAlbum } from '@/lib/ios/album-store';
 import { describeAlbumEntry } from '@/lib/ios/album-vision';
 import type { AlbumRecord } from '@/lib/ios/db';
+import { requestUserConfirm } from '@/lib/ios/web-agent';
 
 export interface AlbumPageProps {
   /** 相册所属联系人 ID（按角色隔离，与 album-store contactId 一致） */
@@ -261,7 +262,9 @@ export default function AlbumPage({
   const handleBatchDelete = async () => {
     const ids = Array.from(selected);
     if (ids.length === 0) return;
-    if (!window.confirm(`确定删除 ${ids.length} 张图片？`)) return;
+    // v4.9.36 应用内确认弹窗
+    const okGo = await requestUserConfirm('删除图片', `确定删除 ${ids.length} 张图片？`, { confirmText: '删除', danger: true });
+    if (!okGo) return;
     for (const id of ids) {
       try {
         await deleteAlbum(id);
@@ -274,7 +277,9 @@ export default function AlbumPage({
   };
 
   const handleDeleteOne = async (id: string) => {
-    if (!window.confirm('确定删除这张图片？')) return;
+    // v4.9.36 应用内确认弹窗
+    const okGo = await requestUserConfirm('删除图片', '确定删除这张图片？', { confirmText: '删除', danger: true });
+    if (!okGo) return;
     try {
       await deleteAlbum(id);
     } catch {

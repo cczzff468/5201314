@@ -18,6 +18,7 @@ import {
 import { IOSNavBar, IOSScreen } from '@/components/ios/IOSNavBar';
 import { deleteVisionDecisionsByContact, listVisionDecisions } from '@/lib/ios/album-store';
 import type { VisionDecisionRecord } from '@/lib/ios/db';
+import { requestUserConfirm } from '@/lib/ios/web-agent';
 
 /**
  * AI 视觉决策日志页：
@@ -81,7 +82,9 @@ export default function VisionLogPage({ contactId, title, onClose }: VisionLogPa
   }, [reload]);
 
   const handleClear = async () => {
-    if (!window.confirm('确定清空所有视觉决策记录？此操作不可撤销。')) return;
+    // v4.9.36 应用内确认弹窗（沙箱 iframe 吞 window.confirm 根因修复）
+    const okGo = await requestUserConfirm('清空视觉决策记录', '确定清空所有视觉决策记录？此操作不可撤销。', { confirmText: '清空', danger: true });
+    if (!okGo) return;
     await deleteVisionDecisionsByContact(contactId);
     setDetail(null);
     await reload();

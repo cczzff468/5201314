@@ -7,6 +7,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { useOnline } from '@/lib/online/store';
 import { onlineApi } from '@/lib/online/api';
 import { useOnlineCall } from '@/lib/online/call';
+// v4.9.36 沙箱 iframe 吞 window.confirm（「点删除没反应，点返回才弹」根因）：二步确认全改应用内弹窗
+import { requestUserConfirm } from '@/lib/ios/web-agent';
 import { AvatarImg } from './bubbles';
 import { useLocalToast, LocalToast } from '@/components/apps/page-toast';
 import { listContactsFor } from '@/lib/ios/contacts-store';
@@ -134,7 +136,8 @@ export function RequestsPage({ onBack, onOpenChat }: { onBack: () => void; onOpe
         {incoming.length === 0 && <div className="bg-white py-6 text-center text-[13px] text-neutral-400 dark:bg-[#1C1C1E]">暂无新申请</div>}
         {incoming.map((r) => (
           <div key={r.id} className="flex items-center gap-3 bg-white px-4 py-3 dark:bg-[#1C1C1E]">
-            <AvatarImg src={r.user.avatar || undefined} name={r.user.nickname} size={46} />
+            {/* v4.9.37 头像跟随平台：displayAvatar（按申请来源 App 兑底槽位链，只设任一 App 头像不再灰剪影） */}
+            <AvatarImg src={r.user.displayAvatar || r.user.avatar || undefined} name={r.user.nickname} size={46} />
             <div className="min-w-0 flex-1">
               <div className="truncate text-[15px] font-medium text-neutral-900 dark:text-neutral-50">{r.user.nickname}</div>
               <div className="truncate text-[11px] text-neutral-400">{r.message || '请求加你为好友'}</div>
@@ -175,7 +178,7 @@ export function RequestsPage({ onBack, onOpenChat }: { onBack: () => void; onOpe
         <div className="px-4 pb-1 pt-4 text-[12px] font-medium text-neutral-400">我发出的申请（{outgoing.length}）</div>
         {outgoing.map((r) => (
           <div key={r.id} className="flex items-center gap-3 bg-white px-4 py-3 dark:bg-[#1C1C1E]">
-            <AvatarImg src={r.user.avatar || undefined} name={r.user.nickname} size={42} />
+            <AvatarImg src={r.user.displayAvatar || r.user.avatar || undefined} name={r.user.nickname} size={42} />
             <div className="min-w-0 flex-1">
               <div className="truncate text-[15px] font-medium text-neutral-900 dark:text-neutral-50">{r.user.nickname}</div>
               <div className="truncate text-[11px] text-neutral-400">等待对方处理</div>
@@ -565,7 +568,13 @@ export function GroupInfoPage({ groupId, onBack, onOpenChat }: { groupId: string
             type="button"
             className="w-full rounded-xl bg-red-50 py-2.5 text-[14px] font-medium text-red-600 dark:bg-red-500/10 dark:text-red-400"
             onClick={async () => {
-              if (!window.confirm(myRole === 'owner' ? '解散群聊后不可恢复，确定解散？' : '确定退出该群？')) return;
+              // v4.9.36 应用内确认弹窗（解散/退群）
+              const okGo = await requestUserConfirm(
+                myRole === 'owner' ? '解散群聊' : '退出群聊',
+                myRole === 'owner' ? '解散群聊后不可恢复，确定解散？' : '确定退出该群？',
+                { confirmText: myRole === 'owner' ? '解散' : '退出', danger: true },
+              );
+              if (!okGo) return;
               try {
                 await onlineApi.groupLeave(groupId);
                 toast(myRole === 'owner' ? '群已解散' : '已退出群聊');
@@ -694,7 +703,13 @@ export function FriendProfilePage({ userId, onBack, onOpenChat }: { userId: stri
             type="button"
             className="mb-2 w-full rounded-xl bg-neutral-50 py-2.5 text-[14px] font-medium text-neutral-600 dark:bg-[#2C2C2E] dark:text-neutral-300"
             onClick={async () => {
-              if (!window.confirm(`拉黑 ${friend.nickname}？TA发消息将被拒收、无法呼叫你/邀请你一起听（好友关系保留，可随时解除）`)) return;
+              // v4.9.36 应用内确认弹窗（拉黑）
+              const okGo = await requestUserConfirm(
+                '加入黑名单',
+                `拉黑 ${friend.nickname}？TA发消息将被拒收、无法呼叫你/邀请你一起听（好友关系保留，可随时解除）`,
+                { confirmText: '拉黑', danger: true },
+              );
+              if (!okGo) return;
               try {
                 await onlineApi.blacklistSet(userId, true);
                 toast('已拉黑（联机朋友 › 黑名单 可解除）');
@@ -710,7 +725,13 @@ export function FriendProfilePage({ userId, onBack, onOpenChat }: { userId: stri
             type="button"
             className="w-full rounded-xl bg-red-50 py-2.5 text-[14px] font-medium text-red-600 dark:bg-red-500/10 dark:text-red-400"
             onClick={async () => {
-              if (!window.confirm(`删除好友 ${friend.nickname}？聊天记录将不再显示`)) return;
+              // v4.9.36 应用内确认弹窗（删除好友——机主令「点删除联系人不出现弹窗」根因修复）
+              const okGo = await requestUserConfirm(
+                '删除联系人',
+                `删除好友 ${friend.nickname}？聊天记录将不再显示`,
+                { confirmText: '删除', danger: true },
+              );
+              if (!okGo) return;
               try {
                 await onlineApi.friendDelete(userId);
                 toast('已删除好友');

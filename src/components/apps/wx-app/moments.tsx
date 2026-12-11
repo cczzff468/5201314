@@ -24,6 +24,7 @@ import { ImageRegenSheet } from '@/components/apps/image-regen-sheet';
 import { LocationPickerPage } from './cards';
 import { WxMoment, WxMomentComment, WxUser, fmtMomentsTime, readImageFile } from './core';
 import { WxAvatar } from './widgets';
+import { requestUserConfirm } from '@/lib/ios/web-agent';
 
 // ---------------- 朋友圈页 ----------------
 
@@ -594,7 +595,9 @@ export function MomentsPage({
   /** 好友朋友圈「恢复默认封面」：清掉 peer 专属背景 → 刷新 cover state */
   const resetPeerCover = async () => {
     if (!peerId) return;
-    if (!window.confirm('确定恢复该好友的默认朋友圈封面？')) return;
+    // v4.9.36 应用内确认弹窗
+    const okGo = await requestUserConfirm('恢复默认封面', '确定恢复该好友的默认朋友圈封面？', { confirmText: '恢复' });
+    if (!okGo) return;
     setCoverBusy(true);
     try {
       await removePeerBg('wx', peerId);
@@ -675,7 +678,7 @@ export function MomentsPage({
             >
               <img
                 src={cover ?? '/wx/moments-cover.png'}
-                alt="朋友圈封面，点击可更换"
+                alt="朋友圈封面"
                 className="absolute inset-0 h-full w-full object-cover"
               />
             </button>
@@ -691,17 +694,11 @@ export function MomentsPage({
             >
               <img
                 src={cover ?? '/wx/moments-cover.png'}
-                alt={`${shownName}的朋友圈封面，点击可更换`}
+                alt={`${shownName}的朋友圈封面`}
                 className="absolute inset-0 h-full w-full object-cover"
               />
-              {/* 47-b 视觉提示徽标：左上角相机图标 + 「点击更换」文案，让用户知道封面可点击上传。
-               *  pointer-events-none 让点击穿透到 button 本身触发文件选择 */}
-              {peerId && (
-                <div className="pointer-events-none absolute left-3 top-3 z-10 flex items-center gap-1 rounded-full bg-black/45 px-2 py-1 backdrop-blur">
-                  <Camera className="h-4 w-4 text-white" strokeWidth={1.8} />
-                  <span className="text-[11px] text-white">点击更换</span>
-                </div>
-              )}
+              {/* v4.9.35 机主令：左上角「点击更换」提示徽标删除（AI 好友/联机好友同此一处）——
+               *  点击换封面功能保留（点封面图即弹相册），只是不再常驻角标 */}
             </button>
           )}
           <div

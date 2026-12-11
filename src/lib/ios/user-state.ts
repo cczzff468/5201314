@@ -105,7 +105,9 @@ function startKeyListener(): void {
     (e) => {
       if (!isEditable(e.target)) return;
       // 可打印键 / 退格 / 回车 / 输入法上屏 = 真打字（Shift/Ctrl 等修饰键不算）
-      if (e.key.length === 1 || e.key === 'Backspace' || e.key === 'Enter' || e.key === 'Process') {
+      // e.key 在部分移动端/输入法事件中可能为 undefined，先取安全副本
+      const key = typeof e.key === 'string' ? e.key : '';
+      if (key.length === 1 || key === 'Backspace' || key === 'Enter' || key === 'Process') {
         keystrokes.push(Date.now());
         if (keystrokes.length > 200) keystrokes = keystrokes.slice(-160);
         tickerDirty = true;

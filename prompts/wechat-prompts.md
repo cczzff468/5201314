@@ -279,13 +279,12 @@ templateOverrides: { 'wx-rich-rules': '{{richRules}}' }
 【名字】${name}
 ```
 
-有差异时（三行）：
+有差异时（一行，v153 机主令精简）：
 
 ```
-【名字】你的真实名字是「${realName}」；软件上显示的「${shownName}」只是昵称，不是真实名字。
-「${realName}」和「${shownName}」都是你，别人用哪个名字叫你都是在叫你；被叫到大名时可以按人设害羞、嫌弃或假装不习惯，但不能不知道、更不能否认「${realName}」就是你自己。
-别人问「你是谁」「你叫什么名字」这类问题时，报你的真实名字「${realName}」（可以顺带说平时大家都叫你「${shownName}」）。
+【名字】你的真实名字是「${realName}」昵称是${shownName}，
 ```
+（旧三行版全部删除，只留一行。）
 
 **身份（persona-identity）**（persona.ts 225–228、393）：
 

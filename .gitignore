@@ -14,3 +14,6 @@ local-channel-history.json
 .zcode-site.json
 .gh-token
 .gh-remote-head
+.zscripts/
+e2e-*.png
+e2e-*.jpg

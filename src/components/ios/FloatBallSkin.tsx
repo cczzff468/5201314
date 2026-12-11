@@ -1653,33 +1653,28 @@ const SCN_AMBIENT_LINES: Record<string, readonly string[]> = {
   idle: [],
 };
 
-/* ---- 耳机道具局部常量（纯视觉）：点缀色与 BallNotes 的 #335C8D/#5FA3D1 呼应，
- *  透明度 ≤0.9 防脏；弧线常量把头带双弧写在一处方便整体调形 ---- */
-const HP_ACCENT = 'rgba(95,163,209,0.85)'; // 头带内侧高光细弧
-const HP_PAD = 'rgba(95,163,209,0.38)'; // 凸出耳垫的软棉填充
-const HP_LOGO = 'rgba(95,163,209,0.88)'; // 耳罩中心 logo 点
-const HP_BAND_OUT = 'M15.5 24 Q50 -1 84.5 24'; // 头带外弧主梁（墨线）
-const HP_BAND_IN = 'M15.5 29.5 Q50 4.5 84.5 29.5'; // 头带内侧弧（外弧整体下移，平行双弧）
+/* ---- 耳机道具局部常量（纯视觉）：v4.9.38 重绘「更像真耳机、更好看」----
+ *  机主令：听歌时的耳机「不像、不好看」——旧版（v4.9.22）在小尺寸上堆了四层微细节
+ *  （光晕/晕底/铰链点/logo 点）涟变成噪点，读不出「耳机」轮廓。新版：**放大到近球宽**
+ *  （真戴在头上而不是贴在眼前），几何收敛为「一根头带弧 + 两只圆润耳罩」的经典轮廓，
+ *  点缀色与 BallNotes 的 #335C8D/#5FA3D1 呼应。 */
+const HP_PAD = 'rgba(95,163,209,0.5)'; // 耳罩内侧耳垫软棉填充
+const HP_BAND = 'M15 35 Q50 1 85 35'; // 头带主弧（顶梁，墨色粗线）
+const HP_BAND_HI = 'M18 30.5 Q50 8 82 30.5'; // 头带内侧高光细弧（金属层次）
 
 /** 耳机道具（MUSIC：戴上耳机跟着一起听；打字/看书时也保留——道具可叠加）。
  *  跟随身体层（在立绘/差分同层内渲染，随呼吸摇摆一起动）。
- *  v4.9.22 造型重制（机主令「精致小耳机」，门控/锚点/节奏零改动）：
- *  - 分层：白色晕底（深色/花色皮肤上保可读）→ 头带层（外弧墨线主梁 + 内侧淡蓝
- *    高光细弧形成金属层次）→ 耳罩层（径向渐变磨砂质感的圆角方形耳罩 + 内侧凸出
- *    耳垫软棉）→ 高光层（顶部铰链小圆点 + 罩面高光弧 + 中心 logo 点）；
- *  - 动效：入场「落下戴上」（自上方掉落 + 低阻尼 spring 轻微过冲回弹）；ambient
- *    改「跟拍点头」（±1.6deg、1.9s 与球身音乐态 bob 同周期）；耳罩后垫模糊
- *    淡蓝椭圆呼吸发光（box-shadow 不适用 SVG，用高斯模糊椭圆替代）；
- *  - 尺寸约束：宿主球仅 38px、耳机占球宽约 37%——线特征不细于 2 个 SVG 单位，
- *    细节靠填充色块而非细线保小尺寸可读；渐变/滤镜 id 用 useId 防多球实例撞 id。 */
+ *  v4.9.38 重绘（机主令「耳机不像、不好看」）：近球宽真戴上头（旧 37% 贴眼前）；
+ *  几何收敛为经典轮廓——墨色头带弧 + 内侧白高光 + 两只圆润竖长耳罩（竖向渐变软塑料壳
+ *  + 内侧耳垫软棉 + 顶部小高光）；去掉光晕/晕底/铰链点/logo 点四层微细节（小尺寸涟成噪点）。
+ *  门控/锚点/入场「落下戴上」+ 跟拍点头节奏零改动；渐变 id 用 useId 防多球实例撞 id。 */
 function HeadphoneProp({ anchors, w }: { anchors: SkinAnchors; w: number }) {
   const [lx, ly] = anchors.eyes[0];
   const [rx, ry] = anchors.eyes[1];
   const cx = (lx + rx) / 2;
   const cy = (ly + ry) / 2;
-  const spanPct = Math.max(rx - lx, 16);
-  const bw = Math.max(30, Math.round((w * (spanPct + 13)) / 100));
-  const bh = Math.round(bw * 0.44);
+  const bw = Math.max(34, Math.round(w * 0.96));
+  const bh = Math.round(bw * 0.46);
   // 渐变/滤镜 id 去掉 useId 自带的冒号等符号，拼进 url(#...) 引用
   const uid = useId().replace(/[^a-zA-Z0-9]/g, '');
   return (
@@ -1687,7 +1682,7 @@ function HeadphoneProp({ anchors, w }: { anchors: SkinAnchors; w: number }) {
       <motion.span
         key="scn-headphone"
         className="pointer-events-none absolute block"
-        style={{ left: `${cx}%`, top: `${cy - 9}%`, width: bw, height: bh, x: '-50%', y: '-50%' }}
+        style={{ left: `${cx}%`, top: `${cy - 13}%`, width: bw, height: bh, x: '-50%', y: '-50%' }}
         /* 入场「落下戴上」：y -135%（38px 球上约 -12px）自上方掉落，
          * 低阻尼 spring 落位时轻微过冲回弹一下再戴稳 */
         initial={{ opacity: 0, y: '-135%', scale: 0.78 }}
@@ -1702,74 +1697,27 @@ function HeadphoneProp({ anchors, w }: { anchors: SkinAnchors; w: number }) {
         }}
         data-testid="scn-headphone"
       >
-        <svg width={bw} height={bh} viewBox="0 0 100 44" fill="none" aria-hidden>
+        <svg width={bw} height={bh} viewBox="0 0 100 46" fill="none" aria-hidden>
           <defs>
-            {/* 耳罩磨砂金属径向渐变（左右罩高光位镜像各一） */}
-            <radialGradient id={`hpCupL${uid}`} cx="0.34" cy="0.26" r="0.95">
-              <stop offset="0" stopColor="#FDFEFF" />
-              <stop offset="0.58" stopColor="#E9EEF4" />
-              <stop offset="1" stopColor="#B6C3D0" />
-            </radialGradient>
-            <radialGradient id={`hpCupR${uid}`} cx="0.66" cy="0.26" r="0.95">
-              <stop offset="0" stopColor="#FDFEFF" />
-              <stop offset="0.58" stopColor="#E9EEF4" />
-              <stop offset="1" stopColor="#B6C3D0" />
-            </radialGradient>
-            {/* 耳罩呼吸光晕的模糊滤镜（SVG 上 box-shadow 不可用，改高斯模糊椭圆） */}
-            <filter id={`hpGlow${uid}`} x="-35%" y="-35%" width="170%" height="170%">
-              <feGaussianBlur stdDeviation="2.8" />
-            </filter>
+            {/* 耳罩竖向渐变（上白下灰的软塑料壳，左右共用） */}
+            <linearGradient id={`hpCup${uid}`} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stopColor="#FFFFFF" />
+              <stop offset="0.6" stopColor="#EAF0F5" />
+              <stop offset="1" stopColor="#B7C4D0" />
+            </linearGradient>
           </defs>
 
-          {/* 0 层：耳罩后淡蓝光晕（峰值 opacity 0.28，1.9s 呼吸与点头/球身 bob 同拍） */}
-          <motion.ellipse
-            cx="11.5"
-            cy="32"
-            rx="8.5"
-            ry="8"
-            fill="#5FA3D1"
-            filter={`url(#hpGlow${uid})`}
-            initial={false}
-            animate={{ opacity: [0.12, 0.28, 0.12] }}
-            transition={{ duration: 1.9, repeat: Infinity, ease: 'easeInOut' }}
-          />
-          <motion.ellipse
-            cx="88.5"
-            cy="32"
-            rx="8.5"
-            ry="8"
-            fill="#5FA3D1"
-            filter={`url(#hpGlow${uid})`}
-            initial={false}
-            animate={{ opacity: [0.12, 0.28, 0.12] }}
-            transition={{ duration: 1.9, repeat: Infinity, ease: 'easeInOut' }}
-          />
+          {/* 头带：墨色粗弧顶梁（两端沉入耳罩）+ 内侧白高光细弧（金属层次） */}
+          <path d={HP_BAND} stroke={GLYPH_INK} strokeWidth="7.6" strokeLinecap="round" fill="none" />
+          <path d={HP_BAND_HI} stroke="rgba(255,255,255,0.9)" strokeWidth="2.4" strokeLinecap="round" fill="none" />
 
-          {/* 1 层：白色晕底——头带晕底 + 耳罩晕底 + 耳垫晕底（深色皮肤上保可读） */}
-          <path d={HP_BAND_OUT} stroke={GLYPH_BACK} strokeWidth="9.5" strokeLinecap="round" fill="none" />
-          <rect x="3.5" y="23.5" width="15" height="16.5" rx="4.8" fill="#FFFFFF" stroke={GLYPH_BACK} strokeWidth="4.4" />
-          <rect x="81.5" y="23.5" width="15" height="16.5" rx="4.8" fill="#FFFFFF" stroke={GLYPH_BACK} strokeWidth="4.4" />
-          <ellipse cx="18.3" cy="33" rx="3.4" ry="5" fill="#FFFFFF" stroke={GLYPH_BACK} strokeWidth="3" />
-          <ellipse cx="81.7" cy="33" rx="3.4" ry="5" fill="#FFFFFF" stroke={GLYPH_BACK} strokeWidth="3" />
-
-          {/* 2 层：头带——外弧墨线主梁 + 内侧淡蓝细弧（平行双弧金属层次，两端沉入耳罩） */}
-          <path d={HP_BAND_OUT} stroke={GLYPH_INK} strokeWidth="4.2" strokeLinecap="round" fill="none" />
-          <path d={HP_BAND_IN} stroke={HP_ACCENT} strokeWidth="2.7" strokeLinecap="round" fill="none" />
-
-          {/* 3 层：耳罩——内侧凸出耳垫软棉先画（垫尖从罩后探出），
-              圆角方形耳罩本体（径向渐变磨砂质感）盖住其根部 */}
-          <ellipse cx="18.3" cy="33" rx="3.4" ry="5" fill={HP_PAD} stroke={GLYPH_INK} strokeWidth="1.8" />
-          <ellipse cx="81.7" cy="33" rx="3.4" ry="5" fill={HP_PAD} stroke={GLYPH_INK} strokeWidth="1.8" />
-          <rect x="3.5" y="23.5" width="15" height="16.5" rx="4.8" fill={`url(#hpCupL${uid})`} stroke={GLYPH_INK} strokeWidth="2.1" />
-          <rect x="81.5" y="23.5" width="15" height="16.5" rx="4.8" fill={`url(#hpCupR${uid})`} stroke={GLYPH_INK} strokeWidth="2.1" />
-
-          {/* 4 层：高光细节——顶部铰链小圆点（梁与罩的枢轴）+ 罩面高光弧 + 中心 logo 点 */}
-          <circle cx="15.5" cy="23.9" r="1.7" fill={GLYPH_INK} />
-          <circle cx="84.5" cy="23.9" r="1.7" fill={GLYPH_INK} />
-          <path d="M7 28.5 Q10 25.5 13.5 26.8" stroke="rgba(255,255,255,0.92)" strokeWidth="1.9" strokeLinecap="round" fill="none" />
-          <path d="M93 28.5 Q90 25.5 86.5 26.8" stroke="rgba(255,255,255,0.92)" strokeWidth="1.9" strokeLinecap="round" fill="none" />
-          <circle cx="11" cy="33.2" r="1.7" fill={HP_LOGO} />
-          <circle cx="89" cy="33.2" r="1.7" fill={HP_LOGO} />
+          {/* 耳罩：圆润竖长壳（近球宽后每只 ~6px，轮廓清晰）+ 内侧耳垫软棉 + 顶部小高光 */}
+          <rect x="3.2" y="21" width="17" height="21" rx="6.6" fill={`url(#hpCup${uid})`} stroke={GLYPH_INK} strokeWidth="2.4" />
+          <rect x="79.8" y="21" width="17" height="21" rx="6.6" fill={`url(#hpCup${uid})`} stroke={GLYPH_INK} strokeWidth="2.4" />
+          <rect x="11.6" y="25" width="7.2" height="13" rx="3.6" fill={HP_PAD} />
+          <rect x="81.2" y="25" width="7.2" height="13" rx="3.6" fill={HP_PAD} />
+          <path d="M6.2 26.5 Q9.5 24 12.8 25.2" stroke="rgba(255,255,255,0.95)" strokeWidth="1.8" strokeLinecap="round" fill="none" />
+          <path d="M93.8 26.5 Q90.5 24 87.2 25.2" stroke="rgba(255,255,255,0.95)" strokeWidth="1.8" strokeLinecap="round" fill="none" />
         </svg>
       </motion.span>
     </AnimatePresence>

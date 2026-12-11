@@ -4,6 +4,67 @@
 
 ---
 
+Task ID: 154
+Agent: 主控 Agent（Z.ai Code）
+Task: v4.9.31 机主令四件套：群聊长按菜单与普通联系人一致（置顶/不显示/删除，AI 群+联机群）+ 登录界面「名字变账号」两段文案删除 + 邀请码「显示可用却注册失败」排查加固 + 邮箱发信应用内配置（堵任何人改任何人的密码漏洞）；与并行会话 v152/v153 远程变基合并（本版顺延 4.9.31）
+
+Work Log:
+- 【群聊长按菜单（机主令「群聊长按没有置顶聊天/不显示该聊天/删除该聊天，让群聊也跟普通联系人一样，无论 AI 群聊还是联机群聊」）】
+  - wx-app/main.tsx：本地 AI 群会话行原本「无长按菜单」（代码注释明写）——ctx 状态改可携带 ContactRecord 或 ChatGroup，群行挂上 480ms 长按 → 同款竖向四项菜单（标为未读/置顶该聊天/不显示该聊天/删除该聊天）；群行键 group:<gid> 与联系人 id 同用 chat-flags/未读/隐藏设施，置顶灰底/未读角标/免打扰全复用；删除该聊天=清空群消息（saveGroupMsgs(gid,[])）+隐藏+清 flags/未读（群本体保留，可从群列表再进）；联机群会话行走 row.online 分支本就有菜单（v146），顺带补长按后 suppressClick 拦截（旧版长按弹菜单后紧随的 click 会误进会话）。
+  - lib/ios/groups.ts：saveGroupMsgs 落新消息时自动从 LS 隐藏列表移除该群行（unhideGroupRow，微信「不显示后来消息自动恢复」同款语义；accLs 按 App 账号作用域，wx-chat-hidden/qq-chat-hidden 两键）。
+  - wx main 两个恢复补口：消息 tick（未读/流收尾）时重读隐藏列表 + 任意子页（群聊页/群列表/联机群/聊天页）返回时重读——群新消息落库即从 LS 移除隐藏，重读后行当场回列表（实测：隐藏→群列表进群发消息→返回，行恢复）。
+  - qq-app/pages.tsx：QQ 群长按菜单升级——旧版三项（置顶/标为未读/移除会话=只隐藏不清记录）；新增「不显示」（只隐藏保留记录）与真「删除」（清空群消息+隐藏，与联系人删除同口径）；群行过滤改纯隐藏语义（旧版 hidden+无消息 过滤与「不显示」冲突）；msgTick 重读隐藏列表同款补口（QQ MessagesPage 路由切页重挂载天然重读 LS）。
+- 【登录界面（机主令「把名字变成账号；『输入账号（邮箱或用户名）』『登录后显示名字』删除；再美化」）】AuthScreens.tsx：登录/忘记密码视图卡顶从「名字主行+账号小字」两行改为只留一行账号实时预览（输入账号/邮箱实时跟随，加粗居中）；空态显示拉宽字距的灰字「账号」占位（代替「输入账号（邮箱或用户名）」），「登录后显示名字」行整体删除；注册视图保持名字主行+账号辅助行（创建期名字优先，机主未点名）。VLM 目检：空态「账 号」居中灰字、输入后邮箱加粗上屏、无文字重叠、灰白极简风协调。
+- 【邀请码（机主令「生成的邀请码上面显示可使用，用的时候提示无效或已被使用」）】curl+browser 实测本沙箱全链路注册成功（明文/小写/全角三种输入都过）——dev.log 实证用户两次失败请求是「库里查无此码」（码不在当前库）；排查加固四件：①注册输入归一化 normalizeInviteCodeInput（全角字母数字→半角、各式破折号→'-'、剔空白/零宽字符——手机输入法常吐全角字符）②错误拆分（「邀请码不存在：请核对输入，或让管理员在审核 App 确认该码是否生成过」vs「该邀请码已被使用（单次有效），请向管理员申请新邀请码」不再合并难排查）③生成查重改 lower() 大小写不敏感（旧版 findUnique 大小写敏感，理论上能生成仅大小写不同的两个码，注册 lower() 查找会命中错的那条——幽灵 bug 根治）④审核 App 邀请码列表切 tab 自动重拉对账（另一端用掉/新生成的码不再显示过期状态）+ 复制按钮 execCommand 兜底（沙箱预览 iframe clipboard API 可能被拒）。
+- 【邮箱发信（机主令「开发模式·服务器未配置邮箱发信，这个配置上邮箱发信，不然所有人都能修改别人的密码」）】
+  - mailer.ts 重制：发件配置双来源——①审核 App › 邮箱发信（超管应用内配置，存 AppConfig 表 smtpUser/smtpAuthCode，15s 缓存+保存即失效）②环境变量 QQ_SMTP_USER/QQ_SMTP_AUTH_CODE 兜底（.env 注释示例补充）；应用内配置优先。
+  - 安全加固（核心）：sendCodeOrDev 按用途分策略——register 保留开发回显（新账号无既有账号风险）；login/reset 未配置时直接抛错拒绝不再回显验证码（旧版回显=任何人凭对方邮箱拿验证码登录/重置，接管任意账号——机主令点名的漏洞）；login/reset 两路由删死代码 devCode 分支。
+  - 新 API /api/admin/smtp（仅超管）：GET 查状态（授权码绝不回传）+ POST 保存（QQ 邮箱格式+授权码 8~32 位校验）/清除/发送测试邮件（向发件账号自己发测试信验证授权码）。
+  - 审核 App 新增第四 tab「邮箱发信」（仅超管）：状态卡（已启用=绿信封+发件账号+来源标注+测试/清除钮；未配置=琥珀警示+「验证码登录/重置密码暂不可用」说明）+ 配置表单（发件账号预填+授权码眼睛显隐+保存后清空不留表单）+ 授权码获取路径指引。
+  - DevCodeHint 文案更新（配置入口改指 审核 App › 邮箱发信；复制兜底同邀审核 App）。
+- 【验证】tsc 全量 69 错=存量基线零新增（改动 10 文件 0 错）；eslint 改动文件 0 输出（listen-page/IslandNotification 4 条为存量基线）；agent-browser 全链路实测：①注册邀请码账号（明文 COVE-zfsU-njso）→ super_admin 提升 → 审核四 tab（SMTP 状态卡/保存格式校验/保存生效/清除复位实测过）②微信建群（注入联系人+发起群聊）→ 群行长按四项菜单弹出 → 标为未读角标=1 → 置顶灰底居首 → 不显示行消失+toast → 群列表再进发消息行自动恢复 → 删除行消失+群消息清零（IndexedDB 实证 0 条）③登录界面空态/输入态 VLM 目检 ④验证码登录未配置拒绝文案实测（「服务器尚未配置邮箱发信，验证码登录暂不可用…」）⑤邀请码不存在/已被使用/全角输入三种 API 实测；测试数据全清（测试账号删除/邀请码复位/验证码清空/SMTP 行清除）。
+- 【变基合并】推送时发现远程已被并行会话推到 v4.9.30（v152 审核App根治 + v153 两轮）——本会话改动以文件级挑选干净叠在其上（11 个代码文件双方基线一致零冲突），版本顺延 4.9.31 / versionCode 121，worklog/app-version 手工合并（Task 154）。
+- [commit] feat(v154)
+
+Stage Summary:
+v4.9.31 四件全落地：群聊长按菜单（WX AI 群四项同款+QQ 群补不显示/真删除+联机群 click 拦截，新消息自动恢复语义与微信一致）、登录界面名字变账号两段文案删除、邀请码归一化+错误拆分+大小写不敏感查重+列表自动对账、邮箱发信应用内配置（超管四 tab）+login/reset 未配置拒绝（堵改密码漏洞）。与并行会话 v152/v153 变基合并，APP_VERSION=4.9.31 / versionCode 121。
+
+---
+
+Task ID: 153
+Agent: 主控 Agent（Z.ai Code）
+Task: v4.9.30 机主令四件——提示词名字段精简一行 + 世界书条目标签删除 + 来电弹窗显示备注 + 主动消息单行多句拆条
+
+Work Log:
+- 【提示词·名字段精简（机主令原文「只要这一段：你的真实名字是X昵称是Y」）】persona.ts nameLines 三行版删成一行：`【名字】你的真实名字是「X」昵称是Y，`——「软件上显示的只是昵称」「都是你/被叫到大名」「被问报真名」三行全删。单测：谢序安/恶魔场景输出与机主给的格式逐字一致；三份 prompts 归档文档（qq/wechat/system-other）同步改写；prompt-entries 注册表 desc「三行版」→「v153 精简版」。
+- 【世界书标签删除（机主令「只删除标签就好了」）】soul-rules-texts.ts SOUL_TEXT_BE_YOURSELF 七个标签全删：「世界书-先做自己，再做恋人 V3」「条目一【你不是演员，你就是你】」「条目二【自我人格备忘录】」「条目三【别在聊天中弄丢自己】」「条目四【情绪不是单曲循环】」「条目五【不要每句话都扯到爱】」「条目六【聊天是有呼吸感的】」——六个条目的正文原样保留（锚点字符级校验：This is not roleplay/You are yourself/…全在），只去掉标签行。
+- 【来电弹窗显示备注（机主令「不显示备注显示昵称」）】根因①微信侧 displayNameOf(peer) 漏传 app 参数——读不到微信槽位备注（remarks.wx）直接回退昵称；②QQ 侧更直接用 peer.name（备注/昵称全不读）。修复六处快照+两处会话：wx chat-page 语音/视频两处 triggerIncomingCall 换 displayNameOf(peer,'wx')；qq chat-page 两处换 displayNameOf(peer,'qq')；信息 App chat.tsx 来电与未接记录 displayNameOf(contact,'sms')；主动来电 proactive-call.ts 两处（decision/拉黑直拨）换 displayNameOf（全局口径，电话无槽位）+未接记录 displayName 同口径；wx/qq startGlobalCall 的 session.name（通话全屏页显示）同步换槽位备注名——prompt 侧恒用 peer.name 真名不受影响。单测七场景全过（wx 槽/QQ 槽/sms 槽/全局回退/清除回退昵称/无备注昵称/电话全局口径）。
+- 【主动消息分段（机主令「该分段的没有分段」——最后一行七八句话挤一个气泡）】根因：proactive-msg.ts 两处拆条只按 \n 切行，模型把多句用空格挤进最后一行时整行进一个大气泡（v53 规格「单行长文=整条一个气泡」的副作用）。修复：新增 splitBySentenceSafe——每行再过 splitReplySegments(multi)（与聊天回复同一套：句末标点/&&& 切句+动作描写独立成条+空格墙/逗号墙兜底+碎片并回），generateProactiveTexts（五类触发共用）与 fireProactive 自主决策路径两处接入；「在干嘛」等短句无边界绝不误拆。单测机主案例原文（空格墙 7 句）拆出 8 条气泡、标点版拆 4 条、「在干嘛」1 条不误拆。
+- 【验证】bun 单测 3 组全过（名字段输出/soul 标签+内容锚点/displayName 七场景）；机主案例分段单测 8/4/1 条；UI 冒烟解锁+零页面错误；dev 热载编译零错误（内存 3G 不足全量 tsc 被 OOM kill——用 dev server 编译+单测+冒烟替代验证链路）。
+- 【版本】bump 4.9.30（versionCode 120 不动）+ 发布说明四条。
+
+Stage Summary:
+v4.9.30 机主令四件全落地：人设名字段精简一行（真名+昵称，三行旧文案全删）、世界书七个条目标签删净（内容零损失）、来电弹窗全链路显示备注（微信/QQ/信息/主动来电+通话全屏页，App 槽位→全局→昵称→真名；六处快照两处会话）、主动消息单行多句拆条（与聊天回复同口径句界+空格墙兜底，机主案例 7 句大气泡拆 8 条）。
+
+---
+
+Task ID: 152
+Agent: 主控 Agent（Z.ai Code）
+Task: v4.9.29 审核 App「任何操作都操作失败」根治 + 全面复检
+
+Work Log:
+- 【症状】机主反馈：审核 App 里点任何按钮（通过审核/生成邀请码/设撤管理员）都弹「操作失败」。
+- 【根因】SQLite 错误码 1032（SQLITE_READONLY_DBMOVED）：git pull/rebase 会整体替换被跟踪的 db/custom.db 文件，运行中的 dev 服务器仍握着旧文件句柄——写库全部 500 空响应（前端统一显示「操作失败」），读库正常所以列表能显示、操作全废。日志实锤：POST /api/admin/role 500、POST /api/admin/invites/generate 500、/api/backup 500（profile create failed），全部 "attempt to write a readonly database"。GET 类接口（pending/invites/users 列表）正常返回——与「看得到列表、点按钮全失败」的症状完全吻合。
+- 【根治】运行库迁出 git 管辖范围：DATABASE_URL 指向 /home/z/my-project/db/custom.db（沙箱回收后仍保留的持久位置，上一版会话已初始化该库）。从此 git pull/push 只动代码与仓库内 db 种子副本，永远碰不到运行库——同类「拉取代码后预览全坏」的事故不再复发。验证运行进程 /proc/<pid>/fd 实际打开的正是外部库文件。
+- 【数据恢复】沙箱回收清空了 repo 目录：重新克隆最新代码（v151）+ bun install + prisma generate/db push（schema 已同步零变更）+ 恢复 28 账号库（超管/林小满/陈屿等真实联机用户齐全，比 GitHub 上的 13 账号旧库新）。
+- 【复检全绿】①API 层：登录/待审核列表/邀请码列表/用户列表/生成邀请码(3码)/设管理员/取消管理员/通过审核(造 pending 测试号→approve→列表清空)/新用户 online sync(profile+searchCode 正常创建，即之前 500 的路径)全部 200；测试数据已清理。②UI 层（Playwright e2e-v152-review.mjs）：解锁→翻到第 4 页→审核图标→三 Tab 渲染→邀请码一键批量生成（列表 17→27 行，写库操作实测成功）→用户管理列表→待审核空态→零页面错误，12/12 PASS。③tsc 69 错=基线零新增；dev.log 无页面错误。
+- 【版本】bump 4.9.29（versionCode 120 不动）+ 发布说明两条。
+
+Stage Summary:
+v4.9.29 审核 App 操作失败根治：根因是 git 替换运行中的 SQLite 文件导致写库全部 SQLITE_READONLY 500；运行库迁至 git 管不到的持久位置（沙箱回收也保留），拉取推送永不再碰坏数据；28 账号库恢复；审核全链路（API 9 项 + UI 12 项）与联机资料创建全部实测通过。
+
+---
+
 Task ID: 151
 Agent: 主控 Agent（Z.ai Code）
 Task: v4.9.28 悬浮球两件遗漏收尾（阅读翻页道具书删除 + 打字小键盘重制）+ v149 版本号补登（worklog 已写 bump 4.9.26 但 app-version.ts 实际未改，本轮补上；与并行会话 Task 150 的 4.9.27 变基合并，本版顺延 4.9.28）
@@ -5364,3 +5425,17 @@ Task: 「联机好友改了备注显示的好慢，朋友圈不显示备注只�
 - 【服务端】moments 组装 likes 带 userId/comments 带 authorId；群转账 payload 带 toUserId（「待你收款」判定）；群消息 mentionIds 显式提及（展示名可能是备注，按昵称匹配会漏）；WxGroupMsg 类型/normalizeMsg 透传 oid/ocid（服务端消息/卡片 id，镜像路由用）
 - [验证] tsc 改动文件 0 新增错误（基线存量不变）；eslint 改动文件 0 错误（listen-page 3 条条件 hook 为基线遗留）；scripts/e2e-v147.mjs 33 PASS / 0 FAIL：API（点赞带 userId/评论带 authorId、建群真人+AI、mentionIds、AI 任务派发归属人、群转账 toUserId+B 收款、拼手气 mode/count 进 payload+B 抢一份+领取明细同步）；UI 微信（会话列表群行+备注、联机群进同一 WxGroupChatPage（wx-groupchat-info）、既有消息/提及消息/转账卡渲染、群语音入口、统一页发消息上屏（服务端回执→镜像）、单聊页标题备注、朋友圈作者备注、来电横幅备注、无 pageerror）；UI QQ（会话列表群行、同一 QqGroupChatPage、既有消息、无 pageerror）；VLM 目检五图（群页顶栏电话+···/群主徽标/转账卡已收款/拼手气 1/2 进度/AI 回复贴纸、朋友圈作者=备注+赞评、来电横幅备注+三按钮、QQ 群页转账红包卡与功能栏）；测试数据全部清理
 - [commit] feat(v147)
+
+## v4.9.38（机主令：一起听双向同步 + 真实距离授权 + 头像实时跟随 + 列表不再多一起听 + QQ返回主界面 + 悬浮球耳机）
+
+Task: 「联机好友一起听：对方换头像我们这边立马显示；对方换歌/前进后退/关闭打开歌曲我们跟随，我们操作对方也跟随；距离按真实距离，加授权弹窗双方都授权才可以；和联机好友一起听时微信QQ列表不要多出来一个一起听；QQAPP点击左上角头像名字返回主界面；悬浮球听歌耳机不像不好看；（问）聊天/听歌记录存哪里、1000人够不够用；（问）联机打电话 5-6 人一起打 1000 用户容量够不够」。
+
+- 【一起听双向同步（机主令「谁操作都跟随」）】listen-sync 新增音乐库订阅上报：订阅 useMusic——换歌（换瞬间进度还是旧歌的 → 延 600ms 等归零再报，对端跟随的锚点才是新歌真实位置）/播放暂停/拖进度（>2.5s 跳变）即 force 上报，自然推进不报；应用对端推送态后的 2.6s 回声抑制窗（applyRoomState 打 __listenApplyingAt 戳，防 A→B→A 自激）。播放器任意入口（唱片页按钮/聊天态/锁屏）操作都生效——旧版只有 host 心跳+手点按钮上报，播放器自己的下一首/暂停对端毫无反应（本轮根修）。
+- 【真实距离（机主令「按真实的距离 + 授权弹窗 + 双方都授权才可以」）】schema：OnlineProfile 增 lat/lng/locSharedAt（db push）；profile PATCH 收 locShared+坐标（精度钳 ~1km 防泄露精确位置，locShared:false 撤回清空）；friends GET/sync 序列化 lat/lng/locShared；deriveOnlineSession：双方都授权 → haversine 真实公里数（Math.max(1, round)），任一方未授权 → distanceKm=null + online.loc 状态（both/me/peer/none）；播放器头部：both=真实公里数（联机不可自定义距离）、me=「已授权·等对方开启」、peer/none=「点击授权·显示真实距离」；LocationAuthSheet 授权弹窗（进会话自动弹一次/每房间一次，点距离文案可再开）：浏览器定位 → PATCH 档案 → 本机 me 即时更新；AI 会话虚构距离+自定义距离照旧不受影响。
+- 【头像实时跟随（机主令「对方换头像我们这边立马显示」）】online-core 新增 broadcastProfileUpdated：profile PATCH 任一字段（头像/槽位/昵称/位置）变更后 push 'frnd' 给全部好友 → 对端 store 'frnd' 监听 refreshAll → 好友列表刷新 → together 桥接（订阅扩到 me 变化）重派生会话 → 一起听双头像/会话列表头像即时跟随（旧版只能等 12s 轮询甚至更久）。
+- 【列表不再多出「一起听」（机主令）】useOnlineEmbed 删除 listen 房间会话行投影——一起听进行中微信/QQ 列表不再多一行「一起听」（聊天在音乐 App 播放器里；邀请卡/接受回执仍落好友单聊会话可点入跳播放器）；unreadTotal 排除 l: 前缀（防「有未读点不到」幽灵角标）。
+- 【QQ 返回主界面（机主令「点击左上角的头像名字返回主界面」）】QQ 消息页顶栏 onAvatar=closeApp（退出 QQ 回手机主屏幕）；QqHeader 标题（名字）与头像同走 onAvatar（点头像或名字都退）；联系人/动态页头像仍开个人资料抽屉（入口保留）。
+- 【悬浮球耳机重绘（机主令「不像、不好看」）】HeadphoneProp v4.9.38 重制：bw 从球宽 ~37% 提到 ~96%（真戴头上而不是贴眼前）、viewBox 100×46；几何收敛为经典耳机轮廓——墨色粗头带弧 + 内侧白高光细弧 + 两只圆润竖长耳罩（竖向渐变软塑料壳 + 内侧耳垫软棉 + 顶部小高光）；删掉光晕/白晕底/铰链点/logo 点四层微细节（小尺寸涟成噪点）；锚点 top 从 cy-9% 调 cy-13% 配合放大；入场「落下戴上」+跟拍点头动效零改动。
+- [验证] tsc 全量 82 错误=存量基线零新增（改动文件 0 新增）；eslint 改动文件 0 错误；.zscripts/e2e-v438.ts 10 PASS / 0 FAIL（A 授权位置→B sync 好友带坐标、A 邀 B 听→B 接受、B 非 host 换歌→A 侧房间跟随、A 换歌→B 侧跟随、B 授权→A 侧坐标可见、房间消息入库、B 离开房间结束、A 撤回授权清空；测试数据清理）；双浏览器会话（e2e666×v66机主 真实 cookie）实测：真机 UI 邀请一起听→自动进播放器一起听界面（双头像+耳机线）→授权弹窗自动弹→stub 定位授权→「已授权·等对方开启」→B 侧 PATCH 北京坐标→A 头部 1 个刷新周期内显示「相距 1067 公里」（上海↔北京 haversine 实算）；A 点下一首→房间切笑止千万（订阅上报）；B curl state 切回→A 播放器跟随切回（进度 0:11 对齐）；A 暂停→房间 isPlaying=false；B 改头像→A 一起听头部头像即时换新；QQ 建本地号后消息页点头像→回手机主屏幕；QQ 列表（一起听进行中）只有 v66机主 行（预览 [一起听] ロックスター様）无单独「一起听」行；主屏悬浮球听歌戴上新耳机（VLM 目检：头带弧+双侧耳罩「比例协调、像真实头戴式耳机」）；双会话零 pageerror、dev.log 重启后零新错误（旧 PrismaClientValidationError 为重启前旧 client 残留日志）。
+- [commit] feat(v210)
+

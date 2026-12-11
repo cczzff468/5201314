@@ -221,18 +221,28 @@ export function mapOnlineToWx(m: OnlineMsg, myUserId: string): WxMsg {
           songId: num(m.payload.songId),
         },
       };
-    case 'listeninvite':
+    case 'listeninvite': {
+      // v4.9.37 联机一起听卡片：待接受 → 点击卡片=接受并进音乐 App；已接受/回执卡 → 点击进一起听界面。
+      // 回执卡（receiptOf=peer）按 AI 同意卡渲染（agree=「已同意一起听」）；邀请卡带待接受标记。
+      const p = m.payload as { status?: string; roomId?: string; receiptOf?: string };
+      const receipt = p.receiptOf === 'peer';
       return {
         ...base,
-        content: `[邀请一起听]《${str(m.payload.songName) ?? '歌'}》${str(m.payload.artist) ?? ''}`.trim(),
+        content: receipt
+          ? `[已同意一起听]《${str(m.payload.songName) ?? '歌'}》`.trim()
+          : `[邀请一起听]《${str(m.payload.songName) ?? '歌'}》${str(m.payload.artist) ?? ''}`.trim(),
         kind: 'song',
         song: {
           name: str(m.payload.songName) ?? '一起听',
           artist: str(m.payload.artist) ?? '',
           cover: str(m.payload.cover),
-          inviteDone: true,
+          inviteDone: !receipt,
+          agree: receipt || p.status === 'accepted' ? true : undefined,
+          listenRoomId: str(p.roomId) || undefined,
+          listenPending: !receipt && p.status === 'pending',
         },
       };
+    }
     case 'system':
       return { ...base, content: '', kind: 'sys', sys: { text: m.content, op: true } };
     case 'forumcard':

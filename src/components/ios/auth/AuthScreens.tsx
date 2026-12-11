@@ -27,8 +27,11 @@
  *   · 忘记密码：QQ邮箱 → 验证码（旁挂获取按钮）→ 新密码 → 确认新密码
  *     ——重置成功后旧密码立即报废，下次用新密码登录
  *   · 所有密码框带眼睛图标切换明文/密文
- *   · SMTP 未配置（授权码未填）时验证码开发回显：直接显示在表单里方便调试，
- *     机主填入 QQ_SMTP_AUTH_CODE 后自动切换为真实邮件发送
+ *   · v4.9.31：验证码全部真实邮件发送（内置 QQ 邮箱 SMTP，见 lib/auth/mailer.ts）——
+ *     开发回显卡片已随「未配置」分支一并删除
+ *   · v4.9.29 机主令「把名字变成账号」：登录/忘记密码视图卡顶只留一行账号实时预览
+ *     （空态灰字「账号」占位；「输入账号（邮箱或用户名）」「登录后显示名字」两段文案删除）；
+ *     注册视图保持名字主行 + 账号辅助行
  * - PendingReviewScreen：待审核强制拦截页——仅展示「管理员正在审核，请稍后」，
  *   无任何聊天/设置/功能入口；每 30 秒静默轮询会话，审核通过后自动解锁。
  *
@@ -39,17 +42,14 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import {
   Camera,
   ChevronLeft,
-  Copy,
   Eye,
   EyeOff,
-  FlaskConical,
   Hourglass,
   KeyRound,
   Loader2,
   LogIn,
   Mail,
   MessageCircleHeart,
-  PenLine,
   Ticket,
   User,
   UserPlus,
@@ -66,6 +66,15 @@ import { fileToAvatarDataUrl } from '@/lib/ios/avatar-upload';
 /** 分段控制器（v4.9.22 机主令「再美化」：主 segment 改现代胶囊式——选中项浅色胶囊底
  *  + 文字加粗、未选灰，旧底部粗指示线退役，胶囊经 framer-motion layout 在两项间滑动；
  *  次级 tab 仍保留小字细线，维持主/次双层级不至于「两行选项卡长得一样」） */
+// v4.9.34 客户端密码强度预检（与服务端 checkPasswordStrength 同口径：至少两类字符）
+// 返回错误文案；通过返回 null。服务端仍是最终防线，这里只是提前反馈不挫败提交后再改。
+function pwWeak(pw: string): string | null {
+  if (pw.length < 6) return '密码长度需至少 6 位';
+  const classes = [/[a-zA-Z]/.test(pw), /[0-9]/.test(pw), /[^a-zA-Z0-9]/.test(pw)].filter(Boolean).length;
+  if (classes < 2) return '密码需同时包含字母和数字（或符号）——纯数字/纯字母容易被猜到';
+  return null;
+}
+
 function Segment<T extends string>({
   value,
   onChange,
@@ -206,53 +215,6 @@ function SendCodeButton({ countdown, onClick, busy }: { countdown: number; onCli
   );
 }
 
-/** SMTP 未配置时的开发回显卡片（v4.9.20 改版：机主问「这是怎么回事」——
- *  从琥珀色警示条改为灰白说明卡：一句说清「服务器未配置邮箱发信，验证码直接显示」，
- *  验证码大字 + 一键填入 / 复制两个实用按钮；配置授权码后此卡自动消失） */
-function DevCodeHint({ code, onFill }: { code: string; onFill: () => void }) {
-  const [copied, setCopied] = useState(false);
-  const copy = () => {
-    void navigator.clipboard.writeText(code).then(() => {
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1600);
-    }).catch(() => {});
-  };
-  return (
-    <div className="rounded-[14px] border border-black/[0.08] bg-black/[0.03] px-3.5 py-2.5 dark:border-white/10 dark:bg-white/[0.05]">
-      <p className="flex items-center gap-1 text-[11px] font-medium text-black/55 dark:text-white/55">
-        <FlaskConical className="h-3.5 w-3.5" />
-        开发模式 · 服务器未配置邮箱发信，验证码直接显示
-      </p>
-      <div className="mt-1 flex items-center justify-between gap-2">
-        <span className="font-mono text-[17px] font-bold leading-none tracking-[0.26em] text-black dark:text-white">
-          {code}
-        </span>
-        <span className="flex shrink-0 items-center gap-1.5">
-          <button
-            type="button"
-            onClick={onFill}
-            className="flex items-center gap-1 rounded-full bg-black/[0.07] px-2.5 py-1 text-[11px] font-semibold text-black/70 transition-colors active:bg-black/15 dark:bg-white/12 dark:text-white/80 dark:active:bg-white/22"
-          >
-            <PenLine className="h-3 w-3" />
-            填入
-          </button>
-          <button
-            type="button"
-            onClick={copy}
-            className="flex items-center gap-1 rounded-full bg-black/[0.07] px-2.5 py-1 text-[11px] font-semibold text-black/70 transition-colors active:bg-black/15 dark:bg-white/12 dark:text-white/80 dark:active:bg-white/22"
-          >
-            {copied ? <Eye className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-            {copied ? '已复制' : '复制'}
-          </button>
-        </span>
-      </div>
-      <p className="mt-1 text-[10.5px] leading-relaxed text-black/40 dark:text-white/40">
-        管理员配置 QQ 邮箱授权码后，验证码将改为邮件发送（10 分钟内有效）
-      </p>
-    </div>
-  );
-}
-
 // ---------------- 登录/注册/忘记密码页 ----------------
 
 type Mode = 'login' | 'register' | 'forgot';
@@ -295,8 +257,6 @@ export default function AuthScreen() {
   const [busy, setBusy] = useState(false);
   const [sending, setSending] = useState(false);
   const [countdown, setCountdown] = useState(0);
-  /** SMTP 未配置时开发回显的验证码（填授权码后不再出现） */
-  const [devCode, setDevCode] = useState('');
 
   // 机主令：账号登录界面加账号名+头像，头像从手机相册上传（注册可传，登录只读展示）
   const profile = useSettings((s) => s.profile);
@@ -329,11 +289,10 @@ export default function AuthScreen() {
     return () => clearTimeout(t);
   }, [countdown]);
 
-  /** 切视图：清错误 + 清开发回显（倒计时保留防刷） */
+  /** 切视图：清错误（倒计时保留防刷） */
   const switchTo = (next: Mode, loginTabNext?: LoginTab, regTabNext?: RegTab) => {
     setMode(next);
     setError('');
-    setDevCode('');
     if (loginTabNext) setLoginTab(loginTabNext);
     if (regTabNext) setRegTab(regTabNext);
   };
@@ -347,17 +306,26 @@ export default function AuthScreen() {
     }
   };
 
+  // v4.9.34 网络失败必须显性化：旧版 call 无 catch——fetch 网络异常（预览域名失效/
+  // 断网/服务重启瞬间）直接穿透，表单「转完圈什么都没发生」，用户误判为「邀请码无效」。
+  // 现在网络失败返回明确话术，且与业务错误（401/400 JSON）严格区分。
   const call = async (url: string, body: Record<string, unknown>): Promise<{ ok: boolean; user?: AuthUser; message?: string }> => {
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    });
+    let res: Response;
+    try {
+      res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(30_000),
+      });
+    } catch {
+      return { ok: false, message: '无法连接服务器：请检查网络；若用的是旧链接/旧入口，请打开最新预览链接重试' };
+    }
     const data = (await res.json().catch(() => ({}))) as { user?: AuthUser; error?: string };
-    return { ok: res.ok, user: data.user, message: data.error || '操作失败，请稍后重试' };
+    return { ok: res.ok, user: data.user, message: data.error || (res.ok ? '' : '操作失败，请稍后重试') };
   };
 
-  // 发送验证码（注册/登录/重置密码共用；SMTP 未配置时开发回显直接显示验证码）
+  // 发送验证码（注册/登录/重置密码共用；v4.9.31 内置 QQ SMTP 永远真实发信）
   const sendCode = async (purpose: 'register' | 'login' | 'reset') => {
     const email = purpose === 'register' ? regEmail : purpose === 'login' ? loginEmail : forgotEmail;
     if (!email.trim()) {
@@ -365,7 +333,6 @@ export default function AuthScreen() {
       return;
     }
     setError('');
-    setDevCode('');
     setSending(true);
     try {
       const url =
@@ -378,22 +345,17 @@ export default function AuthScreen() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: email.trim() }),
+        signal: AbortSignal.timeout(30_000),
       });
-      const data = (await res.json().catch(() => ({}))) as { error?: string; message?: string; devCode?: string };
+      const data = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
       if (res.ok) {
         setCountdown(60);
-        if (data.devCode) {
-          setDevCode(data.devCode);
-          // 开发回显卡自带「填入/复制」+ 原因说明——不再额外弹 toast（曾与卡顶部 tab 视觉重叠）
-        } else {
-          setDevCode('');
-          toast.success(data.message || '验证码已发送，请查收邮件');
-        }
+        toast.success(data.message || '验证码已发送，请查收邮件');
       } else {
         setError(data.error || '验证码发送失败');
       }
     } catch {
-      setError('网络异常，请稍后重试');
+      setError('无法连接服务器：请检查网络；旧链接可能已失效，请打开最新预览链接重试');
     } finally {
       setSending(false);
     }
@@ -443,8 +405,10 @@ export default function AuthScreen() {
       setError('请输入 QQ 邮箱和 6 位验证码');
       return;
     }
-    if (regPassword.length < 6) {
-      setError('密码长度需至少 6 位');
+    // v4.9.34 客户端预检：与服务端同口径，提前反馈不至提交后才报
+    const weak = pwWeak(regPassword);
+    if (weak) {
+      setError(weak);
       return;
     }
     if (regPassword !== regPassword2) {
@@ -477,8 +441,9 @@ export default function AuthScreen() {
       setError('请填写邀请码和 2~20 位名字');
       return;
     }
-    if (invitePassword.length < 6) {
-      setError('密码长度需至少 6 位');
+    const weak = pwWeak(invitePassword);
+    if (weak) {
+      setError(weak);
       return;
     }
     if (invitePassword !== invitePassword2) {
@@ -510,8 +475,9 @@ export default function AuthScreen() {
       setError('请输入 QQ 邮箱和 6 位验证码');
       return;
     }
-    if (newPassword.length < 6) {
-      setError('新密码长度需至少 6 位');
+    const weakNew = pwWeak(newPassword);
+    if (weakNew) {
+      setError(weakNew);
       return;
     }
     if (newPassword !== newPassword2) {
@@ -547,19 +513,19 @@ export default function AuthScreen() {
     }
   };
 
-  // v4.9.21 名字/账号两行（v140 机主令「登录界面把名字变成账号」）：登录/重置视图主行改为
-  // 账号（实时跟随输入刷新），名字降为小字辅助行；注册视图保持名字主行 + 账号小字（创建期名字优先）
-  const loginMain =
+  // v4.9.29 机主令「把名字变成账号」：登录/重置视图卡顶只留一行「账号」实时预览
+  //（空态灰字「账号」占位；「输入账号（邮箱或用户名）」「登录后显示名字」两段文案删除）；
+  // 注册视图保持名字主行 + 账号小字（创建期名字优先）
+  const loginAccountText =
     mode === 'forgot'
-      ? forgotEmail.trim() || '账号 · 注册的 QQ 邮箱'
+      ? forgotEmail.trim()
       : loginTab === 'password'
-        ? account.trim() || '输入账号（邮箱或用户名）'
-        : loginEmail.trim() || '账号 · QQ 邮箱';
-  const loginSub = profile.name || '登录后显示名字';
+        ? account.trim()
+        : loginEmail.trim();
   const displayName =
     mode === 'register'
       ? regName.trim() || inviteName.trim() || '新账号'
-      : loginMain;
+      : loginAccountText;
   const displayAccount =
     mode === 'register'
       ? regTab === 'email'
@@ -567,7 +533,7 @@ export default function AuthScreen() {
         : inviteName.trim()
           ? `将用「${inviteName.trim()}」登录`
           : '注册后以名字登录'
-      : loginSub;
+      : '';
 
   return (
     <div className="relative flex h-full w-full flex-col overflow-y-auto overscroll-none">
@@ -658,14 +624,28 @@ export default function AuthScreen() {
                 )}
               </div>
             )}
-            {/* 名字（昵称）居中主行；账号（登录凭据）小字辅助行——实时跟随输入刷新 */}
+            {/* v4.9.29 机主令「把名字变成账号」：登录/忘记密码视图只留一行账号实时预览
+                （空态灰字「账号」占位；「输入账号（邮箱或用户名）」「登录后显示名字」已删）；
+                注册视图保持名字主行 + 账号辅助行（创建期名字优先） */}
             <div className="mt-2 w-full text-center">
-              <div className="truncate text-[15px] font-semibold leading-tight text-zinc-900 dark:text-white">
-                {displayName}
-              </div>
-              <div className="mt-[3px] truncate text-[11px] leading-tight text-black/40 dark:text-white/40" data-testid="auth-account-preview">
-                {displayAccount}
-              </div>
+              {mode === 'register' ? (
+                <>
+                  <div className="truncate text-[15px] font-semibold leading-tight text-zinc-900 dark:text-white">
+                    {displayName}
+                  </div>
+                  <div className="mt-[3px] truncate text-[11px] leading-tight text-black/40 dark:text-white/40" data-testid="auth-account-preview">
+                    {displayAccount}
+                  </div>
+                </>
+              ) : displayName ? (
+                <div className="truncate text-[15px] font-semibold leading-tight text-zinc-900 dark:text-white" data-testid="auth-account-preview">
+                  {displayName}
+                </div>
+              ) : (
+                <div className="truncate text-[13px] font-medium leading-tight tracking-[0.3em] text-black/30 dark:text-white/30" data-testid="auth-account-preview">
+                  账号
+                </div>
+              )}
             </div>
           </div>
           {/* 名字/账号区与表单区的细分隔线（hairline 渐变，两端淡出更轻盈） */}
@@ -705,7 +685,6 @@ export default function AuthScreen() {
                 />
                 <SendCodeButton countdown={countdown} busy={sending} onClick={() => sendCode('reset')} />
               </div>
-              {devCode && mode === 'forgot' && <DevCodeHint code={devCode} onFill={() => setForgotCode(devCode)} />}
               <PasswordField
                 placeholder="新密码（至少 6 位）"
                 value={newPassword}
@@ -797,7 +776,6 @@ export default function AuthScreen() {
                         />
                         <SendCodeButton countdown={countdown} busy={sending} onClick={() => sendCode('login')} />
                       </div>
-                      {devCode && mode === 'login' && <DevCodeHint code={devCode} onFill={() => setLoginCode(devCode)} />}
                       <PrimaryButton busy={busy} onClick={submitLoginCode}>
                         <LogIn className="h-[18px] w-[18px]" />
                         登录
@@ -860,7 +838,6 @@ export default function AuthScreen() {
                         />
                         <SendCodeButton countdown={countdown} busy={sending} onClick={() => sendCode('register')} />
                       </div>
-                      {devCode && mode === 'register' && regTab === 'email' && <DevCodeHint code={devCode} onFill={() => setRegCode(devCode)} />}
                       <PasswordField
                         placeholder="设置密码（至少 6 位）"
                         value={regPassword}

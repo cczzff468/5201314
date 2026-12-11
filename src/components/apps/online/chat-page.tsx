@@ -12,6 +12,8 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onlineApi } from '@/lib/online/api';
+// v4.9.37 联机一起听统一接受入口（回执卡并入 + 房间入 store → 桥接层切音乐 App）
+import { acceptOnlineTogether } from '@/lib/ios/together-online';
 import { useOnline } from '@/lib/online/store';
 import type { OnlineMsg } from '@/lib/online/types';
 import { directKey, groupKey, listenKey, intimacyOf, platformAvatar } from '@/lib/online/types';
@@ -486,9 +488,8 @@ export function OnlineChatPage({ target, onBack, onOpenGroupInfo, onEnterListen 
         onEnterListen?.(roomId);
       } else if (p.status === 'pending') {
         try {
-          const r = await onlineApi.listenAccept(roomId);
-          // v146 凭据卡即并入（凭据卡 = 我已接受，双方可见；丢帧时由轮询带回）
-          if (r?.receipt) useOnline.getState().appendMsg(r.receipt);
+          // v4.9.37 统一接受入口：回执卡并入 + 房间写回 store（桥接层自动切音乐 App 进一起听界面）
+          await acceptOnlineTogether(roomId);
           onEnterListen?.(roomId);
         } catch (e) {
           toast?.((e as Error).message);

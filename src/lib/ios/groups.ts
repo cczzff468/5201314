@@ -20,6 +20,8 @@
 import { kvDel, kvGet, kvSet } from './idb-kv';
 import { genId, localDB } from './db';
 import { purgeFavoritesForContact } from '../msg-favorites';
+// v4.9.29 群会话「不显示/删除」后新消息自动恢复行（微信同款语义）：隐藏列表按 App 账号作用域存取
+import { accLs } from './accounts';
 // 未读/会话标志内存单例总线（#36）：解散/退群清条目必须走单例 API 同步内存+持久化，
 // 直接改 localStorage 会与单例脱节（单例下次 update 整表写回复活已删条目）。
 // 依赖方向仍是 memory → groups 单向：unread-store/chat-flags 只依赖 react，无反向依赖。
@@ -1291,10 +1293,30 @@ export function loadGroupMsgs(groupId: string): WxGroupMsg[] {
  * 原实现回退 app='wx' 会把 QQ 群尾巴写进 wx-group-msgs:<id> 孤儿键（不可见也不清理）；
  * 消息随群消失是合理语义（解散路径 dissolveGroup 已删真实键），与 pushGroupEvent 的群空判同口径。
  */
+/** v4.9.29 群会话新消息自动恢复「不显示/删除」的行（微信同款语义，与单聊 saveMsgs 对齐）。
+ *  隐藏列表键：wx 群 → wx-chat-hidden / qq 群 → qq-chat-hidden（与两侧会话列表读写同键、
+ *  经 accLs 按 App 当前账号作用域）；群行键格式 group:<gid> 两端一致。 */
+const groupHiddenLsKey = (app: GroupApp) => (app === 'wx' ? 'wx-chat-hidden' : 'qq-chat-hidden');
+
+function unhideGroupRow(app: GroupApp, groupId: string): void {
+  try {
+    const key = `group:${groupId}`;
+    const lsKey = accLs(groupHiddenLsKey(app), app);
+    const raw = window.localStorage.getItem(lsKey);
+    const parsed: unknown = raw ? JSON.parse(raw) : null;
+    if (!Array.isArray(parsed) || !parsed.includes(key)) return;
+    window.localStorage.setItem(lsKey, JSON.stringify(parsed.filter((x) => x !== key)));
+  } catch {
+    // 忽略（损坏的列表不动，恢复不了就保持隐藏——无伤大雅）
+  }
+}
+
 export function saveGroupMsgs(groupId: string, msgs: WxGroupMsg[]): void {
   const g = getGroup(groupId);
   if (!g) return;
   writeJSON(groupMsgsKey(g.app, groupId), msgs);
+  // v4.9.29 新消息落库 → 自动取消该群「不显示/删除」的隐藏（与单聊 saveMsgs 同款微信语义）
+  if (msgs.length > 0) unhideGroupRow(g.app, groupId);
 }
 
 /** 该群最后一条非通知消息（会话列表预览用）；群里只有系统事件时回退显示最近事件文案（预览不空白） */

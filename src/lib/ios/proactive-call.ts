@@ -25,7 +25,7 @@ import { kvGet, kvSet } from './idb-kv';
 // 多账号（Task 40-2d v2）：电话记录归属/读取按电话 App 当前账号；机主身份也按电话账号取
 import { getActiveAccountIdFor } from './accounts';
 import { listContacts, ownerProfileFor } from './contacts-store';
-import { avatarFor } from '@/lib/contacts';
+import { avatarFor, displayNameOf } from '@/lib/contacts';
 import { requestCallFollowup } from './call-followup';
 import { setPendingPhoneAnswer, triggerIncomingCall, useIncomingCall } from './incoming-call';
 import { useGlobalCall } from './global-call';
@@ -427,7 +427,7 @@ async function recordMissedPhoneCall(
   reason: 'declined' | 'timeout'
 ): Promise<void> {
   const contactId = contact.id;
-  const displayName = contact.name || fallbackName;
+  const displayName = displayNameOf(contact) || contact.name || fallbackName;
   // #17 拉黑守卫：用户在「信息」App 拉黑了该角色 → 仍落 call-logs 留历史记录，但 voicemails（AI 留言）不写
   // （避免「我已把你拉黑，你却还在给我语音留言」的体验断裂；call-logs 保留以便用户回看未接来电历史）
   const blockedByUser = loadBlock('sms', contactId).byUser === true;
@@ -792,7 +792,9 @@ async function tickInner(): Promise<void> {
   // 真拨打：落 call 冷却（B5：按连续拒接次数乘惩罚倍率，封顶 24h；接通清零回基准档）
   setCallCooldownWithPenalty(contact.id, nowMs);
   const number = contact.phone || derivePlaceholderNumber(contact.id);
-  const name = contact.name;
+  // v153 来电名字备注优先：displayNameOf（全局备注→昵称→真名；电话 App 无独立备注槽，全局备注优先）——
+  // 旧版直用 contact.name，备注不读（机主反馈「来电弹窗不显示备注」）。prompt 侧仍用 contact.name（真名），不受影响
+  const name = displayNameOf(contact) || contact.name;
   // C3 统一来电守卫：登记本次 AI 来电（聊天标记来电通道拨出前会互查，防贴脸连打）
   markAiCall(contact.id, nowMs);
   const callMedia = decision.media === 'video' ? ('video' as const) : ('voice' as const);
@@ -861,7 +863,8 @@ export function triggerBlockCall(contact: ContactRecord, contextHint: string): b
     // C3 统一来电守卫：叙事直拨同样登记（防与聊天标记来电贴脸连打）
     markAiCall(contact.id);
     const number = contact.phone || derivePlaceholderNumber(contact.id);
-    const name = contact.name;
+    // v153 来电名字备注优先（同 runProactiveCallTick：全局备注→昵称→真名）
+    const name = displayNameOf(contact) || contact.name;
     // C2 通知：页面在后台时提醒这次拉黑事件直拨（前台内部静默跳过）
     // C5：同上不带 target —— 来电全屏层自显（见 runProactiveCallTick 处说明），点击聚焦即可
     void (async () => {
