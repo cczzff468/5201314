@@ -411,7 +411,7 @@ const PAGE2_APP_IDS: AppId[] = ['reminders', 'recorder', 'calendar', 'clock'];
 const PAGE3_APP_IDS: AppId[] = ['music', 'wechat', 'appstore', 'qq', 'memory', 'worldbook', 'meituan', 'couple', 'forum', 'reading'];
 /** 第 4 页 App（v12：拾光小屋独立成页——机主指定；后续新增 App 的默认补位仍从末页往后找空间；
  *  审核App（账号系统管理员后台）也在第 4 页——仅 admin 可见，非 admin 由渲染层过滤） */
-const PAGE4_APP_IDS: AppId[] = ['cottage', 'review'];
+const PAGE4_APP_IDS: AppId[] = ['cottage', 'review', 'jumpjump', 'ddz'];
 /** 其余小组件（默认收起不显示：写入 hidden，需要时从「+」画廊/主题小组件页找回；
  *  网易云小组件自 v6 起默认上屏第 3 页，不再收起；
  *  v9 起 widgets-7 的四个新小组件 iCity/表盘时钟/拍立得也默认收起——用户要求新添加的小组件不显示；

@@ -78,10 +78,14 @@ const TAGLINES: Record<AppId, string> = {
   reading: '免费书源聚合阅读 · AI 伴读',
   mcp: 'MCP 工具控制台 · AI 外接能力',
   review: '账号注册审核与邀请码管理（仅管理员）',
+  jumpjump: '跳一跳小游戏 · 和 AI / 好友一起玩',
+  ddz: '斗地主 · 三人桌 AI 牌友 + 联机匹配',
 };
 
 /** 分类（排行榜副标题 & 搜索关键字） */
 const CATEGORY: Record<AppId, string> = {
+  jumpjump: '游戏',
+  ddz: '游戏',
   photos: '摄影与录像',
   weather: '天气',
   clock: '实用工具',

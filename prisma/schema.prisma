@@ -830,3 +830,55 @@ model OnlineMomentAiTask {
   @@index([momentId])
 }
 
+
+/// ===== v4.9.44 联机游戏房间（跳一跳 / 斗地主）=====
+/// 游戏房间：host 建房邀联机好友 + 拉自己的 AI 角色；匹配队列凑陌生人；
+/// stateJson 承载服务端权威游戏态（斗地主藏牌在服务端，只给本人发手牌；跳一跳只存种子与比分）
+model GameRoom {
+  id         String   @id @default(cuid())
+  /// jumpjump | ddz
+  kind       String
+  /// waiting（大厅攒人）| playing | ended
+  status     String   @default("waiting")
+  hostUserId String
+  /// 跳一跳关卡序列种子（全员同一序列竞速）
+  seed       String   @default("")
+  /// 服务端权威状态 JSON（斗地主：发牌/叫分/出牌/倍数/手牌；跳一跳：空壳）
+  stateJson  String   @default("{}")
+  /// 结算结果 JSON（排名/分数/倍数）
+  resultJson String   @default("{}")
+  /// 匹配陌生人拼的房
+  isMatch    Boolean  @default(false)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @default(now()) @updatedAt
+
+  @@index([status, kind])
+  @@index([hostUserId])
+}
+
+/// 游戏房间成员：user=真实用户；ai=AI 角色（快照载体，ownerUserId 的浏览器负责跑回合）
+model GameMember {
+  id       String   @id @default(cuid())
+  roomId   String
+  /// user 成员：AuthUser.id；ai 成员：ownerUserId 的浏览器代跑
+  userId   String
+  /// user | ai
+  kind     String
+  seat     Int      @default(0)
+  name     String
+  avatar   String   @default("")
+  /// ai 成员：角色快照（persona 七要素）
+  charSnapshot String @default("{}")
+  /// ai 成员：归属用户（谁的浏览器执行 AI 回合 + 记忆写进他的记忆库）
+  ownerUserId  String?
+  /// ai 成员：本地联系人 id（记忆/世界书挂载键）
+  localCharId  String?
+  /// 跳一跳当前分 / 斗地主积分
+  score    Int      @default(0)
+  /// 跳一跳：本局已死（比分定格）；斗地主：已出完
+  finished Boolean  @default(false)
+  joinedAt DateTime @default(now())
+
+  @@index([roomId])
+  @@index([userId])
+}

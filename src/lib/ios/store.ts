@@ -2316,7 +2316,9 @@ export type AppId =
   | 'forum'
   | 'reading'
   | 'mcp'
-  | 'review';
+  | 'review'
+  | 'jumpjump'
+  | 'ddz';
 
 export type AppPhase = 'closed' | 'opening' | 'open' | 'closing';
 

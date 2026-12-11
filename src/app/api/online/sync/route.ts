@@ -12,6 +12,7 @@ import {
   CALL_RING_TIMEOUT_MS, callToJson, directConvKey, ensureProfile, ensureWallet, groupConvKey,
   listenConvKey, listenRoomJson, msgToJson, ok, sweepExpiredCards, sweepStaleListenRooms, sweepStaleCalls, accountsOf, displayAvatarFor,
 } from '@/lib/server/online-core';
+import { gameRoomView } from '@/lib/server/game-core';
 
 export const dynamic = 'force-dynamic';
 
@@ -39,6 +40,18 @@ export async function GET(req: NextRequest): Promise<Response> {
     myRooms.push(...extra);
   }
   for (const r of myRooms) convKeys.push(listenConvKey(r.id));
+
+  // v4.9.44 游戏房间：我进行中的房间 → 聊天会话键（SSE 丢帧兑底）
+  const myGameRoomIds = await db.gameMember.findMany({
+    where: { OR: [{ kind: 'user', userId: user.id }, { kind: 'ai', ownerUserId: user.id }] },
+    select: { roomId: true },
+  });
+  if (myGameRoomIds.length > 0) {
+    const activeGameRooms = await db.gameRoom.findMany({
+      where: { id: { in: myGameRoomIds.map((m) => m.roomId) }, status: { in: ['waiting', 'playing'] } },
+    });
+    for (const gr of activeGameRooms) convKeys.push(`k:${gr.id}`);
+  }
 
   const sinceParam = req.nextUrl.searchParams.get('since');
   let since = sinceParam ? new Date(sinceParam) : new Date(0);
@@ -184,6 +197,23 @@ export async function GET(req: NextRequest): Promise<Response> {
       })()
     : null;
 
+  // v4.9.44 我进行中的游戏房间（个性化视图：斗地主手牌只下发本人/我代跑的 AI）
+  let gameRoom: Record<string, unknown> | null = null;
+  const activeGameRoomRows = await db.gameRoom.findMany({
+    where: { status: { in: ['waiting', 'playing'] } },
+    orderBy: { updatedAt: 'desc' },
+    take: 60,
+  });
+  for (const gr of activeGameRoomRows) {
+    const gm = await db.gameMember.findFirst({
+      where: { roomId: gr.id, OR: [{ kind: 'user', userId: user.id }, { kind: 'ai', ownerUserId: user.id }] },
+    });
+    if (!gm) continue;
+    const gMembers = await db.gameMember.findMany({ where: { roomId: gr.id }, orderBy: { seat: 'asc' } });
+    gameRoom = gameRoomView(gr, gMembers, user.id);
+    break;
+  }
+
   // 我的 AI 回合任务（90s 内未完成）
   const taskDeadline = new Date(Date.now() - 90_000);
   const aiTasks = await db.aiTurnTask.findMany({
@@ -261,6 +291,7 @@ export async function GET(req: NextRequest): Promise<Response> {
     groups,
     wallet: { balance: wallet.balance, lastClaimAt: wallet.lastClaimAt?.toISOString() ?? null },
     listenRoom: room,
+    gameRoom,
     aiTasks: aiTasks.map((t) => ({ id: t.id, groupId: t.groupId, triggerMessageId: t.triggerMsgId })),
     momentTasks: momentTasks.map((t) => ({ id: t.id, momentId: t.momentId })),
     profile: { ...me, account: myAccount },
