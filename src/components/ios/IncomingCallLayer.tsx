@@ -50,6 +50,8 @@ import { useOnline } from '@/lib/online/store';
 import { onlineDisplayName, useRemarksTick } from '@/lib/online/remarks';
 // v4.9.37 来电横幅头像实时跟随（平台槽位链，不再用服务端快照）
 import { platformAvatar } from '@/lib/online/types';
+// v4.9.40 联机真人来电接入系统通知：页面后台时横幅/全屏来电看不见——补系统级提醒
+import { notifyIfHidden } from '@/lib/ios/local-notify';
 
 // iOS 全屏来电页较重，按需加载（无来电不进包）
 const IncomingCallScreen = dynamic(() => Promise.resolve(IncomingCallScreenImpl), { ssr: false });
@@ -186,6 +188,26 @@ export default function IncomingCallLayer() {
     setOnlineStage('big');
     const timer = window.setTimeout(() => setOnlineStage('pill'), 5000);
     return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [onlineRing, onlineCall?.id]);
+  // v4.9.40 联机真人来电系统通知（机主令「把 APP 来电等连接到系统」）：页面后台（切窗口/
+  // 最小化）时灵动岛横幅与全屏来电页都看不见——同一通来电只补一条系统通知（tag 按通话 id 去重），
+  // 点回页面接听；前台静默（notifyIfHidden 自带闸门）
+  useEffect(() => {
+    if (!onlineRing || !onlineCall) return;
+    try {
+      const f = useOnline.getState().friendById(onlineCall.peer.userId);
+      const name = f ? onlineDisplayName(f, f.srcApp === 'qq' ? 'qq' : 'wx') : onlineCall.peer.nickname;
+      const avatar =
+        (f ? platformAvatar(f, f.srcApp === 'qq' ? 'qq' : 'wx') : '') || onlineCall.peer.avatar || '';
+      void notifyIfHidden(
+        '来电',
+        `${name} 打来一通${onlineCall.media === 'video' ? '视频' : '语音'}电话`,
+        { tag: `online-call-${onlineCall.id}`, url: '/', ...(avatar ? { avatar } : {}) },
+      );
+    } catch {
+      /* 通知失败不影响来电本体 */
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [onlineRing, onlineCall?.id]);
   // v147 来电人展示名：好友备注 > 平台槽位昵称 > 档案昵称（横幅不再只显示账号ID）

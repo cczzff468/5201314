@@ -1245,6 +1245,53 @@ export function setLoginAvatarFollowNcm(): void {
   kvSet(LOGIN_AVATAR_PREF_KEY, { mode: 'ncm', local: cur.local } satisfies LoginAvatarPref);
 }
 
+// ---------------- v4.9.40 统一「音乐 App 当前生效头像」（所有一起听 UI 同一口径） ----------------
+
+/** 「我的」页编辑资料覆盖（music-mine-override:{platform}:{uid}；只取头像字段） */
+interface MineOverrideLike {
+  avatar?: string;
+}
+
+function mineOverrideAvatar(platform: 'netease' | 'qq' | 'kugou', uid: string): string {
+  if (!uid) return '';
+  try {
+    const raw = kvGet<MineOverrideLike>(`music-mine-override:${platform}:${uid}`);
+    return (raw && typeof raw === 'object' && typeof raw.avatar === 'string' && raw.avatar) || '';
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * v4.9.40 音乐 App 当前生效头像——「我的」页同款完整链：
+ * · QQ/酷狗平台：编辑资料覆盖 > 平台登录头像 > 游客链（自定义 > 机主全局头像）；
+ * · 网易云登录：编辑资料覆盖 > 本机上传（LoginAvatarPref local）> 网易云账号头像；
+ * · 游客：自定义 > 手机设置机主头像 > 默认预设。
+ *
+ * 修复（机主令「被邀请一起听歌的弹窗没跟随头像」）：此前一起听相关 UI 只认 loginAvatar
+ * （网易云登录头像），本机上传头像/编辑资料覆盖/QQ 酷狗登录头像/机主全局头像全部漏跟——
+ * 以下消费方统一改走本函数：联机档案 musicAvatar 槽位同步（OnlineGlobalLayer）、
+ * AI 邀请卡「我的头像」（TogetherInviteLayer）、播放器一起听双头像（music-player）、
+ * 一起听聊天视图头像。
+ */
+export function currentMusicAvatar(): string {
+  const s = useMusic.getState();
+  if (s.platform === 'qq') {
+    return mineOverrideAvatar('qq', s.qqLogin?.uin || '') || s.qqLogin?.avatar || getGuestAvatar();
+  }
+  if (s.platform === 'kugou') {
+    return mineOverrideAvatar('kugou', s.kgLogin?.userid || '') || s.kgLogin?.avatar || getGuestAvatar();
+  }
+  if (s.loginUid) {
+    const ov = mineOverrideAvatar('netease', String(s.loginUid));
+    if (ov) return ov;
+    const pref = getLoginAvatarPref();
+    if (pref.mode === 'local' && pref.local) return pref.local;
+    return s.loginAvatar || '';
+  }
+  return getGuestAvatar();
+}
+
 export interface GuestPlaylist {
   id: string;
   name: string;

@@ -28,11 +28,13 @@ import { pushOnlineIslandCard } from '@/lib/ios/island-notify';
 // v140 头像跟随平台：本机各 App 账号头像自动同步到联机档案（对方在微信里看你的微信头像…）
 import { listContacts } from '@/lib/ios/contacts-store';
 import { avatarFor, socialNameOf } from '@/lib/contacts';
-import { useMusic } from '@/lib/ios/music-store';
+import { currentMusicAvatar, useMusic } from '@/lib/ios/music-store';
 // v143 断线横幅退役（机主令删除「网络不稳定，正在重连…」提示）：SSE 掉线改为静默——
 // store 引擎自动切 3.5s 快轮询 + 重连成功立即补拉，消息/来电照常到达，不再打扰用户
 // v141 息屏推送：登录后重跑订阅（打上 userId 标记，浏览器关闭后可定向推送）
 import { setupPushSubscription } from '@/lib/ios/push-client';
+// v4.9.40 群语音邀请接入系统通知：页面后台时灵动岛卡看不见——补系统级提醒
+import { notifyIfHidden } from '@/lib/ios/local-notify';
 // v141 群语音通话：身份绑定 + 邀请弹窗按钮（加入/忽略）
 import { useGroupCall, bindGCallIdentity } from '@/lib/online/gcall';
 
@@ -106,6 +108,15 @@ export default function OnlineGlobalLayer() {
         navigateToOnlineConv({ convType: 'group', targetId: gcall.id.startsWith('g:') ? gcall.id.slice(2) : gcall.id });
       },
     });
+    // v4.9.40 系统级提醒（前台静默）：切窗口/最小化时从系统通知栏知道群里开语音了
+    try {
+      void notifyIfHidden('群语音', `${gcall.groupName} 的群语音已开始，${gcall.members.length} 人在通话中`, {
+        tag: `gcall-${gcall.id}`,
+        url: '/',
+      });
+    } catch {
+      /* 通知失败不影响邀请本体 */
+    }
   }, [gcall, gcallInRoom, phase]);
   // 语音球避让：群通话进行中也隐藏（与 1v1 通话同款）——切回设置层会在 PhoneShell 处理
 
@@ -171,8 +182,12 @@ export default function OnlineGlobalLayer() {
     };
   }, [phase]);
 
-  // v140 头像跟随平台：本机各 App 账号头像（微信/qq/信息槽位 + 音乐 App 登录头像）自动同步到
+  // v140 头像跟随平台：本机各 App 账号头像（微信/qq/信息槽位 + 音乐 App 头像）自动同步到
   // 联机档案——对方设备在任何 App 里都看到你在该 App 的头像（机主令「在微信就跟随微信头像…」）。
+  // v4.9.40 音乐槽位改用统一口径 currentMusicAvatar（「我的」页同款完整链：编辑资料覆盖 >
+  // QQ/酷狗平台登录头像 > 本机上传（LoginAvatarPref local）> 网易云账号头像 > 游客链（自定义 >
+  // 机主全局头像））——之前只同步 loginAvatar，用本机上传/多平台头像/机主头像的用户，一起听
+  // 邀请弹窗/会话头像全部不跟随（弹窗显示微信头像或空）的根因。
   // v146 名字跟随平台：本机微信/QQ 显示名（socialNameOf：昵称 ?? 真名）同样自动同步——
   // 对方在微信里看你的微信名，改了名 60s 对账/事件即时跟随。
   // 触发：登录时 + 联系人头像/账号切换事件（换头像/改名即时同步）+ 60s 周期对账（音乐登录等无事件场景）
@@ -189,7 +204,7 @@ export default function OnlineGlobalLayer() {
         const wx = owner ? (avatarFor(owner, 'wx') ?? '') : '';
         const qq = owner ? (avatarFor(owner, 'qq') ?? '') : '';
         const info = owner ? (avatarFor(owner, 'sms') ?? '') : '';
-        const music = useMusic.getState().loginAvatar ?? '';
+        const music = currentMusicAvatar();
         const patch: { wxAvatar?: string; qqAvatar?: string; infoAvatar?: string; musicAvatar?: string; wxNickname?: string; qqNickname?: string } = {};
         if (wx !== (me.wxAvatar ?? '')) patch.wxAvatar = wx;
         if (qq !== (me.qqAvatar ?? '')) patch.qqAvatar = qq;

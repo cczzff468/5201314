@@ -18,6 +18,11 @@
 
 import { create } from 'zustand';
 import type { ContactRecord } from '@/lib/contacts';
+// v4.9.40 来电接入系统通知（机主令「把 APP 来电等连接到系统」）：页面后台时弹窗/全屏来电
+// 看不见——triggerIncomingCall 统一补一条系统级提醒（前台静默、原生壳直达通知栏、
+// SW/Notification 三通道自适应）；proactive-call 双路径同 tag（ai-call-{contactId}）
+// 后发替换先发不会双弹
+import { notifyIfHidden } from './local-notify';
 
 /** 一次全局来电的快照（触发方一次性给定） */
 export interface IncomingCallSnapshot {
@@ -101,9 +106,24 @@ export const useIncomingCall = create<IncomingCallState>()((set, get) => ({
   clear: () => set({ call: null, screenHidden: false }),
 }));
 
-/** 触发一次全局来电（微信/电话 AI 来电共用入口；QQ 不用） */
+/** 触发一次全局来电（微信/电话/QQ AI 来电共用入口；联机真人来电不走这里）。
+ *  v4.9.40：附带一条「页面后台时」的系统通知——不管从哪个 App 触发的来电（聊天标记/
+ *  AI 主动拨打/叙事直拨），切到别的窗口/最小化也能从系统通知栏知道 TA 打来了 */
 export function triggerIncomingCall(call: Omit<IncomingCallSnapshot, 'startedAt' | 'id'>): void {
-  useIncomingCall.getState().trigger({ ...call, id: genCallId(), startedAt: Date.now() });
+  const id = genCallId();
+  useIncomingCall.getState().trigger({ ...call, id, startedAt: Date.now() });
+  try {
+    const media = call.media === 'video' ? '视频' : '语音';
+    void notifyIfHidden('来电', `${call.name} 打来一通${media}电话`, {
+      // tag 与 proactive-call 同键（ai-call-{contactId}）：AI 主动来电两条路径只弹一条；
+      // 拒接/超时未接时 recordMissedPhoneCall 按 contactId 撤销同一 tag
+      tag: call.contact?.id ? `ai-call-${call.contact.id}` : `ic-${id}`,
+      url: '/',
+      ...(call.avatar ? { avatar: call.avatar } : {}),
+    });
+  } catch {
+    /* 通知失败不影响来电本体 */
+  }
 }
 
 let callSeq = 0;

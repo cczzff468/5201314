@@ -17,7 +17,8 @@ import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { X, Check } from 'lucide-react';
 import { useTogetherInvite, acceptTogetherInvite, declineTogetherInvite } from '@/lib/ios/together-invite';
-import { useMusic, getGuestAvatar } from '@/lib/ios/music-store';
+import { currentMusicAvatar, useMusic } from '@/lib/ios/music-store';
+import { useSettings } from '@/lib/ios/store';
 
 /** 双头像下缘的耳机线（两条对称贝塞尔曲线从头像内缘垂到中点交汇），纯装饰 */
 function EarphoneWires() {
@@ -31,10 +32,18 @@ function EarphoneWires() {
 
 /** 单张邀请卡（key=invite.id 挂载，leaving 状态随新卡片天然重置） */
 function InviteCard({ inviteId }: { inviteId: string }) {
-  // 我的头像跟随音乐 App：网易云登录账号头像 > 游客自定义头像（与一起听界面 TogetherHead 同源）
+  // 我的头像跟随音乐 App（v4.9.40 统一口径 currentMusicAvatar——「我的」页同款完整链：
+  // 编辑资料覆盖 > QQ/酷狗登录头像 > 本机上传（LoginAvatarPref local）> 网易云账号头像 >
+  // 游客链（自定义 > 机主全局头像 > 默认））；订阅链上全部切片，弹窗打开期间换头像即时跟随
+  // （旧版只订 loginUid/loginAvatar，游客改头像/上传本机头像/多平台登录全都不跟随）
   const loginUid = useMusic((s) => s.loginUid);
   const loginAvatar = useMusic((s) => s.loginAvatar);
-  const myAvatar = loginUid ? loginAvatar : getGuestAvatar();
+  const platform = useMusic((s) => s.platform);
+  const qqAvatar = useMusic((s) => s.qqLogin?.avatar);
+  const kgAvatar = useMusic((s) => s.kgLogin?.avatar);
+  const settingsAvatar = useSettings((s) => s.profile.avatar);
+  const myAvatar = currentMusicAvatar();
+  void loginUid; void loginAvatar; void platform; void qqAvatar; void kgAvatar; void settingsAvatar;
   const [leaving, setLeaving] = useState(false);
 
   // 45s 无响应自动收回（setLeaving 只在定时器回调里调用，非 effect body 同步 setState）
