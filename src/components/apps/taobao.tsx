@@ -3299,10 +3299,9 @@ function PaySheet({
   const due = amount;
   /** 渠道支付密码门：微信 App 里开启了支付密码时，收银台付款前先验对应密码（与美团同交互） */
   const [idpGate, setIdpGate] = useState<'wx' | null>(null);
-  // 找人代付：plat = 选平台 / contact = 选好友；null = 关闭（与美团收银台「帮付」同交互）
-  const [proxyStep, setProxyStep] = useState<'plat' | 'contact' | null>(null);
-  const [proxyPlat, setProxyPlat] = useState<'wx' | null>(null);
-  const [proxyContact, setProxyContact] = useState<string | null>(null);
+  // 找人代付：一步式联系人弹层（微信/QQ 好友合并；机主令「不需要选择QQ微信了，只显示联系人」）
+  const [proxyOpen, setProxyOpen] = useState(false);
+  const [proxyPick, setProxyPick] = useState<{ id: string; plat: 'wx' | 'qq' } | null>(null);
   const [proxySending, setProxySending] = useState(false);
   /** 已发出代付请求的收款好友名（订单挂 proxy 快照后徽标显示「已请 TA 代付」） */
   const [proxyName, setProxyName] = useState<string | null>(() => tbLoadOrders(uid).find((o) => o.id === orderId)?.proxy?.name ?? null);
@@ -3374,29 +3373,31 @@ function PaySheet({
 
   /** 发送代付请求：生成请求 + 卡片进好友聊天 + AI 延时自主决策；成功后跳对应订单详情 */
   const sendProxy = async () => {
-    if (!proxyPlat || !proxyContact || proxySending) return;
+    if (!proxyPick || proxySending) return;
     const order = tbLoadOrders(uid).find((o) => o.id === orderId);
     if (!order) {
-      setProxyStep(null);
+      setProxyOpen(false);
       onError?.('订单不存在，代付请求未发送');
       return;
     }
     setProxySending(true);
     const res = await tbCreateProxyRequest({
       order,
-      idp: proxyPlat,
-      contactId: proxyContact,
+      idp: proxyPick.plat,
+      contactId: proxyPick.id,
       fromName: session?.name ?? '我',
       fromAvatar: session?.avatar ?? null,
     });
     setProxySending(false);
     if (!res.ok) {
       onError?.(res.error);
-      setProxyStep(null);
+      setProxyOpen(false);
+      setProxyPick(null);
       return;
     }
     setProxyName(res.proxy.contactName);
-    setProxyStep(null);
+    setProxyOpen(false);
+    setProxyPick(null);
     onProxySent?.(orderId);
   };
 
@@ -3481,16 +3482,15 @@ function PaySheet({
             </div>
           )}
           {errMsg && !paid ? <div className="pt-2 text-center text-[12px] text-red-500">{errMsg}</div> : null}
-          {/* 找人代付（发给微信好友帮付；与美团收银台「帮付」同交互） */}
+          {/* 找人代付（发给好友帮付；与美团收银台「帮付」同交互） */}
           {!paid ? (
             <div className="mt-3 overflow-hidden rounded-2xl bg-white px-2 py-1 shadow-[0_1px_3px_rgba(0,0,0,0.04)]">
               <button
                 type="button"
                 data-testid="tb-pay-proxy-entry"
                 onClick={() => {
-                  setProxyPlat(null);
-                  setProxyContact(null);
-                  setProxyStep('plat');
+                  setProxyPick(null);
+                  setProxyOpen(true);
                 }}
                 className="flex w-full items-center gap-3 rounded-xl px-2.5 py-3 text-left active:bg-black/[0.03]"
               >
@@ -3499,7 +3499,7 @@ function PaySheet({
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="block text-[15px] font-medium text-black/85">找人代付</span>
-                  <span className="block truncate text-[12px] text-black/40">发给微信好友，帮你支付本单</span>
+                  <span className="block truncate text-[12px] text-black/40">发给好友，帮你支付本单</span>
                 </span>
                 {proxyName ? (
                   <span data-testid="tb-pay-proxy-badge" className="shrink-0 rounded-full bg-[#FFF1E6] px-2 py-1 text-[10px] font-medium text-[#FF5000]">已请{proxyName}代付</span>
@@ -3536,28 +3536,22 @@ function PaySheet({
           </div>
         </div>
       </div>
-      {/* 找人代付弹层（选平台 → 选好友 → 发送请求，与美团代付弹层同交互） */}
+      {/* 找人代付弹层（一步式联系人列表 → 发送请求） */}
       <TbContactPickSheet
-        step={proxyStep}
-        plat={proxyPlat}
-        contactId={proxyContact}
+        open={proxyOpen}
+        contactId={proxyPick?.id ?? null}
         sending={proxySending}
         title="找人代付"
-        platHint="把订单发给好友，TA付款后订单自动完成；30分钟内未付款订单自动取消"
-        contactHint={(p) => `从${p}好友里选一位帮忙支付本单`}
+        hint="把订单发给好友，TA付款后订单自动完成；30分钟内未付款订单自动取消"
         sendLabel="发送代付请求"
         sendTestId="tb-proxy-send"
-        platTestIdPrefix="tb-proxy-plat"
         contactTestIdPrefix="tb-proxy-contact"
-        // v146 混排后 plat 只剩 wx/qq（找人代付是 AI 好友功能，列表不含联机行——allowOnline 未开）
-        onPickPlat={(v) => {
-          setProxyPlat(v);
-          setProxyContact(null);
-          setProxyStep('contact');
+        // 找人代付是 AI 好友功能，列表不含联机行（allowOnline 未开）
+        onPickContact={(id, plat) => plat && setProxyPick({ id, plat })}
+        onClose={() => {
+          setProxyOpen(false);
+          setProxyPick(null);
         }}
-        onPickContact={setProxyContact}
-        onBack={() => (proxyStep === 'contact' ? setProxyStep('plat') : setProxyStep(null))}
-        onClose={() => setProxyStep(null)}
         onSend={() => void sendProxy()}
       />
       {/* 微信支付密码验证浮层（微信 App 开了支付密码时：淘宝用微信支付验微信的密码，与美团同交互） */}
@@ -3576,205 +3570,163 @@ function PaySheet({
 }
 
 /**
- * 淘宝「选平台 → 选联系人」弹层（找人代付 / 订单分享共用，与美团 ProxySheet/ShareSheet 同交互）：
- * 第一步选微信好友/QQ好友，第二步从该平台好友里选人 → 底部发送按钮回调。
- * 好友列表按 kind!=='user' 且该平台好友标记过滤；组件按 step 重建，进入即为 null。
+ * 淘宝联系人弹层（找人代付 / 订单分享共用）：直接显示联系人列表（联机真人 + 微信/QQ 好友合并混排；
+ * 机主令「不需要选择QQ微信了，只显示联系人」）→ 底部发送按钮回调。
+ * 好友列表按 kind!=='user' 且微信/QQ 任一好友标记过滤；选中行自带渠道（联机行 on: 前缀，本地行 wx 优先）。
  */
 function TbContactPickSheet({
-  step,
-  plat,
+  open,
   contactId,
   sending,
   title,
-  platHint,
-  contactHint,
+  hint,
   sendLabel,
   sendTestId,
-  platTestIdPrefix,
   contactTestIdPrefix,
-  onPickPlat,
   onPickContact,
-  onBack,
   onClose,
   onSend,
   allowOnline,
 }: {
-  /** null = 关闭；'plat' = 选平台；'contact' = 选联系人 */
-  step: 'plat' | 'contact' | null;
-  /** v144 新增 'online'：联机真人好友（useOnline 实时列表） */
-  plat: 'wx' | null;
+  /** false = 关闭（组件卸载重挂，列表重新加载） */
+  open: boolean;
   contactId: string | null;
   sending: boolean;
-  /** 第一步标题 */
+  /** 标题 */
   title: string;
-  /** 第一步说明 */
-  platHint: string;
-  /** 第二步说明（入参 = 平台中文名） */
-  contactHint: (platName: string) => string;
+  /** 说明 */
+  hint: string;
   sendLabel: string;
   sendTestId: string;
-  platTestIdPrefix: string;
   contactTestIdPrefix: string;
-  onPickPlat: (v: 'wx') => void;
-  onPickContact: (id: string) => void;
-  onBack: () => void;
+  onPickContact: (id: string, plat: 'wx' | 'qq' | null) => void;
   onClose: () => void;
   onSend: () => void;
-  /** v144 是否显示「联机好友」入口（订单分享开；找人代付/帮取是 AI 功能不开） */
+  /** 是否混入联机真人好友（订单分享开；找人代付/帮取是 AI 功能不开） */
   allowOnline?: boolean;
 }) {
-  /** v144 联机好友（plat='online' 时用） */
+  /** 联机好友（混排进列表，不单独联机入口） */
   const onlineFriends = useOnline((s) => s.friends);
   const authPhase = useAuth((s) => s.phase);
-  /** 平台好友列表（第二步加载；kind!=='user' 且该平台好友标记为真）。
-   *  列表与「加载对象键」一起落 state——非对应 step/plat 的旧列表派生为 null（避免 effect 内同步 setState 告警，
-   *  换平台重进联系人步时也不会闪现旧平台好友） */
+  /** 好友列表（打开即加载；与加载键一起落 state——非对应 open 的旧列表派生为 null，防旧列表闪现） */
   const [loaded, setLoaded] = useState<{ key: string; list: ContactRecord[] | null }>({ key: '', list: null });
-  const friends = loaded.key === `c:${step}:${plat ?? ''}` ? loaded.list : null;
+  const friends = loaded.key === 'open' ? loaded.list : null;
   useEffect(() => {
-    if (step !== 'contact' || !plat) return;
+    if (!open) return;
     let alive = true;
     listContacts()
       .then((all) => {
-        if (alive) setLoaded({ key: `c:${step}:${plat}`, list: all.filter((c) => c.kind !== 'user' && isFriendIn(c, plat)) });
+        if (alive) setLoaded({ key: 'open', list: all.filter((c) => c.kind !== 'user' && (isFriendIn(c, 'wx') || isFriendIn(c, 'qq'))) });
       })
       .catch(() => {
-        if (alive) setLoaded({ key: `c:${step}:${plat}`, list: [] });
+        if (alive) setLoaded({ key: 'open', list: [] });
       });
     return () => {
       alive = false;
     };
-  }, [step, plat]);
+  }, [open]);
 
-  if (!step) return null;
-  const platName = '微信';
+  if (!open) return null;
   return (
-    <div className="absolute inset-0 z-[70] flex flex-col justify-end bg-black/45" onClick={onClose} data-testid={step === 'plat' ? `${platTestIdPrefix}-sheet` : undefined}>
+    <div className="absolute inset-0 z-[70] flex flex-col justify-end bg-black/45" onClick={onClose}>
       <div
         className="max-h-[82%] overflow-y-auto rounded-t-3xl bg-white/80 backdrop-blur-2xl backdrop-saturate-150 px-5 pb-[max(16px,env(safe-area-inset-bottom))] pt-4 shadow-2xl [animation:quick-in-up_.24s_cubic-bezier(0.32,0.72,0,1)_both]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* 拖拽条 + 左对齐标题/副标题（与情侣空间邀请弹层同款结构） */}
         <div className="mx-auto h-1 w-10 rounded-full bg-[#e0e0e5]" />
-        <div className="mt-3 text-[17px] font-bold text-[#26262b]">{step === 'contact' && plat ? `选择${platName}好友` : title}</div>
-        <p className="mt-1 text-[12.5px] leading-relaxed text-[#9a9aa2]">{step === 'plat' ? platHint : contactHint(platName)}</p>
+        <div className="mt-3 text-[17px] font-bold text-[#26262b]">{title}</div>
+        <p className="mt-1 text-[12.5px] leading-relaxed text-[#9a9aa2]">{hint}</p>
 
-        {step === 'plat' ? (
-          <div className="mt-4 grid grid-cols-2 gap-2">
-            {([
-              ['wx', '/icons/wechat.png', '通过微信发送'],
-            ] as ['wx', string, string][]).map(([v, img, name]) => (
-              <button
-                key={v}
-                type="button"
-                data-testid={`${platTestIdPrefix}-${v}`}
-                onClick={() => onPickPlat(v)}
-                className="flex h-14 items-center justify-center gap-2 rounded-xl bg-[#f6f6f8] text-[14px] font-medium text-[#3a3a40] transition-colors active:bg-[#eeeef0]"
-              >
-                <img src={img} alt="" className="h-6 w-6 rounded-md object-cover" />
-                {name}
-              </button>
-            ))}
-          </div>
-        ) : (
-          <div className="mt-4 max-h-[44vh] space-y-1 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-            {(() => {
-              /* v146 联机真人混进微信列表（机主令：不单独联机入口；联机行 id 带 on: 前缀由父层路由） */
-              if (friends === null) {
-                return <p className="py-8 text-center text-[12px] text-black/35">正在获取好友列表…</p>;
-              }
-              const rows: Array<{ id: string; name: string; avatar: string; sub: string; online: boolean }> = [
-                ...(allowOnline && authPhase === 'authed' && plat
-                  ? onlineFriends
-                      .filter((f) => (f.srcApp ?? 'wx') === plat)
-                      .map((f) => ({
-                        id: `on:${f.userId}`,
-                        name: onlineDisplayName(f, 'wx'),
-                        avatar: platformAvatar(f, 'wx') || f.avatar,
-                        sub: '联机真人',
-                        online: true,
-                      }))
-                  : []),
-                ...friends.map((c) => ({
+        <div className="mt-4 max-h-[48vh] space-y-1 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          {(() => {
+            /* 联机真人与本地好友一步混排（联机行 on: 前缀由父层路由；本地行渠道标签区分微信/QQ） */
+            if (friends === null) {
+              return <p className="py-8 text-center text-[12px] text-black/35">正在获取好友列表…</p>;
+            }
+            const rows: Array<{ id: string; name: string; avatar: string; sub: string; plat: 'wx' | 'qq' | null; tag: string; online: boolean }> = [
+              ...(allowOnline && authPhase === 'authed'
+                ? onlineFriends.map((f) => {
+                    const p = (f.srcApp ?? 'wx') === 'qq' ? 'qq' : 'wx';
+                    return {
+                      id: `on:${f.userId}`,
+                      name: onlineDisplayName(f, p),
+                      avatar: platformAvatar(f, p) || f.avatar,
+                      sub: '联机真人',
+                      plat: null,
+                      tag: '',
+                      online: true,
+                    };
+                  })
+                : []),
+              ...friends.map((c) => {
+                const wx = isFriendIn(c, 'wx');
+                const plat: 'wx' | 'qq' = wx ? 'wx' : 'qq';
+                return {
                   id: c.id,
                   name: displayNameOf(c),
-                  avatar: avatarFor(c, plat ?? 'wx') ?? '',
+                  avatar: avatarFor(c, plat) ?? '',
                   sub: c.relation || '',
+                  plat,
+                  tag: wx && isFriendIn(c, 'qq') ? '微信 · QQ' : wx ? '微信' : 'QQ',
                   online: false,
-                })),
-              ];
-              rows.sort((a, b) => a.name.localeCompare(b.name, 'zh-Hans-CN-u-co-pinyin'));
-              if (rows.length === 0) {
-                return (
-                  <div className="py-8 text-center">
-                    <p className="text-[13px] text-black/45">暂无{platName}好友</p>
-                    <p className="mt-1 text-[11px] text-black/30">先去{platName}App添加好友，再回来发送</p>
-                  </div>
-                );
-              }
-              return rows.map((r) => (
-                <button
-                  key={r.id}
-                  type="button"
-                  data-testid={`${contactTestIdPrefix}-${r.id}`}
-                  onClick={() => onPickContact(r.id)}
-                  className={`flex w-full items-center gap-3 rounded-xl px-2.5 py-2.5 text-left transition-colors ${contactId === r.id ? 'bg-[#FFF1E9]' : 'active:bg-[#f6f6f8]'}`}
-                >
-                  {r.avatar ? (
-                    <img src={r.avatar} alt="" className="h-10 w-10 shrink-0 rounded-full object-cover" />
-                  ) : (
-                    <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[#FFF1E6] text-[15px] font-semibold text-black/60">
-                      {r.name.slice(0, 1)}
-                    </span>
-                  )}
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-[14.5px] text-[#26262b]">
-                      {r.name}
-                      {r.online && <span className="ml-1.5 text-[11px] text-black/40">真人</span>}
-                    </span>
-                    {r.sub && <span className="block text-[11px] text-black/40">{r.sub}</span>}
+                };
+              }),
+            ];
+            rows.sort((a, b) => a.name.localeCompare(b.name, 'zh-Hans-CN-u-co-pinyin'));
+            if (rows.length === 0) {
+              return (
+                <div className="py-8 text-center">
+                  <p className="text-[13px] text-black/45">还没有能发送的好友</p>
+                  <p className="mt-1 text-[11px] text-black/30">先去微信或QQ添加好友，再回来发送</p>
+                </div>
+              );
+            }
+            return rows.map((r) => (
+              <button
+                key={r.id}
+                type="button"
+                data-testid={`${contactTestIdPrefix}-${r.id}`}
+                onClick={() => onPickContact(r.id, r.plat)}
+                className={`flex w-full items-center gap-3 rounded-xl px-2.5 py-2.5 text-left transition-colors ${contactId === r.id ? 'bg-[#FFF1E9]' : 'active:bg-[#f6f6f8]'}`}
+              >
+                {r.avatar ? (
+                  <img src={r.avatar} alt="" className="h-10 w-10 shrink-0 rounded-full object-cover" />
+                ) : (
+                  <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[#FFF1E6] text-[15px] font-semibold text-black/60">
+                    {r.name.slice(0, 1)}
                   </span>
-                  <span className={`grid h-[20px] w-[20px] shrink-0 place-items-center rounded-full border-2 ${contactId === r.id ? 'border-[#FF5000] bg-[#FF5000]' : 'border-black/20'}`}>
-                    {contactId === r.id ? <Check className="h-3 w-3 text-white" strokeWidth={3.4} /> : null}
+                )}
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[14.5px] text-[#26262b]">
+                    {r.name}
+                    {r.online ? (
+                      <span className="ml-1.5 text-[11px] text-black/40">真人</span>
+                    ) : (
+                      r.tag && <span className="ml-1.5 rounded-full bg-black/[0.05] px-1.5 py-px text-[10px] text-black/40">{r.tag}</span>
+                    )}
                   </span>
-                </button>
-              ));
-            })()}
-          </div>
-        )}
+                  {r.sub && <span className="block text-[11px] text-black/40">{r.sub}</span>}
+                </span>
+                <span className={`grid h-[20px] w-[20px] shrink-0 place-items-center rounded-full border-2 ${contactId === r.id ? 'border-[#FF5000] bg-[#FF5000]' : 'border-black/20'}`}>
+                  {contactId === r.id ? <Check className="h-3 w-3 text-white" strokeWidth={3.4} /> : null}
+                </span>
+              </button>
+            ));
+          })()}
+        </div>
 
         {/* 底部按钮 */}
         <div className="mt-4 flex gap-3">
-          {step === 'contact' && (
-            <button
-              type="button"
-              aria-label="返回上一步"
-              onClick={onBack}
-              className="h-12 w-[86px] shrink-0 rounded-2xl bg-[#f0f0f3] text-[15px] font-medium text-[#5a5a62] active:bg-[#e8e8ec]"
-            >
-              上一步
-            </button>
-          )}
-          {step === 'plat' ? (
-            <button
-              type="button"
-              disabled={!plat}
-              onClick={() => plat && onPickPlat(plat)}
-              className={`h-12 flex-1 rounded-2xl text-[15.5px] font-semibold ${plat ? 'bg-[linear-gradient(135deg,#FF7A21,#FF4400)] text-white shadow-[0_5px_14px_rgba(255,90,20,0.32)] active:opacity-85' : 'bg-[#FFE2D2] text-black/40'}`}
-            >
-              下一步
-            </button>
-          ) : (
-            <button
-              type="button"
-              data-testid={sendTestId}
-              disabled={!contactId || sending}
-              onClick={onSend}
-              className={`h-12 flex-1 rounded-2xl text-[15.5px] font-semibold ${contactId && !sending ? 'bg-[linear-gradient(135deg,#FF7A21,#FF4400)] text-white shadow-[0_5px_14px_rgba(255,90,20,0.32)] active:opacity-85' : 'bg-[#FFE2D2] text-black/40'}`}
-            >
-              {sending ? '正在发送…' : sendLabel}
-            </button>
-          )}
+          <button
+            type="button"
+            data-testid={sendTestId}
+            disabled={!contactId || sending}
+            onClick={onSend}
+            className={`h-12 flex-1 rounded-2xl text-[15.5px] font-semibold ${contactId && !sending ? 'bg-[linear-gradient(135deg,#FF7A21,#FF4400)] text-white shadow-[0_5px_14px_rgba(255,90,20,0.32)] active:opacity-85' : 'bg-[#FFE2D2] text-black/40'}`}
+          >
+            {sending ? '正在发送…' : sendLabel}
+          </button>
         </div>
       </div>
     </div>
@@ -7728,18 +7680,17 @@ function TbShareOrderSheet({
   onClose: () => void;
   onToast: (m: string) => void;
 }) {
-  const [step, setStep] = useState<'plat' | 'contact'>('plat');
-  const [plat, setPlat] = useState<'wx' | null>(null);
-  const [contactId, setContactId] = useState<string | null>(null);
+  // 一步式联系人弹层：选中项自带渠道（plat null = 联机行，本地行 wx/qq；机主令「不需要选择QQ微信了，只显示联系人」）
+  const [pick, setPick] = useState<{ id: string; plat: 'wx' | 'qq' | null } | null>(null);
   const [sending, setSending] = useState(false);
   const pickup = mode === 'pickup';
 
-  /** v144 联机好友：订单快照 sharecard 发给真人（对方聊天里出现淘宝订单卡）；帮取仍走 AI。
-   *  v146 联机行以 on: 前缀混进微信/QQ 列表（不再单独联机入口），此处按前缀路由 */
+  /** 联机好友：订单快照 sharecard 发给真人（对方聊天里出现淘宝订单卡）；帮取仍走 AI。
+   *  联机行以 on: 前缀混进联系人列表，此处按前缀路由 */
   const sendOnline = async () => {
-    if (!contactId || sending) return;
+    if (!pick || sending) return;
     setSending(true);
-    const peerId = contactId.startsWith('on:') ? contactId.slice(3) : contactId;
+    const peerId = pick.id.startsWith('on:') ? pick.id.slice(3) : pick.id;
     const f = useOnline.getState().friends.find((x) => x.userId === peerId);
     try {
       const items = order.items ?? [];
@@ -7765,14 +7716,15 @@ function TbShareOrderSheet({
   };
 
   const send = async () => {
-    if (!plat || !contactId || sending) return;
-    if (contactId.startsWith('on:')) {
+    if (!pick || sending) return;
+    if (pick.id.startsWith('on:')) {
       if (pickup) return; // 找人帮取是 AI 功能，联机好友不参与
       await sendOnline();
       return;
     }
+    if (!pick.plat) return;
     setSending(true);
-    const res = await tbCreateOrderShare({ order, idp: plat, contactId, fromName, ...(pickup ? { pickupReq: true } : {}) });
+    const res = await tbCreateOrderShare({ order, idp: pick.plat, contactId: pick.id, fromName, ...(pickup ? { pickupReq: true } : {}) });
     setSending(false);
     if (!res.ok) {
       onToast(res.error);
@@ -7790,25 +7742,16 @@ function TbShareOrderSheet({
 
   return (
     <TbContactPickSheet
-      step={step}
-      plat={plat}
-      contactId={contactId}
+      open
+      contactId={pick?.id ?? null}
       sending={sending}
       title={pickup ? '找人帮取' : '分享订单'}
-      platHint={pickup ? `把「${order.shopName}」的快递分享给好友，TA到驿站后帮你取件` : order.ticket ? `把「${order.shopName}」的演出票分享给好友，TA能看到演出信息` : `把「${order.shopName}」的订单分享给好友，TA能实时看到物流动态`}
-      contactHint={(p) => (pickup ? `从${p}好友里选一位帮你取件` : `从${p}好友里选一位分享这个订单`)}
+      hint={pickup ? `把「${order.shopName}」的快递分享给好友，TA到驿站后帮你取件` : order.ticket ? `把「${order.shopName}」的演出票分享给好友，TA能看到演出信息` : `把「${order.shopName}」的订单分享给好友，TA能实时看到物流动态`}
       sendLabel="发送"
       sendTestId="tb-share-send"
-      platTestIdPrefix="tb-share-plat"
       contactTestIdPrefix="tb-share-contact"
       allowOnline={!pickup}
-      onPickPlat={(v) => {
-        setPlat(v);
-        setContactId(null);
-        setStep('contact');
-      }}
-      onPickContact={setContactId}
-      onBack={() => setStep('plat')}
+      onPickContact={(id, plat) => setPick({ id, plat })}
       onClose={onClose}
       onSend={() => void send()}
     />

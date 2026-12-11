@@ -82,6 +82,7 @@ export function entryContentOf(e: PromptEntry, disabled: Set<string>): string {
 export const GROUP_PANEL_TITLE: Record<string, string> = {
   'persona-core': '核心角色人设（整块）',
   'wx-rules': '聊天规则（整块）',
+  'qq-rules': '聊天规则（整块）',
   'sms-rules': '短信规则（整块）',
   'call-rules': '通话规则（整块）',
   forum: '生成场景提示词',

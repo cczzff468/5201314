@@ -25,14 +25,14 @@ import { accLs } from './accounts';
 // 未读/会话标志内存单例总线（#36）：解散/退群清条目必须走单例 API 同步内存+持久化，
 // 直接改 localStorage 会与单例脱节（单例下次 update 整表写回复活已删条目）。
 // 依赖方向仍是 memory → groups 单向：unread-store/chat-flags 只依赖 react，无反向依赖。
-import { wxUnreads } from '../unread-store';
+import { qqUnreads, wxUnreads } from '../unread-store';
 import { qqChatFlags, wxChatFlags } from '../chat-flags';
 // （卡片沉底根治）群消息读取端兑底排序：与单聊 loadMsgs 同口径，见 ai-delivery.sortMsgsByTime
 import { sortMsgsByTime } from './ai-delivery';
 
 // ---------------- 类型 ----------------
 
-export type GroupApp = 'wx';
+export type GroupApp = 'wx' | 'qq';
 
 /** 群成员身份：群主 / 管理员 / 普通成员（机主与 AI 成员同一套规则，权限按身份分配） */
 export type GroupMemberRole = 'owner' | 'admin' | 'member';
@@ -263,13 +263,14 @@ export interface WxGroupMsg {
 
 // ---------------- 存储（IndexedDB kv 写穿层，与消息/记忆同款） ----------------
 
-/** 宿主群池 */
-const POOLS: Record<GroupApp, string> = { wx: 'wx-chat-groups' };
+/** 两个宿主各自的群池（微信群沿用历史键，QQ 独立新键） */
+const POOLS: Record<GroupApp, string> = { wx: 'wx-chat-groups', qq: 'qq-chat-groups' };
 // 群消息不再封顶（用户反馈：聊天记录不要有上限，以前截 200 条会挤丢旧群聊记录）
 
 /** 会话级 localStorage map 键（未读/标志/隐藏）：按宿主区分，解散群时同构清理 */
 const LS_MAPS: Record<GroupApp, { unreads: string; flags: string; hidden: string }> = {
   wx: { unreads: 'wx-chat-unreads', flags: 'wx-chat-flags', hidden: 'wx-chat-hidden' },
+  qq: { unreads: 'qq-chat-unreads', flags: 'qq-chat-flags', hidden: 'qq-chat-hidden' },
 };
 
 const groupMsgsKey = (app: GroupApp, groupId: string) => `${app}-group-msgs:${groupId}`;
@@ -301,7 +302,7 @@ function normalizeGroup(g: unknown): ChatGroup | null {
   if (typeof r.id !== 'string' || !Array.isArray(r.memberIds)) return null;
   return {
     id: r.id,
-    app: 'wx' as const,
+    app: r.app === 'qq' ? 'qq' : 'wx',
     name: typeof r.name === 'string' ? r.name : '未命名群聊',
     // 群备注为新增字段：旧数据缺省补空串
     remark: typeof r.remark === 'string' ? r.remark : '',
@@ -339,7 +340,7 @@ function writePool(app: GroupApp, list: ChatGroup[]): void {
 /** 全部群（双宿主；app 传参时只看该宿主） */
 export function listGroups(app?: GroupApp): ChatGroup[] {
   if (app) return readPool(app);
-  return readPool('wx');
+  return [...readPool('wx'), ...readPool('qq')];
 }
 
 /** 生成唯一群号（9 位数字、首位非 0；跨双宿主查重，保证每个群的群号都不一样） */
@@ -974,7 +975,7 @@ export function dissolveGroup(groupId: string, opts?: { purgeMemory?: boolean })
     const maps = LS_MAPS[g.app];
     const rowKey = `group:${groupId}`;
     removeLocalMapKey(maps.unreads, rowKey);
-    wxUnreads.clear(rowKey);
+    (g.app === 'wx' ? wxUnreads : qqUnreads).clear(rowKey);
     removeLocalMapKey(maps.flags, rowKey);
     (g.app === 'wx' ? wxChatFlags : qqChatFlags).reset(rowKey);
     removeLocalMapKey(maps.hidden, rowKey);

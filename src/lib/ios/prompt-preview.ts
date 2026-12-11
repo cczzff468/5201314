@@ -56,7 +56,7 @@ import { loadMeet } from '@/lib/offline-meet';
 
 // ---------------- 类型 ----------------
 
-export type PreviewChannel = 'wx' | 'sms';
+export type PreviewChannel = 'wx' | 'qq' | 'sms';
 
 export interface PreviewMessage {
   role: 'system' | 'user' | 'assistant';
@@ -96,7 +96,7 @@ const VOICE_CALL_RULE =
 const VIDEO_CALL_RULE =
   '【视频通话能力】如果你此刻很想看看对方（想TA了、有值得分享的时刻、对方说想见你/想看看你等自然原因），可以在回复的最开头单独加上标记 [视频通话] 发起一次视频通话邀请，对方手机会弹出你的视频来电邀请；平时聊天不要加这个标记，最多偶尔一次，连续使用会很烦人。注意：标记必须是单独四个字 [视频通话]，严禁模仿聊天记录里「[视频通话：时长/内容摘要]」这类卡片描述文字的格式（那是系统卡片不是标记），不要输出带冒号的 [视频通话：……]。';
 
-export const CHANNEL_LABELS: Record<PreviewChannel, string> = { wx: '微信', sms: '信息' };
+export const CHANNEL_LABELS: Record<PreviewChannel, string> = { wx: '微信', qq: 'QQ', sms: '信息' };
 
 // ---------------- 消息记录的宽松读取（kv 里存的 WxMsg/QQ 消息/Sms ChatMsg 三种形状共用） ----------------
 
@@ -372,8 +372,8 @@ export async function buildChatPreview(channel: PreviewChannel, contactId: strin
   const meAddrName = addressNameOf(meCard, useSettings.getState().addressMode);
   const meDisplay = meCard.nickname?.trim() || meCard.name; // 社交展示名（朋友圈检索口径）
   const meReal = meCard.realName?.trim() || meCard.name;
-  const sessionKey = channel === 'wx' ? `wx:${contactId}` : `sms:c:${contactId}`;
-  const memApp = channel === 'wx' ? 'wx' : 'sms';
+  const sessionKey = channel === 'wx' ? `wx:${contactId}` : channel === 'qq' ? `qq:${contactId}` : `sms:c:${contactId}`;
+  const memApp = channel === 'wx' ? 'wx' : channel === 'qq' ? 'qq' : 'sms';
 
   // B8 作用域竞态修复（与真实发送同款）：人设/记忆组装前先落账号作用域
   setMemScopeForApp(memApp);
@@ -401,10 +401,10 @@ export async function buildChatPreview(channel: PreviewChannel, contactId: strin
     if (text) sections.push({ key, label, chars: text.length });
   };
 
-  if (channel === 'wx') {
-    const p = 'wx';
+  if (channel === 'wx' || channel === 'qq') {
+    const p = channel === 'wx' ? 'wx' : 'qq';
     const stickers = loadStickers(channel);
-    const rich = buildRichRules(stickersOn ? stickers : [], undefined);
+    const rich = buildRichRules(stickersOn ? stickers : [], channel === 'qq' ? { familyCard: false } : undefined);
     const richBlock = rich.length === 0 ? '' : promptTextOf(`${p}-rich-rules`, {}, rich.join('\n')) ?? '';
     // v78 机主定的顺序：【内置小表情】放到【特殊消息】后面——与 wx/qq core.tsx 真实发送同构
     //（richBlock 首行是【特殊消息】，先发它、再插小表情、然后才是其余 rich 规则）
@@ -501,11 +501,11 @@ export async function buildChatPreview(channel: PreviewChannel, contactId: strin
   const forumBlock = buildForumChatBlock(contactId, undefined);
   pushSection('forum', '论坛近况', forumBlock);
 
-  const coupleBlock = channel === 'sms' ? '' : coupleChatBlock(contactId, 'wx', meAddrName);
+  const coupleBlock = channel === 'sms' ? '' : coupleChatBlock(contactId, channel as 'wx' | 'qq', meAddrName);
   pushSection('couple', '情侣空间', coupleBlock);
 
-  const mtEngage = channel === 'sms' ? { block: '', rules: [] as string[] } : buildMtEngageCtx(contactId, 'wx', scanArr);
-  const tbEngage = channel === 'sms' ? { block: '', rules: [] as string[] } : buildTbEngageCtx(contactId, 'wx', scanArr);
+  const mtEngage = channel === 'sms' ? { block: '', rules: [] as string[] } : buildMtEngageCtx(contactId, channel as 'wx' | 'qq', scanArr);
+  const tbEngage = channel === 'sms' ? { block: '', rules: [] as string[] } : buildTbEngageCtx(contactId, channel as 'wx' | 'qq', scanArr);
   pushSection('mt', '美团动态', mtEngage.block);
   pushSection('tb', '淘宝动态', tbEngage.block);
 
@@ -527,7 +527,7 @@ export async function buildChatPreview(channel: PreviewChannel, contactId: strin
   const kickSection = channel === 'sms' ? '' : buildKickNoticeSection(contactId, meAddrName);
   pushSection('kick', '被踢感知', kickSection);
 
-  const socialRules = channel === 'sms' ? '' : buildGroupSocialRules(peer, 'wx', contacts, meAddrName);
+  const socialRules = channel === 'sms' ? '' : buildGroupSocialRules(peer, channel as 'wx' | 'qq', contacts, meAddrName);
   pushSection('social', '建群能力', socialRules);
 
   const branchBlock = await buildBranchPromptBlock(contactId).catch(() => '');
@@ -687,7 +687,7 @@ export function resolvePreviewChannel(contactId: string): PreviewChannel {
   if (active) return active.app;
   let best: PreviewChannel = 'wx';
   let bestTime = -1;
-  for (const ch of ['wx', 'sms'] as const) {
+  for (const ch of ['wx', 'qq', 'sms'] as const) {
     const msgs = kvMsgs(ch === 'sms' ? `ios-chat-msgs:c:${contactId}` : `${ch}-chat-msgs:${contactId}`);
     let last = -1;
     for (const m of msgs) {

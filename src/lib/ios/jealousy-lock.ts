@@ -386,7 +386,7 @@ export function updateJealousyConfig(patch: Partial<JealousyConfig>): JealousyCo
 
 // ---------------- 运行状态（IndexedDB 持久化 + 内存缓存） ----------------
 
-export type JealousyApp = 'wx' | 'sms';
+export type JealousyApp = 'wx' | 'qq' | 'sms';
 export type LockTriggerKind = 'entertain' | 'depart' | 'anxiety' | 'contact' | 'promise' | 'timer';
 
 export interface JealousyLock {
@@ -453,7 +453,7 @@ export interface JealousyRuntime {
    * v6.3 联系人隔离·打断吃醋：当前连续在联系人 App（QQ/微信）前台（包名+通道+起点）。
    * 机主在聊天 App 里但在和别的联系人聊（与 TA 的通道无新心跳）→ 打断吃醋触发素材。
    */
-  contactFg: { pkg: string; app: 'wx'; since: number; decidedAt: number } | null;
+  contactFg: { pkg: string; app: 'qq' | 'wx'; since: number; decidedAt: number } | null;
   /** 最近一次用户真实私聊（选「吃醋剧情归属角色」用） */
   lastChat: { contactId: string; app: JealousyApp; at: number } | null;
   /** 用户「去看剧了/刷视频去了」意图（2h 有效） */
@@ -611,7 +611,7 @@ function isEntertainPkg(pkg: string, cfg: JealousyConfig): boolean {
 /** 「说去看剧/刷视频后消失」意图词表（触发 B） */
 const DEPART_RE = /(去看剧|追剧|刷视频|刷抖音|刷个?会?儿?视频|刷会手机|打游戏|开黑|上号|排位|看小说|看动漫|追番|刷小红书|看直播|吃鸡去了?|去玩会?儿?)/;
 
-export function noteJealousyEngagement(contactId: string, app: 'wx' | 'sms', text: string): void {
+export function noteJealousyEngagement(contactId: string, app: 'wx' | 'qq' | 'sms', text: string): void {
   if (typeof window === 'undefined') return;
   try {
     const now = Date.now();
@@ -824,8 +824,8 @@ interface TriggerInfo {
   since: number;
   anxiety: number;
   intentText?: string;
-  /** v6.3 触发 D：机主切去的联系人 App 通道（'wx'） */
-  contactApp?: 'wx';
+  /** v6.3 触发 D：机主切去的联系人 App 通道（'qq' | 'wx'） */
+  contactApp?: 'qq' | 'wx';
   /** v6.3 触发 D：机主最后一条消息距今（打断吃醋的「刚还在聊」窗口） */
   leaveGapMs?: number;
 }
@@ -857,7 +857,7 @@ function syncJealousyGuard(pkg: string | null, unlockAt: number, charName: strin
         const { listContacts } = await import('./contacts-store');
         const { avatarFor } = await import('@/lib/contacts');
         const c = (await listContacts()).find((x) => x.id === l.contactId);
-        const slot = l.app === 'wx' ? 'wx' : 'sms';
+        const slot = l.app === 'wx' ? 'wx' : l.app === 'qq' ? 'qq' : 'sms';
         avatar = avatarFor(c ?? null, slot) ?? undefined;
       }
     } catch {
@@ -952,7 +952,7 @@ async function drainJealousyGuardEvents(): Promise<void> {
         if (l.contactId && !jealousyDeliveryBlocked()) {
           try {
             const { fireProactiveNudge } = await import('./proactive-msg');
-            void fireProactiveNudge((l.app ?? 'sms') as 'wx' | 'sms', l.contactId, {
+            void fireProactiveNudge((l.app ?? 'sms') as 'wx' | 'qq' | 'sms', l.contactId, {
               dedupeKey: `jealousy-force-unlock-${ev.pkg}-${l.lockedAt}`,
               context: `你们之间刚发生了一件事：你吃醋把「${appName}」锁了（TA 点开就会被弹回桌面看到你的拦截窗），但 TA 没有哄你，直接在拦截窗点了【强制解锁】把它强行解开了${ev.text ? `（${ev.text}）` : ''}。以你的角色人设、结合你们最近的聊天记忆，主动给 TA 发一条消息——可以委屈、可以质问 TA 不哄你、也可以阴阳怪气，一两句话就够，别太正式`,
             }).catch(() => false);
@@ -1281,7 +1281,7 @@ async function webForegroundPkg(): Promise<string | null> {
 // ---------------- AI 决策（锁谁、怎么锁） ----------------
 
 function channelOf(app: JealousyApp): string {
-  return app === 'wx' ? '微信' : '短信';
+  return app === 'wx' ? '微信' : app === 'qq' ? 'QQ' : '短信';
 }
 
 function triggerDescOf(t: TriggerInfo, appName: string, useMin: number): string {
@@ -1471,7 +1471,7 @@ async function executeJealousyLock(
       if (lockContactId) {
         const c = await findContact(lockContactId);
         if (c && c.kind !== 'user') {
-          const slot = ident?.app === 'wx' ? 'wx' : 'sms';
+          const slot = ident?.app === 'wx' ? 'wx' : ident?.app === 'qq' ? 'qq' : 'sms';
           const { avatarFor } = await import('@/lib/contacts');
           const src = avatarFor(c, slot);
           if (src) {
@@ -1774,10 +1774,10 @@ async function runJealousyDecisionInner(trigger: TriggerInfo): Promise<void> {
     // v11 通知头像：从全局联系人库解析真实头像（不依赖模型传参），锁定通知右侧显示 AI 头像
     void (async () => {
       const { notifyAvatarOf } = await import('./bg-turn');
-      const avatar = await notifyAvatarOf(contact, chat.app === 'wx' ? 'wx' : 'sms', contact.name);
+      const avatar = await notifyAvatarOf(contact, chat.app === 'wx' ? 'wx' : chat.app === 'qq' ? 'qq' : 'sms', contact.name);
       await notifyIfHidden(`${appName}被${contact.name}吃醋锁定了`, reason, {
         tag: 'jealousy-lock',
-        target: { app: chat.app === 'wx' ? 'wechat' : 'chat', contactId: contact.id },
+        target: { app: chat.app === 'wx' ? 'wechat' : chat.app === 'qq' ? 'qq' : 'chat', contactId: contact.id },
         ...(avatar ? { avatar } : {}),
       });
     })().catch(() => null);
@@ -1971,7 +1971,7 @@ async function jealousyPullback(l: JealousyLock): Promise<boolean> {
     try {
       const { useUI } = await import('./store');
       const ui = useUI.getState();
-      const target: 'wechat' | 'chat' = l.app === 'wx' ? 'wechat' : 'chat';
+      const target: 'wechat' | 'qq' | 'chat' = l.app === 'wx' ? 'wechat' : l.app === 'qq' ? 'qq' : 'chat';
       // 关键：机主正在用别的 App 时必须走 switchToApp（openApp 仅在主屏无 App 时生效）
       if (ui.activeApp !== target) {
         if (ui.activeApp) ui.switchToApp(target, 'ai');
@@ -1989,10 +1989,10 @@ async function jealousyPullback(l: JealousyLock): Promise<boolean> {
       const { notifyAvatarOf } = await import('./bg-turn');
       const pc = await findContact(l.contactId).catch(() => null);
       const realName = l.charName && l.charName !== 'TA' ? l.charName : (pc?.name || l.charName);
-      const avatar = await notifyAvatarOf(pc, l.app === 'wx' ? 'wx' : 'sms', realName);
+      const avatar = await notifyAvatarOf(pc, l.app === 'wx' ? 'wx' : l.app === 'qq' ? 'qq' : 'sms', realName);
       await notifyIfHidden(`${realName}把你拉回来了`, '别躲了，回来陪我说话。', {
         tag: 'jealousy-pullback',
-        target: { app: l.app === 'wx' ? 'wechat' : 'chat', contactId: l.contactId },
+        target: { app: l.app === 'wx' ? 'wechat' : l.app === 'qq' ? 'qq' : 'chat', contactId: l.contactId },
         ...(avatar ? { avatar } : {}),
       });
     } catch {
@@ -2338,10 +2338,10 @@ async function runJealousyWatch(): Promise<void> {
       void (async () => {
         // v11 通知头像：暗中观察锁定通知右侧带 AI 真实头像
         const { notifyAvatarOf } = await import('./bg-turn');
-        const avatar = await notifyAvatarOf(contact, chat.app === 'wx' ? 'wx' : 'sms', contact.name);
+        const avatar = await notifyAvatarOf(contact, chat.app === 'wx' ? 'wx' : chat.app === 'qq' ? 'qq' : 'sms', contact.name);
         await notifyIfHidden(`${pkgDisplayName(dec.lockPkg)}被${contact.name}吃醋锁定了`, reason, {
           tag: 'jealousy-lock',
-          target: { app: chat.app === 'wx' ? 'wechat' : 'chat', contactId: contact.id },
+          target: { app: chat.app === 'wx' ? 'wechat' : chat.app === 'qq' ? 'qq' : 'chat', contactId: contact.id },
           ...(avatar ? { avatar } : {}),
         });
       })().catch(() => null);
@@ -2659,7 +2659,7 @@ export async function noteWebLockAttempt(pkg: string, attemptNo: number): Promis
     }
     if (wf.src === 'ai' || wf.src === 'jealousy') {
       // AI 工具冻的网页 App：有联系人身份才反应（不知道锁主就只计数不说话）
-      const ident = { contactId: wf.contactId ?? '', app: (wf.app ?? 'sms') as 'wx' | 'sms', charName: wf.charName ?? 'TA' };
+      const ident = { contactId: wf.contactId ?? '', app: (wf.app ?? 'sms') as 'wx' | 'qq' | 'sms', charName: wf.charName ?? 'TA' };
       if (!ident.contactId) return;
       await reactWebLockShownIdent(ident, pkg, attemptNo, wf.reason ?? '');
     }
@@ -2675,7 +2675,7 @@ async function reactWebLockShown(l: JealousyLock, pkg: string, attemptNo: number
 
 /** 网页锁尝试反应共用体（吃醋锁/AI 冻结同一条：按人设发消息 + [锁定留言] 热改冻结记录） */
 async function reactWebLockShownIdent(
-  ident: { contactId: string; app: 'wx' | 'sms'; charName: string },
+  ident: { contactId: string; app: 'wx' | 'qq' | 'sms'; charName: string },
   pkg: string,
   attemptNo: number,
   curReason: string,
@@ -2838,10 +2838,10 @@ async function deliverBreachReaction(l: JealousyLock): Promise<void> {
     // v11 通知头像：强行解锁通知右侧带 TA 真实头像；名字兜底真实联系人名
     const { notifyAvatarOf } = await import('./bg-turn');
     const breachName = l.charName && l.charName !== 'TA' ? l.charName : (contact?.name || l.charName);
-    const avatar = await notifyAvatarOf(contact, l.app === 'wx' ? 'wx' : 'sms', breachName);
+    const avatar = await notifyAvatarOf(contact, l.app === 'wx' ? 'wx' : l.app === 'qq' ? 'qq' : 'sms', breachName);
     await notifyIfHidden(`${breachName}发现你强行解锁了`, breachMsg.slice(0, 60), {
       tag: 'jealousy-breach',
-      target: { app: l.app === 'wx' ? 'wechat' : 'chat', contactId: l.contactId },
+      target: { app: l.app === 'wx' ? 'wechat' : l.app === 'qq' ? 'qq' : 'chat', contactId: l.contactId },
       ...(avatar ? { avatar } : {}),
     });
   } catch {

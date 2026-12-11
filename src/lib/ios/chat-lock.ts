@@ -39,7 +39,7 @@ import type { AppId } from './store';
 
 /* ---------------- 状态 ---------------- */
 
-export type ChatLockApp = 'wx' | 'sms';
+export type ChatLockApp = 'wx' | 'qq' | 'sms';
 
 export interface ChatLockRec {
   contactId: string;
@@ -191,11 +191,11 @@ export function isChatLockedFor(cid: string): boolean {
 export function chatLockTargetAppId(): AppId | null {
   const r = load();
   if (!r) return null;
-  return r.app === 'wx' ? 'wechat' : 'chat';
+  return r.app === 'wx' ? 'wechat' : r.app === 'qq' ? 'qq' : 'chat';
 }
 
 function sessionKeyOf(app: ChatLockApp, cid: string): string {
-  return app === 'wx' ? `wx:${cid}` : `sms:c:${cid}`;
+  return app === 'wx' ? `wx:${cid}` : app === 'qq' ? `qq:${cid}` : `sms:c:${cid}`;
 }
 
 /* ---------------- engage（AI 工具/标记入口） ---------------- */
@@ -576,7 +576,7 @@ function clampInt(v: unknown, min: number, max: number, dflt: number): number {
 }
 
 function sessionLabel(rec: ChatLockRec): string {
-  return rec.app === 'wx' ? '微信' : '短信';
+  return rec.app === 'wx' ? '微信' : rec.app === 'qq' ? 'QQ' : '短信';
 }
 
 function pushBubble(rec: ChatLockRec, title: string, body: string): void {

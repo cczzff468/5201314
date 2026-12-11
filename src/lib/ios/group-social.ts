@@ -25,7 +25,7 @@
 import { addressNameOf, displayNameOf, isFriendIn, nameVariantHit, contactNameVariants, type ContactRecord } from '../contacts';
 import { cleanBubbleText, extractRichActionParts } from '../chat-rich';
 import { beginChatStream, isChatStreaming } from '../chat-stream-store';
-import { wxUnreads } from '../unread-store';
+import { qqUnreads, wxUnreads } from '../unread-store';
 import { useSettings } from './store';
 import { pushChatNotification } from './island-notify';
 import { genId } from './db';
@@ -535,7 +535,7 @@ async function sendGroupOpening(g: ChatGroup, char: ContactRecord): Promise<void
       .filter((c): c is ContactRecord => !!c)
       .map((c) => displayNameOf(c) || c.name);
     const charName = displayNameOf(char) || char.name;
-    const channel = '微信';
+    const channel = g.app === 'wx' ? '微信' : 'QQ';
     const groupRules = [
       `【群聊模式】当前是群聊「${g.name}」，参与成员：${meName}（机主用户）${memberNames.length ? '、' + memberNames.join('、') : ''}，以及你自己（${charName}，群主）。`,
       '把群里的每个成员都当作真实的群友，绝不出戏：不说「用户」「AI」「角色」「人设」这类幕后词汇。',
@@ -588,12 +588,12 @@ async function sendGroupOpening(g: ChatGroup, char: ContactRecord): Promise<void
         // 灵动岛全局通知：建群开场白也是 AI 消息（点击跳群聊）
         pushChatNotification({
           sessionKey: sKey,
-          app: 'wechat',
+          app: g.app === 'wx' ? 'wechat' : 'qq',
           title: charName,
           subtitle: g.name,
           avatar: char.avatar ?? null,
           body: finalText,
-          target: { app: 'wechat', groupId: g.id },
+          target: g.app === 'wx' ? { app: 'wechat', groupId: g.id } : { app: 'qq', groupId: g.id },
         });
       },
     });
@@ -651,7 +651,7 @@ export function applyGroupCardDecision(
       void ownerRealNameFor(app)
         .then((owner) => {
           pushGroupEvent(card.gid, `${owner || '机主'}加入了群聊`, { type: 'join', targetId: meId });
-          wxUnreads.bump(`group:${card.gid}`, 1);
+          (app === 'wx' ? wxUnreads : qqUnreads).bump(`group:${card.gid}`, 1);
         })
         .catch(() => undefined);
       return { joined: true, groupName: g.name };
