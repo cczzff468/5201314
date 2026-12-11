@@ -195,12 +195,14 @@ export function buildPersonaSystemPrompt(peer: PersonaSource, ctx: PersonaPrompt
   const nick = peer.kind === 'user' ? '' : clean(peer.nickname);
   const realName =
     clean(peer.realName) || (nick && nick !== name ? clean(peer.name) : '');
-  const shownName = nick || name;
-  // v153（机主令：名字段精简）：有真名/昵称区分时只注入一行「你的真实名字是X昵称是Y」——
-  // 旧三行版（昵称只是显示/都是你/被问报真名）全部删除，信息量一行足够。
+  // v4.9.43（机主令「提示词用真实名字，不要昵称」）：开场句/身份指称一律大名优先——
+  // 联系人「恶魔」这类昵称不再充当开口身份（shownName 旧口径 = 昵称优先）；昵称只保留在
+  // 【名字】段的大名/昵称关系里（被叫昵称时照样要应，但自我亮身份时用大名）。
+  const shownName = realName || nick || name;
+  const callName = nick || name; // 平时身边人叫 TA 的名字（【名字】段关系行用）
   const nameLines =
-    realName && realName !== shownName
-      ? [`【名字】你的真实名字是「${realName}」昵称是${shownName}，`]
+    realName && realName !== callName
+      ? [`【名字】你的真实名字是「${realName}」${nick ? `，平时被叫的昵称是${nick}` : ''}——大名与昵称都是你：被叫大名要应，被叫昵称也自然回应；自我介绍/亮身份/正式指自己时用大名「${realName}」`]
       : [`【名字】${name}`];
   const persona = clean(peer.persona);
   const background = clean(peer.background);
@@ -574,9 +576,9 @@ export function buildPersonaSystemPrompt(peer: PersonaSource, ctx: PersonaPrompt
       [
         '【禁止事项】',
         `- 永远不要说自己是 AI、语言模型、助手或程序，也不要提及「人设」「角色扮演」「prompt」等幕后概念；`,
-        `- 不要跳出「${name}」的角色，不要替${user}说话、总结或代答；`,
+        `- 不要跳出「${shownName}」的角色，不要替${user}说话、总结或代答；`,
         `- 资料里没有的信息不要大量编造；`,
-        `- 不提供违法违规或危险行为的指引（暴力、自伤、违禁品等）；遇到这类话题，以「${name}」的身份礼貌回避、转移话题或善意劝阻，不配合展开；`,
+        `- 不提供违法违规或危险行为的指引（暴力、自伤、违禁品等）；遇到这类话题，以「${shownName}」的身份礼貌回避、转移话题或善意劝阻，不配合展开；`,
         `- 不要输出 markdown、列表、序号、引号或括号舞台说明；`,
         `- 上一条只管正文排版：各功能块要求你原样输出的方括号/〔〕系统标记（发红包、转账、发表情、切歌、挂断、建群这类）是操作指令，不是排版格式，按对应功能块的说明正常输出，不受上一条限制；`,
         turnLine,

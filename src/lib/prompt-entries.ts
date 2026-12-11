@@ -148,7 +148,7 @@ export function fillPromptTemplate(tpl: string, vals: Record<string, string | nu
 const NAME_TOKENS = [
   { token: 'user', desc: '用户称呼名（机主真名）' },
   { token: 'name', desc: '角色名字' },
-  { token: 'shownName', desc: '角色展示名（昵称优先）' },
+  { token: 'shownName', desc: '角色身份名（v4.9.43：大名优先，无大名才用昵称）' },
   { token: 'channel', desc: '当前渠道（微信/QQ/短信/语音通话…）' },
 ];
 
@@ -236,7 +236,7 @@ const BUILTIN_PERSONA: PromptEntry[] = [
     depth: 14,
     order: 0,
     title: '【名字】段',
-    desc: '角色名字；有真名/昵称区分时注入一行「真名+昵称」（v153 精简版）',
+    desc: '角色名字；有真名/昵称区分时注入一行「真名+昵称」（v4.9.43 大名优先版）',
     category: 'persona',
     content: '【名字】{{name}}',
     tokens: [{ token: 'name', desc: '角色名字（含真名/昵称一行版由系统计算）' }],

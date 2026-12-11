@@ -28,7 +28,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { MCP_APPS } from '../../src/lib/ios/mcp-registry';
+import { MCP_APPS, resolveMcpToolName } from '../../src/lib/ios/mcp-registry';
 
 const SHARED_DIR = dirname(fileURLToPath(import.meta.url));
 const GW_DIR = join(SHARED_DIR, '..', 'im-gateway');
@@ -94,6 +94,10 @@ export function gatewayMcpTeaching(): string {
     '[MCP 使用铁律]',
     '1. 清单为准：上面这份清单是唯一事实——即使你的记忆里说「某个通道没接/只有某几条通道」，一律以本清单为准（记忆可能过时）。绝不声称「没接通道」「手上只有瑞幸/麦当劳/跑腿」这类话；清单里有的就能用；清单里没有的（如B站）如实说「通道删掉了/还没接上」。',
     '2. 怎么调用：直接发起工具调用（tool call）；若接口不支持，就单独一行输出标记：[工具调用:工具名]{"参数":"值"}——系统会立即执行并把真实结果回传给你，你再用自然的口语转述给 TA。正文里绝不许出现 JSON、工具名、方括号调用标记这类底层形状（TA 会看到）。',
+    // v2.9 工具名铁律（机主实测 [mcd_mcd(action="order"…)] 泄漏+不执行双根因）
+    '2.5 工具名一字不差（铁律）：调用时工具名必须严格照上方清单逐字抄写（如 mcp_mcd——绝不是 mcd_mcd、mcd-mcd 这类手误变体）。名字抄错系统认不出，调用不执行，你嘴上说「点好了」实际什么都没发生，等于白干还骗人；拿不准就回看清单再写。',
+    // v2.9 渠道工具边界（机主令「网页工具与真机工具区分好，每个模型用对的工具」）
+    '2.6 渠道工具边界：你当前在【真机微信/QQ 通道】上——这条通道只有上方清单里的 mcp_* 工具，没有手机系统工具（定闹钟/查步数/截屏/开App/查电量那些是站内网页端才有的工具，不在你手上）。机主要这类操作时如实说「这个得在网页端/站内 App 里做，我这条微信通道上办不了」，绝不许嘴上说「帮你定好了/查好了」——这条通道上你根本没调过那些工具。',
     '3. 链接路由：TA 发来抖音链接（douyin.com / v.douyin）→ 调 mcp_douyin（link 填链接，真实解析标题/作者/数据/评论）；小红书链接 → mcp_xhs（按链接看笔记/评论，或搜关键词）；问天气 → mcp_weather 查真实数据，不要凭记忆编数字。B站链接的解析通道已删——如实说「B站通道删掉了」。',
     '4. 结果如实：工具回传什么就说什么（真实数据/演示数据/失败原因都如实转述）；失败不要装成功，演示口径要说明「建议清单，配置官方凭证后为真实数据」。',
     ...(apps.some((a) => a.id === 'mcd')
@@ -245,6 +249,10 @@ function kgFallback(args: Record<string, unknown>): { ok: boolean; text: string 
  * - 开关未开 → 如实失败（AI 告诉 TA 去设置里开）。
  */
 export async function execGatewayMcp(toolName: string, args: Record<string, unknown>): Promise<GatewayToolResult> {
+  // v2.9 工具名归一（机主实测「[mcd_mcd(action=…)]泄漏+不执行」根因）：弱模型把工具名
+  // 抄错（mcd_mcd 少个 p）时直接「未知工具」失败——先归一成真名再查表。
+  const canonical = MCP_APPS.find((a) => a.toolName === toolName) ? toolName : (resolveMcpToolName(toolName) ?? toolName);
+  toolName = canonical;
   const app = MCP_APPS.find((a) => a.toolName === toolName);
   if (!app) return { ok: false, text: `未知工具「${toolName}」`, label: toolName };
   const on = loadMcpOn();
@@ -305,7 +313,8 @@ function sanitizeJsonStringNewlines(frag: string): string {
 
 export function parseToolCallMarkers(text: string): { calls: ParsedToolCall[]; text: string } {
   const calls: ParsedToolCall[] = [];
-  if (!text || (!text.includes('[') && !text.includes('【'))) return { calls, text };
+  // v2.9：裸括号实参形态（mcp_mcd(…) 无方括号）也要能进来——括号都没有才早退
+  if (!text || (!text.includes('[') && !text.includes('【') && !/[（(]/.test(text))) return { calls, text };
   // v2.8 修正：不吞 '{'（参数开括号留给 brace 扫描）；补 plain MCP/mcp 前缀变体
   const labelRe = /[【[]\s*(?:工具调用|MCP工具|MCP调用|MCP|mcp工具|mcp调用|mcp)\s*[:：]\s*([A-Za-z_][A-Za-z0-9_]*)\s*[】\]]/g;
   let m: RegExpExecArray | null;
@@ -365,6 +374,14 @@ export function parseToolCallMarkers(text: string): { calls: ParsedToolCall[]; t
     calls.push({ name: fn, args, start: m.index, end });
     spans.push([m.index, end]);
   }
+  // v2.9 形状 H（机主实测泄漏「[mcd_mcd(action="order", item="双层吉士汉堡套餐,大份薯条,冰可乐",
+  // address="凡凡老地方")]原样发给了 TA」）：方括号/裸文本里的「工具名(k=v, k2="v2")」括号实参
+  // 调用——名字经 resolveMcpToolName 归一（mcd_mcd→mcp_mcd）后真实执行，绝不当聊天文本漏出去。
+  const kwargs = parseKwargCallSpans(text);
+  for (const k of kwargs) {
+    calls.push({ name: k.name, args: k.args, start: k.start, end: k.end });
+    spans.push([k.start, k.end]);
+  }
   // 从原文剥除已提取的调用区间（后往前切，下标不漂移）
   let out = text;
   for (let i = spans.length - 1; i >= 0; i--) {
@@ -372,6 +389,116 @@ export function parseToolCallMarkers(text: string): { calls: ParsedToolCall[]; t
     out = out.slice(0, st) + out.slice(en + 1);
   }
   return { calls, text: out };
+}
+
+// ---------------- v2.9 形状 H：括号实参调用（工具名(k="v", k2=v2)） ----------------
+
+/**
+ * 括号实参字符串 → 参数对象（与站内 json-tool-calls.parseParenArgs 同口径）：
+ * 带引号字符串 / 裸词 / 数字 / 布尔 / JSON 值；键分隔 = : ：；对间分隔顶层逗号（引号/括号内不切）。
+ * 解析不了返回 null（正文普通括号，绝不误伤）。
+ */
+function parseKwargArgs(raw: string): Record<string, unknown> | null {
+  const t = raw.trim();
+  if (!t) return {};
+  const parts: string[] = [];
+  let depth = 0;
+  let quote = '';
+  let cur = '';
+  for (const ch of t) {
+    if (quote) {
+      cur += ch;
+      if (ch === quote) quote = '';
+      continue;
+    }
+    if (ch === '"' || ch === '\'') { quote = ch; cur += ch; continue; }
+    if (ch === '{' || ch === '(' || ch === '[') { depth++; cur += ch; continue; }
+    if (ch === '}' || ch === ')' || ch === ']') { depth--; cur += ch; continue; }
+    if (ch === ',' && depth === 0) { parts.push(cur); cur = ''; continue; }
+    cur += ch;
+  }
+  if (cur.trim()) parts.push(cur);
+  const out: Record<string, unknown> = {};
+  for (const p of parts) {
+    const kv = p.trim();
+    if (!kv) continue;
+    const mm = /^([A-Za-z_][A-Za-z0-9_]*)\s*(?:=|[:：])\s*([\s\S]*)$/.exec(kv);
+    if (!mm) return null; // 不是 k=v 形状：正文普通括号
+    const key = mm[1];
+    let valRaw = mm[2].trim();
+    let quoted = false;
+    if (valRaw.length >= 2 && ((valRaw.startsWith('"') && valRaw.endsWith('"')) || (valRaw.startsWith('\'') && valRaw.endsWith('\'')))) {
+      valRaw = valRaw.slice(1, -1);
+      quoted = true;
+    }
+    if (quoted) out[key] = valRaw;
+    else if (valRaw === 'true') out[key] = true;
+    else if (valRaw === 'false') out[key] = false;
+    else if (valRaw !== '' && /^-?\d+(\.\d+)?$/.test(valRaw)) out[key] = Number(valRaw);
+    else if (valRaw.startsWith('{')) {
+      try { out[key] = JSON.parse(sanitizeJsonStringNewlines(valRaw)); } catch { out[key] = valRaw; }
+    } else out[key] = valRaw;
+  }
+  return out;
+}
+
+/**
+ * 扫描文本里的括号实参调用 span：
+ *  - 方括号包裹形态：[mcd_mcd(action="order", item="…")]（无前缀标签，机主实测泄漏形状）；
+ *  - 裸形态：mcd_mcd(action="order") 直接拼在正文里。
+ * 判定口径：函数名经 resolveMcpToolName 归一得出来（mcd_mcd/mcp_mcd/weather 都认）+ 括号内
+ * 是 k=v 实参（或空）。普通正文的中文/英文括号（「（马上就好）」「movie(2024)」）名字归不出来 →
+ * 不命中，零误伤。名字归一成真名返回。
+ */
+function parseKwargCallSpans(text: string): Array<{ name: string; args: Record<string, unknown>; start: number; end: number }> {
+  const out: Array<{ name: string; args: Record<string, unknown>; start: number; end: number }> = [];
+  if (!text || !/[（(]/.test(text)) return out;
+  const re = /([A-Za-z_][A-Za-z0-9_]*)\s*[（(]/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null) {
+    const rawName = m[1];
+    const canonical = rawName.startsWith('mcp_') ? rawName : (resolveMcpToolName(rawName) ?? null);
+    if (!canonical) continue;
+    const open = m.index + m[0].length - 1; // '(' / '（' 的下标
+    // 找配对闭括号（字符串感知；k=v 值里可能带 JSON/引号）
+    let depth = 0;
+    let end = -1;
+    let inStr = false;
+    let q = '';
+    for (let j = open; j < text.length && j < open + 4000; j++) {
+      const ch = text[j];
+      if (inStr) {
+        if (ch === q) inStr = false;
+        continue;
+      }
+      if (ch === '"' || ch === '\'') { inStr = true; q = ch; continue; }
+      if (ch === '(' || ch === '（') depth++;
+      else if (ch === ')' || ch === '）') {
+        depth--;
+        if (depth === 0) { end = j; break; }
+      }
+    }
+    if (end < 0) continue; // 未闭合：流式半截（残缺形状由 stripToolCallShapes 兜底剥）
+    const inner = text.slice(open + 1, end);
+    if (/[\r\n]/.test(inner)) continue; // 跨行大段不是代码式调用（正文误伤防线）
+    const args = parseKwargArgs(inner);
+    if (args === null) continue; // 括号里不是 k=v 实参（普通正文括号）
+    // 前置方括号：[mcd_mcd(…)] —— '[' 与名字紧贴（至多空白）且闭括号后紧跟 ']'/'】' → 整体吞
+    let start = m.index;
+    let stop = end;
+    const before = text.slice(Math.max(0, m.index - 12), m.index);
+    const openM = /[【[]\s*$/.exec(before);
+    if (openM) {
+      const closeM = /^\s*[】\]]/.exec(text.slice(end + 1));
+      if (closeM) {
+        start = m.index - openM[0].length;
+        stop = end + closeM[0].length;
+      }
+    }
+    out.push({ name: canonical, args, start, end: stop });
+    re.lastIndex = stop + 1;
+  }
+  return out;
 }
 
 /** 兜底剥除：正文里残留的工具调用形状文本（半截 JSON/标签）绝不发给用户 */
@@ -383,5 +510,13 @@ export function stripToolCallShapes(text: string): string {
   out = out.replace(/^\s*(?:mcp_[a-z0-9_]+)\s*[（(]?\s*\{[^\n]{0,200}$/gim, '');
   // 整行 JSON 工具调用形状
   out = out.replace(/^\s*\{\s*"name"\s*:\s*"mcp_[^"\n]+"\s*,[^\n]{0,300}\}\s*$/gim, '');
+  // v2.9 形状 H 剥除：整段方括号括号实参（[mcd_mcd(action=…)]——名字归一得出来的才剥）
+  out = out.replace(/[【[]\s*([A-Za-z_][A-Za-z0-9_]*)\s*[（(]([^\n（）()]{0,400})[）)]\s*[】\]]/g, (all, fn: string) =>
+    resolveMcpToolName(fn) != null ? '' : all,
+  );
+  // v2.9 形状 H 裸形态/半截：行内「工具名(k=v, …」（未闭合在行尾——流被掐断/没写完 '）'）
+  out = out.replace(/[【[]?\s*([A-Za-z_][A-Za-z0-9_]*)\s*[（(][^\n（）()]{0,300}$/gm, (all, fn: string) =>
+    resolveMcpToolName(fn) != null ? '' : all,
+  );
   return out;
 }
