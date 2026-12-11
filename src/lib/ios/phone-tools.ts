@@ -47,6 +47,7 @@ import { PROMISE_CLAIM_RE, CARD_CLAIM_RE, MEMORY_CLAIM_RE, MEMORY_INSTRUCTION_RE
 // v2.7 MCP 扩展服务工具族（机主令「MCP 完善行动」）：注册表单一源头 + 统一执行层
 import { enabledMcpApps } from './mcp-state';
 import { execMcpTool } from './mcp-client';
+import { resolveMcpToolName } from './mcp-registry';
 // v6.0 代码级意图硬路由（机主令「AI 只负责对话人设，不负责选链路」）
 import { routeHardIntent, extractMcdItem, looksLikeMcdOrder, deviceIntentHit, resolveDeviceRoute } from './intent-dispatch';
 // v4.3 工具清单单一事实源守卫（机主令「删了的 MCP 不许再进 AI 的嘴」）：已删名单教学 + 收尾拦截
@@ -1450,6 +1451,13 @@ function zhNumber(s: string): number | null {
 export async function execWebTool(name: string, args: Record<string, unknown>): Promise<string> {
   const S = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
   const N = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : Number.NaN);
+  // v4.9.43 工具名归一（机主实测「[mcd_mcd(action=…)]泄漏+不执行」根因）：弱模型把
+  // 工具名抄错（mcd_mcd 少个 p）时调用直接「未知工具」失败——先归一（只归 MCP 族；
+  // 手机工具名近形词多，保持精确不动）。FC tool_calls 通道与文本提取通道都过这里，双保险。
+  if (!TOOL_CAPS[name]) {
+    const canonical = resolveMcpToolName(name);
+    if (canonical) name = canonical;
+  }
   // v2.4.47 参数包裹解包（机主实测「音量调节工具显示调用了但实际没变」根因）：
   // 弱模型把参数多包一层——{"parameters":{"volume":50}} / {"input":{…}} /
   // {"arguments":{…}}（经 tool_calls 通道或 XML 形状提取转投递都可能出现）。
@@ -2963,6 +2971,8 @@ function buildMcpDirectiveLines(): string[] {
     // v6.0 代码级意图硬路由说明（机主令「AI 只负责对话人设，不负责选链路」）
     '- 硬路由机制（系统级·先于你的判断）：机主消息命中点外卖/查天气/抖音/小红书等意图时，系统会在代码层直接锁定本轮链路——你可能会看到本轮工具清单只有对应的一个 mcp_* 工具（如只看到 mcp_mcd）：这是系统刻意收窄，照常调用它就行，不要说「工具变少了/通道没了」；链路选择不归你管，你只负责把工具结果用你的人设说好。',
     '- 意图路由表（不确定用哪个工具时查这里，不允许因不知道用啥而选择只说话）：点麦当劳/肯德基/想吃汉堡 → mcp_mcd；查天气/冷不冷/下雨 → mcp_weather；抖音链接/评论/作者/搜视频 → mcp_douyin；搜小红书笔记/穿搭攻略 → mcp_xhs。',
+    // v4.9.43 工具名铁律（机主实测 mcd_mcd 抄错名泄漏根因）：名字抄错调用不执行
+    '- 工具名一字不差（铁律）：调用时工具名必须严格照上方清单逐字抄写（如 mcp_mcd——绝不是 mcd_mcd、mcd-mcd 这类手误变体）。名字抄错系统会拒绝执行，你嘴上说「点好了」实际什么都没发生，等于白干还骗人；拿不准就回看清单再写。',
     '- 卡片凭证制（机主令·铁律）：卡片是系统级动作——你调 mcp_* 工具后由系统自动渲染进聊天并登记回执，你的嘴不可信、回执才算数。只有工具结果明确写着「卡片已发出」时，你才能说卡片已发/发你了；工具没调或结果没说发了，就绝不能说「卡片发你了」，更不许找借口（网络卡了/被折叠了/稍等一下）——没发就是没发，如实说「卡片还没发出去，我现在补发」。',
     '- 工具输出禁止直出（机主令·铁律）：所有工具返回的内容（词典词条/知识图谱三元组/JSON/搜索结果/工具日志）必须由你消化后用口语转述——把「adj.伟大可靠的」词条格式、JSON 键名、「实体—[关系]→客体」箭头、【成功】/【失败】日志前缀这类机器格式原样贴进聊天是严重违规：事实保留、格式重写成你自己的话。',
     ...buildMcpTimingHints(),
