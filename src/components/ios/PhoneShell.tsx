@@ -111,6 +111,10 @@ const AIBrowserBall = dynamic(() => import('./AIBrowserBall'), { ssr: false });
 // 音乐灵动岛（第十六轮反馈）：音乐在播时占据灵动岛锚位的常驻音乐弹窗，所有界面都显示
 // （小弹窗常驻 / 大弹窗 5 秒 / 点小弹窗展开 / 点大弹窗跳听歌 / 点别处收回；消息通知展示期间隐身）
 const MusicIsland = dynamic(() => import('./MusicIsland'), { ssr: false });
+// v4.9.40 系统级听歌卡片（MediaSession 接入操作系统媒体中心 + 后台换歌系统通知）
+const MediaSessionWatcher = dynamic(() => import('./MediaSessionWatcher'), { ssr: false });
+// v4.9.40 通话中灵动岛胶囊：接通后离开通话界面，岛内绿色声纹+时长，点击回通话页
+const InCallIsland = dynamic(() => import('./InCallIsland'), { ssr: false });
 
 // 美团外卖灵动岛（用户本轮需求）：有进行中外卖单时常驻小窗（骑手形象+送货中+剩余分钟送达），
 // 状态变化自动展开大窗 5 秒（商家图+预计送达+三节点进度），点小窗展开 / 点大窗进订单详情
@@ -917,6 +921,14 @@ export default function PhoneShell() {
         {/* 音乐灵动岛（z-81：同位盖住静态灵动岛，低于聊天通知 z-93；消息通知展示期间整层隐身）。
             v78：解锁后空闲挂载（未播放时组件渲染 null，延迟无感知） */}
         {layersReady && <MusicIsland />}
+
+        {/* v4.9.40 系统级听歌卡片（MediaSession：OS 媒体中心/锁屏/通知栏的封面+歌名+控制卡，
+            系统层直接上/暂停/下；页面后台换歌补网易云同款「正在播放」系统通知） */}
+        {layersReady && <MediaSessionWatcher />}
+
+        {/* v4.9.40 通话中灵动岛胶囊（z-81）：接通后回主屏/切 App，岛内绿色声纹+通话时长，
+            点胶囊回通话页；来电响铃期间不显示（来电横幅 z-94 占岛） */}
+        {layersReady && <InCallIsland />}
 
         {/* 美团外卖灵动岛（z-82：同锚位盖住音乐灵动岛 z-81，低于聊天通知 z-93；
             小窗常驻（骑手+送货中+剩余分钟），状态变化大窗 5 秒，点大窗进订单详情） */}

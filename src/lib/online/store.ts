@@ -156,7 +156,10 @@ let popupSeq = 1;
 const engineG = globalThis as unknown as { __listenInviteNotifiedAt?: Map<string, number> };
 const listenInviteNotifiedAt: Map<string, number> = (engineG.__listenInviteNotifiedAt ??= new Map());
 
-/** v4.9.36 一起听邀请通知（去重后推灵动岛）：SSE 直推与消息合并兜底共用 */
+/** v4.9.36 一起听邀请通知（去重后推灵动岛）：SSE 直推与消息合并兜底共用。
+ *  v4.9.40 邀请头像跟随（机主令「被邀请一起听歌的弹窗没有跟随头像」）：服务端快照为空时
+ *  兜底用本地好友槽位链（platformAvatar 'music'：音乐槽→微信→QQ→信息→全局），快照滞后/
+ *  对端槽位尚未同步到也能弹对头像；同时页面后台时补一条系统级邀请提醒（灵动岛在后台看不见）。 */
 function notifyListenInviteOnce(
   roomId: string,
   from: { userId?: string; nickname: string; avatar?: string },
@@ -171,14 +174,30 @@ function notifyListenInviteOnce(
       if (Date.now() - t > 300_000) listenInviteNotifiedAt.delete(k);
     }
   }
+  // v4.9.40 头像兜底：邀请人快照没头像（对端槽位同步滞后/未同步）→ 本地好友槽位链实时取
+  let avatar = from.avatar || '';
+  if (!avatar && from.userId) {
+    const f = useOnline.getState().friendById(from.userId);
+    if (f) avatar = platformAvatar(f, 'music') || f.avatar || '';
+  }
   const st = useOnline.getState();
   st.pushPopup({
     kind: 'listen-invite',
     title: '一起听邀请',
     body: `${from.nickname} 邀请你一起听${songName ? `《${songName}》` : '歌'}`,
-    avatar: from.avatar || undefined,
-    data: { roomId, from: { ...from, userId: from.userId ?? '' }, songName },
+    avatar: avatar || undefined,
+    data: { roomId, from: { ...from, avatar, userId: from.userId ?? '' }, songName },
   });
+  // v4.9.40 系统级提醒：页面后台（切窗口/最小化）时灵动岛卡看不见——补一条系统通知
+  try {
+    void notifyIfHidden('一起听邀请', `${from.nickname} 邀请你一起听${songName ? `《${songName}》` : '歌'}`, {
+      tag: `listen-invite-${roomId}`,
+      url: '/',
+      ...(avatar ? { avatar } : {}),
+    });
+  } catch {
+    /* 通知失败不影响邀请本体 */
+  }
 }
 
 // ---------------- v146 未读重算 + 卡片状态补丁 ----------------

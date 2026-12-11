@@ -73,7 +73,7 @@ import {
 } from '@/lib/ios/music-multi';
 import {
   useMusic,
-  getGuestAvatar,
+  currentMusicAvatar,
   mediaProxyUrl,
   QUALITY_LABELS,
   QUALITY_ORDER,
@@ -84,6 +84,7 @@ import {
   type TogetherMsgLike,
 } from '@/lib/ios/music-store';
 import { kvGet, kvSet } from '@/lib/ios/idb-kv';
+import { useSettings } from '@/lib/ios/store';
 import { memAddEventFragment } from '@/lib/memory';
 import {
   fmtTogetherDur,
@@ -229,6 +230,13 @@ export function MusicPlayer() {
   const togetherMsgs = useMusic((s) => s.togetherMsgs);
   const loginUid = useMusic((s) => s.loginUid);
   const loginAvatar = useMusic((s) => s.loginAvatar);
+  // v4.9.40 一起听双头像「我的头像」响应式依赖：平台/QQ/酷狗登录头像/机主全局头像变化即时跟随
+  // （渲染期统一经 currentMusicAvatar 读「我的」页同款完整链）
+  const avatarDep = useMusic(
+    (s) => `${s.platform}|${s.qqLogin?.avatar ?? ''}|${s.kgLogin?.avatar ?? ''}`,
+  );
+  const settingsAvatarDep = useSettings((s) => s.profile.avatar);
+  void avatarDep; void settingsAvatarDep;
   const likedIds = useMusic((s) => s.likedIds);
   const toggleLike = useMusic((s) => s.toggleLike);
   const toggle = useMusic((s) => s.toggle);
@@ -437,7 +445,7 @@ export function MusicPlayer() {
   ) : null;
   // 歌曲操作面板「正在一起听」格子展示的双头像（在一起听时才传）
   const tgAvatars = together
-    ? { peer: (togetherLive ?? together).avatar, mine: myAvatarOf(loginUid, loginAvatar) }
+    ? { peer: (togetherLive ?? together).avatar, mine: myAvatarOf() }
     : null;
 
   // 结束一起听（⋮ 菜单内）：联机会话退房间（host 退出=房间结束通知全员）；AI 会话走 kv 累计
@@ -1639,6 +1647,12 @@ function TogetherHead({
 }) {
   const loginUid = useMusic((s) => s.loginUid);
   const loginAvatar = useMusic((s) => s.loginAvatar);
+  // v4.9.40 同 Player 主组件：头像响应式依赖补齐（平台/QQ/酷狗/机主全局头像）
+  const avatarDep = useMusic(
+    (s) => `${s.platform}|${s.qqLogin?.avatar ?? ''}|${s.kgLogin?.avatar ?? ''}`,
+  );
+  const settingsAvatarDep = useSettings((s) => s.profile.avatar);
+  void avatarDep; void settingsAvatarDep;
   // 双方消息堆（Task 21 引入、后按用户需求取消每侧 3 条上限：TTL 内全部显示，最新在最上）
   const [, tickNow] = useState(0);
   const nowMs = Date.now();
@@ -1723,7 +1737,7 @@ function TogetherHead({
           />
         </svg>
         <CoverImg src={session.avatar} className="relative h-16 w-16" rounded="rounded-full" alt={session.name} />
-        <CoverImg src={myAvatarOf(loginUid, loginAvatar)} className="relative -ml-2.5 h-16 w-16" rounded="rounded-full" alt="我" />
+        <CoverImg src={myAvatarOf()} className="relative -ml-2.5 h-16 w-16" rounded="rounded-full" alt="我" />
       </div>
       {/* 时长行常驻占位（有气泡时隐形但保留高度）：气泡出现/消失唱片高度恒定不跳动；
           第三十八轮 mt-[14px]→mt-[8px] 再上移 6px（用户「往上移一点点」），
@@ -1824,9 +1838,10 @@ function TogetherHead({
   );
 }
 
-/** 我的头像（登录 > 游客自定义/全局） */
-function myAvatarOf(loginUid: number | null, loginAvatar: string): string {
-  return loginUid ? loginAvatar : getGuestAvatar();
+/** 我的头像（v4.9.40 统一口径：登录网易云账号 > 本机上传 > 多平台登录 > 编辑资料覆盖 >
+ *  游客链（自定义 > 机主全局头像）——「我的」页/邀请卡/联机档案槽同一头像源，换头像全跟随） */
+function myAvatarOf(): string {
+  return currentMusicAvatar();
 }
 
 // ---------------- v4.9.38 真实距离授权弹窗（联机一起听） ----------------
