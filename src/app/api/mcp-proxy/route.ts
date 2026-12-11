@@ -525,7 +525,21 @@ export async function POST(req: NextRequest): Promise<Response> {
   switch (mcpId) {
     case 'mcd':
     case 'xhs': {
-      const r = await execOfficialMcp(mcpId, args);
+      // v4.9.42 自动点单定位（机主令「和地址权限合起来」）：客户端没传坐标时，
+      // 用机主联机档案里已授权共享的粗坐标（~1km，联机真实距离同源）——三级兜底第2级。
+      let mcdArgs = args;
+      if (mcpId === 'mcd' && typeof args.lat !== 'number') {
+        try {
+          const user = await getSessionUser(req);
+          const prof = user ? await db.onlineProfile.findUnique({ where: { userId: user.id } }) : null;
+          if (prof?.locShared && typeof prof.lat === 'number' && typeof prof.lng === 'number') {
+            mcdArgs = { ...args, lat: prof.lat, lng: prof.lng };
+          }
+        } catch {
+          /* 档案读不到：走默认城市兜底 */
+        }
+      }
+      const r = mcpId === 'mcd' ? await execOfficialMcp(mcpId, mcdArgs) : await execOfficialMcp(mcpId, args);
       return json({ ok: r.ok, text: r.text, error: r.ok ? undefined : r.text, code: r.code });
     }
     case 'kgmemory': {
