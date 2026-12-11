@@ -1348,9 +1348,11 @@ export default function HomeScreen() {
   const wxUnreadTotal = useUnreadTotal(wxUnreads);
   const qqUnreadTotal = useUnreadTotal(qqUnreads);
   // v134 联机并入微信/QQ：联机未读并入两个 IM 图标角标（任一端进聊天即清，单一事实源 useOnline.unread）
+  // v4.9.39 一起听会话（l: 前缀）不计入：会话行已退役（聊天在音乐 App 内），未读无处可点 →
+  // 不再出现「角标点掉了过一会儿又出现」的幽灵未读（与 online-embed unreadTotal 同口径）
   const onlineUnreadTotal = useOnline((s) => {
     let sum = 0;
-    for (const n of Object.values(s.unread)) if (n > 0) sum += n;
+    for (const [k, n] of Object.entries(s.unread)) if (n > 0 && !k.startsWith('l:')) sum += n;
     return sum;
   });
   // 信息/电话 App 角标（App 内未读状态镜像总线，挂载时下方 effect 会从真实数据源校准一次）

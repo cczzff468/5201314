@@ -137,6 +137,14 @@ function accumulateSegment(s: TogetherSession | null): void {
   kvSet(durKey(s.contactId), togetherTotalMs(s.contactId) + seg);
 }
 
+/** v4.9.39 联机一起听时长累计（机主令「时长要跟 AI 好友一样，这次听几分钟下次邀请还接着算」）：
+ *  联机会话的 contactId 是 `on:{peerUserId}`——把一段毫秒直接累加到该会话的累计总数。
+ *  与 AI 版共用同一个 durKey（`music-tg-dur:{musicUid}:{cid}`），联机cid 带 on: 前缀不与本地角色冲突。 */
+export function accumulateTogetherMs(cid: string, segMs: number): void {
+  if (!cid || !Number.isFinite(segMs) || segMs <= 0) return;
+  kvSet(durKey(cid), togetherTotalMs(cid) + Math.floor(segMs));
+}
+
 /** 格式化累计时长（X小时Y分钟 / Y分钟） */
 export function fmtTogetherDur(ms: number): string {
   const mins = Math.max(1, Math.floor(ms / 60_000));

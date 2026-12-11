@@ -5010,14 +5010,17 @@ export function ChatPage({
             </span>
           )}
           {/* 名字区（用户指定：「名字在屏幕中间，不是按钮中间」）：绝对定位 left-1/2 平移居中（同 IOSNavBar/QQ 同款），
-              右侧两个按钮较宽不再把名字挤偏；w-max 收缩到内容宽 + max-w 限长截断，绝不与两侧按钮重叠 */}
+              右侧两个按钮较宽不再把名字挤偏；w-max 收缩到内容宽 + max-w 限长截断，绝不与两侧按钮重叠。
+              v4.9.39（机主令「iOS 主题顶栏名字选择没反应，要跟液体玻璃一样」）：iOS 主题（iosOld）同样
+              应用液态皮肤的顶栏名字显示模式（dualName/dual/avatarName/text）；胶囊样式 iOS 用毛玻璃
+              ios-glass-chip（主题自己的玻璃语言），行为/布局与液体玻璃完全一致 */}
           <div className="absolute left-1/2 top-1/2 flex w-max max-w-[calc(100%-150px)] -translate-x-1/2 -translate-y-1/2 items-center justify-center" data-testid="wx-chat-peer-name">
-            {liquid && liquidSkinWx.headerMode === 'dualName' ? (
-              /* 液态·双头像+名字（本轮用户指定）：我的名字也显示——名字在各自头像下面（两列布局）；
+            {(liquid || iosOld) && liquidSkinWx.headerMode === 'dualName' ? (
+              /* 液态/iOS·双头像+名字（本轮用户指定）：我的名字也显示——名字在各自头像下面（两列布局）；
                  中间可插自定义文字；正在输入时中间显示「正在输入…」 */
               <span
                 data-testid="wx-chat-liquid-header"
-                className="lg-title flex min-w-0 items-center gap-2 rounded-full py-[4px] pl-[7px] pr-[11px]"
+                className={`${liquid ? 'lg-title' : 'ios-glass-chip'} flex min-w-0 items-center gap-2 rounded-full py-[4px] pl-[7px] pr-[11px]`}
               >
                 <span className="flex w-[52px] shrink-0 flex-col items-center gap-[2px]">
                   <WxAvatar src={peer.avatar} alt={peer.name} size={24} shape="circle" />
@@ -5044,12 +5047,12 @@ export function ChatPage({
                   />
                 )}
               </span>
-            ) : liquid && liquidSkinWx.headerMode !== 'text' ? (
-              /* 液态玻璃皮肤：头像+名字（名字可关）/ 双头像+中间文字；
+            ) : (liquid || iosOld) && liquidSkinWx.headerMode !== 'text' ? (
+              /* 液态/iOS 玻璃皮肤：头像+名字（名字可关）/ 双头像+中间文字；
                  群聊（peer 侧另有页面）不走此分支；selfChat 也能用（两个头像都是自己） */
               <span
                 data-testid="wx-chat-liquid-header"
-                className="lg-title flex min-w-0 items-center gap-1.5 truncate rounded-full py-[4px] pl-[5px] pr-[12px] text-[15px] font-semibold"
+                className={`${liquid ? 'lg-title' : 'ios-glass-chip'} flex min-w-0 items-center gap-1.5 truncate rounded-full py-[4px] pl-[5px] pr-[12px] text-[15px] font-semibold`}
               >
                 <WxAvatar src={peer.avatar} alt={peer.name} size={26} shape="circle" />
                 {(liquidSkinWx.headerMode === 'dual' || liquidSkinWx.headerMode === 'dualName') && (
@@ -5630,7 +5633,9 @@ export function ChatPage({
                 </div>
               ) : m.kind === 'call' && m.call ? (
                 /* 语音通话卡片：微信配色电话卡；整卡可点回拨（用户需求：点击通话卡片就能回拨电话）；长按菜单复制/删除等默认项。
-                   宽度约束挂在本包装层（卡片内 max-w-full）：挂卡片自身会相对本层（随内容收缩）解析成循环约束，气泡被压窄文字溢出 */
+                   宽度约束挂在本包装层（卡片内 max-w-full）：挂卡片自身会相对本层（随内容收缩）解析成循环约束，气泡被压窄文字溢出。
+                   v4.9.39 iOS 主题（机主令「显示的是默认主题的电话气泡」）：无装扮时通话卡与文本气泡同一套
+                   iOS 视觉——ios-bub-mine/theirs 底色 + 16px 圆角（尾巴侧收 4px）+ iMessage 弯钩尾巴 */
                 <div {...bubblePress} className="max-w-[calc(100%-92px)]">
                   <CallCardBubble
                     variant="wx"
@@ -5638,8 +5643,18 @@ export function ChatPage({
                     duration={m.call.duration}
                     direction={m.call.direction ?? (m.role === 'me' ? 'out' : 'in')}
                     media={m.call.media ?? 'voice'}
-                    /* v143 主题气泡跟随：装扮开启时通话卡与文本气泡同款染色 */
-                    theme={bvis.override ? { className: bvis.className, style: bvis.style, tailColor: bvis.tailColor } : undefined}
+                    theme={
+                      bvis.override
+                        ? { className: bvis.className, style: bvis.style, tailColor: bvis.tailColor }
+                        : iosAny
+                          ? {
+                              className: `ios-bub-${m.role === 'me' ? 'mine' : 'theirs'} rounded-[16px]`,
+                              style: { borderRadius: m.role === 'me' ? '16px 16px 4px 16px' : '16px 16px 16px 4px' },
+                              tailClip: m.role === 'me' ? TAIL_CLIP_RIGHT : TAIL_CLIP_LEFT,
+                              tailClassName: m.role === 'me' ? 'bg-[#147AFF] dark:bg-[#2C7DFF]' : 'bg-[#E9E9EB] dark:bg-[#262628]',
+                            }
+                          : undefined
+                    }
                     onRedial={() => openVoiceCall('out', { media: m.call?.media ?? 'voice' })}
                   />
                 </div>

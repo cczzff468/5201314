@@ -156,7 +156,7 @@ let popupSeq = 1;
 const engineG = globalThis as unknown as { __listenInviteNotifiedAt?: Map<string, number> };
 const listenInviteNotifiedAt: Map<string, number> = (engineG.__listenInviteNotifiedAt ??= new Map());
 
-/** v4.9.36 一起听邀请通知（去重后推灵动岛）：SSE 直推与消息合并兑底共用 */
+/** v4.9.36 一起听邀请通知（去重后推灵动岛）：SSE 直推与消息合并兜底共用 */
 function notifyListenInviteOnce(
   roomId: string,
   from: { userId?: string; nickname: string; avatar?: string },
@@ -207,13 +207,19 @@ function cardTerminalOf(p: Record<string, unknown> | undefined): boolean {
 }
 
 /** v146 未读重算：按我的已读位把「读过的历史消息」清出未读（刷新后角标复活的根因修复）。
- *  调用时机：sync 带回 myReads 之后；只重算有已读位的会话，其余保持现值 */
+ *  调用时机：sync 带回 myReads 之后；只重算有已读位的会话，其余保持现值。
+ *  v4.9.39 角标点掉又复活（机主令「点进去点没了，一会儿又出现」）：本地已读位（markRead 实时写）
+ *  与服务端已读位逐键取【最大值】合并——服务端限频丢报/滞后时不再把刚清零的角标算回来 */
 function recountUnreadFromReads(): void {
   const s = useOnline.getState();
   if (Object.keys(s.myReads).length === 0) return;
   const me = s.me?.userId ?? '';
   const unread: Record<string, number> = { ...s.unread };
   for (const [key, list] of Object.entries(s.msgs)) {
+    if (key.startsWith('l:')) {
+      unread[key] = 0; // 一起听会话行已退役：未读无处可点，不计角标（幽灵未读根治）
+      continue;
+    }
     const readAt = s.myReads[key] ?? 0;
     if (!readAt) continue;
     if (s.openConvKey === key) {
@@ -230,6 +236,26 @@ function recountUnreadFromReads(): void {
     unread[key] = n;
   }
   useOnline.setState({ unread });
+}
+
+/** 逐键取最大值合并两份已读位（本地实时已读 vs 服务端 sync 已读；丢报/滞后不倒退） */
+function mergeReadsMax(local: Record<string, number>, remote: Record<string, number>): Record<string, number> {
+  const out: Record<string, number> = { ...remote };
+  for (const [k, v] of Object.entries(local)) {
+    if (v > (out[k] ?? 0)) out[k] = v;
+  }
+  return out;
+}
+
+/** v4.9.39 打开中实时读上报（限频 10s/会话）：聊天页在场收到的消息即时推进服务端已读位——
+ *  离开聊天/刷新后 sync 带回的 myReads 不落后于真实阅读进度，角标不复活 */
+const readReportAt: Map<string, number> = (globalThis as unknown as { __onlineReadReportAt?: Map<string, number> }).__onlineReadReportAt ?? new Map();
+(globalThis as unknown as { __onlineReadReportAt?: Map<string, number> }).__onlineReadReportAt = readReportAt;
+function reportReadThrottled(convKey: string): void {
+  const now = Date.now();
+  if (now - (readReportAt.get(convKey) ?? 0) < 10_000) return;
+  readReportAt.set(convKey, now);
+  void onlineApi.markRead(convKey).catch(() => {});
 }
 
 /** v146 卡片状态补丁（sync.cardUpdates）：只按 id 替换已缓存的消息——不动未读、不弹横幅。
@@ -438,8 +464,9 @@ export const useOnline = create<OnlineState>((set, get) => ({
       if (data.wallet) set({ wallet: { ...(state.wallet ?? { balance: 0, lastClaimAt: null, bills: [] }), balance: data.wallet.balance, lastClaimAt: data.wallet.lastClaimAt } });
       if (data.peerReadAt) set({ peerReadAt: { ...state.peerReadAt, ...data.peerReadAt } });
       // v146 我的已读位：合并 + 未读重算（刷新后角标不再复活）
+      // v4.9.39 取最大值合并：服务端限频丢报/滞后不倒退本地已读位（角标点掉又复活的根因）
       if (data.myReads) {
-        set({ myReads: { ...get().myReads, ...data.myReads } });
+        set({ myReads: mergeReadsMax(get().myReads, data.myReads) });
         recountUnreadFromReads();
       }
       if (data.convSettings) set({ convSettings: { ...state.convSettings, ...data.convSettings } });
@@ -803,7 +830,7 @@ export const useOnline = create<OnlineState>((set, get) => ({
       }
       if (data.peerReadAt) set({ peerReadAt: { ...state.peerReadAt, ...data.peerReadAt } });
       if (data.myReads) {
-        set({ myReads: { ...get().myReads, ...data.myReads } });
+        set({ myReads: mergeReadsMax(get().myReads, data.myReads) });
         recountUnreadFromReads();
       }
       if (data.convSettings) set({ convSettings: { ...state.convSettings, ...data.convSettings } });
@@ -857,9 +884,12 @@ export const useOnline = create<OnlineState>((set, get) => ({
 
   mergeMessages: (list, fromSync = false, wasReady = true) => {
     if (list.length === 0) return;
+    // v4.9.39 在场已读：聊天页打开着收到的消息即时推进本地已读位（离开后 recount 不把它们算回未读）
+    const seenLive = new Set<string>();
     set((s) => {
       const msgs = { ...s.msgs };
       const unread = { ...s.unread };
+      const myReads = { ...s.myReads };
       const banners: Array<{ key: number; m: OnlineMsg }> = [];
       // v4.9.36 一起听邀请兑底弹通知（去重器共用；SSE/轮询双路径不重复）
       const listenInvites: OnlineMsg[] = [];
@@ -896,8 +926,16 @@ export const useOnline = create<OnlineState>((set, get) => ({
         arr.sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0));
         msgs[m.convKey] = arr;
         const fromMe = m.senderKind === 'user' && m.senderId === s.me?.userId;
-        // v149 对讲语音帧不进聊天界面 → 也不计未读（通话页实时消费，挂断后无痕）
-        if (!fromMe && m.senderKind !== 'system' && s.openConvKey !== m.convKey && !m.payload?.walkie) {
+        const readAt = s.myReads[m.convKey] ?? 0;
+        const alreadyRead = readAt > 0 && (Date.parse(m.createdAt) || 0) <= readAt;
+        if (!fromMe && !alreadyRead && s.openConvKey === m.convKey) {
+          // 在场看到 = 已读：推进本地已读位（收尾统一上报服务端）
+          myReads[m.convKey] = Date.now();
+          seenLive.add(m.convKey);
+        }
+        // v149 对讲语音帧不进聊天界面 → 也不计未读（通话页实时消费，挂断后无痕）；
+        // v4.9.39 已读位覆盖的历史消息（快照水合/追平 sync 旧消息）不再计未读——角标点掉不复活
+        if (!fromMe && !alreadyRead && m.senderKind !== 'system' && s.openConvKey !== m.convKey && !m.payload?.walkie) {
           unread[m.convKey] = (unread[m.convKey] ?? 0) + (idx >= 0 ? 0 : 1);
         }
         // v138 新消息横幅：对方发的新消息（非当前会话）→ 顶部横幅 + 提示音 + 震动
@@ -938,6 +976,12 @@ export const useOnline = create<OnlineState>((set, get) => ({
         setTimeout(() => {
           const st = useOnline.getState();
           for (const key of unhideKeys) void st.setConvSetting(key, { hidden: false });
+        }, 0);
+      }
+      // v4.9.39 在场已读上报（10s 限频）：聊天页开着收到的消息即时推服务端已读位
+      if (seenLive.size > 0) {
+        setTimeout(() => {
+          for (const key of seenLive) reportReadThrottled(key);
         }, 0);
       }
       if (banners.length > 0) {
@@ -985,12 +1029,16 @@ export const useOnline = create<OnlineState>((set, get) => ({
           void navigator.vibrate?.([60]);
         } catch { /* 无震动 */ }
       }
-      return { msgs, unread };
+      return { msgs, unread, myReads };
     });
   },
 
   markRead: (convKey) => {
-    set((s) => ({ unread: { ...s.unread, [convKey]: 0 } }));
+    // v4.9.39 同步写本地已读位：服务端已读位（限频丢报/滞后）带回后 recount 不会把刚清零的角标算回来
+    const now = Date.now();
+    set((s) => ({ unread: { ...s.unread, [convKey]: 0 }, myReads: { ...s.myReads, [convKey]: now } }));
+    reportReadThrottled(convKey);
+    writeSnapshot();
   },
 
   clearPopup: (id) => set((s) => ({ popups: s.popups.filter((p) => p.id !== id) })),
