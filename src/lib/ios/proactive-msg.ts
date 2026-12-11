@@ -63,7 +63,7 @@ import { extractThinkBlocks } from '@/lib/think-filter';
 import { stripLiteralQuotePrefix } from '@/lib/chat-rich';
 import { scheduleAiDelivery } from './ai-delivery';
 import { pushChatNotification } from './island-notify';
-import { wxUnreads } from '@/lib/unread-store';
+import { wxUnreads, qqUnreads } from '@/lib/unread-store';
 import { useSettings, useUI } from './store';
 import { safeLlmFetch } from './api-circuit-breaker';
 import { useIncomingCall } from './incoming-call';
@@ -75,7 +75,7 @@ import { runLifeShareTick, purgeLifeShareForContact } from './life-share';
 // ---------------- 类型与常量 ----------------
 
 /** 主动发消息作用的聊天端（1:1 会话；群聊走各自管线不在本模块范围） */
-export type ProactiveApp = 'wx' | 'sms';
+export type ProactiveApp = 'wx' | 'qq' | 'sms';
 
 /** 单条触发事件：名称 + 可选时间（HH:mm）+ 星期几（0=周日；空数组=每天） */
 export interface ProactiveEvent {
@@ -315,7 +315,7 @@ function readIndex(): IndexEntry[] {
   const out: IndexEntry[] = [];
   const seen = new Set<string>();
   for (const e of raw) {
-    if (!e || (e.app !== 'wx' && e.app !== 'sms') || typeof e.cid !== 'string' || !e.cid) continue;
+    if (!e || (e.app !== 'wx' && e.app !== 'qq' && e.app !== 'sms') || typeof e.cid !== 'string' || !e.cid) continue;
     const k = `${e.app}:${e.cid}`;
     if (seen.has(k)) continue;
     seen.add(k);
@@ -565,10 +565,11 @@ export function histTimeLabel(at: number): string {
 // ---------------- 消息读取（三端 kv 键归一化；与 proactive-call 同口径） ----------------
 
 const WX_MSGS_KEY = (id: string): string => `wx-chat-msgs:${id}`;
+const QQ_MSGS_KEY = (id: string): string => `qq-chat-msgs:${id}`;
 const SMS_MSGS_KEY = (id: string): string => `ios-chat-msgs:c:${id}`;
 
 function msgsKeyOf(app: ProactiveApp, cid: string): string {
-  return app === 'wx' ? WX_MSGS_KEY(cid) : SMS_MSGS_KEY(cid);
+  return app === 'wx' ? WX_MSGS_KEY(cid) : app === 'qq' ? QQ_MSGS_KEY(cid) : SMS_MSGS_KEY(cid);
 }
 
 interface NormMsg {
@@ -857,7 +858,7 @@ async function splitBySentenceSafe(lines: string[]): Promise<string[]> {
  * 最后一行不再是挤了七八句话的大气泡。
  */
 async function generateProactiveTexts(app: ProactiveApp, contact: ContactRecord, trigger: FireTrigger, npcExtra: Record<string, unknown> | null): Promise<string[]> {
-  const sessionKey = app === 'wx' ? `wx:${contact.id}` : `sms:c:${contact.id}`;
+  const sessionKey = app === 'wx' ? `wx:${contact.id}` : app === 'qq' ? `qq:${contact.id}` : `sms:c:${contact.id}`;
   const norm = readNormMsgs(app, contact.id);
   const owner = await ownerProfileFor(app as AccountApp).catch(() => null);
   const userName = owner?.realName || '用户';
@@ -876,7 +877,7 @@ async function generateProactiveTexts(app: ProactiveApp, contact: ContactRecord,
     .map((m) => m.text)
     .join(' ');
   const persona = buildPersonaSystemPrompt(contact, {
-    channel: app === 'wx' ? '微信' : '短信',
+    channel: app === 'wx' ? '微信' : app === 'qq' ? 'QQ' : '短信',
     userName: owner?.realName || null,
     ownerName: owner?.realName || null,
     multiApp: getMemSettings(contact.id).share,
@@ -1059,7 +1060,7 @@ async function decideAutonomous(app: ProactiveApp, contact: ContactRecord, npcEx
   const last = getLast(app, contact.id);
 
   const persona = buildPersonaSystemPrompt(contact, {
-    channel: app === 'wx' ? '微信' : '短信',
+    channel: app === 'wx' ? '微信' : app === 'qq' ? 'QQ' : '短信',
     userName: owner?.realName || null,
     ownerName: owner?.realName || null,
     multiApp: getMemSettings(contact.id).share,
@@ -1147,7 +1148,7 @@ export async function deliverProactiveMsg(
 ): Promise<void> {
   if (texts.length === 0 && !image) return;
   const cid = contact.id;
-  const sessionKey = app === 'wx' ? `wx:${cid}` : `sms:c:${cid}`;
+  const sessionKey = app === 'wx' ? `wx:${cid}` : app === 'qq' ? `qq:${cid}` : `sms:c:${cid}`;
   // v2.10 机主定调「吃醋主动发信息的多条消息回复，根据我选择的回复条数」：
   // 主动消息与普通聊天同口径——按该会话设置的回复条数把长文本拆成多条连发
   // （选了 1 条 = 整段一条；选了 N 条 = 按句切分，超出 N 条时尾部并入最后一条，
@@ -1167,7 +1168,7 @@ export async function deliverProactiveMsg(
   } catch {
     /* 拆分失败：整段照发 */
   }
-  const notifyApp = app === 'wx' ? ('wechat' as const) : ('chat' as const);
+  const notifyApp = app === 'wx' ? ('wechat' as const) : app === 'qq' ? ('qq' as const) : ('chat' as const);
   const avatarApp = app as AccountApp;
   const now = Date.now();
   const mkMsg = (t: string, i: number) =>
@@ -1217,6 +1218,7 @@ export async function deliverProactiveMsg(
       });
       if (!isActiveChat(app, cid)) {
         if (app === 'wx') wxUnreads.bump(cid, 1);
+        else if (app === 'qq') qqUnreads.bump(cid, 1);
       }
     },
     { initialDelay: 0 },
@@ -1227,9 +1229,9 @@ export async function deliverProactiveMsg(
   // 该联系人恰好是手机端记录的「绑定角色」——通道在线就发（手机登录态丢了/换设备了照转；
   // 定时/事件/自主/提醒/焦虑五类触发全走本函数，全部随转发）。QQ 平台限每月 4 条主动
   // 消息，超限该次转发自然报错略过。转发链路见 proactive-relay（MCP 通道优先）。
-  if (app === 'wx') {
+  if (app === 'wx' || app === 'qq') {
     try {
-      void import('./wx-cloud/proactive-relay').then((m) => m.relayProactiveToRealDevice(app, cid, finalTexts));
+      void import('./wx-cloud/proactive-relay').then((m) => m.relayProactiveToRealDevice(app as 'wx' | 'qq', cid, finalTexts));
     } catch {
       /* 动态导入失败静默 */
     }
@@ -1266,7 +1268,7 @@ export async function deliverProactiveMsg(
       () => memConvoFromRaw(getRaw(), contact.name),
       getRaw,
       { user: owner?.realName || null, peer: contact.name },
-      { scene: app === 'wx' ? '微信主动发消息' : '短信主动发消息' },
+      { scene: app === 'wx' ? '微信主动发消息' : app === 'qq' ? 'QQ主动发消息' : '短信主动发消息' },
     );
   } catch {
     /* 记忆失败不影响投递 */
@@ -1553,7 +1555,7 @@ async function tickInner(): Promise<void> {
     const cid = contact.id;
     const meta = readAnxiety(cid);
     const anxApp = meta.lastUserApp;
-    if (meta.lastUserAt <= 0 || (anxApp !== 'wx' && anxApp !== 'sms')) continue;
+    if (meta.lastUserAt <= 0 || (anxApp !== 'wx' && anxApp !== 'qq' && anxApp !== 'sms')) continue;
     const anxAppTyped = anxApp as ProactiveApp;
     const anxHeightCfg = getProactiveCfg(anxAppTyped, cid);
     // ⑤ 功能开关：关闭焦虑追发 → 定时器逻辑不启动，挂起中的倒计时一并取消
@@ -1744,7 +1746,7 @@ export function buildReminderSysMsg(app: ProactiveApp, label: string): Record<st
  *  + 生活分享的配置/调度状态（W1-B5） */
 export function purgeProactiveForContact(cid: string): void {
   try {
-    for (const app of ['wx', 'sms'] as ProactiveApp[]) {
+    for (const app of ['wx', 'qq', 'sms'] as ProactiveApp[]) {
       kvDel(scopedKvKey(`${CFG_KEY_PREFIX}${app}:${cid}`, app as AccountApp));
       kvDel(scopedKvKey(`${LAST_KEY_PREFIX}${app}:${cid}`, app as AccountApp));
       kvDel(scopedKvKey(`${HIST_KEY_PREFIX}${app}:${cid}`, app as AccountApp));
@@ -1754,6 +1756,7 @@ export function purgeProactiveForContact(cid: string): void {
       );
     }
     removeFromIndex('wx', cid);
+    removeFromIndex('qq', cid);
     removeFromIndex('sms', cid);
     purgeLifeShareForContact(cid);
   } catch {

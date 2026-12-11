@@ -2,26 +2,28 @@
 
 /**
  * ============================================================================
- * MCP 微信通道聊天记录「单向同步」常驻模块（v2.5.1 · 机主定调单向规则；v2.5.8 改版；QQ 通道已随 QQ App 下线）
+ * MCP 两通道聊天记录「单向同步」常驻模块（v2.5.1 · 机主定调单向规则；v2.5.8 改版）
  * ============================================================================
  *
  * 机主规则（原文拆解）：
  * 1. 接入微信后，真机微信上聊的聊天记录 → 同步到网站的「微信」聊天界面；
- * 2. 网站上聊的（打的字 + AI 回复）一律只留在网站，绝不同步/发送到真机微信
+ * 2. 接入 QQ 后，真机 QQ 上聊的聊天记录 → 出现在网站的「QQ」聊天界面；
+ * 3. 网站上聊的（打的字 + AI 回复）一律只留在网站，绝不同步/发送到真机微信/QQ
  *    （「网站回复同步真机」开关 v2.5.1 起默认关闭，见 website-reply-sync.ts）。
  *
  * 实现形态（对齐 cloud-history-sync 的常驻模式：PhoneShell 副作用引入一次，模块级单例）：
- * - 每 15s 拉一次 MCP 通道服务（im-weixin-mcp :3120）的
+ * - 每 15s 拉一次两个 MCP 通道服务（im-weixin-mcp :3120 / im-qqbot-mcp :3130）的
  *   全量分桶历史（op:channel-history，本地文件读取，零成本）；
  *   同时把绑定角色会话的「回复条数」档位推给通道（op:reply-count，值变才推）——
  *   v2.5.5 机主令「真机上的回复条数跟随网页选择的回复条数」；
  * - 微信历史 → 合进网站微信聊天界面的「微信绑定角色」线程（wx-chat-msgs:{id}）；
+ * - QQ 历史 → 合进网站 QQ 聊天界面的「QQ 绑定角色」线程（qq-chat-msgs:{id}）；
  * - 没绑定角色时跳过拉取（历史留在服务端文件里不丢，绑了角色下一轮自动补上）；
  * - 去重：确定性 id（imch-{通道}-{ts}-{u|a}-{hash}）重复拉取不重复入列；
  *   me 跨来源近重复防护（±75s 同内容且对方来自其它来源——防网关与通道双消费同一条；
  *   同来源真实重发不过滤，v2.5.5 修复真机记录有时不显示）；
  * - v2.5.8 真图渲染：历史条目带 img 字段（服务端已把入站图片落到 public/im-img/）
- *   → 合并成 kind:'image' 的图片消息（微信 img.src），网页聊天界面
+ *   → 合并成 kind:'image' 的图片消息（微信 img.src / QQ content=src），网页聊天界面
  *   显示真正的图片（机主令「网页上显示的是图片描述，不是真正的图片」根修）；
  * - v2.5.8 删除保护：合并前对账 sync-deleted（登记过的同步 id 从线程里消失 = 用户
  *   删了它）——已删除的 id 跳过不再合并（机主令「网页上删真机聊天记录删不掉」根修）；
@@ -36,7 +38,7 @@
 
 /** 拉取轮询间隔（本地 mini-service 文件读，零成本；真机聊一句最多 15s 后进网站界面） */
 const POLL_MS = 15_000;
-/** 启动延迟（避开首屏挂载高峰，等微信接入 store boot 完） */
+/** 启动延迟（避开首屏挂载高峰，等微信/QQ 接入 store boot 完） */
 const START_DELAY_MS = 6_000;
 
 // ---------------- 单例状态 ----------------
@@ -50,7 +52,7 @@ let pulling = false;
 
 /** 拍平后的条目（ch 只用于确定性 id 前缀区分来源） */
 interface FlatItem {
-  ch: 'wx';
+  ch: 'wx' | 'qq';
   role: 'me' | 'peer';
   content: string;
   ts: number;
@@ -109,13 +111,13 @@ function imgDescFrom(content: string): string {
   return m ? m[1].trim() : '';
 }
 
-/** 通用线程消息形状（wx-app/core 的子集，结构兼容直接落库） */
+/** 通用线程消息形状（wx-app/core 与 qq-app/core 的公共子集，结构兼容直接落库） */
 interface ThreadMsg {
   id: string;
   role: 'me' | 'peer';
   content: string;
   time: number;
-  /** v2.5.8 图片消息：微信 img.src；
+  /** v2.5.8 图片消息：微信 img.src / QQ content=src（两个 App 的图片消息形状不同）；
    *  v2.4.52 加 sticker：真机表情包存档行合并成贴纸消息（stk 形状） */
   kind?: 'image' | 'sticker';
   img?: { src?: string; desc?: string; fromCard?: boolean; prevSrc?: string };
@@ -141,10 +143,10 @@ function stickerNameFrom(content: string): string {
  *   同来源（同为 imch-）的同内容重复是真机上的真实重发（真人「嗯」「好」连发很常见）——
  *   保留不过滤，修复机主反馈「真机聊的记录有时在网页上不显示」。ts 相同的真重复由
  *   确定性 id 天然去重；
- * - v2.5.8：带 img 的条目合并成图片消息（kind:'image'）——微信 img.src=图，
+ * - v2.5.8：带 img 的条目合并成图片消息（kind:'image'）——微信 img.src=图、QQ content=图，
  *   desc 从 content 里提取（AI 历史可见「[图片 ID:xx]（图片内容：desc）」）。
  */
-function diffInto(app: 'wx', cur: ThreadMsg[], items: FlatItem[]): ThreadMsg[] {
+function diffInto(app: 'wx' | 'qq', cur: ThreadMsg[], items: FlatItem[]): ThreadMsg[] {
   const seen = new Set(cur.map((m) => m.id));
   const add: ThreadMsg[] = [];
   let prevTs = 0;
@@ -172,9 +174,11 @@ function diffInto(app: 'wx', cur: ThreadMsg[], items: FlatItem[]): ThreadMsg[] {
         add.push({ id, role: it.role, content: '', time: ts, kind: 'sticker', stk: { url: it.img, meaning: emoName }, ...(it.role === 'peer' ? { unread: true } : {}) });
         continue;
       }
-      // v2.5.8 真图气泡：微信 App 图片消息 src 在 img.src
+      // v2.5.8 真图气泡：微信 App 图片消息 src 在 img.src；QQ App 图片消息 src 在 content
       if (app === 'wx') {
         add.push({ id, role: it.role, content: '[图片]', time: ts, kind: 'image', img: { src: it.img, desc: imgDescFrom(it.content) || undefined }, ...(it.role === 'peer' ? { unread: true } : {}) });
+      } else {
+        add.push({ id, role: it.role, content: it.img, time: ts, kind: 'image', img: { desc: imgDescFrom(it.content) || undefined }, ...(it.role === 'peer' ? { unread: true } : {}) });
       }
     } else {
       add.push({ id, role: it.role, content: it.content.slice(0, 2000), time: ts, ...(it.role === 'peer' ? { unread: true } : {}) });
@@ -187,11 +191,11 @@ function diffInto(app: 'wx', cur: ThreadMsg[], items: FlatItem[]): ThreadMsg[] {
 // ---------------- 回复条数跟随网站选择（v2.5.5） ----------------
 
 /** 已推送过的档位（值变了才重推；推送失败置 undefined 下一轮重试） */
-const pushedReplyCount: Partial<Record<'weixin', number>> = {};
+const pushedReplyCount: Partial<Record<'weixin' | 'qq', number>> = {};
 
 async function pushReplyCount(
   chanMod: typeof import('./im-channels'),
-  kind: 'weixin',
+  kind: 'weixin' | 'qq',
   n: number,
 ): Promise<void> {
   if (pushedReplyCount[kind] === n) return; // 没变：不重推
@@ -206,13 +210,13 @@ const REALIM_ENGAGE_WINDOW_MS = 10 * 60_000;
 
 /**
  * 真机 IM 通道机主新消息并入时的互动打点（机主实测「等了我50分钟」误触发的根修）：
- * 机主在真机微信上发给 TA 的消息经本模块并入网页线程——这里把三件事一次做齐：
+ * 机主在真机 QQ/微信上发给 TA 的消息经本模块并入网页线程——这里把三件事一次做齐：
  * ① noteGlobalEngagement 全通道心跳（吃醋 tick 的会话活跃门）；
  * ② noteUserReply 焦虑引擎 lastUserAt 打点（真机聊天不再被算成「冷落」）；
  * ③ noteJealousyEngagement（lastChat 归属刷新 + 「说去看剧」意图词）。
  * 任一步失败静默（绝不影响同步主链路）。
  */
-async function noteRealImEngagement(app: 'wx', contactId: string, add: Array<{ role?: string; text?: string; content?: string; t?: number; ts?: number; time?: number }>): Promise<void> {
+async function noteRealImEngagement(app: 'wx' | 'qq', contactId: string, add: Array<{ role?: string; text?: string; content?: string; t?: number; ts?: number; time?: number }>): Promise<void> {
   try {
     const now = Date.now();
     // 取最新一条近窗口内的机主消息（role=me / user 均算；时间字段宽松兼容三种形状）
@@ -238,24 +242,24 @@ async function noteRealImEngagement(app: 'wx', contactId: string, add: Array<{ r
   }
 }
 
-// ---------------- v2.5.6 内置网关档位推送（WX iLink 通道跟随网页选择） ----------------
+// ---------------- v2.5.6 内置网关档位推送（WX iLink / QQ WS 通道跟随网页选择） ----------------
 
-/** 已推给网关的档位快照（值变了才重推，失败置 null 下一轮重试） */
-let pushedGwReplyCount: { wx: number } | null = null;
+/** 已推给网关的档位快照（wx/qq 一起推；值变了才重推，失败置 null 下一轮重试） */
+let pushedGwReplyCount: { wx: number; qq: number } | null = null;
 
 const GATEWAY_URL = '/api/im-gateway?XTransformPort=3100';
 
-async function pushGatewayReplyCount(wx: number): Promise<void> {
-  if (pushedGwReplyCount && pushedGwReplyCount.wx === wx) return;
+async function pushGatewayReplyCount(wx: number, qq: number): Promise<void> {
+  if (pushedGwReplyCount && pushedGwReplyCount.wx === wx && pushedGwReplyCount.qq === qq) return;
   try {
     const res = await fetch(GATEWAY_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ op: 'reply-count', wx }),
+      body: JSON.stringify({ op: 'reply-count', wx, qq }),
       signal: AbortSignal.timeout(8000),
     });
     const j = (await res.json().catch(() => null)) as { ok?: boolean } | null;
-    if (res.ok && j?.ok) pushedGwReplyCount = { wx };
+    if (res.ok && j?.ok) pushedGwReplyCount = { wx, qq };
     else pushedGwReplyCount = null; // 失败：下一轮重试
   } catch {
     pushedGwReplyCount = null;
@@ -319,43 +323,55 @@ async function tick(): Promise<void> {
   if (pulling) return;
   pulling = true;
   try {
-    const [wxMod, chanMod, rcMod, delMod] = await Promise.all([
+    const [wxMod, qqMod, chanMod, rcMod, delMod] = await Promise.all([
       import('./weixin-connect'),
+      import('./qq-connect'),
       import('./im-channels'),
       import('@/lib/reply-count'),
       import('./sync-deleted'),
     ]);
-    // 绑定角色：微信通道绑定的角色线程
+    // 绑定角色：微信通道 / QQ 通道各自绑定的角色线程
     const wxTarget = wxMod.wxIlinkLoginSnapshot()?.boundContactId || '';
+    const qqTarget = qqMod.qqBotLoginSnapshot()?.boundContactId || '';
 
     // v2.5.5 连发条数跟随网站选择（机主令「真机上的回复条数跟随网页选择的回复条数」）：
     // 每轮把绑定角色会话的「回复条数」档位推给对应通道服务（没绑角色也推默认档——让通道
     // 与网站默认保持一致；值变了才重推，失败下一轮重试）
     const wxCount = wxTarget ? rcMod.getReplyCount(`wx:${wxTarget}`, rcMod.DEFAULT_REPLY_COUNT) : rcMod.DEFAULT_REPLY_COUNT;
+    const qqCount = qqTarget ? rcMod.getReplyCount(`qq:${qqTarget}`, rcMod.DEFAULT_REPLY_COUNT) : rcMod.DEFAULT_REPLY_COUNT;
     await pushReplyCount(chanMod, 'weixin', wxCount);
-    // v2.5.6 内置网关通道（WX iLink）也跟随网页选择（机主令「真机上的回复条数
-    // 跟随网页选择的回复条数」）
-    await pushGatewayReplyCount(wxCount);
+    await pushReplyCount(chanMod, 'qq', qqCount);
+    // v2.5.6 内置网关通道（WX iLink / QQ 官方 WS）也跟随网页选择（机主令「真机上的回复条数
+    // 跟随网页选择的回复条数」——四通道全覆盖）
+    await pushGatewayReplyCount(wxCount, qqCount);
 
-    // v31 网关 LLM 配置漂移自愈（绑定了真机角色才查）：
+    // v31 网关 LLM 配置漂移自愈（任一通道绑定了真机角色才查）：
     // 网关 local-config.json 的模型与站内 apiConfig.model 漂移（中转站下架旧模型名）时
     // 自动直推最新运行包——「接入后 AI 不回消息」的配置漂移根修。
-    void healGatewayLlmIfNeeded(Boolean(wxTarget));
+    void healGatewayLlmIfNeeded(Boolean(wxTarget || qqTarget));
 
     // 没绑定任何角色：历史留在服务端，绑了角色下一轮自动补全
-    if (!wxTarget) return;
+    if (!wxTarget && !qqTarget) return;
 
     // v2.5.7 网关历史常驻拉取（机主令「真机聊的记录没显示在网页聊天界面」第三轮根修）：
     // 真机微信消息由内置网关（3100）7×24 处理，历史在网关本机文件（local-wx-history.json）
     // ——旧链路里这份历史只有 cloud-history-sync 拉，而它没部署 Supabase 时整体 return、
     // 有部署时也只靠 12s 计数触发 + 60s 全量，Storage 402 受限/没绑角色等场景下真机记录
-    // 永远进不了网页聊天界面。现在本模块每 15s 一轮直接调 weixin-connect 的
+    // 永远进不了网页聊天界面。现在本模块每 15s 一轮直接调 weixin-connect / qq-connect 的
     // 「拉取云端聊天记录」单飞管线（网关本地文件优先 + 云端镜像，与手动按钮/接入页同一条
-    // 合并路径——wxcloud- 确定性 id，两条模块并发拉也不会双份入列）。
-    try { void (await import('./weixin-connect')).pullWxCloudHistory(); } catch { /* 静默 */ }
+    // 合并路径——wxcloud-/qqcloud- 确定性 id，两条模块并发拉也不会双份入列）。
+    if (wxTarget) {
+      try { void (await import('./weixin-connect')).pullWxCloudHistory(); } catch { /* 静默 */ }
+    }
+    if (qqTarget) {
+      try { void (await import('./qq-connect')).pullQqCloudHistory(); } catch { /* 静默 */ }
+    }
 
-    // 拉通道历史（有合并目标才拉，省请求）
-    const wxHist = await chanMod.fetchImChannelHistory('weixin');
+    // 并行拉两通道（只拉有合并目标的那路，省请求）
+    const [wxHist, qqHist] = await Promise.all([
+      wxTarget ? chanMod.fetchImChannelHistory('weixin') : Promise.resolve(null),
+      qqTarget ? chanMod.fetchImChannelHistory('qq') : Promise.resolve(null),
+    ]);
 
     // —— 微信界面：微信通道历史进微信绑定角色线程 ——
     if (wxTarget && wxHist) {
@@ -375,6 +391,24 @@ async function tick(): Promise<void> {
         // 网页侧焦虑空转 50 分钟后吃醋误触发「等了我50分钟」的根修）。仅近 10 分钟内的
         // 机主消息才打点（首次绑定回灌的历史不算互动）。
         noteRealImEngagement('wx', wxTarget, add);
+      }
+    }
+
+    // —— QQ 界面：QQ 通道历史进 QQ 绑定角色线程 ——
+    if (qqTarget && qqHist) {
+      const core = await import('@/components/apps/qq-app/core');
+      const cur = core.loadMsgs(qqTarget);
+      // v2.5.8 删除保护：同微信
+      const deleted = delMod.reconcileSyncSeen(`qq:${qqTarget}`, new Set(cur.map((m) => m.id)));
+      const flat = flatten([{ ch: 'qq', hist: qqHist }]);
+      const addAll = diffInto('qq', cur as unknown as ThreadMsg[], flat) as unknown as typeof cur;
+      const add = addAll.filter((m) => !deleted.has(m.id));
+      if (add.length) {
+        core.saveMsgs(qqTarget, [...cur, ...add]);
+        delMod.noteSyncSeen(`qq:${qqTarget}`, add.map((m) => m.id));
+        window.dispatchEvent(new CustomEvent('chat-stream-sysline', { detail: { sessionKey: `qq:${qqTarget}` } }));
+        // v6.3 sense-final 会话活跃心跳（真机 IM 侧点位）：同微信通道
+        noteRealImEngagement('qq', qqTarget, add);
       }
     }
   } catch {

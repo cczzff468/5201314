@@ -182,10 +182,9 @@ export function TbProxyDetailPage({
 }) {
   const [ver, setVer] = useState(0);
   const [paying, setPaying] = useState(false);
-  // 再次分享（direction 'friend' 待付）：两步选人弹层（选微信/QQ → 选好友）→ tbReshareProxy
-  const [reshareStep, setReshareStep] = useState<'plat' | 'contact' | null>(null);
-  const [resharePlat, setResharePlat] = useState<'wx' | 'qq' | null>(null);
-  const [reshareContact, setReshareContact] = useState<ContactRecord | null>(null);
+  // 再次分享（direction 'friend' 待付）：一步式联系人弹层（微信/QQ 好友合并；机主令「不需要选择QQ微信了，只显示联系人」）→ tbReshareProxy
+  const [reshareOpen, setReshareOpen] = useState(false);
+  const [resharePick, setResharePick] = useState<{ c: ContactRecord; plat: 'wx' | 'qq' } | null>(null);
   const [resharing, setResharing] = useState(false);
   const p = tbGetProxy(pid);
 
@@ -244,13 +243,14 @@ export function TbProxyDetailPage({
 
   /** 再次分享发送：同会话=复用同 pid 重发卡「催一催」；换好友/换平台=新建请求并调度 AI 决策 */
   const sendReshare = () => {
-    if (!p || !resharePlat || !reshareContact || resharing) return;
+    if (!p || !resharePick || resharing) return;
     setResharing(true);
-    tbReshareProxy(pid, resharePlat, reshareContact.id)
+    tbReshareProxy(pid, resharePick.plat, resharePick.c.id)
       .then((res) => {
         if (res.ok) {
-          onToast(res.resent ? `已催${displayNameOf(reshareContact)}再看看代付请求` : `已再次分享给${displayNameOf(reshareContact)}`);
-          setReshareStep(null);
+          onToast(res.resent ? `已催${displayNameOf(resharePick.c)}再看看代付请求` : `已再次分享给${displayNameOf(resharePick.c)}`);
+          setReshareOpen(false);
+          setResharePick(null);
           setVer((v) => v + 1);
         } else {
           onToast(res.error);
@@ -409,9 +409,8 @@ export function TbProxyDetailPage({
                   type="button"
                   data-testid="tb-proxy-reshare-btn"
                   onClick={() => {
-                    setResharePlat(null);
-                    setReshareContact(null);
-                    setReshareStep('plat');
+                    setResharePick(null);
+                    setReshareOpen(true);
                   }}
                   className="mt-2.5 flex h-[44px] w-full items-center justify-center gap-1.5 rounded-full border border-[#FF5000]/40 bg-[#FFF6F0] text-[15px] font-semibold text-[#FF5000] active:opacity-85 dark:bg-[#3A2C18]"
                 >
@@ -445,173 +444,129 @@ export function TbProxyDetailPage({
         </p>
       </div>
 
-      {/* 再次分享两步选人弹层（选平台 → 选好友 → 发送） */}
+      {/* 再次分享一步选人弹层（直接显示联系人列表 → 发送） */}
       <TbResharePickSheet
-        step={reshareStep}
-        plat={resharePlat}
-        contactId={reshareContact?.id ?? null}
+        open={reshareOpen}
+        contactId={resharePick?.c.id ?? null}
         sending={resharing}
-        onPickPlat={(v) => {
-          setResharePlat(v);
-          setReshareContact(null);
-          setReshareStep('contact');
+        onPickContact={(c, plat) => setResharePick({ c, plat })}
+        onClose={() => {
+          setReshareOpen(false);
+          setResharePick(null);
         }}
-        onPickContact={setReshareContact}
-        onBack={() => (reshareStep === 'contact' ? setReshareStep('plat') : setReshareStep(null))}
-        onClose={() => setReshareStep(null)}
         onSend={sendReshare}
       />
     </div>
   );
 }
 
-/** 「再次分享」两步选人弹层（选微信/QQ → 选好友）：与淘宝收银台 TbContactPickSheet 同交互的轻量内联版 */
+/** 「再次分享」一步选人弹层：直接显示联系人列表（微信/QQ 好友合并混排；机主令「不需要选择QQ微信了，只显示联系人」）。
+ *  选中行自带渠道（按好友标记 wx 优先），与淘宝收银台 TbContactPickSheet 同交互的轻量内联版 */
 function TbResharePickSheet({
-  step,
-  plat,
+  open,
   contactId,
   sending,
-  onPickPlat,
   onPickContact,
-  onBack,
   onClose,
   onSend,
 }: {
-  /** null = 关闭；'plat' = 选平台；'contact' = 选联系人 */
-  step: 'plat' | 'contact' | null;
-  plat: 'wx' | 'qq' | null;
+  open: boolean;
   contactId: string | null;
   sending: boolean;
-  onPickPlat: (v: 'wx' | 'qq') => void;
-  onPickContact: (c: ContactRecord) => void;
-  onBack: () => void;
+  onPickContact: (c: ContactRecord, plat: 'wx' | 'qq') => void;
   onClose: () => void;
   onSend: () => void;
 }) {
-  /** 平台好友列表（第二步加载；kind!=='user' 且该平台好友标记为真；与加载键一起落 state 防旧列表闪现） */
-  const [loaded, setLoaded] = useState<{ key: string; list: ContactRecord[] | null }>({ key: '', list: null });
-  const friends = loaded.key === `c:${step}:${plat ?? ''}` ? loaded.list : null;
+  /** 好友列表（打开即加载：kind!=='user' 且微信/QQ 任一好友标记为真） */
+  const [friends, setFriends] = useState<ContactRecord[] | null>(null);
   useEffect(() => {
-    if (step !== 'contact' || !plat) return;
+    if (!open) return;
     let alive = true;
     listContacts()
       .then((all) => {
-        if (alive) setLoaded({ key: `c:${step}:${plat}`, list: all.filter((c) => c.kind !== 'user' && isFriendIn(c, plat)) });
+        if (alive) setFriends(all.filter((c) => c.kind !== 'user' && (isFriendIn(c, 'wx') || isFriendIn(c, 'qq'))));
       })
       .catch(() => {
-        if (alive) setLoaded({ key: `c:${step}:${plat}`, list: [] });
+        if (alive) setFriends([]);
       });
     return () => {
       alive = false;
     };
-  }, [step, plat]);
+  }, [open]);
 
-  if (!step) return null;
-  const platName = plat === 'wx' ? '微信' : 'QQ';
+  if (!open) return null;
   return (
-    <div className="absolute inset-0 z-[70] flex flex-col justify-end bg-black/60" onClick={onClose} data-testid={step === 'plat' ? 'tb-reshare-plat-sheet' : undefined}>
+    <div className="absolute inset-0 z-[70] flex flex-col justify-end bg-black/60" onClick={onClose}>
       <div
         className="max-h-[82%] overflow-hidden rounded-t-2xl bg-white pb-[max(14px,env(safe-area-inset-bottom))] [animation:quick-in-up_.24s_cubic-bezier(0.32,0.72,0,1)_both] dark:bg-[#1C1C1C]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* 标题栏 */}
         <div className="relative grid h-[54px] shrink-0 place-items-center">
-          {step === 'contact' && (
-            <button type="button" aria-label="返回" onClick={onBack} className="absolute left-2 grid h-9 w-9 place-items-center rounded-full active:bg-black/5 dark:active:bg-white/5">
-              <ChevronLeft className="h-[22px] w-[22px] text-black/80 dark:text-white/80" />
-            </button>
-          )}
-          <p className="text-[16px] font-bold text-black/90 dark:text-white/90">{step === 'plat' ? '再次分享代付请求' : `选择${platName}好友`}</p>
+          <p className="text-[16px] font-bold text-black/90 dark:text-white/90">再次分享代付请求</p>
           <button type="button" aria-label="关闭" onClick={onClose} className="absolute right-2 grid h-9 w-9 place-items-center rounded-full active:bg-black/5 dark:active:bg-white/5">
             <X className="h-[20px] w-[20px] text-black/55 dark:text-white/55" />
           </button>
         </div>
         <p className="px-5 pb-2.5 text-[11.5px] leading-relaxed text-black/40 dark:text-white/40">
-          {step === 'plat' ? '把代付请求再发给一位好友：TA付款后订单自动完成；发给同一位好友就是催一催' : `从${platName}好友里选一位，把代付请求发给TA`}
+          把代付请求再发给一位好友：TA付款后订单自动完成；发给同一位好友就是催一催
         </p>
 
-        {step === 'plat' ? (
-          <div className="px-4">
-            {([
-              ['wx', '/icons/wechat.png', '微信好友', '发给微信里的好友'],
-              ['qq', '/icons/qq.png', 'QQ好友', '发给QQ里的好友'],
-            ] as ['wx' | 'qq', string, string, string][]).map(([v, img, name, sub]) => (
-              <button
-                key={v}
-                type="button"
-                data-testid={`tb-reshare-plat-${v}`}
-                onClick={() => onPickPlat(v)}
-                className="flex w-full items-center gap-3 border-t border-black/[0.05] py-3.5 text-left first:border-t-0 active:opacity-80 dark:border-white/[0.08]"
-              >
-                <img src={img} alt="" className="h-[38px] w-[38px] shrink-0 rounded-[9px]" />
-                <span className="min-w-0 flex-1">
-                  <span className="block text-[15px] font-medium text-black/85 dark:text-white/85">{name}</span>
-                  <span className="block text-[11px] text-black/40 dark:text-white/40">{sub}</span>
-                </span>
-                <ChevronRight className="h-4 w-4 shrink-0 text-black/25 dark:text-white/25" />
-              </button>
-            ))}
-          </div>
-        ) : (
-          <div className="max-h-[48vh] overflow-y-auto px-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-            {friends === null ? (
-              <p className="py-8 text-center text-[12px] text-black/35 dark:text-white/35">正在获取好友列表…</p>
-            ) : friends.length === 0 ? (
-              <div className="py-8 text-center">
-                <p className="text-[13px] text-black/45 dark:text-white/45">暂无{platName}好友</p>
-                <p className="mt-1 text-[11px] text-black/30 dark:text-white/30">先去{platName}App添加好友，再回来发送</p>
-              </div>
-            ) : (
-              friends.map((c) => (
+        <div className="max-h-[48vh] overflow-y-auto px-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          {friends === null ? (
+            <p className="py-8 text-center text-[12px] text-black/35 dark:text-white/35">正在获取好友列表…</p>
+          ) : friends.length === 0 ? (
+            <div className="py-8 text-center">
+              <p className="text-[13px] text-black/45 dark:text-white/45">还没有能发送的好友</p>
+              <p className="mt-1 text-[11px] text-black/30 dark:text-white/30">先去微信或QQ添加好友，再回来发送</p>
+            </div>
+          ) : (
+            friends.map((c) => {
+              const wx = isFriendIn(c, 'wx');
+              const plat: 'wx' | 'qq' = wx ? 'wx' : 'qq';
+              const tag = wx && isFriendIn(c, 'qq') ? '微信 · QQ' : wx ? '微信' : 'QQ';
+              return (
                 <button
                   key={c.id}
                   type="button"
                   data-testid={`tb-reshare-contact-${c.id}`}
-                  onClick={() => onPickContact(c)}
+                  onClick={() => onPickContact(c, plat)}
                   className="flex w-full items-center gap-3 border-t border-black/[0.05] py-3 text-left first:border-t-0 active:opacity-80 dark:border-white/[0.08]"
                 >
-                  {avatarFor(c, plat ?? 'wx') ? (
-                    <img src={avatarFor(c, plat ?? 'wx') ?? ''} alt="" className="h-10 w-10 shrink-0 rounded-full object-cover" />
+                  {avatarFor(c, plat) ? (
+                    <img src={avatarFor(c, plat) ?? ''} alt="" className="h-10 w-10 shrink-0 rounded-full object-cover" />
                   ) : (
                     <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[#FFF1E6] text-[15px] font-semibold text-black/60 dark:bg-[#3A2C18] dark:text-orange-200/80">
                       {displayNameOf(c).slice(0, 1)}
                     </span>
                   )}
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-[15px] text-black/85 dark:text-white/85">{displayNameOf(c)}</span>
+                    <span className="block truncate text-[15px] text-black/85 dark:text-white/85">
+                      {displayNameOf(c)}
+                      {tag && <span className="ml-1.5 rounded-full bg-black/[0.05] px-1.5 py-px text-[10px] text-black/40 dark:bg-white/10 dark:text-white/40">{tag}</span>}
+                    </span>
                     {c.relation && <span className="block text-[11px] text-black/40 dark:text-white/40">{c.relation}</span>}
                   </span>
                   <span className={`grid h-[19px] w-[19px] shrink-0 place-items-center rounded-full border-2 ${contactId === c.id ? 'border-[#FF5000] bg-[#FF5000]' : 'border-black/20 dark:border-white/20'}`}>
                     {contactId === c.id ? <Check className="h-3 w-3 text-white" strokeWidth={3.4} /> : null}
                   </span>
                 </button>
-              ))
-            )}
-          </div>
-        )}
+              );
+            })
+          )}
+        </div>
 
         {/* 底部按钮 */}
         <div className="px-4 pt-3">
-          {step === 'plat' ? (
-            <button
-              type="button"
-              disabled={!plat}
-              onClick={() => plat && onPickPlat(plat)}
-              className={`h-[48px] w-full rounded-xl text-[16px] font-semibold ${plat ? 'bg-gradient-to-r from-[#FF7A21] to-[#FF4400] text-white active:opacity-85' : 'bg-[#FFE2D2] text-black/40 dark:bg-[#3A2C18] dark:text-[#FF5000]/60'}`}
-            >
-              下一步
-            </button>
-          ) : (
-            <button
-              type="button"
-              data-testid="tb-reshare-send"
-              disabled={!contactId || sending}
-              onClick={onSend}
-              className={`h-[48px] w-full rounded-xl text-[16px] font-semibold ${contactId && !sending ? 'bg-gradient-to-r from-[#FF7A21] to-[#FF4400] text-white active:opacity-85' : 'bg-[#FFE2D2] text-black/40 dark:bg-[#3A2C18] dark:text-[#FF5000]/60'}`}
-            >
-              {sending ? '正在发送…' : '再次分享'}
-            </button>
-          )}
+          <button
+            type="button"
+            data-testid="tb-reshare-send"
+            disabled={!contactId || sending}
+            onClick={onSend}
+            className={`h-[48px] w-full rounded-xl text-[16px] font-semibold ${contactId && !sending ? 'bg-gradient-to-r from-[#FF7A21] to-[#FF4400] text-white active:opacity-85' : 'bg-[#FFE2D2] text-black/40 dark:bg-[#3A2C18] dark:text-[#FF5000]/60'}`}
+          >
+            {sending ? '正在发送…' : '再次分享'}
+          </button>
         </div>
       </div>
     </div>

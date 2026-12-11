@@ -3619,7 +3619,7 @@ function memGroupMsgText(m: WxGroupMsg): string {
  */
 function memRecentGroupConvo(
   contactId: string,
-  app: 'wx'
+  app: 'wx' | 'qq'
 ): { convo: MemConvoTurn[]; ts: number; group: { id: string; memberNames: string[] } } | null {
   try {
     let best: { ts: number; msgs: WxGroupMsg[]; id: string } | null = null;
@@ -3678,7 +3678,7 @@ export function memRecentConvo(contactId: string, app: MemApp): MemConvoTurn[] {
   // 【#23】私聊为空 → 群聊兜底：只在群里聊过的角色也能取到最近对话
   //（【fix3-a 2c】memRecentGroupConvo 现返回带 group 元信息的完整结构，此处沿用其 convo，
   // 轮次里的 speakerPrefixed 标记原样透传）
-  if (app === 'wx') return memRecentGroupConvo(contactId, app)?.convo ?? [];
+  if (app === 'wx' || app === 'qq') return memRecentGroupConvo(contactId, app)?.convo ?? [];
   return [];
 }
 
@@ -3711,7 +3711,7 @@ export function memMostRecentApp(contactId: string): { app: MemApp; convo: MemCo
   // 群来源 convo 的 app 记宿主 'wx'|'qq'，【fix3-a 2c】同时透传群元信息（id/memberNames），
   // 调用方（memExtractNow / memSummarizeNow / memory-bank / memAfterAiTurn 跨App兜底）
   // 据此把 participants 与群来源标记传给提取链路（不再「需要感知但拿不到」）
-  for (const app of ['wx'] as const) {
+  for (const app of ['wx', 'qq'] as const) {
     const g = memRecentGroupConvo(contactId, app);
     if (g && g.convo.length > 0 && (!best || g.ts > best.ts)) best = { app, ts: g.ts, convo: g.convo, group: g.group };
   }

@@ -2289,6 +2289,7 @@ export function useSystemDark(): boolean {
 export type AppId =
   | 'chat'
   | 'wechat'
+  | 'qq'
   | 'taobao'
   | 'phone'
   | 'photos'

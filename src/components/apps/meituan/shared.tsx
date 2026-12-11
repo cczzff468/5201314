@@ -792,40 +792,36 @@ export function MtShareGlyph({ className = '' }: { className?: string }) {
   );
 }
 
-/** 订单分享弹层：第一步选平台（微信/QQ好友），第二步选联系人 → 动态订单卡片进好友聊天（与找人代付同交互） */
+/** 订单分享弹层：直接显示联系人列表（联机真人 + 微信/QQ 好友合并混排；机主令「不需要选择QQ微信了，只显示联系人」）
+ *  → 动态订单卡片进好友聊天。选中行自带渠道（联机行 on: 前缀，本地行按好友标记 wx 优先）。 */
 
 export function ShareSheet({
-  step,
-  plat,
+  open,
   contactId,
   sending,
-  onPickPlat,
   onPickContact,
-  onBack,
   onClose,
   onSend,
 }: {
-  step: 'plat' | 'contact';
-  plat: 'wx' | 'qq' | null;
+  open: boolean;
   contactId: string | null;
   sending: boolean;
-  onPickPlat: (v: 'wx' | 'qq') => void;
-  onPickContact: (id: string) => void;
-  onBack: () => void;
+  /** plat = 发送渠道（联机行传 null，由父层按 on: 前缀路由） */
+  onPickContact: (id: string, plat: 'wx' | 'qq' | null) => void;
   onClose: () => void;
   onSend: () => void;
 }) {
-  /** v146 联机好友混排用（不再单独联机入口：微信/QQ 列表里直接混入该渠道的真人好友） */
+  /** 联机好友（混排进列表，不单独联机入口） */
   const onlineFriends = useOnline((s) => s.friends);
   const authPhase = useAuth((s) => s.phase);
-  /** 平台好友列表（第二步加载；kind!=='user' 且该平台好友标记为真；组件按 step 重建，进入即为 null） */
+  /** 好友列表（打开即加载：kind!=='user' 且微信/QQ 任一好友标记为真；组件按 open 重建，进入即为 null） */
   const [friends, setFriends] = useState<ContactRecord[] | null>(null);
   useEffect(() => {
-    if (step !== 'contact' || !plat) return;
+    if (!open) return;
     let alive = true;
     listContacts()
       .then((all) => {
-        if (alive) setFriends(all.filter((c) => c.kind !== 'user' && isFriendIn(c, plat)));
+        if (alive) setFriends(all.filter((c) => c.kind !== 'user' && (isFriendIn(c, 'wx') || isFriendIn(c, 'qq'))));
       })
       .catch(() => {
         if (alive) setFriends([]);
@@ -833,9 +829,9 @@ export function ShareSheet({
     return () => {
       alive = false;
     };
-  }, [step, plat]);
+  }, [open]);
 
-  const platName = plat === 'wx' ? '微信' : 'QQ';
+  if (!open) return null;
   const Radio = ({ on }: { on: boolean }) => (
     <span className={`grid h-[20px] w-[20px] shrink-0 place-items-center rounded-full border-2 ${on ? 'border-[#FFC300] bg-[#FFC300]' : 'border-black/20'}`}>
       {on && <Check className="h-3 w-3 text-black/75" strokeWidth={3.4} />}
@@ -860,126 +856,96 @@ export function ShareSheet({
       >
         {/* 拖拽条 + 左对齐标题/副标题（与情侣空间邀请弹层同款结构） */}
         <div className="mx-auto h-1 w-10 rounded-full bg-[#e0e0e5]" />
-        <div className="mt-3 text-[17px] font-bold text-[#26262b]">{step === 'contact' && plat ? `分享到${platName}` : step === 'plat' ? '分享订单' : ''}</div>
-        <p className="mt-1 text-[12.5px] leading-relaxed text-[#9a9aa2]">
-          {step === 'plat' ? '把订单动态卡片发给好友，买的什么、金额、配送状态都会实时同步' : `从${platName}好友里选一位分享本单`}
-        </p>
+        <div className="mt-3 text-[17px] font-bold text-[#26262b]">分享订单</div>
+        <p className="mt-1 text-[12.5px] leading-relaxed text-[#9a9aa2]">把订单动态卡片发给好友，买的什么、金额、配送状态都会实时同步</p>
 
-        {step === 'plat' ? (
-          <div className="mt-4 grid grid-cols-2 gap-2">
-            {([
-              ['wx', '/icons/wechat.png', '通过微信发送'],
-              ['qq', '/icons/qq.png', '通过QQ发送'],
-            ] as ['wx' | 'qq', string, string][]).map(([v, img, name]) => (
-              <button
-                key={v}
-                type="button"
-                data-testid={`share-plat-${v}`}
-                onClick={() => onPickPlat(v)}
-                className="flex h-14 items-center justify-center gap-2 rounded-xl bg-[#f6f6f8] text-[14px] font-medium text-[#3a3a40] transition-colors active:bg-[#eeeef0]"
-              >
-                <img src={img} alt="" className="h-6 w-6 rounded-md object-cover" />
-                {name}
-              </button>
-            ))}
-          </div>
-        ) : (
-          <div className="mt-4 max-h-[44vh] space-y-1 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-            {(() => {
-              /* v146 联机真人与本地好友混排（机主令：不单独联机入口；联机行 contactId 带 on: 前缀由父层路由） */
-              if (friends === null) {
-                return <p className="py-8 text-center text-[12px] text-black/35">正在获取好友列表…</p>;
-              }
-              const rows: Array<{ id: string; name: string; avatar: string; sub: string; online: boolean }> = [
-                ...(authPhase === 'authed' && plat
-                  ? onlineFriends
-                      .filter((f) => (f.srcApp ?? 'wx') === plat)
-                      .map((f) => ({
-                        id: `on:${f.userId}`,
-                        name: onlineDisplayName(f, plat === 'qq' ? 'qq' : 'wx'),
-                        avatar: platformAvatar(f, plat === 'qq' ? 'qq' : 'wx') || f.avatar,
-                        sub: `${f.nowPlaying ? `正在听《${f.nowPlaying.split('|')[0]}》` : '联机真人'}`,
-                        online: true,
-                      }))
-                  : []),
-                ...friends.map((c) => ({
+        <div className="mt-4 max-h-[48vh] space-y-1 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          {(() => {
+            /* 联机真人与本地好友一步混排（联机行 on: 前缀由父层路由；本地行渠道标签区分微信/QQ） */
+            if (friends === null) {
+              return <p className="py-8 text-center text-[12px] text-black/35">正在获取好友列表…</p>;
+            }
+            const rows: Array<{ id: string; name: string; avatar: string; sub: string; plat: 'wx' | 'qq' | null; tag: string; online: boolean }> = [
+              ...(authPhase === 'authed'
+                ? onlineFriends.map((f) => {
+                    const p = (f.srcApp ?? 'wx') === 'qq' ? 'qq' : 'wx';
+                    return {
+                      id: `on:${f.userId}`,
+                      name: onlineDisplayName(f, p),
+                      avatar: platformAvatar(f, p) || f.avatar,
+                      sub: f.nowPlaying ? `正在听《${f.nowPlaying.split('|')[0]}》` : '联机真人',
+                      plat: null,
+                      tag: '',
+                      online: true,
+                    };
+                  })
+                : []),
+              ...friends.map((c) => {
+                const wx = isFriendIn(c, 'wx');
+                const plat: 'wx' | 'qq' = wx ? 'wx' : 'qq';
+                return {
                   id: c.id,
                   name: displayNameOf(c),
-                  avatar: avatarFor(c, plat ?? 'wx') ?? '',
+                  avatar: avatarFor(c, plat) ?? '',
                   sub: c.relation || '',
+                  plat,
+                  tag: wx && isFriendIn(c, 'qq') ? '微信 · QQ' : wx ? '微信' : 'QQ',
                   online: false,
-                })),
-              ];
-              rows.sort((a, b) => a.name.localeCompare(b.name, 'zh-Hans-CN-u-co-pinyin'));
-              if (rows.length === 0) {
-                return (
-                  <div className="py-8 text-center">
-                    <p className="text-[13px] text-black/45">暂无{platName}好友</p>
-                    <p className="mt-1 text-[11px] text-black/30">先去{platName}App添加好友，再回来分享订单</p>
-                  </div>
-                );
-              }
-              return rows.map((r) => (
-                <button
-                  key={r.id}
-                  type="button"
-                  data-testid={`share-contact-${r.id}`}
-                  onClick={() => onPickContact(r.id)}
-                  className={`flex w-full items-center gap-3 rounded-xl px-2.5 py-2.5 text-left transition-colors ${contactId === r.id ? 'bg-[#FFF8DF]' : 'active:bg-[#f6f6f8]'}`}
-                >
-                  {r.avatar ? (
-                    <img src={r.avatar} alt="" className="h-10 w-10 shrink-0 rounded-full object-cover" />
-                  ) : (
-                    <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[#FFF3B8] text-[15px] font-semibold text-black/60">
-                      {r.name.slice(0, 1)}
-                    </span>
-                  )}
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-[14.5px] text-[#26262b]">
-                      {r.name}
-                      {r.online && <span className="ml-1.5 text-[11px] text-black/40">真人</span>}
-                    </span>
-                    {r.sub && <span className="block text-[11px] text-black/40">{r.sub}</span>}
+                };
+              }),
+            ];
+            rows.sort((a, b) => a.name.localeCompare(b.name, 'zh-Hans-CN-u-co-pinyin'));
+            if (rows.length === 0) {
+              return (
+                <div className="py-8 text-center">
+                  <p className="text-[13px] text-black/45">还没有能分享的好友</p>
+                  <p className="mt-1 text-[11px] text-black/30">先去微信或QQ添加好友，再回来分享订单</p>
+                </div>
+              );
+            }
+            return rows.map((r) => (
+              <button
+                key={r.id}
+                type="button"
+                data-testid={`share-contact-${r.id}`}
+                onClick={() => onPickContact(r.id, r.plat)}
+                className={`flex w-full items-center gap-3 rounded-xl px-2.5 py-2.5 text-left transition-colors ${contactId === r.id ? 'bg-[#FFF8DF]' : 'active:bg-[#f6f6f8]'}`}
+              >
+                {r.avatar ? (
+                  <img src={r.avatar} alt="" className="h-10 w-10 shrink-0 rounded-full object-cover" />
+                ) : (
+                  <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[#FFF3B8] text-[15px] font-semibold text-black/60">
+                    {r.name.slice(0, 1)}
                   </span>
-                  <Radio on={contactId === r.id} />
-                </button>
-              ));
-            })()}
-          </div>
-        )}
+                )}
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[14.5px] text-[#26262b]">
+                    {r.name}
+                    {r.online ? (
+                      <span className="ml-1.5 text-[11px] text-black/40">真人</span>
+                    ) : (
+                      r.tag && <span className="ml-1.5 rounded-full bg-black/[0.05] px-1.5 py-px text-[10px] text-black/40">{r.tag}</span>
+                    )}
+                  </span>
+                  {r.sub && <span className="block text-[11px] text-black/40">{r.sub}</span>}
+                </span>
+                <Radio on={contactId === r.id} />
+              </button>
+            ));
+          })()}
+        </div>
 
         {/* 底部按钮 */}
         <div className="mt-4 flex gap-3">
-          {step === 'contact' && (
-            <button
-              type="button"
-              aria-label="返回上一步"
-              onClick={onBack}
-              className="h-12 w-[86px] shrink-0 rounded-2xl bg-[#f0f0f3] text-[15px] font-medium text-[#5a5a62] active:bg-[#e8e8ec]"
-            >
-              上一步
-            </button>
-          )}
-          {step === 'plat' ? (
-            <button
-              type="button"
-              disabled={!plat}
-              onClick={() => plat && onPickPlat(plat)}
-              className={`h-12 flex-1 rounded-2xl text-[15.5px] font-semibold ${plat ? 'bg-[linear-gradient(135deg,#ffd100,#ffb62e)] text-black/85 shadow-[0_5px_14px_rgba(255,182,46,0.35)] active:opacity-85' : 'bg-[#f6ec9f] text-black/40'}`}
-            >
-              下一步
-            </button>
-          ) : (
-            <button
-              type="button"
-              data-testid="share-send"
-              disabled={!contactId || sending}
-              onClick={onSend}
-              className={`h-12 flex-1 rounded-2xl text-[15.5px] font-semibold ${contactId && !sending ? 'bg-[linear-gradient(135deg,#ffd100,#ffb62e)] text-black/85 shadow-[0_5px_14px_rgba(255,182,46,0.35)] active:opacity-85' : 'bg-[#f6ec9f] text-black/40'}`}
-            >
-              {sending ? '正在发送…' : '分享给TA'}
-            </button>
-          )}
+          <button
+            type="button"
+            data-testid="share-send"
+            disabled={!contactId || sending}
+            onClick={onSend}
+            className={`h-12 flex-1 rounded-2xl text-[15.5px] font-semibold ${contactId && !sending ? 'bg-[linear-gradient(135deg,#ffd100,#ffb62e)] text-black/85 shadow-[0_5px_14px_rgba(255,182,46,0.35)] active:opacity-85' : 'bg-[#f6ec9f] text-black/40'}`}
+          >
+            {sending ? '正在发送…' : '分享给TA'}
+          </button>
         </div>
       </motion.div>
     </motion.div>

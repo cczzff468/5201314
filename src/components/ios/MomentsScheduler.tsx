@@ -1,7 +1,7 @@
 'use client';
 
 /**
- * 朋友圈全局调度器（QQ动态已随 QQ App 下线）：挂在 PhoneShell（App 不打开也照常结算），每 2s 调一次 runMomentsTick：
+ * 朋友圈/QQ动态 全局调度器：挂在 PhoneShell（App 不打开也照常结算），每 2s 调一次 runMomentsTick：
  * - 结算延迟队列：用户动态的 AI 互动（1-2 位好友点赞/评论）+ 用户回复 AI 评论后的多轮再回复（重启不丢）；
  * - 自动发布：每角色×平台的三种触发（定时 / 频率 / 聊天灵感），内容由 AI 按人设生成，失败退避重试。
  *
@@ -56,6 +56,7 @@ export default function MomentsScheduler() {
           apiConfig: useSettings.getState().apiConfig,
           contacts,
           wxUserName: sessionName(contacts, 'wx'),
+          qqUserName: sessionName(contacts, 'qq'),
         };
         await runMomentsTick(deps);
       } catch {

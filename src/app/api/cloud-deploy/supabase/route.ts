@@ -545,7 +545,7 @@ export async function POST(req: NextRequest) {
         ? '你的 Supabase 项目 Storage 直写被平台限制（402 restricted——多为平台风控判定违规，需到 Supabase 控制台查看项目状态/申诉解除）。'
         : '';
       const gatewayNote =
-        '本站网关不受影响：网站开着时真机微信照常自动收发回复（表情包/语音全量可用）；云端函数兜底路径才依赖 Supabase。';
+        '本站网关不受影响：网站开着时真机微信/QQ 照常自动收发回复（表情包/语音全量可用）；云端函数兜底路径才依赖 Supabase。';
       return bad(
         502,
         'storage_upload_failed',
@@ -559,14 +559,15 @@ export async function POST(req: NextRequest) {
     // ---- 开启云端 24 小时收发（v9 建立；v16 升格 10 秒轮询）——两个 pg_cron 任务：
     // ① wx-assistant：每 10 秒 net.http_post 打函数 cron-cycle&fast=1（微信短窗单轮收发——
     //    10 秒内必检必回，超窗空手不烧配额）；
-    // （QQ 保持任务已随 QQ App 下线 v4.9.45 不再创建；旧任务仍在清理名单里 unschedule）
+    // ② wx-assistant-qq：每分钟打 cron-cycle&qq=1（QQ WebSocket 会话保持到预算 ~135s，
+    //    会话断点 Resume 续传）；
     // 都在用户自己的 Supabase 项目里跑——不依赖本站在线。Management API SQL 逐条执行；
     // 先 unschedule 同名任务再 schedule（幂等，重复点击安全重跑）；顺手挂每日日志清理。 ----
     if (p.op === 'schedule-cron') {
       const secret = typeof p.secret === 'string' ? p.secret.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 200) : '';
       if (!secret) return bad(400, 'missing_secret', '任务密钥缺失：请重新一键部署后再试');
       const funcUrl = `https://${ref}.supabase.co/functions/v1/wx-assistant?action=cron-cycle`;
-      // 逐条 SQL：建扩展（容忍已存在）→ 清同名旧任务（容忍不存在，含旧 QQ 保持任务）→ 建 10 秒主任务 + 日志清理任务
+      // 逐条 SQL：建扩展（容忍已存在）→ 清同名旧任务（容忍不存在）→ 建 10 秒主任务 + QQ 保持任务 + 日志清理任务
       const steps: Array<{ label: string; sql: string; tolerant?: boolean }> = [
         { label: '启用 pg_cron', sql: 'create extension if not exists pg_cron;', tolerant: true },
         { label: '启用 pg_net', sql: 'create extension if not exists pg_net;', tolerant: true },
@@ -583,6 +584,18 @@ export async function POST(req: NextRequest) {
             `    headers := jsonb_build_object('Content-Type', 'application/json', 'X-Task-Secret', '${secret}'),\n` +
             `    body    := jsonb_build_object(),\n` +
             `    timeout_milliseconds := 15000\n` +
+            `  );\n` +
+            `$CRON$);`,
+        },
+        {
+          label: '创建 QQ 保持任务（每分钟）',
+          sql:
+            `select cron.schedule('wx-assistant-qq', '* * * * *', $CRON$\n` +
+            `  select net.http_post(\n` +
+            `    url     := '${funcUrl}&qq=1',\n` +
+            `    headers := jsonb_build_object('Content-Type', 'application/json', 'X-Task-Secret', '${secret}'),\n` +
+            `    body    := jsonb_build_object(),\n` +
+            `    timeout_milliseconds := 150000\n` +
             `  );\n` +
             `$CRON$);`,
         },
@@ -616,7 +629,7 @@ export async function POST(req: NextRequest) {
         failures.push(`${s.label}：HTTP ${r.status}${text ? `（${text.slice(0, 100)}）` : '（无响应体）'}`);
       }
       if (failures.length === 0) {
-        return NextResponse.json({ ok: true, msg: '云端轮询已开启：每 10 秒自动轮询回复（微信 10 秒内必检必回）——存在你自己的 Supabase 里，不依赖本站在线' });
+        return NextResponse.json({ ok: true, msg: '云端轮询已开启：每 10 秒自动轮询回复（微信 10 秒内必检必回；QQ 长连接断点续传）——存在你自己的 Supabase 里，不依赖本站在线' });
       }
       // 指引只给一次（汇总在末尾）——走到这里只剩创建步骤的真实失败（Token 权限 / pg_cron 不可用等）
       return bad(502, 'schedule_failed', `开启云端轮询失败：${failures.join('；')}。多为 Access Token 无效或无数据库查询权限；可复制本页下方「手动 SQL」兜底段，到 Supabase → SQL Editor 执行`);

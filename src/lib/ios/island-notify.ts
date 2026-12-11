@@ -1,7 +1,7 @@
 'use client';
 
 /**
- * 全局灵动岛弹窗通知（模拟 iOS 灵动岛通知；微信 / 信息，单聊群聊共用；QQ 已随 QQ App 下线）。
+ * 全局灵动岛弹窗通知（模拟 iOS 灵动岛通知；微信 / QQ / 信息，单聊群聊共用）。
  *
  * 设计要点：
  * 1. 触发：AI 每落盘一条聊天消息（单聊 / 群聊 / 信息端 / 退群挽留私信）就 push 一次；
@@ -38,7 +38,7 @@ import { scheduleLocalNotification } from './message-notifications';
 import { isNativePerception } from './native-perception';
 // v57 通知系统：SSE 长连接（服务端广播 → SW showNotification）；notify-sse 模块加载即挂连接
 import { pushSysNotifyViaSse, type SseNotifyPayload } from './notify-sse';
-import { wxChatFlags } from '@/lib/chat-flags';
+import { wxChatFlags, qqChatFlags } from '@/lib/chat-flags';
 import { playNotifySound } from './notify-sound';
 // v1.9.2 真 DND 总开关 getter：pushChatNotification 在最早汇合点一次拦净三类出口
 //（横幅/提示音/系统通知）；notification-center 运行时零重依赖，不会拖慢本模块加载
@@ -52,9 +52,9 @@ import { useChatFloat } from './chat-float-store';
 
 /** 通知归属 App（AppId 的聊天/生活服务子集；meituan = 订单状态通知，taobao = 淘宝订单状态通知；
  *  v1.9.35 新增 music/forum/notes/clock/weather = Web 工具操作过程卡专用（不进聊天导航链路） */
-export type NotifyApp = 'wechat' | 'chat' | 'meituan' | 'taobao' | 'music' | 'forum' | 'notes' | 'clock' | 'weather';
+export type NotifyApp = 'wechat' | 'qq' | 'chat' | 'meituan' | 'taobao' | 'music' | 'forum' | 'notes' | 'clock' | 'weather';
 
-/** 点击跳转目标：单聊给 contactId，群聊给 groupId（群聊宿主在 wechat App 内）；
+/** 点击跳转目标：单聊给 contactId，群聊给 groupId（群聊宿主在 wechat/qq App 内）；
  *  meituan/taobao 订单目标 contactId = 订单 id（目标订单待支付时可带 pay=true 直达收银台，否则进订单详情） */
 export interface NotifyTarget {
   app: NotifyApp;
@@ -65,7 +65,7 @@ export interface NotifyTarget {
 
 /** 各端聊天 finalize 调用的通知输入（正文已由调用方按消息类型映射好占位符） */
 export interface ChatNotifyInput {
-  /** 合并键：会话键（wx:<id> / wx:group:<gid> / sms:<key>） */
+  /** 合并键：会话键（wx:<id> / wx:group:<gid> / qq:<id> / qq:group:<gid> / sms:<key>） */
   sessionKey: string;
   app: NotifyApp;
   /** 角色名字（群聊 = 发言成员） */
@@ -84,6 +84,7 @@ export interface ChatNotifyInput {
  *  过滤 AI 自己消息靠观察者 contactId 匹配（jealousy-sense-extra），而非一刀切。 */
 const SESSION_APP_PKG: Partial<Record<NotifyApp, string>> = {
   wechat: 'com.tencent.mm',
+  qq: 'com.tencent.mobileqq',
   chat: 'com.android.mms',
   meituan: 'com.sankai.meituan',
   taobao: 'com.taobao.taobao',
@@ -297,16 +298,17 @@ export function truncateBody(s: string, max = BODY_MAX): string {
 
 /**
  * 会话免打扰闸门（#15）：按 sessionKey 解析 App 前缀与会话 id，读对应 flags store 的 muted。
- * sessionKey 格式（与 ChatNotifyInput 约定一致）：`wx:<cid>` / `wx:group:<gid>` /
- * `sms:<key>`；群聊的标志键为 `group:<gid>`（与 wx-group 设置页
- * 写入键一致）。微信之外的端（信息/电话）无会话级设置总线，恒不静音。
+ * sessionKey 格式（与 ChatNotifyInput 约定一致）：`wx:<cid>` / `wx:group:<gid>` / `qq:<cid>` /
+ * `qq:group:<gid>` / `sms:<key>`；群聊的标志键为 `group:<gid>`（与 wx-group/qq-group 设置页
+ * 写入键一致）。微信/QQ 之外的端（信息/电话）无会话级设置总线，恒不静音。
  * 用 store 的同步 get()（非 hook 环境安全）；读不到/异常按不静音（与角标消费端默认一致）。
  */
 function chatMuted(sessionKey: string): boolean {
-  const m = /^wx:(group:)?(.+)$/.exec(sessionKey);
+  const m = /^(wx|qq):(group:)?(.+)$/.exec(sessionKey);
   if (!m) return false;
   try {
-    return wxChatFlags.get()[`${m[1] ?? ''}${m[2]}`]?.muted === true;
+    const map = m[1] === 'wx' ? wxChatFlags.get() : qqChatFlags.get();
+    return map[`${m[2] ?? ''}${m[3]}`]?.muted === true;
   } catch {
     return false;
   }
@@ -538,6 +540,7 @@ export function pushOnlineIslandCard(input: {
 /** App 图标（public 下真实图标，与主屏一致；music/forum/notes/clock/weather 为工具过程卡角标用） */
 export const NOTIFY_APP_ICON: Record<NotifyApp, string> = {
   wechat: '/icons/wechat.png',
+  qq: '/icons/qq.png',
   chat: '/icons/chat.png',
   meituan: '/icons/meituan-app.png',
   taobao: '/icons/taobao.png',

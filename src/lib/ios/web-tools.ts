@@ -1274,7 +1274,7 @@ export async function toolSendNotification(title: string, body: string): Promise
   try {
     const ctx = getToolSessionContext();
     let contactId = ctx.contactId;
-    let app: 'wx' | 'sms' = ctx.app ?? 'sms';
+    let app: 'wx' | 'qq' | 'sms' = ctx.app ?? 'sms';
     if (!contactId) {
       // 会话上下文缺失 → 情侣绑定恋人 → 最近聊天对象（全局状态兜底链）
       try {

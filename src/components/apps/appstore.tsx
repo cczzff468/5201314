@@ -48,6 +48,7 @@ function hashStr(s: string) {
 
 /** 每个 App 的一句话简介（列表副标题/详情页副标题/搜索关键字） */
 const TAGLINES: Record<AppId, string> = {
+  qq: 'QQ 官方机器人通道（设置 → 云端助手 → QQ 接入）',
   photos: '图库与美好回忆',
   weather: '实时天气与预报',
   clock: '世界时钟与闹钟',
@@ -83,6 +84,7 @@ const TAGLINES: Record<AppId, string> = {
 
 /** 分类（排行榜副标题 & 搜索关键字） */
 const CATEGORY: Record<AppId, string> = {
+  qq: '社交',
   jumpjump: '游戏',
   ddz: '游戏',
   photos: '摄影与录像',
