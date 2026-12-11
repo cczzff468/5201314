@@ -229,11 +229,11 @@ export const MCP_APPS: McpAppDef[] = [
     tone: '#FFBC00',
     toolName: 'mcp_mcd',
     toolDesc:
-      '麦当劳 MCP（官方通道）：查菜单、营养、附近门店、优惠券，真实点餐下单。action=menu 查菜单（可带 item 关键词）/ order 点餐（item 餐品名）/ store 附近门店 / coupon 优惠券 / nutrition 营养 / tools 列出官方全部工具。也可 tool=官方工具名 + params=JSON 参数直连任意官方工具（工具清单用 action=tools 查看）。点餐流程必须走到底：查菜单→机主选品→action=order 下单→系统发【付款确认页卡片】（品项/金额/去付款按钮）引导机主付款——流程任何一环不许半路停下说「安排上了」。点单时会自动带上机主的口味偏好（savePreference 存的）。机主说「帮我点个巨无霸套餐」「麦当劳有什么新品」「附近麦当劳在哪」「麦当劳有什么优惠」时用它。',
+      '麦当劳 MCP（官方通道）：查菜单、营养、附近门店、优惠券，真实点餐下单。action=order 点餐（item 餐品名，可多个顿号分隔；说「外送/麦乐送」走外送，缺省到店取餐）——【一次调用走完整链】：系统自动按定位/联机档案坐标选最近营业门店→菜单匹配品名（没指定品名则点招牌组合）→真实下单→发【付款确认卡】（品项/金额/订单号/去付款按钮，点卡直达官方支付页），你不需要分步查门店查菜单，也绝不说「等一下/安排上了」；action=menu 查菜单（可带 item 关键词）/ store 附近门店 / coupon 优惠券 / nutrition 营养 / tools 列出官方全部工具；也可 tool=官方工具名 + params=JSON 直连任意官方工具。点单自动带机主口味偏好（savePreference 存的）。机主说「帮我点个巨无霸套餐」「点个麦当劳外卖」「附近麦当劳在哪」「麦当劳有什么优惠」时用它。',
     toolParams: {
       type: 'object',
       properties: {
-        action: sParam('menu=查菜单（默认） / order=点餐 / store=附近门店 / coupon=优惠券 / nutrition=营养 / tools=列出官方全部工具'),
+        action: sParam('menu=查菜单（默认） / order=点餐下单（一次调用走完整链：选门店→选品→真实下单→发付款卡） / store=附近门店 / coupon=优惠券 / nutrition=营养 / tools=列出官方全部工具'),
         item: sParam('餐品名/关键词（如「巨无霸套餐」「麦辣鸡腿堡」「低卡」）'),
         tool: sParam('直连模式：官方工具名（action=tools 可看全部 33 个），填了就跳过映射直连该工具'),
         params: sParam('直连模式：该工具的参数 JSON 字符串，如 {"keyword":"巨无霸","limit":10}'),
@@ -262,7 +262,7 @@ export const MCP_APPS: McpAppDef[] = [
     noKeyFallback: 'card',
     defaultOn: true,
     longDesc:
-      '官方数据通道：mcp.mcd.cn（Streamable HTTP + Bearer Token，33 个工具含真实点餐下单）。在接入配置里填 open.mcd.cn 免费申请的 Token 后，菜单/营养/门店/优惠券/下单全部走官方真实数据；未配置 Token 时自动回落卡片链路（点卡片已装 App 直接拉起，未装开官网点餐页）。路由铁律：本 MCP 开启时，所有麦当劳/点外卖意图一律且只能走 mcp_mcd——不走站内网站外卖、不发普通网页链接；仅当 Token 未配置或通道故障时降级卡片链路并说明原因。下单流程走到【付款确认页卡片】为止，付款动作留在机主手里（点「去付款」深链到麦当劳官方付款，支付安全由官方渠道承担）。',
+      '官方数据通道：mcp.mcd.cn（Streamable HTTP + Bearer Token，33 个工具含真实点餐下单）。在接入配置里填 open.mcd.cn 免费申请的 Token 后，菜单/营养/门店/优惠券/下单全部走官方真实数据；未配置 Token 时自动回落卡片链路（点卡片已装 App 直接拉起，未装开官网点餐页）。路由铁律：本 MCP 开启时，所有麦当劳/点外卖意图一律且只能走 mcp_mcd——不走站内网站外卖、不发普通网页链接；仅当 Token 未配置或通道故障时降级卡片链路并说明原因。v4.9.42 自动点单：action=order 一次调用走完整链（定位/地址权限选最近营业门店→菜单匹配→真实下单），卡片链接直达官方支付页（m.mcd.cn 支付页，装了 App 会拉起 App）；付款动作留在机主手里，支付安全由官方渠道承担。',
     keyConfig: {
       kind: 'key',
       fields: [

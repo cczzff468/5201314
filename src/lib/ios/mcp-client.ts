@@ -50,6 +50,8 @@ import { kvGet } from './idb-kv';
 const PROXY_TIMEOUT_MS = 25_000;
 /** 官方 MCP 调用超时（点餐下单链路较长） */
 const OFFICIAL_TIMEOUT_MS = 40_000;
+/** v4.9.42 自动点单整链（门店→菜单→匹配→算价→真实下单，~9 次官方调用）放宽到 60s */
+const AUTO_ORDER_TIMEOUT_MS = 60_000;
 /** 代理 URL：浏览器走相对路径（同源）；Node/bun 测试环境补绝对地址 */
 const PROXY_URL =
   typeof window !== 'undefined' ? '/api/mcp-proxy' : `${process.env.MCP_PROXY_BASE || 'http://127.0.0.1:3000'}/api/mcp-proxy`;
@@ -783,7 +785,23 @@ async function execOfficial(app: McpAppDef, args: Record<string, unknown>): Prom
     : mcdMenu
       ? mcdStepBegin(`${charName}正在查询麦当劳门店与菜单…`)
       : null;
-  const r = await execViaProxy(app.id, args, OFFICIAL_TIMEOUT_MS);
+  // v4.9.42 自动点单定位（一级兜底）：下单前取浏览器定位（6s 尽力而为，拿不到不挡链路——
+  // 服务端还有联机档案坐标 + 城市中心两级兜底）。机主令「和地址权限合起来」。
+  let callArgs = args;
+  if (mcdOrdering && typeof args.lat !== 'number' && typeof navigator !== 'undefined' && navigator.geolocation) {
+    try {
+      const pos = await new Promise<GeolocationPosition | null>((resolve) => {
+        navigator.geolocation.getCurrentPosition(resolve, () => resolve(null), { timeout: 6000, maximumAge: 300_000 });
+      });
+      if (pos && Number.isFinite(pos.coords.latitude) && Number.isFinite(pos.coords.longitude)) {
+        callArgs = { ...args, lat: pos.coords.latitude, lng: pos.coords.longitude };
+      }
+    } catch {
+      /* 定位拒绝/超时：静默走服务端兜底 */
+    }
+  }
+  // v4.9.42 自动点单整链（门店→菜单→匹配→真实下单）服务端要 6~12s：超时放宽到 60s
+  const r = await execViaProxy(app.id, callArgs, mcdOrdering ? AUTO_ORDER_TIMEOUT_MS : OFFICIAL_TIMEOUT_MS);
   if (r.ok) {
     const meta = OFFICIAL_CARD_META[app.id];
     if (app.sendsCard && meta && app.card.webUrl) {

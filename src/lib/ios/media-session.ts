@@ -98,6 +98,27 @@ function bindActionHandlers(): void {
       const t = (d as { seekTime?: number } | null)?.seekTime;
       if (typeof t === 'number' && Number.isFinite(t)) useMusic.getState().seek(t);
     });
+    // v4.9.42 线控扩展：seekbackward/seekforward（部分耳机长按/语音助手「后退快进」）——
+    // 未给 offset 时默认 ±10s，钳在 [0, duration]；stop（系统通知栏划掉媒体卡）= 暂停 + 摘卡。
+    set('seekbackward', (d) => {
+      const st = useMusic.getState();
+      const off = (d as { seekOffset?: number } | null)?.seekOffset ?? 10;
+      st.seek(Math.max(0, st.position - off));
+    });
+    set('seekforward', (d) => {
+      const st = useMusic.getState();
+      const off = (d as { seekOffset?: number } | null)?.seekOffset ?? 10;
+      st.seek(Math.min(st.duration || Infinity, st.position + off));
+    });
+    set('stop', () => {
+      const st = useMusic.getState();
+      if (st.playing) st.toggle();
+      try {
+        navigator.mediaSession.metadata = null;
+      } catch {
+        /* 静默 */
+      }
+    });
   } catch {
     /* 环境不支持 action handlers：静默 */
   }

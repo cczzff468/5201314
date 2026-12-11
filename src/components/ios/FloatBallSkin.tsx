@@ -1653,47 +1653,52 @@ const SCN_AMBIENT_LINES: Record<string, readonly string[]> = {
   idle: [],
 };
 
-/* ---- 耳机道具局部常量（纯视觉）：v4.9.39 重绘「真戴在头上」----
- *  机主令（截图实测）：听歌耳机「不像、不好看」——旧版（v4.9.38）按球宽 96% 拉满，
- *  耳罩悬在头发外侧、头带细得像开关滑轨，整体读不出「耳机」。
- *  新版全部尺寸从【眼位锚点推算的头宽】出发（眼距 gap 的倍数）：
- *  - 耳罩中心 = 双眼外侧 ~0.5×眼距（贴着头两侧、不压眼睛），大小 ~0.56×眼距宽；
- *  - 头带弧从耳罩顶过头顶（峰点 ≈ 眼线上方 1×眼距），弧度贴合头部轮廓；
- *  - 粗弧带 + 白高光内线 + 圆润竖长耳罩（渐变壳 + 蓝灰耳垫 + 顶部小高光），
- *    配色与 BallNotes 的 #335C8D/#5FA3D1 呼应。 */
-const HP_PAD = 'rgba(95,163,209,0.5)'; // 耳罩内侧耳垫软棉填充
+/* ---- 耳机道具局部常量（纯视觉）：v4.9.42 重绘「小而真」----
+ *  机主令（再次截图实测，12/11）：v4.9.39 版仍不行——尺寸全按眼距等比放大，
+ *  在 Q 版大眼立绘上耳罩被推到半张脸大（护目镜感）、头带横跨整个头顶、
+ *  耳罩悬在脸颊高度不贴耳朵、白壳黑边读不出耳机。
+ *  v4.9.42 三条根治：
+ *  - 尺寸与定位基准分离：耳罩大小只随【钳制后的头宽】（≤球宽 24%）走，定位
+ *    （耳朵位/头顶线）才随真实眼距——眼距标得再宽耳罩也不放大；
+ *  - 耳罩：竖椭圆深灰壳（一眼读出「耳机」而非护目镜）+ 外倾 6° 包头透视；
+ *    位置在耳朵位（眼线附近，VLM 目检反馈脸颊/下巴位太低上提），中心推到脸缘（0.62×眼距外）；
+ *  - 头带：细弧（0.12×头宽）+ 内侧白高光线 + 两端短颈接耳罩，峰点压在头顶线（0.95×眼距）。 */
+const HP_PAD = 'rgba(168,183,197,0.45)'; // 耳罩内侧耳垫软棉填充
 
 /** 耳机道具（MUSIC：戴上耳机跟着一起听；打字/看书时也保留——道具可叠加）。
  *  跟随身体层（在立绘/差分同层内渲染，随呼吸摇摆一起动）。
- *  v4.9.39 重绘：几何从眼位锚点按头宽比例推算（任何立绘都贴着头戴），
- *  真空腔大耳罩 + 粗头带弧；入场「落下戴上」+ 跟拍点头 ±1.6° 零改动。 */
+ *  v4.9.42 重绘：几何见上方块注释；入场「落下戴上」+ 跟拍点头 ±1.6° 零改动。 */
 function HeadphoneProp({ anchors, w, h }: { anchors: SkinAnchors; w: number; h: number }) {
   const [lx, ly] = anchors.eyes[0];
   const [rx, ry] = anchors.eyes[1];
   const kx = w / 100; // 父容器（W×H 立绘框）px / x-%
   const ky = h / 100; // px / y-%
-  const eyeGapPct = Math.max(8, rx - lx);
-  const g = Math.max(13, eyeGapPct * kx); // 眼距 px（极小球兜底）——全部尺寸的头宽基准
   const eyeCx = ((lx + rx) / 2) * kx;
   const eyeCy = ((ly + ry) / 2) * ky;
-  // 耳罩：中心在双眼外侧 0.5×眼距（贴头两侧），宽 0.56×眼距、高 0.9×眼距
-  const cupW = Math.max(8, Math.round(g * 0.56));
-  const cupH = Math.max(11, Math.round(g * 0.9));
-  const spread = Math.round(g * 0.5);
-  const bandRise = Math.max(14, Math.round(g * 1.0)); // 头带峰点：眼线上方 1×眼距（≈头顶线）
-  const bandSw = Math.max(4.5, Math.round(g * 0.28)); // 头带粗细随头宽
-  const svgW = spread * 2 + cupW;
-  const cupTopLocal = Math.max(2, Math.round(bandRise - g * 0.35)); // 耳罩顶（头带挂点）
-  const controlY = -cupTopLocal; // 二次贝塞尔控制点 → 峰点恰在 y=0（头顶线）
-  const yStart = -Math.ceil(bandSw / 2) - 1; // viewBox 上缘（容纳峰点描边外扩）
-  const svgH = cupTopLocal + cupH + 2;
-  const totalW = svgW + 2;
-  const totalH = svgH - yStart;
-  // 容器定位（px，父框左上原点）：峰点落眼线上方 bandRise；耳罩中心落眼线略下（耳朵比眼睛低）
-  const left = Math.round(eyeCx - totalW / 2);
-  const top = Math.round(eyeCy + g * 0.1 - cupTopLocal - cupH / 2 + yStart);
-  const cupCxL = 1 + cupW / 2;
-  const cupCxR = 1 + svgW - cupW / 2;
+  const gEye = Math.max(8, (rx - lx) * kx); // 真实眼距 px（定位基准：耳朵位/头顶线）
+  const g = Math.min(gEye, w * 0.24); // 尺寸基准：钳在球宽 24%（大眼立绘耳罩也不放大）
+  // 耳罩：竖椭圆，宽 0.30×头宽、高 0.46×头宽（≈头宽 1/5——真耳罩比例，远小于旧版 0.56/0.9×眼距）
+  const cupW = Math.max(7, Math.round(g * 0.36));
+  const cupH = Math.max(9, Math.round(g * 0.55));
+  const spread = Math.round(gEye * 0.62); // 耳罩中心：眼外侧 0.62×眼距（贴脸缘/耳朵位，不悬空）
+  const cupDy = Math.round(gEye * 0.05); // 耳朵 ≈ 眼线高度（VLM 目检：0.26 偏低垂到下巴，上提到眼线附近）
+  const bandSw = Math.max(2.6, Math.round(g * 0.12)); // 细头带（旧版 0.28 过粗像滑轨）
+  const bandRise = Math.max(9, Math.round(gEye * 0.85)); // 头带峰：贴头顶（VLM 目检 0.95 略悬浮，压低贴合头型）
+  // SVG 局部坐标：原点 = 双眼中点，y 向下为正
+  const cupTopY = cupDy - cupH / 2;
+  const peakY = -bandRise;
+  const ctrlY = 2 * peakY - cupTopY; // 二次贝塞尔控制点 → 峰点恰在头顶线
+  const pad = Math.ceil(bandSw) + 2;
+  const x0 = -spread - cupW / 2 - pad;
+  const x1 = spread + cupW / 2 + pad;
+  const yTop = peakY - pad;
+  const yBot = cupDy + cupH / 2 + pad;
+  const totalW = x1 - x0;
+  const totalH = yBot - yTop;
+  const left = Math.round(eyeCx + x0);
+  const top = Math.round(eyeCy + yTop);
+  const cxL = -spread;
+  const cxR = spread;
   // 渐变/滤镜 id 去掉 useId 自带的冒号等符号，拼进 url(#...) 引用
   const uid = useId().replace(/[^a-zA-Z0-9]/g, '');
   return (
@@ -1715,51 +1720,49 @@ function HeadphoneProp({ anchors, w, h }: { anchors: SkinAnchors; w: number; h: 
         }}
         data-testid="scn-headphone"
       >
-        <svg width={totalW} height={totalH} viewBox={`-1 ${yStart} ${totalW} ${totalH}`} fill="none" aria-hidden>
+        <svg width={totalW} height={totalH} viewBox={`${x0} ${yTop} ${totalW} ${totalH}`} fill="none" aria-hidden>
           <defs>
-            {/* 耳罩竖向渐变（上白下蓝灰的软塑料壳，左右共用） */}
-            <linearGradient id={`hpCup${uid}`} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0" stopColor="#FFFFFF" />
-              <stop offset="0.55" stopColor="#EEF3F8" />
-              <stop offset="1" stopColor="#B9C6D4" />
+            {/* 耳罩竖向渐变：深灰壳（一眼读出「耳机」，不再白壳黑边像护目镜） */}
+            <linearGradient id={`hpShell${uid}`} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stopColor="#5B6674" />
+              <stop offset="0.6" stopColor="#3E4753" />
+              <stop offset="1" stopColor="#2A323C" />
             </linearGradient>
           </defs>
 
-          {/* 头带：粗弧顶梁（两端沉入耳罩顶部，峰点在头顶线）+ 内侧白高光细弧（金属层次） */}
+          {/* 头带：细弧顶梁（两端沉入耳罩顶，峰点压在头顶线）+ 内侧白高光细弧 +
+              两端短颈（明确连接耳罩，不再无源而生） */}
           <path
-            d={`M ${cupCxL} ${cupTopLocal} Q ${1 + svgW / 2} ${controlY} ${cupCxR} ${cupTopLocal}`}
-            stroke={GLYPH_INK}
+            d={`M ${cxL} ${cupTopY} Q 0 ${ctrlY} ${cxR} ${cupTopY}`}
+            stroke="rgba(44,50,58,0.95)"
             strokeWidth={bandSw}
             strokeLinecap="round"
             fill="none"
           />
           <path
-            d={`M ${cupCxL + bandSw * 0.22} ${cupTopLocal - bandSw * 0.28} Q ${1 + svgW / 2} ${controlY + bandSw * 0.9} ${cupCxR - bandSw * 0.22} ${cupTopLocal - bandSw * 0.28}`}
-            stroke="rgba(255,255,255,0.85)"
-            strokeWidth={Math.max(1.4, bandSw * 0.3)}
+            d={`M ${cxL + bandSw * 0.3} ${cupTopY - bandSw * 0.2} Q 0 ${ctrlY + bandSw * 0.8} ${cxR - bandSw * 0.3} ${cupTopY - bandSw * 0.2}`}
+            stroke="rgba(255,255,255,0.7)"
+            strokeWidth={Math.max(1, bandSw * 0.3)}
             strokeLinecap="round"
             fill="none"
           />
+          <line x1={cxL} y1={cupTopY} x2={cxL} y2={cupDy - cupH * 0.28} stroke="rgba(44,50,58,0.9)" strokeWidth={Math.max(2, bandSw * 0.85)} strokeLinecap="round" />
+          <line x1={cxR} y1={cupTopY} x2={cxR} y2={cupDy - cupH * 0.28} stroke="rgba(44,50,58,0.9)" strokeWidth={Math.max(2, bandSw * 0.85)} strokeLinecap="round" />
 
-          {/* 耳罩：圆润竖长壳（宽 0.56×眼距，贴头两侧）+ 内侧耳垫软棉 + 顶部小高光 */}
-          <rect x={cupCxL - cupW / 2} y={cupTopLocal} width={cupW} height={cupH} rx={cupW * 0.42} fill={`url(#hpCup${uid})`} stroke={GLYPH_INK} strokeWidth={Math.max(1.8, bandSw * 0.34)} />
-          <rect x={cupCxR - cupW / 2} y={cupTopLocal} width={cupW} height={cupH} rx={cupW * 0.42} fill={`url(#hpCup${uid})`} stroke={GLYPH_INK} strokeWidth={Math.max(1.8, bandSw * 0.34)} />
-          <rect x={cupCxL - cupW * 0.3} y={cupTopLocal + cupH * 0.24} width={cupW * 0.6} height={cupH * 0.52} rx={Math.max(2, cupW * 0.24)} fill={HP_PAD} />
-          <rect x={cupCxR - cupW * 0.3} y={cupTopLocal + cupH * 0.24} width={cupW * 0.6} height={cupH * 0.52} rx={Math.max(2, cupW * 0.24)} fill={HP_PAD} />
-          <path
-            d={`M ${cupCxL - cupW * 0.26} ${cupTopLocal + cupH * 0.18} Q ${cupCxL} ${cupTopLocal + cupH * 0.06} ${cupCxL + cupW * 0.26} ${cupTopLocal + cupH * 0.18}`}
-            stroke="rgba(255,255,255,0.95)"
-            strokeWidth={Math.max(1.2, bandSw * 0.22)}
-            strokeLinecap="round"
-            fill="none"
-          />
-          <path
-            d={`M ${cupCxR - cupW * 0.26} ${cupTopLocal + cupH * 0.18} Q ${cupCxR} ${cupTopLocal + cupH * 0.06} ${cupCxR + cupW * 0.26} ${cupTopLocal + cupH * 0.18}`}
-            stroke="rgba(255,255,255,0.95)"
-            strokeWidth={Math.max(1.2, bandSw * 0.22)}
-            strokeLinecap="round"
-            fill="none"
-          />
+          {/* 耳罩：竖椭圆深灰壳 + 内侧耳垫软棉 + 顶部小高光；顶外倾 6° 包头透视（VLM 目检口径） */}
+          {([[-1, cxL] as const, [1, cxR] as const]).map(([s, cx]) => (
+            <g key={cx} transform={`rotate(${-s * 6} ${cx} ${cupDy})`}>
+              <ellipse cx={cx} cy={cupDy} rx={cupW / 2} ry={cupH / 2} fill={`url(#hpShell${uid})`} stroke="rgba(28,32,38,0.55)" strokeWidth={1.2} />
+              <ellipse cx={cx} cy={cupDy} rx={cupW * 0.28} ry={cupH * 0.34} fill={HP_PAD} />
+              <path
+                d={`M ${cx - cupW * 0.22} ${cupDy - cupH * 0.3} Q ${cx} ${cupDy - cupH * 0.44} ${cx + cupW * 0.22} ${cupDy - cupH * 0.3}`}
+                stroke="rgba(255,255,255,0.8)"
+                strokeWidth={Math.max(0.8, bandSw * 0.22)}
+                strokeLinecap="round"
+                fill="none"
+              />
+            </g>
+          ))}
         </svg>
       </motion.span>
     </AnimatePresence>
