@@ -1653,28 +1653,47 @@ const SCN_AMBIENT_LINES: Record<string, readonly string[]> = {
   idle: [],
 };
 
-/* ---- 耳机道具局部常量（纯视觉）：v4.9.38 重绘「更像真耳机、更好看」----
- *  机主令：听歌时的耳机「不像、不好看」——旧版（v4.9.22）在小尺寸上堆了四层微细节
- *  （光晕/晕底/铰链点/logo 点）涟变成噪点，读不出「耳机」轮廓。新版：**放大到近球宽**
- *  （真戴在头上而不是贴在眼前），几何收敛为「一根头带弧 + 两只圆润耳罩」的经典轮廓，
- *  点缀色与 BallNotes 的 #335C8D/#5FA3D1 呼应。 */
+/* ---- 耳机道具局部常量（纯视觉）：v4.9.39 重绘「真戴在头上」----
+ *  机主令（截图实测）：听歌耳机「不像、不好看」——旧版（v4.9.38）按球宽 96% 拉满，
+ *  耳罩悬在头发外侧、头带细得像开关滑轨，整体读不出「耳机」。
+ *  新版全部尺寸从【眼位锚点推算的头宽】出发（眼距 gap 的倍数）：
+ *  - 耳罩中心 = 双眼外侧 ~0.5×眼距（贴着头两侧、不压眼睛），大小 ~0.56×眼距宽；
+ *  - 头带弧从耳罩顶过头顶（峰点 ≈ 眼线上方 1×眼距），弧度贴合头部轮廓；
+ *  - 粗弧带 + 白高光内线 + 圆润竖长耳罩（渐变壳 + 蓝灰耳垫 + 顶部小高光），
+ *    配色与 BallNotes 的 #335C8D/#5FA3D1 呼应。 */
 const HP_PAD = 'rgba(95,163,209,0.5)'; // 耳罩内侧耳垫软棉填充
-const HP_BAND = 'M15 35 Q50 1 85 35'; // 头带主弧（顶梁，墨色粗线）
-const HP_BAND_HI = 'M18 30.5 Q50 8 82 30.5'; // 头带内侧高光细弧（金属层次）
 
 /** 耳机道具（MUSIC：戴上耳机跟着一起听；打字/看书时也保留——道具可叠加）。
  *  跟随身体层（在立绘/差分同层内渲染，随呼吸摇摆一起动）。
- *  v4.9.38 重绘（机主令「耳机不像、不好看」）：近球宽真戴上头（旧 37% 贴眼前）；
- *  几何收敛为经典轮廓——墨色头带弧 + 内侧白高光 + 两只圆润竖长耳罩（竖向渐变软塑料壳
- *  + 内侧耳垫软棉 + 顶部小高光）；去掉光晕/晕底/铰链点/logo 点四层微细节（小尺寸涟成噪点）。
- *  门控/锚点/入场「落下戴上」+ 跟拍点头节奏零改动；渐变 id 用 useId 防多球实例撞 id。 */
-function HeadphoneProp({ anchors, w }: { anchors: SkinAnchors; w: number }) {
+ *  v4.9.39 重绘：几何从眼位锚点按头宽比例推算（任何立绘都贴着头戴），
+ *  真空腔大耳罩 + 粗头带弧；入场「落下戴上」+ 跟拍点头 ±1.6° 零改动。 */
+function HeadphoneProp({ anchors, w, h }: { anchors: SkinAnchors; w: number; h: number }) {
   const [lx, ly] = anchors.eyes[0];
   const [rx, ry] = anchors.eyes[1];
-  const cx = (lx + rx) / 2;
-  const cy = (ly + ry) / 2;
-  const bw = Math.max(34, Math.round(w * 0.96));
-  const bh = Math.round(bw * 0.46);
+  const kx = w / 100; // 父容器（W×H 立绘框）px / x-%
+  const ky = h / 100; // px / y-%
+  const eyeGapPct = Math.max(8, rx - lx);
+  const g = Math.max(13, eyeGapPct * kx); // 眼距 px（极小球兜底）——全部尺寸的头宽基准
+  const eyeCx = ((lx + rx) / 2) * kx;
+  const eyeCy = ((ly + ry) / 2) * ky;
+  // 耳罩：中心在双眼外侧 0.5×眼距（贴头两侧），宽 0.56×眼距、高 0.9×眼距
+  const cupW = Math.max(8, Math.round(g * 0.56));
+  const cupH = Math.max(11, Math.round(g * 0.9));
+  const spread = Math.round(g * 0.5);
+  const bandRise = Math.max(14, Math.round(g * 1.0)); // 头带峰点：眼线上方 1×眼距（≈头顶线）
+  const bandSw = Math.max(4.5, Math.round(g * 0.28)); // 头带粗细随头宽
+  const svgW = spread * 2 + cupW;
+  const cupTopLocal = Math.max(2, Math.round(bandRise - g * 0.35)); // 耳罩顶（头带挂点）
+  const controlY = -cupTopLocal; // 二次贝塞尔控制点 → 峰点恰在 y=0（头顶线）
+  const yStart = -Math.ceil(bandSw / 2) - 1; // viewBox 上缘（容纳峰点描边外扩）
+  const svgH = cupTopLocal + cupH + 2;
+  const totalW = svgW + 2;
+  const totalH = svgH - yStart;
+  // 容器定位（px，父框左上原点）：峰点落眼线上方 bandRise；耳罩中心落眼线略下（耳朵比眼睛低）
+  const left = Math.round(eyeCx - totalW / 2);
+  const top = Math.round(eyeCy + g * 0.1 - cupTopLocal - cupH / 2 + yStart);
+  const cupCxL = 1 + cupW / 2;
+  const cupCxR = 1 + svgW - cupW / 2;
   // 渐变/滤镜 id 去掉 useId 自带的冒号等符号，拼进 url(#...) 引用
   const uid = useId().replace(/[^a-zA-Z0-9]/g, '');
   return (
@@ -1682,12 +1701,11 @@ function HeadphoneProp({ anchors, w }: { anchors: SkinAnchors; w: number }) {
       <motion.span
         key="scn-headphone"
         className="pointer-events-none absolute block"
-        style={{ left: `${cx}%`, top: `${cy - 13}%`, width: bw, height: bh, x: '-50%', y: '-50%' }}
-        /* 入场「落下戴上」：y -135%（38px 球上约 -12px）自上方掉落，
-         * 低阻尼 spring 落位时轻微过冲回弹一下再戴稳 */
-        initial={{ opacity: 0, y: '-135%', scale: 0.78 }}
-        animate={{ opacity: 1, y: '-50%', scale: 1, rotate: [0, -1.6, 1.6, 0] }}
-        exit={{ opacity: 0, y: '-72%', scale: 0.82, transition: { duration: 0.26, ease: 'easeOut' } }}
+        style={{ left, top, width: totalW, height: totalH }}
+        /* 入场「落下戴上」：自上方掉落，低阻尼 spring 落位时轻微过冲回弹再戴稳 */
+        initial={{ opacity: 0, y: -totalH * 0.85, scale: 0.8 }}
+        animate={{ opacity: 1, y: 0, scale: 1, rotate: [0, -1.6, 1.6, 0] }}
+        exit={{ opacity: 0, y: -totalH * 0.4, scale: 0.85, transition: { duration: 0.26, ease: 'easeOut' } }}
         transition={{
           y: { type: 'spring', stiffness: 300, damping: 15 },
           scale: { type: 'spring', stiffness: 320, damping: 17 },
@@ -1697,27 +1715,51 @@ function HeadphoneProp({ anchors, w }: { anchors: SkinAnchors; w: number }) {
         }}
         data-testid="scn-headphone"
       >
-        <svg width={bw} height={bh} viewBox="0 0 100 46" fill="none" aria-hidden>
+        <svg width={totalW} height={totalH} viewBox={`-1 ${yStart} ${totalW} ${totalH}`} fill="none" aria-hidden>
           <defs>
-            {/* 耳罩竖向渐变（上白下灰的软塑料壳，左右共用） */}
+            {/* 耳罩竖向渐变（上白下蓝灰的软塑料壳，左右共用） */}
             <linearGradient id={`hpCup${uid}`} x1="0" y1="0" x2="0" y2="1">
               <stop offset="0" stopColor="#FFFFFF" />
-              <stop offset="0.6" stopColor="#EAF0F5" />
-              <stop offset="1" stopColor="#B7C4D0" />
+              <stop offset="0.55" stopColor="#EEF3F8" />
+              <stop offset="1" stopColor="#B9C6D4" />
             </linearGradient>
           </defs>
 
-          {/* 头带：墨色粗弧顶梁（两端沉入耳罩）+ 内侧白高光细弧（金属层次） */}
-          <path d={HP_BAND} stroke={GLYPH_INK} strokeWidth="7.6" strokeLinecap="round" fill="none" />
-          <path d={HP_BAND_HI} stroke="rgba(255,255,255,0.9)" strokeWidth="2.4" strokeLinecap="round" fill="none" />
+          {/* 头带：粗弧顶梁（两端沉入耳罩顶部，峰点在头顶线）+ 内侧白高光细弧（金属层次） */}
+          <path
+            d={`M ${cupCxL} ${cupTopLocal} Q ${1 + svgW / 2} ${controlY} ${cupCxR} ${cupTopLocal}`}
+            stroke={GLYPH_INK}
+            strokeWidth={bandSw}
+            strokeLinecap="round"
+            fill="none"
+          />
+          <path
+            d={`M ${cupCxL + bandSw * 0.22} ${cupTopLocal - bandSw * 0.28} Q ${1 + svgW / 2} ${controlY + bandSw * 0.9} ${cupCxR - bandSw * 0.22} ${cupTopLocal - bandSw * 0.28}`}
+            stroke="rgba(255,255,255,0.85)"
+            strokeWidth={Math.max(1.4, bandSw * 0.3)}
+            strokeLinecap="round"
+            fill="none"
+          />
 
-          {/* 耳罩：圆润竖长壳（近球宽后每只 ~6px，轮廓清晰）+ 内侧耳垫软棉 + 顶部小高光 */}
-          <rect x="3.2" y="21" width="17" height="21" rx="6.6" fill={`url(#hpCup${uid})`} stroke={GLYPH_INK} strokeWidth="2.4" />
-          <rect x="79.8" y="21" width="17" height="21" rx="6.6" fill={`url(#hpCup${uid})`} stroke={GLYPH_INK} strokeWidth="2.4" />
-          <rect x="11.6" y="25" width="7.2" height="13" rx="3.6" fill={HP_PAD} />
-          <rect x="81.2" y="25" width="7.2" height="13" rx="3.6" fill={HP_PAD} />
-          <path d="M6.2 26.5 Q9.5 24 12.8 25.2" stroke="rgba(255,255,255,0.95)" strokeWidth="1.8" strokeLinecap="round" fill="none" />
-          <path d="M93.8 26.5 Q90.5 24 87.2 25.2" stroke="rgba(255,255,255,0.95)" strokeWidth="1.8" strokeLinecap="round" fill="none" />
+          {/* 耳罩：圆润竖长壳（宽 0.56×眼距，贴头两侧）+ 内侧耳垫软棉 + 顶部小高光 */}
+          <rect x={cupCxL - cupW / 2} y={cupTopLocal} width={cupW} height={cupH} rx={cupW * 0.42} fill={`url(#hpCup${uid})`} stroke={GLYPH_INK} strokeWidth={Math.max(1.8, bandSw * 0.34)} />
+          <rect x={cupCxR - cupW / 2} y={cupTopLocal} width={cupW} height={cupH} rx={cupW * 0.42} fill={`url(#hpCup${uid})`} stroke={GLYPH_INK} strokeWidth={Math.max(1.8, bandSw * 0.34)} />
+          <rect x={cupCxL - cupW * 0.3} y={cupTopLocal + cupH * 0.24} width={cupW * 0.6} height={cupH * 0.52} rx={Math.max(2, cupW * 0.24)} fill={HP_PAD} />
+          <rect x={cupCxR - cupW * 0.3} y={cupTopLocal + cupH * 0.24} width={cupW * 0.6} height={cupH * 0.52} rx={Math.max(2, cupW * 0.24)} fill={HP_PAD} />
+          <path
+            d={`M ${cupCxL - cupW * 0.26} ${cupTopLocal + cupH * 0.18} Q ${cupCxL} ${cupTopLocal + cupH * 0.06} ${cupCxL + cupW * 0.26} ${cupTopLocal + cupH * 0.18}`}
+            stroke="rgba(255,255,255,0.95)"
+            strokeWidth={Math.max(1.2, bandSw * 0.22)}
+            strokeLinecap="round"
+            fill="none"
+          />
+          <path
+            d={`M ${cupCxR - cupW * 0.26} ${cupTopLocal + cupH * 0.18} Q ${cupCxR} ${cupTopLocal + cupH * 0.06} ${cupCxR + cupW * 0.26} ${cupTopLocal + cupH * 0.18}`}
+            stroke="rgba(255,255,255,0.95)"
+            strokeWidth={Math.max(1.2, bandSw * 0.22)}
+            strokeLinecap="round"
+            fill="none"
+          />
         </svg>
       </motion.span>
     </AnimatePresence>
@@ -2457,7 +2499,7 @@ export function BallSkinLayer({
                   {/* 手部反应：看书捧小笔记本 */}
                   {showNotebook ? <CharNotebook anchors={skinAnchors} w={W} seq={burstSeq} /> : null}
                   {/* v4.9.16 场景道具：耳机（听歌戴耳机跟着听；跟身体层一起呼吸摇摆） */}
-                  {showScnHeadphone ? <HeadphoneProp anchors={skinAnchors} w={W} /> : null}
+                  {showScnHeadphone ? <HeadphoneProp anchors={skinAnchors} w={W} h={H} /> : null}
                 </span>
               ) : isChar ? (
                 /* v4.9.20 角色娘脸部动画重做（机主令「除小鲸鲸外脸部动画全部重做」）：
@@ -2479,7 +2521,7 @@ export function BallSkinLayer({
                     />
                   ))}
                   {/* v4.9.16 场景道具：耳机（角色娘听歌也戴耳机跟拍；锚点跟角色眼位） */}
-                  {showScnHeadphone ? <HeadphoneProp anchors={skinAnchors} w={W} /> : null}
+                  {showScnHeadphone ? <HeadphoneProp anchors={skinAnchors} w={W} h={H} /> : null}
                 </span>
               ) : (
                 /* 15 张差分叠层：透明度切换（内容高度归一化，换帧零抖动） */
@@ -2499,7 +2541,7 @@ export function BallSkinLayer({
                     />
                   ))}
                   {/* v4.9.16 场景道具：耳机（鲸鲸听歌也戴耳机跟拍） */}
-                  {showScnHeadphone ? <HeadphoneProp anchors={DEFAULT_ANCHORS} w={W} /> : null}
+                  {showScnHeadphone ? <HeadphoneProp anchors={DEFAULT_ANCHORS} w={W} h={H} /> : null}
                 </span>
               )}
             </motion.span>

@@ -59,7 +59,7 @@ import { onlineApi } from '@/lib/online/api';
 import { onlineFriendAsContact } from '@/lib/online/im-bridge';
 // v146 QQ 添加好友页搜真人（联机）+ 平台头像/来源 App
 import { useAuth } from '@/lib/auth/store';
-import { platformAvatar } from '@/lib/online/types';
+import { platformAvatar, platformName } from '@/lib/online/types';
 import type { OnlineProfileInfo } from '@/lib/online/types';
 import { groupPreview, listGroups as listChatGroups, loadGroupMsgs, saveGroupMsgs, type ChatGroup } from '@/lib/ios/groups';
 // v147 联机群登记前缀（本地群列表过滤防重复）
@@ -3291,7 +3291,10 @@ export function AddFriendPage({
               <p className="py-6 text-center text-[13px] text-black/30 dark:text-white/30">{kw.trim() ? '没有找到匹配的真人' : '输入关键词查找真人好友'}</p>
             )}
             {!onlineBusy &&
-              onlineResults.map((u) => (
+              onlineResults.map((u) => {
+                // v4.9.39 昵称跟平台：QQ 里搜到的人优先显示 TA 的 QQ 名（未设置回退全局昵称）
+                const uname = platformName(u, 'qq');
+                return (
                 <button
                   key={u.userId}
                   type="button"
@@ -3301,16 +3304,16 @@ export function AddFriendPage({
                     try {
                       await onlineApi.friendRequest(u.userId, '我是QQ里的朋友', 'qq');
                       setOnlineSent((s) => ({ ...s, [u.userId]: true }));
-                      onToast(`已向 ${u.nickname} 发送好友申请（QQ）`);
+                      onToast(`已向 ${uname} 发送好友申请（QQ）`);
                     } catch (e) {
                       onToast((e as Error).message);
                     }
                   }}
                   className="flex w-full items-center gap-3 px-4 py-3 text-left active:bg-black/[0.03] dark:active:bg-white/[0.05]"
                 >
-                  <QqAvatar src={platformAvatar(u, 'qq') || null} alt={u.nickname} size={44} />
+                  <QqAvatar src={platformAvatar(u, 'qq') || null} alt={uname} size={44} />
                   <div className="min-w-0 flex-1">
-                    <div className="truncate text-[16px] font-medium">{u.nickname}</div>
+                    <div className="truncate text-[16px] font-medium">{uname}</div>
                     <div className="mt-0.5 truncate text-[12px] text-black/35 dark:text-white/35">
                       {u.account || u.searchCode ? `账号：${u.account || ''}${u.searchCode ? ` · 搜索码 ${u.searchCode}` : ''}` : '联机用户'}
                     </div>
@@ -3325,7 +3328,8 @@ export function AddFriendPage({
                     </span>
                   )}
                 </button>
-              ))}
+                );
+              })}
           </div>
         )}
       </div>
@@ -3356,9 +3360,9 @@ export function AddFriendPage({
             <p className="pb-3 text-center text-[15px] font-medium text-black dark:text-white">扫码结果</p>
             {scanUsers.map((u) => (
               <div key={u.userId} className="flex items-center gap-3 border-b border-black/[0.05] py-3 last:border-b-0 dark:border-white/[0.06]">
-                <QqAvatar src={platformAvatar(u, 'qq') || null} alt={u.nickname} size={52} />
+                <QqAvatar src={platformAvatar(u, 'qq') || null} alt={platformName(u, 'qq')} size={52} />
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-[16px] font-medium text-black dark:text-white">{u.nickname}</p>
+                  <p className="truncate text-[16px] font-medium text-black dark:text-white">{platformName(u, 'qq')}</p>
                   <p className="mt-0.5 truncate text-[12.5px] text-black/35 dark:text-white/35">
                     {u.account ? `账号：${u.account}` : '联机用户'}{u.isFriend ? ' · 已是好友' : ''}
                   </p>
@@ -3372,7 +3376,7 @@ export function AddFriendPage({
                         .friendRequest(u.userId, `我是QQ里的朋友`, 'qq')
                         .then(() => {
                           setScanSent((s) => ({ ...s, [u.userId]: true }));
-                          onToast(`已向 ${u.nickname} 发送好友申请（QQ）`);
+                          onToast(`已向 ${platformName(u, 'qq')} 发送好友申请（QQ）`);
                         })
                         .catch((e: Error) => onToast(e.message));
                     }}
@@ -3594,6 +3598,8 @@ export function NewFriendsPage({
             <p className="px-4 pb-1 pt-3 text-[17px] font-semibold">联机好友通知</p>
             {onlineIn.map((r) => {
               const st = r.status ?? 'pending';
+              // v4.9.39 昵称跟平台：QQ 里收到的申请显示申请人的 QQ 名（未设置回退全局昵称，不再是账号）
+              const reqName = platformName(r.user, r.srcApp === 'qq' ? 'qq' : 'wx');
               return (
                 <div
                   key={`onl-${r.id}`}
@@ -3601,10 +3607,10 @@ export function NewFriendsPage({
                   className="flex w-full items-center gap-3 border-b border-black/[0.05] px-4 py-3 text-left dark:border-white/[0.06]"
                 >
                   <span className="shrink-0">
-                    <QqAvatar src={r.user.displayAvatar || r.user.avatar} alt={r.user.nickname} size={48} />
+                    <QqAvatar src={r.user.displayAvatar || r.user.avatar} alt={reqName} size={48} />
                   </span>
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-[16px] font-medium">{r.user.nickname}</p>
+                    <p className="truncate text-[16px] font-medium">{reqName}</p>
                     <p className="mt-0.5 truncate text-[13.5px] text-black/60 dark:text-white/60">{r.message || '请求加你为好友'}</p>
                     <p className="mt-0.5 truncate text-[12.5px] text-black/35 dark:text-white/35">来源：联机好友申请</p>
                   </div>
@@ -3621,7 +3627,7 @@ export function NewFriendsPage({
                           void onlineApi
                             .friendRespond(r.id, true)
                             .then(async () => {
-                              onToast(`已同意 ${r.user.nickname} 的好友申请`);
+                              onToast(`已同意 ${reqName} 的好友申请`);
                               await refreshOnline();
                               onOpenOnlineChat?.(r.user.userId);
                             })

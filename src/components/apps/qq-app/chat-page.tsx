@@ -4782,15 +4782,17 @@ export function ChatPage({
           </span>
         )}
         {/* 名字区（用户指定：「名字在左上角，不是在中间」）：不再绝对居中——紧跟返回按钮
-            按行排列、左对齐（液态/双头像皮肤同享该布局）；右侧菜单按钮仍靠右（弹性占位隔开） */}
+            按行排列、左对齐（液态/双头像皮肤同享该布局）；右侧菜单按钮仍靠右（弹性占位隔开）。
+            v4.9.39（机主令「iOS 主题顶栏名字选择没反应，要跟液体玻璃一样」）：iOS 主题（iosOld）
+            同样应用顶栏名字显示模式；胶囊样式用主题自己的 ios-glass-chip（行为/布局与液态一致） */}
         <div className="flex min-w-0 max-w-[calc(100%-118px)] flex-col items-start">
-          {liquid && liquidSkinQq.headerMode === 'dualName' ? (
-            /* 液态·双头像+名字（本轮用户指定）：我的名字也显示——名字在各自头像下面（两列布局）；
+          {(liquid || iosOld) && liquidSkinQq.headerMode === 'dualName' ? (
+            /* 液态/iOS·双头像+名字（本轮用户指定）：我的名字也显示——名字在各自头像下面（两列布局）；
                中间可插自定义文字；正在输入时中间显示「正在输入…」 */
             <div className="flex max-w-full items-center gap-1.5">
               <span
                 data-testid="qq-chat-liquid-header"
-                className="lg-title flex min-w-0 items-center gap-2 rounded-full py-[4px] pl-[7px] pr-[11px]"
+                className={`${liquid ? 'lg-title' : 'ios-glass-chip'} flex min-w-0 items-center gap-2 rounded-full py-[4px] pl-[7px] pr-[11px]`}
               >
                 <span className="flex w-[52px] shrink-0 flex-col items-center gap-[2px]">
                   <QqAvatar src={peer.avatar} alt={peer.name} size={24} />
@@ -4819,12 +4821,12 @@ export function ChatPage({
                 />
               )}
             </div>
-          ) : liquid && liquidSkinQq.headerMode !== 'text' ? (
-            /* 液态玻璃皮肤：头像+名字（名字可关）/ 双头像+中间文字 */
+          ) : (liquid || iosOld) && liquidSkinQq.headerMode !== 'text' ? (
+            /* 液态/iOS 玻璃皮肤：头像+名字（名字可关）/ 双头像+中间文字 */
             <div className="flex max-w-full items-center gap-1.5">
               <span
                 data-testid="qq-chat-liquid-header"
-                className="lg-title flex min-w-0 items-center gap-1.5 truncate rounded-full py-[4px] pl-[5px] pr-[12px] text-[15px] font-semibold"
+                className={`${liquid ? 'lg-title' : 'ios-glass-chip'} flex min-w-0 items-center gap-1.5 truncate rounded-full py-[4px] pl-[5px] pr-[12px] text-[15px] font-semibold`}
               >
                 <QqAvatar src={peer.avatar} alt={peer.name} size={26} />
                 {(liquidSkinQq.headerMode === 'dual' || liquidSkinQq.headerMode === 'dualName') && (
@@ -5139,7 +5141,9 @@ export function ChatPage({
                 )}
                 {m.kind === 'call' && m.call ? (
                   /* 通话卡片（语音/视频，Task 22 按 media 分叉图标与文案；通话结束后插入聊天记录）：整卡可点回拨（已取消（点击重拨）/ 对方未接听 / 已拒绝 / 未接听 / 通话时长）。
-                     宽度约束挂在本包装层（卡片内 max-w-full）：挂卡片自身会相对本层（随内容收缩）解析成循环约束，气泡被压窄文字溢出 */
+                     宽度约束挂在本包装层（卡片内 max-w-full）：挂卡片自身会相对本层（随内容收缩）解析成循环约束，气泡被压窄文字溢出。
+                     v4.9.39 iOS 主题（机主令「显示的是默认主题的电话气泡」）：无装扮时通话卡与文本气泡同一套
+                     iOS 视觉——ios-bub-mine/theirs 底色 + 16px 圆角（尾巴侧底角收 4px，QQ 无尾巴） */
                   <div {...bubblePress} className="max-w-[calc(100%-92px)]">
                     <CallCardBubble
                       variant="qq"
@@ -5147,8 +5151,16 @@ export function ChatPage({
                       duration={m.call.duration}
                       direction={m.call.direction ?? (m.role === 'me' ? 'out' : 'in')}
                       media={m.call.media ?? 'voice'}
-                      /* v143 主题气泡跟随：装扮开启时通话卡与文本气泡同款染色 */
-                      theme={bvis.override ? { className: bvis.className, style: bvis.style, tailColor: bvis.tailColor } : undefined}
+                      theme={
+                        bvis.override
+                          ? { className: bvis.className, style: bvis.style, tailColor: bvis.tailColor }
+                          : iosAny
+                            ? {
+                                className: `ios-bub-${m.role === 'me' ? 'mine' : 'theirs'} rounded-[16px]`,
+                                style: { borderRadius: m.role === 'me' ? '16px 16px 4px 16px' : '16px 16px 16px 4px' },
+                              }
+                            : undefined
+                      }
                       onRedial={() => openVoiceCall('out', { media: m.call?.media ?? 'voice' })}
                     />
                   </div>
