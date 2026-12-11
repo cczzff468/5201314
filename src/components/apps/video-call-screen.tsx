@@ -85,7 +85,7 @@ import {
 
 export interface VideoCallScreenProps {
   /** wx=微信皮肤 / qq=QQ皮肤 / phone=电话 App（iOS 黑白灰） */
-  variant: 'wx' | 'qq' | 'phone';
+  variant: 'wx' | 'phone';
   name: string;
   avatar: string | null;
   contact: ContactRecord | null;
@@ -1806,7 +1806,7 @@ export default function VideoCallScreen(props: VideoCallScreenProps) {
       aria-label={`与${props.name}的视频通话`}
       data-testid={`video-screen-${props.variant}`}
     >
-      {variant === 'wx' ? <WxVideoCall {...props} /> : variant === 'qq' ? <QqVideoCall {...props} /> : <PhoneVideoCall {...props} />}
+      {variant === 'wx' ? <WxVideoCall {...props} /> : <PhoneVideoCall {...props} />}
     </div>
   );
 }

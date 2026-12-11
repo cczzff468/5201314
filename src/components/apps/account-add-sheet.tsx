@@ -1,12 +1,12 @@
 'use client';
 
 /**
- * 添加账号弹层（微信切换账号页 / QQ 切换账号卡片共用）：
+ * 添加账号弹层（微信切换账号页使用；QQ 宿主已随 QQ App 下线）：
  * - 第一步选档位：「大号」= 完整身份主账号（切换列表带「大号」标记）；「小号」= 日常小马甲；
- * - 第二步填资料：名字（必填，即这个身份的称呼）+ 昵称（选填，只用于 QQ/微信/美团/淘宝的显示名，AI 永远不知道）；
+ * - 第二步填资料：名字（必填，即这个身份的称呼）+ 昵称（选填，只用于微信/美团/淘宝的显示名，AI 永远不知道）；
  * - 确认后创建注册表账号（自动生成手机号/微信号/QQ号）+ 档案联系人（altOf 关联），回调 onCreated
- *   由宿主完成登录（微信走 handleLogin 链路；QQ 写会话 + 登录历史 + 切账号）。
- * 弹层本身不切账号、不写登录态——登录动作统一由调用方处理。
+ *   由宿主完成登录（微信走 handleLogin 链路；QQ 宿主已下线）。
+ * 弹层本身不切账号、不写登录态——登录动作统一由调用方处理（QQ 相关文案已随 QQ App 下线清理）。
  */
 
 import { useState } from 'react';
@@ -135,7 +135,7 @@ export function AccountAddSheet({
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') void submit();
                   }}
-                  placeholder="QQ / 微信里显示的名字（AI 不可见）"
+                  placeholder="微信里显示的名字（AI 不可见）"
                   className="mt-1 h-10 w-full rounded-[10px] bg-black/[0.04] px-3 text-[14.5px] text-black outline-none placeholder:text-black/30 focus:ring-1 focus:ring-black/15 dark:bg-white/[0.08] dark:text-white dark:placeholder:text-white/30 dark:focus:ring-white/20"
                 />
               </label>

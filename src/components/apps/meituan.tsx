@@ -3,7 +3,7 @@
 /**
  * 美团 App（桌面生活服务 App，仿真机界面）—— UI 对齐真机截图（2026-10 版）：
  * - 登录（截图1）：白底「欢迎登录美团」+86/密码胶囊输入、协议勾选、淡黄登录按钮、
- *   验证码登录切换、底部微信/数字身份/QQ 三圆标一键登录（读取联系人当前账号 + 授权卡）；
+ *   验证码登录切换、底部微信/数字身份 两圆标一键登录（读取联系人当前账号 + 授权卡）；
  *   登录态 localStorage mt-session 持久化，数据按 uid 隔离（meituan-store.ts）；
  * - 首页（截图2）：黄头定位/消息/扫一扫 + 搜索胶囊、两页 15 宫格分类（圆点翻页）、
  *   瀑布流「特价团」团购卡 + 商家外卖卡；
@@ -19,7 +19,7 @@
  *   + 遇到问题帮助卡；
  * - 待支付详情（截图10）：请在 XX:XX 内支付（15分钟真实倒计时）+ 现在支付预计送达 + ⋮/他人代付/立即支付 +
  *   取件/收件地址 + 实付款 + 帮助卡，⋮ 面板可取消订单；
- * - 支付：微信/QQ → 零钱/银行卡/亲属卡渠道（meituan-pay.ts 复用现有钱包），失败重试；
+ * - 支付：微信 → 零钱/银行卡/亲属卡渠道（meituan-pay.ts 复用现有钱包），失败重试；
  *   亲属卡消费 recordFcSpend(channel='美团') → AI 记忆感知；余额不足灰显拦截；
  * - 图片：菜品/门头图统一本地 kawaii 卡通插画（goods-img.ts 预生成，Task 58；不再请求外部图库），
  *   订单/店铺小菜大图内底部带订单名白字贴片（FoodImg cap）；
@@ -272,11 +272,10 @@ import {
 import { mtExecutePay, mtListPayChannels, type MtPayChannel } from '@/lib/ios/meituan-pay';
 import { TbPullIndicator, useTbPullRefresh } from './tb-pull-refresh';
 import { WxPayPwdGate, wxLoadPayPwd } from './wechat-wallet';
-import { PayPwdGate as QqPayPwdGate, loadPayPwd as qqLoadPayPwd } from './qq';
 import { mtCreateProxyRequest, mtGetProxy, mtSyncProxiesForUid } from '@/lib/ios/mt-proxy-pay';
 import { mtCreateOrderShare } from '@/lib/ios/mt-order-share';
 import { MT_RIDERS, mtGetRiderId, mtRiderSrcOf, mtSetRiderId } from '@/lib/ios/mt-rider';
-import { listContacts, loginQQ, loginWechat } from '@/lib/ios/contacts-store';
+import { listContacts, loginWechat } from '@/lib/ios/contacts-store';
 import { avatarFor, displayNameOf, isFriendIn, type ContactRecord } from '@/lib/contacts';
 import { MtProxyDetailPage } from './mt-proxy-detail';
 
@@ -293,24 +292,24 @@ import { AddressesPage, AddAddressPage, AddrHits, MyPage, SettingsRow, SettingsP
 function LoginPage({ onLogin, onToast }: { onLogin: (s: MtSession) => void; onToast: (m: string) => void }) {
   const closeApp = useUI((s) => s.closeApp);
   const [agree, setAgree] = useState(true);
-  const [auth, setAuth] = useState<{ idp: 'wx' | 'qq'; contactId: string; name: string; avatar: string | null } | null>(null);
+  const [auth, setAuth] = useState<{ idp: 'wx'; contactId: string; name: string; avatar: string | null } | null>(null);
   const [busy, setBusy] = useState(false);
-  // 账号密码登录：先选登录方式（微信/QQ）→ 输入对应账号 + 密码
-  const [idp, setIdp] = useState<'wx' | 'qq' | null>(null);
+  // 账号密码登录：先选登录方式（微信）→ 输入对应账号 + 密码
+  const [idp, setIdp] = useState<'wx' | null>(null);
   const [account, setAccount] = useState('');
   const [pwd, setPwd] = useState('');
   const [pwdErr, setPwdErr] = useState('');
 
-  /** 底部一键登录（授权卡流程，与微信/QQ App 登录态联动） */
-  const tapIdp = async (v: 'wx' | 'qq') => {
+  /** 底部一键登录（授权卡流程，与微信 App 登录态联动） */
+  const tapIdp = async (v: 'wx') => {
     if (busy) return;
     if (!agree) {
       onToast('请先阅读并同意《美团用户协议》和《隐私政策》');
       return;
     }
-    // 登录态联动（需求：微信/QQ 没有登录时美团就登录不了）：对应授权源未在线 → 拦截并引导
+    // 登录态联动（需求：微信没有登录时美团就登录不了）：对应授权源未在线 → 拦截并引导
     if (!mtIdpLoggedIn(v)) {
-      onToast(v === 'wx' ? '微信尚未登录，请先登录微信后再试' : 'QQ尚未登录，请先登录QQ后再试');
+      onToast('微信尚未登录，请先登录微信后再试');
       return;
     }
     setBusy(true);
@@ -334,7 +333,7 @@ function LoginPage({ onLogin, onToast }: { onLogin: (s: MtSession) => void; onTo
   };
 
   /** 选择登录方式（再次点击可取消选择），切换时清空输入与错误提示 */
-  const pickIdp = (v: 'wx' | 'qq') => {
+  const pickIdp = (v: 'wx') => {
     if (busy) return;
     setPwdErr('');
     setIdp((cur) => (cur === v ? null : v));
@@ -342,8 +341,8 @@ function LoginPage({ onLogin, onToast }: { onLogin: (s: MtSession) => void; onTo
     setPwd('');
   };
 
-  /** 账号密码登录：校验对应微信/QQ 的真实账号密码（与微信/QQ App 同源校验）。
-   *  需求：仅一键登录才要求微信/QQ App 在线；账密登录独立，凭账号密码即可登录（无需打开对应 App） */
+  /** 账号密码登录：校验对应微信的真实账号密码（与微信 App 同源校验）。
+   *  需求：仅一键登录才要求微信 App 在线；账密登录独立，凭账号密码即可登录（无需打开对应 App） */
   const pwdLogin = async () => {
     if (busy || !idp) return;
     if (!agree) {
@@ -352,7 +351,7 @@ function LoginPage({ onLogin, onToast }: { onLogin: (s: MtSession) => void; onTo
     }
     const acc = account.trim();
     if (!acc) {
-      onToast(idp === 'wx' ? '请输入微信号/QQ号/手机号' : '请输入QQ号');
+      onToast('请输入微信号/手机号');
       return;
     }
     if (!pwd) {
@@ -362,20 +361,20 @@ function LoginPage({ onLogin, onToast }: { onLogin: (s: MtSession) => void; onTo
     setBusy(true);
     setPwdErr('');
     try {
-      const res = idp === 'wx' ? await loginWechat('wechat', acc, pwd) : await loginQQ('account', acc, pwd);
+      const res = await loginWechat('wechat', acc, pwd);
       if (!res.ok) {
         setPwdErr(res.error);
         return;
       }
-      // 账密会话独立于微信/QQ App 登录态（via: 'password'），不校验与当前在线账号的一致性
+      // 账密会话独立于微信 App 登录态（via: 'password'），不校验与当前在线账号的一致性
       onLogin({ idp, contactId: res.user.id, name: res.user.name, avatar: res.user.avatar, via: 'password', loginAt: Date.now() });
     } finally {
       setBusy(false);
     }
   };
 
-  const idpName = idp === 'wx' ? '微信' : 'QQ';
-  const idpBrand = idp === 'wx' ? '#07C160' : '#12B7F5';
+  const idpName = '微信';
+  const idpBrand = '#07C160';
   const pwdReady = account.trim().length > 0 && pwd.length > 0;
 
   return (
@@ -405,13 +404,12 @@ function LoginPage({ onLogin, onToast }: { onLogin: (s: MtSession) => void; onTo
       <p className="mt-10 px-6 text-[30px] font-bold tracking-wide text-black/90">欢迎登录美团</p>
       <p className="mt-2 px-6 text-[13px] text-black/40">请选择登录方式，使用账号和密码登录</p>
 
-      {/* 选择登录方式：微信 / QQ 两张可选卡 */}
+      {/* 选择登录方式：微信 */}
       <div className="mt-7 grid grid-cols-2 gap-3 px-6">
         {(
           [
             ['wx', '/icons/wechat.png', '微信登录', '#07C160'],
-            ['qq', '/icons/qq.png', 'QQ登录', '#12B7F5'],
-          ] as ['wx' | 'qq', string, string, string][]
+          ] as ['wx', string, string, string][]
         ).map(([v, img, label, brand]) => {
           const on = idp === v;
           return (
@@ -451,10 +449,10 @@ function LoginPage({ onLogin, onToast }: { onLogin: (s: MtSession) => void; onTo
               }}
               autoCapitalize="none"
               autoCorrect="off"
-              placeholder={idp === 'wx' ? '微信号 / QQ号 / 手机号' : 'QQ号'}
+              placeholder="微信号 / 手机号"
               className="h-full min-w-0 flex-1 bg-transparent text-[15px] outline-none placeholder:text-black/30"
             />
-            <img src={idp === 'wx' ? '/icons/wechat.png' : '/icons/qq.png'} alt="" className="h-5 w-5 shrink-0 rounded" />
+            <img src="/icons/wechat.png" alt="" className="h-5 w-5 shrink-0 rounded" />
           </div>
           <div className="flex h-[52px] items-center gap-2 rounded-full bg-[#F5F6F7] px-5">
             <span className="w-[64px] shrink-0 text-[15px] text-black/45">密码</span>
@@ -520,19 +518,13 @@ function LoginPage({ onLogin, onToast }: { onLogin: (s: MtSession) => void; onTo
             </span>
             <span className="text-[10px] text-black/40">微信一键登录</span>
           </button>
-          <button type="button" onClick={() => onToast('数字身份登录暂未开通，试试微信/QQ')} className="flex flex-col items-center gap-1.5 active:opacity-70">
+          <button type="button" onClick={() => onToast('数字身份登录暂未开通，试试微信')} className="flex flex-col items-center gap-1.5 active:opacity-70">
             <span className="grid h-[52px] w-[52px] place-items-center rounded-full bg-[#F0412E] text-center text-[11px] font-semibold leading-[1.15] text-white shadow-sm">
               数字
               <br />
               身份
             </span>
             <span className="text-[10px] text-black/40">数字身份</span>
-          </button>
-          <button type="button" aria-label="QQ一键登录" data-testid="login-onetap-qq" onClick={() => void tapIdp('qq')} disabled={busy} className="flex flex-col items-center gap-1.5 active:opacity-70">
-            <span className="grid h-[52px] w-[52px] place-items-center overflow-hidden rounded-full bg-[#12B7F5] shadow-sm">
-              <img src="/icons/qq.png" alt="" className="h-full w-full rounded-full object-cover" />
-            </span>
-            <span className="text-[10px] text-black/40">QQ一键登录</span>
           </button>
         </div>
       </div>
@@ -541,14 +533,14 @@ function LoginPage({ onLogin, onToast }: { onLogin: (s: MtSession) => void; onTo
         <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/50 px-8" onClick={() => !busy && setAuth(null)}>
           <div className="w-full rounded-2xl bg-white/85 backdrop-blur-2xl backdrop-saturate-150 p-5" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center gap-2.5">
-              <img src={auth.idp === 'wx' ? '/icons/wechat.png' : '/icons/qq.png'} alt="" className="h-9 w-9 rounded-lg" />
+              <img src="/icons/wechat.png" alt="" className="h-9 w-9 rounded-lg" />
               <img src="/icons/meituan-app.png" alt="" className="h-6 w-6 rounded-md" />
-              <p className="text-[15px] font-semibold text-black/80">{auth.idp === 'wx' ? '微信' : 'QQ'}授权登录</p>
+              <p className="text-[15px] font-semibold text-black/80">微信授权登录</p>
             </div>
             <p className="mt-3 text-[13px] text-black/55">美团申请获取以下信息：</p>
             <div className="mt-2 space-y-1.5 rounded-xl bg-[#F5F6F7] p-3 text-[13px] text-black/70">
               <p>· 你的昵称、头像</p>
-              <p>· 你的{auth.idp === 'wx' ? '微信' : 'QQ'}OpenID（用于识别账号）</p>
+              <p>· 你的微信OpenID（用于识别账号）</p>
             </div>
             <div className="mt-3 flex items-center gap-2.5 rounded-xl border border-black/5 p-2.5">
               {auth.avatar ? (
@@ -558,14 +550,14 @@ function LoginPage({ onLogin, onToast }: { onLogin: (s: MtSession) => void; onTo
               )}
               <div className="min-w-0">
                 <p className="truncate text-[14px] font-medium text-black/80">{auth.name}</p>
-                <p className="text-[11px] text-black/40">{auth.idp === 'wx' ? '当前登录的微信账号' : '当前登录的QQ账号'}</p>
+                <p className="text-[11px] text-black/40">当前登录的微信账号</p>
               </div>
             </div>
             <button
               type="button"
               onClick={() => void confirmAuth()}
               disabled={busy}
-              className={`mt-4 h-11 w-full rounded-full text-[15px] font-medium text-white active:opacity-85 disabled:opacity-60 ${auth.idp === 'wx' ? 'bg-[#07C160]' : 'bg-[#12B7F5]'}`}
+              className="mt-4 h-11 w-full rounded-full text-[15px] font-medium text-white active:opacity-85 disabled:opacity-60 bg-[#07C160]"
             >
               {busy ? '登录中…' : '同意授权'}
             </button>
@@ -2052,9 +2044,9 @@ function PayPage({
   const [selMt, setSelMt] = useState<'balance' | string | null>(null);
   // 余额/银行卡支付密码验证浮层（开启美团支付密码后，美团支付前先验证）
   const [pwdGate, setPwdGate] = useState<null | 'balance' | 'card'>(null);
-  // 微信/QQ 渠道支付密码验证浮层（对应 App 开启了支付密码时：美团里用微信支付验微信密码，QQ 同理，三者相互独立）
-  const [idpGate, setIdpGate] = useState<'wx' | 'qq' | null>(null);
-  const [idp, setIdp] = useState<'wx' | 'qq' | null>(null);
+  // 微信渠道支付密码验证浮层（微信 App 开启了支付密码时：美团里用微信支付验微信密码，与美团密码相互独立）
+  const [idpGate, setIdpGate] = useState<'wx' | null>(null);
+  const [idp, setIdp] = useState<'wx' | null>(null);
   const [chans, setChans] = useState<MtPayChannel[] | null>(null);
   const [chanKey, setChanKey] = useState<string | null>(null);
   const [state, setState] = useState<'idle' | 'processing' | 'fail'>('idle');
@@ -2063,7 +2055,7 @@ function PayPage({
   const [, tick] = useState(0);
   // 找人代付：plat = 选平台 / contact = 选好友；null = 关闭
   const [proxyStep, setProxyStep] = useState<'plat' | 'contact' | null>(null);
-  const [proxyPlat, setProxyPlat] = useState<'wx' | 'qq' | null>(null);
+  const [proxyPlat, setProxyPlat] = useState<'wx' | null>(null);
   const [proxyContact, setProxyContact] = useState<string | null>(null);
   const [proxySending, setProxySending] = useState(false);
 
@@ -2094,7 +2086,7 @@ function PayPage({
     setFund(mtLoadDrugFund(uid));
   };
 
-  // 展开微信/QQ → 拉取渠道（余额/额度预检）；展开时自动选中首个可用渠道（对齐真机）
+  // 展开微信 → 拉取渠道（余额/额度预检）；展开时自动选中首个可用渠道（对齐真机）
   useEffect(() => {
     if (!idp) {
       setChans(null);
@@ -2123,7 +2115,7 @@ function PayPage({
     setChanKey(null);
   };
 
-  const toggleIdp = (v: 'wx' | 'qq') => {
+  const toggleIdp = (v: 'wx') => {
     if (state === 'processing') return;
     setErr('');
     setState('idle');
@@ -2133,7 +2125,7 @@ function PayPage({
   };
 
   const chan = chans?.find((c) => c.key === chanKey) ?? null;
-  const chanOfIdp = (v: 'wx' | 'qq') => (idp === v ? chan : null);
+  const chanOfIdp = (v: 'wx') => (idp === v ? chan : null);
 
   /** 统一收尾：写订单已支付（+余额支付账单）→ 回调跳详情；mtMethod 留痕原路退回渠道 */
   const finishPay = (label: string, off: number, walletDeduct?: number, mtMethod?: string) => {
@@ -2240,7 +2232,7 @@ function PayPage({
     if (selMt && selMt !== 'balance') {
       const card = cards.find((c) => c.id === selMt);
       if (card) {
-        // 美团支付·银行卡：开启支付密码同样先验证（美团支付密码独立于微信/QQ）
+        // 美团支付·银行卡：开启支付密码同样先验证（美团支付密码独立于微信）
         if (mtLoadPayPwd(uid).enabled) {
           setPwdGate('card');
           return;
@@ -2250,14 +2242,10 @@ function PayPage({
       }
     }
     if (chan) {
-      // 独立支付密码：用微信支付 → 校验微信支付密码；用QQ支付 → 校验QQ支付密码
-      // （三者相互独立：微信设 123456 就输 123456，美团设 000000 互不影响）
+      // 独立支付密码：用微信支付 → 校验微信支付密码
+      // （与美团支付密码相互独立：微信设 123456 就输 123456，美团设 000000 互不影响）
       if (chan.idp === 'wx' && wxLoadPayPwd().enabled) {
         setIdpGate('wx');
-        return;
-      }
-      if (chan.idp === 'qq' && qqLoadPayPwd().enabled) {
-        setIdpGate('qq');
         return;
       }
       await payViaChannel();
@@ -2266,7 +2254,7 @@ function PayPage({
     onToast('请先选择支付方式');
   };
 
-  /** 微信/QQ 渠道扣款（支付密码验证后调用；扣 payAmount=抵扣金后金额，资金走对应 App 钱包） */
+  /** 微信渠道扣款（支付密码验证后调用；扣 payAmount=抵扣金后金额，资金走微信钱包） */
   const payViaChannel = async () => {
     if (!chan) return;
     setErr('');
@@ -2291,7 +2279,7 @@ function PayPage({
       // 团购单：支付后=待使用（券码页出示券码核销）
       ...(tuangouDone ? {} : { etaAt: now + mtDeliveryMinutesOf(order.id) * 60_000 }),
       payIdp: chan.idp,
-      payChannelLabel: `${chan.idp === 'wx' ? '微信' : 'QQ'}${chan.isFc ? '亲属卡' : ''} · ${chan.label}`,
+      payChannelLabel: `微信${chan.isFc ? '亲属卡' : ''} · ${chan.label}`,
       payFc: chan.isFc === true,
       payMethodId: chan.methodId,
       payFcParts: res.fc ? res.fc.parts.map((p) => ({ cardInId: p.cardInId, amount: p.amount })) : undefined,
@@ -2337,7 +2325,7 @@ function PayPage({
 
   const chanIcon = (c: MtPayChannel) => {
     if (c.isFc) return <Users className="h-[17px] w-[17px] text-[#FF6000]" strokeWidth={2} />;
-    if (c.methodId === 'balance') return <Wallet className={`h-[17px] w-[17px] ${c.idp === 'wx' ? 'text-[#06C160]' : 'text-[#12B7F5]'}`} strokeWidth={2} />;
+    if (c.methodId === 'balance') return <Wallet className="h-[17px] w-[17px] text-[#06C160]" strokeWidth={2} />;
     return <CreditCard className="h-[17px] w-[17px] text-black/55" strokeWidth={2} />;
   };
 
@@ -2448,14 +2436,13 @@ function PayPage({
           </div>
         </div>
 
-        {/* 其他支付方式：微信 / QQ（点行展开渠道） */}
+        {/* 其他支付方式：微信（点行展开渠道） */}
         <div className="border-t-[7px] border-[#F5F6F7] px-4 pt-3">
           <p className="pb-2 text-[15px] text-black/50">其他支付方式</p>
           {(
             [
               ['wx', '/icons/wechat.png', '微信支付'],
-              ['qq', '/icons/qq.png', 'QQ支付'],
-            ] as ['wx' | 'qq', string, string][]
+            ] as ['wx', string, string][]
           ).map(([v, img, name], i) => {
             const cur = chanOfIdp(v);
             return (
@@ -2465,7 +2452,7 @@ function PayPage({
                   <span className="flex-1 text-[15px] font-medium text-black/85">{name}</span>
                   <Radio on={Boolean(cur)} />
                 </button>
-                {/* 展开的渠道列表（缩进，微信：零钱/银行卡/亲属卡；QQ：余额/银行卡） */}
+                {/* 展开的渠道列表（缩进，微信：零钱/银行卡/亲属卡） */}
                 {idp === v && (
                   <div className="pb-1.5 pl-[40px]">
                     {chans === null ? (
@@ -2510,7 +2497,7 @@ function PayPage({
           })}
         </div>
 
-        {/* 找人代付（发给微信/QQ好友帮付） */}
+        {/* 找人代付（发给微信好友帮付） */}
         <div className="border-t-[7px] border-[#F5F6F7] px-4 pt-3">
           <p className="pb-2 text-[15px] text-black/50">帮付</p>
           <button
@@ -2530,7 +2517,7 @@ function PayPage({
             </span>
             <span className="min-w-0 flex-1">
               <span className="block text-[15px] font-medium text-black/85">找人代付</span>
-              <span className="block text-[10.5px] text-black/40">发给微信/QQ好友，帮你支付本单</span>
+              <span className="block text-[10.5px] text-black/40">发给微信好友，帮你支付本单</span>
             </span>
             {order.proxy && (
               <span className="shrink-0 rounded-full bg-[#FFF0EB] px-2 py-1 text-[10px] font-medium text-[#FF6000]">已请{order.proxy.name}代付</span>
@@ -2543,7 +2530,7 @@ function PayPage({
           )}
         </div>
 
-        <p className="px-2 pb-1 pt-3.5 text-center text-[11px] leading-relaxed text-black/30">支付结果以商家订单为准 · 资金由微信支付/QQ钱包保障</p>
+        <p className="px-2 pb-1 pt-3.5 text-center text-[11px] leading-relaxed text-black/30">支付结果以商家订单为准 · 资金由微信支付保障</p>
       </div>
 
       {/* 底部：立减横幅 + 确认交易 */}
@@ -2592,7 +2579,7 @@ function PayPage({
         )}
       </AnimatePresence>
 
-      {/* 美团支付密码验证浮层（余额/银行卡支付时；美团密码独立于微信/QQ） */}
+      {/* 美团支付密码验证浮层（余额/银行卡支付时；美团密码独立于微信） */}
       {pwdGate && (
         <MtPayPwdGate
           uid={uid}
@@ -2618,23 +2605,11 @@ function PayPage({
           onClose={() => setIdpGate(null)}
         />
       )}
-
-      {/* QQ支付密码验证浮层（QQ App 里开启了支付密码时：美团用QQ支付验QQ的密码） */}
-      {idpGate === 'qq' && (
-        <QqPayPwdGate
-          label={`向美团支付 ¥${fmtMoney(payAmount)}`}
-          onOk={() => {
-            setIdpGate(null);
-            void payViaChannel();
-          }}
-          onClose={() => setIdpGate(null)}
-        />
-      )}
     </motion.div>
   );
 }
 
-/** 找人代付弹层：第一步选平台（微信/QQ好友），第二步选联系人 → 发送代付请求（卡片进好友聊天） */
+/** 找人代付弹层：第一步选平台（微信好友），第二步选联系人 → 发送代付请求（卡片进好友聊天） */
 
 export function ProxySheet({
   step,
@@ -2648,10 +2623,10 @@ export function ProxySheet({
   onSend,
 }: {
   step: 'plat' | 'contact';
-  plat: 'wx' | 'qq' | null;
+  plat: 'wx' | null;
   contactId: string | null;
   sending: boolean;
-  onPickPlat: (v: 'wx' | 'qq') => void;
+  onPickPlat: (v: 'wx') => void;
   onPickContact: (id: string) => void;
   onBack: () => void;
   onClose: () => void;
@@ -2674,7 +2649,7 @@ export function ProxySheet({
     };
   }, [step, plat]);
 
-  const platName = plat === 'wx' ? '微信' : 'QQ';
+  const platName = '微信';
   const Radio = ({ on }: { on: boolean }) => (
     <span className={`grid h-[20px] w-[20px] shrink-0 place-items-center rounded-full border-2 ${on ? 'border-[#FFC300] bg-[#FFC300]' : 'border-black/20'}`}>
       {on && <Check className="h-3 w-3 text-black/75" strokeWidth={3.4} />}
@@ -2708,8 +2683,7 @@ export function ProxySheet({
           <div className="mt-4 grid grid-cols-2 gap-2">
             {([
               ['wx', '/icons/wechat.png', '通过微信发送'],
-              ['qq', '/icons/qq.png', '通过QQ发送'],
-            ] as ['wx' | 'qq', string, string][]).map(([v, img, name]) => (
+            ] as ['wx', string, string][]).map(([v, img, name]) => (
               <button
                 key={v}
                 type="button"
@@ -3364,7 +3338,7 @@ export default function MeituanApp() {
     return () => window.removeEventListener(ISLAND_NAV_EVENT, onNav);
   }, []);
 
-  // 头像/昵称跟随全局账号信息：微信/QQ 内改头像、换装扮后实时同步到美团（contact-avatar-changed）；
+  // 头像/昵称跟随全局账号信息：微信内改头像、换装扮后实时同步到美团（contact-avatar-changed）；
   // contact-updated：联系人任意资料字段（含昵称）变更也同步——改昵称不换头像时美团不再持旧名。
   // 打开 App 时先对齐一次：改头像时美团没开着，下次打开也能刷新旧快照。
   useEffect(() => {
@@ -3509,7 +3483,7 @@ export default function MeituanApp() {
 
   return (
     <div className="relative h-full overflow-hidden bg-[#F4F5F7]">
-      {/* 页面路由（早退式，与微信/QQ 同模式） */}
+      {/* 页面路由（早退式，与微信同模式） */}
       {page === 'main' && (
         <div className="flex h-full flex-col">
           <div className="min-h-0 flex-1">
@@ -3860,7 +3834,7 @@ export default function MeituanApp() {
           <p className="mt-4 text-[19px] font-bold text-black/85">美团</p>
           <p className="mt-1 text-[12px] text-black/40">v10.18.0 · 演示版</p>
           <p className="mt-4 text-[12px] leading-relaxed text-black/45">
-            当前账号：{session.name}（{session.idp === 'wx' ? '微信' : session.idp === 'qq' ? 'QQ' : '手机号'}登录）
+            当前账号：{session.name}（{session.idp === 'wx' ? '微信' : '手机号'}登录）
             <br />
             购物车 / 订单 / 地址按账号隔离存储在本机
           </p>

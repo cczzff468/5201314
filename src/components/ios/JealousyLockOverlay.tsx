@@ -242,7 +242,7 @@ export default function JealousyLockOverlay() {
           }
         }
         if (alive) {
-          setAvatar(c ? avatarFor(c, ((app ?? 'sms') as 'wx' | 'qq' | 'sms')) : null);
+          setAvatar(c ? avatarFor(c, ((app ?? 'sms') as 'wx' | 'sms')) : null);
           // 名字兜底：锁记录里的 charName 为空/「TA」时展示真实联系人名
           const hasRealName = !!charName && charName !== 'TA';
           setResolvedName(
@@ -286,7 +286,7 @@ export default function JealousyLockOverlay() {
   // v2.7 问答解锁的题目标：吃醋锁 / AI 冻结记录里取 contactId+app（无 contactId → 按钮置灰）
   const quizContactId = lock?.contactId ?? aiFrozen?.contactId ?? null;
   const quizAppRaw: string = lock?.app ?? aiFrozen?.app ?? 'sms';
-  const quizApp: 'wx' | 'qq' | 'sms' = quizAppRaw === 'wx' || quizAppRaw === 'qq' ? quizAppRaw : 'sms';
+  const quizApp: 'wx' | 'sms' = quizAppRaw === 'wx' ? quizAppRaw : 'sms';
   /** 本轮锁的时间戳（主动消息去重键用：同一把锁的问答事件只发一次） */
   const quizStamp = lock?.lockedAt ?? aiFrozen?.unlockAt ?? Date.now();
 
@@ -296,7 +296,7 @@ export default function JealousyLockOverlay() {
       clearWebLockOverlayPending();
       setVisible(false);
       // v2.2 需求二.2：跳到锁定者所在 App 的聊天界面（微信→wechat / QQ→qq / 信息→chat）
-      const targetApp: AppId = lock.app === 'wx' ? 'wechat' : lock.app === 'qq' ? 'qq' : 'chat';
+      const targetApp: AppId = lock.app === 'wx' ? 'wechat' : 'chat';
       try {
         useUI.getState().openApp(targetApp);
       } catch {
@@ -307,7 +307,7 @@ export default function JealousyLockOverlay() {
       clearWebLockOverlayPending();
       setVisible(false);
       // AI 冻结模式：同样按锁定者所在 App 跳转
-      const targetApp: AppId = aiFrozen.app === 'wx' ? 'wechat' : aiFrozen.app === 'qq' ? 'qq' : 'chat';
+      const targetApp: AppId = aiFrozen.app === 'wx' ? 'wechat' : 'chat';
       try {
         useUI.getState().openApp(targetApp);
       } catch {
@@ -480,9 +480,9 @@ export default function JealousyLockOverlay() {
       }
       // v2.2 需求二.3：聊天里弹系统提示「你强制解开了[软件名]」让 AI 知道
       const contactId = lock?.contactId ?? aiFrozen?.contactId;
-      const app = (lock?.app ?? aiFrozen?.app ?? 'sms') as 'wx' | 'qq' | 'sms';
+      const app = (lock?.app ?? aiFrozen?.app ?? 'sms') as 'wx' | 'sms';
       if (contactId && appNameForMsg) {
-        const sessionKey = app === 'wx' ? `wx:${contactId}` : app === 'qq' ? `qq:${contactId}` : `sms:c:${contactId}`;
+        const sessionKey = app === 'wx' ? `wx:${contactId}` : `sms:c:${contactId}`;
         const { pushToolStatusBubble } = await import('@/lib/ios/tool-status-bubble');
         pushToolStatusBubble(sessionKey, {
           title: `你强制解开了${appNameForMsg}`,

@@ -12,7 +12,7 @@
  */
 
 interface NudgePartner {
-  app: 'wx' | 'qq';
+  app: 'wx';
   cid: string;
 }
 
@@ -22,7 +22,7 @@ async function couplePartner(): Promise<NudgePartner | null> {
     const { readInviteMeta } = await import('./couple-invite');
     const meta = readInviteMeta();
     if (!meta.partnerContactId) return null;
-    return { app: meta.partnerApp === 'qq' ? 'qq' : 'wx', cid: meta.partnerContactId };
+    return { app: 'wx', cid: meta.partnerContactId };
   } catch {
     return null;
   }

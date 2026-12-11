@@ -1098,16 +1098,15 @@ export function ShareChannelPicker({ title, hint, onSend, onClose }: { title: st
         data-testid="share-picker"
       >
         <div className="mx-auto h-1 w-10 rounded-full bg-[#e0e0e5] dark:bg-zinc-900/80" />
-        <div className="mt-3 text-[17px] font-bold text-[#2c2c30] dark:text-zinc-100">{step === 'contact' && ch ? `发送到${ch === 'wx' ? '微信' : 'QQ'}` : title}</div>
+        <div className="mt-3 text-[17px] font-bold text-[#2c2c30] dark:text-zinc-100">{step === 'contact' && ch ? '发送到微信' : title}</div>
         <div className="mt-1 text-[12.5px] leading-relaxed text-[#9a9aa2] dark:text-zinc-400">
-          {step === 'app' ? hint || '选择渠道和要发送的 AI 好友' : `从${ch === 'wx' ? '微信' : 'QQ'}好友里选一位，恋人会置顶并默认选中`}
+          {step === 'app' ? hint || '选择渠道和要发送的 AI 好友' : '从微信好友里选一位，恋人会置顶并默认选中'}
         </div>
 
         {step === 'app' && (
           <div className="mt-4 grid grid-cols-2 gap-2">
             {([
               { key: 'wx' as const, name: '通过微信发送', img: '/icons/wechat.png' },
-              { key: 'qq' as const, name: '通过QQ发送', img: '/icons/qq.png' },
             ]).map((a) => (
               <button
                 key={a.key}

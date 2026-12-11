@@ -28,7 +28,6 @@ import {
 
 const PLATFORM_META: Record<DecorAppId, { name: string; accent: string; inputShape: string }> = {
   wx: { name: '微信', accent: '#07C160', inputShape: 'rounded-[5px]' },
-  qq: { name: 'QQ', accent: '#0099FF', inputShape: 'rounded-full' },
 };
 
 // ---------------- 收缩区块（与液态玻璃设置同款结构） ----------------

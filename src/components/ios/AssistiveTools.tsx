@@ -6,12 +6,12 @@
  * 「快捷控制」紧凑面板（卡片化、灰白基调、无描边）：
  *
  * - v146 快捷操作自定义（机主令）：快捷操作宫格支持增删/排序（编辑模式 + localStorage 持久）；
- *   相机→QQ、相册→微信（两者相邻，点按进入对应 App）；音乐项打开新音乐面板；
+ *   相机→相机 App、相册→相册 App（QQ 项已随 QQ App 下线移除）；音乐项打开新音乐面板；
  * - v146 音乐面板（机主令）：封面 + 歌名 + 上一首/下一首 + 歌词快进快退（±5s，当前句高亮）；
  * - v146 提示词查看器（机主令）：查看本次会话实际发送给大模型的完整提示词（buildChatPreview
  *   与真实发送同一套拼装），不再跳设置›提示词预设页；
  * - v146 删「即点即生效 · 演完动作再弹」副标；
- * - v4.9.18 快捷操作宫格（回主屏/锁屏/日夜主题/QQ/微信/音乐…）；
+ * - v4.9.18 快捷操作宫格（回主屏/锁屏/日夜主题/微信/音乐…；QQ 项已随 QQ App 下线移除）；
  * - 当前 API 卡：点按 = 快捷操作二级弹窗（API 预设/世界书/模型快切）；
  * - 悬浮球大小/透明度双滑杆；
  * - 面板避让按「立绘皮肤整只」算。
@@ -37,7 +37,6 @@ import {
   Layers,
   Loader2,
   Lock,
-  MessageCircle,
   MessageSquare,
   Minus,
   Moon,
@@ -94,7 +93,7 @@ const PANEL_W = 288;
 // ---------------- v146 快捷操作自定义（增删/排序，localStorage 持久） ----------------
 
 /** 快捷项池：全部可放进宫格的功能（key 唯一；act 点击即生效）。
- *  v146 机主令：相机→QQ、相册→微信（两项相邻，点按进入对应 App）；
+ *  相机/相册项进入对应系统 App（QQ 项已随 QQ App 下线移除）；
  *  音乐项不再直接开音乐 App，而是打开音乐控制面板（面板里可跳音乐 App）。 */
 interface QuickItem {
   key: string;
@@ -106,7 +105,6 @@ interface QuickItem {
 const QUICK_ITEM_POOL: QuickItem[] = [
   { key: 'home', label: '回主屏', icon: House, act: () => useUI.getState().closeApp() },
   { key: 'lock', label: '锁屏', icon: Lock, act: () => useUI.getState().lock() },
-  { key: 'qq', label: 'QQ', icon: MessageCircle, act: () => { const ui = useUI.getState(); if (ui.activeApp === 'qq') return; ui.closeApp(); window.setTimeout(() => useUI.getState().openApp('qq'), 90); } },
   { key: 'wechat', label: '微信', icon: MessageSquare, act: () => { const ui = useUI.getState(); if (ui.activeApp === 'wechat') return; ui.closeApp(); window.setTimeout(() => useUI.getState().openApp('wechat'), 90); } },
   { key: 'music', label: '音乐', icon: Music, act: () => undefined }, // 宫格内由 onOpenMusic 覆盖（打开音乐控制面板）
   { key: 'theme', label: '日夜间', icon: Sun, act: () => { const cur = useSettings.getState().theme; useSettings.getState().setTheme(cur === 'dark' ? 'light' : 'dark'); } },
@@ -114,8 +112,8 @@ const QUICK_ITEM_POOL: QuickItem[] = [
   { key: 'photos', label: '相册', icon: Images, act: () => useUI.getState().openApp('photos') },
 ];
 
-/** 默认宫格（v146 机主令：QQ/微信相邻） */
-const DEFAULT_QUICK_ITEMS = ['home', 'lock', 'theme', 'qq', 'wechat', 'music'];
+/** 默认宫格（QQ 项已随 QQ App 下线移除） */
+const DEFAULT_QUICK_ITEMS = ['home', 'lock', 'theme', 'wechat', 'music'];
 const QUICK_ITEMS_KEY = 'assist-quick-items';
 
 /** 读取用户自定义顺序（过滤失效 key；空数组回默认） */
@@ -261,7 +259,7 @@ function QuickOpsSheet({ onClose }: { onClose: () => void }) {
 
   // 书单/当前聊天都是同步 kv 读：懒初始化，不用 effect（打开弹窗时给首帧，无级联渲染）
   const [books, setBooks] = useState<WorldBook[] | null>(() => loadBooks());
-  const [activeChat, setActiveChat] = useState<{ app: 'wx' | 'qq' | 'sms'; cid: string; name: string } | null>(() => {
+  const [activeChat, setActiveChat] = useState<{ app: 'wx' | 'sms'; cid: string; name: string } | null>(() => {
     const act = getActiveProactiveChats();
     return act.length > 0 ? { app: act[act.length - 1].app, cid: act[act.length - 1].cid, name: act[act.length - 1].cid } : null;
   });
@@ -394,7 +392,7 @@ function QuickOpsSheet({ onClose }: { onClose: () => void }) {
         {activeChat ? (
           <span className="ml-auto flex min-w-0 items-center gap-2">
             <span className="truncate text-[11px] text-muted-foreground">
-              当前聊天：{activeChat.app === 'wx' ? '微信' : activeChat.app === 'qq' ? 'QQ' : '信息'} · {activeChat.name}
+              当前聊天：{activeChat.app === 'wx' ? '微信' : '信息'} · {activeChat.name}
             </span>
             <button type="button" onClick={clearBindings} className="shrink-0 rounded-full bg-zinc-500/10 px-2.5 py-[3px] text-[11px] font-semibold text-zinc-600 active:bg-zinc-500/20 dark:bg-white/10 dark:text-zinc-200 dark:active:bg-white/20">
               清空
@@ -1207,7 +1205,7 @@ function MusicPanelSheet({ onClose }: { onClose: () => void }) {
 function PromptViewerSheet({ onClose }: { onClose: () => void }) {
   /** 可选角色（异步加载；含当前活跃聊天置顶） */
   const [contacts, setContacts] = useState<Array<{ id: string; name: string; avatar?: string }>>([]);
-  const [sel, setSel] = useState<{ app: 'wx' | 'qq' | 'sms'; cid: string; name: string } | null>(null);
+  const [sel, setSel] = useState<{ app: 'wx' | 'sms'; cid: string; name: string } | null>(null);
   const [result, setResult] = useState<PreviewResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [copied, setCopied] = useState(false);

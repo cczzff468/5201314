@@ -1,14 +1,16 @@
 'use client';
 
 /**
- * 联机并入微信/QQ（v134 机主令「联机跟普通 AI 联系人一样，不再是单独 App」）：
- * - useOnlineEmbed()：把联机会话（好友单聊 / 联机群 / 一起听房间）投影成 IM 可嵌入的
- *   会话行（OnlineEmbedRow），微信/QQ 的会话列表按时间混排，点行进联机聊天页；
- * - OnlineChatEmbed：联机聊天页嵌入壳（OnlineChatPage 自包含，红包/转账/@/图片全功能可用）；
- * - v140：OnlineCenterPage 联机中心与独立联机 App 已退役（管理入口并入微信原生 UI，微信/QQ 单聊走同一 ChatPage）；
- *   本文件只保留会话行投影 useOnlineEmbed 与群/一起听嵌入壳 OnlineChatEmbed（群统一为 v141 预留）。
- * - 未读计数并入微信/QQ 的 tab 与主屏图标角标（useOnline.unread 单一事实源，任一 App 进
- *   聊天即 markRead，两边角标同清）。
+ * 联机并入微信/信息（v4.9.45：QQ App 删除后 'qq' 渠道由信息 App 承接）：
+ * - useOnlineEmbed(app)：把联机会话投影成 IM 可嵌入的会话行（OnlineEmbedRow），
+ *   app='wx'：微信端行（wx 渠道好友单聊 + 联机群聊）；app='sms'：信息端行（qq 渠道好友
+ *   单聊——原 QQ 渠道承接，展示槽位沿用 QQ 口径）；群聊行只在微信输出；
+ * - OnlineChatEmbed：联机聊天页嵌入壳（OnlineChatPage 自包含，红包/转账/@/图片全功能可用），
+ *   微信与信息两端共用；
+ * - v140：OnlineCenterPage 联机中心与独立联机 App 已退役；本文件只保留会话行投影
+ *   useOnlineEmbed 与聊天嵌入壳 OnlineChatEmbed；
+ * - 未读计数按渠道拆分（unreadTotal）：微信端 = 全部非 l: 未读 - qq 渠道部分；信息端 = qq 渠道
+ *   好友单聊未读（useOnline.unread 单一事实源，任一端进聊天即 markRead，两边角标同清）。
  */
 import { useMemo } from 'react';
 import { useAuth } from '@/lib/auth/store';
@@ -20,7 +22,7 @@ import { onlineUserName } from '@/lib/online/im-bridge';
 import { AvatarImg, msgPreview } from './bubbles';
 import { OnlineChatPage } from './chat-page';
 
-/** 可嵌入会话行（微信/QQ 会话列表共用；key=convKey 与本地联系人 id / 群行键天然不冲突） */
+/** 可嵌入会话行（微信/信息会话列表共用；key=convKey 与本地联系人 id / 群行键天然不冲突） */
 export interface OnlineEmbedRow {
   key: string;
   convType: 'direct' | 'group' | 'listen';
@@ -53,9 +55,10 @@ function previewOf(
 /**
  * 联机数据 → IM 嵌入行投影。未登录 / 未就绪时返回空行（不渲染任何联机内容，
  * 与原独立 App 需登录的门槛一致）。订阅 useOnline 单一数据源，SSE/轮询实时反映。
- * v140 头像跟随平台：app 槽位优先（微信里看微信头像、QQ 里看 QQ 头像）。
+ * v140 头像跟随平台：app 槽位优先（微信里看微信头像）；v4.9.45 qq 渠道由信息 App 承接，
+ * 信息端行沿用 QQ 槽位（TA 的 QQ 头像/QQ 名）。
  */
-export function useOnlineEmbed(app: 'wx' | 'qq' = 'wx') {
+export function useOnlineEmbed(app: 'wx' | 'sms' = 'wx') {
   const phase = useAuth((s) => s.phase);
   const me = useOnline((s) => s.me);
   const friends = useOnline((s) => s.friends);
@@ -80,13 +83,13 @@ export function useOnlineEmbed(app: 'wx' | 'qq' = 'wx') {
       return t && now - t.at < 4500 ? (t.name || '对方') : null;
     };
     const out: OnlineEmbedRow[] = [];
-    /** v147 群消息发送者展示名：好友备注 > 平台昵称 > 服务端快照名（与聊天气泡同口径） */
-    const groupSenderName = (m: OnlineMsg): string =>
-      m.senderKind === 'user' ? onlineUserName(m.senderId, m.senderName, app) : m.senderName;
+    // v4.9.45 渠道承接：qq 渠道好友由信息 App 承接——展示槽位沿用 QQ 口径（TA 的 QQ 名/QQ 头像），
+    // 微信端继续用 wx 槽位
+    const slot = app === 'sms' ? 'qq' : 'wx';
     for (const f of friends) {
-      // v146 聊天记录按渠道隔离：微信里加的好友会话只出现在微信、QQ 加的只出现在 QQ
-      // （一对好友一个会话流；来源 App 记在 Friendship.srcApp，老数据默认 wx）
-      const fApp = f.srcApp === 'qq' ? 'qq' : 'wx';
+      // v4.9.45 渠道隔离恢复：qq 渠道好友的会话行只投给信息 App（sms），
+      // 微信只显示 wx 渠道好友（原 QQ 宿主已删除，渠道语义不变）
+      const fApp = f.srcApp === 'qq' ? 'sms' : 'wx';
       if (fApp !== app) continue;
       const key = directKey(me.userId, f.userId);
       // v146 不显示该聊天/删除该聊天：列表隐藏（新消息到达自动取消，微信同款语义）
@@ -97,47 +100,62 @@ export function useOnlineEmbed(app: 'wx' | 'qq' = 'wx') {
         key,
         convType: 'direct',
         targetId: f.userId,
-        name: onlineDisplayName(f, app),
-        avatar: platformAvatar(f, app),
+        name: onlineDisplayName(f, slot),
+        avatar: platformAvatar(f, slot),
         online: f.online,
         preview: typing ? `${typing}正在输入…` : (previewOf(last, me.userId, 'direct') || '成为好友，打个招呼吧'),
         time: last ? Date.parse(last.createdAt) : 0,
         unread: unread[key] ?? 0,
       });
     }
-    for (const g of groups) {
-      const key = groupKey(g.id);
-      if (convSettings[key]?.hidden) continue;
-      const last = (msgs[key] ?? []).filter((m) => !m.payload?.walkie).at(-1);
-      const typing = typingOf(key);
-      out.push({
-        key,
-        convType: 'group',
-        targetId: g.id,
-        name: g.name,
-        avatar: g.avatar,
-        preview: typing ? `${typing}正在输入…` : (previewOf(last, me.userId, 'group', groupSenderName) || '新的群聊'),
-        time: last ? Date.parse(last.createdAt) : 0,
-        unread: unread[key] ?? 0,
-      });
+    // v4.9.45 群聊行只在微信端输出（信息 App 不承载群聊/一起听会话行）
+    if (app === 'wx') {
+      /** v147 群消息发送者展示名：好友备注 > 平台昵称 > 服务端快照名（与聊天气泡同口径） */
+      const groupSenderName = (m: OnlineMsg): string =>
+        m.senderKind === 'user' ? onlineUserName(m.senderId, m.senderName, 'wx') : m.senderName;
+      for (const g of groups) {
+        const key = groupKey(g.id);
+        if (convSettings[key]?.hidden) continue;
+        const last = (msgs[key] ?? []).filter((m) => !m.payload?.walkie).at(-1);
+        const typing = typingOf(key);
+        out.push({
+          key,
+          convType: 'group',
+          targetId: g.id,
+          name: g.name,
+          avatar: g.avatar,
+          preview: typing ? `${typing}正在输入…` : (previewOf(last, me.userId, 'group', groupSenderName) || '新的群聊'),
+          time: last ? Date.parse(last.createdAt) : 0,
+          unread: unread[key] ?? 0,
+        });
+      }
     }
-    // v4.9.38 机主令「和联机好友一起听的时候，微信QQ列表不要多出来一个一起听」：
-    // 一起听会话行退役——一起听进行中不再在微信/QQ 列表多出一行「一起听」
+    // v4.9.38 机主令「和联机好友一起听的时候，微信/信息列表不要多出来一个一起听」：
+    // 一起听会话行退役——一起听进行中不再在 IM 列表多出一行「一起听」
     // （聊天在音乐 App 播放器里进行；邀请卡/接受回执仍落在好友单聊会话里可点入）。
     return out;
   }, [authed, me, friends, groups, msgs, unread, listenRoom, typingMap, app, convSettings, remarksTick]);
 
-  /** 联机总未读（微信/QQ 图标角标与底部 tab 角标并入项；任一聊天页打开即清零）。
-   *  v4.9.38 一起听会话（l: 前缀）不计入：行已退役（聊天在音乐 App 内），
-   *  一起听消息不再推高角标造成「有未读却点不到」的幽灵角标 */
+  /** 联机未读按渠道拆分（v4.9.45）：app='wx' = 全部非 l: 未读 − qq 渠道好友单聊未读
+   *  （群聊行只在微信，进微信聊天即清）；app='sms' = qq 渠道好友单聊未读（信息 App 承接）。
+   *  任一端进聊天页即 markRead，单一事实源 useOnline.unread 同源同清。
+   *  一起听会话（l: 前缀）不计入：行已退役（聊天在音乐 App 内），未读无处可点 →
+   *  不再出现「角标点掉了过一会儿又出现」的幽灵角标 */
   const unreadTotal = useMemo(() => {
-    if (!authed) return 0;
-    let sum = 0;
-    for (const [k, n] of Object.entries(unread)) {
-      if (n > 0 && !k.startsWith('l:')) sum += n;
+    if (!authed || !me) return 0;
+    let sms = 0;
+    for (const f of friends) {
+      if (f.srcApp !== 'qq') continue;
+      const n = unread[directKey(me.userId, f.userId)] ?? 0;
+      if (n > 0) sms += n;
     }
-    return sum;
-  }, [unread, authed]);
+    if (app === 'sms') return sms;
+    let total = 0;
+    for (const [k, n] of Object.entries(unread)) {
+      if (n > 0 && !k.startsWith('l:')) total += n;
+    }
+    return Math.max(0, total - sms);
+  }, [authed, me, friends, unread, app]);
 
   /** 收到的好友申请数（联机朋友入口角标） */
   const inRequests = useMemo(() => requests.filter((r) => r.direction === 'in').length, [requests]);
@@ -145,7 +163,7 @@ export function useOnlineEmbed(app: 'wx' | 'qq' = 'wx') {
   return { authed, rows, unreadTotal, inRequests };
 }
 
-/** 联机聊天页嵌入壳：微信/QQ 会话行点入时全屏渲染（OnlineChatPage 自包含） */
+/** 联机聊天页嵌入壳：微信/信息会话行点入时全屏渲染（OnlineChatPage 自包含） */
 export function OnlineChatEmbed({
   convType,
   convKey,

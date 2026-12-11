@@ -44,7 +44,6 @@ export interface ScreenAppMeta {
 export const SCREEN_APPS: ScreenAppMeta[] = [
   { id: 'chat', name: '信息' },
   { id: 'wechat', name: '微信' },
-  { id: 'qq', name: 'QQ' },
   { id: 'taobao', name: '淘宝' },
   { id: 'phone', name: '电话' },
   { id: 'photos', name: '照片' },

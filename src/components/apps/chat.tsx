@@ -25,6 +25,7 @@ import {
   Sparkles,
   Trash2,
   UserPlus,
+  UserRoundSearch,
   Video,
   X,
   type LucideIcon,
@@ -33,6 +34,14 @@ import { IOSBackButton, IOSNavBar, IOSScreen } from '@/components/ios/IOSNavBar'
 import { BackToHome } from '@/components/ios/BackToHome';
 import { GlassButton } from '@/components/ios/GlassButton';
 import { AnonSwitchSheet } from '@/components/ios/AnonSwitchSheet';
+// v4.9.45 联机 qq 渠道承接（QQ App 删除后由信息 App 承载原 QQ 社交）：
+// 找人页 / 联机单聊嵌入壳 / 黑名单页 / 会话列表联机行 + 全局横幅导航转交
+import { SmsFindPeoplePage, SmsOnlineRow } from './sms-find-people';
+import { useOnlineEmbed, OnlineChatEmbed } from './online/online-embed';
+import { OnlineBlacklistPage } from './online/extras';
+import { useOnline } from '@/lib/online/store';
+import { directKey } from '@/lib/online/types';
+import { takePendingOnlineConv } from '@/lib/online/nav';
 import { DefaultAvatar } from '@/components/apps/default-avatar';
 import PeerStatusCard from '@/components/apps/peer-status-card';
 import { useSettings, useUI } from '@/lib/ios/store';
@@ -230,7 +239,7 @@ import { describeVoiceId, useMyVoices } from '@/lib/ios/my-voices';
 // ---------------- 类型与常量 ----------------
 
 type TabKey = 'chats' | 'contacts';
-type View = 'main' | 'add' | 'chat';
+type View = 'main' | 'add' | 'chat' | 'find' | 'onlineChat' | 'blacklist';
 
 interface ChatMsg {
   id: string;
@@ -6128,6 +6137,11 @@ export default function ChatApp() {
   /** 账号切换版本号：sms 账号变更时 +1，挂在小助手状态载入 / 会话列表扫描 effect 上强制重读新账号数据 */
   const [reloadKey, setReloadKey] = useState(0);
 
+  // v4.9.45 联机 qq 渠道承接：联机单聊嵌入目标（convKey + 对端 userId）+ 会话行投影
+  // （useOnlineEmbed('sms') 只输出 qq 渠道好友单聊行；群聊/一起听行归微信端）
+  const [onlineChat, setOnlineChat] = useState<{ convKey: string; targetId: string } | null>(null);
+  const smsOnline = useOnlineEmbed('sms');
+
   // 账号切换订阅（Task 40-2c，单库不刷新架构的关键）：sms 域切号（AnonSwitchSheet 或其他入口）→
   // ① 中断旧账号在途流式回复（abortStreamsByPrefix 预置 finalized，旧回复不落盘不串号）+ 清空消息投递队列；
   // ② UI 重置：聊天/添加视图退回会话列表页、关闭打开中的面板（ChatView 随之卸载，重进时按新账号重挂载——
@@ -6294,6 +6308,34 @@ export default function ChatApp() {
     });
     setView('chat');
   };
+
+  /** v4.9.45 打开 qq 渠道联机单聊（找人页「发消息」/会话行点击共用）：拼 directKey 会话键后切联机聊天视图 */
+  const openOnlineChat = useCallback((uid: string) => {
+    const me = useOnline.getState().me;
+    if (!me) return;
+    setOnlineChat({ convKey: directKey(me.userId, uid), targetId: uid });
+    setView('onlineChat');
+  }, []);
+
+  // v4.9.45 联机新消息横幅（灵动岛）点击直达：OnlineGlobalLayer 经 nav.ts 派 'online-open-conv'
+  // 事件（微信 main 同款监听）。信息 App 只接管 qq 渠道好友单聊——wx 渠道/群聊/一起听仍由
+  // 微信端消费（两边监听互不串扰）；挂载时也消费 pending 一次（qq 渠道才接管，如主屏横幅点击后
+  // 微信忽略了 qq 渠道跳转，下次打开信息 App 直接进对应会话）。
+  useEffect(() => {
+    const open = (d: { convType: 'direct' | 'group' | 'listen'; targetId: string } | null): void => {
+      if (!d || d.convType !== 'direct') return;
+      const st = useOnline.getState();
+      const f = st.friendById(d.targetId);
+      if (!f || f.srcApp !== 'qq') return;
+      openOnlineChat(d.targetId);
+    };
+    const onEvent = (ev: Event): void => {
+      open((ev as CustomEvent<{ convType: 'direct' | 'group' | 'listen'; targetId: string }>).detail);
+    };
+    window.addEventListener('online-open-conv', onEvent);
+    open(takePendingOnlineConv());
+    return () => window.removeEventListener('online-open-conv', onEvent);
+  }, [openOnlineChat]);
 
   // 挂载即消费跨 App 请求（避免失败时残留导致以后误跳）
   useEffect(() => {
@@ -6525,6 +6567,42 @@ export default function ChatApp() {
     );
   }
 
+  // v4.9.45 找人页（qq 渠道 = 信息 App 承接）：搜索真人玩家 / 好友申请处理 / 黑名单入口
+  if (view === 'find') {
+    return (
+      <IOSScreen>
+        <SmsFindPeoplePage
+          onBack={() => setView('main')}
+          onOpenOnlineChat={openOnlineChat}
+          onOpenBlacklist={() => setView('blacklist')}
+        />
+      </IOSScreen>
+    );
+  }
+
+  // v4.9.45 联机单聊嵌入（qq 渠道好友）：OnlineChatPage 自包含（红包/转账/@/图片全功能）
+  if (view === 'onlineChat' && onlineChat) {
+    return (
+      <IOSScreen>
+        <OnlineChatEmbed
+          convType="direct"
+          convKey={onlineChat.convKey}
+          targetId={onlineChat.targetId}
+          onBack={() => setView('main')}
+        />
+      </IOSScreen>
+    );
+  }
+
+  // v4.9.45 联机黑名单（拉黑管理）：返回时回到找人页
+  if (view === 'blacklist') {
+    return (
+      <IOSScreen>
+        <OnlineBlacklistPage onBack={() => setView('find')} />
+      </IOSScreen>
+    );
+  }
+
   if (view === 'chat' && chatSession) {
     const isAssistant = chatSession.key === 'assistant';
     return (
@@ -6661,6 +6739,16 @@ export default function ChatApp() {
                 />
               )}
             </GlassButton>
+            {/* v4.9.45 找人入口（qq 渠道 = 信息 App 承接）：搜索真人玩家 / 好友申请 / 黑名单 */}
+            <GlassButton
+              type="button"
+              onClick={() => setView('find')}
+              aria-label="找人"
+              data-testid="chat-find-people-btn"
+              className="flex h-9 w-9 items-center justify-center rounded-full"
+            >
+              <UserRoundSearch className="h-[20px] w-[20px]" strokeWidth={2} aria-hidden="true" />
+            </GlassButton>
             <GlassButton
               type="button"
               onClick={() => setView('add')}
@@ -6696,7 +6784,12 @@ export default function ChatApp() {
               onOpen={() => openContactChat(s.contact)}
             />
           ))}
-          {hidden && contactSessions.length === 0 && (
+          {/* v4.9.45 联机会话行（qq 渠道好友，信息 App 承接）：拼在本地会话之后（不全局混排，
+              降低改动风险）；在线绿点/预览/未读角标由 useOnlineEmbed('sms') 投影 */}
+          {smsOnline.rows.map((row) => (
+            <SmsOnlineRow key={row.key} row={row} onOpen={() => openOnlineChat(row.targetId)} />
+          ))}
+          {hidden && contactSessions.length === 0 && smsOnline.rows.length === 0 && (
             <div className="flex h-full flex-col items-center justify-center gap-3 pb-14">
               <div className="flex h-20 w-20 items-center justify-center rounded-[22px] bg-black/5 text-muted-foreground dark:bg-white/10">
                 <MessageCircle className="h-9 w-9" strokeWidth={1.5} aria-hidden="true" />

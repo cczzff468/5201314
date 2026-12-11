@@ -292,7 +292,7 @@ export default function CoupleSpaceApp() {
       const r = mode === 'send' ? await sendMyInvite(ch, contactId) : await aiInvitesMe(ch, contactId);
       if (r.ok) {
         setPickSheet(null);
-        showToast(mode === 'send' ? `邀请已发送到${ch === 'wx' ? '微信' : 'QQ'}，等 TA 同意 ♡` : '好，TA 稍后会向你发起邀请 ♡');
+        showToast(mode === 'send' ? `邀请已发送到微信，等 TA 同意 ♡` : '好，TA 稍后会向你发起邀请 ♡');
       } else {
         showToast(r.error);
       }
@@ -470,7 +470,7 @@ export default function CoupleSpaceApp() {
           ) : sendPend ? (
             <>
               <div className="mt-5 text-[14px] text-[#6e6e76] dark:text-zinc-300">
-                已向「{sendPend.toName}」发出{sendPend.app === 'wx' ? '微信' : 'QQ'}邀请
+                已向「{sendPend.toName}」发出微信邀请
               </div>
               <button
                 type="button"
@@ -528,9 +528,9 @@ export default function CoupleSpaceApp() {
                 {pickSheet === 'send' ? '选择渠道和要邀请的 AI 好友，TA 会稍后同意你的邀请' : '选择渠道和 AI 好友，TA 会稍后向你发起邀请'}
               </div>
 
-              {/* 渠道分段选择（用户邀请 AI 可选微信还是 QQ） */}
+              {/* 渠道分段选择（QQ 渠道已随 QQ App 下线，只剩微信） */}
               <div className="mt-4 grid grid-cols-2 gap-2">
-                {(['wx', 'qq'] as CoupleChannel[]).map((ch) => (
+                {(['wx'] as CoupleChannel[]).map((ch) => (
                   <button
                     key={ch}
                     type="button"
@@ -542,7 +542,7 @@ export default function CoupleSpaceApp() {
                         : 'bg-[#f3f3f5] dark:bg-zinc-900/70 text-[#4a4a52] dark:text-zinc-200 active:bg-[#ececef] dark:active:bg-zinc-900/80'
                     }`}
                   >
-                    {ch === 'wx' ? '通过微信邀请' : '通过QQ邀请'}
+                    通过微信邀请
                   </button>
                 ))}
               </div>
