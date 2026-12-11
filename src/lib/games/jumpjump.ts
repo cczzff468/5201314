@@ -2,9 +2,29 @@
  * 跳一跳引擎（纯 TS）：种子化关卡序列（全员同一序列竞速）+ 跳跃/落点判定数学。
  * 世界坐标：2D 平面 (u,v)，方块为正方形柱体（边长 w、高 h）。
  * 渲染由 App 侧 canvas 等轴测投影完成；本模块只管序列与物理判定。
+ * v4.9.45 仿微信原版计分：完美中心连击 +2/4/6/8…；特殊方块停靠加分——
+ * 音乐盒 +30、便利店 +15、魔方 +10、井盖 +5（落在上面即可，无需中心）。
  */
 
 import { mulberry32, hashSeed } from './ddz';
+
+/** 特殊方块类型（对应微信原版的加分方块） */
+export type JjSpecial = 'music' | 'store' | 'cube' | 'manhole';
+
+/** 特殊方块加分值 */
+export const SPECIAL_BONUS: Record<JjSpecial, number> = {
+  music: 30,
+  store: 15,
+  cube: 10,
+  manhole: 5,
+};
+
+export const SPECIAL_NAME: Record<JjSpecial, string> = {
+  music: '音乐盒',
+  store: '便利店',
+  cube: '魔方',
+  manhole: '井盖',
+};
 
 export interface JjBlock {
   /** 世界坐标中心 */
@@ -16,6 +36,8 @@ export interface JjBlock {
   h: number;
   /** 配色索引 */
   ci: number;
+  /** 特殊方块（加分） */
+  sp?: JjSpecial;
 }
 
 export interface JjSequence {
@@ -33,6 +55,7 @@ export function genSequence(seed: string, count = 500): JjSequence {
   let cv = 0;
   let cw = 118;
   let sideFlip = rnd() < 0.5 ? 1 : -1;
+  let sinceSpecial = 0;
   for (let i = 1; i < count; i++) {
     // 方向角：在主轴 ±(22°..48°) 内；左右交替更自然
     sideFlip = rnd() < 0.62 ? -sideFlip : sideFlip;
@@ -42,7 +65,20 @@ export function genSequence(seed: string, count = 500): JjSequence {
     cu += Math.cos(ang) * dist;
     cv += Math.sin(ang) * dist;
     cw = nw;
-    blocks.push({ u: cu, v: cv, w: nw, h: 34 + Math.floor(rnd() * 26), ci: i % 6 });
+    // 特殊方块：间隔 4..9 块随机放一个（权重：井盖 40% / 魔方 27% / 便利店 20% / 音乐盒 13%）
+    const blk: JjBlock = { u: cu, v: cv, w: nw, h: 34 + Math.floor(rnd() * 26), ci: i % 6 };
+    sinceSpecial++;
+    if (sinceSpecial >= 4 + Math.floor(rnd() * 6)) {
+      const roll = rnd();
+      blk.sp = roll < 0.4 ? 'manhole' : roll < 0.67 ? 'cube' : roll < 0.87 ? 'store' : 'music';
+      // 特殊方块更规整一点（魔方/音乐盒小、便利店高、井盖圆形小）
+      if (blk.sp === 'manhole') { blk.w = 74; blk.h = 18; }
+      else if (blk.sp === 'cube') { blk.w = 84; blk.h = 58; }
+      else if (blk.sp === 'music') { blk.w = 86; blk.h = 62; }
+      else if (blk.sp === 'store') { blk.w = 104; blk.h = 96; }
+      sinceSpecial = 0;
+    }
+    blocks.push(blk);
   }
   return { seed, blocks };
 }
@@ -91,13 +127,19 @@ export function landingOf(
   return { hitIdx: -1, accuracy: 0 };
 }
 
-/** 本跳得分：普通 +1；中心完美连击加成（2,4,6…经典节奏） */
-export function scoreFor(accuracy: number, combo: number): { score: number; perfect: boolean; combo: number } {
+/** 本跳得分（微信原版口径）：
+ *  - 落上块 +1（基本分）；
+ *  - 中心完美 → 连击 +2/+4/+6/+8…（连击数 ×2，逐跳递增）；
+ *  - 停在特殊方块（任意位置）→ 该方块加成（+5/+10/+15/+30）；
+ *  - 完美与特殊加成可叠加。 */
+export function scoreFor(accuracy: number, combo: number, sp?: JjSpecial): { score: number; perfect: boolean; combo: number; bonus: number } {
+  const bonus = sp ? SPECIAL_BONUS[sp] : 0;
   if (accuracy >= 0.86) {
     const nc = combo + 1;
-    return { score: 1 + Math.min(nc * 2, 16), perfect: true, combo: nc };
+    const comboGain = Math.min(nc * 2, 32); // 2,4,6,8…封顶 32
+    return { score: 1 + comboGain + bonus, perfect: true, combo: nc, bonus };
   }
-  return { score: 1, perfect: false, combo: 0 };
+  return { score: 1 + bonus, perfect: false, combo: 0, bonus };
 }
 
 /** AI 模拟：目标总分（死前；技能决定上限）——App 端按节奏逐跳上报逼近它 */
