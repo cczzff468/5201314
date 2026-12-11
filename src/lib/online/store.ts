@@ -27,6 +27,8 @@ import { useUI } from '@/lib/ios/store';
 // v4.9.37 一起听房间消息通知点击 → 跳音乐 App 播放器（一起听聊天界面）
 import { useMusic } from '@/lib/ios/music-store';
 import { navigateToOnlineConv } from '@/lib/online/nav';
+// v4.9.44 联机游戏房间（跳一跳/斗地主）类型
+import type { GameRoomView } from '@/lib/online/types';
 // v141 息屏/后台通知：页面不可见时新消息弹真系统通知（SW/原生壳/Notification 三通道自适应）
 import { notifyIfHidden } from '@/lib/ios/local-notify';
 
@@ -34,7 +36,9 @@ export interface OnlinePopup {
   id: number;
   kind: 'friend-request' | 'listen-invite' | 'friend-accepted' | 'listen-ended' | 'group-invite'
     /** v138：新消息横幅（点击直达会话）；mention=群@强提醒 */
-    | 'new-msg' | 'mention';
+    | 'new-msg' | 'mention'
+    /** v4.9.44：游戏邀请/匹配成局（点击进游戏 App） */
+    | 'game-invite' | 'game-matched';
   title: string;
   body: string;
   avatar?: string;
@@ -66,6 +70,10 @@ interface OnlineState {
   msgs: Record<string, OnlineMsg[]>;
   unread: Record<string, number>;
   listenRoom: OnlineListenRoom | null;
+  /** v4.9.44 游戏房间（跳一跳/斗地主；个性化视图） */
+  gameRoom: GameRoomView | null;
+  /** v4.9.44 收到的游戏邀请（点击接受） */
+  gameInvite: { roomId: string; gameKind: 'jumpjump' | 'ddz'; from: { userId: string; nickname: string; avatar: string } } | null;
   wallet: OnlineWalletInfo | null;
   cursor: string;
   popups: OnlinePopup[];
@@ -98,6 +106,9 @@ interface OnlineState {
   mergeMessages: (list: OnlineMsg[], fromSync?: boolean, wasReady?: boolean) => void;
   markRead: (convKey: string) => void;
   clearPopup: (id: number) => void;
+  /** v4.9.44 游戏房间状态注入（SSE/轮询/App 本地直更） */
+  setGameRoom: (room: GameRoomView | null) => void;
+  clearGameInvite: () => void;
   pushPopup: (p: Omit<OnlinePopup, 'id'>) => void;
   convTitle: (convKey: string) => { name: string; avatar: string; kind: 'direct' | 'group' | 'listen'; online?: boolean };
   friendById: (userId: string) => OnlineFriendInfo | undefined;
@@ -239,6 +250,10 @@ function recountUnreadFromReads(): void {
       unread[key] = 0; // 一起听会话行已退役：未读无处可点，不计角标（幽灵未读根治）
       continue;
     }
+    if (key.startsWith('k:')) {
+      unread[key] = 0; // v4.9.44 游戏房间聊天不进会话列表：不计幽灵未读
+      continue;
+    }
     const readAt = s.myReads[key] ?? 0;
     if (!readAt) continue;
     if (s.openConvKey === key) {
@@ -305,6 +320,8 @@ interface SyncPayload {
   groups?: OnlineGroupInfo[];
   wallet?: { balance: number; lastClaimAt: string | null };
   listenRoom?: OnlineListenRoom | null;
+  /** v4.9.44 游戏房间（SSE 丢帧兑底） */
+  gameRoom?: GameRoomView | null;
   aiTasks?: Array<{ id: string; groupId: string }>;
   profile?: OnlineProfileInfo;
   /** v134 已读回执：我的单聊 convKey → 对端已读毫秒时间戳 */
@@ -452,6 +469,8 @@ export const useOnline = create<OnlineState>((set, get) => ({
   msgs: {},
   unread: {},
   listenRoom: null,
+  gameRoom: null,
+  gameInvite: null,
   wallet: null,
   cursor: new Date(0).toISOString(),
   popups: [],
@@ -493,6 +512,8 @@ export const useOnline = create<OnlineState>((set, get) => ({
         set({ listenRoom: data.listenRoom });
         if (data.listenRoom && handlers.__onlineListenHandler) handlers.__onlineListenHandler(data.listenRoom);
       }
+      // v4.9.44 游戏房间轮询兑底（SSE 'game' 丢帧补拉）
+      if (data.gameRoom !== undefined) set({ gameRoom: data.gameRoom });
       if (data.cursor) set({ cursor: data.cursor });
       for (const task of data.aiTasks ?? []) {
         if (engine.handledTasks.has(task.id)) continue;
@@ -687,6 +708,50 @@ export const useOnline = create<OnlineState>((set, get) => ({
           void get().refreshAll();
         } catch {
           /* 忽略 */
+        }
+      }) as EventListener);
+      // v4.9.44 联机游戏事件（跳一跳/斗地主）：邀请/状态/开局/匹配/结束
+      es.addEventListener('game', ((ev: MessageEvent) => {
+        try {
+          const d = JSON.parse(ev.data) as {
+            kind: string;
+            room?: GameRoomView;
+            roomId?: string;
+            gameKind?: 'jumpjump' | 'ddz';
+            from?: { userId: string; nickname: string; avatar: string };
+          };
+          if ((d.kind === 'state' || d.kind === 'started' || d.kind === 'matched' || d.kind === 'ended') && d.room) {
+            set({ gameRoom: d.room });
+            if (d.kind === 'matched') {
+              const gameName = d.room.kind === 'ddz' ? '斗地主' : '跳一跳';
+              get().pushPopup({
+                kind: 'game-matched',
+                title: `${gameName}匹配成功`,
+                body: '人齐了，点击进入游戏',
+                data: { gameKind: d.room.kind },
+              });
+            }
+          } else if (d.kind === 'invite' && d.from && d.roomId) {
+            const gameName = d.gameKind === 'ddz' ? '斗地主' : '跳一跳';
+            set({ gameInvite: { roomId: d.roomId, gameKind: d.gameKind ?? 'jumpjump', from: d.from } });
+            get().pushPopup({
+              kind: 'game-invite',
+              title: `${gameName}邀请`,
+              body: `${d.from.nickname} 邀你一起玩${gameName}，点击接受`,
+              avatar: d.from.avatar || undefined,
+              data: { roomId: d.roomId, gameKind: d.gameKind, from: d.from },
+            });
+            try {
+              void notifyIfHidden(`${gameName}邀请`, `${d.from.nickname} 邀你一起玩${gameName}`, {
+                tag: `game-invite-${d.roomId}`,
+                url: '/',
+              });
+            } catch {
+              /* 通知失败不影响邀请本体 */
+            }
+          }
+        } catch {
+          /* 忽略坏帧 */
         }
       }) as EventListener);
       es.addEventListener('card', ((ev: MessageEvent) => {
@@ -954,7 +1019,7 @@ export const useOnline = create<OnlineState>((set, get) => ({
         }
         // v149 对讲语音帧不进聊天界面 → 也不计未读（通话页实时消费，挂断后无痕）；
         // v4.9.39 已读位覆盖的历史消息（快照水合/追平 sync 旧消息）不再计未读——角标点掉不复活
-        if (!fromMe && !alreadyRead && m.senderKind !== 'system' && s.openConvKey !== m.convKey && !m.payload?.walkie) {
+        if (!fromMe && !alreadyRead && m.senderKind !== 'system' && s.openConvKey !== m.convKey && !m.payload?.walkie && !m.convKey.startsWith('k:')) {
           unread[m.convKey] = (unread[m.convKey] ?? 0) + (idx >= 0 ? 0 : 1);
         }
         // v138 新消息横幅：对方发的新消息（非当前会话）→ 顶部横幅 + 提示音 + 震动
@@ -965,7 +1030,7 @@ export const useOnline = create<OnlineState>((set, get) => ({
         const freshEnough = !fromSync || (wasReady && Date.now() - Date.parse(m.createdAt) < 120_000);
         if (
           idx < 0 && freshEnough && !fromMe && m.senderKind === 'user' && s.openConvKey !== m.convKey
-          && !m.payload?.walkie && !s.convSettings[m.convKey]?.muted
+          && !m.convKey.startsWith('k:') && !m.payload?.walkie && !s.convSettings[m.convKey]?.muted
         ) {
           banners.push({ key: banners.length, m });
         }
@@ -1061,6 +1126,8 @@ export const useOnline = create<OnlineState>((set, get) => ({
   },
 
   clearPopup: (id) => set((s) => ({ popups: s.popups.filter((p) => p.id !== id) })),
+  setGameRoom: (room) => set({ gameRoom: room }),
+  clearGameInvite: () => set({ gameInvite: null }),
   pushPopup: (p) => {
     // v144 灵动岛弹出（与 AI 联系人通知同一张形变卡）：
     // - new-msg/mention → 点击跳微信对应联机会话（navigateToOnlineConv 总线）
@@ -1110,6 +1177,10 @@ export const useOnline = create<OnlineState>((set, get) => ({
       } else if (p.kind === 'listen-ended') {
         app = 'music';
         onActivate = () => useUI.getState().switchToApp('music');
+      } else if (p.kind === 'game-invite' || p.kind === 'game-matched') {
+        // v4.9.44 游戏邀请/匹配成功：点击进对应游戏 App
+        const gk = d.gameKind === 'ddz' ? 'ddz' : 'jumpjump';
+        onActivate = () => useUI.getState().switchToApp(gk as 'jumpjump' | 'ddz');
       } else {
         onActivate = () => useUI.getState().switchToApp('wechat');
       }

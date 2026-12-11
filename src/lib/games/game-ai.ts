@@ -1,0 +1,253 @@
+/**
+ * 游戏内 AI 对话（v4.9.44 跳一跳/斗地主共用）：
+ * - 聊天回复：人设七要素 + 世界书 + 记忆召回 + 游戏实时语境（比分/牌局状态）+ 分句连发；
+ * - 牌局事件插话：关键事件（炸弹/春天/逆袭第一名）按概率触发一句符合人设的短话；
+ * - 赛后记忆：游戏结果写进 AI 角色的记忆库（memAfterAiTurn 同一管线）；
+ * - 单机/联机同构：回调式发送（本地直接落 UI；联机由调用方发 OnlineMessage）。
+ */
+import type { ApiConfig } from '@/lib/ios/store';
+import { useSettings } from '@/lib/ios/store';
+import { buildPersonaSystemPrompt } from '@/lib/ios/persona';
+import type { PersonaSource } from '@/lib/ios/persona';
+import { collectWbBlocks, applyWbUserBlocks } from '@/lib/ios/worldbook';
+import { memChatRecallBlock, memAfterAiTurn } from '@/lib/memory';
+import type { MemConvoTurn } from '@/lib/memory-core';
+import { buildReplyCountPrompt } from '@/lib/reply-count';
+import { ownerRealName } from '@/lib/ios/contacts-store';
+
+export interface GameAiMemberLite {
+  id: string;
+  name: string;
+  localCharId: string | null;
+  snapshot: Record<string, unknown> | null;
+}
+
+export interface GameChatMsg {
+  name: string;
+  text: string;
+  /** user=真人 / ai=AI 成员 / system=系统事件 */
+  from: 'user' | 'ai' | 'system';
+}
+
+function snapshotToPersona(member: GameAiMemberLite): PersonaSource {
+  const s = (member.snapshot ?? {}) as Record<string, unknown>;
+  const str = (v: unknown): string | null => (typeof v === 'string' && v ? v : null);
+  const numStr = (v: unknown): string | null => {
+    if (typeof v === 'string' && v) return v;
+    if (typeof v === 'number' && Number.isFinite(v)) return String(v);
+    return null;
+  };
+  return {
+    name: member.name,
+    kind: 'char',
+    gender: str(s.gender),
+    age: numStr(s.age),
+    height: numStr(s.height),
+    weight: numStr(s.weight),
+    occupation: str(s.occupation),
+    company: str(s.company),
+    region: str(s.region),
+    persona: str(s.persona),
+    background: str(s.background),
+    expressStyle: str(s.expressStyle),
+    customRules: str(s.customRules),
+    relation: str(s.relation),
+    birthday: str(s.birthday),
+    nickname: str(s.nickname),
+  };
+}
+
+/** 把长回复拆成 1~4 条短消息（真人连发感） */
+export function splitGameSegments(raw: string): string[] {
+  const text = raw.trim();
+  if (!text) return [];
+  const parts = text.split(/\n+/).map((s) => s.trim()).filter(Boolean);
+  const out: string[] = [];
+  for (const p of parts) {
+    if (p.length <= 120) {
+      out.push(p);
+      continue;
+    }
+    let buf = '';
+    for (const seg of p.split(/(?<=[。！？!?~…])/)) {
+      if ((buf + seg).length > 120 && buf) {
+        out.push(buf);
+        buf = seg;
+      } else {
+        buf += seg;
+      }
+    }
+    if (buf) out.push(buf);
+  }
+  if (out.length > 4) {
+    const merged = out.slice(3).join('');
+    return [...out.slice(0, 3), merged].slice(0, 4);
+  }
+  return out;
+}
+
+async function callGameLlm(messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>): Promise<string> {
+  const cfg: ApiConfig = { ...useSettings.getState().apiConfig, temperature: 0.9 };
+  // 1) 服务端代理（公网端点走这里）
+  try {
+    const res = await fetch('/api/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messages, config: cfg }),
+      signal: AbortSignal.timeout(60_000),
+    });
+    if (res.ok) {
+      const text = await res.text();
+      if (text.trim()) return text.trim();
+    }
+  } catch {
+    /* 走兜底 */
+  }
+  // 2) 浏览器直连（局域网/本机端点——代理 502 directOnly 的正解；CORS 端点直连 SSE）
+  try {
+    const { directChatStream } = await import('@/lib/ios/direct-api');
+    const out = await directChatStream(cfg, messages, () => undefined, 60_000);
+    if (out.trim()) return out.trim();
+  } catch {
+    /* 走兜底 */
+  }
+  // 3) forceSdk（v82 后是「未配置」引导语义；配置齐全且上两路全挂时最后再试一次）
+  try {
+    const res = await fetch('/api/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messages, forceSdk: true, temperature: 0.9 }),
+      signal: AbortSignal.timeout(60_000),
+    });
+    if (res.ok) {
+      const text = await res.text();
+      if (text.trim()) return text.trim();
+    }
+  } catch {
+    /* 全挂 */
+  }
+  return '';
+}
+
+export interface GameAiReplyCtx {
+  /** 跳一跳 | 斗地主 */
+  gameName: string;
+  /** 当前牌局/比分实时描述（拼进 system） */
+  gameContext: string;
+  /** 最近聊天（≤20 条，name+text） */
+  history: GameChatMsg[];
+  /** 触发这条回复的消息 */
+  trigger: GameChatMsg;
+  /** 成员名册（谁是真人谁是 AI） */
+  roster: string;
+}
+
+/** 生成一条 AI 回复（分句数组；[]=保持沉默） */
+export async function gameAiChatReply(
+  member: GameAiMemberLite,
+  ctx: GameAiReplyCtx,
+  opts?: { replyCount?: number },
+): Promise<string[]> {
+  const ownerName = (await ownerRealName().catch(() => '')) || '用户';
+  const persona = snapshotToPersona(member);
+  const lineOf = (m: GameChatMsg): string => `${m.name}：${m.text}`;
+  const history = ctx.history.slice(-20);
+  const scanText = history.map(lineOf).join('\n');
+  const memBlock = member.localCharId ? memChatRecallBlock(member.localCharId, 'wx', scanText) : '';
+  const wbBlocks = member.localCharId ? collectWbBlocks(member.localCharId, scanText, { charName: member.name, userName: ownerName }) : null;
+
+  const systemParts: string[] = [];
+  if (wbBlocks?.beforeSystem) systemParts.push(wbBlocks.beforeSystem);
+  const extraRules = [
+    `【${ctx.gameName}房间规则】`,
+    `- 你们正在游戏「${ctx.gameName}」的房间里一起玩，房间成员：${ctx.roster}。`,
+    '- 这是游戏时的闲聊/牌桌交流，保持轻松随意，像真人牌友一样说话，每次最多两三句，别长篇大论。',
+    `- 游戏实时状况：${ctx.gameContext}`,
+    '- 只代表你自己说话，绝不替别人说话；对方发言在历史里带名字前缀。',
+    '确实没什么好说的就只输出 [SKIP]（不会有消息发出）。',
+  ];
+  systemParts.push(
+    buildPersonaSystemPrompt(persona, {
+      userName: ownerName,
+      channel: `游戏「${ctx.gameName}」房间`,
+      groupTurn: true,
+      afterPersona: buildReplyCountPrompt(opts?.replyCount ?? 2, { groupMode: true }),
+      extraRules,
+    }),
+  );
+  if (memBlock) systemParts.push(memBlock);
+  if (wbBlocks?.afterSystem) systemParts.push(wbBlocks.afterSystem);
+
+  const llmMsgs: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
+    { role: 'system', content: systemParts.join('\n\n') },
+  ];
+  for (const m of history) llmMsgs.push({ role: 'user', content: lineOf(m) });
+  llmMsgs.push({ role: 'user', content: `【当前焦点消息】${lineOf(ctx.trigger)}` });
+  const finalMsgs = wbBlocks ? applyWbUserBlocks(llmMsgs, wbBlocks) : llmMsgs;
+
+  let raw = '';
+  try {
+    raw = await callGameLlm(finalMsgs);
+  } catch {
+    raw = '';
+  }
+  if (!raw) return [];
+  const cleaned = raw.replace(/\[SKIP\]/gi, '').trim();
+  if (!cleaned || /^\[SKIP\]$/i.test(raw.trim())) return [];
+  return splitGameSegments(cleaned);
+}
+
+/** 赛后记忆写入（AI 视角的游戏经过；与私聊同一记忆库） */
+export function gameMemoryWrite(
+  member: GameAiMemberLite,
+  opts: {
+    gameName: string;
+    /** 给 AI 看的对局描述（比分/胜负/搭档） */
+    summary: string;
+    /** 机主真名 */
+    ownerName?: string;
+    /** 联机房间 id（单机为 null） */
+    roomId?: string | null;
+  },
+): void {
+  if (!member.localCharId) return;
+  const ownerName = opts.ownerName || '用户';
+  const convo: MemConvoTurn[] = [
+    { role: 'me', text: `${member.name}：${opts.summary}` },
+    { role: 'peer', text: `（刚刚一起玩了${opts.gameName}）${opts.summary}` },
+  ];
+  try {
+    memAfterAiTurn(
+      member.localCharId,
+      'wx',
+      useSettings.getState().apiConfig,
+      () => convo,
+      () => null,
+      { user: ownerName, peer: member.name },
+      {
+        roundScope: `game${opts.roomId ? `:${opts.roomId}` : ':local'}`,
+        scene: `${opts.gameName}游戏对局`,
+      },
+    );
+  } catch {
+    /* 记忆失败静默 */
+  }
+}
+
+/** 牌桌快语池（事件插话用；正式回复走 LLM） */
+export const TABLE_TALK: Record<string, string[]> = {
+  bomb: ['炸弹走你！', '不好意思各位，炸了', '王炸在此，都让让'],
+  rocket: ['双王齐了，收了吧', '火箭上天咯'],
+  spring: ['春天来了哈哈哈', '一个字都没出，惨'],
+  win: ['险胜险胜', '这把运气在我', ' GG'],
+  lose: ['下把找回场子', '你牌太顺了没法玩', '输得不冤'],
+  landlord: ['这手牌叫 3 分不亏', '地主我来', '底牌快到碗里来'],
+  perfect: ['又是中心！', '手感来了', '稳住稳住'],
+  died: ['手一抖就没了', '差一点点', '下局再来'],
+};
+
+export function pickTableTalk(kind: keyof typeof TABLE_TALK): string {
+  const pool = TABLE_TALK[kind] ?? [];
+  if (pool.length === 0) return '';
+  return pool[Math.floor(Math.random() * pool.length)];
+}

@@ -41,6 +41,14 @@ async function canAccessListen(roomId: string, userId: string): Promise<boolean>
   return !!m;
 }
 
+/** v4.9.44 游戏房间成员校验（真人成员 / AI 归属人任一身份） */
+async function canAccessGame(roomId: string, userId: string): Promise<boolean> {
+  const row = await db.gameMember.findFirst({
+    where: { roomId, OR: [{ kind: 'user', userId }, { kind: 'ai', ownerUserId: userId }] },
+  });
+  return !!row;
+}
+
 /** v136 批次二：语音/贴纸载荷校验（语音 data URL + 60s 内；贴纸站内路径或图片 data URL） */
 function validVoicePayload(p: Record<string, unknown>): boolean {
   const v = typeof p.voice === 'string' ? p.voice : '';
@@ -94,6 +102,8 @@ export async function GET(req: NextRequest): Promise<Response> {
     if (!(await isGroupUserMember(a, user.id))) return fail('无权访问该会话', 403);
   } else if (type === 'l') {
     if (!(await canAccessListen(a, user.id))) return fail('无权访问该会话', 403);
+  } else if (type === 'k') {
+    if (!(await canAccessGame(a, user.id))) return fail('无权访问该会话', 403);
   } else {
     return fail('会话类型无效');
   }
@@ -172,6 +182,10 @@ export async function POST(req: NextRequest): Promise<Response> {
         const allIds = [...new Set([room.hostId, room.peerId, ...memberRows.map((m) => m.userId)].filter(Boolean))];
         notify = allIds.filter((x) => x !== user.id);
       }
+    } else if (t === 'k') {
+      if (!(await canAccessGame(a, user.id))) return fail('无权访问该会话', 403);
+      const gMembers = await db.gameMember.findMany({ where: { roomId: a }, select: { kind: true, userId: true, ownerUserId: true } });
+      notify = [...new Set(gMembers.flatMap((m) => (m.kind === 'user' ? [m.userId] : m.ownerUserId ? [m.ownerUserId] : []) as string[]))].filter((x) => x !== user.id);
     } else {
       return fail('会话类型无效');
     }
@@ -194,6 +208,9 @@ export async function POST(req: NextRequest): Promise<Response> {
       // 群聊已读先不推送（避免每次全员广播）；落库已读位，后续群回执要启用时再推
     } else if (t === 'l') {
       if (!(await canAccessListen(a, user.id))) return fail('无权访问该会话', 403);
+      notify = [];
+    } else if (t === 'k') {
+      if (!(await canAccessGame(a, user.id))) return fail('无权访问该会话', 403);
       notify = [];
     } else {
       return fail('会话类型无效');
@@ -326,6 +343,29 @@ export async function POST(req: NextRequest): Promise<Response> {
     senderAvatar = displayAvatarFor(myProfile, 'music');
     const memberRows = await db.listenMember.findMany({ where: { roomId }, select: { userId: true } });
     notify = [...new Set([room.hostId, room.peerId, ...memberRows.map((m) => m.userId)].filter(Boolean))];
+  } else if (convType === 'game') {
+    // v4.9.44 游戏房间聊天（跳一跳/斗地主房内聊天面板）：成员校验 + AI 成员代发
+    const roomId = String(body.roomId ?? '');
+    if (!(await canAccessGame(roomId, user.id))) return fail('无权访问该房间', 403);
+    const gameRoomRow = await db.gameRoom.findUnique({ where: { id: roomId } });
+    if (!gameRoomRow) return fail('房间不存在');
+    convKey = `k:${roomId}`;
+    if (senderKind === 'ai') {
+      const aiMemberId = String(body.aiMemberId ?? '');
+      const aiMember = await db.gameMember.findUnique({ where: { id: aiMemberId } });
+      if (!aiMember || aiMember.roomId !== roomId || aiMember.kind !== 'ai') return fail('AI 成员不存在');
+      if (aiMember.ownerUserId !== user.id) return fail('只有角色主人可以代这个 AI 发言', 403);
+      senderId = aiMemberId;
+      senderName = aiMember.name;
+      senderAvatar = aiMember.avatar;
+    } else {
+      senderName = myProfile.nickname;
+      senderAvatar = displayAvatarFor(myProfile, 'wx');
+    }
+    const gMembers = await db.gameMember.findMany({ where: { roomId }, select: { kind: true, userId: true, ownerUserId: true } });
+    notify = [...new Set(
+      gMembers.flatMap((m) => (m.kind === 'user' ? [m.userId] : m.ownerUserId ? [m.ownerUserId] : []) as string[]),
+    )];
   } else {
     return fail('会话类型无效');
   }
