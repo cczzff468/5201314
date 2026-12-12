@@ -5455,3 +5455,13 @@ Task: 「和联机好友一起听，一刷新网页就进入一起听歌界面�
 - [验证] tsc --noEmit 零错误；eslint 0 错误（基线 1 条 next/no-css-tags 警告不变）；scripts/e2e-v4939.mjs 18 PASS / 0 FAIL（服务端：昵称槽位写入→搜索 wx/qq 双渠道带槽位、好友申请行带 wxNickname/qqNickname+displayAvatar、已读位上报→sync 带回 ≥ 上报时刻、一起听房间 createdAt 时长锚点可解析、A 建房 B 接受 A 退出全链路）；浏览器实测（登录 e2e 账号+API 建 active 一起听房间→reload）：刷新后停在主屏（music-player 计 0）不再强制进一起听界面✓；零 pageerror / 零 console error；测试数据全部清理（两账号及其联机数据删净，listenRoom 残留均为他人 expired/ended）。
 - 【联机存储 1000 人说明（机主令问）】当前 SQLite+Prisma 单文件本地库：注册/档案/消息/群/通话记录全部 IndexedDB 无上限（磁盘配额内），1000 注册用户量级完全够（消息表按 convKey 索引、快照列表只存末条预览）；无需引入任何外部服务或部署。若未来要多机部署/异地容灾，可平迁 Turso（SQLite 边缘托管，免费档 9GB）或 Cloudflare D1（免费 5GB）——schema 与 Prisma 均兼容，迁移成本为改 DATABASE_URL。
 - [commit] feat(v4.9.39)
+
+## v4.9.48（机主令：远端 v4.9.47 游戏重制合并回归 + 七处分享弹层一步化 + QQ 残留终扫）
+
+Task: 「看看 GitHub 仓库（有我最新写的代码）还有没有哪里有问题，QQ 逻辑有没有不通，分享卡片不需要选择QQ微信了，你看看哪里还有，所有功能都检查一遍」。
+
+- 【远端同步恢复】发现并行会话 12-11 推的两批工作被 12-12 v4.9.46 推送整树覆盖挤出 main（推送脚本当时按本地全树重建）：v4.9.47 斗地主+跳一跳全界面重制（game-landscape.tsx 横屏基建 / stranger-pool.ts AI 路人池 / ddz.tsx 2089 行重制 / jump-jump.tsx 1503 行重制）——经 Git Data API 逐 blob 校验引擎依赖零缺口后合并回本地；a972dac「分享弹层一步化」按其 UX 口径在本仓重做（QQ 渠道剔除——QQ 已随 v4.9.45 下线）。
+- 【七处分享/代付弹层一步化（机主令「不需要选择QQ微信了，只显示联系人」）】X论坛 ForumShareSheet / 美团 ShareSheet（订单分享）+ ProxySheet（找人代付）/ 淘宝 TbContactPickSheet（代付·分享·帮取三用）+ TbShareOrderSheet 包装 + TbResharePickSheet（再次分享）/ 情侣空间 ShareChannelPicker / 音乐 ShareToChatSheet——全部改为一步式联系人列表：联机真人（on: 前缀路由 onlineApi 快照卡）与微信好友混排、拼音排序、行内渠道标签（微信/真人）、空态引导、复制链接兜底保留；父层状态机 step/plat 全撤（orders.tsx / meituan.tsx / taobao.tsx 逐处适配，发送路由非联机行恒 idp='wx'）；美团 ShareSheet 的 QQ 按钮（裂图 icons/qq.png 已删）随平台步骤一并退役。
+- 【QQ 残留终扫】音乐分享「选择分享到的 App」微信/QQ 双入口与 qq-chat-msgs 死写链全清；clawbot-doc 删「连接 QQ」步骤+QQ连接FAQ+快速上手三步改两步；cloud-notify qq 徽标/「QQ 好友」兜底/头注释清零；6 个美团子文件 loginQQ/loginWechat 死导入清理；设置·联系人·情侣空间（信件署名/答题引导/换一批文案）用户可见 QQ 字样全清；美团支付注释改「微信渠道二选一」；数据驱动展示（payIdp='qq' 历史订单回退「QQ钱包」、AuthScreens QQ 邮箱占位、music qqLogin 音源槽、信息 App 承接的联机 'qq' 渠道语义）按口径保留。
+- 【验证】tsc 全量 0 错误；eslint 0 错误（1 条 layout no-css-tags 历史警告）；agent-browser 全链实测：跳一跳重制版（横屏画布/长按蓄力起跳/结算面板）、斗地主重制版（单机选人/AI 路人补位小鹿+阿星换一批/横屏祖母绿牌桌/发牌 17×3/叫 1 分/AI 跟叫）、X论坛分享一步弹层（真人+微信混排）→ 发送安琪成功、音乐分享一步弹层 → 已分享徽标+「已把《走你》分享给安琪（微信）」、美团/淘宝登录页无 QQ 入口、情侣空间正常渲染；全程零 pageerror，dev.log 无新增错误。
+- [commit] feat(v4.9.48)

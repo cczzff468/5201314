@@ -277,7 +277,7 @@ import { WxPayPwdGate, wxLoadPayPwd } from '../wechat-wallet';
 import { mtCreateProxyRequest, mtGetProxy, mtSyncProxiesForUid } from '@/lib/ios/mt-proxy-pay';
 import { mtCreateOrderShare } from '@/lib/ios/mt-order-share';
 import { MT_RIDERS, mtGetRiderId, mtRiderSrcOf, mtSetRiderId } from '@/lib/ios/mt-rider';
-import { listContacts, loginQQ, loginWechat } from '@/lib/ios/contacts-store';
+import { listContacts } from '@/lib/ios/contacts-store';
 import { avatarFor, displayNameOf, isFriendIn, type ContactRecord } from '@/lib/contacts';
 import { MtProxyDetailPage } from '../mt-proxy-detail';
 

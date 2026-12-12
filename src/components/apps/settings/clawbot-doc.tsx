@@ -115,8 +115,8 @@ export function ClawBotDocContent({ onGoChannels }: { onGoChannels: () => void }
           <span className="text-[17px] font-bold">快速上手（3 分钟）</span>
         </div>
         <p className="relative mt-2 text-[13px] leading-relaxed text-white/90">
-          ClawBot 让 TA 住进你的聊天 App：领个 AI Key，把微信 / QQ 接进来，
-          TA 就能 7×24 在真机上跟你聊。就三步：领 Key → 连微信 → 连 QQ。
+          ClawBot 让 TA 住进你的聊天 App：领个 AI Key，把微信接进来，
+          TA 就能 7×24 在真机上跟你聊。就两步：领 Key → 连微信。
         </p>
         <p className="relative mt-1.5 text-[12px] leading-relaxed text-white/70">
           不用买服务器、不用写代码——在本站设置里点按钮就行，每一步大概一分钟。
@@ -166,22 +166,6 @@ export function ClawBotDocContent({ onGoChannels }: { onGoChannels: () => void }
         </button>
       </DocStep>
 
-      {/* ============ 第 3 步 · 连接 QQ ============ */}
-      <DocStep n={3} title="连接 QQ">
-        <p className="text-[13px] leading-relaxed text-zinc-600">
-          先去 q.qq.com 开放平台建个机器人（个人主体就行），拿到 <strong className="font-semibold">AppID / AppSecret</strong>
-          （AppID 是一串纯数字），填进 ClawBot 的 QQ 凭证里点「保存并启动」。群里用要 @机器人，私聊直接说。
-        </p>
-        <QrPlaceholder
-          title="[机器人二维码占位]"
-          caption="开放平台 → 机器人管理里生成的加好友二维码，扫它加机器人为好友"
-        />
-        <p className="text-[11.5px] leading-relaxed text-zinc-400">
-          注意：这里填的是 q.qq.com 的机器人凭证，不是别家的企业 ID / AgentId——
-          填错了会一直显示「连接中」或「机器人不存在」。
-        </p>
-      </DocStep>
-
       {/* ============ 常见问题 ============ */}
       <section className="space-y-2">
         <div className="flex items-center gap-2.5 px-1">
@@ -224,14 +208,6 @@ export function ClawBotDocContent({ onGoChannels }: { onGoChannels: () => void }
             点状态灯弹窗看具体原因；③ 确认消息是发给机器人本尊的——私聊它、或在群里 @它，给别人发不算。
           </p>
         </CloudFold>
-
-        <CloudFold title="Q：QQ 一直显示「连接中」？" testid="doc-faq-qq-connecting">
-          <p className="text-[13px] leading-relaxed text-zinc-600">
-            九成是凭证问题：AppID / AppSecret 填错了（比如填成了企业微信的企业ID），
-            QQ 官方会返回「机器人不存在」。到 q.qq.com 开放平台 → 机器人管理核对你的
-            AppID（一串纯数字）和 Secret，重新填进 QQ 凭证再点「保存并启动」。
-          </p>
-        </CloudFold>
       </section>
 
       {/* ============ ⚠️ 重要说明（蓝色毛玻璃） ============ */}
@@ -253,7 +229,7 @@ export function ClawBotDocContent({ onGoChannels }: { onGoChannels: () => void }
             <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#1B6DEF]" aria-hidden="true" />
             <span>
               AI <strong className="font-semibold">只能看到「发给它」的消息</strong>
-              （你和它的对话、发给它的图）。你微信/QQ 里的其他聊天记录、通讯录、文件，它一概看不到。
+              （你和它的对话、发给它的图）。你微信里的其他聊天记录、通讯录、文件，它一概看不到。
             </span>
           </li>
           <li className="flex gap-2 text-[12.5px] leading-relaxed text-zinc-700">

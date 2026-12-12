@@ -2552,7 +2552,7 @@ export function ExamPage({ state, patch, showToast, close }: { state: CoupleStat
     const cid = cidArg ?? meta.partnerContactId;
     const ch: CoupleChannel = chArg ?? meta.partnerApp ?? 'wx';
     if (!cid) {
-      showToast('先在微信/QQ 里和 TA 建立关系吧');
+      showToast('先在微信里和 TA 建立关系吧');
       return;
     }
     setInviting(true);
@@ -2577,7 +2577,7 @@ export function ExamPage({ state, patch, showToast, close }: { state: CoupleStat
     const cid = cidArg ?? meta.partnerContactId;
     const ch: CoupleChannel = chArg ?? meta.partnerApp ?? 'wx';
     if (!cid) {
-      showToast('先在微信/QQ 里和 TA 建立关系吧');
+      showToast('先在微信里和 TA 建立关系吧');
       return;
     }
     setInviting(true);

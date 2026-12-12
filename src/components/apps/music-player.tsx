@@ -2396,7 +2396,7 @@ function MoreSheet({
                 k: 'share',
                 label: '分享',
                 icon: <Forward className="h-[22px] w-[22px]" />,
-                // 分享 = 把这首歌发给联系人（两步：先选微信/QQ → 再选联系人，Task 68 歌曲卡片链路）
+                // 分享 = 把这首歌发给联系人（一步式联系人列表，Task 68 歌曲卡片链路）
                 on: () => setShowShareChat(true),
               },
               {
@@ -2822,9 +2822,9 @@ function SleepSheet({ onClose, onToast }: { onClose: () => void; onToast: (m: st
 }
 
 /**
- * 分享给好友（Task 68 引入，第十三轮反馈改两步流程）：把当前歌曲以「歌曲卡片」消息写进微信/QQ 的私聊记录（role=me），
+ * 分享给好友（机主令「不需要选择微信了，只显示联系人」一步式）：把当前歌曲以「歌曲卡片」消息写进微信私聊记录（role=me），
  * 用户切回聊天 App 就能看到可点击播放的卡片；同时给角色写一条分享记忆（AI 能接住话题）。
- * 流程 = 先选分享到微信还是 QQ → 再选该 App 里的联系人发送；发完打勾可继续选其他人，左上角返回可换 App。
+ * 列表 = 联机真人 + AI 联系人一步混排；点击行即发送，发完打勾可继续选其他人。
  */
 function ShareToChatSheet({
   song,
@@ -2838,21 +2838,11 @@ function ShareToChatSheet({
   const [chars, setChars] = useState<ContactRecord[]>([]);
   const [sent, setSent] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
-  // 两步流程：step='app' 选微信/QQ；step='contact' 选该 App 下的联系人（联机真人与 AI 混排）
-  const [step, setStep] = useState<'app' | 'contact'>('app');
-  const [app, setApp] = useState<'wx' | 'qq'>('wx');
-  // v146 联机好友并入选择列表（机主令：不要单独联机入口——先选 QQ/微信，再和 AI 联系人混在一起选）
+  // 联机真人好友（混排进列表，不单独联机入口）
   const onlineFriends = useOnline((s) => s.friends);
   const authPhase = useAuth((s) => s.phase);
-  const appLabel = app === 'wx' ? '微信' : 'QQ';
-  const appColor = app === 'wx' ? '#07C160' : '#12B7F5';
-  /** 该 App 渠道下的联机好友（微信里加的出现在微信、QQ 里加的出现在 QQ） */
-  const onlineOfApp = useMemo(
-    () => (authPhase === 'authed' ? onlineFriends.filter((f) => (f.srcApp ?? 'wx') === app) : []),
-    [onlineFriends, authPhase, app],
-  );
 
-  /** v144 分享给联机好友：服务端 song 卡片（对方点开可播放/回赠），与微信/QQ 分享同弹层 */
+  /** 分享给联机好友：服务端 song 卡片（对方点开可播放/回赠），与微信分享同弹层 */
   const sendOnline = (userId: string, nickname: string) => {
     const artist = songArtistText(song);
     const cover = songCover(song) || undefined;
@@ -2888,7 +2878,7 @@ function ShareToChatSheet({
     };
   }, []);
 
-  const send = (target: 'wx' | 'qq', c: ContactRecord) => {
+  const send = (c: ContactRecord) => {
     const artist = songArtistText(song);
     const cover = songCover(song) || undefined;
     const msg = {
@@ -2899,16 +2889,14 @@ function ShareToChatSheet({
       kind: 'song' as const,
       song: { name: song.name, artist, cover, songId: song.id },
     };
-    const key = target === 'wx' ? `wx-chat-msgs:${c.id}` : `qq-chat-msgs:${c.id}`;
+    const key = `wx-chat-msgs:${c.id}`;
     try {
       const cur = kvGet<unknown[]>(key) ?? [];
       kvSet(key, [...cur, msg]); // 聊天记录不封顶（用户反馈：以前截到 100 条会把旧记录挤丢）
       // （卡片沉底修复）直写 kv 后广播 tool-status-msgs：聊天页在场时按会话增量合并并按
       // time 排序上屏（与网页卡 web-link-msg 同款机制），不用重进聊天才看到分享的歌曲卡
       try {
-        window.dispatchEvent(
-          new CustomEvent('tool-status-msgs', { detail: { sessionKey: target === 'wx' ? `wx:${c.id}` : `qq:${c.id}` } }),
-        );
+        window.dispatchEvent(new CustomEvent('tool-status-msgs', { detail: { sessionKey: `wx:${c.id}` } }));
       } catch {
         /* 广播失败不影响落库 */
       }
@@ -2917,15 +2905,15 @@ function ShareToChatSheet({
       return;
     }
     try {
-      memAddEventFragment(c.id, target, `机主分享了一首《${song.name}》（${artist}）给你`, {
+      memAddEventFragment(c.id, 'wx', `机主分享了一首《${song.name}》（${artist}）给你`, {
         eventTime: Date.now(),
         sourceTag: 'music-share',
       });
     } catch {
       // 记忆失败不影响分享
     }
-    setSent((prev) => new Set(prev).add(`${target}:${c.id}`));
-    onToast(`已把《${song.name}》分享给${c.nickname || c.name}（${target === 'wx' ? '微信' : 'QQ'}）`);
+    setSent((prev) => new Set(prev).add(`wx:${c.id}`));
+    onToast(`已把《${song.name}》分享给${c.nickname || c.name}（微信）`);
   };
 
   return (
@@ -2934,144 +2922,80 @@ function ShareToChatSheet({
       <div className="relative flex max-h-[70%] w-full flex-col rounded-t-2xl border-t border-white/60 bg-white/85 pb-6 backdrop-blur-2xl backdrop-saturate-150 dark:border-white/10 dark:bg-zinc-900/85">
         <div className="mx-auto mt-2.5 h-1 w-10 shrink-0 rounded-full bg-zinc-300 dark:bg-zinc-600" />
 
-        {step === 'app' ? (
-          <>
-            {/* 第一步：选择分享到微信还是 QQ */}
-            <div className="flex items-center justify-between px-5 pt-3">
-              <p className="text-[15px] font-bold text-zinc-900 dark:text-zinc-100">分享给好友</p>
-              <button type="button" aria-label="关闭" onClick={onClose} className="text-zinc-400">
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-            <p className="px-5 pt-1 text-[12px] text-zinc-400">
-              《{song.name}》 {songArtistText(song)} · 以歌曲卡片发进聊天
-            </p>
-            <p className="px-5 pb-1 pt-4 text-[12px] font-medium text-zinc-500 dark:text-zinc-400">选择分享到的 App</p>
-            <div className="px-3 pb-2">
-              <button
-                type="button"
-                data-testid="music-share-app-wx"
-                onClick={() => {
-                  setApp('wx');
-                  setStep('contact');
-                }}
-                className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left active:bg-black/5 dark:active:bg-white/10"
-              >
-                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[12px] bg-[#07C160] text-white">
-                  <MessageCircle className="h-6 w-6" fill="currentColor" strokeWidth={0} />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block text-[15px] font-medium text-zinc-800 dark:text-zinc-200">微信</span>
-                  <span className="block text-[11px] text-zinc-400">发给微信好友</span>
-                </span>
-                <ChevronRight className="h-5 w-5 shrink-0 text-zinc-300 dark:text-zinc-600" />
-              </button>
-              <button
-                type="button"
-                data-testid="music-share-app-qq"
-                onClick={() => {
-                  setApp('qq');
-                  setStep('contact');
-                }}
-                className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left active:bg-black/5 dark:active:bg-white/10"
-              >
-                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[12px] bg-[#12B7F5] text-white">
-                  <span className="text-[15px] font-bold leading-none">QQ</span>
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block text-[15px] font-medium text-zinc-800 dark:text-zinc-200">QQ</span>
-                  <span className="block text-[11px] text-zinc-400">发给 QQ 好友</span>
-                </span>
-                <ChevronRight className="h-5 w-5 shrink-0 text-zinc-300 dark:text-zinc-600" />
-              </button>
-            </div>
-          </>
-        ) : (
-          <>
-            {/* 第二步：选择该 App 下的联系人发送 */}
-            <div className="flex items-center gap-1.5 px-3 pt-3">
-              <button
-                type="button"
-                aria-label="返回选择 App"
-                data-testid="music-share-back"
-                onClick={() => setStep('app')}
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-zinc-500 active:bg-black/5 dark:active:bg-white/10"
-              >
-                <ChevronLeft className="h-5 w-5" />
-              </button>
-              <p className="min-w-0 flex-1 truncate text-[15px] font-bold text-zinc-900 dark:text-zinc-100">
-                分享到{appLabel}
-              </p>
-              <button type="button" aria-label="关闭" onClick={onClose} className="shrink-0 text-zinc-400">
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-            <p className="px-5 pt-1 text-[12px] text-zinc-400">
-              《{song.name}》 · 点击好友即发送歌曲卡片
-            </p>
-            <div className="mt-2 min-h-0 flex-1 overflow-y-auto no-scrollbar px-2 pb-2">
-              {loading ? (
-                <p className="py-8 text-center text-[13px] text-zinc-400">加载中…</p>
-              ) : onlineOfApp.length === 0 && chars.length === 0 ? (
-                <p className="py-8 text-center text-[13px] text-zinc-400">还没有可以分享的好友</p>
-              ) : (
-                (() => {
-                  /* v146 联机真人与 AI 联系人混排（同一列表按名字排序，微信/QQ 各自渠道） */
-                  type Row = { kind: 'online' | 'ai'; id: string; name: string; avatar: string; online: boolean; send: () => void };
-                  const rows: Row[] = [
-                    ...onlineOfApp.map((f) => ({
+        {/* 一步式联系人列表（联机真人 + AI 联系人混排） */}
+        <div className="flex items-center justify-between px-5 pt-3">
+          <p className="text-[15px] font-bold text-zinc-900 dark:text-zinc-100">分享给好友</p>
+          <button type="button" aria-label="关闭" onClick={onClose} className="text-zinc-400">
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+        <p className="px-5 pt-1 text-[12px] text-zinc-400">
+          《{song.name}》 {songArtistText(song)} · 点击好友即发送歌曲卡片
+        </p>
+        <div className="mt-2 min-h-0 flex-1 overflow-y-auto no-scrollbar px-2 pb-2">
+          {loading ? (
+            <p className="py-8 text-center text-[13px] text-zinc-400">加载中…</p>
+          ) : authPhase !== 'authed' && chars.length === 0 ? (
+            <p className="py-8 text-center text-[13px] text-zinc-400">还没有可以分享的好友</p>
+          ) : (
+            (() => {
+              /* 联机真人与 AI 联系人一步混排（同一列表按名字排序） */
+              type Row = { kind: 'online' | 'ai'; id: string; name: string; avatar: string; online: boolean; send: () => void };
+              const rows: Row[] = [
+                ...(authPhase === 'authed'
+                  ? onlineFriends.map((f) => ({
                       kind: 'online' as const,
                       id: `online:${f.userId}`,
-                      name: onlineDisplayName(f, app),
-                      avatar: platformAvatar(f, app) || f.avatar,
-                      online: f.online,
-                      send: () => sendOnline(f.userId, onlineDisplayName(f, app)),
-                    })),
-                    ...chars.map((c) => ({
-                      kind: 'ai' as const,
-                      id: `${app}:${c.id}`,
-                      name: c.nickname || c.name,
-                      avatar: c.avatar || '',
-                      online: false,
-                      send: () => send(app, c),
-                    })),
-                  ];
-                  rows.sort((a, b) => a.name.localeCompare(b.name, 'zh-Hans-CN-u-co-pinyin'));
-                  return rows.map((r) => {
-                    const done = sent.has(r.id);
-                    return (
-                      <button
-                        key={r.id}
-                        type="button"
-                        data-testid={`music-share-row-${r.id}`}
-                        onClick={r.send}
-                        className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left active:bg-black/5 dark:active:bg-white/10"
-                      >
-                        <CoverImg src={r.avatar || undefined} className="h-10 w-10 shrink-0" rounded="rounded-full" alt={r.name} />
-                        <p className="min-w-0 flex-1 truncate text-[14px] text-zinc-800 dark:text-zinc-200">
-                          {r.name}
-                        </p>
-                        {done ? (
-                          <span className="flex shrink-0 items-center gap-1 rounded-full bg-zinc-100 px-2.5 py-1.5 text-[12px] text-zinc-400 dark:bg-zinc-800">
-                            <Check className="h-3.5 w-3.5" />
-                            已分享
-                          </span>
-                        ) : (
-                          <span
-                            className="shrink-0 rounded-full px-3.5 py-1.5 text-[12px] font-medium text-white active:scale-95"
-                            style={{ backgroundColor: appColor }}
-                          >
-                            发送
-                          </span>
-                        )}
-                      </button>
-                    );
-                  });
-                })()
-              )}
-            </div>
-          </>
-        )}
+                      name: onlineDisplayName(f, 'wx'),
+                      avatar: platformAvatar(f, 'wx') || f.avatar,
+                      online: true,
+                      send: () => sendOnline(f.userId, onlineDisplayName(f, 'wx')),
+                    }))
+                  : []),
+                ...chars.map((c) => ({
+                  kind: 'ai' as const,
+                  id: `wx:${c.id}`,
+                  name: c.nickname || c.name,
+                  avatar: c.avatar || '',
+                  online: false,
+                  send: () => send(c),
+                })),
+              ];
+              rows.sort((a, b) => a.name.localeCompare(b.name, 'zh-Hans-CN-u-co-pinyin'));
+              if (rows.length === 0) {
+                return <p className="py-8 text-center text-[13px] text-zinc-400">还没有可以分享的好友</p>;
+              }
+              return rows.map((r) => {
+                const done = sent.has(r.id);
+                return (
+                  <button
+                    key={r.id}
+                    type="button"
+                    data-testid={`music-share-row-${r.id}`}
+                    onClick={r.send}
+                    className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left active:bg-black/5 dark:active:bg-white/10"
+                  >
+                    <CoverImg src={r.avatar || undefined} className="h-10 w-10 shrink-0" rounded="rounded-full" alt={r.name} />
+                    <p className="min-w-0 flex-1 truncate text-[14px] text-zinc-800 dark:text-zinc-200">
+                      {r.name}
+                      {r.online ? <span className="ml-1.5 text-[11px] text-zinc-400">真人</span> : <span className="ml-1.5 rounded-full bg-black/[0.05] px-1.5 py-px text-[10px] text-zinc-400 dark:bg-white/10">微信</span>}
+                    </p>
+                    {done ? (
+                      <span className="flex shrink-0 items-center gap-1 rounded-full bg-zinc-100 px-2.5 py-1.5 text-[12px] text-zinc-400 dark:bg-zinc-800">
+                        <Check className="h-3.5 w-3.5" />
+                        已分享
+                      </span>
+                    ) : (
+                      <span className="shrink-0 rounded-full bg-[#07C160] px-3.5 py-1.5 text-[12px] font-medium text-white active:scale-95">
+                        发送
+                      </span>
+                    )}
+                  </button>
+                );
+              });
+            })()
+          )}
+        </div>
       </div>
     </div>
   );
@@ -3296,7 +3220,7 @@ function InviteSheet({
               ];
               rows.sort((a, b) => a.name.localeCompare(b.name, 'zh-Hans-CN-u-co-pinyin'));
               if (rows.length === 0) {
-                return <p className="py-10 text-center text-[13px] text-zinc-400">还没有好友，先去微信/QQ 添加</p>;
+                return <p className="py-10 text-center text-[13px] text-zinc-400">还没有好友，先去微信或联机添加</p>;
               }
               return rows.map((r) => (
                 <button

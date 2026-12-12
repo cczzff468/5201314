@@ -321,7 +321,7 @@ export function AccountSwitchPage({ onBack }: { onBack: () => void }) {
           <AlertDialogHeader className="gap-1.5 px-5 pb-3 pt-5 sm:text-center">
             <AlertDialogTitle className="text-center text-[17px] font-semibold leading-snug">新建匿名号码</AlertDialogTitle>
             <AlertDialogDescription className="text-center text-[13px] leading-snug text-zinc-500!">
-              给这个身份起个名字，留空则默认「匿名账号」；创建后可在微信 / QQ / 信息 / 电话中切换使用。
+              给这个身份起个名字，留空则默认「匿名账号」；创建后可在微信 / 信息 / 电话中切换使用。
             </AlertDialogDescription>
           </AlertDialogHeader>
           <div className="px-5 pb-4">
@@ -350,7 +350,7 @@ export function AccountSwitchPage({ onBack }: { onBack: () => void }) {
                 const acc = createAccount(kind, namingInput);
                 // v2 不自动切换：在各 App（微信/QQ/信息/电话）内自行切换使用
                 setAccounts(getAccounts());
-                showToast(`已创建「${accountDisplayName(acc)}」，可在微信 / QQ / 信息 / 电话中切换使用`);
+                showToast(`已创建「${accountDisplayName(acc)}」，可在微信 / 信息 / 电话中切换使用`);
               }}
             >
               创建

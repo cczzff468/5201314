@@ -11,7 +11,7 @@
  */
 
 /** 当前最新版本（纯网页热更时与 APK versionName 可短暂不同步，下次重打 APK 对齐） */
-export const APP_VERSION = '4.9.46';
+export const APP_VERSION = '4.9.48';
 /** 版本号数字（与 android-shell versionCode 保持一致；覆盖安装要求只增不减；纯网页热更不动） */
 export const APP_VERSION_CODE = 122;
 
@@ -24,6 +24,16 @@ export interface AppReleaseNote {
 
 /** 版本历史（新→旧；设置 › APP 更新 页渲染，最新一条即当前版本） */
 export const APP_RELEASE_NOTES: AppReleaseNote[] = [
+  {
+    version: '4.9.48',
+    date: '2026-12-12',
+    items: [
+      '【分享弹层一步化】七处分享/代付选人弹层全部改为一步式联系人列表（机主令「不需要选择QQ微信了，只显示联系人」）：美团订单分享/找人代付、淘宝代付·分享·帮取·再次分享、情侣空间分享、X论坛分享、音乐歌曲分享——联机真人与微信好友混排，行内渠道标签（微信/真人），不再有“先选平台”步骤',
+      '【跳一跳+斗地主全界面重制】横屏基建（真机 requestFullscreen + CSS 旋转兑底，iOS 也横）：斗地主祖母绿毛毡牌桌+大扇形手牌+滑动连选+发牌入场动画+炸弹震屏+WebAudio音效+玻璃拟态聊天抽屉；跳一跳黄昏渐变天空+糖果色发光方块+拖尾/完美落点冲击环+蓄力条',
+      '【AI 路人补位】斗地主单机/房间大厅/跳一跳：AI 好友不够时自动补 AI 路人牌友（可换一批），无人设好友也能开局',
+      '【QQ 残留终扫】音乐分享 QQ 入口/CloudBot 文档连接 QQ 步骤/QQ 连接 FAQ/云端通知 qq 徽标分支/情侣空间·设置·联系人文案里残存 QQ 字样与死导入全部清零',
+    ],
+  },
   {
     version: '4.9.46',
     date: '2026-12-12',
