@@ -454,7 +454,12 @@ export interface GameDdzView {
   baseUnit: number;
   bombCount: number;
   handLens: number[];
+  /** v4.9.49 叫抢制：-1=未表态 0=不叫/不抢 1=叫地主 2=抢地主 */
   bids: number[];
+  /** v4.9.49 叫抢制阶段：call=轮流叫地主；rob=已有人叫、其余两家轮流抢 */
+  bidStage: 'call' | 'rob';
+  /** v4.9.49 叫/抢表态流水（座位气泡用） */
+  bidLog: Array<{ memberRowId: string; act: number; stage: 'call' | 'rob' }>;
   playedCounts: number[];
   result: { winner: number; landlordWon: boolean; scores: number[]; spring: boolean; antiSpring: boolean } | null;
   bottom: number[];

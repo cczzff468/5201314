@@ -198,9 +198,16 @@ export async function GET(req: NextRequest): Promise<Response> {
     : null;
 
   // v4.9.44 我进行中的游戏房间（个性化视图：斗地主手牌只下发本人/我代跑的 AI）
+  // v4.9.49 已结束房间保留 10 分钟窗口（结算面板「再来一局」期间 sync 不脱落；成员 leave 即刻脱落）
   let gameRoom: Record<string, unknown> | null = null;
+  const endedKeepFrom = new Date(Date.now() - 10 * 60_000);
   const activeGameRoomRows = await db.gameRoom.findMany({
-    where: { status: { in: ['waiting', 'playing'] } },
+    where: {
+      OR: [
+        { status: { in: ['waiting', 'playing'] } },
+        { status: 'ended', updatedAt: { gt: endedKeepFrom } },
+      ],
+    },
     orderBy: { updatedAt: 'desc' },
     take: 60,
   });
