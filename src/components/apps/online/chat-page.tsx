@@ -27,6 +27,7 @@ import { songPlatform } from '@/lib/ios/music-multi';
 import { mtGetSession, mtLoadOrders, mtUidOf, MT_STATUS_LABEL } from '@/lib/ios/meituan-store';
 import { tbGetSession, tbLoadOrders, tbUidOf } from '@/lib/ios/taobao-store';
 import { useLocalToast, LocalToast } from '@/components/apps/page-toast';
+import { useUI } from '@/lib/ios/store';
 import { useOnlineCall } from '@/lib/online/call';
 // v146 显示设置（同 AI 联系人）：头像形状/时间显示/已读未读，按会话隔离（直聊 on:<uid> / 群 on:g:<gid>）
 import { useChatDisplay } from '@/lib/ios/chat-display';
@@ -482,6 +483,19 @@ export function OnlineChatPage({ target, onBack, onOpenGroupInfo, onEnterListen 
 
   const openCard = async (m: OnlineMsg): Promise<void> => {
     const p = m.payload;
+    // v4.9.57 游戏邀请卡（机主令「点击卡片自动进入房间界面」）：接受邀请 → 直接进游戏房间
+    if (m.kind === 'gamecard') {
+      const roomId = String(p.roomId ?? '');
+      if (!roomId) return;
+      try {
+        const r = await onlineApi.gameAccept(roomId);
+        if (r.room) useOnline.getState().setGameRoom(r.room);
+        useUI.getState().switchToApp(p.gameKind === 'ddz' ? 'ddz' : 'jumpjump');
+      } catch (e) {
+        toast?.((e as Error).message);
+      }
+      return;
+    }
     if (m.kind === 'listeninvite') {
       const roomId = String(p.roomId ?? '');
       if (p.status === 'accepted' || m.senderId === myUserId) {

@@ -649,6 +649,9 @@ export default function AssistiveTools() {
   const locked = useUI((s) => s.locked);
   const screenOff = useUI((s) => s.screenOff);
   const switcherOpen = useUI((s) => s.switcherOpen);
+  // v4.9.57 机主令「悬浮助手弄一个开关，可以关闭，还有弄一个只显示悬浮球的选择，不显示面板」：
+  // full=球+面板 / ballOnly=只球（点按不弹面板）/ off=完全隐藏（设置›悬浮工具›悬浮助手可切）
+  const faMode = useSettings((s) => s.floatAssistantMode);
   // v4.9.17：面板里新增了大小/透明度滑杆——面板开着时拖大小会变皮肤框宽，
   // 面板位置要跟着重排（否则长出来的皮肤右翼又会压回面板上）
   const ballScale = useSettings((s) => s.floatBallScale);
@@ -698,7 +701,16 @@ export default function AssistiveTools() {
   }, [pos]);
 
   // v4.9.11 悬浮助手常驻：不再需要开关——球始终在场（锁定/熄屏/多任务时隐藏）
-  const visible = !locked && !screenOff && !switcherOpen;
+  // v4.9.57 模式开关：off → 整层隐藏；ballOnly → 球在场但点按不弹面板
+  const visible = !locked && !screenOff && !switcherOpen && faMode !== 'off';
+
+  // 模式切走（off / ballOnly）时收起已打开的面板与二级弹窗
+  useEffect(() => {
+    if (faMode !== 'full') {
+      setMenuOpen(false);
+      setSheet(null);
+    }
+  }, [faMode]);
 
   const openTool = (k: 'quickops' | 'music' | 'prompts') => {
     setMenuOpen(false);
@@ -770,6 +782,8 @@ export default function AssistiveTools() {
    *  压在面板右缘上（球 z-10 > 面板 z-5）挡按钮/挡点击；现取皮肤真实包围盒做间隙，
    *  面板与立绘零重叠（头顶台词气泡也顺带永不入面板）；其余上下/翻侧逻辑不变 */
   const toggleMenu = () => {
+    // v4.9.57 只显示悬浮球模式：点按不弹面板（球只做桌宠互动，别把面板弹出来）
+    if (faMode !== 'full') return;
     if (menuOpen) {
       setMenuOpen(false);
       return;

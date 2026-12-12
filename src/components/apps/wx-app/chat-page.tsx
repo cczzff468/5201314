@@ -6,6 +6,9 @@ import { Fragment, useLayoutEffect, useCallback, useEffect, useMemo, useRef, use
 import { BellOff, Check, CirclePlus, Forward, Mic, PictureInPicture2, Search, Smile, Star, Trash2, X, ChevronLeft, ArrowUp } from 'lucide-react';
 import { addFavorite, isMsgFavorited, unfavoriteMsg, type MsgFavorite } from '@/lib/msg-favorites';
 import { useSettings, useUI } from '@/lib/ios/store';
+// v4.9.57 游戏邀请卡（AI 好友入座回执 + 自动邀请斗地主；点卡片进房间）
+import { listenLocalGameCard, maybeDdzAutoInvite, openDdzInviteCard, type LocalGameCardData } from '@/lib/games/game-invite';
+import { onlineApi } from '@/lib/online/api';
 // v1.9.12 聊天滚动重做（全端共享）：进入即到底/发送必到底/贴底跟随/看历史时「有新消息」轻提示
 import { ChatNewMsgPill, useChatAutoScroll } from '@/hooks/use-chat-autoscroll';
 import { pushChatNotification, notifyPreviewText } from '@/lib/ios/island-notify';
@@ -410,6 +413,39 @@ export function ChatPage({
     }
     jumpToMusicPlayer();
   };
+  // v4.9.57 游戏邀请卡点击：联机镜像卡（oidGameRoomId）= 接受邀请并直进房间；
+  // 本地 AI 卡（gamecard）= 自动邀请卡现建房拉上该 AI / 真实房间卡直接回房
+  const [gameCardBusy, setGameCardBusy] = useState(false);
+  const onGameCard = (m: WxMsg) => {
+    if (gameCardBusy) return;
+    if (m.oidGameRoomId) {
+      setGameCardBusy(true);
+      void onlineApi.gameAccept(m.oidGameRoomId)
+        .then((r) => {
+          if (r.room) useOnline.getState().setGameRoom(r.room);
+          useUI.getState().switchToApp(m.oidGameKind === 'ddz' ? 'ddz' : 'jumpjump');
+        })
+        .catch((e: Error) => onToast(String((e as Error)?.message || '进入房间失败')))
+        .finally(() => setGameCardBusy(false));
+      return;
+    }
+    if (m.gamecard) {
+      setGameCardBusy(true);
+      void openDdzInviteCard(m.gamecard, {
+        onToast: (t) => onToast(t),
+        onBusy: setGameCardBusy,
+      });
+    }
+  };
+  // v4.9.57 本地游戏卡监听：game-invite 直写盘可能被本页防抖落盘覆盖——正开着会话时
+  // 由事件把卡片接进会话内存态（自动持久化 + 未读气泡立即出现）
+  useEffect(
+    () => listenLocalGameCard('wx', peer.id, (cardMsg) => {
+      const msg = cardMsg as unknown as WxMsg;
+      wxSessionMsgs.commit(peer.id, (prev) => (prev.some((x) => x.id === msg.id) ? prev : [...prev, msg]));
+    }),
+    [peer.id],
+  );
   // 40-b 跨 App 环境感知：会话打开即预热（其他三个 App 最近原始消息 + 共同群近况），
   // 每轮 AI 回合开头再异步刷新一次；回合内同步读最近一次构建结果（systemFull 拼装是同步的）——
   // 首轮流通常发生在打开会话数秒后，预热必已就绪；空结果时对应块不注入，不阻断发送
@@ -3248,6 +3284,17 @@ export function ChatPage({
                 { user: owner || me.realName || me.name, peer: peerReal || displayNameOf(peer) || peer.name }
               )
             );
+          // v4.9.57 机主令「ai好友可以根据人设记忆上下文来自动邀请我斗地主」：AI 回合
+          // 投递完成后按触发规则（聊到斗地主/记忆里打过牌+喊无聊/平时低概率+冷却）落一张
+          // 邀请卡到本会话；联机会话（on:）不走本地 AI 回合管线，这里双保险拦一下
+          if (!peer.id.startsWith('on:')) {
+            try {
+              const recent = loadMsgs(peer.id).slice(-10).filter((x) => !x.error && !x.recalled);
+              const userText = [...recent].reverse().find((x) => x.role === 'me')?.content ?? '';
+              const aiText = recent.filter((x) => x.role === 'peer').slice(-3).map((x) => x.content).join(' ');
+              if (userText) void maybeDdzAutoInvite('wx', peer.id, { aiName: peer.name, userText, aiText });
+            } catch { /* 静默：邀请是彩蛋 */ }
+          }
           // 单聊红包/转账 24h 过期清算（每轮 AI 回合结算后触发二）：全部消息投递完再扫，
           // 覆盖「聊天页一直开着、卡片跨天悬挂」的场景；命中本会话则把落盘变更合并进本地
           void wxExpireStalePeerCards().then((changed) => {
@@ -5409,6 +5456,23 @@ export function ChatPage({
                     autoPlay={m.song.autoPlay}
                     time={m.time}
                   />
+                </div>
+              ) : m.kind === 'gamecard' && (m.gamecard || m.oidGameRoomId) ? (
+                /* v4.9.57 游戏邀请卡（AI 入座回执/自动邀请/联机镜像）：点卡片 → 接受邀请或
+                   现建房拉上该 AI，直达斗地主房间大厅（onGameCard；行容器自带长按菜单） */
+                <div {...bubblePress} className="max-w-[240px]" onClickCapture={(e: React.MouseEvent) => { e.stopPropagation(); onGameCard(m); }}>
+                  <div className={`overflow-hidden rounded-2xl bg-gradient-to-br from-[#4E8CF5] to-[#3B6FD4] text-white shadow-sm ${m.role === 'me' ? 'rounded-tr-md' : 'rounded-tl-md'}`}>
+                    <div className="flex items-center gap-2.5 px-3 py-3">
+                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/25 text-xl">♠</div>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[14px] font-semibold">{(m.gamecard?.gameKind ?? m.oidGameKind) === 'ddz' ? '斗地主' : '跳一跳'}邀请</div>
+                        <div className="truncate text-[11px] text-white/85">
+                          {m.gamecard?.note || m.content.replace(/^\[.*?邀请\]\s*/, '') || '点这张卡直接进房间'}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="border-t border-white/25 bg-white/10 px-3 py-1.5 text-center text-[11px] font-medium">点击进入房间</div>
+                  </div>
                 </div>
               ) : m.kind === 'redpacket' && m.rp ? (
                 <RpBubble

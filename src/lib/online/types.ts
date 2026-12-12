@@ -174,7 +174,9 @@ export type OnlineMsgKind =
   /** v138：位置分享（静态位置卡 + 实时位置上报；收发双方点开看地图） */
   | 'location'
   /** v138：通话记录卡（服务端 finalizeCall 生成；点按重拨） */
-  | 'callcard';
+  | 'callcard'
+  /** v4.9.57：游戏邀请卡（斗地主/跳一跳；点卡片 → 接受并直接进房间界面） */
+  | 'gamecard';
 
 export interface OnlineMsg {
   id: string;
@@ -187,6 +189,9 @@ export interface OnlineMsg {
   kind: OnlineMsgKind;
   content: string;
   payload: Record<string, unknown> & {
+    /** v4.9.57 游戏邀请卡：gameKind/roomNo（roomId 已在下方 listeninvite 段定义；点卡片 → 接受邀请并进房间） */
+    gameKind?: 'ddz' | 'jumpjump';
+    roomNo?: string;
     /** image */
     img?: string;
     /** voice（v136 批次二）：语音 data URL（audio/webm|mp4|mpeg）+ 时长秒 */

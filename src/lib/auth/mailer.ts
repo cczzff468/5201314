@@ -114,3 +114,25 @@ export async function sendCodeOrDev(
   await sendVerifyCodeEmail(email, code, purpose);
   return { dev: false };
 }
+
+// ---------------- v4.9.57 构建修复：admin/smtp 路由引用的导出补齐 ----------------
+// 该路由（超管 › 邮箱发信）按「多服务商配置版」mailer 编写，而 v4.9.31 起 mailer 收口为
+// 内置 QQ 通道（配置页已删）。补齐缺失导出让构建通过并保留「测试发信」能力；
+// invalidateSmtpConfigCache 在内置通道下只需清掉 transporter 缓存。
+
+/** 清掉 transporter 缓存（配置变更后调用；内置通道下无应用内配置可失效） */
+export function invalidateSmtpConfigCache(): void {
+  cached = null;
+  cachedFor = '';
+}
+
+/** 发一封测试信（超管 › 邮箱发信 › 测试按钮） */
+export async function sendTestEmail(cfg: SmtpConfig, to: string): Promise<void> {
+  const transporter = getTransporter(cfg);
+  await transporter.sendMail({
+    from: `"Cove 星港" <${cfg.user}>`,
+    to,
+    subject: '【Cove 星际通讯】发信测试',
+    text: ['你好，星际旅行者：', '', '这是一封测试邮件——你配置的邮箱发信通道工作正常。', '', '—— Cove 星港自动信使'].join('\n'),
+  });
+}
