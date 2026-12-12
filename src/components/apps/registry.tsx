@@ -575,6 +575,10 @@ const APP_DEFS: AppDef[] = [
     image: '/icons/ddz.png',
     glyph: <Spade className={GLYPH_CLASS} strokeWidth={GLYPH_STROKE} />,
     component: DouDizhuApp,
+    // v4.9.56 机主令「系统状态栏那里背景一片空白，没有沉浸式」：APK 里内容层顶部内缩归零——
+    // 大海蓝桌面从物理屏顶 y=0 铺起（状态栏条带不再是白带）；首页/大厅自带 pt-[54~64px]
+    // 避让，牌桌左列留白也在安全区外。与拾光小屋/阅读同款口径。
+    fullBleedTop: true,
   },
 ];
 
