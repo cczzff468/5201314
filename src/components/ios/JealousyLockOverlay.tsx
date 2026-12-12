@@ -15,7 +15,7 @@
  * - 头像联动：顶部圆形头像动态读取当前聊天对象（contactId 精确命中 > 角色名模糊匹配，
  *   均无时回退角色名首字），绝不写死；
  * - 【去哄哄 TA】在【强制解锁】上方：跳到该联系人所在 App 的聊天界面
- *   （微信锁的→微信聊天页，QQ 锁的→QQ 聊天页，信息锁的→信息聊天页）；
+ *   （微信锁的→微信聊天页；QQ 时代旧锁与信息锁统一→信息聊天页）；
  * - 【强制解锁】直接发指令解开（真机冻结同步 pm unsuspend），并在聊天里弹一条
  *   系统提示「你强制解开了[软件名]」让 AI 知道（补写事件记忆，AI 下轮能自然提起）；
  * - 布局：锁定理由去掉圆角边框、紧跟「冻结了」下方；「应用已被冻结·图标变灰·由×管理」
@@ -295,7 +295,7 @@ export default function JealousyLockOverlay() {
       markJealousyOverlayShown();
       clearWebLockOverlayPending();
       setVisible(false);
-      // v2.2 需求二.2：跳到锁定者所在 App 的聊天界面（微信→wechat / QQ→qq / 信息→chat）
+      // v2.2 需求二.2：跳到锁定者所在 App 的聊天界面（微信→wechat；信息/旧 QQ 锁→chat 信息兜底）
       const targetApp: AppId = lock.app === 'wx' ? 'wechat' : 'chat';
       try {
         useUI.getState().openApp(targetApp);

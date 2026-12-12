@@ -20,11 +20,11 @@ import { repairLegacyMomentData, repairMomentIdentityData, runMomentsTick, strip
 const TICK_MS = 2000;
 const CONTACTS_REFRESH_MS = 60_000;
 
-/** 登录会话 → 机主展示名（与微信/QQ App 内 me.name 同源；未登录返回空串跳过该平台）。
+/** 登录会话 → 机主展示名（与微信 App 内 me.name 同源；未登录返回空串跳过该平台）。
  *  A2 账号盲区修复：会话键经 accLs 账号作用域读取（此前裸键 wx-session-user-id 恒存最后一次
  *  大号会话——小号激活时调度器拿大号名/空：AI 自动评论用大号身份称呼小号用户、小号朋友圈
- *  自动互动全停；accLs 大号返回原键，存量行为无缝兼容） */
-function sessionName(contacts: ContactRecord[], app: 'wx' | 'qq'): string {
+ *  自动互动全停；accLs 大号返回原键，存量行为无缝兼容。QQ 平台已随 QQ App 下线，只服务微信） */
+function sessionName(contacts: ContactRecord[], app: 'wx'): string {
   try {
     const lsKey = accLs(`${app}-session-user-id`, app);
     const id = window.localStorage.getItem(lsKey);

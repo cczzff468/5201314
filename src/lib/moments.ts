@@ -649,9 +649,9 @@ function saveNotices(platform: MomentPlatform, list: MomentNotice[]): void {
 
 /** 追加一条互动消息（引擎在角色点赞/评论/回复/转发用户相关内容时调用；未读，置顶） */
 function pushMomentNotice(platform: MomentPlatform, n: Omit<MomentNotice, 'id' | 'platform' | 'createdAt' | 'read'>): void {
-  // 互动提示音（设置 › 通知可配）：朋友圈(wx)→moments，QQ空间(qq)→qzone；
+  // 互动提示音（设置 › 通知可配）：朋友圈互动 → moments（QQ 空间 qzone 类已随 QQ App 下线）；
   // 静音/免打扰由 playNotifySound 内部闸门判定，收件箱记录照常落
-  playNotifySound(platform === 'wx' ? 'moments' : 'qzone');
+  playNotifySound('moments');
   const list = loadNoticesSafe(platform);
   const next: MomentNotice = { ...n, id: uid(), platform, createdAt: Date.now(), read: false };
   saveNotices(platform, [next, ...(list ?? [])]);
