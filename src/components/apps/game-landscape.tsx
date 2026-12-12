@@ -18,6 +18,9 @@ import { Smartphone } from 'lucide-react';
 /**
  * 横屏舞台：children 按横屏（宽 > 高）排版；竖屏容器时整体旋转 90° 铺满。
  * 右上角短暂显示「已切换横屏」提示后淡出。
+ * v4.9.55 根修「手机转横牌桌变黑/跳变」：测量改用 offsetWidth/offsetHeight（本地布局尺寸，
+ * 不受祖先 transform 影响）——旧版 getBoundingClientRect 会把 PhoneRotBox 给机身施加的
+ * ±90° 旋转算进来（宽高互换），手机一转横舞台误判「容器横屏」撤掉旋转，牌桌被挤坏。
  */
 export function LandscapeStage({ children, hint = '已切换横屏对局' }: { children: ReactNode; hint?: string }) {
   const wrapRef = useRef<HTMLDivElement | null>(null);
@@ -29,8 +32,8 @@ export function LandscapeStage({ children, hint = '已切换横屏对局' }: { c
     const el = wrapRef.current;
     if (!el) return;
     const measure = (): void => {
-      const r = el.getBoundingClientRect();
-      setSize({ w: Math.round(r.width), h: Math.round(r.height) });
+      // 本地布局尺寸：不受 PhoneRotBox 机身旋转 transform 影响（见文件头注释）
+      setSize({ w: el.offsetWidth, h: el.offsetHeight });
     };
     measure();
     const ro = new ResizeObserver(measure);
