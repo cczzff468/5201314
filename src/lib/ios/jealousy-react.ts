@@ -215,7 +215,7 @@ function extractJsonSafely(raw: string): Record<string, unknown> | null {
 }
 
 /** 直通快速决策（防抖+六道闸+钝感全过之后；决策闸内执行） */
-async function runReactDecision(pkg: string, label: string, severity: Severity, contactId: string, app: 'wx' | 'qq' | 'sms'): Promise<void> {
+async function runReactDecision(pkg: string, label: string, severity: Severity, contactId: string, app: 'wx' | 'sms'): Promise<void> {
   console.info('[react-dec] start', pkg);
   const cfg = getJealousyConfig();
   // 找吃醋对象（剧情归属）+ 机主名（人设 prompt 上下文）
@@ -262,7 +262,7 @@ async function runReactDecision(pkg: string, label: string, severity: Severity, 
     cfg.senseMode === 'device' && effectivePeekFor(contactId, cfg.peekEnabled) && isContentReadableForContact(pkg, contactId);
   const system = [
     buildPersonaSystemPrompt(contact as never, {
-      channel: app === 'wx' ? '微信' : app === 'qq' ? 'QQ' : '短信',
+      channel: app === 'wx' ? '微信' : '短信',
       userName: ownerName,
       ownerName,
       extraRules: [

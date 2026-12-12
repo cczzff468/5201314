@@ -2024,9 +2024,9 @@ export async function execWebTool(name: string, args: Record<string, unknown>): 
     }
     case 'sendImMessage': {
       // v2.5.0：解析中文通道名 → 通道 kind；不在/失败如实告知（AI 自己决定换通道）。
-      // v2.5.8 删企微：只剩微信/QQ 两通道，「企」也归到默认微信（企微功能已删）
+      // 通道只剩微信（QQ 通道已下线）
       const chRaw = S(args.channel) || '微信';
-      const kind: ImChannelKind = /qq/i.test(chRaw) ? 'qq' : 'weixin';
+      const kind: ImChannelKind = 'weixin';
       const to = S(args.to) || undefined;
       const r = await imChannelSend(kind, S(args.text), to);
       if (r.ok)
@@ -2038,13 +2038,13 @@ export async function execWebTool(name: string, args: Record<string, unknown>): 
     case 'getImChannelsStatus': {
       const all = await fetchAllImChannels();
       const lines: string[] = [];
-      for (const kind of ['weixin', 'qq'] as ImChannelKind[]) {
+      for (const kind of ['weixin'] as ImChannelKind[]) {
         const st = all[kind];
         if (!st) {
           lines.push(`${IM_CHANNELS[kind].label}：服务未启动`);
           continue;
         }
-        const online = kind === 'qq' ? st.running && st.gatewayReady : st.running;
+        const online = st.running;
         lines.push(
           `${IM_CHANNELS[kind].label}：${online ? '在线' : '未接入/未连接'}（自动回复常开），已回 ${st.replied} 条` +
             (st.lastError ? `（${st.lastError.slice(0, 60)}）` : ''),

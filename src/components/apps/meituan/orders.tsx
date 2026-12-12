@@ -824,9 +824,10 @@ export function OrderDetailPage({
   const [infoOpen, setInfoOpen] = useState(false);
   const [trackOpen, setTrackOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
-  // 订单分享：一步式联系人弹层（联机真人 + 微信/QQ 好友合并；机主令「不需要选择QQ微信了，只显示联系人」）
-  const [shareOpen, setShareOpen] = useState(false);
-  const [sharePick, setSharePick] = useState<{ id: string; plat: 'wx' | 'qq' | null } | null>(null);
+  // 分享面板：plat → contact → 发送动态卡片进好友聊天
+  const [shareStep, setShareStep] = useState<'plat' | 'contact' | null>(null);
+  const [sharePlat, setSharePlat] = useState<'wx' | 'qq' | null>(null);
+  const [shareContact, setShareContact] = useState<string | null>(null);
   const [shareSending, setShareSending] = useState(false);
   const order = mtGetOrder(uid, orderId);
   if (!order) {
@@ -916,13 +917,13 @@ export function OrderDetailPage({
   };
 
   /** 发送订单分享：动态卡片进好友聊天（买的什么/金额/五段状态/骑手名实时同步）
-   *  联机好友：订单快照以 sharecard 发给真人（对方聊天里出现美团订单卡） */
+   *  v144 联机好友：订单快照以 sharecard 发给真人（对方聊天里出现美团订单卡） */
   const sendShare = async () => {
-    if (!sharePick || shareSending) return;
+    if (!sharePlat || !shareContact || shareSending) return;
     setShareSending(true);
-    // 联机行以 on: 前缀混进联系人列表；此处按前缀路由
-    if (sharePick.id.startsWith('on:')) {
-      const peerId = sharePick.id.slice(3);
+    // v146 联机行以 on: 前缀混进微信/QQ 列表（不再单独联机入口）；此处按前缀路由
+    if (shareContact.startsWith('on:')) {
+      const peerId = shareContact.slice(3);
       const f = useOnline.getState().friends.find((x) => x.userId === peerId);
       try {
         await onlineApi.send({
@@ -938,8 +939,7 @@ export function OrderDetailPage({
           },
         });
         setShareSending(false);
-        setShareOpen(false);
-        setSharePick(null);
+        setShareStep(null);
         onToast(`订单已分享给${f?.nickname ?? '好友'}（联机）`);
       } catch (e) {
         setShareSending(false);
@@ -947,16 +947,14 @@ export function OrderDetailPage({
       }
       return;
     }
-    if (!sharePick.plat) return;
     await new Promise((r) => setTimeout(r, 650));
-    const res = await mtCreateOrderShare({ order, idp: sharePick.plat, contactId: sharePick.id, fromName: session.name });
+    const res = await mtCreateOrderShare({ order, idp: sharePlat, contactId: shareContact, fromName: session.name });
     setShareSending(false);
     if (!res.ok) {
       onToast(res.error);
       return;
     }
-    setShareOpen(false);
-    setSharePick(null);
+    setShareStep(null);
     onToast(`订单动态已分享给${res.share.contactName}`);
   };
 
@@ -966,10 +964,7 @@ export function OrderDetailPage({
       type="button"
       aria-label="分享"
       data-testid="order-share-btn"
-      onClick={() => {
-        setSharePick(null);
-        setShareOpen(true);
-      }}
+      onClick={() => setShareStep('plat')}
       className="grid h-9 w-9 place-items-center rounded-full bg-gradient-to-br from-[#FFD100] to-[#FFB800] shadow-[0_2px_8px_rgba(255,180,0,0.45)] active:opacity-80"
     >
       <MtShareGlyph className="h-[18px] w-[18px] text-white" />
@@ -1620,18 +1615,21 @@ export function OrderDetailPage({
         )}
       </AnimatePresence>
 
-      {/* 订单分享弹层（一步式联系人列表；动态订单卡片进好友聊天） */}
+      {/* 订单分享弹层（动态订单卡片进好友聊天） */}
       <AnimatePresence>
-        {shareOpen && (
+        {shareStep && (
           <ShareSheet
-            open={shareOpen}
-            contactId={sharePick?.id ?? null}
+            step={shareStep}
+            plat={sharePlat}
+            contactId={shareContact}
             sending={shareSending}
-            onPickContact={(id, plat) => setSharePick({ id, plat })}
-            onClose={() => {
-              setShareOpen(false);
-              setSharePick(null);
+            onPickPlat={(v) => {
+              setSharePlat(v);
+              if (shareStep === 'plat') setShareStep('contact');
             }}
+            onPickContact={(id) => setShareContact(id)}
+            onBack={() => setShareStep('plat')}
+            onClose={() => setShareStep(null)}
             onSend={() => void sendShare()}
           />
         )}

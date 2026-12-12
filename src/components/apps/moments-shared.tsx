@@ -502,7 +502,7 @@ function noticeMatchTab(n: MomentNotice, tab: QqNoticeTab): boolean {
 /**
  * 互动消息页（双平台共用，variant 由 platform 决定）：
  * - wx「与我的互动消息」：谁赞了我（心形）/ 谁评论了我 / 回复了我；点行内展开回复框，点击可回复评论；
- * - qq「空间消息」：分类 tab（全部/赞和推/评论和@/转发/官方/其他）+ 每条含头像/昵称/时间/内容/原动态摘要 + 回复入口（输入框常驻）。
+ * - QQ「空间消息」已随 QQ App 下线（MomentPlatform 现仅 'wx'；非 wx 样式分支不可达，留作历史参照）。
  * 回复提交走 onReply（宿主接引擎 addUserMomentComment，AI 会自动再回复）。
  */
 export function MomentInteractionsPage({
@@ -630,7 +630,7 @@ export function MomentInteractionsPage({
     );
   };
 
-  /** 回复输入区（qq 常驻；wx 点行展开） */
+  /** 回复输入区（wx 点行展开；qq 常驻形态已随 QQ App 下线不可达） */
   const renderReplyBox = (n: MomentNotice) => {
     if (!replyable(n)) return null;
     if (isWx && replyFor !== n.id) return null;

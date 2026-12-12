@@ -46,7 +46,7 @@ import { useIncomingCall } from '@/lib/ios/incoming-call';
 import { useOnlineCall } from '@/lib/online/call';
 import { selectResolvedTheme, useSettings, useSystemDark, useUI } from '@/lib/ios/store';
 
-const APP_NAME: Record<NotifyApp, string> = { wechat: '微信', qq: 'QQ', chat: '信息', meituan: '美团', taobao: '淘宝', music: '音乐', forum: 'X论坛', notes: '备忘录', clock: '时钟', weather: '天气' };
+const APP_NAME: Record<NotifyApp, string> = { wechat: '微信', chat: '信息', meituan: '美团', taobao: '淘宝', music: '音乐', forum: 'X论坛', notes: '备忘录', clock: '时钟', weather: '天气' };
 
 /** 展开姿态：宽高自适应内容（framer 会测 auto 尺寸做补间） */
 const EXPANDED = { width: 'auto', height: 'auto', borderRadius: 24 } as const;
@@ -79,10 +79,9 @@ function useIncomingCallPresenting(): boolean {
   const onlineRing = useOnlineCall((s) => s.call?.phase === 'ringing-in');
   if (call?.source === 'phone') return true;
   if (onlineRing) return true;
-  // 微信/QQ 来电同口径：页内引擎响铃阶段暂缓通知展示（L10 补 'qq'——快照类型联合未列该值，
-  // 运行时由 qq.tsx 触发处写入，字符串宽化比对与 IncomingCallLayer 同口径）
+  // 微信来电同口径：页内引擎响铃阶段暂缓通知展示
   const source = (call?.source ?? '') as string;
-  if (source === 'wx' || source === 'qq') return enginePhase === 'incoming';
+  if (source === 'wx') return enginePhase === 'incoming';
   return false;
 }
 

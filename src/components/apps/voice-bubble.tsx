@@ -1,7 +1,7 @@
 'use client';
 
 /**
- * 语音消息气泡（微信 / QQ / 信息 / 两端群聊共用）：
+ * 语音消息气泡（微信 / 信息 / 两端群聊共用）：
  * - 微信（theme='wx'）：**1:1 复刻真机微信语音气泡**（用户指定参数，第 19 轮）：
  *   ① 高度固定 42px；② 宽度按公式 width = 65 + 时长 × 2.25（1s≈67px、60s 封顶 200px）；
  *   ③ 圆角 4px（微信气泡微圆角，非大圆角）；④ 尾巴用 CSS 伪元素 ::before 绘制
@@ -15,10 +15,10 @@
  *   ⑦ 时长 13px 黑色（第九轮：跟随气泡文字色，浅色模式纯黑），只显示数字 + ″（如 2″）；⑧ 颜色：对方 #FFFFFF / 我方 #95EC69，
  *   文字与图标 #000（深色模式保留既有暗色映射）。点击气泡任意处播放/暂停
  *   （全局单例：新播自动停旧，也停 TTS 朗读）
- * - QQ / 信息：圆形播放钮（**三角/暂停图标，与 QQ 一致**）+ **随宽度伸缩的录音波形条**
+ * - 信息：圆形播放钮（三角/暂停图标）+ **随宽度伸缩的录音波形条**
  *   （voice.wave，播放中按进度逐根点亮，播放完成恢复默认）+ **固定在气泡右侧的时长**；
  *   宽度 = 60 基础 + 时长 × 3px/秒（1s→63px、60s→240px 封顶）
- * - 圆角与各端文本气泡同规格（微信 4px / QQ 12px / 信息 18px）
+ * - 圆角与各端文本气泡同规格（微信 4px / 信息 18px；QQ 12px 已随 QQ App 下线）
  * - 转文字结果（stt='done'）以**白色圆角小面板**显示在气泡下方（微信原生同款：浅色
  *   bg-white / 深色 #2C2C2C，三端通用，紧贴气泡下方 5px）；stt='pending' 显示「转文字中…」
  * - 长按菜单由外层 {...bubblePress} 提供，组件本身只处理点击播放
@@ -36,7 +36,7 @@ export interface VoiceMsgData {
   url: string;
   /** 秒（≥1） */
   duration: number;
-  /** 静态波形（0~1，约 20 根；录音时真实振幅采样）。微信端不展示波形（真机无波形），仅 QQ/信息气泡使用 */
+  /** 静态波形（0~1，约 20 根；录音时真实振幅采样）。微信端不展示波形（真机无波形），仅信息气泡使用 */
   wave: number[];
   /** 仿真朗读原文（文字转语音消息/AI 静音语音条）。点击气泡：我方消息（无 contactId）走静音
    *  进度动画；AI 语音消息（带 contactId）按角色音色实时朗读真实出声（Task 33）；仅历史存量
@@ -54,7 +54,7 @@ export interface VoiceMsgData {
   stt?: 'pending' | 'done' | 'failed';
 }
 
-export type VoiceBubbleTheme = 'wx' | 'qq' | 'im';
+export type VoiceBubbleTheme = 'wx' | 'im';
 
 /** 各端配色（own = 我方绿/蓝气泡；peer = 对方白/灰气泡）；dark = 我方为彩色/深底（白色钮与图标） */
 const THEME: Record<VoiceBubbleTheme, { own: string; peer: string; dark: boolean; ownTranscript: string; peerTranscript: string }> = {
@@ -63,16 +63,9 @@ const THEME: Record<VoiceBubbleTheme, { own: string; peer: string; dark: boolean
     own: 'bg-[#95EC69] text-black dark:bg-[#3EB575] dark:text-black/85',
     peer: 'bg-white text-black dark:bg-[#1E1E1E] dark:text-white/90',
     dark: false,
-    // 转文字白面板文字色（v2.7 小面板档：微信不再用「近黑大字」对比度，与 QQ/信息同档），三端一致
+    // 转文字白面板文字色（v2.7 小面板档：微信不再用「近黑大字」对比度，与信息同档）
     ownTranscript: 'text-black/[0.82] dark:text-white/85',
     peerTranscript: 'text-black/[0.82] dark:text-white/85',
-  },
-  qq: {
-    own: 'text-white',
-    peer: 'bg-white text-[#1F2329] dark:bg-[#2A2C31] dark:text-white',
-    dark: true,
-    ownTranscript: 'text-black/70 dark:text-white/80',
-    peerTranscript: 'text-black/70 dark:text-white/80',
   },
   im: {
     own: 'text-white',
@@ -205,7 +198,7 @@ export function VoiceMsgBubble({
   decorated?: boolean;
   /** 隐藏尾巴（第十八轮：毛玻璃/液态胶囊无尾巴；仅微信端有原生尾巴可隐藏） */
   hideTail?: boolean;
-  /** QQ/信息 我方气泡的底色等自定义样式（由调用方传 backgroundColor） */
+  /** QQ/信息 我方气泡的底色等自定义样式（由调用方传 backgroundColor；QQ 端已下线，现为信息端） */
   style?: React.CSSProperties;
   /** 气泡装扮宿主 App（第四十二轮：转文字面板跟随气泡装扮——传入即启用；与气泡同语言染色/玻璃） */
   decorApp?: BubbleAppId;
@@ -223,41 +216,37 @@ export function VoiceMsgBubble({
   const isActive = activeId === msgId;
   const isPlaying = isActive && playing;
   const label = voiceDurationLabel(voice.duration);
-  /** 气泡宽度随时长动态变化：微信 65 + 2.25px/秒封顶 200（用户指定公式）；QQ/信息 60 基础 + 3px/秒封顶 240 */
+  /** 气泡宽度随时长动态变化：微信 65 + 2.25px/秒封顶 200（用户指定公式）；信息 60 基础 + 3px/秒封顶 240 */
   const width = isWx ? wxBubbleWidth(voice.duration) : bubbleWidth(voice.duration);
-  /** 波形条数随宽度伸缩（仅 QQ/信息端有波形） */
+  /** 波形条数随宽度伸缩（仅信息端有波形） */
   const bars = isWx ? 0 : barCountFor(bubbleWidth(voice.duration), label);
   /** 播放钮配色：装扮接管时用 currentColor 半透明底适配任意气泡色；
-   *  原生：信息对方品牌蓝；QQ 对方蓝、我方半透明白（微信端不渲染播放钮） */
+   *  原生：信息对方品牌蓝、我方半透明白（微信端不渲染播放钮） */
   const circleCls = decorated
     ? 'bg-black/[0.12] text-current'
     : mine
       ? 'bg-white/25 text-white'
-      : theme === 'im'
-        ? 'bg-[#007AFF] text-white'
-        : 'bg-[#0099FF] text-white';
+      : 'bg-[#007AFF] text-white';
 
-  /** 圆角：微信 4px（用户指定微圆角）；QQ 12px；信息 18px。微信尾巴由 ::before 伪元素绘制（globals.css）。
+  /** 圆角：微信 4px（用户指定微圆角）；信息 18px。微信尾巴由 ::before 伪元素绘制（globals.css）。
    *  装扮接管（第十八轮）：微信语音气泡跟随装扮 —— 纯色/七彩保留原生尾巴（随 inline
    *  backgroundColor 经 background-color:inherit 自动同色），毛玻璃/液态胶囊隐藏尾巴。
-   *  第六十四轮（用户指定「语音气泡也跟随气泡样式颜色变化」）：QQ/信息端装扮时同样
-   *  剥离原生配色类（bg-white / dark:bg-[#2A2C31]）——底色/文字色全部交给装扮
-   *  （inline backgroundColor 或 .bub-retro-qq 渐变类 / .bub-frosted / .bub-liquid）。
+   *  第六十四轮（用户指定「语音气泡也跟随气泡样式颜色变化」）：信息端装扮时同样
+   *  剥离原生配色类（bg-white）——底色/文字色全部交给装扮
+   *  （inline backgroundColor 或 .bub-frosted / .bub-liquid）。
    *  关键动机：古早/液态主题的铭件接管 CSS（[data-rt-theme] .bg-white 等）带 !important，
    *  会盖掉对方语音气泡的装扮 inline 色（我方语音泡无 bg 类不受影响）——剥类后不再冲突 */
-  /** 第六十九轮：默认（无装扮）语音泡挂语义锚点类（wx-bub-mine/theirs、qq-bub-mine/theirs）——
+  /** 第六十九轮：默认（无装扮）语音泡挂语义锚点类（wx-bub-mine/theirs）——
    *  聊天作用域的示例主题 CSS 靠它们把语音泡和文字泡一起整套换色（装扮泡/信息 App 不受影响） */
-  const anchor = decorated || theme === 'im' ? '' : ` ${isWx ? 'wx' : 'qq'}-bub-${mine ? 'mine' : 'theirs'}`;
-  /* v2.4.49：bubbleClassName 携带底色类时（微信/QQ iOS 主题传 ios-bub-*）同样剥离原生
+  const anchor = decorated || theme === 'im' ? '' : ` wx-bub-${mine ? 'mine' : 'theirs'}`;
+  /* v2.4.49：bubbleClassName 携带底色类时（微信 iOS 主题传 ios-bub-*）同样剥离原生
    * 配色类——液态/装扮主题作用域的 [data-liquid-theme] .bg-white 带 !important
    * 会盖掉 .ios-bub-theirs（机主截图「对方语音气泡米白色不标准」的根因） */
   const nativeColor = decorated || bubbleClassName ? '' : mine ? t.own : t.peer;
   const bubbleCls = isWx
     ? /* v3.5：尾巴侧顶角收 1px（旗帜尾巴顶边与气泡顶齐平无缝，与文本气泡同款） */
       `wx-voice-bubble relative h-[42px] rounded-[4px] px-3 ${hideTail ? '' : mine ? 'wx-voice-tail-right' : 'wx-voice-tail-left'} ${nativeColor}${isPlaying ? ' wx-voice-playing' : ''}${anchor}`
-    : theme === 'im'
-      ? `rounded-[18px] ${decorated || bubbleClassName ? '' : mine ? 'text-white' : t.peer}`
-      : `rounded-[12px] ${nativeColor}${anchor}`;
+    : `rounded-[18px] ${decorated || bubbleClassName ? '' : mine ? 'text-white' : t.peer}`;
 
   /** 胶囊装扮（毛玻璃/液态，第十八轮终版）：上下收窄（用户指定「上下变小一点」）——
    *  文本气泡由 bubbleVisual 直接压上下 padding；语音气泡高度固定（微信 42 / QQ 40），

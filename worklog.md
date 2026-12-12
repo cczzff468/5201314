@@ -4,41 +4,6 @@
 
 ---
 
-Task ID: 156
-Agent: 主控 Agent（Z.ai Code）
-Task: v4.9.46 机主令三件：①全部分享/代付选人弹层一步化（「不需要选择QQ微信了，只显示联系人」）②斗地主全界面美化（参照欢乐斗地主截图：青蓝毛毡牌桌/金冠座位/倒计时/金色出牌钮/手牌大扇形 + 大厅/选人/邀请/聊天/结算全套）③QQ 真机接入+提示词+记忆链路恢复收尾（qq-app 模块/服务/API/cron/提示词条目/记忆兜底）
-
-Work Log:
-- 【分享弹层一步化（机主令「不需要选择QQ微信了，只显示联系人」）】六处两步选人弹层（第一步选微信/QQ → 第二步选好友）全部改为一步直接显示联系人列表：
-  - 美团 ShareSheet（meituan/shared.tsx 订单分享）：联机真人 + 微信/QQ 好友合并混排，行内渠道标签（微信/QQ/微信·QQ），选中行自带渠道（wx 优先）回调 onPickContact(id, plat)；orders.tsx 调用方状态机简化（shareStep/sharePlat → shareOpen/sharePick）。
-  - 美团 ProxySheet（meituan.tsx 找人代付）：同款一步化，QQ-only 好友走 qq 渠道（mtCreateProxyRequest 支持 wx|qq）。
-  - 淘宝 TbContactPickSheet（taobao.tsx 找人代付/订单分享/找人帮取共用）：props 从 step/plat/platHint/contactHint 改为 open/hint；PaySheet 与 TbShareOrderSheet 两处调用方同步改。
-  - 淘宝 TbResharePickSheet（tb-share-cards.tsx 代付再次分享）：同款一步化，sendReshare 按 pick.plat 走 tbReshareProxy。
-  - 情侣空间 ShareChannelPicker（couple-space/shared.tsx 情书/状态分享）：删「通过微信发送」单选步，选中行按好友标记自动定 CoupleChannel（wx 优先），onSend 接口不变（letters/more 四处调用零改动）。
-  - X论坛 ForumShareSheet（forum/share-sheet.tsx 帖子分享）：AI 好友（微信/QQ 合并）+ 联机真人混排一步列表，复制链接兜底保留；forum-share.ts 后端同步恢复 QQ 渠道（insertCard/ForumShareOpts/AiReplyOpts/deliverPeerMsgs 的 idp 扩为 'wx'|'qq'，QQ 走 qq-chat-msgs + qq 通知 + qqUnreads 角标）。
-  - 统一口径：好友过滤 isFriendIn(c,'wx')||isFriendIn(c,'qq')（kind!=='user'）；联机行 on: 前缀父层路由；同时是两平台好友显示「微信 · QQ」标签、发送默认 wx。
-- 【斗地主全界面美化（机主令「变成我发给你的，所有界面都美化，美观好看」——参照欢乐斗地主好友房截图）】ddz.tsx 视觉层整体重做，逻辑/状态机/AI 全部不动：
-  - 牌桌 TableView：绿毡改青蓝毛毡（radial 渐变 #3d8f96→#0f3a4a + 双向 45° 织纹 + 中心光晕 + 暗角 + 内嵌金线，去木质包边）；顶栏居中改「房间号标签 + 底牌区（翻开带金框）+ 底分/倍数金色徽章」；出牌按钮金渐变加宽、提示按钮蓝渐变、不叫/不出描边玻璃钮；手牌加大（70×50）选中上移 20px 金光描边。
-  - 座位 SeatBadge：头像金/银渐变双环（地主金环+皇冠徽章）、剩牌徽章改白卡描边样式（×N）、新增本局得分显示（正绿负红）与 20s 回合倒计时（≤5s 变红，我的回合同步显示）；右侧座位镜像布局（flex-row-reverse）。
-  - 牌面 CardFace：加粗点数/花色、大水印、王JOKER红黑；牌背 CardBack 改蓝金菱纹（渐变底+双 45° 花纹+金框+「斗」徽记）。
-  - 结算 ResultPanel：胜利金光渐变大字+顶部光晕、暗玻璃底、比分行、金色再来一局大按钮。
-  - 首页 DdzHome：欢乐斗地主大厅风（青蓝渐变底+金渐变标题+三张斜牌 logo）；战绩卡（胜/负/胜率）；单机入口金色大 CTA、多人房间绿卡、匹配蓝卡。
-  - 房间大厅 DdzLobby：圆桌座位图（上两座+桌心三张牌背+我的座位金环、空位虚线圆）；金色开局/添加AI 按钮、玻璃拟态成员卡。
-  - LocalPickSheet/InviteSheet：深青蓝玻璃底+金色主按钮+选中金环；聊天面板（GameChatPanel/ChatInputRow/单机内联面板）：暗色玻璃拟态融入牌桌，发送钮金色。
-  - 对局传参：roomLabel（联机=房间号后6位 / 单机=「单机对局」）、ended 时各座位显示本局得分。
-- 【QQ/提示词/记忆链路恢复收尾（机主令「接入真机QQ不要删除」延续）】上次会话恢复项最终复查全部自洽：
-  - 真机 QQ 接入：mini-services/im-qqbot-mcp（:3130 qqbot-mcp stdio 宿主，凭证 local-qq.json）+ 保活脚本恢复双通道 + /api/im-qqbot-mcp|qq-bind|qq-bot 三路由 + 设置›云端助手›QQ接入页（qq-app/connect.tsx 动态加载）+ supabase 云部署恢复 wx-assistant-qq 每分钟保活 cron。
-  - qq-app 模块（core/wallet/widgets）：被 qq-connect/run-package/im-channel-sync/taobao-pay 引用（QQ 消息存取/人设组装/AI 钱包依赖，非死代码）；registry importer 恢复（AppId Record 完整性）；主屏图标保持下线（v4.9.45 机主令，QQ 渠道消息由信息 App 承接）。
-  - 提示词：prompt-entries.ts QQ 条目（qq-rules 合并组 + chatRuleEntries('qq') 8 条）与设置›提示词库 QQ 入口恢复；prompts/qq-prompts.md 提示词全量提取文档。
-  - 记忆：memory.ts QQ 群聊兜底恢复（memRecentGroupConvo 支持 'qq'，memMostRecentApp 遍历 wx+qq）。
-- 【验证】tsc 全量错误=存量基线零新增（BOARD_BGS/STATUS_EXAM 等为 v4.9.45 存量）；eslint 九个改动文件零输出；next build 因沙箱内存限制被 Killed（环境限制，非代码问题，以 tsc/eslint 为准）。
-- [commit] feat(v4.9.46)
-
-Stage Summary:
-v4.9.46 三件全落地：六处分享/代付选人弹层一步化（联系人合并混排+渠道标签自动路由，forum-share 后端同步恢复 QQ 渠道投递）；斗地主全界面欢乐斗地主化（青蓝毛毡牌桌+金冠座位+回合倒计时+金色出牌钮+手牌大扇形，首页/大厅/选人/邀请/聊天/结算全套统一）；QQ 真机接入链路（服务/保活/API/云cron/接入页/qq-app 模块/提示词/记忆）恢复完整自洽。
-
----
-
 Task ID: 154
 Agent: 主控 Agent（Z.ai Code）
 Task: v4.9.31 机主令四件套：群聊长按菜单与普通联系人一致（置顶/不显示/删除，AI 群+联机群）+ 登录界面「名字变账号」两段文案删除 + 邀请码「显示可用却注册失败」排查加固 + 邮箱发信应用内配置（堵任何人改任何人的密码漏洞）；与并行会话 v152/v153 远程变基合并（本版顺延 4.9.31）
@@ -5490,6 +5455,3 @@ Task: 「和联机好友一起听，一刷新网页就进入一起听歌界面�
 - [验证] tsc --noEmit 零错误；eslint 0 错误（基线 1 条 next/no-css-tags 警告不变）；scripts/e2e-v4939.mjs 18 PASS / 0 FAIL（服务端：昵称槽位写入→搜索 wx/qq 双渠道带槽位、好友申请行带 wxNickname/qqNickname+displayAvatar、已读位上报→sync 带回 ≥ 上报时刻、一起听房间 createdAt 时长锚点可解析、A 建房 B 接受 A 退出全链路）；浏览器实测（登录 e2e 账号+API 建 active 一起听房间→reload）：刷新后停在主屏（music-player 计 0）不再强制进一起听界面✓；零 pageerror / 零 console error；测试数据全部清理（两账号及其联机数据删净，listenRoom 残留均为他人 expired/ended）。
 - 【联机存储 1000 人说明（机主令问）】当前 SQLite+Prisma 单文件本地库：注册/档案/消息/群/通话记录全部 IndexedDB 无上限（磁盘配额内），1000 注册用户量级完全够（消息表按 convKey 索引、快照列表只存末条预览）；无需引入任何外部服务或部署。若未来要多机部署/异地容灾，可平迁 Turso（SQLite 边缘托管，免费档 9GB）或 Cloudflare D1（免费 5GB）——schema 与 Prisma 均兼容，迁移成本为改 DATABASE_URL。
 - [commit] feat(v4.9.39)
-- 【斗地主+跳一跳全界面删除重制（机主令「界面不好看…全部删除重建，要美观好看；能横向屏吗，主动横向屏」）】参考 GitHub 高颜值开源实现重制两游戏全部界面：①新 game-landscape.tsx 横屏舞台——真机优先 requestFullscreen+screen.orientation.lock('landscape')，失败必达 CSS rotate(90°) 旋转铺满（iOS 也横），resize/orientationchange 自适应真横屏不双转，退出解锁恢复竖屏；两游戏对局/画布全部走横屏舞台（牌桌左侧留位手机状态栏）。②斗地主重制：祖母绿毛毡+中央光池+织纹暗角金线、对手左右分坐出牌朝中央、大扇形手牌+密度自适应+滑动连选（划过即选/取消，sorachan/DouDiZhu 手法）+选中金光上浮、发牌入场动画、炸弹全屏白闪+震屏、出牌/炸弹/胜负 WebAudio 音效、右侧玻璃拟态聊天抽屉、胜利金光旋转射线结算；引擎/联机/AI聊天/语音/记忆写入逻辑零改动。③跳一跳重制：黄昏渐变天空+视差星空云远山、糖果色发光方块（井盖霓虹圆盘/魔方3×3/便利店遮阳篷+暖窗/音乐盒金饰）、黑亮棋子青边高光+起跳拖尾、完美落点金色冲击环+连击弹字、死亡震屏红晕、蓄力条、大号发光分数；玩法引擎零改动。④AI 补位（机主令「和 AI 玩的也能匹配 AI，AI 联系人不够的话」）：新 lib/games/stranger-pool.ts 客户端路人池（与服务端 STRANGER_POOL 同人设）——斗地主单机选人不足 2 位自动补路人（可换一批）、斗地主/跳一跳房间大厅「一键补位·AI 路人凑满」、添加 AI 弹层内建路人网格（无 AI 联系人也能凑局）。
-- [验证] tsc --noEmit 改动文件零错误（存量基线 83 条不变）；eslint 四文件零输出；浏览器实测（登录超管）：斗地主恢复进行中房间 JKOVXF 新横屏牌桌完整渲染（座位/叫分钮/倒计时/底牌/手牌），手牌点选上浮 20px+滑动连选 6 张全对，零 pageerror；跳一跳新首页/横屏 rotate(90deg) 画布/蓄力起跳→死亡→结算面板→退出全链路通，零 pageerror；服务端 addAi 校验确认接受路人成员（persona 快照入库）。
-- [commit] feat(v4.9.47)
