@@ -1,20 +1,18 @@
 'use client';
 
 /**
- * 斗地主 App（v4.9.53 牌桌海洋蓝 + 座位横向 + 点击即隐 · 机主令清单）：
- * 1) 大厅：座位卡横向（头像与名字上下对齐，不再竖叠）+ 界面美化；人数/开局位次延续 v4.9.52；
- * 2) 牌桌（机主令逐条）：
- *    - 背景变大海蓝 + 装饰（斜光束 / 缓升气泡 / 底部浪沿）；
- *    - 底分·×N 移顶栏右面；托管按钮（右上角）图标下加「托管」二字；底牌更上移；
- *    - 座位横向：左座 [钟|资料|头像]、右座 [头像|资料|钟]——头像朝桌心、时钟外缘；
- *      右上角的人（地主/农民/牌数/时钟）全部放右面；AI 气泡多行换行不截断；
- *    - 我的时钟放牌上面偏右；手牌放名字右面（紧跟座位列）；
- *    - 牌越少越摊开（根修旧版重叠密度反了：少牌反而叠死看不清）；
- *    - 出牌/不出按钮点击即隐（乐观隐藏+失败回滚）；点过叫/抢后「轮到你…」提示不再显示；
- *    - 提示按钮去掉图标；牌面重制：衬线双角标 + 自绘 SVG 花色 + JQK 宫廷框 + 大小王小丑帽徽；
- *    - 横屏锁定根修（LandscapeStage 改看容器比例：预览画框竖屏也旋转、转手机不回竖屏）；
- * 3) 匹配：点击即显示「正在匹配中」浮层，匹配到才消失（不再 2s 吐司闪一下就没）；
- * 4) 流程延续：发牌 → 叫地主 → 抢地主 → 加倍 → 出牌；超时 AI 代打 + 看门狗自愈。
+ * 斗地主 App（v4.9.54 横竖屏根修 + 座位竖排 · 机主令清单）：
+ * 1) 横竖屏根修（网页「反复横向竖向」「手机横他也跟着横」「竖持退出重进坏版」
+ *    「匹配弹窗消失后还要等几秒」一揽子元凶 = requestFullscreen/orientation.lock）：
+ *    - 斗地主/跳一跳全部删除 fullscreen/lock 调用——横屏纯 CSS 旋转（LandscapeStage），
+ *      匹配落地浮层即关、牌桌立现（无全屏过渡黑屏）；
+ *    - 手机壳（PhoneShell）手机横持时竖屏机身反向旋转铺满视口：App 恒竖屏不跟设备横屏，
+ *      牌桌容器恒竖屏 → 舞台几何恒定（物理转手机牌桌不重排、不再跳变）。
+ * 2) 座位竖排（机主令「头像那里应该是：头像 → 名字，农民，牌数，真时钟，叫地主/不叫提示」）；
+ * 3) 底牌贴最上边缘居中；我的真时钟移到出牌按钮右面；
+ * 4) 房间「等待加入」座位变圆形（就座者同样圆形头像规格）；
+ * 5) 匹配浮层我的头像/名字跟随全局档案。
+ * 流程延续 v4.9.53：发牌 → 叫地主 → 抢地主 → 加倍 → 出牌；超时 AI 代打 + 托管 + 看门狗自愈。
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
@@ -24,7 +22,7 @@ import {
 import { IOSNavBar, IOSScreen } from '@/components/ios/IOSNavBar';
 import { AvatarImg } from '@/components/apps/online/bubbles';
 import { GameMatchOverlay } from '@/components/apps/game-match-overlay';
-import { LandscapeStage, releaseLandscapeLock, tryLandscapeLock } from '@/components/apps/game-landscape';
+import { LandscapeStage } from '@/components/apps/game-landscape';
 import { useVoiceRecorder } from '@/components/apps/voice-input';
 import { setImmersive } from '@/lib/ios/immersive-store';
 import { onlineApi } from '@/lib/online/api';
@@ -347,20 +345,40 @@ function TurnClock({ externalLeft, size = 32 }: { externalLeft?: number | null; 
   );
 }
 
-/** 侧座（横屏左右 · 机主令 v4.9.53「座位横向、头像名字上下对齐」）：
- *  左座 [时钟|资料|头像]、右座 [头像|资料|时钟]——头像朝桌心、时钟在外缘
- *  （真时钟放头像左面 / 右上角的人地主农民牌数时钟全在右面）；
- *  气泡在头像上面（多行换行不再截断——机主令「AI 信息一直被截断」根修）；
- *  出牌伸向桌心（唯一一份）+ 金色牌型提示挂在那手牌旁边。 */
+/** 侧座（横屏左右 · 机主令 v4.9.54「头像那里应该是：头像 → 名字，农民，牌数，真时钟，叫地主/不叫提示」）：
+ *  竖排结构：头像在上 → 名字+农民/地主+牌数 → 真时钟 → 叫/不叫表态；
+ *  聊天气泡在头像上面（多行换行不截断——机主令「AI 信息一直被截断」根修）；
+ *  当前轮出牌从头像旁伸向桌心（唯一一份）+ 金色牌型提示挂在那手牌旁边。 */
 function SeatBadge({ seat, side, clockLeft, hint }: {
   seat: TableSeat; side: 'left' | 'right'; clockLeft?: number | null; hint?: string | null;
 }) {
-  /** 资料列：牌数在名字左右面（左座=名字左侧、右座=名字右侧）+ 地主/农民 */
-  const infoCol = (
-    <span className="flex shrink-0 flex-col items-center gap-[2px]">
-      <span className="flex max-w-full shrink-0 items-center gap-1">
-        {side === 'left' && <CardCount n={seat.handCount} />}
-        <span className="max-w-[54px] truncate text-[11.5px] font-semibold text-white drop-shadow-[0_1px_2px_rgba(9,42,74,0.5)]">{seat.name}</span>
+  return (
+    <div className="relative flex flex-col items-center gap-[3px]">
+      {/* 气泡：头像上面（牌桌插话 / 聊天预览）——多行换行不截断（最多4行） */}
+      {seat.bubble && (
+        <div
+          className={`pointer-events-none absolute -top-[42px] z-30 w-[158px] break-words rounded-[13px] px-2 py-[3px] text-[11px] font-bold leading-[1.3] shadow-md line-clamp-4 ${side === 'left' ? 'left-0 rounded-bl-[4px]' : 'right-0 rounded-br-[4px]'} bg-white/92 text-[#2d3a4e] backdrop-blur`}
+        >
+          {seat.bubble}
+        </div>
+      )}
+      {/* 头像（轮到 = 白描边）；当前轮出牌伸向桌心（唯一一份）+ 金色牌型提示 */}
+      <div className="relative shrink-0">
+        <div className={seat.isTurn ? 'rounded-full ring-[2.5px] ring-white/90' : ''}>
+          <AvatarImg src={seat.avatar || undefined} name={seat.name} size={44} shape="circle" />
+        </div>
+        {seat.lastCards && seat.lastCards.length > 0 && (
+          <div className={`pointer-events-none absolute top-1/2 z-20 -translate-y-1/2 ${side === 'left' ? 'left-full ml-2' : 'right-full mr-2'}`}>
+            {hint && <GoldTypeHint text={hint} className="absolute -top-[26px] left-0" />}
+            <div className="scale-[0.78] origin-top-left">
+              <CardsRow cards={seat.lastCards} size="small" />
+            </div>
+          </div>
+        )}
+      </div>
+      {/* 名字 · 农民/地主 · 牌数（机主令 v4.9.54：头像下面的资料行） */}
+      <span className="flex max-w-full items-center gap-1">
+        <span className="max-w-[54px] truncate text-[11px] font-semibold text-white drop-shadow-[0_1px_2px_rgba(9,42,74,0.5)]">{seat.name}</span>
         {seat.isLandlord ? (
           <span className="flex items-center rounded-full bg-[#f0b429] px-1 py-[1px] text-[8.5px] font-bold text-[#5b3a06] shadow-[0_1px_4px_rgba(9,42,74,0.35)]">
             <Crown className="h-2 w-2" />地主
@@ -368,57 +386,24 @@ function SeatBadge({ seat, side, clockLeft, hint }: {
         ) : (
           <span className="rounded-full bg-white/22 px-1 py-[1px] text-[8.5px] font-bold text-white/95 backdrop-blur-[2px]">农民</span>
         )}
-        {side === 'right' && <CardCount n={seat.handCount} />}
+        <CardCount n={seat.handCount} />
       </span>
+      {/* 真时钟（名字下面——机主令 v4.9.54 竖排序） */}
+      {seat.isTurn && <TurnClock externalLeft={clockLeft ?? undefined} size={30} />}
+      {/* 叫地主/不叫提示（表态胶囊——机主令 v4.9.54 竖排最末） */}
+      {seat.actPill && (
+        <span
+          className={`rounded-full px-2 py-[2px] text-[9.5px] font-bold ${seat.actPill === '不叫' || seat.actPill === '不抢' || seat.actPill === '不加倍'
+            ? 'bg-white/92 text-[#6b7280] shadow-md backdrop-blur'
+            : `text-white ring-1 ring-white/40 ${BLUE_BTN}`}`}
+        >
+          {seat.actPill}
+        </span>
+      )}
       {typeof seat.score === 'number' && seat.score !== 0 && (
         <span className={`text-[10.5px] font-bold tabular-nums leading-none ${seat.score > 0 ? 'text-[#8de6a8]' : 'text-[#ffc2be]'}`}>
           {seat.score > 0 ? '+' : ''}{seat.score}
         </span>
-      )}
-    </span>
-  );
-  /** 头像块：轮到 = 白描边；当前轮出牌伸向桌心（唯一一份） */
-  const avatarBlock = (
-    <div className="relative shrink-0">
-      <div className={seat.isTurn ? 'rounded-full ring-[2.5px] ring-white/90' : ''}>
-        <AvatarImg src={seat.avatar || undefined} name={seat.name} size={44} shape="circle" />
-      </div>
-      {seat.lastCards && seat.lastCards.length > 0 && (
-        <div className={`pointer-events-none absolute top-1/2 z-20 -translate-y-1/2 ${side === 'left' ? 'left-full ml-2' : 'right-full mr-2'}`}>
-          {hint && <GoldTypeHint text={hint} className="absolute -top-[26px] left-0" />}
-          <div className="scale-[0.78] origin-top-left">
-            <CardsRow cards={seat.lastCards} size="small" />
-          </div>
-        </div>
-      )}
-    </div>
-  );
-  return (
-    <div className="relative flex items-center gap-1.5">
-      {/* 气泡：头像上面（表态 / 牌桌插话 / 聊天预览）——多行换行不截断（最多4行） */}
-      {(seat.actPill || seat.bubble) && (
-        <div
-          className={`pointer-events-none absolute -top-[40px] z-30 w-[158px] break-words rounded-[13px] px-2 py-[3px] text-[11px] font-bold leading-[1.3] shadow-md line-clamp-4 ${side === 'left' ? 'left-0 rounded-bl-[4px]' : 'right-0 rounded-br-[4px]'} ${seat.actPill
-            ? (seat.actPill === '不叫' || seat.actPill === '不抢' || seat.actPill === '不加倍' ? 'bg-white/92 text-[#6b7280] backdrop-blur' : `text-white ring-1 ring-white/40 ${BLUE_BTN}`)
-            : 'bg-white/92 text-[#2d3a4e] backdrop-blur'}`}
-        >
-          {seat.actPill ?? seat.bubble}
-        </div>
-      )}
-      {side === 'left' ? (
-        <>
-          {/* 左座：真时钟在头像左面（外缘） */}
-          {seat.isTurn && <TurnClock externalLeft={clockLeft ?? undefined} size={30} />}
-          {infoCol}
-          {avatarBlock}
-        </>
-      ) : (
-        <>
-          {/* 右座：地主/农民/牌数/时钟全在头像右面（机主令 v4.9.53） */}
-          {avatarBlock}
-          {infoCol}
-          {seat.isTurn && <TurnClock externalLeft={clockLeft ?? undefined} size={30} />}
-        </>
       )}
     </div>
   );
@@ -631,25 +616,23 @@ function TableView({ seats, phase, bidStage, bottom, multiplier, baseUnit, myHan
           </button>
         </div>
 
-        {/* 中段：左座 [钟|资料|头像] | 中央列（底牌更上移 + 叫抢面板） | 右座 [头像|资料|钟]（机主令 v4.9.53 座位横向） */}
+        {/* 底牌：贴最上边缘居中（机主令 v4.9.54「底牌需要往上移，挨着边缘」）——无外框、直接贴舞台顶部 */}
+        {bottom.cards.length > 0 && (
+          <div className="absolute left-1/2 top-0 z-30 flex -translate-x-1/2">
+            {bottom.cards.map((c, i) => (
+              <div key={i} style={{ marginLeft: i > 0 ? -14 : 0, zIndex: 40 + i }}>
+                {bottom.revealed ? <CardFace id={c} size="bottom" /> : <CardBack size="bottom" />}
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* 中段：左座竖排 | 中央列（叫抢面板/结算） | 右座竖排（机主令 v4.9.54 座位：头像→名字农民牌数→时钟→表态） */}
         <div className="relative z-10 flex min-h-0 flex-1">
-          <div className="flex w-[206px] shrink-0 items-center justify-center pl-1">
+          <div className="flex w-[132px] shrink-0 items-center justify-center pl-1">
             {left && <SeatBadge seat={left} side="left" hint={seatHint?.(left.id) ?? null} />}
           </div>
           <div className="relative flex min-w-0 flex-1 flex-col items-center">
-            {/* 底牌：更上移（机主令 v4.9.53）——无外框、直接贴中列顶部 */}
-            {bottom.cards.length > 0 && (
-              <div className="flex shrink-0 flex-col items-center">
-                <span className="text-[9px] font-semibold tracking-[0.14em] text-white/75">底牌</span>
-                <div className="mt-[1px] flex">
-                  {bottom.cards.map((c, i) => (
-                    <div key={i} style={{ marginLeft: i > 0 ? -14 : 0, zIndex: 40 + i }}>
-                      {bottom.revealed ? <CardFace id={c} size="bottom" /> : <CardBack size="bottom" />}
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
             {/* 叫抢面板（点过叫/抢即隐——机主令 v4.9.53）/ 结算 */}
             <div className="flex min-h-0 flex-1 items-center justify-center">
               {phase === 'bidding' && !(myTurn && bidSent) && (
@@ -660,7 +643,7 @@ function TableView({ seats, phase, bidStage, bottom, multiplier, baseUnit, myHan
               )}
             </div>
           </div>
-          <div className="flex w-[206px] shrink-0 items-center justify-center pr-1">
+          <div className="flex w-[132px] shrink-0 items-center justify-center pr-1">
             {right && <SeatBadge seat={right} side="right" hint={seatHint?.(right.id) ?? null} />}
           </div>
         </div>
@@ -730,10 +713,15 @@ function TableView({ seats, phase, bidStage, bottom, multiplier, baseUnit, myHan
             )}
             {phase === 'ended' && <span className="text-[12px] font-medium text-white/85">本局结束</span>}
           </div>
-          <div className="w-[150px] shrink-0" />
+          {/* 我的真时钟：出牌按钮右面（机主令 v4.9.54） */}
+          <div className="flex w-[110px] shrink-0 items-center justify-center">
+            {myTurn && (phase === 'playing' || phase === 'bidding') && (
+              <TurnClock externalLeft={myClockLeft} size={30} />
+            )}
+          </div>
         </div>
 
-        {/* 手牌行：我的头像名字（牌的左面）| 手牌（名字右面——机主令 v4.9.53）| 我的时钟（牌上面偏右） */}
+        {/* 手牌行：我的头像名字（牌的左面）| 手牌（名字右面——机主令 v4.9.53） */}
         <div className="relative z-20 flex h-[128px] shrink-0 items-end px-3 pb-1">
           {/* 我的座位列：头像 → 名字+牌数+身份（钟不在头像上——移到牌上偏右） */}
           <div className="flex w-[104px] shrink-0 flex-col items-center gap-[3px] pb-1">
@@ -764,12 +752,6 @@ function TableView({ seats, phase, bidStage, bottom, multiplier, baseUnit, myHan
             onPointerUp={onHandUp}
             onPointerCancel={onHandUp}
           >
-            {/* 我的时钟：牌上面偏右（机主令 v4.9.53） */}
-            {myTurn && (
-              <div className="pointer-events-none absolute right-[15%] top-0 z-30">
-                <TurnClock externalLeft={myClockLeft} size={30} />
-              </div>
-            )}
             <div className="flex items-end">
               {myHand.map((c, i) => {
                 const selUp = selected.includes(i) ? 18 : 0;
@@ -907,9 +889,12 @@ export default function DouDizhuApp() {
   }, []);
 
   // 匹配成功（SSE 'matched' → gameRoom 落地）→ 关等待浮层自动进对局
+  // v4.9.54 根修「弹窗消失后还要等几秒」：sync 会带回 10 分钟内结束的旧房（再来一局窗口），
+  // 旧判定只看 kind==='ddz' 就关浮层——浮层提前消失、干等几秒才进对局；现在只认
+  // 「真正落地的进行中房间」才关浮层：浮层消失的那一刻就是进对局的那一刻（零间隙）
   useEffect(() => {
-    if (matchState && gameRoom?.kind === 'ddz') setMatchState(null);
-  }, [gameRoom?.id, gameRoom?.kind, matchState]);
+    if (matchState && gameRoom?.kind === 'ddz' && gameRoom.status !== 'ended') setMatchState(null);
+  }, [gameRoom?.id, gameRoom?.status, gameRoom?.kind, matchState]);
 
   // 已有进行中的斗地主房间 → 直接进房
   useEffect(() => {
@@ -1008,6 +993,8 @@ export default function DouDizhuApp() {
           gameName="斗地主"
           players={matchState.players}
           startedAt={matchState.at}
+          myAvatar={me ? platformAvatar(me, 'wx') || me.avatar || undefined : undefined}
+          myName={me ? platformName(me, 'wx') || me.nickname || undefined : undefined}
           onCancel={() => void cancelMatch()}
         />
       )}
@@ -1168,34 +1155,37 @@ function DdzLobby({ room, onToast, onExit, setSheet }: {
           <span className="font-bold tabular-nums text-[#2f6bdf]">{room.members.length}/3</span>
         </div>
 
-        {/* 座位卡横向（机主令 v4.9.53「房主不要竖着，要横向；头像名字上下对齐」+ 界面美化） */}
+        {/* 座位：全部圆形（机主令 v4.9.54「等待加入那里变成圆形」）——
+            空位 = 虚线圆 + 等待加入；就座 = 圆头像 + 名字/房主/身份在下面 */}
         <div className="mx-auto mt-3.5 flex w-full max-w-[340px] flex-col gap-2.5">
-          {/* 两位对手并排 */}
-          <div className="flex gap-2.5">
+          {/* 两位对手并排（圆形座位） */}
+          <div className="flex justify-center gap-8">
             {[oA, oB].map((m, i) => {
               if (!m) {
                 return (
-                  <div key={`slot-${i}`} className="flex h-[62px] flex-1 items-center justify-center gap-1.5 rounded-2xl border-[1.5px] border-dashed border-[#9aa1aa]/60 bg-white/40">
-                    <Plus className="h-4 w-4 text-[#9aa1aa]" />
-                    <span className="text-[11.5px] font-medium text-[#8a8f96]">等待加入</span>
+                  <div key={`slot-${i}`} className="flex w-[92px] flex-col items-center gap-1.5">
+                    <span className="flex h-[62px] w-[62px] items-center justify-center rounded-full border-[1.5px] border-dashed border-[#9aa1aa]/70 bg-white/50">
+                      <Plus className="h-5 w-5 text-[#9aa1aa]" />
+                    </span>
+                    <span className="text-[11px] font-medium text-[#8a8f96]">等待加入</span>
                   </div>
                 );
               }
               const r = resolveMember(m);
               return (
-                <div key={m.id} className="relative flex h-[62px] flex-1 items-center gap-2.5 rounded-2xl px-3 shadow-[0_3px_14px_rgba(24,36,54,0.09)] active:scale-[0.99] border border-white/80 bg-white/75 backdrop-blur-xl">
-                  <AvatarImg src={r.avatar} name={r.name} size={44} shape="circle" />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5">
-                      <span className="truncate text-[13px] font-bold text-[#23262e]">{r.name}</span>
-                      {isRealHost(m) && (
-                        <span className="flex shrink-0 items-center rounded-full bg-[#f0b429] px-1.5 py-[1px] text-[9px] font-bold text-[#5b3a06] shadow">
-                          <Crown className="h-2.5 w-2.5" />房主
-                        </span>
-                      )}
-                    </div>
-                    <div className="mt-[2px] text-[10.5px] text-[#8a93a3]">{m.kind === 'ai' ? '牌友' : '已就座'}</div>
-                  </div>
+                <div key={m.id} className="flex w-[92px] flex-col items-center gap-1.5 active:scale-[0.97]">
+                  <span className="rounded-full shadow-[0_3px_12px_rgba(24,36,54,0.18)]">
+                    <AvatarImg src={r.avatar} name={r.name} size={62} shape="circle" />
+                  </span>
+                  <span className="flex max-w-full items-center gap-1">
+                    <span className="max-w-[62px] truncate text-[12px] font-bold text-[#23262e]">{r.name}</span>
+                    {isRealHost(m) && (
+                      <span className="flex shrink-0 items-center rounded-full bg-[#f0b429] px-1 py-[1px] text-[8.5px] font-bold text-[#5b3a06] shadow">
+                        <Crown className="h-2 w-2" />房主
+                      </span>
+                    )}
+                  </span>
+                  <span className="text-[10px] text-[#8a93a3]">{m.kind === 'ai' ? '牌友' : '已就座'}</span>
                 </div>
               );
             })}
@@ -1210,25 +1200,25 @@ function DdzLobby({ room, onToast, onExit, setSheet }: {
               </div>
             </div>
           </div>
-          {/* 我的座位卡（房主徽章真人限定） */}
+          {/* 我的座位（圆形——与对手同规格；房主徽章真人限定） */}
           {(() => {
             const m = room.members.find((x) => x.isMe);
             if (!m) return null;
             const r = resolveMember(m);
             return (
-              <div className="flex h-[62px] items-center gap-2.5 rounded-2xl px-3 shadow-[0_3px_14px_rgba(24,36,54,0.09)] border border-white/80 bg-white/75 backdrop-blur-xl">
-                <AvatarImg src={r.avatar} name={r.name} size={44} shape="circle" />
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5">
-                    <span className="truncate text-[13px] font-bold text-[#23262e]">{r.name}</span>
-                    {isRealHost(m) && (
-                      <span className="flex shrink-0 items-center rounded-full bg-[#f0b429] px-1.5 py-[1px] text-[9px] font-bold text-[#5b3a06] shadow">
-                        <Crown className="h-2.5 w-2.5" />房主
-                      </span>
-                    )}
-                  </div>
-                  <div className="mt-[2px] text-[10.5px] text-[#8a93a3]">{iAmHost ? '房间由你做主 · 满员开局' : '已就座'}</div>
-                </div>
+              <div className="flex w-[92px] flex-col items-center gap-1.5">
+                <span className="rounded-full shadow-[0_3px_12px_rgba(24,36,54,0.18)]">
+                  <AvatarImg src={r.avatar} name={r.name} size={62} shape="circle" />
+                </span>
+                <span className="flex max-w-full items-center gap-1">
+                  <span className="max-w-[62px] truncate text-[12px] font-bold text-[#23262e]">{r.name}</span>
+                  {isRealHost(m) && (
+                    <span className="flex shrink-0 items-center rounded-full bg-[#f0b429] px-1 py-[1px] text-[8.5px] font-bold text-[#5b3a06] shadow">
+                      <Crown className="h-2 w-2" />房主
+                    </span>
+                  )}
+                </span>
+                <span className="text-[10px] text-[#8a93a3]">{iAmHost ? '房间由你做主' : '已就座'}</span>
               </div>
             );
           })()}
@@ -1498,12 +1488,12 @@ function OnlineGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m
   const bidLog = ddz?.bidLog ?? [];
   const ended = phase === 'ended';
 
-  // 进牌桌：锁横屏 + 隐藏状态栏；退出恢复
+  // 进牌桌：隐藏状态栏（v4.9.54 横屏全靠 LandscapeStage CSS 旋转——requestFullscreen/
+  // screen.orientation.lock 已根修删除：那正是网页「反复横竖屏」「匹配后黑屏几秒」的元凶）；
+  // 退出恢复状态栏
   useEffect(() => {
-    void tryLandscapeLock();
     setImmersive(true);
     return () => {
-      void releaseLandscapeLock();
       setImmersive(false);
     };
   }, []);
