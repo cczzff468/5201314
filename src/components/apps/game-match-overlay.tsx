@@ -1,24 +1,31 @@
 'use client';
 
 /**
- * 游戏匹配等待浮层（v4.9.45）：
+ * 游戏匹配等待浮层（v4.9.45；v4.9.54 我的头像跟随全局）：
  * 「匹配没反应」根治——点匹配立刻给全屏反馈：
  * - 标题「正在匹配对手…」+ 呼吸动画 + 已等待秒数；
  * - 当前队列人数 / 目标人数；
  * - 倒计时「Xs 后自动补 AI 路人开局」（15s 兜底）；
  * - 取消匹配按钮（server removeFromQueue）；
- * - SSE 'matched' → gameRoom 落地 → 调用方自动关浮层进对局。
+ * - SSE 'matched' → gameRoom 落地 → 调用方自动关浮层进对局
+ *   （v4.9.54 根修后无 fullscreen/orientation 过渡，浮层消失即进牌桌）；
+ * - 我的座位头像/名字跟随全局档案（机主令「匹配头像跟随全局」）。
  * 跳一跳 / 斗地主共用。
  */
 import { useEffect, useState } from 'react';
 import { Loader2, X } from 'lucide-react';
+import { AvatarImg } from '@/components/apps/online/bubbles';
 
-export function GameMatchOverlay({ gameName, players, startedAt, onCancel }: {
+export function GameMatchOverlay({ gameName, players, startedAt, myAvatar, myName, onCancel }: {
   gameName: string;
   /** 当前匹配队列人数（含我） */
   players: number;
   /** 进入匹配的时刻（ms） */
   startedAt: number;
+  /** 我的头像（跟随全局档案——机主令 v4.9.54） */
+  myAvatar?: string;
+  /** 我的名字（跟随全局档案——机主令 v4.9.54） */
+  myName?: string;
   onCancel: () => void;
 }) {
   const [now, setNow] = useState(Date.now());
@@ -47,9 +54,12 @@ export function GameMatchOverlay({ gameName, players, startedAt, onCancel }: {
           {players > 1 ? ` · 匹配池已有 ${players} 人` : ' · 正在全网寻找牌友'}
         </div>
 
-        {/* 座位示意 */}
+        {/* 座位示意（我的头像跟随全局——机主令 v4.9.54） */}
         <div className="mt-4 flex items-center justify-center gap-3">
-          <span className="flex h-11 w-11 items-center justify-center rounded-full bg-[#2f6bdf]/15 text-[12px] font-bold text-[#2f6bdf]">我</span>
+          <span className="flex flex-col items-center gap-1">
+            <AvatarImg src={myAvatar} name={myName || '我'} size={44} shape="circle" />
+            <span className="max-w-[48px] truncate text-[9.5px] font-medium text-neutral-500 dark:text-neutral-400">{myName || '我'}</span>
+          </span>
           <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-neutral-300" />
           <span className="flex h-11 w-11 items-center justify-center rounded-full border-2 border-dashed border-neutral-300 text-[16px] text-neutral-300 dark:border-[#3A3A3C] dark:text-[#3A3A3C]">?</span>
           <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-neutral-300" style={{ animationDelay: '0.2s' }} />
@@ -71,7 +81,7 @@ export function GameMatchOverlay({ gameName, players, startedAt, onCancel }: {
         >
           <X className="h-4 w-4" /> 取消匹配
         </button>
-        <div className="mt-2 text-[10px] text-neutral-400">匹配成功后会自动进入对局，不用手动操作</div>
+        <div className="mt-2 text-[10px] text-neutral-400">匹配成功后立刻进入对局，不用手动操作</div>
       </div>
     </div>
   );

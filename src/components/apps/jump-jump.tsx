@@ -19,7 +19,7 @@ import {
 import { IOSNavBar, IOSScreen } from '@/components/ios/IOSNavBar';
 import { AvatarImg } from '@/components/apps/online/bubbles';
 import { GameMatchOverlay } from '@/components/apps/game-match-overlay';
-import { LandscapeStage, releaseLandscapeLock, tryLandscapeLock } from '@/components/apps/game-landscape';
+import { LandscapeStage } from '@/components/apps/game-landscape';
 import { onlineApi } from '@/lib/online/api';
 import { useOnline } from '@/lib/online/store';
 import { listContactsFor } from '@/lib/ios/contacts-store';
@@ -1292,11 +1292,7 @@ function SoloGame({ onExit, onBest }: { onExit: () => void; onBest: (n: number) 
   const [finalScore, setFinalScore] = useState(0);
   const [bestNow, setBestNow] = useState(0);
 
-  // 主动横屏
-  useEffect(() => {
-    void tryLandscapeLock();
-    return () => { void releaseLandscapeLock(); };
-  }, []);
+  // v4.9.54：横屏只靠 LandscapeStage 的 CSS 旋转（fullscreen/orientation.lock 已根修删除）
 
   useEffect(() => {
     setBestNow(Number(localStorage.getItem('jj-best') ?? '0'));
@@ -1361,11 +1357,7 @@ function RoomGame({ room, onExit, onToast }: { room: GameRoomView; onExit: () =>
   const aiSimStarted = useRef(false);
   const memDone = useRef(false);
 
-  // 主动横屏
-  useEffect(() => {
-    void tryLandscapeLock();
-    return () => { void releaseLandscapeLock(); };
-  }, []);
+  // v4.9.54：横屏只靠 LandscapeStage 的 CSS 旋转（fullscreen/orientation.lock 已根修删除）
 
   const reportScore = useCallback((score: number) => {
     void onlineApi.gameJumpScore(room.id, score).catch(() => undefined);
