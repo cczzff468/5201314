@@ -1,7 +1,7 @@
 'use client';
 
 /**
- * 朋友圈/QQ动态 全局调度器：挂在 PhoneShell（App 不打开也照常结算），每 2s 调一次 runMomentsTick：
+ * 朋友圈全局调度器（QQ动态已随 QQ App 下线）：挂在 PhoneShell（App 不打开也照常结算），每 2s 调一次 runMomentsTick：
  * - 结算延迟队列：用户动态的 AI 互动（1-2 位好友点赞/评论）+ 用户回复 AI 评论后的多轮再回复（重启不丢）；
  * - 自动发布：每角色×平台的三种触发（定时 / 频率 / 聊天灵感），内容由 AI 按人设生成，失败退避重试。
  *
@@ -20,11 +20,11 @@ import { repairLegacyMomentData, repairMomentIdentityData, runMomentsTick, strip
 const TICK_MS = 2000;
 const CONTACTS_REFRESH_MS = 60_000;
 
-/** 登录会话 → 机主展示名（与微信/QQ App 内 me.name 同源；未登录返回空串跳过该平台）。
+/** 登录会话 → 机主展示名（与微信 App 内 me.name 同源；未登录返回空串跳过该平台）。
  *  A2 账号盲区修复：会话键经 accLs 账号作用域读取（此前裸键 wx-session-user-id 恒存最后一次
  *  大号会话——小号激活时调度器拿大号名/空：AI 自动评论用大号身份称呼小号用户、小号朋友圈
- *  自动互动全停；accLs 大号返回原键，存量行为无缝兼容） */
-function sessionName(contacts: ContactRecord[], app: 'wx' | 'qq'): string {
+ *  自动互动全停；accLs 大号返回原键，存量行为无缝兼容。QQ 平台已随 QQ App 下线，只服务微信） */
+function sessionName(contacts: ContactRecord[], app: 'wx'): string {
   try {
     const lsKey = accLs(`${app}-session-user-id`, app);
     const id = window.localStorage.getItem(lsKey);
@@ -56,7 +56,6 @@ export default function MomentsScheduler() {
           apiConfig: useSettings.getState().apiConfig,
           contacts,
           wxUserName: sessionName(contacts, 'wx'),
-          qqUserName: sessionName(contacts, 'qq'),
         };
         await runMomentsTick(deps);
       } catch {

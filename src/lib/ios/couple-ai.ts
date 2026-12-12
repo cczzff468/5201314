@@ -26,7 +26,7 @@ import { memAddEventFragment, memChatRecallBlock, memConvoFromRaw, memRecallBloc
 import { buildDynamicStateBlocks } from './ai-mood';
 import { routineNudgeDue, routineNudgeMark, type RoutineNudgeKind } from './routine';
 import { pushChatNotification } from './island-notify';
-import { wxUnreads, qqUnreads } from '@/lib/unread-store';
+import { wxUnreads } from '@/lib/unread-store';
 import { isProactiveChatActive, fireProactiveNudge } from './proactive-msg';
 import { getContact, listContacts } from './contacts-store';
 import { avatarFor, displayNameOf } from '@/lib/contacts';
@@ -1352,14 +1352,14 @@ async function notifyCouple(channel: CoupleChannel, contactId: string, body: str
     if (!c) return;
     pushChatNotification({
       sessionKey: `${channel}:${contactId}`,
-      app: channel === 'wx' ? ('wechat' as const) : ('qq' as const),
+      app: 'wechat',
       title: displayNameOf(c),
       avatar: avatarFor(c, channel),
       body,
-      target: { app: channel === 'wx' ? ('wechat' as const) : ('qq' as const), contactId },
+      target: { app: 'wechat', contactId },
     });
     if (!isProactiveChatActive(channel, contactId)) {
-      (channel === 'wx' ? wxUnreads : qqUnreads).bump(contactId, 1);
+      wxUnreads.bump(contactId, 1);
     }
   } catch {
     /* 通知失败静默 */
@@ -2824,7 +2824,7 @@ export function runRoutineNudgeTick(): void {
   try {
     const meta = readInviteMeta();
     if (!meta.partnerContactId) return;
-    const app = meta.partnerApp === 'qq' ? 'qq' : 'wx';
+    const app: Parameters<typeof fireProactiveNudge>[0] = 'wx';
     const cid = meta.partnerContactId;
     for (const kind of ['morning', 'night', 'meal'] as RoutineNudgeKind[]) {
       if (!routineNudgeDue(kind)) continue;

@@ -24,7 +24,6 @@ import {
   Heart,
   Loader2,
   Moon,
-  Star,
   Trash2,
   Upload,
   UsersRound,
@@ -397,12 +396,11 @@ export function DndTimeEditor({
   );
 }
 
-/** 五分类的 iOS 设置风行首图标（纯色圆角方块 + 白色线性图标） */
+/** 分类行首图标（纯色圆角方块 + 白色线性图标；qzone 类已随 QQ App 下线） */
 export const CATEGORY_ICON: Record<NotifySoundCategory, { icon: LucideIcon; tone: string }> = {
   receive: { icon: ArrowDownLeft, tone: TONE_GREEN },
   send: { icon: ArrowUpRight, tone: TONE_BLUE },
   moments: { icon: Heart, tone: TONE_PINK },
-  qzone: { icon: Star, tone: TONE_ORANGE },
   group: { icon: UsersRound, tone: TONE_PURPLE },
 };
 

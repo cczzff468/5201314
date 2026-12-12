@@ -708,7 +708,6 @@ export const DOCK_APPS: AppMeta[] = DOCK_IDS.map((id) => APP_MAP[id]);
  * 开始拉 chunk——外网首开时这段抢跑与打开缩放动画重叠，实际等待明显变短 */
 const APP_IMPORTERS: Record<AppId, () => Promise<unknown>> = {
   chat: () => import('./chat'),
-  qq: () => import('./qq-app/core'),
   photos: () => import('./photos'),
   camera: () => import('./camera'),
   music: () => import('./music'),

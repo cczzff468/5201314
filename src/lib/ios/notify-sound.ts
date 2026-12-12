@@ -3,12 +3,11 @@
 /**
  * 通知提示音引擎（设置 › 通知 · 声音与铃声）：
  *
- * 五类声音（NotifySoundCategory）：
+ * 四类声音（NotifySoundCategory；QQ 动态 qzone 类已随 QQ App 下线）：
  * - receive  接收消息：AI 给「我」发消息（单聊；灵动岛 pushChatNotification 统一挂点）
  * - group    群消息：群聊新消息（sessionKey 含 ':group:' 时走这一路）
  * - send     发送消息：用户发出消息（各聊天端 send/sendSticker 挂点）
  * - moments  朋友圈互动：点赞/评论/回复/转发（moments.ts pushMomentNotice platform='wx'）
- * - qzone    QQ动态互动：赞和推/评论/转发（同上 platform='qq'）
  *
  * 每类独立配置：铃声选择 / 试听 / 音量 / 开关 / 免打扰时段；
  * 全局：总开关（一键静音）/ 总音量 / 免打扰时段 / 震动。
@@ -32,7 +31,7 @@ import { isNotifyDndActive } from './notification-center';
 
 // ---------------- 类型 ----------------
 
-export type NotifySoundCategory = 'receive' | 'send' | 'moments' | 'qzone' | 'group';
+export type NotifySoundCategory = 'receive' | 'send' | 'moments' | 'group';
 
 /** 单类声音配置 */
 export interface NotifySoundCategoryConfig {
@@ -104,7 +103,6 @@ export const NOTIFY_SOUND_CATEGORY_META: Record<
   receive: { label: '接收消息声音', desc: '别人给你发消息时', defaultTone: 'builtin:note' },
   send: { label: '发送消息声音', desc: '你发出消息时', defaultTone: 'builtin:swoosh' },
   moments: { label: '朋友圈互动声音', desc: '点赞、评论提醒', defaultTone: 'builtin:chime' },
-  qzone: { label: 'QQ动态互动声音', desc: '赞和推、评论、转发', defaultTone: 'builtin:bell' },
   group: { label: '群消息声音', desc: '群聊新消息', defaultTone: 'builtin:ding' },
 };
 
@@ -131,7 +129,6 @@ export function defaultNotifySoundSettings(): NotifySoundSettings {
       receive: defaultCategory('receive'),
       send: defaultCategory('send'),
       moments: defaultCategory('moments'),
-      qzone: defaultCategory('qzone'),
       group: defaultCategory('group'),
     },
   };

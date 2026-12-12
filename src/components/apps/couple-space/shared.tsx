@@ -1068,7 +1068,8 @@ export function timeAgoLabel(at: number): string {
 /** 100 件小事（参考图1/2）：粉色手账拼贴 + 拍立得卡片墙（翻页）+ 待完成印章 + 目录/添加小事 + 编辑详情页 */
 
 export function ShareChannelPicker({ title, hint, onSend, onClose }: { title: string; hint?: string; onSend: (channel: CoupleChannel, contactId: string) => void; onClose: () => void }) {
-  /** 一步式联系人列表（机主令「不需要选择QQ微信了，只显示联系人」）：选中行自带渠道（微信/QQ 好友标记，wx 优先） */
+  const [step, setStep] = useState<'app' | 'contact'>('app');
+  const [ch, setCh] = useState<CoupleChannel | null>(null);
   const [list, setList] = useState<ContactRecord[] | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
   const meta = readInviteMeta();
@@ -1088,12 +1089,6 @@ export function ShareChannelPicker({ title, hint, onSend, onClose }: { title: st
   }, [meta.partnerContactId]);
 
   const pickedName = list?.find((c) => c.id === picked);
-  /** 选中行发送渠道：微信好友优先，仅 QQ 好友走 qq */
-  const pickedPlat: CoupleChannel = (() => {
-    const c = list?.find((x) => x.id === picked);
-    if (!c) return 'wx';
-    return c.friendWx ? 'wx' : 'qq';
-  })();
 
   return (
     <div className="absolute inset-0 z-[80] flex flex-col justify-end bg-black/45" onClick={onClose}>
@@ -1103,59 +1098,85 @@ export function ShareChannelPicker({ title, hint, onSend, onClose }: { title: st
         data-testid="share-picker"
       >
         <div className="mx-auto h-1 w-10 rounded-full bg-[#e0e0e5] dark:bg-zinc-900/80" />
-        <div className="mt-3 text-[17px] font-bold text-[#2c2c30] dark:text-zinc-100">{title}</div>
-        <div className="mt-1 text-[12.5px] leading-relaxed text-[#9a9aa2] dark:text-zinc-400">{hint || '选择要发送的好友，恋人会置顶并默认选中'}</div>
+        <div className="mt-3 text-[17px] font-bold text-[#2c2c30] dark:text-zinc-100">{step === 'contact' && ch ? '发送到微信' : title}</div>
+        <div className="mt-1 text-[12.5px] leading-relaxed text-[#9a9aa2] dark:text-zinc-400">
+          {step === 'app' ? hint || '选择渠道和要发送的 AI 好友' : '从微信好友里选一位，恋人会置顶并默认选中'}
+        </div>
 
-        <div className="mt-4 max-h-72 space-y-1 overflow-y-auto" data-testid="share-friend-list">
-          {list === null ? (
-            <div className="py-8 text-center text-[13px] text-[#b6b6bd] dark:text-zinc-500">加载中…</div>
-          ) : list.length === 0 ? (
-            <div className="py-8 text-center text-[13px] text-[#b6b6bd] dark:text-zinc-500">还没有能发送的好友</div>
-          ) : (
-            list.map((c) => {
-              const isPartner = c.id === meta.partnerContactId;
-              const active = picked === c.id;
-              const plat: CoupleChannel = c.friendWx ? 'wx' : 'qq';
-              const tag = c.friendWx && c.friendQq ? '微信 · QQ' : c.friendWx ? '微信' : 'QQ';
-              return (
-                <button
-                  key={c.id}
-                  type="button"
-                  data-testid={`share-friend-${c.id}`}
-                  onClick={() => setPicked(c.id)}
-                  className={`flex w-full items-center gap-3 rounded-xl px-2.5 py-2.5 text-left transition-colors ${active ? 'bg-[#fdeef1] dark:bg-rose-300/10' : 'active:bg-[#f3f3f5] dark:active:bg-zinc-900/70'}`}
-                >
-                  <span className="h-10 w-10 shrink-0 overflow-hidden rounded-full bg-[#ececef] dark:bg-zinc-900/80">
-                    {avatarFor(c, plat) ? <img src={avatarFor(c, plat) ?? ''} alt="" className="h-full w-full object-cover" draggable={false} /> : null}
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-[14.5px] text-[#2c2c30] dark:text-zinc-100">
-                      {displayNameOf(c)}
-                      {tag && <span className="ml-1.5 rounded-full bg-black/[0.05] px-1.5 py-px text-[10px] text-black/40 dark:bg-white/10 dark:text-white/40">{tag}</span>}
-                    </span>
-                    {isPartner && <span className="mt-0.5 inline-block rounded-full bg-[#fdeef1] dark:bg-rose-300/10 px-1.5 py-px text-[10px] font-medium text-[#f2536a] ring-1 ring-[#f2536a]/25">恋人</span>}
-                  </span>
-                  <span className={`grid h-[20px] w-[20px] shrink-0 place-items-center rounded-full border-2 ${active ? 'border-[#f2536a] bg-[#f2536a]' : 'border-[#d9d9de] dark:border-white/10'}`}>
-                    {active && <Check className="h-3 w-3 text-white" strokeWidth={3.2} />}
-                  </span>
-                </button>
-              );
-            })
-          )}
-        </div>
-        <div className="mt-4 flex gap-3">
-          <button
-            type="button"
-            data-testid="share-send"
-            disabled={!picked}
-            onClick={() => {
-              if (picked) onSend(pickedPlat, picked);
-            }}
-            className="h-11 flex-1 rounded-2xl bg-[linear-gradient(135deg,#ff7a9c,#f2536a)] text-[15px] font-bold text-white shadow-[0_5px_14px_rgba(242,83,106,0.30)] disabled:opacity-40"
-          >
-            发送{pickedName ? `给 ${displayNameOf(pickedName)}` : ''}
-          </button>
-        </div>
+        {step === 'app' && (
+          <div className="mt-4 grid grid-cols-2 gap-2">
+            {([
+              { key: 'wx' as const, name: '通过微信发送', img: '/icons/wechat.png' },
+            ]).map((a) => (
+              <button
+                key={a.key}
+                type="button"
+                data-testid={`share-channel-${a.key}`}
+                onClick={() => {
+                  setCh(a.key);
+                  setStep('contact');
+                }}
+                className="flex h-14 items-center justify-center gap-2 rounded-xl bg-[#f3f3f5] dark:bg-zinc-900/70 text-[14px] font-medium text-[#4a4a52] dark:text-zinc-200 transition-colors active:bg-[#ececef] dark:active:bg-zinc-900/80"
+              >
+                <img src={a.img} alt="" aria-hidden="true" className="h-6 w-6 rounded-md object-cover" draggable={false} />
+                {a.name}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {step === 'contact' && (
+          <>
+            <div className="mt-4 max-h-72 space-y-1 overflow-y-auto" data-testid="share-friend-list">
+              {list === null ? (
+                <div className="py-8 text-center text-[13px] text-[#b6b6bd] dark:text-zinc-500">加载中…</div>
+              ) : list.length === 0 ? (
+                <div className="py-8 text-center text-[13px] text-[#b6b6bd] dark:text-zinc-500">这个 App 里还没有好友</div>
+              ) : (
+                list.map((c) => {
+                  const isPartner = c.id === meta.partnerContactId;
+                  const active = picked === c.id;
+                  return (
+                    <button
+                      key={c.id}
+                      type="button"
+                      data-testid={`share-friend-${c.id}`}
+                      onClick={() => setPicked(c.id)}
+                      className={`flex w-full items-center gap-3 rounded-xl px-2.5 py-2.5 text-left transition-colors ${active ? 'bg-[#fdeef1] dark:bg-rose-300/10' : 'active:bg-[#f3f3f5] dark:active:bg-zinc-900/70'}`}
+                    >
+                      <span className="h-10 w-10 shrink-0 overflow-hidden rounded-full bg-[#ececef] dark:bg-zinc-900/80">
+                        {avatarFor(c, ch ?? 'wx') ? <img src={avatarFor(c, ch ?? 'wx') ?? ''} alt="" className="h-full w-full object-cover" draggable={false} /> : null}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[14.5px] text-[#2c2c30] dark:text-zinc-100">{displayNameOf(c)}</span>
+                        {isPartner && <span className="mt-0.5 inline-block rounded-full bg-[#fdeef1] dark:bg-rose-300/10 px-1.5 py-px text-[10px] font-medium text-[#f2536a] ring-1 ring-[#f2536a]/25">恋人</span>}
+                      </span>
+                      <span className={`grid h-[20px] w-[20px] shrink-0 place-items-center rounded-full border-2 ${active ? 'border-[#f2536a] bg-[#f2536a]' : 'border-[#d9d9de] dark:border-white/10'}`}>
+                        {active && <Check className="h-3 w-3 text-white" strokeWidth={3.2} />}
+                      </span>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+            <div className="mt-4 flex gap-3">
+              <button type="button" onClick={() => setStep('app')} className="h-11 flex-1 rounded-2xl bg-[#f0f0f3] dark:bg-zinc-900/80 text-[15px] font-medium text-[#5a5a62] dark:text-zinc-300 active:bg-[#e8e8ec] dark:active:bg-zinc-900/80">
+                上一步
+              </button>
+              <button
+                type="button"
+                data-testid="share-send"
+                disabled={!picked}
+                onClick={() => {
+                  if (picked && ch) onSend(ch, picked);
+                }}
+                className="h-11 flex-1 rounded-2xl bg-[linear-gradient(135deg,#ff7a9c,#f2536a)] text-[15px] font-bold text-white shadow-[0_5px_14px_rgba(242,83,106,0.30)] disabled:opacity-40"
+              >
+                发送{pickedName ? `给 ${displayNameOf(pickedName)}` : ''}
+              </button>
+            </div>
+          </>
+        )}
       </div>
     </div>
   );

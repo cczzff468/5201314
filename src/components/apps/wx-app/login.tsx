@@ -26,7 +26,7 @@ import { WxUser } from './core';
 
 export function LoginScreen({ onLogin, slot, onBack }: { onLogin: (u: WxUser) => void; slot?: PhoneAccount | null; /** 提供时（切换账号页「登录小号」入口）：左上角变返回而非关闭整个微信 */ onBack?: () => void }) {
   const closeApp = useUI((s) => s.closeApp);
-  // mode phone：手机号 + 微信密码；account：微信号 / QQ号 / 邮箱 + 密码（后端自动识别）
+  // mode phone：手机号 + 微信密码；account：微信号 / 邮箱 + 密码（后端自动识别；QQ号文案已随 QQ App 下线）
   const [mode, setMode] = useState<'phone' | 'account'>('phone');
   const [account, setAccount] = useState('');
   const [password, setPassword] = useState('');
@@ -153,7 +153,7 @@ export function LoginScreen({ onLogin, slot, onBack }: { onLogin: (u: WxUser) =>
               data-testid="wx-login-account"
               value={account}
               onChange={(e) => setAccount(e.target.value)}
-              placeholder={mode === 'phone' ? '请填写手机号码' : '微信号 / QQ号 / 邮箱'}
+              placeholder={mode === 'phone' ? '请填写手机号码' : '微信号 / 邮箱'}
               autoCapitalize="off"
               autoCorrect="off"
               className="h-full w-full bg-transparent text-[17px] outline-none placeholder:text-black/30 dark:placeholder:text-white/30"
@@ -188,7 +188,7 @@ export function LoginScreen({ onLogin, slot, onBack }: { onLogin: (u: WxUser) =>
           }}
           className="mt-3 text-[15px] font-medium text-[#576B95] active:opacity-60 dark:text-[#8FA5C9]"
         >
-          {mode === 'phone' ? '用微信号/QQ号/邮箱登录' : '用手机号登录'}
+          {mode === 'phone' ? '用微信号/邮箱登录' : '用手机号登录'}
         </button>
 
         {error && (

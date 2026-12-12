@@ -1336,13 +1336,8 @@
 .wx-online-breath {
   animation: wxOnlineBreathKf 2.4s ease-in-out infinite;
 }
-/* v2.5.15 QQ 接入页（照微信版重绘）在线绿点呼吸——与微信版同一动画别名 */
-.qq-online-breath {
-  animation: wxOnlineBreathKf 2.4s ease-in-out infinite;
-}
 @media (prefers-reduced-motion: reduce) {
-  .wx-online-breath,
-  .qq-online-breath {
+  .wx-online-breath {
     animation: none;
     opacity: 0.35;
   }
@@ -1806,30 +1801,6 @@
   background-color: #3A3A42 !important;
   border-color: #50505A !important;
   color: #E8E8EC !important;
-}
-/* QQ 浅色：垂直渐变（图1 实测：灰泡顶 #D0D0D0→底 #B9B9B9；蓝泡顶 #C2D8EC→底 #A9C9E5）。
-   双类选择器特异性高于宿主的 bg-white，且 inline 不再携带 backgroundColor。
-   第六十轮美化：QQ 泡去 1px 描边（参考图实测边缘干净无描边线，只剩 1-2px 极淡投影）——
-   beak 尾巴与泡身衔接处不再受描边断色影响，整体更柔和 */
-.bub-retro-qq {
-  border-width: 0;
-}
-.bub-retro-qq.bub-retro-mine {
-  background: linear-gradient(180deg, #D0D0D0 0%, #C4C4C4 55%, #B9B9B9 100%);
-}
-.bub-retro-qq.bub-retro-theirs {
-  background: linear-gradient(180deg, #C2D8EC 0%, #B4CDE7 55%, #A9C9E5 100%);
-}
-/* QQ 深色：background 简写（盖掉渐变图与 inline），我方灰泡 / 对方复古蓝 */
-.dark .bub-retro-qq.bub-retro-mine {
-  background: #4E4E57 !important;
-  border-color: #3A3A42 !important;
-  color: #EDEDF0 !important;
-}
-.dark .bub-retro-qq.bub-retro-theirs {
-  background: #46648C !important;
-  border-color: #365171 !important;
-  color: #E6EDF6 !important;
 }
 /* 古早微信小尾巴（第五十八轮：用户指定回归默认气泡同款方形小三角）：
    颜色跟随古早色板深浅自适应（与 .bub-retro-mine/-theirs 同色对）——

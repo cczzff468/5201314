@@ -1,11 +1,10 @@
 /**
- * 淘宝支付层：复用现有微信/QQ 钱包的支付逻辑（需求「支付复用QQ、微信的支付逻辑」）：
+ * 淘宝支付层：复用现有微信钱包的支付逻辑（需求「支付复用微信的支付逻辑」）：
  * - 微信支付 → wxExecutePayment（零钱 / 银行卡 / 亲属卡 fcin-*，含跨月重置与多卡分摊）；
  *   亲属卡成功后走 recordFcSpend（账本流水 + 按赠卡人写记忆碎片 channel='淘宝'）+ 赠卡人聊天通知行
  *   ——AI 下一轮聊天经记忆召回自然知道「用户用亲属卡在淘宝花钱了」（需求 6.3）；
- * - QQ 支付 → qq.executePayment（QQ钱包余额 / 银行卡，写 QQ 钱包账单）；
  * - 钱包模块全部动态 import（淘宝 App 是懒加载 chunk，支付只在拉起支付时才拉钱包模块）；
- * - 渠道列表带可用余额与「额度不足」预检（wxCanPay / qq.canPay 同源），亲属卡不足 →
+ * - 渠道列表带可用余额和「额度不足」预检（wxCanPay 同源），亲属卡不足 →
  *   渠道灰显 + 提示切换其他支付方式；
  * - 退款原路退回（零钱回补 / 卡余额回补 / 亲属卡额度按分摊回补）与 meituan-pay 同一套钱包写入口。
  */
@@ -14,7 +13,7 @@ import type { TbOrder } from './taobao-store';
 
 export interface TbPayChannel {
   key: string;
-  idp: 'wx' | 'qq';
+  idp: 'wx';
   methodId: string;
   label: string;
   sub: string;
@@ -40,9 +39,9 @@ const fmt2 = (n: number): string => {
   return s.endsWith('.00') ? String(Math.round(n)) : s;
 };
 
-/** 拉取某端的可选支付渠道（带余额/额度预检；与美团 mtListPayChannels 同口径） */
-export async function tbListPayChannels(idp: 'wx' | 'qq', amount: number): Promise<TbPayChannel[]> {
-  if (idp === 'wx') {
+/** 拉取微信可选支付渠道（带余额/额度预检；与美团 mtListPayChannels 同口径） */
+export async function tbListPayChannels(idp: 'wx', amount: number): Promise<TbPayChannel[]> {
+  {
     const ww = await import('@/components/apps/wechat-wallet');
     const w = await import('@/components/apps/wechat');
     const chans: TbPayChannel[] = [];
@@ -86,35 +85,20 @@ export async function tbListPayChannels(idp: 'wx' | 'qq', amount: number): Promi
     }
     return chans;
   }
-  const qq = await import('@/components/apps/qq-app/wallet');
-  const chans: TbPayChannel[] = [];
-  const bal = qq.loadWallet().balance;
-  chans.push({ key: 'qq:balance', idp: 'qq', methodId: 'balance', label: 'QQ钱包余额', sub: `可用 ¥${fmt2(bal)}`, insufficient: !qq.canPay('balance', amount) });
-  for (const c of qq.loadBankCards()) {
-    chans.push({
-      key: `qq:${c.id}`,
-      idp: 'qq',
-      methodId: c.id,
-      label: c.bank || '银行卡',
-      sub: `尾号${c.last4} · 可用 ¥${fmt2(c.balance ?? 0)}`,
-      insufficient: !qq.canPay(c.id, amount),
-    });
-  }
-  return chans;
 }
 
 /**
- * 执行淘宝支付（复用微信/QQ 扣款；亲属卡支付写 AI 记忆 channel='淘宝'）。
+ * 执行淘宝支付（复用微信扣款；亲属卡支付写 AI 记忆 channel='淘宝'）。
  */
 export async function tbExecutePay(
-  idp: 'wx' | 'qq',
+  idp: 'wx',
   channel: TbPayChannel,
   amount: number,
   /** 商品摘要（「iPhone 13 等1件」），记忆与通知文案用 */
   goodsBrief: string
 ): Promise<TbPayResult> {
   if (!(amount > 0)) return { ok: false, error: '支付金额异常，请重试' };
-  if (idp === 'wx') {
+  {
     const w = await import('@/components/apps/wechat');
     const ww = await import('@/components/apps/wechat-wallet');
     if (!w.wxCanPay(channel.methodId, amount)) {
@@ -150,17 +134,12 @@ export async function tbExecutePay(
     }
     return { ok: true };
   }
-  const qq = await import('@/components/apps/qq-app/wallet');
-  if (!qq.canPay(channel.methodId, amount)) return { ok: false, error: '余额不足，支付失败，请重试或更换支付方式' };
-  const ok = qq.executePayment(channel.methodId, amount, '淘宝购物', { avatar: null });
-  return ok ? { ok: true } : { ok: false, error: '余额不足，支付失败，请重试或更换支付方式' };
 }
 
 /**
  * 退款原路退回入账（订单退款成功后调用）：
  * - 微信零钱 → 零钱回补 + 零钱明细「淘宝购物」收入；微信银行卡 → 卡余额回补 + 零钱明细「淘宝购物」退款收入；
- * - 微信亲属卡 → 按支付时各卡分摊回补本月可用额度；
- * - QQ余额 → QQ钱包入账 + 账单（kind=refund）；QQ银行卡 → 卡余额回补 + 账单。
+ * - 微信亲属卡 → 按支付时各卡分摊回补本月可用额度。
  */
 export async function tbRefundToOrigin(order: TbOrder): Promise<boolean> {
   const amount = Math.round((order.refund?.amount ?? order.total) * 100) / 100;
@@ -204,12 +183,8 @@ export async function tbRefundToOrigin(order: TbOrder): Promise<boolean> {
       // 银行卡退款：卡余额回补 + 零钱明细写退款收入（此前只回补卡余额不写账单，与支付侧不对称）
       return w.wxRefundToBankCard(methodId, amount, '淘宝购物', { peer: '淘宝' });
     }
-    const qq = await import('@/components/apps/qq-app/wallet');
-    if (methodId === 'balance') {
-      qq.gainToWallet(amount, '淘宝购物-退款', { kind: 'refund' });
-      return true;
-    }
-    return qq.refundToBankCard(methodId, amount);
+    // QQ 钱包已下线：历史 QQ 渠道订单不再原路退回
+    return false;
   } catch {
     return false;
   }

@@ -58,9 +58,9 @@ import { useSettings, useUI } from '@/lib/ios/store';
 import { useBallPet, BallSkinLayer } from './FloatBallSkin';
 // v4.9.11 悬浮助手面板共享区块（v4.9.17 只留 API 模型快切：听歌胶囊已按机主令删除）
 import { FAApiModelsSection } from './float-assist-sections';
-import { getActiveProactiveChats, type ProactiveApp } from '@/lib/ios/proactive-msg';
+import { getActiveProactiveChats } from '@/lib/ios/proactive-msg';
 // v146 提示词查看器：本次会话实际提示词（buildChatPreview 与真实发送同一套拼装库）
-import { buildChatPreview, CHANNEL_LABELS, listPreviewContacts, resolvePreviewChannel, type PreviewChannel, type PreviewResult } from '@/lib/ios/prompt-preview';
+import { buildChatPreview, CHANNEL_LABELS, listPreviewContacts, resolvePreviewChannel, type PreviewResult } from '@/lib/ios/prompt-preview';
 // v146 音乐面板：封面/歌名/上一首下一首/歌词快进快退（±5s）
 import { useMusic } from '@/lib/ios/music-store';
 import { songCover } from '@/lib/ios/music-api';
@@ -259,7 +259,7 @@ function QuickOpsSheet({ onClose }: { onClose: () => void }) {
 
   // 书单/当前聊天都是同步 kv 读：懒初始化，不用 effect（打开弹窗时给首帧，无级联渲染）
   const [books, setBooks] = useState<WorldBook[] | null>(() => loadBooks());
-  const [activeChat, setActiveChat] = useState<{ app: ProactiveApp; cid: string; name: string } | null>(() => {
+  const [activeChat, setActiveChat] = useState<{ app: 'wx' | 'sms'; cid: string; name: string } | null>(() => {
     const act = getActiveProactiveChats();
     return act.length > 0 ? { app: act[act.length - 1].app, cid: act[act.length - 1].cid, name: act[act.length - 1].cid } : null;
   });
@@ -1205,7 +1205,7 @@ function MusicPanelSheet({ onClose }: { onClose: () => void }) {
 function PromptViewerSheet({ onClose }: { onClose: () => void }) {
   /** 可选角色（异步加载；含当前活跃聊天置顶） */
   const [contacts, setContacts] = useState<Array<{ id: string; name: string; avatar?: string }>>([]);
-  const [sel, setSel] = useState<{ app: PreviewChannel; cid: string; name: string } | null>(null);
+  const [sel, setSel] = useState<{ app: 'wx' | 'sms'; cid: string; name: string } | null>(null);
   const [result, setResult] = useState<PreviewResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [copied, setCopied] = useState(false);

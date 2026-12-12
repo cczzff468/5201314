@@ -25,7 +25,7 @@ import { buildMoodBlock } from './ai-mood';
 import { getTimeAware, buildTimeAwareBlock } from '@/lib/time-aware';
 import { scheduleAiDelivery } from './ai-delivery';
 import { pushChatNotification } from './island-notify';
-import { wxUnreads, qqUnreads } from '@/lib/unread-store';
+import { wxUnreads } from '@/lib/unread-store';
 import { useSettings, useUI } from './store';
 import { getActiveAccountIdFor, type AccountApp } from './accounts';
 import {
@@ -199,8 +199,8 @@ export async function noteForumLinkSharedToChat(opts: {
 
 // ---------------- 卡片写入 ----------------
 
-function insertCard(idp: 'wx' | 'qq', contactId: string, msg: ForumShareCardMsg): void {
-  const key = `${idp}-chat-msgs:${contactId}`;
+function insertCard(idp: 'wx', contactId: string, msg: ForumShareCardMsg): void {
+  const key = `wx-chat-msgs:${contactId}`;
   try {
     const cur = kvGet<unknown[]>(key) ?? [];
     kvSet(key, [...cur, msg]); // 聊天记录不封顶（与 tb-share 同口径）
@@ -218,7 +218,7 @@ function insertCard(idp: 'wx' | 'qq', contactId: string, msg: ForumShareCardMsg)
 
 export interface ForumShareOpts {
   postId: string;
-  idp: 'wx' | 'qq';
+  idp: 'wx';
   contactId: string;
 }
 
@@ -297,7 +297,7 @@ const replyInFlight = new Set<string>();
 
 interface AiReplyOpts {
   postId: string;
-  idp: 'wx' | 'qq';
+  idp: 'wx';
   contactId: string;
 }
 
@@ -552,14 +552,13 @@ async function runShareReply(opts: AiReplyOpts): Promise<boolean> {
 
 /** AI 回应消息投递（落库 + 灵动岛通知 + 未读角标；与主动消息/tb 决策同管线） */
 async function deliverPeerMsgs(
-  app: 'wx' | 'qq',
+  app: 'wx',
   contact: ContactRecord,
   msgs: { id: string; role: 'me' | 'peer'; content: string; time: number; kind?: string; forumshare?: { pid: string } }[],
 ): Promise<void> {
   const cid = contact.id;
   const sessionKey = `${app}:${cid}`;
-  const notifyApp = (app === 'qq' ? 'qq' : 'wechat') as 'wechat' | 'qq';
-  const unreads = app === 'qq' ? qqUnreads : wxUnreads;
+  const notifyApp = 'wechat' as const;
   const { isProactiveChatActive } = await import('./proactive-msg');
   await scheduleAiDelivery<(typeof msgs)[number]>(
     sessionKey,
@@ -582,7 +581,7 @@ async function deliverPeerMsgs(
         target: { app: notifyApp, contactId: cid },
       });
       if (!isProactiveChatActive(app, cid)) {
-        unreads.bump(cid, 1);
+        wxUnreads.bump(cid, 1);
       }
     },
     { initialDelay: 0 },

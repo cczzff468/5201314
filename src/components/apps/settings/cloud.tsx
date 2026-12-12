@@ -5,9 +5,9 @@
 // v2.5.9 机主令「变成两个 tab，毛玻璃胶囊，在底部，界面再美化一下」——通道/文档双 tab +
 // 底部悬浮毛玻璃胶囊 tab 栏；v2.6.1 机主令「通道总览删除，用微信通道发一句测试…
 // 应该在下面」——通道总览卡删除、测试发送输入行挪到 tab 底部；v2.6.2 机主令「ClawBot
-// 界面上面的微信和微信图标删除，QQ 和 QQ 图标删除」——微信/QQ 两张顶部通道卡整删，
+// 界面上面的微信和微信图标删除」——微信顶部通道卡整删，
 // tab 内容直接从内嵌接入页开始）：
-// - v2.6.2 顶部通道卡已删：通道状态/引导看内嵌接入页，QQ 凭证走接入页「填写凭证」；
+// - v2.6.2 顶部通道卡已删：通道状态/引导看内嵌接入页；
 // - 蓝色主题 + 毛玻璃层次（胶囊圆角 26px、白玻璃 0.6~0.72、backdrop-blur-2xl、内高光、
 //   蓝调弥散影）；按钮/徽标全部胶囊化（rounded-full）。
 // （v2.5.4 单页化 + 扫码接入全屏浮层内嵌接入页的形态保留。）
@@ -23,7 +23,6 @@ import type { ReactNode } from 'react';
 import {
   ArrowUp,
   BookOpen,
-  Bot,
   CheckCircle2,
   ChevronDown,
   ClipboardList,
@@ -68,7 +67,7 @@ import { useErrorCenter } from '@/lib/error-center';
 // v2.5.0：Supabase 部署管线已下线（机主令）；仅保留运行包本地直推（网关 402 自愈用）
 import { ensureLocalGatewayConfig } from '@/lib/ios/wx-cloud/supabase';
 
-// v2.5.0 MCP 两通道（真微信/真QQ）：状态 + 测试发送（v2.5.8 删企微 + 删启动按钮/自动回复
+// v2.5.0 MCP 通道（真微信）：状态 + 测试发送（v2.5.8 删企微 + 删启动按钮/自动回复
 // 开关——通道常驻自动恢复，自动回复永远开着）
 import {
   fetchAllImChannels,
@@ -80,10 +79,10 @@ import {
 
 // v2.6 悬浮球避让：ClawBot 页挂载期间隐藏全局语音悬浮球（步骤二二维码卡不被遮挡）
 import { setAgentBallSuppressed } from '@/lib/ios/agent-ball-suppress';
-// （v2.5.16 机主令「TA 正在微信/QQ 等你·点击去聊天 · 在线，这里删除」：顶部卡直达聊天
-//  整链下线，useUI/useWxConnect/useQqConnect 三个 import 随之退役）
+// （v2.5.16 机主令「TA 正在微信等你·点击去聊天 · 在线，这里删除」：顶部卡直达聊天
+//  整链下线，useUI/useWxConnect 两个 import 随之退役）
 
-// 内置 IM 网关（v7：免费·免配置——QQ 走官方 WebSocket 长连接，微信长轮询 7×24；
+// 内置 IM 网关（v7：免费·免配置——微信长轮询 7×24；
 // v2.5.7 机主令「不需要开关，一直开着」：挂载即拉起 + 掉线自愈常驻）
 import {
   ensureImGatewayRunning,
@@ -103,8 +102,8 @@ import { ClawBotDocContent } from './clawbot-doc';
 
 // ---------------- 云端助手（部署用户自己的 Supabase） ----------------
 
-// v22 真机接入子页（微信/QQ 两个接入界面收拢进云端助手）：动态加载——独立 chunk 不拖重
-// 设置页首包，也避开与 weixin-connect / qq-connect 的静态模块环（同 pingAndSync 动态 import 口径）
+// v22 真机接入子页（微信接入界面收拢进云端助手）：动态加载——独立 chunk 不拖重
+// 设置页首包，也避开与 weixin-connect 的静态模块环（同 pingAndSync 动态 import 口径）
 export const WeixinConnectPage = nextDynamic(() => import('../wx-app/connect').then((m) => m.WeixinConnectPage), {
   ssr: false,
   loading: () => (
@@ -114,19 +113,10 @@ export const WeixinConnectPage = nextDynamic(() => import('../wx-app/connect').t
     </div>
   ),
 });
-export const QqConnectPage = nextDynamic(() => import('../qq-app/connect').then((m) => m.QqConnectPage), {
-  ssr: false,
-  loading: () => (
-    <div className="flex h-full w-full flex-col items-center justify-center gap-2 text-[13px] text-zinc-500">
-      <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
-      正在打开 QQ 接入…
-    </div>
-  ),
-});
 
-/** 真机接入子页的角色候选（kind==='char' 联系人，App 投影 + 展示名口径同微信/QQ App 内）。
+/** 真机接入子页的角色候选（kind==='char' 联系人，App 投影 + 展示名口径同微信 App 内）。
  *  enabled=false（主视图）不拉取——打开子页才读 IndexedDB。 */
-export function useConnectContacts(app: 'wx' | 'qq', enabled: boolean): ContactRecord[] {
+export function useConnectContacts(app: 'wx', enabled: boolean): ContactRecord[] {
   const [list, setList] = useState<ContactRecord[]>([]);
   useEffect(() => {
     if (!enabled) return;
@@ -326,10 +316,9 @@ export function AutoEnsureGatewayEffect({ dep }: { dep: boolean }) {
  * - v2.6.1（机主令「通道总览删除，用微信通道发一句测试…应该在下面」）：通道总览卡
  *   删除，通道 tab 从通道卡直进；测试发送输入行挪出通道卡，放 tab 最底部（内嵌接入页
  *   下方）；
- * - v2.6.2（机主令「ClawBot 界面上面的微信和微信图标删除，QQ 和 QQ 图标删除」）：
- *   微信/QQ 两张顶部通道卡整删（图标 + 标题 + 徽标 + 引导文案）——通道状态与扫码/
- *   凭证引导由内嵌接入页自己承担，QQ 凭证走接入页「填写凭证」tab（顶部卡「配置」弹窗
- *   随之退役）；
+ * - v2.6.2（机主令「ClawBot 界面上面的微信和微信图标删除」）：
+ *   微信顶部通道卡整删（图标 + 标题 + 徽标 + 引导文案）——通道状态与扫码/
+ *   凭证引导由内嵌接入页自己承担；
  * - 通道常驻：启动按钮/自动回复开关已删（服务自动恢复 + 自动回复永远开着）。
  *
  * 回复条数：真机各通道跟随网站对应会话选择的「回复条数」。回复人设：通道共用同一份
@@ -337,11 +326,10 @@ export function AutoEnsureGatewayEffect({ dep }: { dep: boolean }) {
  * 模型：聊天用「API 设置」的模型，识图优先「识图模型」（没配/不支持时主模型代看）。
  */
 export function ClawBoxPage({ onBack }: { onBack: () => void }) {
-  /** v2.4.52 三 tab（机主令「把微信和QQ变成两个tab吧」）：'wx'=微信 / 'qq'=QQ（内嵌接入
-   *  界面）/ 'doc'=文档——底部悬浮毛玻璃胶囊 tab 栏切换。
-   *  v2.5.11（机主令「微信那里为什么没有断开测试等等按钮」）：微信接入页与 QQ 同款内嵌
+  /** v2.4.52 双 tab：'wx'=微信（内嵌接入界面）/ 'doc'=文档——底部悬浮毛玻璃胶囊 tab 栏切换。
+   *  v2.5.11（机主令「微信那里为什么没有断开测试等等按钮」）：微信接入页内嵌
    *  在微信 tab（已连接 = 角色卡/测试连接/更换角色/断开接入；未连接 = 扫码流程） */
-  const [tab, setTab] = useState<'wx' | 'qq' | 'doc'>('wx');
+  const [tab, setTab] = useState<'wx' | 'doc'>('wx');
 
   // v2.6 悬浮球避让（机主反馈：悬浮球遮挡步骤二二维码卡）：本页挂载期间隐藏全局语音
   // 悬浮球（setAgentBallSuppressed pub/sub，悬浮球订阅即时消失）；离开本页自动恢复
@@ -350,13 +338,12 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
     return () => setAgentBallSuppressed(false);
   }, []);
 
-  /** 接入页角色候选（微信/QQ tab 打开时拉取） */
-  const subContacts = useConnectContacts(tab === 'qq' ? 'qq' : 'wx', tab !== 'doc');
+  /** 接入页角色候选（微信 tab 打开时拉取） */
+  const subContacts = useConnectContacts('wx', tab !== 'doc');
 
-  // v2.5.0 MCP 两通道状态（10s 轮询；v2.6.2 顶部通道卡删除后仅供底部测试发送行判断在线）——
+  // v2.5.0 MCP 通道状态（10s 轮询；v2.6.2 顶部通道卡删除后仅供底部测试发送行判断在线）——
   const [chStatus, setChStatus] = useState<Record<ImChannelKind, ImChannelStatus | null>>({
     weixin: null,
-    qq: null,
   });
   /** 结果弹窗（测试发送失败：标题 + 正文 + 「知道了」） */
   const [resultDialog, setResultDialog] = useState<{ title: string; body: string } | null>(null);
@@ -418,14 +405,13 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
     <DetailShell title="ClawBot" onBack={onBack} tone={TONE_GRAY} pageTone="bg-[#F5F8FC]">
       {tab !== 'doc' && (
         <div className="animate-in fade-in duration-200 -mx-4 -mt-1 -mb-[44px] space-y-4 px-4 pb-24 pt-3">
-          {/* ============ 微信 tab（机主令「把微信和QQ变成两个tab吧」）：接入页直出 ============ */}
+          {/* ============ 微信 tab：接入页直出 ============ */}
           {tab === 'wx' && (
             <>
-              {/* v2.6.2（机主令「ClawBot 界面上面的微信和微信图标删除，QQ 和 QQ 图标删除」）：
+              {/* v2.6.2（机主令「ClawBot 界面上面的微信和微信图标删除」）：
                   微信顶部通道卡（图标芯片 + 标题 + 状态徽标 + 扫码引导文案）整删——通道状态
                   与扫码引导由下方内嵌接入页自己展示，tab 内容直接从接入页开始。
-                  接入微信界面（v2.5.11 机主令「微信也要有断开/测试等按钮」）：与 QQ tab 同款
-                  直接内嵌——已连接 = 角色信息卡/测试连接/更换角色/断开接入；未连接 = 扫码流程。
+                  接入微信界面（v2.5.11 机主令「微信也要有断开/测试等按钮」）：
                   v2.6 卡片对齐：不再包外壳卡，负边距抵消内嵌页自身 px-4/py-3/pb-10 内衬，
                   接入页卡片直接落在页面 16px 网格与 #F5F8FC 底色上。
                   v2.6.1：下方跟测试输入行——-mb-10 依旧全额抵消接入页 pb-10 尾衬，输入行
@@ -439,36 +425,6 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
               <ChannelActions
                 kind="weixin"
                 status={chStatus.weixin}
-                onTestText={setTestDraft}
-                testDrafts={testDraft}
-                sending={sending}
-                setSending={setSending}
-                onResult={setResultDialog}
-              />
-            </>
-          )}
-
-          {/* ============ QQ tab（机主令「不要接入QQ界面了，接入QQ界面让他显示在ClawBot界面」）：
-              接入QQ界面直接内嵌 ============ */}
-          {tab === 'qq' && (
-            <>
-              {/* v2.6.2（与微信同款机主令）：QQ 顶部通道卡（图标芯片 + 标题 + 徽标 +
-                  AppID/AppSecret 引导文案 + 「配置」弹窗入口）整删——凭证填写走下方内嵌
-                  接入页的「填写凭证」tab，异常详情看接入页测试结果。
-                  接入QQ界面（原全屏浮层/独立接入页）：直接内嵌在 ClawBot 的 QQ tab——
-                  选角色 / q.qq.com 指引全流程就地完成，不再跳页。
-                  v2.6 卡片对齐：同微信 tab——负边距抵消内嵌页内衬，卡片直接落页面网格。
-                  v2.6.1：下方跟测试输入行——-mb-[44px] 依旧全额抵消接入页 pb-[44px] 尾衬，
-                  输入行作为 space-y-4 兄弟自带 16px 上距，接入页末卡到输入行正好 16px 卡间距 */}
-              <div className="-mx-4 -mt-2 -mb-[44px]">
-                <QqConnectPage contacts={subContacts} onBack={() => undefined} embedded />
-              </div>
-              {/* 测试发送输入行（v2.6.1 机主令「用微信通道发一句测试…应该在下面」）：从通道卡
-                  挪到 QQ tab 最底部（内嵌接入页下方）；不在线时本区渲染空行，页面容器
-                  pb-24 兜底避让底部悬浮 tab 栏 */}
-              <ChannelActions
-                kind="qq"
-                status={chStatus.qq}
                 onTestText={setTestDraft}
                 testDrafts={testDraft}
                 sending={sending}
@@ -499,7 +455,6 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
         <div className="pointer-events-auto mx-auto mb-[max(14px,calc(env(safe-area-inset-bottom)+10px))] flex w-fit items-center gap-1 rounded-[24px] bg-white/85 p-[5px] shadow-[0_2px_8px_rgba(24,24,27,0.05),0_14px_44px_rgba(24,24,27,0.12)] ring-1 ring-black/[0.06] backdrop-blur-2xl backdrop-saturate-150">
           {([
             { key: 'wx', label: '微信', icon: MessageCircle, test: 'wx' },
-            { key: 'qq', label: 'QQ', icon: Bot, test: 'qq' },
             { key: 'doc', label: '文档', icon: BookOpen, test: 'doc' },
           ] as const).map((t) => (
             <button
@@ -521,9 +476,7 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
         </div>
       </div>
 
-      {/* v2.5.11 扫码接入浮层已删：微信接入页（与 QQ 同款）直接内嵌微信 tab，不再全屏跳页。
-          v2.6.2 QQ 凭证弹窗（原顶部卡「配置」钮的毛玻璃 Dialog）随顶部通道卡退役——
-          AppID/AppSecret 填写走 QQ tab 内嵌接入页的「填写凭证」tab */}
+      {/* v2.5.11 扫码接入浮层已删：微信接入页直接内嵌微信 tab，不再全屏跳页。 */}
 
       {/* 结果弹窗（测试发送失败：标题 + 问题 + 知道了；v2.5.6 毛玻璃重绘） */}
       <AlertDialog open={!!resultDialog} onOpenChange={(o) => { if (!o) setResultDialog(null); }}>
@@ -557,11 +510,10 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
  *  各 tab 最底部（通道卡 → 内嵌接入页 → 本测试输入行）；不在线时渲染空行，底部由页面
  *  容器 pb-24 兜底避让悬浮 tab 栏。
  *  v2.5.14（机主规格「底部输入区升级」）：有温度的 placeholder「给 TA 发条消息试试…」+
- *  发送键禁用态浅灰/可用态品牌蓝（带按下缩放）+ 发送后「已送达微信/QQ」小字反馈。
+ *  发送键禁用态浅灰/可用态品牌蓝（带按下缩放）+ 发送后「已送达微信」小字反馈。
  *  启动/停止按钮与自动回复开关已删（机主令「启动按钮删除」「自动回复开关删除，一直开着」）——
  *  通道服务常驻自动恢复（keeper + 启动自恢复），自动回复永远开着；v2.6.2 顶部通道卡删除
- *  后 QQ 凭证/启动走接入页「填写凭证」→「测试并接入」（保存凭证 + 拉起网关），微信通道在
- *  扫码接入（save-token 即起轮询）。 */
+ *  后通道在扫码接入（save-token 即起轮询）。 */
 function ChannelActions({
   kind,
   status,
@@ -579,9 +531,9 @@ function ChannelActions({
   setSending: (v: boolean) => void;
   onResult: (d: { title: string; body: string } | null) => void;
 }) {
-  const online = kind === 'qq' ? Boolean(status?.running && status?.gatewayReady) : Boolean(status?.running);
+  const online = Boolean(status?.running);
   const draft = testDrafts[kind] ?? '';
-  /** 发送成功反馈（「已送达微信/QQ」小字，2.5s 自动消失） */
+  /** 发送成功反馈（「已送达微信」小字，2.5s 自动消失） */
   const [sentOk, setSentOk] = useState(false);
   useEffect(() => {
     if (!sentOk) return;
@@ -635,7 +587,7 @@ function ChannelActions({
               {sending ? <Loader2 className="h-[16px] w-[16px] animate-spin" aria-hidden="true" /> : <ArrowUp className="h-[17px] w-[17px]" strokeWidth={2.6} aria-hidden="true" />}
             </button>
           </div>
-          {/* 发送成功反馈：「已送达微信/QQ」小字 */}
+          {/* 发送成功反馈：「已送达微信」小字 */}
           {sentOk ? (
             <p className="mt-1.5 flex items-center gap-1 pl-1.5 text-[11.5px] font-medium text-[#1FA860]" data-testid={`im-${kind}-test-sent`}>
               <CheckCircle2 className="h-[12px] w-[12px]" strokeWidth={2.4} aria-hidden="true" />

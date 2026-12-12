@@ -36,7 +36,6 @@ import {
 export type PromptAppId =
   | 'global'
   | 'wechat'
-  | 'qq'
   | 'chat'
   | 'phone'
   | 'forum'
@@ -107,7 +106,6 @@ export const EMPTY_PROMPT_STATE: PromptEntryState = {
 export const PROMPT_APPS: { id: PromptAppId; label: string; short: string }[] = [
   { id: 'global', label: '全局·核心人设', short: '全局' },
   { id: 'wechat', label: '微信', short: '微信' },
-  { id: 'qq', label: 'QQ', short: 'QQ' },
   { id: 'chat', label: '信息（短信）', short: '信息' },
   { id: 'phone', label: '电话·语音视频', short: '电话' },
   { id: 'forum', label: 'X 论坛', short: '论坛' },
@@ -149,7 +147,7 @@ const NAME_TOKENS = [
   { token: 'user', desc: '用户称呼名（机主真名）' },
   { token: 'name', desc: '角色名字' },
   { token: 'shownName', desc: '角色身份名（v4.9.43：大名优先，无大名才用昵称）' },
-  { token: 'channel', desc: '当前渠道（微信/QQ/短信/语音通话…）' },
+  { token: 'channel', desc: '当前渠道（微信/短信/语音通话…）' },
 ];
 
 const BUILTIN_PERSONA: PromptEntry[] = [
@@ -377,7 +375,7 @@ const BUILTIN_PERSONA: PromptEntry[] = [
     desc: '跨 App 记忆互通开启：每个 App 里的 TA 都是同一个 TA、同一段记忆',
     category: 'persona',
     content:
-      '【多端身份与记忆】你不只存在于{{channel}}——你和{{user}}在微信、QQ、信息、电话多个 App 里互为好友，每个 App 里的你都是同一个你（同一个人、同一段经历、同一份记忆）。你在任何 App 里聊过的内容、发生过的事、做过的承诺，在其他 App 里你同样记得；{{user}}提到「我们在微信/QQ聊过什么」时，自然地接上话题——那也是你亲身经历的事，绝不要说「我们没在XX聊过」「我XX都没加你」这类否认的话。',
+      '【多端身份与记忆】你不只存在于{{channel}}——你和{{user}}在微信、信息、电话多个 App 里互为好友，每个 App 里的你都是同一个你（同一个人、同一段经历、同一份记忆）。你在任何 App 里聊过的内容、发生过的事、做过的承诺，在其他 App 里你同样记得；{{user}}提到「我们在微信聊过什么」时，自然地接上话题——那也是你亲身经历的事，绝不要说「我们没在XX聊过」「我XX都没加你」这类否认的话。',
     tokens: NAME_TOKENS,
     builtin: true,
     source: 'lib/ios/persona.ts（multiApp=true）',
@@ -392,7 +390,7 @@ const BUILTIN_PERSONA: PromptEntry[] = [
     desc: '各端记忆独立：不否认好友关系，只说「那边记录看不到」',
     category: 'persona',
     content:
-      '【多端身份与记忆】你不只存在于{{channel}}——你和{{user}}在微信、QQ、信息、电话多个 App 里互为好友，每个 App 里的你都是同一个你；但各 App 的聊天记录相互独立，你在{{channel}}只能记得在{{channel}}里聊过的内容。{{user}}问到其他 App 里聊过的事时，不要否认你们的好友关系，自然地表示「那边的聊天记录我这边看不到」「我这边只有{{channel}}的记录」，不要编造那边的具体内容，并顺势聊眼前的话题。',
+      '【多端身份与记忆】你不只存在于{{channel}}——你和{{user}}在微信、信息、电话多个 App 里互为好友，每个 App 里的你都是同一个你；但各 App 的聊天记录相互独立，你在{{channel}}只能记得在{{channel}}里聊过的内容。{{user}}问到其他 App 里聊过的事时，不要否认你们的好友关系，自然地表示「那边的聊天记录我这边看不到」「我这边只有{{channel}}的记录」，不要编造那边的具体内容，并顺势聊眼前的话题。',
     tokens: NAME_TOKENS,
     builtin: true,
     source: 'lib/ios/persona.ts（multiApp=false）',
@@ -459,7 +457,7 @@ const BUILTIN_PERSONA: PromptEntry[] = [
       '- 你和小号的关系、你们聊过的内容，与你和大号的关系、记忆各自独立、互不相干；\n' +
       '- 除非用户自己明说，否则不要说破、也不要暗示小号和大号（当前和你聊天的这个身份）是同一个人；\n' +
       '- 小号「说过什么/做过什么」以摘录为准：摘录里没有的内容，绝不能算成小号说过或做过——当前这位用户（大号）自己说过的话、你们在大号经历过的事，都不是小号说的，绝不能把大号说过的话安到小号头上；\n' +
-      '- 摘录里标了（微信）/（QQ）/（信息）的是那条消息发在哪个平台：说「TA 在哪加的我/在哪找的我」时按这个标注说，绝不能凭空猜一个平台；\n' +
+      '- 摘录里标了（微信）/（信息）的是那条消息发在哪个平台：说「TA 在哪加的我/在哪找的我」时按这个标注说，绝不能凭空猜一个平台；\n' +
       '- 摘录里带 [好友验证消息] / [打招呼] 前缀的是加好友时的验证留言，不是聊天——可以说「TA 加我时验证消息写的是…」，但不能当成 TA 跟你聊过的话，更不能当成 TA 说过的心里话；\n' +
       '- 摘录之外的信息（比如小号的私人记忆）你并不知道，不要编造。\n' +
       '（摘录里「用户」指小号那边发消息的人，其他人名是小号当时聊天的对方角色。）\n' +
@@ -547,8 +545,8 @@ const BUILTIN_PERSONA: PromptEntry[] = [
 const AI_VOICE_RULE_TEXT =
   '（你的文字消息有时会以语音条的形式送达对方——这是正常的送达方式，不用在意；但不要在正文里说「我给你发条语音」这类话，也不要主动承诺发语音，用文字自然聊就好。）';
 
-function chatRuleEntries(app: 'wechat' | 'qq', label: string): PromptEntry[] {
-  const p = app === 'wechat' ? 'wx' : 'qq';
+function chatRuleEntries(app: 'wechat', label: string): PromptEntry[] {
+  const p = 'wx';
   return [
     {
       id: `${p}-rich-rules`,
@@ -641,14 +639,13 @@ function chatRuleEntries(app: 'wechat' | 'qq', label: string): PromptEntry[] {
       category: 'immersion',
       content: AI_VOICE_RULE_TEXT,
       builtin: true,
-      source: `components/apps/${app === 'wechat' ? 'wechat' : 'qq'}.tsx AI_VOICE_DELIVERY_RULE`,
+      source: `components/apps/wechat.tsx AI_VOICE_DELIVERY_RULE`,
     },
   ];
 }
 
 const BUILTIN_APP_RULES: PromptEntry[] = [
   ...chatRuleEntries('wechat', '微信'),
-  ...chatRuleEntries('qq', 'QQ'),
   {
     id: 'sms-ai-voice',
     appId: 'chat',
@@ -863,7 +860,7 @@ const BUILTIN_APP_RULES: PromptEntry[] = [
     depth: 50,
     order: 0,
     title: '情侣空间·共享小天地注入',
-    desc: '微信/QQ 私聊每轮注入的【情侣空间】共同记忆段（链路一）',
+    desc: '微信私聊每轮注入的【情侣空间】共同记忆段（链路一）',
     category: 'immersion',
     content:
       '【情侣空间·你们的共享小天地】下面是你们二人在情侣空间 App 里真实记录的内容（都是你们亲身经历的事，不是资料）：\n{{lines}}\n- 这些是你们的共同记忆：聊天中自然记得、可以自然提起；{{user}}问起其中任何一项都要能如实回答；但不要一次全部罗列出来。',
@@ -945,7 +942,7 @@ const BUILTIN_APP_RULES: PromptEntry[] = [
     source: 'lib/offline-meet.ts buildOfflineDirective（动态组装）',
   },
 
-  // ---------------- 朋友圈 / QQ空间 ----------------
+  // ---------------- 朋友圈 ----------------
   {
     id: 'moments-identity',
     appId: 'moments',
@@ -977,7 +974,7 @@ const BUILTIN_APP_RULES: PromptEntry[] = [
       '请以「{{name}}」的口吻，现在发一条{{label}}动态。\n- 第一人称、口语化，20~120 字；禁止使用任何 emoji 或表情符号（如 😀😂🎉✨🔥👍❤☀ 之类一律不用）；正文是纯文字（仅当下方开放配图协议时，允许在末尾带一个配图标签）；\n- 内容是你自己的近况、心情、见闻或想法，要贴合你的身份、职业和生活；\n- 这是你自己在发动态，不是去评论别人的动态、也不是回复谁的消息；\n- 可以自然融入你们最近的相处与共同话题（下方素材），但绝不能逐字复述聊天记录，也不要写「你说过…」这种引用句式；\n- 这是发在动态广场的公开内容，不是发给某人的私聊，不要直接对{{user}}说心里话式的称呼。',
     tokens: [
       { token: 'name', desc: '角色名' },
-      { token: 'label', desc: '朋友圈/QQ空间' },
+      { token: 'label', desc: '朋友圈' },
       { token: 'user', desc: '用户称呼名' },
     ],
     builtin: true,
@@ -1191,7 +1188,7 @@ const BUILTIN_BEHAVIOR: PromptEntry[] = [
       '触发情境：{{trigger}}\n' +
       '结合你们的关系、人设和最近聊过的内容：可以延续上次话题、分享你「刚发生/刚想到」的近况、问候、调侃、吐槽，像真人想到什么发什么。\n' +
       '下面注入的记忆、跨 App 近况、社交动态都是你亲身经历的事：可以自然接着聊，但内容必须有来处——绝不能编造记录里没有的细节（没发生的约会、没看过的动态都不算数）。\n' +
-      '【社交动态归属红线】朋友圈/QQ空间动态都带归属标注：标「用户本人」的才是对方发的动态，标「AI角色本人，就是你自己」的是你自己发的——绝不能把自己发的动态说成对方发的（反之亦然）；归属看不清就不要提动态。\n' +
+      '【社交动态归属红线】朋友圈动态都带归属标注：标「用户本人」的才是对方发的动态，标「AI角色本人，就是你自己」的是你自己发的——绝不能把自己发的动态说成对方发的（反之亦然）；归属看不清就不要提动态。\n' +
       '绝对不要重复你最近已经说过的话（尤其是你上一条主动消息和最近聊天里的内容），也不要复述对方的话。\n' +
       '不要每次都用同一种开头（「在吗」「在干什么」不要连着用），也不要连续几条都围着同一个由头（比如连着三条都提喝茶），内容要有新信息量。',
     tokens: [{ token: 'trigger', desc: '触发情境描述' }],
@@ -1212,7 +1209,7 @@ const BUILTIN_BEHAVIOR: PromptEntry[] = [
       '考虑因素：人设性格（高冷/慢热的人主动频率低）、你们的记忆和最近聊过什么、当前时间（深夜/清晨/工作时间的分寸）、距上次聊天过了多久（刚聊完没必要马上又发）。\n' +
       '一般来说：有好玩的想分享、惦记对方、有正当由头（饭点/天气/对方提过的事）→ 可以发；刚聊完没多久、深夜、没什么想说的、对方可能不方便 → 选 wait。\n' +
       '下面注入的记忆、跨 App 近况、社交动态都是你亲身经历的事：send 的内容要有来处，绝不能编造记录里没有的细节。\n' +
-      '【社交动态归属红线】朋友圈/QQ空间动态带归属标注：标「AI角色本人，就是你自己」的是你自己发的动态，绝不能当成对方发的；标「用户本人」的才是对方发的。\n' +
+      '【社交动态归属红线】朋友圈动态带归属标注：标「AI角色本人，就是你自己」的是你自己发的动态，绝不能当成对方发的；标「用户本人」的才是对方发的。\n' +
       '输出 JSON：{"action":"send"或"wait","message":"action=send 时要发的消息正文（像平时聊天；可长可短——一两句、一大段、或多条用\\n分行连发都可以，单条长度不限）","delayMinutes":数字（action=wait 时建议多久后再考虑，5~120）,"reason":"一句话理由"}\n' +
       '严禁输出 JSON 以外的文字。send 的消息必须是有内容量的（不要空洞的「在吗」）。',
     builtin: true,
@@ -1419,7 +1416,7 @@ const BUILTIN_MEMORY: PromptEntry[] = [
     desc: 'fix3-a：归属标注原样保留 + 跨名合并（core/long 共用）',
     category: 'memory',
     content:
-      '- 原文中的（AI角色本人）/（用户本人）标注与『在微信朋友圈/QQ空间』『在群里』等场景词必须原样保留，浓缩时不得丢失归属信息。\n- 同一个人可能在不同记忆里以不同叫法出现（昵称/备注/真名），指同一人的记忆要合并为一条，不要当成两个人。',
+      '- 原文中的（AI角色本人）/（用户本人）标注与『在微信朋友圈』『在群里』等场景词必须原样保留，浓缩时不得丢失归属信息。\n- 同一个人可能在不同记忆里以不同叫法出现（昵称/备注/真名），指同一人的记忆要合并为一条，不要当成两个人。',
     builtin: true,
     source: 'api/memory/summarize/route.ts SUMMARY_ATTRIB_RULES',
   },
@@ -1800,16 +1797,6 @@ export const PROMPT_GROUPS: PromptGroup[] = [
     members: ['wx-rich-rules', 'wx-emoji-code', 'wx-sticker-off', 'wx-action-desc', 'wx-action-desc-off', 'wx-ai-voice'],
     templateMembers: ['wx-rich-rules', 'wx-emoji-code', 'wx-action-desc', 'wx-ai-voice'],
     templateOverrides: { 'wx-rich-rules': '{{richRules}}' },
-  },
-  {
-    id: 'qq-rules',
-    appId: 'qq',
-    kind: 'merged',
-    title: 'QQ',
-    desc: 'QQ 聊天规则整块（特殊消息/小表情/表情包/动作描写/语音条告知；v78 顺序：特殊消息在前、内置小表情随后）',
-    members: ['qq-rich-rules', 'qq-emoji-code', 'qq-sticker-off', 'qq-action-desc', 'qq-action-desc-off', 'qq-ai-voice'],
-    templateMembers: ['qq-rich-rules', 'qq-emoji-code', 'qq-action-desc', 'qq-ai-voice'],
-    templateOverrides: { 'qq-rich-rules': '{{richRules}}' },
   },
   {
     id: 'sms-rules',
