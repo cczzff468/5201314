@@ -291,6 +291,64 @@ export default function PhoneShell() {
     };
   }, []);
 
+  // v4.9.61 安全区转置 effect（APK 横持 PhoneRotBox 模式）：
+  // 局部竖屏机身盒的边 ↔ 物理边的映射（deg=-90（顶朝左）：局部顶=物理左、局部底=物理右、
+  // 局部左=物理底、局部右=物理顶；deg=+90（顶朝右）：局部顶=物理右、局部底=物理左、
+  // 局部左=物理顶、局部右=物理底）。把原生报的物理四边值搬进对应的局部变量；
+  // 退出旋转模式时把原始值还原。网页端四值全 0，转置零影响。
+  // 触发时机：fit.rot 变化（横竖切换重算）+ 原生旋转回调（__aiphoneApplySafeArea 包装发事件）。
+  // 机主令「把手机横过来下面会多出来一块」根修：旧版把物理横屏的四边值直接套在局部竖屏坐标上，
+  // 挖孔/手势条内缩错位到别的边 → 游戏桌下凭空多出一条 App 底色带（详见下方 contentInsetStyle 注释）。
+  const rotDeg = fit.rot?.deg;
+  useEffect(() => {
+    const root = document.documentElement;
+    const readRaw = (k: 'sat' | 'sar' | 'sab' | 'sal'): number => {
+      const v = parseFloat(root.style.getPropertyValue(`--app-raw-${k}`));
+      return Number.isFinite(v) ? v : 0;
+    };
+    const setVar = (k: 'sat' | 'sar' | 'sab' | 'sal', v: number): void => {
+      root.style.setProperty(`--app-${k}`, `${v}px`);
+    };
+    const applyTranspose = (): void => {
+      if (!rotDeg) {
+        // 竖屏/去壳横屏：原值直用；局部顶回到「物理顶」语义：sat-eff 交还 CSS 计算
+        setVar('sat', readRaw('sat'));
+        setVar('sar', readRaw('sar'));
+        setVar('sab', readRaw('sab'));
+        setVar('sal', readRaw('sal'));
+        root.style.removeProperty('--app-sat-eff');
+        return;
+      }
+      const raw = { sat: readRaw('sat'), sar: readRaw('sar'), sab: readRaw('sab'), sal: readRaw('sal') };
+      if (rotDeg === -90) {
+        // 顶朝左：局部顶=物理左(sal)、局部底=物理右(sar)、局部左=物理底(sab)、局部右=物理顶(sat)
+        setVar('sat', raw.sal);
+        setVar('sab', raw.sar);
+        setVar('sal', raw.sab);
+        setVar('sar', raw.sat);
+      } else {
+        // 顶朝右：局部顶=物理右(sar)、局部底=物理左(sal)、局部左=物理顶(sat)、局部右=物理底(sab)
+        setVar('sat', raw.sar);
+        setVar('sab', raw.sal);
+        setVar('sal', raw.sat);
+        setVar('sar', raw.sab);
+      }
+      // 局部顶现在承载的是物理侧挖孔值（无「新壳 45% 挖孔上提」折减语义）→ sat-eff 直通原值
+      root.style.setProperty('--app-sat-eff', `${readRaw(rotDeg === -90 ? 'sal' : 'sar')}px`);
+    };
+    applyTranspose();
+    window.addEventListener('app-safearea-raw', applyTranspose);
+    return () => {
+      window.removeEventListener('app-safearea-raw', applyTranspose);
+      root.style.removeProperty('--app-sat-eff');
+      setVar('sat', readRaw('sat'));
+      setVar('sar', readRaw('sar'));
+      setVar('sab', readRaw('sab'));
+      setVar('sal', readRaw('sal'));
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rotDeg]);
+
   // v4.5.0 虚拟返回栈初始化（机主令：模拟页面跟随系统返回键逐级后退）：
   // 定通道（APK 壳=onVirtualBack / 纯网页=pushState+popstate）+ web 哨兵 + 挂 window.onVirtualBack
   useEffect(() => {
@@ -779,6 +837,12 @@ export default function PhoneShell() {
   // 网页端四个变量恒 0（layout 预注入脚本只在 APK 内设值）→ 容器与壳同矩形，零视觉变化。
   // 第三十三轮：顶边改用 --app-sat-eff（新壳 45% 挖孔，状态栏上提——机主反馈
   // 「APP 里面的状态栏往上一点」；内容随状态栏同步上提，间距不变；网页端恒 0）。
+  //
+  // v4.9.61 机主令「把手机横过来下面会多出来一块」根修（APK 横持 + PhoneRotBox 竖屏机身旋转）：
+  // 原生壳报的四边安变量是【物理横屏方向】的，但机身盒是【局部竖屏坐标】——四边直接套在局部
+  // 竖屏坐标上会把「物理右挖孔」错到「局部右 = 物理底」去，游戏桌下方凭空多出一条 App 底色带。
+  // 现在 PhoneRotBox 激活时把四边变量按旋转方向转置回局部竖屏坐标（见下方转置 effect）；
+  // contentInsetStyle 恒读转置后的公共变量，这里不再分支（转置 effect 已上移到 fit 计算后）。
   const contentInsetStyle: CSSProperties = {
     top: 'var(--app-sat-eff, 0px)',
     right: 'var(--app-sar, 0px)',

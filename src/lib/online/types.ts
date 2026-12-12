@@ -174,11 +174,15 @@ export type OnlineMsgKind =
   /** v138：位置分享（静态位置卡 + 实时位置上报；收发双方点开看地图） */
   | 'location'
   /** v138：通话记录卡（服务端 finalizeCall 生成；点按重拨） */
-  | 'callcard';
+  | 'callcard'
+  /** v4.9.57：游戏邀请卡（斗地主/跳一跳；点卡片 → 接受并直接进房间界面） */
+  | 'gamecard'
+  /** v4.9.67：你画我猜画者提示词（画中专属通道，AI 猜者当线索用） */
+  | 'hint';
 
 export interface OnlineMsg {
   id: string;
-  convType: 'direct' | 'group' | 'listen';
+  convType: 'direct' | 'group' | 'listen' | 'game';
   convKey: string;
   senderId: string;
   senderKind: 'user' | 'ai' | 'system';
@@ -187,6 +191,10 @@ export interface OnlineMsg {
   kind: OnlineMsgKind;
   content: string;
   payload: Record<string, unknown> & {
+    /** v4.9.57 游戏邀请卡：gameKind/roomNo（roomId 已在下方 listeninvite 段定义；点卡片 → 接受邀请并进房间）；
+     *  v4.9.66 四款：跳一跳/斗地主/五子棋/你画我猜（见 lib/games/game-kinds） */
+    gameKind?: 'ddz' | 'jumpjump' | 'gomoku' | 'drawguess';
+    roomNo?: string;
     /** image */
     img?: string;
     /** voice（v136 批次二）：语音 data URL（audio/webm|mp4|mpeg）+ 时长秒 */
@@ -476,9 +484,58 @@ export interface GameDdzView {
   seed: string;
 }
 
+/** v4.9.60 跳一跳回合制房态（服务端 stateJson 下发） */
+export interface GameJumpView {
+  /** 当前行动座位（memberRowId） */
+  turnRowId: string;
+  /** 各玩家棋子位：块号 / 累计分 / 出局与否（按座位序） */
+  players: Array<{ rowId: string; blockIdx: number; score: number; dead: boolean }>;
+}
+
+/** v4.9.65 五子棋房态（棋盘公开信息） */
+export interface GameGomokuView {
+  phase: 'playing' | 'ended';
+  /** 225 字符棋盘（'0'空/'1'黑/'2'白） */
+  board: string;
+  /** 当前行动座位（0/1） */
+  turnSeat: number;
+  /** 总手数 */
+  moves: number;
+  /** 最后一手扁平下标（null=空盘） */
+  lastMove: number | null;
+  /** -1=平局/无 0/1=胜方座位 */
+  winner: number;
+  /** 连五线 5+ 扁平下标 */
+  winLine: number[] | null;
+}
+
+/** v4.9.66 你画我猜轮次态（服务端 stateJson 下发；word/candidates 只定向发给画者） */
+export interface GameDgView {
+  phase: 'roles' | 'wordPick' | 'drawing' | 'reveal';
+  round: number;
+  drawerRowId: string | null;
+  prefs: Record<string, 'draw' | 'guess'>;
+  diceSeq: number;
+  diceRowId: string | null;
+  /** 词面提示（猜的人看）；word 只在画者视图里非空 */
+  wordHint: string | null;
+  word: string | null;
+  candidates: Array<{ w: string; c: string }>;
+  /** v4.9.67：c 为调色板下标（number）或 #rrggbb 自定义色（string） */
+  strokes: Array<{ c: number | string; w: number; p: number[] }>;
+  drawerImg: string | null;
+  guesserRowId: string | null;
+  guessSeq: number;
+  wrongs: Array<{ rowId: string; text: string }>;
+  roundLog: Array<{ round: number; word: string; drawerName: string; winnerName: string | null; at: number }>;
+  turnSeq: number;
+  phaseAt: number;
+  customCount: number;
+}
+
 export interface GameRoomView {
   id: string;
-  kind: 'jumpjump' | 'ddz';
+  kind: 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess';
   status: 'waiting' | 'playing' | 'ended';
   hostUserId: string;
   isMatch: boolean;
@@ -486,6 +543,9 @@ export interface GameRoomView {
   resultJson: Record<string, unknown>;
   members: GameMemberView[];
   ddz: GameDdzView | null;
+  jj: GameJumpView | null;
+  gm: GameGomokuView | null;
+  dg: GameDgView | null;
   myHand: number[] | null;
   myAiHands: Record<string, number[]>;
 }

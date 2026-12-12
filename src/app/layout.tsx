@@ -97,15 +97,18 @@ export default function RootLayout({
   function apply(r) {
     try {
       var d = document.documentElement;
-      if (typeof r.top === 'number') d.style.setProperty('--app-sat', r.top + 'px');
-      if (typeof r.right === 'number') d.style.setProperty('--app-sar', r.right + 'px');
-      if (typeof r.bottom === 'number') d.style.setProperty('--app-sab', r.bottom + 'px');
-      if (typeof r.left === 'number') d.style.setProperty('--app-sal', r.left + 'px');
+      // v4.9.61：原始值同时备份到 --app-raw-*——手机横持（PhoneRotBox 旋转机身）时
+      // PhoneShell 会把四边安变量按旋转方向转置回局部竖屏坐标（见 PhoneShell 转置效应）。
+      if (typeof r.top === 'number') { d.style.setProperty('--app-sat', r.top + 'px'); d.style.setProperty('--app-raw-sat', r.top + 'px'); }
+      if (typeof r.right === 'number') { d.style.setProperty('--app-sar', r.right + 'px'); d.style.setProperty('--app-raw-sar', r.right + 'px'); }
+      if (typeof r.bottom === 'number') { d.style.setProperty('--app-sab', r.bottom + 'px'); d.style.setProperty('--app-raw-sab', r.bottom + 'px'); }
+      if (typeof r.left === 'number') { d.style.setProperty('--app-sal', r.left + 'px'); d.style.setProperty('--app-raw-sal', r.left + 'px'); }
       d.setAttribute('data-app-native', '1');
     } catch (e) {}
   }
   window.__aiphoneApplySafeArea = function (payload) {
     try { apply(typeof payload === 'string' ? JSON.parse(payload) : payload); } catch (e) {}
+    try { window.dispatchEvent(new Event('app-safearea-raw')); } catch (e) {}
   };
   try {
     var N = window.AIPhoneNative;

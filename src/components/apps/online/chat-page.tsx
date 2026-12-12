@@ -10,6 +10,7 @@
  * - v137 互动补齐：拍一拍（双击对方头像）、长按菜单（引用/复制/撤回）、引用回复；
  * - 群聊：@ 快捷条（点 AI/成员名插入 @）；AI 消息带 AI 徽标。
  */
+import { gameKindAppId, isGameKindId } from '@/lib/games/game-kinds';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onlineApi } from '@/lib/online/api';
 // v4.9.37 联机一起听统一接受入口（回执卡并入 + 房间入 store → 桥接层切音乐 App）
@@ -27,6 +28,7 @@ import { songPlatform } from '@/lib/ios/music-multi';
 import { mtGetSession, mtLoadOrders, mtUidOf, MT_STATUS_LABEL } from '@/lib/ios/meituan-store';
 import { tbGetSession, tbLoadOrders, tbUidOf } from '@/lib/ios/taobao-store';
 import { useLocalToast, LocalToast } from '@/components/apps/page-toast';
+import { useUI } from '@/lib/ios/store';
 import { useOnlineCall } from '@/lib/online/call';
 // v146 显示设置（同 AI 联系人）：头像形状/时间显示/已读未读，按会话隔离（直聊 on:<uid> / 群 on:g:<gid>）
 import { useChatDisplay } from '@/lib/ios/chat-display';
@@ -482,6 +484,19 @@ export function OnlineChatPage({ target, onBack, onOpenGroupInfo, onEnterListen 
 
   const openCard = async (m: OnlineMsg): Promise<void> => {
     const p = m.payload;
+    // v4.9.57 游戏邀请卡（机主令「点击卡片自动进入房间界面」）：接受邀请 → 直接进游戏房间
+    if (m.kind === 'gamecard') {
+      const roomId = String(p.roomId ?? '');
+      if (!roomId) return;
+      try {
+        const r = await onlineApi.gameAccept(roomId);
+        if (r.room) useOnline.getState().setGameRoom(r.room);
+        useUI.getState().switchToApp(gameKindAppId(p.gameKind));
+      } catch (e) {
+        toast?.((e as Error).message);
+      }
+      return;
+    }
     if (m.kind === 'listeninvite') {
       const roomId = String(p.roomId ?? '');
       if (p.status === 'accepted' || m.senderId === myUserId) {

@@ -1,0 +1,36 @@
+/**
+ * 联机游戏种类元数据（跳一跳/斗地主/五子棋/你画我猜）：
+ * 之前 gameKind 的名字/容量/跳转 AppId 三元散布在 20+ 处（route.ts/store.ts/
+ * im-bridge/四张卡片渲染点……），每加一款游戏要全库找一遍。现在收敛到这一张
+ * 注册表——新增游戏只改本文件 + GameKind union。
+ * 注意：本模块服务端/客户端共用，只允许 type-only 引用客户端模块。
+ */
+import type { AppId } from '@/lib/ios/store';
+
+export type GameKindId = 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess';
+
+export const GAME_KINDS: readonly GameKindId[] = ['jumpjump', 'ddz', 'gomoku', 'drawguess'] as const;
+
+/** 每款游戏的元信息：中文名 / 对应 AppId / 房间容量 / 匹配成局人数（AI 补齐基准） */
+export const GAME_KIND_META: Record<GameKindId, { name: string; appId: AppId; cap: number; matchSize: number }> = {
+  jumpjump: { name: '跳一跳', appId: 'jumpjump', cap: 4, matchSize: 3 },
+  ddz: { name: '斗地主', appId: 'ddz', cap: 3, matchSize: 3 },
+  gomoku: { name: '五子棋', appId: 'gomoku', cap: 2, matchSize: 2 },
+  // v4.9.67 机主令「房间最多6个人」：你画我猜 4 → 6
+  drawguess: { name: '你画我猜', appId: 'drawguess', cap: 6, matchSize: 3 },
+};
+
+/** 任意字符串 → 是否合法游戏种类 */
+export function isGameKindId(s: unknown): s is GameKindId {
+  return typeof s === 'string' && (GAME_KINDS as readonly string[]).includes(s);
+}
+
+/** 游戏种类中文名（未知值原样返回——兜底显示用） */
+export function gameKindName(kind: unknown): string {
+  return isGameKindId(kind) ? GAME_KIND_META[kind].name : String(kind ?? '');
+}
+
+/** 游戏种类 → 联机 App 跳转 id（未知值回落跳一跳——调用方保证 kind 已校验） */
+export function gameKindAppId(kind: unknown): AppId {
+  return isGameKindId(kind) ? GAME_KIND_META[kind].appId : 'jumpjump';
+}

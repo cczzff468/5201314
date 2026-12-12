@@ -6,6 +6,12 @@ import { Fragment, useLayoutEffect, useCallback, useEffect, useMemo, useRef, use
 import { BellOff, Check, CirclePlus, Forward, Mic, PictureInPicture2, Search, Smile, Star, Trash2, X, ChevronLeft, ArrowUp } from 'lucide-react';
 import { addFavorite, isMsgFavorited, unfavoriteMsg, type MsgFavorite } from '@/lib/msg-favorites';
 import { useSettings, useUI } from '@/lib/ios/store';
+// v4.9.57 游戏邀请卡（AI 好友入座回执 + 自动邀请斗地主；点卡片进房间）
+import { listenLocalGameCard, maybeGameAutoInvite, openDdzInviteCard, type LocalGameCardData } from '@/lib/games/game-invite';
+// v4.9.64 机主令「游戏邀请卡片变成微信小程序分享卡样式」：微信聊天内联卡与联机侧同卡
+import { GameInviteCardView } from '@/components/apps/game-invite-card';
+import { gameKindAppId, isGameKindId } from '@/lib/games/game-kinds';
+import { onlineApi } from '@/lib/online/api';
 // v1.9.12 聊天滚动重做（全端共享）：进入即到底/发送必到底/贴底跟随/看历史时「有新消息」轻提示
 import { ChatNewMsgPill, useChatAutoScroll } from '@/hooks/use-chat-autoscroll';
 import { pushChatNotification, notifyPreviewText } from '@/lib/ios/island-notify';
@@ -410,6 +416,39 @@ export function ChatPage({
     }
     jumpToMusicPlayer();
   };
+  // v4.9.57 游戏邀请卡点击：联机镜像卡（oidGameRoomId）= 接受邀请并直进房间；
+  // 本地 AI 卡（gamecard）= 自动邀请卡现建房拉上该 AI / 真实房间卡直接回房
+  const [gameCardBusy, setGameCardBusy] = useState(false);
+  const onGameCard = (m: WxMsg) => {
+    if (gameCardBusy) return;
+    if (m.oidGameRoomId) {
+      setGameCardBusy(true);
+      void onlineApi.gameAccept(m.oidGameRoomId)
+        .then((r) => {
+          if (r.room) useOnline.getState().setGameRoom(r.room);
+          useUI.getState().switchToApp(gameKindAppId(m.oidGameKind));
+        })
+        .catch((e: Error) => onToast(String((e as Error)?.message || '进入房间失败')))
+        .finally(() => setGameCardBusy(false));
+      return;
+    }
+    if (m.gamecard) {
+      setGameCardBusy(true);
+      void openDdzInviteCard(m.gamecard, {
+        onToast: (t) => onToast(t),
+        onBusy: setGameCardBusy,
+      });
+    }
+  };
+  // v4.9.57 本地游戏卡监听：game-invite 直写盘可能被本页防抖落盘覆盖——正开着会话时
+  // 由事件把卡片接进会话内存态（自动持久化 + 未读气泡立即出现）
+  useEffect(
+    () => listenLocalGameCard('wx', peer.id, (cardMsg) => {
+      const msg = cardMsg as unknown as WxMsg;
+      wxSessionMsgs.commit(peer.id, (prev) => (prev.some((x) => x.id === msg.id) ? prev : [...prev, msg]));
+    }),
+    [peer.id],
+  );
   // 40-b 跨 App 环境感知：会话打开即预热（其他三个 App 最近原始消息 + 共同群近况），
   // 每轮 AI 回合开头再异步刷新一次；回合内同步读最近一次构建结果（systemFull 拼装是同步的）——
   // 首轮流通常发生在打开会话数秒后，预热必已就绪；空结果时对应块不注入，不阻断发送
@@ -3159,18 +3198,35 @@ export function ChatPage({
           saveMsgs(peer.id, cur.map((m) => (m.id === failTargetId ? patchOf(m) : m)));
           setMsgs((prev) => prev.map((m) => (m.id === failTargetId ? patchOf(m) : m)));
         };
+        // v4.9.64 机主令「让 AI 根据人设记忆上下文来主动邀请我斗地主和跳一跳；我说想玩
+        // 他会根据人设来邀我」：斗地主+跳一跳双游戏自动邀请（说想玩哪个邀哪个/无聊中概率/
+        // 平时低概率；正文优先按人设+记忆 LLM 生成）。供成功/失败两条收尾路径共用
+        //（LLM 挂了也照样邀——邀请只看我说了什么）；定义在两个用点之前防 TDZ。
+        const fireGameAutoInvite = (): void => {
+          if (peer.id.startsWith('on:')) return; // 联机会话不走本地 AI 回合管线
+          try {
+            const recent = loadMsgs(peer.id).slice(-10).filter((x) => !x.error && !x.recalled);
+            const userText = [...recent].reverse().find((x) => x.role === 'me')?.content ?? '';
+            const aiText = recent.filter((x) => x.role === 'peer').slice(-3).map((x) => x.content).join(' ');
+            if (userText) void maybeGameAutoInvite('wx', peer.id, { aiName: peer.name, userText, aiText });
+          } catch { /* 静默：邀请是彩蛋 */ }
+        };
         if (error) {
           // A-3：流中已投递出分段时不再打失败徽标——分段已作为真实回复逐条上屏（本轮并非无回应）；
           // 投递队列无取消路径，已排队分段必然逐条落盘，此刻静默收尾即可。
           // Task 40：不打徽标但仍记一次失败（连续失败冷却计数 + 原始错误留作「复制错误详情」素材）
           if (deliveredAny) {
             recordChatFail(sessionKey, error);
+            fireGameAutoInvite();
             return;
           }
           // 仍未投递出任何分段（完全无回应）→ 触发消息打 replyFail 红色 ! 徽标，不再落错误占位文案；
           // Task 40：同步写入分类后的友好文案（网络/鉴权/限频/服务/超时…），渲染为消息行下方居中灰字行
           setReplyFail(true, classifyChatError(error).text);
           recordChatFail(sessionKey, error);
+          // v4.9.64 机主令「我说想玩他会邀我」：LLM 回复失败也不影响邀请——只看我说了什么，
+          // 照样落对应游戏的邀请卡（正文走 canned 台词；回复失败 ≠ 不邀）
+          fireGameAutoInvite();
           return;
         }
         // 多条模式：流中分段已通过 onSegment 逐条解析投递上屏（边接收边逐条显示），
@@ -3248,6 +3304,8 @@ export function ChatPage({
                 { user: owner || me.realName || me.name, peer: peerReal || displayNameOf(peer) || peer.name }
               )
             );
+          // v4.9.64 双游戏自动邀请（定义见上 fireGameAutoInvite）：投递完落卡
+          fireGameAutoInvite();
           // 单聊红包/转账 24h 过期清算（每轮 AI 回合结算后触发二）：全部消息投递完再扫，
           // 覆盖「聊天页一直开着、卡片跨天悬挂」的场景；命中本会话则把落盘变更合并进本地
           void wxExpireStalePeerCards().then((changed) => {
@@ -5408,6 +5466,23 @@ export function ChatPage({
                     songId={m.song.songId}
                     autoPlay={m.song.autoPlay}
                     time={m.time}
+                  />
+                </div>
+              ) : m.kind === 'gamecard' && (m.gamecard || m.oidGameRoomId) ? (
+                /* v4.9.57 游戏邀请卡（AI 入座回执/自动邀请/联机镜像）：点卡片 → 接受邀请或
+                   现建房拉上该 AI，直达斗地主房间大厅（onGameCard；行容器自带长按菜单） */
+                <div {...bubblePress} className="max-w-[240px]" onClickCapture={(e: React.MouseEvent) => { e.stopPropagation(); onGameCard(m); }}>
+                  {/* v4.9.64 机主令「游戏邀请卡片变成微信小程序分享卡样式」：白卡+预览区+立即加入，
+                      与联机侧 GameInviteCardView 同款；oid 联机镜像卡用默认文案 */}
+                  <GameInviteCardView
+                    gameKind={isGameKindId(m.gamecard?.gameKind ?? m.oidGameKind) ? (m.gamecard?.gameKind ?? m.oidGameKind) : 'ddz'}
+                    cardType={m.gamecard?.cardType === 'agree' ? 'agree' : 'invite'}
+                    fromName={m.gamecard?.fromName ?? ''}
+                    toName={m.gamecard?.toName ?? ''}
+                    note={m.gamecard?.note || m.content.replace(/^\[.*?邀请\]\s*/, '') || undefined}
+                    roomNo={m.gamecard?.roomNo}
+                    fromMe={m.role === 'me'}
+                    onOpen={() => onGameCard(m)}
                   />
                 </div>
               ) : m.kind === 'redpacket' && m.rp ? (
