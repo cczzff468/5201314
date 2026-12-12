@@ -241,6 +241,25 @@ export function mapOnlineToWx(m: OnlineMsg, myUserId: string): WxMsg {
         },
       };
     }
+    case 'gamecard':
+      // v4.9.57 游戏邀请卡（联机镜像）：微信侧渲染成 kind='gamecard' 卡片，
+      // oidGameRoomId 存房间 id——点卡片 = 接受邀请并直进房间（onOnlineListenCard 同款接线）
+      return {
+        ...base,
+        content: `[${m.payload.gameKind === 'ddz' ? '斗地主' : '跳一跳'}邀请] ${str(m.payload.note) ?? ''}`.trim(),
+        kind: 'gamecard',
+        gamecard: {
+          gameKind: m.payload.gameKind === 'ddz' ? 'ddz' : 'jumpjump',
+          roomId: str(m.payload.roomId) || null,
+          roomNo: str(m.payload.roomNo),
+          contactId: '',
+          fromName: str(m.payload.fromName) ?? m.senderName,
+          fromAvatar: str(m.payload.fromAvatar),
+          note: str(m.payload.note) ?? '',
+        },
+        oidGameRoomId: str(m.payload.roomId) || undefined,
+        oidGameKind: m.payload.gameKind === 'ddz' ? 'ddz' : 'jumpjump',
+      } as WxMsg;
     case 'system':
       return { ...base, content: '', kind: 'sys', sys: { text: m.content, op: true } };
     case 'forumcard':

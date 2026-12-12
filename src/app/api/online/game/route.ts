@@ -22,10 +22,10 @@ import { getSessionUser } from '@/lib/auth/server';
 import { db } from '@/lib/db';
 import { isUserOnline, pushToUsers, rateAllow } from '@/lib/server/online-bus';
 import { pushToUser } from '@/lib/server/push-send';
-import { areFriends, ensureProfile, fail, ok, safeParse, walletGain, walletSpend, wxDisplayAvatar } from '@/lib/server/online-core';
+import { areFriends, directConvKey, ensureProfile, fail, ok, safeParse, walletGain, walletSpend, wxDisplayAvatar } from '@/lib/server/online-core';
 import {
   gameConvKey, gameRoomUserIds, gameRoomView, matchQueue, queueSweep, removeFromQueue,
-  strangerAiMember, sweepStaleGameRooms, myActiveGameRoom,
+  strangerAiMember, sweepStaleGameRooms, myActiveGameRoom, ddzHistoryFor, ddzLeaderboardFor,
   type GameMemberRow, type GameRoomRow, type GameKind,
 } from '@/lib/server/game-core';
 import { applyBid, applyPass, applyPlay, finalizeBidding, initDdz, type CardId, type DdzState } from '@/lib/games/ddz';
@@ -70,10 +70,42 @@ async function gameSysMsg(roomId: string, text: string, memberIds: string[]): Pr
   }
 }
 
+/** v4.9.57 机主令「邀请好友需要发送一张卡片」：往单聊会话里落一张游戏邀请卡
+ *  （kind='gamecard'，点卡片 → 接受并直接进房间界面）；双方都推 SSE 即时可见。 */
+async function directGameCard(args: {
+  fromUserId: string; fromName: string; fromAvatar: string;
+  toUserId: string; roomId: string; gameKind: string; note: string;
+}): Promise<void> {
+  const gameName = args.gameKind === 'ddz' ? '斗地主' : '跳一跳';
+  const convKey = directConvKey(args.fromUserId, args.toUserId);
+  const row = await db.onlineMessage.create({
+    data: {
+      convType: 'direct', convKey,
+      senderId: args.fromUserId, senderKind: 'user', senderName: args.fromName, senderAvatar: args.fromAvatar,
+      kind: 'gamecard', content: `[${gameName}邀请] ${args.note}`.slice(0, GAME_TEXT_MAX),
+      payload: JSON.stringify({
+        gameKind: args.gameKind, roomId: args.roomId, roomNo: args.roomId.slice(-6).toUpperCase(),
+        fromName: args.fromName, fromAvatar: args.fromAvatar, note: args.note, status: 'pending',
+      }),
+    },
+  }).catch(() => null);
+  if (row) {
+    pushToUsers([args.fromUserId, args.toUserId], 'msg', {
+      id: row.id, convKey, convType: 'direct', senderId: row.senderId, senderKind: 'user',
+      senderName: row.senderName, senderAvatar: row.senderAvatar, kind: 'gamecard',
+      content: row.content, payload: JSON.parse(row.payload), recalled: false, createdAt: row.createdAt.toISOString(),
+    });
+  }
+}
+
 export async function GET(req: NextRequest): Promise<Response> {
   const user = await getSessionUser(req);
   if (!user || user.status !== 'approved') return fail('未登录', 401);
   await sweepStaleGameRooms().catch(() => undefined);
+  // v4.9.57 首页底栏入口：?scope=history 我的斗地主战绩 / ?scope=leaderboard 联机好友排行榜
+  const scope = req.nextUrl.searchParams.get('scope');
+  if (scope === 'history') return ok({ history: await ddzHistoryFor(user.id) });
+  if (scope === 'leaderboard') return ok({ leaderboard: await ddzLeaderboardFor(user.id) });
   const room = await myActiveGameRoom(user.id);
   if (!room) return ok({ room: null });
   const members = await membersOf(room.id);
@@ -163,6 +195,13 @@ export async function POST(req: NextRequest): Promise<Response> {
       kind: 'invite', roomId: room.id, gameKind: room.kind,
       from: { userId: user.id, nickname: myProfile.nickname, avatar: myProfile.avatar },
     });
+    // v4.9.57 机主令「邀请好友需要发送一张卡片」：除弹窗外，在单聊里落一张可点击的游戏卡
+    // （点卡片 → 自动进房间界面）；双方会话即时可见这张卡。
+    await directGameCard({
+      fromUserId: user.id, fromName: myProfile.nickname, fromAvatar: wxDisplayAvatar(myProfile),
+      toUserId: peerId, roomId: room.id, gameKind: room.kind,
+      note: `来一局${room.kind === 'ddz' ? '斗地主' : '跳一跳'}吧，房间 ${room.id.slice(-6).toUpperCase()}，点这张卡直接进房间`,
+    }).catch(() => undefined);
     if (!isUserOnline(peerId)) {
       const gameName = room.kind === 'ddz' ? '斗地主' : '跳一跳';
       void pushToUser(peerId, {
@@ -223,6 +262,16 @@ export async function POST(req: NextRequest): Promise<Response> {
     });
     const list = await membersOf(room.id);
     await gameSysMsg(room.id, `${myProfile.nickname} 加入了房间`, gameRoomUserIds(list));
+    // v4.9.57 机主令「AI 接受也需要发送一张卡片」（联机侧）：好友接受邀请 → 给房主单聊里
+    // 回一张卡（点卡片 → 直接进房间界面继续开局）
+    if (room.hostUserId && room.hostUserId !== user.id) {
+      await ensureProfile(room.hostUserId, null);
+      await directGameCard({
+        fromUserId: user.id, fromName: myProfile.nickname, fromAvatar: wxDisplayAvatar(myProfile),
+        toUserId: room.hostUserId, roomId: room.id, gameKind: room.kind,
+        note: `${myProfile.nickname} 接受了你的邀请已就座，点这张卡回房间开局`,
+      }).catch(() => undefined);
+    }
     await broadcastRoom(room, list, 'state');
     return ok({ room: gameRoomView(room, list, user.id) });
   }
@@ -340,7 +389,14 @@ export async function POST(req: NextRequest): Promise<Response> {
       if (st.phase !== 'bidding') return fail('不在叫地主阶段');
       if (st.turn !== seatIdx) return fail('还没轮到这个座位');
       const bid = Math.max(0, Math.min(1, Math.round(Number(body.bid ?? 0)))); // v4.9.49/51 叫抢/加倍制：0=不叫/不抢/不加倍 1=叫/抢/加倍
+      const prevLandlord = st.landlord;
       const r = applyBid(st, seatIdx, bid);
+      // v4.9.57 机主令「谁当上了地主那底牌就立马给他」：定地主那一刻（prepareDouble 已把底牌
+      // 并入地主手牌 17→20）立即播报——不再等到加倍结束才说「底牌已亮出」
+      if (st.landlord >= 0 && prevLandlord < 0) {
+        const lordName = st.players[st.landlord]?.name ?? '';
+        await gameSysMsg(room.id, `${lordName} 成为地主，底牌 3 张已归入手牌`, gameRoomUserIds(members));
+      }
       if (r.redeal) {
         const sorted = [...members].sort((a, b) => a.seat - b.seat);
         const ns = initDdz(`${room.seed}:r${st.redeal}`, sorted.map((m) => m.id), sorted.map((m) => m.name));
@@ -355,7 +411,7 @@ export async function POST(req: NextRequest): Promise<Response> {
         const fresh = await persistDdz(room, st);
         const landMember = memberById(st.players[st.landlord].key);
         const dbl = st.bidLog.filter((b) => b.stage === 'double' && b.act === 1).length;
-        await gameSysMsg(room.id, `${landMember?.name ?? ''} 成为地主，底牌已亮出${dbl > 0 ? `，${dbl} 位农民加倍` : ''}`, gameRoomUserIds(members));
+        await gameSysMsg(room.id, `加倍完成，开始出牌！地主 ${landMember?.name ?? ''} 先出${dbl > 0 ? `，${dbl} 位农民加倍` : ''}`, gameRoomUserIds(members));
         await broadcastRoom(fresh, members, 'state');
         return ok({ landlord: true });
       }

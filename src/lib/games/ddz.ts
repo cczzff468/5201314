@@ -403,6 +403,8 @@ export interface DdzState {
   bidTurn: number;
   /** 流局重发次数 */
   redeal: number;
+  /** v4.9.57 底牌已并入地主手牌（幂等位：prepareDouble 提前并入后 finalizeBidding 不再重复并入） */
+  bottomTaken?: boolean;
 }
 
 /** 初始化（发牌 → 叫地主，随机首家表态） */
@@ -432,6 +434,7 @@ export function initDdz(seed: string, playerKeys: string[], playerNames: string[
     doubles: [-1, -1, -1],
     bidTurn: 0,
     redeal: 0,
+    bottomTaken: false,
   };
 }
 
@@ -493,7 +496,11 @@ export function applyBid(s: DdzState, seat: number, act: number): { done: boolea
   return { done: false, redeal: false };
 }
 
-/** 定地主 + 进入加倍阶段：地主 = 最后抢的人 > 首叫人；倍数 = 2^抢次数；双倍阶段由两个农民依次表态 */
+/** 定地主 + 进入加倍阶段：地主 = 最后抢的人 > 首叫人；倍数 = 2^抢次数；双倍阶段由两个农民依次表态。
+ *  v4.9.57 机主令「谁当上了地主那底牌就立马给他」：定地主的这一刻就把底牌 3 张并入
+ *  地主手牌（牌数立刻 20，不再等加倍结束）——旧版要到 finalizeBidding 才并入，加倍阶段
+ *  全桌牌数都是 17，机主看着像「底牌没给地主」；提前并入 + bottomTaken 幂等位，
+ *  finalizeBidding 不再重复并入（旧存档无 bottomTaken 字段 → 照旧在 finalize 并入，兼容）。 */
 function prepareDouble(s: DdzState): void {
   let top = s.caller;
   for (let i = s.bidLog.length - 1; i >= 0; i--) {
@@ -506,9 +513,15 @@ function prepareDouble(s: DdzState): void {
   s.bidStage = 'double';
   s.doubles = [-1, -1, -1];
   s.turn = (top + 1) % 3; // 第一个表态的农民
+  // 底牌立即归地主（v4.9.57）：定地主那一刻手牌 17 → 20
+  if (!s.bottomTaken) {
+    s.players[top].hand = sortDesc([...s.players[top].hand, ...s.bottom]);
+    s.bottomTaken = true;
+  }
 }
 
-/** 叫/抢/加倍结束：底牌并入地主手牌、进入出牌（地主先手）。地主与倍数已在 prepareDouble 定好。
+/** 叫/抢/加倍结束：进入出牌（地主先手）。地主与倍数已在 prepareDouble 定好，
+ *  底牌已在 prepareDouble 并入（bottomTaken 幂等位；旧存档无该位 → 此处兑底并入）。
  *  兼容旧存档（landlord 未定时按流水重算）。底分固定 10。 */
 export function finalizeBidding(s: DdzState): void {
   if (s.landlord < 0) {
@@ -522,7 +535,10 @@ export function finalizeBidding(s: DdzState): void {
   s.baseUnit = 10;
   const robs = s.bidLog.filter((b) => b.stage === 'rob' && b.act === 1).length;
   if (s.bidStage !== 'double') s.multiplier = Math.pow(2, robs); // double 阶段的倍数已含加倍，不重算
-  s.players[s.landlord].hand = sortDesc([...s.players[s.landlord].hand, ...s.bottom]);
+  if (!s.bottomTaken) {
+    s.players[s.landlord].hand = sortDesc([...s.players[s.landlord].hand, ...s.bottom]);
+    s.bottomTaken = true;
+  }
   s.phase = 'playing';
   s.turn = s.landlord;
   s.lastPlay = null;

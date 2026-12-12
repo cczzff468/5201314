@@ -85,6 +85,9 @@ export function msgPreview(m: OnlineMsg): string {
       return m.payload.live === true ? `[实时位置] ${m.payload.name ?? ''}` : `[位置] ${m.payload.name ?? ''}`;
     case 'callcard':
       return `[${m.payload.media === 'video' ? '视频通话' : '语音通话'}] ${callCardText(m)}`;
+    case 'gamecard':
+      // v4.9.57 游戏邀请卡（斗地主/跳一跳；点卡片进房间）
+      return `[${m.payload.gameKind === 'ddz' ? '斗地主' : '跳一跳'}邀请] ${m.payload.note ?? '点击进入房间'}`;
     case 'system':
       return m.content;
     default:
@@ -596,6 +599,21 @@ export function MsgBubble({ msg, fromMe, isGroup, onOpenImage, onOpenCard, onLon
                 <div className="mt-2 text-right text-[10px] text-amber-200/50">{msg.payload.cardId ? '点按收下这份心意' : '来自淘宝的订单礼物'}</div>
               </div>
             </div>
+          </button>
+        ) : msg.kind === 'gamecard' ? (
+          /* v4.9.57 游戏邀请卡（机主令「邀请好友需要发送一张卡片」）：点卡片 → 接受并直接进房间界面 */
+          <button type="button" onClick={() => onOpenCard?.(msg)}>
+            <CardShell tone="blue" fromMe={fromMe}>
+              <div className="flex items-center gap-2.5 px-3 py-3">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/25 text-xl">♠</div>
+                <div className="min-w-0 flex-1">
+                  <div className="text-[14px] font-semibold">{msg.payload.gameKind === 'ddz' ? '斗地主' : '跳一跳'}邀请</div>
+                  <div className="truncate text-[11px] text-white/85">{msg.payload.note || '点这张卡直接进房间'}</div>
+                  {msg.payload.roomNo ? <div className="mt-0.5 truncate text-[10px] text-white/70">房间号 {msg.payload.roomNo}</div> : null}
+                </div>
+              </div>
+              <div className="border-t border-white/25 bg-white/10 px-3 py-1.5 text-center text-[11px] font-medium">点击进入房间</div>
+            </CardShell>
           </button>
         ) : msg.kind === 'sharecard' && msg.payload.card && typeof msg.payload.card === 'object' ? (
           /* v141 联系人名片（推荐给朋友）：微信同款名片卡——头像+昵称+签名，点开看资料可加好友 */

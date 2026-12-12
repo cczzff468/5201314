@@ -240,6 +240,10 @@ export const onlineApi = {
 
   // ---- v4.9.44 联机游戏（跳一跳/斗地主） ----
   game: () => call<{ room: GameRoomView | null }>('game'),
+  /** v4.9.57 斗地主首页底栏：我的战绩（最近已结束房间） */
+  gameHistory: () => call<{ history: Array<Record<string, unknown>> }>('game?scope=history'),
+  /** v4.9.57 斗地主首页底栏：联机好友排行榜（胜场/总积分） */
+  gameLeaderboard: () => call<{ leaderboard: Array<Record<string, unknown>> }>('game?scope=leaderboard'),
   gameCall: (action: string, payload: Record<string, unknown> = {}) =>
     call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action, ...payload }) }),
   gameCreate: (kind: 'jumpjump' | 'ddz') => call<{ room: GameRoomView }>('game', { method: 'POST', body: JSON.stringify({ action: 'create', kind }) }),

@@ -205,6 +205,108 @@ export async function sweepStaleGameRooms(): Promise<void> {
   }
 }
 
+// ---------------- v4.9.57 斗地主战绩 / 好友排行榜（首页底栏入口数据源） ----------------
+
+export interface DdzHistoryItem {
+  roomId: string;
+  roomNo: string;
+  at: string;
+  /** 我（或我代跑 AI）的本局得分 */
+  myScore: number;
+  landlordName: string;
+  landlordWon: boolean;
+  interrupted: boolean;
+  spring: boolean;
+  members: Array<{ name: string; avatar: string; score: number; isMe: boolean; kind: string }>;
+}
+
+/** 我的斗地主战绩（最近 limit 局已结束房间：含我本人或我代跑 AI 参与的） */
+export async function ddzHistoryFor(userId: string, limit = 20): Promise<DdzHistoryItem[]> {
+  const mine = await db.gameMember.findMany({
+    where: { OR: [{ kind: 'user', userId }, { kind: 'ai', ownerUserId: userId }] },
+    orderBy: { joinedAt: 'desc' },
+    select: { roomId: true },
+    take: 80,
+  });
+  const roomIds = [...new Set(mine.map((m) => m.roomId))];
+  if (roomIds.length === 0) return [];
+  const rooms = await db.gameRoom.findMany({
+    where: { id: { in: roomIds }, kind: 'ddz', status: 'ended' },
+    orderBy: { updatedAt: 'desc' },
+    take: limit,
+  });
+  const out: DdzHistoryItem[] = [];
+  for (const room of rooms) {
+    const members = (await db.gameMember.findMany({ where: { roomId: room.id }, orderBy: { seat: 'asc' } })) as GameMemberRow[];
+    if (members.length === 0) continue;
+    const st = safeParse<{ players?: Array<{ key: string; name: string }>; landlord?: number } | null>(room.stateJson, null);
+    const result = safeParse<{ interrupted?: boolean; landlordWon?: boolean; spring?: boolean } | null>(room.resultJson, null);
+    const landlordKey = st?.landlord != null && st.players ? st.players[st.landlord]?.key : null;
+    const landlordName = landlordKey ? members.find((m) => m.id === landlordKey)?.name ?? '' : '';
+    const myRow = members.find((m) => (m.kind === 'user' && m.userId === userId) || (m.kind === 'ai' && m.ownerUserId === userId));
+    out.push({
+      roomId: room.id,
+      roomNo: room.id.slice(-6).toUpperCase(),
+      at: room.updatedAt.toISOString(),
+      myScore: myRow?.score ?? 0,
+      landlordName,
+      landlordWon: result?.landlordWon === true,
+      interrupted: result?.interrupted === true,
+      spring: result?.spring === true,
+      members: members.map((m) => ({
+        name: m.name, avatar: m.avatar, score: m.score,
+        isMe: (m.kind === 'user' && m.userId === userId) || (m.kind === 'ai' && m.ownerUserId === userId),
+        kind: m.kind,
+      })),
+    });
+  }
+  return out;
+}
+
+export interface DdzLeaderRow {
+  userId: string;
+  name: string;
+  avatar: string;
+  games: number;
+  wins: number;
+  score: number;
+  isMe: boolean;
+}
+
+/** 联机好友斗地主排行榜（我 + 好友按胜场/总积分排名） */
+export async function ddzLeaderboardFor(userId: string): Promise<DdzLeaderRow[]> {
+  const ships = await db.friendship.findMany({ where: { OR: [{ userA: userId }, { userB: userId }] }, select: { userA: true, userB: true } });
+  const peers = [...new Set(ships.flatMap((s) => [s.userA, s.userB]).filter((x) => x !== userId))];
+  const candidates = [userId, ...peers];
+  const endedRooms = await db.gameRoom.findMany({
+    where: { kind: 'ddz', status: 'ended' },
+    orderBy: { updatedAt: 'desc' },
+    select: { id: true },
+    take: 300,
+  });
+  const rows = endedRooms.length > 0
+    ? await db.gameMember.findMany({ where: { roomId: { in: endedRooms.map((r) => r.id) }, kind: 'user', userId: { in: candidates } } }) as GameMemberRow[]
+    : [];
+  const agg = new Map<string, { games: number; wins: number; score: number }>();
+  for (const r of rows) {
+    const cur = agg.get(r.userId) ?? { games: 0, wins: 0, score: 0 };
+    cur.games += 1;
+    if (r.score > 0) cur.wins += 1;
+    cur.score += r.score;
+    agg.set(r.userId, cur);
+  }
+  const profiles = await db.onlineProfile.findMany({ where: { userId: { in: candidates } } });
+  const profileOf = new Map(profiles.map((p) => [p.userId, p]));
+  const out: DdzLeaderRow[] = candidates.map((uid) => {
+    const p = profileOf.get(uid);
+    const a = agg.get(uid) ?? { games: 0, wins: 0, score: 0 };
+    return { userId: uid, name: p?.nickname || uid.slice(-6), avatar: p?.avatar ?? '', ...a, isMe: uid === userId };
+  });
+  // 没打过牌的好友也进榜（0 场），但排后面：胜场 → 总积分 → 参与局数
+  out.sort((a, b) => b.wins - a.wins || b.score - a.score || b.games - a.games || (a.isMe ? -1 : 1));
+  return out;
+}
+
 // ---------------- 匹配队列（内存；人不够自动补 AI 路人） ----------------
 
 export const MATCH_TIMEOUT_MS = 15_000;

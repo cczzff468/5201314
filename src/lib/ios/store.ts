@@ -605,6 +605,12 @@ interface SettingsState {
   floatBallOpacity: number;
   /** 设置悬浮球透明度（钳位 0.35~1；立即持久化，三球皮肤实时响应） */
   setFloatBallOpacity: (v: number) => void;
+  /** v4.9.57 悬浮助手模式（机主令「悬浮助手弄一个开关可以关闭，还有只显示悬浮球不显示面板」）：
+   *  full=完整（球+点击弹快捷面板，默认）/ ballOnly=只显示悬浮球（点击不弹面板）/
+   *  off=完全关闭（球也不显示）；持久化 settings.floatAssistantMode，重启记忆 */
+  floatAssistantMode: 'full' | 'ballOnly' | 'off';
+  /** 切换悬浮助手模式（立即持久化，悬浮球层实时响应） */
+  setFloatAssistantMode: (m: 'full' | 'ballOnly' | 'off') => void;
   /** 后台保活开关（v80）：开启后切到后台/锁屏时尽量保持网页运行——Worker 心跳 +
    *  无声音频双通道防节流/防冻结，AI 主动消息与后台接力轮询不中断（代价是略更耗电） */
   bgKeepAlive: boolean;
@@ -745,6 +751,7 @@ export const useSettings = create<SettingsState>((set, get) => ({
   floatBallCustomList: [],
   floatBallScale: 1,
   floatBallOpacity: 1,
+  floatAssistantMode: 'full',
   bgKeepAlive: false,
   iconStyle: 'real',
   goodsImgStyle: 'cartoon',
@@ -759,7 +766,7 @@ export const useSettings = create<SettingsState>((set, get) => ({
   load: async () => {
     if (get().loaded) return;
     try {
-      const [themeRec, wallpaperRec, lockWallpaperRec, apiRec, presetsRec, apiFallbacksRec, visionRec, visionPresetsRec, lockRec, profileRec, iconsRec, ttsRec, sttRec, imgGenRec, imgGenPresetsRec, fontRec, fontScaleRec, fontWeightRec, statusBarRec, statusBarModeRec, iconStyleRec, goodsImgStyleRec, themeResetRec, islandPersistentRec, bubbleStyleRec, bubbleSchemesRec, liquidSkinRec, iosChatVerRec, chatDecorRec, customCssRec, bgKeepAliveRec, batteryPercentRec, appIconRec, iconChosenRec, icon40Rec, icon41Rec, splashThemeRec, memPanelThemeRec, floatBallStyleRec, floatBallCustomRec, floatBallCustomListRec, voiceBallStyleRec, voiceBallScaleRec, voiceBallOpacityRec, floatBallScaleRec, floatBallOpacityRec] = await Promise.all([
+      const [themeRec, wallpaperRec, lockWallpaperRec, apiRec, presetsRec, apiFallbacksRec, visionRec, visionPresetsRec, lockRec, profileRec, iconsRec, ttsRec, sttRec, imgGenRec, imgGenPresetsRec, fontRec, fontScaleRec, fontWeightRec, statusBarRec, statusBarModeRec, iconStyleRec, goodsImgStyleRec, themeResetRec, islandPersistentRec, bubbleStyleRec, bubbleSchemesRec, liquidSkinRec, iosChatVerRec, chatDecorRec, customCssRec, bgKeepAliveRec, batteryPercentRec, appIconRec, iconChosenRec, icon40Rec, icon41Rec, splashThemeRec, memPanelThemeRec, floatBallStyleRec, floatBallCustomRec, floatBallCustomListRec, voiceBallStyleRec, voiceBallScaleRec, voiceBallOpacityRec, floatBallScaleRec, floatBallOpacityRec, floatAssistantModeRec] = await Promise.all([
         localDB.get('settings', 'theme'),
         localDB.get('settings', 'wallpaper'),
         localDB.get('settings', 'lockWallpaper'),
@@ -806,6 +813,7 @@ export const useSettings = create<SettingsState>((set, get) => ({
         localDB.get('settings', 'voiceBallOpacity'),
         localDB.get('settings', 'floatBallScale'),
         localDB.get('settings', 'floatBallOpacity'),
+        localDB.get('settings', 'floatAssistantMode'),
       ]);
 
       // 性能：八个含敏感 Key 的字段并行解密（secret-box 的 PBKDF2 密钥进程内缓存只派生一次）——
@@ -1324,6 +1332,11 @@ export const useSettings = create<SettingsState>((set, get) => ({
         typeof floatBallOpacityRec?.value === 'number' && floatBallOpacityRec.value >= 0.35 && floatBallOpacityRec.value <= 1
           ? floatBallOpacityRec.value
           : 1,
+      // v4.9.57 悬浮助手模式（full/ballOnly/off；脏数据回默认 full）
+      floatAssistantMode:
+        floatAssistantModeRec?.value === 'ballOnly' || floatAssistantModeRec?.value === 'off'
+          ? floatAssistantModeRec.value
+          : 'full',
         iconStyle,
         goodsImgStyle,
         // 聊天气泡装扮 + 收藏夹：无记录/脏数据回默认（normalize 内部校验 kind/color/结构）
@@ -1758,6 +1771,13 @@ export const useSettings = create<SettingsState>((set, get) => ({
     const opacity = Math.min(1, Math.max(0.35, Number.isFinite(v) ? v : 1));
     set({ floatBallOpacity: opacity });
     void localDB.put('settings', { key: 'floatBallOpacity', value: opacity });
+  },
+
+  setFloatAssistantMode: (m) => {
+    // v4.9.57 悬浮助手模式：full（球+面板）/ ballOnly（只球不弹面板）/ off（完全关闭）
+    const mode = m === 'ballOnly' || m === 'off' ? m : 'full';
+    set({ floatAssistantMode: mode });
+    void localDB.put('settings', { key: 'floatAssistantMode', value: mode });
   },
 
   setIslandPersistent: (v) => {

@@ -173,6 +173,8 @@ import { McpAppCardBubble } from './mcp-card-bubble';
 import type { McpAppCardData } from '@/lib/ios/mcp-card';
 import { ToolStatusBubble } from './tool-status-bubble';
 import { kvDel, kvGet, kvSet, kvSetDebounced } from '@/lib/ios/idb-kv';
+// v4.9.57 游戏邀请卡（AI 好友入座回执 + 自动邀请斗地主；点卡片进房间）
+import { listenLocalGameCard, maybeDdzAutoInvite, openDdzInviteCard } from '@/lib/games/game-invite';
 import { getMemSettings, memAfterAiTurn, memChatRecallBlock, memConvoFromRaw, memPurgeMessageSources, memRecallBlock, memSummarizeCallNow, profileRecallBlock, setMemScopeForApp } from '@/lib/memory';
 // 第11轮「AI失忆」修复：最近问过的话防重复块
 import { askTurnsFrom, buildRecentAsksBlock } from '@/lib/recent-asks';
@@ -251,7 +253,10 @@ interface ChatMsg {
    *  sticker = 表情包消息（AI 直接输出 [表情包:ID] 标记发真表情，stk 携带图片与意思）；
    *  tool_status = 工具调用状态气泡（毛玻璃椭圆胶囊，居中显示，不进 AI 上下文/记忆/转发）；
    *  weblink = 网页分享卡片（第二十九轮：AI 的 sendWebLink 工具发出，点卡片在 AI 分屏浏览器打开）） */
-  kind?: 'text' | 'voice' | 'image' | 'textcard' | 'forumshare' | 'tool_status' | 'sticker' | 'weblink' | 'mcpapp';
+  kind?: 'text' | 'voice' | 'image' | 'textcard' | 'forumshare' | 'tool_status' | 'sticker' | 'weblink' | 'mcpapp' | 'gamecard';
+  /** v4.9.57 游戏邀请卡（kind==='gamecard'）：AI 好友入座回执/自动邀请斗地主；
+   *  点卡片 → 现建房拉上该 AI（自动邀请卡）或直接回房间（真实房间卡）——见 lib/games/game-invite */
+  gamecard?: import('@/lib/games/game-invite').LocalGameCardData;
   /** 表情包消息数据（kind==='sticker' 时有效；stk.url 图片地址、stk.meaning 意思、
    *  stk.sid 表情包唯一 ID——AI 上下文回写 [表情包:ID] 示范格式，与微信/QQ 同口径） */
   stk?: { url: string; meaning: string; sid: string };
@@ -1299,6 +1304,24 @@ function ChatView({
     const saved = loadMsgs(storageKey);
     return saved && saved.length ? sortMsgsByTime(saved) : initialMsgs;
   });
+  // v4.9.57 游戏邀请卡：点击进房间（自动邀请卡现建房拉上该 AI / 真实房间卡直接回房）；
+  // 本地卡事件监听——game-invite 直写盘可能被本页防抖落盘覆盖，正开着会话时由事件接进内存态
+  const [gameCardBusy, setGameCardBusy] = useState(false);
+  const onGameCardMsg = (m: ChatMsg): void => {
+    if (gameCardBusy || !m.gamecard) return;
+    setGameCardBusy(true);
+    void openDdzInviteCard(m.gamecard, {
+      onToast: (t) => showToastRef.current(t),
+      onBusy: setGameCardBusy,
+    });
+  };
+  useEffect(
+    () => listenLocalGameCard('sms', storageKey.startsWith('c:') ? storageKey.slice(2) : '', (cardMsg) => {
+      const msg = cardMsg as unknown as ChatMsg;
+      setMsgs((prev) => (prev.some((x) => x.id === msg.id) ? prev : sortMsgsByTime([...prev, msg])));
+    }),
+    [storageKey],
+  );
   /** 全局流式回复状态（请求由 chat-stream-store 发起并接收，退出聊天页/退出 App 不中断） */
   const sessionKey = `sms:${storageKey}`;
   // v2.2.0 需求四：进入聊天界面 → 清除所有未读的聊天系统通知（原生按 chat- 前缀批量撤，
@@ -2635,6 +2658,15 @@ function ChatView({
                 { user: owner || profileName, peer: peerReal || (peer.name ?? peer.title) }
               )
             );
+            // v4.9.57 机主令「ai好友可以根据人设记忆上下文来自动邀请我斗地主」：AI 回合
+            // 投递完成后按触发规则（聊到斗地主/记忆里打过牌+喊无聊/平时低概率+冷却）落
+            // 一张邀请卡到本会话（不建房——点卡片才建，避免僵尸房堵住匹配入口）
+            try {
+              const recent = (loadMsgs(storageKey) ?? []).slice(-10).filter((x) => !x.error && !x.recalled);
+              const userText = [...recent].reverse().find((x) => x.role === 'user')?.content ?? '';
+              const aiText = recent.filter((x) => x.role === 'assistant').slice(-3).map((x) => x.content).join(' ');
+              if (userText) void maybeDdzAutoInvite('sms', memContactId, { aiName: peer.name ?? peer.title, userText, aiText });
+            } catch { /* 静默：邀请是彩蛋 */ }
             // D2 长期记忆压缩：一轮结束后检查未压缩早期消息量（≥ RECENT_KEEP+ BATCH_MIN
             // 触发一批滚动压缩；失败静默下轮重试，绝不影响聊天主链路）
             maybeCompressChatDigest(storageKey, loadMsgs(storageKey) ?? [], {
@@ -4592,6 +4624,58 @@ function ChatView({
                     {mine && i === lastUserIdx && (
                       <p className="mt-1 self-stretch pl-1 text-left text-[11px] leading-none text-muted-foreground">已送达</p>
                     )}
+                  </div>
+                  {!mine && blockedIconOf(m)}
+                  {selectMode && mine && (
+                    <span
+                      aria-hidden="true"
+                      data-testid={`sms-select-${m.id}`}
+                      className={`ml-2 grid h-[20px] w-[20px] shrink-0 self-center place-items-center rounded-full border ${
+                        selectedIds.includes(m.id) ? 'border-[#007AFF] bg-[#007AFF] text-white' : 'border-black/25 dark:border-white/35'
+                      }`}
+                    >
+                      {selectedIds.includes(m.id) && <CircleCheck className="h-[14px] w-[14px]" strokeWidth={2.2} />}
+                    </span>
+                  )}
+                </motion.div>
+              ) : m.kind === 'gamecard' && m.gamecard ? (
+                /* v4.9.57 游戏邀请卡（AI 好友自动邀请/入座回执）：点卡片 → 现建房拉上该 AI
+                   或直接回房间，直达斗地主房间大厅（onGameCardMsg；空 content 不进 AI 上下文） */
+                <motion.div
+                  initial={{ opacity: 0, y: 10, scale: 0.97 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  transition={{ type: 'spring', stiffness: 500, damping: 36 }}
+                  className={`flex ${mine ? 'justify-end' : 'justify-start'} ${grouped ? 'mt-[4px]' : 'mt-2.5'}`}
+                >
+                  {selectMode && !mine && (
+                    <span
+                      aria-hidden="true"
+                      data-testid={`sms-select-${m.id}`}
+                      className={`mr-2 grid h-[20px] w-[20px] shrink-0 self-center place-items-center rounded-full border ${
+                        selectedIds.includes(m.id) ? 'border-[#007AFF] bg-[#007AFF] text-white' : 'border-black/25 dark:border-white/35'
+                      }`}
+                    >
+                      {selectedIds.includes(m.id) && <CircleCheck className="h-[14px] w-[14px]" strokeWidth={2.2} />}
+                    </span>
+                  )}
+                  {mine && (m.replyFail ? failBadgeOf(m) : blockedIconOf(m))}
+                  <div className={`flex max-w-[75%] flex-col ${mine ? 'items-end' : 'items-start'}`}>
+                    <div {...bubblePress}>
+                      <button
+                        type="button"
+                        onClick={() => onGameCardMsg(m)}
+                        className={`block w-[228px] overflow-hidden rounded-2xl bg-gradient-to-br from-[#4E8CF5] to-[#3B6FD4] text-left text-white shadow-sm active:scale-[0.97] ${mine ? 'rounded-tr-md' : 'rounded-tl-md'}`}
+                      >
+                        <div className="flex items-center gap-2.5 px-3 py-3">
+                          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/25 text-xl">♠</div>
+                          <div className="min-w-0 flex-1">
+                            <div className="text-[14px] font-semibold">{m.gamecard.gameKind === 'ddz' ? '斗地主' : '跳一跳'}邀请</div>
+                            <div className="truncate text-[11px] text-white/85">{m.gamecard.note || '点这张卡直接进房间'}</div>
+                          </div>
+                        </div>
+                        <div className="border-t border-white/25 bg-white/10 px-3 py-1.5 text-center text-[11px] font-medium">点击进入房间</div>
+                      </button>
+                    </div>
                   </div>
                   {!mine && blockedIconOf(m)}
                   {selectMode && mine && (
