@@ -72,13 +72,19 @@ export function gameRoomView(room: GameRoomRow, members: GameMemberRow[], forUse
         bombCount: st.bombCount,
         handLens: st.handLens ?? st.players.map((p) => p.hand?.length ?? 0),
         bids: st.bids ?? st.players.map((p) => p.bid ?? 0),
+        doubles: st.doubles ?? [-1, -1, -1],
         bidStage: st.bidStage ?? 'call',
         bidLog: (st.bidLog ?? []).slice(-8).map((b: { by: number; act: number; stage: string }) => ({
           memberRowId: st.players[b.by]?.key ?? '', act: b.act, stage: b.stage,
         })),
         playedCounts: st.playedCounts ?? st.players.map((p) => p.playedCount ?? 0),
         result: st.result ?? null,
-        bottom: st.phase === 'playing' || st.phase === 'ended' ? (st.bottom ?? []) : [],
+        // v4.9.51 原始历史序号（未 slice 截断）：前端回合守卫键唯一性数据源——
+        // 视图 history 只下发末 30 条，其长度会在 30 后饱和，用它当键会让不同回合碰撞，
+        // 倒计时/托管/AI 代跑拒绝重新武装而卡局（实测卡死根因）
+        histSeq: (st.history ?? []).length,
+        // v4.9.51 底牌：叫/抢阶段盖住；定地主进入加倍阶段即翻开（地主已定，底牌归地主）
+        bottom: st.phase === 'playing' || st.phase === 'ended' || (st.bidStage ?? 'call') === 'double' ? (st.bottom ?? []) : [],
         history: (st.history ?? []).slice(-30).map((h: { by: number; shape: { type: string; rank: number; len: number; cards: number[] }; at: number }) => ({
           memberRowId: st.players[h.by]?.key ?? '',
           type: h.shape.type, rank: h.shape.rank, len: h.shape.len, cards: h.shape.cards, at: h.at,
@@ -149,10 +155,12 @@ interface DdzStateLite {
   handLens?: number[];
   bids?: number[];
   playedCounts?: number[];
-  /** v4.9.49 叫抢制 */
-  bidStage?: 'call' | 'rob';
+  /** v4.9.49 叫抢制；v4.9.51 增加 double（两个农民依次加倍） */
+  bidStage?: 'call' | 'rob' | 'double';
   caller?: number;
   bidLog?: Array<{ by: number; act: number; stage: string }>;
+  /** v4.9.51 加倍表态 */
+  doubles?: number[];
 }
 
 /** 我的进行中房间（任一身份：真人成员 / AI 归属人） */

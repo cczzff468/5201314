@@ -34,22 +34,22 @@ export function GameMatchOverlay({ gameName, players, startedAt, onCancel }: {
   return (
     <div className="absolute inset-0 z-50 flex flex-col items-center justify-center bg-black/45 backdrop-blur-[2px]">
       <div className="w-[84%] max-w-xs rounded-3xl bg-white p-6 text-center shadow-2xl dark:bg-[#1C1C1E]">
-        {/* 呼吸圈 */}
+        {/* 呼吸圈（灰白蓝） */}
         <div className="relative mx-auto flex h-20 w-20 items-center justify-center">
-          <span className="absolute inset-0 animate-ping rounded-full bg-[#e05a3a]/20" style={{ animationDuration: '1.6s' }} />
-          <span className="absolute inset-2 rounded-full border-[3px] border-[#e05a3a]/30" />
-          <Loader2 className="h-9 w-9 animate-spin text-[#e05a3a]" />
+          <span className="absolute inset-0 animate-ping rounded-full bg-[#2f6bdf]/20" style={{ animationDuration: '1.6s' }} />
+          <span className="absolute inset-2 rounded-full border-[3px] border-[#2f6bdf]/30" />
+          <Loader2 className="h-9 w-9 animate-spin text-[#2f6bdf]" />
         </div>
 
         <div className="mt-4 text-[17px] font-semibold">正在匹配{gameName}对手{dots}</div>
         <div className="mt-1.5 text-[12px] text-neutral-500 dark:text-neutral-400">
-          已等待 <span className="tabular-nums font-semibold text-[#e05a3a]">{waited}</span> 秒
+          已等待 <span className="tabular-nums font-semibold text-[#2f6bdf]">{waited}</span> 秒
           {players > 1 ? ` · 匹配池已有 ${players} 人` : ' · 正在全网寻找牌友'}
         </div>
 
         {/* 座位示意 */}
         <div className="mt-4 flex items-center justify-center gap-3">
-          <span className="flex h-11 w-11 items-center justify-center rounded-full bg-[#3ec46d]/15 text-[12px] font-bold text-[#3ec46d]">我</span>
+          <span className="flex h-11 w-11 items-center justify-center rounded-full bg-[#2f6bdf]/15 text-[12px] font-bold text-[#2f6bdf]">我</span>
           <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-neutral-300" />
           <span className="flex h-11 w-11 items-center justify-center rounded-full border-2 border-dashed border-neutral-300 text-[16px] text-neutral-300 dark:border-[#3A3A3C] dark:text-[#3A3A3C]">?</span>
           <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-neutral-300" style={{ animationDelay: '0.2s' }} />
@@ -58,7 +58,7 @@ export function GameMatchOverlay({ gameName, players, startedAt, onCancel }: {
 
         <div className="mt-4 rounded-xl bg-neutral-100 px-3 py-2.5 text-left text-[11.5px] leading-relaxed text-neutral-500 dark:bg-[#2C2C2E] dark:text-neutral-400">
           凑满 3 人立刻开局；{autoIn > 0 ? (
-            <>还差人时 <span className="font-semibold text-[#e05a3a]">{autoIn}s</span> 后自动补 AI 路人开局，不用等。</>
+            <>还差人时 <span className="font-semibold text-[#2f6bdf]">{autoIn}s</span> 后自动补 AI 路人开局，不用等。</>
           ) : (
             <>马上自动补 AI 路人开局…</>
           )}
