@@ -22,7 +22,7 @@ import { getSessionUser } from '@/lib/auth/server';
 import { db } from '@/lib/db';
 import { isUserOnline, pushToUsers, rateAllow } from '@/lib/server/online-bus';
 import { pushToUser } from '@/lib/server/push-send';
-import { areFriends, ensureProfile, fail, ok, safeParse, walletGain, walletSpend } from '@/lib/server/online-core';
+import { areFriends, ensureProfile, fail, ok, safeParse, walletGain, walletSpend, wxDisplayAvatar } from '@/lib/server/online-core';
 import {
   gameConvKey, gameRoomUserIds, gameRoomView, matchQueue, queueSweep, removeFromQueue,
   strangerAiMember, sweepStaleGameRooms, myActiveGameRoom,
@@ -135,7 +135,7 @@ export async function POST(req: NextRequest): Promise<Response> {
     if (await myActiveGameRoom(user.id)) return fail('你已经在另一个游戏房间里了');
     const room = (await db.gameRoom.create({ data: { kind, hostUserId: user.id, status: 'waiting' } })) as GameRoomRow;
     await db.gameMember.create({
-      data: { roomId: room.id, userId: user.id, kind: 'user', seat: 0, name: myProfile.nickname, avatar: myProfile.avatar },
+      data: { roomId: room.id, userId: user.id, kind: 'user', seat: 0, name: myProfile.nickname, avatar: wxDisplayAvatar(myProfile) },
     });
     const members = await membersOf(room.id);
     return ok({ room: gameRoomView(room, members, user.id) });
@@ -219,7 +219,7 @@ export async function POST(req: NextRequest): Promise<Response> {
     if (myMember) return ok({ room: gameRoomView(room, members, user.id) });
     if (members.length >= roomCap(room.kind)) return fail('房间已满');
     await db.gameMember.create({
-      data: { roomId: room.id, userId: user.id, kind: 'user', seat: Math.max(0, ...members.map((m) => m.seat)) + 1, name: myProfile.nickname, avatar: myProfile.avatar },
+      data: { roomId: room.id, userId: user.id, kind: 'user', seat: Math.max(0, ...members.map((m) => m.seat)) + 1, name: myProfile.nickname, avatar: wxDisplayAvatar(myProfile) },
     });
     const list = await membersOf(room.id);
     await gameSysMsg(room.id, `${myProfile.nickname} 加入了房间`, gameRoomUserIds(list));
@@ -234,12 +234,24 @@ export async function POST(req: NextRequest): Promise<Response> {
     if (!iAmHost) return fail('只有房主可以开局');
     if (action === 'start' && room.status !== 'waiting') return fail('已经开局了');
     if (action === 'restart' && room.status !== 'ended') return fail('本局还没结束');
-    const list = await membersOf(room.id);
+    let list = await membersOf(room.id);
     if (list.length === 0) return fail('房间里没人');
-    if (room.kind === 'ddz' && list.length !== 3) return fail(`斗地主需要 3 人（当前 ${list.length}，用 AI 补齐）`);
     const seed = `g${room.id}-${Date.now().toString(36)}`;
     const patch: Record<string, unknown> = { seed, status: 'playing', updatedAt: new Date(), resultJson: '{}' };
     if (room.kind === 'ddz') {
+      // v4.9.49 邀请人不够自动补位：不满 3 人时静默拉 AI 路人上桌再开局（机主令「不用什么提示」）
+      const usedNames = new Set(list.map((m) => m.name));
+      while (list.length < 3) {
+        const ai = strangerAiMember([user.id], usedNames);
+        await db.gameMember.create({
+          data: {
+            roomId: room.id, userId: user.id, kind: 'ai', seat: Math.max(0, ...list.map((m) => m.seat)) + 1,
+            name: String(ai.name), avatar: '', charSnapshot: String(ai.snapshot),
+            ownerUserId: user.id, localCharId: null,
+          },
+        }).catch(() => undefined);
+        list = await membersOf(room.id);
+      }
       const sorted = [...list].sort((a, b) => a.seat - b.seat);
       const st = initDdz(seed, sorted.map((m) => m.id), sorted.map((m) => m.name));
       patch.stateJson = JSON.stringify(st);
@@ -325,9 +337,9 @@ export async function POST(req: NextRequest): Promise<Response> {
     if (seatIdx < 0) return fail('座位不存在');
 
     if (action === 'ddzBid') {
-      if (st.phase !== 'bidding') return fail('不在叫分阶段');
+      if (st.phase !== 'bidding') return fail('不在叫地主阶段');
       if (st.turn !== seatIdx) return fail('还没轮到这个座位');
-      const bid = Math.max(0, Math.min(3, Math.round(Number(body.bid ?? 0))));
+      const bid = Math.max(0, Math.min(1, Math.round(Number(body.bid ?? 0)))); // v4.9.49 叫抢制：0=不叫/不抢 1=叫/抢
       const r = applyBid(st, seatIdx, bid);
       if (r.redeal) {
         const sorted = [...members].sort((a, b) => a.seat - b.seat);
@@ -398,6 +410,17 @@ export async function POST(req: NextRequest): Promise<Response> {
   // ---------- 离开 ----------
   if (action === 'leave') {
     const list = await membersOf(room.id);
+    // v4.9.49 已结束房间：结算面板退出 → 删成员行即刻脱落（sync 不再下发这间房）
+    if (room.status === 'ended') {
+      if (myMember) {
+        await db.gameMember.delete({ where: { id: myMember.id } }).catch(() => undefined);
+        const rest = await membersOf(room.id);
+        await broadcastRoom(room, rest, 'state').catch(() => undefined);
+        // 全员走光 → 房间行也清掉（残留无主数据）
+        if (rest.length === 0) await db.gameRoom.delete({ where: { id: room.id } }).catch(() => undefined);
+      }
+      return ok({ ended: true });
+    }
     if (iAmHost) {
       const ended = (await db.gameRoom.update({ where: { id: room.id }, data: { status: 'ended', resultJson: JSON.stringify({ interrupted: true }) } })) as GameRoomRow;
       await gameSysMsg(room.id, '房主解散了房间', gameRoomUserIds(list));
@@ -451,7 +474,7 @@ async function createMatchedRoom(kind: GameKind, userIds: string[]): Promise<Res
   for (const uid of present) {
     const p = await ensureProfile(uid, null);
     await db.gameMember.create({
-      data: { roomId: room.id, userId: uid, kind: 'user', seat: seat++, name: p.nickname, avatar: p.avatar },
+      data: { roomId: room.id, userId: uid, kind: 'user', seat: seat++, name: p.nickname, avatar: wxDisplayAvatar(p) },
     });
   }
   // 缺口补 AI 路人（归属人轮转给在场真人）
