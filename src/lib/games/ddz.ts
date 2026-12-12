@@ -390,12 +390,15 @@ export interface DdzState {
   history: Array<{ by: number; shape: MoveShape; at: number }>;
   /** 结算 */
   result: { winner: number; landlordWon: boolean; scores: number[]; spring: boolean; antiSpring: boolean } | null;
-  /** v4.9.49 叫抢制：call=轮流叫地主（不叫/叫地主）；rob=已有人叫、其余两家轮流抢（不抢/抢地主） */
-  bidStage: 'call' | 'rob';
+  /** v4.9.49 叫抢制：call=轮流叫地主（不叫/叫地主）；rob=已有人叫、其余两家轮流抢（不抢/抢地主）；
+   *  v4.9.51 double=定地主后两个农民依次加倍（不加倍/加倍） */
+  bidStage: 'call' | 'rob' | 'double';
   /** v4.9.49 叫抢制：首个叫地主的座位（-1=还没人叫） */
   caller: number;
-  /** v4.9.49 叫/抢表态流水（UI 气泡用） */
-  bidLog: Array<{ by: number; act: number; stage: 'call' | 'rob' }>;
+  /** v4.9.49 叫/抢/加倍表态流水（UI 气泡用） */
+  bidLog: Array<{ by: number; act: number; stage: 'call' | 'rob' | 'double' }>;
+  /** v4.9.51 加倍表态：-1=未表态 0=不加倍 1=加倍（只有农民） */
+  doubles: number[];
   /** 叫分已表态人数 */
   bidTurn: number;
   /** 流局重发次数 */
@@ -426,21 +429,22 @@ export function initDdz(seed: string, playerKeys: string[], playerNames: string[
     bidStage: 'call',
     caller: -1,
     bidLog: [],
+    doubles: [-1, -1, -1],
     bidTurn: 0,
     redeal: 0,
   };
 }
 
-/** 叫/抢表态（v4.9.49 欢乐斗地主口径）：act 0=不叫/不抢 1=叫地主/抢地主。
- *  流程：随机首家起轮流「不叫/叫地主」→ 有人叫后其余两家按顺序「不抢/抢地主」→
- *  最后抢的人当地主（没人抢则首个叫的当地主）；三家都不叫 → 流局重发；
- *  每被抢一次倍数 ×2。返回 {done, redeal}（done=true 时由 finalizeBidding 定局）。 */
+/** 叫/抢/加倍表态（v4.9.51 完整流程：发牌→叫地主→抢地主→加倍→出牌）：
+ *  流程：随机首家起轮流「不叫/叫地主」→ 有人叫后其余两家「不抢/抢地主」→ 定地主 →
+ *  两个农民依次「不加倍/加倍」（加倍 = 倍数 ×2）→ 进出牌；
+ *  三家都不叫 → 流局重发。返回 {done, redeal}（done=true 时由 finalizeBidding 定局）。 */
 export function applyBid(s: DdzState, seat: number, act: number): { done: boolean; redeal: boolean } {
   if (s.phase !== 'bidding' || seat !== s.turn) return { done: false, redeal: false };
   const a = act >= 1 ? 1 : 0;
-  s.bidLog.push({ by: seat, act: a, stage: s.bidStage });
   s.bidTurn += 1;
   if (s.bidStage === 'call') {
+    s.bidLog.push({ by: seat, act: a, stage: 'call' });
     if (a === 1) {
       s.players[seat].bid = 1;
       s.caller = seat;
@@ -457,33 +461,67 @@ export function applyBid(s: DdzState, seat: number, act: number): { done: boolea
         const forced = Math.floor(mulberry32(hashSeed(`${s.seed}:forced`))() * 3);
         s.players[forced].bid = 1;
         s.caller = forced;
-        return { done: true, redeal: false };
+        prepareDouble(s);
+        return { done: false, redeal: false };
       }
       return { done: false, redeal: true };
     }
     s.turn = (s.turn + 1) % 3;
     return { done: false, redeal: false };
   }
-  // rob：其余两家轮流表态，抢的人当地主（后抢优先）
-  if (a === 1) s.players[seat].bid = 2;
-  else s.players[seat].bid = 0;
-  const robActs = s.bidLog.filter((b) => b.stage === 'rob').length;
-  if (robActs >= 2) return { done: true, redeal: false };
-  s.turn = (s.turn + 1) % 3;
+  if (s.bidStage === 'rob') {
+    s.bidLog.push({ by: seat, act: a, stage: 'rob' });
+    if (a === 1) s.players[seat].bid = 2;
+    else s.players[seat].bid = 0;
+    const robActs = s.bidLog.filter((b) => b.stage === 'rob').length;
+    if (robActs >= 2) {
+      prepareDouble(s);
+      return { done: false, redeal: false };
+    }
+    s.turn = (s.turn + 1) % 3;
+    return { done: false, redeal: false };
+  }
+  // double：两个农民依次「不加倍/加倍」；加倍 → 倍数 ×2
+  if (seat === s.landlord) return { done: false, redeal: false }; // 地主不加倍
+  s.bidLog.push({ by: seat, act: a, stage: 'double' });
+  if (s.doubles.length !== 3) s.doubles = [-1, -1, -1];
+  s.doubles[seat] = a;
+  if (a === 1) s.multiplier *= 2;
+  const asked = s.bidLog.filter((b) => b.stage === 'double').length;
+  if (asked >= 2) return { done: true, redeal: false };
+  s.turn = (s.turn + 1) % 3; // 下一个 = 另一个农民（3 人环里 (seat+1)%3 恰为另一农民）
   return { done: false, redeal: false };
 }
 
-/** 叫/抢结束：定地主（最后抢的人 > 首叫人）、并入底牌、进入出牌（地主先手）；底分固定 10，倍数含抢地主次数 */
-export function finalizeBidding(s: DdzState): void {
+/** 定地主 + 进入加倍阶段：地主 = 最后抢的人 > 首叫人；倍数 = 2^抢次数；双倍阶段由两个农民依次表态 */
+function prepareDouble(s: DdzState): void {
   let top = s.caller;
   for (let i = s.bidLog.length - 1; i >= 0; i--) {
     const b = s.bidLog[i];
     if (b.stage === 'rob' && b.act === 1) { top = b.by; break; } // 最后抢的人当地主
   }
   s.landlord = top;
-  s.baseUnit = 10;
   const robs = s.bidLog.filter((b) => b.stage === 'rob' && b.act === 1).length;
   s.multiplier = Math.pow(2, robs);
+  s.bidStage = 'double';
+  s.doubles = [-1, -1, -1];
+  s.turn = (top + 1) % 3; // 第一个表态的农民
+}
+
+/** 叫/抢/加倍结束：底牌并入地主手牌、进入出牌（地主先手）。地主与倍数已在 prepareDouble 定好。
+ *  兼容旧存档（landlord 未定时按流水重算）。底分固定 10。 */
+export function finalizeBidding(s: DdzState): void {
+  if (s.landlord < 0) {
+    let top = s.caller;
+    for (let i = s.bidLog.length - 1; i >= 0; i--) {
+      const b = s.bidLog[i];
+      if (b.stage === 'rob' && b.act === 1) { top = b.by; break; }
+    }
+    s.landlord = top;
+  }
+  s.baseUnit = 10;
+  const robs = s.bidLog.filter((b) => b.stage === 'rob' && b.act === 1).length;
+  if (s.bidStage !== 'double') s.multiplier = Math.pow(2, robs); // double 阶段的倍数已含加倍，不重算
   s.players[s.landlord].hand = sortDesc([...s.players[s.landlord].hand, ...s.bottom]);
   s.phase = 'playing';
   s.turn = s.landlord;
@@ -562,8 +600,7 @@ function settle(s: DdzState, winnerIdx: number): void {
 
 // ---------------- AI 策略（启发式） ----------------
 
-/** 评估手牌强度 → 叫/抢表态（v4.9.49 叫抢制：1=叫/抢 0=不叫/不抢） */
-export function decideBid(hand: CardId[]): number {
+function handStrength(hand: CardId[]): number {
   const groups = groupByRank(hand);
   const jokers = hand.filter((c) => c >= SMALL_JOKER).length;
   const twos = groups.filter((g) => g.rank === 15).length;
@@ -582,7 +619,17 @@ export function decideBid(hand: CardId[]): number {
     if (rankSet.has(r)) { run++; bestRun = Math.max(bestRun, run); } else run = 0;
   }
   if (bestRun >= 5) score += 1;
-  return score >= 5 ? 1 : 0;
+  return score;
+}
+
+/** 评估手牌强度 → 叫/抢表态（1=叫/抢 0=不叫/不抢） */
+export function decideBid(hand: CardId[]): number {
+  return handStrength(hand) >= 5 ? 1 : 0;
+}
+
+/** v4.9.51 加倍决策：手牌足够强才加倍（阈值比叫地主更高——赢面大才梭） */
+export function decideDouble(hand: CardId[]): number {
+  return handStrength(hand) >= 6.5 ? 1 : 0;
 }
 
 export interface AiContext {
@@ -672,6 +719,7 @@ export function publicState(s: DdzState): Record<string, unknown> {
     bombCount: s.bombCount,
     handLens: s.players.map((p) => p.hand.length),
     bids: s.players.map((p) => p.bid),
+    doubles: s.doubles ?? [],
     bidStage: s.bidStage,
     caller: s.caller,
     bidLog: s.bidLog.slice(-12),

@@ -262,7 +262,7 @@ export async function POST(req: NextRequest): Promise<Response> {
     }
     const fresh = (await db.gameRoom.update({ where: { id: room.id }, data: patch })) as GameRoomRow;
     const finalMembers = await membersOf(room.id);
-    await gameSysMsg(room.id, room.kind === 'ddz' ? '游戏开始，先叫地主' : '跳一跳开始，长按蓄力跳跃', gameRoomUserIds(finalMembers));
+    await gameSysMsg(room.id, room.kind === 'ddz' ? '游戏开始：发牌 → 叫地主 → 抢地主 → 加倍 → 出牌' : '跳一跳开始，长按蓄力跳跃', gameRoomUserIds(finalMembers));
     await broadcastRoom(fresh, finalMembers, 'started');
     return ok({ room: gameRoomView(fresh, finalMembers, user.id) });
   }
@@ -339,7 +339,7 @@ export async function POST(req: NextRequest): Promise<Response> {
     if (action === 'ddzBid') {
       if (st.phase !== 'bidding') return fail('不在叫地主阶段');
       if (st.turn !== seatIdx) return fail('还没轮到这个座位');
-      const bid = Math.max(0, Math.min(1, Math.round(Number(body.bid ?? 0)))); // v4.9.49 叫抢制：0=不叫/不抢 1=叫/抢
+      const bid = Math.max(0, Math.min(1, Math.round(Number(body.bid ?? 0)))); // v4.9.49/51 叫抢/加倍制：0=不叫/不抢/不加倍 1=叫/抢/加倍
       const r = applyBid(st, seatIdx, bid);
       if (r.redeal) {
         const sorted = [...members].sort((a, b) => a.seat - b.seat);
@@ -354,12 +354,15 @@ export async function POST(req: NextRequest): Promise<Response> {
         finalizeBidding(st);
         const fresh = await persistDdz(room, st);
         const landMember = memberById(st.players[st.landlord].key);
-        await gameSysMsg(room.id, `${landMember?.name ?? ''} 成为地主，底牌已亮出`, gameRoomUserIds(members));
+        const dbl = st.bidLog.filter((b) => b.stage === 'double' && b.act === 1).length;
+        await gameSysMsg(room.id, `${landMember?.name ?? ''} 成为地主，底牌已亮出${dbl > 0 ? `，${dbl} 位农民加倍` : ''}`, gameRoomUserIds(members));
         await broadcastRoom(fresh, members, 'state');
         return ok({ landlord: true });
       }
-      await persistDdz(room, st);
-      await broadcastRoom(room, undefined, 'state');
+      // v4.9.51 根修「点叫地主/不叫没反应」：广播必须用 persistDdz 返回的新鲜房间行——
+      // 旧代码把内存里的旧 room（旧 stateJson）广播出去，客户端拿到陈旧回合，按钮看起来毫无反应。
+      const fresh = await persistDdz(room, st);
+      await broadcastRoom(fresh, undefined, 'state');
       return ok();
     }
 
@@ -367,8 +370,8 @@ export async function POST(req: NextRequest): Promise<Response> {
     if (action === 'ddzPass') {
       if (st.turn !== seatIdx) return fail('还没轮到你');
       if (!applyPass(st, seatIdx)) return fail('不能过牌');
-      await persistDdz(room, st);
-      await broadcastRoom(room, undefined, 'state');
+      const fresh = await persistDdz(room, st);
+      await broadcastRoom(fresh, undefined, 'state');
       return ok();
     }
     // ddzPlay
