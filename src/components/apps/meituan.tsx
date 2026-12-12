@@ -2034,7 +2034,7 @@ function PayPage({
   onToast: (m: string) => void;
 }) {
   const uid = mtUidOf(session);
-  // 美团支付（真实钱包数据）：余额 + 银行卡列表，与 微信/QQ 渠道二选一
+  // 美团支付（真实钱包数据）：余额 + 银行卡列表，与微信渠道二选一
   const [wallet, setWallet] = useState(() => mtLoadWallet(uid));
   const [cards, setCards] = useState(() => mtLoadBankCards(uid));
   // 购药抵扣金（看病买药商家订单可用，自动抵扣）
@@ -2054,8 +2054,7 @@ function PayPage({
   const [tried, setTried] = useState(0);
   const [, tick] = useState(0);
   // 找人代付：plat = 选平台 / contact = 选好友；null = 关闭
-  const [proxyStep, setProxyStep] = useState<'plat' | 'contact' | null>(null);
-  const [proxyPlat, setProxyPlat] = useState<'wx' | null>(null);
+  const [proxyOpen, setProxyOpen] = useState(false);
   const [proxyContact, setProxyContact] = useState<string | null>(null);
   const [proxySending, setProxySending] = useState(false);
 
@@ -2297,12 +2296,12 @@ function PayPage({
 
   /** 发送代付请求：生成请求 + 卡片进好友聊天 + 关收银台回订单列表 */
   const sendProxy = async () => {
-    if (!proxyPlat || !proxyContact || proxySending) return;
+    if (!proxyContact || proxySending) return;
     setProxySending(true);
     await new Promise((r) => setTimeout(r, 650));
     const res = await mtCreateProxyRequest({
       order,
-      idp: proxyPlat,
+      idp: 'wx',
       contactId: proxyContact,
       fromName: session.name,
       fromAvatar: session.avatar,
@@ -2312,7 +2311,8 @@ function PayPage({
       onToast(res.error);
       return;
     }
-    setProxyStep(null);
+    setProxyOpen(false);
+    setProxyContact(null);
     onToast(`代付请求已发给${res.proxy.contactName}，等TA付款`);
     onProxySent();
   };
@@ -2505,10 +2505,9 @@ function PayPage({
             data-testid="pay-proxy-entry"
             onClick={() => {
               if (state === 'processing') return;
-              setProxyPlat(null);
               setProxyContact(null);
               setErr('');
-              setProxyStep('plat');
+              setProxyOpen(true);
             }}
             className="flex w-full items-center gap-3 py-[13px] text-left active:opacity-80"
           >
@@ -2557,23 +2556,17 @@ function PayPage({
         </button>
       </div>
 
-      {/* 找人代付弹层（选平台 → 选好友 → 发送请求） */}
+      {/* 找人代付弹层（一步式选微信好友 → 发送请求） */}
       <AnimatePresence>
-        {proxyStep && (
+        {proxyOpen && (
           <ProxySheet
-            key={proxyStep}
-            step={proxyStep}
-            plat={proxyPlat}
             contactId={proxyContact}
             sending={proxySending}
-            onPickPlat={(v) => {
-              setProxyPlat(v);
+            onPickContact={(id) => setProxyContact(id)}
+            onClose={() => {
+              setProxyOpen(false);
               setProxyContact(null);
-              setProxyStep('contact');
             }}
-            onPickContact={setProxyContact}
-            onBack={() => (proxyStep === 'contact' ? setProxyStep('plat') : setProxyStep(null))}
-            onClose={() => setProxyStep(null)}
             onSend={() => void sendProxy()}
           />
         )}
@@ -2609,37 +2602,28 @@ function PayPage({
   );
 }
 
-/** 找人代付弹层：第一步选平台（微信好友），第二步选联系人 → 发送代付请求（卡片进好友聊天） */
+/** 找人代付弹层：一步式微信好友列表（机主令「不需要选择微信了，只显示联系人」） → 发送代付请求（卡片进好友聊天） */
 
 export function ProxySheet({
-  step,
-  plat,
   contactId,
   sending,
-  onPickPlat,
   onPickContact,
-  onBack,
   onClose,
   onSend,
 }: {
-  step: 'plat' | 'contact';
-  plat: 'wx' | null;
   contactId: string | null;
   sending: boolean;
-  onPickPlat: (v: 'wx') => void;
   onPickContact: (id: string) => void;
-  onBack: () => void;
   onClose: () => void;
   onSend: () => void;
 }) {
-  /** 平台好友列表（第二步加载；kind!=='user' 且该平台好友标记为真；组件按 step 重建，进入即为 null） */
+  /** 好友列表（打开即加载：kind!=='user' 且微信好友标记为真） */
   const [friends, setFriends] = useState<ContactRecord[] | null>(null);
   useEffect(() => {
-    if (step !== 'contact' || !plat) return;
     let alive = true;
     listContacts()
       .then((all) => {
-        if (alive) setFriends(all.filter((c) => c.kind !== 'user' && isFriendIn(c, plat)));
+        if (alive) setFriends(all.filter((c) => c.kind !== 'user' && isFriendIn(c, 'wx')));
       })
       .catch(() => {
         if (alive) setFriends([]);
@@ -2647,9 +2631,8 @@ export function ProxySheet({
     return () => {
       alive = false;
     };
-  }, [step, plat]);
+  }, []);
 
-  const platName = '微信';
   const Radio = ({ on }: { on: boolean }) => (
     <span className={`grid h-[20px] w-[20px] shrink-0 place-items-center rounded-full border-2 ${on ? 'border-[#FFC300] bg-[#FFC300]' : 'border-black/20'}`}>
       {on && <Check className="h-3 w-3 text-black/75" strokeWidth={3.4} />}
@@ -2674,96 +2657,57 @@ export function ProxySheet({
       >
         {/* 拖拽条 + 左对齐标题/副标题（与情侣空间邀请弹层同款结构） */}
         <div className="mx-auto h-1 w-10 rounded-full bg-[#e0e0e5]" />
-        <div className="mt-3 text-[17px] font-bold text-[#26262b]">{step === 'contact' && plat ? `选择${platName}好友` : '找人代付'}</div>
-        <p className="mt-1 text-[12.5px] leading-relaxed text-[#9a9aa2]">
-          {step === 'plat' ? '把订单发给好友，TA付款后订单自动完成；15分钟内未付款订单自动取消' : `从${platName}好友里选一位帮忙支付本单`}
-        </p>
+        <div className="mt-3 text-[17px] font-bold text-[#26262b]">找人代付</div>
+        <p className="mt-1 text-[12.5px] leading-relaxed text-[#9a9aa2]">把订单发给好友，TA付款后订单自动完成；15分钟内未付款订单自动取消</p>
 
-        {step === 'plat' ? (
-          <div className="mt-4 grid grid-cols-2 gap-2">
-            {([
-              ['wx', '/icons/wechat.png', '通过微信发送'],
-            ] as ['wx', string, string][]).map(([v, img, name]) => (
+        <div className="mt-4 max-h-[48vh] space-y-1 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          {friends === null ? (
+            <p className="py-8 text-center text-[12px] text-black/35">正在获取好友列表…</p>
+          ) : friends.length === 0 ? (
+            <div className="py-8 text-center">
+              <p className="text-[13px] text-black/45">还没有能代付的好友</p>
+              <p className="mt-1 text-[11px] text-black/30">先去微信添加好友，再回来发起代付</p>
+            </div>
+          ) : (
+            friends.map((c) => (
               <button
-                key={v}
+                key={c.id}
                 type="button"
-                data-testid={`proxy-plat-${v}`}
-                onClick={() => onPickPlat(v)}
-                className="flex h-14 items-center justify-center gap-2 rounded-xl bg-[#f6f6f8] text-[14px] font-medium text-[#3a3a40] transition-colors active:bg-[#eeeef0]"
+                data-testid={`proxy-contact-${c.id}`}
+                onClick={() => onPickContact(c.id)}
+                className={`flex w-full items-center gap-3 rounded-xl px-2.5 py-2.5 text-left transition-colors ${contactId === c.id ? 'bg-[#FFF8DF]' : 'active:bg-[#f6f6f8]'}`}
               >
-                <img src={img} alt="" className="h-6 w-6 rounded-md object-cover" />
-                {name}
-              </button>
-            ))}
-          </div>
-        ) : (
-          <div className="mt-4 max-h-[44vh] space-y-1 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-            {friends === null ? (
-              <p className="py-8 text-center text-[12px] text-black/35">正在获取好友列表…</p>
-            ) : friends.length === 0 ? (
-              <div className="py-8 text-center">
-                <p className="text-[13px] text-black/45">暂无{platName}好友</p>
-                <p className="mt-1 text-[11px] text-black/30">先去{platName}App添加好友，再回来发起代付</p>
-              </div>
-            ) : (
-              friends.map((c) => (
-                <button
-                  key={c.id}
-                  type="button"
-                  data-testid={`proxy-contact-${c.id}`}
-                  onClick={() => onPickContact(c.id)}
-                  className={`flex w-full items-center gap-3 rounded-xl px-2.5 py-2.5 text-left transition-colors ${contactId === c.id ? 'bg-[#FFF8DF]' : 'active:bg-[#f6f6f8]'}`}
-                >
-                  {avatarFor(c, plat ?? 'wx') ? (
-                    <img src={avatarFor(c, plat ?? 'wx') ?? ''} alt="" className="h-10 w-10 shrink-0 rounded-full object-cover" />
-                  ) : (
-                    <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[#FFF3B8] text-[15px] font-semibold text-black/60">
-                      {displayNameOf(c).slice(0, 1)}
-                    </span>
-                  )}
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-[14.5px] text-[#26262b]">{displayNameOf(c)}</span>
-                    {c.relation && <span className="block text-[11px] text-black/40">{c.relation}</span>}
+                {avatarFor(c, 'wx') ? (
+                  <img src={avatarFor(c, 'wx') ?? ''} alt="" className="h-10 w-10 shrink-0 rounded-full object-cover" />
+                ) : (
+                  <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[#FFF3B8] text-[15px] font-semibold text-black/60">
+                    {displayNameOf(c).slice(0, 1)}
                   </span>
-                  <Radio on={contactId === c.id} />
-                </button>
-              ))
-            )}
-          </div>
-        )}
+                )}
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[14.5px] text-[#26262b]">
+                    {displayNameOf(c)}
+                    <span className="ml-1.5 rounded-full bg-black/[0.05] px-1.5 py-px text-[10px] text-black/40">微信</span>
+                  </span>
+                  {c.relation && <span className="block text-[11px] text-black/40">{c.relation}</span>}
+                </span>
+                <Radio on={contactId === c.id} />
+              </button>
+            ))
+          )}
+        </div>
 
         {/* 底部按钮 */}
         <div className="mt-4 flex gap-3">
-          {step === 'contact' && (
-            <button
-              type="button"
-              aria-label="返回上一步"
-              onClick={onBack}
-              className="h-12 w-[86px] shrink-0 rounded-2xl bg-[#f0f0f3] text-[15px] font-medium text-[#5a5a62] active:bg-[#e8e8ec]"
-            >
-              上一步
-            </button>
-          )}
-          {step === 'plat' ? (
-            <button
-              type="button"
-              disabled={!plat}
-              onClick={() => plat && onPickPlat(plat)}
-              className={`h-12 flex-1 rounded-2xl text-[15.5px] font-semibold ${plat ? 'bg-[linear-gradient(135deg,#ffd100,#ffb62e)] text-black/85 shadow-[0_5px_14px_rgba(255,182,46,0.35)] active:opacity-85' : 'bg-[#f6ec9f] text-black/40'}`}
-            >
-              下一步
-            </button>
-          ) : (
-            <button
-              type="button"
-              data-testid="proxy-send"
-              disabled={!contactId || sending}
-              onClick={onSend}
-              className={`h-12 flex-1 rounded-2xl text-[15.5px] font-semibold ${contactId && !sending ? 'bg-[linear-gradient(135deg,#ffd100,#ffb62e)] text-black/85 shadow-[0_5px_14px_rgba(255,182,46,0.35)] active:opacity-85' : 'bg-[#f6ec9f] text-black/40'}`}
-            >
-              {sending ? '正在发送…' : '发送代付请求'}
-            </button>
-          )}
+          <button
+            type="button"
+            data-testid="proxy-send"
+            disabled={!contactId || sending}
+            onClick={onSend}
+            className={`h-12 flex-1 rounded-2xl text-[15.5px] font-semibold ${contactId && !sending ? 'bg-[linear-gradient(135deg,#ffd100,#ffb62e)] text-black/85 shadow-[0_5px_14px_rgba(255,182,46,0.35)] active:opacity-85' : 'bg-[#f6ec9f] text-black/40'}`}
+          >
+            {sending ? '正在发送…' : '发送代付请求'}
+          </button>
         </div>
       </motion.div>
     </motion.div>
