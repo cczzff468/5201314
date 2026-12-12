@@ -108,7 +108,7 @@ export function gameRoomView(room: GameRoomRow, members: GameMemberRow[], forUse
     seed: room.seed,
     resultJson: safeParse(room.resultJson, {}),
     members: sorted.map((m) => ({
-      id: m.id, seat: m.seat, kind: m.kind, name: m.name, avatar: m.avatar,
+      id: m.id, seat: m.seat, kind: m.kind, userId: m.userId, name: m.name, avatar: m.avatar,
       score: m.score, finished: m.finished,
       isMe: m.kind === 'user' && m.userId === forUserId,
       mine: m.kind === 'ai' && m.ownerUserId === forUserId,
