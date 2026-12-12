@@ -72,6 +72,10 @@ export function gameRoomView(room: GameRoomRow, members: GameMemberRow[], forUse
         bombCount: st.bombCount,
         handLens: st.handLens ?? st.players.map((p) => p.hand?.length ?? 0),
         bids: st.bids ?? st.players.map((p) => p.bid ?? 0),
+        bidStage: st.bidStage ?? 'call',
+        bidLog: (st.bidLog ?? []).slice(-8).map((b: { by: number; act: number; stage: string }) => ({
+          memberRowId: st.players[b.by]?.key ?? '', act: b.act, stage: b.stage,
+        })),
         playedCounts: st.playedCounts ?? st.players.map((p) => p.playedCount ?? 0),
         result: st.result ?? null,
         bottom: st.phase === 'playing' || st.phase === 'ended' ? (st.bottom ?? []) : [],
@@ -145,6 +149,10 @@ interface DdzStateLite {
   handLens?: number[];
   bids?: number[];
   playedCounts?: number[];
+  /** v4.9.49 叫抢制 */
+  bidStage?: 'call' | 'rob';
+  caller?: number;
+  bidLog?: Array<{ by: number; act: number; stage: string }>;
 }
 
 /** 我的进行中房间（任一身份：真人成员 / AI 归属人） */

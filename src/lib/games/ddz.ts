@@ -362,7 +362,7 @@ export interface DdzPlayerState {
   hand: CardId[];
   /** 已出的牌数（春天判定/显示剩余） */
   playedCount: number;
-  /** 叫分 0=不叫 1/2/3 */
+  /** 叫/抢表态（v4.9.49 叫抢制）：-1=未表态 0=不叫/不抢 1=叫地主 2=抢地主 */
   bid: number;
   isOut: boolean;
 }
@@ -390,25 +390,32 @@ export interface DdzState {
   history: Array<{ by: number; shape: MoveShape; at: number }>;
   /** 结算 */
   result: { winner: number; landlordWon: boolean; scores: number[]; spring: boolean; antiSpring: boolean } | null;
+  /** v4.9.49 叫抢制：call=轮流叫地主（不叫/叫地主）；rob=已有人叫、其余两家轮流抢（不抢/抢地主） */
+  bidStage: 'call' | 'rob';
+  /** v4.9.49 叫抢制：首个叫地主的座位（-1=还没人叫） */
+  caller: number;
+  /** v4.9.49 叫/抢表态流水（UI 气泡用） */
+  bidLog: Array<{ by: number; act: number; stage: 'call' | 'rob' }>;
   /** 叫分已表态人数 */
   bidTurn: number;
   /** 流局重发次数 */
   redeal: number;
 }
 
-/** 初始化（发牌 → 叫分，0 号先叫） */
+/** 初始化（发牌 → 叫地主，随机首家表态） */
 export function initDdz(seed: string, playerKeys: string[], playerNames: string[]): DdzState {
   const { hands, bottom } = dealDeck(seed);
+  const first = Math.floor(mulberry32(hashSeed(`${seed}:first`))() * 3);
   return {
     phase: 'bidding',
     seed,
     players: playerKeys.map((key, i) => ({
       key, name: playerNames[i] ?? `玩家${i + 1}`,
-      hand: sortDesc(hands[i]), playedCount: 0, bid: 0, isOut: false,
+      hand: sortDesc(hands[i]), playedCount: 0, bid: -1, isOut: false,
     })),
     bottom,
     landlord: -1,
-    turn: 0,
+    turn: first,
     lastPlay: null,
     passes: 0,
     multiplier: 1,
@@ -416,46 +423,67 @@ export function initDdz(seed: string, playerKeys: string[], playerNames: string[
     bombCount: 0,
     history: [],
     result: null,
+    bidStage: 'call',
+    caller: -1,
+    bidLog: [],
     bidTurn: 0,
     redeal: 0,
   };
 }
 
-/** 叫分：score 0=不叫 1/2/3。返回 {done, redeal}（3 分立即成局；全不叫 → redeal） */
-export function applyBid(s: DdzState, seat: number, score: number): { done: boolean; redeal: boolean } {
+/** 叫/抢表态（v4.9.49 欢乐斗地主口径）：act 0=不叫/不抢 1=叫地主/抢地主。
+ *  流程：随机首家起轮流「不叫/叫地主」→ 有人叫后其余两家按顺序「不抢/抢地主」→
+ *  最后抢的人当地主（没人抢则首个叫的当地主）；三家都不叫 → 流局重发；
+ *  每被抢一次倍数 ×2。返回 {done, redeal}（done=true 时由 finalizeBidding 定局）。 */
+export function applyBid(s: DdzState, seat: number, act: number): { done: boolean; redeal: boolean } {
   if (s.phase !== 'bidding' || seat !== s.turn) return { done: false, redeal: false };
-  s.players[seat].bid = Math.max(0, Math.min(3, Math.round(score)));
-  s.history.push({ by: seat, shape: { type: 'single', rank: -s.players[seat].bid - 1, len: 1, cards: [] }, at: Date.now() });
+  const a = act >= 1 ? 1 : 0;
+  s.bidLog.push({ by: seat, act: a, stage: s.bidStage });
   s.bidTurn += 1;
-  if (s.players[seat].bid === 3) return { done: true, redeal: false };
-  if (s.bidTurn >= 3) {
-    const any = s.players.some((p) => p.bid > 0);
-    if (!any) {
+  if (s.bidStage === 'call') {
+    if (a === 1) {
+      s.players[seat].bid = 1;
+      s.caller = seat;
+      s.bidStage = 'rob';
+      s.turn = (seat + 1) % 3;
+      return { done: false, redeal: false };
+    }
+    s.players[seat].bid = 0;
+    if (s.bidTurn >= 3) {
+      // 三家都不叫 → 流局重发
       s.redeal += 1;
       if (s.redeal >= 3) {
-        // 极端连庄不叫：随机定地主底分 1
-        const forced = Math.floor(mulberry32(hashSeed(s.seed + ':forced'))() * 3);
+        // 极端连庄不叫：随机定一家硬当地主（底分不翻倍）
+        const forced = Math.floor(mulberry32(hashSeed(`${s.seed}:forced`))() * 3);
         s.players[forced].bid = 1;
+        s.caller = forced;
         return { done: true, redeal: false };
       }
       return { done: false, redeal: true };
     }
-    return { done: true, redeal: false };
+    s.turn = (s.turn + 1) % 3;
+    return { done: false, redeal: false };
   }
+  // rob：其余两家轮流表态，抢的人当地主（后抢优先）
+  if (a === 1) s.players[seat].bid = 2;
+  else s.players[seat].bid = 0;
+  const robActs = s.bidLog.filter((b) => b.stage === 'rob').length;
+  if (robActs >= 2) return { done: true, redeal: false };
   s.turn = (s.turn + 1) % 3;
   return { done: false, redeal: false };
 }
 
-/** 叫分结束：定地主、并入底牌、进入出牌（地主先手） */
+/** 叫/抢结束：定地主（最后抢的人 > 首叫人）、并入底牌、进入出牌（地主先手）；底分固定 10，倍数含抢地主次数 */
 export function finalizeBidding(s: DdzState): void {
-  let top = 0;
-  let topBid = -1;
-  for (let i = 0; i < 3; i++) {
-    const b = s.players[i].bid;
-    if (b > topBid) { topBid = b; top = i; }
+  let top = s.caller;
+  for (let i = s.bidLog.length - 1; i >= 0; i--) {
+    const b = s.bidLog[i];
+    if (b.stage === 'rob' && b.act === 1) { top = b.by; break; } // 最后抢的人当地主
   }
   s.landlord = top;
-  s.baseUnit = Math.max(1, topBid) * 10;
+  s.baseUnit = 10;
+  const robs = s.bidLog.filter((b) => b.stage === 'rob' && b.act === 1).length;
+  s.multiplier = Math.pow(2, robs);
   s.players[s.landlord].hand = sortDesc([...s.players[s.landlord].hand, ...s.bottom]);
   s.phase = 'playing';
   s.turn = s.landlord;
@@ -484,7 +512,7 @@ export function applyPlay(s: DdzState, seat: number, cards: CardId[]): { ok: boo
   s.history.push({ by: seat, shape, at: Date.now() });
   if (shape.type === 'bomb' || shape.type === 'rocket') {
     s.bombCount += 1;
-    s.multiplier = Math.pow(2, s.bombCount);
+    s.multiplier *= 2; // 含抢地主基础倍数，炸弹再翻倍
   }
   if (s.players[seat].hand.length === 0) {
     s.players[seat].isOut = true;
@@ -534,7 +562,7 @@ function settle(s: DdzState, winnerIdx: number): void {
 
 // ---------------- AI 策略（启发式） ----------------
 
-/** 评估手牌强度 → 叫分 0..3 */
+/** 评估手牌强度 → 叫/抢表态（v4.9.49 叫抢制：1=叫/抢 0=不叫/不抢） */
 export function decideBid(hand: CardId[]): number {
   const groups = groupByRank(hand);
   const jokers = hand.filter((c) => c >= SMALL_JOKER).length;
@@ -554,10 +582,7 @@ export function decideBid(hand: CardId[]): number {
     if (rankSet.has(r)) { run++; bestRun = Math.max(bestRun, run); } else run = 0;
   }
   if (bestRun >= 5) score += 1;
-  if (score >= 10) return 3;
-  if (score >= 7) return 2;
-  if (score >= 4.5) return 1;
-  return 0;
+  return score >= 5 ? 1 : 0;
 }
 
 export interface AiContext {
@@ -647,6 +672,9 @@ export function publicState(s: DdzState): Record<string, unknown> {
     bombCount: s.bombCount,
     handLens: s.players.map((p) => p.hand.length),
     bids: s.players.map((p) => p.bid),
+    bidStage: s.bidStage,
+    caller: s.caller,
+    bidLog: s.bidLog.slice(-12),
     playedCounts: s.players.map((p) => p.playedCount),
     result: s.result,
     history: s.history.slice(-40).map((h) => ({ by: h.by, type: h.shape.type, rank: h.shape.rank, len: h.shape.len, cards: h.shape.cards, at: h.at })),
