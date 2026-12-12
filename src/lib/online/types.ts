@@ -433,6 +433,9 @@ export interface GameMemberView {
   id: string;
   seat: number;
   kind: 'user' | 'ai';
+  /** v4.9.50 联机好友头像/名字跟随全局：真人成员的 userId（前端据此在好友列表解析
+   *  platformAvatar 槽位链头像 + 备注名，资料变化实时跟随，不用入房时的快照） */
+  userId: string | null;
   name: string;
   avatar: string;
   score: number;
