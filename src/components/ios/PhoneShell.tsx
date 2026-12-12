@@ -157,6 +157,9 @@ const MIN_SCALE = 0.4;
  * 视口横屏时把竖屏机身盒（宽=视口高、高=视口宽）绕中心旋转 ±90° 恰好铺满——
  * App 恒竖屏、内容几何零变化（斗地主牌桌恒横屏不再跳变）；指针事件由浏览器按
  * transform 自动映射。旋转盒占满视口（fixed inset-0 overflow-hidden）防高盒撑出滚动条。
+ * v4.9.55 黑屏根修：旋转盒有确定像素高（rot.h），但旧版外层用 min-h-full（height:auto）——
+ * 百分比高度链在 min-height 上断裂，壳内 h-full 全部塌成 0（壳内容几乎全是 absolute 定位
+ * 不撑高）→ 手机一转横屏整屏纯黑。外层改 h-full（100% × 旋转盒确定高）链条全部解析。
  */
 function PhoneRotBox({ rot, children }: { rot: { deg: number; w: number; h: number } | null; children: ReactNode }) {
   if (!rot) return <>{children}</>;
@@ -723,7 +726,7 @@ export default function PhoneShell() {
           data-pwa-wrap=""
           className={
             fit.rot
-              ? 'min-h-full w-full bg-black'
+              ? 'h-full w-full bg-black'
               : 'flex min-h-[100svh] w-full items-center justify-center bg-[#dcdce1] dark:bg-black sm:p-8'
           }
         >
@@ -794,7 +797,7 @@ export default function PhoneShell() {
           data-pwa-wrap=""
           className={
             fit.rot
-              ? 'min-h-full w-full bg-black'
+              ? 'h-full w-full bg-black'
               : fit.landscape
                 ? 'min-h-[100svh] w-full bg-black'
                 : 'flex min-h-[100svh] w-full items-center justify-center bg-[#dcdce1] dark:bg-black sm:p-8'
@@ -1103,7 +1106,7 @@ export default function PhoneShell() {
         data-pwa-wrap=""
         className={
           fit.rot
-            ? 'min-h-full w-full bg-black'
+            ? 'h-full w-full bg-black'
             : fit.landscape
               ? 'min-h-[100svh] w-full bg-black'
               : 'flex min-h-[100svh] w-full items-center justify-center bg-[#dcdce1] dark:bg-black sm:p-8'
