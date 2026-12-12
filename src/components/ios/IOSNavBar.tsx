@@ -17,6 +17,7 @@ export function IOSNavBar({
   inline = false,
   onTitleClick,
   className = '',
+  transparent = false,
 }: {
   title: string;
   left?: ReactNode;
@@ -26,9 +27,11 @@ export function IOSNavBar({
   /** 可选：点标题文字触发（如审核页点「审核」两字返回主界面） */
   onTitleClick?: () => void;
   className?: string;
+  /** v4.9.60 斗地主全界面换海洋蓝：导航栏去白底直接透出渐变（游戏大厅等场景） */
+  transparent?: boolean;
 }) {
   return (
-    <div className={`sticky top-0 z-20 shrink-0 bg-background/80 backdrop-blur-xl pt-[54px] ${className}`}>
+    <div className={`sticky top-0 z-20 shrink-0 pt-[54px] ${transparent ? '' : 'bg-background/80 backdrop-blur-xl'} ${className}`}>
       <div className="relative flex h-11 items-center justify-between px-4">
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
           {left}

@@ -309,6 +309,10 @@ function CustomAlignEditor({ entry, onDone }: { entry: CustomSkinEntry; onDone: 
 export function FloatAssistantPage({ onBack }: { onBack: () => void }) {
   const floatBallStyle = useSettings((s) => s.floatBallStyle);
   const setFloatBallStyle = useSettings((s) => s.setFloatBallStyle);
+  // v4.9.57 悬浮助手模式（机主令「弄一个开关可以关闭，还有只显示悬浮球不显示面板」）：
+  // full=完整（球+点击弹快捷面板）/ ballOnly=只显示悬浮球（点按不弹面板）/ off=关闭
+  const faMode = useSettings((s) => s.floatAssistantMode);
+  const setFaMode = useSettings((s) => s.setFloatAssistantMode);
   const voiceBallStyle = useSettings((s) => s.voiceBallStyle);
   const setVoiceBallStyle = useSettings((s) => s.setVoiceBallStyle);
   const floatBallCustom = useSettings((s) => s.floatBallCustom);
@@ -388,6 +392,46 @@ export function FloatAssistantPage({ onBack }: { onBack: () => void }) {
   return (
     <DetailShell title="悬浮助手" onBack={onBack}>
       <div className="space-y-4 px-4 pt-2">
+        {/* ---- v4.9.57 悬浮助手模式（完整 / 只显示悬浮球 / 关闭） ---- */}
+        <div data-testid="fa-mode-section">
+          <SectionHead
+            icon={<span className="block h-[13px] w-[13px] rounded-[4px] bg-current opacity-80" aria-hidden />}
+            title="模式"
+            desc="开关与面板显示"
+          />
+          <div className="grid grid-cols-3 gap-2">
+            {([
+              { id: 'full', label: '完整', desc: '球 + 点击弹面板' },
+              { id: 'ballOnly', label: '只显示悬浮球', desc: '点按不弹面板' },
+              { id: 'off', label: '关闭', desc: '悬浮球不显示' },
+            ] as const).map((it) => {
+              const active = faMode === it.id;
+              return (
+                <button
+                  key={it.id}
+                  type="button"
+                  onClick={() => setFaMode(it.id)}
+                  aria-pressed={active}
+                  data-testid={`fa-mode-${it.id}`}
+                  className={`relative flex flex-col items-start gap-1 rounded-[16px] px-2.5 py-2.5 text-left transition-all active:scale-[0.97] ${
+                    active ? BLUEGRAY_CARD_ACTIVE : BLUEGRAY_CARD_BASE
+                  }`}
+                >
+                  <span className="flex w-full items-center justify-between">
+                    <span className="text-[12.5px] font-semibold text-slate-800 dark:text-slate-100">{it.label}</span>
+                    {active ? (
+                      <span className="flex h-[15px] w-[15px] shrink-0 items-center justify-center rounded-full bg-slate-600 shadow-[0_1px_4px_rgba(71,85,105,0.35)] dark:bg-slate-300" aria-hidden>
+                        <Check className="h-[9px] w-[9px] text-white dark:text-slate-900" strokeWidth={3.2} />
+                      </span>
+                    ) : null}
+                  </span>
+                  <span className="text-[10px] leading-tight text-slate-500 dark:text-slate-400">{it.desc}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
         {/* ---- 悬浮球预览（活体桌宠；v4.9.18 舞台重绘：暖灰渐变 + 柔光地台 + 呼吸光斑 + 悬浮微尘） ---- */}
         <div className="relative h-[196px] overflow-hidden rounded-[22px] bg-[linear-gradient(178deg,#FAFBFD_0%,#EEF2F6_48%,#E2E9F0_100%)] ring-1 ring-slate-200/70">
           {/* 呼吸光斑（右上柔光，慢速明暗——舞台有生命感但不抢戏） */}

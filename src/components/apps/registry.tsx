@@ -34,6 +34,8 @@ import {
   Globe,
   Gamepad2,
   Spade,
+  Target,
+  Brush,
   } from 'lucide-react';
 import type { AppId, IconStyle } from '@/lib/ios/store';
 import { selectResolvedTheme, useSettings, useSystemDark } from '@/lib/ios/store';
@@ -123,6 +125,9 @@ const ReviewApp = dynamic(() => import('./review'), { ssr: false, loading: () =>
 // v4.9.44 联机游戏：跳一跳 + 斗地主
 const JumpJumpApp = dynamic(() => import('./jump-jump'), { ssr: false, loading: () => <AppSplash appId="jumpjump" /> });
 const DouDizhuApp = dynamic(() => import('./ddz'), { ssr: false, loading: () => <AppSplash appId="ddz" /> });
+// v4.9.65 五子棋 / v4.9.66 你画我猜（真心话大冒险已按机主令下架）
+const GomokuApp = dynamic(() => import('./gomoku'), { ssr: false, loading: () => <AppSplash appId="gomoku" /> });
+const DrawGuessApp = dynamic(() => import('./draw-guess'), { ssr: false, loading: () => <AppSplash appId="drawguess" /> });
 // v132 联机：真实用户社交（好友/建群拉 AI/联机红包/一起听）
 
 export interface AppMeta {
@@ -568,6 +573,9 @@ const APP_DEFS: AppDef[] = [
     image: '/icons/jumpjump.png',
     glyph: <Gamepad2 className={GLYPH_CLASS} strokeWidth={GLYPH_STROKE} />,
     component: JumpJumpApp,
+    // v4.9.59 竖屏化：渐变天空画布从物理屏顶 y=0 铺起（状态栏浮在天空上），
+    // 顶栏/HUD 自带 pt-[54px] 避让。与斗地主/拾光小屋同款口径。
+    fullBleedTop: true,
   },
   {
     id: 'ddz',
@@ -578,6 +586,24 @@ const APP_DEFS: AppDef[] = [
     // v4.9.56 机主令「系统状态栏那里背景一片空白，没有沉浸式」：APK 里内容层顶部内缩归零——
     // 大海蓝桌面从物理屏顶 y=0 铺起（状态栏条带不再是白带）；首页/大厅自带 pt-[54~64px]
     // 避让，牌桌左列留白也在安全区外。与拾光小屋/阅读同款口径。
+    fullBleedTop: true,
+  },
+  {
+    id: 'gomoku',
+    name: '五子棋',
+    image: '/icons/gomoku.png',
+    glyph: <Target className={GLYPH_CLASS} strokeWidth={GLYPH_STROKE} />,
+    component: GomokuApp,
+    // v4.9.65 木纹棋盘从物理屏顶铺起（状态栏浮在暖木色上）；顶栏自带 pt-[54px] 避让
+    fullBleedTop: true,
+  },
+  {
+    id: 'drawguess',
+    name: '你画我猜',
+    image: '/icons/drawguess.png',
+    glyph: <Brush className={GLYPH_CLASS} strokeWidth={GLYPH_STROKE} />,
+    component: DrawGuessApp,
+    // v4.9.66 画板青绿画布从物理屏顶铺起（状态栏浮在画布上）；顶栏自带 pt-[54px] 避让
     fullBleedTop: true,
   },
 ];
@@ -742,6 +768,8 @@ const APP_IMPORTERS: Record<AppId, () => Promise<unknown>> = {
   review: () => import('./review'),
   jumpjump: () => import('./jump-jump'),
   ddz: () => import('./ddz'),
+  gomoku: () => import('./gomoku'),
+  drawguess: () => import('./draw-guess'),
 };
 
 /** 预载指定 App 的 chunk（幂等、失败静默）：图标按下/悬停时调用 */
