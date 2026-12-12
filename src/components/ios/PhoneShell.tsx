@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import dynamic from 'next/dynamic';
 import { AnimatePresence } from 'framer-motion';
 import { selectResolvedTheme, useSettings, useSystemDark, useUI, useWallpaperStyle, type AppId } from '@/lib/ios/store';
@@ -153,6 +153,32 @@ const SHELL_PAD = 32;
 const MIN_SCALE = 0.4;
 
 /**
+ * v4.9.54 手机横持「竖屏机身反向旋转铺满视口」容器（机主令「手机横他不跟横屏」根修）：
+ * 视口横屏时把竖屏机身盒（宽=视口高、高=视口宽）绕中心旋转 ±90° 恰好铺满——
+ * App 恒竖屏、内容几何零变化（斗地主牌桌恒横屏不再跳变）；指针事件由浏览器按
+ * transform 自动映射。旋转盒占满视口（fixed inset-0 overflow-hidden）防高盒撑出滚动条。
+ */
+function PhoneRotBox({ rot, children }: { rot: { deg: number; w: number; h: number } | null; children: ReactNode }) {
+  if (!rot) return <>{children}</>;
+  return (
+    <div data-pwa-wrap="" className="fixed inset-0 overflow-hidden bg-black">
+      <div
+        style={{
+          position: 'absolute',
+          left: '50%',
+          top: '50%',
+          width: rot.w,
+          height: rot.h,
+          transform: `translate(-50%, -50%) rotate(${rot.deg}deg)`,
+        }}
+      >
+        {children}
+      </div>
+    </div>
+  );
+}
+
+/**
  * 手机壳：桌面端显示 iPhone 机身外框（含电源键），移动端全屏。
  * 内部依次为 壁纸层 → 主屏幕 → App 窗口 → 锁屏 → 熄屏遮罩 → 状态栏 → 灵动岛。
  * （第三十七轮：多任务切换器整件删除——Android WebView 上卡片渲染始终不稳，
@@ -209,35 +235,57 @@ export default function PhoneShell() {
    *  landscape（横屏全屏，第十八轮用户定调）：视口宽>高时不再旋转机身——直接去掉手机壳
    *  （无圆角/边框/阴影/transform）铺满整个视口，手势与命中检测全部走天然轴向（此前的
    *  旋转 90° 方案翻页/下拉/点击都要换轴映射，实测横屏滑动不跟手）；scale 恒 1。 */
-  const [fit, setFit] = useState<{ desktop: boolean; scale: number; landscape: boolean }>({
+  const [fit, setFit] = useState<{ desktop: boolean; scale: number; landscape: boolean; rot: { deg: number; w: number; h: number } | null }>({
     desktop: false,
     scale: 1,
     landscape: false,
+    rot: null,
   });
   useEffect(() => {
     const compute = () => {
       const landscape = window.innerWidth > window.innerHeight;
       if (landscape) {
-        // 横屏全屏：去壳铺满视口，无缩放无旋转
-        setFit({ desktop: false, scale: 1, landscape: true });
+        // v4.9.54 机主令「手机横他不跟横屏」根修：手机（粗指针 + 视口 <1000px）横持时
+        // 不再「去壳铺满横屏布局」——竖屏机身反向旋转 ±90° 铺满视口，App 恒竖屏、
+        // 内容不重排（跟 iOS 竖屏锁定 App 一个行为；斗地主牌桌恒横屏不再反复横竖跳变）。
+        // 旋转方向按 screen.orientation.angle / window.orientation 判（顶朝左→-90，
+        // 顶朝右→+90），转手机机身内容物理位置不变。桌面宽窗口（细指针）保持旧去壳铺满。
+        const phone = window.matchMedia('(pointer: coarse)').matches && Math.max(window.innerWidth, window.innerHeight) < 1000;
+        if (phone) {
+          const angle = typeof screen.orientation?.angle === 'number' && screen.orientation.angle !== 0
+            ? screen.orientation.angle
+            : typeof window.orientation === 'number' && window.orientation !== 0
+              ? window.orientation
+              : 90;
+          const deg = angle === 270 || angle === -90 ? 90 : -90;
+          setFit({ desktop: false, scale: 1, landscape: true, rot: { deg, w: window.innerHeight, h: window.innerWidth } });
+          shellScale.value = 1;
+          return;
+        }
+        // 桌面宽窗口：去壳铺满视口，无缩放无旋转
+        setFit({ desktop: false, scale: 1, landscape: true, rot: null });
         shellScale.value = 1;
         return;
       }
       const isDesktop = window.matchMedia('(min-width: 640px)').matches;
       if (!isDesktop) {
-        setFit({ desktop: false, scale: 1, landscape: false });
+        setFit({ desktop: false, scale: 1, landscape: false, rot: null });
         shellScale.value = 1;
         return;
       }
       const availW = window.innerWidth - SHELL_PAD * 2;
       const availH = window.innerHeight - SHELL_PAD * 2;
       const s = Math.max(MIN_SCALE, Math.min(1, availW / FRAME_W, availH / FRAME_H));
-      setFit({ desktop: true, scale: s, landscape: false });
+      setFit({ desktop: true, scale: s, landscape: false, rot: null });
       shellScale.value = s;
     };
     compute();
     window.addEventListener('resize', compute);
-    return () => window.removeEventListener('resize', compute);
+    window.addEventListener('orientationchange', compute);
+    return () => {
+      window.removeEventListener('resize', compute);
+      window.removeEventListener('orientationchange', compute);
+    };
   }, []);
 
   // v4.5.0 虚拟返回栈初始化（机主令：模拟页面跟随系统返回键逐级后退）：
@@ -667,38 +715,52 @@ export default function PhoneShell() {
   // 若用户关闭了锁屏，locked 会在 load() 内同步纠正为 false——
   // 先等 loaded 再渲染锁屏/主屏，锁屏就不会“闪现一下再消失”。
   if (!loaded || authPhase === 'loading') {
-    // 横屏全屏：纯黑铺满；竖屏桌面带壳占位，移动全屏随视口
+    // 横屏全屏：纯黑铺满；竖屏桌面带壳占位，移动全屏随视口；
+    // 手机横持（v4.9.54）：竖屏机身旋转铺满视口（App 恒竖屏）
     return (
-      <div data-pwa-wrap="" className="flex min-h-[100svh] w-full items-center justify-center bg-[#dcdce1] dark:bg-black sm:p-8">
-        {/* 外层按缩放后尺寸占位（transform 不改变布局，需显式给包裹盒防溢出/滚动条） */}
+      <PhoneRotBox rot={fit.rot}>
         <div
-          className="relative h-[100svh] w-full shrink-0 sm:h-auto sm:w-auto"
-          style={
-            fit.landscape
-              ? undefined
-              : fit.desktop
-                ? { width: FRAME_W * fit.scale, height: FRAME_H * fit.scale }
-                : undefined
+          data-pwa-wrap=""
+          className={
+            fit.rot
+              ? 'min-h-full w-full bg-black'
+              : 'flex min-h-[100svh] w-full items-center justify-center bg-[#dcdce1] dark:bg-black sm:p-8'
           }
         >
+          {/* 外层按缩放后尺寸占位（transform 不改变布局，需显式给包裹盒防溢出/滚动条） */}
           <div
-            data-phone-shell=""
-            data-pwa-portrait-shell={fit.landscape ? undefined : ''}
-            className={
-              fit.landscape
-                ? `relative h-[100svh] w-full pan-none bg-black ${dark ? 'dark' : ''}`
-                : `relative h-[100svh] w-full pan-none bg-black sm:h-[844px] sm:w-[390px] sm:rounded-[56px] sm:border-[12px] sm:border-[#151517] sm:shadow-[0_40px_90px_-20px_rgba(0,0,0,0.55),0_0_0_1px_rgba(255,255,255,0.08)] ${dark ? 'dark' : ''}`
+            className={fit.rot ? 'relative h-full w-full shrink-0' : 'relative h-[100svh] w-full shrink-0 sm:h-auto sm:w-auto'}
+            style={
+              fit.rot
+                ? undefined
+                : fit.landscape
+                  ? undefined
+                  : fit.desktop
+                    ? { width: FRAME_W * fit.scale, height: FRAME_H * fit.scale }
+                    : undefined
             }
-            style={fit.landscape ? undefined : { transform: `scale(${fit.scale})`, transformOrigin: 'top left' }}
           >
-            {/* 灵动岛（开机阶段仅保留硬件开孔） */}
             <div
-              className="pointer-events-none absolute left-1/2 top-[11px] h-[33px] w-[118px] -translate-x-1/2 rounded-full bg-black"
-              aria-hidden="true"
-            />
+              data-phone-shell=""
+              data-pwa-portrait-shell={fit.rot ? '' : fit.landscape ? undefined : ''}
+              className={
+                fit.rot
+                  ? `relative h-full w-full pan-none bg-black ${dark ? 'dark' : ''}`
+                  : fit.landscape
+                    ? `relative h-[100svh] w-full pan-none bg-black ${dark ? 'dark' : ''}`
+                    : `relative h-[100svh] w-full pan-none bg-black sm:h-[844px] sm:w-[390px] sm:rounded-[56px] sm:border-[12px] sm:border-[#151517] sm:shadow-[0_40px_90px_-20px_rgba(0,0,0,0.55),0_0_0_1px_rgba(255,255,255,0.08)] ${dark ? 'dark' : ''}`
+              }
+              style={fit.rot || fit.landscape ? undefined : { transform: `scale(${fit.scale})`, transformOrigin: 'top left' }}
+            >
+              {/* 灵动岛（开机阶段仅保留硬件开孔） */}
+              <div
+                className="pointer-events-none absolute left-1/2 top-[11px] h-[33px] w-[118px] -translate-x-1/2 rounded-full bg-black"
+                aria-hidden="true"
+              />
+            </div>
           </div>
         </div>
-      </div>
+      </PhoneRotBox>
     );
   }
 
@@ -727,25 +789,30 @@ export default function PhoneShell() {
   // 自动切到正常手机体验，无需路由跳转。
   if (authPhase === 'guest' || authPhase === 'pending') {
     return (
-      <div
-        data-pwa-wrap=""
-        className={
-          fit.landscape
-            ? 'min-h-[100svh] w-full bg-black'
-            : 'flex min-h-[100svh] w-full items-center justify-center bg-[#dcdce1] dark:bg-black sm:p-8'
-        }
-      >
-        <div className="relative h-[100svh] w-full shrink-0 sm:h-auto sm:w-auto" style={placeholderStyle}>
-          <div
-            data-phone-shell=""
-            data-pwa-portrait-shell={fit.landscape ? undefined : ''}
-            className={
-              fit.landscape
-                ? `relative h-[100svh] w-full pan-none bg-black ${dark ? 'dark' : ''}`
-                : `relative h-[100svh] w-full pan-none bg-black sm:h-[844px] sm:w-[390px] sm:rounded-[56px] sm:border-[12px] sm:border-[#151517] sm:shadow-[0_40px_90px_-20px_rgba(0,0,0,0.55),0_0_0_1px_rgba(255,255,255,0.08)] ${dark ? 'dark' : ''}`
-            }
-            style={fit.landscape ? undefined : { transform: `scale(${fit.scale})`, transformOrigin: 'top left' }}
-          >
+      <PhoneRotBox rot={fit.rot}>
+        <div
+          data-pwa-wrap=""
+          className={
+            fit.rot
+              ? 'min-h-full w-full bg-black'
+              : fit.landscape
+                ? 'min-h-[100svh] w-full bg-black'
+                : 'flex min-h-[100svh] w-full items-center justify-center bg-[#dcdce1] dark:bg-black sm:p-8'
+          }
+        >
+          <div className={fit.rot ? 'relative h-full w-full shrink-0' : 'relative h-[100svh] w-full shrink-0 sm:h-auto sm:w-auto'} style={fit.rot ? undefined : placeholderStyle}>
+            <div
+              data-phone-shell=""
+              data-pwa-portrait-shell={fit.rot ? '' : fit.landscape ? undefined : ''}
+              className={
+                fit.rot
+                  ? `relative h-full w-full pan-none bg-black ${dark ? 'dark' : ''}`
+                  : fit.landscape
+                    ? `relative h-[100svh] w-full pan-none bg-black ${dark ? 'dark' : ''}`
+                    : `relative h-[100svh] w-full pan-none bg-black sm:h-[844px] sm:w-[390px] sm:rounded-[56px] sm:border-[12px] sm:border-[#151517] sm:shadow-[0_40px_90px_-20px_rgba(0,0,0,0.55),0_0_0_1px_rgba(255,255,255,0.08)] ${dark ? 'dark' : ''}`
+              }
+              style={fit.rot || fit.landscape ? undefined : { transform: `scale(${fit.scale})`, transformOrigin: 'top left' }}
+            >
             {/* 灵动岛（硬件开孔，常驻视觉锚点） */}
             <div
               className="pointer-events-none absolute left-1/2 top-[11px] h-[33px] w-[118px] -translate-x-1/2 rounded-full bg-black"
@@ -773,9 +840,10 @@ export default function PhoneShell() {
             >
               <div className="ph-homebar h-[5px] w-[134px] rounded-full bg-white/90" />
             </div>
+            </div>
           </div>
         </div>
-      </div>
+      </PhoneRotBox>
     );
   }
 
@@ -1005,19 +1073,22 @@ export default function PhoneShell() {
     </>
   );
 
-  // 手机壳：竖屏沿用原布局（移动全屏/桌面带边框缩放）；横屏去壳直接铺满视口（无旋转）
+  // 手机壳：竖屏沿用原布局（移动全屏/桌面带边框缩放）；桌面横屏去壳铺满视口（无旋转）；
+  // 手机横持（v4.9.54）：竖屏机身反向旋转铺满（PhoneRotBox），App 恒竖屏不跟设备横屏
   const shell = (
     <div
       ref={shellRef}
       data-phone-shell=""
-      data-pwa-portrait-shell={fit.landscape ? undefined : ''}
+      data-pwa-portrait-shell={fit.rot ? '' : fit.landscape ? undefined : ''}
       className={
-        fit.landscape
-          ? `relative h-[100svh] w-full pan-none bg-black text-foreground ${dark ? 'dark' : ''}`
-          : `relative h-[100svh] w-full pan-none bg-black text-foreground sm:h-[844px] sm:w-[390px] sm:rounded-[56px] sm:border-[12px] sm:border-[#151517] sm:shadow-[0_40px_90px_-20px_rgba(0,0,0,0.55),0_0_0_1px_rgba(255,255,255,0.08)] ${dark ? 'dark' : ''}`
+        fit.rot
+          ? `relative h-full w-full pan-none bg-black text-foreground ${dark ? 'dark' : ''}`
+          : fit.landscape
+            ? `relative h-[100svh] w-full pan-none bg-black text-foreground ${dark ? 'dark' : ''}`
+            : `relative h-[100svh] w-full pan-none bg-black text-foreground sm:h-[844px] sm:w-[390px] sm:rounded-[56px] sm:border-[12px] sm:border-[#151517] sm:shadow-[0_40px_90px_-20px_rgba(0,0,0,0.55),0_0_0_1px_rgba(255,255,255,0.08)] ${dark ? 'dark' : ''}`
       }
       style={
-        fit.landscape
+        fit.rot || fit.landscape
           ? undefined
           : { transform: `scale(${fit.scale})`, transformOrigin: 'top left' }
       }
@@ -1027,23 +1098,29 @@ export default function PhoneShell() {
   );
 
   return (
-    <div
-      data-pwa-wrap=""
-      className={
-        fit.landscape
-          ? 'min-h-[100svh] w-full bg-black'
-          : 'flex min-h-[100svh] w-full items-center justify-center bg-[#dcdce1] dark:bg-black sm:p-8'
-      }
-    >
-      {/* 外层按缩放后尺寸占位（transform 不改变布局，需显式给包裹盒防溢出/滚动条）；
-          移动端不缩放，保持全屏；横屏全屏无占位盒 */}
-      {fit.landscape ? (
-        shell
-      ) : (
-        <div className="relative h-[100svh] w-full shrink-0 sm:h-auto sm:w-auto" style={placeholderStyle}>
-          {shell}
-        </div>
-      )}
-    </div>
+    <PhoneRotBox rot={fit.rot}>
+      <div
+        data-pwa-wrap=""
+        className={
+          fit.rot
+            ? 'min-h-full w-full bg-black'
+            : fit.landscape
+              ? 'min-h-[100svh] w-full bg-black'
+              : 'flex min-h-[100svh] w-full items-center justify-center bg-[#dcdce1] dark:bg-black sm:p-8'
+        }
+      >
+        {/* 外层按缩放后尺寸占位（transform 不改变布局，需显式给包裹盒防溢出/滚动条）；
+            移动端不缩放，保持全屏；横屏全屏无占位盒 */}
+        {fit.rot ? (
+          <div className="relative h-full w-full shrink-0">{shell}</div>
+        ) : fit.landscape ? (
+          shell
+        ) : (
+          <div className="relative h-[100svh] w-full shrink-0 sm:h-auto sm:w-auto" style={placeholderStyle}>
+            {shell}
+          </div>
+        )}
+      </div>
+    </PhoneRotBox>
   );
 }
