@@ -575,7 +575,7 @@ export default function ContactsApp() {
                 refreshAccounts();
                 setTab('alt');
                 setListNotice({
-                  text: `已创建小号「${created.name}」，可在微信 / QQ / 信息 / 电话中切换使用`,
+                  text: `已创建小号「${created.name}」，可在微信 / 信息 / 电话中切换使用`,
                   bad: false,
                 });
               } else {
