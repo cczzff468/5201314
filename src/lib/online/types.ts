@@ -459,11 +459,15 @@ export interface GameDdzView {
   handLens: number[];
   /** v4.9.49 叫抢制：-1=未表态 0=不叫/不抢 1=叫地主 2=抢地主 */
   bids: number[];
-  /** v4.9.49 叫抢制阶段：call=轮流叫地主；rob=已有人叫、其余两家轮流抢 */
-  bidStage: 'call' | 'rob';
-  /** v4.9.49 叫/抢表态流水（座位气泡用） */
-  bidLog: Array<{ memberRowId: string; act: number; stage: 'call' | 'rob' }>;
+  /** v4.9.51 加倍表态：-1=未表态 0=不加倍 1=加倍（只有农民） */
+  doubles: number[];
+  /** v4.9.49/51 叫抢加倍阶段：call=轮流叫地主；rob=其余两家轮流抢；double=定地主后两个农民依次加倍 */
+  bidStage: 'call' | 'rob' | 'double';
+  /** v4.9.49/51 叫/抢/加倍表态流水（座位气泡用） */
+  bidLog: Array<{ memberRowId: string; act: number; stage: 'call' | 'rob' | 'double' }>;
   playedCounts: number[];
+  /** v4.9.51 原始历史序号（未截断）：回合守卫键唯一性数据源（视图 history 截断后长度会饱和） */
+  histSeq: number;
   result: { winner: number; landlordWon: boolean; scores: number[]; spring: boolean; antiSpring: boolean } | null;
   bottom: number[];
   history: Array<{ memberRowId: string; type: string; rank: number; len: number; cards: number[]; at: number }>;
