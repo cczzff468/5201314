@@ -3,7 +3,7 @@
 /**
  * 离线消息推送（第四十二轮机主规格：Supabase Realtime + 原生 Local Notification）：
  *
- * 链路：内置 IM 网关收到真机微信/QQ 新消息 → 除既有代答复外，同步向用户 Supabase 的
+ * 链路：内置 IM 网关收到真机微信新消息 → 除既有代答复外，同步向用户 Supabase 的
  * `messages` 表插一行（网关侧直写，见 mini-services/im-gateway）→ 本模块经
  * @supabase/supabase-js 的 supabase.channel() 订阅该表 INSERT 事件 →
  * ① App 在前台（visibilityState === 'visible'）：静默忽略——消息走既有渲染链路（聊天气泡），
@@ -25,7 +25,7 @@ import { showSystemNotification } from './system-notify';
 interface CloudMessageRow {
   id: string;
   created_at: string;
-  channel: 'wx' | 'qq' | string;
+  channel: 'wx' | string;
   from_name: string;
   content: string;
   target?: string | null;
@@ -52,9 +52,9 @@ if (typeof window !== 'undefined') {
   (window as unknown as { __cloudNotify?: typeof debug }).__cloudNotify = debug;
 }
 
-/** 通道徽标（状态栏小图标）：微信 / QQ */
+/** 通道徽标（状态栏小图标）：微信 */
 function badgeOf(channel: string): string {
-  return channel === 'qq' ? '/icons/qq.png' : '/icons/wechat.png';
+  return '/icons/wechat.png';
 }
 
 /** 消息事件处理：前台静默 / 后台系统横幅（机主规格触发逻辑） */
@@ -67,7 +67,7 @@ async function onNewMessage(row: CloudMessageRow): Promise<void> {
   if (typeof document !== 'undefined' && document.visibilityState === 'visible') return;
   // ② 后台/息屏：原生 Local Notification 系统横幅
   try {
-    const name = row.from_name?.trim() || (row.channel === 'qq' ? 'QQ 好友' : '微信好友');
+    const name = row.from_name?.trim() || '微信好友';
     await showSystemNotification(name, {
       body: (row.content || '').slice(0, 120),
       tag: `cloud-${row.id}`,

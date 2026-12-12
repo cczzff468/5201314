@@ -1309,7 +1309,7 @@ export function LettersPage({ state, patch, close, showToast }: { state: CoupleS
     showToast(sendMode === 'now' ? '信已寄出，TA 现在就能拆 ♡' : `信已寄出，${after} 天后送达 ♡`);
   };
 
-  /** 保存信封署名设置（第二十轮：头像/昵称可自定义，留空跟随微信/QQ） */
+  /** 保存信封署名设置（第二十轮：头像/昵称可自定义，留空跟随微信） */
   const saveSender = () => {
     patch({ letterSenderName: senderName.trim(), letterSenderAvatar: senderAvatarDraft });
     setSheet(null);
@@ -1323,7 +1323,7 @@ export function LettersPage({ state, patch, close, showToast }: { state: CoupleS
         <div className="rounded-t-2xl bg-white/80 dark:bg-zinc-800/85 backdrop-blur-2xl backdrop-saturate-150 px-5 pb-9 pt-3 [animation:couple-sub-in_.24s_ease-out]" onClick={(e) => e.stopPropagation()} data-testid="sender-sheet">
           <span aria-hidden="true" className="mx-auto mb-2 block h-1 w-10 rounded-full bg-[#dcdce2] dark:bg-zinc-700/60" />
           <div className="text-center text-[17px] font-bold text-[#2c2c30] dark:text-zinc-100">信封署名</div>
-          <div className="mt-1 text-center text-[11px] text-[#b6b6bd] dark:text-zinc-500">自定义信封上的头像与昵称，留空则跟随微信/QQ</div>
+          <div className="mt-1 text-center text-[11px] text-[#b6b6bd] dark:text-zinc-500">自定义信封上的头像与昵称，留空则跟随微信</div>
           <div className="mt-5 flex items-center gap-4">
             <button
               type="button"
@@ -1343,7 +1343,7 @@ export function LettersPage({ state, patch, close, showToast }: { state: CoupleS
                 value={senderName}
                 onChange={(e) => setSenderName(e.target.value)}
                 maxLength={10}
-                placeholder={state.meName || '跟随微信/QQ 昵称'}
+                placeholder={state.meName || '跟随微信昵称'}
                 className="mt-1.5 h-11 w-full rounded-xl bg-[#f3f3f5] dark:bg-zinc-900/70 px-3.5 text-[15px] text-[#2c2c30] dark:text-zinc-100 outline-none placeholder:text-[#b6b6bd] dark:placeholder:text-zinc-500"
                 data-testid="sender-name-input"
               />
@@ -1357,7 +1357,7 @@ export function LettersPage({ state, patch, close, showToast }: { state: CoupleS
                 setSenderName('');
                 setSenderAvatarDraft('');
                 setSheet(null);
-                showToast('已恢复跟随微信/QQ ♡');
+                showToast('已恢复跟随微信 ♡');
               }}
               className="h-11 flex-1 rounded-2xl bg-[#f0f0f3] dark:bg-zinc-900/80 text-[15px] font-medium text-[#5a5a62] dark:text-zinc-300"
             >
@@ -1402,7 +1402,7 @@ export function LettersPage({ state, patch, close, showToast }: { state: CoupleS
       }
       if (isPartner) {
         // 第十九轮需求46：我写给 TA 的信也要写进 AI 记忆（TA 读信时和之后的对话都能想起信里的内容）
-        coupleRemember(contactId, channel, `${meName0}写了一封情书寄给我（开头：${l.text.replace(/\s+/g, ' ').trim().slice(0, 42)}…），把信封卡片发到了${channel === 'wx' ? '微信' : 'QQ'}里`);
+        coupleRemember(contactId, channel, `${meName0}写了一封情书寄给我（开头：${l.text.replace(/\s+/g, ' ').trim().slice(0, 42)}…），把信封卡片发到了微信里`);
         scheduleAiLetterFeedback({ channel, contactId, letterId: l.id, text: l.text, envelope: l.envelope ?? envKey });
         showToast('信已寄出，TA 拆信后会在信下留言、还会给你回信 ♡');
       } else {
