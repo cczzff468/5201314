@@ -1,22 +1,20 @@
 'use client';
 
 /**
- * 斗地主 App（v4.9.51 删除重建 · 机主令清单）：
- * 1) 整体风格：灰白蓝（机主令「灰白蓝色，按钮都改一下」）——浅灰桌面 + 白瓷玻璃 +
- *    蓝主按钮/蓝强调（#2f6bdf），全链路（首页/大厅/邀请浮层/横屏牌桌/结算/聊天）统一；
- * 2) 界面重建（机主令「删除重建，简约美观」）：横屏牌桌重排——
- *    顶栏左「退出」/中央「斗地主 · 房间号」/右「底分·倍数」；底牌小尺寸放牌桌正中；
- *    手牌整整齐齐一行（不斜不歪、无扇形），仅新局发牌动画、出牌不闪（按牌 id 稳定 key）；
- * 3) 流程（机主令）：发牌 → 叫地主 → 抢地主 → 加倍/不加倍 → 出牌（引擎/服务端全链路支持）；
- * 4) 真时钟（机主令「时钟变成真的时钟」）：模拟表盘指针扫秒 + 数字秒，放在头像旁边；
- *    我的回合倒计时走完 → AI 自动帮你叫/抢/加倍/出牌；
- * 5) 托管（机主令）：一键让 AI 帮你打，你在旁边看着，随时点掉/退出；
- * 6) 座位（机主令）：头像/名字外面无边框；陌生人=纯色头像；
- *    地主/农民身份标签显示在头像旁边（不在头顶）；牌数 = 一张小牌显示数字，
- *    放在头像名字的下角；AI 气泡（叫抢加倍表态/炸弹/飞机/报牌/聊天预览）出现在头像上面；
- * 7) 联机好友头像/名字跟随全局（延续 v4.9.50）；聊天/语音按钮放在右下角；
- * 8) 斗地主房间隐藏状态栏（setImmersive）+ 进桌自动横屏、退出恢复竖屏（延续）；
- * 9) 根修「点叫地主/不叫没反应」（服务端陈旧房态广播）、「打出的牌显示两份」（去重）。
+ * 斗地主 App（v4.9.53 牌桌海洋蓝 + 座位横向 + 点击即隐 · 机主令清单）：
+ * 1) 大厅：座位卡横向（头像与名字上下对齐，不再竖叠）+ 界面美化；人数/开局位次延续 v4.9.52；
+ * 2) 牌桌（机主令逐条）：
+ *    - 背景变大海蓝 + 装饰（斜光束 / 缓升气泡 / 底部浪沿）；
+ *    - 底分·×N 移顶栏右面；托管按钮（右上角）图标下加「托管」二字；底牌更上移；
+ *    - 座位横向：左座 [钟|资料|头像]、右座 [头像|资料|钟]——头像朝桌心、时钟外缘；
+ *      右上角的人（地主/农民/牌数/时钟）全部放右面；AI 气泡多行换行不截断；
+ *    - 我的时钟放牌上面偏右；手牌放名字右面（紧跟座位列）；
+ *    - 牌越少越摊开（根修旧版重叠密度反了：少牌反而叠死看不清）；
+ *    - 出牌/不出按钮点击即隐（乐观隐藏+失败回滚）；点过叫/抢后「轮到你…」提示不再显示；
+ *    - 提示按钮去掉图标；牌面重制：衬线双角标 + 自绘 SVG 花色 + JQK 宫廷框 + 大小王小丑帽徽；
+ *    - 横屏锁定根修（LandscapeStage 改看容器比例：预览画框竖屏也旋转、转手机不回竖屏）；
+ * 3) 匹配：点击即显示「正在匹配中」浮层，匹配到才消失（不再 2s 吐司闪一下就没）；
+ * 4) 流程延续：发牌 → 叫地主 → 抢地主 → 加倍 → 出牌；超时 AI 代打 + 看门狗自愈。
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
@@ -33,7 +31,7 @@ import { onlineApi } from '@/lib/online/api';
 import { useOnline } from '@/lib/online/store';
 import { listContactsFor } from '@/lib/ios/contacts-store';
 import { displayNameOf, type ContactRecord } from '@/lib/contacts';
-import { platformAvatar, type GameRoomView, type GameMemberView } from '@/lib/online/types';
+import { platformAvatar, platformName, type GameRoomView, type GameMemberView } from '@/lib/online/types';
 import { onlineDisplayName } from '@/lib/online/remarks';
 import {
   beats, cardName, cardSuit, classify, decideBid, decideDouble, decideMoveState,
@@ -43,17 +41,19 @@ import { gameAiChatReply, gameMemoryWrite, pickTableTalk, type GameChatMsg } fro
 
 type Screen = 'home' | 'lobby' | 'online';
 
-// ---------------- 灰白蓝设计令牌 ----------------
-/** 桌面底色（纯色浅灰，无渐变） */
-const TABLE_BG = '#eef0f5';
+// ---------------- 设计令牌（v4.9.53：牌桌大海蓝 · 大厅灰白蓝） ----------------
+/** 牌桌：大海蓝三层径向（机主令「打牌背景变成蓝色，大海的颜色」） */
+const OCEAN_LIGHT = '#5ec3ef';
+const OCEAN_MID = '#2f9ad2';
+const OCEAN_DEEP = '#1173b4';
 /** 玻璃面板 */
 const GLASS = 'border border-white/80 bg-white/70 backdrop-blur-xl';
 const GLASS_SOFT = 'border border-white/70 bg-white/50 backdrop-blur-lg';
 const GLASS_SHADOW = 'shadow-[0_2px_12px_rgba(24,36,54,0.08)]';
 /** 蓝主按钮（机主令「灰白蓝」） */
 const BLUE_BTN = 'bg-[#2f6bdf] text-white shadow-[0_3px_12px_rgba(47,107,223,0.35)]';
-/** 蓝文字强调 */
-const BLUE_TEXT = 'text-[#2f6bdf]';
+/** 金色牌型提示（机主令：金色、放大、3 秒） */
+const GOLD_HINT = 'text-[#f0b429]';
 
 // ---------------- 轻音效（WebAudio） ----------------
 let ddzAudio: AudioContext | null = null;
@@ -109,11 +109,52 @@ const DDZ_KEYFRAMES = `
 @keyframes ddzSlideR { from { transform: translateX(40px); opacity: 0; } }
 @keyframes ddzPopIn { from { transform: scale(.72); opacity: 0; } }
 @keyframes ddzFloat { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-7px); } }
+@keyframes ddzBubble { 0% { transform: translateY(0) scale(.6); opacity: 0; } 12% { opacity: .55; } 88% { opacity: .3; } 100% { transform: translateY(-64px) scale(1.05); opacity: 0; } }
+@keyframes ddzRay { 0%,100% { opacity: .55; } 50% { opacity: 1; } }
 `;
 
-// ---------------- 扑克牌面（白瓷面 + 左上角标 + 中央花色水印；尺寸整体收小——机主令「变小一点」） ----------------
+// ---------------- 扑克牌面（v4.9.53 重制：白瓷面 · 衬线双角标 · 自绘 SVG 花色 · JQK 宫廷框 · 大小王小丑帽徽） ----------------
 const SUIT_RED = 'text-[#d6362b]';
 const SUIT_BLACK = 'text-[#1d2330]';
+
+/** 花色一套（简约几何 SVG——机主令「大王小王JQK不好看，找好看简约的一套」） */
+const SUIT_PATH: Record<string, string> = {
+  '♥': 'M12 20.7C12 20.7 3.7 14.7 3.7 9C3.7 6 6 3.7 8.7 3.7C10.3 3.7 11.4 4.5 12 5.6C12.6 4.5 13.7 3.7 15.3 3.7C18 3.7 20.3 6 20.3 9C20.3 14.7 12 20.7 12 20.7Z',
+  '♠': 'M12 2.4C12 2.4 4.6 9.7 4.6 14C4.6 16.4 6.4 18 8.5 18C9.8 18 11 17.4 11.6 16.5C11.5 18.1 10.9 19.6 9.8 20.8H14.2C13.1 19.6 12.5 18.1 12.4 16.5C13 17.4 14.2 18 15.5 18C17.6 18 19.4 16.4 19.4 14C19.4 9.7 12 2.4 12 2.4Z',
+  '♦': 'M12 2.4C13.5 6.2 16.1 9.9 18.7 12.2C16.1 14.5 13.5 18.2 12 22C10.5 18.2 8 14.5 5.4 12.2C8 9.9 10.6 6.2 12 2.4Z',
+};
+
+/** 花色图标（fill=currentColor——颜色由父级文字色控制） */
+function SuitSvg({ suit, className }: { suit: string; className?: string }): ReactNode {
+  if (suit === '♣') {
+    return (
+      <svg viewBox="0 0 24 24" className={className} fill="currentColor" aria-hidden>
+        <circle cx="12" cy="7" r="4.05" />
+        <circle cx="7.1" cy="13.2" r="4.05" />
+        <circle cx="16.9" cy="13.2" r="4.05" />
+        <path d="M11.4 16.2C11.3 18 10.7 19.6 9.7 20.8H14.3C13.3 19.6 12.7 18 12.6 16.2Z" />
+      </svg>
+    );
+  }
+  return (
+    <svg viewBox="0 0 24 24" className={className} fill="currentColor" aria-hidden>
+      <path d={SUIT_PATH[suit] ?? SUIT_PATH['♠']} />
+    </svg>
+  );
+}
+
+/** 小丑帽徽（大小王中央——三尖帽 + 铃铛 + 帽箍；大王朱红 / 小王墨色） */
+function JesterHat({ className }: { className?: string }): ReactNode {
+  return (
+    <svg viewBox="0 0 48 32" className={className} fill="currentColor" aria-hidden>
+      <path d="M4.5 26.5L14.5 6.5L20.5 14L24 2.5L27.5 14L33.5 6.5L43.5 26.5Z" />
+      <circle cx="14.5" cy="6.5" r="2.6" />
+      <circle cx="24" cy="3.2" r="2.6" />
+      <circle cx="33.5" cy="6.5" r="2.6" />
+      <rect x="3.5" y="24.5" width="41" height="5.5" rx="2.75" />
+    </svg>
+  );
+}
 
 function CardFace({ id, size = 'hand', selected, dim, onClick }: {
   id: CardId;
@@ -127,9 +168,13 @@ function CardFace({ id, size = 'hand', selected, dim, onClick }: {
   const red = bigJoker || (!isJoker && isRedSuit(id));
   const label = cardName(id);
   const suit = cardSuit(id);
-  const rankCls = size === 'hand' ? 'text-[21px]' : size === 'mid' ? 'text-[17px]' : size === 'small' ? 'text-[14px]' : 'text-[13px]';
-  const suitCls = size === 'hand' ? 'text-[14px]' : size === 'mid' ? 'text-[12px]' : size === 'small' ? 'text-[10px]' : 'text-[9px]';
-  const waterCls = size === 'hand' ? 'text-[42px]' : size === 'mid' ? 'text-[34px]' : size === 'small' ? 'text-[26px]' : 'text-[22px]';
+  const isCourt = !isJoker && (label === 'J' || label === 'Q' || label === 'K');
+  const rankCls = size === 'hand' ? 'text-[19px]' : size === 'mid' ? 'text-[16px]' : size === 'small' ? 'text-[13px]' : 'text-[11px]';
+  const pipCls = size === 'hand' ? 'h-[12px] w-[12px]' : size === 'mid' ? 'h-[10px] w-[10px]' : size === 'small' ? 'h-[8px] w-[8px]' : 'h-[7px] w-[7px]';
+  const courtPipCls = size === 'hand' ? 'h-[11px] w-[11px]' : size === 'mid' ? 'h-[9px] w-[9px]' : size === 'small' ? 'h-[7px] w-[7px]' : 'h-[6px] w-[6px]';
+  const waterCls = size === 'hand' ? 'h-[36px] w-[36px]' : size === 'mid' ? 'h-[30px] w-[30px]' : size === 'small' ? 'h-[22px] w-[22px]' : 'h-[18px] w-[18px]';
+  const courtCls = size === 'hand' ? 'text-[30px]' : size === 'mid' ? 'text-[25px]' : size === 'small' ? 'text-[19px]' : 'text-[16px]';
+  const hatCls = size === 'hand' ? 'h-[26px] w-[39px]' : size === 'mid' ? 'h-[21px] w-[31px]' : size === 'small' ? 'h-[16px] w-[24px]' : 'h-[13px] w-[20px]';
   const sz = size === 'hand'
     ? 'h-[86px] w-[60px] rounded-[9px]'
     : size === 'mid'
@@ -142,44 +187,65 @@ function CardFace({ id, size = 'hand', selected, dim, onClick }: {
       role={onClick ? 'button' : undefined}
       onClick={onClick}
       aria-label={isJoker ? label : `${label}${suit}`}
-      className={`relative shrink-0 select-none bg-white ${sz} ${selected
-        ? 'border-[1.5px] border-[#2f6bdf] shadow-[0_0_0_2px_rgba(47,107,223,0.28),0_8px_18px_rgba(24,36,54,0.2)]'
-        : 'border border-[#1a2233]/10 shadow-[0_3px_9px_rgba(24,36,54,0.15),0_1px_2px_rgba(24,36,54,0.1)]'} ${dim ? 'opacity-55' : ''} ${onClick ? 'cursor-pointer' : ''}`}
+      className={`relative shrink-0 select-none bg-white font-serif ${sz} ${selected
+        ? 'border-[1.5px] border-[#2f6bdf] shadow-[0_0_0_2px_rgba(47,107,223,0.28),0_8px_18px_rgba(9,42,74,0.3)]'
+        : 'border border-[#12263c]/12 shadow-[0_3px_9px_rgba(9,42,74,0.28),0_1px_2px_rgba(9,42,74,0.16)]'} ${dim ? 'opacity-55' : ''} ${onClick ? 'cursor-pointer' : ''}`}
     >
+      {/* 角标（左上：点数 + 花色——衬线体经典扑克观感） */}
       <div className={`absolute left-[5px] top-[4px] flex flex-col items-center leading-none ${red ? SUIT_RED : SUIT_BLACK}`}>
-        <span className={`font-extrabold tracking-tight ${rankCls}`}>{isJoker ? '王' : label}</span>
-        {!isJoker && <span className={`mt-[1px] font-bold ${suitCls}`}>{suit}</span>}
-        {isJoker && <span className="mt-[1px] text-[8px] font-bold">{bigJoker ? '大' : '小'}</span>}
+        <span className={`font-bold tracking-tight ${rankCls}`}>{isJoker ? '王' : label}</span>
+        {isJoker
+          ? <span className="mt-[1px] text-[7.5px] font-bold tracking-wide">{bigJoker ? '大' : '小'}</span>
+          : <SuitSvg suit={suit} className={`mt-[2px] shrink-0 ${pipCls}`} />}
       </div>
+      {/* 角标（右下：倒转双索引——经典扑克） */}
       {!isJoker && (
-        <span className={`absolute inset-0 flex items-center justify-center font-black opacity-[0.12] ${waterCls} ${red ? SUIT_RED : SUIT_BLACK}`}>
-          {suit}
-        </span>
+        <div className={`absolute bottom-[3px] right-[5px] flex rotate-180 flex-col items-center leading-none ${red ? SUIT_RED : SUIT_BLACK}`}>
+          <span className={`font-bold tracking-tight ${rankCls}`}>{label}</span>
+          <SuitSvg suit={suit} className={`mt-[2px] shrink-0 ${pipCls}`} />
+        </div>
       )}
       {isJoker && (
-        <span className={`absolute inset-0 flex items-center justify-center ${red ? SUIT_RED : SUIT_BLACK}`}>
-          <span className="font-black leading-none" style={{ writingMode: 'vertical-rl', fontSize: size === 'hand' ? 14 : size === 'mid' ? 12 : 10 }}>JOKER</span>
-        </span>
+        <span className={`absolute bottom-[4px] right-[5px] rotate-180 text-[7px] font-bold tracking-[0.16em] ${red ? SUIT_RED : SUIT_BLACK}`}>JOKER</span>
+      )}
+      {/* 中央：数字牌大花色水印 */}
+      {!isJoker && !isCourt && (
+        <div className={`absolute inset-0 flex items-center justify-center opacity-[0.15] ${red ? SUIT_RED : SUIT_BLACK}`}>
+          <SuitSvg suit={suit} className={waterCls} />
+        </div>
+      )}
+      {/* 中央：JQK 宫廷框（衬线大字母 + 花色——简约现代宫廷牌） */}
+      {isCourt && (
+        <div className={`absolute inset-[6px] flex flex-col items-center justify-center gap-[2px] rounded-[6px] border-[1.5px] ${red ? 'border-[#d6362b]/32' : 'border-[#1d2330]/25'}`}>
+          <span className={`font-black leading-none ${courtCls} ${red ? SUIT_RED : SUIT_BLACK}`}>{label}</span>
+          <SuitSvg suit={suit} className={`shrink-0 ${courtPipCls}`} />
+        </div>
+      )}
+      {/* 中央：小丑帽徽（大王朱红 / 小王墨色） */}
+      {isJoker && (
+        <div className={`absolute inset-0 flex items-center justify-center ${red ? SUIT_RED : SUIT_BLACK}`}>
+          <JesterHat className={hatCls} />
+        </div>
       )}
     </div>
   );
 }
 
-/** 牌背（蓝灰织纹 + 斗徽记——灰白蓝体系） */
+/** 牌背（深海蓝织纹 + 斗徽记——配大海蓝桌面） */
 function CardBack({ size = 'small' }: { size?: 'mid' | 'small' | 'bottom' }) {
   const sz = size === 'mid' ? 'h-[74px] w-[52px] rounded-[8px]' : size === 'small' ? 'h-[60px] w-[42px] rounded-[7px]' : 'h-[52px] w-[36px] rounded-[6px]';
   return (
-    <div className={`relative shrink-0 overflow-hidden border border-[#39465e]/30 shadow-[0_3px_9px_rgba(24,36,54,0.15)] ${sz}`} style={{ background: '#4a5a78' }}>
-      <div className="absolute inset-0" style={{ background: 'repeating-linear-gradient(45deg, rgba(255,255,255,0.09) 0 4px, transparent 4px 9px), repeating-linear-gradient(-45deg, rgba(255,255,255,0.09) 0 4px, transparent 4px 9px)' }} />
-      <div className="absolute inset-[3px] rounded-[4px] border border-white/45" />
+    <div className={`relative shrink-0 overflow-hidden border border-white/55 shadow-[0_3px_9px_rgba(9,42,74,0.32)] ${sz}`} style={{ background: 'linear-gradient(160deg, #2f86c8 0%, #1c5f9e 55%, #164f84 100%)' }}>
+      <div className="absolute inset-0" style={{ background: 'repeating-linear-gradient(45deg, rgba(255,255,255,0.10) 0 4px, transparent 4px 9px), repeating-linear-gradient(-45deg, rgba(255,255,255,0.10) 0 4px, transparent 4px 9px)' }} />
+      <div className="absolute inset-[3px] rounded-[4px] border border-white/40" />
       <div className="absolute inset-0 flex items-center justify-center">
-        <span className="rounded-full bg-white/18 px-1 py-px text-[9px] font-black text-white/90">斗</span>
+        <span className="rounded-full bg-white/22 px-1 py-px text-[9px] font-black text-white">斗</span>
       </div>
     </div>
   );
 }
 
-/** 出牌展示行（整整齐齐一行、无旋转；zIndex 递增——后牌在上，前牌右缘被压、后牌角标可见） */
+/** 出牌展示行（整整齐齐一行、无旋转；zIndex 递增——后牌在上，后牌角标可见） */
 function CardsRow({ cards, size = 'mid' }: { cards: CardId[]; size?: 'mid' | 'small' }) {
   const overlap = size === 'mid' ? (cards.length > 10 ? 18 : 22) : cards.length > 10 ? 13 : 16;
   return (
@@ -205,31 +271,44 @@ interface TableSeat {
   handCount: number;
   /** 最新表态气泡（叫/抢/加倍） */
   actPill: string | null;
-  /** 该座位当前轮出牌（伸向中央） */
+  /** 该座位当前轮出牌（座位旁伸向中央——机主令「不要在中央再显示一份」） */
   lastCards: CardId[] | null;
   /** 气泡（牌桌插话/聊天预览——头像上面） */
   bubble: string | null;
   /** 本局累计得分（结算时） */
   score?: number | null;
-  /** 真人座位（显示倒计时时钟；AI 行动极快不需要） */
+  /** 真人座位（显示倒计时时钟数据源用） */
   isHuman: boolean;
 }
 
-/** 牌数小牌（机主令：牌数做一张牌，上面是牌数，放在头像名字下角） */
-function CardCount({ n, side }: { n: number; side: 'left' | 'right' }) {
+/** 牌数小牌（机主令 v4.9.52：牌数放在名字的左右面） */
+function CardCount({ n }: { n: number }) {
   return (
     <span
-      className={`absolute -bottom-1 ${side === 'left' ? '-left-2' : '-right-2'} flex h-[30px] w-[22px] items-center justify-center rounded-[4px] border border-[#1a2233]/12 bg-white shadow-[0_2px_6px_rgba(24,36,54,0.18)]`}
+      className="flex h-[24px] w-[17px] shrink-0 items-center justify-center rounded-[3px] border border-[#1a2233]/12 bg-white shadow-[0_1px_4px_rgba(24,36,54,0.16)]"
       aria-label={`剩 ${n} 张牌`}
     >
-      <span className={`text-[12px] font-extrabold tabular-nums ${n <= 2 ? 'text-[#d6362b]' : 'text-[#2f6bdf]'}`}>{n}</span>
+      <span className={`text-[10.5px] font-extrabold tabular-nums leading-none ${n <= 2 ? 'text-[#d6362b]' : 'text-[#2f6bdf]'}`}>{n}</span>
     </span>
   );
 }
 
-/** 真时钟（机主令：时钟变成真的时钟，放在头像旁边）——模拟表盘指针扫秒 + 数字秒。
- *  externalLeft = 权威剩余秒（我的回合，与超时 AI 代打同步）；缺省时内部 20s 倒计时（对手座位近似）。 */
-function TurnClock({ externalLeft, size = 34 }: { externalLeft?: number | null; size?: number }) {
+/** 金色牌型提示（机主令 v4.9.52：放在那手牌旁边、金色、放大、3 秒） */
+function GoldTypeHint({ text, className = '' }: { text: string; className?: string }) {
+  return (
+    <span
+      className={`pointer-events-none absolute z-30 whitespace-nowrap text-[21px] font-black italic tracking-wide ${GOLD_HINT} ${className}`}
+      style={{ textShadow: '0 1px 0 #7a5a00, 0 2px 8px rgba(122,82,0,0.38)', animation: 'ddzPopIn .25s cubic-bezier(.2,.9,.3,1.25) both' }}
+      aria-label={`牌型 ${text}`}
+    >
+      {text}
+    </span>
+  );
+}
+
+/** 真时钟（机主令 v4.9.52：放头像偏上，每个座位都有）——模拟表盘指针扫秒 + 数字秒。
+ *  externalLeft = 权威剩余秒（我的回合，与超时 AI 代打同步）；缺省时内部 20s 倒计时（对手/AI 座位近似）。 */
+function TurnClock({ externalLeft, size = 32 }: { externalLeft?: number | null; size?: number }) {
   const [frac, setFrac] = useState(20);
   useEffect(() => {
     if (externalLeft != null) return;
@@ -259,57 +338,54 @@ function TurnClock({ externalLeft, size = 34 }: { externalLeft?: number | null; 
         })}
         {/* 指针（真时钟：扫秒针平滑扫动） */}
         <g transform={`rotate(${angle} ${r} ${r})`}>
-          <line x1={r} y1={r} x2={r} y2={r - 8} stroke={urgent ? '#e5484d' : '#2f6bdf'} strokeWidth="2" strokeLinecap="round" />
+          <line x1={r} y1={r} x2={r} y2={r - 7.5} stroke={urgent ? '#e5484d' : '#2f6bdf'} strokeWidth="2" strokeLinecap="round" />
         </g>
         <circle cx={r} cy={r} r="1.6" fill={urgent ? '#e5484d' : '#2f6bdf'} />
       </svg>
-      <span className={`text-[11px] font-bold tabular-nums ${urgent ? 'text-[#e5484d]' : 'text-[#4b5159]'}`}>{Math.ceil(left)}s</span>
+      <span className={`text-[10.5px] font-bold tabular-nums drop-shadow-[0_1px_2px_rgba(9,42,74,0.6)] ${urgent ? 'text-[#ffe3e0]' : 'text-white'}`}>{Math.ceil(left)}s</span>
     </span>
   );
 }
 
-/** 侧座（横屏左右）：头像/名字无边框（机主令）；气泡在头像上面；牌数小牌在下角；时钟在旁边 */
-function SeatBadge({ seat, side, clockLeft }: { seat: TableSeat; side: 'left' | 'right'; clockLeft?: number | null }) {
-  return (
-    <div className="relative flex w-[96px] flex-col items-center gap-[4px]">
-      {/* 气泡：头像上面（表态 / 牌桌插话 / 聊天预览） */}
-      {(seat.actPill || seat.bubble) && (
-        <div className={`absolute -top-[22px] z-30 max-w-[130px] truncate rounded-[14px] px-2.5 py-[3px] text-[11px] font-bold shadow-md ${side === 'left' ? 'left-0.5 rounded-bl-[4px]' : 'right-0.5 rounded-br-[4px]'} ${seat.actPill
-          ? (seat.actPill === '不叫' || seat.actPill === '不抢' || seat.actPill === '不加倍' ? `bg-white/90 text-[#6b7280] backdrop-blur` : 'bg-[#2f6bdf] text-white')
-          : 'bg-white/90 text-[#2d3a4e] backdrop-blur'}`}>
-          {seat.actPill ?? seat.bubble}
-        </div>
-      )}
-      {/* 头像：无边框无外圈（机主令「头像名字外面不要边框」）；轮到 = 蓝描边 */}
-      <div className="relative">
-        <div className={seat.isTurn ? 'rounded-full ring-[2.5px] ring-[#2f6bdf]/80' : ''}>
-          <AvatarImg src={seat.avatar || undefined} name={seat.name} size={44} shape="circle" />
-        </div>
-        <CardCount n={seat.handCount} side={side} />
-      </div>
-      {/* 名字 + 地主/农民标签（头像旁边，不在头顶——机主令） */}
-      <span className="flex max-w-full items-center gap-1">
-        <span className="max-w-[56px] truncate text-[11.5px] font-semibold text-[#23262e]">{seat.name}</span>
-        {seat.isLandlord && (
-          <span className="flex items-center rounded-full bg-[#f0b429] px-1 py-[1px] text-[8.5px] font-bold text-[#5b3a06]">
+/** 侧座（横屏左右 · 机主令 v4.9.53「座位横向、头像名字上下对齐」）：
+ *  左座 [时钟|资料|头像]、右座 [头像|资料|时钟]——头像朝桌心、时钟在外缘
+ *  （真时钟放头像左面 / 右上角的人地主农民牌数时钟全在右面）；
+ *  气泡在头像上面（多行换行不再截断——机主令「AI 信息一直被截断」根修）；
+ *  出牌伸向桌心（唯一一份）+ 金色牌型提示挂在那手牌旁边。 */
+function SeatBadge({ seat, side, clockLeft, hint }: {
+  seat: TableSeat; side: 'left' | 'right'; clockLeft?: number | null; hint?: string | null;
+}) {
+  /** 资料列：牌数在名字左右面（左座=名字左侧、右座=名字右侧）+ 地主/农民 */
+  const infoCol = (
+    <span className="flex shrink-0 flex-col items-center gap-[2px]">
+      <span className="flex max-w-full shrink-0 items-center gap-1">
+        {side === 'left' && <CardCount n={seat.handCount} />}
+        <span className="max-w-[54px] truncate text-[11.5px] font-semibold text-white drop-shadow-[0_1px_2px_rgba(9,42,74,0.5)]">{seat.name}</span>
+        {seat.isLandlord ? (
+          <span className="flex items-center rounded-full bg-[#f0b429] px-1 py-[1px] text-[8.5px] font-bold text-[#5b3a06] shadow-[0_1px_4px_rgba(9,42,74,0.35)]">
             <Crown className="h-2 w-2" />地主
           </span>
+        ) : (
+          <span className="rounded-full bg-white/22 px-1 py-[1px] text-[8.5px] font-bold text-white/95 backdrop-blur-[2px]">农民</span>
         )}
-        {!seat.isLandlord && (
-          <span className="rounded-full bg-[#7183a0]/18 px-1 py-[1px] text-[8.5px] font-bold text-[#5a6473]">农民</span>
-        )}
+        {side === 'right' && <CardCount n={seat.handCount} />}
       </span>
-      {/* 真时钟（头像旁边；externalLeft 缺省 = 内部 20s 倒计时） */}
-      {seat.isTurn && seat.isHuman && <TurnClock externalLeft={clockLeft ?? undefined} size={32} />}
-      {/* 本局得分（结算时） */}
       {typeof seat.score === 'number' && seat.score !== 0 && (
-        <span className={`text-[10.5px] font-bold tabular-nums ${seat.score > 0 ? 'text-[#0f8a3d]' : 'text-[#d6362b]'}`}>
+        <span className={`text-[10.5px] font-bold tabular-nums leading-none ${seat.score > 0 ? 'text-[#8de6a8]' : 'text-[#ffc2be]'}`}>
           {seat.score > 0 ? '+' : ''}{seat.score}
         </span>
       )}
-      {/* 该座位当前轮出牌：伸向中央 */}
+    </span>
+  );
+  /** 头像块：轮到 = 白描边；当前轮出牌伸向桌心（唯一一份） */
+  const avatarBlock = (
+    <div className="relative shrink-0">
+      <div className={seat.isTurn ? 'rounded-full ring-[2.5px] ring-white/90' : ''}>
+        <AvatarImg src={seat.avatar || undefined} name={seat.name} size={44} shape="circle" />
+      </div>
       {seat.lastCards && seat.lastCards.length > 0 && (
-        <div className={`absolute top-[16px] ${side === 'left' ? 'left-full ml-1.5' : 'right-full mr-1.5'} z-20`}>
+        <div className={`pointer-events-none absolute top-1/2 z-20 -translate-y-1/2 ${side === 'left' ? 'left-full ml-2' : 'right-full mr-2'}`}>
+          {hint && <GoldTypeHint text={hint} className="absolute -top-[26px] left-0" />}
           <div className="scale-[0.78] origin-top-left">
             <CardsRow cards={seat.lastCards} size="small" />
           </div>
@@ -317,12 +393,77 @@ function SeatBadge({ seat, side, clockLeft }: { seat: TableSeat; side: 'left' | 
       )}
     </div>
   );
+  return (
+    <div className="relative flex items-center gap-1.5">
+      {/* 气泡：头像上面（表态 / 牌桌插话 / 聊天预览）——多行换行不截断（最多4行） */}
+      {(seat.actPill || seat.bubble) && (
+        <div
+          className={`pointer-events-none absolute -top-[40px] z-30 w-[158px] break-words rounded-[13px] px-2 py-[3px] text-[11px] font-bold leading-[1.3] shadow-md line-clamp-4 ${side === 'left' ? 'left-0 rounded-bl-[4px]' : 'right-0 rounded-br-[4px]'} ${seat.actPill
+            ? (seat.actPill === '不叫' || seat.actPill === '不抢' || seat.actPill === '不加倍' ? 'bg-white/92 text-[#6b7280] backdrop-blur' : `text-white ring-1 ring-white/40 ${BLUE_BTN}`)
+            : 'bg-white/92 text-[#2d3a4e] backdrop-blur'}`}
+        >
+          {seat.actPill ?? seat.bubble}
+        </div>
+      )}
+      {side === 'left' ? (
+        <>
+          {/* 左座：真时钟在头像左面（外缘） */}
+          {seat.isTurn && <TurnClock externalLeft={clockLeft ?? undefined} size={30} />}
+          {infoCol}
+          {avatarBlock}
+        </>
+      ) : (
+        <>
+          {/* 右座：地主/农民/牌数/时钟全在头像右面（机主令 v4.9.53） */}
+          {avatarBlock}
+          {infoCol}
+          {seat.isTurn && <TurnClock externalLeft={clockLeft ?? undefined} size={30} />}
+        </>
+      )}
+    </div>
+  );
 }
 
-// ---------------- 牌桌（横屏：顶栏斗地主房间号 · 底牌居中 · 整齐手牌 · 灰白蓝） ----------------
+/** 大海装饰（机主令 v4.9.53「背景变大海蓝，再弄一点装饰」）：斜光束 + 缓升气泡 + 底部浪沿 + 深水晕影 */
+function OceanDecor(): ReactNode {
+  const bubbles = [
+    { l: '10%', s: 9, d: 0 }, { l: '24%', s: 6, d: 1.2 }, { l: '38%', s: 12, d: 0.6 },
+    { l: '52%', s: 7, d: 1.8 }, { l: '66%', s: 10, d: 0.3 }, { l: '78%', s: 6, d: 1.5 },
+    { l: '88%', s: 8, d: 0.9 }, { l: '31%', s: 5, d: 2.4 }, { l: '59%', s: 5, d: 2.1 },
+  ];
+  return (
+    <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden>
+      {/* 水体晕影（四角暗下去——深海纵深感） */}
+      <div className="absolute inset-0" style={{ boxShadow: 'inset 0 0 130px rgba(7,45,84,0.38), inset 0 0 34px rgba(7,45,84,0.2)' }} />
+      {/* 斜漏光光束 */}
+      <div className="absolute -top-[12%] left-[16%] h-[135%] w-[90px] rotate-[18deg] bg-gradient-to-b from-white/16 to-transparent blur-[2px]" style={{ animation: 'ddzRay 7s ease-in-out infinite' }} />
+      <div className="absolute -top-[12%] left-[54%] h-[135%] w-[140px] rotate-[24deg] bg-gradient-to-b from-white/11 to-transparent blur-[3px]" style={{ animation: 'ddzRay 9s ease-in-out 1.5s infinite' }} />
+      {/* 缓升气泡群 */}
+      {bubbles.map((b, i) => (
+        <span
+          key={i}
+          className="absolute bottom-[13%] rounded-full border border-white/45 bg-white/12"
+          style={{ left: b.l, width: b.s, height: b.s, animation: `ddzBubble ${5 + (i % 4) * 1.4}s linear ${b.d}s infinite` }}
+        />
+      ))}
+      {/* 底部浪沿（两条叠浪） */}
+      <svg className="absolute bottom-0 left-0 w-full opacity-[0.17]" viewBox="0 0 400 30" preserveAspectRatio="none" aria-hidden>
+        <path d="M0 14 Q25 2 50 14 T100 14 T150 14 T200 14 T250 14 T300 14 T350 14 T400 14 V30 H0 Z" fill="#ffffff" />
+        <path d="M0 22 Q25 12 50 22 T100 22 T150 22 T200 22 T250 22 T300 22 T350 22 T400 22 V30 H0 Z" fill="#ffffff" opacity=".7" />
+      </svg>
+    </div>
+  );
+}
+
+// ---------------- 牌桌（横屏 · v4.9.53 布局） ----------------
+// 顶栏：退出（左）| 底分·倍数（右）| 托管（右上角带「托管」字）
+// 中段：左座 [钟|资料|头像] | 中央列（底牌上移 + 叫抢面板/结算） | 右座 [头像|资料|钟]
+// 操作行：我的出牌+金色提示（左）| 行动按钮（中，点击即隐）
+// 手牌行：我的头像名字（牌的左面）| 整齐手牌（名字右面）| 我的时钟（牌上偏右）
+// 底边条：斗地主·房间号（左）| 聊天语音（右下角）
 function TableView({ seats, phase, bidStage, bottom, multiplier, baseUnit, myHand, selected, onSelect,
   myTurn, busy, canPass, onBid, onPlay, onPass, onHint, chatOpen, onChatToggle, chatPanel,
-  resultPanel, onExit, centerHint, roomNo, dealKey, endSound, hosting, onHostToggle, myClockLeft,
+  resultPanel, onExit, dealKey, endSound, hosting, onHostToggle, myClockLeft, roomNo, seatHint,
 }: {
   seats: TableSeat[];
   phase: 'bidding' | 'playing' | 'ended';
@@ -336,26 +477,30 @@ function TableView({ seats, phase, bidStage, bottom, multiplier, baseUnit, myHan
   myTurn: boolean;
   busy?: boolean;
   canPass: boolean;
-  onBid: (v: number) => void;
-  onPlay: () => void;
-  onPass: () => void;
+  /** 叫/不叫（返回是否被服务端接受；失败时乐观隐藏回滚——机主令「点了按钮马上消失」） */
+  onBid: (v: number) => boolean | Promise<boolean>;
+  /** 出牌（返回是否被接受；失败时乐观隐藏回滚——机主令 v4.9.53「点了出牌按钮马上消失」） */
+  onPlay: () => boolean | Promise<boolean>;
+  /** 不出（同上） */
+  onPass: () => boolean | Promise<boolean>;
   onHint: () => void;
   chatOpen: boolean;
   onChatToggle: () => void;
   chatPanel?: ReactNode;
   resultPanel?: ReactNode;
   onExit: () => void;
-  centerHint?: ReactNode;
-  /** 房间号短码（顶栏「斗地主 · 房间号」——机主令） */
-  roomNo: string;
   /** 新一局标识（变化时手牌区重挂 → 重播发牌动画） */
   dealKey?: string;
   endSound?: 'win' | 'lose';
-  /** 托管开关（机主令：让 AI 帮你打，你看着，随时退出） */
+  /** 托管开关（右上角——机主令 v4.9.52） */
   hosting: boolean;
   onHostToggle: () => void;
   /** 我的回合剩余秒（权威倒计时；null=不显示） */
   myClockLeft: number | null;
+  /** 房间号短码（底边条「斗地主 · 房间号」——机主令 v4.9.52 移到底部左面边缘） */
+  roomNo: string;
+  /** 座位金色牌型提示（机主令：挂在出的牌旁边，3 秒） */
+  seatHint?: (seatId: string) => string | null;
 }) {
   const [left, right] = [seats[1], seats[2]];
   const me = seats[0];
@@ -386,6 +531,35 @@ function TableView({ seats, phase, bidStage, bottom, multiplier, baseUnit, myHan
   };
   const onHandUp = (): void => { dragMode.current = null; };
 
+  // 叫/抢/加倍按钮：点击立即消失（乐观隐藏）——机主令 v4.9.52「点了以后马上反应，按钮必须消失」；
+  // 回合/阶段推进后重新武装；服务端拒绝（如陈旧回合被拒）→ 回滚重现按钮。
+  const [bidSent, setBidSent] = useState(false);
+  useEffect(() => { setBidSent(false); }, [myTurn, phase, bidStage, dealKey]);
+  const sendBid = (v: number): void => {
+    if (v) {
+      if (bidStage === 'call') SND.bid();
+      else SND.rob();
+    } else {
+      SND.pass();
+    }
+    setBidSent(true);
+    void Promise.resolve(onBid(v)).then((accepted) => { if (!accepted) setBidSent(false); });
+  };
+
+  // 出牌/不出：点击即隐（乐观隐藏——机主令 v4.9.53「点了以后让按钮消失，提示也消失」）；
+  // 回合/阶段推进后重新武装；服务端/本地拒绝 → 回滚重现按钮。
+  const [playSent, setPlaySent] = useState(false);
+  useEffect(() => { setPlaySent(false); }, [myTurn, phase, dealKey]);
+  const sendPlay = (): void => {
+    setPlaySent(true);
+    void Promise.resolve(onPlay()).then((accepted) => { if (!accepted) setPlaySent(false); });
+  };
+  const sendPass = (): void => {
+    SND.pass();
+    setPlaySent(true);
+    void Promise.resolve(onPass()).then((accepted) => { if (!accepted) setPlaySent(false); });
+  };
+
   // 出牌音效 + 炸弹冲击（白闪 + 震屏）
   const [boom, setBoom] = useState(0);
   const [shaking, setShaking] = useState(false);
@@ -415,50 +589,59 @@ function TableView({ seats, phase, bidStage, bottom, multiplier, baseUnit, myHan
     }
   }, [phase, endSound]);
 
-  // 手牌重叠密度自适应（牌越多叠越密；露出条 ≥ 角标宽度）
-  const overlap = n >= 17 ? 36 : n >= 13 ? 38 : n >= 10 ? 42 : n >= 7 ? 46 : 52;
+  // 手牌重叠密度（机主令 v4.9.53 根修「牌越少牌叠起来」：旧版反了——牌少反而叠得死；
+  // 现在越少越摊开、每张露出越多，牌多才收紧；总宽永远不超出舞台）
+  const overlap = n >= 17 ? 40 : n >= 13 ? 34 : n >= 9 ? 26 : n >= 5 ? 18 : 10;
 
-  const bidLabel = phase === 'bidding' && myTurn
+  const stageText = bidStage === 'call' ? '叫地主' : bidStage === 'rob' ? '抢地主' : '选择加倍';
+  const turnSeat = seats.find((s) => s.isTurn);
+  // 机主令 v4.9.53：点过叫/抢后中央「轮到你…」提示不再显示（防误会；点过即隐）
+  const bidPrompt = phase === 'bidding' && myTurn
     ? bidStage === 'call' ? '轮到你叫地主' : bidStage === 'rob' ? '轮到你抢地主' : '轮到你选择加倍'
-    : null;
+    : turnSeat ? `${turnSeat.name} 正在${stageText}…` : '发牌完毕';
+  const myHint = me ? seatHint?.(me.id) ?? null : null;
 
   return (
-    <div className="relative h-full w-full overflow-hidden" style={{ background: TABLE_BG }}>
+    <div className="relative h-full w-full overflow-hidden" style={{ background: `radial-gradient(ellipse at 50% 30%, ${OCEAN_LIGHT} 0%, ${OCEAN_MID} 48%, ${OCEAN_DEEP} 100%)` }}>
       <style>{DDZ_KEYFRAMES}</style>
-      {/* 桌面：细织纹 + 中央淡蓝柔光池（灰白蓝，无彩色渐变） */}
-      <div className="pointer-events-none absolute inset-0" style={{
-        background: 'repeating-linear-gradient(45deg, rgba(30,44,70,0.02) 0 3px, transparent 3px 8px), repeating-linear-gradient(-45deg, rgba(30,44,70,0.02) 0 3px, transparent 3px 8px), radial-gradient(ellipse at 50% 40%, rgba(47,107,223,0.055), transparent 62%)',
-        boxShadow: 'inset 0 0 90px rgba(30,44,70,0.07), inset 0 0 22px rgba(30,44,70,0.05)',
-      }} />
+      {/* 大海装饰：斜光束 + 缓升气泡 + 底部浪沿（机主令 v4.9.53「再弄一点装饰」） */}
+      <OceanDecor />
       {boom > 0 && (
         <div key={`flash-${boom}`} className="pointer-events-none absolute inset-0 z-40 bg-white" style={{ animation: 'ddzFlash .55s ease-out both' }} />
       )}
       <div className="relative flex h-full w-full flex-col" style={shaking ? { animation: 'ddzShake .45s ease-out both' } : undefined}>
-        {/* 顶栏（状态栏已隐藏——机主令「房间不要显示状态栏」）：退出 | 斗地主·房间号 | 底分·倍数 */}
-        <div className="relative z-20 flex h-[38px] shrink-0 items-center gap-2 px-3">
+        {/* 顶栏：退出（左）| 底分·倍数（右——机主令 v4.9.53）| 托管（右上角，图标下带「托管」二字） */}
+        <div className="relative z-20 flex h-[42px] shrink-0 items-center gap-2 px-3">
           <button type="button" aria-label="退出房间" onClick={onExit} className={`flex shrink-0 items-center gap-0.5 rounded-full px-2.5 py-1.5 text-[12px] font-semibold text-[#23262e] active:opacity-60 ${GLASS} ${GLASS_SHADOW}`}>
             <ChevronLeft className="h-3.5 w-3.5" /> 退出
           </button>
-          {/* 中央：斗地主 + 房间号（机主令「上面显示斗地主 房间号」） */}
-          <div className="flex flex-1 flex-col items-center leading-none">
-            <span className="text-[13px] font-black tracking-[0.18em] text-[#22304a]">斗地主</span>
-            <span className="mt-[2px] text-[9.5px] font-medium tracking-wide text-[#7a8496]">房间 {roomNo}</span>
-          </div>
-          <span className={`shrink-0 rounded-full px-2.5 py-[3px] text-[10.5px] font-semibold text-[#23262e] tabular-nums ${GLASS}`}>底分{baseUnit || 10}</span>
-          <span className={`shrink-0 rounded-full px-2.5 py-[3px] text-[10.5px] font-bold text-white tabular-nums ${BLUE_BTN}`}>×{multiplier || 1}</span>
+          <div className="flex-1" />
+          <span className={`rounded-full px-2.5 py-[3px] text-[10.5px] font-semibold text-[#23262e] tabular-nums ${GLASS}`}>底分{baseUnit || 10}</span>
+          <span className="rounded-full bg-white px-2.5 py-[3px] text-[10.5px] font-bold text-[#1c63b0] tabular-nums shadow-[0_2px_8px_rgba(9,42,74,0.25)]">×{multiplier || 1}</span>
+          {/* 托管：右上角（机主令 v4.9.53「托管按钮下面添加托管两个字」） */}
+          <button
+            type="button"
+            aria-label={hosting ? '取消托管' : '托管：让AI帮你打'}
+            aria-pressed={hosting}
+            onClick={onHostToggle}
+            className={`flex h-[36px] w-[42px] shrink-0 flex-col items-center justify-center gap-[1px] rounded-xl text-[12px] font-bold active:scale-95 ${hosting ? 'bg-[#2f6bdf] text-white ring-1 ring-white/60 shadow-[0_3px_10px_rgba(9,42,74,0.4)]' : `text-[#23262e] ${GLASS} ${GLASS_SHADOW}`}`}
+          >
+            <Bot className="h-[14px] w-[14px]" />
+            <span className="text-[8px] font-bold leading-none">托管</span>
+          </button>
         </div>
 
-        {/* 中段：左对手 | 中央（底牌居中 + 出牌/叫抢/结算） | 右对手 */}
+        {/* 中段：左座 [钟|资料|头像] | 中央列（底牌更上移 + 叫抢面板） | 右座 [头像|资料|钟]（机主令 v4.9.53 座位横向） */}
         <div className="relative z-10 flex min-h-0 flex-1">
-          <div className="flex w-[128px] shrink-0 justify-center pl-3 pt-1">
-            {left && <SeatBadge seat={left} side="left" />}
+          <div className="flex w-[206px] shrink-0 items-center justify-center pl-1">
+            {left && <SeatBadge seat={left} side="left" hint={seatHint?.(left.id) ?? null} />}
           </div>
-          <div className="relative flex min-w-0 flex-1 flex-col items-center justify-center gap-2 px-3">
-            {/* 底牌：牌桌正中（机主令「底牌看不见，放在中间」），小尺寸；叫抢阶段盖牌 */}
+          <div className="relative flex min-w-0 flex-1 flex-col items-center">
+            {/* 底牌：更上移（机主令 v4.9.53）——无外框、直接贴中列顶部 */}
             {bottom.cards.length > 0 && (
-              <div className={`flex shrink-0 flex-col items-center gap-1 rounded-2xl px-3 py-1.5 ${GLASS} ${GLASS_SHADOW}`}>
-                <span className="text-[9.5px] font-semibold tracking-wide text-[#7a8496]">底牌</span>
-                <div className="flex">
+              <div className="flex shrink-0 flex-col items-center">
+                <span className="text-[9px] font-semibold tracking-[0.14em] text-white/75">底牌</span>
+                <div className="mt-[1px] flex">
                   {bottom.cards.map((c, i) => (
                     <div key={i} style={{ marginLeft: i > 0 ? -14 : 0, zIndex: 40 + i }}>
                       {bottom.revealed ? <CardFace id={c} size="bottom" /> : <CardBack size="bottom" />}
@@ -467,62 +650,47 @@ function TableView({ seats, phase, bidStage, bottom, multiplier, baseUnit, myHan
                 </div>
               </div>
             )}
-            {phase === 'bidding' && (
-              <div className={`rounded-2xl px-5 py-2 text-center ${GLASS} ${GLASS_SHADOW}`} style={{ animation: 'ddzPopIn .25s ease-out both' }}>
-                <div className="text-[13.5px] font-semibold text-[#23262e]">{bidLabel ?? centerHint}</div>
-                <div className="mt-0.5 text-[10px] text-[#7a8496]">叫地主 → 抢地主 → 加倍 · 每抢/加倍倍数 ×2</div>
-              </div>
-            )}
-            {phase === 'playing' && centerHint}
-            {phase === 'ended' && resultPanel}
+            {/* 叫抢面板（点过叫/抢即隐——机主令 v4.9.53）/ 结算 */}
+            <div className="flex min-h-0 flex-1 items-center justify-center">
+              {phase === 'bidding' && !(myTurn && bidSent) && (
+                <div className={`rounded-2xl px-5 py-2 text-center ${GLASS} ${GLASS_SHADOW}`} style={{ animation: 'ddzPopIn .25s ease-out both' }}>
+                  <div className="text-[13px] font-semibold text-[#23262e]">{bidPrompt}</div>
+                  <div className="mt-0.5 text-[10px] text-[#7a8496]">叫地主 → 抢地主 → 加倍 · 每抢/加倍倍数 ×2</div>
+                </div>
+              )}
+            </div>
           </div>
-          <div className="flex w-[128px] shrink-0 justify-center pr-3 pt-1">
-            {right && <SeatBadge seat={right} side="right" />}
+          <div className="flex w-[206px] shrink-0 items-center justify-center pr-1">
+            {right && <SeatBadge seat={right} side="right" hint={seatHint?.(right.id) ?? null} />}
           </div>
         </div>
 
-        {/* 我的信息行 + 行动按钮 + 右下角（时钟/托管/聊天语音——机主令） */}
-        <div className="relative z-20 flex h-[46px] shrink-0 items-center justify-center gap-3 px-3">
-          {/* 我的信息（无边框）：头像 + 名字 + 身份 + 牌数小牌 */}
-          <div className="flex shrink-0 items-center gap-2">
-            <div className="relative">
-              <div className={myTurn ? 'rounded-full ring-[2.5px] ring-[#2f6bdf]/80' : ''}>
-                <AvatarImg src={me?.avatar || undefined} name={me?.name ?? '我'} size={32} shape="circle" />
+        {/* 操作行：我的出牌+金色提示（左）| 行动按钮（中） */}
+        <div className="relative z-20 flex h-[48px] shrink-0 items-center px-3">
+          {/* 我的当前轮出牌（机主令 v4.9.52：不在中央显示、只显示一份；我的放在手牌上方左侧） */}
+          <div className="relative flex h-full w-[150px] shrink-0 items-end pb-1">
+            {me?.lastCards && me.lastCards.length > 0 && (
+              <div className="relative">
+                {myHint && <GoldTypeHint text={myHint} className="absolute -top-[20px] left-0" />}
+                <div className="scale-[0.66] origin-bottom-left">
+                  <CardsRow cards={me.lastCards} size="small" />
+                </div>
               </div>
-              <span className="absolute -bottom-1 -right-1.5 flex h-[26px] w-[19px] items-center justify-center rounded-[3px] border border-[#1a2233]/12 bg-white shadow-[0_2px_5px_rgba(24,36,54,0.18)]" aria-label={`剩 ${me?.handCount ?? myHand.length} 张牌`}>
-                <span className={`text-[10px] font-extrabold tabular-nums ${(me?.handCount ?? myHand.length) <= 2 ? 'text-[#d6362b]' : 'text-[#2f6bdf]'}`}>{me?.handCount ?? myHand.length}</span>
-              </span>
-            </div>
-            <span className="flex flex-col gap-[2px]">
-              <span className="flex items-center gap-1">
-                <span className="max-w-[72px] truncate text-[11.5px] font-semibold leading-none text-[#23262e]">{me?.name ?? '我'}</span>
-                {me?.isLandlord && (
-                  <span className="flex items-center rounded-full bg-[#f0b429] px-1 py-[1px] text-[8.5px] font-bold text-[#5b3a06]"><Crown className="h-2 w-2" />地主</span>
-                )}
-                {!me?.isLandlord && (
-                  <span className="rounded-full bg-[#7183a0]/18 px-1 py-[1px] text-[8.5px] font-bold text-[#5a6473]">农民</span>
-                )}
-              </span>
-              {typeof me?.score === 'number' && me.score !== 0 && (
-                <span className={`text-[10px] font-bold tabular-nums leading-none ${me.score > 0 ? 'text-[#0f8a3d]' : 'text-[#d6362b]'}`}>
-                  {me.score > 0 ? '+' : ''}{me.score}
-                </span>
-              )}
-            </span>
+            )}
           </div>
-          {/* 行动按钮（托管中由 AI 代打） */}
-          <div className="flex items-center justify-center gap-2.5">
+          {/* 行动按钮（托管中由 AI 代打；叫/抢/出牌/不出点击立即消失——机主令 v4.9.53） */}
+          <div className="flex flex-1 items-center justify-center gap-2.5">
             {hosting && (
-              <span className={`flex items-center gap-1.5 rounded-full px-3.5 py-2 text-[12.5px] font-semibold text-white ${BLUE_BTN}`}>
+              <span className="flex items-center gap-1.5 rounded-full bg-white/92 px-3.5 py-2 text-[12.5px] font-semibold text-[#1c63b0] backdrop-blur">
                 <Bot className="h-3.5 w-3.5" /> AI 托管中 · 你看着就行
               </span>
             )}
-            {!hosting && phase === 'bidding' && myTurn && (
+            {!hosting && phase === 'bidding' && myTurn && !bidSent && (
               <>
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={() => { SND.pass(); onBid(0); }}
+                  onClick={() => sendBid(0)}
                   className={`rounded-full px-5 py-2 text-[13.5px] font-semibold text-[#2a2f3a] active:scale-95 disabled:opacity-50 ${GLASS} ${GLASS_SHADOW}`}
                 >
                   {bidStage === 'call' ? '不叫' : bidStage === 'rob' ? '不抢' : '不加倍'}
@@ -530,87 +698,123 @@ function TableView({ seats, phase, bidStage, bottom, multiplier, baseUnit, myHan
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={() => { if (bidStage === 'call') SND.bid(); else SND.rob(); onBid(1); }}
-                  className={`rounded-full px-7 py-2 text-[13.5px] font-bold active:scale-95 disabled:opacity-50 ${BLUE_BTN}`}
+                  onClick={() => sendBid(1)}
+                  className={`rounded-full px-7 py-2 text-[13.5px] font-bold text-white ring-1 ring-white/55 active:scale-95 disabled:opacity-50 ${BLUE_BTN}`}
                 >
                   {bidStage === 'call' ? '叫地主' : bidStage === 'rob' ? '抢地主' : '加倍'}
                 </button>
               </>
             )}
-            {!hosting && phase === 'playing' && myTurn && (
+            {!hosting && phase === 'playing' && myTurn && !playSent && (
               <>
-                <button type="button" disabled={!canPass || busy} onClick={() => { SND.pass(); onPass(); }} className={`rounded-full px-5 py-2 text-[13.5px] font-semibold text-[#2a2f3a] active:scale-95 disabled:opacity-40 ${GLASS} ${GLASS_SHADOW}`}>
+                <button type="button" disabled={!canPass || busy} onClick={() => sendPass()} className={`rounded-full px-5 py-2 text-[13.5px] font-semibold text-[#2a2f3a] active:scale-95 disabled:opacity-40 ${GLASS} ${GLASS_SHADOW}`}>
                   不出
                 </button>
-                <button type="button" onClick={onHint} className={`flex items-center gap-1 rounded-full px-4.5 py-2 text-[13.5px] font-semibold text-[#2a2f3a] active:scale-95 ${GLASS} ${GLASS_SHADOW}`}>
-                  <Sparkles className={`h-3.5 w-3.5 ${BLUE_TEXT}`} /> 提示
+                <button type="button" onClick={onHint} className={`rounded-full px-4.5 py-2 text-[13.5px] font-semibold text-[#2a2f3a] active:scale-95 ${GLASS} ${GLASS_SHADOW}`}>
+                  提示
                 </button>
-                <button type="button" disabled={selected.length === 0 || busy} onClick={onPlay} className={`rounded-full px-8 py-2 text-[14px] font-bold active:scale-95 disabled:opacity-40 ${BLUE_BTN}`}>
+                <button type="button" disabled={selected.length === 0 || busy} onClick={() => sendPlay()} className={`rounded-full px-8 py-2 text-[14px] font-bold text-white ring-1 ring-white/55 active:scale-95 disabled:opacity-40 ${BLUE_BTN}`}>
                   出牌
                 </button>
               </>
             )}
-            {!hosting && phase === 'playing' && !myTurn && (
-              <span className="flex items-center gap-1.5 text-[12px] font-medium text-[#6b7179]">
-                <span className={`h-1.5 w-1.5 animate-pulse rounded-full bg-[#2f6bdf]`} /> 等待对手出牌…
+            {!hosting && phase === 'playing' && (!myTurn || playSent) && (
+              <span className="flex items-center gap-1.5 text-[12px] font-medium text-white/85">
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-white/90" /> 等待对手出牌…
               </span>
             )}
-            {!hosting && phase === 'bidding' && !myTurn && (
-              <span className="flex items-center gap-1.5 text-[12px] font-medium text-[#6b7179]">
-                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#2f6bdf]" /> 等其他玩家{bidStage === 'call' ? '叫地主' : bidStage === 'rob' ? '抢地主' : '加倍'}…
+            {!hosting && phase === 'bidding' && (!myTurn || bidSent) && (
+              <span className="flex items-center gap-1.5 text-[12px] font-medium text-white/85">
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-white/90" /> 等其他玩家{stageText}…
               </span>
             )}
-            {phase === 'ended' && <span className="text-[12px] font-medium text-[#6b7179]">本局结束</span>}
+            {phase === 'ended' && <span className="text-[12px] font-medium text-white/85">本局结束</span>}
           </div>
-          {/* 右下角：我的时钟 + 托管 + 聊天语音（机主令） */}
-          <div className="flex shrink-0 items-center gap-2">
-            {myTurn && !hosting && phase !== 'ended' && <TurnClock externalLeft={myClockLeft} size={34} />}
-            <button
-              type="button"
-              aria-label={hosting ? '取消托管' : '托管：让AI帮你打'}
-              onClick={onHostToggle}
-              className={`flex h-9 w-9 items-center justify-center rounded-full text-[12px] font-bold active:scale-95 ${hosting ? BLUE_BTN : `text-[#23262e] ${GLASS} ${GLASS_SHADOW}`}`}
-            >
-              <Bot className="h-4 w-4" />
-            </button>
-            <button type="button" aria-label="房间聊天与语音" onClick={onChatToggle} className={`flex h-9 w-9 items-center justify-center rounded-full text-white active:scale-95 ${BLUE_BTN} ${chatOpen ? 'ring-2 ring-white/70' : ''}`}>
-              <MessageCircle className="h-4 w-4" />
-            </button>
+          <div className="w-[150px] shrink-0" />
+        </div>
+
+        {/* 手牌行：我的头像名字（牌的左面）| 手牌（名字右面——机主令 v4.9.53）| 我的时钟（牌上面偏右） */}
+        <div className="relative z-20 flex h-[128px] shrink-0 items-end px-3 pb-1">
+          {/* 我的座位列：头像 → 名字+牌数+身份（钟不在头像上——移到牌上偏右） */}
+          <div className="flex w-[104px] shrink-0 flex-col items-center gap-[3px] pb-1">
+            <div className={myTurn ? 'rounded-full ring-[2.5px] ring-white/90' : ''}>
+              <AvatarImg src={me?.avatar || undefined} name={me?.name ?? '我'} size={40} shape="circle" />
+            </div>
+            <span className="flex max-w-full shrink-0 items-center gap-1">
+              <CardCount n={me?.handCount ?? myHand.length} />
+              <span className="max-w-[46px] truncate text-[11.5px] font-semibold text-white drop-shadow-[0_1px_2px_rgba(9,42,74,0.5)]">{me?.name ?? '我'}</span>
+              {me?.isLandlord ? (
+                <span className="flex items-center rounded-full bg-[#f0b429] px-1 py-[1px] text-[8.5px] font-bold text-[#5b3a06]"><Crown className="h-2 w-2" />地主</span>
+              ) : (
+                <span className="rounded-full bg-white/22 px-1 py-[1px] text-[8.5px] font-bold text-white/95">农民</span>
+              )}
+            </span>
+            {typeof me?.score === 'number' && me.score !== 0 && (
+              <span className={`text-[10px] font-bold tabular-nums leading-none ${me.score > 0 ? 'text-[#8de6a8]' : 'text-[#ffc2be]'}`}>
+                {me.score > 0 ? '+' : ''}{me.score}
+              </span>
+            )}
+          </div>
+          {/* 手牌：名字右面（紧跟座位列左对齐）；牌越少越摊开；仅新局重播发牌动画 */}
+          <div
+            key={dealKey}
+            className="relative flex h-[120px] min-w-0 flex-1 touch-none items-end justify-start overflow-hidden pl-2"
+            onPointerDown={onHandDown}
+            onPointerMove={onHandMove}
+            onPointerUp={onHandUp}
+            onPointerCancel={onHandUp}
+          >
+            {/* 我的时钟：牌上面偏右（机主令 v4.9.53） */}
+            {myTurn && (
+              <div className="pointer-events-none absolute right-[15%] top-0 z-30">
+                <TurnClock externalLeft={myClockLeft} size={30} />
+              </div>
+            )}
+            <div className="flex items-end">
+              {myHand.map((c, i) => {
+                const selUp = selected.includes(i) ? 18 : 0;
+                return (
+                  <div
+                    key={c}
+                    data-hi={i}
+                    className="relative cursor-pointer"
+                    style={{
+                      marginLeft: i > 0 ? -overlap : 0,
+                      zIndex: i, // 递增：后牌在上——前牌右缘被压、后牌角标可见
+                      transform: `translateY(${-selUp}px)`,
+                      animation: 'ddzDeal .42s cubic-bezier(.2,.85,.3,1) both',
+                      animationDelay: `${i * 26}ms`,
+                    }}
+                  >
+                    <CardFace id={c} size="hand" selected={selected.includes(i)} />
+                  </div>
+                );
+              })}
+            </div>
           </div>
         </div>
 
-        {/* 手牌：整整齐齐一行（不斜不歪——机主令），选中上浮；仅新局重播发牌动画、出牌不闪 */}
-        <div
-          key={dealKey}
-          className="relative z-20 flex h-[108px] shrink-0 touch-none items-end justify-center overflow-hidden px-3 pb-2"
-          onPointerDown={onHandDown}
-          onPointerMove={onHandMove}
-          onPointerUp={onHandUp}
-          onPointerCancel={onHandUp}
-        >
-          <div className="flex items-end">
-            {myHand.map((c, i) => {
-              const selUp = selected.includes(i) ? 18 : 0;
-              return (
-                <div
-                  key={c}
-                  data-hi={i}
-                  className="relative cursor-pointer"
-                  style={{
-                    marginLeft: i > 0 ? -overlap : 0,
-                    zIndex: i, // 递增：后牌在上——前牌右缘被压、后牌角标可见
-                    transform: `translateY(${-selUp}px)`,
-                    animation: 'ddzDeal .42s cubic-bezier(.2,.85,.3,1) both',
-                    animationDelay: `${i * 26}ms`,
-                  }}
-                >
-                  <CardFace id={c} size="hand" selected={selected.includes(i)} />
-                </div>
-              );
-            })}
-          </div>
+        {/* 底边条：斗地主·房间号（左面边缘最下面）| 聊天语音（右下角最下面边缘） */}
+        <div className="relative z-20 flex h-[30px] shrink-0 items-center justify-between px-3 pb-1">
+          <span className="flex items-baseline gap-1.5 leading-none">
+            <span className="text-[12px] font-black tracking-[0.16em] text-white drop-shadow-[0_1px_3px_rgba(9,42,74,0.5)]">斗地主</span>
+            <span className="text-[9.5px] font-medium tracking-wide text-white/75">房间 {roomNo}</span>
+          </span>
+          <button
+            type="button"
+            aria-label="房间聊天与语音"
+            onClick={onChatToggle}
+            className={`flex h-7 w-7 items-center justify-center rounded-full text-white ring-1 ring-white/55 active:scale-95 ${BLUE_BTN} ${chatOpen ? 'ring-2 ring-white/80' : ''}`}
+          >
+            <MessageCircle className="h-3.5 w-3.5" />
+          </button>
         </div>
       </div>
+
+      {/* 结算面板（居中覆盖） */}
+      {phase === 'ended' && resultPanel && (
+        <div className="absolute inset-0 z-30 flex items-center justify-center px-8">{resultPanel}</div>
+      )}
 
       {/* 聊天抽屉（右侧毛玻璃；语音输入在内——右下角入口） */}
       {chatOpen && (
@@ -621,18 +825,6 @@ function TableView({ seats, phase, bidStage, bottom, multiplier, baseUnit, myHan
           </div>
         </>
       )}
-    </div>
-  );
-}
-
-// ---------------- 中央提示（出牌区） ----------------
-function CenterLastPlay({ name, cards, typeName }: { name: string; cards: CardId[]; typeName?: string }) {
-  return (
-    <div className="flex flex-col items-center gap-1.5" style={{ animation: 'ddzPopIn .22s ease-out both' }}>
-      <span className={`rounded-full px-3 py-[3px] text-[11px] font-medium text-[#23262e] ${GLASS}`}>
-        {name} 出了{typeName ? `（${typeName}）` : ''}
-      </span>
-      <CardsRow cards={cards} size="mid" />
     </div>
   );
 }
@@ -666,6 +858,24 @@ function ResultPanel({ title, sub, rows, onRestart, myWin }: {
     </div>
   );
 }
+
+// ---------------- 牌型中文名（金色提示用——机主令 v4.9.52） ----------------
+const ZH_TYPE: Record<string, string> = {
+  single: '单张',
+  pair: '对子',
+  triple: '三张',
+  triple1: '三带一',
+  triple2: '三带二',
+  straight: '顺子',
+  pairstraight: '连对',
+  plane: '飞机',
+  plane1: '飞机带单',
+  plane2: '飞机带对',
+  four2: '四带二',
+  four2pair: '四带两对',
+  bomb: '炸弹',
+  rocket: '王炸',
+};
 
 // ---------------- 联系人解析（头像/名字跟随全局 + 备注优先） ----------------
 function useRosterChars() {
@@ -746,21 +956,24 @@ export default function DouDizhuApp() {
     }
   };
 
-  // 匹配陌生人（机主令「点了要有反应有提示」：点击即反馈 + 等待浮层 + 失败提示）
+  // 匹配陌生人（机主令 v4.9.53：点击即显示「正在匹配中」浮层，匹配到才消失——不再 2s 吐司闪一下就没）
   const matchStranger = async (): Promise<void> => {
     if (!me) { toast('先登录联机账号，再匹配陌生人'); return; }
     if (matchBusy) return;
     setMatchBusy(true);
-    toast('正在为你匹配牌友…');
+    setMatchState({ open: true, players: 1, at: Date.now() });
     try {
       const r = await onlineApi.gameMatch('ddz');
       if (r.room) {
+        setMatchState(null);
         useOnline.getState().setGameRoom(r.room as GameRoomView);
         setScreen('online');
       } else {
-        setMatchState({ open: true, players: r.players ?? 1, at: Date.now() });
+        // 入队成功：浮层继续挂着（SSE matched → gameRoom 落地 → 自动关浮层进对局）
+        setMatchState((s) => (s ? { ...s, players: r.players ?? s.players } : s));
       }
     } catch (e) {
+      setMatchState(null);
       toast((e as Error).message);
     } finally {
       setMatchBusy(false);
@@ -841,7 +1054,7 @@ function DdzHome({ busy, matchBusy, authed: _authed, onToast, onCreate, onMatch 
           </span>
           <span className="min-w-0 flex-1">
             <span className="block text-[17.5px] font-black">邀请好友一起</span>
-            <span className="mt-0.5 block text-[12px] font-medium opacity-80">建房间邀好友 3 人开局 · 人不够自动补位</span>
+            <span className="mt-0.5 block text-[12px] font-medium opacity-80">建房邀请好友 · 满 3 人开局</span>
           </span>
           {busy ? <Loader2 className="h-5 w-5 animate-spin opacity-80" /> : <ChevronLeft className="h-5 w-5 rotate-180 opacity-70" />}
         </button>
@@ -858,7 +1071,7 @@ function DdzHome({ busy, matchBusy, authed: _authed, onToast, onCreate, onMatch 
           </span>
           <span className="min-w-0 flex-1">
             <span className="block text-[16.5px] font-bold text-[#23262e]">匹配陌生人</span>
-            <span className="mt-0.5 block text-[12px] font-medium text-[#6b7179]">快速匹配牌友 · 人不够秒补开局</span>
+            <span className="mt-0.5 block text-[12px] font-medium text-[#6b7179]">快速匹配牌友开局</span>
           </span>
           {matchBusy ? <Loader2 className="h-5 w-5 animate-spin text-[#2f6bdf]" /> : <ChevronLeft className="h-5 w-5 rotate-180 text-[#23262e]/40" />}
         </button>
@@ -872,7 +1085,7 @@ function DdzHome({ busy, matchBusy, authed: _authed, onToast, onCreate, onMatch 
   );
 }
 
-// ---------------- 房间大厅（座位图 + 房主开局自动补位 · 灰白蓝） ----------------
+// ---------------- 房间大厅（v4.9.52：人数在顶、无补位提示、开局在邀请好友下面、无房间闲聊） ----------------
 function DdzLobby({ room, onToast, onExit, setSheet }: {
   room: GameRoomView; onToast: (m: string) => void; onExit: () => void; setSheet: (s: 'none' | 'invite') => void;
 }) {
@@ -881,17 +1094,16 @@ function DdzLobby({ room, onToast, onExit, setSheet }: {
   const friends = useOnline((s) => s.friends);
   const chars = useRosterChars();
   const [busy, setBusy] = useState(false);
-  const [chatOpen, setChatOpen] = useState(false);
-  const convKey = `k:${room.id}`;
-  const msgs = useOnline((s) => s.msgs[convKey]) ?? [];
   const iAmHost = room.hostUserId === myUserId;
+  const roomNo = room.id.slice(-6).toUpperCase();
 
-  /** 头像/名字跟随全局：我 = 全局档案；联机好友 = 好友列表槽位链头像 + 备注名；陌生人 = 纯色头像（机主令） */
+  /** 头像/名字跟随全局：我 = 全局档案（名字=微信槽位名>全局昵称——机主令「显示全局名字不是ID」）；
+   *  联机好友 = 槽位链头像 + 备注名；陌生人 = 纯色头像 */
   const resolveMember = useCallback((m: GameMemberView | undefined): { name: string; avatar?: string } => {
     if (!m) return { name: '', avatar: undefined };
     if (m.isMe) {
       return {
-        name: (meProfile?.nickname ?? m.name) || '我',
+        name: platformName(meProfile, 'wx') || meProfile?.nickname || m.name || '我',
         avatar: (meProfile ? platformAvatar(meProfile, 'wx') || m.avatar : m.avatar) || undefined,
       };
     }
@@ -901,7 +1113,7 @@ function DdzLobby({ room, onToast, onExit, setSheet }: {
     }
     const f = m.userId ? friends.find((x) => x.userId === m.userId) : undefined;
     if (f) return { name: onlineDisplayName(f, 'wx'), avatar: platformAvatar(f, 'wx') || m.avatar || undefined };
-    // 陌生人（匹配认识/非好友）：纯色头像（机主令「陌生人头像变成纯色」）
+    // 陌生人（匹配认识/非好友）：纯色头像
     return { name: m.name, avatar: undefined };
   }, [chars, friends, meProfile]);
 
@@ -928,6 +1140,11 @@ function DdzLobby({ room, onToast, onExit, setSheet }: {
   const others = room.members.filter((m) => !m.isMe);
   const [oA, oB] = [others[0], others[1]];
 
+  /** 房主徽章：只给真人成员（机主令 v4.9.52 根修「邀请AI他变成房主」——AI 成员 userId=归属人，
+   *  旧逻辑拿 userId 匹配 hostUserId 把 AI 误标成房主） */
+  const isRealHost = (m: GameMemberView | undefined): boolean =>
+    !!m && m.kind === 'user' && !!room.hostUserId && m.userId === room.hostUserId;
+
   return (
     <div className="relative flex h-full w-full flex-col bg-[#eef0f5]">
       <div className="pointer-events-none absolute inset-0" style={{
@@ -941,42 +1158,51 @@ function DdzLobby({ room, onToast, onExit, setSheet }: {
             <LogOut className="h-5 w-5" /> 退出
           </button>
         }
-        right={
-          iAmHost ? (
-            <button type="button" disabled={busy} onClick={() => void start()} className={`rounded-full px-3.5 py-1.5 text-[13px] font-bold disabled:opacity-50 ${BLUE_BTN}`}>
-              {busy ? '开局中…' : '开局'}
-            </button>
-          ) : null
-        }
+        right={null}
       />
       <div className="relative flex-1 overflow-y-auto px-4 pb-6">
-        {/* 座位图：左右对手在上，我居下（头像/名字无边框） */}
-        <div className="mx-auto mt-2 flex max-w-[320px] flex-col items-center">
-          <div className="flex w-full justify-between px-3">
+        {/* 人数放最上面（机主令 v4.9.52）：房间号 + 人数，无自动补位提示 */}
+        <div className={`mx-auto mt-1 flex w-full max-w-[320px] items-center justify-center gap-2 rounded-full px-4 py-2 text-[12.5px] font-medium text-[#4b5159] ${GLASS}`}>
+          <span className="text-[#8a93a3]">房间 {roomNo}</span>
+          <span className="h-3 w-px bg-[#23262e]/10" />
+          <span className="font-bold tabular-nums text-[#2f6bdf]">{room.members.length}/3</span>
+        </div>
+
+        {/* 座位卡横向（机主令 v4.9.53「房主不要竖着，要横向；头像名字上下对齐」+ 界面美化） */}
+        <div className="mx-auto mt-3.5 flex w-full max-w-[340px] flex-col gap-2.5">
+          {/* 两位对手并排 */}
+          <div className="flex gap-2.5">
             {[oA, oB].map((m, i) => {
+              if (!m) {
+                return (
+                  <div key={`slot-${i}`} className="flex h-[62px] flex-1 items-center justify-center gap-1.5 rounded-2xl border-[1.5px] border-dashed border-[#9aa1aa]/60 bg-white/40">
+                    <Plus className="h-4 w-4 text-[#9aa1aa]" />
+                    <span className="text-[11.5px] font-medium text-[#8a8f96]">等待加入</span>
+                  </div>
+                );
+              }
               const r = resolveMember(m);
               return (
-                <div key={m?.id ?? `slot-${i}`} className="flex w-[110px] flex-col items-center gap-1.5">
-                  {m ? (
-                    <div className="relative">
-                      <AvatarImg src={r.avatar} name={r.name} size={54} shape="circle" />
-                      {room.hostUserId && m.userId === room.hostUserId && (
-                        <span className="absolute -top-1.5 left-1/2 -translate-x-1/2 rounded-full bg-[#f0b429] px-1.5 py-[1px] text-[9px] font-bold text-[#5b3a06] shadow">房主</span>
+                <div key={m.id} className="relative flex h-[62px] flex-1 items-center gap-2.5 rounded-2xl px-3 shadow-[0_3px_14px_rgba(24,36,54,0.09)] active:scale-[0.99] border border-white/80 bg-white/75 backdrop-blur-xl">
+                  <AvatarImg src={r.avatar} name={r.name} size={44} shape="circle" />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      <span className="truncate text-[13px] font-bold text-[#23262e]">{r.name}</span>
+                      {isRealHost(m) && (
+                        <span className="flex shrink-0 items-center rounded-full bg-[#f0b429] px-1.5 py-[1px] text-[9px] font-bold text-[#5b3a06] shadow">
+                          <Crown className="h-2.5 w-2.5" />房主
+                        </span>
                       )}
                     </div>
-                  ) : (
-                    <div className="grid h-[62px] w-[62px] place-items-center rounded-full border-[2.5px] border-dashed border-[#9aa1aa]">
-                      <Plus className="h-6 w-6 text-[#9aa1aa]" />
-                    </div>
-                  )}
-                  <span className={`max-w-full truncate text-[12.5px] font-semibold ${m ? 'text-[#23262e]' : 'text-[#8a8f96]'}`}>{m ? r.name : '等待加入'}</span>
+                    <div className="mt-[2px] text-[10.5px] text-[#8a93a3]">{m.kind === 'ai' ? '牌友' : '已就座'}</div>
+                  </div>
                 </div>
               );
             })}
           </div>
           {/* 桌心：玻璃桌面 + 三张牌背 */}
-          <div className="relative my-3 flex h-[86px] w-full items-center justify-center">
-            <div className={`absolute inset-x-6 top-1/2 h-[52px] -translate-y-1/2 rounded-[999px] ${GLASS} ${GLASS_SHADOW}`}>
+          <div className="relative my-1 flex h-[80px] w-full items-center justify-center">
+            <div className={`absolute inset-x-5 top-1/2 h-[54px] -translate-y-1/2 rounded-[999px] ${GLASS} ${GLASS_SHADOW}`}>
               <div className="absolute inset-0 flex items-center justify-center gap-1.5">
                 <CardBack size="small" />
                 <CardBack size="small" />
@@ -984,43 +1210,50 @@ function DdzLobby({ room, onToast, onExit, setSheet }: {
               </div>
             </div>
           </div>
-          {/* 我的座位 */}
-          <div className="flex w-[110px] flex-col items-center gap-1.5">
-            {(() => {
-              const m = room.members.find((x) => x.isMe);
-              const r = resolveMember(m);
-              return m ? (
-                <>
-                  <AvatarImg src={r.avatar} name={r.name} size={54} shape="circle" />
-                  <span className="max-w-full truncate text-[12.5px] font-semibold text-[#23262e]">{r.name}</span>
-                </>
-              ) : null;
-            })()}
-          </div>
+          {/* 我的座位卡（房主徽章真人限定） */}
+          {(() => {
+            const m = room.members.find((x) => x.isMe);
+            if (!m) return null;
+            const r = resolveMember(m);
+            return (
+              <div className="flex h-[62px] items-center gap-2.5 rounded-2xl px-3 shadow-[0_3px_14px_rgba(24,36,54,0.09)] border border-white/80 bg-white/75 backdrop-blur-xl">
+                <AvatarImg src={r.avatar} name={r.name} size={44} shape="circle" />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <span className="truncate text-[13px] font-bold text-[#23262e]">{r.name}</span>
+                    {isRealHost(m) && (
+                      <span className="flex shrink-0 items-center rounded-full bg-[#f0b429] px-1.5 py-[1px] text-[9px] font-bold text-[#5b3a06] shadow">
+                        <Crown className="h-2.5 w-2.5" />房主
+                      </span>
+                    )}
+                  </div>
+                  <div className="mt-[2px] text-[10.5px] text-[#8a93a3]">{iAmHost ? '房间由你做主 · 满员开局' : '已就座'}</div>
+                </div>
+              </div>
+            );
+          })()}
         </div>
 
-        {/* 成员数 */}
-        <div className={`mx-auto mt-3 flex max-w-[320px] items-center justify-center gap-2 rounded-full px-4 py-2 text-[12.5px] font-medium text-[#4b5159] ${GLASS}`}>
-          <span className="font-semibold tabular-nums">{room.members.length}/3</span>
-          <span className="h-3 w-px bg-[#23262e]/10" />
-          <span>{iAmHost ? '人不够开局会自动补位' : '等房主开局'}</span>
-        </div>
-
-        {/* 统一邀请入口（好友 + AI 角色混排，无标签） */}
+        {/* 邀请好友（开局按钮在它下面——机主令 v4.9.52） */}
         {iAmHost && (
-          <button type="button" onClick={() => setSheet('invite')} className={`mx-auto mt-4 flex w-full max-w-[320px] items-center justify-center gap-2 rounded-2xl py-3 text-[15px] font-bold active:opacity-70 ${BLUE_BTN}`}>
+          <button type="button" onClick={() => setSheet('invite')} className={`mx-auto mt-5 flex w-full max-w-[320px] items-center justify-center gap-2 rounded-2xl py-3 text-[15px] font-bold active:opacity-70 text-[#2f6bdf] ${GLASS} ${GLASS_SHADOW}`}>
             <Users className="h-4 w-4" /> 邀请好友
           </button>
         )}
-
-        {/* 大厅聊天 */}
-        <button type="button" onClick={() => setChatOpen((v) => !v)} className={`mx-auto mt-4 flex w-full max-w-[320px] items-center justify-between rounded-2xl px-4 py-3 text-left ${GLASS} ${GLASS_SHADOW}`}>
-          <div className="flex items-center gap-2 text-[15px] font-medium text-[#23262e]"><MessageCircle className="h-4 w-4 text-[#2f6bdf]" /> 房间闲聊</div>
-          <div className="text-[12px] text-[#8a8f96]">{msgs.length > 0 ? `${msgs.length} 条` : '开聊'} {chatOpen ? '收起' : ''}</div>
-        </button>
-        {chatOpen && (
-          <div className="mx-auto mt-2 max-w-[320px]">
-            <GameChatPanel roomId={room.id} members={room.members} compact />
+        {iAmHost && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void start()}
+            className={`mx-auto mt-3 flex w-full max-w-[320px] items-center justify-center gap-2 rounded-2xl py-3.5 text-[16px] font-bold active:scale-[0.98] disabled:opacity-50 ${BLUE_BTN}`}
+          >
+            {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
+            {busy ? '开局中…' : '开局'}
+          </button>
+        )}
+        {!iAmHost && (
+          <div className={`mx-auto mt-5 flex w-full max-w-[320px] items-center justify-center rounded-2xl py-3 text-[13px] font-medium text-[#6b7179] ${GLASS_SOFT}`}>
+            等房主开局
           </div>
         )}
       </div>
@@ -1246,6 +1479,9 @@ function OnlineGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m
   const [tableTalk, setTableTalk] = useState<{ id: string; memberRowId: string; text: string; at: number }[]>([]);
   const [hosting, setHosting] = useState(false);
   const [turnLeft, setTurnLeft] = useState<number | null>(null);
+  /** 金色牌型提示（机主令 v4.9.52）：最近一手牌的中文名，挂在那手牌旁边 3 秒 */
+  const [typeFlash, setTypeFlash] = useState<{ memberRowId: string; text: string } | null>(null);
+  const flashSeenRef = useRef('');
   const landlordSeenRef = useRef('');
   const hintIdx = useRef(0);
 
@@ -1262,7 +1498,7 @@ function OnlineGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m
   const bidLog = ddz?.bidLog ?? [];
   const ended = phase === 'ended';
 
-  // 进牌桌：锁横屏 + 隐藏状态栏（机主令「房间不要显示状态栏」）；退出恢复
+  // 进牌桌：锁横屏 + 隐藏状态栏；退出恢复
   useEffect(() => {
     void tryLandscapeLock();
     setImmersive(true);
@@ -1272,11 +1508,12 @@ function OnlineGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m
     };
   }, []);
 
-  /** 头像/名字跟随全局：我 = 全局档案；联机好友 = 槽位链头像 + 备注名；陌生人 = 纯色头像（机主令） */
+  /** 头像/名字跟随全局：我 = 全局档案（名字=微信槽位名>全局昵称——机主令 v4.9.52）；
+   *  联机好友 = 槽位链头像 + 备注名；陌生人 = 纯色头像 */
   const resolveMember = useCallback((m: GameMemberView): { name: string; avatar?: string } => {
     if (m.isMe) {
       return {
-        name: (meProfile?.nickname ?? m.name) || '我',
+        name: platformName(meProfile, 'wx') || meProfile?.nickname || m.name || '我',
         avatar: (meProfile ? platformAvatar(meProfile, 'wx') || m.avatar : m.avatar) || undefined,
       };
     }
@@ -1341,8 +1578,8 @@ function OnlineGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m
     }
   }, [buildFakeState]);
 
-  // 看门狗自愈代打（v4.9.51 根修卡局）：每 ~0.9s 检查最新房态，轮到「我的 AI 座位 / 托管中的我」
-  // 就按各自时机代打；同一决策点若请求被拒/丢失 → 周期重试直到局面推进（不再一次性武装后卡死）。
+  // 看门狗自愈代打：每 ~0.9s 检查最新房态，轮到「我的 AI 座位 / 托管中的我」
+  // 就按各自时机代打；同一决策点若请求被拒/丢失 → 周期重试直到局面推进。
   // 我的非托管回合：20.5s 后兑现代打（时间完了让 AI 帮你出——机主令），不干扰手动操作窗口。
   const watchdogRef = useRef(new Map<string, { start: number; acted: number }>());
   useEffect(() => {
@@ -1386,6 +1623,29 @@ function OnlineGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m
     return () => window.clearInterval(iv);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ddz?.phase, ddz?.turnMemberRowId, ddz?.seed, ddz?.histSeq, hosting, ended]);
+
+  // 金色牌型提示（机主令 v4.9.52）：最新一手牌 → 中文名 → 挂在那手牌旁边 3 秒
+  useEffect(() => {
+    if (!ddz) return;
+    const last = ddz.history[ddz.history.length - 1];
+    if (!last || !last.cards || last.cards.length === 0) return;
+    const key = `${ddz.seed}:${ddz.histSeq}`;
+    if (flashSeenRef.current === key) return;
+    flashSeenRef.current = key;
+    const zh = ZH_TYPE[last.type];
+    if (!zh) return;
+    setTypeFlash({ memberRowId: last.memberRowId, text: zh });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ddz?.histSeq]);
+  useEffect(() => {
+    if (!typeFlash) return;
+    const t = window.setTimeout(() => setTypeFlash(null), 3000);
+    return () => window.clearTimeout(t);
+  }, [typeFlash]);
+  const seatHint = useCallback((seatId: string): string | null => {
+    if (!typeFlash) return null;
+    return typeFlash.memberRowId === seatId ? typeFlash.text : null;
+  }, [typeFlash]);
 
   // 牌局事件插话（炸弹/火箭/飞机/长顺/大牌对/报牌——气泡在头像上面）
   useEffect(() => {
@@ -1485,45 +1745,52 @@ function OnlineGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chatLast?.id]);
 
-  // 出牌/过牌/叫抢加倍
-  const doPlay = async (): Promise<void> => {
-    if (!turnMember || !isMyTurn || busy) return;
+  // 出牌（返回是否被接受——TableView 点击即隐 + 失败回滚；机主令 v4.9.53）
+  const doPlay = async (): Promise<boolean> => {
+    if (!turnMember || !isMyTurn || busy) return false;
     const cards = sel.map((i) => myHand[i]);
     const shape = classify(cards);
-    if (!shape) return onToast('牌型不合法');
-    if (lastPlay && !beats(shape, classify(lastPlay.cards))) return onToast('压不过上家');
+    if (!shape) { onToast('牌型不合法'); return false; }
+    if (lastPlay && !beats(shape, classify(lastPlay.cards))) { onToast('压不过上家'); return false; }
     setBusy(true);
     try {
       await onlineApi.gameDdzPlay(room.id, turnMember.id, cards);
       setSel([]);
+      return true;
     } catch (e) {
       onToast((e as Error).message);
+      return false;
     } finally {
       setBusy(false);
     }
   };
 
-  const doPass = async (): Promise<void> => {
-    if (!turnMember || !isMyTurn || busy) return;
-    if (!lastPlay) return onToast('自由出牌，必须出');
+  const doPass = async (): Promise<boolean> => {
+    if (!turnMember || !isMyTurn || busy) return false;
+    if (!lastPlay) { onToast('自由出牌，必须出'); return false; }
     setBusy(true);
     try {
       await onlineApi.gameDdzPass(room.id, turnMember.id);
       setSel([]);
+      return true;
     } catch (e) {
       onToast((e as Error).message);
+      return false;
     } finally {
       setBusy(false);
     }
   };
 
-  const doBid = async (act: number): Promise<void> => {
-    if (!turnMember || !isMyTurn || busy || phase !== 'bidding') return;
+  /** 叫/抢/加倍：返回是否被服务端接受（TableView 据此做「点击立即消失」的乐观隐藏与失败回滚） */
+  const doBid = async (act: number): Promise<boolean> => {
+    if (!turnMember || !isMyTurn || phase !== 'bidding') return false;
     setBusy(true);
     try {
       await onlineApi.gameDdzBid(room.id, turnMember.id, act);
+      return true;
     } catch (e) {
       onToast((e as Error).message);
+      return false;
     } finally {
       setBusy(false);
     }
@@ -1637,12 +1904,6 @@ function OnlineGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m
     }),
   ];
 
-  const centerHint = phase === 'bidding'
-    ? (turnMember ? `${turnMember.name} 正在${bidStage === 'call' ? '叫地主' : bidStage === 'rob' ? '抢地主' : '选择加倍'}…` : '发牌完毕')
-    : lastPlay && lastPlay.cards.length > 0
-      ? <CenterLastPlay name={lastPlay.name} cards={lastPlay.cards} typeName={lastPlay.type} />
-      : <div className={`rounded-2xl px-4 py-2 text-[13px] font-medium text-[#23262e] ${GLASS}`}>{turnMember ? `${turnMember.name} 思考中…` : ''} 新一轮自由出牌</div>;
-
   const resultRows = ended && ddz?.result ? (
     <div className="space-y-1.5">
       {members.map((m, i) => {
@@ -1672,7 +1933,7 @@ function OnlineGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m
         seats={seatList}
         phase={phase}
         bidStage={bidStage}
-        bottom={{ cards: ddz?.bottom ?? [], revealed: phase !== 'bidding' && !!landlord || bidStage === 'double' }}
+        bottom={{ cards: ddz?.bottom ?? [], revealed: true }}
         multiplier={ddz?.multiplier ?? 1}
         baseUnit={ddz?.baseUnit ?? 10}
         myHand={myHand}
@@ -1685,9 +1946,9 @@ function OnlineGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m
         myTurn={isMyTurn && !!turnMember?.isMe}
         busy={busy}
         canPass={!!lastPlay && lastPlay.cards.length > 0}
-        onBid={(a) => void doBid(a)}
-        onPlay={() => void doPlay()}
-        onPass={() => void doPass()}
+        onBid={(a) => doBid(a)}
+        onPlay={() => doPlay()}
+        onPass={() => doPass()}
         onHint={applyHint}
         chatOpen={chatOpen}
         onChatToggle={() => setChatOpen((v) => !v)}
@@ -1702,13 +1963,13 @@ function OnlineGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m
           />
         ) : undefined}
         onExit={() => void leave()}
-        centerHint={centerHint}
         roomNo={room.id.slice(-6).toUpperCase()}
         dealKey={`online-${room.id}-${room.seed ?? ''}-${ddz?.redeal ?? 0}`}
         endSound={myWin ? 'win' : 'lose'}
         hosting={hosting}
         onHostToggle={() => setHosting((v) => !v)}
         myClockLeft={turnLeft}
+        seatHint={seatHint}
       />
     </LandscapeStage>
   );
