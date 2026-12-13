@@ -1,15 +1,15 @@
 'use client';
 
 /**
- * 跳一跳 App（v4.9.47 全界面删除重制 · 横屏游戏画布）：
- * 机主令「跳一跳也一样删除重建 + 主动横向屏 + 美观好看」：
- * - 主动横屏：进游戏先试真机 orientation lock，失败 CSS 旋转 90° 兜底（必横），退出恢复竖屏；
- * - 全新渲染（告别素白原版）：黄昏渐变天空 + 视差星空/云/远山 + 糖果色发光方块 + 黑亮棋子
- *   青色描边高光 + 起跳拖尾 + 完美落点金色冲击环 + 连击弹字 + 死亡震屏红晕；
- * - 特殊方块重绘：井盖霓虹圆盘 / 三阶魔方 / 便利店遮阳篷 / 音乐盒金饰；
- * - 玩法不变：长按蓄力/松手起跳、中心连击 +2/4/6/8…、特殊方块 +5/10/15/30（引擎不动）；
- * - 单人挑战 / 多人房间（好友 + AI 同序列竞速）/ 匹配陌生人（人不够自动补 AI 路人）；
- * - 多人房间「添加 AI」支持路人补位（AI 联系人不够也能凑人，机主令同款）；
+ * 跳一跳 App（v4.9.58 画布删除重建：GitHub 经典 Three.js 实现移植）。
+ * 机主令「跳一跳删除重建一下，你去看看 github 有没有写好的，搬过来」：
+ * - 画布引擎整体删除重建（旧自绘 2D 等轴测舍弃）→ 移植 GitHub 经典开源实现
+ *   xmoyKing/jump《低配版“跳一跳”，基于 Three.js》（原作者 Jesse Luo / xmoyKing）：
+ *   正交等距 3D + 棋子小人（锥台身+圆头）+ 长按蓄力压缩/松手抛物线 + 轴向踩边判定
+ *   + 四向跌倒动画 + 相机缓动跟随（详见 src/lib/games/jumpjump3d.ts）；
+ * - 关卡序列同步重制：严格左右交替的 L 形路线（微信原版观感，距离 1.6..2.45 倍边长）；
+ * - 玩法口径不变：+1 / 完美中心连击 +2/4/6/8… / 特殊方块加分（音乐盒 +30、便利店
+ *   +15、魔方 +10、井盖 +5）；单人挑战 / 多人房间（好友 + AI 同序列竞速）/ 匹配陌生人照旧；
  * - 赛后记忆写入 AI 记忆库照旧。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -27,9 +27,9 @@ import type { ContactRecord } from '@/lib/contacts';
 import type { GameRoomView } from '@/lib/online/types';
 import { pickStrangers, type StrangerProfile } from '@/lib/games/stranger-pool';
 import {
-  genSequence, landingOf, powerOf, scoreFor, aiTargetScore, SPECIAL_NAME,
-  type JjSequence, type JjSpecial,
+  genSequence, aiTargetScore, type JjSequence,
 } from '@/lib/games/jumpjump';
+import { JumpJump3D } from '@/lib/games/jumpjump3d';
 import { gameMemoryWrite } from '@/lib/games/game-ai';
 
 type Screen = 'home' | 'lobby' | 'solo' | 'room';
@@ -571,715 +571,79 @@ function InviteSheet({ room, mode, onClose, onToast }: {
   );
 }
 
-// ---------------- 游戏画布（黄昏糖果世界渲染；单人与联机共用） ----------------
-const ISO_X = 0.866; // 30°
-const ISO_Y = 0.5;
-const BLOCK_SCALE = 1.0; // 世界单位 → 像素缩放（横屏画布更大）
-
-/** 糖果色盘：[顶面, 左脸, 右脸] */
-const CANDY: Array<[string, string, string]> = [
-  ['#ffb3c1', '#e86a8a', '#c94f70'], // 莓粉
-  ['#8fe3c8', '#4db99a', '#35907a'], // 薄荷
-  ['#ffd88f', '#f2a65a', '#d4813f'], // 琥珀
-  ['#a8c8ff', '#6f96e8', '#5273c4'], // 云蓝
-  ['#d8b6ff', '#a97fe8', '#8759c4'], // 葡萄紫
-  ['#b8f0a0', '#7ccc63', '#5aa63f'], // 青柠
-];
-const PIECE_MAIN = '#232329';
-const PIECE_LIGHT = '#3d3d47';
-const PIECE_RIM = 'rgba(127,233,255,0.65)';
-
+// ---------------- 游戏画布（v4.9.58 删除重建：移植 GitHub 经典 Three.js 实现 xmoyKing/jump） ----------------
 function GameCanvas({ seq, onDeath, onScoreChange }: {
   seq: JjSequence;
   onDeath: (finalScore: number) => void;
   onScoreChange: (score: number) => void;
 }) {
   const wrapRef = useRef<HTMLDivElement | null>(null);
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const cbRef = useRef({ onDeath, onScoreChange });
   cbRef.current = { onDeath, onScoreChange };
-
-  const st = useRef({
-    blockIdx: 0,
-    score: 0,
-    combo: 0,
-    state: 'idle' as 'idle' | 'charging' | 'jumping' | 'dead' | 'over',
-    chargeStart: 0,
-    power: 0,
-    jumpFrom: { u: 0, v: 0 },
-    jumpTo: { u: 0, v: 0 },
-    jumpDur: 500,
-    jumpT: 0,
-    camU: 0,
-    camV: 0,
-    camTU: 0,
-    camTV: 0,
-    squash: 1,
-    blockSquash: 1,
-    particles: [] as Array<{ x: number; y: number; vx: number; vy: number; life: number; gold: boolean }>,
-    rings: [] as Array<{ u: number; v: number; r: number; life: number }>,
-    trail: [] as Array<{ u: number; v: number; z: number; life: number }>,
-    floatText: [] as Array<{ x: number; y: number; text: string; life: number; color: string; size: number }>,
-    deadT: 0,
-    landingT: 0,
-    shakeT: 0,
-    started: false, // 是否已起跳过（开场提示用）
-  });
+  const [score, setScore] = useState(0);
+  const [pop, setPop] = useState<{ id: number; main: string; sub?: string; tone: 'perfect' | 'special' } | null>(null);
+  const [started, setStarted] = useState(false);
+  const popTimer = useRef(0);
 
   useEffect(() => {
-    const canvas = canvasRef.current;
     const wrap = wrapRef.current;
-    if (!canvas || !wrap) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    let raf = 0;
-    let dpr = Math.min(window.devicePixelRatio || 1, 2);
-
-    const resize = (): void => {
-      dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const r = wrap.getBoundingClientRect();
-      canvas.width = Math.max(1, Math.floor(r.width * dpr));
-      canvas.height = Math.max(1, Math.floor(r.height * dpr));
-    };
-    resize();
-    const ro = new ResizeObserver(resize);
-    ro.observe(wrap);
-
-    /** 世界 → 屏幕（等轴测，摄像机偏移） */
-    const proj = (u: number, v: number, camU: number, camV: number): [number, number] => {
-      const du = (u - camU) * BLOCK_SCALE;
-      const dv = (v - camV) * BLOCK_SCALE;
-      return [(du - dv) * ISO_X, (du + dv) * ISO_Y];
-    };
-
-    /** 魔方贴面色（糖果） */
-    const CUBE_COLORS = ['#e35d5d', '#f2a04c', '#f5d25e', '#67b25c', '#6f96e8', '#f7f7f9'];
-
-    /** 画一块方块（糖果配色 + 顶面高光 + 柔影） */
-    const drawBlock = (
-      b: { u: number; v: number; w: number; h: number; ci: number; sp?: JjSpecial },
-      camU: number, camV: number, cx: number, cy: number, squash: number,
-    ): void => {
-      const half = b.w / 2;
-      const hPix = b.h * BLOCK_SCALE * 1.15 * squash;
-      const sp = b.sp;
-      // 井盖：深色圆柱 + 霓虹青环
-      if (sp === 'manhole') {
-        const [x0, y0] = proj(b.u, b.v, camU, camV);
-        const x = cx + x0;
-        const y = cy + y0;
-        const rx = b.w * BLOCK_SCALE * ISO_X;
-        const ry = b.w * BLOCK_SCALE * ISO_Y;
-        ctx.fillStyle = '#2b2f3d';
-        ctx.beginPath();
-        ctx.moveTo(x - rx, y);
-        ctx.lineTo(x - rx, y + hPix);
-        ctx.ellipse(x, y + hPix, rx, ry, 0, Math.PI, 0, true);
-        ctx.lineTo(x + rx, y);
-        ctx.closePath();
-        ctx.fill();
-        ctx.fillStyle = '#3a3f52';
-        ctx.beginPath();
-        ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.strokeStyle = 'rgba(126,231,255,0.85)';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.ellipse(x, y, rx * 0.72, ry * 0.72, 0, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.strokeStyle = 'rgba(126,231,255,0.35)';
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.ellipse(x, y, rx * 0.4, ry * 0.4, 0, 0, Math.PI * 2);
-        ctx.stroke();
-        return;
-      }
-      // ---- 柱体（普通/魔方/便利店/音乐盒共用几何） ----
-      const pal = CANDY[b.ci % CANDY.length];
-      const top = sp === 'cube' ? '#f4f4f6' : sp === 'music' ? '#fff3d6' : pal[0];
-      const left = sp === 'store' ? '#e8e4e0' : sp === 'music' ? '#e8c98a' : pal[1];
-      const right = sp === 'store' ? '#d9d4ce' : sp === 'music' ? '#c9a05e' : pal[2];
-      const pN = proj(b.u - half, b.v - half, camU, camV);
-      const pE = proj(b.u + half, b.v - half, camU, camV);
-      const pS = proj(b.u + half, b.v + half, camU, camV);
-      const pW = proj(b.u - half, b.v + half, camU, camV);
-      const xN = cx + pN[0]; const yN = cy + pN[1];
-      const xE = cx + pE[0]; const yE = cy + pE[1];
-      const xS = cx + pS[0]; const yS = cy + pS[1];
-      const xW = cx + pW[0]; const yW = cy + pW[1];
-      // 左脸（渐变）
-      const lg = ctx.createLinearGradient(xW, yW, xW, yW + hPix);
-      lg.addColorStop(0, left);
-      lg.addColorStop(1, 'rgba(0,0,0,0.28)');
-      ctx.fillStyle = lg;
-      ctx.beginPath();
-      ctx.moveTo(xW, yW);
-      ctx.lineTo(xS, yS);
-      ctx.lineTo(xS, yS + hPix);
-      ctx.lineTo(xW, yW + hPix);
-      ctx.closePath();
-      ctx.fill();
-      // 右脸（渐变更暗）
-      const rg = ctx.createLinearGradient(xE, yE, xE, yE + hPix);
-      rg.addColorStop(0, right);
-      rg.addColorStop(1, 'rgba(0,0,0,0.38)');
-      ctx.fillStyle = rg;
-      ctx.beginPath();
-      ctx.moveTo(xS, yS);
-      ctx.lineTo(xE, yE);
-      ctx.lineTo(xE, yE + hPix);
-      ctx.lineTo(xS, yS + hPix);
-      ctx.closePath();
-      ctx.fill();
-      // 顶面 + 高光
-      const tg = ctx.createLinearGradient(xN, yN, xS, yS);
-      tg.addColorStop(0, top);
-      tg.addColorStop(1, sp === 'cube' || sp === 'music' ? top : pal[0]);
-      ctx.fillStyle = tg;
-      ctx.beginPath();
-      ctx.moveTo(xN, yN);
-      ctx.lineTo(xE, yE);
-      ctx.lineTo(xS, yS);
-      ctx.lineTo(xW, yW);
-      ctx.closePath();
-      ctx.fill();
-      // 顶面中央柔高光
-      const [hx, hy] = proj(b.u, b.v - half * 0.45, camU, camV);
-      const hg = ctx.createRadialGradient(cx + hx, cy + hy, 0, cx + hx, cy + hy, b.w * BLOCK_SCALE * 0.55);
-      hg.addColorStop(0, 'rgba(255,255,255,0.30)');
-      hg.addColorStop(1, 'rgba(255,255,255,0)');
-      ctx.fillStyle = hg;
-      ctx.beginPath();
-      ctx.moveTo(xN, yN);
-      ctx.lineTo(xE, yE);
-      ctx.lineTo(xS, yS);
-      ctx.lineTo(xW, yW);
-      ctx.closePath();
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(255,255,255,0.22)';
-      ctx.lineWidth = 1;
-      ctx.stroke();
-
-      if (sp === 'cube') {
-        // 魔方：顶面 3×3 糖果贴 + 侧面黑格线
-        for (let i = 0; i < 3; i++) {
-          for (let j = 0; j < 3; j++) {
-            const lerp2 = (ax: number, ay: number, bx: number, by: number, t: number): [number, number] => [ax + (bx - ax) * t, ay + (by - ay) * t];
-            const c00 = lerp2(xW, yW, xS, yS, i / 3);
-            const c01 = lerp2(xW, yW, xS, yS, (i + 1) / 3);
-            const c10 = lerp2(xN, yN, xE, yE, i / 3);
-            const c11 = lerp2(xN, yN, xE, yE, (i + 1) / 3);
-            const a = lerp2(c00[0], c00[1], c10[0], c10[1], j / 3);
-            const bP = lerp2(c10[0], c10[1], c11[0], c11[1], j / 3);
-            const c = lerp2(c01[0], c01[1], c11[0], c11[1], j / 3);
-            const dP = lerp2(c00[0], c00[1], c01[0], c01[1], j / 3);
-            ctx.fillStyle = CUBE_COLORS[(i * 3 + j + b.ci) % CUBE_COLORS.length];
-            ctx.beginPath();
-            ctx.moveTo(a[0], a[1]);
-            ctx.lineTo(bP[0], bP[1]);
-            ctx.lineTo(c[0], c[1]);
-            ctx.lineTo(dP[0], dP[1]);
-            ctx.closePath();
-            ctx.fill();
+    if (!wrap) return;
+    let game: JumpJump3D | null = null;
+    try {
+      game = new JumpJump3D(wrap, seq, {
+        onScore: (s, info) => {
+          setScore(s);
+          cbRef.current.onScoreChange(s);
+          if (info.perfect || info.specialName) {
+            const sub = info.specialName
+              ? `${info.specialName}${info.bonus > 0 ? ` +${info.bonus}` : ''}`
+              : (info.perfect && info.combo > 1 ? `${info.combo} 连击` : undefined);
+            setPop({ id: Date.now(), main: info.perfect ? `+${info.gained}` : `+${info.gained}`, sub, tone: info.perfect ? 'perfect' : 'special' });
+            window.clearTimeout(popTimer.current);
+            popTimer.current = window.setTimeout(() => setPop(null), 1400);
           }
-        }
-        ctx.strokeStyle = 'rgba(30,30,34,0.5)';
-        ctx.lineWidth = 1;
-        for (const face of [[[xW, yW, xS, yS]], [[xS, yS, xE, yE]]]) {
-          const [x1, y1, x2, y2] = face[0];
-          for (let i = 1; i < 3; i++) {
-            const t = i / 3;
-            ctx.beginPath();
-            ctx.moveTo(x1 + (x2 - x1) * t, y1 + (y2 - y1) * t);
-            ctx.lineTo(x1 + (x2 - x1) * t, y1 + (y2 - y1) * t + hPix);
-            ctx.stroke();
-          }
-        }
-      } else if (sp === 'store') {
-        // 便利店：红白遮阳篷 + 暖窗
-        const bandH = Math.max(7, hPix * 0.17);
-        for (let s = 0; s < 4; s++) {
-          ctx.fillStyle = s % 2 === 0 ? '#e35d5d' : '#f7f7f9';
-          const t0 = s / 4;
-          const t1 = (s + 1) / 4;
-          ctx.beginPath();
-          ctx.moveTo(xW + (xS - xW) * t0, yW + (yS - yW) * t0 + hPix * 0.3);
-          ctx.lineTo(xW + (xS - xW) * t1, yW + (yS - yW) * t1 + hPix * 0.3);
-          ctx.lineTo(xW + (xS - xW) * t1, yW + (yS - yW) * t1 + hPix * 0.3 + bandH);
-          ctx.lineTo(xW + (xS - xW) * t0, yW + (yS - yW) * t0 + hPix * 0.3 + bandH);
-          ctx.closePath();
-          ctx.fill();
-        }
-        // 暖窗光（右脸）
-        ctx.fillStyle = 'rgba(255,214,138,0.92)';
-        const wx = xS + (xE - xS) * 0.28;
-        const wy = yS + (yE - yS) * 0.28 + hPix * 0.5;
-        ctx.fillRect(wx, wy, Math.max(9, b.w * BLOCK_SCALE * 0.15), Math.max(13, hPix * 0.3));
-        // 小门
-        ctx.fillStyle = '#4b4b55';
-        const dx = xS + (xE - xS) * 0.55;
-        const dy = yS + (yE - yS) * 0.55 + hPix * 0.45;
-        ctx.fillRect(dx, dy, Math.max(8, b.w * BLOCK_SCALE * 0.13), Math.max(12, hPix * 0.28));
-      } else if (sp === 'music') {
-        // 音乐盒：金边 + 音符 + 星光
-        ctx.save();
-        const [tx, ty] = proj(b.u, b.v, camU, camV);
-        ctx.fillStyle = '#7a4a1a';
-        ctx.font = `bold ${Math.max(20, b.w * BLOCK_SCALE * 0.34)}px system-ui, sans-serif`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText('♪', cx + tx, cy + ty);
-        ctx.restore();
-        ctx.strokeStyle = 'rgba(212,175,55,0.8)';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(xN, yN);
-        ctx.lineTo(xE, yE);
-        ctx.lineTo(xS, yS);
-        ctx.lineTo(xW, yW);
-        ctx.closePath();
-        ctx.stroke();
-      }
-    };
-
-    /** 黑亮棋子（青色描边 + 高光） */
-    const drawPiece = (u: number, v: number, z: number, squash: number, camU: number, camV: number, cx: number, cy: number, alpha: number, tilt: number): void => {
-      const [x0, y0] = proj(u, v, camU, camV);
-      const x = cx + x0;
-      const y = cy + y0;
-      // 影子
-      ctx.save();
-      ctx.globalAlpha = alpha * 0.22 * (1 - Math.min(1, z / 150));
-      ctx.fillStyle = '#000';
-      ctx.beginPath();
-      ctx.ellipse(x, y + 1, 13, 6, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-      ctx.save();
-      ctx.globalAlpha = alpha;
-      ctx.translate(x, y);
-      ctx.rotate(tilt);
-      const bodyH = 38 * squash;
-      const headR = 10;
-      const waist = 8.5 * (2 - Math.min(1.9, squash)) * 0.9;
-      const base = 12;
-      const grad = ctx.createLinearGradient(-base, 0, base, 0);
-      grad.addColorStop(0, PIECE_MAIN);
-      grad.addColorStop(0.32, PIECE_LIGHT);
-      grad.addColorStop(0.5, PIECE_MAIN);
-      grad.addColorStop(1, '#141418');
-      ctx.fillStyle = grad;
-      ctx.strokeStyle = PIECE_RIM;
-      ctx.lineWidth = 1.2;
-      // 坐姿棋子剪影
-      ctx.beginPath();
-      ctx.moveTo(-base, 0);
-      ctx.quadraticCurveTo(-waist * 0.8, -bodyH * 0.38, -waist, -bodyH * 0.66);
-      ctx.quadraticCurveTo(-waist * 1.05, -bodyH * 0.9, -7, -bodyH);
-      ctx.lineTo(7, -bodyH);
-      ctx.quadraticCurveTo(waist * 1.05, -bodyH * 0.9, waist, -bodyH * 0.66);
-      ctx.quadraticCurveTo(waist * 0.8, -bodyH * 0.38, base, 0);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      // 底座
-      ctx.fillStyle = '#191920';
-      ctx.beginPath();
-      ctx.ellipse(0, 0, base, base * ISO_Y * 1.05, 0, 0, Math.PI * 2);
-      ctx.fill();
-      // 圆头
-      const hg = ctx.createLinearGradient(-headR, -bodyH - headR, headR, -bodyH + headR);
-      hg.addColorStop(0, PIECE_LIGHT);
-      hg.addColorStop(0.5, PIECE_MAIN);
-      hg.addColorStop(1, '#141418');
-      ctx.fillStyle = hg;
-      ctx.beginPath();
-      ctx.arc(0, -bodyH - headR + 1, headR, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      // 高光
-      ctx.fillStyle = 'rgba(255,255,255,0.55)';
-      ctx.beginPath();
-      ctx.arc(-3.4, -bodyH - headR - 2.6, 3, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    };
-
-    /** 方块贴地柔影 */
-    const drawBlockShadow = (b: { u: number; v: number; w: number }, camU: number, camV: number, cx: number, cy: number): void => {
-      const [x0, y0] = proj(b.u, b.v, camU, camV);
-      const x = cx + x0;
-      const y = cy + y0 + 6;
-      const rx = b.w * BLOCK_SCALE * ISO_X * 1.12;
-      const ry = b.w * BLOCK_SCALE * ISO_Y * 1.12;
-      const g = ctx.createRadialGradient(x, y, 0, x, y, rx);
-      g.addColorStop(0, 'rgba(20,16,40,0.22)');
-      g.addColorStop(1, 'rgba(20,16,40,0)');
-      ctx.fillStyle = g;
-      ctx.beginPath();
-      ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
-      ctx.fill();
-    };
-
-    /** 背景：黄昏渐变 + 星空 + 云 + 远山（视差随摄像机） */
-    const drawSky = (W: number, H: number, camU: number, camV: number, t: number): void => {
-      const bg = ctx.createLinearGradient(0, 0, 0, H);
-      bg.addColorStop(0, '#232a4d');
-      bg.addColorStop(0.45, '#4c4f86');
-      bg.addColorStop(0.78, '#8f6a96');
-      bg.addColorStop(1, '#e8927c');
-      ctx.fillStyle = bg;
-      ctx.fillRect(0, 0, W, H);
-      // 星星（确定性；微微闪烁）
-      const pu = camU * 0.02;
-      const pv = camV * 0.02;
-      for (let i = 0; i < 42; i++) {
-        const sx = (((i * 197 + 53) % 260) / 260) * W - pu % 40;
-        const sy = (((i * 89 + 17) % 100) / 100) * H * 0.55;
-        const tw = 0.45 + 0.4 * Math.sin(t * 0.0012 + i * 1.7);
-        ctx.globalAlpha = Math.max(0.08, tw * 0.7);
-        ctx.fillStyle = '#fff';
-        ctx.beginPath();
-        ctx.arc((sx - pu + W * 4) % W, sy, (i % 3 === 0 ? 1.6 : 1.05), 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.globalAlpha = 1;
-      // 云（两层视差）
-      const cloud = (cxp: number, cyp: number, s: number, a: number): void => {
-        ctx.globalAlpha = a;
-        ctx.fillStyle = '#f5e9ff';
-        ctx.beginPath();
-        ctx.ellipse(cxp, cyp, 46 * s, 13 * s, 0, 0, Math.PI * 2);
-        ctx.ellipse(cxp + 30 * s, cyp + 4 * s, 30 * s, 10 * s, 0, 0, Math.PI * 2);
-        ctx.ellipse(cxp - 32 * s, cyp + 5 * s, 26 * s, 9 * s, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.globalAlpha = 1;
-      };
-      const c1x = ((-camU * 0.05 + camV * 0.05) % (W + 260) + W + 260) % (W + 260) - 130;
-      cloud(c1x, H * 0.24, 1.1, 0.16);
-      cloud(c1x + W * 0.55, H * 0.13, 0.8, 0.12);
-      const c2x = ((-camU * 0.08 + camV * 0.08) % (W + 300) + W + 300) % (W + 300) - 150;
-      cloud(c2x, H * 0.4, 0.7, 0.10);
-      // 远山（两层剪影视差）
-      const mtn = (par: number, yBase: number, amp: number, color: string): void => {
-        ctx.fillStyle = color;
-        ctx.beginPath();
-        ctx.moveTo(-10, H);
-        const off = (-camU * par + camV * par) * ISO_X;
-        for (let x = -10; x <= W + 10; x += 26) {
-          const k = (x - off) * 0.012;
-          const y = yBase - (Math.sin(k) * 0.5 + Math.sin(k * 2.3 + 1.7) * 0.35 + Math.sin(k * 0.6 + 4) * 0.4) * amp - amp * 0.5;
-          ctx.lineTo(x, y);
-        }
-        ctx.lineTo(W + 10, H);
-        ctx.closePath();
-        ctx.fill();
-      };
-      mtn(0.05, H * 0.66, 26, 'rgba(62,63,110,0.55)');
-      mtn(0.09, H * 0.74, 20, 'rgba(46,49,88,0.7)');
-    };
-
-    const settleLanding = (): void => {
-      const s = st.current;
-      if (s.state !== 'idle') return;
-      const W = canvas.width / dpr;
-      const H = canvas.height / dpr;
-      const cx = W * 0.34;
-      const cy = H * 0.58;
-      const { hitIdx, accuracy } = landingOf(seq, s.blockIdx, s.power);
-      if (hitIdx > s.blockIdx) {
-        const target = seq.blocks[hitIdx];
-        const r = scoreFor(accuracy, s.combo, target.sp);
-        s.blockIdx = hitIdx;
-        s.score += Math.max(1, r.score);
-        s.landingT = 1;
-        s.trail = [];
-        if (r.perfect) {
-          s.combo = r.combo;
-          s.rings.push({ u: target.u, v: target.v, r: 10, life: 1 });
-          s.floatText.push({
-            x: cx, y: cy - 84, text: r.combo > 1 ? `完美 +${Math.min(r.combo * 2, 32)}（${r.combo}连）` : `完美 +${Math.min(r.combo * 2, 32)}`,
-            life: 1.2, color: '#ffe08a', size: 18,
-          });
-          for (let i = 0; i < 14; i++) {
-            s.particles.push({ x: cx + (Math.random() - 0.5) * 34, y: cy + (Math.random() - 0.5) * 14, vx: (Math.random() - 0.5) * 2.6, vy: -Math.random() * 2.6, life: 1, gold: true });
-          }
-          SND_PERFECT();
-        } else {
-          s.combo = 0;
-        }
-        if (target.sp) {
-          s.floatText.push({
-            x: cx, y: cy - 108, text: `+${r.bonus} ${SPECIAL_NAME[target.sp]}`, life: 1.3, color: '#ffd88f', size: 15,
-          });
-          for (let i = 0; i < 16; i++) {
-            s.particles.push({ x: cx + (Math.random() - 0.5) * 38, y: cy + (Math.random() - 0.5) * 16, vx: (Math.random() - 0.5) * 2.8, vy: -Math.random() * 3, life: 1, gold: true });
-          }
-          SND_SPECIAL();
-        }
-        cbRef.current.onScoreChange(s.score);
-        s.camTU = target.u;
-        s.camTV = target.v;
-      } else {
-        s.state = 'dead';
-        s.deadT = 0;
-        s.shakeT = 1;
-        SND_DEAD();
-        window.setTimeout(() => {
-          if (st.current.state === 'dead') {
-            st.current.state = 'over';
-            cbRef.current.onDeath(st.current.score);
-          }
-        }, 950);
-      }
-    };
-
-    const loop = (t: number): void => {
-      const s = st.current;
-      const W = canvas.width / dpr;
-      const H = canvas.height / dpr;
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      // 死亡震屏
-      let shakeX = 0;
-      let shakeY = 0;
-      if (s.shakeT > 0) {
-        s.shakeT = Math.max(0, s.shakeT - 0.035);
-        shakeX = (Math.random() - 0.5) * 14 * s.shakeT;
-        shakeY = (Math.random() - 0.5) * 10 * s.shakeT;
-      }
-      ctx.translate(shakeX, shakeY);
-
-      drawSky(W, H, s.camU, s.camV, t);
-      const cx = W * 0.34;
-      const cy = H * 0.58;
-
-      // 摄像机平滑跟随
-      s.camU += (s.camTU - s.camU) * 0.10;
-      s.camV += (s.camTV - s.camV) * 0.10;
-
-      if (s.state === 'jumping') {
-        s.jumpT += 16.7 / s.jumpDur;
-        if (s.jumpT >= 1) {
-          s.jumpT = 1;
-          s.state = 'idle';
-          s.squash = 0.74;
-          s.landingT = 1;
-        }
-      } else if (s.state === 'charging') {
-        s.power = powerOf(t - s.chargeStart);
-        s.squash = 1 - 0.42 * s.power;
-        s.blockSquash = 1 - 0.16 * s.power;
-      } else if (s.state === 'dead') {
-        s.deadT += 0.028;
-      }
-      s.squash += (1 - s.squash) * 0.16;
-      s.blockSquash += (1 - s.blockSquash) * 0.2;
-      if (s.landingT > 0) s.landingT -= 0.06;
-      const landingBounce = Math.max(0, s.landingT) * 3.2;
-
-      // 可见块（先影子层再块体）
-      const from = Math.max(0, s.blockIdx - 3);
-      const to = Math.min(seq.blocks.length - 1, s.blockIdx + 8);
-      for (let i = from; i <= to; i++) drawBlockShadow(seq.blocks[i], s.camU, s.camV, cx, cy);
-      const curSquash = s.blockSquash;
-      for (let i = from; i <= to; i++) {
-        const sq = i === s.blockIdx ? curSquash - Math.min(0.1, landingBounce * 0.06) : 1;
-        drawBlock(seq.blocks[i], s.camU, s.camV, cx, cy, sq);
-      }
-
-      // 棋子位置/姿态
-      const cur = seq.blocks[Math.min(s.blockIdx, seq.blocks.length - 1)];
-      let pieceU: number;
-      let pieceV: number;
-      let z = 0;
-      let tilt = 0;
-      if (s.state === 'jumping') {
-        const k = s.jumpT;
-        pieceU = s.jumpFrom.u + (s.jumpTo.u - s.jumpFrom.u) * k;
-        pieceV = s.jumpFrom.v + (s.jumpTo.v - s.jumpFrom.v) * k;
-        z = Math.sin(Math.PI * k) * (70 + s.power * 90);
-        tilt = Math.sin(Math.PI * k) * 0.3;
-        // 拖尾
-        s.trail.push({ u: pieceU, v: pieceV, z, life: 1 });
-        if (s.trail.length > 14) s.trail.shift();
-      } else if (s.state === 'dead') {
-        pieceU = s.jumpTo.u;
-        pieceV = s.jumpTo.v;
-        z = Math.max(0, Math.sin(Math.min(1, s.deadT) * Math.PI) * 26);
-        tilt = Math.min(1.6, s.deadT * 3);
-        s.trail = [];
-      } else {
-        pieceU = cur.u;
-        pieceV = cur.v;
-        if (s.state === 'idle') s.trail = [];
-      }
-      for (const tr of s.trail) tr.life -= 0.045;
-
-      // 拖尾（青色渐隐圆点）
-      for (let i = 0; i < s.trail.length; i++) {
-        const tr = s.trail[i];
-        if (tr.life <= 0) continue;
-        const [tx, ty] = proj(tr.u, tr.v, s.camU, s.camV);
-        ctx.globalAlpha = tr.life * 0.35 * (i / s.trail.length);
-        ctx.fillStyle = '#7fe9ff';
-        ctx.beginPath();
-        ctx.arc(cx + tx, cy + ty - tr.z * 0.55, 2.5 + i * 0.16, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.globalAlpha = 1;
-
-      const pieceSquash = Math.max(0.5, s.squash - Math.min(0.16, landingBounce * 0.1));
-      const alpha = s.state === 'dead' ? Math.max(0, 1 - s.deadT * 0.75) : 1;
-      if (alpha > 0.02) drawPiece(pieceU, pieceV, z, pieceSquash, s.camU, s.camV, cx, cy, alpha, tilt);
-
-      // 完美冲击环（金色扩散）
-      s.rings = s.rings.filter((r) => r.life > 0);
-      for (const r of s.rings) {
-        const [rx0, ry0] = proj(r.u, r.v, s.camU, s.camV);
-        ctx.globalAlpha = Math.max(0, r.life) * 0.8;
-        ctx.strokeStyle = '#ffe08a';
-        ctx.lineWidth = 2.5;
-        ctx.beginPath();
-        ctx.ellipse(cx + rx0, cy + ry0, r.r, r.r * ISO_Y, 0, 0, Math.PI * 2);
-        ctx.stroke();
-        r.r += 2.6;
-        r.life -= 0.045;
-      }
-      ctx.globalAlpha = 1;
-
-      // 粒子（金色火花）
-      s.particles = s.particles.filter((p) => p.life > 0);
-      for (const p of s.particles) {
-        p.x += p.vx;
-        p.y += p.vy;
-        p.vy += 0.16;
-        p.life -= 0.028;
-        ctx.globalAlpha = Math.max(0, p.life);
-        ctx.fillStyle = p.gold ? '#ffd257' : '#ffffff';
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, p.gold ? 2.6 : 2.2, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.globalAlpha = 1;
-
-      // 浮字
-      ctx.textAlign = 'center';
-      s.floatText = s.floatText.filter((f) => f.life > 0);
-      for (const f of s.floatText) {
-        ctx.globalAlpha = Math.max(0, Math.min(1, f.life));
-        ctx.font = `bold ${f.size}px system-ui, -apple-system, sans-serif`;
-        ctx.fillStyle = f.color;
-        ctx.fillText(f.text, f.x, f.y);
-        f.y -= 0.8;
-        f.life -= 0.014;
-      }
-      ctx.globalAlpha = 1;
-
-      // HUD：大号发光分数
-      ctx.save();
-      ctx.textAlign = 'center';
-      ctx.shadowColor = 'rgba(255,220,150,0.65)';
-      ctx.shadowBlur = 18;
-      ctx.font = '600 46px system-ui, -apple-system, sans-serif';
-      ctx.fillStyle = 'rgba(255,255,255,0.96)';
-      ctx.fillText(String(s.score), W / 2, H * 0.17);
-      ctx.restore();
-      if (s.combo >= 2 && s.state !== 'dead' && s.state !== 'over') {
-        ctx.font = '500 13px system-ui, sans-serif';
-        ctx.fillStyle = 'rgba(255,224,138,0.95)';
-        ctx.fillText(`连击 ${s.combo} · 中心再跳 +${Math.min((s.combo + 1) * 2, 32)}`, W / 2, H * 0.17 + 24);
-      }
-      // 开场提示（首跳前）
-      if (!s.started && s.state === 'idle') {
-        const pulse = 0.55 + 0.35 * Math.sin(t * 0.004);
-        ctx.globalAlpha = pulse;
-        ctx.font = '500 15px system-ui, -apple-system, sans-serif';
-        ctx.fillStyle = '#fff';
-        ctx.fillText('按住蓄力 · 松手起跳', W / 2, H * 0.72);
-        ctx.globalAlpha = 1;
-      }
-      // 蓄力条（棋子头顶；roundRect 旧内核兜底 fillRect）
-      if (s.state === 'charging') {
-        const pw = 120;
-        const px = cx - pw / 2;
-        const py = cy - 92;
-        const canRound = typeof ctx.roundRect === 'function';
-        ctx.fillStyle = 'rgba(0,0,0,0.35)';
-        ctx.beginPath();
-        if (canRound) ctx.roundRect(px, py, pw, 8, 4); else ctx.rect(px, py, pw, 8);
-        ctx.fill();
-        const g = ctx.createLinearGradient(px, 0, px + pw, 0);
-        g.addColorStop(0, '#7fe9ff');
-        g.addColorStop(1, '#ffd257');
-        ctx.fillStyle = g;
-        ctx.beginPath();
-        if (canRound) ctx.roundRect(px, py, Math.max(4, pw * s.power), 8, 4); else ctx.rect(px, py, Math.max(4, pw * s.power), 8);
-        ctx.fill();
-      }
-
-      // 死亡红晕
-      if (s.state === 'dead' || s.state === 'over') {
-        const vg = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.25, W / 2, H / 2, Math.max(W, H) * 0.7);
-        vg.addColorStop(0, 'rgba(120,20,30,0)');
-        vg.addColorStop(1, `rgba(120,20,30,${Math.min(0.5, s.deadT * 0.5)})`);
-        ctx.fillStyle = vg;
-        ctx.fillRect(0, 0, W, H);
-      }
-
-      raf = requestAnimationFrame(loop);
-    };
-    raf = requestAnimationFrame(loop);
-
-    const onDown = (e: PointerEvent): void => {
-      e.preventDefault();
-      ensureAudio();
-      const s = st.current;
-      if (s.state !== 'idle') return;
-      s.state = 'charging';
-      s.chargeStart = performance.now();
-      s.power = 0;
-    };
-    const onUp = (e: PointerEvent): void => {
-      e.preventDefault();
-      const s = st.current;
-      if (s.state !== 'charging') return;
-      s.started = true;
-      const power = powerOf(performance.now() - s.chargeStart);
-      const from = seq.blocks[Math.min(s.blockIdx, seq.blocks.length - 1)];
-      const target = seq.blocks[Math.min(s.blockIdx + 1, seq.blocks.length - 1)];
-      let du = target.u - from.u;
-      let dv = target.v - from.v;
-      const dist = Math.hypot(du, dv);
-      if (dist > 0.001) { du /= dist; dv /= dist; }
-      const L = power * 300;
-      s.jumpFrom = { u: from.u, v: from.v };
-      s.jumpTo = { u: from.u + du * L, v: from.v + dv * L };
-      s.power = power;
-      s.jumpT = 0;
-      s.jumpDur = 430 + power * 250;
-      s.state = 'jumping';
-      SND_JUMP();
-      window.setTimeout(() => settleLanding(), s.jumpDur + 30);
-    };
-    const onCtx = (e: Event): void => e.preventDefault();
-    wrap.addEventListener('pointerdown', onDown);
-    wrap.addEventListener('pointerup', onUp);
-    wrap.addEventListener('pointercancel', onUp);
-    wrap.addEventListener('contextmenu', onCtx);
-
+        },
+        onDeath: (final) => cbRef.current.onDeath(final),
+        sfx: (name) => {
+          if (name === 'jump') { SND_JUMP(); setStarted(true); }
+          else if (name === 'perfect') SND_PERFECT();
+          else if (name === 'special') SND_SPECIAL();
+          else SND_DEAD();
+        },
+      });
+    } catch {
+      /* WebGL 不可用的极端环境兜底：保持空白面板 */
+    }
     return () => {
-      cancelAnimationFrame(raf);
-      ro.disconnect();
-      wrap.removeEventListener('pointerdown', onDown);
-      wrap.removeEventListener('pointerup', onUp);
-      wrap.removeEventListener('pointercancel', onUp);
-      wrap.removeEventListener('contextmenu', onCtx);
+      window.clearTimeout(popTimer.current);
+      game?.dispose();
     };
   }, [seq]);
 
   return (
-    <div ref={wrapRef} className="relative h-full w-full touch-none select-none overflow-hidden">
-      <canvas ref={canvasRef} className="block h-full w-full" aria-label="跳一跳游戏画面" />
+    <div ref={wrapRef} className="relative h-full w-full select-none overflow-hidden">
+      {/* HUD：左上角当前分（原版口径） */}
+      <div data-testid="jj-score" className="pointer-events-none absolute left-[150px] top-2 z-10 text-[40px] font-black leading-none tabular-nums text-[#3c4048] drop-shadow-[0_1px_0_rgba(255,255,255,0.85)]">
+        {score}
+      </div>
+      {!started && (
+        <div className="pointer-events-none absolute inset-x-0 bottom-[16%] z-10 flex flex-col items-center gap-1.5">
+          <div className="rounded-full bg-white/75 px-4 py-1.5 text-[13px] font-semibold text-[#4a4e57] shadow-sm backdrop-blur">长按蓄力 · 松手起跳</div>
+          <div className="text-[11px] text-[#4a4e57]/70">踩中中心可连击加分 · 特殊方块有惊喜</div>
+        </div>
+      )}
+      {pop && (
+        <div key={pop.id} className="pointer-events-none absolute inset-x-0 top-[30%] z-10 flex justify-center">
+          <div
+            className={`flex flex-col items-center ${pop.tone === 'perfect' ? 'text-[#e2536b]' : 'text-[#c98a2d]'}`}
+            style={{ animation: 'jjPopFloat 1.4s ease-out forwards' }}
+          >
+            <div className="text-[30px] font-black tabular-nums drop-shadow-[0_1px_0_rgba(255,255,255,0.9)]">{pop.main}</div>
+            {pop.sub && <div className="text-[13px] font-bold">{pop.sub}</div>}
+          </div>
+        </div>
+      )}
+      <style>{'@keyframes jjPopFloat { 0% { opacity: 0; transform: translateY(14px) scale(.7); } 18% { opacity: 1; transform: translateY(0) scale(1.06); } 70% { opacity: 1; } 100% { opacity: 0; transform: translateY(-26px) scale(.92); } }'}</style>
     </div>
   );
 }
@@ -1311,7 +675,7 @@ function SoloGame({ onExit, onBest }: { onExit: () => void; onBest: (n: number) 
 
   return (
     <LandscapeStage hint="已切换横屏 · 长按蓄力">
-      <div className="relative h-full w-full bg-[#2b2f55]">
+      <div className="relative h-full w-full bg-[#f4f4f7]">
         {!over && <GameCanvas key={gameKey} seq={seq} onDeath={handleDeath} onScoreChange={() => undefined} />}
         <div className="pointer-events-none absolute left-[54px] top-2.5 flex items-center">
           <button
@@ -1431,7 +795,7 @@ function RoomGame({ room, onExit, onToast }: { room: GameRoomView; onExit: () =>
 
   return (
     <LandscapeStage hint="已切换横屏 · 同序列竞速">
-      <div className="relative h-full w-full bg-[#2b2f55]">
+      <div className="relative h-full w-full bg-[#f4f4f7]">
         {!iDied && !ended && (
           <GameCanvas seq={seq} onDeath={handleDeath} onScoreChange={reportScore} />
         )}

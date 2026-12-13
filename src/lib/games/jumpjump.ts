@@ -1,7 +1,8 @@
 /**
- * 跳一跳引擎（纯 TS）：种子化关卡序列（全员同一序列竞速）+ 跳跃/落点判定数学。
- * 世界坐标：2D 平面 (u,v)，方块为正方形柱体（边长 w、高 h）。
- * 渲染由 App 侧 canvas 等轴测投影完成；本模块只管序列与物理判定。
+ * 跳一跳引擎（纯 TS）：种子化关卡序列（全员同一序列竞速）+ 计分口径。
+ * 世界坐标：2D 平面 (u,v)，方块为正方形柱体（边长 w、高 h），路径严格沿 -u / -v
+ * 两条轴左右交替延伸（微信原版 L 形路线观感）；渲染与跳跃物理由
+ * `jumpjump3d.ts`（移植经典 Three.js 实现）完成，本模块只管序列与计分。
  * v4.9.45 仿微信原版计分：完美中心连击 +2/4/6/8…；特殊方块停靠加分——
  * 音乐盒 +30、便利店 +15、魔方 +10、井盖 +5（落在上面即可，无需中心）。
  */
@@ -45,25 +46,24 @@ export interface JjSequence {
   blocks: JjBlock[];
 }
 
-/** 起始方块在 (0,0)，其后随机方向（±20°..45° 内交替）+ 距离 1.15..2.05 倍 */
+/** 起始方块在 (0,0)，其后沿 -u / -v 两轴左右交替延伸（原版 L 形路线），距离 1.7..2.6 倍边长 */
 export function genSequence(seed: string, count = 500): JjSequence {
   const rnd = mulberry32(hashSeed(seed));
   const blocks: JjBlock[] = [
-    { u: 0, v: 0, w: 118, h: 46, ci: 0 },
+    { u: 0, v: 0, w: 108, h: 40, ci: 0 },
   ];
   let cu = 0;
   let cv = 0;
-  let cw = 118;
-  let sideFlip = rnd() < 0.5 ? 1 : -1;
+  let cw = 108;
+  let axis: 'u' | 'v' = rnd() < 0.5 ? 'u' : 'v';
   let sinceSpecial = 0;
   for (let i = 1; i < count; i++) {
-    // 方向角：在主轴 ±(22°..48°) 内；左右交替更自然
-    sideFlip = rnd() < 0.62 ? -sideFlip : sideFlip;
-    const ang = (0.38 + rnd() * 0.34) * (Math.PI / 4) * sideFlip + (rnd() - 0.5) * 0.12;
-    const dist = (1.15 + rnd() * 0.75) * ((cw + 96) / 2);
+    // 左右交替（88% 严格交替如原版；12% 同侧连跳一次增加节奏变化）
+    if (rnd() < 0.88) axis = axis === 'u' ? 'v' : 'u';
+    const dist = (1.6 + rnd() * 0.85) * cw; // 1.6..2.45 倍边长（满蓄力 MAX_JUMP_DIST≈2.8 倍可覆盖）
     const nw = 78 + Math.floor(rnd() * 42); // 78..119
-    cu += Math.cos(ang) * dist;
-    cv += Math.sin(ang) * dist;
+    if (axis === 'u') cu -= dist;
+    else cv -= dist;
     cw = nw;
     // 特殊方块：间隔 4..9 块随机放一个（权重：井盖 40% / 魔方 27% / 便利店 20% / 音乐盒 13%）
     const blk: JjBlock = { u: cu, v: cv, w: nw, h: 34 + Math.floor(rnd() * 26), ci: i % 6 };
