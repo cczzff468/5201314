@@ -5463,7 +5463,8 @@ export function ChatPage({
                 <div {...bubblePress} className="max-w-[240px]" onClickCapture={(e: React.MouseEvent) => { e.stopPropagation(); onGameCard(m); }}>
                   <div className={`overflow-hidden rounded-2xl bg-gradient-to-br from-[#4E8CF5] to-[#3B6FD4] text-white shadow-sm ${m.role === 'me' ? 'rounded-tr-md' : 'rounded-tl-md'}`}>
                     <div className="flex items-center gap-2.5 px-3 py-3">
-                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/25 text-xl">♠</div>
+                      {/* v4.9.63 游戏图标随卡面：斗地主 ♠ / 跳一跳 ♪（旧版不分游戏一律 ♠） */}
+                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/25 text-xl">{(m.gamecard?.gameKind ?? m.oidGameKind) === 'jumpjump' ? '♪' : '♠'}</div>
                       <div className="min-w-0 flex-1">
                         <div className="text-[14px] font-semibold">{(m.gamecard?.gameKind ?? m.oidGameKind) === 'ddz' ? '斗地主' : '跳一跳'}邀请</div>
                         <div className="truncate text-[11px] text-white/85">

@@ -1,0 +1,324 @@
+/**
+ * v4.9.63 机主令「真实采样音效+BGM：现在是 WebAudio 合成音，可换发牌沙沙、真爆炸、
+ * 胜利号角，加轻快背景音乐（带开关）」：共享游戏音频引擎。
+ *
+ * 纯 WebAudio 实现（无外链音频资源，离线可用）：
+ * - 噪声层：白/粉噪 buffer 一次生成复用 → 滤波+包络塑形，模拟「采样感」实体音——
+ *   发牌沙沙（带通噪声串）、爆炸（低通轰鸣+下潜低频+轰鸣尾）、落地闷响（低频噪+正弦叩）
+ * - 号角层：谐波叠加（锯齿+泛音列）+ 颤音 + 开口亮化 → 铜管胜利号角
+ * - BGM：轻快循环小曲（和弦分解 + 旋律 + 软鼓点），lookahead 调度器 25ms 精度，
+ *   音量 0.055 级别（不压游戏音效）；每游戏独立开关（localStorage 'ddz-bgm'/'jj-bgm'，
+ *   默认开），开关即时生效广播事件。
+ */
+
+// ---------------- AudioContext 单例 ----------------
+let ac: AudioContext | null = null;
+export function gameAudioCtx(): AudioContext | null {
+  try {
+    if (!ac) {
+      const Ctor = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!Ctor) return null;
+      ac = new Ctor();
+    }
+    if (ac.state === 'suspended') void ac.resume();
+    return ac;
+  } catch {
+    return null;
+  }
+}
+
+// ---------------- 噪声 buffer 缓存 ----------------
+let noiseBuf: AudioBuffer | null = null;
+function getNoise(ctx: AudioContext): AudioBuffer {
+  if (noiseBuf && noiseBuf.sampleRate === ctx.sampleRate) return noiseBuf;
+  const len = Math.floor(ctx.sampleRate * 1.2);
+  const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+  const d = buf.getChannelData(0);
+  // 粉噪近似（相邻平滑）：更接近纸牌摩擦/空气声的频谱
+  let last = 0;
+  for (let i = 0; i < len; i++) {
+    const w = Math.random() * 2 - 1;
+    last = (last + w * 0.14) * 0.985;
+    d[i] = w * 0.6 + last * 2.4;
+  }
+  noiseBuf = buf;
+  return buf;
+}
+
+/** 噪声一发（带通滤波 + 指数包络） */
+function noiseBurst(ctx: AudioContext, t0: number, o: {
+  dur: number; gain: number; type?: BiquadFilterType; freq?: number; q?: number;
+  sweepTo?: number; attack?: number;
+}): void {
+  const src = ctx.createBufferSource();
+  src.buffer = getNoise(ctx);
+  src.loop = true;
+  const f = ctx.createBiquadFilter();
+  f.type = o.type ?? 'bandpass';
+  f.frequency.setValueAtTime(o.freq ?? 1200, t0);
+  if (o.sweepTo) f.frequency.exponentialRampToValueAtTime(o.sweepTo, t0 + o.dur);
+  f.Q.value = o.q ?? 0.9;
+  const g = ctx.createGain();
+  const atk = o.attack ?? 0.006;
+  g.gain.setValueAtTime(0.0001, t0);
+  g.gain.exponentialRampToValueAtTime(o.gain, t0 + atk);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + o.dur);
+  src.connect(f); f.connect(g); g.connect(ctx.destination);
+  src.start(t0); src.stop(t0 + o.dur + 0.08);
+}
+
+/** 单音（可选滑音 + 包络） */
+function tone(ctx: AudioContext, t0: number, o: {
+  freq: number; dur: number; gain?: number; type?: OscillatorType;
+  slideTo?: number; attack?: number; vibrato?: number;
+}): void {
+  const osc = ctx.createOscillator();
+  osc.type = o.type ?? 'sine';
+  osc.frequency.setValueAtTime(o.freq, t0);
+  if (o.slideTo) osc.frequency.exponentialRampToValueAtTime(o.slideTo, t0 + o.dur);
+  const g = ctx.createGain();
+  const atk = o.attack ?? 0.012;
+  g.gain.setValueAtTime(0.0001, t0);
+  g.gain.exponentialRampToValueAtTime(o.gain ?? 0.05, t0 + atk);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + o.dur);
+  osc.connect(g); g.connect(ctx.destination);
+  if (o.vibrato) {
+    const lfo = ctx.createOscillator();
+    const lg = ctx.createGain();
+    lfo.frequency.value = 5.5;
+    lg.gain.value = o.vibrato;
+    lfo.connect(lg); lg.connect(osc.frequency);
+    lfo.start(t0); lfo.stop(t0 + o.dur + 0.05);
+  }
+  osc.start(t0); osc.stop(t0 + o.dur + 0.05);
+}
+
+// ---------------- 真实感游戏音效 ----------------
+export interface GameSoundOpts { enabled(): boolean }
+
+/** 发牌沙沙（三连牌擦声——起局/发牌用） */
+export function sndDeal(enabled: () => boolean): void {
+  if (!enabled()) return;
+  const ctx = gameAudioCtx();
+  if (!ctx) return;
+  const t0 = ctx.currentTime;
+  for (let i = 0; i < 3; i++) {
+    noiseBurst(ctx, t0 + i * 0.085, { dur: 0.11, gain: 0.16, freq: 2600 + i * 500, q: 0.7, sweepTo: 1300 + i * 260, attack: 0.012 });
+  }
+  tone(ctx, t0 + 0.02, { freq: 900, slideTo: 500, dur: 0.1, gain: 0.02, type: 'triangle' });
+}
+
+/** 出牌轻擦（出牌/选牌） */
+export function sndCardFlick(enabled: () => boolean): void {
+  if (!enabled()) return;
+  const ctx = gameAudioCtx();
+  if (!ctx) return;
+  const t0 = ctx.currentTime;
+  noiseBurst(ctx, t0, { dur: 0.08, gain: 0.13, freq: 3000, q: 0.6, sweepTo: 1100 });
+  tone(ctx, t0 + 0.015, { freq: 720, slideTo: 420, dur: 0.09, gain: 0.035, type: 'triangle' });
+}
+
+/** 真爆炸（炸弹/王炸）：低频轰鸣 + 下潜 + 噪声冲击 + 轰鸣尾 */
+export function sndExplosion(enabled: () => boolean): void {
+  if (!enabled()) return;
+  const ctx = gameAudioCtx();
+  if (!ctx) return;
+  const t0 = ctx.currentTime;
+  // 冲击波：全频噪声瞬间爆开再收
+  noiseBurst(ctx, t0, { dur: 0.5, gain: 0.34, type: 'lowpass', freq: 3200, sweepTo: 260, q: 0.4, attack: 0.003 });
+  // 低频下潜（sub drop 80→24Hz）
+  tone(ctx, t0, { freq: 82, slideTo: 26, dur: 0.55, gain: 0.22, type: 'sine', attack: 0.004 });
+  // 中低频轰鸣体
+  tone(ctx, t0 + 0.02, { freq: 140, slideTo: 52, dur: 0.42, gain: 0.1, type: 'triangle' });
+  // 碎屑尾响
+  noiseBurst(ctx, t0 + 0.14, { dur: 0.42, gain: 0.1, freq: 900, q: 0.5, sweepTo: 300 });
+}
+
+/** 胜利号角（铜管合成：谐波列 + 颤音 + 亮化）；单声 or 三连号角 */
+export function sndHorn(enabled: () => boolean, fanfare = false): void {
+  if (!enabled()) return;
+  const ctx = gameAudioCtx();
+  if (!ctx) return;
+  const t0 = ctx.currentTime;
+  const horn = (t: number, base: number, dur: number, gain = 0.075): void => {
+    // 铜管 ≈ 锯齿 + 强二次/三次谐波 + 轻颤
+    tone(ctx, t, { freq: base, dur, gain, type: 'sawtooth', vibrato: 3, attack: 0.05 });
+    tone(ctx, t, { freq: base * 2, dur, gain: gain * 0.42, type: 'sawtooth', attack: 0.06 });
+    tone(ctx, t, { freq: base * 3, dur, gain: gain * 0.18, type: 'triangle', attack: 0.07 });
+    tone(ctx, t, { freq: base / 2, dur, gain: gain * 0.3, type: 'sine', attack: 0.05 });
+  };
+  if (fanfare) {
+    // 胜利三连号角：5-so-do 上扬 + 长音解决
+    horn(t0, 392, 0.26);
+    horn(t0 + 0.3, 523.25, 0.26);
+    horn(t0 + 0.6, 659.25, 0.24);
+    horn(t0 + 0.88, 784, 0.85, 0.085);
+    // 收尾小军鼓点
+    noiseBurst(ctx, t0 + 0.88, { dur: 0.16, gain: 0.06, type: 'highpass', freq: 2200 });
+  } else {
+    horn(t0, 523.25, 0.5);
+    horn(t0 + 0.4, 659.25, 0.6);
+  }
+}
+
+/** 惜败（下行小调三音 + 闷鼓收） */
+export function sndDefeat(enabled: () => boolean): void {
+  if (!enabled()) return;
+  const ctx = gameAudioCtx();
+  if (!ctx) return;
+  const t0 = ctx.currentTime;
+  tone(ctx, t0, { freq: 392, dur: 0.22, gain: 0.05, type: 'triangle' });
+  tone(ctx, t0 + 0.22, { freq: 330, dur: 0.22, gain: 0.05, type: 'triangle' });
+  tone(ctx, t0 + 0.44, { freq: 262, dur: 0.5, gain: 0.05, type: 'triangle' });
+  tone(ctx, t0 + 0.44, { freq: 131, dur: 0.5, gain: 0.045, type: 'sine' });
+}
+
+/** 落地闷响（跳一跳落地）：低频叩 + 短噪声垫 */
+export function sndThud(enabled: () => boolean): void {
+  if (!enabled()) return;
+  const ctx = gameAudioCtx();
+  if (!ctx) return;
+  const t0 = ctx.currentTime;
+  tone(ctx, t0, { freq: 170, slideTo: 88, dur: 0.14, gain: 0.09, type: 'sine', attack: 0.004 });
+  noiseBurst(ctx, t0, { dur: 0.09, gain: 0.07, type: 'lowpass', freq: 700, q: 0.6, attack: 0.003 });
+}
+
+/** 起跳嗖声（跳一跳）：短噪声上扫 */
+export function sndWhoosh(enabled: () => boolean): void {
+  if (!enabled()) return;
+  const ctx = gameAudioCtx();
+  if (!ctx) return;
+  const t0 = ctx.currentTime;
+  noiseBurst(ctx, t0, { dur: 0.12, gain: 0.09, freq: 700, q: 0.8, sweepTo: 2600, attack: 0.01 });
+  tone(ctx, t0, { freq: 340, slideTo: 620, dur: 0.1, gain: 0.025, type: 'triangle' });
+}
+
+// ---------------- BGM 引擎（轻快循环小曲 · lookahead 调度） ----------------
+export interface BgmHandle { stop(): void }
+
+/** 音阶（半音）→ 频率 */
+const nf = (semi: number): number => 261.626 * Math.pow(2, semi / 12);
+
+/**
+ * 轻快 BGM：每 8 拍一个循环——
+ * 旋律（八度内五声小跳）+ 低音（根五交替）+ 软踩镲（噪声 hp），三角波主音色。
+ * tempo: 拍速 ms。返回句柄 stop() 清定时器即静。
+ */
+export function startBgm(kind: 'ddz' | 'jj', gain = 0.05): BgmHandle {
+  const ctx = gameAudioCtx();
+  if (!ctx) return { stop(): void {} };
+  // 每 8 拍的旋律/低音（C 大调五声，欢快不闹）
+  const lead = kind === 'ddz'
+    ? [0, 4, 7, 9, 7, 4, 12, 7, 9, 12, 9, 7, 4, 0, 2, 4]
+    : [7, 9, 12, 9, 7, 4, 7, 9, 12, 14, 12, 9, 7, 9, 12, 7];
+  const bass = [-12, -5, -12, -5, -9, -5, -7, -5, -12, -5, -9, -5, -8, -5, -7, -5];
+  const beat = kind === 'ddz' ? 300 : 260; // 斗地主从容 / 跳一跳更轻快
+  let step = 0;
+  let nextT = ctx.currentTime + 0.1;
+  const gNode = ctx.createGain();
+  gNode.gain.value = gain;
+  gNode.connect(ctx.destination);
+  const master = gNode;
+  let stopped = false;
+
+  const sched = (): void => {
+    if (stopped || !ac) return;
+    while (nextT < ac.currentTime + 0.35) {
+      const t = nextT;
+      const s = step % 16;
+      // 旋律音（三角波，软包络）
+      const semi = lead[s];
+      if (semi != null && semi >= 0) {
+        const osc = ac.createOscillator();
+        osc.type = 'triangle';
+        osc.frequency.value = nf(semi) * 2;
+        const g = ac.createGain();
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.exponentialRampToValueAtTime(0.9, t + 0.03);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + beat / 1000 * 0.85);
+        osc.connect(g); g.connect(master);
+        osc.start(t); osc.stop(t + beat / 1000 + 0.05);
+      }
+      // 低音（正弦，根五交替，每 2 步一发）
+      if (s % 2 === 0) {
+        const b = bass[s];
+        const osc = ac.createOscillator();
+        osc.type = 'sine';
+        osc.frequency.value = nf(b);
+        const g = ac.createGain();
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.exponentialRampToValueAtTime(0.8, t + 0.04);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + beat / 1000 * 1.6);
+        osc.connect(g); g.connect(master);
+        osc.start(t); osc.stop(t + beat / 1000 * 2);
+      }
+      // 软踩镲（每 2 步一个轻噪点）
+      if (s % 2 === 1) {
+        const src = ac.createBufferSource();
+        src.buffer = getNoise(ac);
+        src.loop = true;
+        const f = ac.createBiquadFilter();
+        f.type = 'highpass';
+        f.frequency.value = 6500;
+        const g = ac.createGain();
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.exponentialRampToValueAtTime(0.09, t + 0.004);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + 0.06);
+        src.connect(f); f.connect(g); g.connect(master);
+        src.start(t); src.stop(t + 0.1);
+      }
+      step += 1;
+      nextT += beat / 1000;
+    }
+  };
+  sched();
+  const iv = window.setInterval(sched, 120);
+  return {
+    stop(): void {
+      stopped = true;
+      window.clearInterval(iv);
+      try {
+        master.gain.setValueAtTime(master.gain.value, ac?.currentTime ?? 0);
+        master.gain.exponentialRampToValueAtTime(0.0001, (ac?.currentTime ?? 0) + 0.4);
+        window.setTimeout(() => { try { master.disconnect(); } catch { /* 忽略 */ } }, 600);
+      } catch { /* 忽略 */ }
+    },
+  };
+}
+
+// ---------------- 开关存取（localStorage，事件广播） ----------------
+function flag(key: string): { on(): boolean; set(v: boolean): void } {
+  let cache: boolean | null = null;
+  const evName = `${key}-change`;
+  return {
+    on(): boolean {
+      if (cache == null) {
+        try { cache = window.localStorage.getItem(key) !== '0'; } catch { cache = true; }
+      }
+      return cache;
+    },
+    set(v: boolean): void {
+      try { window.localStorage.setItem(key, v ? '1' : '0'); } catch { /* 忽略 */ }
+      cache = v;
+      window.dispatchEvent(new CustomEvent(evName, { detail: v }));
+    },
+  };
+}
+export const ddzBgmFlag = flag('ddz-bgm');
+export const jjBgmFlag = flag('jj-bgm');
+
+/** 游戏内 BGM 绑定助手：App 挂载即按开关起乐，开关翻转/卸载即停 */
+export function bindBgm(kind: 'ddz' | 'jj'): () => void {
+  const f = kind === 'ddz' ? ddzBgmFlag : jjBgmFlag;
+  const evName = (kind === 'ddz' ? 'ddz-bgm' : 'jj-bgm') + '-change';
+  let h: BgmHandle | null = null;
+  const start = (): void => { if (f.on() && !h) h = startBgm(kind); };
+  const stop = (): void => { h?.stop(); h = null; };
+  start();
+  const onChange = (ev: Event): void => {
+    const v = (ev as CustomEvent<boolean>).detail !== false;
+    if (v) start(); else stop();
+  };
+  window.addEventListener(evName, onChange);
+  return () => { window.removeEventListener(evName, onChange); stop(); };
+}

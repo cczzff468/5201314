@@ -23,7 +23,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
-  ChevronLeft, Crown, Plus, Bot, Trophy, Users, Play, LogOut, RefreshCw, Loader2, Swords, Sparkles,
+  ChevronLeft, Crown, Plus, Trophy, Users, Play, LogOut, RefreshCw, Loader2, Swords, Sparkles,
   History, BarChart3, Settings as SettingsIcon, X,
 } from 'lucide-react';
 import { IOSNavBar, IOSScreen } from '@/components/ios/IOSNavBar';
@@ -40,6 +40,8 @@ import { genSequence, scoreFor, type JjSequence } from '@/lib/games/jumpjump';
 import { JumpJump3D, type JjPlayerRender, type Jump3dScoreInfo } from '@/lib/games/jumpjump3d';
 import { gameMemoryWrite } from '@/lib/games/game-ai';
 import { appendLocalGameCard } from '@/lib/games/game-invite';
+// v4.9.63 机主令「真实采样音效 + 轻快背景音乐（带开关）」：共享游戏音频引擎
+import { sndWhoosh, sndThud, bindBgm, jjBgmFlag } from '@/lib/games/game-audio';
 
 type Screen = 'home' | 'lobby' | 'solo' | 'room';
 
@@ -90,11 +92,14 @@ function tone(freqs: number[], dur = 0.16, gain = 0.05, type: OscillatorType = '
     osc.stop(st + dur + 0.05);
   });
 }
+const jjSfxOn = (): boolean => jjSoundEnabled();
+// v4.9.63 机主令「真实采样音效」换装：起跳嗖声（噪声上扫）/落地闷响（低频叩+噪声垫）
+// 走共享 game-audio 噪声层；完美连击/特殊方块/出局保留轻快音程
 const SND_PERFECT = (): void => tone([1318, 1568], 0.15, 0.05);
 const SND_SPECIAL = (): void => tone([784, 1046, 1318], 0.22, 0.05);
-const SND_JUMP = (): void => tone([320, 420], 0.06, 0.02, 'triangle', 0.03);
+const SND_JUMP = (): void => sndWhoosh(jjSfxOn);
 const SND_DEAD = (): void => tone([196, 131, 87], 0.36, 0.07, 'triangle', 0.1);
-const SND_LAND = (): void => tone([240, 180], 0.09, 0.03, 'sine', 0.04);
+const SND_LAND = (): void => sndThud(jjSfxOn);
 
 // ---------------- v4.9.62 音效开关（localStorage 'jj-sound' 默认开；模块级缓存） ----------------
 let jjSoundCache: boolean | null = null;
@@ -170,6 +175,9 @@ export default function JumpJumpApp() {
     const v = Number(localStorage.getItem('jj-best') ?? '0');
     if (Number.isFinite(v)) setBest(v);
   }, []);
+
+  // v4.9.63 机主令「加轻快背景音乐（带开关）」：App 打开即按开关起 BGM，设置可关；离开停止
+  useEffect(() => bindBgm('jj'), []);
 
   // 匹配成功（SSE 'matched' → gameRoom 落地）→ 关等待浮层自动进对局
   useEffect(() => {
@@ -525,13 +533,13 @@ function RoomLobby({ room, onToast, onLeave, setSheet, markExited }: {
                     <AvatarImg src={r.avatar} name={r.name} size={62} shape="circle" noText={r.noText} />
                   </span>
                   <span className="flex max-w-full items-center gap-1">
-                    <span className="max-w-[62px] truncate text-[12px] font-bold text-[#1c3a5c]">{r.name}</span>
-                    {m.kind === 'ai' && <span className="flex shrink-0 items-center rounded-full bg-[#2f6bdf]/12 px-1 py-[1px] text-[8.5px] font-bold text-[#2f6bdf]"><Bot className="h-2.5 w-2.5" />AI</span>}
+                    <span className="max-w-[76px] truncate text-[12px] font-bold text-[#1c3a5c]">{r.name}</span>
+                    {/* v4.9.63 机主令「跳一跳房间界面不用显示ai和联机标签」：AI 徽章删除 */}
                     {room.hostUserId === m.userId && m.kind === 'user' && (
                       <span className="flex shrink-0 items-center rounded-full bg-[#f0b429] px-1 py-[1px] text-[8.5px] font-bold text-[#5b3a06] shadow"><Crown className="h-2 w-2" />房主</span>
                     )}
                   </span>
-                  <span className={`text-[10px] ${INK_FAINT}`}>{m.kind === 'ai' ? '智能棋手' : '已就座'}</span>
+                  <span className={`text-[10px] ${INK_FAINT}`}>已就座</span>
                 </div>
               );
             })}
@@ -627,6 +635,20 @@ function InviteSheet({ room, onClose, onToast }: {
   const addAi = async (c: ContactRecord): Promise<void> => {
     setBusy(true);
     try {
+      // v4.9.63 机主令「我邀请他玩游戏，应该是我发给他卡片，然后他再给我发送一张同意卡片」：
+      // 先以我的口吻落一张由我发出的邀请卡（右侧气泡，点卡片回房间）
+      const meProfile = useOnline.getState().me;
+      const myName = meProfile ? (platformName(meProfile, 'wx') || meProfile.nickname || '我') : '我';
+      const inviteNotes = [
+        `一起玩跳一跳？轮流跳的那种！点下面的卡片进房间~`,
+        `跳一跳房间开好了，就等你入座，点卡片直接进~`,
+        `来比比谁跳得远！点卡片进房间，我先开个头~`,
+      ];
+      appendLocalGameCard('wx', c.id, {
+        gameKind: 'jumpjump', roomId: room.id, roomNo: room.id.slice(-6).toUpperCase(),
+        contactId: c.id, fromName: myName, mine: true, cardType: 'invite',
+        toName: displayNameOf(c), note: inviteNotes[Math.floor(Math.random() * inviteNotes.length)],
+      });
       const r = await onlineApi.gameAddAi(room.id, {
         name: displayNameOf(c), avatar: c.avatar ?? '', localCharId: c.id,
         persona: c.persona, background: c.background, expressStyle: c.expressStyle,
@@ -634,7 +656,7 @@ function InviteSheet({ room, onClose, onToast }: {
         occupation: c.occupation, region: c.region, nickname: c.nickname,
       });
       if (r.room) useOnline.getState().setGameRoom(r.room as GameRoomView);
-      // v4.9.60 机主令「AI 接受也需要发送一张卡片」（对齐斗地主）：AI 入座 → 微信单聊回执卡
+      // v4.9.63 对齐机主令：AI 接受邀请入座 → 由 AI 发一张「同意卡」给我（点卡片回房间大厅）
       const acceptNotes = [
         '来啦来啦！房间我进来了，就等你开局了，点这张卡回房间~',
         '收到！我已经站在起跳格上了，快点开局吧，脚都痒了！',
@@ -643,6 +665,7 @@ function InviteSheet({ room, onClose, onToast }: {
       appendLocalGameCard('wx', c.id, {
         gameKind: 'jumpjump', roomId: room.id, roomNo: room.id.slice(-6).toUpperCase(),
         contactId: c.id, fromName: displayNameOf(c), fromAvatar: c.avatar ?? '',
+        cardType: 'agree', toName: myName,
         note: acceptNotes[Math.floor(Math.random() * acceptNotes.length)],
       });
       onToast(`${displayNameOf(c)} 进房间了`);
@@ -940,10 +963,16 @@ function RoomGame({ room, onExit, onToast, markExited }: { room: GameRoomView; o
   const turnLabel = turnMember ? resolveMember(turnMember).name : '';
   const aiMembers = room.members.filter((m) => m.kind === 'ai' && m.mine);
 
-  /** 我的跳格 / 出局上报（被拒 = 陈旧回合 → 拉权威房态自愈） */
+  /** 我的跳格 / 出局上报（被拒 = 陈旧回合 → 拉权威房态自愈）
+   *  v4.9.63 机主令「我跳过了但是提示还是显示轮到你了」根修：响应体直接带回最新房态
+   *  （服务端已顺手顺延回合）——立即 setGameRoom，回合横幅/计分板不依赖 SSE 回声即时更新 */
   const reportJump = useCallback((hit: boolean, blockIdx: number, score: number) => {
     if (!myMember || !room.id) return;
     void onlineApi.gameJjJump(room.id, myMember.id, hit, blockIdx, score)
+      .then((r) => {
+        const fresh = (r as { room?: GameRoomView } | null)?.room ?? null;
+        if (fresh && fresh.id === room.id) useOnline.getState().setGameRoom(fresh);
+      })
       .catch(() => {
         void onlineApi.game()
           .then((r) => { if (r.room?.id === room.id) useOnline.getState().setGameRoom(r.room); })
@@ -1141,7 +1170,7 @@ function RoomGame({ room, onExit, onToast, markExited }: { room: GameRoomView; o
                     <div className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[12px] font-bold ${i === 0 ? 'bg-gradient-to-b from-[#ffd88f] to-[#f2a65a] text-[#5b2e14]' : 'bg-[#1c3a5c]/10 text-[#3f5a74]'}`}>{i + 1}</div>
                     <AvatarImg src={r.avatar} name={r.name} size={32} shape="circle" noText={r.noText} />
                     <div className={`min-w-0 flex-1 truncate text-[14px] font-medium ${INK}`}>
-                      {r.name}{m.kind === 'ai' && <span className="ml-1 text-[10px] text-[#2f6bdf]">AI</span>}
+                      {r.name}
                     </div>
                     <div className={`text-[17px] font-bold tabular-nums ${INK}`}>{m.score}</div>
                     {i === 0 && <Crown className="h-4 w-4 text-[#d9a13b]" />}
@@ -1309,10 +1338,14 @@ function JjRankPanel({ onClose, onToast }: { onClose: () => void; onToast: (m: s
   );
 }
 
-/** 设置：音效开关 + 玩法说明（音效 localStorage 'jj-sound' 持久） */
+/** 设置：音效 / BGM 开关 + 玩法说明（音效 localStorage 'jj-sound' / BGM 'jj-bgm' 持久） */
 function JjSettingsPanel({ onClose }: { onClose: () => void }) {
   const [sound, setSound] = useState(true);
-  useEffect(() => { setSound(jjSoundEnabled()); }, []);
+  const [bgm, setBgm] = useState(true);
+  useEffect(() => {
+    setSound(jjSoundEnabled());
+    setBgm(jjBgmFlag.on());
+  }, []);
   return (
     <JjPanelShell title="跳一跳设置" onClose={onClose}>
       <button
@@ -1325,10 +1358,27 @@ function JjSettingsPanel({ onClose }: { onClose: () => void }) {
       >
         <span className="min-w-0 flex-1">
           <span className={`block text-[15px] font-bold ${INK}`}>游戏音效</span>
-          <span className={`mt-0.5 block text-[11.5px] font-medium ${INK_FAINT}`}>起跳 / 落地加分 / 出局等提示音</span>
+          <span className={`mt-0.5 block text-[11.5px] font-medium ${INK_FAINT}`}>起跳嗖声 / 落地闷响 / 完美连击等</span>
         </span>
         <span className={`flex h-[26px] w-[44px] shrink-0 items-center rounded-full p-[3px] transition-colors ${sound ? 'bg-[#2f6bdf]' : 'bg-[#1c3a5c]/20'}`}>
           <span className={`h-[20px] w-[20px] rounded-full bg-white shadow transition-transform ${sound ? 'translate-x-[18px]' : ''}`} />
+        </span>
+      </button>
+      {/* v4.9.63 机主令「加轻快背景音乐（带开关）」 */}
+      <button
+        type="button"
+        role="switch"
+        aria-checked={bgm}
+        aria-label="背景音乐"
+        onClick={() => { const v = !bgm; setBgm(v); jjBgmFlag.set(v); }}
+        className={`mt-2.5 flex w-full items-center gap-3 rounded-2xl p-3.5 text-left active:scale-[0.98] ${GLASS} ${GLASS_SHADOW}`}
+      >
+        <span className="min-w-0 flex-1">
+          <span className={`block text-[15px] font-bold ${INK}`}>背景音乐</span>
+          <span className={`mt-0.5 block text-[11.5px] font-medium ${INK_FAINT}`}>轻快小曲循环播放，不压游戏音效</span>
+        </span>
+        <span className={`flex h-[26px] w-[44px] shrink-0 items-center rounded-full p-[3px] transition-colors ${bgm ? 'bg-[#2f6bdf]' : 'bg-[#1c3a5c]/20'}`}>
+          <span className={`h-[20px] w-[20px] rounded-full bg-white shadow transition-transform ${bgm ? 'translate-x-[18px]' : ''}`} />
         </span>
       </button>
       <div className={`mt-4 rounded-2xl p-4 ${GLASS} ${GLASS_SHADOW}`}>

@@ -1,13 +1,12 @@
 'use client';
 
 /**
- * v4.9.62 机主令「把邀请卡片美化一下，看我发给你的」：游戏邀请/同意卡统一换成
- * 微信小程序分享卡样式（对齐截图）——白底圆角卡、头排[游戏图标 + 灰色应用名]、
- * 黑色粗体标题、灰色正文语、蓝色状态行（房间号 · 点击进入）、细分割线、
- * 底部「小程序 · 情侣空间」脚注。发出方一侧的圆角收方（微信卡片语气）。
- *
- * 方向逻辑（机主令）：我邀请 AI/联机好友 → 卡由我发出（fromMe）；AI/好友邀请我 →
- * 由对方发出；同意后各方发一张同意卡（cardType='agree'）。
+ * v4.9.63 机主令「游戏卡片为什么没有变化，把游戏卡片变成我发给你的那样」：
+ * 按截图重做——蓝渐变大卡（#4A7DFA→#3A6CE8）：左上白透图标容器（黑桃/音符）+
+ * 粗体标题（跳一跳邀请/斗地主邀请）+ 副文案（邀请语），白色细分隔线，
+ * 底栏深蓝紫（#5B6CE8）通条白字「点击进入房间」。
+ * 方向逻辑（机主令）：我邀请 → 卡由我发（右侧）；对方邀请我 → 卡由对方发；
+ * 同意后各方发同意卡（cardType='agree'，底栏「点击回到房间」）。
  */
 export interface GameInviteCardVisual {
   gameKind: 'ddz' | 'jumpjump';
@@ -31,43 +30,49 @@ export function GameInviteCardView({
   const isAgree = cardType === 'agree';
   const who = (fromName || '好友').trim() || '好友';
   const to = (toName || '').trim();
-  // 标题：邀请卡——对方发「XX邀请你玩」/ 我发「邀请XX玩」（收不到名字兜「来一局」）；
-  // 同意卡——对方发「XX已加入房间」/ 我发「我已加入房间」
-  const title = isAgree
-    ? (fromMe ? `我已加入${game}房间` : `${who}已加入房间`)
-    : (fromMe ? (to ? `邀请${to}玩${game}` : `来一局${game}`) : `${who}邀请你玩${game}`);
+  // 标题固定「{game}邀请」模板（截图口径）；方向由聊天气泡侧别 + 副行表达：
+  // 我发的邀请卡加副行「邀请XX一起玩」；同意卡的正文语本身就是表态
   return (
     <button
       type="button"
       onClick={onOpen}
-      className="block overflow-hidden rounded-[10px] bg-white text-left shadow-[0_1px_4px_rgba(0,0,0,0.14)] transition-transform active:scale-[0.98] dark:bg-[#2C2C2E]"
-      style={{ width }}
+      className="block overflow-hidden text-left shadow-[0_6px_18px_rgba(58,108,232,0.35)] transition-transform active:scale-[0.98]"
+      style={{
+        width,
+        borderRadius: 18,
+        background: 'linear-gradient(180deg, #4A7DFA 0%, #3A6CE8 100%)',
+      }}
     >
-      {/* 头排：游戏图标 + 灰色应用名 */}
-      <div className="flex items-center gap-2 px-2.5 pt-2.5">
+      {/* 上半区：图标容器 + 标题 + 副文案 */}
+      <div className="flex items-start gap-2.5 px-3 pb-2.5 pt-3">
         <span
-          className="grid h-[34px] w-[34px] shrink-0 place-items-center rounded-[9px] text-[17px] font-black text-white"
-          style={{ background: 'linear-gradient(135deg, #4E8CF5 0%, #3B6FD4 100%)', boxShadow: '0 2px 6px rgba(59,111,212,0.32)' }}
+          className="grid h-[42px] w-[42px] shrink-0 place-items-center rounded-[13px] text-[21px] font-black text-white"
+          style={{ background: 'rgba(255,255,255,0.18)' }}
           aria-hidden
         >
           {gameKind === 'ddz' ? '♠' : '♪'}
         </span>
-        <span className="min-w-0 flex-1 truncate text-[11px] text-neutral-400 dark:text-neutral-500">情侣空间 · {game}</span>
-      </div>
-      {/* 正文：黑粗标题 + 灰色邀请语 + 蓝色状态行 */}
-      <div className="px-2.5 pb-2.5 pt-1.5">
-        <div className="text-[16px] font-bold leading-snug text-neutral-900 dark:text-neutral-100">{title}</div>
-        {note ? <div className="mt-0.5 line-clamp-2 text-[12.5px] leading-[1.45] text-neutral-500 dark:text-neutral-400">{note}</div> : null}
-        <div className="mt-1.5 flex items-center gap-1 truncate text-[12.5px] font-medium text-[#1485EE]">
-          {isAgree ? '已就座 · 点卡片回房间一起玩' : roomNo ? `房间 ${roomNo} · 点卡片直接进房间` : '房间开好了 · 点卡片直接进房间'}
-        </div>
-      </div>
-      {/* 细分割线 + 小程序脚注 */}
-      <div className="mt-auto border-t border-neutral-200/80 px-2.5 py-[7px] dark:border-neutral-700/70">
-        <span className="flex items-center gap-1 text-[10.5px] text-neutral-400 dark:text-neutral-500">
-          <span aria-hidden className="inline-block h-[11px] w-[11px] rounded-[3px] border border-neutral-300 dark:border-neutral-600" />
-          小程序 · 情侣空间
+        <span className="min-w-0 flex-1 pt-[1px]">
+          <span className="block truncate text-[15.5px] font-black leading-snug text-white">{game}邀请</span>
+          {!isAgree && to ? (
+            <span className="mt-[1px] block truncate text-[11.5px] font-semibold text-white/75">邀请{to}一起玩</span>
+          ) : null}
+          {isAgree ? (
+            <span className="mt-[1px] block truncate text-[11.5px] font-semibold text-white/75">
+              {fromMe ? `${to || who}已收到邀请 · 我已加入房间` : `${who}已加入房间`}
+            </span>
+          ) : null}
+          {note ? <span className="mt-[3px] line-clamp-2 text-[12px] leading-[1.4] text-white/90">{note}</span> : null}
         </span>
+      </div>
+      {/* 白色细分隔线 */}
+      <div className="mx-3 h-px" style={{ background: 'rgba(255,255,255,0.25)' }} />
+      {/* 底栏：深蓝紫通条 + 白字入口（截图口径：点击进入房间） */}
+      <div
+        className="flex items-center justify-center py-[9px]"
+        style={{ background: 'linear-gradient(180deg, rgba(91,108,232,0.55) 0%, rgba(71,88,214,0.85) 100%)' }}
+      >
+        <span className="text-[13.5px] font-bold tracking-wide text-white">点击进入房间</span>
       </div>
     </button>
   );
