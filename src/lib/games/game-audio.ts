@@ -193,6 +193,21 @@ export function sndWhoosh(enabled: () => boolean): void {
   tone(ctx, t0, { freq: 340, slideTo: 620, dur: 0.1, gain: 0.025, type: 'triangle' });
 }
 
+// ---------------- v4.9.64 机主令「APK 端起跳/炸弹/胜利加触感」：navigator.vibrate 震动反馈 ----------------
+// 网页/浏览器无此 API 时静默跳过（iOS Safari 不支持，安卓 APK/Chrome 支持）。
+function haptic(pattern: number | number[]): void {
+  try {
+    const nav = typeof navigator !== 'undefined' ? navigator : undefined;
+    if (nav && typeof nav.vibrate === 'function') nav.vibrate(pattern);
+  } catch { /* 忽略 */ }
+}
+/** 起跳轻震（跳一跳松手起跳）：一记短脉冲 */
+export function hapticJump(): void { haptic(14); }
+/** 炸弹重震（斗地主炸弹/王炸落地）：双短一长轰鸣感 */
+export function hapticBomb(): void { haptic([26, 46, 26, 46, 90]); }
+/** 胜利欢庆震（对局获胜/跳一跳夺冠）：轻快三连 + 长收 */
+export function hapticWin(): void { haptic([24, 50, 24, 50, 24, 50, 130]); }
+
 // ---------------- BGM 引擎（轻快循环小曲 · lookahead 调度） ----------------
 export interface BgmHandle { stop(): void }
 

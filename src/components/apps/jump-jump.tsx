@@ -41,7 +41,7 @@ import { JumpJump3D, type JjPlayerRender, type Jump3dScoreInfo } from '@/lib/gam
 import { gameMemoryWrite } from '@/lib/games/game-ai';
 import { appendLocalGameCard } from '@/lib/games/game-invite';
 // v4.9.63 机主令「真实采样音效 + 轻快背景音乐（带开关）」：共享游戏音频引擎
-import { sndWhoosh, sndThud, bindBgm, jjBgmFlag } from '@/lib/games/game-audio';
+import { sndWhoosh, sndThud, bindBgm, jjBgmFlag, hapticJump, hapticWin } from '@/lib/games/game-audio';
 
 type Screen = 'home' | 'lobby' | 'solo' | 'room';
 
@@ -757,7 +757,7 @@ function GameCanvas({
         onScore: (s, info, idx) => cbRef.current.onScore(s, info, idx),
         onDeath: (final) => cbRef.current.onDeath(final),
         sfx: (name) => {
-          if (name === 'jump') { SND_JUMP(); setStarted(true); }
+          if (name === 'jump') { SND_JUMP(); hapticJump(); setStarted(true); }
           else if (name === 'perfect') SND_PERFECT();
           else if (name === 'special') SND_SPECIAL();
           else if (name === 'land') SND_LAND();
@@ -927,8 +927,8 @@ function RoomGame({ room, onExit, onToast, markExited }: { room: GameRoomView; o
   const iDied = myPlayer?.dead ?? false;
   const ended = room.status === 'ended';
 
-  /** 头像/名字跟随全局（v4.9.60 机主令） */
-  const resolveMember = useCallback((m: GameMemberView): { name: string; avatar?: string } => {
+  /** 头像/名字跟随全局（v4.9.60 机主令）；v4.9.64 类型补全：noText=匹配路人 AI 纯色块无字母 */
+  const resolveMember = useCallback((m: GameMemberView): { name: string; avatar?: string; noText?: boolean } => {
     if (m.isMe) {
       return {
         name: platformName(meProfile, 'wx') || meProfile?.nickname || m.name || '我',
@@ -1087,6 +1087,16 @@ function RoomGame({ room, onExit, onToast, markExited }: { room: GameRoomView; o
     return { m, r, p, i };
   });
   const ranking = [...room.members].sort((a, b) => b.score - a.score);
+
+  // v4.9.64 机主令「APK 端起跳/炸弹/胜利加触感」：全员出局结算弹出那一下——
+  // 我是冠军 → 欢庆震动（只震一次，ended 翻真触发）
+  const winBuzzRef = useRef(false);
+  useEffect(() => {
+    if (!ended || winBuzzRef.current) return;
+    winBuzzRef.current = true;
+    if (ranking[0]?.isMe) hapticWin();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ended]);
 
   return (
     <div className="relative h-full w-full">
