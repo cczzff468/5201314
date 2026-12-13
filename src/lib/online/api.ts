@@ -258,6 +258,9 @@ export const onlineApi = {
   gameRestart: (roomId: string) => call<{ room: GameRoomView }>('game', { method: 'POST', body: JSON.stringify({ action: 'restart', roomId }) }),
   gameJumpScore: (roomId: string, score: number) =>
     call<Record<string, never>>('game', { method: 'POST', body: JSON.stringify({ action: 'jumpScore', roomId, score }) }),
+  /** v4.9.60 跳一跳回合制行动上报：跳中(hit=true, blockIdx=落点, score=累计) / 出局(hit=false) */
+  gameJjJump: (roomId: string, memberRowId: string, hit: boolean, blockIdx: number, score: number) =>
+    call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'jjJump', roomId, memberRowId, hit, blockIdx, score }) }),
   gameAiScore: (roomId: string, memberRowId: string, score: number, finished: boolean) =>
     call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'aiScore', roomId, memberRowId, score, finished }) }),
   gameFinishRun: (roomId: string) => call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'finishRun', roomId }) }),

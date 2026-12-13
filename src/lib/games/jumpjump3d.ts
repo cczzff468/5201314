@@ -1,24 +1,21 @@
 /**
- * 跳一跳 3D 渲染 + 跳跃物理引擎（v4.9.58 删除重建；v4.9.59 竖屏化 + 美化）。
+ * 跳一跳 3D 渲染 + 跳跃物理引擎（v4.9.58 移植重建；v4.9.59 竖屏化；v4.9.60 回合制多人）。
  *
- * v4.9.59 机主令「跳一跳再美化一下，不用自动横向了，要竖向就好了」：
- * - 竖屏化：视锥缩放自适应（calcFr）——窄竖屏自动拉远到横向恒可视 ~9.5 世界单位
- *   （当前块→下一块满跨 ≈8.5 + 余量），块面约占屏宽 28%（微信原版竖屏观感）；
- *   宽横屏（桌面）维持经典 80。构图微沉 camBias：竖屏天空留白在上、棋局居中偏下。
- * - 美化：透明画布叠容器渐变天空；清淡糖果色方块（顶面提亮/侧影压暗三段面色）；
- *   高空柔云三朵随相机漂；投影 2048 柔边。
+ * v4.9.60 机主令「多人一起玩跳一跳就是格子上面显示两个人的人物…他跳完一格我跳，
+ * 他死了我继续跳…两个人都死了就结束了（三人四人同理）」：
+ * - 回合制多人：2~4 枚棋子同屏站在各自格子上，带名字牌；只有「当前回合」的棋子
+ *   会响应长按蓄力（其余全部静止观看）；远端玩家跳格由 syncPlayers 广播驱动——
+ *   块号前进 → 抛物线补间跳跃动画，出局 → 四向跌倒动画；相机跟随当前行动棋子。
+ * - 出局容差根修（机主令「明明感觉能不失败，但他失败了」）：棋子底座视觉半径 0.5
+ *   而旧判定半径仅 0.25——视觉上身体还压着方块却判死。JUMPER_HALF 放宽至 0.4、
+ *   落点再送 EDGE_GRACE=4(u) 容差，站在视觉安全区内一律算踩中。
+ * - 配色换蓝灰白（机主令「跳一跳游戏风格变成蓝灰白」）：天空/方块/棋子全部
+ *   蓝灰白系，棋子四人四色可辨（海军蓝/珊瑚/青绿/琥珀）。
  *
- * 移植自 GitHub 经典开源实现 xmoyKing/jump ——《低配版"跳一跳"，基于 Three.js》
- * （原作者 Jesse Luo / xmoyKing；即被广泛传抄的网页经典版跳一跳）核心玩法机：
- * - 正交等距视角（相机 (60,60,60) 斜俯视），方块浮于浅色天地；
- * - 棋子小人：锥台身 + 圆头（微信原版同款造型），长按蓄力压缩、松手抛物线起跳；
- * - 轴向落点判定：踩中下一块中心 → 得分；踩边/踩空 → 四向跌倒动画；
- * - 相机缓动跟随「当前块与下一块的中点」，灯光投影跟随。
- *
- * 本项目适配：方块序列来自 `jumpjump.ts`（种子化，联机同序列竞速），
- * 计分口径沿用 scoreFor（微信原版：+1 / 完美连击 +2/4/6/8… / 特殊方块加分），
- * 特殊方块（音乐盒/便利店/魔方/井盖）以 3D 造型重绘（六面色魔方、圆柱井盖等）。
- * 帧率无关化：经典版按 60fps 帧步进，这里统一乘 dt 归一系数 nd。
+ * 血统：移植 GitHub 经典开源 xmoyKing/jump（原作者 Jesse Luo）核心玩法机——
+ * 正交等距视角、锥台身 + 圆头棋子、长按蓄力压缩、松手抛物线、轴向落点判定。
+ * 本项目适配：方块序列来自 jumpjump.ts（种子化联机同序列），计分沿用 scoreFor。
+ * 帧率无关化：经典版 60fps 帧步进统一乘 dt 归一系数 nd。
  */
 import * as THREE from 'three';
 import { scoreFor, SPECIAL_NAME, type JjSequence } from './jumpjump';
@@ -27,8 +24,12 @@ import { scoreFor, SPECIAL_NAME, type JjSequence } from './jumpjump';
 const S = 40;
 /** 视锥缩放上限（经典版横屏同参 80）；窄屏按 calcFr 自适应拉远 */
 const FR_MAX = 80;
-/** 棋子底半径（世界单位）：踩边判定用 */
-const JUMPER_HALF = 0.25;
+/** v4.9.60 误判失败根修：棋子碰撞判定半径（旧 0.25 < 视觉底座半径 0.5 → 视觉安全却判死） */
+const JUMPER_HALF = 0.4;
+/** v4.9.60 成功容差放宽（u 单位）：踩中判定 = 距块中心 < half + EDGE_GRACE */
+const EDGE_GRACE = 4;
+/** 多人棋子配色（蓝灰白基调下的可辨四色：我=海军蓝，依次珊瑚/青绿/琥珀） */
+const PIECE_COLORS = [0x27405e, 0xc9564f, 0x3f9e7a, 0xd9a13b];
 
 /** 一次得分事件明细（HUD 弹字用） */
 export interface Jump3dScoreInfo {
@@ -39,16 +40,57 @@ export interface Jump3dScoreInfo {
   specialName?: string;
 }
 
+/** 回合同步的玩家渲染态（服务端 jj.players 广播；score 为服务端累计分——续局/重进时棋子分从这初始化） */
+export interface JjPlayerRender {
+  id: string;
+  name: string;
+  blockIdx: number;
+  dead: boolean;
+  score?: number;
+}
+
 export interface Jump3dCallbacks {
-  onScore: (score: number, info: Jump3dScoreInfo) => void;
+  /** 本地棋子踩中下一格（score 为该玩家累计分；blockIdx 为落点块号） */
+  onScore: (score: number, info: Jump3dScoreInfo, blockIdx: number) => void;
+  /** 本地棋子死亡（finalScore 为该玩家累计分定格） */
   onDeath: (finalScore: number) => void;
   sfx: (name: 'jump' | 'perfect' | 'special' | 'dead') => void;
 }
 
+export interface Jump3dOptions {
+  /** 初始在场玩家（单人 = 一个；多人 = 服务端 jj.players） */
+  players: JjPlayerRender[];
+  /** 当前回合玩家 id（行动位——只有 TA 响应输入） */
+  activeId: string;
+  /** 本地玩家 id（输入闸门：activeId === localId 才蓄力） */
+  localId: string;
+}
+
+/** 单枚棋子（多人同屏）：锥台身 + 圆头 + 名字牌 + 补间动画槽 */
+interface Piece {
+  id: string;
+  name: string;
+  blockIdx: number;
+  dead: boolean;
+  score: number;
+  combo: number;
+  color: number;
+  group: THREE.Group;
+  body: THREE.Mesh;
+  head: THREE.Mesh;
+  label: THREE.Sprite;
+  labelTex: THREE.CanvasTexture;
+  /** 非行动位的补间动画（跳格 / 出局跌倒） */
+  anim:
+    | null
+    | { kind: 'hop'; t: number; dur: number; from: THREE.Vector3; to: THREE.Vector3; peak: number; fromBlock: number; toBlock: number }
+    | { kind: 'fall'; t: number; dur: number; rotAxis: 'x' | 'z'; rotSign: number; rotCap: number; y0: number; yEnd: number };
+}
+
 type Phase = 'idle' | 'charging' | 'flying' | 'falling' | 'dead';
 
-/** 柔和糖果色板（v4.9.59 美化：粉笔灰 → 清淡奶油/蜜桃/薄荷…，顶面统一再提亮） */
-const PASTEL = [0xf4e0bd, 0xefd7e8, 0xd7ecdc, 0xe2e1f4, 0xf6dcd2, 0xd9e8f0];
+/** 蓝灰白色板（v4.9.60 机主令「跳一跳变成蓝灰白风格」）：雾蓝/雾灰/云白三段面色 */
+const PASTEL = [0xdfe9f2, 0xd2e0ec, 0xc8d8e6, 0xe6eef5, 0xcddde9, 0xd6e4f0];
 
 export class JumpJump3D {
   private container: HTMLElement;
@@ -60,28 +102,35 @@ export class JumpJump3D {
   private dirLight: THREE.DirectionalLight;
 
   private meshByIndex = new Map<number, THREE.Group>();
-  private blockIdx = 0;
-  private score = 0;
-  private combo = 0;
+  /** v4.9.60 多人棋子表 */
+  private pieces = new Map<string, Piece>();
+  private activeId: string | null = null;
+  private localId: string;
+
+  /** 本地行动位的蓄力/飞行状态（同屏同一时刻只有一枚棋子在飞） */
   private phase: Phase = 'idle';
 
-  /** v4.9.59 竖屏自适应视锥缩放（窄屏拉远，宽屏经典 80）与构图微沉量 */
+  // v4.9.59 竖屏自适应视锥缩放（窄屏拉远，宽屏经典 80）与构图微沉量
   private fr = FR_MAX;
   private camBias = 0;
   /** v4.9.59 美化：高空柔云（跟随相机构图，随时间缓漂） */
   private clouds: THREE.Group | null = null;
   private cloudTex: THREE.CanvasTexture | null = null;
 
-  private jumper = new THREE.Group();
-  private jumperBody!: THREE.Mesh;
-  private jumperHead!: THREE.Mesh;
+  /** v4.9.60 当前回合光环（压在行动棋子格面上，脉动提示） */
+  private ring: THREE.Mesh | null = null;
 
   /** 蓄力/飞行速度（经典版每帧常量，乘 nd 帧率归一） */
   private xSpeed = 0;
   private ySpeed = 0;
+  /** v4.9.60 回合锁：本地棋子跳完一格后，等服务端广播回合切走才重新解锁输入
+   *  （防止上报往返间隙里又蓄力多跳一格 → 服务端判「还没轮到」→ 视觉回跳）；
+   *  上报丢失时 8s 超时自解锁（配合上层轮询拉回权威态自愈） */
+  private turnLock = false;
+  private turnLockAt = 0;
   /** 当前跳沿哪条轴（'u' → three.x，'v' → three.z） */
   private jumpAxis: 'u' | 'v' = 'u';
-  /** 跌倒动画参数 */
+  /** 本地行动棋子跌倒动画参数 */
   private fall = { rotAxis: 'x' as 'x' | 'z', rotSign: 1, rotCap: Math.PI / 2, yEnd: -7, spinning: true };
   private camTarget = new THREE.Vector3();
   private camNext = new THREE.Vector3();
@@ -91,17 +140,18 @@ export class JumpJump3D {
   private ro: ResizeObserver;
   private disposed = false;
 
-  constructor(container: HTMLElement, seq: JjSequence, cb: Jump3dCallbacks) {
+  constructor(container: HTMLElement, seq: JjSequence, cb: Jump3dCallbacks, opts: Jump3dOptions) {
     this.container = container;
     this.seq = seq;
     this.cb = cb;
+    this.localId = opts.localId;
 
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    this.renderer.setClearColor(0x000000, 0); // 透明画布：天空渐变由容器 CSS 提供（v4.9.59）
+    this.renderer.setClearColor(0x000000, 0); // 透明画布：天空渐变由容器 CSS 提供
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFShadowMap; // r186 已移除 PCFSoft（控制台警告）
-    this.renderer.shadowMap.radius = 3; // PCF 柔边（v4.9.59）
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    // 注：r186 起 WebGLShadowMap.radius 已移除——柔边靠 PCFShadowMap 自身
     this.renderer.domElement.style.position = 'absolute';
     this.renderer.domElement.style.inset = '0';
     this.renderer.domElement.style.width = '100%';
@@ -127,17 +177,22 @@ export class JumpJump3D {
     this.scene.add(this.dirLight);
     this.scene.add(this.dirLight.target);
 
-    // 初始块窗口：0..2（当前/下一/再下一）
-    for (let i = 0; i <= 2 && i < seq.blocks.length; i++) this.ensureMesh(i);
-
-    this.createJumper();
     this.createClouds();
-    this.placeJumperOn(0);
+    this.createRing();
 
-    const b0 = seq.blocks[0];
-    const b1 = seq.blocks[Math.min(1, seq.blocks.length - 1)];
+    // v4.9.60：全部在场棋子入场就位（各自站在自己的格子上；颜色按座位序稳定分配）
+    opts.players.forEach((p, i) => this.createPiece(p, i));
+    this.activeId = opts.activeId;
+    const ap = this.activePiece();
+    if (ap) this.placePieceOn(ap, ap.blockIdx);
+
+    // 初始相机：跟随当前行动棋子的窗口（0..2 块）
+    const anchor = ap ?? this.pieces.values().next().value as Piece | undefined;
+    const b0 = this.seq.blocks[anchor ? anchor.blockIdx : 0];
+    const b1 = this.seq.blocks[Math.min((anchor ? anchor.blockIdx : 0) + 1, this.seq.blocks.length - 1)];
     this.camTarget.set((b0.u + b1.u) / 2 / S, 0, (b0.v + b1.v) / 2 / S);
     this.camNext.copy(this.camTarget);
+    this.ensureAroundAll();
     this.applyCamera();
 
     // 输入：画布长按/松手（竖屏直接命中，无需 transform 映射）+ 桌面空格键
@@ -175,14 +230,14 @@ export class JumpJump3D {
       if (Array.isArray(mat)) mat.forEach((x) => x.dispose());
       else if (mat) mat.dispose();
     });
+    for (const p of this.pieces.values()) p.labelTex.dispose();
     this.renderer.dispose();
     this.cloudTex?.dispose();
     el.remove();
   }
 
   // ---------------- 视锥自适应（v4.9.59 竖屏化） ----------------
-  /** 横向恒可视 ~9.5 世界单位（当前→下一块满跨 ≈8.5 + 余量）：窄竖屏（w≈390 → fr≈41）
-   *  块面约占屏宽 28%（微信原版竖屏观感）；宽横屏（桌面）维持经典 80。 */
+  /** 横向恒可视 ~9.5 世界单位：窄竖屏（w≈390 → fr≈41）块面约占屏宽 28%；宽横屏维持经典 80 */
   private calcFr(w: number): number {
     return Math.min(FR_MAX, Math.max(40, w / 9.5));
   }
@@ -207,18 +262,137 @@ export class JumpJump3D {
   private onDown = (): void => this.startCharge();
   private onUp = (): void => this.release();
 
+  /** 是否轮到本地棋子行动（输入闸门——观战位不蓄力；跳完一格后锁到服务端确认回合切走） */
+  private inputMine(): boolean {
+    return this.activeId !== null && this.activeId === this.localId && !this.turnLock;
+  }
+
   private startCharge(): void {
-    if (this.phase !== 'idle') return;
+    if (this.phase !== 'idle' || !this.inputMine()) return;
     this.phase = 'charging';
   }
 
   private release(): void {
     if (this.phase !== 'charging') return;
+    const ap = this.activePiece();
+    if (!ap) { this.phase = 'idle'; return; }
     this.phase = 'flying';
     this.cb.sfx('jump');
-    const cur = this.seq.blocks[this.blockIdx];
-    const next = this.seq.blocks[this.blockIdx + 1];
+    const cur = this.seq.blocks[ap.blockIdx];
+    const next = this.seq.blocks[ap.blockIdx + 1];
     if (next) this.jumpAxis = Math.abs(next.u - cur.u) > Math.abs(next.v - cur.v) ? 'u' : 'v';
+  }
+
+  // ---------------- v4.9.60 回合同步（服务端 jj 状态广播 → 棋子动画） ----------------
+  /** 服务端权威态同步：新人入场 / 他人跳格补间 / 出局跌倒 / 回合切换 */
+  syncPlayers(list: JjPlayerRender[], activeId: string): void {
+    if (this.disposed) return;
+    const seen = new Set<string>();
+    // 颜色按座位序稳定分配（list 服务端按 seat 排序下发 → 所有客户端同色）
+    list.forEach((p, i) => {
+      seen.add(p.id);
+      let piece = this.pieces.get(p.id);
+      if (!piece) {
+        piece = this.createPiece(p, i);
+        this.placePieceOn(piece, p.blockIdx);
+      }
+      if (p.name && p.name !== piece.name) {
+        piece.name = p.name;
+        this.redrawLabel(piece);
+      }
+      // 服务端累计分同步（重进房/续局时棋子分从权威值初始化）
+      if (typeof p.score === 'number') piece.score = p.score;
+      // 出局（远端死亡广播 → 跌倒动画；本地棋子已自行播放过 → 只标记）
+      if (p.dead && !piece.dead) {
+        piece.dead = true;
+        piece.combo = 0;
+        if (!(p.id === this.localId && (this.phase === 'falling' || this.phase === 'dead'))) {
+          this.startFallAnim(piece);
+        }
+      }
+      // 块号前进（远端跳格 → 抛物线补间；本地刚跳完的这格已就位 → 幂等跳过）
+      if (!p.dead && p.blockIdx > piece.blockIdx && !piece.anim) {
+        this.startHopAnim(piece, piece.blockIdx, p.blockIdx);
+      } else if (p.blockIdx < piece.blockIdx) {
+        // 重开复位 / 服务端权威回退（被拒上报后拉回）：直接瞬移
+        piece.blockIdx = p.blockIdx;
+        this.placePieceOn(piece, p.blockIdx);
+        piece.dead = p.dead;
+        piece.anim = null;
+        piece.group.rotation.set(0, 0, 0);
+        piece.body.scale.y = 1;
+        piece.head.position.y = 0;
+        if (p.id === this.localId && p.dead) this.phase = 'dead';
+      }
+    });
+    // 退场清理（离房成员）
+    for (const [id, piece] of [...this.pieces]) {
+      if (!seen.has(id)) {
+        this.scene.remove(piece.group);
+        piece.labelTex.dispose();
+        this.pieces.delete(id);
+      }
+    }
+    // 回合切换：冻结旧行动位（吸附回自己格子），启用新行动位 + 解开回合锁
+    if (activeId && activeId !== this.activeId && this.pieces.has(activeId)) {
+      const old = this.activePiece();
+      if (old && !old.dead) {
+        // 本地行动位被切走时才需要吸附（飞到一半被切理论不存在，防御性复位）
+        this.placePieceOn(old, old.blockIdx);
+        old.group.rotation.set(0, 0, 0);
+      }
+      this.phase = 'idle';
+      this.xSpeed = 0;
+      this.ySpeed = 0;
+      this.turnLock = false;
+      this.activeId = activeId;
+      const ap = this.activePiece();
+      if (ap && !ap.dead) this.placePieceOn(ap, ap.blockIdx);
+      this.retargetCamera();
+      this.ensureAroundAll();
+    }
+    this.trimMeshes();
+    this.ensureAroundAll();
+  }
+
+  /** 当前行动棋子 */
+  private activePiece(): Piece | null {
+    return this.activeId ? this.pieces.get(this.activeId) ?? null : null;
+  }
+
+  /** 远端棋子跳格补间：块心 → 块心抛物线（dur 秒，峰高按块距缩放） */
+  private startHopAnim(piece: Piece, fromBlock: number, toBlock: number): void {
+    const a = this.seq.blocks[fromBlock];
+    const b = this.seq.blocks[Math.min(toBlock, this.seq.blocks.length - 1)];
+    if (!a || !b || piece.dead) return;
+    piece.anim = {
+      kind: 'hop', t: 0, dur: 0.62,
+      from: new THREE.Vector3(a.u / S, a.h / S, a.v / S),
+      to: new THREE.Vector3(b.u / S, b.h / S, b.v / S),
+      peak: 1.1 + Math.min(1.2, Math.hypot(b.u - a.u, b.v - a.v) / S * 0.22),
+      fromBlock, toBlock,
+    };
+    piece.blockIdx = toBlock;
+  }
+
+  /** 远端棋子出局：四向跌倒（沿它最近一次跳跃轴翻倒） */
+  private startFallAnim(piece: Piece): void {
+    const b = this.seq.blocks[Math.max(0, piece.blockIdx)];
+    const prev = this.seq.blocks[Math.max(0, piece.blockIdx - 1)];
+    let rotAxis: 'x' | 'z' = 'z';
+    let rotSign = 1;
+    if (prev && b) {
+      const alongU = Math.abs(b.u - prev.u) > Math.abs(b.v - prev.v);
+      rotAxis = alongU ? 'z' : 'x';
+      rotSign = alongU ? (b.u < prev.u ? 1 : -1) : (b.v < prev.v ? -1 : 1);
+    }
+    const y0 = piece.group.position.y;
+    piece.anim = {
+      kind: 'fall', t: 0, dur: 1.0,
+      rotAxis, rotSign, rotCap: Math.PI / 2, y0,
+      yEnd: (b ? b.h / S : 0) - 8,
+    };
+    this.cb.sfx('dead');
   }
 
   // ---------------- 主循环 ----------------
@@ -226,52 +400,78 @@ export class JumpJump3D {
     if (this.disposed) return;
     const nd = Math.min(3, Math.max(0.2, (t - this.lastT) / 16.667));
     this.lastT = t;
-    const body = this.jumperBody;
+    const ap = this.activePiece();
+    const apGroup = ap?.group;
+    const body = ap?.body;
 
-    if (this.phase === 'charging') {
-      // 经典版蓄力：身压缩（0.5 封顶）+ 头下移 + 双速累计（压缩率略提至 0.012/帧便观感更明显，动力学不变）
+    if (this.phase === 'charging' && apGroup && body) {
+      // 经典版蓄力：身压缩（0.5 封顶）+ 头下移 + 双速累计
       if (body.scale.y > 0.5) {
         body.scale.y = Math.max(0.5, body.scale.y - 0.012 * nd);
-        this.jumperHead.position.y -= 0.024 * nd;
+        ap.head.position.y -= 0.024 * nd;
         this.xSpeed += 0.004 * nd;
         this.ySpeed += 0.008 * nd;
       }
-    } else if (this.phase === 'flying') {
+    } else if (this.phase === 'flying' && apGroup && ap) {
       // 抛物线：沿轴向位移 + y 先升后降，身恢复
-      if (this.jumpAxis === 'u') this.jumper.position.x -= this.xSpeed * nd;
-      else this.jumper.position.z -= this.xSpeed * nd;
-      this.jumper.position.y += this.ySpeed * nd;
+      if (this.jumpAxis === 'u') apGroup.position.x -= this.xSpeed * nd;
+      else apGroup.position.z -= this.xSpeed * nd;
+      apGroup.position.y += this.ySpeed * nd;
       this.ySpeed -= 0.01 * nd;
-      if (body.scale.y < 1) {
+      if (body && body.scale.y < 1) {
         body.scale.y = Math.min(1, body.scale.y + 0.02 * nd);
-        this.jumperHead.position.y += 0.02 * nd;
+        ap.head.position.y += 0.02 * nd;
       }
       // 下降段触到支撑面 → 结算
       if (this.ySpeed <= 0) {
-        const supportTop = this.supportTop();
-        if (supportTop !== null && this.jumper.position.y <= supportTop) this.settle();
-        else if (supportTop === null && this.jumper.position.y < this.standTop() - 4.5) this.beginFall('none');
+        const supportTop = this.supportTop(apGroup);
+        if (supportTop !== null && apGroup.position.y <= supportTop) this.settle(ap);
+        else if (supportTop === null && apGroup.position.y < this.standTop(ap) - 4.5) this.beginFall(ap, 'none');
       }
-    } else if (this.phase === 'falling') {
+    } else if (this.phase === 'falling' && apGroup && ap) {
       // 跌倒：旋转到 ±90° 后直落到画外
       if (this.fall.spinning) {
-        this.jumper.rotation[this.fall.rotAxis] += this.fall.rotSign * 0.09 * nd;
-        if (Math.abs(this.jumper.rotation[this.fall.rotAxis]) >= this.fall.rotCap) this.fall.spinning = false;
+        apGroup.rotation[this.fall.rotAxis] += this.fall.rotSign * 0.09 * nd;
+        if (Math.abs(apGroup.rotation[this.fall.rotAxis]) >= this.fall.rotCap) this.fall.spinning = false;
       }
-      this.jumper.position.y -= 0.18 * nd;
-      if (this.jumper.position.y <= this.fall.yEnd) {
+      apGroup.position.y -= 0.18 * nd;
+      if (apGroup.position.y <= this.fall.yEnd) {
         this.phase = 'dead';
         this.cb.sfx('dead');
-        this.cb.onDeath(this.score);
+        this.cb.onDeath(ap.score);
       }
     }
 
-    // 相机缓动（经典版：当前 → 下一块中点，0.1/帧）
+    // v4.9.60 回合锁超时自解锁：上报广播丢失时不至于卡死输入（上层轮询会拉回权威态）
+    if (this.turnLock && t - this.turnLockAt > 8000) this.turnLock = false;
+
+    // v4.9.60 非行动棋子补间（远端跳格 / 出局跌倒）
+    for (const p of this.pieces.values()) {
+      if (!p.anim) continue;
+      if (p.id === this.activeId && this.phase !== 'idle') continue; // 行动位自身动画由物理驱动
+      p.anim.t += (16.667 * nd) / 1000;
+      const k = Math.min(1, p.anim.t / p.anim.dur);
+      if (p.anim.kind === 'hop') {
+        const e = k * (2 - k); // easeOut
+        p.group.position.lerpVectors(p.anim.from, p.anim.to, e);
+        p.group.position.y += Math.sin(Math.PI * k) * p.anim.peak;
+        p.group.rotation.set(0, 0, 0);
+        if (k >= 1) { p.anim = null; this.ensureMeshesFor(p.blockIdx); }
+      } else {
+        // fall
+        p.group.rotation[p.anim.rotAxis] += p.anim.rotSign * 0.09 * nd;
+        p.group.position.y = p.anim.y0 - (p.anim.y0 - p.anim.yEnd) * (k * k);
+        if (k >= 1) p.anim = null;
+      }
+    }
+
+    // 相机缓动（经典版：行动棋子当前 → 下一块中点，0.1/帧）
     if (this.camTarget.distanceTo(this.camNext) > 0.01) {
       this.camTarget.lerp(this.camNext, Math.min(1, 0.08 * nd));
       this.applyCamera();
     }
-    this.dirLight.target.position.copy(this.jumper.position);
+    const anchorPos = ap && !ap.dead ? ap.group.position : null;
+    if (anchorPos) this.dirLight.target.position.copy(anchorPos);
 
     // v4.9.59 美化：高空柔云缓漂（围绕相机构图中心横向游荡）
     if (this.clouds) {
@@ -282,19 +482,34 @@ export class JumpJump3D {
       });
     }
 
+    // v4.9.60 回合光环：压在行动棋子格面上，脉动提示「该 TA 跳了」
+    if (this.ring) {
+      const ringTarget = ap && !ap.dead ? this.seq.blocks[ap.blockIdx] : null;
+      if (ringTarget) {
+        this.ring.visible = true;
+        this.ring.position.set(ringTarget.u / S, ringTarget.h / S + 0.03, ringTarget.v / S);
+        const mat = this.ring.material as THREE.MeshBasicMaterial;
+        mat.opacity = 0.35 + Math.abs(Math.sin(t / 380)) * 0.35;
+      } else {
+        this.ring.visible = false;
+      }
+    }
+
     this.renderer.render(this.scene, this.camera);
     this.raf = requestAnimationFrame(this.loop);
   };
 
   // ---------------- 落点结算 ----------------
-  /** 下降段脚下的支撑面高度（当前块或下一块；不在任何块上 → null） */
-  private supportTop(): number | null {
-    const cur = this.seq.blocks[this.blockIdx];
-    const next = this.seq.blocks[this.blockIdx + 1];
+  /** 下降段棋子脚下的支撑面高度（当前块或下一块；不在任何块上 → null） */
+  private supportTop(g: THREE.Group): number | null {
+    const ap = this.activePiece();
+    if (!ap) return null;
+    const cur = this.seq.blocks[ap.blockIdx];
+    const next = this.seq.blocks[ap.blockIdx + 1];
     for (const b of [cur, next]) {
       if (!b) continue;
-      if (Math.abs(this.jumper.position.x * S - b.u) <= b.w / 2 + JUMPER_HALF * S
-        && Math.abs(this.jumper.position.z * S - b.v) <= b.w / 2 + JUMPER_HALF * S) {
+      if (Math.abs(g.position.x * S - b.u) <= b.w / 2 + JUMPER_HALF * S
+        && Math.abs(g.position.z * S - b.v) <= b.w / 2 + JUMPER_HALF * S) {
         return b.h / S;
       }
     }
@@ -302,75 +517,81 @@ export class JumpJump3D {
   }
 
   /** 当前站立块顶面高度 */
-  private standTop(): number {
-    return this.seq.blocks[this.blockIdx].h / S;
+  private standTop(ap: Piece): number {
+    return (this.seq.blocks[ap.blockIdx]?.h ?? 0) / S;
   }
 
-  private settle(): void {
-    const cur = this.seq.blocks[this.blockIdx];
-    const next = this.seq.blocks[this.blockIdx + 1];
+  private settle(ap: Piece): void {
+    const g = ap.group;
+    const cur = this.seq.blocks[ap.blockIdx];
+    const next = this.seq.blocks[ap.blockIdx + 1];
     if (!next) {
       this.phase = 'idle';
       return;
     }
     const axis = this.jumpAxis;
-    const pos = axis === 'u' ? this.jumper.position.x * S : this.jumper.position.z * S;
+    const pos = axis === 'u' ? g.position.x * S : g.position.z * S;
     const curPos = axis === 'u' ? cur.u : cur.v;
     const nextPos = axis === 'u' ? next.u : next.v;
     const dCur = Math.abs(pos - curPos);
     const dNext = Math.abs(pos - nextPos);
     const halfCur = cur.w / 2, halfNext = next.w / 2;
+    // v4.9.60 误判失败根修：判定半径放宽（JUMPER_HALF 0.4）+ 踩中容差 EDGE_GRACE
     const shouldCur = halfCur + JUMPER_HALF * S;
     const shouldNext = halfNext + JUMPER_HALF * S;
+    const hitNext = halfNext + EDGE_GRACE;
+    const hitCur = halfCur + EDGE_GRACE;
 
     this.phase = 'idle';
     this.xSpeed = 0;
     this.ySpeed = 0;
-    this.jumper.rotation.set(0, 0, 0);
-    this.jumperBody.scale.y = 1;
-    this.jumperHead.position.y = 0;
+    g.rotation.set(0, 0, 0);
+    ap.body.scale.y = 1;
+    ap.head.position.y = 0;
 
     if (dNext < shouldNext) {
-      if (dNext < halfNext) {
+      if (dNext < hitNext) {
         // ---- 踩中下一块：结算得分（经典版 _checkInCube === 1） ----
         const accuracy = Math.max(0, 1 - dNext / (halfNext * 1.15));
-        const r = scoreFor(accuracy, this.combo, next.sp);
-        this.score += r.score;
-        this.combo = r.combo;
-        this.blockIdx++;
-        this.placeJumperOn(this.blockIdx);
+        const r = scoreFor(accuracy, ap.combo, next.sp);
+        ap.score += r.score;
+        ap.combo = r.combo;
+        ap.blockIdx++;
+        this.turnLock = true; // v4.9.60 跳完一格：锁到服务端广播回合切走
+        this.turnLockAt = performance.now();
+        this.placePieceOn(ap, ap.blockIdx);
         this.trimMeshes();
-        for (let i = this.blockIdx + 1; i <= this.blockIdx + 2; i++) this.ensureMesh(i);
+        this.ensureMeshesFor(ap.blockIdx + 2);
         this.retargetCamera();
         if (r.perfect) this.cb.sfx('perfect');
         else if (next.sp) this.cb.sfx('special');
-        this.cb.onScore(this.score, {
+        this.cb.onScore(ap.score, {
           gained: r.score, perfect: r.perfect, combo: r.combo, bonus: r.bonus,
           specialName: next.sp ? SPECIAL_NAME[next.sp] : undefined,
-        });
+        }, ap.blockIdx);
       } else {
         // ---- 踩到下一块边沿：向该侧跌倒 ----
-        this.jumper.position.y = next.h / S;
+        g.position.y = next.h / S;
         const forward = pos < nextPos ? -1 : 1; // 目标在前方（负方向），越过头/不够头
-        this.beginFallEdge(next, forward);
+        this.beginFallEdge(ap, next, forward);
       }
     } else if (dCur < shouldCur) {
-      if (dCur < halfCur) {
+      if (dCur < hitCur) {
         // ---- 落回当前块：安全，位置保留可再跳（经典版 result === -1 分支） ----
-        this.jumper.position.y = cur.h / S;
-        this.jumperHead.position.y = 0;
-        this.jumperBody.scale.y = 1;
+        g.position.y = cur.h / S;
+        ap.head.position.y = 0;
+        ap.body.scale.y = 1;
       } else {
         // ---- 踩到当前块边沿 ----
-        this.beginFallEdge(cur, pos < curPos ? -1 : 1);
+        this.beginFallEdge(ap, cur, pos < curPos ? -1 : 1);
       }
     } else {
-      this.beginFall('none');
+      this.beginFall(ap, 'none');
     }
   }
 
   /** 踩边跌倒（经典版 _fallingRotate 四向）：沿跳跃轴翻倒 */
-  private beginFallEdge(block: { u: number; v: number; w: number; h: number }, forward: number): void {
+  private beginFallEdge(ap: Piece, block: { u: number; v: number; w: number; h: number }, forward: number): void {
     this.phase = 'falling';
     this.fall.spinning = true;
     if (this.jumpAxis === 'u') {
@@ -381,53 +602,130 @@ export class JumpJump3D {
       this.fall.rotSign = forward < 0 ? -1 : 1; // -z 前方翻倒 → 绕 x 反转
     }
     this.fall.yEnd = block.h / S - 8;
-    this.jumper.position.y = block.h / S;
+    ap.group.position.y = block.h / S;
   }
 
   /** 踩空直坠（经典版 location === 0） */
-  private beginFall(kind: 'none'): void {
+  private beginFall(ap: Piece, kind: 'none'): void {
     if (kind !== 'none') return;
     this.phase = 'falling';
     this.fall.spinning = false;
     this.fall.rotAxis = 'z';
     this.fall.rotSign = 0;
     this.fall.yEnd = -7;
+    void ap;
   }
 
   // ---------------- 场景搭建 ----------------
-  private createJumper(): void {
-    const mat = new THREE.MeshLambertMaterial({ color: 0x2e2e35 });
+  /** 建一枚棋子（多人同屏各一枚，各自配色 + 名字牌；colorIdx 按座位序 → 全端同色） */
+  private createPiece(p: JjPlayerRender, colorIdx: number): Piece {
+    const color = PIECE_COLORS[colorIdx % PIECE_COLORS.length];
+    const mat = new THREE.MeshLambertMaterial({ color });
     const bodyGeo = new THREE.CylinderGeometry(0.33, 0.5, 2, 40);
     bodyGeo.translate(0, 1, 0);
-    this.jumperBody = new THREE.Mesh(bodyGeo, mat);
-    this.jumperBody.castShadow = true;
+    const body = new THREE.Mesh(bodyGeo, mat);
+    body.castShadow = true;
     const headGeo = new THREE.SphereGeometry(0.5, 32, 32);
     headGeo.translate(0, 2.4, 0);
-    this.jumperHead = new THREE.Mesh(headGeo, mat);
-    this.jumperHead.castShadow = true;
-    this.jumper.add(this.jumperBody);
-    this.jumper.add(this.jumperHead);
-    this.scene.add(this.jumper);
+    const head = new THREE.Mesh(headGeo, mat);
+    head.castShadow = true;
+    const group = new THREE.Group();
+    group.add(body);
+    group.add(head);
+    this.scene.add(group);
+
+    const { sprite, tex } = this.makeLabel(p.name || '', color);
+    group.add(sprite);
+
+    const piece: Piece = {
+      id: p.id, name: p.name || '', blockIdx: Math.max(0, p.blockIdx), dead: p.dead, score: p.score ?? 0, combo: 0,
+      color, group, body, head, label: sprite, labelTex: tex, anim: null,
+    };
+    this.pieces.set(p.id, piece);
+    this.placePieceOn(piece, piece.blockIdx);
+    return piece;
   }
 
-  private placeJumperOn(idx: number): void {
-    const b = this.seq.blocks[idx];
-    this.jumper.position.set(b.u / S, b.h / S, b.v / S);
-    this.jumper.rotation.set(0, 0, 0);
+  /** 名字牌（canvas 贴图精灵：白胶囊底 + 彩点 + 名字） */
+  private makeLabel(name: string, color: number): { sprite: THREE.Sprite; tex: THREE.CanvasTexture } {
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 72;
+    const ctx = c.getContext('2d');
+    if (ctx) {
+      const short = name.length > 7 ? `${name.slice(0, 6)}…` : name;
+      ctx.font = '600 30px "PingFang SC", "Microsoft YaHei", system-ui, sans-serif';
+      const w = Math.min(236, ctx.measureText(short).width + 52);
+      const x = (256 - w) / 2;
+      ctx.fillStyle = 'rgba(255,255,255,0.88)';
+      const r = 18;
+      ctx.beginPath();
+      ctx.moveTo(x + r, 8);
+      ctx.arcTo(x + w, 8, x + w, 64, r);
+      ctx.arcTo(x + w, 64, x, 64, r);
+      ctx.arcTo(x, 64, x, 8, r);
+      ctx.arcTo(x, 8, x + w, 8, r);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = `#${(color & 0xffffff).toString(16).padStart(6, '0')}`;
+      ctx.beginPath();
+      ctx.arc(x + 24, 36, 9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#1d3552';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(short, x + 40, 37);
+    }
+    const tex = new THREE.CanvasTexture(c);
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }));
+    sprite.scale.set(2.2, 0.62, 1);
+    sprite.position.set(0, 3.6, 0);
+    return { sprite, tex };
+  }
+
+  private redrawLabel(piece: Piece): void {
+    const { sprite, tex } = this.makeLabel(piece.name, piece.color);
+    piece.group.remove(piece.label);
+    (piece.label.material as THREE.SpriteMaterial).dispose();
+    piece.labelTex.dispose();
+    piece.group.add(sprite);
+    piece.label = sprite;
+    piece.labelTex = tex;
+  }
+
+  private placePieceOn(piece: Piece, idx: number): void {
+    const b = this.seq.blocks[Math.max(0, Math.min(idx, this.seq.blocks.length - 1))];
+    piece.group.position.set(b.u / S, b.h / S, b.v / S);
+    piece.group.rotation.set(0, 0, 0);
+    piece.body.scale.y = 1;
+    piece.head.position.y = 0;
+    this.ensureMeshesFor(idx);
   }
 
   private retargetCamera(): void {
-    const a = this.seq.blocks[this.blockIdx];
-    const b = this.seq.blocks[Math.min(this.blockIdx + 1, this.seq.blocks.length - 1)];
+    const ap = this.activePiece();
+    const base = ap && !ap.dead ? ap.blockIdx : 0;
+    const a = this.seq.blocks[Math.max(0, base)];
+    const b = this.seq.blocks[Math.min(base + 1, this.seq.blocks.length - 1)];
     this.camNext.set((a.u + b.u) / 2 / S, 0, (a.v + b.v) / 2 / S);
   }
 
   private applyCamera(): void {
-    const b = this.camBias; // v4.9.59 构图微沉：天空留白在上、棋局居中偏下（微信原版观感）
+    const b = this.camBias; // v4.9.59 构图微沉：天空留白在上、棋局居中偏下
     this.camera.position.set(this.camTarget.x + 60, this.camTarget.y + 60 + b, this.camTarget.z + 60);
     this.camera.lookAt(this.camTarget.x, this.camTarget.y + b, this.camTarget.z);
     this.dirLight.position.set(this.camTarget.x + 50, 85, this.camTarget.z + 35);
     if (this.clouds) this.clouds.position.set(this.camTarget.x, 0, this.camTarget.z);
+  }
+
+  /** v4.9.60 当前回合光环（行动棋子脚下白环脉动） */
+  private createRing(): void {
+    const geo = new THREE.RingGeometry(0.62, 0.88, 40);
+    const mat = new THREE.MeshBasicMaterial({ color: 0x2f6bdf, transparent: true, opacity: 0.5, side: THREE.DoubleSide, depthWrite: false });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.visible = false;
+    this.ring = mesh;
+    this.scene.add(mesh);
   }
 
   // ---------------- v4.9.59 美化：高空柔云 ----------------
@@ -477,10 +775,31 @@ export class JumpJump3D {
     this.scene.add(group);
   }
 
-  /** 生成/回收块窗口（保留当前块往后 2 块、往前 1 块） */
+  /** v4.9.60：保证所有在场棋子格子 ± 窗口 + 行动位前进方向的方块都在场景里 */
+  private ensureAroundAll(): void {
+    const ap = this.activePiece();
+    const anchor = ap && !ap.dead ? ap.blockIdx : 0;
+    for (let i = anchor - 1; i <= anchor + 2; i++) this.ensureMesh(i);
+    for (const p of this.pieces.values()) {
+      if (p.dead) continue;
+      this.ensureMesh(p.blockIdx - 1);
+      this.ensureMesh(p.blockIdx);
+      this.ensureMesh(p.blockIdx + 1);
+    }
+  }
+
+  /** 生成/回收块窗口（保留锚点往后 2 块、往前 1 块 + 所有在场棋子的立足块 ±1） */
   private trimMeshes(): void {
+    const ap = this.activePiece();
+    const anchor = ap && !ap.dead ? ap.blockIdx : 0;
+    const keep = new Set<number>();
+    for (let i = anchor - 1; i <= anchor + 2; i++) keep.add(i);
+    for (const p of this.pieces.values()) {
+      if (p.dead) continue;
+      for (let i = p.blockIdx - 1; i <= p.blockIdx + 1; i++) keep.add(i);
+    }
     for (const [idx, mesh] of [...this.meshByIndex]) {
-      if (idx < this.blockIdx - 1 || idx > this.blockIdx + 2) {
+      if (!keep.has(idx)) {
         this.scene.remove(mesh);
         mesh.traverse((o) => {
           const m = o as THREE.Mesh;
@@ -494,6 +813,10 @@ export class JumpJump3D {
     }
   }
 
+  private ensureMeshesFor(idx: number): void {
+    for (let i = idx - 1; i <= idx + 2; i++) this.ensureMesh(i);
+  }
+
   private ensureMesh(idx: number): void {
     if (this.meshByIndex.has(idx)) return;
     const b = this.seq.blocks[idx];
@@ -504,7 +827,7 @@ export class JumpJump3D {
     if (sp === 'manhole') {
       // 井盖：深灰圆柱
       const geo = new THREE.CylinderGeometry(w / 2, w / 2, h, 36);
-      const mesh = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color: 0x49525c }));
+      const mesh = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color: 0x5a6472 }));
       mesh.position.y = h / 2;
       mesh.castShadow = true;
       mesh.receiveShadow = true;
@@ -512,50 +835,50 @@ export class JumpJump3D {
     } else if (sp === 'cube') {
       // 魔方：六面糖果色（经典版多贴图材质数组玩法）
       const face = (c: number): THREE.MeshLambertMaterial => new THREE.MeshLambertMaterial({ color: c });
-      const mats = [face(0xe35d5d), face(0xf2a04c), face(0xf5d25e), face(0x67b25c), face(0x6f96e8), face(0xf7f7f9)];
+      const mats = [face(0x6f96e8), face(0x88a8dd), face(0xa9c3e8), face(0x5f7fb8), face(0x7f9ed2), face(0xe8eef5)];
       const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, w), mats);
       mesh.position.y = h / 2;
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       group.add(mesh);
     } else if (sp === 'music') {
-      // 音乐盒：奶油金盒 + 小金顶
+      // 音乐盒：奶油蓝白盒 + 小蓝顶
       const body = new THREE.Mesh(
         new THREE.BoxGeometry(w, h, w),
-        new THREE.MeshLambertMaterial({ color: 0xf0d9a8 }),
+        new THREE.MeshLambertMaterial({ color: 0xdde8f2 }),
       );
       body.position.y = h / 2;
       body.castShadow = true;
       body.receiveShadow = true;
       const cap = new THREE.Mesh(
         new THREE.BoxGeometry(w * 0.4, h * 0.22, w * 0.4),
-        new THREE.MeshLambertMaterial({ color: 0xd8a84e }),
+        new THREE.MeshLambertMaterial({ color: 0x5b87c9 }),
       );
       cap.position.y = h + h * 0.11;
       cap.castShadow = true;
       group.add(body);
       group.add(cap);
     } else if (sp === 'store') {
-      // 便利店：白身 + 红遮阳篷
+      // 便利店：白身 + 蓝遮阳篷（蓝灰白口径）
       const body = new THREE.Mesh(
         new THREE.BoxGeometry(w, h, w),
-        new THREE.MeshLambertMaterial({ color: 0xf1ece4 }),
+        new THREE.MeshLambertMaterial({ color: 0xeff2f6 }),
       );
       body.position.y = h / 2;
       body.castShadow = true;
       body.receiveShadow = true;
       const awning = new THREE.Mesh(
         new THREE.BoxGeometry(w * 1.12, h * 0.16, w * 0.42),
-        new THREE.MeshLambertMaterial({ color: 0xd96a5f }),
+        new THREE.MeshLambertMaterial({ color: 0x3f6db5 }),
       );
       awning.position.set(0, h * 0.88, w * 0.34);
       awning.castShadow = true;
       group.add(body);
       group.add(awning);
     } else {
-      // 普通块（v4.9.59 美化：清淡糖果色 + 顶面提亮/侧影压暗三段面色）
+      // 普通块（v4.9.60 蓝灰白：雾蓝/雾灰/云白三段面色）
       const base = new THREE.Color(PASTEL[b.ci % PASTEL.length]);
-      const topC = base.clone().offsetHSL(0, 0.015, 0.10);
+      const topC = base.clone().offsetHSL(0, 0.01, 0.09);
       const sideC = base.clone().offsetHSL(0, 0, -0.045);
       const botC = base.clone().offsetHSL(0, 0, -0.14);
       const sideMat = new THREE.MeshLambertMaterial({ color: sideC });

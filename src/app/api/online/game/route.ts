@@ -34,6 +34,31 @@ export const dynamic = 'force-dynamic';
 
 const GAME_TEXT_MAX = 200;
 
+/** v4.9.60 跳一跳回合制房态（stateJson 形状）：turnRowId = 当前行动座位 */
+interface JjTurnState {
+  turnRowId: string;
+  players: Array<{ rowId: string; blockIdx: number; score: number; dead: boolean }>;  }
+
+/** 回合顺延：从指定座位往后找下一个活人；全员出局 → null（结算） */
+async function jjNextTurn(room: GameRoomRow, st: JjTurnState): Promise<GameRoomRow | null> {
+  const sorted = [...(await membersOf(room.id))].sort((a, b) => a.seat - b.seat);
+  const alive = sorted.filter((m) => !(st.players.find((p) => p.rowId === m.id)?.dead ?? true));
+  if (alive.length === 0) {
+    const ranking = [...sorted].sort((a, b) => b.score - a.score).map((m, i) => ({ memberId: m.id, name: m.name, score: m.score, rank: i + 1 }));
+    const ended = (await db.gameRoom.update({
+      where: { id: room.id },
+      data: { status: 'ended', stateJson: JSON.stringify(st), resultJson: JSON.stringify({ ranking, at: Date.now() }) },
+    })) as GameRoomRow;
+    await gameSysMsg(room.id, `本局结束，第一名 ${ranking[0]?.name ?? ''}（${ranking[0]?.score ?? 0} 分）`, gameRoomUserIds(sorted));
+    await broadcastRoom(ended, sorted, 'ended');
+    return null;
+  }
+  const prevSeat = sorted.find((m) => m.id === st.turnRowId)?.seat ?? -1;
+  st.turnRowId = (alive.find((m) => m.seat > prevSeat) ?? alive[0]).id;
+  const fresh = (await db.gameRoom.update({ where: { id: room.id }, data: { stateJson: JSON.stringify(st), updatedAt: new Date() } })) as GameRoomRow;
+  return fresh;
+}
+
 function roomCap(kind: string): number {
   return kind === 'ddz' ? 3 : 4;
 }
@@ -305,15 +330,65 @@ export async function POST(req: NextRequest): Promise<Response> {
       const st = initDdz(seed, sorted.map((m) => m.id), sorted.map((m) => m.name));
       patch.stateJson = JSON.stringify(st);
     } else {
-      patch.stateJson = '{}';
-      // 跳一跳重开：清零比分
+      // v4.9.60 跳一跳改回合制（机主令全清单）：开局初始化回合态——全员站 0 号格，
+      // 座位 0 先跳；每人跳一格换下家，出局者观战，全员出局结算
+      const sorted = [...list].sort((a, b) => a.seat - b.seat);
+      patch.stateJson = JSON.stringify({
+        turnRowId: sorted[0]?.id ?? '',
+        players: sorted.map((m) => ({ rowId: m.id, blockIdx: 0, score: 0, dead: false })),
+      });
       for (const m of list) await db.gameMember.update({ where: { id: m.id }, data: { score: 0, finished: false } }).catch(() => undefined);
     }
     const fresh = (await db.gameRoom.update({ where: { id: room.id }, data: patch })) as GameRoomRow;
     const finalMembers = await membersOf(room.id);
-    await gameSysMsg(room.id, room.kind === 'ddz' ? '游戏开始：发牌 → 叫地主 → 抢地主 → 加倍 → 出牌' : '跳一跳开始，长按蓄力跳跃', gameRoomUserIds(finalMembers));
+    await gameSysMsg(room.id, room.kind === 'ddz' ? '游戏开始：发牌 → 叫地主 → 抢地主 → 加倍 → 出牌' : '跳一跳开始：轮流跳跃，跳完一格换下家', gameRoomUserIds(finalMembers));
     await broadcastRoom(fresh, finalMembers, 'started');
     return ok({ room: gameRoomView(fresh, finalMembers, user.id) });
+  }
+
+  // ---------- v4.9.60 跳一跳回合制行动（跳格 / 出局上报 → 回合顺延） ----------
+  if (action === 'jjJump') {
+    if (room.kind !== 'jumpjump' || room.status !== 'playing') return fail('状态不对');
+    const memberRowId = String(body.memberRowId ?? myMember?.id ?? '');
+    const actor = memberById(memberRowId);
+    if (!actor) return fail('成员不存在');
+    const iOwn = (actor.kind === 'user' && actor.userId === user.id) || (actor.kind === 'ai' && actor.ownerUserId === user.id);
+    if (!iOwn) return fail('不是你的座位', 403);
+    const st = safeParse<JjTurnState>(room.stateJson, null as unknown as JjTurnState);
+    if (!st || !Array.isArray(st.players)) return fail('回合态不存在');
+    if (st.turnRowId !== actor.id) return fail('还没轮到这个座位');
+    const player = st.players.find((p) => p.rowId === actor.id);
+    if (!player || player.dead) return fail('已出局');
+    const hit = body.hit === true;
+    const reportScore = Math.max(0, Math.min(99999, Math.round(Number(body.score ?? player.score))));
+    if (hit) {
+      // 踩中下一格：块号只允许 +1/+2（过跳防御），分数只开不开倒（防倒退作弊）
+      const nb = Math.max(player.blockIdx + 1, Math.min(player.blockIdx + 2, Math.round(Number(body.blockIdx ?? player.blockIdx + 1))));
+      player.blockIdx = nb;
+      player.score = Math.max(player.score, reportScore);
+    } else {
+      player.dead = true;
+      player.score = reportScore;
+    }
+    await db.gameMember.update({ where: { id: actor.id }, data: { score: player.score, finished: !hit } }).catch(() => undefined);
+    // 回合顺延：从行动座位往后找下一个活人；全员出局 → 结算
+    const sortedNow = [...(await membersOf(room.id))].sort((a, b) => a.seat - b.seat);
+    const alive = sortedNow.filter((m) => !(st.players.find((p) => p.rowId === m.id)?.dead ?? true));
+    if (alive.length === 0) {
+      const ranking = [...sortedNow].sort((a, b) => b.score - a.score).map((m, i) => ({ memberId: m.id, name: m.name, score: m.score, rank: i + 1 }));
+      const ended = (await db.gameRoom.update({
+        where: { id: room.id },
+        data: { status: 'ended', stateJson: JSON.stringify(st), resultJson: JSON.stringify({ ranking, at: Date.now() }) },
+      })) as GameRoomRow;
+      await gameSysMsg(room.id, `本局结束，第一名 ${ranking[0]?.name ?? ''}（${ranking[0]?.score ?? 0} 分）`, gameRoomUserIds(sortedNow));
+      await broadcastRoom(ended, sortedNow, 'ended');
+      return ok({ ended: true });
+    }
+    const afterMe = alive.find((m) => m.seat > actor.seat) ?? alive[0];
+    st.turnRowId = afterMe.id;
+    const fresh = (await db.gameRoom.update({ where: { id: room.id }, data: { stateJson: JSON.stringify(st), updatedAt: new Date() } })) as GameRoomRow;
+    await broadcastRoom(fresh, undefined, 'state');
+    return ok();
   }
 
   // ---------- 跳一跳比分 ----------
@@ -493,8 +568,26 @@ export async function POST(req: NextRequest): Promise<Response> {
         await broadcastRoom(fresh, undefined, 'state');
         return ok();
       }
-      // 进行中离开：跳一跳标记定格；斗地主直接判房间中断
+      // 进行中离开：跳一跳标记出局 + 回合顺延；斗地主直接判房间中断
       if (room.kind === 'jumpjump') {
+        const st = safeParse<JjTurnState>(room.stateJson, null as unknown as JjTurnState);
+        if (st && Array.isArray(st.players)) {
+          const player = st.players.find((p) => p.rowId === myMember.id);
+          if (player) player.dead = true;
+          if (st.turnRowId === myMember.id) {
+            const fresh = await jjNextTurn(room, st);
+            await db.gameMember.update({ where: { id: myMember.id }, data: { finished: true } }).catch(() => undefined);
+            if (!fresh) return ok({ ended: true });
+            const list3 = await membersOf(room.id);
+            await broadcastRoom(fresh, list3, 'state');
+            return ok();
+          }
+          const fresh2 = (await db.gameRoom.update({ where: { id: room.id }, data: { stateJson: JSON.stringify(st) } })) as GameRoomRow;
+          await db.gameMember.update({ where: { id: myMember.id }, data: { finished: true } }).catch(() => undefined);
+          const list4 = await membersOf(room.id);
+          await broadcastRoom(fresh2, list4, 'state');
+          return ok();
+        }
         await db.gameMember.update({ where: { id: myMember.id }, data: { finished: true } });
         const list2 = await membersOf(room.id);
         if (list2.every((m) => m.finished)) {
@@ -556,10 +649,17 @@ async function createMatchedRoom(kind: GameKind, userIds: string[]): Promise<Res
     const sorted = [...members].sort((a, b) => a.seat - b.seat);
     const st = initDdz(seed, sorted.map((m) => m.id), sorted.map((m) => m.name));
     patch.stateJson = JSON.stringify(st);
+  } else {
+    // v4.9.60 跳一跳匹配成局也用回合制：座位 0 先跳
+    const sorted = [...members].sort((a, b) => a.seat - b.seat);
+    patch.stateJson = JSON.stringify({
+      turnRowId: sorted[0]?.id ?? '',
+      players: sorted.map((m) => ({ rowId: m.id, blockIdx: 0, score: 0, dead: false })),
+    });
   }
   const fresh = (await db.gameRoom.update({ where: { id: room.id }, data: patch })) as GameRoomRow;
   const finalMembers = (await db.gameMember.findMany({ where: { roomId: room.id } })) as GameMemberRow[];
-  await gameSysMsg(room.id, kind === 'ddz' ? '匹配成功！先叫地主' : '匹配成功！长按蓄力开跳', gameRoomUserIds(finalMembers));
+  await gameSysMsg(room.id, kind === 'ddz' ? '匹配成功！先叫地主' : '匹配成功！轮流跳跃，跳完一格换下家', gameRoomUserIds(finalMembers));
   await broadcastRoom(fresh, finalMembers, 'matched');
   return ok({ room: gameRoomView(fresh, finalMembers, hostProfile.userId) });
 }

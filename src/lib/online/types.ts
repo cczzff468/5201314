@@ -481,6 +481,14 @@ export interface GameDdzView {
   seed: string;
 }
 
+/** v4.9.60 跳一跳回合制房态（服务端 stateJson 下发） */
+export interface GameJumpView {
+  /** 当前行动座位（memberRowId） */
+  turnRowId: string;
+  /** 各玩家棋子位：块号 / 累计分 / 出局与否（按座位序） */
+  players: Array<{ rowId: string; blockIdx: number; score: number; dead: boolean }>;
+}
+
 export interface GameRoomView {
   id: string;
   kind: 'jumpjump' | 'ddz';
@@ -491,6 +499,7 @@ export interface GameRoomView {
   resultJson: Record<string, unknown>;
   members: GameMemberView[];
   ddz: GameDdzView | null;
+  jj: GameJumpView | null;
   myHand: number[] | null;
   myAiHands: Record<string, number[]>;
 }
