@@ -20,8 +20,8 @@
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
-  BarChart3, Bot, ChevronLeft, History, Loader2, LogOut, MessageCircle, Mic, Plus, Send,
-  Settings as SettingsIcon, Sparkles, Swords, Users, Crown, Volume2, Trophy, X,
+  BarChart3, Bot, BookOpenText, ChevronLeft, History, Loader2, LogOut, MessageCircle, Mic, Plus, Send,
+  Settings as SettingsIcon, Sparkles, Swords, Users, Crown, Volume2, Trophy, X, Gamepad2,
 } from 'lucide-react';
 import { IOSNavBar, IOSScreen } from '@/components/ios/IOSNavBar';
 import { AvatarImg } from '@/components/apps/online/bubbles';
@@ -29,12 +29,14 @@ import { GameMatchOverlay } from '@/components/apps/game-match-overlay';
 import { LandscapeStage } from '@/components/apps/game-landscape';
 import { useVoiceRecorder } from '@/components/apps/voice-input';
 import { setImmersive } from '@/lib/ios/immersive-store';
+import { useUI } from '@/lib/ios/store';
 import { onlineApi } from '@/lib/online/api';
 import { useOnline } from '@/lib/online/store';
 import { listContactsFor } from '@/lib/ios/contacts-store';
 import { displayNameOf, type ContactRecord } from '@/lib/contacts';
 import { platformAvatar, platformName, type GameRoomView, type GameMemberView } from '@/lib/online/types';
 import { onlineDisplayName } from '@/lib/online/remarks';
+import { pickStrangers } from '@/lib/games/stranger-pool';
 import {
   beats, cardName, cardSuit, classify, decideBid, decideDouble, decideMoveState,
   genMoves, isRedSuit, type CardId, type DdzState,
@@ -44,11 +46,17 @@ import { appendLocalGameCard } from '@/lib/games/game-invite';
 
 type Screen = 'home' | 'lobby' | 'online';
 
-// ---------------- 设计令牌（v4.9.53：牌桌大海蓝 · 大厅灰白蓝） ----------------
+// ---------------- 设计令牌（v4.9.60 机主令「斗地主所有界面背景变蓝色大海风格」） ----------------
 /** 牌桌：大海蓝三层径向（机主令「打牌背景变成蓝色，大海的颜色」） */
 const OCEAN_LIGHT = '#5ec3ef';
 const OCEAN_MID = '#2f9ad2';
 const OCEAN_DEEP = '#1173b4';
+/** 大海蓝垂直渐变（首页/大厅/面板/邀请浮层全部换装——v4.9.60） */
+const OCEAN_BG = 'linear-gradient(180deg, #c7e8fa 0%, #93d2f0 30%, #5fb3e4 62%, #2f9ad2 100%)';
+/** 大海色系文字（深海军蓝，压在浅海背景上） */
+const INK = 'text-[#12314e]';
+const INK_SOFT = 'text-[#3d5a74]';
+const INK_FAINT = 'text-[#557089]';
 /** 玻璃面板 */
 const GLASS = 'border border-white/80 bg-white/70 backdrop-blur-xl';
 const GLASS_SOFT = 'border border-white/70 bg-white/50 backdrop-blur-lg';
@@ -646,11 +654,11 @@ function TableView({ seats, phase, bidStage, bottom, multiplier, baseUnit, myHan
       <div className="relative flex h-full w-full flex-col" style={shaking ? { animation: 'ddzShake .45s ease-out both' } : undefined}>
         {/* 顶栏：退出（左）| 底分·倍数（右——机主令 v4.9.53）| 托管（右上角，图标下带「托管」二字） */}
         <div className="relative z-20 flex h-[42px] shrink-0 items-center gap-2 px-3">
-          <button type="button" aria-label="退出房间" onClick={onExit} className={`flex shrink-0 items-center gap-0.5 rounded-full px-2.5 py-1.5 text-[12px] font-semibold text-[#23262e] active:opacity-60 ${GLASS} ${GLASS_SHADOW}`}>
+          <button type="button" aria-label="退出房间" onClick={onExit} className={`flex shrink-0 items-center gap-0.5 rounded-full px-2.5 py-1.5 text-[12px] font-semibold text-[#0e2a45] active:opacity-60 ${GLASS} ${GLASS_SHADOW}`}>
             <ChevronLeft className="h-3.5 w-3.5" /> 退出
           </button>
           <div className="flex-1" />
-          <span className={`rounded-full px-2.5 py-[3px] text-[10.5px] font-semibold text-[#23262e] tabular-nums ${GLASS}`}>底分{baseUnit || 10}</span>
+          <span className={`rounded-full px-2.5 py-[3px] text-[10.5px] font-semibold text-[#0e2a45] tabular-nums ${GLASS}`}>底分{baseUnit || 10}</span>
           <span className="rounded-full bg-white px-2.5 py-[3px] text-[10.5px] font-bold text-[#1c63b0] tabular-nums shadow-[0_2px_8px_rgba(9,42,74,0.25)]">×{multiplier || 1}</span>
           {/* 托管：右上角（机主令 v4.9.53「托管按钮下面添加托管两个字」） */}
           <button
@@ -658,7 +666,7 @@ function TableView({ seats, phase, bidStage, bottom, multiplier, baseUnit, myHan
             aria-label={hosting ? '取消托管' : '托管：让AI帮你打'}
             aria-pressed={hosting}
             onClick={onHostToggle}
-            className={`flex h-[36px] w-[42px] shrink-0 flex-col items-center justify-center gap-[1px] rounded-xl text-[12px] font-bold active:scale-95 ${hosting ? 'bg-[#2f6bdf] text-white ring-1 ring-white/60 shadow-[0_3px_10px_rgba(9,42,74,0.4)]' : `text-[#23262e] ${GLASS} ${GLASS_SHADOW}`}`}
+            className={`flex h-[36px] w-[42px] shrink-0 flex-col items-center justify-center gap-[1px] rounded-xl text-[12px] font-bold active:scale-95 ${hosting ? 'bg-[#2f6bdf] text-white ring-1 ring-white/60 shadow-[0_3px_10px_rgba(9,42,74,0.4)]' : `text-[#0e2a45] ${GLASS} ${GLASS_SHADOW}`}`}
           >
             <Bot className="h-[14px] w-[14px]" />
             <span className="text-[8px] font-bold leading-none">托管</span>
@@ -690,7 +698,7 @@ function TableView({ seats, phase, bidStage, bottom, multiplier, baseUnit, myHan
               <>
                 {!(myTurn && bidSent) && (
                   <div className={`rounded-2xl px-5 py-2 text-center ${GLASS} ${GLASS_SHADOW}`} style={{ animation: 'ddzPopIn .25s ease-out both' }}>
-                    <div className="text-[13px] font-semibold text-[#23262e]">{bidPrompt}</div>
+                    <div className="text-[13px] font-semibold text-[#0e2a45]">{bidPrompt}</div>
                     <div className="mt-0.5 text-[10px] text-[#7a8496]">叫地主 → 抢地主 → 加倍 · 每抢/加倍倍数 ×2</div>
                   </div>
                 )}
@@ -895,11 +903,11 @@ function ResultPanel({ title, sub, rows, onRestart, myWin }: {
           }}
         />
       )}
-      <div className={`relative flex items-center justify-center gap-2 text-[24px] font-black tracking-wide ${myWin ? 'text-[#2f6bdf]' : 'text-[#23262e]'}`}>
-        {myWin ? <Trophy className="h-7 w-7 text-[#2f6bdf] drop-shadow" /> : <X className="h-6 w-6 text-[#6b7179]" />}
+      <div className={`relative flex items-center justify-center gap-2 text-[24px] font-black tracking-wide ${myWin ? 'text-[#2f6bdf]' : 'text-[#0e2a45]'}`}>
+        {myWin ? <Trophy className="h-7 w-7 text-[#2f6bdf] drop-shadow" /> : <X className="h-6 w-6 text-[#3d5a74]" />}
         {title}
       </div>
-      {sub && <div className="relative mt-1 text-[12px] font-medium text-[#6b7179]">{sub}</div>}
+      {sub && <div className="relative mt-1 text-[12px] font-medium text-[#3d5a74]">{sub}</div>}
       <div className="relative mt-3 space-y-1.5">{rows}</div>
       <button type="button" onClick={onRestart} className={`relative mt-4 flex w-full items-center justify-center gap-2 rounded-full py-2.5 text-[15px] font-bold active:scale-95 ${BLUE_BTN}`}>
         <Sparkles className="h-4 w-4" /> 再来一局
@@ -1038,6 +1046,33 @@ export default function DouDizhuApp() {
     toast('已取消匹配');
   };
 
+  /** v4.9.60 机主令「首页再添加几个，有点空旷」：一键人机场——建房 + 自动邀 2 位 AI 路人 + 直接开局，
+   *  全链路用现有 API（create/addAi/start），AI 回合由 OnlineGame 看门狗代跑，落地即开打 */
+  const quickAiTable = async (): Promise<void> => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const r = await onlineApi.gameCreate('ddz');
+      const roomId = r.room.id;
+      useOnline.getState().setGameRoom(r.room as GameRoomView);
+      const strangers = pickStrangers(2, [me?.nickname ?? '我']);
+      for (const s of strangers) {
+        const a = await onlineApi.gameAddAi(roomId, {
+          name: s.name, avatar: '', localCharId: null,
+          persona: s.persona, expressStyle: s.expressStyle, occupation: s.occupation,
+        });
+        if (a.room) useOnline.getState().setGameRoom(a.room as GameRoomView);
+      }
+      const st = await onlineApi.gameStart(roomId);
+      if (st.room) useOnline.getState().setGameRoom(st.room as GameRoomView);
+      setScreen('online');
+    } catch (e) {
+      toast((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const kindRoom = gameRoom?.kind === 'ddz' ? gameRoom : null;
   // v4.9.57 根修「从房间退出为什么一闪而过斗地主界面」：退出时服务端会广播 ended 房
   // （跳一跳/斗地主 ended 房保留 10 分钟供再来一局），SSE 回声把 ended 房塞回 gameRoom
@@ -1057,12 +1092,12 @@ export default function DouDizhuApp() {
   const inOnline = (screen === 'online' || screen === 'lobby') && kindRoom && kindRoom.status !== 'waiting' && !exitedRoom;
 
   return (
-    <IOSScreen className="bg-[#eef0f5] dark:bg-[#141416]">
+    <IOSScreen className="bg-[#93d2f0] dark:bg-[#0c1622]">
       {toastMsg && (
         <div className="absolute left-1/2 top-[120px] z-50 -translate-x-1/2 rounded-full bg-[#22304a]/88 px-4 py-2 text-[13px] text-white">{toastMsg}</div>
       )}
       {screen === 'home' && (!kindRoom || kindRoom.status === 'ended' || exitedRoom) && (
-        <DdzHome busy={busy} matchBusy={matchBusy} onToast={toast} onCreate={createRoom} onMatch={matchStranger} />
+        <DdzHome busy={busy} matchBusy={matchBusy} onToast={toast} onCreate={createRoom} onMatch={matchStranger} onQuickAi={() => void quickAiTable()} />
       )}
       {inLobby && <DdzLobby room={kindRoom} onToast={toast} onExit={handleExit} setSheet={setSheet} />}
       {inOnline && <OnlineGame room={kindRoom} onToast={toast} onExit={handleExit} />}
@@ -1083,14 +1118,16 @@ export default function DouDizhuApp() {
   );
 }
 
-// ---------------- 首页（v4.9.59 再美化：海洋蓝顶光 + 战绩速览卡 + 卡扇 + 徽章行） ----------------
-function DdzHome({ busy, matchBusy, authed: _authed, onToast, onCreate, onMatch }: {
-  busy: boolean; matchBusy: boolean; authed?: boolean; onToast: (m: string) => void; onCreate: () => void; onMatch: () => void;
+// ---------------- 首页（v4.9.60 大海蓝换装 + 悬浮毛玻璃胶囊底栏 + 新增入口） ----------------
+function DdzHome({ busy, matchBusy, authed: _authed, onToast, onCreate, onMatch, onQuickAi }: {
+  busy: boolean; matchBusy: boolean; authed?: boolean; onToast: (m: string) => void; onCreate: () => void; onMatch: () => void; onQuickAi: () => void;
 }) {
-  const [panel, setPanel] = useState<'none' | 'stats' | 'rank' | 'settings'>('none');
+  const [panel, setPanel] = useState<'none' | 'stats' | 'rank' | 'settings' | 'rules'>('none');
   // v4.9.59 战绩速览：登录即拉最近战绩，汇成 总局数 / 胜率 / 总积分
   const me = useOnline((s) => s.me);
   const [summary, setSummary] = useState<{ games: number; wins: number; score: number } | null>(null);
+  // v4.9.60 机主令「点击首页左上角斗地主标签返回主界面」：点标题区即关 App 回主屏
+  const backHome = useCallback((): void => { useUI.getState().closeApp(); }, []);
   useEffect(() => {
     if (!me) { setSummary(null); return; }
     let alive = true;
@@ -1109,27 +1146,27 @@ function DdzHome({ busy, matchBusy, authed: _authed, onToast, onCreate, onMatch 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [me?.userId]);
   return (
-    <div className="relative flex h-full w-full flex-col bg-[#eef0f5]">
+    <div className="relative flex h-full w-full flex-col" style={{ background: OCEAN_BG }}>
       <style>{DDZ_KEYFRAMES}</style>
-      {/* 顶部海洋蓝柔光（呼应牌桌大海蓝，淡到不破坏灰白蓝基调） */}
-      <div className="pointer-events-none absolute inset-x-0 top-0 h-[290px]" style={{
-        background: 'radial-gradient(ellipse 90% 62% at 50% -12%, rgba(47,154,210,0.20) 0%, rgba(47,154,210,0.07) 45%, transparent 72%)',
+      {/* 顶部日光 + 海面微光（大海风） */}
+      <div className="pointer-events-none absolute inset-x-0 top-0 h-[300px]" style={{
+        background: 'radial-gradient(ellipse 85% 55% at 50% -14%, rgba(255,255,255,0.55) 0%, rgba(255,255,255,0.18) 38%, transparent 70%)',
       }} />
       <div className="pointer-events-none absolute inset-0" style={{
-        background: 'repeating-linear-gradient(45deg, rgba(30,44,70,0.02) 0 3px, transparent 3px 9px), repeating-linear-gradient(-45deg, rgba(30,44,70,0.02) 0 3px, transparent 3px 9px)',
-      }} />
-      {/* 标题 + 卡扇装饰（v4.9.59 扇面加宽、投影分层、红黑大王混搭） */}
+        background: 'repeating-linear-gradient(45deg, rgba(255,255,255,0.045) 0 3px, transparent 3px 9px), repeating-linear-gradient(-45deg, rgba(255,255,255,0.045) 0 3px, transparent 3px 9px)',
+      }}/>
+      {/* 标题（可点回主屏）+ 卡扇装饰（红黑大王混搭） */}
       <div className="relative flex shrink-0 items-end justify-between px-6 pb-3 pt-[64px]">
-        <div>
-          <div className="flex items-center gap-2">
-            <span className="text-[27px] font-black tracking-wide text-[#23262e]">斗地主</span>
-            <span className="rounded-full bg-[#2f6bdf]/10 px-2 py-[3px] text-[10px] font-black tracking-wide text-[#2f6bdf]">三人场</span>
-          </div>
-          <div className="mt-1.5 text-[11.5px] font-medium text-[#6b7179]">
-            发牌 · 叫地主 · 抢地主 · 加倍 · 出牌
-          </div>
-        </div>
-        <div className="flex items-center" style={{ animation: 'ddzFloat 4s ease-in-out infinite', filter: 'drop-shadow(0 6px 12px rgba(23,54,96,0.18))' }}>
+        <button
+          type="button"
+          onClick={backHome}
+          aria-label="斗地主，点按返回主界面"
+          className="flex items-center gap-1 text-left active:opacity-60"
+        >
+          <ChevronLeft className="h-6 w-6 shrink-0 text-[#12314e]/70" strokeWidth={2.5} />
+          <span className="text-[27px] font-black tracking-wide text-[#0e2a45]">斗地主</span>
+        </button>
+        <div className="flex items-center" style={{ animation: 'ddzFloat 4s ease-in-out infinite', filter: 'drop-shadow(0 6px 12px rgba(9,42,74,0.3))' }}>
           <div className="rotate-[14deg]"><CardFace id={45} size="small" /></div>
           <div className="-ml-4 -rotate-[8deg]"><CardFace id={40} size="small" /></div>
           <div className="-ml-4 rotate-[4deg]"><CardFace id={39} size="small" /></div>
@@ -1137,8 +1174,8 @@ function DdzHome({ busy, matchBusy, authed: _authed, onToast, onCreate, onMatch 
         </div>
       </div>
 
-      <div className="thin-scrollbar relative flex-1 overflow-y-auto px-5 pb-6 pt-2">
-        {/* 战绩速览卡（v4.9.59：大局感数据，点整卡开战绩面板） */}
+      <div className="thin-scrollbar relative flex-1 overflow-y-auto px-5 pb-[calc(96px+env(safe-area-inset-bottom))] pt-2">
+        {/* 战绩速览卡（点整卡开战绩面板） */}
         <button
           type="button"
           onClick={() => setPanel('stats')}
@@ -1147,32 +1184,32 @@ function DdzHome({ busy, matchBusy, authed: _authed, onToast, onCreate, onMatch 
           {me && summary ? (
             <>
               <StatBlock label="总局数" value={`${summary.games}`} unit="局" />
-              <span className="my-2.5 w-px shrink-0 bg-[#23262e]/10" />
+              <span className="my-2.5 w-px shrink-0 bg-[#12314e]/10" />
               <StatBlock label="胜率" value={summary.games ? `${Math.round((summary.wins / summary.games) * 100)}` : '0'} unit="%" tone={summary.games && summary.wins / summary.games >= 0.5 ? 'up' : 'down'} />
-              <span className="my-2.5 w-px shrink-0 bg-[#23262e]/10" />
+              <span className="my-2.5 w-px shrink-0 bg-[#12314e]/10" />
               <StatBlock label="总积分" value={summary.score > 0 ? `+${summary.score}` : `${summary.score}`} unit="分" tone={summary.score > 0 ? 'up' : summary.score < 0 ? 'down' : 'flat'} />
             </>
           ) : (
             <div className="flex w-full items-center gap-3 px-4 py-4">
-              <span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-[#2f6bdf]/10">
-                <History className="h-5 w-5 text-[#2f6bdf]" />
+              <span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-white/75">
+                <History className="h-5 w-5 text-[#1d5f9e]" />
               </span>
               <span className="min-w-0 flex-1">
-                <span className="block text-[14.5px] font-bold text-[#23262e]">{me ? '最近战绩' : '战绩速览'}</span>
-                <span className="mt-0.5 block text-[11.5px] font-medium text-[#8a8f96]">{me ? '打完几局就汇总在这里 · 点击查看明细' : '登录联机账号后自动记录战绩'}</span>
+                <span className={`block text-[14.5px] font-bold ${INK}`}>{me ? '最近战绩' : '战绩速览'}</span>
+                <span className={`mt-0.5 block text-[11.5px] font-medium ${INK_FAINT}`}>{me ? '打完几局就汇总在这里 · 点击查看明细' : '登录联机账号后自动记录战绩'}</span>
               </span>
-              <ChevronLeft className="h-5 w-5 rotate-180 text-[#23262e]/35" />
+              <ChevronLeft className="h-5 w-5 rotate-180 text-[#12314e]/40" />
             </div>
           )}
         </button>
 
-        {/* 主入口：邀请好友一起（v4.9.59 蓝渐变 + 白徽底） */}
+        {/* 主入口：邀请好友一起 */}
         <button
           type="button"
           disabled={busy}
           onClick={onCreate}
           className="relative mt-4 flex w-full items-center gap-3.5 overflow-hidden rounded-3xl p-4 text-left text-white active:scale-[0.98] disabled:opacity-45"
-          style={{ background: 'linear-gradient(135deg, #3d7bf5 0%, #2f6bdf 58%, #2558bd 100%)', boxShadow: '0 6px 18px rgba(47,107,223,0.32)' }}
+          style={{ background: 'linear-gradient(135deg, #3d7bf5 0%, #2f6bdf 58%, #2558bd 100%)', boxShadow: '0 6px 18px rgba(47,107,223,0.35)' }}
         >
           <span className="pointer-events-none absolute inset-0" style={{ background: 'radial-gradient(ellipse 52% 80% at 18% -6%, rgba(255,255,255,0.30) 0%, transparent 55%)' }} />
           <span className="relative grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-white/25">
@@ -1185,7 +1222,7 @@ function DdzHome({ busy, matchBusy, authed: _authed, onToast, onCreate, onMatch 
           {busy ? <Loader2 className="relative h-5 w-5 animate-spin opacity-80" /> : <ChevronLeft className="relative h-5 w-5 rotate-180 opacity-80" />}
         </button>
 
-        {/* 次入口：匹配陌生人（点击即反馈） */}
+        {/* 次入口：匹配陌生人 */}
         <button
           type="button"
           disabled={matchBusy}
@@ -1193,88 +1230,128 @@ function DdzHome({ busy, matchBusy, authed: _authed, onToast, onCreate, onMatch 
           className={`mt-3.5 flex w-full items-center gap-3.5 rounded-3xl p-4 text-left active:scale-[0.98] disabled:opacity-60 ${GLASS} ${GLASS_SHADOW}`}
         >
           <span className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-white/75">
-            <Swords className="h-6 w-6 text-[#2f6bdf]" />
+            <Swords className="h-6 w-6 text-[#1d5f9e]" />
           </span>
           <span className="min-w-0 flex-1">
-            <span className="block text-[16.5px] font-bold text-[#23262e]">匹配陌生人</span>
-            <span className="mt-0.5 block text-[12px] font-medium text-[#6b7179]">快速匹配牌友开局</span>
+            <span className={`block text-[16.5px] font-bold ${INK}`}>匹配陌生人</span>
+            <span className={`mt-0.5 block text-[12px] font-medium ${INK_FAINT}`}>快速匹配牌友开局</span>
           </span>
-          {matchBusy ? <Loader2 className="h-5 w-5 animate-spin text-[#2f6bdf]" /> : <ChevronLeft className="h-5 w-5 rotate-180 text-[#23262e]/40" />}
+          {matchBusy ? <Loader2 className="h-5 w-5 animate-spin text-[#1d5f9e]" /> : <ChevronLeft className="h-5 w-5 rotate-180 text-[#12314e]/40" />}
         </button>
 
-        {/* 玩法徽章行（v4.9.59 代替干巴巴的两行小字） */}
-        <div className="mt-5 flex flex-wrap items-center justify-center gap-1.5">
-          {['叫抢加倍', '炸弹翻倍', '春天翻倍', '超时 AI 代打', '随时托管'].map((t) => (
-            <span key={t} className="rounded-full border border-[#23262e]/8 bg-white/80 px-2.5 py-[3px] text-[10.5px] font-bold text-[#5b6470]">{t}</span>
-          ))}
+        {/* v4.9.60 新增入口：一键人机场（不用等人，两位 AI 牌友立刻开局） */}
+        <button
+          type="button"
+          disabled={busy}
+          onClick={onQuickAi}
+          className={`mt-3.5 flex w-full items-center gap-3.5 rounded-3xl p-4 text-left active:scale-[0.98] disabled:opacity-60 ${GLASS} ${GLASS_SHADOW}`}
+        >
+          <span className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-white/75">
+            <Bot className="h-6 w-6 text-[#1d5f9e]" />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className={`block text-[16.5px] font-bold ${INK}`}>一键人机场</span>
+            <span className={`mt-0.5 block text-[12px] font-medium ${INK_FAINT}`}>两位 AI 牌友已就位 · 落地即开打</span>
+          </span>
+          {busy ? <Loader2 className="h-5 w-5 animate-spin text-[#1d5f9e]" /> : <ChevronLeft className="h-5 w-5 rotate-180 text-[#12314e]/40" />}
+        </button>
+
+        {/* v4.9.60 新增宫格：玩法说明 + 跳一跳（填满版面，全部真实可用） */}
+        <div className="mt-3.5 grid grid-cols-2 gap-3.5">
+          <button
+            type="button"
+            onClick={() => setPanel('rules')}
+            className={`flex flex-col items-start gap-2 rounded-3xl p-3.5 text-left active:scale-[0.98] ${GLASS} ${GLASS_SHADOW}`}
+          >
+            <span className="grid h-10 w-10 place-items-center rounded-2xl bg-white/75">
+              <BookOpenText className="h-5 w-5 text-[#1d5f9e]" />
+            </span>
+            <span className="min-w-0">
+              <span className={`block text-[14.5px] font-bold ${INK}`}>玩法说明</span>
+              <span className={`mt-0.5 block truncate text-[11px] font-medium ${INK_FAINT}`}>发牌 → 叫地主 → 出牌</span>
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => useUI.getState().openApp('jumpjump')}
+            aria-label="打开跳一跳"
+            className={`flex flex-col items-start gap-2 rounded-3xl p-3.5 text-left active:scale-[0.98] ${GLASS} ${GLASS_SHADOW}`}
+          >
+            <span className="grid h-10 w-10 place-items-center rounded-2xl bg-white/75">
+              <Gamepad2 className="h-5 w-5 text-[#1d5f9e]" />
+            </span>
+            <span className="min-w-0">
+              <span className={`block text-[14.5px] font-bold ${INK}`}>跳一跳 · 同乐</span>
+              <span className={`mt-0.5 block truncate text-[11px] font-medium ${INK_FAINT}`}>好友轮流出场的跳跳棋局</span>
+            </span>
+          </button>
         </div>
-        <p className="mt-3.5 text-center text-[11px] leading-relaxed text-[#8a8f96]">
-          三人斗地主 · 发牌 → 叫地主 → 抢地主 → 加倍 → 出牌<br />进牌桌自动转横屏 · 倒计时走完 AI 帮你出 · 随时托管
-        </p>
       </div>
 
-      {/* v4.9.57 机主令「首页添加底部固定一排小图标入口，游戏大厅标配」：
-          战绩 ｜ 排行榜（联机好友排行榜） ｜ 设置 */}
-      <div className="relative z-10 flex shrink-0 items-stretch border-t border-[#23262e]/8 bg-white/72 backdrop-blur-xl">
-        <HomeBottomEntry icon={<History className="h-[19px] w-[19px]" />} label="战绩" onClick={() => setPanel('stats')} />
-        <span className="my-2 w-px shrink-0 bg-[#23262e]/10" />
-        <HomeBottomEntry icon={<BarChart3 className="h-[19px] w-[19px]" />} label="排行榜" onClick={() => setPanel('rank')} />
-        <span className="my-2 w-px shrink-0 bg-[#23262e]/10" />
-        <HomeBottomEntry icon={<SettingsIcon className="h-[19px] w-[19px]" />} label="设置" onClick={() => setPanel('settings')} />
+      {/* v4.9.60 机主令「下面的 tab 变成毛玻璃胶囊，悬浮」：不再是通栏底栏——
+          悬浮胶囊居中贴底（安全区避让），内容区留白不遮挡 */}
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex justify-center pb-[max(14px,env(safe-area-inset-bottom))] px-5">
+        <div className="pointer-events-auto flex items-center gap-1 rounded-full border border-white/70 bg-white/60 p-1.5 shadow-[0_10px_30px_rgba(9,42,74,0.28)] backdrop-blur-xl">
+          <HomePillEntry icon={<History className="h-[17px] w-[17px]" />} label="战绩" onClick={() => setPanel('stats')} />
+          <span className="mx-0.5 h-4 w-px bg-[#12314e]/12" />
+          <HomePillEntry icon={<BarChart3 className="h-[17px] w-[17px]" />} label="排行榜" onClick={() => setPanel('rank')} />
+          <span className="mx-0.5 h-4 w-px bg-[#12314e]/12" />
+          <HomePillEntry icon={<SettingsIcon className="h-[17px] w-[17px]" />} label="设置" onClick={() => setPanel('settings')} />
+        </div>
       </div>
 
-      {/* 面板浮层：战绩 / 排行榜 / 设置 */}
+      {/* 面板浮层：战绩 / 排行榜 / 设置 / 玩法说明 */}
       {panel === 'stats' && <DdzStatsPanel onClose={() => setPanel('none')} onToast={onToast} />}
       {panel === 'rank' && <DdzRankPanel onClose={() => setPanel('none')} onToast={onToast} />}
       {panel === 'settings' && <DdzSettingsPanel onClose={() => setPanel('none')} />}
+      {panel === 'rules' && <DdzRulesPanel onClose={() => setPanel('none')} />}
     </div>
   );
 }
 
-/** 战绩速览分块（v4.9.59）：标签在上、数值大字在下 */
+/** 战绩速览分块：标签在上、数值大字在下 */
 function StatBlock({ label, value, unit, tone = 'flat' }: { label: string; value: string; unit: string; tone?: 'up' | 'down' | 'flat' }) {
-  const color = tone === 'up' ? 'text-[#0f8a3d]' : tone === 'down' ? 'text-[#d6362b]' : 'text-[#23262e]';
+  const color = tone === 'up' ? 'text-[#0f8a3d]' : tone === 'down' ? 'text-[#d6362b]' : 'text-[#0e2a45]';
   return (
     <div className="flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 px-1 py-4">
-      <span className="text-[10.5px] font-bold tracking-wide text-[#8a8f96]">{label}</span>
+      <span className={`text-[10.5px] font-bold tracking-wide ${INK_FAINT}`}>{label}</span>
       <span className={`flex items-baseline gap-0.5 text-[21px] font-black leading-none tabular-nums ${color}`}>
-        {value}<span className="text-[10.5px] font-bold text-[#8a8f96]">{unit}</span>
+        {value}<span className={`text-[10.5px] font-bold ${INK_FAINT}`}>{unit}</span>
       </span>
     </div>
   );
 }
 
-/** 首页底栏小入口（游戏大厅标配）：图标在上 + 文字在下，同宽均分 */
-function HomeBottomEntry({ icon, label, onClick }: { icon: ReactNode; label: string; onClick: () => void }) {
+/** 首页悬浮胶囊小入口（v4.9.60 毛玻璃胶囊：图标 + 文字同行胶囊块） */
+function HomePillEntry({ icon, label, onClick }: { icon: ReactNode; label: string; onClick: () => void }) {
   return (
     <button
       type="button"
       onClick={onClick}
       aria-label={label}
-      className="flex flex-1 flex-col items-center gap-[3px] py-2 text-[#5b6470] active:scale-95 active:opacity-60"
+      className="flex items-center gap-1.5 rounded-full px-3.5 py-2 text-[12px] font-bold text-[#12314e] transition-colors active:bg-[#12314e]/8"
     >
       {icon}
-      <span className="text-[10.5px] font-bold">{label}</span>
+      <span>{label}</span>
     </button>
   );
 }
 
-/** 面板通用头部（v4.9.59 机主令「有的界面顶部被状态栏遮挡住了」：
- *  旧版面板 absolute inset-0 头排直接从 y=0 开始——「我的战绩」标题压在
- *  状态栏时间/电池上（截图实锤）。补上与 IOSNavBar 同规格的 pt-[54px] 预留。 */
+/** 面板通用头部（v4.9.60 机主令「排行榜/我的战绩/设置界面顶部的后面把白色背景删除」：
+ *  头排去白底 → 透明压在海洋蓝渐变上；面板根也换大海蓝。pt-[54px] 避状态栏照旧） */
 function DdzPanelShell({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   return (
-    <div className="absolute inset-0 z-40 flex flex-col bg-[#eef0f5] pt-[54px]" style={{ animation: 'ddzPopIn .18s ease-out both' }}>
+    <div className="absolute inset-0 z-40 flex flex-col pt-[54px]" style={{ animation: 'ddzPopIn .18s ease-out both', background: OCEAN_BG }}>
       <div className="pointer-events-none absolute inset-0" style={{
-        background: 'repeating-linear-gradient(45deg, rgba(30,44,70,0.02) 0 3px, transparent 3px 9px), repeating-linear-gradient(-45deg, rgba(30,44,70,0.02) 0 3px, transparent 3px 9px)',
+        background: 'repeating-linear-gradient(45deg, rgba(255,255,255,0.045) 0 3px, transparent 3px 9px), repeating-linear-gradient(-45deg, rgba(255,255,255,0.045) 0 3px, transparent 3px 9px)',
       }} />
-      <div className="relative flex h-[52px] shrink-0 items-center justify-between border-b border-[#23262e]/8 bg-white/70 px-4 backdrop-blur">
-        <span className="text-[17px] font-black text-[#23262e]">{title}</span>
+      <div className="relative flex h-[52px] shrink-0 items-center justify-between px-4">
+        <span className={`text-[17px] font-black ${INK}`}>{title}</span>
         <button
           type="button"
           aria-label="关闭"
           onClick={onClose}
-          className="flex h-8 w-8 items-center justify-center rounded-full bg-[#23262e]/5 text-[#5b6470] active:scale-90"
+          className="flex h-8 w-8 items-center justify-center rounded-full bg-white/70 text-[#12314e] shadow-sm backdrop-blur active:scale-90"
         >
           <X className="h-[18px] w-[18px]" />
         </button>
@@ -1303,17 +1380,17 @@ function DdzStatsPanel({ onClose, onToast }: { onClose: () => void; onToast: (m:
   return (
     <DdzPanelShell title="我的战绩" onClose={onClose}>
       {loading && (
-        <div className="flex items-center justify-center gap-2 py-16 text-[13px] font-medium text-[#8a8f96]">
+        <div className="flex items-center justify-center gap-2 py-16 text-[13px] font-medium text-[#557089]">
           <Loader2 className="h-4 w-4 animate-spin" /> 加载中…
         </div>
       )}
       {!loading && !me && (
-        <div className={`mx-auto mt-6 rounded-2xl px-4 py-8 text-center text-[13px] font-medium text-[#6b7179] ${GLASS}`}>
+        <div className={`mx-auto mt-6 rounded-2xl px-4 py-8 text-center text-[13px] font-medium text-[#3d5a74] ${GLASS}`}>
           先登录联机账号，就能记录战绩啦
         </div>
       )}
       {!loading && me && items && items.length === 0 && (
-        <div className={`mx-auto mt-6 rounded-2xl px-4 py-8 text-center text-[13px] font-medium text-[#6b7179] ${GLASS}`}>
+        <div className={`mx-auto mt-6 rounded-2xl px-4 py-8 text-center text-[13px] font-medium text-[#3d5a74] ${GLASS}`}>
           还没有打完的对局 · 先来一局吧
         </div>
       )}
@@ -1325,23 +1402,23 @@ function DdzStatsPanel({ onClose, onToast }: { onClose: () => void; onToast: (m:
           <div key={h.roomId} className={`mb-2.5 rounded-2xl p-3 ${GLASS} ${GLASS_SHADOW}`}>
             <div className="flex items-center justify-between">
               <span className="flex items-center gap-1.5">
-                <span className={`rounded-full px-2 py-[2px] text-[10.5px] font-black ${h.interrupted ? 'bg-[#23262e]/8 text-[#6b7179]' : won ? 'bg-[#e2f5e9] text-[#0f8a3d]' : 'bg-[#fdecec] text-[#d6362b]'}`}>
+                <span className={`rounded-full px-2 py-[2px] text-[10.5px] font-black ${h.interrupted ? 'bg-[#12314e]/10 text-[#3d5a74]' : won ? 'bg-[#e2f5e9] text-[#0f8a3d]' : 'bg-[#fdecec] text-[#d6362b]'}`}>
                   {h.interrupted ? '中断' : won ? '胜利' : '惜败'}
                 </span>
-                <span className="text-[11px] font-medium text-[#8a8f96]">房间 {h.roomNo} · {time}</span>
+                <span className="text-[11px] font-medium text-[#557089]">房间 {h.roomNo} · {time}</span>
               </span>
-              <span className={`text-[15px] font-black tabular-nums ${h.myScore > 0 ? 'text-[#0f8a3d]' : h.myScore < 0 ? 'text-[#d6362b]' : 'text-[#6b7179]'}`}>
+              <span className={`text-[15px] font-black tabular-nums ${h.myScore > 0 ? 'text-[#0f8a3d]' : h.myScore < 0 ? 'text-[#d6362b]' : 'text-[#3d5a74]'}`}>
                 {h.myScore > 0 ? '+' : ''}{h.myScore}
               </span>
             </div>
             {!h.interrupted && (
-              <div className="mt-1 text-[11px] font-medium text-[#6b7179]">
+              <div className="mt-1 text-[11px] font-medium text-[#3d5a74]">
                 {h.landlordWon ? '地主赢了' : '农民赢了'}{h.spring ? '（春天）' : ''}{h.landlordName ? ` · 地主 ${h.landlordName}` : ''}
               </div>
             )}
             <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1">
               {h.members.map((m, i) => (
-                <span key={`${h.roomId}-${i}`} className={`flex items-center gap-1 rounded-full px-1.5 py-[2px] text-[11px] font-semibold ${m.isMe ? 'bg-[#2f6bdf]/10 text-[#2f6bdf]' : 'text-[#4b5159]'}`}>
+                <span key={`${h.roomId}-${i}`} className={`flex items-center gap-1 rounded-full px-1.5 py-[2px] text-[11px] font-semibold ${m.isMe ? 'bg-[#2f6bdf]/10 text-[#2f6bdf]' : 'text-[#3d5a74]'}`}>
                   <AvatarImg src={m.avatar || undefined} name={m.name} size={16} shape="circle" />
                   {m.name}{m.kind === 'ai' ? '·AI' : ''}
                   <span className={`tabular-nums ${m.score > 0 ? 'text-[#0f8a3d]' : m.score < 0 ? 'text-[#d6362b]' : 'text-[#9aa1aa]'}`}>
@@ -1376,19 +1453,19 @@ function DdzRankPanel({ onClose, onToast }: { onClose: () => void; onToast: (m: 
   const medal = (i: number): string => i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : '';
   return (
     <DdzPanelShell title="好友排行榜" onClose={onClose}>
-      <div className="mb-2.5 text-center text-[11px] font-medium text-[#8a8f96]">联机好友 · 按胜场与总积分排名</div>
+      <div className="mb-2.5 text-center text-[11px] font-medium text-[#557089]">联机好友 · 按胜场与总积分排名</div>
       {loading && (
-        <div className="flex items-center justify-center gap-2 py-16 text-[13px] font-medium text-[#8a8f96]">
+        <div className="flex items-center justify-center gap-2 py-16 text-[13px] font-medium text-[#557089]">
           <Loader2 className="h-4 w-4 animate-spin" /> 加载中…
         </div>
       )}
       {!loading && !me && (
-        <div className={`mx-auto mt-6 rounded-2xl px-4 py-8 text-center text-[13px] font-medium text-[#6b7179] ${GLASS}`}>
+        <div className={`mx-auto mt-6 rounded-2xl px-4 py-8 text-center text-[13px] font-medium text-[#3d5a74] ${GLASS}`}>
           先登录联机账号，就能和好友比拼啦
         </div>
       )}
       {!loading && me && rows && rows.length === 0 && (
-        <div className={`mx-auto mt-6 rounded-2xl px-4 py-8 text-center text-[13px] font-medium text-[#6b7179] ${GLASS}`}>
+        <div className={`mx-auto mt-6 rounded-2xl px-4 py-8 text-center text-[13px] font-medium text-[#3d5a74] ${GLASS}`}>
           还没有好友一起打过 · 去邀请好友开一局
         </div>
       )}
@@ -1397,14 +1474,14 @@ function DdzRankPanel({ onClose, onToast }: { onClose: () => void; onToast: (m: 
           key={r.userId}
           className={`mb-2 flex items-center gap-2.5 rounded-2xl p-2.5 ${r.isMe ? `ring-1 ring-[#2f6bdf]/40 ${GLASS}` : GLASS}`}
         >
-          <span className="w-7 shrink-0 text-center text-[15px] font-black tabular-nums text-[#8a8f96]">{medal(i) || i + 1}</span>
+          <span className="w-7 shrink-0 text-center text-[15px] font-black tabular-nums text-[#557089]">{medal(i) || i + 1}</span>
           <AvatarImg src={r.avatar || undefined} name={r.name} size={36} shape="circle" />
           <span className="min-w-0 flex-1">
             <span className="flex items-center gap-1">
-              <span className="max-w-[110px] truncate text-[14px] font-bold text-[#23262e]">{r.name}</span>
+              <span className="max-w-[110px] truncate text-[14px] font-bold text-[#0e2a45]">{r.name}</span>
               {r.isMe && <span className="rounded-full bg-[#2f6bdf] px-1.5 py-[1px] text-[9px] font-black text-white">我</span>}
             </span>
-            <span className="mt-0.5 block text-[10.5px] font-medium text-[#8a8f96]">{r.games} 局 · 胜 {r.wins}</span>
+            <span className="mt-0.5 block text-[10.5px] font-medium text-[#557089]">{r.games} 局 · 胜 {r.wins}</span>
           </span>
           <span className={`shrink-0 text-[15px] font-black tabular-nums ${r.score > 0 ? 'text-[#0f8a3d]' : r.score < 0 ? 'text-[#d6362b]' : 'text-[#9aa1aa]'}`}>
             {r.score > 0 ? '+' : ''}{r.score}
@@ -1433,10 +1510,10 @@ function DdzSettingsPanel({ onClose }: { onClose: () => void }) {
       className={`flex w-full items-center gap-3 rounded-2xl p-3.5 text-left active:scale-[0.98] ${GLASS} ${GLASS_SHADOW}`}
     >
       <span className="min-w-0 flex-1">
-        <span className="block text-[15px] font-bold text-[#23262e]">{label}</span>
-        <span className="mt-0.5 block text-[11.5px] font-medium text-[#8a8f96]">{desc}</span>
+        <span className="block text-[15px] font-bold text-[#0e2a45]">{label}</span>
+        <span className="mt-0.5 block text-[11.5px] font-medium text-[#557089]">{desc}</span>
       </span>
-      <span className={`flex h-[26px] w-[44px] shrink-0 items-center rounded-full p-[3px] transition-colors ${on ? 'bg-[#2f6bdf]' : 'bg-[#23262e]/15'}`}>
+      <span className={`flex h-[26px] w-[44px] shrink-0 items-center rounded-full p-[3px] transition-colors ${on ? 'bg-[#2f6bdf]' : 'bg-[#12314e]/20'}`}>
         <span className={`h-[20px] w-[20px] rounded-full bg-white shadow transition-transform ${on ? 'translate-x-[18px]' : ''}`} />
       </span>
     </button>
@@ -1457,9 +1534,62 @@ function DdzSettingsPanel({ onClose }: { onClose: () => void }) {
         onChange={(v) => { setDecor(v); setDdzDecor(v); }}
       />
       <div className={`mt-4 rounded-2xl p-4 ${GLASS} ${GLASS_SHADOW}`}>
-        <div className="text-[13.5px] font-bold text-[#23262e]">玩法说明</div>
-        <p className="mt-1.5 text-[12px] leading-relaxed text-[#6b7179]">
+        <div className="text-[13.5px] font-bold text-[#0e2a45]">玩法说明</div>
+        <p className="mt-1.5 text-[12px] leading-relaxed text-[#3d5a74]">
           三人斗地主：发牌 → 叫地主 → 抢地主 → 加倍 → 出牌。定地主后底牌 3 张立即归入地主手牌；炸弹/火箭每出一次倍数 ×2；春天再翻倍。倒计时走完 AI 帮你出，也可随时托管。
+        </p>
+      </div>
+    </DdzPanelShell>
+  );
+}
+
+/** 玩法说明面板（v4.9.60 首页宫格入口）：分步流程 + 牌型速查 */
+function DdzRulesPanel({ onClose }: { onClose: () => void }) {
+  const steps: Array<[string, string]> = [
+    ['发牌', '每人 17 张，留 3 张底牌'],
+    ['叫地主', '按顺序表态，可以不叫'],
+    ['抢地主', '叫过的人可抢，地主由此诞生'],
+    ['加倍', '自愿加倍，底分随之上涨'],
+    ['出牌', '地主先出，压不住可不出'],
+  ];
+  const shapes: Array<[string, string]> = [
+    ['单张 / 对子', '比大小，A 最大'],
+    ['三张 / 三带一', '三张同点，可带一张'],
+    ['顺子 / 连对', '五张顺子起，飞机更帅'],
+    ['炸弹', '四张同点，倍数 ×2'],
+    ['王炸', '大小王齐发，无敌'],
+  ];
+  return (
+    <DdzPanelShell title="玩法说明" onClose={onClose}>
+      <div className={`rounded-2xl p-4 ${GLASS} ${GLASS_SHADOW}`}>
+        <div className="text-[14px] font-bold text-[#0e2a45]">一局的流程</div>
+        <div className="mt-2.5 space-y-2.5">
+          {steps.map(([t, d], i) => (
+            <div key={t} className="flex items-center gap-2.5">
+              <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-[#2f6bdf]/15 text-[11px] font-black text-[#2f6bdf]">{i + 1}</span>
+              <span className="min-w-0 flex-1">
+                <span className="text-[13.5px] font-bold text-[#0e2a45]">{t}</span>
+                <span className="ml-1.5 text-[11.5px] font-medium text-[#557089]">{d}</span>
+              </span>
+            </div>
+          ))}
+        </div>
+      </div>
+      <div className={`mt-3 rounded-2xl p-4 ${GLASS} ${GLASS_SHADOW}`}>
+        <div className="text-[14px] font-bold text-[#0e2a45]">常见牌型</div>
+        <div className="mt-2 grid grid-cols-1 gap-1.5">
+          {shapes.map(([t, d]) => (
+            <div key={t} className="flex items-center justify-between rounded-xl bg-white/60 px-3 py-2">
+              <span className="text-[12.5px] font-bold text-[#12314e]">{t}</span>
+              <span className="text-[11px] font-medium text-[#557089]">{d}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+      <div className={`mt-3 rounded-2xl p-4 ${GLASS} ${GLASS_SHADOW}`}>
+        <div className="text-[14px] font-bold text-[#0e2a45]">记分</div>
+        <p className="mt-1.5 text-[12px] leading-relaxed text-[#3d5a74]">
+          底分 × 叫抢倍数 × 炸弹翻倍 × 春天翻倍；倒计时走完 AI 帮你出，随时可托管，退出前战绩自动记录。
         </p>
       </div>
     </DdzPanelShell>
@@ -1552,15 +1682,16 @@ function DdzLobby({ room, onToast, onExit, setSheet }: {
     !!m && m.kind === 'user' && !!room.hostUserId && m.userId === room.hostUserId;
 
   return (
-    <div className="relative flex h-full w-full flex-col bg-[#eef0f5]">
+    <div className="relative flex h-full w-full flex-col" style={{ background: OCEAN_BG }}>
       <div className="pointer-events-none absolute inset-0" style={{
-        background: 'repeating-linear-gradient(45deg, rgba(30,44,70,0.02) 0 3px, transparent 3px 9px), repeating-linear-gradient(-45deg, rgba(30,44,70,0.02) 0 3px, transparent 3px 9px)',
+        background: 'repeating-linear-gradient(45deg, rgba(255,255,255,0.045) 0 3px, transparent 3px 9px), repeating-linear-gradient(-45deg, rgba(255,255,255,0.045) 0 3px, transparent 3px 9px)',
       }} />
       <IOSNavBar
         title="斗地主房间"
         large={false}
+        transparent
         left={
-          <button type="button" aria-label="退出房间" onClick={() => void leave()} className="-ml-1 flex items-center text-[17px] text-[#23262e] active:opacity-50">
+          <button type="button" aria-label="退出房间" onClick={() => void leave()} className="-ml-1 flex items-center text-[17px] text-[#0e2a45] active:opacity-50">
             <LogOut className="h-5 w-5" /> 退出
           </button>
         }
@@ -1568,9 +1699,9 @@ function DdzLobby({ room, onToast, onExit, setSheet }: {
       />
       <div className="relative flex-1 overflow-y-auto px-4 pb-6">
         {/* 人数放最上面（机主令 v4.9.52）：房间号 + 人数，无自动补位提示 */}
-        <div className={`mx-auto mt-1 flex w-full max-w-[320px] items-center justify-center gap-2 rounded-full px-4 py-2 text-[12.5px] font-medium text-[#4b5159] ${GLASS}`}>
-          <span className="text-[#8a93a3]">房间 {roomNo}</span>
-          <span className="h-3 w-px bg-[#23262e]/10" />
+        <div className={`mx-auto mt-1 flex w-full max-w-[320px] items-center justify-center gap-2 rounded-full px-4 py-2 text-[12.5px] font-medium text-[#3d5a74] ${GLASS}`}>
+          <span className="text-[#557089]">房间 {roomNo}</span>
+          <span className="h-3 w-px bg-[#12314e]/12" />
           <span className="font-bold tabular-nums text-[#2f6bdf]">{room.members.length}/3</span>
         </div>
 
@@ -1586,7 +1717,7 @@ function DdzLobby({ room, onToast, onExit, setSheet }: {
                     <span className="flex h-[62px] w-[62px] items-center justify-center rounded-full border-[1.5px] border-dashed border-[#9aa1aa]/70 bg-white/50">
                       <Plus className="h-5 w-5 text-[#9aa1aa]" />
                     </span>
-                    <span className="text-[11px] font-medium text-[#8a8f96]">等待加入</span>
+                    <span className="text-[11px] font-medium text-[#557089]">等待加入</span>
                   </div>
                 );
               }
@@ -1597,14 +1728,14 @@ function DdzLobby({ room, onToast, onExit, setSheet }: {
                     <AvatarImg src={r.avatar} name={r.name} size={62} shape="circle" />
                   </span>
                   <span className="flex max-w-full items-center gap-1">
-                    <span className="max-w-[62px] truncate text-[12px] font-bold text-[#23262e]">{r.name}</span>
+                    <span className="max-w-[62px] truncate text-[12px] font-bold text-[#0e2a45]">{r.name}</span>
                     {isRealHost(m) && (
                       <span className="flex shrink-0 items-center rounded-full bg-[#f0b429] px-1 py-[1px] text-[8.5px] font-bold text-[#5b3a06] shadow">
                         <Crown className="h-2 w-2" />房主
                       </span>
                     )}
                   </span>
-                  <span className="text-[10px] text-[#8a93a3]">{m.kind === 'ai' ? '牌友' : '已就座'}</span>
+                  <span className="text-[10px] text-[#557089]">{m.kind === 'ai' ? '牌友' : '已就座'}</span>
                 </div>
               );
             })}
@@ -1630,14 +1761,14 @@ function DdzLobby({ room, onToast, onExit, setSheet }: {
                   <AvatarImg src={r.avatar} name={r.name} size={62} shape="circle" />
                 </span>
                 <span className="flex max-w-full items-center gap-1">
-                  <span className="max-w-[62px] truncate text-[12px] font-bold text-[#23262e]">{r.name}</span>
+                  <span className="max-w-[62px] truncate text-[12px] font-bold text-[#0e2a45]">{r.name}</span>
                   {isRealHost(m) && (
                     <span className="flex shrink-0 items-center rounded-full bg-[#f0b429] px-1 py-[1px] text-[8.5px] font-bold text-[#5b3a06] shadow">
                       <Crown className="h-2 w-2" />房主
                     </span>
                   )}
                 </span>
-                <span className="text-[10px] text-[#8a93a3]">{iAmHost ? '房间由你做主' : '已就座'}</span>
+                <span className="text-[10px] text-[#557089]">{iAmHost ? '房间由你做主' : '已就座'}</span>
               </div>
             );
           })()}
@@ -1661,7 +1792,7 @@ function DdzLobby({ room, onToast, onExit, setSheet }: {
           </button>
         )}
         {!iAmHost && (
-          <div className={`mx-auto mt-5 flex w-full max-w-[320px] items-center justify-center rounded-2xl py-3 text-[13px] font-medium text-[#6b7179] ${GLASS_SOFT}`}>
+          <div className={`mx-auto mt-5 flex w-full max-w-[320px] items-center justify-center rounded-2xl py-3 text-[13px] font-medium text-[#3d5a74] ${GLASS_SOFT}`}>
             等房主开局
           </div>
         )}
@@ -1723,14 +1854,14 @@ function InviteSheet({ room, onClose, onToast }: {
         className="max-h-[75%] w-full overflow-y-auto rounded-t-3xl border-t border-white/70 bg-white/92 p-4 pb-[max(16px,env(safe-area-inset-bottom))] backdrop-blur-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="mx-auto mb-2 h-1 w-10 rounded-full bg-[#23262e]/15" />
+        <div className="mx-auto mb-2 h-1 w-10 rounded-full bg-[#12314e]/20" />
         <div className="flex items-center justify-between px-1 pb-3">
-          <div className="text-[17px] font-bold text-[#23262e]">邀请好友</div>
-          <button type="button" aria-label="关闭" onClick={onClose} className={`rounded-full px-2.5 py-1 text-[12.5px] font-medium text-[#4b5159] ${GLASS}`}>关闭</button>
+          <div className="text-[17px] font-bold text-[#0e2a45]">邀请好友</div>
+          <button type="button" aria-label="关闭" onClick={onClose} className={`rounded-full px-2.5 py-1 text-[12.5px] font-medium text-[#3d5a74] ${GLASS}`}>关闭</button>
         </div>
 
         {friends.length === 0 && chars.length === 0 && (
-          <div className="rounded-xl bg-[#eef0f5] px-3 py-8 text-center text-[13px] font-medium text-[#8a8f96]">
+          <div className="rounded-xl bg-[#eef0f5] px-3 py-8 text-center text-[13px] font-medium text-[#557089]">
             还没有好友 · 先去微信「找人」加好友，或在联系人里添加 AI 角色
           </div>
         )}
@@ -1738,8 +1869,8 @@ function InviteSheet({ room, onClose, onToast }: {
           <button key={`f-${f.userId}`} type="button" onClick={() => void inviteFriend(f.userId)} className="flex w-full items-center gap-3 rounded-xl px-2 py-3 text-left active:bg-[#eef0f5]">
             <AvatarImg src={platformAvatar(f, 'wx') || f.avatar || undefined} name={onlineDisplayName(f, 'wx')} size={42} shape="circle" />
             <div className="min-w-0 flex-1">
-              <div className="truncate text-[15px] font-medium text-[#23262e]">{onlineDisplayName(f, 'wx')}</div>
-              <div className="text-[11px] text-[#8a8f96]">{f.online ? '在线' : '离线'}</div>
+              <div className="truncate text-[15px] font-medium text-[#0e2a45]">{onlineDisplayName(f, 'wx')}</div>
+              <div className="text-[11px] text-[#557089]">{f.online ? '在线' : '离线'}</div>
             </div>
             <span className={`rounded-full px-3 py-1 text-[12px] font-bold ${BLUE_BTN}`}>邀请</span>
           </button>
@@ -1754,8 +1885,8 @@ function InviteSheet({ room, onClose, onToast }: {
           >
             <AvatarImg src={c.avatar ?? undefined} name={displayNameOf(c)} size={42} shape="circle" />
             <div className="min-w-0 flex-1">
-              <div className="truncate text-[15px] font-medium text-[#23262e]">{displayNameOf(c)}</div>
-              <div className="truncate text-[11px] text-[#8a8f96]">{c.persona?.slice(0, 30) ?? ''}</div>
+              <div className="truncate text-[15px] font-medium text-[#0e2a45]">{displayNameOf(c)}</div>
+              <div className="truncate text-[11px] text-[#557089]">{c.persona?.slice(0, 30) ?? ''}</div>
             </div>
             <span className={`rounded-full px-3 py-1 text-[12px] font-bold ${BLUE_BTN}`}>邀请</span>
           </button>
@@ -1805,28 +1936,28 @@ function GameChatPanel({ roomId, members, compact }: { roomId: string; members: 
   return (
     <div className={`flex min-h-0 flex-col rounded-2xl border border-white/70 bg-white/65 p-2 shadow-lg backdrop-blur-xl ${compact ? '' : 'flex-1'}`}>
       <div ref={listRef} className={`min-h-0 flex-1 overflow-y-auto px-1 ${compact ? 'max-h-56' : ''} [scrollbar-width:none] [&::-webkit-scrollbar]:hidden`}>
-        {msgs.length === 0 && <div className="py-6 text-center text-[12px] font-medium text-[#8a8f96]">还没人说话，发条消息开聊吧</div>}
+        {msgs.length === 0 && <div className="py-6 text-center text-[12px] font-medium text-[#557089]">还没人说话，发条消息开聊吧</div>}
         {msgs.map((m) => {
           const mine = m.senderKind === 'user' && m.senderId === myUserId;
           const p = m.payload as { voice?: string; dur?: number; transcript?: string };
           return (
             <div key={m.id} className={`flex flex-col ${mine ? 'items-end' : 'items-start'} mb-2`}>
-              <div className="mb-0.5 text-[10px] font-medium text-[#8a8f96]">{m.senderName}</div>
+              <div className="mb-0.5 text-[10px] font-medium text-[#557089]">{m.senderName}</div>
               {m.kind === 'system'
-                ? <div className="rounded-lg bg-[#eef0f5] px-2.5 py-1 text-[12px] font-medium text-[#6b7179]">{m.content}</div>
+                ? <div className="rounded-lg bg-[#eef0f5] px-2.5 py-1 text-[12px] font-medium text-[#3d5a74]">{m.content}</div>
                 : m.kind === 'voice' && p?.voice
                   ? (
                     <button
                       type="button"
                       aria-label={`播放 ${Math.round(Number(p.dur ?? 0))} 秒语音`}
                       onClick={() => { void new Audio(p.voice as string).play().catch(() => undefined); }}
-                      className={`flex items-center gap-1.5 rounded-xl px-3 py-2 text-[13px] font-medium ${GLASS} text-[#23262e]`}
+                      className={`flex items-center gap-1.5 rounded-xl px-3 py-2 text-[13px] font-medium ${GLASS} text-[#0e2a45]`}
                     >
                       <Volume2 className="h-4 w-4" /> {Math.round(Number(p.dur ?? 0))}&quot;
                     </button>
                   )
                   : (
-                    <div className={`max-w-[80%] rounded-xl px-3 py-2 text-[14px] leading-snug ${mine ? `text-white ${BLUE_BTN}` : 'bg-white text-[#23262e] shadow-[0_1px_6px_rgba(24,36,54,0.1)]'}`}>
+                    <div className={`max-w-[80%] rounded-xl px-3 py-2 text-[14px] leading-snug ${mine ? `text-white ${BLUE_BTN}` : 'bg-white text-[#0e2a45] shadow-[0_1px_6px_rgba(24,36,54,0.1)]'}`}>
                       {m.content}
                     </div>
                   )}
@@ -1864,7 +1995,7 @@ function ChatInputRow({ text, setText, onSend, onVoice }: {
         onKeyDown={(e) => { if (e.key === 'Enter') onSend(); }}
         placeholder="说点什么…"
         maxLength={400}
-        className="min-w-0 flex-1 rounded-full border border-[#23262e]/10 bg-white px-4 py-2 text-[14px] text-[#23262e] outline-none placeholder:text-[#9aa1aa]"
+        className="min-w-0 flex-1 rounded-full border border-[#12314e]/12 bg-white px-4 py-2 text-[14px] text-[#0e2a45] outline-none placeholder:text-[#9aa1aa]"
       />
       <button type="button" aria-label="发送" onClick={onSend} className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full shadow ${BLUE_BTN}`}>
         <Send className="h-4 w-4" />
@@ -1875,7 +2006,7 @@ function ChatInputRow({ text, setText, onSend, onVoice }: {
         onPointerDown={(e) => { e.preventDefault(); rec.start(); }}
         onPointerUp={(e) => { e.preventDefault(); rec.finish(); }}
         onPointerLeave={() => { if (rec.phase === 'recording') rec.finish(); }}
-        className={`flex h-9 shrink-0 touch-none select-none items-center gap-1 rounded-full px-3 text-[12px] font-medium ${rec.phase === 'recording' ? 'bg-[#e5484d] text-white' : 'border border-[#23262e]/10 bg-white text-[#4b5159]'}`}
+        className={`flex h-9 shrink-0 touch-none select-none items-center gap-1 rounded-full px-3 text-[12px] font-medium ${rec.phase === 'recording' ? 'bg-[#e5484d] text-white' : 'border border-[#12314e]/12 bg-white text-[#3d5a74]'}`}
       >
         <Mic className="h-4 w-4" />
         {rec.phase === 'recording' ? `${Math.floor(rec.seconds)}s` : '语音'}
@@ -2401,13 +2532,13 @@ function OnlineGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m
         const sc = ddz?.result?.scores[i] ?? 0;
         const r = resolveMember(m);
         return (
-          <div key={m.id} className="flex items-center justify-between rounded-xl bg-white/75 px-3 py-2 text-[13px] font-medium text-[#23262e]">
+          <div key={m.id} className="flex items-center justify-between rounded-xl bg-white/75 px-3 py-2 text-[13px] font-medium text-[#0e2a45]">
             <span className="flex items-center gap-1.5 truncate">
               <AvatarImg src={r.avatar} name={r.name} size={22} shape="circle" />
               {r.name}
               {m.id === landlord?.id && <Crown className="h-3 w-3 text-[#f0b429]" />}
             </span>
-            <span className={`font-bold tabular-nums ${sc > 0 ? 'text-[#0f8a3d]' : sc < 0 ? 'text-[#d6362b]' : 'text-[#6b7179]'}`}>
+            <span className={`font-bold tabular-nums ${sc > 0 ? 'text-[#0f8a3d]' : sc < 0 ? 'text-[#d6362b]' : 'text-[#3d5a74]'}`}>
               {sc > 0 ? '+' : ''}{sc}
             </span>
           </div>

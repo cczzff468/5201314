@@ -40,10 +40,16 @@ export function myMemberRows(members: GameMemberRow[], userId: string): GameMemb
   return members.filter((m) => (m.kind === 'user' && m.userId === userId) || (m.kind === 'ai' && m.ownerUserId === userId));
 }
 
-/** 个性化视图：斗地主只把「我的手牌 + 我代跑的 AI 手牌」下发 */
+interface JjTurnStateLite {
+  turnRowId?: string;
+  players?: Array<{ rowId: string; blockIdx: number; score: number; dead: boolean }> | null;
+}
+
+/** 个性化视图：斗地主只把「我的手牌 + 我代跑的 AI 手牌」下发；跳一跳下发回合制 jj 态 */
 export function gameRoomView(room: GameRoomRow, members: GameMemberRow[], forUserId: string): Record<string, unknown> {
   const sorted = [...members].sort((a, b) => a.seat - b.seat);
   let ddz: Record<string, unknown> | null = null;
+  let jj: Record<string, unknown> | null = null;
   let myHand: number[] | null = null;
   const myAiHands: Record<string, number[]> = {};
   if (room.kind === 'ddz') {
@@ -105,6 +111,13 @@ export function gameRoomView(room: GameRoomRow, members: GameMemberRow[], forUse
       }
     }
   }
+  // v4.9.60 跳一跳回合制房态透传（stateJson 按座位序写入，棋子渲染直接消费）
+  if (room.kind === 'jumpjump') {
+    const jst = safeParse<JjTurnStateLite | null>(room.stateJson, null);
+    if (jst && Array.isArray(jst.players)) {
+      jj = { turnRowId: jst.turnRowId ?? '', players: jst.players };
+    }
+  }
   return {
     id: room.id,
     kind: room.kind,
@@ -122,6 +135,7 @@ export function gameRoomView(room: GameRoomRow, members: GameMemberRow[], forUse
       snapshot: m.kind === 'ai' ? safeParse(m.charSnapshot, {}) : null,
     })),
     ddz,
+    jj,
     myHand,
     myAiHands,
   };
