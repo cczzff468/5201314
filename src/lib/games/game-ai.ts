@@ -244,6 +244,60 @@ export function gameMemoryWrite(
   }
 }
 
+/**
+ * v4.9.64 机主令「AI 根据人设记忆上下文来主动邀请我斗地主和跳一跳」：
+ * 按角色人设 + 记忆召回生成一句邀请语（挂在邀请卡正文上）。LLM 挂了/超时 → 返回空串，
+ * 调用方回落 canned 台词（邀请是彩蛋，永远不能因为 LLM 抖动而丢失）。
+ */
+export interface GameInvitePersonaLite {
+  name: string;
+  persona?: string | null;
+  background?: string | null;
+  expressStyle?: string | null;
+  relation?: string | null;
+  nickname?: string | null;
+  localCharId?: string | null;
+}
+
+export async function gameInviteLine(
+  who: GameInvitePersonaLite,
+  gameKind: 'ddz' | 'jumpjump',
+  opts: { playedBefore: boolean; ownerName?: string },
+): Promise<string> {
+  const game = gameKind === 'ddz' ? '斗地主' : '跳一跳';
+  const owner = (opts.ownerName || '').trim() || '我';
+  const memBlock = who.localCharId ? memChatRecallBlock(who.localCharId, 'wx', `${game} 邀请 一起玩`) : '';
+  const personaText = [
+    who.persona ? `性格设定：${who.persona}` : '',
+    who.background ? `背景经历：${who.background}` : '',
+    who.expressStyle ? `说话方式：${who.expressStyle}` : '',
+    who.relation ? `与${owner}的关系：${who.relation}` : '',
+  ].filter(Boolean).join('\n');
+  const system = [
+    `你是「${who.name}」，${owner}的恋人/好友，正在微信上邀请${owner}一起玩手机游戏「${game}」。`,
+    personaText,
+    opts.playedBefore ? `你们以前一起玩过${game}，有共同的对局回忆，可以自然提起。` : '',
+    memBlock,
+    `要求：只输出一句邀请语本身（20~36 字，严格符合你上面的人设口吻——撒娇/毒舌/调侃/挑衅都行，别书面腔），不要引号、不要解释、不要 emoji、不要动作描写括号。`,
+  ].filter(Boolean).join('\n');
+  try {
+    const raw = await callGameLlm([
+      { role: 'system', content: system },
+      { role: 'user', content: `用你的口吻说一句邀请${owner}玩${game}的话（卡片上的一句话邀请）。` },
+    ]);
+    const line = raw
+      .replace(/\[[^\]]*\]/g, '')
+      .replace(/^["'「『\s]+|["'」』\s]+$/g, '')
+      .replace(/^["'「『\s]+|["'」』\s]+$/g, '')
+      .slice(0, 60)
+      .trim();
+    if (line && line.length >= 6) return line;
+  } catch {
+    /* 走兜底 */
+  }
+  return '';
+}
+
 /** 牌桌快语池（事件插话用；正式回复走 LLM） */
 export const TABLE_TALK: Record<string, string[]> = {
   bomb: ['炸弹走你！', '不好意思各位，炸了', '这牌不炸说不过去'],

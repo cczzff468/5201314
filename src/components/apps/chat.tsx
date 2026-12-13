@@ -44,6 +44,8 @@ import { directKey } from '@/lib/online/types';
 import { takePendingOnlineConv } from '@/lib/online/nav';
 import { DefaultAvatar } from '@/components/apps/default-avatar';
 import PeerStatusCard from '@/components/apps/peer-status-card';
+// v4.9.64 机主令「游戏邀请卡片变成微信小程序分享卡样式」：SMS 侧与联机侧同卡
+import { GameInviteCardView } from '@/components/apps/game-invite-card';
 import { useSettings, useUI } from '@/lib/ios/store';
 // v1.9.12 聊天滚动重做（全端共享）：进入即到底/发送必到底/贴底跟随/看历史时「有新消息」轻提示
 import { ChatNewMsgPill, useChatAutoScroll } from '@/hooks/use-chat-autoscroll';
@@ -174,7 +176,7 @@ import type { McpAppCardData } from '@/lib/ios/mcp-card';
 import { ToolStatusBubble } from './tool-status-bubble';
 import { kvDel, kvGet, kvSet, kvSetDebounced } from '@/lib/ios/idb-kv';
 // v4.9.57 游戏邀请卡（AI 好友入座回执 + 自动邀请斗地主；点卡片进房间）
-import { listenLocalGameCard, maybeDdzAutoInvite, openDdzInviteCard } from '@/lib/games/game-invite';
+import { listenLocalGameCard, maybeGameAutoInvite, openDdzInviteCard } from '@/lib/games/game-invite';
 import { getMemSettings, memAfterAiTurn, memChatRecallBlock, memConvoFromRaw, memPurgeMessageSources, memRecallBlock, memSummarizeCallNow, profileRecallBlock, setMemScopeForApp } from '@/lib/memory';
 // 第11轮「AI失忆」修复：最近问过的话防重复块
 import { askTurnsFrom, buildRecentAsksBlock } from '@/lib/recent-asks';
@@ -1313,6 +1315,7 @@ function ChatView({
     void openDdzInviteCard(m.gamecard, {
       onToast: (t) => showToastRef.current(t),
       onBusy: setGameCardBusy,
+      app: 'sms', // v4.9.64 同意卡回原会话：信息侧点的卡同意卡也落信息侧
     });
   };
   useEffect(
@@ -2586,10 +2589,26 @@ function ChatView({
           saveMsgs(storageKey, changed);
           setMsgs((prev) => prev.map(patch));
         };
+        // v4.9.64 机主令「让 AI 根据人设记忆上下文来主动邀请我斗地主和跳一跳；我说想玩
+        // 他会根据人设来邀我」：斗地主+跳一跳双游戏自动邀请（说想玩哪个邀哪个/无聊中概率/
+        // 平时低概率；正文优先按人设+记忆 LLM 生成）；落卡不建房——点卡片才建。
+        // 供成功/失败两条收尾路径共用（LLM 挂了也照样邀——邀请只看我说了什么）
+        const fireGameAutoInviteSms = (): void => {
+          if (!memContactId) return;
+          try {
+            const recent = (loadMsgs(storageKey) ?? []).slice(-10).filter((x) => !x.error && !x.recalled);
+            const userText = [...recent].reverse().find((x) => x.role === 'user')?.content ?? '';
+            const aiText = recent.filter((x) => x.role === 'assistant').slice(-3).map((x) => x.content).join(' ');
+            if (userText) void maybeGameAutoInvite('sms', memContactId, { aiName: peer.name ?? peer.title, userText, aiText });
+          } catch { /* 静默：邀请是彩蛋 */ }
+        };
         if (error) {
           // Task 40 错误提示优化：先记失败计数（同会话连续失败 2 次起重试进入冷却）；
           // 原始报错仅存内存供「复制错误详情」，界面只显示分类后的友好文案
           recordChatFail(sessionKey, error);
+          // v4.9.64 机主令「我说想玩他会邀我」：LLM 回复失败也不影响邀请——只看我说了什么，
+          // 照样落对应游戏的邀请卡（正文走 canned 台词；回复失败 ≠ 不邀）
+          fireGameAutoInviteSms();
           // A-3：流中已投递出分段时不再打失败徽标——分段已作为真实回复逐条上屏（本轮并非无回应）；
           // 投递队列无取消路径，已排队分段必然逐条落盘，此刻静默收尾即可（冷却计数仍生效，见上）。
           // 仍未投递出任何分段（完全无回应）→ 触发消息打 replyFail 红色 ! 徽标 + 分类文案，不再落错误占位文案
@@ -2658,15 +2677,8 @@ function ChatView({
                 { user: owner || profileName, peer: peerReal || (peer.name ?? peer.title) }
               )
             );
-            // v4.9.57 机主令「ai好友可以根据人设记忆上下文来自动邀请我斗地主」：AI 回合
-            // 投递完成后按触发规则（聊到斗地主/记忆里打过牌+喊无聊/平时低概率+冷却）落
-            // 一张邀请卡到本会话（不建房——点卡片才建，避免僵尸房堵住匹配入口）
-            try {
-              const recent = (loadMsgs(storageKey) ?? []).slice(-10).filter((x) => !x.error && !x.recalled);
-              const userText = [...recent].reverse().find((x) => x.role === 'user')?.content ?? '';
-              const aiText = recent.filter((x) => x.role === 'assistant').slice(-3).map((x) => x.content).join(' ');
-              if (userText) void maybeDdzAutoInvite('sms', memContactId, { aiName: peer.name ?? peer.title, userText, aiText });
-            } catch { /* 静默：邀请是彩蛋 */ }
+            // v4.9.64 双游戏自动邀请（定义见上 fireGameAutoInviteSms）：投递完落卡
+            fireGameAutoInviteSms();
             // D2 长期记忆压缩：一轮结束后检查未压缩早期消息量（≥ RECENT_KEEP+ BATCH_MIN
             // 触发一批滚动压缩；失败静默下轮重试，绝不影响聊天主链路）
             maybeCompressChatDigest(storageKey, loadMsgs(storageKey) ?? [], {
@@ -4661,21 +4673,19 @@ function ChatView({
                   {mine && (m.replyFail ? failBadgeOf(m) : blockedIconOf(m))}
                   <div className={`flex max-w-[75%] flex-col ${mine ? 'items-end' : 'items-start'}`}>
                     <div {...bubblePress}>
-                      <button
-                        type="button"
-                        onClick={() => onGameCardMsg(m)}
-                        className={`block w-[228px] overflow-hidden rounded-2xl bg-gradient-to-br from-[#4E8CF5] to-[#3B6FD4] text-left text-white shadow-sm active:scale-[0.97] ${mine ? 'rounded-tr-md' : 'rounded-tl-md'}`}
-                      >
-                        <div className="flex items-center gap-2.5 px-3 py-3">
-                          {/* v4.9.63 游戏图标随卡面：斗地主 ♠ / 跳一跳 ♪（旧版不分游戏一律 ♠） */}
-                          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/25 text-xl">{m.gamecard.gameKind === 'jumpjump' ? '♪' : '♠'}</div>
-                          <div className="min-w-0 flex-1">
-                            <div className="text-[14px] font-semibold">{m.gamecard.gameKind === 'ddz' ? '斗地主' : '跳一跳'}邀请</div>
-                            <div className="truncate text-[11px] text-white/85">{m.gamecard.note || '点这张卡直接进房间'}</div>
-                          </div>
-                        </div>
-                        <div className="border-t border-white/25 bg-white/10 px-3 py-1.5 text-center text-[11px] font-medium">点击进入房间</div>
-                      </button>
+                      {/* v4.9.64 机主令「游戏邀请卡片变成微信小程序分享卡样式」：白卡+预览区+立即加入，
+                          与微信侧 GameInviteCardView 同款；SMS 宽 228 */}
+                      <GameInviteCardView
+                        gameKind={m.gamecard.gameKind === 'jumpjump' ? 'jumpjump' : 'ddz'}
+                        cardType={m.gamecard.cardType === 'agree' ? 'agree' : 'invite'}
+                        fromName={m.gamecard.fromName}
+                        toName={m.gamecard.toName}
+                        note={m.gamecard.note}
+                        roomNo={m.gamecard.roomNo}
+                        fromMe={!!m.gamecard.mine}
+                        width={228}
+                        onOpen={() => onGameCardMsg(m)}
+                      />
                     </div>
                   </div>
                   {!mine && blockedIconOf(m)}
