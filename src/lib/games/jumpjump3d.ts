@@ -64,6 +64,8 @@ export interface Jump3dOptions {
   activeId: string;
   /** 本地玩家 id（输入闸门：activeId === localId 才蓄力） */
   localId: string;
+  /** v4.9.61 回合由服务端确认（联机房 true）：跳完一格锁输入到服务端确认；单人 false 完全不锁 */
+  serverTurn?: boolean;
 }
 
 /** 单枚棋子（多人同屏）：锥台身 + 圆头 + 名字牌 + 补间动画槽 */
@@ -125,9 +127,15 @@ export class JumpJump3D {
   private ySpeed = 0;
   /** v4.9.60 回合锁：本地棋子跳完一格后，等服务端广播回合切走才重新解锁输入
    *  （防止上报往返间隙里又蓄力多跳一格 → 服务端判「还没轮到」→ 视觉回跳）；
-   *  上报丢失时 8s 超时自解锁（配合上层轮询拉回权威态自愈） */
+   *  上报丢失时 8s 超时自解锁（配合上层轮询拉回权威态自愈）。
+   *  v4.9.61 机主反馈「我跳了一次以后再长按跳没有反应」根修：单人模式没有服务端回合广播，
+   *  旧版跳完一格也上锁 → 8 秒内长按全部无效；现在 serverTurn=false（单人）完全不锁，
+   *  联机模式仅在服务端确认我落的那一格（syncPlayers 块号追平）或回合切走时解锁 */
   private turnLock = false;
   private turnLockAt = 0;
+  /** 我正在等服务端确认「落到这一格」 */
+  private awaitBlock = 0;
+  private serverTurn = false;
   /** 当前跳沿哪条轴（'u' → three.x，'v' → three.z） */
   private jumpAxis: 'u' | 'v' = 'u';
   /** 本地行动棋子跌倒动画参数 */
@@ -145,6 +153,8 @@ export class JumpJump3D {
     this.seq = seq;
     this.cb = cb;
     this.localId = opts.localId;
+    this.serverTurn = opts.serverTurn === true;
+    this.activeId = opts.activeId;
 
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
@@ -345,11 +355,21 @@ export class JumpJump3D {
       this.xSpeed = 0;
       this.ySpeed = 0;
       this.turnLock = false;
+      this.awaitBlock = 0;
       this.activeId = activeId;
       const ap = this.activePiece();
       if (ap && !ap.dead) this.placePieceOn(ap, ap.blockIdx);
       this.retargetCamera();
       this.ensureAroundAll();
+    }
+    // v4.9.61 根修「跳完一格后长按没反应」：服务端确认我落到了那一格（块号追平）→
+    // 立即解锁（回合切给下家由上面分支处理；回合又回到我（如对手全出局）也在这里解锁）
+    if (this.turnLock) {
+      const mine = list.find((p) => p.id === this.localId);
+      if (mine && mine.blockIdx >= this.awaitBlock) {
+        this.turnLock = false;
+        this.awaitBlock = 0;
+      }
     }
     this.trimMeshes();
     this.ensureAroundAll();
@@ -557,8 +577,13 @@ export class JumpJump3D {
         ap.score += r.score;
         ap.combo = r.combo;
         ap.blockIdx++;
-        this.turnLock = true; // v4.9.60 跳完一格：锁到服务端广播回合切走
-        this.turnLockAt = performance.now();
+        // v4.9.61：只有服务端回合制（联机房）才需要锁——单人模式没有服务端广播，
+        // 旧版无差别上锁 = 「跳一次后再长按 8 秒没反应」的直接元凶
+        if (this.serverTurn) {
+          this.turnLock = true;
+          this.turnLockAt = performance.now();
+          this.awaitBlock = ap.blockIdx;
+        }
         this.placePieceOn(ap, ap.blockIdx);
         this.trimMeshes();
         this.ensureMeshesFor(ap.blockIdx + 2);
@@ -646,13 +671,14 @@ export class JumpJump3D {
     return piece;
   }
 
-  /** 名字牌（canvas 贴图精灵：白胶囊底 + 彩点 + 名字） */
+  /** 名字牌（canvas 贴图精灵：白胶囊底 + 彩点 + 名字）；v4.9.61 机主令「单人玩不用显示
+   *  『我』标签」：名字为空 → 不画胶囊（精灵隐藏，多人模式名字恒非空不受影响） */
   private makeLabel(name: string, color: number): { sprite: THREE.Sprite; tex: THREE.CanvasTexture } {
     const c = document.createElement('canvas');
     c.width = 256;
     c.height = 72;
     const ctx = c.getContext('2d');
-    if (ctx) {
+    if (ctx && name) {
       const short = name.length > 7 ? `${name.slice(0, 6)}…` : name;
       ctx.font = '600 30px "PingFang SC", "Microsoft YaHei", system-ui, sans-serif';
       const w = Math.min(236, ctx.measureText(short).width + 52);
@@ -677,6 +703,7 @@ export class JumpJump3D {
     }
     const tex = new THREE.CanvasTexture(c);
     const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }));
+    sprite.visible = !!name;
     sprite.scale.set(2.2, 0.62, 1);
     sprite.position.set(0, 3.6, 0);
     return { sprite, tex };

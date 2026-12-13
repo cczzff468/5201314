@@ -305,9 +305,12 @@ export async function POST(req: NextRequest): Promise<Response> {
 
   // ---------- 开局 ----------
   if (action === 'start' || action === 'restart') {
-    if (!iAmHost) return fail('只有房主可以开局');
+    // v4.9.61 机主令「本局结果弹窗再来一局」：restart（已结束的房再来一局）放开给任意在座成员——
+    // 以前只有房主能点，非房主点了只会弹错误；start（首次开局）仍限房主。
+    if (action === 'start' && !iAmHost) return fail('只有房主可以开局');
     if (action === 'start' && room.status !== 'waiting') return fail('已经开局了');
     if (action === 'restart' && room.status !== 'ended') return fail('本局还没结束');
+    if (action === 'restart' && !myMember) return fail('你不在房间里');
     let list = await membersOf(room.id);
     if (list.length === 0) return fail('房间里没人');
     const seed = `g${room.id}-${Date.now().toString(36)}`;

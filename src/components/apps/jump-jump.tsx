@@ -23,7 +23,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
-  ChevronLeft, Crown, Plus, Dices, Bot, Trophy, Users, Play, LogOut, RefreshCw, Loader2, Swords, Sparkles,
+  ChevronLeft, Crown, Plus, Bot, Trophy, Users, Play, LogOut, RefreshCw, Loader2, Swords, Sparkles,
 } from 'lucide-react';
 import { IOSNavBar, IOSScreen } from '@/components/ios/IOSNavBar';
 import { AvatarImg } from '@/components/apps/online/bubbles';
@@ -35,7 +35,6 @@ import { displayNameOf, type ContactRecord } from '@/lib/contacts';
 import { platformAvatar, platformName, type GameRoomView, type GameMemberView } from '@/lib/online/types';
 import { onlineDisplayName } from '@/lib/online/remarks';
 import { useUI } from '@/lib/ios/store';
-import { pickStrangers } from '@/lib/games/stranger-pool';
 import { genSequence, scoreFor, type JjSequence } from '@/lib/games/jumpjump';
 import { JumpJump3D, type JjPlayerRender, type Jump3dScoreInfo } from '@/lib/games/jumpjump3d';
 import { gameMemoryWrite } from '@/lib/games/game-ai';
@@ -138,8 +137,11 @@ export default function JumpJumpApp() {
   }, [gameRoom?.id, gameRoom?.kind, matchState]);
 
   // 进入时已有进行中的跳一跳房间 → 直接进房（v4.9.60：刚退出的房间除外——SSE 回声不再拉回去）
+  // v4.9.61 机主令「本局结果弹窗偶尔莫名其妙冒出来」根修：已结束的旧房（服务端保留 10 分钟供再来一局）
+  // 旧逻辑也会拉回对局界面 → 结算弹窗凭空弹出；现在 ended 房一律不自动进，留在首页。
   useEffect(() => {
     if (gameRoom?.kind === 'jumpjump' && screen === 'home' && gameRoom.id !== exitRoomId) {
+      if (gameRoom.status === 'ended') return;
       setScreen(gameRoom.status === 'waiting' ? 'lobby' : 'room');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -373,7 +375,7 @@ function HomeScreen({ best, busy, authed, onCreate, onSolo, onMatch }: {
   );
 }
 
-// ---------------- 房间大厅（v4.9.60 蓝灰白玻璃 + 全局头像 + 一键补 AI） ----------------
+// ---------------- 房间大厅（v4.9.60 蓝灰白玻璃 + 全局头像） ----------------
 function RoomLobby({ room, onToast, onLeave, setSheet, markExited }: {
   room: GameRoomView; onToast: (m: string) => void; onLeave: () => void; setSheet: (s: 'none' | 'invite') => void; markExited: (roomId: string) => void;
 }) {
@@ -383,7 +385,6 @@ function RoomLobby({ room, onToast, onLeave, setSheet, markExited }: {
   const chars = useRosterChars();
   const iAmHost = room.hostUserId === myUserId;
   const [busy, setBusy] = useState(false);
-  const [filling, setFilling] = useState(false);
   const roomNo = room.id.slice(-6).toUpperCase();
 
   /** v4.9.60 机主令「头像 AI 头像联机头像还有名字都跟随全局」 */
@@ -422,28 +423,6 @@ function RoomLobby({ room, onToast, onLeave, setSheet, markExited }: {
       useOnline.getState().setGameRoom(null);
     } catch { /* 房间已散 */ }
     onLeave();
-  };
-
-  /** 一键补位：AI 联系人不够 → 拉 AI 路人凑到 3 人开局 */
-  const quickFill = async (): Promise<void> => {
-    const need = 3 - room.members.length;
-    if (need <= 0) return;
-    setFilling(true);
-    try {
-      const strangers = pickStrangers(need, room.members.map((m) => m.name));
-      for (const s of strangers) {
-        const r = await onlineApi.gameAddAi(room.id, {
-          name: s.name, avatar: '', localCharId: null,
-          persona: s.persona, expressStyle: s.expressStyle, occupation: s.occupation,
-        });
-        if (r.room) useOnline.getState().setGameRoom(r.room as GameRoomView);
-      }
-      onToast('AI 路人已进房');
-    } catch (e) {
-      onToast((e as Error).message);
-    } finally {
-      setFilling(false);
-    }
   };
 
   const others = room.members.filter((m) => !m.isMe);
@@ -555,17 +534,6 @@ function RoomLobby({ room, onToast, onLeave, setSheet, markExited }: {
             {busy ? '开局中…' : '开局'}
           </button>
         )}
-        {iAmHost && room.members.length < 3 && (
-          <button
-            type="button"
-            disabled={filling}
-            onClick={() => void quickFill()}
-            className={`mx-auto mt-3 flex w-full max-w-[320px] items-center justify-center gap-2 rounded-2xl border border-[#2f6bdf]/35 bg-[#2f6bdf]/8 py-2.5 text-[14px] font-semibold text-[#2f6bdf] active:opacity-70 disabled:opacity-50`}
-          >
-            {filling ? <Loader2 className="h-4 w-4 animate-spin" /> : <Dices className="h-4 w-4" />}
-            一键补位 · AI 路人凑到 3 人
-          </button>
-        )}
         {!iAmHost && (
           <div className={`mx-auto mt-5 flex w-full max-w-[320px] items-center justify-center rounded-2xl py-3 text-[13px] font-medium ${INK_SOFT} ${GLASS_SOFT}`}>
             等房主开局
@@ -673,7 +641,7 @@ function InviteSheet({ room, onClose, onToast }: {
 
 // ---------------- 游戏画布（v4.9.60：引擎多棋子 + 外部回合同步驱动） ----------------
 function GameCanvas({
-  seq, players, activeId, localId, mountKey, hud, onDeath, onScore,
+  seq, players, activeId, localId, mountKey, hud, onDeath, onScore, serverTurn,
 }: {
   seq: JjSequence;
   players: JjPlayerRender[];
@@ -683,6 +651,8 @@ function GameCanvas({
   mountKey: string | number;
   /** 叠加在画布上的 HUD（计分板/横幅由父级管理，画布只管 3D） */
   hud?: ReactNode;
+  /** v4.9.61 true=联机回合制（跳完一格锁到服务端确认）；false=单人（不锁） */
+  serverTurn?: boolean;
   onDeath: (finalScore: number) => void;
   onScore: (score: number, info: Jump3dScoreInfo, blockIdx: number) => void;
 }) {
@@ -706,7 +676,7 @@ function GameCanvas({
           else if (name === 'special') SND_SPECIAL();
           else SND_DEAD();
         },
-      }, { players, activeId, localId });
+      }, { players, activeId, localId, serverTurn: serverTurn === true });
       gameRef.current = game;
     } catch {
       /* WebGL 不可用的极端环境兜底：保持空白面板 */
@@ -782,7 +752,8 @@ function SoloGame({ onExit, onBest }: { onExit: () => void; onBest: (n: number) 
     }
   }, [onBest]);
 
-  const players = useMemo<JjPlayerRender[]>(() => [{ id: 'me', name: '我', blockIdx: 0, dead: false }], []);
+  /** v4.9.61 机主令「自己玩的时候不用显示『我』标签」：名字传空 → 引擎不画名牌 */
+  const players = useMemo<JjPlayerRender[]>(() => [{ id: 'me', name: '', blockIdx: 0, dead: false }], []);
 
   return (
     <div className="relative h-full w-full">
@@ -842,7 +813,14 @@ function SoloGame({ onExit, onBest }: { onExit: () => void; onBest: (n: number) 
             >
               <RefreshCw className="h-4 w-4" /> 再来一局
             </button>
-            <button type="button" onClick={onExit} className={`mt-3 text-[14px] ${INK_FAINT}`}>退出</button>
+            {/* v4.9.61 机主令「本局结果弹窗再来一局下面添加一个返回」 */}
+            <button
+              type="button"
+              onClick={onExit}
+              className={`mt-3 flex w-full items-center justify-center gap-2 rounded-full border border-[#12314e]/15 bg-white/70 py-2.5 text-[15px] font-bold ${INK}`}
+            >
+              <ChevronLeft className="h-4 w-4" /> 返回
+            </button>
           </div>
         </div>
       )}
@@ -1015,8 +993,6 @@ function RoomGame({ room, onExit, onToast, markExited }: { room: GameRoomView; o
     return { m, r, p, i };
   });
   const ranking = [...room.members].sort((a, b) => b.score - a.score);
-  const myScore = myPlayer?.score ?? room.members.find((x) => x.isMe)?.score ?? 0;
-  const hudScore = myTurn || iDied ? myScore : (turnMember?.score ?? myScore);
 
   return (
     <div className="relative h-full w-full">
@@ -1027,13 +1003,15 @@ function RoomGame({ room, onExit, onToast, markExited }: { room: GameRoomView; o
           activeId={jj?.turnRowId ?? myMember?.id ?? 'me'}
           localId={myMember?.id ?? 'me'}
           mountKey={`${room.id}:${room.seed}`}
+          serverTurn
           onScore={(score, info, blockIdx) => reportJump(true, blockIdx, score)}
           onDeath={(final) => reportJump(false, 0, final)}
           hud={null}
         />
       )}
 
-      {/* 顶栏：退出（左）+ 计分板（右上，玻璃） */}
+      {/* 顶栏：退出（左）+ 计分板（v4.9.61 机主令「计时器放中间，显示每个人的名字后面跟着分数，
+          不要边框」：右上玻璃卡改居中无边框名单行——名字紧跟分数，当前回合蓝色高亮 + 出局划线灰） */}
       <div className="absolute left-3 top-[54px] z-10">
         <button
           type="button"
@@ -1045,21 +1023,18 @@ function RoomGame({ room, onExit, onToast, markExited }: { room: GameRoomView; o
         </button>
       </div>
       {!ended && (
-        <div className="pointer-events-none absolute right-3 top-[54px] z-10 w-[168px] space-y-1 rounded-2xl border border-white/70 bg-white/65 p-2 shadow-sm backdrop-blur">
-          <div className={`px-1 pb-0.5 text-[10px] font-semibold uppercase tracking-wider ${INK_FAINT}`}>轮流跳跃 · {room.members.length} 人</div>
+        <div data-testid="jj-score" className="pointer-events-none absolute inset-x-0 top-[54px] z-10 flex justify-center gap-x-5 px-14">
           {rankRows.map(({ m, r, p, i }) => {
             const isTurn = jj?.turnRowId === m.id;
             return (
-              <div key={m.id} className={`flex items-center gap-1.5 rounded-full px-2 py-1 ${isTurn ? 'bg-[#2f6bdf]/12' : 'bg-[#1c3a5c]/6'}`}>
-                <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: PIECE_TINTS[i % 4] }} />
-                <span className={`max-w-[72px] truncate text-[11.5px] font-medium ${p?.dead ? 'text-[#9aa7b5] line-through' : m.isMe ? 'font-bold text-[#2f6bdf]' : 'text-[#27405e]'}`}>{r.name}</span>
-                {p?.dead
-                  ? <span className="ml-auto shrink-0 text-[9px] font-bold text-[#8ba4bd]">出局</span>
-                  : isTurn
-                    ? <span className="ml-auto shrink-0 rounded-full bg-[#2f6bdf] px-1.5 py-[1px] text-[9px] font-bold text-white">跳</span>
-                    : <span className="ml-auto min-w-[22px] shrink-0 text-right text-[13px] font-bold tabular-nums text-[#27405e]">{p?.score ?? 0}</span>}
-                {p?.dead && <span className="min-w-[22px] shrink-0 text-right text-[13px] font-bold tabular-nums text-[#8ba4bd]">{p.score}</span>}
-              </div>
+              <span key={m.id} className={`flex max-w-[128px] items-baseline gap-1.5 ${p?.dead ? 'opacity-45' : ''}`}>
+                <span
+                  className={`h-1.5 w-1.5 shrink-0 self-center rounded-full ${isTurn ? 'animate-pulse' : ''}`}
+                  style={{ background: p?.dead ? '#9aa7b5' : PIECE_TINTS[i % 4] }}
+                />
+                <span className={`max-w-[86px] truncate text-[12.5px] font-semibold ${p?.dead ? 'text-[#9aa7b5] line-through' : m.isMe ? 'text-[#2f6bdf]' : 'text-[#27405e]'}`}>{r.name}</span>
+                <span className={`text-[15px] font-black tabular-nums leading-none ${p?.dead ? 'text-[#9aa7b5]' : isTurn ? 'text-[#2f6bdf]' : 'text-[#27405e]'}`}>{p?.score ?? 0}</span>
+              </span>
             );
           })}
         </div>
@@ -1084,11 +1059,7 @@ function RoomGame({ room, onExit, onToast, markExited }: { room: GameRoomView; o
           )}
         </div>
       )}
-      {!ended && (
-        <div className="pointer-events-none absolute inset-x-0 top-[52px] z-[5] text-center">
-          <span data-testid="jj-score" className="text-[46px] font-black leading-none tabular-nums text-[#27405e] drop-shadow-[0_1px_0_rgba(255,255,255,0.9)]">{hudScore}</span>
-        </div>
-      )}
+      {/* v4.9.61：大分数字号不再需要——计分板已含每人分数（上面居中名单行） */}
       <style>{'@keyframes jjPulse { 0%,100% { opacity: 1; } 50% { opacity: 0.55; } }'}</style>
 
       {/* 结算浮层：全员出局 → 排名 + 再来一局 */}
@@ -1113,14 +1084,17 @@ function RoomGame({ room, onExit, onToast, markExited }: { room: GameRoomView; o
                 );
               })}
             </div>
-            {room.hostUserId === (myMember?.userId ?? '') ? (
-              <button type="button" onClick={() => void restart()} className={`mt-5 flex w-full items-center justify-center gap-2 rounded-full py-3 text-[16px] font-bold active:scale-95 ${BLUE_BTN}`}>
-                <RefreshCw className="h-4 w-4" /> 再来一局
-              </button>
-            ) : (
-              <div className={`mt-5 text-center text-[12.5px] font-medium ${INK_FAINT}`}>等房主再来一局 · 或退出房间</div>
-            )}
-            <button type="button" onClick={() => void leave()} className={`mt-3 w-full text-center text-[14px] ${INK_FAINT}`}>退出房间</button>
+            {/* v4.9.61 机主令：再来一局全员可用（服务端 restart 已放开）+ 下面加返回按钮 */}
+            <button type="button" onClick={() => void restart()} className={`mt-5 flex w-full items-center justify-center gap-2 rounded-full py-3 text-[16px] font-bold active:scale-95 ${BLUE_BTN}`}>
+              <RefreshCw className="h-4 w-4" /> 再来一局
+            </button>
+            <button
+              type="button"
+              onClick={() => void leave()}
+              className={`mt-3 flex w-full items-center justify-center gap-2 rounded-full border border-[#12314e]/15 bg-white/70 py-2.5 text-[15px] font-bold ${INK}`}
+            >
+              <ChevronLeft className="h-4 w-4" /> 返回
+            </button>
           </div>
         </div>
       )}

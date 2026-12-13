@@ -229,11 +229,13 @@ function CardFace({ id, size = 'hand', selected, dim, onClick }: {
         ? 'border-[1.5px] border-[#2f6bdf] shadow-[0_0_0_2px_rgba(47,107,223,0.28),0_8px_18px_rgba(9,42,74,0.3)]'
         : 'border border-[#12263c]/12 shadow-[0_3px_9px_rgba(9,42,74,0.28),0_1px_2px_rgba(9,42,74,0.16)]'} ${dim ? 'opacity-55' : ''} ${onClick ? 'cursor-pointer' : ''}`}
     >
-      {/* 角标（左上：点数 + 花色——衬线体经典扑克观感） */}
+      {/* 角标（左上：点数 + 花色——衬线体经典扑克观感）
+          v4.9.61 机主令「大小王文字弄反了」：角标改为竖排 大/王、小/王（大/小在上，
+          王在下——两字同字号；旧版「王」大字在上 + 「大/小」小字在下，读成「王大」「王小」反了） */}
       <div className={`absolute left-[5px] top-[4px] flex flex-col items-center leading-none ${red ? SUIT_RED : SUIT_BLACK}`}>
-        <span className={`font-bold tracking-tight ${rankCls}`}>{isJoker ? '王' : label}</span>
+        <span className={`font-bold tracking-tight ${rankCls}`}>{isJoker ? (bigJoker ? '大' : '小') : label}</span>
         {isJoker
-          ? <span className="mt-[1px] text-[7.5px] font-bold tracking-wide">{bigJoker ? '大' : '小'}</span>
+          ? <span className={`mt-[1px] font-bold tracking-tight ${rankCls}`}>王</span>
           : <SuitSvg suit={suit} className={`mt-[2px] shrink-0 ${pipCls}`} />}
       </div>
       {/* 角标（右下：倒转双索引——经典扑克） */}
@@ -418,16 +420,17 @@ function SeatBadge({ seat, side, clockLeft, hint }: {
           </div>
         )}
       </div>
-      {/* v4.9.57 名字单独一行：居中对齐头像正下方（不再和身份/牌数/时钟挤一行） */}
-      <span className="max-w-[120px] truncate text-[11px] font-semibold leading-tight text-white drop-shadow-[0_1px_2px_rgba(9,42,74,0.5)]">{seat.name}</span>
-      {/* 标签行（v4.9.57 移到名字下方旁边）：右座 [钟][牌数][身份]；左座 [身份][牌数][钟]（时钟朝桌心） */}
-      <span className="flex max-w-full items-center gap-1">
-        {side === 'right' && clock}
-        {side === 'right' && <CardCount n={seat.handCount} />}
-        {side === 'right' && identity}
+      {/* v4.9.61 机主令：名字与标签同一行——左座 [名字][身份][牌数][钟]（时钟朝桌心=最右）、
+          右座 [钟][牌数][身份][名字]（时钟朝桌心=最左）；不再名字一行、标签一行 */}
+      <span className="flex min-w-0 max-w-full items-center gap-1">
+        {side === 'left' && <span className="max-w-[58px] shrink truncate text-[11px] font-semibold leading-tight text-white drop-shadow-[0_1px_2px_rgba(9,42,74,0.5)]">{seat.name}</span>}
         {side === 'left' && identity}
         {side === 'left' && <CardCount n={seat.handCount} />}
         {side === 'left' && clock}
+        {side === 'right' && clock}
+        {side === 'right' && <CardCount n={seat.handCount} />}
+        {side === 'right' && identity}
+        {side === 'right' && <span className="max-w-[58px] shrink truncate text-[11px] font-semibold leading-tight text-white drop-shadow-[0_1px_2px_rgba(9,42,74,0.5)]">{seat.name}</span>}
       </span>
       {/* 叫地主/不叫提示（表态胶囊） */}
       {seat.actPill && (
@@ -765,8 +768,10 @@ function TableView({ seats, phase, bidStage, bottom, multiplier, baseUnit, myHan
                   )}
                   {!showButtons && (
                     <>
+                      {/* v4.9.61 机主令「提示和我打出来的牌往下移一点，在我的牌的上面」：
+                          下探 64px 落座在手牌行正上方（金色牌型提示挂在这手牌上方跟随） */}
                       {me?.lastCards && me.lastCards.length > 0 && (
-                        <div className="relative" key={me.lastCards.join('-')}>
+                        <div className="relative translate-y-[64px]" key={me.lastCards.join('-')}>
                           {myHint && <GoldTypeHint text={myHint} className="absolute -top-[26px] left-1/2 -translate-x-1/2" />}
                           <div style={{ animation: 'ddzPopIn .25s ease-out both' }}>
                             <CardsRow cards={me.lastCards} size="mid" />
@@ -785,7 +790,7 @@ function TableView({ seats, phase, bidStage, bottom, multiplier, baseUnit, myHan
             })()}
             {/* —— 结束阶段：我最后一手牌留在正中（结算面板覆盖在上）—— */}
             {phase === 'ended' && me?.lastCards && me.lastCards.length > 0 && (
-              <div className="relative" key={me.lastCards.join('-')}>
+              <div className="relative translate-y-[64px]" key={me.lastCards.join('-')}>
                 {myHint && <GoldTypeHint text={myHint} className="absolute -top-[26px] left-1/2 -translate-x-1/2" />}
                 <CardsRow cards={me.lastCards} size="mid" />
               </div>
@@ -799,7 +804,13 @@ function TableView({ seats, phase, bidStage, bottom, multiplier, baseUnit, myHan
         {/* 手牌行：我的头像名字（最左）| 手牌（行中间——机主令 v4.9.55「把我的牌放在中间」） */}
         <div className="relative z-20 flex h-[128px] shrink-0 items-end px-3 pb-1">
           {/* 我的座位列：头像 → 名字 → 农民/地主 → 牌数（牌数在身份右面——机主令 v4.9.55） */}
-          <div className="flex w-[104px] shrink-0 flex-col items-center gap-[3px] pb-1">
+          <div className="relative flex w-[104px] shrink-0 flex-col items-center gap-[3px] pb-1">
+            {/* v4.9.61 机主令「发出来的信息显示在我的头像上面，有气泡」：我发消息 → 头像上气泡（7 秒消失） */}
+            {me?.bubble && (
+              <div className="pointer-events-none absolute -top-[46px] z-30 w-[158px] break-words rounded-[13px] rounded-bl-[4px] bg-white/92 px-2 py-[3px] text-[11px] font-bold leading-[1.3] text-[#2d3a4e] shadow-md backdrop-blur line-clamp-4">
+                {me.bubble}
+              </div>
+            )}
             <div className={myTurn ? 'rounded-full ring-[2.5px] ring-white/90' : ''}>
               <AvatarImg src={me?.avatar || undefined} name={me?.name ?? '我'} size={40} shape="circle" />
             </div>
@@ -887,8 +898,8 @@ function TableView({ seats, phase, bidStage, bottom, multiplier, baseUnit, myHan
 }
 
 // ---------------- 结算面板（白瓷 + 蓝） ----------------
-function ResultPanel({ title, sub, rows, onRestart, myWin }: {
-  title: string; sub?: string; rows: ReactNode; onRestart: () => void; myWin: boolean;
+function ResultPanel({ title, sub, rows, onRestart, onExit, myWin }: {
+  title: string; sub?: string; rows: ReactNode; onRestart: () => void; onExit: () => void; myWin: boolean;
 }) {
   return (
     <div className={`relative w-full max-w-[380px] overflow-hidden rounded-3xl border border-white/80 bg-white/88 p-5 text-center shadow-[0_14px_44px_rgba(24,36,54,0.16)] backdrop-blur-2xl`} style={{ animation: 'ddzPopIn .3s cubic-bezier(.2,.9,.3,1.2) both' }}>
@@ -911,6 +922,14 @@ function ResultPanel({ title, sub, rows, onRestart, myWin }: {
       <div className="relative mt-3 space-y-1.5">{rows}</div>
       <button type="button" onClick={onRestart} className={`relative mt-4 flex w-full items-center justify-center gap-2 rounded-full py-2.5 text-[15px] font-bold active:scale-95 ${BLUE_BTN}`}>
         <Sparkles className="h-4 w-4" /> 再来一局
+      </button>
+      {/* v4.9.61 机主令「本局结果弹窗再来一局下面添加一个返回」 */}
+      <button
+        type="button"
+        onClick={onExit}
+        className="relative mt-2.5 flex w-full items-center justify-center gap-2 rounded-full border border-[#12314e]/15 bg-white/70 py-2 text-[14px] font-bold text-[#0e2a45] active:scale-95"
+      >
+        <ChevronLeft className="h-4 w-4" /> 返回
       </button>
     </div>
   );
@@ -1897,21 +1916,21 @@ function InviteSheet({ room, onClose, onToast }: {
   );
 }
 
-// ---------------- 公用：聊天面板（联机房间；浅色毛玻璃；无 AI 标签） ----------------
-function GameChatPanel({ roomId, members, compact }: { roomId: string; members: GameRoomView['members']; compact?: boolean }) {
+// ---------------- 公用：聊天面板（v4.9.61 机主令重做） ----------------
+// 「历史信息放在右面，输入框上面，不要气泡，跟微信朋友圈那样 名字：信息内容」：
+// 历史区 = 朋友圈式行文（名字加粗蓝 + 冒号 + 内容，无气泡无底色），输入行贴底。
+// 发出的消息不再进这里的大气泡——由 OnlineGame 挂到各家头像上（7 秒消失）。
+function GameChatPanel({ roomId }: { roomId: string }) {
   const convKey = `k:${roomId}`;
   const msgs = useOnline((s) => s.msgs[convKey]) ?? [];
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   const listRef = useRef<HTMLDivElement | null>(null);
-  const myUserId = useOnline((s) => s.me?.userId ?? '');
 
   useEffect(() => {
     const el = listRef.current;
     if (el) el.scrollTop = el.scrollHeight;
   }, [msgs.length]);
-
-  void members;
 
   const send = async (): Promise<void> => {
     const t = text.trim();
@@ -1934,38 +1953,43 @@ function GameChatPanel({ roomId, members, compact }: { roomId: string; members: 
   };
 
   return (
-    <div className={`flex min-h-0 flex-col rounded-2xl border border-white/70 bg-white/65 p-2 shadow-lg backdrop-blur-xl ${compact ? '' : 'flex-1'}`}>
-      <div ref={listRef} className={`min-h-0 flex-1 overflow-y-auto px-1 ${compact ? 'max-h-56' : ''} [scrollbar-width:none] [&::-webkit-scrollbar]:hidden`}>
+    <div className="flex h-full min-h-0 flex-col">
+      {/* 历史（朋友圈式：名字：内容，无气泡） */}
+      <div ref={listRef} className="thin-scrollbar min-h-0 flex-1 overflow-y-auto px-2.5 pt-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {msgs.length === 0 && <div className="py-6 text-center text-[12px] font-medium text-[#557089]">还没人说话，发条消息开聊吧</div>}
         {msgs.map((m) => {
-          const mine = m.senderKind === 'user' && m.senderId === myUserId;
-          const p = m.payload as { voice?: string; dur?: number; transcript?: string };
+          const p = m.payload as { voice?: string; dur?: number };
           return (
-            <div key={m.id} className={`flex flex-col ${mine ? 'items-end' : 'items-start'} mb-2`}>
-              <div className="mb-0.5 text-[10px] font-medium text-[#557089]">{m.senderName}</div>
-              {m.kind === 'system'
-                ? <div className="rounded-lg bg-[#eef0f5] px-2.5 py-1 text-[12px] font-medium text-[#3d5a74]">{m.content}</div>
-                : m.kind === 'voice' && p?.voice
-                  ? (
-                    <button
-                      type="button"
-                      aria-label={`播放 ${Math.round(Number(p.dur ?? 0))} 秒语音`}
-                      onClick={() => { void new Audio(p.voice as string).play().catch(() => undefined); }}
-                      className={`flex items-center gap-1.5 rounded-xl px-3 py-2 text-[13px] font-medium ${GLASS} text-[#0e2a45]`}
-                    >
-                      <Volume2 className="h-4 w-4" /> {Math.round(Number(p.dur ?? 0))}&quot;
-                    </button>
-                  )
-                  : (
-                    <div className={`max-w-[80%] rounded-xl px-3 py-2 text-[14px] leading-snug ${mine ? `text-white ${BLUE_BTN}` : 'bg-white text-[#0e2a45] shadow-[0_1px_6px_rgba(24,36,54,0.1)]'}`}>
-                      {m.content}
-                    </div>
-                  )}
+            <div key={m.id} className="mb-1.5 break-words text-[12.5px] leading-[1.45]">
+              {m.kind === 'system' ? (
+                <span className="text-[#9aa1aa]">{m.content}</span>
+              ) : m.kind === 'voice' && p?.voice ? (
+                <span>
+                  <b className="font-bold text-[#2f6bdf]">{m.senderName}</b>
+                  <span className="text-[#3d5a74]">：</span>
+                  <button
+                    type="button"
+                    aria-label={`播放 ${Math.round(Number(p.dur ?? 0))} 秒语音`}
+                    onClick={() => { void new Audio(p.voice as string).play().catch(() => undefined); }}
+                    className="inline-flex items-center gap-1 rounded-full bg-[#2f6bdf]/10 px-2 py-[1px] text-[12px] font-medium text-[#2f6bdf]"
+                  >
+                    <Volume2 className="h-3 w-3" /> 语音 {Math.round(Number(p.dur ?? 0))}&quot;
+                  </button>
+                </span>
+              ) : (
+                <span className="text-[#3d5a74]">
+                  <b className="font-bold text-[#2f6bdf]">{m.senderName}</b>
+                  <span>{`：${m.content}`}</span>
+                </span>
+              )}
             </div>
           );
         })}
       </div>
-      <ChatInputRow text={text} setText={setText} onSend={() => void send()} onVoice={onVoice} />
+      {/* 输入行（机主令「变成输入框」）：贴在历史下面 */}
+      <div className="shrink-0 border-t border-[#12314e]/8 bg-white/45 px-2 pb-1 pt-1.5 backdrop-blur">
+        <ChatInputRow text={text} setText={setText} onSend={() => void send()} onVoice={onVoice} />
+      </div>
     </div>
   );
 }
@@ -2031,7 +2055,7 @@ function OnlineGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m
   /** v4.9.57 机主令「我出牌的时候有时候会很慢才出现出的牌」：出牌乐观显示——本地校验
  *  通过立即亮牌+手牌立即少牌（不等服务端 SSE 广播回来）；服务端状态追上（lastPlay 变成
  *  我这手）或超时/被拒时回落真实房态，网络慢也能秒见反馈。 */
-  const [optPlay, setOptPlay] = useState<{ cards: CardId[] } | null>(null);
+  const [optPlay, setOptPlay] = useState<{ cards: CardId[]; seq: number } | null>(null);
   const [tableTalk, setTableTalk] = useState<{ id: string; memberRowId: string; text: string; at: number }[]>([]);
   const [hosting, setHosting] = useState(false);
   const [turnLeft, setTurnLeft] = useState<number | null>(null);
@@ -2102,16 +2126,24 @@ function OnlineGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m
     setOptPlay(null);
   }, [room.id, room.seed, phase, myHandKey]);
 
-  // v4.9.57 乐观出牌回落兑底：服务端 lastPlay 追上（=我这手）→ 立即清除；
-  // SSE 丢失时 6s 超时回落（12s 轻量轮询兑底会拉回权威房态）
+  // v4.9.61 机主令「我打出来的牌有时候会回到我的牌里，然后再打出去」根修：
+  // 旧版 6 秒盲清乐观层——SSE 丢帧时服务端还没追上，手牌先弹回满（牌「回到手里」），
+  // 12s 轮询追上后手牌又变短（牌「再打出去」），来回抽动。现在乐观层只认三种清除：
+  // ① 服务端 lastPlay 追上（正是我这手，按牌内容比对）；② histSeq 变化（回合已推进
+  // = 我的上报已被消化或被丢弃）；③ 手牌/阶段/房间变化（原有兑底）。6s 时不再盲清，
+  // 改为主动拉权威房态（resync）逼出真结局——确认则无缝接管，丢失则一次回落。
   useEffect(() => {
     if (!optPlay) return;
     const lp = ddz?.lastPlay;
-    if (lp && lp.memberRowId === (myMember?.id ?? '') && lp.cards.length === optPlay.cards.length) {
+    if (lp && lp.memberRowId === (myMember?.id ?? '') && lp.cards.join(',') === [...optPlay.cards].sort((a, b) => a - b).join(',')) {
       setOptPlay(null);
       return;
     }
-    const t = window.setTimeout(() => setOptPlay(null), 6000);
+    if (ddz && ddz.histSeq !== optPlay.seq) {
+      setOptPlay(null);
+      return;
+    }
+    const t = window.setTimeout(() => { void resyncRoom(); }, 6000);
     return () => window.clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ddz?.histSeq, ddz?.lastPlay?.memberRowId, optPlay, myHandKey]);
@@ -2329,8 +2361,16 @@ function OnlineGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m
           const text = m.kind === 'voice' ? `[语音 ${Math.round(Number(p?.dur ?? 0))}秒]${p?.transcript ? ' ' + String(p.transcript) : ''}` : m.content;
           return { name: m.senderName, text, from: m.senderKind === 'ai' ? 'ai' : m.senderKind === 'user' ? 'user' : 'system' };
         });
+        // v4.9.61 机主令「让 ai 知道斗地主的规则，谁是农民，谁是地主，谁跟谁一对」：
+        // 语境补齐阵营全图——谁是地主、两个农民是谁、农民是一伙的 2 打 1、说话的 AI 自己是哪方。
+        const landlordNameOf = (m: GameMemberView | null): string => (m ? m.name : '');
+        const farmersList = members.filter((m) => !landlord || m.id !== landlord.id).map((m) => m.name);
+        const spIsLandlord = !!landlord && landlord.id === sp.id;
+        const myTeamText = spIsLandlord
+          ? `你是地主，单独一队，以一打二对抗农民${farmersList.join('和')}`
+          : `你是农民，你和${farmersList.filter((n) => n !== sp.name).join('、')}是同一队（农民一伙，2 打 1），要互相配合压制地主${landlordNameOf(landlord)}`;
         const gameContext = ddz
-          ? `当前阶段：${phase === 'bidding' ? (bidStage === 'call' ? '叫地主中' : bidStage === 'rob' ? '抢地主中' : '加倍中') : phase === 'playing' ? '出牌中' : '已结束'}；${landlord ? `地主是${landlord.name}` : '地主未定'}；各人剩余牌数：${members.map((m, i) => `${m.name} ${ddz.handLens[i] ?? '?'}张`).join('、')}${lastPlay ? `；刚刚${lastPlay.name}出了${lastPlay.cards.map(cardName).join(' ')}` : ''}${ddz.result ? `；对局结束：${ddz.result.winner}号位赢了` : ''}。`
+          ? `当前阶段：${phase === 'bidding' ? (bidStage === 'call' ? '叫地主中' : bidStage === 'rob' ? '抢地主中' : '加倍中') : phase === 'playing' ? '出牌中' : '已结束'}；阵营：地主是${landlordNameOf(landlord) || '（还没定）'}，农民是${farmersList.join('、')}（两个农民一伙，联手打地主这个单独一队的人）；${myTeamText}；各人剩余牌数：${members.map((m, i) => `${m.name} ${ddz.handLens[i] ?? '?'}张`).join('、')}${lastPlay ? `；刚刚${lastPlay.name}出了${lastPlay.cards.map(cardName).join(' ')}` : ''}${ddz.result ? `；对局结束：${ddz.result.winner}号位赢了` : ''}。`
           : '牌局未开始';
         const segs = await gameAiChatReply(
           { id: sp.id, name: sp.name, localCharId: sp.localCharId, snapshot: sp.snapshot },
@@ -2365,7 +2405,7 @@ function OnlineGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m
       return false;
     }
     setSel([]);
-    setOptPlay({ cards }); // 乐观亮牌：桌面立即出现这手牌 + 手牌立即变短
+    setOptPlay({ cards, seq: ddz?.histSeq ?? 0 }); // 乐观亮牌：桌面立即出现这手牌 + 手牌立即变短
     setBusy(true);
     try {
       await onlineApi.gameDdzPlay(room.id, turnMember.id, cards);
@@ -2464,17 +2504,37 @@ function OnlineGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase, ddz?.result]);
 
-  /** AI 聊天消息预览（最新一条 → 头顶气泡；v4.9.57 机主令「预览要一直显示」：去掉旧版 8 秒时效窗） */
+  /** v4.9.61 机主令「ai发出的信息气泡显示7秒消失」+「我发出来的信息显示在我的头像上面，有气泡」：
+   *  每条新消息（AI/真人/我）→ 对应座位头顶气泡，7 秒后自动消失（旧版 AI 气泡永久常驻） */
+  const [chatBubbles, setChatBubbles] = useState<{ id: string; memberRowId: string; text: string; at: number }[]>([]);
+  const chatSeenRef = useRef('');
+  useEffect(() => {
+    if (msgs.length === 0) return;
+    const last = msgs[msgs.length - 1];
+    if (chatSeenRef.current === last.id) return;
+    chatSeenRef.current = last.id;
+    if (last.kind === 'system') return;
+    const p = last.payload as { transcript?: string };
+    const text = last.kind === 'voice' && p?.transcript ? String(p.transcript) : last.content;
+    if (!text) return;
+    const memberRowId = last.senderKind === 'user'
+      ? room.members.find((m) => m.kind === 'user' && m.userId === last.senderId)?.id ?? ''
+      : last.senderId;
+    if (!memberRowId) return;
+    setChatBubbles((b) => [...b.slice(-3), { id: last.id, memberRowId, text, at: Date.now() }]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [msgs]);
+  // 到期清除（1s 扫描；无到期项时返回原引用零重渲染）
+  useEffect(() => {
+    const iv = window.setInterval(() => {
+      const now = Date.now();
+      setChatBubbles((b) => (b.some((x) => now - x.at >= 7000) ? b.filter((x) => now - x.at < 7000) : b));
+    }, 1000);
+    return () => window.clearInterval(iv);
+  }, []);
   const chatBubbleFor = (m: GameMemberView): string | null => {
-    for (let i = msgs.length - 1; i >= 0; i--) {
-      const x = msgs[i];
-      if (x.senderKind === 'ai' && x.senderId === m.id) {
-        const p = x.payload as { transcript?: string };
-        const text = x.kind === 'voice' && p?.transcript ? String(p.transcript) : x.content;
-        return text || null;
-      }
-    }
-    return null;
+    const list = chatBubbles.filter((x) => x.memberRowId === m.id);
+    return list.length > 0 ? list[list.length - 1].text : null;
   };
 
   /** 最新表态（叫/抢/加倍 → 气泡文案） */
@@ -2504,7 +2564,8 @@ function OnlineGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m
         actPill: actPillFor(myMember ?? members[0]),
         // v4.9.57 乐观出牌：网络慢时我出的牌也秒现（服务端确认后无缝接管）
         lastCards: optPlay ? optPlay.cards : (lastPlay && lastPlay.memberRowId === myMember?.id ? lastPlay.cards : null),
-        bubble: null,
+        // v4.9.61 机主令「发出来的信息显示在我的头像上面，有气泡」：我发消息 → 我的头像上气泡
+        bubble: myMember ? chatBubbleFor(myMember) : null,
         score: ended && ddz?.result ? (ddz.result.scores[members.indexOf(myMember ?? members[0])] ?? 0) : null,
         isHuman: true,
       };
@@ -2549,63 +2610,99 @@ function OnlineGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m
 
   const myWin = ended && ddz?.result ? (ddz.result.scores[members.indexOf(myMember ?? members[0])] ?? 0) > 0 : false;
 
+  // v4.9.61 机主令「不把手机横过来，键盘会竖着，界面会横着，打字不好打」根修：
+  // 键盘方向跟物理设备走——设备竖持时牌桌 CSS 旋转横排，输入框若在舞台里就横躺打字别扭；
+  // 现在聊天右栏挂到 LandscapeStage 外面（竖向直立，与竖排键盘同向）；设备横持时
+  // （或桌面宽窗）牌桌本就直立 → 聊天栏照旧在舞台里，与横排键盘同向。
+  const [deviceLandscape, setDeviceLandscape] = useState(false);
+  useEffect(() => {
+    const mq = window.matchMedia('(orientation: landscape)');
+    const h = (): void => setDeviceLandscape(mq.matches);
+    h();
+    mq.addEventListener('change', h);
+    return () => mq.removeEventListener('change', h);
+  }, []);
+  const chatInsideStage = deviceLandscape;
+
   return (
-    <LandscapeStage hint="已切换横屏牌桌">
-      <div className="relative h-full w-full">
-        <TableView
-          seats={seatList}
-          phase={phase}
-          bidStage={bidStage}
-          bottom={{ cards: ddz?.bottom ?? [], revealed: true }}
-          multiplier={ddz?.multiplier ?? 1}
-          baseUnit={ddz?.baseUnit ?? 10}
-          myHand={shownHand}
-          selected={sel}
-          onSelect={(i, mode) => setSel((s) => {
-            if (mode === 'toggle') return s.includes(i) ? s.filter((x) => x !== i) : [...s, i];
-            if (mode === 'add') return s.includes(i) ? s : [...s, i].sort((a, b) => a - b);
-            return s.filter((x) => x !== i);
-          })}
-          myTurn={isMyTurn && !!turnMember?.isMe}
-          busy={busy}
-          canPass={!!lastPlay && lastPlay.cards.length > 0}
-          onBid={(a) => doBid(a)}
-          onPlay={() => doPlay()}
-          onPass={() => doPass()}
-          onHint={applyHint}
-          chatOpen={chatOpen}
-          onChatToggle={() => setChatOpen((v) => !v)}
-          chatPanel={<GameChatPanel roomId={room.id} members={members} />}
-          resultPanel={ended && ddz?.result ? (
-            <ResultPanel
-              title={myWin ? '胜利！' : '惜败'}
-              sub={ddz.result.landlordWon ? '地主赢了' : '农民赢了'}
-              myWin={myWin}
-              rows={resultRows}
-              onRestart={() => void restart()}
-            />
-          ) : undefined}
-          onExit={() => void leave()}
-          roomNo={room.id.slice(-6).toUpperCase()}
-          dealKey={`online-${room.id}-${room.seed ?? ''}-${ddz?.redeal ?? 0}`}
-          endSound={myWin ? 'win' : 'lose'}
-          hosting={hosting}
-          onHostToggle={() => setHosting((v) => !v)}
-          myClockLeft={turnLeft}
-          seatHint={seatHint}
-        />
-        {/* 「打不过」桌面正中大字（机主令 v4.9.56：现在的牌打不过 → 大红字明示，1.5s 自隐） */}
-        {beatFlash && (
-          <div className="pointer-events-none absolute inset-0 z-[70] flex items-center justify-center" role="status" aria-live="assertive">
-            <span
-              className="rounded-2xl bg-[#c8211f]/92 px-9 py-3 text-[30px] font-black tracking-[0.22em] text-white shadow-[0_12px_40px_rgba(120,10,8,0.5)]"
-              style={{ animation: 'ddzPopIn .16s cubic-bezier(.2,.9,.3,1.3) both', textShadow: '0 2px 0 #6d0b08' }}
-            >
-              {beatFlash}
-            </span>
+    <div className="relative h-full w-full">
+      <LandscapeStage hint="已切换横屏牌桌">
+        <div className="relative h-full w-full">
+          <TableView
+            seats={seatList}
+            phase={phase}
+            bidStage={bidStage}
+            bottom={{ cards: ddz?.bottom ?? [], revealed: true }}
+            multiplier={ddz?.multiplier ?? 1}
+            baseUnit={ddz?.baseUnit ?? 10}
+            myHand={shownHand}
+            selected={sel}
+            onSelect={(i, mode) => setSel((s) => {
+              if (mode === 'toggle') return s.includes(i) ? s.filter((x) => x !== i) : [...s, i];
+              if (mode === 'add') return s.includes(i) ? s : [...s, i].sort((a, b) => a - b);
+              return s.filter((x) => x !== i);
+            })}
+            myTurn={isMyTurn && !!turnMember?.isMe}
+            busy={busy}
+            canPass={!!lastPlay && lastPlay.cards.length > 0}
+            onBid={(a) => doBid(a)}
+            onPlay={() => doPlay()}
+            onPass={() => doPass()}
+            onHint={applyHint}
+            chatOpen={chatOpen && chatInsideStage}
+            onChatToggle={() => setChatOpen((v) => !v)}
+            chatPanel={chatInsideStage ? <GameChatPanel roomId={room.id} /> : undefined}
+            resultPanel={ended && ddz?.result ? (
+              <ResultPanel
+                title={myWin ? '胜利！' : '惜败'}
+                sub={ddz.result.landlordWon ? '地主赢了' : '农民赢了'}
+                myWin={myWin}
+                rows={resultRows}
+                onRestart={() => void restart()}
+                onExit={() => void leave()}
+              />
+            ) : undefined}
+            onExit={() => void leave()}
+            roomNo={room.id.slice(-6).toUpperCase()}
+            dealKey={`online-${room.id}-${room.seed ?? ''}-${ddz?.redeal ?? 0}`}
+            endSound={myWin ? 'win' : 'lose'}
+            hosting={hosting}
+            onHostToggle={() => setHosting((v) => !v)}
+            myClockLeft={turnLeft}
+            seatHint={seatHint}
+          />
+          {/* 「打不过」桌面正中大字（机主令 v4.9.56：现在的牌打不过 → 大红字明示，1.5s 自隐） */}
+          {beatFlash && (
+            <div className="pointer-events-none absolute inset-0 z-[70] flex items-center justify-center" role="status" aria-live="assertive">
+              <span
+                className="rounded-2xl bg-[#c8211f]/92 px-9 py-3 text-[30px] font-black tracking-[0.22em] text-white shadow-[0_12px_40px_rgba(120,10,8,0.5)]"
+                style={{ animation: 'ddzPopIn .16s cubic-bezier(.2,.9,.3,1.3) both', textShadow: '0 2px 0 #6d0b08' }}
+              >
+                {beatFlash}
+              </span>
+            </div>
+          )}
+        </div>
+      </LandscapeStage>
+      {/* v4.9.61 机主令「历史信息放在右面，输入框上面」+ 键盘同向根修：
+          设备竖持时聊天右栏在旋转舞台外（竖向直立）：历史（朋友圈式无气泡）贴顶 + 输入框贴底 */}
+      {!chatInsideStage && chatOpen && (
+        <>
+          <div className="absolute inset-0 z-30 bg-[#22304a]/20" onClick={() => setChatOpen(false)} />
+          <div
+            className="absolute bottom-0 right-0 top-0 z-40 flex h-full w-[292px] flex-col border-l border-white/70 bg-white/88 backdrop-blur-2xl"
+            style={{ animation: 'ddzSlideR .22s ease-out both' }}
+          >
+            <div className="flex shrink-0 items-center justify-between px-3 pb-1 pt-2.5">
+              <span className="text-[13px] font-bold text-[#0e2a45]">房间消息</span>
+              <button type="button" aria-label="收起聊天" onClick={() => setChatOpen(false)} className="rounded-full bg-[#12314e]/8 px-2 py-0.5 text-[11px] font-medium text-[#3d5a74] active:scale-95">收起</button>
+            </div>
+            <div className="min-h-0 flex-1">
+              <GameChatPanel roomId={room.id} />
+            </div>
           </div>
-        )}
-      </div>
-    </LandscapeStage>
+        </>
+      )}
+    </div>
   );
 }
