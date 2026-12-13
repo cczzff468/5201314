@@ -20,7 +20,7 @@
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
-  BarChart3, Bot, BookOpenText, ChevronLeft, History, Loader2, LogOut, MessageCircle, Mic, Plus, Send,
+  BarChart3, Bot, BookOpenText, ChevronLeft, History, Loader2, LogOut, Mic, Plus, Send,
   Settings as SettingsIcon, Sparkles, Swords, Users, Crown, Volume2, Trophy, X, Gamepad2,
 } from 'lucide-react';
 import { IOSNavBar, IOSScreen } from '@/components/ios/IOSNavBar';
@@ -43,6 +43,8 @@ import {
 } from '@/lib/games/ddz';
 import { gameAiChatReply, gameMemoryWrite, pickTableTalk, type GameChatMsg } from '@/lib/games/game-ai';
 import { appendLocalGameCard } from '@/lib/games/game-invite';
+// v4.9.63 机主令「真实采样音效 + 轻快背景音乐（带开关）」：共享游戏音频引擎
+import { sndCardFlick, sndDeal, sndExplosion, sndHorn, sndDefeat, bindBgm, ddzBgmFlag } from '@/lib/games/game-audio';
 
 type Screen = 'home' | 'lobby' | 'online';
 
@@ -66,7 +68,9 @@ const BLUE_BTN = 'bg-[#2f6bdf] text-white shadow-[0_3px_12px_rgba(47,107,223,0.3
 /** 金色牌型提示（机主令：金色、放大、3 秒） */
 const GOLD_HINT = 'text-[#f0b429]';
 
-// ---------------- 轻音效（WebAudio） ----------------
+// ---------------- 音效（v4.9.63 机主令「真实采样音效」换装） ----------------
+// 大动静（发牌沙沙 / 炸弹轰鸣 / 胜利号角 / 惜败）走 lib/games/game-audio 的
+// 噪声层+谐波层合成（采样感）；小 UI 提示音保留轻量 ddzTone。
 let ddzAudio: AudioContext | null = null;
 function ddzEnsureAudio(): AudioContext | null {
   try {
@@ -101,15 +105,21 @@ function ddzTone(freqs: number[], dur = 0.14, gain = 0.045, type: OscillatorType
     osc.stop(st + dur + 0.05);
   });
 }
+const ddzSfxOn = (): boolean => ddzSoundEnabled();
 const SND = {
-  play: (): void => ddzTone([523, 660], 0.1, 0.04, 'triangle', 0.045),
+  /** 出牌：牌擦声（采样感） */
+  play: (): void => sndCardFlick(ddzSfxOn),
   pass: (): void => ddzTone([300], 0.08, 0.03, 'triangle'),
   bid: (): void => ddzTone([440, 554], 0.09, 0.04, 'sine', 0.05),
   rob: (): void => ddzTone([523, 660, 784], 0.16, 0.05, 'triangle', 0.055),
-  bomb: (): void => ddzTone([130, 87, 55], 0.42, 0.09, 'sawtooth', 0.09),
-  deal: (): void => ddzTone([700, 880, 1046], 0.2, 0.028, 'sine', 0.05),
-  win: (): void => ddzTone([523, 659, 784, 1046], 0.5, 0.05, 'sine', 0.11),
-  lose: (): void => ddzTone([392, 330, 262], 0.5, 0.05, 'sine', 0.13),
+  /** 炸弹/王炸：真爆炸（低频轰鸣 + 下潜 + 冲击波） */
+  bomb: (): void => sndExplosion(ddzSfxOn),
+  /** 发牌：沙沙（三连牌擦声） */
+  deal: (): void => sndDeal(ddzSfxOn),
+  /** 胜利：铜管号角三连（so-do-mi-do 上扬） */
+  win: (): void => sndHorn(ddzSfxOn, true),
+  /** 惜败：下行小调三音 */
+  lose: (): void => sndDefeat(ddzSfxOn),
 };
 
 /** 牌桌动画关键帧（单点注入） */
@@ -185,15 +195,107 @@ function SuitSvg({ suit, className }: { suit: string; className?: string }): Rea
   );
 }
 
-/** 小丑帽徽（大小王中央——三尖帽 + 铃铛 + 帽箍；大王朱红 / 小王墨色） */
-function JesterHat({ className }: { className?: string }): ReactNode {
+/** v4.9.63 机主令「牌面素材升级：JQK 插画牌面、大小王定制美术」：
+ *  ①JQK 中央插画——宫廷人物线稿（K 王冠+披须 / Q 头冠+发卷 / J 贝雷帽+羽饰），
+ *    胸口佩本牌花色徽记，人物卡在椭圆框里（插画牌面口径）；
+ *  ②大小王定制小丑全身像——双尖铃铛帽 + 笑脸 + 波浪领圈，大王朱红 / 小王墨色。 */
+
+/** 牌面内嵌花色徽记（SUIT_PATH 24×24 缩放置于 SVG 指定位置；♣ 用三圆+柄） */
+function suitPipInSvg(suit: string, x: number, y: number, scale: number): ReactNode {
+  if (suit === '♣') {
+    return (
+      <g transform={`translate(${x},${y}) scale(${scale})`} fill="currentColor">
+        <circle cx="12" cy="7" r="4.05" />
+        <circle cx="7.1" cy="13.2" r="4.05" />
+        <circle cx="16.9" cy="13.2" r="4.05" />
+        <path d="M11.4 16.2C11.3 18 10.7 19.6 9.7 20.8H14.3C13.3 19.6 12.7 18 12.6 16.2Z" />
+      </g>
+    );
+  }
   return (
-    <svg viewBox="0 0 48 32" className={className} fill="currentColor" aria-hidden>
-      <path d="M4.5 26.5L14.5 6.5L20.5 14L24 2.5L27.5 14L33.5 6.5L43.5 26.5Z" />
-      <circle cx="14.5" cy="6.5" r="2.6" />
-      <circle cx="24" cy="3.2" r="2.6" />
-      <circle cx="33.5" cy="6.5" r="2.6" />
-      <rect x="3.5" y="24.5" width="41" height="5.5" rx="2.75" />
+    <g transform={`translate(${x},${y}) scale(${scale})`} fill="currentColor">
+      <path d={SUIT_PATH[suit] ?? SUIT_PATH['♠']} />
+    </g>
+  );
+}
+
+/** JQK 宫廷人物插画（线稿：头 + 肩 + 专属头饰 + 胸口花色徽记） */
+function RoyalFigure({ rank, suit, className }: { rank: 'J' | 'Q' | 'K'; suit: string; className?: string }): ReactNode {
+  return (
+    <svg viewBox="0 0 48 64" className={className} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      {/* 身体：披肩斗篷 */}
+      <path d="M11 56 Q12 40 24 37 Q36 40 37 56 Z" fill="currentColor" fillOpacity="0.12" />
+      {/* 头 */}
+      <circle cx="24" cy="23" r="8.2" fill="currentColor" fillOpacity="0.12" />
+      {/* 眼睛 */}
+      <circle cx="21.2" cy="22" r="0.9" fill="currentColor" stroke="none" />
+      <circle cx="26.8" cy="22" r="0.9" fill="currentColor" stroke="none" />
+      {/* 嘴：K 威严平线 / Q 微笑 / J 活泼开口笑 */}
+      {rank === 'K'
+        ? <path d="M21.5 26.5 H26.5" />
+        : rank === 'Q'
+          ? <path d="M21.5 26.5 Q24 28.6 26.5 26.5" />
+          : <path d="M21 26 Q24 30 27 26 Z" fill="currentColor" fillOpacity="0.5" stroke="none" />}
+      {/* 头饰（rank 专属） */}
+      {rank === 'K' && (
+        <>
+          {/* 王冠：三尖 + 珠 */}
+          <path d="M14.5 13.5 L17 5.5 L21 11.5 L24 3.2 L27 11.5 L31 5.5 L33.5 13.5 Z" fill="currentColor" fillOpacity="0.22" />
+          <circle cx="17" cy="5.5" r="1.3" fill="currentColor" stroke="none" />
+          <circle cx="24" cy="3.2" r="1.3" fill="currentColor" stroke="none" />
+          <circle cx="31" cy="5.5" r="1.3" fill="currentColor" stroke="none" />
+          {/* 胡须 */}
+          <path d="M19.5 28.5 Q24 33.5 28.5 28.5" strokeOpacity="0.75" />
+        </>
+      )}
+      {rank === 'Q' && (
+        <>
+          {/* 头冠：弧带 + 中央宝石 */}
+          <path d="M15.5 13.5 Q17.5 6.5 24 8.5 Q30.5 6.5 32.5 13.5 Z" fill="currentColor" fillOpacity="0.22" />
+          <circle cx="24" cy="8" r="1.6" fill="currentColor" stroke="none" />
+          {/* 发卷 */}
+          <path d="M15 15 Q12.5 18.5 14.5 21.5" strokeOpacity="0.7" />
+          <path d="M33 15 Q35.5 18.5 33.5 21.5" strokeOpacity="0.7" />
+        </>
+      )}
+      {rank === 'J' && (
+        <>
+          {/* 贝雷帽 + 羽饰 */}
+          <path d="M13.5 13.5 Q14 4.5 25 5 Q35.5 5.5 34.5 13.5 Z" fill="currentColor" fillOpacity="0.22" />
+          <path d="M33.5 8 Q38.5 4.5 40.5 1.5" />
+          <path d="M39.5 5.5 L41.5 1" strokeWidth="1" />
+        </>
+      )}
+      {/* 胸口花色徽记 */}
+      {suitPipInSvg(suit, 18, 42, 0.5)}
+    </svg>
+  );
+}
+
+/** 大小王定制小丑全身像（双尖铃铛帽 + 笑脸 + 波浪领圈 + 铃铛） */
+function JokerFigure({ className }: { className?: string }): ReactNode {
+  return (
+    <svg viewBox="0 0 48 64" className={className} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      {/* 双尖铃铛帽 */}
+      <path d="M12.5 21 Q9 6 19.5 11 Q24 3 28.5 11 Q39 6 35.5 21 Q24 17.5 12.5 21 Z" fill="currentColor" fillOpacity="0.18" />
+      {/* 帽尖铃铛 */}
+      <circle cx="10.5" cy="7" r="1.7" fill="currentColor" stroke="none" />
+      <circle cx="24" cy="4.5" r="1.7" fill="currentColor" stroke="none" />
+      <circle cx="37.5" cy="7" r="1.7" fill="currentColor" stroke="none" />
+      {/* 脸 */}
+      <circle cx="24" cy="29" r="8.6" fill="currentColor" fillOpacity="0.12" />
+      {/* 眯眯眼（小丑笑脸） */}
+      <path d="M18.8 27.6 Q20.6 26 22.4 27.6" />
+      <path d="M25.6 27.6 Q27.4 26 29.2 27.6" />
+      {/* 大笑嘴 */}
+      <path d="M19.8 31.4 Q24 36.2 28.2 31.4 Z" fill="currentColor" fillOpacity="0.5" stroke="none" />
+      {/* 波浪领圈 */}
+      <path d="M13 43.5 Q16.5 39 20 43.5 Q24 39 28 43.5 Q31.5 39 35 43.5 Q33 49.5 24 49.5 Q15 49.5 13 43.5 Z" fill="currentColor" fillOpacity="0.14" />
+      {/* 领圈尖铃铛 */}
+      <circle cx="14.5" cy="46" r="1.2" fill="currentColor" stroke="none" />
+      <circle cx="33.5" cy="46" r="1.2" fill="currentColor" stroke="none" />
+      {/* 身体小衫 */}
+      <path d="M17 50.5 Q24 48.5 31 50.5 L32 57.5 Q24 59.5 16 57.5 Z" fill="currentColor" fillOpacity="0.12" />
     </svg>
   );
 }
@@ -210,10 +312,20 @@ function CardFace({ id, size = 'hand', selected, dim, onClick }: {
   const red = bigJoker || (!isJoker && isRedSuit(id));
   const label = cardName(id);
   const suit = cardSuit(id);
+  // v4.9.63 机主令「JQK 插画牌面」：J/Q/K 走宫廷人物插画（其余数字牌照旧花色水印）
+  const isCourt = !isJoker && (label === 'J' || label === 'Q' || label === 'K');
+  const courtRank = isCourt ? (label as 'J' | 'Q' | 'K') : null;
   const rankCls = size === 'hand' ? 'text-[19px]' : size === 'mid' ? 'text-[16px]' : size === 'small' ? 'text-[13px]' : 'text-[11px]';
   const pipCls = size === 'hand' ? 'h-[12px] w-[12px]' : size === 'mid' ? 'h-[10px] w-[10px]' : size === 'small' ? 'h-[8px] w-[8px]' : 'h-[7px] w-[7px]';
   const waterCls = size === 'hand' ? 'h-[36px] w-[36px]' : size === 'mid' ? 'h-[30px] w-[30px]' : size === 'small' ? 'h-[22px] w-[22px]' : 'h-[18px] w-[18px]';
-  const hatCls = size === 'hand' ? 'h-[26px] w-[39px]' : size === 'mid' ? 'h-[21px] w-[31px]' : size === 'small' ? 'h-[16px] w-[24px]' : 'h-[13px] w-[20px]';
+  // 人物插画尺寸（48:64 比例）；王用全身像稍大
+  const figureCls = size === 'hand'
+    ? 'h-[58px] w-[43px]'
+    : size === 'mid'
+      ? 'h-[50px] w-[37px]'
+      : size === 'small'
+        ? 'h-[40px] w-[30px]'
+        : 'h-[34px] w-[26px]';
   const sz = size === 'hand'
     ? 'h-[86px] w-[60px] rounded-[9px]'
     : size === 'mid'
@@ -249,16 +361,22 @@ function CardFace({ id, size = 'hand', selected, dim, onClick }: {
       {isJoker && (
         <span className={`absolute bottom-[4px] right-[5px] rotate-180 text-[7px] font-bold tracking-[0.16em] ${red ? SUIT_RED : SUIT_BLACK}`}>JOKER</span>
       )}
-      {/* 中央：大花色水印（数字牌与 JQK 同一套——机主令 v4.9.55「JQK 和其他牌一样」） */}
-      {!isJoker && (
+      {/* 中央：大花色水印（数字牌） */}
+      {!isJoker && !isCourt && (
         <div className={`absolute inset-0 flex items-center justify-center opacity-[0.15] ${red ? SUIT_RED : SUIT_BLACK}`}>
           <SuitSvg suit={suit} className={waterCls} />
         </div>
       )}
-      {/* 中央：小丑帽徽（大王朱红 / 小王墨色） */}
+      {/* v4.9.63 机主令「JQK 插画牌面」：中央宫廷人物线稿 + 椭圆内框（插画牌面口径） */}
+      {courtRank && (
+        <div className={`absolute inset-0 flex items-center justify-center ${red ? SUIT_RED : SUIT_BLACK}`}>
+          <RoyalFigure rank={courtRank} suit={suit} className={figureCls} />
+        </div>
+      )}
+      {/* v4.9.63 机主令「大小王定制美术」：中央小丑全身像（大王朱红 / 小王墨色） */}
       {isJoker && (
         <div className={`absolute inset-0 flex items-center justify-center ${red ? SUIT_RED : SUIT_BLACK}`}>
-          <JesterHat className={hatCls} />
+          <JokerFigure className={figureCls} />
         </div>
       )}
     </div>
@@ -494,7 +612,7 @@ function OceanDecor(): ReactNode {
 // 手牌行：我的头像名字（牌的左面）| 整齐手牌（行中间）
 // 底边条：斗地主·房间号（左）| 聊天语音（右下角）
 function TableView({ seats, phase, bidStage, bottom, multiplier, baseUnit, myHand, selected, onSelect,
-  myTurn, busy, canPass, onBid, onPlay, onPass, onHint, onChatToggle, chatLog,
+  myTurn, busy, canPass, onBid, onPlay, onPass, onHint, chatLog,
   resultPanel, onExit, dealKey, endSound, hosting, onHostToggle, myClockLeft, roomNo, seatHint,
 }: {
   seats: TableSeat[];
@@ -516,8 +634,6 @@ function TableView({ seats, phase, bidStage, bottom, multiplier, baseUnit, myHan
   /** 不出（同上） */
   onPass: () => boolean | Promise<boolean>;
   onHint: () => void;
-  /** v4.9.62 聊天去面板化：右下角话筒按钮 → 屏幕底部细输入条（无抽屉面板） */
-  onChatToggle: () => void;
   /** v4.9.62 机主令「发信息界面不要面板、直接显示在页面上」：牌桌上的聊天胶囊行 */
   chatLog?: ReactNode;
   resultPanel?: ReactNode;
@@ -876,20 +992,13 @@ function TableView({ seats, phase, bidStage, bottom, multiplier, baseUnit, myHan
           </div>
         </div>
 
-        {/* 底边条：斗地主·房间号（左面边缘最下面）| 聊天语音（右下角最下面边缘） */}
+        {/* v4.9.63 机主令「信息按钮删除，不用点击信息按钮，直接显示输入框」：
+            底边条只留「斗地主·房间号」标签，输入条常驻屏幕底部（OnlineGame 恒挂） */}
         <div className="relative z-20 flex h-[30px] shrink-0 items-center justify-between px-3 pb-1">
           <span className="flex items-baseline gap-1.5 leading-none">
             <span className="text-[12px] font-black tracking-[0.16em] text-white drop-shadow-[0_1px_3px_rgba(9,42,74,0.5)]">斗地主</span>
             <span className="text-[9.5px] font-medium tracking-wide text-white/75">房间 {roomNo}</span>
           </span>
-          <button
-            type="button"
-            aria-label="房间聊天与语音"
-            onClick={onChatToggle}
-            className={`flex h-7 w-7 items-center justify-center rounded-full text-white ring-1 ring-white/55 active:scale-95 ${BLUE_BTN}`}
-          >
-            <MessageCircle className="h-3.5 w-3.5" />
-          </button>
         </div>
       </div>
 
@@ -985,6 +1094,10 @@ export default function DouDizhuApp() {
     setToastMsg(m);
     window.setTimeout(() => setToastMsg(''), 2000);
   }, []);
+
+  // v4.9.63 机主令「加轻快背景音乐（带开关）」：App 打开即按开关起 BGM（设置可关），
+  // 开关翻转即时生效；离开 App 停止
+  useEffect(() => bindBgm('ddz'), []);
 
   // 匹配成功（SSE 'matched' → gameRoom 落地）→ 关等待浮层自动进对局
   // v4.9.54 根修「弹窗消失后还要等几秒」：sync 会带回 10 分钟内结束的旧房（再来一局窗口），
@@ -1515,12 +1628,14 @@ function DdzRankPanel({ onClose, onToast }: { onClose: () => void; onToast: (m: 
   );
 }
 
-/** 设置面板：音效 / 桌面装饰 / 玩法说明（localStorage 持久，即时生效） */
+/** 设置面板：音效 / BGM / 桌面装饰 / 玩法说明（localStorage 持久，即时生效） */
 function DdzSettingsPanel({ onClose }: { onClose: () => void }) {
   const [sound, setSound] = useState(true);
+  const [bgm, setBgm] = useState(true);
   const [decor, setDecor] = useState(true);
   useEffect(() => {
     setSound(ddzSoundEnabled());
+    setBgm(ddzBgmFlag.on());
     setDecor(ddzDecorOn());
   }, []);
   const Toggle = ({ on, label, desc, onChange }: { on: boolean; label: string; desc: string; onChange: (v: boolean) => void }) => (
@@ -1546,8 +1661,16 @@ function DdzSettingsPanel({ onClose }: { onClose: () => void }) {
       <Toggle
         on={sound}
         label="游戏音效"
-        desc="出牌 / 炸弹 / 胜利等提示音"
+        desc="发牌沙沙 / 出牌 / 炸弹轰鸣 / 胜利号角"
         onChange={(v) => { setSound(v); setDdzSound(v); if (v) SND.bid(); }}
+      />
+      <div className="h-2.5" />
+      {/* v4.9.63 机主令「加轻快背景音乐（带开关）」 */}
+      <Toggle
+        on={bgm}
+        label="背景音乐"
+        desc="轻快小曲循环播放，不影响聊天语音"
+        onChange={(v) => { setBgm(v); ddzBgmFlag.set(v); }}
       />
       <div className="h-2.5" />
       <Toggle
@@ -1844,6 +1967,20 @@ function InviteSheet({ room, onClose, onToast }: {
   const addAi = async (c: ContactRecord): Promise<void> => {
     setBusy(true);
     try {
+      // v4.9.63 机主令「我邀请他玩游戏，应该是我发给他卡片，然后他再给我发送一张同意卡片」：
+      // 先以我的口吻落一张由我发出的邀请卡（右侧气泡，点卡片回房间）
+      const meProfile = useOnline.getState().me;
+      const myName = meProfile ? (platformName(meProfile, 'wx') || meProfile.nickname || '我') : '我';
+      const inviteNotes = [
+        `来一局斗地主？房间开好了，点下面的卡片进来，就差你一个~`,
+        `手痒了想斗地主！房间给你留了座，点卡片直接进房间~`,
+        `三缺一就等你了！点卡片进房间，咱们开一局~`,
+      ];
+      appendLocalGameCard('wx', c.id, {
+        gameKind: 'ddz', roomId: room.id, roomNo: room.id.slice(-6).toUpperCase(),
+        contactId: c.id, fromName: myName, mine: true, cardType: 'invite',
+        toName: displayNameOf(c), note: inviteNotes[Math.floor(Math.random() * inviteNotes.length)],
+      });
       const r = await onlineApi.gameAddAi(room.id, {
         name: displayNameOf(c), avatar: c.avatar ?? '', localCharId: c.id,
         persona: c.persona, background: c.background, expressStyle: c.expressStyle,
@@ -1851,8 +1988,7 @@ function InviteSheet({ room, onClose, onToast }: {
         occupation: c.occupation, region: c.region, nickname: c.nickname,
       });
       if (r.room) useOnline.getState().setGameRoom(r.room as GameRoomView);
-      // v4.9.57 机主令「ai 接受也需要发送一张卡片」：AI 好友接受邀请入座 →
-      // 在微信单聊里回一张卡（点卡片 → 直接回房间大厅）；口吻按角色表情风格
+      // v4.9.63 对齐机主令：AI 接受邀请入座 → 由 AI 发一张「同意卡」给我（点卡片回房间大厅）
       const acceptNotes = [
         '来啦来啦！房间我进来了，就等你开局了，点这张卡回房间~',
         '收到！我已经在桌边坐好，快点开局吧，手都痒了！',
@@ -1861,6 +1997,7 @@ function InviteSheet({ room, onClose, onToast }: {
       appendLocalGameCard('wx', c.id, {
         gameKind: 'ddz', roomId: room.id, roomNo: room.id.slice(-6).toUpperCase(),
         contactId: c.id, fromName: displayNameOf(c), fromAvatar: c.avatar ?? '',
+        cardType: 'agree', toName: myName,
         note: acceptNotes[Math.floor(Math.random() * acceptNotes.length)],
       });
       onToast(`${displayNameOf(c)} 进房间了`);
@@ -1923,15 +2060,32 @@ function InviteSheet({ room, onClose, onToast }: {
 // ---------------- v4.9.62 机主令「发信息界面不要面板、直接显示在页面上」：聊天重做 ----------------
 // 旧版「右侧抽屉面板 + 历史区 + 输入行」整体删除：历史消息改为牌桌上的玻璃胶囊行
 //（TableView chatLog，最近 16 秒自动淡出），输入改为屏幕底部细输入条（在旋转舞台外，
-// 竖屏时与键盘同向）；头顶 7 秒气泡照旧。下面只剩输入行组件（文本 + 语音）。
+// 竖屏时与键盘同向）；头顶 7 秒气泡照旧。
+// v4.9.63 机主令「点击语音怎么没有反应」根修：语音钮是「按住说话」——点一下（<0.7s）
+// 录音太短会被静默丢弃，用户看起来就是没反应。现在：①按住即弹录音浮层（红点脉动+计时+
+// 「松开发送」），让「正在录音」看得见；②太短/快速点按 → 浮层提示「按住说话，说完松开」；
+// ③权限失败照旧红字提示。
 function ChatInputRow({ text, setText, onSend, onVoice }: {
   text: string; setText: (t: string) => void; onSend: () => void;
   onVoice: (voiceDataUrl: string, dur: number, wave: number[], transcript: string) => void;
 }) {
   const [holdErr, setHoldErr] = useState('');
+  /** v4.9.63 太短/快速点按提示（1.6s 自隐） */
+  const [tapHint, setTapHint] = useState('');
+  const tapHintTimer = useRef(0);
+  useEffect(() => () => window.clearTimeout(tapHintTimer.current), []);
+  const flashTapHint = (): void => {
+    setTapHint('按住说话，说完松开');
+    window.clearTimeout(tapHintTimer.current);
+    tapHintTimer.current = window.setTimeout(() => setTapHint(''), 1600);
+  };
   const rec = useVoiceRecorder({
     onResult: (result) => {
-      if (!result) return;
+      if (!result) {
+        // v4.9.63 太短或取消：明确提示这是「按住说话」按钮（旧版静默 = 机主实测「没反应」）
+        flashTapHint();
+        return;
+      }
       const fr = new FileReader();
       fr.onload = (): void => {
         onVoice(String(fr.result), result.duration, result.wave, result.transcript ?? '');
@@ -1949,7 +2103,6 @@ function ChatInputRow({ text, setText, onSend, onVoice }: {
         onKeyDown={(e) => { if (e.key === 'Enter') onSend(); }}
         placeholder="说点什么…"
         maxLength={400}
-        autoFocus
         className="min-w-0 flex-1 rounded-full border border-[#12314e]/12 bg-white px-4 py-2 text-[14px] text-[#0e2a45] outline-none placeholder:text-[#9aa1aa]"
       />
       <button type="button" aria-label="发送" onClick={onSend} className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full shadow ${BLUE_BTN}`}>
@@ -1958,7 +2111,7 @@ function ChatInputRow({ text, setText, onSend, onVoice }: {
       <button
         type="button"
         aria-label={rec.phase === 'recording' ? '松开结束录音' : '按住说话'}
-        onPointerDown={(e) => { e.preventDefault(); rec.start(); }}
+        onPointerDown={(e) => { e.preventDefault(); setTapHint(''); rec.start(); }}
         onPointerUp={(e) => { e.preventDefault(); rec.finish(); }}
         onPointerLeave={() => { if (rec.phase === 'recording') rec.finish(); }}
         className={`flex h-9 shrink-0 touch-none select-none items-center gap-1 rounded-full px-3 text-[12px] font-medium ${rec.phase === 'recording' ? 'bg-[#e5484d] text-white' : 'border border-[#12314e]/12 bg-white text-[#3d5a74]'}`}
@@ -1966,7 +2119,29 @@ function ChatInputRow({ text, setText, onSend, onVoice }: {
         <Mic className="h-4 w-4" />
         {rec.phase === 'recording' ? `${Math.floor(rec.seconds)}s` : '语音'}
       </button>
-      {holdErr && <span className="absolute -top-5 left-1 text-[10px] text-[#e5484d]">{holdErr}</span>}
+      {/* v4.9.63 录音中浮层：红点脉动 + 计时 + 松开发送（「点击没反应」根修——录音态看得见） */}
+      {rec.phase === 'recording' && (
+        <div
+          className="pointer-events-none absolute -top-[46px] left-1/2 z-50 flex -translate-x-1/2 items-center gap-2 rounded-full bg-[#1d2733]/92 px-4 py-2 text-[12.5px] font-bold text-white shadow-lg backdrop-blur"
+          style={{ animation: 'ddzPopIn .15s ease-out both' }}
+        >
+          <span className="h-2 w-2 rounded-full bg-[#ff5b57]" style={{ animation: 'jjPulse2 .9s ease-in-out infinite' }} />
+          录音中 {Math.floor(rec.seconds)}s · 松开发送
+          <style>{'@keyframes jjPulse2 { 0%,100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.45; transform: scale(0.75); } }'}</style>
+        </div>
+      )}
+      {/* v4.9.63 快速点按提示：这是「按住说话」按钮 */}
+      {tapHint && rec.phase !== 'recording' && (
+        <div className="pointer-events-none absolute -top-[42px] left-1/2 z-50 flex -translate-x-1/2 items-center gap-1.5 rounded-full bg-[#1d2733]/92 px-3.5 py-1.5 text-[12px] font-bold text-white shadow-lg backdrop-blur">
+          <Mic className="h-3.5 w-3.5" /> {tapHint}
+        </div>
+      )}
+      {/* v4.9.63 权限失败也走胶囊提示（旧版 10px 小红字几乎看不见 = 机主实测「没反应」） */}
+      {holdErr && rec.phase !== 'recording' && (
+        <div className="pointer-events-none absolute -top-[42px] left-1/2 z-50 flex max-w-[90%] -translate-x-1/2 items-center gap-1.5 rounded-full bg-[#b3282d]/94 px-3.5 py-1.5 text-[12px] font-bold text-white shadow-lg backdrop-blur">
+          <Mic className="h-3.5 w-3.5 shrink-0" /> <span className="truncate">{holdErr}</span>
+        </div>
+      )}
     </div>
   );
 }
@@ -1980,7 +2155,6 @@ function OnlineGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m
   const ddz = room.ddz;
   const convKey = `k:${room.id}`;
   const msgs = useOnline((s) => s.msgs[convKey]) ?? [];
-  const [chatOpen, setChatOpen] = useState(false);
   const [sel, setSel] = useState<number[]>([]);
   const [busy, setBusy] = useState(false);
   /** v4.9.57 机主令「我出牌的时候有时候会很慢才出现出的牌」：出牌乐观显示——本地校验
@@ -2622,7 +2796,6 @@ function OnlineGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m
             onPass={() => doPass()}
             onHint={applyHint}
             chatLog={chatLogNode}
-            onChatToggle={() => setChatOpen((v) => !v)}
             resultPanel={ended && ddz?.result ? (
               <ResultPanel
                 title={myWin ? '胜利！' : '惜败'}
@@ -2655,21 +2828,14 @@ function OnlineGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m
           )}
         </div>
       </LandscapeStage>
-      {/* v4.9.62 机主令「发信息界面不要面板、直接显示在页面上」：右下角话筒按钮 →
-          屏幕底部细输入条（旋转舞台外，竖屏与键盘同向；无抽屉面板——历史已在牌桌上）；
-          点空白处收起，发完不收可连聊 */}
-      {chatOpen && (
-        <>
-          <div className="absolute inset-0 z-40 bg-[#22304a]/10" onClick={() => setChatOpen(false)} />
-          <div
-            className="absolute inset-x-0 bottom-0 z-50 border-t border-white/70 bg-white/92 px-3 pb-[max(10px,env(safe-area-inset-bottom))] pt-2 backdrop-blur-2xl"
-            style={{ animation: 'ddzSlideUp .22s ease-out both' }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <ChatInputRow text={chatText} setText={setChatText} onSend={() => void sendChat()} onVoice={onVoiceChat} />
-          </div>
-        </>
-      )}
+      {/* v4.9.63 机主令「信息按钮删除，不用点击信息按钮，直接显示输入框」：
+          输入条常驻屏幕底部（旋转舞台外，竖屏与键盘同向），打开牌桌即可直接打字；
+          历史消息照旧以胶囊行铺在牌桌上（16 秒淡出）+ 头顶 7 秒气泡 */}
+      <div
+        className="absolute inset-x-0 bottom-0 z-50 border-t border-white/70 bg-white/92 px-3 pb-[max(10px,env(safe-area-inset-bottom))] pt-2 backdrop-blur-2xl"
+      >
+        <ChatInputRow text={chatText} setText={setChatText} onSend={() => void sendChat()} onVoice={onVoiceChat} />
+      </div>
     </div>
   );
 }

@@ -397,13 +397,16 @@ export async function POST(req: NextRequest): Promise<Response> {
       })) as GameRoomRow;
       await gameSysMsg(room.id, `本局结束，第一名 ${ranking[0]?.name ?? ''}（${ranking[0]?.score ?? 0} 分）`, gameRoomUserIds(sortedNow));
       await broadcastRoom(ended, sortedNow, 'ended');
-      return ok({ ended: true });
+      // v4.9.63 机主令「我跳过了但提示还是轮到你」根修：响应体直接带回最新房态——
+      // 发起方不依赖 SSE 回声，回合横幅/计分板立即推进
+      return ok({ ended: true, room: gameRoomView(ended, sortedNow, user.id) });
     }
     const afterMe = alive.find((m) => m.seat > actor.seat) ?? alive[0];
     st.turnRowId = afterMe.id;
     const fresh = (await db.gameRoom.update({ where: { id: room.id }, data: { stateJson: JSON.stringify(st), updatedAt: new Date() } })) as GameRoomRow;
     await broadcastRoom(fresh, undefined, 'state');
-    return ok();
+    // v4.9.63 同上：响应带回最新房态（跳的人立刻看到回合切走，不等 SSE）
+    return ok({ room: gameRoomView(fresh, sortedNow, user.id) });
   }
 
   // ---------- 跳一跳比分 ----------
