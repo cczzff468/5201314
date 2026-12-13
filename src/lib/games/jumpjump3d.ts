@@ -54,7 +54,8 @@ export interface Jump3dCallbacks {
   onScore: (score: number, info: Jump3dScoreInfo, blockIdx: number) => void;
   /** 本地棋子死亡（finalScore 为该玩家累计分定格） */
   onDeath: (finalScore: number) => void;
-  sfx: (name: 'jump' | 'perfect' | 'special' | 'dead') => void;
+  /** v4.9.62 加 'land'：落地闷响（与 perfect/special 叠加不冲突） */
+  sfx: (name: 'jump' | 'perfect' | 'special' | 'dead' | 'land') => void;
 }
 
 export interface Jump3dOptions {
@@ -87,7 +88,19 @@ interface Piece {
     | null
     | { kind: 'hop'; t: number; dur: number; from: THREE.Vector3; to: THREE.Vector3; peak: number; fromBlock: number; toBlock: number }
     | { kind: 'fall'; t: number; dur: number; rotAxis: 'x' | 'z'; rotSign: number; rotCap: number; y0: number; yEnd: number };
+  /** v4.9.62 机主令「动画僵硬优化」：形体弹簧（sy=身体纵轴缩放目标 1；起跳拉伸/
+   *  落地压扁给冲击量，阻尼弹簧回弹——替代旧版线性加减） */
+  deform: { sy: number; vy: number };
+  /** v4.9.62 落地平滑回中：落点 → 块中心的短补间（替代旧版瞬移抽动） */
+  recenter: { t: number; dur: number; fromX: number; fromZ: number; toX: number; toZ: number } | null;
 }
+
+/** v4.9.62 蓄力时长上限（秒）：与旧版线性压缩到底的时刻完全一致（41.67 帧 ≈ 0.694s），
+ *  速度累计窗口不变——只把视觉压缩改成 easeOut，蓄力手感与判定完全不变 */
+const CHARGE_MAX = 0.6944;
+/** v4.9.62 形体弹簧参数：刚度/阻尼（欠阻尼 → 落地压扁后自然回弹一次，不生硬） */
+const SPRING_K = 320;
+const SPRING_C = 19;
 
 type Phase = 'idle' | 'charging' | 'flying' | 'falling' | 'dead';
 
@@ -140,6 +153,10 @@ export class JumpJump3D {
   private jumpAxis: 'u' | 'v' = 'u';
   /** 本地行动棋子跌倒动画参数 */
   private fall = { rotAxis: 'x' as 'x' | 'z', rotSign: 1, rotCap: Math.PI / 2, yEnd: -7, spinning: true };
+  /** v4.9.62 蓄力计时/飞行计时/跌落速度（动画缓动用；不影响蓄力速度累计常量） */
+  private chargeT = 0;
+  private flyT = 0;
+  private fallDrop = 0.1;
   private camTarget = new THREE.Vector3();
   private camNext = new THREE.Vector3();
 
@@ -280,6 +297,7 @@ export class JumpJump3D {
   private startCharge(): void {
     if (this.phase !== 'idle' || !this.inputMine()) return;
     this.phase = 'charging';
+    this.chargeT = 0; // v4.9.62：蓄力缓动计时清零
   }
 
   private release(): void {
@@ -287,6 +305,10 @@ export class JumpJump3D {
     const ap = this.activePiece();
     if (!ap) { this.phase = 'idle'; return; }
     this.phase = 'flying';
+    this.flyT = 0; // v4.9.62：飞行前倾缓动计时
+    // v4.9.62 起跳瞬间拉伸冲击（弹簧回弹到 1，替代旧版线性恢复）：蓄得越满拉伸越明显
+    ap.deform.sy = 1 + Math.min(0.22, 0.1 + (1 - ap.deform.sy) * 0.24);
+    ap.deform.vy = 0;
     this.cb.sfx('jump');
     const cur = this.seq.blocks[ap.blockIdx];
     const next = this.seq.blocks[ap.blockIdx + 1];
@@ -425,23 +447,29 @@ export class JumpJump3D {
     const body = ap?.body;
 
     if (this.phase === 'charging' && apGroup && body) {
-      // 经典版蓄力：身压缩（0.5 封顶）+ 头下移 + 双速累计
-      if (body.scale.y > 0.5) {
-        body.scale.y = Math.max(0.5, body.scale.y - 0.012 * nd);
-        ap.head.position.y -= 0.024 * nd;
+      // v4.9.62 机主令「动画僵硬优化」：蓄力压缩改 easeOut 平滑曲线（先快后缓），
+      // 速度累计窗口与旧版完全一致（CHARGE_MAX 秒内累计，满了封顶）——手感不变、
+      // 视觉从「线性顿压」变成「顺滑蓄劲」；横向鼓包补偿（压扁时身体变宽）
+      this.chargeT += (16.667 * nd) / 1000;
+      const ck = Math.min(1, this.chargeT / CHARGE_MAX);
+      const sy = 1 - 0.5 * (1 - (1 - ck) * (1 - ck)); // easeOutQuad：1 → 0.5
+      ap.deform.sy = sy;
+      ap.deform.vy = 0;
+      if (ck < 1) {
         this.xSpeed += 0.004 * nd;
         this.ySpeed += 0.008 * nd;
       }
     } else if (this.phase === 'flying' && apGroup && ap) {
-      // 抛物线：沿轴向位移 + y 先升后降，身恢复
+      // 抛物线：沿轴向位移 + y 先升后降（物理积分不变）
       if (this.jumpAxis === 'u') apGroup.position.x -= this.xSpeed * nd;
       else apGroup.position.z -= this.xSpeed * nd;
       apGroup.position.y += this.ySpeed * nd;
       this.ySpeed -= 0.01 * nd;
-      if (body && body.scale.y < 1) {
-        body.scale.y = Math.min(1, body.scale.y + 0.02 * nd);
-        ap.head.position.y += 0.02 * nd;
-      }
+      // v4.9.62 飞行前倾：起飞瞬间快速倾向前进方向（约 6°），落定自动回正
+      this.flyT += (16.667 * nd) / 1000;
+      const lean = 0.1 * Math.min(1, this.flyT * 6);
+      if (this.jumpAxis === 'u') apGroup.rotation.z = lean; // 向 -x 前进 → 顶向 -x 倾
+      else apGroup.rotation.x = -lean; // 向 -z 前进 → 顶向 -z 倾
       // 下降段触到支撑面 → 结算
       if (this.ySpeed <= 0) {
         const supportTop = this.supportTop(apGroup);
@@ -449,12 +477,13 @@ export class JumpJump3D {
         else if (supportTop === null && apGroup.position.y < this.standTop(ap) - 4.5) this.beginFall(ap, 'none');
       }
     } else if (this.phase === 'falling' && apGroup && ap) {
-      // 跌倒：旋转到 ±90° 后直落到画外
+      // 跌倒：旋转到 ±90° 后加速直落（v4.9.62：初速小 + 重力加速，比匀速直坠自然）
       if (this.fall.spinning) {
         apGroup.rotation[this.fall.rotAxis] += this.fall.rotSign * 0.09 * nd;
         if (Math.abs(apGroup.rotation[this.fall.rotAxis]) >= this.fall.rotCap) this.fall.spinning = false;
       }
-      apGroup.position.y -= 0.18 * nd;
+      this.fallDrop = Math.min(0.6, this.fallDrop + 0.02 * nd);
+      apGroup.position.y -= this.fallDrop * nd;
       if (apGroup.position.y <= this.fall.yEnd) {
         this.phase = 'dead';
         this.cb.sfx('dead');
@@ -467,21 +496,54 @@ export class JumpJump3D {
 
     // v4.9.60 非行动棋子补间（远端跳格 / 出局跌倒）
     for (const p of this.pieces.values()) {
-      if (!p.anim) continue;
-      if (p.id === this.activeId && this.phase !== 'idle') continue; // 行动位自身动画由物理驱动
-      p.anim.t += (16.667 * nd) / 1000;
-      const k = Math.min(1, p.anim.t / p.anim.dur);
-      if (p.anim.kind === 'hop') {
-        const e = k * (2 - k); // easeOut
-        p.group.position.lerpVectors(p.anim.from, p.anim.to, e);
-        p.group.position.y += Math.sin(Math.PI * k) * p.anim.peak;
-        p.group.rotation.set(0, 0, 0);
-        if (k >= 1) { p.anim = null; this.ensureMeshesFor(p.blockIdx); }
-      } else {
-        // fall
-        p.group.rotation[p.anim.rotAxis] += p.anim.rotSign * 0.09 * nd;
-        p.group.position.y = p.anim.y0 - (p.anim.y0 - p.anim.yEnd) * (k * k);
-        if (k >= 1) p.anim = null;
+      if (p.anim && !(p.id === this.activeId && this.phase !== 'idle')) {
+        p.anim.t += (16.667 * nd) / 1000;
+        const k = Math.min(1, p.anim.t / p.anim.dur);
+        if (p.anim.kind === 'hop') {
+          const e = k * (2 - k); // easeOut
+          p.group.position.lerpVectors(p.anim.from, p.anim.to, e);
+          p.group.position.y += Math.sin(Math.PI * k) * p.anim.peak;
+          p.group.rotation.set(0, 0, 0);
+          if (k >= 1) {
+            p.anim = null;
+            // v4.9.62 远端棋子落地压扁回弹（与本地同款弹簧）
+            p.deform.sy = 0.66;
+            p.deform.vy = -1.0;
+            this.ensureMeshesFor(p.blockIdx);
+          }
+        } else {
+          // fall
+          p.group.rotation[p.anim.rotAxis] += p.anim.rotSign * 0.09 * nd;
+          p.group.position.y = p.anim.y0 - (p.anim.y0 - p.anim.yEnd) * (k * k);
+          if (k >= 1) p.anim = null;
+        }
+      }
+    }
+
+    // v4.9.62 机主令「动画僵硬优化」：全体棋子形体弹簧（蓄力压缩由相位直接驱动，
+    // 其余状态回弹到 1）+ 落地回中补间。压扁时横向鼓包、头随身体下压——不再线性顿动。
+    {
+      const dt = (16.667 * nd) / 1000;
+      for (const p of this.pieces.values()) {
+        const chargingThis = this.phase === 'charging' && p.id === this.activeId;
+        if (!chargingThis) {
+          const acc = SPRING_K * (1 - p.deform.sy) - SPRING_C * p.deform.vy;
+          p.deform.vy += acc * dt;
+          p.deform.sy += p.deform.vy * dt;
+          if (p.deform.sy < 0.42) { p.deform.sy = 0.42; p.deform.vy = Math.max(p.deform.vy, 0); }
+          else if (p.deform.sy > 1.35) { p.deform.sy = 1.35; p.deform.vy = Math.min(p.deform.vy, 0); }
+        }
+        const sy = p.deform.sy;
+        p.body.scale.set(1 + (1 - sy) * 0.45, sy, 1 + (1 - sy) * 0.45);
+        p.head.position.y = (sy - 1) * 2.0;
+        if (p.recenter) {
+          p.recenter.t += dt;
+          const rk = Math.min(1, p.recenter.t / p.recenter.dur);
+          const re = 1 - (1 - rk) * (1 - rk); // easeOutQuad 回中
+          p.group.position.x = p.recenter.fromX + (p.recenter.toX - p.recenter.fromX) * re;
+          p.group.position.z = p.recenter.fromZ + (p.recenter.toZ - p.recenter.fromZ) * re;
+          if (rk >= 1) p.recenter = null;
+        }
       }
     }
 
@@ -541,6 +603,26 @@ export class JumpJump3D {
     return (this.seq.blocks[ap.blockIdx]?.h ?? 0) / S;
   }
 
+  /** v4.9.62 机主令「动画僵硬优化」：落地动画三件套——①身体压扁冲击（弹簧回弹）
+   *  ②落点 → 块中心平滑回中（0.16s easeOut，替代旧版瞬移抽动）③身体不再硬重置。
+   * 蓄力越满落得越重（压得越扁），回弹带一点过冲——像真软体。 */
+  private landSquash(ap: Piece, blockIdx: number, ySnap?: number): void {
+    const b = this.seq.blocks[Math.max(0, Math.min(blockIdx, this.seq.blocks.length - 1))];
+    if (!b) return;
+    if (typeof ySnap === 'number') ap.group.position.y = ySnap;
+    ap.group.rotation.set(0, 0, 0);
+    ap.recenter = {
+      t: 0, dur: 0.16,
+      fromX: ap.group.position.x, fromZ: ap.group.position.z,
+      toX: b.u / S, toZ: b.v / S,
+    };
+    // 压扁强度随蓄力满度（起跳拉伸量映射）：满蓄力落得更重
+    const squash = 0.34 + Math.min(0.18, Math.max(0, 1.35 - ap.deform.sy) * 0.4);
+    ap.deform.sy = 1 - squash;
+    ap.deform.vy = -1.2;
+    this.cb.sfx('land'); // v4.9.62 落地闷响
+  }
+
   private settle(ap: Piece): void {
     const g = ap.group;
     const cur = this.seq.blocks[ap.blockIdx];
@@ -565,9 +647,6 @@ export class JumpJump3D {
     this.phase = 'idle';
     this.xSpeed = 0;
     this.ySpeed = 0;
-    g.rotation.set(0, 0, 0);
-    ap.body.scale.y = 1;
-    ap.head.position.y = 0;
 
     if (dNext < shouldNext) {
       if (dNext < hitNext) {
@@ -584,7 +663,8 @@ export class JumpJump3D {
           this.turnLockAt = performance.now();
           this.awaitBlock = ap.blockIdx;
         }
-        this.placePieceOn(ap, ap.blockIdx);
+        // v4.9.62 落地：压扁回弹 + 平滑回中（不再瞬移重置）
+        this.landSquash(ap, ap.blockIdx, next.h / S);
         this.trimMeshes();
         this.ensureMeshesFor(ap.blockIdx + 2);
         this.retargetCamera();
@@ -603,9 +683,7 @@ export class JumpJump3D {
     } else if (dCur < shouldCur) {
       if (dCur < hitCur) {
         // ---- 落回当前块：安全，位置保留可再跳（经典版 result === -1 分支） ----
-        g.position.y = cur.h / S;
-        ap.head.position.y = 0;
-        ap.body.scale.y = 1;
+        this.landSquash(ap, ap.blockIdx, cur.h / S);
       } else {
         // ---- 踩到当前块边沿 ----
         this.beginFallEdge(ap, cur, pos < curPos ? -1 : 1);
@@ -619,6 +697,8 @@ export class JumpJump3D {
   private beginFallEdge(ap: Piece, block: { u: number; v: number; w: number; h: number }, forward: number): void {
     this.phase = 'falling';
     this.fall.spinning = true;
+    this.fallDrop = 0.1; // v4.9.62 跌落从慢到快（重力加速）
+    ap.group.rotation.set(0, 0, 0); // v4.9.62 清掉飞行前倾角，从直立开始翻倒
     if (this.jumpAxis === 'u') {
       this.fall.rotAxis = 'z';
       this.fall.rotSign = forward < 0 ? 1 : -1; // -x 前方翻倒 → 绕 z 正转
@@ -638,6 +718,8 @@ export class JumpJump3D {
     this.fall.rotAxis = 'z';
     this.fall.rotSign = 0;
     this.fall.yEnd = -7;
+    this.fallDrop = 0.1; // v4.9.62 跌落从慢到快（重力加速）
+    ap.group.rotation.set(0, 0, 0); // v4.9.62 清掉飞行前倾角
     void ap;
   }
 
@@ -665,6 +747,7 @@ export class JumpJump3D {
     const piece: Piece = {
       id: p.id, name: p.name || '', blockIdx: Math.max(0, p.blockIdx), dead: p.dead, score: p.score ?? 0, combo: 0,
       color, group, body, head, label: sprite, labelTex: tex, anim: null,
+      deform: { sy: 1, vy: 0 }, recenter: null, // v4.9.62 形体弹簧 + 落地回中
     };
     this.pieces.set(p.id, piece);
     this.placePieceOn(piece, piece.blockIdx);

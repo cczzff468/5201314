@@ -24,6 +24,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ChevronLeft, Crown, Plus, Bot, Trophy, Users, Play, LogOut, RefreshCw, Loader2, Swords, Sparkles,
+  History, BarChart3, Settings as SettingsIcon, X,
 } from 'lucide-react';
 import { IOSNavBar, IOSScreen } from '@/components/ios/IOSNavBar';
 import { AvatarImg } from '@/components/apps/online/bubbles';
@@ -70,6 +71,7 @@ function ensureAudio(): AudioContext | null {
   }
 }
 function tone(freqs: number[], dur = 0.16, gain = 0.05, type: OscillatorType = 'sine', gap = 0.085): void {
+  if (!jjSoundEnabled()) return; // v4.9.62 设置 › 音效关闭
   const ctx = ensureAudio();
   if (!ctx) return;
   const t0 = ctx.currentTime;
@@ -92,6 +94,42 @@ const SND_PERFECT = (): void => tone([1318, 1568], 0.15, 0.05);
 const SND_SPECIAL = (): void => tone([784, 1046, 1318], 0.22, 0.05);
 const SND_JUMP = (): void => tone([320, 420], 0.06, 0.02, 'triangle', 0.03);
 const SND_DEAD = (): void => tone([196, 131, 87], 0.36, 0.07, 'triangle', 0.1);
+const SND_LAND = (): void => tone([240, 180], 0.09, 0.03, 'sine', 0.04);
+
+// ---------------- v4.9.62 音效开关（localStorage 'jj-sound' 默认开；模块级缓存） ----------------
+let jjSoundCache: boolean | null = null;
+function jjSoundEnabled(): boolean {
+  if (jjSoundCache == null) {
+    try { jjSoundCache = window.localStorage.getItem('jj-sound') !== '0'; } catch { jjSoundCache = true; }
+  }
+  return jjSoundCache;
+}
+function setJjSound(on: boolean): void {
+  try { window.localStorage.setItem('jj-sound', on ? '1' : '0'); } catch { /* 忽略 */ }
+  jjSoundCache = on;
+}
+
+// ---------------- v4.9.62 战绩/排行榜数据形状（服务端 jjHistoryFor / jjLeaderboardFor） ----------------
+interface JjHistoryLite {
+  roomId: string;
+  roomNo: string;
+  at: string;
+  myScore: number;
+  myRank: number;
+  playerCount: number;
+  interrupted: boolean;
+  members: Array<{ name: string; avatar: string; score: number; isMe: boolean; kind: string }>;
+}
+interface JjLeaderLite {
+  userId: string;
+  name: string;
+  avatar: string;
+  games: number;
+  wins: number;
+  best: number;
+  score: number;
+  isMe: boolean;
+}
 
 // ---------------- 联系人解析（头像/名字跟随全局 + 备注优先——v4.9.60 机主令） ----------------
 function useRosterChars(): ContactRecord[] {
@@ -116,6 +154,8 @@ export default function JumpJumpApp() {
   const [busy, setBusy] = useState(false);
   const [toastMsg, setToastMsg] = useState('');
   const [matchState, setMatchState] = useState<{ open: boolean; players: number; at: number } | null>(null);
+  // v4.9.62 机主令「跳一跳添加战绩和排行榜」：首页悬浮胶囊底栏入口面板
+  const [panel, setPanel] = useState<'none' | 'stats' | 'rank' | 'settings'>('none');
   // v4.9.60 根修（对齐斗地主 v4.9.57 同款）：退出已结束房间后，服务端 ended 房的
   // SSE 回声会把 gameRoom 塞回来，screen 还在 home 时旧逻辑会自动跳回对局界面。
   // 退出瞬间给房间打「退出中」标：同房间一律不渲染/不自动进房；换新房间自动解标。
@@ -222,8 +262,12 @@ export default function JumpJumpApp() {
           onCreate={createRoom}
           onSolo={() => setScreen('solo')}
           onMatch={matchStranger}
+          onPanel={(p) => setPanel(p)}
         />
       )}
+      {screen === 'home' && panel === 'stats' && <JjStatsPanel onClose={() => setPanel('none')} onToast={toast} />}
+      {screen === 'home' && panel === 'rank' && <JjRankPanel onClose={() => setPanel('none')} onToast={toast} />}
+      {screen === 'home' && panel === 'settings' && <JjSettingsPanel onClose={() => setPanel('none')} />}
       {screen === 'solo' && <SoloGame onExit={() => setScreen('home')} onBest={setBest} />}
       {inRoomLobby && <RoomLobby room={kindRoom} onToast={toast} onLeave={() => setScreen('home')} setSheet={setSheet} markExited={(id) => setExitRoomId(id)} />}
       {inRoomPlaying && <RoomGame room={kindRoom} onExit={() => setScreen('home')} onToast={toast} markExited={(id) => setExitRoomId(id)} />}
@@ -245,9 +289,10 @@ export default function JumpJumpApp() {
 }
 
 // ---------------- 首页（v4.9.60 蓝灰白玻璃 + 胶囊小徽） ----------------
-function HomeScreen({ best, busy, authed, onCreate, onSolo, onMatch }: {
+function HomeScreen({ best, busy, authed, onCreate, onSolo, onMatch, onPanel }: {
   best: number; busy: boolean; authed: boolean;
   onCreate: () => void; onSolo: () => void; onMatch: () => void;
+  onPanel: (p: 'stats' | 'rank' | 'settings') => void;
 }) {
   const backHome = useCallback((): void => { useUI.getState().closeApp(); }, []);
   return (
@@ -320,7 +365,7 @@ function HomeScreen({ best, busy, authed, onCreate, onSolo, onMatch }: {
         </div>
       </div>
 
-      <div className="thin-scrollbar relative flex-1 overflow-y-auto px-5 pb-8 pt-4">
+      <div className="thin-scrollbar relative flex-1 overflow-y-auto px-5 pb-24 pt-4">
         {/* 主入口：单人（蓝渐变大按钮） */}
         <button
           type="button"
@@ -371,6 +416,23 @@ function HomeScreen({ best, busy, authed, onCreate, onSolo, onMatch }: {
           {busy ? <Loader2 className="h-5 w-5 animate-spin text-[#1d5f9e]" /> : <ChevronLeft className={`h-5 w-5 rotate-180 ${INK_SOFT}`} />}
         </button>
       </div>
+
+      {/* v4.9.62 机主令「跳一跳添加战绩和排行榜」：悬浮胶囊底栏（对齐斗地主首页口径） */}
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex justify-center px-5 pb-[max(14px,env(safe-area-inset-bottom))]">
+        <div className="pointer-events-auto flex items-center gap-1 rounded-full border border-white/70 bg-white/60 p-1.5 shadow-[0_10px_30px_rgba(28,58,92,0.28)] backdrop-blur-xl">
+          <button type="button" onClick={() => onPanel('stats')} aria-label="我的战绩" className="flex items-center gap-1.5 rounded-full px-3.5 py-2 text-[12px] font-bold text-[#1c3a5c] transition-colors active:bg-[#1c3a5c]/8">
+            <History className="h-[17px] w-[17px]" /> 战绩
+          </button>
+          <span className="mx-0.5 h-4 w-px bg-[#1c3a5c]/12" />
+          <button type="button" onClick={() => onPanel('rank')} aria-label="排行榜" className="flex items-center gap-1.5 rounded-full px-3.5 py-2 text-[12px] font-bold text-[#1c3a5c] transition-colors active:bg-[#1c3a5c]/8">
+            <BarChart3 className="h-[17px] w-[17px]" /> 排行榜
+          </button>
+          <span className="mx-0.5 h-4 w-px bg-[#1c3a5c]/12" />
+          <button type="button" onClick={() => onPanel('settings')} aria-label="设置" className="flex items-center gap-1.5 rounded-full px-3.5 py-2 text-[12px] font-bold text-[#1c3a5c] transition-colors active:bg-[#1c3a5c]/8">
+            <SettingsIcon className="h-[17px] w-[17px]" /> 设置
+          </button>
+        </div>
+      </div>
     </div>
   );
 }
@@ -387,8 +449,8 @@ function RoomLobby({ room, onToast, onLeave, setSheet, markExited }: {
   const [busy, setBusy] = useState(false);
   const roomNo = room.id.slice(-6).toUpperCase();
 
-  /** v4.9.60 机主令「头像 AI 头像联机头像还有名字都跟随全局」 */
-  const resolveMember = useCallback((m: GameMemberView): { name: string; avatar?: string } => {
+  /** v4.9.60 机主令「头像 AI 头像联机头像还有名字都跟随全局」；v4.9.62 AI 路人纯色头像 */
+  const resolveMember = useCallback((m: GameMemberView): { name: string; avatar?: string; noText?: boolean } => {
     if (m.isMe) {
       return {
         name: platformName(meProfile, 'wx') || meProfile?.nickname || m.name || '我',
@@ -397,7 +459,8 @@ function RoomLobby({ room, onToast, onLeave, setSheet, markExited }: {
     }
     if (m.kind === 'ai') {
       const c = m.localCharId ? chars.find((x) => x.id === m.localCharId) : undefined;
-      return { name: c ? displayNameOf(c) : m.name, avatar: (c?.avatar ?? '') || undefined };
+      // v4.9.62 机主令「匹配 AI 的头像改纯色、不显示文字」：无联系人档案的 AI（匹配补位的路人）纯色块无字母
+      return { name: c ? displayNameOf(c) : m.name, avatar: (c?.avatar ?? '') || undefined, noText: !c };
     }
     const f = m.userId ? friends.find((x) => x.userId === m.userId) : undefined;
     if (f) return { name: onlineDisplayName(f, 'wx'), avatar: platformAvatar(f, 'wx') || m.avatar || undefined };
@@ -459,7 +522,7 @@ function RoomLobby({ room, onToast, onLeave, setSheet, markExited }: {
               return (
                 <div key={m.id} className="flex w-[92px] flex-col items-center gap-1.5">
                   <span className="rounded-full shadow-[0_3px_12px_rgba(24,36,54,0.18)]">
-                    <AvatarImg src={r.avatar} name={r.name} size={62} shape="circle" />
+                    <AvatarImg src={r.avatar} name={r.name} size={62} shape="circle" noText={r.noText} />
                   </span>
                   <span className="flex max-w-full items-center gap-1">
                     <span className="max-w-[62px] truncate text-[12px] font-bold text-[#1c3a5c]">{r.name}</span>
@@ -625,7 +688,7 @@ function InviteSheet({ room, onClose, onToast }: {
             onClick={() => void addAi(c)}
             className="flex w-full items-center gap-3 rounded-xl px-2 py-3 text-left active:bg-[#eef3f8] disabled:opacity-50"
           >
-            <AvatarImg src={c.avatar ?? undefined} name={displayNameOf(c)} size={42} shape="circle" />
+            <AvatarImg src={c.avatar ?? undefined} name={displayNameOf(c)} size={42} shape="circle" noText={!c.avatar} />
             <div className="min-w-0 flex-1">
               <div className={`truncate text-[15px] font-medium ${INK}`}>{displayNameOf(c)}</div>
               <div className={`truncate text-[11px] ${INK_FAINT}`}>{c.persona?.slice(0, 30) ?? ''}</div>
@@ -674,6 +737,7 @@ function GameCanvas({
           if (name === 'jump') { SND_JUMP(); setStarted(true); }
           else if (name === 'perfect') SND_PERFECT();
           else if (name === 'special') SND_SPECIAL();
+          else if (name === 'land') SND_LAND();
           else SND_DEAD();
         },
       }, { players, activeId, localId, serverTurn: serverTurn === true });
@@ -850,7 +914,8 @@ function RoomGame({ room, onExit, onToast, markExited }: { room: GameRoomView; o
     }
     if (m.kind === 'ai') {
       const c = m.localCharId ? chars.find((x) => x.id === m.localCharId) : undefined;
-      return { name: c ? displayNameOf(c) : m.name, avatar: (c?.avatar ?? '') || undefined };
+      // v4.9.62 机主令「匹配 AI 的头像改纯色、不显示文字」：无联系人档案的 AI（匹配补位的路人）纯色块无字母
+      return { name: c ? displayNameOf(c) : m.name, avatar: (c?.avatar ?? '') || undefined, noText: !c };
     }
     const f = m.userId ? friends.find((x) => x.userId === m.userId) : undefined;
     if (f) return { name: onlineDisplayName(f, 'wx'), avatar: platformAvatar(f, 'wx') || m.avatar || undefined };
@@ -1074,7 +1139,7 @@ function RoomGame({ room, onExit, onToast, markExited }: { room: GameRoomView; o
                 return (
                   <div key={m.id} className={`flex items-center gap-3 rounded-xl px-3 py-2.5 ${m.isMe ? 'bg-[#2f6bdf]/10 ring-1 ring-[#2f6bdf]/30' : 'bg-[#1c3a5c]/5'}`}>
                     <div className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[12px] font-bold ${i === 0 ? 'bg-gradient-to-b from-[#ffd88f] to-[#f2a65a] text-[#5b2e14]' : 'bg-[#1c3a5c]/10 text-[#3f5a74]'}`}>{i + 1}</div>
-                    <AvatarImg src={r.avatar} name={r.name} size={32} shape="circle" />
+                    <AvatarImg src={r.avatar} name={r.name} size={32} shape="circle" noText={r.noText} />
                     <div className={`min-w-0 flex-1 truncate text-[14px] font-medium ${INK}`}>
                       {r.name}{m.kind === 'ai' && <span className="ml-1 text-[10px] text-[#2f6bdf]">AI</span>}
                     </div>
@@ -1099,5 +1164,181 @@ function RoomGame({ room, onExit, onToast, markExited }: { room: GameRoomView; o
         </div>
       )}
     </div>
+  );
+}
+
+// ---------------- v4.9.62 机主令「跳一跳添加战绩和排行榜」：面板三件套 ----------------
+/** 面板通用壳：蓝灰白渐变底 + pt-[54px] 避状态栏 + 标题/关闭（对齐斗地主 DdzPanelShell） */
+function JjPanelShell({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+  return (
+    <div className="absolute inset-0 z-40 flex flex-col pt-[54px]" style={{ animation: 'jjPanelIn .18s ease-out both', background: SKY_BG }}>
+      <style>{'@keyframes jjPanelIn { from { opacity: 0; transform: translateY(10px); } }'}</style>
+      <div className="relative flex h-[52px] shrink-0 items-center justify-between px-4">
+        <span className={`text-[17px] font-black ${INK}`}>{title}</span>
+        <button
+          type="button"
+          aria-label="关闭"
+          onClick={onClose}
+          className={`flex h-8 w-8 items-center justify-center rounded-full text-[#3f5a74] active:scale-95 ${GLASS}`}
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+      <div className="thin-scrollbar min-h-0 flex-1 overflow-y-auto px-4 pb-[max(20px,env(safe-area-inset-bottom))]">{children}</div>
+    </div>
+  );
+}
+
+/** 我的战绩：最近 20 局联机对局（名次 / 得分 / 同局玩家） */
+function JjStatsPanel({ onClose, onToast }: { onClose: () => void; onToast: (m: string) => void }) {
+  const me = useOnline((s) => s.me);
+  const [items, setItems] = useState<JjHistoryLite[] | null>(null);
+  const [loading, setLoading] = useState(true);
+  useEffect(() => {
+    if (!me) { setLoading(false); setItems([]); return; }
+    let alive = true;
+    setLoading(true);
+    onlineApi.gameJjHistory()
+      .then((r) => { if (alive) setItems((r.history ?? []) as unknown as JjHistoryLite[]); })
+      .catch((e) => { if (alive) { onToast((e as Error).message); setItems([]); } })
+      .finally(() => { if (alive) setLoading(false); });
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  return (
+    <JjPanelShell title="我的战绩" onClose={onClose}>
+      {loading && (
+        <div className={`flex items-center justify-center gap-2 py-16 text-[13px] font-medium ${INK_FAINT}`}>
+          <Loader2 className="h-4 w-4 animate-spin" /> 加载中…
+        </div>
+      )}
+      {!loading && !me && (
+        <div className={`mx-auto mt-6 rounded-2xl px-4 py-8 text-center text-[13px] font-medium ${INK_SOFT} ${GLASS}`}>
+          先登录联机账号，就能记录战绩啦
+        </div>
+      )}
+      {!loading && me && items && items.length === 0 && (
+        <div className={`mx-auto mt-6 rounded-2xl px-4 py-8 text-center text-[13px] font-medium ${INK_SOFT} ${GLASS}`}>
+          还没有打完的联机对局 · 单人模式刷新最高分也可以哦
+        </div>
+      )}
+      {!loading && items && items.map((h) => {
+        const d = new Date(h.at);
+        const time = `${d.getMonth() + 1}月${d.getDate()}日 ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+        const wonFirst = h.myRank === 1;
+        return (
+          <div key={h.roomId} className={`mb-2.5 rounded-2xl p-3 ${GLASS} ${GLASS_SHADOW}`}>
+            <div className="flex items-center justify-between">
+              <span className="flex items-center gap-1.5">
+                <span className={`rounded-full px-2 py-[2px] text-[10.5px] font-black ${h.interrupted ? 'bg-[#1c3a5c]/10 text-[#3f5a74]' : wonFirst ? 'bg-gradient-to-b from-[#ffd88f] to-[#f2a65a] text-[#5b2e14]' : 'bg-[#e8f0f8] text-[#2f6bdf]'}`}>
+                  {h.interrupted ? '中断' : wonFirst ? '冠军' : `第${h.myRank}名`}
+                </span>
+                <span className={`text-[11px] font-medium ${INK_FAINT}`}>{h.playerCount} 人局 · {time}</span>
+              </span>
+              <span className={`text-[16px] font-black tabular-nums ${INK}`}>{h.myScore}<span className="ml-0.5 text-[10px] font-bold">分</span></span>
+            </div>
+            <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1">
+              {h.members.map((m, i) => (
+                <span key={`${h.roomId}-${i}`} className={`flex items-center gap-1 rounded-full px-1.5 py-[2px] text-[11px] font-semibold ${m.isMe ? 'bg-[#2f6bdf]/10 text-[#2f6bdf]' : INK_SOFT}`}>
+                  <AvatarImg src={m.avatar || undefined} name={m.name} size={16} shape="circle" noText={m.kind === 'ai'} />
+                  {m.name}{m.kind === 'ai' ? '·AI' : ''}
+                  <span className="tabular-nums">{m.score}</span>
+                </span>
+              ))}
+            </div>
+          </div>
+        );
+      })}
+    </JjPanelShell>
+  );
+}
+
+/** 排行榜：联机好友（冠军次数 / 单局最高 / 总分排名） */
+function JjRankPanel({ onClose, onToast }: { onClose: () => void; onToast: (m: string) => void }) {
+  const me = useOnline((s) => s.me);
+  const [rows, setRows] = useState<JjLeaderLite[] | null>(null);
+  const [loading, setLoading] = useState(true);
+  useEffect(() => {
+    if (!me) { setLoading(false); setRows([]); return; }
+    let alive = true;
+    setLoading(true);
+    onlineApi.gameJjLeaderboard()
+      .then((r) => { if (alive) setRows((r.leaderboard ?? []) as unknown as JjLeaderLite[]); })
+      .catch((e) => { if (alive) { onToast((e as Error).message); setRows([]); } })
+      .finally(() => { if (alive) setLoading(false); });
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const medal = (i: number): string => i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : '';
+  return (
+    <JjPanelShell title="好友排行榜" onClose={onClose}>
+      <div className={`mb-2.5 text-center text-[11px] font-medium ${INK_FAINT}`}>联机好友 · 按冠军次数与单局最高排名</div>
+      {loading && (
+        <div className={`flex items-center justify-center gap-2 py-16 text-[13px] font-medium ${INK_FAINT}`}>
+          <Loader2 className="h-4 w-4 animate-spin" /> 加载中…
+        </div>
+      )}
+      {!loading && !me && (
+        <div className={`mx-auto mt-6 rounded-2xl px-4 py-8 text-center text-[13px] font-medium ${INK_SOFT} ${GLASS}`}>
+          先登录联机账号，就能和好友比拼啦
+        </div>
+      )}
+      {!loading && me && rows && rows.length === 0 && (
+        <div className={`mx-auto mt-6 rounded-2xl px-4 py-8 text-center text-[13px] font-medium ${INK_SOFT} ${GLASS}`}>
+          还没有好友一起玩过 · 去邀请好友开一局
+        </div>
+      )}
+      {!loading && rows && rows.map((r, i) => (
+        <div
+          key={r.userId}
+          className={`mb-2 flex items-center gap-2.5 rounded-2xl p-2.5 ${r.isMe ? `ring-1 ring-[#2f6bdf]/40 ${GLASS}` : GLASS}`}
+        >
+          <span className="w-7 shrink-0 text-center text-[15px] font-black tabular-nums text-[#3f5a74]">{medal(i) || i + 1}</span>
+          <AvatarImg src={r.avatar || undefined} name={r.name} size={36} shape="circle" />
+          <span className="min-w-0 flex-1">
+            <span className="flex items-center gap-1">
+              <span className={`max-w-[110px] truncate text-[14px] font-bold ${INK}`}>{r.name}</span>
+              {r.isMe && <span className="rounded-full bg-[#2f6bdf] px-1.5 py-[1px] text-[9px] font-black text-white">我</span>}
+            </span>
+            <span className={`mt-0.5 block text-[10.5px] font-medium ${INK_FAINT}`}>{r.games} 局 · 冠军 {r.wins} · 最高 {r.best}</span>
+          </span>
+          <span className={`shrink-0 text-[14px] font-black tabular-nums ${INK}`}>{r.score}<span className="ml-0.5 text-[9px] font-bold">总分</span></span>
+        </div>
+      ))}
+    </JjPanelShell>
+  );
+}
+
+/** 设置：音效开关 + 玩法说明（音效 localStorage 'jj-sound' 持久） */
+function JjSettingsPanel({ onClose }: { onClose: () => void }) {
+  const [sound, setSound] = useState(true);
+  useEffect(() => { setSound(jjSoundEnabled()); }, []);
+  return (
+    <JjPanelShell title="跳一跳设置" onClose={onClose}>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={sound}
+        aria-label="游戏音效"
+        onClick={() => { const v = !sound; setSound(v); setJjSound(v); if (v) SND_PERFECT(); }}
+        className={`flex w-full items-center gap-3 rounded-2xl p-3.5 text-left active:scale-[0.98] ${GLASS} ${GLASS_SHADOW}`}
+      >
+        <span className="min-w-0 flex-1">
+          <span className={`block text-[15px] font-bold ${INK}`}>游戏音效</span>
+          <span className={`mt-0.5 block text-[11.5px] font-medium ${INK_FAINT}`}>起跳 / 落地加分 / 出局等提示音</span>
+        </span>
+        <span className={`flex h-[26px] w-[44px] shrink-0 items-center rounded-full p-[3px] transition-colors ${sound ? 'bg-[#2f6bdf]' : 'bg-[#1c3a5c]/20'}`}>
+          <span className={`h-[20px] w-[20px] rounded-full bg-white shadow transition-transform ${sound ? 'translate-x-[18px]' : ''}`} />
+        </span>
+      </button>
+      <div className={`mt-4 rounded-2xl p-4 ${GLASS} ${GLASS_SHADOW}`}>
+        <div className={`text-[13.5px] font-bold ${INK}`}>玩法说明</div>
+        <p className={`mt-1.5 text-[12px] leading-relaxed ${INK_SOFT}`}>
+          长按蓄力、松手起跳；蓄得越满跳得越远。落点越接近方块中心越容易触发完美连击（+2/4/6/8…）；
+          踩中特殊方块额外加分（井盖 +5 · 魔方 +10 · 便利店 +15 · 音乐盒 +30）。多人房间轮流跳，
+          一人跳完一格换下家，全员出局按分数排名。
+        </p>
+      </div>
+    </JjPanelShell>
   );
 }

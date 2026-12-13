@@ -321,6 +321,127 @@ export async function ddzLeaderboardFor(userId: string): Promise<DdzLeaderRow[]>
   return out;
 }
 
+// ---------------- v4.9.62 跳一跳战绩 / 好友排行榜（镜像斗地接口径） ----------------
+
+export interface JjHistoryItem {
+  roomId: string;
+  roomNo: string;
+  at: string;
+  /** 我的本局得分（我本人或我代跑 AI 的座位） */
+  myScore: number;
+  /** 我的名次（1 = 本局第一） */
+  myRank: number;
+  /** 同局人数 */
+  playerCount: number;
+  /** 有正规结算 = false；散场/清扫落 ended = true（不计入胜率统计） */
+  interrupted: boolean;
+  members: Array<{ name: string; avatar: string; score: number; isMe: boolean; kind: string }>;
+}
+
+/** 我的跳一跳战绩（最近 limit 局已结束房间） */
+export async function jjHistoryFor(userId: string, limit = 20): Promise<JjHistoryItem[]> {
+  const mine = await db.gameMember.findMany({
+    where: { OR: [{ kind: 'user', userId }, { kind: 'ai', ownerUserId: userId }] },
+    orderBy: { joinedAt: 'desc' },
+    select: { roomId: true },
+    take: 80,
+  });
+  const roomIds = [...new Set(mine.map((m) => m.roomId))];
+  if (roomIds.length === 0) return [];
+  const rooms = await db.gameRoom.findMany({
+    where: { id: { in: roomIds }, kind: 'jumpjump', status: 'ended' },
+    orderBy: { updatedAt: 'desc' },
+    take: limit,
+  });
+  const out: JjHistoryItem[] = [];
+  for (const room of rooms) {
+    const members = (await db.gameMember.findMany({ where: { roomId: room.id }, orderBy: { seat: 'asc' } })) as GameMemberRow[];
+    if (members.length === 0) continue;
+    const result = safeParse<{ ranking?: Array<{ memberId: string; name: string; score: number; rank: number }> } | null>(room.resultJson, null);
+    const interrupted = !result?.ranking || result.ranking.length === 0;
+    const myRow = members.find((m) => (m.kind === 'user' && m.userId === userId) || (m.kind === 'ai' && m.ownerUserId === userId));
+    const myScore = myRow?.score ?? 0;
+    // 名次：结算排名表里找我的座位；没进榜（中断）按分数现场排
+    const rankOf = (m: GameMemberRow): number => {
+      const r = result?.ranking?.find((x) => x.memberId === m.id);
+      if (r) return r.rank;
+      return [...members].sort((a, b) => b.score - a.score).findIndex((x) => x.id === m.id) + 1;
+    };
+    out.push({
+      roomId: room.id,
+      roomNo: room.id.slice(-6).toUpperCase(),
+      at: room.updatedAt.toISOString(),
+      myScore,
+      myRank: myRow ? rankOf(myRow) : members.length,
+      playerCount: members.length,
+      interrupted,
+      members: members.map((m) => ({
+        name: m.name, avatar: m.avatar, score: m.score,
+        isMe: (m.kind === 'user' && m.userId === userId) || (m.kind === 'ai' && m.ownerUserId === userId),
+        kind: m.kind,
+      })),
+    });
+  }
+  return out;
+}
+
+export interface JjLeaderRow {
+  userId: string;
+  name: string;
+  avatar: string;
+  games: number;
+  wins: number;
+  /** 单局最高分 */
+  best: number;
+  score: number;
+  isMe: boolean;
+}
+
+/** 联机好友跳一跳排行榜（我 + 好友：胜场=拿第一名次数 → 单局最高 → 总分） */
+export async function jjLeaderboardFor(userId: string): Promise<JjLeaderRow[]> {
+  const ships = await db.friendship.findMany({ where: { OR: [{ userA: userId }, { userB: userId }] }, select: { userA: true, userB: true } });
+  const peers = [...new Set(ships.flatMap((s) => [s.userA, s.userB]).filter((x) => x !== userId))];
+  const candidates = [userId, ...peers];
+  const endedRooms = await db.gameRoom.findMany({
+    where: { kind: 'jumpjump', status: 'ended' },
+    orderBy: { updatedAt: 'desc' },
+    select: { id: true },
+    take: 300,
+  });
+  const rows = endedRooms.length > 0
+    ? await db.gameMember.findMany({ where: { roomId: { in: endedRooms.map((r) => r.id) }, kind: 'user', userId: { in: candidates } } }) as GameMemberRow[]
+    : [];
+  // 每局第一名判定：房间成员里最高分本人（并列算赢）
+  const byRoom = new Map<string, GameMemberRow[]>();
+  for (const r of rows) {
+    const list = byRoom.get(r.roomId) ?? [];
+    list.push(r);
+    byRoom.set(r.roomId, list);
+  }
+  const agg = new Map<string, { games: number; wins: number; best: number; score: number }>();
+  for (const [roomId, list] of byRoom) {
+    const top = Math.max(...list.map((m) => m.score));
+    for (const m of list) {
+      const cur = agg.get(m.userId) ?? { games: 0, wins: 0, best: 0, score: 0 };
+      cur.games += 1;
+      if (m.score === top && m.score > 0) cur.wins += 1;
+      cur.best = Math.max(cur.best, m.score);
+      cur.score += m.score;
+      agg.set(m.userId, cur);
+    }
+    void roomId;
+  }
+  const profiles = await db.onlineProfile.findMany({ where: { userId: { in: candidates } } });
+  const profileOf = new Map(profiles.map((p) => [p.userId, p]));
+  const out: JjLeaderRow[] = candidates.map((uid) => {
+    const p = profileOf.get(uid);
+    const a = agg.get(uid) ?? { games: 0, wins: 0, best: 0, score: 0 };
+    return { userId: uid, name: p?.nickname || uid.slice(-6), avatar: p?.avatar ?? '', ...a, isMe: uid === userId };
+  });
+  out.sort((a, b) => b.wins - a.wins || b.best - a.best || b.score - a.score || b.games - a.games || (a.isMe ? -1 : 1));
+  return out;
+}
+
 // ---------------- 匹配队列（内存；人不够自动补 AI 路人） ----------------
 
 export const MATCH_TIMEOUT_MS = 15_000;
@@ -361,6 +482,17 @@ export const STRANGER_POOL: Array<{ name: string; persona: string; expressStyle:
   { name: '浮生', persona: '图书馆管理员，安静但暗藏胜负欲', expressStyle: '文绉绉偶尔冒成语' },
 ];
 
+/** v4.9.62 机主令「匹配AI的头像变成纯色，上面不要显示字」：AI 路人给一枚纯色圆头像
+ *  （SVG data URI，无任何文字）；颜色按名字哈希稳定固定，不闪烁。 */
+const STRANGER_AVATAR_COLORS = ['#0e7490', '#c9564f', '#0f8a3d', '#b45309', '#7c3aed', '#be185d', '#0b6bcb', '#4d7c0f'];
+export function strangerAvatarFor(name: string): string {
+  let h = 0;
+  for (const ch of name || '?') h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  const color = STRANGER_AVATAR_COLORS[h % STRANGER_AVATAR_COLORS.length];
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96"><rect width="96" height="96" rx="48" fill="${color}"/></svg>`;
+  return `data:image/svg+xml,${encodeURIComponent(svg)}`;
+}
+
 export function strangerAiMember(presentUsers: string[], usedNames: Set<string>): Record<string, unknown> {
   const pool = STRANGER_POOL.filter((p) => !usedNames.has(p.name));
   const pick = (pool.length > 0 ? pool : STRANGER_POOL)[Math.floor(Math.random() * Math.max(1, pool.length))] ?? STRANGER_POOL[0];
@@ -368,7 +500,7 @@ export function strangerAiMember(presentUsers: string[], usedNames: Set<string>)
   return {
     kind: 'ai',
     name: pick.name,
-    avatar: '',
+    avatar: strangerAvatarFor(pick.name),
     localCharId: null,
     snapshot: JSON.stringify({
       persona: pick.persona,
