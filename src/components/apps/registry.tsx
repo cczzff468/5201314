@@ -568,6 +568,9 @@ const APP_DEFS: AppDef[] = [
     image: '/icons/jumpjump.png',
     glyph: <Gamepad2 className={GLYPH_CLASS} strokeWidth={GLYPH_STROKE} />,
     component: JumpJumpApp,
+    // v4.9.59 竖屏化：渐变天空画布从物理屏顶 y=0 铺起（状态栏浮在天空上），
+    // 顶栏/HUD 自带 pt-[54px] 避让。与斗地主/拾光小屋同款口径。
+    fullBleedTop: true,
   },
   {
     id: 'ddz',

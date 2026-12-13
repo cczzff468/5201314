@@ -1,5 +1,12 @@
 /**
- * 跳一跳 3D 渲染 + 跳跃物理引擎（v4.9.58 删除重建）。
+ * 跳一跳 3D 渲染 + 跳跃物理引擎（v4.9.58 删除重建；v4.9.59 竖屏化 + 美化）。
+ *
+ * v4.9.59 机主令「跳一跳再美化一下，不用自动横向了，要竖向就好了」：
+ * - 竖屏化：视锥缩放自适应（calcFr）——窄竖屏自动拉远到横向恒可视 ~9.5 世界单位
+ *   （当前块→下一块满跨 ≈8.5 + 余量），块面约占屏宽 28%（微信原版竖屏观感）；
+ *   宽横屏（桌面）维持经典 80。构图微沉 camBias：竖屏天空留白在上、棋局居中偏下。
+ * - 美化：透明画布叠容器渐变天空；清淡糖果色方块（顶面提亮/侧影压暗三段面色）；
+ *   高空柔云三朵随相机漂；投影 2048 柔边。
  *
  * 移植自 GitHub 经典开源实现 xmoyKing/jump ——《低配版"跳一跳"，基于 Three.js》
  * （原作者 Jesse Luo / xmoyKing；即被广泛传抄的网页经典版跳一跳）核心玩法机：
@@ -18,8 +25,8 @@ import { scoreFor, SPECIAL_NAME, type JjSequence } from './jumpjump';
 
 /** u/v 引擎单位 → three 世界单位（方块 108u ≈ 2.7，对齐经典版 cubeWidth=3 一档） */
 const S = 40;
-/** 正交视锥缩放：屏幕像素 / 80 = 世界宽度（经典版同参） */
-const FR = 80;
+/** 视锥缩放上限（经典版横屏同参 80）；窄屏按 calcFr 自适应拉远 */
+const FR_MAX = 80;
 /** 棋子底半径（世界单位）：踩边判定用 */
 const JUMPER_HALF = 0.25;
 
@@ -40,8 +47,8 @@ export interface Jump3dCallbacks {
 
 type Phase = 'idle' | 'charging' | 'flying' | 'falling' | 'dead';
 
-/** 柔和原版向的方块色板（低饱和粉笔色） */
-const PASTEL = [0xd7dce0, 0xc7d8e2, 0xd9ccd8, 0xd5e0c6, 0xe6dcc3, 0xd4cdc4];
+/** 柔和糖果色板（v4.9.59 美化：粉笔灰 → 清淡奶油/蜜桃/薄荷…，顶面统一再提亮） */
+const PASTEL = [0xf4e0bd, 0xefd7e8, 0xd7ecdc, 0xe2e1f4, 0xf6dcd2, 0xd9e8f0];
 
 export class JumpJump3D {
   private container: HTMLElement;
@@ -57,6 +64,13 @@ export class JumpJump3D {
   private score = 0;
   private combo = 0;
   private phase: Phase = 'idle';
+
+  /** v4.9.59 竖屏自适应视锥缩放（窄屏拉远，宽屏经典 80）与构图微沉量 */
+  private fr = FR_MAX;
+  private camBias = 0;
+  /** v4.9.59 美化：高空柔云（跟随相机构图，随时间缓漂） */
+  private clouds: THREE.Group | null = null;
+  private cloudTex: THREE.CanvasTexture | null = null;
 
   private jumper = new THREE.Group();
   private jumperBody!: THREE.Mesh;
@@ -82,11 +96,12 @@ export class JumpJump3D {
     this.seq = seq;
     this.cb = cb;
 
-    this.renderer = new THREE.WebGLRenderer({ antialias: true });
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    this.renderer.setClearColor(0xf4f4f7);
+    this.renderer.setClearColor(0x000000, 0); // 透明画布：天空渐变由容器 CSS 提供（v4.9.59）
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap; // r186 已移除 PCFSoft（控制台警告）
+    this.renderer.shadowMap.radius = 3; // PCF 柔边（v4.9.59）
     this.renderer.domElement.style.position = 'absolute';
     this.renderer.domElement.style.inset = '0';
     this.renderer.domElement.style.width = '100%';
@@ -96,14 +111,16 @@ export class JumpJump3D {
 
     const w = Math.max(1, container.clientWidth);
     const h = Math.max(1, container.clientHeight);
-    this.camera = new THREE.OrthographicCamera(-w / FR, w / FR, h / FR, -h / FR, 0.1, 600);
+    this.fr = this.calcFr(w);
+    this.camBias = this.calcBias(h);
+    this.camera = new THREE.OrthographicCamera(-w / this.fr, w / this.fr, h / this.fr, -h / this.fr, 0.1, 600);
     this.renderer.setSize(w, h, false);
 
     // 灯光：环境 + 跟随投影的平行光（经典版结构）
     this.scene.add(new THREE.AmbientLight(0xffffff, 1.05));
     this.dirLight = new THREE.DirectionalLight(0xffffff, 1.85);
     this.dirLight.castShadow = true;
-    this.dirLight.shadow.mapSize.set(1024, 1024);
+    this.dirLight.shadow.mapSize.set(2048, 2048);
     const sc = this.dirLight.shadow.camera as THREE.OrthographicCamera;
     sc.left = -16; sc.right = 16; sc.top = 16; sc.bottom = -16; sc.near = 1; sc.far = 260;
     this.dirLight.shadow.bias = -0.0006;
@@ -114,6 +131,7 @@ export class JumpJump3D {
     for (let i = 0; i <= 2 && i < seq.blocks.length; i++) this.ensureMesh(i);
 
     this.createJumper();
+    this.createClouds();
     this.placeJumperOn(0);
 
     const b0 = seq.blocks[0];
@@ -122,7 +140,7 @@ export class JumpJump3D {
     this.camNext.copy(this.camTarget);
     this.applyCamera();
 
-    // 输入：画布长按/松手（transform 旋转下指针映射由浏览器处理）+ 桌面空格键
+    // 输入：画布长按/松手（竖屏直接命中，无需 transform 映射）+ 桌面空格键
     const el = this.renderer.domElement;
     el.addEventListener('pointerdown', this.onDown);
     el.addEventListener('pointerup', this.onUp);
@@ -158,7 +176,20 @@ export class JumpJump3D {
       else if (mat) mat.dispose();
     });
     this.renderer.dispose();
+    this.cloudTex?.dispose();
     el.remove();
+  }
+
+  // ---------------- 视锥自适应（v4.9.59 竖屏化） ----------------
+  /** 横向恒可视 ~9.5 世界单位（当前→下一块满跨 ≈8.5 + 余量）：窄竖屏（w≈390 → fr≈41）
+   *  块面约占屏宽 28%（微信原版竖屏观感）；宽横屏（桌面）维持经典 80。 */
+  private calcFr(w: number): number {
+    return Math.min(FR_MAX, Math.max(40, w / 9.5));
+  }
+
+  /** 构图微沉：竖屏视野高（≈20 单位）时棋局居中偏下、天空留白在上（上限 2.6） */
+  private calcBias(h: number): number {
+    return Math.min(2.6, (h / this.fr) * 0.082);
   }
 
   // ---------------- 输入 ----------------
@@ -241,6 +272,15 @@ export class JumpJump3D {
       this.applyCamera();
     }
     this.dirLight.target.position.copy(this.jumper.position);
+
+    // v4.9.59 美化：高空柔云缓漂（围绕相机构图中心横向游荡）
+    if (this.clouds) {
+      const secs = t / 1000;
+      this.clouds.children.forEach((c, i) => {
+        const base = (c.userData.baseX as number) ?? 0;
+        c.position.x = base + Math.sin(secs * 0.22 + i * 2.1) * 0.55;
+      });
+    }
 
     this.renderer.render(this.scene, this.camera);
     this.raf = requestAnimationFrame(this.loop);
@@ -383,9 +423,58 @@ export class JumpJump3D {
   }
 
   private applyCamera(): void {
-    this.camera.position.set(this.camTarget.x + 60, this.camTarget.y + 60, this.camTarget.z + 60);
-    this.camera.lookAt(this.camTarget);
+    const b = this.camBias; // v4.9.59 构图微沉：天空留白在上、棋局居中偏下（微信原版观感）
+    this.camera.position.set(this.camTarget.x + 60, this.camTarget.y + 60 + b, this.camTarget.z + 60);
+    this.camera.lookAt(this.camTarget.x, this.camTarget.y + b, this.camTarget.z);
     this.dirLight.position.set(this.camTarget.x + 50, 85, this.camTarget.z + 35);
+    if (this.clouds) this.clouds.position.set(this.camTarget.x, 0, this.camTarget.z);
+  }
+
+  // ---------------- v4.9.59 美化：高空柔云 ----------------
+  /** 程序化白云贴图（模糊圆簇，透明边） */
+  private makeCloudTexture(): THREE.CanvasTexture {
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 128;
+    const ctx = c.getContext('2d');
+    if (ctx) {
+      const blobs: Array<[number, number, number]> = [
+        [72, 72, 30], [108, 58, 38], [150, 74, 28], [96, 84, 22], [132, 86, 26],
+      ];
+      for (const [x, y, r] of blobs) {
+        const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+        g.addColorStop(0, 'rgba(255,255,255,0.95)');
+        g.addColorStop(1, 'rgba(255,255,255,0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    return new THREE.CanvasTexture(c);
+  }
+
+  /** 三朵柔云挂在相机构图中心上方，随缓漂动画轻微游荡（loop 里） */
+  private createClouds(): void {
+    this.cloudTex = this.makeCloudTexture();
+    const group = new THREE.Group();
+    // [localX, 世界高 y, localZ, 宽, 高]
+    const defs: Array<[number, number, number, number, number]> = [
+      [-6.5, 7.5, 2.5, 5.5, 2.2],
+      [5.5, 10.5, -3.5, 7.5, 2.9],
+      [1.0, 13.5, 4.0, 4.8, 1.9],
+    ];
+    defs.forEach(([x, y, z, sw, sh], i) => {
+      const spr = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: this.cloudTex!, transparent: true, opacity: 0.5 + i * 0.08, depthWrite: false,
+      }));
+      spr.scale.set(sw, sh, 1);
+      spr.position.set(x, y, z);
+      spr.userData.baseX = x;
+      group.add(spr);
+    });
+    this.clouds = group;
+    this.scene.add(group);
   }
 
   /** 生成/回收块窗口（保留当前块往后 2 块、往前 1 块） */
@@ -464,10 +553,18 @@ export class JumpJump3D {
       group.add(body);
       group.add(awning);
     } else {
-      // 普通块：柔和粉笔色
+      // 普通块（v4.9.59 美化：清淡糖果色 + 顶面提亮/侧影压暗三段面色）
+      const base = new THREE.Color(PASTEL[b.ci % PASTEL.length]);
+      const topC = base.clone().offsetHSL(0, 0.015, 0.10);
+      const sideC = base.clone().offsetHSL(0, 0, -0.045);
+      const botC = base.clone().offsetHSL(0, 0, -0.14);
+      const sideMat = new THREE.MeshLambertMaterial({ color: sideC });
+      const topMat = new THREE.MeshLambertMaterial({ color: topC });
+      const botMat = new THREE.MeshLambertMaterial({ color: botC });
+      // BoxGeometry 面序：[+x, -x, +y(顶), -y(底), +z, -z]
       const mesh = new THREE.Mesh(
         new THREE.BoxGeometry(w, h, w),
-        new THREE.MeshLambertMaterial({ color: PASTEL[b.ci % PASTEL.length] }),
+        [sideMat, sideMat, topMat, botMat, sideMat, sideMat],
       );
       mesh.position.y = h / 2;
       mesh.castShadow = true;
@@ -483,11 +580,14 @@ export class JumpJump3D {
     if (this.disposed) return;
     const w = Math.max(1, this.container.clientWidth);
     const h = Math.max(1, this.container.clientHeight);
-    this.camera.left = -w / FR;
-    this.camera.right = w / FR;
-    this.camera.top = h / FR;
-    this.camera.bottom = -h / FR;
+    this.fr = this.calcFr(w);
+    this.camBias = this.calcBias(h);
+    this.camera.left = -w / this.fr;
+    this.camera.right = w / this.fr;
+    this.camera.top = h / this.fr;
+    this.camera.bottom = -h / this.fr;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h, false);
+    this.applyCamera();
   }
 }
