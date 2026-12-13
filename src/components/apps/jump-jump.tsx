@@ -1,16 +1,18 @@
 'use client';
 
 /**
- * 跳一跳 App（v4.9.58 画布删除重建：GitHub 经典 Three.js 实现移植）。
- * 机主令「跳一跳删除重建一下，你去看看 github 有没有写好的，搬过来」：
- * - 画布引擎整体删除重建（旧自绘 2D 等轴测舍弃）→ 移植 GitHub 经典开源实现
- *   xmoyKing/jump《低配版“跳一跳”，基于 Three.js》（原作者 Jesse Luo / xmoyKing）：
- *   正交等距 3D + 棋子小人（锥台身+圆头）+ 长按蓄力压缩/松手抛物线 + 轴向踩边判定
- *   + 四向跌倒动画 + 相机缓动跟随（详见 src/lib/games/jumpjump3d.ts）；
- * - 关卡序列同步重制：严格左右交替的 L 形路线（微信原版观感，距离 1.6..2.45 倍边长）；
- * - 玩法口径不变：+1 / 完美中心连击 +2/4/6/8… / 特殊方块加分（音乐盒 +30、便利店
- *   +15、魔方 +10、井盖 +5）；单人挑战 / 多人房间（好友 + AI 同序列竞速）/ 匹配陌生人照旧；
- * - 赛后记忆写入 AI 记忆库照旧。
+ * 跳一跳 App（v4.9.58 画布删除重建；v4.9.59 竖屏化 + 美化）。
+ * 机主令「跳一跳再美化一下，不用自动横向了，要竖向就好了」：
+ * - 横屏旋转舞台（LandscapeStage）整体移除——单人/联机画布直接竖屏铺满，
+ *   顶栏返回/最高分/实时比分避开状态栏（pt-[54px]）；
+ * - 引擎同步竖屏自适应（jumpjump3d.ts calcFr：窄屏拉远、构图微沉）+ 美化：
+ *   透明画布叠渐变天空、糖果色三段面色方块、高空柔云、投影柔边；
+ * - HUD：当前分顶部居中（微信原版竖屏口径）；弹字/操作提示竖屏重排。
+ * 玩法口径不变：+1 / 完美中心连击 +2/4/6/8… / 特殊方块加分（音乐盒 +30、便利店
+ * +15、魔方 +10、井盖 +5）；单人挑战 / 多人房间（好友 + AI 同序列竞速）/ 匹配陌生人照旧；
+ * 赛后记忆写入 AI 记忆库照旧。
+ * 引擎血统：GitHub 经典开源 xmoyKing/jump（原作者 Jesse Luo）Three.js 实现，
+ * v4.9.58 整体移植；详见 src/lib/games/jumpjump3d.ts 头注。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -19,7 +21,6 @@ import {
 import { IOSNavBar, IOSScreen } from '@/components/ios/IOSNavBar';
 import { AvatarImg } from '@/components/apps/online/bubbles';
 import { GameMatchOverlay } from '@/components/apps/game-match-overlay';
-import { LandscapeStage } from '@/components/apps/game-landscape';
 import { onlineApi } from '@/lib/online/api';
 import { useOnline } from '@/lib/online/store';
 import { listContactsFor } from '@/lib/ios/contacts-store';
@@ -215,7 +216,7 @@ function HomeScreen({ best, busy, authed, onCreate, onSolo, onMatch }: {
             <span className="bg-gradient-to-b from-[#ffffff] via-[#ffe9c9] to-[#ffb98a] bg-clip-text text-transparent drop-shadow-[0_2px_10px_rgba(255,180,130,0.35)]">跳一跳</span>
           </div>
           <div className="mt-1 flex items-center gap-1.5 text-[11.5px] text-white/60">
-            <Sparkles className="h-3 w-3 text-[#ffd88f]" /> 横屏画布 · 长按蓄力 · 完美连击
+            <Sparkles className="h-3 w-3 text-[#ffd88f]" /> 竖屏画布 · 长按蓄力 · 完美连击
           </div>
         </div>
         <div className="rounded-2xl border border-white/15 bg-black/25 px-3.5 py-2 text-right backdrop-blur">
@@ -284,7 +285,7 @@ function HomeScreen({ best, busy, authed, onCreate, onSolo, onMatch }: {
           </span>
           <span className="relative min-w-0 flex-1">
             <span className="block text-[17.5px] font-black text-[#5b2e14]">单人挑战</span>
-            <span className="mt-0.5 block text-[12px] font-medium text-[#7a4626]">横屏画布 · 长按蓄力起跳，刷新最高分</span>
+            <span className="mt-0.5 block text-[12px] font-medium text-[#7a4626]">竖屏画布 · 长按蓄力起跳，刷新最高分</span>
           </span>
           <ChevronLeft className="relative h-5 w-5 rotate-180 text-[#8a5228]" />
         </button>
@@ -621,22 +622,26 @@ function GameCanvas({ seq, onDeath, onScoreChange }: {
   }, [seq]);
 
   return (
-    <div ref={wrapRef} className="relative h-full w-full select-none overflow-hidden">
-      {/* HUD：左上角当前分（原版口径） */}
-      <div data-testid="jj-score" className="pointer-events-none absolute left-[150px] top-2 z-10 text-[40px] font-black leading-none tabular-nums text-[#3c4048] drop-shadow-[0_1px_0_rgba(255,255,255,0.85)]">
+    <div
+      ref={wrapRef}
+      className="relative h-full w-full select-none overflow-hidden"
+      style={{ background: 'linear-gradient(180deg, #e6f1fa 0%, #f5f8fc 46%, #f2f3f6 100%)' }}
+    >
+      {/* HUD：顶部居中当前分（v4.9.59 竖屏原版口径，避开状态栏） */}
+      <div data-testid="jj-score" className="pointer-events-none absolute inset-x-0 top-[52px] z-10 text-center text-[46px] font-black leading-none tabular-nums text-[#3c4048] drop-shadow-[0_1px_0_rgba(255,255,255,0.9)]">
         {score}
       </div>
       {!started && (
-        <div className="pointer-events-none absolute inset-x-0 bottom-[16%] z-10 flex flex-col items-center gap-1.5">
-          <div className="rounded-full bg-white/75 px-4 py-1.5 text-[13px] font-semibold text-[#4a4e57] shadow-sm backdrop-blur">长按蓄力 · 松手起跳</div>
+        <div className="pointer-events-none absolute inset-x-0 bottom-[13%] z-10 flex flex-col items-center gap-1.5">
+          <div className="rounded-full bg-white/70 px-4 py-1.5 text-[13px] font-semibold text-[#4a4e57] shadow-sm backdrop-blur">长按蓄力 · 松手起跳</div>
           <div className="text-[11px] text-[#4a4e57]/70">踩中中心可连击加分 · 特殊方块有惊喜</div>
         </div>
       )}
       {pop && (
         <div key={pop.id} className="pointer-events-none absolute inset-x-0 top-[30%] z-10 flex justify-center">
           <div
-            className={`flex flex-col items-center ${pop.tone === 'perfect' ? 'text-[#e2536b]' : 'text-[#c98a2d]'}`}
-            style={{ animation: 'jjPopFloat 1.4s ease-out forwards' }}
+            className="flex flex-col items-center"
+            style={{ color: pop.tone === 'perfect' ? '#e2536b' : '#c98a2d', animation: 'jjPopFloat 1.4s ease-out forwards' }}
           >
             <div className="text-[30px] font-black tabular-nums drop-shadow-[0_1px_0_rgba(255,255,255,0.9)]">{pop.main}</div>
             {pop.sub && <div className="text-[13px] font-bold">{pop.sub}</div>}
@@ -648,15 +653,13 @@ function GameCanvas({ seq, onDeath, onScoreChange }: {
   );
 }
 
-// ---------------- 单人模式（横屏画布） ----------------
+// ---------------- 单人模式（v4.9.59 竖屏画布：顶栏避开状态栏） ----------------
 function SoloGame({ onExit, onBest }: { onExit: () => void; onBest: (n: number) => void }) {
   const [gameKey, setGameKey] = useState(0);
   const seq = useMemo(() => genSequence(`solo-${gameKey}-${Date.now().toString(36)}`, 400), [gameKey]);
   const [over, setOver] = useState(false);
   const [finalScore, setFinalScore] = useState(0);
   const [bestNow, setBestNow] = useState(0);
-
-  // v4.9.54：横屏只靠 LandscapeStage 的 CSS 旋转（fullscreen/orientation.lock 已根修删除）
 
   useEffect(() => {
     setBestNow(Number(localStorage.getItem('jj-best') ?? '0'));
@@ -674,54 +677,51 @@ function SoloGame({ onExit, onBest }: { onExit: () => void; onBest: (n: number) 
   }, [onBest]);
 
   return (
-    <LandscapeStage hint="已切换横屏 · 长按蓄力">
-      <div className="relative h-full w-full bg-[#f4f4f7]">
-        {!over && <GameCanvas key={gameKey} seq={seq} onDeath={handleDeath} onScoreChange={() => undefined} />}
-        <div className="pointer-events-none absolute left-[54px] top-2.5 flex items-center">
-          <button
-            type="button"
-            aria-label="返回首页"
-            onClick={onExit}
-            className="pointer-events-auto -ml-1 flex items-center rounded-full border border-white/20 bg-black/35 px-3 py-1.5 text-[14px] text-white backdrop-blur active:opacity-60"
-          >
-            <ChevronLeft className="h-4.5 w-4.5" /> 返回
-          </button>
+    <div className="relative h-full w-full">
+      {!over && <GameCanvas key={gameKey} seq={seq} onDeath={handleDeath} onScoreChange={() => undefined} />}
+      {/* 竖屏顶栏：返回（左）+ 最高分（右），避开状态栏 */}
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex items-center justify-between px-3 pt-[54px]">
+        <button
+          type="button"
+          aria-label="返回首页"
+          onClick={onExit}
+          className="pointer-events-auto -ml-1 flex items-center rounded-full border border-[#23262e]/10 bg-white/70 px-3 py-1.5 text-[14px] font-semibold text-[#3c4048] shadow-sm backdrop-blur active:opacity-60"
+        >
+          <ChevronLeft className="h-4.5 w-4.5" /> 返回
+        </button>
+        <div className="rounded-full border border-[#23262e]/10 bg-white/70 px-3 py-1 text-[12px] font-bold text-[#5b6470] shadow-sm backdrop-blur">
+          最高 <b className="tabular-nums text-[#e07b4f]">{Math.max(bestNow, finalScore)}</b>
         </div>
-        <div className="pointer-events-none absolute right-3 top-2.5 rounded-full border border-white/15 bg-black/30 px-3 py-1 text-[12px] text-white/75 backdrop-blur">
-          最高 <b className="tabular-nums text-[#ffd88f]">{Math.max(bestNow, finalScore)}</b>
-        </div>
-        {over && (
-          <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/45 backdrop-blur-[2px]">
-            <div className="w-[320px] rounded-3xl border border-white/15 bg-[#26294a]/90 p-6 text-center shadow-2xl backdrop-blur-md" style={{ animation: 'jjPop .3s cubic-bezier(.2,.9,.3,1.2) both' }}>
-              <style>{'@keyframes jjPop { from { transform: scale(.7); opacity: 0; } }'}</style>
-              <div className="text-[13px] text-white/55">本局得分</div>
-              <div className="mt-1 bg-gradient-to-b from-white to-[#ffd88f] bg-clip-text text-[52px] font-black tabular-nums text-transparent">{finalScore}</div>
-              <div className="mt-2 text-[12px] text-white/45">历史最高 {Math.max(bestNow, finalScore)}</div>
-              <button
-                type="button"
-                onClick={() => { setOver(false); setGameKey((k) => k + 1); }}
-                className="mt-5 flex w-full items-center justify-center gap-2 rounded-full bg-gradient-to-b from-[#ffd88f] via-[#f2a65a] to-[#e07b4f] py-3 text-[16px] font-bold text-[#5b2e14] shadow-[0_4px_16px_rgba(224,123,79,0.4)] active:scale-95"
-              >
-                <RefreshCw className="h-4 w-4" /> 再来一局
-              </button>
-              <button type="button" onClick={onExit} className="mt-3 text-[14px] text-white/45">退出</button>
-            </div>
-          </div>
-        )}
       </div>
-    </LandscapeStage>
+      {over && (
+        <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/40 backdrop-blur-[2px]">
+          <div className="w-[320px] rounded-3xl border border-white/15 bg-[#26294a]/90 p-6 text-center shadow-2xl backdrop-blur-md" style={{ animation: 'jjPop .3s cubic-bezier(.2,.9,.3,1.2) both' }}>
+            <style>{'@keyframes jjPop { from { transform: scale(.7); opacity: 0; } }'}</style>
+            <div className="text-[13px] text-white/55">本局得分</div>
+            <div className="mt-1 bg-gradient-to-b from-white to-[#ffd88f] bg-clip-text text-[52px] font-black tabular-nums text-transparent">{finalScore}</div>
+            <div className="mt-2 text-[12px] text-white/45">历史最高 {Math.max(bestNow, finalScore)}</div>
+            <button
+              type="button"
+              onClick={() => { setOver(false); setGameKey((k) => k + 1); }}
+              className="mt-5 flex w-full items-center justify-center gap-2 rounded-full bg-gradient-to-b from-[#ffd88f] via-[#f2a65a] to-[#e07b4f] py-3 text-[16px] font-bold text-[#5b2e14] shadow-[0_4px_16px_rgba(224,123,79,0.4)] active:scale-95"
+            >
+              <RefreshCw className="h-4 w-4" /> 再来一局
+            </button>
+            <button type="button" onClick={onExit} className="mt-3 text-[14px] text-white/45">退出</button>
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
 
-// ---------------- 联机房间模式（横屏画布 + 实时比分） ----------------
+// ---------------- 联机房间模式（v4.9.59 竖屏画布 + 实时比分） ----------------
 function RoomGame({ room, onExit, onToast }: { room: GameRoomView; onExit: () => void; onToast: (m: string) => void }) {
   const seq = useMemo(() => genSequence(room.seed || `r${room.id}`, 400), [room.seed, room.id]);
   const myMember = room.members.find((m) => m.isMe) ?? null;
   const iDied = myMember?.finished ?? false;
   const aiSimStarted = useRef(false);
   const memDone = useRef(false);
-
-  // v4.9.54：横屏只靠 LandscapeStage 的 CSS 旋转（fullscreen/orientation.lock 已根修删除）
 
   const reportScore = useCallback((score: number) => {
     void onlineApi.gameJumpScore(room.id, score).catch(() => undefined);
@@ -794,66 +794,64 @@ function RoomGame({ room, onExit, onToast }: { room: GameRoomView; onExit: () =>
   };
 
   return (
-    <LandscapeStage hint="已切换横屏 · 同序列竞速">
-      <div className="relative h-full w-full bg-[#f4f4f7]">
-        {!iDied && !ended && (
-          <GameCanvas seq={seq} onDeath={handleDeath} onScoreChange={reportScore} />
-        )}
-        {(iDied || ended) && (
-          <div className="flex h-full w-full items-center justify-center px-6" style={{ background: 'linear-gradient(180deg, #2b2f55 0%, #4c4f86 60%, #8f6a96 100%)' }}>
-            <div className="w-[340px] rounded-3xl border border-white/15 bg-[#26294a]/90 p-5 shadow-2xl backdrop-blur-md" style={{ animation: 'jjPop .3s cubic-bezier(.2,.9,.3,1.2) both' }}>
-              <style>{'@keyframes jjPop { from { transform: scale(.7); opacity: 0; } }'}</style>
-              <div className="text-center text-[17px] font-bold text-white">{ended ? '本局结果' : '你已跳完'}</div>
-              <div className="mt-4 space-y-2">
-                {ranking.map((m, i) => (
-                  <div key={m.id} className={`flex items-center gap-3 rounded-xl px-3 py-2.5 ${m.isMe ? 'bg-[#ffd88f]/15 ring-1 ring-[#ffd88f]/40' : 'bg-white/8'}`}>
-                    <div className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[12px] font-bold ${i === 0 ? 'bg-gradient-to-b from-[#ffd88f] to-[#f2a65a] text-[#5b2e14]' : 'bg-white/15 text-white/75'}`}>{i + 1}</div>
-                    <AvatarImg src={m.avatar || undefined} name={m.name} size={32} />
-                    <div className="min-w-0 flex-1 truncate text-[14px] font-medium text-white">
-                      {m.name}{m.kind === 'ai' && <span className="ml-1 text-[10px] text-emerald-300">AI</span>}
-                    </div>
-                    <div className="text-[17px] font-bold tabular-nums text-white">{m.score}</div>
-                    {i === 0 && <Crown className="h-4 w-4 text-[#ffd88f]" />}
+    <div className="relative h-full w-full">
+      {!iDied && !ended && (
+        <GameCanvas seq={seq} onDeath={handleDeath} onScoreChange={reportScore} />
+      )}
+      {(iDied || ended) && (
+        <div className="flex h-full w-full items-center justify-center px-5" style={{ background: 'linear-gradient(180deg, #2b2f55 0%, #4c4f86 60%, #8f6a96 100%)' }}>
+          <div className="w-[330px] rounded-3xl border border-white/15 bg-[#26294a]/90 p-5 shadow-2xl backdrop-blur-md" style={{ animation: 'jjPop .3s cubic-bezier(.2,.9,.3,1.2) both' }}>
+            <style>{'@keyframes jjPop { from { transform: scale(.7); opacity: 0; } }'}</style>
+            <div className="text-center text-[17px] font-bold text-white">{ended ? '本局结果' : '你已跳完'}</div>
+            <div className="mt-4 space-y-2">
+              {ranking.map((m, i) => (
+                <div key={m.id} className={`flex items-center gap-3 rounded-xl px-3 py-2.5 ${m.isMe ? 'bg-[#ffd88f]/15 ring-1 ring-[#ffd88f]/40' : 'bg-white/8'}`}>
+                  <div className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[12px] font-bold ${i === 0 ? 'bg-gradient-to-b from-[#ffd88f] to-[#f2a65a] text-[#5b2e14]' : 'bg-white/15 text-white/75'}`}>{i + 1}</div>
+                  <AvatarImg src={m.avatar || undefined} name={m.name} size={32} />
+                  <div className="min-w-0 flex-1 truncate text-[14px] font-medium text-white">
+                    {m.name}{m.kind === 'ai' && <span className="ml-1 text-[10px] text-emerald-300">AI</span>}
                   </div>
-                ))}
-              </div>
-              {!ended && <div className="mt-3 text-center text-[12px] text-white/45">等待其他人跳完…</div>}
-              {ended && (
-                <button type="button" onClick={() => void restart()} className="mt-5 flex w-full items-center justify-center gap-2 rounded-full bg-gradient-to-b from-[#ffd88f] via-[#f2a65a] to-[#e07b4f] py-3 text-[16px] font-bold text-[#5b2e14] shadow-[0_4px_16px_rgba(224,123,79,0.4)] active:scale-95">
-                  <RefreshCw className="h-4 w-4" /> 再来一局
-                </button>
-              )}
-              <button type="button" onClick={() => void leave()} className="mt-3 w-full text-center text-[14px] text-white/45">退出房间</button>
-            </div>
-          </div>
-        )}
-        {!ended && !iDied && (
-          <>
-            {/* 实时比分板（右上，玻璃拟态） */}
-            <div className="pointer-events-none absolute right-3 top-2.5 z-10 space-y-1 rounded-2xl border border-white/12 bg-black/30 p-2 backdrop-blur">
-              <div className="px-1 pb-0.5 text-[10px] font-semibold uppercase tracking-wider text-white/45">实时比分</div>
-              {room.members.map((m) => (
-                <div key={m.id} className="flex items-center gap-1.5 rounded-full bg-white/8 px-2.5 py-1">
-                  <span className={`max-w-[86px] truncate text-[11.5px] font-medium ${m.isMe ? 'text-[#ffd88f]' : 'text-white/85'}`}>{m.name}</span>
-                  {m.kind === 'ai' && <span className="text-[9px] text-emerald-300">AI</span>}
-                  <span className="min-w-[22px] text-right text-[13px] font-bold tabular-nums text-white">{m.score}</span>
-                  {m.finished && <span className="text-[9px] text-white/40">完</span>}
+                  <div className="text-[17px] font-bold tabular-nums text-white">{m.score}</div>
+                  {i === 0 && <Crown className="h-4 w-4 text-[#ffd88f]" />}
                 </div>
               ))}
             </div>
-            <div className="absolute left-[54px] top-2.5">
-              <button
-                type="button"
-                aria-label="退出房间"
-                onClick={() => void leave()}
-                className="flex items-center rounded-full border border-white/20 bg-black/35 px-3 py-1.5 text-[14px] text-white backdrop-blur active:opacity-60"
-              >
-                <ChevronLeft className="h-4.5 w-4.5" /> 退出
+            {!ended && <div className="mt-3 text-center text-[12px] text-white/45">等待其他人跳完…</div>}
+            {ended && (
+              <button type="button" onClick={() => void restart()} className="mt-5 flex w-full items-center justify-center gap-2 rounded-full bg-gradient-to-b from-[#ffd88f] via-[#f2a65a] to-[#e07b4f] py-3 text-[16px] font-bold text-[#5b2e14] shadow-[0_4px_16px_rgba(224,123,79,0.4)] active:scale-95">
+                <RefreshCw className="h-4 w-4" /> 再来一局
               </button>
-            </div>
-          </>
-        )}
-      </div>
-    </LandscapeStage>
+            )}
+            <button type="button" onClick={() => void leave()} className="mt-3 w-full text-center text-[14px] text-white/45">退出房间</button>
+          </div>
+        </div>
+      )}
+      {!ended && !iDied && (
+        <>
+          {/* 竖屏顶栏：退出（左，避开状态栏）+ 实时比分板（右上，浅色玻璃拟态） */}
+          <div className="absolute left-3 top-[54px] z-10">
+            <button
+              type="button"
+              aria-label="退出房间"
+              onClick={() => void leave()}
+              className="flex items-center rounded-full border border-[#23262e]/10 bg-white/70 px-3 py-1.5 text-[14px] font-semibold text-[#3c4048] shadow-sm backdrop-blur active:opacity-60"
+            >
+              <ChevronLeft className="h-4.5 w-4.5" /> 退出
+            </button>
+          </div>
+          <div className="pointer-events-none absolute right-3 top-[54px] z-10 space-y-1 rounded-2xl border border-white/60 bg-white/60 p-2 shadow-sm backdrop-blur">
+            <div className="px-1 pb-0.5 text-[10px] font-semibold uppercase tracking-wider text-[#8a8f96]">实时比分</div>
+            {room.members.map((m) => (
+              <div key={m.id} className="flex items-center gap-1.5 rounded-full bg-[#23262e]/6 px-2.5 py-1">
+                <span className={`max-w-[86px] truncate text-[11.5px] font-medium ${m.isMe ? 'text-[#e07b4f]' : 'text-[#3c4048]'}`}>{m.name}</span>
+                {m.kind === 'ai' && <span className="text-[9px] text-emerald-600">AI</span>}
+                <span className="min-w-[22px] text-right text-[13px] font-bold tabular-nums text-[#23262e]">{m.score}</span>
+                {m.finished && <span className="text-[9px] text-[#8a8f96]">完</span>}
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+    </div>
   );
 }

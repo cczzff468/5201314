@@ -1083,48 +1083,106 @@ export default function DouDizhuApp() {
   );
 }
 
-// ---------------- 首页（灰白蓝 · 简约 · 无渐变 · 底部固定入口栏） ----------------
+// ---------------- 首页（v4.9.59 再美化：海洋蓝顶光 + 战绩速览卡 + 卡扇 + 徽章行） ----------------
 function DdzHome({ busy, matchBusy, authed: _authed, onToast, onCreate, onMatch }: {
   busy: boolean; matchBusy: boolean; authed?: boolean; onToast: (m: string) => void; onCreate: () => void; onMatch: () => void;
 }) {
   const [panel, setPanel] = useState<'none' | 'stats' | 'rank' | 'settings'>('none');
+  // v4.9.59 战绩速览：登录即拉最近战绩，汇成 总局数 / 胜率 / 总积分
+  const me = useOnline((s) => s.me);
+  const [summary, setSummary] = useState<{ games: number; wins: number; score: number } | null>(null);
+  useEffect(() => {
+    if (!me) { setSummary(null); return; }
+    let alive = true;
+    onlineApi.gameHistory()
+      .then((r) => {
+        if (!alive) return;
+        const items = ((r.history ?? []) as unknown as DdzHistoryItemLite[]).filter((h) => !h.interrupted);
+        setSummary({
+          games: items.length,
+          wins: items.filter((h) => h.myScore > 0).length,
+          score: items.reduce((acc, h) => acc + (h.myScore ?? 0), 0),
+        });
+      })
+      .catch(() => { if (alive) setSummary(null); });
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [me?.userId]);
   return (
     <div className="relative flex h-full w-full flex-col bg-[#eef0f5]">
       <style>{DDZ_KEYFRAMES}</style>
+      {/* 顶部海洋蓝柔光（呼应牌桌大海蓝，淡到不破坏灰白蓝基调） */}
+      <div className="pointer-events-none absolute inset-x-0 top-0 h-[290px]" style={{
+        background: 'radial-gradient(ellipse 90% 62% at 50% -12%, rgba(47,154,210,0.20) 0%, rgba(47,154,210,0.07) 45%, transparent 72%)',
+      }} />
       <div className="pointer-events-none absolute inset-0" style={{
         background: 'repeating-linear-gradient(45deg, rgba(30,44,70,0.02) 0 3px, transparent 3px 9px), repeating-linear-gradient(-45deg, rgba(30,44,70,0.02) 0 3px, transparent 3px 9px)',
       }} />
-      {/* 标题 + 卡扇装饰 */}
+      {/* 标题 + 卡扇装饰（v4.9.59 扇面加宽、投影分层、红黑大王混搭） */}
       <div className="relative flex shrink-0 items-end justify-between px-6 pb-3 pt-[64px]">
         <div>
-          <div className="text-[26px] font-black tracking-wide text-[#23262e]">斗地主</div>
+          <div className="flex items-center gap-2">
+            <span className="text-[27px] font-black tracking-wide text-[#23262e]">斗地主</span>
+            <span className="rounded-full bg-[#2f6bdf]/10 px-2 py-[3px] text-[10px] font-black tracking-wide text-[#2f6bdf]">三人场</span>
+          </div>
           <div className="mt-1.5 text-[11.5px] font-medium text-[#6b7179]">
             发牌 · 叫地主 · 抢地主 · 加倍 · 出牌
           </div>
         </div>
-        <div className="flex items-center" style={{ animation: 'ddzFloat 4s ease-in-out infinite' }}>
-          <div className="rotate-[10deg]"><CardFace id={48} size="small" /></div>
-          <div className="-ml-4 -rotate-[7deg]"><CardFace id={38} size="small" /></div>
-          <div className="-ml-4 rotate-[16deg]"><CardFace id={53} size="small" /></div>
+        <div className="flex items-center" style={{ animation: 'ddzFloat 4s ease-in-out infinite', filter: 'drop-shadow(0 6px 12px rgba(23,54,96,0.18))' }}>
+          <div className="rotate-[14deg]"><CardFace id={45} size="small" /></div>
+          <div className="-ml-4 -rotate-[8deg]"><CardFace id={40} size="small" /></div>
+          <div className="-ml-4 rotate-[4deg]"><CardFace id={39} size="small" /></div>
+          <div className="-ml-4 rotate-[20deg]"><CardFace id={53} size="small" /></div>
         </div>
       </div>
 
-      <div className="relative flex-1 overflow-y-auto px-5 pb-6 pt-2">
-        {/* 主入口：邀请好友一起 */}
+      <div className="thin-scrollbar relative flex-1 overflow-y-auto px-5 pb-6 pt-2">
+        {/* 战绩速览卡（v4.9.59：大局感数据，点整卡开战绩面板） */}
+        <button
+          type="button"
+          onClick={() => setPanel('stats')}
+          className={`flex w-full items-stretch gap-0 overflow-hidden rounded-3xl text-left active:scale-[0.985] ${GLASS} ${GLASS_SHADOW}`}
+        >
+          {me && summary ? (
+            <>
+              <StatBlock label="总局数" value={`${summary.games}`} unit="局" />
+              <span className="my-2.5 w-px shrink-0 bg-[#23262e]/10" />
+              <StatBlock label="胜率" value={summary.games ? `${Math.round((summary.wins / summary.games) * 100)}` : '0'} unit="%" tone={summary.games && summary.wins / summary.games >= 0.5 ? 'up' : 'down'} />
+              <span className="my-2.5 w-px shrink-0 bg-[#23262e]/10" />
+              <StatBlock label="总积分" value={summary.score > 0 ? `+${summary.score}` : `${summary.score}`} unit="分" tone={summary.score > 0 ? 'up' : summary.score < 0 ? 'down' : 'flat'} />
+            </>
+          ) : (
+            <div className="flex w-full items-center gap-3 px-4 py-4">
+              <span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-[#2f6bdf]/10">
+                <History className="h-5 w-5 text-[#2f6bdf]" />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-[14.5px] font-bold text-[#23262e]">{me ? '最近战绩' : '战绩速览'}</span>
+                <span className="mt-0.5 block text-[11.5px] font-medium text-[#8a8f96]">{me ? '打完几局就汇总在这里 · 点击查看明细' : '登录联机账号后自动记录战绩'}</span>
+              </span>
+              <ChevronLeft className="h-5 w-5 rotate-180 text-[#23262e]/35" />
+            </div>
+          )}
+        </button>
+
+        {/* 主入口：邀请好友一起（v4.9.59 蓝渐变 + 白徽底） */}
         <button
           type="button"
           disabled={busy}
           onClick={onCreate}
-          className={`relative flex w-full items-center gap-3.5 rounded-3xl p-4 text-left active:scale-[0.98] disabled:opacity-45 ${BLUE_BTN}`}
+          className="relative mt-4 flex w-full items-center gap-3.5 overflow-hidden rounded-3xl p-4 text-left text-white active:scale-[0.98] disabled:opacity-45"
+          style={{ background: 'linear-gradient(135deg, #3d7bf5 0%, #2f6bdf 58%, #2558bd 100%)', boxShadow: '0 6px 18px rgba(47,107,223,0.32)' }}
         >
-          <span className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-white/22">
+          <span className="pointer-events-none absolute inset-0" style={{ background: 'radial-gradient(ellipse 52% 80% at 18% -6%, rgba(255,255,255,0.30) 0%, transparent 55%)' }} />
+          <span className="relative grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-white/25">
             <Users className="h-6 w-6 text-white" />
           </span>
-          <span className="min-w-0 flex-1">
+          <span className="relative min-w-0 flex-1">
             <span className="block text-[17.5px] font-black">邀请好友一起</span>
-            <span className="mt-0.5 block text-[12px] font-medium opacity-80">建房邀请好友 · 满 3 人开局</span>
+            <span className="mt-0.5 block text-[12px] font-medium text-white/85">建房邀请好友 · 满 3 人开局</span>
           </span>
-          {busy ? <Loader2 className="h-5 w-5 animate-spin opacity-80" /> : <ChevronLeft className="h-5 w-5 rotate-180 opacity-70" />}
+          {busy ? <Loader2 className="relative h-5 w-5 animate-spin opacity-80" /> : <ChevronLeft className="relative h-5 w-5 rotate-180 opacity-80" />}
         </button>
 
         {/* 次入口：匹配陌生人（点击即反馈） */}
@@ -1144,9 +1202,14 @@ function DdzHome({ busy, matchBusy, authed: _authed, onToast, onCreate, onMatch 
           {matchBusy ? <Loader2 className="h-5 w-5 animate-spin text-[#2f6bdf]" /> : <ChevronLeft className="h-5 w-5 rotate-180 text-[#23262e]/40" />}
         </button>
 
-        {/* 玩法说明 */}
-        <p className="mt-6 text-center text-[11px] leading-relaxed text-[#8a8f96]">
-          三人斗地主 · 发牌 → 叫地主 → 抢地主 → 加倍 → 出牌 · 炸弹翻倍 · 春天<br />进牌桌自动转横屏 · 倒计时走完 AI 帮你出 · 随时托管
+        {/* 玩法徽章行（v4.9.59 代替干巴巴的两行小字） */}
+        <div className="mt-5 flex flex-wrap items-center justify-center gap-1.5">
+          {['叫抢加倍', '炸弹翻倍', '春天翻倍', '超时 AI 代打', '随时托管'].map((t) => (
+            <span key={t} className="rounded-full border border-[#23262e]/8 bg-white/80 px-2.5 py-[3px] text-[10.5px] font-bold text-[#5b6470]">{t}</span>
+          ))}
+        </div>
+        <p className="mt-3.5 text-center text-[11px] leading-relaxed text-[#8a8f96]">
+          三人斗地主 · 发牌 → 叫地主 → 抢地主 → 加倍 → 出牌<br />进牌桌自动转横屏 · 倒计时走完 AI 帮你出 · 随时托管
         </p>
       </div>
 
@@ -1168,6 +1231,19 @@ function DdzHome({ busy, matchBusy, authed: _authed, onToast, onCreate, onMatch 
   );
 }
 
+/** 战绩速览分块（v4.9.59）：标签在上、数值大字在下 */
+function StatBlock({ label, value, unit, tone = 'flat' }: { label: string; value: string; unit: string; tone?: 'up' | 'down' | 'flat' }) {
+  const color = tone === 'up' ? 'text-[#0f8a3d]' : tone === 'down' ? 'text-[#d6362b]' : 'text-[#23262e]';
+  return (
+    <div className="flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 px-1 py-4">
+      <span className="text-[10.5px] font-bold tracking-wide text-[#8a8f96]">{label}</span>
+      <span className={`flex items-baseline gap-0.5 text-[21px] font-black leading-none tabular-nums ${color}`}>
+        {value}<span className="text-[10.5px] font-bold text-[#8a8f96]">{unit}</span>
+      </span>
+    </div>
+  );
+}
+
 /** 首页底栏小入口（游戏大厅标配）：图标在上 + 文字在下，同宽均分 */
 function HomeBottomEntry({ icon, label, onClick }: { icon: ReactNode; label: string; onClick: () => void }) {
   return (
@@ -1183,10 +1259,12 @@ function HomeBottomEntry({ icon, label, onClick }: { icon: ReactNode; label: str
   );
 }
 
-/** 面板通用头部 */
+/** 面板通用头部（v4.9.59 机主令「有的界面顶部被状态栏遮挡住了」：
+ *  旧版面板 absolute inset-0 头排直接从 y=0 开始——「我的战绩」标题压在
+ *  状态栏时间/电池上（截图实锤）。补上与 IOSNavBar 同规格的 pt-[54px] 预留。 */
 function DdzPanelShell({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   return (
-    <div className="absolute inset-0 z-40 flex flex-col bg-[#eef0f5]" style={{ animation: 'ddzPopIn .18s ease-out both' }}>
+    <div className="absolute inset-0 z-40 flex flex-col bg-[#eef0f5] pt-[54px]" style={{ animation: 'ddzPopIn .18s ease-out both' }}>
       <div className="pointer-events-none absolute inset-0" style={{
         background: 'repeating-linear-gradient(45deg, rgba(30,44,70,0.02) 0 3px, transparent 3px 9px), repeating-linear-gradient(-45deg, rgba(30,44,70,0.02) 0 3px, transparent 3px 9px)',
       }} />
