@@ -244,6 +244,10 @@ export const onlineApi = {
   gameHistory: () => call<{ history: Array<Record<string, unknown>> }>('game?scope=history'),
   /** v4.9.57 斗地主首页底栏：联机好友排行榜（胜场/总积分） */
   gameLeaderboard: () => call<{ leaderboard: Array<Record<string, unknown>> }>('game?scope=leaderboard'),
+  /** v4.9.62 跳一跳首页底栏：我的战绩（名次/得分/同桌） */
+  gameJjHistory: () => call<{ history: Array<Record<string, unknown>> }>('game?scope=jj-history'),
+  /** v4.9.62 跳一跳首页底栏：联机好友排行榜（胜场/单局最高/总分） */
+  gameJjLeaderboard: () => call<{ leaderboard: Array<Record<string, unknown>> }>('game?scope=jj-leaderboard'),
   gameCall: (action: string, payload: Record<string, unknown> = {}) =>
     call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action, ...payload }) }),
   gameCreate: (kind: 'jumpjump' | 'ddz') => call<{ room: GameRoomView }>('game', { method: 'POST', body: JSON.stringify({ action: 'create', kind }) }),

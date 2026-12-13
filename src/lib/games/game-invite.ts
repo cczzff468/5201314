@@ -16,9 +16,14 @@ import { useOnline } from '@/lib/online/store';
 import { useUI } from '@/lib/ios/store';
 import { listContactsFor } from '@/lib/ios/contacts-store';
 import { displayNameOf } from '@/lib/contacts';
+import { platformName } from '@/lib/online/types';
 import type { GameRoomView } from '@/lib/online/types';
 
-/** 本地游戏卡数据（挂在消息 gamecard 字段上；跨信息/微信两个聊天面共用一份形状） */
+/** 本地游戏卡数据（挂在消息 gamecard 字段上；跨信息/微信两个聊天面共用一份形状）
+ *  v4.9.62 机主令「我邀请AI的由我发出来，我同意以后发一个同意卡片」：
+ *  - mine=true：卡片由我发出（右侧气泡，role='me'/'user'）；
+ *  - cardType：invite=邀请卡 / agree=同意卡；
+ *  - toName：被邀请人名（我发出的卡标题用「邀请XX玩…」）。 */
 export interface LocalGameCardData {
   gameKind: 'ddz' | 'jumpjump';
   /** 已存在的房间（AI 接受卡带）；null = 点击时现建房（AI 自动邀请卡） */
@@ -30,6 +35,11 @@ export interface LocalGameCardData {
   fromAvatar?: string;
   /** 邀请语（卡片正文，AI 的口吻） */
   note: string;
+  /** v4.9.62 卡片方向与类型：mine=由我发出；invite/agree */
+  mine?: boolean;
+  cardType?: 'invite' | 'agree';
+  /** 被邀请人名（我发出的卡标题用） */
+  toName?: string;
 }
 
 /** 本地卡片消息的最小公共形状（读取/查重用；信息 ChatMsg 与微信 WxMsg 都兼容） */
@@ -56,21 +66,24 @@ function readLocalMsgs(app: 'sms' | 'wx', contactId: string): LocalMsgLike[] {
   }
 }
 
-/** 追加一张游戏邀请卡到本地聊天（信息/微信） */
+/** 追加一张游戏邀请卡到本地聊天（信息/微信）；v4.9.62 mine=true = 由我发出的卡 */
 export function appendLocalGameCard(app: 'sms' | 'wx', contactId: string, card: LocalGameCardData): void {
   try {
+    const mine = card.mine === true;
     const msg: LocalMsgLike & { role: string; content: string; time: number; kind: string } = {
       id: `gc-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
-      role: app === 'wx' ? 'peer' : 'assistant',
+      // v4.9.62 我发出的卡：wx role='me' / sms role='user'（右侧气泡）；AI 发的照旧 peer/assistant
+      role: mine ? (app === 'wx' ? 'me' : 'user') : (app === 'wx' ? 'peer' : 'assistant'),
       // 微信侧〔开头 → 会话 AI 上下文过滤器剔除；信息侧空 content → 过滤器剔除
-      content: app === 'wx' ? '〔斗地主邀请卡〕' : '',
+      content: app === 'wx' ? (card.cardType === 'agree' ? '〔游戏卡·已同意〕' : '〔游戏邀请卡〕') : '',
       time: Date.now(),
       kind: 'gamecard',
       gamecard: card,
     };
     const list = readLocalMsgs(app, contactId);
-    // 防重：同一房间 5 分钟内不重复落卡
-    if (card.roomId && list.some((m) => m.kind === 'gamecard' && m.gamecard?.roomId === card.roomId && Date.now() - (m.time ?? 0) < 5 * 60_000)) {
+    // 防重：同一房间 5 分钟内不重复落卡（我发出的与 AI 回的两张分开算——cardType 参与键）
+    const key = `${card.roomId ?? 'auto'}:${card.cardType ?? 'invite'}:${card.mine ? 'me' : 'ai'}`;
+    if (card.roomId && list.some((m) => m.kind === 'gamecard' && `${m.gamecard?.roomId ?? 'auto'}:${m.gamecard?.cardType ?? 'invite'}:${m.gamecard?.mine ? 'me' : 'ai'}` === key && Date.now() - (m.time ?? 0) < 5 * 60_000)) {
       return;
     }
     kvSetDebounced(msgsKey(app, contactId), [...list, msg]);
@@ -158,7 +171,7 @@ export async function maybeDdzAutoInvite(
     const note = lines[Math.floor(Math.random() * lines.length)];
     appendLocalGameCard(app, contactId, {
       gameKind: 'ddz', roomId: null, contactId,
-      fromName: args.aiName, note,
+      fromName: args.aiName, note, cardType: 'invite',
     });
   } catch {
     /* 静默：邀请是彩蛋，失败不影响聊天 */
@@ -204,6 +217,20 @@ export async function openDdzInviteCard(
     }).catch(() => undefined);
     const fresh = await onlineApi.game().catch(() => null);
     if (fresh?.room) useOnline.getState().setGameRoom(fresh.room);
+    // v4.9.62 机主令「我同意以后发一个同意卡片」：点 AI 的邀请卡 = 我同意了 →
+    // 在该 AI 的微信聊天里落一张由我发出的同意卡（右侧气泡，点卡片回房间）。
+    const meProfile = useOnline.getState().me;
+    const myName = meProfile ? (platformName(meProfile, 'wx') || meProfile.nickname || '我') : '我';
+    const agreeNotes = [
+      `来啦！房间我开好了，点这张卡回房间开局~`,
+      `收到收到，马上进房间，点卡片就能回来~`,
+      `这就来！房间开好了，点卡片进房间跟我汇合~`,
+    ];
+    appendLocalGameCard('wx', card.contactId, {
+      gameKind: 'ddz', roomId: created.room.id, roomNo: created.room.id.slice(-6).toUpperCase(),
+      contactId: card.contactId, fromName: myName, mine: true, cardType: 'agree',
+      toName: displayNameOf(contact), note: agreeNotes[Math.floor(Math.random() * agreeNotes.length)],
+    });
     useUI.getState().switchToApp('ddz');
   } catch (e) {
     toast((e as Error).message);

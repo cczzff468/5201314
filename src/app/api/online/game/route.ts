@@ -26,6 +26,7 @@ import { areFriends, directConvKey, ensureProfile, fail, ok, safeParse, walletGa
 import {
   gameConvKey, gameRoomUserIds, gameRoomView, matchQueue, queueSweep, removeFromQueue,
   strangerAiMember, sweepStaleGameRooms, myActiveGameRoom, ddzHistoryFor, ddzLeaderboardFor,
+  jjHistoryFor, jjLeaderboardFor,
   type GameMemberRow, type GameRoomRow, type GameKind,
 } from '@/lib/server/game-core';
 import { applyBid, applyPass, applyPlay, finalizeBidding, initDdz, type CardId, type DdzState } from '@/lib/games/ddz';
@@ -96,10 +97,13 @@ async function gameSysMsg(roomId: string, text: string, memberIds: string[]): Pr
 }
 
 /** v4.9.57 机主令「邀请好友需要发送一张卡片」：往单聊会话里落一张游戏邀请卡
- *  （kind='gamecard'，点卡片 → 接受并直接进房间界面）；双方都推 SSE 即时可见。 */
+ *  （kind='gamecard'，点卡片 → 接受并直接进房间界面）；双方都推 SSE 即时可见。
+ *  v4.9.62 机主令「我邀请的由我发出来，同意后发同意卡片」：payload 加 cardType
+ *  （invite=邀请卡 / agree=同意卡）+ toName（被邀请人名，我发出的卡标题用）。 */
 async function directGameCard(args: {
   fromUserId: string; fromName: string; fromAvatar: string;
-  toUserId: string; roomId: string; gameKind: string; note: string;
+  toUserId: string; toName: string; roomId: string; gameKind: string; note: string;
+  cardType: 'invite' | 'agree';
 }): Promise<void> {
   const gameName = args.gameKind === 'ddz' ? '斗地主' : '跳一跳';
   const convKey = directConvKey(args.fromUserId, args.toUserId);
@@ -107,10 +111,11 @@ async function directGameCard(args: {
     data: {
       convType: 'direct', convKey,
       senderId: args.fromUserId, senderKind: 'user', senderName: args.fromName, senderAvatar: args.fromAvatar,
-      kind: 'gamecard', content: `[${gameName}邀请] ${args.note}`.slice(0, GAME_TEXT_MAX),
+      kind: 'gamecard', content: (args.cardType === 'agree' ? `[${gameName}] 同意邀请，已入座` : `[${gameName}邀请] ${args.note}`).slice(0, GAME_TEXT_MAX),
       payload: JSON.stringify({
         gameKind: args.gameKind, roomId: args.roomId, roomNo: args.roomId.slice(-6).toUpperCase(),
-        fromName: args.fromName, fromAvatar: args.fromAvatar, note: args.note, status: 'pending',
+        fromName: args.fromName, fromAvatar: args.fromAvatar, toName: args.toName,
+        note: args.note, status: args.cardType === 'agree' ? 'accepted' : 'pending', cardType: args.cardType,
       }),
     },
   }).catch(() => null);
@@ -128,9 +133,12 @@ export async function GET(req: NextRequest): Promise<Response> {
   if (!user || user.status !== 'approved') return fail('未登录', 401);
   await sweepStaleGameRooms().catch(() => undefined);
   // v4.9.57 首页底栏入口：?scope=history 我的斗地主战绩 / ?scope=leaderboard 联机好友排行榜
+  // v4.9.62 跳一跳同款：?scope=jj-history / ?scope=jj-leaderboard
   const scope = req.nextUrl.searchParams.get('scope');
   if (scope === 'history') return ok({ history: await ddzHistoryFor(user.id) });
   if (scope === 'leaderboard') return ok({ leaderboard: await ddzLeaderboardFor(user.id) });
+  if (scope === 'jj-history') return ok({ history: await jjHistoryFor(user.id) });
+  if (scope === 'jj-leaderboard') return ok({ leaderboard: await jjLeaderboardFor(user.id) });
   const room = await myActiveGameRoom(user.id);
   if (!room) return ok({ room: null });
   const members = await membersOf(room.id);
@@ -222,9 +230,11 @@ export async function POST(req: NextRequest): Promise<Response> {
     });
     // v4.9.57 机主令「邀请好友需要发送一张卡片」：除弹窗外，在单聊里落一张可点击的游戏卡
     // （点卡片 → 自动进房间界面）；双方会话即时可见这张卡。
+    // v4.9.62 机主令「我邀请的由我发出来」：邀请卡由我发出（fromMe=true 视角）。
     await directGameCard({
       fromUserId: user.id, fromName: myProfile.nickname, fromAvatar: wxDisplayAvatar(myProfile),
-      toUserId: peerId, roomId: room.id, gameKind: room.kind,
+      toUserId: peerId, toName: peerProfile.nickname || '好友',
+      roomId: room.id, gameKind: room.kind, cardType: 'invite',
       note: `来一局${room.kind === 'ddz' ? '斗地主' : '跳一跳'}吧，房间 ${room.id.slice(-6).toUpperCase()}，点这张卡直接进房间`,
     }).catch(() => undefined);
     if (!isUserOnline(peerId)) {
@@ -288,12 +298,14 @@ export async function POST(req: NextRequest): Promise<Response> {
     const list = await membersOf(room.id);
     await gameSysMsg(room.id, `${myProfile.nickname} 加入了房间`, gameRoomUserIds(list));
     // v4.9.57 机主令「AI 接受也需要发送一张卡片」（联机侧）：好友接受邀请 → 给房主单聊里
-    // 回一张卡（点卡片 → 直接进房间界面继续开局）
+    // 回一张卡（点卡片 → 直接进房间界面继续开局）；v4.9.62 定型为「同意卡」
+    // （cardType='agree'，由接受方发出 = 机主令「同意以后发一个同意卡片」）。
     if (room.hostUserId && room.hostUserId !== user.id) {
-      await ensureProfile(room.hostUserId, null);
+      const hostProfile = await ensureProfile(room.hostUserId, null);
       await directGameCard({
         fromUserId: user.id, fromName: myProfile.nickname, fromAvatar: wxDisplayAvatar(myProfile),
-        toUserId: room.hostUserId, roomId: room.id, gameKind: room.kind,
+        toUserId: room.hostUserId, toName: hostProfile.nickname || '房主',
+        roomId: room.id, gameKind: room.kind, cardType: 'agree',
         note: `${myProfile.nickname} 接受了你的邀请已就座，点这张卡回房间开局`,
       }).catch(() => undefined);
     }
