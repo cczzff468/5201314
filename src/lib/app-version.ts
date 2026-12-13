@@ -11,7 +11,7 @@
  */
 
 /** 当前最新版本（纯网页热更时与 APK versionName 可短暂不同步，下次重打 APK 对齐） */
-export const APP_VERSION = '4.9.57';
+export const APP_VERSION = '4.9.58';
 /** 版本号数字（与 android-shell versionCode 保持一致；覆盖安装要求只增不减；纯网页热更不动） */
 export const APP_VERSION_CODE = 123;
 
@@ -24,6 +24,15 @@ export interface AppReleaseNote {
 
 /** 版本历史（新→旧；设置 › APP 更新 页渲染，最新一条即当前版本） */
 export const APP_RELEASE_NOTES: AppReleaseNote[] = [
+  {
+    version: '4.9.58',
+    date: '2026-12-13',
+    items: [
+      '【跳一跳删除重建】机主令「跳一跳游戏删除重建一下，去看看 github 有没有写好的搬过来」：画布引擎整体舍弃旧自绘 2D 等轴测，移植 GitHub 经典开源实现 xmoyKing/jump《低配版跳一跳，基于 Three.js》（原作者 Jesse Luo / xmoyKing）：正交等距 3D 视角 + 微信原版同款棋子小人（锥台身+圆头）+ 长按蓄力压缩/松手抛物线起跳 + 轴向踩边判定（踩中/踩边/踩空分四向跌倒动画）+ 相机缓动跟随；浅色原版风地面方块 + 柔和投影',
+      '【关卡路线重制】关卡序列从任意角度斜线改为严格左右交替的 L 形路线（微信原版观感），块距 1.6..2.45 倍边长（满蓄力可覆盖，不再出现跳不到的方块）',
+      '【计分口径不变】+1 基础分 / 完美中心连击 +2/4/6/8… / 特殊方块加分（音乐盒 +30、便利店 +15、魔方 +10、井盖 +5）；特殊方块 3D 重绘：六面色魔方、深灰圆柱井盖、奶油金音乐盒、红篷便利店；HUD 左上角当前分 + 连击/特殊方块弹字',
+    ],
+  },
   {
     version: '4.9.57',
     date: '2026-12-12',
