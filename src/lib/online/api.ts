@@ -250,7 +250,7 @@ export const onlineApi = {
   gameJjLeaderboard: () => call<{ leaderboard: Array<Record<string, unknown>> }>('game?scope=jj-leaderboard'),
   gameCall: (action: string, payload: Record<string, unknown> = {}) =>
     call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action, ...payload }) }),
-  gameCreate: (kind: 'jumpjump' | 'ddz' | 'gomoku' | 'truthdare') => call<{ room: GameRoomView }>('game', { method: 'POST', body: JSON.stringify({ action: 'create', kind }) }),
+  gameCreate: (kind: 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess') => call<{ room: GameRoomView }>('game', { method: 'POST', body: JSON.stringify({ action: 'create', kind }) }),
   gameInvite: (roomId: string, peerId: string) => call<Record<string, never>>('game', { method: 'POST', body: JSON.stringify({ action: 'invite', roomId, peerId }) }),
   gameAddAi: (roomId: string, member: Record<string, unknown>) =>
     call<{ room: GameRoomView; memberRowId: string }>('game', { method: 'POST', body: JSON.stringify({ action: 'addAi', roomId, member }) }),
@@ -281,19 +281,41 @@ export const onlineApi = {
   /** v4.9.65 五子棋落子（本人或 AI 归属人代报） */
   gameGmMove: (roomId: string, memberRowId: string, x: number, y: number) =>
     call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'gmMove', roomId, memberRowId, x, y }) }),
-  /** v4.9.65 真心话大冒险：转盘（服务端定「谁+真心话/大冒险」） */
-  gameTdSpin: (roomId: string) =>
-    call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'tdSpin', roomId }) }),
-  /** v4.9.65 真心话大冒险：出题 AI 归属人升级题目（每轮一次） */
-  gameTdQuestion: (roomId: string, question: string) =>
-    call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'tdQuestion', roomId, question }) }),
-  /** v4.9.65 真心话大冒险：被抽中者作答/放弃（skipped=true 服务端配惩罚） */
-  gameTdAnswer: (roomId: string, rowId: string, answer: string, skipped?: boolean) =>
-    call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: skipped ? 'tdSkip' : 'tdAnswer', roomId, rowId, answer }) }),
+  // ---------- v4.9.66 你画我猜（选边/挑词/笔迹/猜词/轮转） ----------
+  /** 选边：想画还是想猜（AI 归属人可代选） */
+  gameDgRole: (roomId: string, rowId: string, pref: 'draw' | 'guess') =>
+    call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'dgRole', roomId, rowId, pref }) }),
+  /** 画者从 3 个候选词挑一个（AI 归属人可代挑） */
+  gameDgPickWord: (roomId: string, rowId: string, index: number) =>
+    call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'dgPickWord', roomId, rowId, index }) }),
+  /** 画者落一笔（笔迹广播） */
+  gameDgStroke: (roomId: string, stroke: { c: number; w: number; p: number[] }) =>
+    call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'dgStroke', roomId, stroke }) }),
+  /** 画者撤销/清空 */
+  gameDgDrawOps: (roomId: string, op: 'undo' | 'clear') =>
+    call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'dgDrawOps', roomId, op }) }),
+  /** AI 画者上交生成的涂鸦图（data URL） */
+  gameDgImage: (roomId: string, img: string) =>
+    call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'dgImage', roomId, img }) }),
+  /** 轮到谁猜谁猜（错/过服务端顺延；接近不换人） */
+  gameDgGuess: (roomId: string, rowId: string, text: string) =>
+    call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'dgGuess', roomId, rowId, text }) }),
+  /** 当前猜者说过（换下家） */
+  gameDgPass: (roomId: string, rowId: string) =>
+    call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'dgPass', roomId, rowId }) }),
+  /** 阶段超时（服务端验 phaseAt：roles 补位/wordPick 代挑/drawing 收流） */
+  gameDgTimeup: (roomId: string) =>
+    call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'dgTimeup', roomId }) }),
+  /** reveal → 开下一轮（画者按座位轮换） */
+  gameDgNext: (roomId: string) =>
+    call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'dgNext', roomId }) }),
+  /** 房主等待房设置自定义词库（逗号/换行分隔） */
+  gameDgBank: (roomId: string, words: string) =>
+    call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'dgBank', roomId, words }) }),
   gameLeave: (roomId: string) => call<{ ended?: boolean }>('game', { method: 'POST', body: JSON.stringify({ action: 'leave', roomId }) }),
-  gameMatch: (kind: 'jumpjump' | 'ddz' | 'gomoku' | 'truthdare') =>
+  gameMatch: (kind: 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess') =>
     call<{ queued?: boolean; players?: number; room?: GameRoomView }>('game', { method: 'POST', body: JSON.stringify({ action: 'match', kind }) }),
-  gameCancelMatch: (kind: 'jumpjump' | 'ddz' | 'gomoku' | 'truthdare') =>
+  gameCancelMatch: (kind: 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess') =>
     call<Record<string, never>>('game', { method: 'POST', body: JSON.stringify({ action: 'cancelMatch', kind }) }),
   /** 游戏房内聊天（真人发送） */
   gameChatSend: (roomId: string, kind: string, content: string, payload?: Record<string, unknown>) =>

@@ -1,6 +1,7 @@
 /**
- * 联机游戏房间服务端核心（v4.9.44 跳一跳/斗地主 → v4.9.65 五子棋/真心话大冒险）：
- * - 房间/成员读写与个性化视图（斗地主手牌只发给本人/AI 归属人——服务端权威）；
+ * 联机游戏房间服务端核心（v4.9.44 跳一跳/斗地主 → v4.9.65 五子棋 → v4.9.66 你画我猜）：
+ * - 房间/成员读写与个性化视图（斗地主手牌只发给本人/AI 归属人——服务端权威；
+ *   你画我猜的词只发给画者本人/画者 AI 归属人）；
  * - 匹配队列（内存 globalThis；人不够自动补 AI 路人）；
  * - 僵死房间清扫（全员离线超时自动散场）；
  * - 聊天会话键 k:{roomId}（消息走既有 /api/online/messages）。
@@ -8,6 +9,7 @@
 import { db } from '@/lib/db';
 import { isUserOnline } from './online-bus';
 import { GAME_KIND_META, isGameKindId, type GameKindId } from '@/lib/games/game-kinds';
+import { dgHint } from '@/lib/games/drawguess';
 
 export type GameKind = GameKindId;
 
@@ -64,16 +66,26 @@ interface GomokuStateLite {
   winLine?: number[] | null;
 }
 
-/** v4.9.65 真心话大冒险房态（只读镜像；log 截尾下发） */
-interface TdStateLite {
-  phase?: 'idle' | 'asking';
+/** v4.9.66 你画我猜房态（只读镜像；wrongs/roundLog 截尾下发，word/candidates 只定向发给画者） */
+interface DgStateLite {
+  phase?: 'roles' | 'wordPick' | 'drawing' | 'reveal';
+  round?: number;
+  drawerRowId?: string | null;
+  prefs?: Record<string, 'draw' | 'guess'>;
+  diceSeq?: number;
+  diceRowId?: string | null;
+  candidates?: Array<{ w: string; c: string }>;
+  word?: string | null;
+  wordCat?: string;
+  strokes?: Array<{ c: number; w: number; p: number[] }>;
+  drawerImg?: string | null;
+  guesserRowId?: string | null;
+  guessSeq?: number;
+  wrongs?: Array<{ rowId: string; text: string }>;
+  roundLog?: Array<{ round: number; word: string; drawerName: string; winnerName: string | null; at: number }>;
   turnSeq?: number;
-  targetRowId?: string | null;
-  qType?: 'truth' | 'dare' | null;
-  askerRowId?: string | null;
-  question?: string;
-  qUpgraded?: boolean;
-  log?: Array<{ rowId: string; qType: string; question: string; askerRowId: string | null; answer: string; skipped: boolean; at: number }>;
+  phaseAt?: number;
+  customWords?: string[];
 }
 
 /** 个性化视图：斗地主只把「我的手牌 + 我代跑的 AI 手牌」下发；跳一跳下发回合制 jj 态 */
@@ -82,7 +94,7 @@ export function gameRoomView(room: GameRoomRow, members: GameMemberRow[], forUse
   let ddz: Record<string, unknown> | null = null;
   let jj: Record<string, unknown> | null = null;
   let gm: Record<string, unknown> | null = null;
-  let td: Record<string, unknown> | null = null;
+  let dg: Record<string, unknown> | null = null;
   let myHand: number[] | null = null;
   const myAiHands: Record<string, number[]> = {};
   if (room.kind === 'ddz') {
@@ -168,19 +180,34 @@ export function gameRoomView(room: GameRoomRow, members: GameMemberRow[], forUse
       };
     }
   }
-  // v4.9.65 真心话大冒险：轮次态透传（log 只带末 12 条）
-  if (room.kind === 'truthdare') {
-    const tst = safeParse<TdStateLite | null>(room.stateJson, null);
-    if (tst) {
-      td = {
-        phase: tst.phase ?? 'idle',
-        turnSeq: tst.turnSeq ?? 0,
-        targetRowId: tst.targetRowId ?? null,
-        qType: tst.qType ?? null,
-        askerRowId: tst.askerRowId ?? null,
-        question: tst.question ?? '',
-        qUpgraded: tst.qUpgraded === true,
-        log: (Array.isArray(tst.log) ? tst.log : []).slice(-12),
+  // v4.9.66 你画我猜：轮次态透传（词只发给画者/画者归属人；其余公开：提示/笔迹/涂鸦图/猜序）
+  if (room.kind === 'drawguess') {
+    const dst = safeParse<DgStateLite | null>(room.stateJson, null);
+    if (dst) {
+      const drawer = dst.drawerRowId ? sorted.find((m) => m.id === dst.drawerRowId) : null;
+      // 词只给画者本人或画者 AI 的归属人（防猜的人偷看）
+      const iAmDrawer = !!drawer && ((drawer.kind === 'user' && drawer.userId === forUserId) || (drawer.kind === 'ai' && drawer.ownerUserId === forUserId));
+      const word = dst.word ?? null;
+      const wordCat = dst.wordCat ?? '';
+      dg = {
+        phase: dst.phase ?? 'roles',
+        round: dst.round ?? 1,
+        drawerRowId: dst.drawerRowId ?? null,
+        prefs: dst.prefs ?? {},
+        diceSeq: dst.diceSeq ?? 0,
+        diceRowId: dst.diceRowId ?? null,
+        wordHint: word ? dgHint(word, wordCat) : null,
+        word: iAmDrawer ? word : null,
+        candidates: iAmDrawer && dst.phase === 'wordPick' ? (dst.candidates ?? []) : [],
+        strokes: Array.isArray(dst.strokes) ? dst.strokes.slice(-240) : [],
+        drawerImg: dst.drawerImg ?? null,
+        guesserRowId: dst.guesserRowId ?? null,
+        guessSeq: dst.guessSeq ?? 0,
+        wrongs: (Array.isArray(dst.wrongs) ? dst.wrongs : []).slice(-10),
+        roundLog: (Array.isArray(dst.roundLog) ? dst.roundLog : []).slice(-12),
+        turnSeq: dst.turnSeq ?? 0,
+        phaseAt: dst.phaseAt ?? 0,
+        customCount: Array.isArray(dst.customWords) ? dst.customWords.length : 0,
       };
     }
   }
@@ -203,7 +230,7 @@ export function gameRoomView(room: GameRoomRow, members: GameMemberRow[], forUse
     ddz,
     jj,
     gm,
-    td,
+    dg,
     myHand,
     myAiHands,
   };
@@ -261,14 +288,14 @@ export async function myActiveGameRoom(userId: string): Promise<GameRoomRow | nu
 }
 
 /** 僵死房间清扫：waiting >15 分钟全员离线 → ended；playing 全部游戏全员离线 >6 分钟 → ended（中断）
- *  （v4.9.65 扩到四款：ddz/gomoku/truthdare/jumpjump） */
+ *  （v4.9.66 四款：ddz/gomoku/drawguess/jumpjump） */
 export async function sweepStaleGameRooms(): Promise<void> {
   const staleWaiting = await db.gameRoom.findMany({
     where: { status: 'waiting', createdAt: { lt: new Date(Date.now() - 15 * 60_000) } },
     take: 20,
   });
   const stalePlaying = await db.gameRoom.findMany({
-    where: { status: 'playing', kind: { in: ['ddz', 'gomoku', 'truthdare', 'jumpjump'] }, updatedAt: { lt: new Date(Date.now() - 6 * 60_000) } },
+    where: { status: 'playing', kind: { in: ['ddz', 'gomoku', 'drawguess', 'jumpjump'] }, updatedAt: { lt: new Date(Date.now() - 6 * 60_000) } },
     take: 20,
   });
   for (const room of [...staleWaiting, ...stalePlaying]) {

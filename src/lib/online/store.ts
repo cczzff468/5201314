@@ -73,8 +73,8 @@ interface OnlineState {
   listenRoom: OnlineListenRoom | null;
   /** v4.9.44 游戏房间（跳一跳/斗地主；个性化视图） */
   gameRoom: GameRoomView | null;
-  /** v4.9.44 收到的游戏邀请（点击接受）；v4.9.65 扩四款（game-kinds） */
-  gameInvite: { roomId: string; gameKind: 'jumpjump' | 'ddz' | 'gomoku' | 'truthdare'; from: { userId: string; nickname: string; avatar: string } } | null;
+  /** v4.9.44 收到的游戏邀请（点击接受）；v4.9.66 扩四款（game-kinds） */
+  gameInvite: { roomId: string; gameKind: 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess'; from: { userId: string; nickname: string; avatar: string } } | null;
   wallet: OnlineWalletInfo | null;
   cursor: string;
   popups: OnlinePopup[];
@@ -718,7 +718,7 @@ export const useOnline = create<OnlineState>((set, get) => ({
             kind: string;
             room?: GameRoomView;
             roomId?: string;
-            gameKind?: 'jumpjump' | 'ddz' | 'gomoku' | 'truthdare';
+            gameKind?: 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess';
             from?: { userId: string; nickname: string; avatar: string };
           };
           if ((d.kind === 'state' || d.kind === 'started' || d.kind === 'matched' || d.kind === 'ended') && d.room) {

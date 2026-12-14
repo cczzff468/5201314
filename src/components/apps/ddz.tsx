@@ -32,7 +32,7 @@ import { setImmersive } from '@/lib/ios/immersive-store';
 import { useUI } from '@/lib/ios/store';
 import { onlineApi } from '@/lib/online/api';
 import { useOnline } from '@/lib/online/store';
-import { listContactsFor } from '@/lib/ios/contacts-store';
+import { listContactsFor, ownerRealName } from '@/lib/ios/contacts-store';
 import { displayNameOf, type ContactRecord } from '@/lib/contacts';
 import { platformAvatar, platformName, type GameRoomView, type GameMemberView } from '@/lib/online/types';
 import { onlineDisplayName } from '@/lib/online/remarks';
@@ -41,7 +41,7 @@ import {
   beats, cardName, cardSuit, classify, decideBid, decideDouble, decideMoveState,
   genMoves, isRedSuit, type CardId, type DdzState,
 } from '@/lib/games/ddz';
-import { gameAiChatReply, gameMemoryWrite, pickTableTalk, type GameChatMsg } from '@/lib/games/game-ai';
+import { gameAiChatReply, gameDdzStyle, gameMemoryWrite, pickTableTalk, type GameChatMsg, type DdzPlayStyle } from '@/lib/games/game-ai';
 import { appendLocalGameCard } from '@/lib/games/game-invite';
 // v4.9.63 机主令「真实采样音效 + 轻快背景音乐（带开关）」：共享游戏音频引擎
 import { sndCardFlick, sndDeal, sndExplosion, sndHorn, sndDefeat, bindBgm, ddzBgmFlag, hapticBomb, hapticWin } from '@/lib/games/game-audio';
@@ -814,10 +814,10 @@ function TableView({ seats, phase, bidStage, bottom, multiplier, baseUnit, myHan
           </div>
         )}
 
-        {/* v4.9.64 机主令「历史聊天记录放在右下角那片区域，不要任何气泡和边框」：
-            聊天记录以纯文本行铺在牌桌右下角（右对齐、深色投影保证蓝底可读，无气泡无背景） */}
+        {/* v4.9.64 机主令「历史聊天记录放在右下角那片区域，不要任何气泡和边框」→ v4.9.66 再进化：
+            消息相对对齐——我发的靠右、别人发的靠左；仍在牌桌右下角、历史正下方就是小输入条 */}
         {chatLog && (
-          <div className="pointer-events-none absolute bottom-[58px] right-3 z-20 flex flex-col items-end">
+          <div className="pointer-events-none absolute bottom-[50px] right-3 z-20 flex flex-col items-end">
             {chatLog}
           </div>
         )}
@@ -995,15 +995,17 @@ function TableView({ seats, phase, bidStage, bottom, multiplier, baseUnit, myHan
           </div>
         </div>
 
-        {/* v4.9.64 机主令「输入框没有横向」根修：输入条移进旋转舞台底边（牌桌坐标系内恒横向）。
-            有 chatBar（联机）→ 底边行 = 房间号标签 + 输入条；无（单机预留）→ 沿用旧底边条 */}
+        {/* v4.9.64 机主令「输入框没有横向」根修：输入条在旋转舞台底边恒横向。
+            v4.9.66 机主令「输入框变小一点，放在右下角历史信息下面」：
+            底边行 = 房间号标签（左）+ 紧凑小输入条（右）——正对右下角聊天历史的正下方；
+            无 chatBar（单机预留）→ 沿用旧底边条 */}
         {chatBar ? (
-          <div className="relative z-20 flex shrink-0 items-center gap-2.5 px-3 pb-[6px]">
+          <div className="relative z-20 flex shrink-0 items-center justify-between px-3 pb-[6px]">
             <span className="flex shrink-0 flex-col items-start leading-none">
               <span className="text-[12px] font-black tracking-[0.16em] text-white drop-shadow-[0_1px_3px_rgba(9,42,74,0.5)]">斗地主</span>
               <span className="mt-[2px] text-[9px] font-medium tracking-wide text-white/75">房间 {roomNo}</span>
             </span>
-            <div className="min-w-0 flex-1">{chatBar}</div>
+            <div className="min-w-0 shrink-0">{chatBar}</div>
           </div>
         ) : (
           <div className="relative z-20 flex h-[30px] shrink-0 items-center justify-between px-3 pb-1">
@@ -2078,9 +2080,11 @@ function InviteSheet({ room, onClose, onToast }: {
 // 录音太短会被静默丢弃，用户看起来就是没反应。现在：①按住即弹录音浮层（红点脉动+计时+
 // 「松开发送」），让「正在录音」看得见；②太短/快速点按 → 浮层提示「按住说话，说完松开」；
 // ③权限失败照旧红字提示。
-function ChatInputRow({ text, setText, onSend, onVoice }: {
+function ChatInputRow({ text, setText, onSend, onVoice, compact }: {
   text: string; setText: (t: string) => void; onSend: () => void;
   onVoice: (voiceDataUrl: string, dur: number, wave: number[], transcript: string) => void;
+  /** v4.9.66 机主令「输入框变小一点，放在右下角历史信息下面」：紧凑态——右下角小输入条 */
+  compact?: boolean;
 }) {
   const [holdErr, setHoldErr] = useState('');
   /** v4.9.63 太短/快速点按提示（1.6s 自隐） */
@@ -2108,18 +2112,23 @@ function ChatInputRow({ text, setText, onSend, onVoice }: {
     onStartError: (msg) => setHoldErr(msg),
   });
 
+  const h = compact ? 'h-7' : 'h-9';
+  const sendCls = compact
+    ? 'flex h-7 w-7 shrink-0 items-center justify-center rounded-full shadow'
+    : 'flex h-9 w-9 shrink-0 items-center justify-center rounded-full shadow';
+
   return (
-    <div className="relative flex items-center gap-2 px-1">
+    <div className={`relative flex items-center gap-1.5 ${compact ? 'w-[218px] px-0' : 'flex-1 px-1'}`}>
       <input
         value={text}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => { if (e.key === 'Enter') onSend(); }}
         placeholder="说点什么…"
         maxLength={400}
-        className="min-w-0 flex-1 rounded-full border border-[#12314e]/12 bg-white px-4 py-2 text-[14px] text-[#0e2a45] outline-none placeholder:text-[#9aa1aa]"
+        className={`min-w-0 rounded-full border border-[#12314e]/12 bg-white px-3 ${h} ${compact ? 'flex-1 text-[12px]' : 'flex-1 px-4 text-[14px]'} text-[#0e2a45] outline-none placeholder:text-[#9aa1aa]`}
       />
-      <button type="button" aria-label="发送" onClick={onSend} className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full shadow ${BLUE_BTN}`}>
-        <Send className="h-4 w-4" />
+      <button type="button" aria-label="发送" onClick={onSend} className={`${sendCls} ${BLUE_BTN}`}>
+        <Send className={compact ? 'h-3.5 w-3.5' : 'h-4 w-4'} />
       </button>
       <button
         type="button"
@@ -2127,10 +2136,10 @@ function ChatInputRow({ text, setText, onSend, onVoice }: {
         onPointerDown={(e) => { e.preventDefault(); setTapHint(''); rec.start(); }}
         onPointerUp={(e) => { e.preventDefault(); rec.finish(); }}
         onPointerLeave={() => { if (rec.phase === 'recording') rec.finish(); }}
-        className={`flex h-9 shrink-0 touch-none select-none items-center gap-1 rounded-full px-3 text-[12px] font-medium ${rec.phase === 'recording' ? 'bg-[#e5484d] text-white' : 'border border-[#12314e]/12 bg-white text-[#3d5a74]'}`}
+        className={`flex ${h} shrink-0 touch-none select-none items-center gap-1 rounded-full ${compact ? 'px-2 text-[10.5px]' : 'px-3 text-[12px] font-medium'} ${rec.phase === 'recording' ? 'bg-[#e5484d] text-white' : 'border border-[#12314e]/12 bg-white text-[#3d5a74]'}`}
       >
-        <Mic className="h-4 w-4" />
-        {rec.phase === 'recording' ? `${Math.floor(rec.seconds)}s` : '语音'}
+        <Mic className={compact ? 'h-3.5 w-3.5' : 'h-4 w-4'} />
+        {rec.phase === 'recording' ? `${Math.floor(rec.seconds)}s` : (compact ? '' : '语音')}
       </button>
       {/* v4.9.63 录音中浮层：红点脉动 + 计时 + 松开发送（「点击没反应」根修——录音态看得见） */}
       {rec.phase === 'recording' && (
@@ -2204,6 +2213,34 @@ function OnlineGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m
   const bidStage: 'call' | 'rob' | 'double' = ddz?.bidStage ?? 'call';
   const bidLog = ddz?.bidLog ?? [];
   const ended = phase === 'ended';
+
+  // ---------- v4.9.66 机主令「让 AI 根据人设记忆上下文来玩斗地主，比如说故意输，或者会玩」 ----------
+  // 开局（种子落定）后，归属我的 AI 每位按人设+记忆问一次本局心态（let/hard/normal）；
+  // 结果只存内存 ref（随局作废）——放水的 AI 出牌、聊天全按这个心态走。
+  const aiStyleRef = useRef<Map<string, { style: DdzPlayStyle; ctxLine: string }>>(new Map());
+  useEffect(() => {
+    if (!ddz || (phase !== 'bidding' && phase !== 'playing')) return;
+    const pool = myAi.filter((a) => a.localCharId || a.snapshot);
+    if (pool.length === 0) return;
+    let alive = true;
+    void (async () => {
+      const owner = await ownerRealName().catch(() => '');
+      for (const a of pool) {
+        const key = `${room.seed}:${a.id}`;
+        if (aiStyleRef.current.has(key)) continue;
+        aiStyleRef.current.set(key, { style: 'normal', ctxLine: '' }); // 占位防重复拉
+        const r = await gameDdzStyle({ id: a.id, name: a.name, localCharId: a.localCharId, snapshot: a.snapshot }, { ownerName: owner });
+        if (!alive) return;
+        aiStyleRef.current.set(key, r);
+      }
+    })().catch(() => undefined);
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [room.seed, phase === 'ended']);
+  const styleOf = useCallback((memberRowId: string): { style: DdzPlayStyle; ctxLine: string } | null => {
+    const hit = aiStyleRef.current.get(`${room.seed}:${memberRowId}`);
+    return hit?.ctxLine ? hit : null;
+  }, [room.seed]);
 
   // 进牌桌：隐藏状态栏（v4.9.54 横屏全靠 LandscapeStage CSS 旋转——requestFullscreen/
   // screen.orientation.lock 已根修删除：那正是网页「反复横竖屏」「匹配后黑屏几秒」的元凶）；
@@ -2312,24 +2349,53 @@ function OnlineGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m
     return () => window.clearInterval(iv);
   }, [resyncRoom]);
 
-  /** 代行动作（最新视图上决策）：AI 座位代跑 / 我的托管 / 我的倒计时到期代打共用；被拒即拉权威房态自愈 */
+  /** 代行动作（最新视图上决策）：AI 座位代跑 / 我的托管 / 我的倒计时到期代打共用；被拒即拉权威房态自愈。
+   *  v4.9.66 机主令「AI 根据人设记忆上下文来玩，比如故意输」：归属我的 AI 是「故意输」
+   *  心态时——叫牌一律不叫不抢不加倍；出牌不压机主的牌、不丢炸弹/王炸（嘴上由聊天找借口）。 */
   const actFor = useCallback((z: GameRoomView, actorId: string): void => {
     const d = z.ddz;
     if (!d) return;
     const actor = z.members.find((m) => m.id === actorId);
     if (!actor) return;
     const hand = actor.isMe ? (z.myHand ?? []) : (z.myAiHands[actor.id] ?? []);
+    // v4.9.66 人设心态（只有「我拥有的 AI 座位」按心态打；我的托管/超时代打不受影响）
+    const isLetAi = actor.kind === 'ai' && actor.mine && styleOf(actor.id)?.style === 'let';
     if (d.phase === 'bidding') {
-      const act = d.bidStage === 'double' ? decideDouble(hand) : decideBid(hand);
+      const act = isLetAi ? 0 : (d.bidStage === 'double' ? decideDouble(hand) : decideBid(hand));
       void onlineApi.gameDdzBid(z.id, actorId, act).catch(() => { void resyncRoom(); });
     } else if (d.phase === 'playing') {
       const fake = buildFakeState(z, actorId, hand);
       const seatIdx = z.members.findIndex((m) => m.id === actorId);
-      const move = fake ? decideMoveState(fake, seatIdx) : null;
+      if (!fake) return;
+      if (isLetAi) {
+        // 故意输：机主（真人我）出的牌一律不压；自己领出只出最小解、绝不丢炸弹/王炸
+        const ownerSeat = z.members.findIndex((m) => m.isMe);
+        if (fake.lastPlay && fake.lastPlay.by === ownerSeat) {
+          void onlineApi.gameDdzPass(z.id, actorId).catch(() => { void resyncRoom(); });
+          return;
+        }
+        const move = decideMoveState(fake, seatIdx);
+        if (!move) {
+          void onlineApi.gameDdzPass(z.id, actorId).catch(() => { void resyncRoom(); });
+        } else if (move.type === 'bomb' || move.type === 'rocket' || move.type === 'four2' || move.type === 'four2pair') {
+          // 有炸弹也不炸——手软；退而求其次找同牌型最小解，找不着就过
+          const all = genMoves(hand, null);
+          const softest = all.find((mv) => mv.type === move.type && mv.cards.length === move.cards.length);
+          if (softest && softest.type !== 'bomb' && softest.type !== 'rocket' && softest.type !== 'four2' && softest.type !== 'four2pair') {
+            void onlineApi.gameDdzPlay(z.id, actorId, softest.cards).catch(() => { void resyncRoom(); });
+          } else {
+            void onlineApi.gameDdzPass(z.id, actorId).catch(() => { void resyncRoom(); });
+          }
+        } else {
+          void onlineApi.gameDdzPlay(z.id, actorId, move.cards).catch(() => { void resyncRoom(); });
+        }
+        return;
+      }
+      const move = decideMoveState(fake, seatIdx);
       if (move) void onlineApi.gameDdzPlay(z.id, actorId, move.cards).catch(() => { void resyncRoom(); });
       else void onlineApi.gameDdzPass(z.id, actorId).catch(() => { void resyncRoom(); });
     }
-  }, [buildFakeState, resyncRoom]);
+  }, [buildFakeState, resyncRoom, styleOf]);
 
   // 看门狗自愈代打：每 ~0.9s 检查最新房态，轮到「我的 AI 座位 / 托管中的我」
   // 就按各自时机代打；同一决策点若请求被拒/丢失 → 周期重试直到局面推进。
@@ -2479,10 +2545,10 @@ function OnlineGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m
       ? `你是地主，单独一队，以一打二对抗农民${farmersList.join('和')}`
       : `你是农民，你和${farmersList.filter((n) => n !== sp.name).join('、')}是同一队（农民一伙，2 打 1），要互相配合压制地主${landlordNameOf(landlord)}`;
     const gameContext = ddz
-      ? `当前阶段：${phase === 'bidding' ? (bidStage === 'call' ? '叫地主中' : bidStage === 'rob' ? '抢地主中' : '加倍中') : phase === 'playing' ? '出牌中' : '已结束'}；阵营：地主是${landlordNameOf(landlord) || '（还没定）'}，农民是${farmersList.join('、')}（两个农民一伙，联手打地主这个单独一队的人）；${myTeamText}；各人剩余牌数：${members.map((m, i) => `${m.name} ${ddz.handLens[i] ?? '?'}张`).join('、')}${lastPlay ? `；刚刚${lastPlay.name}出了${lastPlay.cards.map(cardName).join(' ')}` : ''}${ddz.result ? `；对局结束：${ddz.result.winner}号位赢了` : ''}。`
+      ? `当前阶段：${phase === 'bidding' ? (bidStage === 'call' ? '叫地主中' : bidStage === 'rob' ? '抢地主中' : '加倍中') : phase === 'playing' ? '出牌中' : '已结束'}；阵营：地主是${landlordNameOf(landlord) || '（还没定）'}，农民是${farmersList.join('、')}（两个农民一伙，联手打地主这个单独一队的人）；${myTeamText}；各人剩余牌数：${members.map((m, i) => `${m.name} ${ddz.handLens[i] ?? '?'}张`).join('、')}${lastPlay ? `；刚刚${lastPlay.name}出了${lastPlay.cards.map(cardName).join(' ')}` : ''}${ddz.result ? `；对局结束：${ddz.result.winner}号位赢了` : ''}${styleOf(sp.id) ? `；${styleOf(sp.id)!.ctxLine}` : ''}。`
       : '牌局未开始';
     return { roster, history, gameContext };
-  }, [members, msgs, ddz, phase, bidStage, landlord, lastPlay]);
+  }, [members, msgs, ddz, phase, bidStage, landlord, lastPlay, styleOf]);
 
   /** AI 分句连发（同一条管线：联机落 OnlineMessage；失败静默） */
   const sendAiSegments = useCallback(async (sp: GameMemberView, segs: string[]): Promise<void> => {
@@ -2860,8 +2926,11 @@ function OnlineGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m
     const shown = msgs.filter((m) => m.kind !== 'system').slice(-5);
     if (shown.length === 0) return null;
     return (
-      <div className="flex max-w-[320px] flex-col items-end gap-[3px]">
+      // v4.9.66 机主令「我发的信息和 AI 发的消息是相对的」：右下角聊天历史改左右对齐——
+      // 我发的靠右（不带名字，聊天软件同款），别人/AI 发的靠左带名字；纯文本无气泡照旧
+      <div className="flex w-[300px] flex-col gap-[3px]">
         {shown.map((m) => {
+          const isMine = m.senderKind === 'user' && m.senderId === myUserId;
           const member = m.senderKind === 'user'
             ? room.members.find((x) => x.kind === 'user' && x.userId === m.senderId)
             : room.members.find((x) => x.id === m.senderId);
@@ -2873,10 +2942,14 @@ function OnlineGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m
           return (
             <div
               key={m.id}
-              className="max-w-full truncate text-[11.5px] font-medium text-white"
-              style={{ textShadow: '0 1px 4px rgba(9,42,74,0.85)', animation: 'ddzPopIn .18s ease-out both' }}
+              className={`flex w-full ${isMine ? 'justify-end' : 'justify-start'}`}
             >
-              <b className="font-bold text-[#cfe6ff]">{name}</b>：{text || '[语音消息]'}
+              <div
+                className={`max-w-[88%] truncate text-[11.5px] font-medium ${isMine ? 'text-white' : 'text-[#cfe6ff]'}`}
+                style={{ textShadow: '0 1px 4px rgba(9,42,74,0.85)', animation: 'ddzPopIn .18s ease-out both' }}
+              >
+                {isMine ? (text || '[语音消息]') : <><b className="font-bold">{name}</b>：{text || '[语音消息]'}</>}
+              </div>
             </div>
           );
         })}
@@ -2911,7 +2984,7 @@ function OnlineGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m
             onHint={applyHint}
             chatLog={chatLogNode}
             chatBar={
-              <ChatInputRow text={chatText} setText={setChatText} onSend={() => void sendChat()} onVoice={onVoiceChat} />
+              <ChatInputRow compact text={chatText} setText={setChatText} onSend={() => void sendChat()} onVoice={onVoiceChat} />
             }
             resultPanel={ended && ddz?.result ? (
               <ResultPanel
