@@ -77,7 +77,8 @@ interface DgStateLite {
   candidates?: Array<{ w: string; c: string }>;
   word?: string | null;
   wordCat?: string;
-  strokes?: Array<{ c: number; w: number; p: number[] }>;
+  /** v4.9.67：c 支持调色板下标（number）或 #rrggbb 自定义色（string） */
+  strokes?: Array<{ c: number | string; w: number; p: number[] }>;
   drawerImg?: string | null;
   guesserRowId?: string | null;
   guessSeq?: number;

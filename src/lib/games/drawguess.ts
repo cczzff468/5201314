@@ -30,14 +30,16 @@ export const DG_WORD_BANK: Record<string, string[]> = {
 export const DG_FLAT_BANK: Array<{ w: string; c: string }> = Object.entries(DG_WORD_BANK)
   .flatMap(([c, ws]) => ws.map((w) => ({ w, c: String(c) })));
 
-/** 各阶段时限（秒）：roles 选边 60s 自动补位；wordPick 45s 不挑自动挑；drawing 90s；reveal 12s 自动下一轮 */
+/** 各阶段时限（秒）：roles 选边 60s 自动补位；drawing 90s；reveal 12s 自动下一轮
+ *  v4.9.67 机主令「不要用户和 AI 来选择词，随机选择词」：wordPick 阶段退役（老房间存量状态
+ *  由 dgTimeup 看门狗自愈），新对局 roles 收口直接随机发词进 drawing。 */
 export const DG_PHASE_SECONDS: Record<DgPhase, number> = { roles: 60, wordPick: 45, drawing: 90, reveal: 12 };
 
 export type DgPhase = 'roles' | 'wordPick' | 'drawing' | 'reveal';
 export type DgPref = 'draw' | 'guess';
 
-/** 一笔（坐标归一化 0..1000 整数；c=颜色下标 0..5；w=线宽下标 0..2） */
-export interface DgStroke { c: number; w: number; p: number[] }
+/** 一笔（坐标归一化 0..1000 整数；c=颜色下标 0..5 或 #rrggbb 自定义色；w=线宽：0..2 预设档 / 3..24 像素宽） */
+export interface DgStroke { c: DgStrokeColor; w: number; p: number[] }
 
 /** 服务端权威状态（stateJson 全量存） */
 export interface DgState {
@@ -69,6 +71,8 @@ export interface DgState {
   usedWords: string[];
   /** 房主自定义词库（等待房设置；开局后不可改） */
   customWords: string[];
+  /** 本轮画者已发提示词条数（防刷屏，每轮重置；v4.9.67） */
+  hintSeq: number;
 }
 
 export function initDgState(customWords: string[] = []): DgState {
@@ -92,6 +96,7 @@ export function initDgState(customWords: string[] = []): DgState {
     phaseAt: Date.now(),
     usedWords: [],
     customWords,
+    hintSeq: 0,
   };
 }
 
@@ -133,13 +138,39 @@ export function dgGuessCheck(guessRaw: string, word: string): DgGuessResult {
   return 'wrong';
 }
 
-/** 猜的人看到的词面提示：＿＿＿＿ · 食物 · 2字 */
+/** 猜的人看到的词面提示（v4.9.67 机主令「要显示几个字」：字数紧跟词面）：＿＿＿＿ · 2个字 · 食物 */
 export function dgHint(word: string, cat: string): string {
   const clean = word.trim();
-  return `${'＿'.repeat(Math.min(clean.length, 8))} · ${clean.length}字${cat && cat !== '自定义' ? ` · ${cat}` : ''}`;
+  return `${'＿'.repeat(Math.min(clean.length, 8))} · ${clean.length}个字${cat && cat !== '自定义' ? ` · ${cat}` : ''}`;
 }
 
-/** 挑 3 个候选词（避开最近用过的；自定义词库优先，不够再从官方词库补） */
+/** v4.9.67 机主令「随机选择词」：系统随机发一个词（自定义词库优先、避开最近用过的；
+ *  全用光就重置 usedWords 再来）。发到 st.word/wordCat，同时清空候选。 */
+export function dgDealWord(st: DgState): { w: string; c: string } | null {
+  const seen = new Set(st.usedWords);
+  const pool: Array<{ w: string; c: string }> = [];
+  const push = (w: string, c: string): void => {
+    const t = w.trim().slice(0, 12);
+    if (t && !seen.has(t) && !pool.some((x) => x.w === t)) pool.push({ w: t, c });
+  };
+  for (const raw of st.customWords) push(raw, '自定义');
+  if (pool.length < 8) for (const e of DG_FLAT_BANK) push(e.w, e.c);
+  if (pool.length === 0) {
+    st.usedWords = [];
+    seen.clear();
+    for (const raw of st.customWords) push(raw, '自定义');
+    for (const e of DG_FLAT_BANK) push(e.w, e.c);
+  }
+  if (pool.length === 0) return null;
+  const pick = pool[Math.floor(Math.random() * pool.length)];
+  st.word = pick.w;
+  st.wordCat = pick.c;
+  st.candidates = [];
+  st.hintSeq = 0;
+  return pick;
+}
+
+/** 挑 3 个候选词（v4.9.67 随机发词后退役，保留给老房间存量状态自愈） */
 export function dgPickCandidates(st: DgState): Array<{ w: string; c: string }> {
   const pool: Array<{ w: string; c: string }> = [];
   const seen = new Set(st.usedWords);
@@ -162,12 +193,18 @@ export function dgPickCandidates(st: DgState): Array<{ w: string; c: string }> {
   return out;
 }
 
-/** 校验一笔（防脏数据：坐标 0..1000 整数、点数 2..256） */
+/** 一笔的颜色：调色板下标（0..5）或自定义 hex（v4.9.67 机主令「画笔可以自定义颜色」） */
+export type DgStrokeColor = number | string;
+
+/** 校验一笔（防脏数据：坐标 0..1000 整数、点数 2..256）。
+ *  v4.9.67：c 支持 #rrggbb 自定义色；w 0..24（0..2 = 预设线宽档，3+ = 直接像素宽）。 */
 export function dgValidateStroke(s: unknown): DgStroke | null {
   if (typeof s !== 'object' || s === null) return null;
   const r = s as Record<string, unknown>;
-  const c = Math.max(0, Math.min(5, Math.round(Number(r.c ?? 0))));
-  const w = Math.max(0, Math.min(2, Math.round(Number(r.w ?? 1))));
+  let c: number | string;
+  if (typeof r.c === 'string' && /^#[0-9a-fA-F]{6}$/.test(r.c)) c = r.c.toLowerCase();
+  else c = Math.max(0, Math.min(5, Math.round(Number(r.c ?? 0))));
+  const w = Math.max(0, Math.min(24, Math.round(Number(r.w ?? 1))));
   const p = Array.isArray(r.p) ? r.p : [];
   if (p.length < 4 || p.length > 512 || p.length % 2 !== 0) return null;
   const pts: number[] = [];

@@ -480,6 +480,61 @@ export async function gameDgDescribe(
   return [stubs[Math.floor(Math.random() * stubs.length)]];
 }
 
+/** v4.9.67 机主令「轮到 AI 画了，但是 AI 没有画」根修：AI 真笔画——让 LLM 直接输出
+ *  1000×1000 坐标系的简笔折线（-strokes JSON），归属人浏览器逐笔 dgStroke 上交，
+ *  全场看着 AI 一笔一笔画出来（比生图更「真在画」，且不依赖生图模型配置）。
+ *  返回 null = 折线不可用（回落生图/嘴画）。 */
+export async function gameDgDrawStrokes(
+  member: GameAiMemberLite,
+  word: string,
+  opts: { ownerName?: string },
+): Promise<Array<{ c: number; w: number; p: number[] }> | null> {
+  const owner = (opts.ownerName || '').trim() || '我';
+  const persona = snapshotToPersona(member);
+  try {
+    const raw = await Promise.race([
+      callGameLlm([
+        { role: 'system', content: [
+          `你是简笔画小画家「${member.name}」（${owner} 的恋人/好友），正在你画我猜里画「${word}」，让大家看着线条猜出来。`,
+          persona.persona ? `你的性格：${persona.persona}（画得随性一点也可以）` : '',
+          `在 1000×1000 的画布坐标系里用折线画它的简笔画，规则：`,
+          `- 总共 6~18 笔，先画主体轮廓，再补关键细节，让人一眼能认出来`,
+          `- 每笔是连续坐标点串 [x1,y1,x2,y2,...]，点数 2~30 个，坐标 0~1000 整数，线条连贯别太抽象`,
+          `- 不要画文字、字母、数字、拼音`,
+          `只输出 JSON（不要 markdown 不要解释）：{"strokes":[{"c":0,"w":1,"p":[120,300,340,310,520,560]},...]}，c=颜色下标 0黑1红2黄3蓝4青5紫，w=线宽下标 0细1中2粗。`,
+        ].filter(Boolean).join('\n') },
+        { role: 'user', content: `开画「${word}」！` },
+      ]),
+      new Promise<string>((resolve) => setTimeout(() => resolve(''), 12_000)),
+    ]);
+    if (!raw) return null;
+    const i0 = raw.indexOf('{');
+    const i1 = raw.lastIndexOf('}');
+    if (i0 < 0 || i1 <= i0) return null;
+    const parsed = JSON.parse(raw.slice(i0, i1 + 1)) as { strokes?: unknown };
+    if (!parsed || !Array.isArray(parsed.strokes)) return null;
+    const out: Array<{ c: number; w: number; p: number[] }> = [];
+    for (const s of parsed.strokes) {
+      if (out.length >= 24) break;
+      const r = (s ?? {}) as Record<string, unknown>;
+      const c = Math.max(0, Math.min(5, Math.round(Number(r.c ?? 0))));
+      const w = Math.max(0, Math.min(2, Math.round(Number(r.w ?? 1))));
+      const arr = Array.isArray(r.p) ? r.p : [];
+      const pts: number[] = [];
+      for (const v of arr) {
+        const n = Math.round(Number(v));
+        if (!Number.isFinite(n)) continue;
+        pts.push(Math.max(0, Math.min(1000, n)));
+        if (pts.length >= 120) break;
+      }
+      if (pts.length >= 4 && pts.length % 2 === 0) out.push({ c, w, p: pts });
+    }
+    if (out.length < 2) return null;
+    return out;
+  } catch { /* 回落 */ }
+  return null;
+}
+
 /** v4.9.66 你画我猜：AI 猜者出词。输入 = 识图模型对画面的描述（可能为空）+ 词面提示
  *  + 已经猜错的词；按人设出一个最像的词。返回 ''=随机端个常见词。 */
 export async function gameDgGuessWord(

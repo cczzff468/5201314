@@ -44,7 +44,7 @@ import {
 import { applyBid, applyPass, applyPlay, finalizeBidding, initDdz, type CardId, type DdzState } from '@/lib/games/ddz';
 import { gmApplyMove, initGomoku, type GomokuState } from '@/lib/games/gomoku';
 import {
-  dgCleanCustomWords, dgGuessCheck, dgPickCandidates, dgValidateStroke, initDgState,
+  dgCleanCustomWords, dgDealWord, dgGuessCheck, dgNormalize, dgPickCandidates, dgValidateStroke, initDgState,
   DG_PHASE_SECONDS, type DgState,
 } from '@/lib/games/drawguess';
 import { gameKindName, isGameKindId } from '@/lib/games/game-kinds';
@@ -108,8 +108,10 @@ async function persistDg(room: GameRoomRow, st: DgState): Promise<GameRoomRow> {
 }
 
 /** roles 收口：全员都选了边 → 定画者——只有一个想画的就 TA 画；都不想画/多人想画 → 骰子摇点
- *  （机主令原话「两个都先猜，那就用骰子来决定」）。返回 [是否收口, 骰子命中的成员名（摇了才有）] */
-function dgResolveRoles(st: DgState, sorted: GameMemberRow[]): { done: boolean; diceName: string | null } {
+ *  （机主令原话「两个都先猜，那就用骰子来决定」）。
+ *  v4.9.67 机主令「不要用户和 AI 来选择词，随机选择词」：收口后系统直接随机发词，
+ *  跳过 wordPick 直接进 drawing（老房间存量 wordPick 态仍由 dgTimeup 自愈）。 */
+function dgResolveRoles(st: DgState, sorted: GameMemberRow[]): { done: boolean; diceName: string | null; word: string | null } {
   const wants = sorted.filter((m) => st.prefs[m.id] === 'draw');
   let drawer: GameMemberRow;
   let diceName: string | null = null;
@@ -123,11 +125,16 @@ function dgResolveRoles(st: DgState, sorted: GameMemberRow[]): { done: boolean; 
     diceName = drawer.name;
   }
   st.drawerRowId = drawer.id;
-  st.phase = 'wordPick';
+  const dealt = dgDealWord(st);
+  st.phase = 'drawing';
   st.phaseAt = Date.now();
   st.turnSeq += 1;
-  st.candidates = dgPickCandidates(st);
-  return { done: true, diceName };
+  st.strokes = [];
+  st.drawerImg = null;
+  st.wrongs = [];
+  st.guessSeq = 0;
+  st.guesserRowId = dgNextGuesser(sorted, drawer.id, drawer.seat)?.id ?? null;
+  return { done: true, diceName, word: dealt?.w ?? null };
 }
 
 /** drawing 阶段首位/下一位猜者：按座位序从画者之后一个一个轮（跳过画者；全员猜过回到首位） */
@@ -158,22 +165,21 @@ async function dgReveal(room: GameRoomRow, st: DgState, sorted: GameMemberRow[],
   return persistDg(room, st);
 }
 
-/** 下一轮：round+1，画者按座位轮换（人人都能画到），词面重置（自定义词库/usedWords 保留） */
+/** 下一轮：round+1，画者按座位轮换（人人都能画到），随机发词直接开画
+ *  （v4.9.67 机主令「随机选择词」；自定义词库/usedWords 保留） */
 function dgStartNextRound(st: DgState, sorted: GameMemberRow[]): void {
   const curIdx = Math.max(0, sorted.findIndex((m) => m.id === st.drawerRowId));
   const next = sorted[(curIdx + 1) % sorted.length];
   st.round += 1;
   st.drawerRowId = next.id;
-  st.phase = 'wordPick';
+  dgDealWord(st);
+  st.phase = 'drawing';
   st.phaseAt = Date.now();
   st.turnSeq += 1;
-  st.candidates = dgPickCandidates(st);
-  st.word = null;
-  st.wordCat = '';
   st.strokes = [];
   st.drawerImg = null;
   st.wrongs = [];
-  st.guesserRowId = null;
+  st.guesserRowId = dgNextGuesser(sorted, next.id, next.seat)?.id ?? null;
   st.guessSeq = 0;
 }
 
@@ -767,16 +773,17 @@ export async function POST(req: NextRequest): Promise<Response> {
       drawerName = sorted.find((m) => m.id === st.drawerRowId)?.name ?? '';
     }
     const fresh = await persistDg(room, st);
-    if (st.phase === 'wordPick') {
+    if (st.phase === 'drawing') {
+      // v4.9.67 随机发词：词已直接发到画者手上（不公布）
       await gameSysMsg(room.id, diceName
-        ? `骰子摇到了 ${diceName} —— 这一轮由 TA 来画！`
-        : `${drawerName} 想画，这一轮由 TA 来画！`, gameRoomUserIds(sorted));
+        ? `骰子摇到了 ${diceName} —— 这轮 TA 画！词已随机发到手上，开画！`
+        : `${drawerName} 想画 —— 词已随机发到 TA 手上，开画！`, gameRoomUserIds(sorted));
     }
     await broadcastRoom(fresh, undefined, 'state');
     return ok({ room: gameRoomView(fresh, sorted, user.id) });
   }
 
-  /** 画者挑词（3 候选选 1）→ 进入 drawing，第一位猜者 = 画者座位之后 */
+  /** 画者挑词（v4.9.67 随机发词后退役，保留兼容老客户端/存量 wordPick 房）→ 进 drawing */
   if (action === 'dgPickWord') {
     if (room.kind !== 'drawguess' || room.status !== 'playing') return fail('状态不对');
     const st = safeParse<DgState>(room.stateJson, null as unknown as DgState);
@@ -881,6 +888,47 @@ export async function POST(req: NextRequest): Promise<Response> {
     return ok({ wrong: true, room: gameRoomView(fresh, sorted, user.id) });
   }
 
+  /** v4.9.67 机主令「画的那个人可以给出相关的提示词，但是不能聊天」：画者发提示词
+   *  （drawing 阶段专属；猜者/AI 猜者把它当线索，普通聊天被 messages 路由拦下）。 */
+  if (action === 'dgHint') {
+    if (room.kind !== 'drawguess' || room.status !== 'playing') return fail('状态不对');
+    const st = safeParse<DgState>(room.stateJson, null as unknown as DgState);
+    if (!st || st.phase !== 'drawing' || !st.drawerRowId) return fail('现在不在作画环节');
+    const drawer = memberById(st.drawerRowId);
+    if (!drawer) return fail('画者不在了');
+    const isDrawerUser = drawer.kind === 'user' && drawer.userId === user.id;
+    const isDrawerOwner = drawer.kind === 'ai' && drawer.ownerUserId === user.id;
+    if (!isDrawerUser && !isDrawerOwner) return fail('只有画者能发提示词', 403);
+    const text = String(body.text ?? '').trim().slice(0, 40);
+    if (!text) return fail('提示词不能为空');
+    // 防泄题：提示里不能直接带答案（去空白后包含即拒）
+    if (st.word && dgNormalize(text).includes(dgNormalize(st.word))) return fail('提示里不能直接带答案哦');
+    if ((st.hintSeq ?? 0) >= 12) return fail('提示够多啦，留点悬念~');
+    st.hintSeq = (st.hintSeq ?? 0) + 1;
+    const fresh = await persistDg(room, st);
+    const convKey = gameConvKey(room.id);
+    const row = await db.onlineMessage.create({
+      data: {
+        convType: 'game', convKey, senderId: drawer.id, senderKind: drawer.kind === 'ai' ? 'ai' : 'user',
+        senderName: drawer.name, senderAvatar: drawer.avatar, kind: 'hint', content: text.slice(0, GAME_TEXT_MAX),
+      },
+    }).catch(() => null);
+    if (row) {
+      pushToUsers(gameRoomUserIds(members), 'msg', {
+        id: row.id, convKey, convType: 'game', senderId: drawer.id, senderKind: drawer.kind === 'ai' ? 'ai' : 'user',
+        senderName: row.senderName, senderAvatar: row.senderAvatar, kind: 'hint',
+        content: row.content, payload: {}, recalled: false, createdAt: row.createdAt,
+      });
+      await broadcastRoom(fresh, undefined, 'state').catch(() => undefined);
+      return ok({ message: {
+        id: row.id, convKey, convType: 'game', senderId: drawer.id, senderKind: drawer.kind === 'ai' ? 'ai' : 'user',
+        senderName: row.senderName, senderAvatar: row.senderAvatar, kind: 'hint',
+        content: row.content, payload: {}, recalled: false, createdAt: row.createdAt,
+      }, room: gameRoomView(fresh, members, user.id) });
+    }
+    return fail('提示没发出去，再试一次');
+  }
+
   /** 阶段超时（服务端验 phaseAt 权威判定，谁都能点）：
    *  roles 60s 没选完 → 没选的当「想猜」收口；wordPick 45s 没挑 → 服务端代挑中间那个；
    *  drawing 90s 没人猜中 → 亮词进 reveal */
@@ -895,7 +943,7 @@ export async function POST(req: NextRequest): Promise<Response> {
       for (const m of sorted) if (!st.prefs[m.id]) st.prefs[m.id] = 'guess';
       const r = dgResolveRoles(st, sorted);
       const fresh = await persistDg(room, st);
-      await gameSysMsg(room.id, r.diceName ? `有人没选边，骰子替你们摇了：${r.diceName} 来画！` : '选边收口，这就开始挑词', gameRoomUserIds(sorted));
+      await gameSysMsg(room.id, r.diceName ? `有人没选边，骰子替你们摇了：${r.diceName} 来画！词已随机发好` : '选边收口，词已随机发到画者手上！', gameRoomUserIds(sorted));
       await broadcastRoom(fresh, undefined, 'state');
       return ok({ room: gameRoomView(fresh, sorted, user.id) });
     }
@@ -936,7 +984,7 @@ export async function POST(req: NextRequest): Promise<Response> {
     if (sorted.length < 2) return fail('人太少，开不了下一轮');
     dgStartNextRound(st, sorted);
     const fresh = await persistDg(room, st);
-    await gameSysMsg(room.id, `第 ${st.round} 轮：由 ${sorted.find((m) => m.id === st.drawerRowId)?.name ?? ''} 来画！`, gameRoomUserIds(sorted));
+    await gameSysMsg(room.id, `第 ${st.round} 轮：由 ${sorted.find((m) => m.id === st.drawerRowId)?.name ?? ''} 来画！词已随机发到 TA 手上`, gameRoomUserIds(sorted));
     await broadcastRoom(fresh, undefined, 'state');
     return ok({ room: gameRoomView(fresh, sorted, user.id) });
   }
