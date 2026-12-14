@@ -16,13 +16,13 @@
  *  - finishRun {roomId}          本人死亡定格；全员跑完 → 结算排名 + ended
  *  - ddzBid / ddzPass / ddzPlay {roomId, memberRowId, ...}  斗地主行动（本人或 AI 归属人）
  *  - gmMove {roomId, memberRowId, x, y}  五子棋落子（回合+空位校验 → 连五/平局结算）
- *  - dgBank {roomId, words}       你画我猜：房主等待房设置自定义词库（逗号/换行分隔）
+ *  - dgBank {roomId, words}       你画我猜：房内成员随时追加自定义词库（等待房/对局中都可，合并去重）
  *  - dgRole {roomId, rowId, pref} 选边想画/想猜（全员表态 → 唯一想画的画；都不想画/多人想画 → 骰子定）
  *  - dgPickWord {roomId, rowId, index}  画者从 3 候选词挑 1（进入 drawing，猜者按座位序一个一个猜）
  *  - dgStroke {roomId, stroke}    画者落一笔（笔迹广播）；dgDrawOps {op:'undo'|'clear'}
  *  - dgImage {roomId, img}        AI 画者归属人上交生成的涂鸦图（data URL）
- *  - dgGuess {roomId, rowId, text} 当前猜者猜词（对→reveal 计分；接近→继续；错→换下家）
- *  - dgPass {roomId, rowId}      当前猜者说过（换下家）
+ *  - dgGuess {roomId, rowId, text} 抢答猜词（v4.9.68：非画者随时猜，首个猜中者赢 +3，画者不计分）
+ *  - dgPass {roomId, rowId}      本人本轮过（非画者全员过 → 提前亮词）
  *  - dgTimeup {roomId}           阶段超时（服务端验 phaseAt：roles 补位/wordPick 代挑/drawing 收流）
  *  - dgNext {roomId}             reveal → 下一轮（画者按座位轮换，人人都能画到）
  *  - leave   {roomId}
@@ -44,7 +44,7 @@ import {
 import { applyBid, applyPass, applyPlay, finalizeBidding, initDdz, type CardId, type DdzState } from '@/lib/games/ddz';
 import { gmApplyMove, initGomoku, type GomokuState } from '@/lib/games/gomoku';
 import {
-  dgCleanCustomWords, dgDealWord, dgGuessCheck, dgNormalize, dgPickCandidates, dgValidateStroke, initDgState,
+  dgCleanCustomWords, dgDealWord, dgGuessCheck, dgMergeWords, dgNormalize, dgPickCandidates, dgValidateStroke, initDgState,
   DG_PHASE_SECONDS, type DgState,
 } from '@/lib/games/drawguess';
 import { gameKindName, isGameKindId } from '@/lib/games/game-kinds';
@@ -133,7 +133,9 @@ function dgResolveRoles(st: DgState, sorted: GameMemberRow[]): { done: boolean; 
   st.drawerImg = null;
   st.wrongs = [];
   st.guessSeq = 0;
-  st.guesserRowId = dgNextGuesser(sorted, drawer.id, drawer.seat)?.id ?? null;
+  st.guesserRowId = null;
+  st.passes = [];
+  st.guessCounts = {};
   return { done: true, diceName, word: dealt?.w ?? null };
 }
 
@@ -145,13 +147,15 @@ function dgNextGuesser(sorted: GameMemberRow[], drawerRowId: string, fromSeat: n
   return after;
 }
 
-/** reveal 落幕：计分（猜中者 +3，画者 +2；没人猜中不计）+ roundLog 追加 + 阶段翻转 */
+/** reveal 落幕：计分（v4.9.68 机主令「画那个不得分」：猜中者 +3，画者不计分；没人猜中不计）+ roundLog 追加 + 阶段翻转 */
 async function dgReveal(room: GameRoomRow, st: DgState, sorted: GameMemberRow[], winnerRowId: string | null): Promise<GameRoomRow> {
   const drawer = sorted.find((m) => m.id === st.drawerRowId) ?? null;
   const winner = winnerRowId ? sorted.find((m) => m.id === winnerRowId) ?? null : null;
   if (winner) {
     await db.gameMember.update({ where: { id: winner.id }, data: { score: { increment: 3 } } }).catch(() => undefined);
-    if (drawer) await db.gameMember.update({ where: { id: drawer.id }, data: { score: { increment: 2 } } }).catch(() => undefined);
+    // 响应视图用的还是预加分的内存行——同步一份，亮词卡分数徽不至于闪回旧值
+    const wRow = sorted.find((m) => m.id === winner.id);
+    if (wRow) wRow.score += 3;
   }
   if (st.word) {
     st.usedWords.push(st.word);
@@ -179,8 +183,10 @@ function dgStartNextRound(st: DgState, sorted: GameMemberRow[]): void {
   st.strokes = [];
   st.drawerImg = null;
   st.wrongs = [];
-  st.guesserRowId = dgNextGuesser(sorted, next.id, next.seat)?.id ?? null;
+  st.guesserRowId = null;
   st.guessSeq = 0;
+  st.passes = [];
+  st.guessCounts = {};
 }
 
 async function gameSysMsg(roomId: string, text: string, memberIds: string[]): Promise<void> {
@@ -736,19 +742,35 @@ export async function POST(req: NextRequest): Promise<Response> {
   }
 
   // ---------- v4.9.66 你画我猜（词库 / 选边 / 挑词 / 画 / 猜 / 轮转） ----------
-  /** 房主等待房设置自定义词库（stateJson 先存 {customWords}，开局时带进对局） */
+  /** v4.9.68 机主令「自定义词库（可选）放在右上角，随时可以添加，游戏期间也可以添加」：
+   *  房内任何成员、等待/对局中随时追加（合并去重、总量 200）——等待房存 {customWords}，
+   *  对局中合进 DgState.customWords（下一轮 dgDealWord 就会混进随机词池）。 */
   if (action === 'dgBank') {
     if (room.kind !== 'drawguess') return fail('状态不对');
-    if (!iAmHost) return fail('只有房主可以设置词库');
-    if (room.status !== 'waiting') return fail('开局后就不能改词库了');
+    if (!myMember) return fail('先加入房间才能加词');
+    if (room.status === 'ended') return fail('房间已经结束了');
     const words = dgCleanCustomWords(String(body.words ?? ''));
     if (words.length === 0) return fail('没解析出有效词语');
-    const fresh = (await db.gameRoom.update({
-      where: { id: room.id },
-      data: { stateJson: JSON.stringify({ customWords: words }), updatedAt: new Date() },
-    })) as GameRoomRow;
+    const sortedMembers = [...members].sort((a, b) => a.seat - b.seat);
+    let fresh: GameRoomRow;
+    let count = words.length;
+    if (room.status === 'waiting') {
+      const prev = safeParse<{ customWords?: string[] }>(room.stateJson, {});
+      const merged = dgMergeWords(Array.isArray(prev.customWords) ? prev.customWords : [], words);
+      count = merged.length;
+      fresh = (await db.gameRoom.update({
+        where: { id: room.id },
+        data: { stateJson: JSON.stringify({ customWords: merged }), updatedAt: new Date() },
+      })) as GameRoomRow;
+    } else {
+      const st = safeParse<DgState>(room.stateJson, null as unknown as DgState);
+      if (!st) return fail('状态损坏');
+      st.customWords = dgMergeWords(Array.isArray(st.customWords) ? st.customWords : [], words);
+      count = st.customWords.length;
+      fresh = await persistDg(room, st);
+    }
     await broadcastRoom(fresh, undefined, 'state');
-    return ok({ count: words.length, room: gameRoomView(fresh, members, user.id) });
+    return ok({ count, room: gameRoomView(fresh, sortedMembers, user.id) });
   }
 
   /** 选边（想画/想猜）：全员表态后收口定画者——唯一想画的直接画；否则骰子摇点 */
@@ -843,49 +865,61 @@ export async function POST(req: NextRequest): Promise<Response> {
     return ok({ room: gameRoomView(fresh, members, user.id) });
   }
 
-  /** 当前猜者猜词：对 → reveal 计分；接近 → 继续猜；错 → 换下家一个一个猜 */
+  /** v4.9.68 机主令「不要一个一个猜了，谁想到就猜，谁猜出来谁赢，猜不出来就过」——抢答制：
+   *  drawing 阶段所有非画者随时猜（不轮转），首个猜中者赢 +3（画者不计分）；
+   *  「过」= 本人本轮弃猜（记进 passes，全员过 → 提前亮词）；猜错记 wrongs，接近不占次数不换人。 */
   if (action === 'dgGuess' || action === 'dgPass') {
     if (room.kind !== 'drawguess' || room.status !== 'playing') return fail('状态不对');
     const st = safeParse<DgState>(room.stateJson, null as unknown as DgState);
-    if (!st || st.phase !== 'drawing' || !st.word || !st.guesserRowId) return fail('现在不在猜词环节');
-    const actor = memberById(st.guesserRowId);
-    if (!actor) return fail('该猜的人不在了');
+    if (!st || st.phase !== 'drawing' || !st.word || !st.drawerRowId) return fail('现在不在猜词环节');
+    const rowId = String(body.rowId ?? myMember?.id ?? '');
+    const actor = memberById(rowId);
+    if (!actor) return fail('成员不存在');
+    if (actor.id === st.drawerRowId) return fail('画的人不能猜自己画的词');
     const iOwn = (actor.kind === 'user' && actor.userId === user.id) || (actor.kind === 'ai' && actor.ownerUserId === user.id);
-    if (!iOwn) return fail('还没轮到你的座位猜', 403);
+    if (!iOwn) return fail('不是你的座位', 403);
     const sorted = [...members].sort((a, b) => a.seat - b.seat);
+    const passes = Array.isArray(st.passes) ? st.passes : [];
     if (action === 'dgPass') {
-      const next = dgNextGuesser(sorted, st.drawerRowId!, actor.seat);
-      st.guesserRowId = next?.id ?? null;
-      st.guessSeq += 1;
+      if (passes.includes(actor.id)) return ok({ passed: true, room: gameRoomView(room, sorted, user.id) });
+      passes.push(actor.id);
+      st.passes = passes;
       st.turnSeq += 1;
+      const guessers = sorted.filter((m) => m.id !== st.drawerRowId);
+      if (guessers.length > 0 && guessers.every((m) => st.passes.includes(m.id))) {
+        const fresh = await dgReveal(room, st, sorted, null);
+        await gameSysMsg(room.id, `大家都过了——直接亮词：${st.word ?? ''}`, gameRoomUserIds(sorted));
+        await broadcastRoom(fresh, undefined, 'state');
+        return ok({ passed: true, allPassed: true, room: gameRoomView(fresh, sorted, user.id) });
+      }
       const fresh = await persistDg(room, st);
+      await gameSysMsg(room.id, `${actor.name} 过了这一轮`, gameRoomUserIds(sorted));
       await broadcastRoom(fresh, undefined, 'state');
       return ok({ passed: true, room: gameRoomView(fresh, sorted, user.id) });
     }
+    if (passes.includes(actor.id)) return fail('你已经过啦，本轮坐等亮词');
+    const counts = { ...(st.guessCounts ?? {}) };
+    if ((counts[actor.id] ?? 0) >= 12) return fail('本轮猜的次数用完了，点「过」或等亮词');
     const text = String(body.text ?? '').trim().slice(0, 24);
     if (!text) return fail('猜的内容不能为空');
     const res = dgGuessCheck(text, st.word);
     if (res === 'exact') {
       const fresh = await dgReveal(room, st, sorted, actor.id);
-      await gameSysMsg(room.id, `${actor.name} 猜对了！答案是「${st.word}」（${actor.name} +3，画者 +2）`, gameRoomUserIds(sorted));
+      await gameSysMsg(room.id, `${actor.name} 抢答成功！答案是「${st.word}」（${actor.name} +3）`, gameRoomUserIds(sorted));
       await broadcastRoom(fresh, undefined, 'state');
       return ok({ exact: true, room: gameRoomView(fresh, sorted, user.id) });
     }
-    // 接近：不换人，让 TA 接着猜（提示「就差一点点」）
+    // 接近/猜错都计次（上限 12 防刷屏）；接近前端会提示「就差一点点」，全员都能接着抢答
+    counts[actor.id] = (counts[actor.id] ?? 0) + 1;
+    st.guessCounts = counts;
     st.wrongs.push({ rowId: actor.id, text });
     if (st.wrongs.length > 24) st.wrongs = st.wrongs.slice(-24);
     st.turnSeq += 1;
-    if (res === 'close') {
-      const fresh = await persistDg(room, st);
-      await broadcastRoom(fresh, undefined, 'state');
-      return ok({ close: true, room: gameRoomView(fresh, sorted, user.id) });
-    }
-    const next = dgNextGuesser(sorted, st.drawerRowId!, actor.seat);
-    st.guesserRowId = next?.id ?? null;
-    st.guessSeq += 1;
     const fresh = await persistDg(room, st);
     await broadcastRoom(fresh, undefined, 'state');
-    return ok({ wrong: true, room: gameRoomView(fresh, sorted, user.id) });
+    return ok(res === 'close'
+      ? { close: true, room: gameRoomView(fresh, sorted, user.id) }
+      : { wrong: true, room: gameRoomView(fresh, sorted, user.id) });
   }
 
   /** v4.9.67 机主令「画的那个人可以给出相关的提示词，但是不能聊天」：画者发提示词
@@ -1071,12 +1105,19 @@ export async function POST(req: NextRequest): Promise<Response> {
           } else if (drawerGone && (st.phase === 'wordPick' || st.phase === 'drawing' || st.phase === 'reveal')) {
             // 画者走了：reveal/wordPick/drawing 一律跳下一轮（座位轮换顶上）
             dgStartNextRound(st, sorted);
-          } else if (st.phase === 'drawing' && st.guesserRowId && goneIds.has(st.guesserRowId)) {
-            const goneSeat = Math.max(0, ...[...goneIds].map((id) => list.find((m) => m.id === id)?.seat ?? 0));
-            const next = dgNextGuesser(sorted, st.drawerRowId ?? '', goneSeat);
-            st.guesserRowId = next?.id ?? null;
-            st.guessSeq += 1;
-            st.turnSeq += 1;
+          } else if (st.phase === 'drawing') {
+            // v4.9.68 抢答制：走的人的「过」与猜次清掉；剩下的人全过了 → 提前亮词
+            st.passes = (Array.isArray(st.passes) ? st.passes : []).filter((id) => !goneIds.has(id));
+            const counts: Record<string, number> = {};
+            for (const [k, v] of Object.entries(st.guessCounts ?? {})) if (!goneIds.has(k)) counts[k] = v;
+            st.guessCounts = counts;
+            const guessers = sorted.filter((m) => m.id !== st.drawerRowId);
+            if (guessers.length > 0 && guessers.every((m) => st.passes.includes(m.id))) {
+              const fresh = await dgReveal(room, st, sorted, null);
+              await gameSysMsg(room.id, `大家都过了——直接亮词：${st.word ?? ''}`, gameRoomUserIds(sorted));
+              await broadcastRoom(fresh, rest, 'state');
+              return ok();
+            }
           }
           const fresh = (await db.gameRoom.update({ where: { id: room.id }, data: { stateJson: JSON.stringify(st), updatedAt: new Date() } })) as GameRoomRow;
           await broadcastRoom(fresh, rest, 'state');
