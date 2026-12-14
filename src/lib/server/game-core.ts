@@ -204,6 +204,8 @@ export function gameRoomView(room: GameRoomRow, members: GameMemberRow[], forUse
         drawerImg: dst.drawerImg ?? null,
         guesserRowId: dst.guesserRowId ?? null,
         guessSeq: dst.guessSeq ?? 0,
+        // v4.9.68 抢答制：本轮已「过」的成员（前端置灰 + 禁猜）
+        passes: Array.isArray(dst.passes) ? dst.passes : [],
         wrongs: (Array.isArray(dst.wrongs) ? dst.wrongs : []).slice(-10),
         roundLog: (Array.isArray(dst.roundLog) ? dst.roundLog : []).slice(-12),
         turnSeq: dst.turnSeq ?? 0,

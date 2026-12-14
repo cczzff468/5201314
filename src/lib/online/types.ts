@@ -526,6 +526,8 @@ export interface GameDgView {
   drawerImg: string | null;
   guesserRowId: string | null;
   guessSeq: number;
+  /** v4.9.68 抢答制：本轮已点「过」的成员 rowId（画者除外；全员过提前亮词） */
+  passes: string[];
   wrongs: Array<{ rowId: string; text: string }>;
   roundLog: Array<{ round: number; word: string; drawerName: string; winnerName: string | null; at: number }>;
   turnSeq: number;

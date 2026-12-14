@@ -16,8 +16,9 @@ export const GAME_KIND_META: Record<GameKindId, { name: string; appId: AppId; ca
   jumpjump: { name: '跳一跳', appId: 'jumpjump', cap: 4, matchSize: 3 },
   ddz: { name: '斗地主', appId: 'ddz', cap: 3, matchSize: 3 },
   gomoku: { name: '五子棋', appId: 'gomoku', cap: 2, matchSize: 2 },
-  // v4.9.67 机主令「房间最多6个人」：你画我猜 4 → 6
-  drawguess: { name: '你画我猜', appId: 'drawguess', cap: 6, matchSize: 3 },
+  // v4.9.67 机主令「房间最多6个人」→ v4.9.68 机主令「房间不要限制人数，想邀多少个人就邀多少个人」：
+  // 容量放开到 99（等效不限；座位号自增，UI 不再展示上限，大厅座位网格自动换行）
+  drawguess: { name: '你画我猜', appId: 'drawguess', cap: 99, matchSize: 3 },
 };
 
 /** 任意字符串 → 是否合法游戏种类 */
