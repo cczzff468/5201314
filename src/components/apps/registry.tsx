@@ -34,6 +34,8 @@ import {
   Globe,
   Gamepad2,
   Spade,
+  Target,
+  Dices,
   } from 'lucide-react';
 import type { AppId, IconStyle } from '@/lib/ios/store';
 import { selectResolvedTheme, useSettings, useSystemDark } from '@/lib/ios/store';
@@ -123,6 +125,9 @@ const ReviewApp = dynamic(() => import('./review'), { ssr: false, loading: () =>
 // v4.9.44 联机游戏：跳一跳 + 斗地主
 const JumpJumpApp = dynamic(() => import('./jump-jump'), { ssr: false, loading: () => <AppSplash appId="jumpjump" /> });
 const DouDizhuApp = dynamic(() => import('./ddz'), { ssr: false, loading: () => <AppSplash appId="ddz" /> });
+// v4.9.65 联机游戏：五子棋 + 真心话大冒险
+const GomokuApp = dynamic(() => import('./gomoku'), { ssr: false, loading: () => <AppSplash appId="gomoku" /> });
+const TruthDareApp = dynamic(() => import('./truth-dare'), { ssr: false, loading: () => <AppSplash appId="truthdare" /> });
 // v132 联机：真实用户社交（好友/建群拉 AI/联机红包/一起听）
 
 export interface AppMeta {
@@ -583,6 +588,24 @@ const APP_DEFS: AppDef[] = [
     // 避让，牌桌左列留白也在安全区外。与拾光小屋/阅读同款口径。
     fullBleedTop: true,
   },
+  {
+    id: 'gomoku',
+    name: '五子棋',
+    image: '/icons/gomoku.png',
+    glyph: <Target className={GLYPH_CLASS} strokeWidth={GLYPH_STROKE} />,
+    component: GomokuApp,
+    // v4.9.65 木纹棋盘从物理屏顶铺起（状态栏浮在暖木色上）；顶栏自带 pt-[54px] 避让
+    fullBleedTop: true,
+  },
+  {
+    id: 'truthdare',
+    name: '真心话',
+    image: '/icons/truthdare.png',
+    glyph: <Dices className={GLYPH_CLASS} strokeWidth={GLYPH_STROKE} />,
+    component: TruthDareApp,
+    // v4.9.65 玫瑰暖调从物理屏顶铺起；顶栏自带 pt-[54px] 避让
+    fullBleedTop: true,
+  },
 ];
 
 /** appId → 真实图标原图路径（有 image 字段的 App），供卡片底色场景（AppIconTile）复用 */
@@ -745,6 +768,8 @@ const APP_IMPORTERS: Record<AppId, () => Promise<unknown>> = {
   review: () => import('./review'),
   jumpjump: () => import('./jump-jump'),
   ddz: () => import('./ddz'),
+  gomoku: () => import('./gomoku'),
+  truthdare: () => import('./truth-dare'),
 };
 
 /** 预载指定 App 的 chunk（幂等、失败静默）：图标按下/悬停时调用 */

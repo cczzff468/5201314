@@ -10,6 +10,7 @@
  * - v137 互动补齐：拍一拍（双击对方头像）、长按菜单（引用/复制/撤回）、引用回复；
  * - 群聊：@ 快捷条（点 AI/成员名插入 @）；AI 消息带 AI 徽标。
  */
+import { gameKindAppId, isGameKindId } from '@/lib/games/game-kinds';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onlineApi } from '@/lib/online/api';
 // v4.9.37 联机一起听统一接受入口（回执卡并入 + 房间入 store → 桥接层切音乐 App）
@@ -490,7 +491,7 @@ export function OnlineChatPage({ target, onBack, onOpenGroupInfo, onEnterListen 
       try {
         const r = await onlineApi.gameAccept(roomId);
         if (r.room) useOnline.getState().setGameRoom(r.room);
-        useUI.getState().switchToApp(p.gameKind === 'ddz' ? 'ddz' : 'jumpjump');
+        useUI.getState().switchToApp(gameKindAppId(p.gameKind));
       } catch (e) {
         toast?.((e as Error).message);
       }

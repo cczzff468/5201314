@@ -250,7 +250,7 @@ export const onlineApi = {
   gameJjLeaderboard: () => call<{ leaderboard: Array<Record<string, unknown>> }>('game?scope=jj-leaderboard'),
   gameCall: (action: string, payload: Record<string, unknown> = {}) =>
     call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action, ...payload }) }),
-  gameCreate: (kind: 'jumpjump' | 'ddz') => call<{ room: GameRoomView }>('game', { method: 'POST', body: JSON.stringify({ action: 'create', kind }) }),
+  gameCreate: (kind: 'jumpjump' | 'ddz' | 'gomoku' | 'truthdare') => call<{ room: GameRoomView }>('game', { method: 'POST', body: JSON.stringify({ action: 'create', kind }) }),
   gameInvite: (roomId: string, peerId: string) => call<Record<string, never>>('game', { method: 'POST', body: JSON.stringify({ action: 'invite', roomId, peerId }) }),
   gameAddAi: (roomId: string, member: Record<string, unknown>) =>
     call<{ room: GameRoomView; memberRowId: string }>('game', { method: 'POST', body: JSON.stringify({ action: 'addAi', roomId, member }) }),
@@ -274,10 +274,26 @@ export const onlineApi = {
     call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'ddzPass', roomId, memberRowId }) }),
   gameDdzPlay: (roomId: string, memberRowId: string, cards: number[]) =>
     call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'ddzPlay', roomId, memberRowId, cards }) }),
+  /** v4.9.65 五子棋：我的战绩（胜/负/平/手数） */
+  gameGmHistory: () => call<{ history: Array<Record<string, unknown>> }>('game?scope=gomoku-history'),
+  /** v4.9.65 五子棋：联机好友排行榜（胜场/积分/平局） */
+  gameGmLeaderboard: () => call<{ leaderboard: Array<Record<string, unknown>> }>('game?scope=gomoku-leaderboard'),
+  /** v4.9.65 五子棋落子（本人或 AI 归属人代报） */
+  gameGmMove: (roomId: string, memberRowId: string, x: number, y: number) =>
+    call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'gmMove', roomId, memberRowId, x, y }) }),
+  /** v4.9.65 真心话大冒险：转盘（服务端定「谁+真心话/大冒险」） */
+  gameTdSpin: (roomId: string) =>
+    call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'tdSpin', roomId }) }),
+  /** v4.9.65 真心话大冒险：出题 AI 归属人升级题目（每轮一次） */
+  gameTdQuestion: (roomId: string, question: string) =>
+    call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'tdQuestion', roomId, question }) }),
+  /** v4.9.65 真心话大冒险：被抽中者作答/放弃（skipped=true 服务端配惩罚） */
+  gameTdAnswer: (roomId: string, rowId: string, answer: string, skipped?: boolean) =>
+    call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: skipped ? 'tdSkip' : 'tdAnswer', roomId, rowId, answer }) }),
   gameLeave: (roomId: string) => call<{ ended?: boolean }>('game', { method: 'POST', body: JSON.stringify({ action: 'leave', roomId }) }),
-  gameMatch: (kind: 'jumpjump' | 'ddz') =>
+  gameMatch: (kind: 'jumpjump' | 'ddz' | 'gomoku' | 'truthdare') =>
     call<{ queued?: boolean; players?: number; room?: GameRoomView }>('game', { method: 'POST', body: JSON.stringify({ action: 'match', kind }) }),
-  gameCancelMatch: (kind: 'jumpjump' | 'ddz') =>
+  gameCancelMatch: (kind: 'jumpjump' | 'ddz' | 'gomoku' | 'truthdare') =>
     call<Record<string, never>>('game', { method: 'POST', body: JSON.stringify({ action: 'cancelMatch', kind }) }),
   /** 游戏房内聊天（真人发送） */
   gameChatSend: (roomId: string, kind: string, content: string, payload?: Record<string, unknown>) =>

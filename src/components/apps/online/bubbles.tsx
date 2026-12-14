@@ -11,6 +11,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { OnlineMsg } from '@/lib/online/types';
 import SongMsgBubble from '../song-msg-bubble';
 import { GameInviteCardView } from '@/components/apps/game-invite-card';
+import { gameKindAppId, isGameKindId } from '@/lib/games/game-kinds';
 import { fmtMsgTime, readTextOf, type ChatDisplayConfig } from '@/lib/ios/chat-display';
 
 const AVATAR_COLORS = ['#07C160', '#5B7BFA', '#F59E0B', '#EC4899', '#8B5CF6', '#06B6D4', '#EF4444', '#10B981'];
@@ -608,7 +609,7 @@ export function MsgBubble({ msg, fromMe, isGroup, onOpenImage, onOpenCard, onLon
           /* v4.9.62 机主令「把邀请卡片美化一下」：微信小程序分享卡样式（白卡+头排应用名+
              黑粗标题+蓝状态行+小程序脚注）；invite=邀请卡 / agree=同意卡；我发/对方发方向跟消息发送方 */
           <GameInviteCardView
-            gameKind={msg.payload.gameKind === 'ddz' ? 'ddz' : 'jumpjump'}
+            gameKind={isGameKindId(msg.payload.gameKind) ? msg.payload.gameKind : 'ddz'}
             cardType={msg.payload.cardType === 'agree' ? 'agree' : 'invite'}
             fromName={String(msg.payload.fromName ?? msg.senderName ?? '')}
             toName={String(msg.payload.toName ?? '')}

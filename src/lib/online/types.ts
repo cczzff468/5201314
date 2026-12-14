@@ -189,8 +189,9 @@ export interface OnlineMsg {
   kind: OnlineMsgKind;
   content: string;
   payload: Record<string, unknown> & {
-    /** v4.9.57 游戏邀请卡：gameKind/roomNo（roomId 已在下方 listeninvite 段定义；点卡片 → 接受邀请并进房间） */
-    gameKind?: 'ddz' | 'jumpjump';
+    /** v4.9.57 游戏邀请卡：gameKind/roomNo（roomId 已在下方 listeninvite 段定义；点卡片 → 接受邀请并进房间）；
+     *  v4.9.65 扩到四款：跳一跳/斗地主/五子棋/真心话大冒险（见 lib/games/game-kinds） */
+    gameKind?: 'ddz' | 'jumpjump' | 'gomoku' | 'truthdare';
     roomNo?: string;
     /** image */
     img?: string;
@@ -489,9 +490,38 @@ export interface GameJumpView {
   players: Array<{ rowId: string; blockIdx: number; score: number; dead: boolean }>;
 }
 
+/** v4.9.65 五子棋房态（棋盘公开信息） */
+export interface GameGomokuView {
+  phase: 'playing' | 'ended';
+  /** 225 字符棋盘（'0'空/'1'黑/'2'白） */
+  board: string;
+  /** 当前行动座位（0/1） */
+  turnSeat: number;
+  /** 总手数 */
+  moves: number;
+  /** 最后一手扁平下标（null=空盘） */
+  lastMove: number | null;
+  /** -1=平局/无 0/1=胜方座位 */
+  winner: number;
+  /** 连五线 5+ 扁平下标 */
+  winLine: number[] | null;
+}
+
+/** v4.9.65 真心话大冒险轮次态 */
+export interface GameTdView {
+  phase: 'idle' | 'asking';
+  turnSeq: number;
+  targetRowId: string | null;
+  qType: 'truth' | 'dare' | null;
+  askerRowId: string | null;
+  question: string;
+  qUpgraded: boolean;
+  log: Array<{ rowId: string; qType: 'truth' | 'dare'; question: string; askerRowId: string | null; answer: string; skipped: boolean; at: number }>;
+}
+
 export interface GameRoomView {
   id: string;
-  kind: 'jumpjump' | 'ddz';
+  kind: 'jumpjump' | 'ddz' | 'gomoku' | 'truthdare';
   status: 'waiting' | 'playing' | 'ended';
   hostUserId: string;
   isMatch: boolean;
@@ -500,6 +530,8 @@ export interface GameRoomView {
   members: GameMemberView[];
   ddz: GameDdzView | null;
   jj: GameJumpView | null;
+  gm: GameGomokuView | null;
+  td: GameTdView | null;
   myHand: number[] | null;
   myAiHands: Record<string, number[]>;
 }

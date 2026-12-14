@@ -46,6 +46,7 @@ import { DefaultAvatar } from '@/components/apps/default-avatar';
 import PeerStatusCard from '@/components/apps/peer-status-card';
 // v4.9.64 机主令「游戏邀请卡片变成微信小程序分享卡样式」：SMS 侧与联机侧同卡
 import { GameInviteCardView } from '@/components/apps/game-invite-card';
+import { gameKindAppId, isGameKindId } from '@/lib/games/game-kinds';
 import { useSettings, useUI } from '@/lib/ios/store';
 // v1.9.12 聊天滚动重做（全端共享）：进入即到底/发送必到底/贴底跟随/看历史时「有新消息」轻提示
 import { ChatNewMsgPill, useChatAutoScroll } from '@/hooks/use-chat-autoscroll';
@@ -4676,7 +4677,7 @@ function ChatView({
                       {/* v4.9.64 机主令「游戏邀请卡片变成微信小程序分享卡样式」：白卡+预览区+立即加入，
                           与微信侧 GameInviteCardView 同款；SMS 宽 228 */}
                       <GameInviteCardView
-                        gameKind={m.gamecard.gameKind === 'jumpjump' ? 'jumpjump' : 'ddz'}
+                        gameKind={isGameKindId(m.gamecard.gameKind) ? m.gamecard.gameKind : 'ddz'}
                         cardType={m.gamecard.cardType === 'agree' ? 'agree' : 'invite'}
                         fromName={m.gamecard.fromName}
                         toName={m.gamecard.toName}

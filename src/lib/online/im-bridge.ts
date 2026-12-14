@@ -24,6 +24,7 @@ import { onlineRemarkMapOf, onlineDisplayName } from '@/lib/online/remarks';
 import type { ContactRecord } from '@/lib/contacts';
 import type { WxMsg } from '@/components/apps/wx-app/core';
 import { wxSessionMsgs } from '@/components/apps/wx-app/core';
+import { gameKindName, isGameKindId } from '@/lib/games/game-kinds';
 
 /** 单聊会话 id 前缀（联机好友在微信/QQ 里以普通联系人形态出现，id 不与本地联系人冲突） */
 export const ON_DIRECT = 'on:';
@@ -246,10 +247,10 @@ export function mapOnlineToWx(m: OnlineMsg, myUserId: string): WxMsg {
       // oidGameRoomId 存房间 id——点卡片 = 接受邀请并直进房间（onOnlineListenCard 同款接线）
       return {
         ...base,
-        content: `[${m.payload.gameKind === 'ddz' ? '斗地主' : '跳一跳'}邀请] ${str(m.payload.note) ?? ''}`.trim(),
+        content: `[${gameKindName(m.payload.gameKind)}邀请] ${str(m.payload.note) ?? ''}`.trim(),
         kind: 'gamecard',
         gamecard: {
-          gameKind: m.payload.gameKind === 'ddz' ? 'ddz' : 'jumpjump',
+          gameKind: isGameKindId(m.payload.gameKind) ? m.payload.gameKind : 'ddz',
           roomId: str(m.payload.roomId) || null,
           roomNo: str(m.payload.roomNo),
           contactId: '',
@@ -258,7 +259,7 @@ export function mapOnlineToWx(m: OnlineMsg, myUserId: string): WxMsg {
           note: str(m.payload.note) ?? '',
         },
         oidGameRoomId: str(m.payload.roomId) || undefined,
-        oidGameKind: m.payload.gameKind === 'ddz' ? 'ddz' : 'jumpjump',
+        oidGameKind: isGameKindId(m.payload.gameKind) ? m.payload.gameKind : 'ddz',
       } as WxMsg;
     case 'system':
       return { ...base, content: '', kind: 'sys', sys: { text: m.content, op: true } };

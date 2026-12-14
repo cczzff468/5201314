@@ -26,8 +26,11 @@ import type { GameRoomView } from '@/lib/online/types';
  *  - mine=true：卡片由我发出（右侧气泡，role='me'/'user'）；
  *  - cardType：invite=邀请卡 / agree=同意卡；
  *  - toName：被邀请人名（我发出的卡标题用「邀请XX玩…」）。 */
+import type { GameKindId } from '@/lib/games/game-kinds';
+import { gameKindAppId, gameKindName, isGameKindId } from '@/lib/games/game-kinds';
+
 export interface LocalGameCardData {
-  gameKind: 'ddz' | 'jumpjump';
+  gameKind: GameKindId;
   /** 已存在的房间（AI 接受卡带）；null = 点击时现建房（AI 自动邀请卡） */
   roomId?: string | null;
   roomNo?: string;
@@ -110,8 +113,8 @@ export function listenLocalGameCard(
   return () => window.removeEventListener(GAMECARD_EVENT, handler);
 }
 
-/** 读取记忆里是否与这位玩过某游戏（人设记忆上下文 → 主动邀请的依据） */
-async function hasGameMemory(contactId: string, game: 'ddz' | 'jumpjump'): Promise<boolean> {
+/** 读取记忆里是否与这位玩过某游戏（人设记忆上下文 → 主动邀请的依据；v4.9.65 扩四款） */
+async function hasGameMemory(contactId: string, game: GameKindId): Promise<boolean> {
   try {
     const { memRecallPreview } = await import('@/lib/memory');
     const p = memRecallPreview(contactId);
@@ -120,14 +123,14 @@ async function hasGameMemory(contactId: string, game: 'ddz' | 'jumpjump'): Promi
       ...p.cores.map((x) => x.content),
       ...p.frags.map((x) => x.content),
     ].join('\n');
-    return text.includes(game === 'ddz' ? '斗地主' : '跳一跳');
+    return text.includes(gameKindName(game));
   } catch {
     return false;
   }
 }
 
-/** canned 邀请语（LLM 挂了/超时的回落；老玩家/新玩家两套） */
-const CANNED_INVITE: Record<'ddz' | 'jumpjump', { old: string[]; fresh: string[] }> = {
+/** canned 邀请语（LLM 挂了/超时的回落；老玩家/新玩家两套；v4.9.65 扩四款） */
+const CANNED_INVITE: Record<GameKindId, { old: string[]; fresh: string[] }> = {
   ddz: {
     old: [
       '想起上次跟你斗地主那局了，这把必须分个高下！房间开好了，点卡片进来~',
@@ -148,6 +151,26 @@ const CANNED_INVITE: Record<'ddz' | 'jumpjump', { old: string[]; fresh: string[]
     fresh: [
       '来玩跳一跳吧？轮流跳的那种！我房间开好了，点卡片进来比比~',
       '跳一跳房间开好了，就等你入座，点卡片直接进~',
+    ],
+  },
+  gomoku: {
+    old: [
+      '上次那盘五子棋你险胜我半目……不对，是险我一子！报仇局开好了，点卡片来！',
+      '又想跟你下五子棋了，我执黑先攻！房间开好了，点卡片进来对弈~',
+    ],
+    fresh: [
+      '来盘五子棋吧？我执黑先行，你执白防守，点卡片直接开棋！',
+      '五子棋棋盘都摆好了，就差你这枚白子，点卡片进来下棋！',
+    ],
+  },
+  truthdare: {
+    old: [
+      '还记得上次真心话大冒险你抽到那题吗？这次换个玩法，点卡片进来再转一轮！',
+      '又想听你被转盘抽中的反应了！房间开好了，点卡片进来，就等你~',
+    ],
+    fresh: [
+      '来玩真心话大冒险吧？转盘已备好，点卡片直接进房间，抽到什么答什么！',
+      '真心话大冒险房间开好了，就等你入座，点卡片进来转第一轮~',
     ],
   },
 };
@@ -177,22 +200,34 @@ export async function maybeGameAutoInvite(
     }
     const userText = args.userText ?? '';
     // v4.9.64 机主令「我说想玩斗地主和跳一跳，他会根据人设记忆上下文来邀请我」：
-    // 明说想玩 → 高概率马上邀对应游戏（说想玩哪个邀哪个；两个都提 → 随机挑一个）
+    // 明说想玩 → 高概率马上邀对应游戏（说想玩哪个邀哪个；多个都提 → 随机挑一个）
+    // v4.9.65 扩四款：五子棋/真心话大冒险同规则
     const ddzHit = /斗地主|打牌|玩牌|牌局|打一局|来一局|地主/.test(userText);
     const jjHit = /跳一跳|跳跳|跳一/.test(userText);
+    const gmHit = /五子棋|下棋|连珠/.test(userText);
+    const tdHit = /真心话|大冒险|转盘/.test(userText);
     const bored = /无聊|没意思|好闲|闲着|玩点|来玩|解闷|解解闷/.test(`${userText} ${args.aiText ?? ''}`);
-    let gameKind: 'ddz' | 'jumpjump' | null = null;
+    const hitPool: GameKindId[] = [
+      ...(ddzHit ? (['ddz'] as const) : []),
+      ...(jjHit ? (['jumpjump'] as const) : []),
+      ...(gmHit ? (['gomoku'] as const) : []),
+      ...(tdHit ? (['truthdare'] as const) : []),
+    ];
+    let gameKind: GameKindId | null = null;
     let p = 0;
     let cd = 6 * 3600_000;
-    if (ddzHit && jjHit) { gameKind = Math.random() < 0.5 ? 'ddz' : 'jumpjump'; p = 0.95; cd = 8 * 60_000; }
-    else if (ddzHit) { gameKind = 'ddz'; p = 0.95; cd = 8 * 60_000; }
-    else if (jjHit) { gameKind = 'jumpjump'; p = 0.95; cd = 8 * 60_000; }
-    else {
-      const [playedDdz, playedJj] = await Promise.all([hasGameMemory(contactId, 'ddz'), hasGameMemory(contactId, 'jumpjump')]);
-      const pool: Array<'ddz' | 'jumpjump'> = [
-        ...(playedDdz ? (['ddz'] as const) : []),
-        ...(playedJj ? (['jumpjump'] as const) : []),
-      ];
+    if (hitPool.length > 0) {
+      gameKind = hitPool[Math.floor(Math.random() * hitPool.length)];
+      p = 0.95;
+      cd = 8 * 60_000;
+    } else {
+      const played = await Promise.all([
+        hasGameMemory(contactId, 'ddz'),
+        hasGameMemory(contactId, 'jumpjump'),
+        hasGameMemory(contactId, 'gomoku'),
+        hasGameMemory(contactId, 'truthdare'),
+      ]);
+      const pool: GameKindId[] = (['ddz', 'jumpjump', 'gomoku', 'truthdare'] as const).filter((_, i) => played[i]);
       if (pool.length === 0) return; // 没玩过也没聊到 → 不打扰
       gameKind = pool[Math.floor(Math.random() * pool.length)];
       if (bored) { p = 0.5; cd = 30 * 60_000; } // 喊无聊 + 玩过 → 中概率
@@ -253,10 +288,10 @@ export async function openDdzInviteCard(
   opts?: { onToast?: (m: string) => void; onBusy?: (b: boolean) => void; app?: 'sms' | 'wx' },
 ): Promise<void> {
   const toast = opts?.onToast ?? ((): void => undefined);
-  // v4.9.64 卡片自带游戏类型（旧卡缺省斗地主——向后兼容）
-  const kind: 'ddz' | 'jumpjump' = card.gameKind === 'jumpjump' ? 'jumpjump' : 'ddz';
-  const appId = kind === 'jumpjump' ? 'jumpjump' : 'ddz';
-  const gameName = kind === 'jumpjump' ? '跳一跳' : '斗地主';
+  // v4.9.64 卡片自带游戏类型；v4.9.65 扩四款经 game-kinds 注册表（旧卡缺省斗地主——向后兼容）
+  const kind: GameKindId = isGameKindId(card.gameKind) ? card.gameKind : 'ddz';
+  const appId = gameKindAppId(kind);
+  const gameName = gameKindName(kind);
   try {
     opts?.onBusy?.(true);
     if (!useOnline.getState().me) { toast('先登录联机账号，就能进房间了'); return; }

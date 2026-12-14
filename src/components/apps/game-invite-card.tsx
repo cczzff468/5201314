@@ -7,9 +7,13 @@
  * 游戏预览区（蓝桌 + 金字 COVE·游戏名 + 房主头像/等待就位三座位 + 橙金「马上加入」按钮）。
  * 小程序脚注整行删除（卡片以预览区收底）；圆角/阴影/描边全面精修。
  * 方向语义沿用：我邀请 → 卡由我发；对方邀请 → 卡由对方发；同意卡（agree）胶囊「回到房间」。
+ * v4.9.65 扩四款：五子棋（琥珀木纹徽）与真心话大冒险（玫瑰徽）同卡型。
  */
+import type { GameKindId } from '@/lib/games/game-kinds';
+import { gameKindName } from '@/lib/games/game-kinds';
+
 export interface GameInviteCardVisual {
-  gameKind: 'ddz' | 'jumpjump';
+  gameKind: GameKindId;
   /** invite=邀请卡 / agree=同意卡（默认 invite，旧卡无字段向后兼容） */
   cardType?: 'invite' | 'agree';
   /** 发出方名字（邀请卡=邀请人/房主；同意卡=表态人） */
@@ -44,7 +48,7 @@ function SeatSlot({ host, label, initial }: { host?: boolean; label: string; ini
 export function GameInviteCardView({
   gameKind, cardType, fromName, toName, note, roomNo, fromMe, onOpen, width = 232,
 }: GameInviteCardVisual) {
-  const game = gameKind === 'ddz' ? '斗地主' : '跳一跳';
+  const game = gameKindName(gameKind);
   const isAgree = cardType === 'agree';
   const who = (fromName || '好友').trim() || '好友';
   const to = (toName || '').trim();
@@ -75,14 +79,18 @@ export function GameInviteCardView({
         <span
           className="grid h-[21px] w-[21px] shrink-0 place-items-center rounded-full text-[10.5px] font-black text-white"
           style={{
-            background: gameKind === 'ddz'
-              ? 'linear-gradient(135deg,#3f83ec 0%,#2458c2 100%)'
-              : 'linear-gradient(135deg,#57a0f0 0%,#2f6bdf 100%)',
+            background: gameKind === 'gomoku'
+              ? 'linear-gradient(135deg,#e2b06a 0%,#8a5a22 100%)'
+              : gameKind === 'truthdare'
+                ? 'linear-gradient(135deg,#f472a0 0%,#c2286b 100%)'
+                : gameKind === 'ddz'
+                  ? 'linear-gradient(135deg,#3f83ec 0%,#2458c2 100%)'
+                  : 'linear-gradient(135deg,#57a0f0 0%,#2f6bdf 100%)',
             boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.45), 0 1px 3px rgba(36,88,194,0.35)',
           }}
           aria-hidden
         >
-          {gameKind === 'ddz' ? '♠' : '♪'}
+          {gameKind === 'ddz' ? '♠' : gameKind === 'jumpjump' ? '♪' : gameKind === 'gomoku' ? '◎' : '♥'}
         </span>
         <span className="truncate text-[10.5px] font-medium text-[#8b93a1]">cove{game}</span>
       </div>
