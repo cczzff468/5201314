@@ -309,8 +309,10 @@ function HomeScreen({ best, busy, authed, onCreate, onSolo, onMatch, onPanel }: 
       <div className="pointer-events-none absolute inset-x-0 top-0 h-[280px]" style={{
         background: 'radial-gradient(ellipse 85% 55% at 50% -14%, rgba(255,255,255,0.6) 0%, rgba(255,255,255,0.2) 40%, transparent 72%)',
       }} />
-      {/* 标题（可点回主屏）+ 最高分胶囊 */}
-      <div className="relative flex shrink-0 items-end justify-between px-6 pb-3 pt-[64px]">
+      {/* 标题（可点回主屏）+ 最高分胶囊。v4.9.71 安全区口径统一：旧值 pt-[64px] 是
+          v4.9.59 竖屏化时的遗留——比 54px 状态栏带多让 10px，首页标题比同构的
+          五子棋/你画我猜/谁是卧底首页（均 pt-[54px]）整体低一截；统一到 54 全游戏口径 */}
+      <div className="relative flex shrink-0 items-end justify-between px-6 pb-3 pt-[54px]">
         <button
           type="button"
           onClick={backHome}
@@ -786,7 +788,15 @@ function GameCanvas({
     <div
       ref={wrapRef}
       className="relative h-full w-full select-none overflow-hidden"
-      style={{ background: 'linear-gradient(180deg, #dfeaf3 0%, #eaf1f8 48%, #f2f6fa 100%)' }}
+      style={{
+        background: 'linear-gradient(180deg, #dfeaf3 0%, #eaf1f8 48%, #f2f6fa 100%)',
+        // v4.9.71 长按失灵根修配套：画布层 touch-action 的祖先链保险——个别 iOS 版本
+        // 对 canvas 这类替换元素自身的 touch-action:none 计算有缺陷（命中的触摸仍被
+        // 页面手势接管 → pointercancel 被系统吞掉后偶发卡「已按下」态），容器层一并
+        // none 双保险；WebkitTouchCallout 同理在容器级再禁长按呼出（不依赖继承链）。
+        touchAction: 'none',
+        WebkitTouchCallout: 'none',
+      }}
     >
       {hud}
       {!started && (
@@ -855,8 +865,10 @@ function SoloGame({ onExit, onBest }: { onExit: () => void; onBest: (n: number) 
           onDeath={handleDeath}
           hud={(
             <>
-              {/* HUD：顶部居中当前分（避开状态栏） */}
-              <div data-testid="jj-score" className="pointer-events-none absolute inset-x-0 top-[52px] z-10 text-center text-[46px] font-black leading-none tabular-nums text-[#27405e] drop-shadow-[0_1px_0_rgba(255,255,255,0.9)]">
+              {/* HUD：顶部居中当前分（避开状态栏）。v4.9.70 安全区口径统一：旧值 top-[52px]
+                  比 54px 状态栏带矮 2px——分数顶进状态栏带内、与房间模式计分板（top-[54px]）
+                  和顶栏胶囊（pt-[54px]）不同基线；统一到 54 全游戏口径（gomoku/drawguess 同款） */}
+              <div data-testid="jj-score" className="pointer-events-none absolute inset-x-0 top-[54px] z-10 text-center text-[46px] font-black leading-none tabular-nums text-[#27405e] drop-shadow-[0_1px_0_rgba(255,255,255,0.9)]">
                 {score}
               </div>
               {pop && (

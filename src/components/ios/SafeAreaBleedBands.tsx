@@ -43,6 +43,18 @@ import { publishBleedTopStops, type BleedStop } from '@/lib/ios/bleed-band-state
  * 生效范围：仅 html[data-app-native]（APK 原生壳）且 App 窗口打开中；
  * 网页端四变量恒 0 → 条带 display:none。顶带停点发布到 bleed-band-state
  * （StatusBarToneProbe 消费，状态栏图标明暗与条带同源）。
+ *
+ * v4.9.70 横屏底部多一块根修（采样几何旋转感知）：旧版采样点用出血根
+ * getBoundingClientRect（轴对齐包围盒 AABB）+ 四边 inset 直角加减推算——
+ * 手机横持时 PhoneRotBox 把竖屏机身旋转 ±90° 铺满视口，AABB 与机身局部坐标系
+ * 不再重合（v4.9.61 只转置了四边变量，采样几何没跟上）：
+ *  - 物理底部手势条带（机身局部左/右边）的采样点跑到了桌面别的位置，采回的颜色
+ *    与接缝处真实像素对不上；
+ *  - 停点沿视口轴分布，而渐变沿机身局部轴绘制——轴向错位，带内颜色分布也错。
+ *  接缝颜色对不上，条带就成了桌面上“多出来的一块”。修法：每条带内置 5 枚零尺寸
+ *  探针（贴在带内侧接缝、沿带长轴分布），采样坐标改从探针 getBoundingClientRect
+ *  读——浏览器自行折算全部祖先 transform（旋转/缩放都自动跟上），采样点永远落在
+ *  接缝上、轴向与渐变一致；未旋转场景下探针位置与旧几何完全等价，零回归。
  */
 
 /** 兜底慢轮询周期（即时性主要靠 A/B 两层时机兜住） */
@@ -73,6 +85,25 @@ function bandBackground(stops: Stop[], horizontal: boolean): string | null {
   return `linear-gradient(${dir}, ${parts.join(', ')})`;
 }
 
+/** v4.9.70 采样探针样式（每条带 5 枚，贴在带内侧接缝上）：零尺寸、绝对定位、
+ *  不占布局不拦命中——只为了让浏览器自己算出「接缝上的点」的视口坐标。
+ *  方向语义（都以带自身为参照）：top 带 → 探针在带下方（内容侧） top:100%+2；
+ *  bottom 带 → 上方 bottom:100%+2；left 带 → 右侧 left:100%+2；right 带 → 左侧
+ *  right:100%+2；沿带长轴按 SAMPLE_RATIOS 分布（left/top 百分比）。 */
+function probeStyle(kind: BandKind, ratio: number): React.CSSProperties {
+  const along = Math.round(ratio * 10000) / 100; // 沿带长轴位置（%）
+  switch (kind) {
+    case 'top':
+      return { position: 'absolute', left: `${along}%`, top: 'calc(100% + 2px)', width: 0, height: 0 };
+    case 'bottom':
+      return { position: 'absolute', left: `${along}%`, bottom: 'calc(100% + 2px)', width: 0, height: 0 };
+    case 'left':
+      return { position: 'absolute', top: `${along}%`, left: 'calc(100% + 2px)', width: 0, height: 0 };
+    case 'right':
+      return { position: 'absolute', top: `${along}%`, right: 'calc(100% + 2px)', width: 0, height: 0 };
+  }
+}
+
 export default function SafeAreaBleedBands() {
   const holderRef = useRef<HTMLDivElement | null>(null);
   const bandRefs = useRef<Record<BandKind, HTMLDivElement | null>>({
@@ -82,6 +113,15 @@ export default function SafeAreaBleedBands() {
     left: null,
   });
   const lastPaint = useRef<Partial<Record<BandKind, string>>>({});
+  /** v4.9.70 每条带 5 枚接缝探针（SAMPLE_RATIOS 同序）：采样点改读探针的
+   *  getBoundingClientRect——浏览器自行折算祖先 transform（旋转/缩放），
+   *  点永远在接缝上；渐变轴 = 探针分布轴（带长轴），永不错位。 */
+  const probeEls = useRef<Record<BandKind, (HTMLDivElement | null)[]>>({
+    top: Array.from({ length: SAMPLE_RATIOS.length }, () => null),
+    right: Array.from({ length: SAMPLE_RATIOS.length }, () => null),
+    bottom: Array.from({ length: SAMPLE_RATIOS.length }, () => null),
+    left: Array.from({ length: SAMPLE_RATIOS.length }, () => null),
+  });
   /** 异步图片解码完成后待触发的一次重采（ensureBgImageStrip 回调用） */
   const resampleRef = useRef<() => void>(() => {});
 
@@ -197,13 +237,21 @@ export default function SafeAreaBleedBands() {
       }
       return fallbackColor;
     };
-    /** 一条边取色：沿行/列多点采样（坐标恒 (x, y) 对），失败点用兜底色 */
-    const edgeStops = (coords: Array<[number, number, number]>): Stop[] => {
+    /** v4.9.70 探针式边取色：每条带内 5 枚零尺寸探针贴在内侧接缝、沿带长轴分布——
+     *  getBoundingClientRect 由浏览器折算全部祖先 transform（PhoneRotBox 机身旋转也
+     *  自动跟上），采样点永远落在接缝上、与渐变方向轴一致。旧版 AABB 直角加减推算在
+     *  旋转机身下全面错位（采样跑到别处、渐变轴向对不上）→ 物理底部手势条带涂上
+     *  桌面别处的颜色，接不上缝，机主看到的「横屏底部多一块」。 */
+    const edgeStops = (kind: BandKind): Stop[] => {
+      const probes = probeEls.current[kind];
       const out: Stop[] = [];
-      for (const [ratio, x, y] of coords) {
-        const c = pick(x, y) ?? fallbackColor;
-        if (c) out.push({ ratio, color: c });
-      }
+      SAMPLE_RATIOS.forEach((r, i) => {
+        const p = probes[i];
+        if (!p || !p.isConnected) return;
+        const b = p.getBoundingClientRect();
+        const c = pick(b.left, b.top) ?? fallbackColor;
+        if (c) out.push({ ratio: r, color: c });
+      });
       return out;
     };
 
@@ -218,25 +266,12 @@ export default function SafeAreaBleedBands() {
 
     let topStops: Stop[] = [];
     if (sat > 0) {
-      const y = rect.top + sat + SEAM_OFFSET_PX;
-      topStops = edgeStops(SAMPLE_RATIOS.map((r) => [r, rect.left + rect.width * r, y] as [number, number, number]));
+      topStops = edgeStops('top');
       paint('top', bandBackground(topStops, true));
     }
-    if (sab > 0) {
-      const y = rect.bottom - sab - SEAM_OFFSET_PX;
-      const stops = edgeStops(SAMPLE_RATIOS.map((r) => [r, rect.left + rect.width * r, y] as [number, number, number]));
-      paint('bottom', bandBackground(stops, true));
-    }
-    if (sar > 0) {
-      const x = rect.right - sar - SEAM_OFFSET_PX;
-      const stops = edgeStops(SAMPLE_RATIOS.map((r) => [r, x, rect.top + rect.height * r] as [number, number, number]));
-      paint('right', bandBackground(stops, false));
-    }
-    if (sal > 0) {
-      const x = rect.left + sal + SEAM_OFFSET_PX;
-      const stops = edgeStops(SAMPLE_RATIOS.map((r) => [r, x, rect.top + rect.height * r] as [number, number, number]));
-      paint('left', bandBackground(stops, false));
-    }
+    if (sab > 0) paint('bottom', bandBackground(edgeStops('bottom'), true));
+    if (sar > 0) paint('right', bandBackground(edgeStops('right'), false));
+    if (sal > 0) paint('left', bandBackground(edgeStops('left'), false));
 
     // 顶带停点发布（StatusBarToneProbe 消费：状态栏图标明暗与条带同源同色）
     if (sat > 0) publishBleedTopStops(topStops as BleedStop[]);
@@ -348,7 +383,9 @@ export default function SafeAreaBleedBands() {
   return (
     <>
       {/* 四条出血条带：铺在出血根的安全区条带上（与 [data-safe-inset] 内容盒不重叠），
-          颜色/渐变由 sample() 直接写 style——不进 React 状态，零重渲染 */}
+          颜色/渐变由 sample() 直接写 style——不进 React 状态，零重渲染。
+          v4.9.70 带内探针：每带 5 枚零尺寸探针贴内侧接缝、沿长轴分布——采样坐标从探针
+          getBoundingClientRect 读出（浏览器折算祖先 transform，旋转机身下也在接缝上） */}
       {(['top', 'right', 'bottom', 'left'] as BandKind[]).map((kind) => (
         <div
           key={kind}
@@ -358,7 +395,18 @@ export default function SafeAreaBleedBands() {
           data-bleed-band={kind}
           aria-hidden="true"
           style={bandStyle(kind)}
-        />
+        >
+          {SAMPLE_RATIOS.map((r, i) => (
+            <div
+              key={i}
+              aria-hidden="true"
+              ref={(el) => {
+                probeEls.current[kind][i] = el;
+              }}
+              style={probeStyle(kind, r)}
+            />
+          ))}
+        </div>
       ))}
       {/* hidden 占位：只为拿 parentElement（AppWindow 出血根），零布局影响 */}
       <div ref={holderRef} hidden aria-hidden="true" data-bleed-band-holder="" />

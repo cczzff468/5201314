@@ -10,6 +10,7 @@ import { db } from '@/lib/db';
 import { isUserOnline } from './online-bus';
 import { GAME_KIND_META, isGameKindId, type GameKindId } from '@/lib/games/game-kinds';
 import { dgHint } from '@/lib/games/drawguess';
+import { UC_PAIRS, ucWordFor, type UcRole } from '@/lib/games/undercover';
 
 export type GameKind = GameKindId;
 
@@ -82,11 +83,32 @@ interface DgStateLite {
   drawerImg?: string | null;
   guesserRowId?: string | null;
   guessSeq?: number;
+  /** v4.9.68 抢答制：本轮已「过」的成员 rowId / 每人猜词次数（视图下发用） */
+  passes?: string[];
+  guessCounts?: Record<string, number>;
   wrongs?: Array<{ rowId: string; text: string }>;
   roundLog?: Array<{ round: number; word: string; drawerName: string; winnerName: string | null; at: number }>;
   turnSeq?: number;
   phaseAt?: number;
   customWords?: string[];
+}
+
+/** v4.9.70 谁是卧底房态（只读镜像；wordForMe/myRole 只定向发给本人 + 归属我的 AI ——
+ *  与 dg 的「candidates 只下发画者」同款 redact 机制） */
+interface UcStateLite {
+  phase?: 'deal' | 'describe' | 'vote' | 'reveal' | 'over';
+  round?: number;
+  pairIdx?: number;
+  assignments?: Record<string, UcRole>;
+  speakerIdx?: number;
+  descriptions?: Array<{ rowId: string; text: string; round: number }>;
+  votes?: Record<string, { to: string }>;
+  outRowIds?: string[];
+  revealOutRowId?: string | null;
+  revealIsUndercover?: boolean | null;
+  winner?: 'civilians' | 'undercover' | null;
+  turnSeq?: number;
+  phaseAt?: number;
 }
 
 /** 个性化视图：斗地主只把「我的手牌 + 我代跑的 AI 手牌」下发；跳一跳下发回合制 jj 态 */
@@ -96,6 +118,7 @@ export function gameRoomView(room: GameRoomRow, members: GameMemberRow[], forUse
   let jj: Record<string, unknown> | null = null;
   let gm: Record<string, unknown> | null = null;
   let dg: Record<string, unknown> | null = null;
+  let uc: Record<string, unknown> | null = null;
   let myHand: number[] | null = null;
   const myAiHands: Record<string, number[]> = {};
   if (room.kind === 'ddz') {
@@ -214,6 +237,59 @@ export function gameRoomView(room: GameRoomRow, members: GameMemberRow[], forUse
       };
     }
   }
+  // v4.9.70 谁是卧底：词/身份只定向发给本人 + 归属我的 AI（redact 同 dg）；其余公开——
+  //  描述流水/谁投谁（经典玩法）/出局者/揭晓身份；词对全貌与全员身份只在终局下发
+  if (room.kind === 'undercover') {
+    const ust = safeParse<UcStateLite | null>(room.stateJson, null);
+    if (ust && ust.phase && ust.assignments) {
+      const pair = UC_PAIRS[ust.pairIdx ?? -1] ?? null;
+      const assignments = ust.assignments ?? {};
+      const outIds = new Set(Array.isArray(ust.outRowIds) ? ust.outRowIds : []);
+      const alive = sorted.filter((m) => !outIds.has(m.id) && assignments[m.id]);
+      const speakerRowId = (ust.phase === 'describe' && alive.length > 0)
+        ? (alive[Math.max(0, Math.min(ust.speakerIdx ?? 0, alive.length - 1))]?.id ?? null)
+        : null;
+      const wordForMe = (m: { id: string }): string => ucWordFor(ust.pairIdx ?? -1, assignments[m.id]);
+      let myWord: string | null = null;
+      let myRole: UcRole | null = null;
+      const myAiWords: Record<string, string> = {};
+      const myAiRoles: Record<string, UcRole> = {};
+      for (const m of sorted) {
+        if (!assignments[m.id]) continue;
+        if (m.kind === 'user' && m.userId === forUserId) {
+          myWord = wordForMe(m);
+          myRole = assignments[m.id];
+        } else if (m.kind === 'ai' && m.ownerUserId === forUserId) {
+          myAiWords[m.id] = wordForMe(m);
+          myAiRoles[m.id] = assignments[m.id];
+        }
+      }
+      const votes: Record<string, string> = {};
+      for (const [k, v] of Object.entries(ust.votes ?? {})) {
+        if (v?.to) votes[k] = v.to;
+      }
+      const over = ust.phase === 'over';
+      uc = {
+        phase: ust.phase,
+        round: ust.round ?? 1,
+        wordForMe: myWord,
+        myRole,
+        myAiWords,
+        myAiRoles,
+        speakerRowId,
+        descriptions: (Array.isArray(ust.descriptions) ? ust.descriptions : []).slice(-60),
+        votes,
+        outRowIds: Array.isArray(ust.outRowIds) ? ust.outRowIds : [],
+        revealOutRowId: ust.revealOutRowId ?? null,
+        revealIsUndercover: ust.revealIsUndercover ?? null,
+        pairWords: over ? pair : null,
+        allRoles: over ? assignments : null,
+        winner: ust.winner ?? null,
+        turnSeq: ust.turnSeq ?? 0,
+        phaseAt: ust.phaseAt ?? 0,
+      };
+    }
+  }
   return {
     id: room.id,
     kind: room.kind,
@@ -234,6 +310,7 @@ export function gameRoomView(room: GameRoomRow, members: GameMemberRow[], forUse
     jj,
     gm,
     dg,
+    uc,
     myHand,
     myAiHands,
   };
@@ -291,14 +368,14 @@ export async function myActiveGameRoom(userId: string): Promise<GameRoomRow | nu
 }
 
 /** 僵死房间清扫：waiting >15 分钟全员离线 → ended；playing 全部游戏全员离线 >6 分钟 → ended（中断）
- *  （v4.9.66 四款：ddz/gomoku/drawguess/jumpjump） */
+ *  （v4.9.66 四款：ddz/gomoku/drawguess/jumpjump；v4.9.70 五款：+undercover） */
 export async function sweepStaleGameRooms(): Promise<void> {
   const staleWaiting = await db.gameRoom.findMany({
     where: { status: 'waiting', createdAt: { lt: new Date(Date.now() - 15 * 60_000) } },
     take: 20,
   });
   const stalePlaying = await db.gameRoom.findMany({
-    where: { status: 'playing', kind: { in: ['ddz', 'gomoku', 'drawguess', 'jumpjump'] }, updatedAt: { lt: new Date(Date.now() - 6 * 60_000) } },
+    where: { status: 'playing', kind: { in: ['ddz', 'gomoku', 'drawguess', 'jumpjump', 'undercover'] }, updatedAt: { lt: new Date(Date.now() - 6 * 60_000) } },
     take: 20,
   });
   for (const room of [...staleWaiting, ...stalePlaying]) {

@@ -173,6 +173,16 @@ const CANNED_INVITE: Record<GameKindId, { old: string[]; fresh: string[] }> = {
       '你画我猜房间开好了，AI 和你一起玩，点卡片直接进~',
     ],
   },
+  undercover: {
+    old: [
+      '上次谁是卧底你藏得那么深，这局我一定第一个把你揪出来！房间开好了，点卡片进来！',
+      '又想跟你斗智了——谁是卧底房间开好了，这局谁也别想骗过我，点卡片进！',
+    ],
+    fresh: [
+      '来玩谁是卧底吧？每人一个词描述互猜，点卡片进来，看看谁先露馅~',
+      '谁是卧底房间开好了，就缺你一个「侦探」，点卡片直接进！',
+    ],
+  },
 };
 
 /**
@@ -206,12 +216,14 @@ export async function maybeGameAutoInvite(
     const jjHit = /跳一跳|跳跳|跳一/.test(userText);
     const gmHit = /五子棋|下棋|连珠/.test(userText);
     const dgHit = /你画我猜|画一画|画画|画图|猜词|你画/.test(userText);
+    const ucHit = /谁是卧底|卧底|猜词|猜猜/.test(userText);
     const bored = /无聊|没意思|好闲|闲着|玩点|来玩|解闷|解解闷/.test(`${userText} ${args.aiText ?? ''}`);
     const hitPool: GameKindId[] = [
       ...(ddzHit ? (['ddz'] as const) : []),
       ...(jjHit ? (['jumpjump'] as const) : []),
       ...(gmHit ? (['gomoku'] as const) : []),
       ...(dgHit ? (['drawguess'] as const) : []),
+      ...(ucHit ? (['undercover'] as const) : []),
     ];
     let gameKind: GameKindId | null = null;
     let p = 0;
@@ -226,8 +238,9 @@ export async function maybeGameAutoInvite(
         hasGameMemory(contactId, 'jumpjump'),
         hasGameMemory(contactId, 'gomoku'),
         hasGameMemory(contactId, 'drawguess'),
+        hasGameMemory(contactId, 'undercover'),
       ]);
-      const pool: GameKindId[] = (['ddz', 'jumpjump', 'gomoku', 'drawguess'] as const).filter((_, i) => played[i]);
+      const pool: GameKindId[] = (['ddz', 'jumpjump', 'gomoku', 'drawguess', 'undercover'] as const).filter((_, i) => played[i]);
       if (pool.length === 0) return; // 没玩过也没聊到 → 不打扰
       gameKind = pool[Math.floor(Math.random() * pool.length)];
       if (bored) { p = 0.5; cd = 30 * 60_000; } // 喊无聊 + 玩过 → 中概率

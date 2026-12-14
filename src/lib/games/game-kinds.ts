@@ -1,5 +1,5 @@
 /**
- * 联机游戏种类元数据（跳一跳/斗地主/五子棋/你画我猜）：
+ * 联机游戏种类元数据（跳一跳/斗地主/五子棋/你画我猜/谁是卧底）：
  * 之前 gameKind 的名字/容量/跳转 AppId 三元散布在 20+ 处（route.ts/store.ts/
  * im-bridge/四张卡片渲染点……），每加一款游戏要全库找一遍。现在收敛到这一张
  * 注册表——新增游戏只改本文件 + GameKind union。
@@ -7,9 +7,9 @@
  */
 import type { AppId } from '@/lib/ios/store';
 
-export type GameKindId = 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess';
+export type GameKindId = 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess' | 'undercover';
 
-export const GAME_KINDS: readonly GameKindId[] = ['jumpjump', 'ddz', 'gomoku', 'drawguess'] as const;
+export const GAME_KINDS: readonly GameKindId[] = ['jumpjump', 'ddz', 'gomoku', 'drawguess', 'undercover'] as const;
 
 /** 每款游戏的元信息：中文名 / 对应 AppId / 房间容量 / 匹配成局人数（AI 补齐基准） */
 export const GAME_KIND_META: Record<GameKindId, { name: string; appId: AppId; cap: number; matchSize: number }> = {
@@ -19,6 +19,9 @@ export const GAME_KIND_META: Record<GameKindId, { name: string; appId: AppId; ca
   // v4.9.67 机主令「房间最多6个人」→ v4.9.68 机主令「房间不要限制人数，想邀多少个人就邀多少个人」：
   // 容量放开到 99（等效不限；座位号自增，UI 不再展示上限，大厅座位网格自动换行）
   drawguess: { name: '你画我猜', appId: 'drawguess', cap: 99, matchSize: 3 },
+  // v4.9.70 谁是卧底：人数不限（同你画我猜口径）；匹配成局基准 4 人（不足补 AI 路人，
+  // 开局至少 3 人——描述/投票才有意义）
+  undercover: { name: '谁是卧底', appId: 'undercover', cap: 99, matchSize: 4 },
 };
 
 /** 任意字符串 → 是否合法游戏种类 */

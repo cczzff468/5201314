@@ -40,9 +40,9 @@ import { onlineDisplayName } from '@/lib/online/remarks';
 import { pickStrangers } from '@/lib/games/stranger-pool';
 import {
   beats, cardName, cardSuit, classify, decideBid, decideDouble, decideMoveState,
-  genMoves, isRedSuit, type CardId, type DdzState,
+  genMoves, isRedSuit, type CardId, type DdzState, type MoveShape,
 } from '@/lib/games/ddz';
-import { gameAiChatReply, gameDdzStyle, gameMemoryWrite, pickTableTalk, type GameChatMsg, type DdzPlayStyle } from '@/lib/games/game-ai';
+import { gameAiChatReply, gameDdzPlay, gameDdzStyle, gameMemoryWrite, pickTableTalk, type GameChatMsg, type DdzPlayStyle } from '@/lib/games/game-ai';
 import { appendLocalGameCard } from '@/lib/games/game-invite';
 // v4.9.63 机主令「真实采样音效 + 轻快背景音乐（带开关）」：共享游戏音频引擎
 import { sndCardFlick, sndDeal, sndExplosion, sndHorn, sndDefeat, bindBgm, ddzBgmFlag, hapticBomb, hapticWin } from '@/lib/games/game-audio';
@@ -1308,8 +1308,11 @@ function DdzHome({ busy, matchBusy, authed: _authed, onToast, onCreate, onMatch,
       <div className="pointer-events-none absolute inset-0" style={{
         background: 'repeating-linear-gradient(45deg, rgba(255,255,255,0.045) 0 3px, transparent 3px 9px), repeating-linear-gradient(-45deg, rgba(255,255,255,0.045) 0 3px, transparent 3px 9px)',
       }}/>
-      {/* 标题（可点回主屏）+ 卡扇装饰（红黑大王混搭） */}
-      <div className="relative flex shrink-0 items-end justify-between px-6 pb-3 pt-[64px]">
+      {/* 标题（可点回主屏）+ 卡扇装饰（红黑大王混搭）。v4.9.71 安全区口径统一：旧值
+          pt-[64px] 是 v4.9.56 沉浸式改造时的遗留（registry 注释「首页/大厅自带
+          pt-[54~64px]」的历史口径）——比 54px 状态栏带多让 10px，首页标题比同构的
+          五子棋/你画我猜/谁是卧底首页（均 pt-[54px]）低一截；收敛到 54 全游戏口径 */}
+      <div className="relative flex shrink-0 items-end justify-between px-6 pb-3 pt-[54px]">
         <button
           type="button"
           onClick={backHome}
@@ -2170,6 +2173,25 @@ function ChatInputRow({ text, setText, onSend, onVoice, compact }: {
   );
 }
 
+/** v4.9.70 视口（系统 UI）方向探测：浏览器窗口横向 → true。
+ *  键盘方向跟视口走而不是跟输入框的 CSS transform 走——聊天面板挂点用它选坐标系
+ *  （横向=旋转舞台内 / 竖向=舞台外机身坐标系，见 OnlineGame 内注释）。resize +
+ *  orientationchange 双监听：转屏 / 旋转锁定开关 / 桌面拖窗口都即时响应。 */
+function useViewportLandscape(): boolean {
+  const [land, setLand] = useState(() => typeof window !== 'undefined' && window.innerWidth > window.innerHeight);
+  useEffect(() => {
+    const on = (): void => setLand(window.innerWidth > window.innerHeight);
+    on();
+    window.addEventListener('resize', on);
+    window.addEventListener('orientationchange', on);
+    return () => {
+      window.removeEventListener('resize', on);
+      window.removeEventListener('orientationchange', on);
+    };
+  }, []);
+  return land;
+}
+
 // ---------------- 联机对局（横屏牌桌 + AI 归属代跑 + 倒计时 AI 代打 + 托管 + 聊天/语音 + 记忆写入） ----------------
 function OnlineGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m: string) => void; onExit: () => void }) {
   const myUserId = useOnline((s) => s.me?.userId ?? '');
@@ -2220,6 +2242,12 @@ function OnlineGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m
   // 开局（种子落定）后，归属我的 AI 每位按人设+记忆问一次本局心态（let/hard/normal）；
   // 结果只存内存 ref（随局作废）——放水的 AI 出牌、聊天全按这个心态走。
   const aiStyleRef = useRef<Map<string, { style: DdzPlayStyle; ctxLine: string }>>(new Map());
+  // v4.9.70 LLM 出牌配套：机主真名缓存（gameDdzPlay 提示词人设用，开局随心态一起拉一次）
+  const ownerNameRef = useRef('');
+  // v4.9.70 LLM 出牌在飞去重（同一决策点只允许一发 LLM 在思考，看门狗 0.9s 重拍不叠加）
+  const llmInflightRef = useRef(new Set<string>());
+  // v4.9.70 LLM 熔断：连续 2 次拿不到合法决策（未配模型/接口挂）→ 本局剩余出牌全走确定性
+  const llmFailRef = useRef<{ seed: string; fails: number }>({ seed: '', fails: 0 });
   useEffect(() => {
     if (!ddz || (phase !== 'bidding' && phase !== 'playing')) return;
     const pool = myAi.filter((a) => a.localCharId || a.snapshot);
@@ -2227,6 +2255,8 @@ function OnlineGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m
     let alive = true;
     void (async () => {
       const owner = await ownerRealName().catch(() => '');
+      if (!alive) return;
+      ownerNameRef.current = owner;
       for (const a of pool) {
         const key = `${room.seed}:${a.id}`;
         if (aiStyleRef.current.has(key)) continue;
@@ -2351,9 +2381,46 @@ function OnlineGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m
     return () => window.clearInterval(iv);
   }, [resyncRoom]);
 
+  /** v4.9.70 出牌前硬校验（上桌闸门）：任何来源的候选出牌（启发式 AI / 放水软化 /
+   *  未来若接 LLM 出牌）最后都过这一道——牌必须在手里、牌型合法、压得过上家；
+   *  不合法一律丢弃，改用「最小合法解」兑底（跟牌压不上就过、首发出最小非炸弹），
+   *  保证 AI 永远不会把非法牌送上桌（服务端会拒，但拒了就是看门狗反复重试的卡顿）。 */
+  const sanitizeAiMove = useCallback((move: MoveShape | null, hand: CardId[], lastShape: MoveShape | null): MoveShape | null => {
+    if (!move) return null;
+    // ① 牌全在自己手里；② 牌型合法；③ 上家在桌则必须压得过
+    const own = move.cards.every((c) => hand.includes(c));
+    const shape = classify(move.cards);
+    if (!own || !shape) return null;
+    if (lastShape && !beats(shape, lastShape)) return null;
+    return shape;
+  }, []);
+
+  /** v4.9.70 最小合法解兑底：硬校验拦下非法候选时，从「能合法上桌」的解里挑最小的
+   *  （能不压就不压、必须压时出最小能压的）；剩牌能一手打空时收尾优先（直接出完赢牌
+   *  ——替代旧链路的“丢弃重试”，永不卡回合。 */
+  const fallbackAiMove = useCallback((hand: CardId[], lastShape: MoveShape | null): MoveShape | null => {
+    const all = genMoves(hand, lastShape);
+    if (all.length === 0) return null; // 真的什么都出不了 → 过
+    // 收尾优先：存在「这手打完手牌直接清空」的合法解 → 立刻收尾赢牌（任务令「剩少牌时收尾优先」）
+    const winNow = all.find((m) => m.cards.length === hand.length);
+    if (winNow) return winNow;
+    if (lastShape) return all[0]; // 跟牌：最小能压的
+    const nonBomb = all.filter((m) => m.type !== 'bomb' && m.type !== 'rocket');
+    return nonBomb[0] ?? all[0]; // 首发：最小非炸弹（不白丢炸弹）
+  }, []);
+
   /** 代行动作（最新视图上决策）：AI 座位代跑 / 我的托管 / 我的倒计时到期代打共用；被拒即拉权威房态自愈。
    *  v4.9.66 机主令「AI 根据人设记忆上下文来玩，比如故意输」：归属我的 AI 是「故意输」
-   *  心态时——叫牌一律不叫不抢不加倍；出牌不压机主的牌、不丢炸弹/王炸（嘴上由聊天找借口）。 */
+   *  心态时——叫牌一律不叫不抢不加倍；出牌不压机主的牌、不丢炸弹/王炸（嘴上由聊天找借口）。
+   *  v4.9.70 根修：① 出牌链路收敛为 决策→硬校验→兑底→上桌，任何候选非法都换最小合法解，
+   *  永不把非法牌递给服务端；② 放水软化改从「能压过上家」的解里找最小非炸弹同张数解——
+   *  旧版从 genMoves(hand, null)【首发枚举】里找同型，找出来的牌压根压不过上家（校验漏洞），
+   *  且 type 匹配与 type 排除自相矛盾导致该分支实际永远过牌（死代码），“手软打得像回事”从未生效；
+   *  ③ LLM 出牌接入（Bug1「AI 规则认知差」）：人设 AI 判定「认真打 hard」时先问 LLM——
+   *  gameDdzPlay 内部三重硬校验（牌在手里/牌型合法/压得上家），通过才上桌；不合法/超时/
+   *  未配模型一律回落确定性算法（decideMoveState→sanitize→最小合法解），同一决策点在飞
+   *  去重防看门狗重拍叠加，连续 2 次拿不到合法决策本局熔断直走确定性——保证链路
+   *  LLM→校验→兜底→上桌 永不把非法牌递给服务端、永不停摆。 */
   const actFor = useCallback((z: GameRoomView, actorId: string): void => {
     const d = z.ddz;
     if (!d) return;
@@ -2369,35 +2436,110 @@ function OnlineGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m
       const fake = buildFakeState(z, actorId, hand);
       const seatIdx = z.members.findIndex((m) => m.id === actorId);
       if (!fake) return;
+      const lastShape = fake.lastPlay?.shape ?? null;
+      const play = (mv: MoveShape): void => {
+        void onlineApi.gameDdzPlay(z.id, actorId, mv.cards).catch(() => { void resyncRoom(); });
+      };
+      const pass = (): void => {
+        void onlineApi.gameDdzPass(z.id, actorId).catch(() => { void resyncRoom(); });
+      };
       if (isLetAi) {
         // 故意输：机主（真人我）出的牌一律不压；自己领出只出最小解、绝不丢炸弹/王炸
         const ownerSeat = z.members.findIndex((m) => m.isMe);
         if (fake.lastPlay && fake.lastPlay.by === ownerSeat) {
-          void onlineApi.gameDdzPass(z.id, actorId).catch(() => { void resyncRoom(); });
+          pass();
           return;
         }
-        const move = decideMoveState(fake, seatIdx);
-        if (!move) {
-          void onlineApi.gameDdzPass(z.id, actorId).catch(() => { void resyncRoom(); });
-        } else if (move.type === 'bomb' || move.type === 'rocket' || move.type === 'four2' || move.type === 'four2pair') {
-          // 有炸弹也不炸——手软；退而求其次找同牌型最小解，找不着就过
-          const all = genMoves(hand, null);
-          const softest = all.find((mv) => mv.type === move.type && mv.cards.length === move.cards.length);
-          if (softest && softest.type !== 'bomb' && softest.type !== 'rocket' && softest.type !== 'four2' && softest.type !== 'four2pair') {
-            void onlineApi.gameDdzPlay(z.id, actorId, softest.cards).catch(() => { void resyncRoom(); });
-          } else {
-            void onlineApi.gameDdzPass(z.id, actorId).catch(() => { void resyncRoom(); });
-          }
+        // v4.9.70 手软软化根修：炸弹/火箭/四带二这类大杀器手软不丢，改找
+        // 「同张数、非炸弹」的能压解里最小的一个（真软而非卡死）——从压不过
+        // 上家的首发枚举里找（旧版死代码）改为从压得过的解里找，找不着就过
+        let move = decideMoveState(fake, seatIdx);
+        if (move && (move.type === 'bomb' || move.type === 'rocket' || move.type === 'four2' || move.type === 'four2pair')) {
+          const softer = genMoves(hand, lastShape)
+            .filter((mv) => mv.type !== 'bomb' && mv.type !== 'rocket' && mv.cards.length === move.cards.length);
+          move = softer[0] ?? null;
+        }
+        // 放水链终点：软化候选（本身就来自合法枚举）再过一道硬校验；软化失败/被拦
+        // 一律过——绝不用「最小合法解兑底」把炸弹又捞回来（兜底池里有炸弹，与放水矛盾）
+        if (move) {
+          const okMv = sanitizeAiMove(move, hand, lastShape);
+          if (okMv) play(okMv);
+          else pass();
         } else {
-          void onlineApi.gameDdzPlay(z.id, actorId, move.cards).catch(() => { void resyncRoom(); });
+          pass();
         }
         return;
       }
-      const move = decideMoveState(fake, seatIdx);
-      if (move) void onlineApi.gameDdzPlay(z.id, actorId, move.cards).catch(() => { void resyncRoom(); });
-      else void onlineApi.gameDdzPass(z.id, actorId).catch(() => { void resyncRoom(); });
+      // v4.9.70 LLM 出牌（hard 心态人设 AI 专用）：熔断未触发才问 LLM；同一决策点在飞只发一发
+      const style = styleOf(actorId);
+      const llmOk = !!actor.mine && actor.kind === 'ai' && style?.style === 'hard'
+        && !(llmFailRef.current.seed === z.seed && llmFailRef.current.fails >= 2);
+      const llmKey = `${z.seed}:${d.histSeq ?? 0}:${d.passes}:${actorId}`;
+      if (llmOk && llmInflightRef.current.has(llmKey)) return;
+      if (llmOk) llmInflightRef.current.add(llmKey);
+      const deterministicGo = (): void => {
+        let move = decideMoveState(fake, seatIdx);
+        // v4.9.70 硬校验：陈旧手牌/极端牌局下启发式偶发产出不在手里的牌——拦截并最小合法兑底
+        move = sanitizeAiMove(move, hand, lastShape) ?? fallbackAiMove(hand, lastShape);
+        if (move) play(move);
+        else pass();
+      };
+      if (!llmOk) {
+        deterministicGo();
+        return;
+      }
+      // LLM→校验→兜底→上桌：gameDdzPlay 返回的牌已过「在手里/合法/压得住」三重校验，
+      // 这里再用 sanitizeAiMove 兼一道上桌闸门（双保险）；「过」只在跟牌时合法。
+      void (async () => {
+        try {
+          const landlordIdx = z.members.findIndex((m) => m.id === d.landlordMemberRowId);
+          const lastName = d.lastPlay ? z.members.find((m) => m.id === d.lastPlay?.memberRowId)?.name ?? '对手' : '';
+          const r = await gameDdzPlay(
+            { id: actorId, name: actor.name, localCharId: actor.localCharId, snapshot: actor.snapshot },
+            {
+              hand,
+              myRole: seatIdx === landlordIdx ? '地主' : '农民',
+              landlordName: landlordIdx >= 0 ? z.members[landlordIdx]?.name ?? '地主' : '地主',
+              seatNames: [z.members[0]?.name ?? '', z.members[1]?.name ?? '', z.members[2]?.name ?? ''],
+              seatLens: [d.handLens[0] ?? 0, d.handLens[1] ?? 0, d.handLens[2] ?? 0],
+              last: lastShape && fake.lastPlay
+                ? {
+                  byName: lastName,
+                  cardsText: lastShape.cards.map(cardName).join(' '),
+                  typeName: ZH_TYPE[lastShape.type] ?? lastShape.type,
+                  shape: lastShape,
+                }
+                : null,
+              styleLine: style?.ctxLine,
+              ownerName: ownerNameRef.current || undefined,
+            },
+          );
+          if (r) {
+            if (r.kind === 'pass') {
+              if (lastShape) { pass(); return; } // 跟牌时「过」合法
+            } else {
+              const okMv = sanitizeAiMove(r.shape, hand, lastShape);
+              if (okMv) { play(okMv); return; }
+            }
+          }
+          // LLM 没给出合法决策：计一次失败（换局清零）并回落确定性兜底
+          llmFailRef.current = {
+            seed: z.seed,
+            fails: (llmFailRef.current.seed === z.seed ? llmFailRef.current.fails : 0) + 1,
+          };
+          deterministicGo();
+        } catch {
+          llmFailRef.current = {
+            seed: z.seed,
+            fails: (llmFailRef.current.seed === z.seed ? llmFailRef.current.fails : 0) + 1,
+          };
+          deterministicGo();
+        } finally {
+          llmInflightRef.current.delete(llmKey);
+        }
+      })();
     }
-  }, [buildFakeState, resyncRoom, styleOf]);
+  }, [buildFakeState, resyncRoom, styleOf, sanitizeAiMove, fallbackAiMove]);
 
   // 看门狗自愈代打：每 ~0.9s 检查最新房态，轮到「我的 AI 座位 / 托管中的我」
   // 就按各自时机代打；同一决策点若请求被拒/丢失 → 周期重试直到局面推进。
@@ -2904,6 +3046,13 @@ function OnlineGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m
   // v4.9.61→v4.9.64 演进：旧版输入条挂在旋转舞台外（与设备竖屏键盘同向）→ 机主实测横持打牌时
   // （PhoneRotBox 机身旋转）输入条竖在屏幕右缘（截图实证）。根修：输入条移进旋转舞台底边，
   // 在牌桌坐标系内恒横向——横持打牌时输入条与键盘同向横排，天然一致。
+  // v4.9.70 机主反馈「竖持打字键盘方向与屏幕不符」根修（对齐你画我猜口径）：键盘方向永远
+  // 跟视口（系统 UI）方向而非输入框的 CSS transform 朝向。横持（视口横向）时舞台与
+  // PhoneRotBox 的旋转相抵消，舞台内输入框与视口同向 → 面板留在舞台内（机主已认可）；
+  // 竖持（视口竖向，含旋转锁定横躺玩）时舞台自身转了 90°，舞台内输入框与视口垂直，
+  // 而键盘仍按视口竖向弹出 → 打字拧着脖子。此时聊天面板改挂到舞台外的机身坐标系
+  // （与你画我猜的输入框同一坐标系），输入框与键盘同向竖排——两种握持下打字都与键盘对齐。
+  const viewportLandscape = useViewportLandscape();
 
   /** v4.9.64 机主令「历史聊天记录放在右下角那片区域，不要任何气泡和边框」：
    *  v4.9.69 机主令再进化「输入框和历史记录那里变成信息按钮，点击出现一个面板，上面
@@ -2946,6 +3095,57 @@ function OnlineGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m
       useOnline.getState().appendMsg(r.message);
     } catch { /* 失败静默 */ }
   }, [room.id]);
+
+  /** 聊天面板本体（v4.9.70 抽成变量：横持挂在旋转舞台内、竖持挂到舞台外机身坐标系——
+   *  两处挂点复用同一份 JSX，历史气泡流 + 文字/语音输入条不变）。点背景或 × 关闭。 */
+  const chatPanelNode = chatOpen ? (
+    <div className="absolute inset-0 z-[62] flex items-end justify-center bg-[#04182e]/45 backdrop-blur-[2px]" onClick={closeChatPanel}>
+      <div
+        className="flex max-h-[76%] w-full max-w-[430px] flex-col overflow-hidden rounded-t-3xl bg-[#f4f9ff]/96 shadow-[0_-8px_36px_rgba(9,42,74,0.35)] backdrop-blur-2xl"
+        onClick={(e) => e.stopPropagation()}
+        style={{ animation: 'ddzPopIn .22s cubic-bezier(.2,.9,.3,1.2) both' }}
+        role="dialog"
+        aria-label="牌桌聊天"
+      >
+        <div className="flex items-center justify-between px-4 pb-2 pt-3">
+          <span className="flex items-center gap-1.5 text-[14px] font-bold text-[#0e2a45]">
+            <MessageCircle className="h-4 w-4 text-[#2f6bdf]" />牌桌聊天
+          </span>
+          <button type="button" aria-label="关闭聊天" onClick={closeChatPanel} className="rounded-full bg-[#12314e]/8 p-1.5 text-[#3d5a74] active:scale-95">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+        <div ref={histBoxRef} className="thin-scrollbar min-h-[130px] flex-1 overflow-y-auto px-4 pb-2">
+          {msgs.filter((m) => m.kind !== 'system').length === 0 && (
+            <p className="py-6 text-center text-[12px] text-[#7a8496]">还没有人说话——来聊两句？</p>
+          )}
+          {msgs.filter((m) => m.kind !== 'system').slice(-40).map((m) => {
+            const isMine = m.senderKind === 'user' && m.senderId === myUserId;
+            const member = m.senderKind === 'user'
+              ? room.members.find((x) => x.kind === 'user' && x.userId === m.senderId)
+              : room.members.find((x) => x.id === m.senderId);
+            const name = member ? resolveMember(member).name : m.senderName;
+            const p = m.payload as { voice?: string; transcript?: string };
+            const text = m.kind === 'voice'
+              ? (p?.voice ? `[语音]${p?.transcript ? ' ' + String(p.transcript) : ''}` : m.content || '[语音消息]')
+              : m.content;
+            return (
+              <div key={m.id} className={`mb-2 flex w-full items-end gap-1.5 ${isMine ? 'justify-end' : 'justify-start'}`}>
+                {!isMine && <AvatarImg src={member ? resolveMember(member).avatar : undefined} name={name} size={26} shape="circle" />}
+                <span className={`max-w-[76%] whitespace-pre-wrap break-words rounded-2xl px-3 py-1.5 text-[12.5px] leading-snug ${isMine ? 'rounded-br-[5px] bg-[#2f6bdf] text-white' : 'rounded-bl-[5px] bg-white text-[#173a5e] shadow-sm'}`}>
+                  {!isMine && <b className="mr-1 text-[10.5px] font-bold text-[#5b7fa6]">{name}</b>}
+                  {text || '[语音消息]'}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+        <div className="border-t border-[#12314e]/8 px-3 py-2.5">
+          <ChatInputRow text={chatText} setText={setChatText} onSend={() => void sendChat()} onVoice={onVoiceChat} />
+        </div>
+      </div>
+    </div>
+  ) : null;
 
   return (
     <div className="relative h-full w-full">
@@ -3017,63 +3217,17 @@ function OnlineGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m
               </span>
             </div>
           )}
-          {/* v4.9.69 机主令「点击信息按钮出现一个面板，上面显示输入框和历史记录」：
-              面板在旋转舞台内（横持打牌时与键盘同向）；历史=聊天气泡流（我的靠右蓝泡、
-              别人/AI 靠左白泡带头像名字，语音显示转写）；输入条=文字+语音；点背景或 × 关闭。 */}
-          {chatOpen && (
-            <div className="absolute inset-0 z-[62] flex items-end justify-center bg-[#04182e]/45 backdrop-blur-[2px]" onClick={closeChatPanel}>
-              <div
-                className="flex max-h-[76%] w-full max-w-[430px] flex-col overflow-hidden rounded-t-3xl bg-[#f4f9ff]/96 shadow-[0_-8px_36px_rgba(9,42,74,0.35)] backdrop-blur-2xl"
-                onClick={(e) => e.stopPropagation()}
-                style={{ animation: 'ddzPopIn .22s cubic-bezier(.2,.9,.3,1.2) both' }}
-                role="dialog"
-                aria-label="牌桌聊天"
-              >
-                <div className="flex items-center justify-between px-4 pb-2 pt-3">
-                  <span className="flex items-center gap-1.5 text-[14px] font-bold text-[#0e2a45]">
-                    <MessageCircle className="h-4 w-4 text-[#2f6bdf]" />牌桌聊天
-                  </span>
-                  <button type="button" aria-label="关闭聊天" onClick={closeChatPanel} className="rounded-full bg-[#12314e]/8 p-1.5 text-[#3d5a74] active:scale-95">
-                    <X className="h-4 w-4" />
-                  </button>
-                </div>
-                <div ref={histBoxRef} className="thin-scrollbar min-h-[130px] flex-1 overflow-y-auto px-4 pb-2">
-                  {msgs.filter((m) => m.kind !== 'system').length === 0 && (
-                    <p className="py-6 text-center text-[12px] text-[#7a8496]">还没有人说话——来聊两句？</p>
-                  )}
-                  {msgs.filter((m) => m.kind !== 'system').slice(-40).map((m) => {
-                    const isMine = m.senderKind === 'user' && m.senderId === myUserId;
-                    const member = m.senderKind === 'user'
-                      ? room.members.find((x) => x.kind === 'user' && x.userId === m.senderId)
-                      : room.members.find((x) => x.id === m.senderId);
-                    const name = member ? resolveMember(member).name : m.senderName;
-                    const p = m.payload as { voice?: string; transcript?: string };
-                    const text = m.kind === 'voice'
-                      ? (p?.voice ? `[语音]${p?.transcript ? ' ' + String(p.transcript) : ''}` : m.content || '[语音消息]')
-                      : m.content;
-                    return (
-                      <div key={m.id} className={`mb-2 flex w-full items-end gap-1.5 ${isMine ? 'justify-end' : 'justify-start'}`}>
-                        {!isMine && <AvatarImg src={member ? resolveMember(member).avatar : undefined} name={name} size={26} shape="circle" />}
-                        <span className={`max-w-[76%] whitespace-pre-wrap break-words rounded-2xl px-3 py-1.5 text-[12.5px] leading-snug ${isMine ? 'rounded-br-[5px] bg-[#2f6bdf] text-white' : 'rounded-bl-[5px] bg-white text-[#173a5e] shadow-sm'}`}>
-                          {!isMine && <b className="mr-1 text-[10.5px] font-bold text-[#5b7fa6]">{name}</b>}
-                          {text || '[语音消息]'}
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-                <div className="border-t border-[#12314e]/8 px-3 py-2.5">
-                  <ChatInputRow text={chatText} setText={setChatText} onSend={() => void sendChat()} onVoice={onVoiceChat} />
-                </div>
-              </div>
-            </div>
-          )}
+          {/* v4.9.69 机主令「点击信息按钮出现一个面板，上面显示输入框和历史记录」→
+              v4.9.70 面板挂点按视口方向二选一（见 useViewportLandscape 注释）：
+              横持=留在旋转舞台内（与键盘同向，机主已认可的口径）；
+              竖持=渲染到舞台外机身坐标系（与 draw-guess 输入框同系，键盘竖向对齐）。 */}
+          {viewportLandscape && chatPanelNode}
         </div>
       </LandscapeStage>
-      {/* v4.9.64 机主令「输入框没有横向」根修：旧版输入条挂舞台外（设备竖屏与键盘同向），
-          但横持打牌时 PhoneRotBox 机身旋转 → 输入条竖在屏幕右缘。现移进旋转舞台底边
-          （TableView chatBar = 聊天信息按钮），牌桌坐标系内恒横向，横持打字与键盘同向；
-          历史与输入都收进聊天面板（点按钮弹），头顶 7 秒气泡照旧。 */}
+      {/* v4.9.70 竖持（视口竖向）时的面板挂点：舞台外、机身坐标系内——绝对定位铺满
+          App 区域盖在旋转牌桌之上（舞台 transform 建立独立层叠上下文，内层 z 再高也压不过
+          本层），输入框与系统键盘同向（draw-guess 同款体验） */}
+      {!viewportLandscape && chatPanelNode}
     </div>
   );
 }
