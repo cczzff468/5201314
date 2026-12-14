@@ -536,22 +536,32 @@ export async function gameDgDrawStrokes(
 }
 
 /** v4.9.66 你画我猜：AI 猜者出词。输入 = 识图模型对画面的描述（可能为空）+ 词面提示
- *  + 已经猜错的词；按人设出一个最像的词。返回 ''=随机端个常见词。 */
+ *  + 已经猜错的词；按人设出一个最像的词。返回 ''=随机端个常见词。
+ *  v4.9.69 机主令「AI 的发言和猜的词，根据人设记忆上下文我画的来发信息」：
+ *  + 记忆召回（跟 TA 们以前的聊天/对局回忆）；
+ *  + 人设全要素（性格/说话方式/关系，不再只挂 persona 一行）；
+ *  + 房间聊天上下文（大家刚才聊了/猜了什么，跟着场子节奏猜）。 */
 export async function gameDgGuessWord(
   member: GameAiMemberLite,
-  opts: { desc: string; hint: string; wrongWords: string[]; ownerName?: string },
+  opts: { desc: string; hint: string; wrongWords: string[]; ownerName?: string; chat?: string },
 ): Promise<string> {
   const owner = (opts.ownerName || '').trim() || '我';
   const persona = snapshotToPersona(member);
   const pool = ['苹果', '太阳', '雨伞', '猫', '火箭', '蛋糕', '蝴蝶', '彩虹', '汉堡', '企鹅'];
+  const scanText = [opts.desc, opts.hint, opts.chat ?? '', opts.wrongWords.join(' ')].filter(Boolean).join('\n');
+  const memBlock = member.localCharId ? memChatRecallBlock(member.localCharId, 'wx', scanText) : '';
   try {
     const raw = await Promise.race([
       callGameLlm([
         { role: 'system', content: [
-          `你是「${member.name}」，${owner}的恋人/好友，正在一起玩你画我猜，轮到你猜词。`,
+          `你是「${member.name}」，${owner}的恋人/好友，正在一起玩你画我猜，大家抢答猜词——谁先猜中谁赢。`,
           persona.persona ? `性格设定：${persona.persona}` : '',
+          persona.expressStyle ? `说话方式：${persona.expressStyle}` : '',
+          persona.relation ? `与${owner}的关系：${persona.relation}` : '',
+          memBlock,
           `画面描述（识图模型看画所说）：${opts.desc || '（画还看不太清）'}`,
           `词面提示：${opts.hint}`,
+          opts.chat ? `房间里的聊天（跟着大家的思路，但要有自己的判断）：\n${opts.chat}` : '',
           opts.wrongWords.length > 0 ? `已经猜错过（别再猜这些）：${opts.wrongWords.slice(-6).join('、')}` : '',
           '只输出你猜的那个词本身（1~4 字），不要引号不要解释。',
         ].filter(Boolean).join('\n') },
@@ -563,4 +573,54 @@ export async function gameDgGuessWord(
     if (w && w.length >= 1) return w;
   } catch { /* 回落 */ }
   return pool[Math.floor(Math.random() * pool.length)];
+}
+
+/** v4.9.69 机主令「AI 的发言要根据人设记忆上下文我画的来发信息」：你画我猜插话机——
+ *  抢答轮开始/亮词/猜错/就差一点/开画等时机，按人设 + 记忆 + 现场状况（画面描述/词面/
+ *  本局战况）说一句短话。LLM 挂了/超时 → 返回 ''，调用方回落 canned 台词池（插话永远
+ *  不能因为 LLM 抖动而丢失）。 */
+export type DgTalkKind = 'guessTurn' | 'reveal' | 'revealWin' | 'close' | 'wrong' | 'drawStart';
+export async function gameDgTableTalk(
+  member: GameAiMemberLite,
+  kind: DgTalkKind,
+  ctx: { gameContext: string; ownerName?: string },
+): Promise<string> {
+  const owner = (ctx.ownerName || '').trim() || '我';
+  const persona = snapshotToPersona(member);
+  const kindAsk: Record<DgTalkKind, string> = {
+    guessTurn: '大家正在看画抢答，你也准备猜了——说一句盯着画/准备猜的短话（不能把猜的词说出来）',
+    reveal: '刚亮了词、这一轮结束了——说一句看结果的感想',
+    revealWin: '你刚抢答猜中赢了这一轮——说一句得意的短话',
+    close: '你刚才就差一点点就猜中了——说一句不甘心的话',
+    wrong: '你刚才猜错了——说一句懊恼/吐槽的话',
+    drawStart: '轮到你画了，词已经在手上——说一句准备开画的话（绝对不能说出词本身）',
+  };
+  const scanText = `${ctx.gameContext} 你画我猜 猜词`;
+  const memBlock = member.localCharId ? memChatRecallBlock(member.localCharId, 'wx', scanText) : '';
+  try {
+    const raw = await Promise.race([
+      callGameLlm([
+        { role: 'system', content: [
+          `你是「${member.name}」，${owner}的恋人/好友，正在一起玩你画我猜。`,
+          persona.persona ? `性格设定：${persona.persona}` : '',
+          persona.expressStyle ? `说话方式：${persona.expressStyle}` : '',
+          persona.relation ? `与${owner}的关系：${persona.relation}` : '',
+          memBlock,
+          `现场状况：${ctx.gameContext}`,
+          kindAsk[kind],
+          '要求：只输出一句符合你人设口吻的短话（6~20 字，口语化，可以带点小情绪），不要引号、不要解释、不要 emoji、不要动作括号。',
+        ].filter(Boolean).join('\n') },
+        { role: 'user', content: '说吧。' },
+      ]),
+      new Promise<string>((resolve) => setTimeout(() => resolve(''), 4500)),
+    ]);
+    const line = raw
+      .replace(/\[[^\]]*\]/g, '')
+      .replace(/^["'「『\s]+|["'」』\s]+$/g, '')
+      .replace(/\n+/g, ' ')
+      .slice(0, 40)
+      .trim();
+    if (line && line.length >= 3) return line;
+  } catch { /* 回落 canned */ }
+  return '';
 }
