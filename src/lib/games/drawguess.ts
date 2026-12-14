@@ -4,13 +4,13 @@
  * 玩法（服务端权威状态机，见 /api/online/game 的 dg* handlers）：
  *  ① roles 阶段：每人选「想画 / 想猜」（AI 按人设 LLM 选）——只有一个想画的就 TA 画；
  *     都想猜（或多人想画）→ 骰子摇点决定谁来画（机主令原话：「两个都先猜，那就用骰子来决定」）。
- *  ② wordPick 阶段：画者从 3 个候选词挑 1 个（AI 画者按人设挑；房主可提前自定义词库，
- *     自定义词优先于官方词库）。
- *  ③ drawing 阶段：画者画（笔迹逐笔广播）/ AI 画者走生图模型出涂鸦（没配生图 → 嘴画模式：
- *     按人设写两段「不直接说词」的描述，猜的人看描述猜）；猜的人按座位序一个一个猜
- *     （机主令原话：「多人一起玩，一个一个猜」），猜错换下家，接近的会提示「很接近」。
- *  ④ reveal 阶段：猜中（猜者 +3 画者 +2）/ 超时没猜中 → 亮词，任何人（或 12s 看门狗）开下一轮，
- *     画者按座位轮换——人人都能画到。
+ *  ② drawing 阶段：v4.9.67 机主令「不要用户和 AI 来选择词，随机选择词」——系统直接随机发词；
+ *     v4.9.68 机主令「不要一个一个猜了，谁想到就猜，谁猜出来谁赢，猜不出来就过」——猜词改
+ *     抢答制：所有非画者随时猜（不再按座位轮转），首个猜中者赢 +3（机主令「画那个不得分」：
+ *     画者不计分）；「过」= 本轮弃猜，全员都过 → 提前亮词；90s 没人猜中也亮词。
+ *     自定义词库 v4.9.68 机主令「随时可以添加，游戏期间也可以添加」——房内任何成员随时追加，
+ *     新词从下一轮就混进随机词池。
+ *  ④ reveal 阶段：亮词 → 任何人（或 12s 看门狗）开下一轮，画者按座位轮换——人人都能画到。
  */
 
 /** 官方词库（分类 → 词；画起来有辨识度、猜起来有梯度的常见词） */
@@ -58,9 +58,13 @@ export interface DgState {
   strokes: DgStroke[];
   /** AI 画者生成的涂鸦图（data URL，全员可见——就是「画」本身） */
   drawerImg: string | null;
-  /** 当前该谁猜（座位序一个一个猜） */
+  /** v4.9.67 轮转猜词字段（v4.9.68 抢答制后退役，仅老房态兼容保留） */
   guesserRowId: string | null;
   guessSeq: number;
+  /** v4.9.68 抢答制：本轮已点「过」的成员 rowId（非画者全员过 → 提前亮词） */
+  passes: string[];
+  /** v4.9.68 抢答制：本轮每人猜词次数（防刷屏，超限拒猜，每轮重置） */
+  guessCounts: Record<string, number>;
   wrongs: Array<{ rowId: string; text: string }>;
   roundLog: Array<{ round: number; word: string; drawerName: string; winnerName: string | null; at: number }>;
   /** 全局守卫键：任何状态推进 +1（客户端看门狗/动画去重的唯一依据） */
@@ -90,6 +94,8 @@ export function initDgState(customWords: string[] = []): DgState {
     drawerImg: null,
     guesserRowId: null,
     guessSeq: 0,
+    passes: [],
+    guessCounts: {},
     wrongs: [],
     roundLog: [],
     turnSeq: 1,
@@ -214,6 +220,21 @@ export function dgValidateStroke(s: unknown): DgStroke | null {
     pts.push(n);
   }
   return { c, w, p: pts };
+}
+
+/** v4.9.68 机主令「自定义词库随时可以添加（游戏期间也可以）」：追加式合并——
+ *  旧词保留、新词去重，总量封 200。返回合并后的全量词表。 */
+export function dgMergeWords(prev: string[], add: string[]): string[] {
+  const seen = new Set(prev.map((w) => w.trim()).filter(Boolean));
+  const out = [...prev];
+  for (const raw of add) {
+    const w = raw.trim().slice(0, 12);
+    if (!w || seen.has(w)) continue;
+    seen.add(w);
+    out.push(w);
+    if (out.length >= 200) break;
+  }
+  return out;
 }
 
 /** 自定义词库清洗：去重/去空白、每词 ≤12 字、最多 200 个 */
