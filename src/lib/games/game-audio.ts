@@ -207,9 +207,9 @@ export function hapticJump(): void { haptic(14); }
 export function hapticBomb(): void { haptic([26, 46, 26, 46, 90]); }
 /** 胜利欢庆震（对局获胜/跳一跳夺冠）：轻快三连 + 长收 */
 export function hapticWin(): void { haptic([24, 50, 24, 50, 24, 50, 130]); }
-/** v4.9.65 落子轻点（五子棋落子/真心话转盘启动）：极短一记 */
+/** v4.9.65 落子轻点（五子棋落子/你画我猜挑词落定）：极短一记 */
 export function hapticStone(): void { haptic(10); }
-/** v4.9.65 转盘停格（真心话转盘停在被抽中者）：双短轻点 */
+/** v4.9.65 双短轻点（骰子落定/轮到谁猜）：双短触感 */
 export function hapticSpin(): void { haptic([16, 40, 16]); }
 
 // ---------------- BGM 引擎（轻快循环小曲 · lookahead 调度） ----------------
@@ -223,21 +223,21 @@ const nf = (semi: number): number => 261.626 * Math.pow(2, semi / 12);
  * 旋律（八度内五声小跳）+ 低音（根五交替）+ 软踩镲（噪声 hp），三角波主音色。
  * tempo: 拍速 ms。返回句柄 stop() 清定时器即静。
  */
-export function startBgm(kind: 'ddz' | 'jj' | 'gm' | 'td', gain = 0.05): BgmHandle {
+export function startBgm(kind: 'ddz' | 'jj' | 'gm' | 'dg', gain = 0.05): BgmHandle {
   const ctx = gameAudioCtx();
   if (!ctx) return { stop(): void {} };
-  // 每 8 拍的旋律/低音（C 大调五声，欢快不闹）；v4.9.65 五子棋沉静木韵 / 真心话俏皮圆舞
+  // 每 8 拍的旋律/低音（C 大调五声，欢快不闹）；v4.9.65 五子棋沉静木韵 / v4.9.66 你画我猜涂鸦俏皮
   const lead = kind === 'ddz'
     ? [0, 4, 7, 9, 7, 4, 12, 7, 9, 12, 9, 7, 4, 0, 2, 4]
     : kind === 'gm'
       ? [7, -1, 4, -1, 0, -1, 4, -1, 7, -1, 9, -1, 7, -1, 4, -1]
-      : kind === 'td'
-        ? [0, 7, 4, 7, 9, 7, 12, 7, 4, 9, 7, 9, 0, 4, 7, 4]
+      : kind === 'dg'
+        ? [0, 4, 9, 4, 7, 9, 7, 4, 12, 9, 7, 9, 4, 7, 0, 2]
         : [7, 9, 12, 9, 7, 4, 7, 9, 12, 14, 12, 9, 7, 9, 12, 7];
   const bass = kind === 'gm'
     ? [-12, -5, -9, -5, -12, -5, -7, -5, -12, -5, -9, -5, -8, -5, -7, -5]
     : [-12, -5, -12, -5, -9, -5, -7, -5, -12, -5, -9, -5, -8, -5, -7, -5];
-  const beat = kind === 'ddz' ? 300 : kind === 'gm' ? 340 : kind === 'td' ? 240 : 260; // 从容/轻快/俏皮
+  const beat = kind === 'ddz' ? 300 : kind === 'gm' ? 340 : kind === 'dg' ? 250 : 260; // 从容/轻快/俏皮
   let step = 0;
   let nextT = ctx.currentTime + 0.1;
   const gNode = ctx.createGain();
@@ -332,12 +332,12 @@ function flag(key: string): { on(): boolean; set(v: boolean): void } {
 export const ddzBgmFlag = flag('ddz-bgm');
 export const jjBgmFlag = flag('jj-bgm');
 export const gmBgmFlag = flag('gm-bgm');
-export const tdBgmFlag = flag('td-bgm');
+export const dgBgmFlag = flag('dg-bgm');
 
 /** 游戏内 BGM 绑定助手：App 挂载即按开关起乐，开关翻转/卸载即停 */
-export function bindBgm(kind: 'ddz' | 'jj' | 'gm' | 'td'): () => void {
-  const f = kind === 'ddz' ? ddzBgmFlag : kind === 'jj' ? jjBgmFlag : kind === 'gm' ? gmBgmFlag : tdBgmFlag;
-  const evName = (kind === 'ddz' ? 'ddz-bgm' : kind === 'jj' ? 'jj-bgm' : kind === 'gm' ? 'gm-bgm' : 'td-bgm') + '-change';
+export function bindBgm(kind: 'ddz' | 'jj' | 'gm' | 'dg'): () => void {
+  const f = kind === 'ddz' ? ddzBgmFlag : kind === 'jj' ? jjBgmFlag : kind === 'gm' ? gmBgmFlag : dgBgmFlag;
+  const evName = (kind === 'ddz' ? 'ddz-bgm' : kind === 'jj' ? 'jj-bgm' : kind === 'gm' ? 'gm-bgm' : 'dg-bgm') + '-change';
   let h: BgmHandle | null = null;
   const start = (): void => { if (f.on() && !h) h = startBgm(kind); };
   const stop = (): void => { h?.stop(); h = null; };

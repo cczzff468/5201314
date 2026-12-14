@@ -7,7 +7,7 @@
  * 游戏预览区（蓝桌 + 金字 COVE·游戏名 + 房主头像/等待就位三座位 + 橙金「马上加入」按钮）。
  * 小程序脚注整行删除（卡片以预览区收底）；圆角/阴影/描边全面精修。
  * 方向语义沿用：我邀请 → 卡由我发；对方邀请 → 卡由对方发；同意卡（agree）胶囊「回到房间」。
- * v4.9.65 扩四款：五子棋（琥珀木纹徽）与真心话大冒险（玫瑰徽）同卡型。
+ * v4.9.65 五子棋（琥珀木纹徽）同卡型；v4.9.66 你画我猜（青绿画笔徽）替真心话大冒险徽。
  */
 import type { GameKindId } from '@/lib/games/game-kinds';
 import { gameKindName } from '@/lib/games/game-kinds';
@@ -81,8 +81,8 @@ export function GameInviteCardView({
           style={{
             background: gameKind === 'gomoku'
               ? 'linear-gradient(135deg,#e2b06a 0%,#8a5a22 100%)'
-              : gameKind === 'truthdare'
-                ? 'linear-gradient(135deg,#f472a0 0%,#c2286b 100%)'
+              : gameKind === 'drawguess'
+                ? 'linear-gradient(135deg,#34d399 0%,#0d9488 100%)'
                 : gameKind === 'ddz'
                   ? 'linear-gradient(135deg,#3f83ec 0%,#2458c2 100%)'
                   : 'linear-gradient(135deg,#57a0f0 0%,#2f6bdf 100%)',
@@ -90,7 +90,7 @@ export function GameInviteCardView({
           }}
           aria-hidden
         >
-          {gameKind === 'ddz' ? '♠' : gameKind === 'jumpjump' ? '♪' : gameKind === 'gomoku' ? '◎' : '♥'}
+          {gameKind === 'ddz' ? '♠' : gameKind === 'jumpjump' ? '♪' : gameKind === 'gomoku' ? '◎' : '✎'}
         </span>
         <span className="truncate text-[10.5px] font-medium text-[#8b93a1]">cove{game}</span>
       </div>

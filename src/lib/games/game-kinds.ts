@@ -1,5 +1,5 @@
 /**
- * v4.9.65 联机游戏种类元数据（跳一跳/斗地主/五子棋/真心话大冒险）：
+ * 联机游戏种类元数据（跳一跳/斗地主/五子棋/你画我猜）：
  * 之前 gameKind 的名字/容量/跳转 AppId 三元散布在 20+ 处（route.ts/store.ts/
  * im-bridge/四张卡片渲染点……），每加一款游戏要全库找一遍。现在收敛到这一张
  * 注册表——新增游戏只改本文件 + GameKind union。
@@ -7,16 +7,16 @@
  */
 import type { AppId } from '@/lib/ios/store';
 
-export type GameKindId = 'jumpjump' | 'ddz' | 'gomoku' | 'truthdare';
+export type GameKindId = 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess';
 
-export const GAME_KINDS: readonly GameKindId[] = ['jumpjump', 'ddz', 'gomoku', 'truthdare'] as const;
+export const GAME_KINDS: readonly GameKindId[] = ['jumpjump', 'ddz', 'gomoku', 'drawguess'] as const;
 
 /** 每款游戏的元信息：中文名 / 对应 AppId / 房间容量 / 匹配成局人数（AI 补齐基准） */
 export const GAME_KIND_META: Record<GameKindId, { name: string; appId: AppId; cap: number; matchSize: number }> = {
   jumpjump: { name: '跳一跳', appId: 'jumpjump', cap: 4, matchSize: 3 },
   ddz: { name: '斗地主', appId: 'ddz', cap: 3, matchSize: 3 },
   gomoku: { name: '五子棋', appId: 'gomoku', cap: 2, matchSize: 2 },
-  truthdare: { name: '真心话大冒险', appId: 'truthdare', cap: 4, matchSize: 4 },
+  drawguess: { name: '你画我猜', appId: 'drawguess', cap: 4, matchSize: 3 },
 };
 
 /** 任意字符串 → 是否合法游戏种类 */

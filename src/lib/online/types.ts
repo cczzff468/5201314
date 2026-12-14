@@ -190,8 +190,8 @@ export interface OnlineMsg {
   content: string;
   payload: Record<string, unknown> & {
     /** v4.9.57 游戏邀请卡：gameKind/roomNo（roomId 已在下方 listeninvite 段定义；点卡片 → 接受邀请并进房间）；
-     *  v4.9.65 扩到四款：跳一跳/斗地主/五子棋/真心话大冒险（见 lib/games/game-kinds） */
-    gameKind?: 'ddz' | 'jumpjump' | 'gomoku' | 'truthdare';
+     *  v4.9.66 四款：跳一跳/斗地主/五子棋/你画我猜（见 lib/games/game-kinds） */
+    gameKind?: 'ddz' | 'jumpjump' | 'gomoku' | 'drawguess';
     roomNo?: string;
     /** image */
     img?: string;
@@ -507,21 +507,32 @@ export interface GameGomokuView {
   winLine: number[] | null;
 }
 
-/** v4.9.65 真心话大冒险轮次态 */
-export interface GameTdView {
-  phase: 'idle' | 'asking';
+/** v4.9.66 你画我猜轮次态（服务端 stateJson 下发；word/candidates 只定向发给画者） */
+export interface GameDgView {
+  phase: 'roles' | 'wordPick' | 'drawing' | 'reveal';
+  round: number;
+  drawerRowId: string | null;
+  prefs: Record<string, 'draw' | 'guess'>;
+  diceSeq: number;
+  diceRowId: string | null;
+  /** 词面提示（猜的人看）；word 只在画者视图里非空 */
+  wordHint: string | null;
+  word: string | null;
+  candidates: Array<{ w: string; c: string }>;
+  strokes: Array<{ c: number; w: number; p: number[] }>;
+  drawerImg: string | null;
+  guesserRowId: string | null;
+  guessSeq: number;
+  wrongs: Array<{ rowId: string; text: string }>;
+  roundLog: Array<{ round: number; word: string; drawerName: string; winnerName: string | null; at: number }>;
   turnSeq: number;
-  targetRowId: string | null;
-  qType: 'truth' | 'dare' | null;
-  askerRowId: string | null;
-  question: string;
-  qUpgraded: boolean;
-  log: Array<{ rowId: string; qType: 'truth' | 'dare'; question: string; askerRowId: string | null; answer: string; skipped: boolean; at: number }>;
+  phaseAt: number;
+  customCount: number;
 }
 
 export interface GameRoomView {
   id: string;
-  kind: 'jumpjump' | 'ddz' | 'gomoku' | 'truthdare';
+  kind: 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess';
   status: 'waiting' | 'playing' | 'ended';
   hostUserId: string;
   isMatch: boolean;
@@ -531,7 +542,7 @@ export interface GameRoomView {
   ddz: GameDdzView | null;
   jj: GameJumpView | null;
   gm: GameGomokuView | null;
-  td: GameTdView | null;
+  dg: GameDgView | null;
   myHand: number[] | null;
   myAiHands: Record<string, number[]>;
 }

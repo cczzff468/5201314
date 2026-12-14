@@ -163,14 +163,14 @@ const CANNED_INVITE: Record<GameKindId, { old: string[]; fresh: string[] }> = {
       '五子棋棋盘都摆好了，就差你这枚白子，点卡片进来下棋！',
     ],
   },
-  truthdare: {
+  drawguess: {
     old: [
-      '还记得上次真心话大冒险你抽到那题吗？这次换个玩法，点卡片进来再转一轮！',
-      '又想听你被转盘抽中的反应了！房间开好了，点卡片进来，就等你~',
+      '还记得上次你画我猜我把「大象」猜成「土豆」吗？复仇局开好了，点卡片进来！',
+      '又想看你画画了，手都痒了。房间开好了，点卡片进来，这轮我先猜~',
     ],
     fresh: [
-      '来玩真心话大冒险吧？转盘已备好，点卡片直接进房间，抽到什么答什么！',
-      '真心话大冒险房间开好了，就等你入座，点卡片进来转第一轮~',
+      '来玩你画我猜吧？多人局随时能开，点卡片进来，我给你留了位置！',
+      '你画我猜房间开好了，AI 和你一起玩，点卡片直接进~',
     ],
   },
 };
@@ -201,17 +201,17 @@ export async function maybeGameAutoInvite(
     const userText = args.userText ?? '';
     // v4.9.64 机主令「我说想玩斗地主和跳一跳，他会根据人设记忆上下文来邀请我」：
     // 明说想玩 → 高概率马上邀对应游戏（说想玩哪个邀哪个；多个都提 → 随机挑一个）
-    // v4.9.65 扩四款：五子棋/真心话大冒险同规则
+    // v4.9.66 四款：五子棋/你画我猜同规则
     const ddzHit = /斗地主|打牌|玩牌|牌局|打一局|来一局|地主/.test(userText);
     const jjHit = /跳一跳|跳跳|跳一/.test(userText);
     const gmHit = /五子棋|下棋|连珠/.test(userText);
-    const tdHit = /真心话|大冒险|转盘/.test(userText);
+    const dgHit = /你画我猜|画一画|画画|画图|猜词|你画/.test(userText);
     const bored = /无聊|没意思|好闲|闲着|玩点|来玩|解闷|解解闷/.test(`${userText} ${args.aiText ?? ''}`);
     const hitPool: GameKindId[] = [
       ...(ddzHit ? (['ddz'] as const) : []),
       ...(jjHit ? (['jumpjump'] as const) : []),
       ...(gmHit ? (['gomoku'] as const) : []),
-      ...(tdHit ? (['truthdare'] as const) : []),
+      ...(dgHit ? (['drawguess'] as const) : []),
     ];
     let gameKind: GameKindId | null = null;
     let p = 0;
@@ -225,9 +225,9 @@ export async function maybeGameAutoInvite(
         hasGameMemory(contactId, 'ddz'),
         hasGameMemory(contactId, 'jumpjump'),
         hasGameMemory(contactId, 'gomoku'),
-        hasGameMemory(contactId, 'truthdare'),
+        hasGameMemory(contactId, 'drawguess'),
       ]);
-      const pool: GameKindId[] = (['ddz', 'jumpjump', 'gomoku', 'truthdare'] as const).filter((_, i) => played[i]);
+      const pool: GameKindId[] = (['ddz', 'jumpjump', 'gomoku', 'drawguess'] as const).filter((_, i) => played[i]);
       if (pool.length === 0) return; // 没玩过也没聊到 → 不打扰
       gameKind = pool[Math.floor(Math.random() * pool.length)];
       if (bored) { p = 0.5; cd = 30 * 60_000; } // 喊无聊 + 玩过 → 中概率

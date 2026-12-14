@@ -35,7 +35,7 @@ import {
   Gamepad2,
   Spade,
   Target,
-  Dices,
+  Brush,
   } from 'lucide-react';
 import type { AppId, IconStyle } from '@/lib/ios/store';
 import { selectResolvedTheme, useSettings, useSystemDark } from '@/lib/ios/store';
@@ -125,9 +125,9 @@ const ReviewApp = dynamic(() => import('./review'), { ssr: false, loading: () =>
 // v4.9.44 联机游戏：跳一跳 + 斗地主
 const JumpJumpApp = dynamic(() => import('./jump-jump'), { ssr: false, loading: () => <AppSplash appId="jumpjump" /> });
 const DouDizhuApp = dynamic(() => import('./ddz'), { ssr: false, loading: () => <AppSplash appId="ddz" /> });
-// v4.9.65 联机游戏：五子棋 + 真心话大冒险
+// v4.9.65 五子棋 / v4.9.66 你画我猜（真心话大冒险已按机主令下架）
 const GomokuApp = dynamic(() => import('./gomoku'), { ssr: false, loading: () => <AppSplash appId="gomoku" /> });
-const TruthDareApp = dynamic(() => import('./truth-dare'), { ssr: false, loading: () => <AppSplash appId="truthdare" /> });
+const DrawGuessApp = dynamic(() => import('./draw-guess'), { ssr: false, loading: () => <AppSplash appId="drawguess" /> });
 // v132 联机：真实用户社交（好友/建群拉 AI/联机红包/一起听）
 
 export interface AppMeta {
@@ -598,12 +598,12 @@ const APP_DEFS: AppDef[] = [
     fullBleedTop: true,
   },
   {
-    id: 'truthdare',
-    name: '真心话',
-    image: '/icons/truthdare.png',
-    glyph: <Dices className={GLYPH_CLASS} strokeWidth={GLYPH_STROKE} />,
-    component: TruthDareApp,
-    // v4.9.65 玫瑰暖调从物理屏顶铺起；顶栏自带 pt-[54px] 避让
+    id: 'drawguess',
+    name: '你画我猜',
+    image: '/icons/drawguess.png',
+    glyph: <Brush className={GLYPH_CLASS} strokeWidth={GLYPH_STROKE} />,
+    component: DrawGuessApp,
+    // v4.9.66 画板青绿画布从物理屏顶铺起（状态栏浮在画布上）；顶栏自带 pt-[54px] 避让
     fullBleedTop: true,
   },
 ];
@@ -769,7 +769,7 @@ const APP_IMPORTERS: Record<AppId, () => Promise<unknown>> = {
   jumpjump: () => import('./jump-jump'),
   ddz: () => import('./ddz'),
   gomoku: () => import('./gomoku'),
-  truthdare: () => import('./truth-dare'),
+  drawguess: () => import('./draw-guess'),
 };
 
 /** 预载指定 App 的 chunk（幂等、失败静默）：图标按下/悬停时调用 */
