@@ -22,6 +22,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   BarChart3, Bot, BookOpenText, ChevronLeft, History, Loader2, LogOut, Mic, Plus, Send,
   Settings as SettingsIcon, Sparkles, Swords, Users, Crown, Volume2, Trophy, X, Gamepad2,
+  MessageCircle,
 } from 'lucide-react';
 import { IOSNavBar, IOSScreen } from '@/components/ios/IOSNavBar';
 import { AvatarImg } from '@/components/apps/online/bubbles';
@@ -937,10 +938,11 @@ function TableView({ seats, phase, bidStage, bottom, multiplier, baseUnit, myHan
         <div className="relative z-20 flex h-[128px] shrink-0 items-end px-3 pb-1">
           {/* 我的座位列：头像 → 名字 → 农民/地主 → 牌数（牌数在身份右面——机主令 v4.9.55） */}
           <div className="relative flex w-[104px] shrink-0 flex-col items-center gap-[3px] pb-1">
-            {/* v4.9.61 机主令「发出来的信息显示在我的头像上面，有气泡」+ v4.9.62 自适应：
-                宽度随内容生长、左缘锚定不溢出屏幕（我的座位贴牌桌左缘，居中会出屏） */}
+            {/* v4.9.69 机主令「头像上面的信息气泡和头像上下对齐」：我的座位气泡改头像正上方
+                居中（left-1/2 -translate-x-1/2），与侧座同口径；max-w 124px 保证居中后不溢出
+                牌桌左缘（气泡中心=列中心=64px，最宽 124px 时左缘 2px ≥ 0 不裁切） */}
             {me?.bubble && (
-              <div className="pointer-events-none absolute bottom-full left-0 z-30 mb-[5px] w-max max-w-[168px] break-words rounded-[13px] rounded-bl-[4px] bg-white/92 px-2 py-[3px] text-[11px] font-bold leading-[1.3] text-[#2d3a4e] shadow-md backdrop-blur line-clamp-4">
+              <div className="pointer-events-none absolute bottom-full left-1/2 z-30 mb-[5px] w-max max-w-[124px] -translate-x-1/2 break-words rounded-[13px] rounded-bl-[4px] bg-white/92 px-2 py-[3px] text-[11px] font-bold leading-[1.3] text-[#2d3a4e] shadow-md backdrop-blur line-clamp-4">
                 {me.bubble}
               </div>
             )}
@@ -2904,9 +2906,31 @@ function OnlineGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m
   // 在牌桌坐标系内恒横向——横持打牌时输入条与键盘同向横排，天然一致。
 
   /** v4.9.64 机主令「历史聊天记录放在右下角那片区域，不要任何气泡和边框」：
-   *  最近 5 条以纯文本行铺在牌桌右下角（无气泡/无边框/无背景，深色投影保证蓝底可读），
-   *  名字按全局档案解析；头顶 7 秒气泡照旧。 */
+   *  v4.9.69 机主令再进化「输入框和历史记录那里变成信息按钮，点击出现一个面板，上面
+   *  显示输入框和历史记录」：右下角纯文本历史 + 底边小输入条退役 → 底边「聊天」胶囊按钮
+   *  （未读徽标）→ 点开面板 = 历史气泡流 + 输入条（文字/语音）；头顶 7s 气泡照旧。 */
   const [chatText, setChatText] = useState('');
+  const [chatOpen, setChatOpen] = useState(false);
+  const lastReadRef = useRef(0);
+  const histBoxRef = useRef<HTMLDivElement | null>(null);
+  /** 别人/AI 发的非系统消息（我自己发的不算未读——聊天软件同款口径） */
+  const incomingMsgs = msgs.filter((m) => m.kind !== 'system' && !(m.senderKind === 'user' && m.senderId === myUserId));
+  const incomingCount = incomingMsgs.length;
+  // 进房时的存量消息不算未读
+  useEffect(() => {
+    if (lastReadRef.current === 0 && incomingCount > 0) lastReadRef.current = incomingCount;
+  }, [incomingCount]);
+  const unread = chatOpen ? 0 : Math.max(0, incomingCount - lastReadRef.current);
+  const openChatPanel = useCallback((): void => {
+    const fresh = (useOnline.getState().msgs[convKey] ?? []).filter((m) => m.kind !== 'system' && !(m.senderKind === 'user' && m.senderId === myUserId)).length;
+    lastReadRef.current = Math.max(lastReadRef.current, fresh);
+    setChatOpen(true);
+  }, [convKey, myUserId]);
+  const closeChatPanel = useCallback((): void => setChatOpen(false), []);
+  // 面板开着来新消息 → 滚到底（聊天软件同款手感）
+  useEffect(() => {
+    if (chatOpen && histBoxRef.current) histBoxRef.current.scrollTop = histBoxRef.current.scrollHeight;
+  }, [chatOpen, incomingCount]);
   const sendChat = useCallback(async (): Promise<void> => {
     const t = chatText.trim();
     if (!t) return;
@@ -2922,40 +2946,6 @@ function OnlineGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m
       useOnline.getState().appendMsg(r.message);
     } catch { /* 失败静默 */ }
   }, [room.id]);
-  const chatLogNode = (() => {
-    const shown = msgs.filter((m) => m.kind !== 'system').slice(-5);
-    if (shown.length === 0) return null;
-    return (
-      // v4.9.66 机主令「我发的信息和 AI 发的消息是相对的」：右下角聊天历史改左右对齐——
-      // 我发的靠右（不带名字，聊天软件同款），别人/AI 发的靠左带名字；纯文本无气泡照旧
-      <div className="flex w-[300px] flex-col gap-[3px]">
-        {shown.map((m) => {
-          const isMine = m.senderKind === 'user' && m.senderId === myUserId;
-          const member = m.senderKind === 'user'
-            ? room.members.find((x) => x.kind === 'user' && x.userId === m.senderId)
-            : room.members.find((x) => x.id === m.senderId);
-          const name = member ? resolveMember(member).name : m.senderName;
-          const p = m.payload as { voice?: string; transcript?: string };
-          const text = m.kind === 'voice'
-            ? (p?.voice ? `[语音]${p?.transcript ? ' ' + String(p.transcript) : ''}` : m.content)
-            : m.content;
-          return (
-            <div
-              key={m.id}
-              className={`flex w-full ${isMine ? 'justify-end' : 'justify-start'}`}
-            >
-              <div
-                className={`max-w-[88%] truncate text-[11.5px] font-medium ${isMine ? 'text-white' : 'text-[#cfe6ff]'}`}
-                style={{ textShadow: '0 1px 4px rgba(9,42,74,0.85)', animation: 'ddzPopIn .18s ease-out both' }}
-              >
-                {isMine ? (text || '[语音消息]') : <><b className="font-bold">{name}</b>：{text || '[语音消息]'}</>}
-              </div>
-            </div>
-          );
-        })}
-      </div>
-    );
-  })();
 
   return (
     <div className="relative h-full w-full">
@@ -2982,9 +2972,20 @@ function OnlineGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m
             onPlay={() => doPlay()}
             onPass={() => doPass()}
             onHint={applyHint}
-            chatLog={chatLogNode}
             chatBar={
-              <ChatInputRow compact text={chatText} setText={setChatText} onSend={() => void sendChat()} onVoice={onVoiceChat} />
+              <button
+                type="button"
+                aria-label="牌桌聊天面板"
+                onClick={openChatPanel}
+                className={`relative flex h-8 items-center gap-1.5 rounded-full px-3.5 text-[12px] font-bold text-[#0e2a45] active:scale-95 ${GLASS} ${GLASS_SHADOW}`}
+              >
+                <MessageCircle className="h-4 w-4" />聊天
+                {unread > 0 && (
+                  <span className="absolute -right-1 -top-1 grid h-[17px] min-w-[17px] place-items-center rounded-full bg-[#e5484d] px-[4px] text-[9.5px] font-black leading-none text-white ring-2 ring-white/85">
+                    {unread > 99 ? '99+' : unread}
+                  </span>
+                )}
+              </button>
             }
             resultPanel={ended && ddz?.result ? (
               <ResultPanel
@@ -3016,12 +3017,63 @@ function OnlineGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m
               </span>
             </div>
           )}
+          {/* v4.9.69 机主令「点击信息按钮出现一个面板，上面显示输入框和历史记录」：
+              面板在旋转舞台内（横持打牌时与键盘同向）；历史=聊天气泡流（我的靠右蓝泡、
+              别人/AI 靠左白泡带头像名字，语音显示转写）；输入条=文字+语音；点背景或 × 关闭。 */}
+          {chatOpen && (
+            <div className="absolute inset-0 z-[62] flex items-end justify-center bg-[#04182e]/45 backdrop-blur-[2px]" onClick={closeChatPanel}>
+              <div
+                className="flex max-h-[76%] w-full max-w-[430px] flex-col overflow-hidden rounded-t-3xl bg-[#f4f9ff]/96 shadow-[0_-8px_36px_rgba(9,42,74,0.35)] backdrop-blur-2xl"
+                onClick={(e) => e.stopPropagation()}
+                style={{ animation: 'ddzPopIn .22s cubic-bezier(.2,.9,.3,1.2) both' }}
+                role="dialog"
+                aria-label="牌桌聊天"
+              >
+                <div className="flex items-center justify-between px-4 pb-2 pt-3">
+                  <span className="flex items-center gap-1.5 text-[14px] font-bold text-[#0e2a45]">
+                    <MessageCircle className="h-4 w-4 text-[#2f6bdf]" />牌桌聊天
+                  </span>
+                  <button type="button" aria-label="关闭聊天" onClick={closeChatPanel} className="rounded-full bg-[#12314e]/8 p-1.5 text-[#3d5a74] active:scale-95">
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+                <div ref={histBoxRef} className="thin-scrollbar min-h-[130px] flex-1 overflow-y-auto px-4 pb-2">
+                  {msgs.filter((m) => m.kind !== 'system').length === 0 && (
+                    <p className="py-6 text-center text-[12px] text-[#7a8496]">还没有人说话——来聊两句？</p>
+                  )}
+                  {msgs.filter((m) => m.kind !== 'system').slice(-40).map((m) => {
+                    const isMine = m.senderKind === 'user' && m.senderId === myUserId;
+                    const member = m.senderKind === 'user'
+                      ? room.members.find((x) => x.kind === 'user' && x.userId === m.senderId)
+                      : room.members.find((x) => x.id === m.senderId);
+                    const name = member ? resolveMember(member).name : m.senderName;
+                    const p = m.payload as { voice?: string; transcript?: string };
+                    const text = m.kind === 'voice'
+                      ? (p?.voice ? `[语音]${p?.transcript ? ' ' + String(p.transcript) : ''}` : m.content || '[语音消息]')
+                      : m.content;
+                    return (
+                      <div key={m.id} className={`mb-2 flex w-full items-end gap-1.5 ${isMine ? 'justify-end' : 'justify-start'}`}>
+                        {!isMine && <AvatarImg src={member ? resolveMember(member).avatar : undefined} name={name} size={26} shape="circle" />}
+                        <span className={`max-w-[76%] whitespace-pre-wrap break-words rounded-2xl px-3 py-1.5 text-[12.5px] leading-snug ${isMine ? 'rounded-br-[5px] bg-[#2f6bdf] text-white' : 'rounded-bl-[5px] bg-white text-[#173a5e] shadow-sm'}`}>
+                          {!isMine && <b className="mr-1 text-[10.5px] font-bold text-[#5b7fa6]">{name}</b>}
+                          {text || '[语音消息]'}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+                <div className="border-t border-[#12314e]/8 px-3 py-2.5">
+                  <ChatInputRow text={chatText} setText={setChatText} onSend={() => void sendChat()} onVoice={onVoiceChat} />
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       </LandscapeStage>
       {/* v4.9.64 机主令「输入框没有横向」根修：旧版输入条挂舞台外（设备竖屏与键盘同向），
           但横持打牌时 PhoneRotBox 机身旋转 → 输入条竖在屏幕右缘。现移进旋转舞台底边
-          （TableView chatBar），牌桌坐标系内恒横向，横持打字输入框与键盘同向横排；
-          历史消息纯文本铺右下角 + 头顶 7 秒气泡照旧。 */}
+          （TableView chatBar = 聊天信息按钮），牌桌坐标系内恒横向，横持打字与键盘同向；
+          历史与输入都收进聊天面板（点按钮弹），头顶 7 秒气泡照旧。 */}
     </div>
   );
 }
