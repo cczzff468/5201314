@@ -176,11 +176,13 @@ export type OnlineMsgKind =
   /** v138：通话记录卡（服务端 finalizeCall 生成；点按重拨） */
   | 'callcard'
   /** v4.9.57：游戏邀请卡（斗地主/跳一跳；点卡片 → 接受并直接进房间界面） */
-  | 'gamecard';
+  | 'gamecard'
+  /** v4.9.67：你画我猜画者提示词（画中专属通道，AI 猜者当线索用） */
+  | 'hint';
 
 export interface OnlineMsg {
   id: string;
-  convType: 'direct' | 'group' | 'listen';
+  convType: 'direct' | 'group' | 'listen' | 'game';
   convKey: string;
   senderId: string;
   senderKind: 'user' | 'ai' | 'system';
@@ -519,7 +521,8 @@ export interface GameDgView {
   wordHint: string | null;
   word: string | null;
   candidates: Array<{ w: string; c: string }>;
-  strokes: Array<{ c: number; w: number; p: number[] }>;
+  /** v4.9.67：c 为调色板下标（number）或 #rrggbb 自定义色（string） */
+  strokes: Array<{ c: number | string; w: number; p: number[] }>;
   drawerImg: string | null;
   guesserRowId: string | null;
   guessSeq: number;

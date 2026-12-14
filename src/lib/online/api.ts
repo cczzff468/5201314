@@ -288,8 +288,8 @@ export const onlineApi = {
   /** 画者从 3 个候选词挑一个（AI 归属人可代挑） */
   gameDgPickWord: (roomId: string, rowId: string, index: number) =>
     call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'dgPickWord', roomId, rowId, index }) }),
-  /** 画者落一笔（笔迹广播） */
-  gameDgStroke: (roomId: string, stroke: { c: number; w: number; p: number[] }) =>
+  /** 画者落一笔（笔迹广播；v4.9.67 c 支持自定义 hex 色、w 支持像素级线宽） */
+  gameDgStroke: (roomId: string, stroke: { c: number | string; w: number; p: number[] }) =>
     call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'dgStroke', roomId, stroke }) }),
   /** 画者撤销/清空 */
   gameDgDrawOps: (roomId: string, op: 'undo' | 'clear') =>
@@ -297,6 +297,9 @@ export const onlineApi = {
   /** AI 画者上交生成的涂鸦图（data URL） */
   gameDgImage: (roomId: string, img: string) =>
     call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'dgImage', roomId, img }) }),
+  /** v4.9.67 画者发提示词（drawing 阶段专属；画完后正常聊天） */
+  gameDgHint: (roomId: string, text: string) =>
+    call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'dgHint', roomId, text }) }),
   /** 轮到谁猜谁猜（错/过服务端顺延；接近不换人） */
   gameDgGuess: (roomId: string, rowId: string, text: string) =>
     call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'dgGuess', roomId, rowId, text }) }),

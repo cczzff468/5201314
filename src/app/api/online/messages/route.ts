@@ -362,6 +362,21 @@ export async function POST(req: NextRequest): Promise<Response> {
       senderName = myProfile.nickname;
       senderAvatar = displayAvatarFor(myProfile, 'wx');
     }
+    // v4.9.67 机主令「画的那个人可以给出相关的提示词，但是不能聊天，画完以后可以聊天」：
+    // 你画我猜 drawing 阶段，画者（真人本人或画者 AI 的归属人）发普通消息一律拒——
+    // 提示词走 game 路由的 dgHint 通道（kind='hint'，AI 猜者也会当线索用）
+    if (gameRoomRow.kind === 'drawguess' && gameRoomRow.status === 'playing') {
+      const dgSt = safeParse<{ phase?: string; drawerRowId?: string } | null>(gameRoomRow.stateJson, null);
+      if (dgSt?.phase === 'drawing' && dgSt.drawerRowId) {
+        const drawerRow = await db.gameMember.findUnique({ where: { id: dgSt.drawerRowId } }).catch(() => null);
+        const senderRowId = senderKind === 'ai'
+          ? senderId
+          : (await db.gameMember.findFirst({ where: { roomId, kind: 'user', userId: user.id } }).catch(() => null))?.id;
+        if (drawerRow && senderRowId && senderRowId === drawerRow.id) {
+          return fail('画画的时候不能聊天哦，画完就能聊了（想提示就用提示框）', 403);
+        }
+      }
+    }
     const gMembers = await db.gameMember.findMany({ where: { roomId }, select: { kind: true, userId: true, ownerUserId: true } });
     notify = [...new Set(
       gMembers.flatMap((m) => (m.kind === 'user' ? [m.userId] : m.ownerUserId ? [m.ownerUserId] : []) as string[]),

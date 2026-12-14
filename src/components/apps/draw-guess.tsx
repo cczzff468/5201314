@@ -1,28 +1,37 @@
 'use client';
 
 /**
- * 你画我猜 App（v4.9.66 新建 · 多人联机 · AI 和好友同房 · 画板青绿调）。
+ * 你画我猜 App（v4.9.66 新建 · v4.9.67 毛玻璃胶囊风大改 · 多人联机 · AI 和好友同房）。
  *
- * 机主令全清单：
- * - 「可以多个人一起玩，ai和联机好友」：房间最多 4 人（联机好友 + AI 角色同房；匹配
- *   15s 凑不满自动补 AI 路人开局）；服务端权威状态机 roles → wordPick → drawing → reveal。
- * - 「可以选择谁画谁猜，如果两个都先猜，那就用骰子来决定」：开局全员选「想画/想猜」
- *   （AI 按人设 LLM 选边）——唯一想画的直接画；都选猜（或多人想画）→ 骰子摇点动画定画者。
- * - 「多人一起玩，一个一个猜」：drawing 阶段猜者按座位序轮流——猜错换下家、接近提示
- *   「就差一点点」继续猜；猜中 +3、画者 +2；reveal 后任何人（或 12s 看门狗）开下一轮，
- *   画者按座位轮换，人人都能画到。
- * - 「根据人设记忆上下文来聊天」：AI 全程按人设 + 记忆 + 局面插话（挑词吐槽/猜不出的
- *   碎碎念/猜中嘚瑟），gameAiChatReply 同一条管线。
- * - 「用户自定义词语」：房主等待房可设本房词库（逗号/换行分隔 ≤200 词），开局后自定义词优先。
- * - AI 也会画也会猜：AI 画者配置了生图模型就真画一张蜡笔涂鸦（dgImage 上交，全场可见）；
- *   没配置就「嘴画」——按人设写两段不泄题的描述发到房间聊天；AI 猜者用识图模型（或聊天
- *   模型直接看图）读画 + 词面提示出词。
+ * v4.9.67 机主令全清单：
+ * - 「界面美化，毛玻璃胶囊毛玻璃风格」：全量重绘——玩家横排大头像（分数徽章/画笔徽/
+ *   猜词徽），画板玻璃卡包白纸，词面/计时胶囊浮在纸上，聊天弹幕玻璃卡，输入全胶囊。
+ * - 「房间最多6个人」：cap 4 → 6（game-kinds 注册表），大厅 3×2 座位，玩家条横滑。
+ * - 「可以提示，要有两个输入框，一个填写答案，一个发送提示还可以聊天」：双输入行——
+ *   上行=答案（轮到谁谁填），下行=聊天/提示（画者画中=提示词通道 dgHint）。
+ * - 「画的那个人可以给出相关的提示词，但是不能聊天，画完以后可以聊天」：drawing 阶段
+ *   画者普通聊天被 messages 路由拦截，只留提示词通道；reveal 后全员恢复聊天。
+ * - 「不要用户和AI来选择词，随机选择词」：wordPick 阶段退役——roles 收口服务端直接
+ *   随机发词进 drawing，画者本地弹「你的词」亮词卡（别念出来），猜者看「＿＿＿ · N个字 · 分类」。
+ * - 「轮到AI画了，但是AI没有画」根修：AI 画者改「真笔画」——LLM 直接输出 1000×1000
+ *   简笔折线，归属人浏览器逐笔 dgStroke 上交，全场看着 AI 一笔一笔画；折线不可用 →
+ *   生图模型兜底 → 嘴画（描述按人设写好、当提示词发 dgHint）。守卫改在成功后才落，
+ *   失败自动重试 ≤3 次（原版守卫在调用前置位、LLM 一挂永不重试——卡死根因）。
+ * - 「根据人设记忆上下文来聊天」：AI 全程按人设+记忆+局面插话（画者画完发人设提示词、
+ *   猜者把「词面+画者提示+已猜错」喂给 LLM 出词）；画者 AI 画中不进闲聊池（聊天会被拒）。
+ * - 「头像名字跟随全局」「联机好友头像名字跟随全局」：resolveMember 全走全局档案
+ *   （我的=在线档案微信槽位、AI=联系人档案、好友=好友关系档案），查不到回落座位快照。
+ * - 「不要显示AI和真人标签」：座位卡标签行删除。
+ * - 「要显示几个字」：词面提示固定「＿＿＿＿ · N个字 · 分类」。
+ * - 「画笔可以自定义颜色也可以变粗变细」：6 预设色 + 取色器自定义 hex + 橡皮 +
+ *   线宽滑杆 2~20px（服务端 c 支持 #rrggbb、w 支持 0..24 像素宽）。
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Brush, ChevronLeft, Users, Play, Plus, LogOut, Loader2, RefreshCw, Crown, Dices,
   Trash2, Undo2, X, Send, Settings as SettingsIcon, Sparkles, Search, SkipForward, KeyRound,
+  Lightbulb, Pipette, Eraser,
 } from 'lucide-react';
 import { IOSNavBar, IOSScreen } from '@/components/ios/IOSNavBar';
 import { AvatarImg } from '@/components/apps/online/bubbles';
@@ -31,30 +40,42 @@ import { onlineApi } from '@/lib/online/api';
 import { useOnline } from '@/lib/online/store';
 import { listContactsFor, ownerRealName } from '@/lib/ios/contacts-store';
 import { displayNameOf, type ContactRecord } from '@/lib/contacts';
-import { platformAvatar, platformName, type GameRoomView, type GameMemberView } from '@/lib/online/types';
+import { platformAvatar, platformName, type GameRoomView, type GameMemberView, type OnlineMsg } from '@/lib/online/types';
 import { onlineDisplayName } from '@/lib/online/remarks';
 import { useSettings } from '@/lib/ios/store';
 import { appendLocalGameCard } from '@/lib/games/game-invite';
+import { GAME_KIND_META } from '@/lib/games/game-kinds';
 import { DG_PHASE_SECONDS } from '@/lib/games/drawguess';
 import {
-  gameAiChatReply, gameDgDescribe, gameDgGuessWord, gameDgRolePick, gameDgWordPick,
+  gameAiChatReply, gameDgDescribe, gameDgDrawStrokes, gameDgGuessWord, gameDgRolePick,
   gameMemoryWrite, pickTableTalk, type GameChatMsg,
 } from '@/lib/games/game-ai';
 import { bindBgm, dgBgmFlag, hapticSpin, hapticStone, hapticWin } from '@/lib/games/game-audio';
 import { generateFreePhoto, imgGenConfigReady } from '@/lib/imggen';
 import { describeImagesAuto } from '@/lib/vision-client';
 
-// ---------------- 视觉令牌（画板青绿调） ----------------
+// ---------------- 视觉令牌（毛玻璃胶囊 · 画板青绿调） ----------------
 const GLASS = 'border border-white/70 bg-white/65 backdrop-blur-xl dark:bg-white/10 dark:border-white/10';
 const GLASS_SOFT = 'border border-white/60 bg-white/45 backdrop-blur-lg dark:bg-white/5 dark:border-white/10';
 const GREEN_BTN = 'bg-gradient-to-b from-[#3ecf9a] to-[#12a277] text-white shadow-[0_3px_10px_rgba(16,150,110,0.35)] active:scale-95';
 const GREEN_SOFT = 'bg-[#12a277]/10 text-[#0b7a5c] dark:bg-[#12a277]/25 dark:text-[#7fe0c3]';
+const AMBER_BTN = 'bg-gradient-to-b from-[#ffd35c] to-[#f0b429] text-[#3a2b00] shadow-[0_3px_10px_rgba(217,165,61,0.35)] active:scale-95';
 const INK = 'text-[#17322a] dark:text-[#e6f4ee]';
 const INK_SOFT = 'text-[#4d6b60] dark:text-[#a9c4ba]';
 
-/** 画笔颜色（下标 0..5 对服务端 stroke.c）/ 线宽（下标 0..2） */
+/** 画笔预设色（下标 0..5 对服务端 stroke.c）/ 纸底色（橡皮）/ 线宽 2..20px（滑杆） */
 const DG_COLORS = ['#1f2937', '#e5484d', '#f0b429', '#2f6bdf', '#0d9488', '#a855f7'];
-const DG_WIDTHS = [3, 6, 11];
+const DG_PAPER = '#fdfcf7';
+
+/** 笔迹颜色：预设下标 → 调色板；#rrggbb 字符串 → 自定义色 */
+function strokeColorOf(c: number | string): string {
+  return typeof c === 'number' ? DG_COLORS[c] ?? DG_COLORS[0] : c;
+}
+/** 笔迹线宽：0..2 = 预设档 [3,6,11]；3..24 = 直接像素宽 */
+function strokeWidthOf(w: number, canvasW: number): number {
+  const px = w <= 2 ? [3, 6, 11][w] ?? 6 : Math.min(24, Math.max(1, w));
+  return px * (canvasW / 640);
+}
 
 // ---------------- 音效（本文件极简 WebAudio；BGM 走共享引擎 dg） ----------------
 let ac: AudioContext | null = null;
@@ -101,6 +122,7 @@ function useRosterChars(): ContactRecord[] {
   return chars;
 }
 
+/** v4.9.67 机主令「头像名字跟随全局（含联机好友）」：全走全局档案，查不到回落座位快照 */
 function useResolveMember(): (m: GameMemberView) => { name: string; avatar?: string; noText?: boolean } {
   const meProfile = useOnline((s) => s.me);
   const friends = useOnline((s) => s.friends);
@@ -109,11 +131,11 @@ function useResolveMember(): (m: GameMemberView) => { name: string; avatar?: str
     if (m.isMe) return { name: platformName(meProfile, 'wx') || meProfile?.nickname || m.name || '我', avatar: (meProfile ? platformAvatar(meProfile, 'wx') || m.avatar : m.avatar) || undefined };
     if (m.kind === 'ai') {
       const c = m.localCharId ? chars.find((x) => x.id === m.localCharId) : undefined;
-      return { name: c ? displayNameOf(c) : m.name, avatar: (c?.avatar ?? '') || undefined, noText: !c };
+      return { name: c ? displayNameOf(c) : m.name, avatar: (c?.avatar ?? '') || m.avatar || undefined, noText: !c && !m.avatar };
     }
     const f = m.userId ? friends.find((x) => x.userId === m.userId) : undefined;
     if (f) return { name: onlineDisplayName(f, 'wx'), avatar: platformAvatar(f, 'wx') || m.avatar || undefined };
-    return { name: m.name, avatar: undefined };
+    return { name: m.name, avatar: m.avatar || undefined };
   }, [chars, friends, meProfile]);
 }
 
@@ -250,9 +272,9 @@ function DgHome({ busy, onCreate, onMatch, onPanel }: { busy: boolean; onCreate:
     <div className="flex h-full flex-col pt-[54px]">
       <IOSNavBar title="你画我猜" large transparent={false} />
       <div className="relative flex flex-1 flex-col items-center justify-center gap-3 px-6">
-        {/* 画板形象 */}
-        <div className="relative mb-2 grid h-[104px] w-[104px] place-items-center rounded-[26px] bg-white shadow-[0_10px_30px_rgba(20,80,60,0.18)]">
-          <div className="absolute inset-0 overflow-hidden rounded-[26px]">
+        {/* 画板形象（毛玻璃卡 + 涂鸦） */}
+        <div className={`relative mb-2 grid h-[104px] w-[104px] place-items-center rounded-[30px] shadow-[0_10px_30px_rgba(20,80,60,0.18)] ${GLASS}`}>
+          <div className="absolute inset-0 overflow-hidden rounded-[30px]">
             <span className="absolute left-[14px] top-[18px] h-3 w-3 rounded-full bg-[#e5484d]" />
             <span className="absolute right-[18px] top-[30px] h-2.5 w-2.5 rounded-full bg-[#f0b429]" />
             <svg viewBox="0 0 100 100" className="absolute inset-0 h-full w-full" aria-hidden>
@@ -262,14 +284,15 @@ function DgHome({ busy, onCreate, onMatch, onPanel }: { busy: boolean; onCreate:
           </div>
           <span className="absolute -bottom-3 rounded-full bg-[#0d9488] px-2.5 py-[3px] text-[10px] font-bold text-white shadow">画一画 · 猜一猜</span>
         </div>
-        <button type="button" disabled={busy} onClick={onCreate} className={`flex w-full max-w-[300px] items-center justify-center gap-2 rounded-2xl py-3 text-[15px] font-bold disabled:opacity-50 ${GREEN_BTN}`}>
+        <button type="button" disabled={busy} onClick={onCreate} className={`flex w-full max-w-[300px] items-center justify-center gap-2 rounded-full py-3 text-[15px] font-bold disabled:opacity-50 ${GREEN_BTN}`}>
           {busy ? <Loader2 className="h-4.5 w-4.5 animate-spin" /> : <Users className="h-4.5 w-4.5" />} 多人房间 · 邀好友和 AI
         </button>
-        <button type="button" disabled={busy} onClick={onMatch} className={`flex w-full max-w-[300px] items-center justify-center gap-2 rounded-2xl py-3 text-[15px] font-bold text-[#0b7a5c] disabled:opacity-50 ${GLASS}`}>
+        <button type="button" disabled={busy} onClick={onMatch} className={`flex w-full max-w-[300px] items-center justify-center gap-2 rounded-full py-3 text-[15px] font-bold text-[#0b7a5c] disabled:opacity-50 ${GLASS}`}>
           <RefreshCw className="h-4.5 w-4.5" /> 匹配陌生人（AI 自动补位）
         </button>
-        <p className={`mt-1 max-w-[300px] text-center text-[11.5px] leading-relaxed ${INK_SOFT}`}>
-          选「想画」还是「想猜」——都选猜就摇骰子定画者；猜的人一个一个轮着猜；画者每轮轮换，人人都能画到
+        <p className={`mt-1 max-w-[300px] rounded-2xl px-3 py-2 text-center text-[11.5px] leading-relaxed ${INK_SOFT} ${GLASS_SOFT}`}>
+          词由系统随机发 · 选「想画」还是「想猜」——都选猜就摇骰子定画者 ·
+          猜的人一个一个轮 · 画者只能发提示词，画完才能聊天 · 最多 6 人
         </p>
       </div>
       {/* 底栏 */}
@@ -291,17 +314,17 @@ function DgSettingsPanel({ onClose }: { onClose: () => void }) {
     <div className="absolute inset-0 z-40 flex flex-col bg-white/70 backdrop-blur-2xl dark:bg-[#0b1512]/80" style={{ animation: 'dgPopIn .18s ease-out both' }}>
       <IOSNavBar title="设置 · 玩法" left={<button type="button" onClick={onClose} className="flex items-center gap-0.5 text-[13px] font-semibold text-[#0b7a5c]"><ChevronLeft className="h-4 w-4" />返回</button>} large={false} transparent />
       <div className="thin-scrollbar flex-1 overflow-y-auto px-5 pb-8 pt-1">
-        <div className={`rounded-2xl p-4 ${GLASS}`}>
+        <div className={`rounded-3xl p-4 ${GLASS}`}>
           <ToggleRow label="背景音乐" desc="涂鸦俏皮小曲" on={bgm} onChange={(v) => { setBgm(v); dgBgmFlag.set(v); }} />
-          <ToggleRow label="音效" desc="猜中/摇骰子/挑词提示音" on={sound} onChange={(v) => { setSound(v); try { window.localStorage.setItem('dg-sound', v ? '1' : '0'); } catch { /* 忽略 */ } }} />
+          <ToggleRow label="音效" desc="猜中/摇骰子/落笔提示音" on={sound} onChange={(v) => { setSound(v); try { window.localStorage.setItem('dg-sound', v ? '1' : '0'); } catch { /* 忽略 */ } }} />
         </div>
-        <div className={`mt-4 rounded-2xl p-4 text-[12.5px] leading-relaxed ${INK} ${GLASS}`}>
+        <div className={`mt-4 rounded-3xl p-4 text-[12.5px] leading-relaxed ${INK} ${GLASS}`}>
           <div className="mb-2 flex items-center gap-1.5 text-[14px] font-bold"><KeyRound className="h-4 w-4 text-[#0d9488]" />玩法</div>
           <p className={INK_SOFT}>① 开局每人选「想画 / 想猜」（AI 按人设选）。只有一个想画的就 TA 画；都选猜（或多人想画）→ 骰子摇点决定画者。</p>
-          <p className={`mt-1.5 ${INK_SOFT}`}>② 画者从 3 个候选词挑 1 个开画（房主可提前自定义词库，自定义词优先）。AI 画者配了生图模型会真画一张涂鸦，没配就用嘴描述，大家看描述猜。</p>
-          <p className={`mt-1.5 ${INK_SOFT}`}>③ 猜的人按座位一个一个轮——猜错换下家，接近会提示「就差一点点」，猜中 +3 分、画者 +2 分；90 秒没人猜中亮词。</p>
-          <p className={`mt-1.5 ${INK_SOFT}`}>④ 亮词后开下一轮，画者按座位轮换——人人都能画到。</p>
-          <p className={`mt-1.5 ${INK_SOFT}`}>⑤ 全程房间聊天，AI 按人设插话吐槽；词只对画者可见，别偷看 TA 的屏幕～</p>
+          <p className={`mt-1.5 ${INK_SOFT}`}>② 词由系统随机发到画者手上（房主可提前自定义词库，自定义词优先），猜的人只看到「＿ ＿ ＿ · 几个字 · 分类」。</p>
+          <p className={`mt-1.5 ${INK_SOFT}`}>③ 画的人画完可以用下面的提示框给线索（画的时候不能聊天）；AI 画者会真的一笔一笔画在画板上，配了生图模型还会画蜡笔画。</p>
+          <p className={`mt-1.5 ${INK_SOFT}`}>④ 猜的人按座位一个一个轮——猜错换下家，接近会提示「就差一点点」，猜中 +3 分、画者 +2 分；90 秒没人猜中亮词。</p>
+          <p className={`mt-1.5 ${INK_SOFT}`}>⑤ 亮词后画者也能聊天啦；12s 自动下一轮，画者按座位轮换——人人都能画到。画笔支持自定义颜色和粗细。</p>
         </div>
       </div>
     </div>
@@ -342,7 +365,7 @@ function DgWordsSheet({ room, onClose, onToast }: { room: GameRoomView; onClose:
       <IOSNavBar title="本房自定义词库" left={<button type="button" onClick={onClose} className="flex items-center gap-0.5 text-[13px] font-semibold text-[#0b7a5c]"><ChevronLeft className="h-4 w-4" />返回</button>} large={false} transparent />
       <div className="flex flex-1 flex-col px-5 pb-8 pt-1">
         <p className={`text-[12px] leading-relaxed ${INK_SOFT}`}>
-          逗号、顿号或换行分隔，每词 ≤12 字，最多 200 个。保存后本房从你的词库出题（不够时官方词库补齐）；
+          逗号、顿号或换行分隔，每词 ≤12 字，最多 200 个。开局后系统从你的词库随机发词（不够时官方词库补齐）；
           开局后就不能改了。{count > 0 ? `当前已存 ${count} 个词。` : ''}
         </p>
         <textarea
@@ -352,7 +375,7 @@ function DgWordsSheet({ room, onClose, onToast }: { room: GameRoomView; onClose:
           className="mt-3 min-h-[180px] flex-1 resize-none rounded-2xl border border-[#0d9488]/15 bg-white p-3.5 text-[13.5px] leading-relaxed text-[#17322a] outline-none focus:border-[#12a277]/60 dark:bg-[#16211d] dark:text-[#e6f4ee]"
           maxLength={4000}
         />
-        <button type="button" disabled={saving || !text.trim()} onClick={() => void save()} className={`mt-3 flex items-center justify-center gap-2 rounded-2xl py-3 text-[15px] font-bold disabled:opacity-50 ${GREEN_BTN}`}>
+        <button type="button" disabled={saving || !text.trim()} onClick={() => void save()} className={`mt-3 flex items-center justify-center gap-2 rounded-full py-3 text-[15px] font-bold disabled:opacity-50 ${GREEN_BTN}`}>
           {saving ? <Loader2 className="h-4.5 w-4.5 animate-spin" /> : <Brush className="h-4.5 w-4.5" />} 保存词库
         </button>
       </div>
@@ -360,7 +383,7 @@ function DgWordsSheet({ room, onClose, onToast }: { room: GameRoomView; onClose:
   );
 }
 
-// ---------------- 房间大厅 ----------------
+// ---------------- 房间大厅（v4.9.67 最多 6 人 · 3×2 座位 · 无 AI/真人标签） ----------------
 function RoomLobby({ room, onToast, onLeave, setPanel, markExited }: {
   room: GameRoomView; onToast: (m: string) => void; onLeave: () => void;
   setPanel: (p: Panel) => void; markExited: (roomId: string) => void;
@@ -372,7 +395,7 @@ function RoomLobby({ room, onToast, onLeave, setPanel, markExited }: {
   const [sheet, setSheet] = useState<'none' | 'invite'>('none');
   const iAmHost = room.hostUserId === myUserId;
   const seatMembers = [...room.members].sort((a, b) => a.seat - b.seat);
-  const cap = 4;
+  const cap = GAME_KIND_META.drawguess.cap;
 
   const leave = async (): Promise<void> => {
     markExited(room.id);
@@ -400,7 +423,7 @@ function RoomLobby({ room, onToast, onLeave, setPanel, markExited }: {
       appendLocalGameCard('wx', c.id, {
         gameKind: 'drawguess', roomId: room.id, roomNo: room.id.slice(-6).toUpperCase(),
         contactId: c.id, fromName: myName, mine: true, cardType: 'invite', toName: displayNameOf(c),
-        note: '一起玩你画我猜？我房间开好了，点卡片直接进~',
+        note: '一起玩你画我猜？词系统随机发，看谁猜得快~',
       });
       const r = await onlineApi.gameAddAi(room.id, {
         name: displayNameOf(c), avatar: c.avatar ?? '', localCharId: c.id,
@@ -427,58 +450,59 @@ function RoomLobby({ room, onToast, onLeave, setPanel, markExited }: {
         left={<button type="button" onClick={() => void leave()} className="flex items-center gap-1 rounded-full px-2.5 py-1 text-[12.5px] font-semibold text-[#0b5c46] dark:text-[#7fe0c3]"><LogOut className="h-3.5 w-3.5" />退出</button>}
       />
       <div className="thin-scrollbar relative flex-1 overflow-y-auto px-5 pb-6">
-        {/* 房间号 */}
+        {/* 房间号胶囊 */}
         <div className={`mx-auto mb-4 flex w-max items-center gap-2 rounded-full px-4 py-1.5 text-[12px] font-semibold ${INK} ${GLASS}`}>
           房间 {room.id.slice(-6).toUpperCase()} · {seatMembers.length}/{cap}
           {(room.dg?.customCount ?? 0) > 0 && <span className="rounded-full bg-[#0d9488]/15 px-2 py-[1px] text-[10px] text-[#0b7a5c]">词库 {room.dg!.customCount} 词</span>}
         </div>
-        {/* 座位（2×2 圆形） */}
-        <div className="grid grid-cols-2 gap-4">
+        {/* 座位（3×2 毛玻璃圆卡） */}
+        <div className="grid grid-cols-3 gap-2.5">
           {seatMembers.map((m) => {
             const r = resolveMember(m);
             return (
-              <div key={m.id} className={`flex flex-col items-center gap-1.5 rounded-2xl py-3.5 ${GLASS}`}>
-                <AvatarImg src={r.avatar} name={r.name} size={60} shape="circle" noText={r.noText} />
-                <span className={`flex max-w-[86px] items-center gap-1 truncate text-[12.5px] font-bold ${INK}`}>
-                  {room.hostUserId === m.userId && m.kind === 'user' && <Crown className="h-3 w-3 shrink-0 text-[#d9a53d]" />}
-                  {r.name}
+              <div key={m.id} className={`flex flex-col items-center gap-1.5 rounded-3xl py-3.5 ${GLASS}`}>
+                <span className="relative">
+                  <AvatarImg src={r.avatar} name={r.name} size={50} shape="circle" noText={r.noText} />
+                  {room.hostUserId === m.userId && m.kind === 'user' && (
+                    <span className="absolute -right-1 -top-1 grid h-[18px] w-[18px] place-items-center rounded-full bg-[#f0b429] text-white shadow ring-2 ring-white"><Crown className="h-2.5 w-2.5" /></span>
+                  )}
                 </span>
-                <span className="text-[10px] font-medium text-[#4d6b60]/90 dark:text-[#a9c4ba]/90">{m.kind === 'ai' ? 'AI · 会画会猜' : '真人'}</span>
+                <span className={`flex max-w-[76px] items-center gap-1 truncate text-[12px] font-bold ${INK}`}>{r.name}</span>
               </div>
             );
           })}
           {Array.from({ length: Math.max(0, cap - seatMembers.length) }).map((_, i) => (
-            <div key={`slot-${i}`} className="flex flex-col items-center gap-1.5 rounded-2xl py-3.5" style={{ border: '1.5px dashed rgba(13,148,136,0.4)' }}>
-              <span className="grid h-[60px] w-[60px] place-items-center rounded-full bg-[#0d9488]/8">
-                <Plus className="h-6 w-6 text-[#0d9488]/60" />
+            <div key={`slot-${i}`} className="flex flex-col items-center gap-1.5 rounded-3xl py-3.5" style={{ border: '1.5px dashed rgba(13,148,136,0.4)' }}>
+              <span className="grid h-[50px] w-[50px] place-items-center rounded-full bg-[#0d9488]/8">
+                <Plus className="h-5 w-5 text-[#0d9488]/60" />
               </span>
-              <span className="text-[11px] font-medium text-[#4d6b60]/80 dark:text-[#a9c4ba]/80">等待加入</span>
+              <span className="text-[10.5px] font-medium text-[#4d6b60]/80 dark:text-[#a9c4ba]/80">等待加入</span>
             </div>
           ))}
         </div>
         {/* 房主操作区 */}
         <div className="mt-5 flex flex-col gap-2.5">
           {iAmHost && seatMembers.length < cap && (
-            <button type="button" onClick={() => setSheet('invite')} className={`flex items-center justify-center gap-2 rounded-2xl py-3 text-[14.5px] font-bold ${GREEN_BTN}`}>
+            <button type="button" onClick={() => setSheet('invite')} className={`flex items-center justify-center gap-2 rounded-full py-3 text-[14.5px] font-bold ${GREEN_BTN}`}>
               <Users className="h-4.5 w-4.5" /> 邀请好友 / AI
             </button>
           )}
           {iAmHost && (
-            <button type="button" onClick={() => setPanel('words')} className={`flex items-center justify-center gap-2 rounded-2xl py-2.5 text-[13.5px] font-semibold text-[#0b7a5c] ${GLASS}`}>
+            <button type="button" onClick={() => setPanel('words')} className={`flex items-center justify-center gap-2 rounded-full py-2.5 text-[13.5px] font-semibold text-[#0b7a5c] ${GLASS}`}>
               <Sparkles className="h-4 w-4" /> 自定义词库（可选）
             </button>
           )}
           {iAmHost ? (
-            <button type="button" disabled={busy || seatMembers.length < 2} onClick={() => void start()} className={`flex items-center justify-center gap-2 rounded-2xl py-3 text-[15px] font-bold disabled:opacity-50 ${GREEN_BTN}`}>
+            <button type="button" disabled={busy || seatMembers.length < 2} onClick={() => void start()} className={`flex items-center justify-center gap-2 rounded-full py-3 text-[15px] font-bold disabled:opacity-50 ${GREEN_BTN}`}>
               {busy ? <Loader2 className="h-4.5 w-4.5 animate-spin" /> : <Play className="h-4.5 w-4.5" />}
               开局{seatMembers.length < 2 ? '（至少 2 人）' : ''}
             </button>
           ) : (
-            <div className={`flex items-center justify-center gap-2 rounded-2xl py-3 text-[13.5px] font-semibold ${INK} ${GLASS}`}>
+            <div className={`flex items-center justify-center gap-2 rounded-full py-3 text-[13.5px] font-semibold ${INK} ${GLASS}`}>
               <span className="h-1.5 w-1.5 rounded-full bg-[#12a277]" style={{ animation: 'dgPulse 1s ease-in-out infinite' }} /> 等房主开局…
             </div>
           )}
-          <p className={`text-center text-[11px] ${INK_SOFT}`}>最多 4 人 · AI 也会画也会猜 · 词只对画者可见</p>
+          <p className={`text-center text-[11px] ${INK_SOFT}`}>最多 {cap} 人 · 词系统随机发 · 画者只能发提示，画完才能聊天</p>
         </div>
       </div>
       {/* 邀请底部弹层 */}
@@ -545,7 +569,7 @@ function InviteSheet({ room, onClose, onToast, onAddAi, friends, busy }: {
   );
 }
 
-// ---------------- 对局 ----------------
+// ---------------- 对局（v4.9.67 毛玻璃胶囊风全量重绘） ----------------
 function RoomGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m: string) => void; onExit: () => void }) {
   const myUserId = useOnline((s) => s.me?.userId ?? '');
   const resolveMember = useResolveMember();
@@ -564,13 +588,19 @@ function RoomGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m: 
   const guesserIsMyAi = !!guesser && guesser.kind === 'ai' && guesser.mine;
 
   const [busy, setBusy] = useState(false);
-  const [input, setInput] = useState('');
+  /** 答案输入框（上行）与 聊天/提示输入框（下行）——机主令「要有两个输入框」 */
+  const [answerInput, setAnswerInput] = useState('');
+  const [chatInput, setChatInput] = useState('');
   /** 画者本地乐观笔（pointerup 已上报、SSE 还没回声的那几笔） */
-  const [pendingStrokes, setPendingStrokes] = useState<Array<{ c: number; w: number; p: number[] }>>([]);
-  const [color, setColor] = useState(0);
-  const [width, setWidth] = useState(1);
+  const [pendingStrokes, setPendingStrokes] = useState<Array<{ c: number | string; w: number; p: number[] }>>([]);
+  /** v4.9.67 画笔自定义：penColor = 预设下标 | #rrggbb；penWidth = 像素 2..20 */
+  const [penColor, setPenColor] = useState<number | string>(0);
+  const [penWidth, setPenWidth] = useState(6);
   const [diceShow, setDiceShow] = useState<{ seq: number; name: string } | null>(null);
   const [nowTick, setNowTick] = useState(Date.now());
+  /** 画者亮词卡（v4.9.67 随机发词：drawing 开始给画者看词，3.2s 自动收） */
+  const [wordShow, setWordShow] = useState<string | null>(null);
+  const wordShownRef = useRef('');
 
   // 当前阶段剩余秒（500ms 心跳）
   const phase = dg?.phase ?? 'roles';
@@ -607,7 +637,7 @@ function RoomGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m: 
     const key = `${room.seed}:${dg.turnSeq}`;
     if (lastPhaseSeqRef.current === key) return;
     lastPhaseSeqRef.current = key;
-    if (phase === 'wordPick') { SND_PICK(); if (iAmDrawer || drawerIsMyAi) hapticStone(); }
+    if (phase === 'drawing') { SND_PICK(); if (iAmDrawer || drawerIsMyAi) hapticStone(); }
     if (phase === 'reveal') { hapticSpin(); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dg?.turnSeq, phase]);
@@ -645,29 +675,47 @@ function RoomGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m: 
     void act(() => onlineApi.gameDgRole(room.id, myMember.id, pref));
   };
 
-  const pickWord = (index: number): void => {
-    if (!myMember || busy) return;
-    void act(() => onlineApi.gameDgPickWord(room.id, myMember.id, index));
+  /** 画者亮词卡（drawing 开始时一次性弹出；轮次翻转/换画者立即收——否则会盖住下一轮画板） */
+  useEffect(() => {
+    if (phase !== 'drawing' || !iAmDrawer || !dg?.word) { setWordShow(null); return; }
+    const key = `${room.seed}:${dg.round}`;
+    if (wordShownRef.current === key) return;
+    wordShownRef.current = key;
+    setWordShow(dg.word);
+    const t = window.setTimeout(() => setWordShow(null), 3200);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase, iAmDrawer, dg?.word, dg?.round, room.seed]);
+
+  /** 上行「答案」输入框提交（只有轮到我猜才走猜词通道） */
+  const submitAnswer = (): void => {
+    const text = answerInput.trim();
+    if (!text || !iAmGuesser || !myMember || phase !== 'drawing' || busy) return;
+    setAnswerInput('');
+    setBusy(true);
+    void act(() => onlineApi.gameDgGuess(room.id, myMember.id, text)).then((r) => {
+      setBusy(false);
+      const res = r as { close?: boolean; wrong?: boolean; exact?: boolean } | null;
+      if (res?.close) { onToast('就差一点点！接着猜'); SND_WRONG(); }
+      else if (res?.wrong) { onToast('没猜对，换下一位猜'); SND_WRONG(); }
+      else if (res?.exact) { SND_RIGHT(); hapticWin(); }
+    });
   };
 
-  const sendGuessOrChat = (): void => {
-    const text = input.trim();
-    if (!text || busy) return;
-    setInput('');
-    if (iAmGuesser && myMember && phase === 'drawing') {
-      setBusy(true);
-      void act(() => onlineApi.gameDgGuess(room.id, myMember.id, text)).then((r) => {
-        setBusy(false);
-        const res = r as { close?: boolean; wrong?: boolean; exact?: boolean } | null;
-        if (res?.close) { onToast('就差一点点！接着猜'); SND_WRONG(); }
-        else if (res?.wrong) { onToast('没猜对，换下一位猜'); SND_WRONG(); }
-        else if (res?.exact) { SND_RIGHT(); hapticWin(); }
-      });
-    } else {
-      void onlineApi.gameChatSend(room.id, 'text', text)
-        .then((r) => { useOnline.getState().appendMsg(r.message); })
-        .catch(() => onToast('发送失败'));
+  /** 下行「聊天/提示」输入框提交：画者画中 = 提示词通道（机主令）；其余 = 房间聊天 */
+  const submitChatOrHint = (): void => {
+    const text = chatInput.trim();
+    if (!text) return;
+    setChatInput('');
+    if (iAmDrawer && phase === 'drawing') {
+      void onlineApi.gameDgHint(room.id, text)
+        .then((r) => { const msg = (r as { message?: OnlineMsg }).message; if (msg) useOnline.getState().appendMsg(msg); })
+        .catch((e: Error) => onToast(e.message));
+      return;
     }
+    void onlineApi.gameChatSend(room.id, 'text', text)
+      .then((r) => { useOnline.getState().appendMsg(r.message); })
+      .catch((e: Error) => onToast(e.message));
   };
 
   const passGuess = (): void => {
@@ -713,8 +761,8 @@ function RoomGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m: 
     const H = cv.height;
     g.clearRect(0, 0, W, H);
     for (const s of allStrokes) {
-      g.strokeStyle = DG_COLORS[s.c] ?? DG_COLORS[0];
-      g.lineWidth = (DG_WIDTHS[s.w] ?? 6) * (W / 640);
+      g.strokeStyle = strokeColorOf(s.c);
+      g.lineWidth = strokeWidthOf(s.w, W);
       g.lineCap = 'round';
       g.lineJoin = 'round';
       g.beginPath();
@@ -765,7 +813,7 @@ function RoomGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m: 
     lastPtRef.current = null;
     if (!pts || !iAmDrawer || phase !== 'drawing') return;
     if (pts.length < 4) return;
-    const stroke = { c: color, w: width, p: pts };
+    const stroke = { c: penColor, w: penWidth, p: pts };
     setPendingStrokes((s) => [...s, stroke]);
     redraw();
     void onlineApi.gameDgStroke(room.id, stroke)
@@ -784,9 +832,8 @@ function RoomGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m: 
     void onlineApi.gameDgDrawOps(room.id, 'clear').catch(() => undefined);
   };
 
-  // ---------- AI 代跑看门狗（归属我的 AI：选边 / 挑词 / 作画 / 猜词） ----------
+  // ---------- AI 代跑看门狗（归属我的 AI：选边 / 作画 / 猜词） ----------
   const aiPendingRef = useRef<Map<string, { key: string; timer: number }>>(new Map());
-  const describedRef = useRef<Set<string>>(new Set());
   const scheduleAi = (id: string, key: string, delay: number, fn: () => void): void => {
     const pend = aiPendingRef.current.get(id);
     if (pend) { if (pend.key === key) return; window.clearTimeout(pend.timer); }
@@ -817,73 +864,97 @@ function RoomGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m: 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase, dg?.turnSeq, room.seed]);
 
-  // ② AI 挑词（wordPick，画者是我拥有的 AI）
-  useEffect(() => {
-    if (phase !== 'wordPick' || !drawerIsMyAi || !drawer) return;
-    scheduleAi(drawer.id, `word-${room.seed}-${dg?.round}`, 1500 + Math.random() * 1500, () => {
-      const z = useOnline.getState().gameRoom;
-      const cands = z?.dg?.candidates ?? [];
-      if (!z || z.id !== room.id || z.dg?.phase !== 'wordPick' || cands.length === 0) return;
-      void (async () => {
-        const owner = await ownerRealName().catch(() => '');
-        const idx = await gameDgWordPick(
-          { id: drawer.id, name: drawer.name, localCharId: drawer.localCharId, snapshot: drawer.snapshot },
-          cands.map((c) => c.w),
-          { ownerName: owner },
-        );
-        const finalIdx = idx >= 0 && idx < cands.length ? idx : Math.floor(cands.length / 2);
-        await onlineApi.gameDgPickWord(room.id, drawer.id, finalIdx).catch(() => undefined);
-      })();
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [phase, drawerIsMyAi, drawer?.id, dg?.turnSeq]);
+  /** 画者发提示词统一出口（真人/AI 画者共用；成功返回 true） */
+  const postHint = useCallback(async (text: string): Promise<boolean> => {
+    try {
+      const r = await onlineApi.gameDgHint(room.id, text);
+      const msg = (r as { message?: OnlineMsg }).message;
+      if (msg) useOnline.getState().appendMsg(msg);
+      return true;
+    } catch { return false; }
+  }, [room.id]);
 
-  // ③ AI 作画（drawing，画者是我拥有的 AI）：生图模型 → 真涂鸦；没配/失败 → 嘴画（按人设写描述）
-  useEffect(() => {
-    if (phase !== 'drawing' || !drawerIsMyAi || !drawer || !dg?.word) return;
-    const roundKey = `${room.seed}:${dg.round}`;
-    scheduleAi(drawer.id, `draw-${roundKey}`, 1800 + Math.random() * 1500, () => {
-      const z = useOnline.getState().gameRoom;
-      if (!z || z.id !== room.id || z.dg?.phase !== 'drawing' || z.dg.drawerRowId !== drawer.id) return;
-      const word = z.dg?.word ?? dg.word;
-      void (async () => {
-        const owner = await ownerRealName().catch(() => '');
+  /**
+   * ② AI 作画（drawing，画者是我拥有的 AI）——v4.9.67「轮到 AI 画了，但是 AI 没有画」根修：
+   *    真笔画（LLM 出折线逐笔上屏，全场看 AI 一笔一笔画）→ 生图兜底 → 嘴画（描述当提示词）。
+   *    守卫键在「开跑时」置位防并发、成功后保留、失败自动重试 ≤3 次（原版守卫在成功前置位、
+   *    LLM 一挂永不重试是卡死根因）。
+   */
+  const aiDrawTriedRef = useRef<Map<string, number>>(new Map());
+  const runAiDraw = useCallback(async (roundKey: string, attempt: number): Promise<void> => {
+    const z = useOnline.getState().gameRoom;
+    if (!z || z.id !== room.id) return;
+    const word = z.dg?.word ?? '';
+    const drawerRow = z.members.find((m) => m.id === z.dg?.drawerRowId) ?? null;
+    if (z.dg?.phase !== 'drawing' || !drawerRow || drawerRow.kind !== 'ai' || !drawerRow.mine || !word) return;
+    const owner = await ownerRealName().catch(() => '');
+    const sp = { id: drawerRow.id, name: drawerRow.name, localCharId: drawerRow.localCharId, snapshot: drawerRow.snapshot };
+    let okAny = false;
+    try {
+      // ① 真笔画：LLM 出简笔折线，逐笔上交（每笔 0.4~0.7s，全场看着画）
+      const strokes = await gameDgDrawStrokes(sp, word, { ownerName: owner });
+      if (strokes && strokes.length >= 2) {
+        for (const s of strokes) {
+          const zz = useOnline.getState().gameRoom;
+          if (!zz || zz.id !== room.id || zz.dg?.phase !== 'drawing' || zz.dg?.drawerRowId !== drawerRow.id) break;
+          try {
+            const r = await onlineApi.gameDgStroke(room.id, s);
+            okAny = true;
+            const fresh = (r as { room?: GameRoomView }).room;
+            if (fresh && fresh.id === room.id) useOnline.getState().setGameRoom(fresh);
+          } catch { /* 单笔失败继续下一笔 */ }
+          await new Promise((rr) => setTimeout(rr, 420 + Math.random() * 280));
+        }
+      }
+      // ② 没画上 → 生图模型兜底（配了才走，38s 放弃）
+      if (!okAny) {
         const cfg = useSettings.getState().imgGenConfig;
         if (imgGenConfigReady(cfg)) {
           try {
             const raw = await Promise.race([
               generateFreePhoto(cfg, `儿童蜡笔简笔画涂鸦：${word}。简单干净的白色背景，粗黑线条，一笔画风格，元素单一容易辨认，不要出现文字`),
-              new Promise<null>((r) => window.setTimeout(() => r(null), 50_000)),
+              new Promise<null>((r) => window.setTimeout(() => r(null), 38_000)),
             ]);
             if (raw) {
               const small = await downsizeImage(raw, 512, 0.72);
-              const ok = await onlineApi.gameDgImage(room.id, small).then(() => true).catch(() => false);
-              if (ok) {
-                describedRef.current.add(roundKey);
-                // 画完还嘚瑟一句（60%）
-                if (Math.random() < 0.6) {
-                  const seg = pickTableTalk('dgStart');
-                  if (seg) await onlineApi.gameChatSendAi(room.id, drawer.id, 'text', seg).then((r) => useOnline.getState().appendMsg(r.message)).catch(() => undefined);
-                }
-                return;
-              }
+              await onlineApi.gameDgImage(room.id, small);
+              okAny = true;
             }
-          } catch { /* 生图失败 → 嘴画 */ }
+          } catch { /* 落嘴画 */ }
         }
-        // 嘴画模式：按人设写 1~2 段不泄题的描述发到房间聊天
-        if (describedRef.current.has(roundKey)) return;
-        describedRef.current.add(roundKey);
-        const segs = await gameDgDescribe({ id: drawer.id, name: drawer.name, localCharId: drawer.localCharId, snapshot: drawer.snapshot }, word, { ownerName: owner });
+      }
+      // ③ 嘴画兜底：按人设写不泄题的描述，当「提示词」发到提示通道
+      if (!okAny) {
+        const segs = await gameDgDescribe(sp, word, { ownerName: owner });
         for (const s of segs) {
-          await onlineApi.gameChatSendAi(room.id, drawer.id, 'text', s).then((r) => useOnline.getState().appendMsg(r.message)).catch(() => undefined);
-          await new Promise((r) => setTimeout(r, 2600));
+          if (await postHint(s)) okAny = true;
+          await new Promise((rr) => setTimeout(rr, 2400));
         }
-      })();
+      }
+      // ④ 画完补一条人设小彩蛋（60%，当第二条提示词）
+      if (okAny && Math.random() < 0.6) {
+        const seg = pickTableTalk('dgStart');
+        if (seg) await postHint(seg);
+      }
+    } catch { /* 全链路失败 → 下面重试 */ }
+    if (!okAny && attempt < 3) {
+      window.setTimeout(() => { void runAiDraw(roundKey, attempt + 1); }, 5000);
+    }
+  }, [room.id, postHint]);
+
+  useEffect(() => {
+    if (phase !== 'drawing' || !drawerIsMyAi || !drawer || !dg?.word) return;
+    const roundKey = `${room.seed}:${dg.round}`;
+    if (aiDrawTriedRef.current.has(roundKey)) return;
+    scheduleAi(drawer.id, `draw-${roundKey}`, 1500 + Math.random() * 1200, () => {
+      if (aiDrawTriedRef.current.has(roundKey)) return;
+      aiDrawTriedRef.current.set(roundKey, 1);
+      void runAiDraw(roundKey, 1);
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [phase, drawerIsMyAi, drawer?.id, dg?.round, dg?.turnSeq]);
+  }, [phase, drawerIsMyAi, drawer?.id, dg?.round, dg?.turnSeq, dg?.word, room.seed]);
 
-  // ④ AI 猜词（drawing，当前猜者是我拥有的 AI）：识图（或聊天模型直看）→ 按人设出词
+  // ③ AI 猜词（drawing，当前猜者是我拥有的 AI）：识图（或聊天模型直看）+ 词面 + 画者提示词 → 按人设出词
   useEffect(() => {
     if (phase !== 'drawing' || !guesserIsMyAi || !guesser) return;
     scheduleAi(guesser.id, `guess-${room.seed}-${dg?.guessSeq}`, 2600 + Math.random() * 2400, () => {
@@ -891,7 +962,15 @@ function RoomGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m: 
       if (!z || z.id !== room.id || z.dg?.phase !== 'drawing' || z.dg.guesserRowId !== guesser.id) return;
       void (async () => {
         const owner = await ownerRealName().catch(() => '');
-        const hint = z.dg?.wordHint ?? '';
+        const hintMsgs = useOnline.getState().msgs[convKey] ?? [];
+        const drawerHints = hintMsgs
+          .filter((mm) => mm.kind === 'hint' && mm.senderId !== guesser.id)
+          .slice(-3)
+          .map((mm) => mm.content);
+        const hintStr = [
+          z.dg?.wordHint ?? '',
+          drawerHints.length > 0 ? `画者提示：${drawerHints.join('；')}` : '',
+        ].filter(Boolean).join(' · ');
         const wrongWords = (z.dg?.wrongs ?? []).map((w) => w.text);
         let desc = '';
         try {
@@ -908,7 +987,7 @@ function RoomGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m: 
         } catch { desc = ''; }
         const w = await gameDgGuessWord(
           { id: guesser.id, name: guesser.name, localCharId: guesser.localCharId, snapshot: guesser.snapshot },
-          { desc, hint, wrongWords, ownerName: owner },
+          { desc, hint: hintStr, wrongWords, ownerName: owner },
         );
         if (!w) return;
         const r = await onlineApi.gameDgGuess(room.id, guesser.id, w).catch(() => null);
@@ -927,7 +1006,7 @@ function RoomGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m: 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase, guesserIsMyAi, guesser?.id, dg?.guessSeq, dg?.turnSeq]);
 
-  // ⑤ 阶段看门狗（谁都能兜底：roles 60s 补位 / wordPick 45s 代挑 / drawing 90s 收流 / reveal 12s 下一轮）
+  // ④ 阶段看门狗（谁都能兜底：roles 60s 补位 / drawing 90s 收流 / reveal 12s 下一轮）
   // 时序对齐：服务端认 ≥ limit-1.5s，客户端在 ≥ limit-1.2s 才开火（余量 300ms 防时钟微差）；
   // 被拒（还没到点/已被别人推进但状态没跟上）→ 清守卫键，500ms 心跳下一轮重试——绝不卡死。
   const timeupGuardRef = useRef('');
@@ -950,7 +1029,7 @@ function RoomGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m: 
     }).catch(() => { timeupGuardRef.current = ''; });
   }, [nowTick, dg, phase, room.id, room.seed, room.status]);
 
-  // ⑥ AI 房内聊天（最后一条是真人 → 按人设回）
+  // ⑤ AI 房内聊天（最后一条是真人 → 按人设回；画者 AI 画中被服务端禁聊 → 不进池）
   const chatLast = msgs[msgs.length - 1];
   const buildAiCtx = useCallback((sp: GameMemberView): { roster: string; history: GameChatMsg[]; gameContext: string } => {
     const roster = members.map((m) => resolveMember(m).name).join('、');
@@ -960,11 +1039,11 @@ function RoomGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m: 
     }));
     const parts: string[] = [];
     if (dg) {
-      parts.push(`第${dg.round}轮，当前阶段：${phase === 'roles' ? '选边中（想画/想猜）' : phase === 'wordPick' ? '画者挑词中' : phase === 'drawing' ? '画者在画，猜者轮流猜' : '亮词回顾'}`);
+      parts.push(`第${dg.round}轮，当前阶段：${phase === 'roles' ? '选边中（想画/想猜）' : phase === 'drawing' ? '画者在画，猜者轮流猜' : '亮词回顾'}`);
       if (drawer) parts.push(`画者是${resolveMember(drawer).name}${drawer.id === sp.id ? '（就是你自己）' : ''}`);
       if (guesser) parts.push(`当前该${resolveMember(guesser).name}猜`);
       if (dg.wordHint && drawer?.id !== sp.id) parts.push(`词面提示：${dg.wordHint}`);
-      if (sp.id === drawer?.id && dg.word) parts.push(`你拿到的词是「${dg.word}」，千万别说出来`);
+      if (sp.id === drawer?.id && dg.word) parts.push(`你拿到的词是「${dg.word}」，千万别说出来（可以用提示框给线索）`);
     }
     return { roster, history, gameContext: parts.join('；') };
   }, [members, msgs, dg, phase, drawer, guesser, resolveMember]);
@@ -972,8 +1051,11 @@ function RoomGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m: 
   const sendAiSegments = useCallback(async (sp: GameMemberView, segs: string[]): Promise<void> => {
     for (let i = 0; i < segs.length; i++) {
       if (i > 0) await new Promise((r) => setTimeout(r, 500 + Math.random() * 500));
+      // LLM 偶尔自带「名字：」前缀——翻到聊天里会重复显示，剥掉
+      const seg = segs[i].replace(new RegExp(`^${sp.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\s*[:：]\s*`), '').trim();
+      if (!seg) continue;
       try {
-        const r = await onlineApi.gameChatSendAi(room.id, sp.id, 'text', segs[i]);
+        const r = await onlineApi.gameChatSendAi(room.id, sp.id, 'text', seg);
         useOnline.getState().appendMsg(r.message);
       } catch { /* 发送失败静默 */ }
     }
@@ -981,7 +1063,7 @@ function RoomGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m: 
 
   useEffect(() => {
     if (!chatLast || chatLast.senderKind !== 'user') return;
-    const pool = myAi.filter((a) => a.localCharId || a.snapshot);
+    const pool = myAi.filter((a) => (a.localCharId || a.snapshot) && !(phase === 'drawing' && a.id === drawer?.id));
     if (pool.length === 0) return;
     const mentioned = pool.filter((a) => chatLast.content.includes(`@${resolveMember(a).name}`));
     const speakers = mentioned.length > 0 ? mentioned.slice(0, 1) : (Math.random() < 0.7 ? [pool[Math.floor(Math.random() * pool.length)]] : []);
@@ -999,16 +1081,15 @@ function RoomGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m: 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chatLast?.id]);
 
-  // ⑦ 阶段插话（轮到 AI 猜/当画者 / 亮词）——低概率快语
+  // ⑥ 阶段插话（轮到 AI 猜/亮词）——低概率快语（画者 AI 画中不进池，聊天会被拒）
   const talkGuardRef = useRef('');
   useEffect(() => {
     if (!dg) return;
     const key = `${room.seed}:${dg.turnSeq}`;
     if (talkGuardRef.current === key) return;
-    const pool = myAi.filter((a) => a.localCharId || a.snapshot);
+    const pool = myAi.filter((a) => (a.localCharId || a.snapshot) && !(phase === 'drawing' && a.id === drawer?.id));
     if (pool.length === 0) return;
-    const kindPool: Array<'dgDrawTurn' | 'dgGuessTurn' | 'dgReveal'> = [];
-    if (phase === 'drawing' && drawerIsMyAi) kindPool.push('dgDrawTurn');
+    const kindPool: Array<'dgGuessTurn' | 'dgReveal'> = [];
     if (phase === 'drawing' && guesserIsMyAi) kindPool.push('dgGuessTurn');
     if (phase === 'reveal') kindPool.push('dgReveal');
     if (kindPool.length === 0 || Math.random() > 0.45) { talkGuardRef.current = key; return; }
@@ -1022,10 +1103,13 @@ function RoomGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m: 
 
   // ---------- 渲染 ----------
   const seatRows = members.map((m) => ({ m, r: resolveMember(m) }));
-  const phaseTitle = phase === 'roles' ? '选边' : phase === 'wordPick' ? '挑词' : phase === 'drawing' ? '作画 · 轮流猜' : '亮词';
+  const phaseTitle = phase === 'roles' ? '选边' : phase === 'drawing' ? '画 · 猜' : '亮词';
   const wrongs = (dg?.wrongs ?? []).slice(-3);
   const myPick = myMember ? dg?.prefs?.[myMember.id] : undefined;
   const lastLog = dg?.roundLog?.[dg.roundLog.length - 1] ?? null;
+  const myGuessTurn = iAmGuesser && phase === 'drawing';
+  const hintMode = iAmDrawer && phase === 'drawing';
+  const chatMsgs = msgs.filter((m) => m.kind !== 'system').slice(-5);
 
   return (
     <div className="flex h-full flex-col pt-[54px]">
@@ -1037,30 +1121,36 @@ function RoomGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m: 
         left={<button type="button" onClick={() => void leave()} className="flex items-center gap-1 rounded-full px-2.5 py-1 text-[12.5px] font-semibold text-[#0b5c46] dark:text-[#7fe0c3]"><LogOut className="h-3.5 w-3.5" />退出房间</button>}
         right={<span className={`rounded-full px-2.5 py-1 text-[11px] font-bold ${GREEN_SOFT}`}>{phaseTitle}</span>}
       />
-      {/* 成员条 */}
-      <div className="thin-scrollbar flex shrink-0 items-center gap-2 overflow-x-auto px-4 pb-1.5">
+      {/* 玩家条（毛玻璃 · 大头像横排 + 分数徽章 + 画/猜徽） */}
+      <div className="thin-scrollbar flex shrink-0 items-start gap-2.5 overflow-x-auto px-3.5 pb-1 pt-0.5">
         {seatRows.map(({ m, r }) => {
           const isDrawer = drawer?.id === m.id;
           const isGuesser = guesser?.id === m.id && phase === 'drawing';
           return (
-            <div key={m.id} className={`flex shrink-0 items-center gap-1.5 rounded-full px-2 py-1.5 ${isGuesser ? 'bg-[#f0b429]/25 ring-1 ring-[#d9a53d]' : GLASS_SOFT}`}>
-              <span className="relative">
-                <AvatarImg src={r.avatar} name={r.name} size={30} shape="circle" noText={r.noText} />
-                {isDrawer && <span className="absolute -bottom-0.5 -right-1 grid h-4 w-4 place-items-center rounded-full bg-[#0d9488] text-[8px] text-white shadow"><Brush className="h-2.5 w-2.5" /></span>}
+            <div key={m.id} className="flex w-[54px] shrink-0 flex-col items-center gap-[3px]">
+              <span className={`relative rounded-full ${isGuesser ? 'ring-2 ring-[#f0b429] ring-offset-1 ring-offset-transparent' : ''}`}>
+                <AvatarImg src={r.avatar} name={r.name} size={42} shape="circle" noText={r.noText} />
+                {isDrawer && (
+                  <span className="absolute -bottom-1 -right-1 grid h-[18px] w-[18px] place-items-center rounded-full bg-[#0d9488] text-white shadow ring-2 ring-white">
+                    <Brush className="h-2.5 w-2.5" />
+                  </span>
+                )}
+                {isGuesser && (
+                  <span className="absolute -bottom-1 -right-1 grid h-[18px] w-[18px] place-items-center rounded-full bg-[#f0b429] text-white shadow ring-2 ring-white" style={{ animation: 'dgPulse 1s ease-in-out infinite' }}>
+                    <Search className="h-2.5 w-2.5" />
+                  </span>
+                )}
               </span>
-              <span className="flex max-w-[64px] flex-col leading-tight">
-                <span className={`truncate text-[11px] font-bold ${INK}`}>{r.name}</span>
-                <span className="text-[9.5px] font-semibold text-[#0d9488]">{m.score} 分</span>
-              </span>
-              {isGuesser && <span className="h-1.5 w-1.5 rounded-full bg-[#d9a53d]" style={{ animation: 'dgPulse 1s ease-in-out infinite' }} />}
+              <span className={`w-full truncate text-center text-[10.5px] font-bold ${INK}`}>{r.name}</span>
+              <span className="rounded-full bg-[#17322a]/85 px-1.5 py-[1px] text-[9.5px] font-bold tabular-nums text-white">{m.score}分</span>
             </div>
           );
         })}
       </div>
-      {/* 画板卡（方画布等比：取容器短边，全员观感一致） */}
-      <div ref={boardBoxRef} className="relative mx-3 mb-1 flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-3xl shadow-[0_10px_30px_rgba(20,80,60,0.16)]" style={{ background: '#fdfcf7' }}>
-        <div className="relative shrink-0 overflow-hidden rounded-2xl" style={{ width: boardSize, height: boardSize }}>
-          {/* AI 涂鸦图（画者=AI 时它就是「画」） */}
+      {/* 画板（毛玻璃卡包白纸：方画布等比，全员观感一致） */}
+      <div ref={boardBoxRef} className={`relative mx-3 mb-1 flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-[26px] p-2 shadow-[0_12px_32px_rgba(20,80,60,0.16)] ${GLASS}`}>
+        <div className="relative shrink-0 overflow-hidden rounded-[20px] ring-1 ring-black/5 dark:ring-white/10" style={{ width: boardSize, height: boardSize, background: DG_PAPER }}>
+          {/* AI 涂鸦图（画者=AI 且走生图兜底时它就是「画」） */}
           {dg?.drawerImg && <img id="dg-drawer-img" src={dg.drawerImg} alt="AI 画者的涂鸦" className="absolute inset-0 h-full w-full object-contain" />}
           {/* 画布（透明底，笔迹叠在涂鸦图上） */}
           <canvas
@@ -1074,16 +1164,16 @@ function RoomGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m: 
             onPointerUp={onCanvasUp}
             onPointerCancel={onCanvasUp}
           />
-          {/* roles 选边 */}
+          {/* roles 选边（毛玻璃卡） */}
           {phase === 'roles' && (
-            <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2.5 px-4" style={{ background: '#fdfcf7' }}>
+            <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2.5 px-4" style={{ background: 'rgba(253,252,247,0.86)', backdropFilter: 'blur(10px)' }}>
               <p className={`text-center text-[13.5px] font-bold ${INK}`}>{myPick ? '你选好了，等其他成员…' : '这一轮你想画还是想猜？'}</p>
               {!myPick && myMember && (
                 <div className="flex gap-3">
-                  <button type="button" onClick={() => pickRole('draw')} className={`flex w-[96px] flex-col items-center gap-1.5 rounded-2xl py-3.5 text-[14px] font-bold ${GREEN_BTN}`}>
+                  <button type="button" onClick={() => pickRole('draw')} className={`flex w-[100px] flex-col items-center gap-1.5 rounded-full py-3.5 text-[14px] font-bold ${GREEN_BTN}`}>
                     <Brush className="h-6 w-6" /> 我想画
                   </button>
-                  <button type="button" onClick={() => pickRole('guess')} className={`flex w-[96px] flex-col items-center gap-1.5 rounded-2xl py-3.5 text-[14px] font-bold text-[#0b7a5c] ${GLASS}`}>
+                  <button type="button" onClick={() => pickRole('guess')} className={`flex w-[100px] flex-col items-center gap-1.5 rounded-full py-3.5 text-[14px] font-bold text-[#0b7a5c] ${GLASS}`}>
                     <Search className="h-6 w-6" /> 我想猜
                   </button>
                 </div>
@@ -1100,39 +1190,32 @@ function RoomGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m: 
                   );
                 })}
               </div>
-              <p className={`text-center text-[10.5px] ${INK_SOFT}`}>都选猜（或多人想画）就摇骰子定画者</p>
+              <p className={`text-center text-[10.5px] ${INK_SOFT}`}>都选猜（或多人想画）就摇骰子定画者 · 词系统随机发</p>
             </div>
           )}
-          {/* wordPick 挑词 */}
+          {/* wordPick 存量自愈视图（新对局不再进这个阶段） */}
           {phase === 'wordPick' && (
-            <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2.5 px-4" style={{ background: 'rgba(253,252,247,0.96)' }}>
-              {iAmDrawer && (dg?.candidates?.length ?? 0) > 0 ? (
-                <>
-                  <p className={`text-[13px] font-bold ${INK}`}>挑一个词开画（只你看得到，别念出来）</p>
-                  <div className="flex w-full max-w-[280px] flex-col gap-1.5">
-                    {dg!.candidates.map((c, i) => (
-                      <button key={c.w} type="button" onClick={() => pickWord(i)} className={`flex items-center justify-between rounded-2xl px-4 py-2.5 text-[14.5px] font-bold ${GREEN_BTN}`}>
-                        <span>{c.w}</span>
-                        <span className="text-[11px] font-semibold opacity-80">{c.c}</span>
-                      </button>
-                    ))}
-                  </div>
-                </>
-              ) : (
-                <>
-                  <div className="grid h-12 w-12 place-items-center rounded-full bg-[#0d9488]/10"><Brush className="h-6 w-6 animate-pulse text-[#0d9488]" /></div>
-                  <p className={`text-[13px] font-semibold ${INK}`}>{drawer ? `${resolveMember(drawer).name} 正在挑词…` : '画者正在挑词…'}</p>
-                  <p className={`text-[10.5px] ${INK_SOFT}`}>{leftSec}s 没挑系统替 TA 挑</p>
-                </>
-              )}
+            <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2.5 px-4" style={{ background: 'rgba(253,252,247,0.94)' }}>
+              <div className="grid h-12 w-12 place-items-center rounded-full bg-[#0d9488]/10"><Brush className="h-6 w-6 animate-pulse text-[#0d9488]" /></div>
+              <p className={`text-[13px] font-semibold ${INK}`}>词马上就来…（{Math.max(0, leftSec)}s 自动发好）</p>
+            </div>
+          )}
+          {/* 画者亮词卡（v4.9.67 随机发词：drawing 开始 3.2s，只给画者看） */}
+          {phase === 'drawing' && wordShow && (
+            <div className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-2.5 px-6" style={{ background: 'rgba(23,50,42,0.55)', backdropFilter: 'blur(10px)' }}>
+              <p className="text-[12px] font-bold text-white/80">第{dg?.round}轮 · 你来画这个词</p>
+              <p className="text-[30px] font-black tracking-[0.18em] text-white">{wordShow}</p>
+              <p className="text-[12px] font-semibold text-[#7fe0c3]">{wordShow.length}个字 · 别念出来，开画！</p>
+              <button type="button" onClick={() => setWordShow(null)} className={`mt-1 rounded-full px-6 py-2 text-[14px] font-bold ${AMBER_BTN}`}>开画</button>
             </div>
           )}
           {/* reveal 亮词卡 */}
           {phase === 'reveal' && (
-            <div className="absolute inset-0 z-20 flex items-center justify-center px-5" style={{ background: 'rgba(14,32,25,0.45)' }}>
+            <div className="absolute inset-0 z-20 flex items-center justify-center px-5" style={{ background: 'rgba(14,32,25,0.45)', backdropFilter: 'blur(6px)' }}>
               <div className="w-full max-w-[280px] rounded-3xl bg-[#fdfcf7] p-5 text-center shadow-2xl" style={{ animation: 'dgPopIn .22s ease-out both' }}>
                 <p className={`text-[12px] font-semibold ${INK_SOFT}`}>第{dg?.round}轮 · 答案</p>
                 <p className="mt-1 text-[25px] font-black tracking-wide text-[#0d9488]">{lastLog?.word ?? dg?.word ?? '—'}</p>
+                <p className="mt-0.5 text-[11px] font-semibold text-[#4d6b60]">{(lastLog?.word ?? dg?.word ?? '').length}个字</p>
                 <p className={`mt-1.5 text-[13px] font-semibold ${INK}`}>
                   {lastLog?.winnerName ? `${lastLog.winnerName} 猜中 +3 · 画者 +2` : '没人猜中，白画了'}
                 </p>
@@ -1141,7 +1224,7 @@ function RoomGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m: 
                     <span key={m.id} className="rounded-full bg-[#0d9488]/10 px-2 py-1 text-[11px] font-semibold text-[#0b7a5c]">{r.name} {m.score}分</span>
                   ))}
                 </div>
-                <button type="button" onClick={nextRound} className={`mt-4 flex w-full items-center justify-center gap-2 rounded-2xl py-2.5 text-[14.5px] font-bold ${GREEN_BTN}`}>
+                <button type="button" onClick={nextRound} className={`mt-4 flex w-full items-center justify-center gap-2 rounded-full py-2.5 text-[14.5px] font-bold ${GREEN_BTN}`}>
                   <Play className="h-4 w-4" /> 下一轮（{Math.max(0, leftSec)}s 自动）
                 </button>
               </div>
@@ -1149,44 +1232,71 @@ function RoomGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m: 
           )}
           {/* 骰子动画 */}
           {diceShow && (
-            <div className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-2.5" style={{ background: 'rgba(14,32,25,0.6)' }}>
+            <div className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-2.5" style={{ background: 'rgba(14,32,25,0.6)', backdropFilter: 'blur(6px)' }}>
               <Dices className="h-14 w-14 text-white" style={{ animation: 'dgDiceRoll .5s linear infinite' }} />
               <p className="text-[14px] font-bold text-white">都想猜？骰子定画者——</p>
               <p className="text-[19px] font-black text-[#7fe0c3]">{diceShow.name} 来画！</p>
             </div>
           )}
           {/* 猜次提示 */}
-          {phase === 'drawing' && guesser && !diceShow && (
-            <span className="absolute bottom-2.5 left-2.5 z-10 rounded-full bg-[#17322a]/85 px-2.5 py-1 text-[11px] font-semibold text-white">
-              {iAmGuesser ? '轮到你猜！输入框直接答' : `轮到 ${resolveMember(guesser).name} 猜`}
+          {phase === 'drawing' && guesser && !diceShow && !wordShow && (
+            <span className="absolute bottom-2.5 left-2.5 z-10 rounded-full bg-[#17322a]/85 px-2.5 py-1 text-[11px] font-semibold text-white backdrop-blur">
+              {iAmGuesser ? '轮到你猜！用上面的答案框' : `轮到 ${resolveMember(guesser).name} 猜`}
             </span>
           )}
         </div>
-        {/* 词面/计时条（横贯画板卡） */}
+        {/* 词面/计时胶囊（浮在画板玻璃卡上） */}
         {phase !== 'roles' && (
-          <div className="absolute left-2.5 right-2.5 top-2.5 z-10 flex items-center justify-between gap-2">
-            <span className={`flex max-w-[58%] items-center gap-1.5 truncate rounded-full px-3 py-1 text-[12px] font-bold shadow ${iAmDrawer && dg?.word ? 'bg-[#17322a] text-white' : 'bg-white/88 text-[#17322a]'}`}>
+          <div className="absolute left-4.5 right-4.5 top-4.5 z-10 flex items-center justify-between gap-2">
+            <span className={`flex max-w-[58%] items-center gap-1.5 truncate rounded-full px-3 py-1 text-[12px] font-bold shadow ${iAmDrawer && dg?.word ? 'bg-[#17322a]/90 text-white' : 'bg-white/88 text-[#17322a] backdrop-blur'}`}>
               {drawer && <span className="shrink-0 text-[#0d9488]">{resolveMember(drawer).name}</span>}
-              <span className="truncate">{iAmDrawer && dg?.word ? `画「${dg.word}」` : drawerIsMyAi && dg?.word ? 'TA 正在画' : (dg?.wordHint ?? '等画者拿词…')}</span>
+              <span className="truncate">{iAmDrawer && dg?.word ? `画「${dg.word}」` : (dg?.wordHint ?? '词已随机发好…')}</span>
             </span>
-            <span className={`flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[12px] font-black tabular-nums shadow ${leftSec <= 10 ? 'bg-[#e5484d] text-white' : 'bg-white/88 text-[#17322a]'}`}>
-              <span className="h-1.5 w-1.5 rounded-full bg-[#0d9488]" style={{ animation: 'dgPulse 1s ease-in-out infinite' }} />{leftSec}s
+            <span className={`flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[12px] font-black tabular-nums shadow ${leftSec <= 10 ? 'bg-[#e5484d] text-white' : 'bg-[#f0b429]/95 text-[#3a2b00]'}`}>
+              <span className="h-1.5 w-1.5 rounded-full" style={{ animation: 'dgPulse 1s ease-in-out infinite', background: leftSec <= 10 ? '#fff' : '#3a2b00' }} />{leftSec}s
             </span>
           </div>
         )}
       </div>
-      {/* 画者工具条（只有我是画者 + drawing 阶段） */}
+      {/* 画者工具条（毛玻璃胶囊：预设色 + 自定义取色 + 橡皮 + 粗细滑杆 + 撤销/清空） */}
       {iAmDrawer && phase === 'drawing' && (
-        <div className="mx-3 mt-1.5 flex shrink-0 items-center gap-1.5 overflow-x-auto">
+        <div className={`mx-3 mt-1.5 flex shrink-0 items-center gap-1.5 rounded-full px-2 py-1.5 ${GLASS}`}>
           {DG_COLORS.map((c, i) => (
-            <button key={c} type="button" aria-label={`颜色${i + 1}`} onClick={() => setColor(i)} className={`h-7 w-7 shrink-0 rounded-full shadow transition-transform ${color === i ? 'scale-110 ring-2 ring-[#0d9488] ring-offset-1' : ''}`} style={{ background: c }} />
+            <button key={c} type="button" aria-label={`颜色${i + 1}`} onClick={() => setPenColor(i)} className={`h-6.5 w-6.5 shrink-0 rounded-full shadow transition-transform ${penColor === i ? 'scale-110 ring-2 ring-[#0d9488] ring-offset-1' : ''}`} style={{ background: c, width: 26, height: 26 }} />
           ))}
+          {/* 自定义颜色（取色器） */}
+          <label className="relative shrink-0 cursor-pointer" aria-label="自定义颜色">
+            <span
+              className={`grid shrink-0 place-items-center rounded-full shadow transition-transform ${typeof penColor === 'string' && penColor !== DG_PAPER ? 'scale-110 ring-2 ring-[#0d9488] ring-offset-1' : ''}`}
+              style={{ width: 26, height: 26, background: 'conic-gradient(#e5484d,#f0b429,#2ecc71,#2f6bdf,#a855f7,#e5484d)' }}
+            >
+              <span className="grid h-full w-full place-items-center rounded-full bg-black/10"><Pipette className="h-3 w-3 text-white drop-shadow" /></span>
+            </span>
+            <input
+              type="color"
+              className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+              value={typeof penColor === 'string' ? penColor : '#e5484d'}
+              onChange={(e) => setPenColor(e.target.value)}
+            />
+          </label>
+          {/* 橡皮（纸底色） */}
+          <button type="button" aria-label="橡皮" onClick={() => setPenColor(DG_PAPER)} className={`grid h-6.5 w-6.5 shrink-0 place-items-center rounded-full shadow ${penColor === DG_PAPER ? 'ring-2 ring-[#0d9488] ring-offset-1' : ''}`} style={{ width: 26, height: 26, background: DG_PAPER, border: '1px solid rgba(0,0,0,0.08)' }}>
+            <Eraser className="h-3.5 w-3.5 text-[#4d6b60]" />
+          </button>
           <span className="mx-0.5 h-5 w-px shrink-0 bg-black/10 dark:bg-white/15" />
-          {DG_WIDTHS.map((w, i) => (
-            <button key={w} type="button" aria-label={`线宽${i + 1}`} onClick={() => setWidth(i)} className={`grid h-7 w-7 shrink-0 place-items-center rounded-full ${width === i ? 'bg-[#0d9488]/15 ring-1 ring-[#0d9488]' : 'bg-black/5 dark:bg-white/10'}`}>
-              <span className="rounded-full bg-[#1f2937] dark:bg-white/85" style={{ width: w + 1.5, height: w + 1.5 }} />
-            </button>
-          ))}
+          {/* 线宽滑杆（2~20px） */}
+          <span className="flex shrink-0 items-center gap-1.5">
+            <span className="rounded-full bg-black/5 dark:bg-white/10" style={{ width: Math.max(10, Math.min(22, penWidth + 8)), height: Math.max(10, Math.min(22, penWidth + 8)) }} />
+            <input
+              type="range"
+              min={2}
+              max={20}
+              value={penWidth}
+              onChange={(e) => setPenWidth(Number(e.target.value))}
+              aria-label="画笔粗细"
+              className="w-[72px] accent-[#0d9488]"
+            />
+          </span>
           <span className="mx-0.5 h-5 w-px shrink-0 bg-black/10 dark:bg-white/15" />
           <button type="button" aria-label="撤销一笔" onClick={undoStroke} className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-black/5 dark:bg-white/10"><Undo2 className="h-4 w-4 text-[#17322a] dark:text-[#e6f4ee]" /></button>
           <button type="button" aria-label="清空画布" onClick={clearCanvas} className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-black/5 dark:bg-white/10"><Trash2 className="h-4 w-4 text-[#17322a] dark:text-[#e6f4ee]" /></button>
@@ -1205,54 +1315,101 @@ function RoomGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m: 
           })}
         </div>
       )}
-      {/* 聊天历史（左右相对：我右/别人左） */}
-      <div className="mx-3 mt-1.5 flex min-h-[54px] shrink-0 flex-col justify-end gap-[3px] overflow-hidden">
-        {msgs.filter((m) => m.kind !== 'system').slice(-4).map((m) => {
-          const isMine = m.senderKind === 'user' && m.senderId === myUserId;
-          const member = m.senderKind === 'user' ? members.find((x) => x.kind === 'user' && x.userId === m.senderId) : members.find((x) => x.id === m.senderId);
+      {/* 聊天弹幕（毛玻璃卡：提示词 💡 高亮；我发靠右） */}
+      <div className={`thin-scrollbar mx-3 mt-1.5 flex max-h-[92px] min-h-[56px] shrink-0 flex-col justify-end gap-[3px] overflow-y-auto rounded-2xl px-2.5 py-1.5 ${GLASS_SOFT}`}>
+        {chatMsgs.length === 0 && <span className={`text-[11px] ${INK_SOFT}`}>房间聊天 · 画者画中只能发提示词，画完就能聊</span>}
+        {chatMsgs.map((m) => {
+          // 我的判定：普通消息 senderId=userId；提示词消息 senderId=座位行 id（两条路都认）
+          const isMine = (m.senderKind === 'user' && m.senderId === myUserId) || (!!myMember && m.senderId === myMember.id);
+          const isHint = m.kind === 'hint';
+          const member = m.senderKind === 'user'
+            ? members.find((x) => x.kind === 'user' && (x.userId === m.senderId || x.id === m.senderId))
+            : members.find((x) => x.id === m.senderId);
           const name = member ? resolveMember(member).name : m.senderName;
           return (
-            <div key={m.id} className={`flex w-full ${isMine ? 'justify-end' : 'justify-start'}`}>
-              <span className={`max-w-[86%] truncate text-[11.5px] font-medium ${isMine ? 'font-semibold text-[#0b5c46] dark:text-[#7fe0c3]' : 'text-[#406054] dark:text-[#c4d9d0]'}`}>
-                {isMine ? m.content : <><b className="font-bold text-[#0d9488]">{name}</b>：{m.content}</>}
+            <div key={m.id} className={`flex w-full items-center gap-1 ${isMine ? 'justify-end' : 'justify-start'}`}>
+              {!isMine && <AvatarImg src={member ? resolveMember(member).avatar : undefined} name={name} size={18} shape="circle" noText={member ? !resolveMember(member).avatar : true} />}
+              <span className={`max-w-[86%] truncate rounded-full px-2 py-[2px] text-[11.5px] ${isHint ? 'bg-[#f0b429]/20 font-semibold text-[#8a6200] dark:bg-[#f0b429]/25 dark:text-[#ffd35c]' : isMine ? 'font-semibold text-[#0b5c46] dark:text-[#7fe0c3]' : 'text-[#406054] dark:text-[#c4d9d0]'}`}>
+                {isHint && <Lightbulb className="mr-0.5 inline h-3 w-3 align-[-2px]" />}
+                {isMine ? (isHint ? `我提示：${m.content}` : m.content) : <><b className="font-bold text-[#0d9488]">{name}</b>：{m.content}</>}
               </span>
             </div>
           );
         })}
       </div>
-      {/* 输入行（我的猜次 = 猜词；否则闲聊） */}
-      <div className="flex shrink-0 items-center gap-1.5 px-3 pb-3 pt-1.5">
-        <input
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          onKeyDown={(e) => { if (e.key === 'Enter') sendGuessOrChat(); }}
-          placeholder={iAmGuesser && phase === 'drawing' ? '轮到你猜！输入答案…' : '房间聊天…'}
-          maxLength={40}
-          className={`min-w-0 flex-1 rounded-full border border-[#0d9488]/15 bg-white px-4 py-2 text-[13px] text-[#17322a] outline-none focus:border-[#12a277]/50 dark:bg-[#1a241f] dark:text-[#e6f4ee] ${iAmGuesser && phase === 'drawing' ? 'ring-2 ring-[#f0b429]/70' : ''}`}
-        />
-        {iAmGuesser && phase === 'drawing' && (
-          <button type="button" aria-label="猜不出，过" onClick={passGuess} className="flex h-8 shrink-0 items-center gap-1 rounded-full bg-black/5 px-3 text-[12px] font-semibold text-[#406054] dark:bg-white/10 dark:text-[#c4d9d0]">
-            <SkipForward className="h-3.5 w-3.5" /> 过
+      {/* 双输入框（机主令）：上行=答案，下行=聊天/提示 */}
+      <div className="flex shrink-0 flex-col gap-1.5 px-3 pb-3 pt-1.5">
+        {/* 答案行 */}
+        <div className="flex items-center gap-1.5">
+          <div className={`flex h-9 min-w-0 flex-1 items-center rounded-full border px-3.5 backdrop-blur-xl transition-all ${myGuessTurn ? 'border-[#f0b429]/70 bg-white/80 ring-2 ring-[#f0b429]/50 dark:bg-white/15' : 'border-white/70 bg-white/50 dark:bg-white/8'}`}>
+            <KeyRound className={`mr-1.5 h-3.5 w-3.5 shrink-0 ${myGuessTurn ? 'text-[#d9a53d]' : 'text-[#4d6b60]/60'}`} />
+            <input
+              value={answerInput}
+              onChange={(e) => setAnswerInput(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') submitAnswer(); }}
+              disabled={!myGuessTurn}
+              placeholder={phase === 'drawing'
+                ? (iAmDrawer ? '你来画，他们猜～' : iAmGuesser ? '填写答案…' : `轮到 ${guesser ? resolveMember(guesser).name : '？'} 猜…`)
+                : phase === 'roles' ? '先选想画还是想猜' : phase === 'reveal' ? '本回合结束，看看答案吧' : '词马上就来…'}
+              maxLength={40}
+              className={`min-w-0 flex-1 bg-transparent text-[13px] text-[#17322a] outline-none placeholder:text-[#4d6b60]/70 disabled:opacity-60 dark:text-[#e6f4ee] dark:placeholder:text-[#a9c4ba]/70`}
+            />
+          </div>
+          {myGuessTurn && (
+            <button type="button" aria-label="猜不出，过" onClick={passGuess} className={`flex h-9 shrink-0 items-center gap-1 rounded-full px-3 text-[12px] font-semibold text-[#406054] dark:text-[#c4d9d0] ${GLASS_SOFT}`}>
+              <SkipForward className="h-3.5 w-3.5" /> 过
+            </button>
+          )}
+          <button
+            type="button"
+            aria-label="发送答案"
+            onClick={submitAnswer}
+            disabled={!myGuessTurn}
+            className={`grid h-9 w-10 shrink-0 place-items-center rounded-full disabled:opacity-50 ${GREEN_BTN}`}
+          >
+            <Send className="h-4 w-4" />
           </button>
-        )}
-        <button type="button" aria-label="发送" onClick={sendGuessOrChat} className={`grid h-8 w-8 shrink-0 place-items-center rounded-full ${GREEN_BTN}`}>
-          <Send className="h-4 w-4" />
-        </button>
+        </div>
+        {/* 聊天 / 提示行 */}
+        <div className="flex items-center gap-1.5">
+          <div className={`flex h-9 min-w-0 flex-1 items-center rounded-full border px-3.5 backdrop-blur-xl transition-all ${hintMode ? 'border-[#f0b429]/70 bg-white/80 ring-2 ring-[#f0b429]/50 dark:bg-white/15' : 'border-white/70 bg-white/55 dark:bg-white/8'}`}>
+            {hintMode && <Lightbulb className="mr-1.5 h-3.5 w-3.5 shrink-0 text-[#d9a53d]" />}
+            <input
+              value={chatInput}
+              onChange={(e) => setChatInput(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') submitChatOrHint(); }}
+              placeholder={hintMode
+                ? '给猜的人一点提示…（画中不能聊天）'
+                : phase === 'drawing' ? '房间聊天…（画者画完才能聊）' : '房间聊天…'}
+              maxLength={40}
+              className="min-w-0 flex-1 bg-transparent text-[13px] text-[#17322a] outline-none placeholder:text-[#4d6b60]/70 dark:text-[#e6f4ee] dark:placeholder:text-[#a9c4ba]/70"
+            />
+          </div>
+          <button
+            type="button"
+            aria-label={hintMode ? '发送提示' : '发送聊天'}
+            onClick={submitChatOrHint}
+            disabled={!chatInput.trim()}
+            className={`grid h-9 w-10 shrink-0 place-items-center rounded-full disabled:opacity-50 ${hintMode ? AMBER_BTN : GREEN_BTN}`}
+          >
+            <Send className="h-4 w-4" />
+          </button>
+        </div>
       </div>
     </div>
   );
 }
 
 // ---------------- 小工具 ----------------
-/** 画布快照（AI 猜者识图用）：离屏 480×480，白底 + 涂鸦图 + 笔迹 */
-async function snapshotCanvas(strokes: Array<{ c: number; w: number; p: number[] }>, img: string | null): Promise<string | null> {
+/** 画布快照（AI 猜者识图用）：离屏 480×480，白底 + 涂鸦图 + 笔迹（支持自定义颜色/线宽） */
+async function snapshotCanvas(strokes: Array<{ c: number | string; w: number; p: number[] }>, img: string | null): Promise<string | null> {
   try {
     const cv = document.createElement('canvas');
     cv.width = 480;
     cv.height = 480;
     const g = cv.getContext('2d');
     if (!g) return null;
-    g.fillStyle = '#fdfcf7';
+    g.fillStyle = DG_PAPER;
     g.fillRect(0, 0, 480, 480);
     if (img) {
       const el = await new Promise<HTMLImageElement | null>((resolve) => {
@@ -1269,8 +1426,8 @@ async function snapshotCanvas(strokes: Array<{ c: number; w: number; p: number[]
       }
     }
     for (const s of strokes) {
-      g.strokeStyle = DG_COLORS[s.c] ?? DG_COLORS[0];
-      g.lineWidth = (DG_WIDTHS[s.w] ?? 6) * (480 / 640);
+      g.strokeStyle = strokeColorOf(s.c);
+      g.lineWidth = strokeWidthOf(s.w, 480);
       g.lineCap = 'round';
       g.lineJoin = 'round';
       g.beginPath();
