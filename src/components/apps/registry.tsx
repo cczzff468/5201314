@@ -36,6 +36,8 @@ import {
   Spade,
   Target,
   Brush,
+  VenetianMask,
+  Star,
   } from 'lucide-react';
 import type { AppId, IconStyle } from '@/lib/ios/store';
 import { selectResolvedTheme, useSettings, useSystemDark } from '@/lib/ios/store';
@@ -128,6 +130,9 @@ const DouDizhuApp = dynamic(() => import('./ddz'), { ssr: false, loading: () => 
 // v4.9.65 五子棋 / v4.9.66 你画我猜（真心话大冒险已按机主令下架）
 const GomokuApp = dynamic(() => import('./gomoku'), { ssr: false, loading: () => <AppSplash appId="gomoku" /> });
 const DrawGuessApp = dynamic(() => import('./draw-guess'), { ssr: false, loading: () => <AppSplash appId="drawguess" /> });
+// v4.9.70 新游戏「谁是卧底」+ 情侣功能「愿望清单」
+const UndercoverApp = dynamic(() => import('./undercover'), { ssr: false, loading: () => <AppSplash appId="undercover" /> });
+const WishListApp = dynamic(() => import('./wish-list'), { ssr: false, loading: () => <AppSplash appId="wishlist" /> });
 // v132 联机：真实用户社交（好友/建群拉 AI/联机红包/一起听）
 
 export interface AppMeta {
@@ -606,6 +611,24 @@ const APP_DEFS: AppDef[] = [
     // v4.9.66 画板青绿画布从物理屏顶铺起（状态栏浮在画布上）；顶栏自带 pt-[54px] 避让
     fullBleedTop: true,
   },
+  {
+    id: 'undercover',
+    name: '谁是卧底',
+    image: '/icons/undercover.png',
+    glyph: <VenetianMask className={GLYPH_CLASS} strokeWidth={GLYPH_STROKE} />,
+    component: UndercoverApp,
+    // v4.9.70 灰白桌面从物理屏顶铺起（状态栏浮在桌面上）；顶栏自带 pt-[54px] 避让
+    fullBleedTop: true,
+  },
+  {
+    id: 'wishlist',
+    name: '愿望清单',
+    image: '/icons/wishlist.png',
+    glyph: <Star className={GLYPH_CLASS} strokeWidth={GLYPH_STROKE} />,
+    component: WishListApp,
+    // v4.9.70 灰白渐变桌面从物理屏顶铺起；顶栏自带 pt-[54px] 避让
+    fullBleedTop: true,
+  },
 ];
 
 /** appId → 真实图标原图路径（有 image 字段的 App），供卡片底色场景（AppIconTile）复用 */
@@ -770,6 +793,8 @@ const APP_IMPORTERS: Record<AppId, () => Promise<unknown>> = {
   ddz: () => import('./ddz'),
   gomoku: () => import('./gomoku'),
   drawguess: () => import('./draw-guess'),
+  undercover: () => import('./undercover'),
+  wishlist: () => import('./wish-list'),
 };
 
 /** 预载指定 App 的 chunk（幂等、失败静默）：图标按下/悬停时调用 */

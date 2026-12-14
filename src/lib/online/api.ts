@@ -250,7 +250,7 @@ export const onlineApi = {
   gameJjLeaderboard: () => call<{ leaderboard: Array<Record<string, unknown>> }>('game?scope=jj-leaderboard'),
   gameCall: (action: string, payload: Record<string, unknown> = {}) =>
     call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action, ...payload }) }),
-  gameCreate: (kind: 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess') => call<{ room: GameRoomView }>('game', { method: 'POST', body: JSON.stringify({ action: 'create', kind }) }),
+  gameCreate: (kind: 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess' | 'undercover') => call<{ room: GameRoomView }>('game', { method: 'POST', body: JSON.stringify({ action: 'create', kind }) }),
   gameInvite: (roomId: string, peerId: string) => call<Record<string, never>>('game', { method: 'POST', body: JSON.stringify({ action: 'invite', roomId, peerId }) }),
   gameAddAi: (roomId: string, member: Record<string, unknown>) =>
     call<{ room: GameRoomView; memberRowId: string }>('game', { method: 'POST', body: JSON.stringify({ action: 'addAi', roomId, member }) }),
@@ -315,10 +315,23 @@ export const onlineApi = {
   /** 房主等待房设置自定义词库（逗号/换行分隔） */
   gameDgBank: (roomId: string, words: string) =>
     call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'dgBank', roomId, words }) }),
+  // ---------- v4.9.70 谁是卧底（描述/投票/看门狗/下一轮） ----------
+  /** 轮到的人描述一句话（≤40 字，不能含自己的词；AI 归属人可代说） */
+  gameUcDescribe: (roomId: string, rowId: string, text: string, passed = false) =>
+    call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'ucDescribe', roomId, rowId, text, passed }) }),
+  /** 投票（targetRowId=投谁；AI 归属人可代投） */
+  gameUcVote: (roomId: string, rowId: string, targetRowId: string) =>
+    call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'ucVote', roomId, rowId, targetRowId }) }),
+  /** 阶段超时看门狗（deal→describe / describe 替跳 / vote 弃票 / reveal 开下一轮） */
+  gameUcTimeup: (roomId: string) =>
+    call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'ucTimeup', roomId }) }),
+  /** reveal → 开下一轮/收局（任何存活成员可点） */
+  gameUcNext: (roomId: string) =>
+    call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'ucNext', roomId }) }),
   gameLeave: (roomId: string) => call<{ ended?: boolean }>('game', { method: 'POST', body: JSON.stringify({ action: 'leave', roomId }) }),
-  gameMatch: (kind: 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess') =>
+  gameMatch: (kind: 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess' | 'undercover') =>
     call<{ queued?: boolean; players?: number; room?: GameRoomView }>('game', { method: 'POST', body: JSON.stringify({ action: 'match', kind }) }),
-  gameCancelMatch: (kind: 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess') =>
+  gameCancelMatch: (kind: 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess' | 'undercover') =>
     call<Record<string, never>>('game', { method: 'POST', body: JSON.stringify({ action: 'cancelMatch', kind }) }),
   /** 游戏房内聊天（真人发送） */
   gameChatSend: (roomId: string, kind: string, content: string, payload?: Record<string, unknown>) =>

@@ -466,7 +466,10 @@ function RoomLobby({ room, onToast, onLeave, onOpenWords, markExited }: {
   };
 
   return (
-    <div className="flex h-full flex-col pt-[54px]">
+    // v4.9.71 双重避让根除：外层 pt-[54px] 与 IOSNavBar 自带 pt-[54px] 叠加 → 标题行
+    // 被推到 108px（同款房间页跳一跳/五子棋/斗地主均无外层 pt，标题行在 54px）——
+    // 「大厅顶部留白过大」的直接元凶。去掉外层 pt，避让全部交给 IOSNavBar 自带口径。
+    <div className="flex h-full flex-col">
       <IOSNavBar
         title="你画我猜房间"
         large={false}
@@ -1244,7 +1247,10 @@ function RoomGame({ room, onToast, onExit, onOpenWords }: { room: GameRoomView; 
   const wordsCount = dg?.customCount ?? 0;
 
   return (
-    <div className="flex h-full flex-col pt-[54px]">
+    // v4.9.71 双重避让根除（同 RoomLobby）：外层 pt-[54px] 与 IOSNavBar 自带 pt-[54px]
+    // 叠加 → 顶栏被推到 108px、画板矮一截；去掉外层 pt，避让交给 IOSNavBar 自带口径
+    // （ResizeObserver 会自动把多出来的 54px 还给画板）。
+    <div className="flex h-full flex-col">
       {/* 顶栏（v4.9.68：右上角词库胶囊——随时加词，游戏中也可以） */}
       <IOSNavBar
         title={`你画我猜 · 第${dg?.round ?? 1}轮`}
