@@ -184,6 +184,12 @@ export class JumpJump3D {
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
     this.renderer.domElement.style.touchAction = 'none';
+    // v4.9.70 长按偶发失灵根修配套：iOS/WebView 长按的「选中放大镜/系统呼出菜单」与
+    // pointer 事件抢占同源——画布自身再显式声明不可选中/禁呼出（外层 select-none
+    // 只作用于 React 容器，SVG/Canvas 命中目标不同时不一定继承，双保险不依赖继承链）
+    this.renderer.domElement.style.userSelect = 'none';
+    this.renderer.domElement.style.webkitUserSelect = 'none';
+    this.renderer.domElement.style.webkitTouchCallout = 'none';
     container.appendChild(this.renderer.domElement);
 
     const w = Math.max(1, container.clientWidth);
@@ -222,14 +228,40 @@ export class JumpJump3D {
     this.ensureAroundAll();
     this.applyCamera();
 
-    // 输入：画布长按/松手（竖屏直接命中，无需 transform 映射）+ 桌面空格键
+    // 输入：画布长按/松手（竖屏直接命中，无需 transform 映射）+ 桌面空格键。
+    // v4.9.70 机主反馈「长按蓄力偶发不响应」根修——旧版四条断根性缺陷：
+    // ① 监听只挂在画布元素上且不 setPointerCapture：蓄力中指针移出画布（鼠标拖出/触摸
+    //   被浮层盖住/元素被重插）时 pointerup 送到别的元素 → 画布永远收不到 up；
+    // ② pointercancel 被当作正常松手（release）：系统手势（控制中心下拉/呼出条）打断
+    //   时会以当时的蓄力值“幽灵起跳”，还会把一次打断变成一次误操作；
+    // ③ 多指无 pointerId 纪律：蓄力中第二根手指（误触/手掌）的 pointerup 也能触发起跳；
+    // ④ up 永远收不到时 phase 卡在 'charging'：startCharge 静默早退 → “后续按不动”
+    //   （永久死态，直到重开一局）。
+    // 根修口径：setPointerCapture 把 up 锁回画布 + pointerId 配对（只有发起蓄力的那根
+    // 手指能结束它）+ lostpointercapture/窗口级 pointerup 兑底 + pointercancel 改为
+    // 「取消蓄力复位」而非起跳 + blur/后台可见性变化时取消 + 蓄力 12s 看门狗自查。
+    // v4.9.71 残留失灵收尾（「连玩几局后/快速点按后偶发按不动」两处残余断点）：
+    // ⑤ 撤 isPrimary 硬门禁——iOS WebKit 已知缺陷：系统手势打断（pointercancel）或
+    //    快速连点后，「主指针」槽位可能仍挂在已结束的那次触摸上，之后唯一的真实手指
+    //    会被错标 isPrimary=false，旧门禁直接吞掉 → 表现为「长按没反应」（见 onDown）；
+    //    多指纪律不再依赖 isPrimary：phase 状态机 + chargePid 指针配对已足够。
+    // ⑥ charging 态收到新 down 一律「先复位再蓄力」（互斥保护，见 onDown）——旧指针
+    //    的 up/cancel 在全部兑底路径都没等到时（极端设备时序），不再干等 12s 看门狗；
+    //    另有权威回退复活时清 falling/dead 残留态（见 syncPlayers 重开复位分支）。
     const el = this.renderer.domElement;
     el.addEventListener('pointerdown', this.onDown);
     el.addEventListener('pointerup', this.onUp);
-    el.addEventListener('pointercancel', this.onUp);
+    el.addEventListener('pointercancel', this.onCancel);
+    el.addEventListener('lostpointercapture', this.onLostCapture);
     el.addEventListener('contextmenu', this.onCtx);
     window.addEventListener('keydown', this.onKey);
     window.addEventListener('keyup', this.onKeyUp);
+    // 窗口级兑底（capture 阶段）：即便画布捕获意外失效/被顶掉，同一 pointerId 的 up
+    // 也能在窗口层被拦截到——第五道保险，保证 charging 状态机永不停摆
+    window.addEventListener('pointerup', this.onWinUp, true);
+    window.addEventListener('pointercancel', this.onWinCancel, true);
+    window.addEventListener('blur', this.onBlur);
+    document.addEventListener('visibilitychange', this.onVis);
 
     this.ro = new ResizeObserver(() => this.resize());
     this.ro.observe(container);
@@ -246,10 +278,15 @@ export class JumpJump3D {
     const el = this.renderer.domElement;
     el.removeEventListener('pointerdown', this.onDown);
     el.removeEventListener('pointerup', this.onUp);
-    el.removeEventListener('pointercancel', this.onUp);
+    el.removeEventListener('pointercancel', this.onCancel);
+    el.removeEventListener('lostpointercapture', this.onLostCapture);
     el.removeEventListener('contextmenu', this.onCtx);
     window.removeEventListener('keydown', this.onKey);
     window.removeEventListener('keyup', this.onKeyUp);
+    window.removeEventListener('pointerup', this.onWinUp, true);
+    window.removeEventListener('pointercancel', this.onWinCancel, true);
+    window.removeEventListener('blur', this.onBlur);
+    document.removeEventListener('visibilitychange', this.onVis);
     this.scene.traverse((o) => {
       const m = o as THREE.Mesh;
       if (m.geometry) m.geometry.dispose();
@@ -286,8 +323,73 @@ export class JumpJump3D {
     e.preventDefault();
     this.release();
   };
-  private onDown = (): void => this.startCharge();
-  private onUp = (): void => this.release();
+
+  /** v4.9.70 发起蓄力的那根指针（null=无蓄力中指针）；up/cancel 只认这个 id */
+  private chargePid: number | null = null;
+  /** v4.9.70 蓄力开始时刻（12s 看门狗自查用——事件全部丢失时主动复位） */
+  private chargeAt = 0;
+
+  private onDown = (e: PointerEvent): void => {
+    // v4.9.71 根修⑤：撤 isPrimary 硬门禁（多指纪律改由下方互斥保护 + chargePid 配对
+    // 承担）——iOS WebKit 已知缺陷：触摸被系统手势打断（pointercancel）或快速连点后，
+    // 「主指针」槽位可能仍挂在已结束的那次触摸上，之后唯一的真实手指会被错标
+    // isPrimary=false，旧门禁静默吞掉 = 「连玩几局后/快速点按后长按偶发失灵」残留元凶。
+    if (e.pointerType === 'mouse' && e.button !== 0) return; // 鼠标右键/中键不蓄力
+    // preventDefault：阻止 iOS 长按选中/拖拽等默认行为抢走后续事件（画布上任何触摸
+    // 都不该喂养系统手势——含即将被闸门拒绝的 down，一律掐断默认行为）
+    e.preventDefault();
+    if (!this.inputMine()) return; // 回合闸门：不是我的行动位不蓄力
+    // v4.9.71 根修⑥ down 互斥保护：已是蓄力态时收到新 down，无法区分「旧指针还活着」
+    // 与「旧指针的 up 在所有兑底路径都没等到」（也可能是键盘蓄力挂起）——一律按
+    // 「旧蓄力作废」处理：先复位再以新指针重新蓄力，保证每次按压必有响应，彻底消灭
+    // 「卡在 down 态干等 12s 看门狗」的空窗。代价只是多指误触会重计蓄力（可接受）。
+    if (this.phase === 'charging') this.cancelCharge();
+    if (this.phase !== 'idle') return; // flying/falling/dead：合法流程态，本地物理/上层重开自会收尾，不抢跳
+    // 把后续 up/cancel 锁回画布：即使蓄力中手指移出画布/浮层盖上来，up 也会送达
+    try { this.renderer.domElement.setPointerCapture(e.pointerId); } catch { /* 无效指针：窗口兑底会接住 */ }
+    this.chargePid = e.pointerId;
+    this.startCharge();
+  };
+  private onUp = (e: PointerEvent): void => {
+    if (this.chargePid === null || e.pointerId !== this.chargePid) return;
+    this.chargePid = null;
+    this.release();
+  };
+  /** v4.9.70 系统手势打断（控制中心/呼出条/浏览器接管）：取消蓄力回 idle——
+   *  旧版把 pointercancel 当正常松手（release）：打断会以随机蓄力值“幽灵起跳”，
+   *  既是误操作也可能在打断后留下半吊子状态；取消才是系统打断的诚实语义 */
+  private onCancel = (e: PointerEvent): void => {
+    if (this.chargePid === null || e.pointerId !== this.chargePid) return;
+    this.chargePid = null;
+    this.cancelCharge();
+  };
+  /** 画布捕获被系统收走（元素被移除/重插等）而蓄力未结束 → 取消复位（防卡死态） */
+  private onLostCapture = (e: PointerEvent): void => {
+    if (this.chargePid === null || e.pointerId !== this.chargePid) return;
+    this.chargePid = null;
+    this.cancelCharge();
+  };
+  /** 窗口级兑底：画布层 up/cancel 意外丢失时（捕获失败/浮层顶掉），同一指针也能在
+   *  窗口捕获阶段被拦下——唯一要务是“绝不让 charging 悬空” */
+  private onWinUp = (e: PointerEvent): void => {
+    if (this.chargePid === null || e.pointerId !== this.chargePid) return;
+    this.chargePid = null;
+    this.release();
+  };
+  private onWinCancel = (e: PointerEvent): void => {
+    if (this.chargePid === null || e.pointerId !== this.chargePid) return;
+    this.chargePid = null;
+    this.cancelCharge();
+  };
+  /** 窗口失焦/切后台：系统正在没收交互，取消蓄力 */
+  private onBlur = (): void => {
+    if (this.chargePid === null) return;
+    this.chargePid = null;
+    this.cancelCharge();
+  };
+  private onVis = (): void => {
+    if (document.hidden) this.onBlur();
+  };
 
   /** 是否轮到本地棋子行动（输入闸门——观战位不蓄力；跳完一格后锁到服务端确认回合切走） */
   private inputMine(): boolean {
@@ -298,6 +400,15 @@ export class JumpJump3D {
     if (this.phase !== 'idle' || !this.inputMine()) return;
     this.phase = 'charging';
     this.chargeT = 0; // v4.9.62：蓄力缓动计时清零
+    this.chargeAt = performance.now(); // v4.9.70 看门狗基准
+  }
+
+  /** v4.9.70 取消蓄力：复位 idle（棋子形体由弹簧自然回弹），不触发起跳 */
+  private cancelCharge(): void {
+    if (this.phase !== 'charging') return;
+    this.phase = 'idle';
+    this.chargeT = 0;
+    this.chargeAt = 0;
   }
 
   private release(): void {
@@ -355,6 +466,15 @@ export class JumpJump3D {
         piece.body.scale.y = 1;
         piece.head.position.y = 0;
         if (p.id === this.localId && p.dead) this.phase = 'dead';
+        // v4.9.71：权威回退说我没死（回拉纠偏/重开复活）→ 清掉本地 falling/dead 残留态。
+        // 旧版只在 p.dead 时置 'dead'，复活时却不复位 → phase 卡死在死亡流程里 →
+        // onDown 的流程态闸门把本地回合内所有按压静默吞掉（整局「按不动」，任何
+        // 看门狗都救不了——死亡流程没有超时）。复位时顺带作废残留蓄力指针/基准。
+        else if (p.id === this.localId && (this.phase === 'dead' || this.phase === 'falling')) {
+          this.phase = 'idle';
+          this.chargePid = null;
+          this.chargeAt = 0;
+        }
       }
     });
     // 退场清理（离房成员）
@@ -493,6 +613,12 @@ export class JumpJump3D {
 
     // v4.9.60 回合锁超时自解锁：上报广播丢失时不至于卡死输入（上层轮询会拉回权威态）
     if (this.turnLock && t - this.turnLockAt > 8000) this.turnLock = false;
+    // v4.9.70 蓄力看门狗（第六道保险）：极端环境下 up/cancel/capture 全部丢失时，
+    // 蓄力也不允许无限悬空——12s（远超正常人蓄力窗口）自动取消复位，后续长按立即可用
+    if (this.phase === 'charging' && this.chargeAt > 0 && t - this.chargeAt > 12000) {
+      this.chargePid = null;
+      this.cancelCharge();
+    }
 
     // v4.9.60 非行动棋子补间（远端跳格 / 出局跌倒）
     for (const p of this.pieces.values()) {

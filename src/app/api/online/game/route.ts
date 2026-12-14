@@ -25,6 +25,11 @@
  *  - dgPass {roomId, rowId}      本人本轮过（非画者全员过 → 提前亮词）
  *  - dgTimeup {roomId}           阶段超时（服务端验 phaseAt：roles 补位/wordPick 代挑/drawing 收流）
  *  - dgNext {roomId}             reveal → 下一轮（画者按座位轮换，人人都能画到）
+ *  - ucDescribe {roomId, rowId, text, passed} 谁是卧底：轮到的人描述一句话（≤40 字，
+ *                                 不能包含自己的词；passed=true 跳过）→ 自动轮下一位/全员进 vote
+ *  - ucVote {roomId, rowId, targetRowId}  投票（不能投自己/已出局；谁投谁全员公开）
+ *  - ucTimeup {roomId}           看门狗统一入口（deal→describe / describe 超时替跳 / vote 弃票 / reveal 开下一轮）
+ *  - ucNext {roomId}             reveal 10s 后开下一轮/收局（任何存活成员可点）
  *  - leave   {roomId}
  *  - match   {kind}             匹配陌生人（15s 凑不满 → 自动补 AI 路人开局）
  *  - cancelMatch {kind}
@@ -48,6 +53,10 @@ import {
   DG_PHASE_SECONDS, type DgState,
 } from '@/lib/games/drawguess';
 import { gameKindName, isGameKindId } from '@/lib/games/game-kinds';
+import {
+  initUcState, UC_PHASE_SECONDS, ucContainsWord, ucDeal, ucNextSpeaker,
+  ucTally, ucWordFor, type UcState,
+} from '@/lib/games/undercover';
 
 export const dynamic = 'force-dynamic';
 
@@ -187,6 +196,139 @@ function dgStartNextRound(st: DgState, sorted: GameMemberRow[]): void {
   st.guessSeq = 0;
   st.passes = [];
   st.guessCounts = {};
+}
+
+// ---------- v4.9.70 谁是卧底服务端状态机（deal → describe → vote → reveal → over） ----------
+
+async function persistUc(room: GameRoomRow, st: UcState): Promise<GameRoomRow> {
+  const stateJson = JSON.stringify(st);
+  return (await db.gameRoom.update({ where: { id: room.id }, data: { stateJson, updatedAt: new Date() } })) as GameRoomRow;
+}
+
+/** 存活成员（没出局、还在座位上；按座位序） */
+function ucAliveOf(sorted: GameMemberRow[], st: UcState): GameMemberRow[] {
+  const out = new Set(st.outRowIds);
+  return sorted.filter((m) => !out.has(m.id));
+}
+
+/** 进 describe：清本轮票 + 揭晓残留、回到 0 号描述位（deal 收口 / reveal 开下一轮 / 走人重开本轮共用） */
+function ucEnterDescribe(st: UcState): void {
+  st.phase = 'describe';
+  st.votes = {};
+  st.speakerIdx = 0;
+  st.revealOutRowId = null;
+  st.revealIsUndercover = null;
+  st.phaseAt = Date.now();
+  st.turnSeq += 1;
+}
+
+/** 终局收口：计分（平民赢存活平民 +3 / 卧底赢存活卧底 +5，累加 member.score）→
+ *  房间 ended + 聊天播报。返回 ended 房间行（分数已同步进内存行，视图徽章不闪回旧值）。 */
+async function ucEndGame(
+  room: GameRoomRow, st: UcState, sorted: GameMemberRow[], winner: 'civilians' | 'undercover',
+): Promise<GameRoomRow> {
+  st.winner = winner;
+  st.phase = 'over';
+  st.revealOutRowId = null;
+  st.revealIsUndercover = null;
+  st.phaseAt = Date.now();
+  st.turnSeq += 1;
+  const out = new Set(st.outRowIds);
+  const deltas: Record<string, number> = {};
+  for (const m of sorted) {
+    const role = st.assignments[m.id];
+    if (!role || out.has(m.id)) continue;
+    const d = winner === 'civilians' ? (role === 'normal' ? 3 : 0) : (role === 'undercover' ? 5 : 0);
+    if (d > 0) {
+      deltas[m.id] = d;
+      await db.gameMember.update({ where: { id: m.id }, data: { score: { increment: d } } }).catch(() => undefined);
+      m.score += d;
+    }
+  }
+  const ended = (await db.gameRoom.update({
+    where: { id: room.id },
+    data: {
+      status: 'ended', stateJson: JSON.stringify(st),
+      resultJson: JSON.stringify({ kind: 'undercover', winner, deltas, at: Date.now() }),
+    },
+  })) as GameRoomRow;
+  await gameSysMsg(room.id, winner === 'civilians'
+    ? '卧底被揪出来了——平民阵营胜利！（存活平民各 +3）'
+    : '卧底撑到了最后——卧底胜利！（每个卧底 +5）', gameRoomUserIds(sorted));
+  await broadcastRoom(ended, sorted, 'ended');
+  return ended;
+}
+
+/** vote 收口 → 进 reveal：计票（平票/全员弃票 → 本轮无人出局），播报出局者身份 */
+async function ucFinishVote(room: GameRoomRow, st: UcState, sorted: GameMemberRow[]): Promise<GameRoomRow> {
+  const t = ucTally(st.votes);
+  const outRow = t.outRowId ? sorted.find((m) => m.id === t.outRowId) ?? null : null;
+  if (outRow) {
+    st.outRowIds.push(outRow.id);
+    st.revealOutRowId = outRow.id;
+    st.revealIsUndercover = st.assignments[outRow.id] === 'undercover';
+  } else {
+    st.revealOutRowId = null;
+    st.revealIsUndercover = null;
+  }
+  st.phase = 'reveal';
+  st.phaseAt = Date.now();
+  st.turnSeq += 1;
+  const fresh = await persistUc(room, st);
+  if (outRow) {
+    await gameSysMsg(room.id, st.revealIsUndercover
+      ? `${outRow.name} 出局——TA 是卧底！`
+      : `${outRow.name} 出局——TA 不是卧底`, gameRoomUserIds(sorted));
+  } else {
+    await gameSysMsg(room.id, '平票（或都弃票），本轮无人出局', gameRoomUserIds(sorted));
+  }
+  return fresh;
+}
+
+/** 描述位推进（ucDescribe/ucTimeup 共用）：全员说完 → vote（清票）；否则下一位。
+ *  广播 state；返回新房间行 + 是否进 vote。进入 vote 的播报由调用方自己发（口径不同）。 */
+async function ucAdvanceDescribe(room: GameRoomRow, st: UcState, sorted: GameMemberRow[]): Promise<{ fresh: GameRoomRow; toVote: boolean }> {
+  const alive = ucAliveOf(sorted, st);
+  let toVote = false;
+  if (ucNextSpeaker(st, alive.map((m) => m.id))) {
+    st.phase = 'vote';
+    st.votes = {};
+    st.phaseAt = Date.now();
+    st.turnSeq += 1;
+    toVote = true;
+  } else {
+    st.phaseAt = Date.now();
+    st.turnSeq += 1;
+  }
+  const fresh = await persistUc(room, st);
+  await broadcastRoom(fresh, undefined, 'state');
+  return { fresh, toVote };
+}
+
+/** reveal 收口 → over 或下一轮 describe（ucNext 与 ucTimeup(reveal) 共用）：
+ *  卧底被投出局且场上无剩余卧底 → 平民赢；存活 <3 → 按在场卧底判胜负；
+ *  3 轮没揪出 → 卧底赢；否则 round+1 回 describe。内部已广播（ended 或 state）。 */
+async function ucAfterReveal(room: GameRoomRow, st: UcState, sorted: GameMemberRow[]): Promise<GameRoomRow> {
+  const alive = ucAliveOf(sorted, st);
+  const aliveUc = alive.filter((m) => st.assignments[m.id] === 'undercover');
+  if (st.revealIsUndercover === true && aliveUc.length === 0) {
+    return ucEndGame(room, st, sorted, 'civilians');
+  }
+  if (alive.length < 3) {
+    // 人太少开不了下一轮：场上还有卧底 → 卧底赢；没有 → 平民赢
+    return ucEndGame(room, st, sorted, aliveUc.length > 0 ? 'undercover' : 'civilians');
+  }
+  if (st.round >= 3) {
+    return ucEndGame(room, st, sorted, 'undercover');
+  }
+  const outedName = st.revealOutRowId ? sorted.find((m) => m.id === st.revealOutRowId)?.name ?? null : null;
+  st.round += 1;
+  ucEnterDescribe(st);
+  const fresh = await persistUc(room, st);
+  const first = ucAliveOf(sorted, st)[0] ?? null;
+  await gameSysMsg(room.id, `第 ${st.round} 轮描述开始${outedName ? `（${outedName} 已出局）` : ''}，从 ${first?.name ?? ''} 说起`, gameRoomUserIds(sorted));
+  await broadcastRoom(fresh, sorted, 'state');
+  return fresh;
 }
 
 async function gameSysMsg(roomId: string, text: string, memberIds: string[]): Promise<void> {
@@ -473,6 +615,14 @@ export async function POST(req: NextRequest): Promise<Response> {
       if (list.length < 2) return fail('至少要 2 个人才能开始（可以邀好友或添加 AI）');
       const preBank = safeParse<{ customWords?: string[] } | null>(room.stateJson, null);
       patch.stateJson = JSON.stringify(initDgState(Array.isArray(preBank?.customWords) ? preBank!.customWords! : []));
+    } else if (room.kind === 'undercover') {
+      // v4.9.70 谁是卧底：≥3 人开局；随机挑词对（避开最近 16 组）+ 随机卧底（≥7 人 2 个）
+      // ——词进 deal 过渡（5s 后看门狗自动开描述），词只下发本人（redact 见 game-core 视图）
+      if (list.length < 3) return fail('至少要 3 个人才能开始（可以邀好友或添加 AI）');
+      const sorted = [...list].sort((a, b) => a.seat - b.seat);
+      const st = initUcState();
+      ucDeal(st, sorted.map((m) => m.id));
+      patch.stateJson = JSON.stringify(st);
     } else {
       // v4.9.60 跳一跳改回合制（机主令全清单）：开局初始化回合态——全员站 0 号格，
       // 座位 0 先跳；每人跳一格换下家，出局者观战，全员出局结算
@@ -491,7 +641,9 @@ export async function POST(req: NextRequest): Promise<Response> {
         ? '五子棋开始：座位在前者执黑先行，任意方向连五获胜'
         : room.kind === 'drawguess'
           ? '你画我猜开始：先选「想画」还是「想猜」，都选猜就摇骰子定画者'
-          : '跳一跳开始：轮流跳跃，跳完一格换下家';
+          : room.kind === 'undercover'
+            ? '谁是卧底开始：每人一个词，按座位轮流描述，投票揪出卧底'
+            : '跳一跳开始：轮流跳跃，跳完一格换下家';
     await gameSysMsg(room.id, startMsg, gameRoomUserIds(finalMembers));
     await broadcastRoom(fresh, finalMembers, 'started');
     return ok({ room: gameRoomView(fresh, finalMembers, user.id) });
@@ -1023,6 +1175,123 @@ export async function POST(req: NextRequest): Promise<Response> {
     return ok({ room: gameRoomView(fresh, sorted, user.id) });
   }
 
+  // ---------- v4.9.70 谁是卧底（描述 / 投票 / 看门狗 / 下一轮） ----------
+  /** 轮到的人描述一句话（≤40 字）：不能包含自己的词（去空格标点后包含即拒）；
+   *  passed=true = 「过」。说完自动轮下一位，全员说完收口进 vote。 */
+  if (action === 'ucDescribe') {
+    if (room.kind !== 'undercover' || room.status !== 'playing') return fail('状态不对');
+    const st = safeParse<UcState>(room.stateJson, null as unknown as UcState);
+    if (!st || !st.assignments || st.phase !== 'describe') return fail('现在不在描述环节');
+    const sorted = [...members].sort((a, b) => a.seat - b.seat);
+    const rowId = String(body.rowId ?? myMember?.id ?? '');
+    const actor = memberById(rowId);
+    if (!actor) return fail('成员不存在');
+    const iOwn = (actor.kind === 'user' && actor.userId === user.id) || (actor.kind === 'ai' && actor.ownerUserId === user.id);
+    if (!iOwn) return fail('不是你的座位', 403);
+    if (st.outRowIds.includes(actor.id)) return fail('你已出局，安心观战');
+    const alive = ucAliveOf(sorted, st);
+    const speaker = alive.length > 0 ? alive[Math.max(0, Math.min(st.speakerIdx, alive.length - 1))] : null;
+    if (!speaker || speaker.id !== actor.id) return fail('还没轮到你描述');
+    const passed = body.passed === true;
+    let text = String(body.text ?? '').trim().slice(0, 40);
+    if (passed) {
+      text = '（这一轮过）';
+    } else {
+      if (!text) return fail('说一句话描述一下你的词吧（或点「过」）');
+      const myWord = ucWordFor(st.pairIdx, st.assignments[actor.id]);
+      if (myWord && ucContainsWord(text, myWord)) return fail('描述里不能直接带这个词，换一句试试');
+    }
+    st.descriptions.push({ rowId: actor.id, text, round: st.round });
+    if (st.descriptions.length > 200) st.descriptions = st.descriptions.slice(-200);
+    const r = await ucAdvanceDescribe(room, st, sorted);
+    if (r.toVote) await gameSysMsg(room.id, '大家都说完了——开始投票（每人 1 票，不能投自己）', gameRoomUserIds(sorted));
+    return ok({ toVote: r.toVote, room: gameRoomView(r.fresh, sorted, user.id) });
+  }
+
+  /** 投票：每人 1 票（不能投自己/已出局者）；谁投了谁全员公开进聊天流；
+   *  全员投完立即收口进 reveal（不等 20s）。 */
+  if (action === 'ucVote') {
+    if (room.kind !== 'undercover' || room.status !== 'playing') return fail('状态不对');
+    const st = safeParse<UcState>(room.stateJson, null as unknown as UcState);
+    if (!st || !st.assignments || st.phase !== 'vote') return fail('现在不在投票环节');
+    const sorted = [...members].sort((a, b) => a.seat - b.seat);
+    const rowId = String(body.rowId ?? myMember?.id ?? '');
+    const actor = memberById(rowId);
+    if (!actor) return fail('成员不存在');
+    const iOwn = (actor.kind === 'user' && actor.userId === user.id) || (actor.kind === 'ai' && actor.ownerUserId === user.id);
+    if (!iOwn) return fail('不是你的座位', 403);
+    if (st.outRowIds.includes(actor.id)) return fail('你已出局，不能投票');
+    if (st.votes[actor.id]) return fail('这一轮你已经投过票了');
+    const targetRowId = String(body.targetRowId ?? '');
+    const target = memberById(targetRowId);
+    if (!target) return fail('要投的人不在房间里');
+    if (target.id === actor.id) return fail('不能投自己');
+    if (st.outRowIds.includes(target.id)) return fail('TA 已经出局了');
+    const alive = ucAliveOf(sorted, st);
+    if (!alive.some((m) => m.id === target.id)) return fail('只能投还在局里的人');
+    st.votes[actor.id] = { to: target.id };
+    st.turnSeq += 1;
+    await gameSysMsg(room.id, `${actor.name} 投给了 ${target.name}`, gameRoomUserIds(sorted));
+    if (alive.every((m) => st.votes[m.id])) {
+      const fresh = await ucFinishVote(room, st, sorted);
+      return ok({ revealed: true, room: gameRoomView(fresh, sorted, user.id) });
+    }
+    const fresh = await persistUc(room, st);
+    await broadcastRoom(fresh, undefined, 'state');
+    return ok({ room: gameRoomView(fresh, sorted, user.id) });
+  }
+
+  /** 看门狗统一入口（服务端验 phaseAt 权威判定，谁都能点；幂等靠 turnSeq + 阶段现势）：
+   *  deal 5s → 开描述；describe 单人 25s → 替 TA 记「（想了一会儿没说出口）」轮下一位；
+   *  vote 20s → 没投的算弃票、计票进 reveal；reveal 10s → 开下一轮/收局。 */
+  if (action === 'ucTimeup') {
+    if (room.kind !== 'undercover' || room.status !== 'playing') return fail('状态不对');
+    const st = safeParse<UcState>(room.stateJson, null as unknown as UcState);
+    if (!st || !st.assignments) return fail('状态损坏');
+    const limit = UC_PHASE_SECONDS[st.phase] ?? 60;
+    if (Date.now() - st.phaseAt < limit * 1000 - 1500) return fail('还没到时间');
+    const sorted = [...members].sort((a, b) => a.seat - b.seat);
+    if (st.phase === 'deal') {
+      ucEnterDescribe(st);
+      const fresh = await persistUc(room, st);
+      const first = ucAliveOf(sorted, st)[0] ?? null;
+      await gameSysMsg(room.id, `词已发到手上——第 1 轮描述开始，从 ${first?.name ?? ''} 说起（每人 25 秒，不能说出词本身）`, gameRoomUserIds(sorted));
+      await broadcastRoom(fresh, undefined, 'state');
+      return ok({ room: gameRoomView(fresh, sorted, user.id) });
+    }
+    if (st.phase === 'describe') {
+      const alive = ucAliveOf(sorted, st);
+      const speaker = alive.length > 0 ? alive[Math.max(0, Math.min(st.speakerIdx, alive.length - 1))] : null;
+      if (speaker) {
+        st.descriptions.push({ rowId: speaker.id, text: '（想了一会儿没说出口）', round: st.round });
+        if (st.descriptions.length > 200) st.descriptions = st.descriptions.slice(-200);
+      }
+      const r = await ucAdvanceDescribe(room, st, sorted);
+      if (r.toVote) await gameSysMsg(room.id, '时间到——没说的这轮就不说了，开始投票', gameRoomUserIds(sorted));
+      return ok({ timeout: true, toVote: r.toVote, room: gameRoomView(r.fresh, sorted, user.id) });
+    }
+    if (st.phase === 'vote') {
+      const fresh = await ucFinishVote(room, st, sorted);
+      await gameSysMsg(room.id, '投票时间到——没投的算弃票', gameRoomUserIds(sorted));
+      return ok({ timeout: true, revealed: true, room: gameRoomView(fresh, sorted, user.id) });
+    }
+    if (st.phase === 'reveal') {
+      const fresh = await ucAfterReveal(room, st, sorted);
+      return ok({ room: gameRoomView(fresh, sorted, user.id) });
+    }
+    return fail('这个阶段不用计时');
+  }
+
+  /** reveal → 开下一轮/收局（任何存活成员都能点；10s 看门狗也会自动点） */
+  if (action === 'ucNext') {
+    if (room.kind !== 'undercover' || room.status !== 'playing') return fail('状态不对');
+    const st = safeParse<UcState>(room.stateJson, null as unknown as UcState);
+    if (!st || !st.assignments || st.phase !== 'reveal') return fail('揭晓完才能开下一轮');
+    const sorted = [...members].sort((a, b) => a.seat - b.seat);
+    const fresh = await ucAfterReveal(room, st, sorted);
+    return ok({ room: gameRoomView(fresh, sorted, user.id) });
+  }
+
   // ---------- 离开 ----------
   if (action === 'leave') {
     const list = await membersOf(room.id);
@@ -1127,6 +1396,67 @@ export async function POST(req: NextRequest): Promise<Response> {
         await broadcastRoom(fresh, rest, 'state');
         return ok();
       }
+      // 谁是卧底中途走：删掉我和我的 AI（没人代跑不会卡局）；走的人记作出局、不复活。
+      // 卧底全走 → 平民赢；存活 <3 → 按现有点票判定/判平民赢收局；人还够 → 本轮重新描述
+      // （reveal 期走人照常揭晓收口，deal 期走人直接开描述）。房主离开照旧 = 房散（上方分支）。
+      if (room.kind === 'undercover') {
+        const myAiIds = list.filter((m) => m.kind === 'ai' && m.ownerUserId === user.id).map((m) => m.id);
+        const goneIds = new Set([myMember.id, ...myAiIds]);
+        for (const id of goneIds) await db.gameMember.delete({ where: { id } }).catch(() => undefined);
+        const rest = await membersOf(room.id);
+        const sortedRest = [...rest].sort((a, b) => a.seat - b.seat);
+        const st = safeParse<UcState>(room.stateJson, null as unknown as UcState);
+        if (!st || !st.assignments || st.phase === 'over') {
+          // 没开过局/已终局：人 <3 房间直接散，否则照常坐等（等房主重开/收尾）
+          if (rest.length < 3) {
+            const ended0 = (await db.gameRoom.update({ where: { id: room.id }, data: { status: 'ended', resultJson: JSON.stringify({ interrupted: true }) } })) as GameRoomRow;
+            await gameSysMsg(room.id, '人太少，房间散了', gameRoomUserIds(rest));
+            await broadcastRoom(ended0, rest, 'ended');
+            return ok({ ended: true });
+          }
+          const fresh0 = (await db.gameRoom.findUniqueOrThrow({ where: { id: room.id } })) as GameRoomRow;
+          await broadcastRoom(fresh0, rest, 'state');
+          return ok();
+        }
+        for (const id of goneIds) if (!st.outRowIds.includes(id)) st.outRowIds.push(id);
+        const votes: Record<string, { to: string }> = {};
+        for (const [k, v] of Object.entries(st.votes ?? {})) {
+          if (k && !goneIds.has(k) && v?.to && !goneIds.has(v.to)) votes[k] = v;
+        }
+        st.votes = votes;
+        const alive = ucAliveOf(sortedRest, st);
+        const aliveUc = alive.filter((m) => st.assignments[m.id] === 'undercover');
+        if (aliveUc.length === 0) {
+          const ended = await ucEndGame(room, st, sortedRest, 'civilians');
+          return ok({ ended: true, room: gameRoomView(ended, sortedRest, user.id) });
+        }
+        if (alive.length < 3) {
+          // 人太少开不了下一轮：按现有点票判定（能投出卧底也判平民赢）或直接判平民赢——
+          // 弃局不奖励卧底（机主口径「按现有点票判定或判平民赢」）
+          const ended = await ucEndGame(room, st, sortedRest, 'civilians');
+          return ok({ ended: true, room: gameRoomView(ended, sortedRest, user.id) });
+        }
+        if (st.phase === 'deal') {
+          ucEnterDescribe(st);
+          const fresh = await persistUc(room, st);
+          const first = ucAliveOf(sortedRest, st)[0] ?? null;
+          await gameSysMsg(room.id, `有成员离开——第 ${st.round} 轮描述开始，从 ${first?.name ?? ''} 说起`, gameRoomUserIds(sortedRest));
+          await broadcastRoom(fresh, rest, 'state');
+          return ok();
+        }
+        if (st.phase === 'reveal') {
+          await ucAfterReveal(room, st, sortedRest);
+          return ok();
+        }
+        // describe / vote 期走人：本轮重新描述（这轮已说的清掉、票清掉，轮次不烧）
+        st.descriptions = st.descriptions.filter((d) => d.round !== st.round);
+        ucEnterDescribe(st);
+        const fresh = await persistUc(room, st);
+        const first = ucAliveOf(sortedRest, st)[0] ?? null;
+        await gameSysMsg(room.id, `有成员离开——第 ${st.round} 轮重新描述，从 ${first?.name ?? ''} 说起`, gameRoomUserIds(sortedRest));
+        await broadcastRoom(fresh, rest, 'state');
+        return ok();
+      }
       // 斗地主/五子棋中途走 = 桌散（双人棋局少一人无法继续）
       const ended = (await db.gameRoom.update({ where: { id: room.id }, data: { status: 'ended', resultJson: JSON.stringify({ interrupted: true }) } })) as GameRoomRow;
       await gameSysMsg(room.id, `${myProfile.nickname} 离开，对局中断`, gameRoomUserIds(list));
@@ -1182,6 +1512,12 @@ async function createMatchedRoom(kind: GameKind, userIds: string[]): Promise<Res
     patch.stateJson = JSON.stringify(initGomoku());
   } else if (kind === 'drawguess') {
     patch.stateJson = JSON.stringify(initDgState());
+  } else if (kind === 'undercover') {
+    // v4.9.70 谁是卧底：匹配成局直接发词进 deal（5s 看门狗自动开描述）
+    const sorted = [...members].sort((a, b) => a.seat - b.seat);
+    const st = initUcState();
+    ucDeal(st, sorted.map((m) => m.id));
+    patch.stateJson = JSON.stringify(st);
   } else {
     // v4.9.60 跳一跳匹配成局也用回合制：座位 0 先跳
     const sorted = [...members].sort((a, b) => a.seat - b.seat);
@@ -1198,7 +1534,9 @@ async function createMatchedRoom(kind: GameKind, userIds: string[]): Promise<Res
       ? '匹配成功！座位在前者执黑先行，连五获胜'
       : kind === 'drawguess'
         ? '匹配成功！先选想画还是想猜，开画！'
-        : '匹配成功！轮流跳跃，跳完一格换下家';
+        : kind === 'undercover'
+          ? '匹配成功！词已发到手上，开描述！'
+          : '匹配成功！轮流跳跃，跳完一格换下家';
   await gameSysMsg(room.id, matchMsg, gameRoomUserIds(finalMembers));
   await broadcastRoom(fresh, finalMembers, 'matched');
   return ok({ room: gameRoomView(fresh, finalMembers, hostProfile.userId) });

@@ -244,7 +244,11 @@ export function beats(a: MoveShape, b: MoveShape | null): boolean {
 
 // ---------------- 合法出牌枚举（提示 / AI） ----------------
 
-/** 枚举一手牌里所有能压过 last 的出牌（last=null → 全部首发牌型；按弱→强排序） */
+/** 枚举一手牌里所有能压过 last 的出牌（last=null → 全部首发牌型；按弱→强排序）。
+ *  v4.9.70 机主反馈「AI 三带一带错」根修（带牌纪律）：旧版翅膀/踢牌无差别从每个点数组
+ *  取首张——会拿炸弹的第四张当踢牌（333+5 拆 5555）、拆对子当单踢；现在带牌优先
+ *  「真单牌」→「拆对/拆三」，炸弹（四张组）一律不当踢牌，同牌型同点数时拆得少的解
+ *  先枚举（排序稳定）→ AI 最小解首选与「提示」循环都会先拿到不拆牌的变体。 */
 export function genMoves(hand: CardId[], last: MoveShape | null, cap = 240): MoveShape[] {
   const groups = groupByRank(hand);
   const out: MoveShape[] = [];
@@ -259,6 +263,14 @@ export function genMoves(hand: CardId[], last: MoveShape | null, cap = 240): Mov
   const triples: RankGroup[] = groups.filter((g) => g.ids.length >= 3);
   const bombs: RankGroup[] = groups.filter((g) => g.ids.length === 4);
   const hasRocket = hand.includes(SMALL_JOKER) && hand.includes(BIG_JOKER);
+  // v4.9.70 带牌纪律踢牌池：真单牌（不拆任何组合）优先，拆对/拆三其次，炸弹永不作踢牌
+  const kickSingles: CardId[] = [
+    ...groups.filter((g) => g.ids.length === 1).map((g) => g.ids[0]),
+    ...groups.filter((g) => g.ids.length === 2 || g.ids.length === 3).map((g) => g.ids[0]),
+  ];
+  const kickPairs: CardId[][] = groups
+    .filter((g) => g.ids.length === 2 || g.ids.length === 3)
+    .map((g) => g.ids.slice(0, 2));
 
   // 单张
   for (const s of singles) push([s]);
@@ -267,10 +279,10 @@ export function genMoves(hand: CardId[], last: MoveShape | null, cap = 240): Mov
   // 三张 / 三带
   for (const t of triples) {
     push(t.ids.slice(0, 3));
-    for (const s of singles) {
+    for (const s of kickSingles) {
       if (cardRank(s) !== t.rank) push([...t.ids.slice(0, 3), s]);
     }
-    for (const p of pairs) {
+    for (const p of kickPairs) {
       if (cardRank(p[0]) !== t.rank) push([...t.ids.slice(0, 3), ...p]);
     }
   }
@@ -320,9 +332,10 @@ export function genMoves(hand: CardId[], last: MoveShape | null, cap = 240): Mov
           body.push(...groups.find((g) => g.rank === r)!.ids.slice(0, 3));
         }
         push(body);
-        const kickPool = singles.filter((s) => !body.includes(s)).sort((a, b) => cardRank(a) - cardRank(b));
+        // v4.9.70 带牌纪律：飞机翅膀同样只从「不拆炸弹」的踢牌池里挑
+        const kickPool = kickSingles.filter((s) => !body.includes(s)).sort((a, b) => cardRank(a) - cardRank(b));
         if (kickPool.length >= len) push([...body, ...kickPool.slice(0, len)]);
-        const pairKickPool = pairs.filter((p) => !body.includes(p[0])).sort((a, b) => cardRank(a[0]) - cardRank(b[0]));
+        const pairKickPool = kickPairs.filter((p) => !body.includes(p[0])).sort((a, b) => cardRank(a[0]) - cardRank(b[0]));
         if (pairKickPool.length >= len) push([...body, ...pairKickPool.slice(0, len).flat()]);
       }
     }
@@ -330,9 +343,10 @@ export function genMoves(hand: CardId[], last: MoveShape | null, cap = 240): Mov
   }
   // 四带二
   for (const b of bombs) {
-    const rest = singles.filter((s) => cardRank(s) !== b.rank).sort((a, c) => cardRank(a) - cardRank(c));
+    // v4.9.70 带牌纪律：四带二的踢牌不拆另一个炸弹
+    const rest = kickSingles.filter((s) => cardRank(s) !== b.rank).sort((a, c) => cardRank(a) - cardRank(c));
     if (rest.length >= 2) push([...b.ids, rest[0], rest[1]]);
-    const restPairs = pairs.filter((p) => cardRank(p[0]) !== b.rank);
+    const restPairs = kickPairs.filter((p) => cardRank(p[0]) !== b.rank);
     if (restPairs.length >= 1) push([...b.ids, ...restPairs[0]]);
     if (restPairs.length >= 2) push([...b.ids, ...restPairs[0], ...restPairs[1]]);
   }
@@ -692,7 +706,14 @@ function decideLead(hand: CardId[], ctx: AiContext): MoveShape | null {
   return candidates[0];
 }
 
-/** 接牌策略 */
+/** 接牌策略。
+ *  v4.9.70 机主反馈「AI 忘记地主/农民身份乱压队友、炸弹时机离谱」根修：
+ *  - 农民不压农民：队友出的牌一律让行（除非这手能直接出完抢先赢，或地主只剩 1~2 张
+ *    需要截胡夺先手）。旧版只在「队友剩牌≤4 且牌点≥10」才让，其余情况用最小牌
+ *    压队友——看起来像不知道谁是队友。
+ *  - 炸弹只在真正值的时候丢：对手快跑完（≤2 张）/ 自己残局收尾（≤6 张）/ 中局
+ *    拆对手 5 张以上的大组合。旧版「上家牌点≥14 就炸」会把炸弹白白丢在一张 A/
+ *    一对 2 上——时机离谱。 */
 function decideFollow(hand: CardId[], ctx: AiContext, lastShape: MoveShape, lastBy: number): MoveShape | null {
   const myIsLandlord = ctx.seat === ctx.landlord;
   const others = [0, 1, 2].filter((i) => i !== ctx.seat);
@@ -700,20 +721,35 @@ function decideFollow(hand: CardId[], ctx: AiContext, lastShape: MoveShape, last
   const opponents = myIsLandlord ? others : [ctx.landlord];
   const beatsList = genMoves(hand, lastShape);
   if (beatsList.length === 0) return null;
-  // 同伴在赢且快走完 → 让牌
-  if (teammates.includes(lastBy) && ctx.handLens[lastBy] <= 4 && lastShape.rank >= 10) return null;
+
+  // v4.9.70 农民不压农民：队友的牌一律让行，只有两种例外——
+  // ① 这手能把我直接打空（农民任一人先出完 = 整队赢，压队友赢牌天经地义）；
+  // ② 地主只剩 1~2 张：再让牌地主就逃了，用最小解截胡夺回先手
+  if (teammates.includes(lastBy)) {
+    const winNow = beatsList.find((m) => m.cards.length === hand.length);
+    if (winNow) return winNow;
+    if (!myIsLandlord && ctx.handLens[ctx.landlord] <= 2) return beatsList[0];
+    return null;
+  }
+
   const nonBomb = beatsList.filter((m) => m.type !== 'bomb' && m.type !== 'rocket');
   if (nonBomb.length > 0) {
     const oppLow = opponents.some((i) => ctx.handLens[i] === 1);
     if (oppLow && lastShape.type === 'single') {
-      const big = [...nonBomb].sort((a, b) => b.rank - a.rank);
-      return big[0];
+      // 对手报单：出最大的单张顶住（防逃单）
+      const big = [...nonBomb].filter((m) => m.type === 'single');
+      if (big.length) return big[big.length - 1];
+      return nonBomb[0];
     }
     if (hand.length - nonBomb[0].cards.length <= 2) return nonBomb[0];
     return nonBomb[0];
   }
+  // 只剩炸弹/王炸能压：掂量时机（v4.9.70 口径）——对手快跑完（≤2 张）必炸；
+  // 自己 ≤6 张残局收尾可炸；中局拆对手 5 张以上大组合可炸；否则忍住不炸
   const threat = opponents.some((i) => ctx.handLens[i] <= 2);
-  if (threat || lastShape.rank >= 14 || hand.length <= 6) return beatsList[0];
+  const endgame = hand.length <= 6;
+  const bigCombo = lastShape.cards.length >= 5 && hand.length <= 10;
+  if (threat || endgame || bigCombo) return beatsList[0];
   return null;
 }
 

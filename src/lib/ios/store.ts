@@ -2339,7 +2339,9 @@ export type AppId =
   | 'jumpjump'
   | 'ddz'
   | 'gomoku'
-  | 'drawguess';
+  | 'drawguess'
+  | 'undercover'
+  | 'wishlist';
 
 export type AppPhase = 'closed' | 'opening' | 'open' | 'closing';
 
