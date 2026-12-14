@@ -1,6 +1,7 @@
 /**
  * 联机功能共享类型（客户端与服务端 JSON 口径；不含运行时逻辑）。
  */
+import type { UcView } from '@/lib/games/undercover';
 
 export interface OnlineProfileInfo {
   userId: string;
@@ -192,8 +193,8 @@ export interface OnlineMsg {
   content: string;
   payload: Record<string, unknown> & {
     /** v4.9.57 游戏邀请卡：gameKind/roomNo（roomId 已在下方 listeninvite 段定义；点卡片 → 接受邀请并进房间）；
-     *  v4.9.66 四款：跳一跳/斗地主/五子棋/你画我猜（见 lib/games/game-kinds） */
-    gameKind?: 'ddz' | 'jumpjump' | 'gomoku' | 'drawguess';
+     *  v4.9.66 四款：跳一跳/斗地主/五子棋/你画我猜；v4.9.70 五款：+谁是卧底（见 lib/games/game-kinds） */
+    gameKind?: 'ddz' | 'jumpjump' | 'gomoku' | 'drawguess' | 'undercover';
     roomNo?: string;
     /** image */
     img?: string;
@@ -537,7 +538,7 @@ export interface GameDgView {
 
 export interface GameRoomView {
   id: string;
-  kind: 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess';
+  kind: 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess' | 'undercover';
   status: 'waiting' | 'playing' | 'ended';
   hostUserId: string;
   isMatch: boolean;
@@ -548,6 +549,9 @@ export interface GameRoomView {
   jj: GameJumpView | null;
   gm: GameGomokuView | null;
   dg: GameDgView | null;
+  /** v4.9.70 谁是卧底轮次态（wordForMe/myRole 只定向发给本人 + 归属我的 AI；
+  *  词对全貌/全员身份只在终局下发） */
+  uc: UcView | null;
   myHand: number[] | null;
   myAiHands: Record<string, number[]>;
 }

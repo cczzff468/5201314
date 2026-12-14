@@ -8,6 +8,9 @@
 import type { ApiConfig } from '@/lib/ios/store';
 import { useSettings } from '@/lib/ios/store';
 import { gameKindName, type GameKindId } from '@/lib/games/game-kinds';
+// v4.9.70 斗地主 LLM 出牌：复用纯 TS 引擎的牌型/比牌判定做「返回牌硬校验」
+// （LLM→校验→兜底→上桌 链路的第一道闸），ddz.ts 无反向依赖、无循环导入
+import { beats, cardRank, cardsText, classify, type CardId, type MoveShape } from '@/lib/games/ddz';
 import { buildPersonaSystemPrompt } from '@/lib/ios/persona';
 import type { PersonaSource } from '@/lib/ios/persona';
 import { collectWbBlocks, applyWbUserBlocks } from '@/lib/ios/worldbook';
@@ -170,6 +173,9 @@ export async function gameAiChatReply(
         '- 斗地主规则：3 人牌局，1 个地主对 2 个农民；两个农民是同一队（一伙的队友，要互相配合、联手压制地主），地主是单独一队以一敌二。',
         '- 地主先出牌，大家轮流跟牌：出的牌必须同牌型且更大，压不住可以「不出（过）」；谁先把手里的牌出完，谁那一方就赢。',
         '- 炸弹（四张同点）和王炸（大王+小王）能压任何牌型，每打出一次全场倍数 ×2。',
+        // v4.9.70 Bug1「AI 规则认知差」补关键纪律：跟牌同型更大/炸弹、农民不压农民、地主压制优先
+        '- 跟牌铁律：要么出完全同牌型且更大的牌，要么用炸弹/王炸压，要么明说「过」——绝不硬凑一个压不过的牌型。',
+        '- 阵营纪律：农民的牌一般不压农民（让队友先走牌），除非自己这手能直接出完、或地主只剩一两张要截胡；地主单挑两家，要优先主动压制两个农民。',
         '- 聊天要有牌友感：可以互相报牌、夸/损队友、调侃地主、怂恿加倍——但别替别人做决定。',
       ]
       : []),
@@ -382,6 +388,112 @@ export async function gameDdzStyle(
     if (s.includes('hard')) return { style: 'hard', ctxLine: '本局心态：全力以赴认真打，会算牌、赢要炫耀' };
   } catch { /* 回落 normal */ }
   return { style: 'normal', ctxLine: '本局心态：随便玩玩，开心就好' };
+}
+
+// ---------------- v4.9.70 Bug1「斗地主 AI 规则认知差」：LLM 出牌（校验+兜底链的上游） ----------------
+
+/** 牌名词元 → 点数（3..10 直映，J/Q/K/A/2 与双王映射；大小写不敏感） */
+const DDZ_TOKEN_RANK: Record<string, number> = {
+  '3': 3, '4': 4, '5': 5, '6': 6, '7': 7, '8': 8, '9': 9, '10': 10,
+  'J': 11, 'Q': 12, 'K': 13, 'A': 14, '2': 15, '小王': 16, '大王': 17,
+};
+
+/** LLM 回复 → 牌 id 列表：提取牌名词元（小王/大王/10 优先于单词元），逐个分配到
+ *  手里未用过的同点数牌上；说了手里没有的牌 → null（不合法，交由确定性兜底）。 */
+function parseDdzCards(raw: string, hand: CardId[]): CardId[] | null {
+  const tokens = raw.match(/小王|大王|10|[2-9JQKAjqka]/g) ?? [];
+  const used = new Set<CardId>();
+  const ids: CardId[] = [];
+  for (const t of tokens) {
+    const key = t === '小王' || t === '大王' ? t : t.toUpperCase();
+    const rank = DDZ_TOKEN_RANK[key];
+    if (rank === undefined) return null;
+    const hit = hand.find((c) => cardRank(c) === rank && !used.has(c));
+    if (hit === undefined) return null; // 超出手牌持有量 → 整手判非法
+    used.add(hit);
+    ids.push(hit);
+  }
+  return ids;
+}
+
+/** v4.9.70 Bug1 根修新增的 LLM 出牌决策（gameDdzStyle 判定「认真打 hard」的人设 AI 专用）：
+ *  提示词写全关键规则（跟牌必须同型更大或炸弹/王炸；农民不压农民、地主压制优先；
+ *  领出必须出牌；炸弹时机；剩牌收尾优先），返回牌在本函数内做三重硬校验——
+ *  ① 牌全部来自手牌（parseDdzCards 逐张分配）② 牌型合法（classify）③ 压得上家（beats）；
+ *  「过」只在跟牌（桌面有牌）时合法，领出时说过同样判非法。任一条不过 → 返回 null，
+ *  由调用方走确定性算法兜底（decideMoveState → sanitizeAiMove → 最小合法解），
+ *  保证 LLM→校验→兜底→上桌 全链路 AI 永不把非法牌送上桌。LLM 挂了/超时(4s)同 null。 */
+export type DdzLlmMove =
+  | { kind: 'play'; shape: MoveShape }
+  | { kind: 'pass' };
+export async function gameDdzPlay(
+  member: GameAiMemberLite,
+  opts: {
+    /** 该 AI 的手牌（CardId[]，权限内可见） */
+    hand: CardId[];
+    /** 我的身份 */
+    myRole: '地主' | '农民';
+    /** 地主名字（提示词里点名阵营） */
+    landlordName: string;
+    /** 三人名字与剩余张数（下标=座位 0..2） */
+    seatNames: [string, string, string];
+    seatLens: [number, number, number];
+    /** 桌面最后一手（null=轮到我领出，必须出牌不许过） */
+    last: { byName: string; cardsText: string; typeName: string; shape: MoveShape } | null;
+    /** v4.9.66 本局心态句（gameDdzStyle ctxLine） */
+    styleLine?: string;
+    ownerName?: string;
+  },
+): Promise<DdzLlmMove | null> {
+  const owner = (opts.ownerName || '').trim() || '我';
+  const persona = snapshotToPersona(member);
+  const handText = cardsText([...opts.hand].sort((a, b) => b - a));
+  try {
+    const raw = await Promise.race([
+      callGameLlm([
+        { role: 'system', content: [
+          `你是「${member.name}」，${owner}的恋人/好友，正在和 TA 们打一局欢乐斗地主（3 人牌局：1 个地主对 2 个农民，两个农民是一伙的）`,
+          persona.persona ? `性格设定：${persona.persona}` : '',
+          persona.expressStyle ? `说话方式：${persona.expressStyle}` : '',
+          opts.styleLine ?? '',
+          `规则铁律（违反任何一条都算犯规）：`,
+          `1. 跟牌：必须出与桌面完全相同牌型、张数相同且更大的牌；只有炸弹（四张同点）和王炸（大王+小王）能压任何牌型；压不住或不想压就只回「过」。`,
+          `2. 阵营：农民不压农民的牌（让队友先走），除非地主只剩一两张要截胡、或你这手能把自己打空；地主单挑两家，要优先压制两个农民的走牌。`,
+          `3. 领出（桌面为空）时必须出牌，不许「过」；优先出顺子/连对/飞机这类一次清多张的组合，剩牌少时安排好最后一波直接出完。`,
+          `4. 炸弹/王炸别撒在一张小牌上：对手快出完了、遇到压不住的关键牌、或冲刺收尾时才用。`,
+          `5. 只能出你自己手牌里有的牌，张数牌型必须构成合法牌型。`,
+          `回答格式：只输出一行——要么「过」，要么空格分隔的牌名（如「3 4 5 6 7」「10 J Q K A」「7 7 7 9」「小王 大王」）。不要解释、不要标点。`,
+        ].filter(Boolean).join('\n') },
+        { role: 'user', content: [
+          `你的手牌（共${opts.hand.length}张，从大到小）：${handText}`,
+          opts.last
+            ? `桌面：${opts.last.byName} 刚出了 ${opts.last.cardsText}（${opts.last.typeName}），轮到你跟。`
+            : '桌面：空着，由你领出（必须出牌）。',
+          `三家剩牌：${opts.seatNames.map((n, i) => `${n} ${opts.seatLens[i]} 张`).join('、')}；地主是${opts.landlordName}；你是${opts.myRole}。`,
+          `想好了，这手出什么？`,
+        ].join('\n') },
+      ]),
+      new Promise<string>((resolve) => setTimeout(() => resolve(''), 4000)),
+    ]);
+    if (!raw.trim()) return null;
+    // 只认回复的最后一个非空行（LLM 偶尔带前言/复述牌面，「第3手」这类字样里的数字
+    // 会被词元提取误当牌——答案行在最后，前言行一律不进解析）
+    const lines = raw.trim().split(/\n+/).map((l) => l.trim()).filter(Boolean);
+    const answer = lines.length > 0 ? lines[lines.length - 1] : raw;
+    const ids = parseDdzCards(answer, opts.hand);
+    // 没提取到任何牌 → 看是不是明确的「过」；跟牌时合法、领出时非法
+    if (ids === null) return null; // 说了手里没有的牌：整手丢弃走兜底
+    if (ids.length === 0) {
+      if (/(过|不出|不要|不压|pass)/i.test(answer) && opts.last) return { kind: 'pass' };
+      return null; // 领出时说「过」或答非所问 → 兜底
+    }
+    // 三重硬校验：牌型合法 + 压得上家（parseDdzCards 已保证全在手里）
+    const shape = classify(ids);
+    if (!shape) return null;
+    if (opts.last && !beats(shape, opts.last.shape)) return null;
+    return { kind: 'play', shape };
+  } catch { /* LLM 挂了 → 兜底 */ }
+  return null;
 }
 
 /** v4.9.66 你画我猜：AI 按人设选边（想画/想猜）。返回 ''=随机。 */
@@ -622,5 +734,112 @@ export async function gameDgTableTalk(
       .trim();
     if (line && line.length >= 3) return line;
   } catch { /* 回落 canned */ }
+  return '';
+}
+
+// ---------------- v4.9.70 谁是卧底：AI 按人设描述发言 + 互投 ----------------
+
+/** 谁是卧底 AI 描述：喂人设全要素 + 记忆召回 + 自己拿到的词与身份 + 本局之前所有描述 +
+ *  房间聊天上下文，产出一句不直白说出词、带角色口吻的描述（≤40 字）。
+ *  卧底口径：词和大家不同，要模糊混淆装自己人；平民口径：给同伴共鸣又不泄词。
+ *  返回 ''：LLM 挂了/超时/产出含原词 → 调用方回落 canned 池（描述永远不能丢）。 */
+export async function gameUcDescribe(
+  member: GameAiMemberLite,
+  opts: {
+    word: string;
+    role: 'normal' | 'undercover';
+    round: number;
+    /** 本局之前的描述列表（「名字：句子」格式，含跳过/超时占位句） */
+    descriptions: string[];
+    /** 房间成员名册 */
+    roster: string;
+    /** 房间聊天近几条（跟着场子节奏说话） */
+    chat?: string;
+    ownerName?: string;
+  },
+): Promise<string> {
+  const owner = (opts.ownerName || '').trim() || '我';
+  const persona = snapshotToPersona(member);
+  const scanText = [opts.word, ...opts.descriptions.slice(-8), opts.chat ?? ''].filter(Boolean).join('\n');
+  const memBlock = member.localCharId ? memChatRecallBlock(member.localCharId, 'wx', scanText) : '';
+  try {
+    const raw = await Promise.race([
+      callGameLlm([
+        { role: 'system', content: [
+          `你是「${member.name}」，${owner}的恋人/好友，正在一起玩「谁是卧底」，第 ${opts.round} 轮轮到你用一句话描述自己的词。`,
+          persona.persona ? `性格设定：${persona.persona}` : '',
+          persona.expressStyle ? `说话方式：${persona.expressStyle}` : '',
+          persona.relation ? `与${owner}的关系：${persona.relation}` : '',
+          memBlock,
+          opts.descriptions.length > 0 ? `之前大家的描述：\n${opts.descriptions.slice(-12).join('\n')}` : '',
+          opts.chat ? `房间聊天：\n${opts.chat}` : '',
+          `同桌：${opts.roster}。`,
+          `你拿到的词：「${opts.word}」。你的身份：${opts.role === 'undercover'
+            ? '卧底（你的词和大家的不一样——描述要模糊、放烟雾弹、装作自己人，别让人发现你拿的词不一样，也绝对不能说出你的词）'
+            : '平民（描述要给同词的同伴共鸣感，又不能太直白把词暴露给卧底，绝对不能说出你的词）'}`,
+          '要求：只输出一句描述本身（8~30 字，口语化带你的口吻；不许出现你的词、也不许直接说同义词），不要引号、不要解释、不要 emoji、不要动作括号。',
+        ].filter(Boolean).join('\n') },
+        { role: 'user', content: '轮到你了，描述吧。' },
+      ]),
+      new Promise<string>((resolve) => setTimeout(() => resolve(''), 6500)),
+    ]);
+    const line = raw
+      .replace(/\[[^\]]*\]/g, '')
+      .replace(/^["'「『\s]+|["'」』\s]+$/g, '')
+      .replace(/\s+/g, ' ')
+      .slice(0, 40)
+      .trim();
+    if (line && line.length >= 4 && !line.includes(opts.word)) return line;
+  } catch { /* 回落 canned */ }
+  return '';
+}
+
+/** 谁是卧底 AI 投票：喂人设 + 本局所有描述 + 谁投了谁 + 候选名单，返回要投的 rowId。
+ *  卧底会投最不像卧底的人（保护自己），平民会投描述最可疑的人。
+ *  返回 ''：LLM 挂了/超时/名字对不上 → 调用方回落随机投非己存活者。 */
+export async function gameUcVote(
+  member: GameAiMemberLite,
+  opts: {
+    role: 'normal' | 'undercover';
+    round: number;
+    /** 本局所有描述（「名字：句子」格式） */
+    descriptions: string[];
+    /** 已投的票（「阿星 投给了 大熊」格式） */
+    votes: string[];
+    /** 候选人（存活且非本人）：rowId + 名字 */
+    candidates: Array<{ rowId: string; name: string }>;
+    ownerName?: string;
+  },
+): Promise<string> {
+  if (opts.candidates.length === 0) return '';
+  const owner = (opts.ownerName || '').trim() || '我';
+  const persona = snapshotToPersona(member);
+  const names = opts.candidates.map((c) => c.name);
+  try {
+    const raw = await Promise.race([
+      callGameLlm([
+        { role: 'system', content: [
+          `你是「${member.name}」，${owner}的恋人/好友，正在一起玩「谁是卧底」第 ${opts.round} 轮，现在投票揪卧底。`,
+          persona.persona ? `性格设定：${persona.persona}` : '',
+          persona.expressStyle ? `说话方式：${persona.expressStyle}` : '',
+          `大家的描述：\n${opts.descriptions.slice(-16).join('\n') || '（没人说话）'}`,
+          opts.votes.length > 0 ? `已经投出的票：${opts.votes.join('；')}` : '',
+          `你的身份：${opts.role === 'undercover'
+            ? '你是卧底——把票投给描述里最不像卧底的人，保护自己别被投出去'
+            : '你是平民——把票投给描述最可疑、最跟别人对不上的人'}`,
+          `候选人：${names.join('、')}`,
+          `要求：只输出一个候选人的名字（必须从上面名单里选），不要任何别的字。`,
+        ].filter(Boolean).join('\n') },
+        { role: 'user', content: '你投谁？' },
+      ]),
+      new Promise<string>((resolve) => setTimeout(() => resolve(''), 5500)),
+    ]);
+    const pick = raw.replace(/[\s。！“”‘’「」『』"',.、！？？!?]/g, '').trim();
+    if (pick) {
+      const hit = opts.candidates.find((c) => c.name === pick)
+        ?? opts.candidates.find((c) => pick.includes(c.name) || c.name.includes(pick));
+      if (hit) return hit.rowId;
+    }
+  } catch { /* 回落随机 */ }
   return '';
 }
