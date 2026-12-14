@@ -2337,7 +2337,9 @@ export type AppId =
   | 'mcp'
   | 'review'
   | 'jumpjump'
-  | 'ddz';
+  | 'ddz'
+  | 'gomoku'
+  | 'truthdare';
 
 export type AppPhase = 'closed' | 'opening' | 'open' | 'closing';
 

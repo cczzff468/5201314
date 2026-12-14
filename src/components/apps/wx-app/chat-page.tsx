@@ -10,6 +10,7 @@ import { useSettings, useUI } from '@/lib/ios/store';
 import { listenLocalGameCard, maybeGameAutoInvite, openDdzInviteCard, type LocalGameCardData } from '@/lib/games/game-invite';
 // v4.9.64 机主令「游戏邀请卡片变成微信小程序分享卡样式」：微信聊天内联卡与联机侧同卡
 import { GameInviteCardView } from '@/components/apps/game-invite-card';
+import { gameKindAppId, isGameKindId } from '@/lib/games/game-kinds';
 import { onlineApi } from '@/lib/online/api';
 // v1.9.12 聊天滚动重做（全端共享）：进入即到底/发送必到底/贴底跟随/看历史时「有新消息」轻提示
 import { ChatNewMsgPill, useChatAutoScroll } from '@/hooks/use-chat-autoscroll';
@@ -425,7 +426,7 @@ export function ChatPage({
       void onlineApi.gameAccept(m.oidGameRoomId)
         .then((r) => {
           if (r.room) useOnline.getState().setGameRoom(r.room);
-          useUI.getState().switchToApp(m.oidGameKind === 'ddz' ? 'ddz' : 'jumpjump');
+          useUI.getState().switchToApp(gameKindAppId(m.oidGameKind));
         })
         .catch((e: Error) => onToast(String((e as Error)?.message || '进入房间失败')))
         .finally(() => setGameCardBusy(false));
@@ -5474,7 +5475,7 @@ export function ChatPage({
                   {/* v4.9.64 机主令「游戏邀请卡片变成微信小程序分享卡样式」：白卡+预览区+立即加入，
                       与联机侧 GameInviteCardView 同款；oid 联机镜像卡用默认文案 */}
                   <GameInviteCardView
-                    gameKind={(m.gamecard?.gameKind ?? m.oidGameKind) === 'jumpjump' ? 'jumpjump' : 'ddz'}
+                    gameKind={isGameKindId(m.gamecard?.gameKind ?? m.oidGameKind) ? (m.gamecard?.gameKind ?? m.oidGameKind) : 'ddz'}
                     cardType={m.gamecard?.cardType === 'agree' ? 'agree' : 'invite'}
                     fromName={m.gamecard?.fromName ?? ''}
                     toName={m.gamecard?.toName ?? ''}

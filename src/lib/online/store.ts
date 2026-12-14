@@ -29,6 +29,7 @@ import { useMusic } from '@/lib/ios/music-store';
 import { navigateToOnlineConv } from '@/lib/online/nav';
 // v4.9.44 联机游戏房间（跳一跳/斗地主）类型
 import type { GameRoomView } from '@/lib/online/types';
+import { gameKindName, isGameKindId } from '@/lib/games/game-kinds';
 // v141 息屏/后台通知：页面不可见时新消息弹真系统通知（SW/原生壳/Notification 三通道自适应）
 import { notifyIfHidden } from '@/lib/ios/local-notify';
 
@@ -72,8 +73,8 @@ interface OnlineState {
   listenRoom: OnlineListenRoom | null;
   /** v4.9.44 游戏房间（跳一跳/斗地主；个性化视图） */
   gameRoom: GameRoomView | null;
-  /** v4.9.44 收到的游戏邀请（点击接受） */
-  gameInvite: { roomId: string; gameKind: 'jumpjump' | 'ddz'; from: { userId: string; nickname: string; avatar: string } } | null;
+  /** v4.9.44 收到的游戏邀请（点击接受）；v4.9.65 扩四款（game-kinds） */
+  gameInvite: { roomId: string; gameKind: 'jumpjump' | 'ddz' | 'gomoku' | 'truthdare'; from: { userId: string; nickname: string; avatar: string } } | null;
   wallet: OnlineWalletInfo | null;
   cursor: string;
   popups: OnlinePopup[];
@@ -717,13 +718,13 @@ export const useOnline = create<OnlineState>((set, get) => ({
             kind: string;
             room?: GameRoomView;
             roomId?: string;
-            gameKind?: 'jumpjump' | 'ddz';
+            gameKind?: 'jumpjump' | 'ddz' | 'gomoku' | 'truthdare';
             from?: { userId: string; nickname: string; avatar: string };
           };
           if ((d.kind === 'state' || d.kind === 'started' || d.kind === 'matched' || d.kind === 'ended') && d.room) {
             set({ gameRoom: d.room });
             if (d.kind === 'matched') {
-              const gameName = d.room.kind === 'ddz' ? '斗地主' : '跳一跳';
+              const gameName = gameKindName(d.room.kind);
               get().pushPopup({
                 kind: 'game-matched',
                 title: `${gameName}匹配成功`,
@@ -732,7 +733,7 @@ export const useOnline = create<OnlineState>((set, get) => ({
               });
             }
           } else if (d.kind === 'invite' && d.from && d.roomId) {
-            const gameName = d.gameKind === 'ddz' ? '斗地主' : '跳一跳';
+            const gameName = gameKindName(d.gameKind ?? 'ddz');
             set({ gameInvite: { roomId: d.roomId, gameKind: d.gameKind ?? 'jumpjump', from: d.from } });
             get().pushPopup({
               kind: 'game-invite',
@@ -1173,9 +1174,9 @@ export const useOnline = create<OnlineState>((set, get) => ({
         app = 'music';
         onActivate = () => useUI.getState().switchToApp('music');
       } else if (p.kind === 'game-invite' || p.kind === 'game-matched') {
-        // v4.9.44 游戏邀请/匹配成功：点击进对应游戏 App
-        const gk = d.gameKind === 'ddz' ? 'ddz' : 'jumpjump';
-        onActivate = () => useUI.getState().switchToApp(gk as 'jumpjump' | 'ddz');
+        // v4.9.44 游戏邀请/匹配成功：点击进对应游戏 App（v4.9.65 四款经 game-kinds 注册表）
+        const gk = isGameKindId(d.gameKind) ? d.gameKind : 'jumpjump';
+        onActivate = () => useUI.getState().switchToApp(gk);
       } else {
         onActivate = () => useUI.getState().switchToApp('wechat');
       }

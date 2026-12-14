@@ -248,7 +248,7 @@ export interface WxMsg {
   gamecard?: import('@/lib/games/game-invite').LocalGameCardData;
   /** 联机 gamecard 镜像（oid 存在 = 来自联机服务端）：roomId 点卡片 = 接受并进房间 */
   oidGameRoomId?: string;
-  oidGameKind?: 'ddz' | 'jumpjump';
+  oidGameKind?: 'ddz' | 'jumpjump' | 'gomoku' | 'truthdare';
 }
 
 /** 朋友圈评论（replyTo = 「回复某人」的名字） */

@@ -1,5 +1,5 @@
 /**
- * 联机游戏房间服务端核心（v4.9.44 跳一跳/斗地主）：
+ * 联机游戏房间服务端核心（v4.9.44 跳一跳/斗地主 → v4.9.65 五子棋/真心话大冒险）：
  * - 房间/成员读写与个性化视图（斗地主手牌只发给本人/AI 归属人——服务端权威）；
  * - 匹配队列（内存 globalThis；人不够自动补 AI 路人）；
  * - 僵死房间清扫（全员离线超时自动散场）；
@@ -7,8 +7,17 @@
  */
 import { db } from '@/lib/db';
 import { isUserOnline } from './online-bus';
+import { GAME_KIND_META, isGameKindId, type GameKindId } from '@/lib/games/game-kinds';
 
-export type GameKind = 'jumpjump' | 'ddz';
+export type GameKind = GameKindId;
+
+/** 游戏容量/匹配成局人数（v4.9.65 收敛到 game-kinds 注册表；旧口径：ddz=3 其它=4） */
+export function gameKindCap(kind: string): number {
+  return isGameKindId(kind) ? GAME_KIND_META[kind].cap : 4;
+}
+export function gameKindMatchSize(kind: string): number {
+  return isGameKindId(kind) ? GAME_KIND_META[kind].matchSize : 3;
+}
 
 export function gameConvKey(roomId: string): string {
   return `k:${roomId}`;
@@ -45,11 +54,35 @@ interface JjTurnStateLite {
   players?: Array<{ rowId: string; blockIdx: number; score: number; dead: boolean }> | null;
 }
 
+/** v4.9.65 五子棋房态（只读镜像：棋盘是公开信息，整包透传） */
+interface GomokuStateLite {
+  phase?: 'playing' | 'ended';
+  board?: string;
+  turnSeat?: number;
+  moves?: Array<{ s: number; x: number; y: number }>;
+  winner?: number;
+  winLine?: number[] | null;
+}
+
+/** v4.9.65 真心话大冒险房态（只读镜像；log 截尾下发） */
+interface TdStateLite {
+  phase?: 'idle' | 'asking';
+  turnSeq?: number;
+  targetRowId?: string | null;
+  qType?: 'truth' | 'dare' | null;
+  askerRowId?: string | null;
+  question?: string;
+  qUpgraded?: boolean;
+  log?: Array<{ rowId: string; qType: string; question: string; askerRowId: string | null; answer: string; skipped: boolean; at: number }>;
+}
+
 /** 个性化视图：斗地主只把「我的手牌 + 我代跑的 AI 手牌」下发；跳一跳下发回合制 jj 态 */
 export function gameRoomView(room: GameRoomRow, members: GameMemberRow[], forUserId: string): Record<string, unknown> {
   const sorted = [...members].sort((a, b) => a.seat - b.seat);
   let ddz: Record<string, unknown> | null = null;
   let jj: Record<string, unknown> | null = null;
+  let gm: Record<string, unknown> | null = null;
+  let td: Record<string, unknown> | null = null;
   let myHand: number[] | null = null;
   const myAiHands: Record<string, number[]> = {};
   if (room.kind === 'ddz') {
@@ -118,6 +151,39 @@ export function gameRoomView(room: GameRoomRow, members: GameMemberRow[], forUse
       jj = { turnRowId: jst.turnRowId ?? '', players: jst.players };
     }
   }
+  // v4.9.65 五子棋：棋盘公开信息，整包透传（moves 只下发计数+末手，减少流量）
+  if (room.kind === 'gomoku') {
+    const gst = safeParse<GomokuStateLite | null>(room.stateJson, null);
+    if (gst && typeof gst.board === 'string') {
+      const moves = Array.isArray(gst.moves) ? gst.moves : [];
+      const last = moves.length > 0 ? moves[moves.length - 1] : null;
+      gm = {
+        phase: gst.phase ?? 'playing',
+        board: gst.board,
+        turnSeat: gst.turnSeat ?? 0,
+        moves: moves.length,
+        lastMove: last ? last.y * 15 + last.x : null,
+        winner: gst.winner ?? -1,
+        winLine: gst.winLine ?? null,
+      };
+    }
+  }
+  // v4.9.65 真心话大冒险：轮次态透传（log 只带末 12 条）
+  if (room.kind === 'truthdare') {
+    const tst = safeParse<TdStateLite | null>(room.stateJson, null);
+    if (tst) {
+      td = {
+        phase: tst.phase ?? 'idle',
+        turnSeq: tst.turnSeq ?? 0,
+        targetRowId: tst.targetRowId ?? null,
+        qType: tst.qType ?? null,
+        askerRowId: tst.askerRowId ?? null,
+        question: tst.question ?? '',
+        qUpgraded: tst.qUpgraded === true,
+        log: (Array.isArray(tst.log) ? tst.log : []).slice(-12),
+      };
+    }
+  }
   return {
     id: room.id,
     kind: room.kind,
@@ -136,6 +202,8 @@ export function gameRoomView(room: GameRoomRow, members: GameMemberRow[], forUse
     })),
     ddz,
     jj,
+    gm,
+    td,
     myHand,
     myAiHands,
   };
@@ -192,14 +260,15 @@ export async function myActiveGameRoom(userId: string): Promise<GameRoomRow | nu
   return rooms[0] ?? null;
 }
 
-/** 僵死房间清扫：waiting >15 分钟全员离线 → ended；playing 斗地主全员离线 >6 分钟 → ended（中断） */
+/** 僵死房间清扫：waiting >15 分钟全员离线 → ended；playing 全部游戏全员离线 >6 分钟 → ended（中断）
+ *  （v4.9.65 扩到四款：ddz/gomoku/truthdare/jumpjump） */
 export async function sweepStaleGameRooms(): Promise<void> {
   const staleWaiting = await db.gameRoom.findMany({
     where: { status: 'waiting', createdAt: { lt: new Date(Date.now() - 15 * 60_000) } },
     take: 20,
   });
   const stalePlaying = await db.gameRoom.findMany({
-    where: { status: 'playing', kind: 'ddz', updatedAt: { lt: new Date(Date.now() - 6 * 60_000) } },
+    where: { status: 'playing', kind: { in: ['ddz', 'gomoku', 'truthdare', 'jumpjump'] }, updatedAt: { lt: new Date(Date.now() - 6 * 60_000) } },
     take: 20,
   });
   for (const room of [...staleWaiting, ...stalePlaying]) {
@@ -439,6 +508,115 @@ export async function jjLeaderboardFor(userId: string): Promise<JjLeaderRow[]> {
     return { userId: uid, name: p?.nickname || uid.slice(-6), avatar: p?.avatar ?? '', ...a, isMe: uid === userId };
   });
   out.sort((a, b) => b.wins - a.wins || b.best - a.best || b.score - a.score || b.games - a.games || (a.isMe ? -1 : 1));
+  return out;
+}
+
+// ---------------- v4.9.65 五子棋战绩 / 好友排行榜（镜像跳一跳接口径） ----------------
+
+export interface GmHistoryItem {
+  roomId: string;
+  roomNo: string;
+  at: string;
+  /** 我的本局积分增量（胜 +3 / 平 +1） */
+  myScore: number;
+  /** win=胜 loss=负 draw=平 interrupted=散场未结算 */
+  result: 'win' | 'loss' | 'draw' | 'interrupted';
+  opponentName: string;
+  opponentAvatar: string;
+  moves: number;
+  members: Array<{ name: string; avatar: string; score: number; isMe: boolean; kind: string }>;
+}
+
+/** 我的五子棋战绩（最近 limit 局已结束房间） */
+export async function gmHistoryFor(userId: string, limit = 20): Promise<GmHistoryItem[]> {
+  const mine = await db.gameMember.findMany({
+    where: { OR: [{ kind: 'user', userId }, { kind: 'ai', ownerUserId: userId }] },
+    orderBy: { joinedAt: 'desc' },
+    select: { roomId: true },
+    take: 80,
+  });
+  const roomIds = [...new Set(mine.map((m) => m.roomId))];
+  if (roomIds.length === 0) return [];
+  const rooms = await db.gameRoom.findMany({
+    where: { id: { in: roomIds }, kind: 'gomoku', status: 'ended' },
+    orderBy: { updatedAt: 'desc' },
+    take: limit,
+  });
+  const out: GmHistoryItem[] = [];
+  for (const room of rooms) {
+    const members = (await db.gameMember.findMany({ where: { roomId: room.id }, orderBy: { seat: 'asc' } })) as GameMemberRow[];
+    if (members.length === 0) continue;
+    const result = safeParse<{ interrupted?: boolean; winnerRowId?: string | null; draw?: boolean; deltas?: Record<string, number>; moves?: number } | null>(room.resultJson, null);
+    const myRow = members.find((m) => (m.kind === 'user' && m.userId === userId) || (m.kind === 'ai' && m.ownerUserId === userId));
+    const oppRow = members.find((m) => m.id !== myRow?.id);
+    let res: GmHistoryItem['result'] = 'interrupted';
+    if (result && result.interrupted !== true) {
+      if (result.draw === true) res = 'draw';
+      else if (result.winnerRowId && myRow && result.winnerRowId === myRow.id) res = 'win';
+      else res = 'loss';
+    }
+    out.push({
+      roomId: room.id,
+      roomNo: room.id.slice(-6).toUpperCase(),
+      at: room.updatedAt.toISOString(),
+      myScore: myRow ? result?.deltas?.[myRow.id] ?? 0 : 0,
+      result: res,
+      opponentName: oppRow?.name ?? '',
+      opponentAvatar: oppRow?.avatar ?? '',
+      moves: result?.moves ?? 0,
+      members: members.map((m) => ({
+        name: m.name, avatar: m.avatar, score: m.score,
+        isMe: (m.kind === 'user' && m.userId === userId) || (m.kind === 'ai' && m.ownerUserId === userId),
+        kind: m.kind,
+      })),
+    });
+  }
+  return out;
+}
+
+export interface GmLeaderRow {
+  userId: string;
+  name: string;
+  avatar: string;
+  games: number;
+  wins: number;
+  draws: number;
+  score: number;
+  isMe: boolean;
+}
+
+/** 联机好友五子棋排行榜（我 + 好友：胜场 → 总积分 → 平局 → 局数） */
+export async function gmLeaderboardFor(userId: string): Promise<GmLeaderRow[]> {
+  const ships = await db.friendship.findMany({ where: { OR: [{ userA: userId }, { userB: userId }] }, select: { userA: true, userB: true } });
+  const peers = [...new Set(ships.flatMap((s) => [s.userA, s.userB]).filter((x) => x !== userId))];
+  const candidates = [userId, ...peers];
+  const endedRooms = await db.gameRoom.findMany({
+    where: { kind: 'gomoku', status: 'ended' },
+    orderBy: { updatedAt: 'desc' },
+    take: 300,
+  });
+  const agg = new Map<string, { games: number; wins: number; draws: number; score: number }>();
+  for (const room of endedRooms) {
+    const result = safeParse<{ interrupted?: boolean; winnerRowId?: string | null; winnerUserId?: string | null; draw?: boolean; deltas?: Record<string, number> } | null>(room.resultJson, null);
+    if (!result || result.interrupted === true) continue;
+    const members = (await db.gameMember.findMany({ where: { roomId: room.id, kind: 'user', userId: { in: candidates } } })) as GameMemberRow[];
+    for (const m of members) {
+      const cur = agg.get(m.userId) ?? { games: 0, wins: 0, draws: 0, score: 0 };
+      cur.games += 1;
+      if (result.winnerRowId === m.id) cur.wins += 1;
+      else if (result.draw === true) cur.draws += 1;
+      cur.score += result.deltas?.[m.id] ?? 0;
+      agg.set(m.userId, cur);
+    }
+  }
+  const profiles = await db.onlineProfile.findMany({ where: { userId: { in: candidates } } });
+  const profileOf = new Map(profiles.map((p) => [p.userId, p]));
+  const out: GmLeaderRow[] = candidates.map((uid) => {
+    const p = profileOf.get(uid);
+    const a = agg.get(uid) ?? { games: 0, wins: 0, draws: 0, score: 0 };
+    return { userId: uid, name: p?.nickname || uid.slice(-6), avatar: p?.avatar ?? '', ...a, isMe: uid === userId };
+  });
+  out.sort((a, b) => b.wins - a.wins || b.score - a.score || b.draws - a.draws || b.games - a.games || (a.isMe ? -1 : 1));
   return out;
 }
 

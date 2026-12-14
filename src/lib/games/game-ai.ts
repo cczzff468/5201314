@@ -7,6 +7,7 @@
  */
 import type { ApiConfig } from '@/lib/ios/store';
 import { useSettings } from '@/lib/ios/store';
+import { gameKindName, type GameKindId } from '@/lib/games/game-kinds';
 import { buildPersonaSystemPrompt } from '@/lib/ios/persona';
 import type { PersonaSource } from '@/lib/ios/persona';
 import { collectWbBlocks, applyWbUserBlocks } from '@/lib/ios/worldbook';
@@ -261,10 +262,10 @@ export interface GameInvitePersonaLite {
 
 export async function gameInviteLine(
   who: GameInvitePersonaLite,
-  gameKind: 'ddz' | 'jumpjump',
+  gameKind: GameKindId,
   opts: { playedBefore: boolean; ownerName?: string },
 ): Promise<string> {
-  const game = gameKind === 'ddz' ? '斗地主' : '跳一跳';
+  const game = gameKindName(gameKind);
   const owner = (opts.ownerName || '').trim() || '我';
   const memBlock = who.localCharId ? memChatRecallBlock(who.localCharId, 'wx', `${game} 邀请 一起玩`) : '';
   const personaText = [
@@ -318,10 +319,72 @@ export const TABLE_TALK: Record<string, string[]> = {
   // 跳一跳共用
   perfect: ['又是中心！', '手感来了', '稳住稳住'],
   died: ['手一抖就没了', '差一点点', '下局再来'],
+  // v4.9.65 五子棋
+  gmWin: ['连上了连上了！', '这波稳赢', '你看这五子，漂亮不'],
+  gmLose: ['就差一步啊', '你棋风太狠了', '下一盘我必防住'],
+  gmBlocked: ['好棋！被我挡住了', '想连五？没那么容易'],
+  gmOpen3: ['三连了三连了，注意！'],
+  gmStarted: ['执黑先行，看我的', '你先请', '天元让给你，我让你半子'],
+  // v4.9.65 真心话大冒险
+  tdSpin: ['转盘转起来！', '谁会是那个幸运儿呢', '下一轮该轮到谁了'],
+  tdTruth: ['真心话时间，不许撒谎哦', '来来来，说点真心话'],
+  tdDare: ['大冒险！刺激的来了', '大冒险环节，做好准备'],
+  tdSkip: ['这题都能躲？罚！', '咦～居然放弃，罚轻了都不行'],
+  tdQ: ['让我想一道好玩的题…', '这题我出，你们等着接招'],
 };
 
 export function pickTableTalk(kind: keyof typeof TABLE_TALK): string {
   const pool = TABLE_TALK[kind] ?? [];
   if (pool.length === 0) return '';
   return pool[Math.floor(Math.random() * pool.length)];
+}
+
+/** v4.9.65 真心话大冒险：出题 AI 按人设+记忆现场出一道题（真心话/大冒险）。
+ *  归属人浏览器在转盘落定后调用（服务端已先落官方题库兜底——LLM 失败/超时就不升级）。
+ *  返回 ''=放弃升级（保留官方题）。 */
+export async function gameTdQuestion(
+  asker: GameAiMemberLite,
+  opts: { qType: 'truth' | 'dare'; targetName: string; ownerName?: string; historyText?: string },
+): Promise<string> {
+  const owner = (opts.ownerName || '').trim() || '我';
+  const typeName = opts.qType === 'truth' ? '真心话' : '大冒险';
+  const persona = snapshotToPersona(asker);
+  const memBlock = asker.localCharId
+    ? memChatRecallBlock(asker.localCharId, 'wx', `${opts.targetName} ${typeName} 问题`)
+    : '';
+  const personaText = [
+    persona.persona ? `性格设定：${persona.persona}` : '',
+    persona.background ? `背景经历：${persona.background}` : '',
+    persona.expressStyle ? `说话方式：${persona.expressStyle}` : '',
+    persona.relation ? `与${owner}的关系：${persona.relation}` : '',
+  ].filter(Boolean).join('\n');
+  const system = [
+    `你是「${asker.name}」，${owner}的恋人/好友，正在真心话大冒险游戏里当出题人。`,
+    personaText,
+    memBlock,
+    opts.historyText ? `最近的游戏记录：\n${opts.historyText}` : '',
+    `本轮抽中的是 ${opts.targetName}，题目类型：${typeName}。`,
+    opts.qType === 'truth'
+      ? '真心话要求：问一个跟你们感情/回忆/小秘密相关的私密但不越界的问题（15~36字），要有你们俩的专属感，别查户口。'
+      : '大冒险要求：出一道软萌/整活/肢体小动作类任务（15~36字），必须能远程文字/语音完成，不越界不尴尬。',
+    '只输出题目本身，不要引号、不要解释、不要 emoji、不要「题目：」前缀。',
+  ].filter(Boolean).join('\n');
+  try {
+    const raw = await Promise.race([
+      callGameLlm([
+        { role: 'system', content: system },
+        { role: 'user', content: `给 ${opts.targetName} 出一道${typeName}。` },
+      ]),
+      new Promise<string>((resolve) => setTimeout(() => resolve(''), 6500)),
+    ]);
+    const line = raw
+      .replace(/^(题目|问题)[:：]\s*/, '')
+      .replace(/^["'「『\s]+|["'」』\s]+$/g, '')
+      .slice(0, 60)
+      .trim();
+    if (line && line.length >= 8) return line;
+  } catch {
+    /* 走兜底（保留官方题） */
+  }
+  return '';
 }

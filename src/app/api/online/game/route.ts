@@ -1,5 +1,5 @@
 /**
- * 联机游戏（v4.9.44 跳一跳 / 斗地主）：
+ * 联机游戏（v4.9.44 跳一跳/斗地主 → v4.9.65 五子棋/真心话大冒险）：
  * GET  /api/online/game → 我进行中的房间（个性化：斗地主手牌只下发本人/我代跑的 AI）
  * POST /api/online/game {action}
  *  - create {kind}              建房（host 座位 0）
@@ -7,12 +7,18 @@
  *  - addAi {roomId, member}      host 拉自己的 AI 角色（快照 + ownerUserId=我）
  *  - removeMember {roomId, memberRowId}
  *  - accept {roomId}             受邀加入（waiting 房）
- *  - start   {roomId}           host 开局：跳一跳发种子全员竞速；斗地主服务端发牌（权威态）
- *  - restart {roomId}           再来一局（ended 房；斗地主累计分保留）
+ *  - start   {roomId}           host 开局：跳一跳发种子全员竞速；斗地主服务端发牌（权威态）；
+ *                                 五子棋初始化棋盘（座位 0 执黑先行）；真心话大冒险初始化转盘态
+ *  - restart {roomId}           再来一局（ended 房）
  *  - jumpScore {roomId, score}  跳一跳本人比分上报（全员广播）
  *  - aiScore  {roomId, memberRowId, score, finished} AI 比分（归属人代报）
  *  - finishRun {roomId}          本人死亡定格；全员跑完 → 结算排名 + ended
  *  - ddzBid / ddzPass / ddzPlay {roomId, memberRowId, ...}  斗地主行动（本人或 AI 归属人）
+ *  - gmMove {roomId, memberRowId, x, y}  五子棋落子（回合+空位校验 → 连五/平局结算）
+ *  - tdSpin {roomId}             真心话大冒险转盘（服务端随机「谁+真心话/大冒险」，官方题库先落，
+ *                                 房里 AI 出题人可在前端 LLM 升级一次）
+ *  - tdQuestion {roomId, question}  出题 AI 归属人升级题目（每轮限一次）
+ *  - tdAnswer {roomId, rowId, answer, skipped}  被抽中者作答/放弃（skipped=true 服务端配惩罚）
  *  - leave   {roomId}
  *  - match   {kind}             匹配陌生人（15s 凑不满 → 自动补 AI 路人开局）
  *  - cancelMatch {kind}
@@ -26,10 +32,16 @@ import { areFriends, directConvKey, ensureProfile, fail, ok, safeParse, walletGa
 import {
   gameConvKey, gameRoomUserIds, gameRoomView, matchQueue, queueSweep, removeFromQueue,
   strangerAiMember, sweepStaleGameRooms, myActiveGameRoom, ddzHistoryFor, ddzLeaderboardFor,
-  jjHistoryFor, jjLeaderboardFor,
+  jjHistoryFor, jjLeaderboardFor, gmHistoryFor, gmLeaderboardFor, gameKindCap, gameKindMatchSize,
   type GameMemberRow, type GameRoomRow, type GameKind,
 } from '@/lib/server/game-core';
 import { applyBid, applyPass, applyPlay, finalizeBidding, initDdz, type CardId, type DdzState } from '@/lib/games/ddz';
+import { gmApplyMove, initGomoku, type GomokuState } from '@/lib/games/gomoku';
+import {
+  initTdState, pickFromBank, pickTdTarget,
+  TD_DARE_BANK, TD_PENALTIES, TD_TRUTH_BANK, type TdState,
+} from '@/lib/games/truthdare';
+import { gameKindName, isGameKindId } from '@/lib/games/game-kinds';
 
 export const dynamic = 'force-dynamic';
 
@@ -61,7 +73,12 @@ async function jjNextTurn(room: GameRoomRow, st: JjTurnState): Promise<GameRoomR
 }
 
 function roomCap(kind: string): number {
-  return kind === 'ddz' ? 3 : 4;
+  return gameKindCap(kind);
+}
+
+/** 服务端随机真心话/大冒险题目（官方题库） */
+function tdBankQuestion(qType: 'truth' | 'dare'): string {
+  return pickFromBank(qType === 'truth' ? TD_TRUTH_BANK : TD_DARE_BANK);
 }
 
 async function membersOf(roomId: string): Promise<GameMemberRow[]> {
@@ -105,7 +122,7 @@ async function directGameCard(args: {
   toUserId: string; toName: string; roomId: string; gameKind: string; note: string;
   cardType: 'invite' | 'agree';
 }): Promise<void> {
-  const gameName = args.gameKind === 'ddz' ? '斗地主' : '跳一跳';
+  const gameName = gameKindName(args.gameKind);
   const convKey = directConvKey(args.fromUserId, args.toUserId);
   const row = await db.onlineMessage.create({
     data: {
@@ -139,6 +156,8 @@ export async function GET(req: NextRequest): Promise<Response> {
   if (scope === 'leaderboard') return ok({ leaderboard: await ddzLeaderboardFor(user.id) });
   if (scope === 'jj-history') return ok({ history: await jjHistoryFor(user.id) });
   if (scope === 'jj-leaderboard') return ok({ leaderboard: await jjLeaderboardFor(user.id) });
+  if (scope === 'gomoku-history') return ok({ history: await gmHistoryFor(user.id) });
+  if (scope === 'gomoku-leaderboard') return ok({ leaderboard: await gmLeaderboardFor(user.id) });
   const room = await myActiveGameRoom(user.id);
   if (!room) return ok({ room: null });
   const members = await membersOf(room.id);
@@ -156,7 +175,7 @@ export async function POST(req: NextRequest): Promise<Response> {
   // ---------- 匹配（不需要房间） ----------
   if (action === 'match' || action === 'cancelMatch') {
     const kind = String(body.kind ?? '') as GameKind;
-    if (kind !== 'jumpjump' && kind !== 'ddz') return fail('游戏类型无效');
+    if (!isGameKindId(kind)) return fail('游戏类型无效');
     if (action === 'cancelMatch') {
       removeFromQueue(kind, user.id);
       return ok();
@@ -164,7 +183,7 @@ export async function POST(req: NextRequest): Promise<Response> {
     if (await myActiveGameRoom(user.id)) return fail('你已经在游戏房间里了，先退出再来匹配');
     const q = queueSweep(kind);
     const others = q.filter((e) => e.userId !== user.id);
-    const need = 2; // 凑 3 人房（人类不够时自动补 AI 路人）
+    const need = Math.max(1, gameKindMatchSize(kind) - 1); // 凑满真人局基准（差 1 人即成局）
     if (others.length >= need) {
       const picked = others.slice(0, need).map((e) => e.userId);
       removeFromQueue(kind, user.id);
@@ -178,7 +197,7 @@ export async function POST(req: NextRequest): Promise<Response> {
       try {
         void (async () => {
           const list = queueSweep(kind).filter((e) => e.userId !== user.id);
-          const present = [user.id, ...list.map((e) => e.userId)].slice(0, 3);
+          const present = [user.id, ...list.map((e) => e.userId)].slice(0, gameKindMatchSize(kind));
           for (const uid of present) removeFromQueue(kind, uid);
           if (present.length <= 1 && (await myActiveGameRoom(user.id))) return;
           await createMatchedRoom(kind, present);
@@ -196,7 +215,7 @@ export async function POST(req: NextRequest): Promise<Response> {
   const roomId = String(body.roomId ?? '');
   if (action === 'create') {
     const kind = String(body.kind ?? '') as GameKind;
-    if (kind !== 'jumpjump' && kind !== 'ddz') return fail('游戏类型无效');
+    if (!isGameKindId(kind)) return fail('游戏类型无效');
     if (await myActiveGameRoom(user.id)) return fail('你已经在另一个游戏房间里了');
     const room = (await db.gameRoom.create({ data: { kind, hostUserId: user.id, status: 'waiting' } })) as GameRoomRow;
     await db.gameMember.create({
@@ -235,10 +254,10 @@ export async function POST(req: NextRequest): Promise<Response> {
       fromUserId: user.id, fromName: myProfile.nickname, fromAvatar: wxDisplayAvatar(myProfile),
       toUserId: peerId, toName: peerProfile.nickname || '好友',
       roomId: room.id, gameKind: room.kind, cardType: 'invite',
-      note: `来一局${room.kind === 'ddz' ? '斗地主' : '跳一跳'}吧，房间 ${room.id.slice(-6).toUpperCase()}，点这张卡直接进房间`,
+      note: `来一局${gameKindName(room.kind)}吧，房间 ${room.id.slice(-6).toUpperCase()}，点这张卡直接进房间`,
     }).catch(() => undefined);
     if (!isUserOnline(peerId)) {
-      const gameName = room.kind === 'ddz' ? '斗地主' : '跳一跳';
+      const gameName = gameKindName(room.kind);
       void pushToUser(peerId, {
         title: `${myProfile.nickname} 邀你玩${gameName}`,
         icon: myProfile.avatar.startsWith('data:image/') ? myProfile.avatar : undefined,
@@ -344,6 +363,25 @@ export async function POST(req: NextRequest): Promise<Response> {
       const sorted = [...list].sort((a, b) => a.seat - b.seat);
       const st = initDdz(seed, sorted.map((m) => m.id), sorted.map((m) => m.name));
       patch.stateJson = JSON.stringify(st);
+    } else if (room.kind === 'gomoku') {
+      // v4.9.65 五子棋：不满 2 人静默补 AI 路人；座位 0 执黑先行
+      const usedNames = new Set(list.map((m) => m.name));
+      while (list.length < 2) {
+        const ai = strangerAiMember([user.id], usedNames);
+        await db.gameMember.create({
+          data: {
+            roomId: room.id, userId: user.id, kind: 'ai', seat: Math.max(0, ...list.map((m) => m.seat)) + 1,
+            name: String(ai.name), avatar: '', charSnapshot: String(ai.snapshot),
+            ownerUserId: user.id, localCharId: null,
+          },
+        }).catch(() => undefined);
+        list = await membersOf(room.id);
+      }
+      patch.stateJson = JSON.stringify(initGomoku());
+    } else if (room.kind === 'truthdare') {
+      // v4.9.65 真心话大冒险：≥2 人即可开（情侣双人局是主场景，不强制补位）
+      if (list.length < 2) return fail('至少要 2 个人才能开始（可以邀好友或添加 AI）');
+      patch.stateJson = JSON.stringify(initTdState());
     } else {
       // v4.9.60 跳一跳改回合制（机主令全清单）：开局初始化回合态——全员站 0 号格，
       // 座位 0 先跳；每人跳一格换下家，出局者观战，全员出局结算
@@ -356,7 +394,14 @@ export async function POST(req: NextRequest): Promise<Response> {
     }
     const fresh = (await db.gameRoom.update({ where: { id: room.id }, data: patch })) as GameRoomRow;
     const finalMembers = await membersOf(room.id);
-    await gameSysMsg(room.id, room.kind === 'ddz' ? '游戏开始：发牌 → 叫地主 → 抢地主 → 加倍 → 出牌' : '跳一跳开始：轮流跳跃，跳完一格换下家', gameRoomUserIds(finalMembers));
+    const startMsg = room.kind === 'ddz'
+      ? '游戏开始：发牌 → 叫地主 → 抢地主 → 加倍 → 出牌'
+      : room.kind === 'gomoku'
+        ? '五子棋开始：座位在前者执黑先行，任意方向连五获胜'
+        : room.kind === 'truthdare'
+          ? '真心话大冒险开始：点转盘抽人，真心话/大冒险随机定'
+          : '跳一跳开始：轮流跳跃，跳完一格换下家';
+    await gameSysMsg(room.id, startMsg, gameRoomUserIds(finalMembers));
     await broadcastRoom(fresh, finalMembers, 'started');
     return ok({ room: gameRoomView(fresh, finalMembers, user.id) });
   }
@@ -559,6 +604,129 @@ export async function POST(req: NextRequest): Promise<Response> {
     return ok();
   }
 
+  // ---------- v4.9.65 五子棋落子 ----------
+  if (action === 'gmMove') {
+    if (room.kind !== 'gomoku' || room.status !== 'playing') return fail('状态不对');
+    const memberRowId = String(body.memberRowId ?? myMember?.id ?? '');
+    const actor = memberById(memberRowId);
+    if (!actor) return fail('成员不存在');
+    const iOwn = (actor.kind === 'user' && actor.userId === user.id) || (actor.kind === 'ai' && actor.ownerUserId === user.id);
+    if (!iOwn) return fail('不是你的座位', 403);
+    const st = safeParse<GomokuState>(room.stateJson, null as unknown as GomokuState);
+    if (!st || typeof st.board !== 'string') return fail('对局状态损坏');
+    if (actor.seat !== 0 && actor.seat !== 1) return fail('座位无效');
+    const x = Math.round(Number(body.x ?? -1));
+    const y = Math.round(Number(body.y ?? -1));
+    const r = gmApplyMove(st, actor.seat as 0 | 1, x, y);
+    if (!r.ok) return fail(r.err ?? '落子无效');
+    const stateJson = JSON.stringify(st);
+    if (r.ended) {
+      // 结算：胜 +3 / 平各 +1（member.score 累计；resultJson 供战绩页）
+      const sorted = [...members].sort((a, b) => a.seat - b.seat);
+      const deltas: Record<string, number> = {};
+      for (const m of sorted) {
+        const d = st.winner === -1 ? 1 : st.winner === m.seat ? 3 : 0;
+        deltas[m.id] = d;
+        if (d > 0) await db.gameMember.update({ where: { id: m.id }, data: { score: { increment: d } } }).catch(() => undefined);
+      }
+      const winnerRow = st.winner >= 0 ? sorted.find((m) => m.seat === st.winner) : null;
+      const ended = (await db.gameRoom.update({
+        where: { id: room.id },
+        data: {
+          status: 'ended', stateJson,
+          resultJson: JSON.stringify({
+            kind: 'gomoku', winnerRowId: winnerRow?.id ?? null, winnerName: winnerRow?.name ?? '',
+            draw: st.winner === -1, deltas, moves: st.moves.length, at: Date.now(),
+          }),
+        },
+      })) as GameRoomRow;
+      const finalMembers = await membersOf(room.id);
+      await gameSysMsg(room.id, st.winner === -1 ? '棋盘满了，平局！' : `${winnerRow?.name ?? ''} 五子连线获胜！`, gameRoomUserIds(finalMembers));
+      await broadcastRoom(ended, finalMembers, 'ended');
+      return ok({ ended: true, room: gameRoomView(ended, finalMembers, user.id) });
+    }
+    const fresh = (await db.gameRoom.update({ where: { id: room.id }, data: { stateJson, updatedAt: new Date() } })) as GameRoomRow;
+    await broadcastRoom(fresh, undefined, 'state');
+    return ok({ room: gameRoomView(fresh, members, user.id) });
+  }
+
+  // ---------- v4.9.65 真心话大冒险（转盘 / 出题人升级 / 作答·放弃） ----------
+  if (action === 'tdSpin') {
+    if (room.kind !== 'truthdare' || room.status !== 'playing') return fail('状态不对');
+    if (!myMember) return fail('你不在房间里', 403);
+    const st = safeParse<TdState>(room.stateJson, null as unknown as TdState);
+    if (!st) return fail('状态损坏');
+    if (st.phase === 'asking') return fail('上一题还没答完呢');
+    const sorted = [...members].sort((a, b) => a.seat - b.seat);
+    if (sorted.length < 2) return fail('人太少，转不起来');
+    const aiMembers = sorted.filter((m) => m.kind === 'ai');
+    const asker = aiMembers.length > 0 ? aiMembers[Math.floor(Math.random() * aiMembers.length)] : null;
+    const qType: 'truth' | 'dare' = Math.random() < 0.55 ? 'truth' : 'dare';
+    const targetRowId = pickTdTarget(sorted, st.targetRowId);
+    const target = sorted.find((m) => m.id === targetRowId) ?? sorted[0];
+    st.phase = 'asking';
+    st.turnSeq += 1;
+    st.targetRowId = target.id;
+    st.qType = qType;
+    st.askerRowId = asker?.id ?? null;
+    st.question = tdBankQuestion(qType);
+    st.qUpgraded = false;
+    const fresh = (await db.gameRoom.update({ where: { id: room.id }, data: { stateJson: JSON.stringify(st), updatedAt: new Date() } })) as GameRoomRow;
+    await gameSysMsg(room.id, `轮盘转向了 ${target.name} —— ${qType === 'truth' ? '真心话' : '大冒险'}：${st.question}`, gameRoomUserIds(sorted));
+    await broadcastRoom(fresh, undefined, 'state');
+    return ok({ room: gameRoomView(fresh, sorted, user.id) });
+  }
+
+  if (action === 'tdQuestion') {
+    if (room.kind !== 'truthdare' || room.status !== 'playing') return fail('状态不对');
+    const st = safeParse<TdState>(room.stateJson, null as unknown as TdState);
+    if (!st || st.phase !== 'asking') return fail('现在不在出题环节');
+    if (st.qUpgraded) return fail('这题已经升级过了');
+    const asker = st.askerRowId ? memberById(st.askerRowId) : null;
+    if (!asker || asker.kind !== 'ai') return fail('本题没有 AI 出题人');
+    if (asker.ownerUserId !== user.id) return fail('只有出题 AI 的归属人可以升级题目', 403);
+    const question = String(body.question ?? '').trim().slice(0, 120);
+    if (question.length < 6) return fail('题目太短了');
+    st.question = question;
+    st.qUpgraded = true;
+    const fresh = (await db.gameRoom.update({ where: { id: room.id }, data: { stateJson: JSON.stringify(st), updatedAt: new Date() } })) as GameRoomRow;
+    await gameSysMsg(room.id, `${asker.name} 想了一道更走心的题：${question}`, gameRoomUserIds(members));
+    await broadcastRoom(fresh, undefined, 'state');
+    return ok({ room: gameRoomView(fresh, members, user.id) });
+  }
+
+  if (action === 'tdAnswer' || action === 'tdSkip') {
+    if (room.kind !== 'truthdare' || room.status !== 'playing') return fail('状态不对');
+    const st = safeParse<TdState>(room.stateJson, null as unknown as TdState);
+    if (!st || st.phase !== 'asking' || !st.targetRowId) return fail('现在没人被抽中');
+    const target = memberById(st.targetRowId);
+    if (!target) return fail('被抽中的成员不在了');
+    const rowId = String(body.rowId ?? target.id);
+    if (rowId !== target.id) return fail('只能替被抽中的人作答');
+    const iOwn = (target.kind === 'user' && target.userId === user.id) || (target.kind === 'ai' && target.ownerUserId === user.id);
+    if (!iOwn) return fail('不是你的答题位', 403);
+    const skipped = action === 'tdSkip' || body.skipped === true;
+    let answer = String(body.answer ?? '').trim().slice(0, 400);
+    if (skipped) {
+      if (answer) return fail('放弃了就别填答案啦');
+      answer = `放弃了这题，接受惩罚：${pickFromBank(TD_PENALTIES)}`;
+    } else if (answer.length === 0) {
+      return fail('答案不能为空');
+    }
+    st.log.push({ rowId: target.id, qType: st.qType ?? 'truth', question: st.question, askerRowId: st.askerRowId, answer, skipped, at: Date.now() });
+    if (st.log.length > 20) st.log = st.log.slice(-20);
+    st.phase = 'idle';
+    st.targetRowId = null;
+    st.qType = null;
+    st.askerRowId = null;
+    st.question = '';
+    st.qUpgraded = false;
+    const fresh = (await db.gameRoom.update({ where: { id: room.id }, data: { stateJson: JSON.stringify(st), updatedAt: new Date() } })) as GameRoomRow;
+    await gameSysMsg(room.id, skipped ? `${target.name} ${answer}` : `${target.name}：${answer}`, gameRoomUserIds(members));
+    await broadcastRoom(fresh, undefined, 'state');
+    return ok({ room: gameRoomView(fresh, members, user.id) });
+  }
+
   // ---------- 离开 ----------
   if (action === 'leave') {
     const list = await membersOf(room.id);
@@ -586,7 +754,8 @@ export async function POST(req: NextRequest): Promise<Response> {
         await broadcastRoom(fresh, undefined, 'state');
         return ok();
       }
-      // 进行中离开：跳一跳标记出局 + 回合顺延；斗地主直接判房间中断
+      // 进行中离开：跳一跳标记出局 + 回合顺延；斗地主/五子棋直接判房间中断；
+      // 真心话大冒险删掉我和我的 AI，人还够就继续转，被抽中的走了就重置回转盘
       if (room.kind === 'jumpjump') {
         const st = safeParse<JjTurnState>(room.stateJson, null as unknown as JjTurnState);
         if (st && Array.isArray(st.players)) {
@@ -617,7 +786,36 @@ export async function POST(req: NextRequest): Promise<Response> {
         await broadcastRoom(fresh, list2, 'state');
         return ok();
       }
-      // 斗地主中途走 = 桌散
+      // 真心话大冒险中途走：删掉我和我的 AI（没人代答不会卡住）；人还够 ≥2 继续转，
+      // 被抽中的恰是离开者 → 本轮作废重置回转盘；人不够 → 散场
+      if (room.kind === 'truthdare') {
+        const myAiIds = list.filter((m) => m.kind === 'ai' && m.ownerUserId === user.id).map((m) => m.id);
+        const goneIds = new Set([myMember.id, ...myAiIds]);
+        for (const id of goneIds) await db.gameMember.delete({ where: { id } }).catch(() => undefined);
+        const rest = await membersOf(room.id);
+        if (rest.length < 2) {
+          const ended = (await db.gameRoom.update({ where: { id: room.id }, data: { status: 'ended', resultJson: JSON.stringify({ interrupted: true }) } })) as GameRoomRow;
+          await gameSysMsg(room.id, '人太少，房间散了', gameRoomUserIds(rest));
+          await broadcastRoom(ended, rest, 'ended');
+          return ok({ ended: true });
+        }
+        const st = safeParse<TdState>(room.stateJson, null as unknown as TdState);
+        if (st && st.phase === 'asking' && st.targetRowId && goneIds.has(st.targetRowId)) {
+          st.log.push({ rowId: myMember.id, qType: st.qType ?? 'truth', question: st.question, askerRowId: st.askerRowId, answer: '（离开了本局）', skipped: true, at: Date.now() });
+          st.phase = 'idle';
+          st.targetRowId = null;
+          st.qType = null;
+          st.askerRowId = null;
+          st.question = '';
+          st.qUpgraded = false;
+        } else if (st && st.phase === 'asking' && st.askerRowId && goneIds.has(st.askerRowId)) {
+          st.askerRowId = null; // 出题人走了，官方题继续
+        }
+        const fresh = (await db.gameRoom.update({ where: { id: room.id }, data: { stateJson: JSON.stringify(st ?? {}) , updatedAt: new Date() } })) as GameRoomRow;
+        await broadcastRoom(fresh, rest, 'state');
+        return ok();
+      }
+      // 斗地主/五子棋中途走 = 桌散（双人棋局少一人无法继续）
       const ended = (await db.gameRoom.update({ where: { id: room.id }, data: { status: 'ended', resultJson: JSON.stringify({ interrupted: true }) } })) as GameRoomRow;
       await gameSysMsg(room.id, `${myProfile.nickname} 离开，对局中断`, gameRoomUserIds(list));
       await broadcastRoom(ended, list, 'ended');
@@ -633,9 +831,9 @@ export async function POST(req: NextRequest): Promise<Response> {
   return fail('未知操作');
 }
 
-/** 匹配成局：真人入座 → 缺口补 AI 路人 → 直接开局 */
+/** 匹配成局：真人入座 → 缺口补 AI 路人 → 直接开局（v4.9.65 四款游戏按注册表人数成局） */
 async function createMatchedRoom(kind: GameKind, userIds: string[]): Promise<Response> {
-  const present = [...new Set(userIds)].slice(0, 3);
+  const present = [...new Set(userIds)].slice(0, gameKindMatchSize(kind));
   if (present.length === 0) return fail('匹配失败');
   const hostProfile = await ensureProfile(present[0], null);
   const room = (await db.gameRoom.create({ data: { kind, hostUserId: present[0], status: 'waiting', isMatch: true } })) as GameRoomRow;
@@ -647,9 +845,10 @@ async function createMatchedRoom(kind: GameKind, userIds: string[]): Promise<Res
       data: { roomId: room.id, userId: uid, kind: 'user', seat: seat++, name: p.nickname, avatar: wxDisplayAvatar(p) },
     });
   }
-  // 缺口补 AI 路人（归属人轮转给在场真人）
+  // 缺口补 AI 路人（归属人轮转给在场真人；人数按游戏注册表 matchSize）
+  const target = gameKindMatchSize(kind);
   let members = (await db.gameMember.findMany({ where: { roomId: room.id } })) as GameMemberRow[];
-  while (members.length < 3) {
+  while (members.length < target) {
     const ai = strangerAiMember(present, usedNames);
     await db.gameMember.create({
       data: {
@@ -667,6 +866,10 @@ async function createMatchedRoom(kind: GameKind, userIds: string[]): Promise<Res
     const sorted = [...members].sort((a, b) => a.seat - b.seat);
     const st = initDdz(seed, sorted.map((m) => m.id), sorted.map((m) => m.name));
     patch.stateJson = JSON.stringify(st);
+  } else if (kind === 'gomoku') {
+    patch.stateJson = JSON.stringify(initGomoku());
+  } else if (kind === 'truthdare') {
+    patch.stateJson = JSON.stringify(initTdState());
   } else {
     // v4.9.60 跳一跳匹配成局也用回合制：座位 0 先跳
     const sorted = [...members].sort((a, b) => a.seat - b.seat);
@@ -677,7 +880,14 @@ async function createMatchedRoom(kind: GameKind, userIds: string[]): Promise<Res
   }
   const fresh = (await db.gameRoom.update({ where: { id: room.id }, data: patch })) as GameRoomRow;
   const finalMembers = (await db.gameMember.findMany({ where: { roomId: room.id } })) as GameMemberRow[];
-  await gameSysMsg(room.id, kind === 'ddz' ? '匹配成功！先叫地主' : '匹配成功！轮流跳跃，跳完一格换下家', gameRoomUserIds(finalMembers));
+  const matchMsg = kind === 'ddz'
+    ? '匹配成功！先叫地主'
+    : kind === 'gomoku'
+      ? '匹配成功！座位在前者执黑先行，连五获胜'
+      : kind === 'truthdare'
+        ? '匹配成功！点转盘开始真心话大冒险'
+        : '匹配成功！轮流跳跃，跳完一格换下家';
+  await gameSysMsg(room.id, matchMsg, gameRoomUserIds(finalMembers));
   await broadcastRoom(fresh, finalMembers, 'matched');
   return ok({ room: gameRoomView(fresh, finalMembers, hostProfile.userId) });
 }
