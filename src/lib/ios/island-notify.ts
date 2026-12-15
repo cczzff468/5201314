@@ -1013,6 +1013,9 @@ export function notifyPreviewText(m: NotifyMsgInfo): string | null {
       return null;
     case 'image':
       return '[图片]';
+    case 'codecard':
+      // v4.9.72 代码礼物卡：通知预览只透出「有礼物」（标题不泄惊喜，点进去看卡片）
+      return '[代码礼物] TA给你写了个小作品，点开看看';
     case 'voice':
       // 语音消息预览只显示[语音]（iOS 原生行为）：不透出转写原文，与各端会话列表预览口径一致
       return '[语音]';
