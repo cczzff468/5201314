@@ -43,6 +43,7 @@ import {
   genMoves, isRedSuit, type CardId, type DdzState, type MoveShape,
 } from '@/lib/games/ddz';
 import { gameAiChatReply, gameDdzPlay, gameDdzStyle, gameMemoryWrite, pickTableTalk, type GameChatMsg, type DdzPlayStyle } from '@/lib/games/game-ai';
+import { recordGameResult, gameSoundAllOn } from '@/lib/games/records';
 import { useMyGlobalIdentity } from '@/lib/games/identity';
 import { appendLocalGameCard } from '@/lib/games/game-invite';
 // v4.9.63 机主令「真实采样音效 + 轻快背景音乐（带开关）」：共享游戏音频引擎
@@ -139,9 +140,11 @@ const DDZ_KEYFRAMES = `
 `;
 
 // ---------------- v4.9.57 设置页开关（首页底栏 › 设置）：音效 / 桌面装饰 ----------------
-/** 音效开关（localStorage 'ddz-sound'，默认开）；模块级缓存避免每声一次读盘 */
+/** 音效开关（localStorage 'ddz-sound'，默认开）；模块级缓存避免每声一次读盘。
+ *  v4.9.76 再叠全局游戏音效总开关（game-sound-all）：设置里关了全游戏音效全静 */
 let ddzSoundCache: boolean | null = null;
 function ddzSoundEnabled(): boolean {
+  if (!gameSoundAllOn()) return false;
   if (ddzSoundCache == null) {
     try { ddzSoundCache = window.localStorage.getItem('ddz-sound') !== '0'; } catch { ddzSoundCache = true; }
   }
@@ -2457,8 +2460,10 @@ function OnlineGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m
         // 上家的首发枚举里找（旧版死代码）改为从压得过的解里找，找不着就过
         let move = decideMoveState(fake, seatIdx);
         if (move && (move.type === 'bomb' || move.type === 'rocket' || move.type === 'four2' || move.type === 'four2pair')) {
+          // v4.9.75 tsc 收口：move 是 let 且被闭包捕获，TS 窄化不进 filter 回调——先取常量再进闭包
+          const softenLen = move.cards.length;
           const softer = genMoves(hand, lastShape)
-            .filter((mv) => mv.type !== 'bomb' && mv.type !== 'rocket' && mv.cards.length === move.cards.length);
+            .filter((mv) => mv.type !== 'bomb' && mv.type !== 'rocket' && mv.cards.length === softenLen);
           move = softer[0] ?? null;
         }
         // 放水链终点：软化候选（本身就来自合法枚举）再过一道硬校验；软化失败/被拦
@@ -2935,6 +2940,20 @@ function OnlineGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m
       const summary = `和${members.filter((x) => x.id !== m.id).map((x) => x.name).join('、')}打了一局斗地主，${ddz.result.landlordWon ? '地主赢了' : '农民赢了'}，${isWinner ? '我是赢家' : '我输了'}，本局${ddz.multiplier}倍，${myName}是${members[ddz.result.winner]?.id === myMember?.id ? '赢家' : '输家'}。`;
       gameMemoryWrite({ id: m.id, name: m.name, localCharId: m.localCharId, snapshot: m.snapshot }, { gameName: '斗地主', summary, roomId: room.id });
       setTableTalk((t) => [...t.slice(-3), { id: `${m.id}-end`, memberRowId: m.id, text: pickTableTalk(isWinner ? 'win' : 'lose'), at: Date.now() }]);
+    }
+    // v4.9.76 战绩中心喂点：斗地主一局一档（我的身份/胜负/得分变化/同局玩家）
+    if (myMember) {
+      const myIdx = members.indexOf(myMember);
+      const myDelta = myIdx >= 0 ? ddz.result.scores[myIdx] ?? 0 : 0;
+      recordGameResult({
+        kind: 'ddz',
+        rank: myDelta > 0 ? 1 : 2,
+        total: members.length,
+        delta: myDelta,
+        outcome: myDelta > 0 ? 'win' : 'loss',
+        note: `我是${landlord?.id === myMember.id ? '地主' : '农民'}`,
+        players: members.filter((x) => x.id !== myMember.id).map((x) => ({ name: resolveMember(x).name, avatar: resolveMember(x).avatar })),
+      });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase, ddz?.result]);

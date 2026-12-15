@@ -41,6 +41,7 @@ import { useUI } from '@/lib/ios/store';
 import { appendLocalGameCard } from '@/lib/games/game-invite';
 import { UC_DESC_TOTAL_SECONDS, UC_PHASE_SECONDS, ucContainsWord, parseUcWordPool } from '@/lib/games/undercover';
 import { gameAiChatReply, gameMemoryWrite, gameUcDescribe, gameUcVote, stripLeadingName, type GameChatMsg } from '@/lib/games/game-ai';
+import { recordGameResult, gameSoundAllOn } from '@/lib/games/records';
 import { useMyGlobalIdentity } from '@/lib/games/identity';
 import { hapticSpin, hapticStone, hapticWin } from '@/lib/games/game-audio';
 
@@ -63,7 +64,8 @@ const SEG_OFF = 'rounded-xl text-[#6b7b88]';
 let ac: AudioContext | null = null;
 let sndOn = (): boolean => true;
 function ensureUcAudio(): void {
-  try { sndOn = () => window.localStorage.getItem('uc-sound') !== '0'; } catch { /* 忽略 */ }
+  // v4.9.76 叠全局游戏音效总开关（game-sound-all）：设置里关了全游戏音效全静
+  try { sndOn = () => window.localStorage.getItem('uc-sound') !== '0' && gameSoundAllOn(); } catch { /* 忽略 */ }
   if (ac) return;
   try { ac = new (window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext)(); } catch { /* 忽略 */ }
 }
@@ -434,14 +436,18 @@ function RoomLobby({ room, onToast, onLeave, markExited, onRules }: {
     }
   }, [setup?.civilians, setup?.undercover, setup?.blanks, room.uc?.setupWordPool]);
 
+  // v4.9.76 实测发现根修：连续点步进（平民−/白板+连着点）时 pushCfg 的 busy 门禁会把第二次
+  //  点击吞掉——服务端只收到第一个值（界面显示白板1但开局 blanks=0）。改「最新请求获胜」：
+  //  去掉 busy 门禁，每次点击都发最新配置，加 seq 序号丢弃过期响应（旧响应晚到不再回写覆盖）
+  const cfgSeqRef = useRef(0);
   const pushCfg = async (next: { civilians: number; undercover: number; blanks: number; custom: boolean; wordPool: string }): Promise<void> => {
-    if (busy) return;
-    setBusy(true);
+    const seq = ++cfgSeqRef.current;
     try {
       const r = await onlineApi.gameUcConfig(room.id, next);
+      if (seq !== cfgSeqRef.current) return; // 过期响应：丢弃（后面还有更新的）
       const fresh = (r as { room?: GameRoomView }).room;
       if (fresh && fresh.id === room.id) useOnline.getState().setGameRoom(fresh);
-    } catch (e) { onToast((e as Error).message); } finally { setBusy(false); }
+    } catch (e) { onToast((e as Error).message); }
   };
 
   const chg = (patch: Partial<{ civilians: number; undercover: number; blanks: number; custom: boolean; wordPool: string }>) => {
@@ -728,6 +734,38 @@ function RoomGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m: 
     if (phase !== 'vote') setVoteSheet(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase, uc?.turnSeq, myMember?.id]);
+
+  // v4.9.76 终局「真相大白」弹窗：一进 over 自动弹出（卧底是谁/词对/我的身份），
+  //  关掉还能从终局卡「真相大白」按钮重开；同一局只弹一次（phaseAt 键，再来一局换新）
+  const [truthSheet, setTruthSheet] = useState(false);
+  const truthShownRef = useRef('');
+  useEffect(() => {
+    if (!over || !uc?.allRoles || room.status !== 'ended') return;
+    const key = `${room.id}:${uc?.phaseAt ?? 0}`;
+    if (truthShownRef.current === key) return;
+    truthShownRef.current = key;
+    setTruthSheet(true);
+    // v4.9.76 战绩中心喂点：卧底一局一档（我的身份/阵营胜负/得分变化/同局玩家）
+    if (myMember) {
+      const role = uc.allRoles[myMember.id];
+      const myDelta = deltas[myMember.id] ?? 0;
+      if (role) {
+        const sideWon = role === 'blank'
+          ? myDelta > 0
+          : role === 'undercover' ? uc.winner === 'undercover' : uc.winner === 'civilians';
+        recordGameResult({
+          kind: 'undercover',
+          rank: sideWon ? 1 : 2,
+          total: members.length,
+          delta: myDelta,
+          outcome: sideWon ? 'win' : 'loss',
+          note: `我是${role === 'undercover' ? `卧底（${uc.pairWords?.b ?? ''}）` : role === 'blank' ? '白板' : `平民（${uc.pairWords?.a ?? ''}）`}`,
+          players: members.filter((m) => !m.isMe).map((m) => ({ name: resolveMember(m).name, avatar: resolveMember(m).avatar })),
+        });
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [over, room.status, uc?.turnSeq]);
 
   // v4.9.71 计时口径：describe 看整段 150s 总预算（descAt），其余阶段看 phaseAt；
   //  老房态 descAt=0 兼容回落 phaseAt
@@ -1306,6 +1344,10 @@ function RoomGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m: 
                 平民词「{uc.pairWords.a}」· 卧底词「{uc.pairWords.b}」
               </div>
             )}
+            {/* v4.9.76 关掉真相大白弹窗后可从这里重开 */}
+            <button type="button" onClick={() => setTruthSheet(true)} className={`flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-bold ${CARTOON_SOFT}`}>
+              <VenetianMask className="h-3.5 w-3.5" />真相大白
+            </button>
             <div className="flex w-full flex-col gap-1">
               {members.map((m) => {
                 const r = resolveMember(m);
@@ -1388,6 +1430,96 @@ function RoomGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m: 
             <p className={`mt-3 text-center text-[10.5px] font-semibold ${INK_SOFT}`}>
               {leftSec}s 后没投算弃票 · 你投谁全员都能看见
             </p>
+          </div>
+        </div>
+      )}
+
+      {/* v4.9.76 终局「真相大白」弹窗：一进 over 自动弹（关掉从终局卡「真相大白」按钮重开）——
+          胜负大字 + 卧底是谁（头像+TA的词）+ 白板揭示 + 我的身份与得分 + 再来一局/退出 */}
+      {truthSheet && over && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#1a1d20]/50 px-5 backdrop-blur-[2px]" onClick={() => setTruthSheet(false)}>
+          <div
+            className="w-full max-w-[330px] rounded-3xl border-2 border-[#1d2b38] bg-white p-4 shadow-[0_4px_0_rgba(29,43,56,0.85)] dark:bg-[#1a1d20]"
+            onClick={(e) => e.stopPropagation()}
+            style={{ animation: 'ucPopIn .18s ease-out both' }}
+          >
+            <div className="mb-1.5 flex items-center justify-between">
+              <span className="flex items-center gap-1.5 text-[15px] font-black">
+                <VenetianMask className="h-4 w-4 text-[#c23c3c]" />
+                <span className={INK}>真相大白</span>
+              </span>
+              <button type="button" aria-label="关闭真相大白弹窗" onClick={() => setTruthSheet(false)} className="rounded-full bg-black/5 p-1.5 dark:bg-white/10"><X className="h-4 w-4 text-[#5b6b78]" /></button>
+            </div>
+            {/* 胜负大字 */}
+            <div className={`flex w-full items-center justify-center gap-2 rounded-full py-2 text-[15px] font-black shadow-[0_3px_0_rgba(29,43,56,0.9)] ${uc?.winner === 'undercover' ? 'border-2 border-[#1d2b38] bg-gradient-to-b from-[#ff8f8f] to-[#ff5d5d] text-white' : INK_BTN}`}>
+              <Crown className="h-4.5 w-4.5" />
+              {uc?.winner === 'undercover' ? '卧底逃出生天！' : '卧底被揪出来啦！'}
+            </div>
+            {/* 卧底是谁（可能多个） */}
+            <p className={`mt-3 text-[10.5px] font-bold ${INK_SOFT}`}>本局卧底</p>
+            <div className="mt-1.5 flex flex-wrap justify-center gap-2.5">
+              {members.filter((m) => uc?.allRoles?.[m.id] === 'undercover').map((m) => {
+                const r = resolveMember(m);
+                return (
+                  <div key={m.id} className="flex w-[86px] flex-col items-center gap-1">
+                    <span className="relative">
+                      <AvatarImg src={r.avatar} name={r.name} size={54} shape="circle" noText={r.noText} />
+                      <span className="absolute -bottom-0.5 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-[#e5484d] px-1.5 py-[1px] text-[8.5px] font-black text-white ring-2 ring-white">卧底</span>
+                    </span>
+                    <span className={`w-full truncate text-center text-[11px] font-bold ${INK}`}>{r.name}</span>
+                    <span className="text-[9.5px] font-bold text-[#c23c3c]">{uc?.pairWords?.b ? `「${uc.pairWords.b}」` : ''}</span>
+                  </div>
+                );
+              })}
+            </div>
+            {/* 白板揭示（有白板才有） */}
+            {members.some((m) => uc?.allRoles?.[m.id] === 'blank') && (
+              <>
+                <p className={`mt-2.5 text-[10.5px] font-bold ${INK_SOFT}`}>白板（没拿到词全靠装）</p>
+                <div className="mt-1.5 flex flex-wrap justify-center gap-2.5">
+                  {members.filter((m) => uc?.allRoles?.[m.id] === 'blank').map((m) => {
+                    const r = resolveMember(m);
+                    const survived = !isOut(m.id);
+                    return (
+                      <div key={m.id} className="flex w-[86px] flex-col items-center gap-1">
+                        <span className="relative">
+                          <AvatarImg src={r.avatar} name={r.name} size={44} shape="circle" noText={r.noText} />
+                          <span className={`absolute -bottom-0.5 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full px-1.5 py-[1px] text-[8.5px] font-black ring-2 ring-white ${survived ? 'bg-[#3a4a56] text-white' : 'bg-[#8a9097] text-white'}`}>{survived ? '装到终局' : '出局'}</span>
+                        </span>
+                        <span className={`w-full truncate text-center text-[11px] font-bold ${INK}`}>{r.name}</span>
+                        {survived && <span className="text-[9.5px] font-black text-[#0d9488]">+6</span>}
+                      </div>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+            {/* 词对 + 我的身份 */}
+            {uc?.pairWords && (
+              <div className={`mt-3 flex items-center justify-center gap-2 rounded-full px-3 py-1.5 text-[11.5px] font-bold ${GLASS_SOFT} ${INK}`}>
+                平民词「{uc.pairWords.a}」· 卧底词「{uc.pairWords.b}」
+              </div>
+            )}
+            {myMember && uc?.allRoles?.[myMember.id] && (
+              <div className={`mt-2 flex items-center justify-center gap-1.5 text-[12px] font-bold ${INK_SOFT}`}>
+                我是
+                <span className={`rounded-full px-1.5 py-[1px] text-[9.5px] font-black ${uc.allRoles[myMember.id] === 'undercover' ? 'bg-[#e5484d]/12 text-[#c23c3c]' : uc.allRoles[myMember.id] === 'blank' ? 'bg-[#3a4a56]/10 text-[#4b5b66] dark:text-[#a8b2ba]' : 'bg-[#ffd23f]/50 text-[#22303c]'}`}>
+                  {uc.allRoles[myMember.id] === 'undercover' ? '卧底' : uc.allRoles[myMember.id] === 'blank' ? '白板' : '平民'}
+                </span>
+                <span className={`font-black tabular-nums ${deltas[myMember.id] ? 'text-[#0d9488]' : ''}`}>
+                  {deltas[myMember.id] ? `本局 +${deltas[myMember.id]}` : '本局 +0'}
+                </span>
+              </div>
+            )}
+            {/* 按钮行 */}
+            <div className="mt-3.5 flex w-full gap-2">
+              <button type="button" onClick={restart} disabled={busy || members.length < 3} className={`flex flex-1 items-center justify-center gap-1.5 rounded-full py-2.5 text-[13.5px] font-bold disabled:opacity-50 ${INK_BTN}`}>
+                {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <RotateCcw className="h-4 w-4" />} 再来一局
+              </button>
+              <button type="button" onClick={() => { setTruthSheet(false); }} className={`flex items-center justify-center gap-1.5 rounded-full px-4 py-2.5 text-[13.5px] font-bold ${CARTOON_SOFT}`}>
+                看详情
+              </button>
+            </div>
           </div>
         </div>
       )}

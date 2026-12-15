@@ -38,6 +38,7 @@ import {
   Brush,
   VenetianMask,
   Star,
+  Trophy,
   } from 'lucide-react';
 import type { AppId, IconStyle } from '@/lib/ios/store';
 import { selectResolvedTheme, useSettings, useSystemDark } from '@/lib/ios/store';
@@ -133,6 +134,8 @@ const DrawGuessApp = dynamic(() => import('./draw-guess'), { ssr: false, loading
 // v4.9.70 新游戏「谁是卧底」+ 情侣功能「愿望清单」
 const UndercoverApp = dynamic(() => import('./undercover'), { ssr: false, loading: () => <AppSplash appId="undercover" /> });
 const WishListApp = dynamic(() => import('./wish-list'), { ssr: false, loading: () => <AppSplash appId="wishlist" /> });
+// v4.9.76 游戏战绩中心：五款联机游戏对局自动记档
+const GameRecordApp = dynamic(() => import('./game-record'), { ssr: false, loading: () => <AppSplash appId="gamerecord" /> });
 // v132 联机：真实用户社交（好友/建群拉 AI/联机红包/一起听）
 
 export interface AppMeta {
@@ -629,6 +632,15 @@ const APP_DEFS: AppDef[] = [
     // v4.9.70 灰白渐变桌面从物理屏顶铺起；顶栏自带 pt-[54px] 避让
     fullBleedTop: true,
   },
+  {
+    id: 'gamerecord',
+    name: '战绩',
+    image: '/icons/gamerecord.png',
+    glyph: <Trophy className={GLYPH_CLASS} strokeWidth={GLYPH_STROKE} />,
+    component: GameRecordApp,
+    // v4.9.76 灰白渐变桌面从物理屏顶铺起；顶栏自带 pt-[54px] 避让
+    fullBleedTop: true,
+  },
 ];
 
 /** appId → 真实图标原图路径（有 image 字段的 App），供卡片底色场景（AppIconTile）复用 */
@@ -795,6 +807,7 @@ const APP_IMPORTERS: Record<AppId, () => Promise<unknown>> = {
   drawguess: () => import('./draw-guess'),
   undercover: () => import('./undercover'),
   wishlist: () => import('./wish-list'),
+  gamerecord: () => import('./game-record'),
 };
 
 /** 预载指定 App 的 chunk（幂等、失败静默）：图标按下/悬停时调用 */
