@@ -34,6 +34,7 @@ import { platformAvatar, platformName, type GameRoomView, type GameMemberView } 
 import { onlineDisplayName } from '@/lib/online/remarks';
 import { useUI } from '@/lib/ios/store';
 import { GM_SIZE, gmCheckWin, initGomoku, decideGomokuMove } from '@/lib/games/gomoku';
+import { useMyGlobalIdentity } from '@/lib/games/identity';
 import { GM_LEVEL_NAMES, type GmLevel } from '@/lib/games/gomoku-levels';
 import { appendLocalGameCard } from '@/lib/games/game-invite';
 // v4.9.65 共享游戏音频引擎：沉静木韵 BGM（'gm'）+ 落子/胜利/惜败触感
@@ -303,6 +304,7 @@ export default function GomokuApp() {
   const [busy, setBusy] = useState(false);
   const [toastMsg, setToastMsg] = useState('');
   const [matchState, setMatchState] = useState<{ open: boolean; players: number; at: number } | null>(null);
+  const myIdentity = useMyGlobalIdentity();
   // v4.9.65 机主令（对齐跳一跳）：首页悬浮胶囊底栏入口面板
   const [panel, setPanel] = useState<'none' | 'stats' | 'rank' | 'settings'>('none');
   // v4.9.60 同款防回声标：退出已结束房间后，服务端 ended 房的 SSE 回声会把 gameRoom 塞回来，
@@ -423,8 +425,8 @@ export default function GomokuApp() {
           gameName="五子棋"
           players={matchState.players}
           startedAt={matchState.at}
-          myAvatar={me ? platformAvatar(me, 'wx') || me.avatar || undefined : undefined}
-          myName={me ? platformName(me, 'wx') || me.nickname || undefined : undefined}
+          myAvatar={myIdentity.avatar || undefined}
+          myName={myIdentity.name}
           onCancel={() => void cancelMatch()}
         />
       )}

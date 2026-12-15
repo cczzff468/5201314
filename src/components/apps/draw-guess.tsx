@@ -43,6 +43,7 @@ import {
   gameMemoryWrite, pickTableTalk, type GameChatMsg,
 } from '@/lib/games/game-ai';
 import { bindBgm, dgBgmFlag, hapticSpin, hapticStone, hapticWin } from '@/lib/games/game-audio';
+import { useMyGlobalIdentity } from '@/lib/games/identity';
 import { generateFreePhoto, imgGenConfigReady } from '@/lib/imggen';
 import { describeImagesAuto } from '@/lib/vision-client';
 
@@ -121,12 +122,14 @@ function useRosterChars(): ContactRecord[] {
 }
 
 /** v4.9.67 机主令「头像名字跟随全局（含联机好友）」：全走全局档案，查不到回落座位快照 */
+/** 头像名字跟随全局档案（v4.9.74 机主令「我的头像名字跟随全局，只要一换头像就换头像」：
+ *  我=联机wx槽位>设置资料>情侣空间>账号（useMyGlobalIdentity 统一链）；其余照旧） */
 function useResolveMember(): (m: GameMemberView) => { name: string; avatar?: string; noText?: boolean } {
-  const meProfile = useOnline((s) => s.me);
+  const meId = useMyGlobalIdentity();
   const friends = useOnline((s) => s.friends);
   const chars = useRosterChars();
   return useCallback((m: GameMemberView) => {
-    if (m.isMe) return { name: platformName(meProfile, 'wx') || meProfile?.nickname || m.name || '我', avatar: (meProfile ? platformAvatar(meProfile, 'wx') || m.avatar : m.avatar) || undefined };
+    if (m.isMe) return { name: meId.name || m.name || '我', avatar: meId.avatar || m.avatar || undefined };
     if (m.kind === 'ai') {
       const c = m.localCharId ? chars.find((x) => x.id === m.localCharId) : undefined;
       return { name: c ? displayNameOf(c) : m.name, avatar: (c?.avatar ?? '') || m.avatar || undefined, noText: !c && !m.avatar };
@@ -134,7 +137,7 @@ function useResolveMember(): (m: GameMemberView) => { name: string; avatar?: str
     const f = m.userId ? friends.find((x) => x.userId === m.userId) : undefined;
     if (f) return { name: onlineDisplayName(f, 'wx'), avatar: platformAvatar(f, 'wx') || m.avatar || undefined };
     return { name: m.name, avatar: m.avatar || undefined };
-  }, [chars, friends, meProfile]);
+  }, [chars, friends, meId]);
 }
 
 // ---------------- App 壳 ----------------
@@ -150,7 +153,7 @@ export default function DrawGuessApp() {
   const [exitRoomId, setExitRoomId] = useState<string | null>(null);
   const gameRoom = useOnline((s) => s.gameRoom);
   const gameInvite = useOnline((s) => s.gameInvite);
-  const me = useOnline((s) => s.me);
+  const myIdentity = useMyGlobalIdentity();
 
   const showToast = useCallback((m: string) => { setToast(m); window.setTimeout(() => setToast(''), 2000); }, []);
 
@@ -245,8 +248,8 @@ export default function DrawGuessApp() {
           gameName="你画我猜"
           players={matchState.players}
           startedAt={matchState.at}
-          myAvatar={me ? platformAvatar(me, 'wx') || me.avatar || undefined : undefined}
-          myName={me ? platformName(me, 'wx') || me.nickname || undefined : undefined}
+          myAvatar={myIdentity.avatar || undefined}
+          myName={myIdentity.name}
           onCancel={() => void cancelMatch()}
         />
       )}
@@ -733,41 +736,67 @@ function RoomGame({ room, onToast, onExit, onOpenWords }: { room: GameRoomView; 
  *  ① 画者画中 = 提示词通道；
  *  ② 非画者画中 = 先当抢答猜（谁先猜中谁赢 +3），猜中即赢、猜错/接近落聊天流照样能聊；
  *  ③ 其余阶段/人群 = 普通房间聊天。 */
+  /** v4.9.74 机主令「发出去以后过了几秒才显示」乐观回显：发送前先本地顶一条 opt-
+   *  消息立即上屏；服务端真实消息回来时 store.mergeMessages 按同发送人+同内容把
+   *  opt- 顶掉（绝不双条）；发送失败/被拒 → dropMsg 撤回（猜中也是服务端播报，
+   *  猜词文本不落聊天——同样撤回）。
+   *  senderId 两条口径（实测踩坑）：提示词走 dgHint（senderId=座位行 id），
+   *  聊天/猜词走 /api/online/messages（senderId=账号 userId）——分开顶 */
+  const pushOptimistic = (content: string, senderId: string): string => {
+    const convKey = `k:${room.id}`;
+    const id = `opt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    useOnline.getState().appendMsg({
+      id, convType: 'game', convKey, senderId, senderKind: 'user',
+      senderName: myMember ? resolveMember(myMember).name : '我', senderAvatar: '', kind: 'text',
+      content, payload: {}, recalled: false, createdAt: new Date().toISOString(),
+    } as OnlineMsg);
+    return id;
+  };
+  const dropOptimistic = (id: string | null): void => {
+    if (!id) return;
+    useOnline.getState().dropMsg(`k:${room.id}`, id);
+  };
+
   const submitGuessOrChat = (): void => {
     const text = chatInput.trim();
     if (!text || busy) return;
     setChatInput('');
     if (hintMode) {
+      const optId = pushOptimistic(text, myMember?.id ?? myUserId);
       void onlineApi.gameDgHint(room.id, text)
         .then((r) => { const msg = (r as { message?: OnlineMsg }).message; if (msg) useOnline.getState().appendMsg(msg); })
-        .catch((e: Error) => onToast(e.message));
+        .catch((e: Error) => { dropOptimistic(optId); onToast(e.message); });
       return;
     }
     if (phase === 'drawing' && !iAmDrawer && !iPassed && myMember && canGuess) {
+      // 抢答：先乐观上屏（猜中会被撤回——服务端播报亮词，猜词文本不落聊天）
+      const optId = pushOptimistic(text, myUserId);
       setBusy(true);
       void onlineApi.gameDgGuess(room.id, myMember.id, text)
         .then((r) => {
           setBusy(false);
           const res = r as { close?: boolean; wrong?: boolean; exact?: boolean; error?: string };
-          if (res.exact) { SND_RIGHT(); hapticWin(); return; } // 猜中：服务端广播亮词+聊天播报，不重复落聊天
+          if (res.exact) { SND_RIGHT(); hapticWin(); dropOptimistic(optId); return; } // 猜中：服务端广播亮词+聊天播报，不重复落聊天
           if (res.close) { SND_WRONG(); onToast('就差一点点！接着猜'); }
-          // 猜错/接近/撞上限：照常落聊天流（机主令「也可以聊天」——猜词即聊天）
+          // 猜错/接近/撞上限：照常落聊天流（机主令「也可以聊天」——猜词即聊天；
+          //  真实消息回来时 mergeMessages 会把 opt- 顶掉）
           void onlineApi.gameChatSend(room.id, 'text', text)
             .then((rr) => { useOnline.getState().appendMsg(rr.message); })
-            .catch(() => undefined);
+            .catch(() => { dropOptimistic(optId); });
         })
         .catch((e: Error) => {
           setBusy(false);
           onToast(e.message);
           void onlineApi.gameChatSend(room.id, 'text', text)
             .then((rr) => { useOnline.getState().appendMsg(rr.message); })
-            .catch(() => undefined);
+            .catch(() => { dropOptimistic(optId); });
         });
       return;
     }
+    const optId = pushOptimistic(text, myUserId);
     void onlineApi.gameChatSend(room.id, 'text', text)
       .then((r) => { useOnline.getState().appendMsg(r.message); })
-      .catch((e: Error) => onToast(e.message));
+      .catch((e: Error) => { dropOptimistic(optId); onToast(e.message); });
   };
 
   /** 「过」：本人本轮弃猜（服务端记 passes；非画者全员过 → 提前亮词） */
@@ -978,29 +1007,36 @@ function RoomGame({ room, onToast, onExit, onOpenWords }: { room: GameRoomView; 
     if (z.dg?.phase !== 'drawing' || !drawerRow || drawerRow.kind !== 'ai' || !drawerRow.mine || !word) return;
     const owner = await ownerRealName().catch(() => '');
     const sp = { id: drawerRow.id, name: drawerRow.name, localCharId: drawerRow.localCharId, snapshot: drawerRow.snapshot };
+    const rowId = drawerRow.id;
+    const phaseOk = (): boolean => {
+      const zz = useOnline.getState().gameRoom;
+      return !!zz && zz.id === room.id && zz.dg?.phase === 'drawing' && zz.dg?.drawerRowId === rowId;
+    };
+    // ① v4.9.74 机主令「AI 画的跟词语不搭，都猜不到」根修第一层——生图主层：
+    //    生图模型画的物体一眼能认出，配了图床就立刻并行发起（不抢笔迹层的时间），
+    //    落地即作画板底图（drawerImg），笔迹叠在上面加人味；只第一次尝试发起，重试不重画
+    const imgCfg = useSettings.getState().imgGenConfig;
+    const imgReady = imgGenConfigReady(imgCfg);
+    if (attempt === 1 && imgReady) {
+      void (async () => {
+        try {
+          const raw = await Promise.race([
+            generateFreePhoto(imgCfg, `超简单的儿童蜡笔简笔画：${word}。纯白色背景，粗黑线条勾出单一主体，主体居中占画面约七成、形状具体、标志性特征明显、一眼就能认出，不要出现任何文字字母数字，不要抽象`),
+            new Promise<null>((r) => window.setTimeout(() => r(null), 38_000)),
+          ]);
+          if (raw && phaseOk()) {
+            const small = await downsizeImage(raw, 512, 0.72);
+            await onlineApi.gameDgImage(room.id, small);
+          }
+        } catch { /* 生图失败：笔迹层照画，别让画板空着 */ }
+      })();
+    }
+    // ② 笔迹层：LLM 出简笔折线逐笔上屏（v4.9.74 提示词大改：先拆解轮廓+标志特征再落笔）
     let okAny = false;
     try {
-      // ① 真笔画：LLM 出简笔折线，逐笔上交（每笔 0.4~0.7s，全场看着画）
       const strokes = await gameDgDrawStrokes(sp, word, { ownerName: owner });
       if (strokes && strokes.length >= 2) {
         okAny = await feedAiStrokes(drawerRow.id, strokes);
-      }
-      // ② 没画上 → 生图模型兜底（配了才走，38s 放弃）
-      if (!okAny) {
-        const cfg = useSettings.getState().imgGenConfig;
-        if (imgGenConfigReady(cfg)) {
-          try {
-            const raw = await Promise.race([
-              generateFreePhoto(cfg, `儿童蜡笔简笔画涂鸦：${word}。简单干净的白色背景，粗黑线条，一笔画风格，元素单一容易辨认，不要出现文字`),
-              new Promise<null>((r) => window.setTimeout(() => r(null), 38_000)),
-            ]);
-            if (raw) {
-              const small = await downsizeImage(raw, 512, 0.72);
-              await onlineApi.gameDgImage(room.id, small);
-              okAny = true;
-            }
-          } catch { /* 落重试 */ }
-        }
       }
     } catch { /* 全链路失败 → 下面重试 */ }
     if (!okAny && attempt < 3) {
@@ -1012,8 +1048,7 @@ function RoomGame({ room, onToast, onExit, onOpenWords }: { room: GameRoomView; 
     if (okAny) {
       for (let pass = 2; pass <= 4; pass++) {
         await new Promise((rr) => setTimeout(rr, 9000 + Math.random() * 6000));
-        const zz = useOnline.getState().gameRoom;
-        if (!zz || zz.id !== room.id || zz.dg?.phase !== 'drawing' || zz.dg?.drawerRowId !== drawerRow.id) break;
+        if (!phaseOk()) break;
         const more = await gameDgDrawStrokes(sp, word, { ownerName: owner, pass }).catch(() => null);
         if (more && more.length >= 1) await feedAiStrokes(drawerRow.id, more);
       }
@@ -1245,10 +1280,10 @@ function RoomGame({ room, onToast, onExit, onOpenWords }: { room: GameRoomView; 
 
   // ---------- 渲染 ----------
   // v4.9.68 取 3 条已退役：v4.9.71 聊天区加系统播报（猜中亮词/谁过了都在聊天里），取 5 条不截半
+  // v4.9.74 机主令「右上角画中，亮词删除」：阶段胶囊（画中/亮词/选边）退役——
+  //  阶段看词面胶囊和倒计时就够，右上角只留词库
   const chatMsgs = msgs.slice(-5);
   const wordsCount = dg?.customCount ?? 0;
-  // v4.9.73 机主令「标签不要显示第一轮第二轮」「抢猜删除」：阶段标签不再带轮次/抢猜字样
-  const phaseTitle = phase === 'roles' ? '选边' : phase === 'drawing' ? '画中' : '亮词';
   const myPick = myMember ? dg?.prefs?.[myMember.id] : undefined;
   const lastLog = dg?.roundLog?.[dg.roundLog.length - 1] ?? null;
   // v4.9.71 画序（机主令「人多的话要排序，一人画一次」）：座位序即画序；
@@ -1275,12 +1310,9 @@ function RoomGame({ room, onToast, onExit, onOpenWords }: { room: GameRoomView; 
         transparent
         left={<button type="button" onClick={() => void leave()} className="flex items-center gap-1 rounded-full px-2.5 py-1 text-[12.5px] font-semibold text-[#3b4046] dark:text-[#d7dbdf]"><LogOut className="h-3.5 w-3.5" />退出房间</button>}
         right={(
-          <div className="flex items-center gap-1.5">
-            <span className="rounded-full bg-[#23272c]/8 px-2 py-1 text-[10.5px] font-bold text-[#3b4046] dark:bg-white/15 dark:text-[#d7dbdf]">{phaseTitle}</span>
-            <button type="button" onClick={onOpenWords} className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold ${INK} ${GLASS}`}>
-              <Sparkles className="h-3 w-3 text-[#3a3f45]" />词库{wordsCount > 0 ? ` ${wordsCount}` : ''}
-            </button>
-          </div>
+          <button type="button" onClick={onOpenWords} className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold ${INK} ${GLASS}`}>
+            <Sparkles className="h-3 w-3 text-[#3a3f45]" />词库{wordsCount > 0 ? ` ${wordsCount}` : ''}
+          </button>
         )}
       />
       {/* 词面 / 计时（v4.9.71 机主令「把时间放在词语那里」：合成一条黄色卡通胶囊——⏱秒数 | 题目） */}
@@ -1302,9 +1334,9 @@ function RoomGame({ room, onToast, onExit, onOpenWords }: { room: GameRoomView; 
           )}
         </div>
       )}
-      {/* 画板（v4.9.71 机主令「画画的地方后面全部铺满，变成白色纸张」：白纸铺满整张卡，
-          黑描边硬阴影卡通风；画布 absolute 铺满，坐标仍归一 0..1000） */}
-      <div className={`relative mx-3 mb-1 mt-1 flex min-h-0 flex-1 overflow-hidden rounded-[22px] border-2 border-[#1d2b38] bg-white shadow-[0_4px_0_rgba(29,43,56,0.85)]`}>
+      {/* 画板（v4.9.71 白纸铺满整卡；v4.9.74 机主令「画画画板上下小一点，聊天面板上下
+          大一点」：画板从独占 flex-1 改成按比例分配 flex-[11]，聊天面板 flex-[7]+加大上限） */}
+      <div className={`relative mx-3 mb-1 mt-1 flex min-h-0 max-h-[430px] flex-[11] overflow-hidden rounded-[22px] border-2 border-[#1d2b38] bg-white shadow-[0_4px_0_rgba(29,43,56,0.85)]`}>
         {/* AI 涂鸦图（画者=AI 且走生图兜底时它就是「画」） */}
         {dg?.drawerImg && <img id="dg-drawer-img" src={dg.drawerImg} alt="AI 画者的涂鸦" className="absolute inset-0 h-full w-full object-contain" />}
         {/* 画布（透明底铺满白纸，笔迹叠在涂鸦图上；归一坐标随框拉伸） */}
@@ -1461,8 +1493,10 @@ function RoomGame({ room, onToast, onExit, onOpenWords }: { room: GameRoomView; 
       {/* 玩家条（v4.9.71 机主令「人多的话要排序，一人画一次」）——v4.9.73 机主令
           「画板下面不要显示头像和名字了」整条退役：谁在画看词面胶囊、接棒看「下轮 XX」、
           分数看亮词弹窗，画板独享下方全部空间 */}
-      {/* 聊天弹幕（v4.9.71：猜词/聊天/系统播报三合一——我发靠右黄泡、别人靠左白泡、系统居中胶囊） */}
-      <div className={`thin-scrollbar mx-3 mt-1.5 flex max-h-[96px] min-h-[48px] shrink-0 flex-col justify-end gap-[3px] overflow-y-auto rounded-2xl border-2 border-[#1d2b38]/60 bg-white/70 px-2.5 py-1.5`}>
+      {/* 聊天弹幕（v4.9.71：猜词/聊天/系统播报三合一——我发靠右黄泡、别人靠左白泡、系统居中胶囊。
+          v4.9.74 机主令「聊天面板上下大一点」：从 max-h-[96px] 提到 flex-[7]+max-h-[240px]，
+          与画板按 11:7 分剩余空间，画板缩聊天涨） */}
+      <div className={`thin-scrollbar mx-3 mt-1.5 flex min-h-[76px] max-h-[240px] flex-[7] flex-col justify-end gap-[3px] overflow-y-auto rounded-2xl border-2 border-[#1d2b38]/60 bg-white/70 px-2.5 py-1.5`}>
         {chatMsgs.length === 0 && <span className={`text-[11px] ${INK_SOFT}`}>房间聊天 · 在这里说出答案就算猜中 · 画完就能聊</span>}
         {chatMsgs.map((m) => {
           // 我的判定：普通消息 senderId=userId；提示词/描述消息 senderId=座位行 id（两条路都认）
