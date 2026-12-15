@@ -63,6 +63,8 @@ export interface XTheme {
   pink: string;
   /** 转推绿 */
   green: string;
+  /** v4.9.75 tsc 收口：feed「加载更早」按钮的强调色（历史上 useXTheme 没这键、按钮色一直是 undefined 走默认继承） */
+  accent: string;
 }
 
 export function useXTheme(): XTheme {
@@ -79,6 +81,7 @@ export function useXTheme(): XTheme {
     blue: '#1d9bf0',
     pink: '#f91880',
     green: '#00ba7c',
+    accent: '#1d9bf0',
   };
 }
 

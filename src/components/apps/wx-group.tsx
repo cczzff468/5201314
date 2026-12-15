@@ -5482,10 +5482,12 @@ export function WxGroupChatPage({
     items.push({ key: 'del', label: '删除', icon: B.del, danger: true });
     if (isText || isVoice) items.push({ key: 'edit', label: '编辑', icon: B.edit });
     /* v4.0 群聊引用对齐单聊（机主令「群聊里面 AI 发的语音不能引用」）：文字之外，
-       语音/图片/表情/文字图片/位置/歌曲也能引用——引用卡按源消息类型显示快照
-       （msgSnapshotOf：语音→[语音]+转写文本、图片→[图片]+描述） */
+       语音/图片/表情/文字图片/位置也能引用——引用卡按源消息类型显示快照
+       （msgSnapshotOf：语音→[语音]+转写文本、图片→[图片]+描述）。
+       v4.9.75 tsc 收口：原末尾的 `|| m.kind === 'song'` 是从单聊抄来的死条件——
+       群管道的 kind 联合里从来没有 'song'（歌曲卡是单聊专属消息），TS 报 no overlap，删除 */
     const isQuotable =
-      isText || isVoice || m.kind === 'image' || m.kind === 'sticker' || m.kind === 'textcard' || m.kind === 'location' || m.kind === 'song';
+      isText || isVoice || m.kind === 'image' || m.kind === 'sticker' || m.kind === 'textcard' || m.kind === 'location';
     if (isQuotable) items.push({ key: 'quote', label: '引用', icon: B.quote });
     items.push({ key: 'multi', label: '多选', icon: B.multi });
     items.push({ key: 'recall', label: '撤回', icon: B.recall });

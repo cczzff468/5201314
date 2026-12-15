@@ -10,7 +10,7 @@ import { useSettings, useUI } from '@/lib/ios/store';
 import { listenLocalGameCard, maybeGameAutoInvite, openDdzInviteCard, type LocalGameCardData } from '@/lib/games/game-invite';
 // v4.9.64 机主令「游戏邀请卡片变成微信小程序分享卡样式」：微信聊天内联卡与联机侧同卡
 import { GameInviteCardView } from '@/components/apps/game-invite-card';
-import { gameKindAppId, isGameKindId } from '@/lib/games/game-kinds';
+import { gameKindAppId, isGameKindId, type GameKindId } from '@/lib/games/game-kinds';
 import { onlineApi } from '@/lib/online/api';
 // v1.9.12 聊天滚动重做（全端共享）：进入即到底/发送必到底/贴底跟随/看历史时「有新消息」轻提示
 import { ChatNewMsgPill, useChatAutoScroll } from '@/hooks/use-chat-autoscroll';
@@ -1760,7 +1760,7 @@ export function ChatPage({
     }
     // v4.0 重新生成中断清扫：生成中途退出/刷新 → 残留的 regen 遮罩清除（旧图保留）
     if (msgs.some((m) => m.kind === 'image' && m.img?.regen)) {
-      setMsgs((prev) => prev.map((x) => (x.kind === 'image' && x.img?.regen ? { ...x, img: { ...x.img, regen: false } } : x)));
+      setMsgs((prev) => prev.map((x) => (x.kind === 'image' && x.img?.regen ? { ...x, img: { ...x.img, regen: false } as NonNullable<WxMsg['img']> } : x)));
     }
     const kvKey = `wx-photo-jobs:${sessionKey}`;
     const saved: unknown = kvGet<PhotoTag[]>(kvKey);
@@ -4334,7 +4334,7 @@ export function ChatPage({
     setRegenImgError('');
     /* v4.0 重新生成占位（机主令「AI 重新生成图片的时候，让他有个占位，正在重新生成」）：
        目标图片叠「正在重新生成」毛玻璃遮罩（img.regen），成功清除 + 换图、失败清除 */
-    setMsgs((prev) => prev.map((x) => (x.id === target.id && x.kind === 'image' ? { ...x, img: { ...x.img, regen: true } } : x)));
+    setMsgs((prev) => prev.map((x) => (x.id === target.id && x.kind === 'image' ? { ...x, img: { ...x.img, regen: true } as NonNullable<WxMsg['img']> } : x)));
     try {
       const cfg = useSettings.getState().imgGenConfig;
       const r =
@@ -4342,13 +4342,13 @@ export function ChatPage({
           ? await generateCharacterPhoto({ cfg, contactId: peer.id, desc, charName: peer.name, useRef: true })
           : await generateCharacterPhoto({ cfg, contactId: '', desc, charName: '文字图片', useRef: false });
       // 替换时把旧图存进 prevSrc（G2「恢复上一张」：长按菜单换回，可来回切换）；desc 同步更新
-      setMsgs((prev) => prev.map((x) => (x.id === target.id && x.kind === 'image' ? { ...x, img: { ...x.img, src: r.src, desc, prevSrc: x.img?.src, regen: false } } : x)));
+      setMsgs((prev) => prev.map((x) => (x.id === target.id && x.kind === 'image' ? { ...x, img: { ...x.img, src: r.src, desc, prevSrc: x.img?.src, regen: false } as NonNullable<WxMsg['img']> } : x)));
       // B2 与自动生成同口径：AI 图片重新生成成功入角色相册（我的图/卡片转图不入）
       if (target.role === 'peer') void addAlbum(peer.id, r.src, { desc, origin: 'ai' });
       onToast('已重新生成图片');
     } catch (e) {
       // 面板已随提交关闭，内联错误不可见 → 改 toast（机主令 C）；失败清除占位遮罩（旧图保留）
-      setMsgs((prev) => prev.map((x) => (x.id === target.id && x.kind === 'image' ? { ...x, img: { ...x.img, regen: false } } : x)));
+      setMsgs((prev) => prev.map((x) => (x.id === target.id && x.kind === 'image' ? { ...x, img: { ...x.img, regen: false } as NonNullable<WxMsg['img']> } : x)));
       onToast(e instanceof Error ? e.message : '图片生成失败');
     } finally {
       setRegenImgBusy(false);
@@ -5475,7 +5475,8 @@ export function ChatPage({
                   {/* v4.9.64 机主令「游戏邀请卡片变成微信小程序分享卡样式」：白卡+预览区+立即加入，
                       与联机侧 GameInviteCardView 同款；oid 联机镜像卡用默认文案 */}
                   <GameInviteCardView
-                    gameKind={isGameKindId(m.gamecard?.gameKind ?? m.oidGameKind) ? (m.gamecard?.gameKind ?? m.oidGameKind) : 'ddz'}
+                    gameKind={/* v4.9.75 tsc 收口：isGameKindId 守卫在真分支里被重算 TS 认不出——显式 as GameKindId（守卫保证成立） */
+                      (isGameKindId(m.gamecard?.gameKind ?? m.oidGameKind) ? (m.gamecard?.gameKind ?? m.oidGameKind) as GameKindId : 'ddz')}
                     cardType={m.gamecard?.cardType === 'agree' ? 'agree' : 'invite'}
                     fromName={m.gamecard?.fromName ?? ''}
                     toName={m.gamecard?.toName ?? ''}

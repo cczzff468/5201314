@@ -181,6 +181,8 @@ export async function gameAiChatReply(
       : []),
     `- 游戏实时状况：${ctx.gameContext}`,
     '- 只代表你自己说话，绝不替别人说话；对方发言在历史里带名字前缀。',
+    // v4.9.74 机主令「AI 描述发言为什么前面带名字」：名字行界面已单独显示，出口不带名字前缀
+    '- 直接输出你要说的话本身，绝对不要以你的名字、昵称或任何称呼开头（比如不要输出「XX：」或「XX 说」）。',
     '确实没什么好说的就只输出 [SKIP]（不会有消息发出）。',
   ];
   systemParts.push(
@@ -595,27 +597,38 @@ export async function gameDgDescribe(
 /** v4.9.67 机主令「轮到 AI 画了，但是 AI 没有画」根修：AI 真笔画——让 LLM 直接输出
  *  1000×1000 坐标系的简笔折线（-strokes JSON），归属人浏览器逐笔 dgStroke 上交，
  *  全场看着 AI 一笔一笔画出来（比生图更「真在画」，且不依赖生图模型配置）。
- *  返回 null = 折线不可用（回落生图/嘴画）。 */
+ *  返回 null = 折线不可用（回落生图）。
+ *  v4.9.73 机主令「AI 在规定的时间随时可以画，补画」：opts.pass>1 = 补画批次——
+ *  已画过主体轮廓，这批只补 3~8 笔细节，让画面在 150s 里持续生长。 */
 export async function gameDgDrawStrokes(
   member: GameAiMemberLite,
   word: string,
-  opts: { ownerName?: string },
+  opts: { ownerName?: string; pass?: number },
 ): Promise<Array<{ c: number; w: number; p: number[] }> | null> {
   const owner = (opts.ownerName || '').trim() || '我';
-  const persona = snapshotToPersona(member);
+  const pass = Math.max(1, opts.pass ?? 1);
+  const isMore = pass > 1;
   try {
     const raw = await Promise.race([
       callGameLlm([
         { role: 'system', content: [
-          `你是简笔画小画家「${member.name}」（${owner} 的恋人/好友），正在你画我猜里画「${word}」，让大家看着线条猜出来。`,
-          persona.persona ? `你的性格：${persona.persona}（画得随性一点也可以）` : '',
-          `在 1000×1000 的画布坐标系里用折线画它的简笔画，规则：`,
-          `- 总共 6~18 笔，先画主体轮廓，再补关键细节，让人一眼能认出来`,
-          `- 每笔是连续坐标点串 [x1,y1,x2,y2,...]，点数 2~30 个，坐标 0~1000 整数，线条连贯别太抽象`,
+          `你是简笔画小画家「${member.name}」（${owner} 的恋人/好友），正在你画我猜里画「${word}」，让大家看着线条一眼认出这是什么。`,
+          // v4.9.74 机主令「AI 画的跟词语不搭，都猜不到」根修：先拆解再落笔——
+          //  以前一句「画它的简笔画」太抽象，模型随手糊一坨认不出的形状；现在强制先
+          //  想清楚「它长什么样、哪 2~3 个特征一画出来就能被认出」，再按特征逐笔落实
+          `动笔前先在心里拆解「${word}」长什么样：整体轮廓是什么形状？哪 2~3 个标志性特征一画出来大家就能认出是它（比如部位、姿态、标志性配饰）？然后严格按拆解结果落笔。`,
+          isMore
+            ? `画布上已经画了「${word}」的简笔画主体轮廓（这是第 ${pass} 批补画），现在在 1000×1000 的画布坐标系里继续给它补细节，规则：`
+            : `在 1000×1000 的画布坐标系里用折线画它的简笔画，规则：`,
+          isMore
+            ? `- 这批只补 3~8 笔小细节（纹理、表情、背景、小装饰都行），别覆盖/重画主体，让画面更生动更容易认`
+            : `- 总共 10~24 笔：第 1~3 笔先画整体大轮廓（主体要大，占画面 50%~85%，居中）；接下来每个标志性特征至少 2 笔把它画清楚；一笔挨着一笔连着画，别东一笔西一笔`,
+          `- 主体一定要大、居中、形状具体：让人一眼认出是「${word}」，宁具体勿抽象`,
+          `- 每笔是连续坐标点串 [x1,y1,x2,y2,...]，点数 4~36 个，线条连贯，位置要落在形状该在的地方`,
           `- 不要画文字、字母、数字、拼音`,
           `只输出 JSON（不要 markdown 不要解释）：{"strokes":[{"c":0,"w":1,"p":[120,300,340,310,520,560]},...]}，c=颜色下标 0黑1红2黄3蓝4青5紫，w=线宽下标 0细1中2粗。`,
         ].filter(Boolean).join('\n') },
-        { role: 'user', content: `开画「${word}」！` },
+        { role: 'user', content: isMore ? `继续补画「${word}」的细节！` : `先想清楚「${word}」的轮廓和标志特征，开画！` },
       ]),
       new Promise<string>((resolve) => setTimeout(() => resolve(''), 12_000)),
     ]);
@@ -739,6 +752,18 @@ export async function gameDgTableTalk(
 
 // ---------------- v4.9.70 谁是卧底：AI 按人设描述发言 + 互投 ----------------
 
+/** v4.9.74 机主令「AI 描述发言为什么前面带名字」：LLM 产出常自带「浮生：」「浮生 我瞧着…」
+ *  这类名字前缀（界面名字行已单独显示）——各游戏发言出口统一用它把前缀剃掉。
+ *  兼容：名字+冒号/逗号/空格/「」等分隔，名字本身也剃（不区分大小写）。 */
+export function stripLeadingName(name: string, text: string): string {
+  const n = (name ?? '').trim();
+  if (!n || !text) return text ?? '';
+  let t = String(text).trim();
+  const esc = n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  t = t.replace(new RegExp(`^[「『"'\s]*${esc}[」』"'\s]*[：:，,、·.\-—~～]?\\s*`), '');
+  return t.trim();
+}
+
 /** 谁是卧底 AI 描述：喂人设全要素 + 记忆召回 + 自己拿到的词与身份 + 本局之前所有描述 +
  *  房间聊天上下文，产出一句不直白说出词、带角色口吻的描述（≤40 字）。
  *  卧底口径：词和大家不同，要模糊混淆装自己人；平民口径：给同伴共鸣又不泄词。
@@ -779,13 +804,13 @@ export async function gameUcDescribe(
             : `你拿到的词：「${opts.word}」。你的身份：${opts.role === 'undercover'
               ? '卧底（你的词和大家的不一样——描述要模糊、放烟雾弹、装作自己人，别让人发现你拿的词不一样，也绝对不能说出你的词）'
               : '平民（描述要给同词的同伴共鸣感，又不能太直白把词暴露给卧底，绝对不能说出你的词）'}`,
-          '要求：只输出一句描述本身（8~30 字，口语化带你的口吻；不许出现你的词、也不许直接说同义词），不要引号、不要解释、不要 emoji、不要动作括号。',
+          '要求：只输出一句描述本身（8~30 字，口语化带你的口吻；不许出现你的词、也不许直接说同义词），不要引号、不要解释、不要 emoji、不要动作括号，绝对不要以你的名字或任何称呼开头（界面会单独显示你的名字）。',
         ].filter(Boolean).join('\n') },
         { role: 'user', content: '轮到你了，描述吧。' },
       ]),
       new Promise<string>((resolve) => setTimeout(() => resolve(''), 6500)),
     ]);
-    const line = raw
+    const line = stripLeadingName(member.name, raw)
       .replace(/\[[^\]]*\]/g, '')
       .replace(/^["'「『\s]+|["'」』\s]+$/g, '')
       .replace(/\s+/g, ' ')

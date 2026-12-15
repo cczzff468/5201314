@@ -85,6 +85,33 @@ export interface UcSetupCfg {
   /** 自定义词对（选词配置=自定义时填；空=随机词库） */
   wordA?: string;
   wordB?: string;
+  /** v4.9.74 自定义词池（机主令「选词配置是你写几个词语，然后随机词语」）：
+   *  写几个词（空格/逗号/顿号/换行隔开），每局从词池里随机抽两个不同的当词对 */
+  wordPool?: string;
+}
+
+/** 词池解析：空格/逗号/顿号/分号/换行切词，去重去空，单个词≤12字，最多 60 个（返回顺序保留） */
+export function parseUcWordPool(raw: string): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const w of String(raw ?? '').split(/[\s,，、;；\n\r\t]+/)) {
+    const t = w.trim().slice(0, 12);
+    if (!t || seen.has(t)) continue;
+    seen.add(t);
+    out.push(t);
+    if (out.length >= 60) break;
+  }
+  return out;
+}
+
+/** v4.9.74 从词池随机抽两个不同的词当词对（a=平民词，b=卧底词；池里不到 2 个返回 null） */
+export function ucPairFromPool(raw: string): { a: string; b: string } | null {
+  const pool = parseUcWordPool(raw);
+  if (pool.length < 2) return null;
+  const i = Math.floor(Math.random() * pool.length);
+  let j = Math.floor(Math.random() * (pool.length - 1));
+  if (j >= i) j += 1;
+  return { a: pool[i], b: pool[j] };
 }
 
 /** 服务端权威状态（stateJson 全量存；词不下发视图——按 assignments + pairIdx 现算） */
@@ -95,6 +122,8 @@ export interface UcState {
   pairIdx: number;
   /** v4.9.71 自定义词对（选词配置=自定义时用；随机时 null） */
   customPair: { a: string; b: string } | null;
+  /** v4.9.74 自定义词池原文（再来一局从它续抽随机词对） */
+  wordPool: string;
   /** v4.9.71 大厅人数配置快照（开局带进状态，再来一局照它重开） */
   ucCfg: { civilians: number; undercover: number; blanks: number } | null;
   /** rowId → 身份（normal/undercover/blank）；中途退房者保留记录（不复活，照常判身份） */
@@ -161,6 +190,8 @@ export interface UcView {
   /** v4.9.71 等待房下发自定义词对（选词配置=自定义且填全时非空） */
   setupWordA: string;
   setupWordB: string;
+  /** v4.9.74 等待房下发自定义词池原文（机主令「写几个词，每局随机抽两个」） */
+  setupWordPool: string;
 }
 
 export function initUcState(): UcState {
@@ -169,6 +200,7 @@ export function initUcState(): UcState {
     round: 1,
     pairIdx: -1,
     customPair: null,
+    wordPool: '',
     ucCfg: null,
     assignments: {},
     speakerIdx: 0,

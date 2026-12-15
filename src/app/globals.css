@@ -2584,3 +2584,20 @@ ol[data-sonner-toaster] {
   animation: fbGlassGlint 7.5s ease-in-out infinite;
   will-change: transform;
 }
+
+/* ---------------- v4.9.78 查手机（TA 的手机） ----------------
+   App 内容页切换过渡：从 TA 的主屏打开/返回 App 时轻微上浮淡入（iOS 打开手感） */
+@keyframes peekPageIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.peek-page-in {
+  animation: peekPageIn 220ms cubic-bezier(0.32, 0.72, 0, 1) both;
+  will-change: transform, opacity;
+}

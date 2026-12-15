@@ -235,8 +235,9 @@ export function imgPixelAt(img: HTMLImageElement, vx: number, vy: number): Rgba 
   if (!pt) return null;
   const src = img.currentSrc || img.src;
   if (!src) return null;
-  let strip = stripCache.get(src) ?? undefined;
-  if (strip === undefined) strip = rememberStrip(src, buildStrip(src, img));
+  // v4.9.75 tsc 收口：Strip 含 null——?? 收窄出的推断类型太窄，下一行 rememberStrip 回填扛不住；显式声明
+  let strip: { w: number; h: number; ctx: CanvasRenderingContext2D } | undefined = stripCache.get(src) ?? undefined;
+  if (strip === undefined) strip = rememberStrip(src, buildStrip(src, img)) ?? undefined; // v4.9.75 tsc 收口：rememberStrip 允 null，?? undefined 兑回声明形
   if (!strip) return null;
   return readPixel(strip, img.naturalWidth, img.naturalHeight, pt.sx, pt.sy);
 }

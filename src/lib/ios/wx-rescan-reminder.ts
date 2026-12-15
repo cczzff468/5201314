@@ -149,3 +149,9 @@ function start(): void {
 }
 
 start();
+
+// v4.9.75 tsc 收口：本文件历史上一个 import/export 都没有——tsc 把它当「全局脚本」，
+// POLL_MS/started/timer/scheduleNext/start 全进了全局作用域，与其它常驻副作用模块的
+// 同名顶层名互撞（Cannot redeclare）。export {} 把它归位成 ES 模块（打包器本就按模块
+// 处理，零运行时影响）。
+export {};

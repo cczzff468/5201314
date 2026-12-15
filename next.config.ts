@@ -12,7 +12,12 @@ const nextConfig: NextConfig = {
   // tool-results/**（工具输出）这些「运行时持续变化」的文件被误判为源码变化
   // → 无限触发重编译 → HMR 升级为整页 reload → 刷新又写日志 → 死循环
   // （git 干净状态下 574 次无意义编译的元凶）。把这些路径从 watch 中排除。
+  // v4.9.75 实测勘误：启动横幅虽报 Unrecognized key（zod 校验层不认识），但 turbopack
+  // Rust 侧仍读取并生效这块 watchOptions——删掉它 dev.log 写入立刻把重建循环招回来
+  // （实测：删除后 3 分钟内浏览器连续整页 reload、BootSplash 水合被打断卡死）。
+  // 因此保留该块，只在类型层用 @ts-expect-error 压掉 TS2353（运行时恒优先于类型层警告）。
   turbopack: {
+    // @ts-expect-error TS2353 Next 16.4.6 的 zod 配置层不认 watchOptions，但 turbopack 运行时认（见上）
     watchOptions: {
       ignore: [
         "dev.log",

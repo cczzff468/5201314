@@ -144,3 +144,9 @@ function start(): void {
 }
 
 start();
+
+
+// v4.9.75 tsc 收口：本文件与 wx-rescan-reminder 同病——一个 import/export 都没有被 tsc 当
+// 全局脚本，START_DELAY_MS/started/timer 等顶层名与其它常驻副作用模块互撞（Cannot redeclare）。
+// export {} 归位成 ES 模块（打包器本就按模块处理，零运行时影响）。
+export {};

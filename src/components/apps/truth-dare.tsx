@@ -1,6 +1,12 @@
 'use client';
 
 /**
+ * ⚠️ v4.9.75 状态注记：本文件是「孤儿」——没有任何页面/注册表 import 它，它引用的
+ * 后端（GameTdView / gameTdSpin / gameTdAnswer / gameTdQuestion / 'truthdare' 房间种类）
+ * 在后续批次的游戏重构里已不存在，编译不过，已在 tsconfig.exclude 里跳过类型检查。
+ * 保留它的意义：一份完整的「真心话大冒险·情侣版」UI 原始素材——若机主将来想要这个
+ * 游戏，可以此为起点把后端重新接回来。eslint 对它零报错，不影响构建与运行。
+ *
  * 真心话大冒险 App（v4.9.65 新建 · 情侣版 · 玫瑰暖调）。
  *
  * v4.9.65 玩法口径：
@@ -33,6 +39,7 @@ import { platformAvatar, platformName, type GameRoomView, type GameMemberView, t
 import { onlineDisplayName } from '@/lib/online/remarks';
 import { useUI } from '@/lib/ios/store';
 import { gameAiChatReply, gameTdQuestion, gameMemoryWrite, pickTableTalk, type GameChatMsg } from '@/lib/games/game-ai';
+import { gameSoundAllOn } from '@/lib/games/records';
 import { TD_AI_ANSWER_FALLBACKS } from '@/lib/games/truthdare';
 import { appendLocalGameCard } from '@/lib/games/game-invite';
 // v4.9.65 共享游戏音频引擎：转盘停格触感 / 轻震 / BGM 开关（'td-bgm'）
@@ -94,6 +101,7 @@ function tone(freqs: number[], dur = 0.16, gain = 0.05, type: OscillatorType = '
 /** v4.9.65 音效开关（localStorage 'td-sound' 默认开；模块级缓存） */
 let tdSoundCache: boolean | null = null;
 function tdSoundEnabled(): boolean {
+  if (!gameSoundAllOn()) return false;
   if (tdSoundCache == null) {
     try { tdSoundCache = window.localStorage.getItem('td-sound') !== '0'; } catch { tdSoundCache = true; }
   }

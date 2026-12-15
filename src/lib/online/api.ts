@@ -316,8 +316,9 @@ export const onlineApi = {
   gameDgBank: (roomId: string, words: string) =>
     call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'dgBank', roomId, words }) }),
   // ---------- v4.9.70 谁是卧底（描述/投票/看门狗/下一轮） ----------
-  /** 大厅配置（v4.9.71 机主令：平民/卧底/白板人数 + 随机/自定义词对；仅房主等待房可改） */
-  gameUcConfig: (roomId: string, cfg: { civilians: number; undercover: number; blanks: number; custom: boolean; wordA: string; wordB: string }) =>
+  /** 大厅配置（v4.9.74 机主令：平民/卧底/白板人数 + 随机/自定义词池；仅房主等待房可改。
+   *  wordA/wordB 旧口径已退役成可选（词池 wordPool 接棒，服务端缺省按空串兼容旧房态） */
+  gameUcConfig: (roomId: string, cfg: { civilians: number; undercover: number; blanks: number; custom: boolean; wordA?: string; wordB?: string; wordPool?: string }) =>
     call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'ucConfig', roomId, ...cfg }) }),
   /** 匹配补位（v4.9.71 机主令「邀请好友可以邀请一个人，然后匹配陌生人」：按配置总人数拉 AI 上桌） */
   gameUcFill: (roomId: string) =>
@@ -328,9 +329,10 @@ export const onlineApi = {
   /** 投票（targetRowId=投谁；AI 归属人可代投） */
   gameUcVote: (roomId: string, rowId: string, targetRowId: string) =>
     call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'ucVote', roomId, rowId, targetRowId }) }),
-  /** 阶段超时看门狗（deal→describe / describe 替跳 / vote 弃票 / reveal 开下一轮） */
-  gameUcTimeup: (roomId: string) =>
-    call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'ucTimeup', roomId }) }),
+  /** 阶段超时看门狗（deal→describe / describe 替跳 / vote 弃票 / reveal 开下一轮）；
+   *  v4.9.73 机主令「讨论可以跳过直接投票」：force=true 时 discuss 阶段免计时直接收口进 vote */
+  gameUcTimeup: (roomId: string, force = false) =>
+    call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'ucTimeup', roomId, force: force ? 1 : 0 }) }),
   /** reveal → 开下一轮/收局（任何存活成员可点） */
   gameUcNext: (roomId: string) =>
     call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'ucNext', roomId }) }),

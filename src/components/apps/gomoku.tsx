@@ -34,6 +34,8 @@ import { platformAvatar, platformName, type GameRoomView, type GameMemberView } 
 import { onlineDisplayName } from '@/lib/online/remarks';
 import { useUI } from '@/lib/ios/store';
 import { GM_SIZE, gmCheckWin, initGomoku, decideGomokuMove } from '@/lib/games/gomoku';
+import { useMyGlobalIdentity } from '@/lib/games/identity';
+import { recordGameResult, gameSoundAllOn } from '@/lib/games/records';
 import { GM_LEVEL_NAMES, type GmLevel } from '@/lib/games/gomoku-levels';
 import { appendLocalGameCard } from '@/lib/games/game-invite';
 // v4.9.65 共享游戏音频引擎：沉静木韵 BGM（'gm'）+ 落子/胜利/惜败触感
@@ -110,8 +112,10 @@ const SND_LOSS = (): void => tone([392, 330, 262], 0.36, 0.06, 'triangle', 0.11)
 const SND_DRAW = (): void => tone([440, 415], 0.28, 0.05, 'sine', 0.14);
 
 // ---------------- v4.9.65 音效开关（localStorage 'gm-sound' 默认开；模块级缓存） ----------------
+// v4.9.76 再叠全局游戏音效总开关（game-sound-all）：设置里关了全游戏音效全静
 let gmSoundCache: boolean | null = null;
 function gmSoundEnabled(): boolean {
+  if (!gameSoundAllOn()) return false;
   if (gmSoundCache == null) {
     try { gmSoundCache = window.localStorage.getItem('gm-sound') !== '0'; } catch { gmSoundCache = true; }
   }
@@ -303,6 +307,7 @@ export default function GomokuApp() {
   const [busy, setBusy] = useState(false);
   const [toastMsg, setToastMsg] = useState('');
   const [matchState, setMatchState] = useState<{ open: boolean; players: number; at: number } | null>(null);
+  const myIdentity = useMyGlobalIdentity();
   // v4.9.65 机主令（对齐跳一跳）：首页悬浮胶囊底栏入口面板
   const [panel, setPanel] = useState<'none' | 'stats' | 'rank' | 'settings'>('none');
   // v4.9.60 同款防回声标：退出已结束房间后，服务端 ended 房的 SSE 回声会把 gameRoom 塞回来，
@@ -423,8 +428,8 @@ export default function GomokuApp() {
           gameName="五子棋"
           players={matchState.players}
           startedAt={matchState.at}
-          myAvatar={me ? platformAvatar(me, 'wx') || me.avatar || undefined : undefined}
-          myName={me ? platformName(me, 'wx') || me.nickname || undefined : undefined}
+          myAvatar={myIdentity.avatar || undefined}
+          myName={myIdentity.name}
           onCancel={() => void cancelMatch()}
         />
       )}
@@ -1118,6 +1123,21 @@ function RoomGame({ room, onExit, onToast, markExited }: { room: GameRoomView; o
     if (gm.phase === 'ended' && myMember && gm.winner === myMember.seat) { SND_WIN(); hapticWin(); }
     else if (gm.phase === 'ended' && gm.winner >= 0) { SND_LOSS(); hapticJump(); }
     else if (gm.phase === 'ended' && gm.winner === -1) { SND_DRAW(); }
+    // v4.9.76 战绩中心喂点：五子棋一局一档（胜 +3 / 平 +1，中断局不记）
+    if (gm.phase === 'ended' && myMember) {
+      const iW = gm.winner === myMember.seat;
+      const dr = gm.winner === -1;
+      const opp = room.members.find((m) => !m.isMe) ?? null;
+      recordGameResult({
+        kind: 'gomoku',
+        rank: iW ? 1 : dr ? 1 : 2,
+        total: Math.max(2, room.members.length),
+        delta: iW ? 3 : dr ? 1 : 0,
+        outcome: iW ? 'win' : dr ? 'draw' : 'loss',
+        note: `对手 ${opp ? resolveMember(opp).name : '对方'} · ${gm.moves}手`,
+        players: room.members.filter((m) => !m.isMe).map((m) => ({ name: resolveMember(m).name, avatar: resolveMember(m).avatar })),
+      });
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ended]);
 

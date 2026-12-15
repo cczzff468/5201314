@@ -7,6 +7,8 @@ import { IOSBackButton, IOSNavBar, IOSScreen } from '@/components/ios/IOSNavBar'
 import { isFriendIn } from '@/lib/contacts';
 import { listContacts } from '@/lib/ios/contacts-store';
 import { getMomentAutoCfg } from '@/lib/moments';
+// v4.9.75 遗留体检：恢复默认设置走应用内确认弹窗——历史上引入时漏了这行 import，点「恢复默认设置」必 ReferenceError
+import { requestUserConfirm } from '@/lib/ios/web-agent';
 import {
   DEFAULT_BILINGUAL_PROMPT,
   formatIntervalRange,

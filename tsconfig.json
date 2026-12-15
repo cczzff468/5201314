@@ -45,6 +45,7 @@
     "skills",
     "tests",
     "mini-services",
-    "scripts"
+    "scripts",
+    "src/components/apps/truth-dare.tsx"
   ]
 }
