@@ -86,6 +86,7 @@ const TAGLINES: Record<AppId, string> = {
   undercover: '谁是卧底 · 描述讨论互投揪卧底',
   wishlist: '共享愿望清单 · 打卡点亮星图',
   gamerecord: '游戏战绩 · 五款小游戏对局自动记档',
+  phonepeek: '查手机 · 翻翻 AI 联系人的手机（人设与记忆生成）',
 };
 
 /** 分类（排行榜副标题 & 搜索关键字） */
@@ -97,6 +98,7 @@ const CATEGORY: Record<AppId, string> = {
   undercover: '游戏',
   gamerecord: '游戏',
   wishlist: '生活',
+  phonepeek: '社交',
   photos: '摄影与录像',
   weather: '天气',
   clock: '实用工具',
@@ -136,7 +138,7 @@ const GROUPS: { title: string; ids: AppId[] }[] = [
     title: '实用工具',
     ids: ['clock', 'calculator', 'notes', 'reminders', 'calendar', 'files', 'recorder', 'contacts', 'phone', 'worldbook', 'memory', 'reading', 'mcp'],
   },
-  { title: '生活与娱乐', ids: ['meituan', 'taobao', 'couple', 'cottage', 'forum', 'wishlist'] },
+  { title: '生活与娱乐', ids: ['meituan', 'taobao', 'couple', 'cottage', 'forum', 'wishlist', 'phonepeek'] },
   // v4.9.75 遗留体检：游戏 App 全线进商店页（以前只有 TAGLINES 里的跳一跳/斗地主有简介但也不在任何分组里）
   { title: '热门游戏', ids: ['jumpjump', 'ddz', 'gomoku', 'drawguess', 'undercover', 'gamerecord'] },
   { title: '个性定制', ids: ['themes', 'settings', 'appstore'] },
