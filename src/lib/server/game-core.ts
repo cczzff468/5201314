@@ -96,11 +96,13 @@ interface DgStateLite {
 /** v4.9.70 谁是卧底房态（只读镜像；wordForMe/myRole 只定向发给本人 + 归属我的 AI ——
  *  与 dg 的「candidates 只下发画者」同款 redact 机制） */
 interface UcStateLite {
-  phase?: 'deal' | 'describe' | 'vote' | 'reveal' | 'over';
+  phase?: 'deal' | 'describe' | 'discuss' | 'vote' | 'reveal' | 'over';
   round?: number;
   pairIdx?: number;
+  customPair?: { a: string; b: string } | null;
   assignments?: Record<string, UcRole>;
   speakerIdx?: number;
+  descAt?: number;
   descriptions?: Array<{ rowId: string; text: string; round: number }>;
   votes?: Record<string, { to: string }>;
   outRowIds?: string[];
@@ -238,18 +240,20 @@ export function gameRoomView(room: GameRoomRow, members: GameMemberRow[], forUse
     }
   }
   // v4.9.70 谁是卧底：词/身份只定向发给本人 + 归属我的 AI（redact 同 dg）；其余公开——
-  //  描述流水/谁投谁（经典玩法）/出局者/揭晓身份；词对全貌与全员身份只在终局下发
+  //  描述流水/谁投谁（经典玩法）/出局者/揭晓身份；词对全貌与全员身份只在终局下发；
+  //  v4.9.71 加：discuss 阶段、descAt（150s 描述总预算倒计时）、allWords（终局头像亮词）
   if (room.kind === 'undercover') {
     const ust = safeParse<UcStateLite | null>(room.stateJson, null);
     if (ust && ust.phase && ust.assignments) {
-      const pair = UC_PAIRS[ust.pairIdx ?? -1] ?? null;
+      const customPair = ust.customPair ?? null;
+      const pair = customPair ?? UC_PAIRS[ust.pairIdx ?? -1] ?? null;
       const assignments = ust.assignments ?? {};
       const outIds = new Set(Array.isArray(ust.outRowIds) ? ust.outRowIds : []);
       const alive = sorted.filter((m) => !outIds.has(m.id) && assignments[m.id]);
       const speakerRowId = (ust.phase === 'describe' && alive.length > 0)
         ? (alive[Math.max(0, Math.min(ust.speakerIdx ?? 0, alive.length - 1))]?.id ?? null)
         : null;
-      const wordForMe = (m: { id: string }): string => ucWordFor(ust.pairIdx ?? -1, assignments[m.id]);
+      const wordForMe = (m: { id: string }): string => ucWordFor(ust.pairIdx ?? -1, assignments[m.id], customPair);
       let myWord: string | null = null;
       let myRole: UcRole | null = null;
       const myAiWords: Record<string, string> = {};
@@ -269,6 +273,14 @@ export function gameRoomView(room: GameRoomRow, members: GameMemberRow[], forUse
         if (v?.to) votes[k] = v.to;
       }
       const over = ust.phase === 'over';
+      // v4.9.71 终局全员词（白板发空串）——「赢了输了以后头像上面会显示每个人的词」
+      const allWords: Record<string, string> | null = over ? (() => {
+        const w: Record<string, string> = {};
+        for (const m of sorted) {
+          if (assignments[m.id]) w[m.id] = wordForMe(m);
+        }
+        return w;
+      })() : null;
       uc = {
         phase: ust.phase,
         round: ust.round ?? 1,
@@ -278,16 +290,33 @@ export function gameRoomView(room: GameRoomRow, members: GameMemberRow[], forUse
         myAiRoles,
         speakerRowId,
         descriptions: (Array.isArray(ust.descriptions) ? ust.descriptions : []).slice(-60),
+        descAt: ust.descAt ?? null,
         votes,
         outRowIds: Array.isArray(ust.outRowIds) ? ust.outRowIds : [],
         revealOutRowId: ust.revealOutRowId ?? null,
         revealIsUndercover: ust.revealIsUndercover ?? null,
         pairWords: over ? pair : null,
         allRoles: over ? assignments : null,
+        allWords,
         winner: ust.winner ?? null,
         turnSeq: ust.turnSeq ?? 0,
         phaseAt: ust.phaseAt ?? 0,
+        setup: null,
+        setupWordA: '',
+        setupWordB: '',
       };
+    } else {
+      // v4.9.71 等待房：下发大厅配置（平民/卧底/白板 + 自定义词对）供大厅 UI 回显
+      const wcfg = safeParse<{ ucCfg?: { civilians: number; undercover: number; blanks: number }; wordA?: string; wordB?: string } | null>(room.stateJson, null);
+      if (wcfg?.ucCfg) {
+        uc = {
+          phase: 'deal', round: 1, wordForMe: null, myRole: null, myAiWords: {}, myAiRoles: {},
+          speakerRowId: null, descriptions: [], descAt: null, votes: {}, outRowIds: [],
+          revealOutRowId: null, revealIsUndercover: null, pairWords: null, allRoles: null,
+          allWords: null, winner: null, turnSeq: 0, phaseAt: 0,
+          setup: wcfg.ucCfg, setupWordA: wcfg.wordA ?? '', setupWordB: wcfg.wordB ?? '',
+        };
+      }
     }
   }
   return {

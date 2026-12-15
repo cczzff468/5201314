@@ -747,7 +747,7 @@ export async function gameUcDescribe(
   member: GameAiMemberLite,
   opts: {
     word: string;
-    role: 'normal' | 'undercover';
+    role: 'normal' | 'undercover' | 'blank';
     round: number;
     /** 本局之前的描述列表（「名字：句子」格式，含跳过/超时占位句） */
     descriptions: string[];
@@ -774,9 +774,11 @@ export async function gameUcDescribe(
           opts.descriptions.length > 0 ? `之前大家的描述：\n${opts.descriptions.slice(-12).join('\n')}` : '',
           opts.chat ? `房间聊天：\n${opts.chat}` : '',
           `同桌：${opts.roster}。`,
-          `你拿到的词：「${opts.word}」。你的身份：${opts.role === 'undercover'
-            ? '卧底（你的词和大家的不一样——描述要模糊、放烟雾弹、装作自己人，别让人发现你拿的词不一样，也绝对不能说出你的词）'
-            : '平民（描述要给同词的同伴共鸣感，又不能太直白把词暴露给卧底，绝对不能说出你的词）'}`,
+          opts.role === 'blank'
+            ? `你的身份：白板——你压根没拿到词！听着大家的描述含糊带过、装作心里有数，别让人发现你没词，也千万别把任何具体词说满。`
+            : `你拿到的词：「${opts.word}」。你的身份：${opts.role === 'undercover'
+              ? '卧底（你的词和大家的不一样——描述要模糊、放烟雾弹、装作自己人，别让人发现你拿的词不一样，也绝对不能说出你的词）'
+              : '平民（描述要给同词的同伴共鸣感，又不能太直白把词暴露给卧底，绝对不能说出你的词）'}`,
           '要求：只输出一句描述本身（8~30 字，口语化带你的口吻；不许出现你的词、也不许直接说同义词），不要引号、不要解释、不要 emoji、不要动作括号。',
         ].filter(Boolean).join('\n') },
         { role: 'user', content: '轮到你了，描述吧。' },
@@ -794,16 +796,19 @@ export async function gameUcDescribe(
   return '';
 }
 
-/** 谁是卧底 AI 投票：喂人设 + 本局所有描述 + 谁投了谁 + 候选名单，返回要投的 rowId。
- *  卧底会投最不像卧底的人（保护自己），平民会投描述最可疑的人。
+/** 谁是卧底 AI 投票：喂人设 + 本局所有描述 + 讨论内容（v4.9.71 机主令「AI 根据人设记忆
+ *  上下文和描述的内容和讨论的内容来投票」）+ 谁投了谁 + 候选名单，返回要投的 rowId。
+ *  卧底会投最不像卧底的人（保护自己），平民会投描述/讨论里最可疑的人，白板跟着大流走。
  *  返回 ''：LLM 挂了/超时/名字对不上 → 调用方回落随机投非己存活者。 */
 export async function gameUcVote(
   member: GameAiMemberLite,
   opts: {
-    role: 'normal' | 'undercover';
+    role: 'normal' | 'undercover' | 'blank';
     round: number;
     /** 本局所有描述（「名字：句子」格式） */
     descriptions: string[];
+    /** v4.9.71 讨论阶段的聊天记录（「名字：内容」格式，含描述后的自由讨论） */
+    chat?: string;
     /** 已投的票（「阿星 投给了 大熊」格式） */
     votes: string[];
     /** 候选人（存活且非本人）：rowId + 名字 */
@@ -823,10 +828,13 @@ export async function gameUcVote(
           persona.persona ? `性格设定：${persona.persona}` : '',
           persona.expressStyle ? `说话方式：${persona.expressStyle}` : '',
           `大家的描述：\n${opts.descriptions.slice(-16).join('\n') || '（没人说话）'}`,
+          opts.chat ? `刚才讨论阶段的发言：\n${opts.chat}` : '',
           opts.votes.length > 0 ? `已经投出的票：${opts.votes.join('；')}` : '',
           `你的身份：${opts.role === 'undercover'
             ? '你是卧底——把票投给描述里最不像卧底的人，保护自己别被投出去'
-            : '你是平民——把票投给描述最可疑、最跟别人对不上的人'}`,
+            : opts.role === 'blank'
+              ? '你是白板（没拿到词）——听着大家的讨论跟着大流投，别让自己太显眼'
+              : '你是平民——把票投给描述最可疑、最跟别人对不上的人'}`,
           `候选人：${names.join('、')}`,
           `要求：只输出一个候选人的名字（必须从上面名单里选），不要任何别的字。`,
         ].filter(Boolean).join('\n') },
