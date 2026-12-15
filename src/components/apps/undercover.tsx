@@ -1,28 +1,32 @@
 'use client';
 
 /**
- * 谁是卧底 App（v4.9.70 新建）：联机隐藏身份词游戏——每人一个近似词、按座位轮流一句话
- * 描述、全员投票揪卧底（服务端权威状态机见 /api/online/game 的 uc* handlers）。
+ * 谁是卧底 App（v4.9.70 新建 · v4.9.71 全流程大改版）。
  *
- * 架构全盘照抄你画我猜（draw-guess.tsx 母本）：
- * - 房间大厅（建房/邀AI/邀好友/GameMatchOverlay 匹配）+ InviteSheet 全局档案口径
- *   （onlineDisplayName + platformAvatar，v4.9.69 机主令）；
- * - AI 代跑看门狗：轮到我的 AI 描述 → gameUcDescribe（人设全要素 + 自己的词与身份 +
- *   本局之前所有描述 + 房间聊天，挂了回落 canned 池 ×10）；轮到我的 AI 投票 → gameUcVote
- *   （人设 + 所有描述 + 谁投了谁，挂了回落随机投非己存活者）——归属判定同 dg「mine」口径；
- * - 阶段看门狗（ucTimeup 幂等推进）：deal 5s → describe；单人 25s 超时替 TA 记
- *   「（想了一会儿没说出口）」；vote 20s 弃票；reveal 10s 开下一轮/收局；
- * - 退出房闪退抑制（markExited）：先记已退，SSE 回声不再把人拉回房间界面；
- * - 词只下发本人（服务端 redact：uc.wordForMe 只填自己 + 归属我的 AI 那几份），
- *   终局才公开词对全貌 + 全员身份；
- * - 灰白毛玻璃胶囊风（v4.9.68 机主令视觉 token 照抄 dg）；顶栏照 dg 的
- *   fullBleedTop 口径（容器 pt-[54px] + IOSNavBar 自带 pt-[54px]）。
+ * v4.9.71 机主令全清单（照机主发来的两张截图还原）：
+ * - 「游戏是这样的：发词 → 一人一句描述（150 秒）→ 描述完 150 秒讨论（AI 按人设记忆
+ *   上下文和描述的内容来讨论）→ 讨论完 AI 根据人设记忆上下文+描述+讨论的内容来投票」：
+ *   新增 discuss 阶段（服务端状态机 ucAdvanceDescribe 收口进讨论、ucTimeup(discuss) 150s
+ *   收口进投票）；AI 代跑新增讨论看门狗（每人设 1~2 条发言，喂描述+聊天上下文），
+ *   gameUcVote 加 chat 参数把讨论内容喂给投票 LLM。
+ * - 「上面显示头像，下面显示聊天记录」：对局重排——顶部头像条（出局戴面具灰、轮到描述戴
+ *   麦克风、投票阶段点头像直接投票+亮票数、终局每个人头顶亮出 TA 的词），主区全量聊天流
+ *   （我发的靠右黄泡、别人靠左白泡、系统播报居中灰胶囊绿点——谁投了谁/谁出局都在这）。
+ * - 描述/讨论全进聊天流（服务端 ucPostMemberChat 描述落消息表），输入框随阶段切换：
+ *   轮到我=描述框（+过），我出局=观战禁言（服务端也拦），其余=聊天框。
+ * - 「可以设置平民卧底白板多少个」：大厅 01 人数配置卡（−/数字/+ 步进，平民/卧底/白板）；
+ *   「选词配置可以随机也可以自定义」：02 选词配置卡（随机/自定义分段选择器，自定义填
+ *   平民词+卧底词）。服务端 ucConfig/ucFill/ucDeal(st, ids, cfg) 全链支持。
+ * - 「邀请好友可以邀请一个人，然后匹配陌生人」：大厅「匹配陌生人 · AI 补满」按钮
+ *   （ucFill 按配置总人数拉 AI 路人上桌），好友邀请照旧全局档案头像名字。
+ * - 「赢了输了以后头像上面会显示每个人的词」：终局 allWords 下发（白板=空），头像条头顶亮词。
+ * - 白板身份：不发词（ucWordFor blank=''），AI 白板按「没拿到词装心里有数」人设描述/投票。
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   VenetianMask, ChevronLeft, Users, Play, Plus, LogOut, Loader2, RefreshCw, Crown,
-  X, Send, SkipForward, KeyRound, Mic, Vote, Bot, Check, RotateCcw,
+  X, Send, SkipForward, KeyRound, Mic, Vote, Check, RotateCcw, Timer, Minus, MessagesSquare,
 } from 'lucide-react';
 import { IOSNavBar, IOSScreen } from '@/components/ios/IOSNavBar';
 import { AvatarImg } from '@/components/apps/online/bubbles';
@@ -35,18 +39,26 @@ import { platformAvatar, platformName, type GameRoomView, type GameMemberView, t
 import { onlineDisplayName } from '@/lib/online/remarks';
 import { useUI } from '@/lib/ios/store';
 import { appendLocalGameCard } from '@/lib/games/game-invite';
-import { UC_PHASE_SECONDS, ucContainsWord } from '@/lib/games/undercover';
+import { UC_DESC_TOTAL_SECONDS, UC_PHASE_SECONDS, ucContainsWord } from '@/lib/games/undercover';
 import { gameAiChatReply, gameMemoryWrite, gameUcDescribe, gameUcVote, type GameChatMsg } from '@/lib/games/game-ai';
 import { hapticSpin, hapticStone, hapticWin } from '@/lib/games/game-audio';
 
-// ---------------- 视觉令牌（v4.9.68 机主令「灰白色风格，毛玻璃胶囊毛玻璃风格」照抄 dg） ----------------
-const GLASS = 'border border-white/70 bg-white/60 backdrop-blur-xl dark:bg-white/10 dark:border-white/10';
-const GLASS_SOFT = 'border border-white/60 bg-white/40 backdrop-blur-lg dark:bg-white/5 dark:border-white/10';
-const INK_BTN = 'bg-gradient-to-b from-[#4a5057] to-[#23272c] text-white shadow-[0_3px_10px_rgba(35,39,44,0.35)] active:scale-95';
-const INK = 'text-[#22262b] dark:text-[#e8eaec]';
-const INK_SOFT = 'text-[#5b6167] dark:text-[#a8adb2]';
+// ---------------- 视觉令牌（v4.9.71 照机主截图：白底 + 黄色点缀 + 黑色分段选择器卡通风） ----------------
+const GLASS = 'border border-white/70 bg-white/70 backdrop-blur-xl dark:bg-white/10 dark:border-white/10';
+const GLASS_SOFT = 'border border-white/60 bg-white/55 backdrop-blur-lg dark:bg-white/5 dark:border-white/10';
+/** 黄色卡通主按钮（黑描边+硬阴影，图 2 的品牌黄 #ffd338 系） */
+const INK_BTN = 'border-2 border-[#1d2b38] bg-gradient-to-b from-[#ffe066] to-[#ffd23f] text-[#22303c] shadow-[0_3px_0_rgba(29,43,56,0.95)] active:translate-y-[2px] active:shadow-none';
+const CARTOON_SOFT = 'border-2 border-[#1d2b38]/70 bg-white/95 text-[#22303c] shadow-[0_3px_0_rgba(29,43,56,0.6)] active:translate-y-[2px] active:shadow-none dark:bg-[#eef4f7]';
+const CARTOON_PILL = 'border-2 border-[#1d2b38]/85 bg-white/95 text-[#22303c] dark:bg-[#f4f8fa]';
+/** 图 2 的身份卡容器：黄虚线描边白底 */
+const DASH_CARD = 'rounded-[24px] border-[3px] border-dashed border-[#ffd23f] bg-white/95 shadow-sm dark:bg-white/90';
+const INK = 'text-[#22303c] dark:text-[#e8eaec]';
+const INK_SOFT = 'text-[#5b6b78] dark:text-[#a8adb2]';
+/** 分段选择器：黑底白字选中块 + 黄色圆勾（图 3 语言） */
+const SEG_ON = 'rounded-xl bg-[#1d2b38] text-white';
+const SEG_OFF = 'rounded-xl text-[#6b7b88]';
 
-// ---------------- 音效（本文件极简 WebAudio；照 dg 的 tone 写法） ----------------
+// ---------------- 音效（照 dg 的 tone 写法） ----------------
 let ac: AudioContext | null = null;
 let sndOn = (): boolean => true;
 function ensureUcAudio(): void {
@@ -73,7 +85,7 @@ function tone(freqs: number[], dur: number, gain = 0.08, type: OscillatorType = 
   } catch { /* 忽略 */ }
 }
 const SND_TURN = (): void => tone([523, 784], 0.12, 0.08); // 轮到我描述：叮
-const SND_START = (): void => tone([440, 554, 659], 0.13, 0.08); // 开描述/进投票
+const SND_START = (): void => tone([440, 554, 659], 0.13, 0.08); // 开描述/进讨论/进投票
 const SND_OUT = (): void => tone([330, 247], 0.18, 0.07, 'sawtooth'); // 出局：咚
 const SND_WIN = (): void => tone([659, 784, 988, 1175], 0.16, 0.1); // 胜利短旋律
 const SND_LOSE = (): void => tone([392, 311, 262], 0.2, 0.07); // 惜败
@@ -90,6 +102,18 @@ const UC_CANNED_DESCRIBE = [
   '让我想想……它有时候挺让人头疼的',
   '反正我是离不开它就对了',
   '嘿嘿，这个我说不好，你们自己品',
+];
+
+/** v4.9.71 讨论阶段 canned 兜底（LLM 挂了/超时 → 挑一句顶上，讨论永远不能因为 LLM 抖动而冷场） */
+const UC_CANNED_DISCUSS = [
+  '我怎么感觉有人的描述跟我的词对不上…',
+  '大家都说得挺含糊的，有人心虚了吧？',
+  '越想越觉得刚才有句话不对劲',
+  '我不慌，我的词我心里有数',
+  '要不咱们都说得再具体一点点？',
+  '有人描述的时候语气飘了，我盯上你了',
+  '这一轮我保留意见，投票见真章',
+  '反正我的描述问心无愧，你们琢磨别人去',
 ];
 
 // ---------------- 本地 AI 角色名册（微信联系人里的 char） ----------------
@@ -144,8 +168,7 @@ export default function UndercoverApp() {
   }, [gameRoom?.id, gameRoom?.kind, matchState]);
 
   // 重进自愈：有进行中的谁是卧底房间 → 直接回房（waiting→大厅 / playing→对局）
-  // v4.9.70 根修「退出房间后 sync 回声把已散的房拉回终局卡」：ended 房间不自动进——
-  // 对齐你画我猜口径（sync 会下发 10 分钟内结束的旧房，这里进 = 退出后界面死灰复燃）
+  // v4.9.70 根修「退出房间后 sync 回声把已散的房拉回终局卡」：ended 房间不自动进
   useEffect(() => {
     if (gameRoom?.kind === 'undercover' && screen === 'home' && gameRoom.id !== exitRoomId) {
       if (gameRoom.status === 'ended') return;
@@ -155,8 +178,6 @@ export default function UndercoverApp() {
 
   // 收到邀请（灵动岛点卡进 App）→ 自动接受
   useEffect(() => {
-    // store 的 gameInvite.gameKind 联合类型是四款旧游戏（store.ts 不动）——运行时
-    // 'undercover' 照样流进来，字符串比较放宽收口
     const inv = gameInvite;
     if (inv && (inv.gameKind as string) === 'undercover' && inv.roomId) {
       const roomId = inv.roomId;
@@ -211,7 +232,7 @@ export default function UndercoverApp() {
   useEffect(() => { if (exitRoomId && (!gameRoom || gameRoom.id !== exitRoomId)) setExitRoomId(null); }, [gameRoom?.id, exitRoomId]);
 
   return (
-    <IOSScreen className="bg-gradient-to-b from-[#f7f8fa] via-[#eff1f4] to-[#e3e6ea] dark:from-[#191c1f] dark:via-[#131619] dark:to-[#0d0f12]">
+    <IOSScreen className="bg-gradient-to-b from-[#f6f8f9] via-[#eef1f3] to-[#e4e8eb] dark:from-[#191c1f] dark:via-[#131619] dark:to-[#0d0f12]">
       {/* 主界面（没进房时） */}
       {screen === 'home' && (!kindRoom || kindRoom.status === 'ended' || exitedRoom) && (
         <UcHome busy={busy} onCreate={() => void createRoom()} onMatch={() => void matchStranger()} onRules={() => setPanel('rules')} />
@@ -237,7 +258,7 @@ export default function UndercoverApp() {
       )}
       {/* 吐司 */}
       {toast && (
-        <div className="pointer-events-none absolute left-1/2 top-[120px] z-50 -translate-x-1/2 rounded-full bg-[#22262b]/90 px-4 py-2 text-[12.5px] font-semibold text-white shadow-lg backdrop-blur" style={{ animation: 'ucPopIn .18s ease-out both' }}>
+        <div className="pointer-events-none absolute left-1/2 top-[120px] z-50 -translate-x-1/2 rounded-full bg-[#22303c]/90 px-4 py-2 text-[12.5px] font-semibold text-white shadow-lg backdrop-blur" style={{ animation: 'ucPopIn .18s ease-out both' }}>
           {toast}
         </div>
       )}
@@ -250,7 +271,7 @@ export default function UndercoverApp() {
   );
 }
 
-// ---------------- 主界面（v4.9.69 紧凑自绘头口径：pt-[54px] + 标题副标一行，内容 my-auto 居中） ----------------
+// ---------------- 主界面（v4.9.71 换装：黄色卡通主按钮——机主令「『多人房间·邀好友和AI』按钮再变一下」） ----------------
 function UcHome({ busy, onCreate, onMatch, onRules }: { busy: boolean; onCreate: () => void; onMatch: () => void; onRules: () => void }) {
   const backHome = useCallback((): void => { useUI.getState().closeApp(); }, []);
   return (
@@ -258,38 +279,38 @@ function UcHome({ busy, onCreate, onMatch, onRules }: { busy: boolean; onCreate:
       {/* 紧凑头：标题（点按回主屏）+ 副标 | 右上角「玩法」胶囊 */}
       <div className="relative flex shrink-0 items-end justify-between px-6 pb-2.5 pt-[54px]">
         <button type="button" onClick={backHome} aria-label="谁是卧底，点按返回主界面" className="flex items-center gap-1 text-left active:opacity-60">
-          <ChevronLeft className="h-6 w-6 shrink-0 text-[#3a3f45]/70" strokeWidth={2.5} />
+          <ChevronLeft className="h-6 w-6 shrink-0 text-[#3a4a56]/70" strokeWidth={2.5} />
           <span className="flex flex-col">
-            <span className="text-[27px] font-black tracking-wide text-[#22262b] dark:text-[#e8eaec]">谁是卧底</span>
-            <span className="mt-0.5 text-[11.5px] font-medium text-[#5b6167] dark:text-[#a8adb2]">每人一词 · 卧底不同 · 描述互猜</span>
+            <span className="text-[27px] font-black tracking-wide text-[#22303c] dark:text-[#e8eaec]">谁是卧底</span>
+            <span className="mt-0.5 text-[11.5px] font-medium text-[#5b6b78] dark:text-[#a8adb2]">发词 · 描述 · 讨论 · 互投</span>
           </span>
         </button>
         <button type="button" onClick={onRules} className={`flex items-center gap-1.5 rounded-full px-3 py-2 text-[11.5px] font-semibold ${INK} ${GLASS}`}>
-          <KeyRound className="h-3.5 w-3.5 text-[#3a3f45]" /> 玩法
+          <KeyRound className="h-3.5 w-3.5 text-[#3a4a56]" /> 玩法
         </button>
       </div>
       <div className="thin-scrollbar relative flex min-h-0 flex-1 flex-col overflow-y-auto px-6 pb-3">
         <div className="my-auto flex w-full flex-col items-center gap-3.5">
-          {/* ① hero：面具 + 问号（毛玻璃卡） */}
-          <div className={`relative grid h-[110px] w-[110px] place-items-center rounded-[32px] shadow-[0_12px_32px_rgba(60,66,74,0.17)] ${GLASS}`}>
-            <VenetianMask className="h-12 w-12 text-[#3a3f45]" strokeWidth={1.8} style={{ animation: 'ucFloat 2.6s ease-in-out infinite' }} />
-            <span className="absolute left-[16px] top-[14px] text-[15px] font-black text-[#8a9097]" style={{ animation: 'ucFloat 2.2s ease-in-out infinite' }}>？</span>
-            <span className="absolute right-[15px] bottom-[16px] text-[13px] font-black text-[#b3b8bd]" style={{ animation: 'ucFloat 2.9s ease-in-out infinite' }}>?</span>
+          {/* ① hero：面具 + 问号（黄色虚线卡，图 2 语言） */}
+          <div className={`relative grid h-[110px] w-[110px] place-items-center ${DASH_CARD}`}>
+            <VenetianMask className="h-12 w-12 text-[#22303c]" strokeWidth={1.8} style={{ animation: 'ucFloat 2.6s ease-in-out infinite' }} />
+            <span className="absolute left-[16px] top-[14px] text-[15px] font-black text-[#a8b4bd]" style={{ animation: 'ucFloat 2.2s ease-in-out infinite' }}>？</span>
+            <span className="absolute right-[15px] bottom-[16px] text-[13px] font-black text-[#cdd6db]" style={{ animation: 'ucFloat 2.9s ease-in-out infinite' }}>?</span>
           </div>
-          {/* ② 双入口 */}
-          <div className="flex w-full flex-col items-center gap-2">
+          {/* ② 双入口（v4.9.71 换装：黄卡通主按钮 + 白卡通副按钮） */}
+          <div className="flex w-full flex-col items-center gap-2.5">
             <button type="button" disabled={busy} onClick={onCreate} className={`flex w-full max-w-[310px] items-center justify-center gap-2 rounded-full py-3 text-[14.5px] font-bold disabled:opacity-50 ${INK_BTN}`}>
               {busy ? <Loader2 className="h-4.5 w-4.5 animate-spin" /> : <Users className="h-4.5 w-4.5" />} 多人房间 · 邀好友和 AI
             </button>
-            <button type="button" disabled={busy} onClick={onMatch} className={`flex w-full max-w-[310px] items-center justify-center gap-2 rounded-full py-2.5 text-[14px] font-bold text-[#3b4046] disabled:opacity-50 dark:text-[#d7dbdf] ${GLASS}`}>
-              <RefreshCw className="h-4.5 w-4.5" /> 快速匹配（AI 自动补位）
+            <button type="button" disabled={busy} onClick={onMatch} className={`flex w-full max-w-[310px] items-center justify-center gap-2 rounded-full py-2.5 text-[14px] font-bold disabled:opacity-50 ${CARTOON_SOFT}`}>
+              <RefreshCw className="h-4.5 w-4.5" /> 匹配陌生人（AI 自动补位）
             </button>
           </div>
           {/* ③ 特性三胶囊 */}
           <div className="flex flex-wrap items-center justify-center gap-2">
-            <span className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold ${INK} ${GLASS}`}><Mic className="h-3 w-3 text-[#3a3f45]" />按座位轮流描述</span>
-            <span className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold ${INK} ${GLASS}`}><Bot className="h-3 w-3 text-[#3a3f45]" />AI 人设互投</span>
-            <span className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold ${INK} ${GLASS}`}><Vote className="h-3 w-3 text-[#3a3f45]" />3 轮内揪出卧底</span>
+            <span className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold ${INK} ${GLASS}`}><Mic className="h-3 w-3 text-[#3a4a56]" />描述 150 秒</span>
+            <span className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold ${INK} ${GLASS}`}><MessagesSquare className="h-3 w-3 text-[#3a4a56]" />讨论 150 秒</span>
+            <span className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold ${INK} ${GLASS}`}><Vote className="h-3 w-3 text-[#3a4a56]" />头像互投揪卧底</span>
           </div>
         </div>
       </div>
@@ -297,7 +318,7 @@ function UcHome({ busy, onCreate, onMatch, onRules }: { busy: boolean; onCreate:
   );
 }
 
-// ---------------- 玩法面板（四步折叠进右上角「玩法」胶囊） ----------------
+// ---------------- 玩法面板（v4.9.71 全新流程文案） ----------------
 function RulesPanel({ onClose }: { onClose: () => void }) {
   const [sound, setSound] = useState(() => (typeof window === 'undefined' ? true : window.localStorage.getItem('uc-sound') !== '0'));
   useEffect(() => { ensureUcAudio(); }, []);
@@ -309,27 +330,77 @@ function RulesPanel({ onClose }: { onClose: () => void }) {
           <button type="button" onClick={() => { setSound(!sound); try { window.localStorage.setItem('uc-sound', sound ? '0' : '1'); } catch { /* 忽略 */ } }} className="flex w-full items-center justify-between py-2.5">
             <span className="flex flex-col items-start">
               <span className={`text-[14px] font-semibold ${INK}`}>音效</span>
-              <span className="text-[11px] text-[#5b6167]/80 dark:text-[#a8adb2]/80">轮到你描述 / 出局 / 胜负提示音</span>
+              <span className="text-[11px] text-[#5b6b78]/80 dark:text-[#a8adb2]/80">轮到你描述 / 出局 / 胜负提示音</span>
             </span>
-            <span className={`relative rounded-full transition-colors ${sound ? 'bg-[#3a3f45]' : 'bg-gray-300 dark:bg-white/20'}`} style={{ height: 26, width: 44 }}>
+            <span className={`relative rounded-full transition-colors ${sound ? 'bg-[#3a4a56]' : 'bg-gray-300 dark:bg-white/20'}`} style={{ height: 26, width: 44 }}>
               <span className={`absolute top-[3px] h-5 w-5 rounded-full bg-white shadow transition-all ${sound ? 'left-[21px]' : 'left-[3px]'}`} />
             </span>
           </button>
         </div>
         <div className={`mt-4 rounded-3xl p-4 text-[12.5px] leading-relaxed ${INK} ${GLASS}`}>
-          <div className="mb-2 flex items-center gap-1.5 text-[14px] font-bold"><KeyRound className="h-4 w-4 text-[#3a3f45]" />玩法四步</div>
-          <p className={INK_SOFT}>① 开局每人拿到一个词——其中有 1 个人的词和大家不一样，TA 就是卧底（7 人以上会有 2 个卧底）。词只有你自己看得到。</p>
-          <p className={`mt-1.5 ${INK_SOFT}`}>② 按座位顺序轮流用一句话描述自己的词（每人 25 秒，不能说出词本身，可以说「过」）。仔细听：谁的描述最不对劲？</p>
-          <p className={`mt-1.5 ${INK_SOFT}`}>③ 全员投票（每人 1 票，不能投自己）：得票最多的出局——平票或都弃票则没人出局。谁投了谁全员可见。</p>
-          <p className={`mt-1.5 ${INK_SOFT}`}>④ 出局者揭晓身份：是卧底 → 平民阵营赢（存活平民各 +3）；不是 → 继续下一轮。3 轮没揪出来 → 卧底赢（每个卧底 +5）。</p>
-          <p className={`mt-2 text-[11px] ${INK_SOFT}`}>AI 同桌会按各自人设发言描述、互相投票；房主退出 = 房间解散，中途退出按出局处理。</p>
+          <div className="mb-2 flex items-center gap-1.5 text-[14px] font-bold"><KeyRound className="h-4 w-4 text-[#3a4a56]" />玩法五步</div>
+          <p className={INK_SOFT}>① 开局每人拿到一个词（词只有你自己看得到）：平民都是同一个词，卧底的词和大家近似但不同，白板压根没有词。房主可以设置平民/卧底/白板各多少个。</p>
+          <p className={`mt-1.5 ${INK_SOFT}`}>② 按座位顺序每人一句话描述自己的词（整段 150 秒，轮到你 25 秒内说；不能说出词本身，可以说「过」）。</p>
+          <p className={`mt-1.5 ${INK_SOFT}`}>③ 描述完进入 150 秒自由讨论——互相试探、指控、辩解都行；AI 同桌按各自人设记忆上下文参与讨论。</p>
+          <p className={`mt-1.5 ${INK_SOFT}`}>④ 讨论结束投票（每人 1 票，不能投自己，点上面的头像投出去）：得票最多的出局——平票或都弃票则没人出局。谁投了谁全员可见；AI 根据人设+描述+讨论内容投票。</p>
+          <p className={`mt-1.5 ${INK_SOFT}`}>⑤ 出局者揭晓身份：是卧底 → 平民阵营赢（存活平民各 +3）；不是 → 大家继续。3 轮没揪出来 → 卧底赢（每个卧底 +5）。终局每个人的头顶会亮出 TA 拿到的词。</p>
+          <p className={`mt-2 text-[11px] ${INK_SOFT}`}>中途出局的人进入观战（不能发言）；词可以选随机词库或自定义（平民词+卧底词）。房主退出 = 房间解散，中途退出按出局处理。</p>
         </div>
       </div>
     </div>
   );
 }
 
-// ---------------- 房间大厅（人数不限 · 座位网格自动换行 · 房主 Crown 徽） ----------------
+// ---------------- 步进行（图 3 的 −/数字/+ 白方块按钮） ----------------
+function StepperRow({ label, dot, value, min, max, onChange, disabled }: {
+  label: string; dot: 'solid' | 'hollow'; value: number; min: number; max: number;
+  onChange: (v: number) => void; disabled?: boolean;
+}) {
+  return (
+    <div className="flex items-center justify-between rounded-2xl bg-[#f2f3f5] px-3.5 py-2 dark:bg-white/8">
+      <span className={`flex items-center gap-1.5 text-[13px] font-semibold ${INK}`}>
+        <span className={`h-2 w-2 rounded-full ${dot === 'solid' ? 'bg-[#1d2b38]' : 'border-2 border-[#1d2b38]/70'}`} />
+        {label}
+      </span>
+      <span className="flex items-center gap-2">
+        <button
+          type="button"
+          aria-label={`${label}减少`}
+          disabled={disabled || value <= min}
+          onClick={() => onChange(value - 1)}
+          className="grid h-7 w-7 place-items-center rounded-lg border border-[#d5dce1] bg-white text-[#22303c] shadow-sm disabled:opacity-30 dark:bg-[#e8eef2]"
+        >
+          <Minus className="h-3.5 w-3.5" />
+        </button>
+        <span className={`w-6 text-center text-[14px] font-black tabular-nums ${INK}`}>{value}</span>
+        <button
+          type="button"
+          aria-label={`${label}增加`}
+          disabled={disabled || value >= max}
+          onClick={() => onChange(value + 1)}
+          className="grid h-7 w-7 place-items-center rounded-lg border border-[#d5dce1] bg-white text-[#22303c] shadow-sm disabled:opacity-30 dark:bg-[#e8eef2]"
+        >
+          <Plus className="h-3.5 w-3.5" />
+        </button>
+      </span>
+    </div>
+  );
+}
+
+/** 图 3 的卡片头：黄圆数字徽章 + 标题 + 右上浅黄胶囊 */
+function CfgCardHead({ no, title, pill }: { no: string; title: string; pill: string }) {
+  return (
+    <div className="mb-2.5 flex items-center justify-between">
+      <div className="flex items-center gap-2">
+        <span className="grid h-7 w-7 place-items-center rounded-full bg-[#ffd23f] text-[13px] font-black text-[#22303c] ring-2 ring-[#1d2b38]/80">{no}</span>
+        <span className={`text-[15px] font-black ${INK}`}>{title}</span>
+      </div>
+      <span className="rounded-full bg-[#fdf3d0] px-2.5 py-1 text-[11px] font-bold text-[#8a6200] dark:text-[#8a6200]">{pill}</span>
+    </div>
+  );
+}
+
+// ---------------- 房间大厅（v4.9.71 大改：01 人数配置 + 02 选词配置 + 匹配补满） ----------------
 function RoomLobby({ room, onToast, onLeave, markExited, onRules }: {
   room: GameRoomView; onToast: (m: string) => void; onLeave: () => void;
   markExited: (roomId: string) => void; onRules: () => void;
@@ -341,6 +412,43 @@ function RoomLobby({ room, onToast, onLeave, markExited, onRules }: {
   const [sheet, setSheet] = useState<'none' | 'invite'>('none');
   const iAmHost = room.hostUserId === myUserId;
   const seatMembers = [...room.members].sort((a, b) => a.seat - b.seat);
+
+  // v4.9.71 大厅配置（服务端 setup 回显初始化；host 改动即时下发）
+  const setup = room.uc?.setup;
+  const [civ, setCiv] = useState(setup?.civilians ?? 3);
+  const [ucN, setUcN] = useState(setup?.undercover ?? 1);
+  const [bkN, setBkN] = useState(setup?.blanks ?? 0);
+  const [custom, setCustom] = useState(!!(room.uc?.setupWordA && room.uc?.setupWordB));
+  const [wordA, setWordA] = useState(room.uc?.setupWordA ?? '');
+  const [wordB, setWordB] = useState(room.uc?.setupWordB ?? '');
+  const total = civ + ucN + bkN;
+
+  useEffect(() => {
+    if (setup) {
+      setCiv(setup.civilians); setUcN(setup.undercover); setBkN(setup.blanks);
+      if (room.uc?.setupWordA) { setWordA(room.uc.setupWordA); }
+      if (room.uc?.setupWordB) { setWordB(room.uc.setupWordB); }
+      if (room.uc?.setupWordA && room.uc?.setupWordB) setCustom(true);
+    }
+  }, [setup?.civilians, setup?.undercover, setup?.blanks, room.uc?.setupWordA, room.uc?.setupWordB]);
+
+  const pushCfg = async (next: { civilians: number; undercover: number; blanks: number; custom: boolean; wordA: string; wordB: string }): Promise<void> => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const r = await onlineApi.gameUcConfig(room.id, next);
+      const fresh = (r as { room?: GameRoomView }).room;
+      if (fresh && fresh.id === room.id) useOnline.getState().setGameRoom(fresh);
+    } catch (e) { onToast((e as Error).message); } finally { setBusy(false); }
+  };
+
+  const chg = (patch: Partial<{ civilians: number; undercover: number; blanks: number; custom: boolean; wordA: string; wordB: string }>) => {
+    if (!iAmHost) return;
+    const next = { civilians: civ, undercover: ucN, blanks: bkN, custom, wordA, wordB, ...patch };
+    setCiv(next.civilians); setUcN(next.undercover); setBkN(next.blanks); setCustom(next.custom);
+    setWordA(next.wordA); setWordB(next.wordB);
+    void pushCfg(next);
+  };
 
   const leave = async (): Promise<void> => {
     markExited(room.id);
@@ -358,6 +466,19 @@ function RoomLobby({ room, onToast, onLeave, markExited, onRules }: {
     } catch (e) { onToast((e as Error).message); } finally { setBusy(false); }
   };
 
+  /** v4.9.71 机主令「邀请好友可以邀请一个人，然后匹配陌生人」：匹配补满（AI 路人按配置总人数上桌） */
+  const fill = async (): Promise<void> => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const r = await onlineApi.gameUcFill(room.id);
+      const fresh = (r as { room?: GameRoomView }).room;
+      if (fresh && fresh.id === room.id) useOnline.getState().setGameRoom(fresh);
+      const n = (r as { filled?: number }).filled ?? 0;
+      onToast(n > 0 ? `匹配补位完成（来了 ${n} 位 AI）` : '人已配齐，直接开局吧');
+    } catch (e) { onToast((e as Error).message); } finally { setBusy(false); }
+  };
+
   /** 邀 AI 上桌：我发邀请卡 → 服务端入座 → AI 回「同意卡」（微信聊天三步流） */
   const addAi = async (c: ContactRecord): Promise<void> => {
     if (busy) return;
@@ -368,7 +489,7 @@ function RoomLobby({ room, onToast, onLeave, markExited, onRules }: {
       appendLocalGameCard('wx', c.id, {
         gameKind: 'undercover', roomId: room.id, roomNo: room.id.slice(-6).toUpperCase(),
         contactId: c.id, fromName: myName, mine: true, cardType: 'invite', toName: displayNameOf(c),
-        note: '一起玩谁是卧底？每人一个词描述互猜，看看谁先露馅~',
+        note: '一起玩谁是卧底？每人一个词，描述+讨论+互投，看看谁先露馅~',
       });
       const r = await onlineApi.gameAddAi(room.id, {
         name: displayNameOf(c), avatar: c.avatar ?? '', localCharId: c.id,
@@ -387,7 +508,7 @@ function RoomLobby({ room, onToast, onLeave, markExited, onRules }: {
   };
 
   return (
-    <div className="flex h-full flex-col pt-[54px]">
+    <div className="flex h-full flex-col">
       <IOSNavBar
         title="谁是卧底房间"
         large={false}
@@ -395,53 +516,125 @@ function RoomLobby({ room, onToast, onLeave, markExited, onRules }: {
         left={<button type="button" onClick={() => void leave()} className="flex items-center gap-1 rounded-full px-2.5 py-1 text-[12.5px] font-semibold text-[#3b4046] dark:text-[#d7dbdf]"><LogOut className="h-3.5 w-3.5" />退出</button>}
         right={(
           <button type="button" onClick={onRules} className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold ${INK} ${GLASS}`}>
-            <KeyRound className="h-3 w-3 text-[#3a3f45]" />玩法
+            <KeyRound className="h-3 w-3 text-[#3a4a56]" />玩法
           </button>
         )}
       />
-      <div className="thin-scrollbar relative flex-1 overflow-y-auto px-5 pb-6">
-        {/* 房间号胶囊（人数不限，不展示上限） */}
-        <div className={`mx-auto mb-4 flex w-max items-center gap-2 rounded-full px-4 py-1.5 text-[12px] font-semibold ${INK} ${GLASS}`}>
-          房间 {room.id.slice(-6).toUpperCase()} · {seatMembers.length} 人
+      <div className="thin-scrollbar relative flex-1 overflow-y-auto px-4 pb-6">
+        {/* 房间号胶囊 */}
+        <div className={`mx-auto mb-3 flex w-max items-center gap-2 rounded-full px-4 py-1.5 text-[12px] font-semibold ${INK} ${GLASS}`}>
+          房间 {room.id.slice(-6).toUpperCase()} · 当前 {seatMembers.length} 人
+          <span className="rounded-full bg-[#ffd23f] px-2 py-[1px] text-[10px] font-bold text-[#22303c]">配置 {total} 人</span>
         </div>
-        {/* 座位（毛玻璃圆卡 · 自动换行 · 人数不限）+ 房主邀请位 */}
-        <div className="grid grid-cols-3 gap-2.5">
+
+        {/* 01 人数配置（机主令「可以设置平民卧底白板多少个」——图 3 的步进卡） */}
+        <div className="rounded-3xl bg-white p-3.5 shadow-sm dark:bg-[#171b1e]">
+          <CfgCardHead no="01" title="人数配置" pill={`共 ${total} 人`} />
+          <div className="flex flex-col gap-1.5">
+            <StepperRow label="平民" dot="solid" value={civ} min={2} max={12} disabled={!iAmHost} onChange={(v) => chg({ civilians: v })} />
+            <StepperRow label="卧底" dot="solid" value={ucN} min={1} max={4} disabled={!iAmHost} onChange={(v) => chg({ undercover: v })} />
+            <StepperRow label="白板" dot="hollow" value={bkN} min={0} max={2} disabled={!iAmHost} onChange={(v) => chg({ blanks: v })} />
+          </div>
+          {!iAmHost && <p className={`mt-2 text-center text-[10.5px] ${INK_SOFT}`}>房主正在配置，等 TA 开局</p>}
+        </div>
+
+        {/* 02 选词配置（机主令「选词配置可以随机也可以自定义」——图 3 的分段选择器） */}
+        <div className="mt-3 rounded-3xl bg-white p-3.5 shadow-sm dark:bg-[#171b1e]">
+          <CfgCardHead no="02" title="选词配置" pill={custom ? '自定义' : '随机'} />
+          <div className="flex gap-2 rounded-2xl bg-[#f2f3f5] p-1 dark:bg-white/8">
+            <button
+              type="button"
+              disabled={!iAmHost}
+              onClick={() => chg({ custom: false })}
+              className={`relative flex flex-1 items-center justify-center gap-1.5 py-2 text-[13px] font-bold transition-colors ${!custom ? SEG_ON : SEG_OFF} disabled:opacity-50`}
+            >
+              随机
+              {!custom && <span className="grid h-4.5 w-4.5 place-items-center rounded-full bg-[#ffd23f] text-[#22303c]"><Check className="h-3 w-3" strokeWidth={3.5} /></span>}
+            </button>
+            <button
+              type="button"
+              disabled={!iAmHost}
+              onClick={() => chg({ custom: true, wordA: wordA || '奶茶', wordB: wordB || '咖啡' })}
+              className={`relative flex flex-1 items-center justify-center gap-1.5 py-2 text-[13px] font-bold transition-colors ${custom ? SEG_ON : SEG_OFF} disabled:opacity-50`}
+            >
+              自定义
+              {custom && <span className="grid h-4.5 w-4.5 place-items-center rounded-full bg-[#ffd23f] text-[#22303c]"><Check className="h-3 w-3" strokeWidth={3.5} /></span>}
+            </button>
+          </div>
+          {custom && (
+            <div className="mt-2.5 flex flex-col gap-2">
+              <div className="flex items-center gap-2">
+                <span className={`shrink-0 text-[12px] font-bold ${INK}`}>平民词</span>
+                <input
+                  value={wordA}
+                  disabled={!iAmHost}
+                  onChange={(e) => setWordA(e.target.value)}
+                  onBlur={() => { if (wordA.trim() && wordB.trim()) chg({ wordA: wordA.trim(), wordB: wordB.trim() }); }}
+                  maxLength={12}
+                  placeholder="比如：奶茶"
+                  className="min-w-0 flex-1 rounded-xl border-2 border-[#1d2b38]/20 bg-[#f7f9fa] px-3 py-1.5 text-[13px] font-semibold text-[#22303c] outline-none focus:border-[#1d2b38]/60 disabled:opacity-60 dark:bg-white/10 dark:text-[#e8eaec]"
+                />
+              </div>
+              <div className="flex items-center gap-2">
+                <span className={`shrink-0 text-[12px] font-bold ${INK}`}>卧底词</span>
+                <input
+                  value={wordB}
+                  disabled={!iAmHost}
+                  onChange={(e) => setWordB(e.target.value)}
+                  onBlur={() => { if (wordA.trim() && wordB.trim()) chg({ wordA: wordA.trim(), wordB: wordB.trim() }); }}
+                  maxLength={12}
+                  placeholder="和平民词近似最好"
+                  className="min-w-0 flex-1 rounded-xl border-2 border-[#1d2b38]/20 bg-[#f7f9fa] px-3 py-1.5 text-[13px] font-semibold text-[#22303c] outline-none focus:border-[#1d2b38]/60 disabled:opacity-60 dark:bg-white/10 dark:text-[#e8eaec]"
+                />
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* 座位（黄虚线身份卡——图 2 语言）+ 房主邀请位 */}
+        <div className="mt-3 grid grid-cols-4 gap-2">
           {seatMembers.map((m) => {
             const r = resolveMember(m);
             return (
-              <div key={m.id} className={`flex flex-col items-center gap-1.5 rounded-3xl py-3.5 ${GLASS}`}>
+              <div key={m.id} className={`flex flex-col items-center gap-1 rounded-2xl px-1 py-2.5 ${GLASS}`}>
                 <span className="relative">
-                  <AvatarImg src={r.avatar} name={r.name} size={50} shape="circle" noText={r.noText} />
+                  <AvatarImg src={r.avatar} name={r.name} size={44} shape="circle" noText={r.noText} />
                   {room.hostUserId === m.userId && m.kind === 'user' && (
                     <span className="absolute -right-1 -top-1 grid h-[18px] w-[18px] place-items-center rounded-full bg-[#f0b429] text-white shadow ring-2 ring-white"><Crown className="h-2.5 w-2.5" /></span>
                   )}
                 </span>
-                <span className={`flex max-w-[76px] items-center gap-1 truncate text-[12px] font-bold ${INK}`}>{r.name}</span>
+                <span className={`flex max-w-[72px] items-center gap-1 truncate text-[11px] font-bold ${INK}`}>{r.name}</span>
               </div>
             );
           })}
-          {iAmHost && (
-            <button type="button" onClick={() => setSheet('invite')} className="flex flex-col items-center gap-1.5 rounded-3xl py-3.5 transition-transform active:scale-95" style={{ border: '1.5px dashed rgba(58,63,69,0.4)' }}>
-              <span className="grid h-[50px] w-[50px] place-items-center rounded-full bg-[#3a3f45]/8">
-                <Plus className="h-5 w-5 text-[#3a3f45]/70" />
+          {iAmHost && seatMembers.length < total && (
+            <button type="button" onClick={() => setSheet('invite')} className="flex flex-col items-center justify-center gap-1 rounded-2xl bg-[#f7f9fa] py-2.5 transition-transform active:scale-95 dark:bg-white/8" style={{ border: '2px dashed rgba(255,210,63,0.9)' }}>
+              <span className="grid h-[44px] w-[44px] place-items-center rounded-full bg-[#ffd23f]/30">
+                <Plus className="h-5 w-5 text-[#22303c]/70" />
               </span>
-              <span className="text-[10.5px] font-medium text-[#5b6167]">邀好友 / AI</span>
+              <span className="text-[10px] font-medium text-[#5b6b78]">邀好友 / AI</span>
             </button>
           )}
         </div>
+
         {/* 房主操作区 */}
-        <div className="mt-5 flex flex-col gap-2.5">
+        <div className="mt-4 flex flex-col gap-2">
           {iAmHost ? (
-            <button type="button" disabled={busy || seatMembers.length < 3} onClick={() => void start()} className={`flex items-center justify-center gap-2 rounded-full py-3 text-[15px] font-bold disabled:opacity-50 ${INK_BTN}`}>
-              {busy ? <Loader2 className="h-4.5 w-4.5 animate-spin" /> : <Play className="h-4.5 w-4.5" />}
-              开局{seatMembers.length < 3 ? '（至少 3 人）' : ''}
-            </button>
+            <>
+              <button type="button" disabled={busy || seatMembers.length < 3} onClick={() => void start()} className={`flex items-center justify-center gap-2 rounded-full py-3 text-[15px] font-bold disabled:opacity-50 ${INK_BTN}`}>
+                {busy ? <Loader2 className="h-4.5 w-4.5 animate-spin" /> : <Play className="h-4.5 w-4.5" />}
+                开局{seatMembers.length < 3 ? '（至少 3 人）' : ''}
+              </button>
+              <button type="button" disabled={busy || seatMembers.length >= total} onClick={() => void fill()} className={`flex items-center justify-center gap-2 rounded-full py-2.5 text-[13.5px] font-bold disabled:opacity-50 ${CARTOON_SOFT}`}>
+                <RefreshCw className="h-4 w-4" /> 匹配陌生人 · AI 补满到 {total} 人
+              </button>
+            </>
           ) : (
             <div className={`flex items-center justify-center gap-2 rounded-full py-3 text-[13.5px] font-semibold ${INK} ${GLASS}`}>
-              <span className="h-1.5 w-1.5 rounded-full bg-[#3a3f45]" style={{ animation: 'ucPulse 1s ease-in-out infinite' }} /> 等房主开局…
+              <span className="h-1.5 w-1.5 rounded-full bg-[#3a4a56]" style={{ animation: 'ucPulse 1s ease-in-out infinite' }} /> 等房主开局…
             </div>
           )}
-          <p className={`text-center text-[11px] ${INK_SOFT}`}>3 人开局 · 词随机发 · 按座位描述 · 3 轮内揪出卧底</p>
+          <p className={`text-center text-[11px] ${INK_SOFT}`}>邀 1 位好友 + 匹配陌生人补满 · 或全 AI 上桌 · 发词→描述→讨论→互投</p>
         </div>
       </div>
       {/* 邀请底部弹层 */}
@@ -466,10 +659,10 @@ function InviteSheet({ room, onClose, onToast, onAddAi, friends, busy }: {
       >
         <div className="flex items-center justify-between px-5 pb-1 pt-3.5">
           <span className={`text-[15px] font-bold ${INK}`}>邀请好友</span>
-          <button type="button" aria-label="关闭" onClick={onClose} className="rounded-full bg-black/5 p-1.5 dark:bg-white/10"><X className="h-4 w-4 text-[#5b6167]" /></button>
+          <button type="button" aria-label="关闭" onClick={onClose} className="rounded-full bg-black/5 p-1.5 dark:bg-white/10"><X className="h-4 w-4 text-[#5b6b78]" /></button>
         </div>
         <div className="thin-scrollbar max-h-[calc(75vh-64px)] overflow-y-auto px-4 pb-6 pt-1">
-          {friends.length === 0 && <p className="py-3 text-center text-[12px] text-[#5b6167]">还没有联机好友——加个好友再来邀请</p>}
+          {friends.length === 0 && <p className="py-3 text-center text-[12px] text-[#5b6b78]">还没有联机好友——加个好友再来邀请</p>}
           {friends.map((f) => {
             // v4.9.69 机主令「邀请联机好友头像名字跟随全局」：全走全局档案（微信槽位 + 备注名）
             const gName = onlineDisplayName(f, 'wx');
@@ -484,21 +677,21 @@ function InviteSheet({ room, onClose, onToast, onAddAi, friends, busy }: {
               >
                 <AvatarImg src={gAvatar} name={gName} size={42} shape="circle" />
                 <div className="min-w-0 flex-1">
-                  <div className="truncate text-[14px] font-semibold text-[#22262b] dark:text-[#e8eaec]">{gName}</div>
-                  <div className="text-[11px] text-[#5b6167]">{f.online ? '在线' : '离线（会收到推送）'}</div>
+                  <div className="truncate text-[14px] font-semibold text-[#22303c] dark:text-[#e8eaec]">{gName}</div>
+                  <div className="text-[11px] text-[#5b6b78]">{f.online ? '在线' : '离线（会收到推送）'}</div>
                 </div>
                 <span className={`rounded-full px-3.5 py-1 text-[12px] font-bold ${INK_BTN}`}>邀请</span>
               </button>
             );
           })}
           <div className={`mt-3 px-2 pb-1 text-[12px] font-bold ${INK}`}>AI 好友</div>
-          {chars.length === 0 && <p className="py-2 text-center text-[12px] text-[#5b6167]">微信里还没有 AI 角色——去联系人里创建一个吧</p>}
+          {chars.length === 0 && <p className="py-2 text-center text-[12px] text-[#5b6b78]">微信里还没有 AI 角色——去联系人里创建一个吧</p>}
           {chars.map((c) => (
             <button key={c.id} type="button" disabled={busy} onClick={() => onAddAi(c)} className="flex w-full items-center gap-3 rounded-2xl px-2 py-2.5 active:bg-black/5 disabled:opacity-50 dark:active:bg-white/5">
               <AvatarImg src={c.avatar ?? undefined} name={displayNameOf(c)} size={42} shape="circle" noText={!c.avatar} />
               <div className="min-w-0 flex-1">
-                <div className="truncate text-[14px] font-semibold text-[#22262b] dark:text-[#e8eaec]">{displayNameOf(c)}</div>
-                <div className="truncate text-[11px] text-[#5b6167]">{c.persona?.slice(0, 30) ?? ''}</div>
+                <div className="truncate text-[14px] font-semibold text-[#22303c] dark:text-[#e8eaec]">{displayNameOf(c)}</div>
+                <div className="truncate text-[11px] text-[#5b6b78]">{c.persona?.slice(0, 30) ?? ''}</div>
               </div>
               <span className={`rounded-full px-3.5 py-1 text-[12px] font-bold ${INK_BTN}`}>邀请</span>
             </button>
@@ -510,7 +703,7 @@ function InviteSheet({ room, onClose, onToast, onAddAi, friends, busy }: {
   );
 }
 
-// ---------------- 对局（词胶囊 + 阶段胶囊 + 描述流 + 投票/揭晓/终局 + 玩家条 + 聊天） ----------------
+// ---------------- 对局（v4.9.71 大改：上面头像条 · 下面聊天流 · 头像投票 · 终局亮词） ----------------
 function RoomGame({ room, onToast, onExit, onRules }: { room: GameRoomView; onToast: (m: string) => void; onExit: () => void; onRules: () => void }) {
   const myUserId = useOnline((s) => s.me?.userId ?? '');
   const resolveMember = useResolveMember();
@@ -525,6 +718,7 @@ function RoomGame({ room, onToast, onExit, onRules }: { room: GameRoomView; onTo
   const round = uc?.round ?? 1;
   const outRowIds = uc?.outRowIds ?? [];
   const isOut = (id: string): boolean => outRowIds.includes(id);
+  const iAmOut = !!myMember && isOut(myMember.id);
   const alive = members.filter((m) => !isOut(m.id));
   const speaker = uc?.speakerRowId ? members.find((m) => m.id === uc.speakerRowId) ?? null : null;
   const myTurn = !!speaker && !!myMember && speaker.id === myMember.id && phase === 'describe';
@@ -534,13 +728,15 @@ function RoomGame({ room, onToast, onExit, onRules }: { room: GameRoomView; onTo
   const over = phase === 'over' || room.status === 'ended';
 
   const [busy, setBusy] = useState(false);
-  const [descInput, setDescInput] = useState('');
-  const [chatInput, setChatInput] = useState('');
+  const [input, setInput] = useState('');
   const [nowTick, setNowTick] = useState(Date.now());
 
-  // 当前阶段剩余秒（500ms 心跳，照 dg）
-  const limit = UC_PHASE_SECONDS[phase] ?? 60;
-  const leftSec = uc ? Math.max(0, limit - Math.floor((nowTick - uc.phaseAt) / 1000)) : 0;
+  // v4.9.71 计时口径：describe 看整段 150s 总预算（descAt），其余阶段看 phaseAt；
+  //  老房态 descAt=0 兼容回落 phaseAt
+  const limit = phase === 'describe' ? UC_DESC_TOTAL_SECONDS : UC_PHASE_SECONDS[phase] ?? 60;
+  const descBase = uc?.descAt && uc.descAt > 0 ? uc.descAt : uc?.phaseAt ?? 0;
+  const baseAt = phase === 'describe' ? descBase : (uc?.phaseAt ?? 0);
+  const leftSec = uc ? Math.max(0, limit - Math.floor((nowTick - baseAt) / 1000)) : 0;
   useEffect(() => {
     const iv = window.setInterval(() => setNowTick(Date.now()), 500);
     return () => window.clearInterval(iv);
@@ -577,13 +773,13 @@ function RoomGame({ room, onToast, onExit, onRules }: { room: GameRoomView; onTo
     }
   }, [room.id, onToast]);
 
-  /** 名字速查（描述流水/投票行渲染用） */
+  /** 名字速查 */
   const nameOf = useCallback((rowId: string): string => {
     const m = members.find((x) => x.id === rowId);
     return m ? resolveMember(m).name : '？';
   }, [members, resolveMember]);
 
-  // 阶段翻转音效/触感（照 dg 的 lastPhaseSeqRef 模式）
+  // 阶段翻转音效/触感
   const lastSeqRef = useRef('');
   useEffect(() => {
     if (!uc) return;
@@ -591,12 +787,13 @@ function RoomGame({ room, onToast, onExit, onRules }: { room: GameRoomView; onTo
     if (lastSeqRef.current === key) return;
     lastSeqRef.current = key;
     if (phase === 'describe') { SND_START(); if (myTurn) { SND_TURN(); hapticSpin(); } }
+    if (phase === 'discuss') { SND_START(); }
     if (phase === 'vote') { SND_START(); }
     if (phase === 'reveal') { if (uc.revealOutRowId) { SND_OUT(); hapticStone(); } }
     if (phase === 'over') { if (uc.winner === 'civilians') SND_WIN(); else SND_LOSE(); hapticWin(); }
   }, [uc, phase, myTurn, room.seed]);
 
-  // ---------- AI 代跑调度器（照 dg 的 scheduleAi：同 key 去重、新 key 顶换旧 timer） ----------
+  // ---------- AI 代跑调度器 ----------
   const aiPendingRef = useRef<Map<string, { key: string; timer: number }>>(new Map());
   const scheduleAi = (id: string, key: string, delay: number, fn: () => void): void => {
     const pend = aiPendingRef.current.get(id);
@@ -619,7 +816,8 @@ function RoomGame({ room, onToast, onExit, onRules }: { room: GameRoomView; onTo
     } catch { return false; }
   }, [room.id]);
 
-  // ① AI 描述看门狗：describe 阶段当前行动者是我的 AI → 人设 LLM 出一句（含词自查+回落 canned）
+  // ① AI 描述看门狗：describe 阶段当前行动者是我的 AI → 人设 LLM 出一句（含词自查+回落 canned；
+  //    v4.9.71 白板身份：词空、人设口径「没拿到词装心里有数」）
   const aiDescBusyRef = useRef<Set<string>>(new Set());
   useEffect(() => {
     if (phase !== 'describe' || room.status !== 'playing' || !uc) return;
@@ -652,7 +850,6 @@ function RoomGame({ room, onToast, onExit, onRules }: { room: GameRoomView; onTo
           }
           let ok = await postAiDescribe(sp, line);
           if (!ok) {
-            // 服务端拒了（极小概率 LLM 产出撞词）→ 换 canned 再试一次，再不行替 TA 过
             const fallback = UC_CANNED_DESCRIBE[Math.floor(Math.random() * UC_CANNED_DESCRIBE.length)];
             ok = await postAiDescribe(sp, fallback);
             if (!ok) await onlineApi.gameUcDescribe(room.id, sp.id, '', true).catch(() => undefined);
@@ -664,7 +861,72 @@ function RoomGame({ room, onToast, onExit, onRules }: { room: GameRoomView; onTo
     });
   }, [phase, uc?.turnSeq, speaker?.id, room.status, room.seed, room.id, members, resolveMember, nameOf, postAiDescribe, convKey]);
 
-  // ② AI 投票看门狗：vote 阶段我的 AI 还没投 → 人设 LLM 选目标（挂了随机投非己存活者）
+  // ② AI 讨论看门狗（v4.9.71 新阶段）：discuss 150s——我的每个存活 AI 按人设记忆上下文+
+  //    描述内容发 1~2 条讨论（互相试探/指控/辩解；LLM 挂了静默，聊天回复看门狗还会兜）
+  const discussGuardRef = useRef('');
+  useEffect(() => {
+    if (phase !== 'discuss' || room.status !== 'playing' || !uc) return;
+    const key = `${room.seed}:${uc.turnSeq}`;
+    if (discussGuardRef.current === key) return;
+    discussGuardRef.current = key;
+    const pool = myAi.filter((a) => (a.localCharId || a.snapshot) && !isOut(a.id));
+    pool.forEach((a, i) => {
+      const descLines = (uc.descriptions ?? []).slice(-12).map((d) => `${nameOf(d.rowId)}：${d.text}`);
+      const chatNow = (useOnline.getState().msgs[convKey] ?? [])
+        .filter((mm) => mm.kind !== 'system')
+        .slice(-10)
+        .map((mm) => `${mm.senderName}：${mm.content}`);
+      const speak = (why: string): void => {
+        void (async () => {
+          const z = useOnline.getState().gameRoom;
+          if (!z || z.id !== room.id || z.uc?.phase !== 'discuss' || isOut(a.id)) return;
+          const role = z.uc.myAiRoles[a.id] ?? 'normal';
+          const word = z.uc.myAiWords[a.id] ?? '';
+          const gameContext = [
+            `第${z.uc.round}轮自由讨论阶段（150秒），大家刚描述完，现在互相试探/指控/辩解`,
+            `所有人的描述：${descLines.join('；') || '（没人说话）'}`,
+            chatNow.length > 0 ? `聊天里已说：${chatNow.join('\n')}` : '',
+            `已出局：${(z.uc.outRowIds ?? []).map((id) => nameOf(id)).join('、') || '无'}`,
+            word ? `你拿到的词是「${word}」（${role === 'undercover' ? '你是卧底，别暴露词、把水搅浑' : '你是平民，描述给同伴共鸣但别泄词'}），绝不能说出或直接暗示这个词` : '你是白板（没拿到词），含糊带过装心里有数',
+            '要求：一两句话（≤40字），口语化带你的口吻，可以质问别人、也可以给自己辩解',
+          ].filter(Boolean).join('\n');
+          const segs = await Promise.race([
+            gameAiChatReply(
+              { id: a.id, name: a.name, localCharId: a.localCharId, snapshot: a.snapshot },
+              {
+                gameName: '谁是卧底', gameContext,
+                history: chatNow.slice(-8).map((t, idx) => ({ name: t.split('：')[0] ?? '', text: t.split('：').slice(1).join('：') || t, from: idx % 2 === 0 ? ('user' as const) : ('ai' as const) })),
+                trigger: { name: '讨论', text: why, from: 'user' as const }, roster: members.map((m) => resolveMember(m).name).join('、'),
+              },
+            ),
+            // LLM 挂起 14s → 放弃等 LLM 走 canned 兜底（讨论不能因为 LLM 卡死而冷场）
+            new Promise<string[]>((resolve) => setTimeout(() => resolve([]), 14_000)),
+          ]).catch(() => [] as string[]);
+          const seg = (segs ?? []).join(' ').trim();
+          if (seg) {
+            const line = seg.replace(new RegExp(`^${a.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*[:：]\\s*`), '').slice(0, 40);
+            if (line && !(word && ucContainsWord(line, word))) {
+              await onlineApi.gameChatSendAi(room.id, a.id, 'text', line).then((m) => useOnline.getState().appendMsg(m.message)).catch(() => undefined);
+            }
+          } else {
+            // v4.9.71 LLM 挂了/空产出 → canned 讨论句兜底（机主令：讨论不能因为 LLM 抖动而冷场）
+            let line = UC_CANNED_DISCUSS[Math.floor(Math.random() * UC_CANNED_DISCUSS.length)];
+            if (word && ucContainsWord(line, word)) line = UC_CANNED_DISCUSS[Math.floor(Math.random() * UC_CANNED_DISCUSS.length)];
+            if (line) await onlineApi.gameChatSendAi(room.id, a.id, 'text', line).then((m) => useOnline.getState().appendMsg(m.message)).catch(() => undefined);
+          }
+        })();
+      };
+      scheduleAi(a.id, `ucdisc1-${key}`, 2800 + i * 2600 + Math.random() * 7000, () => speak('说说你对刚才描述的看法'));
+      if (Math.random() < 0.5) {
+        scheduleAi(a.id, `ucdisc2-${key}`, 22000 + i * 4000 + Math.random() * 15000, () => speak('再试探或辩解一句'));
+      }
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase, uc?.turnSeq]);
+
+  // ③ AI 投票看门狗：vote 阶段我的 AI 还没投 → 人设 LLM 选目标（喂人设+描述+讨论内容+
+  //    已投票况，挂了随机投非己存活者）——v4.9.71 机主令「AI 根据人设记忆上下文和描述的
+  //    内容和讨论的内容来投票」
   useEffect(() => {
     if (phase !== 'vote' || room.status !== 'playing' || !uc) return;
     for (const a of myAi) {
@@ -684,9 +946,15 @@ function RoomGame({ room, onToast, onExit, onRules }: { room: GameRoomView; onTo
           const owner = await ownerRealName().catch(() => '');
           const descLines = (z.uc.descriptions ?? []).map((d) => `${nameOf(d.rowId)}：${d.text}`);
           const voteLines = Object.entries(z.uc.votes).map(([from, to]) => `${nameOf(from)} 投给了 ${nameOf(to)}`);
+          // v4.9.71 讨论内容喂投票 LLM
+          const chatLines = (useOnline.getState().msgs[convKey] ?? [])
+            .filter((mm) => mm.kind !== 'system')
+            .slice(-14)
+            .map((mm) => `${mm.senderName}：${mm.content}`)
+            .join('\n');
           const target = await gameUcVote(
             { id: a.id, name: a.name, localCharId: a.localCharId, snapshot: a.snapshot },
-            { role, round: z.uc.round, descriptions: descLines, votes: voteLines, candidates, ownerName: owner },
+            { role, round: z.uc.round, descriptions: descLines, votes: voteLines, candidates, chat: chatLines, ownerName: owner },
           );
           const finalTarget = target || candidates[Math.floor(Math.random() * candidates.length)].rowId;
           const r = await onlineApi.gameUcVote(room.id, a.id, finalTarget).catch(() => null);
@@ -699,8 +967,8 @@ function RoomGame({ room, onToast, onExit, onRules }: { room: GameRoomView; onTo
     }
   }, [phase, uc?.turnSeq, room.status, room.seed, room.id, myAi, myUserId, resolveMember, nameOf]);
 
-  // ③ 阶段看门狗（谁都能兜底，照 dg 的时序对齐：服务端认 ≥ limit-1.5s，客户端 limit-1.2s 开火；
-  //    被拒 → 清守卫键下一跳重试，绝不卡死）
+  // ④ 阶段看门狗（谁都能兜底：deal 5s / describe 单人 25s 替跳（整段预算由服务端判）/
+  //    discuss 150s 进投票 / vote 20s 弃票 / reveal 10s 下一轮）
   const timeupGuardRef = useRef('');
   useEffect(() => {
     if (!uc || room.status !== 'playing' || phase === 'over') return;
@@ -720,7 +988,7 @@ function RoomGame({ room, onToast, onExit, onRules }: { room: GameRoomView; onTo
     }).catch(() => { timeupGuardRef.current = ''; });
   }, [nowTick, uc, phase, room.id, room.seed, room.status]);
 
-  // ④ AI 房内聊天（最后一条是真人 → 按人设回；喂阶段/出局/描述近况，绝不喂词——说漏嘴会坏局）
+  // ⑤ AI 房内聊天（最后一条是真人 → 按人设回；出局 AI 不进池——服务端禁言兜底；喂阶段/出局/描述近况）
   const chatLast = msgs[msgs.length - 1];
   const buildAiCtx = useCallback((sp: GameMemberView): { roster: string; history: GameChatMsg[]; gameContext: string } => {
     const roster = members.map((m) => resolveMember(m).name).join('、');
@@ -731,8 +999,9 @@ function RoomGame({ room, onToast, onExit, onRules }: { room: GameRoomView; onTo
     const parts: string[] = [];
     if (uc) {
       const phaseText = phase === 'deal' ? '词刚发到手上'
-        : phase === 'describe' ? '按座位轮流一句话描述中（描述不能说出词本身）'
-        : phase === 'vote' ? '全员投票揪卧底中'
+        : phase === 'describe' ? '按座位轮流一句话描述中（不能说出词本身）'
+        : phase === 'discuss' ? '150 秒自由讨论中（互相试探/指控/辩解，不能说出词）'
+        : phase === 'vote' ? '全员投票揪卧底中（点头像投票）'
         : phase === 'reveal' ? '出局揭晓'
         : '本局已结束';
       parts.push(`第${round}轮，当前阶段：${phaseText}`);
@@ -767,22 +1036,38 @@ function RoomGame({ room, onToast, onExit, onRules }: { room: GameRoomView; onTo
       void (async () => {
         await new Promise((r) => setTimeout(r, 1000 + Math.random() * 1500));
         const { roster, history, gameContext } = buildAiCtx(sp);
-        const segs = await gameAiChatReply(
-          { id: sp.id, name: sp.name, localCharId: sp.localCharId, snapshot: sp.snapshot },
-          { gameName: '谁是卧底', gameContext, history, trigger: { name: chatLast.senderName, text: chatLast.content, from: 'user' }, roster },
-        );
+        // v4.9.71 LLM 挂起 15s → 放弃等（聊天回复本就可有可无，绝不卡死看门狗）
+        const segs = await Promise.race([
+          gameAiChatReply(
+            { id: sp.id, name: sp.name, localCharId: sp.localCharId, snapshot: sp.snapshot },
+            { gameName: '谁是卧底', gameContext, history, trigger: { name: chatLast.senderName, text: chatLast.content, from: 'user' }, roster },
+          ),
+          new Promise<string[]>((resolve) => setTimeout(() => resolve([]), 15_000)),
+        ]).catch(() => [] as string[]);
         await sendAiSegments(sp, segs);
       })();
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chatLast?.id]);
 
   // ---------- 真人交互 ----------
-  const submitDescribe = (passed = false): void => {
-    const text = descInput.trim();
-    if (!myTurn || busy || (!passed && !text) || !myMember) return;
-    setDescInput('');
-    setBusy(true);
-    void act(() => onlineApi.gameUcDescribe(room.id, myMember.id, text, passed)).then(() => setBusy(false));
+  /** 单输入框随阶段切换（v4.9.71）：轮到我=描述（+过）· 出局=观战禁言 · 其余=聊天/讨论 */
+  const submitInput = (passed = false): void => {
+    const text = input.trim();
+    if (busy) return;
+    if (myTurn) {
+      if (!myMember || !speaker) return;
+      if (!passed && !text) return;
+      setInput('');
+      setBusy(true);
+      void act(() => onlineApi.gameUcDescribe(room.id, myMember.id, text, passed)).then(() => setBusy(false));
+      return;
+    }
+    if (!text || !myMember || iAmOut) return;
+    setInput('');
+    void onlineApi.gameChatSend(room.id, 'text', text)
+      .then((r) => { useOnline.getState().appendMsg(r.message); })
+      .catch((e: Error) => onToast(e.message));
   };
 
   const castVote = (targetId: string): void => {
@@ -803,18 +1088,8 @@ function RoomGame({ room, onToast, onExit, onRules }: { room: GameRoomView; onTo
     void act(() => onlineApi.gameRestart(room.id)).then(() => setBusy(false));
   };
 
-  const submitChat = (): void => {
-    const text = chatInput.trim();
-    if (!text || !myMember) return;
-    setChatInput('');
-    void onlineApi.gameChatSend(room.id, 'text', text)
-      .then((r) => { useOnline.getState().appendMsg(r.message); })
-      .catch((e: Error) => onToast(e.message));
-  };
-
   // ---------- 渲染 ----------
-  const phaseTitle = phase === 'deal' ? '发词' : phase === 'describe' ? '描述' : phase === 'vote' ? '投票' : phase === 'reveal' ? '揭晓' : '终局';
-  const descList = (uc?.descriptions ?? []).slice(-40);
+  const phaseTitle = phase === 'deal' ? '发词' : phase === 'describe' ? '描述' : phase === 'discuss' ? '讨论' : phase === 'vote' ? '投票' : phase === 'reveal' ? '揭晓' : '终局';
   const voteCounts = useMemo(() => {
     const counts = new Map<string, number>();
     for (const to of Object.values(uc?.votes ?? {})) {
@@ -823,12 +1098,14 @@ function RoomGame({ room, onToast, onExit, onRules }: { room: GameRoomView; onTo
     }
     return counts;
   }, [uc?.votes]);
-  // 聊天锁 3 条高度内（系统消息也进聊天流：出局/平票/谁投谁都在这里播报）
-  const chatMsgs = msgs.slice(-3);
+  const myRoleLabel = uc?.myRole === 'undercover' ? '卧底' : uc?.myRole === 'blank' ? '白板' : '平民';
+  const myWord = uc?.wordForMe ?? '';
+  // 聊天流（描述/讨论/系统播报全在这——v4.9.71 机主令「下面显示聊天记录」）
+  const chatMsgs = msgs.slice(-80);
 
   return (
-    <div className="flex h-full flex-col pt-[54px]">
-      {/* 顶栏：退出 + 房间号在标题里 | 右上角 玩法 胶囊 */}
+    <div className="flex h-full flex-col">
+      {/* 顶栏：退出 + 轮次 | 右上角 玩法 胶囊 */}
       <IOSNavBar
         title={`谁是卧底 · 第${round}轮`}
         large={false}
@@ -836,188 +1113,158 @@ function RoomGame({ room, onToast, onExit, onRules }: { room: GameRoomView; onTo
         left={<button type="button" onClick={() => void leave()} className="flex items-center gap-1 rounded-full px-2.5 py-1 text-[12.5px] font-semibold text-[#3b4046] dark:text-[#d7dbdf]"><LogOut className="h-3.5 w-3.5" />退出房间</button>}
         right={(
           <div className="flex items-center gap-1.5">
-            <span className="rounded-full bg-[#23272c]/8 px-2 py-1 text-[10.5px] font-bold text-[#3b4046] dark:bg-white/15 dark:text-[#d7dbdf]">{phaseTitle}</span>
+            <span className="rounded-full bg-[#ffd23f] px-2 py-1 text-[10.5px] font-bold text-[#22303c] ring-1 ring-[#1d2b38]/70">{phaseTitle}{!over ? ` ${leftSec}s` : ''}</span>
             <button type="button" onClick={onRules} className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold ${INK} ${GLASS}`}>
-              <KeyRound className="h-3 w-3 text-[#3a3f45]" />玩法
+              <KeyRound className="h-3 w-3 text-[#3a4a56]" />玩法
             </button>
           </div>
         )}
       />
-      {/* 我的词胶囊行：灰白胶囊大字 + 身份暗线（对局中只给我看） */}
-      {!over && uc?.wordForMe && (
-        <div className="mx-3 flex shrink-0 items-center justify-between gap-2 pt-1">
-          <span className={`flex min-w-0 items-center gap-1.5 truncate rounded-full px-3.5 py-1.5 text-[14.5px] font-black shadow ${GLASS} ${INK}`}>
-            <VenetianMask className="h-4 w-4 shrink-0 text-[#3a3f45]" />
-            <span className="truncate">你的词：{uc.wordForMe}</span>
-            <span className={`shrink-0 rounded-full px-2 py-[1px] text-[10px] font-bold ${uc.myRole === 'undercover' ? 'bg-[#e5484d]/12 text-[#b3363a] dark:bg-[#e5484d]/20 dark:text-[#f3a2a4]' : 'bg-[#3a3f45]/10 text-[#3b4046] dark:bg-white/15 dark:text-[#d7dbdf]'}`}>
-              {uc.myRole === 'undercover' ? '你是卧底' : '你是平民'}
+
+      {/* 顶部头像条（v4.9.71 机主令「上面显示头像」）：终局每人头顶亮词（机主令「赢了输了以后
+          头像上面会显示每个人的词」）· 出局戴面具灰 · 轮到描述戴麦克风 · 投票=点头像+票数 */}
+      <div className="thin-scrollbar flex shrink-0 items-start gap-2 overflow-x-auto px-3 pt-1.5">
+        {members.map((m) => {
+          const r = resolveMember(m);
+          const out = isOut(m.id);
+          const speaking = phase === 'describe' && speaker?.id === m.id;
+          const myWordShown = over ? uc?.allWords?.[m.id] : undefined;
+          const votable = canVote && m.id !== myMember?.id && !out;
+          const votes = voteCounts.get(m.id) ?? 0;
+          const role = uc?.allRoles?.[m.id];
+          return (
+            <button
+              key={m.id}
+              type="button"
+              disabled={!votable || busy}
+              onClick={() => votable && castVote(m.id)}
+              className={`flex w-[58px] shrink-0 flex-col items-center gap-[3px] rounded-2xl py-1 transition-transform ${votable ? 'active:scale-95' : ''} ${myVote === m.id ? 'bg-[#ffd23f]/40 ring-2 ring-[#1d2b38]/80' : ''}`}
+            >
+              {/* 终局头顶亮词（白板=「白板」） */}
+              <span className={`h-[18px] truncate rounded-full px-1.5 text-[9px] font-bold leading-[18px] ${over ? (role === 'undercover' ? 'bg-[#e5484d]/15 text-[#c23c3c]' : 'bg-[#f2f3f5] text-[#5b6b78]') : 'opacity-0'}`}>
+                {over ? (myWordShown ? myWordShown : role === 'blank' ? '白板' : '—') : '.'}
+              </span>
+              <span className="relative">
+                <AvatarImg src={r.avatar} name={r.name} size={44} shape="circle" noText={r.noText} />
+                {speaking && (
+                  <span className="absolute -bottom-1 -right-1 grid h-[18px] w-[18px] place-items-center rounded-full border border-[#1d2b38] bg-[#ffd23f] text-[#22303c] shadow ring-2 ring-white">
+                    <Mic className="h-2.5 w-2.5" />
+                  </span>
+                )}
+                {out && (
+                  <span className="absolute -bottom-1 -right-1 grid h-[18px] w-[18px] place-items-center rounded-full bg-[#8a9097] text-white shadow ring-2 ring-white">
+                    <VenetianMask className="h-2.5 w-2.5" />
+                  </span>
+                )}
+                {phase === 'vote' && !out && votes > 0 && (
+                  <span className="absolute -top-1 -right-1 grid h-[17px] min-w-[17px] place-items-center rounded-full bg-[#e5484d] px-1 text-[9.5px] font-black tabular-nums text-white ring-2 ring-white">{votes}</span>
+                )}
+                {myVote === m.id && (
+                  <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-[#1d2b38] px-1.5 py-0 text-[8px] font-bold text-white">我投的</span>
+                )}
+              </span>
+              <span className={`w-full truncate text-center text-[10px] font-bold ${out ? 'text-[#8a9097] line-through' : INK}`}>{r.name}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* 我的词胶囊行（v4.9.71：黄虚线卡 + 身份徽 + 阶段计时挨着词——图 2 语言） */}
+      {!over && uc?.wordForMe !== null && uc?.wordForMe !== undefined && (
+        <div className="mx-3 flex shrink-0 items-center gap-1.5 pt-1.5">
+          <span className={`flex min-w-0 flex-1 items-center gap-1.5 truncate px-3.5 py-1.5 text-[14px] font-black ${INK} ${DASH_CARD}`}>
+            <VenetianMask className="h-4 w-4 shrink-0 text-[#22303c]/70" />
+            <span className="truncate">{myRoleLabel === '白板' ? '你是白板——没发到词，糊弄过去' : `你的词：${myWord}`}</span>
+            <span className={`shrink-0 rounded-full px-1.5 py-[1px] text-[10px] font-bold ${uc.myRole === 'undercover' ? 'bg-[#e5484d]/12 text-[#c23c3c]' : uc.myRole === 'blank' ? 'bg-[#3a4a56]/10 text-[#4b5b66]' : 'bg-[#ffd23f] text-[#22303c]'}`}>
+              {myRoleLabel}
             </span>
           </span>
-          <span className={`flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[12px] font-black tabular-nums shadow ${leftSec <= 5 ? 'bg-[#e5484d] text-white' : 'bg-[#f0b429]/95 text-[#3a2b00]'}`}>
-            <span className="h-1.5 w-1.5 rounded-full" style={{ animation: 'ucPulse 1s ease-in-out infinite', background: leftSec <= 5 ? '#fff' : '#3a2b00' }} />{leftSec}s
+          <span className={`flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1.5 text-[13px] font-black tabular-nums ${leftSec <= 10 ? 'border-2 border-[#1d2b38] bg-[#ff6b6b] text-white' : INK_BTN}`}>
+            <Timer className="h-3.5 w-3.5" />{leftSec}s
           </span>
         </div>
       )}
+
       {/* 阶段提示胶囊 */}
       {!over && (
         <div className="mx-3 mt-1 flex shrink-0 items-center gap-1.5">
-          <span className={`flex min-w-0 flex-1 items-center gap-1.5 truncate rounded-full px-3 py-1 text-[11.5px] font-semibold ${GLASS_SOFT} ${INK}`}>
-            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#3a3f45]" style={{ animation: 'ucPulse 1s ease-in-out infinite' }} />
+          <span className={`flex min-w-0 flex-1 items-center gap-1.5 truncate rounded-full px-3 py-1 text-[11.5px] font-semibold ${INK} ${GLASS}`}>
+            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#ffd23f]" style={{ animation: 'ucPulse 1s ease-in-out infinite' }} />
             {phase === 'deal' && '词已发到手上，马上开始轮流描述…'}
-            {phase === 'describe' && (myTurn ? '轮到你描述了——别说出词本身' : speaker ? `轮到 ${resolveMember(speaker).name} 描述…` : '描述中…')}
-            {phase === 'vote' && (myVote ? `你已投给 ${nameOf(myVote)} · 等大家投完` : '投票中——点一个人投出去（不能投自己）')}
+            {phase === 'describe' && (myTurn ? '轮到你了——一句话描述（别说出词本身）' : speaker ? `轮到 ${resolveMember(speaker).name} 描述…` : '描述中…')}
+            {phase === 'discuss' && '自由讨论 150 秒——互相试探/指控/辩解（也可以聊天）'}
+            {phase === 'vote' && (myVote ? `你已投给 ${nameOf(myVote)} · 等大家投完` : iAmOut ? '大家投票中…（你已出局，观战中）' : '投票中——点上面的头像投出去（不能投自己）')}
             {phase === 'reveal' && '出局揭晓，马上开下一轮…'}
           </span>
         </div>
       )}
-      {/* 主区（毛玻璃卡：描述流 + 阶段操作 / 揭晓 / 终局） */}
-      <div className={`thin-scrollbar relative mx-3 mb-1 mt-1 flex min-h-0 flex-1 flex-col overflow-y-auto rounded-[26px] p-2.5 shadow-[0_12px_32px_rgba(60,66,74,0.12)] ${GLASS}`}>
-        {/* deal 过渡 */}
-        {phase === 'deal' && (
-          <div className="flex flex-1 flex-col items-center justify-center gap-2.5 py-6">
-            <VenetianMask className="h-11 w-11 text-[#3a3f45]" style={{ animation: 'ucFloat 2.4s ease-in-out infinite' }} />
-            <p className={`text-[13.5px] font-bold ${INK}`}>{uc?.wordForMe ? `你的词：「${uc.wordForMe}」` : '词马上就到…'}</p>
-            <p className={`text-[11.5px] ${INK_SOFT}`}>{leftSec}s 后开始第 1 轮描述 · 别把词说出去</p>
-          </div>
+
+      {/* 主区：全量聊天流（描述/讨论/系统播报全在这——机主令「下面显示聊天记录」） */}
+      <div className="thin-scrollbar relative mx-3 mb-1 mt-1.5 flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto rounded-[22px] border-2 border-[#1d2b38]/50 bg-white/85 px-2.5 py-2 dark:bg-[#16191c]/85">
+        {chatMsgs.length === 0 && (
+          <span className={`py-3 text-center text-[11.5px] ${INK_SOFT}`}>
+            {phase === 'deal' ? '词已发到手上——描述、讨论、谁投了谁都会显示在这里' : '描述 · 讨论 · 播报都在这里'}
+          </span>
         )}
-        {/* 描述流（describe / vote 阶段滚动区；跳过/超时占位句置灰） */}
-        {(phase === 'describe' || phase === 'vote') && (
-          <>
-            <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto pr-0.5">
-              {descList.length === 0 && <p className={`py-2 text-center text-[11.5px] ${INK_SOFT}`}>还没人描述——第一句很关键</p>}
-              {descList.map((d, i) => {
-                const prevRound = i > 0 ? descList[i - 1].round : 0;
-                const member = members.find((m) => m.id === d.rowId) ?? null;
-                const r = member ? resolveMember(member) : { name: nameOf(d.rowId), avatar: undefined, noText: true };
-                const muted = d.text.startsWith('（');
-                return (
-                  <div key={`${d.rowId}-${i}`}>
-                    {d.round !== prevRound && (
-                      <div className="mb-1 mt-0.5 flex items-center gap-1.5">
-                        <span className="h-px flex-1 bg-[#3a3f45]/10 dark:bg-white/10" />
-                        <span className={`rounded-full px-2 py-[1px] text-[10px] font-bold ${INK_SOFT}`}>第 {d.round} 轮</span>
-                        <span className="h-px flex-1 bg-[#3a3f45]/10 dark:bg-white/10" />
-                      </div>
-                    )}
-                    <div className="flex items-center gap-2">
-                      <AvatarImg src={r.avatar} name={r.name} size={30} shape="circle" noText={r.noText} />
-                      <span className={`shrink-0 text-[11.5px] font-bold ${isOut(d.rowId) ? 'text-[#8a9097] line-through dark:text-[#7c838a]' : INK}`}>{r.name}</span>
-                      <span className={`min-w-0 flex-1 truncate rounded-full px-2.5 py-1 text-[12px] ${muted ? 'text-[#8a9097] dark:text-[#7c838a]' : `font-medium ${INK}`} ${isOut(d.rowId) ? 'bg-black/5 opacity-60 dark:bg-white/10' : 'bg-white/70 dark:bg-white/10'}`}>
-                        {d.text}
-                      </span>
-                      {isOut(d.rowId) && <span className="shrink-0 rounded-full bg-[#8a9097]/20 px-1.5 py-[1px] text-[9.5px] font-bold text-[#6d7379] dark:text-[#9aa0a6]">出局</span>}
-                    </div>
-                  </div>
-                );
-              })}
+        {chatMsgs.map((m) => {
+          const isMine = (m.senderKind === 'user' && m.senderId === myUserId) || (!!myMember && m.senderId === myMember.id);
+          if (m.kind === 'system') {
+            // 图 2 的系统条：灰胶囊 + 绿点
+            return (
+              <span key={m.id} className="mx-auto flex max-w-[94%] items-center gap-1.5 rounded-full bg-[#eef1f3] px-3 py-[5px] text-center text-[11px] font-medium text-[#44535e] dark:bg-white/10 dark:text-[#c2c7cc]">
+                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#2ed9b0]" />
+                {m.content}
+              </span>
+            );
+          }
+          const member = m.senderKind === 'user'
+            ? members.find((x) => x.kind === 'user' && (x.userId === m.senderId || x.id === m.senderId))
+            : members.find((x) => x.id === m.senderId);
+          const name = member ? resolveMember(member).name : m.senderName;
+          return (
+            <div key={m.id} className={`flex w-full items-end gap-1.5 ${isMine ? 'justify-end' : 'justify-start'}`}>
+              {!isMine && <AvatarImg src={member ? resolveMember(member).avatar : undefined} name={name} size={30} shape="circle" noText={member ? !resolveMember(member).avatar : true} />}
+              <span className={`max-w-[76%] rounded-2xl px-3 py-1.5 text-[12.5px] leading-snug ${isMine
+                ? 'rounded-br-sm border-2 border-[#1d2b38]/60 bg-[#ffd23f] font-semibold text-[#22303c]'
+                : 'rounded-bl-sm border-2 border-[#1d2b38]/15 bg-white text-[#33424d] dark:bg-white/10 dark:text-[#d7dde2]'}`}>
+                {!isMine && <b className="mr-1 font-bold text-[#3a4a56] dark:text-[#c2ccd4]">{name}</b>}
+                {m.content}
+              </span>
             </div>
-            {/* 当前描述者卡（轮到我 = 输入框 + 「过」按钮） */}
-            {phase === 'describe' && speaker && (
-              <div className={`mt-2 flex shrink-0 items-center gap-2.5 rounded-2xl p-2.5 ${myTurn ? 'border border-[#23272c]/35 bg-white/70 dark:bg-white/12' : GLASS_SOFT}`}>
-                <AvatarImg src={resolveMember(speaker).avatar} name={resolveMember(speaker).name} size={44} shape="circle" noText={resolveMember(speaker).noText} />
-                <div className="flex min-w-0 flex-1 flex-col gap-1">
-                  <span className={`truncate text-[12px] font-bold ${INK}`}>
-                    {myTurn ? '轮到你了——用一句话描述你的词' : `${resolveMember(speaker).name} ${speaker.kind === 'ai' && speaker.mine ? '正在组织语言…' : '描述中…'}`}
-                  </span>
-                  {myTurn && (
-                    <div className="flex items-center gap-1.5">
-                      <input
-                        value={descInput}
-                        onChange={(e) => setDescInput(e.target.value)}
-                        onKeyDown={(e) => { if (e.key === 'Enter') submitDescribe(); }}
-                        maxLength={40}
-                        placeholder="别把词说出去（40 字内）"
-                        className="h-9 min-w-0 flex-1 rounded-full border border-[#23272c]/45 bg-white/90 px-3.5 text-[13px] text-[#22262b] outline-none ring-2 ring-[#23272c]/15 placeholder:text-[#5b6167]/70 dark:bg-white/15 dark:text-[#e8eaec] dark:placeholder:text-[#a8adb2]/70"
-                      />
-                      <button type="button" aria-label="发送描述" onClick={() => submitDescribe()} disabled={busy || !descInput.trim()} className={`grid h-9 w-10 shrink-0 place-items-center rounded-full disabled:opacity-50 ${INK_BTN}`}>
-                        <Send className="h-4 w-4" />
-                      </button>
-                      <button type="button" onClick={() => submitDescribe(true)} disabled={busy} className={`flex h-9 shrink-0 items-center gap-1 rounded-full px-3 text-[12px] font-semibold text-[#4b5257] disabled:opacity-50 dark:text-[#c2c7cc] ${GLASS_SOFT}`}>
-                        <SkipForward className="h-3.5 w-3.5" />过
-                      </button>
-                    </div>
-                  )}
-                </div>
-                {!myTurn && <span className="shrink-0 rounded-full bg-[#f0b429]/20 px-2 py-[2px] text-[10px] font-bold text-[#8a6200] dark:text-[#ffd35c]">{leftSec}s</span>}
-              </div>
-            )}
-            {/* 投票网格：全员头像点选（不能投自己/已出局）；已投者「已投」徽；票数公开 */}
-            {phase === 'vote' && (
-              <div className="mt-2 shrink-0">
-                <div className="grid grid-cols-4 gap-2">
-                  {alive.filter((m) => !(myMember && m.id === myMember.id)).map((m) => {
-                    const r = resolveMember(m);
-                    const targetId = m.id;
-                    const votes = voteCounts.get(targetId) ?? 0;
-                    const iVotedThis = myVote === targetId;
-                    return (
-                      <button
-                        key={m.id}
-                        type="button"
-                        disabled={!canVote || busy}
-                        onClick={() => castVote(targetId)}
-                        className={`relative flex flex-col items-center gap-1 rounded-2xl py-2 transition-transform active:scale-95 disabled:opacity-60 ${iVotedThis ? 'border border-[#23272c]/45 bg-white/80 dark:bg-white/15' : GLASS_SOFT}`}
-                      >
-                        <AvatarImg src={r.avatar} name={r.name} size={40} shape="circle" noText={r.noText} />
-                        <span className={`w-full truncate text-center text-[10.5px] font-bold ${INK}`}>{r.name}</span>
-                        <span className={`rounded-full px-1.5 py-[1px] text-[9.5px] font-bold tabular-nums ${votes > 0 ? 'bg-[#e5484d]/12 text-[#b3363a] dark:bg-[#e5484d]/20 dark:text-[#f3a2a4]' : 'bg-black/5 text-[#8a9097] dark:bg-white/10 dark:text-[#9aa0a6]'}`}>{votes} 票</span>
-                        {iVotedThis && (
-                          <span className="absolute -right-1 -top-1 grid h-[18px] w-[18px] place-items-center rounded-full bg-[#3a3f45] text-white shadow ring-2 ring-white"><Check className="h-2.5 w-2.5" /></span>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-                {/* 谁投了谁（全员公开，经典玩法） */}
-                <div className="mt-1.5 flex flex-wrap items-center gap-1">
-                  {Object.entries(uc?.votes ?? {}).length === 0 && <span className={`text-[10.5px] ${INK_SOFT}`}>还没有人投票</span>}
-                  {Object.entries(uc?.votes ?? {}).map(([from, to]) => (
-                    <span key={from} className="rounded-full bg-black/5 px-2 py-[2px] text-[10px] font-semibold text-[#4b5257] dark:bg-white/10 dark:text-[#c2c7cc]">
-                      {nameOf(from)} → {nameOf(to)}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            )}
-          </>
-        )}
-        {/* reveal 出局揭晓大卡 */}
+          );
+        })}
+
+        {/* reveal 出局揭晓小卡（浮在聊天流尾部） */}
         {phase === 'reveal' && (
-          <div className="flex flex-1 flex-col items-center justify-center gap-2 px-4 py-3">
-            <div className="w-full max-w-[300px] rounded-3xl bg-white/92 p-4 text-center shadow-xl dark:bg-[#1a1d20]/92" style={{ animation: 'ucPopIn .2s ease-out both' }}>
-              {uc?.revealOutRowId ? (
-                <>
-                  <p className={`text-[11.5px] font-semibold ${INK_SOFT}`}>第 {round} 轮投票结果</p>
-                  <div className="mt-1.5 flex items-center justify-center gap-2">
-                    <AvatarImg src={(() => { const mm = members.find((m) => m.id === uc.revealOutRowId); return mm ? resolveMember(mm).avatar : undefined; })()} name={nameOf(uc.revealOutRowId)} size={44} shape="circle" />
-                    <span className={`text-[16px] font-black ${INK}`}>{nameOf(uc.revealOutRowId)} 出局</span>
-                  </div>
-                  <p className={`mt-1.5 text-[14px] font-black ${uc.revealIsUndercover ? 'text-[#b3363a] dark:text-[#f3a2a4]' : INK}`}>
-                    —— TA {uc.revealIsUndercover ? '是 卧底！' : '不是卧底'}
-                  </p>
-                </>
-              ) : (
-                <>
-                  <Vote className="mx-auto h-9 w-9 text-[#8a9097]" />
-                  <p className={`mt-1.5 text-[14px] font-black ${INK}`}>平票（或都弃票）</p>
-                  <p className={`text-[12px] font-semibold ${INK_SOFT}`}>本轮无人出局，直接进下一轮</p>
-                </>
-              )}
-              <div className="mt-2 flex flex-wrap justify-center gap-1">
-                {[...voteCounts.entries()].map(([id, n]) => (
-                  <span key={id} className="rounded-full bg-black/5 px-2 py-[2px] text-[10px] font-semibold text-[#4b5257] dark:bg-white/10 dark:text-[#c2c7cc]">{nameOf(id)} {n} 票</span>
-                ))}
-              </div>
-              <button type="button" onClick={nextRound} disabled={busy} className={`mt-3 flex w-full items-center justify-center gap-2 rounded-full py-2.5 text-[14.5px] font-bold disabled:opacity-50 ${INK_BTN}`}>
-                <Play className="h-4 w-4" /> {uc?.revealIsUndercover ? '看结算' : '下一轮'}（{leftSec}s 自动）
-              </button>
-            </div>
+          <div className="mx-auto mt-2 w-full max-w-[300px] shrink-0 rounded-3xl border-2 border-[#1d2b38] bg-white p-4 text-center shadow-[0_4px_0_rgba(29,43,56,0.85)] dark:bg-[#1a1d20]" style={{ animation: 'ucPopIn .2s ease-out both' }}>
+            {uc?.revealOutRowId ? (
+              <>
+                <p className={`text-[11.5px] font-semibold ${INK_SOFT}`}>第 {round} 轮投票结果</p>
+                <div className="mt-1.5 flex items-center justify-center gap-2">
+                  <AvatarImg src={(() => { const mm = members.find((x) => x.id === uc.revealOutRowId); return mm ? resolveMember(mm).avatar : undefined; })()} name={nameOf(uc.revealOutRowId)} size={40} shape="circle" />
+                  <span className={`text-[15px] font-black ${INK}`}>{nameOf(uc.revealOutRowId)} 出局</span>
+                </div>
+                <p className={`mt-1.5 text-[14px] font-black ${uc.revealIsUndercover ? 'text-[#c23c3c]' : INK}`}>
+                  —— TA {uc.revealIsUndercover ? '是 卧底！' : '不是卧底'}
+                </p>
+              </>
+            ) : (
+              <>
+                <Vote className="mx-auto h-8 w-8 text-[#8a9097]" />
+                <p className={`mt-1 text-[13.5px] font-black ${INK}`}>平票（或都弃票）</p>
+                <p className={`text-[11.5px] font-semibold ${INK_SOFT}`}>本轮无人出局</p>
+              </>
+            )}
+            <button type="button" onClick={nextRound} disabled={busy} className={`mt-3 flex w-full items-center justify-center gap-2 rounded-full py-2.5 text-[14px] font-bold disabled:opacity-50 ${INK_BTN}`}>
+              <Play className="h-4 w-4" /> {uc?.revealIsUndercover ? '看结算' : '下一轮'}（{leftSec}s 自动）
+            </button>
           </div>
         )}
-        {/* over 终局卡：胜负 + 词对全貌 + 全员身份 + 得分变化 + 再来一局 */}
+
+        {/* over 终局卡：胜负 + 词对全貌 + 全员身份/词/得分变化 + 再来一局 */}
         {over && (
-          <div className="flex flex-1 flex-col items-center gap-3 px-3 py-4">
-            <div className={`flex items-center gap-2 rounded-full px-4 py-1.5 text-[14px] font-black shadow ${uc?.winner === 'undercover' ? 'bg-gradient-to-b from-[#e5484d] to-[#b3363a] text-white' : INK_BTN} `}>
+          <div className="mt-2 flex w-full shrink-0 flex-col items-center gap-2.5 rounded-3xl border-2 border-[#1d2b38] bg-white p-4 shadow-[0_4px_0_rgba(29,43,56,0.85)] dark:bg-[#1a1d20]" style={{ animation: 'ucPopIn .2s ease-out both' }}>
+            <div className={`flex items-center gap-2 rounded-full px-4 py-1.5 text-[14px] font-black shadow-[0_3px_0_rgba(29,43,56,0.9)] ${uc?.winner === 'undercover' ? 'border-2 border-[#1d2b38] bg-gradient-to-b from-[#ff8f8f] to-[#ff5d5d] text-white' : INK_BTN}`}>
               <VenetianMask className="h-4.5 w-4.5" /> {uc?.winner === 'undercover' ? '卧底阵营获胜！' : '平民阵营获胜！'}
             </div>
             {uc?.pairWords && (
@@ -1025,25 +1272,26 @@ function RoomGame({ room, onToast, onExit, onRules }: { room: GameRoomView; onTo
                 平民词「{uc.pairWords.a}」· 卧底词「{uc.pairWords.b}」
               </div>
             )}
-            {/* 全员身份 + 得分变化 */}
-            <div className="grid w-full max-w-[320px] grid-cols-2 gap-2">
+            <div className="flex w-full flex-col gap-1">
               {members.map((m) => {
                 const r = resolveMember(m);
                 const role = uc?.allRoles?.[m.id];
+                const word = uc?.allWords?.[m.id] ?? '';
                 const delta = deltas[m.id] ?? 0;
                 return (
-                  <div key={m.id} className={`flex items-center gap-2 rounded-2xl px-2.5 py-2 ${GLASS_SOFT}`}>
-                    <AvatarImg src={r.avatar} name={r.name} size={34} shape="circle" noText={r.noText} />
+                  <div key={m.id} className={`flex items-center gap-2 rounded-2xl px-2.5 py-1.5 ${GLASS_SOFT}`}>
+                    <AvatarImg src={r.avatar} name={r.name} size={32} shape="circle" noText={r.noText} />
                     <div className="min-w-0 flex-1">
                       <div className={`flex items-center gap-1 truncate text-[11.5px] font-bold ${INK}`}>
                         <span className="truncate">{r.name}</span>
                         {isOut(m.id) && <span className="shrink-0 rounded-full bg-[#8a9097]/20 px-1 py-[1px] text-[8.5px] font-bold text-[#6d7379] dark:text-[#9aa0a6]">出局</span>}
                       </div>
-                      <div className="flex items-center gap-1">
-                        <span className={`rounded-full px-1.5 py-[1px] text-[9px] font-bold ${role === 'undercover' ? 'bg-[#e5484d]/12 text-[#b3363a] dark:bg-[#e5484d]/20 dark:text-[#f3a2a4]' : 'bg-[#3a3f45]/10 text-[#3b4046] dark:bg-white/15 dark:text-[#d7dbdf]'}`}>
-                          {role === 'undercover' ? '卧底' : role === 'normal' ? '平民' : '—'}
+                      <div className="flex items-center gap-1.5">
+                        <span className={`rounded-full px-1.5 py-[1px] text-[9px] font-bold ${role === 'undercover' ? 'bg-[#e5484d]/12 text-[#c23c3c]' : role === 'blank' ? 'bg-[#3a4a56]/10 text-[#4b5b66] dark:text-[#a8b2ba]' : 'bg-[#ffd23f]/50 text-[#22303c]'}`}>
+                          {role === 'undercover' ? '卧底' : role === 'blank' ? '白板' : '平民'}
                         </span>
-                        <span className="text-[10px] font-bold tabular-nums text-[#5b6167] dark:text-[#a8adb2]">{m.score}分</span>
+                        <span className="truncate text-[10px] font-bold text-[#5b6b78] dark:text-[#a8adb2]">{role === 'blank' || !word ? '没发词' : `词「${word}」`}</span>
+                        <span className="text-[10px] font-bold tabular-nums text-[#5b6b78] dark:text-[#a8adb2]">{m.score}分</span>
                         {delta > 0 && <span className="text-[10px] font-black text-[#0d9488]">+{delta}</span>}
                       </div>
                     </div>
@@ -1051,84 +1299,52 @@ function RoomGame({ room, onToast, onExit, onRules }: { room: GameRoomView; onTo
                 );
               })}
             </div>
-            <div className="mt-1 flex w-full max-w-[320px] flex-col gap-2">
-              <button type="button" onClick={restart} disabled={busy || members.length < 3} className={`flex items-center justify-center gap-2 rounded-full py-3 text-[15px] font-bold disabled:opacity-50 ${INK_BTN}`}>
+            <div className="flex w-full flex-col gap-2">
+              <button type="button" onClick={restart} disabled={busy || members.length < 3} className={`flex items-center justify-center gap-2 rounded-full py-2.5 text-[14.5px] font-bold disabled:opacity-50 ${INK_BTN}`}>
                 {busy ? <Loader2 className="h-4.5 w-4.5 animate-spin" /> : <RotateCcw className="h-4.5 w-4.5" />} 再来一局
               </button>
-              <button type="button" onClick={() => void leave()} className={`flex items-center justify-center gap-2 rounded-full py-2.5 text-[13.5px] font-bold text-[#3b4046] disabled:opacity-50 dark:text-[#d7dbdf] ${GLASS}`}>
+              <button type="button" onClick={() => void leave()} className={`flex items-center justify-center gap-2 rounded-full py-2 text-[13px] font-bold disabled:opacity-50 ${CARTOON_SOFT}`}>
                 <LogOut className="h-4 w-4" /> 退出房间
               </button>
             </div>
           </div>
         )}
       </div>
-      {/* 玩家条（底部大头像横排 + 分数徽 + 出局置灰 + 当前描述者 Mic 徽） */}
-      <div className="thin-scrollbar flex shrink-0 items-start gap-2.5 overflow-x-auto px-3.5 pt-1.5">
-        {members.map((m) => {
-          const r = resolveMember(m);
-          const out = isOut(m.id);
-          const speaking = phase === 'describe' && speaker?.id === m.id;
-          return (
-            <div key={m.id} className={`flex w-[56px] shrink-0 flex-col items-center gap-[3px] ${out ? 'opacity-50' : ''}`}>
-              <span className="relative">
-                <AvatarImg src={r.avatar} name={r.name} size={46} shape="circle" noText={r.noText} />
-                {speaking && (
-                  <span className="absolute -bottom-1 -right-1 grid h-[19px] w-[19px] place-items-center rounded-full bg-[#3a3f45] text-white shadow ring-2 ring-white">
-                    <Mic className="h-2.5 w-2.5" />
-                  </span>
-                )}
-                {out && (
-                  <span className="absolute -bottom-1 -right-1 grid h-[19px] w-[19px] place-items-center rounded-full bg-[#8a9097] text-white shadow ring-2 ring-white">
-                    <VenetianMask className="h-2.5 w-2.5" />
-                  </span>
-                )}
-              </span>
-              <span className={`w-full truncate text-center text-[10.5px] font-bold ${INK}`}>{r.name}</span>
-              <span className="rounded-full bg-[#22262b]/85 px-1.5 py-[1px] text-[9.5px] font-bold tabular-nums text-white">{m.score}分</span>
-            </div>
-          );
-        })}
-      </div>
-      {/* 聊天弹幕（锁 3 条高度内；系统消息居中灰字——出局/平票/谁投谁都在这里播报） */}
-      <div className={`thin-scrollbar mx-3 mt-1.5 flex max-h-[92px] min-h-[48px] shrink-0 flex-col justify-end gap-[3px] overflow-y-auto rounded-2xl px-2.5 py-1.5 ${GLASS_SOFT}`}>
-        {chatMsgs.length === 0 && <span className={`text-[11px] ${INK_SOFT}`}>房间聊天 · 系统播报也在这里（谁投了谁、谁出局）</span>}
-        {chatMsgs.map((m) => {
-          const isMine = (m.senderKind === 'user' && m.senderId === myUserId) || (!!myMember && m.senderId === myMember.id);
-          if (m.kind === 'system') {
-            return <span key={m.id} className="mx-auto max-w-[92%] truncate rounded-full bg-black/5 px-2.5 py-[3px] text-center text-[10.5px] font-medium text-[#5b6167] dark:bg-white/10 dark:text-[#a8adb2]">{m.content}</span>;
-          }
-          const member = m.senderKind === 'user'
-            ? members.find((x) => x.kind === 'user' && (x.userId === m.senderId || x.id === m.senderId))
-            : members.find((x) => x.id === m.senderId);
-          const name = member ? resolveMember(member).name : m.senderName;
-          return (
-            <div key={m.id} className={`flex w-full items-center gap-1 ${isMine ? 'justify-end' : 'justify-start'}`}>
-              {!isMine && <AvatarImg src={member ? resolveMember(member).avatar : undefined} name={name} size={18} shape="circle" noText={member ? !resolveMember(member).avatar : true} />}
-              <span className={`max-w-[86%] truncate rounded-full px-2 py-[2px] text-[11.5px] ${isMine ? 'font-semibold text-[#3b4046] dark:text-[#d7dbdf]' : 'text-[#4b5257] dark:text-[#c2c7cc]'}`}>
-                {isMine ? m.content : <><b className="font-bold text-[#3a3f45] dark:text-[#d7dbdf]">{name}</b>：{m.content}</>}
-              </span>
-            </div>
-          );
-        })}
-      </div>
-      {/* 聊天输入框（游戏发言走「描述」输入框，聊天走这里——分开） */}
+
+      {/* 底部输入框（随阶段切换）：轮到我=描述（+过） · 出局=观战禁言 · 其余=聊天/讨论 */}
       <div className="flex shrink-0 items-center gap-1.5 px-3 pb-3 pt-1.5">
-        <div className={`flex h-9 min-w-0 flex-1 items-center rounded-full border border-white/70 bg-white/55 px-3.5 backdrop-blur-xl dark:border-white/10 dark:bg-white/8`}>
+        <div className={`flex h-10 min-w-0 flex-1 items-center rounded-full border-2 px-3.5 ${myTurn ? 'border-[#1d2b38] bg-[#ffd23f]/50' : iAmOut && !over ? 'border-[#1d2b38]/30 bg-[#e8ebee] dark:bg-white/8' : 'border-[#1d2b38]/75 bg-white/95 dark:bg-white/12'}`}>
           <input
-            value={chatInput}
-            onChange={(e) => setChatInput(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter') submitChat(); }}
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter') submitInput(); }}
+            disabled={(iAmOut && !over) || (room.status === 'ended' && !over)}
             maxLength={40}
-            placeholder="房间聊天…（试探/演戏/吐槽都行，别暴露词）"
-            className="min-w-0 flex-1 bg-transparent text-[13px] text-[#22262b] outline-none placeholder:text-[#5b6167]/70 dark:text-[#e8eaec] dark:placeholder:text-[#a8adb2]/70"
+            placeholder={myTurn
+              ? '一句话描述你的词（别把词说出去）…'
+              : iAmOut && !over
+                ? '已出局 · 观战中（本局结束后可再来一局）'
+                : phase === 'describe'
+                  ? `等 ${speaker ? resolveMember(speaker).name : ''} 描述…可以先聊天`
+                  : phase === 'discuss'
+                    ? '讨论/聊天…（质问、辩解、演戏都行，别暴露词）'
+                    : phase === 'vote'
+                      ? (myVote ? '你已投票，等结果…（可以聊天）' : '点上面的头像投票 · 也可以聊天')
+                      : '房间聊天…'}
+            className="min-w-0 flex-1 bg-transparent text-[13px] text-[#22303c] outline-none placeholder:text-[#5b6b78]/70 disabled:opacity-60 dark:text-[#e8eaec] dark:placeholder:text-[#a8adb2]/70"
           />
         </div>
+        {myTurn && (
+          <button type="button" aria-label="这轮过" onClick={() => submitInput(true)} disabled={busy} className={`flex h-10 shrink-0 items-center gap-1 rounded-full px-3 text-[12px] font-bold disabled:opacity-50 ${CARTOON_SOFT}`}>
+            <SkipForward className="h-3.5 w-3.5" />过
+          </button>
+        )}
         <button
           type="button"
-          aria-label="发送聊天"
-          onClick={submitChat}
-          disabled={!chatInput.trim()}
-          className={`grid h-9 w-10 shrink-0 place-items-center rounded-full disabled:opacity-50 ${INK_BTN}`}
+          aria-label={myTurn ? '发送描述' : '发送聊天'}
+          onClick={() => submitInput()}
+          disabled={busy || !input.trim() || (iAmOut && !over)}
+          className={`grid h-10 w-11 shrink-0 place-items-center rounded-full disabled:opacity-50 ${INK_BTN}`}
         >
           <Send className="h-4 w-4" />
         </button>

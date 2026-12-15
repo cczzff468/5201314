@@ -377,6 +377,18 @@ export async function POST(req: NextRequest): Promise<Response> {
         }
       }
     }
+    // v4.9.71 谁是卧底机主令「我出局了……他们继续，我不能发言」：出局者（真人本人或
+    // 归属我的已出局 AI）在游戏进行中一律禁言——观战可以，说话不行（终局后恢复自由）
+    if (gameRoomRow.kind === 'undercover' && gameRoomRow.status === 'playing') {
+      const ucSt = safeParse<{ outRowIds?: string[] } | null>(gameRoomRow.stateJson, null);
+      const outs = Array.isArray(ucSt?.outRowIds) ? ucSt!.outRowIds! : [];
+      const senderRowId = senderKind === 'ai'
+        ? senderId
+        : (await db.gameMember.findFirst({ where: { roomId, kind: 'user', userId: user.id } }).catch(() => null))?.id;
+      if (senderRowId && outs.includes(senderRowId)) {
+        return fail('你已经出局啦，安心观战（本局结束后可以再来一局）', 403);
+      }
+    }
     const gMembers = await db.gameMember.findMany({ where: { roomId }, select: { kind: true, userId: true, ownerUserId: true } });
     notify = [...new Set(
       gMembers.flatMap((m) => (m.kind === 'user' ? [m.userId] : m.ownerUserId ? [m.ownerUserId] : []) as string[]),
