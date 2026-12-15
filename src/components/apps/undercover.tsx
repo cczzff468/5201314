@@ -244,7 +244,7 @@ export default function UndercoverApp() {
         <RoomLobby room={kindRoom} onToast={showToast} onLeave={() => setScreen('home')} markExited={(id: string) => setExitRoomId(id)} onRules={() => setPanel('rules')} />
       )}
       {/* 对局（ended 也留在这屏：终局卡在 RoomGame 里） */}
-      {inRoomPlaying && kindRoom && <RoomGame room={kindRoom} onToast={showToast} onExit={() => setScreen('home')} onRules={() => setPanel('rules')} />}
+      {inRoomPlaying && kindRoom && <RoomGame room={kindRoom} onToast={showToast} onExit={() => setScreen('home')} />}
       {/* 匹配浮层 */}
       {matchState?.open && (
         <GameMatchOverlay
@@ -300,10 +300,10 @@ function UcHome({ busy, onCreate, onMatch, onRules }: { busy: boolean; onCreate:
           {/* ② 双入口（v4.9.71 换装：黄卡通主按钮 + 白卡通副按钮） */}
           <div className="flex w-full flex-col items-center gap-2.5">
             <button type="button" disabled={busy} onClick={onCreate} className={`flex w-full max-w-[310px] items-center justify-center gap-2 rounded-full py-3 text-[14.5px] font-bold disabled:opacity-50 ${INK_BTN}`}>
-              {busy ? <Loader2 className="h-4.5 w-4.5 animate-spin" /> : <Users className="h-4.5 w-4.5" />} 多人房间 · 邀好友和 AI
+              {busy ? <Loader2 className="h-4.5 w-4.5 animate-spin" /> : <Users className="h-4.5 w-4.5" />} 多人房间 · 邀好友
             </button>
             <button type="button" disabled={busy} onClick={onMatch} className={`flex w-full max-w-[310px] items-center justify-center gap-2 rounded-full py-2.5 text-[14px] font-bold disabled:opacity-50 ${CARTOON_SOFT}`}>
-              <RefreshCw className="h-4.5 w-4.5" /> 匹配陌生人（AI 自动补位）
+              <RefreshCw className="h-4.5 w-4.5" /> 匹配陌生人
             </button>
           </div>
           {/* ③ 特性三胶囊 */}
@@ -457,25 +457,15 @@ function RoomLobby({ room, onToast, onLeave, markExited, onRules }: {
     onLeave();
   };
 
+  /** v4.9.73 机主令「邀请好友界面匹配陌生人·AI补满删除，点击开局自动匹配陌生人」：
+   *  一步到位（服务端 start 不满配置总人数自动拉 AI 路人补满）——客户端只发一个 start，
+   *  不再需要单独的匹配补满按钮。 */
   const start = async (): Promise<void> => {
     if (busy) return;
     setBusy(true);
     try {
       const r = await onlineApi.gameStart(room.id);
       if (r.room) useOnline.getState().setGameRoom(r.room);
-    } catch (e) { onToast((e as Error).message); } finally { setBusy(false); }
-  };
-
-  /** v4.9.71 机主令「邀请好友可以邀请一个人，然后匹配陌生人」：匹配补满（AI 路人按配置总人数上桌） */
-  const fill = async (): Promise<void> => {
-    if (busy) return;
-    setBusy(true);
-    try {
-      const r = await onlineApi.gameUcFill(room.id);
-      const fresh = (r as { room?: GameRoomView }).room;
-      if (fresh && fresh.id === room.id) useOnline.getState().setGameRoom(fresh);
-      const n = (r as { filled?: number }).filled ?? 0;
-      onToast(n > 0 ? `匹配补位完成（来了 ${n} 位 AI）` : '人已配齐，直接开局吧');
     } catch (e) { onToast((e as Error).message); } finally { setBusy(false); }
   };
 
@@ -617,24 +607,20 @@ function RoomLobby({ room, onToast, onLeave, markExited, onRules }: {
           )}
         </div>
 
-        {/* 房主操作区 */}
+        {/* 房主操作区（v4.9.73 机主令「点击开局自动匹配陌生人」：人数不满配置时服务端
+            自动拉 AI 路人补满再开局，不再需要单独的「匹配补满」按钮） */}
         <div className="mt-4 flex flex-col gap-2">
           {iAmHost ? (
-            <>
-              <button type="button" disabled={busy || seatMembers.length < 3} onClick={() => void start()} className={`flex items-center justify-center gap-2 rounded-full py-3 text-[15px] font-bold disabled:opacity-50 ${INK_BTN}`}>
-                {busy ? <Loader2 className="h-4.5 w-4.5 animate-spin" /> : <Play className="h-4.5 w-4.5" />}
-                开局{seatMembers.length < 3 ? '（至少 3 人）' : ''}
-              </button>
-              <button type="button" disabled={busy || seatMembers.length >= total} onClick={() => void fill()} className={`flex items-center justify-center gap-2 rounded-full py-2.5 text-[13.5px] font-bold disabled:opacity-50 ${CARTOON_SOFT}`}>
-                <RefreshCw className="h-4 w-4" /> 匹配陌生人 · AI 补满到 {total} 人
-              </button>
-            </>
+            <button type="button" disabled={busy} onClick={() => void start()} className={`flex items-center justify-center gap-2 rounded-full py-3 text-[15px] font-bold disabled:opacity-50 ${INK_BTN}`}>
+              {busy ? <Loader2 className="h-4.5 w-4.5 animate-spin" /> : <Play className="h-4.5 w-4.5" />}
+              开局 · 人不够自动匹配陌生人
+            </button>
           ) : (
             <div className={`flex items-center justify-center gap-2 rounded-full py-3 text-[13.5px] font-semibold ${INK} ${GLASS}`}>
               <span className="h-1.5 w-1.5 rounded-full bg-[#3a4a56]" style={{ animation: 'ucPulse 1s ease-in-out infinite' }} /> 等房主开局…
             </div>
           )}
-          <p className={`text-center text-[11px] ${INK_SOFT}`}>邀 1 位好友 + 匹配陌生人补满 · 或全 AI 上桌 · 发词→描述→讨论→互投</p>
+          <p className={`text-center text-[11px] ${INK_SOFT}`}>邀 1 位好友 · 点开局自动匹配陌生人补满 · 发词→描述→讨论→互投</p>
         </div>
       </div>
       {/* 邀请底部弹层 */}
@@ -703,8 +689,11 @@ function InviteSheet({ room, onClose, onToast, onAddAi, friends, busy }: {
   );
 }
 
-// ---------------- 对局（v4.9.71 大改：上面头像条 · 下面聊天流 · 头像投票 · 终局亮词） ----------------
-function RoomGame({ room, onToast, onExit, onRules }: { room: GameRoomView; onToast: (m: string) => void; onExit: () => void; onRules: () => void }) {
+// ---------------- 对局（v4.9.71 大改：上面头像条 · 下面聊天流 · 头像投票 · 终局亮词）
+// v4.9.73 机主令：对局右上角「玩法」退役；聊天名字头像重排（头像左·名字：气泡上方）；
+// 讨论阶段可「跳过直接投票」（ucTimeup force）；头像右下角不再有任何图标/提示（麦克风/
+// 面具/我投的徽全退役——出局看名字划线灰、轮到谁看阶段提示行） ----------------
+function RoomGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m: string) => void; onExit: () => void }) {
   const myUserId = useOnline((s) => s.me?.userId ?? '');
   const resolveMember = useResolveMember();
   const uc = room.uc;
@@ -1088,6 +1077,14 @@ function RoomGame({ room, onToast, onExit, onRules }: { room: GameRoomView; onTo
     void act(() => onlineApi.gameRestart(room.id)).then(() => setBusy(false));
   };
 
+  /** v4.9.73 机主令「讨论可以跳过直接投票」：discuss 阶段随时点（服务端 force 免计时
+   *  收口进 vote；谁都能点） */
+  const skipDiscuss = (): void => {
+    if (busy) return;
+    setBusy(true);
+    void act(() => onlineApi.gameUcTimeup(room.id, true)).then(() => setBusy(false));
+  };
+
   // ---------- 渲染 ----------
   const phaseTitle = phase === 'deal' ? '发词' : phase === 'describe' ? '描述' : phase === 'discuss' ? '讨论' : phase === 'vote' ? '投票' : phase === 'reveal' ? '揭晓' : '终局';
   const voteCounts = useMemo(() => {
@@ -1105,29 +1102,24 @@ function RoomGame({ room, onToast, onExit, onRules }: { room: GameRoomView; onTo
 
   return (
     <div className="flex h-full flex-col">
-      {/* 顶栏：退出 + 轮次 | 右上角 玩法 胶囊 */}
+      {/* 顶栏：退出 + 轮次（v4.9.73 机主令「右上角玩法删除」——只留阶段计时胶囊） */}
       <IOSNavBar
         title={`谁是卧底 · 第${round}轮`}
         large={false}
         transparent
         left={<button type="button" onClick={() => void leave()} className="flex items-center gap-1 rounded-full px-2.5 py-1 text-[12.5px] font-semibold text-[#3b4046] dark:text-[#d7dbdf]"><LogOut className="h-3.5 w-3.5" />退出房间</button>}
         right={(
-          <div className="flex items-center gap-1.5">
-            <span className="rounded-full bg-[#ffd23f] px-2 py-1 text-[10.5px] font-bold text-[#22303c] ring-1 ring-[#1d2b38]/70">{phaseTitle}{!over ? ` ${leftSec}s` : ''}</span>
-            <button type="button" onClick={onRules} className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold ${INK} ${GLASS}`}>
-              <KeyRound className="h-3 w-3 text-[#3a4a56]" />玩法
-            </button>
-          </div>
+          <span className="rounded-full bg-[#ffd23f] px-2 py-1 text-[10.5px] font-bold text-[#22303c] ring-1 ring-[#1d2b38]/70">{phaseTitle}{!over ? ` ${leftSec}s` : ''}</span>
         )}
       />
 
-      {/* 顶部头像条（v4.9.71 机主令「上面显示头像」）：终局每人头顶亮词（机主令「赢了输了以后
-          头像上面会显示每个人的词」）· 出局戴面具灰 · 轮到描述戴麦克风 · 投票=点头像+票数 */}
+      {/* 顶部头像条（v4.9.71 机主令「上面显示头像」）：终局每人头顶亮词 · 投票=点头像+票数。
+          v4.9.73 机主令「头像右下角不要有任何图标提示」：麦克风/面具/我投的徽全退役
+          ——轮到谁看阶段提示行、出局看头像灰度+名字划线、我投谁看黄底高亮 */}
       <div className="thin-scrollbar flex shrink-0 items-start gap-2 overflow-x-auto px-3 pt-1.5">
         {members.map((m) => {
           const r = resolveMember(m);
           const out = isOut(m.id);
-          const speaking = phase === 'describe' && speaker?.id === m.id;
           const myWordShown = over ? uc?.allWords?.[m.id] : undefined;
           const votable = canVote && m.id !== myMember?.id && !out;
           const votes = voteCounts.get(m.id) ?? 0;
@@ -1145,22 +1137,9 @@ function RoomGame({ room, onToast, onExit, onRules }: { room: GameRoomView; onTo
                 {over ? (myWordShown ? myWordShown : role === 'blank' ? '白板' : '—') : '.'}
               </span>
               <span className="relative">
-                <AvatarImg src={r.avatar} name={r.name} size={44} shape="circle" noText={r.noText} />
-                {speaking && (
-                  <span className="absolute -bottom-1 -right-1 grid h-[18px] w-[18px] place-items-center rounded-full border border-[#1d2b38] bg-[#ffd23f] text-[#22303c] shadow ring-2 ring-white">
-                    <Mic className="h-2.5 w-2.5" />
-                  </span>
-                )}
-                {out && (
-                  <span className="absolute -bottom-1 -right-1 grid h-[18px] w-[18px] place-items-center rounded-full bg-[#8a9097] text-white shadow ring-2 ring-white">
-                    <VenetianMask className="h-2.5 w-2.5" />
-                  </span>
-                )}
+                <AvatarImg src={r.avatar} name={r.name} size={44} shape="circle" noText={r.noText} className={out ? 'opacity-55 grayscale' : ''} />
                 {phase === 'vote' && !out && votes > 0 && (
                   <span className="absolute -top-1 -right-1 grid h-[17px] min-w-[17px] place-items-center rounded-full bg-[#e5484d] px-1 text-[9.5px] font-black tabular-nums text-white ring-2 ring-white">{votes}</span>
-                )}
-                {myVote === m.id && (
-                  <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-[#1d2b38] px-1.5 py-0 text-[8px] font-bold text-white">我投的</span>
                 )}
               </span>
               <span className={`w-full truncate text-center text-[10px] font-bold ${out ? 'text-[#8a9097] line-through' : INK}`}>{r.name}</span>
@@ -1185,7 +1164,8 @@ function RoomGame({ room, onToast, onExit, onRules }: { room: GameRoomView; onTo
         </div>
       )}
 
-      {/* 阶段提示胶囊 */}
+      {/* 阶段提示胶囊（v4.9.73 机主令「讨论可以跳过直接投票」：discuss 阶段右侧挂
+          「跳过·直接投票」白卡通按钮，点了服务端免计时收口进 vote） */}
       {!over && (
         <div className="mx-3 mt-1 flex shrink-0 items-center gap-1.5">
           <span className={`flex min-w-0 flex-1 items-center gap-1.5 truncate rounded-full px-3 py-1 text-[11.5px] font-semibold ${INK} ${GLASS}`}>
@@ -1196,6 +1176,11 @@ function RoomGame({ room, onToast, onExit, onRules }: { room: GameRoomView; onTo
             {phase === 'vote' && (myVote ? `你已投给 ${nameOf(myVote)} · 等大家投完` : iAmOut ? '大家投票中…（你已出局，观战中）' : '投票中——点上面的头像投出去（不能投自己）')}
             {phase === 'reveal' && '出局揭晓，马上开下一轮…'}
           </span>
+          {phase === 'discuss' && !iAmOut && (
+            <button type="button" onClick={skipDiscuss} disabled={busy} className={`flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1.5 text-[11px] font-bold disabled:opacity-50 ${CARTOON_SOFT}`}>
+              <SkipForward className="h-3 w-3" />跳过 · 直接投票
+            </button>
+          )}
         </div>
       )}
 
@@ -1221,15 +1206,21 @@ function RoomGame({ room, onToast, onExit, onRules }: { room: GameRoomView; onTo
             ? members.find((x) => x.kind === 'user' && (x.userId === m.senderId || x.id === m.senderId))
             : members.find((x) => x.id === m.senderId);
           const name = member ? resolveMember(member).name : m.senderName;
+          // v4.9.73 机主令「聊天名字头像美化+位置调整+加上'：'」：别人=头像靠左，
+          // 名字行（名字：）在气泡上方，气泡只装内容；我的=黄泡靠右不带名
           return (
-            <div key={m.id} className={`flex w-full items-end gap-1.5 ${isMine ? 'justify-end' : 'justify-start'}`}>
-              {!isMine && <AvatarImg src={member ? resolveMember(member).avatar : undefined} name={name} size={30} shape="circle" noText={member ? !resolveMember(member).avatar : true} />}
-              <span className={`max-w-[76%] rounded-2xl px-3 py-1.5 text-[12.5px] leading-snug ${isMine
-                ? 'rounded-br-sm border-2 border-[#1d2b38]/60 bg-[#ffd23f] font-semibold text-[#22303c]'
-                : 'rounded-bl-sm border-2 border-[#1d2b38]/15 bg-white text-[#33424d] dark:bg-white/10 dark:text-[#d7dde2]'}`}>
-                {!isMine && <b className="mr-1 font-bold text-[#3a4a56] dark:text-[#c2ccd4]">{name}</b>}
-                {m.content}
-              </span>
+            <div key={m.id} className={`flex w-full items-start gap-2 ${isMine ? 'justify-end' : 'justify-start'}`}>
+              {!isMine && <AvatarImg src={member ? resolveMember(member).avatar : undefined} name={name} size={32} shape="circle" noText={member ? !resolveMember(member).avatar : true} />}
+              <div className={`flex min-w-0 max-w-[78%] flex-col ${isMine ? 'items-end' : 'items-start'}`}>
+                {!isMine && (
+                  <span className="mb-[2px] max-w-full truncate pl-0.5 text-[10px] font-bold text-[#8a97a3] dark:text-[#a8adb2]">{name}：</span>
+                )}
+                <span className={`rounded-2xl px-3 py-1.5 text-[12.5px] leading-snug ${isMine
+                  ? 'rounded-br-sm border-2 border-[#1d2b38]/60 bg-[#ffd23f] font-semibold text-[#22303c]'
+                  : 'rounded-bl-sm border-2 border-[#1d2b38]/15 bg-white text-[#33424d] shadow-sm dark:bg-white/10 dark:text-[#d7dde2]'}`}>
+                  {m.content}
+                </span>
+              </div>
             </div>
           );
         })}
