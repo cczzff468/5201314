@@ -24,7 +24,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Brush, ChevronLeft, Users, Play, Plus, LogOut, Loader2, RefreshCw, Crown, Dices,
   Trash2, Undo2, X, Send, Settings as SettingsIcon, Sparkles, Search, SkipForward, KeyRound,
-  Lightbulb, Pipette, Eraser, Timer,
+  Lightbulb, Pipette, Eraser, Timer, Images,
 } from 'lucide-react';
 import { IOSNavBar, IOSScreen } from '@/components/ios/IOSNavBar';
 import { AvatarImg } from '@/components/apps/online/bubbles';
@@ -44,6 +44,7 @@ import {
 } from '@/lib/games/game-ai';
 import { bindBgm, dgBgmFlag, hapticSpin, hapticStone, hapticWin } from '@/lib/games/game-audio';
 import { useMyGlobalIdentity } from '@/lib/games/identity';
+import { recordGameResult, loadDgArtworks, pushDgArtwork, clearDgArtworks, gameSoundAllOn, type DgArtwork } from '@/lib/games/records';
 import { generateFreePhoto, imgGenConfigReady } from '@/lib/imggen';
 import { describeImagesAuto } from '@/lib/vision-client';
 
@@ -80,7 +81,8 @@ function strokeWidthOf(w: number, canvasW: number): number {
 let ac: AudioContext | null = null;
 let sndOn = (): boolean => true;
 function ensureDgAudio(): void {
-  try { sndOn = () => window.localStorage.getItem('dg-sound') !== '0'; } catch { /* 忽略 */ }
+  // v4.9.76 叠全局游戏音效总开关（game-sound-all）：设置里关了全游戏音效全静
+  try { sndOn = () => window.localStorage.getItem('dg-sound') !== '0' && gameSoundAllOn(); } catch { /* 忽略 */ }
   if (ac) return;
   try { ac = new (window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext)(); } catch { /* 忽略 */ }
 }
@@ -142,7 +144,7 @@ function useResolveMember(): (m: GameMemberView) => { name: string; avatar?: str
 
 // ---------------- App 壳 ----------------
 type Screen = 'home' | 'lobby' | 'room';
-type Panel = 'none' | 'settings' | 'words';
+type Panel = 'none' | 'settings' | 'words' | 'arts';
 
 export default function DrawGuessApp() {
   const [screen, setScreen] = useState<Screen>('home');
@@ -233,15 +235,16 @@ export default function DrawGuessApp() {
       {screen === 'home' && (!kindRoom || kindRoom.status === 'ended' || exitedRoom) && (
         <DgHome busy={busy} onCreate={() => void createRoom()} onMatch={() => void matchStranger()} onPanel={setPanel} />
       )}
-      {/* 覆盖面板：设置（含玩法说明）/ 自定义词库 */}
+      {/* 覆盖面板：设置（含玩法说明）/ 自定义词库 / v4.9.76 作品集 */}
       {panel === 'settings' && <DgSettingsPanel onClose={() => setPanel('none')} />}
       {panel === 'words' && kindRoom && <DgWordsSheet room={kindRoom} onClose={() => setPanel('none')} onToast={showToast} />}
+      {panel === 'arts' && <DgGallerySheet onClose={() => setPanel('none')} />}
       {/* 房间大厅 */}
       {inRoomLobby && kindRoom && (
         <RoomLobby room={kindRoom} onToast={showToast} onLeave={() => setScreen('home')} onOpenWords={() => setPanel('words')} markExited={(id: string) => setExitRoomId(id)} />
       )}
       {/* 对局 */}
-      {inRoomPlaying && kindRoom && <RoomGame room={kindRoom} onToast={showToast} onExit={() => setScreen('home')} onOpenWords={() => setPanel('words')} />}
+      {inRoomPlaying && kindRoom && <RoomGame room={kindRoom} onToast={showToast} onExit={() => setScreen('home')} onOpenWords={() => setPanel('words')} onOpenArts={() => setPanel('arts')} />}
       {/* 匹配浮层 */}
       {matchState?.open && (
         <GameMatchOverlay
@@ -400,6 +403,62 @@ function DgWordsSheet({ room, onClose, onToast }: { room: GameRoomView; onClose:
         <button type="button" disabled={saving || !text.trim()} onClick={() => void save()} className={`mt-3 flex items-center justify-center gap-2 rounded-full py-3 text-[15px] font-bold disabled:opacity-50 ${INK_BTN}`}>
           {saving ? <Loader2 className="h-4.5 w-4.5 animate-spin" /> : <Sparkles className="h-4.5 w-4.5" />} 加进词库
         </button>
+      </div>
+    </div>
+  );
+}
+
+// ---------------- v4.9.76 作品集（每轮亮词自动存画 · 最近 12 张随时回看） ----------------
+function DgGallerySheet({ onClose }: { onClose: () => void }) {
+  const [arts, setArts] = useState<DgArtwork[]>([]);
+  const [confirmClear, setConfirmClear] = useState(false);
+  useEffect(() => {
+    const refresh = (): void => setArts(loadDgArtworks());
+    refresh();
+    window.addEventListener('dg-gallery-changed', refresh);
+    return () => window.removeEventListener('dg-gallery-changed', refresh);
+  }, []);
+  return (
+    <div className="absolute inset-0 z-40 flex flex-col bg-white/85 backdrop-blur-2xl dark:bg-[#101214]/90" style={{ animation: 'dgPopIn .18s ease-out both' }}>
+      <IOSNavBar
+        title="作品集"
+        large={false}
+        transparent
+        left={<button type="button" onClick={onClose} className="flex items-center gap-0.5 text-[13px] font-semibold text-[#3b4046] dark:text-[#d7dbdf]"><ChevronLeft className="h-4 w-4" />返回</button>}
+        right={arts.length > 0 ? (
+          <button type="button" onClick={() => { if (confirmClear) { clearDgArtworks(); setConfirmClear(false); } else setConfirmClear(true); }} className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold ${INK} ${GLASS}`}>
+            <Trash2 className="h-3 w-3 text-[#3a3f45]" />{confirmClear ? '确认清空？' : '清空'}
+          </button>
+        ) : undefined}
+      />
+      <div className="thin-scrollbar flex-1 overflow-y-auto px-4 pb-8 pt-1">
+        <p className={`text-[11.5px] font-medium ${INK_SOFT}`}>每轮亮词时自动把画存进来 · 最近 12 张（只在本机保存）</p>
+        {arts.length === 0 ? (
+          <div className={`mt-8 rounded-3xl px-5 py-10 text-center ${GLASS}`}>
+            <Images className="mx-auto h-10 w-10 text-[#9aa0a6]" />
+            <p className={`mt-2.5 text-[13.5px] font-bold ${INK}`}>还没有作品</p>
+            <p className={`mt-1 text-[12px] font-medium ${INK_SOFT}`}>打一局你画我猜——亮词的画会自动存到这里</p>
+          </div>
+        ) : (
+          <div className="mt-3 grid grid-cols-2 gap-3">
+            {arts.map((a) => {
+              const d = new Date(a.at);
+              const pad = (n: number): string => String(n).padStart(2, '0');
+              return (
+                <div key={a.id} className={`overflow-hidden rounded-2xl border-2 border-[#1d2b38]/80 bg-white shadow-[0_3px_0_rgba(29,43,56,0.6)]`}>
+                  <img src={a.shot} alt={`画的「${a.word}」`} className="aspect-square w-full object-cover" loading="lazy" />
+                  <div className="px-2.5 py-2">
+                    <p className="truncate text-[13px] font-black text-[#22303c]">{a.word}</p>
+                    <p className="mt-0.5 truncate text-[10.5px] font-bold text-[#5b6b78]">
+                      {a.drawerName} 画{a.winnerName ? ` · ${a.winnerName} 猜中` : ' · 没人猜中'}
+                    </p>
+                    <p className="mt-0.5 text-[9.5px] font-medium text-[#9aa0a6] tabular-nums">{d.getMonth() + 1}月{d.getDate()}日 {pad(d.getHours())}:{pad(d.getMinutes())}</p>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
     </div>
   );
@@ -593,7 +652,7 @@ function InviteSheet({ room, onClose, onToast, onAddAi, friends, busy }: {
 }
 
 // ---------------- 对局（v4.9.68 灰白毛玻璃 + 抢答制 + 布局重排） ----------------
-function RoomGame({ room, onToast, onExit, onOpenWords }: { room: GameRoomView; onToast: (m: string) => void; onExit: () => void; onOpenWords: () => void }) {
+function RoomGame({ room, onToast, onExit, onOpenWords, onOpenArts }: { room: GameRoomView; onToast: (m: string) => void; onExit: () => void; onOpenWords: () => void; onOpenArts: () => void }) {
   const myUserId = useOnline((s) => s.me?.userId ?? '');
   const resolveMember = useResolveMember();
   const dg = room.dg;
@@ -631,6 +690,10 @@ function RoomGame({ room, onToast, onExit, onOpenWords }: { room: GameRoomView; 
    *  弹窗里展示「画家的画」（机主令「谁赢出现一个弹窗，上面显示赢那个人的头像名字，
    *  答案，画家的画」） */
   const [revealShot, setRevealShot] = useState<string | null>(null);
+  /** v4.9.76 作品集/战绩喂点的本轮去重键（seed:round，一轮只存一次） */
+  const artSavedRef = useRef('');
+  /** v4.9.76 作品集弹窗开关 */
+  const [artOpen, setArtOpen] = useState(false);
 
   // 当前阶段剩余秒（500ms 心跳）
   const phase = dg?.phase ?? 'roles';
@@ -720,14 +783,43 @@ function RoomGame({ room, onToast, onExit, onOpenWords }: { room: GameRoomView; 
   }, [phase, iAmDrawer, dg?.word, dg?.round, room.seed]);
 
   // v4.9.73 reveal 快照：阶段一翻到亮词就把画拍下来（dgReveal 不清笔迹，快照来得及；
-  //  空画板也拍——弹窗里显示白纸而不是永远「加载中」）
+  //  空画板也拍——弹窗里显示白纸而不是永远「加载中」）。
+  // v4.9.76 追加：同一张快照顺手存进作品集（最近 12 张随时回看）+ 战绩中心喂点
+  //  （我猜中→胜+3；我画完→平局档记词与猜中者）——seed:round 去重只存一次
   useEffect(() => {
     if (phase !== 'reveal') { setRevealShot(null); return; }
     const z = useOnline.getState().gameRoom;
     const strokes = z?.dg?.strokes ?? [];
     const img = z?.dg?.drawerImg ?? null;
+    const artKey = `${room.seed}:${z?.dg?.round ?? 0}`;
     let alive = true;
-    void snapshotCanvas(strokes, img).then((snap) => { if (alive && snap) setRevealShot(snap); });
+    void snapshotCanvas(strokes, img).then((snap) => {
+      if (!alive || !snap) return;
+      setRevealShot(snap);
+      if (artSavedRef.current === artKey) return;
+      artSavedRef.current = artKey;
+      const log = z?.dg?.roundLog?.[(z.dg.roundLog?.length ?? 0) - 1] ?? null;
+      if (!log) return;
+      const drawerM = members.find((m) => m.id === z?.dg?.drawerRowId) ?? null;
+      const dr = drawerM ? resolveMember(drawerM) : null;
+      pushDgArtwork({
+        at: Date.now(),
+        word: log.word,
+        drawerName: dr?.name ?? '画者',
+        drawerAvatar: dr?.avatar,
+        winnerName: log.winnerName ?? null,
+        shot: snap,
+      });
+      // 战绩：我猜中 → 胜 +3；我是画者 → 平档（画者不计分，note 里记词与猜中者）
+      const myNames = myMember ? [resolveMember(myMember).name, myMember.name] : [];
+      const iWon = !!log.winnerName && myNames.includes(log.winnerName);
+      const others = members.filter((m) => !m.isMe).map((m) => ({ name: resolveMember(m).name, avatar: resolveMember(m).avatar }));
+      if (iWon) {
+        recordGameResult({ kind: 'drawguess', rank: 1, total: members.length, delta: 3, outcome: 'win', note: `猜中「${log.word}」`, players: others });
+      } else if (drawer?.isMe) {
+        recordGameResult({ kind: 'drawguess', rank: log.winnerName ? 1 : 2, total: members.length, delta: 0, outcome: 'draw', note: `我画的「${log.word}」${log.winnerName ? `，${log.winnerName} 猜中` : '，没人猜中'}`, players: others });
+      }
+    });
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase, dg?.turnSeq]);
@@ -1310,9 +1402,15 @@ function RoomGame({ room, onToast, onExit, onOpenWords }: { room: GameRoomView; 
         transparent
         left={<button type="button" onClick={() => void leave()} className="flex items-center gap-1 rounded-full px-2.5 py-1 text-[12.5px] font-semibold text-[#3b4046] dark:text-[#d7dbdf]"><LogOut className="h-3.5 w-3.5" />退出房间</button>}
         right={(
-          <button type="button" onClick={onOpenWords} className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold ${INK} ${GLASS}`}>
-            <Sparkles className="h-3 w-3 text-[#3a3f45]" />词库{wordsCount > 0 ? ` ${wordsCount}` : ''}
-          </button>
+          <span className="flex items-center gap-1.5">
+            {/* v4.9.76 作品集：每轮亮词自动存画，随时回看 */}
+            <button type="button" aria-label="作品集" onClick={onOpenArts} className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold ${INK} ${GLASS}`}>
+              <Images className="h-3 w-3 text-[#3a3f45]" />作品
+            </button>
+            <button type="button" onClick={onOpenWords} className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold ${INK} ${GLASS}`}>
+              <Sparkles className="h-3 w-3 text-[#3a3f45]" />词库{wordsCount > 0 ? ` ${wordsCount}` : ''}
+            </button>
+          </span>
         )}
       />
       {/* 词面 / 计时（v4.9.71 机主令「把时间放在词语那里」：合成一条黄色卡通胶囊——⏱秒数 | 题目） */}

@@ -2341,7 +2341,8 @@ export type AppId =
   | 'gomoku'
   | 'drawguess'
   | 'undercover'
-  | 'wishlist';
+  | 'wishlist'
+  | 'gamerecord';
 
 export type AppPhase = 'closed' | 'opening' | 'open' | 'closing';
 

@@ -239,13 +239,22 @@ async function ucEndGame(
   const deltas: Record<string, number> = {};
   for (const m of sorted) {
     const role = st.assignments[m.id];
-    if (!role || out.has(m.id)) continue;
-    const d = winner === 'civilians' ? (role === 'normal' ? 3 : 0) : (role === 'undercover' ? 5 : 0);
+    if (!role) continue;
+    // v4.9.76 白板胜利规则：白板没拿到词、全靠装——只要活到终局（无论哪边阵营赢）
+    // 就算个人独赢 +6（出局的白板没有）；阵营分照旧：平民赢存活平民 +3 / 卧底赢存活卧底 +5
+    const d = out.has(m.id) ? 0
+      : role === 'blank' ? 6
+        : winner === 'civilians' ? (role === 'normal' ? 3 : 0) : (role === 'undercover' ? 5 : 0);
     if (d > 0) {
       deltas[m.id] = d;
       await db.gameMember.update({ where: { id: m.id }, data: { score: { increment: d } } }).catch(() => undefined);
       m.score += d;
     }
+  }
+  // v4.9.76 有活白板 → 单独补一条播报（TA 全程没被看穿）
+  const aliveBlanks = sorted.filter((m) => !out.has(m.id) && st.assignments[m.id] === 'blank');
+  if (aliveBlanks.length > 0) {
+    await gameSysMsg(room.id, `${aliveBlanks.map((m) => m.name).join('、')} 是白板——没拿到词装到终局，个人独赢 +6！`, gameRoomUserIds(sorted));
   }
   const ended = (await db.gameRoom.update({
     where: { id: room.id },
