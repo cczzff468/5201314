@@ -60,26 +60,49 @@ export const UC_PAIRS: Array<{ a: string; b: string }> = [
 ];
 
 /** 各阶段时限（秒）：deal 发词过渡 5s 自动进 describe；describe 单人 25s（超时替 TA 记
- *  「（想了一会儿没说出口）」轮下一位）；vote 20s（超时未投算弃票）；reveal 10s 自动开
- *  下一轮；over 终局不计时（房间此时已 ended，看门狗不武装）。 */
-export const UC_PHASE_SECONDS: Record<UcPhase, number> = { deal: 5, describe: 25, vote: 20, reveal: 10, over: 3600 };
+ *  「（想了一会儿没说出口）」轮下一位）——v4.9.71 机主令整段描述预算 150s（UC_DESC_TOTAL_SECONDS，
+ *  预算耗尽没说的这轮不说了，直接进讨论）；discuss 讨论 150s（v4.9.71 新阶段：描述完
+ *  给 150 秒自由讨论，AI 按人设记忆上下文参与）；vote 20s（超时未投算弃票）；reveal 10s
+ *  自动开下一轮；over 终局不计时（房间此时已 ended，看门狗不武装）。 */
+export const UC_PHASE_SECONDS: Record<UcPhase, number> = { deal: 5, describe: 25, discuss: 150, vote: 20, reveal: 10, over: 3600 };
 
-export type UcPhase = 'deal' | 'describe' | 'vote' | 'reveal' | 'over';
-/** 座位身份：normal=平民（拿 a 词）/ undercover=卧底（拿 b 词） */
-export type UcRole = 'normal' | 'undercover';
+/** v4.9.71 整段描述阶段总预算（秒）：机主令「一人一句描述，时间 150 秒」——
+ *  快桌全员说完提前进讨论；慢桌到点没说的这轮不说了，直接进讨论。 */
+export const UC_DESC_TOTAL_SECONDS = 150;
+
+export type UcPhase = 'deal' | 'describe' | 'discuss' | 'vote' | 'reveal' | 'over';
+/** 座位身份：normal=平民（拿 a 词）/ undercover=卧底（拿 b 词）/ blank=白板（v4.9.71 新增：
+ *  不发词，听着大家的描述含糊带过，谁都不投 TA 就赢了心跳） */
+export type UcRole = 'normal' | 'undercover' | 'blank';
 /** 终局胜负阵营 */
 export type UcWinner = 'civilians' | 'undercover';
+
+/** v4.9.71 大厅人数配置（机主令「可以设置平民卧底白板多少个」） */
+export interface UcSetupCfg {
+  civilians: number;
+  undercover: number;
+  blanks: number;
+  /** 自定义词对（选词配置=自定义时填；空=随机词库） */
+  wordA?: string;
+  wordB?: string;
+}
 
 /** 服务端权威状态（stateJson 全量存；词不下发视图——按 assignments + pairIdx 现算） */
 export interface UcState {
   phase: UcPhase;
   round: number;
-  /** UC_PAIRS 下标（本局词对） */
+  /** UC_PAIRS 下标（本局词对；自定义词对时 -1） */
   pairIdx: number;
-  /** rowId → 身份（normal/undercover）；中途退房者保留记录（不复活，照常判身份） */
+  /** v4.9.71 自定义词对（选词配置=自定义时用；随机时 null） */
+  customPair: { a: string; b: string } | null;
+  /** v4.9.71 大厅人数配置快照（开局带进状态，再来一局照它重开） */
+  ucCfg: { civilians: number; undercover: number; blanks: number } | null;
+  /** rowId → 身份（normal/undercover/blank）；中途退房者保留记录（不复活，照常判身份） */
   assignments: Record<string, UcRole>;
   /** 当前描述者在存活座位表（按座位序）里的下标 */
   speakerIdx: number;
+  /** v4.9.71 本段描述阶段开始时刻（ms，150s 总预算基准；每次进 describe 刷新） */
+  descAt: number;
   /** 本局全部描述流水（跨轮保留，视图截尾下发） */
   descriptions: Array<{ rowId: string; text: string; round: number }>;
   /** 本轮投票：rowId → 投给谁（每轮进入 vote 时清空） */
@@ -114,6 +137,8 @@ export interface UcView {
   speakerRowId: string | null;
   /** 描述流水（全员可见，截尾 60 条） */
   descriptions: Array<{ rowId: string; text: string; round: number }>;
+  /** v4.9.71 本段描述阶段开始时刻（客户端 150s 总预算倒计时用） */
+  descAt: number | null;
   /** 本轮投票（全员公开：rowId → 投给谁） */
   votes: Record<string, string>;
   /** 已出局成员 */
@@ -125,9 +150,17 @@ export interface UcView {
   pairWords: { a: string; b: string } | null;
   /** 终局全员身份（仅 phase='over' 下发） */
   allRoles: Record<string, UcRole> | null;
+  /** v4.9.71 终局全员词（机主令「赢了输了以后头像上面会显示每个人的词」：仅 over 下发，
+   *  rowId → TA 拿到的词；白板发空串） */
+  allWords: Record<string, string> | null;
   winner: UcWinner | null;
   turnSeq: number;
   phaseAt: number;
+  /** v4.9.71 等待房下发大厅配置（对局中 null）：平民/卧底/白板人数 */
+  setup: { civilians: number; undercover: number; blanks: number } | null;
+  /** v4.9.71 等待房下发自定义词对（选词配置=自定义且填全时非空） */
+  setupWordA: string;
+  setupWordB: string;
 }
 
 export function initUcState(): UcState {
@@ -135,8 +168,11 @@ export function initUcState(): UcState {
     phase: 'deal',
     round: 1,
     pairIdx: -1,
+    customPair: null,
+    ucCfg: null,
     assignments: {},
     speakerIdx: 0,
+    descAt: 0,
     descriptions: [],
     votes: {},
     outRowIds: [],
@@ -197,27 +233,52 @@ export function ucPickPair(usedPairs: number[]): number {
   return idxPool[Math.floor(Math.random() * idxPool.length)];
 }
 
-/** 开局发词：挑词对 + 洗牌定卧底（≥7 人 2 个卧底，其余 1 个）——写 assignments 并记账 usedPairs */
-export function ucDeal(st: UcState, rowIds: string[]): void {
-  st.pairIdx = ucPickPair(st.usedPairs);
-  st.usedPairs.push(st.pairIdx);
-  if (st.usedPairs.length > 16) st.usedPairs = st.usedPairs.slice(-16);
+/** 开局发词：v4.9.71 可配（机主令「可以设置平民卧底白板多少个」+「选词配置可以随机也可以
+ *  自定义」）——卧底/白板人数来自大厅配置（越界自动夹回合法域），词对用自定义或随机词库；
+ *  写 assignments（前 undercover 个=卧底，接着 blanks 个=白板，其余平民）并记账 usedPairs。 */
+export function ucDeal(
+  st: UcState,
+  rowIds: string[],
+  opts: { undercover?: number; blanks?: number; customPair?: { a: string; b: string } | null } = {},
+): void {
+  const custom = opts.customPair && opts.customPair.a && opts.customPair.b
+    ? { a: opts.customPair.a.slice(0, 12), b: opts.customPair.b.slice(0, 12) }
+    : null;
+  if (custom) {
+    st.customPair = custom;
+    st.pairIdx = -1;
+  } else {
+    st.customPair = null;
+    st.pairIdx = ucPickPair(st.usedPairs);
+    st.usedPairs.push(st.pairIdx);
+    if (st.usedPairs.length > 16) st.usedPairs = st.usedPairs.slice(-16);
+  }
   const pool = [...rowIds];
   for (let i = pool.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
     [pool[i], pool[j]] = [pool[j], pool[i]];
   }
-  const undercoverCount = rowIds.length >= 7 ? 2 : 1;
+  // 越界夹回：至少留 2 个平民（卧底 ≤ 总-2）；白板不挤占平民的底线（平民 ≥ 2）
+  const fallbackUc = rowIds.length >= 7 ? 2 : 1;
+  let undercoverCount = Math.max(1, Math.min(opts.undercover ?? fallbackUc, rowIds.length - 2));
+  let blankCount = Math.max(0, Math.min(opts.blanks ?? 0, rowIds.length - undercoverCount - 2));
+  if (rowIds.length - undercoverCount - blankCount < 2) {
+    // 极小桌面（3 人配白板等）：先砍白板保平民
+    blankCount = Math.max(0, rowIds.length - undercoverCount - 2);
+    if (rowIds.length - undercoverCount - blankCount < 2) undercoverCount = Math.max(1, rowIds.length - blankCount - 2);
+  }
   const assignments: Record<string, UcRole> = {};
   for (let i = 0; i < rowIds.length; i++) {
-    assignments[pool[i]] = i < undercoverCount ? 'undercover' : 'normal';
+    assignments[pool[i]] = i < undercoverCount ? 'undercover' : i < undercoverCount + blankCount ? 'blank' : 'normal';
   }
   st.assignments = assignments;
 }
 
-/** 某成员拿到的词（pairIdx + 身份现算；没发到词的座位返回 ''） */
-export function ucWordFor(pairIdx: number, role: UcRole | undefined): string {
+/** 某成员拿到的词（pairIdx + 身份现算；白板/没发到词的座位返回 ''；自定义词对优先） */
+export function ucWordFor(pairIdx: number, role: UcRole | undefined, customPair?: { a: string; b: string } | null): string {
+  if (!role || role === 'blank') return '';
+  if (customPair) return role === 'undercover' ? customPair.b : customPair.a;
   const pair = UC_PAIRS[pairIdx];
-  if (!pair || !role) return '';
+  if (!pair) return '';
   return role === 'undercover' ? pair.b : pair.a;
 }

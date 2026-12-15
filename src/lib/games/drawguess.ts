@@ -30,10 +30,11 @@ export const DG_WORD_BANK: Record<string, string[]> = {
 export const DG_FLAT_BANK: Array<{ w: string; c: string }> = Object.entries(DG_WORD_BANK)
   .flatMap(([c, ws]) => ws.map((w) => ({ w, c: String(c) })));
 
-/** 各阶段时限（秒）：roles 选边 60s 自动补位；drawing 90s；reveal 12s 自动下一轮
+/** 各阶段时限（秒）：roles 选边 60s 自动补位；drawing 150s（v4.9.71 机主令「时间再长一点，
+ * 150 秒」）；reveal 12s 自动下一轮
  *  v4.9.67 机主令「不要用户和 AI 来选择词，随机选择词」：wordPick 阶段退役（老房间存量状态
  *  由 dgTimeup 看门狗自愈），新对局 roles 收口直接随机发词进 drawing。 */
-export const DG_PHASE_SECONDS: Record<DgPhase, number> = { roles: 60, wordPick: 45, drawing: 90, reveal: 12 };
+export const DG_PHASE_SECONDS: Record<DgPhase, number> = { roles: 60, wordPick: 45, drawing: 150, reveal: 12 };
 
 export type DgPhase = 'roles' | 'wordPick' | 'drawing' | 'reveal';
 export type DgPref = 'draw' | 'guess';
