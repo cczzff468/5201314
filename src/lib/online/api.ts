@@ -316,6 +316,12 @@ export const onlineApi = {
   gameDgBank: (roomId: string, words: string) =>
     call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'dgBank', roomId, words }) }),
   // ---------- v4.9.70 谁是卧底（描述/投票/看门狗/下一轮） ----------
+  /** 大厅配置（v4.9.71 机主令：平民/卧底/白板人数 + 随机/自定义词对；仅房主等待房可改） */
+  gameUcConfig: (roomId: string, cfg: { civilians: number; undercover: number; blanks: number; custom: boolean; wordA: string; wordB: string }) =>
+    call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'ucConfig', roomId, ...cfg }) }),
+  /** 匹配补位（v4.9.71 机主令「邀请好友可以邀请一个人，然后匹配陌生人」：按配置总人数拉 AI 上桌） */
+  gameUcFill: (roomId: string) =>
+    call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'ucFill', roomId }) }),
   /** 轮到的人描述一句话（≤40 字，不能含自己的词；AI 归属人可代说） */
   gameUcDescribe: (roomId: string, rowId: string, text: string, passed = false) =>
     call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'ucDescribe', roomId, rowId, text, passed }) }),
