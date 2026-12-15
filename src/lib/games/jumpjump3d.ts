@@ -189,7 +189,8 @@ export class JumpJump3D {
     // 只作用于 React 容器，SVG/Canvas 命中目标不同时不一定继承，双保险不依赖继承链）
     this.renderer.domElement.style.userSelect = 'none';
     this.renderer.domElement.style.webkitUserSelect = 'none';
-    this.renderer.domElement.style.webkitTouchCallout = 'none';
+    // v4.9.75 tsc 收口：webkitTouchCallout 是 iOS 私有扩展，lib.dom 没收录—— cast 后赋值
+    (this.renderer.domElement.style as CSSStyleDeclaration & { webkitTouchCallout?: string }).webkitTouchCallout = 'none';
     container.appendChild(this.renderer.domElement);
 
     const w = Math.max(1, container.clientWidth);

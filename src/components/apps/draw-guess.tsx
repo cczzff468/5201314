@@ -24,7 +24,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Brush, ChevronLeft, Users, Play, Plus, LogOut, Loader2, RefreshCw, Crown, Dices,
   Trash2, Undo2, X, Send, Settings as SettingsIcon, Sparkles, Search, SkipForward, KeyRound,
-  Lightbulb, Pipette, Eraser, Timer,
+  Lightbulb, Pipette, Eraser, Timer, Images,
 } from 'lucide-react';
 import { IOSNavBar, IOSScreen } from '@/components/ios/IOSNavBar';
 import { AvatarImg } from '@/components/apps/online/bubbles';
@@ -39,10 +39,12 @@ import { useSettings, useUI } from '@/lib/ios/store';
 import { appendLocalGameCard } from '@/lib/games/game-invite';
 import { DG_PHASE_SECONDS } from '@/lib/games/drawguess';
 import {
-  gameAiChatReply, gameDgDescribe, gameDgDrawStrokes, gameDgGuessWord, gameDgRolePick, gameDgTableTalk,
+  gameAiChatReply, gameDgDrawStrokes, gameDgGuessWord, gameDgRolePick, gameDgTableTalk,
   gameMemoryWrite, pickTableTalk, type GameChatMsg,
 } from '@/lib/games/game-ai';
 import { bindBgm, dgBgmFlag, hapticSpin, hapticStone, hapticWin } from '@/lib/games/game-audio';
+import { useMyGlobalIdentity } from '@/lib/games/identity';
+import { recordGameResult, loadDgArtworks, pushDgArtwork, clearDgArtworks, gameSoundAllOn, type DgArtwork } from '@/lib/games/records';
 import { generateFreePhoto, imgGenConfigReady } from '@/lib/imggen';
 import { describeImagesAuto } from '@/lib/vision-client';
 
@@ -79,7 +81,8 @@ function strokeWidthOf(w: number, canvasW: number): number {
 let ac: AudioContext | null = null;
 let sndOn = (): boolean => true;
 function ensureDgAudio(): void {
-  try { sndOn = () => window.localStorage.getItem('dg-sound') !== '0'; } catch { /* 忽略 */ }
+  // v4.9.76 叠全局游戏音效总开关（game-sound-all）：设置里关了全游戏音效全静
+  try { sndOn = () => window.localStorage.getItem('dg-sound') !== '0' && gameSoundAllOn(); } catch { /* 忽略 */ }
   if (ac) return;
   try { ac = new (window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext)(); } catch { /* 忽略 */ }
 }
@@ -121,12 +124,14 @@ function useRosterChars(): ContactRecord[] {
 }
 
 /** v4.9.67 机主令「头像名字跟随全局（含联机好友）」：全走全局档案，查不到回落座位快照 */
+/** 头像名字跟随全局档案（v4.9.74 机主令「我的头像名字跟随全局，只要一换头像就换头像」：
+ *  我=联机wx槽位>设置资料>情侣空间>账号（useMyGlobalIdentity 统一链）；其余照旧） */
 function useResolveMember(): (m: GameMemberView) => { name: string; avatar?: string; noText?: boolean } {
-  const meProfile = useOnline((s) => s.me);
+  const meId = useMyGlobalIdentity();
   const friends = useOnline((s) => s.friends);
   const chars = useRosterChars();
   return useCallback((m: GameMemberView) => {
-    if (m.isMe) return { name: platformName(meProfile, 'wx') || meProfile?.nickname || m.name || '我', avatar: (meProfile ? platformAvatar(meProfile, 'wx') || m.avatar : m.avatar) || undefined };
+    if (m.isMe) return { name: meId.name || m.name || '我', avatar: meId.avatar || m.avatar || undefined };
     if (m.kind === 'ai') {
       const c = m.localCharId ? chars.find((x) => x.id === m.localCharId) : undefined;
       return { name: c ? displayNameOf(c) : m.name, avatar: (c?.avatar ?? '') || m.avatar || undefined, noText: !c && !m.avatar };
@@ -134,12 +139,12 @@ function useResolveMember(): (m: GameMemberView) => { name: string; avatar?: str
     const f = m.userId ? friends.find((x) => x.userId === m.userId) : undefined;
     if (f) return { name: onlineDisplayName(f, 'wx'), avatar: platformAvatar(f, 'wx') || m.avatar || undefined };
     return { name: m.name, avatar: m.avatar || undefined };
-  }, [chars, friends, meProfile]);
+  }, [chars, friends, meId]);
 }
 
 // ---------------- App 壳 ----------------
 type Screen = 'home' | 'lobby' | 'room';
-type Panel = 'none' | 'settings' | 'words';
+type Panel = 'none' | 'settings' | 'words' | 'arts';
 
 export default function DrawGuessApp() {
   const [screen, setScreen] = useState<Screen>('home');
@@ -150,7 +155,7 @@ export default function DrawGuessApp() {
   const [exitRoomId, setExitRoomId] = useState<string | null>(null);
   const gameRoom = useOnline((s) => s.gameRoom);
   const gameInvite = useOnline((s) => s.gameInvite);
-  const me = useOnline((s) => s.me);
+  const myIdentity = useMyGlobalIdentity();
 
   const showToast = useCallback((m: string) => { setToast(m); window.setTimeout(() => setToast(''), 2000); }, []);
 
@@ -230,23 +235,24 @@ export default function DrawGuessApp() {
       {screen === 'home' && (!kindRoom || kindRoom.status === 'ended' || exitedRoom) && (
         <DgHome busy={busy} onCreate={() => void createRoom()} onMatch={() => void matchStranger()} onPanel={setPanel} />
       )}
-      {/* 覆盖面板：设置（含玩法说明）/ 自定义词库 */}
+      {/* 覆盖面板：设置（含玩法说明）/ 自定义词库 / v4.9.76 作品集 */}
       {panel === 'settings' && <DgSettingsPanel onClose={() => setPanel('none')} />}
       {panel === 'words' && kindRoom && <DgWordsSheet room={kindRoom} onClose={() => setPanel('none')} onToast={showToast} />}
+      {panel === 'arts' && <DgGallerySheet onClose={() => setPanel('none')} />}
       {/* 房间大厅 */}
       {inRoomLobby && kindRoom && (
         <RoomLobby room={kindRoom} onToast={showToast} onLeave={() => setScreen('home')} onOpenWords={() => setPanel('words')} markExited={(id: string) => setExitRoomId(id)} />
       )}
       {/* 对局 */}
-      {inRoomPlaying && kindRoom && <RoomGame room={kindRoom} onToast={showToast} onExit={() => setScreen('home')} onOpenWords={() => setPanel('words')} />}
+      {inRoomPlaying && kindRoom && <RoomGame room={kindRoom} onToast={showToast} onExit={() => setScreen('home')} onOpenWords={() => setPanel('words')} onOpenArts={() => setPanel('arts')} />}
       {/* 匹配浮层 */}
       {matchState?.open && (
         <GameMatchOverlay
           gameName="你画我猜"
           players={matchState.players}
           startedAt={matchState.at}
-          myAvatar={me ? platformAvatar(me, 'wx') || me.avatar || undefined : undefined}
-          myName={me ? platformName(me, 'wx') || me.nickname || undefined : undefined}
+          myAvatar={myIdentity.avatar || undefined}
+          myName={myIdentity.name}
           onCancel={() => void cancelMatch()}
         />
       )}
@@ -397,6 +403,62 @@ function DgWordsSheet({ room, onClose, onToast }: { room: GameRoomView; onClose:
         <button type="button" disabled={saving || !text.trim()} onClick={() => void save()} className={`mt-3 flex items-center justify-center gap-2 rounded-full py-3 text-[15px] font-bold disabled:opacity-50 ${INK_BTN}`}>
           {saving ? <Loader2 className="h-4.5 w-4.5 animate-spin" /> : <Sparkles className="h-4.5 w-4.5" />} 加进词库
         </button>
+      </div>
+    </div>
+  );
+}
+
+// ---------------- v4.9.76 作品集（每轮亮词自动存画 · 最近 12 张随时回看） ----------------
+function DgGallerySheet({ onClose }: { onClose: () => void }) {
+  const [arts, setArts] = useState<DgArtwork[]>([]);
+  const [confirmClear, setConfirmClear] = useState(false);
+  useEffect(() => {
+    const refresh = (): void => setArts(loadDgArtworks());
+    refresh();
+    window.addEventListener('dg-gallery-changed', refresh);
+    return () => window.removeEventListener('dg-gallery-changed', refresh);
+  }, []);
+  return (
+    <div className="absolute inset-0 z-40 flex flex-col bg-white/85 backdrop-blur-2xl dark:bg-[#101214]/90" style={{ animation: 'dgPopIn .18s ease-out both' }}>
+      <IOSNavBar
+        title="作品集"
+        large={false}
+        transparent
+        left={<button type="button" onClick={onClose} className="flex items-center gap-0.5 text-[13px] font-semibold text-[#3b4046] dark:text-[#d7dbdf]"><ChevronLeft className="h-4 w-4" />返回</button>}
+        right={arts.length > 0 ? (
+          <button type="button" onClick={() => { if (confirmClear) { clearDgArtworks(); setConfirmClear(false); } else setConfirmClear(true); }} className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold ${INK} ${GLASS}`}>
+            <Trash2 className="h-3 w-3 text-[#3a3f45]" />{confirmClear ? '确认清空？' : '清空'}
+          </button>
+        ) : undefined}
+      />
+      <div className="thin-scrollbar flex-1 overflow-y-auto px-4 pb-8 pt-1">
+        <p className={`text-[11.5px] font-medium ${INK_SOFT}`}>每轮亮词时自动把画存进来 · 最近 12 张（只在本机保存）</p>
+        {arts.length === 0 ? (
+          <div className={`mt-8 rounded-3xl px-5 py-10 text-center ${GLASS}`}>
+            <Images className="mx-auto h-10 w-10 text-[#9aa0a6]" />
+            <p className={`mt-2.5 text-[13.5px] font-bold ${INK}`}>还没有作品</p>
+            <p className={`mt-1 text-[12px] font-medium ${INK_SOFT}`}>打一局你画我猜——亮词的画会自动存到这里</p>
+          </div>
+        ) : (
+          <div className="mt-3 grid grid-cols-2 gap-3">
+            {arts.map((a) => {
+              const d = new Date(a.at);
+              const pad = (n: number): string => String(n).padStart(2, '0');
+              return (
+                <div key={a.id} className={`overflow-hidden rounded-2xl border-2 border-[#1d2b38]/80 bg-white shadow-[0_3px_0_rgba(29,43,56,0.6)]`}>
+                  <img src={a.shot} alt={`画的「${a.word}」`} className="aspect-square w-full object-cover" loading="lazy" />
+                  <div className="px-2.5 py-2">
+                    <p className="truncate text-[13px] font-black text-[#22303c]">{a.word}</p>
+                    <p className="mt-0.5 truncate text-[10.5px] font-bold text-[#5b6b78]">
+                      {a.drawerName} 画{a.winnerName ? ` · ${a.winnerName} 猜中` : ' · 没人猜中'}
+                    </p>
+                    <p className="mt-0.5 text-[9.5px] font-medium text-[#9aa0a6] tabular-nums">{d.getMonth() + 1}月{d.getDate()}日 {pad(d.getHours())}:{pad(d.getMinutes())}</p>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
     </div>
   );
@@ -590,7 +652,7 @@ function InviteSheet({ room, onClose, onToast, onAddAi, friends, busy }: {
 }
 
 // ---------------- 对局（v4.9.68 灰白毛玻璃 + 抢答制 + 布局重排） ----------------
-function RoomGame({ room, onToast, onExit, onOpenWords }: { room: GameRoomView; onToast: (m: string) => void; onExit: () => void; onOpenWords: () => void }) {
+function RoomGame({ room, onToast, onExit, onOpenWords, onOpenArts }: { room: GameRoomView; onToast: (m: string) => void; onExit: () => void; onOpenWords: () => void; onOpenArts: () => void }) {
   const myUserId = useOnline((s) => s.me?.userId ?? '');
   const resolveMember = useResolveMember();
   const dg = room.dg;
@@ -624,6 +686,14 @@ function RoomGame({ room, onToast, onExit, onOpenWords }: { room: GameRoomView; 
   /** 画者亮词卡（drawing 开始给画者看词，3.2s 自动收） */
   const [wordShow, setWordShow] = useState<string | null>(null);
   const wordShownRef = useRef('');
+  /** v4.9.73 谁赢弹窗的画快照：reveal 一到就把当前画（服务端笔迹+AI涂鸦图）拍下来，
+   *  弹窗里展示「画家的画」（机主令「谁赢出现一个弹窗，上面显示赢那个人的头像名字，
+   *  答案，画家的画」） */
+  const [revealShot, setRevealShot] = useState<string | null>(null);
+  /** v4.9.76 作品集/战绩喂点的本轮去重键（seed:round，一轮只存一次） */
+  const artSavedRef = useRef('');
+  /** v4.9.76 作品集弹窗开关 */
+  const [artOpen, setArtOpen] = useState(false);
 
   // 当前阶段剩余秒（500ms 心跳）
   const phase = dg?.phase ?? 'roles';
@@ -712,45 +782,113 @@ function RoomGame({ room, onToast, onExit, onOpenWords }: { room: GameRoomView; 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase, iAmDrawer, dg?.word, dg?.round, room.seed]);
 
+  // v4.9.73 reveal 快照：阶段一翻到亮词就把画拍下来（dgReveal 不清笔迹，快照来得及；
+  //  空画板也拍——弹窗里显示白纸而不是永远「加载中」）。
+  // v4.9.76 追加：同一张快照顺手存进作品集（最近 12 张随时回看）+ 战绩中心喂点
+  //  （我猜中→胜+3；我画完→平局档记词与猜中者）——seed:round 去重只存一次
+  useEffect(() => {
+    if (phase !== 'reveal') { setRevealShot(null); return; }
+    const z = useOnline.getState().gameRoom;
+    const strokes = z?.dg?.strokes ?? [];
+    const img = z?.dg?.drawerImg ?? null;
+    const artKey = `${room.seed}:${z?.dg?.round ?? 0}`;
+    let alive = true;
+    void snapshotCanvas(strokes, img).then((snap) => {
+      if (!alive || !snap) return;
+      setRevealShot(snap);
+      if (artSavedRef.current === artKey) return;
+      artSavedRef.current = artKey;
+      const log = z?.dg?.roundLog?.[(z.dg.roundLog?.length ?? 0) - 1] ?? null;
+      if (!log) return;
+      const drawerM = members.find((m) => m.id === z?.dg?.drawerRowId) ?? null;
+      const dr = drawerM ? resolveMember(drawerM) : null;
+      pushDgArtwork({
+        at: Date.now(),
+        word: log.word,
+        drawerName: dr?.name ?? '画者',
+        drawerAvatar: dr?.avatar,
+        winnerName: log.winnerName ?? null,
+        shot: snap,
+      });
+      // 战绩：我猜中 → 胜 +3；我是画者 → 平档（画者不计分，note 里记词与猜中者）
+      const myNames = myMember ? [resolveMember(myMember).name, myMember.name] : [];
+      const iWon = !!log.winnerName && myNames.includes(log.winnerName);
+      const others = members.filter((m) => !m.isMe).map((m) => ({ name: resolveMember(m).name, avatar: resolveMember(m).avatar }));
+      if (iWon) {
+        recordGameResult({ kind: 'drawguess', rank: 1, total: members.length, delta: 3, outcome: 'win', note: `猜中「${log.word}」`, players: others });
+      } else if (drawer?.isMe) {
+        recordGameResult({ kind: 'drawguess', rank: log.winnerName ? 1 : 2, total: members.length, delta: 0, outcome: 'draw', note: `我画的「${log.word}」${log.winnerName ? `，${log.winnerName} 猜中` : '，没人猜中'}`, players: others });
+      }
+    });
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase, dg?.turnSeq]);
+
   /** 上行「聊天/猜词」输入框提交（v4.9.71 单输入框口径）：
  *  ① 画者画中 = 提示词通道；
  *  ② 非画者画中 = 先当抢答猜（谁先猜中谁赢 +3），猜中即赢、猜错/接近落聊天流照样能聊；
  *  ③ 其余阶段/人群 = 普通房间聊天。 */
+  /** v4.9.74 机主令「发出去以后过了几秒才显示」乐观回显：发送前先本地顶一条 opt-
+   *  消息立即上屏；服务端真实消息回来时 store.mergeMessages 按同发送人+同内容把
+   *  opt- 顶掉（绝不双条）；发送失败/被拒 → dropMsg 撤回（猜中也是服务端播报，
+   *  猜词文本不落聊天——同样撤回）。
+   *  senderId 两条口径（实测踩坑）：提示词走 dgHint（senderId=座位行 id），
+   *  聊天/猜词走 /api/online/messages（senderId=账号 userId）——分开顶 */
+  const pushOptimistic = (content: string, senderId: string): string => {
+    const convKey = `k:${room.id}`;
+    const id = `opt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    useOnline.getState().appendMsg({
+      id, convType: 'game', convKey, senderId, senderKind: 'user',
+      senderName: myMember ? resolveMember(myMember).name : '我', senderAvatar: '', kind: 'text',
+      content, payload: {}, recalled: false, createdAt: new Date().toISOString(),
+    } as OnlineMsg);
+    return id;
+  };
+  const dropOptimistic = (id: string | null): void => {
+    if (!id) return;
+    useOnline.getState().dropMsg(`k:${room.id}`, id);
+  };
+
   const submitGuessOrChat = (): void => {
     const text = chatInput.trim();
     if (!text || busy) return;
     setChatInput('');
     if (hintMode) {
+      const optId = pushOptimistic(text, myMember?.id ?? myUserId);
       void onlineApi.gameDgHint(room.id, text)
         .then((r) => { const msg = (r as { message?: OnlineMsg }).message; if (msg) useOnline.getState().appendMsg(msg); })
-        .catch((e: Error) => onToast(e.message));
+        .catch((e: Error) => { dropOptimistic(optId); onToast(e.message); });
       return;
     }
     if (phase === 'drawing' && !iAmDrawer && !iPassed && myMember && canGuess) {
+      // 抢答：先乐观上屏（猜中会被撤回——服务端播报亮词，猜词文本不落聊天）
+      const optId = pushOptimistic(text, myUserId);
       setBusy(true);
       void onlineApi.gameDgGuess(room.id, myMember.id, text)
         .then((r) => {
           setBusy(false);
           const res = r as { close?: boolean; wrong?: boolean; exact?: boolean; error?: string };
-          if (res.exact) { SND_RIGHT(); hapticWin(); return; } // 猜中：服务端广播亮词+聊天播报，不重复落聊天
+          if (res.exact) { SND_RIGHT(); hapticWin(); dropOptimistic(optId); return; } // 猜中：服务端广播亮词+聊天播报，不重复落聊天
           if (res.close) { SND_WRONG(); onToast('就差一点点！接着猜'); }
-          // 猜错/接近/撞上限：照常落聊天流（机主令「也可以聊天」——猜词即聊天）
+          // 猜错/接近/撞上限：照常落聊天流（机主令「也可以聊天」——猜词即聊天；
+          //  真实消息回来时 mergeMessages 会把 opt- 顶掉）
           void onlineApi.gameChatSend(room.id, 'text', text)
             .then((rr) => { useOnline.getState().appendMsg(rr.message); })
-            .catch(() => undefined);
+            .catch(() => { dropOptimistic(optId); });
         })
         .catch((e: Error) => {
           setBusy(false);
           onToast(e.message);
           void onlineApi.gameChatSend(room.id, 'text', text)
             .then((rr) => { useOnline.getState().appendMsg(rr.message); })
-            .catch(() => undefined);
+            .catch(() => { dropOptimistic(optId); });
         });
       return;
     }
+    const optId = pushOptimistic(text, myUserId);
     void onlineApi.gameChatSend(room.id, 'text', text)
       .then((r) => { useOnline.getState().appendMsg(r.message); })
-      .catch((e: Error) => onToast(e.message));
+      .catch((e: Error) => { dropOptimistic(optId); onToast(e.message); });
   };
 
   /** 「过」：本人本轮弃猜（服务端记 passes；非画者全员过 → 提前亮词） */
@@ -929,22 +1067,30 @@ function RoomGame({ room, onToast, onExit, onOpenWords }: { room: GameRoomView; 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase, dg?.turnSeq, room.seed]);
 
-  /** 画者发提示词统一出口（真人/AI 画者共用；成功返回 true） */
-  const postHint = useCallback(async (text: string): Promise<boolean> => {
-    try {
-      const r = await onlineApi.gameDgHint(room.id, text);
-      const msg = (r as { message?: OnlineMsg }).message;
-      if (msg) useOnline.getState().appendMsg(msg);
-      return true;
-    } catch { return false; }
-  }, [room.id]);
-
   /**
    * ② AI 作画（drawing，画者是我拥有的 AI）——v4.9.67「轮到 AI 画了，但是 AI 没有画」根修：
-   *    真笔画（LLM 出折线逐笔上屏，全场看 AI 一笔一笔画）→ 生图兜底 → 嘴画（描述当提示词）。
-   *    守卫键在「开跑时」置位防并发、成功后保留、失败自动重试 ≤3 次。
+   *    真笔画（LLM 出折线逐笔上屏，全场看 AI 一笔一笔画）→ 生图兜底。
+   *    v4.9.73 机主令「AI 在规定的时间随时可以画，补画」：画完主体后 150s 内分批继续
+   *    补细节（第 2~4 批，每批间隔 9~15s，画面持续生长直到阶段翻走）；
+   *    机主令「不要让他可以提示了」——嘴画兜底/画完彩蛋提示词全退役，AI 画者整局不发提示。
    */
   const aiDrawTriedRef = useRef<Map<string, number>>(new Map());
+  /** 逐笔上交一批笔画（每笔 0.4~0.7s，全场看着画；阶段翻走/换画者立即停） */
+  const feedAiStrokes = useCallback(async (drawerRowId: string, strokes: Array<{ c: number; w: number; p: number[] }>): Promise<boolean> => {
+    let any = false;
+    for (const s of strokes) {
+      const zz = useOnline.getState().gameRoom;
+      if (!zz || zz.id !== room.id || zz.dg?.phase !== 'drawing' || zz.dg?.drawerRowId !== drawerRowId) break;
+      try {
+        const r = await onlineApi.gameDgStroke(room.id, s);
+        any = true;
+        const fresh = (r as { room?: GameRoomView }).room;
+        if (fresh && fresh.id === room.id) useOnline.getState().setGameRoom(fresh);
+      } catch { /* 单笔失败继续下一笔 */ }
+      await new Promise((rr) => setTimeout(rr, 420 + Math.random() * 280));
+    }
+    return any;
+  }, [room.id]);
   const runAiDraw = useCallback(async (roundKey: string, attempt: number): Promise<void> => {
     const z = useOnline.getState().gameRoom;
     if (!z || z.id !== room.id) return;
@@ -953,62 +1099,53 @@ function RoomGame({ room, onToast, onExit, onOpenWords }: { room: GameRoomView; 
     if (z.dg?.phase !== 'drawing' || !drawerRow || drawerRow.kind !== 'ai' || !drawerRow.mine || !word) return;
     const owner = await ownerRealName().catch(() => '');
     const sp = { id: drawerRow.id, name: drawerRow.name, localCharId: drawerRow.localCharId, snapshot: drawerRow.snapshot };
+    const rowId = drawerRow.id;
+    const phaseOk = (): boolean => {
+      const zz = useOnline.getState().gameRoom;
+      return !!zz && zz.id === room.id && zz.dg?.phase === 'drawing' && zz.dg?.drawerRowId === rowId;
+    };
+    // ① v4.9.74 机主令「AI 画的跟词语不搭，都猜不到」根修第一层——生图主层：
+    //    生图模型画的物体一眼能认出，配了图床就立刻并行发起（不抢笔迹层的时间），
+    //    落地即作画板底图（drawerImg），笔迹叠在上面加人味；只第一次尝试发起，重试不重画
+    const imgCfg = useSettings.getState().imgGenConfig;
+    const imgReady = imgGenConfigReady(imgCfg);
+    if (attempt === 1 && imgReady) {
+      void (async () => {
+        try {
+          const raw = await Promise.race([
+            generateFreePhoto(imgCfg, `超简单的儿童蜡笔简笔画：${word}。纯白色背景，粗黑线条勾出单一主体，主体居中占画面约七成、形状具体、标志性特征明显、一眼就能认出，不要出现任何文字字母数字，不要抽象`),
+            new Promise<null>((r) => window.setTimeout(() => r(null), 38_000)),
+          ]);
+          if (raw && phaseOk()) {
+            const small = await downsizeImage(raw, 512, 0.72);
+            await onlineApi.gameDgImage(room.id, small);
+          }
+        } catch { /* 生图失败：笔迹层照画，别让画板空着 */ }
+      })();
+    }
+    // ② 笔迹层：LLM 出简笔折线逐笔上屏（v4.9.74 提示词大改：先拆解轮廓+标志特征再落笔）
     let okAny = false;
     try {
-      // ① 真笔画：LLM 出简笔折线，逐笔上交（每笔 0.4~0.7s，全场看着画）
       const strokes = await gameDgDrawStrokes(sp, word, { ownerName: owner });
       if (strokes && strokes.length >= 2) {
-        for (const s of strokes) {
-          const zz = useOnline.getState().gameRoom;
-          if (!zz || zz.id !== room.id || zz.dg?.phase !== 'drawing' || zz.dg?.drawerRowId !== drawerRow.id) break;
-          try {
-            const r = await onlineApi.gameDgStroke(room.id, s);
-            okAny = true;
-            const fresh = (r as { room?: GameRoomView }).room;
-            if (fresh && fresh.id === room.id) useOnline.getState().setGameRoom(fresh);
-          } catch { /* 单笔失败继续下一笔 */ }
-          await new Promise((rr) => setTimeout(rr, 420 + Math.random() * 280));
-        }
-      }
-      // ② 没画上 → 生图模型兜底（配了才走，38s 放弃）
-      if (!okAny) {
-        const cfg = useSettings.getState().imgGenConfig;
-        if (imgGenConfigReady(cfg)) {
-          try {
-            const raw = await Promise.race([
-              generateFreePhoto(cfg, `儿童蜡笔简笔画涂鸦：${word}。简单干净的白色背景，粗黑线条，一笔画风格，元素单一容易辨认，不要出现文字`),
-              new Promise<null>((r) => window.setTimeout(() => r(null), 38_000)),
-            ]);
-            if (raw) {
-              const small = await downsizeImage(raw, 512, 0.72);
-              await onlineApi.gameDgImage(room.id, small);
-              okAny = true;
-            }
-          } catch { /* 落嘴画 */ }
-        }
-      }
-      // ③ 嘴画兜底：按人设写不泄题的描述，当「提示词」发到提示通道
-      if (!okAny) {
-        const segs = await gameDgDescribe(sp, word, { ownerName: owner });
-        for (const s of segs) {
-          if (await postHint(s)) okAny = true;
-          await new Promise((rr) => setTimeout(rr, 2400));
-        }
-      }
-      // ④ 画完补一条人设小彩蛋（60%，当第二条提示词）——v4.9.69 改人设短句机
-      //    （gameDgTableTalk 按人设+现场状况说一句，挂了回落 canned 池）
-      if (okAny && Math.random() < 0.6) {
-        const seg = (await gameDgTableTalk(sp, 'drawStart', {
-          gameContext: `第${z.dg?.round ?? 1}轮，你是画者，词已发到手上`,
-          ownerName: owner,
-        }).catch(() => '')) || pickTableTalk('dgStart');
-        if (seg) await postHint(seg);
+        okAny = await feedAiStrokes(drawerRow.id, strokes);
       }
     } catch { /* 全链路失败 → 下面重试 */ }
     if (!okAny && attempt < 3) {
       window.setTimeout(() => { void runAiDraw(roundKey, attempt + 1); }, 5000);
+      return;
     }
-  }, [room.id, postHint]);
+    // ③ v4.9.73 补画循环：主体画完后 150s 内随时继续补细节（机主令「AI 在规定的
+    //    时间随时可以画，补画」）；每批 LLM 只出 3~8 笔小细节，画面持续生长
+    if (okAny) {
+      for (let pass = 2; pass <= 4; pass++) {
+        await new Promise((rr) => setTimeout(rr, 9000 + Math.random() * 6000));
+        if (!phaseOk()) break;
+        const more = await gameDgDrawStrokes(sp, word, { ownerName: owner, pass }).catch(() => null);
+        if (more && more.length >= 1) await feedAiStrokes(drawerRow.id, more);
+      }
+    }
+  }, [room.id, feedAiStrokes]);
 
   useEffect(() => {
     if (phase !== 'drawing' || !drawerIsMyAi || !drawer || !dg?.word) return;
@@ -1235,36 +1372,45 @@ function RoomGame({ room, onToast, onExit, onOpenWords }: { room: GameRoomView; 
 
   // ---------- 渲染 ----------
   // v4.9.68 取 3 条已退役：v4.9.71 聊天区加系统播报（猜中亮词/谁过了都在聊天里），取 5 条不截半
+  // v4.9.74 机主令「右上角画中，亮词删除」：阶段胶囊（画中/亮词/选边）退役——
+  //  阶段看词面胶囊和倒计时就够，右上角只留词库
   const chatMsgs = msgs.slice(-5);
   const wordsCount = dg?.customCount ?? 0;
-  const phaseTitle = phase === 'roles' ? '选边' : phase === 'drawing' ? '画 · 抢猜' : '亮词';
-  const wrongs = (dg?.wrongs ?? []).slice(-3);
   const myPick = myMember ? dg?.prefs?.[myMember.id] : undefined;
   const lastLog = dg?.roundLog?.[dg.roundLog.length - 1] ?? null;
-  // v4.9.71 画序（机主令「人多的话要排序，一人画一次」）：座位序即画序，标在头像左上；
+  // v4.9.71 画序（机主令「人多的话要排序，一人画一次」）：座位序即画序；
   //  下一轮画者预提示（reveal/roles 阶段也能看到接棒顺序）
   const seatRows = members.map((m) => ({ m, r: resolveMember(m) }));
   const drawerIdx = drawer ? seatRows.findIndex((s) => s.m.id === drawer.id) : -1;
   const nextDrawer = seatRows.length > 0 ? seatRows[(drawerIdx + 1 + seatRows.length) % seatRows.length] : null;
+  // v4.9.73 谁赢弹窗（机主令「上面显示赢那个人的头像名字，答案，画家的画」）：
+  //  roundLog 只存名字——按全局档案名回查头像
+  const revealWord = lastLog?.word ?? dg?.word ?? '—';
+  const winnerR = lastLog?.winnerName ? seatRows.find((s) => s.r.name === lastLog.winnerName)?.r ?? null : null;
 
   return (
     // v4.9.71 双重避让根除（同 RoomLobby）：外层 pt-[54px] 与 IOSNavBar 自带 pt-[54px]
     // 叠加 → 顶栏被推到 108px、画板矮一截；去掉外层 pt，避让交给 IOSNavBar 自带口径
     // （ResizeObserver 会自动把多出来的 54px 还给画板）。
     <div className="flex h-full flex-col">
-      {/* 顶栏（v4.9.68：右上角词库胶囊——随时加词，游戏中也可以） */}
+      {/* 顶栏（v4.9.68：右上角词库胶囊——随时加词，游戏中也可以。
+          v4.9.73 机主令「标签不要显示第一轮第二轮」「抢猜删除」：标题只留「你画我猜」、
+          阶段标签只留「画中」） */}
       <IOSNavBar
-        title={`你画我猜 · 第${dg?.round ?? 1}轮`}
+        title="你画我猜"
         large={false}
         transparent
         left={<button type="button" onClick={() => void leave()} className="flex items-center gap-1 rounded-full px-2.5 py-1 text-[12.5px] font-semibold text-[#3b4046] dark:text-[#d7dbdf]"><LogOut className="h-3.5 w-3.5" />退出房间</button>}
         right={(
-          <div className="flex items-center gap-1.5">
-            <span className="rounded-full bg-[#23272c]/8 px-2 py-1 text-[10.5px] font-bold text-[#3b4046] dark:bg-white/15 dark:text-[#d7dbdf]">{phaseTitle}</span>
+          <span className="flex items-center gap-1.5">
+            {/* v4.9.76 作品集：每轮亮词自动存画，随时回看 */}
+            <button type="button" aria-label="作品集" onClick={onOpenArts} className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold ${INK} ${GLASS}`}>
+              <Images className="h-3 w-3 text-[#3a3f45]" />作品
+            </button>
             <button type="button" onClick={onOpenWords} className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold ${INK} ${GLASS}`}>
               <Sparkles className="h-3 w-3 text-[#3a3f45]" />词库{wordsCount > 0 ? ` ${wordsCount}` : ''}
             </button>
-          </div>
+          </span>
         )}
       />
       {/* 词面 / 计时（v4.9.71 机主令「把时间放在词语那里」：合成一条黄色卡通胶囊——⏱秒数 | 题目） */}
@@ -1286,9 +1432,9 @@ function RoomGame({ room, onToast, onExit, onOpenWords }: { room: GameRoomView; 
           )}
         </div>
       )}
-      {/* 画板（v4.9.71 机主令「画画的地方后面全部铺满，变成白色纸张」：白纸铺满整张卡，
-          黑描边硬阴影卡通风；画布 absolute 铺满，坐标仍归一 0..1000） */}
-      <div className={`relative mx-3 mb-1 mt-1 flex min-h-0 flex-1 overflow-hidden rounded-[22px] border-2 border-[#1d2b38] bg-white shadow-[0_4px_0_rgba(29,43,56,0.85)]`}>
+      {/* 画板（v4.9.71 白纸铺满整卡；v4.9.74 机主令「画画画板上下小一点，聊天面板上下
+          大一点」：画板从独占 flex-1 改成按比例分配 flex-[11]，聊天面板 flex-[7]+加大上限） */}
+      <div className={`relative mx-3 mb-1 mt-1 flex min-h-0 max-h-[430px] flex-[11] overflow-hidden rounded-[22px] border-2 border-[#1d2b38] bg-white shadow-[0_4px_0_rgba(29,43,56,0.85)]`}>
         {/* AI 涂鸦图（画者=AI 且走生图兜底时它就是「画」） */}
         {dg?.drawerImg && <img id="dg-drawer-img" src={dg.drawerImg} alt="AI 画者的涂鸦" className="absolute inset-0 h-full w-full object-contain" />}
         {/* 画布（透明底铺满白纸，笔迹叠在涂鸦图上；归一坐标随框拉伸） */}
@@ -1341,28 +1487,42 @@ function RoomGame({ room, onToast, onExit, onOpenWords }: { room: GameRoomView; 
           {/* 画者亮词卡（drawing 开始 3.2s，只给画者看） */}
           {phase === 'drawing' && wordShow && (
             <div className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-2.5 px-6" style={{ background: 'rgba(34,38,43,0.55)', backdropFilter: 'blur(10px)' }}>
-              <p className="text-[12px] font-bold text-white/80">第{dg?.round}轮 · 你来画这个词</p>
+              <p className="text-[12px] font-bold text-white/80">你来画这个词</p>
               <p className="text-[30px] font-black tracking-[0.18em] text-white">{wordShow}</p>
               <p className="text-[12px] font-semibold text-[#d7dbdf]">{wordShow.length}个字 · 别念出来，开画！</p>
               <button type="button" onClick={() => setWordShow(null)} className={`mt-1 rounded-full px-6 py-2 text-[14px] font-bold ${AMBER_BTN}`}>开画</button>
             </div>
           )}
-          {/* reveal 亮词卡（v4.9.68：猜中 +3 · 画者不计分） */}
+          {/* v4.9.73 谁赢弹窗（机主令「谁赢出现一个弹窗，上面显示赢那个人的头像名字，
+              答案，画家的画」）：赢者头像名字置顶 + 答案大字 + 画家的画快照 + 下一轮 */}
           {phase === 'reveal' && (
-            <div className="absolute inset-0 z-20 flex items-center justify-center px-5" style={{ background: 'rgba(28,31,35,0.45)', backdropFilter: 'blur(6px)' }}>
-              <div className="w-full max-w-[280px] rounded-3xl bg-[#f7f8fa] p-5 text-center shadow-2xl" style={{ animation: 'dgPopIn .22s ease-out both' }}>
-                <p className={`text-[12px] font-semibold ${INK_SOFT}`}>第{dg?.round}轮 · 答案</p>
-                <p className="mt-1 text-[25px] font-black tracking-wide text-[#3a3f45]">{lastLog?.word ?? dg?.word ?? '—'}</p>
-                <p className="mt-0.5 text-[11px] font-semibold text-[#5b6167]">{(lastLog?.word ?? dg?.word ?? '').length}个字</p>
-                <p className={`mt-1.5 text-[13px] font-semibold ${INK}`}>
-                  {lastLog?.winnerName ? `${lastLog.winnerName} 抢答成功 +3（画者不计分）` : '没人猜中，白画了'}
-                </p>
-                <div className="mt-3 flex flex-wrap justify-center gap-1.5">
+            <div className="absolute inset-0 z-20 flex items-center justify-center px-4" style={{ background: 'rgba(28,31,35,0.52)', backdropFilter: 'blur(7px)' }}>
+              <div className="thin-scrollbar max-h-full w-full max-w-[300px] overflow-y-auto rounded-3xl bg-[#f7f8fa] p-4 text-center shadow-2xl" style={{ animation: 'dgPopIn .22s ease-out both' }}>
+                {winnerR ? (
+                  <div className="flex items-center justify-center gap-2.5">
+                    <AvatarImg src={winnerR.avatar} name={lastLog?.winnerName ?? ''} size={48} shape="circle" noText={winnerR.noText} />
+                    <span className="flex flex-col items-start">
+                      <span className="text-[16px] font-black leading-tight text-[#3a3f45]">{lastLog?.winnerName}</span>
+                      <span className="text-[10.5px] font-bold text-[#0d9488]">猜中啦 · +3</span>
+                    </span>
+                  </div>
+                ) : (
+                  <p className="text-[14px] font-black text-[#3a3f45]">没人猜中，白画了~</p>
+                )}
+                <p className={`mt-1.5 text-[11px] font-semibold ${INK_SOFT}`}>答案</p>
+                <p className="text-[24px] font-black tracking-wide text-[#3a3f45]">{revealWord}</p>
+                {/* 画家的画（reveal 一到就拍的快照——笔迹+AI 涂鸦图合成） */}
+                {revealShot ? (
+                  <img src={revealShot} alt="画家的画" className="mx-auto mt-2 max-h-[180px] w-full rounded-2xl border-2 border-[#1d2b38]/20 bg-white object-contain" />
+                ) : (
+                  <div className="mx-auto mt-2 grid h-[90px] w-full place-items-center rounded-2xl border-2 border-dashed border-[#1d2b38]/20 bg-white/70 text-[11px] font-semibold text-[#8a97a3]">画家的画加载中…</div>
+                )}
+                <div className="mt-2 flex flex-wrap justify-center gap-1.5">
                   {seatRows.map(({ m, r }) => (
-                    <span key={m.id} className="rounded-full bg-[#3a3f45]/10 px-2 py-1 text-[11px] font-semibold text-[#3b4046] dark:bg-white/15 dark:text-[#d7dbdf]">{r.name} {m.score}分</span>
+                    <span key={m.id} className={`rounded-full px-2 py-1 text-[11px] font-semibold ${winnerR && r.name === lastLog?.winnerName ? 'bg-[#ffd23f] text-[#22303c]' : 'bg-[#3a3f45]/10 text-[#3b4046] dark:bg-white/15 dark:text-[#d7dbdf]'}`}>{r.name} {m.score}分</span>
                   ))}
                 </div>
-                <button type="button" onClick={nextRound} className={`mt-4 flex w-full items-center justify-center gap-2 rounded-full py-2.5 text-[14.5px] font-bold ${INK_BTN}`}>
+                <button type="button" onClick={nextRound} className={`mt-3 flex w-full items-center justify-center gap-2 rounded-full py-2.5 text-[14.5px] font-bold ${INK_BTN}`}>
                   <Play className="h-4 w-4" /> 下一轮（{Math.max(0, leftSec)}s 自动）
                 </button>
               </div>
@@ -1426,53 +1586,15 @@ function RoomGame({ room, onToast, onExit, onOpenWords }: { room: GameRoomView; 
           <button type="button" aria-label="清空画布" onClick={clearCanvas} className="grid h-7 w-7 shrink-0 place-items-center rounded-full border-2 border-[#1d2b38]/70 bg-white/90 shadow-sm active:translate-y-[1px]"><Trash2 className="h-4 w-4 text-[#22303c]" /></button>
         </div>
       )}
-      {/* 猜错记录（抢答制：所有非画者的错词都记这里） */}
-      {wrongs.length > 0 && (
-        <div className="mx-3 mt-1.5 flex shrink-0 items-center gap-1.5 overflow-x-auto">
-          {wrongs.map((w, i) => {
-            const owner = members.find((m) => m.id === w.rowId);
-            return (
-              <span key={`${w.text}-${i}`} className="shrink-0 rounded-full bg-[#e5484d]/10 px-2 py-1 text-[10.5px] font-semibold text-[#b3363a] dark:bg-[#e5484d]/20 dark:text-[#f3a2a4]">
-                {owner ? resolveMember(owner).name : '？'}猜「{w.text}」
-              </span>
-            );
-          })}
-        </div>
-      )}
-      {/* 玩家条（v4.9.71 机主令「人多的话要排序，一人画一次」：座位序=画序，左上角标序号；
-          画者=黄色画笔徽 · 已过=灰过徽 · 下个画=小预提） */}
-      <div className="thin-scrollbar flex shrink-0 items-start gap-2.5 overflow-x-auto px-3.5 pt-1.5">
-        {seatRows.map(({ m, r }, idx) => {
-          const isDrawer = drawer?.id === m.id && phase !== 'roles';
-          const mPassed = phase === 'drawing' && passes.includes(m.id);
-          const isNext = !isDrawer && !!nextDrawer && nextDrawer.m.id === m.id && phase !== 'roles';
-          return (
-            <div key={m.id} className={`flex w-[56px] shrink-0 flex-col items-center gap-[3px] ${mPassed ? 'opacity-50' : ''}`}>
-              <span className="relative">
-                <AvatarImg src={r.avatar} name={r.name} size={46} shape="circle" noText={r.noText} />
-                <span className="absolute -left-1 -top-1 grid h-[16px] w-[16px] place-items-center rounded-full border border-[#1d2b38]/80 bg-white text-[8.5px] font-black text-[#22303c] shadow-sm">{idx + 1}</span>
-                {isDrawer && (
-                  <span className="absolute -bottom-1 -right-1 grid h-[19px] w-[19px] place-items-center rounded-full border border-[#1d2b38] bg-[#ffd23f] text-[#22303c] shadow ring-2 ring-white">
-                    <Brush className="h-2.5 w-2.5" />
-                  </span>
-                )}
-                {mPassed && (
-                  <span className="absolute -bottom-1 -right-1 grid h-[19px] w-[19px] place-items-center rounded-full bg-[#8a9097] text-white shadow ring-2 ring-white">
-                    <SkipForward className="h-2.5 w-2.5" />
-                  </span>
-                )}
-                {isNext && !mPassed && (
-                  <span className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full border border-[#1d2b38]/70 bg-white px-1 py-0 text-[8px] font-bold text-[#22303c] shadow-sm">下个画</span>
-                )}
-              </span>
-              <span className={`w-full truncate text-center text-[10.5px] font-bold ${INK}`}>{r.name}</span>
-              <span className="rounded-full bg-[#22303c]/85 px-1.5 py-[1px] text-[9.5px] font-bold tabular-nums text-white">{m.score}分</span>
-            </div>
-          );
-        })}
-      </div>
-      {/* 聊天弹幕（v4.9.71：猜词/聊天/系统播报三合一——我发靠右黄泡、别人靠左白泡、系统居中胶囊） */}
-      <div className={`thin-scrollbar mx-3 mt-1.5 flex max-h-[96px] min-h-[48px] shrink-0 flex-col justify-end gap-[3px] overflow-y-auto rounded-2xl border-2 border-[#1d2b38]/60 bg-white/70 px-2.5 py-1.5`}>
+      {/* v4.9.73 机主令「不用显示『天使猜「画啊」』」：猜错记录胶囊退役
+          （错词仍由服务端记着喂给 AI 抢答 LLM，只是不再铺在界面上） */}
+      {/* 玩家条（v4.9.71 机主令「人多的话要排序，一人画一次」）——v4.9.73 机主令
+          「画板下面不要显示头像和名字了」整条退役：谁在画看词面胶囊、接棒看「下轮 XX」、
+          分数看亮词弹窗，画板独享下方全部空间 */}
+      {/* 聊天弹幕（v4.9.71：猜词/聊天/系统播报三合一——我发靠右黄泡、别人靠左白泡、系统居中胶囊。
+          v4.9.74 机主令「聊天面板上下大一点」：从 max-h-[96px] 提到 flex-[7]+max-h-[240px]，
+          与画板按 11:7 分剩余空间，画板缩聊天涨） */}
+      <div className={`thin-scrollbar mx-3 mt-1.5 flex min-h-[76px] max-h-[240px] flex-[7] flex-col justify-end gap-[3px] overflow-y-auto rounded-2xl border-2 border-[#1d2b38]/60 bg-white/70 px-2.5 py-1.5`}>
         {chatMsgs.length === 0 && <span className={`text-[11px] ${INK_SOFT}`}>房间聊天 · 在这里说出答案就算猜中 · 画完就能聊</span>}
         {chatMsgs.map((m) => {
           // 我的判定：普通消息 senderId=userId；提示词/描述消息 senderId=座位行 id（两条路都认）

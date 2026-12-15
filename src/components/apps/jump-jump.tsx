@@ -39,6 +39,8 @@ import { useUI } from '@/lib/ios/store';
 import { genSequence, scoreFor, type JjSequence } from '@/lib/games/jumpjump';
 import { JumpJump3D, type JjPlayerRender, type Jump3dScoreInfo } from '@/lib/games/jumpjump3d';
 import { gameMemoryWrite } from '@/lib/games/game-ai';
+import { recordGameResult, gameSoundAllOn } from '@/lib/games/records';
+import { useMyGlobalIdentity } from '@/lib/games/identity';
 import { appendLocalGameCard } from '@/lib/games/game-invite';
 // v4.9.63 机主令「真实采样音效 + 轻快背景音乐（带开关）」：共享游戏音频引擎
 import { sndWhoosh, sndThud, bindBgm, jjBgmFlag, hapticJump, hapticWin } from '@/lib/games/game-audio';
@@ -102,8 +104,10 @@ const SND_DEAD = (): void => tone([196, 131, 87], 0.36, 0.07, 'triangle', 0.1);
 const SND_LAND = (): void => sndThud(jjSfxOn);
 
 // ---------------- v4.9.62 音效开关（localStorage 'jj-sound' 默认开；模块级缓存） ----------------
+// v4.9.76 再叠全局游戏音效总开关（game-sound-all）：设置里关了全游戏音效全静
 let jjSoundCache: boolean | null = null;
 function jjSoundEnabled(): boolean {
+  if (!gameSoundAllOn()) return false;
   if (jjSoundCache == null) {
     try { jjSoundCache = window.localStorage.getItem('jj-sound') !== '0'; } catch { jjSoundCache = true; }
   }
@@ -159,6 +163,7 @@ export default function JumpJumpApp() {
   const [busy, setBusy] = useState(false);
   const [toastMsg, setToastMsg] = useState('');
   const [matchState, setMatchState] = useState<{ open: boolean; players: number; at: number } | null>(null);
+  const myIdentity = useMyGlobalIdentity();
   // v4.9.62 机主令「跳一跳添加战绩和排行榜」：首页悬浮胶囊底栏入口面板
   const [panel, setPanel] = useState<'none' | 'stats' | 'rank' | 'settings'>('none');
   // v4.9.60 根修（对齐斗地主 v4.9.57 同款）：退出已结束房间后，服务端 ended 房的
@@ -287,8 +292,8 @@ export default function JumpJumpApp() {
           gameName="跳一跳"
           players={matchState.players}
           startedAt={matchState.at}
-          myAvatar={me ? platformAvatar(me, 'wx') || me.avatar || undefined : undefined}
-          myName={me ? platformName(me, 'wx') || me.nickname || undefined : undefined}
+          myAvatar={myIdentity.avatar || undefined}
+          myName={myIdentity.name}
           onCancel={() => void cancelMatch()}
         />
       )}
@@ -1066,6 +1071,21 @@ function RoomGame({ room, onExit, onToast, markExited }: { room: GameRoomView; o
         { id: m.id, name: m.name, localCharId: m.localCharId, snapshot: m.snapshot },
         { gameName: '跳一跳', summary: `和${others}轮流玩跳一跳，我跳到 ${sc} 分，${myName}得了 ${room.members.find((x) => x.isMe)?.score ?? 0} 分。`, roomId: room.id },
       );
+    }
+    // v4.9.76 战绩中心喂点：跳一跳一局一档（按总分排名；同分并列取最好名次）
+    if (myMember) {
+      const myScore = myMember.score ?? 0;
+      const better = room.members.filter((x) => (x.score ?? 0) > myScore).length;
+      const myRank = better + 1;
+      recordGameResult({
+        kind: 'jumpjump',
+        rank: myRank,
+        total: room.members.length,
+        delta: 0,
+        outcome: myRank === 1 ? 'win' : 'loss',
+        note: `总分 ${myScore}`,
+        players: room.members.filter((x) => x.id !== myMember.id).map((x) => ({ name: resolveMember(x).name, avatar: resolveMember(x).avatar })),
+      });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ended]);

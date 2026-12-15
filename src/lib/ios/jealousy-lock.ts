@@ -469,7 +469,9 @@ export interface JealousyRuntime {
   /** 上次决策时间（无论锁没锁；防 tick 反复触发决策） */
   lastDecisionAt: number;
   /** 上次解锁（通道留痕；breach=强制解锁感知发现的强行突破；quiz=问答解锁答对） */
-  lastUnlock: { at: number; kind: 'coaxed' | 'timeout' | 'forced' | 'breach' | 'quiz'; pkg: string } | null;
+  // v4.9.75 tsc 收口：kind 实值来自 UnlockKind（多一个 'disabled'——关吃醋开关解锁也记账）；
+  // 旧联合漏了它，2944 的解锁记账被拦。'breach' 保留（2784 强制解锁仍用）。
+  lastUnlock: { at: number; kind: 'coaxed' | 'timeout' | 'forced' | 'breach' | 'quiz' | 'disabled'; pkg: string } | null;
   /** 解锁指令失败待重试的包名（原生通道失联兜底；成功即清、4h 过期） */
   pendingUnfreeze: { pkg: string; since: number } | null;
   /** 最近一次 tick（调试/观测用） */
@@ -2304,7 +2306,7 @@ async function runJealousyWatch(): Promise<void> {
   if (dec.act === 'lock' && dec.lockPkg && canLockPkgInMode(dec.lockPkg, cfg)) {
     const duration = parseLockDuration({ lockMin: dec.lockMin }, cfg);
     lockUntilCoaxed = duration.untilCoaxed;
-    const lockMsgForOverlay = dec.message ? dec.message.replace(/\s+/g, ' ').slice(0, 120) : `你刷${pkgDisplayName(dec.lockPkg)}都不理我，我很不开心。`;
+    const lockMsgForOverlay = dec.message ? dec.message.replace(/\s+/g, ' ').slice(0, 120) : `你刷${pkgDisplayName(dec.lockPkg ?? '')}都不理我，我很不开心。`;
     const exe = await executeJealousyLock(dec.lockPkg, duration.unlockAt, contact.name, lockMsgForOverlay, {
       contactId: contact.id,
       app: chat.app,
@@ -2312,7 +2314,7 @@ async function runJealousyWatch(): Promise<void> {
     if (exe.ok) {
       locked = true;
       const now = Date.now();
-      const reason = dec.message ? dec.message.replace(/\s+/g, ' ').slice(0, 120) : `你刷${pkgDisplayName(dec.lockPkg)}都不理我，我很不开心。`;
+      const reason = dec.message ? dec.message.replace(/\s+/g, ' ').slice(0, 120) : `你刷${pkgDisplayName(dec.lockPkg ?? '')}都不理我，我很不开心。`;
       writeRt({
         lock: {
           pkg: dec.lockPkg,
@@ -2338,8 +2340,9 @@ async function runJealousyWatch(): Promise<void> {
       void (async () => {
         // v11 通知头像：暗中观察锁定通知右侧带 AI 真实头像
         const { notifyAvatarOf } = await import('./bg-turn');
-        const avatar = await notifyAvatarOf(contact, chat.app === 'wx' ? 'wx' : 'sms', contact.name);
-        await notifyIfHidden(`${pkgDisplayName(dec.lockPkg)}被${contact.name}吃醋锁定了`, reason, {
+        // v4.9.75 tsc 收口：ContactRecord.name 可空——兜底 TA（fallbackTitle 只进压缩失败的占位名）
+        const avatar = await notifyAvatarOf(contact, chat.app === 'wx' ? 'wx' : 'sms', contact.name ?? 'TA');
+        await notifyIfHidden(`${pkgDisplayName(dec.lockPkg ?? '')}被${contact.name}吃醋锁定了`, reason, {
           tag: 'jealousy-lock',
           target: { app: chat.app === 'wx' ? 'wechat' : 'chat', contactId: contact.id },
           ...(avatar ? { avatar } : {}),
@@ -2350,7 +2353,7 @@ async function runJealousyWatch(): Promise<void> {
         memAddEventFragment(
           contact.id,
           chat.app,
-          `我暗中观察发现 TA 在玩${pkgDisplayName(dec.lockPkg)}，吃醋直接锁了${lockUntilCoaxed ? '（直到 TA 哄好我）' : ''}。`,
+          `我暗中观察发现 TA 在玩${pkgDisplayName(dec.lockPkg ?? '')}，吃醋直接锁了${lockUntilCoaxed ? '（直到 TA 哄好我）' : ''}。`,
           { sourceTag: 'jealousy-lock' },
         );
       } catch {
@@ -2362,7 +2365,7 @@ async function runJealousyWatch(): Promise<void> {
           const { deliverProactiveMsg } = await import('./proactive-msg');
           await deliverProactiveMsg(chat.app, contact, msgs, {
             kind: 'event',
-            eventName: `吃醋锁定：${pkgDisplayName(dec.lockPkg)}`,
+            eventName: `吃醋锁定：${pkgDisplayName(dec.lockPkg ?? '')}`,
           });
           markNotifiesConsumed(shownNotifyKeys); // v2.4.1 已质问 → 消费，下轮不翻旧账
         } catch {
@@ -2371,7 +2374,7 @@ async function runJealousyWatch(): Promise<void> {
       }
     } else if (dec.message || dec.messages.length > 0) {
       // pm suspend 失败：不硬锁，如实回报 + 照发吃醋消息
-      const failMsg = `（系统：锁住${pkgDisplayName(dec.lockPkg)}失败了——${exe.failNote}）`;
+      const failMsg = `（系统：锁住${pkgDisplayName(dec.lockPkg ?? '')}失败了——${exe.failNote}）`;
       const msgs = [failMsg, ...(dec.messages.length > 0 ? dec.messages : [dec.message].filter(Boolean))].slice(0, 10);
       if (jealousyDeliveryBlocked()) return; // v6.5 Bug 2：关开关/终止窗内不追发
       try {

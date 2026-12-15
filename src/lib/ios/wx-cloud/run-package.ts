@@ -43,7 +43,10 @@
  */
 
 import { buildDynamicStateBlocks } from '../ai-mood';
-import { getMemSettings, memChatRecallBlock, setMemScopeForApp } from '@/lib/memory';
+import { memChatRecallBlock, setMemScopeForApp } from '@/lib/memory';
+// v4.9.75 遗留体检：stickerPackCdnUrl 定义在 ../sticker-packs——拆 wx-cloud 子模块时丢了 import，
+// 内置表情包 CDN 直链两处调用点必 ReferenceError
+import { stickerPackCdnUrl } from '../sticker-packs';
 import { getContact, listContacts, ownerProfileFor } from '../contacts-store';
 import { useSettings } from '../store';
 import { wxIlinkLoginSnapshot, useWxConnect } from '../weixin-connect';
@@ -398,7 +401,10 @@ async function buildPersona(
       .join(' ')
       .slice(-400);
     const memRecall = memChatRecallBlock(contact.id, app, contextText, {
-      interopOn: getMemSettings(contact.id).share,
+      // v4.9.75 根修：interopOn 要的是 (groupId)=>boolean 解析函数，这里误传了布尔
+      // （getMemSettings().share）——云端链一旦遇到带群来源的记忆，interopOn(gid) 直接
+      // TypeError（"true is not a function"）。不传 = 回落库默认 defaultGroupInteropOn（与
+      // 站内缺省口径一致），群互通语义不再被破坏。
       disclosureText: userSide,
     });
     // 深度思考开关（站内三端单聊同款；云端核心发送前剥掉 [思考] 块）

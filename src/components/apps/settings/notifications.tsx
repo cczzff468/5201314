@@ -21,6 +21,7 @@ import {
   BellOff,
   Check,
   ChevronRight,
+  Gamepad2,
   Heart,
   Loader2,
   Moon,
@@ -38,6 +39,7 @@ import { formatDuration } from '@/lib/ios/db';
 import { Slider } from '@/components/ui/slider';
 
 import { Switch } from '@/components/ui/switch';
+import { gameSoundAllOn, setGameSoundAll } from '@/lib/games/records';
 
 import {
   AlertDialog,
@@ -613,6 +615,9 @@ export function NotifySoundSection() {
   // 与下方「提示音」总开关相互独立（那个只关声音，这个连横幅与系统通知一起静，中心记录照常），
   // 与面板快捷开关双向联动（面板点了设置页立即反映，反之亦然）
   const dndMaster = useNotifyDnd((s) => s.on);
+  // v4.9.76 全局游戏音效总开关（跳一跳/斗地主/五子棋/你画我猜/谁是卧底/真心话大冒险的
+  // 提示音效一处全控；各游戏内的细开关仍管自己，总开关关了全静）
+  const [gameSound, setGameSound] = useState<boolean>(() => gameSoundAllOn());
 
   // 分类独立开关已从界面移除（总开关 + 音量/免打扰已足够，界面更简洁）：
   // 历史数据里手动关过的分类一次性恢复，避免「无声且无处再开启」的死角
@@ -742,6 +747,16 @@ export function NotifySoundSection() {
             checked={settings.vibrate}
             onCheckedChange={(v) => update({ vibrate: v })}
             aria-label="响铃时震动"
+          />
+        </div>
+        {/* v4.9.76 全局游戏音效总开关：关 → 五款游戏+真心话大冒险的音效全静 */}
+        <div className="flex h-[48px] items-center gap-3 px-4">
+          <RowIcon icon={Gamepad2} tone={TONE_CYAN} />
+          <span className="min-w-0 flex-1 text-[16px]">游戏音效</span>
+          <Switch
+            checked={gameSound}
+            onCheckedChange={(v) => { setGameSound(v); setGameSoundAll(v); }}
+            aria-label="游戏音效总开关"
           />
         </div>
         <button

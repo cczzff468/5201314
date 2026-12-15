@@ -442,7 +442,9 @@ function handleVoiceChunk(chunk: string): void {
     const outRate = eng.ctx.sampleRate;
     const up = resample(f32, PCM_RATE, outRate);
     const buf = eng.ctx.createBuffer(1, up.length, outRate);
-    buf.copyToChannel(up, 0);
+    // v4.9.75 tsc 收口：TS 5.7 起 Float32Array 带缓冲区泛型——copyToChannel 收
+    // Float32Array<ArrayBuffer>，resample 的裸返回是 ArrayBufferLike，边界处收窄
+    buf.copyToChannel(up as Float32Array<ArrayBuffer>, 0);
     const src = eng.ctx.createBufferSource();
     src.buffer = buf;
     src.connect(eng.outGain);

@@ -77,7 +77,9 @@ function bindActionHandlers(): void {
   try {
     const ms = navigator.mediaSession;
     // 逐项绑定：任一动作不支持只跳过该项，不拖垮其它按钮
-    const set = (action: MediaSessionAction, fn: (() => void) | null): void => {
+    // v4.9.75 tsc 收口：seekto/seekbackward/seekforward 的官方处理器带 details 参数
+    // （seekTime/seekOffset），签名放宽成可选参数——无参处理器（play/pause 等）照旧兼容
+    const set = (action: MediaSessionAction, fn: ((details?: MediaSessionActionDetails) => void) | null): void => {
       try {
         ms.setActionHandler(action, fn);
       } catch {

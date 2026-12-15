@@ -105,6 +105,8 @@ interface OnlineState {
   loadMoreHistory: (convKey: string) => Promise<boolean>;
   appendMsg: (m: OnlineMsg) => void;
   mergeMessages: (list: OnlineMsg[], fromSync?: boolean, wasReady?: boolean) => void;
+  /** v4.9.74 游戏乐观回显退役：发送失败时把刚顶上去的 opt- 消息撤下来 */
+  dropMsg: (convKey: string, id: string) => void;
   markRead: (convKey: string) => void;
   clearPopup: (id: number) => void;
   /** v4.9.44 游戏房间状态注入（SSE/轮询/App 本地直更） */
@@ -967,6 +969,17 @@ export const useOnline = create<OnlineState>((set, get) => ({
     get().mergeMessages([m]);
   },
 
+  /** v4.9.74 机主令「我发的消息发出去以后过了几秒才显示」：组件发送前先本地顶一条
+   *  id 带 opt- 前缀的乐观消息（立即上屏）；服务端真实消息回来后按「同发送人+同内容」
+   *  把最旧的一条 opt- 替换掉（在 mergeMessages 里做）；发送失败走 dropMsg 撤回。 */
+  dropMsg: (convKey, id) => {
+    set((s) => {
+      const arr = s.msgs[convKey];
+      if (!arr || !arr.some((m) => m.id === id)) return s;
+      return { msgs: { ...s.msgs, [convKey]: arr.filter((m) => m.id !== id) } };
+    });
+  },
+
   mergeMessages: (list, fromSync = false, wasReady = true) => {
     if (list.length === 0) return;
     // v4.9.39 在场已读：聊天页打开着收到的消息即时推进本地已读位（离开后 recount 不把它们算回未读）
@@ -985,6 +998,12 @@ export const useOnline = create<OnlineState>((set, get) => ({
         const idx = arr.findIndex((x) => x.id === m.id);
         if (idx >= 0) arr[idx] = m;
         else arr.push(m);
+        // v4.9.74 游戏乐观回显收口：真实消息（非 opt-）回来时，把同发送人+同内容的
+        // 最旧一条 opt- 乐观消息顶掉——组件「发出去立即显示」的同时绝不双条
+        if (!m.id.startsWith('opt-')) {
+          const oi = arr.findIndex((x) => x.id.startsWith('opt-') && x.senderId === m.senderId && x.senderKind === m.senderKind && x.content === m.content);
+          if (oi >= 0) arr.splice(oi, 1);
+        }
         // v146 凭据卡（receiptOf='peer'）到达 → 同步修补同 cardId 的原卡片消息：
         // 凭据卡是可靠新消息（SSE 丢帧时由轮询带回），原卡状态不再单靠 'card' 事件。
         // 这是「收款后变灰、几分钟后又变回未收款」的根治点（镜像整表覆盖拿到的会是修补后的 payload）
