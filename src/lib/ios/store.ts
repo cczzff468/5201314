@@ -2342,7 +2342,8 @@ export type AppId =
   | 'drawguess'
   | 'undercover'
   | 'wishlist'
-  | 'gamerecord';
+  | 'gamerecord'
+  | 'phonepeek';
 
 export type AppPhase = 'closed' | 'opening' | 'open' | 'closing';
 

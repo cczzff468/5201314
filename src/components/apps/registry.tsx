@@ -39,6 +39,7 @@ import {
   VenetianMask,
   Star,
   Trophy,
+  Smartphone,
   } from 'lucide-react';
 import type { AppId, IconStyle } from '@/lib/ios/store';
 import { selectResolvedTheme, useSettings, useSystemDark } from '@/lib/ios/store';
@@ -136,6 +137,7 @@ const UndercoverApp = dynamic(() => import('./undercover'), { ssr: false, loadin
 const WishListApp = dynamic(() => import('./wish-list'), { ssr: false, loading: () => <AppSplash appId="wishlist" /> });
 // v4.9.76 游戏战绩中心：五款联机游戏对局自动记档
 const GameRecordApp = dynamic(() => import('./game-record'), { ssr: false, loading: () => <AppSplash appId="gamerecord" /> });
+const PhonePeekApp = dynamic(() => import('./phone-peek/PhonePeekApp'), { ssr: false, loading: () => <AppSplash appId="phonepeek" /> });
 // v132 联机：真实用户社交（好友/建群拉 AI/联机红包/一起听）
 
 export interface AppMeta {
@@ -639,6 +641,15 @@ const APP_DEFS: AppDef[] = [
     glyph: <Trophy className={GLYPH_CLASS} strokeWidth={GLYPH_STROKE} />,
     component: GameRecordApp,
     // v4.9.76 灰白渐变桌面从物理屏顶铺起；顶栏自带 pt-[54px] 避让
+    fullBleedTop: true,
+  },
+  {
+    id: 'phonepeek',
+    name: '查手机',
+    image: '/icons/phonepeek.png',
+    glyph: <Smartphone className={GLYPH_CLASS} strokeWidth={GLYPH_STROKE} />,
+    component: PhonePeekApp,
+    // v4.9.77 TA 手机壁纸从物理屏顶铺起（状态栏浮在壁纸上）；界面自带 pt-[54px] 避让
     fullBleedTop: true,
   },
 ];
