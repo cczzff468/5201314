@@ -595,27 +595,35 @@ export async function gameDgDescribe(
 /** v4.9.67 机主令「轮到 AI 画了，但是 AI 没有画」根修：AI 真笔画——让 LLM 直接输出
  *  1000×1000 坐标系的简笔折线（-strokes JSON），归属人浏览器逐笔 dgStroke 上交，
  *  全场看着 AI 一笔一笔画出来（比生图更「真在画」，且不依赖生图模型配置）。
- *  返回 null = 折线不可用（回落生图/嘴画）。 */
+ *  返回 null = 折线不可用（回落生图）。
+ *  v4.9.73 机主令「AI 在规定的时间随时可以画，补画」：opts.pass>1 = 补画批次——
+ *  已画过主体轮廓，这批只补 3~8 笔细节，让画面在 150s 里持续生长。 */
 export async function gameDgDrawStrokes(
   member: GameAiMemberLite,
   word: string,
-  opts: { ownerName?: string },
+  opts: { ownerName?: string; pass?: number },
 ): Promise<Array<{ c: number; w: number; p: number[] }> | null> {
   const owner = (opts.ownerName || '').trim() || '我';
   const persona = snapshotToPersona(member);
+  const pass = Math.max(1, opts.pass ?? 1);
+  const isMore = pass > 1;
   try {
     const raw = await Promise.race([
       callGameLlm([
         { role: 'system', content: [
           `你是简笔画小画家「${member.name}」（${owner} 的恋人/好友），正在你画我猜里画「${word}」，让大家看着线条猜出来。`,
           persona.persona ? `你的性格：${persona.persona}（画得随性一点也可以）` : '',
-          `在 1000×1000 的画布坐标系里用折线画它的简笔画，规则：`,
-          `- 总共 6~18 笔，先画主体轮廓，再补关键细节，让人一眼能认出来`,
+          isMore
+            ? `画布上已经画了「${word}」的简笔画主体轮廓（这是第 ${pass} 批补画），现在在 1000×1000 的画布坐标系里继续给它补细节，规则：`
+            : `在 1000×1000 的画布坐标系里用折线画它的简笔画，规则：`,
+          isMore
+            ? `- 这批只补 3~8 笔小细节（纹理、表情、背景、小装饰都行），别覆盖/重画主体，让画面更生动更容易认`
+            : `- 总共 6~18 笔，先画主体轮廓，再补关键细节，让人一眼能认出来`,
           `- 每笔是连续坐标点串 [x1,y1,x2,y2,...]，点数 2~30 个，坐标 0~1000 整数，线条连贯别太抽象`,
           `- 不要画文字、字母、数字、拼音`,
           `只输出 JSON（不要 markdown 不要解释）：{"strokes":[{"c":0,"w":1,"p":[120,300,340,310,520,560]},...]}，c=颜色下标 0黑1红2黄3蓝4青5紫，w=线宽下标 0细1中2粗。`,
         ].filter(Boolean).join('\n') },
-        { role: 'user', content: `开画「${word}」！` },
+        { role: 'user', content: isMore ? `继续补画「${word}」的细节！` : `开画「${word}」！` },
       ]),
       new Promise<string>((resolve) => setTimeout(() => resolve(''), 12_000)),
     ]);

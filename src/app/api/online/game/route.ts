@@ -691,11 +691,27 @@ export async function POST(req: NextRequest): Promise<Response> {
     } else if (room.kind === 'undercover') {
       // v4.9.70 谁是卧底：≥3 人开局；v4.9.71 大厅配置（平民/卧底/白板人数 + 随机/自定义
       // 词对）——等待房 stateJson 存 {ucCfg,wordA,wordB}；再来一局从上一局 UcState.ucCfg 续用
-      if (list.length < 3) return fail('至少要 3 个人才能开始（可以邀好友或匹配补位）');
-      const sorted = [...list].sort((a, b) => a.seat - b.seat);
-      const st = initUcState();
+      // v4.9.73 机主令「点击开局自动匹配陌生人」：不满配置总人数（至少 3 人）静默拉 AI
+      // 路人补满再开局——大厅「匹配陌生人 · AI 补满」按钮退役，开局一步到位
       const prev = safeParse<Record<string, unknown> | null>(room.stateJson, null);
       const cfgRaw = (prev?.ucCfg ?? null) as { civilians: number; undercover: number; blanks: number } | null;
+      // 没存过配置（房主没动过步进）→ 按大厅默认 3 平民+1 卧底=4 人补满（与界面显示一致）
+      const ucTotal = cfgRaw ? Math.max(3, cfgRaw.civilians + cfgRaw.undercover + cfgRaw.blanks) : 4;
+      const usedNames = new Set(list.map((m) => m.name));
+      while (list.length < Math.min(ucTotal, roomCap(room.kind))) {
+        const ai = strangerAiMember([user.id], usedNames);
+        await db.gameMember.create({
+          data: {
+            roomId: room.id, userId: user.id, kind: 'ai', seat: Math.max(0, ...list.map((m) => m.seat)) + 1,
+            name: String(ai.name), avatar: '', charSnapshot: String(ai.snapshot),
+            ownerUserId: user.id, localCharId: null,
+          },
+        }).catch(() => undefined);
+        list = await membersOf(room.id);
+      }
+      if (list.length < 3) return fail('至少要 3 个人才能开始（可以邀好友）');
+      const sorted = [...list].sort((a, b) => a.seat - b.seat);
+      const st = initUcState();
       const cp = prev?.customPair as { a?: string; b?: string } | null | undefined;
       const customPair = cp && cp.a && cp.b
         ? { a: String(cp.a).slice(0, 12), b: String(cp.b).slice(0, 12) }
@@ -1340,8 +1356,11 @@ export async function POST(req: NextRequest): Promise<Response> {
     if (room.kind !== 'undercover' || room.status !== 'playing') return fail('状态不对');
     const st = safeParse<UcState>(room.stateJson, null as unknown as UcState);
     if (!st || !st.assignments) return fail('状态损坏');
+    // v4.9.73 机主令「讨论可以跳过直接投票」：discuss 阶段 force=1 免计时直接收口进 vote
+    //   （谁都能点；其他阶段仍走权威 phaseAt 计时）
+    const forceSkip = st.phase === 'discuss' && Number(body.force ?? 0) === 1;
     const limit = UC_PHASE_SECONDS[st.phase] ?? 60;
-    if (Date.now() - st.phaseAt < limit * 1000 - 1500) return fail('还没到时间');
+    if (!forceSkip && Date.now() - st.phaseAt < limit * 1000 - 1500) return fail('还没到时间');
     const sorted = [...members].sort((a, b) => a.seat - b.seat);
     if (st.phase === 'deal') {
       ucEnterDescribe(st);
@@ -1380,9 +1399,11 @@ export async function POST(req: NextRequest): Promise<Response> {
       st.phaseAt = Date.now();
       st.turnSeq += 1;
       const fresh = await persistUc(room, st);
-      await gameSysMsg(room.id, '讨论结束——开始投票（每人 1 票，不能投自己；点上面的头像投出去）', gameRoomUserIds(sorted));
+      await gameSysMsg(room.id, forceSkip
+        ? '有人不想聊了——跳过讨论，直接开始投票（每人 1 票，不能投自己；点上面的头像投出去）'
+        : '讨论结束——开始投票（每人 1 票，不能投自己；点上面的头像投出去）', gameRoomUserIds(sorted));
       await broadcastRoom(fresh, undefined, 'state');
-      return ok({ timeout: true, toVote: true, room: gameRoomView(fresh, sorted, user.id) });
+      return ok({ timeout: !forceSkip, skipped: forceSkip, toVote: true, room: gameRoomView(fresh, sorted, user.id) });
     }
     if (st.phase === 'vote') {
       const fresh = await ucFinishVote(room, st, sorted);

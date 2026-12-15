@@ -328,9 +328,10 @@ export const onlineApi = {
   /** 投票（targetRowId=投谁；AI 归属人可代投） */
   gameUcVote: (roomId: string, rowId: string, targetRowId: string) =>
     call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'ucVote', roomId, rowId, targetRowId }) }),
-  /** 阶段超时看门狗（deal→describe / describe 替跳 / vote 弃票 / reveal 开下一轮） */
-  gameUcTimeup: (roomId: string) =>
-    call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'ucTimeup', roomId }) }),
+  /** 阶段超时看门狗（deal→describe / describe 替跳 / vote 弃票 / reveal 开下一轮）；
+   *  v4.9.73 机主令「讨论可以跳过直接投票」：force=true 时 discuss 阶段免计时直接收口进 vote */
+  gameUcTimeup: (roomId: string, force = false) =>
+    call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'ucTimeup', roomId, force: force ? 1 : 0 }) }),
   /** reveal → 开下一轮/收局（任何存活成员可点） */
   gameUcNext: (roomId: string) =>
     call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'ucNext', roomId }) }),
