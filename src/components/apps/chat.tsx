@@ -217,6 +217,10 @@ import { ACCOUNT_CHANGED_EVENT, accLs, getAccountById, getActiveAccountFor, getA
 // 手动入口 = 加号面板「文字图片」——Task 13 起为纯文字卡片，不走生图
 import { buildPhotoDescHistory, buildPhotoTagRule, extractPhotoTags, generateCharacterPhoto, imgGenConfigReady, notePhotoMemory, saveImageToAlbumSmart, splitUnfinishedPhotoTag, stripUnfinishedPhotoTag, type PhotoTag } from '@/lib/imggen';
 import { autoCardText } from '@/lib/textcard';
+// 代码礼物（v4.9.72）：回复文本 [代码卡片:标题|说明] 标签 → 专用生成器按人设+记忆+聊天上下文写
+// 完整单文件 HTML（长度不限）→ 可点击卡片（点开 iframe 实时运行预览；未配置/失败降级文字卡片）
+import { buildCodeTagRule, chatConfigReady, extractCodeTags, generateCodeCard, splitUnfinishedCodeTag, stripUnfinishedCodeTag, type CodeTag } from '@/lib/codecard';
+import { CodeCardBubble, CodeCardPreviewOverlay } from '@/components/apps/code-card-bubble';
 import { TextCardActionSheet, TextCardBubble } from '@/components/apps/text-card-bubble';
 import { ImageRegenSheet } from '@/components/apps/image-regen-sheet';
 import { ImagePendingBubble, ImageRegenOverlay, WxPhotoViewer } from './photo-stack';
@@ -256,10 +260,14 @@ interface ChatMsg {
    *  sticker = 表情包消息（AI 直接输出 [表情包:ID] 标记发真表情，stk 携带图片与意思）；
    *  tool_status = 工具调用状态气泡（毛玻璃椭圆胶囊，居中显示，不进 AI 上下文/记忆/转发）；
    *  weblink = 网页分享卡片（第二十九轮：AI 的 sendWebLink 工具发出，点卡片在 AI 分屏浏览器打开）） */
-  kind?: 'text' | 'voice' | 'image' | 'textcard' | 'forumshare' | 'tool_status' | 'sticker' | 'weblink' | 'mcpapp' | 'gamecard';
+  kind?: 'text' | 'voice' | 'image' | 'textcard' | 'forumshare' | 'tool_status' | 'sticker' | 'weblink' | 'mcpapp' | 'gamecard' | 'codecard';
   /** v4.9.57 游戏邀请卡（kind==='gamecard'）：AI 好友入座回执/自动邀请斗地主；
    *  点卡片 → 现建房拉上该 AI（自动邀请卡）或直接回房间（真实房间卡）——见 lib/games/game-invite */
   gamecard?: import('@/lib/games/game-invite').LocalGameCardData;
+  /** v4.9.72 代码礼物卡（kind==='codecard'）：AI 回复里 [代码卡片:标题|说明] 标签 → 专用生成器
+   *  按人设+记忆+聊天上下文写的单文件 HTML 作品；点卡片全屏 iframe 实时运行预览；
+   *  pending = 正在写代码的占位卡（生成完成后原位替换）；AI 历史只序列化「[代码礼物：标题]」短行 */
+  code?: { title: string; desc: string; html: string; pending?: boolean };
   /** 表情包消息数据（kind==='sticker' 时有效；stk.url 图片地址、stk.meaning 意思、
    *  stk.sid 表情包唯一 ID——AI 上下文回写 [表情包:ID] 示范格式，与微信/QQ 同口径） */
   stk?: { url: string; meaning: string; sid: string };
@@ -1457,6 +1465,8 @@ function ChatView({
   const [relationLocal, setRelationLocal] = useState<string | null>(null);
   /** 图片全屏预览（点图片气泡打开；自动生图/历史图片共用；点任意处关闭） */
   const [viewerSrc, setViewerSrc] = useState<string | null>(null);
+  /** v4.9.72 代码礼物全屏实时运行预览（点卡片打开；null = 关闭） */
+  const [codePreview, setCodePreview] = useState<{ title: string; html: string; charName?: string } | null>(null);
   // ---- 加号面板（相机/图片/文字图片）：待发送图片预览条 + 原生相机/相册隐藏入口 ----
   const [plusOpen, setPlusOpen] = useState(false);
   // ---- Task 8 表情面板（输入栏 Smile 钮）：内置小表情插输入框 + 收藏大表情直发；与加号面板互斥 ----
@@ -1797,6 +1807,10 @@ function ChatView({
   /** F1 流式分段 carry-over：流中分段把 [图片:描述] 标签切成两半时，尾部半截暂存于此，与下一段拼接后
    *  再走 buildReplyMsgs 解析（startAiTurn 开回合清空；finalize 收尾合并后丢弃仍未闭合的残留） */
   const photoCarryRef = useRef('');
+  /** 代码礼物（v4.9.72）：本轮待生成的作品任务（[代码卡片:标题|说明] 标签剥出入队；flushCodeJobs 消费清空） */
+  const codeJobsRef = useRef<CodeTag[]>([]);
+  /** 代码礼物流式分段 carry-over：尾部半截 [代码卡片:… 标签暂存，与下一段拼接后再解析 */
+  const codeCarryRef = useRef('');
 
   /**
    * 消费照片任务：配置完整时每条先生「正在拍照…」系统行，异步生成成功后落图片消息 + 存相册（origin 'ai'）+
@@ -1890,6 +1904,70 @@ function ChatView({
       if (overflowNote) deliver([overflowNote]); // 占位卡之外单独投一条溢出提示
     },
     [peerLabel, wbContactId, storageKey],
+  );
+
+  /**
+   * 消费代码礼物任务（v4.9.72 机主令「让他用代码弄圣诞树/爱心…做完发一张卡片我点开就能预览」）：
+   * 标签里只有标题+说明——代码本体由 /api/codegen 按「人设 + 记忆召回 + 最近聊天上下文」撰写
+   * （机主令「代码不限字数」：生成器侧无长度上限），成功后占位卡原位替换成可点开实时运行的作品卡；
+   * 聊天 API 未配置/生成失败优雅降级为「文字图片」卡片（标题+说明印在卡上，不弹红错）；
+   * 单次 flush 只做一个（生成重等待长，教学规则里已约定一次最多一个），多出的补一条溢出提示。
+   * deliver：投递函数（回合内 = startAiTurn 的 enqueueBatch；退出网页接力 = bgEnqueueBatch——与照片任务同口径）
+   */
+  const flushCodeJobs = useCallback(
+    (deliver: (built: ChatMsg[]) => void | Promise<void>) => {
+      const jobs = codeJobsRef.current;
+      codeJobsRef.current = [];
+      kvDel(`sms-code-jobs:${storageKey}`);
+      if (jobs.length === 0) return;
+      const cfg = apiConfig;
+      const overflowNote: ChatMsg | null =
+        jobs.length > 1
+          ? { id: uid(), role: 'assistant', content: '', time: Date.now(), sys: { text: `还有 ${jobs.length - 1} 个作品没有做出来` } }
+          : null;
+      if (!chatConfigReady(cfg)) {
+        // 聊天 API 未配置：降级为「文字图片」卡片（标题+说明保住心意，与生图未配置同口径）
+        for (const job of jobs.slice(0, 2)) {
+          void deliver([{ id: uid(), role: 'assistant', content: '', time: Date.now(), kind: 'textcard', card: { text: `【${job.title}】\n${job.desc}` } }]);
+        }
+        if (overflowNote) void deliver([overflowNote]);
+        return;
+      }
+      const job = jobs[0];
+      const pid = uid();
+      const placeholder: ChatMsg = { id: pid, role: 'assistant', content: '', time: Date.now(), kind: 'codecard', code: { title: job.title, desc: job.desc, html: '', pending: true } };
+      void (async () => {
+        // 占位卡先落位（对齐生图占位卡顺序口径——不被后面的消息挤到后面），再开跑生成
+        await deliver([placeholder]);
+        try {
+          // 人设 + 记忆召回 + 最近聊天上下文（机主令「根据人设记忆上下文来生成逗我开心」）：
+          // 作品里会自然融入两人的名字、纪念日与共同回忆
+          const contact = wbContactId ? await getContact(wbContactId).catch(() => null) : null;
+          const history = buildPhotoDescHistory(loadMsgs(storageKey) ?? [], profileName || '我', peerLabel);
+          const memory = wbContactId ? memChatRecallBlock(wbContactId, 'sms', `${job.title} ${job.desc} ${history.slice(-6).join(' ')}`) : '';
+          const r = await generateCodeCard({ config: cfg, charName: peerLabel, persona: contact?.persona ?? '', memory, history, title: job.title, desc: job.desc });
+          const patch = (x: ChatMsg): ChatMsg =>
+            x.id === pid && x.kind === 'codecard' && x.code?.pending
+              ? { ...x, code: { title: r.title, desc: job.desc, html: r.html } }
+              : x;
+          // 原地替换（双写口径：state + 存储穿透——投递 tick 同 id 合并以存储为权威）
+          setMsgs((prev) => prev.map(patch));
+          const cur = loadMsgs(storageKey) ?? [];
+          if (cur.some((x) => x.id === pid)) saveMsgs(storageKey, cur.map(patch));
+        } catch {
+          // 生成失败优雅兜底（不弹红错）：占位卡原位降级为「文字图片」卡片
+          const patch = (x: ChatMsg): ChatMsg =>
+            x.id === pid
+              ? { ...x, kind: 'textcard' as const, code: undefined, card: { text: `【${job.title}】\n${job.desc}` } }
+              : x;
+          setMsgs((prev) => prev.map(patch));
+          const cur = loadMsgs(storageKey) ?? [];
+          if (cur.some((x) => x.id === pid)) saveMsgs(storageKey, cur.map(patch));
+        }
+        if (overflowNote) void deliver([overflowNote]);
+      })();
+    },
+    [apiConfig, peerLabel, profileName, storageKey, wbContactId],
   );
 
   /** 40-a：把「用户发起的解除拉黑申请卡」置为终态（存储 + 本地 state 同步；无 pending 卡时空操作）。
@@ -2084,7 +2162,18 @@ function ChatView({
         // [发送了表情:XX] 变体，与微信同款解析）→ 真表情消息；其余 rich 标记（红包/转账/位置/歌曲等）
         // 信息端不支持（未教学，出现即幻觉）→ 静默丢弃不吐脏文本；文本段继续走照片标签/清洗管线
         const stickers = smsStickers();
-        for (const segRaw of splitReplySegments(part.text, !asSingle)) {
+        // 代码礼物（v4.9.72 根修）：[代码卡片:标题|说明] 标签必须在【切分之前】从整段 part 剥除——
+        // 多条模式的 splitReplySegments 稳定切分会把标签按「、」「，」撕成碎片（流式分段器
+        // 反而因 hasOpenBracket 保持完整，E2E 实测：完整标签进 splitReplySegments(multi) 出来三段
+        // 「[代码卡片:爱心|一颗会发光 / 为你跳动的爱心 / 点一下还会冒小星星]」→ 分段后逐段提取
+        // 永远凑不齐完整标签 → 原样上屏）；剥除后的剩余文本照常走切分/表情/照片/清洗管线
+        const { text: partCodeFree, tags: partCodeTags } = extractCodeTags(part.text);
+        if (partCodeTags.length > 0) {
+          codeJobsRef.current.push(...partCodeTags);
+          // 快照持久化（与照片任务同口径）：入队即落盘，进程被杀后挂载补发（flushCodeJobs 消费时清快照）
+          kvSet(`sms-code-jobs:${storageKey}`, JSON.stringify(codeJobsRef.current));
+        }
+        for (const segRaw of splitReplySegments(partCodeFree, !asSingle)) {
           for (const rp of parseRichParts(segRaw, stickers)) {
             if (rp.type === 'rich') {
               if (rp.rich.kind === 'sticker') {
@@ -2220,7 +2309,7 @@ function ChatView({
           m.kind !== 'tool_status' &&
           // v1.3 Shizuku：手机操作结果行（sys.op）进历史——AI 必须看到自己上一轮动手的结果
           //（成功才说成功、失败如实报；否则会以为没动手而重复操作）
-          (m.content || m.sys?.op || m.kind === 'voice' || (m.kind === 'image' && m.img) || (m.kind === 'textcard' && m.card) || (m.kind === 'forumshare' && m.forumshare) || (m.kind === 'sticker' && m.stk) || (m.kind === 'weblink' && m.weblink) || (m.kind === 'mcpapp' && m.mcpapp))
+          (m.content || m.sys?.op || m.kind === 'voice' || (m.kind === 'image' && m.img) || (m.kind === 'textcard' && m.card) || (m.kind === 'codecard' && m.code) || (m.kind === 'forumshare' && m.forumshare) || (m.kind === 'sticker' && m.stk) || (m.kind === 'weblink' && m.weblink) || (m.kind === 'mcpapp' && m.mcpapp))
       )
       .sort((a, b) => a.time - b.time)
       .slice(-historyLimitFor(ctxMode))
@@ -2242,6 +2331,9 @@ function ChatView({
                 : '[图片]'
               : m.kind === 'textcard' && m.card
                 ? `[文字图片]（卡片上写着：${m.card.text}）`
+                : m.kind === 'codecard' && m.code
+                  ? // v4.9.72 代码礼物卡序列化：只带短行（标题+说明）——代码本体不进上下文（不爆字数）
+                    `[代码礼物：${m.code.title}]（你亲手写的一个互动小作品：${m.code.desc}）`
                 : m.kind === 'sticker' && m.stk
                   ? m.role === 'user'
                     ? // 我发的表情包 → 存档格式带意思（AI 理解含义自然回应，不再「干别的事」；与微信/QQ 同口径）
@@ -2354,6 +2446,10 @@ function ChatView({
     // 发图片能力常开：注入照片标签规则（配置完整时发真图；未配置/生成失败自动降级为文字图片卡片，
     // AI 无需关心）；仅联系人会话注入（小助手无角色身份）且非申请卡模式（正文会被整段丢弃，不诱导输出标签）
     const photoRule = Boolean(wbContactId) && !requestOnly ? buildPhotoTagRule(peer.name ?? peer.title) : '';
+    // v4.9.72 代码礼物能力常开（用的就是聊天 API 配置，无需额外配置）：教 AI [代码卡片:标题|说明]
+    // 标签——代码由专用生成器按人设+记忆+聊天上下文撰写，点开卡片实时运行；小助手会话也开放，
+    // 申请卡模式不注入（正文会被整段丢弃，不诱导输出标签）
+    const codeRule = !requestOnly ? buildCodeTagRule(peer.name ?? peer.title) : '';
     // 全局回忆触发引擎：用户当前消息 → 语义匹配记忆库 → [回忆提示] 块。
     // 跨模块联动：如果有待消费的淘宝购买关键词，拼入上下文让 AI 自然提及（如买冲锋衣→提起徒步）。
     const recallContext = (() => {
@@ -2448,6 +2544,8 @@ function ChatView({
         : []),
       // 生图（锁脸）：照片标签规则（自动生图开启时；AI 输出 [照片:描述]，系统剥标签自动生图并以图片消息投递）
       ...(photoRule ? [photoRule] : []),
+      // 代码礼物：[代码卡片:标题|说明] 标签规则（v4.9.72；机主让做必做 + 可主动送礼逗 TA 开心）
+      ...(codeRule ? [codeRule] : []),
       ...(wbBlocks ? [wbBlocks.afterSystem, wbRulesBlock(wbBlocks)] : []),
       // 全局回忆触发引擎：[回忆提示] 块——最相关的 1~5 条记忆，强制 AI 自然提及
       recallBlock,
@@ -2505,15 +2603,21 @@ function ChatView({
       const { send, carry } = splitUnfinishedPhotoTag(merged);
       photoCarryRef.current = carry;
       if (!send) return;
+      // 代码礼物（v4.9.72）：标签同样跨段 carry——照片切分后的剩余尾部再过一遍代码标签切分
+      const mergedCode = codeCarryRef.current + send;
+      const { send: sendAfterCode, carry: codeCarry } = splitUnfinishedCodeTag(mergedCode);
+      codeCarryRef.current = codeCarry;
+      if (!sendAfterCode) return;
       // v2.4.43：单调时间哨兵——后生成的分段 baseTime 恒大于先前批末条，排序后必在其下
       const segBase = Math.max(Date.now(), lastSegTime + 1);
-      const { msgs: built, nextIdx } = buildReplyMsgs(send, false, segBase, aiId, msgIdx);
+      const { msgs: built, nextIdx } = buildReplyMsgs(sendAfterCode, false, segBase, aiId, msgIdx);
       if (built.length > 0) lastSegTime = Math.max(...built.map((x) => x.time));
       msgIdx = nextIdx;
       if (built.length === 0) return;
       deliveredAny = true;
       enqueueBatch(built);
       flushPhotoJobs(enqueueBatch); // 生图（锁脸）：流中分段剥出的照片标签统一异步生成投递
+      flushCodeJobs(enqueueBatch); // 代码礼物：流中分段剥出的代码卡片标签统一异步生成投递
     };
 
     const started = beginChatStream({
@@ -2568,9 +2672,14 @@ function ChatView({
         const endMerged = photoCarryRef.current + (replyCount > 1 ? tail : content);
         photoCarryRef.current = '';
         const endTextRaw = splitUnfinishedPhotoTag(endMerged).send;
+        // 代码礼物收尾（v4.9.72）：代码标签 carry 一并闭合（与照片标签同款双段切分；流已结束，
+        // 合并后尾部仍未闭合的标签起始直接丢弃不投递）
+        const endMergedCode = codeCarryRef.current + endTextRaw;
+        codeCarryRef.current = '';
+        const endTextCodeRaw = splitUnfinishedCodeTag(endMergedCode).send;
         // 表情包需求确定性兑底（enforcer）：用户点名要表情包而整轮无任何表情标记（AI 又去干别的了）
         // 时自动补一张（详见 chat-rich.ts ensureStickerDemand——提示词教学之外代码层保底）
-        const endText = ensureStickerDemand(userMsg?.content ?? '', String(content || ''), endTextRaw, smsStickers());
+        const endText = ensureStickerDemand(userMsg?.content ?? '', String(content || ''), endTextCodeRaw, smsStickers());
         // 失败标记触发的我的消息（userMsg 为 null 时取 base 里最后一条我的消息）：
         // 新版失败不再落错误占位消息——在本条消息气泡前打红色 ! 徽标（点击重试），成功后在下方清除
         const failTargetId = userMsg?.id ?? [...base].reverse().find((m) => m.role === 'user' && !m.recalled)?.id ?? null;
@@ -2643,6 +2752,7 @@ function ChatView({
         // 模拟打字节奏；空批仅作占位，记忆库等「一轮结束」动作挂在全部消息投递完之后；
         // 调度器在模块层运行，与聊天页是否存活无关（退出页面后继续接收/投递）
         flushPhotoJobs(enqueueBatch); // 生图（锁脸）：finalize 剩余段剥出的照片标签统一异步生成投递
+        flushCodeJobs(enqueueBatch); // 代码礼物：finalize 剩余段剥出的代码卡片标签统一异步生成投递
         void scheduleAiDelivery<ChatMsg>(
           sessionKey,
           finalBatch,
@@ -2808,26 +2918,28 @@ function ChatView({
         // （机主令「绝对禁止把错误提示当 role:assistant 塞进气泡」）
         if (item.error === true) continue;
         if (item.single) {
-          // F1 兜底：接力文本非流式分段，但服务端截断可能留下尾部未闭合的照片标签起始——剥除防上屏
-          const rawSingle = stripUnfinishedPhotoTag(item.texts.join(''));
+          // F1 兜底：接力文本非流式分段，但服务端截断可能留下尾部未闭合的照片/代码标签起始——剥除防上屏
+          const rawSingle = stripUnfinishedCodeTag(stripUnfinishedPhotoTag(item.texts.join('')));
           const arrivedBase = Math.max(relayArriveBaseMs(item, (lastUserMsg?.time ?? 0) + 1), bgLastT + 1);
           const built = buildReplyMsgs(ensureStickerDemand(lastUserText, rawSingle, rawSingle, smsStickers()), bgAsSingle, arrivedBase, uid(), 0).msgs;
           if (built.length > 0) bgLastT = Math.max(bgLastT, ...built.map((x) => x.time));
           bgEnqueueBatch(built);
           flushPhotoJobs(bgEnqueueBatch); // 生图（锁脸）：接力回复里的照片标签同样异步生成投递
+          flushCodeJobs(bgEnqueueBatch); // 代码礼物：接力回复里的代码卡片标签同样异步生成投递
         } else {
           const fullMulti = item.texts.join('');
           for (const t of item.texts) {
             const segBase = Math.max(relayArriveBaseMs(item, (lastUserMsg?.time ?? 0) + 1), bgLastT + 1);
-            const built = buildReplyMsgs(ensureStickerDemand(lastUserText, fullMulti, stripUnfinishedPhotoTag(t), smsStickers()), false, segBase, uid(), 0).msgs;
+            const built = buildReplyMsgs(ensureStickerDemand(lastUserText, fullMulti, stripUnfinishedCodeTag(stripUnfinishedPhotoTag(t)), smsStickers()), false, segBase, uid(), 0).msgs;
             if (built.length > 0) bgLastT = Math.max(bgLastT, ...built.map((x) => x.time));
             bgEnqueueBatch(built);
             flushPhotoJobs(bgEnqueueBatch); // 生图（锁脸）：接力回复里的照片标签同样异步生成投递
+            flushCodeJobs(bgEnqueueBatch); // 代码礼物：接力回复里的代码卡片标签同样异步生成投递
           }
         }
       }
     },
-    [bgEnqueueBatch, buildReplyMsgs, flushPhotoJobs, sessionKey],
+    [bgEnqueueBatch, buildReplyMsgs, flushCodeJobs, flushPhotoJobs, sessionKey],
   );
 
   const bgDeliverRef = useRef<(items: BgPendingItem[]) => void>(() => undefined);
@@ -2874,13 +2986,16 @@ function ChatView({
   useEffect(() => {
     // v3.0 占位卡尸体清扫：生成中途进程被杀/会话被切 → 挂载时残留的 pending 占位卡
     // 原地降级为【文字图片】卡片，不给用户留一个永远转圈的空白。
-    const stalePending = msgs.filter((m) => m.kind === 'image' && m.img?.pending);
+    // v4.9.72 代码礼物同口径：残留的 pending 占位卡降级为文字卡片（下方快照补发会重新做一份）
+    const stalePending = msgs.filter((m) => ((m.kind === 'image' && m.img?.pending) || (m.kind === 'codecard' && m.code?.pending)));
     if (stalePending.length > 0) {
       setMsgs((prev) =>
         prev.map((x) =>
           x.kind === 'image' && x.img?.pending
             ? { ...x, kind: 'textcard' as const, img: undefined, card: { text: x.img?.desc ?? '' } }
-            : x,
+            : x.kind === 'codecard' && x.code?.pending
+              ? { ...x, kind: 'textcard' as const, code: undefined, card: { text: `【${x.code.title}】\n${x.code.desc}` } }
+              : x,
         ),
       );
     }
@@ -2889,28 +3004,51 @@ function ChatView({
       setMsgs((prev) => prev.map((x) => (x.kind === 'image' && x.img?.regen ? { ...x, img: { ...x.img, regen: false } } : x)));
     }
     const rawText = kvGet<string>(`sms-photo-jobs:${storageKey}`);
-    if (!rawText) return;
-    try {
-      const parsed: unknown = JSON.parse(rawText);
-      if (!Array.isArray(parsed)) return;
-      const jobs: PhotoTag[] = [];
-      for (const item of parsed) {
-        const j = item as PhotoTag | null;
-        if (j && typeof j === 'object' && typeof j.desc === 'string' && j.desc.trim()) {
-          jobs.push({ desc: j.desc, useRef: j.useRef !== false });
+    if (rawText) {
+      try {
+        const parsed: unknown = JSON.parse(rawText);
+        if (!Array.isArray(parsed)) return;
+        const jobs: PhotoTag[] = [];
+        for (const item of parsed) {
+          const j = item as PhotoTag | null;
+          if (j && typeof j === 'object' && typeof j.desc === 'string' && j.desc.trim()) {
+            jobs.push({ desc: j.desc, useRef: j.useRef !== false });
+          }
         }
+        if (jobs.length === 0) {
+          kvDel(`sms-photo-jobs:${storageKey}`); // 快照为空/损坏：顺手清理
+          return;
+        }
+        kvDel(`sms-photo-jobs:${storageKey}`);
+        photoJobsRef.current = jobs;
+        flushPhotoJobs(bgEnqueueBatch);
+      } catch {
+        // 快照损坏忽略：不影响聊天
       }
-      if (jobs.length === 0) {
-        kvDel(`sms-photo-jobs:${storageKey}`); // 快照为空/损坏：顺手清理
-        return;
-      }
-      kvDel(`sms-photo-jobs:${storageKey}`);
-      photoJobsRef.current = jobs;
-      flushPhotoJobs(bgEnqueueBatch);
-    } catch {
-      // 快照损坏忽略：不影响聊天
     }
-  }, [bgEnqueueBatch, flushPhotoJobs, storageKey]);
+    // 代码礼物任务快照补发（v4.9.72，与照片任务同口径：入队即落盘，进程被杀后挂载补发）
+    const rawCode = kvGet<string>(`sms-code-jobs:${storageKey}`);
+    if (rawCode) {
+      try {
+        const parsedCode: unknown = JSON.parse(rawCode);
+        if (!Array.isArray(parsedCode)) return;
+        const codeJobs: CodeTag[] = [];
+        for (const item of parsedCode) {
+          const j = item as CodeTag | null;
+          if (j && typeof j === 'object' && typeof j.title === 'string' && j.title.trim()) {
+            codeJobs.push({ title: j.title, desc: typeof j.desc === 'string' ? j.desc : '' });
+          }
+        }
+        kvDel(`sms-code-jobs:${storageKey}`);
+        if (codeJobs.length > 0) {
+          codeJobsRef.current = codeJobs;
+          flushCodeJobs(bgEnqueueBatch);
+        }
+      } catch {
+        // 快照损坏忽略：不影响聊天
+      }
+    }
+  }, [bgEnqueueBatch, flushCodeJobs, flushPhotoJobs, storageKey]);
 
   // ---------------- #8 流式接收期间的发送排队（对齐微信 wxQueuedTurns：消息照常上屏，回复自动补跑） ----------------
 
@@ -3671,6 +3809,10 @@ function ChatView({
           ? m.card?.text
             ? `[文字图片] ${m.card.text}`
             : '[文字图片]'
+          : m.kind === 'codecard'
+          ? m.code
+            ? `[代码礼物] ${m.code.title}（${m.code.desc}）`
+            : '[代码礼物]'
           : m.kind === 'forumshare'
             ? '[X论坛帖子]'
             : m.content;
@@ -3681,6 +3823,8 @@ function ChatView({
     const isVoice = m.kind === 'voice';
     const isImage = m.kind === 'image';
     const isCard = m.kind === 'textcard';
+    // v4.9.72 代码礼物卡：与文字卡同口径（内容是异步生成的作品，不可编辑/重新生成）
+    const isCodeCard = m.kind === 'codecard';
     // v39：论坛帖子卡同样不可编辑（内容随论坛实时变，编辑无意义）
     const isForumCard = m.kind === 'forumshare';
     // 表情包消息：图片类（不可编辑/引用，可保存到设备）
@@ -3698,7 +3842,7 @@ function ChatView({
     if (isImage && m.img?.src) items.push({ key: 'saveimg', label: '保存', icon: B.save });
     if (isSticker && m.stk?.url) items.push({ key: 'saveimg', label: '保存', icon: B.save });
     items.push({ key: 'del', label: '删除', icon: B.del, danger: true });
-    if (!isImage && !isCard && !isForumCard && !isSticker) items.push({ key: 'edit', label: '编辑', icon: B.edit });
+    if (!isImage && !isCard && !isForumCard && !isSticker && !isCodeCard) items.push({ key: 'edit', label: '编辑', icon: B.edit });
     if (!isVoice && !isSticker) {
       items.push({ key: 'quote', label: '引用', icon: B.quote });
     }
@@ -3706,7 +3850,7 @@ function ChatView({
     items.push({ key: 'recall', label: '撤回', icon: B.recall });
     // 重新生成（对齐微信/QQ 端）：AI 的文字/文字图片气泡可截断该轮重跑；AI 图片走 regenimg 原地重绘、
     // 语音/表情包不适用；我的消息没有「重新生成」（有编辑/重试徽标）
-    if (m.role === 'assistant' && !isVoice && !isImage && !isSticker) {
+    if (m.role === 'assistant' && !isVoice && !isImage && !isSticker && !isCodeCard) {
       items.push({ key: 'regen', label: '重新生成', icon: B.regen });
     }
     // AI 图片与「文字图片卡片转出的图片」：重新生成图片（自填描述，原地替换）；我的实拍图不提供
@@ -4443,6 +4587,60 @@ function ChatView({
                         variant="sms"
                         onClick={() => {
                           if (!selectMode) setCardActionId(m.id);
+                        }}
+                      />
+                    </div>
+                    {/* iMessage：已送达挂在最后一条己方消息下沿（与文本/语音/图片气泡同规则） */}
+                    {mine && i === lastUserIdx && (
+                      <p className="mt-1 self-stretch pl-1 text-left text-[11px] leading-none text-muted-foreground">已送达</p>
+                    )}
+                  </div>
+                  {!mine && blockedIconOf(m)}
+                  {selectMode && mine && (
+                    <span
+                      aria-hidden="true"
+                      data-testid={`sms-select-${m.id}`}
+                      className={`ml-2 grid h-[20px] w-[20px] shrink-0 self-center place-items-center rounded-full border ${
+                        selectedIds.includes(m.id) ? 'border-[#007AFF] bg-[#007AFF] text-white' : 'border-black/25 dark:border-white/35'
+                      }`}
+                    >
+                      {selectedIds.includes(m.id) && <CircleCheck className="h-[14px] w-[14px]" strokeWidth={2.2} />}
+                    </span>
+                  )}
+                </motion.div>
+              ) : m.kind === 'codecard' && m.code ? (
+                /* 代码礼物卡（v4.9.72 机主令「做完发一张卡片，点开预览」）：AI 亲手写的代码作品——
+                   点卡片全屏实时运行预览（iframe 沙箱，动画/交互直接跑）；pending = 正在写代码的
+                   占位卡（生成完成后原位替换）；长按菜单/多选/拉黑图标与文本消息一致 */
+                <motion.div
+                  initial={{ opacity: 0, y: 10, scale: 0.97 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  transition={{ type: 'spring', stiffness: 500, damping: 36 }}
+                  className={`flex ${mine ? 'justify-end' : 'justify-start'} ${grouped ? 'mt-[4px]' : 'mt-2.5'}`}
+                >
+                  {selectMode && !mine && (
+                    <span
+                      aria-hidden="true"
+                      data-testid={`sms-select-${m.id}`}
+                      className={`mr-2 grid h-[20px] w-[20px] shrink-0 self-center place-items-center rounded-full border ${
+                        selectedIds.includes(m.id) ? 'border-[#007AFF] bg-[#007AFF] text-white' : 'border-black/25 dark:border-white/35'
+                      }`}
+                    >
+                      {selectedIds.includes(m.id) && <CircleCheck className="h-[14px] w-[14px]" strokeWidth={2.2} />}
+                    </span>
+                  )}
+                  {mine && (m.replyFail ? failBadgeOf(m) : blockedIconOf(m))}
+                  <div className={`flex max-w-[75%] flex-col ${mine ? 'items-end' : 'items-start'}`}>
+                    <div {...bubblePress}>
+                      <CodeCardBubble
+                        title={m.code.title}
+                        desc={m.code.desc}
+                        pending={m.code.pending}
+                        charName={mine ? profileName || '我' : peer.name ?? peer.title}
+                        onClick={() => {
+                          if (!selectMode && m.code?.html) {
+                            setCodePreview({ title: m.code.title, html: m.code.html, charName: peer.name ?? peer.title });
+                          }
                         }}
                       />
                     </div>
@@ -5581,6 +5779,17 @@ function ChatView({
             </div>
           </div>
         </div>
+      )}
+
+      {/* v4.9.72 代码礼物全屏实时运行预览：点卡片打开——iframe srcDoc 沙箱跑完整 HTML
+          （动画/交互直接运行），顶栏毛玻璃（标题/重跑/关闭），关闭回聊天流 */}
+      {codePreview && (
+        <CodeCardPreviewOverlay
+          title={codePreview.title}
+          html={codePreview.html}
+          charName={codePreview.charName}
+          onClose={() => setCodePreview(null)}
+        />
       )}
 
       {/* v3.0 图片大图查看器（机主令「沉浸式交互」）：全屏毛玻璃 + 底部滑入 + 双指缩放/双击缩放
