@@ -54,7 +54,7 @@ import {
 } from '@/lib/games/drawguess';
 import { gameKindName, isGameKindId } from '@/lib/games/game-kinds';
 import {
-  initUcState, UC_DESC_TOTAL_SECONDS, UC_PHASE_SECONDS, ucContainsWord, ucDeal, ucNextSpeaker,
+  initUcState, UC_DESC_TOTAL_SECONDS, UC_PHASE_SECONDS, ucContainsWord, ucDeal, ucNextSpeaker, parseUcWordPool, ucPairFromPool,
   ucTally, ucWordFor, type UcState,
 } from '@/lib/games/undercover';
 
@@ -598,12 +598,15 @@ export async function POST(req: NextRequest): Promise<Response> {
     if (civilians < 2) return fail('平民至少要 2 个');
     const wordA = String(body.wordA ?? '').trim().slice(0, 12);
     const wordB = String(body.wordB ?? '').trim().slice(0, 12);
+    // v4.9.74 机主令「选词配置是你写几个词语，然后随机词语」：自定义改成写词池，
+    //  每局从池里随机抽两个不同的当词对（老的自定义词对 wordA/wordB 兼容旧房态）
+    const wordPool = String(body.wordPool ?? '').slice(0, 600);
     const custom = body.custom === true;
-    if (custom && !(wordA && wordB)) return fail('自定义选词要填全「平民词」和「卧底词」');
+    if (custom && parseUcWordPool(wordPool).length < 2) return fail('词池至少要写 2 个不同的词（空格或逗号隔开）');
     const fresh = (await db.gameRoom.update({
       where: { id: room.id },
       data: {
-        stateJson: JSON.stringify({ ucCfg: { civilians, undercover, blanks }, wordA: custom ? wordA : '', wordB: custom ? wordB : '' }),
+        stateJson: JSON.stringify({ ucCfg: { civilians, undercover, blanks }, wordA: '', wordB: '', wordPool: custom ? wordPool : '' }),
         updatedAt: new Date(),
       },
     })) as GameRoomRow;
@@ -712,14 +715,20 @@ export async function POST(req: NextRequest): Promise<Response> {
       if (list.length < 3) return fail('至少要 3 个人才能开始（可以邀好友）');
       const sorted = [...list].sort((a, b) => a.seat - b.seat);
       const st = initUcState();
+      // v4.9.74 机主令「写几个词，每局随机抽两个」：优先词池随机抽对；老词对兼容；都沒有走随机词库
+      const poolRaw = String(prev?.wordPool ?? '');
+      const poolPair = poolRaw ? ucPairFromPool(poolRaw) : null;
       const cp = prev?.customPair as { a?: string; b?: string } | null | undefined;
-      const customPair = cp && cp.a && cp.b
-        ? { a: String(cp.a).slice(0, 12), b: String(cp.b).slice(0, 12) }
-        : prev?.wordA && prev?.wordB
-          ? { a: String(prev.wordA).slice(0, 12), b: String(prev.wordB).slice(0, 12) }
-          : null;
+      const customPair = poolPair
+        ? poolPair
+        : cp && cp.a && cp.b
+          ? { a: String(cp.a).slice(0, 12), b: String(cp.b).slice(0, 12) }
+          : prev?.wordA && prev?.wordB
+            ? { a: String(prev.wordA).slice(0, 12), b: String(prev.wordB).slice(0, 12) }
+            : null;
       ucDeal(st, sorted.map((m) => m.id), { undercover: cfgRaw?.undercover, blanks: cfgRaw?.blanks, customPair });
       st.ucCfg = cfgRaw;
+      st.wordPool = poolRaw;
       patch.stateJson = JSON.stringify(st);
     } else {
       // v4.9.60 跳一跳改回合制（机主令全清单）：开局初始化回合态——全员站 0 号格，

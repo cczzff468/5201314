@@ -100,6 +100,8 @@ interface UcStateLite {
   round?: number;
   pairIdx?: number;
   customPair?: { a: string; b: string } | null;
+  /** v4.9.74 自定义词池原文（再来一局续抽随机词对用） */
+  wordPool?: string;
   assignments?: Record<string, UcRole>;
   speakerIdx?: number;
   descAt?: number;
@@ -304,17 +306,19 @@ export function gameRoomView(room: GameRoomRow, members: GameMemberRow[], forUse
         setup: null,
         setupWordA: '',
         setupWordB: '',
+        setupWordPool: '',
       };
     } else {
       // v4.9.71 等待房：下发大厅配置（平民/卧底/白板 + 自定义词对）供大厅 UI 回显
-      const wcfg = safeParse<{ ucCfg?: { civilians: number; undercover: number; blanks: number }; wordA?: string; wordB?: string } | null>(room.stateJson, null);
+      // v4.9.74 加下发自定义词池原文（机主令「写几个词每局随机抽两个」）
+      const wcfg = safeParse<{ ucCfg?: { civilians: number; undercover: number; blanks: number }; wordA?: string; wordB?: string; wordPool?: string } | null>(room.stateJson, null);
       if (wcfg?.ucCfg) {
         uc = {
           phase: 'deal', round: 1, wordForMe: null, myRole: null, myAiWords: {}, myAiRoles: {},
           speakerRowId: null, descriptions: [], descAt: null, votes: {}, outRowIds: [],
           revealOutRowId: null, revealIsUndercover: null, pairWords: null, allRoles: null,
           allWords: null, winner: null, turnSeq: 0, phaseAt: 0,
-          setup: wcfg.ucCfg, setupWordA: wcfg.wordA ?? '', setupWordB: wcfg.wordB ?? '',
+          setup: wcfg.ucCfg, setupWordA: wcfg.wordA ?? '', setupWordB: wcfg.wordB ?? '', setupWordPool: wcfg.wordPool ?? '',
         };
       }
     }

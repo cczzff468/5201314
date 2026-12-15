@@ -43,6 +43,7 @@ import {
   genMoves, isRedSuit, type CardId, type DdzState, type MoveShape,
 } from '@/lib/games/ddz';
 import { gameAiChatReply, gameDdzPlay, gameDdzStyle, gameMemoryWrite, pickTableTalk, type GameChatMsg, type DdzPlayStyle } from '@/lib/games/game-ai';
+import { useMyGlobalIdentity } from '@/lib/games/identity';
 import { appendLocalGameCard } from '@/lib/games/game-invite';
 // v4.9.63 机主令「真实采样音效 + 轻快背景音乐（带开关）」：共享游戏音频引擎
 import { sndCardFlick, sndDeal, sndExplosion, sndHorn, sndDefeat, bindBgm, ddzBgmFlag, hapticBomb, hapticWin } from '@/lib/games/game-audio';
@@ -1106,6 +1107,7 @@ export default function DouDizhuApp() {
   const [matchBusy, setMatchBusy] = useState(false);
   const [toastMsg, setToastMsg] = useState('');
   const [matchState, setMatchState] = useState<{ open: boolean; players: number; at: number } | null>(null);
+  const myIdentity = useMyGlobalIdentity();
 
   const toast = useCallback((m: string) => {
     setToastMsg(m);
@@ -1262,8 +1264,8 @@ export default function DouDizhuApp() {
           gameName="斗地主"
           players={matchState.players}
           startedAt={matchState.at}
-          myAvatar={me ? platformAvatar(me, 'wx') || me.avatar || undefined : undefined}
-          myName={me ? platformName(me, 'wx') || me.nickname || undefined : undefined}
+          myAvatar={myIdentity.avatar || undefined}
+          myName={myIdentity.name}
           onCancel={() => void cancelMatch()}
         />
       )}

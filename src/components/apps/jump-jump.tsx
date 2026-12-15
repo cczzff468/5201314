@@ -39,6 +39,7 @@ import { useUI } from '@/lib/ios/store';
 import { genSequence, scoreFor, type JjSequence } from '@/lib/games/jumpjump';
 import { JumpJump3D, type JjPlayerRender, type Jump3dScoreInfo } from '@/lib/games/jumpjump3d';
 import { gameMemoryWrite } from '@/lib/games/game-ai';
+import { useMyGlobalIdentity } from '@/lib/games/identity';
 import { appendLocalGameCard } from '@/lib/games/game-invite';
 // v4.9.63 机主令「真实采样音效 + 轻快背景音乐（带开关）」：共享游戏音频引擎
 import { sndWhoosh, sndThud, bindBgm, jjBgmFlag, hapticJump, hapticWin } from '@/lib/games/game-audio';
@@ -159,6 +160,7 @@ export default function JumpJumpApp() {
   const [busy, setBusy] = useState(false);
   const [toastMsg, setToastMsg] = useState('');
   const [matchState, setMatchState] = useState<{ open: boolean; players: number; at: number } | null>(null);
+  const myIdentity = useMyGlobalIdentity();
   // v4.9.62 机主令「跳一跳添加战绩和排行榜」：首页悬浮胶囊底栏入口面板
   const [panel, setPanel] = useState<'none' | 'stats' | 'rank' | 'settings'>('none');
   // v4.9.60 根修（对齐斗地主 v4.9.57 同款）：退出已结束房间后，服务端 ended 房的
@@ -287,8 +289,8 @@ export default function JumpJumpApp() {
           gameName="跳一跳"
           players={matchState.players}
           startedAt={matchState.at}
-          myAvatar={me ? platformAvatar(me, 'wx') || me.avatar || undefined : undefined}
-          myName={me ? platformName(me, 'wx') || me.nickname || undefined : undefined}
+          myAvatar={myIdentity.avatar || undefined}
+          myName={myIdentity.name}
           onCancel={() => void cancelMatch()}
         />
       )}

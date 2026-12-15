@@ -35,12 +35,13 @@ import { onlineApi } from '@/lib/online/api';
 import { useOnline } from '@/lib/online/store';
 import { listContactsFor, ownerRealName } from '@/lib/ios/contacts-store';
 import { displayNameOf, type ContactRecord } from '@/lib/contacts';
-import { platformAvatar, platformName, type GameRoomView, type GameMemberView, type OnlineFriendInfo } from '@/lib/online/types';
+import { platformAvatar, platformName, type GameRoomView, type GameMemberView, type OnlineFriendInfo, type OnlineMsg } from '@/lib/online/types';
 import { onlineDisplayName } from '@/lib/online/remarks';
 import { useUI } from '@/lib/ios/store';
 import { appendLocalGameCard } from '@/lib/games/game-invite';
-import { UC_DESC_TOTAL_SECONDS, UC_PHASE_SECONDS, ucContainsWord } from '@/lib/games/undercover';
-import { gameAiChatReply, gameMemoryWrite, gameUcDescribe, gameUcVote, type GameChatMsg } from '@/lib/games/game-ai';
+import { UC_DESC_TOTAL_SECONDS, UC_PHASE_SECONDS, ucContainsWord, parseUcWordPool } from '@/lib/games/undercover';
+import { gameAiChatReply, gameMemoryWrite, gameUcDescribe, gameUcVote, stripLeadingName, type GameChatMsg } from '@/lib/games/game-ai';
+import { useMyGlobalIdentity } from '@/lib/games/identity';
 import { hapticSpin, hapticStone, hapticWin } from '@/lib/games/game-audio';
 
 // ---------------- 视觉令牌（v4.9.71 照机主截图：白底 + 黄色点缀 + 黑色分段选择器卡通风） ----------------
@@ -129,13 +130,15 @@ function useRosterChars(): ContactRecord[] {
   return chars;
 }
 
-/** 头像名字跟随全局档案（v4.9.69 机主令口径，照抄 dg）：查不到回落座位快照 */
+/** 头像名字跟随全局档案（v4.9.74 机主令「我的头像名字跟随全局，只要一换头像就换头像」：
+ *  我=联机wx槽位>设置资料>情侣空间>账号（useMyGlobalIdentity 统一链，改了即时跟随）；
+ *  好友/AI 照旧查不到回落座位快照） */
 function useResolveMember(): (m: GameMemberView) => { name: string; avatar?: string; noText?: boolean } {
-  const meProfile = useOnline((s) => s.me);
+  const meId = useMyGlobalIdentity();
   const friends = useOnline((s) => s.friends);
   const chars = useRosterChars();
   return useCallback((m: GameMemberView) => {
-    if (m.isMe) return { name: platformName(meProfile, 'wx') || meProfile?.nickname || m.name || '我', avatar: (meProfile ? platformAvatar(meProfile, 'wx') || m.avatar : m.avatar) || undefined };
+    if (m.isMe) return { name: meId.name || m.name || '我', avatar: meId.avatar || m.avatar || undefined };
     if (m.kind === 'ai') {
       const c = m.localCharId ? chars.find((x) => x.id === m.localCharId) : undefined;
       return { name: c ? displayNameOf(c) : m.name, avatar: (c?.avatar ?? '') || m.avatar || undefined, noText: !c && !m.avatar };
@@ -143,7 +146,7 @@ function useResolveMember(): (m: GameMemberView) => { name: string; avatar?: str
     const f = m.userId ? friends.find((x) => x.userId === m.userId) : undefined;
     if (f) return { name: onlineDisplayName(f, 'wx'), avatar: platformAvatar(f, 'wx') || m.avatar || undefined };
     return { name: m.name, avatar: m.avatar || undefined };
-  }, [chars, friends, meProfile]);
+  }, [chars, friends, meId]);
 }
 
 // ---------------- App 壳 ----------------
@@ -158,7 +161,7 @@ export default function UndercoverApp() {
   const [exitRoomId, setExitRoomId] = useState<string | null>(null);
   const gameRoom = useOnline((s) => s.gameRoom);
   const gameInvite = useOnline((s) => s.gameInvite);
-  const me = useOnline((s) => s.me);
+  const myIdentity = useMyGlobalIdentity();
 
   const showToast = useCallback((m: string) => { setToast(m); window.setTimeout(() => setToast(''), 2000); }, []);
 
@@ -251,8 +254,8 @@ export default function UndercoverApp() {
           gameName="谁是卧底"
           players={matchState.players}
           startedAt={matchState.at}
-          myAvatar={me ? platformAvatar(me, 'wx') || me.avatar || undefined : undefined}
-          myName={me ? platformName(me, 'wx') || me.nickname || undefined : undefined}
+          myAvatar={myIdentity.avatar || undefined}
+          myName={myIdentity.name}
           onCancel={() => void cancelMatch()}
         />
       )}
@@ -418,21 +421,20 @@ function RoomLobby({ room, onToast, onLeave, markExited, onRules }: {
   const [civ, setCiv] = useState(setup?.civilians ?? 3);
   const [ucN, setUcN] = useState(setup?.undercover ?? 1);
   const [bkN, setBkN] = useState(setup?.blanks ?? 0);
-  const [custom, setCustom] = useState(!!(room.uc?.setupWordA && room.uc?.setupWordB));
-  const [wordA, setWordA] = useState(room.uc?.setupWordA ?? '');
-  const [wordB, setWordB] = useState(room.uc?.setupWordB ?? '');
+  // v4.9.74 机主令「选词配置是你写几个词语，然后随机词语」：自定义改成写词池——
+  //  空格/逗号/顿号/换行隔开写几个词，每局随机抽两个不同的当词对
+  const [custom, setCustom] = useState(!!(room.uc?.setupWordPool));
+  const [wordPool, setWordPool] = useState(room.uc?.setupWordPool ?? '');
   const total = civ + ucN + bkN;
 
   useEffect(() => {
     if (setup) {
       setCiv(setup.civilians); setUcN(setup.undercover); setBkN(setup.blanks);
-      if (room.uc?.setupWordA) { setWordA(room.uc.setupWordA); }
-      if (room.uc?.setupWordB) { setWordB(room.uc.setupWordB); }
-      if (room.uc?.setupWordA && room.uc?.setupWordB) setCustom(true);
+      if (room.uc?.setupWordPool) { setWordPool(room.uc.setupWordPool); setCustom(true); }
     }
-  }, [setup?.civilians, setup?.undercover, setup?.blanks, room.uc?.setupWordA, room.uc?.setupWordB]);
+  }, [setup?.civilians, setup?.undercover, setup?.blanks, room.uc?.setupWordPool]);
 
-  const pushCfg = async (next: { civilians: number; undercover: number; blanks: number; custom: boolean; wordA: string; wordB: string }): Promise<void> => {
+  const pushCfg = async (next: { civilians: number; undercover: number; blanks: number; custom: boolean; wordPool: string }): Promise<void> => {
     if (busy) return;
     setBusy(true);
     try {
@@ -442,11 +444,11 @@ function RoomLobby({ room, onToast, onLeave, markExited, onRules }: {
     } catch (e) { onToast((e as Error).message); } finally { setBusy(false); }
   };
 
-  const chg = (patch: Partial<{ civilians: number; undercover: number; blanks: number; custom: boolean; wordA: string; wordB: string }>) => {
+  const chg = (patch: Partial<{ civilians: number; undercover: number; blanks: number; custom: boolean; wordPool: string }>) => {
     if (!iAmHost) return;
-    const next = { civilians: civ, undercover: ucN, blanks: bkN, custom, wordA, wordB, ...patch };
+    const next = { civilians: civ, undercover: ucN, blanks: bkN, custom, wordPool, ...patch };
     setCiv(next.civilians); setUcN(next.undercover); setBkN(next.blanks); setCustom(next.custom);
-    setWordA(next.wordA); setWordB(next.wordB);
+    setWordPool(next.wordPool);
     void pushCfg(next);
   };
 
@@ -528,9 +530,10 @@ function RoomLobby({ room, onToast, onLeave, markExited, onRules }: {
           {!iAmHost && <p className={`mt-2 text-center text-[10.5px] ${INK_SOFT}`}>房主正在配置，等 TA 开局</p>}
         </div>
 
-        {/* 02 选词配置（机主令「选词配置可以随机也可以自定义」——图 3 的分段选择器） */}
+        {/* 02 选词配置（v4.9.74 机主令「选词配置是你写几个词语，然后随机词语」：
+            随机=词库39组；自定义=写几个词，每局随机抽两个不同的当词对） */}
         <div className="mt-3 rounded-3xl bg-white p-3.5 shadow-sm dark:bg-[#171b1e]">
-          <CfgCardHead no="02" title="选词配置" pill={custom ? '自定义' : '随机'} />
+          <CfgCardHead no="02" title="选词配置" pill={custom ? '自定义词池' : '随机'} />
           <div className="flex gap-2 rounded-2xl bg-[#f2f3f5] p-1 dark:bg-white/8">
             <button
               type="button"
@@ -544,39 +547,37 @@ function RoomLobby({ room, onToast, onLeave, markExited, onRules }: {
             <button
               type="button"
               disabled={!iAmHost}
-              onClick={() => chg({ custom: true, wordA: wordA || '奶茶', wordB: wordB || '咖啡' })}
+              onClick={() => {
+                const next = parseUcWordPool(wordPool).length >= 2 ? wordPool : '奶茶 咖啡 猫 狗 火锅 烤肉';
+                chg({ custom: true, wordPool: next });
+              }}
               className={`relative flex flex-1 items-center justify-center gap-1.5 py-2 text-[13px] font-bold transition-colors ${custom ? SEG_ON : SEG_OFF} disabled:opacity-50`}
             >
-              自定义
+              写词随机抽
               {custom && <span className="grid h-4.5 w-4.5 place-items-center rounded-full bg-[#ffd23f] text-[#22303c]"><Check className="h-3 w-3" strokeWidth={3.5} /></span>}
             </button>
           </div>
           {custom && (
-            <div className="mt-2.5 flex flex-col gap-2">
-              <div className="flex items-center gap-2">
-                <span className={`shrink-0 text-[12px] font-bold ${INK}`}>平民词</span>
-                <input
-                  value={wordA}
-                  disabled={!iAmHost}
-                  onChange={(e) => setWordA(e.target.value)}
-                  onBlur={() => { if (wordA.trim() && wordB.trim()) chg({ wordA: wordA.trim(), wordB: wordB.trim() }); }}
-                  maxLength={12}
-                  placeholder="比如：奶茶"
-                  className="min-w-0 flex-1 rounded-xl border-2 border-[#1d2b38]/20 bg-[#f7f9fa] px-3 py-1.5 text-[13px] font-semibold text-[#22303c] outline-none focus:border-[#1d2b38]/60 disabled:opacity-60 dark:bg-white/10 dark:text-[#e8eaec]"
-                />
-              </div>
-              <div className="flex items-center gap-2">
-                <span className={`shrink-0 text-[12px] font-bold ${INK}`}>卧底词</span>
-                <input
-                  value={wordB}
-                  disabled={!iAmHost}
-                  onChange={(e) => setWordB(e.target.value)}
-                  onBlur={() => { if (wordA.trim() && wordB.trim()) chg({ wordA: wordA.trim(), wordB: wordB.trim() }); }}
-                  maxLength={12}
-                  placeholder="和平民词近似最好"
-                  className="min-w-0 flex-1 rounded-xl border-2 border-[#1d2b38]/20 bg-[#f7f9fa] px-3 py-1.5 text-[13px] font-semibold text-[#22303c] outline-none focus:border-[#1d2b38]/60 disabled:opacity-60 dark:bg-white/10 dark:text-[#e8eaec]"
-                />
-              </div>
+            <div className="mt-2.5 flex flex-col gap-1.5">
+              <textarea
+                value={wordPool}
+                disabled={!iAmHost}
+                onChange={(e) => setWordPool(e.target.value)}
+                onBlur={() => {
+                  const pool = wordPool.trim();
+                  setWordPool(pool);
+                  chg({ wordPool: pool });
+                }}
+                rows={2}
+                maxLength={600}
+                placeholder="写几个词，空格或逗号隔开（比如：奶茶 咖啡 猫 狗 火锅）——每局随机抽两个不同的当词对"
+                className="w-full resize-none rounded-xl border-2 border-[#1d2b38]/20 bg-[#f7f9fa] px-3 py-2 text-[13px] font-semibold text-[#22303c] outline-none focus:border-[#1d2b38]/60 disabled:opacity-60 dark:bg-white/10 dark:text-[#e8eaec]"
+              />
+              <p className="px-1 text-[10.5px] font-medium text-[#5b6b78] dark:text-[#a8adb2]">
+                {parseUcWordPool(wordPool).length >= 2
+                  ? `词池已写 ${parseUcWordPool(wordPool).length} 个词 · 开局随机抽两个（一个给平民、一个给卧底）`
+                  : '词池至少要写 2 个不同的词才能开局生效（写不够会自动回落随机词库）'}
+              </p>
             </div>
           )}
         </div>
@@ -719,6 +720,14 @@ function RoomGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m: 
   const [busy, setBusy] = useState(false);
   const [input, setInput] = useState('');
   const [nowTick, setNowTick] = useState(Date.now());
+  // v4.9.74 机主令「投票要出现一个弹窗，上面显示名字头像」：进入 vote 阶段还没投票
+  //  → 自动弹投票弹窗（点头像投出去；关了还能从「去投票」按钮重新打开）
+  const [voteSheet, setVoteSheet] = useState(false);
+  useEffect(() => {
+    if (phase === 'vote' && room.status === 'playing' && !!myMember && !isOut(myMember.id) && !uc?.votes?.[myMember.id]) setVoteSheet(true);
+    if (phase !== 'vote') setVoteSheet(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase, uc?.turnSeq, myMember?.id]);
 
   // v4.9.71 计时口径：describe 看整段 150s 总预算（descAt），其余阶段看 phaseAt；
   //  老房态 descAt=0 兼容回落 phaseAt
@@ -893,7 +902,8 @@ function RoomGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m: 
           ]).catch(() => [] as string[]);
           const seg = (segs ?? []).join(' ').trim();
           if (seg) {
-            const line = seg.replace(new RegExp(`^${a.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*[:：]\\s*`), '').slice(0, 40);
+            // v4.9.74 stripLeadingName：LLM 产出常自带「浮生：/浮生 …」前缀，统一剃掉
+            const line = stripLeadingName(a.name, seg).slice(0, 40);
             if (line && !(word && ucContainsWord(line, word))) {
               await onlineApi.gameChatSendAi(room.id, a.id, 'text', line).then((m) => useOnline.getState().appendMsg(m.message)).catch(() => undefined);
             }
@@ -994,9 +1004,15 @@ function RoomGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m: 
         : phase === 'reveal' ? '出局揭晓'
         : '本局已结束';
       parts.push(`第${round}轮，当前阶段：${phaseText}`);
+      // v4.9.74 机主令「AI 发言结合人设记忆+当前的词+讨论上下文」：聊天回复也把
+      //  自己拿到的词/身份/全场描述喂进去（以前只有描述/讨论看门狗有，聊天回复设词发言）
+      const aiRole = uc.myAiRoles?.[sp.id] ?? null;
+      const aiWord = uc.myAiWords?.[sp.id] ?? '';
+      if (aiRole === 'blank') parts.push('你是白板（没拿到词），发言含糊带过装心里有数，别暴露自己没词');
+      else if (aiWord) parts.push(`你拿到的词是「${aiWord}」（${aiRole === 'undercover' ? '你是卧底——发言要模糊混淆装自己人，别暴露词' : '你是平民——发言可以给同词的同伴共鸣但绝不能说出词'}）`);
+      const allDesc = (uc.descriptions ?? []).map((d) => `${nameOf(d.rowId)}：${d.text}`).join('；');
+      if (allDesc) parts.push(`大家的描述：${allDesc}`);
       if (outRowIds.length > 0) parts.push(`已出局：${outRowIds.map((id) => nameOf(id)).join('、')}`);
-      const recent = (uc.descriptions ?? []).slice(-4).map((d) => `${nameOf(d.rowId)}：${d.text}`);
-      if (recent.length > 0) parts.push(`最近的描述：${recent.join('；')}`);
       parts.push('你在聊天里可以互相试探，但绝不能说出或暗示自己拿到的词');
       if (sp.kind === 'ai') parts.push('只代表你自己说话');
     }
@@ -1006,7 +1022,7 @@ function RoomGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m: 
   const sendAiSegments = useCallback(async (sp: GameMemberView, segs: string[]): Promise<void> => {
     for (let i = 0; i < segs.length; i++) {
       if (i > 0) await new Promise((r) => setTimeout(r, 500 + Math.random() * 500));
-      const seg = segs[i].replace(new RegExp(`^${sp.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*[:：]\\s*`), '').trim();
+      const seg = stripLeadingName(sp.name, segs[i]).trim();
       if (!seg) continue;
       try {
         const r = await onlineApi.gameChatSendAi(room.id, sp.id, 'text', seg);
@@ -1041,6 +1057,21 @@ function RoomGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m: 
 
   // ---------- 真人交互 ----------
   /** 单输入框随阶段切换（v4.9.71）：轮到我=描述（+过）· 出局=观战禁言 · 其余=聊天/讨论 */
+  // v4.9.74 机主令「我描述的时候发出去以后过了几秒才显示」乐观回显：发送前先本地顶
+  //  一条 opt- 消息立即上屏；服务端真实消息回来时 mergeMessages 按同发送人+同内容把
+  //  opt- 顶掉（store 已加）；失败（含词被拒/掉线）→ dropMsg 撤回 + 吐司。
+  //  senderId 两条口径（实测踩坑）：描述走 ucPostMemberChat（senderId=座位行 id），
+  //  聊天走 /api/online/messages（senderId=账号 userId）——去重按 senderId 匹配，两条路分开顶
+  const pushOptimistic = (content: string, senderId: string): string => {
+    const id = `opt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    useOnline.getState().appendMsg({
+      id, convType: 'game', convKey, senderId, senderKind: 'user',
+      senderName: myMember ? resolveMember(myMember).name : '我', senderAvatar: '', kind: 'text',
+      content, payload: {}, recalled: false, createdAt: new Date().toISOString(),
+    } as OnlineMsg);
+    return id;
+  };
+
   const submitInput = (passed = false): void => {
     const text = input.trim();
     if (busy) return;
@@ -1049,19 +1080,25 @@ function RoomGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m: 
       if (!passed && !text) return;
       setInput('');
       setBusy(true);
-      void act(() => onlineApi.gameUcDescribe(room.id, myMember.id, text, passed)).then(() => setBusy(false));
+      // 过（passed）走系统播报不占聊天位；正常描述先乐观上屏（座位行 id 口径），
+      // 被拒再撤
+      const optId = passed ? null : pushOptimistic(text, myMember.id);
+      void act(() => onlineApi.gameUcDescribe(room.id, myMember.id, text, passed))
+        .then((r) => { if (!r && optId) useOnline.getState().dropMsg(convKey, optId); setBusy(false); });
       return;
     }
     if (!text || !myMember || iAmOut) return;
     setInput('');
+    const optId = pushOptimistic(text, myUserId);
     void onlineApi.gameChatSend(room.id, 'text', text)
       .then((r) => { useOnline.getState().appendMsg(r.message); })
-      .catch((e: Error) => onToast(e.message));
+      .catch((e: Error) => { useOnline.getState().dropMsg(convKey, optId); onToast(e.message); });
   };
 
   const castVote = (targetId: string): void => {
     if (!canVote || busy || !myMember) return;
     setBusy(true);
+    setVoteSheet(false);
     void act(() => onlineApi.gameUcVote(room.id, myMember.id, targetId)).then(() => setBusy(false));
   };
 
@@ -1102,9 +1139,10 @@ function RoomGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m: 
 
   return (
     <div className="flex h-full flex-col">
-      {/* 顶栏：退出 + 轮次（v4.9.73 机主令「右上角玩法删除」——只留阶段计时胶囊） */}
+      {/* 顶栏：退出 + 阶段计时胶囊（v4.9.74 机主令「标签谁是卧底·第2轮把第一轮第二轮
+          删除，只显示谁是卧底」） */}
       <IOSNavBar
-        title={`谁是卧底 · 第${round}轮`}
+        title="谁是卧底"
         large={false}
         transparent
         left={<button type="button" onClick={() => void leave()} className="flex items-center gap-1 rounded-full px-2.5 py-1 text-[12.5px] font-semibold text-[#3b4046] dark:text-[#d7dbdf]"><LogOut className="h-3.5 w-3.5" />退出房间</button>}
@@ -1136,8 +1174,8 @@ function RoomGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m: 
               <span className={`h-[18px] truncate rounded-full px-1.5 text-[9px] font-bold leading-[18px] ${over ? (role === 'undercover' ? 'bg-[#e5484d]/15 text-[#c23c3c]' : 'bg-[#f2f3f5] text-[#5b6b78]') : 'opacity-0'}`}>
                 {over ? (myWordShown ? myWordShown : role === 'blank' ? '白板' : '—') : '.'}
               </span>
-              <span className="relative">
-                <AvatarImg src={r.avatar} name={r.name} size={44} shape="circle" noText={r.noText} className={out ? 'opacity-55 grayscale' : ''} />
+              <span className={`relative ${out ? 'opacity-55 grayscale' : ''}`}>
+                <AvatarImg src={r.avatar} name={r.name} size={44} shape="circle" noText={r.noText} />
                 {phase === 'vote' && !out && votes > 0 && (
                   <span className="absolute -top-1 -right-1 grid h-[17px] min-w-[17px] place-items-center rounded-full bg-[#e5484d] px-1 text-[9.5px] font-black tabular-nums text-white ring-2 ring-white">{votes}</span>
                 )}
@@ -1173,12 +1211,17 @@ function RoomGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m: 
             {phase === 'deal' && '词已发到手上，马上开始轮流描述…'}
             {phase === 'describe' && (myTurn ? '轮到你了——一句话描述（别说出词本身）' : speaker ? `轮到 ${resolveMember(speaker).name} 描述…` : '描述中…')}
             {phase === 'discuss' && '自由讨论 150 秒——互相试探/指控/辩解（也可以聊天）'}
-            {phase === 'vote' && (myVote ? `你已投给 ${nameOf(myVote)} · 等大家投完` : iAmOut ? '大家投票中…（你已出局，观战中）' : '投票中——点上面的头像投出去（不能投自己）')}
+            {phase === 'vote' && (myVote ? `你已投给 ${nameOf(myVote)} · 等大家投完` : iAmOut ? '大家投票中…（你已出局，观战中）' : '投票揪卧底——点弹窗里的头像投出去（不能投自己）')}
             {phase === 'reveal' && '出局揭晓，马上开下一轮…'}
           </span>
           {phase === 'discuss' && !iAmOut && (
             <button type="button" onClick={skipDiscuss} disabled={busy} className={`flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1.5 text-[11px] font-bold disabled:opacity-50 ${CARTOON_SOFT}`}>
               <SkipForward className="h-3 w-3" />跳过 · 直接投票
+            </button>
+          )}
+          {phase === 'vote' && canVote && !voteSheet && (
+            <button type="button" onClick={() => setVoteSheet(true)} disabled={busy} className={`flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1.5 text-[11px] font-bold disabled:opacity-50 ${CARTOON_SOFT}`}>
+              <Vote className="h-3 w-3" />去投票
             </button>
           )}
         </div>
@@ -1213,7 +1256,7 @@ function RoomGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m: 
               {!isMine && <AvatarImg src={member ? resolveMember(member).avatar : undefined} name={name} size={32} shape="circle" noText={member ? !resolveMember(member).avatar : true} />}
               <div className={`flex min-w-0 max-w-[78%] flex-col ${isMine ? 'items-end' : 'items-start'}`}>
                 {!isMine && (
-                  <span className="mb-[2px] max-w-full truncate pl-0.5 text-[10px] font-bold text-[#8a97a3] dark:text-[#a8adb2]">{name}：</span>
+                  <span className="mb-[2px] max-w-full truncate pl-0.5 text-[10px] font-bold text-[#8a97a3] dark:text-[#a8adb2]">{name}</span>
                 )}
                 <span className={`rounded-2xl px-3 py-1.5 text-[12.5px] leading-snug ${isMine
                   ? 'rounded-br-sm border-2 border-[#1d2b38]/60 bg-[#ffd23f] font-semibold text-[#22303c]'
@@ -1301,6 +1344,53 @@ function RoomGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m: 
           </div>
         )}
       </div>
+
+      {/* v4.9.74 机主令「投票要出现一个弹窗，上面显示名字头像」：进入投票自动弹出，
+          弹窗里点头像投出去；关掉后从「去投票」按钮重新打开 */}
+      {voteSheet && canVote && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#1a1d20]/45 px-5 backdrop-blur-[2px]" onClick={() => setVoteSheet(false)}>
+          <div
+            className="w-full max-w-[330px] rounded-3xl border-2 border-[#1d2b38] bg-white p-4 shadow-[0_4px_0_rgba(29,43,56,0.85)] dark:bg-[#1a1d20]"
+            onClick={(e) => e.stopPropagation()}
+            style={{ animation: 'ucPopIn .18s ease-out both' }}
+          >
+            <div className="mb-1.5 flex items-center justify-between">
+              <span className="flex items-center gap-1.5 text-[15px] font-black">
+                <Vote className="h-4 w-4 text-[#c23c3c]" />
+                <span className={INK}>投出你的一票</span>
+              </span>
+              <button type="button" aria-label="关闭投票弹窗" onClick={() => setVoteSheet(false)} className="rounded-full bg-black/5 p-1.5 dark:bg-white/10"><X className="h-4 w-4 text-[#5b6b78]" /></button>
+            </div>
+            <p className={`mb-3 text-[11px] font-semibold ${INK_SOFT}`}>点 TA 的头像投出去（不能投自己）——得票最多的出局，平票无人出局</p>
+            <div className="flex flex-wrap justify-center gap-2.5">
+              {alive.filter((m) => m.id !== myMember?.id).map((m) => {
+                const r = resolveMember(m);
+                const votes = voteCounts.get(m.id) ?? 0;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    disabled={busy}
+                    onClick={() => castVote(m.id)}
+                    className="flex w-[74px] flex-col items-center gap-1 rounded-2xl px-1 py-2 transition-transform active:scale-95 disabled:opacity-50"
+                  >
+                    <span className="relative">
+                      <AvatarImg src={r.avatar} name={r.name} size={56} shape="circle" noText={r.noText} />
+                      {votes > 0 && (
+                        <span className="absolute -top-1 -right-1 grid h-[18px] min-w-[18px] place-items-center rounded-full bg-[#e5484d] px-1 text-[9.5px] font-black tabular-nums text-white ring-2 ring-white">{votes}</span>
+                      )}
+                    </span>
+                    <span className={`w-full truncate text-center text-[11.5px] font-bold ${INK}`}>{r.name}</span>
+                  </button>
+                );
+              })}
+            </div>
+            <p className={`mt-3 text-center text-[10.5px] font-semibold ${INK_SOFT}`}>
+              {leftSec}s 后没投算弃票 · 你投谁全员都能看见
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* 底部输入框（随阶段切换）：轮到我=描述（+过） · 出局=观战禁言 · 其余=聊天/讨论 */}
       <div className="flex shrink-0 items-center gap-1.5 px-3 pb-3 pt-1.5">
