@@ -2177,7 +2177,9 @@ function ChatView({
           for (const rp of parseRichParts(segRaw, stickers)) {
             if (rp.type === 'rich') {
               if (rp.rich.kind === 'sticker') {
-                const s = stickers.find((x) => x.id === rp.rich.stickerId);
+                // v4.9.75 tsc 收口：rp.rich 的判别收窄进不了 find 回调（属性路径收窄在闭包里失效）——先取出来再进回调
+                const richStickerId = rp.rich.stickerId;
+                const s = stickers.find((x) => x.id === richStickerId);
                 if (s) {
                   out.push({
                     id: msgIdx === 0 ? idBase : `${idBase}-${msgIdx}`,
@@ -3001,7 +3003,7 @@ function ChatView({
     }
     // v4.0 重新生成中断清扫：残留的 regen 遮罩清除（旧图保留）
     if (msgs.some((m) => m.kind === 'image' && m.img?.regen)) {
-      setMsgs((prev) => prev.map((x) => (x.kind === 'image' && x.img?.regen ? { ...x, img: { ...x.img, regen: false } } : x)));
+      setMsgs((prev) => prev.map((x) => (x.kind === 'image' && x.img?.regen ? { ...x, img: { ...x.img, regen: false } as NonNullable<ChatMsg['img']> } : x)));
     }
     const rawText = kvGet<string>(`sms-photo-jobs:${storageKey}`);
     if (rawText) {
@@ -4089,7 +4091,7 @@ function ChatView({
     setRegenImgId(null);
     setRegenImgError('');
     /* v4.0 重新生成占位（机主令「AI 重新生成图片的时候，让他有个占位，正在重新生成」） */
-    setMsgs((prev) => prev.map((x) => (x.id === target.id && x.kind === 'image' ? { ...x, img: { ...x.img, regen: true } } : x)));
+    setMsgs((prev) => prev.map((x) => (x.id === target.id && x.kind === 'image' ? { ...x, img: { ...x.img, regen: true } as NonNullable<ChatMsg['img']> } : x)));
     try {
       const cfg = useSettings.getState().imgGenConfig;
       const r =
@@ -4097,14 +4099,14 @@ function ChatView({
           ? await generateCharacterPhoto({ cfg, contactId: wbContactId ?? '', desc, charName: peer.name || peer.title, useRef: true })
           : await generateCharacterPhoto({ cfg, contactId: '', desc, charName: '文字图片', useRef: false });
       // G2：旧图存入 prevSrc（长按「恢复上一张」可换回）；B2：AI 图片补相册（追加式，相册保留历史版本）
-      setMsgs((prev) => prev.map((x) => (x.id === target.id && x.kind === 'image' ? { ...x, img: { ...x.img, src: r.src, desc, prevSrc: x.img?.src, regen: false } } : x)));
+      setMsgs((prev) => prev.map((x) => (x.id === target.id && x.kind === 'image' ? { ...x, img: { ...x.img, src: r.src, desc, prevSrc: x.img?.src, regen: false } as NonNullable<ChatMsg['img']> } : x)));
       if (target.role === 'assistant' && wbContactId) {
         void addAlbum(wbContactId, r.src, { desc, origin: 'ai' });
       }
       showToast('已重新生成图片');
     } catch (e) {
       // 面板已随提交关闭，内联错误不可见 → 改 toast（机主令 C）；失败清除占位遮罩（旧图保留）
-      setMsgs((prev) => prev.map((x) => (x.id === target.id && x.kind === 'image' ? { ...x, img: { ...x.img, regen: false } } : x)));
+      setMsgs((prev) => prev.map((x) => (x.id === target.id && x.kind === 'image' ? { ...x, img: { ...x.img, regen: false } as NonNullable<ChatMsg['img']> } : x)));
       showToast(e instanceof Error ? e.message : '图片生成失败');
     } finally {
       setRegenImgBusy(false);

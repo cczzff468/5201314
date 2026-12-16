@@ -122,6 +122,11 @@ import { consumePendingPactOpen, COUPLE_PACT_NAV_EVENT, patchPactCardsWhere, pee
 import { consumePendingExamOpen, COUPLE_EXAM_NAV_EVENT, peekPendingExamOpen, scheduleAiExamAnswer, sendExamCard } from '@/lib/ios/couple-exam-share';
 import { consumePendingLetterOpen, COUPLE_LETTER_NAV_EVENT, peekPendingLetterOpen, scheduleAiLetterFeedback, sendLetterCard } from '@/lib/ios/couple-letter-share';
 import { setMtPendingPage } from '@/lib/ios/meituan-store';
+// v4.9.75 遗留体检：小黑板背景表在 ./board、状态考试题库在 ./more——历史上拆 shared 子模块时
+// 用方留在了 shared（statusDimScore/boardBgStyle）但 import 没跟着搬，跑到这两条路必 ReferenceError。
+// （more/board 均引用 shared，构成循环——两处都只在渲染期取值，ESM 活绑定安全）
+import { BOARD_BGS } from './board';
+import { STATUS_EXAM } from './more';
 import CoupleTarotPage from '../couple-tarot';
 import CoupleHome from '../couple-home/CoupleHome';
 import type { TarotReadingsMap } from '@/lib/tarot-deck';

@@ -49,7 +49,8 @@ export async function PATCH(req: NextRequest): Promise<Response> {
   if (!user || user.status !== 'approved') return fail('未登录', 401);
   if (!rateAllow(`profile:${user.id}`, 12, 60_000)) return fail('改得太频繁了，稍后再试', 429);
   const body = (await req.json().catch(() => ({}))) as { nickname?: unknown; avatar?: unknown; signature?: unknown; wxAvatar?: unknown; qqAvatar?: unknown; infoAvatar?: unknown; musicAvatar?: unknown; wxNickname?: unknown; qqNickname?: unknown; lat?: unknown; lng?: unknown; locShared?: unknown };
-  const patch: { nickname?: string; avatar?: string; signature?: string; wxAvatar?: string; qqAvatar?: string; infoAvatar?: string; musicAvatar?: string; wxNickname?: string; qqNickname?: string; lat?: number; lng?: number; locSharedAt?: Date | null } = {};
+  // v4.9.75 tsc 收口：撤回位置授权时 lat/lng 也要清成 null（Prisma 可空列接受 null）
+  const patch: { nickname?: string; avatar?: string; signature?: string; wxAvatar?: string; qqAvatar?: string; infoAvatar?: string; musicAvatar?: string; wxNickname?: string; qqNickname?: string; lat?: number | null; lng?: number | null; locSharedAt?: Date | null } = {};
   if (typeof body.nickname === 'string') {
     const name = body.nickname.trim().slice(0, 20);
     if (!name) return fail('昵称不能为空');

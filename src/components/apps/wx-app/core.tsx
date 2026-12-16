@@ -248,7 +248,10 @@ export interface WxMsg {
   gamecard?: import('@/lib/games/game-invite').LocalGameCardData;
   /** 联机 gamecard 镜像（oid 存在 = 来自联机服务端）：roomId 点卡片 = 接受并进房间 */
   oidGameRoomId?: string;
-  oidGameKind?: 'ddz' | 'jumpjump' | 'gomoku' | 'drawguess';
+  /** v4.9.75 根修：谁是卧底上线（v4.9.70）时忘了把 'undercover' 加进这个联合——
+   *  卧底的联机游戏卡在微信里会被 chat-page 的 isGameKindId 兜底错渲染成斗地主卡。
+   *  （与 game-kinds.ts 的 GameKindId 对齐） */
+  oidGameKind?: 'ddz' | 'jumpjump' | 'gomoku' | 'drawguess' | 'undercover';
 }
 
 /** 朋友圈评论（replyTo = 「回复某人」的名字） */
@@ -565,7 +568,9 @@ export function loadMsgs(contactId: string): WxMsg[] {
     // （卡片沉底根治·读取端兜底）磁盘数组可能被跨 App 直写方按「尾部追加」写乱（分享歌曲/
     // 代付完成卡/网页卡等不经过聊天页 state 直接 kvSet），读取时一律按 time 稳定排序，
     // 与聊天页各合并点的排序双保险——所有读到消息的路径（渲染/上下文构建/小窗）都是统一时间线。
-    return sortMsgsByTime(list);
+    // v4.9.75 tsc 收口：规范化 map 重建的每个分支都是合法 WxMsg 形（filter 已按 WxMsg 断言过原始行），
+    // 但 TS 对「字面量联合 ⊑ 接口」的深层可选字段证不出来（excess/undefined 组合）——边界处显式落 WxMsg[]
+    return sortMsgsByTime(list as WxMsg[]);
   } catch {
     return [];
   }

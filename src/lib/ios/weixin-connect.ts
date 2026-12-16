@@ -256,7 +256,8 @@ async function fetchServerTokenRegistry(): Promise<Array<{ token: string; botId?
     const res = await fetch('/api/weixin-ilink/tokens', { signal: AbortSignal.timeout(8000) });
     if (!res.ok) return [];
     const j = (await res.json().catch(() => null)) as { tokens?: Array<{ token?: string; botId?: string; baseUrl?: string }> } | null;
-    return (j?.tokens ?? []).filter((t) => t && typeof t.token === 'string' && t.token);
+    // v4.9.75 tsc 收口：filter 收窄进不了返回推断——显式类型守卫把 token 落成必填
+    return (j?.tokens ?? []).filter((t): t is { token: string; botId?: string; baseUrl?: string } => !!t && typeof t.token === 'string' && !!t.token);
   } catch {
     return [];
   }

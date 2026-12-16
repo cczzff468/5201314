@@ -123,7 +123,8 @@ export async function refreshMcdPrefCache(): Promise<void> {
     if (data && Array.isArray(data.preferences)) {
       mcdPrefCache = data.preferences
         .filter((p) => (p.domain === 'food' || p.domain === 'drink') && typeof p.content === 'string' && p.content.trim())
-        .map((p) => p.content.trim())
+        // v4.9.75 tsc 收口：filter 里的类型收窄进不了 map 闭包——?? '' 兑底（filter 已保证非空）
+        .map((p) => (p.content ?? '').trim())
         .slice(0, 5);
     }
   } catch {

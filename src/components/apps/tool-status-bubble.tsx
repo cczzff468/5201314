@@ -59,7 +59,9 @@ function ToolStatusBubbleInner({ tool, msgId, sessionKey }: Props) {
 
   useEffect(() => {
     if (!menuOpen) return;
-    const close = (e: MouseEvent) => {
+    // v4.9.75 tsc 收口：同一守卫同时挂 mousedown(MouseEvent)/touchstart(TouchEvent)
+    // ——参数放宽成 Event 两边都收（旧版只按 MouseEvent 声明，touchstart 挂不上）
+    const close = (e: Event) => {
       if (rootRef.current && !rootRef.current.contains(e.target as Node)) setMenuOpen(false);
     };
     window.addEventListener('mousedown', close);

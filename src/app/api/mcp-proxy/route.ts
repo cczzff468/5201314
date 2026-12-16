@@ -527,12 +527,14 @@ export async function POST(req: NextRequest): Promise<Response> {
     case 'xhs': {
       // v4.9.42 自动点单定位（机主令「和地址权限合起来」）：客户端没传坐标时，
       // 用机主联机档案里已授权共享的粗坐标（~1km，联机真实距离同源）——三级兜底第2级。
+      // v4.9.75 根修：档案字段叫 locSharedAt（时间戳）——旧代码读 locShared（恒 undefined）
+      // 兜底从未生效过；改读 locSharedAt（有共享时间=已授权）。
       let mcdArgs = args;
       if (mcpId === 'mcd' && typeof args.lat !== 'number') {
         try {
           const user = await getSessionUser(req);
           const prof = user ? await db.onlineProfile.findUnique({ where: { userId: user.id } }) : null;
-          if (prof?.locShared && typeof prof.lat === 'number' && typeof prof.lng === 'number') {
+          if (prof?.locSharedAt && typeof prof.lat === 'number' && typeof prof.lng === 'number') {
             mcdArgs = { ...args, lat: prof.lat, lng: prof.lng };
           }
         } catch {

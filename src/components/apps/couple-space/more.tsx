@@ -136,6 +136,9 @@ import { DefaultAvatar } from '../default-avatar';
 import { LocalToast, useLocalToast } from '../page-toast';
 
 import { StatusResult, CoupleAlbum, CouplePlace, TreeCardComment, TreeCard, BoardNote, CouplePactRecord, CoupleState, STATE_KEY, LOVE_HEART_PATH, defaultState, normMoodEmoji, MOOD_LIST, loadCoupleState, ExamTplQ, ExamTpl, ZODIAC_GROUP, zodiacScore, todayKey, daysSince, missStreakOf, fmtDate, uid, genCoupleNo, fmtDateCn, fmtMDHM, daysToNextMonthDay, PixelHeart, MoodFace, CoupleAvatar, TabKey, SubPage, SubShell, PatchFn, cutText, fmtCmtTime, CommentThread, noteColorOf, fmtCountdown, wallStyleOf, noteFaceStyle, noteHasOwnDecor, timeAgoLabel, ShareChannelPicker, statusDimScore, statusTierTitle, statusExtractJson, statusLocalReport, HomeVeil } from './shared';
+// v4.9.75 遗留体检：HotelJump 挂载要跳美团·酒店旅行——openMeituanTravel 定义在 ../couple-space
+// （同文件 869 行导出），历史上拆 more.tsx 子模块时丢了这行 import，点「情侣酒店」必 ReferenceError 白屏
+import { openMeituanTravel } from '../couple-space';
 
 export function KawaiiFace({ x, y, s = 1, tone = '#8a626e' }: { x: number; y: number; s?: number; tone?: string }) {
   return (

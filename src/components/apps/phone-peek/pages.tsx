@@ -48,11 +48,12 @@ import {
 } from 'react';
 import { motion } from 'framer-motion';
 import {
-  ArrowDownLeft, ArrowUpRight, CalendarDays, CameraOff, Check, ChevronLeft, ChevronRight,
-  Clock, Delete, Droplets, Grid3X3, Heart, Image as ImageIcon, Images, Info, Lock,
-  MessageCircle, MoreHorizontal, Music2, Phone, PhoneIncoming, PhoneMissed,
-  Plus, RefreshCw, Search, Share2, Signal, SlidersHorizontal, Sparkles, Star, Sun, Thermometer,
-  Timer, Trash2, User, UserPlus, UserRound, Users, Video, Voicemail, Wind, X, Zap,
+  ArrowDownLeft, ArrowUpRight, Bell, Bluetooth, CalendarDays, Camera, CameraOff, Check, ChevronLeft, ChevronRight,
+  Clock, Delete, Droplets, Grid3X3, Heart, Image as ImageIcon, Images, Info, Landmark, Lock,
+  MessageCircle, MoreHorizontal, Music2, Package, Phone, PhoneIncoming, PhoneMissed,
+  Plane, Plus, RefreshCw, ScanLine, Search, Share2, ShieldCheck, Signal, SlidersHorizontal, Smile,
+  Sparkles, Star, Sun, Thermometer, Timer, Trash2, User, UserPlus, UserRound, Users, Video,
+  Voicemail, Volume2, Wifi, Wind, X, Zap,
 } from 'lucide-react';
 import { DefaultAvatar } from '@/components/apps/default-avatar';
 import { BackToHome } from '@/components/ios/BackToHome';
@@ -63,20 +64,28 @@ import { weatherGradient, weatherCodeInfo } from '@/components/apps/weather';
 import { WxAvatar, WxMenuRow, WxTileIcon } from '@/components/apps/wx-app/widgets';
 import {
   WxIcChannels, WxIcFavorites, WxIcGames, WxIcListen, WxIcMoments, WxIcScan, WxIcSearch,
-  WxIcSettings, WxIcSticker, WxIcTheme, WxTabCompassIcon,
+  WxIcServices, WxIcSettings, WxIcSticker, WxIcStories, WxIcTheme, WxIcWorks, WxTabCompassIcon,
 } from '@/components/apps/wx-icons';
 import {
   BottomToolbar, GoldMoreButton, GoldNavButton, GroupHeader, NoteCard, SearchBox, SheetShell,
 } from '@/components/apps/notes/notes-ui';
-import { BG_WARM, GOLD_DARK, GOLD_LIGHT, MUTED_META_CLS } from '@/components/apps/notes/notes-shared';
+import { BG_WARM, formatFull, GOLD_DARK, GOLD_LIGHT, MUTED_META_CLS } from '@/components/apps/notes/notes-shared';
 import type { NoteRecord } from '@/lib/ios/db';
 import {
-  peekAlbumKey, type PeekPack, type PeekSection, type PeekSms, type PeekWeather,
+  peekAlbumKey, type PeekCall, type PeekPack, type PeekSection, type PeekSms, type PeekWeather,
 } from '@/lib/phone-peek';
 import { generateCharacterPhoto, imgGenConfigReady } from '@/lib/imggen';
 import { kvGet, kvSet } from '@/lib/ios/idb-kv';
 import { selectResolvedTheme, useSettings, useSystemDark, type AppId, type IconStyle } from '@/lib/ios/store';
 import { avatarFor, type ContactRecord } from '@/lib/contacts';
+import {
+  GroupCard, MainRow, RowIcon, SectionLabel,
+  TONE_BLUE, TONE_CYAN, TONE_GRAY, TONE_GREEN, TONE_ORANGE, TONE_PINK, TONE_PURPLE, TONE_RED,
+} from '@/components/apps/settings/shared';
+import {
+  PeekWxChatSettingsPage, PeekWxEmptyPage, PeekWxFavoritesPage, PeekWxLookPage,
+  PeekWxSettingsPage, PeekWxWalletPage,
+} from './wx-extra';
 
 // ---------------- 视觉令牌（灰白毛玻璃胶囊——仍给未点名改造的旧风格页用） ----------------
 
@@ -313,12 +322,24 @@ function WxChatBubble({ me, text, avatar }: { me: boolean; text: string; avatar:
   );
 }
 
+/** PeekWxPage 内部子页路由（v4.9.81 第 5 轮机主令「主机手机有的，查手机里面都要有」）
+ *  ——全部整页切换（不是抽屉），back 链：子页 → 会话/朋友圈 → 主四 tab → TA 主屏 */
+type PeekWxSub =
+  | { kind: 'wallet' }
+  | { kind: 'favorites' }
+  | { kind: 'wxSettings' }
+  | { kind: 'look' }
+  | { kind: 'empty'; title: string; desc: string; icon: ReactNode };
+
 export function PeekWxPage({ ctx, realMsgs, realSource }: { ctx: PeekPageCtx; realMsgs: RealChatLine[]; realSource: string }) {
   const { pack, contact, charName, ownerName, ownerAvatar } = ctx;
   const taAvatar = useTaAvatar(contact);
   const [tab, setTab] = useState<WxTab>('chats');
   const [openChat, setOpenChat] = useState<WxSession | null>(null);
   const [momentsOpen, setMomentsOpen] = useState(false);
+  const [chatSettings, setChatSettings] = useState(false);
+  const [sub, setSub] = useState<PeekWxSub | null>(null);
+  const [momentsScrolled, setMomentsScrolled] = useState(false);
   const [toastMsg, showToast] = usePeekToast();
   const busy = ctx.busySection === 'wxChats' || ctx.busySection === 'moments';
 
@@ -350,13 +371,28 @@ export function PeekWxPage({ ctx, realMsgs, realSource }: { ctx: PeekPageCtx; re
   const backOut = useCallback(() => {
     if (openChat) setOpenChat(null);
     else if (momentsOpen) setMomentsOpen(false);
+    else if (sub) setSub(null);
     else ctx.onBack();
-  }, [ctx, momentsOpen, openChat]);
+  }, [ctx, momentsOpen, openChat, sub]);
 
   const refreshSection: PeekSection = momentsOpen ? 'moments' : 'wxChats';
   const taAvatarEl = <WxAvatar src={taAvatar} alt={charName} size={38} />;
 
-  // ---------------- 聊天详情页（同款绿泡聊天页） ----------------
+  // ---------------- 聊天信息页（v4.9.81 机主令「聊天设置界面」：聊天页右上 ⋯ 进入；克隆 ChatSettingsPage） ----------------
+  if (openChat && chatSettings) {
+    return (
+      <PeekWxChatSettingsPage
+        ctx={ctx}
+        peerName={openChat.name}
+        peerAvatar={openChat.avatar}
+        remark={openChat.key === 'owner' ? pack.remark : openChat.sub}
+        lines={openChat.lines}
+        onBack={() => setChatSettings(false)}
+      />
+    );
+  }
+
+  // ---------------- 聊天详情页（同款绿泡聊天页 + 右上 ⋯ 聊天设置入口） ----------------
   if (openChat) {
     return (
       <div className="relative flex h-full w-full flex-col bg-[#EDEDED] text-black dark:bg-[#111111] dark:text-white">
@@ -370,7 +406,15 @@ export function PeekWxPage({ ctx, realMsgs, realSource }: { ctx: PeekPageCtx; re
             <ChevronLeft className="h-[23px] w-[23px]" strokeWidth={2.2} />
           </button>
           <span className="flex-1 truncate text-center text-[17px] font-medium">{openChat.name}</span>
-          <span className="w-6" aria-hidden="true" />
+          <button
+            type="button"
+            aria-label="聊天信息"
+            data-testid="peek-wx-chat-settings-entry"
+            onClick={() => setChatSettings(true)}
+            className="flex h-8 w-8 items-center justify-center rounded-full text-black/80 transition active:opacity-50 dark:text-white/80"
+          >
+            <MoreHorizontal className="h-[22px] w-[22px]" strokeWidth={2.2} />
+          </button>
         </div>
         <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto px-3 py-3">
           <div className="flex flex-col gap-3.5">
@@ -402,79 +446,158 @@ export function PeekWxPage({ ctx, realMsgs, realSource }: { ctx: PeekPageCtx; re
     );
   }
 
-  // ---------------- 朋友圈页（同款朋友圈：封面 + 蓝名字 + 互动灰盒） ----------------
+  // ---------------- 子页路由（服务/收藏/看一看/微信设置/空状态——wx-extra.tsx 承载，整页切换） ----------------
+  if (sub) {
+    const onSubBack = () => setSub(null);
+    switch (sub.kind) {
+      case 'wallet':
+        return <PeekWxWalletPage ctx={ctx} onBack={onSubBack} />;
+      case 'favorites':
+        return <PeekWxFavoritesPage ctx={ctx} onBack={onSubBack} />;
+      case 'wxSettings':
+        return <PeekWxSettingsPage ctx={ctx} onBack={onSubBack} />;
+      case 'look':
+        return <PeekWxLookPage ctx={ctx} onBack={onSubBack} />;
+      case 'empty':
+        return <PeekWxEmptyPage title={sub.title} desc={sub.desc} icon={sub.icon} onBack={onSubBack} />;
+    }
+  }
+
+  // ---------------- 朋友圈页（视觉对齐机主 moments.tsx：300px 封面 + 头像探出下沿 + 悬浮导航 + 右上相机） ----------------
   if (momentsOpen) {
     return (
       <div className="relative flex h-full w-full flex-col overflow-hidden bg-white text-black dark:bg-[#111111] dark:text-white">
-        <div className="flex min-h-11 shrink-0 items-center gap-1 border-b border-black/5 bg-white px-2 pt-[54px] dark:border-white/10 dark:bg-[#111111]">
-          <button
-            type="button"
-            aria-label="返回发现页"
-            onClick={() => setMomentsOpen(false)}
-            className="-ml-1 p-1 text-black/75 transition active:opacity-50 dark:text-white/75"
-          >
-            <ChevronLeft className="h-[23px] w-[23px]" strokeWidth={2.2} />
-          </button>
-          <span className="flex-1 truncate text-center text-[17px] font-medium">朋友圈</span>
-          <button
-            type="button"
-            aria-label="换一批朋友圈"
-            disabled={busy}
-            onClick={() => ctx.onRefresh('moments')}
-            className="flex h-8 items-center gap-1 rounded-full bg-black/[0.06] px-2.5 text-[11px] font-medium text-black/60 transition active:scale-95 disabled:opacity-40 dark:bg-white/[0.08] dark:text-white/60"
-          >
-            <RefreshCw className={`h-3 w-3 ${busy ? 'animate-spin' : ''}`} strokeWidth={2.4} />
-            换一批
-          </button>
-        </div>
-        <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto">
-          {/* 封面区 */}
-          <div className="relative h-[200px] overflow-hidden">
+        {/* 滚动容器：封面随内容滚动（同机主朋友圈） */}
+        <div
+          className="no-scrollbar min-h-0 flex-1 overflow-y-auto"
+          data-testid="peek-wx-moments-list"
+          onScroll={(e) => setMomentsScrolled(e.currentTarget.scrollTop > 230)}
+        >
+          {/* 封面区：300px + 底部渐晕 + 昵称头像探出封面下沿 */}
+          <div className="relative h-[300px]">
             {ctx.wall?.src ? (
               // eslint-disable-next-line @next/next/no-img-element
-              <img src={ctx.wall.src} alt="" className="absolute inset-0 h-full w-full object-cover" />
+              <img src={ctx.wall.src} alt="TA 的朋友圈封面" className="absolute inset-0 h-full w-full object-cover" />
             ) : (
               <div
                 className="absolute inset-0"
                 style={{ background: 'linear-gradient(160deg,#f3c9a5 0%,#e8977c 50%,#c96f66 100%)' }}
               />
             )}
-            <div className="absolute inset-0 bg-black/10" />
-            <div className="absolute bottom-3 right-4 flex items-end gap-2.5">
-              <p className="mb-1 text-[17px] font-semibold text-white [text-shadow:0_1px_4px_rgba(0,0,0,0.5)]">{charName}</p>
-              <WxAvatar src={taAvatar} alt={charName} size={56} />
+            <div className="pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-black/30 to-transparent" aria-hidden="true" />
+            <div className="absolute -bottom-[30px] right-4 flex items-end gap-3">
+              <span className="pb-2 text-[17px] font-medium text-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.5)]">{charName}</span>
+              <span className="block rounded-[8px] shadow-lg ring-[2.5px] ring-white dark:ring-[#111111]">
+                <WxAvatar src={taAvatar} alt={charName} size={68} />
+              </span>
             </div>
           </div>
-          {/* 动态列表 */}
+          {/* 动态列表（同款 #576B95 蓝名字 + 点赞评论灰盒） */}
           {pack.moments.length === 0 ? (
-            <p className="py-14 text-center text-[14px] text-black/35 dark:text-white/35">TA 最近没发朋友圈</p>
+            <div className="flex flex-col items-center pt-[88px] text-black/35 dark:text-white/35">
+              <Camera className="h-9 w-9" strokeWidth={1.2} aria-hidden="true" />
+              <p className="mt-3 text-[14px]">TA 最近没发朋友圈</p>
+              <p className="mt-1 text-[12.5px]">点右上角「换一批」让 TA 发几条</p>
+            </div>
           ) : (
-            <div className="flex flex-col px-4 pt-3">
+            <div className="pt-[40px]">
               {pack.moments.map((m, i) => (
-                <article key={i} className="flex gap-2.5 border-b border-black/5 py-3 last:border-0 dark:border-white/10">
-                  <WxAvatar src={taAvatar} alt={charName} size={42} />
+                <article key={i} className="flex gap-3 border-b border-black/[0.06] px-4 py-3 dark:border-white/[0.08]">
+                  <WxAvatar src={taAvatar} alt={charName} size={44} />
                   <div className="min-w-0 flex-1">
-                    <p className="text-[15px] font-medium leading-snug text-[#576B95]">{charName}</p>
-                    <p className="mt-1 whitespace-pre-wrap break-words text-[15px] leading-relaxed">{m.text}</p>
+                    <p className="text-[15px] font-medium leading-snug text-[#576B95] dark:text-[#8FA5C9]">{charName}</p>
+                    <p className="mt-1 whitespace-pre-wrap break-words text-[15px] leading-[1.5]">{m.text}</p>
                     {(m.likes.length > 0 || m.comments.length > 0) && (
-                      <div className="mt-2 rounded-[4px] bg-[#F7F7F7] px-2.5 py-1.5 text-[13px] leading-relaxed text-black/70 dark:bg-[#1A1A1A] dark:text-white/70">
-                        {m.likes.length > 0 && <div>♡ {m.likes.join('、')}</div>}
-                        {m.comments.map((c, ci) => (
-                          <div key={ci}>
-                            <span className="font-medium text-[#576B95]">{c.name}</span>：{c.text}
-                          </div>
-                        ))}
+                      <div className="relative mt-2">
+                        <span className="absolute -top-[4px] left-[12px] h-2 w-2 rotate-45 rounded-[1px] bg-[#F7F7F7] dark:bg-[#242424]" aria-hidden="true" />
+                        <div className="relative rounded-[4px] bg-[#F7F7F7] px-2 py-1.5 text-[13px] dark:bg-[#242424]">
+                          {m.likes.length > 0 && (
+                            <div className="flex items-center gap-1.5 text-[#576B95] dark:text-[#8FA5C9]">
+                              <Heart className="h-3.5 w-3.5 shrink-0 fill-[#576B95] dark:fill-[#8FA5C9]" strokeWidth={0} aria-hidden="true" />
+                              <span className="min-w-0 truncate">{m.likes.join('、')}</span>
+                            </div>
+                          )}
+                          {m.likes.length > 0 && m.comments.length > 0 && (
+                            <span className="my-1.5 block h-px bg-black/[0.06] dark:bg-white/[0.08]" aria-hidden="true" />
+                          )}
+                          {m.comments.map((c, ci) => (
+                            <div key={ci}>
+                              <span className="text-[#576B95] dark:text-[#8FA5C9]">{c.name}</span>
+                              <span className="text-black/85 dark:text-white/85">：{c.text}</span>
+                            </div>
+                          ))}
+                        </div>
                       </div>
                     )}
-                    <p className="mt-1.5 text-[12px] text-black/35 dark:text-white/35">{m.when}</p>
+                    <div className="mt-1.5 flex items-center justify-between">
+                      <span className="text-[12.5px] text-black/35 dark:text-white/35">{m.when}</span>
+                      <button
+                        type="button"
+                        aria-label="赞与评论"
+                        onClick={() => showToast('只能看 TA 的朋友圈，赞不了')}
+                        className="flex items-center gap-[3px] rounded-[4px] bg-[#F2F2F2] px-2.5 py-1 active:bg-black/10 dark:bg-[#2A2A2A] dark:active:bg-white/10"
+                      >
+                        <span className="h-[4px] w-[4px] rounded-full bg-[#576B95] dark:bg-[#8FA5C9]" />
+                        <span className="h-[4px] w-[4px] rounded-full bg-[#576B95] dark:bg-[#8FA5C9]" />
+                      </button>
+                    </div>
                   </div>
                 </article>
               ))}
-              <p className="py-3 text-center text-[11px] text-black/30 dark:text-white/30">
+              <p className="py-6 text-center text-[12px] text-black/25 dark:text-white/25">
                 TA 的朋友圈由 AI 按人设生成 · 「我们」的聊天是真实记录
               </p>
             </div>
           )}
+        </div>
+        {/* 悬浮导航（对齐机主：封面之上透明白字，滚过封面后白底黑字 + 标题；右上相机） */}
+        <div
+          className={`absolute inset-x-0 top-0 z-10 pt-[54px] transition-colors duration-200 ${
+            momentsScrolled
+              ? 'bg-white/95 shadow-[0_0.5px_0_rgba(0,0,0,0.1)] backdrop-blur dark:bg-[#111111]/95 dark:shadow-[0_0.5px_0_rgba(255,255,255,0.12)]'
+              : ''
+          }`}
+        >
+          <div className="relative flex h-11 items-center justify-between px-3">
+            <button
+              type="button"
+              aria-label="返回发现页"
+              onClick={() => setMomentsOpen(false)}
+              className={`rounded-full p-1 transition-colors active:bg-black/10 dark:active:bg-white/10 ${
+                momentsScrolled ? 'text-black/75 dark:text-white/75' : 'text-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.5)]'
+              }`}
+            >
+              <ChevronLeft className="h-7 w-7" strokeWidth={2} />
+            </button>
+            <span className={`text-[17px] font-medium ${momentsScrolled ? '' : 'hidden'}`}>朋友圈</span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                aria-label="拍照发朋友圈"
+                data-testid="peek-wx-moments-camera"
+                onClick={() => showToast('发不了TA的朋友圈')}
+                className={`rounded-full p-1 transition-colors active:bg-black/10 dark:active:bg-white/10 ${
+                  momentsScrolled ? 'text-black/75 dark:text-white/75' : 'text-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.5)]'
+                }`}
+              >
+                <Camera className="h-[22px] w-[22px]" strokeWidth={1.9} />
+              </button>
+              <button
+                type="button"
+                aria-label="换一批朋友圈"
+                disabled={busy}
+                onClick={() => ctx.onRefresh('moments')}
+                className={`flex h-8 items-center gap-1 rounded-full px-2.5 text-[11px] font-medium transition active:scale-95 disabled:opacity-40 ${
+                  momentsScrolled
+                    ? 'bg-black/[0.06] text-black/60 dark:bg-white/[0.08] dark:text-white/60'
+                    : 'bg-black/35 text-white backdrop-blur'
+                }`}
+              >
+                <RefreshCw className={`h-3 w-3 ${busy ? 'animate-spin' : ''}`} strokeWidth={2.4} />
+                换一批
+              </button>
+            </div>
+          </div>
         </div>
         {toastMsg && <PeekToast msg={toastMsg} />}
       </div>
@@ -597,15 +720,52 @@ export function PeekWxPage({ ctx, realMsgs, realSource }: { ctx: PeekPageCtx; re
                 icon={<WxIcMoments small />}
                 onClick={() => setMomentsOpen(true)}
               />
-              <WxMenuRow label="视频号" icon={<WxIcChannels />} onClick={() => showToast('TA 的视频号还是个秘密')} />
+              <WxMenuRow
+                label="视频号"
+                icon={<WxIcChannels />}
+                onClick={() =>
+                  setSub({
+                    kind: 'empty',
+                    title: '视频号',
+                    desc: 'TA 刷的视频号还藏着——等 TA 愿意给你看的那天',
+                    icon: <Video className="h-9 w-9" strokeWidth={1.5} />,
+                  })
+                }
+              />
             </div>
             <div className="wx-panel bg-white dark:bg-[#1A1A1A]">
-              <WxMenuRow first label="扫一扫" icon={<WxIcScan />} onClick={() => showToast('扫不出来，TA 把二维码捂住了')} />
+              <WxMenuRow
+                first
+                label="扫一扫"
+                icon={<WxIcScan />}
+                onClick={() =>
+                  setSub({
+                    kind: 'empty',
+                    title: '扫一扫',
+                    desc: '扫不出来，TA 把二维码捂住了',
+                    icon: <ScanLine className="h-9 w-9" strokeWidth={1.5} />,
+                  })
+                }
+              />
               <WxMenuRow label="听一听" icon={<WxIcListen />} onClick={() => showToast('去音乐 App 看 TA 在听什么歌吧')} />
             </div>
             <div className="wx-panel bg-white dark:bg-[#1A1A1A]">
-              <WxMenuRow first label="搜一搜" icon={<WxIcSearch />} onClick={() => showToast('TA 藏得太深，搜不到')} />
-              <WxMenuRow label="游戏" icon={<WxIcGames />} onClick={() => ctx.onOpenApp?.('gamerecord')} />
+              <WxMenuRow first label="看一看" icon={<WxIcStories />} onClick={() => setSub({ kind: 'look' })} />
+              <WxMenuRow
+                label="搜一搜"
+                icon={<WxIcSearch />}
+                onClick={() =>
+                  setSub({
+                    kind: 'empty',
+                    title: '搜一搜',
+                    desc: 'TA 藏得太深，搜不到',
+                    icon: <Search className="h-9 w-9" strokeWidth={1.5} />,
+                  })
+                }
+              />
+            </div>
+            <div className="wx-panel bg-white dark:bg-[#1A1A1A]">
+              <WxMenuRow first label="游戏" icon={<WxIcGames />} onClick={() => ctx.onOpenApp?.('gamerecord')} />
               <WxMenuRow label="主题" icon={<WxIcTheme />} onClick={() => ctx.onOpenApp?.('themes')} />
             </div>
           </div>
@@ -627,12 +787,47 @@ export function PeekWxPage({ ctx, realMsgs, realSource }: { ctx: PeekPageCtx; re
                 <ChevronRight className="h-[18px] shrink-0 text-black/25 dark:text-white/25" strokeWidth={2} aria-hidden="true" />
               </div>
             </div>
+            {/* 服务（机主微信同款：服务入口 → 钱包页栈） */}
             <div className="wx-panel bg-white dark:bg-[#1A1A1A]">
-              <WxMenuRow first label="收藏" icon={<WxIcFavorites />} onClick={() => showToast('TA 收藏的都是和你的回忆')} />
-              <WxMenuRow label="表情" icon={<WxIcSticker />} onClick={() => showToast('TA 的表情包太多，就不给你看了')} />
+              <WxMenuRow
+                first
+                label="服务"
+                testId="peek-wx-services-entry"
+                icon={<WxIcServices />}
+                onClick={() => setSub({ kind: 'wallet' })}
+              />
             </div>
             <div className="wx-panel bg-white dark:bg-[#1A1A1A]">
-              <WxMenuRow first label="设置" icon={<WxIcSettings />} onClick={() => showToast('设置里的小心思在「设置」App 里')} />
+              <WxMenuRow
+                first
+                label="收藏"
+                testId="peek-wx-favorites-entry"
+                icon={<WxIcFavorites />}
+                onClick={() => setSub({ kind: 'favorites' })}
+              />
+              <WxMenuRow label="朋友圈" icon={<WxIcMoments small />} onClick={() => setMomentsOpen(true)} />
+              <WxMenuRow label="相册" icon={<WxIcWorks />} onClick={() => ctx.onOpenApp?.('photos')} />
+              <WxMenuRow
+                label="表情"
+                icon={<WxIcSticker />}
+                onClick={() =>
+                  setSub({
+                    kind: 'empty',
+                    title: '表情',
+                    desc: 'TA 的表情包太多，就不给你看了',
+                    icon: <Smile className="h-9 w-9" strokeWidth={1.5} />,
+                  })
+                }
+              />
+            </div>
+            <div className="wx-panel bg-white dark:bg-[#1A1A1A]">
+              <WxMenuRow
+                first
+                label="设置"
+                testId="peek-wx-settings-entry"
+                icon={<WxIcSettings />}
+                onClick={() => setSub({ kind: 'wxSettings' })}
+              />
             </div>
             <p className="px-4 pt-1 text-center text-[11px] text-black/30 dark:text-white/30">
               {charName} 的微信 · 资料按 TA 的人设展示
@@ -683,7 +878,14 @@ export function PeekSmsPage({ ctx }: { ctx: PeekPageCtx }) {
   const { pack, ownerName, ownerAvatar } = ctx;
   const [tab, setTab] = useState<'chats' | 'contacts'>('chats');
   const [openThread, setOpenThread] = useState<PeekSms | null>(null);
+  /** v4.9.81 机主令「哪里都能点开」：联系人 tab 行点击 → 联系人详情独立页（与联系人 App 共用） */
+  const [contactDetail, setContactDetail] = useState<PeekContactDetailData | null>(null);
   const busy = ctx.busySection === 'sms';
+
+  // ---------------- 联系人详情独立页 ----------------
+  if (contactDetail) {
+    return <PeekContactDetailPage ctx={ctx} data={contactDetail} onBack={() => setContactDetail(null)} />;
+  }
 
   if (openThread) {
     return (
@@ -765,7 +967,21 @@ export function PeekSmsPage({ ctx }: { ctx: PeekPageCtx }) {
           </div>
           <div className="mt-3 flex flex-col gap-2">
             {/* 机主——TA 最重要的联系人 */}
-            <div className={`relative flex items-center gap-3 overflow-hidden rounded-[22px] p-3.5 ${GLASS}`}>
+            <button
+              type="button"
+              aria-label={`查看${ownerName || '机主'}的资料`}
+              onClick={() =>
+                setContactDetail({
+                  name: ownerName || '机主',
+                  relation: 'TA 的置顶联系人 · 最重要的人',
+                  remark: pack.remark || '（还没设置）',
+                  calls: [],
+                  lines: [],
+                  avatar: ownerAvatar,
+                })
+              }
+              className={`relative flex w-full items-center gap-3 overflow-hidden rounded-[22px] p-3.5 text-left transition active:scale-[0.98] ${GLASS}`}
+            >
               <Heart className="absolute -right-3 -top-3 h-16 w-16 fill-[#e8617c] opacity-10" aria-hidden="true" />
               {ownerAvatar ? (
                 // eslint-disable-next-line @next/next/no-img-element
@@ -782,19 +998,32 @@ export function PeekSmsPage({ ctx }: { ctx: PeekPageCtx }) {
               <span className="shrink-0 rounded-full bg-[#f7d9df] px-2.5 py-1 text-[10.5px] font-semibold text-[#a2454f] dark:bg-[#3a2a2c] dark:text-[#f0b8c0]">
                 置顶 · 最重要的人
               </span>
-            </div>
+            </button>
             {pack.wxChats.map((c, i) => (
-              <div key={i} className={`flex items-center gap-3 rounded-[22px] p-3.5 ${GLASS_SOFT}`}>
+              <button
+                key={i}
+                type="button"
+                aria-label={`查看${c.peer}的资料`}
+                onClick={() =>
+                  setContactDetail({
+                    name: c.peer,
+                    relation: c.relation,
+                    calls: pack.calls.filter((x) => x.name === c.peer),
+                    lines: c.lines.slice(0, 4),
+                  })
+                }
+                className={`flex w-full items-center gap-3 rounded-[22px] p-3.5 text-left transition active:scale-[0.98] ${GLASS_SOFT}`}
+              >
                 <DefaultAvatar size={44} className="shrink-0" />
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-[14.5px] font-medium text-foreground">{c.peer}</p>
                   <p className="truncate text-[12px] text-muted-foreground">{c.relation}</p>
                 </div>
                 <MessageCircle className="h-4 w-4 shrink-0 text-muted-foreground/50" strokeWidth={2.2} aria-hidden="true" />
-              </div>
+              </button>
             ))}
             <p className="mt-1 text-center text-[11px] text-muted-foreground/70">
-              TA 通讯录里的其他亲友由 AI 按人设生成
+              TA 通讯录里的其他亲友由 AI 按人设生成 · 点行可看详情
             </p>
           </div>
         </div>
@@ -859,6 +1088,8 @@ export function PeekCallsPage({ ctx }: { ctx: PeekPageCtx }) {
   const [seg, setSeg] = useState<'all' | 'miss'>('all');
   const [query, setQuery] = useState('');
   const [dial, setDial] = useState('');
+  /** v4.9.81 机主令「哪里都能点开」：最近通话行点击 → 该联系人通话独立页 */
+  const [openCallName, setOpenCallName] = useState<string | null>(null);
   const [toastMsg, showToast] = usePeekToast();
   const busy = ctx.busySection === 'calls';
 
@@ -876,9 +1107,72 @@ export function PeekCallsPage({ ctx }: { ctx: PeekPageCtx }) {
   };
   const dirLabel = (kind: 'miss' | 'in' | 'out') => (kind === 'miss' ? '未接来电' : kind === 'in' ? '呼入' : '呼出');
 
+  // ---------------- 通话详情独立页（同一名下多条通话列表 + 头部头像关系行） ----------------
+  if (openCallName) {
+    const isOwner = openCallName === (ownerName || '机主');
+    const rel = pack.wxChats.find((c) => c.peer === openCallName)?.relation;
+    const list = pack.calls.filter((c) => c.name === openCallName);
+    return (
+      <div className="peek-page-in relative flex h-full w-full flex-col overflow-hidden bg-background text-foreground">
+        <IOSNavBar
+          large={false}
+          title={openCallName}
+          left={<BackToHome className="static!" onClick={() => setOpenCallName(null)} />}
+        />
+        <div className="min-h-0 flex-1 overflow-y-auto pb-8">
+          {/* 头部头像关系行 */}
+          <div className="flex flex-col items-center gap-2 pb-2 pt-5">
+            {isOwner && ownerAvatar ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={ownerAvatar} alt="" className="h-[88px] w-[88px] rounded-full object-cover ring-2 ring-[#f2b6c1]" />
+            ) : (
+              <DefaultAvatar size={88} />
+            )}
+            <p className="text-[24px] font-bold leading-tight">{openCallName}</p>
+            <span className="rounded-full bg-muted px-3 py-1 text-[12px] font-medium text-muted-foreground">
+              {rel ? `TA 的${rel}` : isOwner ? 'TA 的置顶联系人 · 最重要的人' : '通话记录里的联系人'}
+            </span>
+          </div>
+          {/* 该名下通话列表 */}
+          <div className="px-4 pt-4">
+            <ul className="overflow-hidden rounded-[14px] bg-card">
+              {list.map((c, i) => (
+                <li key={i} className={`flex items-center gap-3 px-3.5 py-2.5 ${i > 0 ? 'border-t border-border/50' : ''}`}>
+                  {dirIcon(c.kind)}
+                  <span className="min-w-0 flex-1">
+                    <span className={`block text-[15px] ${c.kind === 'miss' ? 'text-[#FF3B30] dark:text-[#FF453A]' : 'text-foreground'}`}>{dirLabel(c.kind)}</span>
+                    <span className="mt-0.5 block text-[12.5px] text-muted-foreground">TA 的手机 · {c.when}</span>
+                  </span>
+                </li>
+              ))}
+            </ul>
+            <button
+              type="button"
+              onClick={() => showToast('这是 TA 的手机，可拨不出去')}
+              className="mx-auto mt-5 flex h-[52px] w-[220px] items-center justify-center gap-2 rounded-full bg-[#34C759] text-[16px] font-semibold text-white shadow-lg transition active:scale-95"
+            >
+              <Phone className="h-5 w-5 fill-white" aria-hidden="true" />
+              打给 {openCallName}
+            </button>
+            <p className="mt-3 text-center text-[11px] leading-relaxed text-muted-foreground/70">
+              {openCallName} 与 TA 的通话由 AI 按人设生成 · 仅供娱乐
+            </p>
+          </div>
+        </div>
+        {toastMsg && <PeekToast msg={toastMsg} />}
+      </div>
+    );
+  }
+
   const renderCallRow = (name: string, kind: 'miss' | 'in' | 'out', when: string, topBorder: boolean) => (
     <li className={topBorder ? 'border-t border-border/50' : ''}>
-      <div className="flex items-center gap-1.5 pl-3.5 pr-2 transition-colors active:bg-muted/60">
+      <button
+        type="button"
+        aria-label={`查看与${name}的通话`}
+        data-testid={`peek-call-row-${name}`}
+        onClick={() => setOpenCallName(name)}
+        className="flex w-full items-center gap-1.5 pl-3.5 pr-2 text-left transition-colors active:bg-muted/60"
+      >
         <span className="flex min-w-0 flex-1 items-center gap-3 py-2.5 text-left">
           <DefaultAvatar size={44} className="shrink-0" />
           <span className="min-w-0 flex-1">
@@ -895,7 +1189,7 @@ export function PeekCallsPage({ ctx }: { ctx: PeekPageCtx }) {
         <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full" aria-hidden="true">
           <Info className="h-[19px] w-[19px] text-[#0A84FF]" strokeWidth={1.8} />
         </span>
-      </div>
+      </button>
     </li>
   );
 
@@ -1370,7 +1664,8 @@ export function PeekAlbumPage({ ctx }: { ctx: PeekPageCtx }) {
               })}
           </div>
         ) : (
-          <div className="pb-4">
+          /* v4.9.81：点开相册 → 「相册内照片网格」独立页观感（key 换页时重播 peek-page-in 入场） */
+          <div key={openAlbum ?? tab} className={`pb-4 ${openAlbum ? 'peek-page-in' : ''}`}>
             <div className="px-5 pb-1.5 pt-1 text-[13px] text-muted-foreground">
               {tab === 'favorites' ? 'TA 收藏的照片' : `TA 的随手拍 · ${visible.length} 张`}
             </div>
@@ -1726,6 +2021,58 @@ export function PeekNotesPage({ ctx }: { ctx: PeekPageCtx }) {
 
   const goldVar = { '--notes-gold': gold } as CSSProperties;
 
+  // ---------------- 单条备忘录详情（v4.9.81 机主令「点击能打开看内容，要单独界面不要抽屉」：
+  //     整页切换，克隆机主 NoteEditor 打开笔记的观感：浅暖底 + 大标题 + 时间行 + 正文全文 + 金「完成」钮）
+  if (openNote !== null && pack.notes[openNote]) {
+    const n = pack.notes[openNote];
+    const goldBtnCls = 'transition-opacity active:opacity-50';
+    return (
+      <div
+        key={`peek-note-detail-${openNote}`}
+        className="peek-page-in relative flex h-full w-full flex-col overflow-hidden bg-background text-foreground"
+        style={dark ? goldVar : { ...goldVar, backgroundColor: BG_WARM }}
+      >
+        {/* 顶部导航：< 备忘录 + 完成（同款金钮） */}
+        <div className="shrink-0 bg-[#F3F2F8]/80 pt-[54px] backdrop-blur-xl dark:bg-background/80">
+          <div className="flex h-11 items-center justify-between px-4">
+            <button
+              type="button"
+              aria-label="返回备忘录列表"
+              onClick={() => setOpenNote(null)}
+              className={`-ml-1 flex items-center text-[16px] font-medium ${goldBtnCls}`}
+              style={{ color: gold }}
+            >
+              <ChevronLeft className="h-6 w-6" strokeWidth={2.5} aria-hidden="true" />
+              <span>备忘录</span>
+            </button>
+            <button
+              type="button"
+              aria-label="完成"
+              onClick={() => setOpenNote(null)}
+              className={`text-[16px] font-medium ${goldBtnCls}`}
+              style={{ color: gold }}
+            >
+              完成
+            </button>
+          </div>
+        </div>
+        {/* 内容：大标题 + 时间行 + 正文全文（同款排版） */}
+        <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto">
+          <div className="px-5 pb-[80px] pt-2">
+            <h1 className="break-words text-[24px] font-bold leading-snug text-foreground">{n.title || '无标题'}</h1>
+            <div className={`mt-1 text-[12px] ${MUTED_META_CLS}`}>{formatFull(relTsOf(n.when))}</div>
+            <div className="mb-3 mt-3 border-t border-border/60" aria-hidden="true" />
+            <p className="whitespace-pre-wrap break-words text-[17px] leading-[1.6] text-foreground">{n.text}</p>
+            <p className={`mt-10 text-center text-[11px] leading-relaxed ${MUTED_META_CLS}`}>
+              {charName} 的备忘录 · 只能看，不能替 TA 改
+            </p>
+          </div>
+        </div>
+        {toastMsg && <PeekToast msg={toastMsg} />}
+      </div>
+    );
+  }
+
   return (
     <div
       className="relative flex h-full w-full flex-col overflow-hidden bg-background text-foreground"
@@ -1813,33 +2160,8 @@ export function PeekNotesPage({ ctx }: { ctx: PeekPageCtx }) {
           </div>
         </div>
       </SheetShell>
-
-      {/* 单条备忘录详情抽屉 */}
-      <SheetShell open={openNote !== null} onClose={() => setOpenNote(null)} ariaLabel="备忘录详情">
-        <div className="mx-2 pb-[calc(14px+env(safe-area-inset-bottom))]">
-          <div className="max-h-[70vh] overflow-y-auto rounded-[16px] bg-white px-4 py-4 shadow-[0_10px_36px_rgba(17,24,39,0.14)] dark:bg-[#2a2a2c]">
-            {openNote !== null && pack.notes[openNote] && (
-              <>
-                <div className="flex items-baseline justify-between gap-3">
-                  <h3 className="text-[18px] font-semibold text-foreground">{pack.notes[openNote].title}</h3>
-                  <span className={`shrink-0 text-[12px] ${MUTED_META_CLS}`}>{pack.notes[openNote].when || '最近'}</span>
-                </div>
-                <p className="mt-3 whitespace-pre-wrap break-words text-[15px] leading-relaxed text-foreground">
-                  {pack.notes[openNote].text}
-                </p>
-                <button
-                  type="button"
-                  onClick={() => setOpenNote(null)}
-                  className="mt-4 w-full rounded-[14px] bg-white py-2.5 text-[16px] font-medium ring-1 ring-black/[0.04] transition active:bg-black/[0.02] dark:bg-[#2a2a2c] dark:ring-white/[0.08] dark:active:bg-white/[0.05]"
-                  style={{ color: gold }}
-                >
-                  完成
-                </button>
-              </>
-            )}
-          </div>
-        </div>
-      </SheetShell>
+      {/* v4.9.81 机主令「点击能打开看里面的内容（要单独界面，不要抽屉）」：
+          备忘录详情已从 SheetShell 抽屉改为上方整页（openNote 早退分支） */}
       {toastMsg && <PeekToast msg={toastMsg} />}
     </div>
   );
@@ -2355,49 +2677,427 @@ export function PeekSongsPage({ ctx }: { ctx: PeekPageCtx }) {
   );
 }
 
-export function PeekContactsPage({ ctx }: { ctx: PeekPageCtx }) {
-  const { pack, charName, ownerName, ownerAvatar } = ctx;
+// ============================================================================
+// 联系人（v4.9.81 机主令「联系人APP要与机主手机共用一套UI」：克隆 contacts.tsx
+// 大标题+搜索框+分组白卡列表+底部圆角分段 tab+详情独立页；数据 = wxChats ∪ calls ∪ sms 服务号）
+// ============================================================================
+
+type PeekContactGroup = 'family' | 'friend' | 'work' | 'other' | 'service';
+
+const PEEK_CONTACT_GROUP_LABEL: Record<PeekContactGroup, string> = {
+  family: '家人',
+  friend: '朋友',
+  work: '同事',
+  other: '其他',
+  service: '服务',
+};
+
+/** relation/名字关键词粗分（家人/朋友/同事/其他） */
+function classifyPeekContact(text: string): PeekContactGroup {
+  if (/妈|爸|爹|哥|姐|弟|妹|家|爷|奶|姥|婆|叔|姑|舅/.test(text)) return 'family';
+  if (/闺蜜|室友|同学|朋友|死党|发小/.test(text)) return 'friend';
+  if (/同事|领导|老板|老师|上司|客户/.test(text)) return 'work';
+  return 'other';
+}
+
+/** 服务号判定（pack.sms 的 from 含快递/银行/运营商等标记） */
+const PEEK_SERVICE_RE = /快递|物流|邮政|银行|信用|储蓄|移动|联通|电信|运营|10086|10010|10001|服务号/;
+
+/** 服务号行首方瓦片（参照机主通讯录标签瓦片 WxTileIcon） */
+function peekServiceTile(name: string): { bg: string; icon: ReactNode } {
+  if (/快递|物流|邮政/.test(name)) return { bg: '#FF9500', icon: <Package className="h-[19px] w-[19px] text-white" strokeWidth={2.2} /> };
+  if (/银行|信用|储蓄/.test(name)) return { bg: '#34C759', icon: <Landmark className="h-[19px] w-[19px] text-white" strokeWidth={2.2} /> };
+  if (/移动|联通|电信|运营/.test(name)) return { bg: '#007AFF', icon: <Signal className="h-[19px] w-[19px] text-white" strokeWidth={2.2} /> };
+  return { bg: '#8E8E93', icon: <Bell className="h-[19px] w-[19px] text-white" strokeWidth={2.2} /> };
+}
+
+/** TA 通讯录条目 */
+interface PeekContactEntry {
+  key: string;
+  name: string;
+  relation: string;
+  group: PeekContactGroup;
+  /** 服务号瓦片（service 组行首） */
+  tile?: { bg: string; icon: ReactNode };
+}
+
+/** 联系人详情数据（联系人 App 与信息 App 的联系人 tab 共用详情页） */
+interface PeekContactDetailData {
+  name: string;
+  relation: string;
+  /** 机主行专用：TA 给你设的备注 */
+  remark?: string;
+  calls: PeekCall[];
+  /** 聊天节选（me=true = TA 发的，靠右） */
+  lines: { me: boolean; text: string }[];
+  isService?: boolean;
+  /** 头像（机主 = ctx.ownerAvatar；缺省 = 剪影） */
+  avatar?: string | null;
+}
+
+/** 详情分组卡（克隆 contacts.tsx CardGroup：小标题 + 图标 + 白卡） */
+function PeekCardGroup({ title, icon, children }: { title: string; icon: ReactNode; children: ReactNode }) {
   return (
-    <PageShell
-      title="联系人"
-      ctx={ctx}
-      refresh={{ kind: 'section', section: 'wxChats' }}
-      subline={`TA 的通讯录 · TA 给机主设的备注是「${pack.remark || '（还没设置备注）'}」`}
-    >
-      <div className="flex flex-col gap-2.5">
-        <div className={`relative flex items-center gap-3 overflow-hidden rounded-[22px] p-3.5 ${GLASS}`}>
-          <Heart className="absolute -right-3 -top-3 h-16 w-16 fill-[#e8617c] opacity-10" aria-hidden="true" />
-          {ownerAvatar ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={ownerAvatar} alt="" className="h-[52px] w-[52px] shrink-0 rounded-full object-cover ring-2 ring-[#f2b6c1]" />
-          ) : (
-            <DefaultAvatar size={52} className="shrink-0" />
-          )}
-          <div className="min-w-0 flex-1">
-            <p className={`truncate text-[15px] font-semibold ${INK}`}>{ownerName || '机主'}</p>
-            <p className="mt-0.5 truncate text-[12px] text-[#7b828a] dark:text-[#a8adb2]">
-              TA 给你设的备注：<span className="font-medium text-[#c2707e]">{pack.remark || '（还没设置）'}</span>
-            </p>
-          </div>
-          <span className="shrink-0 rounded-full bg-[#f7d9df] px-2.5 py-1 text-[10.5px] font-semibold text-[#a2454f] dark:bg-[#3a2a2c] dark:text-[#f0b8c0]">
-            置顶 · 最重要的人
+    <div className="mx-4">
+      <div className="mb-1.5 flex items-center gap-1.5 px-1.5 text-[12px] font-semibold tracking-wide text-muted-foreground/80">
+        {icon}
+        <span className="min-w-0 flex-1 truncate">{title}</span>
+      </div>
+      <div className="overflow-hidden rounded-[20px] bg-white/60 shadow-[0_8px_28px_rgba(17,24,39,0.07)] ring-1 ring-white/70 backdrop-blur-2xl dark:bg-white/[0.06] dark:ring-white/[0.09]">
+        {children}
+      </div>
+    </div>
+  );
+}
+
+/** 详情信息行（克隆 contacts.tsx DetailRow） */
+function PeekDetailRow({ label, value, block = false }: { label: string; value: string; block?: boolean }) {
+  return (
+    <div className={`flex gap-3 border-b border-border/45 px-4 py-[11px] last:border-b-0 ${block ? 'items-start' : 'items-center'}`}>
+      <span className={`w-[88px] shrink-0 text-[13.5px] leading-[20px] text-muted-foreground ${block ? 'pt-[2px]' : ''}`}>{label}</span>
+      <span className={`min-w-0 flex-1 whitespace-pre-wrap break-words text-[15px] leading-[22px] ${block ? '' : 'text-right'}`}>{value}</span>
+    </div>
+  );
+}
+
+/** 联系人详情独立页（机主 FriendDetailPage/DetailView 风格：大头像卡 + 信息行组 +
+ *  与TA的最近通话 + 聊天节选；联系人 App 与信息 App 共用） */
+function PeekContactDetailPage({
+  ctx, data, onBack,
+}: { ctx: PeekPageCtx; data: PeekContactDetailData; onBack: () => void }) {
+  const { charName, contact } = ctx;
+  const taAvatar = useTaAvatar(contact);
+  const [toastMsg, showToast] = usePeekToast();
+  const callKindIcon = (kind: PeekCall['kind']) =>
+    kind === 'out' ? (
+      <ArrowUpRight className="h-[13px] w-[13px] text-muted-foreground" strokeWidth={2.4} />
+    ) : (
+      <ArrowDownLeft className={`h-[13px] w-[13px] ${kind === 'miss' ? 'text-[#FF3B30] dark:text-[#FF453A]' : 'text-[#34C759]'}`} strokeWidth={2.4} />
+    );
+
+  return (
+    <div className="peek-page-in relative flex h-full w-full flex-col overflow-hidden bg-background text-foreground">
+      <IOSNavBar
+        inline
+        title={data.name}
+        left={<BackToHome className="static!" onClick={onBack} />}
+      />
+      <div className="min-h-0 flex-1 overflow-y-auto pb-8">
+        {/* 头部：渐变底 + 大头像 + 名字 + 关系胶囊（克隆 DetailView 头部） */}
+        <div className="relative flex flex-col items-center overflow-hidden pb-5 pt-2">
+          <div aria-hidden="true" className="absolute inset-x-0 top-0 h-[150px] bg-gradient-to-b from-muted/80 to-transparent" />
+          <span
+            className="relative block overflow-hidden rounded-full shadow-[0_10px_28px_rgba(0,0,0,0.16)] ring-[3px] ring-background"
+            style={{ width: 108, height: 108 }}
+          >
+            {data.avatar ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={data.avatar} alt={`${data.name}的头像`} className="h-full w-full object-cover" />
+            ) : data.isService ? (
+              <span
+                className="flex h-full w-full items-center justify-center"
+                style={{ backgroundColor: peekServiceTile(data.name).bg }}
+                aria-hidden="true"
+              >
+                {peekServiceTile(data.name).icon}
+              </span>
+            ) : (
+              <DefaultAvatar size={108} />
+            )}
+          </span>
+          <p className="mt-3 text-[24px] font-bold leading-tight">{data.name}</p>
+          <span className="mt-1.5 rounded-full bg-white/60 px-3 py-1 text-[11.5px] font-medium text-muted-foreground shadow-sm ring-1 ring-white/70 backdrop-blur-xl dark:bg-white/[0.08] dark:ring-white/[0.1]">
+            {data.relation}
           </span>
         </div>
-        {pack.wxChats.map((chat, i) => (
-          <div key={i} className={`flex items-center gap-3 rounded-[22px] p-3.5 ${GLASS_SOFT}`}>
-            <DefaultAvatar size={44} className="shrink-0" />
-            <div className="min-w-0 flex-1">
-              <p className={`truncate text-[14.5px] font-medium ${INK}`}>{chat.peer}</p>
-              <p className="truncate text-[12px] text-[#7b828a] dark:text-[#a8adb2]">{chat.relation}</p>
-            </div>
-            <MessageCircle className="h-4 w-4 shrink-0 text-[#b0b5bb]" strokeWidth={2.2} aria-hidden="true" />
-          </div>
-        ))}
-        <p className="mt-1 text-center text-[11px] text-[#b0b5bb]">
-          TA 通讯录里的其他亲友由 AI 按 {charName} 的人设生成 · 点「换一批」换一拨人
+
+        <div className="pb-3 pt-3" aria-hidden="true" />
+        {/* 信息行组 */}
+        <PeekCardGroup title="基本信息" icon={<UserRound className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />}>
+          {data.remark ? <PeekDetailRow label="TA 给你设的备注" value={data.remark} /> : null}
+          <PeekDetailRow label="关系" value={data.relation} />
+          <PeekDetailRow
+            label="来源"
+            value={data.isService ? 'TA 手机里的服务号（短信收件方）' : 'TA 手机里的通讯录（AI 按人设生成）'}
+          />
+        </PeekCardGroup>
+
+        {/* 与 TA 的最近通话（pack.calls 里同名项） */}
+        {data.calls.length > 0 && (
+          <>
+            <div className="pb-3 pt-3" aria-hidden="true" />
+            <PeekCardGroup title="与TA的最近通话" icon={<Phone className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />}>
+              {data.calls.map((c, i) => (
+                <div key={i} className="flex items-center gap-3 border-b border-border/45 px-4 py-2.5 last:border-b-0">
+                  {callKindIcon(c.kind)}
+                  <span className="min-w-0 flex-1 truncate text-[14.5px]">
+                    {c.kind === 'miss' ? '未接来电' : c.kind === 'in' ? '呼入' : '呼出'}
+                  </span>
+                  <span className="shrink-0 text-[13px] tabular-nums text-muted-foreground">{c.when}</span>
+                </div>
+              ))}
+            </PeekCardGroup>
+          </>
+        )}
+
+        {/* 聊天节选（TA 发的靠右绿泡；克隆微信聊天气泡） */}
+        {data.lines.length > 0 && (
+          <>
+            <div className="pb-3 pt-3" aria-hidden="true" />
+            <PeekCardGroup title="聊天节选" icon={<MessageCircle className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />}>
+              <div className="flex flex-col gap-2.5 px-3 py-3">
+                {data.lines.map((ln, i) => (
+                  <WxChatBubble
+                    key={i}
+                    me={ln.me}
+                    text={ln.text}
+                    avatar={<WxAvatar src={ln.me ? taAvatar : null} alt={ln.me ? charName : data.name} size={32} />}
+                  />
+                ))}
+              </div>
+            </PeekCardGroup>
+          </>
+        )}
+
+        {/* 操作行（打电话/发信息——TA 的手机只能看） */}
+        <div className="flex items-center justify-center gap-3 px-4 pt-5">
+          <GlassButton
+            type="button"
+            aria-label="打电话"
+            onClick={() => showToast('这是 TA 的手机，可拨不出去')}
+            className="flex h-[44px] w-[44px] items-center justify-center rounded-full"
+          >
+            <Phone className="h-[20px] w-[20px] text-[#34C759]" strokeWidth={2} aria-hidden="true" />
+          </GlassButton>
+          <GlassButton
+            type="button"
+            aria-label="发信息"
+            onClick={() => showToast('TA 的收件箱只能看，回不了')}
+            className="flex h-[44px] w-[44px] items-center justify-center rounded-full"
+          >
+            <MessageCircle className="h-[20px] w-[20px] text-[#007AFF]" strokeWidth={2} aria-hidden="true" />
+          </GlassButton>
+        </div>
+        <p className="pt-2 text-center text-[11px] leading-relaxed text-muted-foreground/70">
+          {charName} 的联系人详情 · 内容由 AI 按人设生成
         </p>
       </div>
-    </PageShell>
+      {toastMsg && <PeekToast msg={toastMsg} />}
+    </div>
+  );
+}
+
+export function PeekContactsPage({ ctx }: { ctx: PeekPageCtx }) {
+  const { pack, charName, ownerName, ownerAvatar } = ctx;
+  const [query, setQuery] = useState('');
+  const [tab, setTab] = useState<'all' | 'family' | 'friend' | 'work'>('all');
+  const [detail, setDetail] = useState<PeekContactDetailData | null>(null);
+  const busy = ctx.busySection === 'wxChats';
+
+  /** 数据合成：wxChats（peer+relation）∪ calls 名字（去重、排除机主）+ sms 服务号 */
+  const entries = useMemo<PeekContactEntry[]>(() => {
+    const map = new Map<string, PeekContactEntry>();
+    const owner = ownerName || '机主';
+    for (const c of pack.wxChats) {
+      if (!c.peer || c.peer === owner || map.has(c.peer)) continue;
+      map.set(c.peer, {
+        key: `wx-${c.peer}`,
+        name: c.peer,
+        relation: c.relation || '朋友',
+        group: classifyPeekContact(`${c.relation}${c.peer}`),
+      });
+    }
+    for (const c of pack.calls) {
+      if (!c.name || c.name === owner || map.has(c.name)) continue;
+      map.set(c.name, { key: `call-${c.name}`, name: c.name, relation: '通话联系人', group: 'other' });
+    }
+    for (const s of pack.sms) {
+      if (!s.from || map.has(s.from) || !PEEK_SERVICE_RE.test(s.from)) continue;
+      map.set(s.from, {
+        key: `sms-${s.from}`,
+        name: s.from,
+        relation: '服务号',
+        group: 'service',
+        tile: peekServiceTile(s.from),
+      });
+    }
+    return [...map.values()];
+  }, [ownerName, pack.calls, pack.sms, pack.wxChats]);
+
+  // ---------------- 联系人详情独立页 ----------------
+  if (detail) {
+    return <PeekContactDetailPage ctx={ctx} data={detail} onBack={() => setDetail(null)} />;
+  }
+
+  const q = query.trim();
+  const filtered = entries.filter((e) => (!q || e.name.includes(q) || e.relation.includes(q)));
+  const sections: PeekContactGroup[] =
+    tab === 'all' ? ['family', 'friend', 'work', 'other', 'service'] : [tab];
+  const ownerVisible = !q || (ownerName || '机主').includes(q);
+
+  return (
+    <div className="relative flex h-full w-full flex-col overflow-hidden bg-background text-foreground">
+      <IOSNavBar
+        title="联系人"
+        left={<BackToHome className="static!" onClick={ctx.onBack} />}
+        right={
+          <button
+            type="button"
+            aria-label="换一批联系人"
+            disabled={busy}
+            onClick={() => ctx.onRefresh('wxChats')}
+            className="flex items-center gap-1.5 rounded-full bg-foreground/[0.08] px-3.5 py-[7px] text-[13px] font-medium leading-none text-foreground transition-all active:scale-95 disabled:opacity-50"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${busy ? 'animate-spin' : ''}`} strokeWidth={2.2} />
+            换一批
+          </button>
+        }
+      />
+      {/* 搜索框 */}
+      <div className="shrink-0 px-4 pb-2">
+        <div className="flex h-[36px] items-center gap-1.5 rounded-[10px] bg-muted px-2.5">
+          <Search className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+          <input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="搜索"
+            aria-label="搜索联系人"
+            className="w-full bg-transparent text-[15px] text-foreground outline-none placeholder:text-muted-foreground"
+          />
+          {query && (
+            <button
+              type="button"
+              aria-label="清空搜索"
+              onClick={() => setQuery('')}
+              className="shrink-0 text-muted-foreground transition active:scale-90"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          )}
+        </div>
+      </div>
+      {/* 分组白卡列表 */}
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        {/* 机主置顶卡（副题 = TA 给你设的备注 + 置顶徽标） */}
+        {ownerVisible && (
+          <div className="mx-4 mb-3 mt-1 overflow-hidden rounded-[20px] bg-white/60 shadow-[0_8px_28px_rgba(17,24,39,0.07)] ring-1 ring-white/70 backdrop-blur-2xl dark:bg-white/[0.06] dark:ring-white/[0.09]">
+            <button
+              type="button"
+              aria-label={`查看${ownerName || '机主'}`}
+              onClick={() =>
+                setDetail({
+                  name: ownerName || '机主',
+                  relation: 'TA 的置顶联系人 · 最重要的人',
+                  remark: pack.remark || '（还没设置）',
+                  calls: pack.calls.filter((c) => c.name === (ownerName || '机主')),
+                  lines: [],
+                  avatar: ownerAvatar,
+                })
+              }
+              className="flex w-full items-center gap-3 px-3.5 py-2.5 text-left transition-colors active:bg-muted/60"
+            >
+              {ownerAvatar ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={ownerAvatar} alt="" className="h-11 w-11 shrink-0 rounded-full object-cover ring-2 ring-[#f2b6c1]" />
+              ) : (
+                <DefaultAvatar size={44} className="shrink-0" />
+              )}
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-[16px] font-medium leading-tight">{ownerName || '机主'}</span>
+                <span className="mt-0.5 block truncate text-[13px] text-muted-foreground">
+                  TA 给你设的备注：<span className="font-medium text-[#c2707e]">{pack.remark || '（还没设置）'}</span>
+                </span>
+              </span>
+              <span className="shrink-0 rounded-full bg-[#f7d9df] px-2.5 py-1 text-[10.5px] font-semibold text-[#a2454f] dark:bg-[#3a2a2c] dark:text-[#f0b8c0]">
+                置顶
+              </span>
+              <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground/50" aria-hidden="true" />
+            </button>
+          </div>
+        )}
+        {/* 各分组一张白卡 */}
+        {sections.map((g) => {
+          const rows = filtered.filter((e) => e.group === g);
+          if (rows.length === 0) return null;
+          return (
+            <div
+              key={g}
+              className="mx-4 mb-3 overflow-hidden rounded-[20px] bg-white/60 shadow-[0_8px_28px_rgba(17,24,39,0.07)] ring-1 ring-white/70 backdrop-blur-2xl dark:bg-white/[0.06] dark:ring-white/[0.09]"
+            >
+              <p className="px-3.5 pb-1 pt-2.5 text-[12px] font-medium text-muted-foreground">
+                {PEEK_CONTACT_GROUP_LABEL[g]} · {rows.length} 人
+              </p>
+              <div className="pb-1">
+                {rows.map((e) => (
+                  <button
+                    key={e.key}
+                    type="button"
+                    aria-label={`查看${e.name}`}
+                    onClick={() =>
+                      setDetail({
+                        name: e.name,
+                        relation: e.relation,
+                        calls: pack.calls.filter((c) => c.name === e.name),
+                        lines: (pack.wxChats.find((c) => c.peer === e.name)?.lines ?? []).slice(0, 4),
+                        isService: e.group === 'service',
+                      })
+                    }
+                    className="flex w-full items-center gap-3 px-3.5 py-2.5 text-left transition-colors active:bg-muted/60"
+                  >
+                    {e.tile ? (
+                      <WxTileIcon bg={e.tile.bg}>{e.tile.icon}</WxTileIcon>
+                    ) : (
+                      <DefaultAvatar size={44} className="shrink-0" />
+                    )}
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[16px] font-medium leading-tight">{e.name}</span>
+                      <span className="mt-0.5 block truncate text-[13px] text-muted-foreground">{e.relation}</span>
+                    </span>
+                    <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground/50" aria-hidden="true" />
+                  </button>
+                ))}
+              </div>
+            </div>
+          );
+        })}
+        {/* 空态卡 */}
+        {filtered.length === 0 ? (
+          <div className="px-6 py-12 text-center">
+            <p className="text-[15px] font-medium text-muted-foreground">
+              {q ? `没有叫「${q}」的联系人` : tab === 'all' ? 'TA 的通讯录还是空的' : `TA 还没有${PEEK_CONTACT_GROUP_LABEL[tab]}分组里的联系人`}
+            </p>
+            <p className="mt-1 text-[13px] text-muted-foreground/70">点右上角「换一批」给 TA 换一拨亲友</p>
+          </div>
+        ) : (
+          <p className="mb-3 text-center text-[11px] leading-relaxed text-muted-foreground/70">
+            TA 通讯录里的亲友与服务号由 AI 按 {charName} 的人设生成
+          </p>
+        )}
+      </div>
+      {/* 底部圆角分段 tab（机主同款胶囊） */}
+      <nav
+        role="tablist"
+        aria-label="联系人分组"
+        className="z-20 shrink-0 border-t border-white/60 bg-white/60 pb-[26px] pt-2 backdrop-blur-2xl dark:border-white/[0.09] dark:bg-white/[0.06]"
+      >
+        <div className="mx-4 flex rounded-full bg-white/60 p-[2px] shadow-sm ring-1 ring-white/70 backdrop-blur-xl dark:bg-white/[0.08] dark:ring-white/[0.1]">
+          {([['all', '全部'], ['family', '家人'], ['friend', '朋友'], ['work', '同事']] as const).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              role="tab"
+              aria-selected={tab === key}
+              onClick={() => setTab(key)}
+              className={`h-[32px] flex-1 rounded-full text-[13px] font-semibold tracking-wide transition-all ${
+                tab === key ? 'bg-foreground text-background shadow-sm' : 'text-muted-foreground'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </nav>
+    </div>
   );
 }
 
@@ -2513,55 +3213,321 @@ export function PeekGenericAppPage({
   );
 }
 
-// ---------------- 设置页（关于 TA 的手机 · 心里话彩蛋；未点名，维持旧风格） ----------------
+// ---------------- 设置页（v4.9.81 机主令「查手机设置APP再美化一下，跟iOS一样」：
+//     克隆机主设置 App RootPage：sticky 头 + Apple ID 卡 + 分组列表 + 51×31 绿开关；shared 组件直接复用） ----------------
 
-function InfoRow({ label, value }: { label: string; value: string }) {
+/** iOS 设置 token（settings.tsx SETTINGS_LIGHT/DARK_TOKENS 的本地拷贝；按解析后主题注入，
+ *  settings/shared 的 MainRow/RowIcon/GroupCard 经语义类自动适配深浅） */
+const PEEK_SETTINGS_LIGHT_TOKENS = {
+  '--background': '#F2F2F7',
+  '--foreground': '#18181B',
+  '--card': '#FFFFFF',
+  '--card-foreground': '#18181B',
+  '--popover': '#FFFFFF',
+  '--popover-foreground': '#18181B',
+  '--primary': '#007AFF',
+  '--primary-foreground': '#FFFFFF',
+  '--secondary': '#F4F4F5',
+  '--secondary-foreground': '#18181B',
+  '--muted': '#F4F4F5',
+  '--muted-foreground': '#71717A',
+  '--accent': '#F4F4F5',
+  '--accent-foreground': '#18181B',
+  '--destructive': '#FF3B30',
+  '--border': '#E4E4E7',
+  '--input': '#E4E4E7',
+  '--ring': '#007AFF',
+} as CSSProperties;
+
+const PEEK_SETTINGS_DARK_TOKENS = {
+  '--background': '#1C1C1E',
+  '--foreground': '#F2F2F7',
+  '--card': '#2C2C2E',
+  '--card-foreground': '#F2F2F7',
+  '--popover': '#2C2C2E',
+  '--popover-foreground': '#F2F2F7',
+  '--primary': '#0A84FF',
+  '--primary-foreground': '#FFFFFF',
+  '--secondary': '#3A3A3C',
+  '--secondary-foreground': '#F2F2F7',
+  '--muted': '#3A3A3C',
+  '--muted-foreground': '#ABAFB8',
+  '--accent': '#3A3A3C',
+  '--accent-foreground': '#F2F2F7',
+  '--destructive': '#FF453A',
+  '--border': 'rgba(255,255,255,0.15)',
+  '--input': 'rgba(255,255,255,0.18)',
+  '--ring': '#0A84FF',
+} as CSSProperties;
+
+/** 设置子页导航壳（返回键 + 居中标题；pt-54 顶垫，绝对定位覆盖主列表保滚动位置） */
+function PeekSettingsSubShell({ title, onBack, children }: { title: string; onBack: () => void; children: ReactNode }) {
   return (
-    <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
-      <span className="text-[13.5px] text-[#5b6167] dark:text-[#a8adb2]">{label}</span>
-      <span className={`min-w-0 truncate text-[13.5px] font-medium ${INK}`}>{value}</span>
+    <div className="peek-page-in absolute inset-0 z-30 flex flex-col bg-background text-foreground">
+      <div className="relative shrink-0 pt-[54px]">
+        <div className="relative flex h-11 shrink-0 items-center justify-center px-14">
+          <button
+            type="button"
+            aria-label="返回"
+            onClick={onBack}
+            className="absolute left-2 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full text-foreground transition active:bg-black/[0.06] dark:active:bg-white/10"
+          >
+            <ChevronLeft className="h-6 w-6" strokeWidth={2.4} />
+          </button>
+          <span className="max-w-full truncate text-[17px] font-semibold text-foreground">{title}</span>
+        </div>
+      </div>
+      <div className="no-scrollbar relative flex-1 overflow-y-auto">
+        <div className="px-4 pb-[44px] pt-1">{children}</div>
+      </div>
     </div>
   );
 }
 
 export function PeekSecretPage({ ctx }: { ctx: PeekPageCtx }) {
-  const { pack, charName, ownerName } = ctx;
+  const { pack, charName, ownerName, contact } = ctx;
   const d = pack.device;
+  const theme = useSettings((s) => s.theme);
+  const systemDark = useSystemDark();
+  const dark = selectResolvedTheme(theme, systemDark) === 'dark';
+  const taAvatar = useTaAvatar(contact);
+  const [airplane, setAirplane] = useState(false);
+  const [sub, setSub] = useState<
+    null | { kind: 'profile' } | { kind: 'about' } | { kind: 'secret' } | { kind: 'plain'; title: string; desc: string }
+  >(null);
+
+  const appearanceName = TA_APPEARANCES[hashOf(ctx.contact.id, 7) % 3].name;
+  const wallDesc = ctx.wall?.desc || d.wallpaper || 'TA 的壁纸';
+  const wrapCls = 'mx-4 mt-4';
+
   return (
-    <PageShell title="设置" ctx={ctx} refresh={{ kind: 'section', section: 'secret' }}>
-      <div className={`mb-3 flex items-center gap-2.5 rounded-full px-4 py-2.5 ${GLASS}`}>
-        <Signal className="h-4 w-4 text-[#8a8f95]" strokeWidth={2.2} aria-hidden="true" />
-        <span className={`text-[13px] font-medium ${INK}`}>{d.carrier}</span>
-        <span className="ml-auto flex items-center gap-1.5 text-[12.5px] text-[#5b6167] dark:text-[#a8adb2]">
-          <Zap className="h-4 w-4 text-[#3e8e5a]" strokeWidth={2.2} aria-hidden="true" />
-          {d.battery}%
-        </span>
-      </div>
-
-      <div className={`mb-3 divide-y divide-black/5 overflow-hidden rounded-[22px] ${GLASS_SOFT}`}>
-        <InfoRow label="机型" value={d.model} />
-        <InfoRow label="壁纸" value={d.wallpaper} />
-        {d.storage ? <InfoRow label="存储空间" value={d.storage} /> : null}
-        <InfoRow label="电量" value={`${d.battery}%`} />
-        {pack.remark ? <InfoRow label={`给${ownerName || '机主'}的备注`} value={pack.remark} /> : null}
-      </div>
-
-      {pack.secret ? (
-        <div className="relative overflow-hidden rounded-[22px] border border-[#f2c1c1] bg-gradient-to-br from-[#fdf1f1] to-[#fbe4e4] p-4 shadow-sm dark:border-[#5c3535] dark:from-[#332323] dark:to-[#2b1c1c]">
-          <div className="flex items-center gap-2">
-            <Heart className="h-4 w-4 fill-[#e8617c] text-[#e8617c]" aria-hidden="true" />
-            <span className="text-[13px] font-semibold text-[#a2454f] dark:text-[#f0b8c0]">TA 藏在手机里的心里话</span>
-          </div>
-          <p className="mt-2 whitespace-pre-wrap text-[14px] leading-relaxed text-[#7a3b44] dark:text-[#e8cbd0]">{pack.secret}</p>
-          <p className="mt-2 text-right text-[11px] text-[#c49aa0] dark:text-[#7a5a60]">—— {charName}</p>
+    <div
+      className={`relative flex h-full w-full flex-col overflow-hidden bg-background text-foreground ${dark ? 'settings-dark' : ''}`}
+      style={dark ? PEEK_SETTINGS_DARK_TOKENS : PEEK_SETTINGS_LIGHT_TOKENS}
+    >
+      {/* sticky 头：返回 TA 主屏箭头 + 19px 粗体「设置」+ 右侧小胶囊「TA的手机」 */}
+      <div className="sticky top-0 z-20 shrink-0 bg-background/80 pt-[54px] backdrop-blur-xl">
+        <div className="flex h-11 items-center gap-1.5 px-4">
+          <button
+            type="button"
+            onClick={ctx.onBack}
+            aria-label="返回 TA 主屏幕"
+            className="flex h-11 w-11 items-center justify-center rounded-full text-foreground transition-colors active:bg-black/[0.06]"
+          >
+            <ChevronLeft className="h-6 w-6" strokeWidth={2.4} />
+          </button>
+          <span className="truncate text-[19px] font-bold leading-none tracking-tight">设置</span>
+          <span className="ml-auto rounded-full bg-black/[0.06] px-2.5 py-1 text-[11px] font-medium text-muted-foreground dark:bg-white/[0.1]">
+            TA 的手机
+          </span>
         </div>
-      ) : (
-        <EmptyHint text="TA 没藏什么心里话（点右上角换一批试试）" />
+      </div>
+      <div className="no-scrollbar flex-1 overflow-y-auto">
+        <div className="pb-[76px]">
+          {/* Apple ID 卡（TA 头像 + 名字 + Apple 账户、iCloud、媒体与购买项目） */}
+          <div className={`${wrapCls} mt-3 divide-y divide-black/[0.05] dark:divide-white/[0.10]`}>
+            <GroupCard>
+              <button
+                type="button"
+                aria-label={`查看${charName}的资料`}
+                onClick={() => setSub({ kind: 'profile' })}
+                className="flex w-full items-center gap-4 p-4 text-left transition-colors active:bg-black/[0.05] dark:active:bg-white/[0.08]"
+              >
+                {taAvatar ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={taAvatar} alt={charName} className="h-[56px] w-[56px] shrink-0 rounded-full object-cover" />
+                ) : (
+                  <span className="flex h-[56px] w-[56px] shrink-0 items-center justify-center rounded-full bg-gradient-to-b from-[#D8D8DD] to-[#AEB0B8]">
+                    <User className="h-7 w-7 text-[#7C7C84]" strokeWidth={1.8} aria-hidden="true" />
+                  </span>
+                )}
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[22px] font-semibold leading-tight">{charName}</span>
+                  <span className="mt-1 block truncate text-[13px] text-zinc-500 dark:text-zinc-400">
+                    Apple 账户、iCloud、媒体与购买项目
+                  </span>
+                </span>
+                <ChevronRight className="h-5 w-5 shrink-0 text-zinc-500/60 dark:text-zinc-400" aria-hidden="true" />
+              </button>
+            </GroupCard>
+          </div>
+
+          {/* 无线控制：飞行模式 51×31 绿开关 / 无线局域网 / 蓝牙 */}
+          <div className={wrapCls}>
+            <GroupCard>
+              <div className="flex min-h-[52px] items-center gap-3 px-4 py-2">
+                <RowIcon icon={Plane} tone={TONE_ORANGE} />
+                <span className="min-w-0 flex-1 truncate text-[16px]">飞行模式</span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={airplane}
+                  aria-label="飞行模式"
+                  onClick={() => setAirplane(!airplane)}
+                  className={`relative h-[31px] w-[51px] shrink-0 rounded-full transition-colors duration-200 ${
+                    airplane ? 'bg-[#34C759]' : 'bg-black/15 dark:bg-white/25'
+                  }`}
+                >
+                  <span
+                    className={`pointer-events-none absolute left-[2px] top-[2px] block h-[27px] w-[27px] rounded-full bg-white shadow-[0_2px_5px_rgba(0,0,0,0.25)] transition-transform duration-200 ${
+                      airplane ? 'translate-x-[20px]' : 'translate-x-0'
+                    }`}
+                  />
+                </button>
+              </div>
+              <MainRow icon={Wifi} tone={TONE_BLUE} label="无线局域网" value="已连接" onClick={() => setSub({ kind: 'plain', title: '无线局域网', desc: `${d.model} 连着「${charName} 家的 Wi-Fi」——信号满格，TA 躲在被窝里也能上网`} )} />
+              <MainRow icon={Bluetooth} tone={TONE_BLUE} label="蓝牙" value="已开启" onClick={() => setSub({ kind: 'plain', title: '蓝牙', desc: 'TA 的耳机、手表都连着呢——就是偶尔想连你的设备听听歌'} )} />
+            </GroupCard>
+          </div>
+
+          {/* 通用组：通知 / 声音与触感 / 显示与亮度 / 墙纸 */}
+          <div className={wrapCls}>
+            <GroupCard>
+              <MainRow icon={Bell} tone={TONE_RED} label="通知" onClick={() => setSub({ kind: 'plain', title: '通知', desc: `TA 的手机里，${ownerName || '机主'}的消息永远置顶、永远响铃`} )} />
+              <MainRow icon={Volume2} tone={TONE_PINK} label="声音与触感" onClick={() => setSub({ kind: 'plain', title: '声音与触感', desc: '铃声、触感反馈都是 TA 自己挑的——你一找 TA，响的还是那个调调'} )} />
+              <MainRow icon={Sun} tone={TONE_BLUE} label="显示与亮度" value={appearanceName} onClick={() => setSub({ kind: 'plain', title: '显示与亮度', desc: `TA 的手机当前用的是${appearanceName}外观，和 TA 的心情保持一致`} )} />
+              <MainRow icon={ImageIcon} tone={TONE_CYAN} label="墙纸" value={wallDesc} onClick={() => setSub({ kind: 'plain', title: '墙纸', desc: `${wallDesc}——去「主题」App 能看 TA 的壁纸长什么样，还能给 TA 换一张`} )} />
+            </GroupCard>
+          </div>
+
+          {/* 电池 */}
+          <div className={wrapCls}>
+            <GroupCard>
+              <MainRow icon={Zap} tone={TONE_GREEN} label="电池" value={`${d.battery}%`} onClick={() => setSub({ kind: 'plain', title: '电池', desc: `电量还剩 ${d.battery}%——${d.battery > 60 ? '刚充满，TA 随时能回你消息' : '快没电了，TA 说不定马上要失联'}`} )} />
+            </GroupCard>
+          </div>
+
+          {/* 隐私与安全性 */}
+          <div className={wrapCls}>
+            <GroupCard>
+              <MainRow icon={ShieldCheck} tone={TONE_BLUE} label="隐私与安全性" onClick={() => setSub({ kind: 'plain', title: '隐私与安全性', desc: 'TA 没藏什么见不得人的……除了下面那张粉色的卡片'} )} />
+            </GroupCard>
+          </div>
+
+          {/* 特别卡：心里话（粉色高亮行 → 点开整页看全文） */}
+          <div className={wrapCls}>
+            <button
+              type="button"
+              aria-label="看 TA 藏在这里的一句话"
+              onClick={() => setSub({ kind: 'secret' })}
+              className="flex w-full items-center gap-3 overflow-hidden rounded-[24px] border border-[#f2c1c1] bg-gradient-to-br from-[#fdf1f1] to-[#fbe4e4] px-4 py-3.5 text-left shadow-[0_2px_8px_rgba(226,110,135,0.08)] ring-1 ring-white/50 backdrop-blur-2xl transition active:scale-[0.98] dark:border-[#5c3535] dark:from-[#332323] dark:to-[#2b1c1c] dark:ring-white/[0.06]"
+            >
+              <Heart className="h-5 w-5 shrink-0 fill-[#e8617c] text-[#e8617c]" aria-hidden="true" />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-[15px] font-semibold text-[#a2454f] dark:text-[#f0b8c0]">TA 藏在这里的一句话</span>
+                <span className="mt-0.5 block truncate text-[12px] text-[#c49aa0] dark:text-[#9a6f76]">
+                  {pack.secret ? '点开看全文 · TA 没告诉过你' : 'TA 这次没藏话（点换一批试试）'}
+                </span>
+              </span>
+              <ChevronRight className="h-5 w-5 shrink-0 text-[#c49aa0] dark:text-[#9a6f76]" aria-hidden="true" />
+            </button>
+          </div>
+
+          {/* 关于本机组：机型 / 运营商 / 存储 / 系统版本 → 关于页 */}
+          <div className={wrapCls}>
+            <GroupCard>
+              <MainRow icon={Info} tone={TONE_GRAY} label="机型" value={d.model} onClick={() => setSub({ kind: 'about' })} />
+              <MainRow icon={Signal} tone={TONE_GREEN} label="运营商" value={d.carrier} onClick={() => setSub({ kind: 'about' })} />
+              <MainRow icon={Package} tone={TONE_PURPLE} label="存储空间" value={d.storage} onClick={() => setSub({ kind: 'about' })} />
+              <MainRow icon={Lock} tone={TONE_GRAY} label="系统版本" value="iOS Web 1.0.0" onClick={() => setSub({ kind: 'about' })} />
+            </GroupCard>
+          </div>
+
+          <p className="py-6 text-center text-[12px] text-zinc-500 dark:text-zinc-400">
+            内容由 AI 生成 · 仅供娱乐
+          </p>
+        </div>
+      </div>
+
+      {/* ---------------- 子页：TA 资料页（Apple ID 卡点进来） ---------------- */}
+      {sub?.kind === 'profile' && (
+        <PeekSettingsSubShell title="Apple 账户" onBack={() => setSub(null)}>
+          <div className="mt-2 flex flex-col items-center pb-4 pt-2">
+            {taAvatar ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={taAvatar} alt={charName} className="h-[96px] w-[96px] rounded-full object-cover shadow-[0_10px_28px_rgba(0,0,0,0.16)] ring-[3px] ring-background" />
+            ) : (
+              <DefaultAvatar size={96} />
+            )}
+            <p className="mt-3 text-[24px] font-bold leading-tight">{charName}</p>
+            <span className="mt-1.5 rounded-full bg-black/[0.05] px-3 py-1 text-[11.5px] font-medium text-muted-foreground dark:bg-white/[0.08]">
+              {contact.kind === 'npc' ? '配角' : contact.relation || contact.occupation || 'TA'}
+              {contact.region ? ` · ${contact.region}` : ''}
+            </span>
+          </div>
+          <div className="mt-2">
+            <GroupCard>
+              <PeekDetailRow label="机型" value={d.model} />
+              <PeekDetailRow label="运营商" value={d.carrier} />
+              <PeekDetailRow label="存储空间" value={d.storage} />
+              <PeekDetailRow label="电量" value={`${d.battery}%`} />
+              <PeekDetailRow label={`给${ownerName || '机主'}的备注`} value={pack.remark || '（还没设置）'} />
+            </GroupCard>
+          </div>
+          <p className="mt-3 px-1 text-[12px] leading-relaxed text-zinc-500 dark:text-zinc-400">
+            {charName} 的 Apple 账户 · 资料按 TA 的人设展示
+          </p>
+        </PeekSettingsSubShell>
       )}
 
-      <p className="mt-4 text-center text-[11px] leading-relaxed text-[#b0b5bb]">
-        内容由 AI 按 {charName} 的人设与你们的记忆生成 · 仅供娱乐
-      </p>
-    </PageShell>
+      {/* ---------------- 子页：关于本机 ---------------- */}
+      {sub?.kind === 'about' && (
+        <PeekSettingsSubShell title="关于本机" onBack={() => setSub(null)}>
+          <div className="mt-2">
+            <GroupCard>
+              <PeekDetailRow label="名称" value={d.model} />
+              <PeekDetailRow label="系统版本" value="iOS Web 1.0.0" />
+              <PeekDetailRow label="运营商" value={d.carrier} />
+              <PeekDetailRow label="存储空间" value={d.storage} />
+              <PeekDetailRow label="电量" value={`${d.battery}%`} />
+            </GroupCard>
+            <p className="mt-3 px-1 text-[12px] leading-relaxed text-zinc-500 dark:text-zinc-400">
+              这是 {charName} 的手机——里面的内容（备忘录 / 聊天 / 相册 / 心里话）由 AI 按 TA 的人设与你们的记忆生成，仅供娱乐。
+            </p>
+          </div>
+        </PeekSettingsSubShell>
+      )}
+
+      {/* ---------------- 子页：心里话（粉渐变卡风格做整页） ---------------- */}
+      {sub?.kind === 'secret' && (
+        <PeekSettingsSubShell title="TA 藏在这里的一句话" onBack={() => setSub(null)}>
+          {pack.secret ? (
+            <div className="relative mt-2 overflow-hidden rounded-[22px] border border-[#f2c1c1] bg-gradient-to-br from-[#fdf1f1] to-[#fbe4e4] p-5 shadow-sm dark:border-[#5c3535] dark:from-[#332323] dark:to-[#2b1c1c]">
+              <div className="flex items-center gap-2">
+                <Heart className="h-4 w-4 fill-[#e8617c] text-[#e8617c]" aria-hidden="true" />
+                <span className="text-[13px] font-semibold text-[#a2454f] dark:text-[#f0b8c0]">TA 藏在手机里没告诉机主的一段小心思</span>
+              </div>
+              <p className="mt-3 whitespace-pre-wrap text-[16px] leading-[1.8] text-[#7a3b44] dark:text-[#e8cbd0]">{pack.secret}</p>
+              <p className="mt-3 text-right text-[12px] text-[#c49aa0] dark:text-[#7a5a60]">—— {charName}</p>
+            </div>
+          ) : (
+            <div className="mt-10 rounded-[22px] bg-white/60 px-6 py-10 text-center ring-1 ring-white/70 backdrop-blur-2xl dark:bg-white/[0.06] dark:ring-white/[0.09]">
+              <Heart className="mx-auto h-8 w-8 text-[#e8617c]/40" aria-hidden="true" />
+              <p className="mt-3 text-[14px] text-muted-foreground">TA 这次没藏什么心里话</p>
+              <p className="mt-1 text-[12px] text-muted-foreground/70">回到设置列表，等下一次生成再来看看</p>
+            </div>
+          )}
+        </PeekSettingsSubShell>
+      )}
+
+      {/* ---------------- 子页：通用说明子页（顶栏 + SectionLabel + 说明文字 + 空态卡） ---------------- */}
+      {sub?.kind === 'plain' && (
+        <PeekSettingsSubShell title={sub.title} onBack={() => setSub(null)}>
+          <SectionLabel icon={Info} tone={TONE_GRAY}>
+            {charName} 的{sub.title}
+          </SectionLabel>
+          <GroupCard>
+            <div className="flex flex-col items-center gap-3 px-5 py-10 text-center">
+              <span className="flex h-16 w-16 items-center justify-center rounded-full bg-black/[0.05] text-muted-foreground dark:bg-white/[0.08]" aria-hidden="true">
+                <Info className="h-8 w-8" strokeWidth={1.6} />
+              </span>
+              <p className="text-[14.5px] font-medium text-foreground">{sub.title}</p>
+              <p className="max-w-[280px] text-[13px] leading-relaxed text-muted-foreground">{sub.desc}</p>
+              <p className="text-[11px] text-muted-foreground/60">TA 手机里的内容由 AI 生成 · 仅供娱乐</p>
+            </div>
+          </GroupCard>
+        </PeekSettingsSubShell>
+      )}
+    </div>
   );
 }

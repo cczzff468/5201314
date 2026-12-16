@@ -38,7 +38,9 @@ const BRIEF_SESSION = 'sms:assistant';
 // ---------------- 单例 ----------------
 
 let started = false;
-let timer: ReturnType<typeof setTimeout> | null = null;
+// v4.9.75 tsc 收口：值来自 window.setInterval（浏览器恒 number），旧类型 ReturnType<typeof setTimeout>
+// 被 @types/node 抢解析成 Timeout —— 对齐 window.setInterval 的真实返回
+let timer: number | null = null;
 let sending = false;
 
 function todayStr(): string {

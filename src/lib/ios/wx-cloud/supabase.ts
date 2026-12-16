@@ -30,7 +30,9 @@ export const BUCKET_PUBLIC = 'wx-cloud-public';
  *  最新（真机「AI 只发一条」「表情包停在旧包」在受限场景下的根修）。fire-and-forget：
  *  云端上传成败不依赖它；网关没跑/连不上静默（下次同步再推）。 */
 const GW_PUSH_URL = '/api/im-gateway?XTransformPort=3100';
-async function pushRunPackageToGateway(pkg: RunPackageResult): Promise<boolean> {
+// v4.9.75 tsc 收口：两个调用点都先判过 pkg.ok ——参数类型改成真分支（Extract），
+// 联合里的 {ok:false} 分支本来就没有 pkg/emoticonsFile，直推函数只收成功包
+async function pushRunPackageToGateway(pkg: Extract<RunPackageResult, { ok: true }>): Promise<boolean> {
   try {
     const emoticons = (pkg.emoticonsFile && Array.isArray(pkg.emoticonsFile.wechat)) ? pkg.emoticonsFile.wechat : [];
     const res = await fetch(GW_PUSH_URL, {
@@ -625,9 +627,12 @@ export async function pingSupabase(): Promise<{ ok: boolean; msg: string }> {
   try {
     // 默分支单轮收发：一次 getupdates 服务端挂 ~35s，留足 90s 窗口（旧版 100 秒热循环已退役）
     const r = await funcViaProxy(supa.ref, supa.secret, '', {}, 85_000);
-    let j: { ok?: boolean; handled?: number; lastError?: string; error?: string } | null = null;
+    let j: { ok?: boolean; handled?: number; lastError?: string; error?: string; wxMsgError?: string } | null = null;
     try {
-      j = JSON.parse(r.text) as typeof j;
+      // v4.9.75 tsc 收口：旧代码 `as typeof j` 在赋值前被控制流收窄成 null——
+      // 自指 cast 把 j 钉死成 null，后面 j?.ok 全成 never。cast 成声明的显式形状
+      // （wxMsgError 是 v4 新增回显字段，旧声明漏了它）。
+      j = JSON.parse(r.text) as { ok?: boolean; handled?: number; lastError?: string; error?: string; wxMsgError?: string } | null;
     } catch {
       /* 非 JSON */
     }
