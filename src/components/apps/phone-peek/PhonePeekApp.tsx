@@ -38,10 +38,15 @@ import { DefaultAvatar } from '@/components/apps/default-avatar';
 import { APPS, APP_MAP, DOCK_APPS, AppIconById } from '@/components/apps/registry';
 import {
   type RealChatLine,
-  PeekAlbumPage, PeekCallsPage, PeekCameraPage, PeekContactsPage, PeekEventsPage, PeekGenericAppPage,
+  PeekAlbumPage, PeekCallsPage, PeekCameraPage, PeekContactsPage, PeekGenericAppPage,
   PeekNotesPage, PeekSecretPage, PeekSmsPage, PeekSongsPage, PeekThemesPage, PeekWeatherPage,
   PeekWxPage, weatherIsPlaceholder, type PeekPageCtx,
 } from './pages';
+import {
+  PeekCalculatorPage, PeekCalendarPage, PeekClockPage, PeekRecorderPage, PeekRemindersPage,
+} from './owner-pages-a';
+import { PeekBrowserPage, PeekForumPage, PeekReadingPage } from './owner-pages-b';
+import { PeekCouplePage, PeekMeituanPage, PeekTaobaoPage } from './owner-pages-c';
 import {
   emptyPeekPack, mergePeekPack, normalizePeekPack, peekPackKey, peekWallKey,
   PEEK_SECTIONS, type PeekPack, type PeekSection,
@@ -350,6 +355,8 @@ export default function PhonePeekApp() {
   useEffect(() => {
     if (stage !== 'phone' || !contact || !pack?.device?.wallpaper) return;
     const desc = pack.device.wallpaper;
+    // v4.9.80：机主上传的壁纸优先（desc='机主上传'），AI 生成管线不得覆写它
+    if (wall && wall.desc === '机主上传' && wall.src) return;
     if (wall && wall.src && wall.desc === desc) return;
     const canGen = imgCfg.enabled && imgGenConfigReady(imgCfg);
     if (!canGen) {
@@ -394,6 +401,22 @@ export default function PhonePeekApp() {
     setSubPage(id);
   }, []);
 
+  /** v4.9.80 机主令「TA 的壁纸可以从手机上传」：机主选图上传 → 全局生效并缓存 IndexedDB */
+  const uploadWall = useCallback((src: string) => {
+    if (!contact) return;
+    const next = { desc: '机主上传', src };
+    setWall(next);
+    kvSet(peekWallKey(contact.id), next);
+  }, [contact]);
+
+  /** 换回 AI 生成的壁纸（清掉机主上传的那张；描述回接 AI 壁纸生成管线） */
+  const resetWall = useCallback(() => {
+    if (!contact) return;
+    const next = { desc: pack?.device?.wallpaper ?? '', src: null };
+    setWall(next);
+    kvSet(peekWallKey(contact.id), next);
+  }, [contact, pack?.device?.wallpaper]);
+
   const ctx: PeekPageCtx | null = useMemo(() => {
     if (!contact || !pack || !charName) return null;
     return {
@@ -407,8 +430,10 @@ export default function PhonePeekApp() {
       onBack: () => setSubPage(null),
       onOpenApp: openTaApp,
       wall,
+      onWallUpload: uploadWall,
+      onWallReset: resetWall,
     };
-  }, [busyApp, busySection, charName, contact, me.avatar, me.name, openTaApp, pack, refreshApp, refreshSection, wall]);
+  }, [busyApp, busySection, charName, contact, me.avatar, me.name, openTaApp, pack, refreshApp, refreshSection, resetWall, uploadWall, wall]);
 
   // ---------- 翻页手势与页点（滑动 + 页点/搜索胶囊互换，同机主主屏交互） ----------
 
@@ -568,7 +593,8 @@ export default function PhonePeekApp() {
   const d = pack.device;
   const weekday = `周${'日一二三四五六'[clock.getDay()]}`;
 
-  /** TA 手机里的某个 App 打开哪个内容页（v4.9.79：微信/信息/电话/照片/相机/备忘录/天气/主题 与机主 App 同款 UI） */
+  /** TA 手机里的某个 App 打开哪个内容页（v4.9.80：微信/信息/电话/照片/相机/备忘录/天气/主题
+   *  + 日历/提醒事项/时钟/语音备忘录/计算器/浏览器/阅读/X论坛/情侣空间/美团/淘宝 与机主 App 同款 UI） */
   const renderSub = (id: AppId) => {
     if (!ctx) return null;
     switch (id) {
@@ -576,7 +602,17 @@ export default function PhonePeekApp() {
       case 'photos': return <PeekAlbumPage ctx={ctx} />;
       case 'camera': return <PeekCameraPage ctx={ctx} />;
       case 'notes': return <PeekNotesPage ctx={ctx} />;
-      case 'calendar': return <PeekEventsPage ctx={ctx} />;
+      case 'calendar': return <PeekCalendarPage ctx={ctx} />;
+      case 'reminders': return <PeekRemindersPage ctx={ctx} />;
+      case 'clock': return <PeekClockPage ctx={ctx} />;
+      case 'recorder': return <PeekRecorderPage ctx={ctx} />;
+      case 'calculator': return <PeekCalculatorPage ctx={ctx} />;
+      case 'browser': return <PeekBrowserPage ctx={ctx} />;
+      case 'reading': return <PeekReadingPage ctx={ctx} />;
+      case 'forum': return <PeekForumPage ctx={ctx} />;
+      case 'couple': return <PeekCouplePage ctx={ctx} />;
+      case 'meituan': return <PeekMeituanPage ctx={ctx} />;
+      case 'taobao': return <PeekTaobaoPage ctx={ctx} />;
       case 'music': return <PeekSongsPage ctx={ctx} />;
       case 'phone': return <PeekCallsPage ctx={ctx} />;
       case 'chat': return <PeekSmsPage ctx={ctx} />;
@@ -808,7 +844,10 @@ export default function PhonePeekApp() {
       )}
       <div className="absolute inset-0 bg-gradient-to-b from-black/10 via-black/5 to-black/30" />
 
-      <div className="relative z-10 flex h-full flex-col pt-[54px]">
+      <div className={`relative z-10 flex h-full flex-col ${subPage ? '' : 'pt-[54px]'}`}>
+        {/* v4.9.80 机主令「顶部状态栏没有全屏显示」根修：内容页打开时容器不再叠 54px 顶垫，
+            页面自带 pt-[54px] 且页面底色从物理屏顶 y=0 铺满——天气蓝渐变/相机黑机身/品牌色
+            头部真正全屏，全局状态栏浮在页面底色上（同机主 App 的 data-bleed 口径） */}
         {/* 顶部悬浮胶囊行（全局状态栏正下方）：TA 的身份胶囊 + 退出胶囊（宽屏与机主主屏同款收敛列） */}
         {!subPage && (
           <div className="mx-auto w-full max-w-[520px] shrink-0 items-center justify-between px-4 pb-1 pt-1.5 flex">
@@ -837,7 +876,7 @@ export default function PhonePeekApp() {
         )}
 
         {subPage ? (
-          /* 打开的 App 内容页 */
+          /* 打开的 App 内容页（v4.9.80：铺满整屏、页面自管状态栏顶垫） */
           <div key={subPage} className="peek-page-in min-h-0 flex-1">{renderSub(subPage)}</div>
         ) : (
           <>
