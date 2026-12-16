@@ -51,7 +51,7 @@ import {
   ArrowDownLeft, ArrowUpRight, Bell, Bluetooth, CalendarDays, Camera, CameraOff, Check, ChevronLeft, ChevronRight,
   Clock, Delete, Droplets, Grid3X3, Heart, Image as ImageIcon, Images, Info, Landmark, Lock,
   MessageCircle, MoreHorizontal, Music2, Package, Phone, PhoneIncoming, PhoneMissed,
-  Plane, Plus, RefreshCw, ScanLine, Search, Share2, ShieldCheck, Signal, SlidersHorizontal, Smile,
+  Plane, Plus, RefreshCw, ScanLine, Search, SendHorizontal, Share2, ShieldCheck, Signal, SlidersHorizontal, Smile,
   Sparkles, Star, Sun, Thermometer, Timer, Trash2, User, UserPlus, UserRound, Users, Video,
   Voicemail, Volume2, Wifi, Wind, X, Zap,
 } from 'lucide-react';
@@ -86,6 +86,11 @@ import {
   PeekWxChatSettingsPage, PeekWxEmptyPage, PeekWxFavoritesPage, PeekWxLookPage,
   PeekWxSettingsPage, PeekWxWalletPage,
 } from './wx-extra';
+// v4.9.84 第八轮：实时互动层——打电话（PeekCallScreen）/ 给亲友发消息（PeekPeerChatPage）/
+// 通话内容展开（PeekCallLogCard）/ 真按钮行（PeekActionButtons）
+import {
+  PeekActionButtons, PeekCallLogCard, PeekCallScreen, PeekPeerChatPage, peekLiveChat, type PeekPeer,
+} from './live';
 
 // ---------------- 视觉令牌（灰白毛玻璃胶囊——仍给未点名改造的旧风格页用） ----------------
 
@@ -343,6 +348,13 @@ export function PeekWxPage({ ctx, realMsgs, realSource }: { ctx: PeekPageCtx; re
   const [toastMsg, showToast] = usePeekToast();
   const busy = ctx.busySection === 'wxChats' || ctx.busySection === 'moments';
 
+  /** v4.9.84 机主令「微信也可以给别人发消息」：发出去的新回合按会话叠加（不落盘、
+ *  本次进 App 有效；「我们」会话是真实聊天，保持只能看） */
+  const [liveLines, setLiveLines] = useState<Record<string, { me: boolean; text: string }[]>>({});
+  const [liveTyping, setLiveTyping] = useState<string | null>(null);
+  const [chatInput, setChatInput] = useState('');
+  const wxListRef = useRef<HTMLDivElement | null>(null);
+
   const sessions = useMemo<WxSession[]>(() => {
     const ownerSession: WxSession = {
       key: 'owner',
@@ -375,6 +387,51 @@ export function PeekWxPage({ ctx, realMsgs, realSource }: { ctx: PeekPageCtx; re
     else ctx.onBack();
   }, [ctx, momentsOpen, openChat, sub]);
 
+  /** v4.9.84：替 TA 给这位亲友发消息（对面按人设回复；可自报身份） */
+  const sendLiveChat = useCallback(
+    (raw: string) => {
+      const s = openChatRef.current;
+      if (!s || s.key === 'owner') return;
+      const text = raw.trim();
+      if (!text || liveTyping === s.key) return;
+      setChatInput('');
+      const base = [...s.lines, ...(liveLines[s.key] ?? [])];
+      const next = [...base, { me: true, text }];
+      setLiveLines((m) => ({ ...m, [s.key]: next.slice(s.lines.length) }));
+      setLiveTyping(s.key);
+      const peer: PeekPeer = {
+        name: s.name,
+        relation: s.sub,
+        lines: base.slice(-8).map((ln) => `${ln.me ? charName : s.name}：「${ln.text}」`),
+      };
+      void (async () => {
+        try {
+          const reply = await peekLiveChat(
+            { contact: ctx.contact, charName, ownerName: ctx.ownerName || '机主' },
+            peer,
+            next,
+            'wx',
+          );
+          setLiveLines((m) => ({ ...m, [s.key]: [...(m[s.key] ?? []), { me: false, text: reply || '……' }] }));
+        } catch (err) {
+          showToast(err instanceof Error ? err.message : '消息好像没发出去');
+        } finally {
+          setLiveTyping(null);
+        }
+      })();
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [charName, ctx.contact, ctx.ownerName, liveLines, liveTyping],
+  );
+  const openChatRef = useRef<WxSession | null>(null);
+  openChatRef.current = openChat;
+
+  // 新回合/输入中滚到底
+  useEffect(() => {
+    if (!openChat) return;
+    wxListRef.current?.scrollTo({ top: wxListRef.current.scrollHeight });
+  }, [openChat, liveLines, liveTyping]);
+
   const refreshSection: PeekSection = momentsOpen ? 'moments' : 'wxChats';
   const taAvatarEl = <WxAvatar src={taAvatar} alt={charName} size={38} />;
 
@@ -392,8 +449,12 @@ export function PeekWxPage({ ctx, realMsgs, realSource }: { ctx: PeekPageCtx; re
     );
   }
 
-  // ---------------- 聊天详情页（同款绿泡聊天页 + 右上 ⋯ 聊天设置入口） ----------------
+  // ---------------- 聊天详情页（同款绿泡聊天页 + 右上 ⋯ 聊天设置入口；
+  //     v4.9.84：TA 的亲友会话可真发消息，「我们」真实会话仍只能看） ----------------
   if (openChat) {
+    const isOwnerChat = openChat.key === 'owner';
+    const shownLines = [...openChat.lines, ...(liveLines[openChat.key] ?? [])];
+    const typingNow = liveTyping === openChat.key;
     return (
       <div className="relative flex h-full w-full flex-col bg-[#EDEDED] text-black dark:bg-[#111111] dark:text-white">
         <div className="flex min-h-11 shrink-0 items-center gap-1 border-b border-black/5 bg-[#EDEDED] px-2 pt-[54px] dark:border-white/10 dark:bg-[#111111]">
@@ -416,12 +477,12 @@ export function PeekWxPage({ ctx, realMsgs, realSource }: { ctx: PeekPageCtx; re
             <MoreHorizontal className="h-[22px] w-[22px]" strokeWidth={2.2} />
           </button>
         </div>
-        <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto px-3 py-3">
+        <div ref={wxListRef} className="no-scrollbar min-h-0 flex-1 overflow-y-auto px-3 py-3">
           <div className="flex flex-col gap-3.5">
-            {openChat.lines.length === 0 ? (
+            {shownLines.length === 0 ? (
               <p className="py-10 text-center text-[13px] text-black/35 dark:text-white/35">还没有聊天记录</p>
             ) : (
-              openChat.lines.map((ln, i) => (
+              shownLines.map((ln, i) => (
                 <WxChatBubble
                   key={i}
                   me={ln.me}
@@ -430,18 +491,61 @@ export function PeekWxPage({ ctx, realMsgs, realSource }: { ctx: PeekPageCtx; re
                 />
               ))
             )}
-            {openChat.key === 'owner' && (
+            {typingNow && (
+              <div className="flex items-end gap-2">
+                <WxAvatar src={openChat.avatar} alt={openChat.name} size={38} />
+                <span className="flex items-center gap-1.5 rounded-[10px] bg-white px-3.5 py-2.5 ring-1 ring-black/[0.04] dark:bg-[#2C2C2E] dark:ring-white/[0.08]">
+                  {[0, 1, 2].map((k) => (
+                    <span
+                      key={k}
+                      aria-hidden="true"
+                      className="h-1.5 w-1.5 animate-bounce rounded-full bg-black/40 dark:bg-white/50"
+                      style={{ animationDelay: `${k * 0.15}s` }}
+                    />
+                  ))}
+                </span>
+              </div>
+            )}
+            {isOwnerChat && (
               <p className="pt-1 text-center text-[10px] leading-relaxed text-black/30 dark:text-white/30">
                 ↑ 保存在这部手机里的真实聊天记录（来自机主的{realSource}）
               </p>
             )}
           </div>
         </div>
-        <div className="shrink-0 border-t border-black/10 bg-[#F7F7F7] px-3 py-2 dark:border-white/10 dark:bg-[#1A1A1A]">
-          <div className="flex h-9 items-center rounded-[4px] bg-white px-3 text-[13px] text-black/30 dark:bg-[#2C2C2E] dark:text-white/30">
-            只能看 TA 的聊天，发不了消息
+        {isOwnerChat ? (
+          <div className="shrink-0 border-t border-black/10 bg-[#F7F7F7] px-3 py-2 dark:border-white/10 dark:bg-[#1A1A1A]">
+            <div className="flex h-9 items-center rounded-[4px] bg-white px-3 text-[13px] text-black/30 dark:bg-[#2C2C2E] dark:text-white/30">
+              这是你们的真实聊天 · 想说话就用你自己的微信
+            </div>
           </div>
-        </div>
+        ) : (
+          <div className="shrink-0 border-t border-black/10 bg-[#F7F7F7] px-3 py-2 dark:border-white/10 dark:bg-[#1A1A1A]">
+            <div className="flex h-9 items-center gap-2 rounded-[4px] bg-white px-3 ring-1 ring-black/[0.05] dark:bg-[#2C2C2E] dark:ring-white/[0.08]">
+              <input
+                value={chatInput}
+                onChange={(e) => setChatInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') sendLiveChat(chatInput);
+                }}
+                placeholder="替 TA 回一句，或说说你是谁…"
+                aria-label="消息输入"
+                data-testid="peek-wx-chat-input"
+                className="w-full bg-transparent text-[14px] outline-none placeholder:text-black/30 dark:placeholder:text-white/30"
+              />
+              <button
+                type="button"
+                aria-label="发送"
+                disabled={!chatInput.trim() || typingNow}
+                onClick={() => sendLiveChat(chatInput)}
+                data-testid="peek-wx-chat-send"
+                className="flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full bg-[#07C160] text-white transition active:scale-90 disabled:opacity-40"
+              >
+                <SendHorizontal className="h-[15px] w-[15px]" />
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     );
   }
@@ -884,10 +988,30 @@ export function PeekSmsPage({ ctx }: { ctx: PeekPageCtx }) {
 
   // ---------------- 联系人详情独立页 ----------------
   if (contactDetail) {
-    return <PeekContactDetailPage ctx={ctx} data={contactDetail} onBack={() => setContactDetail(null)} />;
+    return <PeekContactDetailPage ctx={ctx} data={contactDetail} onBack={() => setContactDetail(null)} msgScene="sms" />;
   }
 
   if (openThread) {
+    // v4.9.84 机主令「信息 APP 也可以给别人发消息」：真人发件人（非服务号）的短信可以回——
+    // 替 TA 回、或自报身份，对面按人设回短信；服务号（银行/快递/验证码）保持只能看
+    const isPerson = !PEEK_SERVICE_RE.test(openThread.from);
+    if (isPerson) {
+      const wx = pack.wxChats.find((c) => c.peer === openThread.from);
+      return (
+        <PeekPeerChatPage
+          ctx={ctx}
+          peer={{
+            name: openThread.from,
+            relation: wx ? `TA 的${wx.relation}` : 'TA 的联系人',
+            lines: (wx?.lines ?? []).slice(-6).map((ln) => `${ln.me ? `${ctx.charName}：「${ln.text}」` : `${openThread.from}：「${ln.text}」`}`),
+          }}
+          initialLines={[{ me: false, text: openThread.text }]}
+          initialTime={openThread.when || undefined}
+          scene="sms"
+          onBack={() => setOpenThread(null)}
+        />
+      );
+    }
     return (
       <IOSScreen>
         <IOSNavBar
@@ -902,7 +1026,7 @@ export function PeekSmsPage({ ctx }: { ctx: PeekPageCtx }) {
               {openThread.text}
             </div>
           </div>
-          <p className="mt-6 text-center text-[11px] text-muted-foreground">TA 的收件箱只能看，回不了</p>
+          <p className="mt-6 text-center text-[11px] text-muted-foreground">服务号短信只能看，回不了</p>
         </div>
       </IOSScreen>
     );
@@ -1090,6 +1214,12 @@ export function PeekCallsPage({ ctx }: { ctx: PeekPageCtx }) {
   const [dial, setDial] = useState('');
   /** v4.9.81 机主令「哪里都能点开」：最近通话行点击 → 该联系人通话独立页 */
   const [openCallName, setOpenCallName] = useState<string | null>(null);
+  /** v4.9.84：通讯录/个人收藏行点击 → 与机主同款的联系人详情页 */
+  const [contactDetail, setContactDetail] = useState<PeekContactDetailData | null>(null);
+  /** v4.9.84：真拨出去（替 TA 打给对面） */
+  const [callPeer, setCallPeer] = useState<PeekPeer | null>(null);
+  /** 通话详情页里正在展开内容的那一通（同一名下可能多条通话） */
+  const [activeCallIdx, setActiveCallIdx] = useState(0);
   const [toastMsg, showToast] = usePeekToast();
   const busy = ctx.busySection === 'calls';
 
@@ -1100,6 +1230,21 @@ export function PeekCallsPage({ ctx }: { ctx: PeekPageCtx }) {
       .filter((c) => (q ? c.name.includes(q) : true));
   }, [pack.calls, query, seg]);
 
+  // ---------------- v4.9.84：联系人详情（与联系人 App 共用同款页） ----------------
+  if (contactDetail) {
+    return <PeekContactDetailPage ctx={ctx} data={contactDetail} onBack={() => setContactDetail(null)} />;
+  }
+
+  /** 某位亲友的详情数据（通讯录/收藏行点击用） */
+  const openPeerDetail = (name: string, relation: string) => {
+    setContactDetail({
+      name,
+      relation,
+      calls: pack.calls.filter((c) => c.name === name),
+      lines: (pack.wxChats.find((c) => c.peer === name)?.lines ?? []).slice(0, 4),
+    });
+  };
+
   const dirIcon = (kind: 'miss' | 'in' | 'out') => {
     if (kind === 'out') return <ArrowUpRight className="h-[13px] w-[13px] text-muted-foreground" strokeWidth={2.4} />;
     const color = kind === 'miss' ? 'text-[#FF3B30] dark:text-[#FF453A]' : 'text-[#34C759]';
@@ -1107,13 +1252,30 @@ export function PeekCallsPage({ ctx }: { ctx: PeekPageCtx }) {
   };
   const dirLabel = (kind: 'miss' | 'in' | 'out') => (kind === 'miss' ? '未接来电' : kind === 'in' ? '呼入' : '呼出');
 
-  // ---------------- 通话详情独立页（同一名下多条通话列表 + 头部头像关系行） ----------------
+  // ---------------- 通话详情独立页（同一名下多条通话列表 + 头部头像关系行 +
+  //     v4.9.84 通话内容（AI 按人设还原这通电话聊了什么）+ 真拨号入口） ----------------
   if (openCallName) {
     const isOwner = openCallName === (ownerName || '机主');
     const rel = pack.wxChats.find((c) => c.peer === openCallName)?.relation;
     const list = pack.calls.filter((c) => c.name === openCallName);
+    const activeCall = list[Math.min(activeCallIdx, Math.max(0, list.length - 1))] ?? list[0];
+    const peerLines = (pack.wxChats.find((c) => c.peer === openCallName)?.lines ?? []).slice(-6)
+      .map((ln) => `${ln.me ? `${ctx.charName}：「${ln.text}」` : `${openCallName}：「${ln.text}」`}`);
+    const detailPeer: PeekPeer = {
+      name: openCallName,
+      relation: rel ? `TA 的${rel}` : '通话记录里的联系人',
+      lines: peerLines,
+    };
     return (
       <div className="peek-page-in relative flex h-full w-full flex-col overflow-hidden bg-background text-foreground">
+        {callPeer && (
+          <PeekCallScreen
+            ctx={ctx}
+            peer={callPeer}
+            onEnd={() => showToast('通话记录不会留在 TA 的手机里，放心')}
+            onClose={() => setCallPeer(null)}
+          />
+        )}
         <IOSNavBar
           large={false}
           title={openCallName}
@@ -1133,29 +1295,56 @@ export function PeekCallsPage({ ctx }: { ctx: PeekPageCtx }) {
               {rel ? `TA 的${rel}` : isOwner ? 'TA 的置顶联系人 · 最重要的人' : '通话记录里的联系人'}
             </span>
           </div>
-          {/* 该名下通话列表 */}
+          {/* 该名下通话列表（点哪条展开哪条的通话内容） */}
           <div className="px-4 pt-4">
             <ul className="overflow-hidden rounded-[14px] bg-card">
               {list.map((c, i) => (
-                <li key={i} className={`flex items-center gap-3 px-3.5 py-2.5 ${i > 0 ? 'border-t border-border/50' : ''}`}>
-                  {dirIcon(c.kind)}
-                  <span className="min-w-0 flex-1">
-                    <span className={`block text-[15px] ${c.kind === 'miss' ? 'text-[#FF3B30] dark:text-[#FF453A]' : 'text-foreground'}`}>{dirLabel(c.kind)}</span>
-                    <span className="mt-0.5 block text-[12.5px] text-muted-foreground">TA 的手机 · {c.when}</span>
-                  </span>
+                <li key={i}>
+                  <button
+                    type="button"
+                    aria-label={`展开${c.when}的通话内容`}
+                    onClick={() => setActiveCallIdx(i)}
+                    className={`flex w-full items-center gap-3 px-3.5 py-2.5 text-left transition active:bg-muted/60 ${
+                      i === activeCallIdx ? 'bg-muted/50' : ''
+                    } ${i > 0 ? 'border-t border-border/50' : ''}`}
+                  >
+                    {dirIcon(c.kind)}
+                    <span className="min-w-0 flex-1">
+                      <span className={`block text-[15px] ${c.kind === 'miss' ? 'text-[#FF3B30] dark:text-[#FF453A]' : 'text-foreground'}`}>{dirLabel(c.kind)}</span>
+                      <span className="mt-0.5 block text-[12.5px] text-muted-foreground">TA 的手机 · {c.when}</span>
+                    </span>
+                  </button>
                 </li>
               ))}
             </ul>
+          </div>
+          {/* v4.9.84 通话内容：AI 按人设还原这通电话聊了什么（点上方某条切换） */}
+          {activeCall && (
+            <div className="px-4 pt-3" data-testid="peek-call-transcript-wrap">
+              <PeekCallLogCard
+                key={`${openCallName}-${activeCall.when}`}
+                ctx={ctx}
+                peer={detailPeer}
+                call={{ kind: activeCall.kind, when: activeCall.when }}
+                onCall={isOwner ? undefined : () => setCallPeer(detailPeer)}
+              />
+            </div>
+          )}
+          {/* 真拨号（机主行不给打——打给自己怪怪的） */}
+          <div className="px-4">
             <button
               type="button"
-              onClick={() => showToast('这是 TA 的手机，可拨不出去')}
+              onClick={() => (isOwner ? showToast('这是机主自己的号码呀') : setCallPeer(detailPeer))}
+              data-testid="peek-call-detail-dial"
               className="mx-auto mt-5 flex h-[52px] w-[220px] items-center justify-center gap-2 rounded-full bg-[#34C759] text-[16px] font-semibold text-white shadow-lg transition active:scale-95"
             >
               <Phone className="h-5 w-5 fill-white" aria-hidden="true" />
               打给 {openCallName}
             </button>
             <p className="mt-3 text-center text-[11px] leading-relaxed text-muted-foreground/70">
-              {openCallName} 与 TA 的通话由 AI 按人设生成 · 仅供娱乐
+              {isOwner
+                ? '想 TA 了就用你自己的手机打给 TA 吧'
+                : `从 TA 的手机拨出，${openCallName}会以为是 TA 打来的 · 有人会察觉，有人不会`}
             </p>
           </div>
         </div>
@@ -1170,7 +1359,7 @@ export function PeekCallsPage({ ctx }: { ctx: PeekPageCtx }) {
         type="button"
         aria-label={`查看与${name}的通话`}
         data-testid={`peek-call-row-${name}`}
-        onClick={() => setOpenCallName(name)}
+        onClick={() => { setActiveCallIdx(0); setOpenCallName(name); }}
         className="flex w-full items-center gap-1.5 pl-3.5 pr-2 text-left transition-colors active:bg-muted/60"
       >
         <span className="flex min-w-0 flex-1 items-center gap-3 py-2.5 text-left">
@@ -1196,6 +1385,14 @@ export function PeekCallsPage({ ctx }: { ctx: PeekPageCtx }) {
   return (
     <IOSScreen>
       <div className="relative flex h-full w-full flex-col overflow-hidden">
+        {callPeer && (
+          <PeekCallScreen
+            ctx={ctx}
+            peer={callPeer}
+            onEnd={() => showToast('通话记录不会留在 TA 的手机里，放心')}
+            onClose={() => setCallPeer(null)}
+          />
+        )}
         <IOSNavBar
           large={false}
           title={PHONE_TAB_META.find((t) => t.key === tab)?.label ?? '最近通话'}
@@ -1273,16 +1470,27 @@ export function PeekCallsPage({ ctx }: { ctx: PeekPageCtx }) {
 
         {tab === 'favorites' && (
           <div className="flex-1 overflow-y-auto px-4 pb-2">
-            <div className="flex flex-col items-center justify-center gap-2 px-10 pt-24 text-center">
+            <div className="flex flex-col items-center justify-center gap-2 px-10 pt-8 text-center">
               <Star className="h-10 w-10 fill-[#F5B800] text-[#F5B800]" aria-hidden="true" />
               <p className="text-[15px] font-semibold text-foreground">TA 的个人收藏</p>
-              <p className="text-[12px] leading-relaxed text-muted-foreground">
-                {ownerName || '机主'}排在 TA 收藏夹的第一位，其次是 TA 最常联系的人
-              </p>
             </div>
             <ul className="mt-4 overflow-hidden rounded-[14px] bg-card">
               <li>
-                <div className="flex items-center gap-1.5 pl-3.5 pr-2">
+                <button
+                  type="button"
+                  aria-label={`查看${ownerName || '机主'}的资料`}
+                  onClick={() =>
+                    setContactDetail({
+                      name: ownerName || '机主',
+                      relation: 'TA 的置顶联系人 · 最重要的人',
+                      remark: pack.remark || '（还没设置）',
+                      calls: pack.calls.filter((c) => c.name === (ownerName || '机主')),
+                      lines: [],
+                      avatar: ownerAvatar,
+                    })
+                  }
+                  className="flex w-full items-center gap-1.5 pl-3.5 pr-2 text-left transition-colors active:bg-muted/60"
+                >
                   <span className="flex min-w-0 flex-1 items-center gap-3 py-2.5 text-left">
                     {ownerAvatar ? (
                       // eslint-disable-next-line @next/next/no-img-element
@@ -1299,11 +1507,16 @@ export function PeekCallsPage({ ctx }: { ctx: PeekPageCtx }) {
                     </span>
                     <PhoneIncoming className="h-4 w-4 shrink-0 text-[#34C759]" strokeWidth={2.2} aria-hidden="true" />
                   </span>
-                </div>
+                </button>
               </li>
               {pack.wxChats.slice(0, 2).map((c, i) => (
                 <li key={i} className="border-t border-border/50">
-                  <div className="flex items-center gap-1.5 pl-3.5 pr-2">
+                  <button
+                    type="button"
+                    aria-label={`查看${c.peer}的资料`}
+                    onClick={() => openPeerDetail(c.peer, c.relation)}
+                    className="flex w-full items-center gap-1.5 pl-3.5 pr-2 text-left transition-colors active:bg-muted/60"
+                  >
                     <span className="flex min-w-0 flex-1 items-center gap-3 py-2.5 text-left">
                       <DefaultAvatar size={44} className="shrink-0" />
                       <span className="min-w-0 flex-1">
@@ -1314,10 +1527,11 @@ export function PeekCallsPage({ ctx }: { ctx: PeekPageCtx }) {
                         </span>
                       </span>
                     </span>
-                  </div>
+                  </button>
                 </li>
               ))}
             </ul>
+            <p className="mt-3 text-center text-[11px] text-muted-foreground/70">点行可看资料 · 也能替 TA 打过去</p>
           </div>
         )}
 
@@ -1325,7 +1539,21 @@ export function PeekCallsPage({ ctx }: { ctx: PeekPageCtx }) {
           <div className="flex-1 overflow-y-auto px-4 pb-2">
             <ul className="mt-1 overflow-hidden rounded-[14px] bg-card">
               <li>
-                <div className="flex items-center gap-3 px-3.5 py-2.5">
+                <button
+                  type="button"
+                  aria-label={`查看${ownerName || '机主'}的资料`}
+                  onClick={() =>
+                    setContactDetail({
+                      name: ownerName || '机主',
+                      relation: 'TA 的置顶联系人 · 最重要的人',
+                      remark: pack.remark || '（还没设置）',
+                      calls: pack.calls.filter((c) => c.name === (ownerName || '机主')),
+                      lines: [],
+                      avatar: ownerAvatar,
+                    })
+                  }
+                  className="flex w-full items-center gap-3 px-3.5 py-2.5 text-left transition-colors active:bg-muted/60"
+                >
                   {ownerAvatar ? (
                     // eslint-disable-next-line @next/next/no-img-element
                     <img src={ownerAvatar} alt="" className="h-11 w-11 shrink-0 rounded-full object-cover ring-2 ring-[#f2b6c1]" />
@@ -1339,21 +1567,29 @@ export function PeekCallsPage({ ctx }: { ctx: PeekPageCtx }) {
                     </span>
                   </span>
                   <Heart className="h-4 w-4 shrink-0 fill-[#e8617c] text-[#e8617c]" aria-hidden="true" />
-                </div>
+                </button>
               </li>
               {pack.wxChats.map((c, i) => (
                 <li key={i} className="border-t border-border/50">
-                  <div className="flex items-center gap-3 px-3.5 py-2.5">
+                  <button
+                    type="button"
+                    aria-label={`查看${c.peer}的资料`}
+                    onClick={() => openPeerDetail(c.peer, c.relation)}
+                    className="flex w-full items-center gap-3 px-3.5 py-2.5 text-left transition-colors active:bg-muted/60"
+                  >
                     <DefaultAvatar size={44} className="shrink-0" />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-[16px] font-semibold leading-snug text-foreground">{c.peer}</span>
                       <span className="mt-0.5 block truncate text-[12.5px] text-muted-foreground">{c.relation}</span>
                     </span>
-                  </div>
+                    <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground/50" aria-hidden="true" />
+                  </button>
                 </li>
               ))}
             </ul>
-            <p className="mt-3 text-center text-[11px] text-muted-foreground/70">TA 通讯录里的亲友由 AI 按人设生成</p>
+            <p className="mt-3 text-center text-[11px] text-muted-foreground/70">
+              TA 通讯录里的亲友由 AI 按人设生成 · 点行可看资料、打电话、发消息
+            </p>
           </div>
         )}
 
@@ -1385,7 +1621,7 @@ export function PeekCallsPage({ ctx }: { ctx: PeekPageCtx }) {
               <button
                 type="button"
                 aria-label="拨打电话"
-                onClick={() => showToast('这是 TA 的手机，可不能真拨出去')}
+                onClick={() => showToast('还是去「通讯录」找 TA 的人打吧')}
                 className="mx-auto flex h-[68px] w-[68px] items-center justify-center rounded-full bg-[#34C759] text-white shadow-lg transition active:scale-95"
               >
                 <Phone className="h-[26px] w-[26px] fill-white" aria-hidden="true" />
@@ -2705,7 +2941,7 @@ function classifyPeekContact(text: string): PeekContactGroup {
 }
 
 /** 服务号判定（pack.sms 的 from 含快递/银行/运营商等标记） */
-const PEEK_SERVICE_RE = /快递|物流|邮政|银行|信用|储蓄|移动|联通|电信|运营|10086|10010|10001|服务号/;
+const PEEK_SERVICE_RE = /快递|物流|邮政|银行|信用|储蓄|移动|联通|电信|运营|10086|10010|10001|服务号|美团|饿了么|外卖|电影|购票|验证码|12306|车站|机场|联通营业厅/;
 
 /** 服务号行首方瓦片（参照机主通讯录标签瓦片 WxTileIcon） */
 function peekServiceTile(name: string): { bg: string; icon: ReactNode } {
@@ -2765,13 +3001,25 @@ function PeekDetailRow({ label, value, block = false }: { label: string; value: 
 }
 
 /** 联系人详情独立页（机主 FriendDetailPage/DetailView 风格：大头像卡 + 信息行组 +
- *  与TA的最近通话 + 聊天节选；联系人 App 与信息 App 共用） */
+ *  与TA的最近通话 + 聊天节选；联系人 App / 信息 App / 电话 App 共用；
+ *  v4.9.84：打电话/发信息按钮变真——可替 TA 拨号（对面按人设接电话，有人会察觉）/
+ *  在 TA 的微信·短信里给对方发消息） */
 function PeekContactDetailPage({
-  ctx, data, onBack,
-}: { ctx: PeekPageCtx; data: PeekContactDetailData; onBack: () => void }) {
-  const { charName, contact } = ctx;
+  ctx, data, onBack, msgScene = 'wx',
+}: { ctx: PeekPageCtx; data: PeekContactDetailData; onBack: () => void; msgScene?: 'wx' | 'sms' }) {
+  const { charName, contact, ownerName } = ctx;
   const taAvatar = useTaAvatar(contact);
   const [toastMsg, showToast] = usePeekToast();
+  /** v4.9.84：真打电话 / 真发消息的整页覆盖层 */
+  const [callOpen, setCallOpen] = useState(false);
+  const [chatOpen, setChatOpen] = useState(false);
+  const isOwnerRow = data.name === (ownerName || '机主');
+  /** 给 live API 的对方上下文：TA 与对方最近的聊天行 */
+  const peerCtxLines = useMemo(
+    () => data.lines.map((ln) => `${ln.me ? `${charName}：「${ln.text}」` : `${data.name}：「${ln.text}」`}`),
+    [charName, data.lines, data.name],
+  );
+  const peer: PeekPeer = { name: data.name, relation: data.relation, lines: peerCtxLines };
   const callKindIcon = (kind: PeekCall['kind']) =>
     kind === 'out' ? (
       <ArrowUpRight className="h-[13px] w-[13px] text-muted-foreground" strokeWidth={2.4} />
@@ -2779,8 +3027,29 @@ function PeekContactDetailPage({
       <ArrowDownLeft className={`h-[13px] w-[13px] ${kind === 'miss' ? 'text-[#FF3B30] dark:text-[#FF453A]' : 'text-[#34C759]'}`} strokeWidth={2.4} />
     );
 
+  // ---------------- v4.9.84 覆盖层：打电话 / 发消息（整页） ----------------
+  if (chatOpen) {
+    return (
+      <PeekPeerChatPage
+        ctx={ctx}
+        peer={peer}
+        initialLines={data.lines}
+        scene={msgScene}
+        onBack={() => setChatOpen(false)}
+      />
+    );
+  }
+
   return (
     <div className="peek-page-in relative flex h-full w-full flex-col overflow-hidden bg-background text-foreground">
+      {callOpen && (
+        <PeekCallScreen
+          ctx={ctx}
+          peer={peer}
+          onEnd={() => showToast('这通电话不会留在 TA 的通话记录里，放心')}
+          onClose={() => setCallOpen(false)}
+        />
+      )}
       <IOSNavBar
         inline
         title={data.name}
@@ -2863,25 +3132,18 @@ function PeekContactDetailPage({
           </>
         )}
 
-        {/* 操作行（打电话/发信息——TA 的手机只能看） */}
-        <div className="flex items-center justify-center gap-3 px-4 pt-5">
-          <GlassButton
-            type="button"
-            aria-label="打电话"
-            onClick={() => showToast('这是 TA 的手机，可拨不出去')}
-            className="flex h-[44px] w-[44px] items-center justify-center rounded-full"
-          >
-            <Phone className="h-[20px] w-[20px] text-[#34C759]" strokeWidth={2} aria-hidden="true" />
-          </GlassButton>
-          <GlassButton
-            type="button"
-            aria-label="发信息"
-            onClick={() => showToast('TA 的收件箱只能看，回不了')}
-            className="flex h-[44px] w-[44px] items-center justify-center rounded-full"
-          >
-            <MessageCircle className="h-[20px] w-[20px] text-[#007AFF]" strokeWidth={2} aria-hidden="true" />
-          </GlassButton>
-        </div>
+        {/* 操作行（v4.9.84：真打电话 / 真发消息；机主行与服务号只能看） */}
+        <PeekActionButtons
+          onCall={isOwnerRow || data.isService ? null : () => setCallOpen(true)}
+          onMessage={isOwnerRow || data.isService ? null : () => setChatOpen(true)}
+          hint={
+            isOwnerRow
+              ? '这是机主的号码——想聊就用你自己的手机聊'
+              : data.isService
+                ? '服务号接不了电话也回不了消息'
+                : '从 TA 的手机拨出，对面会以为是 TA 打来的 · 发消息同理'
+          }
+        />
         <p className="pt-2 text-center text-[11px] leading-relaxed text-muted-foreground/70">
           {charName} 的联系人详情 · 内容由 AI 按人设生成
         </p>

@@ -23,8 +23,13 @@
  * 页组约定（同 owner-pages-a/c）：页面根 flex h-full w-full flex-col overflow-hidden、底色
  * #F8F8F8 / dark:bg-black 从物理屏顶 y=0 铺满、首个头部行 pt-[54px]（全局状态栏浮在页面底色上，
  * 不渲染自己的状态栏）；songs / playlists 为空且内容包已生成（createdAt>0）时各自懒生成一次
- * （attempted ref 防重，生成中显示骨架）；假歌不播真音频——首次点播放只提示「只能看TA的播放器，
- * 放不了歌」。v4.9.83 机主令「如果我和他在一起听，那查手机音乐APP也同样在一起听」：与 TA 的
+ * （attempted ref 防重，生成中显示骨架）。
+ * v4.9.84 机主令「音乐APP的歌可以听，可以搜索」：真播放升级——点 pack.songs 里的歌先在网易云
+ * 搜同名曲（按歌名|歌手缓存匹配结果），songUrl 拿直链后经 /api/music/stream 同源代理用本地
+ * audio 播放（独立于机主手机的全局 useMusic 播放状态，互不影响）；真封面进黑胶盘标、真进度可
+ * 点击跳转、播完自动下一首；搜不到/放失败回落原假进度模式（黑胶仍能转）。搜索tab新增「全网曲库」：
+ * 输入任意歌名点搜索，网易云结果点开直接真播。
+ * v4.9.83 机主令「如果我和他在一起听，那查手机音乐APP也同样在一起听」：与 TA 的
  * 一起听会话活跃时订阅全局 useMusic store——首页横幅 + 一起听播放页实时镜像真实歌曲与播放态。
  * TA 的音乐内容由 AI 按 TA 人设与你们的记忆生成。
  */
@@ -38,8 +43,10 @@ import {
 import { DefaultAvatar } from '@/components/apps/default-avatar';
 import { VipSongBadge } from '@/components/apps/music-vip-badge';
 import { avatarFor, type ContactRecord } from '@/lib/contacts';
-import { useMusic } from '@/lib/ios/music-store';
-import { songArtistText } from '@/lib/ios/music-api';
+import { useMusic, mediaProxyUrl } from '@/lib/ios/music-store';
+import {
+  search as ncmSearch, songArtistText, songCover, songDurationMs, songUrl, type NcmSong,
+} from '@/lib/ios/music-api';
 import type { PeekPlaylist, PeekSong } from '@/lib/phone-peek';
 import type { PeekPageCtx } from './pages';
 
@@ -93,6 +100,117 @@ function fmtClock(sec: number): string {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
+/** ms → m:ss（搜索结果的时长展示） */
+function fmtMs(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) return '';
+  return fmtClock(Math.round(ms / 1000));
+}
+
+/**
+ * 本地真音频引擎（v4.9.84 机主令「音乐 APP 的歌可以听」）：独立于机主手机的全局
+ * useMusic（那是机主自己的播放状态，不能被 TA 的手机改掉）；songUrl 拿直链后经
+ * /api/music/stream 同源代理播放；搜不到/放失败由调用方回落假进度模式。
+ */
+function usePeekAudio() {
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [playing, setPlaying] = useState(false);
+  const [pos, setPos] = useState(0);
+  const [dur, setDur] = useState(0);
+  const endedRef = useRef<(() => void) | null>(null);
+  const failRef = useRef<(() => void) | null>(null);
+
+  const ensure = useCallback(() => {
+    if (audioRef.current) return audioRef.current;
+    const a = new Audio();
+    a.preload = 'auto';
+    a.addEventListener('timeupdate', () => setPos(a.currentTime));
+    a.addEventListener('durationchange', () => setDur(Number.isFinite(a.duration) ? a.duration : 0));
+    a.addEventListener('playing', () => {
+      setPlaying(true);
+      setLoading(false);
+    });
+    a.addEventListener('pause', () => setPlaying(false));
+    a.addEventListener('ended', () => {
+      setPlaying(false);
+      endedRef.current?.();
+    });
+    a.addEventListener('error', () => {
+      setPlaying(false);
+      setLoading(false);
+      failRef.current?.();
+    });
+    audioRef.current = a;
+    return a;
+  }, []);
+
+  /** 按网易云歌曲 id 起播（失败 reject，调用方回落假模式） */
+  const playId = useCallback(
+    async (id: number) => {
+      const a = ensure();
+      setLoading(true);
+      try {
+        const u = await songUrl(id, 'standard');
+        if (!u.url) throw new Error('no url');
+        a.src = mediaProxyUrl(u.url);
+        a.currentTime = 0;
+        setPos(0);
+        setDur(0);
+        await a.play();
+      } catch {
+        setLoading(false);
+        failRef.current?.();
+        throw new Error('play failed');
+      }
+    },
+    [ensure],
+  );
+
+  const toggle = useCallback(() => {
+    const a = audioRef.current;
+    if (!a) return;
+    if (a.paused) void a.play();
+    else a.pause();
+  }, []);
+
+  const seek = useCallback((pct: number) => {
+    const a = audioRef.current;
+    if (!a || !Number.isFinite(a.duration) || a.duration <= 0) return;
+    a.currentTime = Math.min(a.duration - 0.2, Math.max(0, a.duration * pct));
+    setPos(a.currentTime);
+  }, []);
+
+  const reset = useCallback(() => {
+    const a = audioRef.current;
+    if (a) {
+      a.pause();
+      a.removeAttribute('src');
+    }
+    setPlaying(false);
+    setPos(0);
+    setDur(0);
+    setLoading(false);
+  }, []);
+
+  return {
+    loading,
+    playing,
+    pos,
+    dur,
+    playId,
+    toggle,
+    seek,
+    reset,
+    setLoading,
+    setEnded: (fn: (() => void) | null) => {
+      endedRef.current = fn;
+    },
+    setFail: (fn: (() => void) | null) => {
+      failRef.current = fn;
+    },
+  };
+}
+
 /** 假进度（无真音频：进度 ~40%、时长按歌名 hash 稳定生成 3:15~4:44） */
 function fakeProgress(seed: string): { pct: number; dur: number } {
   const h = hashOf(seed, 3);
@@ -143,11 +261,18 @@ const TABS: { key: PeekTab; label: string }[] = [
   { key: 'mine', label: '我的' },
 ];
 
-/** 当前播放页数据：{ song, artist, index }（index 为 pack.songs 内下标，切歌用） */
+/** 当前播放页数据（v4.9.84：真播放升级——ncmId/cover 有值 = 网易云直链正在放；
+ *  index 为 pack.songs 内下标，-1 = 来自全网搜索结果不参与切歌） */
 interface NowSong {
   song: string;
   artist: string;
   index: number;
+  /** 网易云歌曲 id（点搜到的歌直接播） */
+  ncmId?: number;
+  /** 网易云封面（http 直链，渲染时走 stream 代理） */
+  cover?: string;
+  /** 时长 ms（搜索结果才有） */
+  durMs?: number;
 }
 
 /** 圆头像（TA 头像 / 兜底剪影） */
@@ -614,9 +739,14 @@ function PeekPlaylistView({
 function PeekPlayer({
   now,
   playing,
+  loading = false,
   liked,
   avatar,
+  cover = '',
   mode,
+  pos,
+  dur,
+  onSeek,
   onToggle,
   onClose,
   onPrev,
@@ -628,9 +758,19 @@ function PeekPlayer({
 }: {
   now: NowSong;
   playing: boolean;
+  /** 正在解析直链/缓冲中（大圆钮转圈） */
+  loading?: boolean;
   liked: boolean;
   avatar: string | null;
+  /** 网易云真封面（空 = TA 头像/渐变兜底） */
+  cover?: string;
   mode: 'shuffle' | 'repeat';
+  /** 真播放位置（秒；与 dur 配套为真进度模式） */
+  pos?: number;
+  /** 真时长（秒；0 = 假进度模式） */
+  dur?: number;
+  /** 点击进度条跳到那个位置（仅真进度模式） */
+  onSeek?: (pct: number) => void;
   onToggle: () => void;
   onClose: () => void;
   onPrev: () => void;
@@ -640,8 +780,17 @@ function PeekPlayer({
   onQueue: () => void;
   onComment: () => void;
 }) {
+  const real = typeof dur === 'number' && dur > 0;
   const prog = fakeProgress(now.song);
-  const pos = Math.round((prog.dur * prog.pct) / 100);
+  const pct = real ? Math.min(100, ((pos ?? 0) / dur!) * 100) : prog.pct;
+  const curSec = real ? Math.floor(pos ?? 0) : Math.round((prog.dur * prog.pct) / 100);
+  const vinylFace = cover
+    ? // eslint-disable-next-line @next/next/no-img-element
+      (<img src={mediaProxyUrl(cover)} alt={now.song} draggable={false} className="h-full w-full object-cover" />)
+    : avatar
+      ? // eslint-disable-next-line @next/next/no-img-element
+        (<img src={avatar} alt={now.song} draggable={false} className="h-full w-full object-cover" />)
+      : (<div className={`h-full w-full bg-gradient-to-br ${gradOf(now.song)}`} aria-hidden="true" />);
   return (
     <div className="absolute inset-0 z-50 flex flex-col overflow-hidden" data-testid="peek-music-player">
       {/* 背景（TA 无真封面：机主心动页同款深色沉浸渐变 + 轻压暗） */}
@@ -689,14 +838,9 @@ function PeekPlayer({
                 animationPlayState: playing ? 'running' : 'paused',
               }}
             >
-              {/* 盘标：TA 头像（无头像时暖色渐变兜底），黑细圈分隔纹路 */}
+              {/* 盘标：v4.9.84 网易云真封面 → TA 头像 → 暖色渐变兜底（黑细圈分隔纹路） */}
               <div className="absolute inset-[20.5%] overflow-hidden rounded-full ring-[3px] ring-black/80">
-                {avatar ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={avatar} alt={now.song} draggable={false} className="h-full w-full object-cover" />
-                ) : (
-                  <div className={`h-full w-full bg-gradient-to-br ${gradOf(now.song)}`} aria-hidden="true" />
-                )}
+                {vinylFace}
               </div>
             </div>
           </button>
@@ -744,22 +888,32 @@ function PeekPlayer({
           </div>
         </div>
 
-        {/* 进度条（SeekBar 同款：3px 白轨 + 红填充 + 白点游标 + 双端时间；假进度按歌名 hash） */}
+        {/* 进度条（v4.9.84：真播放走真进度/可点击跳转；假模式仍按歌名 hash 假进度） */}
         <div className="px-6 pt-2">
-          <div className="relative h-5 w-full">
+          <div
+            role={real && onSeek ? 'slider' : undefined}
+            aria-label={real ? '播放进度' : undefined}
+            aria-valuenow={real ? Math.round(pct) : undefined}
+            className="relative h-5 w-full"
+            onClick={(e) => {
+              if (!real || !onSeek) return;
+              const r = e.currentTarget.getBoundingClientRect();
+              onSeek(Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)));
+            }}
+          >
             <div className="absolute left-0 right-0 top-1/2 h-[3px] -translate-y-1/2 rounded-full bg-white/20" />
             <div
               className="absolute left-0 top-1/2 h-[3px] -translate-y-1/2 rounded-full bg-[#EC4141]"
-              style={{ width: `${prog.pct}%` }}
+              style={{ width: `${pct}%` }}
             />
             <div
               className="absolute top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white shadow"
-              style={{ left: `${prog.pct}%` }}
+              style={{ left: `${pct}%` }}
             />
           </div>
           <div className="mt-1 flex justify-between text-[10px] tabular-nums text-white/50">
-            <span>{fmtClock(pos)}</span>
-            <span>{fmtClock(prog.dur)}</span>
+            <span>{fmtClock(curSec)}</span>
+            <span>{real ? fmtClock(dur!) : fmtClock(prog.dur)}</span>
           </div>
         </div>
 
@@ -788,7 +942,13 @@ function PeekPlayer({
             data-testid="peek-music-player-toggle"
             className="flex h-[62px] w-[62px] items-center justify-center text-white active:scale-95"
           >
-            {playing ? <PauseBarsIcon className="h-[38px] w-[38px]" /> : <PlayTriIcon className="h-[38px] w-[38px]" />}
+            {loading ? (
+              <Loader2 className="h-[36px] w-[36px] animate-spin text-white/90" />
+            ) : playing ? (
+              <PauseBarsIcon className="h-[38px] w-[38px]" />
+            ) : (
+              <PlayTriIcon className="h-[38px] w-[38px]" />
+            )}
           </button>
           <button type="button" onClick={onNext} aria-label="下一首" className="p-1 text-white/90 active:scale-90">
             <SkipForward className="h-8 w-8" fill="currentColor" strokeLinejoin="round" />
@@ -803,8 +963,10 @@ function PeekPlayer({
           </button>
         </div>
 
-        {/* 底部小字（TA 的播放器说明） */}
-        <p className="pb-7 pt-2 text-center text-[10px] text-white/30">来自 TA 的最近播放 · 只能看看</p>
+        {/* 底部小字（v4.9.84：真播放状态提示） */}
+        <p className="pb-7 pt-2 text-center text-[10px] text-white/30">
+          {loading ? '正在找这首歌的音频…' : real ? '网易云音乐直链 · 真的在放' : '来自 TA 的最近播放 · 没搜到音频，先转封面'}
+        </p>
       </div>
     </div>
   );
@@ -1034,18 +1196,32 @@ export function PeekMusicPage({ ctx }: { ctx: PeekPageCtx }) {
   const [togetherOpen, setTogetherOpen] = useState(false);
   /** 迷你条数据 = 最近一次在播放页看过的歌 */
   const [miniSong, setMiniSong] = useState<NowSong | null>(null);
-  const [playing, setPlaying] = useState(false);
   const [mode, setMode] = useState<'shuffle' | 'repeat'>('shuffle');
   const [liked, setLiked] = useState<Set<string>>(() => new Set());
   const [query, setQuery] = useState('');
   const [toastMsg, showToast] = usePeekToast();
   const taAvatar = useTaAvatar(ctx.contact);
 
-  /** 「只能看」提示只弹一次 */
-  const toldRef = useRef(false);
   /** 懒生成防重（songs / playlists 各一次，写法同 PeekWeatherPage） */
   const songsTriedRef = useRef(false);
   const plsTriedRef = useRef(false);
+
+  // ---------- v4.9.84 真播放：本地音频引擎 + 全网搜歌 ----------
+  const audio = usePeekAudio();
+  /** 歌名|歌手 → 网易云匹配结果（null=搜过但没有；缓存避免反复搜） */
+  const ncmCacheRef = useRef<Map<string, NcmSong | null>>(new Map());
+  /** 防串台令牌（切歌后旧请求作废） */
+  const playTokenRef = useRef(0);
+  /** 假进度模式的播放态（搜不到音频时黑胶仍能转） */
+  const [fakePlaying, setFakePlaying] = useState(false);
+  /** 当前歌是否在真播网易云直链 */
+  const [audioMode, setAudioMode] = useState(false);
+  /** 真播放的封面（网易云真封面；空 = TA 头像/渐变兜底） */
+  const [audioCover, setAudioCover] = useState('');
+  /** 全网搜索结果（null = 还没搜过） */
+  const [ncmResults, setNcmResults] = useState<NcmSong[] | null>(null);
+  const [ncmSearching, setNcmSearching] = useState(false);
+  const [ncmErr, setNcmErr] = useState('');
 
   const busySongs = ctx.busySection === 'songs';
   const busyPls = ctx.busySection === 'playlists';
@@ -1120,45 +1296,132 @@ export function PeekMusicPage({ ctx }: { ctx: PeekPageCtx }) {
     return songs.filter((s) => s.song.toLowerCase().includes(q) || s.artist.toLowerCase().includes(q));
   }, [songs, q]);
 
-  // ---------------- 交互（本地 state，无真播放） ----------------
+  // ---------------- 交互（v4.9.84 真播放：先在网易云搜这首歌拿直链本地播；
+  //     搜不到/放失败回落假进度；搜索 tab 支持全网搜歌直接播） ----------------
 
+  /** 播放中（真播 = 音频状态；假模式 = 本地开关） */
+  const playing = audioMode ? audio.playing : fakePlaying;
+
+  /** 网易云匹配（带缓存；找不到返回 null） */
+  const resolveNcm = async (title: string, artist: string): Promise<NcmSong | null> => {
+    const key = `${title}|${artist}`;
+    if (ncmCacheRef.current.has(key)) return ncmCacheRef.current.get(key) ?? null;
+    try {
+      let list = (await ncmSearch(`${title} ${artist}`, 1, 10)).songs;
+      if (!list.length) list = (await ncmSearch(title, 1, 10)).songs;
+      const pick = list.find((s) => s.name.includes(title) || title.includes(s.name)) ?? list[0] ?? null;
+      ncmCacheRef.current.set(key, pick);
+      return pick;
+    } catch {
+      ncmCacheRef.current.set(key, null);
+      return null;
+    }
+  };
+
+  /** 起播一首（pack 里的歌先解析；搜索结果带 ncmId 直插） */
+  const startPlay = (now: NowSong) => {
+    const token = ++playTokenRef.current;
+    setOpenPlayer(now);
+    setMiniSong(now);
+    setFakePlaying(false);
+    setAudioMode(false);
+    setAudioCover('');
+    audio.reset();
+    if (typeof now.ncmId === 'number' && now.ncmId > 0) {
+      setAudioMode(true);
+      setAudioCover(now.cover ?? '');
+      void audio.playId(now.ncmId).catch(() => {
+        if (token !== playTokenRef.current) return;
+        setAudioMode(false);
+        setFakePlaying(true);
+        showToast('这首歌暂时放不出来，先转着黑胶看看');
+      });
+      return;
+    }
+    audio.setLoading(true);
+    void (async () => {
+      const s = await resolveNcm(now.song, now.artist);
+      if (token !== playTokenRef.current) return;
+      audio.setLoading(false);
+      if (!s) {
+        setFakePlaying(true);
+        showToast('全网曲库里没搜到这首歌，先把封面转起来');
+        return;
+      }
+      setAudioMode(true);
+      setAudioCover(songCover(s));
+      void audio.playId(s.id).catch(() => {
+        if (token !== playTokenRef.current) return;
+        setAudioMode(false);
+        setFakePlaying(true);
+        showToast('这首歌暂时放不出来，先转着黑胶看看');
+      });
+    })();
+  };
+
+  /** 点一首 pack.songs 里的歌 */
   const openSongAt = (index: number) => {
     const s = songs[index];
     if (!s) {
       showToast('TA 最近没在听歌');
       return;
     }
-    const now: NowSong = { song: s.song, artist: s.artist, index };
-    setOpenPlayer(now);
-    setMiniSong(now);
-    setPlaying(true);
+    startPlay({ song: s.song, artist: s.artist, index });
+  };
+
+  /** 点一首全网搜索结果（不参与 pack 内切歌） */
+  const openNcmSong = (s: NcmSong) => {
+    startPlay({
+      song: s.name,
+      artist: songArtistText(s),
+      index: -1,
+      ncmId: s.id,
+      cover: songCover(s),
+      durMs: songDurationMs(s),
+    });
+  };
+
+  /** 全网搜歌 */
+  const runWebSearch = () => {
+    const kw = query.trim();
+    if (!kw) {
+      showToast('想听什么歌，搜一搜');
+      return;
+    }
+    setNcmSearching(true);
+    setNcmErr('');
+    ncmSearch(kw, 1, 20)
+      .then((r) => setNcmResults(r.songs))
+      .catch(() => setNcmErr('搜索没成功，稍后再试一次'))
+      .finally(() => setNcmSearching(false));
   };
 
   /** 迷你条回播放页：换一批后下标可能失效 → 先按歌名找回 */
   const reopenPlayer = () => {
     if (!miniSong) return;
     const i = songs.findIndex((s) => s.song === miniSong.song && s.artist === miniSong.artist);
-    openSongAt(i >= 0 ? i : 0);
+    if (i >= 0) openSongAt(i);
+    else startPlay(miniSong);
   };
 
-  /** 切歌：在 pack.songs 内循环（上一首/下一首） */
+  /** 切歌：在 pack.songs 内循环（上一首/下一首；搜索结果的歌不参与） */
   const step = (dir: 1 | -1) => {
     if (!openPlayer || songs.length === 0) return;
+    if (openPlayer.index < 0) {
+      showToast('这是搜索来的歌，回搜索页换一首吧');
+      return;
+    }
     const index = (openPlayer.index + dir + songs.length) % songs.length;
     const s = songs[index];
     if (!s) return;
-    const now: NowSong = { song: s.song, artist: s.artist, index };
-    setOpenPlayer(now);
-    setMiniSong(now);
+    startPlay({ song: s.song, artist: s.artist, index });
   };
 
-  /** 播放/暂停：本地 state 切换（黑胶停转），首次提示「只能看」 */
+  /** 播放/暂停：真播走音频引擎，假模式切黑胶转停 */
   const togglePlay = () => {
-    if (!toldRef.current) {
-      toldRef.current = true;
-      showToast('只能看TA的播放器，放不了歌');
-    }
-    setPlaying((p) => !p);
+    if (!openPlayer || audio.loading) return;
+    if (audioMode) audio.toggle();
+    else setFakePlaying((p) => !p);
   };
 
   const cycleMode = () => setMode((m) => (m === 'shuffle' ? 'repeat' : 'shuffle'));
@@ -1173,6 +1436,32 @@ export function PeekMusicPage({ ctx }: { ctx: PeekPageCtx }) {
   };
 
   const denyAdd = () => showToast('加不进 TA 的歌单，看看就好');
+
+  // 播完自动切下一首（pack 内）；音频中断回落假模式
+  useEffect(() => {
+    audio.setEnded(() => {
+      if (openPlayer && openPlayer.index >= 0 && songs.length > 0) step(1);
+      else setFakePlaying(false);
+    });
+    audio.setFail(() => {
+      setAudioMode(false);
+      setFakePlaying(true);
+      showToast('音频断开了，先把黑胶转起来');
+    });
+    return () => {
+      audio.setEnded(null);
+      audio.setFail(null);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openPlayer, songs]);
+
+  // 离开 TA 的音乐 App 时停掉音频（不能继续占用机主的听感）
+  useEffect(() => {
+    return () => {
+      audio.reset();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // ---------------- 渲染 ----------------
 
@@ -1411,7 +1700,7 @@ export function PeekMusicPage({ ctx }: { ctx: PeekPageCtx }) {
               </div>
             )}
 
-            {/* ============ 搜索（MusicSearch 同款玻璃搜索条 + 实时过滤） ============ */}
+            {/* ============ 搜索（MusicSearch 同款玻璃搜索条 + 实时过滤 + v4.9.84 全网曲库搜歌真播） ============ */}
             {tab === 'search' && (
               <div className="flex h-full flex-col" data-testid="peek-music-search">
                 {/* 搜索栏（同款胶囊框：放大镜 + 输入 + 清除 + 分隔线 + 搜索钮） */}
@@ -1422,64 +1711,118 @@ export function PeekMusicPage({ ctx }: { ctx: PeekPageCtx }) {
                       <input
                         value={query}
                         onChange={(e) => setQuery(e.target.value)}
-                        placeholder="搜索 TA 听过的歌"
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') runWebSearch();
+                        }}
+                        placeholder="搜 TA 听过的歌，或搜全网想听的"
                         data-testid="peek-music-search-input"
                         className="ml-2 min-w-0 flex-1 bg-transparent text-[14px] text-zinc-900 outline-none placeholder:text-zinc-400 dark:text-zinc-100"
                       />
                       {query && (
-                        <button type="button" onClick={() => setQuery('')} aria-label="清空" className="shrink-0">
+                        <button type="button" onClick={() => { setQuery(''); setNcmResults(null); setNcmErr(''); }} aria-label="清空" className="shrink-0">
                           <X className="h-4 w-4 text-zinc-400" />
                         </button>
                       )}
                       <span className="mx-2 h-[14px] w-px shrink-0 bg-black/10 dark:bg-white/15" />
                       <button
                         type="button"
-                        onClick={() => showToast(q ? `在 TA 最近播放里找「${query.trim()}」` : '搜搜 TA 最近听了什么')}
+                        onClick={runWebSearch}
+                        disabled={ncmSearching}
                         data-testid="peek-music-search-go"
-                        className="shrink-0 text-[14px] font-semibold text-zinc-900 active:scale-95 dark:text-zinc-100"
+                        className="shrink-0 text-[14px] font-semibold text-zinc-900 active:scale-95 disabled:opacity-50 dark:text-zinc-100"
                       >
-                        搜索
+                        {ncmSearching ? '搜索中…' : '搜索'}
                       </button>
                     </div>
                   </div>
                 </div>
 
                 <div className="min-h-0 flex-1 overflow-y-auto pb-[126px]">
-                  {!q ? (
+                  {/* TA 最近播放里的匹配（实时过滤） */}
+                  {(q ? results : songs).length > 0 && (
                     <>
-                      <div className="mx-4 mt-3 rounded-xl bg-white/70 px-3.5 py-2.5 text-[12px] text-zinc-500 ring-1 ring-black/[0.06] backdrop-blur-xl dark:bg-white/10 dark:text-zinc-400 dark:ring-white/10">
-                        输入歌名或歌手，在 TA 最近播放的 {songs.length} 首里翻一翻
-                      </div>
-                      <div className="pt-1">
-                        {songs.map((s, i) => (
-                          <TaSongRow
-                            key={`${s.song}-${i}`}
-                            song={s}
-                            index={i}
-                            active={miniSong?.song === s.song && miniSong?.artist === s.artist}
-                            playing={playing}
-                            onOpen={() => openSongAt(i)}
-                            onDeny={denyAdd}
-                          />
-                        ))}
+                      <h2 className="px-4 pb-1 pt-3 text-[15px] font-bold text-zinc-900 dark:text-zinc-100">
+                        {q ? `TA 最近播放里的「${query.trim()}」` : `TA 最近播放 · ${songs.length} 首`}
+                      </h2>
+                      <div className="pt-0.5" data-testid="peek-music-search-songs">
+                        {(q ? results : songs).map((s, ri) => {
+                          const i = q ? songs.indexOf(s) : ri;
+                          return (
+                            <TaSongRow
+                              key={`${s.song}-${i}`}
+                              song={s}
+                              index={ri}
+                              active={miniSong?.song === s.song && miniSong?.artist === s.artist}
+                              playing={playing}
+                              onOpen={() => openSongAt(i)}
+                              onDeny={denyAdd}
+                            />
+                          );
+                        })}
                       </div>
                     </>
-                  ) : results.length === 0 ? (
-                    <TaEmpty text="没找到 TA 听过这首歌" />
+                  )}
+                  {q && results.length === 0 && songs.length > 0 && (
+                    <p className="px-4 pt-3 text-[12px] text-zinc-400">TA 最近播放里没有这首歌，看看全网曲库</p>
+                  )}
+
+                  {/* v4.9.84 全网曲库：搜到的歌点开真播 */}
+                  <h2 className="px-4 pb-1 pt-5 text-[15px] font-bold text-zinc-900 dark:text-zinc-100">
+                    全网曲库
+                    <span className="ml-1.5 text-[11px] font-normal text-zinc-400">搜到就能直接放</span>
+                  </h2>
+                  {ncmSearching ? (
+                    <div className="flex items-center justify-center gap-2 py-8 text-[13px] text-zinc-400">
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      正在全网找「{query.trim()}」…
+                    </div>
+                  ) : ncmErr ? (
+                    <div className="flex flex-col items-center gap-2 py-6">
+                      <p className="text-[12.5px] text-zinc-400">{ncmErr}</p>
+                      <button
+                        type="button"
+                        onClick={runWebSearch}
+                        className="rounded-full bg-black/[0.06] px-4 py-1.5 text-[12.5px] font-medium text-zinc-700 dark:bg-white/10 dark:text-zinc-200"
+                      >
+                        再试一次
+                      </button>
+                    </div>
+                  ) : !ncmResults ? (
+                    <div className="mx-4 mt-2 rounded-xl bg-white/70 px-3.5 py-3 text-[12px] leading-relaxed text-zinc-500 ring-1 ring-black/[0.06] backdrop-blur-xl dark:bg-white/10 dark:text-zinc-400 dark:ring-white/10">
+                      想替 TA 放首你们都喜欢的歌？输入任意歌名或歌手点「搜索」，网易云曲库里的歌都能真的放出来
+                    </div>
+                  ) : ncmResults.length === 0 ? (
+                    <TaEmpty text="全网曲库里也没找到这首歌" />
                   ) : (
-                    <div className="pt-1" data-testid="peek-music-search-songs">
-                      {results.map((s, ri) => {
-                        const i = songs.indexOf(s);
+                    <div data-testid="peek-music-web-results">
+                      {ncmResults.map((s, i) => {
+                        const durTxt = fmtMs(songDurationMs(s));
                         return (
-                          <TaSongRow
-                            key={`${s.song}-${i}`}
-                            song={s}
-                            index={ri}
-                            active={miniSong?.song === s.song && miniSong?.artist === s.artist}
-                            playing={playing}
-                            onOpen={() => openSongAt(i)}
-                            onDeny={denyAdd}
-                          />
+                          <button
+                            key={`${s.id}-${i}`}
+                            type="button"
+                            onClick={() => openNcmSong(s)}
+                            data-testid={`peek-music-web-song-${s.name}`}
+                            className="flex w-full items-center gap-3 px-4 py-2 text-left transition-colors active:bg-black/5 dark:active:bg-white/10"
+                          >
+                            <span className="w-6 shrink-0 text-center text-[14px] tabular-nums text-zinc-300 dark:text-zinc-600">{i + 1}</span>
+                            <span className="h-11 w-11 shrink-0 overflow-hidden rounded-lg bg-black/5 dark:bg-white/10">
+                              {songCover(s) ? (
+                                // eslint-disable-next-line @next/next/no-img-element
+                                <img src={mediaProxyUrl(songCover(s))} alt="" loading="lazy" className="h-full w-full object-cover" />
+                              ) : (
+                                <TaCover seed={s.name} className="h-11 w-11" rounded="rounded-lg" iconCls="h-4 w-4" />
+                              )}
+                            </span>
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate text-[15px] leading-tight text-zinc-900 dark:text-zinc-100">{s.name}</span>
+                              <span className="mt-0.5 block truncate text-[12.5px] leading-tight text-zinc-400">
+                                {songArtistText(s)}
+                                {durTxt ? <span className="ml-1 tabular-nums">· {durTxt}</span> : null}
+                              </span>
+                            </span>
+                            <Play className="h-4 w-4 shrink-0 text-[#C20C0C]" fill="currentColor" strokeWidth={0} aria-hidden="true" />
+                          </button>
                         );
                       })}
                     </div>
@@ -1726,9 +2069,14 @@ export function PeekMusicPage({ ctx }: { ctx: PeekPageCtx }) {
         <PeekPlayer
           now={openPlayer}
           playing={playing}
+          loading={audio.loading}
           liked={liked.has(openPlayer.song)}
           avatar={taAvatar}
+          cover={audioMode ? audioCover : ''}
           mode={mode}
+          pos={audioMode ? audio.pos : undefined}
+          dur={audioMode ? audio.dur : undefined}
+          onSeek={audioMode ? audio.seek : undefined}
           onToggle={togglePlay}
           onClose={() => setOpenPlayer(null)}
           onPrev={() => step(-1)}

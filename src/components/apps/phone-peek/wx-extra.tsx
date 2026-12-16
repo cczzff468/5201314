@@ -29,7 +29,7 @@ import {
 import {
   BedDouble, Building2, CarTaxiFront, Check, ChevronLeft,
   ChevronRight, CircleCheck, CreditCard, FileText, Flower2, Gamepad2, Heart,
-  HeartPulse, Image as ImageIcon, Link2, MoreHorizontal, Music2, Navigation, Plus,
+  HeartPulse, Image as ImageIcon, Landmark, Link2, MoreHorizontal, Music2, Navigation, Package, Plus,
   RefreshCw, ScanLine, Search, ShieldCheck, ShoppingBag, ShoppingBasket, Smartphone,
   Star, TrainFront, TrendingUp, Umbrella, Utensils, UtensilsCrossed,
   Video, Wallet as WalletIcon, X,
@@ -38,6 +38,8 @@ import { WxAvatar } from '@/components/apps/wx-app/widgets';
 import {
   WxIcBankCard, WxIcChange, WxIcFamilyCard, WxIcFund,
 } from '@/components/apps/wx-icons';
+// v4.9.84 机主令「微信账单界面与机主手机共用一套UI」：直接复用机主钱包的红包封图标（真·同款）
+import { RedPacketGlyph } from '@/components/apps/wechat-wallet';
 import { avatarFor, type ContactRecord } from '@/lib/contacts';
 import type { PeekWalletBill } from '@/lib/phone-peek';
 import type { PeekPageCtx } from './pages';
@@ -148,8 +150,115 @@ function PeekGreenSwitch({ on, onChange, label }: { on: boolean; onChange: (v: b
 // 服务 / 钱包（TA 的微信钱包：零钱余额 + 明细 = pack.wallet）
 // ============================================================================
 
-type WalletView = 'home' | 'wallet' | 'change' | 'detail' | 'bill';
+type WalletView = 'home' | 'wallet' | 'change' | 'detail' | 'bill' | 'stats';
 type BillFilter = 'all' | 'out' | 'in';
+type BillScene = 'all' | 'red' | 'transfer' | 'merchant';
+
+// ---------------- v4.9.84 账单页同款化（克隆机主 WxBillPage）辅助 ----------------
+
+/** 账单相对时间（昨天/3天前/上周 21:04…）→ 伪时间戳（分组月份与「N月D日 HH:MM」展示用） */
+function pseudoBillTs(when: string, salt: number): number {
+  const now = Date.now();
+  const s = (when || '').trim();
+  let ms = now;
+  let m = s.match(/(\d+)\s*秒前/);
+  if (m) ms -= Number(m[1]) * 1000;
+  m = s.match(/(\d+)\s*分钟前/);
+  if (m) ms -= Number(m[1]) * 60_000;
+  m = s.match(/(\d+)\s*小时前/);
+  if (m) ms -= Number(m[1]) * 3_600_000;
+  m = s.match(/(\d+)\s*天前/);
+  if (m) ms -= Number(m[1]) * 86_400_000;
+  if (/昨天/.test(s)) ms -= 86_400_000;
+  else if (/前天/.test(s)) ms -= 2 * 86_400_000;
+  if (/上周/.test(s)) ms -= 7 * 86_400_000;
+  if (/上个月|上月/.test(s)) ms -= 30 * 86_400_000;
+  const tm = s.match(/(\d{1,2}):(\d{2})/);
+  if (tm) {
+    const d = new Date(ms);
+    d.setHours(Number(tm[1]), Number(tm[2]), 0, 0);
+    ms = d.getTime();
+  } else {
+    // 没写钟点：按 salt 摊一个稳定钟点（免得全部挤在同一分钟）
+    ms -= (salt % 11) * 2_700_000 + 3_600_000;
+  }
+  return ms;
+}
+
+/** 伪时间 → 月份键 YYYY-MM */
+function billMonthKey(ts: number): string {
+  const d = new Date(ts);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+/** 月份键 → 展示（本月份略年，跨年带年份；同机主 wxBillMonthLabel 口径） */
+function billMonthLabel(key: string): string {
+  const now = new Date();
+  const [y, mo] = key.split('-');
+  if (Number(y) === now.getFullYear()) return `${Number(mo)}月`;
+  return `${y}年${Number(mo)}月`;
+}
+
+/** 伪时间 → 「N月D日 HH:MM」（同机主 wxBillWhen） */
+function billWhenText(ts: number): string {
+  const d = new Date(ts);
+  return `${d.getMonth() + 1}月${d.getDate()}日 ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+/** 账单展示标题（对齐真机：「微信红包」「转账」……其余原样） */
+function peekBillTitle(b: PeekWalletBill): string {
+  if (/红包/.test(b.title)) return '微信红包';
+  if (/转账/.test(b.title)) return '转账';
+  if (/工资|薪资/.test(b.title)) return '工资';
+  return b.title;
+}
+
+/** 账单左侧图标（v4.9.84：红包直接用机主同款 RedPacketGlyph；其余类别色圆） */
+function PeekBillEntryIcon({ b }: { b: PeekWalletBill }) {
+  if (/红包/.test(b.title)) {
+    return <RedPacketGlyph size={38} />;
+  }
+  if (/转账/.test(b.title)) {
+    return (
+      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#FA9D3B]/15 text-[#FA9D3B]" aria-hidden="true">
+        <Landmark className="h-4 w-4" strokeWidth={2.2} />
+      </span>
+    );
+  }
+  return <WalletBillIcon title={b.title} />;
+}
+
+/** 账单底部弹层壳（同机主 WxBillMonthSheet / WxBillFilterSheet 的卡片样式） */
+function BillSheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+  return (
+    <div className="absolute inset-0 z-30 flex flex-col justify-end bg-black/40" role="dialog" aria-label={title}>
+      <button type="button" aria-label="关闭" className="absolute inset-0" onClick={onClose} />
+      <div className="relative mx-2 mb-2 overflow-hidden rounded-[18px] bg-white pb-2 pt-3 dark:bg-[#1E1E1E]">
+        <div className="relative mb-1 flex items-center justify-center border-b border-black/[0.06] pb-2 dark:border-white/10">
+          <span className="text-[15px] font-medium text-black dark:text-white">{title}</span>
+          <button type="button" aria-label="关闭" onClick={onClose} className="absolute right-4 text-black/45 dark:text-white/45">
+            <X className="h-[18px] w-[18px]" />
+          </button>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+/** 筛选胶囊（同机主 FilterChip：选中浅灰底 + 微信绿勾） */
+function FilterChip({ label, on }: { label: string; on: boolean }) {
+  return (
+    <span
+      className={`inline-flex items-center gap-1 rounded-full px-3.5 py-[7px] text-[13.5px] ${
+        on ? 'bg-black/[0.08] font-medium dark:bg-white/[0.14]' : 'bg-black/[0.035] text-black/70 dark:bg-white/[0.06] dark:text-white/70'
+      }`}
+    >
+      {on && <Check className="h-3.5 w-3.5 text-[#07C160]" strokeWidth={2.6} />}
+      {label}
+    </span>
+  );
+}
 
 /** 明细条目图标（标题关键词 → 圆底图标，克隆 BillIcon 的色板观感） */
 function WalletBillIcon({ title }: { title: string }) {
@@ -195,6 +304,11 @@ export function PeekWxWalletPage({ ctx, onBack }: { ctx: PeekPageCtx; onBack: ()
   const { pack } = ctx;
   const [view, setView] = useState<WalletView>('home');
   const [filter, setFilter] = useState<BillFilter>('all');
+  /** v4.9.84 账单筛选/月份/弹层（同机主 WxBillPage 的筛选状态） */
+  const [billScene, setBillScene] = useState<BillScene>('all');
+  const [billMonth, setBillMonth] = useState<string>('all');
+  const [filterSheet, setFilterSheet] = useState(false);
+  const [monthSheet, setMonthSheet] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [toastMsg, showToast] = usePeekToast();
@@ -385,50 +499,88 @@ export function PeekWxWalletPage({ ctx, onBack }: { ctx: PeekPageCtx; onBack: ()
     );
   }
 
-  // ---------------- 账单页（克隆 WxBillPage 顶栏 + 过滤行；点「账单」打开的明细整页） ----------------
+  // ---------------- 账单页（v4.9.84 机主令「微信账单界面与机主手机共用一套UI」：
+  //     克隆 WxBillPage：全部账单▾筛选弹层 + 查找交易 + 收支统计 + 月份行汇总 + 平铺列表，
+  //     红包条目用机主同款 RedPacketGlyph、收入琥珀色） ----------------
   if (view === 'bill') {
-    const shown = bills
-      .filter((b) => (filter === 'all' ? true : b.kind === filter))
-      .filter((b) => (!searchOpen || !search.trim() || b.title.includes(search.trim())));
+    /** 带伪时间戳的账单（月份分组/展示时间用；从近到远） */
+    const timed = bills
+      .map((b, i) => ({ b, ts: pseudoBillTs(b.when || '', i * 7 + b.title.length * 3) }))
+      .sort((x, y) => y.ts - x.ts);
+    const monthKeys = Array.from(new Set(timed.map((t) => billMonthKey(t.ts))));
+    const monthVal = monthKeys.includes(billMonth) || billMonth === 'all' ? billMonth : monthKeys[0] ?? 'all';
+    const shown = timed
+      .filter((t) => monthVal === 'all' || billMonthKey(t.ts) === monthVal)
+      .filter((t) => (filter === 'all' ? true : t.b.kind === filter))
+      .filter((t) => {
+        if (billScene === 'all') return true;
+        if (billScene === 'red') return /红包/.test(t.b.title);
+        if (billScene === 'transfer') return /转账/.test(t.b.title);
+        return !/红包|转账/.test(t.b.title);
+      })
+      .filter((t) => (!searchOpen || !search.trim() || t.b.title.includes(search.trim())));
+    const outSum = shown.filter((t) => t.b.kind === 'out').reduce((s, t) => s + t.b.amount, 0);
+    const inSum = shown.filter((t) => t.b.kind === 'in').reduce((s, t) => s + t.b.amount, 0);
+    const monthCaret = monthVal === 'all' ? '全部月份' : billMonthLabel(monthVal);
+    const filterLabel =
+      filter === 'all' && billScene === 'all'
+        ? '全部账单'
+        : `${filter === 'out' ? '支出 ' : filter === 'in' ? '收入 ' : ''}${
+            billScene === 'red' ? '红包' : billScene === 'transfer' ? '转账' : billScene === 'merchant' ? '商户消费' : ''
+          }`.trim();
     return (
       <div className="peek-page-in relative flex h-full w-full flex-col bg-[#EDEDED] text-black dark:bg-[#111111] dark:text-white">
-        {/* 顶栏：× 关闭 + 账单 + ···（克隆 WxBillPage） */}
+        {/* 顶栏：× 关闭 + 账单 + 换一批（克隆 WxBillPage 顶栏） */}
         <div className="shrink-0 pt-[54px]">
           <div className="relative flex h-11 items-center px-4">
             <button type="button" aria-label="关闭账单" onClick={() => setView('wallet')} className="active:opacity-50">
               <X className="h-6 w-6" strokeWidth={2} />
             </button>
             <div className="flex-1 pr-8 text-center text-[17px] font-medium">账单</div>
-            <button type="button" aria-label="更多" onClick={() => showToast('更多功能暂未开放')} className="absolute right-4">
-              <MoreHorizontal className="h-5 w-5" strokeWidth={2.2} />
+            <button
+              type="button"
+              aria-label="换一批 TA 的账单"
+              disabled={busy}
+              onClick={() => ctx.onRefresh('wallet')}
+              className="absolute right-4 disabled:opacity-50"
+            >
+              <RefreshCw className={`h-[18px] w-[18px] text-black/60 dark:text-white/60 ${busy ? 'animate-spin' : ''}`} strokeWidth={2.2} />
             </button>
           </div>
         </div>
-        {/* 过滤行：全部/支出/收入 + 查找交易 + 换一批 */}
+        {/* 过滤行：全部账单 ▾ | 查找交易 | 收支统计 ›（同机主） */}
         <div className="flex shrink-0 items-center gap-2 px-4 pb-1 pt-3">
-          <div className="flex h-[36px] items-center gap-1 rounded-full bg-white p-[2px] dark:bg-[#1E1E1E]">
-            {([['all', '全部'], ['out', '支出'], ['in', '收入']] as const).map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                aria-pressed={filter === key}
-                onClick={() => setFilter(key)}
-                className={`h-[32px] rounded-full px-3 text-[13px] ${filter === key ? 'bg-black/[0.08] font-medium dark:bg-white/[0.16]' : 'text-black/45 dark:text-white/45'}`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
+          <button
+            type="button"
+            aria-label="筛选账单"
+            onClick={() => setFilterSheet(true)}
+            data-testid="peek-bill-filter-open"
+            className="flex h-[36px] items-center gap-1 rounded-full bg-white px-4 text-[15px] dark:bg-[#1E1E1E]"
+          >
+            {filterLabel}
+            <svg viewBox="0 0 12 8" className="h-2 w-3" aria-hidden="true">
+              <path d="M1 1.5 6 6.5 11 1.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+            </svg>
+          </button>
           <button
             type="button"
             onClick={() => { setSearchOpen((v) => !v); setSearch(''); }}
+            aria-label="查找交易"
             className="flex h-[36px] items-center gap-1.5 rounded-full bg-white px-4 text-[15px] dark:bg-[#1E1E1E]"
           >
             <Search className="h-[15px] w-[15px] text-black/45 dark:text-white/45" strokeWidth={2.2} />
             查找交易
           </button>
           <span className="flex-1" />
-          {refreshPill}
+          <button
+            type="button"
+            onClick={() => setView('stats')}
+            aria-label="收支统计"
+            className="flex items-center text-[15px] active:opacity-60"
+          >
+            收支统计
+            <ChevronRight className="h-4 w-4" strokeWidth={2.2} />
+          </button>
         </div>
         {searchOpen && (
           <div className="flex shrink-0 items-center gap-2 px-4 pb-1 pt-1.5">
@@ -447,13 +599,164 @@ export function PeekWxWalletPage({ ctx, onBack }: { ctx: PeekPageCtx; onBack: ()
             </button>
           </div>
         )}
-        <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-8 pt-2">
-          {billRows(shown)}
-          {shown.length > 0 && (
-            <p className="mt-4 text-center text-[11px] text-black/30 dark:text-white/30">
-              共 {shown.length} 笔 · TA 的账单由 AI 生成
+        {/* 月份行：月份 ▾ + 当月收支汇总（同机主） */}
+        <div className="flex shrink-0 items-center justify-between px-4 pb-2 pt-2">
+          <button type="button" aria-label="选择月份" onClick={() => setMonthSheet(true)} className="flex items-center gap-1 text-[17px] font-medium">
+            {monthCaret}
+            <svg viewBox="0 0 12 8" className="h-2 w-3" aria-hidden="true">
+              <path d="M1 1.5 6 6.5 11 1.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+            </svg>
+          </button>
+          <p className="text-[14.5px]" data-testid="peek-bill-summary">
+            支出 <span className="font-medium">{fmtMoney(outSum)}</span>
+            <span className="ml-3">
+              收入 <span className="font-medium">{fmtMoney(inSum)}</span>
+            </span>
+          </p>
+        </div>
+        {/* 平铺列表（红包封图标 + 「N月D日 HH:MM」+ 收入琥珀色；同机主 WxBillEntryIcon 行） */}
+        <div className="min-h-0 flex-1 overflow-y-auto bg-white dark:bg-[#1A1A1A]" data-testid="peek-bill-list">
+          {shown.length === 0 ? (
+            <p className="pt-24 text-center text-[14px] text-black/35 dark:text-white/35">
+              {busy ? '正在翻 TA 的账单…' : bills.length === 0 ? 'TA 还没有账单' : '该条件下暂无账单'}
             </p>
+          ) : (
+            shown.map((t, i) => (
+              <div
+                key={i}
+                data-testid={`peek-wallet-bill-${i}`}
+                className={`relative flex items-center gap-3 px-4 py-[11px] ${i > 0 ? 'border-t border-black/[0.04] dark:border-white/[0.06]' : ''}`}
+              >
+                <PeekBillEntryIcon b={t.b} />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-[15.5px]">{peekBillTitle(t.b)}</p>
+                  <p className="mt-0.5 text-[12.5px] text-black/40 dark:text-white/40">{billWhenText(t.ts)}</p>
+                </div>
+                <div className="shrink-0 text-right">
+                  <p className={`text-[16px] font-medium ${t.b.kind === 'in' ? 'text-[#F5A623]' : ''}`}>
+                    {t.b.kind === 'in' ? '+' : '-'}
+                    {fmtMoney(t.b.amount)}
+                  </p>
+                  {t.b.kind === 'out' && /红包/.test(t.b.title) && (
+                    <p className="mt-0.5 text-[11.5px] leading-none text-[#FA5151]">朋友已收</p>
+                  )}
+                </div>
+              </div>
+            ))
           )}
+        </div>
+        {/* 筛选弹层（收支类型 + 交易类型；同机主 WxBillFilterSheet 观感） */}
+        {filterSheet && (
+          <BillSheet title="筛选" onClose={() => setFilterSheet(false)}>
+            <div className="px-4 pb-2 pt-3">
+              <p className="mb-2 text-[13px] font-medium text-black/45 dark:text-white/45">收支类型</p>
+              <div className="flex flex-wrap gap-2">
+                {([['all', '全部'], ['out', '支出'], ['in', '收入']] as const).map(([k, label]) => (
+                  <FilterChip key={k} label={label} on={filter === k} />
+                ))}
+              </div>
+              <p className="mb-2 mt-4 text-[13px] font-medium text-black/45 dark:text-white/45">交易类型</p>
+              <div className="flex flex-wrap gap-2">
+                {([['all', '全部'], ['red', '红包'], ['transfer', '转账'], ['merchant', '商户消费']] as const).map(([k, label]) => (
+                  <FilterChip key={k} label={label} on={billScene === k} />
+                ))}
+              </div>
+            </div>
+          </BillSheet>
+        )}
+        {/* 月份弹层（同机主 WxBillMonthSheet 观感） */}
+        {monthSheet && (
+          <BillSheet title="选择月份" onClose={() => setMonthSheet(false)}>
+            <div className="max-h-[40vh] overflow-y-auto px-2 py-1">
+              {['全部月份', ...monthKeys.map(billMonthLabel)].map((label) => (
+                <button
+                  key={label}
+                  type="button"
+                  onClick={() => {
+                    setBillMonth(label === '全部月份' ? 'all' : (monthKeys.find((k) => billMonthLabel(k) === label) ?? 'all'));
+                    setMonthSheet(false);
+                  }}
+                  className="flex w-full items-center justify-between rounded-xl px-3 py-3 text-left text-[15px] active:bg-black/5 dark:active:bg-white/10"
+                >
+                  {label}
+                  {monthCaret === label && <Check className="h-4 w-4 text-[#07C160]" />}
+                </button>
+              ))}
+            </div>
+          </BillSheet>
+        )}
+        {toastMsg && <PeekToast msg={toastMsg} />}
+      </div>
+    );
+  }
+
+  // ---------------- 收支统计页（克隆 WxBillStatsPage：绿色头部大数字 + 支出构成条） ----------------
+  if (view === 'stats') {
+    const timed = bills.map((b, i) => ({ b, ts: pseudoBillTs(b.when || '', i * 7 + b.title.length * 3) }));
+    const thisMonth = timed.filter((t) => billMonthKey(t.ts) === billMonthKey(Date.now()));
+    const outList = thisMonth.filter((t) => t.b.kind === 'out');
+    const inList = thisMonth.filter((t) => t.b.kind === 'in');
+    const outTotal = outList.reduce((s, t) => s + t.b.amount, 0);
+    const inTotal = inList.reduce((s, t) => s + t.b.amount, 0);
+    /** 当月支出按类聚合 */
+    const groups: { label: string; sum: number }[] = [
+      { label: '餐饮美食', sum: outList.filter((t) => /外卖|奶茶|咖啡|饭|吃|火锅|餐/.test(t.b.title)).reduce((s, t) => s + t.b.amount, 0) },
+      { label: '网购购物', sum: outList.filter((t) => /淘宝|购物|衣服|买/.test(t.b.title)).reduce((s, t) => s + t.b.amount, 0) },
+      { label: '红包转账', sum: outList.filter((t) => /红包|转账/.test(t.b.title)).reduce((s, t) => s + t.b.amount, 0) },
+      { label: '生活缴费', sum: outList.filter((t) => /水电|燃气|房租|物业/.test(t.b.title)).reduce((s, t) => s + t.b.amount, 0) },
+      { label: '出行', sum: outList.filter((t) => /车|地铁|火车|机票|打车/.test(t.b.title)).reduce((s, t) => s + t.b.amount, 0) },
+    ].filter((g) => g.sum > 0).sort((a, b) => b.sum - a.sum);
+    const rest = Math.max(0, outTotal - groups.reduce((s, g) => s + g.sum, 0));
+    if (rest > 0.01) groups.push({ label: '其他', sum: rest });
+    return (
+      <div className="peek-page-in relative flex h-full w-full flex-col overflow-hidden bg-[#EDEDED] text-black dark:bg-[#111111] dark:text-white">
+        {/* 绿色渐变头部（同机主统计页头） */}
+        <div className="relative shrink-0 bg-gradient-to-b from-[#0BC268] to-[#069A4E] px-4 pb-8 pt-[54px] text-white">
+          <div className="relative flex h-11 items-center">
+            <button type="button" aria-label="返回账单" onClick={() => setView('bill')} className="active:opacity-50">
+              <ChevronLeft className="h-6 w-6" strokeWidth={2.2} />
+            </button>
+            <div className="flex-1 text-center text-[17px] font-medium">收支统计</div>
+            <span className="w-6" />
+          </div>
+          <p className="mt-4 text-center text-[12px] text-white/75">本月（{billMonthLabel(billMonthKey(Date.now()))}）</p>
+          <div className="mt-2 flex items-center justify-center gap-10">
+            <div className="text-center">
+              <p className="text-[24px] font-semibold tabular-nums">{fmtMoney(outTotal)}</p>
+              <p className="mt-0.5 text-[12px] text-white/75">支出</p>
+            </div>
+            <span className="h-8 w-px bg-white/25" aria-hidden="true" />
+            <div className="text-center">
+              <p className="text-[24px] font-semibold tabular-nums text-[#FFE08A]">{fmtMoney(inTotal)}</p>
+              <p className="mt-0.5 text-[12px] text-white/75">收入</p>
+            </div>
+          </div>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-8 pt-4">
+          <p className="mb-2 text-[13px] font-medium text-black/45 dark:text-white/45">当月支出构成</p>
+          <div className="overflow-hidden rounded-[12px] bg-white px-4 dark:bg-[#1A1A1A]" data-testid="peek-bill-stats">
+            {groups.length === 0 ? (
+              <p className="py-8 text-center text-[13px] text-black/35 dark:text-white/35">TA 这个月还没花过钱</p>
+            ) : (
+              groups.map((g, i) => (
+                <div key={g.label} className={`py-3 ${i > 0 ? 'border-t border-black/[0.05] dark:border-white/[0.07]' : ''}`}>
+                  <div className="flex items-center justify-between text-[14px]">
+                    <span>{g.label}</span>
+                    <span className="font-medium tabular-nums">¥{fmtMoney(g.sum)}</span>
+                  </div>
+                  <div className="mt-2 h-[6px] overflow-hidden rounded-full bg-black/[0.06] dark:bg-white/10">
+                    <span
+                      className="block h-full rounded-full bg-gradient-to-r from-[#0BC268] to-[#069A4E]"
+                      style={{ width: `${outTotal > 0 ? Math.max(4, Math.round((g.sum / outTotal) * 100)) : 0}%` }}
+                    />
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+          <p className="mt-4 text-center text-[11px] text-black/30 dark:text-white/30">
+            TA 的账单由 AI 按人设生成 · 仅供娱乐
+          </p>
         </div>
         {toastMsg && <PeekToast msg={toastMsg} />}
       </div>

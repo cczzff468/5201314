@@ -1,0 +1,230 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { completeWithFallback, extractUpstreamConfig, readJsonBody } from '@/lib/server-llm';
+
+export const runtime = 'nodejs';
+
+/**
+ * 「查手机」实时互动接口（v4.9.84 第八轮机主令）：
+ *
+ * - mode=call：机主拿起 TA 的手机、以 TA 的身份（或自报家门）给 TA 通讯录里的人打电话——
+ *   LLM 扮演接电话的亲友，按 TA 的人设与两人关系回应；对「是不是 TA 本人在说话」有人会察觉、
+ *   有人大大咧咧察觉不到（由模型按说话内容与关系亲疏自行拿捏）；
+ * - mode=chat：在 TA 的微信 / 短信里给别人发消息，对方按人设回复（微信口语化 / 短信简短）；
+ * - mode=book：翻开 TA 书架上的一本书——生成可读的正文（2~3 章，每章 3~6 段）；
+ * - mode=calllog：把 TA 最近通话里的一通电话展开成通话内容（对话记录 + 时长）。
+ *
+ * 请求：{ config?, mode, charName, persona?, ownerName?, memories?,
+ *         peer?: { name, relation, lines? }, turns?: { me: boolean, text: string }[],
+ *         call?: { kind, when }, book?: { title, author?, note? }, scene?: 'wx' | 'sms' }
+ * 响应：call → { reply: { text, aware, hangup } }；chat → { reply: { text } }
+ *       book → { book: { author, intro, chapters } }；calllog → { log: { lines, dur } }
+ *
+ * 无状态、不落库——会话历史由前端逐轮带上；书籍与通话记录由前端缓存 IndexedDB。
+ */
+
+/** 宽松 JSON 提取（复用 phone-peek 的口径：去围栏 → 首{ 末} → 尾逗号修复） */
+function looseJson(text: string): Record<string, unknown> | null {
+  if (!text) return null;
+  let t = text.trim().replace(/^```[a-zA-Z]*\s*\n?/, '').replace(/\n?```\s*$/, '');
+  const first = t.indexOf('{');
+  const last = t.lastIndexOf('}');
+  if (first < 0 || last <= first) {
+    console.error('[peek-live] no json in reply:', text.slice(0, 200));
+    return null;
+  }
+  const slice = t.slice(first, last + 1);
+  try {
+    return JSON.parse(slice) as Record<string, unknown>;
+  } catch {
+    try {
+      return JSON.parse(slice.replace(/,\s*([}\]])/g, '$1')) as Record<string, unknown>;
+    } catch {
+      console.error('[peek-live] json parse fail:', slice.slice(0, 120), '…tail…', slice.slice(-160));
+      return null;
+    }
+  }
+}
+
+function str(v: unknown, max = 400): string {
+  if (typeof v !== 'string') return '';
+  return v.replace(/\s+$/g, '').trim().slice(0, max);
+}
+
+function turnsToScript(
+  turns: { me: boolean; text: string }[],
+  peerName: string,
+  meLabel: string,
+): string {
+  return turns
+    .filter((t) => t.text.trim())
+    .slice(-12)
+    .map((t) => `${t.me ? `${meLabel}（打电话这方）` : peerName}：「${t.text.trim()}」`)
+    .join('\n');
+}
+
+export async function POST(req: NextRequest) {
+  const body = await readJsonBody(req);
+  if (!body) return NextResponse.json({ error: '请求体不是合法 JSON' }, { status: 400 });
+
+  const mode = typeof body.mode === 'string' ? body.mode : '';
+  const charName = typeof body.charName === 'string' && body.charName.trim() ? body.charName.trim().slice(0, 40) : 'TA';
+  const persona = typeof body.persona === 'string' ? body.persona.trim().slice(0, 4000) : '';
+  const ownerName = typeof body.ownerName === 'string' ? body.ownerName.trim().slice(0, 40) : '机主';
+  const memories = typeof body.memories === 'string' ? body.memories.trim().slice(0, 2400) : '';
+  const scene = body.scene === 'sms' ? 'sms' : 'wx';
+  const config = extractUpstreamConfig(body.config);
+  const peer = body.peer && typeof body.peer === 'object' ? (body.peer as Record<string, unknown>) : {};
+  const peerName = str(peer.name, 24) || '对方';
+  const peerRelation = str(peer.relation, 24) || 'TA 的朋友';
+  const peerLines = Array.isArray(peer.lines)
+    ? (peer.lines as unknown[]).map((l) => str(l, 200)).filter(Boolean).slice(-6).join('\n')
+    : '';
+  const turns = Array.isArray(body.turns)
+    ? (body.turns as unknown[])
+        .map((t) => {
+          const o = t && typeof t === 'object' ? (t as Record<string, unknown>) : {};
+          return { me: o.me === true, text: str(o.text, 200) };
+        })
+        .filter((t) => t.text)
+    : [];
+
+  /** 通话/聊天模式的公共人设块：接电话的人是谁 + TA 是谁 + 两人关系 */
+  const roleBase = [
+    `你正在扮演「${peerName}」——${charName}手机里的${peerRelation}。${charName}的人设（你熟识的这个人）：`,
+    persona ? persona : `（无人设细节，按「${peerRelation}」的常识相处）`,
+    peerLines ? `\n你与${charName}最近在微信里的聊天（你熟悉TA的说话习惯与近况）：\n${peerLines}` : '',
+    memories ? `\n【${charName}与${ownerName}（TA的对象）的记忆库】\n${memories}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  try {
+    // ---------------- mode=call：接电话 ----------------
+    if (mode === 'call') {
+      const script = turnsToScript(turns, peerName, '来电的人');
+      const system = [
+        `你正在接一通打给「${charName}」的电话，你扮演接电话方「${peerName}」（${peerRelation}）。`,
+        roleBase,
+        '通话设定：',
+        `1. 现在拿起${charName}手机打电话的人不一定是${charName}本人——可能是TA自己，也可能是TA的对象${ownerName}，或是别人；说话内容由对方打字决定，你只按听到的内容反应；`,
+        '2. 是否察觉「不是TA本人」由你拿捏：关系越亲近越容易察觉（妈妈/对象级别的亲友聊两句就能听出不对劲），不熟或大大咧咧的人则可能一直没发现；察觉后要有真实反应（疑惑、追问、打趣、试探都可以，但不要突然挂断除非对方明显冒犯）；',
+        `3. 如果对方自报身份（比如「我是${ownerName}，TA的对象」），你认识这个人——按你们的关系自然回应（长辈会热情关心、朋友会调侃、同事会客气）；`,
+        '4. 说话像真实通话：口语化、一句一答、每句不超过40字；不写动作旁白、不出戏、不提「AI」「系统」；',
+        '5. 结尾自然，不要每句都问问题。',
+        script
+          ? `\n通话到目前为止（新的一句由你接）：\n${script}`
+          : `\n电话刚接通，对面还没说话——请输出你接起电话的第一句（喂/称呼${charName}的小名/随口寒暄，贴你的人设语气）。`,
+        '只输出一个 JSON 对象：{ "text": "你说的话（40字内）", "aware": true或false（你是否已察觉对方可能不是TA本人）, "hangup": true或false（你是否想挂断——除非对方明显冒犯或你完全不耐烦，否则false） }。字符串内不要出现英文双引号。',
+      ]
+        .filter(Boolean)
+        .join('\n');
+      const raw = looseJson((await completeWithFallback(config, [{ role: 'system', content: system }, { role: 'user', content: script ? '来电的人刚说了最后一句话，请你接话，只输出 JSON。' : '电话接通了，说出你的第一句话，只输出 JSON。' }])).text);
+      const o = raw ?? {};
+      const text = str(o.text, 160);
+      if (!text) return NextResponse.json({ error: '对方没接上话，再试一次' }, { status: 502 });
+      return NextResponse.json({
+        reply: { text, aware: o.aware === true, hangup: o.hangup === true },
+      });
+    }
+
+    // ---------------- mode=chat：微信/短信文字聊天 ----------------
+    if (mode === 'chat') {
+      const script = turnsToScript(turns, peerName, `${charName}`);
+      const system = [
+        scene === 'sms'
+          ? `你在用短信和「${charName}」互发消息，你扮演「${peerName}」（${peerRelation}）。短信简短直接，一两句一条。`
+          : `你在用微信和「${charName}」聊天，你扮演「${peerName}」（${peerRelation}）。口语化、可带一点表情语气词。`,
+        roleBase,
+        '聊天设定：',
+        `1. 现在替${charName}打字发消息的人不一定是TA本人——可能是TA的对象${ownerName}在用TA的手机，也可能是TA自己；只按消息内容反应，察觉与否由你按关系亲疏拿捏（亲近的人容易察觉口吻不对）；`,
+        `2. 对方若自报是${ownerName}（TA的对象），你认识——按你们的关系回应；`,
+        '3. 每条回复不超过60字，像真人发消息；不出戏、不提「AI」；没有必须提的问题就自然收尾。',
+        script
+          ? `\n聊天记录（最新一条在末尾，由你回复）：\n${script}`
+          : `\n这是${charName}（或TA对象）发给你的第一条消息，请你回复。`,
+        '只输出一个 JSON 对象：{ "text": "你的回复（60字内）" }。字符串内不要出现英文双引号。',
+      ]
+        .filter(Boolean)
+        .join('\n');
+      const raw = looseJson((await completeWithFallback(config, [{ role: 'system', content: system }, { role: 'user', content: script ? '对方刚发来最后一条消息，请你回复，只输出 JSON。' : '对方发来了第一条消息，请你回复，只输出 JSON。' }])).text);
+      const text = str(raw?.text, 200);
+      if (!text) return NextResponse.json({ error: '对方没有回消息，再试一次' }, { status: 502 });
+      return NextResponse.json({ reply: { text } });
+    }
+
+    // ---------------- mode=book：翻开一本书 ----------------
+    if (mode === 'book') {
+      const book = body.book && typeof body.book === 'object' ? (body.book as Record<string, unknown>) : {};
+      const title = str(book.title, 40);
+      if (!title) return NextResponse.json({ error: '书名缺失' }, { status: 400 });
+      const author = str(book.author, 40);
+      const note = str(book.note, 200);
+      const system = [
+        `你在为「查手机」功能生成一本书的正文节选。${charName}的书架上放着这本《${title}》${author ? `（${author}）` : ''}${note ? `，TA的读后感想是：「${note}」` : ''}。`,
+        '生成要求：',
+        '1. 如果这是一本你知道的真实出版书：按原书开篇的情节与文风忠实续写节选（写到能读的程度即可）；',
+        '2. 如果你不确定这本书：按书名与TA的感想虚构一本气质相符的文学作品的开篇节选，文笔要好；',
+        '3. 输出2到3章，每章3到5段，每段40~120字；第一段从作品开篇进入；',
+        `4. 内容健康温暖，贴合${charName}会喜欢读的东西（可在细节里呼应TA的人设兴趣）；`,
+        '5. 只输出一个 JSON 对象：{ "author": "作者名", "intro": "一句话介绍（30字内）", "chapters": [ { "title": "章节标题", "paras": ["段落1", "段落2", "…"] } ] }。所有字符串内部用中文引号，不要出现英文双引号；不要注释与尾逗号。',
+      ].join('\n');
+      const raw = looseJson((await completeWithFallback(config, [{ role: 'system', content: system }, { role: 'user', content: `请输出《${title}》的开篇节选 JSON。` }])).text);
+      const o = raw ?? {};
+      const chapters = Array.isArray(o.chapters)
+        ? (o.chapters as unknown[])
+            .map((c) => {
+              const oc = c && typeof c === 'object' ? (c as Record<string, unknown>) : {};
+              const paras = Array.isArray(oc.paras)
+                ? (oc.paras as unknown[]).map((p) => str(p, 400)).filter(Boolean).slice(0, 8)
+                : [];
+              if (!paras.length) return null;
+              return { title: str(oc.title, 24) || '正文', paras };
+            })
+            .filter((c): c is { title: string; paras: string[] } => Boolean(c))
+            .slice(0, 4)
+        : [];
+      if (!chapters.length) return NextResponse.json({ error: '这本书没翻开成功，再试一次' }, { status: 502 });
+      return NextResponse.json({
+        book: { author: str(o.author, 40) || author, intro: str(o.intro, 60), chapters },
+      });
+    }
+
+    // ---------------- mode=calllog：展开一通电话的通话内容 ----------------
+    if (mode === 'calllog') {
+      const call = body.call && typeof body.call === 'object' ? (body.call as Record<string, unknown>) : {};
+      const kind = call.kind === 'out' ? 'out' : call.kind === 'miss' ? 'miss' : 'in';
+      const when = str(call.when, 24) || '最近';
+      const system = [
+        `你在还原「${charName}」手机通话记录里的一通电话：${when}，${kind === 'out' ? `${charName}打给了${peerName}` : kind === 'in' ? `${peerName}打来了` : `${peerName}打来但${charName}没接到`}（${peerRelation}）。`,
+        roleBase,
+        '还原要求：',
+        `1. 输出这通电话的对话内容${kind === 'miss' ? '（未接来电：只还原对方在这通没接到的电话里想说什么——1到2句留言，me 全为 false）' : '（4到8个来回，双方每句不超过40字，口语贴两人人设）'}；`,
+        kind === 'miss' ? '2. 留言短而自然（对方还不知道没被接到）；' : '2. 通话自然收尾（聊完正事/寒暄完挂断）；',
+        `3. me=true 表示${charName}说的，false 表示${peerName}说的；`,
+        '4. 只输出一个 JSON 对象：{ "lines": [ { "me": true或false, "text": "说的话" } ], "dur": "通话时长文案（如 3分12秒）" }。字符串内不要出现英文双引号。',
+      ]
+        .filter(Boolean)
+        .join('\n');
+      const raw = looseJson((await completeWithFallback(config, [{ role: 'system', content: system }, { role: 'user', content: `请输出${charName}与${peerName}这通电话（${when}）的对话 JSON。` }])).text);
+      const o = raw ?? {};
+      const lines = Array.isArray(o.lines)
+        ? (o.lines as unknown[])
+            .map((l) => {
+              const ol = l && typeof l === 'object' ? (l as Record<string, unknown>) : {};
+              const text = str(ol.text, 160);
+              if (!text) return null;
+              return { me: ol.me === true, text };
+            })
+            .filter((l): l is { me: boolean; text: string } => Boolean(l))
+            .slice(0, 12)
+        : [];
+      if (!lines.length) return NextResponse.json({ error: '这通电话没还原出来，再试一次' }, { status: 502 });
+      return NextResponse.json({ log: { lines, dur: str(o.dur, 16) || (kind === 'miss' ? '未接通' : '1分08秒') } });
+    }
+
+    return NextResponse.json({ error: '未知的 mode' }, { status: 400 });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '生成失败';
+    return NextResponse.json({ error: msg }, { status: 502 });
+  }
+}

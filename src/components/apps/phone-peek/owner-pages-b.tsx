@@ -53,6 +53,8 @@ import { SheetShell } from '@/components/apps/notes/notes-ui';
 import { avatarFor, type ContactRecord } from '@/lib/contacts';
 import type { PeekAppCard, PeekBrowserSite, PeekBrowserVideo, PeekForumPost } from '@/lib/phone-peek';
 import type { PeekPageCtx } from './pages';
+// v4.9.84 机主令「阅读APP里面的书可以阅读」：书籍详情页「翻开读读」进阅读器（live.tsx）
+import { PeekBookReader } from './live';
 
 // ---------------- 通用小工具（本文件内自用，一律不导出） ----------------
 
@@ -1332,6 +1334,8 @@ export function PeekReadingPage({ ctx }: { ctx: PeekPageCtx }) {
   const [toastMsg, showToast] = usePeekToast();
   const [openIdx, setOpenIdx] = useState<number | null>(null);
   const [tab, setTab] = useState<RdTab>('shelf');
+  /** v4.9.84：翻开这本书进阅读器 */
+  const [readerOpen, setReaderOpen] = useState(false);
   const t = RD_THEME;
   const glass = { background: t.cardBg, boxShadow: 'inset 0 0 0 1px ' + t.cardRing } as const;
   const openCard = openIdx !== null ? (cards[openIdx] ?? null) : null;
@@ -1343,6 +1347,18 @@ export function PeekReadingPage({ ctx }: { ctx: PeekPageCtx }) {
     ctx.onRefreshApp('reading');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ctx.onRefreshApp]);
+
+  // ---------------- v4.9.84 阅读器（真翻书：AI 生成可读正文，按联系人缓存） ----------------
+  if (openCard && readerOpen) {
+    return (
+      <PeekBookReader
+        ctx={ctx}
+        book={{ title: openCard.title, author: openCard.tag || undefined, note: openCard.text }}
+        progressLine={openProg ? `TA 已读 ${openProg.cur}/${openProg.total} 页 · 读到第 ${openProg.chapter} 章` : undefined}
+        onBack={() => setReaderOpen(false)}
+      />
+    );
+  }
 
   return (
     <div
@@ -1418,6 +1434,20 @@ export function PeekReadingPage({ ctx }: { ctx: PeekPageCtx }) {
                 {openCard.text}
               </p>
             </div>
+            {/* v4.9.84 机主令「阅读APP里面的书可以阅读」：翻开读读（AI 生成正文，阅读器翻章） */}
+            <button
+              type="button"
+              onClick={() => setReaderOpen(true)}
+              data-testid="peek-book-open-read"
+              className="mt-5 flex w-full items-center justify-center gap-2 rounded-full py-3.5 text-[15px] font-semibold text-white transition active:scale-[0.98]"
+              style={{ background: `linear-gradient(135deg, ${t.gradFrom}, ${t.gradTo})`, boxShadow: `0 8px 24px ${t.accent}55` }}
+            >
+              <BookOpen className="h-[18px] w-[18px]" strokeWidth={2.2} aria-hidden="true" />
+              翻开读读
+            </button>
+            <p className="mt-2.5 text-center text-[11.5px]" style={{ color: t.textSub }}>
+              替你翻开这本书的开篇 · 第一次要现排版，稍等一会儿
+            </p>
             <p className="mt-4 text-center text-[11px] leading-relaxed" style={{ color: t.textSub }}>
               TA 的书架由 AI 按 TA 的人设与你们的记忆生成
             </p>
