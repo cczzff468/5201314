@@ -16,7 +16,7 @@
  *   时白面板+文字）→照片点开全屏查看器）；我们=机主同款（蕾丝恋爱日记卡：方格纸底纹+
  *   双头像+恋爱进度条+在一起天数 + 恋爱资料/纪念日/每天想你…七行列表，可点的开板块详情）。
  * - 美团（PeekMeituanPage）：三 tab 结构与机主完全同款——首页=品牌黄头+分类宫格+
- *   「特价团」聚合卡 + 商家瀑布流（TA 的订单店名变出的商家卡：评分/月售/配送时长按店名
+ *   「特价团」聚合卡 + 商家瀑布流（订单店名变出的商家卡：评分/月售/配送时长按店名
  *   稳定哈希，和机主一起的店带黄标——订单不再堆在首页）；购物车=机主同款购物车页
  *   （cart=true 的订单变商家分组：勾选/数量步进/合计结算条，管理模式删除按钮，空态卡）；
  *   我的=机主同款（淡黄头+会员卡+三权益+神券行 + 收藏/浏览记录/红包卡券/骑手宫格 +
@@ -37,7 +37,11 @@
  *   返回 TA 主屏才用 ctx.onBack()。
  * - 顶部状态栏：页面根自带 pt-[54px]，底色从物理屏顶 y=0 铺满（全屏）；订单/商品详情、
  *   订单列表页、相册照片网格、照片查看器均为独立整页/覆盖层，顶栏自带状态栏垫。
- * - 代码零 emoji，图标一律 lucide-react；页底小字注明内容由 AI 按 TA 人设生成。
+ * - 代码零 emoji，图标一律 lucide-react。
+ *
+ * v4.9.85 机主令「美团/淘宝订单界面换成普通样式」：订单列表/详情删状态徽标、分类胶囊、
+ * 赠礼角标与抒情小作文，内容改商品+数量+价格清单；订单页标题去「TA 的」前缀改「订单」；
+ * 美团/淘宝各页 AI 生成页脚小字全部清除（首页瀑布流商品卡角标保留）。
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -151,6 +155,8 @@ function useTbItems(ctx: PeekPageCtx) {
 interface MtOrderView {
   shop: string;
   what: string;
+  /** v4.9.85 机主令「订单界面普通样式」：商品清单（每行一项，如 "牛杂萝卜煲 x1"） */
+  items: string[];
   when: string;
   tag: string;
   price: string;
@@ -166,10 +172,11 @@ function cardPriceOf(text: string): string {
 }
 
 function mtViewOf(orders: PeekMtOrder[], cards: PeekAppCard[]): MtOrderView[] {
-  if (orders.length > 0) return orders;
+  if (orders.length > 0) return orders.map((o) => ({ ...o, items: o.items && o.items.length ? o.items : [o.what] }));
   return cards.map((c) => ({
     shop: c.title,
     what: c.text,
+    items: [c.text.slice(0, 24)],
     when: c.when,
     tag: c.tag,
     price: cardPriceOf(c.text),
@@ -187,6 +194,10 @@ interface TbItemView {
   price: string;
   forOwner: boolean;
   cart: boolean;
+  /** v4.9.85 机主令「订单界面普通样式」：购买数量（缺省兜底 1） */
+  count?: number;
+  /** v4.9.85 机主令「订单界面普通样式」：规格（如 白色/L码） */
+  spec?: string;
 }
 
 function tbViewOf(items: PeekTbItem[], cards: PeekAppCard[], ownerName: string): TbItemView[] {
@@ -2141,19 +2152,15 @@ export function PeekMeituanPage({ ctx }: { ctx: PeekPageCtx }) {
               <Utensils className="h-3 w-3 text-[#FF8A00]" strokeWidth={2.4} aria-hidden="true" />
             </span>
             <span className="min-w-0 flex-1 truncate text-[16px] font-bold text-black/90">{o.shop}</span>
-            <span className="shrink-0 text-[12px] font-medium text-[#00B578]">{o.cart ? '待下单' : '已完成'}</span>
-            {o.tag ? (
-              <span className="shrink-0 rounded-[3px] border border-black/15 px-1 py-px text-[10px] text-black/45">
-                {o.tag}
-              </span>
-            ) : null}
           </span>
           <span className="mt-2.5 flex items-center gap-2.5">
             <span className={`grid h-[64px] w-[64px] shrink-0 place-items-center rounded-lg ${thumb.chip}`}>
               <ThumbIcon className="h-6 w-6" strokeWidth={1.9} aria-hidden="true" />
             </span>
             <span className="min-w-0 flex-1">
-              <span className="line-clamp-2 text-[14px] leading-snug text-black/85">{o.what}</span>
+              {(o.items ?? [o.what]).map((it, k) => (
+                <span key={k} className="block truncate text-[13.5px] leading-[1.45] text-black/80">{it}</span>
+              ))}
               <span className="mt-1 flex items-center justify-between gap-2">
                 <span className="min-w-0 truncate text-[12px] text-black/40">{o.when || '最近'}</span>
                 {o.price ? (
@@ -2166,7 +2173,7 @@ export function PeekMeituanPage({ ctx }: { ctx: PeekPageCtx }) {
         <div className="mt-3 flex items-center justify-end gap-2 border-t border-black/[0.06] pt-2.5">
           <button
             type="button"
-            onClick={() => showToast('TA 的订单操作就免了')}
+            onClick={() => showToast('订单操作就免了')}
             className="mr-auto text-[13px] text-black/45 active:opacity-60"
           >
             更多
@@ -2212,38 +2219,13 @@ export function PeekMeituanPage({ ctx }: { ctx: PeekPageCtx }) {
           <span className="w-12 shrink-0" aria-hidden="true" />
         </div>
         <div className="thin-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-24 pt-3">
-          {/* 状态条（已完成 / 购物车待下单） */}
-          <div className="rounded-2xl bg-white p-4 shadow-[0_1px_6px_rgba(0,0,0,0.04)]">
-            <div className="flex items-center gap-2.5">
-              <span
-                className={`grid h-9 w-9 shrink-0 place-items-center rounded-full ${
-                  cur.cart ? 'bg-[#FF9500]/10' : 'bg-[#00B578]/10'
-                }`}
-              >
-                {cur.cart ? (
-                  <ClockIcon className="h-5 w-5 text-[#FF9500]" strokeWidth={2.2} aria-hidden="true" />
-                ) : (
-                  <CircleCheck className="h-5 w-5 text-[#00B578]" strokeWidth={2.2} aria-hidden="true" />
-                )}
-              </span>
-              <div className="min-w-0">
-                <p className="text-[17px] font-bold text-black/90">{cur.cart ? '还加在购物车里' : '已完成'}</p>
-                <p className="mt-0.5 truncate text-[12px] text-black/40">
-                  {cur.cart ? 'TA 想吃的还没舍得下单' : `${cur.when || '最近'}下单 · 感谢 TA 的消费`}
-                </p>
-              </div>
-            </div>
-          </div>
-          {/* 店名大字卡（黄圆标 + 店名 + tag 胶囊 + 和机主一起双徽标） */}
+          {/* 店名大字卡（黄圆标 + 店名 + 和机主一起双徽标） */}
           <div className="mt-2.5 rounded-2xl bg-white px-4 py-3.5 shadow-[0_1px_6px_rgba(0,0,0,0.04)]">
             <div className="flex items-center gap-2">
               <span className={`grid h-[34px] w-[34px] shrink-0 place-items-center rounded-lg ${curThumb.chip}`}>
                 <CurThumbIcon className="h-[18px] w-[18px]" strokeWidth={2} aria-hidden="true" />
               </span>
               <p className="min-w-0 flex-1 truncate text-[19px] font-bold text-black/90">{cur.shop}</p>
-              {cur.tag ? (
-                <span className="shrink-0 rounded-[3px] border border-black/15 px-1 py-px text-[10px] text-black/45">{cur.tag}</span>
-              ) : null}
               {cur.withOwner ? (
                 <span className="flex shrink-0 items-center gap-1 rounded-full bg-[#FFE8F1] px-1.5 py-[2px]">
                   <span className="flex -space-x-1.5">
@@ -2269,15 +2251,11 @@ export function PeekMeituanPage({ ctx }: { ctx: PeekPageCtx }) {
               ) : null}
             </div>
           </div>
-          {/* 订单信息行（时间 / 分类 / 金额 / 细节全文） */}
+          {/* 订单信息行（时间 / 金额 / 商品清单） */}
           <div className="mt-2.5 overflow-hidden rounded-2xl bg-white px-4 shadow-[0_1px_6px_rgba(0,0,0,0.04)]">
             <div className="flex items-center justify-between gap-3 border-b border-black/[0.05] py-2.5">
               <span className="shrink-0 text-[13px] text-black/45">{cur.cart ? '加购时间' : '下单时间'}</span>
               <span className="min-w-0 truncate text-right text-[14px] text-black/80">{cur.when || '最近'}</span>
-            </div>
-            <div className="flex items-center justify-between gap-3 border-b border-black/[0.05] py-2.5">
-              <span className="shrink-0 text-[13px] text-black/45">分类</span>
-              <span className="min-w-0 truncate text-right text-[14px] text-black/80">{cur.tag || '外卖'}</span>
             </div>
             {cur.price ? (
               <div className="flex items-center justify-between gap-3 border-b border-black/[0.05] py-2.5">
@@ -2285,19 +2263,25 @@ export function PeekMeituanPage({ ctx }: { ctx: PeekPageCtx }) {
                 <span className="text-right text-[18px] font-bold text-[#FF6000]">¥{cur.price}</span>
               </div>
             ) : null}
-            <div className="py-2.5">
-              <span className="block text-[13px] text-black/45">{cur.cart ? 'TA 想点的' : '订单细节'}</span>
-              <p className="mt-1 whitespace-pre-wrap break-words text-[14px] leading-relaxed text-black/80">{cur.what}</p>
+            <div className="border-b border-black/[0.05] py-2.5">
+              <span className="block text-[13px] text-black/45">商品清单</span>
+              <div className="mt-1.5 flex flex-col gap-1.5">
+                {(cur.items ?? [cur.what]).map((it, k) => (
+                  <p key={k} className="flex items-baseline justify-between gap-3 text-[14px] text-black/80">
+                    <span className="min-w-0 break-words">{it.replace(/\s*[x×]\s*\d+\s*$/, '')}</span>
+                    <span className="shrink-0 tabular-nums text-black/55">{(it.match(/[x×]\s*(\d+)\s*$/) ?? [, '1'])[1]} 件</span>
+                  </p>
+                ))}
+              </div>
             </div>
           </div>
-          <p className="px-4 pb-2 pt-4 text-center text-[11px] text-black/35">TA 的美团内容由 AI 按 TA 人设生成</p>
         </div>
         {/* 底部操作条 */}
         <div className="relative z-20 shrink-0 border-t border-black/[0.06] bg-white px-4 pb-[max(12px,env(safe-area-inset-bottom))] pt-2.5">
           <div className="flex items-center justify-end gap-2.5">
             <button
               type="button"
-              onClick={() => showToast('TA 的订单操作就免了')}
+              onClick={() => showToast('订单操作就免了')}
               className="mr-auto text-[13px] text-black/45 active:opacity-60"
             >
               更多
@@ -2351,11 +2335,11 @@ export function PeekMeituanPage({ ctx }: { ctx: PeekPageCtx }) {
               <ChevronLeft className="h-5 w-5" strokeWidth={2.4} aria-hidden="true" />
               <span>我的</span>
             </button>
-            <span className="text-[17px] font-semibold text-black/90">TA 的订单</span>
+            <span className="text-[17px] font-semibold text-black/90">订单</span>
             <button
               type="button"
               aria-label="搜索订单"
-              onClick={() => showToast('TA 的订单就翻到这些')}
+              onClick={() => showToast('订单就翻到这些')}
               className="grid h-9 w-9 shrink-0 place-items-center rounded-full active:bg-black/5"
             >
               <Search className="h-[19px] w-[19px] text-black/60" strokeWidth={2.2} aria-hidden="true" />
@@ -2381,11 +2365,11 @@ export function PeekMeituanPage({ ctx }: { ctx: PeekPageCtx }) {
             {busy && view.length === 0 ? (
               <p className="flex items-center justify-center gap-1.5 py-6 text-[12px] text-black/40">
                 <RefreshCw className="h-4 w-4 animate-spin text-[#FFC300]" aria-hidden="true" />
-                AI 正在翻 TA 的订单…
+                AI 正在翻订单…
               </p>
             ) : ordersTab === '全部' ? (
               doneRows.length === 0 ? (
-                <p className="py-10 text-center text-[14px] text-black/40">还没翻到 TA 的订单</p>
+                <p className="py-10 text-center text-[14px] text-black/40">还没翻到订单</p>
               ) : (
                 <div className="mt-2 rounded-2xl bg-white shadow-[0_1px_6px_rgba(0,0,0,0.04)]">
                   {doneRows.map(({ o, i }) => renderOrderRow(o, i))}
@@ -2405,7 +2389,6 @@ export function PeekMeituanPage({ ctx }: { ctx: PeekPageCtx }) {
             ) : (
               <p className="py-10 text-center text-[14px] text-black/40">TA 没有这类订单</p>
             )}
-            <p className="pb-2 pt-4 text-center text-[11px] text-black/35">TA 的美团内容由 AI 按 TA 人设生成</p>
           </div>
         </div>
       ) : tab === 'home' ? (
@@ -2536,7 +2519,7 @@ export function PeekMeituanPage({ ctx }: { ctx: PeekPageCtx }) {
               </div>
             ) : (
               <>
-                {/* 特价团聚合卡（机主 DealListCard 同款观感：TA 的订单店名变出的团购） */}
+                {/* 特价团聚合卡（机主 DealListCard 同款观感：订单店名变出的团购） */}
                 {doneRows.length > 0 ? (
                   <div className="mt-2.5 break-inside-avoid rounded-xl bg-white p-3 shadow-[0_1px_6px_rgba(0,0,0,0.04)]">
                     <div className="flex items-center gap-1.5">
@@ -2576,7 +2559,7 @@ export function PeekMeituanPage({ ctx }: { ctx: PeekPageCtx }) {
                   </div>
                 ) : null}
 
-                {/* 商家瀑布流（TA 的订单店名变出的商家卡：评分/月售/配送造数按店名稳定哈希） */}
+                {/* 商家瀑布流（订单店名变出的商家卡：评分/月售/配送造数按店名稳定哈希） */}
                 {doneRows.length > 0 ? (
                   <>
                     <p className="px-4 pb-1.5 pt-3 text-[13px] font-bold text-black/75">猜你喜欢 · TA 常逛的店</p>
@@ -2626,8 +2609,6 @@ export function PeekMeituanPage({ ctx }: { ctx: PeekPageCtx }) {
                 ) : null}
               </>
             )}
-
-            <p className="px-4 pb-3 pt-2 text-center text-[11px] text-black/35">TA 的美团内容由 AI 按 TA 人设生成</p>
           </div>
         </>
       ) : tab === 'cart' ? (
@@ -2737,9 +2718,13 @@ export function PeekMeituanPage({ ctx }: { ctx: PeekPageCtx }) {
                             <ThumbIcon className="h-7 w-7" strokeWidth={1.6} aria-hidden="true" />
                           </button>
                           <div className="flex min-w-0 flex-1 flex-col self-stretch">
-                            <p className="line-clamp-1 text-[14px] font-medium text-black/85">
-                              {o.what.split(/[，,。;；\n]/)[0]?.slice(0, 16) || '想吃的'}
-                            </p>
+                            <span className="flex min-w-0 flex-col">
+                              {(o.items ?? [o.what]).map((it, k) => (
+                                <span key={k} className="line-clamp-1 text-[13px] leading-[1.45] text-black/80">
+                                  {it || '想吃的'}
+                                </span>
+                              ))}
+                            </span>
                             {o.tag ? <p className="mt-0.5 line-clamp-1 text-[11px] text-black/40">{o.tag}</p> : null}
                             {manage ? (
                               <button
@@ -2790,7 +2775,7 @@ export function PeekMeituanPage({ ctx }: { ctx: PeekPageCtx }) {
                     <Trash2 className="h-4 w-4" aria-hidden="true" /> 清空购物车
                   </button>
                 ) : null}
-                <p className="px-4 pb-2 pt-4 text-center text-[11px] text-black/35">TA 加了还没下单的都在这里 · 由 AI 按 TA 人设生成</p>
+                <p className="px-4 pb-2 pt-4 text-center text-[11px] text-black/35">TA 加了还没下单的都在这里</p>
               </>
             )}
           </div>
@@ -3047,7 +3032,7 @@ export function PeekMeituanPage({ ctx }: { ctx: PeekPageCtx }) {
             ))}
           </div>
 
-          <p className="py-4 text-center text-[10px] text-black/25">美团 v10.18.0 · TA 的美团内容由 AI 按 TA 人设生成</p>
+          <p className="py-4 text-center text-[10px] text-black/25">美团 v10.18.0</p>
         </div>
       )}
 
@@ -3290,33 +3275,29 @@ export function PeekTaobaoPage({ ctx }: { ctx: PeekPageCtx }) {
                 <p className="shrink-0 text-[28px] font-black leading-none text-[#FF5000]">¥{cur.price}</p>
               ) : null}
             </div>
-            <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-              {cur.tag ? (
-                <span className="shrink-0 rounded-full bg-[#FFE8DA] px-2 py-0.5 text-[10.5px] font-medium text-[#FF5000]">
-                  {cur.tag}
-                </span>
-              ) : null}
-              <span
-                className={`shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-medium ${
-                  cur.cart ? 'bg-black/[0.05] text-black/50' : 'bg-[#E8F7EE] text-[#00A860]'
-                }`}
-              >
-                {cur.cart ? '还在购物车' : '已下单'}
-              </span>
-              {cur.forOwner ? (
-                <span className="shrink-0 rounded-[3px] bg-gradient-to-r from-[#FF2D2D] to-[#FF5000] px-1.5 py-0.5 text-[10px] font-bold text-white">
-                  送你的
-                </span>
-              ) : null}
-            </div>
-            {/* 理由全文 */}
-            <div className="mt-3 border-t border-black/[0.05] pt-3">
-              <p className="text-[11px] font-medium text-black/40">TA 的理由 / 订单备注</p>
-              <p className="mt-1 whitespace-pre-wrap break-words text-[15px] leading-relaxed text-black/85">{cur.reason}</p>
-              <p className="mt-2 text-right text-[12px] text-black/40">{cur.when || '最近'}</p>
-            </div>
+            {/* 购物车=TA 的理由全文；已下单=订单普通样式（规格 / 数量 / 下单时间） */}
+            {cur.cart ? (
+              <div className="mt-3 border-t border-black/[0.05] pt-3">
+                <p className="text-[11px] font-medium text-black/40">TA 的理由 / 订单备注</p>
+                <p className="mt-1 whitespace-pre-wrap break-words text-[15px] leading-relaxed text-black/85">{cur.reason}</p>
+                <p className="mt-2 text-right text-[12px] text-black/40">{cur.when || '最近'}</p>
+              </div>
+            ) : (
+              <div className="mt-3 border-t border-black/[0.05] pt-3">
+                {cur.spec ? (
+                  <p className="text-[13px] text-black/45">
+                    规格<span className="ml-3 text-[14px] text-black/80">{cur.spec}</span>
+                  </p>
+                ) : null}
+                <p className={cur.spec ? 'mt-1.5 text-[13px] text-black/45' : 'text-[13px] text-black/45'}>
+                  数量<span className="ml-3 text-[14px] text-black/80">共 {cur.count ?? 1} 件</span>
+                </p>
+                <p className="mt-1.5 text-[13px] text-black/45">
+                  下单时间<span className="ml-3 text-[14px] text-black/80">{cur.when || '最近'}</span>
+                </p>
+              </div>
+            )}
           </div>
-          <p className="px-4 pb-2 pt-4 text-center text-[11px] text-black/35">TA 的淘宝内容由 AI 按 TA 人设生成</p>
         </div>
         {/* 底部操作条 */}
         <div className="relative z-20 shrink-0 border-t border-black/[0.06] bg-white px-4 pb-[max(12px,env(safe-area-inset-bottom))] pt-2.5">
@@ -3361,11 +3342,11 @@ export function PeekTaobaoPage({ ctx }: { ctx: PeekPageCtx }) {
               <ChevronLeft className="h-5 w-5" strokeWidth={2.4} aria-hidden="true" />
               <span>我的淘宝</span>
             </button>
-            <span className="text-[17px] font-semibold text-black/90">TA 的订单</span>
+            <span className="text-[17px] font-semibold text-black/90">订单</span>
             <button
               type="button"
               aria-label="搜索订单"
-              onClick={() => showToast('TA 的订单就翻到这些')}
+              onClick={() => showToast('订单就翻到这些')}
               className="grid h-9 w-9 shrink-0 place-items-center rounded-full active:bg-black/5"
             >
               <Search className="h-[19px] w-[19px] text-black/60" strokeWidth={2.2} aria-hidden="true" />
@@ -3391,11 +3372,11 @@ export function PeekTaobaoPage({ ctx }: { ctx: PeekPageCtx }) {
             {busy && view.length === 0 ? (
               <p className="flex items-center justify-center gap-1.5 py-6 text-[12px] text-black/40">
                 <RefreshCw className="h-4 w-4 animate-spin text-[#FF5000]" aria-hidden="true" />
-                AI 正在翻 TA 的订单…
+                AI 正在翻订单…
               </p>
             ) : ordersTab === '全部' ? (
               orderRows.length === 0 ? (
-                <p className="py-10 text-center text-[14px] text-black/40">还没翻到 TA 的订单</p>
+                <p className="py-10 text-center text-[14px] text-black/40">还没翻到订单</p>
               ) : (
                 <div className="space-y-2 px-2 pt-3">
                   {orderRows.map(({ it, i }) => (
@@ -3409,10 +3390,6 @@ export function PeekTaobaoPage({ ctx }: { ctx: PeekPageCtx }) {
                       <div className="flex w-full items-center gap-1.5">
                         <span className="mr-0.5 inline-block rounded-[3px] bg-[#FF5000] px-1 py-[1px] text-[10px] font-bold leading-none text-white">淘宝</span>
                         <span className="min-w-0 flex-1 truncate text-[14px] font-semibold text-black/85">{it.title}</span>
-                        {it.forOwner ? (
-                          <span className="shrink-0 rounded-[3px] bg-gradient-to-r from-[#FF2D2D] to-[#FF5000] px-1.5 py-0.5 text-[10px] font-bold text-white">送你的</span>
-                        ) : null}
-                        <span className="shrink-0 text-[12px] text-[#00A860]">已下单</span>
                       </div>
                       <div className="mt-2.5 flex items-center gap-2.5">
                         {(() => {
@@ -3425,11 +3402,8 @@ export function PeekTaobaoPage({ ctx }: { ctx: PeekPageCtx }) {
                           );
                         })()}
                         <div className="min-w-0 flex-1">
-                          <div className="line-clamp-2 text-[13.5px] leading-5 text-black/85">{it.reason}</div>
+                          <div className="line-clamp-1 text-[13px] leading-5 text-black/60">{it.spec ? `${it.spec} · ` : ''}共 {it.count ?? 1} 件</div>
                           <div className="mt-1 flex items-center gap-1.5">
-                            {it.tag ? (
-                              <span className="shrink-0 rounded-full bg-[#FFE8DA] px-2 py-0.5 text-[10px] font-medium text-[#FF5000]">{it.tag}</span>
-                            ) : null}
                             <span className="min-w-0 truncate text-[11.5px] text-black/40">{it.when || '最近'}</span>
                             {it.price ? (
                               <span className="ml-auto shrink-0 text-[16px] font-bold leading-none text-[#FF5000]">¥{it.price}</span>
@@ -3489,7 +3463,6 @@ export function PeekTaobaoPage({ ctx }: { ctx: PeekPageCtx }) {
             ) : (
               <p className="py-10 text-center text-[14px] text-black/40">TA 没有这类订单</p>
             )}
-            <p className="pb-2 pt-4 text-center text-[11px] text-black/35">TA 的淘宝内容由 AI 按 TA 人设生成</p>
           </div>
         </div>
       ) : tab === 'home' ? (
@@ -3686,8 +3659,6 @@ export function PeekTaobaoPage({ ctx }: { ctx: PeekPageCtx }) {
                 </div>
               </>
             )}
-
-            <p className="px-4 pb-3 pt-2 text-center text-[11px] text-black/35">TA 的淘宝内容由 AI 按 TA 人设生成</p>
           </div>
         </>
       ) : tab === 'video' ? (
@@ -3744,7 +3715,6 @@ export function PeekTaobaoPage({ ctx }: { ctx: PeekPageCtx }) {
               })}
             </div>
           )}
-          <p className="px-4 pb-2 pt-4 text-center text-[11px] text-black/35">TA 的淘宝内容由 AI 按 TA 人设生成</p>
         </div>
       ) : tab === 'msgs' ? (
         /* ---------- 消息（物流助手 / 购物车提醒；点开对应商品详情） ---------- */
@@ -3795,7 +3765,6 @@ export function PeekTaobaoPage({ ctx }: { ctx: PeekPageCtx }) {
               ))}
             </div>
           )}
-          <p className="px-4 pb-2 pt-4 text-center text-[11px] text-black/35">TA 的淘宝内容由 AI 按 TA 人设生成</p>
         </div>
       ) : tab === 'cart' ? (
         /* ---------- 购物车（机主同款：勾选/数量/结算条） ---------- */
@@ -3923,7 +3892,7 @@ export function PeekTaobaoPage({ ctx }: { ctx: PeekPageCtx }) {
                     );
                   })}
                 </div>
-                <p className="px-4 pb-2 pt-4 text-center text-[11px] text-black/35">TA 加了还没舍得买的都在这里 · 由 AI 按 TA 人设生成</p>
+                <p className="px-4 pb-2 pt-4 text-center text-[11px] text-black/35">TA 加了还没舍得买的都在这里</p>
               </>
             )}
           </div>
@@ -4162,8 +4131,8 @@ export function PeekTaobaoPage({ ctx }: { ctx: PeekPageCtx }) {
           <div className="mx-2 mt-2 rounded-xl bg-white p-3">
             <div className="mb-2 flex items-center gap-4">
               <span className="text-[15px] font-semibold text-[#FF5000]">猜你喜欢</span>
-              <span className="text-[14px] text-black/40">TA 的购物车</span>
-              <span className="text-[14px] text-black/40">TA 的评价</span>
+              <span className="text-[14px] text-black/40">购物车</span>
+              <span className="text-[14px] text-black/40">评价</span>
             </div>
             {view.length === 0 ? (
               <p className="py-6 text-center text-[13px] text-black/40">还没翻到 TA 在逛的好物</p>
@@ -4173,7 +4142,7 @@ export function PeekTaobaoPage({ ctx }: { ctx: PeekPageCtx }) {
               </div>
             )}
           </div>
-          <p className="pb-2 pt-3 text-center text-[10px] text-black/30">淘宝 v10.30.0 · TA 的淘宝内容由 AI 按 TA 人设生成</p>
+          <p className="pb-2 pt-3 text-center text-[10px] text-black/30">淘宝 v10.30.0</p>
         </div>
       )}
 

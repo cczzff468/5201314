@@ -14,6 +14,7 @@
     "src/lib/ios/store.ts",
     "src/lib/imggen.ts",
     "src/lib/server-llm.ts",
-    "src/app/api/phone-peek/route.ts"
+    "src/app/api/phone-peek/route.ts",
+    "src/app/api/phone-peek/live/route.ts"
   ]
 }

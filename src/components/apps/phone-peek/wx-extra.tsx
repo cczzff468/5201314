@@ -442,7 +442,7 @@ export function PeekWxWalletPage({ ctx, onBack }: { ctx: PeekPageCtx; onBack: ()
           <span className="flex h-14 w-14 items-center justify-center rounded-full bg-[#F7B500] text-[30px] font-semibold text-white" aria-hidden="true">
             ¥
           </span>
-          <p className="mt-8 text-[16px]">TA 的零钱</p>
+          <p className="mt-8 text-[16px]">零钱</p>
           <p className="mt-3 font-semibold" data-testid="peek-wx-change-balance">
             <span className="text-[24px]">¥</span>
             <span className="ml-1 text-[42px]">{fmtMoney(balance)}</span>
@@ -1490,7 +1490,7 @@ export function PeekWxLookPage({ ctx, onBack }: { ctx: PeekPageCtx; onBack: () =
       <div className="no-scrollbar min-h-0 flex-1 space-y-7 overflow-y-auto px-4 pb-10 pt-3">
         <section aria-label="TA 朋友圈里的内容">
           <p className="px-2 text-[12.5px] font-semibold tracking-wide text-black/40 dark:text-white/40">
-            TA 的朋友圈动态
+            朋友圈动态
           </p>
           <div className="mt-2.5 space-y-2.5">
             {pack.moments.length === 0 ? (

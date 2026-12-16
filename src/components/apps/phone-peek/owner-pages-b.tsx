@@ -14,14 +14,15 @@
  * - PeekForumPage    X 论坛：X 官方黑底恒色（#000 底 + #e7e9ea 正文 + #71767b 次要 +
  *   #2f3336 分隔线 + 品牌蓝 #1d9bf0）：v4.9.81 数据换 pack.forum 专门段（PeekForumPost：
  *   TA 平时刷的帖子）：顶栏（TA 头像 | X wordmark=返回 | 刷新描边胶囊）+「为你推荐|关注」
- *   tab 行 + feed 帖子流（48px 头像：TA 的用 TA 头像+「TA发的」徽标、别人的用首字母灰底头像；
+ *   tab 行 + feed 帖子流（48px 头像：TA 的用 TA 头像、别人的用首字母灰底头像；
  *   @handle 由 author 哈希变换、TA 沿用 ta_x_*；when；话题胶囊；17px 正文；互动行 hash 假数字
- *   且 liked 心形粉红高亮+「TA赞过」小标；taReply 非空时帖卡下方灰底引用块「TA 的回复」）+
- *   帖子点开整页 thread 详情（完整正文 + TA 回复引用块 + 互动数字行 + 底部回复框假 UI）+
+ *   且 liked 心形粉红高亮+「TA赞过」小标；taReply 非空时帖卡下方引用块标注 TA 名字）+
+ *   帖子点开整页 thread 详情（完整正文 + 互动数字行 + 「回复」区 TA 普通回复行 + 底部回复框假 UI）+
  *   底部五 tab 全部可点：主页=feed（关注=TA 点过赞/回过/发过的）/搜索=输入框+客户端过滤/
  *   社区=话题看板（点话题进过滤后的 feed）/通知=mine 帖被赞被回 + taReply 作者互动合成列表
- *   （点击跳对应 thread）/私信=有 taReply 的帖子作者会话列表，点开简版聊天页（作者原帖一句
- *   +TA 回复一句）+ 右下发布 FAB（点了提示发不了）+ 换一批 ctx.onRefresh('forum')。
+ *   （点击跳对应 thread）/私信=有 taReply 的帖子作者会话列表，点开机主 dms.tsx DmThread 同款
+ *   聊天页（可真回复：peekLiveChat('x') + aware 察觉徽章）+ 右下发布 FAB（点了提示发不了）+
+ *   换一批 ctx.onRefresh('forum')。
  *   旧缓存兼容：pack.forum 空时回落 apps.forum 通用卡渲染（现状代码保留），两空时懒生成 forum 段。
  *
  * 数据与行为（三页一致）：内容来自内容包（LLM 按 TA 人设生成）；cards 为空且
@@ -30,8 +31,8 @@
  * X 帖子点开都是【单独整页详情界面】（peek-page-in 进场，返回列表用页内 state，
  * 返回 TA 主屏才用 ctx.onBack()）；仅 X 论坛旧缓存回落（apps.forum 通用卡）保留
  * SheetShell 详情抽屉（现状代码）。页面根自带 pt-[54px] 顶垫（全局状态栏高 54px
- * 悬浮最上层，根背景从 y=0 铺满）。无 emoji，图标一律 lucide-react；页底小字注明内容
- * 由 AI 按 TA 人设生成。
+ * 悬浮最上层，根背景从 y=0 铺满）。无 emoji，图标一律 lucide-react；X 论坛各页页脚的
+ * 「由 AI 生成」注明已按机主令移除（阅读/浏览器页底小字注明仍保留）。
  */
 
 import {
@@ -40,11 +41,11 @@ import {
 } from 'react';
 import { motion } from 'framer-motion';
 import {
-  ArrowUpRight, AtSign, BadgeCheck, BarChart3, Bell, BookMarked, BookOpen, CalendarDays,
+  AlertCircle, ArrowUpRight, AtSign, BadgeCheck, BarChart3, Bell, BookMarked, BookOpen, CalendarDays,
   ChevronLeft, ChevronRight, CircleUserRound, Clock3, Compass, Database, Film, Flame, FolderPlus,
   FolderUp, Globe, Hash, Heart, History as HistoryIcon, House, Layers, ListChecks, Lock, Mail,
   MessageCircle, MoreHorizontal, Palette, PawPrint, PenLine, Play, Plus, RefreshCw, Repeat2, Search,
-  Settings, Sparkles, Star, Trash2, Trophy, Type, Upload, UserPlus, XCircle,
+  SendHorizontal, Settings, Sparkles, Star, Trash2, Trophy, Type, Upload, UserPlus, XCircle,
   type LucideIcon,
 } from 'lucide-react';
 import { BackToHome } from '@/components/ios/BackToHome';
@@ -54,7 +55,7 @@ import { avatarFor, type ContactRecord } from '@/lib/contacts';
 import type { PeekAppCard, PeekBrowserSite, PeekBrowserVideo, PeekForumPost } from '@/lib/phone-peek';
 import type { PeekPageCtx } from './pages';
 // v4.9.84 机主令「阅读APP里面的书可以阅读」：书籍详情页「翻开读读」进阅读器（live.tsx）
-import { PeekBookReader } from './live';
+import { PeekBookReader, peekLiveChat, type PeekChatTurn } from './live';
 
 // ---------------- 通用小工具（本文件内自用，一律不导出） ----------------
 
@@ -280,7 +281,7 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
               </span>
             </div>
             <div className="mt-4 rounded-[16px] bg-white/60 p-4 shadow-[0_8px_28px_rgba(17,24,39,0.07)] ring-1 ring-white/70 backdrop-blur-2xl dark:bg-white/[0.06] dark:ring-white/[0.09]">
-              <p className="text-[11px] font-medium tracking-wide text-muted-foreground/70">TA 的看点</p>
+              <p className="text-[11px] font-medium tracking-wide text-muted-foreground/70">看点</p>
               <p className="mt-1 whitespace-pre-wrap break-words text-[15px] leading-relaxed text-foreground">
                 {s.text || 'AI 没写出 TA 在这页看了什么，点右上换一批再试试'}
               </p>
@@ -669,7 +670,7 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
               transition={{ delay: 0.14, duration: 0.45, ease: [0.32, 0.72, 0, 1] }}
               className="mt-9 w-full max-w-[400px]"
             >
-              <p className="mb-3 px-1 text-[13px] font-semibold tracking-wide text-muted-foreground">TA 的浏览足迹</p>
+              <p className="mb-3 px-1 text-[13px] font-semibold tracking-wide text-muted-foreground">浏览足迹</p>
               <div className="grid grid-cols-2 gap-2.5">
                 {([
                   { key: 'history' as const, label: '历史记录', sub: `网站 ${histSites.length} · 视频 ${histVideos.length}`, icon: HistoryIcon },
@@ -779,12 +780,12 @@ const WARM_COVERS = [
 function bookProgressOf(title: string): { total: number; pct: number; cur: number; chapter: number } {
   const h = hashOf(title, 23);
   const total = 96 + (h % 860);
-  const pct = 6 + ((h >> 3) % 88);
+  const pct = 6 + ((h >>> 3) % 88);
   return {
     total,
     pct,
     cur: Math.max(1, Math.round((total * pct) / 100)),
-    chapter: 1 + ((h >> 6) % 14),
+    chapter: 1 + ((h >>> 6) % 14),
   };
 }
 
@@ -793,23 +794,20 @@ type RdTab = 'home' | 'shelf' | 'history' | 'me';
 // ---------------- v4.9.83 机主令「阅读APP为什么进入其他界面没有反应」根修 ----------------
 // 首页/历史/我 三个 tab 全部接上机主同款内容（数据 = TA 的书架卡片 + 书名 hash 造数）。
 
-/** 紧凑书封（首页横滑 / 历史行 / 搜索结果行共用：暖色渐变底 + 白底书名面板） */
+/** 紧凑书封（首页横滑 / 历史行 / 搜索结果行共用：灰色简约书封 + 书名（v4.9.85 机主令）） */
 function RdCoverImg({ title, w, h, fontSize }: { title: string; w: number; h: number; fontSize?: number }) {
-  const hh = hashOf(title, 23);
   return (
     <div
-      className="relative shrink-0 overflow-hidden rounded-lg shadow-[0_6px_16px_rgba(0,0,0,0.14)] ring-1 ring-black/5"
-      style={{ width: w, height: h, background: WARM_COVERS[hh % WARM_COVERS.length] }}
+      className="relative flex shrink-0 flex-col items-center justify-center gap-1.5 overflow-hidden rounded-lg p-1.5 text-center shadow-[0_6px_16px_rgba(0,0,0,0.14)] ring-1 ring-black/5"
+      style={{ width: w, height: h, background: 'linear-gradient(165deg,#e8e8ec 0%,#c9c9d1 100%)' }}
     >
-      <div className="absolute inset-[5px] flex flex-col items-center justify-center gap-1 rounded-md bg-white/95 p-1 text-center">
-        <BookOpen className="h-3 w-3 shrink-0" style={{ color: RD_THEME.accent }} strokeWidth={2.2} aria-hidden="true" />
-        <span
-          className="line-clamp-3 w-full break-words font-bold leading-tight"
-          style={{ color: RD_THEME.textMain, fontSize: fontSize ?? 9.5 }}
-        >
-          {title}
-        </span>
-      </div>
+      <BookOpen className="h-4 w-4 shrink-0" style={{ color: '#6b6b76' }} strokeWidth={2.2} aria-hidden="true" />
+      <span
+        className="line-clamp-3 w-full break-words font-bold leading-tight"
+        style={{ color: '#3c3c43', fontSize: fontSize ?? 9.5 }}
+      >
+        {title}
+      </span>
     </div>
   );
 }
@@ -1059,7 +1057,7 @@ function PeekRdHomeTab({
             {catFiltered.map(({ c, i }) => {
               const h = hashOf(c.title, 23);
               const total = 96 + (h % 860);
-              const pct = 6 + ((h >> 3) % 88);
+              const pct = 6 + ((h >>> 3) % 88);
               return (
                 <button
                   key={`grid-${i}-${c.title}`}
@@ -1429,7 +1427,7 @@ export function PeekReadingPage({ ctx }: { ctx: PeekPageCtx }) {
             </div>
             {/* TA 的一句话感想全文 */}
             <div className="mt-5 rounded-[16px] p-4" style={{ background: t.cardBg, boxShadow: 'inset 0 0 0 1px ' + t.cardRing }}>
-              <p className="text-[11px] font-medium tracking-wide" style={{ color: t.textSub }}>TA 的一句话感想</p>
+              <p className="text-[11px] font-medium tracking-wide" style={{ color: t.textSub }}>一句话感想</p>
               <p className="mt-1 whitespace-pre-wrap break-words text-[15px] leading-relaxed" style={{ color: t.textMain }}>
                 {openCard.text}
               </p>
@@ -1462,7 +1460,7 @@ export function PeekReadingPage({ ctx }: { ctx: PeekPageCtx }) {
           <>
             {/* 顶栏（30px 大标题 + 玻璃圆钮：返回 / 搜索提示 / 换一批） */}
             <div className="flex items-end justify-between">
-              <h1 className="text-[30px] font-bold leading-tight">TA 的书架</h1>
+              <h1 className="text-[30px] font-bold leading-tight">书架</h1>
               <div className="flex gap-2.5">
                 <BackToHome
                   className="static! rounded-full bg-white/60 shadow-[inset_0_0_0_1px_rgba(34,116,240,0.10)] backdrop-blur-xl"
@@ -1563,7 +1561,7 @@ export function PeekReadingPage({ ctx }: { ctx: PeekPageCtx }) {
                 {cards.map((c, i) => {
                   const h = hashOf(c.title, 23);
                   const total = 96 + (h % 860);
-                  const pct = 6 + ((h >> 3) % 88);
+                  const pct = 6 + ((h >>> 3) % 88);
                   const cur = Math.max(1, Math.round((total * pct) / 100));
                   return (
                     <button key={i} type="button" onClick={() => setOpenIdx(i)} aria-label={`查看《${c.title}》`} className="w-full text-left transition active:scale-95">
@@ -1704,7 +1702,7 @@ function XSpacesIcon({ filled, size = 25 }: { filled: boolean; size?: number }) 
 
 /** 数字缩写（同 forum/core.ts countShort 口径：千→k、万→w） */
 function xCount(n: number): string {
-  if (n < 1000) return String(n);
+  if (n < 1000) return String(Math.max(0, n));
   if (n < 10_000) {
     const k = n / 1000;
     return `${k >= 10 ? Math.round(k) : Math.round(k * 10) / 10}k`;
@@ -1737,8 +1735,8 @@ function xStats(title: string, i: number) {
   const h = hashOf(`${title}#${i}`, 61);
   return {
     replies: 1 + (h % 23),
-    reposts: (h >> 2) % 60,
-    likes: 2 + ((h >> 4) % 180),
+    reposts: (h >>> 2) % 60,
+    likes: 2 + ((h >>> 4) % 180),
     views: 320 + ((h * 7) % 86_400),
   };
 }
@@ -1891,8 +1889,8 @@ function xPostStats(seed: string) {
   const h = hashOf(seed, 61);
   return {
     replies: 1 + (h % 23),
-    reposts: (h >> 2) % 60,
-    likes: 2 + ((h >> 4) % 180),
+    reposts: (h >>> 2) % 60,
+    likes: 2 + ((h >>> 4) % 180),
     views: 320 + ((h * 7) % 86_400),
   };
 }
@@ -1907,18 +1905,6 @@ function XInitialAvatar({ name, size = 48 }: { name: string; size?: number }) {
       style={{ width: size, height: size, background: '#323539', color: X.text, fontSize: size * 0.42 }}
     >
       {ch}
-    </span>
-  );
-}
-
-/** 「TA发的」徽标（信息流名行 / thread 名行共用） */
-function XMineBadge() {
-  return (
-    <span
-      className="shrink-0 rounded-[4px] px-1 py-[1px] text-[10px] font-bold leading-none text-white"
-      style={{ background: X.blue }}
-    >
-      TA发的
     </span>
   );
 }
@@ -1946,11 +1932,15 @@ function XTopicPill({ topic, onClick }: { topic: string; onClick?: () => void })
   );
 }
 
-/** TA 的回复引用块（信息流内 2 行截断版 / thread 内全文版） */
-function XReplyQuote({ reply, full = false }: { reply: string; full?: boolean }) {
+/** TA 的回复引用块（信息流内 2 行截断版；name 传人名时标签行显示人名，否则「TA 的回复」） */
+function XReplyQuote({ reply, full = false, name }: { reply: string; full?: boolean; name?: string }) {
   return (
     <div className="mt-2 ml-1 rounded-[10px] px-3 py-2" style={{ background: '#16181c', boxShadow: 'inset 0 0 0 1px #2f3336' }}>
-      <p className="text-[12px] font-medium leading-none" style={{ color: X.secondary }}>TA 的回复</p>
+      {name ? (
+        <p className="text-[12px] font-bold leading-none" style={{ color: X.text }}>{name}</p>
+      ) : (
+        <p className="text-[12px] font-medium leading-none" style={{ color: X.secondary }}>TA 的回复</p>
+      )}
       <p
         className={`mt-1 break-words text-[14px] leading-snug ${full ? 'whitespace-pre-wrap' : 'line-clamp-2'}`}
         style={{ color: X.text }}
@@ -1961,7 +1951,7 @@ function XReplyQuote({ reply, full = false }: { reply: string; full?: boolean })
   );
 }
 
-/** 信息流帖子卡（PeekForumPost：作者名/TA发的徽标/@handle/when/话题胶囊/17px 正文/互动行/TA 的回复引用块） */
+/** 信息流帖子卡（PeekForumPost：作者名/@handle/when/话题胶囊/17px 正文/互动行/TA 的回复引用块） */
 function PeekXFeedPost({
   post, charName, taHandle, taAvatar, onOpen, onNudge,
 }: {
@@ -2006,12 +1996,11 @@ function PeekXFeedPost({
           <XInitialAvatar name={post.author} size={48} />
         )}
         <div className="min-w-0 flex-1">
-          {/* 名行：显示名（mine=TA名+徽标，否则 author）+ @handle · 时间 + 更多 */}
+          {/* 名行：显示名（mine=TA名，否则 author）+ @handle · 时间 + 更多 */}
           <div className="flex items-center gap-1">
             <span className="max-w-[120px] shrink truncate text-[15px] font-bold" style={{ color: X.text }}>
               {name}
             </span>
-            {post.mine ? <XMineBadge /> : null}
             <span className="min-w-0 truncate text-[15px]" style={{ color: X.secondary }}>
               @{handle} · {post.when || '刚刚'}
             </span>
@@ -2036,7 +2025,7 @@ function PeekXFeedPost({
             </div>
           ) : null}
           {/* TA 的回复引用块（taReply 非空时） */}
-          {post.taReply ? <XReplyQuote reply={post.taReply} /> : null}
+          {post.taReply ? <XReplyQuote reply={post.taReply} name={charName} /> : null}
           {/* 互动行：回复/转推/点赞/浏览（hash 假数字；liked 心形实心粉红高亮 + 「TA赞过」小标） */}
           <div className="mt-2 mb-1 flex w-full items-center justify-between" aria-hidden="true">
             <span className="flex items-center gap-[3px] rounded-full p-[5px]" style={{ color: X.secondary }}>
@@ -2070,7 +2059,7 @@ function PeekXFeedPost({
   );
 }
 
-/** 整页帖子详情（thread 页，黑底同款：完整正文 + TA 的回复引用块 + 互动数字行 + 底部回复框假 UI） */
+/** 整页帖子详情（thread 页，黑底同款：完整正文 + 互动数字行 + 「回复」区 + 底部回复框假 UI） */
 function PeekXThreadPage({
   post, charName, taHandle, taAvatar, onBack, onNudge,
 }: {
@@ -2084,6 +2073,8 @@ function PeekXThreadPage({
   const name = post.mine ? charName : post.author;
   const handle = post.mine ? taHandle : xHandleOf(post.author);
   const s = xPostStats(`${post.author}|${post.text}`);
+  /** TA 回复行的小互动数（机主 thread-view 回复卡同款：16px 小图标 + hash 小数字） */
+  const rs = xPostStats(`${taHandle}${post.taReply}`);
   return (
     <div className="peek-page-in flex h-full w-full flex-col overflow-hidden bg-black" style={{ color: X.text }}>
       <header className="flex h-[46px] shrink-0 items-center gap-3 border-b px-4" style={{ borderColor: X.border }}>
@@ -2099,7 +2090,7 @@ function PeekXThreadPage({
       </header>
       <div className="thin-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain">
         <div className="px-4 pt-3">
-          {/* 主帖名行：头像 + 名字 + 徽标 + @handle */}
+          {/* 主帖名行：头像 + 名字 + @handle */}
           <div className="flex items-start gap-3">
             {post.mine ? (
               <span aria-hidden="true" className="inline-block h-10 w-10 shrink-0 select-none overflow-hidden rounded-full bg-white/[0.06]">
@@ -2116,7 +2107,6 @@ function PeekXThreadPage({
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5">
                 <span className="min-w-0 truncate text-[15px] font-bold" style={{ color: X.text }}>{name}</span>
-                {post.mine ? <XMineBadge /> : null}
               </div>
               <p className="mt-0.5 truncate text-[14px]" style={{ color: X.secondary }}>@{handle}</p>
             </div>
@@ -2132,7 +2122,7 @@ function PeekXThreadPage({
           ) : null}
           {/* 官方元数据行：时间 · 浏览量 */}
           <p className="mt-3 text-[13px]" style={{ color: X.secondary }}>
-            {post.when || '刚刚'} · {xCount(s.views)} 次浏览 · 帖子由 AI 按 TA 人设生成
+            {post.when || '刚刚'} · {xCount(s.views)} 次浏览
           </p>
           {/* 互动数字行（thread 详情同款：回复/转推/点赞/浏览） */}
           <div className="mt-3 flex items-center justify-between border-y py-2" style={{ borderColor: X.border }} aria-hidden="true">
@@ -2158,12 +2148,47 @@ function PeekXThreadPage({
               <span className="text-[14px] leading-none">{xCount(s.views)}</span>
             </span>
           </div>
-          {/* TA 的回复引用块（全文不截断） */}
-          {post.taReply ? <div className="mt-3"><XReplyQuote reply={post.taReply} full /></div> : null}
         </div>
-        <p className="px-4 pb-6 pt-4 text-[13px] leading-relaxed" style={{ color: X.secondary }}>
-          这条帖子由 AI 按 TA 平时刷的话题与你们的记忆生成
-        </p>
+        {/* 回复区（X 官方 thread 的 Replies 标题 + TA 的回复行，机主 thread-view 同款回复卡） */}
+        <p className="mt-3 border-t px-4 pt-3 text-[15px] font-bold" style={{ borderColor: X.border, color: X.text }}>回复</p>
+        {post.taReply ? (
+          <div className="flex gap-3 px-4 py-3">
+            <span aria-hidden="true" className="inline-block h-[34px] w-[34px] shrink-0 select-none overflow-hidden rounded-full bg-white/[0.06]">
+              {taAvatar ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={taAvatar} alt="" draggable={false} className="h-full w-full object-cover" />
+              ) : (
+                <DefaultAvatar size={34} />
+              )}
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1">
+                <span className="max-w-[120px] shrink truncate text-[15px] font-bold" style={{ color: X.text }}>{charName}</span>
+                <span className="min-w-0 truncate text-[13px]" style={{ color: X.secondary }}>@{taHandle}</span>
+              </div>
+              <p className="mt-[2px] whitespace-pre-wrap break-words text-[15px] leading-[1.4]" style={{ color: X.text }}>
+                {post.taReply}
+              </p>
+              {/* 小互动行（16px 小图标 + hash 小数字） */}
+              <div className="mt-1.5 flex items-center gap-[2px]" aria-hidden="true">
+                <span className="flex items-center gap-[3px] rounded-full p-[4px]" style={{ color: X.secondary }}>
+                  <MessageCircle className="h-4 w-4" strokeWidth={1.9} />
+                  <span className="pr-[3px] text-[13px] leading-none">{xCount(rs.replies)}</span>
+                </span>
+                <span className="flex items-center gap-[3px] rounded-full p-[4px]" style={{ color: X.green }}>
+                  <Repeat2 className="h-4 w-4" strokeWidth={1.9} />
+                  <span className="pr-[3px] text-[13px] leading-none">{xCount(rs.reposts)}</span>
+                </span>
+                <span className="flex items-center gap-[3px] rounded-full p-[4px]" style={{ color: X.pink }}>
+                  <Heart className="h-4 w-4" strokeWidth={1.9} />
+                  <span className="pr-[3px] text-[13px] leading-none">{xCount(rs.likes)}</span>
+                </span>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <p className="px-4 pb-6 pt-2 text-[14px]" style={{ color: X.secondary }}>还没有回复</p>
+        )}
       </div>
       {/* 底部回复框假 UI（点输入框/回复都只给提示） */}
       <div className="shrink-0 border-t px-3 py-2.5" style={{ borderColor: X.border, background: X.bg }}>
@@ -2241,25 +2266,82 @@ function xNotifsOf(posts: PeekForumPost[]): XNotif[] {
   return out;
 }
 
-/** 简版私信聊天页（作者原帖一句 + TA 回复一句；X 灰/蓝气泡 + 假输入条） */
+/** 私信聊天页（机主 dms.tsx DmThread 同款：黑底 + 顶栏名字/@handle + 灰/蓝气泡无头像 +
+ *  底部输入条可真回复——peekLiveChat('x') LLM 驱动，对面可能察觉 aware 琥珀徽章） */
 function PeekXChatPage({
-  post, charName, taAvatar, onBack, onNudge,
+  ctx, post, charName, taAvatar, taHandle, onBack, onNudge,
 }: {
+  ctx: PeekPageCtx;
   post: PeekForumPost;
   charName: string;
   taAvatar: string | null;
+  taHandle: string;
   onBack: () => void;
   onNudge: (msg: string) => void;
 }) {
+  const [toastMsg, showToast] = usePeekToast();
   /** 作者原帖一句（首个标点或前 50 字） */
   const firstLine = (() => {
     const t = post.text;
     const i = t.search(/[。！？!?，,\n]/);
     return i > 0 ? t.slice(0, i + 1) : t.slice(0, 50);
   })();
+  /** 会话记录起手两条：作者原帖一句（左灰泡）+ TA 的回复（右蓝泡，me=true） */
+  const [lines, setLines] = useState<PeekChatTurn[]>([
+    { me: false, text: firstLine },
+    { me: true, text: post.taReply },
+  ]);
+  const [input, setInput] = useState('');
+  const [typing, setTyping] = useState(false);
+  const [aware, setAware] = useState(false);
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const linesRef = useRef(lines);
+  linesRef.current = lines;
+  const busyRef = useRef(false);
+
+  useEffect(() => {
+    listRef.current?.scrollTo({ top: listRef.current.scrollHeight });
+  }, [lines, typing, aware]);
+
+  /** 发送：追加我方气泡 → typing 三点 → peekLiveChat('x') 拿对方回复；busyRef 防连发 */
+  const send = () => {
+    const text = input.trim();
+    if (!text || busyRef.current) return;
+    const next = [...linesRef.current, { me: true, text }];
+    setLines(next);
+    setInput('');
+    setTyping(true);
+    busyRef.current = true;
+    void (async () => {
+      try {
+        const reply = await peekLiveChat(
+          { contact: ctx.contact, charName, ownerName: ctx.ownerName || '机主' },
+          {
+            name: post.author,
+            relation: 'X 上认识的网友',
+            lines: [`${post.author}：「${firstLine}」`, `${charName}：「${post.taReply}」`],
+          },
+          next,
+          'x',
+        );
+        if (reply.text) setLines((cur) => [...cur, { me: false, text: reply.text }]);
+        if (reply.aware) setAware(true);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : '消息好像没发出去');
+      } finally {
+        busyRef.current = false;
+        setTyping(false);
+      }
+    })();
+  };
+
   return (
     <div className="peek-page-in flex h-full w-full flex-col overflow-hidden bg-black" style={{ color: X.text }}>
-      <header className="flex h-[46px] shrink-0 items-center gap-2 border-b px-4" style={{ borderColor: X.border }}>
+      {/* 顶栏（机主 DmThread 同款：返回圆钮 + 左对齐两行名字/@handle + 右 ···） */}
+      <header
+        className="flex h-[52px] shrink-0 items-center gap-2 border-b px-3"
+        style={{ borderColor: X.border, background: 'rgba(0,0,0,0.78)', backdropFilter: 'blur(12px)', WebkitBackdropFilter: 'blur(12px)' }}
+      >
         <button
           type="button"
           aria-label="返回私信列表"
@@ -2268,7 +2350,10 @@ function PeekXChatPage({
         >
           <ChevronLeft className="h-5 w-5" strokeWidth={2.4} aria-hidden="true" />
         </button>
-        <span className="min-w-0 flex-1 truncate text-[16px] font-bold">{post.author}</span>
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-[17px] font-bold leading-tight">{post.author}</p>
+          <p className="truncate text-[12px] leading-tight" style={{ color: X.secondary }}>@{xHandleOf(post.author)}</p>
+        </div>
         <button
           type="button"
           aria-label="更多"
@@ -2279,45 +2364,85 @@ function PeekXChatPage({
           <MoreHorizontal className="h-[18px] w-[18px]" strokeWidth={1.9} aria-hidden="true" />
         </button>
       </header>
-      <div className="thin-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4">
-        <p className="mb-4 text-center text-[12px] leading-relaxed" style={{ color: X.secondary }}>
-          TA 在 {post.author} 的帖子下回了话 · {post.when || '最近'} · {charName} 的私信由 AI 生成
-        </p>
-        {/* 对方气泡（原帖一句） */}
-        <div className="flex items-end gap-2">
-          <XInitialAvatar name={post.author} size={30} />
-          <div className="max-w-[75%] whitespace-pre-wrap break-words rounded-[16px] rounded-bl-[4px] px-3.5 py-2 text-[15px] leading-snug" style={{ background: '#2f3336', color: X.text }}>
-            {firstLine}
-          </div>
+      {/* aware 徽章（对面察觉到不是 TA 本人在用手机） */}
+      {aware ? (
+        <div
+          className="flex shrink-0 items-center justify-center gap-1.5 px-3 py-[5px] text-[11.5px] font-medium"
+          style={{ background: '#3A2E18', color: '#F5C67C' }}
+          data-testid="peek-x-dm-aware"
+        >
+          <AlertCircle className="h-3.5 w-3.5 shrink-0" strokeWidth={2.1} aria-hidden="true" />
+          对面好像察觉到，这不是 {charName} 本人在用手机
         </div>
-        {/* TA 气泡（taReply） */}
-        <div className="mt-2.5 flex items-end justify-end gap-2">
-          <div className="max-w-[75%] whitespace-pre-wrap break-words rounded-[16px] rounded-br-[4px] px-3.5 py-2 text-[15px] leading-snug text-white" style={{ background: X.blue }}>
-            {post.taReply}
+      ) : null}
+      {/* 消息流（机主同款：无头像，左灰 #202327 / 右蓝，rounded-[20px] + 单角 6px） */}
+      <div
+        ref={listRef}
+        aria-label={`${charName}（@${taHandle}）与 ${post.author} 的私信`}
+        className="thin-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4"
+        aria-live="polite"
+      >
+        {lines.map((ln, i) => (
+          <div key={i} className={`mb-3 flex ${ln.me ? 'justify-end' : 'justify-start'}`}>
+            <span
+              className={`max-w-[76%] whitespace-pre-wrap break-words rounded-[20px] px-[14px] py-[10px] text-[15px] leading-[1.4] ${ln.me ? 'rounded-br-[6px]' : 'rounded-bl-[6px]'}`}
+              style={ln.me ? { background: X.blue, color: '#fff' } : { background: '#202327', color: X.text }}
+            >
+              {ln.text}
+            </span>
           </div>
-          <span aria-hidden="true" className="inline-block h-[30px] w-[30px] shrink-0 select-none overflow-hidden rounded-full bg-white/[0.06]">
-            {taAvatar ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={taAvatar} alt="" draggable={false} className="h-full w-full object-cover" />
-            ) : (
-              <DefaultAvatar size={30} />
-            )}
-          </span>
-        </div>
-        <p className="mt-5 text-center text-[11px]" style={{ color: X.secondary }}>TA 的手机里就存了这两句</p>
+        ))}
+        {/* 对方正在打字（左侧灰泡三点） */}
+        {typing ? (
+          <div className="mb-3 flex justify-start" aria-label="对方正在输入">
+            <span
+              className="flex items-center gap-[5px] rounded-[20px] rounded-bl-[6px] px-[16px] py-[12px]"
+              style={{ background: '#202327' }}
+            >
+              {[0, 1, 2].map((k) => (
+                <span
+                  key={k}
+                  aria-hidden="true"
+                  className="inline-block h-[7px] w-[7px] animate-bounce rounded-full"
+                  style={{ background: X.secondary, animationDelay: `${k * 0.18}s`, animationDuration: '0.9s' }}
+                />
+              ))}
+            </span>
+          </div>
+        ) : null}
       </div>
-      {/* 假输入条 */}
-      <div className="shrink-0 border-t px-3 py-2.5" style={{ borderColor: X.border, background: X.bg }}>
+      {/* 输入条（机主同款：左圆胶囊输入框 + 右蓝色圆形发送钮；Enter 也能发） */}
+      <div className="flex shrink-0 items-center gap-2 border-t px-3 py-2" style={{ borderColor: X.border, background: X.bg }}>
+        <div className="flex h-[42px] min-w-0 flex-1 items-center rounded-full px-4" style={{ background: '#202327' }}>
+          <input
+            value={input}
+            onChange={(e) => setInput(e.target.value.slice(0, 200))}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                send();
+              }
+            }}
+            placeholder={`发消息给 ${post.author}…`}
+            aria-label="私信输入"
+            data-testid="peek-x-dm-input"
+            className="min-w-0 flex-1 bg-transparent text-[15px] outline-none placeholder:text-[#536471]"
+            style={{ color: X.text, caretColor: X.blue }}
+          />
+        </div>
         <button
           type="button"
-          aria-label="发消息（TA 的手机，发不了）"
-          onClick={() => onNudge('TA 的私信就别回了，会吃醋的')}
-          className="h-9 w-full rounded-full bg-white/[0.06] px-3.5 text-left text-[14px]"
-          style={{ color: X.secondary }}
+          aria-label="发送私信"
+          data-testid="peek-x-dm-send"
+          disabled={!input.trim()}
+          onClick={send}
+          className="flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-full text-white transition-opacity disabled:opacity-40 active:opacity-70"
+          style={{ background: X.blue }}
         >
-          发消息给 {post.author}（看 TA 的手机，发不了）
+          <SendHorizontal className="h-[18px] w-[18px]" strokeWidth={2} aria-hidden="true" />
         </button>
       </div>
+      {toastMsg && <PeekToast msg={toastMsg} />}
     </div>
   );
 }
@@ -2455,8 +2580,8 @@ function PeekXProfilePage({
   const reposts = useMemo(() => posts.map((p, i) => ({ p, i })).filter(({ p }) => p.liked), [posts]);
   const h = hashOf(ctx.contact.id, 97);
   const followingN = 87 + (h % 120);
-  const followersN = 34 + ((h >> 3) % 300);
-  const joined = `${2021 + (h % 3)} 年 ${(h >> 5) % 12 + 1} 月加入`;
+  const followersN = 34 + ((h >>> 3) % 300);
+  const joined = `${2021 + (h % 3)} 年 ${(h >>> 5) % 12 + 1} 月加入`;
   const bio =
     [ctx.contact.occupation, ctx.contact.relation, ctx.contact.region].filter(Boolean).join(' · ') ||
     `${ctx.charName} 的小号，偶尔发发疯`;
@@ -2624,9 +2749,6 @@ function PeekXProfilePage({
             <p className="mt-4 text-[14px]" style={{ color: X.secondary }}>TA 的帖子都没带图，媒体墙空着</p>
           </div>
         )}
-        <p className="px-4 pb-2 pt-1 text-center text-[11px] leading-relaxed" style={{ color: X.secondary }}>
-          TA 的 X 主页与帖子由 AI 按 TA 的人设与你们的记忆生成
-        </p>
       </div>
     </div>
   );
@@ -2748,9 +2870,7 @@ export function PeekForumPage({ ctx }: { ctx: PeekPageCtx }) {
             onNudge={showToast}
           />
         ))}
-        <p className="py-6 text-center text-[13px]" style={{ color: X.secondary }}>
-          已经到底啦 · TA 平时刷的帖子由 AI 按 TA 的人设与你们的记忆生成
-        </p>
+        <p className="py-6 text-center text-[13px]" style={{ color: X.secondary }}>已经到底啦</p>
       </div>
     );
 
@@ -2767,11 +2887,13 @@ export function PeekForumPage({ ctx }: { ctx: PeekPageCtx }) {
           onNudge={showToast}
         />
       ) : openDm ? (
-        /* 简版私信聊天页（作者原帖一句 + TA 回复一句） */
+        /* 私信聊天页（机主 dms.tsx DmThread 同款：可以真的回复私信，LLM 驱动 + aware 察觉徽章） */
         <PeekXChatPage
+          ctx={ctx}
           post={openDm}
           charName={ctx.charName}
           taAvatar={taAvatar}
+          taHandle={taHandle}
           onBack={() => setDmIdx(null)}
           onNudge={showToast}
         />
@@ -2923,9 +3045,7 @@ export function PeekForumPage({ ctx }: { ctx: PeekPageCtx }) {
                     onNudge={showToast}
                   />
                 ))}
-                <p className="py-6 text-center text-[13px]" style={{ color: X.secondary }}>
-                  已经到底啦 · TA 的发帖与回帖由 AI 按 TA 的人设与你们的记忆生成
-                </p>
+                <p className="py-6 text-center text-[13px]" style={{ color: X.secondary }}>已经到底啦</p>
               </div>
             )
           ) : navTab === 'search' ? (
@@ -3038,9 +3158,6 @@ export function PeekForumPage({ ctx }: { ctx: PeekPageCtx }) {
                           </span>
                         </button>
                       ))}
-                      <p className="py-5 text-center text-[13px]" style={{ color: X.secondary }}>
-                        TA 平时刷的帖子由 AI 按 TA 的人设与你们的记忆生成
-                      </p>
                     </div>
                   ) : (
                     /* 分类页签的帖子流（热门=按点赞排序 / 新闻体育娱乐=话题过滤） */
@@ -3107,9 +3224,6 @@ export function PeekForumPage({ ctx }: { ctx: PeekPageCtx }) {
                       onClick={() => setCommunityTopic('恋爱')}
                     />
                   ) : null}
-                  <p className="pb-6 pt-5 text-center text-[13px]" style={{ color: X.secondary }}>
-                    TA 混的社区由 AI 按 TA 的人设与你们的记忆生成 · 点开看帖子
-                  </p>
                 </div>
               ) : (
                 /* 版块页（机主 CommunityPage 同款：吸顶 back + 版名 + 成员·帖数 + 加入胶囊 + 帖子流） */
@@ -3175,9 +3289,6 @@ export function PeekForumPage({ ctx }: { ctx: PeekPageCtx }) {
                       onClick={() => setThreadIdx(n.idx)}
                     />
                   ))}
-                  <p className="py-5 text-center text-[13px]" style={{ color: X.secondary }}>
-                    TA 的通知由帖子互动合成 · 点开看原帖
-                  </p>
                 </div>
               )
             ) : (
@@ -3238,9 +3349,6 @@ export function PeekForumPage({ ctx }: { ctx: PeekPageCtx }) {
                     </span>
                   </button>
                 ))}
-                <p className="py-5 text-center text-[13px]" style={{ color: X.secondary }}>
-                  TA 回过的帖子作者都会出现在这 · 由 AI 按 TA 人设生成
-                </p>
               </div>
             )
           ) : (
@@ -3351,7 +3459,7 @@ export function PeekForumPage({ ctx }: { ctx: PeekPageCtx }) {
             </p>
             {/* 官方元数据行：时间 · 浏览量 */}
             <p className="mt-3 text-[13px]" style={{ color: X.secondary }}>
-              {openCard.when || '刚刚'} · {xCount(openStats.views)} 次浏览 · 帖子由 AI 按 TA 人设生成
+              {openCard.when || '刚刚'} · {xCount(openStats.views)} 次浏览
             </p>
             {/* 互动行（thread 详情同款：回复/转推/点赞/浏览） */}
             <div className="mt-3 flex items-center justify-between border-t pt-1" style={{ borderColor: X.border }} aria-hidden="true">
