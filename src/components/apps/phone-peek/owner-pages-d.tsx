@@ -29,6 +29,9 @@
  * audio 播放（独立于机主手机的全局 useMusic 播放状态，互不影响）；真封面进黑胶盘标、真进度可
  * 点击跳转、播完自动下一首；搜不到/放失败回落原假进度模式（黑胶仍能转）。搜索tab新增「全网曲库」：
  * 输入任意歌名点搜索，网易云结果点开直接真播。
+ * v4.9.85 机主令「音乐APP歌封面，让它显示真实的歌封面」：打开 App 把 TA 最近播放逐首在网易云
+ * 搜出真实专辑封面（kv 持久化：song|artist → pic url），所有封面位（最近播放/心动/听歌排行/歌单卡/
+ * 歌单详情/黑胶盘标/迷你条）优先铺真图，搜不到回落原渐变；歌单卡借分到的第一首歌的封面。
  * v4.9.83 机主令「如果我和他在一起听，那查手机音乐APP也同样在一起听」：与 TA 的
  * 一起听会话活跃时订阅全局 useMusic store——首页横幅 + 一起听播放页实时镜像真实歌曲与播放态。
  * TA 的音乐内容由 AI 按 TA 人设与你们的记忆生成。
@@ -43,6 +46,7 @@ import {
 import { DefaultAvatar } from '@/components/apps/default-avatar';
 import { VipSongBadge } from '@/components/apps/music-vip-badge';
 import { avatarFor, type ContactRecord } from '@/lib/contacts';
+import { kvGet, kvSet } from '@/lib/ios/idb-kv';
 import { useMusic, mediaProxyUrl } from '@/lib/ios/music-store';
 import {
   search as ncmSearch, songArtistText, songCover, songDurationMs, songUrl, type NcmSong,
@@ -296,13 +300,24 @@ function TaCover({
   className,
   rounded,
   iconCls = 'h-5 w-5',
+  cover,
 }: {
   seed: string;
   kind?: 'song' | 'list';
   className: string;
   rounded: string;
   iconCls?: string;
+  /** v4.9.85 机主令「歌封面显示真实的」：网易云真实专辑封面（http 直链；空 = 渐变+图标兜底） */
+  cover?: string;
 }) {
+  if (cover) {
+    return (
+      <div className={`overflow-hidden ${rounded} ${className}`} aria-hidden="true">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={mediaProxyUrl(cover)} alt="" loading="lazy" draggable={false} className="h-full w-full object-cover" />
+      </div>
+    );
+  }
   const Icon = kind === 'list' ? ListMusic : Music2;
   return (
     <div
@@ -385,6 +400,7 @@ function TaSongRow({
   index,
   active = false,
   playing = false,
+  cover,
   onOpen,
   onDeny,
 }: {
@@ -392,6 +408,8 @@ function TaSongRow({
   index?: number;
   active?: boolean;
   playing?: boolean;
+  /** v4.9.85 网易云真实封面（无 = 渐变兜底） */
+  cover?: string;
   onOpen: () => void;
   onDeny: () => void;
 }) {
@@ -410,7 +428,7 @@ function TaSongRow({
         </span>
       )}
       <div className="relative shrink-0">
-        <TaCover seed={`${song.song}-${song.artist}`} className="h-11 w-11 shrink-0" rounded="rounded-lg" />
+        <TaCover seed={`${song.song}-${song.artist}`} className="h-11 w-11 shrink-0" rounded="rounded-lg" cover={cover} />
         {active && (
           <span className="absolute inset-0 flex items-center justify-center rounded-lg bg-black/35">
             {playing ? (
@@ -486,12 +504,15 @@ function TaTabBar({ tab, onTab }: { tab: PeekTab; onTab: (t: PeekTab) => void })
 function TaMiniBar({
   now,
   playing,
+  cover,
   onOpen,
   onToggle,
   onQueue,
 }: {
   now: NowSong;
   playing: boolean;
+  /** v4.9.85 真实封面（真播 = audioCover；假模式 = songCovers / 搜到的歌自带封面） */
+  cover?: string;
   onOpen: () => void;
   onToggle: () => void;
   onQueue: () => void;
@@ -509,7 +530,7 @@ function TaMiniBar({
         data-testid="peek-music-minibar-open"
         className="flex min-w-0 flex-1 items-center gap-2 text-left"
       >
-        <TaCover seed={now.song} className="h-[34px] w-[34px] shrink-0" rounded="rounded-full" iconCls="h-4 w-4" />
+        <TaCover seed={now.song} className="h-[34px] w-[34px] shrink-0" rounded="rounded-full" iconCls="h-4 w-4" cover={cover} />
         <span className="min-w-0 flex-1 truncate text-[12px] leading-none">
           <span className="font-bold text-zinc-900 dark:text-zinc-100">{now.song}</span>
           <span className="text-zinc-400 dark:text-zinc-500"> - {now.artist}</span>
@@ -623,6 +644,8 @@ function PeekPlaylistView({
   playlist,
   list,
   charName,
+  cover,
+  covers,
   onBack,
   onOpenAt,
   onDeny,
@@ -631,6 +654,10 @@ function PeekPlaylistView({
   playlist: PeekPlaylist;
   list: { s: PeekSong; i: number }[];
   charName: string;
+  /** v4.9.85 歌单封面 = 该歌单分到的第一首歌的网易云真实封面（无 = 渐变兜底） */
+  cover?: string;
+  /** v4.9.85 song|artist → 真实封面（歌单里的歌曲行用） */
+  covers?: Record<string, string>;
   onBack: () => void;
   onOpenAt: (i: number) => void;
   onDeny: () => void;
@@ -678,6 +705,7 @@ function PeekPlaylistView({
             className="h-[110px] w-[110px] shrink-0 shadow-sm"
             rounded="rounded-xl"
             iconCls="h-9 w-9"
+            cover={cover}
           />
           <div className="min-w-0 flex-1 pt-1">
             <p className="text-[16px] font-bold leading-snug text-zinc-900 dark:text-zinc-100">{playlist.name}</p>
@@ -725,7 +753,7 @@ function PeekPlaylistView({
         ) : (
           <div className="pt-1" data-testid="peek-music-pl-songs">
             {list.map(({ s, i }) => (
-              <TaSongRow key={`${s.song}-${i}`} song={s} index={i} onOpen={() => onOpenAt(i)} onDeny={onDeny} />
+              <TaSongRow key={`${s.song}-${i}`} song={s} index={i} cover={covers?.[`${s.song}|${s.artist}`]} onOpen={() => onOpenAt(i)} onDeny={onDeny} />
             ))}
           </div>
         )}
@@ -1223,6 +1251,14 @@ export function PeekMusicPage({ ctx }: { ctx: PeekPageCtx }) {
   const [ncmSearching, setNcmSearching] = useState(false);
   const [ncmErr, setNcmErr] = useState('');
 
+  /** v4.9.85 机主令「歌封面显示真实的」：网易云搜到的真实封面（key=song|artist → pic url），kv 持久化 */
+  const coversKey = `phone-peek-song-covers-v1:${ctx.contact.id}`;
+  const [songCovers, setSongCovers] = useState<Record<string, string>>(
+    () => kvGet<Record<string, string>>(coversKey) ?? {},
+  );
+  /** 打开 App 只搜一轮封面（防重复轰炸） */
+  const coversTriedRef = useRef(false);
+
   const busySongs = ctx.busySection === 'songs';
   const busyPls = ctx.busySection === 'playlists';
 
@@ -1437,6 +1473,35 @@ export function PeekMusicPage({ ctx }: { ctx: PeekPageCtx }) {
 
   const denyAdd = () => showToast('加不进 TA 的歌单，看看就好');
 
+  // v4.9.85 机主令「歌封面显示真实的」：打开 App 把最近播放逐首在网易云搜真实专辑封面
+  // （顺序搜避免并发轰炸；先吃 kv 旧缓存，搜到一首就铺一首并写回 kv，下次打开秒出）
+  useEffect(() => {
+    if (!bootOk || songs.length === 0 || coversTriedRef.current) return;
+    coversTriedRef.current = true;
+    void (async () => {
+      let next = { ...(kvGet<Record<string, string>>(coversKey) ?? {}) };
+      let dirty = false;
+      for (const s of songs) {
+        const key = `${s.song}|${s.artist}`;
+        if (next[key]) continue;
+        const hit = await resolveNcm(s.song, s.artist);
+        if (hit) {
+          next = { ...next, [key]: songCover(hit) };
+          dirty = true;
+          setSongCovers(next);
+        }
+      }
+      if (dirty) kvSet(coversKey, next);
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bootOk, songs]);
+
+  /** 歌单没有自己的封面 → 借该歌单分到的第一首歌的真实封面（搜不到回落渐变） */
+  const plCover = (plName: string): string | undefined => {
+    const first = plSongs.get(plName)?.[0]?.s;
+    return first ? songCovers[`${first.song}|${first.artist}`] : undefined;
+  };
+
   // 播完自动切下一首（pack 内）；音频中断回落假模式
   useEffect(() => {
     audio.setEnded(() => {
@@ -1474,6 +1539,8 @@ export function PeekMusicPage({ ctx }: { ctx: PeekPageCtx }) {
             playlist={openPlaylist}
             list={plSongs.get(openPlaylist.name) ?? []}
             charName={charName}
+            cover={plCover(openPlaylist.name)}
+            covers={songCovers}
             onBack={() => setOpenPlaylist(null)}
             onOpenAt={openSongAt}
             onDeny={denyAdd}
@@ -1552,6 +1619,7 @@ export function PeekMusicPage({ ctx }: { ctx: PeekPageCtx }) {
                       index={i}
                       active={miniSong?.song === s.song && miniSong?.artist === s.artist}
                       playing={playing}
+                      cover={songCovers[`${s.song}|${s.artist}`]}
                       onOpen={() => openSongAt(i)}
                       onDeny={denyAdd}
                     />
@@ -1572,7 +1640,7 @@ export function PeekMusicPage({ ctx }: { ctx: PeekPageCtx }) {
                     </button>
                   }
                 >
-                  TA 的歌单
+                  歌单
                 </TaSectionTitle>
                 {playlists.length === 0 ? (
                   busyPls ? (
@@ -1597,6 +1665,7 @@ export function PeekMusicPage({ ctx }: { ctx: PeekPageCtx }) {
                             className="h-[150px] w-[150px]"
                             rounded="rounded-xl"
                             iconCls="h-10 w-10"
+                            cover={plCover(pl.name)}
                           />
                           <span className="absolute bottom-1.5 left-2 rounded-full bg-black/45 px-2 py-0.5 text-[9px] text-white">
                             {pl.when}
@@ -1683,7 +1752,7 @@ export function PeekMusicPage({ ctx }: { ctx: PeekPageCtx }) {
                           data-testid={`peek-music-heart-song-${s.song}`}
                           className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left active:bg-white/10"
                         >
-                          <TaCover seed={`${s.song}-${s.artist}`} className="h-11 w-11 shrink-0" rounded="rounded-lg" />
+                          <TaCover seed={`${s.song}-${s.artist}`} className="h-11 w-11 shrink-0" rounded="rounded-lg" cover={songCovers[`${s.song}|${s.artist}`]} />
                           <div className="min-w-0 flex-1">
                             <p className="truncate text-[14px] leading-tight text-white/92">{s.song}</p>
                             <p className="mt-0.5 truncate text-[11px] leading-tight text-white/45">
@@ -1754,6 +1823,7 @@ export function PeekMusicPage({ ctx }: { ctx: PeekPageCtx }) {
                               index={ri}
                               active={miniSong?.song === s.song && miniSong?.artist === s.artist}
                               playing={playing}
+                              cover={songCovers[`${s.song}|${s.artist}`]}
                               onOpen={() => openSongAt(i)}
                               onDeny={denyAdd}
                             />
@@ -1887,7 +1957,7 @@ export function PeekMusicPage({ ctx }: { ctx: PeekPageCtx }) {
                         {charName}
                       </h2>
                     </div>
-                    <p className="mt-1 w-full truncate px-10 text-center text-[12px] text-white/60">TA 的音乐档案</p>
+                    <p className="mt-1 w-full truncate px-10 text-center text-[12px] text-white/60">音乐档案</p>
 
                     {/* 统计行（真实计数：最近播放 N / 歌单 N / 等级 hash） */}
                     <div className="mt-2 flex items-center justify-center gap-7">
@@ -1995,7 +2065,7 @@ export function PeekMusicPage({ ctx }: { ctx: PeekPageCtx }) {
                             >
                               {i + 1}
                             </span>
-                            <TaCover seed={`${r.s.song}-${r.s.artist}`} className="h-10 w-10 shrink-0" rounded="rounded-lg" iconCls="h-4 w-4" />
+                            <TaCover seed={`${r.s.song}-${r.s.artist}`} className="h-10 w-10 shrink-0" rounded="rounded-lg" iconCls="h-4 w-4" cover={songCovers[`${r.s.song}|${r.s.artist}`]} />
                             <div className="min-w-0 flex-1">
                               <p className="truncate text-[14px] text-zinc-900 dark:text-zinc-100">{r.s.song}</p>
                               <p className="truncate text-[11px] text-zinc-400">{r.s.artist}</p>
@@ -2009,7 +2079,7 @@ export function PeekMusicPage({ ctx }: { ctx: PeekPageCtx }) {
                     {/* TA 的歌单宫格（推荐歌单网格同款三列） */}
                     <div className="flex items-center justify-between px-5 pb-1 pt-5">
                       <h2 className="text-[16px] font-bold text-zinc-900 dark:text-zinc-100">
-                        TA 的歌单 <span className="text-[12px] font-normal text-zinc-400">{playlists.length} 个</span>
+                        歌单 <span className="text-[12px] font-normal text-zinc-400">{playlists.length} 个</span>
                       </h2>
                     </div>
                     {playlists.length === 0 ? (
@@ -2034,7 +2104,7 @@ export function PeekMusicPage({ ctx }: { ctx: PeekPageCtx }) {
                             onClick={() => setOpenPlaylist(pl)}
                             className="text-left active:scale-[0.98]"
                           >
-                            <TaCover seed={pl.name} kind="list" className="aspect-square w-full" rounded="rounded-xl" iconCls="h-8 w-8" />
+                            <TaCover seed={pl.name} kind="list" className="aspect-square w-full" rounded="rounded-xl" iconCls="h-8 w-8" cover={plCover(pl.name)} />
                             <p className="mt-1 line-clamp-2 text-[11px] leading-tight text-zinc-700 dark:text-zinc-300">
                               {pl.name}
                             </p>
@@ -2072,7 +2142,7 @@ export function PeekMusicPage({ ctx }: { ctx: PeekPageCtx }) {
           loading={audio.loading}
           liked={liked.has(openPlayer.song)}
           avatar={taAvatar}
-          cover={audioMode ? audioCover : ''}
+          cover={audioMode ? audioCover : (songCovers[`${openPlayer.song}|${openPlayer.artist}`] ?? '')}
           mode={mode}
           pos={audioMode ? audio.pos : undefined}
           dur={audioMode ? audio.dur : undefined}
@@ -2098,6 +2168,7 @@ export function PeekMusicPage({ ctx }: { ctx: PeekPageCtx }) {
           <TaMiniBar
             now={miniSong}
             playing={playing}
+            cover={audioMode ? audioCover : (songCovers[`${miniSong.song}|${miniSong.artist}`] ?? miniSong.cover)}
             onOpen={reopenPlayer}
             onToggle={togglePlay}
             onQueue={() => showToast('TA 的播放列表就这些歌')}

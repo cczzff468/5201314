@@ -41,6 +41,8 @@ export interface PeekChat {
   peer: string;
   /** 该对象与 TA 的关系（如 妈 / 大学室友 / 同事） */
   relation: string;
+  /** v4.9.85：TA 给这位好友设置的微信备注名（微信里备注会代替昵称显示；没备注则缺省） */
+  remark?: string;
   lines: PeekChatLine[];
 }
 
@@ -160,8 +162,10 @@ export interface PeekForumPost {
 export interface PeekMtOrder {
   /** 店名（外卖店 / 影院 / 酒店） */
   shop: string;
-  /** 订单细节（点了什么 / 和谁 / 评价） */
+  /** 订单细节（v4.9.85 机主令「换成普通样式」：商品清单行，如「牛杂萝卜煲 x1、珍珠奶茶(热) x1」） */
   what: string;
+  /** v4.9.85：商品清单（每行一项，如 "牛杂萝卜煲 x1"；旧缓存缺省时由 what 拆分兜底） */
+  items?: string[];
   /** 时间 */
   when: string;
   /** 分类（外卖/到店/电影/酒店/门票） */
@@ -186,6 +190,10 @@ export interface PeekTbItem {
   tag: string;
   /** 价格文案（如 199） */
   price: string;
+  /** v4.9.85：购买数量（订单普通样式展示用；缺省兜底 1） */
+  count?: number;
+  /** v4.9.85：规格（如 白色/L码/官方旗舰 128G） */
+  spec?: string;
   /** 给机主买的 */
   forOwner: boolean;
   /** true = 还躺在购物车；false = 已下单 */
@@ -413,7 +421,13 @@ function normWxChats(v: unknown): PeekChat[] {
       return { me: l.me === true, text };
     });
     if (!lines.length) return null;
-    return { peer: str(o.peer, 24, '好友'), relation: str(o.relation, 24, '朋友'), lines };
+    const remark = str(o.remark, 16, '');
+    return {
+      peer: str(o.peer, 24, '好友'),
+      relation: str(o.relation, 24, '朋友'),
+      ...(remark && remark !== str(o.peer, 24, '') ? { remark } : {}),
+      lines,
+    };
   });
 }
 
@@ -557,17 +571,40 @@ function normForum(v: unknown): PeekForumPost[] {
   });
 }
 
+/** v4.9.85：美团订单商品清单兑底 —— LLM 给了 items 就用；旧缓存（what 是一句话）
+ * 按 、/，/； 拆出短片段当商品行；拆不出来就给「每单一行」的兑底 */
+function mtItemsOf(o: Record<string, unknown>, what: string, tag: string): string[] {
+  if (Array.isArray(o.items)) {
+    const items = (o.items as unknown[])
+      .map((x) => str(x, 24, ''))
+      .filter(Boolean)
+      .slice(0, 5);
+    if (items.length) return items;
+  }
+  const parts = what
+    .split(/[、，,；;]/)
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0 && s.length <= 14)
+    .slice(0, 3);
+  if (parts.length) {
+    return parts.map((p) => (/[x×]\s*\d+$/.test(p) ? p : `${p} x1`));
+  }
+  return [`${(tag || '商品').slice(0, 6)} x1`];
+}
+
 function normMeituan(v: unknown): PeekMtOrder[] {
   return arr<PeekMtOrder>(v, 7, (item) => {
     const o = obj(item);
     const shop = str(o.shop, 24, '');
     const what = body(o.what, 120);
     if (!shop || !what) return null;
+    const tag = str(o.tag, 10, '外卖');
     return {
       shop,
       what,
+      items: mtItemsOf(o, what, tag),
       when: str(o.when, 16, '最近'),
-      tag: str(o.tag, 10, '外卖'),
+      tag,
       price: priceStrOf(o.price),
       withOwner: o.withOwner === true,
       cart: o.cart === true,
@@ -581,12 +618,15 @@ function normTaobao(v: unknown): PeekTbItem[] {
     const title = str(o.title, 28, '');
     const reason = body(o.reason, 120);
     if (!title || !reason) return null;
+    const count = Number(o.count);
     return {
       title,
       reason,
       when: str(o.when, 16, '最近'),
       tag: str(o.tag, 10, ''),
       price: priceStrOf(o.price),
+      ...(Number.isFinite(count) && count >= 1 && count <= 9 ? { count: Math.round(count) } : {}),
+      ...(str(o.spec, 16, '') ? { spec: str(o.spec, 16, '') } : {}),
       forOwner: o.forOwner === true,
       cart: o.cart === true,
     };

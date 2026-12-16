@@ -1996,7 +1996,7 @@ export function PeekCalculatorPage({ ctx }: { ctx: PeekPageCtx }) {
         <div className="peek-page-in flex h-full w-full flex-col overflow-hidden">
           <div className="flex shrink-0 items-center justify-between px-4 pt-1">
             <PeekBackBtn label="计算器" onClick={() => setRecordsOpen(false)} />
-            <span className="truncate text-[17px] font-semibold text-foreground">TA 的计算记录</span>
+            <span className="truncate text-[17px] font-semibold text-foreground">计算记录</span>
             <span className="w-[64px] shrink-0 text-right text-[12px] text-muted-foreground">
               {cards.length > 0 ? `${cards.length} 条` : ''}
             </span>

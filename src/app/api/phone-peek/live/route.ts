@@ -9,14 +9,17 @@ export const runtime = 'nodejs';
  * - mode=call：机主拿起 TA 的手机、以 TA 的身份（或自报家门）给 TA 通讯录里的人打电话——
  *   LLM 扮演接电话的亲友，按 TA 的人设与两人关系回应；对「是不是 TA 本人在说话」有人会察觉、
  *   有人大大咧咧察觉不到（由模型按说话内容与关系亲疏自行拿捏）；
- * - mode=chat：在 TA 的微信 / 短信里给别人发消息，对方按人设回复（微信口语化 / 短信简短）；
+ * - mode=chat：在 TA 的微信 / 短信 / X 论坛私信里给别人发消息，对方按人设回复
+ *   （微信口语化 / 短信简短 / X 私信网感）；v4.9.85：turns 支持 kind（text/voice/image）
+ *   —— 语音消息必被察觉「不是TA本人」（aware 恒为 true，声音骗不了人）；
+ *   返回 aware 字段（对面是否已察觉不是 TA），前端亮「起疑」徽章；
  * - mode=book：翻开 TA 书架上的一本书——生成可读的正文（2~3 章，每章 3~6 段）；
  * - mode=calllog：把 TA 最近通话里的一通电话展开成通话内容（对话记录 + 时长）。
  *
  * 请求：{ config?, mode, charName, persona?, ownerName?, memories?,
- *         peer?: { name, relation, lines? }, turns?: { me: boolean, text: string }[],
- *         call?: { kind, when }, book?: { title, author?, note? }, scene?: 'wx' | 'sms' }
- * 响应：call → { reply: { text, aware, hangup } }；chat → { reply: { text } }
+ *         peer?: { name, relation, lines? }, turns?: { me: boolean, text: string, kind?: 'text'|'voice'|'image', dur?: number }[],
+ *         call?: { kind, when }, book?: { title, author?, note? }, scene?: 'wx' | 'sms' | 'x' }
+ * 响应：call → { reply: { text, aware, hangup } }；chat → { reply: { text, aware } }
  *       book → { book: { author, intro, chapters } }；calllog → { log: { lines, dur } }
  *
  * 无状态、不落库——会话历史由前端逐轮带上；书籍与通话记录由前端缓存 IndexedDB。
@@ -71,7 +74,7 @@ export async function POST(req: NextRequest) {
   const persona = typeof body.persona === 'string' ? body.persona.trim().slice(0, 4000) : '';
   const ownerName = typeof body.ownerName === 'string' ? body.ownerName.trim().slice(0, 40) : '机主';
   const memories = typeof body.memories === 'string' ? body.memories.trim().slice(0, 2400) : '';
-  const scene = body.scene === 'sms' ? 'sms' : 'wx';
+  const scene = body.scene === 'sms' ? 'sms' : body.scene === 'x' ? 'x' : 'wx';
   const config = extractUpstreamConfig(body.config);
   const peer = body.peer && typeof body.peer === 'object' ? (body.peer as Record<string, unknown>) : {};
   const peerName = str(peer.name, 24) || '对方';
@@ -83,9 +86,10 @@ export async function POST(req: NextRequest) {
     ? (body.turns as unknown[])
         .map((t) => {
           const o = t && typeof t === 'object' ? (t as Record<string, unknown>) : {};
-          return { me: o.me === true, text: str(o.text, 200) };
+          const kind = o.kind === 'voice' || o.kind === 'image' ? o.kind : 'text';
+          return { me: o.me === true, text: str(o.text, 200), kind: kind as 'text' | 'voice' | 'image', dur: Number(o.dur) || 0 };
         })
-        .filter((t) => t.text)
+        .filter((t) => t.text || t.kind !== 'text')
     : [];
 
   /** 通话/聊天模式的公共人设块：接电话的人是谁 + TA 是谁 + 两人关系 */
@@ -127,29 +131,56 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    // ---------------- mode=chat：微信/短信文字聊天 ----------------
+    // ---------------- mode=chat：微信/短信/X私信文字聊天 ----------------
     if (mode === 'chat') {
-      const script = turnsToScript(turns, peerName, `${charName}`);
-      const system = [
+      const meLabel = `${charName}`;
+      const lastTurn = turns[turns.length - 1];
+      const lastKind = lastTurn && lastTurn.me && lastTurn.kind !== 'text' ? lastTurn.kind : 'text';
+      const script = turns
+        .map((t) =>
+          t.kind === 'voice'
+            ? `${t.me ? meLabel : peerName}：[发来一条语音消息${t.dur ? `，约${t.dur}秒` : ''}]`
+            : t.kind === 'image'
+              ? `${t.me ? meLabel : peerName}：[发来一张照片：${t.text.trim()}]`
+              : `${t.me ? meLabel : peerName}：「${t.text.trim()}」`,
+        )
+        .slice(-12)
+        .join('\n');
+      const sceneLine =
         scene === 'sms'
           ? `你在用短信和「${charName}」互发消息，你扮演「${peerName}」（${peerRelation}）。短信简短直接，一两句一条。`
-          : `你在用微信和「${charName}」聊天，你扮演「${peerName}」（${peerRelation}）。口语化、可带一点表情语气词。`,
+          : scene === 'x'
+            ? `你在 X 论坛私信里和「${charName}」聊天，你扮演「${peerName}」（${charName}在网上认识的网友/同好，${peerRelation}）。网感短句、可带语气词，不太熟所以客气又随性。红线：你们只是网友，${charName}绝不会对网友用亲昵称呼（宝宝/宝贝/亲亲等只对TA的对象用）。`
+            : `你在用微信和「${charName}」聊天，你扮演「${peerName}」（${peerRelation}）。口语化、可带一点表情语气词。`;
+      const kindRules =
+        lastKind === 'voice'
+          ? [
+              `最新一条消息是一条语音——但一听声音就能立刻知道：这不是${charName}本人的声音（你熟悉TA的声音，语音骗不了人）。aware 必须为 true；`,
+              `回复要体现惊讶/疑惑/试探（如「咦，你声音怎么不对」「你不是XX吧？谁在用TA的手机？」——按你们的熟悉程度拿捏语气），不要提「AI」；`,
+            ]
+          : lastKind === 'image'
+            ? [`最新一条消息是一张照片（TA 随手拍的，内容见记录）——按照片内容自然回复（夸/问/调侃照片里的东西），aware 按内容拿捏；`]
+            : [];
+      const system = [
+        sceneLine,
         roleBase,
         '聊天设定：',
-        `1. 现在替${charName}打字发消息的人不一定是TA本人——可能是TA的对象${ownerName}在用TA的手机，也可能是TA自己；只按消息内容反应，察觉与否由你按关系亲疏拿捏（亲近的人容易察觉口吻不对）；`,
+        `1. 现在替${charName}打字发消息的人不一定是TA本人——可能是TA的对象${ownerName}在用TA的手机，也可能是TA自己；只按消息内容反应，察觉与否由你按关系亲疏拿捏（亲近的人容易察觉口吻不对；但仅靠文字一般不会立刻确定，最多起疑）；`,
         `2. 对方若自报是${ownerName}（TA的对象），你认识——按你们的关系回应；`,
-        '3. 每条回复不超过60字，像真人发消息；不出戏、不提「AI」；没有必须提的问题就自然收尾。',
+        '3. 每条回复不超过60字，像真人发消息；不出戏、不提「AI」；没有必须提的问题就自然收尾；',
+        ...kindRules,
         script
           ? `\n聊天记录（最新一条在末尾，由你回复）：\n${script}`
           : `\n这是${charName}（或TA对象）发给你的第一条消息，请你回复。`,
-        '只输出一个 JSON 对象：{ "text": "你的回复（60字内）" }。字符串内不要出现英文双引号。',
+        '只输出一个 JSON 对象：{ "text": "你的回复（60字内）", "aware": true或false（你是否已察觉对方可能不是TA本人——收到语音时必须true） }。字符串内不要出现英文双引号。',
       ]
         .filter(Boolean)
         .join('\n');
       const raw = looseJson((await completeWithFallback(config, [{ role: 'system', content: system }, { role: 'user', content: script ? '对方刚发来最后一条消息，请你回复，只输出 JSON。' : '对方发来了第一条消息，请你回复，只输出 JSON。' }])).text);
       const text = str(raw?.text, 200);
       if (!text) return NextResponse.json({ error: '对方没有回消息，再试一次' }, { status: 502 });
-      return NextResponse.json({ reply: { text } });
+      const aware = lastKind === 'voice' ? true : raw?.aware === true;
+      return NextResponse.json({ reply: { text, aware } });
     }
 
     // ---------------- mode=book：翻开一本书 ----------------
