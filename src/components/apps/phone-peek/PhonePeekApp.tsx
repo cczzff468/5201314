@@ -1,39 +1,45 @@
 'use client';
 
 /**
- * 查手机 App（v4.9.77 新 App · 机主令全链）。
+ * 查手机 App（v4.9.78 机主令全链重制）。
  *
- * 产品主线（机主原话：「添加一个查手机APP，点击选择进入哪个ai联系人的手机，
- * ai联系人的手机跟我们的手机一样，和我们的APPUI一样，可以生成内容，
- * 根据人设记忆上下文来生成他的手机内容」）：
+ * 机主令（v4.9.78 原话）：「查手机界面再美化一下，要单独的界面，要我们的UI 不要单独创作UI，
+ * 主界面有的APP，ai手机里面都要有，整体风格变成毛玻璃胶囊毛玻璃风格，iOS风格，
+ * 查手机里面的顶部状态栏删除，用整体的就可以了」——
  *
- * - 入口页（pick）：列出全部 AI 联系人（角色 char + 配角 npc），点谁看谁的手机；
+ * - 入口页（pick）：列出全部 AI 联系人（角色 char + 配角 npc），毛玻璃胶囊卡片，点谁看谁的手机；
  * - 连接页（boot）：首次进入没有缓存时，把「TA 人设 + 双方记忆 + 最近真实聊天」交给
- *   /api/phone-peek 生成 TA 的整部手机内容包（进度文案轮换的等待动画）；
- * - TA 的手机（phone）：自绘 iOS 界面——顶部状态栏（TA 的运营商/真实时钟/TA 的电量）、
- *   AI 生成的壁纸（配了生图时；否则按联系人哈希暖色渐变兜底）、大时钟、
- *   4 列 App 图标网格 + 毛玻璃 dock——和机主手机同一套 UI 语言；
- * - 九个内容页（pages.tsx）：微信（「我们」＝TA 手机里存的那份真实聊天 +「TA 的好友」＝生成）/ 朋友圈 /
- *   相册（生图管线，带锁脸）/ 备忘录 / 日历 / 最近播放 / 短信 / 通话记录 / 关于 TA 的手机（心里话彩蛋）；
- * - 内容包按联系人缓存 IndexedDB（二次秒进）；每个内容页「换一批」按 section 重新生成，
- *   其余段保留。
+ *   /api/phone-peek 生成 TA 的整部手机内容包（进度文案轮换的毛玻璃等待页）；
+ * - TA 的手机（phone）：与机主手机【同款 UI】的一整部手机（不再是自创界面）——
+ *   · 自绘状态栏整件删除：全局状态栏（机主手机的系统状态栏）浮在 TA 的壁纸上，用整体的；
+ *   · 主屏 = 机主 HomeScreen 同款：ClockGridWidget 大时钟小组件 + 毛玻璃小组件
+ *     （TA 的天气 / TA 置顶的机主 / TA 的信息卡 / 对话气泡 / 日历 / 音乐 / 黑胶）+
+ *     4 列 App 图标网格（AppIconById——跟机主手机同一套图标与名称，跟随全局图标样式）+
+ *     页点 / 搜索胶囊（点开 Spotlight 搜 TA 的应用）/ 底部毛玻璃 Dock；
+ *   · 机主主界面有的 App TA 手机里全都有（分页排布与机主默认桌面同构：第 1~3 页同款
+ *     应用聚落 + 小组件镜像，第 4 页收纳其余 App，Dock 同款四件）；
+ *   · 每个图标都点得开：微信（我们=真实聊天 / TA 的好友 / TA 的朋友圈 三胶囊 Tab）、
+ *     照片/相机（生图管线带锁脸）、备忘录、日历、音乐、电话、信息、设置（心里话彩蛋）、
+ *     联系人（TA 置顶的机主 + TA 的亲友）；其余 App 打开即按 AppId 懒生成通用卡片
+ *     （首次自动生成，右上角「换一批」随时换）；
+ * - 内容包按联系人缓存 IndexedDB（二次秒进）。
  *
  * 视角约定：TA 的手机里 TA 自己的消息永远靠右（绿泡）——包括「我们」里的真实聊天
  * （那份数据虽然存在机主手机里，但展示按「在 TA 手机里看到的样子」）。
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Aperture, CalendarDays, ChevronRight, FileText, Heart, Image as ImageIcon,
-  Loader2, MessageCircle, MessageSquare, Music2, Phone as PhoneGlyph, PhoneMissed,
-  RefreshCw, Settings as SettingsGlyph, Signal, X,
+  ChevronRight, Heart, Loader2, LogOut, Music2, PhoneMissed, RefreshCw, Search, Sun, X,
 } from 'lucide-react';
 import { IOSScreen } from '@/components/ios/IOSNavBar';
+import { ClockGridWidget } from '@/components/ios/WidgetGallery';
 import { DefaultAvatar } from '@/components/apps/default-avatar';
+import { APPS, APP_MAP, DOCK_APPS, AppIconById } from '@/components/apps/registry';
 import {
   type RealChatLine,
-  PeekAlbumPage, PeekCallsPage, PeekEventsPage, PeekMomentsPage, PeekNotesPage,
-  PeekSecretPage, PeekSmsPage, PeekSongsPage, PeekWxPage, type PeekPageCtx,
+  PeekAlbumPage, PeekCallsPage, PeekContactsPage, PeekEventsPage, PeekGenericAppPage,
+  PeekNotesPage, PeekSecretPage, PeekSmsPage, PeekSongsPage, PeekWxPage, type PeekPageCtx,
 } from './pages';
 import {
   emptyPeekPack, mergePeekPack, normalizePeekPack, peekPackKey, peekWallKey,
@@ -45,7 +51,7 @@ import { listContactsFor } from '@/lib/ios/contacts-store';
 import { buildPersonaSystemPrompt } from '@/lib/ios/persona';
 import { recallRelevantMemories } from '@/lib/ios/memory-recall-engine';
 import { useMyGlobalIdentity } from '@/lib/games/identity';
-import { useSettings, useUI } from '@/lib/ios/store';
+import { useSettings, useUI, type AppId } from '@/lib/ios/store';
 import { avatarFor, displayNameOf, type ContactRecord } from '@/lib/contacts';
 
 // ---------------- 视觉令牌 ----------------
@@ -55,6 +61,10 @@ const GLASS_SOFT = 'border border-white/60 bg-white/50 backdrop-blur-lg dark:bg-
 const INK = 'text-[#22262b] dark:text-[#e8eaec]';
 const INK_SOFT = 'text-[#5b6167] dark:text-[#a8adb2]';
 const INK_BTN = 'bg-gradient-to-b from-[#4a5057] to-[#23272c] text-white shadow-[0_3px_10px_rgba(35,39,44,0.35)] active:scale-95 transition';
+/** 壁纸上的毛玻璃胶囊（TA 主屏顶栏/小组件底座） */
+const WALL_PILL = 'border border-white/35 bg-white/20 shadow-sm backdrop-blur-xl';
+/** 壁纸上的白字 */
+const WALL_TEXT = 'text-white [text-shadow:0_1px_4px_rgba(0,0,0,0.6)]';
 
 /** 无生图时的壁纸暖色渐变（按联系人 id 哈希稳定取一档；无蓝靛） */
 const WALL_GRADS = [
@@ -73,12 +83,6 @@ function gradOf(id: string): string {
 }
 
 type Stage = 'pick' | 'boot' | 'phone';
-type SubPage = 'wx' | 'moments' | 'album' | 'notes' | 'events' | 'songs' | 'sms' | 'calls' | 'secret';
-
-const SUB_SECTION: Record<SubPage, PeekSection> = {
-  wx: 'wxChats', moments: 'moments', album: 'album', notes: 'notes',
-  events: 'events', songs: 'songs', sms: 'sms', calls: 'calls', secret: 'secret',
-};
 
 const BOOT_STEPS = [
   '正在连接 TA 的手机…',
@@ -86,6 +90,22 @@ const BOOT_STEPS = [
   '看一看 TA 最近在想什么…',
   '快好了，别急…',
 ];
+
+// ---------------- TA 主屏分页（与机主默认桌面同构；分页应用 = 机主桌面的同款聚落） ----------------
+
+/** Dock 与机主同款四件（信息 / 联系人 / 电话 / 设置） */
+const DOCK_IDS: AppId[] = DOCK_APPS.map((a) => a.id);
+/** 第 1~3 页应用（机主默认桌面的同款顺序） */
+const FRONT_APP_IDS: AppId[][] = [
+  ['weather', 'themes', 'browser', 'notes', 'camera', 'photos', 'files', 'calculator'],
+  ['reminders', 'recorder', 'calendar', 'clock'],
+  ['music', 'wechat', 'appstore', 'memory', 'worldbook', 'meituan', 'couple', 'forum', 'reading'],
+];
+/** 第 4 页 = 机主主界面其余 App 全部补位（机主有的 TA 手机里都有） */
+const TAIL_APP_IDS: AppId[] = APPS
+  .map((a) => a.id)
+  .filter((id) => !DOCK_IDS.includes(id) && !FRONT_APP_IDS.some((p) => p.includes(id)));
+const HOME_APP_PAGES: AppId[][] = [...FRONT_APP_IDS, TAIL_APP_IDS];
 
 // ---------------- 真实聊天读取（宽容解析三端消息） ----------------
 
@@ -148,14 +168,21 @@ export default function PhonePeekApp() {
   const [contacts, setContacts] = useState<ContactRecord[]>([]);
   const [contact, setContact] = useState<ContactRecord | null>(null);
   const [pack, setPack] = useState<PeekPack | null>(null);
-  const [subPage, setSubPage] = useState<SubPage | null>(null);
+  /** 当前打开的 App（TA 手机里的，AppId 与机主手机同套） */
+  const [subPage, setSubPage] = useState<AppId | null>(null);
   const [busySection, setBusySection] = useState<PeekSection | null>(null);
+  const [busyApp, setBusyApp] = useState<string | null>(null);
   const [bootStep, setBootStep] = useState(0);
   const [bootError, setBootError] = useState('');
   const [wall, setWall] = useState<{ desc: string; src: string | null } | null>(null);
   const [realMsgs, setRealMsgs] = useState<RealChatLine[]>([]);
   const [realSource, setRealSource] = useState('微信');
   const [clock, setClock] = useState(() => new Date());
+  /** TA 主屏当前页 + 页点显隐（翻页/滑动后短暂显示页点，平时显示搜索胶囊——同机主主屏） */
+  const [homePage, setHomePage] = useState(0);
+  const [dotsVisible, setDotsVisible] = useState(false);
+  const [spotOpen, setSpotOpen] = useState(false);
+  const [spotQuery, setSpotQuery] = useState('');
 
   // 联系人列表（char + npc；机主本人除外）
   useEffect(() => {
@@ -171,7 +198,7 @@ export default function PhonePeekApp() {
     return () => { alive = false; };
   }, []);
 
-  // 时钟（30s 一跳，TA 状态栏/主屏大钟共用）
+  // 时钟（30s 一跳：日历小组件用；主屏大钟由 ClockGridWidget 自跳）
   useEffect(() => {
     const t = setInterval(() => setClock(new Date()), 30_000);
     return () => clearInterval(t);
@@ -185,10 +212,14 @@ export default function PhonePeekApp() {
   }, [stage]);
 
   const charName = useMemo(() => (contact ? displayNameOf(contact, 'wx') || contact.name : ''), [contact]);
+  const taAvatar = useMemo(
+    () => (contact ? avatarFor(contact, 'wx') ?? avatarFor(contact, 'sms') ?? contact.avatar : null),
+    [contact],
+  );
 
   // ---------- 上下文组装 + 生成 ----------
 
-  const generate = useCallback(async (c: ContactRecord, sections: PeekSection[]) => {
+  const generate = useCallback(async (c: ContactRecord, sections: PeekSection[], appTargets?: string[]) => {
     const name = displayNameOf(c, 'wx') || c.name;
     const real = readRealChats(c.id);
     const historyLines = real.msgs.slice(-16).map((m) => `${m.me ? `${me.name || '机主'}：` : `${name}：`}${m.text}`);
@@ -213,6 +244,7 @@ export default function PhonePeekApp() {
         history: historyLines,
         memories,
         sections,
+        ...(appTargets && appTargets.length > 0 ? { appTargets } : {}),
         // 与 game-ai 同口径：把设置里的聊天 API 配置带给服务端（未配置时后端报中文错误）；
         // maxTokens 强制 ≥4000——整部手机的内容包是一次性大 JSON，默认 2048 会把 JSON 截断
         config: (() => {
@@ -230,6 +262,7 @@ export default function PhonePeekApp() {
   const openPhone = useCallback(async (c: ContactRecord) => {
     setContact(c);
     setSubPage(null);
+    setHomePage(0);
     setBootError('');
     setBootStep(0);
     const real = readRealChats(c.id);
@@ -247,7 +280,7 @@ export default function PhonePeekApp() {
     setPack(null);
     setStage('boot');
     try {
-      const partial = await generate(c, PEEK_SECTIONS);
+      const partial = await generate(c, PEEK_SECTIONS.filter((s) => s !== 'apps'));
       const merged = mergePeekPack(null, partial, name);
       kvSet(peekPackKey(c.id), merged);
       setPack(merged);
@@ -259,7 +292,7 @@ export default function PhonePeekApp() {
 
   /** 换一批某段（内容页右上角；其余段保留） */
   const refreshSection = useCallback(async (section: PeekSection) => {
-    if (!contact || busySection) return;
+    if (!contact || busySection || busyApp) return;
     const name = displayNameOf(contact, 'wx') || contact.name;
     setBusySection(section);
     try {
@@ -268,6 +301,34 @@ export default function PhonePeekApp() {
       kvSet(peekPackKey(contact.id), merged);
       setPack(merged);
     } catch { /* 换一批失败静默（保留旧内容），下次再点 */ }
+    finally { setBusySection(null); }
+  }, [busyApp, busySection, contact, generate, pack]);
+
+  /** 生成/换一批某个通用 App（apps 段按 AppId 懒生成） */
+  const refreshApp = useCallback(async (appId: string) => {
+    if (!contact || busySection || busyApp) return;
+    const name = displayNameOf(contact, 'wx') || contact.name;
+    setBusyApp(appId);
+    try {
+      const partial = await generate(contact, ['apps'], [appId]);
+      const merged = mergePeekPack(pack ?? emptyPeekPack(name), partial, name);
+      kvSet(peekPackKey(contact.id), merged);
+      setPack(merged);
+    } catch { /* 失败静默：通用页显示空态，可点「换一批」重试 */ }
+    finally { setBusyApp(null); }
+  }, [busyApp, busySection, contact, generate, pack]);
+
+  /** 空包兜底重生成（生成彻底失败进来的「重新生成 TA 的手机内容」） */
+  const regenerateAll = useCallback(async () => {
+    if (!contact || busySection) return;
+    const name = displayNameOf(contact, 'wx') || contact.name;
+    setBusySection('device');
+    try {
+      const partial = await generate(contact, PEEK_SECTIONS.filter((s) => s !== 'apps'));
+      const merged = mergePeekPack(pack ?? emptyPeekPack(name), partial, name);
+      kvSet(peekPackKey(contact.id), merged);
+      setPack(merged);
+    } catch { /* 仍然失败：保留空包态提示 */ }
     finally { setBusySection(null); }
   }, [busySection, contact, generate, pack]);
 
@@ -309,12 +370,10 @@ export default function PhonePeekApp() {
   const backToPick = useCallback(() => {
     setStage('pick');
     setSubPage(null);
+    setSpotOpen(false);
     setPack(null);
     setContact(null);
   }, []);
-
-  const hhmm = `${String(clock.getHours()).padStart(2, '0')}:${String(clock.getMinutes()).padStart(2, '0')}`;
-  const dateText = `${clock.getMonth() + 1}月${clock.getDate()}日 周${['日', '一', '二', '三', '四', '五', '六'][clock.getDay()]}`;
 
   const ctx: PeekPageCtx | null = useMemo(() => {
     if (!contact || !pack || !charName) return null;
@@ -323,10 +382,40 @@ export default function PhonePeekApp() {
       ownerName: me.name || '',
       ownerAvatar: me.avatar,
       busySection,
+      busyApp,
       onRefresh: refreshSection,
+      onRefreshApp: refreshApp,
       onBack: () => setSubPage(null),
     };
-  }, [busySection, charName, contact, me.avatar, me.name, pack, refreshSection]);
+  }, [busyApp, busySection, charName, contact, me.avatar, me.name, pack, refreshApp, refreshSection]);
+
+  /** 打开 TA 手机里的一个 App（从主屏图标 / Dock / 小组件 / Spotlight） */
+  const openTaApp = useCallback((id: AppId) => {
+    setSpotOpen(false);
+    setSubPage(id);
+  }, []);
+
+  // ---------- 翻页手势与页点（滑动 + 页点/搜索胶囊互换，同机主主屏交互） ----------
+
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const swipe = useRef<{ x0: number; active: boolean } | null>(null);
+  const suppressClick = useRef(false);
+  const dotsTimer = useRef<number | null>(null);
+  const showDots = useCallback(() => {
+    setDotsVisible(true);
+    if (dotsTimer.current) window.clearTimeout(dotsTimer.current);
+    dotsTimer.current = window.setTimeout(() => setDotsVisible(false), 1400);
+  }, []);
+  useEffect(() => () => { if (dotsTimer.current) window.clearTimeout(dotsTimer.current); }, []);
+  const flipTo = useCallback((p: number) => {
+    setHomePage(Math.max(0, Math.min(HOME_APP_PAGES.length - 1, p)));
+    showDots();
+  }, [showDots]);
+
+  const spotFiltered = useMemo(() => {
+    const q = spotQuery.trim();
+    return q ? APPS.filter((a) => a.name.includes(q)) : APPS;
+  }, [spotQuery]);
 
   // ---------------- 入口页 ----------------
 
@@ -334,22 +423,24 @@ export default function PhonePeekApp() {
     return (
       <IOSScreen>
         <div className={`flex items-end justify-between px-5 pb-2 pt-[54px] ${INK}`}>
+          <div className="mx-auto flex w-full max-w-[520px] items-end justify-between">
           <div>
             <h1 className="text-[26px] font-bold tracking-tight">查手机</h1>
-            <p className={`mt-0.5 text-[12px] ${INK_SOFT}`}>选一位 AI 联系人，翻翻 TA 的手机</p>
+            <p className={`mt-1 text-[12px] ${INK_SOFT}`}>选一位 AI 联系人，翻翻 TA 的手机</p>
           </div>
           <button
             type="button"
             aria-label="关闭"
             onClick={() => useUI.getState().closeApp()}
-            className={`rounded-full p-2 ${GLASS_SOFT} ${INK_SOFT} transition active:scale-95`}
+            className={`rounded-full p-2 transition active:scale-95 ${GLASS_SOFT} ${INK_SOFT}`}
           >
             <X className="h-4 w-4" />
           </button>
+          </div>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-8 pt-2">
+        <div className="mx-auto min-h-0 w-full max-w-[520px] flex-1 overflow-y-auto overscroll-contain px-4 pb-8 pt-2">
           {contacts.length === 0 ? (
-            <div className={`mt-12 rounded-2xl px-6 py-10 text-center ${GLASS_SOFT}`}>
+            <div className={`mt-12 rounded-[22px] px-6 py-10 text-center ${GLASS_SOFT}`}>
               <div className={`mx-auto flex h-14 w-14 items-center justify-center rounded-2xl ${GLASS}`}>
                 <PhoneMissed className={`h-6 w-6 ${INK_SOFT}`} />
               </div>
@@ -359,27 +450,37 @@ export default function PhonePeekApp() {
           ) : (
             <div className="flex flex-col gap-2.5">
               {contacts.map((c) => {
-                const av = avatarFor(c, 'wx') ?? avatarFor(c, 'chat') ?? c.avatar;
+                const av = avatarFor(c, 'wx') ?? avatarFor(c, 'sms') ?? c.avatar;
                 return (
                   <button
                     key={c.id}
                     type="button"
                     onClick={() => void openPhone(c)}
-                    className={`flex w-full items-center gap-3 rounded-2xl p-3.5 text-left transition active:scale-[0.98] ${GLASS}`}
+                    className={`flex w-full items-center gap-3 rounded-[22px] p-3.5 text-left transition active:scale-[0.98] ${GLASS}`}
                   >
                     {av ? (
                       // eslint-disable-next-line @next/next/no-img-element
-                      <img src={av} alt="" className="h-12 w-12 shrink-0 rounded-full object-cover" />
+                      <img src={av} alt="" className="h-12 w-12 shrink-0 rounded-full object-cover ring-1 ring-black/5" />
                     ) : (
                       <DefaultAvatar size={48} className="shrink-0" />
                     )}
                     <div className="min-w-0 flex-1">
                       <p className={`truncate text-[15px] font-semibold ${INK}`}>{displayNameOf(c, 'wx') || c.name}</p>
-                      <p className={`mt-0.5 truncate text-[12px] ${INK_SOFT}`}>
-                        {[c.kind === 'npc' ? '配角' : c.relation || 'AI 角色', c.occupation].filter(Boolean).join(' · ')}
-                      </p>
+                      <div className="mt-1 flex items-center gap-1.5">
+                        <span className={`rounded-full bg-black/[0.05] px-2 py-0.5 text-[10.5px] ${INK_SOFT} dark:bg-white/10`}>
+                          {c.kind === 'npc' ? '配角' : c.relation || 'AI 角色'}
+                        </span>
+                        {c.occupation ? (
+                          <span className={`rounded-full bg-black/[0.05] px-2 py-0.5 text-[10.5px] ${INK_SOFT} dark:bg-white/10`}>
+                            {c.occupation}
+                          </span>
+                        ) : null}
+                      </div>
                     </div>
-                    <ChevronRight className={`h-5 w-5 shrink-0 ${INK_SOFT}`} />
+                    <span className={`flex shrink-0 items-center gap-1 rounded-full px-3 py-1.5 text-[11px] font-medium ${GLASS_SOFT} ${INK_SOFT}`}>
+                      TA 的手机
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    </span>
                   </button>
                 );
               })}
@@ -399,10 +500,10 @@ export default function PhonePeekApp() {
     return (
       <IOSScreen className="bg-gradient-to-b from-[#f6f5f2] to-[#eceae5] dark:from-[#1c1e22] dark:to-[#14161a]">
         <div className={`flex flex-1 flex-col items-center justify-center px-8 pt-[54px] ${INK}`}>
-          <div className="relative flex h-40 w-24 items-center justify-center rounded-[28px] border-[5px] border-[#3a3f45] bg-gradient-to-b from-[#f3efe7] to-[#e3ded3] shadow-xl dark:border-[#565c63] dark:from-[#2a2d33] dark:to-[#1f2226]">
-            {contact && (avatarFor(contact, 'wx') ?? avatarFor(contact, 'chat') ?? contact.avatar) ? (
+          <div className="relative flex h-40 w-24 items-center justify-center rounded-[28px] border-[5px] border-[#3a3f45] bg-gradient-to-b from-[#f3efe7]/90 to-[#e3ded3]/90 shadow-xl backdrop-blur-xl dark:border-[#565c63] dark:from-[#2a2d33]/90 dark:to-[#1f2226]/90">
+            {taAvatar ? (
               // eslint-disable-next-line @next/next/no-img-element
-              <img src={(avatarFor(contact, 'wx') ?? avatarFor(contact, 'chat') ?? contact.avatar) || ''} alt="" className="h-14 w-14 rounded-full object-cover" />
+              <img src={taAvatar} alt="" className="h-14 w-14 rounded-full object-cover" />
             ) : (
               <DefaultAvatar size={56} />
             )}
@@ -434,7 +535,7 @@ export default function PhonePeekApp() {
             </>
           ) : (
             <>
-              <div className="mt-3 flex items-center gap-2 text-[13px]">
+              <div className={`mt-3 flex items-center gap-2 rounded-full px-4 py-2 text-[13px] ${GLASS_SOFT}`}>
                 <Loader2 className="h-4 w-4 animate-spin" />
                 {BOOT_STEPS[bootStep]}
               </div>
@@ -446,154 +547,445 @@ export default function PhonePeekApp() {
     );
   }
 
-  // ---------------- TA 的手机 ----------------
+  // ---------------- TA 的手机（与机主手机同款 UI） ----------------
 
-  const d = pack?.device;
-  const battery = d?.battery ?? 68;
+  if (!pack || !contact) return null;
+  const d = pack.device;
+  const weekday = `周${'日一二三四五六'[clock.getDay()]}`;
 
-  /** 主屏图标位 */
-  const icons: { key: SubPage; label: string; node: React.ReactNode }[] = [
-    { key: 'wx', label: '微信', node: <MessageCircle className="h-8 w-8 text-white" strokeWidth={2.1} /> },
-    { key: 'moments', label: '朋友圈', node: <Aperture className="h-8 w-8 text-white" strokeWidth={2.1} /> },
-    { key: 'album', label: '相册', node: <ImageIcon className="h-8 w-8 text-[#e8864a]" strokeWidth={2.1} /> },
-    { key: 'notes', label: '备忘录', node: <FileText className="h-8 w-8 text-[#7a5b22]" strokeWidth={2.1} /> },
-    { key: 'events', label: '日历', node: <CalendarDays className="h-8 w-8 text-[#d24545]" strokeWidth={2.1} /> },
-    { key: 'songs', label: '音乐', node: <Music2 className="h-8 w-8 text-white" strokeWidth={2.1} /> },
-    { key: 'sms', label: '短信', node: <MessageSquare className="h-8 w-8 text-white" strokeWidth={2.1} /> },
-    { key: 'calls', label: '电话', node: <PhoneGlyph className="h-8 w-8 text-white" strokeWidth={2.1} /> },
-    { key: 'secret', label: '关于TA', node: <SettingsGlyph className="h-8 w-8 text-white" strokeWidth={2.1} /> },
-  ];
-
-  /** 图标底色 */
-  const iconBg: Record<SubPage, string> = {
-    wx: 'bg-gradient-to-b from-[#1fc25c] to-[#07a344]',
-    moments: 'bg-gradient-to-b from-[#f8cd53] to-[#ee9f27]',
-    album: 'bg-gradient-to-b from-[#fbfaf7] to-[#e9e6df]',
-    notes: 'bg-gradient-to-b from-[#f9e39a] to-[#f2cb62]',
-    events: 'bg-gradient-to-b from-[#fcfcfc] to-[#ececec]',
-    songs: 'bg-gradient-to-b from-[#fb6a76] to-[#ec3a52]',
-    sms: 'bg-gradient-to-b from-[#3fd467] to-[#1fae45]',
-    calls: 'bg-gradient-to-b from-[#54dd75] to-[#2fbe50]',
-    secret: 'bg-gradient-to-b from-[#a9b0b8] to-[#7f868f]',
+  /** TA 手机里的某个 App 打开哪个内容页 */
+  const renderSub = (id: AppId) => {
+    if (!ctx) return null;
+    switch (id) {
+      case 'wechat': return <PeekWxPage ctx={ctx} realMsgs={realMsgs} realSource={realSource} />;
+      case 'photos': return <PeekAlbumPage ctx={ctx} />;
+      case 'camera': return <PeekAlbumPage ctx={ctx} title="相机" subline="TA 的相机胶卷 · 照片由 AI 按 TA 的人设生成" />;
+      case 'notes': return <PeekNotesPage ctx={ctx} />;
+      case 'calendar': return <PeekEventsPage ctx={ctx} />;
+      case 'music': return <PeekSongsPage ctx={ctx} />;
+      case 'phone': return <PeekCallsPage ctx={ctx} />;
+      case 'chat': return <PeekSmsPage ctx={ctx} />;
+      case 'contacts': return <PeekContactsPage ctx={ctx} />;
+      case 'settings': return <PeekSecretPage ctx={ctx} />;
+      default: return <PeekGenericAppPage ctx={ctx} appId={id} title={APP_MAP[id]?.name ?? id} />;
+    }
   };
 
-  const dockIcons: SubPage[] = ['calls', 'sms', 'wx', 'songs'];
+  // ---------- TA 主屏小组件（毛玻璃，镜像机主桌面小组件位） ----------
 
-  const subPageNode = (() => {
-    if (!subPage || !ctx) return null;
-    switch (subPage) {
-      case 'wx': return <PeekWxPage ctx={ctx} realMsgs={realMsgs} realSource={realSource} />;
-      case 'moments': return <PeekMomentsPage ctx={ctx} />;
-      case 'album': return <PeekAlbumPage ctx={ctx} />;
-      case 'notes': return <PeekNotesPage ctx={ctx} />;
-      case 'events': return <PeekEventsPage ctx={ctx} />;
-      case 'songs': return <PeekSongsPage ctx={ctx} />;
-      case 'sms': return <PeekSmsPage ctx={ctx} />;
-      case 'calls': return <PeekCallsPage ctx={ctx} />;
-      case 'secret': return <PeekSecretPage ctx={ctx} />;
+  /** 壁纸小组件底座 */
+  const tileBase = `relative flex flex-col text-left ${WALL_PILL} transition active:scale-[0.97]`;
+
+  const WeatherTile = (
+    <button
+      type="button"
+      aria-label="打开 TA 的天气"
+      onClick={() => openTaApp('weather')}
+      className={`${tileBase} col-span-2 h-[132px] justify-between rounded-[20px] p-3.5`}
+    >
+      <div className="flex items-center justify-between">
+        <Sun className="h-6 w-6 text-white/95" strokeWidth={2.2} />
+        <span className="rounded-full bg-white/25 px-2 py-0.5 text-[10px] font-medium text-white">TA 的天气</span>
+      </div>
+      <div>
+        <p className={`truncate text-[15px] font-semibold ${WALL_TEXT}`}>{pack.apps?.weather?.[0]?.title || 'TA 所在的城市'}</p>
+        <p className={`mt-0.5 line-clamp-2 text-[11px] leading-relaxed text-white/85 ${WALL_TEXT}`}>
+          {pack.apps?.weather?.[0]?.text || '点开看看 TA 那边的天气'}
+        </p>
+      </div>
+    </button>
+  );
+
+  const ContactTile = (
+    <button
+      type="button"
+      aria-label={`查看 TA 和${me.name || '机主'}的聊天`}
+      onClick={() => openTaApp('wechat')}
+      className={`${tileBase} col-span-2 h-[132px] items-center justify-center gap-1 rounded-[20px] px-3`}
+    >
+      {me.avatar ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={me.avatar} alt="" className="h-9 w-9 rounded-full object-cover ring-2 ring-white/60" />
+      ) : (
+        <DefaultAvatar size={36} />
+      )}
+      <p className={`text-[13px] font-semibold ${WALL_TEXT}`}>{me.name || '机主'}</p>
+      <span className="rounded-full bg-[#34c759] px-3 py-[3px] text-[11px] font-semibold text-white shadow-sm">看聊天</span>
+      <p className="text-[9.5px] text-white/75">TA 置顶的那个人</p>
+    </button>
+  );
+
+  const ProfileTile = (
+    <button
+      type="button"
+      aria-label={`查看${charName}的手机`}
+      onClick={() => openTaApp('settings')}
+      className={`${tileBase} col-span-4 h-[216px] items-center justify-center gap-1.5 rounded-[22px] p-4`}
+    >
+      {taAvatar ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={taAvatar} alt="" className="h-16 w-16 rounded-full object-cover ring-2 ring-white/60" />
+      ) : (
+        <DefaultAvatar size={64} />
+      )}
+      <p className={`mt-1 text-[19px] font-bold ${WALL_TEXT}`}>{charName}</p>
+      <p className="text-[11.5px] text-white/85">
+        {[
+          contact.kind === 'npc' ? '配角' : contact.relation || '',
+          contact.occupation || '',
+        ].filter(Boolean).join(' · ') || 'TA 的手机'}
+      </p>
+      <span className={`mt-1 rounded-full bg-white/25 px-3 py-1 text-[10.5px] ${WALL_TEXT}`}>TA 的手机 · {d.model}</span>
+    </button>
+  );
+
+  const taLastLine = [...realMsgs].reverse().find((m) => !m.me);
+  const meLastLine = [...realMsgs].reverse().find((m) => m.me);
+  const BubbleTile = (
+    <button
+      type="button"
+      aria-label="查看 TA 和你的最新对话"
+      onClick={() => openTaApp('wechat')}
+      className={`${tileBase} col-span-2 h-[132px] justify-center gap-1.5 rounded-[20px] px-3`}
+    >
+      <div className="flex items-center gap-1.5">
+        {taAvatar ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={taAvatar} alt="" className="h-[22px] w-[22px] shrink-0 rounded-full object-cover" />
+        ) : (
+          <DefaultAvatar size={22} />
+        )}
+        <span className={`max-w-[72%] truncate rounded-full bg-white/25 px-2.5 py-1 text-[10px] ${WALL_TEXT}`}>
+          {taLastLine?.text ?? '（还没说话）'}
+        </span>
+      </div>
+      <div className="flex items-center justify-end gap-1.5">
+        <span className={`max-w-[72%] truncate rounded-full bg-white/25 px-2.5 py-1 text-[10px] ${WALL_TEXT}`}>
+          {meLastLine?.text ?? '（还没有对话）'}
+        </span>
+        {me.avatar ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={me.avatar} alt="" className="h-[22px] w-[22px] shrink-0 rounded-full object-cover" />
+        ) : (
+          <DefaultAvatar size={22} />
+        )}
+      </div>
+      <p className="text-center text-[9.5px] text-white/70">TA 和你的最新对话</p>
+    </button>
+  );
+
+  const CalendarTile = (
+    <button
+      type="button"
+      aria-label="打开 TA 的日历"
+      onClick={() => openTaApp('calendar')}
+      className="col-span-2 flex h-[132px] flex-col justify-center rounded-[20px] border border-white/70 bg-white/85 px-3.5 text-left shadow-sm backdrop-blur-xl transition active:scale-[0.97]"
+    >
+      <p className="text-[11.5px] font-medium text-[#d24545]">{weekday}</p>
+      <p className="text-[30px] font-bold leading-none text-[#22262b]">{clock.getDate()}</p>
+      <p className="mt-1 truncate text-[11px] text-[#7b828a]">
+        {pack.events[0] ? `${pack.events[0].what} · ${pack.events[0].when}` : '今天没有安排'}
+      </p>
+    </button>
+  );
+
+  const firstSong = pack.songs[0];
+  const MusicTile = (
+    <button
+      type="button"
+      aria-label="打开 TA 的音乐"
+      onClick={() => openTaApp('music')}
+      className={`${tileBase} col-span-4 h-[132px] flex-row items-center gap-3.5 rounded-[22px] px-4`}
+    >
+      <span className="flex h-[96px] w-[96px] shrink-0 items-center justify-center rounded-full bg-[#2b2b30] shadow-inner ring-4 ring-black/30">
+        <span className="flex h-9 w-9 items-center justify-center rounded-full bg-white/90">
+          <Music2 className="h-4 w-4 text-[#c96f66]" strokeWidth={2.4} />
+        </span>
+      </span>
+      <div className="min-w-0 flex-1">
+        <p className="text-[10.5px] text-white/80">TA 最近在听</p>
+        <p className={`mt-0.5 truncate text-[16px] font-semibold ${WALL_TEXT}`}>{firstSong?.song ?? '还没有播放记录'}</p>
+        <p className="truncate text-[11.5px] text-white/80">{firstSong?.artist ?? '点开看看 TA 的歌单'}</p>
+      </div>
+    </button>
+  );
+
+  const VinylTile = (
+    <button
+      type="button"
+      aria-label="打开 TA 的音乐"
+      onClick={() => openTaApp('music')}
+      className={`${tileBase} col-span-2 h-[212px] items-center justify-center gap-2.5 rounded-[22px] px-3`}
+    >
+      <span className="relative flex h-[120px] w-[120px] items-center justify-center rounded-full bg-[#26262b] shadow-[inset_0_0_18px_rgba(0,0,0,0.6)] ring-4 ring-black/30">
+        <span className="absolute inset-[18px] rounded-full border border-white/10" aria-hidden="true" />
+        <span className="absolute inset-[38px] rounded-full border border-white/10" aria-hidden="true" />
+        {taAvatar ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={taAvatar} alt="" className="h-11 w-11 rounded-full object-cover ring-2 ring-white/70" />
+        ) : (
+          <DefaultAvatar size={44} />
+        )}
+      </span>
+      <p className={`text-[11px] ${WALL_TEXT}`}>{charName} 的黑胶</p>
+    </button>
+  );
+
+  // ---------- 主屏图标格子（与机主主屏同款：60px 图标 + 11px 白标签） ----------
+
+  const renderHomeAppIcon = (id: AppId) => {
+    const app = APP_MAP[id];
+    if (!app) return null;
+    return (
+      <button
+        key={id}
+        type="button"
+        aria-label={`打开${app.name}`}
+        onClick={() => openTaApp(id)}
+        className="flex w-[68px] flex-col items-center gap-[5px] transition-transform duration-150 active:scale-90"
+      >
+        <span className="block h-[60px] w-[60px] overflow-hidden rounded-[15px]">
+          <AppIconById id={id} />
+        </span>
+        <span className={`max-w-[74px] truncate text-center text-[11px] font-medium leading-none ${WALL_TEXT}`}>
+          {app.name}
+        </span>
+      </button>
+    );
+  };
+
+  const onViewportDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    suppressClick.current = false; // 新手势清场：上一轮翻页残留不再误吃本次点击
+    swipe.current = { x0: e.clientX, active: true };
+  };
+  const onViewportUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    const s = swipe.current;
+    swipe.current = null;
+    if (!s || !s.active) return;
+    const dx = e.clientX - s.x0;
+    if (Math.abs(dx) > 12) suppressClick.current = true; // 翻页手势不吃图标点击
+    if (Math.abs(dx) > 36) flipTo(homePage + (dx < 0 ? 1 : -1));
+  };
+  const onViewportClickCapture = (e: React.SyntheticEvent) => {
+    if (suppressClick.current) {
+      suppressClick.current = false;
+      e.stopPropagation();
+      e.preventDefault();
     }
-  })();
+  };
+
+  // ---------- 渲染 ----------
 
   return (
-    <div className="relative flex h-full w-full flex-col overflow-hidden" style={{ background: wall?.src ? undefined : gradOf(contact?.id ?? '') }}>
+    <div className="relative h-full w-full overflow-hidden" style={{ background: wall?.src ? undefined : gradOf(contact.id) }}>
       {wall?.src && (
         // eslint-disable-next-line @next/next/no-img-element
         <img src={wall.src} alt="" className="absolute inset-0 h-full w-full object-cover" />
       )}
-      <div className="absolute inset-0 bg-gradient-to-b from-black/5 via-transparent to-black/25" />
+      <div className="absolute inset-0 bg-gradient-to-b from-black/10 via-black/5 to-black/30" />
 
-      {/* TA 手机状态栏 */}
-      <div className="relative z-10 flex items-center justify-between px-6 pb-1 pt-[54px] text-[12.5px] font-semibold text-white [text-shadow:0_1px_3px_rgba(0,0,0,0.45)]">
-        <span className="flex items-center gap-1">
-          <Signal className="h-3.5 w-3.5" strokeWidth={2.4} />
-          {d?.carrier || '中国移动'}
-        </span>
-        <span>{hhmm}</span>
-        <span className="flex items-center gap-1">
-          {battery}%
-          <span className="relative inline-block h-[11px] w-[22px] rounded-[3px] border border-white/80">
-            <span className="absolute inset-[1.5px] rounded-[1px] bg-white" style={{ width: `${Math.max(6, (battery / 100) * 18 - 2)}px` }} />
-          </span>
-        </span>
-      </div>
+      <div className="relative z-10 flex h-full flex-col pt-[54px]">
+        {/* 顶部悬浮胶囊行（全局状态栏正下方）：TA 的身份胶囊 + 退出胶囊（宽屏与机主主屏同款收敛列） */}
+        {!subPage && (
+          <div className="mx-auto w-full max-w-[520px] shrink-0 items-center justify-between px-4 pb-1 pt-1.5 flex">
+            <div className={`flex items-center gap-2 rounded-full py-1.5 pl-1.5 pr-3.5 ${WALL_PILL}`}>
+              {taAvatar ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={taAvatar} alt="" className="h-[22px] w-[22px] rounded-full object-cover" />
+              ) : (
+                <DefaultAvatar size={22} />
+              )}
+              <span className={`flex items-center gap-1 text-[12px] font-semibold ${WALL_TEXT}`}>
+                <Heart className="h-3 w-3 fill-white/80 text-white/80" />
+                {charName} 的手机
+              </span>
+            </div>
+            <button
+              type="button"
+              aria-label="退出 TA 的手机，返回联系人选择"
+              onClick={backToPick}
+              className={`flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px] font-medium text-white transition active:scale-95 ${WALL_PILL}`}
+            >
+              <LogOut className="h-3.5 w-3.5" strokeWidth={2.4} />
+              退出
+            </button>
+          </div>
+        )}
 
-      {/* 顶部退出胶囊 */}
-      <div className="relative z-10 flex justify-end px-4">
-        <button
-          type="button"
-          onClick={backToPick}
-          className="flex items-center gap-1 rounded-full bg-black/25 px-3 py-1.5 text-[12px] font-medium text-white backdrop-blur-md transition active:scale-95"
-        >
-          <X className="h-3.5 w-3.5" />
-          退出 TA 的手机
-        </button>
-      </div>
-
-      {/* 主屏时钟 + 名字 */}
-      <div className="relative z-10 flex flex-col items-center px-6 pt-4 text-white">
-        <p className="text-[64px] font-light leading-none tracking-tight [text-shadow:0_2px_12px_rgba(0,0,0,0.35)]">{hhmm}</p>
-        <p className="mt-1.5 text-[14px] font-medium [text-shadow:0_1px_4px_rgba(0,0,0,0.4)]">{dateText}</p>
-        <p className="mt-0.5 flex items-center gap-1 text-[12px] opacity-95 [text-shadow:0_1px_4px_rgba(0,0,0,0.4)]">
-          <Heart className="h-3 w-3 fill-white/80 text-white/80" />
-          这里是 {charName} 的手机 · {d?.model || 'iPhone'}
-        </p>
-      </div>
-
-      {/* 图标网格 / 内容页 */}
-      {subPage ? (
-        <div className="relative z-10 min-h-0 flex-1 pt-1">{subPageNode}</div>
-      ) : (
-        <div className="relative z-10 min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 pt-6">
-          <div className="mx-auto grid max-w-[320px] grid-cols-4 gap-x-4 gap-y-5">
-            {icons.map((it) => (
-              <button
-                key={it.key}
-                type="button"
-                aria-label={it.label}
-                onClick={() => setSubPage(it.key)}
-                className="flex flex-col items-center gap-1.5 transition active:scale-90"
+        {subPage ? (
+          /* 打开的 App 内容页 */
+          <div key={subPage} className="peek-page-in min-h-0 flex-1">{renderSub(subPage)}</div>
+        ) : (
+          <>
+            {/* 分页视口（横向滑动翻页；页内容超出按机主主屏口径裁切不滚动） */}
+            <div
+              className="relative min-h-0 flex-1 overflow-hidden [touch-action:pan-y]"
+              onPointerDown={onViewportDown}
+              onPointerUp={onViewportUp}
+              onPointerCancel={() => { swipe.current = null; }}
+              onClickCapture={onViewportClickCapture}
+            >
+              <div
+                ref={trackRef}
+                data-testid="peek-pages-track"
+                className="flex h-full w-full transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)]"
+                style={{ transform: `translateX(-${homePage * 100}%)` }}
               >
-                <span className={`flex h-[58px] w-[58px] items-center justify-center rounded-[17px] shadow-[0_4px_10px_rgba(0,0,0,0.22)] ${iconBg[it.key]}`}>
-                  {it.node}
-                </span>
-                <span className="text-[11.5px] font-medium text-white [text-shadow:0_1px_3px_rgba(0,0,0,0.5)]">{it.label}</span>
-              </button>
-            ))}
-          </div>
-          <p className="mt-6 text-center text-[10.5px] text-white/85 [text-shadow:0_1px_3px_rgba(0,0,0,0.4)]">
-            内容由 AI 按 {charName} 的人设与你们的记忆生成 · 每页可换一批
-          </p>
-        </div>
-      )}
+                {HOME_APP_PAGES.map((ids, p) => (
+                  <div key={p} className="h-full w-full shrink-0 overflow-hidden" aria-hidden={p !== homePage} inert={p !== homePage}>
+                    <div className="mx-auto grid h-fit w-full max-w-[520px] grid-cols-4 items-start gap-x-2 gap-y-[14px] px-5 pt-[18px]">
+                      {p === 0 && (
+                        <>
+                          <div className="col-span-4 flex h-[168px] items-center justify-center">
+                            <ClockGridWidget />
+                          </div>
+                          {WeatherTile}
+                          {ContactTile}
+                        </>
+                      )}
+                      {p === 1 && (
+                        <>
+                          {ProfileTile}
+                          {BubbleTile}
+                          {CalendarTile}
+                        </>
+                      )}
+                      {p === 2 && (
+                        <>
+                          {MusicTile}
+                          {VinylTile}
+                        </>
+                      )}
+                      {ids.map((id) => renderHomeAppIcon(id))}
+                    </div>
+                  </div>
+                ))}
+              </div>
 
-      {/* dock（仅主屏） */}
-      {!subPage && (
-        <div className="relative z-10 flex justify-center px-5 pb-4 pt-2">
-          <div className="flex w-full max-w-[320px] items-center justify-around rounded-[26px] border border-white/30 bg-white/25 px-3 py-2.5 backdrop-blur-xl">
-            {dockIcons.map((k) => {
-              const it = icons.find((x) => x.key === k)!;
-              return (
-                <button
-                  key={k}
-                  type="button"
-                  aria-label={it.label}
-                  onClick={() => setSubPage(k)}
-                  className={`flex h-[52px] w-[52px] items-center justify-center rounded-[15px] shadow-[0_3px_8px_rgba(0,0,0,0.22)] transition active:scale-90 ${iconBg[k]}`}
+              {/* Spotlight 搜索覆盖层（同机主主屏搜索胶囊入口，搜 TA 手机里的应用） */}
+              {spotOpen && (
+                <div
+                  role="dialog"
+                  aria-label="搜索 TA 的应用"
+                  className="absolute inset-0 z-30 bg-black/45 backdrop-blur-2xl"
+                  onClick={() => setSpotOpen(false)}
                 >
-                  {it.node}
+                  <div className="mx-auto w-full max-w-[520px] px-5 pt-3" onClick={(e) => e.stopPropagation()}>
+                    <div className="flex items-center gap-2.5 rounded-full border border-white/60 bg-white/90 px-4 py-2.5 shadow-lg dark:border-white/20 dark:bg-white/15">
+                      <Search className="h-4 w-4 shrink-0 text-[#8a8f95]" />
+                      <input
+                        autoFocus
+                        value={spotQuery}
+                        onChange={(e) => setSpotQuery(e.target.value)}
+                        placeholder="搜索 TA 的应用"
+                        aria-label="搜索 TA 的应用"
+                        className="w-full bg-transparent text-[14px] text-[#22262b] outline-none placeholder:text-[#b0b5bb] dark:text-white"
+                      />
+                      {spotQuery && (
+                        <button
+                          type="button"
+                          aria-label="清空搜索"
+                          onClick={() => setSpotQuery('')}
+                          className="shrink-0 rounded-full p-0.5 text-[#8a8f95] transition active:scale-90"
+                        >
+                          <X className="h-4 w-4" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <div className="mx-auto mt-5 grid max-h-[62%] w-full max-w-[520px] grid-cols-4 items-start gap-y-4 overflow-y-auto px-6" onClick={(e) => e.stopPropagation()}>
+                    {spotFiltered.map((a) => (
+                      <button
+                        key={a.id}
+                        type="button"
+                        aria-label={`打开${a.name}`}
+                        onClick={() => openTaApp(a.id)}
+                        className="flex w-[68px] flex-col items-center gap-[5px] transition active:scale-90"
+                      >
+                        <span className="block h-[60px] w-[60px] overflow-hidden rounded-[15px]">
+                          <AppIconById id={a.id} />
+                        </span>
+                        <span className={`max-w-[74px] truncate text-center text-[11px] font-medium leading-none ${WALL_TEXT}`}>{a.name}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* 页点/搜索互换区（翻页后页点短暂显示，平时显示搜索胶囊——同机主主屏交互） */}
+            <div className="relative h-[34px] w-full shrink-0">
+              <div
+                aria-hidden={!dotsVisible}
+                className={`absolute inset-0 flex items-center justify-center gap-[7px] pb-[10px] transition-all duration-200 ${
+                  dotsVisible ? 'scale-100 opacity-100' : 'pointer-events-none scale-90 opacity-0'
+                }`}
+              >
+                {HOME_APP_PAGES.map((_, i) => (
+                  <button
+                    key={i}
+                    type="button"
+                    aria-label={`第 ${i + 1} 页`}
+                    aria-current={i === homePage}
+                    onClick={() => flipTo(i)}
+                    className={`h-[7px] rounded-full transition-all duration-200 ${
+                      i === homePage ? 'w-[20px] bg-white' : 'w-[7px] bg-white/40'
+                    }`}
+                  />
+                ))}
+              </div>
+              <div
+                aria-hidden={dotsVisible}
+                className={`absolute inset-0 flex items-center justify-center pb-[10px] transition-all duration-200 ${
+                  dotsVisible ? 'pointer-events-none scale-90 opacity-0' : 'scale-100 opacity-100'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => { setSpotQuery(''); setSpotOpen(true); }}
+                  className="flex items-center gap-[6px] rounded-full bg-black/45 px-[16px] py-[7px] text-[13px] font-medium text-white backdrop-blur-xl transition-transform duration-150 active:scale-95"
+                  aria-label="搜索 TA 的应用"
+                >
+                  <Search className="h-[13px] w-[13px]" aria-hidden="true" />
+                  搜索
                 </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
+              </div>
+            </div>
+
+            {/* Dock（与机主主屏同款毛玻璃底座与四件 App；容器 pointer-events-none 穿透——
+                矮视口下网格底行图标会伸进 Dock 背板，不穿透的话底行 App 按压全被 Dock 截胡） */}
+            <div className="pointer-events-none shrink-0 px-5 pb-4 pt-1">
+              <div className="pointer-events-none mx-auto flex w-fit min-w-[120px] items-center gap-[18px] rounded-[32px] bg-white/[0.16] px-[14px] py-[13px] shadow-[0_4px_18px_rgba(0,0,0,0.18)] ring-1 ring-white/[0.12] backdrop-blur-2xl">
+                {DOCK_IDS.map((id) => {
+                  const app = APP_MAP[id];
+                  if (!app) return null;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      aria-label={`打开${app.name}`}
+                      onClick={() => openTaApp(id)}
+                      className="pointer-events-auto relative block h-[58px] w-[58px] transition active:scale-90"
+                    >
+                      <span className="block h-full w-full overflow-hidden rounded-[15px]">
+                        <AppIconById id={id} />
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </>
+        )}
+      </div>
 
       {/* 空包提示（生成彻底失败时进来的兜底态） */}
-      {pack && pack.createdAt === 0 && !busySection && (
+      {pack.createdAt === 0 && !busySection && !subPage && (
         <button
           type="button"
-          onClick={() => contact && void refreshSection('secret')}
-          className="absolute bottom-24 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1.5 rounded-full bg-black/45 px-4 py-2 text-[12px] font-medium text-white backdrop-blur-md"
+          onClick={() => void regenerateAll()}
+          className="absolute bottom-[132px] left-1/2 z-20 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-white/40 bg-black/45 px-4 py-2 text-[12px] font-medium text-white backdrop-blur-xl transition active:scale-95"
         >
           <RefreshCw className="h-3.5 w-3.5" />
           重新生成 TA 的手机内容

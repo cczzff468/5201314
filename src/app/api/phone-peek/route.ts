@@ -1,22 +1,26 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { completeWithFallback, extractUpstreamConfig, readJsonBody } from '@/lib/server-llm';
-import { extractPeekJson, normalizePeekPartial, PEEK_SECTIONS, type PeekSection } from '@/lib/phone-peek';
+import { extractPeekJson, normalizePeekPartial, PEEK_APP_HINTS, PEEK_SECTIONS, type PeekSection } from '@/lib/phone-peek';
 
 export const runtime = 'nodejs';
 
 /**
- * 「查手机」内容包生成（v4.9.77 新 App 的后端）：
+ * 「查手机」内容包生成（v4.9.77 新 App 的后端；v4.9.78 机主令「主界面有的 APP，
+ * AI 手机里面都要有」新增 apps 段——按 AppId 懒生成通用卡片）。
  *
  * 前端把「TA 的人设（buildPersonaSystemPrompt 组装的全套人设文本）+ 机主名字 +
  * 双方最近真实聊天行 + 记忆召回块 + 本次要生成/刷新的 sections」发给本接口，
- * 由 LLM 一次产出 TA 手机里的内容 JSON（设备/备注/小心思/与亲友的聊天/朋友圈/相册/
- * 备忘录/日历/最近播放/短信/通话记录），前端归一化后按联系人缓存展示。
+ * 由 LLM 产出 TA 手机里的内容 JSON（设备/备注/小心思/与亲友的聊天/朋友圈/相册/
+ * 备忘录/日历/最近播放/短信/通话记录 + apps 段各 App 卡片），前端归一化后按联系人缓存展示。
  *
  * 「换一批」：sections 只传要刷新的段——system 里只要求输出这些字段，其余由前端
  * 保留旧值（本接口无状态，天然支持分段刷新）。
  *
+ * apps 段：请求带 appTargets（AppId 列表，≤6 个）——system 按 PEEK_APP_HINTS
+ * 逐 App 拼内容要求，前端把生成结果按 key 并进 pack.apps。
+ *
  * 请求：{ config?, charName, persona?, ownerName?, history?: string[], memories?,
- *         sections?: string[] }
+ *         sections?: string[], appTargets?: string[] }
  * 响应：{ pack: Partial<PeekPack> } / { error }
  */
 
@@ -33,7 +37,21 @@ const SECTION_SPECS: Record<PeekSection, string> = {
   songs: `"songs": [ { "song": "歌名", "artist": "歌手" } ] —— 6首最近播放：贴合TA当下的心情、人设与人设背景（想机主的歌放一两首）`,
   sms: `"sms": [ { "from": "发送方（外卖平台/快递驿站/银行/验证码等）", "text": "短信内容（贴近生活细节，可呼应TA的日程，如刚约了机主看电影收到购票成功短信）", "when": "时间" } ] —— 4条`,
   calls: `"calls": [ { "name": "联系人名", "kind": "miss或in或out（未接/打入/打出）", "when": "时间（如 昨天 21:04）" } ] —— 5条，其中至少一条与机主有关（如和机主煲了58分钟的电话粥）`,
+  apps: '', // apps 段按 appTargets 动态拼接（见 appsSpec）
 };
+
+/** apps 段输出要求：按本次要生成的 AppId 逐个拼内容说明（每个 4~6 张卡） */
+function appsSpec(targets: string[]): string {
+  const lines = targets.map(
+    (t) => `"${t}": [ 4到6张卡片 —— ${PEEK_APP_HINTS[t] ?? 'TA 的这个 App 的日常使用痕迹' } ]`,
+  );
+  return [
+    `"apps": {`,
+    ...lines.map((l) => `  ${l},`),
+    `} —— apps 是一个对象，key 是上面列出的 App 名（原样输出），每个值是 4到6张卡片的数组：`,
+    `卡片结构 { "title": "标题（12字内）", "text": "正文（15~60字）", "when": "时间（如 昨天/3天前，可空）", "tag": "短标签（6字内，可空）" }`,
+  ].join('\n');
+}
 
 export async function POST(req: NextRequest) {
   const body = await readJsonBody(req);
@@ -51,10 +69,23 @@ export async function POST(req: NextRequest) {
     : [];
   const memories = typeof body.memories === 'string' ? body.memories.trim().slice(0, 2400) : '';
 
-  const sections: PeekSection[] = Array.isArray(body.sections)
+  let sections: PeekSection[] = Array.isArray(body.sections)
     ? (body.sections.filter((s): s is PeekSection => typeof s === 'string' && (PEEK_SECTIONS as string[]).includes(s)) as PeekSection[])
     : [];
-  const want: PeekSection[] = sections.length > 0 ? sections : PEEK_SECTIONS;
+  // apps 段：只认本次明确点名的 AppId（≤6 个；没点名就把 apps 段摘掉——不瞎生成）
+  const appTargets: string[] = Array.isArray(body.appTargets)
+    ? Array.from(
+        new Set(
+          body.appTargets.filter(
+            (t: unknown): t is string => typeof t === 'string' && typeof PEEK_APP_HINTS[t] === 'string',
+          ),
+        ),
+      ).slice(0, 6)
+    : [];
+  if (sections.includes('apps') && appTargets.length === 0) {
+    sections = sections.filter((s) => s !== 'apps');
+  }
+  const want: PeekSection[] = sections.length > 0 ? sections : PEEK_SECTIONS.filter((s) => s !== 'apps');
   const config = extractUpstreamConfig(body.config);
 
   const system = [
@@ -71,7 +102,9 @@ export async function POST(req: NextRequest) {
       '7. JSON 语法硬性要求：所有字符串值内部不要出现英文双引号（需要引用时用中文引号“”或不加引号）；不要任何注释；不要尾逗号；内容写短一点，确保 JSON 能完整输出不被截断；',
       '8. 只输出 JSON，不要围栏、不要解释、不要多余文字。',
     ].join('\n'),
-    `本次只需输出这些字段（多余字段会被丢弃）：\n${want.map((s) => `- ${SECTION_SPECS[s]}`).join('\n')}`,
+    `本次只需输出这些字段（多余字段会被丢弃）：\n${want
+      .map((s) => `- ${s === 'apps' ? appsSpec(appTargets) : SECTION_SPECS[s]}`)
+      .join('\n')}`,
     '所有字段合成一个 JSON 对象输出，字段名与结构完全按上面的说明。',
   ]
     .filter(Boolean)
@@ -107,7 +140,7 @@ export async function POST(req: NextRequest) {
     if (!raw) {
       return NextResponse.json({ error: '生成的内容格式异常，请重试' }, { status: 502 });
     }
-    const pack = normalizePeekPartial(raw, want);
+    const pack = normalizePeekPartial(raw, want, appTargets);
     return NextResponse.json({ pack });
   } catch (err) {
     const msg = err instanceof Error ? err.message : '生成失败';
