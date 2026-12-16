@@ -649,7 +649,8 @@ const APP_DEFS: AppDef[] = [
     image: '/icons/phonepeek.png',
     glyph: <Smartphone className={GLYPH_CLASS} strokeWidth={GLYPH_STROKE} />,
     component: PhonePeekApp,
-    // v4.9.77 TA 手机壁纸从物理屏顶铺起（状态栏浮在壁纸上）；界面自带 pt-[54px] 避让
+    // v4.9.78 TA 手机全出血顶：壁纸从物理屏顶铺起（全局状态栏浮在壁纸上——机主令
+    // 删除 TA 手机自绘状态栏）；界面自带 pt-[54px] 避让
     fullBleedTop: true,
   },
 ];
@@ -819,6 +820,7 @@ const APP_IMPORTERS: Record<AppId, () => Promise<unknown>> = {
   undercover: () => import('./undercover'),
   wishlist: () => import('./wish-list'),
   gamerecord: () => import('./game-record'),
+  phonepeek: () => import('./phone-peek/PhonePeekApp'),
 };
 
 /** 预载指定 App 的 chunk（幂等、失败静默）：图标按下/悬停时调用 */

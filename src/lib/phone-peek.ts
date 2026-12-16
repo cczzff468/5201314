@@ -93,6 +93,21 @@ export interface PeekCall {
   when: string;
 }
 
+/**
+ * 通用 App 内容卡片（v4.9.78 机主令「主界面有的 APP，AI 手机里面都要有」）：
+ * TA 手机里每一个与机主同款的 App，点开都是这样一组由 LLM 按人设生成的卡片。
+ */
+export interface PeekAppCard {
+  /** 卡片标题（短句，如商品名/闹钟时间/帖子标题） */
+  title: string;
+  /** 卡片正文 */
+  text: string;
+  /** 时间（可选） */
+  when: string;
+  /** 短标签（可选，如 分类/状态） */
+  tag: string;
+}
+
 export interface PeekPack {
   v: number;
   createdAt: number;
@@ -110,14 +125,51 @@ export interface PeekPack {
   songs: PeekSong[];
   sms: PeekSms[];
   calls: PeekCall[];
+  /** 通用 App 内容（按需懒生成，key = AppId；只存生成过的 App） */
+  apps: Record<string, PeekAppCard[]>;
 }
 
 /** 可单独「换一批」重新生成的内容段 */
 export type PeekSection = keyof Omit<PeekPack, 'v' | 'createdAt' | 'charName'>;
 
 export const PEEK_SECTIONS: PeekSection[] = [
-  'device', 'remark', 'secret', 'wxChats', 'moments', 'album', 'notes', 'events', 'songs', 'sms', 'calls',
+  'device', 'remark', 'secret', 'wxChats', 'moments', 'album', 'notes', 'events', 'songs', 'sms', 'calls', 'apps',
 ];
+
+/**
+ * 通用 App 内容提示词（route 组 apps 段的 system prompt 用）：
+ * 主屏有专属内容页的 App（微信/照片/备忘录/日历/音乐/电话/信息/设置/联系人/相机→相册）
+ * 之外，其余 App 点开时按这里的说明生成 4~6 张卡片。
+ * 文案基调与主内容包一致：贴 TA 人设、引用与机主的真实记忆、温暖不出戏。
+ */
+export const PEEK_APP_HINTS: Record<string, string> = {
+  taobao: '淘宝订单与购物车：title=商品名，text=订单状态/想买的理由（可带价格），tag=分类（服饰/数码/礼物）。至少一条是给机主买的东西',
+  weather: 'TA 所在城市的近几天天气：title=城市+日期，text=天气+气温+适合穿什么，tag=晴/雨/多云',
+  browser: 'TA 的浏览与搜索记录：title=网页标题或搜索词，text=TA 搜它的原因/看点（与机主相关的优先），when=时间',
+  clock: 'TA 的闹钟列表：title=闹钟时间（如 07:30），text=闹钟标签与原因（叫醒自己给机主发早安/纪念日早起），tag=已开/已关',
+  themes: 'TA 的主题与壁纸设置：title=主题或壁纸名，text=TA 选它的氛围与理由（比如配机主同款的情侣主题）',
+  files: 'TA 的文件：title=文件名，text=文件内容（存着机主的照片/扫描的合照票根/录音），when=时间',
+  reminders: 'TA 的提醒事项：title=事项，text=细节（给机主准备生日惊喜/纪念日订餐厅/取快递），when=时间，tag=已完成/进行中',
+  calculator: 'TA 的计算器记录：title=算式，text=TA 在算什么（一起旅行的预算/给机主买礼物的钱/AA 账）',
+  recorder: 'TA 的语音备忘录：title=录音名（带时长），text=录了什么（偷偷给机主练的生日歌/会议要点），when=时间',
+  appstore: 'TA 最近更新与下载的应用：title=应用名，text=更新内容或 TA 用它干什么，when=时间',
+  memory: 'TA 的记忆库——TA 也用记忆记下和机主的点滴：title=记忆标题，text=记忆内容（第一次见面/机主的小习惯/某个约定），when=时间',
+  worldbook: 'TA 的世界书——TA 记录的小设定：title=条目名，text=设定内容（两人的暗号/TA 自己的小传/未来的计划）',
+  meituan: 'TA 的美团订单：title=外卖/电影/酒店名，text=订单细节（和机主吃的那顿火锅/看的电影），when=时间，tag=分类',
+  couple: 'TA 的情侣空间：title=板块（恋爱天数/小事记/待办），text=内容（和机主的点滴记录），when=时间',
+  cottage: 'TA 的拾光小屋：title=房间或作物，text=布置与收成（刚换了新地毯，等机主来参观），when=时间',
+  forum: 'TA 在 X 论坛的发帖与回帖：title=帖子标题，text=TA 的发言（按人设口吻，可以是求助/晒幸福/吐槽），when=时间，tag=发帖/回帖',
+  reading: 'TA 的书架：title=书名，text=读到哪了/一句话感想（想推荐给机主的书优先），when=时间',
+  mcp: 'TA 连接的工具服务：title=服务名，text=TA 用它做什么（查天气/订闹钟/写日记）',
+  jumpjump: 'TA 的跳一跳战绩：title=最高分或对局，text=战况（和机主比谁跳得远），when=时间',
+  ddz: 'TA 的斗地主战绩：title=对局，text=胜负与欢乐豆变化（被机主的炸弹炸哭），when=时间',
+  gomoku: 'TA 的五子棋战绩：title=对局，text=和谁下/胜负（和机主下故意让了三子还是输了），when=时间',
+  drawguess: 'TA 的你画我猜战绩：title=画过的词，text=名场面（机主把西瓜画成地雷/TA 一笔就猜中），when=时间',
+  undercover: 'TA 的谁是卧底战绩：title=对局与身份，text=战况（TA 当卧底藏到最后一轮/被机主一眼看穿），when=时间',
+  wishlist: 'TA 的愿望清单：title=愿望，text=想和机主一起做的事（想去看海/想养一只猫），tag=期待中/已实现',
+  gamerecord: 'TA 的游戏战绩汇总：title=游戏名，text=总场次/胜率/最高分（哪个游戏总输给机主），tag=分数',
+  phonepeek: '彩蛋——TA 也装了查手机：title=TA 查过的内容，text=TA 悄悄翻机主手机的记录（看了机主的相册/朋友圈/和朋友的聊天，还偷笑了），when=时间',
+};
 
 export const PEEK_V = 1;
 
@@ -253,6 +305,33 @@ function normCalls(v: unknown): PeekCall[] {
   });
 }
 
+/** 通用 App 卡片归一化（最多 6 张，title/text 至少有一样） */
+function normAppCards(v: unknown): PeekAppCard[] {
+  return arr<PeekAppCard>(v, 6, (item) => {
+    const o = obj(item);
+    const title = str(o.title, 24, '');
+    const text = body(o.text, 150);
+    if (!title && !text) return null;
+    return { title, text, when: str(o.when, 16, ''), tag: str(o.tag, 10, '') };
+  });
+}
+
+/**
+ * apps 段归一化：targets 传本次要生成的 AppId 列表（只保留这些 key，LLM 幻觉的其余 key 丢弃）；
+ * targets 缺省 = 全量读取（缓存整包回读用），仅保留已知 App 的 key。
+ */
+function normApps(v: unknown, targets?: string[]): Record<string, PeekAppCard[]> {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return {};
+  const src = v as Record<string, unknown>;
+  const keys = targets ?? Object.keys(src).filter((k) => typeof PEEK_APP_HINTS[k] === 'string');
+  const out: Record<string, PeekAppCard[]> = {};
+  for (const k of keys) {
+    const cards = normAppCards(src[k]);
+    if (cards.length > 0) out[k] = cards;
+  }
+  return out;
+}
+
 // ---------------- LLM JSON 提取 ----------------
 
 /** 智能闭合被截断的 JSON（maxTokens 截断场景）：丢掉最后一个不完整元素，按嵌套栈补闭合括号 */
@@ -326,10 +405,12 @@ export function extractPeekJson(text: string): Record<string, unknown> | null {
 /**
  * 把 LLM 输出归一化成「只含请求 sections 的部分包」。
  * 每段独立归一化，LLM 漏输出/输出形态不对的段直接缺省（调用方保留旧值兜底），绝不整包失败。
+ * appTargets：apps 段本次要生成的 AppId 列表（只在这些 key 上归一化，幻觉的其余 key 丢弃）。
  */
 export function normalizePeekPartial(
   raw: Record<string, unknown>,
   sections: PeekSection[],
+  appTargets?: string[],
 ): Partial<PeekPack> {
   const want = new Set<PeekSection>(sections);
   const out: Partial<PeekPack> = {};
@@ -344,6 +425,7 @@ export function normalizePeekPartial(
   if (want.has('songs')) out.songs = normSongs(raw.songs);
   if (want.has('sms')) out.sms = normSms(raw.sms);
   if (want.has('calls')) out.calls = normCalls(raw.calls);
+  if (want.has('apps')) out.apps = normApps(raw.apps, appTargets);
   return out;
 }
 
@@ -361,10 +443,11 @@ export function sectionsOfPartial(p: Partial<PeekPack>): PeekSection[] {
   if (p.songs?.length) out.push('songs');
   if (p.sms?.length) out.push('sms');
   if (p.calls?.length) out.push('calls');
+  if (p.apps && Object.keys(p.apps).length > 0) out.push('apps');
   return out;
 }
 
-/** 部分包并入整包（新段覆盖旧段，缺省保留） */
+/** 部分包并入整包（新段覆盖旧段，缺省保留；apps 按 key 合并——只覆盖本次生成过的 App） */
 export function mergePeekPack(
   base: PeekPack | null,
   partial: Partial<PeekPack>,
@@ -386,6 +469,7 @@ export function mergePeekPack(
     songs: partial.songs ?? b.songs,
     sms: partial.sms ?? b.sms,
     calls: partial.calls ?? b.calls,
+    apps: { ...(b.apps ?? {}), ...(partial.apps ?? {}) },
   };
 }
 
@@ -406,6 +490,7 @@ export function emptyPeekPack(charName: string): PeekPack {
     songs: [],
     sms: [],
     calls: [],
+    apps: {},
   };
 }
 
@@ -427,6 +512,7 @@ export function normalizePeekPack(raw: unknown, charName: string): PeekPack | nu
       songs: Array.isArray(o.songs) ? normSongs(o.songs) : undefined,
       sms: Array.isArray(o.sms) ? normSms(o.sms) : undefined,
       calls: Array.isArray(o.calls) ? normCalls(o.calls) : undefined,
+      apps: o.apps ? normApps(o.apps) : undefined,
     },
     charName,
   );
