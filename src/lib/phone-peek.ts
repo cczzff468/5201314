@@ -170,6 +170,8 @@ export interface PeekMtOrder {
   price: string;
   /** 这单是和机主一起的 */
   withOwner: boolean;
+  /** v4.9.82：true = 还加在 TA 的购物车里没下单（外卖单尤甚，想吃还没舍得点） */
+  cart: boolean;
 }
 
 /** TA 的淘宝商品（订单 + 购物车；v4.9.81：专门结构） */
@@ -235,6 +237,38 @@ export interface PeekAppCard {
   tag: string;
 }
 
+/** TA 的浏览器历史/收藏里的网站（v4.9.83 机主令「历史记录和收藏页面添加网站和视频，用人设记忆上下文来生成」） */
+export interface PeekBrowserSite {
+  /** 页面标题或搜索词 */
+  title: string;
+  /** 来源域名（如 www.zhihu.com） */
+  domain: string;
+  /** 时间（如 2小时前/昨天） */
+  when: string;
+  /** TA 在这页看了什么/搜它的原因 */
+  text: string;
+}
+
+/** TA 的浏览器历史/收藏里的视频 */
+export interface PeekBrowserVideo {
+  /** 视频标题 */
+  title: string;
+  /** 平台（如 bilibili/抖音/微博） */
+  platform: string;
+  /** 时长（如 12:36） */
+  dur: string;
+  /** 时间 */
+  when: string;
+  /** 视频里讲了什么（点开用文字表达视频内容） */
+  text: string;
+}
+
+/** TA 的浏览器（历史记录 + 收藏：网站与视频混合） */
+export interface PeekBrowser {
+  history: { sites: PeekBrowserSite[]; videos: PeekBrowserVideo[] };
+  favorites: { sites: PeekBrowserSite[]; videos: PeekBrowserVideo[] };
+}
+
 export interface PeekPack {
   v: number;
   createdAt: number;
@@ -264,6 +298,8 @@ export interface PeekPack {
   wallet: PeekWallet;
   /** TA 的音乐歌单（旧缓存缺省时懒生成） */
   playlists: PeekPlaylist[];
+  /** TA 的浏览器历史/收藏（网站与视频；v4.9.83：旧缓存缺省时懒生成，或回落 apps.browser 通用卡） */
+  browser: PeekBrowser;
   /** 通用 App 内容（按需懒生成，key = AppId；只存生成过的 App） */
   apps: Record<string, PeekAppCard[]>;
 }
@@ -275,6 +311,8 @@ export const PEEK_SECTIONS: PeekSection[] = [
   'device', 'remark', 'secret', 'wxChats', 'moments', 'album', 'notes', 'events', 'songs', 'sms', 'calls', 'weather', 'apps',
   // v4.9.81 新增的专门段（放在末尾：整包生成被 maxTokens 截断时优先截这些，缺了懒生成兜底）
   'forum', 'meituan', 'taobao', 'wallet', 'playlists',
+  // v4.9.83 新增：浏览器历史/收藏（末位同理，缺了懒生成兜底）
+  'browser',
 ];
 
 /**
@@ -294,7 +332,7 @@ export const PEEK_APP_HINTS: Record<string, string> = {
   calculator: 'TA 的计算器记录：title=算式，text=TA 在算什么（一起旅行的预算/给机主买礼物的钱/AA 账）',
   recorder: 'TA 的语音备忘录：title=录音名（带时长），text=录了什么（偷偷给机主练的生日歌/会议要点），when=时间',
   meituan: 'TA 的美团订单：title=外卖/电影/酒店名，text=订单细节（和机主吃的那顿火锅/看的电影），when=时间，tag=分类',
-  couple: 'TA 的情侣空间：title=板块（恋爱天数/小事记/待办），text=内容（和机主的点滴记录），when=时间',
+  couple: 'TA 的情侣空间板块：title=板块名（从这些里选：恋爱天数/小事记/待办/留言板/情书/情侣轨迹/心情日记/爱情塔罗/100件小事/恋爱协议/恋爱水平考试/星座缘分/恋爱编年史/三生石/恋爱状态/情侣印象），text=内容（TA 和机主的点滴记录，第一人称口吻贴人设），when=时间',
   cottage: 'TA 的拾光小屋：title=房间或作物，text=布置与收成（刚换了新地毯，等机主来参观），when=时间',
   forum: 'TA 在 X 论坛的发帖与回帖：title=帖子标题，text=TA 的发言（按人设口吻，可以是求助/晒幸福/吐槽），when=时间，tag=发帖/回帖',
   reading: 'TA 的书架：title=书名，text=读到哪了/一句话感想（想推荐给机主的书优先），when=时间',
@@ -340,6 +378,15 @@ function arr<T>(v: unknown, max: number, map: (x: unknown, i: number) => T | nul
 
 function obj(v: unknown): Record<string, unknown> {
   return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+}
+
+/** 价格归一（v4.9.82）：LLM 常把 price 输出成数字 45.5 或带符号的 "¥45.5"——
+ *  统一收成纯数字字符串（"45.5"）；数字直接转，字符串先剔除 ¥/￥/元/空格再验校。 */
+function priceStrOf(v: unknown): string {
+  if (typeof v === 'number' && Number.isFinite(v)) return String(Math.round(v * 100) / 100);
+  if (typeof v !== 'string') return '';
+  const s = v.replace(/[¥￥$元\s,，]/g, '');
+  return /^\d+(?:\.\d{1,2})?$/.test(s) ? s : '';
 }
 
 // ---------------- 逐段归一化 ----------------
@@ -511,7 +558,7 @@ function normForum(v: unknown): PeekForumPost[] {
 }
 
 function normMeituan(v: unknown): PeekMtOrder[] {
-  return arr<PeekMtOrder>(v, 6, (item) => {
+  return arr<PeekMtOrder>(v, 7, (item) => {
     const o = obj(item);
     const shop = str(o.shop, 24, '');
     const what = body(o.what, 120);
@@ -521,8 +568,9 @@ function normMeituan(v: unknown): PeekMtOrder[] {
       what,
       when: str(o.when, 16, '最近'),
       tag: str(o.tag, 10, '外卖'),
-      price: str(o.price, 12, ''),
+      price: priceStrOf(o.price),
       withOwner: o.withOwner === true,
+      cart: o.cart === true,
     };
   });
 }
@@ -538,7 +586,7 @@ function normTaobao(v: unknown): PeekTbItem[] {
       reason,
       when: str(o.when, 16, '最近'),
       tag: str(o.tag, 10, ''),
-      price: str(o.price, 12, ''),
+      price: priceStrOf(o.price),
       forOwner: o.forOwner === true,
       cart: o.cart === true,
     };
@@ -573,6 +621,48 @@ function normPlaylists(v: unknown): PeekPlaylist[] {
     if (!name) return null;
     return { name, desc: str(o.desc, 60, ''), when: str(o.when, 16, '最近') };
   });
+}
+
+/** v4.9.83：浏览器网站行归一 */
+function normBrowserSites(v: unknown): PeekBrowserSite[] {
+  return arr<PeekBrowserSite>(v, 8, (item) => {
+    const o = obj(item);
+    const title = str(o.title, 40, '');
+    if (!title) return null;
+    return {
+      title,
+      domain: str(o.domain, 40, 'www.baidu.com'),
+      when: str(o.when, 16, '最近'),
+      text: body(o.text, 200),
+    };
+  });
+}
+
+/** v4.9.83：浏览器视频行归一 */
+function normBrowserVideos(v: unknown): PeekBrowserVideo[] {
+  return arr<PeekBrowserVideo>(v, 6, (item) => {
+    const o = obj(item);
+    const title = str(o.title, 48, '');
+    if (!title) return null;
+    return {
+      title,
+      platform: str(o.platform, 16, 'bilibili'),
+      dur: str(o.dur, 10, ''),
+      when: str(o.when, 16, '最近'),
+      text: body(o.text, 400),
+    };
+  });
+}
+
+/** v4.9.83：浏览器整段归一（history/favorites 各含 sites+videos；缺省宽容为空） */
+function normBrowser(v: unknown): PeekBrowser {
+  const o = obj(v);
+  const h = obj(o.history);
+  const f = obj(o.favorites);
+  return {
+    history: { sites: normBrowserSites(h.sites), videos: normBrowserVideos(h.videos) },
+    favorites: { sites: normBrowserSites(f.sites), videos: normBrowserVideos(f.videos) },
+  };
 }
 
 /** 通用 App 卡片归一化（最多 6 张，title/text 至少有一样） */
@@ -757,6 +847,7 @@ export function mergePeekPack(
     taobao: partial.taobao ?? b.taobao,
     wallet: partial.wallet ?? b.wallet,
     playlists: partial.playlists ?? b.playlists,
+    browser: partial.browser ?? b.browser,
     apps: { ...(b.apps ?? {}), ...(partial.apps ?? {}) },
   };
 }
@@ -795,6 +886,7 @@ export function emptyPeekPack(charName: string): PeekPack {
     taobao: [],
     wallet: { balance: 0, bills: [] },
     playlists: [],
+    browser: { history: { sites: [], videos: [] }, favorites: { sites: [], videos: [] } },
     apps: {},
   };
 }
@@ -823,6 +915,7 @@ export function normalizePeekPack(raw: unknown, charName: string): PeekPack | nu
       taobao: Array.isArray(o.taobao) ? normTaobao(o.taobao) : undefined,
       wallet: o.wallet ? normWallet(o.wallet) : undefined,
       playlists: Array.isArray(o.playlists) ? normPlaylists(o.playlists) : undefined,
+      browser: o.browser ? normBrowser(o.browser) : undefined,
       apps: o.apps ? normApps(o.apps) : undefined,
     },
     charName,
