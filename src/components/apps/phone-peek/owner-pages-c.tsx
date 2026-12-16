@@ -11,28 +11,35 @@
  *   白纱装饰圆、左上返回 + 「情侣空间」大标题、双头像（机主 + TA）虚线连接 + 中间
  *   「已相恋 N 天」纪念日气泡（N 从恋爱天数卡解析，兜底按联系人稳定伪随机）、
  *   「每天想你」毛玻璃大圆（静态观感版，点击弹吐司）、TA 的板块卡 2 列宫格
- *   （恋爱天数/小事记/待办…点开详情抽屉）、底部固定四功能卡 + 毛玻璃胶囊四 tab 导航，
- *   右下悬浮 想念/换背景/换一批 三圆钮；
+ *   （恋爱天数/小事记/待办…v4.9.81 点开【整页板块详情】——板块标题 + 内容全文 + when）、
+ *   底部固定四功能卡 + 毛玻璃胶囊四 tab 导航，右下悬浮 想念/换背景/换一批 三圆钮；
  * - 美团（PeekMeituanPage）：对齐机主美团首页——品牌淡黄 #FFF0A8 头（从屏顶 54px 顶垫铺起，
  *   毛玻璃光斑）+ 定位行（点按返回 TA 主屏）/消息/换一批/扫一扫、白底胶囊搜索条
  *   （轮播提示词 + #FFD100 搜索钮）、8 个分类宫格瓦片（色块圆底图标 + 名字，点击弹
- *   「TA 的美团只能看看」）、「TA 的订单」列表（行观感对齐机主订单卡：黄色小圆标 + 店名
- *   加粗 + when + tag 边框胶囊 + 64px 色块缩略 + 订单细节 + 更多/评价/再来一单）+ 底部
- *   毛玻璃胶囊三 tab（首页/购物车/我的，我的带笑脸金皇冠）；
+ *   「TA 的美团只能看看」）+「TA 的订单」列表（v4.9.81 数据换 pack.meituan 专门段
+ *   PeekMtOrder：黄圆标 + 店名 + tag 胶囊 + what 两行 + 下单 when + 右侧橙色加粗 ¥price +
+ *   withOwner 双头像「和机主一起」徽标 + 64px 色块缩略）；订单点开【整页订单详情】
+ *   （美团订单详情风：店名大字 / 已完成状态条 / 订单信息行（时间/分类/金额/细节全文）/
+ *   底部 更多/评价/再来一单 均 toast）；换一批 ctx.onRefresh('meituan')，旧缓存回落 apps.meituan；
  * - 淘宝（PeekTaobaoPage）：对齐机主淘宝首页——#FF5000 橙渐变品牌头（从屏顶铺起）+ 白字
  *   频道 tab（选中白弧）+ 橙描边白底搜索胶囊、奶油底 #FBF0E3 内容区、6 格金刚区瓦片 +
- *   页点、领券中心/百亿补贴运营双卡（静态观感版）、「TA 的购物车」商品卡列表
- *   （对齐机主订单卡：淘宝角标 + 商品名 + 「送你的」渐变小徽标（text 含机主时）+
- *   when + 74px 色块缩略 + tag 分类胶囊 + 退货宝三件套 + 更多/申请售后/查看物流）+
- *   底部毛玻璃胶囊五 tab（首页=橙淘字圆标，其余点击弹吐司）。
+ *   页点、领券中心/百亿补贴运营双卡（静态观感版）+「TA 的购物车」/「TA 的订单」两区
+ *   （v4.9.81 数据换 pack.taobao 专门段 PeekTbItem：cart=true 白卡行 + 「购物车」灰胶囊；
+ *   cart=false 现有订单卡风格 + 价格 + forOwner「送你的」渐变徽标）；商品点开【整页商品详情】
+ *   （橙系：大色块封面/商品名/价格大字/标签/理由全文/已下单 or 还在购物车/底部
+ *   加入购物车·立即购买 均 toast）；换一批 ctx.onRefresh('taobao')，旧缓存回落 apps.taobao。
  *
- * 三个页面共守的约定：
- * - 懒生成：apps 段为空且内容包已就绪时自动 onRefreshApp(appId) 一次（attempted 防重，
- *   同 PeekThemesPage 写法）；生成中（busyApp）显示骨架屏；空态显示居中空态卡 + 换一批。
- * - 换一批：页内刷新入口（RefreshCw，busy 时 animate-spin + disabled）。
- * - 点击看内容：每条记录可点开 SheetShell 底部抽屉（title + when/tag + text 全文 + 完成钮）。
+ * 三个页面共守的约定（v4.9.81 机主令「抽屉改独立页」）：
+ * - 懒生成：专门段（meituan/taobao）或 apps 段（couple）为空且内容包已就绪时自动刷新
+ *   一次（attempted 防重，同 PeekThemesPage 写法）；生成中（busy）显示骨架屏；空态显示居中
+ *   空态卡 + 换一批。
+ * - 换一批：页内刷新入口（RefreshCw，busy 时 animate-spin + disabled）；meituan/taobao 走
+ *   ctx.onRefresh 对应专门段。
+ * - 点击看内容：每条记录点开都是【单独整页详情界面】（peek-page-in 进场，返回列表用页内
+ *   state，返回 TA 主屏才用 ctx.onBack()），不再用底部抽屉。
  * - 顶部状态栏：页面根 flex h-full w-full flex-col + 自带 pt-[54px] 顶垫，品牌头部背景
- *   从 y=0 铺满物理屏顶（全屏显示）；深色模式跟随各自机主版（情侣空间有 zinc 深色变体，
+ *   从 y=0 铺满物理屏顶（全屏显示）；详情页根自带自己的页面底色（美团详情 #F4F5F7、
+ *   淘宝详情 #FBF0E3）；深色模式跟随各自机主版（情侣空间有 zinc 深色变体，
  *   美团/淘宝机主版无深色变体则保持原样）。
  * - 代码零 emoji，图标一律 lucide-react；页底小字注明内容由 AI 按 TA 人设生成。
  * 全部为展示组件，数据由 PhonePeekApp 从内容包（LLM 生成 + kv 缓存）经 PeekPageCtx 传入。
@@ -40,17 +47,16 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Armchair, ArrowLeft, BookHeart, BookOpen, Building, Cake, Camera, CarFront, Check, Clapperboard,
-  ChevronLeft, ChevronRight, Compass, Cross, Gamepad2, Gift, Headphones, Heart, House,
+  Armchair, ArrowLeft, BookHeart, BookOpen, Building, Cake, Camera, CarFront, Check, CircleCheck,
+  ChevronLeft, ChevronRight, Clapperboard, Compass, Cross, Gamepad2, Gift, Headphones, Heart, House,
   Image as ImageIcon, Leaf, ListTodo, MapPin, MessageCircleHeart, MessageCircleMore, MessageSquare,
   MoreHorizontal, NotebookPen, Package, Pencil, Pin, Plane, Play, RefreshCw, ScanLine, Shirt,
   ShoppingBag, ShoppingCart, Smartphone, Smile, Sparkles, Store, Ticket, User, Utensils, Zap,
   Crown, Search, type LucideIcon,
 } from 'lucide-react';
-import { SheetShell } from '@/components/apps/notes/notes-ui';
 import { DefaultAvatar } from '@/components/apps/default-avatar';
 import { avatarFor } from '@/lib/contacts';
-import type { PeekAppCard } from '@/lib/phone-peek';
+import type { PeekAppCard, PeekMtOrder, PeekTbItem } from '@/lib/phone-peek';
 import type { PeekPageCtx } from './pages';
 
 // ---------------- 页组 C 共用小件 ----------------
@@ -104,54 +110,97 @@ function useAppCards(ctx: PeekPageCtx, appId: string): { cards: PeekAppCard[]; b
   return { cards, busy };
 }
 
-/** 详情抽屉（结构对齐 PeekNotesPage 的单条备忘录详情抽屉：标题 + 时间/标签 + 全文 + 完成钮） */
-function CardDetailSheet({
-  open,
-  card,
-  onClose,
-  doneCls,
-  ariaLabel,
-}: {
-  open: boolean;
-  card: PeekAppCard | null;
-  onClose: () => void;
-  /** 「完成」钮的品牌色样式（美团黄 / 淘宝橙渐变 / 情侣空间白卡） */
-  doneCls: string;
-  ariaLabel: string;
-}) {
-  return (
-    <SheetShell open={open} onClose={onClose} ariaLabel={ariaLabel}>
-      <div className="mx-2 pb-[calc(14px+env(safe-area-inset-bottom))]">
-        <div className="max-h-[70vh] overflow-y-auto rounded-[16px] bg-white px-4 py-4 shadow-[0_10px_36px_rgba(17,24,39,0.14)] dark:bg-[#2a2a2c]">
-          {card ? (
-            <>
-              <div className="flex items-baseline justify-between gap-3">
-                <h3 className="text-[18px] font-semibold leading-snug text-foreground">{card.title}</h3>
-                {card.when ? (
-                  <span className="shrink-0 text-[12px] text-muted-foreground">{card.when}</span>
-                ) : null}
-              </div>
-              {card.tag ? (
-                <span className="mt-2 inline-block rounded-full bg-black/[0.05] px-2.5 py-0.5 text-[11px] font-medium text-black/60 dark:bg-white/10 dark:text-zinc-300">
-                  {card.tag}
-                </span>
-              ) : null}
-              <p className="mt-3 whitespace-pre-wrap break-words text-[15px] leading-relaxed text-foreground">
-                {card.text}
-              </p>
-              <button
-                type="button"
-                onClick={onClose}
-                className={`mt-4 w-full rounded-[14px] py-2.5 text-[16px] font-medium transition active:opacity-80 ${doneCls}`}
-              >
-                完成
-              </button>
-            </>
-          ) : null}
-        </div>
-      </div>
-    </SheetShell>
-  );
+/**
+ * v4.9.81 美团专门段数据：优先 pack.meituan（PeekMtOrder）；空段回落 apps.meituan 通用卡；
+ * 两空且包已就绪时自动 ctx.onRefresh('meituan') 一次（attempted 防重，写法同 useAppCards）。
+ */
+function useMtOrders(ctx: PeekPageCtx) {
+  const orders = ctx.pack.meituan ?? [];
+  const cards = ctx.pack.apps?.meituan ?? [];
+  const busy = ctx.busySection === 'meituan';
+  const bootOk = ctx.pack.createdAt > 0;
+  const attempted = useRef(false);
+
+  useEffect(() => {
+    if (orders.length === 0 && cards.length === 0 && bootOk && !busy && !attempted.current) {
+      attempted.current = true;
+      ctx.onRefresh('meituan');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [orders.length, cards.length, bootOk, busy]);
+
+  return { orders, cards, busy };
+}
+
+/** 淘宝专门段数据（订单 + 购物车），回落与懒生成口径同 useMtOrders */
+function useTbItems(ctx: PeekPageCtx) {
+  const items = ctx.pack.taobao ?? [];
+  const cards = ctx.pack.apps?.taobao ?? [];
+  const busy = ctx.busySection === 'taobao';
+  const bootOk = ctx.pack.createdAt > 0;
+  const attempted = useRef(false);
+
+  useEffect(() => {
+    if (items.length === 0 && cards.length === 0 && bootOk && !busy && !attempted.current) {
+      attempted.current = true;
+      ctx.onRefresh('taobao');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items.length, cards.length, bootOk, busy]);
+
+  return { items, cards, busy };
+}
+
+/** 美团订单统一视图（PeekMtOrder 字段即视图；旧缓存 apps.meituan 卡片适配映射：店名/细节/价格嗅探/和机主判定） */
+interface MtOrderView {
+  shop: string;
+  what: string;
+  when: string;
+  tag: string;
+  price: string;
+  withOwner: boolean;
+}
+
+/** 旧缓存卡片里嗅探价格（¥12.5 / 12.5元 / 12.5 块） */
+function cardPriceOf(text: string): string {
+  const m1 = text.match(/(?:¥|￥)\s?(\d+(?:\.\d{1,2})?)/) ?? text.match(/(\d+(?:\.\d{1,2})?)\s*(?:元|块)/);
+  return m1 ? m1[1] : '';
+}
+
+function mtViewOf(orders: PeekMtOrder[], cards: PeekAppCard[]): MtOrderView[] {
+  if (orders.length > 0) return orders;
+  return cards.map((c) => ({
+    shop: c.title,
+    what: c.text,
+    when: c.when,
+    tag: c.tag,
+    price: cardPriceOf(c.text),
+    withOwner: /和机主|一起|俩人|两人|约了|陪我/.test(`${c.title} ${c.text}`),
+  }));
+}
+
+/** 淘宝商品统一视图（PeekTbItem 字段即视图；旧缓存 apps.taobao 卡片适配映射） */
+interface TbItemView {
+  title: string;
+  reason: string;
+  when: string;
+  tag: string;
+  price: string;
+  forOwner: boolean;
+  cart: boolean;
+}
+
+function tbViewOf(items: PeekTbItem[], cards: PeekAppCard[], ownerName: string): TbItemView[] {
+  if (items.length > 0) return items;
+  return cards.map((c) => ({
+    title: c.title,
+    reason: c.text,
+    when: c.when,
+    tag: c.tag,
+    price: cardPriceOf(c.text),
+    forOwner: /机主|送你|给你买|送 TA|送她|送他/.test(`${c.title} ${c.text}`) || /礼物|送/.test(c.tag || '') || c.text.includes(ownerName),
+    cart: /购物车|想买|种草|拔草|加购/.test(`${c.title} ${c.text}`),
+  }));
 }
 
 /** 稳定伪随机（同一联系人永远同值：纪念日天数兜底用） */
@@ -202,6 +251,10 @@ export function PeekCouplePage({ ctx }: { ctx: PeekPageCtx }) {
   const { cards, busy } = useAppCards(ctx, 'couple');
   const [openIdx, setOpenIdx] = useState<number | null>(null);
   const [toastMsg, showToast] = usePeekToast();
+  /** 整页板块详情：正在看的板块卡下标（null = 停在首页） */
+  const curCard = openIdx !== null ? cards[openIdx] ?? null : null;
+  const curSkin = curCard ? coupleSkinOf(`${curCard.title} ${curCard.tag}`) : null;
+  const CurIcon = curSkin ? curSkin.icon : null;
 
   const taAvatar = useMemo(
     () => avatarFor(ctx.contact, 'wx') ?? avatarFor(ctx.contact, 'sms') ?? ctx.contact.avatar,
@@ -258,6 +311,56 @@ export function PeekCouplePage({ ctx }: { ctx: PeekPageCtx }) {
         <span className="absolute inset-x-0 top-[80px] h-[420px] bg-[radial-gradient(70%_55%_at_50%_35%,rgba(242,83,106,0.20),transparent)]" />
       </div>
 
+      {/* 滚动内容区 / 整页板块详情（v4.9.81 机主令「抽屉改独立页」） */}
+      {curCard && curSkin && CurIcon ? (
+        <div className="peek-page-in relative z-10 flex h-full w-full flex-col overflow-hidden">
+          {/* 详情页头（同首页返回圆钮口径：返回情侣空间） */}
+          <div className="flex shrink-0 items-center gap-2 px-5 pt-1.5">
+            <button
+              type="button"
+              onClick={() => setOpenIdx(null)}
+              aria-label="返回情侣空间"
+              className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-white/80 text-[#3a3a40] shadow-[0_2px_10px_rgba(0,0,0,0.08)] backdrop-blur-sm transition active:opacity-50 dark:bg-zinc-800/85 dark:text-zinc-200"
+            >
+              <ChevronLeft className="h-5 w-5" strokeWidth={2.2} aria-hidden="true" />
+            </button>
+            <span className="text-[22px] font-bold leading-tight tracking-tight">板块详情</span>
+            {curCard.when ? (
+              <span className="ml-auto max-w-[112px] truncate text-[12px] text-[#9a9aa2] dark:text-zinc-400">{curCard.when}</span>
+            ) : null}
+          </div>
+          {/* 板块标题 + 内容全文 + when（白卡；背景沿用首页壁纸 + 白纱装饰） */}
+          <div className="thin-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-8 pt-3">
+            <div className="rounded-[22px] bg-white/75 p-4 shadow-[0_6px_16px_rgba(0,0,0,0.07)] ring-1 ring-black/[0.05] backdrop-blur-xl dark:bg-zinc-800/80 dark:ring-white/10">
+              <div className="flex items-center gap-2.5">
+                <span className={`grid h-10 w-10 shrink-0 place-items-center rounded-full ${curSkin.chip}`}>
+                  <CurIcon className="h-[20px] w-[20px]" strokeWidth={2} aria-hidden="true" />
+                </span>
+                <h2 className="min-w-0 flex-1 break-words text-[20px] font-bold leading-tight text-[#26262b] dark:text-zinc-100">
+                  {curCard.title}
+                </h2>
+              </div>
+              {curCard.tag ? (
+                <span className="mt-2.5 inline-block rounded-full bg-black/[0.05] px-2.5 py-0.5 text-[11px] font-medium text-black/60 dark:bg-white/10 dark:text-zinc-300">
+                  {curCard.tag}
+                </span>
+              ) : null}
+              {curCard.text ? (
+                <p className="mt-3 whitespace-pre-wrap break-words text-[15px] leading-relaxed text-[#4a4a52] dark:text-zinc-200">
+                  {curCard.text}
+                </p>
+              ) : null}
+              {curCard.when ? (
+                <p className="mt-3 text-right text-[12px] text-[#9a9aa2] dark:text-zinc-500">{curCard.when}</p>
+              ) : null}
+            </div>
+            <p className="mt-3 text-center text-[11px] text-[#9a9aa2] dark:text-zinc-500">
+              TA 的情侣空间内容由 AI 按 TA 人设生成
+            </p>
+          </div>
+        </div>
+      ) : (
+        <>
       {/* 滚动内容区 */}
       <div className="relative z-10 min-h-0 flex-1 overflow-y-auto overscroll-contain">
         {/* 标题行（机主版点标题返回；这里保留同款观感并加返回圆钮） */}
@@ -497,15 +600,9 @@ export function PeekCouplePage({ ctx }: { ctx: PeekPageCtx }) {
           })}
         </div>
       </nav>
+        </>
+      )}
 
-      {/* 板块卡详情抽屉 */}
-      <CardDetailSheet
-        open={openIdx !== null}
-        card={openIdx !== null ? cards[openIdx] ?? null : null}
-        onClose={() => setOpenIdx(null)}
-        doneCls="bg-white/90 text-[#e0455c] ring-1 ring-[#f2536a]/25 dark:bg-zinc-800/90 dark:text-[#ff7a9c] dark:ring-[#ff7a9c]/30"
-        ariaLabel="TA 的小世界详情"
-      />
       {toastMsg ? <PeekToast msg={toastMsg} /> : null}
     </div>
   );
@@ -545,21 +642,153 @@ function mtThumbOf(t: string): { icon: LucideIcon; chip: string } {
 const MT_SEARCH_HINTS = ['看看 TA 最近点了什么', 'TA 收藏的那家火锅店', 'TA 常买的那杯奶茶', 'TA 一个人的深夜小馆子'];
 
 export function PeekMeituanPage({ ctx }: { ctx: PeekPageCtx }) {
-  const { cards, busy } = useAppCards(ctx, 'meituan');
+  const { orders, cards, busy } = useMtOrders(ctx);
   const [openIdx, setOpenIdx] = useState<number | null>(null);
   const [toastMsg, showToast] = usePeekToast();
   const [hintIdx, setHintIdx] = useState(0);
+  /** 双徽标用的 TA / 机主头像（withOwner = 和机主一起） */
+  const taAvatar = useMemo(
+    () => avatarFor(ctx.contact, 'wx') ?? avatarFor(ctx.contact, 'sms') ?? ctx.contact.avatar,
+    [ctx.contact],
+  );
 
   useEffect(() => {
     const iv = window.setInterval(() => setHintIdx((i) => (i + 1) % MT_SEARCH_HINTS.length), 3200);
     return () => window.clearInterval(iv);
   }, []);
 
-  const refresh = () => ctx.onRefreshApp('meituan');
+  const refresh = () => ctx.onRefresh('meituan');
   const city =
     ctx.pack.weather?.city && ctx.pack.weather.city !== 'TA 的城市'
       ? ctx.pack.weather.city
       : `${ctx.charName || 'TA'} 附近`;
+  /** 订单统一视图（专门段 → 旧缓存卡适配） */
+  const view = useMemo(() => mtViewOf(orders, cards), [orders, cards]);
+  const cur = openIdx !== null ? view[openIdx] ?? null : null;
+  const curThumb = cur ? mtThumbOf(`${cur.tag} ${cur.shop} ${cur.what}`) : null;
+  const CurThumbIcon = curThumb ? curThumb.icon : null;
+
+  /* 整页订单详情（v4.9.81 机主令「抽屉改独立页」：美团订单详情风，根底色 #F4F5F7 从屏顶铺满） */
+  if (cur && curThumb && CurThumbIcon) {
+    return (
+      <div className="peek-page-in relative flex h-full w-full flex-col overflow-hidden bg-[#F4F5F7] pt-[54px]">
+        {/* 顶栏（品牌黄：返回订单列表 + 订单详情） */}
+        <div className="flex h-11 shrink-0 items-center justify-between bg-[#FFF0A8] px-4">
+          <button
+            type="button"
+            onClick={() => setOpenIdx(null)}
+            aria-label="返回订单列表"
+            className="flex shrink-0 items-center gap-0.5 text-[16px] font-medium text-black/85 active:opacity-60"
+          >
+            <ChevronLeft className="h-5 w-5" strokeWidth={2.4} aria-hidden="true" />
+            <span>订单</span>
+          </button>
+          <span className="text-[17px] font-semibold text-black/85">订单详情</span>
+          <span className="w-12 shrink-0" aria-hidden="true" />
+        </div>
+        <div className="thin-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-24 pt-3">
+          {/* 状态条（已完成） */}
+          <div className="rounded-2xl bg-white p-4 shadow-[0_1px_6px_rgba(0,0,0,0.04)]">
+            <div className="flex items-center gap-2.5">
+              <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[#00B578]/10">
+                <CircleCheck className="h-5 w-5 text-[#00B578]" strokeWidth={2.2} aria-hidden="true" />
+              </span>
+              <div className="min-w-0">
+                <p className="text-[17px] font-bold text-black/90">已完成</p>
+                <p className="mt-0.5 truncate text-[12px] text-black/40">
+                  {cur.when || '最近'}下单 · 感谢 TA 的消费
+                </p>
+              </div>
+            </div>
+          </div>
+          {/* 店名大字卡（黄圆标 + 店名 + tag 胶囊 + 和机主一起双徽标） */}
+          <div className="mt-2.5 rounded-2xl bg-white px-4 py-3.5 shadow-[0_1px_6px_rgba(0,0,0,0.04)]">
+            <div className="flex items-center gap-2">
+              <span className={`grid h-[34px] w-[34px] shrink-0 place-items-center rounded-lg ${curThumb.chip}`}>
+                <CurThumbIcon className="h-[18px] w-[18px]" strokeWidth={2} aria-hidden="true" />
+              </span>
+              <p className="min-w-0 flex-1 truncate text-[19px] font-bold text-black/90">{cur.shop}</p>
+              {cur.tag ? (
+                <span className="shrink-0 rounded-[3px] border border-black/15 px-1 py-px text-[10px] text-black/45">{cur.tag}</span>
+              ) : null}
+              {cur.withOwner ? (
+                <span className="flex shrink-0 items-center gap-1 rounded-full bg-[#FFE8F1] px-1.5 py-[2px]">
+                  <span className="flex -space-x-1.5">
+                    <span className="grid h-[15px] w-[15px] place-items-center overflow-hidden rounded-full bg-white ring-1 ring-white">
+                      {taAvatar ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={taAvatar} alt="" className="h-full w-full object-cover" />
+                      ) : (
+                        <DefaultAvatar size={15} />
+                      )}
+                    </span>
+                    <span className="grid h-[15px] w-[15px] place-items-center overflow-hidden rounded-full bg-white ring-1 ring-white">
+                      {ctx.ownerAvatar ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={ctx.ownerAvatar} alt="" className="h-full w-full object-cover" />
+                      ) : (
+                        <DefaultAvatar size={15} />
+                      )}
+                    </span>
+                  </span>
+                  <span className="text-[10px] font-medium text-[#FF2D7E]">和机主一起</span>
+                </span>
+              ) : null}
+            </div>
+          </div>
+          {/* 订单信息行（时间 / 分类 / 金额 / 细节全文） */}
+          <div className="mt-2.5 overflow-hidden rounded-2xl bg-white px-4 shadow-[0_1px_6px_rgba(0,0,0,0.04)]">
+            <div className="flex items-center justify-between gap-3 border-b border-black/[0.05] py-2.5">
+              <span className="shrink-0 text-[13px] text-black/45">下单时间</span>
+              <span className="min-w-0 truncate text-right text-[14px] text-black/80">{cur.when || '最近'}</span>
+            </div>
+            <div className="flex items-center justify-between gap-3 border-b border-black/[0.05] py-2.5">
+              <span className="shrink-0 text-[13px] text-black/45">分类</span>
+              <span className="min-w-0 truncate text-right text-[14px] text-black/80">{cur.tag || '外卖'}</span>
+            </div>
+            {cur.price ? (
+              <div className="flex items-center justify-between gap-3 border-b border-black/[0.05] py-2.5">
+                <span className="shrink-0 text-[13px] text-black/45">订单金额</span>
+                <span className="text-right text-[18px] font-bold text-[#FF6000]">¥{cur.price}</span>
+              </div>
+            ) : null}
+            <div className="py-2.5">
+              <span className="block text-[13px] text-black/45">订单细节</span>
+              <p className="mt-1 whitespace-pre-wrap break-words text-[14px] leading-relaxed text-black/80">{cur.what}</p>
+            </div>
+          </div>
+          <p className="px-4 pb-2 pt-4 text-center text-[11px] text-black/35">TA 的美团内容由 AI 按 TA 人设生成</p>
+        </div>
+        {/* 底部操作条（更多 / 评价 / 再来一单，均 toast） */}
+        <div className="relative z-20 shrink-0 border-t border-black/[0.06] bg-white px-4 pb-[max(12px,env(safe-area-inset-bottom))] pt-2.5">
+          <div className="flex items-center justify-end gap-2.5">
+            <button
+              type="button"
+              onClick={() => showToast('TA 的订单操作就免了')}
+              className="mr-auto text-[13px] text-black/45 active:opacity-60"
+            >
+              更多
+            </button>
+            <button
+              type="button"
+              onClick={() => showToast('TA 的美团只能看看')}
+              className="rounded-full border border-black/15 px-4 py-1.5 text-[12px] text-black/60 active:bg-black/5"
+            >
+              评价
+            </button>
+            <button
+              type="button"
+              onClick={() => showToast('TA 的美团只能看看')}
+              className="rounded-full bg-[#FF6000] px-4 py-1.5 text-[12px] font-medium text-white active:opacity-85"
+            >
+              再来一单
+            </button>
+          </div>
+        </div>
+        {toastMsg ? <PeekToast msg={toastMsg} /> : null}
+      </div>
+    );
+  }
 
   return (
     <div className="relative flex h-full w-full flex-col overflow-hidden bg-[#FFF0A8] pt-[54px]">
@@ -654,7 +883,7 @@ export function PeekMeituanPage({ ctx }: { ctx: PeekPageCtx }) {
           </div>
         </div>
 
-        {busy && cards.length === 0 ? (
+        {busy && view.length === 0 ? (
           <>
             <p className="flex items-center justify-center gap-1.5 py-3 text-[12px] text-black/40">
               <RefreshCw className="h-4 w-4 animate-spin text-[#FFC300]" aria-hidden="true" />
@@ -673,7 +902,7 @@ export function PeekMeituanPage({ ctx }: { ctx: PeekPageCtx }) {
               ))}
             </div>
           </>
-        ) : cards.length === 0 ? (
+        ) : view.length === 0 ? (
           <div className="mx-3 mt-4 rounded-2xl bg-white p-8 text-center shadow-[0_1px_6px_rgba(0,0,0,0.04)]">
             <p className="mx-auto grid h-16 w-16 place-items-center rounded-full bg-black/[0.05]">
               <ShoppingBag className="h-7 w-7 text-black/25" strokeWidth={1.8} aria-hidden="true" />
@@ -691,35 +920,58 @@ export function PeekMeituanPage({ ctx }: { ctx: PeekPageCtx }) {
           </div>
         ) : (
           <>
-            {/* 「TA 的订单」区（行观感对齐机主订单卡） */}
+            {/* 「TA 的订单」区（v4.9.81 pack.meituan：黄圆标 + 店名 + tag 胶囊 + what 两行 + 下单 when + 价格橙粗 + 和机主一起） */}
             <div className="sticky top-0 z-10 flex items-center gap-1.5 border-b border-black/[0.04] bg-white/95 px-4 py-2.5 backdrop-blur">
               <span className="grid h-[18px] w-[18px] shrink-0 place-items-center rounded-full bg-[#FFF3DC]">
                 <Utensils className="h-3 w-3 text-[#FF8A00]" strokeWidth={2.4} aria-hidden="true" />
               </span>
               <span className="text-[15px] font-bold text-black/90">TA 的订单</span>
-              <span className="text-[12px] text-black/40">{cards.length} 条</span>
+              <span className="text-[12px] text-black/40">{view.length} 条</span>
               <span className="ml-auto text-[11px] text-black/35">外卖 / 电影 / 酒店都在这</span>
             </div>
             <div className="bg-white">
-              {cards.map((c, i) => {
-                const thumb = mtThumbOf(`${c.tag} ${c.title} ${c.text}`);
+              {view.map((o, i) => {
+                const thumb = mtThumbOf(`${o.tag} ${o.shop} ${o.what}`);
                 const ThumbIcon = thumb.icon;
                 return (
-                  <div key={`${c.title}-${i}`} className={`px-4 py-3.5 ${i > 0 ? 'border-t-[7px] border-[#F5F6F7]' : ''}`}>
+                  <div key={`${o.shop}-${i}`} className={`px-4 py-3.5 ${i > 0 ? 'border-t-[7px] border-[#F5F6F7]' : ''}`}>
                     <button
                       type="button"
                       onClick={() => setOpenIdx(i)}
-                      aria-label={`查看订单 ${c.title}`}
+                      aria-label={`查看订单 ${o.shop}`}
                       className="w-full text-left active:opacity-80"
                     >
                       <span className="flex items-center gap-1.5">
                         <span className="grid h-[18px] w-[18px] shrink-0 place-items-center rounded-full bg-[#FFF3DC]">
                           <Utensils className="h-3 w-3 text-[#FF8A00]" strokeWidth={2.4} aria-hidden="true" />
                         </span>
-                        <span className="min-w-0 flex-1 truncate text-[16px] font-bold text-black/90">{c.title}</span>
-                        {c.tag ? (
+                        <span className="min-w-0 flex-1 truncate text-[16px] font-bold text-black/90">{o.shop}</span>
+                        {o.tag ? (
                           <span className="shrink-0 rounded-[3px] border border-black/15 px-1 py-px text-[10px] text-black/45">
-                            {c.tag}
+                            {o.tag}
+                          </span>
+                        ) : null}
+                        {o.withOwner ? (
+                          <span className="flex shrink-0 items-center gap-1 rounded-full bg-[#FFE8F1] px-1.5 py-[2px]">
+                            <span className="flex -space-x-1.5">
+                              <span className="grid h-[14px] w-[14px] place-items-center overflow-hidden rounded-full bg-white ring-1 ring-white">
+                                {taAvatar ? (
+                                  // eslint-disable-next-line @next/next/no-img-element
+                                  <img src={taAvatar} alt="" className="h-full w-full object-cover" />
+                                ) : (
+                                  <DefaultAvatar size={14} />
+                                )}
+                              </span>
+                              <span className="grid h-[14px] w-[14px] place-items-center overflow-hidden rounded-full bg-white ring-1 ring-white">
+                                {ctx.ownerAvatar ? (
+                                  // eslint-disable-next-line @next/next/no-img-element
+                                  <img src={ctx.ownerAvatar} alt="" className="h-full w-full object-cover" />
+                                ) : (
+                                  <DefaultAvatar size={14} />
+                                )}
+                              </span>
+                            </span>
+                            <span className="text-[10px] font-medium text-[#FF2D7E]">和机主一起</span>
                           </span>
                         ) : null}
                       </span>
@@ -728,8 +980,13 @@ export function PeekMeituanPage({ ctx }: { ctx: PeekPageCtx }) {
                           <ThumbIcon className="h-6 w-6" strokeWidth={1.9} aria-hidden="true" />
                         </span>
                         <span className="min-w-0 flex-1">
-                          <span className="line-clamp-2 text-[14px] leading-snug text-black/85">{c.text}</span>
-                          <span className="mt-1 block truncate text-[12px] text-black/40">下单：{c.when || '最近'}</span>
+                          <span className="line-clamp-2 text-[14px] leading-snug text-black/85">{o.what}</span>
+                          <span className="mt-1 flex items-center justify-between gap-2">
+                            <span className="min-w-0 truncate text-[12px] text-black/40">下单：{o.when || '最近'}</span>
+                            {o.price ? (
+                              <span className="shrink-0 text-[17px] font-bold leading-none text-[#FF6000]">¥{o.price}</span>
+                            ) : null}
+                          </span>
                         </span>
                       </span>
                     </button>
@@ -816,14 +1073,6 @@ export function PeekMeituanPage({ ctx }: { ctx: PeekPageCtx }) {
         </div>
       </nav>
 
-      {/* 订单详情抽屉 */}
-      <CardDetailSheet
-        open={openIdx !== null}
-        card={openIdx !== null ? cards[openIdx] ?? null : null}
-        onClose={() => setOpenIdx(null)}
-        doneCls="bg-[#FFD100] text-black/90"
-        ariaLabel="TA 的订单详情"
-      />
       {toastMsg ? <PeekToast msg={toastMsg} /> : null}
     </div>
   );
@@ -872,15 +1121,104 @@ function TaLogoMark({ size = 23 }: { size?: number }) {
 }
 
 export function PeekTaobaoPage({ ctx }: { ctx: PeekPageCtx }) {
-  const { cards, busy } = useAppCards(ctx, 'taobao');
+  const { items, cards, busy } = useTbItems(ctx);
   const [openIdx, setOpenIdx] = useState<number | null>(null);
   const [toastMsg, showToast] = usePeekToast();
 
-  const refresh = () => ctx.onRefreshApp('taobao');
+  const refresh = () => ctx.onRefresh('taobao');
   const ownerName = ctx.ownerName || '机主';
-  /** 给机主买的（text 提到机主/送你，或 tag 是礼物类） → 「送你的」小徽标 */
-  const forOwnerOf = (c: PeekAppCard) =>
-    /机主|送你/.test(c.text) || c.text.includes(ownerName) || /礼物|送/.test(c.tag || '');
+  /** 商品统一视图（专门段 → 旧缓存卡适配）；「送你的」判定在视图映射里（forOwner） */
+  const view = useMemo(() => tbViewOf(items, cards, ownerName), [items, cards, ownerName]);
+  /** 两区拆分：购物车（cart=true）与订单（cart=false），保留原数组下标供详情页回查 */
+  const cartItems = useMemo(() => view.map((it, i) => ({ it, i })).filter(({ it }) => it.cart), [view]);
+  const orderItems = useMemo(() => view.map((it, i) => ({ it, i })).filter(({ it }) => !it.cart), [view]);
+  const cur = openIdx !== null ? view[openIdx] ?? null : null;
+  const curThumb = cur ? tbThumbOf(`${cur.tag} ${cur.title} ${cur.reason}`) : null;
+  const CurThumbIcon = curThumb ? curThumb.icon : null;
+
+  /* 整页商品详情（v4.9.81 机主令「抽屉改独立页」：橙系，根底色 #FBF0E3 从屏顶铺满） */
+  if (cur && curThumb && CurThumbIcon) {
+    return (
+      <div className="peek-page-in relative flex h-full w-full flex-col overflow-hidden bg-[#FBF0E3] pt-[54px]">
+        {/* 橙顶栏（同品牌头渐变：返回商品列表 + 商品详情） */}
+        <div className="flex h-11 shrink-0 items-center justify-between bg-gradient-to-b from-[#FF5000] to-[#FF7A21] px-4">
+          <button
+            type="button"
+            onClick={() => setOpenIdx(null)}
+            aria-label="返回商品列表"
+            className="flex shrink-0 items-center gap-0.5 text-[16px] font-medium text-white active:opacity-60"
+          >
+            <ChevronLeft className="h-5 w-5" strokeWidth={2.4} aria-hidden="true" />
+            <span>逛逛</span>
+          </button>
+          <span className="text-[17px] font-semibold text-white">商品详情</span>
+          <span className="w-12 shrink-0" aria-hidden="true" />
+        </div>
+        <div className="thin-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain pb-4">
+          {/* 大色块封面（按 tag/商品名挑缩略色块，整幅铺开） */}
+          <div className={`grid h-[240px] w-full shrink-0 place-items-center ${curThumb.chip}`}>
+            <CurThumbIcon className="h-[72px] w-[72px]" strokeWidth={1.4} aria-hidden="true" />
+          </div>
+          {/* 商品名 + 价格大字 */}
+          <div className="mx-3 mt-3 rounded-2xl bg-white p-4 shadow-[0_1px_6px_rgba(0,0,0,0.04)]">
+            <div className="flex items-end justify-between gap-3">
+              <p className="min-w-0 flex-1 break-words text-[17px] font-bold leading-snug text-black/90">{cur.title}</p>
+              {cur.price ? (
+                <p className="shrink-0 text-[28px] font-black leading-none text-[#FF5000]">¥{cur.price}</p>
+              ) : null}
+            </div>
+            {/* 标签 + 状态（已下单 / 还在购物车）+ 送你的 */}
+            <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+              {cur.tag ? (
+                <span className="shrink-0 rounded-full bg-[#FFE8DA] px-2 py-0.5 text-[10.5px] font-medium text-[#FF5000]">
+                  {cur.tag}
+                </span>
+              ) : null}
+              <span
+                className={`shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-medium ${
+                  cur.cart ? 'bg-black/[0.05] text-black/50' : 'bg-[#E8F7EE] text-[#00A860]'
+                }`}
+              >
+                {cur.cart ? '还在购物车' : '已下单'}
+              </span>
+              {cur.forOwner ? (
+                <span className="shrink-0 rounded-[3px] bg-gradient-to-r from-[#FF2D2D] to-[#FF5000] px-1.5 py-0.5 text-[10px] font-bold text-white">
+                  送你的
+                </span>
+              ) : null}
+            </div>
+            {/* 理由全文 */}
+            <div className="mt-3 border-t border-black/[0.05] pt-3">
+              <p className="text-[11px] font-medium text-black/40">TA 的理由 / 订单备注</p>
+              <p className="mt-1 whitespace-pre-wrap break-words text-[15px] leading-relaxed text-black/85">{cur.reason}</p>
+              <p className="mt-2 text-right text-[12px] text-black/40">{cur.when || '最近'}</p>
+            </div>
+          </div>
+          <p className="px-4 pb-2 pt-4 text-center text-[11px] text-black/35">TA 的淘宝内容由 AI 按 TA 人设生成</p>
+        </div>
+        {/* 底部操作条（加入购物车 · 立即购买，均 toast） */}
+        <div className="relative z-20 shrink-0 border-t border-black/[0.06] bg-white px-4 pb-[max(12px,env(safe-area-inset-bottom))] pt-2.5">
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => showToast('TA 的购物车就别动啦')}
+              className="h-10 flex-1 rounded-full border-[1.6px] border-[#FF5000] text-[15px] font-medium text-[#FF5000] active:opacity-75"
+            >
+              加入购物车
+            </button>
+            <button
+              type="button"
+              onClick={() => showToast('TA 的淘宝只能看看，买不了')}
+              className="h-10 flex-1 rounded-full bg-gradient-to-r from-[#FF7A21] to-[#FF4400] text-[15px] font-semibold text-white active:opacity-85"
+            >
+              立即购买
+            </button>
+          </div>
+        </div>
+        {toastMsg ? <PeekToast msg={toastMsg} /> : null}
+      </div>
+    );
+  }
 
   return (
     <div className="relative flex h-full w-full flex-col overflow-hidden bg-[#FF5000] pt-[54px]">
@@ -1034,11 +1372,11 @@ export function PeekTaobaoPage({ ctx }: { ctx: PeekPageCtx }) {
           </button>
         </div>
 
-        {busy && cards.length === 0 ? (
+        {busy && view.length === 0 ? (
           <>
             <p className="flex items-center justify-center gap-1.5 py-3 text-[12px] text-black/40">
               <RefreshCw className="h-4 w-4 animate-spin text-[#FF5000]" aria-hidden="true" />
-              AI 正在生成 TA 的购物车…
+              AI 正在翻 TA 的购物车和订单…
             </p>
             <div className="space-y-2 px-2">
               {Array.from({ length: 2 }).map((_, i) => (
@@ -1056,12 +1394,12 @@ export function PeekTaobaoPage({ ctx }: { ctx: PeekPageCtx }) {
               ))}
             </div>
           </>
-        ) : cards.length === 0 ? (
+        ) : view.length === 0 ? (
           <div className="mx-3 mt-4 rounded-2xl bg-white p-8 text-center">
             <p className="mx-auto grid h-16 w-16 place-items-center rounded-full bg-black/[0.05]">
               <ShoppingBag className="h-7 w-7 text-black/25" strokeWidth={1.8} aria-hidden="true" />
             </p>
-            <p className="mt-3 text-[15px] text-black/45">TA 的购物车空空的</p>
+            <p className="mt-3 text-[15px] text-black/45">TA 的购物车和订单都还没翻到</p>
             <button
               type="button"
               disabled={busy}
@@ -1074,100 +1412,160 @@ export function PeekTaobaoPage({ ctx }: { ctx: PeekPageCtx }) {
           </div>
         ) : (
           <>
-            {/* 「TA 的购物车/订单」区（行观感对齐机主订单卡） */}
-            <div className="mt-2.5 px-2 pb-2">
-              <div className="flex items-center justify-between px-1 pb-2 pt-1">
-                <span className="text-[15px] font-bold text-black/90">TA 的购物车</span>
-                <span className="text-[12px] text-black/40">{cards.length} 件 · 点击看 TA 的心思</span>
-              </div>
-              <div className="space-y-2">
-                {cards.map((c, i) => {
-                  const thumb = tbThumbOf(`${c.tag} ${c.title} ${c.text}`);
-                  const ThumbIcon = thumb.icon;
-                  const forOwner = forOwnerOf(c);
-                  return (
-                    <div
-                      key={`${c.title}-${i}`}
-                      onClick={() => setOpenIdx(i)}
-                      role="button"
-                      tabIndex={0}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          setOpenIdx(i);
-                        }
-                      }}
-                      aria-label={`查看 ${c.title}`}
-                      className="cursor-pointer rounded-2xl bg-white px-3.5 py-3 active:bg-black/[0.015]"
-                    >
-                      <div className="flex w-full items-center gap-1.5">
-                        <span className="mr-0.5 inline-block rounded-[3px] bg-[#FF5000] px-1 py-[1px] text-[10px] font-bold leading-none text-white">
-                          淘宝
-                        </span>
-                        <span className="min-w-0 flex-1 truncate text-[14px] font-semibold text-black/85">{c.title}</span>
-                        {forOwner ? (
-                          <span className="shrink-0 rounded-[3px] bg-gradient-to-r from-[#FF2D2D] to-[#FF5000] px-1.5 py-0.5 text-[10px] font-bold text-white">
-                            送你的
+            {/* 「TA 的购物车」区（v4.9.81 pack.taobao cart=true：白卡行 + 「购物车」灰胶囊 + 价格橙粗） */}
+            {cartItems.length > 0 ? (
+              <div className="mt-2.5 px-2 pb-2">
+                <div className="flex items-center justify-between px-1 pb-2 pt-1">
+                  <span className="text-[15px] font-bold text-black/90">TA 的购物车</span>
+                  <span className="text-[12px] text-black/40">{cartItems.length} 件 · 还没舍得下单的都在这</span>
+                </div>
+                <div className="space-y-2">
+                  {cartItems.map(({ it, i }) => {
+                    const thumb = tbThumbOf(`${it.tag} ${it.title} ${it.reason}`);
+                    const ThumbIcon = thumb.icon;
+                    return (
+                      <div
+                        key={`${it.title}-${i}`}
+                        onClick={() => setOpenIdx(i)}
+                        role="button"
+                        tabIndex={0}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setOpenIdx(i);
+                          }
+                        }}
+                        aria-label={`查看 ${it.title}`}
+                        className="cursor-pointer rounded-2xl bg-white px-3.5 py-3 active:bg-black/[0.015]"
+                      >
+                        <div className="flex w-full items-center gap-1.5">
+                          <span className="mr-0.5 inline-block rounded-[3px] bg-[#FF5000] px-1 py-[1px] text-[10px] font-bold leading-none text-white">
+                            淘宝
                           </span>
-                        ) : null}
-                        <ChevronRight className="h-3.5 w-3.5 shrink-0 text-black/30" aria-hidden="true" />
-                        {c.when ? <span className="shrink-0 text-[13px] text-black/40">{c.when}</span> : null}
-                      </div>
-                      <div className="mt-2.5 flex gap-2.5">
-                        <span className={`grid h-[74px] w-[74px] shrink-0 place-items-center rounded-lg ${thumb.chip}`}>
-                          <ThumbIcon className="h-7 w-7" strokeWidth={1.7} aria-hidden="true" />
-                        </span>
-                        <div className="min-w-0 flex-1">
-                          <div className="line-clamp-2 text-[13.5px] leading-5 text-black/85">{c.text}</div>
-                          <div className="mt-1 flex items-center gap-1.5">
-                            {c.tag ? (
-                              <span className="shrink-0 rounded-full bg-[#FFE8DA] px-2 py-0.5 text-[10px] font-medium text-[#FF5000]">
-                                {c.tag}
-                              </span>
-                            ) : null}
-                            <span className="truncate text-[11.5px] text-[#FF6A1E]">退货宝 · 假一赔四 · 极速退款</span>
+                          <span className="min-w-0 flex-1 truncate text-[14px] font-semibold text-black/85">{it.title}</span>
+                          <span className="shrink-0 rounded-full bg-black/[0.05] px-2 py-0.5 text-[10px] font-medium text-black/50">
+                            购物车
+                          </span>
+                        </div>
+                        <div className="mt-2 flex gap-2.5">
+                          <span className={`grid h-[74px] w-[74px] shrink-0 place-items-center rounded-lg ${thumb.chip}`}>
+                            <ThumbIcon className="h-7 w-7" strokeWidth={1.7} aria-hidden="true" />
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <div className="line-clamp-2 text-[13.5px] leading-5 text-black/85">{it.reason}</div>
+                            <div className="mt-1 flex items-center justify-between gap-2">
+                              <span className="min-w-0 truncate text-[11.5px] text-[#FF6A1E]">退货宝 · 假一赔四 · 极速退款</span>
+                              {it.price ? (
+                                <span className="shrink-0 text-[16px] font-bold leading-none text-[#FF5000]">¥{it.price}</span>
+                              ) : null}
+                            </div>
                           </div>
                         </div>
                       </div>
-                      <div className="mt-2.5 flex items-center">
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            showToast('TA 的订单操作就免了');
-                          }}
-                          className="text-[13px] text-black/50 active:opacity-60"
-                        >
-                          更多
-                        </button>
-                        <div className="ml-auto flex gap-2">
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null}
+
+            {/* 「TA 的订单」区（cart=false：现有订单卡风格 + 价格 + forOwner「送你的」渐变徽标） */}
+            {orderItems.length > 0 ? (
+              <div className="mt-2.5 px-2 pb-2">
+                <div className="flex items-center justify-between px-1 pb-2 pt-1">
+                  <span className="text-[15px] font-bold text-black/90">TA 的订单</span>
+                  <span className="text-[12px] text-black/40">{orderItems.length} 件 · 点击看 TA 的心思</span>
+                </div>
+                <div className="space-y-2">
+                  {orderItems.map(({ it, i }) => {
+                    const thumb = tbThumbOf(`${it.tag} ${it.title} ${it.reason}`);
+                    const ThumbIcon = thumb.icon;
+                    return (
+                      <div
+                        key={`${it.title}-${i}`}
+                        onClick={() => setOpenIdx(i)}
+                        role="button"
+                        tabIndex={0}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setOpenIdx(i);
+                          }
+                        }}
+                        aria-label={`查看 ${it.title}`}
+                        className="cursor-pointer rounded-2xl bg-white px-3.5 py-3 active:bg-black/[0.015]"
+                      >
+                        <div className="flex w-full items-center gap-1.5">
+                          <span className="mr-0.5 inline-block rounded-[3px] bg-[#FF5000] px-1 py-[1px] text-[10px] font-bold leading-none text-white">
+                            淘宝
+                          </span>
+                          <span className="min-w-0 flex-1 truncate text-[14px] font-semibold text-black/85">{it.title}</span>
+                          {it.forOwner ? (
+                            <span className="shrink-0 rounded-[3px] bg-gradient-to-r from-[#FF2D2D] to-[#FF5000] px-1.5 py-0.5 text-[10px] font-bold text-white">
+                              送你的
+                            </span>
+                          ) : null}
+                          <ChevronRight className="h-3.5 w-3.5 shrink-0 text-black/30" aria-hidden="true" />
+                          {it.when ? <span className="shrink-0 text-[13px] text-black/40">{it.when}</span> : null}
+                        </div>
+                        <div className="mt-2.5 flex gap-2.5">
+                          <span className={`grid h-[74px] w-[74px] shrink-0 place-items-center rounded-lg ${thumb.chip}`}>
+                            <ThumbIcon className="h-7 w-7" strokeWidth={1.7} aria-hidden="true" />
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <div className="line-clamp-2 text-[13.5px] leading-5 text-black/85">{it.reason}</div>
+                            <div className="mt-1 flex items-center gap-1.5">
+                              {it.tag ? (
+                                <span className="shrink-0 rounded-full bg-[#FFE8DA] px-2 py-0.5 text-[10px] font-medium text-[#FF5000]">
+                                  {it.tag}
+                                </span>
+                              ) : null}
+                              <span className="min-w-0 truncate text-[11.5px] text-[#FF6A1E]">退货宝 · 假一赔四 · 极速退款</span>
+                              {it.price ? (
+                                <span className="ml-auto shrink-0 text-[16px] font-bold leading-none text-[#FF5000]">¥{it.price}</span>
+                              ) : null}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="mt-2.5 flex items-center">
                           <button
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
-                              showToast('TA 的淘宝只能看看');
+                              showToast('TA 的订单操作就免了');
                             }}
-                            className="rounded-lg border border-black/12 px-3.5 py-1.5 text-[13px] text-black/60 active:opacity-70"
+                            className="text-[13px] text-black/50 active:opacity-60"
                           >
-                            申请售后
+                            更多
                           </button>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              showToast('TA 的淘宝只能看看');
-                            }}
-                            className="rounded-lg border border-[#FF3676] px-3.5 py-1.5 text-[13px] font-medium text-[#FF3676] active:opacity-70"
-                          >
-                            查看物流
-                          </button>
+                          <div className="ml-auto flex gap-2">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                showToast('TA 的淘宝只能看看');
+                              }}
+                              className="rounded-lg border border-black/12 px-3.5 py-1.5 text-[13px] text-black/60 active:opacity-70"
+                            >
+                              申请售后
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                showToast('TA 的淘宝只能看看');
+                              }}
+                              className="rounded-lg border border-[#FF3676] px-3.5 py-1.5 text-[13px] font-medium text-[#FF3676] active:opacity-70"
+                            >
+                              查看物流
+                            </button>
+                          </div>
                         </div>
                       </div>
-                    </div>
-                  );
-                })}
+                    );
+                  })}
+                </div>
               </div>
-            </div>
+            ) : null}
           </>
         )}
 
@@ -1211,14 +1609,6 @@ export function PeekTaobaoPage({ ctx }: { ctx: PeekPageCtx }) {
         </div>
       </nav>
 
-      {/* 购物车/订单详情抽屉 */}
-      <CardDetailSheet
-        open={openIdx !== null}
-        card={openIdx !== null ? cards[openIdx] ?? null : null}
-        onClose={() => setOpenIdx(null)}
-        doneCls="bg-gradient-to-r from-[#FF7A21] to-[#FF4400] text-white"
-        ariaLabel="TA 的购物车详情"
-      />
       {toastMsg ? <PeekToast msg={toastMsg} /> : null}
     </div>
   );

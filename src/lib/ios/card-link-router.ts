@@ -259,7 +259,8 @@ export function openCardLink(input: CardLinkInput): void {
   // ② 原生 Intent（唯一主通道）：v3.1 包名映射透传给原生层做主动探测 + setPackage
   if (route.kind === 'native') {
     void (async () => {
-      const r = (await nativeOpenUrl(route.url, route.fallback, [input.pkg, input.pkgAlt].filter(Boolean))) as
+      // v4.9.75 tsc 收口：filter(Boolean) 收窄不出 string[]（TS 推断不进隐式谓词）——显式类型守卫
+      const r = (await nativeOpenUrl(route.url, route.fallback, [input.pkg, input.pkgAlt].filter((p): p is string => !!p))) as
         | NativeOpenUrlResult
         | null;
       if (r === null) {

@@ -59,8 +59,11 @@ interface GateState {
   queue: GateJob[];
   lastEnqueuedAt: Map<string, number>;
   safewordSuppressUntil: number;
-  /** v6.5 查岗关闭终止窗：关开关后一个窗口期内吃醋链投递前全部作废 */
-  jealousAbortUntil: number;
+  /** v6.5 查岗关闭终止窗：关开关后一个窗口期内吃醋链投递前全部作废
+   *  v4.9.75 tsc 收口：读写点（noteJealousyDisabled/isJealousyPaused）历来写的就是
+   *  jealousyAbortUntil（与声明 jealousAbortUntil 差个 y）——JS 动态属性两边自洽跑了一年，
+   *  把声明对齐读写点，零运行时变化 */
+  jealousyAbortUntil: number;
   seq: number;
 }
 
@@ -70,7 +73,7 @@ const gs = gstate<GateState>(G.gate, () => ({
   queue: [],
   lastEnqueuedAt: new Map<string, number>(),
   safewordSuppressUntil: 0,
-  jealousAbortUntil: 0,
+  jealousyAbortUntil: 0,
   seq: 0,
 }));
 

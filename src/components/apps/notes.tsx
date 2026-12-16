@@ -5,6 +5,8 @@ import type { CSSProperties } from 'react';
 import { localDB, genId, type NoteRecord } from '@/lib/ios/db';
 import { selectResolvedTheme, useSettings, useSystemDark, useUI } from '@/lib/ios/store';
 import { useLocalToast, LocalToast } from '@/components/apps/page-toast';
+// v4.9.75 遗留体检：永久删除确认弹窗——历史上引入时漏了这行 import，点「永久删除」必 ReferenceError
+import { requestUserConfirm } from '@/lib/ios/web-agent';
 import {
   BG_WARM,
   FOLDER_ALL,

@@ -135,6 +135,92 @@ export interface PeekWeather {
 }
 
 /**
+ * TA 平时刷的 X 论坛帖子（v4.9.81 机主令「x论坛帖子根据人设记忆上下文来生成他平时刷的帖子」）：
+ * 信息流视角——大部分是 TA 刷到的别人的帖子（贴 TA 的兴趣圈子与最近心事），
+ * 其中有的 TA 点过赞、有的 TA 回复过，也可以有 TA 自己发的帖。
+ */
+export interface PeekForumPost {
+  /** 帖子作者名（TA 关注的人 / 同好网友） */
+  author: string;
+  /** 帖子正文 */
+  text: string;
+  /** 时间（如 2小时前 / 昨天） */
+  when: string;
+  /** 话题或板块（如 恋爱/美食/职场/游戏） */
+  topic: string;
+  /** TA 点过赞 */
+  liked: boolean;
+  /** TA 在这条下面回复的话（空 = 没回） */
+  taReply: string;
+  /** TA 自己发的帖 */
+  mine: boolean;
+}
+
+/** TA 的美团订单（v4.9.81：专门结构，替代 apps.meituan 通用卡片） */
+export interface PeekMtOrder {
+  /** 店名（外卖店 / 影院 / 酒店） */
+  shop: string;
+  /** 订单细节（点了什么 / 和谁 / 评价） */
+  what: string;
+  /** 时间 */
+  when: string;
+  /** 分类（外卖/到店/电影/酒店/门票） */
+  tag: string;
+  /** 价格文案（如 45.5） */
+  price: string;
+  /** 这单是和机主一起的 */
+  withOwner: boolean;
+}
+
+/** TA 的淘宝商品（订单 + 购物车；v4.9.81：专门结构） */
+export interface PeekTbItem {
+  /** 商品名 */
+  title: string;
+  /** 想买的理由 / 订单状态 */
+  reason: string;
+  /** 时间 */
+  when: string;
+  /** 分类（服饰/数码/礼物/家居/美妆） */
+  tag: string;
+  /** 价格文案（如 199） */
+  price: string;
+  /** 给机主买的 */
+  forOwner: boolean;
+  /** true = 还躺在购物车；false = 已下单 */
+  cart: boolean;
+}
+
+/** TA 的微信钱包账单条目 */
+export interface PeekWalletBill {
+  /** 条目名（奶茶/给机主的礼物/水电费/红包/工资） */
+  title: string;
+  /** 金额（正数；方向看 kind） */
+  amount: number;
+  /** 时间 */
+  when: string;
+  /** out 支出 / in 收入 */
+  kind: 'in' | 'out';
+}
+
+/** TA 的微信钱包（v4.9.81 机主令「微信……钱包……主机手机有的查手机里面都要有」） */
+export interface PeekWallet {
+  /** 零钱余额 */
+  balance: number;
+  /** 零钱明细 */
+  bills: PeekWalletBill[];
+}
+
+/** TA 的音乐歌单（v4.9.81：音乐页与机主同款 UI 用；歌单内的歌由 songs 段按哈希分配） */
+export interface PeekPlaylist {
+  /** 歌单名（贴 TA 心情与场景） */
+  name: string;
+  /** 一句话氛围 */
+  desc: string;
+  /** 创建时间 */
+  when: string;
+}
+
+/**
  * 通用 App 内容卡片（v4.9.78 机主令「主界面有的 APP，AI 手机里面都要有」）：
  * TA 手机里每一个与机主同款的 App，点开都是这样一组由 LLM 按人设生成的卡片。
  */
@@ -168,6 +254,16 @@ export interface PeekPack {
   calls: PeekCall[];
   /** TA 的天气（与机主天气 App 同款 UI 渲染；旧缓存可能缺省——打开天气页时懒生成） */
   weather: PeekWeather;
+  /** X 论坛信息流（TA 平时刷的帖子；旧缓存缺省时懒生成，或回落 apps.forum 通用卡片） */
+  forum: PeekForumPost[];
+  /** 美团订单（专门结构；旧缓存缺省时懒生成，或回落 apps.meituan） */
+  meituan: PeekMtOrder[];
+  /** 淘宝订单与购物车（专门结构；旧缓存缺省时懒生成，或回落 apps.taobao） */
+  taobao: PeekTbItem[];
+  /** TA 的微信钱包（零钱 + 明细；旧缓存缺省时懒生成） */
+  wallet: PeekWallet;
+  /** TA 的音乐歌单（旧缓存缺省时懒生成） */
+  playlists: PeekPlaylist[];
   /** 通用 App 内容（按需懒生成，key = AppId；只存生成过的 App） */
   apps: Record<string, PeekAppCard[]>;
 }
@@ -177,6 +273,8 @@ export type PeekSection = keyof Omit<PeekPack, 'v' | 'createdAt' | 'charName'>;
 
 export const PEEK_SECTIONS: PeekSection[] = [
   'device', 'remark', 'secret', 'wxChats', 'moments', 'album', 'notes', 'events', 'songs', 'sms', 'calls', 'weather', 'apps',
+  // v4.9.81 新增的专门段（放在末尾：整包生成被 maxTokens 截断时优先截这些，缺了懒生成兜底）
+  'forum', 'meituan', 'taobao', 'wallet', 'playlists',
 ];
 
 /**
@@ -394,6 +492,89 @@ function normWeather(v: unknown): PeekWeather {
   };
 }
 
+function normForum(v: unknown): PeekForumPost[] {
+  return arr<PeekForumPost>(v, 8, (item) => {
+    const o = obj(item);
+    const author = str(o.author, 20, '');
+    const text = body(o.text, 200);
+    if (!author || !text) return null;
+    return {
+      author,
+      text,
+      when: str(o.when, 16, '最近'),
+      topic: str(o.topic, 12, ''),
+      liked: o.liked === true,
+      taReply: str(o.taReply, 90, ''),
+      mine: o.mine === true,
+    };
+  });
+}
+
+function normMeituan(v: unknown): PeekMtOrder[] {
+  return arr<PeekMtOrder>(v, 6, (item) => {
+    const o = obj(item);
+    const shop = str(o.shop, 24, '');
+    const what = body(o.what, 120);
+    if (!shop || !what) return null;
+    return {
+      shop,
+      what,
+      when: str(o.when, 16, '最近'),
+      tag: str(o.tag, 10, '外卖'),
+      price: str(o.price, 12, ''),
+      withOwner: o.withOwner === true,
+    };
+  });
+}
+
+function normTaobao(v: unknown): PeekTbItem[] {
+  return arr<PeekTbItem>(v, 6, (item) => {
+    const o = obj(item);
+    const title = str(o.title, 28, '');
+    const reason = body(o.reason, 120);
+    if (!title || !reason) return null;
+    return {
+      title,
+      reason,
+      when: str(o.when, 16, '最近'),
+      tag: str(o.tag, 10, ''),
+      price: str(o.price, 12, ''),
+      forOwner: o.forOwner === true,
+      cart: o.cart === true,
+    };
+  });
+}
+
+function normWallet(v: unknown): PeekWallet {
+  const o = obj(v);
+  const balance = Number(o.balance);
+  const bills = arr<PeekWalletBill>(o.bills, 8, (item) => {
+    const ob = obj(item);
+    const title = str(ob.title, 24, '');
+    const amount = Number(ob.amount);
+    if (!title || !Number.isFinite(amount) || amount <= 0) return null;
+    return {
+      title,
+      amount: Math.round(amount * 100) / 100,
+      when: str(ob.when, 16, '最近'),
+      kind: ob.kind === 'in' ? 'in' : 'out',
+    };
+  });
+  return {
+    balance: Number.isFinite(balance) && balance >= 0 ? Math.min(99999, Math.round(balance * 100) / 100) : 0,
+    bills,
+  };
+}
+
+function normPlaylists(v: unknown): PeekPlaylist[] {
+  return arr<PeekPlaylist>(v, 4, (item) => {
+    const o = obj(item);
+    const name = str(o.name, 24, '');
+    if (!name) return null;
+    return { name, desc: str(o.desc, 60, ''), when: str(o.when, 16, '最近') };
+  });
+}
+
 /** 通用 App 卡片归一化（最多 6 张，title/text 至少有一样） */
 function normAppCards(v: unknown): PeekAppCard[] {
   return arr<PeekAppCard>(v, 6, (item) => {
@@ -515,6 +696,11 @@ export function normalizePeekPartial(
   if (want.has('sms')) out.sms = normSms(raw.sms);
   if (want.has('calls')) out.calls = normCalls(raw.calls);
   if (want.has('weather')) out.weather = normWeather(raw.weather);
+  if (want.has('forum')) out.forum = normForum(raw.forum);
+  if (want.has('meituan')) out.meituan = normMeituan(raw.meituan);
+  if (want.has('taobao')) out.taobao = normTaobao(raw.taobao);
+  if (want.has('wallet')) out.wallet = normWallet(raw.wallet);
+  if (want.has('playlists')) out.playlists = normPlaylists(raw.playlists);
   if (want.has('apps')) out.apps = normApps(raw.apps, appTargets);
   return out;
 }
@@ -534,6 +720,11 @@ export function sectionsOfPartial(p: Partial<PeekPack>): PeekSection[] {
   if (p.sms?.length) out.push('sms');
   if (p.calls?.length) out.push('calls');
   if (p.weather) out.push('weather');
+  if (p.forum?.length) out.push('forum');
+  if (p.meituan?.length) out.push('meituan');
+  if (p.taobao?.length) out.push('taobao');
+  if (p.wallet && (p.wallet.balance > 0 || p.wallet.bills.length > 0)) out.push('wallet');
+  if (p.playlists?.length) out.push('playlists');
   if (p.apps && Object.keys(p.apps).length > 0) out.push('apps');
   return out;
 }
@@ -561,6 +752,11 @@ export function mergePeekPack(
     sms: partial.sms ?? b.sms,
     calls: partial.calls ?? b.calls,
     weather: partial.weather ?? b.weather,
+    forum: partial.forum ?? b.forum,
+    meituan: partial.meituan ?? b.meituan,
+    taobao: partial.taobao ?? b.taobao,
+    wallet: partial.wallet ?? b.wallet,
+    playlists: partial.playlists ?? b.playlists,
     apps: { ...(b.apps ?? {}), ...(partial.apps ?? {}) },
   };
 }
@@ -594,6 +790,11 @@ export function emptyPeekPack(charName: string): PeekPack {
       hours: [{ when: '现在', temp: 24, cond: '多云' }],
       days: [{ day: '今天', cond: '多云', high: 27, low: 18 }],
     },
+    forum: [],
+    meituan: [],
+    taobao: [],
+    wallet: { balance: 0, bills: [] },
+    playlists: [],
     apps: {},
   };
 }
@@ -617,6 +818,11 @@ export function normalizePeekPack(raw: unknown, charName: string): PeekPack | nu
       sms: Array.isArray(o.sms) ? normSms(o.sms) : undefined,
       calls: Array.isArray(o.calls) ? normCalls(o.calls) : undefined,
       weather: o.weather ? normWeather(o.weather) : undefined,
+      forum: Array.isArray(o.forum) ? normForum(o.forum) : undefined,
+      meituan: Array.isArray(o.meituan) ? normMeituan(o.meituan) : undefined,
+      taobao: Array.isArray(o.taobao) ? normTaobao(o.taobao) : undefined,
+      wallet: o.wallet ? normWallet(o.wallet) : undefined,
+      playlists: Array.isArray(o.playlists) ? normPlaylists(o.playlists) : undefined,
       apps: o.apps ? normApps(o.apps) : undefined,
     },
     charName,

@@ -154,7 +154,9 @@ const AVATAR_CACHE_MAX = 64;
  * 无头像/压缩失败返回 undefined（原生侧再走 monogram/默认头像三级兜底）。
  */
 export async function notifyAvatarOf(
-  contact: { avatar?: string | null; avatars?: { wx?: string | null; qq?: string | null; sms?: string | null; phone?: string | null } } | null | undefined,
+  // v4.9.75 tsc 收口：ContactRecord.avatars 带 | null（无分身头像时置 null）——参数历史上
+  // 只收 undefined，全项目 7 个调用点全被拦。运行时 contact.avatars?.[app] 对 null 天然安全。
+  contact: { avatar?: string | null; avatars?: { wx?: string | null; qq?: string | null; sms?: string | null; phone?: string | null } | null } | null | undefined,
   app: 'wx' | 'qq' | 'sms' | 'phone',
   fallbackTitle = 'TA',
 ): Promise<string | undefined> {

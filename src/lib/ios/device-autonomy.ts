@@ -529,7 +529,8 @@ export async function executePhoneOp(argRaw: string): Promise<{ ok: boolean; tex
         try {
           const { useUI } = await import('./store');
           if (useUI.getState().activeApp) {
-            requestWebLockOverlay(useUI.getState().activeApp); // v6.6 Bug A：踢出同时弹锁定弹窗
+            // v4.9.75 tsc 收口：activeApp 是 AppId | null，锁定弹窗收 AppId | undefined——?? 兑底
+            requestWebLockOverlay(useUI.getState().activeApp ?? undefined); // v6.6 Bug A：踢出同时弹锁定弹窗
             useUI.getState().closeApp();
           }
         } catch {

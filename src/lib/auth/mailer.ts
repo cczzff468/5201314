@@ -30,6 +30,10 @@ export interface SmtpConfig {
   host: string;
   port: number;
   secure: boolean;
+  // v4.9.75 tsc 收口：admin/smtp 路由按 `cfg?.source ?? null` / `cfg?.preset ?? null` 回显
+  // 配置来源/预设（内置 QQ 通道永远不带，自定义通道预留）——历史上接口没这两个可选键
+  source?: string;
+  preset?: string;
 }
 
 /** 当前生效的发信配置（内置 QQ 通道，永远就绪） */

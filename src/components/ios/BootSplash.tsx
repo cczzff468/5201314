@@ -45,9 +45,11 @@ const GRAIN_URI =
 /** 手写体（moon 雨窗主题的花体 cove + 散落诗行；zhimangxing 分包按 unicode-range 惰性加载） */
 const HAND = "'Zhi Mang Xing', 'Kaiti SC', 'STKaiti', KaiTi, serif";
 
-/** 三主题文案与配色（EN 小字 / 中文诗行 / 文字色系；第三十九轮删 chat） */
+/** 三主题文案与配色（EN 小字 / 中文诗行 / 文字色系；第三十九轮删 chat）。
+ *  v4.9.75 tsc 收口：'none'（机主令「不开屏」）在 161 行直接 render null 不进本表——
+ *  Record 键类型收窄成 Exclude<...,'none'>（以前缺键被 tsc 抓包） */
 const THEME_META: Record<
-  CoveSplashTheme,
+  Exclude<CoveSplashTheme, 'none'>,
   { en: string; cn: string; ink: string; sub: string; side: string; bar: string }
 > = {
   star: {

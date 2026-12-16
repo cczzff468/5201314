@@ -40,7 +40,7 @@ import { kvGet, kvSet, kvDel } from './idb-kv';
 import { readInviteMeta, COUPLE_STATE_EVENT } from './couple-invite';
 import { useSettings } from './store';
 import { useEffect, useState } from 'react';
-import { useMusic, setSongPlayedHook } from './music-store';
+import { useMusic, setSongPlayedHook, type TogetherSessionLike } from './music-store';
 import { search, songArtistText, musicUid, type NcmSong } from './music-api';
 import { buildCrossContextBlocks } from './cross-app-context';
 // 【100-d】播控教学收敛单一来源：指令教学行从 music-remote 的共享生成器取（与本模块
@@ -1472,7 +1472,7 @@ export async function listTogetherCandidates(): Promise<ContactRecord[]> {
  * 一起听对方信息「跟随全局」：头像/昵称始终读联系人库里的最新值，
  * （在微信/QQ里改了头像、昵称后一起听界面立即同步），联系人被删时回退会话快照。
  */
-export function useTogetherLive(): TogetherSession | null {
+export function useTogetherLive(): TogetherSessionLike | null {
   const session = useMusic((s) => s.together);
   // 只缓存联系人的覆盖值（不在 effect 里同步 setState，避免级联渲染）
   const [override, setOverride] = useState<{ cid: string; name?: string; avatar?: string } | null>(null);

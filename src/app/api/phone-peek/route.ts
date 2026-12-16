@@ -19,9 +19,15 @@ export const runtime = 'nodejs';
  * apps 段：请求带 appTargets（AppId 列表，≤6 个）——system 按 PEEK_APP_HINTS
  * 逐 App 拼内容要求，前端把生成结果按 key 并进 pack.apps。
  *
+ * v4.9.81：X 论坛/美团/淘宝从 apps 通用卡片升级为专门 section（forum/meituan/taobao），
+ * PEEK_APP_HINTS 里的旧条目保留只为兼容旧缓存回落。
+ *
  * 请求：{ config?, charName, persona?, ownerName?, history?: string[], memories?,
  *         sections?: string[], appTargets?: string[] }
  * 响应：{ pack: Partial<PeekPack> } / { error }
+ *
+ * v4.9.81 新增专门段（机主令「根据人设记忆上下文生成」）：forum（TA平时刷的帖子）/
+ * meituan（订单）/taobao（订单与购物车）/wallet（微信钱包零钱与明细）/playlists（音乐歌单）。
  */
 
 /** section → 输出要求描述（system prompt 里逐段拼接；只拼本次请求的段） */
@@ -38,6 +44,13 @@ const SECTION_SPECS: Record<PeekSection, string> = {
   sms: `"sms": [ { "from": "发送方（外卖平台/快递驿站/银行/验证码等）", "text": "短信内容（贴近生活细节，可呼应TA的日程，如刚约了机主看电影收到购票成功短信）", "when": "时间" } ] —— 4条`,
   calls: `"calls": [ { "name": "联系人名", "kind": "miss或in或out（未接/打入/打出）", "when": "时间（如 昨天 21:04）" } ] —— 5条，其中至少一条与机主有关（如和机主煲了58分钟的电话粥）`,
   weather: `"weather": { "city": "TA所在的城市（按人设背景选，如 杭州/成都）", "temp": 当前气温数字, "cond": "晴/多云/阴/小雨/雨/大雨/雪/雷雨/雾 之一", "high": 今日最高温数字, "low": 今日最低温数字, "apparent": 体感温度数字, "humidity": 湿度0到100, "wind": "风力的描述（如 东北风 3 级）", "hours": [ { "when": "现在", "temp": 数字, "cond": "同cond词库" }, … ] —— 5到6条从现在往后逐小时, "days": [ { "day": "今天", "cond": "同上", "high": 数字, "low": 数字 }, { "day": "明天", … }, { "day": "周X", … } ] —— 5到6条逐日预报 } —— TA所在城市的天气要符合当前真实季节与TA的人设背景（南方不下雪就别下雪）；气温数字要合理（hours里随时间缓慢变化，days的high/low在合理区间）`,
+  // v4.9.81 机主令「x论坛帖子根据人设记忆上下文来生成他平时刷的帖子，美团和淘宝，音乐也是」
+  // —— 三大生活 App 从 apps 通用卡片升级为专门结构化 section，按人设+记忆生成专属内容
+  forum: `"forum": [ { "author": "帖子作者名（TA关注的人/同好网友，起合理的中文网名或昵称）", "text": "帖子正文（TA 平时会刷到的内容：TA 兴趣圈子的讨论/求助/吐槽/日常，贴 TA 的人设兴趣与最近心事；40~90字）", "when": "时间（如 2小时前/昨天）", "topic": "话题或板块（如 恋爱/美食/职场/游戏/追星/学习）", "liked": true或false（TA是否点过赞）, "taReply": "TA在这条下面回复的话（TA的口吻；没回复就不输出这个字段）", "mine": true或false（是否TA自己发的帖） } ] —— 6到8条信息流：大部分是TA刷到的别人的帖子（话题必须贴TA的人设兴趣与最近和机主聊的事，让TA一眼想多看两眼）；其中1到2条TA点过赞（liked=true）；1到2条TA回复过（带taReply）；1到2条是TA自己发的（mine=true，可求助/晒与机主的日常/碎碎念）`,
+  meituan: `"meituan": [ { "shop": "店名（外卖店/影院/酒店名，具体真实）", "what": "订单细节（点了什么/和谁吃的/TA的评价，可呼应与机主的真实记忆）", "when": "时间", "tag": "分类（外卖/到店/电影/酒店/门票）", "price": "价格数字（如 45.5）", "withOwner": true或false（这单是否和机主一起） } ] —— 4到6单，贴TA的生活轨迹与消费习惯（点外卖的口味、常去的店、爱看的电影），至少一单与机主有关（一起吃的那顿火锅/看的电影/开的房）`,
+  taobao: `"taobao": [ { "title": "商品名（具体到款式）", "reason": "想买的理由/订单状态（贴TA人设的兴趣与审美）", "when": "时间", "tag": "分类（服饰/数码/礼物/家居/美妆）", "price": "价格数字（如 199）", "forOwner": true或false（是否给机主买的）, "cart": true或false（true=还在购物车里没舍得买，false=已下单） } ] —— 4到6件订单与购物车混合：购物车里的东西要透出TA的小心思（舍不得买/纠结中）；至少一件是给机主买的（reason里写准备什么时候送）`,
+  wallet: `"wallet": { "balance": 零钱余额数字（如 128.5，按TA的消费水平给个合理的数）, "bills": [ { "title": "账单条目（如 一点点奶茶/给机主买的围巾/水电费/收到的红包/发出去的红包/工资）", "amount": 金额数字（正数）, "when": "时间", "kind": "out或in（支出/收入）" } ] } —— bills 5到8条收支混合，细节贴TA的生活（给机主买礼物的支出、TA的兴趣消费、日常缴费、节日红包），金额具体合理；与机主相关的账目要呼应真实记忆里的事`,
+  playlists: `"playlists": [ { "name": "歌单名（贴TA心情与场景，如 深夜emo专用/通勤路上的节奏/想机主的时候听）", "desc": "一句话氛围", "when": "创建时间（如 上周/1个月前）" } ] —— 3到4个歌单，歌单名要一看就是TA会建的（贴人设心情与TA和机主的相处状态），至少一个与机主有关`,
   apps: '', // apps 段按 appTargets 动态拼接（见 appsSpec）
 };
 
