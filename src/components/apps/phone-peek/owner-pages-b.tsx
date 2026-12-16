@@ -40,17 +40,18 @@ import {
 } from 'react';
 import { motion } from 'framer-motion';
 import {
-  ArrowUpRight, BarChart3, Bell, BookMarked, BookOpen, ChevronLeft, ChevronRight, CircleUserRound,
-  Compass, FolderPlus, FolderUp, Globe, Hash, Heart, History as HistoryIcon, House, Lock, Mail,
-  MessageCircle, MoreHorizontal, PawPrint, PenLine, Plus, RefreshCw, Repeat2, Search, Sparkles,
-  XCircle,
+  ArrowUpRight, AtSign, BadgeCheck, BarChart3, Bell, BookMarked, BookOpen, CalendarDays,
+  ChevronLeft, ChevronRight, CircleUserRound, Clock3, Compass, Database, Film, Flame, FolderPlus,
+  FolderUp, Globe, Hash, Heart, History as HistoryIcon, House, Layers, ListChecks, Lock, Mail,
+  MessageCircle, MoreHorizontal, Palette, PawPrint, PenLine, Play, Plus, RefreshCw, Repeat2, Search,
+  Settings, Sparkles, Star, Trash2, Trophy, Type, Upload, UserPlus, XCircle,
   type LucideIcon,
 } from 'lucide-react';
 import { BackToHome } from '@/components/ios/BackToHome';
 import { DefaultAvatar } from '@/components/apps/default-avatar';
 import { SheetShell } from '@/components/apps/notes/notes-ui';
 import { avatarFor, type ContactRecord } from '@/lib/contacts';
-import type { PeekAppCard, PeekForumPost } from '@/lib/phone-peek';
+import type { PeekAppCard, PeekBrowserSite, PeekBrowserVideo, PeekForumPost } from '@/lib/phone-peek';
 import type { PeekPageCtx } from './pages';
 
 // ---------------- 通用小工具（本文件内自用，一律不导出） ----------------
@@ -150,7 +151,8 @@ function PeekSheet({
 }
 
 // ============================================================================
-// 浏览器（机主浏览器同款：玻璃顶栏 + 起始页罗盘/快速访问 + 底部六键工具栏）
+// 浏览器（v4.9.83 机主令重制：TA的足迹删除 + 底部悬浮三 tab 首页/历史记录/收藏
+// + 历史与收藏页网站与视频混合（人设生成；视频点开用文字表达视频内容））
 // ============================================================================
 
 /** 快捷网站瓦片（同机主 QUICK_LINKS 四件） */
@@ -169,128 +171,397 @@ function isSearchTitle(t: string): boolean {
   return /怎么|为什么|如何|是什么|值得|推荐|排行|攻略|教程|区别|可以吗|是不是/.test(t);
 }
 
-/** 足迹详情的假域名池（按标题 hash 稳定取一个——浏览器详情页地址胶囊/来源行用） */
+/** 网站详情的假域名池（旧缓存通用卡没有 domain 时按标题 hash 补一个） */
 const BROWSER_DOMAINS = [
   'www.zhihu.com', 'www.douban.com', 'www.bilibili.com', 'baike.baidu.com',
   'www.xiaohongshu.com', 'www.dianping.com', 'movie.douban.com', 'zhuanlan.zhihu.com',
 ] as const;
 
-/** 足迹详情的访问次数（标题 hash 造数：1~24 次） */
+/** 网站详情的访问次数（标题 hash 造数：1~24 次） */
 function browserVisitsOf(title: string): number {
   return 1 + (hashOf(title, 41) % 24);
 }
 
-/** 底部工具栏按钮（照机主 ToolButton：44px 圆钮，禁用态灰） */
-function BrowserToolBtn({
-  label, onClick, disabled = false, children,
-}: {
-  label: string;
-  onClick: () => void;
-  disabled?: boolean;
-  children: ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      aria-label={label}
-      title={label}
-      onClick={onClick}
-      disabled={disabled}
-      className={`flex h-11 w-11 items-center justify-center rounded-full transition-[opacity,transform] duration-150 active:scale-90 active:opacity-50 ${
-        disabled ? 'text-foreground/35' : 'text-foreground'
-      }`}
-    >
-      {children}
-    </button>
-  );
+/** 视频平台色（平台胶囊底色） */
+const VIDEO_PLATFORMS: { re: RegExp; chip: string }[] = [
+  { re: /b站|bilibili|哔哩/, chip: 'bg-[#E8F3FF] text-[#00A1D6]' },
+  { re: /抖音|tiktok/, chip: 'bg-[#FFEDEF] text-[#FE2C55]' },
+  { re: /微博/, chip: 'bg-[#FFE8DA] text-[#FF5000]' },
+  { re: /小红书/, chip: 'bg-[#FFE8F1] text-[#FF2D7E]' },
+];
+
+function videoChipOf(platform: string): string {
+  const hit = VIDEO_PLATFORMS.find((v) => v.re.test(platform));
+  return hit ? hit.chip : 'bg-black/[0.05] text-foreground/70 dark:bg-white/10 dark:text-zinc-300';
 }
 
+/** 底部三 tab（v4.9.83 机主令：首页 / 历史记录 / 收藏） */
+type BrTab = 'home' | 'history' | 'favorites';
+
 export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
-  const { cards, busy, bootOk } = useAppCards(ctx, 'browser');
   const [toastMsg, showToast] = usePeekToast();
-  const [openIdx, setOpenIdx] = useState<number | null>(null);
+  const [tab, setTab] = useState<BrTab>('home');
+  /** 打开的网站详情（含来源：history / favorites） */
+  const [openSite, setOpenSite] = useState<{ site: PeekBrowserSite; from: BrTab } | null>(null);
+  /** 打开的视频详情（点开用文字表达视频内容） */
+  const [openVideo, setOpenVideo] = useState<{ video: PeekBrowserVideo; from: BrTab } | null>(null);
+
   const engine = PEEK_ENGINES[hashOf(ctx.contact.id, 11) % PEEK_ENGINES.length];
-  const openCard = openIdx !== null ? (cards[openIdx] ?? null) : null;
-  /** 足迹详情的访问次数 / 来源域名（标题 hash 造数，同一足迹永远同值） */
-  const openVisits = openCard ? browserVisitsOf(openCard.title) : 0;
-  const openDomain = openCard
-    ? BROWSER_DOMAINS[hashOf(openCard.title, 17) % BROWSER_DOMAINS.length]
-    : '';
+  const busy = ctx.busySection === 'browser';
+  const bootOk = ctx.pack.createdAt > 0;
+  const browser = ctx.pack.browser;
+  /** 旧缓存回落：apps.browser 通用卡 → 历史记录的网站行 */
+  const legacyCards = ctx.pack.apps?.browser ?? [];
+  const histSites: PeekBrowserSite[] = useMemo(() => {
+    if (browser.history.sites.length > 0) return browser.history.sites;
+    return legacyCards.map((c) => ({
+      title: c.title,
+      domain: BROWSER_DOMAINS[hashOf(c.title, 17) % BROWSER_DOMAINS.length],
+      when: c.when,
+      text: c.text,
+    }));
+  }, [browser.history.sites, legacyCards]);
+  const histVideos = browser.history.videos;
+  const favSites = browser.favorites.sites;
+  const favVideos = browser.favorites.videos;
+  const allEmpty =
+    histSites.length === 0 && histVideos.length === 0 && favSites.length === 0 && favVideos.length === 0;
+
+  /** 懒生成防重（两空且包就绪时自动 onRefresh('browser') 一次） */
+  const attempted = useRef(false);
+  useEffect(() => {
+    if (allEmpty && bootOk && !busy && !attempted.current) {
+      attempted.current = true;
+      ctx.onRefresh('browser');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [allEmpty, bootOk, busy]);
 
   const refresh = useCallback(() => {
-    setOpenIdx(null);
-    ctx.onRefreshApp('browser');
+    setOpenSite(null);
+    setOpenVideo(null);
+    ctx.onRefresh('browser');
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ctx.onRefreshApp]);
+  }, [ctx.onRefresh]);
+
+  // ---------------- 详情整页：网站 ----------------
+  if (openSite) {
+    const s = openSite.site;
+    const visits = browserVisitsOf(s.title);
+    return (
+      <div className="peek-page-in relative flex h-full w-full flex-col overflow-hidden bg-background text-foreground">
+        <header className="shrink-0 border-b border-white/60 bg-white/60 shadow-[0_8px_28px_rgba(17,24,39,0.07)] backdrop-blur-2xl dark:border-white/[0.09] dark:bg-white/[0.06]">
+          <div className="flex items-center gap-2 px-4 py-2">
+            <PeekNavBack
+              label={openSite.from === 'favorites' ? '收藏' : '历史记录'}
+              onClick={() => setOpenSite(null)}
+            />
+            <div className="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-full bg-white/60 px-3.5 shadow-sm ring-1 ring-white/70 backdrop-blur-xl dark:bg-white/[0.08] dark:ring-white/[0.1]">
+              <Lock className="h-3 w-3 shrink-0 text-muted-foreground" strokeWidth={2.5} aria-hidden="true" />
+              <span className="min-w-0 flex-1 truncate text-[14px] text-muted-foreground">https://{s.domain}/…</span>
+            </div>
+          </div>
+        </header>
+        <main className="thin-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain">
+          <div className="mx-auto w-full max-w-[520px] px-5 pb-8 pt-5">
+            <h1 className="break-words text-[22px] font-bold leading-snug text-[#a17207] dark:text-[#ffd35c]">
+              {s.title}
+            </h1>
+            <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-muted-foreground">
+              <span className="flex items-center gap-1">
+                <HistoryIcon className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
+                {s.when || '最近'}看过
+              </span>
+              <span className="flex items-center gap-1">
+                <Globe className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
+                {s.domain}
+              </span>
+            </div>
+            <div className="mt-4 rounded-[16px] bg-white/60 p-4 shadow-[0_8px_28px_rgba(17,24,39,0.07)] ring-1 ring-white/70 backdrop-blur-2xl dark:bg-white/[0.06] dark:ring-white/[0.09]">
+              <p className="text-[11px] font-medium tracking-wide text-muted-foreground/70">TA 的看点</p>
+              <p className="mt-1 whitespace-pre-wrap break-words text-[15px] leading-relaxed text-foreground">
+                {s.text || 'AI 没写出 TA 在这页看了什么，点右上换一批再试试'}
+              </p>
+            </div>
+            <div className="mt-3 flex items-center gap-2.5 rounded-[16px] bg-white/60 px-4 py-3 shadow-[0_8px_28px_rgba(17,24,39,0.07)] ring-1 ring-white/70 backdrop-blur-2xl dark:bg-white/[0.06] dark:ring-white/[0.09]">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] bg-white/70 ring-1 ring-white/70 dark:bg-white/[0.1] dark:ring-white/[0.1]">
+                {isSearchTitle(s.title) ? (
+                  <Search className="h-4 w-4 text-muted-foreground" strokeWidth={1.8} aria-hidden="true" />
+                ) : (
+                  <Globe className="h-4 w-4 text-muted-foreground" strokeWidth={1.8} aria-hidden="true" />
+                )}
+              </span>
+              <span className="min-w-0 flex-1 text-[13px] leading-snug text-muted-foreground">
+                TA 一共打开过 {visits} 次{visits > 6 ? ' · 是 TA 收藏夹里的老页面' : ''}
+              </span>
+            </div>
+            <p className="mt-4 text-center text-[11px] leading-relaxed text-muted-foreground/70">
+              TA 的浏览与搜索记录由 AI 按 TA 的人设与你们的记忆生成
+            </p>
+          </div>
+        </main>
+        {toastMsg && <PeekToast msg={toastMsg} />}
+      </div>
+    );
+  }
+
+  // ---------------- 详情整页：视频（点开用文字表达视频内容） ----------------
+  if (openVideo) {
+    const v = openVideo.video;
+    return (
+      <div className="peek-page-in relative flex h-full w-full flex-col overflow-hidden bg-background text-foreground">
+        <header className="shrink-0 border-b border-white/60 bg-white/60 shadow-[0_8px_28px_rgba(17,24,39,0.07)] backdrop-blur-2xl dark:border-white/[0.09] dark:bg-white/[0.06]">
+          <div className="flex items-center gap-2 px-4 py-2">
+            <PeekNavBack
+              label={openVideo.from === 'favorites' ? '收藏' : '历史记录'}
+              onClick={() => setOpenVideo(null)}
+            />
+            <span className="min-w-0 flex-1 truncate text-[16px] font-semibold">TA 看过的视频</span>
+            <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium ${videoChipOf(v.platform)}`}>
+              {v.platform}
+            </span>
+          </div>
+        </header>
+        <main className="thin-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain">
+          <div className="mx-auto w-full max-w-[520px] px-5 pb-8 pt-4">
+            {/* 视频封面观感：黑底 16:9 + 大播放钮（点给提示，不放真视频） */}
+            <div className="relative aspect-video w-full overflow-hidden rounded-[16px] bg-black shadow-[0_10px_30px_rgba(0,0,0,0.25)]">
+              <div
+                aria-hidden="true"
+                className="absolute inset-0 opacity-70"
+                style={{
+                  background:
+                    'radial-gradient(120% 90% at 20% 15%, rgba(120,134,156,0.35), transparent 55%), radial-gradient(100% 80% at 85% 85%, rgba(90,105,125,0.3), transparent 60%), #101216',
+                }}
+              />
+              <button
+                type="button"
+                aria-label="播放（TA 的手机放不了）"
+                onClick={() => showToast('TA 的手机里只能用文字看这个视频')}
+                className="absolute left-1/2 top-1/2 flex h-[62px] w-[62px] -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-white/15 ring-1 ring-white/30 backdrop-blur-md transition active:scale-90"
+              >
+                <Play className="h-7 w-7 translate-x-[2px] fill-white text-white" aria-hidden="true" />
+              </button>
+              {v.dur ? (
+                <span className="absolute bottom-2.5 right-2.5 rounded-md bg-black/70 px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-white">
+                  {v.dur}
+                </span>
+              ) : null}
+            </div>
+            {/* 标题 + 平台/时长行 */}
+            <h1 className="mt-4 break-words text-[19px] font-bold leading-snug text-[#a17207] dark:text-[#ffd35c]">
+              {v.title}
+            </h1>
+            <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-muted-foreground">
+              <span className={`rounded-full px-2 py-0.5 font-medium ${videoChipOf(v.platform)}`}>{v.platform}</span>
+              {v.dur ? <span className="tabular-nums">时长 {v.dur}</span> : null}
+              <span className="flex items-center gap-1">
+                <HistoryIcon className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
+                {v.when || '最近'}看过
+              </span>
+            </div>
+            {/* 文字转述卡：视频内容用文字表达 */}
+            <div className="mt-4 rounded-[16px] bg-white/60 p-4 shadow-[0_8px_28px_rgba(17,24,39,0.07)] ring-1 ring-white/70 backdrop-blur-2xl dark:bg-white/[0.06] dark:ring-white/[0.09]">
+              <p className="flex items-center gap-1.5 text-[11px] font-medium tracking-wide text-muted-foreground/70">
+                <Film className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
+                视频内容 · 文字转述
+              </p>
+              <p className="mt-1.5 whitespace-pre-wrap break-words text-[15px] leading-relaxed text-foreground">
+                {v.text || 'AI 没写出这个视频讲了什么，点右上换一批再试试'}
+              </p>
+            </div>
+            <p className="mt-4 text-center text-[11px] leading-relaxed text-muted-foreground/70">
+              TA 看过的视频由 AI 按 TA 的人设与你们的记忆生成 · 点开用文字看内容
+            </p>
+          </div>
+        </main>
+        {toastMsg && <PeekToast msg={toastMsg} />}
+      </div>
+    );
+  }
+
+  /** 网站行（历史/收藏共用：琥珀链接标题 + 域名 + when + 两行摘要） */
+  const renderSiteRow = (s: PeekBrowserSite, from: BrTab, key: string) => (
+    <li key={key}>
+      <button
+        type="button"
+        onClick={() => setOpenSite({ site: s, from })}
+        aria-label={`查看 ${s.title} 的浏览记录`}
+        className="flex w-full items-center gap-3 rounded-[14px] bg-white/60 px-3 py-2.5 text-left shadow-[0_8px_28px_rgba(17,24,39,0.07)] ring-1 ring-white/70 backdrop-blur-2xl transition active:scale-[0.98] dark:bg-white/[0.06] dark:ring-white/[0.09]"
+      >
+        <span
+          aria-hidden="true"
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] bg-white/70 ring-1 ring-white/70 dark:bg-white/[0.1] dark:ring-white/[0.1]"
+        >
+          {isSearchTitle(s.title) ? (
+            <Search className="h-4 w-4 text-muted-foreground" strokeWidth={1.8} />
+          ) : (
+            <Globe className="h-4 w-4 text-muted-foreground" strokeWidth={1.8} />
+          )}
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="flex items-baseline justify-between gap-2">
+            <span className="min-w-0 flex-1 truncate text-[15px] font-medium leading-snug text-[#a17207] dark:text-[#ffd35c]">
+              {s.title}
+            </span>
+            {s.when ? <span className="shrink-0 text-[11px] text-muted-foreground">{s.when}</span> : null}
+          </span>
+          <span className="mt-0.5 flex items-center gap-1.5">
+            <Globe className="h-3 w-3 shrink-0 text-muted-foreground/70" strokeWidth={2} aria-hidden="true" />
+            <span className="min-w-0 truncate text-[11.5px] text-muted-foreground/80">{s.domain}</span>
+          </span>
+          {s.text ? (
+            <span className="mt-0.5 line-clamp-2 text-[12px] leading-snug text-muted-foreground">{s.text}</span>
+          ) : null}
+        </span>
+      </button>
+    </li>
+  );
+
+  /** 视频行（历史/收藏共用：播放色块缩略 + 标题 + 平台胶囊 + 时长/when；点开文字看内容） */
+  const renderVideoRow = (v: PeekBrowserVideo, from: BrTab, key: string) => (
+    <li key={key}>
+      <button
+        type="button"
+        onClick={() => setOpenVideo({ video: v, from })}
+        aria-label={`用文字看 ${v.title} 的内容`}
+        className="flex w-full items-center gap-3 rounded-[14px] bg-white/60 px-3 py-2.5 text-left shadow-[0_8px_28px_rgba(17,24,39,0.07)] ring-1 ring-white/70 backdrop-blur-2xl transition active:scale-[0.98] dark:bg-white/[0.06] dark:ring-white/[0.09]"
+      >
+        <span
+          aria-hidden="true"
+          className="relative grid h-[46px] w-[72px] shrink-0 place-items-center overflow-hidden rounded-[10px] bg-[#101216] shadow-inner"
+        >
+          <span
+            aria-hidden="true"
+            className="absolute inset-0 opacity-70"
+            style={{
+              background:
+                'radial-gradient(120% 100% at 25% 20%, rgba(130,142,160,0.4), transparent 60%), radial-gradient(90% 90% at 80% 90%, rgba(96,110,130,0.35), transparent 65%)',
+            }}
+          />
+          <Play className="relative h-5 w-5 translate-x-[1px] fill-white/90 text-white/90" aria-hidden="true" />
+          {v.dur ? (
+            <span className="absolute bottom-1 right-1 rounded bg-black/70 px-1 py-px text-[9px] font-medium tabular-nums text-white">
+              {v.dur}
+            </span>
+          ) : null}
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="flex items-baseline justify-between gap-2">
+            <span className="min-w-0 flex-1 truncate text-[14.5px] font-medium leading-snug text-foreground">
+              {v.title}
+            </span>
+            {v.when ? <span className="shrink-0 text-[11px] text-muted-foreground">{v.when}</span> : null}
+          </span>
+          <span className="mt-1 flex items-center gap-1.5">
+            <span className={`shrink-0 rounded-full px-1.5 py-px text-[10px] font-medium ${videoChipOf(v.platform)}`}>
+              {v.platform}
+            </span>
+            <span className="min-w-0 truncate text-[11px] text-muted-foreground/80">
+              点开用文字看这个视频讲了什么
+            </span>
+          </span>
+        </span>
+      </button>
+    </li>
+  );
+
+  /** 历史 / 收藏 tab 的列表主体（网站区 + 视频区 + 骨架 / 空态） */
+  const renderList = (which: 'history' | 'favorites') => {
+    const sites = which === 'history' ? histSites : favSites;
+    const videos = which === 'history' ? histVideos : favVideos;
+    const label = which === 'history' ? '浏览历史' : '收藏夹';
+    if (busy && sites.length === 0 && videos.length === 0) {
+      return (
+        <div aria-label="正在生成内容" className="px-5">
+          <ul className="flex flex-col gap-1.5">
+            {[0, 1, 2, 3].map((i) => (
+              <li
+                key={i}
+                className="flex items-center gap-3 rounded-[14px] bg-white/60 px-3 py-2.5 shadow-[0_8px_28px_rgba(17,24,39,0.07)] ring-1 ring-white/70 backdrop-blur-2xl dark:bg-white/[0.06] dark:ring-white/[0.09]"
+              >
+                <span aria-hidden="true" className="h-8 w-8 shrink-0 animate-pulse rounded-[8px] bg-black/10 dark:bg-white/15" />
+                <span className="min-w-0 flex-1">
+                  <span aria-hidden="true" className="block h-3.5 w-2/3 animate-pulse rounded-full bg-black/10 dark:bg-white/15" />
+                  <span aria-hidden="true" className="mt-1.5 block h-3 w-full animate-pulse rounded-full bg-black/[0.07] dark:bg-white/10" />
+                </span>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-2 flex items-center justify-center gap-1.5 text-[12px] text-muted-foreground">
+            <Sparkles className="h-3.5 w-3.5 animate-pulse" aria-hidden="true" />
+            AI 正在翻 TA 的{label}…
+          </p>
+        </div>
+      );
+    }
+    if (sites.length === 0 && videos.length === 0) {
+      return (
+        <div className="px-5">
+          <div className="flex flex-col items-center gap-3 rounded-[14px] bg-white/60 px-6 py-8 text-center shadow-[0_8px_28px_rgba(17,24,39,0.07)] ring-1 ring-white/70 backdrop-blur-2xl dark:bg-white/[0.06] dark:ring-white/[0.09]">
+            <Globe className="h-9 w-9 text-muted-foreground/60" strokeWidth={1.6} aria-hidden="true" />
+            <p className="text-[15px] font-medium text-foreground/70">
+              {bootOk ? `还没翻到 TA 的${label}` : 'TA 的手机内容还没有生成成功'}
+            </p>
+            <p className="text-[12px] leading-relaxed text-muted-foreground">
+              {bootOk ? '上次生成可能失败了，点下面的按钮再试一次' : '回 TA 的主屏重新生成后再来看'}
+            </p>
+            {bootOk ? (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={refresh}
+                className="rounded-full bg-white/80 px-4 py-2 text-[13px] font-medium text-[#a17207] shadow-sm ring-1 ring-white/70 backdrop-blur-xl transition active:scale-95 disabled:opacity-50 dark:bg-white/10 dark:text-[#ffd35c] dark:ring-white/[0.1]"
+              >
+                点刷新再试一次
+              </button>
+            ) : null}
+          </div>
+        </div>
+      );
+    }
+    return (
+      <div className="px-5">
+        {sites.length > 0 ? (
+          <>
+            <p className="mb-2 px-1 text-[13px] font-semibold tracking-wide text-muted-foreground">
+              网站 · {sites.length} 条
+            </p>
+            <ul className="flex flex-col gap-1.5">{sites.map((s, i) => renderSiteRow(s, which, `s-${i}`))}</ul>
+          </>
+        ) : null}
+        {videos.length > 0 ? (
+          <>
+            <p className="mb-2 mt-5 px-1 text-[13px] font-semibold tracking-wide text-muted-foreground">
+              视频 · {videos.length} 个
+            </p>
+            <ul className="flex flex-col gap-1.5">{videos.map((v, i) => renderVideoRow(v, which, `v-${i}`))}</ul>
+          </>
+        ) : null}
+        <p className="pb-2 pt-5 text-center text-[11px] leading-relaxed text-muted-foreground/70">
+          TA 的{label}由 AI 按 TA 的人设与你们的记忆生成 · 点视频用文字看内容
+        </p>
+      </div>
+    );
+  };
 
   return (
     <div className="relative flex h-full w-full flex-col overflow-hidden bg-background pt-[54px] text-foreground">
-      {openCard ? (
-        /* 整页足迹详情（v4.9.81 机主令「抽屉改独立页」：标题 / 摘要全文 / when / 访问次数 hash 造数） */
-        <div className="peek-page-in flex h-full w-full flex-col overflow-hidden bg-background text-foreground">
-          {/* 顶栏（机主同款玻璃顶栏观感：返回足迹 + 圆角地址胶囊展示来源域名） */}
-          <header className="shrink-0 border-b border-white/60 bg-white/60 shadow-[0_8px_28px_rgba(17,24,39,0.07)] backdrop-blur-2xl dark:border-white/[0.09] dark:bg-white/[0.06]">
-            <div className="flex items-center gap-2 px-4 py-2">
-              <PeekNavBack label="足迹" onClick={() => setOpenIdx(null)} />
-              <div className="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-full bg-white/60 px-3.5 shadow-sm ring-1 ring-white/70 backdrop-blur-xl dark:bg-white/[0.08] dark:ring-white/[0.1]">
-                <Lock className="h-3 w-3 shrink-0 text-muted-foreground" strokeWidth={2.5} aria-hidden="true" />
-                <span className="min-w-0 flex-1 truncate text-[14px] text-muted-foreground">https://{openDomain}/…</span>
-              </div>
-            </div>
-          </header>
-          <main className="thin-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain">
-            <div className="mx-auto w-full max-w-[520px] px-5 pb-8 pt-5">
-              {/* 网页标题（琥珀主色链接标题，行样式对齐机主历史记录） */}
-              <h1 className="break-words text-[22px] font-bold leading-snug text-[#a17207] dark:text-[#ffd35c]">
-                {openCard.title}
-              </h1>
-              <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-muted-foreground">
-                <span className="flex items-center gap-1">
-                  <HistoryIcon className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
-                  {openCard.when || '最近'}看过
-                </span>
-                <span className="flex items-center gap-1">
-                  <Globe className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
-                  {openDomain}
-                </span>
-              </div>
-              {/* 两行摘要（text 全量展示，多行自然折叠） */}
-              <div className="mt-4 rounded-[16px] bg-white/60 p-4 shadow-[0_8px_28px_rgba(17,24,39,0.07)] ring-1 ring-white/70 backdrop-blur-2xl dark:bg-white/[0.06] dark:ring-white/[0.09]">
-                <p className="text-[11px] font-medium tracking-wide text-muted-foreground/70">TA 的看点</p>
-                <p className="mt-1 whitespace-pre-wrap break-words text-[15px] leading-relaxed text-foreground">
-                  {openCard.text}
-                </p>
-                {openCard.tag ? (
-                  <span className="mt-3 inline-block rounded-full bg-black/[0.04] px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground dark:bg-white/10">
-                    {openCard.tag}
-                  </span>
-                ) : null}
-              </div>
-              {/* 访问次数（hash 造数行） */}
-              <div className="mt-3 flex items-center gap-2.5 rounded-[16px] bg-white/60 px-4 py-3 shadow-[0_8px_28px_rgba(17,24,39,0.07)] ring-1 ring-white/70 backdrop-blur-2xl dark:bg-white/[0.06] dark:ring-white/[0.09]">
-                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] bg-white/70 ring-1 ring-white/70 dark:bg-white/[0.1] dark:ring-white/[0.1]">
-                  {isSearchTitle(openCard.title) ? (
-                    <Search className="h-4 w-4 text-muted-foreground" strokeWidth={1.8} aria-hidden="true" />
-                  ) : (
-                    <Globe className="h-4 w-4 text-muted-foreground" strokeWidth={1.8} aria-hidden="true" />
-                  )}
-                </span>
-                <span className="min-w-0 flex-1 text-[13px] leading-snug text-muted-foreground">
-                  TA 一共打开过 {openVisits} 次{openVisits > 6 ? ' · 是 TA 收藏夹里的老页面' : ''}
-                </span>
-              </div>
-              <p className="mt-4 text-center text-[11px] leading-relaxed text-muted-foreground/70">
-                TA 的浏览与搜索记录由 AI 按 TA 的人设与你们的记忆生成
-              </p>
-            </div>
-          </main>
-        </div>
-      ) : (
-        <>
-      {/* 顶部地址栏区（机主同款玻璃顶栏：返回键 + 圆角地址胶囊 + 引擎分段） */}
+      {/* 顶部地址栏区（机主同款玻璃顶栏：返回键 + 圆角地址胶囊 + 引擎分段；三 tab 共用顶部） */}
       <header className="shrink-0 border-b border-white/60 bg-white/60 shadow-[0_8px_28px_rgba(17,24,39,0.07)] backdrop-blur-2xl dark:border-white/[0.09] dark:bg-white/[0.06]">
         <div className="flex items-center gap-2 px-4 pt-0.5">
-          <BackToHome className="static! shrink-0" onClick={ctx.onBack} />
+          {tab === 'home' ? (
+            <BackToHome className="static! shrink-0" onClick={ctx.onBack} />
+          ) : (
+            <button
+              type="button"
+              aria-label="回浏览器首页"
+              onClick={() => setTab('home')}
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-foreground transition active:scale-90"
+            >
+              <ChevronLeft className="h-5 w-5" strokeWidth={2.4} aria-hidden="true" />
+            </button>
+          )}
           {/* 地址胶囊：TA 的浏览器只能看不能逛（机主同款胶囊视觉，点了给提示） */}
           <div className="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-full bg-white/60 px-3.5 shadow-sm ring-1 ring-white/70 backdrop-blur-xl dark:bg-white/[0.08] dark:ring-white/[0.1]">
             <button
@@ -300,12 +571,14 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
               className="flex min-w-0 flex-1 items-center gap-2 text-left"
             >
               <Lock className="h-3 w-3 shrink-0 text-muted-foreground" strokeWidth={2.5} aria-hidden="true" />
-              <span className="min-w-0 flex-1 truncate text-[15px] text-muted-foreground">搜索或输入网站名称</span>
+              <span className="min-w-0 flex-1 truncate text-[15px] text-muted-foreground">
+                {tab === 'home' ? '搜索或输入网站名称' : tab === 'history' ? 'TA 的历史记录' : 'TA 的收藏夹'}
+              </span>
             </button>
-            {/* Safari 风：胶囊内右侧内嵌刷新钮（=换一批 TA 的足迹） */}
+            {/* Safari 风：胶囊内右侧内嵌刷新钮（=换一批 TA 的浏览内容） */}
             <button
               type="button"
-              aria-label="换一批 TA 的浏览记录"
+              aria-label="换一批 TA 的浏览内容"
               disabled={busy}
               onClick={refresh}
               className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground active:opacity-60 disabled:opacity-50"
@@ -315,206 +588,160 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
           </div>
         </div>
 
-        {/* 搜索引擎分段控件（机主同款胶囊；TA 的默认引擎高亮，其余点了提示改不了） */}
-        <div className="flex justify-center pb-2.5 pt-1.5">
-          <div
-            aria-label={`TA 的默认搜索引擎：${engine}`}
-            className="flex rounded-full bg-white/60 p-[3px] shadow-sm ring-1 ring-white/70 backdrop-blur-xl dark:bg-white/[0.08] dark:ring-white/[0.1]"
-          >
-            {PEEK_ENGINES.map((name) => (
-              <button
-                key={name}
-                type="button"
-                aria-label={`搜索引擎 ${name}`}
-                onClick={() => showToast('TA 的默认搜索引擎改不了')}
-                className={`rounded-full px-4 py-[5px] text-[12px] font-medium leading-none transition active:scale-95 ${
-                  name === engine ? 'bg-foreground text-background shadow-sm' : 'text-muted-foreground'
-                }`}
-              >
-                {name}
-              </button>
-            ))}
-          </div>
-        </div>
-      </header>
-
-      {/* 内容区（机主起始页 + TA 的足迹） */}
-      <main className="thin-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain">
-        <div className="flex flex-col items-center px-6 pb-8 pt-8">
-          {/* 罗盘 + 标题（机主起始页同款，入场阶梯动画） */}
-          <motion.div
-            initial={{ opacity: 0, y: 14 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.45, ease: [0.32, 0.72, 0, 1] }}
-            className="flex flex-col items-center gap-3.5"
-          >
-            <div className="flex h-[64px] w-[64px] items-center justify-center rounded-[22%] bg-white/60 shadow-[0_10px_24px_-14px_rgba(17,24,39,0.25)] ring-1 ring-white/70 backdrop-blur-2xl dark:bg-white/[0.06] dark:ring-white/[0.09]">
-              <Compass className="h-8 w-8 text-foreground/75" strokeWidth={1.4} aria-hidden="true" />
-            </div>
-            <div className="text-[28px] font-bold tracking-tight">浏览器</div>
-            <div className="text-[13px] text-muted-foreground">TA 搜过什么、看过什么，都在下面的足迹里</div>
-          </motion.div>
-
-          {/* 快速访问（机主同款瓦片宫格；点了提示只能看） */}
-          <motion.nav
-            aria-label="快速访问"
-            initial={{ opacity: 0, y: 16 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.08, duration: 0.45, ease: [0.32, 0.72, 0, 1] }}
-            className="mt-9 w-full max-w-[320px]"
-          >
-            <p className="mb-3 px-1 text-[13px] font-semibold tracking-wide text-muted-foreground">快速访问</p>
-            <div className="grid grid-cols-4 gap-3">
-              {PEEK_QUICK_LINKS.map((link) => (
+        {/* 搜索引擎分段控件（首页才展示；机主同款胶囊） */}
+        {tab === 'home' ? (
+          <div className="flex justify-center pb-2.5 pt-1.5">
+            <div
+              aria-label={`TA 的默认搜索引擎：${engine}`}
+              className="flex rounded-full bg-white/60 p-[3px] shadow-sm ring-1 ring-white/70 backdrop-blur-xl dark:bg-white/[0.08] dark:ring-white/[0.1]"
+            >
+              {PEEK_ENGINES.map((name) => (
                 <button
-                  key={link.name}
+                  key={name}
                   type="button"
-                  onClick={() => showToast('TA 的浏览记录只能看，不能逛')}
-                  className="flex min-h-[44px] flex-col items-center gap-1.5 rounded-[12px] transition-transform active:scale-95"
+                  aria-label={`搜索引擎 ${name}`}
+                  onClick={() => showToast('TA 的默认搜索引擎改不了')}
+                  className={`rounded-full px-4 py-[5px] text-[12px] font-medium leading-none transition active:scale-95 ${
+                    name === engine ? 'bg-foreground text-background shadow-sm' : 'text-muted-foreground'
+                  }`}
                 >
-                  <span
-                    aria-hidden="true"
-                    className="flex h-[54px] w-[54px] items-center justify-center rounded-[16px] bg-white/60 shadow-[0_6px_14px_-8px_rgba(17,24,39,0.18)] ring-1 ring-white/70 backdrop-blur-2xl dark:bg-white/[0.06] dark:ring-white/[0.09]"
-                  >
-                    <link.icon className="h-[22px] w-[22px] text-foreground/70" strokeWidth={1.6} />
-                  </span>
-                  <span className="max-w-full truncate text-[11px] text-foreground">{link.name}</span>
+                  {name}
                 </button>
               ))}
             </div>
-          </motion.nav>
+          </div>
+        ) : null}
+      </header>
 
-          {/* TA 的足迹（主体记录列表，行样式对齐机主书签/历史记录列表） */}
-          <section aria-label="TA 的足迹" className="mt-8 w-full max-w-[400px]">
-            <div className="mb-3 flex items-center justify-between gap-2 px-1">
-              <p className="text-[13px] font-semibold tracking-wide text-muted-foreground">
-                TA 的足迹{cards.length > 0 ? ` · ${cards.length} 条` : ''}
-              </p>
-              <button
-                type="button"
-                aria-label="换一批 TA 的浏览记录"
-                disabled={busy}
-                onClick={refresh}
-                className="flex shrink-0 items-center gap-1 rounded-full bg-white/60 px-3 py-1.5 text-[12px] font-medium text-[#a17207] shadow-sm ring-1 ring-white/70 backdrop-blur-xl transition active:scale-95 disabled:opacity-50 dark:bg-white/[0.08] dark:text-[#ffd35c] dark:ring-white/[0.1]"
-              >
-                <RefreshCw className={`h-3.5 w-3.5 ${busy ? 'animate-spin' : ''}`} strokeWidth={2.4} aria-hidden="true" />
-                换一批
-              </button>
-            </div>
-
-            {busy && cards.length === 0 ? (
-              <div aria-label="正在生成内容">
-                <ul className="flex flex-col gap-1.5">
-                  {[0, 1, 2, 3].map((i) => (
-                    <li
-                      key={i}
-                      className="flex items-center gap-3 rounded-[14px] bg-white/60 px-3 py-2.5 shadow-[0_8px_28px_rgba(17,24,39,0.07)] ring-1 ring-white/70 backdrop-blur-2xl dark:bg-white/[0.06] dark:ring-white/[0.09]"
-                    >
-                      <span aria-hidden="true" className="h-8 w-8 shrink-0 animate-pulse rounded-[8px] bg-black/10 dark:bg-white/15" />
-                      <span className="min-w-0 flex-1">
-                        <span aria-hidden="true" className="block h-3.5 w-2/3 animate-pulse rounded-full bg-black/10 dark:bg-white/15" />
-                        <span aria-hidden="true" className="mt-1.5 block h-3 w-full animate-pulse rounded-full bg-black/[0.07] dark:bg-white/10" />
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-                <p className="mt-2 flex items-center justify-center gap-1.5 text-[12px] text-muted-foreground">
-                  <Sparkles className="h-3.5 w-3.5 animate-pulse" aria-hidden="true" />
-                  AI 正在翻 TA 的浏览记录…
-                </p>
+      {/* 内容区 */}
+      <main className="thin-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain pb-[110px]">
+        {tab === 'home' ? (
+          <div className="flex flex-col items-center px-6 pb-8 pt-8">
+            {/* 罗盘 + 标题（机主起始页同款，入场阶梯动画） */}
+            <motion.div
+              initial={{ opacity: 0, y: 14 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.45, ease: [0.32, 0.72, 0, 1] }}
+              className="flex flex-col items-center gap-3.5"
+            >
+              <div className="flex h-[64px] w-[64px] items-center justify-center rounded-[22%] bg-white/60 shadow-[0_10px_24px_-14px_rgba(17,24,39,0.25)] ring-1 ring-white/70 backdrop-blur-2xl dark:bg-white/[0.06] dark:ring-white/[0.09]">
+                <Compass className="h-8 w-8 text-foreground/75" strokeWidth={1.4} aria-hidden="true" />
               </div>
-            ) : cards.length === 0 ? (
-              <div className="flex flex-col items-center gap-3 rounded-[14px] bg-white/60 px-6 py-8 text-center shadow-[0_8px_28px_rgba(17,24,39,0.07)] ring-1 ring-white/70 backdrop-blur-2xl dark:bg-white/[0.06] dark:ring-white/[0.09]">
-                <Globe className="h-9 w-9 text-muted-foreground/60" strokeWidth={1.6} aria-hidden="true" />
-                <p className="text-[15px] font-medium text-foreground/70">
-                  {bootOk ? '还没翻到 TA 的足迹' : 'TA 的手机内容还没有生成成功'}
-                </p>
-                <p className="text-[12px] leading-relaxed text-muted-foreground">
-                  {bootOk ? '上次生成可能失败了，点下面的按钮再试一次' : '回 TA 的主屏重新生成后再来看'}
-                </p>
-                {bootOk ? (
+              <div className="text-[28px] font-bold tracking-tight">浏览器</div>
+              <div className="text-[13px] text-muted-foreground">TA 搜过什么、看过什么，翻翻下面的记录</div>
+            </motion.div>
+
+            {/* 快速访问（机主同款瓦片宫格；点了提示只能看） */}
+            <motion.nav
+              aria-label="快速访问"
+              initial={{ opacity: 0, y: 16 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ delay: 0.08, duration: 0.45, ease: [0.32, 0.72, 0, 1] }}
+              className="mt-9 w-full max-w-[320px]"
+            >
+              <p className="mb-3 px-1 text-[13px] font-semibold tracking-wide text-muted-foreground">快速访问</p>
+              <div className="grid grid-cols-4 gap-3">
+                {PEEK_QUICK_LINKS.map((link) => (
                   <button
+                    key={link.name}
                     type="button"
-                    disabled={busy}
-                    onClick={refresh}
-                    className="rounded-full bg-white/80 px-4 py-2 text-[13px] font-medium text-[#a17207] shadow-sm ring-1 ring-white/70 backdrop-blur-xl transition active:scale-95 disabled:opacity-50 dark:bg-white/10 dark:text-[#ffd35c] dark:ring-white/[0.1]"
+                    onClick={() => showToast('TA 的浏览记录只能看，不能逛')}
+                    className="flex min-h-[44px] flex-col items-center gap-1.5 rounded-[12px] transition-transform active:scale-95"
                   >
-                    点刷新再试一次
-                  </button>
-                ) : null}
-              </div>
-            ) : (
-              <ul className="flex flex-col gap-1.5">
-                {cards.map((c, i) => (
-                  <li key={i}>
-                    <button
-                      type="button"
-                      onClick={() => setOpenIdx(i)}
-                      aria-label={`查看 ${c.title} 的浏览记录`}
-                      className="flex w-full items-center gap-3 rounded-[14px] bg-white/60 px-3 py-2.5 text-left shadow-[0_8px_28px_rgba(17,24,39,0.07)] ring-1 ring-white/70 backdrop-blur-2xl transition active:scale-[0.98] dark:bg-white/[0.06] dark:ring-white/[0.09]"
+                    <span
+                      aria-hidden="true"
+                      className="flex h-[54px] w-[54px] items-center justify-center rounded-[16px] bg-white/60 shadow-[0_6px_14px_-8px_rgba(17,24,39,0.18)] ring-1 ring-white/70 backdrop-blur-2xl dark:bg-white/[0.06] dark:ring-white/[0.09]"
                     >
-                      <span
-                        aria-hidden="true"
-                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] bg-white/70 ring-1 ring-white/70 dark:bg-white/[0.1] dark:ring-white/[0.1]"
-                      >
-                        {isSearchTitle(c.title) ? (
-                          <Search className="h-4 w-4 text-muted-foreground" strokeWidth={1.8} />
-                        ) : (
-                          <Globe className="h-4 w-4 text-muted-foreground" strokeWidth={1.8} />
-                        )}
+                      <link.icon className="h-[22px] w-[22px] text-foreground/70" strokeWidth={1.6} />
+                    </span>
+                    <span className="max-w-full truncate text-[11px] text-foreground">{link.name}</span>
+                  </button>
+                ))}
+              </div>
+            </motion.nav>
+
+            {/* 入口卡：历史记录 / 收藏（点开对应 tab） */}
+            <motion.div
+              initial={{ opacity: 0, y: 16 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ delay: 0.14, duration: 0.45, ease: [0.32, 0.72, 0, 1] }}
+              className="mt-9 w-full max-w-[400px]"
+            >
+              <p className="mb-3 px-1 text-[13px] font-semibold tracking-wide text-muted-foreground">TA 的浏览足迹</p>
+              <div className="grid grid-cols-2 gap-2.5">
+                {([
+                  { key: 'history' as const, label: '历史记录', sub: `网站 ${histSites.length} · 视频 ${histVideos.length}`, icon: HistoryIcon },
+                  { key: 'favorites' as const, label: '收藏', sub: `网站 ${favSites.length} · 视频 ${favVideos.length}`, icon: Star },
+                ]).map((c) => {
+                  const Icon = c.icon;
+                  return (
+                    <button
+                      key={c.key}
+                      type="button"
+                      onClick={() => setTab(c.key)}
+                      aria-label={`${c.label}（${c.sub}）`}
+                      className="flex items-center gap-3 rounded-[16px] bg-white/60 px-4 py-3.5 text-left shadow-[0_8px_28px_rgba(17,24,39,0.07)] ring-1 ring-white/70 backdrop-blur-2xl transition active:scale-[0.97] dark:bg-white/[0.06] dark:ring-white/[0.09]"
+                    >
+                      <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-black/[0.04] text-foreground/75 dark:bg-white/10 dark:text-zinc-300">
+                        <Icon className="h-5 w-5" strokeWidth={1.9} aria-hidden="true" />
                       </span>
                       <span className="min-w-0 flex-1">
-                        <span className="flex items-baseline justify-between gap-2">
-                          <span className="min-w-0 flex-1 truncate text-[15px] font-medium leading-snug text-[#a17207] dark:text-[#ffd35c]">
-                            {c.title}
-                          </span>
-                          {c.when ? <span className="shrink-0 text-[11px] text-muted-foreground">{c.when}</span> : null}
-                        </span>
-                        <span className="mt-0.5 line-clamp-2 text-[12px] leading-snug text-muted-foreground">{c.text}</span>
+                        <span className="block text-[15px] font-semibold leading-tight text-foreground">{c.label}</span>
+                        <span className="mt-0.5 block text-[11.5px] leading-tight text-muted-foreground">{c.sub}</span>
                       </span>
+                      <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground/60" strokeWidth={2.2} aria-hidden="true" />
                     </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-
-            <p className="mt-4 text-center text-[11px] leading-relaxed text-muted-foreground/70">
-              TA 的浏览与搜索记录由 AI 按 TA 的人设与你们的记忆生成
-            </p>
-          </section>
-        </div>
+                  );
+                })}
+              </div>
+              <p className="mt-3 px-1 text-center text-[11px] leading-relaxed text-muted-foreground/70">
+                TA 的浏览记录由 AI 按 TA 的人设与你们的记忆生成 · 点视频可以用文字看内容
+              </p>
+            </motion.div>
+          </div>
+        ) : tab === 'history' ? (
+          renderList('history')
+        ) : (
+          renderList('favorites')
+        )}
       </main>
 
-      {/* 底部工具栏（机主同款六键：后退/前进/刷新=换一批/主页/书签/重载） */}
-      <footer className="shrink-0 border-t border-white/60 bg-white/60 pb-[12px] shadow-[0_-12px_32px_-22px_rgba(17,24,39,0.22)] backdrop-blur-2xl dark:border-white/[0.09] dark:bg-white/[0.06]">
-        <div className="flex h-[62px] items-center justify-between px-9">
-          <BrowserToolBtn label="后退" onClick={() => showToast('TA 的历史翻不了')}>
-            <ChevronLeft className="h-6 w-6" strokeWidth={2.2} />
-          </BrowserToolBtn>
-          <BrowserToolBtn label="前进" onClick={() => showToast('TA 的历史翻不了')}>
-            <ChevronRight className="h-6 w-6" strokeWidth={2.2} />
-          </BrowserToolBtn>
-          <BrowserToolBtn label="换一批 TA 的浏览记录" onClick={refresh} disabled={busy}>
-            <RefreshCw className={`h-6 w-6 ${busy ? 'animate-spin' : ''}`} strokeWidth={2.2} />
-          </BrowserToolBtn>
-          <BrowserToolBtn label="主页" onClick={() => showToast('TA 的起始页就在这儿')}>
-            <House className="h-6 w-6" strokeWidth={2.2} />
-          </BrowserToolBtn>
-          <BrowserToolBtn label="书签" onClick={() => showToast('TA 的书签都收在上面的足迹里')}>
-            <BookOpen className="h-6 w-6" strokeWidth={2.2} />
-          </BrowserToolBtn>
-          <BrowserToolBtn label="重载" onClick={() => showToast('TA 的浏览记录只能看，不能逛')}>
-            <ArrowUpRight className="h-6 w-6" strokeWidth={2.2} />
-          </BrowserToolBtn>
+      {/* 底部悬浮三 tab（v4.9.83 机主令：首页 / 历史记录 / 收藏——毛玻璃悬浮胶囊） */}
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 z-30 flex justify-center pb-[max(12px,env(safe-area-inset-bottom))]">
+        <div className="pointer-events-auto flex items-center gap-1 rounded-full border border-white/70 bg-white/75 p-1 shadow-[0_8px_30px_rgba(17,24,39,0.18)] backdrop-blur-2xl dark:border-white/10 dark:bg-white/10">
+          {([
+            { key: 'home', label: '首页', icon: House },
+            { key: 'history', label: '历史记录', icon: HistoryIcon },
+            { key: 'favorites', label: '收藏', icon: Star },
+          ] as { key: BrTab; label: string; icon: LucideIcon }[]).map((o) => {
+            const active = tab === o.key;
+            const Icon = o.icon;
+            return (
+              <button
+                key={o.key}
+                type="button"
+                aria-label={o.label}
+                aria-pressed={active}
+                onClick={() => setTab(o.key)}
+                className={`flex h-[42px] min-w-[76px] items-center justify-center gap-1.5 rounded-full px-3 text-[13px] font-medium transition-all active:scale-95 ${
+                  active
+                    ? 'bg-foreground text-background shadow-sm'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                <Icon className="h-[17px] w-[17px]" strokeWidth={active ? 2.4 : 2} aria-hidden="true" />
+                <span>{o.label}</span>
+              </button>
+            );
+          })}
         </div>
-      </footer>
-        </>
-      )}
+      </div>
 
       {toastMsg && <PeekToast msg={toastMsg} />}
     </div>
   );
 }
+
 
 // ============================================================================
 // 阅读（机主阅读 App 书架 Tab 同款：海洋蓝主题 + 光斑 + 书卡网格 + 胶囊 TabBar）
@@ -561,33 +788,542 @@ function bookProgressOf(title: string): { total: number; pct: number; cur: numbe
 
 type RdTab = 'home' | 'shelf' | 'history' | 'me';
 
-/** 其余 Tab（首页/历史/我）的空态卡文案（机主阅读 App 空态观感） */
-const RD_TAB_EMPTY: Record<Exclude<RdTab, 'shelf'>, { icon: LucideIcon; title: string; sub: string }> = {
-  home: { icon: House, title: 'TA 的阅读首页', sub: '书城和榜单要连网，先看看 TA 的书架吧' },
-  history: { icon: HistoryIcon, title: 'TA 的阅读历史', sub: 'TA 读到哪了，都写在书架的感想里' },
-  me: { icon: CircleUserRound, title: 'TA 的阅读档案', sub: '这里只开放书架，别的就别翻啦' },
-};
+// ---------------- v4.9.83 机主令「阅读APP为什么进入其他界面没有反应」根修 ----------------
+// 首页/历史/我 三个 tab 全部接上机主同款内容（数据 = TA 的书架卡片 + 书名 hash 造数）。
 
-/** 其余 Tab 的空态卡（accentSoft 圆底图标 + 灰字 + 渐变行动钮，机主空态同款） */
-function RdEmptyTab({ tab, onBack }: { tab: Exclude<RdTab, 'shelf'>; onBack: () => void }) {
-  const cfg = RD_TAB_EMPTY[tab];
-  const Ico = cfg.icon;
+/** 紧凑书封（首页横滑 / 历史行 / 搜索结果行共用：暖色渐变底 + 白底书名面板） */
+function RdCoverImg({ title, w, h, fontSize }: { title: string; w: number; h: number; fontSize?: number }) {
+  const hh = hashOf(title, 23);
   return (
-    <div className="mt-24 flex flex-col items-center gap-4">
-      <div className="flex h-20 w-20 items-center justify-center rounded-full" style={{ background: RD_THEME.accentSoft, color: RD_THEME.accent }}>
-        <Ico className="h-9 w-9" strokeWidth={2} aria-hidden="true" />
+    <div
+      className="relative shrink-0 overflow-hidden rounded-lg shadow-[0_6px_16px_rgba(0,0,0,0.14)] ring-1 ring-black/5"
+      style={{ width: w, height: h, background: WARM_COVERS[hh % WARM_COVERS.length] }}
+    >
+      <div className="absolute inset-[5px] flex flex-col items-center justify-center gap-1 rounded-md bg-white/95 p-1 text-center">
+        <BookOpen className="h-3 w-3 shrink-0" style={{ color: RD_THEME.accent }} strokeWidth={2.2} aria-hidden="true" />
+        <span
+          className="line-clamp-3 w-full break-words font-bold leading-tight"
+          style={{ color: RD_THEME.textMain, fontSize: fontSize ?? 9.5 }}
+        >
+          {title}
+        </span>
       </div>
-      <p className="text-[15px] font-semibold" style={{ color: RD_THEME.textMain }}>{cfg.title}</p>
-      <p className="px-6 text-center text-[13px] leading-relaxed" style={{ color: RD_THEME.textSub }}>{cfg.sub}</p>
+    </div>
+  );
+}
+
+/** 首页（机主 HomeTab 同款：搜索胶囊 + 分类胶囊行 + 继续阅读卡 + 横滑推荐 + 分类精选宫格） */
+function PeekRdHomeTab({
+  cards, onOpen, onToast, onBackHome, onGoShelf,
+}: {
+  cards: PeekAppCard[];
+  onOpen: (i: number) => void;
+  onToast: (m: string) => void;
+  onBackHome: () => void;
+  onGoShelf: () => void;
+}) {
+  const t = RD_THEME;
+  const glass = { background: t.cardBg, boxShadow: 'inset 0 0 0 1px ' + t.cardRing } as const;
+  const [query, setQuery] = useState('');
+  const [cat, setCat] = useState('热门');
+
+  /** 继续阅读：进度最高那本（hash 稳定） */
+  const reading = useMemo(() => {
+    if (cards.length === 0) return null;
+    let best = 0;
+    let bestPct = -1;
+    cards.forEach((c, i) => {
+      const p = bookProgressOf(c.title).pct;
+      if (p > bestPct) {
+        bestPct = p;
+        best = i;
+      }
+    });
+    return { c: cards[best], i: best, p: bookProgressOf(cards[best].title) };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cards]);
+
+  /** 分类：tag 去重（没有 tag 就只有热门） */
+  const cats = useMemo(() => {
+    const set = new Set<string>(['热门']);
+    cards.forEach((c) => {
+      if (c.tag) set.add(c.tag);
+    });
+    return [...set].slice(0, 6);
+  }, [cards]);
+
+  const q = query.trim().toLowerCase();
+  const results = useMemo(() => {
+    if (!q) return [];
+    return cards
+      .map((c, i) => ({ c, i }))
+      .filter(({ c }) => c.title.toLowerCase().includes(q) || (c.tag || '').toLowerCase().includes(q));
+  }, [cards, q]);
+
+  const catFiltered = useMemo(() => {
+    if (cat === '热门') return cards.map((c, i) => ({ c, i }));
+    const hit = cards.map((c, i) => ({ c, i })).filter(({ c }) => (c.tag || '') === cat);
+    return hit.length > 0 ? hit : cards.map((c, i) => ({ c, i }));
+  }, [cards, cat]);
+
+  if (cards.length === 0) {
+    return (
+      <div className="mt-24 flex flex-col items-center gap-4">
+        <div className="flex h-20 w-20 items-center justify-center rounded-full" style={{ background: t.accentSoft, color: t.accent }}>
+          <House className="h-9 w-9" strokeWidth={2} aria-hidden="true" />
+        </div>
+        <p className="text-[15px]" style={{ color: t.textSub }}>AI 还没翻到 TA 的书</p>
+        <button
+          type="button"
+          onClick={onGoShelf}
+          className="rounded-full px-6 py-2.5 text-[14px] font-semibold text-white transition active:scale-95"
+          style={{ background: `linear-gradient(135deg, ${t.gradFrom}, ${t.gradTo})`, boxShadow: `0 6px 20px ${t.accent}55` }}
+        >
+          去书架点刷新试试
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <>
+      {/* 顶行：返回 + 搜索胶囊（实时过滤 TA 的书） */}
+      <div className="flex items-center gap-2.5">
+        <button
+          type="button"
+          aria-label="返回 TA 的主屏"
+          onClick={onBackHome}
+          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full backdrop-blur-xl transition active:scale-90"
+          style={{ ...glass, color: t.textMain }}
+        >
+          <ChevronLeft className="h-5 w-5" strokeWidth={2.4} aria-hidden="true" />
+        </button>
+        <div
+          className="flex h-11 min-w-0 flex-1 items-center gap-2 rounded-full px-4 backdrop-blur-xl"
+          style={{ ...glass }}
+        >
+          <Search className="h-[17px] w-[17px] shrink-0" style={{ color: t.textSub }} strokeWidth={2.2} aria-hidden="true" />
+          <input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="搜 TA 读过的书名、分类…"
+            aria-label="搜索 TA 的书"
+            className="min-w-0 flex-1 bg-transparent text-[14px] outline-none placeholder:text-[#b3b8c4]"
+            style={{ color: t.textMain }}
+          />
+          {query ? (
+            <button
+              type="button"
+              aria-label="清空搜索"
+              onClick={() => setQuery('')}
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full transition active:scale-90"
+              style={{ color: t.textSub }}
+            >
+              <XCircle className="h-4 w-4" strokeWidth={2.2} aria-hidden="true" />
+            </button>
+          ) : null}
+        </div>
+      </div>
+
+      {q ? (
+        /* 搜索结果（行样式：封面 + 书名 + tag + when） */
+        results.length === 0 ? (
+          <div className="mt-16 text-center text-[14px]" style={{ color: t.textSub }}>
+            TA 的书架里没搜到「{query.trim()}」
+          </div>
+        ) : (
+          <div className="mt-3 flex flex-col gap-2">
+            {results.map(({ c, i }) => (
+              <button
+                key={`${i}-${c.title}`}
+                type="button"
+                onClick={() => onOpen(i)}
+                aria-label={`查看 ${c.title}`}
+                className="flex items-center gap-3 rounded-2xl p-2.5 text-left transition active:scale-[0.98]"
+                style={{ ...glass }}
+              >
+                <RdCoverImg title={c.title} w={52} h={70} fontSize={10} />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[15px] font-bold" style={{ color: t.textMain }}>{c.title}</span>
+                  <span className="mt-0.5 block truncate text-[12px]" style={{ color: t.textSub }}>
+                    {c.tag || 'TA 的书'} · {c.when || '最近在读'}
+                  </span>
+                  {c.text ? (
+                    <span className="mt-1 line-clamp-2 block text-[11.5px] leading-snug" style={{ color: t.textSub }}>{c.text}</span>
+                  ) : null}
+                </span>
+                <ChevronRight className="h-4 w-4 shrink-0" style={{ color: t.textSub }} strokeWidth={2.2} aria-hidden="true" />
+              </button>
+            ))}
+          </div>
+        )
+      ) : (
+        <>
+          {/* 分类胶囊行：排行榜金胶囊 + 分类（选中渐变实心） */}
+          <div className="-mx-4 mt-3 flex gap-2 overflow-x-auto px-4 pb-1 no-scrollbar">
+            <button
+              type="button"
+              onClick={() => onToast('TA 翻的榜单就是 TA 书架里这几本')}
+              className="flex h-8 shrink-0 items-center gap-1 rounded-full px-4 text-[13px] font-semibold backdrop-blur-xl transition active:scale-95"
+              style={{ background: 'rgba(224,161,58,0.14)', color: '#E0A13A', boxShadow: 'inset 0 0 0 1px rgba(224,161,58,0.35)' }}
+            >
+              <Trophy className="h-3.5 w-3.5" aria-hidden="true" /> 排行榜
+            </button>
+            {cats.map((name) => {
+              const active = cat === name;
+              return (
+                <button
+                  key={name}
+                  type="button"
+                  onClick={() => setCat(name)}
+                  aria-pressed={active}
+                  className={`h-8 shrink-0 whitespace-nowrap rounded-full px-4 text-[13px] transition active:scale-95 ${
+                    name === '热门' ? 'font-semibold' : 'font-medium'
+                  }`}
+                  style={
+                    active
+                      ? { background: `linear-gradient(135deg, ${t.gradFrom}, ${t.gradTo})`, color: '#fff', boxShadow: `0 4px 14px ${t.accent}44` }
+                      : { ...glass, color: t.accent }
+                  }
+                >
+                  {name === '热门' ? (
+                    <span className="flex items-center gap-1">
+                      <Flame className="h-3.5 w-3.5" aria-hidden="true" /> 热门
+                    </span>
+                  ) : (
+                    name
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* 继续阅读卡（机主同款：Clock3 圆标 + 书名 + 进度 + ChevronRight） */}
+          {reading ? (
+            <button
+              type="button"
+              onClick={() => onOpen(reading.i)}
+              aria-label={`继续阅读 ${reading.c.title}`}
+              className="mt-3 flex w-full items-center gap-3 rounded-3xl p-3.5 text-left transition active:scale-[0.98]"
+              style={{ ...glass }}
+            >
+              <span
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full"
+                style={{ background: t.accentSoft, color: t.accent }}
+              >
+                <Clock3 className="h-5 w-5" strokeWidth={2.2} aria-hidden="true" />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-[11px] font-medium" style={{ color: t.textSub }}>继续阅读</span>
+                <span className="block truncate text-[15px] font-semibold" style={{ color: t.textMain }}>{reading.c.title}</span>
+                <span className="mt-1 block text-[11px]" style={{ color: t.textSub }}>
+                  已读 {reading.p.cur}/{reading.p.total} 页 · 读到第 {reading.p.chapter} 章
+                </span>
+              </span>
+              <ChevronRight className="h-5 w-5 shrink-0" style={{ color: t.textSub }} strokeWidth={2.2} aria-hidden="true" />
+            </button>
+          ) : null}
+
+          {/* 根据书架推荐（横滑封面；点开详情） */}
+          <p className="px-1 pb-2 pt-5 text-[15px] font-bold" style={{ color: t.textMain }}>根据书架推荐</p>
+          <div className="-mx-4 flex gap-3 overflow-x-auto px-4 pb-1 no-scrollbar">
+            {cards.map((c, i) => (
+              <button
+                key={`rec-${i}-${c.title}`}
+                type="button"
+                onClick={() => onOpen(i)}
+                aria-label={`查看 ${c.title}`}
+                className="w-[86px] shrink-0 text-left transition active:scale-95"
+              >
+                <div className="relative aspect-[3/4.2] w-full overflow-hidden rounded-xl shadow-[0_6px_18px_rgba(0,0,0,0.14)] ring-1 ring-black/5"
+                  style={{ background: WARM_COVERS[hashOf(c.title, 23) % WARM_COVERS.length] }}
+                >
+                  <div className="absolute inset-[7px] flex flex-col items-center justify-center gap-1 rounded-lg bg-white/95 p-1.5 text-center">
+                    <BookOpen className="h-3 w-3 shrink-0" style={{ color: t.accent }} strokeWidth={2.2} aria-hidden="true" />
+                    <span className="line-clamp-4 w-full break-words text-[10px] font-bold leading-tight" style={{ color: t.textMain }}>
+                      {c.title}
+                    </span>
+                  </div>
+                </div>
+                <p className="mt-1.5 truncate text-[12px] font-semibold" style={{ color: t.textMain }}>{c.title}</p>
+                <p className="truncate text-[10.5px]" style={{ color: t.textSub }}>{c.tag || c.when || 'TA 的书'}</p>
+              </button>
+            ))}
+          </div>
+
+          {/* {cat}精选（3 列宫格 = 全部书按分类过滤） */}
+          <p className="px-1 pb-2 pt-5 text-[15px] font-bold" style={{ color: t.textMain }}>{cat}精选</p>
+          <div className="grid grid-cols-3 gap-x-3 gap-y-4">
+            {catFiltered.map(({ c, i }) => {
+              const h = hashOf(c.title, 23);
+              const total = 96 + (h % 860);
+              const pct = 6 + ((h >> 3) % 88);
+              return (
+                <button
+                  key={`grid-${i}-${c.title}`}
+                  type="button"
+                  onClick={() => onOpen(i)}
+                  aria-label={`查看 ${c.title}`}
+                  className="w-full text-left transition active:scale-95"
+                >
+                  <div
+                    className="relative aspect-[3/4.2] w-full overflow-hidden rounded-xl shadow-[0_6px_18px_rgba(0,0,0,0.12)] ring-1 ring-black/5"
+                    style={{ background: WARM_COVERS[h % WARM_COVERS.length] }}
+                  >
+                    <div className="absolute inset-[9px] flex flex-col items-center justify-center gap-1.5 rounded-lg bg-white/95 p-2 text-center shadow-sm">
+                      <BookOpen className="h-3.5 w-3.5 shrink-0" style={{ color: t.accent }} strokeWidth={2.2} aria-hidden="true" />
+                      <span className="line-clamp-3 w-full text-[11px] font-bold leading-snug" style={{ color: t.textMain }}>
+                        {c.title}
+                      </span>
+                    </div>
+                    <span
+                      className="absolute left-1 top-1 z-10 rounded-full px-1.5 py-0.5 text-[9px] font-semibold text-white backdrop-blur-md"
+                      style={{ background: 'rgba(0,0,0,0.38)' }}
+                    >
+                      {Math.max(1, Math.round((total * pct) / 100))}/{total}
+                    </span>
+                  </div>
+                  <p className="mt-1.5 truncate text-[13px] font-semibold" style={{ color: t.textMain }}>{c.title}</p>
+                  <p className="truncate text-[11px]" style={{ color: t.textSub }}>{c.when || c.tag || 'TA 的书'}</p>
+                </button>
+              );
+            })}
+          </div>
+          <p className="mt-5 text-center text-[11px] leading-relaxed" style={{ color: t.textSub }}>
+            TA 的阅读首页由 AI 按 TA 的人设与你们的记忆生成
+          </p>
+        </>
+      )}
+    </>
+  );
+}
+
+/** 历史（机主 HistoryTab 同款：30px 大标题 + 玻璃行卡：封面 + 在架徽 + 进度条 + 读到第几章） */
+function PeekRdHistoryTab({
+  cards, onOpen, onToast, onGoShelf,
+}: {
+  cards: PeekAppCard[];
+  onOpen: (i: number) => void;
+  onToast: (m: string) => void;
+  onGoShelf: () => void;
+}) {
+  const t = RD_THEME;
+  const glass = { background: t.cardBg, boxShadow: 'inset 0 0 0 1px ' + t.cardRing } as const;
+  const rows = useMemo(
+    () =>
+      cards
+        .map((c, i) => ({ c, i, p: bookProgressOf(c.title) }))
+        .sort((a, b) => b.p.pct - a.p.pct),
+    [cards],
+  );
+
+  if (cards.length === 0) {
+    return (
+      <div className="mt-24 flex flex-col items-center gap-4">
+        <div className="flex h-20 w-20 items-center justify-center rounded-full" style={{ background: t.accentSoft, color: t.accent }}>
+          <HistoryIcon className="h-9 w-9" strokeWidth={2} aria-hidden="true" />
+        </div>
+        <p className="text-[15px]" style={{ color: t.textSub }}>TA 还没有阅读记录</p>
+        <button
+          type="button"
+          onClick={onGoShelf}
+          className="rounded-full px-6 py-2.5 text-[14px] font-semibold text-white transition active:scale-95"
+          style={{ background: `linear-gradient(135deg, ${t.gradFrom}, ${t.gradTo})`, boxShadow: `0 6px 20px ${t.accent}55` }}
+        >
+          去书架生成 TA 的书
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <>
+      {/* 标题行（30px 大标题 + 右侧多选玻璃圆钮） */}
+      <div className="flex items-end justify-between">
+        <h1 className="text-[30px] font-bold leading-tight">历史</h1>
+        <div className="flex gap-2.5">
+          <button
+            type="button"
+            aria-label="多选"
+            onClick={() => onToast('TA 的阅读记录就这些，不挑了')}
+            className="flex h-11 w-11 items-center justify-center rounded-full backdrop-blur-xl transition active:scale-90"
+            style={{ ...glass, color: t.textMain }}
+          >
+            <ListChecks className="h-5 w-5" strokeWidth={2.2} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            aria-label="清空历史"
+            onClick={() => onToast('TA 的阅读记录可删不了')}
+            className="flex h-11 w-11 items-center justify-center rounded-full backdrop-blur-xl transition active:scale-90"
+            style={{ ...glass, color: t.textMain }}
+          >
+            <Trash2 className="h-5 w-5" strokeWidth={2.2} aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+
+      {/* 行卡列表 */}
+      <div className="mt-3 flex flex-col gap-2.5">
+        {rows.map(({ c, i, p }) => (
+          <button
+            key={`his-${i}-${c.title}`}
+            type="button"
+            onClick={() => onOpen(i)}
+            aria-label={`查看 ${c.title}`}
+            className="flex w-full items-center gap-3 rounded-3xl p-3 text-left backdrop-blur-xl transition active:scale-[0.98]"
+            style={{ ...glass }}
+          >
+            <RdCoverImg title={c.title} w={56} h={76} fontSize={10} />
+            <span className="min-w-0 flex-1">
+              <span className="flex items-center gap-2">
+                <span className="min-w-0 flex-1 truncate text-[15px] font-bold" style={{ color: t.textMain }}>{c.title}</span>
+                <span
+                  className="shrink-0 rounded-full px-1.5 py-0.5 text-[9.5px] font-semibold"
+                  style={{ background: t.accentSoft, color: t.accent }}
+                >
+                  在架
+                </span>
+              </span>
+              <span className="mt-0.5 block truncate text-[12px]" style={{ color: t.textSub }}>
+                {c.tag || 'TA 的书'} · {c.when || '最近在读'}
+              </span>
+              {/* 进度条 */}
+              <span className="mt-2 block h-1.5 w-full overflow-hidden rounded-full" style={{ background: 'rgba(24,42,72,0.10)' }}>
+                <span
+                  className="block h-full rounded-full"
+                  style={{ width: `${p.pct}%`, background: `linear-gradient(135deg, ${t.gradFrom}, ${t.gradTo})` }}
+                />
+              </span>
+              <span className="mt-1.5 block truncate text-[11px]" style={{ color: t.textSub }}>
+                读到第 {p.chapter} 章 · 已读 {p.cur}/{p.total} 页 · {c.text ? c.text.slice(0, 18) : 'TA 还没写感想'}
+              </span>
+            </span>
+          </button>
+        ))}
+      </div>
+      <p className="mt-5 text-center text-[11px] leading-relaxed" style={{ color: t.textSub }}>
+        TA 的阅读历史由 AI 按 TA 的人设与你们的记忆生成
+      </p>
+    </>
+  );
+}
+
+/** 我（机主 MeTab 同款：资料头卡 + 三格统计 + 分组设置卡，每行可点） */
+function PeekRdMeTab({
+  ctx, cards, onToast, onGoHistory,
+}: {
+  ctx: PeekPageCtx;
+  cards: PeekAppCard[];
+  onToast: (m: string) => void;
+  onGoHistory: () => void;
+}) {
+  const t = RD_THEME;
+  const glass = { background: t.cardBg, boxShadow: 'inset 0 0 0 1px ' + t.cardRing } as const;
+  const taAvatar = useTaAvatar(ctx.contact);
+  const totalChapters = useMemo(() => cards.reduce((s, c) => s + bookProgressOf(c.title).chapter, 0), [cards]);
+  const readHours = 8 + (hashOf(`${ctx.contact.id}-read`, 31) % 220);
+
+  /** 设置行（机主 Item 同款：46px 彩底图标 + 标题 + 描述 + ChevronRight + 分隔线） */
+  const Item = ({
+    icon, bg, title, desc, onClick,
+  }: {
+    icon: LucideIcon;
+    bg: string;
+    title: string;
+    desc: string;
+    onClick: () => void;
+  }) => {
+    const Ico = icon;
+    return (
       <button
         type="button"
-        onClick={onBack}
-        className="rounded-full px-6 py-2.5 text-[14px] font-semibold text-white transition active:scale-95"
-        style={{ background: `linear-gradient(135deg, ${RD_THEME.gradFrom}, ${RD_THEME.gradTo})`, boxShadow: `0 6px 20px ${RD_THEME.accent}55` }}
+        onClick={onClick}
+        aria-label={title}
+        className="flex w-full items-center gap-3 px-3.5 py-2.5 text-left transition active:opacity-70"
       >
-        回 TA 的书架
+        <span className={`grid h-[46px] w-[46px] shrink-0 place-items-center rounded-2xl ${bg}`}>
+          <Ico className="h-5 w-5 text-white" strokeWidth={2} aria-hidden="true" />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block text-[15px] font-semibold" style={{ color: t.textMain }}>{title}</span>
+          <span className="mt-0.5 block truncate text-[12px]" style={{ color: t.textSub }}>{desc}</span>
+        </span>
+        <ChevronRight className="h-4 w-4 shrink-0" style={{ color: t.textSub }} strokeWidth={2.2} aria-hidden="true" />
       </button>
-    </div>
+    );
+  };
+  const Sep = () => <span aria-hidden="true" className="mx-[86px] h-px" style={{ background: 'rgba(34,116,240,0.10)' }} />;
+
+  return (
+    <>
+      {/* 资料头卡（机主同款：68px 圆头像 + 名字 + ID + 阅读时间） */}
+      <div className="mt-1 flex items-center gap-3.5 px-1">
+        {taAvatar ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={taAvatar} alt={ctx.charName} className="h-[68px] w-[68px] shrink-0 rounded-full object-cover shadow-md ring-2 ring-white/70" />
+        ) : (
+          <span className="grid h-[68px] w-[68px] shrink-0 place-items-center rounded-full" style={{ background: t.accentSoft }}>
+            <DefaultAvatar size={60} />
+          </span>
+        )}
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[19px] font-bold" style={{ color: t.textMain }}>{ctx.charName || 'TA'}</span>
+          <span className="mt-0.5 block truncate text-[12px]" style={{ color: t.textSub }}>
+            ID：rd_{hashOf(ctx.contact.id, 13).toString(36).slice(0, 8)} · 阅读时间 {readHours} 小时
+          </span>
+          <span className="mt-1 inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold text-white" style={{ background: t.accent }}>
+            海洋蓝主题
+          </span>
+        </span>
+      </div>
+
+      {/* 三格统计胶囊（机主同款：在读书籍 / 已读章节 / 阅读时间） */}
+      <div className="mt-3.5 grid grid-cols-3 gap-2.5 rounded-2xl p-3" style={{ ...glass }}>
+        {([
+          { n: String(cards.length), label: '在读书籍' },
+          { n: String(totalChapters), label: '已读章节' },
+          { n: `${readHours}h`, label: '阅读时间' },
+        ]).map((s) => (
+          <span key={s.label} className="flex flex-col items-center gap-0.5 rounded-xl py-1.5">
+            <span className="text-[18px] font-bold leading-none" style={{ color: t.accent }}>{s.n}</span>
+            <span className="text-[11px]" style={{ color: t.textSub }}>{s.label}</span>
+          </span>
+        ))}
+      </div>
+
+      {/* 分组设置卡：书源与内容 */}
+      <p className="px-1 pb-1.5 pt-4 text-[13px] font-semibold" style={{ color: t.textSub }}>书源与内容</p>
+      <div className="rounded-3xl backdrop-blur-xl" style={{ ...glass }}>
+        <Item icon={Database} bg="bg-[#2274F0]" title="书源管理" desc="TA 的书源都是挑过的" onClick={() => onToast('TA 的书源配置就不动啦')} />
+        <Sep />
+        <Item icon={Upload} bg="bg-[#E0A13A]" title="导入上传" desc="从相册导入的书都在书架" onClick={() => onToast('TA 的书架只能看，导入不了')} />
+        <Sep />
+        <Item icon={FolderUp} bg="bg-[#34A853]" title="从本地导入" desc="TA 也存了几个 txt 在手机里" onClick={() => onToast('TA 的本地文件就别翻啦')} />
+      </div>
+
+      {/* 分组设置卡：阅读与数据 */}
+      <p className="px-1 pb-1.5 pt-4 text-[13px] font-semibold" style={{ color: t.textSub }}>阅读与数据</p>
+      <div className="rounded-3xl backdrop-blur-xl" style={{ ...glass }}>
+        <Item icon={Sparkles} bg="bg-[#8E5CF0]" title="AI 推荐书单" desc="按 TA 的口味推荐的都在书架" onClick={() => onToast('AI 给 TA 推的书都在书架和首页')} />
+        <Sep />
+        <Item icon={HistoryIcon} bg="bg-[#E0455C]" title="阅读记录" desc="TA 读到哪了，点开看" onClick={onGoHistory} />
+      </div>
+
+      {/* 分组设置卡：外观与通用 */}
+      <p className="px-1 pb-1.5 pt-4 text-[13px] font-semibold" style={{ color: t.textSub }}>外观与通用</p>
+      <div className="rounded-3xl backdrop-blur-xl" style={{ ...glass }}>
+        <Item icon={Palette} bg="bg-[#12B8A6]" title="主题风格" desc="TA 用的是海洋蓝" onClick={() => onToast('TA 一直用海洋蓝主题，没换过')} />
+        <Sep />
+        <Item icon={Type} bg="bg-[#4759D8]" title="排版设置" desc="TA 喜欢大字号" onClick={() => onToast('TA 把字号调大了一档，看着不费眼')} />
+        <Sep />
+        <Item icon={Layers} bg="bg-[#6B7686]" title="阅读背景" desc="护眼米黄" onClick={() => onToast('TA 夜里看书用米黄背景')} />
+      </div>
+
+      <p className="mt-5 text-center text-[11px] leading-relaxed" style={{ color: t.textSub }}>
+        TA 的阅读档案由 AI 按 TA 的人设与你们的记忆生成
+      </p>
+    </>
   );
 }
 
@@ -839,8 +1575,23 @@ export function PeekReadingPage({ ctx }: { ctx: PeekPageCtx }) {
               TA 的书架由 AI 按 TA 的人设与你们的记忆生成
             </p>
           </>
+        ) : tab === 'home' ? (
+          <PeekRdHomeTab
+            cards={cards}
+            onOpen={setOpenIdx}
+            onToast={showToast}
+            onBackHome={ctx.onBack}
+            onGoShelf={() => setTab('shelf')}
+          />
+        ) : tab === 'history' ? (
+          <PeekRdHistoryTab
+            cards={cards}
+            onOpen={setOpenIdx}
+            onToast={showToast}
+            onGoShelf={() => setTab('shelf')}
+          />
         ) : (
-          <RdEmptyTab tab={tab} onBack={() => setTab('shelf')} />
+          <PeekRdMeTab ctx={ctx} cards={cards} onToast={showToast} onGoHistory={() => setTab('history')} />
         )}
       </main>
 
@@ -1541,6 +2292,316 @@ function PeekXChatPage({
   );
 }
 
+// ---------------- v4.9.83 机主令「搜索/板块/通知/私信/个人资料界面都与机主手机共用一套UI」 ----------------
+// 以下组件全部按机主 forum/extras.tsx·dms.tsx·profile-view.tsx 的版式逐像素复刻（查手机根已带
+// pt-[54px] 顶垫，故 PageHead 不再重复 54 垫——只保留机主的 21px 加粗大标题与毛玻璃吸顶观感）。
+
+/** 机主 PageHead 同款：sticky 毛玻璃页头（大标题 + 右侧插槽） */
+function XPageHead({ title, right }: { title: string; right?: ReactNode }) {
+  return (
+    <div
+      className="sticky top-0 z-20 border-b px-4 pb-1.5 pt-2"
+      style={{
+        borderColor: X.border,
+        background: 'rgba(0,0,0,0.78)',
+        backdropFilter: 'blur(12px)',
+        WebkitBackdropFilter: 'blur(12px)',
+      }}
+    >
+      <div className="flex h-10 items-center justify-between">
+        <h1 className="text-[21px] font-extrabold leading-none" style={{ color: X.text }}>{title}</h1>
+        {right ?? <span className="w-8" aria-hidden="true" />}
+      </div>
+    </div>
+  );
+}
+
+/** 社区图标底色池（X 社区方块的多彩色系，按社区名 hash 稳定取一个） */
+const X_COMM_COLORS = ['#00BA7C', '#F91880', '#1D9BF0', '#F4A61F', '#FF6E16', '#8D5A3B'] as const;
+
+/** 机主 CommunityRow 同款：48px 圆角方块 + 社区名 + 成员数 + desc + 加入胶囊 */
+function XCommunityRow({
+  name, members, desc, onClick,
+}: {
+  name: string;
+  members: number;
+  desc: string;
+  onClick: () => void;
+}) {
+  const joined = members > 0;
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={`查看 ${name} 社区`}
+      className="flex w-full items-center gap-3 border-b px-4 py-3 text-left transition-colors active:bg-white/5"
+      style={{ borderColor: X.border }}
+    >
+      <span
+        aria-hidden="true"
+        className="grid h-12 w-12 shrink-0 place-items-center rounded-[14px] text-[19px] font-bold text-white"
+        style={{ background: X_COMM_COLORS[hashOf(name, 43) % X_COMM_COLORS.length] }}
+      >
+        {name.trim().charAt(0)}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-[16px] font-bold" style={{ color: X.text }}>{name}</span>
+        <span className="block truncate text-[13px]" style={{ color: X.secondary }}>
+          {xCount(members)} 成员 · {desc}
+        </span>
+      </span>
+      <span
+        className="flex h-[32px] shrink-0 items-center rounded-full px-4 text-[14px] font-bold"
+        style={joined ? { border: '1px solid #536471', color: X.secondary } : { background: X.text, color: X.bg }}
+      >
+        已加入
+      </span>
+    </button>
+  );
+}
+
+/** 机主 NotificationsView 行同款：22px 类型图标 + 主文案 + 帖子预览 + 相对时间；未读蓝底 */
+function XNotifRow({
+  nick, text, preview, when, unread, onClick,
+}: {
+  nick: string;
+  text: string;
+  preview: string;
+  when: string;
+  unread: boolean;
+  onClick: () => void;
+}) {
+  /** 互动类型从文案推断：赞=粉实心心 / 回复=蓝实心气泡 / 转推=绿循环 / 关注=蓝加人 */
+  const isLike = text.includes('赞了');
+  const isReply = !isLike && text.includes('回复');
+  const isFollow = text.includes('关注');
+  const iconColor = isLike ? X.pink : isFollow ? X.blue : isReply ? X.blue : X.green;
+  const Icon = isLike ? Heart : isFollow ? UserPlus : isReply ? MessageCircle : Repeat2;
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={`查看 ${nick} 互动的帖子`}
+      className="flex w-full items-start gap-3 border-b px-4 py-3 text-left transition-colors active:bg-white/5"
+      style={{ borderColor: X.border, background: unread ? 'rgba(29,155,240,0.08)' : 'transparent' }}
+    >
+      <Icon
+        className="mt-[3px] h-[22px] w-[22px] shrink-0"
+        strokeWidth={1.9}
+        fill={isLike || isReply ? 'currentColor' : 'none'}
+        style={{ color: iconColor }}
+        aria-hidden="true"
+      />
+      <span className="min-w-0 flex-1">
+        <span className="block break-words text-[15px] leading-snug" style={{ color: X.text }}>
+          <span className="font-bold">{nick}</span> {text}
+        </span>
+        {preview ? (
+          <span className="mt-1 line-clamp-2 block break-words text-[14px] leading-snug" style={{ color: X.secondary }}>
+            {preview}
+          </span>
+        ) : null}
+      </span>
+      <span className="shrink-0 pt-0.5 text-[12px]" style={{ color: X.secondary }}>{when || '最近'}</span>
+    </button>
+  );
+}
+
+/** 机主 ProfileView 同款：横幅 150px + 骑缝头像 80px + 资料 + 统计 + 帖子/回复/转推/媒体四 tab */
+function PeekXProfilePage({
+  ctx, posts, taAvatar, taHandle, onBack, onOpenPost, onToast,
+}: {
+  ctx: PeekPageCtx;
+  posts: PeekForumPost[];
+  taAvatar: string | null;
+  taHandle: string;
+  onBack: () => void;
+  onOpenPost: (i: number) => void;
+  onToast: (m: string) => void;
+}) {
+  const [ptab, setPtab] = useState<'posts' | 'replies' | 'reposts' | 'media'>('posts');
+  const mine = useMemo(() => posts.map((p, i) => ({ p, i })).filter(({ p }) => p.mine), [posts]);
+  const replies = useMemo(() => posts.map((p, i) => ({ p, i })).filter(({ p }) => p.taReply), [posts]);
+  const reposts = useMemo(() => posts.map((p, i) => ({ p, i })).filter(({ p }) => p.liked), [posts]);
+  const h = hashOf(ctx.contact.id, 97);
+  const followingN = 87 + (h % 120);
+  const followersN = 34 + ((h >> 3) % 300);
+  const joined = `${2021 + (h % 3)} 年 ${(h >> 5) % 12 + 1} 月加入`;
+  const bio =
+    [ctx.contact.occupation, ctx.contact.relation, ctx.contact.region].filter(Boolean).join(' · ') ||
+    `${ctx.charName} 的小号，偶尔发发疯`;
+
+  /** feed 行（帖子/回复/转推共用） */
+  const feed = (list: { p: PeekForumPost; i: number }[]) =>
+    list.length === 0 ? (
+      <XEmpty text="这个栏目下还没有 TA 的内容" />
+    ) : (
+      <div>
+        {list.map(({ p, i }) => (
+          <PeekXFeedPost
+            key={`${i}-${p.author}`}
+            post={p}
+            charName={ctx.charName}
+            taHandle={taHandle}
+            taAvatar={taAvatar}
+            onOpen={() => onOpenPost(i)}
+            onNudge={onToast}
+          />
+        ))}
+      </div>
+    );
+
+  return (
+    <div className="peek-page-in flex h-full w-full flex-col overflow-hidden bg-black" style={{ color: X.text }}>
+      {/* 顶栏（机主同款 sticky 毛玻璃：返回 + 名字 + N 帖子 + 搜索圆钮） */}
+      <header
+        className="flex h-[52px] shrink-0 items-center gap-3 border-b px-4"
+        style={{ borderColor: X.border, background: 'rgba(0,0,0,0.78)', backdropFilter: 'blur(12px)', WebkitBackdropFilter: 'blur(12px)' }}
+      >
+        <button
+          type="button"
+          aria-label="返回 X 论坛"
+          onClick={onBack}
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors active:bg-white/10"
+        >
+          <ChevronLeft className="h-5 w-5" strokeWidth={2.4} aria-hidden="true" />
+        </button>
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-[17px] font-bold leading-tight">{ctx.charName}</p>
+          <p className="text-[13px] leading-tight" style={{ color: X.secondary }}>{mine.length} 帖子</p>
+        </div>
+        <button
+          type="button"
+          aria-label="搜索 TA 的主页"
+          onClick={() => onToast('TA 的主页搜不了，帖子就在下面')}
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors active:bg-white/10"
+        >
+          <Search className="h-[19px] w-[19px]" strokeWidth={1.9} aria-hidden="true" />
+        </button>
+      </header>
+
+      <div className="thin-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain pb-4">
+        {/* 横幅（TA 的壁纸做横幅；没有就深色渐变兜底） */}
+        <div className="relative h-[150px] w-full overflow-hidden" style={{ background: 'linear-gradient(135deg,#17303f 0%,#0b0f14 100%)' }}>
+          {ctx.wall?.src ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={ctx.wall.src} alt="" className="h-full w-full object-cover" draggable={false} />
+          ) : null}
+        </div>
+
+        {/* 头像骑缝 + 右侧操作排（机主同款：··· / 信封 / 已关注胶囊） */}
+        <div className="relative z-10 flex items-end justify-between px-4">
+          <span
+            aria-hidden="true"
+            className="-mt-[40px] block h-[80px] w-[80px] overflow-hidden rounded-full bg-white/[0.06] ring-[3px] ring-black"
+          >
+            {taAvatar ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={taAvatar} alt="" className="h-full w-full object-cover" draggable={false} />
+            ) : (
+              <DefaultAvatar size={80} />
+            )}
+          </span>
+          <div className="flex items-center gap-2 pb-2">
+            <button
+              type="button"
+              aria-label="更多"
+              onClick={() => onToast('TA 的主页操作就免了')}
+              className="flex h-[34px] w-[34px] items-center justify-center rounded-full transition-colors active:bg-white/10"
+              style={{ color: X.text }}
+            >
+              <MoreHorizontal className="h-[19px] w-[19px]" strokeWidth={1.9} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              aria-label="私信 TA"
+              onClick={() => onToast('TA 的私信在底栏那个信封里')}
+              className="flex h-[34px] w-[34px] items-center justify-center rounded-full transition-colors active:bg-white/10"
+              style={{ color: X.text }}
+            >
+              <Mail className="h-[18px] w-[18px]" strokeWidth={1.9} aria-hidden="true" />
+            </button>
+            <span
+              className="flex h-[34px] shrink-0 items-center rounded-full border px-4 text-[14px] font-bold"
+              style={{ borderColor: '#536471', color: X.text }}
+            >
+              已关注
+            </span>
+          </div>
+        </div>
+
+        {/* 资料区（机主同款：名字 + 徽标 + @handle + bio + 加入时间 + 统计行） */}
+        <div className="px-4 pt-2">
+          <div className="flex items-center gap-1.5">
+            <h1 className="text-[20px] font-extrabold leading-tight">{ctx.charName}</h1>
+            <BadgeCheck className="h-4 w-4 shrink-0" style={{ color: X.blue }} aria-hidden="true" />
+          </div>
+          <p className="mt-0.5 text-[14px]" style={{ color: X.secondary }}>@{taHandle}</p>
+          <p className="mt-2 whitespace-pre-wrap break-words text-[15px] leading-snug">{bio}</p>
+          <p className="mt-2 flex items-center gap-1.5 text-[14px]" style={{ color: X.secondary }}>
+            <CalendarDays className="h-4 w-4" strokeWidth={1.9} aria-hidden="true" />
+            {joined}
+          </p>
+          <p className="mt-2 text-[15px]">
+            <span className="font-bold">{followingN}</span>
+            <span style={{ color: X.secondary }}> 正在关注 · </span>
+            <span className="font-bold">{followersN}</span>
+            <span style={{ color: X.secondary }}> 关注者</span>
+          </p>
+        </div>
+
+        {/* 四 tab（机主同款：帖子/回复/转推/媒体，蓝下划线 w-14） */}
+        <div className="mt-3 flex items-stretch border-b" style={{ borderColor: X.border }}>
+          {([
+            { key: 'posts', label: '帖子' },
+            { key: 'replies', label: '回复' },
+            { key: 'reposts', label: '转推' },
+            { key: 'media', label: '媒体' },
+          ] as const).map((o) => {
+            const active = ptab === o.key;
+            return (
+              <button
+                key={o.key}
+                type="button"
+                aria-label={o.label}
+                aria-pressed={active}
+                onClick={() => setPtab(o.key)}
+                className="relative flex h-[44px] flex-1 items-center justify-center text-[15px]"
+                style={{ color: active ? X.text : X.secondary, fontWeight: active ? 800 : 500 }}
+              >
+                {o.label}
+                {active ? (
+                  <span aria-hidden="true" className="absolute bottom-0 left-1/2 h-[4px] w-14 -translate-x-1/2 rounded-full" style={{ background: X.blue }} />
+                ) : null}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* 内容区 */}
+        {ptab === 'posts' ? feed(mine) : ptab === 'replies' ? feed(replies) : ptab === 'reposts' ? feed(reposts) : (
+          <div className="px-4 pb-6 pt-8 text-center">
+            <div className="grid grid-cols-3 gap-[3px]">
+              {[0, 1, 2].map((i) => (
+                <span
+                  key={i}
+                  aria-hidden="true"
+                  className="aspect-square rounded-[4px] opacity-40"
+                  style={{ background: ['#1a2a33', '#26202a', '#20261f'][i % 3] }}
+                />
+              ))}
+            </div>
+            <p className="mt-4 text-[14px]" style={{ color: X.secondary }}>TA 的帖子都没带图，媒体墙空着</p>
+          </div>
+        )}
+        <p className="px-4 pb-2 pt-1 text-center text-[11px] leading-relaxed" style={{ color: X.secondary }}>
+          TA 的 X 主页与帖子由 AI 按 TA 的人设与你们的记忆生成
+        </p>
+      </div>
+    </div>
+  );
+}
+
 export function PeekForumPage({ ctx }: { ctx: PeekPageCtx }) {
   const { posts, cards, busy, bootOk } = useForumFeed(ctx);
   const [toastMsg, showToast] = usePeekToast();
@@ -1552,6 +2613,10 @@ export function PeekForumPage({ ctx }: { ctx: PeekPageCtx }) {
   const [threadIdx, setThreadIdx] = useState<number | null>(null);
   /** 搜索词（搜索 tab 客户端过滤：正文/作者/话题） */
   const [query, setQuery] = useState('');
+  /** 搜索 tab 的分类页签（机主同款：为你推荐/热门/新闻/体育/娱乐） */
+  const [searchTab, setSearchTab] = useState<'foryou' | 'hot' | 'news' | 'sports' | 'ent'>('foryou');
+  /** 个人资料整页（顶栏 TA 头像点开；v4.9.83 机主令「个人资料界面与机主共用一套UI」） */
+  const [profileOpen, setProfileOpen] = useState(false);
   /** 社区 tab：点开的话题（null = 话题看板；非 null = 该话题的帖子流） */
   const [communityTopic, setCommunityTopic] = useState<string | null>(null);
   /** 私信 tab：点开的会话（null = 会话列表；非 null = 有 taReply 的帖子下标） */
@@ -1565,11 +2630,26 @@ export function PeekForumPage({ ctx }: { ctx: PeekPageCtx }) {
   const openCard = openIdx !== null ? (cards[openIdx] ?? null) : null;
   const openStats = openCard ? xStats(openCard.title, openIdx as number) : null;
 
+  /** 搜索分类过滤（新闻/体育/娱乐按话题词匹配，没匹配就整流展示——保持页面活着） */
+  const searchCatFeed = useMemo(() => {
+    const all = posts.map((p, i) => ({ p, i }));
+    if (searchTab === 'foryou') return all;
+    if (searchTab === 'hot') {
+      return [...all].sort(
+        (a, b) => xPostStats(`${b.p.author}|${b.p.text}`).likes - xPostStats(`${a.p.author}|${a.p.text}`).likes,
+      );
+    }
+    const re = searchTab === 'news' ? /新闻|时政|社会|热点/ : searchTab === 'sports' ? /体育|运动|球|健身/ : /娱乐|追星|明星|剧|电影/;
+    const hit = all.filter(({ p }) => re.test(p.topic || '') || re.test(p.text));
+    return hit.length > 0 ? hit : all;
+  }, [posts, searchTab]);
+
   const refresh = useCallback(() => {
     setThreadIdx(null);
     setCommunityTopic(null);
     setDmIdx(null);
     setOpenIdx(null);
+    setProfileOpen(false);
     ctx.onRefresh('forum');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ctx.onRefresh]);
@@ -1665,14 +2745,28 @@ export function PeekForumPage({ ctx }: { ctx: PeekPageCtx }) {
           onBack={() => setDmIdx(null)}
           onNudge={showToast}
         />
+      ) : profileOpen ? (
+        /* 个人资料整页（v4.9.83 机主令：机主 ProfileView 同款） */
+        <PeekXProfilePage
+          ctx={ctx}
+          posts={posts}
+          taAvatar={taAvatar}
+          taHandle={taHandle}
+          onBack={() => setProfileOpen(false)}
+          onOpenPost={(i) => {
+            setProfileOpen(false);
+            setThreadIdx(i);
+          }}
+          onToast={showToast}
+        />
       ) : (
         <>
-      {/* 顶栏（机主 X 官方规格：左 TA 头像 | 中 X wordmark=返回 TA 主屏 | 右「刷新」描边胶囊） */}
+      {/* 顶栏（机主 X 官方规格：左 TA 头像=点开个人资料 | 中 X wordmark=返回 TA 主屏 | 右「刷新」描边胶囊） */}
       <header className="flex h-[46px] shrink-0 items-center justify-between px-4">
         <button
           type="button"
-          aria-label="TA 的头像"
-          onClick={() => showToast('TA 的个人资料就不看了')}
+          aria-label={`查看${ctx.charName}的个人资料`}
+          onClick={() => setProfileOpen(true)}
           className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full"
         >
           {taAvatar ? (
@@ -1806,46 +2900,131 @@ export function PeekForumPage({ ctx }: { ctx: PeekPageCtx }) {
             )
           ) : navTab === 'search' ? (
             usingPosts ? (
+              /* 搜索界面（v4.9.83 机主令：机主 SearchView 同款——TA 头像 + 搜索胶囊 + 齿轮 + 分类页签 + 趋势榜） */
               <div>
-                {/* 搜索框（sticky 黑底 + 客户端过滤：正文/作者/话题） */}
-                <div className="sticky top-0 z-10 border-b px-3 py-2.5" style={{ borderColor: X.border, background: X.bg }}>
-                  <div className="flex h-9 items-center gap-2 rounded-full px-3.5" style={{ background: 'rgba(255,255,255,0.06)' }}>
-                    <Search className="h-4 w-4 shrink-0" style={{ color: X.secondary }} strokeWidth={2.2} aria-hidden="true" />
-                    <input
-                      value={query}
-                      onChange={(e) => setQuery(e.target.value)}
-                      placeholder="搜 TA 刷过的帖子 / 话题 / 作者"
-                      aria-label="搜索 TA 的帖子"
-                      className="min-w-0 flex-1 bg-transparent text-[15px] outline-none placeholder:text-[#536471]"
-                      style={{ color: X.text }}
-                    />
-                    {query ? (
-                      <button
-                        type="button"
-                        aria-label="清空搜索"
-                        onClick={() => setQuery('')}
-                        className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full transition-colors active:bg-white/10"
-                        style={{ color: X.secondary }}
-                      >
-                        <XCircle className="h-4 w-4" strokeWidth={2.2} aria-hidden="true" />
-                      </button>
-                    ) : null}
+                {/* 吸顶区：TA 头像 32 + 搜索胶囊 + 设置齿轮（blur 12px 毛玻璃） */}
+                <div
+                  className="sticky top-0 z-20 border-b px-3 pb-1 pt-2"
+                  style={{ borderColor: X.border, background: 'rgba(0,0,0,0.78)', backdropFilter: 'blur(12px)', WebkitBackdropFilter: 'blur(12px)' }}
+                >
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      aria-label={`查看${ctx.charName}的个人资料`}
+                      onClick={() => setProfileOpen(true)}
+                      className="h-8 w-8 shrink-0 overflow-hidden rounded-full"
+                    >
+                      {taAvatar ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={taAvatar} alt="" className="h-full w-full object-cover" />
+                      ) : (
+                        <DefaultAvatar size={32} />
+                      )}
+                    </button>
+                    <div className="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-full px-3" style={{ background: '#202327' }}>
+                      <Search className="h-[18px] w-[18px] shrink-0" style={{ color: X.secondary }} strokeWidth={2.2} aria-hidden="true" />
+                      <input
+                        value={query}
+                        onChange={(e) => setQuery(e.target.value)}
+                        placeholder="搜索X论坛"
+                        aria-label="搜索 TA 刷过的帖子"
+                        className="min-w-0 flex-1 bg-transparent text-[15px] outline-none placeholder:text-[#536471]"
+                        style={{ color: X.text }}
+                      />
+                      {query ? (
+                        <button
+                          type="button"
+                          aria-label="清空搜索"
+                          onClick={() => setQuery('')}
+                          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full transition-colors active:bg-white/10"
+                          style={{ color: X.secondary }}
+                        >
+                          <XCircle className="h-4 w-4" strokeWidth={2.2} aria-hidden="true" />
+                        </button>
+                      ) : null}
+                    </div>
+                    <button
+                      type="button"
+                      aria-label="搜索设置"
+                      onClick={() => showToast('TA 的搜索设置改不了')}
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors active:bg-white/10"
+                      style={{ color: X.secondary }}
+                    >
+                      <Settings className="h-[21px] w-[21px]" strokeWidth={1.9} aria-hidden="true" />
+                    </button>
+                  </div>
+                  {/* 分类页签（机主同款：为你推荐/热门/新闻/体育/娱乐，蓝下划线 w-12） */}
+                  <div className="mt-1 flex items-stretch border-b pb-0" style={{ borderColor: X.border }}>
+                    {([
+                      { key: 'foryou', label: '为你推荐' },
+                      { key: 'hot', label: '热门' },
+                      { key: 'news', label: '新闻' },
+                      { key: 'sports', label: '体育' },
+                      { key: 'ent', label: '娱乐' },
+                    ] as const).map((o) => {
+                      const active = searchTab === o.key;
+                      return (
+                        <button
+                          key={o.key}
+                          type="button"
+                          aria-label={o.label}
+                          aria-pressed={active}
+                          onClick={() => setSearchTab(o.key)}
+                          className="relative flex h-[44px] shrink-0 items-center justify-center px-4 text-[15px]"
+                          style={{ color: active ? X.text : X.secondary, fontWeight: active ? 700 : 500 }}
+                        >
+                          {o.label}
+                          {active ? (
+                            <span aria-hidden="true" className="absolute bottom-0 left-1/2 h-[4px] w-12 -translate-x-1/2 rounded-full" style={{ background: X.blue }} />
+                          ) : null}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
                 {query.trim() === '' ? (
-                  <div className="px-4 pt-4">
-                    <p className="text-[13px] font-bold" style={{ color: X.text }}>TA 最近刷的话题</p>
-                    <p className="mt-1 text-[12px]" style={{ color: X.secondary }}>点话题直接看 TA 刷过的这类帖子</p>
-                    <div className="mt-3 flex flex-wrap gap-2">
-                      {topics.map((t) => (
-                        <XTopicPill key={t.topic} topic={t.topic} onClick={() => setQuery(t.topic)} />
+                  searchTab === 'foryou' ? (
+                    /* 趋势榜（机主同款趋势行：排名 + 论坛热议 + #话题 + N 条帖子） */
+                    <div>
+                      {topics.map((t, idx) => (
+                        <button
+                          key={t.topic}
+                          type="button"
+                          onClick={() => {
+                            setCommunityTopic(t.topic);
+                            setNavTab('communities');
+                          }}
+                          aria-label={`查看话题 ${t.topic}`}
+                          className="flex w-full items-start gap-3 border-b px-4 py-3 text-left transition-colors active:bg-white/5"
+                          style={{ borderColor: X.border }}
+                        >
+                          <span className="w-6 shrink-0 text-[15px] font-extrabold leading-6" style={{ color: X.text }}>
+                            {idx + 1}
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block text-[13px] leading-4" style={{ color: X.secondary }}>论坛热议</span>
+                            <span className="mt-1 block truncate text-[15px] font-bold" style={{ color: X.text }}>#{t.topic}#</span>
+                            <span className="mt-0.5 block text-[13px]" style={{ color: X.secondary }}>{t.count} 条帖子 · TA 刷到过</span>
+                          </span>
+                        </button>
                       ))}
+                      <p className="py-5 text-center text-[13px]" style={{ color: X.secondary }}>
+                        TA 平时刷的帖子由 AI 按 TA 的人设与你们的记忆生成
+                      </p>
                     </div>
-                  </div>
+                  ) : (
+                    /* 分类页签的帖子流（热门=按点赞排序 / 新闻体育娱乐=话题过滤） */
+                    renderFeed(searchCatFeed)
+                  )
                 ) : results.length === 0 ? (
                   <XEmpty text={`没搜到和「${query.trim()}」相关的帖子`} />
                 ) : (
-                  renderFeed(results)
+                  <div>
+                    <p className="border-b px-4 py-2.5 text-[13px] font-bold" style={{ borderColor: X.border, color: X.text }}>
+                      帖子与作者 · {results.length} 条
+                    </p>
+                    {renderFeed(results)}
+                  </div>
                 )}
               </div>
             ) : (
@@ -1854,60 +3033,89 @@ export function PeekForumPage({ ctx }: { ctx: PeekPageCtx }) {
           ) : navTab === 'communities' ? (
             usingPosts ? (
               communityTopic === null ? (
-                /* 话题看板：按 topic 分组统计，点话题进过滤后的帖子流 */
-                <div className="px-4 pt-4">
-                  <p className="text-[17px] font-bold" style={{ color: X.text }}>TA 混的话题圈</p>
-                  <p className="mt-1 text-[13px]" style={{ color: X.secondary }}>
-                    按 TA 平时刷的话题分了类，点开看这个话题里的帖子
-                  </p>
-                  <div className="mt-4 flex flex-col gap-2">
-                    {topics.map((t) => (
+                /* 板块界面（v4.9.83 机主令：机主 CommunitiesView 同款——PageHead「社区」+ 我的社区/发现社区 + CommunityRow） */
+                <div>
+                  <XPageHead
+                    title="社区"
+                    right={
                       <button
-                        key={t.topic}
                         type="button"
-                        onClick={() => setCommunityTopic(t.topic)}
-                        aria-label={`查看话题 ${t.topic} 的帖子`}
-                        className="flex w-full items-center gap-3 rounded-2xl p-3.5 text-left transition-colors active:bg-white/5"
-                        style={{ background: '#16181c', boxShadow: 'inset 0 0 0 1px #2f3336' }}
+                        aria-label="社区设置"
+                        onClick={() => showToast('TA 的社区设置改不了')}
+                        className="flex h-9 w-9 items-center justify-center rounded-full transition-colors active:bg-white/10"
+                        style={{ color: X.secondary }}
                       >
-                        <span
-                          className="grid h-11 w-11 shrink-0 place-items-center rounded-full"
-                          style={{ background: 'rgba(29,155,240,0.12)', color: X.blue }}
-                        >
-                          <Hash className="h-5 w-5" strokeWidth={2.2} aria-hidden="true" />
-                        </span>
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate text-[15px] font-bold" style={{ color: X.text }}>#{t.topic}</span>
-                          <span className="mt-0.5 block truncate text-[13px]" style={{ color: X.secondary }}>
-                            TA 刷到过 {t.count} 条 · {t.sample}
-                          </span>
-                        </span>
-                        <ChevronRight className="h-5 w-5 shrink-0" style={{ color: X.secondary }} strokeWidth={2} aria-hidden="true" />
+                        <Settings className="h-[21px] w-[21px]" strokeWidth={1.9} aria-hidden="true" />
                       </button>
-                    ))}
-                  </div>
+                    }
+                  />
+                  <p className="px-4 pb-1 pt-4 text-[17px] font-extrabold" style={{ color: X.text }}>我的社区</p>
+                  {topics.slice(0, 3).map((t) => (
+                    <XCommunityRow
+                      key={`mine-${t.topic}`}
+                      name={`${t.topic}圈`}
+                      members={1200 + hashOf(t.topic, 51) % 86000}
+                      desc={`TA 刷到过 ${t.count} 条`}
+                      onClick={() => setCommunityTopic(t.topic)}
+                    />
+                  ))}
+                  <p className="px-4 pb-1 pt-4 text-[17px] font-extrabold" style={{ color: X.text }}>发现社区</p>
+                  {topics.slice(3).map((t) => (
+                    <XCommunityRow
+                      key={`find-${t.topic}`}
+                      name={`${t.topic}圈`}
+                      members={300 + hashOf(t.topic, 53) % 4200}
+                      desc={`${t.sample.slice(0, 12)}…`}
+                      onClick={() => setCommunityTopic(t.topic)}
+                    />
+                  ))}
+                  {topics.length <= 3 ? (
+                    <XCommunityRow
+                      name="恋爱日常"
+                      members={86400 + hashOf('恋爱日常', 57) % 120000}
+                      desc="晒 TA 和机主同款幸福的都聚集在这"
+                      onClick={() => setCommunityTopic('恋爱')}
+                    />
+                  ) : null}
                   <p className="pb-6 pt-5 text-center text-[13px]" style={{ color: X.secondary }}>
-                    TA 的社区由 AI 按 TA 的人设与你们的记忆生成
+                    TA 混的社区由 AI 按 TA 的人设与你们的记忆生成 · 点开看帖子
                   </p>
                 </div>
               ) : (
-                /* 话题过滤后的帖子流（点左上返回话题看板） */
+                /* 版块页（机主 CommunityPage 同款：吸顶 back + 版名 + 成员·帖数 + 加入胶囊 + 帖子流） */
                 <div>
                   <div
-                    className="sticky top-0 z-10 flex items-center gap-2 border-b px-3 py-2.5"
-                    style={{ borderColor: X.border, background: X.bg }}
+                    className="sticky top-0 z-20 flex items-center gap-2 border-b px-3 py-2.5"
+                    style={{
+                      borderColor: X.border,
+                      background: 'rgba(0,0,0,0.6)',
+                      backdropFilter: 'blur(8px)',
+                      WebkitBackdropFilter: 'blur(8px)',
+                    }}
                   >
                     <button
                       type="button"
-                      aria-label="返回话题看板"
+                      aria-label="返回社区看板"
                       onClick={() => setCommunityTopic(null)}
                       className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors active:bg-white/10"
                       style={{ color: X.text }}
                     >
                       <ChevronLeft className="h-5 w-5" strokeWidth={2.4} aria-hidden="true" />
                     </button>
-                    <span className="min-w-0 truncate text-[15px] font-bold" style={{ color: X.text }}>#{communityTopic}</span>
-                    <span className="ml-auto shrink-0 text-[12px]" style={{ color: X.secondary }}>{topicFeed.length} 条</span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[18px] font-bold leading-tight" style={{ color: X.text }}>
+                        {communityTopic}圈
+                      </span>
+                      <span className="block text-[12px] leading-tight" style={{ color: X.secondary }}>
+                        {xCount(1200 + hashOf(communityTopic, 51) % 86000)} 成员 · {topicFeed.length} 帖
+                      </span>
+                    </span>
+                    <span
+                      className="flex h-[32px] shrink-0 items-center rounded-full px-4 text-[14px] font-bold"
+                      style={{ border: '1px solid #536471', color: X.secondary }}
+                    >
+                      已加入
+                    </span>
                   </div>
                   {renderFeed(topicFeed)}
                 </div>
@@ -1917,30 +3125,25 @@ export function PeekForumPage({ ctx }: { ctx: PeekPageCtx }) {
             )
           ) : navTab === 'notifications' ? (
             usingPosts ? (
+              /* 通知界面（v4.9.83 机主令：机主 NotificationsView 同款——PageHead「通知」+ 类型图标行 + 未读蓝底） */
               notifs.length === 0 ? (
-                <XEmpty text="TA 没什么新通知" />
+                <div>
+                  <XPageHead title="通知" />
+                  <XEmpty text="TA 没什么新通知" />
+                </div>
               ) : (
                 <div>
-                  {notifs.map((n) => (
-                    <button
+                  <XPageHead title="通知" />
+                  {notifs.map((n, idx) => (
+                    <XNotifRow
                       key={n.key}
-                      type="button"
+                      nick={n.nick}
+                      text={n.text}
+                      preview={n.preview}
+                      when={n.when}
+                      unread={idx < 2}
                       onClick={() => setThreadIdx(n.idx)}
-                      aria-label={`查看 ${n.nick} 互动的帖子`}
-                      className="flex w-full items-start gap-3 border-b px-4 py-3 text-left transition-colors active:bg-white/5"
-                      style={{ borderColor: X.border }}
-                    >
-                      <XInitialAvatar name={n.nick} size={40} />
-                      <span className="min-w-0 flex-1">
-                        <span className="block break-words text-[15px] leading-snug" style={{ color: X.text }}>
-                          <span className="font-bold">{n.nick}</span> {n.text}
-                        </span>
-                        <span className="mt-1 line-clamp-2 break-words text-[14px] leading-snug" style={{ color: X.secondary }}>
-                          {n.preview}
-                        </span>
-                      </span>
-                      <span className="shrink-0 text-[13px]" style={{ color: X.secondary }}>{n.when || '最近'}</span>
-                    </button>
+                    />
                   ))}
                   <p className="py-5 text-center text-[13px]" style={{ color: X.secondary }}>
                     TA 的通知由帖子互动合成 · 点开看原帖
@@ -1951,26 +3154,57 @@ export function PeekForumPage({ ctx }: { ctx: PeekPageCtx }) {
               <XEmpty text={X_TAB_EMPTY.notifications} actionLabel="回主页" onAction={() => setNavTab('home')} />
             )
           ) : usingPosts ? (
+            /* 私信界面（v4.9.83 机主令：机主 DmsView 同款——PageHead「私信」+ 齿轮 + 会话行 48px 头像） */
             dms.length === 0 ? (
-              <XEmpty text="TA 没在谁的帖子下聊起来，私信箱空空的" />
+              <div>
+                <XPageHead
+                  title="私信"
+                  right={
+                    <button
+                      type="button"
+                      aria-label="私信设置"
+                      onClick={() => showToast('TA 的私信设置就不动啦')}
+                      className="flex h-9 w-9 items-center justify-center rounded-full transition-colors active:bg-white/10"
+                      style={{ color: X.secondary }}
+                    >
+                      <Settings className="h-[21px] w-[21px]" strokeWidth={1.9} aria-hidden="true" />
+                    </button>
+                  }
+                />
+                <XEmpty text="TA 没在谁的帖子下聊起来，私信箱空空的" />
+              </div>
             ) : (
               <div>
+                <XPageHead
+                  title="私信"
+                  right={
+                    <button
+                      type="button"
+                      aria-label="私信设置"
+                      onClick={() => showToast('TA 的私信设置就不动啦')}
+                      className="flex h-9 w-9 items-center justify-center rounded-full transition-colors active:bg-white/10"
+                      style={{ color: X.secondary }}
+                    >
+                      <Settings className="h-[21px] w-[21px]" strokeWidth={1.9} aria-hidden="true" />
+                    </button>
+                  }
+                />
                 {dms.map(({ p, i }) => (
                   <button
-                    key={i}
+                    key={`dm-${i}`}
                     type="button"
                     onClick={() => setDmIdx(i)}
                     aria-label={`查看与 ${p.author} 的私信`}
                     className="flex w-full items-center gap-3 border-b px-4 py-3 text-left transition-colors active:bg-white/5"
                     style={{ borderColor: X.border }}
                   >
-                    <XInitialAvatar name={p.author} size={44} />
+                    <XInitialAvatar name={p.author} size={48} />
                     <span className="min-w-0 flex-1">
                       <span className="flex items-baseline justify-between gap-2">
                         <span className="min-w-0 truncate text-[15px] font-bold" style={{ color: X.text }}>{p.author}</span>
                         <span className="shrink-0 text-[12px]" style={{ color: X.secondary }}>{p.when || '最近'}</span>
                       </span>
-                      <span className="mt-0.5 block truncate text-[13px]" style={{ color: X.secondary }}>TA：{p.taReply}</span>
+                      <span className="mt-0.5 block truncate text-[14px]" style={{ color: X.secondary }}>TA：{p.taReply}</span>
                     </span>
                   </button>
                 ))}

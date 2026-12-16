@@ -1730,6 +1730,10 @@ export function PeekAlbumPage({ ctx }: { ctx: PeekPageCtx }) {
             )}
           </div>
           <div className="absolute inset-x-0 top-0 z-10 bg-gradient-to-b from-black/70 via-black/30 to-transparent pb-4">
+            {/* v4.9.82 机主令「相册点进去详细界面顶部有点问题」根修：查看器顶栏从物理屏顶 y=0 铺起，
+                全局状态栏浮在黑底渐变上——补 54px 状态栏垫（与机主 photos.tsx 查看器同款），
+                标题行真正落在状态栏下方，不再和系统时间/电量叠字 */}
+            <div className="h-[54px]" />
             <div className="relative flex h-11 items-center px-2">
               <button
                 type="button"
@@ -2806,7 +2810,7 @@ function PeekContactDetailPage({
             )}
           </span>
           <p className="mt-3 text-[24px] font-bold leading-tight">{data.name}</p>
-          <span className="mt-1.5 rounded-full bg-white/60 px-3 py-1 text-[11.5px] font-medium text-muted-foreground shadow-sm ring-1 ring-white/70 backdrop-blur-xl dark:bg-white/[0.08] dark:ring-white/[0.1]">
+          <span className="mt-1.5 rounded-full bg-[#e8f2ff] px-3 py-1 text-[11.5px] font-medium text-[#007AFF] shadow-sm ring-1 ring-[#9fc9ff]/50 backdrop-blur-xl dark:bg-[#0A84FF]/20 dark:text-[#7ab5ff] dark:ring-[#0A84FF]/30">
             {data.relation}
           </span>
         </div>
@@ -2893,7 +2897,6 @@ export function PeekContactsPage({ ctx }: { ctx: PeekPageCtx }) {
   const [tab, setTab] = useState<'all' | 'family' | 'friend' | 'work'>('all');
   const [detail, setDetail] = useState<PeekContactDetailData | null>(null);
   const busy = ctx.busySection === 'wxChats';
-
   /** 数据合成：wxChats（peer+relation）∪ calls 名字（去重、排除机主）+ sms 服务号 */
   const entries = useMemo<PeekContactEntry[]>(() => {
     const map = new Map<string, PeekContactEntry>();
@@ -2946,7 +2949,7 @@ export function PeekContactsPage({ ctx }: { ctx: PeekPageCtx }) {
             aria-label="换一批联系人"
             disabled={busy}
             onClick={() => ctx.onRefresh('wxChats')}
-            className="flex items-center gap-1.5 rounded-full bg-foreground/[0.08] px-3.5 py-[7px] text-[13px] font-medium leading-none text-foreground transition-all active:scale-95 disabled:opacity-50"
+            className="flex items-center gap-1.5 rounded-full bg-[#007AFF]/10 px-3.5 py-[7px] text-[13px] font-medium leading-none text-[#007AFF] transition-all active:scale-95 disabled:opacity-50 dark:bg-[#0A84FF]/15 dark:text-[#0A84FF]"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${busy ? 'animate-spin' : ''}`} strokeWidth={2.2} />
             换一批
@@ -2976,8 +2979,8 @@ export function PeekContactsPage({ ctx }: { ctx: PeekPageCtx }) {
           )}
         </div>
       </div>
-      {/* 分组白卡列表 */}
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      {/* 分组白卡列表（v4.9.83：底部悬浮胶囊导航让位） */}
+      <div className="min-h-0 flex-1 overflow-y-auto pb-[104px]">
         {/* 机主置顶卡（副题 = TA 给你设的备注 + 置顶徽标） */}
         {ownerVisible && (
           <div className="mx-4 mb-3 mt-1 overflow-hidden rounded-[20px] bg-white/60 shadow-[0_8px_28px_rgba(17,24,39,0.07)] ring-1 ring-white/70 backdrop-blur-2xl dark:bg-white/[0.06] dark:ring-white/[0.09]">
@@ -2998,17 +3001,17 @@ export function PeekContactsPage({ ctx }: { ctx: PeekPageCtx }) {
             >
               {ownerAvatar ? (
                 // eslint-disable-next-line @next/next/no-img-element
-                <img src={ownerAvatar} alt="" className="h-11 w-11 shrink-0 rounded-full object-cover ring-2 ring-[#f2b6c1]" />
+                <img src={ownerAvatar} alt="" className="h-11 w-11 shrink-0 rounded-full object-cover ring-2 ring-[#9fc9ff]" />
               ) : (
                 <DefaultAvatar size={44} className="shrink-0" />
               )}
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-[16px] font-medium leading-tight">{ownerName || '机主'}</span>
                 <span className="mt-0.5 block truncate text-[13px] text-muted-foreground">
-                  TA 给你设的备注：<span className="font-medium text-[#c2707e]">{pack.remark || '（还没设置）'}</span>
+                  TA 给你设的备注：<span className="font-medium text-[#007AFF] dark:text-[#0A84FF]">{pack.remark || '（还没设置）'}</span>
                 </span>
               </span>
-              <span className="shrink-0 rounded-full bg-[#f7d9df] px-2.5 py-1 text-[10.5px] font-semibold text-[#a2454f] dark:bg-[#3a2a2c] dark:text-[#f0b8c0]">
+              <span className="shrink-0 rounded-full bg-[#e8f2ff] px-2.5 py-1 text-[10.5px] font-semibold text-[#007AFF] dark:bg-[#0A84FF]/20 dark:text-[#7ab5ff]">
                 置顶
               </span>
               <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground/50" aria-hidden="true" />
@@ -3047,7 +3050,12 @@ export function PeekContactsPage({ ctx }: { ctx: PeekPageCtx }) {
                     {e.tile ? (
                       <WxTileIcon bg={e.tile.bg}>{e.tile.icon}</WxTileIcon>
                     ) : (
-                      <DefaultAvatar size={44} className="shrink-0" />
+                      <span
+                        aria-hidden="true"
+                        className="grid h-11 w-11 shrink-0 select-none place-items-center rounded-full bg-gradient-to-br from-[#5aa9f8] to-[#0072d6] text-[17px] font-semibold text-white"
+                      >
+                        {e.name.trim().charAt(0).toUpperCase()}
+                      </span>
                     )}
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-[16px] font-medium leading-tight">{e.name}</span>
@@ -3074,13 +3082,14 @@ export function PeekContactsPage({ ctx }: { ctx: PeekPageCtx }) {
           </p>
         )}
       </div>
-      {/* 底部圆角分段 tab（机主同款胶囊） */}
+      {/* 底部圆角分段 tab（v4.9.83 机主令「联系人再美化 iOS风格蓝色 + 底部tab悬浮」：
+          脱离 border-t 底栏改毛玻璃悬浮胶囊，选中 iOS 蓝 #007AFF） */}
       <nav
         role="tablist"
         aria-label="联系人分组"
-        className="z-20 shrink-0 border-t border-white/60 bg-white/60 pb-[26px] pt-2 backdrop-blur-2xl dark:border-white/[0.09] dark:bg-white/[0.06]"
+        className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex justify-center pb-[max(12px,env(safe-area-inset-bottom))]"
       >
-        <div className="mx-4 flex rounded-full bg-white/60 p-[2px] shadow-sm ring-1 ring-white/70 backdrop-blur-xl dark:bg-white/[0.08] dark:ring-white/[0.1]">
+        <div className="pointer-events-auto mx-4 flex w-full max-w-[400px] rounded-full border border-white/70 bg-white/75 p-[3px] shadow-[0_8px_30px_rgba(17,24,39,0.18)] backdrop-blur-2xl dark:border-white/10 dark:bg-white/10">
           {([['all', '全部'], ['family', '家人'], ['friend', '朋友'], ['work', '同事']] as const).map(([key, label]) => (
             <button
               key={key}
@@ -3088,8 +3097,10 @@ export function PeekContactsPage({ ctx }: { ctx: PeekPageCtx }) {
               role="tab"
               aria-selected={tab === key}
               onClick={() => setTab(key)}
-              className={`h-[32px] flex-1 rounded-full text-[13px] font-semibold tracking-wide transition-all ${
-                tab === key ? 'bg-foreground text-background shadow-sm' : 'text-muted-foreground'
+              className={`h-[32px] flex-1 rounded-full text-[13px] font-semibold tracking-wide transition-all active:scale-95 ${
+                tab === key
+                  ? 'bg-[#007AFF] text-white shadow-[0_2px_10px_rgba(0,122,255,0.4)] dark:bg-[#0A84FF]'
+                  : 'text-muted-foreground'
               }`}
             >
               {label}
@@ -3416,7 +3427,7 @@ export function PeekSecretPage({ ctx }: { ctx: PeekPageCtx }) {
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-[15px] font-semibold text-[#a2454f] dark:text-[#f0b8c0]">TA 藏在这里的一句话</span>
                 <span className="mt-0.5 block truncate text-[12px] text-[#c49aa0] dark:text-[#9a6f76]">
-                  {pack.secret ? '点开看全文 · TA 没告诉过你' : 'TA 这次没藏话（点换一批试试）'}
+                  {pack.secret ? '点开看全文' : 'TA 这次没藏话（点换一批试试）'}
                 </span>
               </span>
               <ChevronRight className="h-5 w-5 shrink-0 text-[#c49aa0] dark:text-[#9a6f76]" aria-hidden="true" />
