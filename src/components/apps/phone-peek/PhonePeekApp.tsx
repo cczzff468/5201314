@@ -38,8 +38,9 @@ import { DefaultAvatar } from '@/components/apps/default-avatar';
 import { APPS, APP_MAP, DOCK_APPS, AppIconById } from '@/components/apps/registry';
 import {
   type RealChatLine,
-  PeekAlbumPage, PeekCallsPage, PeekContactsPage, PeekEventsPage, PeekGenericAppPage,
-  PeekNotesPage, PeekSecretPage, PeekSmsPage, PeekSongsPage, PeekWxPage, type PeekPageCtx,
+  PeekAlbumPage, PeekCallsPage, PeekCameraPage, PeekContactsPage, PeekEventsPage, PeekGenericAppPage,
+  PeekNotesPage, PeekSecretPage, PeekSmsPage, PeekSongsPage, PeekThemesPage, PeekWeatherPage,
+  PeekWxPage, weatherIsPlaceholder, type PeekPageCtx,
 } from './pages';
 import {
   emptyPeekPack, mergePeekPack, normalizePeekPack, peekPackKey, peekWallKey,
@@ -93,19 +94,31 @@ const BOOT_STEPS = [
 
 // ---------------- TA 主屏分页（与机主默认桌面同构；分页应用 = 机主桌面的同款聚落） ----------------
 
+/** v4.9.79 机主令：这些 App 不出现在 TA 的手机里（管理类/审查类工具对 TA 不存在，查手机本身也不套娃） */
+const TA_HIDDEN_APPS = new Set<AppId>([
+  'worldbook', // 世界书
+  'memory', // 记忆库
+  'appstore', // App Store
+  'review', // 审核
+  'mcp', // MCP
+  'phonepeek', // 查手机
+]);
+
 /** Dock 与机主同款四件（信息 / 联系人 / 电话 / 设置） */
 const DOCK_IDS: AppId[] = DOCK_APPS.map((a) => a.id);
-/** 第 1~3 页应用（机主默认桌面的同款顺序） */
+/** 第 1~3 页应用（机主默认桌面的同款顺序；v4.9.79 移除 App Store/记忆库/世界书） */
 const FRONT_APP_IDS: AppId[][] = [
   ['weather', 'themes', 'browser', 'notes', 'camera', 'photos', 'files', 'calculator'],
   ['reminders', 'recorder', 'calendar', 'clock'],
-  ['music', 'wechat', 'appstore', 'memory', 'worldbook', 'meituan', 'couple', 'forum', 'reading'],
+  ['music', 'wechat', 'meituan', 'couple', 'forum', 'reading'],
 ];
-/** 第 4 页 = 机主主界面其余 App 全部补位（机主有的 TA 手机里都有） */
+/** 第 4 页 = 机主主界面其余 App 全部补位（机主有的 TA 手机里都有；隐藏清单除外） */
 const TAIL_APP_IDS: AppId[] = APPS
   .map((a) => a.id)
-  .filter((id) => !DOCK_IDS.includes(id) && !FRONT_APP_IDS.some((p) => p.includes(id)));
+  .filter((id) => !TA_HIDDEN_APPS.has(id) && !DOCK_IDS.includes(id) && !FRONT_APP_IDS.some((p) => p.includes(id)));
 const HOME_APP_PAGES: AppId[][] = [...FRONT_APP_IDS, TAIL_APP_IDS];
+/** TA 手机的完整 App 清单（Spotlight 搜索数据源；隐藏清单除外） */
+const TA_APPS = APPS.filter((a) => !TA_HIDDEN_APPS.has(a.id));
 
 // ---------------- 真实聊天读取（宽容解析三端消息） ----------------
 
@@ -375,6 +388,12 @@ export default function PhonePeekApp() {
     setContact(null);
   }, []);
 
+  /** 打开 TA 手机里的一个 App（从主屏图标 / Dock / 小组件 / Spotlight；相机胶卷跳相册等页内也用它） */
+  const openTaApp = useCallback((id: AppId) => {
+    setSpotOpen(false);
+    setSubPage(id);
+  }, []);
+
   const ctx: PeekPageCtx | null = useMemo(() => {
     if (!contact || !pack || !charName) return null;
     return {
@@ -386,14 +405,10 @@ export default function PhonePeekApp() {
       onRefresh: refreshSection,
       onRefreshApp: refreshApp,
       onBack: () => setSubPage(null),
+      onOpenApp: openTaApp,
+      wall,
     };
-  }, [busyApp, busySection, charName, contact, me.avatar, me.name, pack, refreshApp, refreshSection]);
-
-  /** 打开 TA 手机里的一个 App（从主屏图标 / Dock / 小组件 / Spotlight） */
-  const openTaApp = useCallback((id: AppId) => {
-    setSpotOpen(false);
-    setSubPage(id);
-  }, []);
+  }, [busyApp, busySection, charName, contact, me.avatar, me.name, openTaApp, pack, refreshApp, refreshSection, wall]);
 
   // ---------- 翻页手势与页点（滑动 + 页点/搜索胶囊互换，同机主主屏交互） ----------
 
@@ -414,7 +429,7 @@ export default function PhonePeekApp() {
 
   const spotFiltered = useMemo(() => {
     const q = spotQuery.trim();
-    return q ? APPS.filter((a) => a.name.includes(q)) : APPS;
+    return q ? TA_APPS.filter((a) => a.name.includes(q)) : TA_APPS;
   }, [spotQuery]);
 
   // ---------------- 入口页 ----------------
@@ -553,18 +568,20 @@ export default function PhonePeekApp() {
   const d = pack.device;
   const weekday = `周${'日一二三四五六'[clock.getDay()]}`;
 
-  /** TA 手机里的某个 App 打开哪个内容页 */
+  /** TA 手机里的某个 App 打开哪个内容页（v4.9.79：微信/信息/电话/照片/相机/备忘录/天气/主题 与机主 App 同款 UI） */
   const renderSub = (id: AppId) => {
     if (!ctx) return null;
     switch (id) {
       case 'wechat': return <PeekWxPage ctx={ctx} realMsgs={realMsgs} realSource={realSource} />;
       case 'photos': return <PeekAlbumPage ctx={ctx} />;
-      case 'camera': return <PeekAlbumPage ctx={ctx} title="相机" subline="TA 的相机胶卷 · 照片由 AI 按 TA 的人设生成" />;
+      case 'camera': return <PeekCameraPage ctx={ctx} />;
       case 'notes': return <PeekNotesPage ctx={ctx} />;
       case 'calendar': return <PeekEventsPage ctx={ctx} />;
       case 'music': return <PeekSongsPage ctx={ctx} />;
       case 'phone': return <PeekCallsPage ctx={ctx} />;
       case 'chat': return <PeekSmsPage ctx={ctx} />;
+      case 'weather': return <PeekWeatherPage ctx={ctx} />;
+      case 'themes': return <PeekThemesPage ctx={ctx} />;
       case 'contacts': return <PeekContactsPage ctx={ctx} />;
       case 'settings': return <PeekSecretPage ctx={ctx} />;
       default: return <PeekGenericAppPage ctx={ctx} appId={id} title={APP_MAP[id]?.name ?? id} />;
@@ -588,9 +605,15 @@ export default function PhonePeekApp() {
         <span className="rounded-full bg-white/25 px-2 py-0.5 text-[10px] font-medium text-white">TA 的天气</span>
       </div>
       <div>
-        <p className={`truncate text-[15px] font-semibold ${WALL_TEXT}`}>{pack.apps?.weather?.[0]?.title || 'TA 所在的城市'}</p>
+        <p className={`truncate text-[15px] font-semibold ${WALL_TEXT}`}>
+          {!weatherIsPlaceholder(pack.weather)
+            ? `${pack.weather.city} · ${pack.weather.temp}°`
+            : (pack.apps?.weather?.[0]?.title || 'TA 所在的城市')}
+        </p>
         <p className={`mt-0.5 line-clamp-2 text-[11px] leading-relaxed text-white/85 ${WALL_TEXT}`}>
-          {pack.apps?.weather?.[0]?.text || '点开看看 TA 那边的天气'}
+          {!weatherIsPlaceholder(pack.weather)
+            ? `${pack.weather.cond}，今天 ${pack.weather.low}~${pack.weather.high}°，点开看看 TA 那边的天气`
+            : (pack.apps?.weather?.[0]?.text || '点开看看 TA 那边的天气')}
         </p>
       </div>
     </button>

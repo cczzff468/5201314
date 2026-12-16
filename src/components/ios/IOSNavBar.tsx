@@ -18,6 +18,8 @@ export function IOSNavBar({
   onTitleClick,
   className = '',
   transparent = false,
+  /** v4.9.79 查手机：TA 手机内容页渲染在全局状态栏正下方，传 false 关掉 pt-[54px] 顶垫（其余 App 默认不变） */
+  statusPad = true,
 }: {
   title: string;
   left?: ReactNode;
@@ -29,9 +31,11 @@ export function IOSNavBar({
   className?: string;
   /** v4.9.60 斗地主全界面换海洋蓝：导航栏去白底直接透出渐变（游戏大厅等场景） */
   transparent?: boolean;
+  /** false = 不为系统状态栏留 54px 顶部空间（嵌套在已避开状态栏的容器里时用） */
+  statusPad?: boolean;
 }) {
   return (
-    <div className={`sticky top-0 z-20 shrink-0 pt-[54px] ${transparent ? '' : 'bg-background/80 backdrop-blur-xl'} ${className}`}>
+    <div className={`sticky top-0 z-20 shrink-0 ${statusPad ? 'pt-[54px]' : ''} ${transparent ? '' : 'bg-background/80 backdrop-blur-xl'} ${className}`}>
       <div className="relative flex h-11 items-center justify-between px-4">
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
           {left}
