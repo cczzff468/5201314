@@ -93,6 +93,47 @@ export interface PeekCall {
   when: string;
 }
 
+/** TA 天气的逐小时条目（when 如「现在/14时/15时」；temp 摄氏度；cond 与主天气同一套文案） */
+export interface PeekWeatherHour {
+  when: string;
+  temp: number;
+  cond: string;
+}
+
+/** TA 天气的逐日条目（day 如「今天/明天/周X」；high/low 摄氏度） */
+export interface PeekWeatherDay {
+  day: string;
+  cond: string;
+  high: number;
+  low: number;
+}
+
+/**
+ * TA 的天气（v4.9.79 机主令「天气变成我们 APP 的样子」）：结构化数据，
+ * 前端用与机主天气 App 同款的天气页 UI（渐变底/大温度/逐小时/逐日/详情格）渲染。
+ */
+export interface PeekWeather {
+  /** TA 所在的城市 */
+  city: string;
+  /** 当前气温（摄氏度） */
+  temp: number;
+  /** 天气文案（晴/多云/阴/小雨/雨/大雨/雪/雷雨/雾）——同时用作渐变与图标映射 */
+  cond: string;
+  /** 今日最高/最低 */
+  high: number;
+  low: number;
+  /** 体感温度 */
+  apparent: number;
+  /** 湿度 0~100 */
+  humidity: number;
+  /** 风力文案（如「东北风 3 级」） */
+  wind: string;
+  /** 逐小时 5~6 条（含「现在」） */
+  hours: PeekWeatherHour[];
+  /** 逐日 5 条（含今天） */
+  days: PeekWeatherDay[];
+}
+
 /**
  * 通用 App 内容卡片（v4.9.78 机主令「主界面有的 APP，AI 手机里面都要有」）：
  * TA 手机里每一个与机主同款的 App，点开都是这样一组由 LLM 按人设生成的卡片。
@@ -125,6 +166,8 @@ export interface PeekPack {
   songs: PeekSong[];
   sms: PeekSms[];
   calls: PeekCall[];
+  /** TA 的天气（与机主天气 App 同款 UI 渲染；旧缓存可能缺省——打开天气页时懒生成） */
+  weather: PeekWeather;
   /** 通用 App 内容（按需懒生成，key = AppId；只存生成过的 App） */
   apps: Record<string, PeekAppCard[]>;
 }
@@ -133,7 +176,7 @@ export interface PeekPack {
 export type PeekSection = keyof Omit<PeekPack, 'v' | 'createdAt' | 'charName'>;
 
 export const PEEK_SECTIONS: PeekSection[] = [
-  'device', 'remark', 'secret', 'wxChats', 'moments', 'album', 'notes', 'events', 'songs', 'sms', 'calls', 'apps',
+  'device', 'remark', 'secret', 'wxChats', 'moments', 'album', 'notes', 'events', 'songs', 'sms', 'calls', 'weather', 'apps',
 ];
 
 /**
@@ -141,10 +184,10 @@ export const PEEK_SECTIONS: PeekSection[] = [
  * 主屏有专属内容页的 App（微信/照片/备忘录/日历/音乐/电话/信息/设置/联系人/相机→相册）
  * 之外，其余 App 点开时按这里的说明生成 4~6 张卡片。
  * 文案基调与主内容包一致：贴 TA 人设、引用与机主的真实记忆、温暖不出戏。
+ * v4.9.79：世界书/记忆库/App Store/MCP/查手机已从 TA 手机下线，对应 hints 移除。
  */
 export const PEEK_APP_HINTS: Record<string, string> = {
   taobao: '淘宝订单与购物车：title=商品名，text=订单状态/想买的理由（可带价格），tag=分类（服饰/数码/礼物）。至少一条是给机主买的东西',
-  weather: 'TA 所在城市的近几天天气：title=城市+日期，text=天气+气温+适合穿什么，tag=晴/雨/多云',
   browser: 'TA 的浏览与搜索记录：title=网页标题或搜索词，text=TA 搜它的原因/看点（与机主相关的优先），when=时间',
   clock: 'TA 的闹钟列表：title=闹钟时间（如 07:30），text=闹钟标签与原因（叫醒自己给机主发早安/纪念日早起），tag=已开/已关',
   themes: 'TA 的主题与壁纸设置：title=主题或壁纸名，text=TA 选它的氛围与理由（比如配机主同款的情侣主题）',
@@ -152,15 +195,11 @@ export const PEEK_APP_HINTS: Record<string, string> = {
   reminders: 'TA 的提醒事项：title=事项，text=细节（给机主准备生日惊喜/纪念日订餐厅/取快递），when=时间，tag=已完成/进行中',
   calculator: 'TA 的计算器记录：title=算式，text=TA 在算什么（一起旅行的预算/给机主买礼物的钱/AA 账）',
   recorder: 'TA 的语音备忘录：title=录音名（带时长），text=录了什么（偷偷给机主练的生日歌/会议要点），when=时间',
-  appstore: 'TA 最近更新与下载的应用：title=应用名，text=更新内容或 TA 用它干什么，when=时间',
-  memory: 'TA 的记忆库——TA 也用记忆记下和机主的点滴：title=记忆标题，text=记忆内容（第一次见面/机主的小习惯/某个约定），when=时间',
-  worldbook: 'TA 的世界书——TA 记录的小设定：title=条目名，text=设定内容（两人的暗号/TA 自己的小传/未来的计划）',
   meituan: 'TA 的美团订单：title=外卖/电影/酒店名，text=订单细节（和机主吃的那顿火锅/看的电影），when=时间，tag=分类',
   couple: 'TA 的情侣空间：title=板块（恋爱天数/小事记/待办），text=内容（和机主的点滴记录），when=时间',
   cottage: 'TA 的拾光小屋：title=房间或作物，text=布置与收成（刚换了新地毯，等机主来参观），when=时间',
   forum: 'TA 在 X 论坛的发帖与回帖：title=帖子标题，text=TA 的发言（按人设口吻，可以是求助/晒幸福/吐槽），when=时间，tag=发帖/回帖',
   reading: 'TA 的书架：title=书名，text=读到哪了/一句话感想（想推荐给机主的书优先），when=时间',
-  mcp: 'TA 连接的工具服务：title=服务名，text=TA 用它做什么（查天气/订闹钟/写日记）',
   jumpjump: 'TA 的跳一跳战绩：title=最高分或对局，text=战况（和机主比谁跳得远），when=时间',
   ddz: 'TA 的斗地主战绩：title=对局，text=胜负与欢乐豆变化（被机主的炸弹炸哭），when=时间',
   gomoku: 'TA 的五子棋战绩：title=对局，text=和谁下/胜负（和机主下故意让了三子还是输了），when=时间',
@@ -168,7 +207,6 @@ export const PEEK_APP_HINTS: Record<string, string> = {
   undercover: 'TA 的谁是卧底战绩：title=对局与身份，text=战况（TA 当卧底藏到最后一轮/被机主一眼看穿），when=时间',
   wishlist: 'TA 的愿望清单：title=愿望，text=想和机主一起做的事（想去看海/想养一只猫），tag=期待中/已实现',
   gamerecord: 'TA 的游戏战绩汇总：title=游戏名，text=总场次/胜率/最高分（哪个游戏总输给机主），tag=分数',
-  phonepeek: '彩蛋——TA 也装了查手机：title=TA 查过的内容，text=TA 悄悄翻机主手机的记录（看了机主的相册/朋友圈/和朋友的聊天，还偷笑了），when=时间',
 };
 
 export const PEEK_V = 1;
@@ -305,6 +343,57 @@ function normCalls(v: unknown): PeekCall[] {
   });
 }
 
+const CONDS = ['晴', '多云', '阴', '小雨', '雨', '大雨', '雪', '雷雨', '雾'];
+
+function tempOf(v: unknown, fallback: number): number {
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.min(55, Math.max(-45, Math.round(n))) : fallback;
+}
+
+/** cond 宽容归一：命中预设词取预设词，否则截断保留 */
+function condOf(v: unknown): string {
+  const s = str(v, 10);
+  if (!s) return '多云';
+  const hit = CONDS.find((c) => s.includes(c));
+  if (hit) return hit;
+  if (s.includes('雷')) return '雷雨';
+  if (s.includes('暴雨')) return '大雨';
+  if (s.includes('阵雨')) return '雨';
+  if (s.includes('小雪') || s.includes('雨夹雪')) return '雪';
+  return s.slice(0, 4);
+}
+
+function normWeather(v: unknown): PeekWeather {
+  const o = obj(v);
+  const hours = arr<PeekWeatherHour>(o.hours, 8, (item) => {
+    const oh = obj(item);
+    const t = tempOf(oh.temp, 20);
+    const when = str(oh.when, 8, '');
+    if (!when) return null;
+    return { when, temp: t, cond: condOf(oh.cond) };
+  });
+  const days = arr<PeekWeatherDay>(o.days, 7, (item) => {
+    const od = obj(item);
+    const day = str(od.day, 6, '');
+    if (!day) return null;
+    return { day, cond: condOf(od.cond), high: tempOf(od.high, 25), low: tempOf(od.low, 15) };
+  });
+  const temp = tempOf(o.temp, 24);
+  const humidity = Number(o.humidity);
+  return {
+    city: str(o.city, 16, 'TA 的城市'),
+    temp,
+    cond: condOf(o.cond),
+    high: tempOf(o.high, Math.max(temp, 26)),
+    low: tempOf(o.low, Math.min(temp, 18)),
+    apparent: tempOf(o.apparent, temp),
+    humidity: Number.isFinite(humidity) ? Math.min(100, Math.max(1, Math.round(humidity))) : 60,
+    wind: str(o.wind, 16, '微风'),
+    hours: hours.length > 0 ? hours : [{ when: '现在', temp, cond: condOf(o.cond) }],
+    days: days.length > 0 ? days : [{ day: '今天', cond: condOf(o.cond), high: tempOf(o.high, 26), low: tempOf(o.low, 18) }],
+  };
+}
+
 /** 通用 App 卡片归一化（最多 6 张，title/text 至少有一样） */
 function normAppCards(v: unknown): PeekAppCard[] {
   return arr<PeekAppCard>(v, 6, (item) => {
@@ -425,6 +514,7 @@ export function normalizePeekPartial(
   if (want.has('songs')) out.songs = normSongs(raw.songs);
   if (want.has('sms')) out.sms = normSms(raw.sms);
   if (want.has('calls')) out.calls = normCalls(raw.calls);
+  if (want.has('weather')) out.weather = normWeather(raw.weather);
   if (want.has('apps')) out.apps = normApps(raw.apps, appTargets);
   return out;
 }
@@ -443,6 +533,7 @@ export function sectionsOfPartial(p: Partial<PeekPack>): PeekSection[] {
   if (p.songs?.length) out.push('songs');
   if (p.sms?.length) out.push('sms');
   if (p.calls?.length) out.push('calls');
+  if (p.weather) out.push('weather');
   if (p.apps && Object.keys(p.apps).length > 0) out.push('apps');
   return out;
 }
@@ -469,6 +560,7 @@ export function mergePeekPack(
     songs: partial.songs ?? b.songs,
     sms: partial.sms ?? b.sms,
     calls: partial.calls ?? b.calls,
+    weather: partial.weather ?? b.weather,
     apps: { ...(b.apps ?? {}), ...(partial.apps ?? {}) },
   };
 }
@@ -490,6 +582,18 @@ export function emptyPeekPack(charName: string): PeekPack {
     songs: [],
     sms: [],
     calls: [],
+    weather: {
+      city: 'TA 的城市',
+      temp: 24,
+      cond: '多云',
+      high: 27,
+      low: 18,
+      apparent: 25,
+      humidity: 60,
+      wind: '微风',
+      hours: [{ when: '现在', temp: 24, cond: '多云' }],
+      days: [{ day: '今天', cond: '多云', high: 27, low: 18 }],
+    },
     apps: {},
   };
 }
@@ -512,6 +616,7 @@ export function normalizePeekPack(raw: unknown, charName: string): PeekPack | nu
       songs: Array.isArray(o.songs) ? normSongs(o.songs) : undefined,
       sms: Array.isArray(o.sms) ? normSms(o.sms) : undefined,
       calls: Array.isArray(o.calls) ? normCalls(o.calls) : undefined,
+      weather: o.weather ? normWeather(o.weather) : undefined,
       apps: o.apps ? normApps(o.apps) : undefined,
     },
     charName,

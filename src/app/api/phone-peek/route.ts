@@ -37,6 +37,7 @@ const SECTION_SPECS: Record<PeekSection, string> = {
   songs: `"songs": [ { "song": "歌名", "artist": "歌手" } ] —— 6首最近播放：贴合TA当下的心情、人设与人设背景（想机主的歌放一两首）`,
   sms: `"sms": [ { "from": "发送方（外卖平台/快递驿站/银行/验证码等）", "text": "短信内容（贴近生活细节，可呼应TA的日程，如刚约了机主看电影收到购票成功短信）", "when": "时间" } ] —— 4条`,
   calls: `"calls": [ { "name": "联系人名", "kind": "miss或in或out（未接/打入/打出）", "when": "时间（如 昨天 21:04）" } ] —— 5条，其中至少一条与机主有关（如和机主煲了58分钟的电话粥）`,
+  weather: `"weather": { "city": "TA所在的城市（按人设背景选，如 杭州/成都）", "temp": 当前气温数字, "cond": "晴/多云/阴/小雨/雨/大雨/雪/雷雨/雾 之一", "high": 今日最高温数字, "low": 今日最低温数字, "apparent": 体感温度数字, "humidity": 湿度0到100, "wind": "风力的描述（如 东北风 3 级）", "hours": [ { "when": "现在", "temp": 数字, "cond": "同cond词库" }, … ] —— 5到6条从现在往后逐小时, "days": [ { "day": "今天", "cond": "同上", "high": 数字, "low": 数字 }, { "day": "明天", … }, { "day": "周X", … } ] —— 5到6条逐日预报 } —— TA所在城市的天气要符合当前真实季节与TA的人设背景（南方不下雪就别下雪）；气温数字要合理（hours里随时间缓慢变化，days的high/low在合理区间）`,
   apps: '', // apps 段按 appTargets 动态拼接（见 appsSpec）
 };
 
