@@ -44,7 +44,7 @@
 
 import {
   useCallback, useEffect, useMemo, useRef, useState,
-  type ChangeEvent, type CSSProperties, type ReactNode,
+  type ChangeEvent, type ComponentProps, type ComponentType, type CSSProperties, type ReactNode,
 } from 'react';
 import { motion } from 'framer-motion';
 import {
@@ -52,10 +52,11 @@ import {
   Clock, Delete, Droplets, Grid3X3, Heart, Image as ImageIcon, Images, Info, Landmark, Lock,
   MessageCircle, MoreHorizontal, Music2, Package, Phone, PhoneIncoming, PhoneMissed,
   Plane, Play, Plus, RefreshCw, ScanLine, Search, SendHorizontal, Share2, ShieldCheck, Signal, SlidersHorizontal, Smile,
-  Sparkles, Star, Sun, Thermometer, Timer, Trash2, User, UserPlus, UserRound, Users, Video,
+  Sparkles, Square, Star, Sun, Thermometer, Timer, Trash2, User, UserPlus, UserRound, Users, Video,
   Voicemail, Volume2, Wifi, Wind, X, Zap,
 } from 'lucide-react';
 import { DefaultAvatar } from '@/components/apps/default-avatar';
+import { InlineEmojiText } from '@/components/apps/inline-emoji';
 import { BackToHome } from '@/components/ios/BackToHome';
 import { GlassButton } from '@/components/ios/GlassButton';
 import { IOSNavBar, IOSScreen } from '@/components/ios/IOSNavBar';
@@ -86,12 +87,41 @@ import {
   PeekWxChatSettingsPage, PeekWxEmptyPage, PeekWxFavoritesPage, PeekWxLookPage,
   PeekWxSettingsPage, PeekWxWalletPage,
 } from './wx-extra';
+// v4.9.87 第 11 轮机主令「微信支付 + 主题 + 卡片气泡」：发起页/主题页 + 五种聊天气泡卡片
+import {
+  PeekFamCard, PeekLocCard, PeekRpCard, PeekTextCard, PeekTrCard,
+  PeekWxFamilyGive, PeekWxRedPacketCompose, PeekWxThemePage, PeekWxTransferCompose,
+} from './wx-pay';
+// 行动日志（机主替 TA 干的事，TA 在真实聊天里都知道）+ TA 手机微信的气泡装扮
+import { loadPeekWxStyle, pushPeekAction } from './peek-store';
 // v4.9.84 第八轮：实时互动层——打电话（PeekCallScreen）/ 给亲友发消息（PeekPeerChatPage）/
 // 通话内容展开（PeekCallLogCard）/ 真按钮行（PeekActionButtons）
 import {
   PeekActionButtons, PeekCallLogCard, PeekCallScreen, PeekChatComposer, PeekPeerChatPage,
-  peekLiveChat, type PeekChatTurn, type PeekPeer,
+  peekLiveChat, peekLiveToOwner, type PeekChatTurn, type PeekPeer,
 } from './live';
+// v4.9.86 机主令「可以给我打电话、发消息」：复用既有链路——
+// triggerBlockCall = 全套真来电（守卫+通知+iOS全屏来电+接听进电话App+未接落记录留言）；
+// deliverProactiveMsg = 把 TA 的话投递进真实聊天（落库+灵动岛/横幅+未读角标）；
+// v4.9.87 第 11 轮：deliverCardMsg = 把红包/转账/亲属卡直接落进机主的真实微信（可领/可收款）
+import { triggerBlockCall } from '@/lib/ios/proactive-call';
+import { deliverCardMsg, deliverProactiveMsg } from '@/lib/ios/proactive-msg';
+// v4.9.87 气泡装扮：WxChatBubble 与机主微信同套 bubbleVisual（主题/尾巴三态全支持）
+import { bubbleVisual, TAIL_CLIP_LEFT, TAIL_CLIP_RIGHT, type BubbleStyleConfig } from '@/lib/ios/bubble-style';
+
+// ---------------- v4.9.87 B2 并行接线 ----------------
+
+/** PeekChatComposer 正被 live.tsx（B2）扩展：红包/转账/亲属卡入口、位置、文字图、通话
+ *  四个可选 prop。为不受 B2 落地时序影响，按目标契约做本地全量类型别名——旧版组件忽略
+ *  多余 prop（无副作用），B2 落地后 ComponentProps 自动并入同名可选 prop，两边都能编过。 */
+const PeekComposer = PeekChatComposer as ComponentType<
+  ComponentProps<typeof PeekChatComposer> & {
+    onComposeOpen?: (kind: 'redpacket' | 'transfer' | 'family') => void;
+    onSendLocation?: (name: string) => void;
+    onSendTextCard?: (text: string) => void;
+    onStartCall?: (media: 'voice' | 'video') => void;
+  }
+>;
 
 // ---------------- 视觉令牌（灰白毛玻璃胶囊——仍给未点名改造的旧风格页用） ----------------
 
@@ -116,6 +146,8 @@ export interface PeekPageCtx {
   ownerName: string;
   /** 机主头像（null = 兜底剪影） */
   ownerAvatar: string | null;
+  /** v4.9.86 机主令「如果是我，就显示我的手机号」：机主联系人档案里的真实手机号（未填 = 空串，展示时兜底） */
+  ownerPhone?: string;
   /** 「换一批」进行中的 section（转圈禁点） */
   busySection: PeekSection | null;
   /** 「换一批」进行中的通用 App（apps 段） */
@@ -128,12 +160,16 @@ export interface PeekPageCtx {
   onBack: () => void;
   /** 在 TA 手机里打开另一个 App（相机胶卷→相册等跨界跳转） */
   onOpenApp?: (id: AppId) => void;
-  /** TA 的壁纸（主题页/朋友圈封面预览用） */
-  wall?: { desc: string; src: string | null } | null;
-  /** 机主从自己手机上传 TA 的壁纸（dataURL；主屏+锁屏+朋友圈封面即时生效并缓存） */
+  /** TA 的壁纸（主题页/朋友圈封面预览用；v4.9.88 起主屏与锁屏可各传各的） */
+  wall?: { desc: string; src: string | null; lockDesc?: string; lockSrc?: string | null } | null;
+  /** 机主从自己手机上传 TA 的主屏壁纸（dataURL；主屏+朋友圈封面即时生效并缓存） */
   onWallUpload?: (src: string) => void;
   /** 换回 AI 生成的壁纸（清掉机主上传的那张，回到 AI 描述生成） */
   onWallReset?: () => void;
+  /** v4.9.88 机主令「主题里可以设置锁屏壁纸」：单独上传 TA 的锁屏壁纸（不影响主屏） */
+  onLockWallUpload?: (src: string) => void;
+  /** 换回跟主屏同款的锁屏壁纸（清掉机主单独传的锁屏图） */
+  onLockWallReset?: () => void;
 }
 
 /** 真实聊天行（机主手机里存的那份记录；me=true 为机主发的） */
@@ -313,29 +349,154 @@ interface WxSession {
   remark?: string;
 }
 
-/** 微信聊天页气泡：TA 自己 = 右侧 #95EC69 绿泡；对方 = 左侧白泡（深色 #2C2C2E）
- * v4.9.85：支持 voice（波形+时长）/ image（照片卡）两种特殊消息 */
+/** 微信聊天页气泡：TA 自己 = 右侧 #95EC69 绿泡；对方 = 左侧白泡。
+ * v4.9.87 第 11 轮机主令「与机主微信共用一套 UI」：完全对齐机主 chat-page 几何——
+ * inline-flex 气泡 14/10 内距 + 16px/1.5 字号行距 + max-w-76% + 8px 菱形小尾巴 ±3px 外凸；
+ * 主题走 bubbleVisual（TA 手机微信的装扮）：native 菱形尾巴随色 / im·ios 底部弯钩剪影
+ * 挂底角 + 尾巴侧底角收 4px / 毛玻璃·液态胶囊无尾巴，三种尾巴机制全支持；
+ * 新消息类型：红包/转账/亲属卡/位置/文字图片卡片气泡（wx-pay.tsx 同款卡片，顶对齐）。 */
 function WxChatBubble({
-  me, text, kind = 'text', dur, avatar,
-}: { me: boolean; text: string; kind?: 'text' | 'voice' | 'image'; dur?: number; avatar: ReactNode }) {
-  let body: ReactNode;
-  if (kind === 'voice') {
-    body = (
-      <span className="flex items-center gap-1.5">
-        <Play className="h-[15px] w-[15px] shrink-0 fill-current opacity-80" aria-hidden="true" />
-        <span className="flex items-end gap-[2px]" aria-hidden="true">
-          {[6, 11, 8, 14, 10, 16, 9, 5, 12, 7].map((h, k) => (
-            <span key={k} className="inline-block w-[2.5px] rounded-full bg-current opacity-70" style={{ height: h }} />
-          ))}
-        </span>
-        <span className="shrink-0 pl-0.5 text-[12px] tabular-nums opacity-80" data-testid="peek-wx-voice-dur">
-          {dur ? `${dur}″` : '3″'}
-        </span>
-      </span>
+  me, text, kind = 'text', dur, src, wave, amount, avatar, styleCfg, i, peerName,
+}: {
+  me: boolean;
+  text: string;
+  kind?: 'text' | 'voice' | 'image' | 'sticker' | 'redpacket' | 'transfer' | 'family' | 'location' | 'textcard';
+  dur?: number;
+  /** v4.9.86 语音可回放 blobURL / 表情包图 / 实拍照片 dataURL */
+  src?: string;
+  /** v4.9.86 真录音波形（22 根 0~1） */
+  wave?: number[];
+  /** v4.9.87 红包/转账/亲属卡金额（亲属卡 = 每月上限） */
+  amount?: number;
+  avatar: ReactNode;
+  /** v4.9.87 TA 手机的气泡装扮（聊天页按 contact 构建传入；缺省 = 原生绿/白直通） */
+  styleCfg?: BubbleStyleConfig;
+  /** 消息序号（七彩循环取色用） */
+  i?: number;
+  /** 会话对端名（亲属卡卡面「给X的亲属卡」） */
+  peerName?: string;
+}) {
+  /** 真语音回放（机主同款：点气泡播放/停） */
+  const [playing, setPlaying] = useState(false);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  useEffect(
+    () => () => {
+      audioRef.current?.pause();
+      audioRef.current = null;
+    },
+    [],
+  );
+  const togglePlay = () => {
+    if (!src) return;
+    if (playing) {
+      audioRef.current?.pause();
+      setPlaying(false);
+      return;
+    }
+    const a = audioRef.current ?? new Audio(src);
+    audioRef.current = a;
+    a.onended = () => setPlaying(false);
+    void a.play().then(() => setPlaying(true)).catch(() => undefined);
+  };
+  const waveBars = wave && wave.length > 0 ? wave.slice(0, 22) : [0.35, 0.6, 0.45, 0.75, 0.55, 0.85, 0.5, 0.3, 0.65, 0.4, 0.7, 0.45, 0.58, 0.8, 0.36, 0.62, 0.48, 0.72, 0.42, 0.66, 0.38, 0.56];
+
+  /** 装扮视觉（原生默认 = 零覆盖直通绿/白；尾巴三态由下方 tail 按 bvis.tail 渲染） */
+  const bvis = bubbleVisual(me ? 'mine' : 'theirs', styleCfg, i ?? 0, 'wx');
+  const retro = bvis.override && bvis.className.includes('bub-retro');
+  /** 气泡本体（机主 chat-page 逐类同款几何） */
+  const bubCls = `relative inline-flex w-fit max-w-[76%] select-none whitespace-pre-wrap break-words box-border rounded-[5px] px-[14px] py-[10px] text-[16px] leading-[1.5] ${
+    bvis.override
+      ? bvis.className
+      : me
+        ? 'bg-[#95EC69] text-black dark:bg-[#3EB575] dark:text-black'
+        : 'bg-white text-black dark:bg-[#1E1E1E] dark:text-white'
+  }`;
+  const bubStyle: CSSProperties | undefined = bvis.override
+    ? {
+        ...bvis.style,
+        /* im/ios 底部弯钩尾巴：尾巴侧底角收 4px（机主同款规格） */
+        ...(bvis.tail === 'im' || bvis.tail === 'ios' ? { borderRadius: me ? '16px 16px 4px 16px' : '16px 16px 16px 4px' } : {}),
+      }
+    : undefined;
+  /** 小尾巴（机主同款三分支）：im/ios = 18×14 剪影挂底角随色；native = 8px 菱形 top-[11px]
+   *  ±3px 外凸（retro 1px 描边补偿外移 1px，颜色走 .rt-tail-* 深浅自适应类） */
+  const tail: ReactNode = (
+    <>
+      {bvis.override && (bvis.tail === 'im' || bvis.tail === 'ios') ? (
+        <span
+          aria-hidden="true"
+          className={`absolute bottom-0 ${me ? '-right-[6px]' : '-left-[6px]'} h-[18px] w-[14px]${bvis.tailClass ? ` ${bvis.tailClass}` : ''}`}
+          style={{ clipPath: me ? TAIL_CLIP_RIGHT : TAIL_CLIP_LEFT, ...(bvis.tailColor ? { backgroundColor: bvis.tailColor } : {}) }}
+        />
+      ) : null}
+      {bvis.tail === 'native' && !retro ? (
+        <span
+          aria-hidden="true"
+          className={`absolute h-[8px] w-[8px] rotate-45 top-[11px] ${me ? '-right-[3px]' : '-left-[3px]'} ${
+            bvis.tailColor
+              ? ''
+              : me
+                ? 'bg-[#95EC69] dark:bg-[#3EB575]'
+                : 'bg-white dark:bg-[#1E1E1E]'
+          }`}
+          style={bvis.tailColor && !bvis.tailClass ? { backgroundColor: bvis.tailColor } : undefined}
+        />
+      ) : null}
+      {retro && bvis.tail === 'native' ? (
+        <span
+          aria-hidden="true"
+          className={`absolute h-[8px] w-[8px] rotate-45 top-[10px] ${me ? '-right-[4px]' : '-left-[4px]'}${bvis.tailClass ? ` ${bvis.tailClass}` : ''}`}
+          style={bvis.tailColor && !bvis.tailClass ? { backgroundColor: bvis.tailColor } : undefined}
+        />
+      ) : null}
+    </>
+  );
+  /** 行容器（机主同款：文字/语音底对齐 items-end；图片/表情/卡片顶对齐；我方 flex-row-reverse） */
+  const rowCls = (top: boolean) => `flex w-full gap-2 ${top ? 'items-start' : 'items-end'} ${me ? 'flex-row-reverse' : ''}`;
+
+  // 表情包大图（机主 StickerMsgBubble 同款：无气泡底）
+  if (kind === 'sticker') {
+    return (
+      <div className={rowCls(true)}>
+        {avatar}
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={src} alt={text || '表情包'} className="max-h-[110px] w-auto max-w-[118px] rounded-[10px] object-contain" draggable={false} />
+      </div>
     );
-  } else if (kind === 'image') {
+  }
+
+  // 卡片气泡：红包/转账/亲属卡/位置/文字图片（wx-pay 克隆机主卡片，顶对齐）
+  if (kind === 'redpacket' || kind === 'transfer' || kind === 'family' || kind === 'location' || kind === 'textcard') {
+    const amt = amount ?? 0;
+    const card: ReactNode =
+      kind === 'redpacket' ? (
+        <PeekRpCard me={me} amount={amt} blessing={text} sub="待领取" />
+      ) : kind === 'transfer' ? (
+        <PeekTrCard me={me} amount={amt} note={text} sub="待收款" />
+      ) : kind === 'family' ? (
+        <PeekFamCard me={me} peerName={peerName || 'TA'} monthlyLimit={amt} message={text} />
+      ) : kind === 'location' ? (
+        <PeekLocCard name={text} me={me} />
+      ) : (
+        <PeekTextCard text={text} me={me} />
+      );
+    return (
+      <div className={rowCls(true)}>
+        {avatar}
+        {card}
+      </div>
+    );
+  }
+
+  // 图片消息：实拍真图 = 机主 ImageMsgBubble 同款几何；TA 相册占位（无 src）= 渐变卡 + 描述
+  if (kind === 'image') {
     const m = text.match(/^(.*?)[（(](.*?)[）)]$/);
-    body = (
+    const body: ReactNode = src ? (
+      <span className="block overflow-hidden rounded-[6px]">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={src} alt={m ? m[1] : text} className="block max-h-[220px] w-auto min-w-[110px] max-w-[168px] object-cover" draggable={false} />
+      </span>
+    ) : (
       <span className="block w-[168px]">
         <span className="flex h-[120px] items-end justify-end overflow-hidden rounded-[10px] bg-gradient-to-br from-[#ffd9c0] to-[#e2a58c] px-2 pb-1.5 dark:from-[#5a4638] dark:to-[#3d2f26]">
           <ImageIcon className="h-7 w-7 text-white/85" strokeWidth={1.6} aria-hidden="true" />
@@ -344,20 +505,49 @@ function WxChatBubble({
         {m ? <span className="block truncate text-[11px] opacity-65">{m[2]}</span> : null}
       </span>
     );
-  } else {
-    body = text;
-  }
-  return (
-    <div className={`flex w-full items-end gap-2 ${me ? 'justify-end' : 'justify-start'}`}>
-      {!me && avatar}
-      <div
-        className={`max-w-[70%] whitespace-pre-wrap break-words rounded-[6px] px-3 py-[7px] text-[15px] leading-relaxed shadow-sm ${
-          me ? 'bg-[#95EC69] text-black' : 'bg-white text-black dark:bg-[#2C2C2E] dark:text-white'
-        }`}
-      >
+    return (
+      <div className={rowCls(true)}>
+        {avatar}
         {body}
       </div>
-      {me && avatar}
+    );
+  }
+
+  // 文字/语音：同一只装扮气泡容器（语音 = 真回放钮 + 波形 + 时长，回放内部机制保持不变）
+  const body: ReactNode =
+    kind === 'voice' ? (
+      <span className="flex items-center gap-1.5">
+        <button
+          type="button"
+          onClick={src ? togglePlay : undefined}
+          aria-label={src ? (playing ? '暂停语音' : '播放语音') : '语音消息'}
+          className={`shrink-0 transition active:scale-90 ${src ? '' : 'cursor-default'}`}
+        >
+          {playing ? (
+            <Square className="h-[13px] w-[13px] fill-current opacity-80" aria-hidden="true" />
+          ) : (
+            <Play className="h-[15px] w-[15px] fill-current opacity-80" aria-hidden="true" />
+          )}
+        </button>
+        <span className="flex items-end gap-[2px]" aria-hidden="true">
+          {waveBars.map((v, k) => (
+            <span key={k} className="inline-block w-[2.5px] rounded-full bg-current opacity-70" style={{ height: Math.max(4, Math.round(v * 17)) }} />
+          ))}
+        </span>
+        <span className="shrink-0 pl-0.5 text-[12px] tabular-nums opacity-80" data-testid="peek-wx-voice-dur">
+          {dur ? `${dur}″` : '3″'}
+        </span>
+      </span>
+    ) : (
+      <InlineEmojiText app="wx" text={text} imgSize={22} className="inline" />
+    );
+  return (
+    <div className={rowCls(false)}>
+      {avatar}
+      <div className={bubCls} style={bubStyle}>
+        {tail}
+        {body}
+      </div>
     </div>
   );
 }
@@ -369,6 +559,8 @@ type PeekWxSub =
   | { kind: 'favorites' }
   | { kind: 'wxSettings' }
   | { kind: 'look' }
+  /** v4.9.87 第 11 轮：气泡主题页（发现→主题；wx-pay.tsx 承载） */
+  | { kind: 'theme' }
   | { kind: 'empty'; title: string; desc: string; icon: ReactNode };
 
 export function PeekWxPage({ ctx, realMsgs, realSource }: { ctx: PeekPageCtx; realMsgs: RealChatLine[]; realSource: string }) {
@@ -383,13 +575,25 @@ export function PeekWxPage({ ctx, realMsgs, realSource }: { ctx: PeekPageCtx; re
   const [toastMsg, showToast] = usePeekToast();
   const busy = ctx.busySection === 'wxChats' || ctx.busySection === 'moments';
 
-  /** v4.9.84 机主令「微信也可以给别人发消息」：发出去的新回合按会话叠加（不落盘、
- *  本次进 App 有效；「我们」会话是真实聊天，保持只能看）
- * v4.9.85：支持文字/语音/图片三种消息（语音对面必察觉不是 TA） */
+  /** v4.9.84 机主令「微信也可以给别人发消息」：发出去的新回合按会话叠加（不落盘、本次进 App 有效）
+ * v4.9.85：支持文字/语音/图片三种消息（语音对面必察觉不是 TA）
+ * v4.9.87 第 11 轮：机主置顶会话也能发（真实投递进机主微信）+ 新卡片消息类型进 liveLines */
   const [liveLines, setLiveLines] = useState<Record<string, PeekChatTurn[]>>({});
   const [liveTyping, setLiveTyping] = useState<string | null>(null);
   const [liveAware, setLiveAware] = useState<string | null>(null);
   const [chatInput, setChatInput] = useState('');
+  /** v4.9.87 红包/转账/亲属卡发起页（owner = 发给机主自己；peer = 发给这位亲友） */
+  const [ownerCompose, setOwnerCompose] = useState<'redpacket' | 'transfer' | 'family' | null>(null);
+  const [peerCompose, setPeerCompose] = useState<{ s: WxSession; kind: 'redpacket' | 'transfer' | 'family' } | null>(null);
+  /** v4.9.87 亲友会话「通话」入口：PeekCallScreen 全屏覆盖层（替 TA 拨给对面） */
+  const [callPeer, setCallPeer] = useState<PeekPeer | null>(null);
+  /** v4.9.87 TA 手机微信的气泡装扮（发现→主题页换装，返回聊天时重读 kv 生效） */
+  const styleCfg = useMemo<BubbleStyleConfig>(
+    () => ({ wx: loadPeekWxStyle(ctx.contact.id), sms: { kind: 'default' as const } }),
+    // sub 关闭时重算：主题页刚 savePeekWxStyle 过，回聊天页立即生效
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [ctx.contact.id, sub],
+  );
   const wxListRef = useRef<HTMLDivElement | null>(null);
 
   const sessions = useMemo<WxSession[]>(() => {
@@ -426,17 +630,36 @@ export function PeekWxPage({ ctx, realMsgs, realSource }: { ctx: PeekPageCtx; re
     else ctx.onBack();
   }, [ctx, momentsOpen, openChat, sub]);
 
-  /** v4.9.85：替 TA 给这位亲友发消息（文字/语音/图片；对面按人设回复；可自报身份；语音对面必察觉） */
+  /** v4.9.85：替 TA 给这位亲友发消息（对面按人设回复；可自报身份；语音对面必察觉）
+ * v4.9.87 第 11 轮：全面支持红包/转账/亲属卡/位置/文字图片新消息类型 +
+ * 每次替 TA 发消息都记行动日志（pushPeekAction——TA 在真实聊天里分得清哪些是自己发的） */
   const sendLiveTurn = useCallback(
     (turn: PeekChatTurn) => {
       const s = openChatRef.current;
       if (!s || s.key === 'owner' || liveTyping === s.key) return;
       if (turn.kind === 'text' && !turn.text.trim()) return;
+      if ((turn.kind === 'location' || turn.kind === 'textcard') && !turn.text.trim()) return;
       setChatInput('');
       const base = [...s.lines, ...(liveLines[s.key] ?? [])].map((ln) => ({ me: ln.me, text: ln.text }));
       const next = [...(liveLines[s.key] ?? []), turn];
       setLiveLines((m) => ({ ...m, [s.key]: next }));
       setLiveTyping(s.key);
+      // 行动日志：替 TA 发的每条消息都记着（by='owner'，TA 知道是对象替TA发的）；
+      // 红包/转账/亲属卡已在 wx-pay 的支付管线里记过一笔（含金额与祝福语），这里不重复记
+      try {
+        const kind = turn.kind ?? 'text';
+        if (kind !== 'redpacket' && kind !== 'transfer' && kind !== 'family') {
+          const act =
+            kind === 'text' ? `发了一条消息：“${turn.text}”`
+            : kind === 'voice' ? `发了一条${turn.dur ?? 3}秒语音`
+            : kind === 'image' ? '发了一张照片'
+            : kind === 'sticker' ? '发了一个表情包'
+            : kind === 'location' ? `发了一个位置：${turn.text}`
+            : kind === 'textcard' ? `发了一张文字图片：“${turn.text}”`
+            : '';
+          if (act) pushPeekAction(ctx.contact.id, `用TA的微信给「${s.name}」${act}`);
+        }
+      } catch { /* 日志失败不阻塞聊天 */ }
       const peer: PeekPeer = {
         name: s.remark ? `${s.remark}（${s.sub.split(' · ')[0]}）` : s.name,
         relation: s.sub.split(' · ').pop() || s.sub,
@@ -489,8 +712,10 @@ export function PeekWxPage({ ctx, realMsgs, realSource }: { ctx: PeekPageCtx; re
   }
 
   // ---------------- 聊天详情页（同款绿泡聊天页 + 右上 ⋯ 聊天设置入口；
-  //     v4.9.84：TA 的亲友会话可真发消息，「我们」真实会话仍只能看；
-  //     v4.9.85：输入条升级 PeekChatComposer——表情/语音/图片全能发） ----------------
+  //     v4.9.84：TA 的亲友会话可真发消息；v4.9.85 输入条 PeekChatComposer——表情/语音/图片全能发；
+  //     v4.9.87 第 11 轮机主令：置顶「机主」会话从「只能看」升级「能发」——机主在 TA 的
+  //     手机里以 TA 的身份给自己发微信/红包/转账/亲属卡 → 真实投递进机主自己的微信
+  //     （deliverProactiveMsg / deliverCardMsg），不自动回复；亲友会话支持全部新消息类型 ----------------
   if (openChat) {
     const isOwnerChat = openChat.key === 'owner';
     const shownLines: PeekChatTurn[] = [
@@ -499,6 +724,69 @@ export function PeekWxPage({ ctx, realMsgs, realSource }: { ctx: PeekPageCtx; re
     ];
     const typingNow = liveTyping === openChat.key;
     const awareNow = liveAware === openChat.key;
+    /** 机主在 TA 手机里的「机主」本人（红包/转账/亲属卡的收款人） */
+    const ownerPeerName = pack.remark || ownerName || '机主';
+    const ownerAvatarEl = <WxAvatar src={ownerAvatar} alt={ownerPeerName} size={54} />;
+    /** 机主会话：本地先上屏（TA 手机里看得到） */
+    const pushOwnerTurn = (turn: PeekChatTurn) => {
+      setLiveLines((m) => ({ ...m, owner: [...(m.owner ?? []), turn] }));
+    };
+    /** 行动日志 + 以 TA 的身份真实投递进机主微信（fire-and-forget，失败吐司不阻塞 UI） */
+    const deliverOwnerText = (
+      texts: string[],
+      note: string,
+      action: string,
+      image?: { src: string; desc: string },
+    ) => {
+      try {
+        pushPeekAction(ctx.contact.id, action);
+      } catch { /* 日志失败不阻塞 */ }
+      void (async () => {
+        try {
+          await deliverProactiveMsg('wx', ctx.contact, texts, { kind: 'auto', note }, image);
+          showToast('TA 给你发了一条微信，去自己的微信看看吧');
+        } catch (err) {
+          showToast(err instanceof Error ? err.message : '消息没发出去，再试一次');
+        }
+      })();
+    };
+    /** 红包/转账/亲属卡：先上屏再 deliverCardMsg 落进机主真实微信（可领取/可收款） */
+    const deliverOwnerCard = (turn: PeekChatTurn) => {
+      pushOwnerTurn(turn);
+      const amt = Math.round((typeof turn.amount === 'number' ? turn.amount : 0) * 100) / 100;
+      const id = `pk-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const time = Date.now();
+      try {
+        if (turn.kind === 'redpacket') {
+          deliverCardMsg(
+            ctx.contact,
+            { id, role: 'peer', content: '', time, kind: 'redpacket', rp: { amount: amt, blessing: turn.text, opened: false } },
+            '[红包]',
+          );
+        } else if (turn.kind === 'transfer') {
+          deliverCardMsg(
+            ctx.contact,
+            { id, role: 'peer', content: '', time, kind: 'transfer', tr: { amount: amt, note: turn.text, received: false } },
+            '[转账]',
+          );
+        } else {
+          deliverCardMsg(
+            ctx.contact,
+            { id, role: 'peer', content: '', time, kind: 'family', fam: { monthlyLimit: amt, relation: '对象', message: turn.text, claimed: false, used: 0, method: '零钱' } },
+            '[亲属卡]',
+          );
+        }
+        showToast('已用TA的微信发给你，去你的微信看看');
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : '卡片没发出去，再试一次');
+      }
+    };
+    /** 亲友会话的通话对象（PeekCallScreen 用；最近 8 行喂给对面当上下文） */
+    const chatPeer: PeekPeer = {
+      name: openChat.name,
+      relation: openChat.sub.split(' · ').pop() || openChat.sub,
+      lines: shownLines.slice(-8).map((ln) => `${ln.me ? charName : openChat.name}：「${ln.text}」`),
+    };
     return (
       <div className="relative flex h-full w-full flex-col bg-[#EDEDED] text-black dark:bg-[#111111] dark:text-white">
         <div className="flex min-h-11 shrink-0 items-center gap-1 border-b border-black/5 bg-[#EDEDED] px-2 pt-[54px] dark:border-white/10 dark:bg-[#111111]">
@@ -543,7 +831,13 @@ export function PeekWxPage({ ctx, realMsgs, realSource }: { ctx: PeekPageCtx; re
                   text={ln.text}
                   kind={ln.kind}
                   dur={ln.dur}
+                  src={ln.src}
+                  wave={ln.wave}
+                  amount={ln.amount}
                   avatar={ln.me ? taAvatarEl : <WxAvatar src={openChat.avatar} alt={openChat.name} size={38} />}
+                  styleCfg={styleCfg}
+                  i={i}
+                  peerName={openChat.name}
                 />
               ))
             )}
@@ -570,29 +864,195 @@ export function PeekWxPage({ ctx, realMsgs, realSource }: { ctx: PeekPageCtx; re
           </div>
         </div>
         {isOwnerChat ? (
-          <div className="shrink-0 border-t border-black/10 bg-[#F7F7F7] px-3 py-2 dark:border-white/10 dark:bg-[#1A1A1A]">
-            <div className="flex h-9 items-center rounded-[4px] bg-white px-3 text-[13px] text-black/30 dark:bg-[#2C2C2E] dark:text-white/30">
-              这是你们的真实聊天 · 想说话就用你自己的微信
-            </div>
-          </div>
+          /* v4.9.87 机主置顶会话「能发」：以 TA 的身份给机主自己发微信 → 真实投递进机主微信（不自动回复） */
+          <PeekComposer
+            scene="wx"
+            value={chatInput}
+            onChange={setChatInput}
+            onSend={(t) => {
+              const text = t.trim();
+              if (!text) return;
+              setChatInput('');
+              pushOwnerTurn({ me: true, text, kind: 'text' });
+              deliverOwnerText(
+                [text],
+                '机主在查手机里用TA的微信给自己发了一条消息',
+                `用TA的微信给你自己发了一条消息：“${text}”`,
+              );
+            }}
+            onSendVoice={(v) => {
+              pushOwnerTurn({ me: true, text: v.transcript || `（${v.sec}秒语音）`, kind: 'voice', dur: v.sec, wave: v.wave, src: v.audioUrl || undefined });
+              deliverOwnerText(
+                [v.transcript || `（${v.sec}秒语音）`],
+                '机主在查手机里用TA的微信给自己发了一条语音（转文字）',
+                `用TA的微信给你自己发了一条${v.sec}秒语音`,
+              );
+            }}
+            onSendImage={(caption, src) => {
+              pushOwnerTurn({ me: true, text: caption, kind: 'image', src });
+              if (src && src.startsWith('data:image/')) {
+                deliverOwnerText(
+                  [caption || '发来一张照片'],
+                  '机主在查手机里用TA的微信给自己发了一张照片',
+                  '用TA的微信给你自己发了一张照片',
+                  { src, desc: caption },
+                );
+              } else {
+                /* TA 相册占位没有真图：只投递文字摘要 */
+                deliverOwnerText(
+                  [`[图片] ${caption}`.trim()],
+                  '机主在查手机里用TA的微信给自己发了一张照片',
+                  '用TA的微信给你自己发了一张照片',
+                );
+              }
+            }}
+            onSendSticker={(s) => {
+              pushOwnerTurn({ me: true, text: s.meaning, kind: 'sticker', src: s.src });
+              deliverOwnerText(
+                [`[表情包] ${s.meaning}`],
+                '机主在查手机里用TA的微信给自己发了一个表情包',
+                '用TA的微信给你自己发了一个表情包',
+              );
+            }}
+            onSendLocation={(name) => {
+              pushOwnerTurn({ me: true, kind: 'location', text: name });
+              deliverOwnerText(
+                [`[位置] ${name}`],
+                '机主在查手机里用TA的微信给自己发了一个位置',
+                `用TA的微信给你自己发了一个位置：${name}`,
+              );
+            }}
+            onSendTextCard={(t) => {
+              pushOwnerTurn({ me: true, kind: 'textcard', text: t });
+              deliverOwnerText(
+                [t],
+                '机主在查手机里用TA的微信给自己发了一张文字图片',
+                `用TA的微信给你自己发了一张文字图片：“${t}”`,
+              );
+            }}
+            onComposeOpen={(k) => setOwnerCompose(k)}
+            onStartCall={() => {
+              /* TA 的微信点了通话 = 机主自己的手机响起来（复用全套真来电链路；语音/视频同入口） */
+              try {
+                const ok = triggerBlockCall(ctx.contact, '机主在查手机里用TA的微信点了视频通话');
+                showToast(ok ? '正在用 TA 的微信呼叫你自己…' : '现在不太方便拨，稍后再试');
+              } catch {
+                showToast('现在不太方便拨，稍后再试');
+              }
+            }}
+            photos={pack.album.map((p) => ({ title: p.title, desc: p.desc }))}
+            placeholder="以 TA 的身份给自己发一条微信…"
+            testId="peek-wx-chat-input"
+          />
         ) : (
-          <PeekChatComposer
+          /* 亲友会话：v4.9.87 新增红包/转账/亲属卡入口 + 位置/文字图 + 通话入口 */
+          <PeekComposer
             scene="wx"
             value={chatInput}
             onChange={setChatInput}
             onSend={(t) => sendLiveTurn({ me: true, text: t, kind: 'text' })}
-            onSendVoice={(sec) => sendLiveTurn({ me: true, text: '', kind: 'voice', dur: sec })}
-            onSendImage={(caption) => sendLiveTurn({ me: true, text: caption, kind: 'image' })}
+            onSendVoice={(v) =>
+              sendLiveTurn({
+                me: true,
+                text: v.transcript || `（${v.sec}秒语音）`,
+                kind: 'voice',
+                dur: v.sec,
+                wave: v.wave,
+                src: v.audioUrl || undefined,
+              })
+            }
+            onSendImage={(caption, src) => sendLiveTurn({ me: true, text: caption, kind: 'image', src })}
+            onSendSticker={(s) => sendLiveTurn({ me: true, text: s.meaning, kind: 'sticker', src: s.src })}
+            onComposeOpen={(k) => setPeerCompose({ s: openChat, kind: k })}
+            onSendLocation={(name) => sendLiveTurn({ me: true, kind: 'location', text: name })}
+            onSendTextCard={(t) => sendLiveTurn({ me: true, kind: 'textcard', text: t })}
+            onStartCall={() => setCallPeer(chatPeer)}
             photos={pack.album.map((p) => ({ title: p.title, desc: p.desc }))}
             busy={typingNow}
             testId="peek-wx-chat-input"
+          />
+        )}
+        {/* v4.9.87 发起页整屏覆盖层（发起页内部自带密码键盘 + 扣 TA 零钱 + 行动日志）：
+            机主会话 = 发给机主自己（onSent 走 deliverOwnerCard 落机主真实微信） */}
+        {ownerCompose === 'redpacket' ? (
+          <PeekWxRedPacketCompose
+            ctx={ctx}
+            peerName={ownerPeerName}
+            peerAvatar={ownerAvatarEl}
+            onBack={() => setOwnerCompose(null)}
+            onSent={deliverOwnerCard}
+          />
+        ) : null}
+        {ownerCompose === 'transfer' ? (
+          <PeekWxTransferCompose
+            ctx={ctx}
+            peerName={ownerPeerName}
+            peerAvatar={ownerAvatarEl}
+            onBack={() => setOwnerCompose(null)}
+            onSent={deliverOwnerCard}
+          />
+        ) : null}
+        {ownerCompose === 'family' ? (
+          <PeekWxFamilyGive
+            ctx={ctx}
+            peerName={ownerPeerName}
+            peerAvatar={ownerAvatarEl}
+            relationChips={['对象']}
+            onBack={() => setOwnerCompose(null)}
+            onSent={deliverOwnerCard}
+          />
+        ) : null}
+        {/* 亲友会话：发出去（sendLiveTurn 上屏 + 对面按人设回复 + 行动日志） */}
+        {peerCompose?.kind === 'redpacket' ? (
+          <PeekWxRedPacketCompose
+            ctx={ctx}
+            peerName={peerCompose.s.name}
+            peerAvatar={<WxAvatar src={peerCompose.s.avatar} alt={peerCompose.s.name} size={54} />}
+            onBack={() => setPeerCompose(null)}
+            onSent={(turn) => {
+              setPeerCompose(null);
+              sendLiveTurn(turn);
+            }}
+          />
+        ) : null}
+        {peerCompose?.kind === 'transfer' ? (
+          <PeekWxTransferCompose
+            ctx={ctx}
+            peerName={peerCompose.s.name}
+            peerAvatar={<WxAvatar src={peerCompose.s.avatar} alt={peerCompose.s.name} size={54} />}
+            onBack={() => setPeerCompose(null)}
+            onSent={(turn) => {
+              setPeerCompose(null);
+              sendLiveTurn(turn);
+            }}
+          />
+        ) : null}
+        {peerCompose?.kind === 'family' ? (
+          <PeekWxFamilyGive
+            ctx={ctx}
+            peerName={peerCompose.s.name}
+            peerAvatar={<WxAvatar src={peerCompose.s.avatar} alt={peerCompose.s.name} size={54} />}
+            onBack={() => setPeerCompose(null)}
+            onSent={(turn) => {
+              setPeerCompose(null);
+              sendLiveTurn(turn);
+            }}
+          />
+        ) : null}
+        {/* v4.9.87 亲友会话「通话」：替 TA 拨给这位亲友（PeekCallScreen 全屏覆盖层） */}
+        {callPeer && (
+          <PeekCallScreen
+            ctx={ctx}
+            peer={callPeer}
+            onEnd={() => showToast('这通电话不会留在 TA 的通话记录里，放心')}
+            onClose={() => setCallPeer(null)}
           />
         )}
       </div>
     );
   }
 
-  // ---------------- 子页路由（服务/收藏/看一看/微信设置/空状态——wx-extra.tsx 承载，整页切换） ----------------
+  // ---------------- 子页路由（服务/收藏/看一看/微信设置/主题/空状态——wx-extra + wx-pay 承载，整页切换） ----------------
   if (sub) {
     const onSubBack = () => setSub(null);
     switch (sub.kind) {
@@ -604,6 +1064,9 @@ export function PeekWxPage({ ctx, realMsgs, realSource }: { ctx: PeekPageCtx; re
         return <PeekWxSettingsPage ctx={ctx} onBack={onSubBack} />;
       case 'look':
         return <PeekWxLookPage ctx={ctx} onBack={onSubBack} />;
+      case 'theme':
+        /* v4.9.87 气泡主题页：点选 → savePeekWxStyle（styleCfg 依赖 sub，返回聊天页立即生效） */
+        return <PeekWxThemePage ctx={ctx} onBack={onSubBack} />;
       case 'empty':
         return <PeekWxEmptyPage title={sub.title} desc={sub.desc} icon={sub.icon} onBack={onSubBack} />;
     }
@@ -812,9 +1275,6 @@ export function PeekWxPage({ ctx, realMsgs, realSource }: { ctx: PeekPageCtx; re
         {tab === 'chats' && (
           <div className="min-h-full bg-white dark:bg-[#1A1A1A]">
             {sessions.map(renderSessionRow)}
-            <p className="px-4 py-3 text-center text-[10px] leading-relaxed text-black/30 dark:text-white/30">
-              TA 与亲友的聊天由 AI 按人设生成 · 置顶的「{pack.remark || ownerName || '机主'}」是真实聊天记录
-            </p>
           </div>
         )}
 
@@ -911,7 +1371,8 @@ export function PeekWxPage({ ctx, realMsgs, realSource }: { ctx: PeekPageCtx; re
             </div>
             <div className="wx-panel bg-white dark:bg-[#1A1A1A]">
               <WxMenuRow first label="游戏" icon={<WxIcGames />} onClick={() => ctx.onOpenApp?.('gamerecord')} />
-              <WxMenuRow label="主题" icon={<WxIcTheme />} onClick={() => ctx.onOpenApp?.('themes')} />
+              {/* v4.9.87 微信气泡主题入口：TA 手机微信的装扮（六款主题，只在TA手机上生效） */}
+              <WxMenuRow label="主题" icon={<WxIcTheme />} onClick={() => setSub({ kind: 'theme' })} />
             </div>
           </div>
         )}
@@ -925,9 +1386,6 @@ export function PeekWxPage({ ctx, realMsgs, realSource }: { ctx: PeekPageCtx; re
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-[20px] font-medium">{charName}</p>
                   <p className="mt-1 truncate text-[13px] text-black/40 dark:text-white/40">微信号：ta_wx_{contact.id.slice(0, 8)}</p>
-                  <span className="mt-1.5 inline-block rounded-[4px] bg-[#F2F2F2] px-2 py-[3px] text-[11px] text-black/50 dark:bg-white/10 dark:text-white/50">
-                    {contact.kind === 'npc' ? '配角' : contact.relation || contact.occupation || 'TA'}
-                  </span>
                 </div>
                 <ChevronRight className="h-[18px] shrink-0 text-black/25 dark:text-white/25" strokeWidth={2} aria-hidden="true" />
               </div>
@@ -1149,16 +1607,15 @@ export function PeekSmsPage({ ctx }: { ctx: PeekPageCtx }) {
               }
               className={`relative flex w-full items-center gap-3 overflow-hidden rounded-[22px] p-3.5 text-left transition active:scale-[0.98] ${GLASS}`}
             >
-              <Heart className="absolute -right-3 -top-3 h-16 w-16 fill-[#e8617c] opacity-10" aria-hidden="true" />
               {ownerAvatar ? (
                 // eslint-disable-next-line @next/next/no-img-element
-                <img src={ownerAvatar} alt="" className="h-[52px] w-[52px] shrink-0 rounded-full object-cover ring-2 ring-[#f2b6c1]" />
+                <img src={ownerAvatar} alt="" className="h-[52px] w-[52px] shrink-0 rounded-full object-cover" />
               ) : (
                 <DefaultAvatar size={52} className="shrink-0" />
               )}
               <div className="min-w-0 flex-1">
                 <p className="truncate text-[15px] font-semibold text-foreground">{pack.remark || ownerName || '机主'}</p>
-                <p className="mt-0.5 truncate text-[12px] text-muted-foreground">{ownerName || '机主'} · TA 的对象</p>
+                <p className="mt-0.5 truncate text-[12px] text-muted-foreground">{ownerName || '机主'}</p>
               </div>
             </button>
             {pack.wxChats.map((c, i) => (
@@ -1305,6 +1762,14 @@ export function PeekCallsPage({ ctx }: { ctx: PeekPageCtx }) {
       relation: rel ? `TA 的${rel}` : '通话记录里的联系人',
       lines: peerLines,
     };
+    /** v4.9.86 机主令：打给机主 = TA 打给我（机主的手机响起来，接听进电话 App 真和 TA 通话） */
+    const dialOwnerAsTa = () => {
+      const ok = triggerBlockCall(
+        ctx.contact,
+        `${ctx.charName}突然想${ownerName || '对象'}了，随手拨了个电话过去，想听听TA的声音、说说最近的事`,
+      );
+      if (!ok) showToast('现在不太方便拨，稍后再试');
+    };
     return (
       <div className="peek-page-in relative flex h-full w-full flex-col overflow-hidden bg-background text-foreground">
         {callPeer && (
@@ -1321,18 +1786,15 @@ export function PeekCallsPage({ ctx }: { ctx: PeekPageCtx }) {
           left={<BackToHome className="static!" onClick={() => setOpenCallName(null)} />}
         />
         <div className="min-h-0 flex-1 overflow-y-auto pb-8">
-          {/* 头部头像关系行 */}
+          {/* 头部头像行 */}
           <div className="flex flex-col items-center gap-2 pb-2 pt-5">
             {isOwner && ownerAvatar ? (
               // eslint-disable-next-line @next/next/no-img-element
-              <img src={ownerAvatar} alt="" className="h-[88px] w-[88px] rounded-full object-cover ring-2 ring-[#f2b6c1]" />
+              <img src={ownerAvatar} alt="" className="h-[88px] w-[88px] rounded-full object-cover" />
             ) : (
               <DefaultAvatar size={88} />
             )}
             <p className="text-[24px] font-bold leading-tight">{openCallName}</p>
-            <span className="rounded-full bg-muted px-3 py-1 text-[12px] font-medium text-muted-foreground">
-              {rel ? `TA 的${rel}` : isOwner ? 'TA 的对象' : '通话记录里的联系人'}
-            </span>
           </div>
           {/* 该名下通话列表（点哪条展开哪条的通话内容） */}
           <div className="px-4 pt-4">
@@ -1365,24 +1827,20 @@ export function PeekCallsPage({ ctx }: { ctx: PeekPageCtx }) {
                 ctx={ctx}
                 peer={detailPeer}
                 call={{ kind: activeCall.kind, when: activeCall.when }}
-                onCall={isOwner ? undefined : () => setCallPeer(detailPeer)}
               />
             </div>
           )}
-          {/* 真拨号（机主行不给打——打给自己怪怪的） */}
+          {/* 真拨号（v4.9.86：机主行也真能打——TA 打给我；其余替 TA 拨给对面） */}
           <div className="px-4">
             <button
               type="button"
-              onClick={() => (isOwner ? showToast('这是机主自己的号码呀') : setCallPeer(detailPeer))}
+              onClick={() => (isOwner ? dialOwnerAsTa() : setCallPeer(detailPeer))}
               data-testid="peek-call-detail-dial"
               className="mx-auto mt-5 flex h-[52px] w-[220px] items-center justify-center gap-2 rounded-full bg-[#34C759] text-[16px] font-semibold text-white shadow-lg transition active:scale-95"
             >
               <Phone className="h-5 w-5 fill-white" aria-hidden="true" />
-              打给 {openCallName}
+              {isOwner ? '打给 TA' : `打给 ${openCallName}`}
             </button>
-            {isOwner ? (
-              <p className="mt-3 text-center text-[11px] leading-relaxed text-muted-foreground/70">想 TA 了就用你自己的手机打给 TA 吧</p>
-            ) : undefined}
           </div>
         </div>
         {toastMsg && <PeekToast msg={toastMsg} />}
@@ -1507,11 +1965,8 @@ export function PeekCallsPage({ ctx }: { ctx: PeekPageCtx }) {
 
         {tab === 'favorites' && (
           <div className="flex-1 overflow-y-auto px-4 pb-2">
-            <div className="flex flex-col items-center justify-center gap-2 px-10 pt-8 text-center">
-              <Star className="h-10 w-10 fill-[#F5B800] text-[#F5B800]" aria-hidden="true" />
-              <p className="text-[15px] font-semibold text-foreground">个人收藏</p>
-            </div>
-            <ul className="mt-4 overflow-hidden rounded-[14px] bg-card">
+            {/* v4.9.86 机主令：个人收藏页不再摆「个人收藏」标题与星星图标（都在收藏夹里，再挂星多余） */}
+            <ul className="mt-2 overflow-hidden rounded-[14px] bg-card">
               <li>
                 <button
                   type="button"
@@ -1539,10 +1994,6 @@ export function PeekCallsPage({ ctx }: { ctx: PeekPageCtx }) {
                     )}
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-[16px] font-semibold leading-snug text-foreground">{pack.remark || ownerName || '机主'}</span>
-                      <span className="mt-0.5 flex items-center gap-1 text-[12.5px] text-muted-foreground">
-                        <Star className="h-[13px] w-[13px] fill-[#F5B800] text-[#F5B800]" strokeWidth={0} />
-                        <span>最爱</span>
-                      </span>
                     </span>
                     <PhoneIncoming className="h-4 w-4 shrink-0 text-[#34C759]" strokeWidth={2.2} aria-hidden="true" />
                   </span>
@@ -1559,11 +2010,10 @@ export function PeekCallsPage({ ctx }: { ctx: PeekPageCtx }) {
                     <span className="flex min-w-0 flex-1 items-center gap-3 py-2.5 text-left">
                       <DefaultAvatar size={44} className="shrink-0" />
                       <span className="min-w-0 flex-1">
-                        <span className="block truncate text-[16px] font-semibold leading-snug text-foreground">{c.peer}</span>
-                        <span className="mt-0.5 flex items-center gap-1 text-[12.5px] text-muted-foreground">
-                          <Star className="h-[13px] w-[13px] text-[#F5B800]" strokeWidth={1.8} />
-                          <span>常联系 · {c.relation}</span>
-                        </span>
+                        <span className="block truncate text-[16px] font-semibold leading-snug text-foreground">{c.remark || c.peer}</span>
+                        {c.remark ? (
+                          <span className="mt-0.5 block truncate text-[12.5px] text-muted-foreground">{c.peer}</span>
+                        ) : null}
                       </span>
                     </span>
                   </button>
@@ -1597,17 +2047,16 @@ export function PeekCallsPage({ ctx }: { ctx: PeekPageCtx }) {
                 >
                   {ownerAvatar ? (
                     // eslint-disable-next-line @next/next/no-img-element
-                    <img src={ownerAvatar} alt="" className="h-11 w-11 shrink-0 rounded-full object-cover ring-2 ring-[#f2b6c1]" />
+                    <img src={ownerAvatar} alt="" className="h-11 w-11 shrink-0 rounded-full object-cover" />
                   ) : (
                     <DefaultAvatar size={44} className="shrink-0" />
                   )}
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-[16px] font-semibold leading-snug text-foreground">{pack.remark || ownerName || '机主'}</span>
                     <span className="mt-0.5 block truncate text-[12.5px] text-muted-foreground">
-                      {ownerName || '机主'} · TA 的对象
+                      {ownerName || '机主'}
                     </span>
                   </span>
-                  <Heart className="h-4 w-4 shrink-0 fill-[#e8617c] text-[#e8617c]" aria-hidden="true" />
                 </button>
               </li>
               {pack.wxChats.map((c, i) => (
@@ -1621,9 +2070,9 @@ export function PeekCallsPage({ ctx }: { ctx: PeekPageCtx }) {
                     <DefaultAvatar size={44} className="shrink-0" />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-[16px] font-semibold leading-snug text-foreground">{c.remark || c.peer}</span>
-                      <span className="mt-0.5 block truncate text-[12.5px] text-muted-foreground">
-                        {c.remark ? `${c.peer} · ${c.relation}` : c.relation}
-                      </span>
+                      {c.remark ? (
+                        <span className="mt-0.5 block truncate text-[12.5px] text-muted-foreground">{c.peer}</span>
+                      ) : null}
                     </span>
                     <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground/50" aria-hidden="true" />
                   </button>
@@ -2686,17 +3135,20 @@ function TaAppearanceThumb({ variant }: { variant: 'light' | 'dark' | 'auto' }) 
 export function PeekThemesPage({ ctx }: { ctx: PeekPageCtx }) {
   const [appearance, setAppearance] = useState<'light' | 'dark' | 'auto'>(['light', 'dark', 'auto'][hashOf(ctx.contact.id, 7) % 3] as 'light' | 'dark' | 'auto');
   const [iconStyle, setIconStyle] = useState<IconStyle>(TA_ICON_STYLES[hashOf(ctx.contact.id, 13) % 3].value);
-  /** 机主上传壁纸的标记 desc（「换回 AI 壁纸」按钮按它判断） */
+  /** 机主上传壁纸的标记 desc（「恢复」按钮按它判断） */
   const UPLOADED_DESC = '机主上传';
   const uploaded = ctx.wall?.desc === UPLOADED_DESC && !!ctx.wall?.src;
+  /** v4.9.88：锁屏单独传过图（与主屏互不影响） */
+  const lockUploaded = ctx.wall?.lockDesc === UPLOADED_DESC && !!ctx.wall?.lockSrc;
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const lockFileRef = useRef<HTMLInputElement | null>(null);
 
   /** v4.9.80 机主令「TA 的壁纸可以从手机上传」：从机主手机选图，缩到最长边 1280 的
-   *  JPEG dataURL（巨图防撑爆 IndexedDB），交给 ctx.onWallUpload 全局生效并缓存 */
-  const onPickWall = (e: ChangeEvent<HTMLInputElement>) => {
+   *  JPEG dataURL（巨图防撑爆 IndexedDB）；v4.9.88 起主屏/锁屏各传各的（cb 决定落到哪个槽） */
+  const pickImage = (e: ChangeEvent<HTMLInputElement>, cb?: (src: string) => void) => {
     const f = e.target.files?.[0];
     e.target.value = '';
-    if (!f || !f.type.startsWith('image/')) return;
+    if (!f || !f.type.startsWith('image/') || !cb) return;
     const reader = new FileReader();
     reader.onload = () => {
       const url = String(reader.result || '');
@@ -2705,21 +3157,23 @@ export function PeekThemesPage({ ctx }: { ctx: PeekPageCtx }) {
       img.onload = () => {
         const max = 1280;
         const scale = Math.min(1, max / Math.max(img.width, img.height));
-        if (scale >= 1) { ctx.onWallUpload?.(url); return; }
+        if (scale >= 1) { cb(url); return; }
         const canvas = document.createElement('canvas');
         canvas.width = Math.max(1, Math.round(img.width * scale));
         canvas.height = Math.max(1, Math.round(img.height * scale));
         const g = canvas.getContext('2d');
-        if (!g) { ctx.onWallUpload?.(url); return; }
+        if (!g) { cb(url); return; }
         g.drawImage(img, 0, 0, canvas.width, canvas.height);
-        try { ctx.onWallUpload?.(canvas.toDataURL('image/jpeg', 0.86)); }
-        catch { ctx.onWallUpload?.(url); }
+        try { cb(canvas.toDataURL('image/jpeg', 0.86)); }
+        catch { cb(url); }
       };
-      img.onerror = () => ctx.onWallUpload?.(url);
+      img.onerror = () => cb(url);
       img.src = url;
     };
     reader.readAsDataURL(f);
   };
+  const onPickHomeWall = (e: ChangeEvent<HTMLInputElement>) => pickImage(e, (src) => ctx.onWallUpload?.(src));
+  const onPickLockWall = (e: ChangeEvent<HTMLInputElement>) => pickImage(e, (src) => ctx.onLockWallUpload?.(src));
 
   const groupCard = 'mx-4 overflow-hidden rounded-[20px] bg-white/60 shadow-[0_8px_28px_rgba(17,24,39,0.07)] ring-1 ring-white/70 backdrop-blur-2xl dark:bg-white/[0.06] dark:ring-white/[0.09]';
   const sectionTitle = 'mb-2 mt-6 px-8 text-[13px] text-muted-foreground';
@@ -2759,18 +3213,18 @@ export function PeekThemesPage({ ctx }: { ctx: PeekPageCtx }) {
           TA 的手机当前用的是{TA_APPEARANCES.find((o) => o.value === appearance)?.name}外观
         </p>
 
-        {/* 壁纸 */}
+        {/* 壁纸（v4.9.88 机主令：主屏/锁屏可分别从机主手机上传不同的图） */}
         <div className={sectionTitle}>壁纸</div>
         <div className="grid grid-cols-2 items-stretch gap-3 px-0">
           <div className="flex flex-col overflow-hidden rounded-[20px] bg-white/60 p-3 shadow-[0_8px_28px_rgba(17,24,39,0.07)] ring-1 ring-white/70 backdrop-blur-2xl dark:bg-white/[0.06] dark:ring-white/[0.09]">
             <div className="flex min-h-[20px] items-center gap-1.5">
               <ImageIcon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" strokeWidth={2.2} aria-hidden="true" />
-              <span className="text-[13px] font-semibold leading-tight text-foreground">TA 的壁纸</span>
+              <span className="text-[13px] font-semibold leading-tight text-foreground">主屏壁纸</span>
             </div>
             <div className="relative mt-2 h-[118px] w-[62px] self-center overflow-hidden rounded-[12px] border border-border/70 shadow-[0_2px_8px_rgba(0,0,0,0.18)]">
               {ctx.wall?.src ? (
                 // eslint-disable-next-line @next/next/no-img-element
-                <img src={ctx.wall.src} alt="TA 的壁纸" className="absolute inset-0 h-full w-full object-cover" />
+                <img src={ctx.wall.src} alt="TA 的主屏壁纸" className="absolute inset-0 h-full w-full object-cover" />
               ) : (
                 <div
                   className="absolute inset-0"
@@ -2784,18 +3238,38 @@ export function PeekThemesPage({ ctx }: { ctx: PeekPageCtx }) {
               </div>
             </div>
             <p className="mt-2 line-clamp-2 text-center text-[11px] leading-none text-muted-foreground">
-              {uploaded ? '机主给 TA 传的壁纸' : (ctx.pack.device.wallpaper || 'TA 的壁纸')}
+              {uploaded ? '机主给 TA 传的主屏壁纸' : (ctx.pack.device.wallpaper || 'TA 的主屏壁纸')}
             </p>
+            <div className="mt-2 flex items-center justify-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => fileRef.current?.click()}
+                className="flex items-center gap-1 rounded-full bg-white/80 px-2.5 py-1.5 text-[11px] font-medium text-foreground shadow-sm ring-1 ring-black/[0.06] backdrop-blur-xl transition active:scale-95 dark:bg-white/10 dark:ring-white/10"
+              >
+                <ImageIcon className="h-3.5 w-3.5" strokeWidth={2.2} aria-hidden="true" />
+                从手机上传
+              </button>
+              {uploaded && (
+                <button
+                  type="button"
+                  onClick={() => ctx.onWallReset?.()}
+                  className="flex items-center gap-1 rounded-full bg-white/80 px-2.5 py-1.5 text-[11px] font-medium text-[#a17207] shadow-sm ring-1 ring-black/[0.06] backdrop-blur-xl transition active:scale-95 dark:bg-white/10 dark:ring-white/10 dark:text-[#ffd35c]"
+                >
+                  <Sparkles className="h-3.5 w-3.5" strokeWidth={2.2} aria-hidden="true" />
+                  恢复
+                </button>
+              )}
+            </div>
           </div>
           <div className="flex flex-col overflow-hidden rounded-[20px] bg-white/60 p-3 shadow-[0_8px_28px_rgba(17,24,39,0.07)] ring-1 ring-white/70 backdrop-blur-2xl dark:bg-white/[0.06] dark:ring-white/[0.09]">
             <div className="flex min-h-[20px] items-center gap-1.5">
               <Lock className="h-3.5 w-3.5 shrink-0 text-muted-foreground" strokeWidth={2.2} aria-hidden="true" />
-              <span className="text-[13px] font-semibold leading-tight text-foreground">TA 的锁屏</span>
+              <span className="text-[13px] font-semibold leading-tight text-foreground">锁屏壁纸</span>
             </div>
             <div className="relative mt-2 h-[118px] w-[62px] self-center overflow-hidden rounded-[12px] border border-border/70 shadow-[0_2px_8px_rgba(0,0,0,0.18)]">
-              {ctx.wall?.src ? (
+              {(ctx.wall?.lockSrc ?? ctx.wall?.src) ? (
                 // eslint-disable-next-line @next/next/no-img-element
-                <img src={ctx.wall.src} alt="TA 的锁屏壁纸" className="absolute inset-0 h-full w-full object-cover" />
+                <img src={ctx.wall?.lockSrc ?? ctx.wall?.src ?? ''} alt="TA 的锁屏壁纸" className="absolute inset-0 h-full w-full object-cover" />
               ) : (
                 <div
                   className="absolute inset-0"
@@ -2810,42 +3284,50 @@ export function PeekThemesPage({ ctx }: { ctx: PeekPageCtx }) {
               </div>
             </div>
             <p className="mt-2 text-center text-[11px] leading-none text-muted-foreground">
-              {uploaded ? '锁屏也换上了机主传的壁纸' : '锁屏同款壁纸 · 时间是 TA 想你的时刻'}
+              {lockUploaded ? '机主给 TA 传的锁屏壁纸' : '没单独传图时跟主屏同一张'}
             </p>
+            <div className="mt-2 flex items-center justify-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => lockFileRef.current?.click()}
+                className="flex items-center gap-1 rounded-full bg-white/80 px-2.5 py-1.5 text-[11px] font-medium text-foreground shadow-sm ring-1 ring-black/[0.06] backdrop-blur-xl transition active:scale-95 dark:bg-white/10 dark:ring-white/10"
+              >
+                <ImageIcon className="h-3.5 w-3.5" strokeWidth={2.2} aria-hidden="true" />
+                从手机上传
+              </button>
+              {lockUploaded && (
+                <button
+                  type="button"
+                  onClick={() => ctx.onLockWallReset?.()}
+                  className="flex items-center gap-1 rounded-full bg-white/80 px-2.5 py-1.5 text-[11px] font-medium text-[#a17207] shadow-sm ring-1 ring-black/[0.06] backdrop-blur-xl transition active:scale-95 dark:bg-white/10 dark:ring-white/10 dark:text-[#ffd35c]"
+                >
+                  <Sparkles className="h-3.5 w-3.5" strokeWidth={2.2} aria-hidden="true" />
+                  恢复
+                </button>
+              )}
+            </div>
           </div>
         </div>
 
-        {/* 机主上传壁纸（v4.9.80 机主令「TA 的壁纸可以从手机上传」） */}
-        <div className="mt-3 flex items-center justify-center gap-2.5 px-4">
-          <button
-            type="button"
-            onClick={() => fileRef.current?.click()}
-            className="flex items-center gap-1.5 rounded-full bg-white/70 px-4 py-2 text-[13px] font-medium text-foreground shadow-sm ring-1 ring-white/70 backdrop-blur-xl transition active:scale-95 dark:bg-white/10 dark:ring-white/10"
-          >
-            <ImageIcon className="h-4 w-4" strokeWidth={2.2} aria-hidden="true" />
-            从手机上传壁纸
-          </button>
-          {uploaded && (
-            <button
-              type="button"
-              onClick={() => ctx.onWallReset?.()}
-              className="flex items-center gap-1.5 rounded-full bg-white/70 px-4 py-2 text-[13px] font-medium text-[#a17207] shadow-sm ring-1 ring-white/70 backdrop-blur-xl transition active:scale-95 dark:bg-white/10 dark:ring-white/10 dark:text-[#ffd35c]"
-            >
-              <Sparkles className="h-4 w-4" strokeWidth={2.2} aria-hidden="true" />
-              换回 AI 壁纸
-            </button>
-          )}
-        </div>
+        {/* 主屏/锁屏各自的选图入口（v4.9.80 起可上传；v4.9.88 起两槽分开） */}
         <input
           ref={fileRef}
           type="file"
           accept="image/*"
-          aria-label="从手机上传 TA 的壁纸"
+          aria-label="从手机上传 TA 的主屏壁纸"
           className="hidden"
-          onChange={onPickWall}
+          onChange={onPickHomeWall}
+        />
+        <input
+          ref={lockFileRef}
+          type="file"
+          accept="image/*"
+          aria-label="从手机上传 TA 的锁屏壁纸"
+          className="hidden"
+          onChange={onPickLockWall}
         />
         <p className="mt-2 px-8 text-center text-[11px] leading-relaxed text-muted-foreground">
-          上传后 TA 的主屏和锁屏立刻换上这张壁纸 · 没传图时由 AI 按 TA 人设自动生成
+          主屏与锁屏可以分别上传不同的图 · 没传图时由 AI 按 TA 人设自动生成
         </p>
 
         {/* 图标样式 */}
@@ -3067,6 +3549,8 @@ function PeekContactDetailPage({
   /** v4.9.84：真打电话 / 真发消息的整页覆盖层 */
   const [callOpen, setCallOpen] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
+  /** v4.9.86 机主行「给我发消息」进行中（防重复点） */
+  const [ownerMsgBusy, setOwnerMsgBusy] = useState(false);
   const isOwnerRow = data.name === (ownerName || '机主');
   /** 给 live API 的对方上下文：TA 与对方最近的聊天行 */
   const peerCtxLines = useMemo(
@@ -3074,6 +3558,43 @@ function PeekContactDetailPage({
     [charName, data.lines, data.name],
   );
   const peer: PeekPeer = { name: data.name, relation: data.relation, lines: peerCtxLines };
+
+  /** v4.9.86 机主令「可以给我打电话」：TA 的手机拨机主号 → 机主的手机响起来（接听进电话 App 真和 TA 通话） */
+  const callMeAsTa = () => {
+    const ok = triggerBlockCall(
+      ctx.contact,
+      `${ctx.charName}突然想${ownerName || '对象'}了，随手拨了个电话过去，想听听TA的声音、说说最近的事`,
+    );
+    if (!ok) showToast('现在不太方便拨，稍后再试');
+  };
+
+  /** v4.9.86 机主令「可以给我发消息」：生成 TA 想发给对象的一条微信 → 投递进真实聊天（去自己的微信看） */
+  const msgMeAsTa = () => {
+    if (ownerMsgBusy) return;
+    setOwnerMsgBusy(true);
+    void (async () => {
+      try {
+        const text = await peekLiveToOwner(
+          { contact: ctx.contact, charName, ownerName: ownerName || '机主' },
+          [],
+        );
+        if (!text) throw new Error('TA 没想好说什么，再试一次');
+        await deliverProactiveMsg('wx', ctx.contact, [text], {
+          kind: 'auto',
+          note: '机主在查手机里从 TA 的通讯录点了一下「发消息」',
+        });
+        // v4.9.87 行动日志：TA 自己发的也记一笔（by='ta'）——真实聊天里 TA 分得清哪些是自己发的
+        try {
+          pushPeekAction(ctx.contact.id, `TA 给你发了一条微信：“${text}”`, 'ta');
+        } catch { /* 日志失败不阻塞 */ }
+        showToast('TA 给你发了一条微信，去自己的微信看看吧');
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : '消息没发出去，再试一次');
+      } finally {
+        setOwnerMsgBusy(false);
+      }
+    })();
+  };
   const callKindIcon = (kind: PeekCall['kind']) =>
     kind === 'out' ? (
       <ArrowUpRight className="h-[13px] w-[13px] text-muted-foreground" strokeWidth={2.4} />
@@ -3134,11 +3655,8 @@ function PeekContactDetailPage({
             )}
           </span>
           <p className="mt-3 text-[24px] font-bold leading-tight">{data.displayName || data.name}</p>
-          <span className="mt-1.5 rounded-full bg-[#e8f2ff] px-3 py-1 text-[11.5px] font-medium text-[#007AFF] shadow-sm ring-1 ring-[#9fc9ff]/50 backdrop-blur-xl dark:bg-[#0A84FF]/20 dark:text-[#7ab5ff] dark:ring-[#0A84FF]/30">
-            {data.relation}
-          </span>
           {data.displayName && data.displayName !== data.name ? (
-            <p className="mt-1 text-[13px] text-muted-foreground">昵称：{data.name}</p>
+            <p className="mt-1.5 text-[13px] text-muted-foreground">昵称：{data.name}</p>
           ) : null}
         </div>
 
@@ -3146,14 +3664,13 @@ function PeekContactDetailPage({
         {/* 信息行组 */}
         <PeekCardGroup title="基本信息" icon={<UserRound className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />}>
           {data.peerRemark ? <PeekDetailRow label="备注" value={data.peerRemark} /> : null}
-          <PeekDetailRow label="关系" value={data.relation} />
           <PeekDetailRow
             label="来源"
             value={isOwnerRow ? '微信置顶聊天' : data.isService ? '短信服务号' : '手机通讯录'}
           />
           <PeekDetailRow
             label="手机号"
-            value={isOwnerRow ? '就是你现在用的这个号' : peekPhoneOf(data.name, data.isService)}
+            value={isOwnerRow ? (ctx.ownerPhone || peekPhoneOf(data.name, data.isService)) : peekPhoneOf(data.name, data.isService)}
           />
         </PeekCardGroup>
 
@@ -3175,17 +3692,12 @@ function PeekContactDetailPage({
           </>
         )}
 
-        {/* 操作行（v4.9.84：真打电话 / 真发消息；机主行与服务号只能看） */}
+        {/* 操作行（v4.9.84 真打电话/发消息；v4.9.86 机主行也能打——TA 打给我、TA 给我发消息；
+            机主号提示删除——现在真能打了；服务号仍只能看） */}
         <PeekActionButtons
-          onCall={isOwnerRow || data.isService ? null : () => setCallOpen(true)}
-          onMessage={isOwnerRow || data.isService ? null : () => setChatOpen(true)}
-          hint={
-            isOwnerRow
-              ? '这是机主的号码——想聊就用你自己的手机聊'
-              : data.isService
-                ? '服务号接不了电话也回不了消息'
-                : undefined
-          }
+          onCall={data.isService ? null : isOwnerRow ? callMeAsTa : () => setCallOpen(true)}
+          onMessage={data.isService ? null : isOwnerRow ? (ownerMsgBusy ? null : msgMeAsTa) : () => setChatOpen(true)}
+          hint={data.isService ? '服务号接不了电话也回不了消息' : isOwnerRow && ownerMsgBusy ? 'TA 正在打字…' : undefined}
         />
       </div>
       {toastMsg && <PeekToast msg={toastMsg} />}
@@ -3284,7 +3796,7 @@ export function PeekContactsPage({ ctx }: { ctx: PeekPageCtx }) {
       </div>
       {/* 分组白卡列表（v4.9.83：底部悬浮胶囊导航让位） */}
       <div className="min-h-0 flex-1 overflow-y-auto pb-[104px]">
-        {/* 机主置顶卡（主名 = TA 给机主设的备注名） */}
+        {/* 机主置顶卡（主名 = TA 给机主设的备注名；v4.9.86 不再描边/不挂「TA 的对象」标签） */}
         {ownerVisible && (
           <div className="mx-4 mb-3 mt-1 overflow-hidden rounded-[20px] bg-white/60 shadow-[0_8px_28px_rgba(17,24,39,0.07)] ring-1 ring-white/70 backdrop-blur-2xl dark:bg-white/[0.06] dark:ring-white/[0.09]">
             <button
@@ -3305,14 +3817,14 @@ export function PeekContactsPage({ ctx }: { ctx: PeekPageCtx }) {
             >
               {ownerAvatar ? (
                 // eslint-disable-next-line @next/next/no-img-element
-                <img src={ownerAvatar} alt="" className="h-11 w-11 shrink-0 rounded-full object-cover ring-2 ring-[#9fc9ff]" />
+                <img src={ownerAvatar} alt="" className="h-11 w-11 shrink-0 rounded-full object-cover" />
               ) : (
                 <DefaultAvatar size={44} className="shrink-0" />
               )}
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-[16px] font-medium leading-tight">{pack.remark || ownerName || '机主'}</span>
                 <span className="mt-0.5 block truncate text-[13px] text-muted-foreground">
-                  {ownerName || '机主'} · TA 的对象
+                  {ownerName || '机主'}
                 </span>
               </span>
               <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground/50" aria-hidden="true" />
@@ -3362,9 +3874,9 @@ export function PeekContactsPage({ ctx }: { ctx: PeekPageCtx }) {
                     )}
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-[16px] font-medium leading-tight">{e.remark || e.name}</span>
-                      <span className="mt-0.5 block truncate text-[13px] text-muted-foreground">
-                        {e.remark ? `${e.name} · ${e.relation}` : e.relation}
-                      </span>
+                      {e.remark ? (
+                        <span className="mt-0.5 block truncate text-[13px] text-muted-foreground">{e.name}</span>
+                      ) : null}
                     </span>
                     <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground/50" aria-hidden="true" />
                   </button>

@@ -1335,7 +1335,10 @@ export function PeekClockPage({ ctx }: { ctx: PeekPageCtx }) {
   );
 
   return (
-    <div className="relative flex h-full w-full flex-col overflow-hidden bg-gradient-to-b from-[#F7F7FA] to-[#EFEFF4] pt-[54px] text-foreground dark:from-[#141418] dark:to-[#0E0E12]">
+    /* v4.9.86 机主令「浏览器和闹钟顶部和状态栏那里颜色不统一」根修（时钟/闹钟）：根不再叠
+     * 54px 顶垫，IOSNavBar 恢复 statusPad 默认（自带 pt-[54px]）——navbar 底色从物理屏顶
+     * y=0 铺到底，状态栏区与导航栏区同一块底色，渐变背景从 navbar 下才开始 */
+    <div className="relative flex h-full w-full flex-col overflow-hidden bg-gradient-to-b from-[#F7F7FA] to-[#EFEFF4] text-foreground dark:from-[#141418] dark:to-[#0E0E12]">
       {curAlarm ? (
         /* 整页闹钟详情（v4.9.81 机主令「抽屉改独立页」：大时间 + 重复/标签/开关状态只读） */
         <PeekAlarmDetailPage card={curAlarm} onBack={() => setAlarmIdx(null)} />
@@ -1346,7 +1349,6 @@ export function PeekClockPage({ ctx }: { ctx: PeekPageCtx }) {
         <>
       <IOSNavBar
         inline
-        statusPad={false}
         title={CLOCK_TABS[tab].label}
         left={<BackToHome className="static!" onClick={ctx.onBack} />}
         right={

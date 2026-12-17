@@ -144,6 +144,8 @@ import { getMemSettings, memAfterAiTurn, memChatRecallBlock, memConvoFromRaw, me
 // 第11轮「AI失忆」修复：最近问过的话防重复块（吃饭了吗连问三次的根修）
 import { askTurnsFrom, buildRecentAsksBlock } from '@/lib/recent-asks';
 import { aiWriteLetterOnRequest, coupleChatBlock, coupleLetterAskHit } from '@/lib/ios/couple-ai';
+// v4.9.87 查手机感知：TA 知道对象用 TA 手机干过什么（替 TA 发消息/红包/转账/亲属卡）+ TA 的支付密码
+import { buildPeekAwarenessBlock } from '../phone-peek/peek-store';
 // 第十六轮：AI 动态状态（情绪+作息）注入 + 送礼物情绪事件
 import { buildDynamicStateBlocks, noteMoodEvent } from '@/lib/ios/ai-mood';
 // v78：【全视之眼】块（拆出动态状态组合块，按机主定的顺序放到【视频能力】后面）
@@ -3039,6 +3041,10 @@ export function ChatPage({
       // 总开关关/无事件时空串零 token）——紧随既有感知块
       appAwarenessBlock,
       jealousyStatusBlock,
+      // v4.9.87 查手机感知（第十一轮机主令）：TA 知道对象翻过/用过 TA 的手机——替 TA 发的消息、
+      // 发的红包/转账/亲属卡都记在行动日志里（哪些是 TA 自己发的、哪些是对象替 TA 发的分得清）；
+      // TA 的微信支付密码也在这里（被问起要如实告知）。无记录且没设过密码时空串零 token。
+      buildPeekAwarenessBlock(peer.id, meAddrName || me.name),
       // v1.3 Shizuku 自主权：[手机操作:…] 教学规则按当前开关注入（总开关关/非手机APP环境 → 空，零 token）
       ...buildShizukuAutonomyRules(),
       wbBlocks.afterSystem,
