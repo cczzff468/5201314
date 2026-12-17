@@ -25,18 +25,25 @@
  *     联系人（TA 置顶的机主 + TA 的亲友）；其余 App 打开即按 AppId 懒生成通用卡片
  *     （首次自动生成，右上角「换一批」随时换）；
  * - 内容包按联系人缓存 IndexedDB（二次秒进）。
+ * - v4.9.88 第 12 轮机主令「查手机添加锁屏」：进 TA 的手机先过锁屏（与机主锁屏同款 UI——
+ *   大时钟/磨砂小组件胶囊/上滑解锁/真组件 PasscodePad）；密码是 TA 按人设与双方记忆设的
+ *   4 位数（问 TA 本人可能问得到，TA 按人设决定告不告诉；输错 2 次有「面容 ID」兜底）；
+ *   选择页可一键关掉锁屏；主题 App 里主屏/锁屏壁纸可分别从机主手机上传。
  *
  * 视角约定：TA 的手机里 TA 自己的消息永远靠右（绿泡）——包括「我们」里的真实聊天
  * （那份数据虽然存在机主手机里，但展示按「在 TA 手机里看到的样子」）。
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
-  Airplay, ChevronRight, CloudOff, FastForward, Heart, Loader2, LogOut, MessageCircle, Music2,
-  PhoneMissed, Play, RefreshCw, Rewind, Search, SkipBack, SkipForward, Smartphone, X,
+  Airplay, Camera, ChevronRight, CloudOff, FastForward, Flashlight, Heart, Loader2, Lock, LogOut,
+  MessageCircle, Music2, PhoneMissed, Play, RefreshCw, Rewind, ScanFace, Search, SkipBack,
+  SkipForward, Smartphone, X,
 } from 'lucide-react';
 import { IOSScreen } from '@/components/ios/IOSNavBar';
 import { ClockGridWidget } from '@/components/ios/WidgetGallery';
+import PasscodePad from '@/components/ios/PasscodePad';
 import { DefaultAvatar } from '@/components/apps/default-avatar';
 import { APPS, APP_MAP, DOCK_APPS, AppIconById } from '@/components/apps/registry';
 import {
@@ -60,12 +67,18 @@ import {
 } from '@/lib/phone-peek';
 import { generateCharacterPhoto, imgGenConfigReady } from '@/lib/imggen';
 import { kvGet, kvSet } from '@/lib/ios/idb-kv';
+import { formatLunarDate, formatSolarShort } from '@/lib/ios/lunar';
+import { formatIOSTime, useNow } from '@/lib/ios/clock';
 import { listContactsFor } from '@/lib/ios/contacts-store';
 import { buildPersonaSystemPrompt } from '@/lib/ios/persona';
 import { recallRelevantMemories } from '@/lib/ios/memory-recall-engine';
 import { useMyGlobalIdentity } from '@/lib/games/identity';
 import { selectResolvedTheme, useSettings, useSystemDark, useUI, type AppId } from '@/lib/ios/store';
 import { avatarFor, displayNameOf, type ContactRecord } from '@/lib/contacts';
+// v4.9.88 第 12 轮机主令「查手机添加锁屏」：TA 按人设+记忆设 4 位锁屏密码（懒生成+缓存 kv）；
+// 锁屏键盘校验 + 真实聊天感知块（问 TA 密码，TA 按人设决定告不告诉）
+import { loadPeekLock, loadPeekLockPref, savePeekLockPref } from './peek-store';
+import { ensurePeekLockInfo } from './live';
 
 // ---------------- 视觉令牌 ----------------
 
@@ -78,6 +91,16 @@ const INK_BTN = 'bg-gradient-to-b from-[#4a5057] to-[#23272c] text-white shadow-
 const WALL_PILL = 'border border-white/35 bg-white/20 shadow-sm backdrop-blur-xl';
 /** 壁纸上的白字 */
 const WALL_TEXT = 'text-white [text-shadow:0_1px_4px_rgba(0,0,0,0.6)]';
+
+/** v4.9.88 TA 的壁纸状态：主屏与锁屏可各传各的——lockSrc 未传时锁屏跟主屏同一张（kv 同键扩展字段） */
+export interface PeekWallState {
+  desc: string;
+  src: string | null;
+  /** 锁屏壁纸的来源标记（「机主上传」/ 空=跟主屏） */
+  lockDesc?: string;
+  /** 锁屏壁纸图（null = 未单独设置，跟主屏同图） */
+  lockSrc?: string | null;
+}
 
 /** 无生图时的壁纸暖色渐变（按联系人 id 哈希稳定取一档；无蓝靛） */
 const WALL_GRADS = [
@@ -256,6 +279,413 @@ function readRealChats(contactId: string): { msgs: RealChatLine[]; source: strin
   return { msgs: [], source: '微信' };
 }
 
+// ---------------- TA 手机锁屏（v4.9.88 第 12 轮机主令「查手机添加锁屏」） ----------------
+
+/** 锁屏通知行（TA 视角收到的）：机主发来的最新微信 / TA 手机里的未接来电 */
+interface PeekLockNotif {
+  kind: 'wx' | 'miss';
+  title: string;
+  text: string;
+  time: string;
+}
+
+/** 锁屏通知时间（HH:MM / 昨天 / M/D） */
+function lockTimeOf(ts: number): string {
+  if (!ts) return '';
+  const d = new Date(ts);
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  if (d.toDateString() === now.toDateString()) return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  const yest = new Date(now.getTime() - 86_400_000);
+  if (d.toDateString() === yest.toDateString()) return '昨天';
+  return `${d.getMonth() + 1}/${d.getDate()}`;
+}
+
+/**
+ * TA 的手机锁屏（与机主锁屏同款 UI：日期+农历+超大时钟、磨砂小组件胶囊、上滑解锁、
+ * 机主真组件 PasscodePad 密码键盘、错误抖动+5 次锁 1 分钟）。差异点（都是「TA 的手机」的戏）：
+ * - 密码是 TA 按人设+记忆设的 4 位数（问 TA 本人可能问得到——TA 按人设决定告不告诉）；
+ * - 通知卡显示机主发来的最新微信与 TA 的未接来电（TA 视角收到的）；
+ * - 输错 2 次出现「面容 ID」兜底（TA 不肯说密码也进得去 TA 的手机）；
+ * - 「问问 TA 本人？」展开 TA 设密的原因 hint（与支付密码键盘同款求助条）。
+ * pwd=null 表示密码还在按人设生成中：键盘可先输，生成到位自动校验。
+ */
+function TaLockScreen({
+  charName, wallSrc, grad, battery, weatherCond, weatherTemp, notifs,
+  pwd, hint, onUnlock, onExit,
+}: {
+  charName: string;
+  /** 锁屏壁纸（lockSrc ?? 主屏 src；都无图回退暖色渐变） */
+  wallSrc: string | null;
+  /** 无图回退渐变（gradOf(contact.id)） */
+  grad: string;
+  /** TA 的手机电量（pack.device） */
+  battery: number;
+  weatherCond: string;
+  weatherTemp: number;
+  notifs: PeekLockNotif[];
+  /** TA 的 4 位锁屏密码（null = 还在生成） */
+  pwd: string | null;
+  hint: string;
+  onUnlock: () => void;
+  onExit: () => void;
+}) {
+  const now = useNow();
+  const [mode, setMode] = useState<'lock' | 'passcode'>('lock');
+  const [errText, setErrText] = useState('');
+  const [errSignal, setErrSignal] = useState(0);
+  const [fails, setFails] = useState(0);
+  const [lockUntil, setLockUntil] = useState(0);
+  const [hintOpen, setHintOpen] = useState(false);
+  /** pwd 未生成到位时暂存的输入（到位后自动校验） */
+  const [pendingCode, setPendingCode] = useState('');
+  /** 面容 ID 兜底：idle / scanning（扫 0.9s 直接解锁） */
+  const [faceId, setFaceId] = useState<'idle' | 'scanning'>('idle');
+
+  const lockedOut = lockUntil > Date.now();
+  const lockRemaining = lockedOut ? Math.ceil((lockUntil - Date.now()) / 1000) : 0;
+
+  // 上滑手势（与机主锁屏同款：拖起内容层，松手超过阈值进密码键盘）
+  const [dy, setDy] = useState(0);
+  const dyRef = useRef(0);
+  const [isDragging, setIsDragging] = useState(false);
+  const draggingRef = useRef(false);
+  const startY = useRef(0);
+
+  const dateLine = now ? `${formatSolarShort(now)} · ${formatLunarDate(now)}` : '';
+  const wCode = wcodeOf(weatherCond || '多云');
+  const WIcon = weatherCodeInfo(wCode).Icon;
+
+  // 锁定到期自动清理（now 每秒驱动重渲染）
+  useEffect(() => {
+    if (lockUntil > 0 && Date.now() >= lockUntil) {
+      setLockUntil(0);
+      setErrText('');
+      setFails(0);
+    }
+  }, [lockUntil, now]);
+
+  const setDyBoth = (v: number) => {
+    dyRef.current = v;
+    setDy(v);
+  };
+  const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (mode !== 'lock') return;
+    if ((e.target as HTMLElement).closest('button')) return;
+    draggingRef.current = true;
+    setIsDragging(true);
+    startY.current = e.clientY;
+  };
+  const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!draggingRef.current) return;
+    const d = e.clientY - startY.current;
+    setDyBoth(d < 0 ? d : d * 0.28);
+  };
+  const endDrag = () => {
+    if (!draggingRef.current) return;
+    draggingRef.current = false;
+    setIsDragging(false);
+    if (dyRef.current < -110) {
+      setDyBoth(0);
+      setMode('passcode');
+    } else {
+      setDyBoth(0);
+    }
+  };
+
+  // 校验 4 位密码（pwd 未生成到位先暂存）
+  const verify = (code: string) => {
+    if (lockedOut) return;
+    if (!pwd) {
+      setPendingCode(code);
+      return;
+    }
+    if (code === pwd) {
+      setErrText('');
+      setFails(0);
+      try {
+        navigator.vibrate?.(10);
+      } catch {
+        /* 震动不可用 */
+      }
+      onUnlock();
+    } else {
+      const next = fails + 1;
+      setFails(next);
+      setErrSignal((s) => s + 1);
+      try {
+        navigator.vibrate?.([60, 40, 60]);
+      } catch {
+        /* 震动不可用 */
+      }
+      if (next >= 5) {
+        setLockUntil(Date.now() + 60_000);
+        setErrText('密码错误次数过多，请 1 分钟后再试（或试试面容 ID）');
+      } else {
+        setErrText('密码错误，请重试');
+      }
+    }
+  };
+
+  // pwd 生成到位后补校验暂存的输入
+  useEffect(() => {
+    if (pwd && pendingCode) {
+      const code = pendingCode;
+      setPendingCode('');
+      verify(code);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pwd, pendingCode]);
+
+  // 面容 ID：扫 0.9s 解锁（兜底通道——TA 不肯说密码也能进 TA 的手机）
+  const runFaceId = () => {
+    if (faceId !== 'idle') return;
+    setFaceId('scanning');
+    window.setTimeout(() => {
+      setFaceId('idle');
+      onUnlock();
+    }, 900);
+  };
+
+  return (
+    <motion.div
+      className="absolute inset-0 z-40 select-none overflow-hidden"
+      style={{ touchAction: 'none' }}
+      // 解锁退场：整层继续上滑并淡出（与机主锁屏同款动画语言）
+      exit={{ y: -420, opacity: 0 }}
+      transition={{ duration: 0.3, ease: [0.32, 0.72, 0, 1] }}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={endDrag}
+      onPointerCancel={endDrag}
+      onPointerLeave={endDrag}
+      role="dialog"
+      aria-label={`${charName} 的手机锁屏`}
+    >
+      {/* 壁纸层：锁屏壁纸（未单独设置时跟主屏同一张）+ 深色渐变护读 */}
+      {wallSrc ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={wallSrc} alt="" className="absolute inset-0 h-full w-full object-cover" />
+      ) : (
+        <div className="absolute inset-0" style={{ background: grad }} />
+      )}
+      <div className="absolute inset-0 bg-gradient-to-b from-black/20 via-black/10 to-black/35" />
+
+      {/* 右上角退出胶囊（不想解锁也能回到联系人选择；同主屏顶栏胶囊语言） */}
+      <div className="absolute inset-x-0 top-0 z-10 mx-auto flex w-full max-w-[520px] items-center justify-end px-4 pt-[60px]">
+        <button
+          type="button"
+          aria-label="退出 TA 的手机，返回联系人选择"
+          onClick={onExit}
+          className={`flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px] font-medium text-white transition active:scale-95 ${WALL_PILL}`}
+        >
+          <LogOut className="h-3.5 w-3.5" strokeWidth={2.4} />
+          退出
+        </button>
+      </div>
+
+      <AnimatePresence mode="wait" initial={false}>
+        {mode === 'lock' ? (
+          <motion.div
+            key="lock"
+            className="absolute inset-0"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0, y: -30 }}
+            transition={{ duration: 0.2 }}
+          >
+            <div
+              className={`absolute inset-0 flex flex-col text-white ${WALL_TEXT}`}
+              style={{
+                transform: `translateY(${dy}px)`,
+                opacity: Math.max(0.3, 1 + Math.min(0, dy) / 420),
+                transition: isDragging
+                  ? 'none'
+                  : 'transform 0.32s cubic-bezier(0.32,0.72,0,1), opacity 0.32s ease',
+              }}
+            >
+              {/* 日期 + 农历 + 大时钟（与机主锁屏同款版式） */}
+              <div className="flex flex-col items-center px-6 pt-[82px]">
+                {dateLine && <p className="text-center text-[15px] font-medium tracking-[0.02em] opacity-90">{dateLine}</p>}
+                <p
+                  className="mt-1.5 text-center text-[86px] font-semibold leading-[1.04] tracking-[-0.02em] tabular-nums"
+                  style={{ textShadow: '0 2px 20px rgba(0,0,0,0.28)' }}
+                >
+                  {now ? formatIOSTime(now) : ''}
+                </p>
+              </div>
+
+              {/* 磨砂小组件胶囊：TA 的设备名/电量 · 天气 · 日期（与机主锁屏同款结构） */}
+              <div className="mt-7 flex justify-center px-6">
+                <div
+                  className="flex h-[58px] items-center gap-4 rounded-[29px] bg-white/12 px-5 ring-1 ring-white/15 backdrop-blur-xl"
+                  role="status"
+                  aria-label="TA 的锁屏小组件"
+                >
+                  <div className="flex flex-col gap-[6px]">
+                    <span className="max-w-[110px] truncate text-[11px] font-semibold leading-none opacity-95">{charName}的iPhone</span>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[11px] font-semibold leading-none tabular-nums">{Math.round(battery)}%</span>
+                      <div className="h-[3px] w-[32px] overflow-hidden rounded-full bg-white/20">
+                        <div
+                          className="h-full rounded-full bg-white/85"
+                          style={{ width: `${Math.min(100, Math.max(2, battery))}%` }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                  <span className="h-7 w-px bg-white/20" aria-hidden="true" />
+                  <div className="flex items-center gap-1.5" aria-label="TA 那边的天气">
+                    <WIcon className="h-[17px] w-[17px]" strokeWidth={1.8} />
+                    <span className="text-[12px] font-semibold leading-none tabular-nums">{Math.round(weatherTemp)}°</span>
+                  </div>
+                  <span className="h-7 w-px bg-white/20" aria-hidden="true" />
+                  <div className="flex items-baseline gap-[3px]" aria-label="日期">
+                    <span className="text-[15px] font-semibold leading-none tabular-nums">{now ? now.getDate() : '--'}</span>
+                    <span className="text-[10px] font-medium leading-none opacity-70">{now ? `周${'日一二三四五六'[now.getDay()]}` : ''}</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* 通知卡（TA 视角收到的）：机主发来的最新微信 + TA 的未接来电 */}
+              {notifs.length > 0 && (
+                <div className="mt-4 flex w-full flex-col gap-2 self-center px-5 sm:max-w-[420px]">
+                  {notifs.map((n, i) => (
+                    <div
+                      key={i}
+                      className="flex items-center gap-3 rounded-[18px] bg-white/12 px-3.5 py-2.5 ring-1 ring-white/15 backdrop-blur-xl"
+                    >
+                      <span className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-[9px] bg-white/15">
+                        {n.kind === 'wx' ? (
+                          <MessageCircle className="h-[19px] w-[19px] text-white" strokeWidth={2} />
+                        ) : (
+                          <PhoneMissed className="h-[19px] w-[19px] text-white" strokeWidth={2} />
+                        )}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-baseline justify-between gap-2">
+                          <span className="truncate text-[13px] font-semibold leading-none">
+                            {n.kind === 'wx' ? `微信 · ${n.title}` : n.title}
+                          </span>
+                          <span className="shrink-0 text-[11px] leading-none opacity-70">{n.time}</span>
+                        </div>
+                        <p className="mt-1 truncate text-[12px] leading-[15px] opacity-85">{n.text}</p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="flex-1" />
+
+              {/* 底部：上滑提示 + 手电筒/相机（视觉克隆，不可点）+ Home 横杠 */}
+              <p className="pb-4 text-center text-[12px] font-normal tracking-[0.18em] opacity-55">向上轻扫以解锁</p>
+              <div className="relative flex items-center justify-between px-12 pb-[58px]">
+                <span
+                  aria-hidden="true"
+                  className="flex h-[50px] w-[50px] items-center justify-center rounded-full bg-white/15 text-white ring-1 ring-white/18 backdrop-blur-xl"
+                >
+                  <Flashlight className="h-[22px] w-[22px]" strokeWidth={1.9} />
+                </span>
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute left-1/2 top-1/2 h-[5px] w-[134px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-white/80"
+                />
+                <span
+                  aria-hidden="true"
+                  className="flex h-[50px] w-[50px] items-center justify-center rounded-full bg-white/15 text-white ring-1 ring-white/18 backdrop-blur-xl"
+                >
+                  <Camera className="h-[22px] w-[22px]" strokeWidth={1.9} />
+                </span>
+              </div>
+            </div>
+          </motion.div>
+        ) : (
+          <motion.div
+            key="pass"
+            className="absolute inset-0 flex flex-col items-center bg-black/45 pb-[40px] backdrop-blur-2xl"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.2 }}
+          >
+            {/* v1.9.46 顶部占位（与机主锁屏密码页同款；毛玻璃罩仍铺满全屏） */}
+            <div className="ph-lock-pad-top h-[120px]" />
+            <p className="text-[17px] font-medium text-white">输入密码</p>
+            <p className="mt-1 text-[13px] text-white/55">{charName} 的手机 · TA 按人设与你们的记忆设的</p>
+            <PasscodePad
+              length={4}
+              light
+              onComplete={verify}
+              errorSignal={errSignal}
+              disabled={lockedOut}
+              className="mt-4"
+            />
+            <p className="mt-3 min-h-[20px] text-center text-[13px] font-medium text-[#FF453A]" role="alert">
+              {pwd === null && !pendingCode
+                ? 'TA 正在想 TA 的锁屏密码…'
+                : lockedOut
+                  ? `请 ${lockRemaining} 秒后再试（或试试面容 ID）`
+                  : errText}
+            </p>
+
+            {/* 面容 ID 兜底（输错 2 次后出现）：扫 0.9s 直接解锁——TA 不肯说密码也进得去 */}
+            {fails >= 2 && !lockedOut && (
+              <button
+                type="button"
+                onClick={runFaceId}
+                disabled={faceId === 'scanning'}
+                className="mt-2 flex items-center gap-2 rounded-full bg-white/15 px-5 py-2.5 text-[14px] font-medium text-white ring-1 ring-white/18 backdrop-blur-xl transition active:scale-95 disabled:opacity-70"
+              >
+                {faceId === 'scanning' ? (
+                  <>
+                    <Loader2 className="h-[18px] w-[18px] animate-spin" strokeWidth={2} aria-hidden="true" />
+                    正在识别…
+                  </>
+                ) : (
+                  <>
+                    <ScanFace className="h-[18px] w-[18px]" strokeWidth={2} aria-hidden="true" />
+                    面容 ID
+                  </>
+                )}
+              </button>
+            )}
+
+            {/* 问问 TA 本人（与支付密码键盘同款求助条）：展开 TA 设密的原因 */}
+            <button
+              type="button"
+              onClick={() => setHintOpen((v) => !v)}
+              className="mt-3 rounded-full px-6 py-1.5 text-[14px] text-white/60 transition active:opacity-60"
+            >
+              {hintOpen ? '收起提示' : '问问 TA 本人？'}
+            </button>
+            {hintOpen && (
+              <p className="mx-6 mt-1 max-w-[300px] rounded-[10px] bg-white/[0.08] px-3 py-2 text-center text-[12.5px] leading-relaxed text-white/75">
+                {hint
+                  ? `TA 设密码时说过：「${hint}」——回微信里问 TA，说不定就告诉你了。`
+                  : '这串数字对 TA 有特别的意义——回微信里问问 TA 本人吧。'}
+              </p>
+            )}
+
+            <button
+              type="button"
+              className="mt-auto rounded-full px-6 py-2 text-[17px] text-white/90 transition active:opacity-60"
+              onClick={() => {
+                setMode('lock');
+                setErrText('');
+                setHintOpen(false);
+              }}
+            >
+              取消
+            </button>
+            <div className="h-[30px]" aria-hidden="true" />
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </motion.div>
+  );
+}
+
 // ---------------- 组件 ----------------
 
 export default function PhonePeekApp() {
@@ -273,7 +703,7 @@ export default function PhonePeekApp() {
   const [busyApp, setBusyApp] = useState<string | null>(null);
   const [bootStep, setBootStep] = useState(0);
   const [bootError, setBootError] = useState('');
-  const [wall, setWall] = useState<{ desc: string; src: string | null } | null>(null);
+  const [wall, setWall] = useState<PeekWallState | null>(null);
   const [realMsgs, setRealMsgs] = useState<RealChatLine[]>([]);
   const [realSource, setRealSource] = useState('微信');
   const [clock, setClock] = useState(() => new Date());
@@ -282,6 +712,20 @@ export default function PhonePeekApp() {
   const [dotsVisible, setDotsVisible] = useState(false);
   const [spotOpen, setSpotOpen] = useState(false);
   const [spotQuery, setSpotQuery] = useState('');
+  // v4.9.88 第 12 轮机主令「查手机添加锁屏」：进 TA 的手机先过 TA 按人设+记忆设的锁屏密码
+  /** 当前 TA 的手机是否处于锁屏态（每次重开查手机都会重新上锁；App 会话内解锁过不再锁） */
+  const [locked, setLocked] = useState(false);
+  /** TA 的 4 位锁屏密码（null = 还在按人设+记忆生成中；生成后缓存 kv 秒回） */
+  const [lockPwd, setLockPwd] = useState<string | null>(null);
+  /** TA 设锁屏密码的原因（锁屏键盘「问问 TA 本人？」展开用） */
+  const [lockHint, setLockHint] = useState('');
+  /** 本次 App 会话内解锁过的联系人（切出去再进来不重复输密码；重开查手机重新上锁） */
+  const unlockedRef = useRef<Set<string>>(new Set());
+  /** 锁屏总开关（选择页可关；默认开） */
+  const [lockPref, setLockPref] = useState(true);
+  useEffect(() => {
+    setLockPref(loadPeekLockPref());
+  }, []);
   // 深浅主题（ProfileCard/NeteaseCard 克隆按机主真组件同款 ternary 运行时换色，与各自的 dark: 变体配合）
   const themeMode = useSettings((s) => s.theme);
   const systemDark = useSystemDark();
@@ -378,8 +822,25 @@ export default function PhonePeekApp() {
     setRealSource(real.source);
     const name = displayNameOf(c, 'wx') || c.name;
     const cached = normalizePeekPack(kvGet<unknown>(peekPackKey(c.id)), name);
-    const cachedWall = kvGet<{ desc: string; src: string | null } | null>(peekWallKey(c.id));
+    const cachedWall = kvGet<PeekWallState | null>(peekWallKey(c.id));
     setWall(cachedWall ?? { desc: '', src: null });
+    // v4.9.88 锁屏：进 TA 的手机先过 TA 按人设+记忆设的锁屏密码（本 App 会话内解锁过不再锁）
+    const prefOn = lockPref;
+    setLocked(prefOn && !unlockedRef.current.has(c.id));
+    if (prefOn) {
+      const cl = loadPeekLock(c.id);
+      setLockPwd(cl?.pwd ?? null);
+      setLockHint(cl?.hint ?? '');
+      if (!cl) {
+        // 密码懒生成（缓存优先；LLM 失败哈希兜底——手机永远解得开，TA 也永远「知道」）
+        void ensurePeekLockInfo({ contact: c, charName: name, ownerName: me.name || '' })
+          .then((info) => {
+            setLockPwd(info.pwd);
+            setLockHint(info.hint);
+          })
+          .catch(() => { /* 兜底已在 ensurePeekLockInfo 内落 kv */ });
+      }
+    }
     if (cached && cached.createdAt > 0) {
       setPack(cached);
       setStage('phone');
@@ -396,7 +857,7 @@ export default function PhonePeekApp() {
     } catch (err) {
       setBootError(err instanceof Error ? err.message : '生成失败');
     }
-  }, [generate]);
+  }, [generate, lockPref, me.name]);
 
   /** 换一批某段（内容页右上角；其余段保留） */
   const refreshSection = useCallback(async (section: PeekSection) => {
@@ -445,12 +906,18 @@ export default function PhonePeekApp() {
   useEffect(() => {
     if (stage !== 'phone' || !contact || !pack?.device?.wallpaper) return;
     const desc = pack.device.wallpaper;
-    // v4.9.80：机主上传的壁纸优先（desc='机主上传'），AI 生成管线不得覆写它
+    // v4.9.80：机主上传的壁纸优先（desc='机主上传'），AI 生成管线不得覆写它；
+    // v4.9.88：写入时从 kv 读当前值合并——锁屏壁纸（lockSrc）槽位不被主屏生成覆写
     if (wall && wall.desc === '机主上传' && wall.src) return;
     if (wall && wall.src && wall.desc === desc) return;
     const canGen = imgCfg.enabled && imgGenConfigReady(imgCfg);
     if (!canGen) {
-      if (!wall || wall.desc !== desc) setWall({ desc, src: null });
+      if (!wall || wall.desc !== desc) {
+        const cur = kvGet<PeekWallState | null>(peekWallKey(contact.id)) ?? { desc: '', src: null };
+        const next = { ...cur, desc, src: null };
+        setWall(next);
+        kvSet(peekWallKey(contact.id), next);
+      }
       return;
     }
     let alive = true;
@@ -464,11 +931,17 @@ export default function PhonePeekApp() {
           useRef: false,
         });
         if (!alive) return;
-        const next = { desc, src: r.src };
+        const cur = kvGet<PeekWallState | null>(peekWallKey(contact.id)) ?? { desc: '', src: null };
+        const next = { ...cur, desc, src: r.src };
         setWall(next);
         kvSet(peekWallKey(contact.id), next);
       } catch {
-        if (alive && (!wall || wall.desc !== desc)) setWall({ desc, src: null });
+        if (alive && (!wall || wall.desc !== desc)) {
+          const cur = kvGet<PeekWallState | null>(peekWallKey(contact.id)) ?? { desc: '', src: null };
+          const next = { ...cur, desc, src: null };
+          setWall(next);
+          kvSet(peekWallKey(contact.id), next);
+        }
       }
     })();
     return () => { alive = false; };
@@ -481,6 +954,7 @@ export default function PhonePeekApp() {
     setStage('pick');
     setSubPage(null);
     setSpotOpen(false);
+    setLocked(false);
     setPack(null);
     setContact(null);
   }, []);
@@ -491,21 +965,64 @@ export default function PhonePeekApp() {
     setSubPage(id);
   }, []);
 
-  /** v4.9.80 机主令「TA 的壁纸可以从手机上传」：机主选图上传 → 全局生效并缓存 IndexedDB */
-  const uploadWall = useCallback((src: string) => {
+  /** v4.9.88 壁纸 kv 读改写（保住另一槽位的图）：patch 合并进当前存储值再落 kv + state */
+  const patchWall = useCallback((patch: Partial<PeekWallState>) => {
     if (!contact) return;
-    const next = { desc: '机主上传', src };
+    const cur = kvGet<PeekWallState | null>(peekWallKey(contact.id)) ?? { desc: '', src: null };
+    const next = { ...cur, ...patch };
     setWall(next);
     kvSet(peekWallKey(contact.id), next);
   }, [contact]);
 
+  /** v4.9.80 机主令「TA 的壁纸可以从手机上传」：机主选图上传 → 全局生效并缓存 IndexedDB */
+  const uploadWall = useCallback((src: string) => {
+    patchWall({ desc: '机主上传', src });
+  }, [patchWall]);
+
   /** 换回 AI 生成的壁纸（清掉机主上传的那张；描述回接 AI 壁纸生成管线） */
   const resetWall = useCallback(() => {
-    if (!contact) return;
-    const next = { desc: pack?.device?.wallpaper ?? '', src: null };
-    setWall(next);
-    kvSet(peekWallKey(contact.id), next);
-  }, [contact, pack?.device?.wallpaper]);
+    patchWall({ desc: pack?.device?.wallpaper ?? '', src: null });
+  }, [pack?.device?.wallpaper, patchWall]);
+
+  /** v4.9.88 机主令「主题里可以设置锁屏壁纸」：主屏与锁屏各传各的（锁屏没传时跟主屏同一张） */
+  const uploadLockWall = useCallback((src: string) => {
+    patchWall({ lockDesc: '机主上传', lockSrc: src });
+  }, [patchWall]);
+
+  /** 换回跟主屏同款锁屏壁纸（清掉机主单独传的锁屏图） */
+  const resetLockWall = useCallback(() => {
+    patchWall({ lockDesc: '', lockSrc: null });
+  }, [patchWall]);
+
+  /** 解锁 TA 的手机（本 App 会话内记住——切出再进不重复输密码，重开查手机重新上锁） */
+  const onTaUnlock = useCallback(() => {
+    if (contact) unlockedRef.current.add(contact.id);
+    setLocked(false);
+  }, [contact]);
+
+  /** 锁屏总开关（选择页；关掉立即解锁当前手机并落 kv） */
+  const toggleLockPref = useCallback(() => {
+    setLockPref((v) => {
+      const nv = !v;
+      savePeekLockPref(nv);
+      if (!nv) setLocked(false);
+      return nv;
+    });
+  }, []);
+
+  /** 锁屏通知（TA 视角收到的）：机主发来的最新微信 + TA 手机里的未接来电 */
+  const lockNotifs = useMemo<PeekLockNotif[]>(() => {
+    const out: PeekLockNotif[] = [];
+    const lastFromMe = [...realMsgs].reverse().find((m) => m.me);
+    if (lastFromMe) {
+      out.push({ kind: 'wx', title: me.name || '机主', text: lastFromMe.text, time: lockTimeOf(lastFromMe.time) });
+    }
+    const miss = pack?.calls?.find((c) => c.kind === 'miss');
+    if (miss) {
+      out.push({ kind: 'miss', title: miss.name, text: '未接来电', time: miss.when });
+    }
+    return out.slice(0, 2);
+  }, [me.name, pack?.calls, realMsgs]);
 
   const ctx: PeekPageCtx | null = useMemo(() => {
     if (!contact || !pack || !charName) return null;
@@ -523,8 +1040,10 @@ export default function PhonePeekApp() {
       wall,
       onWallUpload: uploadWall,
       onWallReset: resetWall,
+      onLockWallUpload: uploadLockWall,
+      onLockWallReset: resetLockWall,
     };
-  }, [busyApp, busySection, charName, contact, me.avatar, me.name, openTaApp, ownerPhone, pack, refreshApp, refreshSection, resetWall, uploadWall, wall]);
+  }, [busyApp, busySection, charName, contact, me.avatar, me.name, onTaUnlock, openTaApp, ownerPhone, pack, refreshApp, refreshSection, resetLockWall, resetWall, uploadLockWall, uploadWall, wall]);
 
   // ---------- 翻页手势与页点（滑动 + 页点/搜索胶囊互换，同机主主屏交互） ----------
 
@@ -615,8 +1134,36 @@ export default function PhonePeekApp() {
                   </button>
                 );
               })}
+              {/* v4.9.88 机主令「查手机添加锁屏」：锁屏总开关（TA 的锁屏密码按人设+记忆生成） */}
+              <div className={`mt-1 flex items-center gap-3 rounded-[22px] p-3.5 ${GLASS}`}>
+                <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${GLASS_SOFT}`}>
+                  <Lock className={`h-[18px] w-[18px] ${INK}`} strokeWidth={2.2} />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className={`text-[14px] font-semibold ${INK}`}>TA 的手机锁屏</p>
+                  <p className={`mt-0.5 text-[11.5px] leading-[15px] ${INK_SOFT}`}>
+                    打开后进入 TA 的手机要先解锁——密码是 TA 按人设与你们的记忆设的，去问 TA 也许能问到
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={lockPref}
+                  aria-label="TA 的手机锁屏开关"
+                  onClick={toggleLockPref}
+                  className={`relative h-[31px] w-[51px] shrink-0 rounded-full transition-colors ${
+                    lockPref ? 'bg-[#34C759]' : 'bg-black/20 dark:bg-white/25'
+                  }`}
+                >
+                  <span
+                    className={`absolute top-[2px] h-[27px] w-[27px] rounded-full bg-white shadow transition-all ${
+                      lockPref ? 'left-[22px]' : 'left-[2px]'
+                    }`}
+                  />
+                </button>
+              </div>
               <p className={`mt-4 text-center text-[11px] leading-relaxed ${INK_SOFT}`}>
-                TA 手机里的内容由 AI 按人设与你们的记忆生成 · 与「我们」聊天相关的内容取自真实聊天记录
+                TA 手机里的内容由 AI 按人设与你们的记忆生成 · TA 的手机设有锁屏密码，想解锁可以直接问 TA
               </p>
             </div>
           )}
@@ -1394,6 +1941,28 @@ export default function PhonePeekApp() {
           重新生成 TA 的手机内容
         </button>
       )}
+
+      {/* v4.9.88 TA 手机锁屏：打开 TA 的手机先过 TA 按人设+记忆设的 4 位锁屏密码
+          （与机主锁屏同款 UI：大时钟/磨砂小组件胶囊/上滑解锁/真组件 PasscodePad；
+            解锁退场动画整层上滑淡出，露出下面的主屏） */}
+      <AnimatePresence>
+        {locked && (
+          <TaLockScreen
+            key="ta-lockscreen"
+            charName={charName}
+            wallSrc={wall?.lockSrc ?? wall?.src ?? null}
+            grad={gradOf(contact.id)}
+            battery={pack.device.battery}
+            weatherCond={pack.weather.cond}
+            weatherTemp={pack.weather.temp}
+            notifs={lockNotifs}
+            pwd={lockPwd}
+            hint={lockHint}
+            onUnlock={onTaUnlock}
+            onExit={backToPick}
+          />
+        )}
+      </AnimatePresence>
     </div>
   );
 }
