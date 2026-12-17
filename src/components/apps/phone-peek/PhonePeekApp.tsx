@@ -262,6 +262,8 @@ export default function PhonePeekApp() {
   const [stage, setStage] = useState<Stage>('pick');
   const [contacts, setContacts] = useState<ContactRecord[]>([]);
   const [contact, setContact] = useState<ContactRecord | null>(null);
+  /** v4.9.86 机主令「如果是我，就显示我的手机号」：机主 user 档案里的手机号（详情页机主行显示用） */
+  const [ownerPhone, setOwnerPhone] = useState('');
   const [pack, setPack] = useState<PeekPack | null>(null);
   /** 当前打开的 App（TA 手机里的，AppId 与机主手机同套） */
   const [subPage, setSubPage] = useState<AppId | null>(null);
@@ -283,13 +285,17 @@ export default function PhonePeekApp() {
   const systemDark = useSystemDark();
   const dark = selectResolvedTheme(themeMode, systemDark) === 'dark';
 
-  // 联系人列表（char + npc；机主本人除外）
+  // 联系人列表（char + npc；机主本人除外）+ 机主档案手机号
   useEffect(() => {
     let alive = true;
     (async () => {
       try {
         const all = await listContactsFor('wx');
-        if (alive) setContacts(all.filter((c) => c.kind !== 'user'));
+        if (alive) {
+          setContacts(all.filter((c) => c.kind !== 'user'));
+          const meRec = all.find((c) => c.kind === 'user' && !c.altOf);
+          setOwnerPhone(meRec?.phone?.trim() ?? '');
+        }
       } catch {
         if (alive) setContacts([]);
       }
@@ -505,6 +511,7 @@ export default function PhonePeekApp() {
       pack, contact, charName,
       ownerName: me.name || '',
       ownerAvatar: me.avatar,
+      ownerPhone,
       busySection,
       busyApp,
       onRefresh: refreshSection,
@@ -515,7 +522,7 @@ export default function PhonePeekApp() {
       onWallUpload: uploadWall,
       onWallReset: resetWall,
     };
-  }, [busyApp, busySection, charName, contact, me.avatar, me.name, openTaApp, pack, refreshApp, refreshSection, resetWall, uploadWall, wall]);
+  }, [busyApp, busySection, charName, contact, me.avatar, me.name, openTaApp, ownerPhone, pack, refreshApp, refreshSection, resetWall, uploadWall, wall]);
 
   // ---------- 翻页手势与页点（滑动 + 页点/搜索胶囊互换，同机主主屏交互） ----------
 

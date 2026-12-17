@@ -42,6 +42,13 @@
  * v4.9.85 机主令「美团/淘宝订单界面换成普通样式」：订单列表/详情删状态徽标、分类胶囊、
  * 赠礼角标与抒情小作文，内容改商品+数量+价格清单；订单页标题去「TA 的」前缀改「订单」；
  * 美团/淘宝各页 AI 生成页脚小字全部清除（首页瀑布流商品卡角标保留）。
+ *
+ * v4.9.86 机主令「美团淘宝APP让他与机主手机共用一套UI，功能也要一样」：美团金刚区八个分类
+ * 全部可点——分类浏览页（店铺列表，本地造数稳定哈希）→ 店铺页（店头卡 + 菜单点菜 +
+ * 店内购物车浮条）→ 结算页（收货地址 + 菜品清单 + 配送费 + 提交订单）——新单 kv 持久化
+ * （phone-peek-mt-extra:{contactId}）合并进订单视图（新的在前，订单页/详情页直接可见）；
+ * 淘宝首页新增「为你推荐」好物瀑布流（详情页可加入购物车/立即购买）+ 购物车结算条真下单
+ * （新订单与新加购 kv 持久化：phone-peek-tb-extra:{contactId}，与 pack.taobao 合并渲染）。
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -49,8 +56,8 @@ import {
   Armchair, ArrowLeft, Bell, Bike, BookHeart, BookOpen, Building, Cake, CalendarClock, CalendarDays,
   Camera, CarFront, Check, ChevronLeft, ChevronRight, CircleCheck, Clapperboard, Clock as ClockIcon,
   Coins, Compass, Cross, Crown, Eye, Footprints, Gamepad2, Gem, Gift, Headphones, Heart, House,
-  IdCard, Image as ImageIcon, Landmark, Leaf, ListTodo, MapPin, MessageCircleHeart, MessageCircleMore,
-  MessageSquare, Minus, MoreHorizontal, NotebookPen, Package, Pencil, Pin, Plane, Play, Plus,
+  IdCard, Image as ImageIcon, Landmark, Leaf, Lightbulb, ListTodo, MapPin, MessageCircleHeart, MessageCircleMore,
+  MessageSquare, Minus, MoreHorizontal, Coffee, NotebookPen, Package, Pencil, Pin, Plane, Play, Plus,
   Receipt, RefreshCw, Scale, ScanLine, Search, Settings as SettingsIcon, Share2, Shirt, ShoppingBag,
   ShoppingCart, Smile, Sparkles, Star, Store, Smartphone, Ticket, Timer, Trash2, Truck, User, Users, Utensils,
   Wallet, Zap, type LucideIcon,
@@ -2067,6 +2074,116 @@ function mtKmOf(seed: string): string {
   return ((1 + (hashOf(seed, 19) % 26)) / 10).toFixed(1);
 }
 
+/* ---------- v4.9.86 本地下单体系（机主令「功能也要一样」）：金刚区可点进分类→店铺→点菜→结算，
+   新单 kv 持久化合并进订单视图（phone-peek-mt-extra:{contactId}） ---------- */
+
+/** 查手机内替 TA 下的新单（kv；新的在前；字段口径对齐 PeekMtOrder） */
+function mtExtraKey(contactId: string): string {
+  return `phone-peek-mt-extra:${contactId}`;
+}
+/** 从 kv 读回 TA 的新订单（归一成 MtOrderView：items 兜底 [what]） */
+function readMtExtra(contactId: string): MtOrderView[] {
+  try {
+    const v = kvGet<PeekMtOrder[]>(mtExtraKey(contactId));
+    if (!Array.isArray(v)) return [];
+    return v
+      .filter((o) => o && typeof o.shop === 'string' && typeof o.what === 'string')
+      .map((o) => ({
+        ...o,
+        items: o.items && o.items.length ? o.items : [o.what],
+        when: o.when || '刚刚',
+        tag: o.tag || '外卖',
+        price: o.price || '',
+        withOwner: o.withOwner === true,
+        cart: false,
+      }))
+      .slice(0, 30);
+  } catch {
+    return [];
+  }
+}
+
+/** 店铺模板（店名/招牌菜/公告；每分类按 hashOf(分类名, i) 稳定轮换出 4~6 家） */
+const MT_SHOP_TPLS: { name: string; sigs: string[]; notice: string }[] = [
+  { name: '巷子口麻辣烫', sigs: ['骨汤麻辣烫', '现切牛肉', '手工虾滑'], notice: '骨汤每天现熬，微辣也很够味' },
+  { name: '粤味小馆', sigs: ['豉汁蒸排骨', '蜜汁叉烧饭', '白灼菜心'], notice: '饭点人多，想吃记得提前下单' },
+  { name: '川香人家', sigs: ['麻婆豆腐', '回锅肉盖饭', '水煮鱼片'], notice: '师傅是成都人，辣度可以备注' },
+  { name: '张记黄焖鸡', sigs: ['黄焖鸡大份', '土豆粉加量', '秘制泡菜'], notice: '现焖十五分钟，趁热吃最好' },
+  { name: '深夜食堂小馆', sigs: ['肥牛亲子丼', '唐扬鸡块', '溏心蛋'], notice: '晚上十点后照常接单，慢用' },
+  { name: '东北老式盒饭', sigs: ['锅包肉', '地三鲜', '红烧肉炖豆角'], notice: '量大管饱，米饭免费续' },
+  { name: '轻食沙拉工坊', sigs: ['牛油果鸡胸碗', '藜麦虾仁沙拉', '鲜榨果蔬汁'], notice: '当日食材当日用完，酱料任选' },
+  { name: '老王现包水饺', sigs: ['荠菜鲜肉馄饨', '玉米猪肉水饺', '蛋花汤'], notice: '现包现煮，皮薄馅大' },
+  { name: '茶理一世奶茶', sigs: ['杨枝甘露', '烤黑糖珍珠奶茶', '茉莉奶绿'], notice: '三分甜也很够味，欢迎备注' },
+  { name: '湘约小炒肉', sigs: ['辣椒炒肉', '紫苏炒田螺', '剁椒鱼头'], notice: '小锅现炒，香辣下饭' },
+];
+
+/** 店铺（分类列表页 / 店铺页店头共用；同一分类同一序号永远同值） */
+interface MtShop {
+  name: string;
+  sigs: string[];
+  notice: string;
+  rating: string;
+  monthSale: string;
+  minOrder: number;
+  shipFee: number;
+  minutes: number;
+  km: string;
+}
+function mtShopOf(cat: string, i: number): MtShop {
+  const tpl = MT_SHOP_TPLS[(hashOf(cat, 3) + i) % MT_SHOP_TPLS.length];
+  const seed = `${cat}|${tpl.name}`;
+  return {
+    name: tpl.name,
+    sigs: tpl.sigs,
+    notice: tpl.notice,
+    rating: ((42 + (hashOf(seed, 7) % 8)) / 10).toFixed(1),
+    monthSale: countShort(120 + (hashOf(seed, 11) % 4600)),
+    minOrder: 15 + (hashOf(seed, 17) % 15),
+    shipFee: 2 + (hashOf(seed, 23) % 4),
+    minutes: 25 + (hashOf(seed, 13) % 21),
+    km: ((1 + (hashOf(seed, 19) % 26)) / 10).toFixed(1),
+  };
+}
+function mtShopsOf(cat: string): MtShop[] {
+  return Array.from({ length: 4 + (hashOf(cat, 5) % 3) }, (_, i) => mtShopOf(cat, i));
+}
+
+/** 通用小菜/主食（每店菜单 6~8 道：招牌菜 + 稳定轮换的通用菜） */
+const MT_COMMON_DISHES: { name: string; desc: string }[] = [
+  { name: '香米饭', desc: '当日现焖，软糯喷香' },
+  { name: '紫菜蛋花汤', desc: '清淡解腻，暖胃首选' },
+  { name: '拍黄瓜', desc: '蒜香脆爽，开胃小菜' },
+  { name: '冰镇酸梅汤', desc: '古法熬制，解辣降火' },
+  { name: '凉拌木耳', desc: '酸辣爽口，餐前必点' },
+  { name: '蒜蓉时蔬', desc: '当日鲜蔬，火候刚好' },
+];
+const MT_SIG_DESCS = ['招牌必点，回购最多', '老板力荐，当日现做', '镇店之味，来晚了就没了', '老客都认这一口', '分量扎实，管饱'] as const;
+
+/** 店铺菜单的一道菜（菜名/价格 ¥8~¥48/简介） */
+interface MtDish {
+  name: string;
+  price: number;
+  desc: string;
+}
+/** 结算页快照的菜：菜 + 份数 */
+interface MtPick extends MtDish {
+  n: number;
+}
+function mtMenuOf(shop: MtShop): MtDish[] {
+  const sigs: MtDish[] = shop.sigs.map((n, k) => ({
+    name: n,
+    price: 18 + (hashOf(`${shop.name}|${n}`, 31 + k) % 31),
+    desc: MT_SIG_DESCS[hashOf(`${n}|${k}`, 37) % MT_SIG_DESCS.length],
+  }));
+  const extra = 3 + (hashOf(shop.name, 41) % 2);
+  const start = hashOf(shop.name, 43) % MT_COMMON_DISHES.length;
+  const commons: MtDish[] = Array.from({ length: extra }, (_, k) => {
+    const d = MT_COMMON_DISHES[(start + k) % MT_COMMON_DISHES.length];
+    return { name: d.name, desc: d.desc, price: 8 + (hashOf(`${shop.name}|${d.name}`, 47) % 5) };
+  });
+  return [...sigs, ...commons];
+}
+
 type MtTab = 'home' | 'cart' | 'my';
 const MT_ORDERS_TABS = ['全部', '待付款', '待收货/待使用', '评价', '退款/售后'] as const;
 type MtOrdersTab = (typeof MT_ORDERS_TABS)[number];
@@ -2081,6 +2198,19 @@ export function PeekMeituanPage({ ctx }: { ctx: PeekPageCtx }) {
   /** 订单列表页（我的 → 订单区点开） */
   const [ordersOpen, setOrdersOpen] = useState(false);
   const [ordersTab, setOrdersTab] = useState<MtOrdersTab>('全部');
+  /** v4.9.86 金刚区可点：分类浏览页（当前分类名，null = 没开） */
+  const [catOpen, setCatOpen] = useState<string | null>(null);
+  /** 店铺页（从分类列表点进的那家店） */
+  const [storeOpen, setStoreOpen] = useState<MtShop | null>(null);
+  /** 店内购物车：菜名 → 份数 */
+  const [dishQty, setDishQty] = useState<Record<string, number>>({});
+  /** 结算页快照（进入时定格的店与菜） */
+  const [checkout, setCheckout] = useState<{ shop: MtShop; picks: MtPick[] } | null>(null);
+  /** 查手机里替 TA 下的新单（kv 持久化，新的在前；与 pack.meituan 合并渲染） */
+  const [mtExtra, setMtExtra] = useState<MtOrderView[]>([]);
+  useEffect(() => {
+    setMtExtra(readMtExtra(ctx.contact.id));
+  }, [ctx.contact.id]);
   /** 购物车本地态（勾选/数量/管理） */
   const [manage, setManage] = useState(false);
   const [checked, setChecked] = useState<Set<number> | null>(null); // null = 全选
@@ -2101,8 +2231,8 @@ export function PeekMeituanPage({ ctx }: { ctx: PeekPageCtx }) {
     ctx.pack.weather?.city && ctx.pack.weather.city !== 'TA 的城市'
       ? ctx.pack.weather.city
       : `${ctx.charName || 'TA'} 附近`;
-  /** 订单统一视图 */
-  const view = useMemo(() => mtViewOf(orders, cards), [orders, cards]);
+  /** 订单统一视图（kv 新单在前 + pack 订单/加购） */
+  const view = useMemo<MtOrderView[]>(() => [...mtExtra, ...mtViewOf(orders, cards)], [mtExtra, orders, cards]);
   /** 已完成订单 / 购物车单（v4.9.82：机主令「订单应该显示在我的界面」） */
   const doneRows = useMemo(() => view.map((o, i) => ({ o, i })).filter(({ o }) => !o.cart), [view]);
   const cartRows = useMemo(() => view.map((o, i) => ({ o, i })).filter(({ o }) => o.cart), [view]);
@@ -2132,6 +2262,52 @@ export function PeekMeituanPage({ ctx }: { ctx: PeekPageCtx }) {
   const openOrders = (t: MtOrdersTab) => {
     setOrdersTab(t);
     setOpenIdx(null);
+    setOrdersOpen(true);
+  };
+
+  /** v4.9.86 店内购物车步进（菜名计份数；减到 0 即移出） */
+  const incDish = (n: string) => setDishQty((q) => ({ ...q, [n]: (q[n] ?? 0) + 1 }));
+  const decDish = (n: string) =>
+    setDishQty((q) => {
+      const c = (q[n] ?? 0) - 1;
+      if (c <= 0) {
+        const next = { ...q };
+        delete next[n];
+        return next;
+      }
+      return { ...q, [n]: c };
+    });
+
+  /** 提交订单：kv 持久化（新的在前）→ toast → 关闭整页链 → 回我的-订单列表 */
+  const submitMtOrder = () => {
+    if (!checkout) return;
+    const items = checkout.picks.map((p) => `${p.name} x${p.n}`);
+    const goods = checkout.picks.reduce((s, p) => s + p.price * p.n, 0);
+    const total = goods + checkout.shop.shipFee;
+    const order: MtOrderView = {
+      shop: checkout.shop.name,
+      what: items.join('、'),
+      items,
+      when: '刚刚',
+      tag: '外卖',
+      price: (Math.round(total * 10) / 10).toString(),
+      withOwner: false,
+      cart: false,
+    };
+    const next = [order, ...mtExtra].slice(0, 30);
+    setMtExtra(next);
+    try {
+      kvSet(mtExtraKey(ctx.contact.id), next);
+    } catch {
+      // kv 写失败不影响界面流程
+    }
+    showToast('下单成功');
+    setCheckout(null);
+    setStoreOpen(null);
+    setCatOpen(null);
+    setDishQty({});
+    setTab('my');
+    setOrdersTab('全部');
     setOrdersOpen(true);
   };
 
@@ -2309,6 +2485,268 @@ export function PeekMeituanPage({ ctx }: { ctx: PeekPageCtx }) {
     );
   }
 
+  /* ---------- v4.9.86 分类浏览页（金刚区可点：品牌黄顶栏 + 店铺白卡列表） ---------- */
+  if (catOpen && !storeOpen && !checkout) {
+    const shops = mtShopsOf(catOpen);
+    return (
+      <div className="peek-page-in relative flex h-full w-full flex-col overflow-hidden bg-[#F4F5F7]">
+        {/* 顶栏（品牌黄：状态栏区同色铺满 + 返回 + 分类名） */}
+        <div className="flex h-11 shrink-0 items-center justify-between bg-[#FFF0A8] px-4 pt-[54px]">
+          <button
+            type="button"
+            onClick={() => setCatOpen(null)}
+            aria-label="返回首页"
+            className="flex shrink-0 items-center gap-0.5 text-[16px] font-medium text-black/85 active:opacity-60"
+          >
+            <ChevronLeft className="h-5 w-5" strokeWidth={2.4} aria-hidden="true" />
+            <span>返回</span>
+          </button>
+          <span className="text-[17px] font-semibold text-black/85">{catOpen}</span>
+          <span className="w-12 shrink-0" aria-hidden="true" />
+        </div>
+        <div className="thin-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-4 pt-1">
+          {shops.map((s, i) => (
+            <button
+              key={s.name}
+              type="button"
+              data-testid={`peek-mt-store-${i}`}
+              onClick={() => {
+                setStoreOpen(s);
+                setDishQty({});
+              }}
+              aria-label={`进入店铺 ${s.name}`}
+              className="mt-2.5 block w-full rounded-2xl bg-white p-3.5 text-left shadow-[0_1px_6px_rgba(0,0,0,0.04)] active:opacity-80"
+            >
+              <span className="flex items-center gap-1.5">
+                <span className="grid h-[18px] w-[18px] shrink-0 place-items-center rounded-full bg-[#FFF3DC]">
+                  <Utensils className="h-3 w-3 text-[#FF8A00]" strokeWidth={2.4} aria-hidden="true" />
+                </span>
+                <span className="min-w-0 flex-1 truncate text-[16px] font-bold text-black/90">{s.name}</span>
+                <span className="shrink-0 text-[11px] text-black/35">{s.km}km</span>
+              </span>
+              <span className="mt-1.5 flex items-center gap-2 text-[12px]">
+                <span className="flex shrink-0 items-center gap-0.5 text-[#FF6000]">
+                  <Star className="h-3 w-3 fill-[#FF6000]" strokeWidth={0} aria-hidden="true" />
+                  <span className="font-semibold">{s.rating}</span>
+                </span>
+                <span className="shrink-0 text-black/40">月售{s.monthSale}+</span>
+                <span className="min-w-0 flex-1 truncate text-right text-black/40">
+                  起送¥{s.minOrder} · 配送¥{s.shipFee} · 约{s.minutes}分钟
+                </span>
+              </span>
+              <span className="mt-1 block truncate text-[12.5px] text-black/45">招牌：{s.sigs.join(' / ')}</span>
+            </button>
+          ))}
+          <p className="py-3 text-center text-[11px] text-black/30">都是 {city} 附近评分不错的店</p>
+        </div>
+        {toastMsg ? <PeekToast msg={toastMsg} /> : null}
+      </div>
+    );
+  }
+
+  /* ---------- v4.9.86 店铺页（店头卡 + 菜单点菜 + 店内购物车浮条） ---------- */
+  if (storeOpen && !checkout) {
+    const shopThumb = mtThumbOf(storeOpen.name);
+    const ShopIcon = shopThumb.icon;
+    const menu = mtMenuOf(storeOpen);
+    const picks = menu.map((d) => ({ ...d, n: dishQty[d.name] ?? 0 })).filter((p) => p.n > 0);
+    const dishCount = picks.reduce((s, p) => s + p.n, 0);
+    const dishSum = picks.reduce((s, p) => s + p.price * p.n, 0);
+    return (
+      <div className="peek-page-in relative flex h-full w-full flex-col overflow-hidden bg-[#F4F5F7]">
+        {/* 顶栏（品牌黄） */}
+        <div className="flex h-11 shrink-0 items-center justify-between bg-[#FFF0A8] px-4 pt-[54px]">
+          <button
+            type="button"
+            onClick={() => setStoreOpen(null)}
+            aria-label="返回分类列表"
+            className="flex shrink-0 items-center gap-0.5 text-[16px] font-medium text-black/85 active:opacity-60"
+          >
+            <ChevronLeft className="h-5 w-5" strokeWidth={2.4} aria-hidden="true" />
+            <span>返回</span>
+          </button>
+          <span className="truncate px-2 text-[17px] font-semibold text-black/85">{storeOpen.name}</span>
+          <span className="w-12 shrink-0" aria-hidden="true" />
+        </div>
+        <div className="thin-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-24 pt-3">
+          {/* 店头卡（店名/评分/月售/起送/配送费/公告） */}
+          <div className="rounded-2xl bg-white p-4 shadow-[0_1px_6px_rgba(0,0,0,0.04)]">
+            <div className="flex items-center gap-2">
+              <span className={`grid h-[38px] w-[38px] shrink-0 place-items-center rounded-lg ${shopThumb.chip}`}>
+                <ShopIcon className="h-[20px] w-[20px]" strokeWidth={2} aria-hidden="true" />
+              </span>
+              <p className="min-w-0 flex-1 truncate text-[18px] font-bold text-black/90">{storeOpen.name}</p>
+            </div>
+            <p className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12px]">
+              <span className="flex shrink-0 items-center gap-0.5 text-[#FF6000]">
+                <Star className="h-3 w-3 fill-[#FF6000]" strokeWidth={0} aria-hidden="true" />
+                <span className="font-semibold">{storeOpen.rating}</span>
+              </span>
+              <span className="shrink-0 text-black/40">月售{storeOpen.monthSale}+</span>
+              <span className="shrink-0 text-black/40">约{storeOpen.minutes}分钟</span>
+              <span className="shrink-0 text-black/40">{storeOpen.km}km</span>
+            </p>
+            <p className="mt-1 text-[12px] text-black/40">起送 ¥{storeOpen.minOrder} · 配送费 ¥{storeOpen.shipFee}</p>
+            <p className="mt-2 rounded-lg bg-[#F7F8FA] px-2.5 py-1.5 text-[11.5px] text-black/50">公告：{storeOpen.notice}</p>
+          </div>
+          {/* 菜单（菜名/价格/简介 + 每道菜右侧「+」） */}
+          <div className="mt-2.5 overflow-hidden rounded-2xl bg-white shadow-[0_1px_6px_rgba(0,0,0,0.04)]">
+            <p className="px-4 pb-1 pt-3 text-[14px] font-bold text-black/85">点菜</p>
+            {menu.map((d, i) => {
+              const n = dishQty[d.name] ?? 0;
+              return (
+                <div key={d.name} className={`flex items-center gap-3 px-4 py-3 ${i > 0 ? 'border-t border-black/[0.04]' : ''}`}>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-[14.5px] font-medium text-black/85">{d.name}</p>
+                    <p className="mt-0.5 line-clamp-1 text-[11px] text-black/40">{d.desc}</p>
+                    <p className="mt-1 text-[15px] font-bold text-[#FF6000]">
+                      <span className="text-[11px]">¥</span>
+                      {d.price}
+                    </p>
+                  </div>
+                  <span className="flex shrink-0 items-center gap-1.5">
+                    {n > 0 ? (
+                      <>
+                        <button
+                          type="button"
+                          aria-label={`减少 ${d.name}`}
+                          onClick={() => decDish(d.name)}
+                          className="grid h-6 w-6 place-items-center rounded-full border border-black/15 text-black/60 active:opacity-60"
+                        >
+                          <Minus className="h-3.5 w-3.5" strokeWidth={2.4} aria-hidden="true" />
+                        </button>
+                        <span className="w-5 text-center text-[13px] font-semibold tabular-nums text-black/80">{n}</span>
+                      </>
+                    ) : null}
+                    <button
+                      type="button"
+                      data-testid={`peek-mt-addcart-${i}`}
+                      aria-label={`加入购物车 ${d.name}`}
+                      onClick={() => incDish(d.name)}
+                      className="grid h-7 w-7 place-items-center rounded-full bg-[#FFD100] text-black/85 shadow-sm active:opacity-80"
+                    >
+                      <Plus className="h-4 w-4" strokeWidth={2.6} aria-hidden="true" />
+                    </button>
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+        {/* 店内购物车浮条（已选 N 件 ¥M · 去结算） */}
+        {dishCount > 0 ? (
+          <div className="absolute inset-x-3 bottom-3 z-20 flex h-[52px] shrink-0 items-center gap-2.5 rounded-full bg-[#2B2B26] pl-5 pr-1.5 shadow-[0_10px_30px_rgba(0,0,0,0.25)]">
+            <ShoppingCart className="h-5 w-5 shrink-0 text-[#FFD100]" strokeWidth={2} aria-hidden="true" />
+            <span className="shrink-0 text-[12.5px] text-white/70">已选 {dishCount} 件</span>
+            <span className="shrink-0 text-[17px] font-bold text-white">
+              <span className="text-[11px]">¥</span>
+              {dishSum}
+            </span>
+            <button
+              type="button"
+              data-testid="peek-mt-pay"
+              onClick={() => setCheckout({ shop: storeOpen, picks })}
+              aria-label="去结算"
+              className="ml-auto h-[40px] shrink-0 rounded-full bg-[#FFD100] px-6 text-[14.5px] font-bold text-black/85 active:opacity-85"
+            >
+              去结算
+            </button>
+          </div>
+        ) : null}
+        {toastMsg ? <PeekToast msg={toastMsg} /> : null}
+      </div>
+    );
+  }
+
+  /* ---------- v4.9.86 结算页（收货地址 + 菜品清单 + 配送费 + 提交订单） ---------- */
+  if (checkout) {
+    const goods = checkout.picks.reduce((s, p) => s + p.price * p.n, 0);
+    const fee = checkout.shop.shipFee;
+    const total = goods + fee;
+    const rawCity =
+      ctx.pack.weather?.city && ctx.pack.weather.city !== 'TA 的城市'
+        ? ctx.pack.weather.city
+        : 'TA 的城市';
+    const spots = ['老城区的出租屋', '青年公寓', '朝阳小区', '公司附近的老小区', '老街巷子里的小家'];
+    const addr = `${rawCity} · ${ctx.charName || 'TA'} 住在${spots[hashOf(ctx.contact.id, 61) % spots.length]}`;
+    const phone = `139****${1000 + (hashOf(ctx.contact.id, 67) % 9000)}`;
+    return (
+      <div className="peek-page-in relative flex h-full w-full flex-col overflow-hidden bg-[#F4F5F7]">
+        {/* 顶栏（品牌黄） */}
+        <div className="flex h-11 shrink-0 items-center justify-between bg-[#FFF0A8] px-4 pt-[54px]">
+          <button
+            type="button"
+            onClick={() => setCheckout(null)}
+            aria-label="返回店铺"
+            className="flex shrink-0 items-center gap-0.5 text-[16px] font-medium text-black/85 active:opacity-60"
+          >
+            <ChevronLeft className="h-5 w-5" strokeWidth={2.4} aria-hidden="true" />
+            <span>返回</span>
+          </button>
+          <span className="text-[17px] font-semibold text-black/85">确认订单</span>
+          <span className="w-12 shrink-0" aria-hidden="true" />
+        </div>
+        <div className="thin-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-4 pt-3">
+          {/* 收货地址卡（按 TA 人设合成一行） */}
+          <div className="flex items-start gap-2.5 rounded-2xl bg-white p-4 shadow-[0_1px_6px_rgba(0,0,0,0.04)]">
+            <MapPin className="mt-0.5 h-[18px] w-[18px] shrink-0 text-[#FF6000]" strokeWidth={2.2} aria-hidden="true" />
+            <div className="min-w-0 flex-1">
+              <p className="flex items-baseline gap-2">
+                <span className="shrink-0 text-[15px] font-bold text-black/90">{ctx.charName || 'TA'}</span>
+                <span className="shrink-0 text-[12px] text-black/45">{phone}</span>
+              </p>
+              <p className="mt-0.5 break-words text-[12.5px] leading-relaxed text-black/55">{addr}</p>
+            </div>
+          </div>
+          {/* 订单明细卡（店名 + 菜品清单 + 小计/配送费/实付） */}
+          <div className="mt-2.5 rounded-2xl bg-white px-4 py-3.5 shadow-[0_1px_6px_rgba(0,0,0,0.04)]">
+            <p className="flex items-center gap-1.5">
+              <span className="grid h-[18px] w-[18px] shrink-0 place-items-center rounded-full bg-[#FFF3DC]">
+                <Utensils className="h-3 w-3 text-[#FF8A00]" strokeWidth={2.4} aria-hidden="true" />
+              </span>
+              <span className="min-w-0 flex-1 truncate text-[15.5px] font-bold text-black/90">{checkout.shop.name}</span>
+              <span className="shrink-0 text-[11px] text-black/35">外卖</span>
+            </p>
+            <div className="mt-2.5 flex flex-col gap-2">
+              {checkout.picks.map((p) => (
+                <p key={p.name} className="flex items-baseline justify-between gap-3 text-[13.5px] text-black/75">
+                  <span className="min-w-0 break-words">{p.name} x{p.n}</span>
+                  <span className="shrink-0 tabular-nums text-black/55">¥{(p.price * p.n).toFixed(1)}</span>
+                </p>
+              ))}
+            </div>
+            <div className="mt-3 border-t border-black/[0.05] pt-2.5">
+              <p className="flex items-center justify-between text-[13px] text-black/45">
+                <span>菜品小计</span>
+                <span className="tabular-nums">¥{goods.toFixed(1)}</span>
+              </p>
+              <p className="mt-1 flex items-center justify-between text-[13px] text-black/45">
+                <span>配送费</span>
+                <span className="tabular-nums">¥{fee.toFixed(1)}</span>
+              </p>
+            </div>
+          </div>
+          <p className="py-3 text-center text-[11px] text-black/30">用 TA 的美团账号下单，订单会记在 TA 的订单列表里</p>
+        </div>
+        {/* 底部提交条（实付 + 提交订单） */}
+        <div className="flex shrink-0 items-center gap-3 border-t border-black/[0.06] bg-white px-4 pb-[max(12px,env(safe-area-inset-bottom))] pt-2.5">
+          <span className="shrink-0 text-[13px] text-black/60">
+            实付 <span className="text-[20px] font-bold text-[#FF6000]">¥{total.toFixed(1)}</span>
+          </span>
+          <button
+            type="button"
+            data-testid="peek-mt-submit"
+            onClick={submitMtOrder}
+            className="ml-auto h-11 flex-1 rounded-full bg-[#FFD100] text-[15.5px] font-bold text-black/85 shadow-[0_4px_14px_rgba(255,200,0,0.45)] active:opacity-85"
+          >
+            提交订单
+          </button>
+        </div>
+        {toastMsg ? <PeekToast msg={toastMsg} /> : null}
+      </div>
+    );
+  }
+
   /* ---------- 主界面（三 tab + 订单列表页；根底色按当前视图切换，全屏铺满）
      v4.9.83 状态栏统一（机主令「有的界面状态栏那里还没顶部没有统一」+截图1）：订单列表页顶是
      白色导航——根底色跟头部同步用白（原来是灰 #F4F5F7，状态栏区灰、导航白断层） */
@@ -2467,8 +2905,9 @@ export function PeekMeituanPage({ ctx }: { ctx: PeekPageCtx }) {
                     <button
                       key={t.name}
                       type="button"
-                      onClick={() => showToast('TA 的美团只能看看')}
-                      aria-label={t.name}
+                      data-testid={`peek-mt-cat-${t.name}`}
+                      onClick={() => setCatOpen(t.name)}
+                      aria-label={`进入分类 ${t.name}`}
                       className="flex flex-col items-center gap-2 active:opacity-70"
                     >
                       <span className={`grid h-[46px] w-[46px] place-items-center rounded-full ${t.chip}`}>
@@ -3145,6 +3584,64 @@ function TaLogoMark({ size = 23 }: { size?: number }) {
   );
 }
 
+/* ---------- v4.9.86 本地下单体系（机主令「功能也要一样」）：首页「为你推荐」好物可加购/购买，
+   新订单与加购 kv 持久化（phone-peek-tb-extra:{contactId}），订单/购物车视图自动合并 ---------- */
+
+/** kv 容器：新订单（新的在前）/ 新加购的 / 原购物车里已结算掉的商品名 */
+interface TbExtra {
+  orders: PeekTbItem[];
+  cart: PeekTbItem[];
+  packDone: string[];
+}
+
+function tbExtraKey(contactId: string): string {
+  return `phone-peek-tb-extra:${contactId}`;
+}
+
+function readTbExtra(contactId: string): TbExtra {
+  try {
+    const v = kvGet<TbExtra>(tbExtraKey(contactId));
+    const list = (x: unknown): PeekTbItem[] =>
+      Array.isArray(x)
+        ? (x as PeekTbItem[]).filter((it) => it && typeof it.title === 'string').slice(0, 40)
+        : [];
+    const done = v?.packDone;
+    return {
+      orders: list(v?.orders).map((o) => ({ ...o, cart: false })),
+      cart: list(v?.cart).map((o) => ({ ...o, cart: true })),
+      packDone: Array.isArray(done) ? done.filter((s): s is string => typeof s === 'string').slice(0, 60) : [],
+    };
+  } catch {
+    return { orders: [], cart: [], packDone: [] };
+  }
+}
+
+/** 首页「为你推荐」好物（本地合成：TA 人设味的名字 + 纯 CSS 渐变封面 + 商品名角标） */
+interface TbGoods {
+  name: string;
+  price: string;
+  tag: string;
+  spec: string;
+  desc: string;
+  sold: string;
+  grad: string;
+  icon: LucideIcon;
+}
+const TB_GOODS: TbGoods[] = [
+  { name: '加厚珊瑚绒家居服（可外穿款）', price: '89', tag: '服饰', spec: '奶油白 / M码', desc: '里外都是绒，冬天在家一件搞定', sold: '2.3万', grad: 'from-[#FFD9E6] to-[#FFA8C8]', icon: Shirt },
+  { name: '桌面氛围小夜灯（三档暖光）', price: '29.9', tag: '家居', spec: '暖光 / USB供电', desc: '熬夜赶工也要有点暖光陪着', sold: '8600+', grad: 'from-[#FFE9B8] to-[#FFC46B]', icon: Lightbulb },
+  { name: '软乎乎云朵抱枕（沙发靠枕）', price: '35', tag: '家居', spec: '45cm / 奶咖色', desc: '午睡搭在肚子上刚刚好', sold: '1.2万', grad: 'from-[#FFE6CC] to-[#FFC59E]', icon: Smile },
+  { name: '大容量焖烧保温杯（带茶隔）', price: '49', tag: '家居', spec: '800ml / 雾灰绿', desc: '早八人自带热水的底气', sold: '5400+', grad: 'from-[#D7F2DF] to-[#A9E4BC]', icon: Coffee },
+  { name: '懒人豆袋沙发（小户型神器）', price: '199', tag: '家居', spec: '90cm / 燕麦色', desc: '一坐下去就不想起来的那种', sold: '2100+', grad: 'from-[#FFF3D6] to-[#FFE3A0]', icon: Armchair },
+  { name: '加绒加厚雪地袜（5双装）', price: '19.9', tag: '服饰', spec: '均码 / 混色装', desc: '冬天脚丫子的救命神器', sold: '4.7万', grad: 'from-[#FFE0EA] to-[#FFB7D2]', icon: Footprints },
+  { name: '香薰蜡烛礼盒（助眠款）', price: '59', tag: '美妆', spec: '3味 / 礼盒装', desc: '睡前点一会儿，房间都是安心的味道', sold: '7300+', grad: 'from-[#FFDCD6] to-[#FFAF9E]', icon: Gift },
+  { name: '上班族保温饭盒（双层）', price: '39', tag: '家居', spec: '1.5L / 双层带提手', desc: '带饭人中午能吃口热的全靠它', sold: '9800+', grad: 'from-[#FFEFC9] to-[#FFD98F]', icon: Utensils },
+  { name: '降噪睡眠耳塞（软硅胶款）', price: '9.9', tag: '数码', spec: '3对 / 附收纳盒', desc: '室友再吵也能睡个好觉', sold: '6.9万', grad: 'from-[#DCEBE4] to-[#B9D8CB]', icon: Headphones },
+  { name: '电热暖手宝（充电两用）', price: '25.9', tag: '数码', spec: '5000mAh / 奶白', desc: '冬天口袋里揣着的小暖炉', sold: '3.1万', grad: 'from-[#FFDCDC] to-[#FFAAAA]', icon: Heart },
+  { name: '落地衣帽架（免打孔）', price: '69', tag: '家居', spec: '1.5m / 出租屋友好', desc: '出租屋也要有挂衣服的地方', sold: '4400+', grad: 'from-[#EDE7DA] to-[#D8CBB4]', icon: Pin },
+  { name: '速干浴巾两条装（抗菌款）', price: '27', tag: '家居', spec: '70x140cm / 燕麦色', desc: '洗完澡三分钟就干爽', sold: '1.8万', grad: 'from-[#E4F3E7] to-[#C2E4C9]', icon: Leaf },
+];
+
 type TbTab = 'home' | 'video' | 'msgs' | 'cart' | 'me';
 const TB_ORDERS_TABS = ['全部', '待付款', '待发货', '待收货', '待评价', '退款/售后'] as const;
 type TbOrdersTab = (typeof TB_ORDERS_TABS)[number];
@@ -3161,6 +3658,13 @@ export function PeekTaobaoPage({ ctx }: { ctx: PeekPageCtx }) {
   /** 订单列表页（我的淘宝 → 我的订单点开） */
   const [ordersOpen, setOrdersOpen] = useState(false);
   const [ordersTab, setOrdersTab] = useState<TbOrdersTab>('全部');
+  /** v4.9.86 为你推荐好物详情（TB_GOODS 下标；null = 列表态） */
+  const [goodsOpen, setGoodsOpen] = useState<number | null>(null);
+  /** 查手机里的新订单 / 新加购（kv 持久化，与 pack.taobao 合并渲染） */
+  const [tbExtra, setTbExtra] = useState<TbExtra>({ orders: [], cart: [], packDone: [] });
+  useEffect(() => {
+    setTbExtra(readTbExtra(ctx.contact.id));
+  }, [ctx.contact.id]);
   /** 购物车本地态 */
   const [manage, setManage] = useState(false);
   const [checked, setChecked] = useState<Set<number> | null>(null);
@@ -3169,8 +3673,11 @@ export function PeekTaobaoPage({ ctx }: { ctx: PeekPageCtx }) {
   const refresh = () => ctx.onRefresh('taobao');
   const ownerName = ctx.ownerName || '机主';
 
-  /** 商品统一视图 */
-  const view = useMemo(() => tbViewOf(items, cards, ownerName), [items, cards, ownerName]);
+  /** 商品统一视图（kv 新单在前 + pack 订单/购物车 + kv 新加购垫后） */
+  const view = useMemo(() => {
+    const base = tbViewOf(items, cards, ownerName).filter((it) => !(it.cart && tbExtra.packDone.includes(it.title)));
+    return [...tbExtra.orders, ...base, ...tbExtra.cart];
+  }, [items, cards, ownerName, tbExtra]);
   /** 订单（已下单）/ 购物车拆分（保留原数组下标供详情页回查） */
   const orderRows = useMemo(() => view.map((it, i) => ({ it, i })).filter(({ it }) => !it.cart), [view]);
   const cartRows = useMemo(() => view.map((it, i) => ({ it, i })).filter(({ it }) => it.cart), [view]);
@@ -3199,6 +3706,99 @@ export function PeekTaobaoPage({ ctx }: { ctx: PeekPageCtx }) {
     setOrdersTab(t);
     setOpenIdx(null);
     setOrdersOpen(true);
+  };
+
+  /** kv 加购条目垫在 view 尾部：结算时按下标区间识别 */
+  const baseLen = view.length - tbExtra.cart.length;
+  /** 购物车勾选件数 */
+  const checkedCount = cartRows.filter(({ i }) => checkedSet.has(i)).length;
+
+  /** 加购好物：写 kv 购物车（结构对齐 pack.taobao 的 PeekTbItem；同款自动累加数量） */
+  const addGoodsToCart = (g: TbGoods) => {
+    const cart = [...tbExtra.cart];
+    const idx = cart.findIndex((c) => c.title === g.name);
+    if (idx >= 0) {
+      cart[idx] = { ...cart[idx], count: (cart[idx].count ?? 1) + 1 };
+    } else {
+      cart.push({
+        title: g.name,
+        reason: '刚加的',
+        when: '刚刚',
+        tag: g.tag,
+        price: g.price,
+        spec: g.spec,
+        count: 1,
+        forOwner: false,
+        cart: true,
+      });
+    }
+    const next: TbExtra = { ...tbExtra, cart: cart.slice(-40) };
+    setTbExtra(next);
+    try {
+      kvSet(tbExtraKey(ctx.contact.id), next);
+    } catch {
+      // kv 写失败不影响界面流程
+    }
+    showToast('已加入购物车');
+  };
+
+  /** 立即购买：直接生成订单（cart:false）进订单列表 */
+  const buyGoodsNow = (g: TbGoods) => {
+    const order: PeekTbItem = {
+      title: g.name,
+      reason: '刚下的单',
+      when: '刚刚',
+      tag: g.tag,
+      price: g.price,
+      spec: g.spec,
+      count: 1,
+      forOwner: false,
+      cart: false,
+    };
+    const next: TbExtra = { ...tbExtra, orders: [order, ...tbExtra.orders].slice(0, 40) };
+    setTbExtra(next);
+    try {
+      kvSet(tbExtraKey(ctx.contact.id), next);
+    } catch {
+      // kv 写失败不影响界面流程
+    }
+    showToast('下单成功');
+    setGoodsOpen(null);
+  };
+
+  /** 购物车结算：勾选条目全部变订单、清 kv 购车 → toast */
+  const tbCheckout = () => {
+    const rows = cartRows.filter(({ i }) => checkedSet.has(i));
+    if (rows.length === 0) {
+      showToast('先勾选要结算的宝贝');
+      return;
+    }
+    const newOrders: PeekTbItem[] = rows.map(({ it, i }) => ({
+      title: it.title,
+      reason: it.reason,
+      when: '刚刚',
+      tag: it.tag,
+      price: it.price,
+      count: qtyOf(i),
+      spec: it.spec ?? '默认',
+      forOwner: it.forOwner,
+      cart: false,
+    }));
+    const kvIdx = new Set(rows.filter(({ i }) => i >= baseLen).map(({ i }) => i - baseLen));
+    const next: TbExtra = {
+      orders: [...newOrders, ...tbExtra.orders].slice(0, 40),
+      cart: tbExtra.cart.filter((_, k) => !kvIdx.has(k)),
+      packDone: [...tbExtra.packDone, ...rows.filter(({ i }) => i < baseLen).map(({ it }) => it.title)].slice(0, 60),
+    };
+    setTbExtra(next);
+    try {
+      kvSet(tbExtraKey(ctx.contact.id), next);
+    } catch {
+      // kv 写失败不影响界面流程
+    }
+    setChecked(null);
+    setQty({});
+    showToast('下单成功');
   };
 
   /** 商品卡（首页瀑布流 / 我的猜你喜欢共用；机主 ProductCard 同款观感） */
@@ -3312,6 +3912,96 @@ export function PeekTaobaoPage({ ctx }: { ctx: PeekPageCtx }) {
             <button
               type="button"
               onClick={() => showToast('TA 的淘宝只能看看，买不了')}
+              className="h-10 flex-1 rounded-full bg-gradient-to-r from-[#FF7A21] to-[#FF4400] text-[15px] font-semibold text-white active:opacity-85"
+            >
+              立即购买
+            </button>
+          </div>
+        </div>
+        {toastMsg ? <PeekToast msg={toastMsg} /> : null}
+      </div>
+    );
+  }
+
+  /* ---------- v4.9.86 好物详情页（为你推荐商品：渐变大图 + 规格月销 + 加购/立即购买） ---------- */
+  if (goodsOpen !== null) {
+    const g = TB_GOODS[goodsOpen];
+    const GoodsIcon = g.icon;
+    return (
+      <div className="peek-page-in relative flex h-full w-full flex-col overflow-hidden bg-[#FBF0E3]">
+        {/* 橙顶栏（状态栏区同色铺满） */}
+        <div className="flex h-11 shrink-0 items-center justify-between bg-gradient-to-b from-[#FF5000] to-[#FF7A21] px-4 pt-[54px]">
+          <button
+            type="button"
+            onClick={() => setGoodsOpen(null)}
+            aria-label="返回首页"
+            className="flex shrink-0 items-center gap-0.5 text-[16px] font-medium text-white active:opacity-60"
+          >
+            <ChevronLeft className="h-5 w-5" strokeWidth={2.4} aria-hidden="true" />
+            <span>返回</span>
+          </button>
+          <span className="text-[17px] font-semibold text-white">商品详情</span>
+          <span className="w-12 shrink-0" aria-hidden="true" />
+        </div>
+        <div className="thin-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain pb-4">
+          {/* 渐变大图 + 商品名角标 + 已售角标 */}
+          <div className={`relative grid h-[250px] w-full shrink-0 place-items-center bg-gradient-to-br ${g.grad}`}>
+            <GoodsIcon className="h-[76px] w-[76px] text-white/80" strokeWidth={1.2} aria-hidden="true" />
+            <span className="absolute left-3 top-3 inline-block max-w-[85%] truncate rounded-full bg-black/40 px-2.5 py-1 text-[12px] font-medium text-white backdrop-blur-sm">
+              {g.name}
+            </span>
+            <span className="absolute bottom-3 right-3 rounded-full bg-white/85 px-2.5 py-1 text-[11px] font-semibold text-[#FF5000]">
+              已售{g.sold}
+            </span>
+          </div>
+          {/* 标题 + 价格大字 + 规格行 + 月销 + 配送 */}
+          <div className="mx-3 mt-3 rounded-2xl bg-white p-4 shadow-[0_1px_6px_rgba(0,0,0,0.04)]">
+            <div className="flex items-end justify-between gap-3">
+              <p className="min-w-0 flex-1 break-words text-[17px] font-bold leading-snug text-black/90">{g.name}</p>
+              <p className="shrink-0 text-[28px] font-black leading-none text-[#FF5000]">
+                <span className="text-[15px]">¥</span>
+                {g.price}
+              </p>
+            </div>
+            <p className="mt-1.5 break-words text-[12.5px] text-black/45">{g.desc}</p>
+            <div className="mt-3 border-t border-black/[0.05] pt-3">
+              <p className="flex items-center justify-between text-[13px] text-black/45">
+                <span>规格</span>
+                <span className="text-[14px] text-black/80">{g.spec}</span>
+              </p>
+              <p className="mt-1.5 flex items-center justify-between text-[13px] text-black/45">
+                <span>月销</span>
+                <span className="text-[14px] text-black/80">{g.sold}</span>
+              </p>
+              <p className="mt-1.5 flex items-center justify-between text-[13px] text-black/45">
+                <span>配送</span>
+                <span className="text-[14px] text-black/80">免运费 · 48小时内发货</span>
+              </p>
+            </div>
+            <p className="mt-3 flex flex-wrap gap-1.5">
+              {['七天无理由', '运费险', '假一赔十'].map((s) => (
+                <span key={s} className="rounded-full bg-[#FFF1E8] px-2 py-0.5 text-[11px] text-[#FF5000]">
+                  {s}
+                </span>
+              ))}
+            </p>
+          </div>
+        </div>
+        {/* 底部双按钮（加入购物车 / 立即购买） */}
+        <div className="relative z-20 shrink-0 border-t border-black/[0.06] bg-white px-4 pb-[max(12px,env(safe-area-inset-bottom))] pt-2.5">
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              data-testid="peek-tb-addcart"
+              onClick={() => addGoodsToCart(g)}
+              className="h-10 flex-1 rounded-full border-[1.6px] border-[#FF5000] text-[15px] font-medium text-[#FF5000] active:opacity-75"
+            >
+              加入购物车
+            </button>
+            <button
+              type="button"
+              data-testid="peek-tb-buy"
+              onClick={() => buyGoodsNow(g)}
               className="h-10 flex-1 rounded-full bg-gradient-to-r from-[#FF7A21] to-[#FF4400] text-[15px] font-semibold text-white active:opacity-85"
             >
               立即购买
@@ -3659,6 +4349,44 @@ export function PeekTaobaoPage({ ctx }: { ctx: PeekPageCtx }) {
                 </div>
               </>
             )}
+
+            {/* v4.9.86 为你推荐（本地合成好物瀑布流：点开详情可加购/立即购买） */}
+            <p className="flex items-baseline gap-2 px-4 pb-1.5 pt-3 text-[13px] font-bold text-black/75">
+              为你推荐
+              <span className="text-[11px] font-normal text-black/35">按 TA 的口味挑的</span>
+            </p>
+            <div className="columns-2 gap-2 px-2 pb-2">
+              {TB_GOODS.map((g, i) => {
+                const GoodsIcon = g.icon;
+                return (
+                  <button
+                    key={g.name}
+                    type="button"
+                    data-testid={`peek-tb-goods-${i}`}
+                    onClick={() => setGoodsOpen(i)}
+                    aria-label={`查看 ${g.name}`}
+                    className="mb-2 block w-full break-inside-avoid overflow-hidden rounded-xl bg-white text-left shadow-[0_1px_6px_rgba(0,0,0,0.04)] active:opacity-90"
+                  >
+                    <span className={`relative grid aspect-square w-full place-items-center bg-gradient-to-br ${g.grad}`}>
+                      <GoodsIcon className="h-12 w-12 text-white/75" strokeWidth={1.3} aria-hidden="true" />
+                      <span className="absolute inset-x-1.5 bottom-1.5 truncate rounded-md bg-black/40 px-1.5 py-0.5 text-[10px] text-white backdrop-blur-sm">
+                        {g.name}
+                      </span>
+                    </span>
+                    <span className="block px-2 pb-2 pt-1.5">
+                      <span className="line-clamp-2 text-[13px] leading-snug text-black/85">{g.name}</span>
+                      <span className="mt-1 flex items-baseline gap-1">
+                        <span className="text-[16px] font-bold text-[#FF5000]">
+                          <span className="text-[11px]">¥</span>
+                          {g.price}
+                        </span>
+                        <span className="ml-auto shrink-0 text-[10px] text-black/40">已售{g.sold}</span>
+                      </span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </>
       ) : tab === 'video' ? (
@@ -3916,10 +4644,12 @@ export function PeekTaobaoPage({ ctx }: { ctx: PeekPageCtx }) {
               </span>
               <button
                 type="button"
-                onClick={() => showToast('TA 的购物车只能看看')}
+                data-testid="peek-tb-checkout"
+                onClick={tbCheckout}
+                aria-label={`结算${checkedCount}件`}
                 className="rounded-full bg-gradient-to-r from-[#FF7A21] to-[#FF4400] px-7 py-2 text-[14px] font-semibold text-white active:opacity-85"
               >
-                去结算
+                结算({checkedCount})
               </button>
             </div>
           ) : null}

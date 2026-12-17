@@ -14,8 +14,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
-  AlertCircle, BookOpen, Camera, ChevronLeft, Image as ImageIcon, Loader2, Mic, PhoneOff, Play, Plus,
-  RefreshCw, SendHorizontal, Smile, Volume2,
+  AlertCircle, ArrowUp, BookOpen, Camera, ChevronLeft, ChevronDown, Image as ImageIcon, Loader2, Mic, PhoneOff, Play, Plus,
+  RefreshCw, SendHorizontal, Smile, Square, Volume2,
 } from 'lucide-react';
 import { DefaultAvatar } from '@/components/apps/default-avatar';
 import { BackToHome } from '@/components/ios/BackToHome';
@@ -25,6 +25,16 @@ import { buildPersonaSystemPrompt } from '@/lib/ios/persona';
 import { recallRelevantMemories } from '@/lib/ios/memory-recall-engine';
 import { useSettings } from '@/lib/ios/store';
 import { avatarFor, type ContactRecord } from '@/lib/contacts';
+// v4.9.86 机主令「聊天输入条与机主共用一套 UI + 功能」：直接复用机主的真组件——
+// 富文本输入框（内置表情代码内联渲染）/ 按住录音（真麦克风 + 波形 + 划区取消·转文字）/
+// 录音浮层 / 微信表情面板（收藏表情 + 内置表情）/ 信息表情面板 / 内联表情渲染
+import { ChatRichInput, type ChatRichInputHandle } from '@/components/apps/chat-rich-input';
+import { RecordOverlayWx, VoiceHoldBar, useVoiceRecorder, type VoiceRecordResult } from '@/components/apps/voice-input';
+import { WxStickerPanel } from '@/components/apps/wx-app/stickers';
+import { SmsStickerPanel } from '@/components/apps/sms-sticker-panel';
+import { InlineEmojiText } from '@/components/apps/inline-emoji';
+import { loadStickers, type Sticker } from '@/lib/ios/stickers';
+import { KeyboardGlyph, VoiceWaveGlyph } from '@/components/apps/wx-app/widgets';
 import type { PeekPageCtx } from './pages';
 
 // ---------------- 基础帮助（人设/记忆/配置 + POST） ----------------
@@ -110,13 +120,17 @@ export async function peekLiveCall(
   };
 }
 
-/** 一条聊天消息（v4.9.85：kind=voice/image 走特殊气泡；文字缺省 text） */
+/** 一条聊天消息（v4.9.85 kind=voice/image；v4.9.86 加 kind=sticker + 真语音可回放） */
 export interface PeekChatTurn {
   me: boolean;
   text: string;
-  kind?: 'text' | 'voice' | 'image';
+  kind?: 'text' | 'voice' | 'image' | 'sticker';
   /** 语音时长（秒，kind=voice 用） */
   dur?: number;
+  /** v4.9.86 语音可回放的 blobURL / 表情包图片地址（kind=voice|sticker 用） */
+  src?: string;
+  /** v4.9.86 真录音波形（22 根 0~1，气泡按真实振幅画） */
+  wave?: number[];
 }
 
 /** 发消息：对方在微信/短信/X私信里的回复（aware=是否已察觉不是TA本人——语音必 true） */
@@ -143,6 +157,22 @@ export async function peekLiveChat(
     text: typeof r.text === 'string' ? r.text : '',
     aware: r.aware === true,
   };
+}
+
+/** v4.9.86 机主令（联系人详情页机主行「可以给我发消息」）：TA 此刻想发给对象的一条微信 */
+export async function peekLiveToOwner(b: PeekLiveBase, recent: string[]): Promise<string> {
+  const { persona, memories } = liveBase(b);
+  const data = await livePost({
+    config: liveConfig(),
+    mode: 'toOwner',
+    charName: b.charName,
+    persona,
+    ownerName: b.ownerName,
+    memories,
+    recent,
+  });
+  const m = (data.msg ?? {}) as Record<string, unknown>;
+  return typeof m.text === 'string' ? m.text : '';
 }
 
 // ---------------- 书籍内容（缓存 IndexedDB） ----------------
@@ -192,6 +222,36 @@ export async function peekLiveBook(
   };
   if (chapters.length) kvSet(key, out);
   return out;
+}
+
+/** v4.9.86 机主令「翻到底继续生成下一章」：接着已读章节只续「下一章」（缓存由调用方追加） */
+export async function peekLiveBookNext(
+  b: PeekLiveBase,
+  book: { title: string; author?: string },
+  chapters: { title: string; paras: string[] }[],
+): Promise<{ title: string; paras: string[] }> {
+  const { persona } = liveBase(b);
+  const data = await livePost({
+    config: liveConfig(1600),
+    mode: 'book',
+    charName: b.charName,
+    persona,
+    ownerName: b.ownerName,
+    book: {
+      title: book.title,
+      author: book.author ?? '',
+      note: '',
+      continueFrom: chapters.map((c) => ({ title: c.title, paras: c.paras })),
+    },
+  });
+  const bk = (data.book ?? {}) as Record<string, unknown>;
+  const ch = bk.chapter && typeof bk.chapter === 'object' ? (bk.chapter as Record<string, unknown>) : null;
+  if (!ch) throw new Error('下一章没写出来，再试一次');
+  const paras = Array.isArray(ch.paras)
+    ? (ch.paras as unknown[]).filter((p): p is string => typeof p === 'string' && Boolean(p.trim())).slice(0, 8)
+    : [];
+  if (!paras.length) throw new Error('下一章没写出来，再试一次');
+  return { title: typeof ch.title === 'string' && ch.title.trim() ? ch.title : '正文', paras };
 }
 
 // ---------------- 通话记录展开（缓存 IndexedDB） ----------------
@@ -603,21 +663,15 @@ export function PeekCallScreen({
 
 // ============================================================================
 // v4.9.85 机主令「信息聊天界面与机主共用一套UI，表情包/语音/图片都加上」：
-// PeekChatComposer —— 共享输入条（微信皮肤 / iOS 短信皮肤两套）：
-// - 表情面板（常用表情宫格，点选插入输入框光标处）
-// - 语音（微信=语音钮把输入条切成「按住说话」/ 短信=麦克风；点击开始→再点结束发送；
-//   v4.9.85 机主令：用 TA 的号发语音，对面一定察觉不是本人）
-// - 图片（TA 相册条目宫格，点选直发一张「随手拍」，对面按内容回）
-// - 文字（替 TA 发或自报身份，对面按人设回；aware 时亮「起疑」徽章）
+// PeekChatComposer —— v4.9.86 机主令「聊天输入条与机主共用一套 UI + 功能」：
+// - 微信皮肤 = 机主微信聊天页同款：30px 圆圈语音钮（⇄ 按住说话）/ ChatRichInput 白框
+//   （内置表情代码内联渲染）/ 表情钮 = 机主 WxStickerPanel（收藏表情直发 + 内置表情插框）/
+//   加号面板 = TA 相册随手拍 + 现场拍摄；有字时加号位换绿色「发送」
+// - 短信皮肤 = 机主信息 App iOS 主题同款：白圆加号 + 白圆表情 + 白色胶囊输入框
+//   （框内右侧麦克风 ⇄ 蓝色上箭头发送）+ 机主 SmsStickerPanel + 按住说话
+// - 语音 = 机主同款 useVoiceRecorder 真录音（按住说话 / 上滑取消 / 右滑转文字）——
+//   发出去的是真语音（可回放 + 真实波形 + 转写给对面），对面一定听出不是 TA
 // ============================================================================
-
-/** 表情面板条目（常用 emoji 一页） */
-const COMPOSER_EMOJIS = [
-  '😂', '🥰', '😭', '😅', '😊', '🥺', '😜', '😝', '😔', '😴',
-  '🤔', '🙄', '😤', '🥵', '🥶', '😱', '🤗', '🤫', '🤭', '🙃',
-  '😏', '🥳', '🤯', '😇', '❤️', '💔', '💕', '🌹', '👍', '🙏',
-  '👏', '💪', '🔥', '✨', '🌙', '⭐', '🧋', '🍰', '🍜', '🐱',
-] as const;
 
 /** 照片面板条目（TA 相册有图就用 TA 的；没有给两条通用「随手拍」） */
 export interface PeekComposerPhoto {
@@ -632,6 +686,7 @@ export function PeekChatComposer({
   onSend,
   onSendVoice,
   onSendImage,
+  onSendSticker,
   photos,
   busy,
   placeholder,
@@ -640,12 +695,14 @@ export function PeekChatComposer({
   scene: 'wx' | 'sms';
   value: string;
   onChange: (v: string) => void;
-  /** 发文字 */
+  /** 发文字（可含内置表情代码，气泡里内联渲染） */
   onSend: (text: string) => void;
-  /** 发语音（秒） */
-  onSendVoice: (sec: number) => void;
-  /** 发图片（caption = 照片内容描述） */
-  onSendImage: (caption: string) => void;
+  /** 发真语音（秒数 + 真实波形 + 可回放 blobURL + 实时转写文本） */
+  onSendVoice: (v: { sec: number; wave: number[]; audioUrl: string; transcript: string }) => void;
+  /** 发图片（caption = 照片内容描述；src = 实拍 dataURL，气泡里显示真图） */
+  onSendImage: (caption: string, src?: string) => void;
+  /** 发表情包（机主表情库里的收藏表情，直发大图） */
+  onSendSticker: (s: { src: string; meaning: string }) => void;
   /** 照片面板条目（缺省给通用条目） */
   photos?: PeekComposerPhoto[];
   /** 对面回复中（禁发） */
@@ -654,246 +711,297 @@ export function PeekChatComposer({
   testId?: string;
 }) {
   const isWx = scene === 'wx';
-  const [emojiOpen, setEmojiOpen] = useState(false);
-  const [photoOpen, setPhotoOpen] = useState(false);
-  /** 录音中（秒表） */
-  const [recSec, setRecSec] = useState(0);
-  const recTimer = useRef<number | null>(null);
+  /** 语音输入模式：输入框替换为机主同款「按住说话」 */
+  const [voiceMode, setVoiceMode] = useState(false);
+  const [stickerOpen, setStickerOpen] = useState(false);
+  const [plusOpen, setPlusOpen] = useState(false);
   const [toastMsg, showToast] = useLiveToast();
+  const richRef = useRef<ChatRichInputHandle | null>(null);
+  const taRef = useRef<HTMLTextAreaElement | null>(null);
+  const camRef = useRef<HTMLInputElement | null>(null);
+  /** 信息 App 表情全集（机主 chat.tsx 的 smsStickers 同口径：微信库全量 + QQ 收藏合并） */
+  const smsStickersList = useMemo<Sticker[]>(() => {
+    const wx = loadStickers('wx');
+    const seen = new Set(wx.map((s) => s.id));
+    return [...wx, ...loadStickers('qq').filter((s) => !s.builtin && !seen.has(s.id))];
+  }, []);
 
-  const stopRecTimer = () => {
-    if (recTimer.current) {
-      window.clearInterval(recTimer.current);
-      recTimer.current = null;
-    }
-  };
-  useEffect(() => stopRecTimer, []);
-
-  const insertEmoji = (e: string) => {
-    onChange(value + e);
-  };
-
-  /** 点麦克风：没在录→开始；在录→结束并发送（点击式，好测也好用） */
-  const tapMic = () => {
-    if (busy) return;
-    if (recSec > 0) {
-      const sec = Math.max(1, recSec);
-      stopRecTimer();
-      setRecSec(0);
-      setEmojiOpen(false);
-      setPhotoOpen(false);
-      onSendVoice(sec);
-      return;
-    }
-    setEmojiOpen(false);
-    setPhotoOpen(false);
-    setRecSec(1);
-    showToast('正在替 TA 录语音…再点一下发出去（对面会听出不是 TA）');
-    recTimer.current = window.setInterval(() => setRecSec((s) => Math.min(60, s + 1)), 1000);
-  };
+  /** 机主同款真录音：按住说话，松开发送；上滑取消（result=null 不发）、右滑转文字 */
+  const rec = useVoiceRecorder({
+    onResult: (r: VoiceRecordResult | null) => {
+      if (!r) return; // 上滑取消（或录音失败）：不发
+      let audioUrl = '';
+      try {
+        audioUrl = URL.createObjectURL(r.blob);
+      } catch {
+        /* 回放降级：气泡仍显示波形与时长 */
+      }
+      onSendVoice({ sec: r.duration, wave: r.wave, audioUrl, transcript: (r.transcript ?? '').trim() });
+    },
+    onStartError: (m) => showToast(m),
+  });
 
   const sendText = () => {
     const t = value.trim();
     if (!t || busy) return;
-    setEmojiOpen(false);
-    setPhotoOpen(false);
+    setStickerOpen(false);
+    setPlusOpen(false);
     onSend(t);
   };
 
   const photoList: PeekComposerPhoto[] =
-    photos && photos.length > 0 ? photos.slice(0, 6) : [{ title: '随手拍', desc: '窗外刚好的晚霞' }, { title: '随手的日常', desc: '桌上的奶茶和小零食' }];
+    photos && photos.length > 0
+      ? photos.slice(0, 7)
+      : [
+          { title: '随手拍', desc: '窗外刚好的晚霞' },
+          { title: '随手的日常', desc: '桌上的奶茶和小零食' },
+        ];
 
-  const inputPill = (
-    <div className="flex h-[38px] min-w-0 flex-1 items-center rounded-full bg-white px-3 ring-1 ring-black/[0.08] dark:bg-[#2C2C2E] dark:ring-white/10">
-      <input
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') sendText();
-        }}
-        placeholder={placeholder ?? (isWx ? '替 TA 回一句，或说说你是谁…' : '替 TA 回条短信…')}
-        aria-label="消息输入"
-        data-testid={testId}
-        className="w-full bg-transparent text-[15px] outline-none placeholder:text-black/35 dark:placeholder:text-white/35"
-      />
-      {!value.trim() ? (
-        <button
-          type="button"
-          aria-label="表情"
-          data-testid="peek-composer-emoji"
-          onClick={() => {
-            setEmojiOpen((o) => !o);
-            setPhotoOpen(false);
-          }}
-          className="-mr-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-black/55 transition active:scale-90 dark:text-white/60"
-        >
-          <Smile className="h-[21px] w-[21px]" strokeWidth={1.9} />
-        </button>
-      ) : null}
-    </div>
-  );
+  /** 现场拍摄（机主加号面板「相机」同款原生入口）：拍完把真图发出去 */
+  const onCameraFile = (f: File | null) => {
+    if (!f) return;
+    const rd = new FileReader();
+    rd.onload = () => {
+      const url = String(rd.result ?? '');
+      if (url.startsWith('data:image/')) {
+        setPlusOpen(false);
+        onSendImage('一张刚随手拍的照片', url);
+      }
+    };
+    rd.readAsDataURL(f);
+  };
+
+  /** 内置表情代码插到光标处（短信 textarea 版；微信走 ChatRichInputHandle.insertEmoji） */
+  const insertSmsEmoji = (name: string) => {
+    const code = `[${name}]`;
+    const ta = taRef.current;
+    if (!ta) {
+      onChange(value + code);
+      return;
+    }
+    const s = ta.selectionStart ?? value.length;
+    const e = ta.selectionEnd ?? s;
+    onChange(value.slice(0, s) + code + value.slice(e));
+    requestAnimationFrame(() => {
+      ta.focus();
+      ta.setSelectionRange(s + code.length, s + code.length);
+    });
+  };
+
+  const sendSticker = (s: Sticker) => {
+    setStickerOpen(false);
+    onSendSticker({ src: s.url, meaning: s.meaning });
+  };
 
   return (
     <div
       className={`shrink-0 ${
-        isWx ? 'border-t border-black/10 bg-[#F7F7F7] dark:border-white/10 dark:bg-[#1A1A1A]' : 'bg-[#F2F2F7] dark:bg-[#111111]'
+        isWx
+          ? 'border-t border-black/10 bg-[#F7F7F7] dark:border-white/10 dark:bg-[#1A1A1A]'
+          : 'z-20 border-t border-white/60 bg-white/60 backdrop-blur-2xl dark:border-white/[0.09] dark:bg-white/[0.06]'
       }`}
     >
-      {/* 录音中横幅（替 TA 录的语音，发出后对面必察觉） */}
-      {recSec > 0 ? (
-        <div className="flex items-center justify-center gap-2 px-3 py-3" data-testid="peek-composer-recording">
-          <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-[#FA5151]" aria-hidden="true" />
-          <span className="text-[14px] font-medium tabular-nums text-black/70 dark:text-white/70">0:{String(recSec).padStart(2, '0')}</span>
-          <span className="text-[12px] text-black/40 dark:text-white/40">正在替 TA 录语音（发出去对面一定听出不是 TA）</span>
-          <button
-            type="button"
-            aria-label="结束并发送语音"
-            data-testid="peek-composer-rec-send"
-            onClick={tapMic}
-            className="ml-1 rounded-full bg-[#FA5151] px-3 py-1 text-[12px] font-semibold text-white transition active:scale-95"
-          >
-            发送
-          </button>
-        </div>
-      ) : (
-        <div className="flex items-center gap-2 px-3 pb-2 pt-2">
-          {/* 左：微信=语音钮（切说话态）/ 短信=相机（发图片） */}
-          {isWx ? (
+      {/* 录音浮层（机主同款：按住时全屏压暗 + 波形气泡 + 划区提示；absolute 挂到聊天页根） */}
+      <RecordOverlayWx rec={rec} theme={isWx ? 'wx' : 'im'} />
+      <div className={`flex items-center gap-3 px-3 pt-2 ${isWx ? 'gap-2 pb-2' : 'pb-[max(10px,env(safe-area-inset-bottom))]'}`}>
+        {isWx ? (
+          <>
+            {/* 语音钮（机主默认主题同款 30px 圆圈）：⇄ 按住说话 */}
             <button
               type="button"
-              aria-label="语音"
+              aria-label={voiceMode ? '切换到键盘输入' : '语音输入'}
               data-testid="peek-composer-voice"
-              onClick={tapMic}
               disabled={busy}
-              className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full text-black/60 transition active:scale-90 disabled:opacity-40 dark:text-white/65"
+              onClick={() => {
+                if (rec.phase !== 'idle') return;
+                setVoiceMode((v) => !v);
+                setStickerOpen(false);
+                setPlusOpen(false);
+              }}
+              className="flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full border-[1.5px] border-black/85 text-black/90 transition-colors active:bg-black/[0.05] disabled:opacity-40 dark:border-white/70 dark:text-white/90 dark:active:bg-white/10"
             >
-              <Mic className="h-[21px] w-[21px]" strokeWidth={1.9} />
+              {voiceMode ? <KeyboardGlyph size={16} /> : <VoiceWaveGlyph size={17} />}
             </button>
-          ) : (
+            {voiceMode ? (
+              /* 按住说话（机主同款胶囊：按住录音 / 上滑取消 / 右滑转文字） */
+              <VoiceHoldBar rec={rec} testId="peek-voice-hold" />
+            ) : (
+              <div className="relative min-w-0 flex-1">
+                <ChatRichInput
+                  app="wx"
+                  ref={richRef}
+                  value={value}
+                  onChange={onChange}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) sendText();
+                  }}
+                  placeholder={placeholder ?? '替 TA 回一句，或说说你是谁…'}
+                  placeholderClass="absolute inset-0 flex items-center pl-2 pr-1 text-[16px] text-black/30 dark:text-white/30"
+                  testId={testId}
+                  className="block max-h-[132px] min-h-[40px] w-full overflow-y-auto rounded-[6px] bg-white py-[9px] pl-2 text-[16px] leading-[22px] shadow-[0_1px_3px_rgba(0,0,0,0.06)] outline-none transition-all duration-200 dark:bg-[#232323] dark:text-white dark:shadow-none"
+                />
+              </div>
+            )}
+            {/* 表情钮（机主同款独立圆钮；有字时让位发送键） */}
+            {!value.trim() && !voiceMode ? (
+              <button
+                type="button"
+                aria-label="表情"
+                aria-expanded={stickerOpen}
+                data-testid="peek-composer-emoji"
+                disabled={busy}
+                onClick={() => {
+                  setStickerOpen((o) => !o);
+                  setPlusOpen(false);
+                }}
+                className="flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full text-black/60 transition active:scale-90 disabled:opacity-40 dark:text-white/65"
+              >
+                <Smile className="h-[22px] w-[22px]" strokeWidth={1.9} />
+              </button>
+            ) : null}
+            {value.trim() ? (
+              /* 有字：加号位换发送键（机主同款绿色圆角发送） */
+              <button
+                type="button"
+                aria-label="发送"
+                data-testid="peek-composer-send"
+                disabled={busy}
+                onClick={sendText}
+                className="flex h-[32px] shrink-0 items-center justify-center rounded-[5px] bg-[#07C160] px-4 text-[14px] font-medium text-white transition active:scale-90 disabled:opacity-40"
+              >
+                发送
+              </button>
+            ) : !voiceMode ? (
+              <button
+                type="button"
+                aria-label="更多（发照片/拍照）"
+                aria-expanded={plusOpen}
+                data-testid="peek-composer-plus"
+                disabled={busy}
+                onClick={() => {
+                  setPlusOpen((o) => !o);
+                  setStickerOpen(false);
+                }}
+                className="flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full text-black/60 transition active:scale-90 disabled:opacity-40 dark:text-white/65"
+              >
+                <Plus className={`h-[22px] w-[22px] transition-transform duration-200 ${plusOpen ? 'rotate-45' : ''}`} strokeWidth={2} />
+              </button>
+            ) : null}
+          </>
+        ) : (
+          <>
+            {/* 加号（机主 iOS 主题同款 34px 纯白正圆钮 + 极轻阴影） */}
             <button
               type="button"
-              aria-label="相机"
-              data-testid="peek-composer-camera"
-              onClick={() => {
-                setPhotoOpen((o) => !o);
-                setEmojiOpen(false);
-              }}
+              aria-label={plusOpen ? '收起更多功能' : '更多功能'}
+              aria-expanded={plusOpen}
+              data-testid="peek-composer-plus"
               disabled={busy}
-              className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full text-black/55 transition active:scale-90 disabled:opacity-40 dark:text-white/60"
+              onClick={() => {
+                setPlusOpen((o) => !o);
+                setStickerOpen(false);
+              }}
+              className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full bg-white text-foreground shadow-[0_2px_10px_rgba(0,0,0,0.10)] transition-all active:opacity-60 disabled:opacity-40 dark:bg-[#1C1C1E] dark:text-white dark:shadow-[0_2px_10px_rgba(0,0,0,0.55)]"
             >
-              <Camera className="h-[21px] w-[21px]" strokeWidth={1.9} />
+              <Plus className={`h-[19px] w-[19px] transition-transform duration-200 ${plusOpen ? 'rotate-45' : ''}`} strokeWidth={2.4} aria-hidden="true" />
             </button>
-          )}
-          {inputPill}
-          {/* 右：微信=表情+加号 / 短信=麦克风；有字时微信变发送 */}
-          {isWx ? (
-            <>
-              {!value.trim() ? (
+            {/* 表情（机主 iOS 主题同款 34px 纯白正圆钮） */}
+            <button
+              type="button"
+              aria-label={stickerOpen ? '收起表情面板' : '表情'}
+              aria-expanded={stickerOpen}
+              data-testid="peek-composer-emoji"
+              disabled={busy}
+              onClick={() => {
+                if (voiceMode) setVoiceMode(false);
+                setStickerOpen((o) => !o);
+                setPlusOpen(false);
+              }}
+              className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full bg-white text-foreground shadow-[0_2px_10px_rgba(0,0,0,0.10)] transition-all active:opacity-60 disabled:opacity-40 dark:bg-[#1C1C1E] dark:text-white dark:shadow-[0_2px_10px_rgba(0,0,0,0.55)]"
+            >
+              <Smile className="h-[19px] w-[19px]" strokeWidth={2.2} aria-hidden="true" />
+              <span aria-hidden="true" className="absolute -inset-[5.5px]" />
+            </button>
+            {/* 白色胶囊输入框（机主 iOS 主题同款：内嵌麦克风 ⇄ 蓝色上箭头发送） */}
+            <div className="flex min-h-[36px] min-w-0 flex-1 items-center rounded-full bg-white pl-3.5 pr-1.5 shadow-[0_2px_10px_rgba(0,0,0,0.08)] dark:bg-[#1C1C1E] dark:shadow-[0_2px_10px_rgba(0,0,0,0.55)]">
+              {voiceMode ? (
+                <VoiceHoldBar rec={rec} testId="peek-voice-hold" />
+              ) : (
+                <div className="relative min-w-0 flex-1">
+                  <textarea
+                    ref={taRef}
+                    rows={1}
+                    value={value}
+                    onChange={(e) => onChange(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) sendText();
+                    }}
+                    placeholder={placeholder ?? '替 TA 回条短信…'}
+                    aria-label="消息输入"
+                    data-testid={testId}
+                    className="max-h-[110px] min-h-[22px] w-full resize-none overflow-y-auto bg-transparent py-[7px] pr-10 text-[17px] leading-[23px] outline-none placeholder:text-muted-foreground/50 dark:text-white"
+                  />
+                </div>
+              )}
+              {!voiceMode && value.trim() ? (
                 <button
                   type="button"
-                  aria-label="表情"
-                  data-testid="peek-composer-emoji"
-                  onClick={() => {
-                    setEmojiOpen((o) => !o);
-                    setPhotoOpen(false);
-                  }}
+                  aria-label="发送"
+                  data-testid="peek-composer-send"
                   disabled={busy}
-                  className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full text-black/60 transition active:scale-90 disabled:opacity-40 dark:text-white/65"
+                  onClick={sendText}
+                  className="flex h-[27px] w-[27px] shrink-0 items-center justify-center rounded-full bg-[#007AFF] text-white transition active:scale-90 disabled:opacity-40 dark:bg-[#0A84FF]"
                 >
-                  <Smile className="h-[22px] w-[22px]" strokeWidth={1.9} />
+                  <ArrowUp className="h-[18px] w-[18px]" strokeWidth={2.6} aria-hidden="true" />
+                </button>
+              ) : !voiceMode ? (
+                <button
+                  type="button"
+                  aria-label="语音输入"
+                  aria-pressed={voiceMode}
+                  data-testid="peek-composer-voice"
+                  disabled={busy}
+                  onClick={() => {
+                    if (rec.phase !== 'idle') return;
+                    setVoiceMode((v) => !v);
+                    setStickerOpen(false);
+                    setPlusOpen(false);
+                  }}
+                  className="mx-1 flex h-[27px] w-[27px] shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors active:opacity-70 disabled:opacity-40"
+                >
+                  <Mic className="h-[18px] w-[18px]" strokeWidth={1.8} aria-hidden="true" />
                 </button>
               ) : null}
-              {value.trim() ? (
-                <button
-                  type="button"
-                  aria-label="发送"
-                  data-testid="peek-composer-send"
-                  disabled={busy}
-                  onClick={sendText}
-                  className="flex h-[34px] shrink-0 items-center justify-center rounded-full bg-[#07C160] px-4 text-[13px] font-semibold text-white transition active:scale-90 disabled:opacity-40"
-                >
-                  发送
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  aria-label="加号（发图片）"
-                  data-testid="peek-composer-plus"
-                  onClick={() => {
-                    setPhotoOpen((o) => !o);
-                    setEmojiOpen(false);
-                  }}
-                  disabled={busy}
-                  className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full text-black/60 transition active:scale-90 disabled:opacity-40 dark:text-white/65"
-                >
-                  <Plus className="h-[22px] w-[22px]" strokeWidth={2} />
-                </button>
-              )}
-            </>
-          ) : (
-            <>
-              {!value.trim() ? (
-                <button
-                  type="button"
-                  aria-label="语音"
-                  data-testid="peek-composer-voice"
-                  onClick={tapMic}
-                  disabled={busy}
-                  className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full text-black/55 transition active:scale-90 disabled:opacity-40 dark:text-white/60"
-                >
-                  <Mic className="h-[21px] w-[21px]" strokeWidth={1.9} />
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  aria-label="发送"
-                  data-testid="peek-composer-send"
-                  disabled={busy}
-                  onClick={sendText}
-                  className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full bg-[#007AFF] text-white transition active:scale-90 disabled:opacity-40 dark:bg-[#0A84FF]"
-                >
-                  <SendHorizontal className="h-[16px] w-[16px]" />
-                </button>
-              )}
-            </>
-          )}
-        </div>
-      )}
+            </div>
+          </>
+        )}
+      </div>
 
-      {/* 表情面板 */}
-      {emojiOpen ? (
-        <div className="border-t border-black/[0.06] bg-white px-2 py-2.5 dark:border-white/[0.08] dark:bg-[#1A1A1A]" data-testid="peek-composer-emoji-panel">
-          <div className="grid grid-cols-10 gap-1">
-            {COMPOSER_EMOJIS.map((e) => (
-              <button
-                key={e}
-                type="button"
-                aria-label={`插入表情 ${e}`}
-                onClick={() => insertEmoji(e)}
-                className="grid h-9 place-items-center rounded-lg text-[22px] leading-none transition active:scale-90 active:bg-black/5 dark:active:bg-white/10"
-              >
-                {e}
-              </button>
-            ))}
-          </div>
-          <div className="mt-1.5 flex items-center justify-between px-1">
-            <p className="text-[11px] text-black/40 dark:text-white/40">点表情插进输入框，再点发送</p>
-            <button
-              type="button"
-              aria-label="收起表情"
-              onClick={() => setEmojiOpen(false)}
-              className="rounded-full bg-black/[0.06] px-3 py-1 text-[11px] text-black/55 transition active:scale-95 dark:bg-white/10 dark:text-white/60"
-            >
-              收起
-            </button>
-          </div>
-        </div>
+      {/* 表情面板（微信 = 机主 WxStickerPanel；短信 = 机主 SmsStickerPanel） */}
+      {stickerOpen ? (
+        isWx ? (
+          <WxStickerPanel
+            onPick={sendSticker}
+            onPickBuiltin={(s) => richRef.current?.insertEmoji(s.meaning, s.url)}
+            onClose={() => setStickerOpen(false)}
+            onToast={(m) => showToast(m)}
+          />
+        ) : (
+          <SmsStickerPanel
+            stickers={smsStickersList}
+            onInsertCode={insertSmsEmoji}
+            onSendSticker={sendSticker}
+          />
+        )
       ) : null}
 
-      {/* 图片面板（TA 相册里的「随手拍」） */}
-      {photoOpen ? (
-        <div className="border-t border-black/[0.06] bg-white px-2 py-2.5 dark:border-white/[0.08] dark:bg-[#1A1A1A]" data-testid="peek-composer-photo-panel">
-          <p className="px-1 pb-1.5 text-[11px] text-black/40 dark:text-white/40">用 TA 的号发一张 TA 相册里的照片</p>
+      {/* 加号面板（TA 相册随手拍宫格 + 现场拍摄） */}
+      {plusOpen ? (
+        <div
+          className="border-t border-black/[0.06] bg-white px-2 py-2.5 dark:border-white/[0.08] dark:bg-[#1A1A1A]"
+          data-testid="peek-composer-plus-panel"
+        >
+          <p className="px-1 pb-1.5 text-[11px] text-black/40 dark:text-white/40">用 TA 的号发一张照片</p>
           <div className="grid grid-cols-4 gap-1.5">
             {photoList.map((p) => (
               <button
@@ -901,7 +1009,7 @@ export function PeekChatComposer({
                 type="button"
                 aria-label={`发送照片 ${p.title}`}
                 onClick={() => {
-                  setPhotoOpen(false);
+                  setPlusOpen(false);
                   onSendImage(`${p.title}（${p.desc}）`);
                 }}
                 className="overflow-hidden rounded-xl bg-gradient-to-br from-[#ffd9c0] to-[#e2a58c] px-1.5 pb-1 pt-2 text-left transition active:scale-95 dark:from-[#5a4638] dark:to-[#3d2f26]"
@@ -913,7 +1021,31 @@ export function PeekChatComposer({
                 <span className="block truncate text-[9px] leading-tight text-white/80">{p.desc}</span>
               </button>
             ))}
+            <button
+              type="button"
+              aria-label="现场拍摄"
+              data-testid="peek-composer-camera"
+              onClick={() => camRef.current?.click()}
+              className="overflow-hidden rounded-xl bg-gradient-to-br from-[#9fb8d8] to-[#5c7fa8] px-1.5 pb-1 pt-2 text-left transition active:scale-95 dark:from-[#39485c] dark:to-[#2a3542]"
+            >
+              <span className="flex h-9 items-end">
+                <Camera className="h-5 w-5 text-white/85" strokeWidth={1.8} aria-hidden="true" />
+              </span>
+              <span className="mt-1 block truncate text-[10.5px] font-medium leading-tight text-white drop-shadow">现场拍摄</span>
+              <span className="block truncate text-[9px] leading-tight text-white/80">拍一张发过去</span>
+            </button>
           </div>
+          <input
+            ref={camRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            className="hidden"
+            onChange={(e) => {
+              onCameraFile(e.target.files?.[0] ?? null);
+              e.target.value = '';
+            }}
+          />
         </div>
       ) : null}
       {toastMsg && <LiveToast msg={toastMsg} />}
@@ -921,7 +1053,8 @@ export function PeekChatComposer({
   );
 }
 
-/** 聊天气泡（v4.9.85：text / voice（波形+时长）/ image（照片卡）三种渲染；微信与短信两套皮肤） */
+
+/** 聊天气泡（v4.9.86：text = 内联表情代码渲染 / voice = 真波形 + 可回放 / image = 照片卡（实拍显真图）/ sticker = 表情包大图） */
 export function PeekChatMsgBubble({
   scene,
   ln,
@@ -947,17 +1080,67 @@ export function PeekChatMsgBubble({
       : 'rounded-bl-[5px] bg-[#E9E9EB] text-black dark:bg-[#26262A] dark:text-white';
   const shell = `max-w-[76%] whitespace-pre-wrap break-words px-3 py-2 text-[15px] leading-relaxed ${isWx ? 'rounded-[10px]' : 'rounded-[18px]'} ${skin}`;
 
+  /** 真语音回放（机主同款：点气泡播放/停） */
+  const [playing, setPlaying] = useState(false);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  useEffect(
+    () => () => {
+      audioRef.current?.pause();
+      audioRef.current = null;
+    },
+    [],
+  );
+  const togglePlay = () => {
+    if (!ln.src) return;
+    if (playing) {
+      audioRef.current?.pause();
+      setPlaying(false);
+      return;
+    }
+    const a = audioRef.current ?? new Audio(ln.src);
+    audioRef.current = a;
+    a.onended = () => setPlaying(false);
+    void a.play().then(() => setPlaying(true)).catch(() => undefined);
+  };
+
+  /** 真实波形（无波形时回退静态样条） */
+  const waveBars = ln.wave && ln.wave.length > 0 ? ln.wave.slice(0, 22) : [0.35, 0.6, 0.45, 0.75, 0.55, 0.85, 0.5, 0.3, 0.65, 0.4, 0.7, 0.45, 0.58, 0.8, 0.36, 0.62, 0.48, 0.72, 0.42, 0.66, 0.38, 0.56];
+
   let body: ReactNode;
   if (ln.kind === 'voice') {
     body = (
       <span className={isWx ? '' : `flex items-center gap-2 ${isMine ? 'flex-row-reverse' : ''}`}>
-        <Play className="h-[15px] w-[15px] shrink-0 fill-current opacity-80" aria-hidden="true" />
+        <button
+          type="button"
+          onClick={ln.src ? togglePlay : undefined}
+          aria-label={ln.src ? (playing ? '暂停语音' : '播放语音') : '语音消息'}
+          className={`shrink-0 transition active:scale-90 ${ln.src ? '' : 'cursor-default'}`}
+        >
+          {playing ? (
+            <Square className="h-[13px] w-[13px] fill-current opacity-80" aria-hidden="true" />
+          ) : (
+            <Play className="h-[15px] w-[15px] fill-current opacity-80" aria-hidden="true" />
+          )}
+        </button>
         <span className="flex items-end gap-[2px]" aria-hidden="true">
-          {[6, 11, 8, 14, 10, 16, 9, 5, 12, 7].map((h, k) => (
-            <span key={k} className="inline-block w-[2.5px] rounded-full bg-current opacity-70" style={{ height: h }} />
+          {waveBars.map((v, k) => (
+            <span
+              key={k}
+              className="inline-block w-[2.5px] rounded-full bg-current opacity-70"
+              style={{ height: Math.max(4, Math.round(v * 17)) }}
+            />
           ))}
         </span>
         <span className="shrink-0 pl-1 text-[12.5px] tabular-nums opacity-80">{ln.dur ? `${ln.dur}″` : '3″'}</span>
+      </span>
+    );
+  } else if (ln.kind === 'sticker') {
+    body = (
+      <span className="block">
+        {/* 表情包大图（机主 StickerMsgBubble 同款：无气泡底，直接大表情） */}
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={ln.src} alt={ln.text || '表情包'} className="h-[124px] max-w-[150px] rounded-[6px] object-contain" draggable={false} />
+        <span className="sr-only">{`表情包：${ln.text || ''}`}</span>
       </span>
     );
   } else if (ln.kind === 'image') {
@@ -967,20 +1150,38 @@ export function PeekChatMsgBubble({
     body = (
       <span className="block w-[168px]">
         <span className="flex h-[120px] items-end justify-end overflow-hidden rounded-[10px] bg-gradient-to-br from-[#ffd9c0] to-[#e2a58c] px-2 pb-1.5 dark:from-[#5a4638] dark:to-[#3d2f26]">
-          <ImageIcon className="h-7 w-7 text-white/85" strokeWidth={1.6} aria-hidden="true" />
+          {ln.src ? (
+            /* 现场拍的照片显示真图 */
+            /* eslint-disable-next-line @next/next/no-img-element */
+            <img src={ln.src} alt={title} className="h-full w-full object-cover" draggable={false} />
+          ) : (
+            <ImageIcon className="h-7 w-7 text-white/85" strokeWidth={1.6} aria-hidden="true" />
+          )}
         </span>
         <span className="mt-1 block truncate text-[12px] font-medium opacity-90">{title}</span>
         {desc ? <span className="block truncate text-[11px] opacity-65">{desc}</span> : null}
       </span>
     );
   } else {
-    body = <span className="sr-only">{`${isMine ? charName : peerName}：`}</span>;
+    body = (
+      <InlineEmojiText app={isWx ? 'wx' : 'sms'} text={ln.text} imgSize={22} className="inline" />
+    );
     return (
       <div className={`flex ${showAvatars ? 'items-end gap-2 ' : ''}${isMine ? 'justify-end' : 'justify-start'}`}>
         {showAvatars && !isMine && <PeerAvatar name={peerName} size={34} />}
         <p className={shell} data-testid={ln.kind === 'text' ? 'peek-chat-bubble-text' : undefined}>
-          {ln.text}
+          <span className="sr-only">{`${isMine ? charName : peerName}：`}</span>
+          {body}
         </p>
+        {showAvatars && isMine && taAvatarNode}
+      </div>
+    );
+  }
+  if (ln.kind === 'sticker') {
+    return (
+      <div className={`flex ${showAvatars ? 'items-end gap-2 ' : ''}${isMine ? 'justify-end' : 'justify-start'}`}>
+        {showAvatars && !isMine && <PeerAvatar name={peerName} size={34} />}
+        {body}
         {showAvatars && isMine && taAvatarNode}
       </div>
     );
@@ -1128,8 +1329,18 @@ export function PeekPeerChatPage({
         value={input}
         onChange={setInput}
         onSend={(t) => sendTurn({ me: true, text: t, kind: 'text' })}
-        onSendVoice={(sec) => sendTurn({ me: true, text: '', kind: 'voice', dur: sec })}
-        onSendImage={(caption) => sendTurn({ me: true, text: caption, kind: 'image' })}
+        onSendVoice={(v) =>
+          sendTurn({
+            me: true,
+            text: v.transcript || `（${v.sec}秒语音）`,
+            kind: 'voice',
+            dur: v.sec,
+            wave: v.wave,
+            src: v.audioUrl || undefined,
+          })
+        }
+        onSendImage={(caption, src) => sendTurn({ me: true, text: caption, kind: 'image', src })}
+        onSendSticker={(s) => sendTurn({ me: true, text: s.meaning, kind: 'sticker', src: s.src })}
         photos={photos}
         busy={typing}
       />
@@ -1161,6 +1372,9 @@ export function PeekBookReader({
   const [error, setError] = useState('');
   const [chIdx, setChIdx] = useState(0);
   const bodyRef = useRef<HTMLDivElement | null>(null);
+  /** v4.9.86 机主令「翻到底继续生成下一章」：正在续写下一章 */
+  const [extending, setExtending] = useState(false);
+  const [toastMsg, showToast] = useLiveToast();
 
   const load = useCallback(
     async (force = false) => {
@@ -1188,6 +1402,28 @@ export function PeekBookReader({
   useEffect(() => {
     bodyRef.current?.scrollTo({ top: 0 });
   }, [chIdx]);
+
+  /** 续写下一章（接着已读章节生成，成功后追加进缓存并直接翻过去） */
+  const extendNext = useCallback(async () => {
+    if (!data || extending) return;
+    setExtending(true);
+    try {
+      const ch = await peekLiveBookNext(
+        { contact: ctx.contact, charName: ctx.charName, ownerName: ctx.ownerName },
+        { title: book.title, author: data.author || book.author },
+        data.chapters,
+      );
+      const next: PeekBookData = { ...data, chapters: [...data.chapters, ch] };
+      setData(next);
+      kvSet(peekBookKey(ctx.contact.id, book.title), next);
+      setChIdx(next.chapters.length - 1);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '下一章没写出来，再试一次');
+    } finally {
+      setExtending(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [book.title, ctx.contact.id, data, extending]);
 
   const chapters = data?.chapters ?? [];
   const cur = chapters[chIdx];
@@ -1262,7 +1498,7 @@ export function PeekBookReader({
             </div>
             {last && (
               <div className="mt-8 rounded-2xl border border-dashed border-[#3a3428]/20 px-4 py-3 text-center dark:border-white/15">
-                <p className="text-[12px] opacity-70">TA 也刚读到这儿</p>
+                <p className="text-[12px] opacity-70">TA 也刚读到这儿——点「继续读」接着往下写</p>
                 {progressLine && <p className="mt-1 text-[11px] opacity-45">{progressLine}</p>}
               </div>
             )}
@@ -1290,15 +1526,32 @@ export function PeekBookReader({
           </span>
           <button
             type="button"
-            aria-label="下一章"
-            disabled={last}
-            onClick={() => setChIdx((i) => Math.min(chapters.length - 1, i + 1))}
-            className="rounded-full bg-[#b3894d] px-4 py-2 text-[13px] font-medium text-white transition active:scale-95 disabled:opacity-30"
+            aria-label={last ? '继续读下一章（现写现续）' : '下一章'}
+            disabled={last ? extending : false}
+            data-testid="peek-book-next"
+            onClick={() => {
+              if (!last) {
+                setChIdx((i) => Math.min(chapters.length - 1, i + 1));
+              } else {
+                void extendNext();
+              }
+            }}
+            className="rounded-full bg-[#b3894d] px-4 py-2 text-[13px] font-medium text-white transition active:scale-95 disabled:opacity-50"
           >
-            下一章
+            {extending ? (
+              <span className="flex items-center gap-1.5">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                正在写下一页…
+              </span>
+            ) : last ? (
+              '继续读'
+            ) : (
+              '下一章'
+            )}
           </button>
         </div>
       )}
+      {toastMsg && <LiveToast msg={toastMsg} />}
     </div>
   );
 }
@@ -1311,12 +1564,10 @@ export function PeekCallLogCard({
   ctx,
   peer,
   call,
-  onCall,
 }: {
   ctx: PeekPageCtx;
   peer: PeekPeer;
   call: { kind: 'miss' | 'in' | 'out'; when: string };
-  onCall?: () => void;
 }) {
   const { charName, ownerName } = ctx;
   const [log, setLog] = useState<PeekCallLogData | null>(() =>
@@ -1404,16 +1655,6 @@ export function PeekCallLogCard({
               </p>
             </div>
           ))}
-          {onCall && (
-            <button
-              type="button"
-              onClick={onCall}
-              data-testid="peek-calllog-dial"
-              className="mx-auto mt-1 flex items-center gap-1.5 rounded-full bg-[#34C759]/10 px-3.5 py-1.5 text-[12px] font-medium text-[#34C759] transition active:scale-95"
-            >
-              也替 TA 打给 {peer.name}
-            </button>
-          )}
         </div>
       )}
     </div>

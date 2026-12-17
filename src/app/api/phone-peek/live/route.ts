@@ -17,10 +17,11 @@ export const runtime = 'nodejs';
  * - mode=calllog：把 TA 最近通话里的一通电话展开成通话内容（对话记录 + 时长）。
  *
  * 请求：{ config?, mode, charName, persona?, ownerName?, memories?,
- *         peer?: { name, relation, lines? }, turns?: { me: boolean, text: string, kind?: 'text'|'voice'|'image', dur?: number }[],
- *         call?: { kind, when }, book?: { title, author?, note? }, scene?: 'wx' | 'sms' | 'x' }
+ *         peer?: { name, relation, lines? }, turns?: { me: boolean, text: string, kind?: 'text'|'voice'|'image'|'sticker', dur?: number }[],
+ *         call?: { kind, when }, book?: { title, author?, note?, continueFrom? }, scene?: 'wx' | 'sms' | 'x' }
  * 响应：call → { reply: { text, aware, hangup } }；chat → { reply: { text, aware } }
- *       book → { book: { author, intro, chapters } }；calllog → { log: { lines, dur } }
+ *       book → { book: { author, intro, chapters } }（book.continueFrom 时 = { book: { chapter } } 只续下一章）
+ *       toOwner → { msg: { text } }；calllog → { log: { lines, dur } }
  *
  * 无状态、不落库——会话历史由前端逐轮带上；书籍与通话记录由前端缓存 IndexedDB。
  */
@@ -86,8 +87,8 @@ export async function POST(req: NextRequest) {
     ? (body.turns as unknown[])
         .map((t) => {
           const o = t && typeof t === 'object' ? (t as Record<string, unknown>) : {};
-          const kind = o.kind === 'voice' || o.kind === 'image' ? o.kind : 'text';
-          return { me: o.me === true, text: str(o.text, 200), kind: kind as 'text' | 'voice' | 'image', dur: Number(o.dur) || 0 };
+          const kind = o.kind === 'voice' || o.kind === 'image' || o.kind === 'sticker' ? o.kind : 'text';
+          return { me: o.me === true, text: str(o.text, 200), kind: kind as 'text' | 'voice' | 'image' | 'sticker', dur: Number(o.dur) || 0 };
         })
         .filter((t) => t.text || t.kind !== 'text')
     : [];
@@ -98,6 +99,10 @@ export async function POST(req: NextRequest) {
     persona ? persona : `（无人设细节，按「${peerRelation}」的常识相处）`,
     peerLines ? `\n你与${charName}最近在微信里的聊天（你熟悉TA的说话习惯与近况）：\n${peerLines}` : '',
     memories ? `\n【${charName}与${ownerName}（TA的对象）的记忆库】\n${memories}` : '',
+    // v4.9.86 机主令「不是每个人都是宝宝」：回复里对说话人的称呼必须符合你们的关系——
+    // 妈妈/爸爸喊小名或名字、朋友直呼其名或外号、同事客气称呼；「宝宝/宝贝/亲亲」这类
+    // 恋人称呼是 TA 对 TA 对象才用的，你作为亲友绝不这么说（除非你本来就有这习惯且关系极亲近）。
+    `称呼红线：你对说话人的称呼必须符合「${peerRelation}」这个关系（家人喊小名/孩子、朋友喊名字或外号、同事客气些）；绝不用「宝宝」「宝贝」这类恋人称呼——那是${charName}对TA对象才用的，你不会这么叫。`,
   ]
     .filter(Boolean)
     .join('\n');
@@ -139,10 +144,12 @@ export async function POST(req: NextRequest) {
       const script = turns
         .map((t) =>
           t.kind === 'voice'
-            ? `${t.me ? meLabel : peerName}：[发来一条语音消息${t.dur ? `，约${t.dur}秒` : ''}]`
+            ? `${t.me ? meLabel : peerName}：[发来一条语音消息${t.dur ? `，约${t.dur}秒` : ''}。语音内容：${t.text.trim() || '（听不清说了什么）'}]`
             : t.kind === 'image'
               ? `${t.me ? meLabel : peerName}：[发来一张照片：${t.text.trim()}]`
-              : `${t.me ? meLabel : peerName}：「${t.text.trim()}」`,
+              : t.kind === 'sticker'
+                ? `${t.me ? meLabel : peerName}：[发来一个表情包：${t.text.trim() || '一个表情'}]`
+                : `${t.me ? meLabel : peerName}：「${t.text.trim()}」`,
         )
         .slice(-12)
         .join('\n');
@@ -157,10 +164,13 @@ export async function POST(req: NextRequest) {
           ? [
               `最新一条消息是一条语音——但一听声音就能立刻知道：这不是${charName}本人的声音（你熟悉TA的声音，语音骗不了人）。aware 必须为 true；`,
               `回复要体现惊讶/疑惑/试探（如「咦，你声音怎么不对」「你不是XX吧？谁在用TA的手机？」——按你们的熟悉程度拿捏语气），不要提「AI」；`,
+              `疑惑时也用符合你们关系的称呼（家人喊小名、朋友喊名字），绝不喊「宝宝」「宝贝」；`,
             ]
           : lastKind === 'image'
             ? [`最新一条消息是一张照片（TA 随手拍的，内容见记录）——按照片内容自然回复（夸/问/调侃照片里的东西），aware 按内容拿捏；`]
-            : [];
+            : lastKind === 'sticker'
+              ? [`最新一条消息是一个表情包（含义见记录）——像真人一样对表情包有反应（觉得可爱/好笑/接住梗），aware 按内容拿捏；`]
+              : [];
       const system = [
         sceneLine,
         roleBase,
@@ -190,6 +200,46 @@ export async function POST(req: NextRequest) {
       if (!title) return NextResponse.json({ error: '书名缺失' }, { status: 400 });
       const author = str(book.author, 40);
       const note = str(book.note, 200);
+      /** v4.9.86 续章（机主令「翻到底继续生成下一章」）：已读章节末尾 → 只生成下一章 */
+      const contFrom = Array.isArray(book.continueFrom)
+        ? (book.continueFrom as unknown[])
+            .map((c) => {
+              const oc = c && typeof c === 'object' ? (c as Record<string, unknown>) : {};
+              const paras = Array.isArray(oc.paras)
+                ? (oc.paras as unknown[]).map((p) => str(p, 200)).filter(Boolean).slice(-2)
+                : [];
+              return { title: str(oc.title, 24), paras };
+            })
+            .filter((c) => c.title)
+            .slice(-3)
+        : [];
+      if (contFrom.length > 0) {
+        const recap = contFrom.map((c) => `「${c.title}」一章的结尾：${c.paras.join('……')}`).join('\n');
+        const system = [
+          `你在续写「${charName}」正在读的《${title}》${author ? `（${author}）` : ''}的下一章正文。`,
+          `已经写到这里（接着往下写，不要重复已有情节）：\n${recap}`,
+          persona ? `TA的人设（细节可自然呼应TA的兴趣）：${persona}` : '',
+          '续写要求：',
+          '1. 只写「下一章」：一个 JSON 对象 { "chapter": { "title": "章节标题", "paras": ["段落1", "段落2", "…"] } }；',
+          '2. 3~6 段，每段 40~120 字，情节从上一章结尾自然往下推进，文笔与已读部分一致；',
+          '3. 内容健康温暖；字符串内部用中文引号，不要英文双引号、注释与尾逗号。',
+        ]
+          .filter(Boolean)
+          .join('\n');
+        const raw = looseJson(
+          (await completeWithFallback(config, [
+            { role: 'system', content: system },
+            { role: 'user', content: `请续写《${title}》的下一章，只输出 JSON。` },
+          ])).text,
+        );
+        const chObj = raw && typeof raw.chapter === 'object' && !Array.isArray(raw.chapter) ? (raw.chapter as Record<string, unknown>) : null;
+        if (!chObj) return NextResponse.json({ error: '下一章没写出来，再试一次' }, { status: 502 });
+        const paras = Array.isArray(chObj.paras)
+          ? (chObj.paras as unknown[]).map((p) => str(p, 400)).filter(Boolean).slice(0, 8)
+          : [];
+        if (!paras.length) return NextResponse.json({ error: '下一章没写出来，再试一次' }, { status: 502 });
+        return NextResponse.json({ book: { chapter: { title: str(chObj.title, 24) || '正文', paras } } });
+      }
       const system = [
         `你在为「查手机」功能生成一本书的正文节选。${charName}的书架上放着这本《${title}》${author ? `（${author}）` : ''}${note ? `，TA的读后感想是：「${note}」` : ''}。`,
         '生成要求：',
@@ -218,6 +268,36 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({
         book: { author: str(o.author, 40) || author, intro: str(o.intro, 60), chapters },
       });
+    }
+
+    // ---------------- mode=toOwner：TA 主动给对象（机主）发一条消息 ----------------
+    // v4.9.86 机主令（联系人详情页机主行「可以给我打电话、发消息」）：在 TA 的通讯录里点
+    // 自己的「发消息」→ 生成 TA 此刻想发给对象的一条微信 → 前端拿去投递进真实聊天。
+    if (mode === 'toOwner') {
+      const recent = Array.isArray(body.recent)
+        ? (body.recent as unknown[]).map((l) => str(l, 120)).filter(Boolean).slice(-6).join('\n')
+        : '';
+      const system = [
+        `你正在扮演「${charName}」，此刻想给自己的对象「${ownerName}」发一条微信消息。`,
+        persona ? `你的人设：${persona}` : '',
+        memories ? `【你与${ownerName}的记忆库】\n${memories}` : '',
+        recent ? `你们最近聊过：\n${recent}` : '',
+        '生成要求：',
+        '1. 一条自然发来的微信（8~60字，带点小情绪/分享欲/小撒娇，像随手发的日常），贴你的人设口吻；',
+        '2. 可以呼应你们的记忆或最近聊天里的小事，但不要凭空编重大事件；',
+        '3. 只输出一个 JSON 对象：{ "text": "消息正文" }。字符串内不要英文双引号。',
+      ]
+        .filter(Boolean)
+        .join('\n');
+      const raw = looseJson(
+        (await completeWithFallback(config, [
+          { role: 'system', content: system },
+          { role: 'user', content: '请生成这条微信，只输出 JSON。' },
+        ])).text,
+      );
+      const text = str(raw?.text, 160);
+      if (!text) return NextResponse.json({ error: 'TA 没想好说什么，再试一次' }, { status: 502 });
+      return NextResponse.json({ msg: { text } });
     }
 
     // ---------------- mode=calllog：展开一通电话的通话内容 ----------------
