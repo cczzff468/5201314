@@ -39,7 +39,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
-  ArrowLeft, BarChart2, Check, ChevronDown, ChevronLeft, Clock3, Disc3, Headphones, Heart,
+  ArrowLeft, BarChart2, CalendarDays, Check, ChevronDown, ChevronLeft, Clock3, Disc3, Headphones, Heart,
   ListMusic, ListPlus, Loader2, MessageCircleMore, MoreVertical, Music2, Pause, Play, Plus,
   RefreshCw, Search, Settings2, Shuffle, SkipBack, SkipForward, Users, X,
 } from 'lucide-react';
@@ -49,7 +49,7 @@ import { avatarFor, type ContactRecord } from '@/lib/contacts';
 import { kvGet, kvSet } from '@/lib/ios/idb-kv';
 import { useMusic, mediaProxyUrl } from '@/lib/ios/music-store';
 import {
-  search as ncmSearch, songArtistText, songCover, songDurationMs, songUrl, type NcmSong,
+  search as ncmSearch, songArtistText, songCover, songDurationMs, songUrl, lyricOf, buildLyricLines, type NcmSong,
 } from '@/lib/ios/music-api';
 import type { PeekPlaylist, PeekSong } from '@/lib/phone-peek';
 import type { PeekPageCtx } from './pages';
@@ -762,6 +762,130 @@ function PeekPlaylistView({
   );
 }
 
+// ---------------- 听歌排行独立整页（v4.9.86 机主令「我的界面听歌排行要单独的界面」：
+//     机主 RecordPage 同款——顶栏返回+标题 / TA 头部（大圆头像+名字）/ 最近一周·全部时间 tab /
+//     排行列表（前三红字 + N次） ----------------
+
+function PeekRankPage({
+  charName,
+  avatar,
+  songs,
+  covers,
+  busy,
+  onRefresh,
+  onOpenAt,
+  onBack,
+}: {
+  charName: string;
+  avatar: string | null;
+  songs: PeekSong[];
+  covers: Record<string, string>;
+  busy: boolean;
+  onRefresh: () => void;
+  onOpenAt: (i: number) => void;
+  onBack: () => void;
+}) {
+  const [range, setRange] = useState<'week' | 'all'>('week');
+  const ranked = useMemo(() => {
+    const mult = range === 'week' ? 1 : 6;
+    return songs
+      .map((s, i) => ({
+        s,
+        i,
+        n:
+          (18 + (hashOf(s.song, 41) % 90)) * mult +
+          (range === 'all' ? hashOf(s.artist, 43) % 40 : 0),
+      }))
+      .sort((a, b) => b.n - a.n);
+  }, [songs, range]);
+  const totalPlays = ranked.reduce((n, r) => n + r.n, 0);
+  return (
+    <div className="absolute inset-0 z-[60] flex flex-col bg-white dark:bg-zinc-900" data-testid="peek-music-rank-page">
+      {/* 顶栏：返回 + 标题（机主同款） */}
+      <div className="flex items-center gap-2 px-4 pb-2 pt-[54px]">
+        <button
+          type="button"
+          onClick={onBack}
+          aria-label="返回"
+          data-testid="peek-music-rank-back"
+          className="-ml-1 p-1 text-zinc-700 active:scale-90 dark:text-zinc-200"
+        >
+          <ChevronLeft className="h-6 w-6" />
+        </button>
+        <h1 className="text-[17px] font-semibold text-zinc-900 dark:text-zinc-100">听歌排行</h1>
+        <span className="flex-1" />
+        <button
+          type="button"
+          onClick={onRefresh}
+          disabled={busy}
+          aria-label="换一批 TA 的听歌排行"
+          className="p-1.5 text-zinc-400 transition active:scale-90 disabled:opacity-50"
+        >
+          <RefreshCw className={`h-[17px] w-[17px] ${busy ? 'animate-spin' : ''}`} />
+        </button>
+      </div>
+      {/* 头部：TA 大圆头像 + 名字 + 累计播放 */}
+      <div className="flex flex-col items-center gap-1.5 px-4 pb-3">
+        <span className="h-[62px] w-[62px] overflow-hidden rounded-full ring-1 ring-black/5 dark:ring-white/10">
+          <RoundAvatar src={avatar} name={charName} size={62} />
+        </span>
+        <p className="text-[15px] font-semibold text-zinc-900 dark:text-zinc-100">{charName}</p>
+        <p className="text-[11px] text-zinc-400">累计播放 {totalPlays} 次</p>
+      </div>
+      {/* 周/总 tab（机主同款分段） */}
+      <div className="flex justify-center px-4 pb-2">
+        <div className="flex rounded-full bg-zinc-100 p-[3px] dark:bg-zinc-800" role="tablist" aria-label="排行范围">
+          {([['week', '最近一周'], ['all', '全部时间']] as const).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              role="tab"
+              aria-selected={range === key}
+              onClick={() => setRange(key)}
+              className={`rounded-full px-4 py-[6px] text-[13px] font-medium transition-all active:scale-95 ${
+                range === key
+                  ? 'bg-white text-zinc-900 shadow-sm dark:bg-zinc-700 dark:text-white'
+                  : 'text-zinc-400'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+      {/* 排行列表 */}
+      <div className="thin-scrollbar min-h-0 flex-1 overflow-y-auto pb-[max(16px,env(safe-area-inset-bottom))]" data-testid="peek-music-rank-list">
+        {ranked.length === 0 ? (
+          <p className="px-5 py-6 text-[13px] text-zinc-400">TA 还没听歌，排行先空着</p>
+        ) : (
+          ranked.map((r, i) => (
+            <button
+              key={`${r.s.song}-${r.i}`}
+              type="button"
+              onClick={() => onOpenAt(r.i)}
+              className="flex w-full items-center gap-3 px-5 py-2 text-left active:bg-black/5 dark:active:bg-white/10"
+            >
+              <span
+                className={`w-[18px] shrink-0 text-center text-[15px] tabular-nums ${
+                  i < 3 ? 'font-bold text-[#EC4141]' : 'text-zinc-400 dark:text-zinc-500'
+                }`}
+              >
+                {i + 1}
+              </span>
+              <TaCover seed={`${r.s.song}-${r.s.artist}`} className="h-10 w-10 shrink-0" rounded="rounded-lg" iconCls="h-4 w-4" cover={covers[`${r.s.song}|${r.s.artist}`]} />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-[14px] text-zinc-900 dark:text-zinc-100">{r.s.song}</span>
+                <span className="mt-0.5 block truncate text-[11px] text-zinc-400">{r.s.artist}</span>
+              </span>
+              <span className="shrink-0 text-[12px] tabular-nums text-zinc-400">{r.n}次</span>
+            </button>
+          ))
+        )}
+      </div>
+    </div>
+  );
+}
+
 // ---------------- 全屏播放页（MusicPlayer 黑胶 vinyl 版式同款，数据/交互全换 TA 的） ----------------
 
 function PeekPlayer({
@@ -812,6 +936,49 @@ function PeekPlayer({
   const prog = fakeProgress(now.song);
   const pct = real ? Math.min(100, ((pos ?? 0) / dur!) * 100) : prog.pct;
   const curSec = real ? Math.floor(pos ?? 0) : Math.round((prog.dur * prog.pct) / 100);
+
+  // ---------------- v4.9.86 机主令「音乐真播放时显示滚动歌词」：网易云歌词接口接入 ----------------
+  /** 歌词视图开关（机主同款交互：点黑胶盘切换歌词；点歌词区任意处回黑胶） */
+  const [lyricOpen, setLyricOpen] = useState(false);
+  const [lyricLines, setLyricLines] = useState<{ t: number; text: string; tr: string }[]>([]);
+  const [lyricLoading, setLyricLoading] = useState(false);
+  const lyricBoxRef = useRef<HTMLDivElement | null>(null);
+  const lyricLineRefs = useRef<(HTMLSpanElement | null)[]>([]);
+  /** 已加载过歌词的 id（防重复拉取） */
+  const lyricLoadedFor = useRef(0);
+  useEffect(() => {
+    const id = now.ncmId ?? 0;
+    if (!real || !id || !lyricOpen || lyricLoadedFor.current === id) return;
+    lyricLoadedFor.current = id;
+    setLyricLoading(true);
+    setLyricLines([]);
+    void lyricOf(id)
+      .then((ly) => setLyricLines(buildLyricLines(ly)))
+      .catch(() => setLyricLines([]))
+      .finally(() => setLyricLoading(false));
+  }, [lyricOpen, now.ncmId, real]);
+  /** 当前行下标（t <= 当前播放秒） */
+  const activeLine = useMemo(() => {
+    let idx = -1;
+    const p = pos ?? 0;
+    for (let k = 0; k < lyricLines.length; k++) {
+      if (lyricLines[k].t <= p + 0.2) idx = k;
+      else break;
+    }
+    return idx;
+  }, [lyricLines, pos]);
+  /** 自动滚到当前行居中（机主同款跟随） */
+  useEffect(() => {
+    if (!lyricOpen || activeLine < 0) return;
+    const box = lyricBoxRef.current;
+    const el = lyricLineRefs.current[activeLine];
+    if (!box || !el) return;
+    box.scrollTo({ top: el.offsetTop - box.clientHeight / 2 + el.clientHeight / 2, behavior: 'smooth' });
+  }, [activeLine, lyricOpen]);
+  useEffect(() => {
+    lyricLineRefs.current = [];
+  }, [now.ncmId]);
+
   const vinylFace = cover
     ? // eslint-disable-next-line @next/next/no-img-element
       (<img src={mediaProxyUrl(cover)} alt={now.song} draggable={false} className="h-full w-full object-cover" />)
@@ -835,14 +1002,83 @@ function PeekPlayer({
           <span className="w-6" />
         </div>
 
-        {/* 黑胶盘（VinylView 经典黑胶同款：氛围光晕 + 悬浮光环 + 深黑盘缘 + 细密纹路 +
-            大占比盘标（TA 头像 / 暖色渐变兜底）；animate-spin 10s，暂停停转，点盘切播放/暂停） */}
+        {/* 歌词视图（v4.9.86 机主令「音乐真播放时显示滚动歌词」：仿网易云歌词页——
+            头部歌名/歌手即顶栏、当前行高亮放大自动居中、其余行淡出聚焦、点歌词区任意处回黑胶） */}
+        {lyricOpen && (
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden" data-testid="peek-music-lyrics">
+            <div className="flex shrink-0 items-center gap-2 px-5 pb-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setLyricOpen(false)}
+                aria-label="回到黑胶"
+                data-testid="peek-music-lyric-back"
+                className="-ml-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-white/80 transition active:scale-90"
+              >
+                <ChevronLeft className="h-[22px] w-[22px]" strokeWidth={2.2} />
+              </button>
+              <div className="min-w-0 flex-1 text-center">
+                <p className="truncate text-[16px] font-semibold text-white">{now.song}</p>
+                <p className="mt-0.5 truncate text-[11px] text-white/50">{now.artist}</p>
+              </div>
+              <span className="w-9 shrink-0" />
+            </div>
+            <button
+              type="button"
+              onClick={() => setLyricOpen(false)}
+              aria-label="收起歌词"
+              className="thin-scrollbar min-h-0 flex-1 overflow-y-auto px-8 pb-6 text-center"
+              ref={undefined}
+            >
+              <div ref={lyricBoxRef} className="min-h-0 flex-1 overflow-y-auto px-8 pb-8 pt-2 text-center" style={{ maxHeight: '100%' }}>
+                {lyricLoading ? (
+                  <p className="pt-16 text-[13px] text-white/50">歌词赶来的路上…</p>
+                ) : lyricLines.length === 0 ? (
+                  <p className="pt-16 text-[13px] text-white/50">这首歌没有歌词，听听旋律吧</p>
+                ) : (
+                  <div className="flex flex-col items-center gap-[18px]">
+                    {lyricLines.map((l, k) => (
+                      <span
+                        key={k}
+                        ref={(el) => {
+                          lyricLineRefs.current[k] = el;
+                        }}
+                        className={`block max-w-[92%] whitespace-pre-wrap break-words transition-all duration-300 ${
+                          k === activeLine
+                            ? 'text-[16px] font-semibold leading-relaxed text-white'
+                            : 'text-[14px] leading-relaxed text-white/35'
+                        }`}
+                      >
+                        {l.text || '……'}
+                        {l.tr ? (
+                          <span
+                            className={`mt-1 block text-[11px] leading-relaxed ${
+                              k === activeLine ? 'text-white/60' : 'text-white/25'
+                            }`}
+                          >
+                            {l.tr}
+                          </span>
+                        ) : null}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </button>
+          </div>
+        )}
+
+        {/* 黑胶 + 歌名（lyricOpen 时让位给歌词视图） */}
+        {!lyricOpen && (
+        <>
         <div className="relative flex min-h-0 flex-1 items-center justify-center px-8 pt-4">
           <button
             type="button"
-            onClick={onToggle}
+            onClick={() => {
+              if (real && now.ncmId) setLyricOpen(true);
+              else onToggle();
+            }}
             data-testid="peek-music-vinyl"
-            aria-label={playing ? '暂停' : '播放'}
+            aria-label={real && now.ncmId ? '查看歌词' : playing ? '暂停' : '播放'}
             className="relative aspect-square h-full max-h-[256px] max-w-full shrink-0"
           >
             <div className="absolute inset-[-7%] rounded-full bg-black/30 blur-2xl" aria-hidden="true" />
@@ -915,8 +1151,10 @@ function PeekPlayer({
             </button>
           </div>
         </div>
+        </>
+        )}
 
-        {/* 进度条（v4.9.84：真播放走真进度/可点击跳转；假模式仍按歌名 hash 假进度） */}
+        {/* 进度条（v4.9.84：真播放走真进度/可点击跳转；假模式仍按歌名 hash 假进度；歌词视图也共用） */}
         <div className="px-6 pt-2">
           <div
             role={real && onSeek ? 'slider' : undefined}
@@ -1227,6 +1465,8 @@ export function PeekMusicPage({ ctx }: { ctx: PeekPageCtx }) {
   const [mode, setMode] = useState<'shuffle' | 'repeat'>('shuffle');
   const [liked, setLiked] = useState<Set<string>>(() => new Set());
   const [query, setQuery] = useState('');
+  /** v4.9.86 机主令「我的界面听歌排行要单独的界面」：排行整页开关 */
+  const [rankOpen, setRankOpen] = useState(false);
   const [toastMsg, showToast] = usePeekToast();
   const taAvatar = useTaAvatar(ctx.contact);
 
@@ -1278,7 +1518,6 @@ export function PeekMusicPage({ ctx }: { ctx: PeekPageCtx }) {
   // ---------------- 派生数据（全部本地 hash 稳定生成） ----------------
 
   const today = new Date();
-  const dateLine = `${today.getMonth() + 1}月${today.getDate()}日}`;
 
   /** 每个歌单分到的歌（把 pack.songs 按歌单名 hash 分配 2~4 首，循环取不重复下标） */
   const plSongs = useMemo(() => {
@@ -1310,14 +1549,13 @@ export function PeekMusicPage({ ctx }: { ctx: PeekPageCtx }) {
     return order.slice(0, 3);
   }, [songs]);
 
-  /** 听歌排行（hash 播放次数倒序，前三名红字） */
-  const ranked = useMemo(
-    () =>
-      songs
-        .map((s, i) => ({ s, i, n: 18 + (hashOf(s.song, 41) % 90) }))
-        .sort((a, b) => b.n - a.n),
-    [songs],
-  );
+  /** v4.9.86 机主令「首页要和机主的音乐APP一样」：每日推荐——按 TA 口味 hash 挑 5 首 */
+  const dailyPicks = useMemo(() => {
+    const order = songs
+      .map((s, i) => ({ s, i }))
+      .sort((a, b) => hashOf(`${a.s.song}日推`, 29) - hashOf(`${b.s.song}日推`, 29));
+    return order.slice(0, Math.min(5, songs.length));
+  }, [songs]);
 
   /** 「我的」页头部渐变（按联系人 hash 稳定挑一款） */
   const mineHead = useMemo(
@@ -1386,6 +1624,9 @@ export function PeekMusicPage({ ctx }: { ctx: PeekPageCtx }) {
       }
       setAudioMode(true);
       setAudioCover(songCover(s));
+      /* v4.9.86 歌词：把网易云 id 回填进当前播放页的歌（点黑胶能进歌词视图） */
+      setOpenPlayer((p) => (p && p.song === now.song && p.artist === now.artist ? { ...p, ncmId: s.id, cover: songCover(s) } : p));
+      setMiniSong((p) => (p && p.song === now.song && p.artist === now.artist ? { ...p, ncmId: s.id, cover: songCover(s) } : p));
       void audio.playId(s.id).catch(() => {
         if (token !== playTokenRef.current) return;
         setAudioMode(false);
@@ -1551,7 +1792,8 @@ export function PeekMusicPage({ ctx }: { ctx: PeekPageCtx }) {
             {/* ============ 首页（MusicHome 头部 + 最近播放 + TA 的歌单横滑） ============ */}
             {tab === 'home' && (
               <div className="h-full overflow-y-auto overscroll-contain pb-[126px]" data-testid="peek-music-home">
-                {/* 顶栏（MusicHome 同款三列栅格：返回 + 居中日期问候/标题 + 右上角齿轮） */}
+                {/* 顶栏（MusicHome 同款三列栅格：返回 + 居中标题 + 右上角齿轮；
+                    v4.9.86 机主令：删「看看 TA 最近在听什么」副标与「TA 的音乐」——只留「音乐」） */}
                 <div className="sticky top-0 z-20 grid grid-cols-[44px_1fr_44px] items-center bg-[#F8F8F8]/90 px-4 pb-2 pt-[54px] backdrop-blur-xl dark:bg-black/90">
                   <button
                     type="button"
@@ -1563,9 +1805,8 @@ export function PeekMusicPage({ ctx }: { ctx: PeekPageCtx }) {
                     <ArrowLeft className="h-[22px] w-[22px]" />
                   </button>
                   <div className="text-center">
-                    <p className="text-[10px] leading-none text-zinc-400">{dateLine} · 看看 TA 最近在听什么</p>
-                    <span className="mt-1 block text-[19px] font-bold leading-tight text-zinc-900 dark:text-zinc-100">
-                      TA 的音乐
+                    <span className="block text-[19px] font-bold leading-tight text-zinc-900 dark:text-zinc-100">
+                      音乐
                     </span>
                   </div>
                   <button
@@ -1582,6 +1823,45 @@ export function PeekMusicPage({ ctx }: { ctx: PeekPageCtx }) {
                 {/* v4.9.83 机主令「如果我和他在一起听，那查手机音乐APP也同样在一起听」：
                     与机主的一起听会话活跃时，首页顶部显示真实同步横幅（点开一起听播放页） */}
                 <TaTogetherBanner ctx={ctx} onOpen={() => setTogetherOpen(true)} />
+
+                {/* v4.9.86 机主令「首页要和机主的音乐APP一样」：每日推荐方形圆角大卡（机主同款）——
+                    背景=今日推荐第一首歌的真实封面，深色渐变压底，右侧白色播放圆钮点开直接播 */}
+                {dailyPicks.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => openSongAt(dailyPicks[0].i)}
+                    data-testid="peek-music-daily"
+                    className="relative mx-4 mt-1 flex h-[108px] w-[calc(100%-32px)] items-center gap-3 overflow-hidden rounded-2xl pl-4 pr-3 text-left active:scale-[0.99]"
+                  >
+                    {songCovers[`${dailyPicks[0].s.song}|${dailyPicks[0].s.artist}`] ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={mediaProxyUrl(songCovers[`${dailyPicks[0].s.song}|${dailyPicks[0].s.artist}`])}
+                        alt=""
+                        draggable={false}
+                        className="absolute inset-0 h-full w-full object-cover"
+                      />
+                    ) : (
+                      <span aria-hidden="true" className={`absolute inset-0 bg-gradient-to-br ${gradOf(dailyPicks[0].s.song)}`} />
+                    )}
+                    <span aria-hidden="true" className="absolute inset-0 bg-gradient-to-r from-black/70 via-black/45 to-black/15" />
+                    <span className="relative flex h-11 w-11 shrink-0 flex-col items-center justify-center rounded-full bg-white/20 ring-1 ring-white/40 backdrop-blur-md">
+                      <CalendarDays className="h-[18px] w-[18px] text-white" />
+                      <span className="text-[9px] leading-none text-white/85">
+                        {today.getMonth() + 1}.{today.getDate()}
+                      </span>
+                    </span>
+                    <span className="relative min-w-0 flex-1">
+                      <span className="block text-[15px] font-bold leading-tight text-white [text-shadow:0_1px_3px_rgba(0,0,0,0.45)]">每日推荐</span>
+                      <span className="mt-0.5 block truncate text-[11px] text-white/85">
+                        根据 TA 的口味挑了 {dailyPicks.length} 首
+                      </span>
+                    </span>
+                    <span className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white/90 text-zinc-900">
+                      <Play className="h-4 w-4" fill="currentColor" strokeWidth={0} />
+                    </span>
+                  </button>
+                )}
 
                 {/* 最近播放（SectionTitle + SongRow 同款行） */}
                 <TaSectionTitle
@@ -1626,21 +1906,21 @@ export function PeekMusicPage({ ctx }: { ctx: PeekPageCtx }) {
                   ))
                 )}
 
-                {/* TA 的歌单（toplist 横滑卡同款：150px 渐变封面 + when 角标 + 歌单名 + desc） */}
+                {/* 推荐歌单（v4.9.86 机主令：首页和机主一样叫「推荐歌单」；人设记忆生成，toplist 横滑卡同款） */}
                 <TaSectionTitle
                   right={
                     <button
                       type="button"
                       onClick={() => ctx.onRefresh('playlists')}
                       disabled={busyPls}
-                      aria-label="换一批 TA 的歌单"
+                      aria-label="换一批 TA 的推荐歌单"
                       className="text-zinc-400 transition active:scale-90 disabled:opacity-50"
                     >
                       <RefreshCw className={`h-4 w-4 ${busyPls ? 'animate-spin' : ''}`} />
                     </button>
                   }
                 >
-                  歌单
+                  推荐歌单
                 </TaSectionTitle>
                 {playlists.length === 0 ? (
                   busyPls ? (
@@ -1679,10 +1959,6 @@ export function PeekMusicPage({ ctx }: { ctx: PeekPageCtx }) {
                     ))}
                   </div>
                 )}
-
-                <p className="px-4 pb-2 pt-4 text-center text-[11px] text-zinc-400/70">
-                  TA 的音乐内容由 AI 按人设与你们的记忆生成
-                </p>
               </div>
             )}
 
@@ -1836,11 +2112,13 @@ export function PeekMusicPage({ ctx }: { ctx: PeekPageCtx }) {
                     <p className="px-4 pt-3 text-[12px] text-zinc-400">TA 最近播放里没有这首歌，看看全网曲库</p>
                   )}
 
-                  {/* v4.9.84 全网曲库：搜到的歌点开真播 */}
-                  <h2 className="px-4 pb-1 pt-5 text-[15px] font-bold text-zinc-900 dark:text-zinc-100">
-                    全网曲库
-                    <span className="ml-1.5 text-[11px] font-normal text-zinc-400">搜到就能直接放</span>
-                  </h2>
+                  {/* v4.9.84 全网曲库：搜到的歌点开真播（v4.9.86 删教学文案；没搜过且没输入时不摆标题） */}
+                  {(q || ncmResults) && (
+                    <h2 className="px-4 pb-1 pt-5 text-[15px] font-bold text-zinc-900 dark:text-zinc-100">
+                      全网曲库
+                      <span className="ml-1.5 text-[11px] font-normal text-zinc-400">搜到就能直接放</span>
+                    </h2>
+                  )}
                   {ncmSearching ? (
                     <div className="flex items-center justify-center gap-2 py-8 text-[13px] text-zinc-400">
                       <Loader2 className="h-4 w-4 animate-spin" />
@@ -1858,9 +2136,7 @@ export function PeekMusicPage({ ctx }: { ctx: PeekPageCtx }) {
                       </button>
                     </div>
                   ) : !ncmResults ? (
-                    <div className="mx-4 mt-2 rounded-xl bg-white/70 px-3.5 py-3 text-[12px] leading-relaxed text-zinc-500 ring-1 ring-black/[0.06] backdrop-blur-xl dark:bg-white/10 dark:text-zinc-400 dark:ring-white/10">
-                      想替 TA 放首你们都喜欢的歌？输入任意歌名或歌手点「搜索」，网易云曲库里的歌都能真的放出来
-                    </div>
+                    <TaEmpty text="输入任意歌名或歌手，网易云曲库里的歌都能真的放出来" />
                   ) : ncmResults.length === 0 ? (
                     <TaEmpty text="全网曲库里也没找到这首歌" />
                   ) : (
@@ -1995,7 +2271,9 @@ export function PeekMusicPage({ ctx }: { ctx: PeekPageCtx }) {
                       </button>
                       <button
                         type="button"
-                        onClick={() => showToast('TA 的听歌排行就在下面')}
+                        onClick={() => setRankOpen(true)}
+                        aria-label="打开听歌排行"
+                        data-testid="peek-music-rank-open"
                         className="flex h-11 w-full min-w-0 items-center justify-center gap-1 rounded-xl border border-white/15 bg-white/10 px-1 text-[13px] text-white/90 backdrop-blur-xl active:bg-white/20"
                       >
                         <BarChart2 className="h-[18px] w-[18px]" />
@@ -2025,56 +2303,7 @@ export function PeekMusicPage({ ctx }: { ctx: PeekPageCtx }) {
 
                   {/* ================= 白色面板 ================= */}
                   <div className="bg-[#F8F8F8] dark:bg-zinc-900">
-                    {/* 听歌排行（hash 播放次数「N次」，前三名红字） */}
-                    <div className="flex items-center justify-between px-5 pb-1 pt-4">
-                      <h2 className="text-[16px] font-bold text-zinc-900 dark:text-zinc-100">
-                        听歌排行 <span className="text-[12px] font-normal text-zinc-400">最近一周</span>
-                      </h2>
-                      <button
-                        type="button"
-                        onClick={() => ctx.onRefresh('songs')}
-                        disabled={busySongs}
-                        aria-label="换一批 TA 的听歌排行"
-                        className="text-zinc-400 transition active:scale-90 disabled:opacity-50"
-                      >
-                        <RefreshCw className={`h-[16px] w-[16px] ${busySongs ? 'animate-spin' : ''}`} />
-                      </button>
-                    </div>
-                    {songs.length === 0 ? (
-                      busySongs ? (
-                        <>
-                          <SkelRow />
-                          <SkelRow />
-                        </>
-                      ) : (
-                        <p className="px-5 py-3 text-[12px] text-zinc-400">TA 最近一周没听歌</p>
-                      )
-                    ) : (
-                      <div data-testid="peek-music-rank">
-                        {ranked.map((r, i) => (
-                          <button
-                            key={`${r.s.song}-${r.i}`}
-                            type="button"
-                            onClick={() => openSongAt(r.i)}
-                            className="flex w-full items-center gap-3 px-5 py-2 text-left active:bg-black/5 dark:active:bg-white/10"
-                          >
-                            <span
-                              className={`w-[18px] shrink-0 text-center text-[15px] tabular-nums ${
-                                i < 3 ? 'font-bold text-[#EC4141]' : 'text-zinc-400 dark:text-zinc-500'
-                              }`}
-                            >
-                              {i + 1}
-                            </span>
-                            <TaCover seed={`${r.s.song}-${r.s.artist}`} className="h-10 w-10 shrink-0" rounded="rounded-lg" iconCls="h-4 w-4" cover={songCovers[`${r.s.song}|${r.s.artist}`]} />
-                            <div className="min-w-0 flex-1">
-                              <p className="truncate text-[14px] text-zinc-900 dark:text-zinc-100">{r.s.song}</p>
-                              <p className="truncate text-[11px] text-zinc-400">{r.s.artist}</p>
-                            </div>
-                            <span className="shrink-0 text-[12px] tabular-nums text-zinc-400">{r.n}次</span>
-                          </button>
-                        ))}
-                      </div>
-                    )}
+                    {/* v4.9.86 机主令「听歌排行要单独的界面」：排行不再内嵌，全部走头部「排行」胶囊进去看 */}
 
                     {/* TA 的歌单宫格（推荐歌单网格同款三列） */}
                     <div className="flex items-center justify-between px-5 pb-1 pt-5">
@@ -2113,9 +2342,7 @@ export function PeekMusicPage({ ctx }: { ctx: PeekPageCtx }) {
                       </div>
                     )}
 
-                    <p className="px-4 pb-[126px] pt-4 text-center text-[11px] text-zinc-400/70">
-                      TA 的音乐内容由 AI 按人设与你们的记忆生成
-                    </p>
+                    <div className="pb-[126px] pt-4" aria-hidden="true" />
                   </div>
                 </div>
               </div>
@@ -2125,10 +2352,27 @@ export function PeekMusicPage({ ctx }: { ctx: PeekPageCtx }) {
       </div>
 
       {/* ===== 底部毛玻璃胶囊 TabBar（MusicTabBar 同款；歌单页不显示，播放页盖在其上） ===== */}
-      {!openPlaylist && (
+      {!openPlaylist && !rankOpen && (
         <div className="pointer-events-none absolute inset-x-0 bottom-0 z-30 px-4 pb-[max(10px,env(safe-area-inset-bottom))]">
           <TaTabBar tab={tab} onTab={setTab} />
         </div>
+      )}
+
+      {/* ===== v4.9.86 听歌排行独立整页（机主 RecordPage 同款：顶栏返回 + TA 头部 + 周/总 tab + 排行列表） ===== */}
+      {rankOpen && (
+        <PeekRankPage
+          charName={charName}
+          avatar={taAvatar}
+          songs={songs}
+          covers={songCovers}
+          busy={busySongs}
+          onRefresh={() => ctx.onRefresh('songs')}
+          onOpenAt={(i) => {
+            setRankOpen(false);
+            openSongAt(i);
+          }}
+          onBack={() => setRankOpen(false)}
+        />
       )}
 
       {/* ===== 全屏播放页（z 最高，盖住一切） ===== */}

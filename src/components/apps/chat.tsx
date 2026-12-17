@@ -168,6 +168,8 @@ import { ForumShareBubble } from './forum/share-card';
 import { buildSystemPerceptionBlock, prewarmSystemPerception } from '@/lib/ios/system-perception';
 // Task 2 应用实时感知：机主正在用什么 App（两级隐私开关；空数据零 token）+ 采集循环启动
 import { buildAppAwarenessBlockAndConsume, startAppAwarenessLoop } from '@/lib/ios/app-awareness';
+// v4.9.87 查手机感知：TA 知道对象用 TA 手机干过什么（替 TA 发消息/红包/转账/亲属卡）+ TA 的支付密码
+import { buildPeekAwarenessBlock } from './phone-peek/peek-store';
 import { readUserSentLink } from '@/lib/ios/web-tools';
 import { extractFirstUrl } from '@/lib/ios/web-link-msg';
 import { WebLinkBubble } from './web-link-bubble';
@@ -2508,6 +2510,10 @@ function ChatView({
       // v6.5 查岗状态（Bug 2 AI 层）：查岗关闭/档位降级时注入硬禁令——即使 AI 拿到旧事件
       // 上下文也绝不生成查岗质问话术；开关正常时空串零 token。
       jealousyStatusBlock,
+      // v4.9.87 查手机感知（第十一轮机主令）：TA 知道对象翻过/用过 TA 的手机——替 TA 发的消息、
+      // 发的红包/转账/亲属卡都记在行动日志里，哪些是 TA 自己发的、哪些是对象替 TA 发的分得清；
+      // 支付密码也被 TA 记着（被问起要如实告知）。无记录且没设过密码时空串零 token 成本。
+      ...(memContactId ? [buildPeekAwarenessBlock(memContactId, cachedOwnerName())] : []),
       // Task 8 聊天背景感知：当前会话背景三态描述（默认/纯色/自定义图片，读 sms-chat-flags，
       // 键 = storageKey：assistant / c:<联系人id>）——AI 知道当前聊天氛围，机主刚换背景时能自然接话
       smsBgAwarenessBlock(storageKey),

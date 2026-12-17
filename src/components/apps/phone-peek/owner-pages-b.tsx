@@ -253,7 +253,7 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
     const visits = browserVisitsOf(s.title);
     return (
       <div className="peek-page-in relative flex h-full w-full flex-col overflow-hidden bg-background text-foreground">
-        <header className="shrink-0 border-b border-white/60 bg-white/60 shadow-[0_8px_28px_rgba(17,24,39,0.07)] backdrop-blur-2xl dark:border-white/[0.09] dark:bg-white/[0.06]">
+        <header className="shrink-0 border-b border-white/60 bg-white/60 pt-[54px] shadow-[0_8px_28px_rgba(17,24,39,0.07)] backdrop-blur-2xl dark:border-white/[0.09] dark:bg-white/[0.06]">
           <div className="flex items-center gap-2 px-4 py-2">
             <PeekNavBack
               label={openSite.from === 'favorites' ? '收藏' : '历史记录'}
@@ -313,7 +313,7 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
     const v = openVideo.video;
     return (
       <div className="peek-page-in relative flex h-full w-full flex-col overflow-hidden bg-background text-foreground">
-        <header className="shrink-0 border-b border-white/60 bg-white/60 shadow-[0_8px_28px_rgba(17,24,39,0.07)] backdrop-blur-2xl dark:border-white/[0.09] dark:bg-white/[0.06]">
+        <header className="shrink-0 border-b border-white/60 bg-white/60 pt-[54px] shadow-[0_8px_28px_rgba(17,24,39,0.07)] backdrop-blur-2xl dark:border-white/[0.09] dark:bg-white/[0.06]">
           <div className="flex items-center gap-2 px-4 py-2">
             <PeekNavBack
               label={openVideo.from === 'favorites' ? '收藏' : '历史记录'}
@@ -549,9 +549,11 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
   };
 
   return (
-    <div className="relative flex h-full w-full flex-col overflow-hidden bg-background pt-[54px] text-foreground">
+    /* v4.9.86 机主令「浏览器和闹钟顶部和状态栏那里颜色不统一」根修：根不再叠 54px 顶垫，
+     * header 自带 pt-[54px] 且从物理屏顶 y=0 铺——状态栏浮在 header 底色上，上下无色差断层 */
+    <div className="relative flex h-full w-full flex-col overflow-hidden bg-background text-foreground">
       {/* 顶部地址栏区（机主同款玻璃顶栏：返回键 + 圆角地址胶囊 + 引擎分段；三 tab 共用顶部） */}
-      <header className="shrink-0 border-b border-white/60 bg-white/60 shadow-[0_8px_28px_rgba(17,24,39,0.07)] backdrop-blur-2xl dark:border-white/[0.09] dark:bg-white/[0.06]">
+      <header className="shrink-0 border-b border-white/60 bg-white/60 pt-[54px] shadow-[0_8px_28px_rgba(17,24,39,0.07)] backdrop-blur-2xl dark:border-white/[0.09] dark:bg-white/[0.06]">
         <div className="flex items-center gap-2 px-4 pt-0.5">
           {tab === 'home' ? (
             <BackToHome className="static! shrink-0" onClick={ctx.onBack} />
@@ -764,17 +766,41 @@ const RD_THEME = {
   textSub: '#8A909C',
 } as const;
 
-/** 书封底色：暖色系纯色渐变池（按书名 hash 稳定取一个；书名文字叠在白底面板上显字） */
-const WARM_COVERS = [
-  'linear-gradient(160deg,#f6d76b 0%,#e8a34c 100%)',
-  'linear-gradient(160deg,#f2c7a5 0%,#d98c66 100%)',
-  'linear-gradient(160deg,#f7ddb0 0%,#c9a227 100%)',
-  'linear-gradient(160deg,#efc3a5 0%,#d76a5f 100%)',
-  'linear-gradient(160deg,#e8c9a8 0%,#b98a5e 100%)',
-  'linear-gradient(160deg,#f4cf9e 0%,#cf8f5f 100%)',
-  'linear-gradient(160deg,#eccfa8 0%,#b06f4f 100%)',
-  'linear-gradient(160deg,#f9e0a2 0%,#d9a238 100%)',
+/** v4.9.86 机主令「阅读APP书的封面变成灰白色简约，显示名字」：
+ *  灰白渐变书封池（按书名 hash 稳定取一）——去暖色渐变、去内嵌白底面板，
+ *  封面直接灰白渐变 + 居中深灰书名 + 顶部小书脊线，简约素净 */
+const GRAY_COVERS = [
+  'linear-gradient(160deg,#ececef 0%,#d4d4db 100%)',
+  'linear-gradient(160deg,#e6e6eb 0%,#ccccd4 100%)',
+  'linear-gradient(160deg,#f0f0f3 0%,#dadad1 100%)',
+  'linear-gradient(160deg,#e3e3e9 0%,#c6c6cf 100%)',
+  'linear-gradient(160deg,#eeeef1 0%,#d9d9e0 100%)',
 ] as const;
+
+/** 灰白简约书封（全阅读 App 统一）：灰白渐变底 + 居中深灰书名 + 顶部书脊细线；
+ *  children 可叠进度角标等浮层 */
+function GrayBookCover({
+  title, className = '', coverClass = '', children, big = false,
+}: { title: string; className?: string; coverClass?: string; children?: ReactNode; big?: boolean }) {
+  return (
+    <div
+      className={`relative overflow-hidden rounded-xl shadow-[0_6px_18px_rgba(0,0,0,0.12)] ring-1 ring-black/5 dark:ring-white/10 ${className}`}
+      style={{ background: GRAY_COVERS[hashOf(title, 23) % GRAY_COVERS.length] }}
+    >
+      {/* 顶部书脊细线 */}
+      <span aria-hidden="true" className="absolute inset-x-4 top-[9px] h-px bg-black/15" />
+      <span aria-hidden="true" className="absolute inset-y-4 left-[9px] w-px bg-black/10" />
+      <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 px-2.5 text-center">
+        <span
+          className={`${big ? 'line-clamp-3 text-[13px]' : 'line-clamp-4 text-[10.5px]'} w-full break-words font-bold leading-snug text-[#4b4f58] dark:text-[#c9cdd6] ${coverClass}`}
+        >
+          {title}
+        </span>
+      </div>
+      {children}
+    </div>
+  );
+}
 
 /** 书籍进度造数（书名 hash → 总页数/百分比/当前页/读到第几章；书架角标与详情页共用同一口径） */
 function bookProgressOf(title: string): { total: number; pct: number; cur: number; chapter: number } {
@@ -1035,16 +1061,7 @@ function PeekRdHomeTab({
                 aria-label={`查看 ${c.title}`}
                 className="w-[86px] shrink-0 text-left transition active:scale-95"
               >
-                <div className="relative aspect-[3/4.2] w-full overflow-hidden rounded-xl shadow-[0_6px_18px_rgba(0,0,0,0.14)] ring-1 ring-black/5"
-                  style={{ background: WARM_COVERS[hashOf(c.title, 23) % WARM_COVERS.length] }}
-                >
-                  <div className="absolute inset-[7px] flex flex-col items-center justify-center gap-1 rounded-lg bg-white/95 p-1.5 text-center">
-                    <BookOpen className="h-3 w-3 shrink-0" style={{ color: t.accent }} strokeWidth={2.2} aria-hidden="true" />
-                    <span className="line-clamp-4 w-full break-words text-[10px] font-bold leading-tight" style={{ color: t.textMain }}>
-                      {c.title}
-                    </span>
-                  </div>
-                </div>
+                <GrayBookCover title={c.title} className="aspect-[3/4.2] w-full" />
                 <p className="mt-1.5 truncate text-[12px] font-semibold" style={{ color: t.textMain }}>{c.title}</p>
                 <p className="truncate text-[10.5px]" style={{ color: t.textSub }}>{c.tag || c.when || 'TA 的书'}</p>
               </button>
@@ -1066,23 +1083,14 @@ function PeekRdHomeTab({
                   aria-label={`查看 ${c.title}`}
                   className="w-full text-left transition active:scale-95"
                 >
-                  <div
-                    className="relative aspect-[3/4.2] w-full overflow-hidden rounded-xl shadow-[0_6px_18px_rgba(0,0,0,0.12)] ring-1 ring-black/5"
-                    style={{ background: WARM_COVERS[h % WARM_COVERS.length] }}
-                  >
-                    <div className="absolute inset-[9px] flex flex-col items-center justify-center gap-1.5 rounded-lg bg-white/95 p-2 text-center shadow-sm">
-                      <BookOpen className="h-3.5 w-3.5 shrink-0" style={{ color: t.accent }} strokeWidth={2.2} aria-hidden="true" />
-                      <span className="line-clamp-3 w-full text-[11px] font-bold leading-snug" style={{ color: t.textMain }}>
-                        {c.title}
-                      </span>
-                    </div>
+                  <GrayBookCover title={c.title} className="aspect-[3/4.2] w-full">
                     <span
                       className="absolute left-1 top-1 z-10 rounded-full px-1.5 py-0.5 text-[9px] font-semibold text-white backdrop-blur-md"
                       style={{ background: 'rgba(0,0,0,0.38)' }}
                     >
                       {Math.max(1, Math.round((total * pct) / 100))}/{total}
                     </span>
-                  </div>
+                  </GrayBookCover>
                   <p className="mt-1.5 truncate text-[13px] font-semibold" style={{ color: t.textMain }}>{c.title}</p>
                   <p className="truncate text-[11px]" style={{ color: t.textSub }}>{c.when || c.tag || 'TA 的书'}</p>
                 </button>
@@ -1387,23 +1395,18 @@ export function PeekReadingPage({ ctx }: { ctx: PeekPageCtx }) {
           <div className="thin-scrollbar relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-8 pt-3">
             {/* 书封渐变大图 + 书名 / 进度 / 第N章 */}
             <div className="flex gap-4">
-              <div
-                className="relative aspect-[3/4.2] w-[124px] shrink-0 overflow-hidden rounded-xl shadow-[0_10px_28px_rgba(0,0,0,0.18)] ring-1 ring-black/5"
-                style={{ background: WARM_COVERS[hashOf(openCard.title, 23) % WARM_COVERS.length] }}
+              <GrayBookCover
+                title={openCard.title}
+                big
+                className="aspect-[3/4.2] w-[124px] shrink-0 shadow-[0_10px_28px_rgba(0,0,0,0.18)]"
               >
-                <div className="absolute inset-[9px] flex flex-col items-center justify-center gap-1.5 rounded-lg bg-white/95 p-2 text-center shadow-sm">
-                  <BookOpen className="h-4 w-4 shrink-0" style={{ color: t.accent }} strokeWidth={2.2} aria-hidden="true" />
-                  <span className="line-clamp-5 w-full break-words text-[11.5px] font-bold leading-snug" style={{ color: t.textMain }}>
-                    {openCard.title}
-                  </span>
-                </div>
                 <span
                   className="absolute left-1 top-1 z-10 rounded-full px-1.5 py-0.5 text-[9px] font-semibold text-white backdrop-blur-md"
                   style={{ background: 'rgba(0,0,0,0.38)' }}
                 >
                   {openProg.cur}/{openProg.total}
                 </span>
-              </div>
+              </GrayBookCover>
               <div className="min-w-0 flex-1 pt-1">
                 <h2 className="break-words text-[22px] font-bold leading-tight" style={{ color: t.textMain }}>
                   {openCard.title}
@@ -1565,29 +1568,15 @@ export function PeekReadingPage({ ctx }: { ctx: PeekPageCtx }) {
                   const cur = Math.max(1, Math.round((total * pct) / 100));
                   return (
                     <button key={i} type="button" onClick={() => setOpenIdx(i)} aria-label={`查看《${c.title}》`} className="w-full text-left transition active:scale-95">
-                      {/* 封面块：暖色渐变底 + 白底书名面板 + 阅读进度玻璃角标（机主同款规格） */}
-                      <div
-                        className="relative aspect-[3/4.2] w-full overflow-hidden rounded-xl shadow-[0_6px_18px_rgba(0,0,0,0.12)] ring-1 ring-black/5"
-                        style={{ background: WARM_COVERS[h % WARM_COVERS.length] }}
-                      >
-                        <div className="absolute inset-[9px] flex flex-col items-center justify-center gap-1.5 rounded-lg bg-white/95 p-2 text-center shadow-sm">
-                          <BookOpen className="h-3.5 w-3.5 shrink-0" style={{ color: t.accent }} strokeWidth={2.2} aria-hidden="true" />
-                          <span className="line-clamp-3 w-full text-[11px] font-bold leading-snug" style={{ color: t.textMain }}>
-                            {c.title}
-                          </span>
-                          {c.tag ? (
-                            <span className="max-w-full truncate rounded-full px-1.5 py-0.5 text-[9px] font-medium text-white" style={{ background: t.accent }}>
-                              {c.tag}
-                            </span>
-                          ) : null}
-                        </div>
+                      {/* 封面块（v4.9.86 灰白简约）：灰白渐变 + 居中书名 + 阅读进度角标 */}
+                      <GrayBookCover title={c.title} className="aspect-[3/4.2] w-full">
                         <span
                           className="absolute left-1 top-1 z-10 rounded-full px-1.5 py-0.5 text-[9px] font-semibold text-white backdrop-blur-md"
                           style={{ background: 'rgba(0,0,0,0.38)' }}
                         >
                           {cur}/{total}
                         </span>
-                      </div>
+                      </GrayBookCover>
                       <p className="mt-1.5 truncate text-[13px] font-semibold" style={{ color: t.textMain }}>{c.title}</p>
                       <p className="flex items-center gap-0.5 truncate text-[11px]" style={{ color: t.textSub }}>
                         <BookOpen className="h-3 w-3 shrink-0" aria-hidden="true" />

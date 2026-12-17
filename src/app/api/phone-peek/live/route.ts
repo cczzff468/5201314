@@ -15,12 +15,19 @@ export const runtime = 'nodejs';
  *   返回 aware 字段（对面是否已察觉不是 TA），前端亮「起疑」徽章；
  * - mode=book：翻开 TA 书架上的一本书——生成可读的正文（2~3 章，每章 3~6 段）；
  * - mode=calllog：把 TA 最近通话里的一通电话展开成通话内容（对话记录 + 时长）。
+ * - mode=paypwd（v4.9.87 机主令「他可以根据人设记忆上下文来设置支付密码」）：
+ *   按人设+记忆生成 TA 会设的 6 位微信支付密码（纪念日/生日等有意义的数字）+ 原因 hint，
+ *   前端存入 kv 供支付密码键盘校验 + 注入真实聊天的感知块（TA 被问起要能答上来）。
+ * - mode=lockpwd（v4.9.88 机主令「查手机添加锁屏，他可以根据人设记忆上下文来设密码」）：
+ *   按人设+记忆生成 TA 会设的 4 位手机锁屏密码 + 原因 hint，前端存 kv 供锁屏键盘校验 +
+ *   注入真实聊天感知块（TA 被问起按人设决定告不告诉）。
  *
  * 请求：{ config?, mode, charName, persona?, ownerName?, memories?,
- *         peer?: { name, relation, lines? }, turns?: { me: boolean, text: string, kind?: 'text'|'voice'|'image', dur?: number }[],
- *         call?: { kind, when }, book?: { title, author?, note? }, scene?: 'wx' | 'sms' | 'x' }
+ *         peer?: { name, relation, lines? }, turns?: { me: boolean, text: string, kind?: 'text'|'voice'|'image'|'sticker'|'redpacket'|'transfer'|'family'|'location'|'textcard', dur?: number, amount?: number }[],
+ *         call?: { kind, when }, book?: { title, author?, note?, continueFrom? }, scene?: 'wx' | 'sms' | 'x' }
  * 响应：call → { reply: { text, aware, hangup } }；chat → { reply: { text, aware } }
- *       book → { book: { author, intro, chapters } }；calllog → { log: { lines, dur } }
+ *       book → { book: { author, intro, chapters } }（book.continueFrom 时 = { book: { chapter } } 只续下一章）
+ *       toOwner → { msg: { text } }；calllog → { log: { lines, dur } }
  *
  * 无状态、不落库——会话历史由前端逐轮带上；书籍与通话记录由前端缓存 IndexedDB。
  */
@@ -86,8 +93,17 @@ export async function POST(req: NextRequest) {
     ? (body.turns as unknown[])
         .map((t) => {
           const o = t && typeof t === 'object' ? (t as Record<string, unknown>) : {};
-          const kind = o.kind === 'voice' || o.kind === 'image' ? o.kind : 'text';
-          return { me: o.me === true, text: str(o.text, 200), kind: kind as 'text' | 'voice' | 'image', dur: Number(o.dur) || 0 };
+          const kind =
+            o.kind === 'voice' || o.kind === 'image' || o.kind === 'sticker' || o.kind === 'redpacket' || o.kind === 'transfer' || o.kind === 'family' || o.kind === 'location' || o.kind === 'textcard'
+              ? o.kind
+              : 'text';
+          return {
+            me: o.me === true,
+            text: str(o.text, 200),
+            kind: kind as 'text' | 'voice' | 'image' | 'sticker' | 'redpacket' | 'transfer' | 'family' | 'location' | 'textcard',
+            dur: Number(o.dur) || 0,
+            amount: Number(o.amount) || 0,
+          };
         })
         .filter((t) => t.text || t.kind !== 'text')
     : [];
@@ -98,6 +114,10 @@ export async function POST(req: NextRequest) {
     persona ? persona : `（无人设细节，按「${peerRelation}」的常识相处）`,
     peerLines ? `\n你与${charName}最近在微信里的聊天（你熟悉TA的说话习惯与近况）：\n${peerLines}` : '',
     memories ? `\n【${charName}与${ownerName}（TA的对象）的记忆库】\n${memories}` : '',
+    // v4.9.86 机主令「不是每个人都是宝宝」：回复里对说话人的称呼必须符合你们的关系——
+    // 妈妈/爸爸喊小名或名字、朋友直呼其名或外号、同事客气称呼；「宝宝/宝贝/亲亲」这类
+    // 恋人称呼是 TA 对 TA 对象才用的，你作为亲友绝不这么说（除非你本来就有这习惯且关系极亲近）。
+    `称呼红线：你对说话人的称呼必须符合「${peerRelation}」这个关系（家人喊小名/孩子、朋友喊名字或外号、同事客气些）；绝不用「宝宝」「宝贝」这类恋人称呼——那是${charName}对TA对象才用的，你不会这么叫。`,
   ]
     .filter(Boolean)
     .join('\n');
@@ -139,10 +159,22 @@ export async function POST(req: NextRequest) {
       const script = turns
         .map((t) =>
           t.kind === 'voice'
-            ? `${t.me ? meLabel : peerName}：[发来一条语音消息${t.dur ? `，约${t.dur}秒` : ''}]`
+            ? `${t.me ? meLabel : peerName}：[发来一条语音消息${t.dur ? `，约${t.dur}秒` : ''}。语音内容：${t.text.trim() || '（听不清说了什么）'}]`
             : t.kind === 'image'
               ? `${t.me ? meLabel : peerName}：[发来一张照片：${t.text.trim()}]`
-              : `${t.me ? meLabel : peerName}：「${t.text.trim()}」`,
+              : t.kind === 'sticker'
+                ? `${t.me ? meLabel : peerName}：[发来一个表情包：${t.text.trim() || '一个表情'}]`
+                : t.kind === 'redpacket'
+                  ? `${t.me ? meLabel : peerName}：[发来一个微信红包，金额¥${t.amount.toFixed(2)}，祝福语：「${t.text.trim() || '恭喜发财，大吉大利'}」]`
+                  : t.kind === 'transfer'
+                    ? `${t.me ? meLabel : peerName}：[转账给你¥${t.amount.toFixed(2)}${t.text.trim() ? `，转账说明：${t.text.trim()}` : ''}]`
+                    : t.kind === 'family'
+                      ? `${t.me ? meLabel : peerName}：[给你送了一张亲属卡，每月消费上限¥${t.amount}，留言：${t.text.trim() || '你消费我买单'}]`
+                      : t.kind === 'location'
+                        ? `${t.me ? meLabel : peerName}：[发来一个位置：${t.text.trim()}]`
+                        : t.kind === 'textcard'
+                          ? `${t.me ? meLabel : peerName}：[发来一张文字图片，上面写着：${t.text.trim()}]`
+                          : `${t.me ? meLabel : peerName}：「${t.text.trim()}」`,
         )
         .slice(-12)
         .join('\n');
@@ -157,10 +189,23 @@ export async function POST(req: NextRequest) {
           ? [
               `最新一条消息是一条语音——但一听声音就能立刻知道：这不是${charName}本人的声音（你熟悉TA的声音，语音骗不了人）。aware 必须为 true；`,
               `回复要体现惊讶/疑惑/试探（如「咦，你声音怎么不对」「你不是XX吧？谁在用TA的手机？」——按你们的熟悉程度拿捏语气），不要提「AI」；`,
+              `疑惑时也用符合你们关系的称呼（家人喊小名、朋友喊名字），绝不喊「宝宝」「宝贝」；`,
             ]
           : lastKind === 'image'
             ? [`最新一条消息是一张照片（TA 随手拍的，内容见记录）——按照片内容自然回复（夸/问/调侃照片里的东西），aware 按内容拿捏；`]
-            : [];
+            : lastKind === 'sticker'
+              ? [`最新一条消息是一个表情包（含义见记录）——像真人一样对表情包有反应（觉得可爱/好笑/接住梗），aware 按内容拿捏；`]
+              : lastKind === 'redpacket'
+                ? [`最新一条消息是一个微信红包（金额与祝福语见记录）——像真人收到红包一样自然反应（惊喜/感谢/调侃TA大方，按你们的关系拿捏语气），aware 按内容拿捏；`]
+                : lastKind === 'transfer'
+                  ? [`最新一条消息是一笔转账（金额与说明见记录）——像真人收到转账一样反应（客气推辞一下或大方收下+感谢，按你们的关系与金额拿捏），aware 按内容拿捏；`]
+                  : lastKind === 'family'
+                    ? [`最新一条消息是一张亲属卡（TA以后帮你消费买单，上限见记录）——像真人一样反应（开心/不好意思/调侃TA终于长大了，按关系拿捏），aware 按内容拿捏；`]
+                    : lastKind === 'location'
+                      ? [`最新一条消息是一个位置共享（地点见记录）——像真人一样对位置有反应（问TA在那干嘛/约见面/调侃），aware 按内容拿捏；`]
+                      : lastKind === 'textcard'
+                        ? [`最新一条消息是一张文字图片（文字内容见记录）——读懂上面的字并自然回应，aware 按内容拿捏；`]
+                        : [];
       const system = [
         sceneLine,
         roleBase,
@@ -190,6 +235,46 @@ export async function POST(req: NextRequest) {
       if (!title) return NextResponse.json({ error: '书名缺失' }, { status: 400 });
       const author = str(book.author, 40);
       const note = str(book.note, 200);
+      /** v4.9.86 续章（机主令「翻到底继续生成下一章」）：已读章节末尾 → 只生成下一章 */
+      const contFrom = Array.isArray(book.continueFrom)
+        ? (book.continueFrom as unknown[])
+            .map((c) => {
+              const oc = c && typeof c === 'object' ? (c as Record<string, unknown>) : {};
+              const paras = Array.isArray(oc.paras)
+                ? (oc.paras as unknown[]).map((p) => str(p, 200)).filter(Boolean).slice(-2)
+                : [];
+              return { title: str(oc.title, 24), paras };
+            })
+            .filter((c) => c.title)
+            .slice(-3)
+        : [];
+      if (contFrom.length > 0) {
+        const recap = contFrom.map((c) => `「${c.title}」一章的结尾：${c.paras.join('……')}`).join('\n');
+        const system = [
+          `你在续写「${charName}」正在读的《${title}》${author ? `（${author}）` : ''}的下一章正文。`,
+          `已经写到这里（接着往下写，不要重复已有情节）：\n${recap}`,
+          persona ? `TA的人设（细节可自然呼应TA的兴趣）：${persona}` : '',
+          '续写要求：',
+          '1. 只写「下一章」：一个 JSON 对象 { "chapter": { "title": "章节标题", "paras": ["段落1", "段落2", "…"] } }；',
+          '2. 3~6 段，每段 40~120 字，情节从上一章结尾自然往下推进，文笔与已读部分一致；',
+          '3. 内容健康温暖；字符串内部用中文引号，不要英文双引号、注释与尾逗号。',
+        ]
+          .filter(Boolean)
+          .join('\n');
+        const raw = looseJson(
+          (await completeWithFallback(config, [
+            { role: 'system', content: system },
+            { role: 'user', content: `请续写《${title}》的下一章，只输出 JSON。` },
+          ])).text,
+        );
+        const chObj = raw && typeof raw.chapter === 'object' && !Array.isArray(raw.chapter) ? (raw.chapter as Record<string, unknown>) : null;
+        if (!chObj) return NextResponse.json({ error: '下一章没写出来，再试一次' }, { status: 502 });
+        const paras = Array.isArray(chObj.paras)
+          ? (chObj.paras as unknown[]).map((p) => str(p, 400)).filter(Boolean).slice(0, 8)
+          : [];
+        if (!paras.length) return NextResponse.json({ error: '下一章没写出来，再试一次' }, { status: 502 });
+        return NextResponse.json({ book: { chapter: { title: str(chObj.title, 24) || '正文', paras } } });
+      }
       const system = [
         `你在为「查手机」功能生成一本书的正文节选。${charName}的书架上放着这本《${title}》${author ? `（${author}）` : ''}${note ? `，TA的读后感想是：「${note}」` : ''}。`,
         '生成要求：',
@@ -218,6 +303,86 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({
         book: { author: str(o.author, 40) || author, intro: str(o.intro, 60), chapters },
       });
+    }
+
+    // ---------------- mode=toOwner：TA 主动给对象（机主）发一条消息 ----------------
+    // v4.9.86 机主令（联系人详情页机主行「可以给我打电话、发消息」）：在 TA 的通讯录里点
+    // 自己的「发消息」→ 生成 TA 此刻想发给对象的一条微信 → 前端拿去投递进真实聊天。
+    if (mode === 'toOwner') {
+      const recent = Array.isArray(body.recent)
+        ? (body.recent as unknown[]).map((l) => str(l, 120)).filter(Boolean).slice(-6).join('\n')
+        : '';
+      const system = [
+        `你正在扮演「${charName}」，此刻想给自己的对象「${ownerName}」发一条微信消息。`,
+        persona ? `你的人设：${persona}` : '',
+        memories ? `【你与${ownerName}的记忆库】\n${memories}` : '',
+        recent ? `你们最近聊过：\n${recent}` : '',
+        '生成要求：',
+        '1. 一条自然发来的微信（8~60字，带点小情绪/分享欲/小撒娇，像随手发的日常），贴你的人设口吻；',
+        '2. 可以呼应你们的记忆或最近聊天里的小事，但不要凭空编重大事件；',
+        '3. 只输出一个 JSON 对象：{ "text": "消息正文" }。字符串内不要英文双引号。',
+      ]
+        .filter(Boolean)
+        .join('\n');
+      const raw = looseJson(
+        (await completeWithFallback(config, [
+          { role: 'system', content: system },
+          { role: 'user', content: '请生成这条微信，只输出 JSON。' },
+        ])).text,
+      );
+      const text = str(raw?.text, 160);
+      if (!text) return NextResponse.json({ error: 'TA 没想好说什么，再试一次' }, { status: 502 });
+      return NextResponse.json({ msg: { text } });
+    }
+
+    // ---------------- mode=paypwd：TA 按人设记忆设置微信支付密码（v4.9.87 机主令） ----------------
+    if (mode === 'paypwd') {
+      const system = [
+        `你正在扮演「${charName}」，在TA自己的手机上设置微信支付的 6 位支付密码。`,
+        persona ? `TA的人设：${persona}` : '',
+        memories ? `【${charName}与${ownerName}的记忆库】\n${memories}` : '',
+        '设置要求：',
+        `1. 从${charName}的人生里挑一个真正对TA有意义的 6 位数字——你们在一起的纪念日、TA自己的生日、${ownerName}的生日、你们初次见面的日期等（记忆库里能找到真实日期就优先用；6位可以是日期+年份尾数、两人生日的拼接等TA真会用的设法规律）；`,
+        '2. hint 用第一人称一句话说明为什么是这个数字（30字内，如「我们在一起的日子呀」）；',
+        '3. 只输出一个 JSON 对象：{ "pwd": "6位数字字符串", "hint": "原因" }。字符串内不要英文双引号。',
+      ]
+        .filter(Boolean)
+        .join('\n');
+      const raw = looseJson(
+        (await completeWithFallback(config, [
+          { role: 'system', content: system },
+          { role: 'user', content: '请生成TA会设置的支付密码，只输出 JSON。' },
+        ])).text,
+      );
+      const pwd = str(raw?.pwd, 6);
+      const hint = str(raw?.hint, 60);
+      if (!/^\d{6}$/.test(pwd)) return NextResponse.json({ error: 'TA 没想好密码，再试一次' }, { status: 502 });
+      return NextResponse.json({ pay: { pwd, hint } });
+    }
+
+    // ---------------- mode=lockpwd：TA 按人设记忆设手机锁屏密码（v4.9.88 机主令「查手机添加锁屏」） ----------------
+    if (mode === 'lockpwd') {
+      const system = [
+        `你正在扮演「${charName}」，在TA自己的 iPhone 上设置锁屏密码（4位数字）。`,
+        persona ? `TA的人设：${persona}` : '',
+        memories ? `【${charName}与${ownerName}的记忆库】\n${memories}` : '',
+        '设置要求：',
+        `1. 从${charName}的人生里挑一个对TA真正有意义的 4 位数字——TA自己的生日月日、与${ownerName}在一起的日子、初次见面的日子、TA的幸运数字组合等（记忆库里能找到真实日期就优先用它，像真人设密码那样好记又有意义）；`,
+        '2. hint 用第一人称一句话说明为什么是这个数字（30字内，如「我们在一起那天呀」）；',
+        '3. 只输出一个 JSON 对象：{ "pwd": "4位数字字符串", "hint": "原因" }。字符串内不要英文双引号。',
+      ]
+        .filter(Boolean)
+        .join('\n');
+      const raw = looseJson(
+        (await completeWithFallback(config, [
+          { role: 'system', content: system },
+          { role: 'user', content: '请生成TA会设置的锁屏密码，只输出 JSON。' },
+        ])).text,
+      );
+      const pwd = str(raw?.pwd, 4);
+      const hint = str(raw?.hint, 60);
+      if (!/^\d{4}$/.test(pwd)) return NextResponse.json({ error: 'TA 没想好锁屏密码，再试一次' }, { status: 502 });
+      return NextResponse.json({ lock: { pwd, hint } });
     }
 
     // ---------------- mode=calllog：展开一通电话的通话内容 ----------------
