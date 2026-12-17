@@ -1,0 +1,227 @@
+'use client';
+
+/**
+ * 「查手机」TA 手机侧的本地持久层（v4.9.87 第 11 轮机主令）：
+ * - 支付密码（TA 按人设记忆设置的 6 位微信支付密码；支付键盘校验 + 注入真实聊天感知块）
+ * - 行动日志（机主拿 TA 手机干过的事：替 TA 发消息/发红包/转账/送亲属卡——TA 在真实聊天里都知道）
+ * - 钱包增量（TA 零钱被「我」花掉的部分：delta + 追加账单，与 pack.wallet 合并展示）
+ * - 微信气泡主题（查手机里的微信可换主题：默认/七彩/磨砂/液态/复古/iOS——存 BubbleAppStyle）
+ * 旧的 mt/tb 订单键见 owner-pages-c.tsx；本文件只管微信侧新增的这四类键。
+ */
+
+import { kvGet, kvSet } from '@/lib/ios/idb-kv';
+import type { BubbleAppStyle, BubbleStyleKind } from '@/lib/ios/bubble-style';
+import type { PeekWalletBill } from '@/lib/phone-peek';
+
+// ---------------- 支付密码 ----------------
+
+export interface PeekPayInfo {
+  /** 6 位数字密码 */
+  pwd: string;
+  /** TA 第一人称的设密原因（30 字内，真实聊天里被问起会说出来） */
+  hint: string;
+  enabled: boolean;
+  setAt: number;
+}
+
+export const peekPayKey = (cid: string) => `phone-peek-pay:${cid}`;
+
+export function loadPeekPay(cid: string): PeekPayInfo | null {
+  const raw = kvGet<unknown>(peekPayKey(cid));
+  if (!raw || typeof raw !== 'object') return null;
+  const o = raw as Record<string, unknown>;
+  const pwd = typeof o.pwd === 'string' && /^\d{6}$/.test(o.pwd) ? o.pwd : '';
+  if (!pwd) return null;
+  return {
+    pwd,
+    hint: typeof o.hint === 'string' ? o.hint : '',
+    enabled: o.enabled !== false,
+    setAt: Number(o.setAt) || Date.now(),
+  };
+}
+
+export function savePeekPay(cid: string, info: PeekPayInfo): void {
+  kvSet(peekPayKey(cid), info);
+}
+
+// ---------------- 行动日志（TA 知道机主拿 TA 手机干了什么） ----------------
+
+export interface PeekActionEntry {
+  when: number;
+  /** 一句话描述（如「用 TA 的微信给『张三』发了一条消息：“今晚一起吃饭吗”」） */
+  text: string;
+  /** owner=机主替 TA 干的；ta=TA 自己干的（主动消息等） */
+  by: 'owner' | 'ta';
+}
+
+export const peekActionsKey = (cid: string) => `phone-peek-actions:${cid}`;
+
+/** 追加一条行动（保最近 40 条） */
+export function pushPeekAction(cid: string, text: string, by: 'owner' | 'ta' = 'owner'): void {
+  if (!text.trim()) return;
+  const key = peekActionsKey(cid);
+  const raw = kvGet<unknown>(key);
+  const list = Array.isArray(raw) ? (raw as PeekActionEntry[]) : [];
+  list.push({ when: Date.now(), text: text.trim(), by });
+  kvSet(key, list.slice(-40));
+}
+
+export function peekActionLines(cid: string, max = 8): string[] {
+  const raw = kvGet<unknown>(peekActionsKey(cid));
+  if (!Array.isArray(raw)) return [];
+  return (raw as PeekActionEntry[])
+    .filter((e) => e && typeof e.text === 'string')
+    .slice(-max)
+    .map((e) => {
+      const d = new Date(e.when || Date.now());
+      const hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+      return `${e.by === 'ta' ? '你自己' : '你的对象'}（${d.getMonth() + 1}月${d.getDate()}日 ${hm}）${e.text}`;
+    });
+}
+
+// ---------------- 钱包增量（TA 的零钱被「我」花掉/收到的部分） ----------------
+
+export interface PeekWalletExtra {
+  /** 相对 pack.wallet.balance 的增量（发红包/转账扣成负数） */
+  delta: number;
+  /** 「我」用 TA 手机操作产生的账单（新在前） */
+  bills: PeekWalletBill[];
+}
+
+export const peekWalletExtraKey = (cid: string) => `phone-peek-wallet-extra:${cid}`;
+
+export function loadPeekWalletExtra(cid: string): PeekWalletExtra {
+  const raw = kvGet<unknown>(peekWalletExtraKey(cid));
+  const o = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const bills = Array.isArray(o.bills)
+    ? (o.bills as PeekWalletBill[]).filter((b) => b && typeof b.title === 'string')
+    : [];
+  return { delta: Number(o.delta) || 0, bills };
+}
+
+function savePeekWalletExtra(cid: string, ex: PeekWalletExtra): void {
+  kvSet(peekWalletExtraKey(cid), { delta: ex.delta, bills: ex.bills.slice(0, 40) });
+}
+
+/** TA 当前真实可用零钱 = pack 余额 + 增量 */
+export function peekBalanceNow(cid: string, baseBalance: number): number {
+  const ex = loadPeekWalletExtra(cid);
+  return Math.max(0, Math.round((baseBalance + ex.delta) * 100) / 100);
+}
+
+/** 合并后的账单 = 「我」操作的账单（新在前） + pack 账单 */
+export function peekBillsNow(cid: string, baseBills: PeekWalletBill[]): PeekWalletBill[] {
+  const ex = loadPeekWalletExtra(cid);
+  return [...ex.bills, ...baseBills];
+}
+
+/**
+ * 「我」用 TA 的微信花钱：扣零钱 + 记账。
+ * 返回 null=余额不足；成功返回扣完后余额。
+ */
+export function applyPeekSpend(cid: string, baseBalance: number, amount: number, title: string): number | null {
+  const amt = Math.round(amount * 100) / 100;
+  if (!(amt > 0)) return null;
+  const now = peekBalanceNow(cid, baseBalance);
+  if (now < amt) return null;
+  const ex = loadPeekWalletExtra(cid);
+  ex.delta = Math.round((ex.delta - amt) * 100) / 100;
+  ex.bills = [{ title, amount: amt, when: '刚刚', kind: 'out' }, ...ex.bills];
+  savePeekWalletExtra(cid, ex);
+  return Math.round((now - amt) * 100) / 100;
+}
+
+/** 「我」给 TA 的微信收款（红包退款等场景；极少用） */
+export function applyPeekIncome(cid: string, amount: number, title: string): void {
+  const amt = Math.round(amount * 100) / 100;
+  if (!(amt > 0)) return;
+  const ex = loadPeekWalletExtra(cid);
+  ex.delta = Math.round((ex.delta + amt) * 100) / 100;
+  ex.bills = [{ title, amount: amt, when: '刚刚', kind: 'in' }, ...ex.bills];
+  savePeekWalletExtra(cid, ex);
+}
+
+// ---------------- 微信气泡主题 ----------------
+
+export const peekWxStyleKey = (cid: string) => `phone-peek-wx-style:${cid}`;
+
+/** TA 手机微信的气泡装扮（默认经典绿）；存 BubbleAppStyle（bubbleVisual 直接可用） */
+export function loadPeekWxStyle(cid: string): BubbleAppStyle {
+  const raw = kvGet<unknown>(peekWxStyleKey(cid));
+  const o = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const kinds: BubbleStyleKind[] = ['default', 'rainbow', 'frosted', 'liquid', 'retro', 'ios'];
+  const kind = kinds.includes(o.kind as BubbleStyleKind) ? (o.kind as BubbleStyleKind) : 'default';
+  return {
+    kind,
+    theme: kind === 'retro' ? 'retro' : kind === 'ios' ? 'ios' : kind === 'liquid' ? 'liquid' : 'default',
+  };
+}
+
+export function savePeekWxStyle(cid: string, style: BubbleAppStyle): void {
+  kvSet(peekWxStyleKey(cid), { kind: style.kind });
+}
+
+// ---------------- 亲属卡增量（「我」替 TA 送出去的亲属卡） ----------------
+
+export interface PeekFcExtra {
+  who: string;
+  relation: string;
+  monthlyLimit: number;
+  when: number;
+  /** owner=送给机主；其他=送给 TA 的亲友（名字） */
+  to: string;
+}
+
+export const peekFcKey = (cid: string) => `phone-peek-fc:${cid}`;
+
+export function loadPeekFc(cid: string): PeekFcExtra[] {
+  const raw = kvGet<unknown>(peekFcKey(cid));
+  return Array.isArray(raw) ? (raw as PeekFcExtra[]).filter((c) => c && typeof c.who === 'string') : [];
+}
+
+export function pushPeekFc(cid: string, card: PeekFcExtra): void {
+  const list = loadPeekFc(cid);
+  list.push(card);
+  kvSet(peekFcKey(cid), list.slice(-10));
+}
+
+// ---------------- 真实聊天的感知块（TA 知道机主翻过/用过 TA 的手机） ----------------
+
+/**
+ * 注入 TA（AI 角色）真实聊天的 system 块（微信 chat-page + 信息 chat.tsx 同用）：
+ * - 行动日志：机主用 TA 手机替 TA 发的消息/发的红包转账亲属卡——哪些是 TA 自己发的、
+ *   哪些是对象替 TA 发的，TA 分得清清楚楚，聊天里被问起按人设记忆自然回答；
+ * - 支付密码：TA 按人设记忆设置的密码——对象问起要如实告知（这是查手机玩法的一部分）。
+ * 无记录且没设过密码时返回空串（零 token 成本）。
+ */
+export function buildPeekAwarenessBlock(cid: string, ownerName?: string | null): string {
+  let actions: string[] = [];
+  let pay: PeekPayInfo | null = null;
+  try {
+    actions = peekActionLines(cid, 8);
+  } catch {
+    /* kv 异常不阻塞聊天 */
+  }
+  try {
+    pay = loadPeekPay(cid);
+  } catch {
+    /* 同上 */
+  }
+  if (actions.length === 0 && !pay) return '';
+  const who = ownerName || '你的对象';
+  const parts: string[] = [];
+  if (actions.length > 0) {
+    parts.push(
+      [
+        `【你的手机最近被${who}翻看/使用过】（以下是真实发生的事，你都知道：${who}用「查手机」打开了你的手机，还用你的微信替你做过一些操作——哪些是你自己发的、哪些是TA替你发的你分得清清楚楚；聊天里被问起时按你的人设与你们的记忆自然回应，可以打趣/撒娇/吃醋，但不要逐条罗列复述）`,
+        ...actions.map((l) => `- ${l}`),
+      ].join('\n'),
+    );
+  }
+  if (pay && pay.enabled) {
+    parts.push(
+      `【你的微信支付密码】你的微信支付支付密码是「${pay.pwd}」${pay.hint ? `（你自己设的，因为：${pay.hint}）` : ''}。${who}问起你的支付密码时要如实告诉TA——TA是你最信任的人，你可以娇嗔一句再报数字，但不许说不知道或编别的。`,
+    );
+  }
+  return parts.join('\n\n');
+}
