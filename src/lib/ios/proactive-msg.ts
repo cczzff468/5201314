@@ -1273,6 +1273,35 @@ export async function deliverProactiveMsg(
   }
 }
 
+/**
+ * v4.9.87 机主令「我可以拿他的微信给自己和别人转账，发红包，发亲属卡」：
+ * 从「查手机」TA 的微信往「机主的真实微信」投递一张卡片消息（红包/转账/亲属卡）。
+ * 直接按 WxMsg 的落库口径追加进 kv 'wx-chat-msgs:{cid}'（与机主微信读取同键），
+ * 机主的微信里立刻出现这张卡（红包可点开领取、转账可收款、亲属卡可领取——机主
+ * 侧的既有交互全部复用），并弹通知 + 计未读（正在看聊天不计数）。
+ * 与 deliverProactiveMsg 的差异：卡片消息不进 AI 回合（TA 不会自己接话）、不转真机。
+ */
+export function deliverCardMsg(contact: ContactRecord, msg: Record<string, unknown>, notifyBody: string): void {
+  const cid = contact.id;
+  try {
+    const key = msgsKeyOf('wx', cid);
+    const raw = kvGet<unknown[]>(key);
+    const list = Array.isArray(raw) ? raw : [];
+    kvSet(key, [...list, msg].slice(-200));
+  } catch {
+    /* 落库失败静默 */
+  }
+  pushChatNotification({
+    sessionKey: `wx:${cid}`,
+    app: 'wechat',
+    title: contact.name,
+    avatar: avatarFor(contact, 'wx' as ContactAvatarApp),
+    body: notifyBody,
+    target: { app: 'wechat', contactId: cid },
+  });
+  if (!isActiveChat('wx', cid)) wxUnreads.bump(cid, 1);
+}
+
 // ---------------- tick 主流程 ----------------
 
 let tickRunning = false;

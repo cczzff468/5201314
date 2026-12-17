@@ -212,12 +212,54 @@ export interface PeekWalletBill {
   kind: 'in' | 'out';
 }
 
+/** TA 钱包里绑的银行卡（v4.9.87 机主令「钱包界面银行卡，零钱通，亲属卡，都要生成，根据人设记忆上下文来」） */
+export interface PeekBankCard {
+  /** 银行名（招商银行/工商银行…） */
+  bank: string;
+  /** 卡号后四位 */
+  tail: string;
+  /** 卡内余额 */
+  balance: number;
+}
+
+/** TA 的零钱通 */
+export interface PeekLcq {
+  /** 零钱通余额 */
+  balance: number;
+  /** 昨日收益 */
+  yesterday: number;
+  /** 累计收益 */
+  total: number;
+  /** 7日年化收益率（如 0.9130%） */
+  rate: string;
+}
+
+/** TA 的亲属卡（out=TA送出去的；in=别人送给TA的） */
+export interface PeekFamilyCard {
+  /** 对方名字（送/收的对象；机主用真名） */
+  who: string;
+  /** 关系（妈妈/妹妹/女朋友…） */
+  relation: string;
+  /** out=TA送的；in=TA收到的 */
+  dir: 'out' | 'in';
+  /** 每月消费上限 */
+  monthlyLimit: number;
+  /** 本月已用 */
+  used: number;
+}
+
 /** TA 的微信钱包（v4.9.81 机主令「微信……钱包……主机手机有的查手机里面都要有」） */
 export interface PeekWallet {
   /** 零钱余额 */
   balance: number;
   /** 零钱明细 */
   bills: PeekWalletBill[];
+  /** 绑定的银行卡（v4.9.87 起按人设生成） */
+  bankCards: PeekBankCard[];
+  /** 零钱通（null=未开通） */
+  lcq: PeekLcq | null;
+  /** 亲属卡 */
+  familyCards: PeekFamilyCard[];
 }
 
 /** TA 的音乐歌单（v4.9.81：音乐页与机主同款 UI 用；歌单内的歌由 songs 段按哈希分配） */
@@ -648,9 +690,48 @@ function normWallet(v: unknown): PeekWallet {
       kind: ob.kind === 'in' ? 'in' : 'out',
     };
   });
+  // v4.9.87 机主令「钱包界面银行卡，零钱通，亲属卡，都要生成，根据人设记忆上下文来」
+  const bankCards = arr<PeekBankCard>(o.bankCards, 3, (item) => {
+    const ob = obj(item);
+    const bank = str(ob.bank, 12, '');
+    const bal = Number(ob.balance);
+    if (!bank || !Number.isFinite(bal)) return null;
+    return {
+      bank,
+      tail: (str(ob.tail, 6, '') || String(1000 + (bank.length * 731) % 9000)).slice(0, 4),
+      balance: Math.max(0, Math.round(bal * 100) / 100),
+    };
+  });
+  const lcqRaw = obj(o.lcq);
+  const lcqBalance = Number(lcqRaw.balance);
+  const lcq: PeekLcq | null =
+    Number.isFinite(lcqBalance) && lcqBalance > 0
+      ? {
+          balance: Math.round(lcqBalance * 100) / 100,
+          yesterday: Math.max(0, Math.round((Number(lcqRaw.yesterday) || 0.12) * 100) / 100),
+          total: Math.max(0, Math.round((Number(lcqRaw.total) || 1.5) * 100) / 100),
+          rate: str(lcqRaw.rate, 12, '') || '0.9130%',
+        }
+      : null;
+  const familyCards = arr<PeekFamilyCard>(o.familyCards, 3, (item) => {
+    const ob = obj(item);
+    const who = str(ob.who, 16, '');
+    const limit = Number(ob.monthlyLimit);
+    if (!who || !Number.isFinite(limit) || limit <= 0) return null;
+    return {
+      who,
+      relation: str(ob.relation, 12, '家人'),
+      dir: ob.dir === 'in' ? 'in' : 'out',
+      monthlyLimit: Math.min(50000, Math.round(limit)),
+      used: Math.max(0, Math.min(limit, Math.round((Number(ob.used) || 0) * 100) / 100)),
+    };
+  });
   return {
     balance: Number.isFinite(balance) && balance >= 0 ? Math.min(99999, Math.round(balance * 100) / 100) : 0,
     bills,
+    bankCards,
+    lcq,
+    familyCards,
   };
 }
 
@@ -924,7 +1005,7 @@ export function emptyPeekPack(charName: string): PeekPack {
     forum: [],
     meituan: [],
     taobao: [],
-    wallet: { balance: 0, bills: [] },
+    wallet: { balance: 0, bills: [], bankCards: [], lcq: null, familyCards: [] },
     playlists: [],
     browser: { history: { sites: [], videos: [] }, favorites: { sites: [], videos: [] } },
     apps: {},

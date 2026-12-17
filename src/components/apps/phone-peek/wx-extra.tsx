@@ -13,7 +13,12 @@ import {
  *  同款视觉，数据换成 TA 的内容包（pack）：
  *  - PeekWxWalletPage       服务页栈（克隆 ServicesHome/WalletPage/ChangePage/ChangeDetailPage/
  *                           WxBillPage）：收付款/钱包绿卡宫格 → 钱包行（零钱/零钱通/银行卡/
- *                           亲属卡/支付设置）→ 零钱页 → 零钱明细 / 账单（数据 = pack.wallet）
+ *                           亲属卡/支付设置）→ 零钱页 → 零钱明细 / 账单（数据 = pack.wallet）；
+ *                           v4.9.87 四个占位行升级成真子页：零钱通（克隆 ChangePlusPage 黄渐变）/
+ *                           银行卡（克隆 BankCardsPage+BankCardArt 实体卡）/ 亲属卡（克隆
+ *                           FamilyManagePage+FamilyIntroPage）/ 支付设置（克隆 WxPaySettingsPage，
+ *                           TA 的 6 位支付密码按人设+记忆懒生成）；零钱/账单与「我」替 TA 花掉的
+ *                           增量合并（peekBalanceNow/peekBillsNow，发红包/转账立刻体现）
  *  - PeekWxFavoritesPage    收藏页（真微信收藏的类型分段 + 机主 WxFavoritesPage 卡行视觉）；
  *                           数据合成自 pack.moments / songs / album / wxChats
  *  - PeekWxChatSettingsPage 聊天信息页（克隆 ChatSettingsPage + ChatBgPage + ChatSearchPage）：
@@ -28,8 +33,8 @@ import {
 
 import {
   BedDouble, Building2, CarTaxiFront, Check, ChevronLeft,
-  ChevronRight, CircleCheck, CreditCard, FileText, Flower2, Gamepad2, Heart,
-  HeartPulse, Image as ImageIcon, Landmark, Link2, MoreHorizontal, Music2, Navigation, Package, Plus,
+  ChevronRight, CircleCheck, Clock, CreditCard, FileText, Flower2, Gamepad2, Gem, Heart,
+  HeartPulse, Image as ImageIcon, Landmark, Link2, Loader2, MoreHorizontal, Music2, Navigation, Package, Plus,
   RefreshCw, ScanLine, Search, ShieldCheck, ShoppingBag, ShoppingBasket, Smartphone,
   Star, TrainFront, TrendingUp, Umbrella, Utensils, UtensilsCrossed,
   Video, Wallet as WalletIcon, X,
@@ -43,6 +48,10 @@ import { RedPacketGlyph } from '@/components/apps/wechat-wallet';
 import { avatarFor, type ContactRecord } from '@/lib/contacts';
 import type { PeekWalletBill } from '@/lib/phone-peek';
 import type { PeekPageCtx } from './pages';
+// v4.9.87 第 11 轮机主令：钱包余额/账单增量合并 + 亲属卡增量/支付密码（peek-store 本地持久层）；
+// TA 的支付密码按人设+记忆懒生成（live.tsx ensurePeekPayInfo，缓存优先只生成一次）
+import { ensurePeekPayInfo } from './live';
+import { loadPeekFc, loadPeekPay, peekBalanceNow, peekBillsNow } from './peek-store';
 
 // ---------------- 本地小工具（pages.tsx 同款；跨文件值 import 会成环，这里自带本地版） ----------------
 
@@ -86,15 +95,17 @@ function useTaAvatar(contact: ContactRecord): string | null {
 
 /** 微信子页顶栏（克隆 wechat-wallet.tsx WxNav：pt-[54px] 顶垫 + 返回键 + 居中标题 + 右侧） */
 function PeekWxNav({
-  title, onBack, right, testId,
+  title, onBack, right, testId, light,
 }: {
   title?: string;
   onBack: () => void;
   right?: ReactNode;
   testId?: string;
+  /** v4.9.87 零钱通黄底页用：白字顶栏（同机主 WxNav light） */
+  light?: boolean;
 }) {
   return (
-    <div className="shrink-0 pt-[54px] text-black dark:text-white">
+    <div className={`shrink-0 pt-[54px] ${light ? 'text-white' : 'text-black dark:text-white'}`}>
       <div className="relative flex h-11 items-center px-2">
         <button type="button" aria-label="返回" data-testid={testId} onClick={onBack} className="active:opacity-50">
           <ChevronLeft className="h-7 w-7" strokeWidth={2} />
@@ -150,7 +161,7 @@ function PeekGreenSwitch({ on, onChange, label }: { on: boolean; onChange: (v: b
 // 服务 / 钱包（TA 的微信钱包：零钱余额 + 明细 = pack.wallet）
 // ============================================================================
 
-type WalletView = 'home' | 'wallet' | 'change' | 'detail' | 'bill' | 'stats';
+type WalletView = 'home' | 'wallet' | 'change' | 'detail' | 'bill' | 'stats' | 'lcq' | 'cards' | 'fc' | 'paySettings';
 type BillFilter = 'all' | 'out' | 'in';
 type BillScene = 'all' | 'red' | 'transfer' | 'merchant';
 
@@ -300,8 +311,83 @@ function WalletBillIcon({ title }: { title: string }) {
   );
 }
 
+// ---------------- v4.9.87 银行卡实体卡视觉（克隆机主 BANK_COLORS + BankCardArt） ----------------
+
+/** 银行品牌渐变色板（同机主 BANK_COLORS 原样复制；跨文件取值会成环，这里本地一份） */
+const PEEK_BANK_COLORS: Record<string, [string, string]> = {
+  工商银行: ['#B3000C', '#E2483F'],
+  建设银行: ['#0B62C1', '#3E8EDE'],
+  农业银行: ['#008C4A', '#35B478'],
+  中国银行: ['#8E0722', '#C43A52'],
+  招商银行: ['#D03A2B', '#E8604F'],
+  交通银行: ['#073C8C', '#3C6FC4'],
+  邮储银行: ['#007A3D', '#37A468'],
+};
+
+/** 银行渐变：品牌银行原色命中 → 名字带银行关键词也能命中 → 其余按名字哈希摊一个（稳定） */
+function peekBankGradient(bank: string): [string, string] {
+  const keys = Object.keys(PEEK_BANK_COLORS);
+  for (const k of keys) if (bank === k || bank.includes(k)) return PEEK_BANK_COLORS[k];
+  let h = 0;
+  for (let i = 0; i < bank.length; i++) h = (h * 33 + bank.charCodeAt(i)) >>> 0;
+  return Object.values(PEEK_BANK_COLORS)[h % keys.length];
+}
+
+/** TA 的实体银行卡卡面（克隆机主 BankCardArt：85.6:54 比例 + 品牌渐变 + 圆标 + 储蓄卡 pill +
+ *  金色芯片 + 闪付波纹；卡号只有尾号 → 全掩码展示） */
+function PeekBankCardArt({
+  bank, tail, holder, onClick, testId,
+}: { bank: string; tail: string; holder: string; onClick: () => void; testId?: string }) {
+  const [c1, c2] = peekBankGradient(bank);
+  return (
+    <button
+      type="button"
+      data-testid={testId}
+      onClick={onClick}
+      className="relative block w-full overflow-hidden rounded-[16px] text-left shadow-lg shadow-black/15 transition-transform active:scale-[0.985]"
+      style={{ backgroundImage: `linear-gradient(135deg, ${c1}, ${c2})` }}
+    >
+      {/* 高光装饰（同机主） */}
+      <span aria-hidden="true" className="pointer-events-none absolute -right-10 -top-16 h-40 w-40 rounded-full bg-white/10" />
+      <span aria-hidden="true" className="pointer-events-none absolute -right-20 top-10 h-28 w-28 rounded-full bg-white/[0.07]" />
+      <span className="relative flex aspect-[85.6/54] flex-col justify-between p-4">
+        {/* 银行圆标 + 名称 + 卡类型 */}
+        <span className="flex items-center gap-2.5">
+          <span
+            className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-white/25 text-[15px] font-semibold text-white backdrop-blur-sm"
+            aria-hidden="true"
+          >
+            {bank.slice(0, 1)}
+          </span>
+          <span className="truncate text-[16px] font-semibold text-white">{bank}</span>
+          <span className="ml-auto shrink-0 rounded-full bg-white/20 px-2.5 py-0.5 text-[11px] leading-4 text-white/95">储蓄卡</span>
+        </span>
+        {/* 金色芯片 + 闪付波纹 */}
+        <span className="mt-2 flex items-center gap-2.5" aria-hidden="true">
+          <span className="relative h-7 w-10 shrink-0 overflow-hidden rounded-[5px] bg-gradient-to-br from-[#F3D47C] to-[#C9962E]">
+            <span className="absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-black/15" />
+            <span className="absolute inset-x-0 top-1/2 h-px -translate-y-1/2 bg-black/15" />
+          </span>
+          <svg viewBox="0 0 24 24" className="h-6 w-6 text-white/80" fill="none" stroke="currentColor" strokeWidth={1.9} strokeLinecap="round">
+            <path d="M7 9a7.5 7.5 0 0 1 0 6" />
+            <path d="M11 6.8a11.5 11.5 0 0 1 0 10.4" />
+            <path d="M15 4.6a15.5 15.5 0 0 1 0 14.8" />
+          </svg>
+        </span>
+        {/* 掩码卡号 + 持卡人 */}
+        <span className="block">
+          <span className="block text-[17px] font-medium tracking-[0.1em] text-white [font-variant-numeric:tabular-nums]">
+            **** **** **** {tail}
+          </span>
+          <span className="mt-2 block truncate text-[12px] text-white/85">持卡人 {holder || '—'}</span>
+        </span>
+      </span>
+    </button>
+  );
+}
+
 export function PeekWxWalletPage({ ctx, onBack }: { ctx: PeekPageCtx; onBack: () => void }) {
-  const { pack } = ctx;
+  const { pack, charName, contact, ownerName } = ctx;
   const [view, setView] = useState<WalletView>('home');
   const [filter, setFilter] = useState<BillFilter>('all');
   /** v4.9.84 账单筛选/月份/弹层（同机主 WxBillPage 的筛选状态） */
@@ -311,20 +397,68 @@ export function PeekWxWalletPage({ ctx, onBack }: { ctx: PeekPageCtx; onBack: ()
   const [monthSheet, setMonthSheet] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [search, setSearch] = useState('');
+  /** v4.9.87 支付密码懒生成中 / 查看密码展开 / 亲属卡介绍页勾选 */
+  const [payBusy, setPayBusy] = useState(false);
+  const [payRevealed, setPayRevealed] = useState(false);
+  const [fcAgree, setFcAgree] = useState(false);
   const [toastMsg, showToast] = usePeekToast();
   const busy = ctx.busySection === 'wallet';
   const attempted = useRef(false);
-  const balance = pack.wallet.balance;
-  const bills = pack.wallet.bills;
+  /** 银行卡页空着进页只自动补一次（防重） */
+  const cardsTried = useRef(false);
+  /** 支付密码懒生成只自动试一次（失败后行内手动重试） */
+  const payTried = useRef(false);
+  // v4.9.87 零钱/账单与「我」替 TA 花掉的增量合并（发红包/转账立刻体现在 TA 的钱包里）
+  const balance = peekBalanceNow(contact.id, pack.wallet.balance);
+  const bills = peekBillsNow(contact.id, pack.wallet.bills);
+  // v4.9.87 新钱包数据：银行卡 / 零钱通 / 亲属卡（旧缓存 norm 兜底为空 → 进页懒升级）
+  const { bankCards, lcq, familyCards } = pack.wallet;
+  /** 「我」替 TA 送出去的亲属卡（待对方领取） */
+  const mySent = loadPeekFc(contact.id);
+  /** TA 的支付密码（生成过即「已开启」；paySettings 页里按人设懒生成） */
+  const pay = loadPeekPay(contact.id);
 
-  // 旧缓存没有钱包段（bills 为空）→ 打开即懒生成一次（attempted 防重）
+  // 旧缓存没有钱包段 / 缺新字段（没银行卡也没零钱通）→ 打开即懒生成一次
+  //（attempted 防重：人设真没有也只试这一次，绝不循环）
   useEffect(() => {
-    if (bills.length === 0 && pack.createdAt > 0 && !busy && !attempted.current) {
+    if (pack.createdAt > 0 && !busy && !attempted.current && (bills.length === 0 || (bankCards.length === 0 && !lcq))) {
       attempted.current = true;
       ctx.onRefresh('wallet');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bills.length, pack.createdAt, busy]);
+  }, [bills.length, bankCards.length, lcq, pack.createdAt, busy]);
+
+  // 银行卡页空着进页 → 自动补一次（cardsTried 防重；等待时页面显示 shimmer）
+  useEffect(() => {
+    if (view === 'cards' && pack.createdAt > 0 && !busy && bankCards.length === 0 && !cardsTried.current) {
+      cardsTried.current = true;
+      ctx.onRefresh('wallet');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view, bankCards.length, pack.createdAt, busy]);
+
+  /** 懒生成 TA 的支付密码（live.tsx：按人设+记忆出 6 位密码与第一人称原因，落 peek-store） */
+  const genPay = useCallback(
+    async (force = false) => {
+      if (payTried.current && !force) return;
+      payTried.current = true;
+      setPayBusy(true);
+      try {
+        await ensurePeekPayInfo({ contact, charName, ownerName });
+      } catch {
+        /* 生成失败静默：行内留「TA 怎么设的密码？」手动重试 */
+      }
+      setPayBusy(false);
+    },
+    [contact, charName, ownerName],
+  );
+
+  // 打开支付设置还没密码 → 懒生成一次（payTried 防重；成功后重读 kv 即「已开启」）
+  const paySet = !!pay;
+  useEffect(() => {
+    if (view === 'paySettings' && !paySet && !payBusy) genPay();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view, paySet, payBusy]);
 
   const refreshPill = <PeekRefreshPill busy={busy} onClick={() => ctx.onRefresh('wallet')} label="换一批钱包账单" />;
 
@@ -407,16 +541,17 @@ export function PeekWxWalletPage({ ctx, onBack }: { ctx: PeekPageCtx; onBack: ()
         <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-8 pt-3">
           <div className="overflow-hidden rounded-[12px] bg-white dark:bg-[#1A1A1A]">
             {row('零钱', <WxIcChange />, `¥${fmtMoney(balance)}`, () => setView('change'), true)}
-            {row('零钱通', <WxIcFund />, <span className="text-[#F7A500]">收益率2.08%</span>, () => showToast('TA 的零钱通就不细看啦'))}
-            {row('银行卡', <WxIcBankCard />, '未绑定', () => showToast('TA 还没绑银行卡'))}
-            {row('亲属卡', <WxIcFamilyCard />, '未开通', () => showToast('TA 的亲属卡还没送出去'))}
+            {/* v4.9.87 四个占位行升级成真子页：零钱通 / 银行卡 / 亲属卡 / 支付设置 */}
+            {row('零钱通', <WxIcFund />, lcq ? <span className="text-[#F7A500]">收益率{lcq.rate}</span> : '未开通', () => setView('lcq'))}
+            {row('银行卡', <WxIcBankCard />, bankCards.length > 0 ? `${bankCards.length}张` : '添加', () => setView('cards'))}
+            {row('亲属卡', <WxIcFamilyCard />, familyCards.length + mySent.length > 0 ? `${familyCards.length + mySent.length}张` : '未开通', () => setView('fc'))}
             {row(
               '支付设置',
               <span className="flex h-[34px] w-[34px] shrink-0 items-center justify-center" aria-hidden="true">
                 <ShieldCheck className="h-[24px] w-[24px] text-[#6F7B8C]" strokeWidth={1.8} />
               </span>,
-              '未开启',
-              () => showToast('TA 的支付密码可不能乱设'),
+              pay ? '已开启' : '未开启',
+              () => setView('paySettings'),
             )}
           </div>
           <p className="mt-10 text-center text-[12px] text-black/35 dark:text-white/35">本服务由财付通提供</p>
@@ -756,6 +891,475 @@ export function PeekWxWalletPage({ ctx, onBack }: { ctx: PeekPageCtx; onBack: ()
           </div>
           <p className="mt-4 text-center text-[11px] text-black/30 dark:text-white/30">
             TA 的账单由 AI 按人设生成 · 仅供娱乐
+          </p>
+        </div>
+        {toastMsg && <PeekToast msg={toastMsg} />}
+      </div>
+    );
+  }
+
+  // ---------------- 零钱通页（v4.9.87 克隆 ChangePlusPage：黄渐变 + 白卡大余额 + 收益两栏 + 更多产品） ----------------
+  if (view === 'lcq') {
+    const l = lcq ?? { balance: 0, yesterday: 0, total: 0, rate: '0.9130%' };
+    return (
+      <div className="peek-page-in relative flex h-full w-full flex-col overflow-hidden bg-gradient-to-b from-[#F7A400] to-[#F8B500] text-white" data-testid="peek-lcq-page">
+        {/* 斜向高光装饰（同机主） */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 opacity-40"
+          style={{ background: 'linear-gradient(115deg, transparent 52%, rgba(255,255,255,0.22) 52.3%, rgba(255,255,255,0.22) 72%, transparent 72.3%)' }}
+        />
+        <div className="relative">
+          <PeekWxNav
+            light
+            onBack={() => setView('wallet')}
+            testId="peek-lcq-back"
+            right={
+              <button type="button" aria-label="更多" onClick={() => showToast('更多功能暂未开放')} className="active:opacity-50">
+                <MoreHorizontal className="h-5 w-5" strokeWidth={2.2} />
+              </button>
+            }
+          />
+        </div>
+        <div className="relative min-h-0 flex-1 overflow-y-auto pb-6">
+          {lcq ? (
+            <>
+              <div className="flex flex-col items-center pt-2">
+                <span className="flex h-14 w-14 items-center justify-center rounded-full bg-white/20" aria-hidden="true">
+                  <Gem className="h-7 w-7 text-white" strokeWidth={1.8} />
+                </span>
+                <p className="mt-2 text-[19px] font-semibold">零钱通</p>
+                <button type="button" onClick={() => showToast('TA 的零钱通只能看看')} className="mt-1.5 flex items-center gap-1 text-[13px] text-white/90 active:opacity-60">
+                  <ShieldCheck className="h-4 w-4" strokeWidth={2} />
+                  资金安全保障中
+                  <ChevronRight className="h-3.5 w-3.5" strokeWidth={2.2} />
+                </button>
+              </div>
+
+              {/* 主卡片：账户余额 + 资金明细 + 收益两栏 + 转出/转入 + 定时转入 */}
+              <div className="mx-3 mt-4 rounded-[16px] bg-white px-6 py-6 text-black shadow-sm dark:bg-[#1A1A1A] dark:text-white" data-testid="peek-lcq-card">
+                <p className="text-center text-[15px] text-black/60 dark:text-white/60">账户余额</p>
+                <p className="mt-1 text-center font-semibold" data-testid="peek-lcq-balance">
+                  <span className="text-[22px]">¥</span>
+                  <span className="ml-1 text-[38px]">{fmtMoney(l.balance)}</span>
+                </p>
+                <div className="mt-1 text-center">
+                  <button type="button" onClick={() => showToast('TA 的零钱通只能看看')} className="text-[14px] text-[#576B95] active:opacity-60">
+                    资金明细
+                  </button>
+                </div>
+                <div className="mt-7 flex items-stretch">
+                  <div className="flex-1 text-center">
+                    <button type="button" onClick={() => showToast('TA 的零钱通只能看看')} className="inline-flex items-center gap-0.5 text-[13px] text-black/45 dark:text-white/45">
+                      7日年化收益率
+                      <ChevronRight className="h-3.5 w-3.5" strokeWidth={2.2} />
+                    </button>
+                    <p className="mt-1 text-[23px] font-semibold">{l.rate}</p>
+                    <span className="mt-2 inline-block rounded-full bg-black/[0.05] px-2.5 py-1 text-[11.5px] text-black/50 dark:bg-white/10 dark:text-white/50">
+                      易方达易理财货币A
+                    </span>
+                  </div>
+                  <div className="w-px bg-black/[0.07] dark:bg-white/[0.1]" aria-hidden="true" />
+                  <div className="flex-1 text-center">
+                    <button type="button" onClick={() => showToast('TA 的零钱通只能看看')} className="inline-flex items-center gap-0.5 text-[13px] text-black/45 dark:text-white/45">
+                      累计收益
+                      <ChevronRight className="h-3.5 w-3.5" strokeWidth={2.2} />
+                    </button>
+                    <p className="mt-1 text-[23px] font-semibold">¥{fmtMoney(l.total)}</p>
+                    <span className="mt-2 inline-block rounded-full bg-black/[0.05] px-2.5 py-1 text-[11.5px] text-black/50 dark:bg-white/10 dark:text-white/50">
+                      昨日 ¥{fmtMoney(l.yesterday)}
+                    </span>
+                  </div>
+                </div>
+                <div className="mt-8 flex gap-4 px-6">
+                  <button type="button" onClick={() => showToast('TA 的零钱通只能看看')} className="h-12 flex-1 rounded-[8px] bg-[#F7F7F7] text-[17px] text-black active:bg-black/5 dark:bg-[#2A2A2A] dark:text-white dark:active:bg-white/10">
+                    转出
+                  </button>
+                  <button type="button" onClick={() => showToast('TA 的零钱通只能看看')} className="h-12 flex-1 rounded-[8px] bg-[#F7A500] text-[17px] font-medium text-white active:brightness-95">
+                    转入
+                  </button>
+                </div>
+                <button type="button" onClick={() => showToast('TA 的零钱通只能看看')} className="mx-auto mt-6 flex items-center gap-1.5 text-[14px] text-black/45 dark:text-white/45">
+                  <Clock className="h-4 w-4" strokeWidth={2} />
+                  设置定时转入
+                  <ChevronRight className="h-3.5 w-3.5" strokeWidth={2.2} />
+                </button>
+              </div>
+
+              {/* 更多产品（同机主：理财通 / 活期 / 定期） */}
+              <p className="mb-2 mt-5 px-4 text-[14px] text-white/95">更多产品</p>
+              <div className="mx-3 overflow-hidden rounded-[16px] bg-white px-5 py-1 text-black dark:bg-[#1A1A1A] dark:text-white">
+                <button type="button" onClick={() => showToast('理财通暂未开放')} className="flex w-full items-center gap-3 py-3.5 text-left active:bg-black/[0.03] dark:active:bg-white/[0.06]">
+                  <span className="flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-br from-[#4D9CF8] to-[#2F6FE0]" aria-hidden="true">
+                    <TrendingUp className="h-4 w-4 text-white" strokeWidth={2.2} />
+                  </span>
+                  <span className="flex-1 text-[17px]">理财通</span>
+                  <ChevronRight className="h-[18px] w-[18px] text-black/25 dark:text-white/25" strokeWidth={2} />
+                </button>
+                <div className="flex items-center gap-3 border-t border-black/[0.05] py-3.5 dark:border-white/[0.08]">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[15px]">活期理财</p>
+                    <p className="mt-0.5 text-[13px] text-black/45 dark:text-white/45">转出最快秒到账</p>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-[17px] font-medium text-[#ED6C4E]">1.51%</p>
+                    <p className="mt-0.5 text-[12px] text-black/45 dark:text-white/45">收益率</p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-3 border-t border-black/[0.05] py-3.5 dark:border-white/[0.08]">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[15px]">定期理财</p>
+                    <p className="mt-0.5 text-[13px] text-black/45 dark:text-white/45">追求更高收益</p>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-[17px] font-medium text-[#ED6C4E]">2.33%</p>
+                    <p className="mt-0.5 text-[12px] text-black/45 dark:text-white/45">最高收益率</p>
+                  </div>
+                </div>
+              </div>
+              <div className="mt-6 flex items-center justify-center gap-8 text-[14px] text-white/95">
+                <button type="button" onClick={() => showToast('了解零钱通暂未开放')}>了解零钱通 ›</button>
+                <button type="button" onClick={() => showToast('常见问题暂未开放')}>常见问题 ›</button>
+              </div>
+            </>
+          ) : (
+            /* TA 还没开通零钱通：黄页空态 + 换一批（换一批可能按人设生成出零钱通） */
+            <div className="flex flex-col items-center pt-[10vh] text-center">
+              <span className="flex h-14 w-14 items-center justify-center rounded-full bg-white/20" aria-hidden="true">
+                <Gem className="h-7 w-7 text-white" strokeWidth={1.8} />
+              </span>
+              <p className="mt-3 text-[17px] font-semibold" data-testid="peek-lcq-empty">TA还没开通零钱通</p>
+              <p className="mt-1.5 max-w-[280px] text-[13px] leading-relaxed text-white/85">
+                AI 会按 TA 的人设与消费习惯决定 TA 开不开零钱通
+              </p>
+              <div className="mt-4">
+                <PeekRefreshPill busy={busy} onClick={() => ctx.onRefresh('wallet')} label="换一批零钱通" />
+              </div>
+            </div>
+          )}
+        </div>
+        {toastMsg && <PeekToast msg={toastMsg} />}
+      </div>
+    );
+  }
+
+  // ---------------- 银行卡页（v4.9.87 克隆 BankCardsPage：实体卡列表 + 卡内余额 + 添加行） ----------------
+  if (view === 'cards') {
+    return (
+      <div className="peek-page-in relative flex h-full w-full flex-col bg-[#EDEDED] text-black dark:bg-[#111111] dark:text-white" data-testid="peek-cards-page">
+        <PeekWxNav
+          title="银行卡"
+          onBack={() => setView('wallet')}
+          testId="peek-cards-back"
+          right={
+            <button type="button" aria-label="更多" onClick={() => showToast('更多功能暂未开放')} className="active:opacity-50">
+              <MoreHorizontal className="h-5 w-5" strokeWidth={2.2} />
+            </button>
+          }
+        />
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-8 pt-3">
+          {bankCards.length > 0 ? (
+            <div className="space-y-3">
+              {bankCards.map((c, i) => (
+                <div key={`${c.bank}-${c.tail}-${i}`}>
+                  <PeekBankCardArt
+                    bank={c.bank}
+                    tail={c.tail}
+                    holder={charName}
+                    testId={`peek-card-item-${i}`}
+                    onClick={() => showToast('TA 的银行卡只能看看')}
+                  />
+                  <p className="mt-1.5 px-1 text-[12.5px] text-black/45 dark:text-white/45" data-testid={`peek-card-balance-${i}`}>
+                    卡内余额 ¥{fmtMoney(c.balance)}
+                  </p>
+                </div>
+              ))}
+            </div>
+          ) : (
+            /* 空态：正在懒生成时给 shimmer，人设真没卡给空态 */
+            <div className="flex flex-col items-center pt-16 text-center">
+              <span
+                className={`flex h-16 w-16 items-center justify-center rounded-full bg-black/[0.04] dark:bg-white/[0.08] ${busy ? 'animate-pulse' : ''}`}
+                aria-hidden="true"
+              >
+                <CreditCard className="h-8 w-8 text-black/30 dark:text-white/30" strokeWidth={1.5} />
+              </span>
+              <p className="mt-4 text-[15px] text-black/45 dark:text-white/45" data-testid="peek-cards-empty">
+                {busy ? '正在翻TA的钱包…' : 'TA 还没有绑定银行卡'}
+              </p>
+              {!busy && <p className="mt-1 text-[13px] text-black/35 dark:text-white/35">绑定后可用于充值、提现</p>}
+            </div>
+          )}
+          <button
+            type="button"
+            data-testid="peek-cards-add"
+            onClick={() => showToast('TA 绑卡得 TA 自己来')}
+            className={`flex w-full items-center gap-3 rounded-[12px] bg-white px-4 py-5 text-left active:bg-black/[0.03] dark:bg-[#1A1A1A] dark:active:bg-white/[0.06] ${
+              bankCards.length > 0 ? 'mt-3' : ''
+            }`}
+          >
+            <Plus className="h-6 w-6 shrink-0 text-black/70 dark:text-white/70" strokeWidth={2} />
+            <span className="text-[17px]">添加银行卡</span>
+            <span className="ml-1 text-[13px] text-[#F7A500]">绑新卡送立减金</span>
+          </button>
+          <p className="mt-10 text-center text-[12px] text-black/35 dark:text-white/35">本服务由财付通提供</p>
+        </div>
+        {toastMsg && <PeekToast msg={toastMsg} />}
+      </div>
+    );
+  }
+
+  // ---------------- 亲属卡页（v4.9.87 克隆 FamilyManagePage + FamilyIntroPage） ----------------
+  if (view === 'fc') {
+    /** 我赠送的：「我」替 TA 送的（待对方领取）在前 + TA 自己送的（使用中） */
+    const sent = [
+      ...mySent.map((m) => ({ who: m.who, relation: m.relation, monthlyLimit: m.monthlyLimit, used: 0, mine: true })),
+      ...familyCards.filter((c) => c.dir === 'out').map((c) => ({ who: c.who, relation: c.relation, monthlyLimit: c.monthlyLimit, used: c.used, mine: false })),
+    ];
+    /** 我收到的：别人送给 TA 的 */
+    const received = familyCards.filter((c) => c.dir === 'in');
+
+    // 一张卡都没有 → 介绍页（克隆 FamilyIntroPage：插卡插画 + 勾选 + 赠送按钮→回聊天里送）
+    if (sent.length === 0 && received.length === 0) {
+      return (
+        <div className="peek-page-in relative flex h-full w-full flex-col bg-white text-black dark:bg-[#111111] dark:text-white" data-testid="peek-fc-intro">
+          <PeekWxNav onBack={() => setView('wallet')} testId="peek-fc-intro-back" />
+          <div className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto pt-[6vh]">
+            {/* 插卡插画（旋转黄卡 + 椭圆轨道；同机主） */}
+            <div className="relative h-[130px] w-[160px]" aria-hidden="true">
+              <div className="absolute left-1/2 top-1/2 h-[78px] w-[108px] -translate-x-1/2 -translate-y-1/2 -rotate-12 rounded-[14px] bg-gradient-to-br from-[#FFE9A8] to-[#FFD44D] shadow-sm" />
+              <div className="absolute left-1/2 top-1/2 h-[64px] w-[156px] -translate-x-1/2 -translate-y-1/2 -rotate-[24deg] rounded-[50%] border-2 border-[#F5C63C]" />
+            </div>
+            <h1 className="mt-8 text-[28px] font-semibold">亲属卡</h1>
+            <div className="mt-8 text-center text-[17px] leading-[46px]">
+              <p>送家人亲属卡</p>
+              <p>对方消费我买单</p>
+              <p>让支付更简单</p>
+            </div>
+          </div>
+          <div className="shrink-0 px-10 pb-1">
+            <button type="button" data-testid="peek-fc-agree" onClick={() => setFcAgree((v) => !v)} className="mx-auto flex items-center justify-center gap-1.5 active:opacity-70">
+              <span
+                aria-hidden="true"
+                className={`flex h-[18px] w-[18px] items-center justify-center rounded-full ${
+                  fcAgree ? 'bg-black/25 dark:bg-white/30' : 'border border-black/25 dark:border-white/35'
+                } text-white`}
+              >
+                {fcAgree && <Check className="h-3 w-3" strokeWidth={3} />}
+              </span>
+              <span className="text-[14px]">我已阅读并同意</span>
+              <span className="text-[14px] text-[#576B95]" onClick={(e) => { e.stopPropagation(); showToast('使用说明暂未开放'); }}>
+                使用说明
+              </span>
+            </button>
+            <button
+              type="button"
+              data-testid="peek-fc-go"
+              onClick={() => {
+                if (!fcAgree) {
+                  showToast('请先阅读并同意使用说明');
+                  return;
+                }
+                showToast('得回到聊天里送');
+              }}
+              className="mt-4 h-12 w-full rounded-[8px] bg-[#07C160] text-[17px] font-medium text-white active:brightness-95"
+            >
+              赠送亲属卡
+            </button>
+          </div>
+          <p className="shrink-0 pb-7 pt-4 text-center text-[12px] text-black/30 dark:text-white/30">本服务由财付通提供</p>
+        </div>
+      );
+    }
+
+    // 管理页（克隆 FamilyManagePage：我赠送的 / 我收到的 + 赠送入口）
+    return (
+      <div className="peek-page-in relative flex h-full w-full flex-col bg-[#EDEDED] text-black dark:bg-[#111111] dark:text-white" data-testid="peek-fc-page">
+        <PeekWxNav
+          title="亲属卡"
+          onBack={() => setView('wallet')}
+          testId="peek-fc-back"
+          right={
+            <button type="button" aria-label="更多" onClick={() => showToast('更多功能暂未开放')} className="active:opacity-50">
+              <MoreHorizontal className="h-5 w-5" strokeWidth={2.2} />
+            </button>
+          }
+        />
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-8 pt-3">
+          {sent.length > 0 && (
+            <>
+              <p className="mb-2 px-1 text-[14px] text-black/45 dark:text-white/45">我赠送的亲属卡</p>
+              <div className="space-y-3">
+                {sent.map((c, i) => (
+                  <div key={`${c.who}-${i}`} className="rounded-[12px] bg-white px-4 py-4 dark:bg-[#1A1A1A]" data-testid={`peek-fc-sent-${i}`}>
+                    <button type="button" onClick={() => showToast('TA 的亲属卡只能看看')} className="flex w-full items-center gap-3 text-left active:opacity-70">
+                      <WxAvatar src={null} alt={c.who} size={38} />
+                      <span className="min-w-0 flex-1 truncate text-[17px]">{c.who}（{c.relation}）</span>
+                      {/* 我替 TA 送的 = 待对方领取；TA 自己送的 = 使用中（额度用完灰显） */}
+                      <span
+                        className={`shrink-0 text-[15px] ${
+                          c.mine ? 'text-[#FA9D3B]' : c.used < c.monthlyLimit ? 'text-[#07C160]' : 'text-black/35 dark:text-white/35'
+                        }`}
+                      >
+                        {c.mine ? '待对方领取' : c.used < c.monthlyLimit ? '使用中' : '已用完'}
+                      </span>
+                    </button>
+                    <div className="mt-4 flex items-stretch">
+                      <div className="flex-1 text-center">
+                        <p className="text-[13px] text-black/45 dark:text-white/45">月额度</p>
+                        <p className="mt-1 text-[20px] font-semibold">¥ {fmtMoney(c.monthlyLimit)}</p>
+                      </div>
+                      <div className="w-px bg-black/[0.07] dark:bg-white/[0.1]" aria-hidden="true" />
+                      <div className="flex-1 text-center">
+                        <p className="text-[13px] text-black/45 dark:text-white/45">已用额度</p>
+                        <p className="mt-1 text-[20px] font-semibold">{c.used > 0 ? `¥ ${fmtMoney(c.used)}` : '—'}</p>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+          {received.length > 0 && (
+            <>
+              <p className="mb-2 mt-6 px-1 text-[14px] text-black/45 dark:text-white/45">我收到的亲属卡</p>
+              <div className="space-y-3">
+                {received.map((c, i) => (
+                  <div key={`${c.who}-${i}`} className="rounded-[12px] bg-white px-4 py-4 dark:bg-[#1A1A1A]" data-testid={`peek-fc-in-${i}`}>
+                    <button type="button" onClick={() => showToast('TA 的亲属卡只能看看')} className="flex w-full items-center gap-3 text-left active:opacity-70">
+                      <WxAvatar src={null} alt={c.who} size={38} />
+                      <span className="min-w-0 flex-1 truncate text-[17px]">{c.who}（{c.relation}）</span>
+                      <span className="shrink-0 text-[15px] text-[#07C160]">使用中</span>
+                    </button>
+                    <div className="mt-4 flex items-stretch">
+                      <div className="flex-1 text-center">
+                        <p className="text-[13px] text-black/45 dark:text-white/45">月额度</p>
+                        <p className="mt-1 text-[20px] font-semibold">¥ {fmtMoney(c.monthlyLimit)}</p>
+                      </div>
+                      <div className="w-px bg-black/[0.07] dark:bg-white/[0.1]" aria-hidden="true" />
+                      <div className="flex-1 text-center">
+                        <p className="text-[13px] text-black/45 dark:text-white/45">本月剩余</p>
+                        <p className="mt-1 text-[20px] font-semibold">¥ {fmtMoney(Math.max(0, c.monthlyLimit - c.used))}</p>
+                      </div>
+                    </div>
+                    {/* 亲属卡付款 / 消费记录（TA 的卡只能看看） */}
+                    <div className="mt-3 flex items-stretch border-t border-black/[0.06] pt-3 dark:border-white/[0.08]">
+                      <button type="button" onClick={() => showToast('TA 的亲属卡只能看看')} className="flex-1 text-center text-[15px] text-[#576B95] active:opacity-60 dark:text-[#8FA5C9]">
+                        亲属卡付款
+                      </button>
+                      <div className="w-px bg-black/[0.06] dark:bg-white/[0.08]" aria-hidden="true" />
+                      <button type="button" onClick={() => showToast('TA 的亲属卡只能看看')} className="flex-1 text-center text-[15px] text-[#576B95] active:opacity-60 dark:text-[#8FA5C9]">
+                        消费记录
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+          {/* 赠送入口：回 TA 的微信聊天加号面板里送（那里才是真赠送） */}
+          <button
+            type="button"
+            data-testid="peek-fc-add"
+            onClick={() => showToast('去TA的微信聊天里，加号面板可以送')}
+            className="mt-4 w-full rounded-[12px] border border-dashed border-black/20 px-4 py-3.5 text-[14px] text-black/45 active:bg-black/[0.03] dark:border-white/20 dark:text-white/45 dark:active:bg-white/[0.06]"
+          >
+            赠送亲属卡
+          </button>
+          <div className="mt-10 text-center">
+            <button type="button" onClick={() => showToast('客服中心暂未开放')} className="text-[14px] text-[#576B95] active:opacity-60">
+              客服中心
+            </button>
+          </div>
+          <p className="mt-3 text-center text-[11px] text-black/30 dark:text-white/30">
+            TA 的亲属卡由 AI 按 TA 的人设与你们的关系生成
+          </p>
+        </div>
+        {toastMsg && <PeekToast msg={toastMsg} />}
+      </div>
+    );
+  }
+
+  // ---------------- 支付设置页（v4.9.87 克隆 WxPaySettingsPage：黄条 + 开关行 + 查看密码 + 修改） ----------------
+  if (view === 'paySettings') {
+    /** 行按钮（同机主 WxPaySettingsPage 的行样式：上边线 + min-h + 右侧） */
+    const psRow = (main: ReactNode, onClick: () => void, right?: ReactNode) => (
+      <button
+        type="button"
+        onClick={onClick}
+        className="relative flex min-h-[52px] w-full items-center gap-2 px-4 py-2.5 text-left active:bg-black/[0.03] dark:active:bg-white/[0.06]"
+      >
+        <span className="absolute left-4 right-0 top-0 h-px bg-black/[0.05] dark:bg-white/[0.08]" aria-hidden="true" />
+        <span className="flex-1 text-[16px]">{main}</span>
+        {right}
+      </button>
+    );
+    return (
+      <div className="peek-page-in relative flex h-full w-full flex-col overflow-hidden bg-[#EDEDED] text-black dark:bg-[#111111] dark:text-white" data-testid="peek-pay-settings">
+        <PeekWxNav title="支付设置" onBack={() => setView('wallet')} testId="peek-pay-settings-back" />
+        <div className="flex-1 overflow-y-auto px-4 pb-8 pt-4">
+          {/* 黄条提示（同机主；查手机语境：替 TA 发红包/转账都要先过密码） */}
+          <div className="flex items-start gap-3 rounded-[10px] bg-[#FFF7E8] px-4 py-3.5 text-[13px] leading-relaxed text-[#8A6A3F] dark:bg-[#3A3222]/60 dark:text-[#E3C893]">
+            <ShieldCheck className="mt-0.5 h-6 w-6 shrink-0" strokeWidth={1.7} aria-hidden="true" />
+            开启后，用TA的微信发红包、转账都需要先验证支付密码
+          </div>
+          <div className="mt-4 overflow-hidden rounded-[10px] bg-white dark:bg-[#1A1A1A]">
+            {/* 支付密码开关行（真实状态：生成过即已开启；替 TA 关不了） */}
+            <div className="flex min-h-[56px] items-center gap-3 px-4 py-2.5">
+              <span className="min-w-0 flex-1">
+                <span className="block text-[16px]">支付密码</span>
+                <span className="mt-0.5 block text-[12px] text-black/40 dark:text-white/40">
+                  {pay ? '已开启 · 支付时需验证' : '未开启'}
+                </span>
+              </span>
+              <button
+                type="button"
+                aria-label={pay ? '关闭支付密码' : '开启支付密码'}
+                aria-pressed={!!pay}
+                onClick={() => showToast(pay ? 'TA 的支付密码得 TA 自己关' : 'TA 还没设支付密码，往下看看')}
+                className={`relative h-7 w-12 shrink-0 rounded-full transition-colors ${pay ? 'bg-[#07C160]' : 'bg-black/20 dark:bg-white/25'}`}
+              >
+                <span className={`absolute top-0.5 h-6 w-6 rounded-full bg-white shadow transition-all ${pay ? 'left-[22px]' : 'left-0.5'}`} aria-hidden="true" />
+              </button>
+            </div>
+            {/* 生成中：TA 正在按人设想一个密码（LLM 懒生成） */}
+            {payBusy && (
+              <div className="flex items-center gap-2 border-t border-black/[0.05] px-4 py-3 text-[14px] text-black/45 dark:border-white/[0.08] dark:text-white/45" data-testid="peek-pay-busy">
+                <Loader2 className="h-4 w-4 shrink-0 animate-spin" strokeWidth={2.2} aria-hidden="true" />
+                TA 正在设置TA的支付密码…
+              </div>
+            )}
+            {/* 没密码且没在转：手动让 TA 想一个（失败重试也走这里） */}
+            {!payBusy && !pay && (
+              psRow('TA 怎么设的密码？', () => genPay(true), <ChevronRight className="h-[18px] w-[18px] shrink-0 text-black/25 dark:text-white/25" strokeWidth={2} />)
+            )}
+            {pay && (
+              <>
+                {/* 查看密码行：掩码点，展开露出 6 位数字 + TA 第一人称原因 */}
+                {psRow(
+                  '查看密码',
+                  () => setPayRevealed((v) => !v),
+                  <span className="flex shrink-0 items-center gap-1">
+                    <span className="font-mono text-[15px] tracking-[0.3em]">••••••</span>
+                    <ChevronRight className={`h-[18px] w-[18px] text-black/25 transition-transform dark:text-white/25 ${payRevealed ? 'rotate-90' : ''}`} strokeWidth={2} />
+                  </span>,
+                )}
+                {payRevealed && (
+                  <div className="border-t border-black/[0.05] px-4 py-3 dark:border-white/[0.08]">
+                    <p className="font-mono text-[22px] font-semibold tracking-[0.3em]" data-testid="peek-pay-pwd">
+                      {pay.pwd}
+                    </p>
+                    <p className="mt-1.5 text-[12.5px] leading-relaxed text-black/45 dark:text-white/45">
+                      TA设密码的原因：{pay.hint || 'TA 没说为什么'}
+                    </p>
+                  </div>
+                )}
+                {psRow('修改支付密码', () => showToast('TA 的密码得 TA 自己改'), <ChevronRight className="h-[18px] w-[18px] shrink-0 text-black/25 dark:text-white/25" strokeWidth={2} />)}
+              </>
+            )}
+          </div>
+          <p className="px-1 pt-4 text-[12px] leading-relaxed text-black/35 dark:text-white/35">
+            TA 的支付密码由 AI 按 TA 的人设与你们的记忆生成（纪念日/生日那类），只在这台「TA 的手机」里演示。
           </p>
         </div>
         {toastMsg && <PeekToast msg={toastMsg} />}
