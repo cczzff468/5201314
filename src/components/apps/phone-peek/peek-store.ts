@@ -1,12 +1,14 @@
 'use client';
 
 /**
- * 「查手机」TA 手机侧的本地持久层（v4.9.87 第 11 轮机主令）：
+ * 「查手机」TA 手机侧的本地持久层（v4.9.87 第 11 轮机主令；v4.9.88 第 12 轮机主令）：
  * - 支付密码（TA 按人设记忆设置的 6 位微信支付密码；支付键盘校验 + 注入真实聊天感知块）
+ * - 锁屏密码（TA 按人设记忆设置的 4 位手机锁屏密码；锁屏键盘校验 + 注入真实聊天感知块——
+ *   被问起时 TA 按人设与心情决定告不告诉，与支付密码的「必须如实告知」不同）
  * - 行动日志（机主拿 TA 手机干过的事：替 TA 发消息/发红包/转账/送亲属卡——TA 在真实聊天里都知道）
  * - 钱包增量（TA 零钱被「我」花掉的部分：delta + 追加账单，与 pack.wallet 合并展示）
  * - 微信气泡主题（查手机里的微信可换主题：默认/七彩/磨砂/液态/复古/iOS——存 BubbleAppStyle）
- * 旧的 mt/tb 订单键见 owner-pages-c.tsx；本文件只管微信侧新增的这四类键。
+ * 旧的 mt/tb 订单键见 owner-pages-c.tsx；本文件只管微信侧新增的这几类键。
  */
 
 import { kvGet, kvSet } from '@/lib/ios/idb-kv';
@@ -42,6 +44,50 @@ export function loadPeekPay(cid: string): PeekPayInfo | null {
 
 export function savePeekPay(cid: string, info: PeekPayInfo): void {
   kvSet(peekPayKey(cid), info);
+}
+
+// ---------------- 锁屏密码（v4.9.88 第 12 轮机主令「查手机添加锁屏」） ----------------
+
+export interface PeekLockInfo {
+  /** 4 位数字锁屏密码 */
+  pwd: string;
+  /** TA 第一人称的设密原因（30 字内；被问起时 TA 按人设决定说不说） */
+  hint: string;
+  setAt: number;
+}
+
+export const peekLockKey = (cid: string) => `phone-peek-lock:${cid}`;
+
+export function loadPeekLock(cid: string): PeekLockInfo | null {
+  const raw = kvGet<unknown>(peekLockKey(cid));
+  if (!raw || typeof raw !== 'object') return null;
+  const o = raw as Record<string, unknown>;
+  const pwd = typeof o.pwd === 'string' && /^\d{4}$/.test(o.pwd) ? o.pwd : '';
+  if (!pwd) return null;
+  return {
+    pwd,
+    hint: typeof o.hint === 'string' ? o.hint : '',
+    setAt: Number(o.setAt) || Date.now(),
+  };
+}
+
+export function savePeekLock(cid: string, info: PeekLockInfo): void {
+  kvSet(peekLockKey(cid), info);
+}
+
+/** 锁屏总开关（全局；默认开）。关掉后进 TA 的手机不再先过锁屏。 */
+export const PEEK_LOCK_PREF_KEY = 'phone-peek-lock-pref-v1';
+
+export function loadPeekLockPref(): boolean {
+  try {
+    return kvGet<unknown>(PEEK_LOCK_PREF_KEY) !== false;
+  } catch {
+    return true;
+  }
+}
+
+export function savePeekLockPref(on: boolean): void {
+  kvSet(PEEK_LOCK_PREF_KEY, on);
 }
 
 // ---------------- 行动日志（TA 知道机主拿 TA 手机干了什么） ----------------
@@ -191,12 +237,15 @@ export function pushPeekFc(cid: string, card: PeekFcExtra): void {
  * 注入 TA（AI 角色）真实聊天的 system 块（微信 chat-page + 信息 chat.tsx 同用）：
  * - 行动日志：机主用 TA 手机替 TA 发的消息/发的红包转账亲属卡——哪些是 TA 自己发的、
  *   哪些是对象替 TA 发的，TA 分得清清楚楚，聊天里被问起按人设记忆自然回答；
- * - 支付密码：TA 按人设记忆设置的密码——对象问起要如实告知（这是查手机玩法的一部分）。
+ * - 支付密码：TA 按人设记忆设置的密码——对象问起要如实告知（这是查手机玩法的一部分）；
+ * - 锁屏密码：TA 按人设记忆设置的手机锁屏密码——对象问起时 TA 按人设与心情自己拿捏
+ *   （可大方告知/卖关子/撒娇要哄/就是不说），与支付密码的「必须如实告知」不同。
  * 无记录且没设过密码时返回空串（零 token 成本）。
  */
 export function buildPeekAwarenessBlock(cid: string, ownerName?: string | null): string {
   let actions: string[] = [];
   let pay: PeekPayInfo | null = null;
+  let lock: PeekLockInfo | null = null;
   try {
     actions = peekActionLines(cid, 8);
   } catch {
@@ -207,7 +256,12 @@ export function buildPeekAwarenessBlock(cid: string, ownerName?: string | null):
   } catch {
     /* 同上 */
   }
-  if (actions.length === 0 && !pay) return '';
+  try {
+    lock = loadPeekLock(cid);
+  } catch {
+    /* 同上 */
+  }
+  if (actions.length === 0 && !pay && !lock) return '';
   const who = ownerName || '你的对象';
   const parts: string[] = [];
   if (actions.length > 0) {
@@ -221,6 +275,11 @@ export function buildPeekAwarenessBlock(cid: string, ownerName?: string | null):
   if (pay && pay.enabled) {
     parts.push(
       `【你的微信支付密码】你的微信支付支付密码是「${pay.pwd}」${pay.hint ? `（你自己设的，因为：${pay.hint}）` : ''}。${who}问起你的支付密码时要如实告诉TA——TA是你最信任的人，你可以娇嗔一句再报数字，但不许说不知道或编别的。`,
+    );
+  }
+  if (lock) {
+    parts.push(
+      `【你的手机锁屏密码】你的手机锁屏密码是「${lock.pwd}」${lock.hint ? `（你自己设的，因为：${lock.hint}）` : ''}。${who}问起锁屏密码时，你按自己的性格和你们此刻的相处状态自己拿捏：心情好可以大方告诉、可以撒娇让TA先哄哄你、可以卖关子让TA猜，TA惹你生气了也可以就是不说——但不能说自己没设过锁屏密码，报数字时只能报这串真的，不许编别的数字骗TA。`,
     );
   }
   return parts.join('\n\n');

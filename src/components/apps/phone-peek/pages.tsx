@@ -160,12 +160,16 @@ export interface PeekPageCtx {
   onBack: () => void;
   /** 在 TA 手机里打开另一个 App（相机胶卷→相册等跨界跳转） */
   onOpenApp?: (id: AppId) => void;
-  /** TA 的壁纸（主题页/朋友圈封面预览用） */
-  wall?: { desc: string; src: string | null } | null;
-  /** 机主从自己手机上传 TA 的壁纸（dataURL；主屏+锁屏+朋友圈封面即时生效并缓存） */
+  /** TA 的壁纸（主题页/朋友圈封面预览用；v4.9.88 起主屏与锁屏可各传各的） */
+  wall?: { desc: string; src: string | null; lockDesc?: string; lockSrc?: string | null } | null;
+  /** 机主从自己手机上传 TA 的主屏壁纸（dataURL；主屏+朋友圈封面即时生效并缓存） */
   onWallUpload?: (src: string) => void;
   /** 换回 AI 生成的壁纸（清掉机主上传的那张，回到 AI 描述生成） */
   onWallReset?: () => void;
+  /** v4.9.88 机主令「主题里可以设置锁屏壁纸」：单独上传 TA 的锁屏壁纸（不影响主屏） */
+  onLockWallUpload?: (src: string) => void;
+  /** 换回跟主屏同款的锁屏壁纸（清掉机主单独传的锁屏图） */
+  onLockWallReset?: () => void;
 }
 
 /** 真实聊天行（机主手机里存的那份记录；me=true 为机主发的） */
@@ -3131,17 +3135,20 @@ function TaAppearanceThumb({ variant }: { variant: 'light' | 'dark' | 'auto' }) 
 export function PeekThemesPage({ ctx }: { ctx: PeekPageCtx }) {
   const [appearance, setAppearance] = useState<'light' | 'dark' | 'auto'>(['light', 'dark', 'auto'][hashOf(ctx.contact.id, 7) % 3] as 'light' | 'dark' | 'auto');
   const [iconStyle, setIconStyle] = useState<IconStyle>(TA_ICON_STYLES[hashOf(ctx.contact.id, 13) % 3].value);
-  /** 机主上传壁纸的标记 desc（「换回 AI 壁纸」按钮按它判断） */
+  /** 机主上传壁纸的标记 desc（「恢复」按钮按它判断） */
   const UPLOADED_DESC = '机主上传';
   const uploaded = ctx.wall?.desc === UPLOADED_DESC && !!ctx.wall?.src;
+  /** v4.9.88：锁屏单独传过图（与主屏互不影响） */
+  const lockUploaded = ctx.wall?.lockDesc === UPLOADED_DESC && !!ctx.wall?.lockSrc;
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const lockFileRef = useRef<HTMLInputElement | null>(null);
 
   /** v4.9.80 机主令「TA 的壁纸可以从手机上传」：从机主手机选图，缩到最长边 1280 的
-   *  JPEG dataURL（巨图防撑爆 IndexedDB），交给 ctx.onWallUpload 全局生效并缓存 */
-  const onPickWall = (e: ChangeEvent<HTMLInputElement>) => {
+   *  JPEG dataURL（巨图防撑爆 IndexedDB）；v4.9.88 起主屏/锁屏各传各的（cb 决定落到哪个槽） */
+  const pickImage = (e: ChangeEvent<HTMLInputElement>, cb?: (src: string) => void) => {
     const f = e.target.files?.[0];
     e.target.value = '';
-    if (!f || !f.type.startsWith('image/')) return;
+    if (!f || !f.type.startsWith('image/') || !cb) return;
     const reader = new FileReader();
     reader.onload = () => {
       const url = String(reader.result || '');
@@ -3150,21 +3157,23 @@ export function PeekThemesPage({ ctx }: { ctx: PeekPageCtx }) {
       img.onload = () => {
         const max = 1280;
         const scale = Math.min(1, max / Math.max(img.width, img.height));
-        if (scale >= 1) { ctx.onWallUpload?.(url); return; }
+        if (scale >= 1) { cb(url); return; }
         const canvas = document.createElement('canvas');
         canvas.width = Math.max(1, Math.round(img.width * scale));
         canvas.height = Math.max(1, Math.round(img.height * scale));
         const g = canvas.getContext('2d');
-        if (!g) { ctx.onWallUpload?.(url); return; }
+        if (!g) { cb(url); return; }
         g.drawImage(img, 0, 0, canvas.width, canvas.height);
-        try { ctx.onWallUpload?.(canvas.toDataURL('image/jpeg', 0.86)); }
-        catch { ctx.onWallUpload?.(url); }
+        try { cb(canvas.toDataURL('image/jpeg', 0.86)); }
+        catch { cb(url); }
       };
-      img.onerror = () => ctx.onWallUpload?.(url);
+      img.onerror = () => cb(url);
       img.src = url;
     };
     reader.readAsDataURL(f);
   };
+  const onPickHomeWall = (e: ChangeEvent<HTMLInputElement>) => pickImage(e, (src) => ctx.onWallUpload?.(src));
+  const onPickLockWall = (e: ChangeEvent<HTMLInputElement>) => pickImage(e, (src) => ctx.onLockWallUpload?.(src));
 
   const groupCard = 'mx-4 overflow-hidden rounded-[20px] bg-white/60 shadow-[0_8px_28px_rgba(17,24,39,0.07)] ring-1 ring-white/70 backdrop-blur-2xl dark:bg-white/[0.06] dark:ring-white/[0.09]';
   const sectionTitle = 'mb-2 mt-6 px-8 text-[13px] text-muted-foreground';
@@ -3204,18 +3213,18 @@ export function PeekThemesPage({ ctx }: { ctx: PeekPageCtx }) {
           TA 的手机当前用的是{TA_APPEARANCES.find((o) => o.value === appearance)?.name}外观
         </p>
 
-        {/* 壁纸 */}
+        {/* 壁纸（v4.9.88 机主令：主屏/锁屏可分别从机主手机上传不同的图） */}
         <div className={sectionTitle}>壁纸</div>
         <div className="grid grid-cols-2 items-stretch gap-3 px-0">
           <div className="flex flex-col overflow-hidden rounded-[20px] bg-white/60 p-3 shadow-[0_8px_28px_rgba(17,24,39,0.07)] ring-1 ring-white/70 backdrop-blur-2xl dark:bg-white/[0.06] dark:ring-white/[0.09]">
             <div className="flex min-h-[20px] items-center gap-1.5">
               <ImageIcon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" strokeWidth={2.2} aria-hidden="true" />
-              <span className="text-[13px] font-semibold leading-tight text-foreground">TA 的壁纸</span>
+              <span className="text-[13px] font-semibold leading-tight text-foreground">主屏壁纸</span>
             </div>
             <div className="relative mt-2 h-[118px] w-[62px] self-center overflow-hidden rounded-[12px] border border-border/70 shadow-[0_2px_8px_rgba(0,0,0,0.18)]">
               {ctx.wall?.src ? (
                 // eslint-disable-next-line @next/next/no-img-element
-                <img src={ctx.wall.src} alt="TA 的壁纸" className="absolute inset-0 h-full w-full object-cover" />
+                <img src={ctx.wall.src} alt="TA 的主屏壁纸" className="absolute inset-0 h-full w-full object-cover" />
               ) : (
                 <div
                   className="absolute inset-0"
@@ -3229,18 +3238,38 @@ export function PeekThemesPage({ ctx }: { ctx: PeekPageCtx }) {
               </div>
             </div>
             <p className="mt-2 line-clamp-2 text-center text-[11px] leading-none text-muted-foreground">
-              {uploaded ? '机主给 TA 传的壁纸' : (ctx.pack.device.wallpaper || 'TA 的壁纸')}
+              {uploaded ? '机主给 TA 传的主屏壁纸' : (ctx.pack.device.wallpaper || 'TA 的主屏壁纸')}
             </p>
+            <div className="mt-2 flex items-center justify-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => fileRef.current?.click()}
+                className="flex items-center gap-1 rounded-full bg-white/80 px-2.5 py-1.5 text-[11px] font-medium text-foreground shadow-sm ring-1 ring-black/[0.06] backdrop-blur-xl transition active:scale-95 dark:bg-white/10 dark:ring-white/10"
+              >
+                <ImageIcon className="h-3.5 w-3.5" strokeWidth={2.2} aria-hidden="true" />
+                从手机上传
+              </button>
+              {uploaded && (
+                <button
+                  type="button"
+                  onClick={() => ctx.onWallReset?.()}
+                  className="flex items-center gap-1 rounded-full bg-white/80 px-2.5 py-1.5 text-[11px] font-medium text-[#a17207] shadow-sm ring-1 ring-black/[0.06] backdrop-blur-xl transition active:scale-95 dark:bg-white/10 dark:ring-white/10 dark:text-[#ffd35c]"
+                >
+                  <Sparkles className="h-3.5 w-3.5" strokeWidth={2.2} aria-hidden="true" />
+                  恢复
+                </button>
+              )}
+            </div>
           </div>
           <div className="flex flex-col overflow-hidden rounded-[20px] bg-white/60 p-3 shadow-[0_8px_28px_rgba(17,24,39,0.07)] ring-1 ring-white/70 backdrop-blur-2xl dark:bg-white/[0.06] dark:ring-white/[0.09]">
             <div className="flex min-h-[20px] items-center gap-1.5">
               <Lock className="h-3.5 w-3.5 shrink-0 text-muted-foreground" strokeWidth={2.2} aria-hidden="true" />
-              <span className="text-[13px] font-semibold leading-tight text-foreground">TA 的锁屏</span>
+              <span className="text-[13px] font-semibold leading-tight text-foreground">锁屏壁纸</span>
             </div>
             <div className="relative mt-2 h-[118px] w-[62px] self-center overflow-hidden rounded-[12px] border border-border/70 shadow-[0_2px_8px_rgba(0,0,0,0.18)]">
-              {ctx.wall?.src ? (
+              {(ctx.wall?.lockSrc ?? ctx.wall?.src) ? (
                 // eslint-disable-next-line @next/next/no-img-element
-                <img src={ctx.wall.src} alt="TA 的锁屏壁纸" className="absolute inset-0 h-full w-full object-cover" />
+                <img src={ctx.wall?.lockSrc ?? ctx.wall?.src ?? ''} alt="TA 的锁屏壁纸" className="absolute inset-0 h-full w-full object-cover" />
               ) : (
                 <div
                   className="absolute inset-0"
@@ -3255,42 +3284,50 @@ export function PeekThemesPage({ ctx }: { ctx: PeekPageCtx }) {
               </div>
             </div>
             <p className="mt-2 text-center text-[11px] leading-none text-muted-foreground">
-              {uploaded ? '锁屏也换上了机主传的壁纸' : '锁屏同款壁纸 · 时间是 TA 想你的时刻'}
+              {lockUploaded ? '机主给 TA 传的锁屏壁纸' : '没单独传图时跟主屏同一张'}
             </p>
+            <div className="mt-2 flex items-center justify-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => lockFileRef.current?.click()}
+                className="flex items-center gap-1 rounded-full bg-white/80 px-2.5 py-1.5 text-[11px] font-medium text-foreground shadow-sm ring-1 ring-black/[0.06] backdrop-blur-xl transition active:scale-95 dark:bg-white/10 dark:ring-white/10"
+              >
+                <ImageIcon className="h-3.5 w-3.5" strokeWidth={2.2} aria-hidden="true" />
+                从手机上传
+              </button>
+              {lockUploaded && (
+                <button
+                  type="button"
+                  onClick={() => ctx.onLockWallReset?.()}
+                  className="flex items-center gap-1 rounded-full bg-white/80 px-2.5 py-1.5 text-[11px] font-medium text-[#a17207] shadow-sm ring-1 ring-black/[0.06] backdrop-blur-xl transition active:scale-95 dark:bg-white/10 dark:ring-white/10 dark:text-[#ffd35c]"
+                >
+                  <Sparkles className="h-3.5 w-3.5" strokeWidth={2.2} aria-hidden="true" />
+                  恢复
+                </button>
+              )}
+            </div>
           </div>
         </div>
 
-        {/* 机主上传壁纸（v4.9.80 机主令「TA 的壁纸可以从手机上传」） */}
-        <div className="mt-3 flex items-center justify-center gap-2.5 px-4">
-          <button
-            type="button"
-            onClick={() => fileRef.current?.click()}
-            className="flex items-center gap-1.5 rounded-full bg-white/70 px-4 py-2 text-[13px] font-medium text-foreground shadow-sm ring-1 ring-white/70 backdrop-blur-xl transition active:scale-95 dark:bg-white/10 dark:ring-white/10"
-          >
-            <ImageIcon className="h-4 w-4" strokeWidth={2.2} aria-hidden="true" />
-            从手机上传壁纸
-          </button>
-          {uploaded && (
-            <button
-              type="button"
-              onClick={() => ctx.onWallReset?.()}
-              className="flex items-center gap-1.5 rounded-full bg-white/70 px-4 py-2 text-[13px] font-medium text-[#a17207] shadow-sm ring-1 ring-white/70 backdrop-blur-xl transition active:scale-95 dark:bg-white/10 dark:ring-white/10 dark:text-[#ffd35c]"
-            >
-              <Sparkles className="h-4 w-4" strokeWidth={2.2} aria-hidden="true" />
-              换回 AI 壁纸
-            </button>
-          )}
-        </div>
+        {/* 主屏/锁屏各自的选图入口（v4.9.80 起可上传；v4.9.88 起两槽分开） */}
         <input
           ref={fileRef}
           type="file"
           accept="image/*"
-          aria-label="从手机上传 TA 的壁纸"
+          aria-label="从手机上传 TA 的主屏壁纸"
           className="hidden"
-          onChange={onPickWall}
+          onChange={onPickHomeWall}
+        />
+        <input
+          ref={lockFileRef}
+          type="file"
+          accept="image/*"
+          aria-label="从手机上传 TA 的锁屏壁纸"
+          className="hidden"
+          onChange={onPickLockWall}
         />
         <p className="mt-2 px-8 text-center text-[11px] leading-relaxed text-muted-foreground">
-          上传后 TA 的主屏和锁屏立刻换上这张壁纸 · 没传图时由 AI 按 TA 人设自动生成
+          主屏与锁屏可以分别上传不同的图 · 没传图时由 AI 按 TA 人设自动生成
         </p>
 
         {/* 图标样式 */}

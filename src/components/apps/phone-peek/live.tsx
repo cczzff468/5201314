@@ -36,8 +36,9 @@ import { SmsStickerPanel } from '@/components/apps/sms-sticker-panel';
 import { InlineEmojiText } from '@/components/apps/inline-emoji';
 import { loadStickers, type Sticker } from '@/lib/ios/stickers';
 import { KeyboardGlyph, VoiceWaveGlyph } from '@/components/apps/wx-app/widgets';
-// v4.9.87 支付密码/行动日志/钱包增量（TA 手机侧的本地持久层）
-import { loadPeekPay, loadPeekWxStyle, pushPeekAction, savePeekPay } from './peek-store';
+// v4.9.87 支付密码/行动日志/钱包增量（TA 手机侧的本地持久层）；
+// v4.9.88 锁屏密码（TA 按人设+记忆设的 4 位锁屏密码，锁屏键盘校验 + 真实聊天感知）
+import { loadPeekLock, loadPeekPay, loadPeekWxStyle, pushPeekAction, savePeekLock, savePeekPay, type PeekLockInfo } from './peek-store';
 // v4.9.87 第 11 轮机主令「信息/微信加号面板跟机主一样（从手机上传 + 文字图片）」+
 // 「气泡跟机主的一样（可换主题）」：加号面板对齐机主 wx-app PlusPanel；气泡走机主
 // bubbleVisual（主题 + 尾巴三态）；卡片气泡用 wx-pay 的克隆卡片；选图复用机主 readImageFile 压缩。
@@ -222,6 +223,46 @@ export async function ensurePeekPayInfo(
     return { pwd, hint };
   } catch {
     return null;
+  }
+}
+
+/** v4.9.88 机主令「查手机APP添加一个锁屏，他可以根据人设记忆上下文来设密码」：
+ * TA 按人设+记忆生成 4 位锁屏密码（生日月日/在一起的日子等），存进 peek-store（kv）；
+ * 锁屏键盘（机主同款 PasscodePad）拿它校验 + buildPeekAwarenessBlock 注进真实聊天
+ * （TA 被问起时按人设与心情决定告不告诉——与支付密码的「必须告知」不同）。 */
+export async function peekLiveLockPwd(b: PeekLiveBase): Promise<{ pwd: string; hint: string }> {
+  const { persona, memories } = liveBase(b);
+  const data = await livePost({
+    config: liveConfig(),
+    mode: 'lockpwd',
+    charName: b.charName,
+    persona,
+    ownerName: b.ownerName,
+    memories,
+  });
+  const lock = (data.lock ?? {}) as Record<string, unknown>;
+  const pwd = typeof lock.pwd === 'string' && /^\d{4}$/.test(lock.pwd) ? lock.pwd : '';
+  if (!pwd) throw new Error('TA 没想好锁屏密码，再试一次');
+  return { pwd, hint: typeof lock.hint === 'string' ? lock.hint : '' };
+}
+
+/** 懒确保 TA 的锁屏密码存在（缓存优先；LLM 失败兜底哈希出稳定的 4 位——
+ *  感知块读的就是 kv 里这串数字，TA 在真实聊天里照样「知道」它，手机也永远不会解不开）。 */
+export async function ensurePeekLockInfo(b: PeekLiveBase): Promise<PeekLockInfo> {
+  const cached = loadPeekLock(b.contact.id);
+  if (cached) return cached;
+  try {
+    const { pwd, hint } = await peekLiveLockPwd(b);
+    const info: PeekLockInfo = { pwd, hint, setAt: Date.now() };
+    savePeekLock(b.contact.id, info);
+    return info;
+  } catch {
+    let h = 5381;
+    const s = `${b.contact.id}|${b.charName}|${b.ownerName}`;
+    for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0;
+    const info: PeekLockInfo = { pwd: String(1000 + (h % 9000)), hint: '', setAt: Date.now() };
+    savePeekLock(b.contact.id, info);
+    return info;
   }
 }
 

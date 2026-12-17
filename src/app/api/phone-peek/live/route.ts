@@ -18,6 +18,9 @@ export const runtime = 'nodejs';
  * - mode=paypwd（v4.9.87 机主令「他可以根据人设记忆上下文来设置支付密码」）：
  *   按人设+记忆生成 TA 会设的 6 位微信支付密码（纪念日/生日等有意义的数字）+ 原因 hint，
  *   前端存入 kv 供支付密码键盘校验 + 注入真实聊天的感知块（TA 被问起要能答上来）。
+ * - mode=lockpwd（v4.9.88 机主令「查手机添加锁屏，他可以根据人设记忆上下文来设密码」）：
+ *   按人设+记忆生成 TA 会设的 4 位手机锁屏密码 + 原因 hint，前端存 kv 供锁屏键盘校验 +
+ *   注入真实聊天感知块（TA 被问起按人设决定告不告诉）。
  *
  * 请求：{ config?, mode, charName, persona?, ownerName?, memories?,
  *         peer?: { name, relation, lines? }, turns?: { me: boolean, text: string, kind?: 'text'|'voice'|'image'|'sticker'|'redpacket'|'transfer'|'family'|'location'|'textcard', dur?: number, amount?: number }[],
@@ -355,6 +358,31 @@ export async function POST(req: NextRequest) {
       const hint = str(raw?.hint, 60);
       if (!/^\d{6}$/.test(pwd)) return NextResponse.json({ error: 'TA 没想好密码，再试一次' }, { status: 502 });
       return NextResponse.json({ pay: { pwd, hint } });
+    }
+
+    // ---------------- mode=lockpwd：TA 按人设记忆设手机锁屏密码（v4.9.88 机主令「查手机添加锁屏」） ----------------
+    if (mode === 'lockpwd') {
+      const system = [
+        `你正在扮演「${charName}」，在TA自己的 iPhone 上设置锁屏密码（4位数字）。`,
+        persona ? `TA的人设：${persona}` : '',
+        memories ? `【${charName}与${ownerName}的记忆库】\n${memories}` : '',
+        '设置要求：',
+        `1. 从${charName}的人生里挑一个对TA真正有意义的 4 位数字——TA自己的生日月日、与${ownerName}在一起的日子、初次见面的日子、TA的幸运数字组合等（记忆库里能找到真实日期就优先用它，像真人设密码那样好记又有意义）；`,
+        '2. hint 用第一人称一句话说明为什么是这个数字（30字内，如「我们在一起那天呀」）；',
+        '3. 只输出一个 JSON 对象：{ "pwd": "4位数字字符串", "hint": "原因" }。字符串内不要英文双引号。',
+      ]
+        .filter(Boolean)
+        .join('\n');
+      const raw = looseJson(
+        (await completeWithFallback(config, [
+          { role: 'system', content: system },
+          { role: 'user', content: '请生成TA会设置的锁屏密码，只输出 JSON。' },
+        ])).text,
+      );
+      const pwd = str(raw?.pwd, 4);
+      const hint = str(raw?.hint, 60);
+      if (!/^\d{4}$/.test(pwd)) return NextResponse.json({ error: 'TA 没想好锁屏密码，再试一次' }, { status: 502 });
+      return NextResponse.json({ lock: { pwd, hint } });
     }
 
     // ---------------- mode=calllog：展开一通电话的通话内容 ----------------
