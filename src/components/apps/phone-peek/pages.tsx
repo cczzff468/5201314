@@ -52,10 +52,11 @@ import {
   Clock, Delete, Droplets, Grid3X3, Heart, Image as ImageIcon, Images, Info, Landmark, Lock,
   MessageCircle, MoreHorizontal, Music2, Package, Phone, PhoneIncoming, PhoneMissed,
   Plane, Play, Plus, RefreshCw, ScanLine, Search, SendHorizontal, Share2, ShieldCheck, Signal, SlidersHorizontal, Smile,
-  Sparkles, Star, Sun, Thermometer, Timer, Trash2, User, UserPlus, UserRound, Users, Video,
+  Sparkles, Square, Star, Sun, Thermometer, Timer, Trash2, User, UserPlus, UserRound, Users, Video,
   Voicemail, Volume2, Wifi, Wind, X, Zap,
 } from 'lucide-react';
 import { DefaultAvatar } from '@/components/apps/default-avatar';
+import { InlineEmojiText } from '@/components/apps/inline-emoji';
 import { BackToHome } from '@/components/ios/BackToHome';
 import { GlassButton } from '@/components/ios/GlassButton';
 import { IOSNavBar, IOSScreen } from '@/components/ios/IOSNavBar';
@@ -90,8 +91,13 @@ import {
 // 通话内容展开（PeekCallLogCard）/ 真按钮行（PeekActionButtons）
 import {
   PeekActionButtons, PeekCallLogCard, PeekCallScreen, PeekChatComposer, PeekPeerChatPage,
-  peekLiveChat, type PeekChatTurn, type PeekPeer,
+  peekLiveChat, peekLiveToOwner, type PeekChatTurn, type PeekPeer,
 } from './live';
+// v4.9.86 机主令「可以给我打电话、发消息」：复用既有链路——
+// triggerBlockCall = 全套真来电（守卫+通知+iOS全屏来电+接听进电话App+未接落记录留言）；
+// deliverProactiveMsg = 把 TA 的话投递进真实聊天（落库+灵动岛/横幅+未读角标）
+import { triggerBlockCall } from '@/lib/ios/proactive-call';
+import { deliverProactiveMsg } from '@/lib/ios/proactive-msg';
 
 // ---------------- 视觉令牌（灰白毛玻璃胶囊——仍给未点名改造的旧风格页用） ----------------
 
@@ -116,6 +122,8 @@ export interface PeekPageCtx {
   ownerName: string;
   /** 机主头像（null = 兜底剪影） */
   ownerAvatar: string | null;
+  /** v4.9.86 机主令「如果是我，就显示我的手机号」：机主联系人档案里的真实手机号（未填 = 空串，展示时兜底） */
+  ownerPhone?: string;
   /** 「换一批」进行中的 section（转圈禁点） */
   busySection: PeekSection | null;
   /** 「换一批」进行中的通用 App（apps 段） */
@@ -316,16 +324,73 @@ interface WxSession {
 /** 微信聊天页气泡：TA 自己 = 右侧 #95EC69 绿泡；对方 = 左侧白泡（深色 #2C2C2E）
  * v4.9.85：支持 voice（波形+时长）/ image（照片卡）两种特殊消息 */
 function WxChatBubble({
-  me, text, kind = 'text', dur, avatar,
-}: { me: boolean; text: string; kind?: 'text' | 'voice' | 'image'; dur?: number; avatar: ReactNode }) {
+  me, text, kind = 'text', dur, src, wave, avatar,
+}: {
+  me: boolean;
+  text: string;
+  kind?: 'text' | 'voice' | 'image' | 'sticker';
+  dur?: number;
+  /** v4.9.86 语音可回放 blobURL / 表情包图 / 实拍照片 dataURL */
+  src?: string;
+  /** v4.9.86 真录音波形（22 根 0~1） */
+  wave?: number[];
+  avatar: ReactNode;
+}) {
+  /** 真语音回放（机主同款：点气泡播放/停） */
+  const [playing, setPlaying] = useState(false);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  useEffect(
+    () => () => {
+      audioRef.current?.pause();
+      audioRef.current = null;
+    },
+    [],
+  );
+  const togglePlay = () => {
+    if (!src) return;
+    if (playing) {
+      audioRef.current?.pause();
+      setPlaying(false);
+      return;
+    }
+    const a = audioRef.current ?? new Audio(src);
+    audioRef.current = a;
+    a.onended = () => setPlaying(false);
+    void a.play().then(() => setPlaying(true)).catch(() => undefined);
+  };
+  const waveBars = wave && wave.length > 0 ? wave.slice(0, 22) : [0.35, 0.6, 0.45, 0.75, 0.55, 0.85, 0.5, 0.3, 0.65, 0.4, 0.7, 0.45, 0.58, 0.8, 0.36, 0.62, 0.48, 0.72, 0.42, 0.66, 0.38, 0.56];
+
+  if (kind === 'sticker') {
+    return (
+      <div className={`flex w-full items-end gap-2 ${me ? 'justify-end' : 'justify-start'}`}>
+        {!me && avatar}
+        {/* 表情包大图（机主 StickerMsgBubble 同款：无气泡底） */}
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={src} alt={text || '表情包'} className="h-[124px] max-w-[150px] rounded-[6px] object-contain" draggable={false} />
+        {me && avatar}
+      </div>
+    );
+  }
+
   let body: ReactNode;
   if (kind === 'voice') {
     body = (
       <span className="flex items-center gap-1.5">
-        <Play className="h-[15px] w-[15px] shrink-0 fill-current opacity-80" aria-hidden="true" />
+        <button
+          type="button"
+          onClick={src ? togglePlay : undefined}
+          aria-label={src ? (playing ? '暂停语音' : '播放语音') : '语音消息'}
+          className={`shrink-0 transition active:scale-90 ${src ? '' : 'cursor-default'}`}
+        >
+          {playing ? (
+            <Square className="h-[13px] w-[13px] fill-current opacity-80" aria-hidden="true" />
+          ) : (
+            <Play className="h-[15px] w-[15px] fill-current opacity-80" aria-hidden="true" />
+          )}
+        </button>
         <span className="flex items-end gap-[2px]" aria-hidden="true">
-          {[6, 11, 8, 14, 10, 16, 9, 5, 12, 7].map((h, k) => (
-            <span key={k} className="inline-block w-[2.5px] rounded-full bg-current opacity-70" style={{ height: h }} />
+          {waveBars.map((v, k) => (
+            <span key={k} className="inline-block w-[2.5px] rounded-full bg-current opacity-70" style={{ height: Math.max(4, Math.round(v * 17)) }} />
           ))}
         </span>
         <span className="shrink-0 pl-0.5 text-[12px] tabular-nums opacity-80" data-testid="peek-wx-voice-dur">
@@ -338,14 +403,20 @@ function WxChatBubble({
     body = (
       <span className="block w-[168px]">
         <span className="flex h-[120px] items-end justify-end overflow-hidden rounded-[10px] bg-gradient-to-br from-[#ffd9c0] to-[#e2a58c] px-2 pb-1.5 dark:from-[#5a4638] dark:to-[#3d2f26]">
-          <ImageIcon className="h-7 w-7 text-white/85" strokeWidth={1.6} aria-hidden="true" />
+          {src ? (
+            /* 现场拍的照片显示真图 */
+            /* eslint-disable-next-line @next/next/no-img-element */
+            <img src={src} alt={m ? m[1] : text} className="h-full w-full object-cover" draggable={false} />
+          ) : (
+            <ImageIcon className="h-7 w-7 text-white/85" strokeWidth={1.6} aria-hidden="true" />
+          )}
         </span>
         <span className="mt-1 block truncate text-[12px] font-medium opacity-90">{m ? m[1] : text}</span>
         {m ? <span className="block truncate text-[11px] opacity-65">{m[2]}</span> : null}
       </span>
     );
   } else {
-    body = text;
+    body = <InlineEmojiText app="wx" text={text} imgSize={22} className="inline" />;
   }
   return (
     <div className={`flex w-full items-end gap-2 ${me ? 'justify-end' : 'justify-start'}`}>
@@ -543,6 +614,8 @@ export function PeekWxPage({ ctx, realMsgs, realSource }: { ctx: PeekPageCtx; re
                   text={ln.text}
                   kind={ln.kind}
                   dur={ln.dur}
+                  src={ln.src}
+                  wave={ln.wave}
                   avatar={ln.me ? taAvatarEl : <WxAvatar src={openChat.avatar} alt={openChat.name} size={38} />}
                 />
               ))
@@ -581,8 +654,18 @@ export function PeekWxPage({ ctx, realMsgs, realSource }: { ctx: PeekPageCtx; re
             value={chatInput}
             onChange={setChatInput}
             onSend={(t) => sendLiveTurn({ me: true, text: t, kind: 'text' })}
-            onSendVoice={(sec) => sendLiveTurn({ me: true, text: '', kind: 'voice', dur: sec })}
-            onSendImage={(caption) => sendLiveTurn({ me: true, text: caption, kind: 'image' })}
+            onSendVoice={(v) =>
+              sendLiveTurn({
+                me: true,
+                text: v.transcript || `（${v.sec}秒语音）`,
+                kind: 'voice',
+                dur: v.sec,
+                wave: v.wave,
+                src: v.audioUrl || undefined,
+              })
+            }
+            onSendImage={(caption, src) => sendLiveTurn({ me: true, text: caption, kind: 'image', src })}
+            onSendSticker={(s) => sendLiveTurn({ me: true, text: s.meaning, kind: 'sticker', src: s.src })}
             photos={pack.album.map((p) => ({ title: p.title, desc: p.desc }))}
             busy={typingNow}
             testId="peek-wx-chat-input"
@@ -1149,16 +1232,15 @@ export function PeekSmsPage({ ctx }: { ctx: PeekPageCtx }) {
               }
               className={`relative flex w-full items-center gap-3 overflow-hidden rounded-[22px] p-3.5 text-left transition active:scale-[0.98] ${GLASS}`}
             >
-              <Heart className="absolute -right-3 -top-3 h-16 w-16 fill-[#e8617c] opacity-10" aria-hidden="true" />
               {ownerAvatar ? (
                 // eslint-disable-next-line @next/next/no-img-element
-                <img src={ownerAvatar} alt="" className="h-[52px] w-[52px] shrink-0 rounded-full object-cover ring-2 ring-[#f2b6c1]" />
+                <img src={ownerAvatar} alt="" className="h-[52px] w-[52px] shrink-0 rounded-full object-cover" />
               ) : (
                 <DefaultAvatar size={52} className="shrink-0" />
               )}
               <div className="min-w-0 flex-1">
                 <p className="truncate text-[15px] font-semibold text-foreground">{pack.remark || ownerName || '机主'}</p>
-                <p className="mt-0.5 truncate text-[12px] text-muted-foreground">{ownerName || '机主'} · TA 的对象</p>
+                <p className="mt-0.5 truncate text-[12px] text-muted-foreground">{ownerName || '机主'}</p>
               </div>
             </button>
             {pack.wxChats.map((c, i) => (
@@ -1305,6 +1387,14 @@ export function PeekCallsPage({ ctx }: { ctx: PeekPageCtx }) {
       relation: rel ? `TA 的${rel}` : '通话记录里的联系人',
       lines: peerLines,
     };
+    /** v4.9.86 机主令：打给机主 = TA 打给我（机主的手机响起来，接听进电话 App 真和 TA 通话） */
+    const dialOwnerAsTa = () => {
+      const ok = triggerBlockCall(
+        ctx.contact,
+        `${ctx.charName}突然想${ownerName || '对象'}了，随手拨了个电话过去，想听听TA的声音、说说最近的事`,
+      );
+      if (!ok) showToast('现在不太方便拨，稍后再试');
+    };
     return (
       <div className="peek-page-in relative flex h-full w-full flex-col overflow-hidden bg-background text-foreground">
         {callPeer && (
@@ -1321,18 +1411,15 @@ export function PeekCallsPage({ ctx }: { ctx: PeekPageCtx }) {
           left={<BackToHome className="static!" onClick={() => setOpenCallName(null)} />}
         />
         <div className="min-h-0 flex-1 overflow-y-auto pb-8">
-          {/* 头部头像关系行 */}
+          {/* 头部头像行 */}
           <div className="flex flex-col items-center gap-2 pb-2 pt-5">
             {isOwner && ownerAvatar ? (
               // eslint-disable-next-line @next/next/no-img-element
-              <img src={ownerAvatar} alt="" className="h-[88px] w-[88px] rounded-full object-cover ring-2 ring-[#f2b6c1]" />
+              <img src={ownerAvatar} alt="" className="h-[88px] w-[88px] rounded-full object-cover" />
             ) : (
               <DefaultAvatar size={88} />
             )}
             <p className="text-[24px] font-bold leading-tight">{openCallName}</p>
-            <span className="rounded-full bg-muted px-3 py-1 text-[12px] font-medium text-muted-foreground">
-              {rel ? `TA 的${rel}` : isOwner ? 'TA 的对象' : '通话记录里的联系人'}
-            </span>
           </div>
           {/* 该名下通话列表（点哪条展开哪条的通话内容） */}
           <div className="px-4 pt-4">
@@ -1365,24 +1452,20 @@ export function PeekCallsPage({ ctx }: { ctx: PeekPageCtx }) {
                 ctx={ctx}
                 peer={detailPeer}
                 call={{ kind: activeCall.kind, when: activeCall.when }}
-                onCall={isOwner ? undefined : () => setCallPeer(detailPeer)}
               />
             </div>
           )}
-          {/* 真拨号（机主行不给打——打给自己怪怪的） */}
+          {/* 真拨号（v4.9.86：机主行也真能打——TA 打给我；其余替 TA 拨给对面） */}
           <div className="px-4">
             <button
               type="button"
-              onClick={() => (isOwner ? showToast('这是机主自己的号码呀') : setCallPeer(detailPeer))}
+              onClick={() => (isOwner ? dialOwnerAsTa() : setCallPeer(detailPeer))}
               data-testid="peek-call-detail-dial"
               className="mx-auto mt-5 flex h-[52px] w-[220px] items-center justify-center gap-2 rounded-full bg-[#34C759] text-[16px] font-semibold text-white shadow-lg transition active:scale-95"
             >
               <Phone className="h-5 w-5 fill-white" aria-hidden="true" />
-              打给 {openCallName}
+              {isOwner ? '打给 TA' : `打给 ${openCallName}`}
             </button>
-            {isOwner ? (
-              <p className="mt-3 text-center text-[11px] leading-relaxed text-muted-foreground/70">想 TA 了就用你自己的手机打给 TA 吧</p>
-            ) : undefined}
           </div>
         </div>
         {toastMsg && <PeekToast msg={toastMsg} />}
@@ -1507,11 +1590,8 @@ export function PeekCallsPage({ ctx }: { ctx: PeekPageCtx }) {
 
         {tab === 'favorites' && (
           <div className="flex-1 overflow-y-auto px-4 pb-2">
-            <div className="flex flex-col items-center justify-center gap-2 px-10 pt-8 text-center">
-              <Star className="h-10 w-10 fill-[#F5B800] text-[#F5B800]" aria-hidden="true" />
-              <p className="text-[15px] font-semibold text-foreground">个人收藏</p>
-            </div>
-            <ul className="mt-4 overflow-hidden rounded-[14px] bg-card">
+            {/* v4.9.86 机主令：个人收藏页不再摆「个人收藏」标题与星星图标（都在收藏夹里，再挂星多余） */}
+            <ul className="mt-2 overflow-hidden rounded-[14px] bg-card">
               <li>
                 <button
                   type="button"
@@ -1539,10 +1619,6 @@ export function PeekCallsPage({ ctx }: { ctx: PeekPageCtx }) {
                     )}
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-[16px] font-semibold leading-snug text-foreground">{pack.remark || ownerName || '机主'}</span>
-                      <span className="mt-0.5 flex items-center gap-1 text-[12.5px] text-muted-foreground">
-                        <Star className="h-[13px] w-[13px] fill-[#F5B800] text-[#F5B800]" strokeWidth={0} />
-                        <span>最爱</span>
-                      </span>
                     </span>
                     <PhoneIncoming className="h-4 w-4 shrink-0 text-[#34C759]" strokeWidth={2.2} aria-hidden="true" />
                   </span>
@@ -1559,11 +1635,10 @@ export function PeekCallsPage({ ctx }: { ctx: PeekPageCtx }) {
                     <span className="flex min-w-0 flex-1 items-center gap-3 py-2.5 text-left">
                       <DefaultAvatar size={44} className="shrink-0" />
                       <span className="min-w-0 flex-1">
-                        <span className="block truncate text-[16px] font-semibold leading-snug text-foreground">{c.peer}</span>
-                        <span className="mt-0.5 flex items-center gap-1 text-[12.5px] text-muted-foreground">
-                          <Star className="h-[13px] w-[13px] text-[#F5B800]" strokeWidth={1.8} />
-                          <span>常联系 · {c.relation}</span>
-                        </span>
+                        <span className="block truncate text-[16px] font-semibold leading-snug text-foreground">{c.remark || c.peer}</span>
+                        {c.remark ? (
+                          <span className="mt-0.5 block truncate text-[12.5px] text-muted-foreground">{c.peer}</span>
+                        ) : null}
                       </span>
                     </span>
                   </button>
@@ -1597,17 +1672,16 @@ export function PeekCallsPage({ ctx }: { ctx: PeekPageCtx }) {
                 >
                   {ownerAvatar ? (
                     // eslint-disable-next-line @next/next/no-img-element
-                    <img src={ownerAvatar} alt="" className="h-11 w-11 shrink-0 rounded-full object-cover ring-2 ring-[#f2b6c1]" />
+                    <img src={ownerAvatar} alt="" className="h-11 w-11 shrink-0 rounded-full object-cover" />
                   ) : (
                     <DefaultAvatar size={44} className="shrink-0" />
                   )}
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-[16px] font-semibold leading-snug text-foreground">{pack.remark || ownerName || '机主'}</span>
                     <span className="mt-0.5 block truncate text-[12.5px] text-muted-foreground">
-                      {ownerName || '机主'} · TA 的对象
+                      {ownerName || '机主'}
                     </span>
                   </span>
-                  <Heart className="h-4 w-4 shrink-0 fill-[#e8617c] text-[#e8617c]" aria-hidden="true" />
                 </button>
               </li>
               {pack.wxChats.map((c, i) => (
@@ -1621,9 +1695,9 @@ export function PeekCallsPage({ ctx }: { ctx: PeekPageCtx }) {
                     <DefaultAvatar size={44} className="shrink-0" />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-[16px] font-semibold leading-snug text-foreground">{c.remark || c.peer}</span>
-                      <span className="mt-0.5 block truncate text-[12.5px] text-muted-foreground">
-                        {c.remark ? `${c.peer} · ${c.relation}` : c.relation}
-                      </span>
+                      {c.remark ? (
+                        <span className="mt-0.5 block truncate text-[12.5px] text-muted-foreground">{c.peer}</span>
+                      ) : null}
                     </span>
                     <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground/50" aria-hidden="true" />
                   </button>
@@ -3067,6 +3141,8 @@ function PeekContactDetailPage({
   /** v4.9.84：真打电话 / 真发消息的整页覆盖层 */
   const [callOpen, setCallOpen] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
+  /** v4.9.86 机主行「给我发消息」进行中（防重复点） */
+  const [ownerMsgBusy, setOwnerMsgBusy] = useState(false);
   const isOwnerRow = data.name === (ownerName || '机主');
   /** 给 live API 的对方上下文：TA 与对方最近的聊天行 */
   const peerCtxLines = useMemo(
@@ -3074,6 +3150,39 @@ function PeekContactDetailPage({
     [charName, data.lines, data.name],
   );
   const peer: PeekPeer = { name: data.name, relation: data.relation, lines: peerCtxLines };
+
+  /** v4.9.86 机主令「可以给我打电话」：TA 的手机拨机主号 → 机主的手机响起来（接听进电话 App 真和 TA 通话） */
+  const callMeAsTa = () => {
+    const ok = triggerBlockCall(
+      ctx.contact,
+      `${ctx.charName}突然想${ownerName || '对象'}了，随手拨了个电话过去，想听听TA的声音、说说最近的事`,
+    );
+    if (!ok) showToast('现在不太方便拨，稍后再试');
+  };
+
+  /** v4.9.86 机主令「可以给我发消息」：生成 TA 想发给对象的一条微信 → 投递进真实聊天（去自己的微信看） */
+  const msgMeAsTa = () => {
+    if (ownerMsgBusy) return;
+    setOwnerMsgBusy(true);
+    void (async () => {
+      try {
+        const text = await peekLiveToOwner(
+          { contact: ctx.contact, charName, ownerName: ownerName || '机主' },
+          [],
+        );
+        if (!text) throw new Error('TA 没想好说什么，再试一次');
+        await deliverProactiveMsg('wx', ctx.contact, [text], {
+          kind: 'auto',
+          note: '机主在查手机里从 TA 的通讯录点了一下「发消息」',
+        });
+        showToast('TA 给你发了一条微信，去自己的微信看看吧');
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : '消息没发出去，再试一次');
+      } finally {
+        setOwnerMsgBusy(false);
+      }
+    })();
+  };
   const callKindIcon = (kind: PeekCall['kind']) =>
     kind === 'out' ? (
       <ArrowUpRight className="h-[13px] w-[13px] text-muted-foreground" strokeWidth={2.4} />
@@ -3134,11 +3243,8 @@ function PeekContactDetailPage({
             )}
           </span>
           <p className="mt-3 text-[24px] font-bold leading-tight">{data.displayName || data.name}</p>
-          <span className="mt-1.5 rounded-full bg-[#e8f2ff] px-3 py-1 text-[11.5px] font-medium text-[#007AFF] shadow-sm ring-1 ring-[#9fc9ff]/50 backdrop-blur-xl dark:bg-[#0A84FF]/20 dark:text-[#7ab5ff] dark:ring-[#0A84FF]/30">
-            {data.relation}
-          </span>
           {data.displayName && data.displayName !== data.name ? (
-            <p className="mt-1 text-[13px] text-muted-foreground">昵称：{data.name}</p>
+            <p className="mt-1.5 text-[13px] text-muted-foreground">昵称：{data.name}</p>
           ) : null}
         </div>
 
@@ -3146,14 +3252,13 @@ function PeekContactDetailPage({
         {/* 信息行组 */}
         <PeekCardGroup title="基本信息" icon={<UserRound className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />}>
           {data.peerRemark ? <PeekDetailRow label="备注" value={data.peerRemark} /> : null}
-          <PeekDetailRow label="关系" value={data.relation} />
           <PeekDetailRow
             label="来源"
             value={isOwnerRow ? '微信置顶聊天' : data.isService ? '短信服务号' : '手机通讯录'}
           />
           <PeekDetailRow
             label="手机号"
-            value={isOwnerRow ? '就是你现在用的这个号' : peekPhoneOf(data.name, data.isService)}
+            value={isOwnerRow ? (ctx.ownerPhone || peekPhoneOf(data.name, data.isService)) : peekPhoneOf(data.name, data.isService)}
           />
         </PeekCardGroup>
 
@@ -3175,17 +3280,12 @@ function PeekContactDetailPage({
           </>
         )}
 
-        {/* 操作行（v4.9.84：真打电话 / 真发消息；机主行与服务号只能看） */}
+        {/* 操作行（v4.9.84 真打电话/发消息；v4.9.86 机主行也能打——TA 打给我、TA 给我发消息；
+            机主号提示删除——现在真能打了；服务号仍只能看） */}
         <PeekActionButtons
-          onCall={isOwnerRow || data.isService ? null : () => setCallOpen(true)}
-          onMessage={isOwnerRow || data.isService ? null : () => setChatOpen(true)}
-          hint={
-            isOwnerRow
-              ? '这是机主的号码——想聊就用你自己的手机聊'
-              : data.isService
-                ? '服务号接不了电话也回不了消息'
-                : undefined
-          }
+          onCall={data.isService ? null : isOwnerRow ? callMeAsTa : () => setCallOpen(true)}
+          onMessage={data.isService ? null : isOwnerRow ? (ownerMsgBusy ? null : msgMeAsTa) : () => setChatOpen(true)}
+          hint={data.isService ? '服务号接不了电话也回不了消息' : isOwnerRow && ownerMsgBusy ? 'TA 正在打字…' : undefined}
         />
       </div>
       {toastMsg && <PeekToast msg={toastMsg} />}
@@ -3284,7 +3384,7 @@ export function PeekContactsPage({ ctx }: { ctx: PeekPageCtx }) {
       </div>
       {/* 分组白卡列表（v4.9.83：底部悬浮胶囊导航让位） */}
       <div className="min-h-0 flex-1 overflow-y-auto pb-[104px]">
-        {/* 机主置顶卡（主名 = TA 给机主设的备注名） */}
+        {/* 机主置顶卡（主名 = TA 给机主设的备注名；v4.9.86 不再描边/不挂「TA 的对象」标签） */}
         {ownerVisible && (
           <div className="mx-4 mb-3 mt-1 overflow-hidden rounded-[20px] bg-white/60 shadow-[0_8px_28px_rgba(17,24,39,0.07)] ring-1 ring-white/70 backdrop-blur-2xl dark:bg-white/[0.06] dark:ring-white/[0.09]">
             <button
@@ -3305,14 +3405,14 @@ export function PeekContactsPage({ ctx }: { ctx: PeekPageCtx }) {
             >
               {ownerAvatar ? (
                 // eslint-disable-next-line @next/next/no-img-element
-                <img src={ownerAvatar} alt="" className="h-11 w-11 shrink-0 rounded-full object-cover ring-2 ring-[#9fc9ff]" />
+                <img src={ownerAvatar} alt="" className="h-11 w-11 shrink-0 rounded-full object-cover" />
               ) : (
                 <DefaultAvatar size={44} className="shrink-0" />
               )}
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-[16px] font-medium leading-tight">{pack.remark || ownerName || '机主'}</span>
                 <span className="mt-0.5 block truncate text-[13px] text-muted-foreground">
-                  {ownerName || '机主'} · TA 的对象
+                  {ownerName || '机主'}
                 </span>
               </span>
               <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground/50" aria-hidden="true" />
@@ -3362,9 +3462,9 @@ export function PeekContactsPage({ ctx }: { ctx: PeekPageCtx }) {
                     )}
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-[16px] font-medium leading-tight">{e.remark || e.name}</span>
-                      <span className="mt-0.5 block truncate text-[13px] text-muted-foreground">
-                        {e.remark ? `${e.name} · ${e.relation}` : e.relation}
-                      </span>
+                      {e.remark ? (
+                        <span className="mt-0.5 block truncate text-[13px] text-muted-foreground">{e.name}</span>
+                      ) : null}
                     </span>
                     <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground/50" aria-hidden="true" />
                   </button>
