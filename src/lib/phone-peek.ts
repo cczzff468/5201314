@@ -89,8 +89,13 @@ export interface PeekSong {
 
 export interface PeekSms {
   from: string;
+  /** 列表预览（= 最后一条短信内容） */
   text: string;
   when: string;
+  /** v4.9.94 机主令「聊天记录如果是官方的生成一到三个，普通联系人10-20」：
+   *  完整来回（官方/服务号 1~3 条；真人联系人 10~20 条；验证码类可缺省）。
+   *  旧缓存没有 lines——只显示单条预览（兼容不炸）。 */
+  lines?: PeekChatLine[];
 }
 
 export interface PeekCall {
@@ -412,6 +417,32 @@ export const PEEK_APP_HINTS: Record<string, string> = {
 
 export const PEEK_V = 1;
 
+// ---------------- v4.9.94 陌生人头像池（机主令「像 X 论坛发帖人那样的头像」） ----------------
+
+/** AI 预生成的头像池（public/peek-avatars/*.jpg：真人随手拍风为主，
+ *  掺猫/狗/动漫/风景/物件——X 论坛发帖人头像的真实构成）。 */
+export const PEEK_AVATAR_POOL: string[] = Array.from({ length: 18 }, (_, i) => {
+  const n = String(i + 1).padStart(2, '0');
+  return `/peek-avatars/a${n}.jpg`;
+});
+
+/** 官方/服务号类名字不出真人脸（银行/快递/验证码/纯号码——发帖人不会是它们） */
+const PEEK_AVATAR_SERVICE_RE =
+  /^(10\d{4}|9\d{3,5}|1[3-9]\d{9})$|快递|物流|邮政|银行|信用|储蓄|移动|联通|电信|运营|服务号|官方|通知|验证码|平台|驿站|10086|10010|12306|美团|饿了么|外卖|购票/;
+
+/** 陌生人头像：按名字稳定哈希分池内一张（同名恒同头、刷新不乱跳）；
+ *  官方/服务号名字返回空串（调用方回落灰剪影——发通知的不该长人样）。 */
+export function peekAvatarFor(name: string): string {
+  const n = (name || '').trim();
+  if (!n || PEEK_AVATAR_SERVICE_RE.test(n)) return '';
+  let h = 2166136261;
+  for (let i = 0; i < n.length; i++) {
+    h ^= n.charCodeAt(i);
+    h = (h * 16777619) >>> 0;
+  }
+  return PEEK_AVATAR_POOL[h % PEEK_AVATAR_POOL.length];
+}
+
 // ---------------- 基础归一化小工具 ----------------
 
 function str(v: unknown, max = 500, fallback = ''): string {
@@ -468,26 +499,32 @@ function normDevice(v: unknown): PeekDevice {
   };
 }
 
+/** 聊天行归一化（微信/短信两处共用；媒体行 kind 限量词表 + 语音时长） */
+function normChatLines(v: unknown, max: number): PeekChatLine[] {
+  return arr<PeekChatLine>(v, max, (ln) => {
+    const l = obj(ln);
+    const text = str(l.text, 160);
+    if (!text) return null;
+    /* v4.9.89：媒体行（新提示词）——kind 限量词表 + 语音时长 */
+    const kind =
+      l.kind === 'voice' || l.kind === 'sticker' || l.kind === 'image'
+        ? (l.kind as 'voice' | 'sticker' | 'image')
+        : 'text';
+    const durNum = Number(l.dur);
+    return {
+      me: l.me === true,
+      text,
+      ...(kind !== 'text' ? { kind } : {}),
+      ...(kind === 'voice' && Number.isFinite(durNum) && durNum > 0 && durNum <= 60 ? { dur: Math.round(durNum) } : {}),
+    };
+  });
+}
+
 function normWxChats(v: unknown): PeekChat[] {
-  return arr<PeekChat>(v, 3, (item) => {
+  /* v4.9.94 机主令「微信联系人5-10个，普通联系人聊天记录10-20条」：上限 8 组 × 20 条 */
+  return arr<PeekChat>(v, 8, (item) => {
     const o = obj(item);
-    const lines = arr<PeekChatLine>(o.lines, 10, (ln) => {
-      const l = obj(ln);
-      const text = str(l.text, 160);
-      if (!text) return null;
-      /* v4.9.89：媒体行（新提示词）——kind 限量词表 + 语音时长 */
-      const kind =
-        l.kind === 'voice' || l.kind === 'sticker' || l.kind === 'image'
-          ? (l.kind as 'voice' | 'sticker' | 'image')
-          : 'text';
-      const durNum = Number(l.dur);
-      return {
-        me: l.me === true,
-        text,
-        ...(kind !== 'text' ? { kind } : {}),
-        ...(kind === 'voice' && Number.isFinite(durNum) && durNum > 0 && durNum <= 60 ? { dur: Math.round(durNum) } : {}),
-      };
-    });
+    const lines = normChatLines(o.lines, 20);
     if (!lines.length) return null;
     const remark = str(o.remark, 16, '');
     return {
@@ -500,7 +537,7 @@ function normWxChats(v: unknown): PeekChat[] {
 }
 
 function normMoments(v: unknown): PeekMoment[] {
-  return arr<PeekMoment>(v, 4, (item) => {
+  return arr<PeekMoment>(v, 5, (item) => {
     const o = obj(item);
     const text = body(o.text, 300);
     if (!text) return null;
@@ -516,7 +553,7 @@ function normMoments(v: unknown): PeekMoment[] {
 }
 
 function normAlbum(v: unknown): PeekPhoto[] {
-  return arr<PeekPhoto>(v, 4, (item) => {
+  return arr<PeekPhoto>(v, 6, (item) => {
     const o = obj(item);
     const desc = body(o.desc, 200);
     if (!desc) return null;
@@ -525,7 +562,7 @@ function normAlbum(v: unknown): PeekPhoto[] {
 }
 
 function normNotes(v: unknown): PeekNote[] {
-  return arr<PeekNote>(v, 5, (item) => {
+  return arr<PeekNote>(v, 6, (item) => {
     const o = obj(item);
     const text = body(o.text, 260);
     if (!text) return null;
@@ -543,7 +580,7 @@ function normEvents(v: unknown): PeekEvent[] {
 }
 
 function normSongs(v: unknown): PeekSong[] {
-  return arr<PeekSong>(v, 8, (item) => {
+  return arr<PeekSong>(v, 10, (item) => {
     const o = obj(item);
     const song = str(o.song, 40);
     if (!song) return null;
@@ -552,16 +589,23 @@ function normSongs(v: unknown): PeekSong[] {
 }
 
 function normSms(v: unknown): PeekSms[] {
-  return arr<PeekSms>(v, 5, (item) => {
+  /* v4.9.94 机主令「信息APP至少5-10，官方1-3条，普通联系人10-20条」：上限 8 会话 × 20 条 */
+  return arr<PeekSms>(v, 8, (item) => {
     const o = obj(item);
-    const text = str(o.text, 140);
+    const lines = normChatLines(o.lines, 20);
+    const text = str(o.text, 140) || (lines.length > 0 ? lines[lines.length - 1].text : '');
     if (!text) return null;
-    return { from: str(o.from, 24, '通知'), text, when: str(o.when, 16, '') };
+    return {
+      from: str(o.from, 24, '通知'),
+      text,
+      when: str(o.when, 16, ''),
+      ...(lines.length > 0 ? { lines } : {}),
+    };
   });
 }
 
 function normCalls(v: unknown): PeekCall[] {
-  return arr<PeekCall>(v, 6, (item) => {
+  return arr<PeekCall>(v, 8, (item) => {
     const o = obj(item);
     const name = str(o.name, 24);
     if (!name) return null;

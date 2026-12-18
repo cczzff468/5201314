@@ -90,7 +90,14 @@ async function upstreamComplete(config: UpstreamConfig, messages: LLMMessage[]):
       try {
         res = await fetch(url, { method: 'POST', headers, body, signal: AbortSignal.timeout(60_000) });
       } catch (err) {
-        lastErr = err instanceof Error ? err.message : String(err);
+        /* v4.9.94：网络级失败（连不上/超时/DNS）给中文原因——裸 "fetch failed" 之类英文
+         * 错误会原样出现在「换一批没成功：…」吐司里（机主看不懂），统一翻成人话 */
+        const raw = err instanceof Error ? err.message : String(err);
+        lastErr = /timeout|timed?\s*out|aborted?/i.test(raw)
+          ? '上游响应超时（60 秒没生成完），稍等半分钟再点一次'
+          : /fetch failed|ENOTFOUND|ECONNREFUSED|EAI_AGAIN|ECONNRESET|network/i.test(raw)
+            ? '上游连不上（接口地址或网络有问题）'
+            : `连不上上游：${raw}`;
         break; // 网络不通：换下一个候选端点
       }
       if (!res.ok) {
