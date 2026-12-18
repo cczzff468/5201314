@@ -22,6 +22,7 @@ import { DefaultAvatar } from '@/components/apps/default-avatar';
 import { BackToHome } from '@/components/ios/BackToHome';
 import { IOSNavBar } from '@/components/ios/IOSNavBar';
 import { kvGet, kvSet } from '@/lib/ios/idb-kv';
+import { peekAvatarFor } from '@/lib/phone-peek';
 import { buildPersonaSystemPrompt } from '@/lib/ios/persona';
 import { recallRelevantMemories } from '@/lib/ios/memory-recall-engine';
 import { useSettings } from '@/lib/ios/store';
@@ -612,7 +613,23 @@ function peerGrad(name: string): string {
   return PEER_GRADS[h % PEER_GRADS.length];
 }
 
+/** v4.9.94 机主令「所有查手机里面的陌生人的头像，像 X 论坛发帖人那样」：
+ *  真人网友/联系人按名字稳定哈希分头像池真照片（真人随手拍风为主，掺猫/狗/动漫/风景）；
+ *  官方/服务号（银行/快递/验证码/纯号码）不长人样——回落原渐变首字母。 */
 export function PeerAvatar({ name, size = 44, className = '' }: { name: string; size?: number; className?: string }) {
+  const photo = peekAvatarFor(name);
+  if (photo) {
+    return (
+      <span
+        aria-hidden="true"
+        className={`shrink-0 select-none overflow-hidden rounded-full bg-black/[0.06] dark:bg-white/10 ${className}`}
+        style={{ width: size, height: size }}
+      >
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={photo} alt="" draggable={false} loading="lazy" className="h-full w-full object-cover" />
+      </span>
+    );
+  }
   return (
     <span
       aria-hidden="true"

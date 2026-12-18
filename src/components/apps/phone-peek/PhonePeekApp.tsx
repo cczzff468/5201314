@@ -63,7 +63,7 @@ import { PeekMusicPage } from './owner-pages-d';
 import { weatherGradient, weatherCodeInfo } from '@/components/apps/weather';
 import {
   emptyPeekPack, mergePeekPack, normalizePeekPack, peekPackKey, peekWallKey,
-  PEEK_SECTIONS, type PeekPack, type PeekSection,
+  PEEK_SECTIONS, sectionsOfPartial, type PeekPack, type PeekSection,
 } from '@/lib/phone-peek';
 import { generateCharacterPhoto, imgGenConfigReady } from '@/lib/imggen';
 import { kvGet, kvSet } from '@/lib/ios/idb-kv';
@@ -729,6 +729,8 @@ export default function PhonePeekApp() {
   }, [genError]);
   const [bootStep, setBootStep] = useState(0);
   const [bootError, setBootError] = useState('');
+  /* v4.9.94 异步任务轮询：boot 期显示真实进度（第 n/总 批 · 当前在翻什么） */
+  const [bootProgress, setBootProgress] = useState('');
   const [wall, setWall] = useState<PeekWallState | null>(null);
 
   /** v4.9.89 机主令「主题里让用户可以选择图标还有外观」：TA 的外观/图标选择
@@ -820,7 +822,12 @@ export default function PhonePeekApp() {
 
   // ---------- 上下文组装 + 生成 ----------
 
-  const generate = useCallback(async (c: ContactRecord, sections: PeekSection[], appTargets?: string[]) => {
+  /** v4.9.94 机主令「浏览器还是生成超时了」根修·第三刀（异步任务轮询）：
+   * 前端不再握着一次长请求等 LLM——POST 秒回 { jobId }，然后每 1.6s 轮询
+   * GET /api/phone-peek?jobId=…。前置网关只看得到毫秒级的 POST/轮询，永远不会再回
+   * HTML 504（前两轮「Unexpected token '<'」/「生成超时了」的病根彻底拆除）。
+   * 兼容：服务端旧响应直接带 pack 也认；任务丢了（服务重启）给可重试的中文提示。 */
+  const generate = useCallback(async (c: ContactRecord, sections: PeekSection[], appTargets?: string[], onProgress?: (done: number, total: number, step: string) => void) => {
     const name = displayNameOf(c, 'wx') || c.name;
     const real = readRealChats(c.id);
     const historyLines = real.msgs.slice(-16).map((m) => `${m.me ? `${me.name || '机主'}：` : `${name}：`}${m.text}`);
@@ -835,14 +842,10 @@ export default function PhonePeekApp() {
     try {
       persona = buildPersonaSystemPrompt(c, { channel: '查手机', userName: me.name || null });
     } catch { /* 人设组装异常退化为仅名字 */ }
-    /* v4.9.92 机主令「浏览器APP生成不了，报 Unexpected token '<'」根修：浏览器段 JSON
-     * 结构大、上游生成慢，超过前置网关超时时网关回的是 HTML 504 页（"<html> <head>…"），
-     * res.json() 直接炸出英文 JSON 解析错。这里 ①fetch 加 120s 兜底超时（先于网关断开，
-     * 给出明确中文原因）②res.json() 前先看原始文本——HTML/非 JSON 一律转成中文报错。 */
     const res = await fetch('/api/phone-peek', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      signal: AbortSignal.timeout(120_000),
+      signal: AbortSignal.timeout(30_000),
       body: JSON.stringify({
         charName: name,
         persona,
@@ -852,31 +855,69 @@ export default function PhonePeekApp() {
         sections,
         ...(appTargets && appTargets.length > 0 ? { appTargets } : {}),
         // 与 game-ai 同口径：把设置里的聊天 API 配置带给服务端（未配置时后端报中文错误）。
-        // v4.9.91 机主令「换一批生成不了」根修之一：maxTokens 分级——
-        //  · 整包生成（多 section 一次性大 JSON）：强制 ≥5000（默认 2048 会截断 JSON）；
-        //  · 单段/单 App 换一批：只保证 ≥2600 且封顶 4096——很多模型/中转 max_tokens 上限
-        //    是 4096，强制 5000 会直接被上游 400 拒掉，表现为「点换一批没反应」。
-        config: (() => {
-          const cfg = useSettings.getState().apiConfig;
-          const single = sections.length === 1;
-          const maxTokens = single
-            ? Math.min(4096, Math.max(cfg.maxTokens, 2600))
-            : Math.max(cfg.maxTokens, 5000);
-          return { ...cfg, maxTokens };
-        })(),
+        // v4.9.94 异步任务化后 maxTokens 由服务端按批分级（大段 3400 / 轻段 2600，恒≤4096），
+        // 客户端不再自行拔高（旧整包拔 5000 的时代结束——分批后没有一次输出 5000 的场景）。
+        config: useSettings.getState().apiConfig,
       }),
     });
     const rawText = await res.text();
-    let data: { pack?: Partial<PeekPack>; error?: string };
+    let data: { jobId?: string; total?: number; pack?: Partial<PeekPack>; error?: string };
     try {
-      data = rawText ? (JSON.parse(rawText) as { pack?: Partial<PeekPack>; error?: string }) : {};
+      data = rawText ? (JSON.parse(rawText) as { jobId?: string; total?: number; pack?: Partial<PeekPack>; error?: string }) : {};
     } catch {
       const head = rawText.trim().slice(0, 200).toLowerCase();
       if (head.startsWith('<')) throw new Error('生成超时了，稍等半分钟再点一次');
       throw new Error('返回格式异常，再试一次');
     }
-    if (!res.ok || !data.pack) throw new Error(data.error || '生成失败');
-    return data.pack;
+    if (data.error) throw new Error(data.error);
+    if (!data.jobId) return data.pack ?? {}; // 旧服务端兼容：直出 pack
+
+    // ---- 轮询任务（服务端后台逐批生成；这里每次请求都是毫秒级，网关稳过） ----
+    const deadline = Date.now() + 6 * 60_000;
+    let lastJson = '';
+    while (Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 1600));
+      let pollText = '';
+      let pollOk = true;
+      try {
+        const poll = await fetch(`/api/phone-peek?jobId=${encodeURIComponent(data.jobId)}`, {
+          signal: AbortSignal.timeout(15_000),
+        });
+        pollText = await poll.text();
+      } catch { continue; /* 网络抖动：接着轮 */ }
+      let j: {
+        status?: string; done?: number; total?: number; step?: string;
+        pack?: Partial<PeekPack>; failed?: string[]; error?: string;
+      };
+      try {
+        j = pollText ? (JSON.parse(pollText) as typeof j) : {};
+      } catch {
+        const head = pollText.trim().slice(0, 200).toLowerCase();
+        if (head.startsWith('<')) throw new Error('生成超时了，稍等半分钟再点一次');
+        pollOk = false; j = {};
+      }
+      if (!pollOk) continue;
+      lastJson = pollText.slice(0, 300);
+      if (j.status === 'running') {
+        if (typeof j.done === 'number' && typeof j.total === 'number' && j.total > 0) onProgress?.(j.done, j.total, j.step ?? '');
+        continue;
+      }
+      if (j.status === 'missing') throw new Error('生成任务不在了（服务可能重启过），再点一次就好');
+      if (j.status === 'done') {
+        const pack = j.pack ?? {};
+        const got = new Set(sectionsOfPartial(pack));
+        // 本次点名要的段（apps 按 AppId 记）一个都没归出来 → 按失败抛（换一批保旧内容）
+        const wanted = sections.filter((s) => s !== 'apps');
+        const gotAny = wanted.length === 0 ? Object.keys(pack.apps ?? {}).length > 0 : wanted.some((s) => got.has(s));
+        if (!gotAny && (appTargets ?? []).length === 0) throw new Error(j.error || '生成失败，再点一次');
+        if (!gotAny && (appTargets ?? []).length > 0 && Object.keys(pack.apps ?? {}).length === 0) {
+          throw new Error(j.error || '生成失败，再点一次');
+        }
+        return pack;
+      }
+      throw new Error(j.error || '生成失败，再点一次');
+    }
+    throw new Error(lastJson ? '生成太慢了，网络或接口不稳定，稍等半分钟再点一次' : '生成超时了，稍等半分钟再点一次');
   }, [me.name]);
 
   /** 首次进入 TA 的手机（有缓存秒进，否则走 boot 生成） */
@@ -916,8 +957,14 @@ export default function PhonePeekApp() {
     }
     setPack(null);
     setStage('boot');
+    setBootProgress('');
     try {
-      const partial = await generate(c, PEEK_SECTIONS.filter((s) => s !== 'apps'));
+      const partial = await generate(
+        c,
+        PEEK_SECTIONS.filter((s) => s !== 'apps'),
+        undefined,
+        (done, total, step) => setBootProgress(`正在翻${step}…（${done + 1}/${total}）`),
+      );
       const merged = mergePeekPack(null, partial, name);
       kvSet(peekPackKey(c.id), merged);
       setPack(merged);
@@ -1260,7 +1307,9 @@ export default function PhonePeekApp() {
                 <Loader2 className="h-4 w-4 animate-spin" />
                 {BOOT_STEPS[bootStep]}
               </div>
-              <p className={`mt-2 text-[11px] ${INK_SOFT}`}>正在编排 TA 的手机内容，约需半分钟</p>
+              <p className={`mt-2 text-[11px] ${INK_SOFT}`}>
+                {bootProgress || '正在编排 TA 的手机内容…首次生成约需 1~3 分钟'}
+              </p>
             </>
           )}
         </div>

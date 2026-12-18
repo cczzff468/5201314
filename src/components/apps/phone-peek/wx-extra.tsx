@@ -47,6 +47,7 @@ import {
 import { RedPacketGlyph } from '@/components/apps/wechat-wallet';
 import { avatarFor, type ContactRecord } from '@/lib/contacts';
 import type { PeekWalletBill } from '@/lib/phone-peek';
+import { peekAvatarFor } from '@/lib/phone-peek';
 import type { PeekPageCtx } from './pages';
 // v4.9.87 第 11 轮机主令：钱包余额/账单增量合并 + 亲属卡增量/支付密码（peek-store 本地持久层）；
 // TA 的支付密码按人设+记忆懒生成（live.tsx ensurePeekPayInfo，缓存优先只生成一次）
@@ -1240,7 +1241,7 @@ export function PeekWxWalletPage({ ctx, onBack }: { ctx: PeekPageCtx; onBack: ()
                 {sent.map((c, i) => (
                   <div key={`${c.who}-${i}`} className="rounded-[12px] bg-white px-4 py-4 dark:bg-[#1A1A1A]" data-testid={`peek-fc-sent-${i}`}>
                     <button type="button" onClick={() => showToast('TA 的亲属卡只能看看')} className="flex w-full items-center gap-3 text-left active:opacity-70">
-                      <WxAvatar src={null} alt={c.who} size={38} />
+                      <WxAvatar src={c.who === ctx.ownerName ? (ctx.ownerAvatar ?? null) : (peekAvatarFor(c.who) || null)} alt={c.who} size={38} />
                       <span className="min-w-0 flex-1 truncate text-[17px]">{c.who}（{c.relation}）</span>
                       {/* 我替 TA 送的 = 待对方领取；TA 自己送的 = 使用中（额度用完灰显） */}
                       <span
@@ -1274,7 +1275,7 @@ export function PeekWxWalletPage({ ctx, onBack }: { ctx: PeekPageCtx; onBack: ()
                 {received.map((c, i) => (
                   <div key={`${c.who}-${i}`} className="rounded-[12px] bg-white px-4 py-4 dark:bg-[#1A1A1A]" data-testid={`peek-fc-in-${i}`}>
                     <button type="button" onClick={() => showToast('TA 的亲属卡只能看看')} className="flex w-full items-center gap-3 text-left active:opacity-70">
-                      <WxAvatar src={null} alt={c.who} size={38} />
+                      <WxAvatar src={c.who === ctx.ownerName ? (ctx.ownerAvatar ?? null) : (peekAvatarFor(c.who) || null)} alt={c.who} size={38} />
                       <span className="min-w-0 flex-1 truncate text-[17px]">{c.who}（{c.relation}）</span>
                       <span className="shrink-0 text-[15px] text-[#07C160]">使用中</span>
                     </button>

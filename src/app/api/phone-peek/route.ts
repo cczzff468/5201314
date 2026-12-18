@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { completeWithFallback, extractUpstreamConfig, readJsonBody } from '@/lib/server-llm';
-import { extractPeekJson, normalizePeekPartial, PEEK_APP_HINTS, PEEK_SECTIONS, type PeekSection } from '@/lib/phone-peek';
+import { completeWithFallback, extractUpstreamConfig, readJsonBody, type UpstreamConfig } from '@/lib/server-llm';
+import { extractPeekJson, normalizePeekPartial, sectionsOfPartial, PEEK_APP_HINTS, PEEK_SECTIONS, type PeekSection, type PeekPack } from '@/lib/phone-peek';
 
 export const runtime = 'nodejs';
 
@@ -10,40 +10,43 @@ export const runtime = 'nodejs';
  *
  * 前端把「TA 的人设（buildPersonaSystemPrompt 组装的全套人设文本）+ 机主名字 +
  * 双方最近真实聊天行 + 记忆召回块 + 本次要生成/刷新的 sections」发给本接口，
- * 由 LLM 产出 TA 手机里的内容 JSON（设备/备注/与亲友的聊天/朋友圈/相册/
- * 备忘录/日历/最近播放/短信/通话记录 + apps 段各 App 卡片），前端归一化后按联系人缓存展示。
+ * 由 LLM 产出 TA 手机里的内容 JSON，前端归一化后按联系人缓存展示。
  *
  * 「换一批」：sections 只传要刷新的段——system 里只要求输出这些字段，其余由前端
  * 保留旧值（本接口无状态，天然支持分段刷新）。
  *
- * apps 段：请求带 appTargets（AppId 列表，≤6 个）——system 按 PEEK_APP_HINTS
- * 逐 App 拼内容要求，前端把生成结果按 key 并进 pack.apps。
- *
- * v4.9.81：X 论坛/美团/淘宝从 apps 通用卡片升级为专门 section（forum/meituan/taobao），
- * PEEK_APP_HINTS 里的旧条目保留只为兼容旧缓存回落。
- *
- * 请求：{ config?, charName, persona?, ownerName?, history?: string[], memories?,
- *         sections?: string[], appTargets?: string[] }
- * 响应：{ pack: Partial<PeekPack> } / { error }
- *
- * v4.9.81 新增专门段（机主令「根据人设记忆上下文生成」）：forum（TA平时刷的帖子）/
- * meituan（订单）/taobao（订单与购物车）/wallet（微信钱包零钱与明细）/playlists（音乐歌单）。
+ * v4.9.94 机主令「浏览器还是生成超时了」根修·第三刀（异步任务化）：
+ * 病根复盘——前置网关（浏览器→本服务）只给 ~60s：上游一慢（浏览器段结构深、
+ * 生成 30~60s+）或一截断（重试翻倍）就 60s+，网关直接回 HTML 504 页，
+ * 客户端 res.json() 炸出「Unexpected token '<'」/「生成超时了」。前两刀压 token
+ * 体量治标不治本。本刀彻底换管线：
+ *   · POST 不再等 LLM——校验完立刻建任务回 { jobId, total }（毫秒级，网关永远稳过）；
+ *   · 任务在服务端后台跑：把要生成的段切成小批（每批一次上游调用，输出 ≤3000 token
+ *     防 4096 截断），逐批生成、逐批归并进任务包，单批失败重试一次、再失败记 failed
+ *     不拖垮整批段（前端缺段可再点右上角换一批补）；
+ *   · GET /api/phone-peek?jobId=xxx 轮询进度：{ status: running|done, done, total, step,
+ *     pack?, failed?, error? }——每次轮询都是毫秒级 JSON，任何网关都不会断；
+ *   · 大段（wxChats 5-8 组×10-20 条 / sms 5-8 会话）不再受单次 4096 maxTokens 物理限制。
+ * 兼容：未配置 API 时 POST 仍同步返回中文 JSON 错误（与旧契约一致，秒失败不建任务）。
  */
 
 /** section → 输出要求描述（system prompt 里逐段拼接；只拼本次请求的段）。
  *  v4.9.93 secret 段下线（机主令「TA藏在这里的一句话/点开看全文删除」——设置页彩蛋退役，
- *  不再生成不再请求，省出的 token 给整包减负）。 */
+ *  不再生成不再请求，省出的 token 给整包减负）。
+ *  v4.9.94 机主令数量口径：微信联系人 5-10 个、普通联系人聊天 10-20 条、官方/服务号 1-3 条；
+ *  浏览器至少 5-10 条；信息 App 会话 5-10 个（官方 1-3 条、真人 10-20 条）；
+ *  联系人=wxChats 的 5-10 位；其余段按「生成几个合适」给到内容更丰满的档位。 */
 const SECTION_SPECS: Partial<Record<PeekSection, string>> = {
   device: `"device": { "model": "手机型号（按TA的消费水平与性格选，如 iPhone 15 Pro / 小米14）", "wallpaper": "TA的壁纸画面（8~20字，贴TA审美）", "battery": 3到98的整数, "carrier": "运营商", "storage": "存储用量一句话（如 256G 还剩 31G）" }`,
   remark: `"remark": "TA给机主设置的微信备注名（一句话内，体现TA对机主的称呼习惯与亲昵度，要贴TA人设的口吻）"`,
-  wxChats: `"wxChats": [ { "peer": "聊天对象名字", "relation": "对方与TA的关系（如 妈妈/大学室友/同事）", "remark": "TA给这位好友设置的微信备注名（微信里备注会代替昵称显示；起个TA会用的备注，如 給妈妈是"老妈"、给室友是外号；没备注就不输出这个字段）", "lines": [ { "me": false, "text": "对方说的话" }, { "me": true, "text": "TA回的话" } ] } ] —— 2到3组对话，每组4到8条来回，me=true表示TA自己发的；至少1到2位好友有remark备注。对话要贴TA人设的口吻；亲友也按常识说话。至少一组要自然聊到机主或与机主有关的事（引用真实聊天/记忆里的细节最好）。像真人聊天一样，每组可以自然夹1到2条媒体消息（多了就不像了）：发语音写 { "me": true, "kind": "voice", "text": "语音里说的话", "dur": 秒数3到20 }；发表情包写 { "me": true, "kind": "sticker", "text": "表情的意思（如 开心小狗/捂脸/摸头）" }；发照片写 { "me": true, "kind": "image", "text": "照片标题（一句话描述拍了什么）" }——对方（me=false）也可以偶尔发语音或表情包`,
-  moments: `"moments": [ { "text": "朋友圈文字（TA的口吻，可带小情绪小日常）", "when": "时间（如 3小时前 / 昨天 / 3天前，从近到远）", "likes": ["点赞的人名", "…"], "comments": [ { "name": "评论人", "text": "评论内容" } ] } ] —— 3条，其中至少一条与机主有关（秀恩爱/吐槽/期待见面都可以），评论0到2条`,
-  album: `"album": [ { "title": "照片名（4~10字）", "desc": "TA第一人称拍的这张照片的内容：拍了什么、在哪里、光线如何（15~40字，会拿去做AI绘画的依据，要具体）" } ] —— 4张，覆盖：与机主有关的1张（聊天记录截图/合照描述）、TA的日常2张、TA的自拍或宠物美食等1张`,
-  notes: `"notes": [ { "title": "备忘录标题", "text": "内容（可分行的清单/碎碎念，贴TA的说话风格）", "when": "时间" } ] —— 4条，其中至少一条与机主有关（纪念日/想对机主说的话/给机主准备的惊喜）`,
-  events: `"events": [ { "when": "时间（如 明天 19:00 / 周六下午 / 每月14日）", "what": "日程内容", "tag": "分类（约会/工作/生活/纪念日）" } ] —— 4条，其中至少一条与机主有关`,
-  songs: `"songs": [ { "song": "歌名", "artist": "歌手" } ] —— 6首最近播放：贴合TA当下的心情、人设与人设背景（想机主的歌放一两首）`,
-  sms: `"sms": [ { "from": "发送方（外卖平台/快递驿站/银行/验证码等）", "text": "短信内容（贴近生活细节，可呼应TA的日程，如刚约了机主看电影收到购票成功短信）", "when": "时间" } ] —— 4条`,
-  calls: `"calls": [ { "name": "联系人名", "kind": "miss或in或out（未接/打入/打出）", "when": "时间（如 昨天 21:04）" } ] —— 5条，其中至少一条与机主有关（如和机主煲了58分钟的电话粥）`,
+  wxChats: `"wxChats": [ { "peer": "聊天对象名字", "relation": "对方与TA的关系（如 妈妈/大学室友/同事）", "remark": "TA给这位好友设置的微信备注名（微信里备注会代替昵称显示；起个TA会用的备注，如 給妈妈是"老妈"、给室友是外号；没备注就不输出这个字段）", "lines": [ { "me": false, "text": "对方说的话" }, { "me": true, "text": "TA回的话" } ] } ] —— 5到8组对话（TA微信里的联系人得有面儿，别只给两三个）。其中0到2组可以是官方/商家订阅号类（如 银行公众号/快递通知），这种lines只写1到3条；其余普通好友/亲人的对话每组必须10到20条来回（像真实微信会话那样有起有伏：打招呼、聊正事、斗图斗嘴、自然收尾），me=true表示TA自己发的；至少3位好友有remark备注。对话要贴TA人设的口吻；亲友也按常识说话。至少两组要自然聊到机主或与机主有关的事（引用真实聊天/记忆里的细节最好）。像真人聊天一样，每组每6到8条可以自然夹1条媒体消息（多了就不像了）：发语音写 { "me": true, "kind": "voice", "text": "语音里说的话", "dur": 秒数3到20 }；发表情包写 { "me": true, "kind": "sticker", "text": "表情的意思（如 开心小狗/捂脸/摸头）" }；发照片写 { "me": true, "kind": "image", "text": "照片标题（一句话描述拍了什么）" }——对方（me=false）也可以偶尔发语音或表情包`,
+  moments: `"moments": [ { "text": "朋友圈文字（TA的口吻，可带小情绪小日常）", "when": "时间（如 3小时前 / 昨天 / 3天前，从近到远）", "likes": ["点赞的人名", "…"], "comments": [ { "name": "评论人", "text": "评论内容" } ] } ] —— 4到5条，其中至少一条与机主有关（秀恩爱/吐槽/期待见面都可以），评论0到2条`,
+  album: `"album": [ { "title": "照片名（4~10字）", "desc": "TA第一人称拍的这张照片的内容：拍了什么、在哪里、光线如何（15~40字，会拿去做AI绘画的依据，要具体）" } ] —— 6张，覆盖：与机主有关的2张（聊天记录截图/合照描述）、TA的日常3张、TA的自拍或宠物美食等1张`,
+  notes: `"notes": [ { "title": "备忘录标题", "text": "内容（可分行的清单/碎碎念，贴TA的说话风格）", "when": "时间" } ] —— 5到6条，其中至少一条与机主有关（纪念日/想对机主说的话/给机主准备的惊喜）`,
+  events: `"events": [ { "when": "时间（如 明天 19:00 / 周六下午 / 每月14日）", "what": "日程内容", "tag": "分类（约会/工作/生活/纪念日）" } ] —— 4到5条，其中至少一条与机主有关`,
+  songs: `"songs": [ { "song": "歌名", "artist": "歌手" } ] —— 8到10首最近播放：贴合TA当下的心情、人设与人设背景（想机主的歌放一两首）`,
+  sms: `"sms": [ { "from": "发送方（真人联系人名/外卖平台/快递驿站/银行/运营商等）", "text": "最后一条短信的内容（列表预览用，一句话）", "when": "时间", "lines": [ { "me": false, "text": "对方发来的短信" }, { "me": true, "text": "TA回的短信" } ] } ] —— 5到8个会话，覆盖：官方/服务号类（银行/快递/10086/验证码/购票提醒）lines只写1到3条（验证码类可以不写lines）；真人联系人（如 妈妈/老同学/房东/驾校教练）lines写10到20条来回（me=true表示TA回的），像真人短信有问有答有始有终；其中至少一个真人会话自然聊到机主（约见面/问机主的事）；外卖点评类可带具体金额和取餐码`,
+  calls: `"calls": [ { "name": "联系人名", "kind": "miss或in或out（未接/打入/打出）", "when": "时间（如 昨天 21:04）" } ] —— 6到8条，其中至少一条与机主有关（如和机主煲了58分钟的电话粥）`,
   weather: `"weather": { "city": "TA所在的城市（按人设背景选，如 杭州/成都）", "temp": 当前气温数字, "cond": "晴/多云/阴/小雨/雨/大雨/雪/雷雨/雾 之一", "high": 今日最高温数字, "low": 今日最低温数字, "apparent": 体感温度数字, "humidity": 湿度0到100, "wind": "风力的描述（如 东北风 3 级）", "hours": [ { "when": "现在", "temp": 数字, "cond": "同cond词库" }, … ] —— 5到6条从现在往后逐小时, "days": [ { "day": "今天", "cond": "同上", "high": 数字, "low": 数字 }, { "day": "明天", … }, { "day": "周X", … } ] —— 5到6条逐日预报 } —— TA所在城市的天气要符合当前真实季节与TA的人设背景（南方不下雪就别下雪）；气温数字要合理（hours里随时间缓慢变化，days的high/low在合理区间）`,
   // v4.9.81 机主令「x论坛帖子根据人设记忆上下文来生成他平时刷的帖子，美团和淘宝，音乐也是」
   // —— 三大生活 App 从 apps 通用卡片升级为专门结构化 section，按人设+记忆生成专属内容
@@ -56,12 +59,10 @@ const SECTION_SPECS: Partial<Record<PeekSection, string>> = {
   // v4.9.90 机主令「历史/收藏上面两个tab网站和视频；网站按人设生成TA搜的内容，上面是搜的内容
   // 下面有评论（问答类必有评论），TA还可以发帖（下面有评论）；视频先显示视频和文案，点开
   // 用文字显示内容，下面有评论；可以有18禁（打开有弹窗提示）」
-  // v4.9.93 机主令「浏览器APP为什么生成不了」根修（第二刀）：上轮减量后仍超时——病根是
-  // 本段输出需求（约3千 token）贴近单段 maxTokens 2600~4096 的上限：上游一被截断
-  // JSON 解析失败→重试一次→总时长翻倍→前置网关 60s 超时回 HTML 504。本刀把结构
-  // 需求压到约1300 token（history 3站+1视频 / favorites 2站+1视频 / 字段字数收紧）
-  // ——首次就能完整输出不再重试，常规上游 20~40s 内完成，网关窗口内稳过。
-  browser: `"browser": { "history": { "sites": [ { "title": "网页标题或TA搜的搜索词", "domain": "来源域名（如 www.zhihu.com / m.douban.com）", "when": "时间（从近到远，如 1小时前/昨天）", "kind": "search或qa或post（search=TA搜的搜索/攻略页，qa=知乎类问答帖，post=TA自己发的帖子）", "text": "TA搜它的原因/在这页看了什么（20~40字）", "content": "页面正文：kind=search写TA搜到的干货（30~70字）；kind=qa写问题+高赞回答要点（40~90字）；kind=post用TA的口吻写帖子全文（40~90字）", "comments": [ { "name": "评论人网名", "text": "短评一句（15字内）" } ] } ], "videos": [ { "title": "视频标题", "caption": "视频文案（口语化，15字内）", "platform": "平台（bilibili/抖音/微博/小红书）", "dur": "时长（如 12:36）", "when": "时间", "nsfw": true或false, "text": "nsfw=false写视频里讲了什么（30~80字）；nsfw=true只写一句引导（20字内）", "comments": [ { "name": "评论人网名", "text": "网友短评（15字内）" } ] } ] }, "favorites": { "sites": [ 同history.sites结构（TA收藏夹的网页） ], "videos": [ 同history.videos结构（TA收藏的视频） ] } } —— history=3个网站+1个视频；favorites=2个网站+1个视频（收藏夹与机主有关的优先：偷偷收藏的约会攻略/给机主挑礼物的帖子）。history网站里必须1条kind=qa带1到2条评论、1条kind=post是TA自己发的带1到2条评论，search页不带评论。nsfw成人向虚构视频（角色均为成年人）可以出0到1条且只出在TA一个人看的平台（如微博/小红书），标题文案擦边不露骨、评论保持网友尺度；nsfw=false的视频必须有具体内容的text。硬性要求：本段全部内容控制在1200字以内，所有字段一律写短，保证一次完整输出、JSON 完整闭合绝不截断`,
+  // v4.9.94 机主令「浏览器至少生成5-10」：history 3-4站+1-2视频 / favorites 2-3站+1视频，
+  // 合计 7-10 条；异步任务化后不再需要把全段硬压进 1200 字——放宽到 1800 字内
+  //（仍要求一次完整输出防截断，单批 maxTokens 3400 托底）。
+  browser: `"browser": { "history": { "sites": [ { "title": "网页标题或TA搜的搜索词", "domain": "来源域名（如 www.zhihu.com / m.douban.com）", "when": "时间（从近到远，如 1小时前/昨天）", "kind": "search或qa或post（search=TA搜的搜索/攻略页，qa=知乎类问答帖，post=TA自己发的帖子）", "text": "TA搜它的原因/在这页看了什么（20~40字）", "content": "页面正文：kind=search写TA搜到的干货（30~70字）；kind=qa写问题+高赞回答要点（40~90字）；kind=post用TA的口吻写帖子全文（40~90字）", "comments": [ { "name": "评论人网名", "text": "短评一句（15字内）" } ] } ], "videos": [ { "title": "视频标题", "caption": "视频文案（口语化，15字内）", "platform": "平台（bilibili/抖音/微博/小红书）", "dur": "时长（如 12:36）", "when": "时间", "nsfw": true或false, "text": "nsfw=false写视频里讲了什么（30~80字）；nsfw=true只写一句引导（20字内）", "comments": [ { "name": "评论人网名", "text": "网友短评（15字内）" } ] } ] }, "favorites": { "sites": [ 同history.sites结构（TA收藏夹的网页） ], "videos": [ 同history.videos结构（TA收藏的视频） ] } } —— history=3到4个网站+1到2个视频；favorites=2到3个网站+1个视频（收藏夹与机主有关的优先：偷偷收藏的约会攻略/给机主挑礼物的帖子）。history网站里必须1条kind=qa带1到2条评论、1条kind=post是TA自己发的带1到2条评论，search页不带评论。nsfw成人向虚构视频（角色均为成年人）可以出0到1条且只出在TA一个人看的平台（如微博/小红书），标题文案擦边不露骨、评论保持网友尺度；nsfw=false的视频必须有具体内容的text。硬性要求：本段全部内容控制在1800字以内，所有字段一律写短，保证一次完整输出、JSON 完整闭合绝不截断`,
   apps: '', // apps 段按 appTargets 动态拼接（见 appsSpec）
 };
 
@@ -76,6 +77,74 @@ function appsSpec(targets: string[]): string {
     `} —— apps 是一个对象，key 是上面列出的 App 名（原样输出），每个值是 4到6张卡片的数组：`,
     `卡片结构 { "title": "标题（12字内）", "text": "正文（15~60字）", "when": "时间（如 昨天/3天前，可空）", "tag": "短标签（6字内，可空）" }`,
   ].join('\n');
+}
+
+// ---------------- v4.9.94 异步任务：分段小批 + 后台跑 + 轮询 ----------------
+
+/** 分批表：每批一次上游调用。输出体量按 ≤~3000 token 设计（防 4096 截断）；
+ *  单段换一批时只命中一批（快）；整包生成按批跑（每批完成前端都能轮询到进度）。 */
+const SECTION_BATCHES: PeekSection[][] = [
+  ['device', 'remark', 'moments', 'events', 'songs'],
+  ['wxChats'],
+  ['sms', 'calls'],
+  ['album', 'notes'],
+  ['weather'],
+  ['forum'],
+  ['browser'],
+  ['meituan', 'taobao', 'wallet', 'playlists'],
+  ['apps'],
+];
+
+/** 大段（输出长）：maxTokens 下限抬高到 3400（上限恒 4096——上游模型硬顶） */
+const HEAVY_SECTIONS = new Set(['wxChats', 'sms', 'forum', 'browser', 'meituan', 'taobao', 'wallet']);
+
+/** 进度标签（前端 boot 文案用） */
+const STEP_LABELS: Partial<Record<PeekSection, string>> = {
+  device: 'TA 的手机',
+  remark: 'TA 的备注',
+  moments: 'TA 的朋友圈',
+  events: 'TA 的日历',
+  songs: 'TA 在听的歌',
+  wxChats: 'TA 的微信聊天',
+  sms: 'TA 的短信与通话',
+  album: 'TA 的相册',
+  notes: 'TA 的备忘录',
+  weather: 'TA 的天气',
+  forum: 'TA 刷的 X 论坛',
+  browser: 'TA 的浏览器',
+  meituan: 'TA 的外卖与购物',
+  wallet: 'TA 的钱包',
+  playlists: 'TA 的歌单',
+  calls: 'TA 的通话',
+  taobao: 'TA 的淘宝',
+  apps: 'TA 的其他 App',
+};
+
+interface PeekJob {
+  id: string;
+  createdAt: number;
+  status: 'running' | 'done';
+  done: number;
+  total: number;
+  step: string;
+  pack: Partial<PeekPack> | null;
+  failed: string[];
+  error: string;
+}
+
+/** 任务表（进程内常驻；重启丢任务→前端轮询到 missing 提示再点一次） */
+const jobs = new Map<string, PeekJob>();
+const JOB_TTL_MS = 12 * 60_000;
+const JOB_CAP = 12;
+
+function cleanupJobs() {
+  const now = Date.now();
+  for (const [id, j] of jobs) if (now - j.createdAt > JOB_TTL_MS && j.status === 'done') jobs.delete(id);
+  while (jobs.size > JOB_CAP) {
+    const oldest = [...jobs.values()].sort((a, b) => a.createdAt - b.createdAt)[0];
+    if (!oldest) break;
+    jobs.delete(oldest.id);
+  }
 }
 
 export async function POST(req: NextRequest) {
@@ -97,7 +166,7 @@ export async function POST(req: NextRequest) {
   let sections: PeekSection[] = Array.isArray(body.sections)
     ? (body.sections.filter((s): s is PeekSection => typeof s === 'string' && (PEEK_SECTIONS as string[]).includes(s)) as PeekSection[])
     : [];
-  // apps 段：只认本次明确点名的 AppId（≤6 个；没点名就把 apps 段摘掉——不瞎生成）
+  // apps 段：只认本次明确点名的 AppId（没点名就把 apps 段摘掉——不瞎生成）
   const appTargets: string[] = Array.isArray(body.appTargets)
     ? Array.from(
         new Set(
@@ -113,6 +182,66 @@ export async function POST(req: NextRequest) {
   const want: PeekSection[] = sections.length > 0 ? sections : PEEK_SECTIONS.filter((s) => s !== 'apps');
   const config = extractUpstreamConfig(body.config);
 
+  // 未配置上游：同步秒回中文错误（不建任务——与旧契约一致，前端直接吐司）
+  if (!config) {
+    return NextResponse.json({ error: '还没有配置 AI 接口：请先到「设置 › API 配置」填写 OpenAI 兼容的 API 地址与 API Key' }, { status: 400 });
+  }
+
+  // ---- 建任务：按分批表切批（apps 按 3 个 App 一批） ----
+  const batches: { sections: PeekSection[]; appTargets: string[] }[] = [];
+  for (const group of SECTION_BATCHES) {
+    const hit = group.filter((s) => want.includes(s));
+    if (hit.length === 0) continue;
+    if (hit.includes('apps')) {
+      for (let i = 0; i < appTargets.length; i += 3) {
+        batches.push({ sections: ['apps'], appTargets: appTargets.slice(i, i + 3) });
+      }
+    } else {
+      batches.push({ sections: hit, appTargets: [] });
+    }
+  }
+
+  const job: PeekJob = {
+    id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`,
+    createdAt: Date.now(),
+    status: 'running',
+    done: 0,
+    total: batches.length,
+    step: batches.length > 0 ? batchLabel(batches[0].sections) : '',
+    pack: null,
+    failed: [],
+    error: '',
+  };
+  cleanupJobs();
+  jobs.set(job.id, job);
+  // 后台跑（不 await——POST 毫秒级返回，网关永远拿不到 504 的机会）
+  void runJob(job, batches, { charName, persona, ownerName, history, memories, config });
+
+  return NextResponse.json({ jobId: job.id, total: job.total });
+}
+
+function batchLabel(sections: PeekSection[]): string {
+  for (const s of sections) {
+    const l = STEP_LABELS[s];
+    if (l) return l;
+  }
+  return 'TA 的手机';
+}
+
+/** 单批生成：组 prompt → 上游（解析失败带修复指令重试一次）→ 归一化部分包 */
+async function generateBatch(
+  ctx: {
+    charName: string;
+    persona: string;
+    ownerName: string;
+    history: string[];
+    memories: string;
+    config: UpstreamConfig;
+  },
+  sections: PeekSection[],
+  appTargets: string[],
+): Promise<Partial<PeekPack>> {
+  const { charName, persona, ownerName, history, memories, config } = ctx;
   const system = [
     `你在为一位用户「偷看」TA 的 AI 联系人「${charName}」的手机——把${charName}的手机内容虚构出来，供${ownerName || '用户'}翻看。`,
     persona ? `${charName}的人设（必须严格遵守其中的身份/性格/表达风格/背景/关系设定）：\n${persona}` : '',
@@ -129,7 +258,7 @@ export async function POST(req: NextRequest) {
       '9. JSON 语法硬性要求：所有字符串值内部不要出现英文双引号（需要引用时用中文引号“”或不加引号）；不要任何注释；不要尾逗号；内容写短一点，确保 JSON 能完整输出不被截断；',
       '10. 只输出 JSON，不要围栏、不要解释、不要多余文字。',
     ].join('\n'),
-    `本次只需输出这些字段（多余字段会被丢弃）：\n${want
+    `本次只需输出这些字段（多余字段会被丢弃）：\n${sections
       .map((s) => `- ${s === 'apps' ? appsSpec(appTargets) : SECTION_SPECS[s] ?? ''}`)
       .join('\n')}`,
     '所有字段合成一个 JSON 对象输出，字段名与结构完全按上面的说明。',
@@ -147,30 +276,94 @@ export async function POST(req: NextRequest) {
     .filter(Boolean)
     .join('\n\n');
 
-  try {
-    const messages: { role: 'system' | 'user'; content: string }[] = [
-      { role: 'system', content: system },
-      { role: 'user', content: userMsg },
-    ];
-    // 两次机会：首次解析失败（字符串内裸引号/截断/尾逗号等 LLM 常见 JSON 毛病）时，
-    // 附加修复指令重试一次——重试成本远低于整包失败
-    let raw = extractPeekJson((await completeWithFallback(config, messages)).text);
-    if (!raw) {
-      const retrySystem = [
-        system,
-        '【重试】你上一次的输出无法解析为合法 JSON。请重新输出，务必做到：只输出一个完整 JSON 对象；所有字符串内部禁用英文双引号；无注释无尾逗号；宁可内容简短也要保证 JSON 完整闭合。',
-      ].join('\n\n');
-      raw = extractPeekJson(
-        (await completeWithFallback(config, [{ role: 'system', content: retrySystem }, { role: 'user', content: userMsg }])).text,
-      );
-    }
-    if (!raw) {
-      return NextResponse.json({ error: '生成的内容格式异常，请重试' }, { status: 502 });
-    }
-    const pack = normalizePeekPartial(raw, want, appTargets);
-    return NextResponse.json({ pack });
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : '生成失败';
-    return NextResponse.json({ error: msg }, { status: 502 });
+  const messages: { role: 'system' | 'user'; content: string }[] = [
+    { role: 'system', content: system },
+    { role: 'user', content: userMsg },
+  ];
+  // 单批 maxTokens：大段下限 3400 / 轻段下限 2600，恒不超 4096（上游硬顶——v4.9.91 教训）
+  const heavy = sections.some((s) => HEAVY_SECTIONS.has(s));
+  const maxTokens = Math.min(4096, Math.max(config.maxTokens, heavy ? 3400 : 2600));
+  const batchConfig = { ...config, maxTokens };
+
+  // 两次机会：首次解析失败（字符串内裸引号/截断/尾逗号等 LLM 常见 JSON 毛病）时，
+  // 附加修复指令重试一次——重试成本远低于整批失败
+  let raw = extractPeekJson((await completeWithFallback(batchConfig, messages)).text);
+  if (!raw) {
+    const retrySystem = [
+      system,
+      '【重试】你上一次的输出无法解析为合法 JSON。请重新输出，务必做到：只输出一个完整 JSON 对象；所有字符串内部禁用英文双引号；无注释无尾逗号；宁可内容简短也要保证 JSON 完整闭合。',
+    ].join('\n\n');
+    raw = extractPeekJson(
+      (await completeWithFallback(batchConfig, [{ role: 'system', content: retrySystem }, { role: 'user', content: userMsg }])).text,
+    );
   }
+  if (!raw) throw new Error('生成的内容格式异常，请重试');
+  return normalizePeekPartial(raw, sections, appTargets.length > 0 ? appTargets : undefined);
+}
+
+/** 后台跑完整任务：逐批生成归并；单批失败不拖垮整任务（记 failed，前端可单独补） */
+async function runJob(
+  job: PeekJob,
+  batches: { sections: PeekSection[]; appTargets: string[] }[],
+  ctx: {
+    charName: string;
+    persona: string;
+    ownerName: string;
+    history: string[];
+    memories: string;
+    config: UpstreamConfig;
+  },
+) {
+  let lastErr = '';
+  for (const batch of batches) {
+    job.step = batchLabel(batch.sections);
+    try {
+      const partial = await generateBatch(ctx, batch.sections, batch.appTargets);
+      const got = sectionsOfPartial(partial);
+      // 本批要的段一个都没归出来 → 记 failed（apps 按 AppId 记）
+      const missing = batch.sections.filter((s) => !got.includes(s));
+      if (missing.length > 0) {
+        if (batch.sections.includes('apps')) {
+          const gotApps = new Set(Object.keys(partial.apps ?? {}));
+          for (const t of batch.appTargets) if (!gotApps.has(t)) job.failed.push(`apps:${t}`);
+        } else {
+          job.failed.push(...missing);
+        }
+      }
+      // 归并进任务包（apps 按 key 合并）
+      if (job.pack === null) job.pack = { ...partial };
+      else {
+        const mergedApps = { ...(job.pack.apps ?? {}), ...(partial.apps ?? {}) };
+        job.pack = { ...job.pack, ...partial, apps: mergedApps };
+      }
+    } catch (err) {
+      lastErr = err instanceof Error ? err.message : '生成失败';
+      if (batch.sections.includes('apps')) job.failed.push(...batch.appTargets.map((t) => `apps:${t}`));
+      else job.failed.push(...batch.sections);
+    }
+    job.done++;
+  }
+  if (job.pack === null || Object.keys(job.pack).length === 0) {
+    job.error = lastErr || '生成失败，请重试';
+  }
+  job.status = 'done';
+}
+
+/** 轮询进度：GET /api/phone-peek?jobId=xxx */
+export async function GET(req: NextRequest) {
+  const id = new URL(req.url).searchParams.get('jobId') || '';
+  cleanupJobs();
+  const job = jobs.get(id);
+  if (!job) {
+    return NextResponse.json({ status: 'missing', error: '生成任务不在了（服务可能重启过），再点一次就好' }, { status: 404 });
+  }
+  return NextResponse.json({
+    status: job.status,
+    done: job.done,
+    total: job.total,
+    step: job.step,
+    ...(job.pack ? { pack: job.pack } : {}),
+    ...(job.failed.length > 0 ? { failed: job.failed } : {}),
+    ...(job.error ? { error: job.error } : {}),
+  });
 }

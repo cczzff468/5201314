@@ -53,6 +53,7 @@ import { DefaultAvatar } from '@/components/apps/default-avatar';
 import { SheetShell } from '@/components/apps/notes/notes-ui';
 import { avatarFor, type ContactRecord } from '@/lib/contacts';
 import type { PeekAppCard, PeekBrowserSite, PeekBrowserVideo, PeekForumPost, PeekMomentComment } from '@/lib/phone-peek';
+import { peekAvatarFor } from '@/lib/phone-peek';
 import type { PeekPageCtx } from './pages';
 // v4.9.84 机主令「阅读APP里面的书可以阅读」：书籍详情页「翻开读读」进阅读器（live.tsx）
 import { PeekBookReader, peekLiveBrowserVideo, peekLiveChat, type PeekChatTurn } from './live';
@@ -2105,8 +2106,23 @@ function xPostStats(seed: string) {
   };
 }
 
-/** 首字母灰底头像（别人的帖子/通知/私信列表头像） */
+/** 发帖人/通知/私信对端头像（v4.9.94 机主令「像 X 论坛那些发帖子的人头像那样」）：
+ *  按名字稳定哈希分头像池真照片（真人随手拍风为主，掺猫/狗/动漫/风景——论坛发帖人的真实构成）；
+ *  官方/服务号名字回落原首字母灰底（发通知的不长人样）。 */
 function XInitialAvatar({ name, size = 48 }: { name: string; size?: number }) {
+  const photo = peekAvatarFor(name);
+  if (photo) {
+    return (
+      <span
+        aria-hidden="true"
+        className="inline-block shrink-0 select-none overflow-hidden rounded-full"
+        style={{ width: size, height: size }}
+      >
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={photo} alt="" draggable={false} loading="lazy" className="h-full w-full object-cover" />
+      </span>
+    );
+  }
   const ch = (name.trim().charAt(0) || 'X').toUpperCase();
   return (
     <span
