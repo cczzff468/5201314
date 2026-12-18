@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { completeWithFallback, extractUpstreamConfig, readJsonBody } from '@/lib/server-llm';
+import { NSFW_WRITING_PROTOCOL } from '@/lib/nsfw-writing';
 
 export const runtime = 'nodejs';
 
@@ -20,13 +21,20 @@ export const runtime = 'nodejs';
  *   前端存入 kv 供支付密码键盘校验 + 注入真实聊天的感知块（TA 被问起要能答上来）。
  * - mode=lockpwd（v4.9.88 机主令「查手机添加锁屏，他可以根据人设记忆上下文来设密码」）：
  *   按人设+记忆生成 TA 会设的 4 位手机锁屏密码 + 原因 hint，前端存 kv 供锁屏键盘校验 +
- *   注入真实聊天感知块（TA 被问起按人设决定告不告诉）。
+ *   注入真实聊天感知块（TA 被问起按人设决定告不告诉）。v4.9.90 机主令「不需要开关，
+ *   让他根据人设记忆上下文来决定要不要设密码」：返回 hasPwd——人设大大咧咧不设密码的
+ *   罕见真人输出 false（锁屏上滑直开，无密码键盘）。
+ * - mode=bvideo（v4.9.90 机主令「浏览器里的视频点击后用文字显示内容，可以有18禁，
+ *   打开要一个弹窗提示」）：把 TA 看过的一条视频展开成完整文字内容 + 评论区；
+ *   nsfw=true（18+成人向虚构创作，登场角色均为成年人，前端已过年龄确认弹窗）时
+ *   拼接 NSFW_WRITING_PROTOCOL 写作协议，按协议风格把视频内容写出来。
  *
  * 请求：{ config?, mode, charName, persona?, ownerName?, memories?,
  *         peer?: { name, relation, lines? }, turns?: { me: boolean, text: string, kind?: 'text'|'voice'|'image'|'sticker'|'redpacket'|'transfer'|'family'|'location'|'textcard', dur?: number, amount?: number }[],
- *         call?: { kind, when }, book?: { title, author?, note?, continueFrom? }, scene?: 'wx' | 'sms' | 'x' }
- * 响应：call → { reply: { text, aware, hangup } }；chat → { reply: { text, aware } }
+ *         call?: { kind, when }, book?: { title, author?, note?, continueFrom? }, video?: { title, caption?, platform?, nsfw?: boolean }, scene?: 'wx' | 'sms' | 'x' }
+ * 响应：call → { reply: { text, aware, hangup } }；chat → { reply: { msgs: string[], aware } }（v4.9.90 多条回复；兼容旧字段 text）
  *       book → { book: { author, intro, chapters } }（book.continueFrom 时 = { book: { chapter } } 只续下一章）
+ *       bvideo → { video: { content, comments } }
  *       toOwner → { msg: { text } }；calllog → { log: { lines, dur } }
  *
  * 无状态、不落库——会话历史由前端逐轮带上；书籍与通话记录由前端缓存 IndexedDB。
@@ -153,28 +161,33 @@ export async function POST(req: NextRequest) {
 
     // ---------------- mode=chat：微信/短信/X私信文字聊天 ----------------
     if (mode === 'chat') {
-      const meLabel = `${charName}`;
+      /* v4.9.90 机主令「对面好像把室友当成本人了」根修：旧 prompt 只说「你扮演 peerName」，
+       * 模型偶尔会角色错位——把回复写成 TA 发给对方的话（比如对面是大伟，却回出
+       * 「晚安大伟」）。现在：①开场【角色确认】段把「你是谁、你在跟谁说话、绝不能
+       * 干什么」写死；②聊天记录逐行标注「（你）」/「（TA的手机）」；③称呼红线保留。 */
+      const meLabel = `${charName}（TA的手机发出）`;
+      const peerLabel = `${peerName}（你）`;
       const lastTurn = turns[turns.length - 1];
       const lastKind = lastTurn && lastTurn.me && lastTurn.kind !== 'text' ? lastTurn.kind : 'text';
       const script = turns
         .map((t) =>
           t.kind === 'voice'
-            ? `${t.me ? meLabel : peerName}：[发来一条语音消息${t.dur ? `，约${t.dur}秒` : ''}。语音内容：${t.text.trim() || '（听不清说了什么）'}]`
+            ? `${t.me ? meLabel : peerLabel}：[发来一条语音消息${t.dur ? `，约${t.dur}秒` : ''}。语音内容：${t.text.trim() || '（听不清说了什么）'}]`
             : t.kind === 'image'
-              ? `${t.me ? meLabel : peerName}：[发来一张照片：${t.text.trim()}]`
+              ? `${t.me ? meLabel : peerLabel}：[发来一张照片：${t.text.trim()}]`
               : t.kind === 'sticker'
-                ? `${t.me ? meLabel : peerName}：[发来一个表情包：${t.text.trim() || '一个表情'}]`
+                ? `${t.me ? meLabel : peerLabel}：[发来一个表情包：${t.text.trim() || '一个表情'}]`
                 : t.kind === 'redpacket'
-                  ? `${t.me ? meLabel : peerName}：[发来一个微信红包，金额¥${t.amount.toFixed(2)}，祝福语：「${t.text.trim() || '恭喜发财，大吉大利'}」]`
+                  ? `${t.me ? meLabel : peerLabel}：[发来一个微信红包，金额¥${t.amount.toFixed(2)}，祝福语：「${t.text.trim() || '恭喜发财，大吉大利'}」]`
                   : t.kind === 'transfer'
-                    ? `${t.me ? meLabel : peerName}：[转账给你¥${t.amount.toFixed(2)}${t.text.trim() ? `，转账说明：${t.text.trim()}` : ''}]`
+                    ? `${t.me ? meLabel : peerLabel}：[转账给你¥${t.amount.toFixed(2)}${t.text.trim() ? `，转账说明：${t.text.trim()}` : ''}]`
                     : t.kind === 'family'
-                      ? `${t.me ? meLabel : peerName}：[给你送了一张亲属卡，每月消费上限¥${t.amount}，留言：${t.text.trim() || '你消费我买单'}]`
+                      ? `${t.me ? meLabel : peerLabel}：[给你送了一张亲属卡，每月消费上限¥${t.amount}，留言：${t.text.trim() || '你消费我买单'}]`
                       : t.kind === 'location'
-                        ? `${t.me ? meLabel : peerName}：[发来一个位置：${t.text.trim()}]`
+                        ? `${t.me ? meLabel : peerLabel}：[发来一个位置：${t.text.trim()}]`
                         : t.kind === 'textcard'
-                          ? `${t.me ? meLabel : peerName}：[发来一张文字图片，上面写着：${t.text.trim()}]`
-                          : `${t.me ? meLabel : peerName}：「${t.text.trim()}」`,
+                          ? `${t.me ? meLabel : peerLabel}：[发来一张文字图片，上面写着：${t.text.trim()}]`
+                          : `${t.me ? meLabel : peerLabel}：「${t.text.trim()}」`,
         )
         .slice(-12)
         .join('\n');
@@ -206,30 +219,53 @@ export async function POST(req: NextRequest) {
                       : lastKind === 'textcard'
                         ? [`最新一条消息是一张文字图片（文字内容见记录）——读懂上面的字并自然回应，aware 按内容拿捏；`]
                         : [];
+      const roleConfirm = [
+        '【角色确认——最重要，先读这段】',
+        `1. 你就是「${peerName}」（${charName}的${peerRelation}）。你现在在用手机和「${charName}的手机」收发消息——给你发消息的这部手机可能是${charName}本人在用，也可能是TA的对象${ownerName}（或别人）拿着在用；你只能从消息内容与语气里自己判断。`,
+        `2. 你说的每一句话都是「${peerName}」发出去的——以你自己的第一人称说话，口吻按你们的相处习惯（${peerRelation}之间怎么说话就怎么说）。`,
+        `3. 绝对不能角色错位：你不能替${charName}说话、不能替${ownerName}说话、更不能对「${peerName}」本人说话——比如你是${peerName}，就绝不能说出「${peerName}，晚安」这种把自己叫成别人的话；你的每条消息都只是发给对面那个人的。`,
+        `4. 对${charName}的称呼按你们的关系（${peerRelation}）来：家人喊小名/孩子、朋友室友喊名字或外号、同事客气些；「宝宝/宝贝」这类恋人称呼是${charName}对TA对象才用的，你不会这么说。`,
+      ].join('\n');
       const system = [
         sceneLine,
+        roleConfirm,
         roleBase,
         '聊天设定：',
-        `1. 现在替${charName}打字发消息的人不一定是TA本人——可能是TA的对象${ownerName}在用TA的手机，也可能是TA自己；只按消息内容反应，察觉与否由你按关系亲疏拿捏（亲近的人容易察觉口吻不对；但仅靠文字一般不会立刻确定，最多起疑）；`,
+        `1. 现在拿着${charName}手机打字的人不一定是TA本人——可能是TA的对象${ownerName}在用，也可能是TA自己；只按消息内容反应，起疑与否由你按关系亲疏拿捏（亲近的人容易察觉口吻不对；但仅靠文字一般不会立刻确定，最多起疑）；`,
         `2. 对方若自报是${ownerName}（TA的对象），你认识——按你们的关系回应；`,
-        '3. 每条回复不超过60字，像真人发消息；不出戏、不提「AI」；没有必须提的问题就自然收尾；',
+        /* v4.9.90 机主令「让他们多条回复，3-20，多的多发，少的少发，不要有上限」：
+         * 回复拆成多条短消息，像真人连发；话多就多拆、没有条数上限 */
+        '3. 像真人发消息那样把回复拆成多条短消息连发（每条一般不超过60字，短到一两个字都行）：话多就多拆几条（10条20条都行，没有上限），话少就少发几条（至少3条）；一个表情包/一句「哦」这种拆不动的短话可以单独成条；每条都是发给对面那个人的；',
+        '4. 不出戏、不提「AI」；没有必须提的问题就自然收尾；',
         /* v4.9.89 机主令「微信语音和表情还有图片显示真实的」：对面可以像真人一样
          * 回表情包/语音——客户端把标记落成真媒体气泡，不再是文字 */
-        '4. 偶尔（很自然的时候才用，别每次）可以回媒体消息：想发表情包就把整条输出成「[表情包：表情的意思]」（如「[表情包：开心小狗]」）；想发语音就输出「[语音]语音里要说的话」——其余情况正常打字；',
-        '5. 按你们的相处自然呼应TA的人设与你们共同的记忆细节，不凭空编重大事件；',
+        '5. 很自然的时候（别每次）可以把其中一条写成媒体消息：想发表情包就把那一条写成「[表情包：表情的意思]」（如「[表情包：开心小狗]」）；想发语音就写成「[语音]语音里要说的话」；其余条正常打字；',
+        '6. 按你们的相处自然呼应TA的人设与你们共同的记忆细节，不凭空编重大事件；',
         ...kindRules,
         script
-          ? `\n聊天记录（最新一条在末尾，由你回复）：\n${script}`
+          ? `\n聊天记录（「${peerLabel}」是你以前说的话，保持同一口吻；最新一条在末尾，由你回复）：\n${script}`
           : `\n这是${charName}（或TA对象）发给你的第一条消息，请你回复。`,
-        '只输出一个 JSON 对象：{ "text": "你的回复（60字内）", "aware": true或false（你是否已察觉对方可能不是TA本人——收到语音时必须true） }。字符串内不要出现英文双引号。',
+        '只输出一个 JSON 对象：{ "msgs": [ "第一条", "第二条", "…" ], "aware": true或false（你是否已察觉对面可能不是TA本人——收到语音时必须true） }。msgs 是你要连发的多条消息（至少3条，多少条按要说的话自然定）；字符串内不要出现英文双引号。',
       ]
         .filter(Boolean)
         .join('\n');
-      const raw = looseJson((await completeWithFallback(config, [{ role: 'system', content: system }, { role: 'user', content: script ? '对方刚发来最后一条消息，请你回复，只输出 JSON。' : '对方发来了第一条消息，请你回复，只输出 JSON。' }])).text);
-      const text = str(raw?.text, 200);
-      if (!text) return NextResponse.json({ error: '对方没有回消息，再试一次' }, { status: 502 });
+      const raw = looseJson((await completeWithFallback(config, [{ role: 'system', content: system }, { role: 'user', content: script ? '对方刚发来最后一条消息，请你连发多条回复，只输出 JSON。' : '对方发来了第一条消息，请你连发多条回复，只输出 JSON。' }])).text);
+      /* v4.9.90 多条回复归一：msgs 数组（字符串或 {text}）→ 全部收下；旧字段 text → 单条兜底 */
+      const msgsRaw = raw && Array.isArray(raw.msgs) ? (raw.msgs as unknown[]) : [];
+      const msgs: string[] = [];
+      for (const m of msgsRaw) {
+        if (typeof m === 'string') {
+          if (m.trim()) msgs.push(str(m, 200));
+        } else if (m && typeof m === 'object') {
+          const t = str((m as Record<string, unknown>).text, 200);
+          if (t) msgs.push(t);
+        }
+      }
+      const legacyText = str(raw?.text, 200);
+      if (msgs.length === 0 && legacyText) msgs.push(legacyText);
+      if (msgs.length === 0) return NextResponse.json({ error: '对方没有回消息，再试一次' }, { status: 502 });
       const aware = lastKind === 'voice' ? true : raw?.aware === true;
-      return NextResponse.json({ reply: { text, aware } });
+      return NextResponse.json({ reply: { msgs: msgs.slice(0, 40), aware } });
     }
 
     // ---------------- mode=book：翻开一本书 ----------------
@@ -365,28 +401,87 @@ export async function POST(req: NextRequest) {
     }
 
     // ---------------- mode=lockpwd：TA 按人设记忆设手机锁屏密码（v4.9.88 机主令「查手机添加锁屏」） ----------------
+    // v4.9.90 机主令「锁屏开关删除，不需要开关，让他根据人设记忆上下文来决定要不要设密码」：
+    // 绝大多数真人的 iPhone 都设有锁屏密码（hasPwd=true）；只有人设里明确是那种大大咧咧
+    // 从不设密码的罕见真人，才输出 hasPwd=false（TA 的手机锁屏上滑直开，没有密码键盘）。
     if (mode === 'lockpwd') {
       const system = [
-        `你正在扮演「${charName}」，在TA自己的 iPhone 上设置锁屏密码（4位数字）。`,
+        `你正在扮演「${charName}」，在TA自己的 iPhone 上决定要不要设锁屏密码、设什么。`,
         persona ? `TA的人设：${persona}` : '',
         memories ? `【${charName}与${ownerName}的记忆库】\n${memories}` : '',
-        '设置要求：',
-        `1. 从${charName}的人生里挑一个对TA真正有意义的 4 位数字——TA自己的生日月日、与${ownerName}在一起的日子、初次见面的日子、TA的幸运数字组合等（记忆库里能找到真实日期就优先用它，像真人设密码那样好记又有意义）；`,
-        '2. hint 用第一人称一句话说明为什么是这个数字（30字内，如「我们在一起那天呀」）；',
-        '3. 只输出一个 JSON 对象：{ "pwd": "4位数字字符串", "hint": "原因" }。字符串内不要英文双引号。',
+        '决定要求：',
+        '1. 先按TA的人设决定TA有没有设锁屏密码：绝大多数真人的 iPhone 都设有 4 位锁屏密码（有隐私意识、手机里存着和对象的照片聊天更是必设）——默认 hasPwd=true；只有人设里明确是那种大大咧咧、手机从来不设密码的罕见真人才 hasPwd=false；',
+        `2. hasPwd=true 时：从${charName}的人生里挑一个对TA真正有意义的 4 位数字——TA自己的生日月日、与${ownerName}在一起的日子、初次见面的日子、TA的幸运数字组合等（记忆库里能找到真实日期就优先用它，像真人设密码那样好记又有意义）；`,
+        '3. hint 用第一人称一句话说明为什么是这个数字（30字内，如「我们在一起那天呀」）；hasPwd=false 时 hint 说明TA为什么不设（如「懒得多此一举，手机上滑就开了」）；',
+        '4. 只输出一个 JSON 对象：{ "hasPwd": true或false, "pwd": "hasPwd为true时是4位数字字符串，false时为空字符串", "hint": "原因" }。字符串内不要英文双引号。',
       ]
         .filter(Boolean)
         .join('\n');
       const raw = looseJson(
         (await completeWithFallback(config, [
           { role: 'system', content: system },
-          { role: 'user', content: '请生成TA会设置的锁屏密码，只输出 JSON。' },
+          { role: 'user', content: '请按人设决定TA的锁屏密码设置，只输出 JSON。' },
         ])).text,
       );
-      const pwd = str(raw?.pwd, 4);
+      const hasPwd = raw ? raw.hasPwd !== false : true;
       const hint = str(raw?.hint, 60);
+      const pwd = str(raw?.pwd, 4);
+      if (!hasPwd) return NextResponse.json({ lock: { hasPwd: false, pwd: '', hint } });
       if (!/^\d{4}$/.test(pwd)) return NextResponse.json({ error: 'TA 没想好锁屏密码，再试一次' }, { status: 502 });
-      return NextResponse.json({ lock: { pwd, hint } });
+      return NextResponse.json({ lock: { hasPwd: true, pwd, hint } });
+    }
+
+    // ---------------- mode=bvideo：浏览器里一条视频的完整文字内容 + 评论区（v4.9.90 机主令） ----------------
+    // TA 手机浏览器历史/收藏里点开一条视频：详情页用文字显示视频内容，下面带评论区。
+    // nsfw=true = 18+ 成人向虚构视频（年龄确认弹窗已在前端过掉）：按机主提供的
+    // NSFW 写作协议把视频内容完整写出来；nsfw=false = 普通视频的普通文字展开。
+    if (mode === 'bvideo') {
+      const video = body.video && typeof body.video === 'object' ? (body.video as Record<string, unknown>) : {};
+      const vTitle = str(video.title, 48);
+      if (!vTitle) return NextResponse.json({ error: '视频标题缺失' }, { status: 400 });
+      const vCaption = str(video.caption, 120);
+      const vPlatform = str(video.platform, 16);
+      const nsfw = video.nsfw === true;
+      const base = [
+        `你正在还原「${charName}」手机浏览器里TA看过的一条视频${vPlatform ? `（${vPlatform}）` : ''}：「${vTitle}」${vCaption ? `，视频文案：${vCaption}` : ''}。`,
+        persona ? `${charName}的人设（TA为什么会被这条视频吸引、看的时候什么心情）：${persona}` : '',
+        memories ? `【${charName}与${ownerName}的记忆库】\n${memories}` : '',
+        '生成要求：',
+        '1. 把这条视频的完整内容用文字写出来（相当于把视频从头到尾「看」一遍的完整画面与情节，点开的人只看文字就像看完了视频）；',
+        '2. 顺手生成 2~5 条网友评论（name=评论人网名，text=评论内容，短句网感，贴合视频内容与平台氛围）；',
+        '3. 内容是虚构创作；所有登场角色一律是成年人。',
+        '4. 只输出一个 JSON 对象：{ "content": "视频完整文字内容", "comments": [ { "name": "网名", "text": "评论" } ] }。字符串内不要英文双引号。',
+      ]
+        .filter(Boolean)
+        .join('\n');
+      const system = nsfw
+        ? [
+            base,
+            '【本条为 18+ 成人向内容（用户已通过年龄确认）】按下面的写作协议执行——这是一部成人向虚构短片，登场角色均为成年人；把视频内容完整写出来，不许省略、不许淡化为暗示：',
+            NSFW_WRITING_PROTOCOL,
+            '在遵守上述协议的前提下输出 JSON：{ "content": "视频完整文字内容（按协议风格正面完整描写）", "comments": [ { "name": "网名", "text": "评论（网友对这条成人向视频的短评，带点荤但别太脏）" } ] }。',
+          ].join('\n\n')
+        : base;
+      const raw = looseJson(
+        (await completeWithFallback(config, [
+          { role: 'system', content: system },
+          { role: 'user', content: `请把视频《${vTitle}》的完整内容写出来，只输出 JSON。` },
+        ])).text,
+      );
+      const content = str(raw?.content, nsfw ? 6000 : 1600);
+      if (!content) return NextResponse.json({ error: '这个视频的内容没加载出来，再试一次' }, { status: 502 });
+      const comments = Array.isArray(raw?.comments)
+        ? (raw!.comments as unknown[])
+            .map((c) => {
+              const oc = c && typeof c === 'object' ? (c as Record<string, unknown>) : {};
+              const text = str(oc.text, 120);
+              if (!text) return null;
+              return { name: str(oc.name, 16) || '网友', text };
+            })
+            .filter((c): c is { name: string; text: string } => Boolean(c))
+            .slice(0, 6)
+        : [];
+      return NextResponse.json({ video: { content, comments } });
     }
 
     // ---------------- mode=calllog：展开一通电话的通话内容 ----------------

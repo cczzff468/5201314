@@ -32,18 +32,26 @@ import {
   useCallback, useEffect, useMemo, useRef, useState,
   type CSSProperties, type JSX, type ReactNode,
 } from 'react';
+import { motion } from 'framer-motion';
 import {
-  ArrowLeftRight, Check, ChevronLeft, ChevronRight, Delete, Loader2, Smile, Undo2, X,
+  ArrowLeftRight, Check, ChevronLeft, ChevronRight, Delete, Loader2, Palette, RotateCcw, Smile, Trash2, Undo2, X,
 } from 'lucide-react';
 import type { PeekPageCtx } from './pages';
 import { ensurePeekPayInfo, type PeekChatTurn } from './live';
 import {
-  applyPeekSpend, loadPeekPay, loadPeekWxStyle, peekBalanceNow, pushPeekAction, pushPeekFc,
-  savePeekWxStyle,
+  applyPeekSpend, loadPeekPay, loadPeekWxSchemes, loadPeekWxStyle, peekBalanceNow, pushPeekAction, pushPeekFc,
+  savePeekWxStyle, setPeekWxSchemes, type PeekBubbleScheme,
 } from './peek-store';
 import {
-  PRESET_SWATCHES, RAINBOW_COLORS, TAIL_CLIP_LEFT, TAIL_CLIP_RIGHT, bubbleVisual, type BubbleStyleKind,
+  BUBBLE_KIND_LABEL, NATIVE_BUBBLE, PRESET_SWATCHES, TAIL_CLIP_LEFT, TAIL_CLIP_RIGHT, THEMES_OF_APP,
+  bubbleThemeLabel, bubbleVisual, hexToHsl, hslToHex, withAlpha,
+  type BubbleAppStyle, type BubbleStyleConfig, type BubbleStyleKind, type BubbleTheme,
 } from '@/lib/ios/bubble-style';
+// v4.9.90 机主令「主题跟机主的一样」：直接复用机主装扮页真组件（样式/预览/滑条与机主逐像素同源）
+import {
+  AuraLayer, GLASS_CARD, HslSlider, KIND_CAPTIONS, PREVIEW_MESSAGES, PreviewBubble, PreviewRow,
+  SectionLabel, ThemeMiniThumb,
+} from '@/components/apps/bubble-style-settings';
 // v4.9.89 自定义CSS Tab：模板与机主同源（微信端模板一份）
 import { globalCssTemplates } from '@/lib/ios/custom-css';
 
@@ -1125,91 +1133,6 @@ export function PeekWxFamilyGive({
   );
 }
 
-// ---------------- 气泡主题选择页（发现页「主题」入口） ----------------
-
-/** 6 款主题（kind 对齐 bubble-style 的 BUBBLE_KINDS；名称用机主熟悉的叫法） */
-const PEEK_WX_THEMES: { kind: BubbleStyleKind; name: string }[] = [
-  { kind: 'default', name: '经典绿' },
-  { kind: 'rainbow', name: '七彩泡泡' },
-  { kind: 'frosted', name: '磨砂玻璃' },
-  { kind: 'liquid', name: '液态表情' },
-  { kind: 'retro', name: '复古信纸' },
-  { kind: 'ios', name: 'iOS 短信' },
-];
-
-/** 主题预览气泡：用 bubbleVisual 生成与真聊天气泡完全一致的效果——
- *  类名同 wx chat-page（rounded-[5px] px-[14px] py-[10px] text-[16px] leading-[1.5]），
- *  override 时叠加装扮 className/内联样式（七彩/iOS 弯钩尾巴 + 尾巴侧底角收 4px），
- *  默认主题走微信原生绿/白 + 8px 菱形小尾巴（深浅自适应）。 */
-function PeekThemeBubble({ kind, side, index, text, mineColor }: { kind: BubbleStyleKind; side: 'mine' | 'theirs'; index: number; text: string; mineColor?: string }) {
-  // cfg 只取 wx（app 参数恒 'wx'，sms 占位不参与计算）；v4.9.89 支持「我的气泡」自定义基色预览
-  const vis = bubbleVisual(side, { wx: { kind, ...(mineColor ? { mineColor } : {}) }, sms: { kind: 'default' } }, index, 'wx');
-  const mine = side === 'mine';
-  const retro = vis.override && vis.className.includes('bub-retro');
-  const cls = `relative inline-flex box-border w-fit max-w-full select-none whitespace-pre-wrap break-words rounded-[5px] px-[14px] py-[10px] text-[16px] leading-[1.5] ${
-    vis.override
-      ? vis.className
-      : mine
-        ? 'bg-[#95EC69] text-black dark:bg-[#3EB575] dark:text-black'
-        : 'bg-white text-black dark:bg-[#1E1E1E] dark:text-white'
-  }`;
-  const style: CSSProperties | undefined = vis.override
-    ? {
-        ...vis.style,
-        ...(vis.tail === 'im' || vis.tail === 'ios'
-          ? { borderRadius: mine ? '16px 16px 4px 16px' : '16px 16px 16px 4px' }
-          : {}),
-      }
-    : undefined;
-  return (
-    <div className={`flex ${mine ? 'justify-end' : 'justify-start'}`}>
-      <div className={cls} style={style}>
-        {vis.override && (vis.tail === 'im' || vis.tail === 'ios') ? (
-          /* 七彩/iOS 底部弯钩尾巴（18×14 剪影，随色/走 .ios-bub-tail-* 深浅自适应类） */
-          <span
-            aria-hidden="true"
-            className={`absolute bottom-0 ${mine ? '-right-[6px]' : '-left-[6px]'} h-[18px] w-[14px]${vis.tailClass ? ` ${vis.tailClass}` : ''}`}
-            style={{
-              clipPath: mine ? TAIL_CLIP_RIGHT : TAIL_CLIP_LEFT,
-              ...(vis.tailColor ? { backgroundColor: vis.tailColor } : {}),
-            }}
-          />
-        ) : null}
-        {(vis.tail === 'native' || !vis.override) && !retro ? (
-          /* 8px 菱形小尾巴（默认主题 + 纯色装扮随色）：top-[11px]/±3px 外凸，深浅自适应 */
-          <span
-            aria-hidden="true"
-            className={`absolute h-[8px] w-[8px] rotate-45 top-[11px] ${mine ? '-right-[3px]' : '-left-[3px]'} ${
-              vis.tailColor
-                ? ''
-                : mine
-                  ? 'bg-[#95EC69] dark:bg-[#3EB575]'
-                  : 'bg-white dark:bg-[#1E1E1E]'
-            }`}
-            style={vis.tailColor && !vis.tailClass ? { backgroundColor: vis.tailColor } : undefined}
-          />
-        ) : null}
-        {retro && vis.tail === 'native' ? (
-          /* 古早 1px 描边补偿：尾巴外移 1px + 颜色走 .rt-tail-* 深浅自适应类 */
-          <span
-            aria-hidden="true"
-            className={`absolute h-[8px] w-[8px] rotate-45 top-[10px] ${mine ? '-right-[4px]' : '-left-[4px]'}${vis.tailClass ? ` ${vis.tailClass}` : ''}`}
-          />
-        ) : null}
-        {text}
-      </div>
-    </div>
-  );
-}
-
-/** v4.9.89 机主令「主题，机主的什么样，让查手机微信主题就什么样」：
- * 主题页对齐机主 BubbleStyleSettings——顶部「主题 / 气泡 / 自定义CSS」三段 Tab：
- * - 主题 Tab：默认主题/液态玻璃/古早/iOS 四张主题卡（THEMES_OF_APP.wx 同源），选中态
- *   细描边 + 轻光晕 + 名字随 accent 上色（机主同款观感）；点选联动气泡装扮；
- * - 气泡 Tab：6 款气泡样式卡 + 「我的气泡」基色色板（PRESET_SWATCHES 同源）；
- * - 自定义CSS Tab：模板（globalCssTemplates('wx')）+ 编辑框 + 应用/清除——CSS 只 scope 进
- *   TA 的手机（[data-peek-scope] 前缀），机主自己的 App 不受影响。 */
-
 /** 把用户 CSS scope 进 TA 的手机：顶层选择器前加 [data-peek-scope]（@media 递归内层、
  *  `&` 视为根自身；@keyframes/@font-face 等原样保留）；解析不了的尾巴原样拼回 */
 export function scopePeekCss(css: string): string {
@@ -1260,222 +1183,589 @@ export function scopePeekCss(css: string): string {
   }
 }
 
-const PEEK_WX_MAIN_THEMES: { kind: BubbleStyleKind; name: string }[] = [
-  { kind: 'default', name: '默认主题' },
-  { kind: 'liquid', name: '液态玻璃' },
-  { kind: 'retro', name: '古早' },
-  { kind: 'ios', name: 'iOS' },
-];
+// ---------------- 气泡主题选择页（发现页「主题」入口） ----------------
+// v4.9.90 机主令「查手机微信APP主题让他跟机主的一样，功能也要一样，换了主题的UI也要一样」：
+// 整页对齐机主 BubbleStyleSettings/ThemeStylePage——直接复用机主真组件
+//（PreviewRow/PreviewBubble/ThemeMiniThumb/HslSlider/PREVIEW_MESSAGES/KIND_CAPTIONS/GLASS_CARD/AuraLayer），
+// 装扮数据源换成 TA 手机自己的 kv（savePeekWxStyle / peek 收藏夹），与机主自己的装扮互不影响：
+// - 主题 Tab：实时大预览（日期胶囊 + 机主 PREVIEW_MESSAGES 真预览气泡，底随主题变）+
+//   「选择主题」四张材质缩影卡（THEMES_OF_APP.wx 同源：默认主题/液态玻璃/古早/iOS）；
+// - 气泡 Tab：实时预览卡 + 六格气泡样式（BUBBLE_KIND_LABEL 同名）+ 颜色（一起/我的/TA的
+//   分段胶囊 + 色珠 + HSL 三滑条 + 24 色基色板 + 恢复默认）+ 收藏夹（保存/应用/删除）；
+// - 自定义CSS Tab：模板 + 编辑框 + 应用/清除——CSS 只 scope 进 TA 的手机（scopePeekCss）。
 
 export function PeekWxThemePage({ ctx, onBack }: { ctx: PeekPageCtx; onBack: () => void }): JSX.Element {
-  const initial = loadPeekWxStyle(ctx.contact.id);
+  const initial = useMemo(() => loadPeekWxStyle(ctx.contact.id), [ctx.contact.id]);
   const [tab, setTab] = useState<'theme' | 'bubble' | 'css'>('theme');
   const [kind, setKind] = useState<BubbleStyleKind>(initial.kind);
   const [mineColor, setMineColor] = useState<string | undefined>(initial.mineColor);
+  const [theirsColor, setTheirsColor] = useState<string | undefined>(initial.theirsColor);
   const [cssDraft, setCssDraft] = useState(initial.css ?? '');
+  const [schemes, setSchemes] = useState<PeekBubbleScheme[]>(() => loadPeekWxSchemes(ctx.contact.id));
+  const [naming, setNaming] = useState(false);
+  const [nameDraft, setNameDraft] = useState('');
+  /** 自定义颜色编辑目标：both=两侧一起改 / mine=我的 / theirs=TA的（仅颜色分侧；样式对两侧同时生效） */
+  const [side, setSide] = useState<'both' | 'mine' | 'theirs'>('mine');
   const [toastMsg, showToast] = usePayToast();
   const cssRef = useRef(initial.css ?? '');
   cssRef.current = cssDraft;
+  const scrollRef = useRef<HTMLDivElement>(null);
 
-  const themeOf = (k: BubbleStyleKind) => (k === 'retro' ? 'retro' : k === 'ios' ? 'ios' : k === 'liquid' ? 'liquid' : 'default');
+  const meta = { name: '微信', accent: '#07C160' };
+  const appStyle: BubbleAppStyle = {
+    kind,
+    theme: kind === 'retro' ? 'retro' : kind === 'ios' ? 'ios' : kind === 'liquid' ? 'liquid' : 'default',
+    ...(mineColor ? { mineColor } : {}),
+    ...(theirsColor ? { theirsColor } : {}),
+  };
+  const curTheme: BubbleTheme = appStyle.theme ?? 'default';
+  const cfg: BubbleStyleConfig = { wx: appStyle, sms: { kind: 'default' } };
 
-  /** 选主题/气泡/颜色：落 kv（css 草稿一并带过去，不丢） */
-  const pickKind = (k: BubbleStyleKind, name: string) => {
-    if (k === kind) return;
-    setKind(k);
-    savePeekWxStyle(ctx.contact.id, { kind: k, theme: themeOf(k), ...(mineColor ? { mineColor } : {}), ...(cssRef.current ? { css: cssRef.current } : {}) });
-    showToast(`已换成「${name}」`);
+  const switchTab = (k: 'theme' | 'bubble' | 'css') => {
+    if (k === tab) return;
+    setTab(k);
+    try {
+      navigator.vibrate?.(6);
+    } catch {
+      /* 震动不可用 */
+    }
+    scrollRef.current?.scrollTo({ top: 0 });
   };
-  const pickMineColor = (hex: string | undefined) => {
-    setMineColor(hex);
-    savePeekWxStyle(ctx.contact.id, { kind, theme: themeOf(kind), ...(hex ? { mineColor: hex } : {}), ...(cssRef.current ? { css: cssRef.current } : {}) });
-    showToast(hex ? '已换我的气泡基色' : '已恢复默认基色');
+
+  /** 修改 TA 手机微信的装扮（只写 TA 的 kv；css 草稿一并带过去不丢） */
+  const patchAppStyle = (patch: Partial<BubbleAppStyle>) => {
+    const next: BubbleAppStyle & { css?: string } = { ...appStyle, ...patch };
+    setKind(next.kind);
+    setMineColor(next.mineColor);
+    setTheirsColor(next.theirsColor);
+    savePeekWxStyle(ctx.contact.id, { ...next, ...(cssRef.current ? { css: cssRef.current } : {}) });
   };
+
+  /** 选主题（机主 setBubbleTheme 同款行为：主题联动气泡 kind，自定义色一并还原） */
+  const pickTheme = (theme: BubbleTheme) => {
+    if (curTheme === theme) return;
+    patchAppStyle({
+      theme,
+      kind: theme === 'liquid' ? 'liquid' : theme === 'retro' ? 'retro' : 'default',
+      mineColor: undefined,
+      theirsColor: undefined,
+    });
+    showToast(theme === 'liquid' ? '已切换液态玻璃主题' : theme === 'retro' ? '已切换古早主题' : theme === 'ios' ? '已切换 iOS 主题' : '已恢复默认主题');
+  };
+
+  /** 颜色编辑目标当前色（both 优先取我的；无自定义色回退 App 原生默认色） */
+  const currentColor =
+    side === 'both' ? appStyle.mineColor ?? appStyle.theirsColor : side === 'mine' ? appStyle.mineColor : appStyle.theirsColor;
+  const fallbackHex = NATIVE_BUBBLE.wx[side === 'theirs' ? 'theirs' : 'mine'];
+  const hsl = useMemo(() => hexToHsl(currentColor ?? fallbackHex), [currentColor, fallbackHex]);
+  const hasCustomColor = !!(side === 'both' ? appStyle.mineColor || appStyle.theirsColor : currentColor);
+
+  const commitColor = (hex: string) => {
+    if (side === 'both') patchAppStyle({ mineColor: hex, theirsColor: hex });
+    else if (side === 'mine') patchAppStyle({ mineColor: hex });
+    else patchAppStyle({ theirsColor: hex });
+  };
+  const commitHsl = (h: number, sat: number, l: number) => commitColor(hslToHex(h, sat, l));
+
+  const resetColor = () => {
+    if (side === 'both') patchAppStyle({ mineColor: undefined, theirsColor: undefined });
+    else if (side === 'mine') patchAppStyle({ mineColor: undefined });
+    else patchAppStyle({ theirsColor: undefined });
+    showToast('已恢复默认色');
+  };
+
+  /** 保存当前装扮进 TA 的收藏夹 */
+  const saveScheme = () => {
+    const name = nameDraft.trim().slice(0, 16) || `我的气泡 ${schemes.length + 1}`;
+    const scheme: PeekBubbleScheme = {
+      id: `pbs-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      name,
+      style: { ...appStyle },
+      createdAt: Date.now(),
+    };
+    const next = [scheme, ...schemes];
+    setSchemes(next);
+    setPeekWxSchemes(ctx.contact.id, next);
+    setNaming(false);
+    setNameDraft('');
+    showToast(`已保存「${name}」`);
+  };
+  const applyScheme = (sc: PeekBubbleScheme) => {
+    patchAppStyle({ ...sc.style });
+    showToast(`已应用「${sc.name}」`);
+  };
+  const removeScheme = (sc: PeekBubbleScheme) => {
+    const next = schemes.filter((x) => x.id !== sc.id);
+    setSchemes(next);
+    setPeekWxSchemes(ctx.contact.id, next);
+    showToast(`已删除「${sc.name}」`);
+  };
+  const activeSchemeId = useMemo(
+    () => schemes.find((sc) => JSON.stringify(sc.style) === JSON.stringify(appStyle))?.id ?? null,
+    [schemes, appStyle],
+  );
+
   const applyCss = () => {
-    savePeekWxStyle(ctx.contact.id, { kind, theme: themeOf(kind), ...(mineColor ? { mineColor } : {}), ...(cssDraft.trim() ? { css: cssDraft } : {}) });
+    savePeekWxStyle(ctx.contact.id, { ...appStyle, ...(cssDraft.trim() ? { css: cssDraft } : {}) });
     ctx.onTaCssChange?.(cssDraft);
     showToast(cssDraft.trim() ? '自定义 CSS 已应用' : '自定义 CSS 已清空');
   };
   const clearCss = () => {
     setCssDraft('');
-    savePeekWxStyle(ctx.contact.id, { kind, theme: themeOf(kind), ...(mineColor ? { mineColor } : {}) });
+    savePeekWxStyle(ctx.contact.id, { ...appStyle });
     ctx.onTaCssChange?.('');
     showToast('已清除，恢复默认样式');
   };
 
-  const cardBase = 'rounded-[14px] bg-white p-3 text-left transition active:scale-[0.98] dark:bg-[#1A1A1A]';
   const cssTemplates = useMemo(() => globalCssTemplates('wx'), []);
 
-  return (
-    <div
-      className="peek-page-in relative flex h-full w-full flex-col overflow-hidden bg-[#EDEDED] text-black dark:bg-[#111111] dark:text-white"
-      data-testid="peek-wx-theme"
-    >
-      <PeekPayNav title="主题" onBack={onBack} />
-      {/* 顶部三段 Tab（机主同款 iOS 分段胶囊：主题 / 气泡 / 自定义CSS） */}
-      <div className="px-4 pt-2">
-        <div className="flex rounded-[10px] bg-black/[0.06] p-[3px] dark:bg-white/[0.08]">
-          {([['theme', '主题'], ['bubble', '气泡'], ['css', '自定义CSS']] as const).map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              role="tab"
-              aria-selected={tab === key}
-              onClick={() => setTab(key)}
-              className={`flex-1 rounded-[8px] py-[7px] text-[13.5px] font-medium transition ${
-                tab === key ? 'bg-white text-black shadow-sm dark:bg-[#2C2C2E] dark:text-white' : 'text-black/45 dark:text-white/45'
-              }`}
-            >
-              {label}
-            </button>
+  /** 实时预览卡（机主 BubbleStyleContent 同款幕布：AuraLayer + 日期胶囊 + 真预览气泡；
+   *  底随主题变——古早 = 米黄纸底、液态/iOS = 液态底、默认 = 微信灰渐变） */
+  const livePreviewCard = (
+    <div className="relative overflow-hidden rounded-[20px] ring-1 ring-black/[0.05] dark:ring-white/[0.09]">
+      <div
+        aria-hidden="true"
+        className={`absolute inset-0 ${
+          curTheme === 'retro'
+            ? 'rt-chat-bg'
+            : curTheme === 'liquid' || curTheme === 'ios'
+              ? 'lg-root'
+              : 'bg-gradient-to-b from-[#F5F7FA] to-[#EAEFF4] dark:from-[#222631] dark:to-[#161A22]'
+        }`}
+      />
+      <AuraLayer />
+      <div className="relative flex flex-col px-4 py-5">
+        <div className="mb-3.5 flex justify-center">
+          <span className="rounded-full bg-black/[0.06] px-2.5 py-[3px] text-[10px] font-medium text-black/40 dark:bg-white/[0.08] dark:text-white/40">
+            今天 14:32
+          </span>
+        </div>
+        <div className="flex flex-col gap-3">
+          {PREVIEW_MESSAGES.map((m, i) => (
+            <div key={i} className={m.side === 'mine' ? 'self-end' : 'self-start'}>
+              <PreviewRow app="wx" cfg={cfg} side={m.side} index={i} text={m.text} />
+            </div>
           ))}
         </div>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-6">
-        {tab === 'theme' ? (
-          /* ---------- 主题 Tab：四张主题卡（默认/液态玻璃/古早/iOS）---------- */
-          <div className="mt-3 grid grid-cols-2 gap-3">
-            {PEEK_WX_MAIN_THEMES.map((t) => {
-              const sel = kind === t.kind;
-              return (
-                <button
-                  key={t.kind}
-                  type="button"
-                  onClick={() => pickKind(t.kind, t.name)}
-                  aria-pressed={sel}
-                  aria-label={`主题：${t.name}`}
-                  className={`relative ${cardBase} ${
-                    sel ? 'ring-[1.5px] ring-[#07C160] shadow-[0_0_0_4px_rgba(7,193,96,0.10)]' : 'ring-1 ring-black/[0.06] dark:ring-white/[0.08]'
-                  }`}
-                >
-                  <span className="flex items-center justify-between gap-1">
-                    <span className={`min-w-0 truncate text-[14px] ${sel ? 'font-semibold text-[#07C160]' : 'font-medium'}`}>{t.name}</span>
-                    {sel ? <Check className="h-4 w-4 shrink-0 text-[#07C160]" strokeWidth={2.6} aria-label="已选择" /> : null}
-                  </span>
-                  <span className="mt-2.5 flex flex-col gap-2 overflow-hidden rounded-[8px] bg-[#EDEDED] px-2.5 py-3 dark:bg-[#111111]">
-                    <PeekThemeBubble kind={t.kind} side="theirs" index={0} text="换个心情" />
-                    <PeekThemeBubble kind={t.kind} side="mine" index={1} text="宝宝看这条" mineColor={mineColor} />
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        ) : tab === 'bubble' ? (
-          /* ---------- 气泡 Tab：6 款气泡样式 + 我的气泡基色 ---------- */
-          <>
-            <div className="mt-3 grid grid-cols-2 gap-3">
-              {PEEK_WX_THEMES.map((t) => {
-                const sel = kind === t.kind;
-                return (
-                  <button
-                    key={t.kind}
-                    type="button"
-                    onClick={() => pickKind(t.kind, t.name)}
-                    aria-pressed={sel}
-                    aria-label={`气泡样式：${t.name}`}
-                    className={`relative ${cardBase} ${
-                      sel ? 'ring-[1.5px] ring-[#07C160] shadow-[0_0_0_4px_rgba(7,193,96,0.10)]' : 'ring-1 ring-black/[0.06] dark:ring-white/[0.08]'
-                    }`}
-                  >
-                    <span className="flex items-center justify-between gap-1">
-                      <span className={`min-w-0 truncate text-[14px] ${sel ? 'font-semibold text-[#07C160]' : 'font-medium'}`}>{t.name}</span>
-                      {sel ? <Check className="h-4 w-4 shrink-0 text-[#07C160]" strokeWidth={2.6} aria-label="已选择" /> : null}
-                    </span>
-                    <span className="mt-2.5 flex flex-col gap-2 overflow-hidden rounded-[8px] bg-[#EDEDED] px-2.5 py-3 dark:bg-[#111111]">
-                      <PeekThemeBubble kind={t.kind} side="theirs" index={0} text="换个心情" />
-                      <PeekThemeBubble kind={t.kind} side="mine" index={1} text="宝宝看这条" mineColor={mineColor} />
-                    </span>
-                    {t.kind === 'rainbow' ? (
-                      <span className="mt-2 flex flex-wrap gap-1" aria-hidden="true">
-                        {RAINBOW_COLORS.map((c) => (
-                          <span key={c} className="h-[7px] w-[7px] rounded-full" style={{ backgroundColor: c }} />
-                        ))}
-                      </span>
-                    ) : null}
-                  </button>
-                );
-              })}
-            </div>
-            <p className="pb-1.5 pt-5 text-[13px] font-semibold text-black/45 dark:text-white/50">我的气泡基色</p>
-            <div className="flex flex-wrap gap-2.5 rounded-[14px] bg-white p-3.5 dark:bg-[#1A1A1A]">
+    </div>
+  );
+
+  return (
+    <div
+      className="peek-page-in relative flex h-full w-full flex-col overflow-hidden bg-[#F4F5F7] text-black dark:bg-[#0E1014] dark:text-white"
+      data-testid="peek-wx-theme"
+    >
+      <PeekPayNav title="主题" onBack={onBack} />
+
+      {/* 顶部三 Tab（机主同款 iOS 分段胶囊：主题 / 气泡 / 自定义CSS，滑动小白丸指示） */}
+      <div className="relative z-10 flex shrink-0 justify-center px-4 pb-1.5 pt-2">
+        <div
+          role="tablist"
+          aria-label="装扮分类"
+          className="flex w-full max-w-[320px] rounded-full bg-black/[0.055] p-[3px] dark:bg-white/[0.08]"
+        >
+          {([['theme', '主题'], ['bubble', '气泡'], ['css', '自定义CSS']] as const).map(([key, label]) => {
+            const active = tab === key;
+            return (
               <button
+                key={key}
                 type="button"
-                aria-label="恢复默认基色"
-                onClick={() => pickMineColor(undefined)}
-                className={`grid h-9 w-9 place-items-center rounded-full text-[10px] font-medium ring-1 transition active:scale-90 dark:text-white/70 ${
-                  !mineColor ? 'bg-black/10 ring-black/40 dark:bg-white/15 dark:ring-white/50' : 'bg-black/[0.03] text-black/50 ring-black/10 dark:bg-white/[0.06] dark:ring-white/10'
-                }`}
+                role="tab"
+                aria-selected={active}
+                data-testid={`peek-dress-tab-${key}`}
+                onClick={() => switchTab(key)}
+                className="relative z-10 flex-1 rounded-full py-[6px] text-[13px] font-semibold leading-none"
               >
-                默认
+                {active ? (
+                  <motion.span
+                    layoutId="peek-dress-tab-pill"
+                    className="absolute inset-0 rounded-full bg-white shadow-[0_1px_4px_rgba(0,0,0,0.12)] dark:bg-white/20 dark:ring-1 dark:ring-white/15"
+                    transition={{ type: 'spring', stiffness: 480, damping: 38 }}
+                  />
+                ) : null}
+                <span className={`relative transition-colors ${active ? 'text-black/85 dark:text-white' : 'text-black/40 dark:text-white/45'}`}>
+                  {label}
+                </span>
               </button>
-              {PRESET_SWATCHES.map((hex) => (
-                <button
-                  key={hex}
-                  type="button"
-                  aria-label={`我的气泡基色 ${hex}`}
-                  onClick={() => pickMineColor(hex)}
-                  className={`relative h-9 w-9 rounded-full transition active:scale-90 ${
-                    mineColor === hex ? 'ring-[2.5px] ring-[#07C160] ring-offset-2 ring-offset-white dark:ring-offset-[#1A1A1A]' : 'ring-1 ring-black/10 dark:ring-white/10'
-                  }`}
-                  style={{ backgroundColor: hex }}
-                >
-                  {mineColor === hex ? (
-                    <Check className="absolute inset-0 m-auto h-4 w-4 text-white drop-shadow-[0_1px_1px_rgba(0,0,0,0.4)]" strokeWidth={3} aria-label="已选择" />
-                  ) : null}
-                </button>
-              ))}
-            </div>
-          </>
-        ) : (
-          /* ---------- 自定义CSS Tab：模板 + 编辑框 + 应用/清除（只 scope 进 TA 的手机） ---------- */
-          <>
-            <p className="pb-1.5 pt-4 text-[13px] font-semibold text-black/45 dark:text-white/50">模板</p>
-            <div className="overflow-hidden rounded-[14px] bg-white dark:bg-[#1A1A1A]">
-              {cssTemplates.map((tpl) => (
-                <div key={tpl.name} className="flex items-center gap-3 border-b border-black/[0.04] px-4 py-3 last:border-b-0 dark:border-white/[0.06]">
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-[15px] font-medium">{tpl.name}</p>
-                    <p className="mt-0.5 truncate text-[12px] text-black/40 dark:text-white/40">{tpl.desc}</p>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Tab 内容（共用一个滚动容器；切 Tab 轻淡入） */}
+      <div ref={scrollRef} className="no-scrollbar min-h-0 flex-1 overflow-y-auto px-4 pb-12 pt-2">
+        <motion.div
+          key={tab}
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.22, ease: 'easeOut' }}
+        >
+          {tab === 'theme' ? (
+            <>
+              {/* 1. 实时大预览 + 2. 选择主题（机主同款材质缩影卡） */}
+              <div role="region" aria-label="主题实时预览">
+                {livePreviewCard}
+                <p className="mt-2 text-center text-[11.5px] font-medium leading-none text-black/40 dark:text-white/40">
+                  实时预览 · {bubbleThemeLabel('wx', curTheme)}
+                </p>
+              </div>
+              <div className="mt-4">
+                <SectionLabel accent={meta.accent}>选择主题</SectionLabel>
+                <div className="mt-2.5 grid grid-cols-2 gap-3" role="region" aria-label="界面主题">
+                  {THEMES_OF_APP.wx.map((theme) => {
+                    const selected = curTheme === theme;
+                    return (
+                      <button
+                        key={theme}
+                        type="button"
+                        data-testid={`peek-bubble-theme-${theme}`}
+                        aria-pressed={selected}
+                        onClick={() => pickTheme(theme)}
+                        className={`w-full rounded-[18px] bg-white p-2 pb-1.5 text-left ring-1 transition-all duration-200 active:scale-[0.98] dark:bg-[#1C1E23] ${
+                          selected
+                            ? 'ring-2'
+                            : 'ring-black/[0.05] hover:-translate-y-[2px] hover:shadow-[0_6px_18px_rgba(17,24,39,0.07)] hover:ring-black/[0.12] dark:ring-white/[0.08] dark:hover:ring-white/16'
+                        }`}
+                        style={
+                          selected
+                            ? { ['--tw-ring-color' as string]: meta.accent, boxShadow: `0 6px 18px ${withAlpha(meta.accent, 0.13)}` }
+                            : { boxShadow: '0 2px 10px rgba(17,24,39,0.04)' }
+                        }
+                      >
+                        <div className="relative">
+                          <ThemeMiniThumb theme={theme} accent={meta.accent} app="wx" />
+                          {selected ? (
+                            <span
+                              className="absolute right-1.5 top-1.5 flex h-[16px] w-[16px] items-center justify-center rounded-full text-white ring-2 ring-white/95"
+                              style={{ backgroundColor: meta.accent, boxShadow: '0 2px 6px rgba(0,0,0,0.20)' }}
+                            >
+                              <Check className="h-[9px] w-[9px]" strokeWidth={3.4} />
+                            </span>
+                          ) : null}
+                        </div>
+                        <div className="flex items-center justify-center pb-[2px] pt-[7px]">
+                          <span
+                            className="truncate text-[12.5px] font-semibold leading-none text-black/85 dark:text-white/90"
+                            style={selected ? { color: meta.accent } : undefined}
+                          >
+                            {bubbleThemeLabel('wx', theme)}
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </>
+          ) : tab === 'bubble' ? (
+            <div className="relative space-y-6">
+              {/* 1. 实时预览 */}
+              <div role="region" aria-label="实时预览">{livePreviewCard}</div>
+
+              {/* 2. 气泡样式六格（BUBBLE_KIND_LABEL 同名 + KIND_CAPTIONS 副题） */}
+              <div role="region" aria-label="气泡样式">
+                <SectionLabel accent={meta.accent}>样式</SectionLabel>
+                <div className="mt-3 grid grid-cols-2 gap-3">
+                  {(Object.keys(BUBBLE_KIND_LABEL) as BubbleStyleKind[]).map((k) => {
+                    const selected = appStyle.kind === k;
+                    const previewCfg: BubbleStyleConfig = {
+                      ...cfg,
+                      wx: { kind: k, mineColor: appStyle.mineColor, theirsColor: appStyle.theirsColor },
+                    };
+                    return (
+                      <button
+                        key={k}
+                        type="button"
+                        onClick={() => {
+                          patchAppStyle({ kind: k });
+                          try {
+                            navigator.vibrate?.(6);
+                          } catch {
+                            /* 震动不可用 */
+                          }
+                        }}
+                        aria-pressed={selected}
+                        data-testid={`peek-bubble-kind-${k}`}
+                        className={`rounded-[22px] bg-white/60 p-2.5 text-left backdrop-blur-xl ring-1 transition-all active:scale-[0.97] dark:bg-white/[0.06] ${
+                          selected
+                            ? 'ring-[1.5px]'
+                            : 'ring-black/[0.06] hover:ring-black/[0.12] dark:ring-white/[0.10] dark:hover:ring-white/16'
+                        }`}
+                        style={
+                          selected
+                            ? { ['--tw-ring-color' as string]: meta.accent, backgroundColor: withAlpha(meta.accent, 0.05) }
+                            : undefined
+                        }
+                      >
+                        <div className="relative mb-2.5 flex h-[54px] items-center justify-between gap-1.5 overflow-hidden rounded-full bg-black/[0.04] px-3 dark:bg-white/[0.05]">
+                          <AuraLayer />
+                          <PreviewBubble app="wx" cfg={previewCfg} side="theirs" index={0} className="!text-[11px]">
+                            早呀
+                          </PreviewBubble>
+                          <PreviewBubble app="wx" cfg={previewCfg} side="mine" index={1} className="!text-[11px]">
+                            {k === 'rainbow' ? '变啦' : '你好'}
+                          </PreviewBubble>
+                        </div>
+                        <div className="flex items-center justify-between gap-2 px-1.5 pb-1">
+                          <span className="min-w-0">
+                            <span className="block text-[14px] font-semibold leading-tight">{BUBBLE_KIND_LABEL[k]}</span>
+                            <span className="mt-[2px] block truncate text-[11px] leading-tight text-black/40 dark:text-white/40">
+                              {KIND_CAPTIONS[k]}
+                            </span>
+                          </span>
+                          {selected ? <Check className="h-4 w-4 shrink-0" strokeWidth={2.6} style={{ color: meta.accent }} aria-hidden="true" /> : null}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* 3. 颜色（编辑目标分段胶囊 + 色珠 + HSL 滑条 + 基色板，机主同卡三分区） */}
+              <div role="region" aria-label="自定义颜色">
+                <SectionLabel accent={meta.accent}>颜色</SectionLabel>
+                <div className={`mt-3 space-y-4 ${GLASS_CARD} p-4`}>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="relative flex rounded-full bg-black/[0.05] p-[3px] dark:bg-white/[0.08]">
+                      {(['both', 'mine', 'theirs'] as const).map((k) => (
+                        <button
+                          key={k}
+                          type="button"
+                          onClick={() => setSide(k)}
+                          aria-pressed={side === k}
+                          className={`relative z-10 rounded-full px-3.5 py-[5px] text-[12px] font-semibold transition-colors ${
+                            side === k ? 'text-black/80 dark:text-white' : 'text-black/45 dark:text-white/50'
+                          }`}
+                        >
+                          {side === k ? (
+                            <motion.span
+                              layoutId="peek-bubble-color-side-pill"
+                              className="absolute inset-0 rounded-full bg-white shadow-[0_1px_4px_rgba(0,0,0,0.12)] dark:bg-white/20 dark:ring-1 dark:ring-white/15"
+                              transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+                            />
+                          ) : null}
+                          <span className="relative">{k === 'both' ? '一起' : k === 'mine' ? '我的' : 'TA的'}</span>
+                        </button>
+                      ))}
+                    </div>
+                    {hasCustomColor ? (
+                      <button
+                        type="button"
+                        aria-label="恢复默认色"
+                        onClick={resetColor}
+                        className="flex shrink-0 items-center gap-1 rounded-full px-2 py-1 text-[11.5px] font-medium text-black/45 transition-colors active:bg-black/[0.06] dark:text-white/50 dark:active:bg-white/10"
+                      >
+                        <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                        默认
+                      </button>
+                    ) : null}
                   </div>
+                  <div className="flex items-center gap-3">
+                    <span
+                      aria-hidden="true"
+                      className="h-11 w-11 shrink-0 rounded-full ring-1 ring-black/[0.06] dark:ring-white/15"
+                      style={{
+                        background: currentColor ?? fallbackHex,
+                        boxShadow: `inset 0 1px 2px rgba(255,255,255,0.4), 0 2px 6px ${withAlpha(currentColor ?? fallbackHex, 0.3)}`,
+                      }}
+                    />
+                    <div className="min-w-0">
+                      <p className="text-[15px] font-semibold leading-tight tabular-nums">
+                        {(currentColor ?? fallbackHex).toUpperCase()}
+                      </p>
+                      <p className="mt-[2px] text-[11.5px] leading-tight text-black/40 dark:text-white/40">
+                        {hasCustomColor ? '自定义颜色' : 'App 默认色'}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="space-y-2.5">
+                    {(
+                      [
+                        {
+                          label: '色相',
+                          value: hsl.h,
+                          max: 360,
+                          thumbColor: hslToHex(hsl.h, Math.max(hsl.s, 70), 55),
+                          track: 'linear-gradient(90deg, #FF0000, #FFFF00 17%, #00FF00 33%, #00FFFF 50%, #0000FF 67%, #FF00FF 83%, #FF0000)',
+                          on: (h: number) => commitHsl(h, hsl.s, hsl.l),
+                        },
+                        {
+                          label: '饱和',
+                          value: hsl.s,
+                          max: 100,
+                          thumbColor: currentColor ?? fallbackHex,
+                          track: `linear-gradient(90deg, ${hslToHex(hsl.h, 0, hsl.l)}, ${hslToHex(hsl.h, 100, hsl.l)})`,
+                          on: (sat: number) => commitHsl(hsl.h, sat, hsl.l),
+                        },
+                        {
+                          label: '明度',
+                          value: hsl.l,
+                          max: 100,
+                          thumbColor: currentColor ?? fallbackHex,
+                          track: `linear-gradient(90deg, #000000, ${hslToHex(hsl.h, hsl.s, 50)} 50%, #FFFFFF)`,
+                          on: (l: number) => commitHsl(hsl.h, hsl.s, l),
+                        },
+                      ] as const
+                    ).map((r) => (
+                      <div key={r.label} className="flex items-center gap-2.5">
+                        <span className="w-[28px] shrink-0 text-right text-[11px] font-medium text-black/35 dark:text-white/40">
+                          {r.label}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <HslSlider label={r.label} value={r.value} max={r.max} thumbColor={r.thumbColor} trackBackground={r.track} onChange={r.on} />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="grid grid-cols-12 gap-[7px]" role="group" aria-label="预设颜色">
+                    {PRESET_SWATCHES.map((hex) => (
+                      <button
+                        key={hex}
+                        type="button"
+                        aria-label={`预设颜色 ${hex}`}
+                        onClick={() => commitColor(hex)}
+                        className={`relative h-[26px] rounded-full transition-transform active:scale-90 ${
+                          currentColor === hex ? 'ring-[2.5px] ring-[#07C160] ring-offset-1 ring-offset-white dark:ring-offset-[#1C1E23]' : ''
+                        }`}
+                        style={{ backgroundColor: hex }}
+                      />
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* 4. 收藏夹（保存当前装扮 / 应用 / 删除——只属于 TA 的微信） */}
+              <div role="region" aria-label="我的气泡收藏夹">
+                <div className="flex items-center justify-between">
+                  <SectionLabel accent={meta.accent}>收藏夹</SectionLabel>
                   <button
                     type="button"
                     onClick={() => {
-                      setCssDraft(tpl.css);
-                      showToast('已载入模板，改完点「应用」生效');
+                      setNaming(true);
+                      setNameDraft(`我的气泡 ${schemes.length + 1}`);
                     }}
-                    className="shrink-0 rounded-full bg-black/[0.05] px-3 py-1.5 text-[12.5px] font-medium transition active:scale-95 dark:bg-white/[0.08]"
+                    className="shrink-0 rounded-full bg-black/[0.05] px-3 py-1.5 text-[12px] font-semibold transition active:scale-95 dark:bg-white/[0.08]"
                   >
-                    用模板
+                    存当前装扮
                   </button>
                 </div>
-              ))}
+                {naming ? (
+                  <div className="mt-2.5 flex items-center gap-2 rounded-[14px] bg-white p-2.5 ring-1 ring-black/[0.06] dark:bg-[#1C1E23] dark:ring-white/[0.08]">
+                    <input
+                      value={nameDraft}
+                      onChange={(e) => setNameDraft(e.target.value)}
+                      placeholder="给这套气泡起个名字"
+                      aria-label="装扮名字"
+                      maxLength={16}
+                      className="min-w-0 flex-1 bg-transparent text-[14px] outline-none placeholder:text-black/25 dark:placeholder:text-white/25"
+                    />
+                    <button
+                      type="button"
+                      onClick={saveScheme}
+                      className="shrink-0 rounded-full bg-[#07C160] px-3 py-1.5 text-[12.5px] font-semibold text-white transition active:scale-95"
+                    >
+                      保存
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setNaming(false)}
+                      className="shrink-0 rounded-full bg-black/[0.05] px-3 py-1.5 text-[12.5px] font-medium transition active:scale-95 dark:bg-white/[0.08]"
+                    >
+                      取消
+                    </button>
+                  </div>
+                ) : null}
+                <div className="mt-2.5 space-y-2">
+                  {schemes.length === 0 ? (
+                    <p className="rounded-[14px] bg-white/60 px-4 py-5 text-center text-[12.5px] text-black/40 ring-1 ring-black/[0.05] dark:bg-white/[0.06] dark:text-white/40 dark:ring-white/[0.08]">
+                      还没保存过装扮——调好样式与颜色后点「存当前装扮」
+                    </p>
+                  ) : (
+                    schemes.map((sc) => {
+                      const active = activeSchemeId === sc.id;
+                      return (
+                        <div
+                          key={sc.id}
+                          className={`flex items-center gap-3 rounded-[16px] bg-white px-3.5 py-3 ring-1 transition dark:bg-[#1C1E23] ${
+                            active ? 'ring-2 ring-[#07C160]' : 'ring-black/[0.06] dark:ring-white/[0.08]'
+                          }`}
+                        >
+                          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] bg-black/[0.04] dark:bg-white/10" aria-hidden="true">
+                            <Palette className="h-4 w-4" style={{ color: sc.style.mineColor ?? meta.accent }} strokeWidth={2} />
+                          </span>
+                          <button type="button" onClick={() => applyScheme(sc)} className="min-w-0 flex-1 text-left">
+                            <span className="block truncate text-[14.5px] font-semibold">{sc.name}</span>
+                            <span className="mt-0.5 block truncate text-[11.5px] text-black/40 dark:text-white/40">
+                              {BUBBLE_KIND_LABEL[sc.style.kind]} · 使用中
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`删除 ${sc.name}`}
+                            onClick={() => removeScheme(sc)}
+                            className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-[#FF3B30] transition active:scale-90"
+                          >
+                            <Trash2 className="h-4 w-4" strokeWidth={2.1} />
+                          </button>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
             </div>
-            <p className="pb-1.5 pt-5 text-[13px] font-semibold text-black/45 dark:text-white/50">自定义 CSS</p>
-            <textarea
-              value={cssDraft}
-              onChange={(e) => setCssDraft(e.target.value)}
-              placeholder="写点 CSS，只在这台「TA 的手机」里生效…"
-              aria-label="自定义 CSS 编辑框"
-              className="h-[180px] w-full resize-none rounded-[14px] bg-white p-3.5 font-mono text-[12.5px] leading-relaxed outline-none ring-1 ring-black/[0.06] placeholder:text-black/25 dark:bg-[#1A1A1A] dark:text-white dark:ring-white/[0.08] dark:placeholder:text-white/25"
-            />
-            <div className="mt-3 flex gap-3">
-              <button
-                type="button"
-                onClick={applyCss}
-                className="h-11 flex-1 rounded-[10px] bg-[#07C160] text-[15px] font-medium text-white transition active:brightness-95"
-              >
-                应用
-              </button>
-              <button
-                type="button"
-                onClick={clearCss}
-                className="h-11 flex-1 rounded-[10px] bg-black/[0.05] text-[15px] font-medium transition active:bg-black/[0.08] dark:bg-white/[0.08] dark:active:bg-white/[0.12]"
-              >
-                清除
-              </button>
-            </div>
-          </>
-        )}
+          ) : (
+            /* ---------- 自定义CSS Tab：模板 + 编辑框 + 应用/清除（只 scope 进 TA 的手机） ---------- */
+            <>
+              <p className="pb-1.5 pt-1 text-[13px] font-semibold text-black/45 dark:text-white/50">模板</p>
+              <div className="overflow-hidden rounded-[14px] bg-white dark:bg-[#1A1A1A]">
+                {cssTemplates.map((tpl) => (
+                  <div key={tpl.name} className="flex items-center gap-3 border-b border-black/[0.04] px-4 py-3 last:border-b-0 dark:border-white/[0.06]">
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-[15px] font-medium">{tpl.name}</p>
+                      <p className="mt-0.5 truncate text-[12px] text-black/40 dark:text-white/40">{tpl.desc}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCssDraft(tpl.css);
+                        showToast('已载入模板，改完点「应用」生效');
+                      }}
+                      className="shrink-0 rounded-full bg-black/[0.05] px-3 py-1.5 text-[12.5px] font-medium transition active:scale-95 dark:bg-white/[0.08]"
+                    >
+                      用模板
+                    </button>
+                  </div>
+                ))}
+              </div>
+              <p className="pb-1.5 pt-5 text-[13px] font-semibold text-black/45 dark:text-white/50">自定义 CSS</p>
+              <textarea
+                value={cssDraft}
+                onChange={(e) => setCssDraft(e.target.value)}
+                placeholder="写点 CSS，只在这台「TA 的手机」里生效…"
+                aria-label="自定义 CSS 编辑框"
+                className="h-[180px] w-full resize-none rounded-[14px] bg-white p-3.5 font-mono text-[12.5px] leading-relaxed outline-none ring-1 ring-black/[0.06] placeholder:text-black/25 dark:bg-[#1A1A1A] dark:text-white dark:ring-white/[0.08] dark:placeholder:text-white/25"
+              />
+              <div className="mt-3 flex gap-3">
+                <button
+                  type="button"
+                  onClick={applyCss}
+                  className="h-11 flex-1 rounded-[10px] bg-[#07C160] text-[15px] font-medium text-white transition active:brightness-95"
+                >
+                  应用
+                </button>
+                <button
+                  type="button"
+                  onClick={clearCss}
+                  className="h-11 flex-1 rounded-[10px] bg-black/[0.05] text-[15px] font-medium transition active:bg-black/[0.08] dark:bg-white/[0.08] dark:active:bg-white/[0.12]"
+                >
+                  清除
+                </button>
+              </div>
+            </>
+          )}
+        </motion.div>
       </div>
       {toastMsg ? <PayToast msg={toastMsg} /> : null}
     </div>

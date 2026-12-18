@@ -77,7 +77,7 @@ import { selectResolvedTheme, useSettings, useSystemDark, useUI, type AppId, typ
 import { avatarFor, displayNameOf, type ContactRecord } from '@/lib/contacts';
 // v4.9.88 第 12 轮机主令「查手机添加锁屏」：TA 按人设+记忆设 4 位锁屏密码（懒生成+缓存 kv）；
 // 锁屏键盘校验 + 真实聊天感知块（问 TA 密码，TA 按人设决定告不告诉）
-import { loadPeekLock, loadPeekLockPref, loadPeekLook, loadPeekWxStyle, savePeekLockPref, type PeekTaLook } from './peek-store';
+import { loadPeekLock, loadPeekLook, loadPeekWxStyle, type PeekTaLook } from './peek-store';
 import { ensurePeekLockInfo } from './live';
 // v4.9.89 微信自定义 CSS：scope 进 TA 的手机（[data-peek-scope] 前缀），机主 App 不受影响
 import { scopePeekCss } from './wx-pay';
@@ -311,6 +311,7 @@ function lockTimeOf(ts: number): string {
  * - 输错 2 次出现「面容 ID」兜底（TA 不肯说密码也进得去 TA 的手机）；
  * - 「问问 TA 本人？」展开 TA 设密的原因 hint（与支付密码键盘同款求助条）。
  * pwd=null 表示密码还在按人设生成中：键盘可先输，生成到位自动校验。
+ * pwd=''（v4.9.90）表示 TA 按人设压根没设锁屏密码：上滑直接解锁，不进键盘。
  */
 function TaLockScreen({
   charName, wallSrc, grad, battery, weatherCond, weatherTemp, notifs,
@@ -326,7 +327,7 @@ function TaLockScreen({
   weatherCond: string;
   weatherTemp: number;
   notifs: PeekLockNotif[];
-  /** TA 的 4 位锁屏密码（null = 还在生成） */
+  /** TA 的 4 位锁屏密码（null = 还在生成；'' = TA 按人设没设密码——上滑直开） */
   pwd: string | null;
   hint: string;
   onUnlock: () => void;
@@ -389,6 +390,12 @@ function TaLockScreen({
     setIsDragging(false);
     if (dyRef.current < -110) {
       setDyBoth(0);
+      /* v4.9.90 机主令「让他根据人设记忆上下文来决定要不要设密码」：
+       * pwd='' = TA 按人设压根没设锁屏密码——上滑直接解锁，不进密码键盘 */
+      if (pwd === '') {
+        onUnlock();
+        return;
+      }
       setMode('passcode');
     } else {
       setDyBoth(0);
@@ -428,6 +435,12 @@ function TaLockScreen({
       }
     }
   };
+
+  // v4.9.90：生成结果出来是「TA 没设密码」（pwd=''）——若已停在键盘页则直接解锁
+  useEffect(() => {
+    if (pwd === '' && mode === 'passcode') onUnlock();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pwd, mode]);
 
   // pwd 生成到位后补校验暂存的输入
   useEffect(() => {
@@ -749,11 +762,6 @@ export default function PhonePeekApp() {
   const [lockHint, setLockHint] = useState('');
   /** 本次 App 会话内解锁过的联系人（切出去再进来不重复输密码；重开查手机重新上锁） */
   const unlockedRef = useRef<Set<string>>(new Set());
-  /** 锁屏总开关（选择页可关；默认开） */
-  const [lockPref, setLockPref] = useState(true);
-  useEffect(() => {
-    setLockPref(loadPeekLockPref());
-  }, []);
   // 深浅主题（ProfileCard/NeteaseCard 克隆按机主真组件同款 ternary 运行时换色，与各自的 dark: 变体配合）
   // v4.9.89：跟 TA 的外观走（dark = TA 屏 dark；auto = 跟机主/系统；light = 浅）
   const themeMode = useSettings((s) => s.theme);
@@ -855,22 +863,21 @@ export default function PhonePeekApp() {
     const cached = normalizePeekPack(kvGet<unknown>(peekPackKey(c.id)), name);
     const cachedWall = kvGet<PeekWallState | null>(peekWallKey(c.id));
     setWall(cachedWall ?? { desc: '', src: null });
-    // v4.9.88 锁屏：进 TA 的手机先过 TA 按人设+记忆设的锁屏密码（本 App 会话内解锁过不再锁）
-    const prefOn = lockPref;
-    setLocked(prefOn && !unlockedRef.current.has(c.id));
-    if (prefOn) {
-      const cl = loadPeekLock(c.id);
-      setLockPwd(cl?.pwd ?? null);
-      setLockHint(cl?.hint ?? '');
-      if (!cl) {
-        // 密码懒生成（缓存优先；LLM 失败哈希兜底——手机永远解得开，TA 也永远「知道」）
-        void ensurePeekLockInfo({ contact: c, charName: name, ownerName: me.name || '' })
-          .then((info) => {
-            setLockPwd(info.pwd);
-            setLockHint(info.hint);
-          })
-          .catch(() => { /* 兜底已在 ensurePeekLockInfo 内落 kv */ });
-      }
+    /* v4.9.88 锁屏 + v4.9.90 机主令「开关删除，让他根据人设记忆上下文来决定要不要设密码」：
+     * 进 TA 的手机恒过锁屏（本 App 会话内解锁过不再锁）；pwd='' = TA 按人设没设密码，
+     * 锁屏上滑直开不过键盘，hasPwd 由 ensurePeekLockInfo 按人设+记忆生成。 */
+    setLocked(!unlockedRef.current.has(c.id));
+    const cl = loadPeekLock(c.id);
+    setLockPwd(cl ? cl.pwd : null);
+    setLockHint(cl?.hint ?? '');
+    if (!cl) {
+      // 密码懒生成（缓存优先；LLM 失败哈希兜底——手机永远解得开，TA 也永远「知道」）
+      void ensurePeekLockInfo({ contact: c, charName: name, ownerName: me.name || '' })
+        .then((info) => {
+          setLockPwd(info.pwd);
+          setLockHint(info.hint);
+        })
+        .catch(() => { /* 兜底已在 ensurePeekLockInfo 内落 kv */ });
     }
     if (cached && cached.createdAt > 0) {
       setPack(cached);
@@ -888,7 +895,7 @@ export default function PhonePeekApp() {
     } catch (err) {
       setBootError(err instanceof Error ? err.message : '生成失败');
     }
-  }, [generate, lockPref, me.name]);
+  }, [generate, me.name]);
 
   /** 换一批某段（内容页右上角；其余段保留） */
   const refreshSection = useCallback(async (section: PeekSection) => {
@@ -1031,16 +1038,6 @@ export default function PhonePeekApp() {
     setLocked(false);
   }, [contact]);
 
-  /** 锁屏总开关（选择页；关掉立即解锁当前手机并落 kv） */
-  const toggleLockPref = useCallback(() => {
-    setLockPref((v) => {
-      const nv = !v;
-      savePeekLockPref(nv);
-      if (!nv) setLocked(false);
-      return nv;
-    });
-  }, []);
-
   /** 锁屏通知（TA 视角收到的）：机主发来的最新微信 + TA 手机里的未接来电 */
   const lockNotifs = useMemo<PeekLockNotif[]>(() => {
     const out: PeekLockNotif[] = [];
@@ -1169,33 +1166,7 @@ export default function PhonePeekApp() {
                   </button>
                 );
               })}
-              {/* v4.9.88 机主令「查手机添加锁屏」：锁屏总开关（TA 的锁屏密码按人设+记忆生成） */}
-              <div className={`mt-1 flex items-center gap-3 rounded-[22px] p-3.5 ${GLASS}`}>
-                <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${GLASS_SOFT}`}>
-                  <Lock className={`h-[18px] w-[18px] ${INK}`} strokeWidth={2.2} />
-                </span>
-                <div className="min-w-0 flex-1">
-                  <p className={`text-[14px] font-semibold ${INK}`}>TA 的手机锁屏</p>
-                  {/* v4.9.89 机主令：锁屏开关说明提示删除 */}
-                </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={lockPref}
-                  aria-label="TA 的手机锁屏开关"
-                  onClick={toggleLockPref}
-                  className={`relative h-[31px] w-[51px] shrink-0 rounded-full transition-colors ${
-                    lockPref ? 'bg-[#34C759]' : 'bg-black/20 dark:bg-white/25'
-                  }`}
-                >
-                  <span
-                    className={`absolute top-[2px] h-[27px] w-[27px] rounded-full bg-white shadow transition-all ${
-                      lockPref ? 'left-[22px]' : 'left-[2px]'
-                    }`}
-                  />
-                </button>
-              </div>
-              {/* v4.9.89 机主令：页脚 AI 提示删除 */}
+              {/* v4.9.90 机主令：锁屏总开关删除——TA 的手机有没有锁屏密码由人设决定，进手机恒过锁屏 */}
             </div>
           )}
         </div>

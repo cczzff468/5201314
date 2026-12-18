@@ -54,7 +54,7 @@ const PLATFORM_META: Record<BubbleAppId, { name: string; accent: string }> = {
 };
 
 /** 样式副标题（简短说明各自质感，帮助区分毛玻璃/液态） */
-const KIND_CAPTIONS: Record<BubbleStyleKind, string> = {
+export const KIND_CAPTIONS: Record<BubbleStyleKind, string> = {
   default: '纯色 · 可自选颜色',
   rainbow: '九色 · 按消息循环',
   frosted: '奶白磨砂 · 隐约透底',
@@ -64,11 +64,11 @@ const KIND_CAPTIONS: Record<BubbleStyleKind, string> = {
 };
 
 /** 玻璃卡（统一材质；圆角 22px） */
-const GLASS_CARD =
+export const GLASS_CARD =
   'rounded-[22px] bg-white/60 backdrop-blur-xl ring-1 ring-white/70 dark:bg-white/[0.06] dark:ring-white/[0.14]';
 
 /** 弱文字小标题（区块标签，非装饰；accent 色点 + 文字） */
-function SectionLabel({ accent, children }: { accent?: string; children: React.ReactNode }) {
+export function SectionLabel({ accent, children }: { accent?: string; children: React.ReactNode }) {
   return (
     <p className="flex items-center gap-1.5 px-2 text-[12.5px] font-semibold tracking-wide text-black/40 dark:text-white/40">
       {accent && (
@@ -84,7 +84,7 @@ function SectionLabel({ accent, children }: { accent?: string; children: React.R
 }
 
 /** 区块入场动画（轻微错峰淡入上浮） */
-function FadeInSection({
+export function FadeInSection({
   index,
   className,
   role,
@@ -114,7 +114,7 @@ function FadeInSection({
 // ---------------- 迷你预览气泡（与聊天页同一渲染引擎，所见即所得） ----------------
 
 /** 彩色光斑层：垫在毛玻璃/液态泡下面，让 backdrop-filter 的模糊效果肉眼可见（功能性，非装饰） */
-function AuraLayer() {
+export function AuraLayer() {
   return (
     <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
       <span className="absolute -left-4 top-2 h-16 w-16 rounded-full bg-[#FF9500]/35 blur-2xl" />
@@ -129,7 +129,7 @@ function AuraLayer() {
  *  （尾巴跟随 bubbleVisual：QQ 纯色/七彩 = 信息 App 同款底部弯钩剪影（第五十一轮，迷你版随色）；
  *   微信/信息 = 原生小方块随色（第五十八轮：古早微信同款小三角，tailClass 深浅自适应）；胶囊无尾巴；
  *   第六十三轮：QQ 古早 = 同款迷你底部弯钩（颜色走 .rt-beak-* 类，与聊天页同款造型语言）） */
-function PreviewBubble({
+export function PreviewBubble({
   app,
   cfg,
   side,
@@ -207,7 +207,7 @@ function PreviewBubble({
 }
 
 /** 预览卡里的一行消息（带头像圆点） */
-function PreviewRow({
+export function PreviewRow({
   app,
   cfg,
   side,
@@ -240,7 +240,7 @@ function PreviewRow({
 }
 
 /** 预览消息序列：序号 0-3 递增（七彩样式下能看到 亮黄→青柠→杏色→青色 依次切换） */
-const PREVIEW_MESSAGES: { side: 'mine' | 'theirs'; text: string }[] = [
+export const PREVIEW_MESSAGES: { side: 'mine' | 'theirs'; text: string }[] = [
   { side: 'theirs', text: '早安呀，今天也要开心' },
   { side: 'mine', text: '早安！窗外云超好看' },
   { side: 'theirs', text: '哈哈快拍给我看看' },
@@ -565,7 +565,7 @@ function ThemeLivePreview({
 /** 紧凑主题卡的材质缩影（~92px）：mini 顶栏条 + 两条迷你气泡 + TabBar——
  *  液态 = 玻璃材质（lg-* + 光斑）；古早 = 淡青底 + 银灰拟物件 + 描边方角气泡；
  *  默认 = 白实底。一眼区分各主题材质。 */
-function ThemeMiniThumb({ theme, accent, app }: { theme: BubbleTheme; accent: string; app?: BubbleAppId }) {
+export function ThemeMiniThumb({ theme, accent, app }: { theme: BubbleTheme; accent: string; app?: BubbleAppId }) {
   const liquid = theme === 'liquid';
   const retro = theme === 'retro';
   const ios = theme === 'ios';
@@ -698,7 +698,7 @@ function ThemeMiniThumb({ theme, accent, app }: { theme: BubbleTheme; accent: st
 
 let hslSliderSeq = 0;
 
-function HslSlider({
+export function HslSlider({
   value,
   max,
   trackBackground,

@@ -50,10 +50,13 @@ export function savePeekPay(cid: string, info: PeekPayInfo): void {
 // ---------------- 锁屏密码（v4.9.88 第 12 轮机主令「查手机添加锁屏」） ----------------
 
 export interface PeekLockInfo {
-  /** 4 位数字锁屏密码 */
+  /** 4 位数字锁屏密码（hasPwd=false 时为空串） */
   pwd: string;
-  /** TA 第一人称的设密原因（30 字内；被问起时 TA 按人设决定说不说） */
+  /** TA 第一人称的设密原因（30 字内；被问起时 TA 按人设决定说不说；hasPwd=false 时是不设的原因） */
   hint: string;
+  /** v4.9.90 机主令「让他根据人设记忆上下文来决定要不要设密码」：
+   *  false = TA 按人设根本没设锁屏密码（锁屏上滑直开，无密码键盘）；旧数据缺省 = true */
+  hasPwd: boolean;
   setAt: number;
 }
 
@@ -63,11 +66,13 @@ export function loadPeekLock(cid: string): PeekLockInfo | null {
   const raw = kvGet<unknown>(peekLockKey(cid));
   if (!raw || typeof raw !== 'object') return null;
   const o = raw as Record<string, unknown>;
+  const hasPwd = o.hasPwd !== false;
   const pwd = typeof o.pwd === 'string' && /^\d{4}$/.test(o.pwd) ? o.pwd : '';
-  if (!pwd) return null;
+  if (hasPwd && !pwd) return null;
   return {
-    pwd,
+    pwd: hasPwd ? pwd : '',
     hint: typeof o.hint === 'string' ? o.hint : '',
+    hasPwd,
     setAt: Number(o.setAt) || Date.now(),
   };
 }
@@ -76,20 +81,8 @@ export function savePeekLock(cid: string, info: PeekLockInfo): void {
   kvSet(peekLockKey(cid), info);
 }
 
-/** 锁屏总开关（全局；默认开）。关掉后进 TA 的手机不再先过锁屏。 */
-export const PEEK_LOCK_PREF_KEY = 'phone-peek-lock-pref-v1';
-
-export function loadPeekLockPref(): boolean {
-  try {
-    return kvGet<unknown>(PEEK_LOCK_PREF_KEY) !== false;
-  } catch {
-    return true;
-  }
-}
-
-export function savePeekLockPref(on: boolean): void {
-  kvSet(PEEK_LOCK_PREF_KEY, on);
-}
+// v4.9.90 机主令「TA的手机锁屏开关删除，不需要开关」：锁屏总开关（phone-peek-lock-pref-v1）退役，
+// 进 TA 的手机恒过锁屏——有没有密码由人设决定（PeekLockInfo.hasPwd）。
 
 // ---------------- 行动日志（TA 知道机主拿 TA 手机干了什么） ----------------
 
@@ -193,18 +186,22 @@ export function applyPeekIncome(cid: string, amount: number, title: string): voi
 export const peekWxStyleKey = (cid: string) => `phone-peek-wx-style:${cid}`;
 
 /** TA 手机微信的气泡装扮（默认经典绿）；存 BubbleAppStyle（bubbleVisual 直接可用）。
- *  v4.9.89：扩容 mineColor（气泡 Tab 自定义基色）与 css（自定义 CSS，scoped 进 TA 的手机） */
+ *  v4.9.89：扩容 mineColor（气泡 Tab 自定义基色）与 css（自定义 CSS，scoped 进 TA 的手机）
+ *  v4.9.90 机主令「主题跟机主的一样，功能也要一样」：补 theirsColor（对侧基色）
+ *  + 气泡收藏夹（schemes，跟机主 BubbleScheme 同构） */
 export function loadPeekWxStyle(cid: string): BubbleAppStyle & { css?: string } {
   const raw = kvGet<unknown>(peekWxStyleKey(cid));
   const o = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
   const kinds: BubbleStyleKind[] = ['default', 'rainbow', 'frosted', 'liquid', 'retro', 'ios'];
   const kind = kinds.includes(o.kind as BubbleStyleKind) ? (o.kind as BubbleStyleKind) : 'default';
   const mineColor = typeof o.mineColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(o.mineColor) ? o.mineColor : undefined;
+  const theirsColor = typeof o.theirsColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(o.theirsColor) ? o.theirsColor : undefined;
   const css = typeof o.css === 'string' ? o.css.slice(0, 20000) : undefined;
   return {
     kind,
     theme: kind === 'retro' ? 'retro' : kind === 'ios' ? 'ios' : kind === 'liquid' ? 'liquid' : 'default',
     ...(mineColor ? { mineColor } : {}),
+    ...(theirsColor ? { theirsColor } : {}),
     ...(css ? { css } : {}),
   };
 }
@@ -214,8 +211,65 @@ export function savePeekWxStyle(cid: string, style: BubbleAppStyle & { css?: str
     kind: style.kind,
     theme: style.theme,
     ...(style.mineColor ? { mineColor: style.mineColor } : {}),
+    ...(style.theirsColor ? { theirsColor: style.theirsColor } : {}),
     ...(style.css ? { css: style.css } : {}),
   });
+}
+
+/** v4.9.90 气泡收藏夹（同机主 BubbleScheme：保存当前装扮/应用/删除；只属于 TA 的微信） */
+export interface PeekBubbleScheme {
+  id: string;
+  name: string;
+  style: BubbleAppStyle;
+  createdAt: number;
+}
+
+export const peekWxSchemesKey = (cid: string) => `phone-peek-wx-schemes:${cid}`;
+
+export function loadPeekWxSchemes(cid: string): PeekBubbleScheme[] {
+  const raw = kvGet<unknown>(peekWxSchemesKey(cid));
+  return Array.isArray(raw)
+    ? (raw as PeekBubbleScheme[]).filter((s) => s && typeof s.name === 'string' && s.style && typeof s.style.kind === 'string')
+    : [];
+}
+
+export function setPeekWxSchemes(cid: string, schemes: PeekBubbleScheme[]): void {
+  kvSet(peekWxSchemesKey(cid), schemes.slice(0, 12));
+}
+
+// ---------------- 亲友聊天持久化（v4.9.90 机主令「用TA的手机给别人发信息，退出再进消息没了」） ----------------
+
+/** 可持久化的最小消息体（blobURL/大 dataURL 不落盘：语音重进后用系统语音念转写、
+ *  相册占位图用描述重建；音频与实拍图重进后不再回放属预期） */
+export interface PeekPersistTurn {
+  me: boolean;
+  text: string;
+  kind?: string;
+  dur?: number;
+  amount?: number;
+}
+
+export const peekPeerChatKey = (cid: string, scene: string, name: string) =>
+  `phone-peek-peerchat-v1:${cid}:${scene}:${name.slice(0, 24)}`;
+
+/** 读这个会话已落盘的机主新增消息（最多保 200 条） */
+export function loadPeekPeerChat(cid: string, scene: string, name: string): PeekPersistTurn[] {
+  try {
+    const raw = kvGet<unknown>(peekPeerChatKey(cid, scene, name));
+    return Array.isArray(raw)
+      ? (raw as PeekPersistTurn[]).filter((t) => t && typeof t.text === 'string' && typeof t.me === 'boolean').slice(-200)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+export function savePeekPeerChat(cid: string, scene: string, name: string, turns: PeekPersistTurn[]): void {
+  try {
+    kvSet(peekPeerChatKey(cid, scene, name), turns.slice(-200));
+  } catch {
+    /* kv 异常不阻塞聊天 */
+  }
 }
 
 // ---------------- 亲属卡增量（「我」替 TA 送出去的亲属卡） ----------------
@@ -317,7 +371,9 @@ export function buildPeekAwarenessBlock(cid: string, ownerName?: string | null):
   }
   if (lock) {
     parts.push(
-      `【你的手机锁屏密码】你的手机锁屏密码是「${lock.pwd}」${lock.hint ? `（你自己设的，因为：${lock.hint}）` : ''}。${who}问起锁屏密码时，你按自己的性格和你们此刻的相处状态自己拿捏：心情好可以大方告诉、可以撒娇让TA先哄哄你、可以卖关子让TA猜，TA惹你生气了也可以就是不说——但不能说自己没设过锁屏密码，报数字时只能报这串真的，不许编别的数字骗TA。`,
+      lock.hasPwd === false
+        ? `【你的手机锁屏密码】你按自己的习惯压根没设锁屏密码——手机上滑就直接开了${lock.hint ? `（${lock.hint}）` : ''}。${who}问起锁屏密码时如实说「我没设过密码呀，一划就开了」，不许现场编一串数字。`
+        : `【你的手机锁屏密码】你的手机锁屏密码是「${lock.pwd}」${lock.hint ? `（你自己设的，因为：${lock.hint}）` : ''}。${who}问起锁屏密码时，你按自己的性格和你们此刻的相处状态自己拿捏：心情好可以大方告诉、可以撒娇让TA先哄哄你、可以卖关子让TA猜，TA惹你生气了也可以就是不说——但不能说自己没设过锁屏密码，报数字时只能报这串真的，不许编别的数字骗TA。`,
     );
   }
   return parts.join('\n\n');
