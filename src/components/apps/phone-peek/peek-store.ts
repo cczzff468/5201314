@@ -197,9 +197,17 @@ export function loadPeekWxStyle(cid: string): BubbleAppStyle & { css?: string } 
   const mineColor = typeof o.mineColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(o.mineColor) ? o.mineColor : undefined;
   const theirsColor = typeof o.theirsColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(o.theirsColor) ? o.theirsColor : undefined;
   const css = typeof o.css === 'string' ? o.css.slice(0, 20000) : undefined;
+  /* v4.9.92 根修「iOS 主题气泡/界面没接管」：theme 字段优先用存档原值——pickTheme('ios')
+   *  存的是 kind:'default' + theme:'ios'，此前被 kind 推导成 'default' 把 iOS 主题整个丢了
+   *  （界面不换液态玻璃、气泡豁免失效）；旧缓存无 theme 时才从 kind 兜底推导。 */
+  const themes = ['default', 'liquid', 'retro', 'ios'] as const;
+  const savedTheme = typeof o.theme === 'string' && (themes as readonly string[]).includes(o.theme)
+    ? (o.theme as (typeof themes)[number])
+    : undefined;
+  const theme = savedTheme ?? (kind === 'retro' ? 'retro' : kind === 'ios' ? 'ios' : kind === 'liquid' ? 'liquid' : 'default');
   return {
     kind,
-    theme: kind === 'retro' ? 'retro' : kind === 'ios' ? 'ios' : kind === 'liquid' ? 'liquid' : 'default',
+    theme,
     ...(mineColor ? { mineColor } : {}),
     ...(theirsColor ? { theirsColor } : {}),
     ...(css ? { css } : {}),

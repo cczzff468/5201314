@@ -51,8 +51,9 @@ import {
   ArrowDownLeft, ArrowUpRight, Bell, Bluetooth, CalendarDays, Camera, CameraOff, Check, ChevronLeft, ChevronRight,
   Clock, Delete, Droplets, FileText, Folder, Grid3X3, Heart, Image as ImageIcon, Images, Info, Landmark, Lock,
   MessageCircle, MoreHorizontal, Music2, Package, Phone, PhoneIncoming, PhoneMissed,
-  Plane, Play, Plus, RefreshCw, ScanLine, Search, SendHorizontal, Share2, ShieldCheck, Signal, SlidersHorizontal, Smile,
-  Sparkles, Smartphone, Square, Star, Sun, Thermometer, Timer, Trash2, User, UserPlus, UserRound, Users, Video,
+  Palette, Plane, Play, Plus, RefreshCw, ScanLine, Search, SendHorizontal, Share2, ShieldCheck, Signal, SlidersHorizontal, Smile,
+  type LucideIcon,
+  Sparkles, Smartphone, Spade, Square, Star, Sun, Thermometer, Timer, Trash2, TrendingUp, User, UserPlus, UserRound, Users, VenetianMask, Video,
   Voicemail, Volume2, Wifi, Wind, X, Zap,
 } from 'lucide-react';
 import { DefaultAvatar } from '@/components/apps/default-avatar';
@@ -456,13 +457,25 @@ function WxChatBubble({
         ? 'bg-[#95EC69] text-black dark:bg-[#3EB575] dark:text-black'
         : 'bg-white text-black dark:bg-[#1E1E1E] dark:text-white'
   }`;
+  /* v4.9.92 机主令「默认/液态玻璃/古早主题气泡字体让他往下延伸，iOS 主题气泡不要动」：
+   *  查手机侧三主题的文字气泡纵向舒展——上下内距一律加到 12px（默认泡 py-10px 提升、
+   *  液态玻璃装扮的 5px 紧凑 padding 顶掉——探针实测文字区被挤的实锤）；多行文本时
+   *  液态/毛玻璃的 999px 长胶囊降为 18px 圆角，文字不被弧形边挤压、自然向下延伸；
+   *  iOS 气泡（tail='ios'）按机主令保持原样一律不动。 */
+  /* iOS 主题（theme='ios'，气泡 kind 归 default=原生绿白泡）按机主令不动——
+   *  tail='ios' 的 iOS 气泡装扮同理不舒展 */
+  const iosLike = bvis.tail === 'ios' || styleCfg?.wx?.theme === 'ios';
+  const stretchPad = iosLike ? {} : { paddingTop: '12px', paddingBottom: '12px' };
+  const longBubble = (text || '').length > 16;
   const bubStyle: CSSProperties | undefined = bvis.override
     ? {
         ...bvis.style,
+        ...stretchPad,
         /* im/ios 底部弯钩尾巴：尾巴侧底角收 4px（机主同款规格） */
         ...(bvis.tail === 'im' || bvis.tail === 'ios' ? { borderRadius: me ? '16px 16px 4px 16px' : '16px 16px 16px 4px' } : {}),
+        ...(longBubble && bvis.style.borderRadius === '999px' ? { borderRadius: '18px' } : {}),
       }
-    : undefined;
+    : (Object.keys(stretchPad).length > 0 ? stretchPad : undefined);
   /** 小尾巴（机主同款三分支）：im/ios = 18×14 剪影挂底角随色；native = 8px 菱形 top-[11px]
    *  ±3px 外凸（retro 1px 描边补偿外移 1px，颜色走 .rt-tail-* 深浅自适应类） */
   const tail: ReactNode = (
@@ -669,9 +682,11 @@ export function PeekWxPage({ ctx, realMsgs }: { ctx: PeekPageCtx; realMsgs: Real
    * 液态/iOS = lg-root + lg-tabbar 悬浮底栏 + data-liquid-theme 全局接管白色卡与灰底；
    * 古早 = rt-chat-bg + rt-bar 银灰导航 + rt-tabbar 拟物底栏 + data-rt-theme；
    * 默认 = 微信灰，一切照旧） */
-  const themeKind = styleCfg.wx.kind;
-  const themeRetro = themeKind === 'retro';
-  const themeLiquid = themeKind === 'liquid' || themeKind === 'ios';
+  /* v4.9.92 根修：主题接管读 theme 字段（机主 isIosTheme 同口径）——此前读 kind，
+   *  iOS 主题（pickTheme 存 kind:'default'+theme:'ios'）的主界面从不换液态玻璃装 */
+  const themeNow = styleCfg.wx.theme ?? styleCfg.wx.kind;
+  const themeRetro = themeNow === 'retro';
+  const themeLiquid = themeNow === 'liquid' || themeNow === 'ios';
 
   const wxListRef = useRef<HTMLDivElement | null>(null);
 
@@ -4442,6 +4457,181 @@ export function PeekGenericAppPage({
           </SheetShell>
         </div>
       )}
+    </PageShell>
+  );
+}
+
+// ---------------- 五游戏战绩页（v4.9.92 机主令「查手机APP里面的跳一跳/斗地主/五子棋/
+//     你画我猜/谁是卧底美化一下」：查手机里这五个游戏打开的是「TA 的战绩」内容页——
+//     从灰白通用卡页升级为各自主视觉的专属页：hero 横幅（游戏主题渐变 + 图标徽 + 战绩数胶囊）+
+//     战绩卡精修（左边条主题色 + tag 主题色染色 + 卡角圆饰）；懒生成/换一批/详情抽屉逻辑不变 ----------------
+
+/** 各游戏战绩页的主视觉（渐变 / 图标 / 强调色 / 副题 / 深浅字色） */
+const GAME_RECORD_HERO: Record<string, { grad: string; icon: LucideIcon; accent: string; darkInk: boolean; sub: string }> = {
+  jumpjump: {
+    grad: 'linear-gradient(150deg, #6db3f8 0%, #2f6bdf 82%)',
+    icon: TrendingUp, accent: '#2f6bdf', darkInk: false,
+    sub: '和机主比谁跳得远 · TA 的手感都在这',
+  },
+  ddz: {
+    grad: 'linear-gradient(150deg, #4cb8ea 0%, #1173b4 88%)',
+    icon: Spade, accent: '#1173b4', darkInk: false,
+    sub: '炸弹与春天齐飞的牌桌 · TA 的输赢账本',
+  },
+  gomoku: {
+    grad: 'linear-gradient(150deg, #f7e3c3 0%, #c9973f 86%)',
+    icon: Grid3X3, accent: '#a5761f', darkInk: true,
+    sub: '执黑执白都是 TA · 连五的高光时刻',
+  },
+  drawguess: {
+    grad: 'linear-gradient(150deg, #ffd76b 0%, #ff9f43 88%)',
+    icon: Palette, accent: '#e8890c', darkInk: true,
+    sub: '灵魂画作收藏夹 · 机主猜没猜中都在这',
+  },
+  undercover: {
+    grad: 'linear-gradient(150deg, #28324f 0%, #4a2f5e 88%)',
+    icon: VenetianMask, accent: '#ffd23f', darkInk: false,
+    sub: 'TA 的隐藏身份档案 · 谁是卧底一翻便知',
+  },
+};
+
+export function PeekGameRecordPage({
+  ctx, appId, title,
+}: { ctx: PeekPageCtx; appId: string; title: string }) {
+  const cards = ctx.pack.apps?.[appId] ?? [];
+  const attempted = useRef(false);
+  const busy = ctx.busyApp === appId;
+  const bootOk = ctx.pack.createdAt > 0;
+  const [openIdx, setOpenIdx] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (cards.length > 0 || busy || attempted.current || !bootOk) return;
+    attempted.current = true;
+    ctx.onRefreshApp(appId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [appId, cards.length, busy, bootOk]);
+
+  const hero = GAME_RECORD_HERO[appId];
+  const HeroIcon = hero?.icon ?? Sparkles;
+  const inkCls = hero?.darkInk ? 'text-[#5b3a12]' : 'text-white';
+
+  return (
+    <PageShell
+      title={title}
+      ctx={ctx}
+      refresh={{ kind: 'app', appId }}
+    >
+      {/* hero 横幅：游戏主题渐变 + 图标徽 + 战绩数胶囊 + 装饰圆 */}
+      <div
+        className="relative overflow-hidden rounded-[22px] px-4 py-5 shadow-[0_12px_30px_rgba(24,36,54,0.16)]"
+        style={{ background: hero?.grad ?? 'linear-gradient(150deg,#a8b4c2 0%,#7b8798 88%)' }}
+      >
+        <span aria-hidden="true" className="pointer-events-none absolute -right-8 -top-10 h-28 w-28 rounded-full bg-white/10" />
+        <span aria-hidden="true" className="pointer-events-none absolute -bottom-12 -left-6 h-24 w-24 rounded-full bg-white/[0.08]" />
+        <div className="relative flex items-center gap-3">
+          <span className={`grid h-12 w-12 shrink-0 place-items-center rounded-2xl ${hero?.darkInk ? 'bg-[#5b3a12]/12 ring-1 ring-[#5b3a12]/20' : 'bg-white/15 ring-1 ring-white/25'}`}>
+            <HeroIcon className={`h-6 w-6 ${inkCls}`} strokeWidth={1.9} aria-hidden="true" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <h2 className={`text-[17px] font-black leading-tight ${inkCls}`}>TA 的{title}</h2>
+            <p className={`mt-0.5 truncate text-[11.5px] ${hero?.darkInk ? 'text-[#5b3a12]/75' : 'text-white/80'}`}>{hero?.sub ?? 'TA 的游戏痕迹'}</p>
+          </div>
+          <span className={`shrink-0 rounded-full px-2.5 py-1 text-[10.5px] font-bold tabular-nums ${hero?.darkInk ? 'bg-[#5b3a12]/12 text-[#5b3a12]' : 'bg-white/15 text-white'}`}>
+            {cards.length} 条
+          </span>
+        </div>
+      </div>
+
+      {cards.length === 0 ? (
+        busy ? (
+          <div className="mt-4 flex flex-col gap-2.5" aria-label="正在生成内容">
+            {[0, 1, 2, 3].map((i) => (
+              <div key={i} className={`rounded-[22px] p-4 ${GLASS_SOFT}`}>
+                <div className="flex items-center justify-between">
+                  <span className="h-3.5 w-2/5 animate-pulse rounded-full bg-black/10 dark:bg-white/15" />
+                  <span className="h-3 w-10 animate-pulse rounded-full bg-black/10 dark:bg-white/15" />
+                </div>
+                <span className="mt-2.5 block h-3 w-full animate-pulse rounded-full bg-black/[0.07] dark:bg-white/10" />
+                <span className="mt-1.5 block h-3 w-3/5 animate-pulse rounded-full bg-black/[0.07] dark:bg-white/10" />
+              </div>
+            ))}
+            <p className={`mt-1 flex items-center justify-center gap-1.5 text-[12px] ${INK_SOFT}`}>
+              <Sparkles className="h-3.5 w-3.5 animate-pulse" aria-hidden="true" />
+              正在翻 TA 的{title}…
+            </p>
+          </div>
+        ) : (
+          <div className={`mt-4 rounded-[22px] px-6 py-8 text-center text-[13px] ${GLASS_SOFT} ${INK_SOFT}`}>
+            {bootOk ? '还没翻到 TA 的战绩（上次生成可能失败了）' : 'TA 的手机内容还没有生成成功'}
+            <div className="mt-1 text-[11px]">点右上角「换一批」重新生成</div>
+          </div>
+        )
+      ) : (
+        <div className="mt-4 flex flex-col gap-2.5">
+          {cards.map((c, i) => (
+            <button
+              key={i}
+              type="button"
+              aria-label={`查看 ${c.title}`}
+              onClick={() => setOpenIdx(i)}
+              className="relative overflow-hidden rounded-[22px] p-4 pl-5 text-left transition active:scale-[0.98] bg-white shadow-[0_6px_20px_rgba(24,36,54,0.08)] ring-1 ring-black/[0.05] dark:bg-white/[0.06] dark:ring-white/[0.09]"
+            >
+              {/* 主题色左边条 + 右上角圆饰 */}
+              <span aria-hidden="true" className="absolute inset-y-0 left-0 w-[4px]" style={{ background: hero?.accent ?? '#8a97a3' }} />
+              <span aria-hidden="true" className="pointer-events-none absolute -right-6 -top-8 h-16 w-16 rounded-full" style={{ background: (hero?.accent ?? '#8a97a3') + '14' }} />
+              <div className="relative flex items-baseline justify-between gap-2">
+                <h3 className={`min-w-0 flex-1 truncate text-[14px] font-semibold ${INK}`}>{c.title}</h3>
+                {c.when ? (
+                  <span className="shrink-0 rounded-full bg-black/[0.04] px-2 py-0.5 text-[10.5px] text-[#9aa0a6] dark:bg-white/10">{c.when}</span>
+                ) : null}
+              </div>
+              <p className="relative mt-1.5 line-clamp-3 break-words text-[13.5px] leading-relaxed text-[#5b6167] dark:text-[#a8adb2]">{c.text}</p>
+              {c.tag ? (
+                <span
+                  className="relative mt-2 inline-block rounded-full px-2.5 py-0.5 text-[10.5px] font-semibold"
+                  style={{ background: (hero?.accent ?? '#7b828a') + '1a', color: hero?.accent ?? '#7b828a' }}
+                >
+                  {c.tag}
+                </span>
+              ) : null}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* 详情抽屉（点卡片看全文） */}
+      <SheetShell open={openIdx !== null} onClose={() => setOpenIdx(null)} ariaLabel={`${title}详情`}>
+        <div className="mx-2 pb-[calc(14px+env(safe-area-inset-bottom))]">
+          <div className="max-h-[70vh] overflow-y-auto rounded-[16px] bg-white px-4 py-4 shadow-[0_10px_36px_rgba(17,24,39,0.14)] dark:bg-[#2a2a2c]">
+            {openIdx !== null && cards[openIdx] && (
+              <>
+                <div className="flex items-baseline justify-between gap-3">
+                  <h3 className="text-[18px] font-semibold text-foreground">{cards[openIdx].title}</h3>
+                  <span className="shrink-0 text-[12px] text-muted-foreground">{cards[openIdx].when || '最近'}</span>
+                </div>
+                {cards[openIdx].tag ? (
+                  <span
+                    className="mt-2 inline-block rounded-full px-2.5 py-0.5 text-[11px] font-semibold"
+                    style={{ background: (hero?.accent ?? '#7b828a') + '1a', color: hero?.accent ?? '#7b828a' }}
+                  >
+                    {cards[openIdx].tag}
+                  </span>
+                ) : null}
+                <p className="mt-3 whitespace-pre-wrap break-words text-[15px] leading-relaxed text-foreground">
+                  {cards[openIdx].text}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setOpenIdx(null)}
+                  className="mt-4 w-full rounded-[14px] bg-white py-2.5 text-[16px] font-medium text-[#c98d4a] ring-1 ring-black/[0.04] transition active:bg-black/[0.02] dark:bg-[#2a2a2c] dark:ring-white/[0.08] dark:active:bg-white/[0.05]"
+                >
+                  完成
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      </SheetShell>
     </PageShell>
   );
 }

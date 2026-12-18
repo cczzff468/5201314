@@ -21,7 +21,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ChevronLeft, Crown, Plus, Trophy, Users, Play, LogOut, RefreshCw, Loader2, Swords, Sparkles,
-  History, BarChart3, Settings as SettingsIcon, X,
+  History, BarChart3, Settings as SettingsIcon, X, Undo2, RotateCcw,
 } from 'lucide-react';
 import { IOSNavBar, IOSScreen } from '@/components/ios/IOSNavBar';
 import { AvatarImg } from '@/components/apps/online/bubbles';
@@ -216,14 +216,20 @@ function GomokuBoard({
 
   return (
     <div
-      className="relative mx-auto aspect-square w-[min(86vw,340px)] select-none rounded-[18px]"
+      className="relative mx-auto aspect-square w-[min(86vw,340px)] select-none rounded-[22px]"
       style={{
         background: BOARD_WOOD,
-        border: '1px solid rgba(122,74,30,0.35)',
-        boxShadow: '0 10px 26px rgba(61,43,26,0.32), inset 0 1px 0 rgba(255,255,255,0.45), inset 0 -2px 6px rgba(122,74,30,0.28)',
+        border: '3px solid rgba(160,106,44,0.45)',
+        boxShadow: '0 18px 40px rgba(61,43,26,0.35), 0 4px 10px rgba(61,43,26,0.22), inset 0 1px 0 rgba(255,255,255,0.45), inset 0 -2px 6px rgba(122,74,30,0.28)',
       }}
       aria-label="五子棋棋盘"
     >
+      {/* v4.9.92 美化：专业棋盘内衬线 + 四角铆钉 */}
+      <span aria-hidden="true" className="pointer-events-none absolute inset-[7px] rounded-[16px] border border-[#7a4a1e]/25" />
+      <span aria-hidden="true" className="pointer-events-none absolute left-[10px] top-[10px] h-2 w-2 rounded-full bg-[#7a4a1e]/30" />
+      <span aria-hidden="true" className="pointer-events-none absolute right-[10px] top-[10px] h-2 w-2 rounded-full bg-[#7a4a1e]/30" />
+      <span aria-hidden="true" className="pointer-events-none absolute bottom-[10px] left-[10px] h-2 w-2 rounded-full bg-[#7a4a1e]/30" />
+      <span aria-hidden="true" className="pointer-events-none absolute bottom-[10px] right-[10px] h-2 w-2 rounded-full bg-[#7a4a1e]/30" />
       {/* 落子回弹 + 连五金框呼吸（棋子层引用） */}
       <style>{`
         @keyframes gm-pop { 0% { transform: translate(-50%, -50%) scale(0.55); } 100% { transform: translate(-50%, -50%) scale(1); } }
@@ -584,10 +590,12 @@ function SoloGame({ onExit }: { onExit: () => void }) {
   const [winLine, setWinLine] = useState<number[] | null>(null);
   const [lastMove, setLastMove] = useState<number | null>(null);
   const [gameSeq, setGameSeq] = useState(0);
+  /** v4.9.92 功能完善：悔棋历史——每步落子前的完整快照（悔一步 = 回滚我+AI 各一手） */
+  const histRef = useRef<Array<{ board: string; myTurn: boolean; moves: number; lastMove: number | null }>>([]);
 
   // 回合镜像（timeout 落子前再核最新态——照抄跳一跳 cbRef 模式）
-  const stRef = useRef({ board, myTurn, winner, moves, level });
-  stRef.current = { board, myTurn, winner, moves, level };
+  const stRef = useRef({ board, myTurn, winner, moves, level, lastMove });
+  stRef.current = { board, myTurn, winner, moves, level, lastMove };
 
   const resetGame = useCallback((): void => {
     setGameSeq((n) => n + 1);
@@ -597,12 +605,29 @@ function SoloGame({ onExit }: { onExit: () => void }) {
     setWinner(-1);
     setWinLine(null);
     setLastMove(null);
+    histRef.current = [];
   }, []);
 
   const pickLevel = useCallback((l: GmLevel): void => {
     setLevel(l);
     resetGame();
   }, [resetGame]);
+
+  /** v4.9.92 功能完善「加个悔棋」：回到我上一次落子之前（回滚 AI + 我各一手）；
+   *  AI 思考中/对局结束/还没走到我的回合（历史不足两步）时不可用 */
+  const undoMove = useCallback((): void => {
+    if (winner !== -1 || !myTurn) return;
+    const h = histRef.current;
+    if (h.length < 2) return;
+    const target = h[h.length - 2];
+    histRef.current = h.slice(0, -2);
+    setBoard(target.board);
+    setMyTurn(target.myTurn);
+    setMoves(target.moves);
+    setLastMove(target.lastMove);
+    hapticStone();
+    SND_STONE();
+  }, [winner, myTurn]);
 
   /** 本地落子（我=0 黑 / AI=1 白）：回合与空位校验 → 落子 → 连五/满盘判定 → 切换回合 */
   const placeStone = useCallback((x: number, y: number, seat: 0 | 1): void => {
@@ -611,6 +636,7 @@ function SoloGame({ onExit }: { onExit: () => void }) {
     if (seat === 0 ? !s.myTurn : s.myTurn) return;
     const idx = y * GM_SIZE + x;
     if (idx < 0 || idx >= s.board.length || s.board[idx] !== '0') return;
+    histRef.current = [...histRef.current, { board: s.board, myTurn: s.myTurn, moves: s.moves, lastMove: s.lastMove }];
     const arr = s.board.split('');
     arr[idx] = String(seat + 1);
     const nb = arr.join('');
@@ -660,10 +686,10 @@ function SoloGame({ onExit }: { onExit: () => void }) {
 
   const endTitle = winner === 0 ? '你赢了' : winner === 1 ? '你输了' : '平局';
   const endSub = winner === 0
-    ? `你执黑连成五子 · ${GM_LEVEL_NAMES[level]} AI 甘拜下风`
+    ? `你执黑连成五子 · 共 ${moves} 手 · ${GM_LEVEL_NAMES[level]} AI 甘拜下风`
     : winner === 1
-      ? `白棋先你一步连成五子 · ${GM_LEVEL_NAMES[level]} AI`
-      : '棋盘落满，不分胜负 · 再战一局？';
+      ? `白棋先你一步连成五子 · 共 ${moves} 手 · ${GM_LEVEL_NAMES[level]} AI`
+      : `棋盘落满 ${moves} 手不分胜负 · 再战一局？`;
 
   return (
     <div className="relative flex h-full w-full flex-col" style={{ background: WOOD_BG }}>
@@ -681,13 +707,39 @@ function SoloGame({ onExit }: { onExit: () => void }) {
         </div>
       </div>
 
-      {/* 难度三胶囊（切档即开新局） */}
+      {/* 难度三胶囊（切档即开新局）——选中态金环金投影拉开层次 */}
       <div className="relative z-10 flex shrink-0 justify-center gap-2 px-4 pt-2.5">
         {GM_LEVELS.map((l) => (
-          <button key={l} type="button" onClick={() => pickLevel(l)} className={`rounded-full px-4 py-1.5 text-[13px] font-bold transition-colors active:scale-95 ${level === l ? GOLD_BTN : `${GLASS} ${INK_SOFT}`}`}>
+          <button key={l} type="button" onClick={() => pickLevel(l)} className={`rounded-full px-4 py-1.5 text-[13px] font-bold transition-colors active:scale-95 ${
+            level === l
+              ? `${GOLD_BTN} ring-2 ring-white/70 shadow-[0_4px_14px_rgba(201,151,63,0.45)]`
+              : `${GLASS} ${INK_SOFT}`
+          }`}>
             {GM_LEVEL_NAMES[l]}
           </button>
         ))}
+      </div>
+
+      {/* v4.9.92 功能完善：悔棋 / 重新开局（对局中常驻入口；悔棋在 AI 思考中与历史不足时不可点） */}
+      <div className="relative z-10 flex shrink-0 items-center justify-center gap-2 px-4 pt-2">
+        <button
+          type="button"
+          aria-label="悔棋（撤销我和 AI 各一手）"
+          disabled={winner !== -1 || !myTurn || histRef.current.length < 2}
+          onClick={undoMove}
+          className={`rounded-full border border-[#c9973f]/40 bg-white/55 px-3.5 py-1 text-[11.5px] font-bold text-[#8a6b4a] backdrop-blur-xl transition active:scale-95 disabled:opacity-35 ${GLASS_SHADOW}`}
+        >
+          <Undo2 className="mr-0.5 inline h-3 w-3" /> 悔棋
+        </button>
+        <button
+          type="button"
+          aria-label="重新开局"
+          disabled={winner !== -1 && moves === 0}
+          onClick={resetGame}
+          className={`rounded-full border border-[#3d2b1a]/15 bg-white/55 px-3.5 py-1 text-[11.5px] font-bold text-[#6b4f35] backdrop-blur-xl transition active:scale-95 ${GLASS_SHADOW}`}
+        >
+          <RotateCcw className="mr-0.5 inline h-3 w-3" /> 重新开局
+        </button>
       </div>
 
       {/* 计分板：我（执黑）vs AI（执白），当前行动方金环 */}
@@ -740,27 +792,33 @@ function SoloGame({ onExit }: { onExit: () => void }) {
       {winner !== -1 && (
         <div className="absolute inset-0 z-30 flex items-center justify-center px-5 backdrop-blur-[2px]" style={{ background: 'rgba(61,43,26,0.28)' }}>
           <div
-            className="w-[320px] rounded-3xl p-6 text-center shadow-2xl"
+            className="relative w-[320px] overflow-hidden rounded-3xl p-6 pt-[26px] text-center shadow-[0_22px_50px_rgba(61,43,26,0.38)]"
             style={{
               animation: 'gmPopCard .3s cubic-bezier(.2,.9,.3,1.2) both',
-              background: 'rgba(255,255,255,0.94)',
+              background: 'rgba(255,255,255,0.96)',
               border: winner === 0 ? '2px solid #f5b73d' : '1px solid rgba(61,43,26,0.12)',
             }}
           >
             <style>{'@keyframes gmPopCard { from { transform: scale(.7); opacity: 0; } }'}</style>
-            <div className="mx-auto grid h-12 w-12 place-items-center rounded-full" style={{ background: winner === 0 ? 'rgba(201,151,63,0.15)' : 'rgba(61,43,26,0.07)' }}>
+            {/* v4.9.92 美化：胜局金渐变顶饰条 / 负局墨条 */}
+            <span
+              aria-hidden="true"
+              className="absolute inset-x-0 top-0 h-[6px]"
+              style={{ background: winner === 0 ? 'linear-gradient(90deg,#f5b73d,#e7b45a,#a5761f)' : 'linear-gradient(90deg,#3d2b1a,#6b4f35,#3d2b1a)' }}
+            />
+            <div className={`mx-auto grid h-12 w-12 place-items-center rounded-full ${winner === 0 ? 'ring-4 ring-[#c9973f]/20' : ''}`} style={{ background: winner === 0 ? 'rgba(201,151,63,0.15)' : 'rgba(61,43,26,0.07)' }}>
               {winner === 0
                 ? <Trophy className="h-6 w-6 text-[#a5761f]" />
                 : winner === 1
                   ? <Swords className="h-6 w-6 text-[#6b4f35]" />
                   : <span className="flex items-center"><span className="h-3.5 w-3.5 rounded-full" style={{ background: STONE_BLACK }} /><span className="-ml-1 h-3.5 w-3.5 rounded-full" style={{ background: STONE_WHITE }} /></span>}
             </div>
-            <div className={`mt-2 text-[30px] font-black leading-none ${winner === 0 ? 'bg-gradient-to-b from-[#e7b45a] to-[#a5761f] bg-clip-text text-transparent' : INK}`}>{endTitle}</div>
+            <div className={`mt-2 text-[34px] font-black leading-none ${winner === 0 ? 'bg-gradient-to-b from-[#e7b45a] to-[#a5761f] bg-clip-text text-transparent' : INK}`}>{endTitle}</div>
             <div className={`mt-2 text-[12.5px] font-medium ${INK_SOFT}`}>{endSub}</div>
-            <button type="button" onClick={resetGame} className={`mt-5 flex w-full items-center justify-center gap-2 rounded-full py-3 text-[16px] font-bold active:scale-95 ${GOLD_BTN}`}>
+            <button type="button" onClick={resetGame} className={`mt-5 flex w-full items-center justify-center gap-2 rounded-full py-3 text-[16px] font-bold shadow-[0_6px_16px_rgba(201,151,63,0.5)] transition active:scale-95 ${GOLD_BTN}`}>
               <RefreshCw className="h-4 w-4" /> 再来一局
             </button>
-            <button type="button" onClick={onExit} className={`mt-3 flex w-full items-center justify-center gap-2 rounded-full border border-[#3d2b1a]/15 bg-white/70 py-2.5 text-[15px] font-bold ${INK}`}>
+            <button type="button" onClick={onExit} className={`mt-3 flex w-full items-center justify-center gap-2 rounded-full border border-[#3d2b1a]/15 bg-white/70 py-2.5 text-[15px] font-bold backdrop-blur-xl ${INK}`}>
               <ChevronLeft className="h-4 w-4" /> 返回
             </button>
           </div>

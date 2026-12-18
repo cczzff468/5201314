@@ -48,7 +48,7 @@ import { DefaultAvatar } from '@/components/apps/default-avatar';
 import { APPS, APP_MAP, DOCK_APPS, AppIconById } from '@/components/apps/registry';
 import {
   type RealChatLine,
-  PeekAlbumPage, PeekCallsPage, PeekCameraPage, PeekContactsPage, PeekFilesPage, PeekGenericAppPage,
+  PeekAlbumPage, PeekCallsPage, PeekCameraPage, PeekContactsPage, PeekFilesPage, PeekGenericAppPage, PeekGameRecordPage,
   PeekNotesPage, PeekSecretPage, PeekSmsPage, PeekThemesPage, PeekWeatherPage,
   PeekWxPage, weatherIsPlaceholder, type PeekPageCtx,
 } from './pages';
@@ -835,9 +835,14 @@ export default function PhonePeekApp() {
     try {
       persona = buildPersonaSystemPrompt(c, { channel: '查手机', userName: me.name || null });
     } catch { /* 人设组装异常退化为仅名字 */ }
+    /* v4.9.92 机主令「浏览器APP生成不了，报 Unexpected token '<'」根修：浏览器段 JSON
+     * 结构大、上游生成慢，超过前置网关超时时网关回的是 HTML 504 页（"<html> <head>…"），
+     * res.json() 直接炸出英文 JSON 解析错。这里 ①fetch 加 120s 兜底超时（先于网关断开，
+     * 给出明确中文原因）②res.json() 前先看原始文本——HTML/非 JSON 一律转成中文报错。 */
     const res = await fetch('/api/phone-peek', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      signal: AbortSignal.timeout(120_000),
       body: JSON.stringify({
         charName: name,
         persona,
@@ -861,7 +866,15 @@ export default function PhonePeekApp() {
         })(),
       }),
     });
-    const data = (await res.json()) as { pack?: Partial<PeekPack>; error?: string };
+    const rawText = await res.text();
+    let data: { pack?: Partial<PeekPack>; error?: string };
+    try {
+      data = rawText ? (JSON.parse(rawText) as { pack?: Partial<PeekPack>; error?: string }) : {};
+    } catch {
+      const head = rawText.trim().slice(0, 200).toLowerCase();
+      if (head.startsWith('<')) throw new Error('生成超时了，稍等半分钟再点一次');
+      throw new Error('返回格式异常，再试一次');
+    }
     if (!res.ok || !data.pack) throw new Error(data.error || '生成失败');
     return data.pack;
   }, [me.name]);
@@ -1289,6 +1302,14 @@ export default function PhonePeekApp() {
       case 'files': return <PeekFilesPage ctx={ctx} />;
       case 'contacts': return <PeekContactsPage ctx={ctx} />;
       case 'settings': return <PeekSecretPage ctx={ctx} />;
+      // v4.9.92 机主令「查手机APP里面的跳一跳/斗地主/五子棋/你画我猜/谁是卧底美化一下」：
+      // 五个游戏走专属战绩页（各自主视觉 hero + 战绩卡精修），其余照旧通用卡页
+      case 'jumpjump':
+      case 'ddz':
+      case 'gomoku':
+      case 'drawguess':
+      case 'undercover':
+        return <PeekGameRecordPage ctx={ctx} appId={id} title={APP_MAP[id]?.name ?? id} />;
       default: return <PeekGenericAppPage ctx={ctx} appId={id} title={APP_MAP[id]?.name ?? id} />;
     }
   };

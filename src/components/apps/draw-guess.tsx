@@ -385,7 +385,7 @@ function DgSettingsPanel({ onClose }: { onClose: () => void }) {
           <p className={INK_SOFT}>① 开局每人选「想画 / 想猜」（AI 按人设选）。只有一个想画的就 TA 画；都选猜（或多人想画）→ 骰子摇点决定画者。</p>
           <p className={`mt-1.5 ${INK_SOFT}`}>② 词由系统随机发到画者手上；猜的人只看到「＿ ＿ ＿ · 几个字」。右上角「词库」随时可以加词（游戏里也能加），加进去的词下一轮就混进词池。</p>
           <p className={`mt-1.5 ${INK_SOFT}`}>③ 画的人画中可以用提示框给线索（画的时候不能聊天，画完就能聊）；AI 画者会真的一笔一笔画在画板上。</p>
-          <p className={`mt-1.5 ${INK_SOFT}`}>④ 抢答制——不用排队，想到就猜：谁先猜中谁赢 +3 分（画的人不计分）；猜不出来点「过」，大家都过就提前亮词，90 秒没人猜中也亮词。</p>
+          <p className={`mt-1.5 ${INK_SOFT}`}>④ 抢答制——不用排队，想到就猜：谁先猜中谁赢 +3 分（画的人不计分）；猜不出来点「过」，大家都过就提前亮词，150 秒没人猜中也亮词。</p>
           <p className={`mt-1.5 ${INK_SOFT}`}>⑤ 亮词后画者也能聊天；12s 自动下一轮，画者按座位轮换——人人都能画到。画笔支持自定义颜色和粗细，房间人数不限。</p>
         </div>
       </div>
@@ -1454,9 +1454,16 @@ function RoomGame({ room, onToast, onExit, onOpenWords, onOpenArts }: { room: Ga
       {/* 词面 / 计时（v4.9.71 机主令「把时间放在词语那里」：合成一条黄色卡通胶囊——⏱秒数 | 题目） */}
       {phase !== 'roles' && (
         <div className="mx-3 flex shrink-0 items-center gap-1.5 pt-1">
-          <span className={`flex min-w-0 flex-1 items-center gap-2 rounded-full px-3 py-1.5 shadow-[0_3px_0_rgba(29,43,56,0.9)] ${INK_BTN}`}>
+          <span
+            className={`relative flex min-w-0 flex-1 items-center gap-2 overflow-hidden rounded-full px-3 py-1.5 shadow-[0_3px_0_rgba(29,43,56,0.9)] ${INK_BTN}`}
+            style={leftSec <= 10 ? { animation: 'dgPulse 0.9s ease-in-out infinite' } : undefined}
+          >
             <Timer className="h-4 w-4 shrink-0" strokeWidth={2.5} />
             <span className={`shrink-0 text-[15px] font-black tabular-nums ${leftSec <= 10 ? 'text-[#d92b2b]' : ''}`}>{leftSec}s</span>
+            {/* v4.9.92 美化：底边细进度条——剩量一目了然 */}
+            <span aria-hidden="true" className="absolute inset-x-2 bottom-[3px] h-[3px] rounded-full bg-[#22303c]/20">
+              <span className="block h-full rounded-full bg-[#2f6bdf]" style={{ width: `${Math.max(0, Math.min(100, (leftSec / Math.max(1, limit)) * 100))}%` }} />
+            </span>
             <span className="h-4 w-[2px] shrink-0 rounded bg-[#22303c]/25" />
             <span className="min-w-0 truncate text-[13px] font-bold">
               {drawer && !iAmDrawer && <span className="text-[#22303c]/55">{resolveMember(drawer).name}·</span>}
@@ -1473,6 +1480,17 @@ function RoomGame({ room, onToast, onExit, onOpenWords, onOpenArts }: { room: Ga
       {/* 画板（v4.9.71 白纸铺满整卡；v4.9.74 机主令「画画画板上下小一点，聊天面板上下
           大一点」：画板从独占 flex-1 改成按比例分配 flex-[11]，聊天面板 flex-[7]+加大上限） */}
       <div className={`relative mx-3 mb-1 mt-1 flex min-h-0 max-h-[430px] flex-[11] overflow-hidden rounded-[22px] border-2 border-[#1d2b38] bg-white shadow-[0_4px_0_rgba(29,43,56,0.85)]`}>
+        {/* v4.9.92 美化：画纸格纹（与首页画纸卡同语言）+ 两枚米黄胶带贴角 */}
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0"
+          style={{
+            backgroundImage: 'linear-gradient(rgba(120,150,200,0.14) 1px, transparent 1px), linear-gradient(90deg, rgba(120,150,200,0.14) 1px, transparent 1px)',
+            backgroundSize: '18px 18px',
+          }}
+        />
+        <span aria-hidden="true" className="pointer-events-none absolute -top-2 left-6 h-5 w-9 rotate-[-5deg] rounded-[2px] bg-[#ffe9a8]/85 shadow-sm" />
+        <span aria-hidden="true" className="pointer-events-none absolute -top-2 right-6 h-5 w-9 rotate-[4deg] rounded-[2px] bg-[#ffe9a8]/85 shadow-sm" />
         {/* AI 涂鸦图（画者=AI 且走生图兜底时它就是「画」） */}
         {dg?.drawerImg && <img id="dg-drawer-img" src={dg.drawerImg} alt="AI 画者的涂鸦" className="absolute inset-0 h-full w-full object-contain" />}
         {/* 画布（透明底铺满白纸，笔迹叠在涂鸦图上；归一坐标随框拉伸） */}
@@ -1535,13 +1553,15 @@ function RoomGame({ room, onToast, onExit, onOpenWords, onOpenArts }: { room: Ga
               答案，画家的画」）：赢者头像名字置顶 + 答案大字 + 画家的画快照 + 下一轮 */}
           {phase === 'reveal' && (
             <div className="absolute inset-0 z-20 flex items-center justify-center px-4" style={{ background: 'rgba(28,31,35,0.52)', backdropFilter: 'blur(7px)' }}>
-              <div className="thin-scrollbar max-h-full w-full max-w-[300px] overflow-y-auto rounded-3xl bg-[#f7f8fa] p-4 text-center shadow-2xl" style={{ animation: 'dgPopIn .22s ease-out both' }}>
+              <div className="thin-scrollbar max-h-full w-full max-w-[300px] overflow-y-auto rounded-3xl border-2 border-[#1d2b38] bg-white p-4 text-center shadow-[0_4px_0_rgba(29,43,56,0.85)]" style={{ animation: 'dgPopIn .22s ease-out both' }}>
                 {winnerR ? (
                   <div className="flex items-center justify-center gap-2.5">
-                    <AvatarImg src={winnerR.avatar} name={lastLog?.winnerName ?? ''} size={48} shape="circle" noText={winnerR.noText} />
+                    <span className="grid shrink-0 place-items-center rounded-full ring-[3px] ring-[#ffd23f]">
+                      <AvatarImg src={winnerR.avatar} name={lastLog?.winnerName ?? ''} size={48} shape="circle" noText={winnerR.noText} />
+                    </span>
                     <span className="flex flex-col items-start">
                       <span className="text-[16px] font-black leading-tight text-[#3a3f45]">{lastLog?.winnerName}</span>
-                      <span className="text-[10.5px] font-bold text-[#0d9488]">猜中啦 · +3</span>
+                      <span className="rounded-full bg-[#e2f5e9] px-2 py-px text-[10.5px] font-bold text-[#0d9488]">猜中啦 · +3</span>
                     </span>
                   </div>
                 ) : (
@@ -1551,7 +1571,7 @@ function RoomGame({ room, onToast, onExit, onOpenWords, onOpenArts }: { room: Ga
                 <p className="text-[24px] font-black tracking-wide text-[#3a3f45]">{revealWord}</p>
                 {/* 画家的画（reveal 一到就拍的快照——笔迹+AI 涂鸦图合成） */}
                 {revealShot ? (
-                  <img src={revealShot} alt="画家的画" className="mx-auto mt-2 max-h-[180px] w-full rounded-2xl border-2 border-[#1d2b38]/20 bg-white object-contain" />
+                  <img src={revealShot} alt="画家的画" className="mx-auto mt-2 max-h-[180px] w-full -rotate-1 rounded-2xl border border-black/10 bg-white p-1.5 object-contain shadow-[0_4px_10px_rgba(60,66,74,0.18)]" />
                 ) : (
                   <div className="mx-auto mt-2 grid h-[90px] w-full place-items-center rounded-2xl border-2 border-dashed border-[#1d2b38]/20 bg-white/70 text-[11px] font-semibold text-[#8a97a3]">画家的画加载中…</div>
                 )}
@@ -1584,9 +1604,9 @@ function RoomGame({ room, onToast, onExit, onOpenWords, onOpenArts }: { room: Ga
       {/* 画者工具条（v4.9.71 机主令「下面的画笔颜色有的都出屏幕了，整理一下」：
           白色卡通胶囊卡 + flex-wrap 自动换行永不溢出——色板一行、工具一行，短屏自动折行） */}
       {iAmDrawer && phase === 'drawing' && (
-        <div className={`mx-3 mt-1 flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1.5 rounded-2xl px-2.5 py-2 shadow-sm ${CARTOON_PILL}`}>
+        <div className={`mx-3 mt-1 flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1.5 rounded-2xl px-2.5 py-2 shadow-[0_3px_0_rgba(29,43,56,0.55)] ${CARTOON_PILL}`}>
           {DG_COLORS.map((c, i) => (
-            <button key={c} type="button" aria-label={`颜色${i + 1}`} onClick={() => setPenColor(i)} className={`shrink-0 rounded-full border border-black/15 shadow transition-transform ${penColor === i ? 'scale-115 ring-2 ring-[#1d2b38] ring-offset-1' : ''}`} style={{ background: c, width: 26, height: 26 }} />
+            <button key={c} type="button" aria-label={`${['黑笔', '红笔', '黄笔', '蓝笔', '绿笔', '紫笔'][i] ?? `颜色${i + 1}`}`} onClick={() => setPenColor(i)} className={`shrink-0 rounded-full border border-black/15 shadow transition-transform ${penColor === i ? 'scale-115 ring-2 ring-[#1d2b38] ring-offset-1' : ''}`} style={{ background: c, width: 26, height: 26 }} />
           ))}
           {/* 自定义颜色（取色器） */}
           <label className="relative shrink-0 cursor-pointer" aria-label="自定义颜色">
@@ -1648,7 +1668,7 @@ function RoomGame({ room, onToast, onExit, onOpenWords, onOpenArts }: { room: Ga
           return (
             <div key={m.id} className={`flex w-full items-center gap-1 ${isMine ? 'justify-end' : 'justify-start'}`}>
               {!isMine && <AvatarImg src={member ? resolveMember(member).avatar : undefined} name={name} size={18} shape="circle" noText={member ? !resolveMember(member).avatar : true} />}
-              <span className={`max-w-[86%] truncate rounded-full border px-2 py-[2px] text-[11.5px] ${isHint ? 'border-[#1d2b38]/50 bg-[#ffd23f]/70 font-semibold text-[#22303c]' : isMine ? 'border-[#1d2b38]/50 bg-[#ffe27a]/80 font-semibold text-[#22303c]' : 'border-[#1d2b38]/25 bg-white/90 text-[#3f5563]'}`}>
+              <span className={`max-w-[86%] whitespace-pre-wrap break-words rounded-2xl border px-2.5 py-1 text-[11.5px] leading-snug ${isHint ? 'border-[#1d2b38]/50 bg-[#ffd23f]/70 font-semibold text-[#22303c]' : isMine ? 'border-[#1d2b38]/50 bg-[#ffe27a]/80 font-semibold text-[#22303c]' : 'border-[#1d2b38]/25 bg-white/90 text-[#3f5563]'}`}>
                 {isHint && <Lightbulb className="mr-0.5 inline h-3 w-3 align-[-2px]" />}
                 {isMine ? (isHint ? `我提示：${m.content}` : m.content) : <><b className="font-bold text-[#22303c]">{name}</b>：{m.content}</>}
               </span>
