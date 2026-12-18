@@ -161,7 +161,7 @@ function PeekGreenSwitch({ on, onChange, label }: { on: boolean; onChange: (v: b
 // 服务 / 钱包（TA 的微信钱包：零钱余额 + 明细 = pack.wallet）
 // ============================================================================
 
-type WalletView = 'home' | 'wallet' | 'change' | 'detail' | 'bill' | 'stats' | 'lcq' | 'cards' | 'fc' | 'paySettings';
+type WalletView = 'home' | 'wallet' | 'change' | 'detail' | 'bill' | 'stats' | 'lcq' | 'cards' | 'cardDetail' | 'fc' | 'paySettings';
 type BillFilter = 'all' | 'out' | 'in';
 type BillScene = 'all' | 'red' | 'transfer' | 'merchant';
 
@@ -397,7 +397,9 @@ export function PeekWxWalletPage({ ctx, onBack }: { ctx: PeekPageCtx; onBack: ()
   const [monthSheet, setMonthSheet] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [search, setSearch] = useState('');
-  /** v4.9.87 支付密码懒生成中 / 查看密码展开 / 亲属卡介绍页勾选 */
+  /** v4.9.87 支付密码懒生成中 / 查看密码展开 / 亲属卡介绍页勾选
+   *  v4.9.89：正在看详情的那张银行卡（银行卡页点卡片进入详情） */
+  const [cardIdx, setCardIdx] = useState(0);
   const [payBusy, setPayBusy] = useState(false);
   const [payRevealed, setPayRevealed] = useState(false);
   const [fcAgree, setFcAgree] = useState(false);
@@ -625,9 +627,7 @@ export function PeekWxWalletPage({ ctx, onBack }: { ctx: PeekPageCtx; onBack: ()
         <PeekWxNav title="零钱明细" onBack={() => setView('change')} />
         <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-8 pt-3">
           {billRows(bills)}
-          <p className="mt-4 text-center text-[11px] text-black/30 dark:text-white/30">
-            TA 的零钱明细由 AI 按 TA 的人设与你们的记忆生成
-          </p>
+          {/* v4.9.89 机主令：AI 生成提示删除 */}
         </div>
         {toastMsg && <PeekToast msg={toastMsg} />}
       </div>
@@ -889,9 +889,7 @@ export function PeekWxWalletPage({ ctx, onBack }: { ctx: PeekPageCtx; onBack: ()
               ))
             )}
           </div>
-          <p className="mt-4 text-center text-[11px] text-black/30 dark:text-white/30">
-            TA 的账单由 AI 按人设生成 · 仅供娱乐
-          </p>
+          {/* v4.9.89 机主令：类似 AI 提示都删除 */}
         </div>
         {toastMsg && <PeekToast msg={toastMsg} />}
       </div>
@@ -1029,9 +1027,7 @@ export function PeekWxWalletPage({ ctx, onBack }: { ctx: PeekPageCtx; onBack: ()
                 <Gem className="h-7 w-7 text-white" strokeWidth={1.8} />
               </span>
               <p className="mt-3 text-[17px] font-semibold" data-testid="peek-lcq-empty">TA还没开通零钱通</p>
-              <p className="mt-1.5 max-w-[280px] text-[13px] leading-relaxed text-white/85">
-                AI 会按 TA 的人设与消费习惯决定 TA 开不开零钱通
-              </p>
+              {/* v4.9.89 机主令：AI 决定提示删除 */}
               <div className="mt-4">
                 <PeekRefreshPill busy={busy} onClick={() => ctx.onRefresh('wallet')} label="换一批零钱通" />
               </div>
@@ -1067,7 +1063,10 @@ export function PeekWxWalletPage({ ctx, onBack }: { ctx: PeekPageCtx; onBack: ()
                     tail={c.tail}
                     holder={charName}
                     testId={`peek-card-item-${i}`}
-                    onClick={() => showToast('TA 的银行卡只能看看')}
+                    onClick={() => {
+                      setCardIdx(i);
+                      setView('cardDetail');
+                    }}
                   />
                   <p className="mt-1.5 px-1 text-[12.5px] text-black/45 dark:text-white/45" data-testid={`peek-card-balance-${i}`}>
                     卡内余额 ¥{fmtMoney(c.balance)}
@@ -1103,6 +1102,54 @@ export function PeekWxWalletPage({ ctx, onBack }: { ctx: PeekPageCtx; onBack: ()
             <span className="ml-1 text-[13px] text-[#F7A500]">绑新卡送立减金</span>
           </button>
           <p className="mt-10 text-center text-[12px] text-black/35 dark:text-white/35">本服务由财付通提供</p>
+        </div>
+        {toastMsg && <PeekToast msg={toastMsg} />}
+      </div>
+    );
+  }
+
+  // ---------------- 银行卡详情页（v4.9.89 机主令「银行卡界面可以看他的详细信息」：
+  //     克隆机主 WxCardDetailPage——大卡面 + 卡内余额 + 卡类型/持卡人/所属银行/银行卡号行组） ----------------
+  if (view === 'cardDetail') {
+    const card = bankCards[Math.min(cardIdx, Math.max(0, bankCards.length - 1))];
+    if (!card) {
+      return (
+        <div className="peek-page-in relative flex h-full w-full flex-col bg-[#EDEDED] text-black dark:bg-[#111111] dark:text-white" data-testid="peek-card-detail">
+          <PeekWxNav title="银行卡详情" onBack={() => setView('cards')} testId="peek-card-detail-back" />
+          <p className="pt-16 text-center text-[14px] text-black/40 dark:text-white/40">这张卡不在了</p>
+        </div>
+      );
+    }
+    const rows: Array<{ k: string; v: string }> = [
+      { k: '卡类型', v: '储蓄卡' },
+      { k: '持卡人', v: charName || '—' },
+      { k: '所属银行', v: card.bank },
+      { k: '银行卡号', v: `**** **** **** ${card.tail}` },
+    ];
+    return (
+      <div className="peek-page-in relative flex h-full w-full flex-col bg-[#EDEDED] text-black dark:bg-[#111111] dark:text-white" data-testid="peek-card-detail">
+        <PeekWxNav title="银行卡详情" onBack={() => setView('cards')} testId="peek-card-detail-back" />
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-8 pt-3">
+          <PeekBankCardArt bank={card.bank} tail={card.tail} holder={charName} onClick={() => undefined} />
+          <div className="mt-3 overflow-hidden rounded-[12px] bg-white dark:bg-[#1A1A1A]">
+            <div className="border-b border-black/[0.04] px-4 pb-4 pt-5 text-center dark:border-white/[0.08]">
+              <p className="text-[13px] text-black/45 dark:text-white/45">卡内余额（元）</p>
+              <p className="mt-1 font-semibold" data-testid="peek-card-detail-balance">
+                <span className="text-[20px]">¥</span>
+                <span className="ml-1 text-[34px]">{fmtMoney(card.balance)}</span>
+              </p>
+            </div>
+            {rows.map((r) => (
+              <div
+                key={r.k}
+                className="flex min-h-[50px] items-center justify-between gap-3 border-b border-black/[0.04] px-4 py-2 last:border-b-0 dark:border-white/[0.06]"
+              >
+                <span className="shrink-0 text-[15px] text-black/45 dark:text-white/45">{r.k}</span>
+                <span className="min-w-0 truncate text-right text-[15px] tracking-wider">{r.v}</span>
+              </div>
+            ))}
+          </div>
+          <p className="mt-8 text-center text-[12px] text-black/35 dark:text-white/35">本服务由财付通提供</p>
         </div>
         {toastMsg && <PeekToast msg={toastMsg} />}
       </div>
@@ -1271,9 +1318,7 @@ export function PeekWxWalletPage({ ctx, onBack }: { ctx: PeekPageCtx; onBack: ()
               客服中心
             </button>
           </div>
-          <p className="mt-3 text-center text-[11px] text-black/30 dark:text-white/30">
-            TA 的亲属卡由 AI 按 TA 的人设与你们的关系生成
-          </p>
+          {/* v4.9.89 机主令：AI 生成提示删除 */}
         </div>
         {toastMsg && <PeekToast msg={toastMsg} />}
       </div>
@@ -1358,9 +1403,7 @@ export function PeekWxWalletPage({ ctx, onBack }: { ctx: PeekPageCtx; onBack: ()
               </>
             )}
           </div>
-          <p className="px-1 pt-4 text-[12px] leading-relaxed text-black/35 dark:text-white/35">
-            TA 的支付密码由 AI 按 TA 的人设与你们的记忆生成（纪念日/生日那类），只在这台「TA 的手机」里演示。
-          </p>
+          {/* v4.9.89 机主令：AI 生成演示提示删除 */}
         </div>
         {toastMsg && <PeekToast msg={toastMsg} />}
       </div>
@@ -1614,9 +1657,7 @@ export function PeekWxFavoritesPage({ ctx, onBack }: { ctx: PeekPageCtx; onBack:
               )}
             </div>
           </div>
-          <p className="mt-4 text-center text-[11px] text-black/30 dark:text-white/30">
-            TA 的收藏由 AI 从 TA 的朋友圈 / 聊天 / 歌单 / 相册里挑出来
-          </p>
+          {/* v4.9.89 机主令：AI 提示删除 */}
         </div>
       </div>
     );
@@ -1761,10 +1802,7 @@ export function PeekWxChatSettingsPage({
                 </div>
               </div>
             </div>
-            <p className="pt-3 text-center text-[12px] text-black/40 dark:text-white/40">
-              选一张当作 TA 的聊天背景（演示）
-            </p>
-            {/* 背景卡网格 */}
+            {/* v4.9.89 机主令：「（演示）」字样删除；背景卡网格 */}
             <p className="pb-2.5 pt-4 text-[13px] text-black/40 dark:text-white/40">选择背景</p>
             <div className="grid grid-cols-4 gap-3">
               {PEEK_CHAT_BGS.map((b) => {
@@ -1777,7 +1815,7 @@ export function PeekWxChatSettingsPage({
                     aria-pressed={selected}
                     onClick={() => {
                       setBgKey(b.key);
-                      showToast('已换成TA的聊天背景（演示）');
+                      showToast('已换成TA的聊天背景');
                     }}
                     className="relative h-16 overflow-hidden rounded-[10px] border border-black/10 active:opacity-70 dark:border-white/15"
                     style={{ background: b.css }}
@@ -1896,10 +1934,7 @@ export function PeekWxChatSettingsPage({
             清空聊天记录
           </button>
         </div>
-
-        <p className="mt-6 text-center text-[11px] leading-relaxed text-black/30 dark:text-white/30">
-          开关只在这台「TA 的手机」里演示 · 「我们」的聊天是真实记录，动不了
-        </p>
+        {/* v4.9.89 机主令：演示提示删除 */}
       </div>
       {toastMsg && <PeekToast msg={toastMsg} />}
     </div>
@@ -2021,7 +2056,6 @@ export function PeekWxSettingsPage({ ctx, onBack }: { ctx: PeekPageCtx; onBack: 
           </span>
           <p className="text-[15px] font-medium">{subPage}</p>
           <p className="text-[13px] leading-relaxed text-black/40 dark:text-white/40">{desc[subPage] ?? '这里只有 TA 自己的小心思'}</p>
-          <p className="text-[11px] text-black/30 dark:text-white/30">内容由 AI 生成</p>
         </div>
         {toastMsg && <PeekToast msg={toastMsg} />}
       </div>
@@ -2062,9 +2096,7 @@ export function PeekWxSettingsPage({ ctx, onBack }: { ctx: PeekPageCtx; onBack: 
         >
           退出登录
         </button>
-        <p className="mt-6 text-center text-[11px] leading-relaxed text-black/30 dark:text-white/30">
-          {charName} 的微信设置 · 内容由 AI 生成
-        </p>
+        {/* v4.9.89 机主令：AI 提示删除 */}
       </div>
       {toastMsg && <PeekToast msg={toastMsg} />}
     </div>
@@ -2155,7 +2187,6 @@ export function PeekWxEmptyPage({
         </span>
         <p className="text-[15px] font-medium">{title}</p>
         <p className="text-[13px] leading-relaxed text-black/40 dark:text-white/40">{desc}</p>
-        <p className="text-[11px] text-black/30 dark:text-white/30">TA 手机里的内容由 AI 生成</p>
       </div>
     </div>
   );

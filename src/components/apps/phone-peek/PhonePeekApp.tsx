@@ -48,7 +48,7 @@ import { DefaultAvatar } from '@/components/apps/default-avatar';
 import { APPS, APP_MAP, DOCK_APPS, AppIconById } from '@/components/apps/registry';
 import {
   type RealChatLine,
-  PeekAlbumPage, PeekCallsPage, PeekCameraPage, PeekContactsPage, PeekGenericAppPage,
+  PeekAlbumPage, PeekCallsPage, PeekCameraPage, PeekContactsPage, PeekFilesPage, PeekGenericAppPage,
   PeekNotesPage, PeekSecretPage, PeekSmsPage, PeekThemesPage, PeekWeatherPage,
   PeekWxPage, weatherIsPlaceholder, type PeekPageCtx,
 } from './pages';
@@ -73,12 +73,14 @@ import { listContactsFor } from '@/lib/ios/contacts-store';
 import { buildPersonaSystemPrompt } from '@/lib/ios/persona';
 import { recallRelevantMemories } from '@/lib/ios/memory-recall-engine';
 import { useMyGlobalIdentity } from '@/lib/games/identity';
-import { selectResolvedTheme, useSettings, useSystemDark, useUI, type AppId } from '@/lib/ios/store';
+import { selectResolvedTheme, useSettings, useSystemDark, useUI, type AppId, type IconStyle } from '@/lib/ios/store';
 import { avatarFor, displayNameOf, type ContactRecord } from '@/lib/contacts';
 // v4.9.88 第 12 轮机主令「查手机添加锁屏」：TA 按人设+记忆设 4 位锁屏密码（懒生成+缓存 kv）；
 // 锁屏键盘校验 + 真实聊天感知块（问 TA 密码，TA 按人设决定告不告诉）
-import { loadPeekLock, loadPeekLockPref, savePeekLockPref } from './peek-store';
+import { loadPeekLock, loadPeekLockPref, loadPeekLook, loadPeekWxStyle, savePeekLockPref, type PeekTaLook } from './peek-store';
 import { ensurePeekLockInfo } from './live';
+// v4.9.89 微信自定义 CSS：scope 进 TA 的手机（[data-peek-scope] 前缀），机主 App 不受影响
+import { scopePeekCss } from './wx-pay';
 
 // ---------------- 视觉令牌 ----------------
 
@@ -612,7 +614,7 @@ function TaLockScreen({
             {/* v1.9.46 顶部占位（与机主锁屏密码页同款；毛玻璃罩仍铺满全屏） */}
             <div className="ph-lock-pad-top h-[120px]" />
             <p className="text-[17px] font-medium text-white">输入密码</p>
-            <p className="mt-1 text-[13px] text-white/55">{charName} 的手机 · TA 按人设与你们的记忆设的</p>
+            <p className="mt-1 text-[13px] text-white/55">{charName} 的手机</p>
             <PasscodePad
               length={4}
               light
@@ -704,6 +706,32 @@ export default function PhonePeekApp() {
   const [bootStep, setBootStep] = useState(0);
   const [bootError, setBootError] = useState('');
   const [wall, setWall] = useState<PeekWallState | null>(null);
+
+  /** v4.9.89 机主令「主题里让用户可以选择图标还有外观」：TA 的外观/图标选择
+   *  （主题页改 → onLookChange 回调这里重设 → 深色 = TA 屏内 dark 类真生效，图标按 TA 的样式渲染） */
+  const peekLookHash = (salt: number) => {
+    const id = contact?.id ?? '';
+    let h = salt;
+    for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) >>> 0;
+    return h;
+  };
+  const [look, setLook] = useState<PeekTaLook>(() => ({
+    appearance: (['light', 'dark', 'auto'] as const)[peekLookHash(7) % 3],
+    iconStyle: (['real', 'glass', 'liquid'] as const)[peekLookHash(13) % 3] as IconStyle,
+  }));
+  /** TA 手机已应用的自定义 CSS（微信主题页「自定义CSS」Tab；scope 进 TA 屏，不影响机主） */
+  const [taCss, setTaCss] = useState('');
+  useEffect(() => {
+    if (contact) {
+      setLook(loadPeekLook(contact.id, peekLookHash(7) % 3));
+      try {
+        setTaCss(loadPeekWxStyle(contact.id).css ?? '');
+      } catch {
+        setTaCss('');
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [contact?.id]);
   const [realMsgs, setRealMsgs] = useState<RealChatLine[]>([]);
   const [realSource, setRealSource] = useState('微信');
   const [clock, setClock] = useState(() => new Date());
@@ -727,9 +755,12 @@ export default function PhonePeekApp() {
     setLockPref(loadPeekLockPref());
   }, []);
   // 深浅主题（ProfileCard/NeteaseCard 克隆按机主真组件同款 ternary 运行时换色，与各自的 dark: 变体配合）
+  // v4.9.89：跟 TA 的外观走（dark = TA 屏 dark；auto = 跟机主/系统；light = 浅）
   const themeMode = useSettings((s) => s.theme);
   const systemDark = useSystemDark();
-  const dark = selectResolvedTheme(themeMode, systemDark) === 'dark';
+  const dark =
+    look.appearance === 'dark' ||
+    (look.appearance !== 'light' && selectResolvedTheme(themeMode, systemDark) === 'dark');
 
   // 联系人列表（char + npc；机主本人除外）+ 机主档案手机号
   useEffect(() => {
@@ -1042,8 +1073,12 @@ export default function PhonePeekApp() {
       onWallReset: resetWall,
       onLockWallUpload: uploadLockWall,
       onLockWallReset: resetLockWall,
+      look,
+      onLookChange: setLook,
+      taCss,
+      onTaCssChange: setTaCss,
     };
-  }, [busyApp, busySection, charName, contact, me.avatar, me.name, onTaUnlock, openTaApp, ownerPhone, pack, refreshApp, refreshSection, resetLockWall, resetWall, uploadLockWall, uploadWall, wall]);
+  }, [busyApp, busySection, charName, contact, look, me.avatar, me.name, onTaUnlock, openTaApp, ownerPhone, pack, refreshApp, refreshSection, resetLockWall, resetWall, taCss, uploadLockWall, uploadWall, wall]);
 
   // ---------- 翻页手势与页点（滑动 + 页点/搜索胶囊互换，同机主主屏交互） ----------
 
@@ -1141,9 +1176,7 @@ export default function PhonePeekApp() {
                 </span>
                 <div className="min-w-0 flex-1">
                   <p className={`text-[14px] font-semibold ${INK}`}>TA 的手机锁屏</p>
-                  <p className={`mt-0.5 text-[11.5px] leading-[15px] ${INK_SOFT}`}>
-                    打开后进入 TA 的手机要先解锁——密码是 TA 按人设与你们的记忆设的，去问 TA 也许能问到
-                  </p>
+                  {/* v4.9.89 机主令：锁屏开关说明提示删除 */}
                 </div>
                 <button
                   type="button"
@@ -1162,9 +1195,7 @@ export default function PhonePeekApp() {
                   />
                 </button>
               </div>
-              <p className={`mt-4 text-center text-[11px] leading-relaxed ${INK_SOFT}`}>
-                TA 手机里的内容由 AI 按人设与你们的记忆生成 · TA 的手机设有锁屏密码，想解锁可以直接问 TA
-              </p>
+              {/* v4.9.89 机主令：页脚 AI 提示删除 */}
             </div>
           )}
         </div>
@@ -1217,7 +1248,7 @@ export default function PhonePeekApp() {
                 <Loader2 className="h-4 w-4 animate-spin" />
                 {BOOT_STEPS[bootStep]}
               </div>
-              <p className={`mt-2 text-[11px] ${INK_SOFT}`}>AI 正在按 TA 的人设和你们的记忆编排内容，约需半分钟</p>
+              <p className={`mt-2 text-[11px] ${INK_SOFT}`}>正在编排 TA 的手机内容，约需半分钟</p>
             </>
           )}
         </div>
@@ -1256,6 +1287,7 @@ export default function PhonePeekApp() {
       case 'chat': return <PeekSmsPage ctx={ctx} />;
       case 'weather': return <PeekWeatherPage ctx={ctx} />;
       case 'themes': return <PeekThemesPage ctx={ctx} />;
+      case 'files': return <PeekFilesPage ctx={ctx} />;
       case 'contacts': return <PeekContactsPage ctx={ctx} />;
       case 'settings': return <PeekSecretPage ctx={ctx} />;
       default: return <PeekGenericAppPage ctx={ctx} appId={id} title={APP_MAP[id]?.name ?? id} />;
@@ -1690,7 +1722,7 @@ export default function PhonePeekApp() {
         className="flex w-[68px] flex-col items-center gap-[5px] transition-transform duration-150 active:scale-90"
       >
         <span className="block h-[60px] w-[60px] overflow-hidden rounded-[15px]">
-          <AppIconById id={id} />
+          <AppIconById id={id} style={look.iconStyle} />
         </span>
         <span className={`max-w-[74px] truncate text-center text-[11px] font-medium leading-none ${WALL_TEXT}`}>
           {app.name}
@@ -1723,7 +1755,13 @@ export default function PhonePeekApp() {
   // ---------- 渲染 ----------
 
   return (
-    <div className="relative h-full w-full overflow-hidden" style={{ background: wall?.src ? undefined : gradOf(contact.id) }}>
+    <div
+      data-peek-scope=""
+      className={`relative h-full w-full overflow-hidden ${look.appearance === 'dark' ? 'dark' : ''}`}
+      style={{ background: wall?.src ? undefined : gradOf(contact.id) }}
+    >
+      {/* v4.9.89 TA 手机自定义 CSS（微信主题页应用；[data-peek-scope] 前缀只影响 TA 屏内） */}
+      {taCss.trim() ? <style data-peek-ta-css dangerouslySetInnerHTML={{ __html: scopePeekCss(taCss) }} /> : null}
       {wall?.src && (
         // eslint-disable-next-line @next/next/no-img-element
         <img src={wall.src} alt="" className="absolute inset-0 h-full w-full object-cover" />
@@ -1854,7 +1892,7 @@ export default function PhonePeekApp() {
                         className="flex w-[68px] flex-col items-center gap-[5px] transition active:scale-90"
                       >
                         <span className="block h-[60px] w-[60px] overflow-hidden rounded-[15px]">
-                          <AppIconById id={a.id} />
+                          <AppIconById id={a.id} style={look.iconStyle} />
                         </span>
                         <span className={`max-w-[74px] truncate text-center text-[11px] font-medium leading-none ${WALL_TEXT}`}>{a.name}</span>
                       </button>
@@ -1919,7 +1957,7 @@ export default function PhonePeekApp() {
                       className="pointer-events-auto relative block h-[58px] w-[58px] transition active:scale-90"
                     >
                       <span className="block h-full w-full overflow-hidden rounded-[15px]">
-                        <AppIconById id={id} />
+                        <AppIconById id={id} style={look.iconStyle} />
                       </span>
                     </button>
                   );

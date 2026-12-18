@@ -140,9 +140,10 @@ function DetailRow({
   );
 }
 
-/** 详情页脚注（TA 人设生成说明） */
+/** 详情页脚注（v4.9.89 机主令「类似的提示都删除」：AI 生成说明脚注全量退役——恒渲染空） */
 function DetailFootNote({ text }: { text: string }) {
-  return <p className="mt-3 px-2 text-center text-[11px] leading-relaxed text-muted-foreground/70">{text}</p>;
+  void text;
+  return null;
 }
 
 // ============================================================================
@@ -269,9 +270,7 @@ export function PeekCalendarPage({ ctx }: { ctx: PeekPageCtx }) {
                 <span className="max-w-[58%] truncate text-right text-[14px]" style={{ color: TEXT_2 }}>{ev.tag || '生活'}</span>
               </div>
             </Card>
-            <p className="mt-3 px-1 text-center text-[11px] leading-relaxed" style={{ color: TEXT_3 }}>
-              这条日程由 AI 按人设与你们的记忆生成
-            </p>
+            {/* v4.9.89 机主令：AI 生成提示删除 */}
           </div>
         </div>
       ) : (
@@ -417,7 +416,7 @@ export function PeekCalendarPage({ ctx }: { ctx: PeekPageCtx }) {
             ))}
             <p className="flex items-center justify-center gap-1.5 pb-1 text-[12px]" style={{ color: TEXT_2 }}>
               <Sparkles className="h-3.5 w-3.5 animate-pulse" aria-hidden="true" />
-              AI 正在翻 TA 的日程…
+              正在翻 TA 的日程…
             </p>
           </div>
         ) : events.length === 0 ? (
@@ -472,9 +471,7 @@ export function PeekCalendarPage({ ctx }: { ctx: PeekPageCtx }) {
                 ))}
               </div>
             </div>
-            <p className="mt-2 text-center text-[11px]" style={{ color: TEXT_3 }}>
-              TA 的日程由 AI 按人设与你们的记忆生成
-            </p>
+            {/* v4.9.89 机主令：AI 生成提示删除 */}
           </>
         )}
       </div>
@@ -718,7 +715,7 @@ export function PeekRemindersPage({ ctx }: { ctx: PeekPageCtx }) {
               ))}
               <p className="mt-3 flex items-center justify-center gap-1.5 text-[12px] text-muted-foreground">
                 <Sparkles className="h-3.5 w-3.5 animate-pulse" aria-hidden="true" />
-                AI 正在翻 TA 的提醒事项…
+                正在翻 TA 的提醒事项…
               </p>
             </div>
           ) : cards.length === 0 ? (
@@ -754,9 +751,7 @@ export function PeekRemindersPage({ ctx }: { ctx: PeekPageCtx }) {
               ) : null}
             </div>
           )}
-          <p className="mt-3 text-center text-[11px] leading-relaxed text-muted-foreground/70">
-            TA 的提醒事项由 AI 按人设与你们的记忆生成
-          </p>
+          {/* v4.9.89 机主令：AI 生成提示删除 */}
         </div>
       </div>
       )}
@@ -1145,7 +1140,7 @@ function PeekAlarmsTab({
             ))}
             <p className="flex items-center justify-center gap-1.5 text-[12px] text-muted-foreground">
               <Sparkles className="h-3.5 w-3.5 animate-pulse" aria-hidden="true" />
-              AI 正在翻 TA 的闹钟…
+              正在翻 TA 的闹钟…
             </p>
           </div>
         </div>
@@ -1193,9 +1188,7 @@ function PeekAlarmsTab({
             );
           })}
         </div>
-        <p className="mt-3 px-6 text-center text-[11px] leading-relaxed text-muted-foreground">
-          TA 的闹钟由 AI 按人设与你们的记忆生成
-        </p>
+        {/* v4.9.89 机主令：AI 生成提示删除 */}
       </div>
     </div>
   );
@@ -1578,7 +1571,7 @@ export function PeekRecorderPage({ ctx }: { ctx: PeekPageCtx }) {
             ))}
             <p className="mt-3 flex items-center justify-center gap-1.5 text-[12px] text-muted-foreground">
               <Sparkles className="h-3.5 w-3.5 animate-pulse" aria-hidden="true" />
-              AI 正在翻 TA 的语音备忘录…
+              正在翻 TA 的语音备忘录…
             </p>
           </div>
         ) : cards.length === 0 ? (
@@ -1659,7 +1652,7 @@ export function PeekRecorderPage({ ctx }: { ctx: PeekPageCtx }) {
         </div>
         <div className="mt-1 flex h-[60px] flex-col items-center justify-center">
           <div className="text-[44px] font-thin leading-none tabular-nums text-foreground/25">00:00</div>
-          <div className="mt-1 text-[12px] leading-none text-muted-foreground">TA 的语音备忘录由 AI 生成 · 点一行看转写</div>
+          <div className="mt-1 text-[12px] leading-none text-muted-foreground">点一行看转写</div>
         </div>
         <div className="mt-2 flex items-center justify-between">
           <div className="h-[72px] w-[72px]" />
@@ -2014,7 +2007,7 @@ export function PeekCalculatorPage({ ctx }: { ctx: PeekPageCtx }) {
                 ))}
                 <p className="flex items-center justify-center gap-1.5 pt-1 text-[12px] text-muted-foreground">
                   <Sparkles className="h-3.5 w-3.5 animate-pulse" aria-hidden="true" />
-                  AI 正在翻 TA 的计算记录…
+                  正在翻 TA 的计算记录…
                 </p>
               </div>
             ) : cards.length === 0 ? (
@@ -2075,7 +2068,7 @@ export function PeekCalculatorPage({ ctx }: { ctx: PeekPageCtx }) {
       ) : busy ? (
         <p className="flex shrink-0 items-center gap-1.5 px-5 pt-1 text-[12px] text-muted-foreground">
           <Sparkles className="h-3.5 w-3.5 animate-pulse" aria-hidden="true" />
-          AI 正在翻 TA 的计算记录…
+          正在翻 TA 的计算记录…
         </p>
       ) : null}
 

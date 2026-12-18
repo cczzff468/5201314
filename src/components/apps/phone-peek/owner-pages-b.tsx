@@ -298,9 +298,7 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
                 TA 一共打开过 {visits} 次{visits > 6 ? ' · 是 TA 收藏夹里的老页面' : ''}
               </span>
             </div>
-            <p className="mt-4 text-center text-[11px] leading-relaxed text-muted-foreground/70">
-              TA 的浏览与搜索记录由 AI 按 TA 的人设与你们的记忆生成
-            </p>
+            {/* v4.9.89 机主令：AI 生成提示删除 */}
           </div>
         </main>
         {toastMsg && <PeekToast msg={toastMsg} />}
@@ -370,12 +368,10 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
                 视频内容 · 文字转述
               </p>
               <p className="mt-1.5 whitespace-pre-wrap break-words text-[15px] leading-relaxed text-foreground">
-                {v.text || 'AI 没写出这个视频讲了什么，点右上换一批再试试'}
+                {v.text || '这个视频的内容没加载出来，点右上换一批再试试'}
               </p>
             </div>
-            <p className="mt-4 text-center text-[11px] leading-relaxed text-muted-foreground/70">
-              TA 看过的视频由 AI 按 TA 的人设与你们的记忆生成 · 点开用文字看内容
-            </p>
+            {/* v4.9.89 机主令：AI 生成提示删除 */}
           </div>
         </main>
         {toastMsg && <PeekToast msg={toastMsg} />}
@@ -493,7 +489,7 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
           </ul>
           <p className="mt-2 flex items-center justify-center gap-1.5 text-[12px] text-muted-foreground">
             <Sparkles className="h-3.5 w-3.5 animate-pulse" aria-hidden="true" />
-            AI 正在翻 TA 的{label}…
+            正在翻 TA 的{label}…
           </p>
         </div>
       );
@@ -541,9 +537,7 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
             <ul className="flex flex-col gap-1.5">{videos.map((v, i) => renderVideoRow(v, which, `v-${i}`))}</ul>
           </>
         ) : null}
-        <p className="pb-2 pt-5 text-center text-[11px] leading-relaxed text-muted-foreground/70">
-          TA 的{label}由 AI 按 TA 的人设与你们的记忆生成 · 点视频用文字看内容
-        </p>
+        {/* v4.9.89 机主令：AI 生成提示删除 */}
       </div>
     );
   };
@@ -699,9 +693,7 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
                   );
                 })}
               </div>
-              <p className="mt-3 px-1 text-center text-[11px] leading-relaxed text-muted-foreground/70">
-                TA 的浏览记录由 AI 按 TA 的人设与你们的记忆生成 · 点视频可以用文字看内容
-              </p>
+              {/* v4.9.89 机主令：AI 生成提示删除 */}
             </motion.div>
           </div>
         ) : tab === 'history' ? (
@@ -1097,9 +1089,7 @@ function PeekRdHomeTab({
               );
             })}
           </div>
-          <p className="mt-5 text-center text-[11px] leading-relaxed" style={{ color: t.textSub }}>
-            TA 的阅读首页由 AI 按 TA 的人设与你们的记忆生成
-          </p>
+          {/* v4.9.89 机主令：AI 生成提示删除 */}
         </>
       )}
     </>
@@ -1210,9 +1200,7 @@ function PeekRdHistoryTab({
           </button>
         ))}
       </div>
-      <p className="mt-5 text-center text-[11px] leading-relaxed" style={{ color: t.textSub }}>
-        TA 的阅读历史由 AI 按 TA 的人设与你们的记忆生成
-      </p>
+      {/* v4.9.89 机主令：AI 生成提示删除 */}
     </>
   );
 }
@@ -1328,9 +1316,7 @@ function PeekRdMeTab({
         <Item icon={Layers} bg="bg-[#6B7686]" title="阅读背景" desc="护眼米黄" onClick={() => onToast('TA 夜里看书用米黄背景')} />
       </div>
 
-      <p className="mt-5 text-center text-[11px] leading-relaxed" style={{ color: t.textSub }}>
-        TA 的阅读档案由 AI 按 TA 的人设与你们的记忆生成
-      </p>
+      {/* v4.9.89 机主令：AI 生成提示删除 */}
     </>
   );
 }
@@ -1449,9 +1435,7 @@ export function PeekReadingPage({ ctx }: { ctx: PeekPageCtx }) {
             <p className="mt-2.5 text-center text-[11.5px]" style={{ color: t.textSub }}>
               替你翻开这本书的开篇 · 第一次要现排版，稍等一会儿
             </p>
-            <p className="mt-4 text-center text-[11px] leading-relaxed" style={{ color: t.textSub }}>
-              TA 的书架由 AI 按 TA 的人设与你们的记忆生成
-            </p>
+            {/* v4.9.89 机主令：AI 生成提示删除 */}
           </div>
         </div>
       ) : (
@@ -1538,7 +1522,7 @@ export function PeekReadingPage({ ctx }: { ctx: PeekPageCtx }) {
                 </div>
                 <p className="mt-3 flex items-center justify-center gap-1.5 text-[12px]" style={{ color: t.textSub }}>
                   <Sparkles className="h-3.5 w-3.5 animate-pulse" aria-hidden="true" />
-                  AI 正在翻 TA 的书架…
+                  正在翻 TA 的书架…
                 </p>
               </div>
             ) : cards.length === 0 ? (
@@ -1588,9 +1572,7 @@ export function PeekReadingPage({ ctx }: { ctx: PeekPageCtx }) {
               </div>
             )}
 
-            <p className="mt-5 text-center text-[11px] leading-relaxed" style={{ color: t.textSub }}>
-              TA 的书架由 AI 按 TA 的人设与你们的记忆生成
-            </p>
+            {/* v4.9.89 机主令：AI 生成提示删除 */}
           </>
         ) : tab === 'home' ? (
           <PeekRdHomeTab
@@ -3010,7 +2992,7 @@ export function PeekForumPage({ ctx }: { ctx: PeekPageCtx }) {
                   </div>
                 ))}
                 <p className="py-4 text-center text-[13px]" style={{ color: X.secondary }}>
-                  AI 正在翻 TA 在 X 论坛的帖子…
+                  正在翻 TA 在 X 论坛的帖子…
                 </p>
               </div>
             ) : cards.length === 0 ? (
