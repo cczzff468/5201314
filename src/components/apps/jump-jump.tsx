@@ -386,7 +386,7 @@ function HomeScreen({ best, busy, authed, onCreate, onSolo, onMatch, onPanel }: 
           type="button"
           onClick={onSolo}
           className="relative flex w-full items-center gap-3.5 overflow-hidden rounded-3xl p-4 text-left text-white active:scale-[0.98]"
-          style={{ background: 'linear-gradient(135deg, #3d7bf5 0%, #2f6bdf 58%, #2558bd 100%)', boxShadow: '0 6px 18px rgba(47,107,223,0.32)' }}
+          style={{ background: 'linear-gradient(135deg, #3d7bf5 0%, #2f6bdf 58%, #2558bd 100%)', boxShadow: '0 8px 22px rgba(47,107,223,0.40)' }}
         >
           <span className="pointer-events-none absolute inset-0" style={{ background: 'radial-gradient(ellipse 52% 80% at 18% -6%, rgba(255,255,255,0.30) 0%, transparent 55%)' }} />
           <span className="relative grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-white/25">

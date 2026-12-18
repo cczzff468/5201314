@@ -201,7 +201,10 @@ const BOOT_STEPS = [
 
 // ---------------- TA 主屏分页（与机主默认桌面同构；分页应用 = 机主桌面的同款聚落） ----------------
 
-/** v4.9.79 机主令：这些 App 不出现在 TA 的手机里（管理类/审查类工具对 TA 不存在，查手机本身也不套娃） */
+/** v4.9.79 机主令：这些 App 不出现在 TA 的手机里（管理类/审查类工具对 TA 不存在，查手机本身也不套娃）。
+ *  v4.9.91 机主令「查手机里面的拾光小屋删除、愿望清单删除、战绩删除」：
+ *  cottage/wishlist/gamerecord 三件从 TA 的手机下线（wishlist/gamerecord 同时从机主
+ *  主屏退役——registry 删条目；cottage 机主主屏保留） */
 const TA_HIDDEN_APPS = new Set<AppId>([
   'worldbook', // 世界书
   'memory', // 记忆库
@@ -209,6 +212,7 @@ const TA_HIDDEN_APPS = new Set<AppId>([
   'review', // 审核
   'mcp', // MCP
   'phonepeek', // 查手机
+  'cottage', // 拾光小屋（v4.9.91 机主令；愿望清单/战绩已从 App 注册表整个退役，无需在此隐藏）
 ]);
 
 /** Dock 与机主同款四件（信息 / 联系人 / 电话 / 设置） */
@@ -716,6 +720,13 @@ export default function PhonePeekApp() {
   const [subPage, setSubPage] = useState<AppId | null>(null);
   const [busySection, setBusySection] = useState<PeekSection | null>(null);
   const [busyApp, setBusyApp] = useState<string | null>(null);
+  /** v4.9.91 机主令「换一批生成不了」：生成/换一批失败的提示（3.2s 自落；空串=无） */
+  const [genError, setGenError] = useState('');
+  useEffect(() => {
+    if (!genError) return;
+    const t = window.setTimeout(() => setGenError(''), 3200);
+    return () => window.clearTimeout(t);
+  }, [genError]);
   const [bootStep, setBootStep] = useState(0);
   const [bootError, setBootError] = useState('');
   const [wall, setWall] = useState<PeekWallState | null>(null);
@@ -835,12 +846,18 @@ export default function PhonePeekApp() {
         memories,
         sections,
         ...(appTargets && appTargets.length > 0 ? { appTargets } : {}),
-        // 与 game-ai 同口径：把设置里的聊天 API 配置带给服务端（未配置时后端报中文错误）；
-        // maxTokens 强制 ≥5000——整部手机的内容包是一次性大 JSON，默认 2048 会把 JSON 截断；
-        // v4.9.81 新增 forum/meituan/taobao/wallet/playlists 五个 section，JSON 更大（4000 已不够用）
+        // 与 game-ai 同口径：把设置里的聊天 API 配置带给服务端（未配置时后端报中文错误）。
+        // v4.9.91 机主令「换一批生成不了」根修之一：maxTokens 分级——
+        //  · 整包生成（多 section 一次性大 JSON）：强制 ≥5000（默认 2048 会截断 JSON）；
+        //  · 单段/单 App 换一批：只保证 ≥2600 且封顶 4096——很多模型/中转 max_tokens 上限
+        //    是 4096，强制 5000 会直接被上游 400 拒掉，表现为「点换一批没反应」。
         config: (() => {
           const cfg = useSettings.getState().apiConfig;
-          return { ...cfg, maxTokens: Math.max(cfg.maxTokens, 5000) };
+          const single = sections.length === 1;
+          const maxTokens = single
+            ? Math.min(4096, Math.max(cfg.maxTokens, 2600))
+            : Math.max(cfg.maxTokens, 5000);
+          return { ...cfg, maxTokens };
         })(),
       }),
     });
@@ -897,7 +914,9 @@ export default function PhonePeekApp() {
     }
   }, [generate, me.name]);
 
-  /** 换一批某段（内容页右上角；其余段保留） */
+  /** 换一批某段（内容页右上角；其余段保留）——v4.9.91：只生成这一段（机主令
+   *  「每个界面右上角的生成按钮只生成那一个APP就好了，不用全部生成」——本就是分段刷新，
+   *  失败不再静默：吐司告诉机主为什么没换成，旧内容保留） */
   const refreshSection = useCallback(async (section: PeekSection) => {
     if (!contact || busySection || busyApp) return;
     const name = displayNameOf(contact, 'wx') || contact.name;
@@ -907,11 +926,15 @@ export default function PhonePeekApp() {
       const merged = mergePeekPack(pack ?? emptyPeekPack(name), partial, name);
       kvSet(peekPackKey(contact.id), merged);
       setPack(merged);
-    } catch { /* 换一批失败静默（保留旧内容），下次再点 */ }
+      setGenError('');
+    } catch (err) {
+      setGenError(`换一批没成功：${err instanceof Error ? err.message : '生成失败，再试一次'}`);
+    }
     finally { setBusySection(null); }
   }, [busyApp, busySection, contact, generate, pack]);
 
-  /** 生成/换一批某个通用 App（apps 段按 AppId 懒生成） */
+  /** 生成/换一批某个通用 App（apps 段按 AppId 懒生成——只生成这一个 App，不碰其它）。
+   *  v4.9.91：失败不再静默——吐司提示原因（机主令「换一批生成不了」要看得见为什么） */
   const refreshApp = useCallback(async (appId: string) => {
     if (!contact || busySection || busyApp) return;
     const name = displayNameOf(contact, 'wx') || contact.name;
@@ -921,7 +944,10 @@ export default function PhonePeekApp() {
       const merged = mergePeekPack(pack ?? emptyPeekPack(name), partial, name);
       kvSet(peekPackKey(contact.id), merged);
       setPack(merged);
-    } catch { /* 失败静默：通用页显示空态，可点「换一批」重试 */ }
+      setGenError('');
+    } catch (err) {
+      setGenError(`换一批没成功：${err instanceof Error ? err.message : '生成失败，再试一次'}`);
+    }
     finally { setBusyApp(null); }
   }, [busyApp, busySection, contact, generate, pack]);
 
@@ -935,7 +961,9 @@ export default function PhonePeekApp() {
       const merged = mergePeekPack(pack ?? emptyPeekPack(name), partial, name);
       kvSet(peekPackKey(contact.id), merged);
       setPack(merged);
-    } catch { /* 仍然失败：保留空包态提示 */ }
+    } catch (err) {
+      setGenError(`重新生成没成功：${err instanceof Error ? err.message : '生成失败，再试一次'}`);
+    }
     finally { setBusySection(null); }
   }, [busySection, contact, generate, pack]);
 
@@ -1733,6 +1761,16 @@ export default function PhonePeekApp() {
     >
       {/* v4.9.89 TA 手机自定义 CSS（微信主题页应用；[data-peek-scope] 前缀只影响 TA 屏内） */}
       {taCss.trim() ? <style data-peek-ta-css dangerouslySetInnerHTML={{ __html: scopePeekCss(taCss) }} /> : null}
+      {/* v4.9.91 机主令「换一批生成不了」：生成失败不再静默——顶部吐司告诉机主原因（3.2s 自落） */}
+      {genError && (
+        <div
+          role="alert"
+          data-testid="peek-gen-error"
+          className="absolute left-1/2 top-[64px] z-[90] w-[86%] max-w-[420px] -translate-x-1/2 rounded-[16px] border border-white/25 bg-black/70 px-4 py-2.5 text-center text-[12.5px] leading-relaxed text-white shadow-xl backdrop-blur-xl"
+        >
+          {genError}
+        </div>
+      )}
       {wall?.src && (
         // eslint-disable-next-line @next/next/no-img-element
         <img src={wall.src} alt="" className="absolute inset-0 h-full w-full object-cover" />

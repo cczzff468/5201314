@@ -98,7 +98,7 @@ import { loadPeekPeerChat, loadPeekWxStyle, pushPeekAction, savePeekLook, savePe
 // 通话内容展开（PeekCallLogCard）/ 真按钮行（PeekActionButtons）
 import {
   PeekActionButtons, PeekCallLogCard, PeekCallScreen, PeekChatComposer, PeekPeerChatPage,
-  peekLiveChat, peekLiveToOwner, peekTurnFromText, peekTurnOfLine,
+  peekLiveChat, peekLiveToOwner, peekTurnOfLine, peekTurnsFromText, taStickerFor,
   type PeekChatTurn, type PeekPeer,
 } from './live';
 // v4.9.86 机主令「可以给我打电话、发消息」：复用既有链路——
@@ -499,15 +499,21 @@ function WxChatBubble({
   /** 行容器（机主同款：文字/语音底对齐 items-end；图片/表情/卡片顶对齐；我方 flex-row-reverse） */
   const rowCls = (top: boolean) => `flex w-full gap-2 ${top ? 'items-start' : 'items-end'} ${me ? 'flex-row-reverse' : ''}`;
 
-  // 表情包大图（机主 StickerMsgBubble 同款：无气泡底）
+  // 表情包大图（机主 StickerMsgBubble 同款：无气泡底）。
+  // v4.9.91 根修「表情包退出以后就不显示了」：持久化回种只存含义不存 src——
+  // 渲染时按含义就地重找图；实在没图退化成文字气泡，绝不渲染空 <img>
   if (kind === 'sticker') {
-    return (
-      <div className={rowCls(true)}>
-        {avatar}
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={src} alt={text || '表情包'} className="max-h-[110px] w-auto max-w-[118px] rounded-[10px] object-contain" draggable={false} />
-      </div>
-    );
+    const stkSrc = src || taStickerFor(text || '');
+    if (stkSrc) {
+      return (
+        <div className={rowCls(true)}>
+          {avatar}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={stkSrc} alt={text || '表情包'} className="max-h-[110px] w-auto max-w-[118px] rounded-[10px] object-contain" draggable={false} />
+        </div>
+      );
+    }
+    /* 表情库里没这张图：落到下方文字气泡显示意思 */
   }
 
   // 卡片气泡：红包/转账/亲属卡/位置/文字图片（wx-pay 克隆机主卡片，顶对齐）
@@ -658,6 +664,15 @@ export function PeekWxPage({ ctx, realMsgs }: { ctx: PeekPageCtx; realMsgs: Real
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [ctx.contact.id, sub],
   );
+  /* v4.9.91 机主令「微信主题换了液体玻璃主题以后UI怎么没有反应」根修：主题不只接管
+   * 聊天页——主界面四 tab、朋友圈、子页全部随 TA 的装扮换底（与机主微信同口径：
+   * 液态/iOS = lg-root + lg-tabbar 悬浮底栏 + data-liquid-theme 全局接管白色卡与灰底；
+   * 古早 = rt-chat-bg + rt-bar 银灰导航 + rt-tabbar 拟物底栏 + data-rt-theme；
+   * 默认 = 微信灰，一切照旧） */
+  const themeKind = styleCfg.wx.kind;
+  const themeRetro = themeKind === 'retro';
+  const themeLiquid = themeKind === 'liquid' || themeKind === 'ios';
+
   const wxListRef = useRef<HTMLDivElement | null>(null);
 
   const sessions = useMemo<WxSession[]>(() => {
@@ -711,7 +726,9 @@ export function PeekWxPage({ ctx, realMsgs }: { ctx: PeekPageCtx; realMsgs: Real
         if (m[s0.key]) return m;
         const saved = loadPeekPeerChat(contact.id, 'wxApp', s0.peerKey);
         if (saved.length === 0) return m;
-        return { ...m, [s0.key]: saved.map((t) => ({ me: t.me, text: t.text, kind: t.kind as PeekChatTurn['kind'], dur: t.dur })) };
+        /* v4.9.91：回种走 peekTurnOfLine——表情包按含义重找真图（退出再进表情不消失）、
+         * 语音按字数补时长（无音频时点气泡用系统语音念转写） */
+        return { ...m, [s0.key]: saved.map((t) => peekTurnOfLine({ me: t.me, text: t.text, kind: t.kind, dur: t.dur, amount: t.amount })) };
       });
       setOpenChat(s0);
     },
@@ -778,7 +795,7 @@ export function PeekWxPage({ ctx, realMsgs }: { ctx: PeekPageCtx; realMsgs: Real
           );
           /* v4.9.90 机主令「让他们多条回复，3-20」：对面一次连发多条短消息，逐条上屏并落盘 */
           if (reply.msgs.length > 0) {
-            const turns = reply.msgs.map((m0) => peekTurnFromText(false, m0));
+            const turns = reply.msgs.flatMap((m0) => peekTurnsFromText(false, m0));
             setLiveLines((m) => {
               const merged = [...(m[s.key] ?? []), ...turns];
               persistLive(s.peerKey, merged);
@@ -810,14 +827,20 @@ export function PeekWxPage({ ctx, realMsgs }: { ctx: PeekPageCtx; realMsgs: Real
   // ---------------- 聊天信息页（v4.9.81 机主令「聊天设置界面」：聊天页右上 ⋯ 进入；克隆 ChatSettingsPage） ----------------
   if (openChat && chatSettings) {
     return (
-      <PeekWxChatSettingsPage
-        ctx={ctx}
-        peerName={openChat.name}
-        peerAvatar={openChat.avatar}
-        remark={openChat.key === 'owner' ? pack.remark : openChat.remark || ''}
-        lines={openChat.lines}
-        onBack={() => setChatSettings(false)}
-      />
+      <div
+        data-liquid-theme={themeLiquid ? 'true' : 'false'}
+        data-rt-theme={themeRetro ? 'true' : 'false'}
+        className="contents"
+      >
+        <PeekWxChatSettingsPage
+          ctx={ctx}
+          peerName={openChat.name}
+          peerAvatar={openChat.avatar}
+          remark={openChat.key === 'owner' ? pack.remark : openChat.remark || ''}
+          lines={openChat.lines}
+          onBack={() => setChatSettings(false)}
+        />
+      </div>
     );
   }
 
@@ -1024,11 +1047,26 @@ export function PeekWxPage({ ctx, realMsgs }: { ctx: PeekPageCtx; realMsgs: Real
             }}
             onSendSticker={(s) => {
               pushOwnerTurn({ me: true, text: s.meaning, kind: 'sticker', src: s.src });
-              deliverOwnerText(
-                [`[表情包] ${s.meaning}`],
-                '机主在查手机里用TA的微信给自己发了一个表情包',
-                '用TA的微信给你自己发了一个表情包',
-              );
+              /* v4.9.91 机主令「发完表情以后，他又发了一个表情的意思」根修：
+               * 投进机主真实微信的是真表情消息（stk.url 真图），不再是「[表情包] 意思」文字 */
+              try {
+                pushPeekAction(ctx.contact.id, '用TA的微信给你自己发了一个表情包');
+              } catch { /* 日志失败不阻塞 */ }
+              void (async () => {
+                try {
+                  await deliverProactiveMsg(
+                    'wx',
+                    ctx.contact,
+                    [],
+                    { kind: 'auto', note: '机主在查手机里用TA的微信给自己发了一个表情包' },
+                    undefined,
+                    { url: s.src, meaning: s.meaning },
+                  );
+                  showToast('TA 给你发了一个表情包，去自己的微信看看吧');
+                } catch (err) {
+                  showToast(err instanceof Error ? err.message : '表情包没发出去，再试一次');
+                }
+              })();
             }}
             onSendLocation={(name) => {
               pushOwnerTurn({ me: true, kind: 'location', text: name });
@@ -1170,27 +1208,42 @@ export function PeekWxPage({ ctx, realMsgs }: { ctx: PeekPageCtx; realMsgs: Real
   // ---------------- 子页路由（服务/收藏/看一看/微信设置/主题/空状态——wx-extra + wx-pay 承载，整页切换） ----------------
   if (sub) {
     const onSubBack = () => setSub(null);
+    /* v4.9.91 主题作用域：contents 包装器只挂 data 属性，globals.css 的
+     * [data-liquid-theme]/[data-rt-theme] 批量接管子页灰底与白色卡 */
+    const ThemedSub = (node: ReactNode) => (
+      <div
+        data-liquid-theme={themeLiquid ? 'true' : 'false'}
+        data-rt-theme={themeRetro ? 'true' : 'false'}
+        className="contents"
+      >
+        {node}
+      </div>
+    );
     switch (sub.kind) {
       case 'wallet':
-        return <PeekWxWalletPage ctx={ctx} onBack={onSubBack} />;
+        return ThemedSub(<PeekWxWalletPage ctx={ctx} onBack={onSubBack} />);
       case 'favorites':
-        return <PeekWxFavoritesPage ctx={ctx} onBack={onSubBack} />;
+        return ThemedSub(<PeekWxFavoritesPage ctx={ctx} onBack={onSubBack} />);
       case 'wxSettings':
-        return <PeekWxSettingsPage ctx={ctx} onBack={onSubBack} />;
+        return ThemedSub(<PeekWxSettingsPage ctx={ctx} onBack={onSubBack} />);
       case 'look':
-        return <PeekWxLookPage ctx={ctx} onBack={onSubBack} />;
+        return ThemedSub(<PeekWxLookPage ctx={ctx} onBack={onSubBack} />);
       case 'theme':
         /* v4.9.87 气泡主题页：点选 → savePeekWxStyle（styleCfg 依赖 sub，返回聊天页立即生效） */
-        return <PeekWxThemePage ctx={ctx} onBack={onSubBack} />;
+        return ThemedSub(<PeekWxThemePage ctx={ctx} onBack={onSubBack} />);
       case 'empty':
-        return <PeekWxEmptyPage title={sub.title} desc={sub.desc} icon={sub.icon} onBack={onSubBack} />;
+        return ThemedSub(<PeekWxEmptyPage title={sub.title} desc={sub.desc} icon={sub.icon} onBack={onSubBack} />);
     }
   }
 
   // ---------------- 朋友圈页（视觉对齐机主 moments.tsx：300px 封面 + 头像探出下沿 + 悬浮导航 + 右上相机） ----------------
   if (momentsOpen) {
     return (
-      <div className="relative flex h-full w-full flex-col overflow-hidden bg-white text-black dark:bg-[#111111] dark:text-white">
+      <div
+        data-liquid-theme={themeLiquid ? 'true' : 'false'}
+        data-rt-theme={themeRetro ? 'true' : 'false'}
+        className="relative flex h-full w-full flex-col overflow-hidden bg-white text-black dark:bg-[#111111] dark:text-white"
+      >
         {/* 滚动容器：封面随内容滚动（同机主朋友圈） */}
         <div
           className="no-scrollbar min-h-0 flex-1 overflow-y-auto"
@@ -1350,9 +1403,16 @@ export function PeekWxPage({ ctx, realMsgs }: { ctx: PeekPageCtx; realMsgs: Real
   );
 
   return (
-    <div className="relative flex h-full w-full flex-col bg-[#EDEDED] text-black dark:bg-[#111111] dark:text-white">
-      {/* 顶栏（同款 wx-nav；pt-54 顶垫——页面底色铺到物理屏顶，全局状态栏浮在上方） */}
-      <div className="wx-nav shrink-0 pt-[54px]">
+    <div
+      data-liquid-theme={themeLiquid ? 'true' : 'false'}
+      data-rt-theme={themeRetro ? 'true' : 'false'}
+      className={`relative flex h-full w-full flex-col text-black dark:text-white ${
+        themeRetro ? 'rt-chat-bg' : themeLiquid ? 'lg-root' : 'bg-[#EDEDED] dark:bg-[#111111]'
+      }`}
+    >
+      {/* 顶栏（同款 wx-nav；pt-54 顶垫——页面底色铺到物理屏顶，全局状态栏浮在上方；
+          古早 = rt-bar 银灰拟物导航，与机主同款） */}
+      <div className={`wx-nav shrink-0 pt-[54px] ${themeRetro ? 'rt-bar' : ''}`}>
         <div className="flex h-11 items-center px-4">
           <button
             type="button"
@@ -1479,9 +1539,9 @@ export function PeekWxPage({ ctx, realMsgs }: { ctx: PeekPageCtx; realMsgs: Real
               />
             </div>
             <div className="wx-panel bg-white dark:bg-[#1A1A1A]">
-              <WxMenuRow first label="游戏" icon={<WxIcGames />} onClick={() => ctx.onOpenApp?.('gamerecord')} />
+              {/* v4.9.91 机主令「战绩删除」：游戏入口（战绩 App）退役 */}
               {/* v4.9.87 微信气泡主题入口：TA 手机微信的装扮（六款主题，只在TA手机上生效） */}
-              <WxMenuRow label="主题" icon={<WxIcTheme />} onClick={() => setSub({ kind: 'theme' })} />
+              <WxMenuRow first label="主题" icon={<WxIcTheme />} onClick={() => setSub({ kind: 'theme' })} />
             </div>
           </div>
         )}
@@ -1546,9 +1606,18 @@ export function PeekWxPage({ ctx, realMsgs }: { ctx: PeekPageCtx; realMsgs: Real
         )}
       </div>
 
-      {/* 底部 tab 栏（同款 wx-tabbar） */}
-      <div className="wx-tabbar shrink-0 border-t border-black/10 bg-[#F7F7F7] pb-[16px] dark:border-white/10 dark:bg-[#1A1A1A]">
-        <div className="flex h-[46px] items-stretch">
+      {/* 底部 tab 栏（同款 wx-tabbar；v4.9.91 主题联动：液态 = lg-tabbar 悬浮胶囊（机主同款
+          absolute inset-x-3 bottom-12px），古早 = rt-tabbar 银灰拟物，默认照旧） */}
+      <div
+        className={
+          themeLiquid
+            ? 'wx-tabbar lg-tabbar absolute inset-x-3 bottom-[12px] z-30'
+            : themeRetro
+              ? 'wx-tabbar rt-tabbar shrink-0 pb-[16px]'
+              : 'wx-tabbar shrink-0 border-t border-black/10 bg-[#F7F7F7] pb-[16px] dark:border-white/10 dark:bg-[#1A1A1A]'
+        }
+      >
+        <div className={`flex items-stretch ${themeLiquid ? 'h-[54px] px-1' : themeRetro ? 'h-[48px]' : 'h-[46px]'}`}>
           {([
             { id: 'chats', label: '微信', icon: <MessageCircle className="h-[22px] w-[22px]" strokeWidth={1.8} />, fill: true },
             { id: 'contacts', label: '通讯录', icon: <Users className="h-[22px] w-[22px]" strokeWidth={1.8} />, fill: false },

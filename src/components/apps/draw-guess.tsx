@@ -296,15 +296,53 @@ function DgHome({ busy, onCreate, onMatch, onPanel }: { busy: boolean; onCreate:
       </div>
       <div className="thin-scrollbar relative flex min-h-0 flex-1 flex-col overflow-y-auto px-6 pb-3">
         <div className="my-auto flex w-full flex-col items-center gap-3.5">
-          {/* ① hero：画板形象（毛玻璃卡 + 灰白涂鸦） */}
-          <div className={`relative grid h-[110px] w-[110px] place-items-center rounded-[32px] shadow-[0_12px_32px_rgba(60,66,74,0.17)] ${GLASS}`}>
-            <div className="absolute inset-0 overflow-hidden rounded-[32px]">
-              <span className="absolute left-[14px] top-[17px] h-3 w-3 rounded-full bg-[#c3c8cd]" />
-              <span className="absolute right-[16px] top-[29px] h-2.5 w-2.5 rounded-full bg-[#9aa0a6]" />
-              <svg viewBox="0 0 100 100" className="absolute inset-0 h-full w-full" aria-hidden>
-                <path d="M22 62 Q40 30 55 48 T82 44" fill="none" stroke="#4b5563" strokeWidth="6" strokeLinecap="round" />
-                <path d="M28 76 Q52 66 74 74" fill="none" stroke="#9ca3af" strokeWidth="5" strokeLinecap="round" opacity=".85" />
+          {/* ① hero：整幅画纸卡（v4.9.91 美化——小画板方块升级为全宽「画中」横幅：
+              图纸格纹画纸 + 太阳/山丘/小屋彩色涂鸦 + 悬浮铅笔徽 + 调色点，
+              中部不再空洞；深色同语言） */}
+          <div className={`relative w-full overflow-hidden rounded-[24px] shadow-[0_12px_32px_rgba(60,66,74,0.17)] ${GLASS}`}>
+            {/* 画纸本体：白底 + 淡蓝方格纹（速写本质感） */}
+            <div className="relative h-[136px] w-full bg-white dark:bg-[#23262b]">
+              <span
+                aria-hidden="true"
+                className="absolute inset-0 opacity-[0.55] dark:opacity-[0.30]"
+                style={{
+                  backgroundImage:
+                    'linear-gradient(rgba(120,150,200,0.16) 1px, transparent 1px), linear-gradient(90deg, rgba(120,150,200,0.16) 1px, transparent 1px)',
+                  backgroundSize: '18px 18px',
+                }}
+              />
+              {/* 彩色涂鸦：太阳 / 山丘 / 小屋 / 波浪（蜡笔笔触圆头） */}
+              <svg viewBox="0 0 320 136" className="absolute inset-0 h-full w-full" aria-hidden="true">
+                <circle cx="272" cy="34" r="16" fill="#ffd166" />
+                {[0, 45, 90, 135, 180, 225, 270, 315].map((a) => (
+                  <line
+                    key={a}
+                    x1={272 + 21 * Math.cos((a * Math.PI) / 180)}
+                    y1={34 + 21 * Math.sin((a * Math.PI) / 180)}
+                    x2={272 + 28 * Math.cos((a * Math.PI) / 180)}
+                    y2={34 + 28 * Math.sin((a * Math.PI) / 180)}
+                    stroke="#ff9f43"
+                    strokeWidth="4"
+                    strokeLinecap="round"
+                  />
+                ))}
+                <path d="M18 104 Q60 56 104 92 T192 88" fill="none" stroke="#57a773" strokeWidth="7" strokeLinecap="round" />
+                <path d="M30 116 Q80 96 150 108 T266 104" fill="none" stroke="#6a8fd8" strokeWidth="5" strokeLinecap="round" opacity="0.8" />
+                <rect x="56" y="70" width="38" height="32" rx="3" fill="#ef8354" />
+                <path d="M50 72 L75 50 L100 72 Z" fill="#d64550" />
+                <rect x="70" y="84" width="10" height="18" rx="2" fill="#fff3e2" stroke="#c77b4a" strokeWidth="2.5" />
+                <circle cx="60" cy="38" r="5" fill="#e05263" />
+                <circle cx="74" cy="30" r="4" fill="#4d96ff" />
+                <circle cx="86" cy="40" r="4.5" fill="#59cd90" />
               </svg>
+              {/* 悬浮铅笔徽（右下角探出，画到一半的进行时） */}
+              <span className="absolute -bottom-[7px] right-[12px] grid h-[46px] w-[46px] place-items-center rounded-full border-[3px] border-white bg-gradient-to-b from-[#ffe066] to-[#ffd23f] shadow-[0_5px_16px_rgba(60,66,74,0.30)] dark:border-[#2b2f35]">
+                <Brush className="h-5 w-5 text-[#22303c]" strokeWidth={2.1} />
+              </span>
+            </div>
+            {/* 卡内底部提示行（贴边留白） */}
+            <div className={`flex items-center justify-center gap-1.5 border-t border-black/5 bg-white/70 py-2 dark:border-white/10 dark:bg-white/[0.04]`}>
+              <span className={`text-[11px] font-semibold ${INK_SOFT}`}>AI 画手随时上桌 · 3~8 人最热闹</span>
             </div>
           </div>
           {/* ② 双入口 */}
@@ -319,9 +357,9 @@ function DgHome({ busy, onCreate, onMatch, onPanel }: { busy: boolean; onCreate:
           {/* ③ 特性三胶囊（玩法细则在「设置 · 玩法」面板，主页不堆字——短窗实测四步卡
               装不下会被裁切；三胶囊一眼看懂玩法精髓） */}
           <div className="flex flex-wrap items-center justify-center gap-2">
-            <span className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold ${INK} ${GLASS}`}><Search className="h-3 w-3 text-[#3a3f45]" />抢答制</span>
-            <span className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold ${INK} ${GLASS}`}><Users className="h-3 w-3 text-[#3a3f45]" />人数不限</span>
-            <span className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold ${INK} ${GLASS}`}><Sparkles className="h-3 w-3 text-[#3a3f45]" />词库随时加</span>
+            <span className="flex items-center gap-1 rounded-full border border-white/80 bg-white/90 px-2.5 py-1 text-[11px] font-semibold text-[#22262b] shadow-sm dark:border-white/10 dark:bg-white/12 dark:text-[#e8eaec]"><Search className="h-3 w-3 text-[#3a3f45] dark:text-[#a8adb2]" />抢答制</span>
+            <span className="flex items-center gap-1 rounded-full border border-white/80 bg-white/90 px-2.5 py-1 text-[11px] font-semibold text-[#22262b] shadow-sm dark:border-white/10 dark:bg-white/12 dark:text-[#e8eaec]"><Users className="h-3 w-3 text-[#3a3f45] dark:text-[#a8adb2]" />人数不限</span>
+            <span className="flex items-center gap-1 rounded-full border border-white/80 bg-white/90 px-2.5 py-1 text-[11px] font-semibold text-[#22262b] shadow-sm dark:border-white/10 dark:bg-white/12 dark:text-[#e8eaec]"><Sparkles className="h-3 w-3 text-[#3a3f45] dark:text-[#a8adb2]" />词库随时加</span>
           </div>
         </div>
       </div>
