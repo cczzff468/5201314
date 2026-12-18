@@ -1331,7 +1331,7 @@ function PeekTogetherPlayer({ ctx, onBack, onToast }: { ctx: PeekPageCtx; onBack
     );
 
   return (
-    <div className="absolute inset-0 z-50 flex flex-col overflow-hidden" data-testid="peek-music-together-player">
+    <div className="absolute inset-0 z-[60] flex flex-col overflow-hidden" data-testid="peek-music-together-player">
       <div className="absolute inset-0 bg-gradient-to-b from-[#3C3C41] via-[#26262A] to-[#101012]" />
       <div className="absolute inset-0 bg-black/35" />
       <div className="relative z-10 flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -2388,10 +2388,7 @@ export function PeekMusicPage({ ctx }: { ctx: PeekPageCtx }) {
         />
       )}
 
-      {/* ===== 全屏播放页（z 最高，盖住一切） ===== */}
-      {togetherOpen && (
-        <PeekTogetherPlayer ctx={ctx} onBack={() => setTogetherOpen(false)} onToast={showToast} />
-      )}
+      {/* ===== 全屏播放页 ===== */}
       {openPlayer && (
         <PeekPlayer
           now={openPlayer}
@@ -2415,6 +2412,15 @@ export function PeekMusicPage({ ctx }: { ctx: PeekPageCtx }) {
           togetherActive={together.active}
           onOpenTogether={() => setTogetherOpen(true)}
         />
+      )}
+
+      {/* v4.9.93 修复「点击正在和机主一起听需要返回才显示」：一起听页此前与播放页同为 z-50
+          且渲染在播放页之前——同层级后绘制者覆盖先绘制者，播放页把一起听页整个盖住，
+          点胶囊「毫无反应」，只有按返回关掉播放页它才突然浮现。
+          根修 = 一起听页升 z-[60] 且渲染到播放页之后：点胶囊立刻浮到播放页之上，
+          按「收起一起听」回到播放页（与机主音乐 App 的层叠关系同口径）。 */}
+      {togetherOpen && (
+        <PeekTogetherPlayer ctx={ctx} onBack={() => setTogetherOpen(false)} onToast={showToast} />
       )}
 
       {/* ===== 迷你播放条（MiniBar 同款：贴 TabBar 上方 62px；歌单页贴底；播放页打开时隐藏） ===== */}

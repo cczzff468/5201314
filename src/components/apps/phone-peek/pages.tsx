@@ -49,11 +49,11 @@ import {
 import { motion } from 'framer-motion';
 import {
   ArrowDownLeft, ArrowUpRight, Bell, Bluetooth, CalendarDays, Camera, CameraOff, Check, ChevronLeft, ChevronRight,
-  Clock, Delete, Droplets, FileText, Folder, Grid3X3, Heart, Image as ImageIcon, Images, Info, Landmark, Lock,
+  Clock, Delete, Droplets, FileText, Folder, Gamepad2, Grid3X3, Heart, Hourglass, Image as ImageIcon, Images, Info, Landmark, Lock,
   MessageCircle, MoreHorizontal, Music2, Package, Phone, PhoneIncoming, PhoneMissed,
-  Palette, Plane, Play, Plus, RefreshCw, ScanLine, Search, SendHorizontal, Share2, ShieldCheck, Signal, SlidersHorizontal, Smile,
+  Plane, Play, Plus, RefreshCw, ScanLine, Search, SendHorizontal, Share2, ShieldCheck, Signal, SlidersHorizontal, Smile,
   type LucideIcon,
-  Sparkles, Smartphone, Spade, Square, Star, Sun, Thermometer, Timer, Trash2, TrendingUp, User, UserPlus, UserRound, Users, VenetianMask, Video,
+  Sparkles, Smartphone, Square, Star, Sun, Thermometer, Timer, Trash2, User, UserPlus, UserRound, Users, VenetianMask, Video,
   Voicemail, Volume2, Wifi, Wind, X, Zap,
 } from 'lucide-react';
 import { DefaultAvatar } from '@/components/apps/default-avatar';
@@ -4461,37 +4461,245 @@ export function PeekGenericAppPage({
   );
 }
 
-// ---------------- 五游戏战绩页（v4.9.92 机主令「查手机APP里面的跳一跳/斗地主/五子棋/
-//     你画我猜/谁是卧底美化一下」：查手机里这五个游戏打开的是「TA 的战绩」内容页——
-//     从灰白通用卡页升级为各自主视觉的专属页：hero 横幅（游戏主题渐变 + 图标徽 + 战绩数胶囊）+
-//     战绩卡精修（左边条主题色 + tag 主题色染色 + 卡角圆饰）；懒生成/换一批/详情抽屉逻辑不变 ----------------
+// ---------------- 五游戏专属界面（v4.9.93 机主令「查手机里面的五游戏再美化一下，
+//     点击要单独的界面」：五个游戏不再开「通用战绩内容页」，各开一副游戏本体样式的
+//     全屏专属界面——游戏主题渐变底 + 游戏场景主视觉（跳一跳平台棋子起跳 / 斗地主地主徽
+//     扑克扇 / 五子棋连五金环棋盘 / 你画我猜手绘涂鸦纸 / 谁是卧底夜幕金面具）+ 战绩数据条
+//     （按联系人哈希稳定）+ TA 的战绩卡（沿用 v4.9.92 主题色卡与详情抽屉；懒生成/换一批/
+//     busy 骨架/空态逻辑原样保留；副题沿用 v4.9.92 文案口径） ----------------
 
-/** 各游戏战绩页的主视觉（渐变 / 图标 / 强调色 / 副题 / 深浅字色） */
-const GAME_RECORD_HERO: Record<string, { grad: string; icon: LucideIcon; accent: string; darkInk: boolean; sub: string }> = {
+/* ---------- 五个游戏的本体场景（纯展示主视觉；各 168px 圆角横幅） ---------- */
+
+/** 跳一跳：三个错落平台 + 立在中台的棋子 + 起跳虚线弧 + 得分浮标 */
+function JumpJumpScene() {
+  return (
+    <div className="relative h-[168px] w-full select-none overflow-hidden rounded-[22px]" aria-hidden="true">
+      <svg viewBox="0 0 320 168" className="h-full w-full">
+        <ellipse cx="52" cy="34" rx="34" ry="12" fill="#ffffff" opacity="0.75" />
+        <ellipse cx="268" cy="22" rx="26" ry="9" fill="#ffffff" opacity="0.6" />
+        <ellipse cx="196" cy="46" rx="20" ry="7" fill="#ffffff" opacity="0.5" />
+        <rect x="18" y="128" width="72" height="20" rx="7" fill="#2f6bdf" />
+        <rect x="18" y="128" width="72" height="6" rx="3" fill="#4c8cf0" />
+        <rect x="126" y="100" width="64" height="18" rx="6" fill="#245ecb" />
+        <rect x="126" y="100" width="64" height="5" rx="2.5" fill="#3f7ce6" />
+        <rect x="230" y="70" width="60" height="17" rx="6" fill="#1b4fb8" />
+        <rect x="230" y="70" width="60" height="5" rx="2.5" fill="#3169d6" />
+        <ellipse cx="158" cy="99" rx="11" ry="4.5" fill="#101c3a" opacity="0.22" />
+        <path d="M150 96 C150 84 152 78 158 78 C164 78 166 84 166 96 Z" fill="#f2f6ff" stroke="#9db6e4" strokeWidth="1.5" />
+        <circle cx="158" cy="76" r="6.5" fill="#f2f6ff" stroke="#9db6e4" strokeWidth="1.5" />
+        <path d="M169 70 C198 32 240 38 256 60" stroke="#ffffff" strokeWidth="2" strokeDasharray="4 6" fill="none" opacity="0.9" strokeLinecap="round" />
+        <rect x="198" y="12" rx="11" width="52" height="22" fill="#ffffff" opacity="0.92" />
+        <text x="224" y="28" textAnchor="middle" fontSize="13" fontWeight="700" fill="#2f6bdf">+2</text>
+      </svg>
+    </div>
+  );
+}
+
+/** 斗地主：三张扑克扇 + 金色「地主」徽 + 欢乐豆浮签 */
+function DdzScene() {
+  const card = (rot: number, suit: string, rank: string, red: boolean) => (
+    <span
+      className="absolute left-1/2 top-[32px] flex h-[104px] w-[72px] -translate-x-1/2 flex-col items-center justify-center rounded-[10px] bg-[#f8faf4] shadow-[0_10px_22px_rgba(0,0,0,0.35)] ring-1 ring-black/10"
+      style={{ transform: `translateX(-50%) rotate(${rot}deg)` }}
+    >
+      <span className="text-[30px] font-black leading-none" style={{ color: red ? '#d92b2b' : '#22262b' }}>{suit}</span>
+      <span className="mt-1 text-[15px] font-bold" style={{ color: red ? '#d92b2b' : '#22262b' }}>{rank}</span>
+    </span>
+  );
+  return (
+    <div className="relative h-[168px] w-full select-none overflow-hidden rounded-[22px]" aria-hidden="true">
+      <span className="absolute left-1/2 top-[12px] z-10 -translate-x-1/2 rounded-full bg-gradient-to-b from-[#ffd76b] to-[#e8a821] px-3 py-1 text-[12px] font-black text-[#5b3a12] shadow-[0_3px_10px_rgba(0,0,0,0.3)]">
+        地主
+      </span>
+      {card(-14, '♥', 'A', true)}
+      {card(0, '♠', 'K', false)}
+      {card(14, '♦', 'Q', true)}
+      <span className="absolute bottom-[14px] left-1/2 -translate-x-1/2 rounded-full bg-black/35 px-3.5 py-1 text-[12px] font-bold tabular-nums text-[#ffd76b] backdrop-blur-sm">
+        欢乐豆 +5200
+      </span>
+    </div>
+  );
+}
+
+/** 五子棋：木纹棋盘 + 黑方连五一排（金环高亮）+ 散落的白子 */
+function GomokuScene() {
+  const stones: { x: number; y: number; black: boolean; win?: boolean }[] = [
+    { x: 2, y: 5, black: true, win: true },
+    { x: 3, y: 5, black: true, win: true },
+    { x: 4, y: 5, black: true, win: true },
+    { x: 5, y: 5, black: true, win: true },
+    { x: 6, y: 5, black: true, win: true },
+    { x: 4, y: 2, black: false },
+    { x: 6, y: 3, black: false },
+    { x: 3, y: 7, black: false },
+    { x: 7, y: 5, black: false },
+    { x: 2, y: 1, black: false },
+  ];
+  const gx = (x: number) => 86 + x * 18;
+  const gy = (y: number) => 32 + y * 13;
+  return (
+    <div className="relative h-[168px] w-full select-none overflow-hidden rounded-[22px]" aria-hidden="true">
+      <svg viewBox="0 0 320 168" className="h-full w-full">
+        <rect x="70" y="16" width="180" height="136" rx="10" fill="#e9c68c" stroke="#c9a15e" strokeWidth="3" />
+        <rect x="76" y="22" width="168" height="124" rx="6" fill="#eed7a4" />
+        {Array.from({ length: 9 }, (_, i) => (
+          <g key={i}>
+            <line x1={gx(i)} y1={gy(0)} x2={gx(i)} y2={gy(8)} stroke="#a97f3d" strokeWidth="1" opacity="0.7" />
+            <line x1={gx(0)} y1={gy(i)} x2={gx(8)} y2={gy(i)} stroke="#a97f3d" strokeWidth="1" opacity="0.7" />
+          </g>
+        ))}
+        <circle cx={gx(4)} cy={gy(4)} r="3" fill="#a97f3d" opacity="0.85" />
+        {stones.map((st, i) => (
+          <g key={i}>
+            {st.win ? <circle cx={gx(st.x)} cy={gy(st.y)} r="10" fill="none" stroke="#e8a821" strokeWidth="2.5" /> : null}
+            <circle cx={gx(st.x)} cy={gy(st.y)} r="7.5" fill={st.black ? '#23262b' : '#ffffff'} stroke={st.black ? '#000000' : '#c9c9ce'} strokeWidth="1" />
+            <circle cx={gx(st.x) - 2.5} cy={gy(st.y) - 2.5} r="2" fill="#ffffff" opacity={st.black ? 0.35 : 0.9} />
+          </g>
+        ))}
+      </svg>
+      <span className="absolute bottom-[10px] right-[14px] rounded-full bg-[#5b3a12]/12 px-2.5 py-1 text-[10.5px] font-bold text-[#5b3a12]">
+        黑棋连五 · 胜
+      </span>
+    </div>
+  );
+}
+
+/** 你画我猜：画纸卡（格纹 + 手绘太阳/小房/山丘/笑脸）+ 胶带贴角 + 调色盘圆点 */
+function DrawGuessScene() {
+  return (
+    <div className="relative h-[168px] w-full select-none overflow-hidden rounded-[22px]" aria-hidden="true">
+      <span className="absolute left-[26px] top-[6px] z-10 h-[16px] w-[54px] -rotate-6 rounded-[2px] bg-[#ffe9a8]/90 shadow-sm" />
+      <span className="absolute right-[26px] top-[6px] z-10 h-[16px] w-[54px] rotate-3 rounded-[2px] bg-[#ffe9a8]/90 shadow-sm" />
+      <div className="absolute inset-x-[24px] top-[14px] bottom-[26px] -rotate-1 overflow-hidden rounded-[6px] bg-[#fffdf6] shadow-[0_10px_24px_rgba(120,70,20,0.18)] ring-1 ring-black/5">
+        <svg viewBox="0 0 272 118" className="h-full w-full">
+          {Array.from({ length: 9 }, (_, i) => (
+            <line key={'v' + i} x1={30 * (i + 1)} y1="0" x2={30 * (i + 1)} y2="118" stroke="#dce8f5" strokeWidth="1" />
+          ))}
+          {Array.from({ length: 4 }, (_, i) => (
+            <line key={'h' + i} x1="0" y1={29 * (i + 1)} x2="272" y2={29 * (i + 1)} stroke="#dce8f5" strokeWidth="1" />
+          ))}
+          <circle cx="42" cy="30" r="12" fill="none" stroke="#f5a623" strokeWidth="2.5" strokeLinejoin="round" />
+          {Array.from({ length: 8 }, (_, i) => {
+            const a = (i * Math.PI) / 4;
+            return (
+              <line
+                key={'ray' + i}
+                x1={42 + Math.cos(a) * 16}
+                y1={30 + Math.sin(a) * 16}
+                x2={42 + Math.cos(a) * 22}
+                y2={30 + Math.sin(a) * 22}
+                stroke="#f5a623"
+                strokeWidth="2.5"
+                strokeLinecap="round"
+              />
+            );
+          })}
+          <path d="M96 76 L96 48 L124 30 L152 48 L152 76 Z" fill="none" stroke="#e8617c" strokeWidth="2.5" strokeLinejoin="round" />
+          <rect x="112" y="56" width="24" height="20" fill="none" stroke="#e8617c" strokeWidth="2.5" />
+          <path d="M180 84 C190 66 208 62 222 70 C232 76 240 82 246 84" fill="none" stroke="#34C759" strokeWidth="2.5" strokeLinecap="round" />
+          <circle cx="214" cy="38" r="14" fill="none" stroke="#5856D6" strokeWidth="2.5" />
+          <circle cx="209" cy="35" r="1.8" fill="#5856D6" />
+          <circle cx="219" cy="35" r="1.8" fill="#5856D6" />
+          <path d="M207 43 C210 47 218 47 221 43" fill="none" stroke="#5856D6" strokeWidth="2.5" strokeLinecap="round" />
+        </svg>
+      </div>
+      <span className="absolute bottom-[4px] left-1/2 flex -translate-x-1/2 items-center gap-2">
+        {['#e8617c', '#f5a623', '#34C759', '#5856D6', '#22262b'].map((c) => (
+          <span key={c} className="h-[9px] w-[9px] rounded-full ring-1 ring-black/10" style={{ background: c }} />
+        ))}
+      </span>
+    </div>
+  );
+}
+
+/** 谁是卧底：夜幕 + 月亮柔光 + 错落问号 + 居中金面具 */
+function UndercoverScene() {
+  return (
+    <div className="relative h-[168px] w-full select-none overflow-hidden rounded-[22px]" aria-hidden="true">
+      <span className="absolute right-[34px] top-[16px] h-[44px] w-[44px] rounded-full bg-[#fff6d8] opacity-90 blur-[1px] shadow-[0_0_34px_rgba(255,240,200,0.5)]" />
+      <span className="absolute left-[30px] top-[24px] rotate-[-12deg] text-[26px] font-black text-white/25">?</span>
+      <span className="absolute left-[76px] bottom-[22px] rotate-[10deg] text-[18px] font-black text-white/20">?</span>
+      <span className="absolute right-[92px] top-[52px] rotate-[14deg] text-[14px] font-black text-white/15">?</span>
+      <span className="absolute right-[54px] bottom-[30px] rotate-[-8deg] text-[22px] font-black text-white/20">?</span>
+      <span className="absolute left-1/2 top-1/2 grid h-[84px] w-[84px] -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full bg-gradient-to-br from-[#ffd76b]/25 to-[#e8a821]/10 ring-2 ring-[#ffd76b]/50 shadow-[0_0_44px_rgba(255,215,107,0.35)]">
+        <VenetianMask className="h-[42px] w-[42px] text-[#ffd76b]" strokeWidth={1.6} />
+      </span>
+    </div>
+  );
+}
+
+/** 游戏专属界面配置：bg 页面底渐变 / dark 整体深色字 / chrome 强调文字色 / accent 数据强调色 /
+ *  sub 副题（沿用 v4.9.92 文案口径）/ stats 战绩数据条（按联系人+游戏哈希稳定取值） */
+const GAME_SCENE: Record<
+  string,
+  {
+    bg: string;
+    dark: boolean;
+    accent: string;
+    sub: string;
+    scene: ReactNode;
+    stats: (H: (salt: number, lo: number, hi: number) => number) => { label: string; value: string }[];
+  }
+> = {
   jumpjump: {
-    grad: 'linear-gradient(150deg, #6db3f8 0%, #2f6bdf 82%)',
-    icon: TrendingUp, accent: '#2f6bdf', darkInk: false,
+    bg: 'linear-gradient(180deg,#cfe7ff 0%,#e9f4ff 34%,#f3f7fb 100%)',
+    dark: false,
+    accent: '#2f6bdf',
     sub: '和机主比谁跳得远 · TA 的手感都在这',
+    scene: <JumpJumpScene />,
+    stats: (H) => [
+      { label: '最高分', value: `${H(11, 180, 620)}` },
+      { label: '本周对局', value: `${H(13, 6, 48)} 局` },
+      { label: '最远一跳', value: `${H(17, 2, 5)}.${H(19, 1, 9)} 格` },
+    ],
   },
   ddz: {
-    grad: 'linear-gradient(150deg, #4cb8ea 0%, #1173b4 88%)',
-    icon: Spade, accent: '#1173b4', darkInk: false,
+    bg: 'linear-gradient(180deg,#0e3a2b 0%,#146a4a 46%,#1b7a56 100%)',
+    dark: true,
+    accent: '#ffd76b',
     sub: '炸弹与春天齐飞的牌桌 · TA 的输赢账本',
+    scene: <DdzScene />,
+    stats: (H) => [
+      { label: '本周胜率', value: `${H(11, 42, 74)}%` },
+      { label: '欢乐豆', value: `${H(13, 20, 96) * 500}` },
+      { label: '炸弹次数', value: `${H(17, 9, 120)} 次` },
+    ],
   },
   gomoku: {
-    grad: 'linear-gradient(150deg, #f7e3c3 0%, #c9973f 86%)',
-    icon: Grid3X3, accent: '#a5761f', darkInk: true,
+    bg: 'linear-gradient(180deg,#f7e3bc 0%,#eed39a 50%,#e3bf7d 100%)',
+    dark: false,
+    accent: '#a5761f',
     sub: '执黑执白都是 TA · 连五的高光时刻',
+    scene: <GomokuScene />,
+    stats: (H) => [
+      { label: '当前连胜', value: `${H(11, 2, 9)} 把` },
+      { label: '执黑胜率', value: `${H(13, 45, 74)}%` },
+      { label: '总对局', value: `${H(17, 60, 220)} 局` },
+    ],
   },
   drawguess: {
-    grad: 'linear-gradient(150deg, #ffd76b 0%, #ff9f43 88%)',
-    icon: Palette, accent: '#e8890c', darkInk: true,
+    bg: 'linear-gradient(180deg,#fff6df 0%,#ffe9c2 50%,#ffd9a1 100%)',
+    dark: false,
+    accent: '#e8890c',
     sub: '灵魂画作收藏夹 · 机主猜没猜中都在这',
+    scene: <DrawGuessScene />,
+    stats: (H) => [
+      { label: '猜中率', value: `${H(11, 50, 85)}%` },
+      { label: '最快猜中', value: `${H(13, 2, 7)} 秒` },
+      { label: '灵魂画作', value: `${H(17, 20, 90)} 幅` },
+    ],
   },
   undercover: {
-    grad: 'linear-gradient(150deg, #28324f 0%, #4a2f5e 88%)',
-    icon: VenetianMask, accent: '#ffd23f', darkInk: false,
+    bg: 'linear-gradient(180deg,#1d2340 0%,#2d1f4e 55%,#191536 100%)',
+    dark: true,
+    accent: '#ffd23f',
     sub: 'TA 的隐藏身份档案 · 谁是卧底一翻便知',
+    scene: <UndercoverScene />,
+    stats: (H) => [
+      { label: '当卧底', value: `${H(11, 6, 19)} 次` },
+      { label: '藏到决赛', value: `${H(13, 2, 9)} 次` },
+      { label: '猜词王', value: `${H(17, 3, 15)} 次` },
+    ],
   },
 };
 
@@ -4511,130 +4719,194 @@ export function PeekGameRecordPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [appId, cards.length, busy, bootOk]);
 
-  const hero = GAME_RECORD_HERO[appId];
-  const HeroIcon = hero?.icon ?? Sparkles;
-  const inkCls = hero?.darkInk ? 'text-[#5b3a12]' : 'text-white';
+  const conf = GAME_SCENE[appId];
+  const stats = useMemo(() => {
+    const H = (salt: number, lo: number, hi: number) =>
+      lo + (hashOf(`${appId}:${ctx.contact.id}`, salt) % (hi - lo + 1));
+    return conf?.stats(H) ?? [];
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [appId, ctx.contact.id]);
+
+  const inkCls = conf?.dark ? 'text-white' : 'text-[#22262b]';
+  const subCls = conf?.dark ? 'text-white/70' : 'text-[#5b6167]';
+  const chipCls = conf?.dark
+    ? 'bg-white/15 text-white ring-1 ring-white/15'
+    : 'bg-black/[0.06] text-[#22262b] ring-1 ring-black/[0.05]';
 
   return (
-    <PageShell
-      title={title}
-      ctx={ctx}
-      refresh={{ kind: 'app', appId }}
+    <div
+      data-testid="peek-game-page"
+      className="relative flex h-full w-full flex-col overflow-hidden"
+      style={{ background: conf?.bg ?? 'linear-gradient(180deg,#f2f4f7 0%,#e6e9ee 100%)' }}
     >
-      {/* hero 横幅：游戏主题渐变 + 图标徽 + 战绩数胶囊 + 装饰圆 */}
-      <div
-        className="relative overflow-hidden rounded-[22px] px-4 py-5 shadow-[0_12px_30px_rgba(24,36,54,0.16)]"
-        style={{ background: hero?.grad ?? 'linear-gradient(150deg,#a8b4c2 0%,#7b8798 88%)' }}
-      >
-        <span aria-hidden="true" className="pointer-events-none absolute -right-8 -top-10 h-28 w-28 rounded-full bg-white/10" />
-        <span aria-hidden="true" className="pointer-events-none absolute -bottom-12 -left-6 h-24 w-24 rounded-full bg-white/[0.08]" />
-        <div className="relative flex items-center gap-3">
-          <span className={`grid h-12 w-12 shrink-0 place-items-center rounded-2xl ${hero?.darkInk ? 'bg-[#5b3a12]/12 ring-1 ring-[#5b3a12]/20' : 'bg-white/15 ring-1 ring-white/25'}`}>
-            <HeroIcon className={`h-6 w-6 ${inkCls}`} strokeWidth={1.9} aria-hidden="true" />
-          </span>
-          <div className="min-w-0 flex-1">
-            <h2 className={`text-[17px] font-black leading-tight ${inkCls}`}>TA 的{title}</h2>
-            <p className={`mt-0.5 truncate text-[11.5px] ${hero?.darkInk ? 'text-[#5b3a12]/75' : 'text-white/80'}`}>{hero?.sub ?? 'TA 的游戏痕迹'}</p>
-          </div>
-          <span className={`shrink-0 rounded-full px-2.5 py-1 text-[10.5px] font-bold tabular-nums ${hero?.darkInk ? 'bg-[#5b3a12]/12 text-[#5b3a12]' : 'bg-white/15 text-white'}`}>
-            {cards.length} 条
-          </span>
-        </div>
+      {/* 顶栏：返回 + 游戏名 + 换一批（游戏主题色 chrome） */}
+      <div className="relative z-20 flex shrink-0 items-center gap-2 px-3 pb-2 pt-[54px]">
+        <button
+          type="button"
+          onClick={ctx.onBack}
+          aria-label="返回主屏幕"
+          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition active:scale-95 ${chipCls}`}
+        >
+          <ChevronLeft className={`h-5 w-5 ${inkCls}`} strokeWidth={2.4} />
+        </button>
+        <div className={`min-w-0 flex-1 truncate text-center text-[16px] font-bold ${inkCls}`}>{title}</div>
+        <button
+          type="button"
+          aria-label={`换一批${title}`}
+          disabled={busy}
+          onClick={() => ctx.onRefreshApp(appId)}
+          className={`flex h-9 shrink-0 items-center gap-1 rounded-full px-3 text-[12px] font-semibold transition active:scale-95 disabled:opacity-50 ${chipCls}`}
+        >
+          <RefreshCw className={`h-3.5 w-3.5 ${busy ? 'animate-spin' : ''}`} strokeWidth={2.4} />
+          换一批
+        </button>
       </div>
 
-      {cards.length === 0 ? (
-        busy ? (
-          <div className="mt-4 flex flex-col gap-2.5" aria-label="正在生成内容">
-            {[0, 1, 2, 3].map((i) => (
-              <div key={i} className={`rounded-[22px] p-4 ${GLASS_SOFT}`}>
-                <div className="flex items-center justify-between">
-                  <span className="h-3.5 w-2/5 animate-pulse rounded-full bg-black/10 dark:bg-white/15" />
-                  <span className="h-3 w-10 animate-pulse rounded-full bg-black/10 dark:bg-white/15" />
-                </div>
-                <span className="mt-2.5 block h-3 w-full animate-pulse rounded-full bg-black/[0.07] dark:bg-white/10" />
-                <span className="mt-1.5 block h-3 w-3/5 animate-pulse rounded-full bg-black/[0.07] dark:bg-white/10" />
-              </div>
-            ))}
-            <p className={`mt-1 flex items-center justify-center gap-1.5 text-[12px] ${INK_SOFT}`}>
-              <Sparkles className="h-3.5 w-3.5 animate-pulse" aria-hidden="true" />
-              正在翻 TA 的{title}…
-            </p>
-          </div>
-        ) : (
-          <div className={`mt-4 rounded-[22px] px-6 py-8 text-center text-[13px] ${GLASS_SOFT} ${INK_SOFT}`}>
-            {bootOk ? '还没翻到 TA 的战绩（上次生成可能失败了）' : 'TA 的手机内容还没有生成成功'}
-            <div className="mt-1 text-[11px]">点右上角「换一批」重新生成</div>
-          </div>
-        )
-      ) : (
-        <div className="mt-4 flex flex-col gap-2.5">
-          {cards.map((c, i) => (
-            <button
-              key={i}
-              type="button"
-              aria-label={`查看 ${c.title}`}
-              onClick={() => setOpenIdx(i)}
-              className="relative overflow-hidden rounded-[22px] p-4 pl-5 text-left transition active:scale-[0.98] bg-white shadow-[0_6px_20px_rgba(24,36,54,0.08)] ring-1 ring-black/[0.05] dark:bg-white/[0.06] dark:ring-white/[0.09]"
-            >
-              {/* 主题色左边条 + 右上角圆饰 */}
-              <span aria-hidden="true" className="absolute inset-y-0 left-0 w-[4px]" style={{ background: hero?.accent ?? '#8a97a3' }} />
-              <span aria-hidden="true" className="pointer-events-none absolute -right-6 -top-8 h-16 w-16 rounded-full" style={{ background: (hero?.accent ?? '#8a97a3') + '14' }} />
-              <div className="relative flex items-baseline justify-between gap-2">
-                <h3 className={`min-w-0 flex-1 truncate text-[14px] font-semibold ${INK}`}>{c.title}</h3>
-                {c.when ? (
-                  <span className="shrink-0 rounded-full bg-black/[0.04] px-2 py-0.5 text-[10.5px] text-[#9aa0a6] dark:bg-white/10">{c.when}</span>
-                ) : null}
-              </div>
-              <p className="relative mt-1.5 line-clamp-3 break-words text-[13.5px] leading-relaxed text-[#5b6167] dark:text-[#a8adb2]">{c.text}</p>
-              {c.tag ? (
-                <span
-                  className="relative mt-2 inline-block rounded-full px-2.5 py-0.5 text-[10.5px] font-semibold"
-                  style={{ background: (hero?.accent ?? '#7b828a') + '1a', color: hero?.accent ?? '#7b828a' }}
-                >
-                  {c.tag}
-                </span>
-              ) : null}
-            </button>
-          ))}
-        </div>
-      )}
+      <div className="no-scrollbar relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-[104px] pt-2">
+        <div className="mx-auto w-full max-w-[520px]">
+          {/* 游戏本体场景（「点击要单独的界面」主视觉：每游戏各不相同） */}
+          {conf && (
+            <div data-testid="peek-game-scene" className="relative">
+              {conf.scene}
+              <span aria-hidden="true" className="pointer-events-none absolute inset-0 rounded-[22px] ring-1 ring-inset ring-black/[0.08]" />
+            </div>
+          )}
 
-      {/* 详情抽屉（点卡片看全文） */}
-      <SheetShell open={openIdx !== null} onClose={() => setOpenIdx(null)} ariaLabel={`${title}详情`}>
-        <div className="mx-2 pb-[calc(14px+env(safe-area-inset-bottom))]">
-          <div className="max-h-[70vh] overflow-y-auto rounded-[16px] bg-white px-4 py-4 shadow-[0_10px_36px_rgba(17,24,39,0.14)] dark:bg-[#2a2a2c]">
-            {openIdx !== null && cards[openIdx] && (
-              <>
-                <div className="flex items-baseline justify-between gap-3">
-                  <h3 className="text-[18px] font-semibold text-foreground">{cards[openIdx].title}</h3>
-                  <span className="shrink-0 text-[12px] text-muted-foreground">{cards[openIdx].when || '最近'}</span>
-                </div>
-                {cards[openIdx].tag ? (
-                  <span
-                    className="mt-2 inline-block rounded-full px-2.5 py-0.5 text-[11px] font-semibold"
-                    style={{ background: (hero?.accent ?? '#7b828a') + '1a', color: hero?.accent ?? '#7b828a' }}
-                  >
-                    {cards[openIdx].tag}
-                  </span>
-                ) : null}
-                <p className="mt-3 whitespace-pre-wrap break-words text-[15px] leading-relaxed text-foreground">
-                  {cards[openIdx].text}
-                </p>
-                <button
-                  type="button"
-                  onClick={() => setOpenIdx(null)}
-                  className="mt-4 w-full rounded-[14px] bg-white py-2.5 text-[16px] font-medium text-[#c98d4a] ring-1 ring-black/[0.04] transition active:bg-black/[0.02] dark:bg-[#2a2a2c] dark:ring-white/[0.08] dark:active:bg-white/[0.05]"
-                >
-                  完成
-                </button>
-              </>
-            )}
+          {/* 标题块：TA 的XX + 副题 + 条数徽（口径沿 v4.9.92） */}
+          <div className="mt-4 flex items-end justify-between gap-2">
+            <div className="min-w-0">
+              <h2 className={`truncate text-[19px] font-black leading-tight ${inkCls}`}>TA 的{title}</h2>
+              <p className={`mt-1 truncate text-[12px] ${subCls}`}>{conf?.sub ?? 'TA 的游戏痕迹'}</p>
+            </div>
+            <span
+              data-testid="peek-game-count"
+              className={`shrink-0 rounded-full px-2.5 py-1 text-[10.5px] font-bold tabular-nums ${chipCls}`}
+            >
+              {cards.length} 条
+            </span>
           </div>
+
+          {/* 战绩数据条（按联系人哈希稳定——刷新不乱跳） */}
+          {stats.length > 0 && (
+            <div data-testid="peek-game-stats" className="mt-3 grid grid-cols-3 gap-2">
+              {stats.map((st) => (
+                <div
+                  key={st.label}
+                  className={`rounded-[16px] px-2 py-2.5 text-center ${conf?.dark ? 'bg-white/12 ring-1 ring-white/15' : 'bg-white/75 ring-1 ring-black/[0.05] dark:bg-white/10'}`}
+                >
+                  <p className="truncate text-[16px] font-black leading-none tabular-nums" style={{ color: conf?.accent }}>
+                    {st.value}
+                  </p>
+                  <p className={`mt-1 truncate text-[10.5px] ${subCls}`}>{st.label}</p>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* TA 的战绩卡（沿用 v4.9.92 主题色左边条 + 圆饰 + tag 染色） */}
+          {cards.length === 0 ? (
+            busy ? (
+              <div className="mt-4 flex flex-col gap-2.5" aria-label="正在生成内容">
+                {[0, 1, 2, 3].map((i) => (
+                  <div key={i} className={`rounded-[22px] p-4 ${conf?.dark ? 'bg-white/10' : 'bg-white/70 dark:bg-white/10'}`}>
+                    <div className="flex items-center justify-between">
+                      <span className={`h-3.5 w-2/5 animate-pulse rounded-full ${conf?.dark ? 'bg-white/20' : 'bg-black/10 dark:bg-white/15'}`} />
+                      <span className={`h-3 w-10 animate-pulse rounded-full ${conf?.dark ? 'bg-white/20' : 'bg-black/10 dark:bg-white/15'}`} />
+                    </div>
+                    <span className={`mt-2.5 block h-3 w-full animate-pulse rounded-full ${conf?.dark ? 'bg-white/15' : 'bg-black/[0.07] dark:bg-white/10'}`} />
+                    <span className={`mt-1.5 block h-3 w-3/5 animate-pulse rounded-full ${conf?.dark ? 'bg-white/15' : 'bg-black/[0.07] dark:bg-white/10'}`} />
+                  </div>
+                ))}
+                <p className={`mt-1 flex items-center justify-center gap-1.5 text-[12px] ${subCls}`}>
+                  <Sparkles className="h-3.5 w-3.5 animate-pulse" aria-hidden="true" />
+                  正在翻 TA 的{title}…
+                </p>
+              </div>
+            ) : (
+              <div
+                className={`mt-4 rounded-[22px] px-6 py-8 text-center text-[13px] ${conf?.dark ? 'bg-white/10 text-white/80 ring-1 ring-white/15' : 'bg-white/70 text-[#5b6167] ring-1 ring-black/[0.05] dark:bg-white/10 dark:text-[#a8adb2]'}`}
+              >
+                {bootOk ? '还没翻到 TA 的战绩（上次生成可能失败了）' : 'TA 的手机内容还没有生成成功'}
+                <div className="mt-1 text-[11px]">点右上角「换一批」重新生成</div>
+              </div>
+            )
+          ) : (
+            <div className="mt-4 flex flex-col gap-2.5">
+              {cards.map((c, i) => (
+                <button
+                  key={i}
+                  type="button"
+                  aria-label={`查看 ${c.title}`}
+                  onClick={() => setOpenIdx(i)}
+                  className="relative overflow-hidden rounded-[22px] p-4 pl-5 text-left transition active:scale-[0.98] bg-white shadow-[0_6px_20px_rgba(24,36,54,0.12)] ring-1 ring-black/[0.05] dark:bg-white/[0.06] dark:ring-white/[0.09]"
+                >
+                  <span aria-hidden="true" className="absolute inset-y-0 left-0 w-[4px]" style={{ background: conf?.accent ?? '#8a97a3' }} />
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute -right-6 -top-8 h-16 w-16 rounded-full"
+                    style={{ background: (conf?.accent ?? '#8a97a3') + '14' }}
+                  />
+                  <div className="relative flex items-baseline justify-between gap-2">
+                    <h3 className={`min-w-0 flex-1 truncate text-[14px] font-semibold ${INK}`}>{c.title}</h3>
+                    {c.when ? (
+                      <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10.5px] ${conf?.dark ? 'bg-black/25 text-white/75' : 'bg-black/[0.04] text-[#9aa0a6] dark:bg-white/10'}`}>
+                        {c.when}
+                      </span>
+                    ) : null}
+                  </div>
+                  <p className="relative mt-1.5 line-clamp-3 break-words text-[13.5px] leading-relaxed text-[#5b6167] dark:text-[#a8adb2]">{c.text}</p>
+                  {c.tag ? (
+                    <span
+                      className="relative mt-2 inline-block rounded-full px-2.5 py-0.5 text-[10.5px] font-semibold"
+                      style={{ background: (conf?.accent ?? '#7b828a') + '1a', color: conf?.accent ?? '#7b828a' }}
+                    >
+                      {c.tag}
+                    </span>
+                  ) : null}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* 详情抽屉（点战绩卡看全文） */}
+          <SheetShell open={openIdx !== null} onClose={() => setOpenIdx(null)} ariaLabel={`${title}详情`}>
+            <div className="mx-2 pb-[calc(14px+env(safe-area-inset-bottom))]">
+              <div className="max-h-[70vh] overflow-y-auto rounded-[16px] bg-white px-4 py-4 shadow-[0_10px_36px_rgba(17,24,39,0.14)] dark:bg-[#2a2a2c]">
+                {openIdx !== null && cards[openIdx] && (
+                  <>
+                    <div className="flex items-baseline justify-between gap-3">
+                      <h3 className="text-[18px] font-semibold text-foreground">{cards[openIdx].title}</h3>
+                      <span className="shrink-0 text-[12px] text-muted-foreground">{cards[openIdx].when || '最近'}</span>
+                    </div>
+                    {cards[openIdx].tag ? (
+                      <span
+                        className="mt-2 inline-block rounded-full px-2.5 py-0.5 text-[11px] font-semibold"
+                        style={{ background: (conf?.accent ?? '#7b828a') + '1a', color: conf?.accent ?? '#7b828a' }}
+                      >
+                        {cards[openIdx].tag}
+                      </span>
+                    ) : null}
+                    <p className="mt-3 whitespace-pre-wrap break-words text-[15px] leading-relaxed text-foreground">
+                      {cards[openIdx].text}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setOpenIdx(null)}
+                      className="mt-4 w-full rounded-[14px] bg-white py-2.5 text-[16px] font-medium text-[#c98d4a] ring-1 ring-black/[0.04] transition active:bg-black/[0.02] dark:bg-[#2a2a2c] dark:ring-white/[0.08] dark:active:bg-white/[0.05]"
+                    >
+                      完成
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          </SheetShell>
         </div>
-      </SheetShell>
-    </PageShell>
+      </div>
+    </div>
   );
 }
+
 
 // ---------------- 设置页（v4.9.81 机主令「查手机设置APP再美化一下，跟iOS一样」：
 //     克隆机主设置 App RootPage：sticky 头 + Apple ID 卡 + 分组列表 + 51×31 绿开关；shared 组件直接复用） ----------------
@@ -4683,6 +4955,197 @@ const PEEK_SETTINGS_DARK_TOKENS = {
   '--ring': '#0A84FF',
 } as CSSProperties;
 
+/** v4.9.93 屏幕使用时间（机主令「再添加一个屏幕使用时间，就是可以看他的屏幕使用时间」）：
+ *  纯本地确定性模拟，不走 LLM——按联系人 id + 日期哈希（当天刷新稳定、隔天自然变化、
+ *  零生成失败面）。口径贴 iOS 设置 › 屏幕使用时间：今日时长 / 较昨日 / 本周逐日柱状 /
+ *  最常用 App 份额条 / 拿起与通知。 */
+interface PeekScreenTimeAppRow {
+  name: string;
+  min: number;
+  icon: LucideIcon;
+  bg: string;
+}
+
+interface PeekScreenTimeData {
+  todayMin: number;
+  /** 「5 小时 42 分钟」（大数字用） */
+  todayText: string;
+  /** 「5小时42分」（设置行 value 用——行宽有限取紧凑形） */
+  todayShort: string;
+  deltaMin: number;
+  week: { label: string; min: number; today: boolean }[];
+  pickups: number;
+  notifs: number;
+  firstPick: string;
+  lastUse: string;
+  apps: PeekScreenTimeAppRow[];
+  wxChatPct: number;
+  ownerName: string;
+}
+
+function stFmtMin(min: number): string {
+  const h = Math.floor(min / 60);
+  const m = min % 60;
+  return h > 0 ? (m > 0 ? `${h} 小时 ${m} 分钟` : `${h} 小时`) : `${m} 分钟`;
+}
+
+function stDayKey(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+/** 生成 TA 的屏幕使用时间（确定性：同一天里刷新/重进完全一致，隔天自然变化） */
+function peekScreenTimeOf(cid: string, ownerName: string): PeekScreenTimeData {
+  const now = new Date();
+  const H = (salt: number, key: string) => hashOf(`${cid}:${key}`, salt);
+  const range = (key: string, lo: number, hi: number, salt: number) => lo + (H(salt, key) % (hi - lo + 1));
+
+  const todayMin = range(stDayKey(now), 262, 540, 97);
+  const yest = new Date(now.getTime() - 86_400_000);
+  const deltaMin = todayMin - range(stDayKey(yest), 262, 540, 101);
+
+  /* 本周（周一起到今天；今天这根 = todayMin） */
+  const wd = now.getDay() === 0 ? 7 : now.getDay();
+  const names = ['一', '二', '三', '四', '五', '六', '日'];
+  const week: { label: string; min: number; today: boolean }[] = [];
+  for (let i = wd - 1; i >= 0; i--) {
+    const d = new Date(now.getTime() - i * 86_400_000);
+    week.push({
+      label: `周${names[(d.getDay() === 0 ? 7 : d.getDay()) - 1]}`,
+      min: i === 0 ? todayMin : range(stDayKey(d), 230, 555, 103),
+      today: i === 0,
+    });
+  }
+
+  /* 最常用 App：核心固定 + 按哈希抽两款游戏与一款购物，份额按哈希取区间后归一 */
+  const games = ['跳一跳', '斗地主', '五子棋', '你画我猜', '谁是卧底'];
+  const g1 = games[H(71, 'g1') % games.length];
+  const g2 = games.filter((x) => x !== g1)[H(73, 'g2') % (games.length - 1)];
+  const shop = ['美团', '淘宝'][H(79, 'shop') % 2];
+  const defs: { name: string; icon: LucideIcon; bg: string; pct: number }[] = [
+    { name: '微信', icon: MessageCircle, bg: '#34C759', pct: range('wx', 26, 36, 107) },
+    { name: '短视频', icon: Video, bg: '#FF2D55', pct: range('video', 11, 19, 109) },
+    { name: g1, icon: Gamepad2, bg: '#5856D6', pct: range('g1', 8, 13, 111) },
+    { name: '音乐', icon: Music2, bg: '#FF9500', pct: range('music', 6, 11, 113) },
+    { name: g2, icon: Gamepad2, bg: '#AF52DE', pct: range('g2', 5, 9, 115) },
+    { name: 'X论坛', icon: Users, bg: '#00C7BE', pct: range('forum', 5, 9, 117) },
+    { name: shop, icon: Package, bg: '#FF9500', pct: range('shop', 2, 5, 119) },
+    { name: '相机', icon: Camera, bg: '#8E8E93', pct: range('cam', 1, 3, 121) },
+  ];
+  const pctSum = defs.reduce((acc, d) => acc + d.pct, 0);
+  const apps: PeekScreenTimeAppRow[] = defs
+    .map((d) => ({ name: d.name, icon: d.icon, bg: d.bg, min: Math.max(1, Math.round((todayMin * d.pct) / pctSum)) }))
+    .sort((a, b) => b.min - a.min);
+
+  const hh = (v: number) => String(v).padStart(2, '0');
+
+  return {
+    todayMin,
+    todayText: stFmtMin(todayMin),
+    todayShort:
+      todayMin >= 60 ? `${Math.floor(todayMin / 60)}小时${todayMin % 60}分` : `${todayMin}分钟`,
+    deltaMin,
+    week,
+    pickups: range('pk', 38, 108, 151),
+    notifs: range('nt', 130, 380, 153),
+    firstPick: `${hh(7 + (H(131, 'fp') % 2))}:${hh(6 + (H(137, 'fp2') % 48))}`,
+    lastUse: `${hh(22 + (H(139, 'lu') % 2))}:${hh(8 + (H(149, 'lu2') % 50))}`,
+    apps,
+    wxChatPct: range('wxp', 46, 82, 157),
+    ownerName,
+  };
+}
+
+/** 屏幕使用时间整页报告（iOS 设置 › 屏幕使用时间 同款口径；settings token 语义类配色） */
+function PeekScreenTimeReport({ data }: { data: PeekScreenTimeData }) {
+  const maxWeek = Math.max(...data.week.map((w) => w.min), 1);
+  const maxApp = Math.max(...data.apps.map((a) => a.min), 1);
+  return (
+    <div data-testid="peek-screentime" className="mt-2 flex flex-col gap-3.5">
+      {/* 今日总览 */}
+      <GroupCard>
+        <div className="px-4 py-4">
+          <p className="text-[13px] font-medium text-muted-foreground">今天</p>
+          <p className="mt-1 text-[30px] font-bold leading-tight tabular-nums text-foreground" data-testid="peek-screentime-today">
+            {data.todayText}
+          </p>
+          <p
+            className={`mt-1 flex items-center gap-1 text-[12.5px] font-medium ${
+              data.deltaMin >= 0 ? 'text-[#FF3B30]' : 'text-[#34C759]'
+            }`}
+            data-testid="peek-screentime-delta"
+          >
+            {data.deltaMin >= 0 ? <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" /> : <ArrowDownLeft className="h-3.5 w-3.5" aria-hidden="true" />}
+            较昨日{data.deltaMin >= 0 ? '多' : '少'} {stFmtMin(Math.abs(data.deltaMin))}
+          </p>
+        </div>
+      </GroupCard>
+
+      {/* 本周每日柱状 */}
+      <SectionLabel icon={Clock} tone={TONE_BLUE}>本周每日使用</SectionLabel>
+      <GroupCard>
+        <div className="flex items-end justify-between gap-1.5 px-4 pb-3 pt-4" data-testid="peek-screentime-week">
+          {data.week.map((d, i) => (
+            <div key={i} className="flex flex-1 flex-col items-center gap-1.5">
+              <span className="text-[10px] font-medium tabular-nums text-muted-foreground">{Math.round(d.min / 60)}h</span>
+              <span
+                className={`w-full max-w-[30px] rounded-[6px] ${d.today ? 'bg-[#007AFF]' : 'bg-[#007AFF]/30'}`}
+                style={{ height: `${Math.max(10, Math.round((d.min / maxWeek) * 88))}px` }}
+              />
+              <span className={`text-[10.5px] ${d.today ? 'font-bold text-[#007AFF]' : 'text-muted-foreground'}`}>
+                {d.label.slice(1)}
+              </span>
+            </div>
+          ))}
+        </div>
+      </GroupCard>
+
+      {/* 最常用的 App */}
+      <SectionLabel icon={Smartphone} tone={TONE_PURPLE}>最常用的 App</SectionLabel>
+      <GroupCard>
+        <div className="divide-y divide-black/[0.05] px-4 dark:divide-white/10">
+          {data.apps.map((a) => {
+            const Ic = a.icon;
+            return (
+              <div key={a.name} className="flex items-center gap-3 py-3" data-testid="peek-screentime-app">
+                <span className="grid h-[34px] w-[34px] shrink-0 place-items-center rounded-[9px]" style={{ background: a.bg }}>
+                  <Ic className="h-[19px] w-[19px] text-white" strokeWidth={2.1} aria-hidden="true" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <p className="truncate text-[15px] font-medium text-foreground">{a.name}</p>
+                    <p className="shrink-0 text-[13px] font-semibold tabular-nums text-muted-foreground">{stFmtMin(a.min)}</p>
+                  </div>
+                  <div className="mt-1.5 h-[6px] w-full overflow-hidden rounded-full bg-black/[0.06] dark:bg-white/10">
+                    <div className="h-full rounded-full" style={{ width: `${Math.max(6, Math.round((a.min / maxApp) * 100))}%`, background: a.bg }} />
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </GroupCard>
+
+      {/* 拿起与通知 */}
+      <SectionLabel icon={Bell} tone={TONE_ORANGE}>拿起与通知</SectionLabel>
+      <GroupCard>
+        <div className="divide-y divide-black/[0.05] px-4 dark:divide-white/10">
+          <PeekDetailRow label="今日拿起" value={`${data.pickups} 次`} />
+          <PeekDetailRow label="第一次拿起" value={data.firstPick} />
+          <PeekDetailRow label="最后使用" value={data.lastUse} />
+          <PeekDetailRow label="收到通知" value={`${data.notifs} 条`} />
+        </div>
+      </GroupCard>
+
+      {/* 底部小心思行（确定性彩蛋：微信时长里大半都在跟机主聊） */}
+      <p className="px-2 pb-1 text-center text-[12px] leading-relaxed text-muted-foreground" data-testid="peek-screentime-flavor">
+        {data.wxChatPct}% 的微信时间都在跟{data.ownerName || '机主'}聊天
+      </p>
+      {/* 右下角全局漂浮桌宠让位留白：末几行能滚出桌宠遮挡区 */}
+      <div className="h-[76px]" aria-hidden="true" />
+    </div>
+  );
+}
+
 /** 设置子页导航壳（返回键 + 居中标题；pt-54 顶垫，绝对定位覆盖主列表保滚动位置） */
 function PeekSettingsSubShell({ title, onBack, children }: { title: string; onBack: () => void; children: ReactNode }) {
   return (
@@ -4717,9 +5180,12 @@ export function PeekSecretPage({ ctx }: { ctx: PeekPageCtx }) {
     ctx.look?.appearance === 'dark' ||
     (ctx.look?.appearance !== 'light' && selectResolvedTheme(theme, systemDark) === 'dark');
   const taAvatar = useTaAvatar(contact);
+  /* v4.9.93 机主令「再添加一个屏幕使用时间，就是可以看他的屏幕使用时间」：
+   * 本地确定性生成（按联系人 id + 日期哈希：当天刷新稳定、隔天自然变化），不走 LLM——零生成失败面 */
+  const screenTime = useMemo(() => peekScreenTimeOf(contact.id, ownerName || ''), [contact.id, ownerName]);
   const [airplane, setAirplane] = useState(false);
   const [sub, setSub] = useState<
-    null | { kind: 'profile' } | { kind: 'about' } | { kind: 'secret' } | { kind: 'plain'; title: string; desc: string }
+    null | { kind: 'profile' } | { kind: 'about' } | { kind: 'screentime' } | { kind: 'plain'; title: string; desc: string }
   >(null);
 
   const appearanceName =
@@ -4733,7 +5199,7 @@ export function PeekSecretPage({ ctx }: { ctx: PeekPageCtx }) {
       className={`relative flex h-full w-full flex-col overflow-hidden bg-background text-foreground ${dark ? 'settings-dark' : ''}`}
       style={dark ? PEEK_SETTINGS_DARK_TOKENS : PEEK_SETTINGS_LIGHT_TOKENS}
     >
-      {/* sticky 头：返回 TA 主屏箭头 + 19px 粗体「设置」+ 右侧小胶囊「TA的手机」 */}
+      {/* sticky 头：返回 TA 主屏箭头 + 19px 粗体「设置」（v4.9.93 机主令「右上角的TA的手机删除」——右侧胶囊退役） */}
       <div className="sticky top-0 z-20 shrink-0 bg-background/80 pt-[54px] backdrop-blur-xl">
         <div className="flex h-11 items-center gap-1.5 px-4">
           <button
@@ -4745,9 +5211,6 @@ export function PeekSecretPage({ ctx }: { ctx: PeekPageCtx }) {
             <ChevronLeft className="h-6 w-6" strokeWidth={2.4} />
           </button>
           <span className="truncate text-[19px] font-bold leading-none tracking-tight">设置</span>
-          <span className="ml-auto rounded-full bg-black/[0.06] px-2.5 py-1 text-[11px] font-medium text-muted-foreground dark:bg-white/[0.1]">
-            TA 的手机
-          </span>
         </div>
       </div>
       <div className="no-scrollbar flex-1 overflow-y-auto">
@@ -4808,6 +5271,20 @@ export function PeekSecretPage({ ctx }: { ctx: PeekPageCtx }) {
             </GroupCard>
           </div>
 
+          {/* v4.9.93 机主令「再添加一个屏幕使用时间，就是可以看他的屏幕使用时间」：
+              iOS 同款顶层行（沙漏图标），值 = TA 今天的真实使用时长，点开看整页报告 */}
+          <div className={wrapCls}>
+            <GroupCard>
+              <MainRow
+                icon={Hourglass}
+                tone={TONE_PURPLE}
+                label="屏幕使用时间"
+                value={screenTime.todayShort}
+                onClick={() => setSub({ kind: 'screentime' })}
+              />
+            </GroupCard>
+          </div>
+
           {/* 通用组：通知 / 声音与触感 / 显示与亮度 / 墙纸 */}
           <div className={wrapCls}>
             <GroupCard>
@@ -4828,27 +5305,8 @@ export function PeekSecretPage({ ctx }: { ctx: PeekPageCtx }) {
           {/* 隐私与安全性 */}
           <div className={wrapCls}>
             <GroupCard>
-              <MainRow icon={ShieldCheck} tone={TONE_BLUE} label="隐私与安全性" onClick={() => setSub({ kind: 'plain', title: '隐私与安全性', desc: 'TA 没藏什么见不得人的……除了下面那张粉色的卡片'} )} />
+              <MainRow icon={ShieldCheck} tone={TONE_BLUE} label="隐私与安全性" onClick={() => setSub({ kind: 'plain', title: '隐私与安全性', desc: 'TA 没藏什么见不得人的——手机都给你了，随便翻'} )} />
             </GroupCard>
-          </div>
-
-          {/* 特别卡：心里话（粉色高亮行 → 点开整页看全文） */}
-          <div className={wrapCls}>
-            <button
-              type="button"
-              aria-label="看 TA 藏在这里的一句话"
-              onClick={() => setSub({ kind: 'secret' })}
-              className="flex w-full items-center gap-3 overflow-hidden rounded-[24px] border border-[#f2c1c1] bg-gradient-to-br from-[#fdf1f1] to-[#fbe4e4] px-4 py-3.5 text-left shadow-[0_2px_8px_rgba(226,110,135,0.08)] ring-1 ring-white/50 backdrop-blur-2xl transition active:scale-[0.98] dark:border-[#5c3535] dark:from-[#332323] dark:to-[#2b1c1c] dark:ring-white/[0.06]"
-            >
-              <Heart className="h-5 w-5 shrink-0 fill-[#e8617c] text-[#e8617c]" aria-hidden="true" />
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-[15px] font-semibold text-[#a2454f] dark:text-[#f0b8c0]">TA 藏在这里的一句话</span>
-                <span className="mt-0.5 block truncate text-[12px] text-[#c49aa0] dark:text-[#9a6f76]">
-                  {pack.secret ? '点开看全文' : 'TA 这次没藏话（点换一批试试）'}
-                </span>
-              </span>
-              <ChevronRight className="h-5 w-5 shrink-0 text-[#c49aa0] dark:text-[#9a6f76]" aria-hidden="true" />
-            </button>
           </div>
 
           {/* 关于本机组：机型 / 运营商 / 存储 / 系统版本 → 关于页 */}
@@ -4910,25 +5368,10 @@ export function PeekSecretPage({ ctx }: { ctx: PeekPageCtx }) {
         </PeekSettingsSubShell>
       )}
 
-      {/* ---------------- 子页：心里话（粉渐变卡风格做整页） ---------------- */}
-      {sub?.kind === 'secret' && (
-        <PeekSettingsSubShell title="TA 藏在这里的一句话" onBack={() => setSub(null)}>
-          {pack.secret ? (
-            <div className="relative mt-2 overflow-hidden rounded-[22px] border border-[#f2c1c1] bg-gradient-to-br from-[#fdf1f1] to-[#fbe4e4] p-5 shadow-sm dark:border-[#5c3535] dark:from-[#332323] dark:to-[#2b1c1c]">
-              <div className="flex items-center gap-2">
-                <Heart className="h-4 w-4 fill-[#e8617c] text-[#e8617c]" aria-hidden="true" />
-                <span className="text-[13px] font-semibold text-[#a2454f] dark:text-[#f0b8c0]">TA 藏在手机里没告诉机主的一段小心思</span>
-              </div>
-              <p className="mt-3 whitespace-pre-wrap text-[16px] leading-[1.8] text-[#7a3b44] dark:text-[#e8cbd0]">{pack.secret}</p>
-              <p className="mt-3 text-right text-[12px] text-[#c49aa0] dark:text-[#7a5a60]">—— {charName}</p>
-            </div>
-          ) : (
-            <div className="mt-10 rounded-[22px] bg-white/60 px-6 py-10 text-center ring-1 ring-white/70 backdrop-blur-2xl dark:bg-white/[0.06] dark:ring-white/[0.09]">
-              <Heart className="mx-auto h-8 w-8 text-[#e8617c]/40" aria-hidden="true" />
-              <p className="mt-3 text-[14px] text-muted-foreground">TA 这次没藏什么心里话</p>
-              <p className="mt-1 text-[12px] text-muted-foreground/70">回到设置列表，等下一次生成再来看看</p>
-            </div>
-          )}
+      {/* ---------------- 子页：屏幕使用时间（v4.9.93 机主令「就是可以看他的屏幕使用时间」） ---------------- */}
+      {sub?.kind === 'screentime' && (
+        <PeekSettingsSubShell title="屏幕使用时间" onBack={() => setSub(null)}>
+          <PeekScreenTimeReport data={screenTime} />
         </PeekSettingsSubShell>
       )}
 
