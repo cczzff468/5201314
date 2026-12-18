@@ -1144,8 +1144,12 @@ export async function deliverProactiveMsg(
   texts: string[],
   trigger: FireTrigger,
   image?: { src: string; desc?: string },
+  /* v4.9.91 机主令「发完表情以后，他又发了一个表情的意思」：查手机里用 TA 的微信给机主
+   * 发表情包——投进机主真实微信的是真表情消息（kind=sticker + stk.url 真图），
+   * 不再是「[表情包] 意思」的文字占位 */
+  sticker?: { url: string; meaning?: string },
 ): Promise<void> {
-  if (texts.length === 0 && !image) return;
+  if (texts.length === 0 && !image && !sticker) return;
   const cid = contact.id;
   const sessionKey = app === 'wx' ? `wx:${cid}` : `sms:c:${cid}`;
   // v2.10 机主定调「吃醋主动发信息的多条消息回复，根据我选择的回复条数」：
@@ -1175,7 +1179,11 @@ export async function deliverProactiveMsg(
       ? { id: genId(), role: 'assistant' as const, content: t, time: now + i * 50, kind: 'text' as const }
       : { id: genId(), role: 'peer' as const, content: t, time: now + i * 50, kind: 'text' as const };
   const baseMsgs = finalTexts.map(mkMsg);
-  const msgs: Array<(typeof baseMsgs)[number] | { id: string; role: 'assistant' | 'peer'; content: string; time: number; kind: 'image'; img: { src: string; desc: string } }> = [...baseMsgs];
+  const msgs: Array<
+    (typeof baseMsgs)[number]
+    | { id: string; role: 'assistant' | 'peer'; content: string; time: number; kind: 'image'; img: { src: string; desc: string } }
+    | { id: string; role: 'assistant' | 'peer'; content: string; time: number; kind: 'sticker'; stk: { url: string; meaning: string } }
+  > = [...baseMsgs];
   if (image && image.src.startsWith('data:image/')) {
     const imgMsg = {
       id: genId(),
@@ -1186,6 +1194,17 @@ export async function deliverProactiveMsg(
       img: { src: image.src, desc: image.desc ?? '' },
     };
     msgs.push(imgMsg);
+  }
+  if (sticker && sticker.url) {
+    const stkMsg = {
+      id: genId(),
+      role: (app === 'sms' ? 'assistant' : 'peer') as 'assistant' | 'peer',
+      content: '',
+      time: now + baseMsgs.length * 50 + (image ? 400 : 200),
+      kind: 'sticker' as const,
+      stk: { url: sticker.url, meaning: sticker.meaning ?? '' },
+    };
+    msgs.push(stkMsg);
   }
 
   const saveOne = (m: (typeof msgs)[number]): void => {
@@ -1207,12 +1226,17 @@ export async function deliverProactiveMsg(
       // v2.0.0 图片消息（吃醋截屏质问）：通知正文用描述，空则「发来一张截图」
       const isImg = (m as { kind?: string }).kind === 'image';
       const imgDesc = ((m as { img?: { desc?: string } }).img?.desc ?? '').trim();
+      const stkMeaning = ((m as { stk?: { meaning?: string } }).stk?.meaning ?? '').trim();
       pushChatNotification({
         sessionKey,
         app: notifyApp,
         title: contact.name,
         avatar: avatarFor(contact, avatarApp as ContactAvatarApp),
-        body: isImg ? (imgDesc ? `[截图] ${imgDesc.slice(0, 60)}` : '[截图] TA 把你手机屏幕的截图发过来了') : m.content,
+        body: isImg
+          ? (imgDesc ? `[截图] ${imgDesc.slice(0, 60)}` : '[截图] TA 把你手机屏幕的截图发过来了')
+          : (m as { kind?: string }).kind === 'sticker'
+            ? (stkMeaning ? `[表情包] ${stkMeaning.slice(0, 60)}` : '[表情包]')
+            : m.content,
         target: { app: notifyApp, contactId: cid },
       });
       if (!isActiveChat(app, cid)) {
@@ -1237,7 +1261,7 @@ export async function deliverProactiveMsg(
 
   // B4：实际发出一条主动消息后同步刷新 autoAt（把自主决策点推迟一个节奏周期）——
   // 此前用户通道（定时/事件/提醒）发完后 autoAt 不动，自主在 2 分钟无发言时会紧跟再发一条
-  setLast(app, cid, { lastSentText: texts[texts.length - 1], sentAt: now, autoAt: now });
+  setLast(app, cid, { lastSentText: texts.length > 0 ? texts[texts.length - 1] : (sticker?.meaning ?? ''), sentAt: now, autoAt: now });
   // 最近主动消息历史（Task 51 C2：设置页回看，每角色最近 20 条）——多条连发各记一条（时间微错开）
   texts.forEach((t, i) => pushHist(app, cid, { text: t, at: now + i * 50, kind: trigger.kind, late: trigger.late }));
 

@@ -84,8 +84,6 @@ const TAGLINES: Record<AppId, string> = {
   gomoku: '五子棋 · 三档 AI + 联机对弈',
   drawguess: '你画我猜 · AI 画手随时上桌',
   undercover: '谁是卧底 · 描述讨论互投揪卧底',
-  wishlist: '共享愿望清单 · 打卡点亮星图',
-  gamerecord: '游戏战绩 · 五款小游戏对局自动记档',
   phonepeek: '查手机 · 翻翻 AI 联系人的手机（人设与记忆生成）',
 };
 
@@ -96,8 +94,6 @@ const CATEGORY: Record<AppId, string> = {
   gomoku: '游戏',
   drawguess: '游戏',
   undercover: '游戏',
-  gamerecord: '游戏',
-  wishlist: '生活',
   phonepeek: '社交',
   photos: '摄影与录像',
   weather: '天气',
@@ -138,9 +134,10 @@ const GROUPS: { title: string; ids: AppId[] }[] = [
     title: '实用工具',
     ids: ['clock', 'calculator', 'notes', 'reminders', 'calendar', 'files', 'recorder', 'contacts', 'phone', 'worldbook', 'memory', 'reading', 'mcp'],
   },
-  { title: '生活与娱乐', ids: ['meituan', 'taobao', 'couple', 'cottage', 'forum', 'wishlist', 'phonepeek'] },
+  { title: '生活与娱乐', ids: ['meituan', 'taobao', 'couple', 'cottage', 'forum', 'phonepeek'] },
   // v4.9.75 遗留体检：游戏 App 全线进商店页（以前只有 TAGLINES 里的跳一跳/斗地主有简介但也不在任何分组里）
-  { title: '热门游戏', ids: ['jumpjump', 'ddz', 'gomoku', 'drawguess', 'undercover', 'gamerecord'] },
+  // v4.9.91 机主令：愿望清单/战绩两 App 删除，商店分组同步下架
+  { title: '热门游戏', ids: ['jumpjump', 'ddz', 'gomoku', 'drawguess', 'undercover'] },
   { title: '个性定制', ids: ['themes', 'settings', 'appstore'] },
 ];
 

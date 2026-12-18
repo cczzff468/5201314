@@ -132,11 +132,8 @@ const DouDizhuApp = dynamic(() => import('./ddz'), { ssr: false, loading: () => 
 // v4.9.65 五子棋 / v4.9.66 你画我猜（真心话大冒险已按机主令下架）
 const GomokuApp = dynamic(() => import('./gomoku'), { ssr: false, loading: () => <AppSplash appId="gomoku" /> });
 const DrawGuessApp = dynamic(() => import('./draw-guess'), { ssr: false, loading: () => <AppSplash appId="drawguess" /> });
-// v4.9.70 新游戏「谁是卧底」+ 情侣功能「愿望清单」
+// v4.9.70 新游戏「谁是卧底」（愿望清单/战绩两 App 已按 v4.9.91 机主令删除）
 const UndercoverApp = dynamic(() => import('./undercover'), { ssr: false, loading: () => <AppSplash appId="undercover" /> });
-const WishListApp = dynamic(() => import('./wish-list'), { ssr: false, loading: () => <AppSplash appId="wishlist" /> });
-// v4.9.76 游戏战绩中心：五款联机游戏对局自动记档
-const GameRecordApp = dynamic(() => import('./game-record'), { ssr: false, loading: () => <AppSplash appId="gamerecord" /> });
 const PhonePeekApp = dynamic(() => import('./phone-peek/PhonePeekApp'), { ssr: false, loading: () => <AppSplash appId="phonepeek" /> });
 // v132 联机：真实用户社交（好友/建群拉 AI/联机红包/一起听）
 
@@ -626,24 +623,6 @@ const APP_DEFS: AppDef[] = [
     fullBleedTop: true,
   },
   {
-    id: 'wishlist',
-    name: '愿望清单',
-    image: '/icons/wishlist.png',
-    glyph: <Star className={GLYPH_CLASS} strokeWidth={GLYPH_STROKE} />,
-    component: WishListApp,
-    // v4.9.70 灰白渐变桌面从物理屏顶铺起；顶栏自带 pt-[54px] 避让
-    fullBleedTop: true,
-  },
-  {
-    id: 'gamerecord',
-    name: '战绩',
-    image: '/icons/gamerecord.png',
-    glyph: <Trophy className={GLYPH_CLASS} strokeWidth={GLYPH_STROKE} />,
-    component: GameRecordApp,
-    // v4.9.76 灰白渐变桌面从物理屏顶铺起；顶栏自带 pt-[54px] 避让
-    fullBleedTop: true,
-  },
-  {
     id: 'phonepeek',
     name: '查手机',
     image: '/icons/phonepeek.png',
@@ -819,8 +798,6 @@ const APP_IMPORTERS: Record<AppId, () => Promise<unknown>> = {
   gomoku: () => import('./gomoku'),
   drawguess: () => import('./draw-guess'),
   undercover: () => import('./undercover'),
-  wishlist: () => import('./wish-list'),
-  gamerecord: () => import('./game-record'),
   phonepeek: () => import('./phone-peek/PhonePeekApp'),
 };
 

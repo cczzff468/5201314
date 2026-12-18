@@ -158,9 +158,10 @@ export interface PeekChatTurn {
  * pack 行带 kind（新提示词）直接用；旧数据/AI 回复里写文字标记
  * （[表情包：开心小狗] / [语音]宝宝我想你 / [图片：奶茶（桌上的奶茶）]）的解析标记落真媒体。 */
 
-/** 含义 → 真表情图（内置表情库命中含义优先，否则按含义哈希稳定挑一张） */
+/** 含义 → 真表情图（内置表情库命中含义优先，否则按含义哈希稳定挑一张）。
+ *  v4.9.91 导出共享：持久化回种丢 src 后气泡就地重找图（查手机表情包退出再进不消失） */
 let __taStickers: Sticker[] | null = null;
-function taStickerFor(meaning: string): string {
+export function taStickerFor(meaning: string): string {
   try {
     if (!__taStickers) __taStickers = loadStickers('wx');
     const pool = __taStickers;
@@ -179,10 +180,12 @@ function taStickerFor(meaning: string): string {
   }
 }
 
-/** 一行 TA 聊天记录（pack 历史行；kind/dur 为新提示词的可选字段） */
-export type PeekRawLine = { me: boolean; text: string; kind?: string; dur?: number };
+/** 一行 TA 聊天记录（pack 历史行；kind/dur/amount 为可选字段——amount = 红包/转账/亲属卡金额） */
+export type PeekRawLine = { me: boolean; text: string; kind?: string; dur?: number; amount?: number };
 
-/** pack 历史/AI 回复里的一行 → 真消息（媒体标记解析 + 无音频语音的时长估算） */
+/** pack 历史/AI 回复里的一行 → 真消息（媒体标记解析 + 无音频语音的时长估算）。
+ *  v4.9.91：卡片类 kind（红包/转账/亲属卡/位置/文字图片）原样透传——持久化回种后
+ *  金额与卡片样式不丢，不再退化成文字气泡 */
 export function peekTurnOfLine(ln: PeekRawLine): PeekChatTurn {
   const k = typeof ln.kind === 'string' ? ln.kind : '';
   if (k === 'sticker') {
@@ -195,31 +198,60 @@ export function peekTurnOfLine(ln: PeekRawLine): PeekChatTurn {
     return { me: ln.me, text: ln.text, kind: 'voice', dur };
   }
   if (k === 'image') return { me: ln.me, text: ln.text, kind: 'image' };
+  if (k === 'redpacket' || k === 'transfer' || k === 'family' || k === 'location' || k === 'textcard') {
+    const turn: PeekChatTurn = { me: ln.me, text: ln.text, kind: k as PeekChatTurn['kind'] };
+    if (typeof ln.amount === 'number' && ln.amount > 0) turn.amount = ln.amount;
+    return turn;
+  }
   return peekTurnFromText(ln.me, ln.text);
 }
 
-/** 纯文本里的媒体标记 → 真消息；无标记原样文字返回（AI 回复也走这里） */
+/** 纯文本里的媒体标记 → 真消息；无标记原样文字返回（AI 回复也走这里）
+ *  v4.9.91 机主令「发完表情以后，他又发了一个表情的意思」根修：标记写法放宽——
+ *  半角/全角/中文括号、带不带冒号、[表情] 简写都认；整条就是标记时不再退化成文字。 */
 export function peekTurnFromText(me: boolean, raw: string): PeekChatTurn {
   const t = (raw || '').trim();
-  let m = t.match(/^\[表情包[:：]?\s*([^\]]*)\]\s*(.*)$/);
+  let m = t.match(/^[\[【（(]\s*(?:表情包|表情)[:：]?\s*([^\]】）)]*)[\]】）)]\s*(.*)$/);
   if (m) {
     const meaning = (m[1] || m[2] || '').trim();
     const src = taStickerFor(meaning);
     if (src) return { me, kind: 'sticker', text: meaning, src };
+    if (meaning) return { me, text: meaning, kind: 'text' };
   }
-  m = t.match(/^\[语音\][:：]?\s*(.+)$/);
+  m = t.match(/^[\[【（(]\s*(?:语音|声音)[:：]?\s*(.+)$/);
   if (m) {
-    const content = m[1].trim();
+    const content = m[1].replace(/[\]】）)]+$/, '').trim();
     return { me, kind: 'voice', text: content, dur: Math.max(1, Math.min(60, Math.round(content.length / 3) || 3)) };
   }
   m = t.match(/^（?(\d{1,2})秒语音）?$/);
   if (m) return { me, kind: 'voice', text: '', dur: Math.max(1, Math.min(60, Number(m[1]) || 3)) };
-  m = t.match(/^\[图片[:：]?\s*([^\]]*)\]\s*(.*)$/);
+  m = t.match(/^[\[【（(]\s*(?:图片|照片)[:：]?\s*([^\]】）)]*)[\]】）)]\s*(.*)$/);
   if (m) {
     const cap = (m[1] || m[2] || '').trim();
     return { me, kind: 'image', text: cap || '一张照片' };
   }
   return { me, text: raw, kind: 'text' };
+}
+
+/** v4.9.91：一条 AI 回复 → 一条或多条真消息（标记夹在句子里时拆开：
+ *  「哈哈哈[表情包：笑死]」→ [文字「哈哈哈」, 表情包]；整条就是标记 → 只有表情） */
+export function peekTurnsFromText(me: boolean, raw: string): PeekChatTurn[] {
+  const t = (raw || '').trim();
+  if (t.length > 0 && t.length <= 60) {
+    const m = t.match(/[\[【（(]\s*(?:表情包|表情)\s*[:：]\s*([^\]】）)]{1,24})[\]】）)]/);
+    if (m) {
+      const meaning = m[1].trim();
+      const src = taStickerFor(meaning);
+      if (src) {
+        const rest = t.replace(m[0], '').replace(/^[，。,.\s]+|[，。,.\s]+$/g, '').trim();
+        const out: PeekChatTurn[] = [];
+        if (rest) out.push({ me, text: rest, kind: 'text' });
+        out.push({ me, kind: 'sticker', text: meaning, src });
+        return out;
+      }
+    }
+  }
+  return [peekTurnFromText(me, raw)];
 }
 
 /** 发消息：对方在微信/短信/X私信里的回复（v4.9.90 机主令「让他们多条回复，3-20，多的多发，
@@ -599,7 +631,8 @@ function fmtSec(sec: number): string {
 }
 
 // ============================================================================
-// 通话全屏界面（代表 TA 打电话 / 自报身份；对面 AI 按人设接电话，有人会察觉）
+// 通话全屏界面（v4.9.91 机主令：来电的永远是机主——对面一听声音就知道不是 TA 本人、
+// 认识机主的直接喊真名；界面去掉关系副题/头像/察觉徽章/快捷话术/替TA占位符）
 // ============================================================================
 
 export function PeekCallScreen({
@@ -625,7 +658,6 @@ export function PeekCallScreen({
   const [input, setInput] = useState('');
   const [typing, setTyping] = useState(false);
   const [seconds, setSeconds] = useState(0);
-  const [aware, setAware] = useState(false);
   const [toastMsg, showToast] = useLiveToast();
   const listRef = useRef<HTMLDivElement | null>(null);
   const aliveRef = useRef(true);
@@ -652,7 +684,6 @@ export function PeekCallScreen({
           const r = await peekLiveCall({ contact: ctx.contact, charName, ownerName }, peer, []);
           if (!aliveRef.current) return;
           setTurns([{ me: false, text: r.text }]);
-          setAware(r.aware);
         } catch (err) {
           if (!aliveRef.current) return;
           setTurns([{ me: false, text: '……' }]);
@@ -708,7 +739,6 @@ export function PeekCallScreen({
           const r = await peekLiveCall({ contact: ctx.contact, charName, ownerName }, peer, next);
           if (!aliveRef.current) return;
           setTurns((cur) => [...cur, { me: false, text: r.text }]);
-          setAware(r.aware);
           if (r.hangup) hangup(`${peer.name} 挂断了通话`);
         } catch (err) {
           if (!aliveRef.current) return;
@@ -722,10 +752,6 @@ export function PeekCallScreen({
     [charName, hangup, ownerName, peer, phase, showToast, ctx.contact],
   );
 
-  const quickChips = useMemo(
-    () => [`喂，是我呀`, `我是${ownerName || '机主'}，TA的对象`, `现在方便说话吗`, `想你了，聊聊`],
-    [ownerName],
-  );
 
   return (
     <div
@@ -735,11 +761,10 @@ export function PeekCallScreen({
       aria-label={`与${peer.name}${media === 'video' ? '视频' : ''}通话`}
     >
       {/* 顶部：对方名 + 关系 + 状态 */}
-      <div className="flex shrink-0 flex-col items-center gap-1 px-6 pt-[64px]">
+      <div className="flex shrink-0 flex-col items-center gap-1 px-6 pb-2 pt-[70px]">
         <p className="text-[21px] font-bold text-white" data-testid="peek-call-name">
           {peer.name}
         </p>
-        <p className="text-[12px] text-white/55">{peer.relation}</p>
         <p className="mt-1 text-[13px] tabular-nums text-white/75" data-testid="peek-call-status">
           {phase === 'dialing' ? '正在呼叫…' : phase === 'active' ? fmtSec(seconds) : endNote || '通话结束'}
         </p>
@@ -748,34 +773,6 @@ export function PeekCallScreen({
             视频通话
           </span>
         ) : null}
-        {phase === 'active' && turns.length >= 2 && (
-          <span
-            className={`mt-1.5 rounded-full px-2.5 py-0.5 text-[10.5px] font-medium backdrop-blur-md ${
-              aware ? 'bg-[#F5A623]/20 text-[#F7C06B] ring-1 ring-[#F5A623]/40' : 'bg-white/10 text-white/60 ring-1 ring-white/15'
-            }`}
-            data-testid="peek-call-aware"
-          >
-            {aware ? `${peer.name}好像有点疑惑…` : `${peer.name}还没听出不对劲`}
-          </span>
-        )}
-      </div>
-
-      {/* 头像（拨号中呼吸光圈；接通后静止） */}
-      <div className="flex shrink-0 justify-center pt-4">
-        <span className={`relative block ${phase === 'dialing' ? 'animate-pulse' : ''}`}>
-          <span
-            className="block overflow-hidden rounded-[26px] ring-1 ring-white/15"
-            style={{ width: 88, height: 88 }}
-          >
-            <PeerAvatar name={peer.name} size={88} className="!rounded-[26px]" />
-          </span>
-          {phase === 'dialing' && (
-            <span
-              aria-hidden="true"
-              className="absolute inset-[-8px] animate-ping rounded-[32px] border border-white/25"
-            />
-          )}
-        </span>
       </div>
 
       {/* 字幕区（通话内容：你说的在右、对方在左） */}
@@ -813,28 +810,10 @@ export function PeekCallScreen({
               </span>
             </div>
           )}
-          {phase === 'dialing' && (
-            <p className="pt-2 text-center text-[11.5px] text-white/40">从 TA 的手机拨出 · 对面会以为是 TA 打来的</p>
-          )}
-        </div>
+          </div>
       </div>
 
-      {/* 快捷话术 */}
-      <div className="no-scrollbar flex shrink-0 gap-2 overflow-x-auto px-4 pb-2">
-        {quickChips.map((c) => (
-          <button
-            key={c}
-            type="button"
-            disabled={phase !== 'active' || typing}
-            onClick={() => send(c)}
-            className="shrink-0 rounded-full bg-white/[0.09] px-3.5 py-[7px] text-[12.5px] text-white/85 ring-1 ring-white/15 backdrop-blur-md transition active:scale-95 disabled:opacity-40"
-          >
-            {c}
-          </button>
-        ))}
-      </div>
-
-      {/* 输入行（替 TA 说话 / 自报身份） */}
+      {/* 输入行（机主以自己的身份说话） */}
       <div className="flex shrink-0 items-center gap-2 px-4 pb-3">
         <div className="flex h-[40px] min-w-0 flex-1 items-center rounded-full bg-white/[0.12] px-4 ring-1 ring-white/15 backdrop-blur-md">
           <input
@@ -844,7 +823,7 @@ export function PeekCallScreen({
               if (e.key === 'Enter') send(input);
             }}
             disabled={phase !== 'active'}
-            placeholder={phase === 'active' ? '替 TA 说一句，或直接自报身份…' : '等待接通…'}
+            placeholder={phase === 'active' ? '' : '等待接通…'}
             aria-label="通话输入"
             data-testid="peek-call-input"
             className="w-full bg-transparent text-[14px] text-white outline-none placeholder:text-white/40 disabled:opacity-50"
@@ -1210,7 +1189,13 @@ export function PeekChatComposer({
                   value={value}
                   onChange={onChange}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) sendText();
+                    // v4.9.91 根修「发完消息输入框里还有」：必须 preventDefault 阻断
+                    // ChatRichInput 内部的 Enter 插入换行逻辑——否则换行先落 DOM、
+                    // emitFromDom 把「旧文本+换行」再报回来，把刚清空的输入框填回去
+                    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      sendText();
+                    }
                   }}
                   placeholder={placeholder ?? ''}
                   placeholderClass="absolute inset-0 flex items-center pl-2 pr-1 text-[16px] text-black/30 dark:text-white/30"
@@ -1323,7 +1308,10 @@ export function PeekChatComposer({
                     value={value}
                     onChange={(e) => onChange(e.target.value)}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) sendText();
+                      if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                        e.preventDefault();
+                        sendText();
+                      }
                     }}
                     placeholder={placeholder ?? ''}
                     aria-label="消息输入"
@@ -1710,16 +1698,22 @@ export function PeekChatMsgBubble({
   /** 真实波形（无波形时回退静态样条） */
   const waveBars = ln.wave && ln.wave.length > 0 ? ln.wave.slice(0, 22) : [0.35, 0.6, 0.45, 0.75, 0.55, 0.85, 0.5, 0.3, 0.65, 0.4, 0.7, 0.45, 0.58, 0.8, 0.36, 0.62, 0.48, 0.72, 0.42, 0.66, 0.38, 0.56];
 
-  /** 表情包大图（机主 StickerMsgBubble 同款：无气泡底，直接大表情） */
+  /** 表情包大图（机主 StickerMsgBubble 同款：无气泡底，直接大表情）。
+   *  v4.9.91 根修「表情包退出以后就不显示了」：持久化回种只有含义没有 src——
+   *  就地按含义重找图；实在没图退化成文字气泡，绝不渲染空 <img> */
   if (kind === 'sticker') {
-    return (
-      <div className={rowCls}>
-        {showAvatars && !me && <PeerAvatar name={peerName} size={38} />}
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={ln.src} alt={ln.text || '表情包'} className="max-h-[110px] w-auto max-w-[118px] rounded-[10px] object-contain" draggable={false} />
-        {showAvatars && me && taAvatarNode}
-      </div>
-    );
+    const stkSrc = ln.src || taStickerFor(ln.text || '');
+    if (stkSrc) {
+      return (
+        <div className={rowCls}>
+          {showAvatars && !me && <PeerAvatar name={peerName} size={38} />}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={stkSrc} alt={ln.text || '表情包'} className="max-h-[110px] w-auto max-w-[118px] rounded-[10px] object-contain" draggable={false} />
+          {showAvatars && me && taAvatarNode}
+        </div>
+      );
+    }
+    /* 表情库里没这张图：落到下方文字气泡显示意思 */
   }
 
   /** 卡片气泡：红包/转账/亲属卡/位置/文字图片（wx-pay 克隆机主卡片，顶对齐） */
@@ -1956,7 +1950,7 @@ export function PeekPeerChatPage({
     const base = initialLines.map((l) => peekTurnOfLine(l));
     const saved = loadPeekPeerChat(persistKey.cid, persistKey.scene, persistKey.name);
     if (saved.length > 0) {
-      return [...base, ...saved.map((t) => peekTurnOfLine({ me: t.me, text: t.text, kind: t.kind, dur: t.dur }))];
+      return [...base, ...saved.map((t) => peekTurnOfLine({ me: t.me, text: t.text, kind: t.kind, dur: t.dur, amount: t.amount }))];
     }
     return base;
   });
@@ -2013,7 +2007,7 @@ export function PeekPeerChatPage({
           /* v4.9.90 机主令「让他们多条回复，3-20」：对面一次连发多条短消息，逐条上屏 */
           const reply = await peekLiveChat({ contact: ctx.contact, charName, ownerName }, peer, next, scene);
           if (reply.msgs.length > 0) {
-            const turns = reply.msgs.map((m) => peekTurnFromText(false, m));
+            const turns = reply.msgs.flatMap((m) => peekTurnsFromText(false, m));
             setLines((cur) => {
               const merged = [...cur, ...turns];
               persistNow(merged);
@@ -2039,10 +2033,21 @@ export function PeekPeerChatPage({
     <DefaultAvatar size={34} />
   );
 
+  /* v4.9.91 机主令「换了主题的UI也要一样」：微信皮肤时根底随 TA 的装扮走
+   *  （液态/iOS = lg-root 液态底；古早 = rt-chat-bg 纸感底；默认 = 微信灰） */
+  const bubbleKind = (styleCfg?.wx.kind ?? 'default') as 'default' | 'rainbow' | 'frosted' | 'liquid' | 'retro' | 'ios';
   return (
     <div
+      data-liquid-theme={isWx && (bubbleKind === 'liquid' || bubbleKind === 'ios') ? 'true' : 'false'}
+      data-rt-theme={isWx && bubbleKind === 'retro' ? 'true' : 'false'}
       className={`peek-page-in relative flex h-full w-full flex-col overflow-hidden ${
-        isWx ? 'bg-[#EDEDED] text-black dark:bg-[#111111] dark:text-white' : 'bg-[#F2F2F7] text-black dark:bg-black dark:text-white'
+        isWx
+          ? bubbleKind === 'retro'
+            ? 'rt-chat-bg text-black dark:text-white'
+            : bubbleKind === 'liquid' || bubbleKind === 'ios'
+              ? 'lg-root text-black dark:text-white'
+              : 'bg-[#EDEDED] text-black dark:bg-[#111111] dark:text-white'
+          : 'bg-[#F2F2F7] text-black dark:bg-black dark:text-white'
       }`}
       data-testid="peek-peer-chat"
     >

@@ -402,7 +402,6 @@ export const PEEK_APP_HINTS: Record<string, string> = {
   recorder: 'TA 的语音备忘录：title=录音名（带时长），text=录了什么（偷偷给机主练的生日歌/会议要点），when=时间',
   meituan: 'TA 的美团订单：title=外卖/电影/酒店名，text=订单细节（和机主吃的那顿火锅/看的电影），when=时间，tag=分类',
   couple: 'TA 的情侣空间板块：title=板块名（从这些里选：恋爱天数/小事记/待办/留言板/情书/情侣轨迹/心情日记/爱情塔罗/100件小事/恋爱协议/恋爱水平考试/星座缘分/恋爱编年史/三生石/恋爱状态/情侣印象），text=内容（TA 和机主的点滴记录，第一人称口吻贴人设），when=时间',
-  cottage: 'TA 的拾光小屋：title=房间或作物，text=布置与收成（刚换了新地毯，等机主来参观），when=时间',
   forum: 'TA 在 X 论坛的发帖与回帖：title=帖子标题，text=TA 的发言（按人设口吻，可以是求助/晒幸福/吐槽），when=时间，tag=发帖/回帖',
   reading: 'TA 的书架：title=书名，text=读到哪了/一句话感想（想推荐给机主的书优先），when=时间',
   jumpjump: 'TA 的跳一跳战绩：title=最高分或对局，text=战况（和机主比谁跳得远），when=时间',
@@ -411,7 +410,6 @@ export const PEEK_APP_HINTS: Record<string, string> = {
   drawguess: 'TA 的你画我猜战绩：title=画过的词，text=名场面（机主把西瓜画成地雷/TA 一笔就猜中），when=时间',
   undercover: 'TA 的谁是卧底战绩：title=对局与身份，text=战况（TA 当卧底藏到最后一轮/被机主一眼看穿），when=时间',
   wishlist: 'TA 的愿望清单：title=愿望，text=想和机主一起做的事（想去看海/想养一只猫），tag=期待中/已实现',
-  gamerecord: 'TA 的游戏战绩汇总：title=游戏名，text=总场次/胜率/最高分（哪个游戏总输给机主），tag=分数',
 };
 
 export const PEEK_V = 1;

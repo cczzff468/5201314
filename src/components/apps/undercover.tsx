@@ -295,12 +295,35 @@ function UcHome({ busy, onCreate, onMatch, onRules }: { busy: boolean; onCreate:
         </button>
       </div>
       <div className="thin-scrollbar relative flex min-h-0 flex-1 flex-col overflow-y-auto px-6 pb-3">
-        <div className="my-auto flex w-full flex-col items-center gap-3.5">
-          {/* ① hero：面具 + 问号（黄色虚线卡，图 2 语言） */}
-          <div className={`relative grid h-[110px] w-[110px] place-items-center ${DASH_CARD}`}>
-            <VenetianMask className="h-12 w-12 text-[#22303c]" strokeWidth={1.8} style={{ animation: 'ucFloat 2.6s ease-in-out infinite' }} />
-            <span className="absolute left-[16px] top-[14px] text-[15px] font-black text-[#a8b4bd]" style={{ animation: 'ucFloat 2.2s ease-in-out infinite' }}>？</span>
-            <span className="absolute right-[15px] bottom-[16px] text-[13px] font-black text-[#cdd6db]" style={{ animation: 'ucFloat 2.9s ease-in-out infinite' }}>?</span>
+        <div className="my-auto flex w-full flex-col items-center gap-4">
+          {/* ① hero：夜幕悬疑横幅（v4.9.91 美化——小虚线方格升级为整幅氛围卡：
+             深蓝夜幕渐变 + 径向月光 + 放大金色面具居中浮动 + 疏密有致的问号群 +
+             局型提示胶囊，告别「未完成页」观感；深色模式同语言加深） */}
+          <div
+            className={`relative w-full overflow-hidden rounded-[24px] ${INK}`}
+            style={{ background: 'linear-gradient(140deg,#28324f 0%,#31305e 52%,#4a2f5e 100%)' }}
+          >
+            {/* 月光径向柔焦 + 细星点 */}
+            <span aria-hidden="true" className="pointer-events-none absolute inset-0" style={{ background: 'radial-gradient(ellipse 62% 58% at 50% 8%, rgba(255,255,255,0.20) 0%, rgba(255,255,255,0.05) 46%, transparent 74%)' }} />
+            <span aria-hidden="true" className="pointer-events-none absolute left-[14%] top-[22%] h-1 w-1 rounded-full bg-white/55" />
+            <span aria-hidden="true" className="pointer-events-none absolute right-[18%] top-[14%] h-[5px] w-[5px] rounded-full bg-white/40" />
+            <span aria-hidden="true" className="pointer-events-none absolute left-[30%] top-[10%] h-[3px] w-[3px] rounded-full bg-white/35" />
+            <span aria-hidden="true" className="pointer-events-none absolute right-[9%] top-[38%] h-1 w-1 rounded-full bg-white/50" />
+            {/* 问号群（疏密 + 深浅 + 快慢错落浮动） */}
+            <span aria-hidden="true" className="absolute left-[9%] top-[24%] text-[19px] font-black text-white/22" style={{ animation: 'ucFloat 2.2s ease-in-out infinite' }}>？</span>
+            <span aria-hidden="true" className="absolute right-[12%] top-[18%] text-[15px] font-black text-white/18" style={{ animation: 'ucFloat 2.9s ease-in-out infinite' }}>?</span>
+            <span aria-hidden="true" className="absolute left-[17%] bottom-[30%] text-[12px] font-black text-white/15" style={{ animation: 'ucFloat 3.4s ease-in-out infinite' }}>?</span>
+            <span aria-hidden="true" className="absolute right-[21%] bottom-[24%] text-[17px] font-black text-white/20" style={{ animation: 'ucFloat 2.5s ease-in-out infinite' }}>？</span>
+            {/* 金色面具（光晕衬底 + 呼吸浮动） */}
+            <div className="relative flex h-[168px] items-center justify-center">
+              <span aria-hidden="true" className="absolute h-[104px] w-[104px] rounded-full" style={{ background: 'radial-gradient(circle, rgba(255,210,63,0.30) 0%, rgba(255,210,63,0.07) 58%, transparent 74%)' }} />
+              <VenetianMask className="relative h-[62px] w-[62px] text-[#ffd23f] drop-shadow-[0_4px_14px_rgba(0,0,0,0.45)]" strokeWidth={1.7} style={{ animation: 'ucFloat 2.6s ease-in-out infinite' }} />
+            </div>
+            {/* 局型提示胶囊（卡内底部，贴边留白） */}
+            <div className="absolute inset-x-0 bottom-0 flex items-center justify-center gap-1.5 pb-3">
+              <span className="rounded-full bg-white/12 px-2.5 py-1 text-[10.5px] font-semibold text-white/85 ring-1 ring-white/20 backdrop-blur-sm">平民 5 · 卧底 2 · 侦探 1</span>
+              <span className="rounded-full bg-white/12 px-2.5 py-1 text-[10.5px] font-semibold text-white/85 ring-1 ring-white/20 backdrop-blur-sm">4~8 人开局</span>
+            </div>
           </div>
           {/* ② 双入口（v4.9.71 换装：黄卡通主按钮 + 白卡通副按钮） */}
           <div className="flex w-full flex-col items-center gap-2.5">
@@ -311,11 +334,11 @@ function UcHome({ busy, onCreate, onMatch, onRules }: { busy: boolean; onCreate:
               <RefreshCw className="h-4.5 w-4.5" /> 匹配陌生人
             </button>
           </div>
-          {/* ③ 特性三胶囊 */}
+          {/* ③ 特性三胶囊（v4.9.91：底色加实一档，浅色下可读性更好） */}
           <div className="flex flex-wrap items-center justify-center gap-2">
-            <span className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold ${INK} ${GLASS}`}><Mic className="h-3 w-3 text-[#3a4a56]" />描述 150 秒</span>
-            <span className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold ${INK} ${GLASS}`}><MessagesSquare className="h-3 w-3 text-[#3a4a56]" />讨论 150 秒</span>
-            <span className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold ${INK} ${GLASS}`}><Vote className="h-3 w-3 text-[#3a4a56]" />头像互投揪卧底</span>
+            <span className="flex items-center gap-1 rounded-full border border-white/80 bg-white/90 px-2.5 py-1 text-[11px] font-semibold text-[#22303c] shadow-sm dark:border-white/10 dark:bg-white/12 dark:text-[#e8eaec]"><Mic className="h-3 w-3 text-[#3a4a56] dark:text-[#a8b4bd]" />描述 150 秒</span>
+            <span className="flex items-center gap-1 rounded-full border border-white/80 bg-white/90 px-2.5 py-1 text-[11px] font-semibold text-[#22303c] shadow-sm dark:border-white/10 dark:bg-white/12 dark:text-[#e8eaec]"><MessagesSquare className="h-3 w-3 text-[#3a4a56] dark:text-[#a8b4bd]" />讨论 150 秒</span>
+            <span className="flex items-center gap-1 rounded-full border border-white/80 bg-white/90 px-2.5 py-1 text-[11px] font-semibold text-[#22303c] shadow-sm dark:border-white/10 dark:bg-white/12 dark:text-[#e8eaec]"><Vote className="h-3 w-3 text-[#3a4a56] dark:text-[#a8b4bd]" />头像互投揪卧底</span>
           </div>
         </div>
       </div>

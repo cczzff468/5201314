@@ -1310,8 +1310,9 @@ function DdzHome({ busy, matchBusy, authed: _authed, onToast, onCreate, onMatch,
       <div className="pointer-events-none absolute inset-x-0 top-0 h-[300px]" style={{
         background: 'radial-gradient(ellipse 85% 55% at 50% -14%, rgba(255,255,255,0.55) 0%, rgba(255,255,255,0.18) 38%, transparent 70%)',
       }} />
+      {/* v4.9.91 美化：斜纹网点再弱一档（v4.9.60 的 0.045 偏抢戏，显「网格塑料感」） */}
       <div className="pointer-events-none absolute inset-0" style={{
-        background: 'repeating-linear-gradient(45deg, rgba(255,255,255,0.045) 0 3px, transparent 3px 9px), repeating-linear-gradient(-45deg, rgba(255,255,255,0.045) 0 3px, transparent 3px 9px)',
+        background: 'repeating-linear-gradient(45deg, rgba(255,255,255,0.026) 0 3px, transparent 3px 9px), repeating-linear-gradient(-45deg, rgba(255,255,255,0.026) 0 3px, transparent 3px 9px)',
       }}/>
       {/* 标题（可点回主屏）+ 卡扇装饰（红黑大王混搭）。v4.9.71 安全区口径统一：旧值
           pt-[64px] 是 v4.9.56 沉浸式改造时的遗留（registry 注释「首页/大厅自带
@@ -1327,11 +1328,12 @@ function DdzHome({ busy, matchBusy, authed: _authed, onToast, onCreate, onMatch,
           <ChevronLeft className="h-6 w-6 shrink-0 text-[#12314e]/70" strokeWidth={2.5} />
           <span className="text-[27px] font-black tracking-wide text-[#0e2a45]">斗地主</span>
         </button>
-        <div className="flex items-center" style={{ animation: 'ddzFloat 4s ease-in-out infinite', filter: 'drop-shadow(0 6px 12px rgba(9,42,74,0.3))' }}>
-          <div className="rotate-[14deg]"><CardFace id={45} size="small" /></div>
-          <div className="-ml-4 -rotate-[8deg]"><CardFace id={40} size="small" /></div>
-          <div className="-ml-4 rotate-[4deg]"><CardFace id={39} size="small" /></div>
-          <div className="-ml-4 rotate-[20deg]"><CardFace id={53} size="small" /></div>
+        {/* v4.9.91 美化：牌扇整体缩 6% 下沉 2px、旋转角收拢（20°→10°），与标题各安其位不再打架 */}
+        <div className="flex origin-bottom-right scale-[0.94] items-center translate-y-[2px]" style={{ animation: 'ddzFloat 4s ease-in-out infinite', filter: 'drop-shadow(0 6px 12px rgba(9,42,74,0.3))' }}>
+          <div className="rotate-[10deg]"><CardFace id={45} size="small" /></div>
+          <div className="-ml-4 -rotate-[6deg]"><CardFace id={40} size="small" /></div>
+          <div className="-ml-4 rotate-[3deg]"><CardFace id={39} size="small" /></div>
+          <div className="-ml-4 rotate-[10deg]"><CardFace id={53} size="small" /></div>
         </div>
       </div>
 
