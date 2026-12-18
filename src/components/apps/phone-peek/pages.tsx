@@ -93,7 +93,7 @@ import {
   PeekWxFamilyGive, PeekWxRedPacketCompose, PeekWxThemePage, PeekWxTransferCompose,
 } from './wx-pay';
 // 行动日志（机主替 TA 干的事，TA 在真实聊天里都知道）+ TA 手机微信的气泡装扮
-import { loadPeekWxStyle, pushPeekAction, savePeekLook } from './peek-store';
+import { loadPeekPeerChat, loadPeekWxStyle, pushPeekAction, savePeekLook, savePeekPeerChat, type PeekPersistTurn } from './peek-store';
 // v4.9.84 第八轮：实时互动层——打电话（PeekCallScreen）/ 给亲友发消息（PeekPeerChatPage）/
 // 通话内容展开（PeekCallLogCard）/ 真按钮行（PeekActionButtons）
 import {
@@ -356,6 +356,8 @@ interface WxSession {
   lines: PeekChatTurn[];
   /** v4.9.85：TA 给这位好友设的备注名 */
   remark?: string;
+  /** v4.9.90：持久化用名（'owner' 会话 = '__owner__'；亲友会话 = 好友本名——换一批重生成后 key 变、名字不变，消息照旧接上） */
+  peerKey: string;
 }
 
 /** 微信聊天页气泡：TA 自己 = 右侧 #95EC69 绿泡；对方 = 左侧白泡。
@@ -556,10 +558,11 @@ function WxChatBubble({
     );
   }
 
-  // 文字/语音：同一只装扮气泡容器（语音 = 真回放钮 + 波形 + 时长，回放内部机制保持不变）
-  const body: ReactNode =
+  // v4.9.90 机主令「语音气泡根据说话的长短决定气泡大小」：语音单独一只 42px 胶囊
+  // （机主 chat-page 同款 wx-voice-bubble：宽 65+2.25px/秒、封顶 200；装扮主题同渲染）
+  const voiceBody: ReactNode =
     kind === 'voice' ? (
-      <span className="flex items-center gap-1.5" data-testid="peek-chat-bubble-voice">
+      <span className="flex items-center gap-1.5" data-testid="peek-wx-voice-inner">
         <button
           type="button"
           onClick={togglePlay}
@@ -581,9 +584,27 @@ function WxChatBubble({
           {dur ? `${dur}″` : '3″'}
         </span>
       </span>
-    ) : (
-      <InlineEmojiText app="wx" text={text} imgSize={22} className="inline" />
+    ) : null;
+  if (kind === 'voice') {
+    const durV = Math.max(1, Math.round(dur ?? 3));
+    return (
+      <div className={rowCls(false)}>
+        {avatar}
+        <span
+          className={`wx-voice-bubble relative flex h-[42px] shrink-0 select-none items-center gap-[8px] rounded-[4px] px-3 ${
+            bvis.override ? bvis.className : me ? 'bg-[#95EC69] text-black dark:bg-[#3EB575] dark:text-black' : 'bg-white text-black dark:bg-[#1E1E1E] dark:text-white'
+          } ${bvis.override && bvis.tail === 'none' ? '' : me ? 'wx-voice-tail-right' : 'wx-voice-tail-left'}`}
+          style={{ width: Math.min(200, Math.round(65 + durV * 2.25)), ...(bvis.override ? bvis.style : undefined) }}
+          data-testid="peek-chat-bubble-voice"
+        >
+          {voiceBody}
+        </span>
+      </div>
     );
+  }
+
+  // 文字：装扮气泡容器（语音已在上面单独渲染）
+  const body: ReactNode = <InlineEmojiText app="wx" text={text} imgSize={22} className="inline" />;
   return (
     <div className={rowCls(false)}>
       {avatar}
@@ -618,12 +639,12 @@ export function PeekWxPage({ ctx, realMsgs }: { ctx: PeekPageCtx; realMsgs: Real
   const [toastMsg, showToast] = usePeekToast();
   const busy = ctx.busySection === 'wxChats' || ctx.busySection === 'moments';
 
-  /** v4.9.84 机主令「微信也可以给别人发消息」：发出去的新回合按会话叠加（不落盘、本次进 App 有效）
- * v4.9.85：支持文字/语音/图片三种消息（语音对面必察觉不是 TA）
- * v4.9.87 第 11 轮：机主置顶会话也能发（真实投递进机主微信）+ 新卡片消息类型进 liveLines */
+  /** v4.9.84 机主令「微信也可以给别人发消息」：发出去的新回合按会话叠加
+ * v4.9.90 机主令「用TA的手机发消息退出再进消息没了」：liveLines 落 kv（键 = 联系人 id +
+ * 会话对端名），退出微信再进、重开查手机都还在；blob 语音/实拍图不落盘（重进后语音用系统
+ * 语音念转写、相册占位图按描述重建） */
   const [liveLines, setLiveLines] = useState<Record<string, PeekChatTurn[]>>({});
   const [liveTyping, setLiveTyping] = useState<string | null>(null);
-  const [liveAware, setLiveAware] = useState<string | null>(null);
   const [chatInput, setChatInput] = useState('');
   /** v4.9.87 红包/转账/亲属卡发起页（owner = 发给机主自己；peer = 发给这位亲友） */
   const [ownerCompose, setOwnerCompose] = useState<'redpacket' | 'transfer' | 'family' | null>(null);
@@ -642,6 +663,7 @@ export function PeekWxPage({ ctx, realMsgs }: { ctx: PeekPageCtx; realMsgs: Real
   const sessions = useMemo<WxSession[]>(() => {
     const ownerSession: WxSession = {
       key: 'owner',
+      peerKey: '__owner__',
       name: pack.remark || ownerName || '机主',
       sub: ownerName || '机主',
       avatar: ownerAvatar,
@@ -653,6 +675,8 @@ export function PeekWxPage({ ctx, realMsgs }: { ctx: PeekPageCtx; realMsgs: Real
     };
     const peerSessions: WxSession[] = pack.wxChats.map((chat, i) => ({
       key: `peer-${i}`,
+      // v4.9.90：持久化键用好友本名（备注会随换一批变，本名稳定）
+      peerKey: chat.peer,
       // v4.9.85 机主令「备注了把名字改成备注」：TA 备注过的好友，列表里显示备注名，原名挪到副行
       name: chat.remark || chat.peer,
       sub: chat.remark ? `${chat.peer} · ${chat.relation}` : chat.relation,
@@ -665,6 +689,34 @@ export function PeekWxPage({ ctx, realMsgs }: { ctx: PeekPageCtx; realMsgs: Real
     }));
     return [ownerSession, ...peerSessions];
   }, [ownerAvatar, ownerName, pack.remark, pack.wxChats, realMsgs]);
+
+  /** v4.9.90 机主令「退出微信再进消息没了」：打开会话时先把 kv 里这个会话已存的
+   * 新消息种回 liveLines（peerKey = 好友本名 / '__owner__'，换一批重生成后照旧接上） */
+  const persistLive = useCallback(
+    (peerKey: string, turns: PeekChatTurn[]) => {
+      const serializable: PeekPersistTurn[] = turns.map((t) => ({
+        me: t.me,
+        text: t.text,
+        kind: t.kind ?? 'text',
+        ...(typeof t.dur === 'number' ? { dur: t.dur } : {}),
+        ...(typeof t.amount === 'number' ? { amount: t.amount } : {}),
+      }));
+      savePeekPeerChat(contact.id, 'wxApp', peerKey, serializable);
+    },
+    [contact.id],
+  );
+  const openSession = useCallback(
+    (s0: WxSession) => {
+      setLiveLines((m) => {
+        if (m[s0.key]) return m;
+        const saved = loadPeekPeerChat(contact.id, 'wxApp', s0.peerKey);
+        if (saved.length === 0) return m;
+        return { ...m, [s0.key]: saved.map((t) => ({ me: t.me, text: t.text, kind: t.kind as PeekChatTurn['kind'], dur: t.dur })) };
+      });
+      setOpenChat(s0);
+    },
+    [contact.id],
+  );
 
   const backOut = useCallback(() => {
     if (openChat) setOpenChat(null);
@@ -686,6 +738,7 @@ export function PeekWxPage({ ctx, realMsgs }: { ctx: PeekPageCtx; realMsgs: Real
       const base = [...s.lines, ...(liveLines[s.key] ?? [])].map((ln) => ({ me: ln.me, text: ln.text, kind: ln.kind ?? 'text', dur: ln.dur ?? 0 }));
       const next = [...(liveLines[s.key] ?? []), turn];
       setLiveLines((m) => ({ ...m, [s.key]: next }));
+      persistLive(s.peerKey, next);
       setLiveTyping(s.key);
       // 行动日志：替 TA 发的每条消息都记着（by='owner'，TA 知道是对象替TA发的）；
       // 红包/转账/亲属卡已在 wx-pay 的支付管线里记过一笔（含金额与祝福语），这里不重复记
@@ -723,8 +776,15 @@ export function PeekWxPage({ ctx, realMsgs }: { ctx: PeekPageCtx; realMsgs: Real
             [...base.map((ln) => ({ me: ln.me, text: ln.text, kind: ln.kind, dur: ln.dur })), turn],
             'wx',
           );
-          setLiveLines((m) => ({ ...m, [s.key]: [...(m[s.key] ?? []), peekTurnFromText(false, reply.text || '……')] }));
-          if (reply.aware) setLiveAware(s.key);
+          /* v4.9.90 机主令「让他们多条回复，3-20」：对面一次连发多条短消息，逐条上屏并落盘 */
+          if (reply.msgs.length > 0) {
+            const turns = reply.msgs.map((m0) => peekTurnFromText(false, m0));
+            setLiveLines((m) => {
+              const merged = [...(m[s.key] ?? []), ...turns];
+              persistLive(s.peerKey, merged);
+              return { ...m, [s.key]: merged };
+            });
+          }
         } catch (err) {
           showToast(err instanceof Error ? err.message : '消息好像没发出去');
         } finally {
@@ -733,7 +793,7 @@ export function PeekWxPage({ ctx, realMsgs }: { ctx: PeekPageCtx; realMsgs: Real
       })();
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [charName, ctx.contact, ctx.ownerName, liveLines, liveTyping],
+    [charName, ctx.contact, ctx.ownerName, liveLines, liveTyping, persistLive],
   );
   const openChatRef = useRef<WxSession | null>(null);
   openChatRef.current = openChat;
@@ -773,13 +833,16 @@ export function PeekWxPage({ ctx, realMsgs }: { ctx: PeekPageCtx; realMsgs: Real
       ...(liveLines[openChat.key] ?? []),
     ];
     const typingNow = liveTyping === openChat.key;
-    const awareNow = liveAware === openChat.key;
     /** 机主在 TA 手机里的「机主」本人（红包/转账/亲属卡的收款人） */
     const ownerPeerName = pack.remark || ownerName || '机主';
     const ownerAvatarEl = <WxAvatar src={ownerAvatar} alt={ownerPeerName} size={54} />;
     /** 机主会话：本地先上屏（TA 手机里看得到） */
     const pushOwnerTurn = (turn: PeekChatTurn) => {
-      setLiveLines((m) => ({ ...m, owner: [...(m.owner ?? []), turn] }));
+      setLiveLines((m) => {
+        const merged = { ...m, owner: [...(m.owner ?? []), turn] };
+        persistLive('__owner__', merged.owner);
+        return merged;
+      });
     };
     /** 行动日志 + 以 TA 的身份真实投递进机主微信（fire-and-forget，失败吐司不阻塞 UI） */
     const deliverOwnerText = (
@@ -837,9 +900,26 @@ export function PeekWxPage({ ctx, realMsgs }: { ctx: PeekPageCtx; realMsgs: Real
       relation: openChat.sub.split(' · ').pop() || openChat.sub,
       lines: shownLines.slice(-8).map((ln) => `${ln.me ? charName : openChat.name}：「${ln.text}」`),
     };
+    /* v4.9.90 机主令「换了主题的UI也要一样」：TA 的微信聊天页随主题换底——古早 = 米黄纸底
+     * rt-chat-bg + 深色安卓顶栏；液态/iOS = lg-root 液态底 + 透明悬浮顶栏；默认 = 微信灰。 */
+    const bubbleKind = styleCfg.wx.kind;
+    const chatRootCls = bubbleKind === 'retro'
+      ? 'rt-chat-bg relative flex h-full w-full flex-col text-black dark:text-white'
+      : bubbleKind === 'liquid' || bubbleKind === 'ios'
+        ? 'lg-root relative flex h-full w-full flex-col text-black dark:text-white'
+        : 'relative flex h-full w-full flex-col bg-[#EDEDED] text-black dark:bg-[#111111] dark:text-white';
+    const chatBarCls = bubbleKind === 'retro'
+      ? 'rt-dark flex min-h-11 shrink-0 items-center gap-1 px-2 pt-[54px] text-white [&_button]:text-white'
+      : bubbleKind === 'liquid' || bubbleKind === 'ios'
+        ? 'flex min-h-11 shrink-0 items-center gap-1 bg-transparent px-2 pt-[54px]'
+        : 'flex min-h-11 shrink-0 items-center gap-1 border-b border-black/5 bg-[#EDEDED] px-2 pt-[54px] dark:border-white/10 dark:bg-[#111111]';
     return (
-      <div className="relative flex h-full w-full flex-col bg-[#EDEDED] text-black dark:bg-[#111111] dark:text-white">
-        <div className="flex min-h-11 shrink-0 items-center gap-1 border-b border-black/5 bg-[#EDEDED] px-2 pt-[54px] dark:border-white/10 dark:bg-[#111111]">
+      <div
+        data-liquid-theme={bubbleKind === 'liquid' || bubbleKind === 'ios' ? 'true' : 'false'}
+        data-rt-theme={bubbleKind === 'retro' ? 'true' : 'false'}
+        className={chatRootCls}
+      >
+        <div className={chatBarCls}>
           <button
             type="button"
             aria-label="返回会话列表"
@@ -859,16 +939,7 @@ export function PeekWxPage({ ctx, realMsgs }: { ctx: PeekPageCtx; realMsgs: Real
             <MoreHorizontal className="h-[22px] w-[22px]" strokeWidth={2.2} />
           </button>
         </div>
-        {/* v4.9.85 aware 徽章：对面察觉到拿手机的不是 TA 本人（发语音必亮） */}
-        {awareNow ? (
-          <div
-            className="flex shrink-0 items-center justify-center gap-1.5 bg-[#FFF4E0] px-3 py-[5px] text-[11.5px] font-medium text-[#B25000] dark:bg-[#3A2E18] dark:text-[#F5C67C]"
-            data-testid="peek-wx-chat-aware"
-          >
-            <Info className="h-3.5 w-3.5 shrink-0" strokeWidth={2.1} aria-hidden="true" />
-            对面好像察觉到，这不是 {charName} 本人在用手机
-          </div>
-        ) : null}
+        {/* v4.9.90 机主令「察觉到提示删除」：横幅退役——对面的起疑只体现在回复内容里 */}
         <div ref={wxListRef} className="no-scrollbar min-h-0 flex-1 overflow-y-auto px-3 py-3">
           <div className="flex flex-col gap-3.5">
             {shownLines.length === 0 ? (
@@ -1260,7 +1331,7 @@ export function PeekWxPage({ ctx, realMsgs }: { ctx: PeekPageCtx; realMsgs: Real
       key={s.key}
       type="button"
       data-testid={`peek-wx-chat-${s.key}`}
-      onClick={() => setOpenChat(s)}
+      onClick={() => openSession(s)}
       className={`wx-session-row flex w-full select-none items-center gap-3 border-b border-black/5 px-4 py-2.5 text-left transition active:bg-black/5 dark:border-white/10 dark:active:bg-white/5 ${
         s.pinned ? 'bg-[#ECECEC] dark:bg-white/[0.06]' : ''
       }`}
@@ -1339,7 +1410,7 @@ export function PeekWxPage({ ctx, realMsgs }: { ctx: PeekPageCtx; realMsgs: Real
                 <button
                   key={s.key}
                   type="button"
-                  onClick={() => setOpenChat(s)}
+                  onClick={() => openSession(s)}
                   className="wx-menu-row relative flex w-full items-center gap-3 px-4 py-[11px] text-left transition active:bg-black/[0.04] dark:active:bg-white/[0.06]"
                 >
                   <WxAvatar src={s.avatar} alt={s.name} size={44} />
@@ -3644,6 +3715,7 @@ function PeekContactDetailPage({
         initialLines={data.lines}
         scene={msgScene}
         photos={ctx.pack.album.map((p) => ({ title: p.title, desc: p.desc }))}
+        styleCfg={msgScene === 'wx' ? { wx: loadPeekWxStyle(ctx.contact.id), sms: { kind: 'default' as const } } : undefined}
         onBack={() => setChatOpen(false)}
       />
     );
@@ -4004,6 +4076,35 @@ export function PeekFilesPage({ ctx }: { ctx: PeekPageCtx }) {
   const RowIcon = (t: string) => (isFolderTitle(t) ? Folder : FileText);
   const listCard = 'mx-4 overflow-hidden rounded-[12px] bg-white shadow-[0_1px_4px_rgba(17,24,39,0.05)] dark:bg-[#1C1C1E]';
 
+  /* v4.9.90 机主令「文件APP点击文件进入新的页面，单独的页面」：详情整页替代抽屉——
+   * iOS 文件同款观感：白卡居中大图标 + 文件名/元信息 + 全文内容卡 */
+  if (openIdx !== null && cards[openIdx]) {
+    const c = cards[openIdx];
+    const DIc = RowIcon(c.title);
+    return (
+      <div className="peek-page-in relative flex h-full w-full flex-col bg-[#F2F2F7] text-foreground dark:bg-black">
+        <IOSNavBar
+          inline
+          title="文件"
+          left={<BackToHome className="static!" onClick={() => setOpenIdx(null)} />}
+        />
+        <div className="thin-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-8 pt-4">
+          <div className="mx-auto w-full max-w-[520px] rounded-[16px] bg-white p-5 text-center shadow-[0_1px_4px_rgba(17,24,39,0.06)] dark:bg-[#1C1C1E]">
+            <span className="mx-auto grid h-16 w-16 place-items-center rounded-[14px] bg-[#007AFF]/10 text-[#007AFF] dark:bg-[#0A84FF]/15 dark:text-[#0A84FF]">
+              <DIc className="h-8 w-8" strokeWidth={1.7} aria-hidden="true" />
+            </span>
+            <h1 className="mt-3 break-words text-[17px] font-semibold leading-snug">{c.title}</h1>
+            <p className="mt-1 text-[12px] text-muted-foreground">{[c.tag, c.when].filter(Boolean).join(' · ') || '文件'}</p>
+          </div>
+          <div className="mx-auto mt-3 w-full max-w-[520px] rounded-[16px] bg-white px-5 py-4 shadow-[0_1px_4px_rgba(17,24,39,0.06)] dark:bg-[#1C1C1E]">
+            <p className="text-[11px] font-medium tracking-wide text-muted-foreground/70">内容</p>
+            <p className="mt-1.5 whitespace-pre-wrap break-words text-[15px] leading-relaxed text-foreground">{c.text}</p>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="relative flex h-full w-full flex-col bg-[#F2F2F7] text-foreground dark:bg-black">
       <IOSNavBar
@@ -4134,34 +4235,6 @@ export function PeekFilesPage({ ctx }: { ctx: PeekPageCtx }) {
           </>
         )}
 
-        {/* 详情抽屉（看全文） */}
-        <SheetShell open={openIdx !== null} onClose={() => setOpenIdx(null)} ariaLabel="文件详情">
-          <div className="mx-2 pb-[calc(14px+env(safe-area-inset-bottom))]">
-            <div className="max-h-[70vh] overflow-y-auto rounded-[16px] bg-white px-4 py-4 shadow-[0_10px_36px_rgba(17,24,39,0.14)] dark:bg-[#2a2a2c]">
-              {openIdx !== null && cards[openIdx] && (
-                <>
-                  <div className="flex items-center gap-3">
-                    <span className="grid h-11 w-11 shrink-0 place-items-center rounded-[10px] bg-[#007AFF]/10 text-[#007AFF] dark:bg-[#0A84FF]/15 dark:text-[#0A84FF]">
-                      <FileText className="h-6 w-6" strokeWidth={2} aria-hidden="true" />
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <h3 className="truncate text-[17px] font-semibold">{cards[openIdx].title}</h3>
-                      <p className="text-[12px] text-muted-foreground">{[cards[openIdx].tag, cards[openIdx].when].filter(Boolean).join(' · ') || '文件'}</p>
-                    </div>
-                  </div>
-                  <p className="mt-3 whitespace-pre-wrap break-words text-[15px] leading-relaxed text-foreground">{cards[openIdx].text}</p>
-                  <button
-                    type="button"
-                    onClick={() => setOpenIdx(null)}
-                    className="mt-4 w-full rounded-[12px] bg-black/[0.04] py-2.5 text-[16px] font-medium text-[#007AFF] transition active:bg-black/[0.07] dark:bg-white/[0.08] dark:active:bg-white/[0.12]"
-                  >
-                    完成
-                  </button>
-                </>
-              )}
-            </div>
-          </div>
-        </SheetShell>
       </div>
 
       {/* 底栏（iOS 文件同款：浏览 / 最近项目） */}

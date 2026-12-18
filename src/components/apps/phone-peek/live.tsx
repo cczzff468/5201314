@@ -38,7 +38,7 @@ import { loadStickers, type Sticker } from '@/lib/ios/stickers';
 import { KeyboardGlyph, VoiceWaveGlyph } from '@/components/apps/wx-app/widgets';
 // v4.9.87 支付密码/行动日志/钱包增量（TA 手机侧的本地持久层）；
 // v4.9.88 锁屏密码（TA 按人设+记忆设的 4 位锁屏密码，锁屏键盘校验 + 真实聊天感知）
-import { loadPeekLock, loadPeekPay, loadPeekWxStyle, pushPeekAction, savePeekLock, savePeekPay, type PeekLockInfo } from './peek-store';
+import { loadPeekLock, loadPeekPay, loadPeekPeerChat, loadPeekWxStyle, pushPeekAction, savePeekLock, savePeekPay, savePeekPeerChat, type PeekLockInfo, type PeekPersistTurn } from './peek-store';
 // v4.9.87 第 11 轮机主令「信息/微信加号面板跟机主一样（从手机上传 + 文字图片）」+
 // 「气泡跟机主的一样（可换主题）」：加号面板对齐机主 wx-app PlusPanel；气泡走机主
 // bubbleVisual（主题 + 尾巴三态）；卡片气泡用 wx-pay 的克隆卡片；选图复用机主 readImageFile 压缩。
@@ -222,13 +222,14 @@ export function peekTurnFromText(me: boolean, raw: string): PeekChatTurn {
   return { me, text: raw, kind: 'text' };
 }
 
-/** 发消息：对方在微信/短信/X私信里的回复（aware=是否已察觉不是TA本人——语音必 true） */
+/** 发消息：对方在微信/短信/X私信里的回复（v4.9.90 机主令「让他们多条回复，3-20，多的多发，
+ *  少的少发，不要有上限」：msgs = 对面连发的多条短消息；aware = 是否已起疑不是TA本人——语音必 true） */
 export async function peekLiveChat(
   b: PeekLiveBase,
   peer: PeekPeer,
   turns: PeekChatTurn[],
   scene: 'wx' | 'sms' | 'x',
-): Promise<{ text: string; aware: boolean }> {
+): Promise<{ msgs: string[]; aware: boolean }> {
   /** 记忆召回上下文：最近几条消息 + 对方名字/关系——聊到什么召回到什么 */
   const ctx = [
     `${peer.name} ${peer.relation}`,
@@ -247,10 +248,15 @@ export async function peekLiveChat(
     turns: turns.map((t) => ({ me: t.me, text: t.text, kind: t.kind ?? 'text', dur: t.dur ?? 0, amount: t.amount ?? 0 })),
   });
   const r = (data.reply ?? {}) as Record<string, unknown>;
-  return {
-    text: typeof r.text === 'string' ? r.text : '',
-    aware: r.aware === true,
-  };
+  /* msgs 数组优先（新后端）；旧字段 text → 单条兜底 */
+  const msgs: string[] = Array.isArray(r.msgs)
+    ? (r.msgs as unknown[])
+        .map((m) => (typeof m === 'string' ? m : m && typeof m === 'object' ? String((m as Record<string, unknown>).text ?? '') : ''))
+        .map((s) => s.trim())
+        .filter(Boolean)
+    : [];
+  if (msgs.length === 0 && typeof r.text === 'string' && r.text.trim()) msgs.push(r.text.trim());
+  return { msgs, aware: r.aware === true };
 }
 
 /** v4.9.86 机主令（联系人详情页机主行「可以给我发消息」）：TA 此刻想发给对象的一条微信 */
@@ -308,7 +314,7 @@ export async function ensurePeekPayInfo(
  * TA 按人设+记忆生成 4 位锁屏密码（生日月日/在一起的日子等），存进 peek-store（kv）；
  * 锁屏键盘（机主同款 PasscodePad）拿它校验 + buildPeekAwarenessBlock 注进真实聊天
  * （TA 被问起时按人设与心情决定告不告诉——与支付密码的「必须告知」不同）。 */
-export async function peekLiveLockPwd(b: PeekLiveBase): Promise<{ pwd: string; hint: string }> {
+export async function peekLiveLockPwd(b: PeekLiveBase): Promise<{ pwd: string; hint: string; hasPwd: boolean }> {
   const { persona, memories } = liveBase(b);
   const data = await livePost({
     config: liveConfig(),
@@ -319,9 +325,11 @@ export async function peekLiveLockPwd(b: PeekLiveBase): Promise<{ pwd: string; h
     memories,
   });
   const lock = (data.lock ?? {}) as Record<string, unknown>;
+  /* v4.9.90 机主令「让他根据人设记忆上下文来决定要不要设密码」：hasPwd=false = TA 没设锁屏密码 */
+  if (lock.hasPwd === false) return { pwd: '', hint: typeof lock.hint === 'string' ? lock.hint : '', hasPwd: false };
   const pwd = typeof lock.pwd === 'string' && /^\d{4}$/.test(lock.pwd) ? lock.pwd : '';
   if (!pwd) throw new Error('TA 没想好锁屏密码，再试一次');
-  return { pwd, hint: typeof lock.hint === 'string' ? lock.hint : '' };
+  return { pwd, hint: typeof lock.hint === 'string' ? lock.hint : '', hasPwd: true };
 }
 
 /** 懒确保 TA 的锁屏密码存在（缓存优先；LLM 失败兜底哈希出稳定的 4 位——
@@ -330,18 +338,68 @@ export async function ensurePeekLockInfo(b: PeekLiveBase): Promise<PeekLockInfo>
   const cached = loadPeekLock(b.contact.id);
   if (cached) return cached;
   try {
-    const { pwd, hint } = await peekLiveLockPwd(b);
-    const info: PeekLockInfo = { pwd, hint, setAt: Date.now() };
+    const { pwd, hint, hasPwd } = await peekLiveLockPwd(b);
+    const info: PeekLockInfo = { pwd, hint, hasPwd, setAt: Date.now() };
     savePeekLock(b.contact.id, info);
     return info;
   } catch {
     let h = 5381;
     const s = `${b.contact.id}|${b.charName}|${b.ownerName}`;
     for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0;
-    const info: PeekLockInfo = { pwd: String(1000 + (h % 9000)), hint: '', setAt: Date.now() };
+    const info: PeekLockInfo = { pwd: String(1000 + (h % 9000)), hint: '', hasPwd: true, setAt: Date.now() };
     savePeekLock(b.contact.id, info);
     return info;
   }
+}
+
+// ---------------- 浏览器视频内容（v4.9.90 机主令「点击视频用文字显示内容，可以有18禁」） ----------------
+
+/** 一条视频展开出的完整文字内容 + 评论区（按视频标题缓存 kv） */
+export interface PeekBvideoData {
+  content: string;
+  comments: { name: string; text: string }[];
+}
+
+export const peekBvideoKey = (cid: string, title: string) => `phone-peek-bvideo-v1:${cid}:${title.slice(0, 32)}`;
+
+/** 把 TA 看过的一条视频展开成完整文字内容（缓存优先；nsfw = 18+，前端已过年龄确认弹窗） */
+export async function peekLiveBrowserVideo(
+  b: PeekLiveBase,
+  video: { title: string; caption?: string; platform?: string; nsfw?: boolean },
+  force = false,
+): Promise<PeekBvideoData> {
+  const key = peekBvideoKey(b.contact.id, video.title);
+  if (!force) {
+    const cached = kvGet<PeekBvideoData>(key);
+    if (cached && typeof cached.content === 'string' && cached.content.trim()) return cached;
+  }
+  const { persona, memories } = liveBase(b, `${video.title} ${video.caption ?? ''} ${video.nsfw ? '成人 亲密' : '视频'}`);
+  const data = await livePost({
+    config: liveConfig(video.nsfw ? 4000 : 1600),
+    mode: 'bvideo',
+    charName: b.charName,
+    persona,
+    ownerName: b.ownerName,
+    memories,
+    video: { title: video.title, caption: video.caption ?? '', platform: video.platform ?? '', nsfw: video.nsfw === true },
+  });
+  const v = (data.video ?? {}) as Record<string, unknown>;
+  const content = typeof v.content === 'string' ? v.content : '';
+  if (!content) throw new Error('这个视频的内容没加载出来，再试一次');
+  const comments = Array.isArray(v.comments)
+    ? (v.comments as unknown[])
+        .map((c) => {
+          const oc = c && typeof c === 'object' ? (c as Record<string, unknown>) : {};
+          const text = typeof oc.text === 'string' ? oc.text : '';
+          if (!text) return null;
+          return { name: typeof oc.name === 'string' && oc.name ? oc.name : '网友', text };
+        })
+        .filter((c): c is { name: string; text: string } => Boolean(c))
+        .slice(0, 6)
+    : [];
+  const out: PeekBvideoData = { content, comments };
+  kvSet(key, out);
+  return out;
 }
 
 // ---------------- 书籍内容（缓存 IndexedDB） ----------------
@@ -1870,6 +1928,7 @@ export function PeekPeerChatPage({
   initialTime,
   scene,
   photos,
+  styleCfg,
   onBack,
 }: {
   ctx: PeekPageCtx;
@@ -1880,14 +1939,42 @@ export function PeekPeerChatPage({
   scene: 'wx' | 'sms';
   /** 图片面板候选照片（TA 相册） */
   photos?: PeekComposerPhoto[];
+  /** v4.9.90：微信皮肤时传 TA 的气泡装扮（与机主同款 bubbleVisual 渲染） */
+  styleCfg?: BubbleStyleConfig;
   onBack: () => void;
 }) {
   const { charName, ownerName } = ctx;
   const taAvatar = useTaAvatar(ctx.contact);
-  const [lines, setLines] = useState<PeekChatTurn[]>(() => initialLines.map((l) => peekTurnOfLine(l)));
+  /* v4.9.90 机主令「用TA的手机给别人发信息，退出微信再进消息没了」：会话落 kv——
+   * 退出再进，发过的消息与对面的回复都还在（scene+联系人名定位；blob 语音/实拍图
+   * 不落盘，重进后语音气泡用系统语音念转写、相册占位图按描述重建） */
+  const persistKey = useMemo(
+    () => ({ cid: ctx.contact.id, scene: scene === 'wx' ? 'wx' : 'sms', name: peer.name }),
+    [ctx.contact.id, peer.name, scene],
+  );
+  const [lines, setLines] = useState<PeekChatTurn[]>(() => {
+    const base = initialLines.map((l) => peekTurnOfLine(l));
+    const saved = loadPeekPeerChat(persistKey.cid, persistKey.scene, persistKey.name);
+    if (saved.length > 0) {
+      return [...base, ...saved.map((t) => peekTurnOfLine({ me: t.me, text: t.text, kind: t.kind, dur: t.dur }))];
+    }
+    return base;
+  });
+  const persistNow = useCallback(
+    (cur: PeekChatTurn[]) => {
+      const serializable: PeekPersistTurn[] = cur.map((t) => ({
+        me: t.me,
+        text: t.text,
+        kind: t.kind ?? 'text',
+        ...(typeof t.dur === 'number' ? { dur: t.dur } : {}),
+        ...(typeof t.amount === 'number' ? { amount: t.amount } : {}),
+      }));
+      savePeekPeerChat(persistKey.cid, persistKey.scene, persistKey.name, serializable);
+    },
+    [persistKey],
+  );
   const [input, setInput] = useState('');
   const [typing, setTyping] = useState(false);
-  const [aware, setAware] = useState(false);
   const [toastMsg, showToast] = useLiveToast();
   const listRef = useRef<HTMLDivElement | null>(null);
   const linesRef = useRef(lines);
@@ -1896,13 +1983,14 @@ export function PeekPeerChatPage({
 
   useEffect(() => {
     listRef.current?.scrollTo({ top: listRef.current.scrollHeight });
-  }, [lines, typing, aware]);
+  }, [lines, typing]);
 
   const sendTurn = useCallback(
     (turn: PeekChatTurn) => {
       if (busyRef.current) return;
       const next = [...linesRef.current, turn];
       setLines(next);
+      persistNow(next);
       setInput('');
       setTyping(true);
       busyRef.current = true;
@@ -1922,9 +2010,16 @@ export function PeekPeerChatPage({
       } catch { /* 日志失败不阻塞聊天 */ }
       void (async () => {
         try {
+          /* v4.9.90 机主令「让他们多条回复，3-20」：对面一次连发多条短消息，逐条上屏 */
           const reply = await peekLiveChat({ contact: ctx.contact, charName, ownerName }, peer, next, scene);
-          if (reply.text) setLines((cur) => [...cur, peekTurnFromText(false, reply.text)]);
-          if (reply.aware) setAware(true);
+          if (reply.msgs.length > 0) {
+            const turns = reply.msgs.map((m) => peekTurnFromText(false, m));
+            setLines((cur) => {
+              const merged = [...cur, ...turns];
+              persistNow(merged);
+              return merged;
+            });
+          }
         } catch (err) {
           showToast(err instanceof Error ? err.message : '消息好像没发出去');
         } finally {
@@ -1933,7 +2028,7 @@ export function PeekPeerChatPage({
         }
       })();
     },
-    [charName, ctx.contact, ownerName, peer, scene, showToast],
+    [charName, ctx.contact, ownerName, peer, persistNow, scene, showToast],
   );
 
   const isWx = scene === 'wx';
@@ -1956,21 +2051,13 @@ export function PeekPeerChatPage({
         title={peer.name}
         left={<BackToHome className="static!" onClick={onBack} />}
       />
-      {/* aware 徽章（v4.9.85：对面察觉到不是 TA 本人——语音必亮） */}
-      {aware ? (
-        <div
-          className="flex shrink-0 items-center justify-center gap-1.5 bg-[#FFF4E0] px-3 py-[5px] text-[11.5px] font-medium text-[#B25000] dark:bg-[#3A2E18] dark:text-[#F5C67C]"
-          data-testid="peek-chat-aware"
-        >
-          <AlertCircle className="h-3.5 w-3.5 shrink-0" strokeWidth={2.1} aria-hidden="true" />
-          对面好像察觉到，这不是 {charName} 本人在用手机
-        </div>
-      ) : null}
+      {/* v4.9.90 机主令「对面好像察觉到，这不是X本人在用手机——这个提示删除」：
+          横幅退役；对面的起疑只体现在回复内容里（疑惑/追问/试探的语气），不再出界面提示 */}
       <div ref={listRef} className="no-scrollbar min-h-0 flex-1 overflow-y-auto px-3 py-3" aria-live="polite">
         {initialTime && <p className="pb-2 text-center text-[11px] text-black/40 dark:text-white/40">{initialTime}</p>}
         <div className="flex flex-col gap-3">
           {lines.map((ln, i) => (
-            <PeekChatMsgBubble key={i} scene={scene} ln={ln} peerName={peer.name} taAvatarNode={taAvatarNode} charName={charName} />
+            <PeekChatMsgBubble key={i} scene={scene} ln={ln} peerName={peer.name} taAvatarNode={taAvatarNode} charName={charName} styleCfg={styleCfg} i={i} />
           ))}
           {typing && (
             <div className={`flex ${isWx ? 'items-end gap-2 justify-start' : 'justify-start'}`}>

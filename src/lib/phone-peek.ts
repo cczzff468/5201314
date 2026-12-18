@@ -292,7 +292,9 @@ export interface PeekAppCard {
   tag: string;
 }
 
-/** TA 的浏览器历史/收藏里的网站（v4.9.83 机主令「历史记录和收藏页面添加网站和视频，用人设记忆上下文来生成」） */
+/** TA 的浏览器历史/收藏里的网站（v4.9.83 机主令「历史记录和收藏页面添加网站和视频，用人设记忆上下文来生成」；
+ *  v4.9.90 机主令「上面是他搜索的内容，下面有评论；他可以发帖，下面有评论」：
+ *  加 kind（search=搜索/qa=问答/post=TA发的帖）+ content（页面正文）+ comments（别人的评论）） */
 export interface PeekBrowserSite {
   /** 页面标题或搜索词 */
   title: string;
@@ -300,11 +302,17 @@ export interface PeekBrowserSite {
   domain: string;
   /** 时间（如 2小时前/昨天） */
   when: string;
-  /** TA 在这页看了什么/搜它的原因 */
+  /** TA 在这页看了什么/搜它的原因（旧字段；详情页优先展示 content） */
   text: string;
+  /** v4.9.90 页面类型：search=TA搜的搜索结果页 / qa=问答帖 / post=TA发表的帖子（缺省按 title 猜） */
+  kind?: 'search' | 'qa' | 'post';
+  /** v4.9.90 页面正文（TA搜到的内容/问答的高赞回答/TA发帖的全文） */
+  content?: string;
+  /** v4.9.90 别人的评论（问答的回答评论/TA的帖子下面的评论） */
+  comments?: PeekMomentComment[];
 }
 
-/** TA 的浏览器历史/收藏里的视频 */
+/** TA 的浏览器历史/收藏里的视频（v4.9.90：加 caption 文案 + nsfw 18禁标记 + comments 评论区） */
 export interface PeekBrowserVideo {
   /** 视频标题 */
   title: string;
@@ -314,8 +322,14 @@ export interface PeekBrowserVideo {
   dur: string;
   /** 时间 */
   when: string;
-  /** 视频里讲了什么（点开用文字表达视频内容） */
+  /** 视频里讲了什么（点开用文字表达视频内容；nsfw 视频此字段只是简短引导，完整内容点开懒生成） */
   text: string;
+  /** v4.9.90 视频文案（列表里跟在标题下面的那句） */
+  caption?: string;
+  /** v4.9.90 18+ 成人向虚构视频（点开先过年龄确认弹窗，内容懒生成） */
+  nsfw?: boolean;
+  /** v4.9.90 评论区（nsfw 视频的评论也保持网友短评的尺度） */
+  comments?: PeekMomentComment[];
 }
 
 /** TA 的浏览器（历史记录 + 收藏：网站与视频混合） */
@@ -760,33 +774,62 @@ function normPlaylists(v: unknown): PeekPlaylist[] {
   });
 }
 
-/** v4.9.83：浏览器网站行归一 */
+/** v4.9.83：浏览器网站行归一（v4.9.90 加 kind/content/comments；旧缓存缺新字段时宽容回落） */
 function normBrowserSites(v: unknown): PeekBrowserSite[] {
   return arr<PeekBrowserSite>(v, 8, (item) => {
     const o = obj(item);
     const title = str(o.title, 40, '');
     if (!title) return null;
+    const kind = o.kind === 'qa' || o.kind === 'post' || o.kind === 'search' ? o.kind : undefined;
+    const comments = Array.isArray(o.comments)
+      ? (o.comments as unknown[])
+          .map((c) => {
+            const oc = c && typeof c === 'object' ? (c as Record<string, unknown>) : {};
+            const text = str(oc.text, 120, '');
+            if (!text) return null;
+            return { name: str(oc.name, 16, '网友'), text };
+          })
+          .filter((c): c is PeekMomentComment => Boolean(c))
+          .slice(0, 6)
+      : [];
     return {
       title,
       domain: str(o.domain, 40, 'www.baidu.com'),
       when: str(o.when, 16, '最近'),
       text: body(o.text, 200),
+      ...(kind ? { kind } : {}),
+      ...(typeof o.content === 'string' && o.content.trim() ? { content: body(o.content, 900) } : {}),
+      ...(comments.length > 0 ? { comments } : {}),
     };
   });
 }
 
-/** v4.9.83：浏览器视频行归一 */
+/** v4.9.83：浏览器视频行归一（v4.9.90 加 caption/nsfw/comments） */
 function normBrowserVideos(v: unknown): PeekBrowserVideo[] {
   return arr<PeekBrowserVideo>(v, 6, (item) => {
     const o = obj(item);
     const title = str(o.title, 48, '');
     if (!title) return null;
+    const comments = Array.isArray(o.comments)
+      ? (o.comments as unknown[])
+          .map((c) => {
+            const oc = c && typeof c === 'object' ? (c as Record<string, unknown>) : {};
+            const text = str(oc.text, 120, '');
+            if (!text) return null;
+            return { name: str(oc.name, 16, '网友'), text };
+          })
+          .filter((c): c is PeekMomentComment => Boolean(c))
+          .slice(0, 6)
+      : [];
     return {
       title,
       platform: str(o.platform, 16, 'bilibili'),
       dur: str(o.dur, 10, ''),
       when: str(o.when, 16, '最近'),
       text: body(o.text, 400),
+      ...(typeof o.caption === 'string' && o.caption.trim() ? { caption: str(o.caption, 80, '') } : {}),
+      ...(o.nsfw === true ? { nsfw: true } : {}),
+      ...(comments.length > 0 ? { comments } : {}),
     };
   });
 }
