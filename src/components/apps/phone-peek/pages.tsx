@@ -49,10 +49,10 @@ import {
 import { motion } from 'framer-motion';
 import {
   ArrowDownLeft, ArrowUpRight, Bell, Bluetooth, CalendarDays, Camera, CameraOff, Check, ChevronLeft, ChevronRight,
-  Clock, Delete, Droplets, Grid3X3, Heart, Image as ImageIcon, Images, Info, Landmark, Lock,
+  Clock, Delete, Droplets, FileText, Folder, Grid3X3, Heart, Image as ImageIcon, Images, Info, Landmark, Lock,
   MessageCircle, MoreHorizontal, Music2, Package, Phone, PhoneIncoming, PhoneMissed,
   Plane, Play, Plus, RefreshCw, ScanLine, Search, SendHorizontal, Share2, ShieldCheck, Signal, SlidersHorizontal, Smile,
-  Sparkles, Square, Star, Sun, Thermometer, Timer, Trash2, User, UserPlus, UserRound, Users, Video,
+  Sparkles, Smartphone, Square, Star, Sun, Thermometer, Timer, Trash2, User, UserPlus, UserRound, Users, Video,
   Voicemail, Volume2, Wifi, Wind, X, Zap,
 } from 'lucide-react';
 import { DefaultAvatar } from '@/components/apps/default-avatar';
@@ -68,7 +68,7 @@ import {
   WxIcServices, WxIcSettings, WxIcSticker, WxIcStories, WxIcTheme, WxIcWorks, WxTabCompassIcon,
 } from '@/components/apps/wx-icons';
 import {
-  BottomToolbar, GoldMoreButton, GoldNavButton, GroupHeader, NoteCard, SearchBox, SheetShell,
+  BottomToolbar, GoldMoreButton, GroupHeader, NoteCard, SearchBox, SheetShell,
 } from '@/components/apps/notes/notes-ui';
 import { BG_WARM, formatFull, GOLD_DARK, GOLD_LIGHT, MUTED_META_CLS } from '@/components/apps/notes/notes-shared';
 import type { NoteRecord } from '@/lib/ios/db';
@@ -93,12 +93,13 @@ import {
   PeekWxFamilyGive, PeekWxRedPacketCompose, PeekWxThemePage, PeekWxTransferCompose,
 } from './wx-pay';
 // 行动日志（机主替 TA 干的事，TA 在真实聊天里都知道）+ TA 手机微信的气泡装扮
-import { loadPeekWxStyle, pushPeekAction } from './peek-store';
+import { loadPeekWxStyle, pushPeekAction, savePeekLook } from './peek-store';
 // v4.9.84 第八轮：实时互动层——打电话（PeekCallScreen）/ 给亲友发消息（PeekPeerChatPage）/
 // 通话内容展开（PeekCallLogCard）/ 真按钮行（PeekActionButtons）
 import {
   PeekActionButtons, PeekCallLogCard, PeekCallScreen, PeekChatComposer, PeekPeerChatPage,
-  peekLiveChat, peekLiveToOwner, type PeekChatTurn, type PeekPeer,
+  peekLiveChat, peekLiveToOwner, peekTurnFromText, peekTurnOfLine,
+  type PeekChatTurn, type PeekPeer,
 } from './live';
 // v4.9.86 机主令「可以给我打电话、发消息」：复用既有链路——
 // triggerBlockCall = 全套真来电（守卫+通知+iOS全屏来电+接听进电话App+未接落记录留言）；
@@ -170,6 +171,14 @@ export interface PeekPageCtx {
   onLockWallUpload?: (src: string) => void;
   /** 换回跟主屏同款的锁屏壁纸（清掉机主单独传的锁屏图） */
   onLockWallReset?: () => void;
+  /** v4.9.89 机主令「主题里让用户可以选择图标还有外观」：TA 的外观/图标选择（真生效 + kv 持久化） */
+  look?: { appearance: 'light' | 'dark' | 'auto'; iconStyle: IconStyle };
+  /** 外观/图标变更（主题页选择后回调 PhonePeekApp 应用 + kv 持久化） */
+  onLookChange?: (look: { appearance: 'light' | 'dark' | 'auto'; iconStyle: IconStyle }) => void;
+  /** v4.9.89 微信「自定义CSS」：当前已应用的 TA 手机 scoped CSS（PhonePeekApp 注入 <style>） */
+  taCss?: string;
+  /** 应用/清除 TA 手机的自定义 CSS（落 kv + PhonePeekApp 重注 <style>） */
+  onTaCssChange?: (css: string) => void;
 }
 
 /** 真实聊天行（机主手机里存的那份记录；me=true 为机主发的） */
@@ -343,8 +352,8 @@ interface WxSession {
   preview: string;
   time: number;
   pinned: boolean;
-  /** me=true = TA 发的（TA 手机里靠右绿泡） */
-  lines: { me: boolean; text: string }[];
+  /** me=true = TA 发的（TA 手机里靠右绿泡）；v4.9.89 起支持媒体消息（语音/表情包/图片） */
+  lines: PeekChatTurn[];
   /** v4.9.85：TA 给这位好友设的备注名 */
   remark?: string;
 }
@@ -376,27 +385,61 @@ function WxChatBubble({
   /** 会话对端名（亲属卡卡面「给X的亲属卡」） */
   peerName?: string;
 }) {
-  /** 真语音回放（机主同款：点气泡播放/停） */
+  /** 真语音回放（机主同款：点气泡播放/停）；v4.9.89：无音频文件的 TA 历史语音
+   *  用系统语音实时念出内容（真出声），再点停 */
   const [playing, setPlaying] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const speakingRef = useRef(false);
   useEffect(
     () => () => {
       audioRef.current?.pause();
       audioRef.current = null;
+      if (speakingRef.current) {
+        try {
+          window.speechSynthesis?.cancel();
+        } catch { /* 无语音引擎 */ }
+      }
     },
     [],
   );
   const togglePlay = () => {
-    if (!src) return;
-    if (playing) {
-      audioRef.current?.pause();
-      setPlaying(false);
+    if (src) {
+      if (playing) {
+        audioRef.current?.pause();
+        setPlaying(false);
+        return;
+      }
+      const a = audioRef.current ?? new Audio(src);
+      audioRef.current = a;
+      a.onended = () => setPlaying(false);
+      void a.play().then(() => setPlaying(true)).catch(() => undefined);
       return;
     }
-    const a = audioRef.current ?? new Audio(src);
-    audioRef.current = a;
-    a.onended = () => setPlaying(false);
-    void a.play().then(() => setPlaying(true)).catch(() => undefined);
+    try {
+      const synth = window.speechSynthesis;
+      if (!synth) return;
+      if (playing) {
+        synth.cancel();
+        speakingRef.current = false;
+        setPlaying(false);
+        return;
+      }
+      synth.cancel();
+      const u = new SpeechSynthesisUtterance((text || '').trim() || '……');
+      u.lang = 'zh-CN';
+      u.rate = 1;
+      u.onend = () => {
+        speakingRef.current = false;
+        setPlaying(false);
+      };
+      u.onerror = () => {
+        speakingRef.current = false;
+        setPlaying(false);
+      };
+      speakingRef.current = true;
+      synth.speak(u);
+      setPlaying(true);
+    } catch { /* 无语音引擎：气泡照旧，不出声 */ }
   };
   const waveBars = wave && wave.length > 0 ? wave.slice(0, 22) : [0.35, 0.6, 0.45, 0.75, 0.55, 0.85, 0.5, 0.3, 0.65, 0.4, 0.7, 0.45, 0.58, 0.8, 0.36, 0.62, 0.48, 0.72, 0.42, 0.66, 0.38, 0.56];
 
@@ -516,12 +559,12 @@ function WxChatBubble({
   // 文字/语音：同一只装扮气泡容器（语音 = 真回放钮 + 波形 + 时长，回放内部机制保持不变）
   const body: ReactNode =
     kind === 'voice' ? (
-      <span className="flex items-center gap-1.5">
+      <span className="flex items-center gap-1.5" data-testid="peek-chat-bubble-voice">
         <button
           type="button"
-          onClick={src ? togglePlay : undefined}
-          aria-label={src ? (playing ? '暂停语音' : '播放语音') : '语音消息'}
-          className={`shrink-0 transition active:scale-90 ${src ? '' : 'cursor-default'}`}
+          onClick={togglePlay}
+          aria-label={playing ? '暂停语音' : '播放语音'}
+          className="shrink-0 transition active:scale-90"
         >
           {playing ? (
             <Square className="h-[13px] w-[13px] fill-current opacity-80" aria-hidden="true" />
@@ -563,7 +606,7 @@ type PeekWxSub =
   | { kind: 'theme' }
   | { kind: 'empty'; title: string; desc: string; icon: ReactNode };
 
-export function PeekWxPage({ ctx, realMsgs, realSource }: { ctx: PeekPageCtx; realMsgs: RealChatLine[]; realSource: string }) {
+export function PeekWxPage({ ctx, realMsgs }: { ctx: PeekPageCtx; realMsgs: RealChatLine[]; realSource: string }) {
   const { pack, contact, charName, ownerName, ownerAvatar } = ctx;
   const taAvatar = useTaAvatar(contact);
   const [tab, setTab] = useState<WxTab>('chats');
@@ -602,7 +645,7 @@ export function PeekWxPage({ ctx, realMsgs, realSource }: { ctx: PeekPageCtx; re
       name: pack.remark || ownerName || '机主',
       sub: ownerName || '机主',
       avatar: ownerAvatar,
-      preview: realMsgs.length > 0 ? realMsgs[realMsgs.length - 1].text : '（和机主的聊天记录存在这部手机里）',
+      preview: realMsgs.length > 0 ? realMsgs[realMsgs.length - 1].text : '',
       time: realMsgs.length > 0 ? realMsgs[realMsgs.length - 1].time : 0,
       pinned: true,
       // 真实聊天：me=true 是机主发的 → 在 TA 手机里 TA 的消息靠右，取反
@@ -617,7 +660,7 @@ export function PeekWxPage({ ctx, realMsgs, realSource }: { ctx: PeekPageCtx; re
       preview: chat.lines.length > 0 ? chat.lines[chat.lines.length - 1].text : '',
       time: 0,
       pinned: false,
-      lines: chat.lines.map((ln) => ({ me: ln.me, text: ln.text })),
+      lines: chat.lines.map((ln) => peekTurnOfLine(ln)),
       remark: chat.remark,
     }));
     return [ownerSession, ...peerSessions];
@@ -640,7 +683,7 @@ export function PeekWxPage({ ctx, realMsgs, realSource }: { ctx: PeekPageCtx; re
       if (turn.kind === 'text' && !turn.text.trim()) return;
       if ((turn.kind === 'location' || turn.kind === 'textcard') && !turn.text.trim()) return;
       setChatInput('');
-      const base = [...s.lines, ...(liveLines[s.key] ?? [])].map((ln) => ({ me: ln.me, text: ln.text }));
+      const base = [...s.lines, ...(liveLines[s.key] ?? [])].map((ln) => ({ me: ln.me, text: ln.text, kind: ln.kind ?? 'text', dur: ln.dur ?? 0 }));
       const next = [...(liveLines[s.key] ?? []), turn];
       setLiveLines((m) => ({ ...m, [s.key]: next }));
       setLiveTyping(s.key);
@@ -663,17 +706,24 @@ export function PeekWxPage({ ctx, realMsgs, realSource }: { ctx: PeekPageCtx; re
       const peer: PeekPeer = {
         name: s.remark ? `${s.remark}（${s.sub.split(' · ')[0]}）` : s.name,
         relation: s.sub.split(' · ').pop() || s.sub,
-        lines: base.slice(-8).map((ln) => `${ln.me ? charName : s.name}：「${ln.text}」`),
+        lines: base.slice(-8).map((ln) => {
+          const label =
+            ln.kind === 'voice' ? `[发来一条语音消息${ln.dur ? `，约${ln.dur}秒` : ''}。语音内容：${ln.text}]`
+            : ln.kind === 'sticker' ? `[发来一个表情包：${ln.text}]`
+            : ln.kind === 'image' ? `[发来一张照片：${ln.text}]`
+            : `「${ln.text}」`;
+          return `${ln.me ? charName : s.name}：${label}`;
+        }),
       };
       void (async () => {
         try {
           const reply = await peekLiveChat(
             { contact: ctx.contact, charName, ownerName: ctx.ownerName || '机主' },
             peer,
-            [...base.map((ln) => ({ me: ln.me, text: ln.text })), turn],
+            [...base.map((ln) => ({ me: ln.me, text: ln.text, kind: ln.kind, dur: ln.dur })), turn],
             'wx',
           );
-          setLiveLines((m) => ({ ...m, [s.key]: [...(m[s.key] ?? []), { me: false, text: reply.text || '……', kind: 'text' }] }));
+          setLiveLines((m) => ({ ...m, [s.key]: [...(m[s.key] ?? []), peekTurnFromText(false, reply.text || '……')] }));
           if (reply.aware) setLiveAware(s.key);
         } catch (err) {
           showToast(err instanceof Error ? err.message : '消息好像没发出去');
@@ -704,7 +754,7 @@ export function PeekWxPage({ ctx, realMsgs, realSource }: { ctx: PeekPageCtx; re
         ctx={ctx}
         peerName={openChat.name}
         peerAvatar={openChat.avatar}
-        remark={openChat.key === 'owner' ? pack.remark : openChat.sub}
+        remark={openChat.key === 'owner' ? pack.remark : openChat.remark || ''}
         lines={openChat.lines}
         onBack={() => setChatSettings(false)}
       />
@@ -719,7 +769,7 @@ export function PeekWxPage({ ctx, realMsgs, realSource }: { ctx: PeekPageCtx; re
   if (openChat) {
     const isOwnerChat = openChat.key === 'owner';
     const shownLines: PeekChatTurn[] = [
-      ...openChat.lines.map((l) => ({ ...l, kind: 'text' as const })),
+      ...openChat.lines,
       ...(liveLines[openChat.key] ?? []),
     ];
     const typingNow = liveTyping === openChat.key;
@@ -856,11 +906,6 @@ export function PeekWxPage({ ctx, realMsgs, realSource }: { ctx: PeekPageCtx; re
                 </span>
               </div>
             )}
-            {isOwnerChat && (
-              <p className="pt-1 text-center text-[10px] leading-relaxed text-black/30 dark:text-white/30">
-                ↑ 保存在这部手机里的真实聊天记录（来自机主的{realSource}）
-              </p>
-            )}
           </div>
         </div>
         {isOwnerChat ? (
@@ -941,7 +986,6 @@ export function PeekWxPage({ ctx, realMsgs, realSource }: { ctx: PeekPageCtx; re
               }
             }}
             photos={pack.album.map((p) => ({ title: p.title, desc: p.desc }))}
-            placeholder="以 TA 的身份给自己发一条微信…"
             testId="peek-wx-chat-input"
           />
         ) : (
@@ -1153,9 +1197,6 @@ export function PeekWxPage({ ctx, realMsgs, realSource }: { ctx: PeekPageCtx; re
                   </div>
                 </article>
               ))}
-              <p className="py-6 text-center text-[12px] text-black/25 dark:text-white/25">
-                TA 的朋友圈由 AI 按人设生成 · 「我们」的聊天是真实记录
-              </p>
             </div>
           )}
         </div>
@@ -1304,9 +1345,6 @@ export function PeekWxPage({ ctx, realMsgs, realSource }: { ctx: PeekPageCtx; re
                   <WxAvatar src={s.avatar} alt={s.name} size={44} />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-[16px]">{s.name}</span>
-                    <span className="mt-0.5 block truncate text-[12px] text-black/40 dark:text-white/40">
-                      {s.sub}
-                    </span>
                   </span>
                 </button>
               ))}
@@ -1432,9 +1470,7 @@ export function PeekWxPage({ ctx, realMsgs, realSource }: { ctx: PeekPageCtx; re
                 onClick={() => setSub({ kind: 'wxSettings' })}
               />
             </div>
-            <p className="px-4 pt-1 text-center text-[11px] text-black/30 dark:text-white/30">
-              {charName} 的微信 · 资料按 TA 的人设展示
-            </p>
+            {/* v4.9.89 机主令「'我'界面…提示删除」 */}
           </div>
         )}
       </div>
@@ -1638,7 +1674,6 @@ export function PeekSmsPage({ ctx }: { ctx: PeekPageCtx }) {
                 <DefaultAvatar size={44} className="shrink-0" />
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-[14.5px] font-medium text-foreground">{c.remark || c.peer}</p>
-                  <p className="truncate text-[12px] text-muted-foreground">{c.remark ? `${c.peer} · ${c.relation}` : c.relation}</p>
                 </div>
                 <MessageCircle className="h-4 w-4 shrink-0 text-muted-foreground/50" strokeWidth={2.2} aria-hidden="true" />
               </button>
@@ -2340,11 +2375,7 @@ export function PeekAlbumPage({ ctx }: { ctx: PeekPageCtx }) {
             </GlassButton>
           }
         />
-        {!canGen && pack.album.length > 0 && (
-          <p className="px-5 pt-2 text-[11px] leading-relaxed text-muted-foreground">
-            在「设置 → 图像生成」配置好生图后，AI 能真的画出 TA 的照片；现在先看照片描述
-          </p>
-        )}
+        {/* v4.9.89 机主令：生图配置提示删除 */}
 
         {pack.album.length === 0 ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-2 px-10 pt-24 text-center">
@@ -2443,8 +2474,9 @@ export function PeekAlbumPage({ ctx }: { ctx: PeekPageCtx }) {
               <img src={imgs[viewer]} alt={pack.album[viewer].title} draggable={false} className="h-full w-full object-contain" />
             ) : (
               /* v4.9.80 机主令：查看器占位同样去 emoji——黑底上白面板+标题/描述文字 */
+              /* v4.9.89 机主令「详细界面显示正方形长方形，不要圆角」：占位面板去圆角改矩形 */
               <div className="flex h-full w-full items-center justify-center bg-black px-6">
-                <div className="w-full max-w-[300px] rounded-[20px] bg-white px-5 py-6 text-center shadow-2xl dark:bg-[#2C2C2E]">
+                <div className="w-full max-w-[300px] bg-white px-5 py-6 text-center shadow-2xl dark:bg-[#2C2C2E]">
                   <p className="text-[17px] font-semibold leading-snug text-foreground">{pack.album[viewer].title}</p>
                   <p className="mt-2 text-[14px] leading-relaxed text-muted-foreground">{pack.album[viewer].desc}</p>
                   <p className="mt-3 text-[11px] text-muted-foreground/60">
@@ -2729,7 +2761,11 @@ export function PeekNotesPage({ ctx }: { ctx: PeekPageCtx }) {
   const { pack, charName } = ctx;
   const theme = useSettings((s) => s.theme);
   const systemDark = useSystemDark();
-  const dark = selectResolvedTheme(theme, systemDark) === 'dark';
+  /* v4.9.89：深浅跟 TA 的外观（dark 类由 PhonePeekApp 按外观挂）——auto 跟机主/系统；
+   * 旧版只看全局主题，TA 选深色时页面底还是暖白，笔记卡标题在浅卡上变白字看不清 */
+  const dark =
+    ctx.look?.appearance === 'dark' ||
+    (ctx.look?.appearance !== 'light' && selectResolvedTheme(theme, systemDark) === 'dark');
   const gold = dark ? GOLD_DARK : GOLD_LIGHT;
   const [openNote, setOpenNote] = useState<number | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -2792,9 +2828,6 @@ export function PeekNotesPage({ ctx }: { ctx: PeekPageCtx }) {
             <div className={`mt-1 text-[12px] ${MUTED_META_CLS}`}>{formatFull(relTsOf(n.when))}</div>
             <div className="mb-3 mt-3 border-t border-border/60" aria-hidden="true" />
             <p className="whitespace-pre-wrap break-words text-[17px] leading-[1.6] text-foreground">{n.text}</p>
-            <p className={`mt-10 text-center text-[11px] leading-relaxed ${MUTED_META_CLS}`}>
-              {charName} 的备忘录 · 只能看，不能替 TA 改
-            </p>
           </div>
         </div>
         {toastMsg && <PeekToast msg={toastMsg} />}
@@ -2807,18 +2840,24 @@ export function PeekNotesPage({ ctx }: { ctx: PeekPageCtx }) {
       className="relative flex h-full w-full flex-col overflow-hidden bg-background text-foreground"
       style={dark ? goldVar : { ...goldVar, backgroundColor: BG_WARM }}
     >
-      {/* 页头（同款金色导航 + 大标题） */}
+      {/* 页头（v4.9.89 机主令「左上角返回删除，点备忘录标签返回，标签上移」：
+          大标题提到最上面直接点按返回，右上角保留备忘录操作（换一批）） */}
       <div className="shrink-0 bg-[#F3F2F8] px-4 pt-[54px] backdrop-blur-xl dark:bg-background">
-        <div className="flex h-12 items-center justify-between">
-          <div className="flex min-w-[68px] items-center">
-            <GoldNavButton label="返回" onClick={ctx.onBack} />
-          </div>
-          <div className="flex min-w-[68px] items-center justify-end">
+        <div className="flex items-end justify-between">
+          <button
+            type="button"
+            aria-label="返回主屏幕"
+            data-testid="peek-notes-back"
+            onClick={ctx.onBack}
+            className="-ml-1 active:opacity-60"
+          >
+            <div className="text-[30px] font-bold leading-tight tracking-tight text-foreground">备忘录</div>
+          </button>
+          <div className="flex items-center">
             <GoldMoreButton onClick={() => setMoreOpen(true)} label="备忘录操作" />
           </div>
         </div>
-        <div className="text-[30px] font-bold leading-tight tracking-tight text-foreground">备忘录</div>
-        <div className={`mt-0.5 pb-2 text-[13px] ${MUTED_META_CLS}`}>
+        <div className={`pb-2 text-[13px] ${MUTED_META_CLS}`}>
           {charName} 的备忘录 · {records.length} 条
         </div>
       </div>
@@ -2848,9 +2887,7 @@ export function PeekNotesPage({ ctx }: { ctx: PeekPageCtx }) {
                   </div>
                 ))}
               </div>
-              <p className="mt-3 text-center text-[11px] text-muted-foreground/70">
-                TA 的备忘录由 AI 按人设与你们的记忆生成
-              </p>
+              {/* v4.9.89 机主令：AI 生成提示删除 */}
             </div>
           )}
         </div>
@@ -3078,9 +3115,7 @@ export function PeekWeatherPage({ ctx }: { ctx: PeekPageCtx }) {
                 <WxDetailed icon={<Sun className="h-3 w-3" strokeWidth={2.4} />} label="今日温差" value={`${Math.max(0, w.high - w.low)}°`} sub={`${w.low}° ~ ${w.high}°`} />
               </section>
 
-              <p className="mt-5 text-center text-[11px] text-white/50">
-                TA 那边的天气 · 由 AI 按 TA 的人设与所在城市虚构
-              </p>
+              {/* v4.9.89 机主令：天气虚构提示删除 */}
             </>
           )}
         </div>
@@ -3133,8 +3168,21 @@ function TaAppearanceThumb({ variant }: { variant: 'light' | 'dark' | 'auto' }) 
 }
 
 export function PeekThemesPage({ ctx }: { ctx: PeekPageCtx }) {
-  const [appearance, setAppearance] = useState<'light' | 'dark' | 'auto'>(['light', 'dark', 'auto'][hashOf(ctx.contact.id, 7) % 3] as 'light' | 'dark' | 'auto');
-  const [iconStyle, setIconStyle] = useState<IconStyle>(TA_ICON_STYLES[hashOf(ctx.contact.id, 13) % 3].value);
+  /* v4.9.89 机主令「主题里让用户可以选择图标还有外观」：选择真生效（深色 = TA 屏内 dark 类 /
+   * 图标 = 主屏图标按 TA 的样式渲染）+ kv 按联系人持久化，重进 TA 的手机还记得 */
+  const [appearance, setAppearance] = useState<'light' | 'dark' | 'auto'>(
+    ctx.look?.appearance ?? (['light', 'dark', 'auto'][hashOf(ctx.contact.id, 7) % 3] as 'light' | 'dark' | 'auto'),
+  );
+  const [iconStyle, setIconStyle] = useState<IconStyle>(ctx.look?.iconStyle ?? TA_ICON_STYLES[hashOf(ctx.contact.id, 13) % 3].value);
+  const applyLook = (patch: { appearance?: 'light' | 'dark' | 'auto'; iconStyle?: IconStyle }) => {
+    const next = { appearance: patch.appearance ?? appearance, iconStyle: patch.iconStyle ?? iconStyle };
+    setAppearance(next.appearance);
+    setIconStyle(next.iconStyle);
+    try {
+      savePeekLook(ctx.contact.id, next);
+    } catch { /* kv 异常不阻塞 */ }
+    ctx.onLookChange?.(next);
+  };
   /** 机主上传壁纸的标记 desc（「恢复」按钮按它判断） */
   const UPLOADED_DESC = '机主上传';
   const uploaded = ctx.wall?.desc === UPLOADED_DESC && !!ctx.wall?.src;
@@ -3196,7 +3244,7 @@ export function PeekThemesPage({ ctx }: { ctx: PeekPageCtx }) {
                 key={o.value}
                 type="button"
                 aria-pressed={selected}
-                onClick={() => setAppearance(o.value)}
+                onClick={() => applyLook({ appearance: o.value })}
                 className="flex w-full items-center gap-3.5 px-4 py-2.5 text-left transition-colors active:bg-muted/50"
               >
                 <TaAppearanceThumb variant={o.value} />
@@ -3209,9 +3257,7 @@ export function PeekThemesPage({ ctx }: { ctx: PeekPageCtx }) {
             );
           })}
         </div>
-        <p className="px-8 pt-2 text-[13px] text-muted-foreground">
-          TA 的手机当前用的是{TA_APPEARANCES.find((o) => o.value === appearance)?.name}外观
-        </p>
+        {/* v4.9.89 机主令「TA 的手机当前用的是深色外观」提示删除 */}
 
         {/* 壁纸（v4.9.88 机主令：主屏/锁屏可分别从机主手机上传不同的图） */}
         <div className={sectionTitle}>壁纸</div>
@@ -3249,16 +3295,7 @@ export function PeekThemesPage({ ctx }: { ctx: PeekPageCtx }) {
                 <ImageIcon className="h-3.5 w-3.5" strokeWidth={2.2} aria-hidden="true" />
                 从手机上传
               </button>
-              {uploaded && (
-                <button
-                  type="button"
-                  onClick={() => ctx.onWallReset?.()}
-                  className="flex items-center gap-1 rounded-full bg-white/80 px-2.5 py-1.5 text-[11px] font-medium text-[#a17207] shadow-sm ring-1 ring-black/[0.06] backdrop-blur-xl transition active:scale-95 dark:bg-white/10 dark:ring-white/10 dark:text-[#ffd35c]"
-                >
-                  <Sparkles className="h-3.5 w-3.5" strokeWidth={2.2} aria-hidden="true" />
-                  恢复
-                </button>
-              )}
+              {/* v4.9.89 机主令「主屏那里的恢复按钮删除」：主屏壁纸不再提供恢复按钮 */}
             </div>
           </div>
           <div className="flex flex-col overflow-hidden rounded-[20px] bg-white/60 p-3 shadow-[0_8px_28px_rgba(17,24,39,0.07)] ring-1 ring-white/70 backdrop-blur-2xl dark:bg-white/[0.06] dark:ring-white/[0.09]">
@@ -3326,9 +3363,7 @@ export function PeekThemesPage({ ctx }: { ctx: PeekPageCtx }) {
           className="hidden"
           onChange={onPickLockWall}
         />
-        <p className="mt-2 px-8 text-center text-[11px] leading-relaxed text-muted-foreground">
-          主屏与锁屏可以分别上传不同的图 · 没传图时由 AI 按 TA 人设自动生成
-        </p>
+        {/* v4.9.89 机主令「主屏与锁屏可以分别上传不同的图…」提示删除 */}
 
         {/* 图标样式 */}
         <div className={sectionTitle}>图标样式</div>
@@ -3341,7 +3376,7 @@ export function PeekThemesPage({ ctx }: { ctx: PeekPageCtx }) {
                   key={opt.value}
                   type="button"
                   aria-pressed={selected}
-                  onClick={() => setIconStyle(opt.value)}
+                  onClick={() => applyLook({ iconStyle: opt.value })}
                   className="flex flex-col items-center gap-1.5 transition active:opacity-70"
                 >
                   <span
@@ -3366,9 +3401,7 @@ export function PeekThemesPage({ ctx }: { ctx: PeekPageCtx }) {
           </div>
         </div>
 
-        <p className="mt-4 px-8 text-center text-[11px] leading-relaxed text-muted-foreground">
-          图标与外观只在这页里看看就好 · 壁纸可以真的给 TA 换
-        </p>
+        {/* v4.9.89 机主令「图标与外观只在这页里看看就好…」提示删除（选择已真生效） */}
       </div>
     </IOSScreen>
   );
@@ -3926,6 +3959,240 @@ export function PeekContactsPage({ ctx }: { ctx: PeekPageCtx }) {
 }
 
 /** 通用 App 内容页（主屏其余 App 全走这里） */
+// ============================================================================
+// 文件（v4.9.89 机主令「文件APP再美化一下，iOS风格」：iOS 文件 App 同款观感——
+//     浅灰底 + 白卡列表 + 蓝色文件图标 + 「最近项目 / 浏览」底栏 + 浏览页文件夹宫格 +
+//     点行开详情抽屉看全文；数据 = pack.apps.files（TA 存的文件，按人设生成））
+// ============================================================================
+
+export function PeekFilesPage({ ctx }: { ctx: PeekPageCtx }) {
+  const cards = ctx.pack.apps?.files ?? [];
+  const attempted = useRef(false);
+  const busy = ctx.busyApp === 'files';
+  const bootOk = ctx.pack.createdAt > 0;
+  const [tab, setTab] = useState<'recents' | 'browse'>('recents');
+  const [openIdx, setOpenIdx] = useState<number | null>(null);
+  const [folder, setFolder] = useState<string | null>(null);
+  const [query, setQuery] = useState('');
+
+  useEffect(() => {
+    if (cards.length > 0 || busy || attempted.current || !bootOk) return;
+    attempted.current = true;
+    ctx.onRefreshApp('files');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [busy, bootOk, cards.length]);
+
+  /** 文件夹 = 卡片 tag 归类（未打 tag 的归「未整理」） */
+  const folders = useMemo(() => {
+    const m = new Map<string, number>();
+    cards.forEach((c) => {
+      const key = c.tag?.trim() || '未整理';
+      m.set(key, (m.get(key) ?? 0) + 1);
+    });
+    return Array.from(m.entries());
+  }, [cards]);
+
+  const rows = useMemo(() => {
+    const q = query.trim();
+    return cards
+      .map((c, i) => ({ c, i }))
+      .filter(({ c }) => !q || c.title.includes(q))
+      .filter(({ c }) => !folder || (c.tag?.trim() || '未整理') === folder);
+  }, [cards, folder, query]);
+
+  const isFolderTitle = (t: string) => /(文件夹|目录|收藏|合集)$/.test(t.trim());
+  const RowIcon = (t: string) => (isFolderTitle(t) ? Folder : FileText);
+  const listCard = 'mx-4 overflow-hidden rounded-[12px] bg-white shadow-[0_1px_4px_rgba(17,24,39,0.05)] dark:bg-[#1C1C1E]';
+
+  return (
+    <div className="relative flex h-full w-full flex-col bg-[#F2F2F7] text-foreground dark:bg-black">
+      <IOSNavBar
+        inline
+        title="文件"
+        left={<BackToHome className="static!" onClick={ctx.onBack} />}
+        right={
+          <GlassButton
+            aria-label="换一批文件"
+            disabled={busy}
+            onClick={() => ctx.onRefreshApp('files')}
+            className="flex h-9 w-9 items-center justify-center rounded-full"
+          >
+            <RefreshCw className={`h-5 w-5 ${busy ? 'animate-spin' : ''}`} strokeWidth={1.9} />
+          </GlassButton>
+        }
+      />
+      <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto pb-[92px]">
+        {/* 搜索框（iOS 同款灰胶囊） */}
+        <div className="shrink-0 px-4 pb-2 pt-2">
+          <div className="flex h-[36px] items-center gap-1.5 rounded-[10px] bg-muted px-2.5">
+            <Search className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="搜索"
+              aria-label="搜索文件"
+              className="w-full bg-transparent text-[15px] text-foreground outline-none placeholder:text-muted-foreground"
+            />
+            {query && (
+              <button type="button" aria-label="清空搜索" onClick={() => setQuery('')} className="shrink-0 text-muted-foreground transition active:scale-90">
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+        </div>
+
+        {cards.length === 0 ? (
+          busy ? (
+            <div className="flex flex-col gap-2.5 px-4" aria-label="正在生成内容">
+              {[0, 1, 2].map((i) => (
+                <div key={i} className={`h-[62px] animate-pulse rounded-[12px] bg-black/[0.06] dark:bg-white/[0.08]`} />
+              ))}
+            </div>
+          ) : (
+            <div className="flex flex-col items-center justify-center gap-2 px-10 pt-24 text-center">
+              <Folder className="h-12 w-12 text-muted-foreground/50" aria-hidden="true" />
+              <p className="text-[16px] font-semibold">没有文件</p>
+              <p className="text-[13px] text-muted-foreground">点右上角刷新按钮给 TA 生成一批</p>
+            </div>
+          )
+        ) : tab === 'recents' || folder ? (
+          <>
+            {/* 列表头：最近项目 / 文件夹名 */}
+            <div className="flex items-center gap-2 px-5 pb-1.5 pt-1 text-[13px] font-medium text-muted-foreground">
+              {folder ? (
+                <button type="button" aria-label="返回浏览" onClick={() => setFolder(null)} className="-ml-1 flex items-center gap-0.5 text-[#007AFF] transition active:opacity-60">
+                  <ChevronLeft className="h-4 w-4" strokeWidth={2.4} aria-hidden="true" />
+                  浏览
+                </button>
+              ) : null}
+              <span>{folder ?? '最近项目'}</span>
+              <span className="tabular-nums">{rows.length} 个项目</span>
+            </div>
+            {rows.length === 0 ? (
+              <p className="px-6 py-10 text-center text-[14px] text-muted-foreground">这里没有匹配的文件</p>
+            ) : (
+              <div className={listCard}>
+                {rows.map(({ c, i }, k) => {
+                  const Ic = RowIcon(c.title);
+                  return (
+                    <button
+                      key={i}
+                      type="button"
+                      aria-label={`打开 ${c.title}`}
+                      onClick={() => setOpenIdx(i)}
+                      className="relative flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors active:bg-black/[0.05] dark:active:bg-white/[0.07]"
+                    >
+                      {k > 0 && <span aria-hidden="true" className="absolute inset-x-4 top-0 h-px bg-black/[0.06] dark:bg-white/[0.08]" />}
+                      <span className="grid h-9 w-9 shrink-0 place-items-center rounded-[8px] bg-[#007AFF]/10 text-[#007AFF] dark:bg-[#0A84FF]/15 dark:text-[#0A84FF]">
+                        <Ic className="h-5 w-5" strokeWidth={2} aria-hidden="true" />
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[15px] font-medium leading-tight">{c.title}</span>
+                        <span className="mt-0.5 block truncate text-[12px] text-muted-foreground">
+                          {[c.tag, c.when].filter(Boolean).join(' · ') || '文件'}
+                        </span>
+                      </span>
+                      <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground/50" aria-hidden="true" />
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </>
+        ) : (
+          <>
+            {/* 浏览页：我的 iPhone 存储卡 + 文件夹宫格 */}
+            <div className={`${listCard} mt-1 flex items-center gap-3 px-4 py-3`}>
+              <span className="grid h-11 w-11 shrink-0 place-items-center rounded-[10px] bg-[#8E8E93]/15 text-foreground">
+                <Smartphone className="h-6 w-6 text-foreground/70" strokeWidth={1.8} aria-hidden="true" />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-[15px] font-semibold leading-tight">{ctx.charName} 的 iPhone</span>
+                <span className="mt-0.5 block truncate text-[12px] text-muted-foreground">{ctx.pack.device.storage}</span>
+              </span>
+            </div>
+            <div className="px-5 pb-1.5 pt-3 text-[13px] font-medium text-muted-foreground">位置</div>
+            <div className="grid grid-cols-2 gap-3 px-4">
+              {folders.map(([name, count]) => (
+                <button
+                  key={name}
+                  type="button"
+                  aria-label={`打开文件夹 ${name}`}
+                  onClick={() => setFolder(name)}
+                  className="flex items-center gap-3 rounded-[12px] bg-white px-3.5 py-3 text-left shadow-[0_1px_4px_rgba(17,24,39,0.05)] transition active:scale-[0.98] dark:bg-[#1C1C1E]"
+                >
+                  <span className="grid h-10 w-10 shrink-0 place-items-center rounded-[8px] bg-[#007AFF]/10 text-[#007AFF] dark:bg-[#0A84FF]/15 dark:text-[#0A84FF]">
+                    <Folder className="h-6 w-6" strokeWidth={2} aria-hidden="true" />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[14px] font-medium leading-tight">{name}</span>
+                    <span className="mt-0.5 block text-[12px] tabular-nums text-muted-foreground">{count} 个项目</span>
+                  </span>
+                </button>
+              ))}
+            </div>
+          </>
+        )}
+
+        {/* 详情抽屉（看全文） */}
+        <SheetShell open={openIdx !== null} onClose={() => setOpenIdx(null)} ariaLabel="文件详情">
+          <div className="mx-2 pb-[calc(14px+env(safe-area-inset-bottom))]">
+            <div className="max-h-[70vh] overflow-y-auto rounded-[16px] bg-white px-4 py-4 shadow-[0_10px_36px_rgba(17,24,39,0.14)] dark:bg-[#2a2a2c]">
+              {openIdx !== null && cards[openIdx] && (
+                <>
+                  <div className="flex items-center gap-3">
+                    <span className="grid h-11 w-11 shrink-0 place-items-center rounded-[10px] bg-[#007AFF]/10 text-[#007AFF] dark:bg-[#0A84FF]/15 dark:text-[#0A84FF]">
+                      <FileText className="h-6 w-6" strokeWidth={2} aria-hidden="true" />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <h3 className="truncate text-[17px] font-semibold">{cards[openIdx].title}</h3>
+                      <p className="text-[12px] text-muted-foreground">{[cards[openIdx].tag, cards[openIdx].when].filter(Boolean).join(' · ') || '文件'}</p>
+                    </div>
+                  </div>
+                  <p className="mt-3 whitespace-pre-wrap break-words text-[15px] leading-relaxed text-foreground">{cards[openIdx].text}</p>
+                  <button
+                    type="button"
+                    onClick={() => setOpenIdx(null)}
+                    className="mt-4 w-full rounded-[12px] bg-black/[0.04] py-2.5 text-[16px] font-medium text-[#007AFF] transition active:bg-black/[0.07] dark:bg-white/[0.08] dark:active:bg-white/[0.12]"
+                  >
+                    完成
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </SheetShell>
+      </div>
+
+      {/* 底栏（iOS 文件同款：浏览 / 最近项目） */}
+      <nav
+        aria-label="文件分区"
+        className="absolute inset-x-0 bottom-0 z-20 flex shrink-0 border-t border-black/[0.08] bg-white/85 pb-[max(10px,env(safe-area-inset-bottom))] pt-2 backdrop-blur-2xl dark:border-white/[0.08] dark:bg-[#1C1C1E]/85"
+      >
+        {([['browse', '浏览', Folder], ['recents', '最近项目', Clock]] as const).map(([key, label, Ic]) => {
+          const active = tab === key && !(key === 'browse' && folder);
+          return (
+            <button
+              key={key}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => {
+                setTab(key);
+                setFolder(null);
+              }}
+              className={`flex flex-1 flex-col items-center gap-0.5 ${active ? 'text-[#007AFF] dark:text-[#0A84FF]' : 'text-muted-foreground'}`}
+            >
+              <Ic className="h-[22px] w-[22px]" strokeWidth={active ? 2.2 : 1.8} aria-hidden="true" />
+              <span className="text-[10px] font-medium">{label}</span>
+            </button>
+          );
+        })}
+      </nav>
+    </div>
+  );
+}
+
 export function PeekGenericAppPage({
   ctx, appId, title,
 }: { ctx: PeekPageCtx; appId: string; title: string }) {
@@ -3965,7 +4232,7 @@ export function PeekGenericAppPage({
             ))}
             <p className={`mt-1 flex items-center justify-center gap-1.5 text-[12px] ${INK_SOFT}`}>
               <Sparkles className="h-3.5 w-3.5 animate-pulse" aria-hidden="true" />
-              AI 正在翻 TA 的{title}…
+              正在翻 TA 的{title}…
             </p>
           </div>
         ) : bootOk ? (
@@ -4113,14 +4380,19 @@ export function PeekSecretPage({ ctx }: { ctx: PeekPageCtx }) {
   const d = pack.device;
   const theme = useSettings((s) => s.theme);
   const systemDark = useSystemDark();
-  const dark = selectResolvedTheme(theme, systemDark) === 'dark';
+  /* v4.9.89：深浅与「显示与亮度」值跟 TA 的外观走（主题页可选择 + kv 持久化） */
+  const dark =
+    ctx.look?.appearance === 'dark' ||
+    (ctx.look?.appearance !== 'light' && selectResolvedTheme(theme, systemDark) === 'dark');
   const taAvatar = useTaAvatar(contact);
   const [airplane, setAirplane] = useState(false);
   const [sub, setSub] = useState<
     null | { kind: 'profile' } | { kind: 'about' } | { kind: 'secret' } | { kind: 'plain'; title: string; desc: string }
   >(null);
 
-  const appearanceName = TA_APPEARANCES[hashOf(ctx.contact.id, 7) % 3].name;
+  const appearanceName =
+    TA_APPEARANCES.find((o) => o.value === ctx.look?.appearance)?.name ??
+    TA_APPEARANCES[hashOf(ctx.contact.id, 7) % 3].name;
   const wallDesc = ctx.wall?.desc || d.wallpaper || 'TA 的壁纸';
   const wrapCls = 'mx-4 mt-4';
 
@@ -4257,9 +4529,7 @@ export function PeekSecretPage({ ctx }: { ctx: PeekPageCtx }) {
             </GroupCard>
           </div>
 
-          <p className="py-6 text-center text-[12px] text-zinc-500 dark:text-zinc-400">
-            内容由 AI 生成 · 仅供娱乐
-          </p>
+          {/* v4.9.89 机主令：类似 AI 提示全部删除 */}
         </div>
       </div>
 
@@ -4288,9 +4558,7 @@ export function PeekSecretPage({ ctx }: { ctx: PeekPageCtx }) {
               <PeekDetailRow label={`给${ownerName || '机主'}的备注`} value={pack.remark || '（还没设置）'} />
             </GroupCard>
           </div>
-          <p className="mt-3 px-1 text-[12px] leading-relaxed text-zinc-500 dark:text-zinc-400">
-            {charName} 的 Apple 账户 · 资料按 TA 的人设展示
-          </p>
+          {/* v4.9.89 机主令：人设展示提示删除 */}
         </PeekSettingsSubShell>
       )}
 
@@ -4305,9 +4573,7 @@ export function PeekSecretPage({ ctx }: { ctx: PeekPageCtx }) {
               <PeekDetailRow label="存储空间" value={d.storage} />
               <PeekDetailRow label="电量" value={`${d.battery}%`} />
             </GroupCard>
-            <p className="mt-3 px-1 text-[12px] leading-relaxed text-zinc-500 dark:text-zinc-400">
-              这是 {charName} 的手机——里面的内容（备忘录 / 聊天 / 相册 / 心里话）由 AI 按 TA 的人设与你们的记忆生成，仅供娱乐。
-            </p>
+            {/* v4.9.89 机主令：AI 生成说明提示删除 */}
           </div>
         </PeekSettingsSubShell>
       )}
@@ -4347,7 +4613,6 @@ export function PeekSecretPage({ ctx }: { ctx: PeekPageCtx }) {
               </span>
               <p className="text-[14.5px] font-medium text-foreground">{sub.title}</p>
               <p className="max-w-[280px] text-[13px] leading-relaxed text-muted-foreground">{sub.desc}</p>
-              <p className="text-[11px] text-muted-foreground/60">TA 手机里的内容由 AI 生成 · 仅供娱乐</p>
             </div>
           </GroupCard>
         </PeekSettingsSubShell>

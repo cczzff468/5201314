@@ -66,27 +66,30 @@ export interface PeekPeer {
   lines?: string[];
 }
 
-/** 人设 + 记忆按联系人缓存（同一联系人反复请求不重复组装） */
-const baseCache = new WeakMap<ContactRecord, { persona: string; memories: string }>();
+/** 人设缓存 + 记忆按上下文召回（v4.9.89 机主令「信息APP回信息没有根据人设记忆上下文来回复」：
+ * 旧版用固定查询词召回一次缓存到底，聊什么都是同一批记忆——现在每次调用按「最近聊天内容 +
+ * 对方名字/关系」现查，聊到什么召回什么）；persona 组装贵，仍按联系人缓存 */
+const personaCache = new WeakMap<ContactRecord, string>();
 
-function liveBase(b: PeekLiveBase): { persona: string; memories: string } {
-  let cached = baseCache.get(b.contact);
-  if (!cached) {
-    let persona = '';
+function liveBase(b: PeekLiveBase, ctxText?: string): { persona: string; memories: string } {
+  let persona = '';
+  if (personaCache.has(b.contact)) {
+    persona = personaCache.get(b.contact) || '';
+  } else {
     try {
       persona = buildPersonaSystemPrompt(b.contact, { channel: '查手机', userName: b.ownerName || null });
     } catch { /* 人设组装异常退化为仅名字 */ }
-    let memories = '';
-    try {
-      memories = recallRelevantMemories(b.contact.id, `${b.ownerName} 我们 约会 见面 纪念日 生日 最近聊天 心情`, { maxRows: 8, minScore: 0 })
-        .map((h) => `- ${h.content}`)
-        .join('\n')
-        .slice(0, 2400);
-    } catch { /* 记忆库异常不阻塞 */ }
-    cached = { persona, memories };
-    baseCache.set(b.contact, cached);
+    personaCache.set(b.contact, persona);
   }
-  return cached;
+  const query = (ctxText && ctxText.trim()) || `${b.ownerName} 我们 约会 见面 纪念日 生日 最近聊天 心情`;
+  let memories = '';
+  try {
+    memories = recallRelevantMemories(b.contact.id, query, { maxRows: 8, minScore: 0 })
+      .map((h) => `- ${h.content}`)
+      .join('\n')
+      .slice(0, 2400);
+  } catch { /* 记忆库异常不阻塞 */ }
+  return { persona, memories };
 }
 
 /** 与 /api/phone-peek 同口径：把设置里的聊天 API 配置带给服务端（书籍要更大的 maxTokens） */
@@ -114,7 +117,8 @@ export async function peekLiveCall(
   peer: PeekPeer,
   turns: { me: boolean; text: string }[],
 ): Promise<{ text: string; aware: boolean; hangup: boolean }> {
-  const { persona, memories } = liveBase(b);
+  const ctx = [`${peer.name} ${peer.relation}`, ...turns.slice(-6).map((t) => t.text)].join(' ');
+  const { persona, memories } = liveBase(b, ctx);
   const data = await livePost({
     config: liveConfig(),
     mode: 'call',
@@ -149,6 +153,75 @@ export interface PeekChatTurn {
   amount?: number;
 }
 
+/** v4.9.89 机主令「微信语音和表情，还有图片等等显示真实的，不要用文字来显示」：
+ * TA 聊天行（历史 pack 数据 + AI 回复）里的媒体消息全部落成真气泡——
+ * pack 行带 kind（新提示词）直接用；旧数据/AI 回复里写文字标记
+ * （[表情包：开心小狗] / [语音]宝宝我想你 / [图片：奶茶（桌上的奶茶）]）的解析标记落真媒体。 */
+
+/** 含义 → 真表情图（内置表情库命中含义优先，否则按含义哈希稳定挑一张） */
+let __taStickers: Sticker[] | null = null;
+function taStickerFor(meaning: string): string {
+  try {
+    if (!__taStickers) __taStickers = loadStickers('wx');
+    const pool = __taStickers;
+    if (pool.length === 0) return '';
+    const kw = meaning.trim();
+    if (kw) {
+      const hit = pool.find((s) => s.meaning && (s.meaning.includes(kw) || kw.includes(s.meaning)));
+      if (hit) return hit.url;
+    }
+    let h = 7;
+    const key = kw || 'ta';
+    for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) >>> 0;
+    return pool[h % pool.length].url;
+  } catch {
+    return '';
+  }
+}
+
+/** 一行 TA 聊天记录（pack 历史行；kind/dur 为新提示词的可选字段） */
+export type PeekRawLine = { me: boolean; text: string; kind?: string; dur?: number };
+
+/** pack 历史/AI 回复里的一行 → 真消息（媒体标记解析 + 无音频语音的时长估算） */
+export function peekTurnOfLine(ln: PeekRawLine): PeekChatTurn {
+  const k = typeof ln.kind === 'string' ? ln.kind : '';
+  if (k === 'sticker') {
+    const src = taStickerFor(ln.text);
+    if (src) return { me: ln.me, text: ln.text, kind: 'sticker', src };
+    return { me: ln.me, text: ln.text, kind: 'text' };
+  }
+  if (k === 'voice') {
+    const dur = ln.dur && ln.dur > 0 ? ln.dur : Math.max(1, Math.min(60, Math.round(ln.text.length / 3) || 3));
+    return { me: ln.me, text: ln.text, kind: 'voice', dur };
+  }
+  if (k === 'image') return { me: ln.me, text: ln.text, kind: 'image' };
+  return peekTurnFromText(ln.me, ln.text);
+}
+
+/** 纯文本里的媒体标记 → 真消息；无标记原样文字返回（AI 回复也走这里） */
+export function peekTurnFromText(me: boolean, raw: string): PeekChatTurn {
+  const t = (raw || '').trim();
+  let m = t.match(/^\[表情包[:：]?\s*([^\]]*)\]\s*(.*)$/);
+  if (m) {
+    const meaning = (m[1] || m[2] || '').trim();
+    const src = taStickerFor(meaning);
+    if (src) return { me, kind: 'sticker', text: meaning, src };
+  }
+  m = t.match(/^\[语音\][:：]?\s*(.+)$/);
+  if (m) {
+    const content = m[1].trim();
+    return { me, kind: 'voice', text: content, dur: Math.max(1, Math.min(60, Math.round(content.length / 3) || 3)) };
+  }
+  m = t.match(/^（?(\d{1,2})秒语音）?$/);
+  if (m) return { me, kind: 'voice', text: '', dur: Math.max(1, Math.min(60, Number(m[1]) || 3)) };
+  m = t.match(/^\[图片[:：]?\s*([^\]]*)\]\s*(.*)$/);
+  if (m) {
+    const cap = (m[1] || m[2] || '').trim();
+    return { me, kind: 'image', text: cap || '一张照片' };
+  }
+  return { me, text: raw, kind: 'text' };
+}
+
 /** 发消息：对方在微信/短信/X私信里的回复（aware=是否已察觉不是TA本人——语音必 true） */
 export async function peekLiveChat(
   b: PeekLiveBase,
@@ -156,7 +229,12 @@ export async function peekLiveChat(
   turns: PeekChatTurn[],
   scene: 'wx' | 'sms' | 'x',
 ): Promise<{ text: string; aware: boolean }> {
-  const { persona, memories } = liveBase(b);
+  /** 记忆召回上下文：最近几条消息 + 对方名字/关系——聊到什么召回到什么 */
+  const ctx = [
+    `${peer.name} ${peer.relation}`,
+    ...turns.slice(-6).map((t) => t.text),
+  ].join(' ');
+  const { persona, memories } = liveBase(b, ctx);
   const data = await livePost({
     config: liveConfig(),
     mode: 'chat',
@@ -897,8 +975,8 @@ export function PeekChatComposer({
           { title: '随手的日常', desc: '桌上的奶茶和小零食' },
         ];
 
-  /** 加号面板 12 格（机主 PlusPanel 同款 + 亲属卡；短信场景支付项给吐司） */
-  const plusItems: { key: string; label: string; icon: ReactNode; go: () => void }[] = [
+  /** 加号面板（微信 = 机主 PlusPanel 同款 12 格 + 亲属卡；短信 = 机主 SmsPlusPanel 同款三宫格） */
+  const wxPlusItems: { key: string; label: string; icon: ReactNode; go: () => void }[] = [
     { key: 'camera', label: '相机', icon: <Camera className="h-[26px] w-[26px]" strokeWidth={1.6} />, go: () => camRef.current?.click() },
     { key: 'image', label: '图片', icon: <ImageIcon className="h-[26px] w-[26px]" strokeWidth={1.6} />, go: () => setSubSheet('image') },
     {
@@ -984,6 +1062,9 @@ export function PeekChatComposer({
     { key: 'gift', label: '礼物', icon: <Gift className="h-[25px] w-[25px]" strokeWidth={1.6} />, go: () => showToast('礼物得TA自己送') },
     { key: 'favorites', label: '收藏', icon: <Star className="h-[25px] w-[25px]" strokeWidth={1.6} />, go: () => showToast('TA 的收藏在「我-收藏」里') },
   ];
+  /** v4.9.89 机主令「信息APP的加号和表情功能和机主的一样」：短信加号面板对齐机主
+   *  SmsPlusPanel——相机/图片/文字图片三宫格（微信专属项不再混进短信） */
+  const plusItems = isWx ? wxPlusItems : wxPlusItems.filter((it) => it.key === 'camera' || it.key === 'image' || it.key === 'textcard');
 
   /** 真设备选图（相机单拍 / 从手机上传多选）：机主 readImageFile 压缩成 dataURL 后进
    *  待发预览条（不上屏不触发对面）；累计最多 9 张，满了给吐司 */
@@ -1073,7 +1154,7 @@ export function PeekChatComposer({
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) sendText();
                   }}
-                  placeholder={placeholder ?? '替 TA 回一句，或说说你是谁…'}
+                  placeholder={placeholder ?? ''}
                   placeholderClass="absolute inset-0 flex items-center pl-2 pr-1 text-[16px] text-black/30 dark:text-white/30"
                   testId={testId}
                   className="block max-h-[132px] min-h-[40px] w-full overflow-y-auto rounded-[6px] bg-white py-[9px] pl-2 text-[16px] leading-[22px] shadow-[0_1px_3px_rgba(0,0,0,0.06)] outline-none transition-all duration-200 dark:bg-[#232323] dark:text-white dark:shadow-none"
@@ -1169,7 +1250,8 @@ export function PeekChatComposer({
               className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full bg-white text-foreground shadow-[0_2px_10px_rgba(0,0,0,0.10)] transition-all active:opacity-60 disabled:opacity-40 dark:bg-[#1C1C1E] dark:text-white dark:shadow-[0_2px_10px_rgba(0,0,0,0.55)]"
             >
               <Smile className="h-[19px] w-[19px]" strokeWidth={2.2} aria-hidden="true" />
-              <span aria-hidden="true" className="absolute -inset-[5.5px]" />
+              {/* v4.9.89 根修：旧版这里有个 absolute -inset-[5.5px] 的隐形扩大热区，
+                  把左边的加号钮整个盖住（真机上短信加号点不到）——退役 */}
             </button>
             {/* 白色胶囊输入框（机主 iOS 主题同款：内嵌麦克风 ⇄ 蓝色上箭头发送） */}
             <div className="flex min-h-[36px] min-w-0 flex-1 items-center rounded-full bg-white pl-3.5 pr-1.5 shadow-[0_2px_10px_rgba(0,0,0,0.08)] dark:bg-[#1C1C1E] dark:shadow-[0_2px_10px_rgba(0,0,0,0.55)]">
@@ -1185,7 +1267,7 @@ export function PeekChatComposer({
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) sendText();
                     }}
-                    placeholder={placeholder ?? '替 TA 回条短信…'}
+                    placeholder={placeholder ?? ''}
                     aria-label="消息输入"
                     data-testid={testId}
                     className="max-h-[110px] min-h-[22px] w-full resize-none overflow-y-auto bg-transparent py-[7px] pr-10 text-[17px] leading-[23px] outline-none placeholder:text-muted-foreground/50 dark:text-white"
@@ -1511,24 +1593,60 @@ export function PeekChatMsgBubble({
   /** 真语音回放（机主同款：点气泡播放/停） */
   const [playing, setPlaying] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  /** 本气泡正在用系统语音念（卸载时收声用） */
+  const speakingRef = useRef(false);
   useEffect(
     () => () => {
       audioRef.current?.pause();
       audioRef.current = null;
+      if (speakingRef.current) {
+        try {
+          window.speechSynthesis?.cancel();
+        } catch { /* 无语音引擎 */ }
+      }
     },
     [],
   );
   const togglePlay = () => {
-    if (!ln.src) return;
-    if (playing) {
-      audioRef.current?.pause();
-      setPlaying(false);
+    if (ln.src) {
+      if (playing) {
+        audioRef.current?.pause();
+        setPlaying(false);
+        return;
+      }
+      const a = audioRef.current ?? new Audio(ln.src);
+      audioRef.current = a;
+      a.onended = () => setPlaying(false);
+      void a.play().then(() => setPlaying(true)).catch(() => undefined);
       return;
     }
-    const a = audioRef.current ?? new Audio(ln.src);
-    audioRef.current = a;
-    a.onended = () => setPlaying(false);
-    void a.play().then(() => setPlaying(true)).catch(() => undefined);
+    /* v4.9.89 机主令「语音显示真实的」：TA 的历史/AI 语音没有音频文件——点按用系统语音
+     * 实时念出内容，真出声；再点停 */
+    try {
+      const synth = window.speechSynthesis;
+      if (!synth) return;
+      if (playing) {
+        synth.cancel();
+        speakingRef.current = false;
+        setPlaying(false);
+        return;
+      }
+      synth.cancel();
+      const u = new SpeechSynthesisUtterance(ln.text?.trim() || '……');
+      u.lang = 'zh-CN';
+      u.rate = 1;
+      u.onend = () => {
+        speakingRef.current = false;
+        setPlaying(false);
+      };
+      u.onerror = () => {
+        speakingRef.current = false;
+        setPlaying(false);
+      };
+      speakingRef.current = true;
+      synth.speak(u);
+      setPlaying(true);
+    } catch { /* 无语音引擎：气泡照旧，不出声 */ }
   };
 
   /** 真实波形（无波形时回退静态样条） */
@@ -1603,9 +1721,9 @@ export function PeekChatMsgBubble({
     <>
       <button
         type="button"
-        onClick={ln.src ? togglePlay : undefined}
-        aria-label={ln.src ? (playing ? '暂停语音' : '播放语音') : '语音消息'}
-        className={`shrink-0 transition active:scale-90 ${ln.src ? '' : 'cursor-default'}`}
+        onClick={togglePlay}
+        aria-label={playing ? '暂停语音' : '播放语音'}
+        className="shrink-0 transition active:scale-90"
       >
         {playing ? (
           <Square className="h-[13px] w-[13px] fill-current opacity-80" aria-hidden="true" />
@@ -1766,7 +1884,7 @@ export function PeekPeerChatPage({
 }) {
   const { charName, ownerName } = ctx;
   const taAvatar = useTaAvatar(ctx.contact);
-  const [lines, setLines] = useState<PeekChatTurn[]>(initialLines.map((l) => ({ ...l, kind: 'text' as const })));
+  const [lines, setLines] = useState<PeekChatTurn[]>(() => initialLines.map((l) => peekTurnOfLine(l)));
   const [input, setInput] = useState('');
   const [typing, setTyping] = useState(false);
   const [aware, setAware] = useState(false);
@@ -1805,7 +1923,7 @@ export function PeekPeerChatPage({
       void (async () => {
         try {
           const reply = await peekLiveChat({ contact: ctx.contact, charName, ownerName }, peer, next, scene);
-          if (reply.text) setLines((cur) => [...cur, { me: false, text: reply.text, kind: 'text' }]);
+          if (reply.text) setLines((cur) => [...cur, peekTurnFromText(false, reply.text)]);
           if (reply.aware) setAware(true);
         } catch (err) {
           showToast(err instanceof Error ? err.message : '消息好像没发出去');
@@ -1837,11 +1955,6 @@ export function PeekPeerChatPage({
         inline
         title={peer.name}
         left={<BackToHome className="static!" onClick={onBack} />}
-        right={
-          <span className="rounded-full bg-black/[0.05] px-2.5 py-1 text-[11px] text-black/55 dark:bg-white/10 dark:text-white/60">
-            {peer.relation}
-          </span>
-        }
       />
       {/* aware 徽章（v4.9.85：对面察觉到不是 TA 本人——语音必亮） */}
       {aware ? (

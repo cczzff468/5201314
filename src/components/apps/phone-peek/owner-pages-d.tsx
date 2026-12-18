@@ -41,7 +41,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import {
   ArrowLeft, BarChart2, CalendarDays, Check, ChevronDown, ChevronLeft, Clock3, Disc3, Headphones, Heart,
   ListMusic, ListPlus, Loader2, MessageCircleMore, MoreVertical, Music2, Pause, Play, Plus,
-  RefreshCw, Search, Settings2, Shuffle, SkipBack, SkipForward, Users, X,
+  RefreshCw, Search, SendHorizonal, Settings2, Shuffle, SkipBack, SkipForward, Smile, Users, X,
 } from 'lucide-react';
 import { DefaultAvatar } from '@/components/apps/default-avatar';
 import { VipSongBadge } from '@/components/apps/music-vip-badge';
@@ -53,6 +53,8 @@ import {
 } from '@/lib/ios/music-api';
 import type { PeekPlaylist, PeekSong } from '@/lib/phone-peek';
 import type { PeekPageCtx } from './pages';
+// v4.9.89 一起听里替 TA 发的消息也要记行动日志（TA 在真实聊天里知道是自己对象替发的）
+import { pushPeekAction } from './peek-store';
 
 // ---------------- 页内共用小件（同 pages.tsx / owner-pages-a 的写法，不导出） ----------------
 
@@ -907,6 +909,8 @@ function PeekPlayer({
   onMode,
   onQueue,
   onComment,
+  togetherActive = false,
+  onOpenTogether,
 }: {
   now: NowSong;
   playing: boolean;
@@ -931,6 +935,9 @@ function PeekPlayer({
   onMode: () => void;
   onQueue: () => void;
   onComment: () => void;
+  /** v4.9.89 一起听胶囊（与机主会话活跃时显示在顶栏下方，点开一起听界面——机主同款入口） */
+  togetherActive?: boolean;
+  onOpenTogether?: () => void;
 }) {
   const real = typeof dur === 'number' && dur > 0;
   const prog = fakeProgress(now.song);
@@ -1001,6 +1008,21 @@ function PeekPlayer({
           <div className="flex min-w-0 flex-1 items-center justify-center" />
           <span className="w-6" />
         </div>
+
+        {/* v4.9.89 一起听入口胶囊（与机主的一起听会话活跃时出现；机主音乐 App 同款入口） */}
+        {togetherActive && (
+          <button
+            type="button"
+            onClick={onOpenTogether}
+            aria-label="打开一起听"
+            data-testid="peek-music-together-entry"
+            className="mx-auto mb-1 flex shrink-0 items-center gap-2 rounded-full bg-white/10 px-4 py-2 text-[12px] font-medium text-white ring-1 ring-white/15 backdrop-blur-xl transition active:scale-95"
+          >
+            <Headphones className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
+            正在和机主一起听
+            <span aria-hidden="true" className="">›</span>
+          </button>
+        )}
 
         {/* 歌词视图（v4.9.86 机主令「音乐真播放时显示滚动歌词」：仿网易云歌词页——
             头部歌名/歌手即顶栏、当前行高亮放大自动居中、其余行淡出聚焦、点歌词区任意处回黑胶） */}
@@ -1262,81 +1284,62 @@ function useTogetherWith(ctx: PeekPageCtx) {
   return { tg: active ? tg : null, current, playing, position, duration, active };
 }
 
-/** 首页「正在和机主一起听」横幅（双头像叠加 + 耳机徽标 + 真实当前歌 + 累计时长/距离） */
-function TaTogetherBanner({ ctx, onOpen }: { ctx: PeekPageCtx; onOpen: () => void }) {
+/** v4.9.89 机主令「一起听不要在首页显示」：首页横幅（TaTogetherBanner）整体退役——
+ *  一起听入口移进播放页的「正在和机主一起听」胶囊（机主音乐 App 同款入口） */
+
+/** 一起听界面（v4.9.89 机主令「音乐APP一起听让他和机主的UI一样」：克隆机主音乐 App 一起听聊天视图
+ *  （网易云同款）——小黑胶（随真实播放转/停）+ 歌名/歌手行 + TogetherHead 双头像胶囊 +
+ *  消息流（双方同款深灰半透明气泡）+ 底部输入条（说点什么… + 笑脸/红色发送 + 推荐入口）；
+ *  在 TA 的手机里发消息 = 替 TA 说 → 真落进一起听会话（机主的音乐 App 同步看到），行动日志同记 */
+function PeekTogetherPlayer({ ctx, onBack, onToast }: { ctx: PeekPageCtx; onBack: () => void; onToast: (m: string) => void }) {
   const { tg, current, playing } = useTogetherWith(ctx);
   const taAvatar = useTaAvatar(ctx.contact);
+  const msgs = useMusic((s) => s.togetherMsgs);
+  const [draft, setDraft] = useState('');
+  const listRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const el = listRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [msgs.length]);
   if (!tg) return null;
-  const song = current ? `${current.name}` : '';
-  const artist = current ? songArtistText(current) : '';
-  return (
-    <div className="mx-4 mb-4 mt-1 overflow-hidden rounded-2xl bg-white shadow-[0_6px_22px_rgba(0,0,0,0.10)] ring-1 ring-black/[0.04] dark:bg-zinc-800/90 dark:ring-white/10">
-      <button
-        type="button"
-        onClick={onOpen}
-        aria-label="打开一起听播放页"
-        className="flex w-full items-center gap-3 px-4 py-3.5 text-left transition active:scale-[0.99]"
-      >
-        {/* 双头像叠加（机主在前 TA 在后） + 右下耳机徽标 */}
-        <span className="relative shrink-0">
-          <span className="grid h-11 w-11 place-items-center overflow-hidden rounded-full bg-[#FFE8E8] ring-2 ring-white dark:bg-zinc-700">
-            {ctx.ownerAvatar ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={ctx.ownerAvatar} alt="" className="h-full w-full object-cover" />
-            ) : (
-              <DefaultAvatar size={44} />
-            )}
-          </span>
-          <span className="absolute -bottom-0.5 -right-1 grid h-5 w-5 place-items-center overflow-hidden rounded-full bg-white ring-1 ring-black/10 dark:bg-zinc-900 dark:ring-white/20">
-            {taAvatar ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={taAvatar} alt="" className="h-full w-full object-cover" />
-            ) : (
-              <DefaultAvatar size={20} />
-            )}
-          </span>
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="flex items-center gap-1.5">
-            <Headphones className="h-3.5 w-3.5 shrink-0 text-[#C20C0C]" aria-hidden="true" />
-            <span className="text-[13px] font-bold text-[#C20C0C] dark:text-[#FF6B6B]">正在和机主一起听</span>
-            {playing ? (
-              <Music2 className="h-3 w-3 shrink-0 animate-pulse text-[#C20C0C]" aria-hidden="true" />
-            ) : (
-              <Pause className="h-3 w-3 shrink-0 text-zinc-400" aria-hidden="true" />
-            )}
-          </span>
-          <span className="mt-1 block truncate text-[15px] font-semibold text-zinc-900 dark:text-zinc-100">
-            {song || '正在选歌…'}{artist ? <span className="ml-1 text-[12px] font-normal text-zinc-400">{artist}</span> : null}
-          </span>
-          <span className="mt-0.5 block truncate text-[11.5px] text-zinc-400">
-            已一起听 {tgFmtDur(Date.now() - (tg.since || Date.now()))}
-            {typeof tg.distanceKm === 'number' ? ` · 相距 ${tg.distanceKm} 公里` : ''}
-          </span>
-        </span>
-        <ChevronLeft className="h-4 w-4 shrink-0 rotate-180 text-zinc-300" aria-hidden="true" />
-      </button>
-    </div>
-  );
-}
-
-/** 一起听播放页（黑胶同款沉浸底 + 真实歌名/歌手/播放态/进度；只读镜像——控制不了真实播放） */
-function PeekTogetherPlayer({ ctx, onBack, onToast }: { ctx: PeekPageCtx; onBack: () => void; onToast: (m: string) => void }) {
-  const { tg, current, playing, position, duration } = useTogetherWith(ctx);
-  const taAvatar = useTaAvatar(ctx.contact);
   const name = current?.name ?? '';
   const artist = current ? songArtistText(current) : '';
-  const dur = duration > 0 ? duration : 0;
-  const pos = Math.min(position, dur || position);
-  const pct = dur > 0 ? Math.min(100, (pos / dur) * 100) : 0;
-  const fmt = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
-  if (!tg) return null;
+
+  /** 替 TA 在一起听里说话：真落进会话（机主手机同步看到；联机房间以机主端为准） */
+  const sendDraft = () => {
+    const t = draft.trim();
+    if (!t) return;
+    if (tg.online) {
+      onToast('联机房间以机主的手机为准');
+      return;
+    }
+    try {
+      useMusic.setState((s) => ({
+        togetherMsgs: [...s.togetherMsgs, { id: `pk-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, role: 'peer', text: t, time: Date.now() }],
+      }));
+      setDraft('');
+      try {
+        pushPeekAction(ctx.contact.id, `在你们的一起听里替TA发了一条消息：“${t}”`);
+      } catch { /* 日志失败不阻塞 */ }
+    } catch {
+      onToast('没发出去，再试一次');
+    }
+  };
+
+  const Av = ({ src }: { src: string | null }) =>
+    src ? (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img src={src} alt="" draggable={false} className="h-9 w-9 shrink-0 rounded-full object-cover" />
+    ) : (
+      <DefaultAvatar size={36} />
+    );
+
   return (
     <div className="absolute inset-0 z-50 flex flex-col overflow-hidden" data-testid="peek-music-together-player">
       <div className="absolute inset-0 bg-gradient-to-b from-[#3C3C41] via-[#26262A] to-[#101012]" />
       <div className="absolute inset-0 bg-black/35" />
       <div className="relative z-10 flex min-h-0 flex-1 flex-col overflow-hidden">
-        {/* 顶栏：下箭头收起 + 居中标题 */}
+        {/* 顶栏：下箭头收起 + 居中标题 + 右占位（机主同款） */}
         <div className="flex items-center gap-3 px-5 pb-1 pt-[54px]">
           <button type="button" onClick={onBack} aria-label="收起一起听">
             <ChevronDown className="h-7 w-7 text-white/85" />
@@ -1345,11 +1348,11 @@ function PeekTogetherPlayer({ ctx, onBack, onToast }: { ctx: PeekPageCtx; onBack
           <span className="w-6" aria-hidden="true" />
         </div>
 
-        {/* 黑胶盘（同款纹路；随真实播放态转/停；盘标 = TA 头像） */}
-        <div className="relative flex min-h-0 flex-1 items-center justify-center px-8 pt-2">
-          <div className="relative aspect-square h-full max-h-[240px] max-w-full shrink-0">
+        {/* 小黑胶（机主聊天视图同款小盘；随真实播放态转/停；盘标 = TA 头像） */}
+        <div className="flex shrink-0 justify-center px-8 pt-1">
+          <div className="relative h-[118px] w-[118px] shrink-0">
             <div className="absolute inset-[-7%] rounded-full bg-black/30 blur-2xl" aria-hidden="true" />
-            <div className="absolute inset-0 rounded-full bg-[#060606] shadow-[0_24px_64px_rgba(0,0,0,0.6),0_4px_14px_rgba(0,0,0,0.5)] ring-1 ring-white/10" />
+            <div className="absolute inset-0 rounded-full bg-[#060606] shadow-[0_18px_44px_rgba(0,0,0,0.6)] ring-1 ring-white/10" />
             <div
               className="absolute inset-[1.8%] animate-spin overflow-hidden rounded-full [animation-duration:10s]"
               style={{
@@ -1370,14 +1373,14 @@ function PeekTogetherPlayer({ ctx, onBack, onToast }: { ctx: PeekPageCtx; onBack
           </div>
         </div>
 
-        {/* 真实歌名 + 歌手 */}
-        <div className="px-6 pb-1">
-          <h2 className="truncate text-[20px] font-bold text-white">{name || '正在选歌…'}</h2>
-          <p className="mt-1 truncate text-[12px] text-white/55">{artist}</p>
+        {/* 歌名 + 歌手（机主聊天视图同款行） */}
+        <div className="px-6 pt-2 text-center">
+          <h2 className="truncate text-[17px] font-bold text-white">{name || '正在选歌…'}</h2>
+          <p className="mt-0.5 truncate text-[11px] text-white/55">{artist}</p>
         </div>
 
         {/* TogetherHead 同款：双头像 + 耳机徽标 + 累计时长 + 距离 */}
-        <div className="mx-5 mb-1 flex items-center gap-3 rounded-full bg-white/[0.07] px-4 py-2 ring-1 ring-white/10">
+        <div className="mx-5 mt-2 flex items-center gap-3 rounded-full bg-white/[0.07] px-4 py-2 ring-1 ring-white/10">
           <span className="flex shrink-0 -space-x-2">
             <span className="grid h-7 w-7 place-items-center overflow-hidden rounded-full ring-2 ring-[#1c1c1f]">
               {ctx.ownerAvatar ? (
@@ -1403,43 +1406,74 @@ function PeekTogetherPlayer({ ctx, onBack, onToast }: { ctx: PeekPageCtx; onBack
           <Headphones className="h-4 w-4 shrink-0 text-white/70" aria-hidden="true" />
         </div>
 
-        {/* 真实进度条（跟随机主播放位置，只读） */}
-        <div className="px-6 pt-2">
-          <div className="flex items-center gap-2 text-[10px] tabular-nums text-white/50">
-            <span>{fmt(pos)}</span>
-            <div className="h-[3px] min-w-0 flex-1 overflow-hidden rounded-full bg-white/15">
-              <div className="h-full rounded-full bg-white/80" style={{ width: `${pct}%` }} />
-            </div>
-            <span>{fmt(dur)}</span>
-          </div>
+        {/* 消息流（机主 TogetherChat 同款：双方同款深灰半透明气泡；TA 手机里 TA 自己靠右） */}
+        <div ref={listRef} className="thin-scrollbar min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-3" data-testid="peek-music-tg-msgs">
+          {msgs.length === 0 ? (
+            <p className="pt-2 text-center text-[12px] leading-relaxed text-white/40">
+              正在和机主一起听这首歌
+              <br />
+              聊聊这首歌的感受吧
+            </p>
+          ) : null}
+          {msgs.map((m) => {
+            if (m.role === 'recs') return null; /* 推荐卡在 TA 手机里不重复渲染 */
+            const mine = m.role === 'peer';
+            return (
+              <div key={m.id} className={`flex items-end gap-2.5 ${mine ? 'flex-row-reverse' : ''}`}>
+                {mine ? <Av src={taAvatar} /> : <Av src={ctx.ownerAvatar} />}
+                <p
+                  className={`max-w-[72%] whitespace-pre-wrap break-words rounded-2xl bg-white/10 px-3.5 py-2.5 text-[14px] leading-relaxed text-white/95 backdrop-blur-xl ${
+                    mine ? 'rounded-br-md' : 'rounded-bl-md'
+                  }`}
+                >
+                  {m.text}
+                </p>
+              </div>
+            );
+          })}
         </div>
 
-        {/* 控制钮（只读镜像：切歌/播放都提示控制不了真实播放） */}
-        <div className="flex items-center justify-center gap-9 px-6 pb-[max(30px,env(safe-area-inset-bottom))] pt-4">
+        {/* 输入条（机主 TogetherChatInput 同款：说点什么… + 笑脸/红色发送 + 推荐入口） */}
+        <div className="flex shrink-0 items-center gap-2 px-4 pb-[max(12px,env(safe-area-inset-bottom))] pt-2">
           <button
             type="button"
-            aria-label="上一首（发不了）"
-            onClick={() => onToast('TA 的手机切不了你们的歌单')}
-            className="text-white/80 transition active:scale-90"
+            aria-label="推荐歌曲"
+            onClick={() => onToast('让TA推荐就回机主的手机里推')}
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-white/60 transition active:scale-90"
           >
-            <SkipBack className="h-8 w-8" fill="currentColor" strokeWidth={1} />
+            <ListMusic className="h-5 w-5" strokeWidth={1.9} />
           </button>
-          <button
-            type="button"
-            aria-label={playing ? '暂停（控制不了）' : '播放（控制不了）'}
-            onClick={() => onToast('在 TA 的手机里可控制不了机主的播放')}
-            className="relative grid h-[62px] w-[62px] place-items-center rounded-full bg-white/95 text-[#C20C0C] shadow-[0_10px_30px_rgba(0,0,0,0.5)] transition active:scale-95"
-          >
-            {playing ? <Pause className="h-8 w-8" fill="currentColor" /> : <Play className="h-8 w-8 translate-x-[2px]" fill="currentColor" />}
-          </button>
-          <button
-            type="button"
-            aria-label="下一首（发不了）"
-            onClick={() => onToast('TA 的手机切不了你们的歌单')}
-            className="text-white/80 transition active:scale-90"
-          >
-            <SkipForward className="h-8 w-8" fill="currentColor" strokeWidth={1} />
-          </button>
+          <div className="flex h-10 min-w-0 flex-1 items-center rounded-full bg-white/10 px-4 ring-1 ring-white/10">
+            <input
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.nativeEvent.isComposing) sendDraft();
+              }}
+              placeholder="说点什么…"
+              aria-label="一起听聊天输入"
+              className="w-full bg-transparent text-[14px] text-white outline-none placeholder:text-white/35"
+            />
+          </div>
+          {draft.trim() ? (
+            <button
+              type="button"
+              aria-label="发送"
+              onClick={sendDraft}
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#C20C0C] text-white transition active:scale-90"
+            >
+              <SendHorizonal className="h-4 w-4" strokeWidth={2.2} />
+            </button>
+          ) : (
+            <button
+              type="button"
+              aria-label="表情"
+              onClick={() => onToast('一起听里就先发表情啦')}
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-white/60 transition active:scale-90"
+            >
+              <Smile className="h-5 w-5" strokeWidth={1.9} />
+            </button>
+          )}
         </div>
       </div>
     </div>
@@ -1458,8 +1492,10 @@ export function PeekMusicPage({ ctx }: { ctx: PeekPageCtx }) {
   const [tab, setTab] = useState<PeekTab>('home');
   const [openPlaylist, setOpenPlaylist] = useState<PeekPlaylist | null>(null);
   const [openPlayer, setOpenPlayer] = useState<NowSong | null>(null);
-  /** v4.9.83 一起听播放页（与机主会话活跃时从首页横幅进入） */
+  /** v4.9.83 一起听界面（与机主会话活跃时从播放页胶囊进入；v4.9.89 首页横幅退役） */
   const [togetherOpen, setTogetherOpen] = useState(false);
+  /** v4.9.89 播放页一起听胶囊：与机主的一起听会话是否活跃（订阅全局 useMusic） */
+  const together = useTogetherWith(ctx);
   /** 迷你条数据 = 最近一次在播放页看过的歌 */
   const [miniSong, setMiniSong] = useState<NowSong | null>(null);
   const [mode, setMode] = useState<'shuffle' | 'repeat'>('shuffle');
@@ -1820,10 +1856,7 @@ export function PeekMusicPage({ ctx }: { ctx: PeekPageCtx }) {
                   </button>
                 </div>
 
-                {/* v4.9.83 机主令「如果我和他在一起听，那查手机音乐APP也同样在一起听」：
-                    与机主的一起听会话活跃时，首页顶部显示真实同步横幅（点开一起听播放页） */}
-                <TaTogetherBanner ctx={ctx} onOpen={() => setTogetherOpen(true)} />
-
+                {/* v4.9.89 机主令「一起听不要在首页显示」：首页横幅退役——入口移到播放页胶囊（机主同款） */}
                 {/* v4.9.86 机主令「首页要和机主的音乐APP一样」：每日推荐方形圆角大卡（机主同款）——
                     背景=今日推荐第一首歌的真实封面，深色渐变压底，右侧白色播放圆钮点开直接播 */}
                 {dailyPicks.length > 0 && (
@@ -2399,6 +2432,8 @@ export function PeekMusicPage({ ctx }: { ctx: PeekPageCtx }) {
           onMode={cycleMode}
           onQueue={() => showToast('TA 的播放列表就这些歌')}
           onComment={() => showToast('TA 的评论区就先不翻了')}
+          togetherActive={together.active}
+          onOpenTogether={() => setTogetherOpen(true)}
         />
       )}
 

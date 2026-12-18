@@ -13,6 +13,7 @@
 
 import { kvGet, kvSet } from '@/lib/ios/idb-kv';
 import type { BubbleAppStyle, BubbleStyleKind } from '@/lib/ios/bubble-style';
+import type { IconStyle } from '@/lib/ios/store';
 import type { PeekWalletBill } from '@/lib/phone-peek';
 
 // ---------------- 支付密码 ----------------
@@ -191,20 +192,30 @@ export function applyPeekIncome(cid: string, amount: number, title: string): voi
 
 export const peekWxStyleKey = (cid: string) => `phone-peek-wx-style:${cid}`;
 
-/** TA 手机微信的气泡装扮（默认经典绿）；存 BubbleAppStyle（bubbleVisual 直接可用） */
-export function loadPeekWxStyle(cid: string): BubbleAppStyle {
+/** TA 手机微信的气泡装扮（默认经典绿）；存 BubbleAppStyle（bubbleVisual 直接可用）。
+ *  v4.9.89：扩容 mineColor（气泡 Tab 自定义基色）与 css（自定义 CSS，scoped 进 TA 的手机） */
+export function loadPeekWxStyle(cid: string): BubbleAppStyle & { css?: string } {
   const raw = kvGet<unknown>(peekWxStyleKey(cid));
   const o = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
   const kinds: BubbleStyleKind[] = ['default', 'rainbow', 'frosted', 'liquid', 'retro', 'ios'];
   const kind = kinds.includes(o.kind as BubbleStyleKind) ? (o.kind as BubbleStyleKind) : 'default';
+  const mineColor = typeof o.mineColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(o.mineColor) ? o.mineColor : undefined;
+  const css = typeof o.css === 'string' ? o.css.slice(0, 20000) : undefined;
   return {
     kind,
     theme: kind === 'retro' ? 'retro' : kind === 'ios' ? 'ios' : kind === 'liquid' ? 'liquid' : 'default',
+    ...(mineColor ? { mineColor } : {}),
+    ...(css ? { css } : {}),
   };
 }
 
-export function savePeekWxStyle(cid: string, style: BubbleAppStyle): void {
-  kvSet(peekWxStyleKey(cid), { kind: style.kind });
+export function savePeekWxStyle(cid: string, style: BubbleAppStyle & { css?: string }): void {
+  kvSet(peekWxStyleKey(cid), {
+    kind: style.kind,
+    theme: style.theme,
+    ...(style.mineColor ? { mineColor: style.mineColor } : {}),
+    ...(style.css ? { css: style.css } : {}),
+  });
 }
 
 // ---------------- 亲属卡增量（「我」替 TA 送出去的亲属卡） ----------------
@@ -229,6 +240,33 @@ export function pushPeekFc(cid: string, card: PeekFcExtra): void {
   const list = loadPeekFc(cid);
   list.push(card);
   kvSet(peekFcKey(cid), list.slice(-10));
+}
+
+// ---------------- TA 手机外观（v4.9.89 机主令「主题里让用户可以选择图标还有外观」） ----------------
+
+/** TA 手机的外观与图标样式（主题页选择，真生效：深色 = TA 屏内 dark 类；图标 = 主屏图标渲染） */
+export interface PeekTaLook {
+  /** light / dark / auto（缺省按 TA 哈希稳取一档） */
+  appearance: 'light' | 'dark' | 'auto';
+  /** 主屏图标样式（real / glass / liquid；缺省跟机主全局） */
+  iconStyle: IconStyle;
+}
+
+export const peekLookKey = (cid: string) => `phone-peek-look:${cid}`;
+
+export function loadPeekLook(cid: string, seed = 0): PeekTaLook {
+  const raw = kvGet<unknown>(peekLookKey(cid));
+  const o = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const appearance = o.appearance === 'dark' || o.appearance === 'auto' || o.appearance === 'light' ? o.appearance : (['light', 'dark', 'auto'] as const)[seed % 3];
+  const iconStyle = o.iconStyle === 'real' || o.iconStyle === 'glass' || o.iconStyle === 'liquid' ? o.iconStyle : undefined;
+  /** 图标兜底与主题页同口径：按联系人 id 哈希（salt 13）稳取一档 */
+  let h = 13;
+  for (let i = 0; i < cid.length; i++) h = (h * 31 + cid.charCodeAt(i)) >>> 0;
+  return { appearance, iconStyle: iconStyle ?? ((['real', 'glass', 'liquid'] as const)[h % 3] as IconStyle) };
+}
+
+export function savePeekLook(cid: string, look: PeekTaLook): void {
+  kvSet(peekLookKey(cid), look);
 }
 
 // ---------------- 真实聊天的感知块（TA 知道机主翻过/用过 TA 的手机） ----------------

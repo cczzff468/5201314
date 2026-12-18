@@ -941,7 +941,7 @@ export function PeekCouplePage({ ctx }: { ctx: PeekPageCtx }) {
             {/* TA 一个人的抽牌（机主令：人设记忆上下文生成——单人抽的按 TA 人设虚构） */}
             {tarotCards.length > 0 ? (
               <>
-                <p className="px-1 text-[13px] font-semibold text-[#6e6e76] dark:text-zinc-300">{charName} 一个人抽的牌 · 按人设生成</p>
+                <p className="px-1 text-[13px] font-semibold text-[#6e6e76] dark:text-zinc-300">{charName} 一个人抽的牌</p>
                 <div className="mt-2 flex flex-col gap-2.5">
                   {tarotCards.map((c, i) => (
                     <div key={`tc-${i}`} className={PC_CARD}>
@@ -1556,7 +1556,7 @@ export function PeekCouplePage({ ctx }: { ctx: PeekPageCtx }) {
             );
           })}
         </div>
-        <p className="mt-3 text-center text-[11px] text-[#9a9aa2] dark:text-zinc-500">照片由 AI 按 TA 人设生成 · 在 TA 的相册 App 里还能生成真实照片</p>
+        {/* v4.9.89 机主令：AI 生成提示删除 */}
       </PcShell>
     );
   };
@@ -2988,7 +2988,7 @@ export function PeekMeituanPage({ ctx }: { ctx: PeekPageCtx }) {
             {busy && view.length === 0 ? (
               <p className="flex items-center justify-center gap-1.5 py-6 text-[12px] text-black/40">
                 <RefreshCw className="h-4 w-4 animate-spin text-[#FFC300]" aria-hidden="true" />
-                AI 正在翻订单…
+                正在翻订单…
               </p>
             ) : ordersTab === '待付款' ? (
               cartQ.length === 0 ? (
@@ -3113,7 +3113,7 @@ export function PeekMeituanPage({ ctx }: { ctx: PeekPageCtx }) {
               <>
                 <p className="flex items-center justify-center gap-1.5 py-3 text-[12px] text-black/40">
                   <RefreshCw className="h-4 w-4 animate-spin text-[#FFC300]" aria-hidden="true" />
-                  AI 正在翻 TA 的美团…
+                  正在翻 TA 的美团…
                 </p>
                 <div className="columns-2 gap-2 px-2 pb-2">
                   {Array.from({ length: 4 }).map((_, i) => (
@@ -3280,7 +3280,7 @@ export function PeekMeituanPage({ ctx }: { ctx: PeekPageCtx }) {
               busy ? (
                 <p className="flex items-center justify-center gap-1.5 py-12 text-[12px] text-black/40">
                   <RefreshCw className="h-4 w-4 animate-spin text-[#FFC300]" aria-hidden="true" />
-                  AI 正在翻 TA 的购物车…
+                  正在翻 TA 的购物车…
                 </p>
               ) : (
                 <div className="py-12 text-center">
@@ -4638,7 +4638,7 @@ export function PeekTaobaoPage({ ctx }: { ctx: PeekPageCtx }) {
             {busy && view.length === 0 ? (
               <p className="flex items-center justify-center gap-1.5 py-6 text-[12px] text-black/40">
                 <RefreshCw className="h-4 w-4 animate-spin text-[#FF5000]" aria-hidden="true" />
-                AI 正在翻订单…
+                正在翻订单…
               </p>
             ) : odRows.length === 0 ? (
               <div className="grid place-items-center bg-white py-16">
@@ -4811,7 +4811,7 @@ export function PeekTaobaoPage({ ctx }: { ctx: PeekPageCtx }) {
               <>
                 <p className="flex items-center justify-center gap-1.5 py-3 text-[12px] text-black/40">
                   <RefreshCw className="h-4 w-4 animate-spin text-[#FF5000]" aria-hidden="true" />
-                  AI 正在翻 TA 的购物车和订单…
+                  正在翻 TA 的购物车和订单…
                 </p>
                 <div className="columns-2 gap-2 px-2 pb-2">
                   {Array.from({ length: 4 }).map((_, i) => (
@@ -4897,7 +4897,7 @@ export function PeekTaobaoPage({ ctx }: { ctx: PeekPageCtx }) {
           {busy && view.length === 0 ? (
             <p className="flex items-center justify-center gap-1.5 py-8 text-[12px] text-black/40">
               <RefreshCw className="h-4 w-4 animate-spin text-[#FF5000]" aria-hidden="true" />
-              AI 正在翻 TA 的足迹…
+              正在翻 TA 的足迹…
             </p>
           ) : view.length === 0 ? (
             <p className="py-10 text-center text-[14px] text-black/40">TA 很少刷淘宝视频，购物车倒是塞了不少</p>
@@ -4952,7 +4952,7 @@ export function PeekTaobaoPage({ ctx }: { ctx: PeekPageCtx }) {
           {busy && view.length === 0 ? (
             <p className="flex items-center justify-center gap-1.5 py-8 text-[12px] text-black/40">
               <RefreshCw className="h-4 w-4 animate-spin text-[#FF5000]" aria-hidden="true" />
-              AI 正在翻 TA 的消息…
+              正在翻 TA 的消息…
             </p>
           ) : view.length === 0 ? (
             <p className="py-10 text-center text-[14px] text-black/40">TA 的淘宝消息静悄悄的</p>
@@ -5018,7 +5018,7 @@ export function PeekTaobaoPage({ ctx }: { ctx: PeekPageCtx }) {
               busy ? (
                 <p className="flex items-center justify-center gap-1.5 py-12 text-[12px] text-black/40">
                   <RefreshCw className="h-4 w-4 animate-spin text-[#FF5000]" aria-hidden="true" />
-                  AI 正在翻 TA 的购物车…
+                  正在翻 TA 的购物车…
                 </p>
               ) : (
                 <div className="py-12 text-center">

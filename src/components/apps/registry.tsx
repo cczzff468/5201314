@@ -693,10 +693,11 @@ export function AppIconTile({ id }: { id: AppId }) {
  *  自定义图标（主题页上传）由调用方优先处理，不经过这里。
  *  variant='card'：卡片底色场景（主题页「图标样式」预览），毛玻璃/液态强制
  *  「浅磨砂/烟熏玻璃 + 白线/深灰线」不随壁纸翻转 */
-export function AppIconById({ id, variant = 'auto' }: { id: AppId; variant?: 'auto' | 'card' }) {
-  const style = useSettings((s) => s.iconStyle);
-  if (style === 'liquid') return <LiquidIcon variant={variant}>{GLYPHS[id]}</LiquidIcon>;
-  if (style === 'glass') return <LineIcon variant={variant}>{GLYPHS[id]}</LineIcon>;
+export function AppIconById({ id, variant = 'auto', style }: { id: AppId; variant?: 'auto' | 'card'; style?: IconStyle }) {
+  const globalStyle = useSettings((s) => s.iconStyle);
+  const s = style ?? globalStyle;
+  if (s === 'liquid') return <LiquidIcon variant={variant}>{GLYPHS[id]}</LiquidIcon>;
+  if (s === 'glass') return <LineIcon variant={variant}>{GLYPHS[id]}</LineIcon>;
   const image = IMAGES[id];
   if (image) return <RealIconTile src={image} />;
   return <LineIcon variant={variant}>{GLYPHS[id]}</LineIcon>;

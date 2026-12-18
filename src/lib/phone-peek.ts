@@ -34,6 +34,11 @@ export interface PeekChatLine {
   /** true = TA 自己发的（TA 手机里靠右） */
   me: boolean;
   text: string;
+  /** v4.9.89 机主令「语音和表情还有图片显示真实的」：媒体消息类型
+   *  （sticker=表情包，text=表情的意思；voice=语音，text=语音内容；image=照片，text=标题（描述）） */
+  kind?: 'text' | 'voice' | 'sticker' | 'image';
+  /** 语音时长（秒；kind=voice 用，缺省按内容估算） */
+  dur?: number;
 }
 
 export interface PeekChat {
@@ -460,7 +465,18 @@ function normWxChats(v: unknown): PeekChat[] {
       const l = obj(ln);
       const text = str(l.text, 160);
       if (!text) return null;
-      return { me: l.me === true, text };
+      /* v4.9.89：媒体行（新提示词）——kind 限量词表 + 语音时长 */
+      const kind =
+        l.kind === 'voice' || l.kind === 'sticker' || l.kind === 'image'
+          ? (l.kind as 'voice' | 'sticker' | 'image')
+          : 'text';
+      const durNum = Number(l.dur);
+      return {
+        me: l.me === true,
+        text,
+        ...(kind !== 'text' ? { kind } : {}),
+        ...(kind === 'voice' && Number.isFinite(durNum) && durNum > 0 && durNum <= 60 ? { dur: Math.round(durNum) } : {}),
+      };
     });
     if (!lines.length) return null;
     const remark = str(o.remark, 16, '');
