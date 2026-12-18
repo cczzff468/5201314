@@ -261,6 +261,21 @@ function genderLine(snap: CoupleSnap, me: string): string {
   return '';
 }
 
+/** v4.9.92 机主令「TA 写情书/备忘录只写我的昵称不写名字——昵称是天使、名字是凡凡，
+ *  他应该叫我宝宝或者凡凡；其他功能也是，不要让他写昵称」称呼红线：
+ *  情侣空间里的 me 名（meName）跟随微信昵称（如「天使」），那只是TA的显示昵称；
+ *  TA 写的一切内容（情书/回信/留言/日记/印象/卡片…）里对机主的称呼一律用爱称或真名，
+ *  绝不把昵称当称呼写出来。真名 = 全局个人信息卡的名字 profile.name（如「凡凡」）。 */
+function ownerSalute(me: string): string {
+  let real = '';
+  try {
+    real = String((useSettings.getState() as { profile?: { name?: string } }).profile?.name ?? '').trim();
+  } catch { /* 设置读取失败：只用爱称 */ }
+  return real && real !== me
+    ? `称呼红线：「${me}」只是TA的昵称/网名，TA的名字是「${real}」——你写的任何内容（信/留言/日记/卡片…）里称呼或提到TA时，一律用你平时对TA的爱称（如「宝宝」「亲爱的」）或TA的名字「${real}」，绝不把「${me}」这个昵称当称呼写出来（行文指代TA本人的地方也用名字或爱称）。`
+    : `称呼红线：你写的任何内容（信/留言/日记/卡片…）里称呼或提到${me}时，一律用你平时对TA的爱称（如「宝宝」「亲爱的」）或直接喊TA的名字，自然亲昵，不要生硬。`;
+}
+
 /** 最近的微信/QQ 聊天记录（心情日记等 AI 主动行为的素材；从会话 kv 同步读，非情侣空间内容） */
 function recentChatBlock(contactId: string | undefined, channel: CoupleChannel, me: string, ta: string): string {
   if (!contactId) return '';
@@ -1421,6 +1436,7 @@ function llmSystem(p: TaPersona, me: string, snap: CoupleSnap): string {
     p.persona ? `你的性格/说话风格：${cut(p.persona, 120)}` : '',
     p.background ? `你的背景：${cut(p.background, 100)}` : '',
     genderLine(snap, me),
+    ownerSalute(me),
     `你们在情侣空间里的共享记忆：${snapDigest(snap, me, ta) || '刚刚开始，还很空白'}。`,
     // 第十六轮：AI 动态状态（情绪+作息）——情侣空间里的行为（日记/情书/留言…）也带着当前心情
     currentPartnerId ? buildDynamicStateBlocks(currentPartnerId) : '',
@@ -1688,6 +1704,7 @@ async function aiTickMood(snap: CoupleSnap, me: string, ta: string, p: TaPersona
     p.persona ? `你的性格/说话风格：${cut(p.persona, 120)}` : '',
     p.background ? `你的背景：${cut(p.background, 100)}` : '',
     genderLine(snap, me),
+    ownerSalute(me),
     memBlock ? `【你们的记忆碎片】\n${cut(memBlock, 700)}` : '',
     chatBlock ? `【你们最近的聊天记录】\n${chatBlock}` : '',
     '要求：像真人写日记，根据你今天的生活、你们最近聊天的话题和你的心情来写；素材只能来自你的人设、你们的记忆碎片和最近的聊天记录；不要提情侣空间 App 里的任何功能或内容（想你打卡/标签/协议/问答/相册/小树/轨迹等都不许出现）；口语、简短、真诚；禁止 emoji/表情符号；禁止 markdown。',
@@ -2072,6 +2089,7 @@ async function aiTickHundred(snap: CoupleSnap, me: string, ta: string, p: TaPers
     p.persona ? `你的性格/说话风格：${cut(p.persona, 120)}` : '',
     p.background ? `你的背景：${cut(p.background, 100)}` : '',
     genderLine(snap, me),
+    ownerSalute(me),
     memBlock ? `【你们的记忆碎片】\n${cut(memBlock, 700)}` : '',
     chatBlock ? `【你们最近在微信/QQ里聊过的话题】\n${cut(chatBlock, 320)}` : '',
     `你们在「100件小事」清单里还有这些没完成：\n${listText}`,
@@ -2139,7 +2157,7 @@ export async function aiReadLetter(letterId: string, text: string): Promise<{ co
   try {
     const raw = await llmUserFirst(
       `${llmSystem(p, me, snap)}\n场景：${me}写了一封情书寄给你（情侣空间「情书」里），你要认真读完：在信下面写一条留言，再写一封回信寄回去。${memBlock ? `\n【你们的记忆碎片】\n${cut(memBlock, 400)}` : ''}${chatCtx ? `\n【你们最近在微信/QQ里聊过的话题】\n${cut(chatCtx, 320)}` : ''}`,
-      `信的全文：\n"""\n${cut(text, 620)}\n"""\n请以「${ta}」的身份读完这封信，输出 JSON：\n{"comment":"在信下面写的一条留言（28字内，口语；必须接住信里具体的某句话/某件事，贴人设与你们的记忆；禁止敷衍、禁止空洞夸、禁止emoji）",\n"reply":"你写给${me}的回信全文（130~200字，像真正的回信：开头称呼${me}；正文一段一段接住信里的话、写你读信时的心情和此刻在做什么、你们的共同记忆、想${me}的地方；结尾一句只属于你们的话；像手写的信，禁止列表/markdown/emoji）"}。只输出 JSON。`,
+      `信的全文：\n"""\n${cut(text, 620)}\n"""\n请以「${ta}」的身份读完这封信，输出 JSON：\n{"comment":"在信下面写的一条留言（28字内，口语；必须接住信里具体的某句话/某件事，贴人设与你们的记忆；禁止敷衍、禁止空洞夸、禁止emoji）",\n"reply":"你写给${me}的回信全文（130~200字，像真正的回信：开头称呼按称呼红线（爱称或名字，不喊昵称「${me}」）；正文一段一段接住信里的话、写你读信时的心情和此刻在做什么、你们的共同记忆、想${me}的地方；结尾一句只属于你们的话；像手写的信，禁止列表/markdown/emoji）"}。只输出 JSON。`,
     );
     const j = extractJson<{ comment?: string; reply?: string }>(raw);
     return {
@@ -2273,7 +2291,7 @@ async function aiTickLetter(snap: CoupleSnap, me: string, ta: string, p: TaPerso
   // 第五十八轮：先让 TA 自己决定今天想不想写信（同一轮里顺带把信写好），不再硬性隔 3 天
   const lastTa = (snap.aiLetters ?? [])[0];
   const lastTaAgo = lastTa ? Math.max(0, Math.floor((Date.now() - lastTa.at) / 86400000)) : null;
-  const WRITE_SPEC = `想写就写一封（130~200字）：开头称呼${me}；正文写你最近真实的生活小事、突然想${me}的瞬间、从上面的共享记忆/记忆碎片/最近聊天里挑一件具体的、只有你们俩才懂的小事写进去、想和${me}一起做的一件事；结尾一句只属于你们的话。像真的提笔写的信，贴合你的人设与你们的真实近况；绝对禁止空话套话；禁止列表、markdown、emoji。`;
+  const WRITE_SPEC = `想写就写一封（130~200字）：开头称呼按称呼红线（爱称或名字，不喊昵称「${me}」）；正文写你最近真实的生活小事、突然想${me}的瞬间、从上面的共享记忆/记忆碎片/最近聊天里挑一件具体的、只有你们俩才懂的小事写进去、想和${me}一起做的一件事；结尾一句只属于你们的话。像真的提笔写的信，贴合你的人设与你们的真实近况；绝对禁止空话套话；禁止列表、markdown、emoji。`;
   let raw = '';
   try {
     raw = await llmUserFirst(
@@ -2362,7 +2380,7 @@ export function aiWriteLetterOnRequest(contactId: string, channel: CoupleChannel
         try {
           text = await llmUserFirst(
             `${llmSystem(p, me, snap)}${shared ? `\n【你们的共享记忆】\n${cut(shared, 380)}` : ''}${memBlock ? `\n【你们的记忆碎片】\n${cut(memBlock, 400)}` : ''}${chatCtx ? `\n【你们最近在微信/QQ里聊过的话题】\n${cut(chatCtx, 320)}` : ''}`,
-            `${me}刚刚在${channel === 'wx' ? '微信' : 'QQ'}里让你写一封情书给${me}，你答应了——现在就提笔写。写一封（130~200字）：开头称呼${me}；正文写你最近真实的生活小事、突然想${me}的瞬间、从上面的共享记忆/记忆碎片/最近聊天里挑一件具体的、只有你们俩才懂的小事写进去、想和${me}一起做的一件事；结尾一句只属于你们的话。像真的提笔写的信，贴合你的人设；绝对禁止空话套话；禁止列表、markdown、emoji。只输出信的正文。`,
+            `${me}刚刚在${channel === 'wx' ? '微信' : 'QQ'}里让你写一封情书给${me}，你答应了——现在就提笔写。写一封（130~200字）：开头称呼按称呼红线（爱称或名字，不喊昵称「${me}」）；正文写你最近真实的生活小事、突然想${me}的瞬间、从上面的共享记忆/记忆碎片/最近聊天里挑一件具体的、只有你们俩才懂的小事写进去、想和${me}一起做的一件事；结尾一句只属于你们的话。像真的提笔写的信，贴合你的人设；绝对禁止空话套话；禁止列表、markdown、emoji。只输出信的正文。`,
           );
         } catch {
           /* 兜底 */
@@ -2690,6 +2708,7 @@ async function autonomyDecide(contactId: string, me: string, ta: string): Promis
     p.persona ? `你的性格/说话风格：${cut(p.persona, 120)}` : '',
     p.background ? `你的背景：${cut(p.background, 100)}` : '',
     genderLine(snap, me),
+    ownerSalute(me),
     `你们在情侣空间里的共同记忆：${snapDigest(snap, me, ta) || '还比较空白'}。`,
     memBlock ? `【你们的记忆碎片】\n${cut(memBlock, 500)}` : '',
     chatBlock ? `【你们最近在微信/QQ里聊过的话题】\n${cut(chatBlock, 260)}` : '',

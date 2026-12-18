@@ -131,6 +131,7 @@ const DDZ_KEYFRAMES = `
 @keyframes ddzFlash { 0% { opacity: .7; } 100% { opacity: 0; } }
 @keyframes ddzShake { 0%,100% { transform: translate(0,0); } 20% { transform: translate(-7px,4px); } 40% { transform: translate(6px,-5px); } 60% { transform: translate(-5px,3px); } 80% { transform: translate(4px,-2px); } }
 @keyframes ddzRays { to { transform: rotate(360deg); } }
+@keyframes ddzBottomIn { from { transform: rotateY(180deg) translateY(-8px); opacity: 0; } to { transform: rotateY(0) translateY(0); opacity: 1; } }
 @keyframes ddzSlideR { from { transform: translateX(40px); opacity: 0; } }
 @keyframes ddzSlideUp { from { transform: translateY(36px); opacity: 0; } }
 @keyframes ddzPopIn { from { transform: scale(.72); opacity: 0; } }
@@ -809,13 +810,24 @@ function TableView({ seats, phase, bidStage, bottom, multiplier, baseUnit, myHan
             定地主后亮底牌（v4.9.57：底牌在定地主那刻就已并入地主手牌，「底牌归地主」金徽已按机主令删除） */}
         {bottom.cards.length > 0 && (
           <div className="absolute left-1/2 top-0 z-30 flex -translate-x-1/2 flex-col items-center">
-            <div className="flex">
+            {/* v4.9.92 美化：定地主亮底牌的高光时刻——逐张翻亮动画 + 玻璃托盘 + 底牌小签 */}
+            <div className={`flex ${bottom.revealed ? 'rounded-b-xl bg-white/20 px-2.5 py-1.5 shadow-[0_4px_14px_rgba(9,42,74,0.35)] backdrop-blur-sm' : ''}`}>
               {bottom.cards.map((c, i) => (
-                <div key={i} style={{ marginLeft: i > 0 ? -14 : 0, zIndex: 40 + i }}>
+                <div
+                  key={`${i}-${bottom.revealed ? 'open' : 'hide'}`}
+                  style={{
+                    marginLeft: i > 0 ? -14 : 0,
+                    zIndex: 40 + i,
+                    ...(bottom.revealed ? { animation: `ddzBottomIn .34s cubic-bezier(.2,.9,.3,1.2) ${i * 90}ms both` } : {}),
+                  }}
+                >
                   {bottom.revealed ? <CardFace id={c} size="bottom" /> : <CardBack size="bottom" />}
                 </div>
               ))}
             </div>
+            {bottom.revealed && (
+              <span className="mt-0.5 rounded-full bg-black/35 px-2 py-px text-[9.5px] font-bold tracking-widest text-white/85 backdrop-blur-sm">底牌</span>
+            )}
           </div>
         )}
 
@@ -989,6 +1001,7 @@ function TableView({ seats, phase, bidStage, bottom, multiplier, baseUnit, myHan
                       marginLeft: i > 0 ? -overlap : 0,
                       zIndex: i, // 递增：后牌在上——前牌右缘被压、后牌角标可见
                       transform: `translateY(${-selUp}px)`,
+                      transition: 'transform .12s ease-out', // v4.9.92 美化：选牌上浮不再生硬跳变
                       animation: 'ddzDeal .42s cubic-bezier(.2,.85,.3,1) both',
                       animationDelay: `${i * 26}ms`,
                     }}
@@ -1036,7 +1049,16 @@ function ResultPanel({ title, sub, rows, onRestart, onExit, myWin }: {
   title: string; sub?: string; rows: ReactNode; onRestart: () => void; onExit: () => void; myWin: boolean;
 }) {
   return (
-    <div className={`relative w-full max-w-[380px] overflow-hidden rounded-3xl border border-white/80 bg-white/88 p-5 text-center shadow-[0_14px_44px_rgba(24,36,54,0.16)] backdrop-blur-2xl`} style={{ animation: 'ddzPopIn .3s cubic-bezier(.2,.9,.3,1.2) both' }}>
+    <div
+      className={`relative w-full max-w-[380px] overflow-hidden rounded-3xl border bg-white/95 p-5 pt-[24px] text-center shadow-[0_24px_60px_rgba(9,42,74,0.35)] backdrop-blur-2xl ${myWin ? 'border-2 border-[#f0b429]/60' : 'border-white/80'}`}
+      style={{ animation: 'ddzPopIn .3s cubic-bezier(.2,.9,.3,1.2) both' }}
+    >
+      {/* v4.9.92 美化：胜局金蓝渐变顶饰条 / 负局海蓝条 */}
+      <span
+        aria-hidden="true"
+        className="absolute inset-x-0 top-0 h-[6px]"
+        style={{ background: myWin ? 'linear-gradient(90deg,#f5b73d,#ffd88f,#2f6bdf)' : 'linear-gradient(90deg,#1173b4,#5ec3ef,#1173b4)' }}
+      />
       {myWin && (
         <div
           className="pointer-events-none absolute -inset-16"
@@ -1048,20 +1070,26 @@ function ResultPanel({ title, sub, rows, onRestart, onExit, myWin }: {
           }}
         />
       )}
-      <div className={`relative flex items-center justify-center gap-2 text-[24px] font-black tracking-wide ${myWin ? 'text-[#2f6bdf]' : 'text-[#0e2a45]'}`}>
-        {myWin ? <Trophy className="h-7 w-7 text-[#2f6bdf] drop-shadow" /> : <X className="h-6 w-6 text-[#3d5a74]" />}
+      <div className={`relative flex items-center justify-center gap-2 text-[24px] font-black tracking-wide ${myWin ? 'bg-gradient-to-b from-[#f5b73d] to-[#2f6bdf] bg-clip-text text-transparent' : 'text-[#0e2a45]'}`}>
+        {myWin ? (
+          <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-[#2f6bdf]/12">
+            <Trophy className="h-6 w-6 text-[#f0b429] drop-shadow" />
+          </span>
+        ) : (
+          <X className="h-6 w-6 text-[#3d5a74]" />
+        )}
         {title}
       </div>
       {sub && <div className="relative mt-1 text-[12px] font-medium text-[#3d5a74]">{sub}</div>}
       <div className="relative mt-3 space-y-1.5">{rows}</div>
-      <button type="button" onClick={onRestart} className={`relative mt-4 flex w-full items-center justify-center gap-2 rounded-full py-2.5 text-[15px] font-bold active:scale-95 ${BLUE_BTN}`}>
+      <button type="button" onClick={onRestart} className="relative mt-4 flex w-full items-center justify-center gap-2 rounded-full bg-gradient-to-b from-[#3d7bf5] to-[#2f6bdf] py-2.5 text-[15px] font-bold text-white shadow-[0_6px_18px_rgba(47,107,223,0.45)] transition active:scale-95">
         <Sparkles className="h-4 w-4" /> 再来一局
       </button>
       {/* v4.9.61 机主令「本局结果弹窗再来一局下面添加一个返回」 */}
       <button
         type="button"
         onClick={onExit}
-        className="relative mt-2.5 flex w-full items-center justify-center gap-2 rounded-full border border-[#12314e]/15 bg-white/70 py-2 text-[14px] font-bold text-[#0e2a45] active:scale-95"
+        className="relative mt-2.5 flex w-full items-center justify-center gap-2 rounded-full border border-white/70 bg-white/70 py-2 text-[14px] font-bold text-[#0e2a45] backdrop-blur-xl transition active:scale-95"
       >
         <ChevronLeft className="h-4 w-4" /> 返回
       </button>
@@ -1506,7 +1534,7 @@ function DdzPanelShell({ title, onClose, children }: { title: string; onClose: (
   return (
     <div className="absolute inset-0 z-40 flex flex-col pt-[54px]" style={{ animation: 'ddzPopIn .18s ease-out both', background: OCEAN_BG }}>
       <div className="pointer-events-none absolute inset-0" style={{
-        background: 'repeating-linear-gradient(45deg, rgba(255,255,255,0.045) 0 3px, transparent 3px 9px), repeating-linear-gradient(-45deg, rgba(255,255,255,0.045) 0 3px, transparent 3px 9px)',
+        background: 'repeating-linear-gradient(45deg, rgba(255,255,255,0.026) 0 3px, transparent 3px 9px), repeating-linear-gradient(-45deg, rgba(255,255,255,0.026) 0 3px, transparent 3px 9px)',
       }} />
       <div className="relative flex h-[52px] shrink-0 items-center justify-between px-4">
         <span className={`text-[17px] font-black ${INK}`}>{title}</span>
@@ -1857,7 +1885,7 @@ function DdzLobby({ room, onToast, onExit, setSheet }: {
   return (
     <div className="relative flex h-full w-full flex-col" style={{ background: OCEAN_BG }}>
       <div className="pointer-events-none absolute inset-0" style={{
-        background: 'repeating-linear-gradient(45deg, rgba(255,255,255,0.045) 0 3px, transparent 3px 9px), repeating-linear-gradient(-45deg, rgba(255,255,255,0.045) 0 3px, transparent 3px 9px)',
+        background: 'repeating-linear-gradient(45deg, rgba(255,255,255,0.026) 0 3px, transparent 3px 9px), repeating-linear-gradient(-45deg, rgba(255,255,255,0.026) 0 3px, transparent 3px 9px)',
       }} />
       <IOSNavBar
         title="斗地主房间"
@@ -1887,8 +1915,8 @@ function DdzLobby({ room, onToast, onExit, setSheet }: {
               if (!m) {
                 return (
                   <div key={`slot-${i}`} className="flex w-[92px] flex-col items-center gap-1.5">
-                    <span className="flex h-[62px] w-[62px] items-center justify-center rounded-full border-[1.5px] border-dashed border-[#9aa1aa]/70 bg-white/50">
-                      <Plus className="h-5 w-5 text-[#9aa1aa]" />
+                    <span className="flex h-[62px] w-[62px] items-center justify-center rounded-full border-[1.5px] border-dashed border-[#7fa8c9]/80 bg-white/45">
+                      <Plus className="h-5 w-5 text-[#7fa8c9]" />
                     </span>
                     <span className="text-[11px] font-medium text-[#557089]">等待加入</span>
                   </div>
@@ -3049,13 +3077,22 @@ function OnlineGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m
         const sc = ddz?.result?.scores[i] ?? 0;
         const r = resolveMember(m);
         return (
-          <div key={m.id} className="flex items-center justify-between rounded-xl bg-white/75 px-3 py-2 text-[13px] font-medium text-[#0e2a45]">
+          <div
+            key={m.id}
+            className={`flex items-center justify-between rounded-xl px-3 py-2 text-[13px] font-medium text-[#0e2a45] ${
+              m.id === landlord?.id
+                ? 'border-l-[3px] border-[#f0b429] bg-white/80'
+                : m.isMe
+                  ? 'bg-[#2f6bdf]/10 ring-1 ring-[#2f6bdf]/25'
+                  : 'bg-white/75'
+            }`}
+          >
             <span className="flex items-center gap-1.5 truncate">
               <AvatarImg src={r.avatar} name={r.name} size={22} shape="circle" noText={r.noText} />
               {r.name}
               {m.id === landlord?.id && <Crown className="h-3 w-3 text-[#f0b429]" />}
             </span>
-            <span className={`font-bold tabular-nums ${sc > 0 ? 'text-[#0f8a3d]' : sc < 0 ? 'text-[#d6362b]' : 'text-[#3d5a74]'}`}>
+            <span className={`rounded-full px-2 py-0.5 font-bold tabular-nums ${sc > 0 ? 'bg-[#e2f5e9] text-[#0f8a3d]' : sc < 0 ? 'bg-[#fdecec] text-[#d6362b]' : 'text-[#3d5a74]'}`}>
               {sc > 0 ? '+' : ''}{sc}
             </span>
           </div>
@@ -3213,7 +3250,7 @@ function OnlineGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m
             resultPanel={ended && ddz?.result ? (
               <ResultPanel
                 title={myWin ? '胜利！' : '惜败'}
-                sub={ddz.result.landlordWon ? '地主赢了' : '农民赢了'}
+                sub={`${ddz.result.landlordWon ? '地主赢了' : '农民赢了'} · 本局 ${ddz.multiplier || 1} 倍${ddz.bombCount ? ` · 炸弹 ×${ddz.bombCount}` : ''}`}
                 myWin={myWin}
                 rows={resultRows}
                 onRestart={() => void restart()}

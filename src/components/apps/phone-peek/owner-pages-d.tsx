@@ -55,6 +55,8 @@ import type { PeekPlaylist, PeekSong } from '@/lib/phone-peek';
 import type { PeekPageCtx } from './pages';
 // v4.9.89 一起听里替 TA 发的消息也要记行动日志（TA 在真实聊天里知道是自己对象替发的）
 import { pushPeekAction } from './peek-store';
+// v4.9.92 机主令「查手机音乐APP界面一起听要跟机主的一样」：直接复用机主音乐 App 的 TogetherHead
+import { TogetherHead } from '@/components/apps/music-player';
 
 // ---------------- 页内共用小件（同 pages.tsx / owner-pages-a 的写法，不导出） ----------------
 
@@ -1267,12 +1269,6 @@ function PeekPlayer({
 //（真实当前歌 + 累计时长 + 距离），点开进入一起听播放页（黑胶同步转/停、进度条跟真实播放位置，
 // 只能看不能控——TA 的手机控制不了机主的真实播放）。
 
-/** 累计时长格式化（同 music-ai fmtTogetherDur：X小时Y分钟 / Y分钟） */
-function tgFmtDur(ms: number): string {
-  const mins = Math.max(1, Math.floor(ms / 60_000));
-  return mins >= 60 ? `${Math.floor(mins / 60)}小时${mins % 60}分钟` : `${mins}分钟`;
-}
-
 /** 一起听活跃会话（contactId === 当前 TA 才算——联机 on: 前缀会话不算 TA 的） */
 function useTogetherWith(ctx: PeekPageCtx) {
   const tg = useMusic((s) => s.together);
@@ -1379,31 +1375,15 @@ function PeekTogetherPlayer({ ctx, onBack, onToast }: { ctx: PeekPageCtx; onBack
           <p className="mt-0.5 truncate text-[11px] text-white/55">{artist}</p>
         </div>
 
-        {/* TogetherHead 同款：双头像 + 耳机徽标 + 累计时长 + 距离 */}
-        <div className="mx-5 mt-2 flex items-center gap-3 rounded-full bg-white/[0.07] px-4 py-2 ring-1 ring-white/10">
-          <span className="flex shrink-0 -space-x-2">
-            <span className="grid h-7 w-7 place-items-center overflow-hidden rounded-full ring-2 ring-[#1c1c1f]">
-              {ctx.ownerAvatar ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={ctx.ownerAvatar} alt="" className="h-full w-full object-cover" />
-              ) : (
-                <DefaultAvatar size={28} />
-              )}
-            </span>
-            <span className="grid h-7 w-7 place-items-center overflow-hidden rounded-full ring-2 ring-[#1c1c1f]">
-              {taAvatar ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={taAvatar} alt="" className="h-full w-full object-cover" />
-              ) : (
-                <DefaultAvatar size={28} />
-              )}
-            </span>
-          </span>
-          <span className="min-w-0 flex-1 text-[11.5px] leading-snug text-white/75">
-            和机主一起听中 · 已累计 {tgFmtDur(Date.now() - (tg.since || Date.now()))}
-            {typeof tg.distanceKm === 'number' ? ` · 相距 ${tg.distanceKm} 公里` : ''}
-          </span>
-          <Headphones className="h-4 w-4 shrink-0 text-white/70" aria-hidden="true" />
+        {/* v4.9.92 机主同款 TogetherHead：双头像 + 耳机线 + 「相距 N 公里 · 一起听了 X」
+         * （TA 手机视角：左头像 = 机主（对端 session.avatar）、右头像 = TA 本人（myAvatar 覆盖）；
+         *  readOnly = TA 的手机只能看，距离不许在这一侧自定义编辑） */}
+        <div className="mt-1">
+          <TogetherHead
+            session={{ ...tg, avatar: ctx.ownerAvatar || '' }}
+            myAvatar={taAvatar}
+            readOnly
+          />
         </div>
 
         {/* 消息流（机主 TogetherChat 同款：双方同款深灰半透明气泡；TA 手机里 TA 自己靠右） */}

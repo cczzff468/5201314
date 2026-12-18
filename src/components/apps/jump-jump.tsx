@@ -822,6 +822,8 @@ function SoloGame({ onExit, onBest }: { onExit: () => void; onBest: (n: number) 
   const [finalScore, setFinalScore] = useState(0);
   const [score, setScore] = useState(0);
   const [bestNow, setBestNow] = useState(0);
+  /** v4.9.92 美化：本局破纪录标记（结束面板金胶囊「新纪录」） */
+  const [newRecord, setNewRecord] = useState(false);
   const [pop, setPop] = useState<{ id: number; main: string; sub?: string; tone: 'perfect' | 'special' } | null>(null);
   const popTimer = useRef(0);
 
@@ -829,6 +831,7 @@ function SoloGame({ onExit, onBest }: { onExit: () => void; onBest: (n: number) 
     setBestNow(Number(localStorage.getItem('jj-best') ?? '0'));
     setScore(0);
     setOver(false);
+    setNewRecord(false);
   }, [gameKey]);
 
   const handleScore = useCallback((s: number, info: Jump3dScoreInfo) => {
@@ -847,7 +850,9 @@ function SoloGame({ onExit, onBest }: { onExit: () => void; onBest: (n: number) 
     setFinalScore(sc);
     setOver(true);
     const prev = Number(localStorage.getItem('jj-best') ?? '0');
-    if (sc > prev) {
+    const isNew = sc > prev;
+    setNewRecord(isNew);
+    if (isNew) {
       localStorage.setItem('jj-best', String(sc));
       onBest(sc);
       setBestNow(sc);
@@ -904,27 +909,40 @@ function SoloGame({ onExit, onBest }: { onExit: () => void; onBest: (n: number) 
         </div>
       </div>
       {over && (
-        <div className="absolute inset-0 z-30 flex items-center justify-center bg-[#22304a]/30 backdrop-blur-[2px]">
-          <div className={`w-[320px] rounded-3xl p-6 text-center ${GLASS}`} style={{ animation: 'jjPop .3s cubic-bezier(.2,.9,.3,1.2) both', background: 'rgba(255,255,255,0.92)' }}>
+        /* v4.9.92 美化：雾蓝遮罩更通透（blur 2→6px）+ 结束卡去双层背景——纯白卡顶加
+         * 蓝渐变饰条 + Trophy 圆徽 + 破纪录金胶囊 + 主按钮渐变深投影 */
+        <div className="absolute inset-0 z-30 flex items-center justify-center bg-[#22304a]/25 backdrop-blur-[6px]">
+          <div className="relative w-[320px] overflow-hidden rounded-3xl bg-white text-center shadow-[0_22px_50px_rgba(20,40,66,0.28)]" style={{ animation: 'jjPop .3s cubic-bezier(.2,.9,.3,1.2) both' }}>
             <style>{'@keyframes jjPop { from { transform: scale(.7); opacity: 0; } }'}</style>
-            <div className={`text-[13px] ${INK_FAINT}`}>本局得分</div>
-            <div className="mt-1 bg-gradient-to-b from-[#27405e] to-[#2f6bdf] bg-clip-text text-[52px] font-black tabular-nums text-transparent">{finalScore}</div>
-            <div className={`mt-2 text-[12px] ${INK_FAINT}`}>历史最高 {Math.max(bestNow, finalScore)}</div>
-            <button
-              type="button"
-              onClick={() => { setOver(false); setGameKey((k) => k + 1); }}
-              className={`mt-5 flex w-full items-center justify-center gap-2 rounded-full py-3 text-[16px] font-bold active:scale-95 ${BLUE_BTN}`}
-            >
-              <RefreshCw className="h-4 w-4" /> 再来一局
-            </button>
-            {/* v4.9.61 机主令「本局结果弹窗再来一局下面添加一个返回」 */}
-            <button
-              type="button"
-              onClick={onExit}
-              className={`mt-3 flex w-full items-center justify-center gap-2 rounded-full border border-[#12314e]/15 bg-white/70 py-2.5 text-[15px] font-bold ${INK}`}
-            >
-              <ChevronLeft className="h-4 w-4" /> 返回
-            </button>
+            <div aria-hidden="true" className="h-[6px] w-full bg-gradient-to-r from-[#3d7bf5] via-[#2f6bdf] to-[#1d54c4]" />
+            <div className="p-6 pt-4">
+              <span className="mx-auto grid h-12 w-12 place-items-center rounded-full bg-[#2f6bdf]/10">
+                <Trophy className="h-6 w-6 text-[#f0b429]" strokeWidth={1.9} />
+              </span>
+              <div className={`mt-2 text-[13px] ${INK_FAINT}`}>本局得分</div>
+              <div className="mt-1 bg-gradient-to-b from-[#27405e] to-[#2f6bdf] bg-clip-text text-[56px] font-black leading-none tabular-nums text-transparent">{finalScore}</div>
+              {newRecord ? (
+                <div className="mx-auto mt-2 w-fit rounded-full bg-gradient-to-r from-[#f0b429] to-[#d99a1f] px-3 py-1 text-[11.5px] font-bold text-[#5b3a06] shadow-[0_2px_10px_rgba(240,180,41,0.45)]">
+                  新纪录！超越了历史最高
+                </div>
+              ) : null}
+              <div className={`mt-2 text-[12px] ${INK_FAINT}`}>历史最高 {Math.max(bestNow, finalScore)}</div>
+              <button
+                type="button"
+                onClick={() => { setOver(false); setGameKey((k) => k + 1); }}
+                className="mt-5 flex w-full items-center justify-center gap-2 rounded-full bg-gradient-to-b from-[#3d7bf5] to-[#2f6bdf] py-3 text-[16px] font-bold text-white shadow-[0_6px_18px_rgba(47,107,223,0.45)] transition active:scale-95"
+              >
+                <RefreshCw className="h-4 w-4" /> 再来一局
+              </button>
+              {/* v4.9.61 机主令「本局结果弹窗再来一局下面添加一个返回」 */}
+              <button
+                type="button"
+                onClick={onExit}
+                className={`mt-3 flex w-full items-center justify-center gap-2 rounded-full border border-white/70 bg-white/70 py-2.5 text-[15px] font-bold backdrop-blur-xl ${INK}`}
+              >
+                <ChevronLeft className="h-4 w-4" /> 返回
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -1200,15 +1218,22 @@ function RoomGame({ room, onExit, onToast, markExited }: { room: GameRoomView; o
 
       {/* 结算浮层：全员出局 → 排名 + 再来一局 */}
       {ended && (
-        <div className="absolute inset-0 z-30 flex items-center justify-center px-5" style={{ background: 'rgba(34,48,74,0.25)' }}>
-          <div className="w-[330px] rounded-3xl p-5 shadow-2xl backdrop-blur-md" style={{ animation: 'jjPop .3s cubic-bezier(.2,.9,.3,1.2) both', background: 'rgba(255,255,255,0.94)' }}>
+        <div className="absolute inset-0 z-30 flex items-center justify-center bg-[#22304a]/25 px-5 backdrop-blur-[6px]">
+          <div className="relative w-[330px] overflow-hidden rounded-3xl bg-white p-6 shadow-[0_22px_50px_rgba(20,40,66,0.28)]" style={{ animation: 'jjPop .3s cubic-bezier(.2,.9,.3,1.2) both' }}>
             <style>{'@keyframes jjPop { from { transform: scale(.7); opacity: 0; } }'}</style>
-            <div className={`text-center text-[17px] font-bold ${INK}`}>全员出局 · 本局结果</div>
+            <div aria-hidden="true" className="absolute inset-x-0 top-0 h-[6px] bg-gradient-to-r from-[#3d7bf5] via-[#2f6bdf] to-[#1d54c4]" />
+            <div className={`text-center text-[17px] font-bold ${INK}`}>本局结束 · 最终排名</div>
             <div className="mt-4 space-y-2">
               {ranking.map((m, i) => {
                 const r = resolveMember(m);
                 return (
-                  <div key={m.id} className={`flex items-center gap-3 rounded-xl px-3 py-2.5 ${m.isMe ? 'bg-[#2f6bdf]/10 ring-1 ring-[#2f6bdf]/30' : 'bg-[#1c3a5c]/5'}`}>
+                  <div key={m.id} className={`flex items-center gap-3 rounded-xl px-3 py-2.5 ${
+                    i === 0
+                      ? 'bg-gradient-to-r from-[#f0b429]/18 to-[#f0b429]/5 ring-1 ring-[#f0b429]/40'
+                      : m.isMe
+                        ? 'bg-[#2f6bdf]/10 ring-1 ring-[#2f6bdf]/30'
+                        : 'bg-[#1c3a5c]/5'
+                  }`}>
                     <div className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[12px] font-bold ${i === 0 ? 'bg-gradient-to-b from-[#ffd88f] to-[#f2a65a] text-[#5b2e14]' : 'bg-[#1c3a5c]/10 text-[#3f5a74]'}`}>{i + 1}</div>
                     <AvatarImg src={r.avatar} name={r.name} size={32} shape="circle" noText={r.noText} />
                     <div className={`min-w-0 flex-1 truncate text-[14px] font-medium ${INK}`}>
@@ -1227,7 +1252,7 @@ function RoomGame({ room, onExit, onToast, markExited }: { room: GameRoomView; o
             <button
               type="button"
               onClick={() => void leave()}
-              className={`mt-3 flex w-full items-center justify-center gap-2 rounded-full border border-[#12314e]/15 bg-white/70 py-2.5 text-[15px] font-bold ${INK}`}
+              className={`mt-3 flex w-full items-center justify-center gap-2 rounded-full border border-white/70 bg-white/70 py-2.5 text-[15px] font-bold backdrop-blur-xl ${INK}`}
             >
               <ChevronLeft className="h-4 w-4" /> 返回
             </button>

@@ -321,7 +321,7 @@ function UcHome({ busy, onCreate, onMatch, onRules }: { busy: boolean; onCreate:
             </div>
             {/* 局型提示胶囊（卡内底部，贴边留白） */}
             <div className="absolute inset-x-0 bottom-0 flex items-center justify-center gap-1.5 pb-3">
-              <span className="rounded-full bg-white/12 px-2.5 py-1 text-[10.5px] font-semibold text-white/85 ring-1 ring-white/20 backdrop-blur-sm">平民 5 · 卧底 2 · 侦探 1</span>
+              <span className="rounded-full bg-white/12 px-2.5 py-1 text-[10.5px] font-semibold text-white/85 ring-1 ring-white/20 backdrop-blur-sm">平民 5 · 卧底 2 · 白板 1</span>
               <span className="rounded-full bg-white/12 px-2.5 py-1 text-[10.5px] font-semibold text-white/85 ring-1 ring-white/20 backdrop-blur-sm">4~8 人开局</span>
             </div>
           </div>
@@ -549,7 +549,7 @@ function RoomLobby({ room, onToast, onLeave, markExited, onRules }: {
         </div>
 
         {/* 01 人数配置（机主令「可以设置平民卧底白板多少个」——图 3 的步进卡） */}
-        <div className="rounded-3xl bg-white p-3.5 shadow-sm dark:bg-[#171b1e]">
+        <div className="rounded-3xl border-2 border-[#1d2b38]/85 bg-white p-3.5 shadow-[0_3px_0_rgba(29,43,56,0.6)] dark:bg-[#171b1e] dark:border-[#1d2b38]">
           <CfgCardHead no="01" title="人数配置" pill={`共 ${total} 人`} />
           <div className="flex flex-col gap-1.5">
             <StepperRow label="平民" dot="solid" value={civ} min={2} max={12} disabled={!iAmHost} onChange={(v) => chg({ civilians: v })} />
@@ -561,7 +561,7 @@ function RoomLobby({ room, onToast, onLeave, markExited, onRules }: {
 
         {/* 02 选词配置（v4.9.74 机主令「选词配置是你写几个词语，然后随机词语」：
             随机=词库39组；自定义=写几个词，每局随机抽两个不同的当词对） */}
-        <div className="mt-3 rounded-3xl bg-white p-3.5 shadow-sm dark:bg-[#171b1e]">
+        <div className="mt-3 rounded-3xl border-2 border-[#1d2b38]/85 bg-white p-3.5 shadow-[0_3px_0_rgba(29,43,56,0.6)] dark:bg-[#171b1e] dark:border-[#1d2b38]">
           <CfgCardHead no="02" title="选词配置" pill={custom ? '自定义词池' : '随机'} />
           <div className="flex gap-2 rounded-2xl bg-[#f2f3f5] p-1 dark:bg-white/8">
             <button
@@ -616,7 +616,7 @@ function RoomLobby({ room, onToast, onLeave, markExited, onRules }: {
           {seatMembers.map((m) => {
             const r = resolveMember(m);
             return (
-              <div key={m.id} className={`flex flex-col items-center gap-1 rounded-2xl px-1 py-2.5 ${GLASS}`}>
+              <div key={m.id} className={`flex flex-col items-center gap-1 rounded-2xl border-2 border-dashed border-[#ffd23f]/70 bg-white/80 px-1 py-2.5`}>
                 <span className="relative">
                   <AvatarImg src={r.avatar} name={r.name} size={44} shape="circle" noText={r.noText} />
                   {room.hostUserId === m.userId && m.kind === 'user' && (
@@ -1235,7 +1235,10 @@ function RoomGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m: 
               <span className={`h-[18px] truncate rounded-full px-1.5 text-[9px] font-bold leading-[18px] ${over ? (role === 'undercover' ? 'bg-[#e5484d]/15 text-[#c23c3c]' : 'bg-[#f2f3f5] text-[#5b6b78]') : 'opacity-0'}`}>
                 {over ? (myWordShown ? myWordShown : role === 'blank' ? '白板' : '—') : '.'}
               </span>
-              <span className={`relative ${out ? 'opacity-55 grayscale' : ''}`}>
+              <span
+                className={`relative transition-all duration-300 ${out ? 'opacity-55 grayscale' : ''} ${phase === 'describe' && speaker && m.id === speaker.id ? 'rounded-full ring-[3px] ring-[#ffd23f] drop-shadow-[0_0_10px_rgba(255,210,63,0.65)]' : ''}`}
+                style={phase === 'describe' && speaker && m.id === speaker.id ? { animation: 'ucPulse 1.1s ease-in-out infinite' } : undefined}
+              >
                 <AvatarImg src={r.avatar} name={r.name} size={44} shape="circle" noText={r.noText} />
                 {phase === 'vote' && !out && votes > 0 && (
                   <span className="absolute -top-1 -right-1 grid h-[17px] min-w-[17px] place-items-center rounded-full bg-[#e5484d] px-1 text-[9.5px] font-black tabular-nums text-white ring-2 ring-white">{votes}</span>
@@ -1331,10 +1334,17 @@ function RoomGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m: 
 
         {/* reveal 出局揭晓小卡（浮在聊天流尾部） */}
         {phase === 'reveal' && (
-          <div className="mx-auto mt-2 w-full max-w-[300px] shrink-0 rounded-3xl border-2 border-[#1d2b38] bg-white p-4 text-center shadow-[0_4px_0_rgba(29,43,56,0.85)] dark:bg-[#1a1d20]" style={{ animation: 'ucPopIn .2s ease-out both' }}>
+          <div className="relative mx-auto mt-2 w-full max-w-[300px] shrink-0 overflow-hidden rounded-3xl border-2 border-[#1d2b38] bg-white p-4 pt-6 text-center shadow-[0_4px_0_rgba(29,43,56,0.85)] dark:bg-[#1a1d20]" style={{ animation: 'ucPopIn .2s ease-out both' }}>
             {uc?.revealOutRowId ? (
               <>
-                <p className={`text-[11.5px] font-semibold ${INK_SOFT}`}>第 {round} 轮投票结果</p>
+                {/* v4.9.92 美化：揭晓身份横幅——最戏剧的时刻给足仪式感 */}
+                <span
+                  aria-hidden="true"
+                  className={`absolute inset-x-0 top-0 flex h-[22px] items-center justify-center gap-1 rounded-t-[calc(1.5rem-2px)] text-[10.5px] font-black tracking-widest text-white ${uc.revealIsUndercover ? 'bg-gradient-to-r from-[#ff8f8f] to-[#ff5d5d]' : 'bg-gradient-to-r from-[#8fd8c8] to-[#4db6a2]'}`}
+                >
+                  {uc.revealIsUndercover ? '卧 底 现 行 ！' : '冤 案 · 继 续 找'}
+                </span>
+                <p className={`mt-4 text-[11.5px] font-semibold ${INK_SOFT}`}>第 {round} 轮投票结果</p>
                 <div className="mt-1.5 flex items-center justify-center gap-2">
                   <AvatarImg src={(() => { const mm = members.find((x) => x.id === uc.revealOutRowId); return mm ? resolveMember(mm).avatar : undefined; })()} name={nameOf(uc.revealOutRowId)} size={40} shape="circle" />
                   <span className={`text-[15px] font-black ${INK}`}>{nameOf(uc.revealOutRowId)} 出局</span>
@@ -1378,7 +1388,7 @@ function RoomGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m: 
                 const word = uc?.allWords?.[m.id] ?? '';
                 const delta = deltas[m.id] ?? 0;
                 return (
-                  <div key={m.id} className={`flex items-center gap-2 rounded-2xl px-2.5 py-1.5 ${GLASS_SOFT}`}>
+                  <div key={m.id} className={`flex items-center gap-2 rounded-2xl border-l-4 px-2.5 py-1.5 ${GLASS_SOFT} ${role === 'undercover' ? 'border-l-[#e5484d]' : role === 'blank' ? 'border-l-[#8a97a3]' : 'border-l-[#ffd23f]'}`}>
                     <AvatarImg src={r.avatar} name={r.name} size={32} shape="circle" noText={r.noText} />
                     <div className="min-w-0 flex-1">
                       <div className={`flex items-center gap-1 truncate text-[11.5px] font-bold ${INK}`}>
@@ -1415,10 +1425,12 @@ function RoomGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m: 
       {voteSheet && canVote && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#1a1d20]/45 px-5 backdrop-blur-[2px]" onClick={() => setVoteSheet(false)}>
           <div
-            className="w-full max-w-[330px] rounded-3xl border-2 border-[#1d2b38] bg-white p-4 shadow-[0_4px_0_rgba(29,43,56,0.85)] dark:bg-[#1a1d20]"
+            className="relative w-full max-w-[330px] overflow-hidden rounded-3xl border-2 border-[#1d2b38] bg-white p-4 pt-[18px] shadow-[0_4px_0_rgba(29,43,56,0.85)] dark:bg-[#1a1d20]"
             onClick={(e) => e.stopPropagation()}
             style={{ animation: 'ucPopIn .18s ease-out both' }}
           >
+            {/* v4.9.92 美化：夜幕悬疑头条（呼应首页 hero 的夜幕横幅；投票/真相两弹窗共用） */}
+            <span aria-hidden="true" className="absolute inset-x-0 top-0 h-[6px]" style={{ background: 'linear-gradient(90deg,#28324f,#31305e,#4a2f5e)' }} />
             <div className="mb-1.5 flex items-center justify-between">
               <span className="flex items-center gap-1.5 text-[15px] font-black">
                 <Vote className="h-4 w-4 text-[#c23c3c]" />
@@ -1427,6 +1439,10 @@ function RoomGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m: 
               <button type="button" aria-label="关闭投票弹窗" onClick={() => setVoteSheet(false)} className="rounded-full bg-black/5 p-1.5 dark:bg-white/10"><X className="h-4 w-4 text-[#5b6b78]" /></button>
             </div>
             <p className={`mb-3 text-[11px] font-semibold ${INK_SOFT}`}>点 TA 的头像投出去（不能投自己）——得票最多的出局，平票无人出局</p>
+            <div className="mb-3 flex items-center justify-center gap-2" aria-label="投票进度">
+              <span className="h-1.5 w-1.5 rounded-full bg-[#e5484d]" style={{ animation: 'ucPulse 1s ease-in-out infinite' }} />
+              <span className={`text-[11px] font-bold ${INK}`}>已投 {[...voteCounts.values()].reduce((a: number, b: number) => a + b, 0)} / {alive.filter((m) => m.id !== myMember?.id).length} 票</span>
+            </div>
             <div className="flex flex-wrap justify-center gap-2.5">
               {alive.filter((m) => m.id !== myMember?.id).map((m) => {
                 const r = resolveMember(m);
@@ -1462,10 +1478,12 @@ function RoomGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m: 
       {truthSheet && over && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#1a1d20]/50 px-5 backdrop-blur-[2px]" onClick={() => setTruthSheet(false)}>
           <div
-            className="w-full max-w-[330px] rounded-3xl border-2 border-[#1d2b38] bg-white p-4 shadow-[0_4px_0_rgba(29,43,56,0.85)] dark:bg-[#1a1d20]"
+            className="relative w-full max-w-[330px] overflow-hidden rounded-3xl border-2 border-[#1d2b38] bg-white p-4 pt-[18px] shadow-[0_4px_0_rgba(29,43,56,0.85)] dark:bg-[#1a1d20]"
             onClick={(e) => e.stopPropagation()}
             style={{ animation: 'ucPopIn .18s ease-out both' }}
           >
+            {/* v4.9.92 美化：夜幕悬疑头条（呼应首页 hero 的夜幕横幅；投票/真相两弹窗共用） */}
+            <span aria-hidden="true" className="absolute inset-x-0 top-0 h-[6px]" style={{ background: 'linear-gradient(90deg,#28324f,#31305e,#4a2f5e)' }} />
             <div className="mb-1.5 flex items-center justify-between">
               <span className="flex items-center gap-1.5 text-[15px] font-black">
                 <VenetianMask className="h-4 w-4 text-[#c23c3c]" />

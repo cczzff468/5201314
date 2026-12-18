@@ -318,11 +318,11 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
           {comments.map((c, i) => (
             <li
               key={`${keyPrefix}-${i}`}
-              className="flex gap-2.5 rounded-[14px] bg-white/60 p-3 shadow-[0_4px_16px_rgba(17,24,39,0.05)] ring-1 ring-white/70 backdrop-blur-2xl dark:bg-white/[0.06] dark:ring-white/[0.09]"
+              className="flex gap-2.5 rounded-[14px] bg-white p-3 shadow-[0_6px_18px_rgba(28,80,180,0.08)] ring-1 ring-[#007AFF]/[0.07] dark:bg-white/[0.06] dark:ring-white/[0.09]"
             >
               <span
                 aria-hidden="true"
-                className="grid h-[30px] w-[30px] shrink-0 place-items-center rounded-full bg-[#a17207]/15 text-[13px] font-bold text-[#a17207] dark:bg-[#ffd35c]/15 dark:text-[#ffd35c]"
+                className="grid h-[30px] w-[30px] shrink-0 place-items-center rounded-full bg-[#007AFF]/10 text-[13px] font-bold text-[#007AFF] dark:bg-[#6FB1FF]/15 dark:text-[#6FB1FF]"
               >
                 {(c.name || '网').slice(0, 1)}
               </span>
@@ -344,14 +344,14 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
     const visits = browserVisitsOf(s.title);
     const content = (s.content && s.content.trim()) || s.text;
     return (
-      <div className="peek-page-in relative flex h-full w-full flex-col overflow-hidden bg-background text-foreground">
-        <header className="shrink-0 border-b border-white/60 bg-white/60 pt-[54px] shadow-[0_8px_28px_rgba(17,24,39,0.07)] backdrop-blur-2xl dark:border-white/[0.09] dark:bg-white/[0.06]">
+      <div className="peek-page-in relative flex h-full w-full flex-col overflow-hidden bg-gradient-to-b from-[#eef4fc] via-[#e9f0f8] to-[#e3ebf6] text-foreground dark:from-[#161a21] dark:via-[#12171f] dark:to-[#0e1218]">
+        <header className="shrink-0 border-b border-[#007AFF]/[0.08] bg-[#f4f8fd]/90 pt-[54px] shadow-[0_1px_0_rgba(120,160,210,0.25)] backdrop-blur-2xl dark:border-white/[0.09] dark:bg-[#1a1f27]/95">
           <div className="flex items-center gap-2 px-4 py-2">
             <PeekNavBack
               label={openSite.from === 'favorites' ? '收藏' : '历史记录'}
               onClick={() => setOpenSite(null)}
             />
-            <div className="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-full bg-white/60 px-3.5 shadow-sm ring-1 ring-white/70 backdrop-blur-xl dark:bg-white/[0.08] dark:ring-white/[0.1]">
+            <div className="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-full bg-[#e4ebf5] px-3.5 shadow-sm ring-1 ring-[#007AFF]/[0.06] dark:bg-white/[0.08] dark:ring-white/[0.1]">
               <Lock className="h-3 w-3 shrink-0 text-muted-foreground" strokeWidth={2.5} aria-hidden="true" />
               <span className="min-w-0 flex-1 truncate text-[14px] text-muted-foreground">https://{s.domain}/…</span>
             </div>
@@ -359,7 +359,7 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
         </header>
         <main className="thin-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain">
           <div className="mx-auto w-full max-w-[520px] px-5 pb-8 pt-5">
-            <h1 className="break-words text-[22px] font-bold leading-snug text-[#a17207] dark:text-[#ffd35c]">
+            <h1 className="break-words text-[22px] font-bold leading-snug text-[#007AFF] dark:text-[#6FB1FF]">
               {s.title}
             </h1>
             <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[12px] text-muted-foreground">
@@ -377,7 +377,7 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
               </span>
             </div>
             {/* 上：TA 搜到的内容 / 问答的高赞回答 / TA 发的帖子正文 */}
-            <div className="mt-4 rounded-[16px] bg-white/60 p-4 shadow-[0_8px_28px_rgba(17,24,39,0.07)] ring-1 ring-white/70 backdrop-blur-2xl dark:bg-white/[0.06] dark:ring-white/[0.09]">
+            <div className="mt-4 rounded-[16px] bg-white p-4 shadow-[0_6px_18px_rgba(28,80,180,0.10)] ring-1 ring-[#007AFF]/[0.07] dark:bg-white/[0.06] dark:ring-white/[0.09]">
               <p className="text-[11px] font-medium tracking-wide text-muted-foreground/70">
                 {s.kind === 'post' ? 'TA 发布的内容' : 'TA 在这页看到的内容'}
               </p>
@@ -385,7 +385,7 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
                 {content || '这页的内容没有加载出来，点右上换一批再试试'}
               </p>
             </div>
-            <div className="mt-3 flex items-center gap-2.5 rounded-[16px] bg-white/60 px-4 py-3 shadow-[0_8px_28px_rgba(17,24,39,0.07)] ring-1 ring-white/70 backdrop-blur-2xl dark:bg-white/[0.06] dark:ring-white/[0.09]">
+            <div className="mt-3 flex items-center gap-2.5 rounded-[16px] bg-white px-4 py-3 shadow-[0_6px_18px_rgba(28,80,180,0.10)] ring-1 ring-[#007AFF]/[0.07] dark:bg-white/[0.06] dark:ring-white/[0.09]">
               <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] bg-white/70 ring-1 ring-white/70 dark:bg-white/[0.1] dark:ring-white/[0.1]">
                 <KindIcon className="h-4 w-4 text-muted-foreground" strokeWidth={1.8} aria-hidden="true" />
               </span>
@@ -406,8 +406,8 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
   if (openVideo) {
     const v = openVideo.video;
     return (
-      <div className="peek-page-in relative flex h-full w-full flex-col overflow-hidden bg-background text-foreground">
-        <header className="shrink-0 border-b border-white/60 bg-white/60 pt-[54px] shadow-[0_8px_28px_rgba(17,24,39,0.07)] backdrop-blur-2xl dark:border-white/[0.09] dark:bg-white/[0.06]">
+      <div className="peek-page-in relative flex h-full w-full flex-col overflow-hidden bg-gradient-to-b from-[#eef4fc] via-[#e9f0f8] to-[#e3ebf6] text-foreground dark:from-[#161a21] dark:via-[#12171f] dark:to-[#0e1218]">
+        <header className="shrink-0 border-b border-[#007AFF]/[0.08] bg-[#f4f8fd]/90 pt-[54px] shadow-[0_1px_0_rgba(120,160,210,0.25)] backdrop-blur-2xl dark:border-white/[0.09] dark:bg-[#1a1f27]/95">
           <div className="flex items-center gap-2 px-4 py-2">
             <PeekNavBack
               label={openVideo.from === 'favorites' ? '收藏' : '历史记录'}
@@ -466,7 +466,7 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
               </span>
             </div>
             {/* 文字版内容（18禁过弹窗后按写作协议生成；普通视频用 pack 内容） */}
-            <div className="mt-4 rounded-[16px] bg-white/60 p-4 shadow-[0_8px_28px_rgba(17,24,39,0.07)] ring-1 ring-white/70 backdrop-blur-2xl dark:bg-white/[0.06] dark:ring-white/[0.09]">
+            <div className="mt-4 rounded-[16px] bg-white p-4 shadow-[0_6px_18px_rgba(28,80,180,0.10)] ring-1 ring-[#007AFF]/[0.07] dark:bg-white/[0.06] dark:ring-white/[0.09]">
               <p className="flex items-center gap-1.5 text-[11px] font-medium tracking-wide text-muted-foreground/70">
                 <Film className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
                 视频内容 · 文字版
@@ -513,7 +513,7 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
           type="button"
           onClick={() => setOpenSite({ site: s, from })}
           aria-label={`查看 ${s.title} 的浏览记录`}
-          className="flex w-full items-center gap-3 rounded-[14px] bg-white/60 px-3 py-2.5 text-left shadow-[0_8px_28px_rgba(17,24,39,0.07)] ring-1 ring-white/70 backdrop-blur-2xl transition active:scale-[0.98] dark:bg-white/[0.06] dark:ring-white/[0.09]"
+          className="flex w-full items-center gap-3 rounded-[14px] bg-white px-3 py-2.5 text-left shadow-[0_6px_18px_rgba(28,80,180,0.10)] ring-1 ring-[#007AFF]/[0.07] transition active:scale-[0.98] dark:bg-white/[0.06] dark:ring-white/[0.09]"
         >
           <span
             aria-hidden="true"
@@ -523,7 +523,7 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
           </span>
           <span className="min-w-0 flex-1">
             <span className="flex items-baseline justify-between gap-2">
-              <span className="min-w-0 flex-1 truncate text-[15px] font-medium leading-snug text-[#a17207] dark:text-[#ffd35c]">
+              <span className="min-w-0 flex-1 truncate text-[15px] font-medium leading-snug text-[#007AFF] dark:text-[#6FB1FF]">
                 {s.title}
               </span>
               {s.when ? <span className="shrink-0 text-[11px] text-muted-foreground">{s.when}</span> : null}
@@ -553,7 +553,7 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
         type="button"
         onClick={() => clickVideo(v, from)}
         aria-label={`用文字看 ${v.title} 的内容`}
-        className="flex w-full items-center gap-3 rounded-[14px] bg-white/60 px-3 py-2.5 text-left shadow-[0_8px_28px_rgba(17,24,39,0.07)] ring-1 ring-white/70 backdrop-blur-2xl transition active:scale-[0.98] dark:bg-white/[0.06] dark:ring-white/[0.09]"
+        className="flex w-full items-center gap-3 rounded-[14px] bg-white px-3 py-2.5 text-left shadow-[0_6px_18px_rgba(28,80,180,0.10)] ring-1 ring-[#007AFF]/[0.07] transition active:scale-[0.98] dark:bg-white/[0.06] dark:ring-white/[0.09]"
       >
         <span
           aria-hidden="true"
@@ -650,7 +650,7 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
                 {[0, 1, 2, 3].map((i) => (
                   <li
                     key={i}
-                    className="flex items-center gap-3 rounded-[14px] bg-white/60 px-3 py-2.5 shadow-[0_8px_28px_rgba(17,24,39,0.07)] ring-1 ring-white/70 backdrop-blur-2xl dark:bg-white/[0.06] dark:ring-white/[0.09]"
+                    className="flex items-center gap-3 rounded-[14px] bg-white px-3 py-2.5 shadow-[0_6px_18px_rgba(28,80,180,0.10)] ring-1 ring-[#007AFF]/[0.07] dark:bg-white/[0.06] dark:ring-white/[0.09]"
                   >
                     <span aria-hidden="true" className="h-8 w-8 shrink-0 animate-pulse rounded-[8px] bg-black/10 dark:bg-white/15" />
                     <span className="min-w-0 flex-1">
@@ -667,7 +667,7 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
             </div>
           ) : sites.length === 0 ? (
             <div className="px-5 pt-4">
-              <div className="flex flex-col items-center gap-3 rounded-[14px] bg-white/60 px-6 py-8 text-center shadow-[0_8px_28px_rgba(17,24,39,0.07)] ring-1 ring-white/70 backdrop-blur-2xl dark:bg-white/[0.06] dark:ring-white/[0.09]">
+              <div className="flex flex-col items-center gap-3 rounded-[14px] bg-white px-6 py-8 text-center shadow-[0_6px_18px_rgba(28,80,180,0.10)] ring-1 ring-[#007AFF]/[0.07] dark:bg-white/[0.06] dark:ring-white/[0.09]">
                 <Globe className="h-9 w-9 text-muted-foreground/60" strokeWidth={1.6} aria-hidden="true" />
                 <p className="text-[15px] font-medium text-foreground/70">
                   {bootOk ? `还没翻到 TA 的${label}里的网站` : 'TA 的手机内容还没有生成成功'}
@@ -677,7 +677,7 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
                     type="button"
                     disabled={busy}
                     onClick={refresh}
-                    className="rounded-full bg-white/80 px-4 py-2 text-[13px] font-medium text-[#a17207] shadow-sm ring-1 ring-white/70 backdrop-blur-xl transition active:scale-95 disabled:opacity-50 dark:bg-white/10 dark:text-[#ffd35c] dark:ring-white/[0.1]"
+                    className="rounded-full bg-white px-4 py-2 text-[13px] font-medium text-[#007AFF] shadow-[0_4px_14px_rgba(28,80,180,0.12)] ring-1 ring-[#007AFF]/[0.08] transition active:scale-95 disabled:opacity-50 dark:bg-white/10 dark:text-[#6FB1FF] dark:ring-white/[0.1]"
                   >
                     点刷新再试一次
                   </button>
@@ -693,7 +693,7 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
               {[0, 1, 2].map((i) => (
                 <li
                   key={i}
-                  className="flex items-center gap-3 rounded-[14px] bg-white/60 px-3 py-2.5 shadow-[0_8px_28px_rgba(17,24,39,0.07)] ring-1 ring-white/70 backdrop-blur-2xl dark:bg-white/[0.06] dark:ring-white/[0.09]"
+                  className="flex items-center gap-3 rounded-[14px] bg-white px-3 py-2.5 shadow-[0_6px_18px_rgba(28,80,180,0.10)] ring-1 ring-[#007AFF]/[0.07] dark:bg-white/[0.06] dark:ring-white/[0.09]"
                 >
                   <span aria-hidden="true" className="h-[46px] w-[72px] shrink-0 animate-pulse rounded-[10px] bg-black/10 dark:bg-white/15" />
                   <span className="min-w-0 flex-1">
@@ -710,7 +710,7 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
           </div>
         ) : videos.length === 0 ? (
           <div className="px-5 pt-4">
-            <div className="flex flex-col items-center gap-3 rounded-[14px] bg-white/60 px-6 py-8 text-center shadow-[0_8px_28px_rgba(17,24,39,0.07)] ring-1 ring-white/70 backdrop-blur-2xl dark:bg-white/[0.06] dark:ring-white/[0.09]">
+            <div className="flex flex-col items-center gap-3 rounded-[14px] bg-white px-6 py-8 text-center shadow-[0_6px_18px_rgba(28,80,180,0.10)] ring-1 ring-[#007AFF]/[0.07] dark:bg-white/[0.06] dark:ring-white/[0.09]">
               <Play className="h-9 w-9 text-muted-foreground/60" strokeWidth={1.6} aria-hidden="true" />
               <p className="text-[15px] font-medium text-foreground/70">
                 {bootOk ? `还没翻到 TA 的${label}里的视频` : 'TA 的手机内容还没有生成成功'}
@@ -720,7 +720,7 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
                   type="button"
                   disabled={busy}
                   onClick={refresh}
-                  className="rounded-full bg-white/80 px-4 py-2 text-[13px] font-medium text-[#a17207] shadow-sm ring-1 ring-white/70 backdrop-blur-xl transition active:scale-95 disabled:opacity-50 dark:bg-white/10 dark:text-[#ffd35c] dark:ring-white/[0.1]"
+                  className="rounded-full bg-white px-4 py-2 text-[13px] font-medium text-[#007AFF] shadow-[0_4px_14px_rgba(28,80,180,0.12)] ring-1 ring-[#007AFF]/[0.08] transition active:scale-95 disabled:opacity-50 dark:bg-white/10 dark:text-[#6FB1FF] dark:ring-white/[0.1]"
                 >
                   点刷新再试一次
                 </button>
@@ -737,9 +737,9 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
   return (
     /* v4.9.86 机主令「浏览器和闹钟顶部和状态栏那里颜色不统一」根修：根不再叠 54px 顶垫，
      * header 自带 pt-[54px] 且从物理屏顶 y=0 铺——状态栏浮在 header 底色上，上下无色差断层 */
-    <div className="relative flex h-full w-full flex-col overflow-hidden bg-background text-foreground">
+    <div className="relative flex h-full w-full flex-col overflow-hidden bg-gradient-to-b from-[#eef4fc] via-[#e9f0f8] to-[#e3ebf6] text-foreground dark:from-[#161a21] dark:via-[#12171f] dark:to-[#0e1218]">
       {/* 顶部地址栏区（机主同款玻璃顶栏：返回键 + 圆角地址胶囊 + 引擎分段；三 tab 共用顶部） */}
-      <header className="shrink-0 border-b border-white/60 bg-white/60 pt-[54px] shadow-[0_8px_28px_rgba(17,24,39,0.07)] backdrop-blur-2xl dark:border-white/[0.09] dark:bg-white/[0.06]">
+      <header className="shrink-0 border-b border-[#007AFF]/[0.08] bg-[#f4f8fd]/90 pt-[54px] shadow-[0_1px_0_rgba(120,160,210,0.25)] backdrop-blur-2xl dark:border-white/[0.09] dark:bg-[#1a1f27]/95">
         <div className="flex items-center gap-2 px-4 pt-0.5">
           {tab === 'home' ? (
             <BackToHome className="static! shrink-0" onClick={ctx.onBack} />
@@ -754,7 +754,7 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
             </button>
           )}
           {/* 地址胶囊：TA 的浏览器只能看不能逛（机主同款胶囊视觉，点了给提示） */}
-          <div className="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-full bg-white/60 px-3.5 shadow-sm ring-1 ring-white/70 backdrop-blur-xl dark:bg-white/[0.08] dark:ring-white/[0.1]">
+          <div className="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-full bg-[#e4ebf5] px-3.5 shadow-sm ring-1 ring-[#007AFF]/[0.06] dark:bg-white/[0.08] dark:ring-white/[0.1]">
             <button
               type="button"
               aria-label="地址栏（只能看 TA 的浏览记录）"
@@ -784,7 +784,7 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
           <div className="flex justify-center pb-2.5 pt-1.5">
             <div
               aria-label={`TA 的默认搜索引擎：${engine}`}
-              className="flex rounded-full bg-white/60 p-[3px] shadow-sm ring-1 ring-white/70 backdrop-blur-xl dark:bg-white/[0.08] dark:ring-white/[0.1]"
+              className="flex rounded-full bg-[#e8eef6] p-[3px] shadow-sm ring-1 ring-[#007AFF]/[0.06] dark:bg-white/[0.08] dark:ring-white/[0.1]"
             >
               {PEEK_ENGINES.map((name) => (
                 <button
@@ -793,7 +793,7 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
                   aria-label={`搜索引擎 ${name}`}
                   onClick={() => showToast('TA 的默认搜索引擎改不了')}
                   className={`rounded-full px-4 py-[5px] text-[12px] font-medium leading-none transition active:scale-95 ${
-                    name === engine ? 'bg-foreground text-background shadow-sm' : 'text-muted-foreground'
+                    name === engine ? 'bg-[#007AFF] text-white shadow-sm' : 'text-muted-foreground'
                   }`}
                 >
                   {name}
@@ -815,7 +815,7 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
               transition={{ duration: 0.45, ease: [0.32, 0.72, 0, 1] }}
               className="flex flex-col items-center gap-3.5"
             >
-              <div className="flex h-[64px] w-[64px] items-center justify-center rounded-[22%] bg-white/60 shadow-[0_10px_24px_-14px_rgba(17,24,39,0.25)] ring-1 ring-white/70 backdrop-blur-2xl dark:bg-white/[0.06] dark:ring-white/[0.09]">
+              <div className="flex h-[64px] w-[64px] items-center justify-center rounded-[22%] bg-white shadow-[0_10px_24px_-14px_rgba(28,80,180,0.32)] ring-1 ring-[#007AFF]/[0.08] dark:bg-white/[0.06] dark:ring-white/[0.09]">
                 <Compass className="h-8 w-8 text-foreground/75" strokeWidth={1.4} aria-hidden="true" />
               </div>
               <div className="text-[28px] font-bold tracking-tight">浏览器</div>
@@ -841,7 +841,7 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
                   >
                     <span
                       aria-hidden="true"
-                      className="flex h-[54px] w-[54px] items-center justify-center rounded-[16px] bg-white/60 shadow-[0_6px_14px_-8px_rgba(17,24,39,0.18)] ring-1 ring-white/70 backdrop-blur-2xl dark:bg-white/[0.06] dark:ring-white/[0.09]"
+                      className="flex h-[54px] w-[54px] items-center justify-center rounded-[16px] bg-white shadow-[0_6px_14px_-8px_rgba(28,80,180,0.24)] ring-1 ring-[#007AFF]/[0.07] dark:bg-white/[0.06] dark:ring-white/[0.09]"
                     >
                       <link.icon className="h-[22px] w-[22px] text-foreground/70" strokeWidth={1.6} />
                     </span>
@@ -871,7 +871,7 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
                       type="button"
                       onClick={() => setTab(c.key)}
                       aria-label={`${c.label}（${c.sub}）`}
-                      className="flex items-center gap-3 rounded-[16px] bg-white/60 px-4 py-3.5 text-left shadow-[0_8px_28px_rgba(17,24,39,0.07)] ring-1 ring-white/70 backdrop-blur-2xl transition active:scale-[0.97] dark:bg-white/[0.06] dark:ring-white/[0.09]"
+                      className="flex items-center gap-3 rounded-[16px] bg-white px-4 py-3.5 text-left shadow-[0_6px_18px_rgba(28,80,180,0.10)] ring-1 ring-[#007AFF]/[0.07] transition active:scale-[0.97] dark:bg-white/[0.06] dark:ring-white/[0.09]"
                     >
                       <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-black/[0.04] text-foreground/75 dark:bg-white/10 dark:text-zinc-300">
                         <Icon className="h-5 w-5" strokeWidth={1.9} aria-hidden="true" />
@@ -944,7 +944,7 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
 
       {/* 底部悬浮三 tab（v4.9.83 机主令：首页 / 历史记录 / 收藏——毛玻璃悬浮胶囊） */}
       <div className="pointer-events-none absolute inset-x-0 bottom-0 z-30 flex justify-center pb-[max(12px,env(safe-area-inset-bottom))]">
-        <div className="pointer-events-auto flex items-center gap-1 rounded-full border border-white/70 bg-white/75 p-1 shadow-[0_8px_30px_rgba(17,24,39,0.18)] backdrop-blur-2xl dark:border-white/10 dark:bg-white/10">
+        <div className="pointer-events-auto flex items-center gap-1 rounded-full border border-[#007AFF]/[0.10] bg-[#f7fafe]/95 p-1 shadow-[0_10px_34px_rgba(28,80,180,0.22)] backdrop-blur-2xl dark:border-white/10 dark:bg-white/10">
           {([
             { key: 'home', label: '首页', icon: House },
             { key: 'history', label: '历史记录', icon: HistoryIcon },
@@ -961,7 +961,7 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
                 onClick={() => setTab(o.key)}
                 className={`flex h-[42px] min-w-[76px] items-center justify-center gap-1.5 rounded-full px-3 text-[13px] font-medium transition-all active:scale-95 ${
                   active
-                    ? 'bg-foreground text-background shadow-sm'
+                    ? 'bg-[#007AFF] text-white shadow-[0_2px_10px_rgba(0,122,255,0.35)]'
                     : 'text-muted-foreground hover:text-foreground'
                 }`}
               >

@@ -1632,11 +1632,13 @@ function fakeHotCount(id: number): number {
 const BUBBLE_TTL = 10_000;
 /** 用户反馈：气泡不再限制每侧 3 条——10 秒 TTL 内的全部消息（含 AI 回复拆出的所有短气泡）都显示 */
 
-function TogetherHead({
+export function TogetherHead({
   session,
   msgs,
   showBubbles = false,
   onLocAuth,
+  myAvatar,
+  readOnly = false,
 }: {
   session: TogetherSessionLike;
   /** 一起听消息（音乐视图下取 TTL 内双方全部消息，头像下堆叠气泡，每条 10 秒后各自消失） */
@@ -1644,6 +1646,10 @@ function TogetherHead({
   showBubbles?: boolean;
   /** v4.9.38 联机会话：未授权真实距离时点击距离文案弹授权弹窗 */
   onLocAuth?: () => void;
+  /** v4.9.92 查手机一起听复用本组件：右侧（「我」位）头像按宿主视角覆盖——TA 手机里右头像 = TA 本人 */
+  myAvatar?: string | null;
+  /** v4.9.92 查手机一起听：TA 的手机只能看机主的会话，距离不许在 TA 侧自定义编辑 */
+  readOnly?: boolean;
 }) {
   const loginUid = useMusic((s) => s.loginUid);
   const loginAvatar = useMusic((s) => s.loginAvatar);
@@ -1737,7 +1743,7 @@ function TogetherHead({
           />
         </svg>
         <CoverImg src={session.avatar} className="relative h-16 w-16" rounded="rounded-full" alt={session.name} />
-        <CoverImg src={myAvatarOf()} className="relative -ml-2.5 h-16 w-16" rounded="rounded-full" alt="我" />
+        <CoverImg src={myAvatar || myAvatarOf()} className="relative -ml-2.5 h-16 w-16" rounded="rounded-full" alt="我" />
       </div>
       {/* 时长行常驻占位（有气泡时隐形但保留高度）：气泡出现/消失唱片高度恒定不跳动；
           第三十八轮 mt-[14px]→mt-[8px] 再上移 6px（用户「往上移一点点」），
@@ -1792,7 +1798,11 @@ function TogetherHead({
                 className="w-14 rounded-[4px] border border-white/30 bg-white/15 px-1 text-center text-[11px] tabular-nums text-white outline-none"
               />
             )
-            : (
+            : readOnly ? (
+              <span className="leading-none tabular-nums" data-testid="music-tg-dist">
+                {session.distanceKm}
+              </span>
+            ) : (
               <button
                 type="button"
                 onClick={() => {
