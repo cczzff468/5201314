@@ -345,8 +345,6 @@ export interface PeekPack {
   device: PeekDevice;
   /** TA 给机主设的微信备注名（体现亲昵度） */
   remark: string;
-  /** TA 藏在手机里没告诉机主的一段小心思（设置页彩蛋） */
-  secret: string;
   wxChats: PeekChat[];
   moments: PeekMoment[];
   album: PeekPhoto[];
@@ -377,7 +375,7 @@ export interface PeekPack {
 export type PeekSection = keyof Omit<PeekPack, 'v' | 'createdAt' | 'charName'>;
 
 export const PEEK_SECTIONS: PeekSection[] = [
-  'device', 'remark', 'secret', 'wxChats', 'moments', 'album', 'notes', 'events', 'songs', 'sms', 'calls', 'weather', 'apps',
+  'device', 'remark', 'wxChats', 'moments', 'album', 'notes', 'events', 'songs', 'sms', 'calls', 'weather', 'apps',
   // v4.9.81 新增的专门段（放在末尾：整包生成被 maxTokens 截断时优先截这些，缺了懒生成兜底）
   'forum', 'meituan', 'taobao', 'wallet', 'playlists',
   // v4.9.83 新增：浏览器历史/收藏（末位同理，缺了懒生成兜底）
@@ -954,7 +952,6 @@ export function normalizePeekPartial(
   const out: Partial<PeekPack> = {};
   if (want.has('device')) out.device = normDevice(raw.device);
   if (want.has('remark')) out.remark = str(raw.remark, 30, '');
-  if (want.has('secret')) out.secret = body(raw.secret, 240);
   if (want.has('wxChats')) out.wxChats = normWxChats(raw.wxChats);
   if (want.has('moments')) out.moments = normMoments(raw.moments);
   if (want.has('album')) out.album = normAlbum(raw.album);
@@ -978,7 +975,6 @@ export function sectionsOfPartial(p: Partial<PeekPack>): PeekSection[] {
   const out: PeekSection[] = [];
   if (p.device) out.push('device');
   if (p.remark !== undefined && p.remark) out.push('remark');
-  if (p.secret) out.push('secret');
   if (p.wxChats?.length) out.push('wxChats');
   if (p.moments?.length) out.push('moments');
   if (p.album?.length) out.push('album');
@@ -1010,7 +1006,6 @@ export function mergePeekPack(
     charName,
     device: partial.device ?? b.device,
     remark: partial.remark !== undefined ? partial.remark : b.remark,
-    secret: partial.secret ?? b.secret,
     wxChats: partial.wxChats ?? b.wxChats,
     moments: partial.moments ?? b.moments,
     album: partial.album ?? b.album,
@@ -1038,7 +1033,6 @@ export function emptyPeekPack(charName: string): PeekPack {
     charName,
     device: { model: 'iPhone', wallpaper: '一张安静的晚霞', battery: 68, carrier: '中国移动', storage: '' },
     remark: '',
-    secret: '',
     wxChats: [],
     moments: [],
     album: [],
@@ -1078,7 +1072,6 @@ export function normalizePeekPack(raw: unknown, charName: string): PeekPack | nu
     {
       device: o.device ? normDevice(o.device) : undefined,
       remark: typeof o.remark === 'string' ? o.remark.slice(0, 30) : undefined,
-      secret: typeof o.secret === 'string' ? o.secret.slice(0, 240) : undefined,
       wxChats: Array.isArray(o.wxChats) ? normWxChats(o.wxChats) : undefined,
       moments: Array.isArray(o.moments) ? normMoments(o.moments) : undefined,
       album: Array.isArray(o.album) ? normAlbum(o.album) : undefined,

@@ -10,7 +10,7 @@ export const runtime = 'nodejs';
  *
  * 前端把「TA 的人设（buildPersonaSystemPrompt 组装的全套人设文本）+ 机主名字 +
  * 双方最近真实聊天行 + 记忆召回块 + 本次要生成/刷新的 sections」发给本接口，
- * 由 LLM 产出 TA 手机里的内容 JSON（设备/备注/小心思/与亲友的聊天/朋友圈/相册/
+ * 由 LLM 产出 TA 手机里的内容 JSON（设备/备注/与亲友的聊天/朋友圈/相册/
  * 备忘录/日历/最近播放/短信/通话记录 + apps 段各 App 卡片），前端归一化后按联系人缓存展示。
  *
  * 「换一批」：sections 只传要刷新的段——system 里只要求输出这些字段，其余由前端
@@ -30,11 +30,12 @@ export const runtime = 'nodejs';
  * meituan（订单）/taobao（订单与购物车）/wallet（微信钱包零钱与明细）/playlists（音乐歌单）。
  */
 
-/** section → 输出要求描述（system prompt 里逐段拼接；只拼本次请求的段） */
-const SECTION_SPECS: Record<PeekSection, string> = {
+/** section → 输出要求描述（system prompt 里逐段拼接；只拼本次请求的段）。
+ *  v4.9.93 secret 段下线（机主令「TA藏在这里的一句话/点开看全文删除」——设置页彩蛋退役，
+ *  不再生成不再请求，省出的 token 给整包减负）。 */
+const SECTION_SPECS: Partial<Record<PeekSection, string>> = {
   device: `"device": { "model": "手机型号（按TA的消费水平与性格选，如 iPhone 15 Pro / 小米14）", "wallpaper": "TA的壁纸画面（8~20字，贴TA审美）", "battery": 3到98的整数, "carrier": "运营商", "storage": "存储用量一句话（如 256G 还剩 31G）" }`,
   remark: `"remark": "TA给机主设置的微信备注名（一句话内，体现TA对机主的称呼习惯与亲昵度，要贴TA人设的口吻）"`,
-  secret: `"secret": "TA藏在手机里没告诉机主的一段小心思（50~90字，TA的第一人称口吻，温暖或俏皮，可以和机主最近聊的事呼应）"`,
   wxChats: `"wxChats": [ { "peer": "聊天对象名字", "relation": "对方与TA的关系（如 妈妈/大学室友/同事）", "remark": "TA给这位好友设置的微信备注名（微信里备注会代替昵称显示；起个TA会用的备注，如 給妈妈是"老妈"、给室友是外号；没备注就不输出这个字段）", "lines": [ { "me": false, "text": "对方说的话" }, { "me": true, "text": "TA回的话" } ] } ] —— 2到3组对话，每组4到8条来回，me=true表示TA自己发的；至少1到2位好友有remark备注。对话要贴TA人设的口吻；亲友也按常识说话。至少一组要自然聊到机主或与机主有关的事（引用真实聊天/记忆里的细节最好）。像真人聊天一样，每组可以自然夹1到2条媒体消息（多了就不像了）：发语音写 { "me": true, "kind": "voice", "text": "语音里说的话", "dur": 秒数3到20 }；发表情包写 { "me": true, "kind": "sticker", "text": "表情的意思（如 开心小狗/捂脸/摸头）" }；发照片写 { "me": true, "kind": "image", "text": "照片标题（一句话描述拍了什么）" }——对方（me=false）也可以偶尔发语音或表情包`,
   moments: `"moments": [ { "text": "朋友圈文字（TA的口吻，可带小情绪小日常）", "when": "时间（如 3小时前 / 昨天 / 3天前，从近到远）", "likes": ["点赞的人名", "…"], "comments": [ { "name": "评论人", "text": "评论内容" } ] } ] —— 3条，其中至少一条与机主有关（秀恩爱/吐槽/期待见面都可以），评论0到2条`,
   album: `"album": [ { "title": "照片名（4~10字）", "desc": "TA第一人称拍的这张照片的内容：拍了什么、在哪里、光线如何（15~40字，会拿去做AI绘画的依据，要具体）" } ] —— 4张，覆盖：与机主有关的1张（聊天记录截图/合照描述）、TA的日常2张、TA的自拍或宠物美食等1张`,
@@ -55,7 +56,12 @@ const SECTION_SPECS: Record<PeekSection, string> = {
   // v4.9.90 机主令「历史/收藏上面两个tab网站和视频；网站按人设生成TA搜的内容，上面是搜的内容
   // 下面有评论（问答类必有评论），TA还可以发帖（下面有评论）；视频先显示视频和文案，点开
   // 用文字显示内容，下面有评论；可以有18禁（打开有弹窗提示）」
-  browser: `"browser": { "history": { "sites": [ { "title": "网页标题或TA搜的搜索词", "domain": "来源域名（如 www.zhihu.com / m.douban.com / tieba.baidu.com）", "when": "时间（从近到远，如 1小时前/昨天/3天前）", "kind": "search或qa或post（search=TA搜的搜索/攻略页，qa=知乎类问答帖，post=TA自己发的帖子）", "text": "TA搜它的原因/在这页看了什么（贴TA人设兴趣与最近心事；20~50字）", "content": "页面正文：kind=search写TA搜到的干货内容（40~100字）；kind=qa写问题+高赞回答的要点（50~120字）；kind=post用TA的口吻写TA发的帖子全文（40~110字）", "comments": [ { "name": "评论人网名/昵称", "text": "评论内容（网友短评，1~2条一句一条）" } ] } ], "videos": [ { "title": "视频标题（贴TA会看的内容）", "caption": "视频文案（视频下面那句话，口语化，15字内）", "platform": "平台（bilibili/抖音/微博/小红书）", "dur": "时长（如 12:36）", "when": "时间", "nsfw": true或false（18+成人向虚构视频才true；可以出1到2条，角色均为成年人）, "text": "nsfw=false时写视频里讲了什么（40~120字，点开用文字看这个视频）；nsfw=true时只写一句引导（如 到底删减了什么，完整版点开看，30字内）", "comments": [ { "name": "评论人网名", "text": "网友短评（nsfw视频的评论也只是带点荤味的网友口吻，不露骨）" } ] } ] }, "favorites": { "sites": [ 同history.sites结构（TA收藏夹里的网页） ], "videos": [ 同history.videos结构（TA收藏的视频） ] } } —— history是TA最近的浏览记录：3到5个网站+2个视频；favorites是TA收藏夹：2到3个网站+2个视频（与机主有关的优先，比如偷偷收藏的约会攻略/给机主挑礼物的帖子）。网站里至少1条kind=qa的问答帖、至少1条kind=post是TA自己发的帖子（按人设+与机主的记忆，比如晒合照/求助感情问题/分享日常），qa和post都带comments评论（别人评论的）；search页可不带评论。nsfw成人向视频只出在TA一个人看的平台（如微博/小红书），标题文案擦边暧昧但不露骨，评论保持网友尺度；普通视频必须有具体内容的text。整段 JSON 控制篇幅：宁可每条短一点，也要保证一次完整输出，绝不写超长导致 JSON 截断`,
+  // v4.9.93 机主令「浏览器APP为什么生成不了」根修（第二刀）：上轮减量后仍超时——病根是
+  // 本段输出需求（约3千 token）贴近单段 maxTokens 2600~4096 的上限：上游一被截断
+  // JSON 解析失败→重试一次→总时长翻倍→前置网关 60s 超时回 HTML 504。本刀把结构
+  // 需求压到约1300 token（history 3站+1视频 / favorites 2站+1视频 / 字段字数收紧）
+  // ——首次就能完整输出不再重试，常规上游 20~40s 内完成，网关窗口内稳过。
+  browser: `"browser": { "history": { "sites": [ { "title": "网页标题或TA搜的搜索词", "domain": "来源域名（如 www.zhihu.com / m.douban.com）", "when": "时间（从近到远，如 1小时前/昨天）", "kind": "search或qa或post（search=TA搜的搜索/攻略页，qa=知乎类问答帖，post=TA自己发的帖子）", "text": "TA搜它的原因/在这页看了什么（20~40字）", "content": "页面正文：kind=search写TA搜到的干货（30~70字）；kind=qa写问题+高赞回答要点（40~90字）；kind=post用TA的口吻写帖子全文（40~90字）", "comments": [ { "name": "评论人网名", "text": "短评一句（15字内）" } ] } ], "videos": [ { "title": "视频标题", "caption": "视频文案（口语化，15字内）", "platform": "平台（bilibili/抖音/微博/小红书）", "dur": "时长（如 12:36）", "when": "时间", "nsfw": true或false, "text": "nsfw=false写视频里讲了什么（30~80字）；nsfw=true只写一句引导（20字内）", "comments": [ { "name": "评论人网名", "text": "网友短评（15字内）" } ] } ] }, "favorites": { "sites": [ 同history.sites结构（TA收藏夹的网页） ], "videos": [ 同history.videos结构（TA收藏的视频） ] } } —— history=3个网站+1个视频；favorites=2个网站+1个视频（收藏夹与机主有关的优先：偷偷收藏的约会攻略/给机主挑礼物的帖子）。history网站里必须1条kind=qa带1到2条评论、1条kind=post是TA自己发的带1到2条评论，search页不带评论。nsfw成人向虚构视频（角色均为成年人）可以出0到1条且只出在TA一个人看的平台（如微博/小红书），标题文案擦边不露骨、评论保持网友尺度；nsfw=false的视频必须有具体内容的text。硬性要求：本段全部内容控制在1200字以内，所有字段一律写短，保证一次完整输出、JSON 完整闭合绝不截断`,
   apps: '', // apps 段按 appTargets 动态拼接（见 appsSpec）
 };
 
@@ -124,7 +130,7 @@ export async function POST(req: NextRequest) {
       '10. 只输出 JSON，不要围栏、不要解释、不要多余文字。',
     ].join('\n'),
     `本次只需输出这些字段（多余字段会被丢弃）：\n${want
-      .map((s) => `- ${s === 'apps' ? appsSpec(appTargets) : SECTION_SPECS[s]}`)
+      .map((s) => `- ${s === 'apps' ? appsSpec(appTargets) : SECTION_SPECS[s] ?? ''}`)
       .join('\n')}`,
     '所有字段合成一个 JSON 对象输出，字段名与结构完全按上面的说明。',
   ]
