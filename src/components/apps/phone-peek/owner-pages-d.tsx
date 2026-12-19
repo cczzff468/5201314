@@ -39,7 +39,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
-  ArrowLeft, BarChart2, CalendarDays, Check, ChevronDown, ChevronLeft, Clock3, Disc3, Headphones, Heart,
+  ArrowLeft, BarChart2, CalendarDays, Check, ChevronDown, ChevronLeft, Clock3, Disc3, Heart,
   ListMusic, ListPlus, Loader2, MessageCircle, MessageCircleMore, MoreVertical, Music2, Pause, Play, Plus,
   RefreshCw, Search, SendHorizonal, Settings2, Shuffle, SkipBack, SkipForward, Smile, Users, X,
 } from 'lucide-react';
@@ -911,8 +911,6 @@ function PeekPlayer({
   onMode,
   onQueue,
   onComment,
-  togetherActive = false,
-  onOpenTogether,
 }: {
   now: NowSong;
   playing: boolean;
@@ -937,9 +935,6 @@ function PeekPlayer({
   onMode: () => void;
   onQueue: () => void;
   onComment: () => void;
-  /** v4.9.89 一起听胶囊（与机主会话活跃时显示在顶栏下方，点开一起听界面——机主同款入口） */
-  togetherActive?: boolean;
-  onOpenTogether?: () => void;
 }) {
   const real = typeof dur === 'number' && dur > 0;
   const prog = fakeProgress(now.song);
@@ -1011,20 +1006,9 @@ function PeekPlayer({
           <span className="w-6" />
         </div>
 
-        {/* v4.9.89 一起听入口胶囊（与机主的一起听会话活跃时出现；机主音乐 App 同款入口） */}
-        {togetherActive && (
-          <button
-            type="button"
-            onClick={onOpenTogether}
-            aria-label="打开一起听"
-            data-testid="peek-music-together-entry"
-            className="mx-auto mb-1 flex shrink-0 items-center gap-2 rounded-full bg-white/10 px-4 py-2 text-[12px] font-medium text-white ring-1 ring-white/15 backdrop-blur-xl transition active:scale-95"
-          >
-            <Headphones className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
-            正在和机主一起听
-            <span aria-hidden="true" className="">›</span>
-          </button>
-        )}
+        {/* v4.9.97 机主令「把正在和机主一起听删除，在一起听的话点播放器显示的就是
+            一起听界面」：胶囊入口整体退役——一起听活跃时 PeekMusicPage 直接把播放页
+            渲染成 PeekTogetherPlayer，不需要任何入口了（见下方 openPlayer 渲染分支） */}
 
         {/* 歌词视图（v4.9.86 机主令「音乐真播放时显示滚动歌词」：仿网易云歌词页——
             头部歌名/歌手即顶栏、当前行高亮放大自动居中、其余行淡出聚焦、点歌词区任意处回黑胶） */}
@@ -1387,6 +1371,13 @@ function PeekTogetherPlayer({ ctx, onBack, onToast }: { ctx: PeekPageCtx; onBack
 
         {view === 'together' ? (
           <>
+            {/* v4.9.97 机主令「一起听页面应该是唱片在下面、头像在上面」：
+             *  双头像 TogetherHead 提到顶栏下第一行（与聊天视图同位），黑胶唱片下移其后 */}
+            {/* 双头像 + 相距/累计（机主同款 TogetherHead；TA 视角 readOnly） */}
+            <div className="mt-1">
+              <TogetherHead session={{ ...tg, avatar: ctx.ownerAvatar || '' }} myAvatar={taAvatar} readOnly />
+            </div>
+
             {/* 黑胶（机主唱片视图同款大盘；真封面优先，随真实播放态转/停） */}
             <div className="flex min-h-0 flex-1 items-center justify-center px-8 pt-2">
               <div className="relative aspect-square h-full max-h-[248px] w-auto max-w-full shrink-0">
@@ -1434,11 +1425,6 @@ function PeekTogetherPlayer({ ctx, onBack, onToast }: { ctx: PeekPageCtx; onBack
                 <span>{fmtClock(Math.floor(position ?? 0))}</span>
                 <span>{fmtClock(Math.round(durSec))}</span>
               </div>
-            </div>
-
-            {/* 双头像 + 相距/累计（机主同款 TogetherHead；TA 视角 readOnly） */}
-            <div className="mt-1">
-              <TogetherHead session={{ ...tg, avatar: ctx.ownerAvatar || '' }} myAvatar={taAvatar} readOnly />
             </div>
 
             {/* 播放态说明（机主的手机在放；TA 这边只能一起听） */}
@@ -1562,9 +1548,9 @@ export function PeekMusicPage({ ctx }: { ctx: PeekPageCtx }) {
   const [tab, setTab] = useState<PeekTab>('home');
   const [openPlaylist, setOpenPlaylist] = useState<PeekPlaylist | null>(null);
   const [openPlayer, setOpenPlayer] = useState<NowSong | null>(null);
-  /** v4.9.83 一起听界面（与机主会话活跃时从播放页胶囊进入；v4.9.89 首页横幅退役） */
-  const [togetherOpen, setTogetherOpen] = useState(false);
-  /** v4.9.89 播放页一起听胶囊：与机主的一起听会话是否活跃（订阅全局 useMusic） */
+  /** v4.9.97 机主令「在一起听的话，点击播放器显示的就是一起听界面」：
+   *  一起听会话活跃时点开任何歌 → 播放页直接就是一起听界面（听机主正在放的），
+   *  旧的胶囊入口/togetherOpen 开关整体退役。 */
   const together = useTogetherWith(ctx);
   /** 迷你条数据 = 最近一次在播放页看过的歌 */
   const [miniSong, setMiniSong] = useState<NowSong | null>(null);
@@ -2478,8 +2464,13 @@ export function PeekMusicPage({ ctx }: { ctx: PeekPageCtx }) {
         />
       )}
 
-      {/* ===== 全屏播放页 ===== */}
-      {openPlayer && (
+      {/* ===== 全屏播放页 =====
+          v4.9.97 机主令「在一起听的话，点击播放器显示的就是一起听界面」：
+          一起听活跃时点开任何歌都不再进普通播放页——直接整页渲染一起听
+          （听的就是机主手机正在放的，收起一起听 = 关掉播放页回首页）。
+          v4.9.93 修复「点击正在和机主一起听需要返回才显示」：一起听页升 z-[60]
+          且渲染在播放页之后（同层级后绘制者覆盖先绘制者）。 */}
+      {openPlayer && !together.active && (
         <PeekPlayer
           now={openPlayer}
           playing={playing}
@@ -2499,18 +2490,11 @@ export function PeekMusicPage({ ctx }: { ctx: PeekPageCtx }) {
           onMode={cycleMode}
           onQueue={() => showToast('TA 的播放列表就这些歌')}
           onComment={() => showToast('TA 的评论区就先不翻了')}
-          togetherActive={together.active}
-          onOpenTogether={() => setTogetherOpen(true)}
         />
       )}
 
-      {/* v4.9.93 修复「点击正在和机主一起听需要返回才显示」：一起听页此前与播放页同为 z-50
-          且渲染在播放页之前——同层级后绘制者覆盖先绘制者，播放页把一起听页整个盖住，
-          点胶囊「毫无反应」，只有按返回关掉播放页它才突然浮现。
-          根修 = 一起听页升 z-[60] 且渲染到播放页之后：点胶囊立刻浮到播放页之上，
-          按「收起一起听」回到播放页（与机主音乐 App 的层叠关系同口径）。 */}
-      {togetherOpen && (
-        <PeekTogetherPlayer ctx={ctx} onBack={() => setTogetherOpen(false)} onToast={showToast} />
+      {openPlayer && together.active && (
+        <PeekTogetherPlayer ctx={ctx} onBack={() => setOpenPlayer(null)} onToast={showToast} />
       )}
 
       {/* ===== 迷你播放条（MiniBar 同款：贴 TabBar 上方 62px；歌单页贴底；播放页打开时隐藏） ===== */}

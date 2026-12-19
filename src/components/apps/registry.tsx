@@ -40,6 +40,7 @@ import {
   Star,
   Trophy,
   Smartphone,
+  Activity,
   } from 'lucide-react';
 import type { AppId, IconStyle } from '@/lib/ios/store';
 import { selectResolvedTheme, useSettings, useSystemDark } from '@/lib/ios/store';
@@ -319,6 +320,13 @@ function ForumGlyph() {
 }
 
 /** X论坛真实图标改用用户提供的官方 PNG（public/icons/forum.png） */
+
+/** v4.9.97「实时状态」App 的机主侧占位（AppDef.component 类型需要；机主主屏/Spotlight/
+ *  App Store 均按 id 过滤掉 tastatus，机主永远打不开它——真实页面在查手机侧
+ *  PhonePeekApp.renderSub 里渲染，见 phone-peek/status.tsx） */
+function TaStatusStub() {
+  return <div className="h-full w-full bg-background" aria-hidden="true" />;
+}
 
 /** App 定义表：glyph 为裸线条图（不含磨砂底座）；image 为真实图标图片（public 下
  *  路径，满槽实体图标），两者可并存，icon 生成时优先用 image */
@@ -632,6 +640,16 @@ const APP_DEFS: AppDef[] = [
     // 删除 TA 手机自绘状态栏）；界面自带 pt-[54px] 避让
     fullBleedTop: true,
   },
+  {
+    // v4.9.97 新增「实时状态」（机主令：轨迹/生理/当前事件/手机状态/活动记录五板块）——
+    // 查 TA 手机专属：机主自己的主屏不上屏、Spotlight 搜不到、App Store 不列
+    //（HomeScreen sanitize/Spotlight 与 appstore 均按 id 过滤，与「review 仅管理员」同模式反向）。
+    // component 只作类型占位（机主侧永远打不开）；查手机侧由 PhonePeekApp.renderSub 接专属页。
+    id: 'tastatus',
+    name: '实时状态',
+    glyph: <Activity className={GLYPH_CLASS} strokeWidth={GLYPH_STROKE} />,
+    component: TaStatusStub,
+  },
 ];
 
 /** appId → 真实图标原图路径（有 image 字段的 App），供卡片底色场景（AppIconTile）复用 */
@@ -764,6 +782,8 @@ export const DOCK_APPS: AppMeta[] = DOCK_IDS.map((id) => APP_MAP[id]);
  * 挂在图标 pointerdown/悬停上（PhoneShell 全局捕获监听），比 click 提前 100~300ms
  * 开始拉 chunk——外网首开时这段抢跑与打开缩放动画重叠，实际等待明显变短 */
 const APP_IMPORTERS: Record<AppId, () => Promise<unknown>> = {
+  // v4.9.97 tastatus（实时状态）机主侧永不上屏，预载器仅作类型占位
+  tastatus: () => Promise.resolve({}),
   chat: () => import('./chat'),
   photos: () => import('./photos'),
   camera: () => import('./camera'),
