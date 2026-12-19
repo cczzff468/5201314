@@ -37,9 +37,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
-  Airplay, Camera, ChevronRight, CloudOff, FastForward, Flashlight, Heart, Loader2, Lock, LogOut,
-  MessageCircle, Music2, PhoneMissed, Play, RefreshCw, Rewind, ScanFace, Search, SkipBack,
-  SkipForward, Smartphone, X,
+  Airplay, BellRing, Camera, ChevronRight, CloudOff, FastForward, Flashlight, Footprints, Heart, Loader2, Lock, LogOut,
+  MapPin, MessageCircle, Music2, PhoneMissed, Play, RefreshCw, Rewind, ScanFace, Search, SkipBack,
+  SkipForward, Smartphone, X, Zap,
 } from 'lucide-react';
 import { IOSScreen } from '@/components/ios/IOSNavBar';
 import { ClockGridWidget } from '@/components/ios/WidgetGallery';
@@ -57,8 +57,12 @@ import {
 } from './owner-pages-a';
 import { PeekBrowserPage, PeekForumPage, PeekReadingPage } from './owner-pages-b';
 import { PeekCouplePage, PeekMeituanPage, PeekTaobaoPage } from './owner-pages-c';
-// v4.9.97 实时状态（轨迹/生理/当前事件/手机状态/活动记录五板块）
-import { PeekStatusPage } from './status';
+// v4.9.97 实时状态（轨迹/生理/当前事件/手机状态/活动记录五板块）；
+// v4.9.98 更名「健康」App：主屏 2x2 轨迹/事件小组件（computeStatusMetrics/mapPointsOf 同口径造数）、
+// 时段切换绿胶囊（peekStatusSlotNow/Label）、小组件点击直达子页（openPeekStatusAt）都从这里拿
+import {
+  PeekStatusPage, computeStatusMetrics, mapPointsOf, openPeekStatusAt, peekStatusSlotLabel, peekStatusSlotNow,
+} from './status';
 // v4.9.81 音乐页换成与机主音乐 App 同款的 PeekMusicPage（owner-pages-d，替换旧 PeekSongsPage）
 import { PeekMusicPage } from './owner-pages-d';
 // 天气小组件克隆沿用机主天气同一套渐变/图标映射（纯函数、无 store 依赖——同 PeekWeatherPage 口径）
@@ -136,6 +140,9 @@ const TA_WIDGET_SPAN = {
   calendar: 'col-span-2 row-span-2 self-center',
   music: 'col-span-4 row-span-2',
   netease: 'col-span-2 row-span-3',
+  // v4.9.98 机主令「TA 主屏加 2x2 轨迹/事件桌面卡片，不用进App 就能瞟一眼」
+  track: 'col-span-2 row-span-2 self-center',
+  event: 'col-span-2 row-span-2 self-center',
 } as const;
 
 /** MusicWidget 同款声波条高度序列（TA 版播放态画死为暂停静止样式） */
@@ -220,7 +227,8 @@ const TA_HIDDEN_APPS = new Set<AppId>([
 /** Dock 与机主同款四件（信息 / 联系人 / 电话 / 设置） */
 const DOCK_IDS: AppId[] = DOCK_APPS.map((a) => a.id);
 /** 第 1~3 页应用（机主默认桌面的同款顺序；v4.9.79 移除 App Store/记忆库/世界书；
- *  v4.9.97 第3页加查 TA 手机专属的「实时状态」——机主自己主屏不装这个） */
+ *  v4.9.97 第4页加查 TA 手机专属的「健康」（原「实时状态」，v4.9.98 更名）——机主自己主屏不装这个；
+ *  v4.9.98 第4页同屏挂 2x2 轨迹/事件桌面卡片（小组件 + 图标一页瞟一眼）） */
 const FRONT_APP_IDS: AppId[][] = [
   ['weather', 'themes', 'browser', 'notes', 'camera', 'photos', 'files', 'calculator'],
   ['reminders', 'recorder', 'calendar', 'clock'],
@@ -803,6 +811,36 @@ export default function PhonePeekApp() {
   const dark =
     look.appearance === 'dark' ||
     (look.appearance !== 'light' && selectResolvedTheme(themeMode, systemDark) === 'dark');
+
+  /* v4.9.98 机主令「TA 每换一个时段（午→下午），绿胶囊提醒 TA 换成在做什么了」：
+   * 进 TA 手机后每 30s 对表一次时段（与 status 段 events 的 slot 同口径）——会话内时段
+   * 切换立即弹绿胶囊（点击直达健康 App「当前事件」页）；机主上次看 TA 的时段记 kv，
+   * 隔一顿饭再进来（中午看的、下午再进）同样提醒一次。锁屏态不打扰（解锁后才弹）。 */
+  const [slotPush, setSlotPush] = useState<string | null>(null);
+  const slotSeenRef = useRef('');
+  useEffect(() => {
+    if (stage !== 'phone' || locked || !contact) return;
+    const seenKey = `peek-slot-seen:${contact.id}`;
+    const check = (first: boolean) => {
+      const now = peekStatusSlotNow();
+      if (!first && now === slotSeenRef.current) return;
+      const prev = first ? (kvGet<string>(seenKey) ?? '') : slotSeenRef.current;
+      if (prev && prev !== now) {
+        setSlotPush(`${peekStatusSlotLabel(now)}了，看看 TA 换成在做什么了`);
+      }
+      slotSeenRef.current = now;
+      kvSet(seenKey, now);
+    };
+    check(true);
+    const t = setInterval(() => check(false), 30_000);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stage, locked, contact?.id]);
+  useEffect(() => {
+    if (!slotPush) return;
+    const t = window.setTimeout(() => setSlotPush(null), 6500);
+    return () => window.clearTimeout(t);
+  }, [slotPush]);
 
   // 联系人列表（char + npc；机主本人除外）+ 机主档案手机号
   useEffect(() => {
@@ -1857,6 +1895,130 @@ export default function PhonePeekApp() {
     </button>
   );
 
+  /** v4.9.98 机主令「TA 主屏加 2x2 轨迹/事件桌面卡片，不用进 App 就能瞟一眼」：
+   *  健康小部件两张 2x2——轨迹卡（迷你路径图 + 步数/距离/外出）与事件卡（当前时段 TA 在
+   *  做什么 + 位置）；造数与 status.tsx 同一套哈希口径（当天稳定不跳），点击直达对应子页。 */
+  const stMetrics = computeStatusMetrics(contact.id, pack.device.battery);
+  const stStatus = pack.status;
+  const stEmpty = stStatus.events.length === 0 && stStatus.activities.length === 0 && stStatus.spots.length === 0;
+  const stPts = mapPointsOf(stStatus, contact.id);
+  const stNowEvent =
+    stStatus.events.find((e) => e.slot === peekStatusSlotNow()) ?? stStatus.events[0] ?? null;
+
+  const TrackTile = (
+    <button
+      type="button"
+      aria-label={`瞟一眼 ${charName} 的今日轨迹，点开看大图`}
+      data-testid="peek-widget-track"
+      onClick={() => { openPeekStatusAt('track'); openTaApp('tastatus'); }}
+      className={`relative ${TA_WIDGET_SPAN.track} select-none transition active:scale-[0.97]`}
+    >
+      <div className="flex h-[168px] w-full select-none flex-col overflow-hidden rounded-[24px] bg-white/95 px-[12px] pb-[11px] pt-[11px] ring-1 ring-black/10 dark:bg-[#1c1c1e]/95 dark:ring-white/10">
+        {/* 头行：橙色轨迹图标 + 标题 */}
+        <p className="flex items-center gap-[7px] text-[10.5px] font-bold leading-none text-black/85 dark:text-white">
+          <span
+            aria-hidden="true"
+            className="grid h-[22px] w-[22px] shrink-0 place-items-center rounded-[7px]"
+            style={{ background: 'linear-gradient(135deg,#FFEDD4,#FF9500)' }}
+          >
+            <Footprints className="h-[12px] w-[12px] text-white" strokeWidth={2.2} />
+          </span>
+          TA 的今日轨迹
+        </p>
+        {/* 迷你路径图（与大地图同一套锚点坐标，缩在小卡里） */}
+        <div className="relative mt-[8px] min-h-0 flex-1 overflow-hidden rounded-[12px]">
+          <svg viewBox="0 0 340 246" className="block h-full w-full" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+            <rect x="0" y="0" width="340" height="246" fill="#E9EFE7" />
+            <rect x="252" y="40" width="66" height="52" rx="12" fill="#CDE6C8" />
+            <rect x="30" y="168" width="52" height="44" rx="12" fill="#BEDCF2" />
+            {stPts.length > 1 ? (
+              <polyline
+                points={stPts.map((p) => `${p.x},${p.y}`).join(' ')}
+                fill="none"
+                stroke="#FF9500"
+                strokeWidth="4"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeDasharray="1 9"
+              />
+            ) : null}
+            {stPts.map((p, i) => (
+              <circle key={i} cx={p.x} cy={p.y} r={i === stPts.length - 1 ? 8 : 5} fill={i === stPts.length - 1 ? '#FF2D55' : '#FF9500'} stroke="#fff" strokeWidth="2" />
+            ))}
+            {stPts.length > 0 ? (
+              <circle cx={stPts[stPts.length - 1].x} cy={stPts[stPts.length - 1].y} r="13" fill="#FF2D55" opacity="0.22">
+                <animate attributeName="r" values="10;16;10" dur="1.6s" repeatCount="indefinite" />
+                <animate attributeName="opacity" values="0.3;0.05;0.3" dur="1.6s" repeatCount="indefinite" />
+              </circle>
+            ) : null}
+          </svg>
+          {stEmpty ? (
+            <span className="absolute inset-0 grid place-items-center bg-[#E9EFE7]/85 px-3 text-center text-[10px] leading-snug text-black/45 dark:bg-[#232b33]/85 dark:text-white/50">
+              还没有 TA 的轨迹数据
+              <br />
+              点开健康 App 生成
+            </span>
+          ) : null}
+        </div>
+        {/* 尾行：步数 · 距离 · 外出（各单元 nowrap，窄卡不拆行） */}
+        <p className="mt-[7px] flex items-center justify-center gap-[3px] whitespace-nowrap text-[9px] font-medium leading-none tabular-nums text-black/45 dark:text-white/50">
+          <span className="whitespace-nowrap"><span className="text-[#FF9500] dark:text-[#FFB340]">{stMetrics.steps.toLocaleString()}</span> 步</span>
+          <span aria-hidden="true">·</span>
+          <span className="whitespace-nowrap"><span className="text-[#FF9500] dark:text-[#FFB340]">{stMetrics.distKm}</span> 公里</span>
+          <span aria-hidden="true">·</span>
+          <span className="whitespace-nowrap">外出{stMetrics.outMin >= 60 ? `${Math.floor(stMetrics.outMin / 60)}小时${stMetrics.outMin % 60}分` : `${stMetrics.outMin}分钟`}</span>
+        </p>
+      </div>
+    </button>
+  );
+
+  const EventTile = (
+    <button
+      type="button"
+      aria-label={`瞟一眼 ${charName} 现在在做什么，点开看详情`}
+      data-testid="peek-widget-event"
+      onClick={() => { openPeekStatusAt('event'); openTaApp('tastatus'); }}
+      className={`relative ${TA_WIDGET_SPAN.event} select-none transition active:scale-[0.97]`}
+    >
+      <div className="flex h-[168px] w-full select-none flex-col overflow-hidden rounded-[24px] bg-white/95 px-[12px] pb-[11px] pt-[11px] ring-1 ring-black/10 dark:bg-[#1c1c1e]/95 dark:ring-white/10">
+        {/* 头行：靛紫事件图标 + 标题 */}
+        <p className="flex items-center gap-[7px] text-[10.5px] font-bold leading-none text-black/85 dark:text-white">
+          <span
+            aria-hidden="true"
+            className="grid h-[22px] w-[22px] shrink-0 place-items-center rounded-[7px]"
+            style={{ background: 'linear-gradient(135deg,#E4E4FB,#5E5CE6)' }}
+          >
+            <Zap className="h-[12px] w-[12px] text-white" strokeWidth={2.2} />
+          </span>
+          TA 在做什么
+          <span className="ml-auto flex items-center gap-[3px] text-[9px] font-medium leading-none text-[#34C759]">
+            <span className="relative flex h-[6px] w-[6px]">
+              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#34C759] opacity-75" />
+              <span className="relative inline-flex h-[6px] w-[6px] rounded-full bg-[#34C759]" />
+            </span>
+            {peekStatusSlotLabel(peekStatusSlotNow())}
+          </span>
+        </p>
+        {/* 正文：当前时段的事 */}
+        {stNowEvent && !stEmpty ? (
+          <>
+            <p className="mt-[9px] line-clamp-3 min-h-0 flex-1 text-[12px] font-semibold leading-[17px] text-black/85 dark:text-white" data-testid="peek-widget-event-what">
+              {stNowEvent.what}
+            </p>
+            <p className="mt-[6px] flex items-center gap-[3px] text-[9.5px] font-medium leading-none text-black/45 dark:text-white/50">
+              <MapPin className="h-[11px] w-[11px] shrink-0 text-[#5E5CE6]" strokeWidth={2.2} aria-hidden="true" />
+              <span className="truncate">{stNowEvent.place}</span>
+            </p>
+          </>
+        ) : (
+          <p className="mt-[9px] line-clamp-3 min-h-0 flex-1 text-[11px] leading-[16px] text-black/40 dark:text-white/45" data-testid="peek-widget-event-what">
+            {stEmpty ? '还没有 TA 的动态，点开健康 App 生成一下' : '还没翻到这个时段的记录，点开看看'}
+          </p>
+        )}
+      </div>
+    </button>
+  );
+
   // ---------- 主屏图标格子（与机主主屏同款：60px 图标 + 11px 白标签） ----------
 
   const renderHomeAppIcon = (id: AppId) => {
@@ -1930,6 +2092,24 @@ export default function PhonePeekApp() {
         >
           {doneNotice}
         </div>
+      )}
+      {/* v4.9.98 时段切换推送（机主令「TA 每换一个时段，绿胶囊提醒 TA 换成在做什么了」）——
+          点击直达健康 App「当前事件」页；只在 TA 手机屏内出现（锁屏时不弹） */}
+      {stage === 'phone' && slotPush && !doneNotice && (
+        <button
+          type="button"
+          role="status"
+          data-testid="peek-slot-push"
+          onClick={() => {
+            setSlotPush(null);
+            openPeekStatusAt('event');
+            openTaApp('tastatus');
+          }}
+          className="absolute left-1/2 top-[64px] z-[85] flex max-w-[86%] -translate-x-1/2 items-center gap-2 rounded-full bg-[#07C160]/95 px-4 py-2.5 text-[12.5px] font-medium text-white shadow-[0_10px_30px_rgba(7,193,96,0.40)] ring-1 ring-white/25 backdrop-blur-xl transition active:scale-95"
+        >
+          <BellRing className="h-4 w-4 shrink-0" strokeWidth={2.2} aria-hidden="true" />
+          <span className="truncate">{slotPush}</span>
+        </button>
       )}
       {wall?.src && (
         // eslint-disable-next-line @next/next/no-img-element
@@ -2026,6 +2206,13 @@ export default function PhonePeekApp() {
                         <>
                           {MusicTile}
                           {VinylTile}
+                        </>
+                      )}
+                      {/* v4.9.98 第4页：健康 2x2 轨迹/事件桌面卡片（下面紧跟健康 App 图标） */}
+                      {p === 3 && (
+                        <>
+                          {TrackTile}
+                          {EventTile}
                         </>
                       )}
                       {ids.map((id) => renderHomeAppIcon(id))}

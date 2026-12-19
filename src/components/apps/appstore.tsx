@@ -48,7 +48,7 @@ function hashStr(s: string) {
 
 /** 每个 App 的一句话简介（列表副标题/详情页副标题/搜索关键字） */
 const TAGLINES: Record<AppId, string> = {
-  tastatus: 'TA 的实时状态（查手机里看）',
+  tastatus: 'TA 的健康（查手机里看）',
   photos: '图库与美好回忆',
   weather: '实时天气与预报',
   clock: '世界时钟与闹钟',

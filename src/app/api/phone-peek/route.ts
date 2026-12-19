@@ -121,7 +121,7 @@ const STEP_LABELS: Partial<Record<PeekSection, string>> = {
   weather: 'TA 的天气',
   forum: 'TA 刷的 X 论坛',
   browser: 'TA 的浏览器',
-  status: 'TA 的实时状态',
+  status: 'TA 的健康',
   meituan: 'TA 的外卖与购物',
   wallet: 'TA 的钱包',
   playlists: 'TA 的歌单',

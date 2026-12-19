@@ -1,7 +1,12 @@
 'use client';
 
 /**
- * v4.9.97 查手机新增「实时状态」App（机主令五板块）：
+ * v4.9.97 查手机新增「实时状态」App（机主令五板块）；
+ * v4.9.98 机主令「把实时状态 App 变成健康 APP + 界面再美化」——更名「健康」并整体
+ * 换 Apple Health 风格：systemGray6 灰底 + 白卡去蓝描边 + 五板块专属色（轨迹橙/生理粉/
+ * 事件靛/设备青/活动绿，与 Apple 健康分类色同源）；生理页新增异常红色关怀提示；导出
+ * computeStatusMetrics / mapPointsOf / openPeekStatusAt / peekStatusSlotNow 供
+ * PhonePeekApp 主屏小组件与时段推送复用。原 v4.9.97 五板块：
  *   1. 看看TA在哪里（轨迹）：伪地图今日行动路径 + 步数/移动距离/外出时长 + 停留点安排 +
  *      近三天轨迹概览（最常停留点/最高步数日/生活规律）
  *   2. 看看TA最近怎么样（生理）：睡眠时长（深睡/浅睡/REM/梦境记录）+ 心率/精力/情绪/压力 +
@@ -18,7 +23,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Activity, BatteryFull, BedDouble, BookOpenCheck, Brain, ChevronLeft, ChevronRight, Clock3,
+  Activity, AlertCircle, BatteryFull, BedDouble, BookOpenCheck, Brain, ChevronLeft, ChevronRight, Clock3,
   Flame, Footprints, GlassWater, HeartPulse, MapPin, Map as MapIcon,
   Moon, Navigation, RefreshCw, Route, Signal, Smartphone, Sparkles, Thermometer,
   TrendingUp, UtensilsCrossed, Wifi, Wind, Zap,
@@ -70,18 +75,23 @@ function useTaAvatar(contact: ContactRecord): string | null {
   return useMemo(() => avatarFor(contact, 'wx') ?? avatarFor(contact, 'sms') ?? contact.avatar, [contact]);
 }
 
-/** 当前时段（与 status 段 events 的 slot 对齐） */
-const SLOT_NOW = (): string => {
+/** 当前时段（与 status 段 events 的 slot 对齐）；v4.9.98 导出供 PhonePeekApp 时段推送共用 */
+export function peekStatusSlotNow(): string {
   const h = new Date().getHours();
   if (h < 11) return 'morning';
   if (h < 14) return 'noon';
   if (h < 18) return 'afternoon';
   if (h < 23) return 'evening';
   return 'night';
-};
+}
+const SLOT_NOW = peekStatusSlotNow;
 const SLOT_LABEL: Record<string, string> = {
   morning: '早上', noon: '中午', afternoon: '下午', evening: '晚上', night: '深夜',
 };
+/** 时段中文名（v4.9.98 导出：时段推送胶囊文案用） */
+export function peekStatusSlotLabel(slot: string): string {
+  return SLOT_LABEL[slot] ?? '此刻';
+}
 
 // ---------------- 数值系统（联系人 id + 日期本地哈希，稳定不跳） ----------------
 
@@ -101,15 +111,13 @@ function range(seed: string, salt: number, min: number, max: number, step = 1): 
 
 /** 通用卡片样式（查手机 iOS 蓝白系，深色同适配） */
 const CARD =
-  'rounded-[16px] bg-white p-4 shadow-[0_6px_18px_rgba(28,80,180,0.10)] ring-1 ring-[#007AFF]/[0.07] dark:bg-white/[0.06] dark:ring-white/[0.09]';
+  'rounded-[16px] bg-white p-4 shadow-[0_1px_3px_rgba(0,0,0,0.06),0_6px_16px_rgba(0,0,0,0.04)] dark:bg-[#1C1C1E]';
 const CHIP =
-  'rounded-full bg-[#007AFF]/[0.10] px-2 py-0.5 text-[11px] font-medium text-[#007AFF] dark:bg-[#6FB1FF]/15 dark:text-[#6FB1FF]';
+  'rounded-full bg-black/[0.05] px-2 py-0.5 text-[11px] font-medium text-foreground/70 dark:bg-white/10 dark:text-zinc-300';
 
-/** 全部本地哈希数值（一次算好，五子页共用） */
-function useMetrics(contact: ContactRecord, battery: number) {
-  return useMemo(() => {
-    const id = contact.id;
-    const t0 = dateKeyOf(0);
+/** 全部本地哈希数值（一次算好，五子页共用；v4.9.98 导出供主屏 2x2 小组件复用同一口径） */
+export function computeStatusMetrics(id: string, battery: number) {
+  const t0 = dateKeyOf(0);
     const t1 = dateKeyOf(1);
     const t2 = dateKeyOf(2);
     // —— 轨迹 ——
@@ -176,10 +184,14 @@ function useMetrics(contact: ContactRecord, battery: number) {
       mood3, stress3, sleep3,
       useMin, unlocks, wifiName, firstPickup, buckets, appsTop, battNow, battCurve,
     };
-  }, [contact.id, battery]);
 }
 
-type Metrics = ReturnType<typeof useMetrics>;
+type Metrics = ReturnType<typeof computeStatusMetrics>;
+
+/** 组件层薄封装（memo 同口径） */
+function useMetrics(contact: ContactRecord, battery: number): Metrics {
+  return useMemo(() => computeStatusMetrics(contact.id, battery), [contact.id, battery]);
+}
 
 /** 分钟 → 「X小时Y分」 */
 function hm(min: number): string {
@@ -220,14 +232,28 @@ function pickEvent(status: PeekStatus, slot: string): PeekStatusEvent | null {
 }
 
 // ============================================================================
-// 主组件：实时状态 App（主页 + 五个子页的容器与导航）
+// 主组件：健康 App（主页 + 五个子页的容器与导航）
 // ============================================================================
 
 type StatusTab = 'home' | 'track' | 'health' | 'event' | 'device' | 'activity';
+export type { StatusTab };
+
+/**
+ * v4.9.98 机主令「TA 主屏加 2x2 轨迹/事件桌面卡片」：主屏小组件点击后直达对应子页——
+ * 模块级待开页（PeekStatusPage 挂载时取走一次即清空；openTaApp 每次新挂载，取的是最新值）
+ */
+let pendingStatusTab: StatusTab | null = null;
+export function openPeekStatusAt(tab: StatusTab) {
+  pendingStatusTab = tab;
+}
 
 export function PeekStatusPage({ ctx }: { ctx: PeekPageCtx }) {
   const [toastMsg, showToast] = usePeekToast();
-  const [tab, setTab] = useState<StatusTab>('home');
+  const [tab, setTab] = useState<StatusTab>(() => {
+    const t = pendingStatusTab ?? 'home';
+    pendingStatusTab = null;
+    return t;
+  });
   const status = ctx.pack.status;
   const bootOk = ctx.pack.createdAt > 0;
   const busy = ctx.busySection === 'status';
@@ -256,13 +282,13 @@ export function PeekStatusPage({ ctx }: { ctx: PeekPageCtx }) {
   /** 顶栏（主页 = 返回 TA 主屏；子页 = 返回主页；右上角换一批图标） */
   const TopBar = ({ label, testid }: { label: string; testid: string }) => (
     <header
-      className="shrink-0 border-b border-[#007AFF]/[0.08] bg-[#f4f8fd]/90 pt-[54px] shadow-[0_1px_0_rgba(120,160,210,0.25)] backdrop-blur-2xl dark:border-white/[0.09] dark:bg-[#1a1f27]/95"
+      className="shrink-0 border-b border-black/[0.06] bg-white/85 pt-[54px] backdrop-blur-2xl dark:border-white/[0.08] dark:bg-[#1C1C1E]/90"
       data-testid={testid}
     >
       <div className="flex items-center gap-2 px-4 py-2">
         <button
           type="button"
-          aria-label={tab === 'home' ? '返回主屏' : '返回实时状态'}
+          aria-label={tab === 'home' ? '返回主屏' : '返回健康'}
           onClick={() => (tab === 'home' ? ctx.onBack() : setTab('home'))}
           className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-foreground transition active:scale-90"
         >
@@ -271,7 +297,7 @@ export function PeekStatusPage({ ctx }: { ctx: PeekPageCtx }) {
         <span className="min-w-0 flex-1 truncate text-[16px] font-semibold text-foreground">{label}</span>
         <button
           type="button"
-          aria-label="换一批 TA 的实时状态"
+          aria-label="换一批 TA 的健康数据"
           disabled={busy}
           onClick={refresh}
           className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-foreground transition hover:bg-foreground/10 active:scale-90 disabled:opacity-50"
@@ -287,10 +313,10 @@ export function PeekStatusPage({ ctx }: { ctx: PeekPageCtx }) {
     if (empty) {
       return (
         <div className="px-5 pt-5">
-          <div className="flex flex-col items-center gap-3 rounded-[16px] bg-white px-6 py-10 text-center shadow-[0_6px_18px_rgba(28,80,180,0.10)] ring-1 ring-[#007AFF]/[0.07] dark:bg-white/[0.06] dark:ring-white/[0.09]">
-            <Sparkles className="h-9 w-9 animate-pulse text-[#007AFF] dark:text-[#6FB1FF]" strokeWidth={1.6} aria-hidden="true" />
+          <div className="flex flex-col items-center gap-3 rounded-[16px] bg-white px-6 py-10 text-center shadow-[0_1px_3px_rgba(0,0,0,0.06),0_6px_16px_rgba(0,0,0,0.04)] dark:bg-[#1C1C1E]">
+            <Sparkles className="h-9 w-9 animate-pulse text-[#FF2D55] dark:text-[#FF6482]" strokeWidth={1.6} aria-hidden="true" />
             <p className="text-[15px] font-medium text-foreground/75">
-              {busy ? `正在连线 ${charName} 的实时状态…` : bootOk ? `${charName} 的实时状态还没有生成成功` : 'TA 的手机内容还没有生成成功'}
+              {busy ? `正在同步 ${charName} 的健康数据…` : bootOk ? `${charName} 的健康数据还没有生成成功` : 'TA 的手机内容还没有生成成功'}
             </p>
             <p className="text-[12px] leading-relaxed text-muted-foreground">
               轨迹 · 生理 · 正在做的事 · 手机状态 · 活动记录，生成完都在这儿
@@ -319,7 +345,7 @@ export function PeekStatusPage({ ctx }: { ctx: PeekPageCtx }) {
   };
 
   const titles: Record<StatusTab, string> = {
-    home: '实时状态',
+    home: '健康',
     track: '看看TA在哪里',
     health: '看看TA最近怎么样',
     event: '看看TA在做什么',
@@ -328,7 +354,7 @@ export function PeekStatusPage({ ctx }: { ctx: PeekPageCtx }) {
   };
 
   return (
-    <div className="peek-page-in relative flex h-full w-full flex-col overflow-hidden bg-gradient-to-b from-[#eef4fc] via-[#e9f0f8] to-[#e3ebf6] text-foreground dark:from-[#161a21] dark:via-[#12171f] dark:to-[#0e1218]">
+    <div className="peek-page-in relative flex h-full w-full flex-col overflow-hidden bg-[#F2F2F7] text-foreground dark:bg-[#0D0D0F]">
       <TopBar label={titles[tab]} testid={`peek-status-topbar-${tab}`} />
       <main className="thin-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain pb-[max(118px,calc(env(safe-area-inset-bottom)+92px))]">
         <PageBody />
@@ -354,11 +380,11 @@ function HomePage({
 }) {
   const status = ctx.pack.status;
   const entries: { tab: StatusTab; label: string; sub: string; icon: typeof Footprints; from: string; to: string }[] = [
-    { tab: 'track', label: '看看TA在哪里', sub: `今日 ${m.steps.toLocaleString()} 步 · ${m.distKm} 公里 · 外出 ${hm(m.outMin)}`, icon: Footprints, from: '#E8F3FF', to: '#0A84FF' },
-    { tab: 'health', label: '看看TA最近怎么样', sub: `心率 ${m.hrNow} · 精力 ${m.energy}% · 昨夜睡了 ${hm(m.totalSleep)}`, icon: HeartPulse, from: '#FFE8F1', to: '#FF2D7E' },
-    { tab: 'event', label: '看看TA在做什么！', sub: nowEvent ? `${SLOT_LABEL[nowEvent.slot]} · ${nowEvent.what}` : 'TA 此刻在做的事', icon: Zap, from: '#FFF4E0', to: '#F7A42C' },
-    { tab: 'device', label: '看看TA的手机设备状态', sub: `电量 ${m.battNow}% · 已解锁 ${m.unlocks} 次 · 屏幕亮了 ${hm(m.useMin)}`, icon: Smartphone, from: '#E8F8EF', to: '#07C160' },
-    { tab: 'activity', label: '看看TA这几天都在干嘛', sub: `${status.activities.length} 条近三天活动 · 含手机使用轨迹`, icon: Route, from: '#F0E8FF', to: '#7C5CFC' },
+    { tab: 'track', label: '看看TA在哪里', sub: `今日 ${m.steps.toLocaleString()} 步 · ${m.distKm} 公里 · 外出 ${hm(m.outMin)}`, icon: Footprints, from: '#FFEDD4', to: '#FF9500' },
+    { tab: 'health', label: '看看TA最近怎么样', sub: `心率 ${m.hrNow} · 精力 ${m.energy}% · 昨夜睡了 ${hm(m.totalSleep)}`, icon: HeartPulse, from: '#FFE0EA', to: '#FF2D55' },
+    { tab: 'event', label: '看看TA在做什么！', sub: nowEvent ? `${SLOT_LABEL[nowEvent.slot]} · ${nowEvent.what}` : 'TA 此刻在做的事', icon: Zap, from: '#E4E4FB', to: '#5E5CE6' },
+    { tab: 'device', label: '看看TA的手机设备状态', sub: `电量 ${m.battNow}% · 已解锁 ${m.unlocks} 次 · 屏幕亮了 ${hm(m.useMin)}`, icon: Smartphone, from: '#DCF1F5', to: '#30B0C7' },
+    { tab: 'activity', label: '看看TA这几天都在干嘛', sub: `${status.activities.length} 条近三天活动 · 含手机使用轨迹`, icon: Route, from: '#DFF3E3', to: '#34C759' },
   ];
   return (
     <div className="flex flex-col gap-3.5 px-5 pt-4">
@@ -366,7 +392,7 @@ function HomePage({
       <section className={`${CARD} flex items-center gap-3.5`} data-testid="peek-status-home-head">
         {avatar ? (
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={avatar} alt={charName} className="h-[54px] w-[54px] shrink-0 rounded-full object-cover ring-2 ring-[#007AFF]/20" />
+          <img src={avatar} alt={charName} className="h-[54px] w-[54px] shrink-0 rounded-full object-cover ring-2 ring-[#FF2D55]/25" />
         ) : (
           <DefaultAvatar size={54} />
         )}
@@ -386,7 +412,7 @@ function HomePage({
       </section>
 
       {/* 五大板块入口 */}
-      <nav aria-label="实时状态板块" className="flex flex-col gap-2.5">
+      <nav aria-label="健康板块" className="flex flex-col gap-2.5">
         {entries.map((e) => {
           const Icon = e.icon;
           return (
@@ -418,7 +444,7 @@ function HomePage({
       {/* 生活规律小结（status.routine） */}
       {status.routine ? (
         <section className={`${CARD} flex gap-3`} data-testid="peek-status-home-routine">
-          <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[#007AFF]/[0.10] text-[#007AFF] dark:bg-[#6FB1FF]/15 dark:text-[#6FB1FF]">
+          <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[#FF2D55]/10 text-[#FF2D55] dark:bg-[#FF6482]/15 dark:text-[#FF6482]">
             <BookOpenCheck className="h-[18px] w-[18px]" strokeWidth={2} aria-hidden="true" />
           </span>
           <div className="min-w-0 flex-1">
@@ -444,8 +470,8 @@ function BottomCap({ text = '到底啦 · 点右上角换一批，看 TA 新的�
 // 子页 1：轨迹（看看TA在哪里）
 // ============================================================================
 
-/** 伪地图停留点坐标（按联系人 id 稳定散布） */
-function mapPointsOf(status: PeekStatus, id: string) {
+/** 伪地图停留点坐标（按联系人 id 稳定散布；v4.9.98 导出供主屏轨迹小组件复用同一口径） */
+export function mapPointsOf(status: PeekStatus, id: string) {
   const names = ['家里', ...status.spots.map((s) => s.name).slice(0, 4)];
   /* 固定锚位网格（左上→右上蛇形）+ ±6px 哈希抖动——点与点、标签与标签永不叠压 */
   const ANCHORS = [
@@ -473,7 +499,7 @@ function TrackPage({ ctx, m }: { ctx: PeekPageCtx; m: Metrics }) {
   return (
     <div className="flex flex-col gap-3.5 px-5 pt-4">
       {/* 伪地图：今日行动路径 */}
-      <section className="overflow-hidden rounded-[16px] shadow-[0_8px_26px_rgba(28,80,180,0.16)] ring-1 ring-[#007AFF]/[0.10] dark:ring-white/[0.10]" data-testid="peek-status-track-map">
+      <section className="overflow-hidden rounded-[16px] shadow-[0_1px_3px_rgba(0,0,0,0.06),0_8px_20px_rgba(0,0,0,0.05)] ring-1 ring-black/[0.05] dark:ring-white/[0.08]" data-testid="peek-status-track-map">
         <svg viewBox="0 0 340 246" className="block h-auto w-full" role="img" aria-label="TA 的今日行动路径地图">
           {/* 底图：浅街区 + 公园 + 水域 */}
           <rect x="0" y="0" width="340" height="246" fill="#E9EFE7" className="dark:opacity-90" />
@@ -554,7 +580,7 @@ function TrackPage({ ctx, m }: { ctx: PeekPageCtx; m: Metrics }) {
           const Icon = s.icon;
           return (
             <div key={s.label} className={`${CARD} !p-3 text-center`}>
-              <Icon className="mx-auto h-[18px] w-[18px] text-[#007AFF] dark:text-[#6FB1FF]" strokeWidth={2} aria-hidden="true" />
+              <Icon className="mx-auto h-[18px] w-[18px] text-[#FF9500] dark:text-[#FFB340]" strokeWidth={2} aria-hidden="true" />
               <p className="mt-1.5 break-words text-[16px] font-bold tabular-nums leading-tight text-foreground">{s.val}</p>
               <p className="mt-0.5 text-[10.5px] text-muted-foreground">{s.label}{s.unit ? `（${s.unit}）` : ''}</p>
             </div>
@@ -569,7 +595,7 @@ function TrackPage({ ctx, m }: { ctx: PeekPageCtx; m: Metrics }) {
           {status.spots.map((s, i) => (
             <div key={`${s.name}-${i}`} className={`${CARD} !p-3`} data-testid="peek-status-track-spot">
               <div className="flex items-center gap-2.5">
-                <span className="grid h-8 w-8 shrink-0 place-items-center rounded-[9px] bg-[#0A84FF]/[0.10] text-[#007AFF] dark:bg-[#6FB1FF]/15 dark:text-[#6FB1FF]">
+                <span className="grid h-8 w-8 shrink-0 place-items-center rounded-[9px] bg-[#FF9500]/10 text-[#FF9500] dark:bg-[#FFB340]/15 dark:text-[#FFB340]">
                   <MapIcon className="h-4 w-4" strokeWidth={2} aria-hidden="true" />
                 </span>
                 <span className="min-w-0 flex-1">
@@ -602,11 +628,11 @@ function TrackPage({ ctx, m }: { ctx: PeekPageCtx; m: Metrics }) {
               const isMax = maxStepsDay === [2, 1, 0][i];
               return (
                 <div key={x.d} className="flex flex-1 flex-col items-center gap-1.5">
-                  <span className={`text-[10px] font-medium tabular-nums ${isMax ? 'text-[#007AFF]' : 'text-muted-foreground'}`}>
+                  <span className={`text-[10px] font-medium tabular-nums ${isMax ? 'text-[#FF9500] dark:text-[#FFB340]' : 'text-muted-foreground'}`}>
                     {x.v.toLocaleString()}
                   </span>
                   <span
-                    className={`w-[34px] rounded-t-[6px] ${isMax ? 'bg-gradient-to-t from-[#0A84FF] to-[#5AC8FA]' : 'bg-[#B9D7F2] dark:bg-[#33507a]'}`}
+                    className={`w-[34px] rounded-t-[6px] ${isMax ? 'bg-gradient-to-t from-[#FF9500] to-[#FFB340]' : 'bg-[#F2D5B0] dark:bg-[#6b5230]'}`}
                     style={{ height: h }}
                     aria-hidden="true"
                   />
@@ -651,23 +677,59 @@ function HealthPage({ ctx, m }: { ctx: PeekPageCtx; m: Metrics }) {
   const stress = stressOf(m.stress);
   const bedClock = `${String(m.bedH).padStart(2, '0')}:${String(m.bedM).padStart(2, '0')}`;
   const wakeClock = sleepClock(m.bedH * 60 + m.bedM, m.totalSleep);
+  // v4.9.98 机主令「生理页报警：心率/睡眠异常时显示红色关怀提示」——
+  // 同一套哈希数值算异常（当天稳定不跳），命中就在页顶叠红色关怀卡（数值本身是戏剧化人设数据，
+  // 阈值贴 Apple 健康常识：心率≥88 偏快 / 睡眠≤7h 不足 / 压力≥58 偏高 / 血氧≤95 偏低）
+  const careAlerts: { icon: typeof HeartPulse; text: string }[] = [];
+  if (m.hrNow >= 88)
+    careAlerts.push({ icon: HeartPulse, text: `TA 现在心率 ${m.hrNow} 次/分，有点偏快——是不是在忙、或在想什么心事，发条消息关心一下吧` });
+  if (m.totalSleep <= 420)
+    careAlerts.push({ icon: Moon, text: `TA 昨晚只睡了 ${hm(m.totalSleep)}，睡眠有点少——今晚记得催 TA 早点休息` });
+  if (m.stress >= 58)
+    careAlerts.push({ icon: Brain, text: `TA 的压力指数 ${m.stress} 偏高，有点情绪内耗——多陪 TA 聊聊开心的事` });
+  if (m.spo2 <= 95)
+    careAlerts.push({ icon: Activity, text: `TA 的血氧 ${m.spo2}%，比正常值偏低——提醒 TA 放慢节奏深呼吸放松一下` });
   const sleepParts = [
-    { label: '深睡', pct: m.deepPct, color: '#3A5BC7' },
-    { label: '浅睡', pct: m.lightPct, color: '#7FA6F0' },
-    { label: 'REM', pct: m.remPct, color: '#9C7BF0' },
+    { label: '深睡', pct: m.deepPct, color: '#5E5CE6' },
+    { label: '浅睡', pct: m.lightPct, color: '#9BA3F2' },
+    { label: 'REM', pct: m.remPct, color: '#BF5AF2' },
     { label: '清醒', pct: m.awakePct, color: '#C9CFDA' },
   ];
   return (
     <div className="flex flex-col gap-3.5 px-5 pt-4">
+      {/* v4.9.98 红色关怀提示（异常命中才出现；点击无操作、只做提醒） */}
+      {careAlerts.length > 0 ? (
+        <section
+          className="rounded-[16px] bg-[#FF3B30]/[0.07] p-4 ring-1 ring-[#FF3B30]/25 dark:bg-[#FF3B30]/[0.12]"
+          data-testid="peek-status-health-alert"
+          role="alert"
+        >
+          <p className="flex items-center gap-2 text-[13.5px] font-bold text-[#FF3B30] dark:text-[#FF6961]">
+            <AlertCircle className="h-[17px] w-[17px] shrink-0" strokeWidth={2.2} aria-hidden="true" />
+            需要关心一下 TA
+          </p>
+          <ul className="mt-2 flex flex-col gap-1.5">
+            {careAlerts.map((a, i) => {
+              const AIcon = a.icon;
+              return (
+                <li key={i} className="flex items-start gap-2 text-[12.5px] leading-relaxed text-foreground/85 dark:text-zinc-300">
+                  <AIcon className="mt-[3px] h-3.5 w-3.5 shrink-0 text-[#FF3B30] dark:text-[#FF6961]" strokeWidth={2.2} aria-hidden="true" />
+                  <span className="min-w-0 flex-1">{a.text}</span>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      ) : null}
       {/* 睡眠卡：总时长 + 分段条 + 入睡/醒来 + 梦境记录 */}
       <section className={`${CARD}`} data-testid="peek-status-health-sleep">
         <div className="flex items-center gap-2.5">
-          <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[#3A5BC7]/[0.12] text-[#3A5BC7]">
+          <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[#5E5CE6]/10 text-[#5E5CE6]">
             <Moon className="h-[18px] w-[18px]" strokeWidth={2} aria-hidden="true" />
           </span>
           <div className="min-w-0 flex-1">
             <p className="text-[12px] font-medium text-muted-foreground">昨夜睡眠</p>
-            <p className="text-[20px] font-bold leading-tight tabular-nums text-foreground">{hm(m.totalSleep)}</p>
+            <p className={`text-[20px] font-bold leading-tight tabular-nums ${m.totalSleep <= 420 ? 'text-[#FF3B30] dark:text-[#FF6961]' : 'text-foreground'}`}>{hm(m.totalSleep)}</p>
           </div>
           <p className="shrink-0 text-right text-[11px] leading-tight text-muted-foreground">
             {bedClock} 入睡
@@ -691,8 +753,8 @@ function HealthPage({ ctx, m }: { ctx: PeekPageCtx; m: Metrics }) {
         </div>
         {/* 梦境记录 */}
         {status.dream ? (
-          <div className="mt-3 rounded-[12px] bg-[#F0F3FA] p-3 dark:bg-white/[0.05]">
-            <p className="flex items-center gap-1.5 text-[11px] font-semibold text-[#3A5BC7] dark:text-[#8FA9F0]">
+          <div className="mt-3 rounded-[12px] bg-black/[0.035] p-3 dark:bg-white/[0.05]">
+            <p className="flex items-center gap-1.5 text-[11px] font-semibold text-[#5E5CE6] dark:text-[#9BA3F2]">
               <BedDouble className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
               TA 记下的梦境
             </p>
@@ -706,16 +768,22 @@ function HealthPage({ ctx, m }: { ctx: PeekPageCtx; m: Metrics }) {
       {/* 今日指标四格：心率 / 精力 / 情绪 / 压力 */}
       <section className="grid grid-cols-2 gap-2.5" data-testid="peek-status-health-vitals">
         {[
-          { icon: HeartPulse, label: '当前心率', val: `${m.hrNow}`, unit: 'bpm', extra: `静息 ${m.hrRest}` },
-          { icon: Zap, label: '精力', val: `${m.energy}`, unit: '%', extra: m.energy >= 60 ? '状态在线' : '有点乏了' },
-          { icon: Sparkles, label: '情绪', val: mood.label, unit: '', extra: mood.emoji },
-          { icon: Brain, label: '压力', val: stress.label, unit: '', extra: `指数 ${m.stress}`, tone: stress.tone },
+          { icon: HeartPulse, label: '当前心率', val: `${m.hrNow}`, unit: 'bpm', extra: `静息 ${m.hrRest}`, tone: m.hrNow >= 88 ? 'text-[#FF3B30] dark:text-[#FF6961]' : undefined, hue: '#FF375F' },
+          { icon: Zap, label: '精力', val: `${m.energy}`, unit: '%', extra: m.energy >= 60 ? '状态在线' : '有点乏了', hue: '#FF9F0A' },
+          { icon: Sparkles, label: '情绪', val: mood.label, unit: '', extra: mood.emoji, hue: '#FF2D55' },
+          { icon: Brain, label: '压力', val: stress.label, unit: '', extra: `指数 ${m.stress}`, tone: stress.tone, hue: '#FF9500' },
         ].map((v) => {
           const Icon = v.icon;
           return (
             <div key={v.label} className={`${CARD} !p-3`}>
               <p className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                <Icon className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
+                <span
+                  className="grid h-[22px] w-[22px] shrink-0 place-items-center rounded-[6px]"
+                  style={{ backgroundColor: `${v.hue}1A`, color: v.hue }}
+                  aria-hidden="true"
+                >
+                  <Icon className="h-[13px] w-[13px]" strokeWidth={2.2} />
+                </span>
                 {v.label}
               </p>
               <p className={`mt-1.5 text-[19px] font-bold leading-none ${v.tone ?? 'text-foreground'}`}>
@@ -768,7 +836,7 @@ function HealthPage({ ctx, m }: { ctx: PeekPageCtx; m: Metrics }) {
         </p>
         <div className="mt-2.5 flex flex-col gap-3">
           {[
-            { label: '睡眠', vals: m.sleep3, fmt: (v: number) => `${(v / 60).toFixed(1)}h`, max: 10, color: '#3A5BC7' },
+            { label: '睡眠', vals: m.sleep3, fmt: (v: number) => `${(v / 60).toFixed(1)}h`, max: 10, color: '#5E5CE6' },
             { label: '情绪', vals: m.mood3, fmt: (v: number) => moodOf(v).label, max: 10, color: '#FF2D7E' },
             { label: '压力', vals: m.stress3, fmt: (v: number) => stressOf(v).label, max: 70, color: '#F7A42C' },
           ].map((row) => (
@@ -795,17 +863,17 @@ function HealthPage({ ctx, m }: { ctx: PeekPageCtx; m: Metrics }) {
       {/* 健康指标六宫格：HRV / 血氧 / 呼吸 / 体温 / 静息心率 / 水分 */}
       <section className="grid grid-cols-3 gap-2.5" data-testid="peek-status-health-metrics">
         {[
-          { icon: HeartPulse, label: 'HRV', val: `${m.hrv}`, unit: 'ms' },
-          { icon: Activity, label: '血氧', val: `${m.spo2}`, unit: '%' },
-          { icon: Wind, label: '呼吸', val: `${m.breath}`, unit: '次/分' },
-          { icon: Thermometer, label: '体温', val: `${m.temp}`, unit: '°C' },
-          { icon: HeartPulse, label: '静息心率', val: `${m.hrRest}`, unit: 'bpm' },
-          { icon: GlassWater, label: '水分摄入', val: `${(m.water / 1000).toFixed(1)}`, unit: 'L' },
+          { icon: HeartPulse, label: 'HRV', val: `${m.hrv}`, unit: 'ms', tone: '#FF375F' },
+          { icon: Activity, label: '血氧', val: `${m.spo2}`, unit: '%', tone: '#32ADE6' },
+          { icon: Wind, label: '呼吸', val: `${m.breath}`, unit: '次/分', tone: '#30B0C7' },
+          { icon: Thermometer, label: '体温', val: `${m.temp}`, unit: '°C', tone: '#FF9F0A' },
+          { icon: HeartPulse, label: '静息心率', val: `${m.hrRest}`, unit: 'bpm', tone: '#FF2D55' },
+          { icon: GlassWater, label: '水分摄入', val: `${(m.water / 1000).toFixed(1)}`, unit: 'L', tone: '#0A84FF' },
         ].map((v) => {
           const Icon = v.icon;
           return (
             <div key={v.label} className={`${CARD} !p-2.5 text-center`}>
-              <Icon className="mx-auto h-4 w-4 text-[#007AFF] dark:text-[#6FB1FF]" strokeWidth={2} aria-hidden="true" />
+              <Icon className="mx-auto h-4 w-4" style={{ color: v.tone }} strokeWidth={2} aria-hidden="true" />
               <p className="mt-1 text-[15px] font-bold leading-none tabular-nums text-foreground">
                 {v.val}
                 <span className="ml-0.5 text-[9px] font-medium text-muted-foreground">{v.unit}</span>
@@ -925,8 +993,8 @@ function EventPage({ ctx, m, nowEvent, onToast }: { ctx: PeekPageCtx; m: Metrics
 
       {/* 当下的心声（TA 第一人称引语卡） */}
       {nowEvent.mind ? (
-        <section className="rounded-[16px] rounded-tl-[4px] bg-[#E8F3FF] p-4 shadow-[0_6px_18px_rgba(28,80,180,0.10)] dark:bg-[#0A84FF]/15" data-testid="peek-status-event-mind">
-          <p className="text-[11px] font-semibold text-[#007AFF] dark:text-[#6FB1FF]">TA 当下的心声</p>
+        <section className="rounded-[16px] rounded-tl-[4px] bg-[#5E5CE6]/[0.10] p-4 dark:bg-[#5E5CE6]/15" data-testid="peek-status-event-mind">
+          <p className="text-[11px] font-semibold text-[#5E5CE6] dark:text-[#9BA3F2]">TA 当下的心声</p>
           <p className="mt-1.5 text-[14.5px] font-medium leading-relaxed text-foreground">“{nowEvent.mind}”</p>
         </section>
       ) : null}
@@ -962,7 +1030,7 @@ function EventPage({ ctx, m, nowEvent, onToast }: { ctx: PeekPageCtx; m: Metrics
               <span className="absolute left-[3px] top-1.5 bottom-1.5 w-px bg-black/[0.10] dark:bg-white/[0.14]" aria-hidden="true" />
               {todayActs.map((a, i) => (
                 <li key={`${a.when}-${i}`} className="relative">
-                  <span className="absolute -left-4 top-[5px] h-[7px] w-[7px] rounded-full bg-[#007AFF] ring-2 ring-white dark:ring-[#1a1f27]" aria-hidden="true" />
+                  <span className="absolute -left-4 top-[5px] h-[7px] w-[7px] rounded-full bg-[#5E5CE6] ring-2 ring-white dark:ring-[#0D0D0F]" aria-hidden="true" />
                   <p className="flex items-baseline gap-2">
                     <span className="shrink-0 text-[11px] font-medium tabular-nums text-muted-foreground">{a.when}</span>
                     <span className="min-w-0 flex-1 text-[13px] leading-snug text-foreground">{a.what}</span>
@@ -1013,8 +1081,8 @@ function DevicePage({ ctx, m }: { ctx: PeekPageCtx; m: Metrics }) {
           <svg viewBox="0 0 300 64" className="block h-14 w-full" role="img" aria-label="今日电量变化">
             <defs>
               <linearGradient id="battFill" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#0A84FF" stopOpacity="0.28" />
-                <stop offset="100%" stopColor="#0A84FF" stopOpacity="0.02" />
+                <stop offset="0%" stopColor="#30B0C7" stopOpacity="0.28" />
+                <stop offset="100%" stopColor="#30B0C7" stopOpacity="0.02" />
               </linearGradient>
             </defs>
             {(() => {
@@ -1022,9 +1090,9 @@ function DevicePage({ ctx, m }: { ctx: PeekPageCtx; m: Metrics }) {
               return (
                 <>
                   <polygon points={`12,56 ${pts.join(' ')} 288,56`} fill="url(#battFill)" />
-                  <polyline points={pts.join(' ')} fill="none" stroke="#0A84FF" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
+                  <polyline points={pts.join(' ')} fill="none" stroke="#30B0C7" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
                   {m.battCurve.map((v, i) => (
-                    <circle key={i} cx={12 + (i * 276) / 5} cy={56 - (v / 100) * 46} r={i === 5 ? 4 : 2.6} fill="#0A84FF" stroke="#fff" strokeWidth="1.5" />
+                    <circle key={i} cx={12 + (i * 276) / 5} cy={56 - (v / 100) * 46} r={i === 5 ? 4 : 2.6} fill="#30B0C7" stroke="#fff" strokeWidth="1.5" />
                   ))}
                 </>
               );
@@ -1047,7 +1115,7 @@ function DevicePage({ ctx, m }: { ctx: PeekPageCtx; m: Metrics }) {
           const Icon = r.icon;
           return (
             <div key={r.label} className="flex items-center gap-3 border-b border-black/[0.05] py-2.5 last:border-0 dark:border-white/[0.07]">
-              <span className="grid h-8 w-8 shrink-0 place-items-center rounded-[9px] bg-[#0A84FF]/[0.10] text-[#007AFF] dark:bg-[#6FB1FF]/15 dark:text-[#6FB1FF]">
+              <span className="grid h-8 w-8 shrink-0 place-items-center rounded-[9px] bg-[#30B0C7]/10 text-[#30B0C7] dark:bg-[#30B0C7]/20 dark:text-[#7BD8E8]">
                 <Icon className="h-4 w-4" strokeWidth={2} aria-hidden="true" />
               </span>
               <span className="min-w-0 flex-1 text-[13px] font-medium text-foreground">{r.label}</span>
@@ -1060,7 +1128,7 @@ function DevicePage({ ctx, m }: { ctx: PeekPageCtx; m: Metrics }) {
       {/* 使用时长 + 活跃时段 8 桶 */}
       <section className={`${CARD}`} data-testid="peek-status-device-usage">
         <div className="flex items-center gap-2.5">
-          <Clock3 className="h-4 w-4 shrink-0 text-[#007AFF] dark:text-[#6FB1FF]" strokeWidth={2} aria-hidden="true" />
+          <Clock3 className="h-4 w-4 shrink-0 text-[#30B0C7] dark:text-[#7BD8E8]" strokeWidth={2} aria-hidden="true" />
           <p className="min-w-0 flex-1 text-[13px] font-semibold text-foreground">
             今日亮屏 {hm(m.useMin)}
           </p>
@@ -1076,7 +1144,7 @@ function DevicePage({ ctx, m }: { ctx: PeekPageCtx; m: Metrics }) {
             return (
               <div key={i} className="flex flex-1 flex-col items-center gap-1">
                 <span
-                  className={`w-full rounded-t-[4px] ${i === m.buckets.indexOf(max) ? 'bg-gradient-to-t from-[#0A84FF] to-[#5AC8FA]' : 'bg-[#B9D7F2] dark:bg-[#33507a]'}`}
+                  className={`w-full rounded-t-[4px] ${i === m.buckets.indexOf(max) ? 'bg-gradient-to-t from-[#30B0C7] to-[#7BD8E8]' : 'bg-[#C5E8F0] dark:bg-[#265a68]'}`}
                   style={{ height: h }}
                   aria-hidden="true"
                 />
@@ -1158,7 +1226,7 @@ function ActivityPage({ ctx, m }: { ctx: PeekPageCtx; m: Metrics }) {
 
       {/* 当天手机使用小结 */}
       <section className={`${CARD} flex items-center gap-3.5 !p-3.5`} data-testid="peek-status-activity-summary">
-        <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[#007AFF]/[0.10] text-[#007AFF] dark:bg-[#6FB1FF]/15 dark:text-[#6FB1FF]">
+        <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[#34C759]/10 text-[#34C759] dark:bg-[#30D158]/15 dark:text-[#30D158]">
           <Flame className="h-5 w-5" strokeWidth={2} aria-hidden="true" />
         </span>
         <div className="min-w-0 flex-1">
@@ -1182,9 +1250,9 @@ function ActivityPage({ ctx, m }: { ctx: PeekPageCtx; m: Metrics }) {
               <span className="absolute left-[4px] top-2 bottom-2 w-px bg-black/[0.10] dark:bg-white/[0.14]" aria-hidden="true" />
               {acts.map((a, i) => (
                 <li key={`${a.when}-${i}`} className="relative" data-testid="peek-status-activity-item">
-                  <span className="absolute -left-5 top-[5px] h-[9px] w-[9px] rounded-full bg-[#7C5CFC] ring-2 ring-white dark:ring-[#1a1f27]" aria-hidden="true" />
+                  <span className="absolute -left-5 top-[5px] h-[9px] w-[9px] rounded-full bg-[#34C759] ring-2 ring-white dark:ring-[#0D0D0F]" aria-hidden="true" />
                   <p className="flex items-baseline gap-2">
-                    <span className="shrink-0 text-[11px] font-semibold tabular-nums text-[#7C5CFC]">{a.when}</span>
+                    <span className="shrink-0 text-[11px] font-semibold tabular-nums text-[#34C759] dark:text-[#30D158]">{a.when}</span>
                     <span className="min-w-0 flex-1 text-[13.5px] leading-snug text-foreground">{a.what}</span>
                   </p>
                   {a.place ? (
