@@ -1685,14 +1685,12 @@ export function PeekReadingPage({ ctx }: { ctx: PeekPageCtx }) {
       <main className="no-scrollbar relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-[130px]">
         {tab === 'shelf' ? (
           <>
-            {/* 顶栏（30px 大标题 + 玻璃圆钮：返回 / 搜索提示 / 换一批） */}
+            {/* 顶栏（30px 大标题 + 玻璃圆钮：搜索提示 / 换一批）。
+                v4.9.96 机主令「把书架界面右上角的返回键删除」：BackToHome 退役——
+                顶栏只留搜索与换一批，与机主书架同款；回主屏 = 切「首页」Tab 用其返回键 */}
             <div className="flex items-end justify-between">
               <h1 className="text-[30px] font-bold leading-tight">书架</h1>
               <div className="flex gap-2.5">
-                <BackToHome
-                  className="static! rounded-full bg-white/60 shadow-[inset_0_0_0_1px_rgba(34,116,240,0.10)] backdrop-blur-xl"
-                  onClick={ctx.onBack}
-                />
                 <button
                   type="button"
                   aria-label="搜索书架"

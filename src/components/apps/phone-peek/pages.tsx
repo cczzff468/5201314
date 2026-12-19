@@ -458,29 +458,25 @@ function WxChatBubble({
         ? 'bg-[#95EC69] text-black dark:bg-[#3EB575] dark:text-black'
         : 'bg-white text-black dark:bg-[#1E1E1E] dark:text-white'
   }`;
-  /* v4.9.92 机主令「默认/液态玻璃/古早主题气泡字体让他往下延伸，iOS 主题气泡不要动」：
-   *  查手机侧三主题的文字气泡纵向舒展——上下内距一律加到 12px（默认泡 py-10px 提升、
-   *  液态玻璃装扮的 5px 紧凑 padding 顶掉——探针实测文字区被挤的实锤）；多行文本时
-   *  液态/毛玻璃的 999px 长胶囊降为 18px 圆角，文字不被弧形边挤压、自然向下延伸；
-   *  iOS 气泡（tail='ios'）按机主令保持原样一律不动。 */
-  /* iOS 主题（theme='ios'，气泡 kind 归 default=原生绿白泡）按机主令不动——
-   *  tail='ios' 的 iOS 气泡装扮同理不舒展 */
+  /* v4.9.96 机主令「默认/液体玻璃/古早主题气泡：换行文字向下延伸，小尾巴往上一点，
+   *  和机主的一样」：查手机气泡全面对齐机主 chat-page v3.6 几何——
+   *  · 文字/语音行顶对齐 items-start（气泡顶=头像顶，多行文字向下生长）；
+   *    仅 iOS 主题保持机主「往上延伸」档 items-end（机主令 iOS 不动）；
+   *  · native 菱形尾巴挂 top-[11px]、古早 top-[10px]±4px（尾巴随气泡顶部，
+   *    长气泡尾巴不再掉在头像下面）——与机主逐像素同款；
+   *  · v4.9.92 的 12px 内距舒展/999px→18px 圆角两个补丁退役（机主没有这两个
+   *    补丁，内距回归 px-[14px] py-[10px]，多行文字自然向下延伸）。 */
   const iosLike = bvis.tail === 'ios' || styleCfg?.wx?.theme === 'ios';
-  const stretchPad = iosLike ? {} : { paddingTop: '12px', paddingBottom: '12px' };
-  const longBubble = (text || '').length > 16;
   const bubStyle: CSSProperties | undefined = bvis.override
     ? {
         ...bvis.style,
-        ...stretchPad,
         /* im/ios 底部弯钩尾巴：尾巴侧底角收 4px（机主同款规格） */
         ...(bvis.tail === 'im' || bvis.tail === 'ios' ? { borderRadius: me ? '16px 16px 4px 16px' : '16px 16px 16px 4px' } : {}),
-        ...(longBubble && bvis.style.borderRadius === '999px' ? { borderRadius: '18px' } : {}),
       }
-    : (Object.keys(stretchPad).length > 0 ? stretchPad : undefined);
-  /** 小尾巴（v4.9.95 机主令「小尾巴没有对准头像」根修）：native/retro 8px 菱形从气泡顶部
-   *  移到底部 bottom-[15px]（菱形中心 19px = 38px 头像中线——头像与气泡 items-end 底对齐，
-   *  长气泡的尾巴也不再离开头像）；im/ios = 18×14 剪影挂底角随色（本来就在底部）；
-   *  iOS 主题（theme='ios'）按机主令「iOS 主题气泡不要动」保持原 top-[11px] 几何 */
+    : undefined;
+  /** 小尾巴（v4.9.96 与机主同款几何）：native 菱形挂气泡顶部 top-[11px]±3px、
+   *  古早 top-[10px]±4px 外凸（行容器 items-start 气泡顶=头像顶，多行气泡尾巴
+   *  恒在头像侧上方同一位置）；im/ios = 18×14 剪影挂底角随色（机主同款不动） */
   const tail: ReactNode = (
     <>
       {bvis.override && (bvis.tail === 'im' || bvis.tail === 'ios') ? (
@@ -494,7 +490,7 @@ function WxChatBubble({
         <span
           aria-hidden="true"
           data-testid="peek-wx-tail"
-          className={`absolute h-[8px] w-[8px] rotate-45 ${iosLike ? 'top-[11px]' : 'bottom-[15px]'} ${me ? '-right-[3px]' : '-left-[3px]'} ${
+          className={`absolute h-[8px] w-[8px] rotate-45 top-[11px] ${me ? '-right-[3px]' : '-left-[3px]'} ${
             bvis.tailColor
               ? ''
               : me
@@ -508,14 +504,15 @@ function WxChatBubble({
         <span
           aria-hidden="true"
           data-testid="peek-wx-tail"
-          className={`absolute h-[8px] w-[8px] rotate-45 bottom-[15px] ${me ? '-right-[4px]' : '-left-[4px]'}${bvis.tailClass ? ` ${bvis.tailClass}` : ''}`}
+          className={`absolute h-[8px] w-[8px] rotate-45 top-[10px] ${me ? '-right-[4px]' : '-left-[4px]'}${bvis.tailClass ? ` ${bvis.tailClass}` : ''}`}
           style={bvis.tailColor && !bvis.tailClass ? { backgroundColor: bvis.tailColor } : undefined}
         />
       ) : null}
     </>
   );
-  /** 行容器（机主同款：文字/语音底对齐 items-end；图片/表情/卡片顶对齐；我方 flex-row-reverse） */
-  const rowCls = (top: boolean) => `flex w-full gap-2 ${top ? 'items-start' : 'items-end'} ${me ? 'flex-row-reverse' : ''}`;
+  /** 行容器（v4.9.96 与机主同款）：非 iOS 主题文字/语音顶对齐（多行文字向下延伸），
+   *  iOS 主题保持 items-end 往上延伸；图片/表情/卡片恒顶对齐；我方 flex-row-reverse */
+  const rowCls = (top: boolean) => `flex w-full gap-2 ${top || !iosLike ? 'items-start' : 'items-end'} ${me ? 'flex-row-reverse' : ''}`;
 
   // 表情包大图（机主 StickerMsgBubble 同款：无气泡底）。
   // v4.9.91 根修「表情包退出以后就不显示了」：持久化回种只存含义不存 src——
@@ -668,6 +665,17 @@ export function PeekWxPage({ ctx, realMsgs }: { ctx: PeekPageCtx; realMsgs: Real
  * 会话对端名），退出微信再进、重开查手机都还在；blob 语音/实拍图不落盘（重进后语音用系统
  * 语音念转写、相册占位图按描述重建） */
   const [liveLines, setLiveLines] = useState<Record<string, PeekChatTurn[]>>({});
+  /* v4.9.96 机主令「我用他的微信给许多人发的信息，重新生成以后不要显示了」：换一批
+   *  重造 wxChats（数组引用变化）→ 本地已上屏的代发消息一并清空、退回会话列表
+   *  （kv 侧已由 PhonePeekApp.refreshSection 按前缀清掉，这里清在屏内存态） */
+  const wxChatsIdentRef = useRef(pack.wxChats);
+  useEffect(() => {
+    if (wxChatsIdentRef.current !== pack.wxChats) {
+      wxChatsIdentRef.current = pack.wxChats;
+      setLiveLines({});
+      setOpenChat(null);
+    }
+  }, [pack.wxChats]);
   const [liveTyping, setLiveTyping] = useState<string | null>(null);
   const [chatInput, setChatInput] = useState('');
   /** v4.9.87 红包/转账/亲属卡发起页（owner = 发给机主自己；peer = 发给这位亲友） */
@@ -1290,20 +1298,28 @@ export function PeekWxPage({ ctx, realMsgs }: { ctx: PeekPageCtx; realMsgs: Real
               </span>
             </div>
           </div>
-          {/* 动态列表（同款 #576B95 蓝名字 + 点赞评论灰盒） */}
+          {/* 动态列表（同款 #576B95 蓝名字 + 点赞评论灰盒）；
+              v4.9.96 机主令「朋友圈也要生成5-10个陌生动态」：大部分是好友/陌生网友发的
+              （头像按名字分池、蓝名显示），TA 自己发的（author 空）才用 TA 头像昵称 */}
           {pack.moments.length === 0 ? (
             <div className="flex flex-col items-center pt-[88px] text-black/35 dark:text-white/35">
               <Camera className="h-9 w-9" strokeWidth={1.2} aria-hidden="true" />
-              <p className="mt-3 text-[14px]">TA 最近没发朋友圈</p>
+              <p className="mt-3 text-[14px]">TA 的朋友圈还是空的</p>
               <p className="mt-1 text-[12.5px]">点右上角图标让 TA 发几条</p>
             </div>
           ) : (
             <div className="pt-[40px]">
-              {pack.moments.map((m, i) => (
-                <article key={i} className="flex gap-3 border-b border-black/[0.06] px-4 py-3 dark:border-white/[0.08]">
-                  <WxAvatar src={taAvatar} alt={charName} size={44} />
+              {pack.moments.map((m, i) => {
+                const isTaPost = !m.author || m.author === charName;
+                return (
+                <article key={i} data-testid="peek-moment-item" className="flex gap-3 border-b border-black/[0.06] px-4 py-3 dark:border-white/[0.08]">
+                  {isTaPost ? (
+                    <WxAvatar src={taAvatar} alt={charName} size={44} />
+                  ) : (
+                    <PeekAvatar name={m.author!} size={44} shape="square" rounded="rounded-[5px]" />
+                  )}
                   <div className="min-w-0 flex-1">
-                    <p className="text-[15px] font-medium leading-snug text-[#576B95] dark:text-[#8FA5C9]">{charName}</p>
+                    <p className="text-[15px] font-medium leading-snug text-[#576B95] dark:text-[#8FA5C9]">{isTaPost ? charName : m.author}</p>
                     <p className="mt-1 whitespace-pre-wrap break-words text-[15px] leading-[1.5]">{m.text}</p>
                     {(m.likes.length > 0 || m.comments.length > 0) && (
                       <div className="relative mt-2">
@@ -1341,7 +1357,8 @@ export function PeekWxPage({ ctx, realMsgs }: { ctx: PeekPageCtx; realMsgs: Real
                     </div>
                   </div>
                 </article>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>

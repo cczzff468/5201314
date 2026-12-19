@@ -46,7 +46,7 @@ import {
 // v4.9.84 机主令「微信账单界面与机主手机共用一套UI」：直接复用机主钱包的红包封图标（真·同款）
 import { RedPacketGlyph } from '@/components/apps/wechat-wallet';
 import { avatarFor, type ContactRecord } from '@/lib/contacts';
-import type { PeekWalletBill } from '@/lib/phone-peek';
+import type { PeekFamilyCard, PeekWalletBill } from '@/lib/phone-peek';
 import { peekAvatarFor } from '@/lib/phone-peek';
 import type { PeekPageCtx } from './pages';
 // v4.9.87 第 11 轮机主令：钱包余额/账单增量合并 + 亲属卡增量/支付密码（peek-store 本地持久层）；
@@ -414,9 +414,33 @@ export function PeekWxWalletPage({ ctx, onBack }: { ctx: PeekPageCtx; onBack: ()
   const balance = peekBalanceNow(contact.id, pack.wallet.balance);
   const bills = peekBillsNow(contact.id, pack.wallet.bills);
   // v4.9.87 新钱包数据：银行卡 / 零钱通 / 亲属卡（旧缓存 norm 兜底为空 → 进页懒升级）
-  const { bankCards, lcq, familyCards } = pack.wallet;
+  const { bankCards, lcq } = pack.wallet;
   /** 「我」替 TA 送出去的亲属卡（待对方领取） */
   const mySent = loadPeekFc(contact.id);
+  /* v4.9.96 机主令「亲属卡一直显示没有开通，解决一下」：LLM 段没出卡（或旧缓存空段）
+   *  也绝不再显示「未开通」——本地确定性兜底一张「TA 送给机主」的亲属卡（额度按
+   *  联系人 id 稳定哈希取档、已用 12%~45%，同联系人恒同卡）；LLM 生成过
+   *  （familyCards 有货）或「我」替 TA 送过则照用真实的，不走兜底。 */
+  const familyCards: PeekFamilyCard[] =
+    pack.wallet.familyCards.length + mySent.length > 0
+      ? pack.wallet.familyCards
+      : (() => {
+          let h = 2166136261;
+          for (let i = 0; i < contact.id.length; i++) {
+            h ^= contact.id.charCodeAt(i);
+            h = (h * 16777619) >>> 0;
+          }
+          const limit = [1000, 1500, 2000, 2600, 3000, 5200][h % 6];
+          return [
+            {
+              who: ownerName || '机主',
+              relation: '对象',
+              dir: 'out' as const,
+              monthlyLimit: limit,
+              used: Math.round((limit * (12 + ((h >>> 7) % 34))) / 100),
+            },
+          ];
+        })();
   /** TA 的支付密码（生成过即「已开启」；paySettings 页里按人设懒生成） */
   const pay = loadPeekPay(contact.id);
 
