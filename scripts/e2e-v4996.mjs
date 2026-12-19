@@ -147,23 +147,25 @@ const PACK = {
   },
 };
 
-async function seedAll(page, { cid = CID, pack = PACK, withPack = true, sentFor = null, realChats = true } = {}) {
-  return page.evaluate(async ([c, pk, id, wp, sf, rc]) => {
+async function seedAll(page, { cid = CID, pack = PACK, withPack = true, sentFor = null, realChats = true, voiceMsg = false } = {}) {
+  return page.evaluate(async ([c, pk, id, wp, sf, rc, vm]) => {
     const dbp = await new Promise((res, rej) => { const r = indexedDB.open('ios-phone-db'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
     const put = (store, val) => new Promise((res, rej) => { const tx = dbp.transaction(store, 'readwrite'); tx.objectStore(store).put(val); tx.oncomplete = () => res(); tx.onerror = () => rej(tx.error); });
     await put('contacts', c);
     if (wp) await put('kv', { key: `phone-peek-pack-v1:${id}`, value: pk });
     await put('kv', { key: `phone-peek-lock:${id}`, value: { pwd: '0618', hint: '', hasPwd: true, setAt: Date.now() } });
     if (sf) await put('kv', { key: `phone-peek-peerchat-v1:${id}:wxApp:${sf.name}`, value: sf.turns });
-    /* 真实聊天记录（history 标签新：凡凡——昵称退役断言用） */
+    /* 真实聊天记录（history 标签新：凡凡——昵称退役断言用；vm = 机主发的语音，转写文字断言用） */
     if (rc) {
       const now = Date.now();
-      await put('kv', { key: `wx-chat-msgs:${id}`, value: [
+      const msgs = [
         { role: 'user', kind: 'text', content: '宝宝今天想我了没', time: now - 3600e3 },
         { role: 'peer', kind: 'text', content: '想啦想啦，一直在等你的消息', time: now - 3500e3 },
-      ] });
+      ];
+      if (vm) msgs.push({ role: 'user', kind: 'voice', time: now - 3400e3, voice: { transcript: '晚上早点回来吃饭呀，我炖了汤等你', duration: 5 } });
+      await put('kv', { key: `wx-chat-msgs:${id}`, value: msgs });
     }
-  }, [baseContact(cid, cid === CID ? '阿萌' : '阿青'), pack, cid, withPack, sentFor, realChats]);
+  }, [baseContact(cid, cid === CID ? '阿萌' : '阿青'), pack, cid, withPack, sentFor, realChats, voiceMsg]);
 }
 
 /** 种伪 apiConfig（指向本地 Mock LLM）+ 真名 profile「凡凡」（昵称优先链的对照面） */
@@ -264,8 +266,11 @@ async function enterPeek(page, contactName) {
     await page.waitForTimeout(1000);
   };
   const backHome = async () => {
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < 12; i++) {
       if ((await peekWin.getByRole('button', { name: '搜索 TA 的应用' }).count()) > 0) return;
+      /* v4.9.100 完成弹窗（取消/去看看）盖整屏——路上碰见先收掉再走 */
+      const popCancel = peekWin.locator('[data-testid="peek-done-popup-cancel"]');
+      if ((await popCancel.count()) > 0) { await popCancel.click({ timeout: 2000 }).catch(() => {}); await page.waitForTimeout(400); continue; }
       let clicked = false;
       for (const nm of ['返回 TA 主屏幕', '返回主屏幕', '返回会话列表', '返回发现页', '返回微信', '返回']) {
         const b = peekWin.getByRole('button', { name: nm, exact: true }).first();
@@ -276,16 +281,26 @@ async function enterPeek(page, contactName) {
         if ((await prefBack.count()) > 0) { await prefBack.click({ timeout: 2000 }).catch(() => {}); await page.waitForTimeout(350); }
       }
     }
+    if ((await peekWin.getByRole('button', { name: '搜索 TA 的应用' }).count()) === 0) {
+      const dbg = await peekWin.innerText().catch(() => '');
+      console.log('  [backHome stuck] ' + dbg.replace(/\n/g, ' | ').slice(0, 220));
+    }
   };
   return { peekWin, openTaApp, backHome };
 }
 
+/* v4.9.100 完成提示从绿胶囊升级成弹窗卡（取消/去看看）——读标签后点「取消」收掉再继续 */
 const waitNotice = async (peekWin, page, re, secs = 22) => {
   let notice = '';
   for (let i = 0; i < secs; i++) {
-    notice = await peekWin.locator('[data-testid="peek-done-notice"]').innerText().catch(() => '');
+    notice = await peekWin.locator('[data-testid="peek-done-popup-label"]').innerText().catch(() => '');
     if (notice) break;
     await page.waitForTimeout(1000);
+  }
+  if (notice) {
+    await peekWin.locator('[data-testid="peek-done-popup"]').count();
+    await peekWin.locator('[data-testid="peek-done-popup-cancel"]').click().catch(() => {});
+    await page.waitForTimeout(400);
   }
   return notice;
 };
@@ -361,14 +376,30 @@ async function modeBrowser() {
 async function modeWx() {
   const { browser, page, pageErrors } = await bootCtx();
   await loginDone(page);
-  // 种：大伟代发消息（换一批前应显示、换一批后应消失）
-  await seedAll(page, { sentFor: { name: '室友大伟', turns: [{ me: true, text: '今晚一起开黑上分', kind: 'text' }] } }).catch(() => {});
+  // 种：大伟代发消息（换一批前应显示、换一批后应消失）+ 机主语音（转写文字断言用）
+  await seedAll(page, { sentFor: { name: '室友大伟', turns: [{ me: true, text: '今晚一起开黑上分', kind: 'text' }] }, voiceMsg: true }).catch(() => {});
   await seedConfigAndProfile(page).catch(() => {});
   await loginDone(page);
   await page.waitForTimeout(800);
 
   const { peekWin, openTaApp, backHome } = await enterPeek(page, '阿萌');
   await openTaApp('微信');
+
+  // ---- v4.9.103 机主令「查手机微信APP点击语音，下面显示文字」：
+  //      机主发过的语音（带转写）在「我们」会话里是真语音胶囊，点一下转写在气泡下方展开 ----
+  const ownerChatRow = peekWin.locator('[data-testid="peek-wx-chat-owner"]').first();
+  if ((await ownerChatRow.count()) > 0) {
+    await ownerChatRow.click();
+    await page.waitForTimeout(800);
+    t('机主语音渲染成真语音胶囊', (await peekWin.locator('[data-testid="peek-chat-bubble-voice"]').count()) > 0);
+    t('未点击时转写文字不显示', (await peekWin.locator('[data-testid="peek-wx-voice-text"]').count()) === 0);
+    await peekWin.locator('[data-testid="peek-chat-bubble-voice"]').first().click();
+    await page.waitForTimeout(500);
+    const vt = await peekWin.locator('[data-testid="peek-wx-voice-text"]').first().innerText().catch(() => '');
+    t('点击语音后转写在气泡下方展开（炖了汤等你）', vt.includes('炖了汤等你'), vt);
+    await peekWin.locator('button[aria-label="返回会话列表"]').first().click();
+    await page.waitForTimeout(500);
+  }
 
   // ---- 头像性别分池：男名男头像 / 女名女头像 ----
   const avOf = async (rowText) => {
@@ -494,7 +525,8 @@ async function modeUi() {
   t('返回 TA 主屏', (await peekWin.getByRole('button', { name: '搜索 TA 的应用' }).count()) > 0);
 
   // ---- boot 后台生成：新联系人首次生成 → 先去逛逛 → 完成提示 ----
-  await peekWin.locator('button[aria-label="退出 TA 的手机，返回联系人选择"]').click();
+  /* v4.9.102 机主令「退出按钮删除，点击左上角的xx的手机退出」：主屏退出胶囊退役——改点左上角「TA 的手机」身份胶囊（peek-exit-pill） */
+  await peekWin.locator('[data-testid="peek-exit-pill"]').click();
   await page.waitForTimeout(800);
   const peekWin2 = page.getByRole('dialog', { name: '查手机' });
   await peekWin2.getByRole('button', { name: /阿青/ }).first().click();

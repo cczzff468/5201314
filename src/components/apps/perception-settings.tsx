@@ -21,7 +21,7 @@
  * 交互细节：开关即点即存；地址/位置输入失焦保存；黑名单在独立页长按删除。
  */
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   BatteryCharging,
   CalendarDays,
@@ -32,7 +32,10 @@ import {
   Keyboard,
   Music2,
   ShieldCheck,
+  Smartphone,
   Sparkles,
+  VenetianMask,
+  Volume2,
 } from 'lucide-react';
 import { ChatToggle } from './chat-settings';
 import { useChatSkin } from '@/lib/ios/chat-skin';
@@ -139,6 +142,39 @@ export function PerceptionSettingsPage({
     'h-10 w-full min-w-0 rounded-[10px] border border-black/[0.08] bg-white px-3.5 text-[15px] outline-none placeholder:text-black/25 focus:border-black/30 dark:border-white/[0.12] dark:bg-white/[0.05] dark:placeholder:text-white/25 dark:focus:border-white/35';
 
   const [toast, showToast] = useLocalToast();
+  // v4.9.104 反向查手机总开关（全局，非按会话）：动态 import 避免把 reverse-peek 依赖树拖进设置页 bundle
+  const [rpOn, setRpOn] = useState(true);
+  useEffect(() => {
+    let alive = true;
+    void import('@/lib/ios/reverse-peek').then((m) => {
+      if (alive) setRpOn(m.isReversePeekEnabled());
+    }).catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+  // v4.9.106 点评语音朗读（TA 操控时边看边开口说话；关闭=只弹文字气泡）
+  const [rvOn, setRvOn] = useState(true);
+  useEffect(() => {
+    let alive = true;
+    void import('@/lib/ios/reverse-peek').then((m) => {
+      if (alive) setRvOn(m.useReverseCommentVoice.getState().voice);
+    }).catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+  // v4.9.106 TA 小号暗牌（被删/被拉黑后用小号加回；吃醋/怀疑时用小号试探）
+  const [altOn, setAltOn] = useState(true);
+  useEffect(() => {
+    let alive = true;
+    void import('@/lib/ios/alt-account').then((m) => {
+      if (alive) setAltOn(m.isAltAccountEnabled());
+    }).catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
   // v6.5 联系人级感知隔离：当前会话的联系人（助手会话无 → 不显示联系人级卡）
   const senseContactId = contactIdOfSessionKey(sessionKey);
 
@@ -245,6 +281,62 @@ export function PerceptionSettingsPage({
             onChange={(v) => update({ nowPlaying: v })}
             accent={accent}
             testId={`${testPrefix}-settings-perception-nowplaying`}
+          />
+        </div>
+
+        {/* v4.9.104 反向查手机（全局开关：TA 按人设/心情主动请求远程查看你的手机） */}
+        <div className={`${cardCls} mt-3 overflow-hidden`}>
+          <div className="flex items-center gap-2 px-4 pb-1 pt-3">
+            <span className="h-[22px] rounded-full bg-black/[0.05] px-2.5 text-[11px] font-medium leading-[22px] text-black/45 dark:bg-white/[0.09] dark:text-white/45">
+              反向查手机 · 全局
+            </span>
+          </div>
+          <div className={`border-t ${dividerCls}`} />
+          <ToggleRow
+            icon={<Smartphone size={I.size} strokeWidth={I.strokeWidth} />}
+            title="TA 反向查你手机"
+            desc="TA 会按人设/心情主动请求远程操控你的手机，可拒绝/随时夺回"
+            on={rpOn}
+            onChange={(v) => {
+              setRpOn(v);
+              void import('@/lib/ios/reverse-peek')
+                .then((m) => m.setReversePeekEnabled(v))
+                .catch(() => {});
+            }}
+            accent={accent}
+            testId="settings-perception-reverse-peek"
+          />
+          <div className={`border-t ${dividerCls}`} />
+          {/* v4.9.106 点评语音朗读（机主令「点评接入语音朗读，用户可以选择朗读或者文字」） */}
+          <ToggleRow
+            icon={<Volume2 size={I.size} strokeWidth={I.strokeWidth} />}
+            title="TA 点评开口说话"
+            desc="操控时 TA 边看边把点评读出声（关闭=只弹文字气泡）"
+            on={rvOn}
+            onChange={(v) => {
+              setRvOn(v);
+              void import('@/lib/ios/reverse-peek')
+                .then((m) => m.useReverseCommentVoice.getState().set(v))
+                .catch(() => {});
+            }}
+            accent={accent}
+            testId="settings-perception-reverse-voice"
+          />
+          <div className={`border-t ${dividerCls}`} />
+          {/* v4.9.106 小号暗牌（机主令「被删拉黑后开小号加我；吃醋怀疑时用小号试探」） */}
+          <ToggleRow
+            icon={<VenetianMask size={I.size} strokeWidth={I.strokeWidth} />}
+            title="TA 的小号暗牌"
+            desc="被你删除/拉黑断联后 TA 可用小号加回；吃醋/怀疑时也可能用小号试探你"
+            on={altOn}
+            onChange={(v) => {
+              setAltOn(v);
+              void import('@/lib/ios/alt-account')
+                .then((m) => m.setAltAccountEnabled(v))
+                .catch(() => {});
+            }}
+            accent={accent}
+            testId="settings-perception-alt-account"
           />
         </div>
 

@@ -45,7 +45,7 @@ import {
   ChevronLeft, ChevronRight, CircleUserRound, Clock3, Compass, Database, Film, Flame, FolderPlus,
   FolderUp, Globe, Hash, Heart, History as HistoryIcon, House, Layers, ListChecks, Lock, Mail,
   AlertTriangle, Map as MapIcon, MessageCircle, MessageSquare, MoreHorizontal, Music2, Palette, PawPrint, Pause, PenLine, Play, Plus, RefreshCw, Repeat2, Search,
-  SendHorizontal, Settings, ShieldCheck, ShoppingBag, Sparkles, Star, Trash2, Trophy, Tv, Type, Upload, UserPlus, XCircle,
+  SendHorizontal, Settings, ShieldCheck, ShoppingBag, Sparkles, Trash2, Trophy, Tv, Type, Upload, UserPlus, XCircle,
   type LucideIcon,
 } from 'lucide-react';
 import { BackToHome } from '@/components/ios/BackToHome';
@@ -244,14 +244,19 @@ function videoChipOf(platform: string): string {
   return hit ? hit.chip : 'bg-black/[0.05] text-foreground/70 dark:bg-white/10 dark:text-zinc-300';
 }
 
-/** 底部三 tab（v4.9.83 机主令：首页 / 历史记录 / 收藏） */
+/** 底部三分区（v4.9.83 三 tab 时代的类型；v4.9.103 重建后仅作详情页“从哪来”的回程标记） */
 type BrTab = 'home' | 'history' | 'favorites';
 
 export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
   const [toastMsg, showToast] = usePeekToast();
-  const [tab, setTab] = useState<BrTab>('home');
+  /* v4.9.103 机主令「浏览器删除重建」：顶部三 tab（首页/历史记录/收藏）与顶部地址栏整体退役
+   * ——重建为 iOS Safari 同构：起始页直接铺满（无顶栏）+ 底部浮动工具栏（换一批/地址胶囊/
+   * 书签面板/标签页）+ 书签·历史·阅读列表底部 Sheet（Safari 书签按钮面板同款三分段）。 */
+  /** 底部 Sheet 开合 + 当前分段（书签 / 历史记录 / 阅读列表——Safari 书签面板三分段） */
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [sheetTab, setSheetTab] = useState<'bookmarks' | 'history' | 'reading'>('history');
   /** v4.9.90 机主令「历史记录上面有两个tab，一个是网站，一个是视频，收藏页面也是这样」：
-   *  历史/收藏内层双分段——网站 / 视频 */
+   *  历史/收藏内层双分段——网站 / 视频（Sheet 内沿用） */
   const [subTab, setSubTab] = useState<'sites' | 'videos'>('sites');
   /** 打开的网站详情（含来源：history / favorites） */
   const [openSite, setOpenSite] = useState<{ site: PeekBrowserSite; from: BrTab } | null>(null);
@@ -411,7 +416,7 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
           {comments.map((c, i) => (
             <li
               key={`${keyPrefix}-${i}`}
-              className="flex gap-2.5 rounded-[14px] bg-white p-3 shadow-[0_1px_3px_rgba(0,0,0,0.06),0_4px_12px_rgba(0,0,0,0.03)] dark:bg-[#1C1C1E]"
+              className="flex gap-2.5 rounded-[12px] bg-white p-3 dark:bg-[#1C1C1E]"
             >
               <span
                 aria-hidden="true"
@@ -452,38 +457,44 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
         </header>
         <main className="thin-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain">
           <div className="mx-auto w-full max-w-[520px] px-5 pb-8 pt-5">
+            {/* v4.9.100 机主令「浏览器详细界面再美化」：大标题 + 类型/域名/时间胶囊行
+                + 阅读卡（首段标签加色）+ 打开次数统计条 */}
             <h1 className="break-words text-[22px] font-bold leading-snug text-[#007AFF] dark:text-[#6FB1FF]">
               {s.title}
             </h1>
-            <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[12px] text-muted-foreground">
+            <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
               <span className={`flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${kindMeta.cls}`}>
                 <KindIcon className="h-3 w-3" strokeWidth={2.2} aria-hidden="true" />
                 {kindMeta.label}
               </span>
-              <span className="flex items-center gap-1">
-                <HistoryIcon className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
-                {s.when || '最近'}看过
-              </span>
-              <span className="flex items-center gap-1">
-                <Globe className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
+              <span className="flex items-center gap-1 rounded-full bg-black/[0.045] px-2 py-0.5 text-[11px] font-medium text-muted-foreground dark:bg-white/10">
+                <Globe className="h-3 w-3" strokeWidth={2} aria-hidden="true" />
                 {s.domain}
+              </span>
+              <span className="flex items-center gap-1 rounded-full bg-black/[0.045] px-2 py-0.5 text-[11px] font-medium text-muted-foreground dark:bg-white/10">
+                <HistoryIcon className="h-3 w-3" strokeWidth={2} aria-hidden="true" />
+                {s.when || '最近'}看过
               </span>
             </div>
             {/* 上：TA 搜到的内容 / 问答的高赞回答 / TA 发的帖子正文 */}
-            <div className="mt-4 rounded-[16px] bg-white p-4 shadow-[0_1px_3px_rgba(0,0,0,0.06),0_4px_12px_rgba(0,0,0,0.03)] dark:bg-[#1C1C1E]">
-              <p className="text-[11px] font-medium tracking-wide text-muted-foreground/70">
+            <div className="mt-3.5 rounded-[12px] bg-white p-4 dark:bg-[#1C1C1E]">
+              <p className="flex items-center gap-1.5 text-[11px] font-semibold tracking-wide text-muted-foreground/70">
+                <span className="h-3.5 w-1 rounded-full bg-[#FF9F0A]" aria-hidden="true" />
                 {s.kind === 'post' ? 'TA 发布的内容' : 'TA 在这页看到的内容'}
               </p>
-              <p className="mt-1 whitespace-pre-wrap break-words text-[15px] leading-relaxed text-foreground">
+              <p className="mt-2 whitespace-pre-wrap break-words text-[15.5px] leading-[1.85] text-foreground">
                 {content || '这页的内容没有加载出来，点右上换一批再试试'}
               </p>
             </div>
-            <div className="mt-3 flex items-center gap-2.5 rounded-[16px] bg-white px-4 py-3 shadow-[0_1px_3px_rgba(0,0,0,0.06),0_4px_12px_rgba(0,0,0,0.03)] dark:bg-[#1C1C1E]">
-              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] bg-white/70 ring-1 ring-white/70 dark:bg-white/[0.1] dark:ring-white/[0.1]">
-                <KindIcon className="h-4 w-4 text-muted-foreground" strokeWidth={1.8} aria-hidden="true" />
+            <div className="mt-3 flex items-center gap-2.5 rounded-[12px] bg-white px-4 py-3 dark:bg-[#1C1C1E]">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] bg-[#FF9F0A]/12 text-[#FF9F0A]">
+                <KindIcon className="h-4 w-4" strokeWidth={1.8} aria-hidden="true" />
               </span>
               <span className="min-w-0 flex-1 text-[13px] leading-snug text-muted-foreground">
                 TA 一共打开过 {visits} 次{visits > 6 ? ' · 是 TA 收藏夹里的老页面' : ''}
+              </span>
+              <span className="shrink-0 rounded-full bg-black/[0.045] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-muted-foreground dark:bg-white/10">
+                {visits} 次
               </span>
             </div>
             {/* 下：别人的评论（问答/TA 的帖子下面都有） */}
@@ -495,10 +506,13 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
     );
   }
 
-  // ---------------- 详情整页：视频（v4.9.97：点播放钮真能“看”——进度条走动 +
-  //     内容像字幕一样逐句展开；播放钮变暂停钮，看完自动停在结尾） ----------------
+  // ---------------- 详情整页：视频（v4.9.100 机主令「浏览器/视频详细界面再美化 +
+  //     点击播放按钮后按钮消失、视频上面显示细描述文字」：封面升级（平台胶囊/时长角标/
+  //     播放中字幕悬浮在画面上），点播放后中钮整体消失（点画面任意处暂停/继续）；
+  //     描述文字像字幕一样随进度逐句浮在视频上方） ----------------
   if (openVideo) {
     const v = openVideo.video;
+    const curIdx = vSentences.length > 0 ? Math.min(vSentences.length - 1, Math.floor(vPos * vSentences.length)) : -1;
     return (
       <div className="peek-page-in relative flex h-full w-full flex-col overflow-hidden bg-[#F2F2F7] text-foreground dark:bg-[#0D0D0F]">
         <PeekVideoAnimStyle />
@@ -516,23 +530,54 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
         </header>
         <main className="thin-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain">
           <div className="mx-auto w-full max-w-[520px] px-5 pb-8 pt-4">
-            {/* 视频封面观感：黑底 16:9 + 可点的真播放钮（v4.9.97：点进去播放态——
-                进度条真走 + 均衡器动画 + 内容逐句展开；再点暂停） */}
-            <div className="relative aspect-video w-full overflow-hidden rounded-[16px] bg-black shadow-[0_10px_30px_rgba(0,0,0,0.25)]" data-testid="peek-br-video-cover">
+            {/* 视频画面（v4.9.100：封面升级——画面中部标题浮层 + 时长角标；
+                播放中：字幕逐句浮在画面上方（描述要细：在干什么/情景/环境/表情/动作），
+                中央播放钮整体消失，点画面任意处暂停/继续） */}
+            <button
+              type="button"
+              aria-label={vPlaying ? '暂停' : vContent ? '播放，字幕随进度展开' : '内容还没出来'}
+              data-testid="peek-br-video-stage"
+              onClick={() => {
+                if (!vContent) {
+                  showToast('内容还在赶来的路上，稍等一下再播放');
+                  return;
+                }
+                if (!vPlaying && vPos >= 1) setVPos(0);
+                setVPlaying(!vPlaying);
+              }}
+              className="relative block aspect-video w-full overflow-hidden rounded-[12px] bg-black shadow-[0_10px_28px_rgba(0,0,0,0.20)]"
+            >
               <div
                 aria-hidden="true"
-                className="absolute inset-0 opacity-70"
+                className="absolute inset-0"
                 style={{
                   background:
-                    'radial-gradient(120% 90% at 20% 15%, rgba(120,134,156,0.35), transparent 55%), radial-gradient(100% 80% at 85% 85%, rgba(90,105,125,0.3), transparent 60%), #101216',
+                    'radial-gradient(130% 95% at 18% 12%, rgba(132,146,168,0.38), transparent 55%), radial-gradient(110% 90% at 88% 88%, rgba(88,102,124,0.34), transparent 60%), #0E1116',
                 }}
               />
+              {/* 暗角：字幕可读性 */}
+              <span aria-hidden="true" className="absolute inset-x-0 bottom-0 h-[46%] bg-gradient-to-t from-black/65 via-black/25 to-transparent" />
               {v.nsfw ? (
                 <span className="absolute left-2.5 top-2.5 z-10 rounded-md bg-[#FF3B30] px-1.5 py-0.5 text-[11px] font-bold tabular-nums text-white">
                   18+
                 </span>
               ) : null}
-              {/* 播放中：均衡器竖条动画（左上角跳动着——像真的在放） */}
+              {/* 时长角标（右下，播放中被进度条盖住前也常驻） */}
+              <span className="absolute right-2.5 top-2.5 z-10 rounded-md bg-black/55 px-1.5 py-0.5 text-[10.5px] font-medium tabular-nums text-white/90 backdrop-blur-sm">
+                {v.dur || fmtVidClock(vDurS)}
+              </span>
+              {/* 画面中部标题浮层（未播放时显示；播放后让位给字幕） */}
+              {!vPlaying && vPos === 0 ? (
+                <span className="absolute inset-x-6 top-1/2 z-[5] -translate-y-[86px] text-center">
+                  <span className="line-clamp-2 text-[15px] font-semibold leading-snug text-white drop-shadow-[0_2px_8px_rgba(0,0,0,0.8)]">
+                    {v.title}
+                  </span>
+                  {v.caption ? (
+                    <span className="mt-1 block truncate text-[11px] text-white/55">{v.caption}</span>
+                  ) : null}
+                </span>
+              ) : null}
+              {/* 播放中：均衡器竖条动画（左上角跳动——像真的在放） */}
               {vPlaying ? (
                 <span className="absolute left-3 top-3 z-10 flex items-end gap-[3px]" aria-hidden="true" data-testid="peek-br-video-eq">
                   {[0, 1, 2, 3].map((k) => (
@@ -544,55 +589,64 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
                   ))}
                 </span>
               ) : null}
-              <button
-                type="button"
-                aria-label={vPlaying ? '暂停' : vContent ? '播放，边看进度条边读内容' : '内容还没出来'}
-                data-testid="peek-br-video-play"
-                onClick={() => {
-                  if (!vContent) {
-                    showToast('内容还在赶来的路上，稍等一下再播放');
-                    return;
-                  }
-                  if (!vPlaying && vPos >= 1) setVPos(0);
-                  setVPlaying(!vPlaying);
-                }}
-                className="absolute left-1/2 top-1/2 flex h-[62px] w-[62px] -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-white/15 ring-1 ring-white/30 backdrop-blur-md transition active:scale-90"
-              >
-                {vPlaying ? (
-                  <Pause className="h-7 w-7 fill-white text-white" aria-hidden="true" />
-                ) : (
+              {/* v4.9.100 机主令「点击视频播放按钮应该消失」：只在没在播时显示中央大播放钮；
+                  播放中整钮消失，画面任意处点一下即暂停 */}
+              {!vPlaying ? (
+                <span
+                  className="absolute left-1/2 top-1/2 z-[6] flex h-[62px] w-[62px] -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-white/15 ring-1 ring-white/30 backdrop-blur-md transition active:scale-90"
+                  data-testid="peek-br-video-play"
+                >
                   <Play className="h-7 w-7 translate-x-[2px] fill-white text-white" aria-hidden="true" />
-                )}
-              </button>
+                </span>
+              ) : (
+                <span
+                  className="absolute left-1/2 top-1/2 z-[6] flex h-[62px] w-[62px] -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-white/10 opacity-0 transition"
+                  aria-hidden="true"
+                />
+              )}
+              {/* v4.9.100 机主令「视频上面显示文字，描述要细」：当前句字幕悬浮在画面上方——
+                  播放中随进度换句（在干什么/什么情景/周围环境/人物表情动作都写在句子里） */}
+              {vPlaying && curIdx >= 0 && vSentences[curIdx] ? (
+                <span
+                  className="absolute inset-x-4 bottom-[52px] z-[7] block rounded-[10px] bg-black/40 px-3 py-2 text-center backdrop-blur-[3px]"
+                  data-testid="peek-br-video-overlay-text"
+                >
+                  <span className="line-clamp-2 text-[13.5px] font-medium leading-snug text-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)]">
+                    {vSentences[curIdx]}
+                  </span>
+                </span>
+              ) : null}
               {/* 播放进度条（点播放后从 0 走到满；时长按 v.dur 缩放） */}
-              <div className="absolute inset-x-3 bottom-2.5 z-10">
-                <div className="h-[3px] w-full overflow-hidden rounded-full bg-white/25">
-                  <div className="h-full rounded-full bg-[#0A84FF] transition-[width] duration-200" style={{ width: `${vPos * 100}%` }} data-testid="peek-br-video-progress" />
-                </div>
-                <div className="mt-1 flex justify-between text-[10px] font-medium tabular-nums text-white/90">
+              <span className="absolute inset-x-3 bottom-2.5 z-10 block">
+                <span className="block h-[3px] w-full overflow-hidden rounded-full bg-white/25">
+                  <span className="block h-full rounded-full bg-[#0A84FF] transition-[width] duration-200" style={{ width: `${vPos * 100}%` }} data-testid="peek-br-video-progress" />
+                </span>
+                <span className="mt-1 flex justify-between text-[10px] font-medium tabular-nums text-white/90">
                   <span>{fmtVidClock(vPos * vDurS)}</span>
                   <span>{v.dur || fmtVidClock(vDurS)}</span>
-                </div>
+                </span>
+              </span>
+            </button>
+            {/* 标题 + 文案（视频下面那句话） + 平台/时长行（v4.9.100 美化：白卡包裹 + 胶囊行） */}
+            <div className="mt-4 rounded-[12px] bg-white p-4 dark:bg-[#1C1C1E]">
+              <h1 className="break-words text-[18px] font-bold leading-snug text-foreground">{v.title}</h1>
+              {v.caption ? (
+                <p className="mt-1.5 whitespace-pre-wrap break-words text-[13.5px] leading-relaxed text-muted-foreground">
+                  {v.caption}
+                </p>
+              ) : null}
+              <div className="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1.5 text-[12px] text-muted-foreground">
+                <span className={`rounded-full px-2 py-0.5 font-medium ${videoChipOf(v.platform)}`}>{v.platform}</span>
+                {v.dur ? <span className="rounded-full bg-black/[0.04] px-2 py-0.5 tabular-nums dark:bg-white/10">时长 {v.dur}</span> : null}
+                <span className="flex items-center gap-1 rounded-full bg-black/[0.04] px-2 py-0.5 dark:bg-white/10">
+                  <HistoryIcon className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
+                  {v.when || '最近'}看过
+                </span>
               </div>
             </div>
-            {/* 标题 + 文案（视频下面那句话） + 平台/时长行 */}
-            <h1 className="mt-4 break-words text-[19px] font-bold leading-snug text-foreground">{v.title}</h1>
-            {v.caption ? (
-              <p className="mt-1.5 whitespace-pre-wrap break-words text-[14px] leading-relaxed text-muted-foreground">
-                {v.caption}
-              </p>
-            ) : null}
-            <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-muted-foreground">
-              <span className={`rounded-full px-2 py-0.5 font-medium ${videoChipOf(v.platform)}`}>{v.platform}</span>
-              {v.dur ? <span className="tabular-nums">时长 {v.dur}</span> : null}
-              <span className="flex items-center gap-1">
-                <HistoryIcon className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
-                {v.when || '最近'}看过
-              </span>
-            </div>
-            {/* 文字版内容（v4.9.97：点播放后像字幕一样逐句展开——没播到的句子
-                被压住不透，看完自动全亮；不点播放也可直接看全文） */}
-            <div className="mt-4 rounded-[16px] bg-white p-4 shadow-[0_1px_3px_rgba(0,0,0,0.06),0_4px_12px_rgba(0,0,0,0.03)] dark:bg-[#1C1C1E]">
+            {/* 文字版内容（v4.9.97：点播放后像字幕一样逐句展开；v4.9.100 播放时
+                当前句同步高亮——画面上悬浮的是同一句） */}
+            <div className="mt-3 rounded-[12px] bg-white p-4 dark:bg-[#1C1C1E]">
               <p className="flex items-center gap-1.5 text-[11px] font-medium tracking-wide text-muted-foreground/70">
                 <Film className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
                 视频内容 · {vPlaying ? '正在播放' : vPos >= 1 ? '看完了' : '点上面 ▶ 边看边展开'}
@@ -610,7 +664,11 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
                     {vSentences.slice(0, Math.max(2, Math.ceil(vPos * vSentences.length))).map((s, k) => (
                       <p
                         key={k}
-                        className="whitespace-pre-wrap break-words text-[15px] leading-[1.8] text-foreground"
+                        className={`whitespace-pre-wrap break-words text-[15px] leading-[1.85] transition-colors ${
+                          vPlaying && k === curIdx
+                            ? 'rounded-[8px] bg-[#0A84FF]/[0.08] px-1.5 font-medium text-foreground dark:text-white'
+                            : 'text-foreground/90'
+                        }`}
                         style={{ animation: 'peekFadeIn 0.5s ease both' }}
                       >
                         {s}
@@ -636,13 +694,12 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
                   <button
                     type="button"
                     onClick={() => startVideo(v, openVideo.from)}
-                    className="mt-2 rounded-full bg-foreground text-background px-3.5 py-1.5 text-[12.5px] font-medium transition active:scale-95"
+                    className="mt-2 rounded-full bg-foreground px-3.5 py-1.5 text-[12.5px] font-medium text-background transition active:scale-95"
                   >
                     再试一次
                   </button>
                 </div>
               )}
-              {vFailed && !vLoading ? null : null}
             </div>
             {/* 评论区 */}
             {renderComments(vComments, `vc-${openVideo.from}`)}
@@ -658,12 +715,15 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
     const kindMeta = siteKindMeta(s);
     const KindIcon = kindMeta.icon;
     return (
-      <li key={key}>
+      <li key={key} className="[&:not(:first-child)]:border-t [&:not(:first-child)]:border-black/[0.05] dark:[&:not(:first-child)]:border-white/[0.08]">
         <button
           type="button"
-          onClick={() => setOpenSite({ site: s, from })}
+          onClick={() => {
+            setSheetOpen(false);
+            setOpenSite({ site: s, from });
+          }}
           aria-label={`查看 ${s.title} 的浏览记录`}
-          className="flex w-full items-center gap-3 rounded-[14px] bg-white px-3 py-2.5 text-left shadow-[0_1px_3px_rgba(0,0,0,0.06),0_4px_12px_rgba(0,0,0,0.03)] transition active:scale-[0.98] dark:bg-[#1C1C1E]"
+          className="flex w-full items-center gap-3 px-4 py-3 text-left transition active:opacity-60 dark:bg-transparent"
         >
           <span
             aria-hidden="true"
@@ -698,12 +758,15 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
 
   /** 视频行（历史/收藏共用：播放色块缩略 + 标题 + 文案 + 平台胶囊 + 时长/when；18禁带红标） */
   const renderVideoRow = (v: PeekBrowserVideo, from: BrTab, key: string) => (
-    <li key={key}>
+    <li key={key} className="[&:not(:first-child)]:border-t [&:not(:first-child)]:border-black/[0.05] dark:[&:not(:first-child)]:border-white/[0.08]">
       <button
         type="button"
-        onClick={() => clickVideo(v, from)}
+        onClick={() => {
+          setSheetOpen(false);
+          clickVideo(v, from);
+        }}
         aria-label={`用文字看 ${v.title} 的内容`}
-        className="flex w-full items-center gap-3 rounded-[14px] bg-white px-3 py-2.5 text-left shadow-[0_1px_3px_rgba(0,0,0,0.06),0_4px_12px_rgba(0,0,0,0.03)] transition active:scale-[0.98] dark:bg-[#1C1C1E]"
+        className="flex w-full items-center gap-3 px-4 py-3 text-left transition active:opacity-60 dark:bg-transparent"
       >
         <span
           aria-hidden="true"
@@ -795,12 +858,12 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
         </div>
         {subTab === 'sites' ? (
           listLoading ? (
-            <div aria-label="正在生成内容" className="px-5 pt-3">
-              <ul className="flex flex-col gap-1.5">
+            <div aria-label="正在生成内容" className="pt-3">
+              <ul className="mx-5 mt-3 flex flex-col overflow-hidden rounded-[12px] bg-white dark:bg-[#1C1C1E]">
                 {[0, 1, 2, 3].map((i) => (
                   <li
                     key={i}
-                    className="flex items-center gap-3 rounded-[14px] bg-white px-3 py-2.5 shadow-[0_1px_3px_rgba(0,0,0,0.06),0_4px_12px_rgba(0,0,0,0.03)] dark:bg-[#1C1C1E]"
+                    className="[&:not(:first-child)]:border-t [&:not(:first-child)]:border-black/[0.05] dark:[&:not(:first-child)]:border-white/[0.08] flex items-center gap-3 px-4 py-3 dark:bg-transparent"
                   >
                     <span aria-hidden="true" className="h-8 w-8 shrink-0 animate-pulse rounded-[8px] bg-black/10 dark:bg-white/15" />
                     <span className="min-w-0 flex-1">
@@ -810,14 +873,14 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
                   </li>
                 ))}
               </ul>
-              <p className="mt-2 flex items-center justify-center gap-1.5 text-[12px] text-muted-foreground">
+              <p className="mx-5 mt-2 flex items-center justify-center gap-1.5 text-[12px] text-muted-foreground">
                 <Sparkles className="h-3.5 w-3.5 animate-pulse" aria-hidden="true" />
                 正在翻 TA 的{label}…
               </p>
             </div>
           ) : sites.length === 0 ? (
             <div className="px-5 pt-4">
-              <div className="flex flex-col items-center gap-3 rounded-[14px] bg-white px-6 py-8 text-center shadow-[0_1px_3px_rgba(0,0,0,0.06),0_4px_12px_rgba(0,0,0,0.03)] dark:bg-[#1C1C1E]">
+              <div className="flex flex-col items-center gap-3 rounded-[12px] bg-white px-6 py-8 text-center dark:bg-[#1C1C1E]">
                 <Globe className="h-9 w-9 text-muted-foreground/60" strokeWidth={1.6} aria-hidden="true" />
                 <p className="text-[15px] font-medium text-foreground/70">
                   {bootOk ? `还没翻到 TA 的${label}里的网站` : 'TA 的手机内容还没有生成成功'}
@@ -835,15 +898,15 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
               </div>
             </div>
           ) : (
-            <ul className="flex flex-col gap-1.5 px-5 pt-3">{sites.map((s, i) => renderSiteRow(s, which, `s-${i}`))}</ul>
+            <ul className="mx-5 mt-3 flex flex-col overflow-hidden rounded-[12px] bg-white dark:bg-[#1C1C1E]">{sites.map((s, i) => renderSiteRow(s, which, `s-${i}`))}</ul>
           )
         ) : listLoading ? (
-          <div aria-label="正在生成内容" className="px-5 pt-3">
-            <ul className="flex flex-col gap-1.5">
+          <div aria-label="正在生成内容" className="pt-3">
+            <ul className="mx-5 mt-3 flex flex-col overflow-hidden rounded-[12px] bg-white dark:bg-[#1C1C1E]">
               {[0, 1, 2].map((i) => (
                 <li
                   key={i}
-                  className="flex items-center gap-3 rounded-[14px] bg-white px-3 py-2.5 shadow-[0_1px_3px_rgba(0,0,0,0.06),0_4px_12px_rgba(0,0,0,0.03)] dark:bg-[#1C1C1E]"
+                  className="[&:not(:first-child)]:border-t [&:not(:first-child)]:border-black/[0.05] dark:[&:not(:first-child)]:border-white/[0.08] flex items-center gap-3 px-4 py-3 dark:bg-transparent"
                 >
                   <span aria-hidden="true" className="h-[46px] w-[72px] shrink-0 animate-pulse rounded-[10px] bg-black/10 dark:bg-white/15" />
                   <span className="min-w-0 flex-1">
@@ -853,14 +916,14 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
                 </li>
               ))}
             </ul>
-            <p className="mt-2 flex items-center justify-center gap-1.5 text-[12px] text-muted-foreground">
+            <p className="mx-5 mt-2 flex items-center justify-center gap-1.5 text-[12px] text-muted-foreground">
               <Sparkles className="h-3.5 w-3.5 animate-pulse" aria-hidden="true" />
               正在翻 TA 的{label}…
             </p>
           </div>
         ) : videos.length === 0 ? (
           <div className="px-5 pt-4">
-            <div className="flex flex-col items-center gap-3 rounded-[14px] bg-white px-6 py-8 text-center shadow-[0_1px_3px_rgba(0,0,0,0.06),0_4px_12px_rgba(0,0,0,0.03)] dark:bg-[#1C1C1E]">
+            <div className="flex flex-col items-center gap-3 rounded-[12px] bg-white px-6 py-8 text-center dark:bg-[#1C1C1E]">
               <Play className="h-9 w-9 text-muted-foreground/60" strokeWidth={1.6} aria-hidden="true" />
               <p className="text-[15px] font-medium text-foreground/70">
                 {bootOk ? `还没翻到 TA 的${label}里的视频` : 'TA 的手机内容还没有生成成功'}
@@ -878,86 +941,25 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
             </div>
           </div>
         ) : (
-          <ul className="flex flex-col gap-1.5 px-5 pt-3">{videos.map((v, i) => renderVideoRow(v, which, `v-${i}`))}</ul>
+          <ul className="mx-5 mt-3 flex flex-col overflow-hidden rounded-[12px] bg-white dark:bg-[#1C1C1E]">{videos.map((v, i) => renderVideoRow(v, which, `v-${i}`))}</ul>
         )}
       </div>
     );
   };
 
   return (
-    /* v4.9.86 机主令「浏览器和闹钟顶部和状态栏那里颜色不统一」根修：根不再叠 54px 顶垫，
-     * header 自带 pt-[54px] 且从物理屏顶 y=0 铺——状态栏浮在 header 底色上，上下无色差断层 */
+    /* v4.9.86 机主令「浏览器和闹钟顶部和状态栏那里颜色不统一」根修：根不再叠 54px 顶垫；
+     * v4.9.103 机主令「浏览器删除重建」：顶部地址栏/引擎分段整体退役——iOS Safari 同构：
+     * 无顶栏，起始页直接铺满，返回键透明浮行，地址胶囊沉到底部工具栏（Safari 15+ 同款） */
     <div className="relative flex h-full w-full flex-col overflow-hidden bg-[#F2F2F7] text-foreground dark:bg-[#0D0D0F]">
-      {/* 顶部地址栏区（机主同款玻璃顶栏：返回键 + 圆角地址胶囊 + 引擎分段；三 tab 共用顶部） */}
-      <header className="shrink-0 border-b border-black/[0.06] bg-white/85 pt-[54px] backdrop-blur-2xl dark:border-white/[0.08] dark:bg-[#1C1C1E]/90">
-        <div className="flex items-center gap-2 px-4 pt-0.5">
-          {tab === 'home' ? (
-            <BackToHome className="static! shrink-0" onClick={ctx.onBack} />
-          ) : (
-            <button
-              type="button"
-              aria-label="回浏览器首页"
-              onClick={() => setTab('home')}
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-foreground transition active:scale-90"
-            >
-              <ChevronLeft className="h-5 w-5" strokeWidth={2.4} aria-hidden="true" />
-            </button>
-          )}
-          {/* 地址胶囊：TA 的浏览器只能看不能逛（机主同款胶囊视觉，点了给提示） */}
-          <div className="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-full bg-[#E9E9EB] px-3.5 dark:bg-[#2C2C2E]">
-            <button
-              type="button"
-              aria-label="地址栏（只能看 TA 的浏览记录）"
-              onClick={() => showToast('TA 的浏览记录只能看，不能逛')}
-              className="flex min-w-0 flex-1 items-center gap-2 text-left"
-            >
-              <Lock className="h-3 w-3 shrink-0 text-muted-foreground" strokeWidth={2.5} aria-hidden="true" />
-              <span className="min-w-0 flex-1 truncate text-[15px] text-muted-foreground">
-                {tab === 'home' ? '搜索或输入网站名称' : tab === 'history' ? 'TA 的历史记录' : 'TA 的收藏夹'}
-              </span>
-            </button>
-            {/* Safari 风：胶囊内右侧内嵌刷新钮（=换一批 TA 的浏览内容） */}
-            <button
-              type="button"
-              aria-label="换一批 TA 的浏览内容"
-              disabled={busy}
-              onClick={refresh}
-              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground active:opacity-60 disabled:opacity-50"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${busy ? 'animate-spin' : ''}`} strokeWidth={2.4} aria-hidden="true" />
-            </button>
-          </div>
-        </div>
+      {/* 透明顶行（只承载返回键，无白色顶栏带） */}
+      <div className="flex shrink-0 items-center px-4 pb-0.5 pt-[54px]">
+        <BackToHome className="static! shrink-0" onClick={ctx.onBack} />
+      </div>
 
-        {/* 搜索引擎分段控件（首页才展示；机主同款胶囊） */}
-        {tab === 'home' ? (
-          <div className="flex justify-center pb-2.5 pt-1.5">
-            <div
-              aria-label={`TA 的默认搜索引擎：${engine}`}
-              className="flex rounded-full bg-black/[0.05] p-[3px] dark:bg-white/[0.08]"
-            >
-              {PEEK_ENGINES.map((name) => (
-                <button
-                  key={name}
-                  type="button"
-                  aria-label={`搜索引擎 ${name}`}
-                  onClick={() => showToast('TA 的默认搜索引擎改不了')}
-                  className={`rounded-full px-4 py-[5px] text-[12px] font-medium leading-none transition active:scale-95 ${
-                    name === engine ? 'bg-[#007AFF] text-white shadow-sm' : 'text-muted-foreground'
-                  }`}
-                >
-                  {name}
-                </button>
-              ))}
-            </div>
-          </div>
-        ) : null}
-      </header>
-
-      {/* 内容区 */}
-      <main className="thin-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain pb-[110px]">
-        {tab === 'home' ? (
-          <div className="flex flex-col items-center px-5 pb-8 pt-5">
+      {/* 内容区（起始页直接铺满） */}
+      <main className="thin-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain pb-[132px]">
+        <div className="flex flex-col items-center px-5 pb-8 pt-3">
             {/* v4.9.97 机主令「网站生成再美化一下」：首页重做成真 Safari 起始页（机主参考图）——
                 个人收藏九宫格 + 隐私报告 + 阅读列表 + 历史收藏入口，罗盘大标题退役 */}
             {/* ===== 个人收藏（图标宫格：品牌色图标 + 名字；按 TA 的联系人 id 稳定洗牌——每个 TA 收藏夹不同） ===== */}
@@ -978,7 +980,7 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
                   查看全部
                 </button>
               </div>
-              <div className="grid grid-cols-4 gap-x-3 gap-y-4 rounded-[18px] bg-white px-4 py-4 shadow-[0_1px_3px_rgba(0,0,0,0.06),0_4px_12px_rgba(0,0,0,0.03)] dark:bg-[#1C1C1E]" data-testid="peek-br-favorites-grid">
+              <div className="grid grid-cols-4 gap-x-3 gap-y-4 rounded-[12px] bg-white px-4 py-4 dark:bg-[#1C1C1E]" data-testid="peek-br-favorites-grid">
                 {favTiles.map((t) => {
                   const Icon = t.icon;
                   return (
@@ -990,7 +992,7 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
                     >
                       <span
                         aria-hidden="true"
-                        className="flex h-[52px] w-[52px] items-center justify-center rounded-[14px] shadow-[0_4px_12px_-6px_rgba(0,0,0,0.22)] ring-1 ring-black/[0.06] dark:ring-white/[0.1]"
+                        className="flex h-[52px] w-[52px] items-center justify-center rounded-[12px] shadow-[0_4px_12px_-6px_rgba(0,0,0,0.22)] ring-1 ring-black/[0.06] dark:ring-white/[0.1]"
                         style={{ backgroundColor: t.bg }}
                       >
                         <Icon className="h-[23px] w-[23px]" style={{ color: t.fg }} strokeWidth={1.9} aria-hidden="true" />
@@ -1009,7 +1011,7 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: 0.06, duration: 0.4, ease: [0.32, 0.72, 0, 1] }}
               onClick={() => showToast('TA 的 Safari 自动拦截跟踪器，不用你操心')}
-              className="mt-3.5 flex w-full max-w-[420px] items-center gap-3 rounded-[16px] bg-white px-4 py-3 text-left shadow-[0_1px_3px_rgba(0,0,0,0.06),0_4px_12px_rgba(0,0,0,0.03)] transition active:scale-[0.98] dark:bg-[#1C1C1E]"
+              className="mt-3.5 flex w-full max-w-[420px] items-center gap-3 rounded-[12px] bg-white px-4 py-3 text-left transition active:scale-[0.98] dark:bg-[#1C1C1E]"
               data-testid="peek-br-privacy"
             >
               <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[#007AFF]/[0.10] text-[#007AFF] dark:bg-[#6FB1FF]/15 dark:text-[#6FB1FF]">
@@ -1039,9 +1041,12 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
                     <button
                       key={`rd-${i}`}
                       type="button"
-                      onClick={() => setOpenSite({ site: s, from: 'history' })}
+                      onClick={() => {
+                        setSheetOpen(false);
+                        setOpenSite({ site: s, from: 'history' });
+                      }}
                       aria-label={`查看 ${s.title} 的浏览记录`}
-                      className="flex items-center gap-3 rounded-[14px] bg-white px-3 py-2.5 text-left shadow-[0_1px_3px_rgba(0,0,0,0.06),0_4px_12px_rgba(0,0,0,0.03)] transition active:scale-[0.98] dark:bg-[#1C1C1E]"
+                      className="flex items-center gap-3 rounded-[12px] bg-white px-4 py-3 text-left transition active:scale-[0.98] dark:bg-[#1C1C1E]"
                     >
                       <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[9px] bg-[#007AFF]/[0.10] text-[#007AFF] dark:bg-[#6FB1FF]/15 dark:text-[#6FB1FF]">
                         <BookText className="h-[18px] w-[18px]" strokeWidth={1.9} aria-hidden="true" />
@@ -1054,54 +1059,28 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
                     </button>
                   ))
                 ) : (
-                  <p className="rounded-[14px] bg-white px-4 py-3 text-[12px] text-muted-foreground shadow-[0_1px_3px_rgba(0,0,0,0.06)] dark:bg-[#1C1C1E]">
+                  <p className="rounded-[12px] bg-white px-4 py-3 text-[12px] text-muted-foreground shadow-[0_1px_3px_rgba(0,0,0,0.06)] dark:bg-[#1C1C1E]">
                     {bootOk ? 'TA 最近还没存下想读的页面——去历史记录翻翻' : 'TA 的手机内容还没有生成成功'}
                   </p>
                 )}
               </div>
             </motion.section>
 
-            {/* 入口卡：历史记录 / 收藏（点开对应 tab） */}
-            <motion.div
-              initial={{ opacity: 0, y: 16 }}
+            {/* v4.9.103 机主令「浏览器删除重建」：历史/收藏入口投进底部书签面板（Safari 同构）
+                ——起始页尾部只留引擎脚注（原顶部引擎分段的记忆点收进一行小字） */}
+            <motion.button
+              type="button"
+              initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.14, duration: 0.45, ease: [0.32, 0.72, 0, 1] }}
-              className="mt-9 w-full max-w-[400px]"
+              transition={{ delay: 0.16, duration: 0.4, ease: [0.32, 0.72, 0, 1] }}
+              onClick={() => showToast('TA 的默认搜索引擎改不了')}
+              className="mt-3 flex items-center gap-1.5 rounded-full bg-black/[0.04] px-3 py-1.5 text-[11px] font-medium text-muted-foreground transition active:scale-95 dark:bg-white/10"
+              data-testid="peek-br-engine"
             >
-              <p className="mb-3 px-1 text-[13px] font-semibold tracking-wide text-muted-foreground">浏览足迹</p>
-              <div className="grid grid-cols-2 gap-2.5">
-                {([
-                  { key: 'history' as const, label: '历史记录', sub: `网站 ${histSites.length} · 视频 ${histVideos.length}`, icon: HistoryIcon },
-                  { key: 'favorites' as const, label: '收藏', sub: `网站 ${favSites.length} · 视频 ${favVideos.length}`, icon: Star },
-                ]).map((c) => {
-                  const Icon = c.icon;
-                  return (
-                    <button
-                      key={c.key}
-                      type="button"
-                      onClick={() => setTab(c.key)}
-                      aria-label={`${c.label}（${c.sub}）`}
-                      className="flex items-center gap-3 rounded-[16px] bg-white px-4 py-3.5 text-left shadow-[0_1px_3px_rgba(0,0,0,0.06),0_4px_12px_rgba(0,0,0,0.03)] transition active:scale-[0.97] dark:bg-[#1C1C1E]"
-                    >
-                      <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-black/[0.04] text-foreground/75 dark:bg-white/10 dark:text-zinc-300">
-                        <Icon className="h-5 w-5" strokeWidth={1.9} aria-hidden="true" />
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block text-[15px] font-semibold leading-tight text-foreground">{c.label}</span>
-                        <span className="mt-0.5 block text-[11.5px] leading-tight text-muted-foreground">{c.sub}</span>
-                      </span>
-                      <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground/60" strokeWidth={2.2} aria-hidden="true" />
-                    </button>
-                  );
-                })}
-              </div>
-            </motion.div>
+              <Search className="h-3 w-3" strokeWidth={2.2} aria-hidden="true" />
+              TA 的默认搜索引擎 · {engine}
+            </motion.button>
           </div>
-        ) : tab === 'history' ? (
-          renderList('history')
-        ) : (
-          renderList('favorites')
-        )}
       </main>
 
       {/* 18禁年龄确认弹窗（v4.9.90 机主令「打开要一个弹窗提示提醒」；每次打开都过这一关） */}
@@ -1152,36 +1131,158 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
         </div>
       ) : null}
 
-      {/* 底部悬浮三 tab（v4.9.83 机主令：首页 / 历史记录 / 收藏——毛玻璃悬浮胶囊） */}
-      <div className="pointer-events-none absolute inset-x-0 bottom-0 z-30 flex justify-center pb-[max(12px,env(safe-area-inset-bottom))]">
-        <div className="pointer-events-auto flex items-center gap-1 rounded-full border border-black/[0.06] bg-white/90 p-1 shadow-[0_8px_28px_rgba(0,0,0,0.12)] backdrop-blur-2xl dark:border-white/10 dark:bg-[#1C1C1E]/90">
-          {([
-            { key: 'home', label: '首页', icon: House },
-            { key: 'history', label: '历史记录', icon: HistoryIcon },
-            { key: 'favorites', label: '收藏', icon: Star },
-          ] as { key: BrTab; label: string; icon: LucideIcon }[]).map((o) => {
-            const active = tab === o.key;
-            const Icon = o.icon;
-            return (
-              <button
-                key={o.key}
-                type="button"
-                aria-label={o.label}
-                aria-pressed={active}
-                onClick={() => setTab(o.key)}
-                className={`flex h-[42px] min-w-[76px] items-center justify-center gap-1.5 rounded-full px-3 text-[13px] font-medium transition-all active:scale-95 ${
-                  active
-                    ? 'bg-[#007AFF]/[0.10] text-[#007AFF] dark:bg-[#0A84FF]/20 dark:text-[#6FB1FF]'
-                    : 'text-black/40 hover:text-foreground dark:text-white/45'
-                }`}
-              >
-                <Icon className="h-[17px] w-[17px]" strokeWidth={active ? 2.4 : 2} aria-hidden="true" />
-                <span>{o.label}</span>
-              </button>
-            );
-          })}
+      {/* Safari 底部工具栏（v4.9.103 机主令「浏览器删除重建」：iOS Safari 15+ 同构——
+          左换一批 / 中地址胶囊 / 右书签面板 + 标签页；地址胶囊沉底，起始页铺满无顶栏） */}
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 z-30 flex justify-center pb-[max(10px,env(safe-area-inset-bottom))]">
+        <div
+          data-testid="peek-br-bar"
+          className="pointer-events-auto mx-3 flex h-[54px] w-[calc(100%-24px)] max-w-[508px] items-center gap-2 rounded-[24px] border border-black/[0.06] bg-white/92 px-2.5 shadow-[0_10px_34px_rgba(0,0,0,0.14)] backdrop-blur-2xl dark:border-white/10 dark:bg-[#1C1C1E]/92"
+        >
+          {/* 左：换一批（Safari 刷新钮位） */}
+          <button
+            type="button"
+            aria-label="换一批 TA 的浏览内容"
+            disabled={busy}
+            onClick={refresh}
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-foreground/80 transition active:scale-90 disabled:opacity-40"
+          >
+            <RefreshCw className={`h-[18px] w-[18px] ${busy ? 'animate-spin' : ''}`} strokeWidth={2.3} aria-hidden="true" />
+          </button>
+          {/* 中：地址胶囊（Safari 底栏同款；只能看不能逛） */}
+          <div className="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-full bg-[#E9E9EB] px-3.5 dark:bg-[#2C2C2E]">
+            <button
+              type="button"
+              aria-label="地址栏（只能看 TA 的浏览记录）"
+              onClick={() => showToast('TA 的浏览记录只能看，不能逛')}
+              className="flex min-w-0 flex-1 items-center gap-2 text-left"
+            >
+              <Lock className="h-3 w-3 shrink-0 text-muted-foreground" strokeWidth={2.5} aria-hidden="true" />
+              <span className="min-w-0 flex-1 truncate text-[14px] text-muted-foreground" data-testid="peek-br-url">起始页</span>
+            </button>
+          </div>
+          {/* 右：书签面板（历史/收藏/阅读列表底部 Sheet） */}
+          <button
+            type="button"
+            aria-label="书签与历史"
+            data-testid="peek-br-book"
+            onClick={() => setSheetOpen(true)}
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-foreground/85 transition active:scale-90"
+          >
+            <BookOpen className="h-[19px] w-[19px]" strokeWidth={2} aria-hidden="true" />
+          </button>
+          {/* 右：标签页（Safari 双层方块角标） */}
+          <button
+            type="button"
+            aria-label="标签页"
+            onClick={() => showToast('TA 的 Safari 就开着这一个标签页')}
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition active:scale-90"
+          >
+            <span className="relative flex h-[19px] w-[21px] items-center justify-center rounded-[5px] border-[1.7px] border-foreground/80 text-[10px] font-semibold tabular-nums text-foreground/80" aria-hidden="true">
+              1
+            </span>
+          </button>
         </div>
       </div>
+
+      {/* 书签 / 历史 / 阅读列表底部 Sheet（iOS Safari 书签面板同款三分段；
+          点外部收起；行点击 = 打开详情并合上面板） */}
+      {sheetOpen ? (
+        <div
+          className="absolute inset-0 z-40"
+          data-testid="peek-br-sheet-scrim"
+          onClick={() => setSheetOpen(false)}
+        >
+          <div className="absolute inset-0 bg-black/30 backdrop-blur-[2px]" />
+          <div
+            role="dialog"
+            aria-label="书签与历史"
+            data-testid="peek-br-sheet"
+            className="absolute inset-x-0 bottom-0 z-50 flex max-h-[78%] flex-col overflow-hidden rounded-t-[20px] bg-[#F2F2F7] shadow-[0_-14px_44px_rgba(0,0,0,0.20)] dark:bg-[#1C1C1E]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mx-auto mt-2 h-[5px] w-9 shrink-0 rounded-full bg-black/15 dark:bg-white/20" aria-hidden="true" />
+            <div className="flex shrink-0 items-center gap-3 px-4 pb-2 pt-1.5">
+              <div role="tablist" aria-label="书签与历史" className="flex min-w-0 flex-1 justify-center">
+                <div className="flex rounded-full bg-black/[0.055] p-[3px] dark:bg-white/[0.08]">
+                  {([
+                    ['bookmarks', '书签'],
+                    ['history', '历史记录'],
+                    ['reading', '阅读列表'],
+                  ] as const).map(([key, segLabel]) => {
+                    const active = sheetTab === key;
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => setSheetTab(key)}
+                        data-testid={`peek-br-sheet-tab-${key}`}
+                        className="relative rounded-full px-3.5 py-[6px] text-[13px] font-semibold leading-none"
+                      >
+                        {active ? (
+                          <motion.span
+                            layoutId="peek-br-sheet-seg"
+                            className="absolute inset-0 rounded-full bg-white shadow-[0_1px_4px_rgba(0,0,0,0.12)] dark:bg-white/20 dark:ring-1 dark:ring-white/15"
+                            transition={{ type: 'spring', stiffness: 480, damping: 38 }}
+                          />
+                        ) : null}
+                        <span className={`relative ${active ? 'text-black/85 dark:text-white' : 'text-black/40 dark:text-white/45'}`}>{segLabel}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="完成"
+                data-testid="peek-br-sheet-done"
+                onClick={() => setSheetOpen(false)}
+                className="shrink-0 rounded-full px-2 py-1 text-[14.5px] font-semibold text-[#007AFF] transition active:opacity-60 dark:text-[#6FB1FF]"
+              >
+                完成
+              </button>
+            </div>
+            <div className="thin-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain pb-6">
+              {sheetTab === 'bookmarks' ? (
+                renderList('favorites')
+              ) : sheetTab === 'history' ? (
+                renderList('history')
+              ) : (
+                <div className="flex flex-col gap-1.5 px-5 pt-1">
+                  {readingList.length > 0 ? (
+                    readingList.map((s, i) => (
+                      <button
+                        key={`srd-${i}`}
+                        type="button"
+                        onClick={() => {
+                          setSheetOpen(false);
+                          setOpenSite({ site: s, from: 'history' });
+                        }}
+                        aria-label={`查看 ${s.title} 的浏览记录`}
+                        className="flex items-center gap-3 rounded-[12px] bg-white px-4 py-3 text-left transition active:scale-[0.98] dark:bg-[#1C1C1E]"
+                      >
+                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[9px] bg-[#007AFF]/[0.10] text-[#007AFF] dark:bg-[#6FB1FF]/15 dark:text-[#6FB1FF]">
+                          <BookText className="h-[18px] w-[18px]" strokeWidth={1.9} aria-hidden="true" />
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-[13.5px] font-medium leading-snug text-foreground">{s.title}</span>
+                          <span className="mt-0.5 block truncate text-[11px] text-muted-foreground">{s.domain} · {s.when || '最近'}</span>
+                        </span>
+                        <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground/60" strokeWidth={2.2} aria-hidden="true" />
+                      </button>
+                    ))
+                  ) : (
+                    <p className="rounded-[12px] bg-white px-4 py-3 text-[12px] text-muted-foreground dark:bg-[#1C1C1E]">
+                      {bootOk ? 'TA 的阅读列表还是空的——去历史记录翻翻' : 'TA 的手机内容还没有生成成功'}
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       {toastMsg && <PeekToast msg={toastMsg} />}
     </div>

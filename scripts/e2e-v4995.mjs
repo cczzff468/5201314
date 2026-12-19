@@ -310,14 +310,48 @@ async function main() {
     await page.waitForTimeout(1200);
   }
 
-  // ---------------- 屏幕使用时间月视图报告（screentime/full） ----------------
+  // ---------------- 屏幕使用时间：每日报告（v4.9.99 默认） + 近30天月视图（screentime/full） ----------------
   if (MODE === 'screentime' || MODE === 'full') {
     await openTaApp('设置');
     const stRow = peekWin.locator('button', { hasText: '屏幕使用时间' }).first();
     const stRowTxt = await stRow.innerText().catch(() => '');
-    t('设置行值 = 近30天日均', /日均\d+小时\d+分/.test(stRowTxt), stRowTxt.replace(/\n/g, ' '));
+    t('设置行值 = 今日使用时长', /今日\d+小时\d+分|今日\d+分钟/.test(stRowTxt), stRowTxt.replace(/\n/g, ' '));
     await stRow.click();
     await page.waitForTimeout(800);
+
+    /* ===== v4.9.99 每日报告（机主令「屏幕使用时间变成我发给你的」——默认视图） ===== */
+    t('每日报告默认打开', (await peekWin.locator('[data-testid="peek-screentime-day"]').count()) > 0);
+    t('视图切换在（今天 | 近30天）', (await peekWin.locator('[data-testid="peek-screentime-view-switch"]').count()) > 0);
+    const dayDate = await peekWin.locator('[data-testid="peek-screentime-day-date"]').innerText().catch(() => '');
+    t('日期头在（X月X日 · 今天）', /\d+月\d+日 · 今天/.test(dayDate), dayDate);
+    const todayBig = await peekWin.locator('[data-testid="peek-screentime-today"]').innerText().catch(() => '');
+    t('今日总时长大数字（小时/分钟）', /(小时|分钟)/.test(todayBig) && todayBig.length >= 2, todayBig);
+    const dayDiff = await peekWin.locator('[data-testid="peek-screentime-day-diff"]').innerText().catch(() => '');
+    t('比昨天对比行（少/多）', /比昨天(少|多)/.test(dayDiff), dayDiff);
+    const weekBars = await peekWin.locator('[data-testid="peek-screentime-week"] > div').count();
+    t('本周 7 柱', weekBars === 7, `bars=${weekBars}`);
+    t('周柱含「今天」高亮', (await peekWin.locator('[data-testid="peek-screentime-week"]').getByText('今天').count()) > 0);
+    const hourBars = await peekWin.locator('[data-testid="peek-screentime-hours"] > span').count();
+    t('按时段分布 24 根', hourBars === 24, `bars=${hourBars}`);
+    const peakTxt = await peekWin.locator('[data-testid="peek-screentime-peak"]').innerText().catch(() => '');
+    t('高峰时段标注在', /高峰 \d+时/.test(peakTxt), peakTxt);
+    const cat2Rows = await peekWin.locator('[data-testid="peek-screentime-catrow"]').count();
+    t('类别统计 ≥3 行（社交/娱乐/创意）', cat2Rows >= 3 && cat2Rows <= 4, `cats=${cat2Rows}`);
+    const cat2Txt = await peekWin.locator('[data-testid="peek-screentime-cat2"]').innerText().catch(() => '');
+    t('类别含 社交/娱乐/创意', cat2Txt.includes('社交') && cat2Txt.includes('娱乐') && cat2Txt.includes('创意'), cat2Txt.replace(/\n/g, ' '));
+    const dayAppRows = await peekWin.locator('[data-testid="peek-screentime-day-apps"] [data-testid="peek-screentime-app"]').count();
+    t('最常用 App 7 行', dayAppRows === 7, `rows=${dayAppRows}`);
+    t('最常用含 小红书/微信/优酷/抖音（贴参考图）',
+      (await peekWin.locator('[data-testid="peek-screentime-day-apps"]').getByText('小红书').count()) > 0 &&
+      (await peekWin.locator('[data-testid="peek-screentime-day-apps"]').getByText('微信').count()) > 0 &&
+      (await peekWin.locator('[data-testid="peek-screentime-day-apps"]').getByText('优酷').count()) > 0 &&
+      (await peekWin.locator('[data-testid="peek-screentime-day-apps"]').getByText('抖音').count()) > 0);
+    const updTxt = await peekWin.locator('[data-testid="peek-screentime-updated"]').innerText().catch(() => '');
+    t('更新时间行在（今天 HH:MM）', /更新时间 · 今天 \d{2}:\d{2}/.test(updTxt), updTxt);
+
+    /* ===== 切「近30天」回月视图：原 v4.9.95 断言全保留 ===== */
+    await peekWin.locator('[data-testid="peek-screentime-tab-month"]').click();
+    await page.waitForTimeout(600);
     t('报告页打开', (await peekWin.locator('[data-testid="peek-screentime"]').count()) > 0);
     const stAvg = await peekWin.locator('[data-testid="peek-screentime-avg"]').innerText().catch(() => '');
     t('近30天日均大数字 hero', /(小时|分钟)/.test(stAvg) && stAvg.length >= 4, stAvg);
@@ -393,13 +427,18 @@ async function main() {
         avatarCenterY: ar.top + ar.height / 2,
         bubbleBottom: bubble.getBoundingClientRect().bottom,
         avatarBottom: ar.bottom,
+        bubbleTop: bubble.getBoundingClientRect().top,
+        avatarTop: ar.top,
       };
     }).catch((e) => ({ found: false, err: String(e) }));
     t('长消息菱形尾巴存在（对方 -left-）', tailGeo.found === true, JSON.stringify(tailGeo).slice(0, 90));
     if (tailGeo.found) {
       const dy = Math.abs(tailGeo.tailCenterY - tailGeo.avatarCenterY);
       t('尾巴中心与头像中线对准（|dy|≤6px）', dy <= 6, `dy=${dy.toFixed(1)} tail=${(tailGeo.tailCenterY || 0).toFixed(1)} avatar=${(tailGeo.avatarCenterY || 0).toFixed(1)}`);
-      t('头像与气泡底部对齐（items-end 保持）', Math.abs(tailGeo.bubbleBottom - tailGeo.avatarBottom) <= 2, `bubbleBottom=${tailGeo.bubbleBottom} avatarBottom=${tailGeo.avatarBottom}`);
+      /* v4.9.96 起非 iOS 主题文字行顶对齐（气泡顶=头像顶，多行文字向下生长）——
+         底对齐断言随 items-end 一起退役，改验顶对齐 */
+      const dyTop = Math.abs(tailGeo.bubbleTop - tailGeo.avatarTop);
+      t('气泡顶与头像顶对齐（items-start，多行向下延伸）', dyTop <= 6, `dyTop=${dyTop.toFixed(1)} bubbleTop=${(tailGeo.bubbleTop || 0).toFixed(1)} avatarTop=${(tailGeo.avatarTop || 0).toFixed(1)}`);
     }
     await backHome();
 

@@ -51,7 +51,7 @@ import {
   ArrowDownLeft, ArrowUpRight, BarChart2, Bell, Bluetooth, CalendarDays, Camera, CameraOff, Check, ChevronLeft, ChevronRight,
   Clock, Delete, Droplets, FileText, Folder, Gamepad2, Grid3X3, Heart, Hourglass, Image as ImageIcon, Images, Info, Landmark, Lock,
   MessageCircle, MoreHorizontal, Music2, Package, Phone, PhoneIncoming, PhoneMissed,
-  Plane, Play, Plus, RefreshCw, ScanLine, Search, SendHorizontal, Share2, ShieldCheck, Signal, SlidersHorizontal, Smile,
+  Plane, PenLine, Play, Plus, RefreshCw, ScanLine, Search, SendHorizontal, Share2, ShieldCheck, Signal, SlidersHorizontal, Smile,
   type LucideIcon,
   Sparkles, Smartphone, Square, Star, Sun, Thermometer, Timer, Trash2, User, UserPlus, UserRound, Users, VenetianMask, Video,
   Voicemail, Volume2, Wifi, Wind, X, Zap,
@@ -61,9 +61,12 @@ import { InlineEmojiText } from '@/components/apps/inline-emoji';
 import { BackToHome } from '@/components/ios/BackToHome';
 import { GlassButton } from '@/components/ios/GlassButton';
 import { IOSNavBar, IOSScreen } from '@/components/ios/IOSNavBar';
+import { localDB, type CallLogRecord, type VoicemailRecord } from '@/lib/ios/db';
 import { AppStylePreview } from '@/components/apps/registry';
 import { weatherGradient, weatherCodeInfo } from '@/components/apps/weather';
 import { WxAvatar, WxMenuRow, WxTileIcon } from '@/components/apps/wx-app/widgets';
+// v4.9.100 机主令「语音气泡跟机主的一样」：机主微信语音气泡同款图标/时长/宽度公式直接复用
+import { WxVoiceIcon, WxDuration, wxBubbleWidth } from '@/components/apps/voice-bubble';
 import {
   WxIcChannels, WxIcFavorites, WxIcGames, WxIcListen, WxIcMoments, WxIcScan, WxIcSearch,
   WxIcServices, WxIcSettings, WxIcSticker, WxIcStories, WxIcTheme, WxIcWorks, WxTabCompassIcon,
@@ -96,7 +99,7 @@ import {
   PeekWxFamilyGive, PeekWxRedPacketCompose, PeekWxThemePage, PeekWxTransferCompose,
 } from './wx-pay';
 // 行动日志（机主替 TA 干的事，TA 在真实聊天里都知道）+ TA 手机微信的气泡装扮
-import { loadPeekPeerChat, loadPeekWxStyle, pushPeekAction, savePeekLook, savePeekPeerChat, type PeekPersistTurn } from './peek-store';
+import { loadPeekExtras, loadPeekPeerChat, loadPeekWxStyle, pushPeekAction, pushPeekExtra, savePeekLook, savePeekPeerChat, type PeekOwnerExtra, type PeekPersistTurn } from './peek-store';
 // v4.9.84 第八轮：实时互动层——打电话（PeekCallScreen）/ 给亲友发消息（PeekPeerChatPage）/
 // 通话内容展开（PeekCallLogCard）/ 真按钮行（PeekActionButtons）
 import {
@@ -184,11 +187,16 @@ export interface PeekPageCtx {
   onTaCssChange?: (css: string) => void;
 }
 
-/** 真实聊天行（机主手机里存的那份记录；me=true 为机主发的） */
+/** 真实聊天行（机主手机里存的那份记录；me=true 为机主发的）。
+ * v4.9.100 机主令「微信语音显示真正的气泡」：语音/图片消息带 kind 进 TA 手机里的会话——
+ * kind=voice 时气泡层渲染真语音胶囊（text=转写，src=真音频可回放，dur=秒数） */
 export interface RealChatLine {
   me: boolean;
   text: string;
   time: number;
+  kind?: 'text' | 'voice' | 'image';
+  dur?: number;
+  src?: string;
 }
 
 /** PageShell 右上角刷新器：普通内容段 / 通用 App（apps 段）二选一 */
@@ -232,6 +240,21 @@ function listTimeOf(ts: number): string {
   if (d.toDateString() === yest.toDateString()) return '昨天';
   if (now.getTime() - ts < 6 * 86_400_000) return `周${'日一二三四五六'[d.getDay()]}`;
   return `${d.getMonth() + 1}/${d.getDate()}`;
+}
+
+/** v4.9.100 真实通话行的时间串（今天 HH:MM / 昨天 HH:MM / M/D HH:MM）→ 大致时间戳
+ *  （详情页拿它去 voicelines 里就近匹配真实通话转写；估不准返回 0 = 不匹配） */
+function tsOfWhen(when: string): number {
+  const now = new Date();
+  const m = when.match(/^(?:(\d{1,2})\/)?(?:昨天\s*)?(\d{1,2}):(\d{2})$/);
+  if (m) {
+    const d = new Date(now);
+    if (when.includes('昨天')) d.setDate(d.getDate() - 1);
+    else if (m[1]) d.setDate(Number(m[1]));
+    d.setHours(Number(m[2]), Number(m[3]), 0, 0);
+    return d.getTime();
+  }
+  return 0;
 }
 
 /** 天气数据是否还是空壳占位（旧缓存/生成失败兜底） */
@@ -369,7 +392,7 @@ interface WxSession {
  * 挂底角 + 尾巴侧底角收 4px / 毛玻璃·液态胶囊无尾巴，三种尾巴机制全支持；
  * 新消息类型：红包/转账/亲属卡/位置/文字图片卡片气泡（wx-pay.tsx 同款卡片，顶对齐）。 */
 function WxChatBubble({
-  me, text, kind = 'text', dur, src, wave, amount, avatar, styleCfg, i, peerName,
+  me, text, kind = 'text', dur, src, amount, avatar, styleCfg, i, peerName,
 }: {
   me: boolean;
   text: string;
@@ -392,6 +415,8 @@ function WxChatBubble({
   /** 真语音回放（机主同款：点气泡播放/停）；v4.9.89：无音频文件的 TA 历史语音
    *  用系统语音实时念出内容（真出声），再点停 */
   const [playing, setPlaying] = useState(false);
+  /* v4.9.103 机主令「查手机微信APP点击语音，下面显示文字」：点过语音后转写文字常驻展开在气泡下方 */
+  const [showText, setShowText] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const speakingRef = useRef(false);
   useEffect(
@@ -445,8 +470,6 @@ function WxChatBubble({
       setPlaying(true);
     } catch { /* 无语音引擎：气泡照旧，不出声 */ }
   };
-  const waveBars = wave && wave.length > 0 ? wave.slice(0, 22) : [0.35, 0.6, 0.45, 0.75, 0.55, 0.85, 0.5, 0.3, 0.65, 0.4, 0.7, 0.45, 0.58, 0.8, 0.36, 0.62, 0.48, 0.72, 0.42, 0.66, 0.38, 0.56];
-
   /** 装扮视觉（原生默认 = 零覆盖直通绿/白；尾巴三态由下方 tail 按 bvis.tail 渲染） */
   const bvis = bubbleVisual(me ? 'mine' : 'theirs', styleCfg, i ?? 0, 'wx');
   const retro = bvis.override && bvis.className.includes('bub-retro');
@@ -554,7 +577,9 @@ function WxChatBubble({
     );
   }
 
-  // 图片消息：实拍真图 = 机主 ImageMsgBubble 同款几何；TA 相册占位（无 src）= 渐变卡 + 描述
+  // 图片消息：实拍真图 = 机主 ImageMsgBubble 同款几何；TA 相册占位（无 src）=
+  // v4.9.100 机主令「图片变成白灰色，上面显示文字内容，不要渐变」：暖色渐变占位退役——
+  // 白灰实底卡 + 文字直接写在图上（标题居中 + 描述两行，与相册 PhotoTextTile 同风）
   if (kind === 'image') {
     const m = text.match(/^(.*?)[（(](.*?)[）)]$/);
     const body: ReactNode = src ? (
@@ -564,11 +589,11 @@ function WxChatBubble({
       </span>
     ) : (
       <span className="block w-[168px]">
-        <span className="flex h-[120px] items-end justify-end overflow-hidden rounded-[10px] bg-gradient-to-br from-[#ffd9c0] to-[#e2a58c] px-2 pb-1.5 dark:from-[#5a4638] dark:to-[#3d2f26]">
-          <ImageIcon className="h-7 w-7 text-white/85" strokeWidth={1.6} aria-hidden="true" />
+        <span className="relative flex h-[130px] flex-col items-center justify-center gap-1 overflow-hidden rounded-[10px] bg-[#EFEFF2] px-2.5 text-center ring-1 ring-black/[0.04] dark:bg-white/[0.08] dark:ring-white/[0.08]">
+          <ImageIcon className="h-4 w-4 shrink-0 text-foreground/30" strokeWidth={1.6} aria-hidden="true" />
+          <span className="line-clamp-2 text-[12.5px] font-semibold leading-tight text-foreground/85">{m ? m[1] : text}</span>
+          {m ? <span className="line-clamp-2 text-[10.5px] leading-tight text-foreground/50">{m[2]}</span> : null}
         </span>
-        <span className="mt-1 block truncate text-[12px] font-medium opacity-90">{m ? m[1] : text}</span>
-        {m ? <span className="block truncate text-[11px] opacity-65">{m[2]}</span> : null}
       </span>
     );
     return (
@@ -580,46 +605,63 @@ function WxChatBubble({
   }
 
   // v4.9.90 机主令「语音气泡根据说话的长短决定气泡大小」：语音单独一只 42px 胶囊
-  // （机主 chat-page 同款 wx-voice-bubble：宽 65+2.25px/秒、封顶 200；装扮主题同渲染）
-  const voiceBody: ReactNode =
-    kind === 'voice' ? (
-      <span className="flex items-center gap-1.5" data-testid="peek-wx-voice-inner">
-        <button
-          type="button"
-          onClick={togglePlay}
-          aria-label={playing ? '暂停语音' : '播放语音'}
-          className="shrink-0 transition active:scale-90"
-        >
-          {playing ? (
-            <Square className="h-[13px] w-[13px] fill-current opacity-80" aria-hidden="true" />
-          ) : (
-            <Play className="h-[15px] w-[15px] fill-current opacity-80" aria-hidden="true" />
-          )}
-        </button>
-        <span className="flex items-end gap-[2px]" aria-hidden="true">
-          {waveBars.map((v, k) => (
-            <span key={k} className="inline-block w-[2.5px] rounded-full bg-current opacity-70" style={{ height: Math.max(4, Math.round(v * 17)) }} />
-          ))}
-        </span>
-        <span className="shrink-0 pl-0.5 text-[12px] tabular-nums opacity-80" data-testid="peek-wx-voice-dur">
-          {dur ? `${dur}″` : '3″'}
-        </span>
-      </span>
-    ) : null;
+  // （机主 chat-page 同款 wx-voice-bubble：宽 65+2.25px/秒、封顶 200；装扮主题同渲染）。
+  // v4.9.100 机主令「有的语音气泡有问题，没有跟机主的一样」：内部几何换成机主同款——
+  // 微信端无波形条：菱形喇叭图标 + 两道弧线 + 时长数字，我方（绿）[时长→镜像图标] 菱形贴
+  // 右缘、对方 [图标→时长]，数字与图标聚拢 8px，播放中弧线闪烁（wx-voice-playing），
+  // 点气泡任意处播放/停（与机主 VoiceMsgBubble 逐像素同款）
   if (kind === 'voice') {
     const durV = Math.max(1, Math.round(dur ?? 3));
+    const voiceLabel = `${durV}″`;
+    /* v4.9.103 机主令「点击语音下面显示文字」：气泡与转写文字同列（头像侧对齐），
+     * 点一下 = 播放/暂停 + 转写常驻展开在气泡正下方 */
+    const voiceText = (text || '').trim();
     return (
       <div className={rowCls(false)}>
         {avatar}
-        <span
-          className={`wx-voice-bubble relative flex h-[42px] shrink-0 select-none items-center gap-[8px] rounded-[4px] px-3 ${
-            bvis.override ? bvis.className : me ? 'bg-[#95EC69] text-black dark:bg-[#3EB575] dark:text-black' : 'bg-white text-black dark:bg-[#1E1E1E] dark:text-white'
-          } ${bvis.override && bvis.tail === 'none' ? '' : me ? 'wx-voice-tail-right' : 'wx-voice-tail-left'}`}
-          style={{ width: Math.min(200, Math.round(65 + durV * 2.25)), ...(bvis.override ? bvis.style : undefined) }}
-          data-testid="peek-chat-bubble-voice"
-        >
-          {voiceBody}
-        </span>
+        <div className={`flex min-w-0 max-w-[76%] flex-col gap-[3px] ${me ? 'items-end' : 'items-start'}`}>
+          <button
+            type="button"
+            onClick={() => {
+              if (voiceText) setShowText(true);
+              togglePlay();
+            }}
+            aria-label={playing ? '暂停语音' : '播放语音'}
+            className={`wx-voice-bubble relative flex h-[42px] shrink-0 select-none items-center gap-[8px] rounded-[4px] px-3 transition active:scale-[0.98] ${
+              me ? 'justify-end' : 'justify-start'
+            } ${
+              bvis.override ? bvis.className : me ? 'bg-[#95EC69] text-black dark:bg-[#3EB575] dark:text-black' : 'bg-white text-black dark:bg-[#1E1E1E] dark:text-white'
+            } ${bvis.override && bvis.tail === 'none' ? '' : me ? 'wx-voice-tail-right' : 'wx-voice-tail-left'}${playing ? ' wx-voice-playing' : ''}`}
+            style={{ width: wxBubbleWidth(durV), ...(bvis.override ? bvis.style : undefined) }}
+            data-testid="peek-chat-bubble-voice"
+          >
+            <span className="flex shrink-0 items-center gap-[8px]" data-testid="peek-wx-voice-inner">
+              {me ? (
+                <>
+                  <WxDuration label={voiceLabel} testId="peek-wx-voice-dur" />
+                  <WxVoiceIcon playing={playing} mirrored />
+                </>
+              ) : (
+                <>
+                  <WxVoiceIcon playing={playing} />
+                  <WxDuration label={voiceLabel} testId="peek-wx-voice-dur" />
+                </>
+              )}
+            </span>
+          </button>
+          {showText && voiceText ? (
+            <p
+              data-testid="peek-wx-voice-text"
+              className={`w-fit max-w-full whitespace-pre-wrap break-words rounded-[10px] px-3 py-1.5 text-[13px] leading-[1.6] ${
+                me
+                  ? 'bg-[#95EC69]/70 text-black dark:bg-[#3EB575]/60'
+                  : 'bg-white text-black dark:bg-[#1E1E1E] dark:text-white'
+              }`}
+            >
+              {voiceText}
+            </p>
+          ) : null}
+        </div>
       </div>
     );
   }
@@ -710,11 +752,12 @@ export function PeekWxPage({ ctx, realMsgs }: { ctx: PeekPageCtx; realMsgs: Real
       name: pack.remark || ownerName || '机主',
       sub: ownerName || '机主',
       avatar: ownerAvatar,
-      preview: realMsgs.length > 0 ? realMsgs[realMsgs.length - 1].text : '',
+      preview: realMsgs.length > 0 ? (realMsgs[realMsgs.length - 1].kind === 'voice' ? `[语音] ${realMsgs[realMsgs.length - 1].text}` : realMsgs[realMsgs.length - 1].text) : '',
       time: realMsgs.length > 0 ? realMsgs[realMsgs.length - 1].time : 0,
       pinned: true,
-      // 真实聊天：me=true 是机主发的 → 在 TA 手机里 TA 的消息靠右，取反
-      lines: realMsgs.map((m) => ({ me: !m.me, text: m.text })),
+      // 真实聊天：me=true 是机主发的 → 在 TA 手机里 TA 的消息靠右，取反；
+      // v4.9.100：语音/图片带 kind 渲染成真气泡（语音可点出声）
+      lines: realMsgs.map((m) => ({ me: !m.me, text: m.text, kind: m.kind, dur: m.dur, src: m.src })),
     };
     const peerSessions: WxSession[] = pack.wxChats.map((chat, i) => ({
       key: `peer-${i}`,
@@ -1924,6 +1967,66 @@ const DIAL_KEYS: [string, string][] = [
   ['*', ''], ['0', '+'], ['#', ''],
 ];
 
+/** v4.9.100 语音留言行（头像 + 名字/时间 + 留言文字 + 点喇叭念出来）
+ *  机主令「语音留言都要统一」：数据与最近通话同批（calls 段 kind=miss 的 note 字段） */
+function VoicemailRow({ call, ownerName, ownerAvatar }: { call: PeekCall; ownerName: string | null; ownerAvatar: string | null }) {
+  const [playing, setPlaying] = useState(false);
+  useEffect(
+    () => () => {
+      try {
+        window.speechSynthesis?.cancel();
+      } catch { /* 无语音引擎 */ }
+    },
+    [],
+  );
+  const toggle = () => {
+    try {
+      const synth = window.speechSynthesis;
+      if (!synth) return;
+      if (playing) {
+        synth.cancel();
+        setPlaying(false);
+        return;
+      }
+      synth.cancel();
+      const u = new SpeechSynthesisUtterance((call.note ?? '').trim());
+      u.lang = 'zh-CN';
+      u.onend = () => setPlaying(false);
+      u.onerror = () => setPlaying(false);
+      synth.speak(u);
+      setPlaying(true);
+    } catch { /* 无语音引擎：不出声 */ }
+  };
+  return (
+    <li className="border-b border-border/40 last:border-b-0">
+      <div className="flex w-full items-start gap-3 px-3.5 py-3">
+        {call.name === (ownerName || '机主') && ownerAvatar ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={ownerAvatar} alt="" className="h-11 w-11 shrink-0 rounded-full object-cover" />
+        ) : (
+          <PeekAvatar name={call.name} size={44} className="shrink-0" />
+        )}
+        <div className="min-w-0 flex-1">
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="min-w-0 truncate text-[15.5px] font-semibold text-[#FF3B30] dark:text-[#FF453A]">{call.name}</span>
+            <span className="shrink-0 text-[11.5px] tabular-nums text-muted-foreground">{call.when}</span>
+          </div>
+          <p className="mt-1 break-words text-[13.5px] leading-relaxed text-foreground/85">{call.note}</p>
+        </div>
+        <button
+          type="button"
+          aria-label={playing ? '停止播放留言' : '播放留言'}
+          onClick={toggle}
+          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#0A84FF]/10 text-[#0A84FF] transition active:scale-90"
+          data-testid="peek-voicemail-play"
+        >
+          {playing ? <Square className="h-4 w-4 fill-current" aria-hidden="true" /> : <Volume2 className="h-[18px] w-[18px]" strokeWidth={2} aria-hidden="true" />}
+        </button>
+      </div>
+    </li>
+  );
+}
+
 export function PeekCallsPage({ ctx }: { ctx: PeekPageCtx }) {
   const { pack, ownerName, ownerAvatar } = ctx;
   const [tab, setTab] = useState<PeekPhoneTab>('recents');
@@ -1940,27 +2043,90 @@ export function PeekCallsPage({ ctx }: { ctx: PeekPageCtx }) {
   const [activeCallIdx, setActiveCallIdx] = useState(0);
   const [toastMsg, showToast] = usePeekToast();
   const busy = ctx.busySection === 'calls';
+  /* v4.9.100 机主令「我的通话记录不要生成，要根据真实的来」：把机主与 TA 在真电话里
+   * 打过的真实通话（机主手机 call-logs）镜像进 TA 的手机——方向对调（机主的呼出 = TA 的呼入），
+   * 真实时长与真实通话转写一并带入；生成出来的「与机主的通话」一律退役，只留真实这批。
+   * 同时读机主的 voicemails（kind='call' = 整通电话的真实转写）：真实通话详情直接放真转写。 */
+  const [realCalls, setRealCalls] = useState<PeekCall[]>([]);
+  /** 真实通话挂的真转写（key = `${when-ts}`；详情页展示用） */
+  const [realScripts, setRealScripts] = useState<Record<number, string>>({});
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      try {
+        const logs = (await localDB.getAll('call-logs')) as CallLogRecord[];
+        const mine = logs
+          .filter((l) => l.contactId === ctx.contact.id)
+          .sort((a, b) => b.createdAt - a.createdAt)
+          .slice(0, 10);
+        let scripts: Record<number, string> = {};
+        try {
+          const vms = (await localDB.getAll('voicemails')) as VoicemailRecord[];
+          scripts = Object.fromEntries(
+            vms
+              .filter((v) => v.contactId === ctx.contact.id && v.kind === 'call' && (v.text ?? '').trim())
+              .map((v) => [v.createdAt, v.text]),
+          );
+        } catch { /* 转写读不到不影响列表 */ }
+        if (!alive) return;
+        setRealCalls(
+          mine.map((l) => {
+            const d = new Date(l.createdAt);
+            const pad = (n: number) => String(n).padStart(2, '0');
+            const now = new Date();
+            const day =
+              d.toDateString() === now.toDateString()
+                ? `${pad(d.getHours())}:${pad(d.getMinutes())}`
+                : d.toDateString() === new Date(now.getTime() - 86_400_000).toDateString()
+                  ? `昨天 ${pad(d.getHours())}:${pad(d.getMinutes())}`
+                  : `${d.getMonth() + 1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+            /* 方向镜像：机主 out（打给TA）= TA 手机里的 呼入；in（TA打来被接）= 呼出；
+             * missed（TA打来机主没接）= 呼出未接通（红色提示由 UI 按 durSec=0 呈现） */
+            const kind: PeekCall['kind'] = l.direction === 'out' ? 'in' : 'out';
+            return {
+              name: ownerName || '机主',
+              kind,
+              when: day,
+              real: true,
+              durSec: Math.max(0, Math.round(l.duration || 0)),
+            };
+          }),
+        );
+        setRealScripts(scripts);
+      } catch { /* IndexedDB 读不到不影响生成列表 */ }
+    })();
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ctx.contact.id, ownerName]);
+
+  /* 全量通话 = 真实通话（新在前） + 生成通话（剔除与机主的——机主的只信真实的） */
+  const allCalls = useMemo(
+    () => [...realCalls, ...pack.calls.filter((c) => c.name !== (ownerName || '机主'))],
+    [realCalls, pack.calls, ownerName],
+  );
 
   const logs = useMemo(() => {
     const q = query.trim();
-    return pack.calls
-      .filter((c) => (seg === 'all' ? true : c.kind === 'miss'))
+    return allCalls
+      .filter((c) => (seg === 'all' ? true : c.kind === 'miss' || (c.real === true && (c.durSec ?? 1) === 0)))
       .filter((c) => (q ? c.name.includes(q) : true));
-  }, [pack.calls, query, seg]);
+  }, [allCalls, query, seg]);
 
   // ---------------- v4.9.84：联系人详情（与联系人 App 共用同款页） ----------------
   if (contactDetail) {
     return <PeekContactDetailPage ctx={ctx} data={contactDetail} onBack={() => setContactDetail(null)} />;
   }
 
-  /** 某位亲友的详情数据（通讯录/收藏行点击用） */
+  /** 某位亲友的详情数据（通讯录/收藏行点击用；v4.9.100 与最近通话同一口径——含真实通话） */
   const openPeerDetail = (name: string, relation: string, remark?: string) => {
     setContactDetail({
       name,
       relation,
       displayName: remark || name,
       peerRemark: remark,
-      calls: pack.calls.filter((c) => c.name === name),
+      calls: allCalls.filter((c) => c.name === name),
       lines: (pack.wxChats.find((c) => c.peer === name)?.lines ?? []).slice(0, 4),
     });
   };
@@ -1971,13 +2137,18 @@ export function PeekCallsPage({ ctx }: { ctx: PeekPageCtx }) {
     return <ArrowDownLeft className={`h-[13px] w-[13px] ${color}`} strokeWidth={2.4} />;
   };
   const dirLabel = (kind: 'miss' | 'in' | 'out') => (kind === 'miss' ? '未接来电' : kind === 'in' ? '呼入' : '呼出');
+  /* v4.9.100 真实通话的行文案：真实呼出且时长 0 = TA 打给你没接通；接通过的带真实时长 */
+  const realDirLabel = (c: PeekCall) =>
+    c.real && c.kind === 'out' && (c.durSec ?? 1) === 0 ? '呼出 · 未接通' : dirLabel(c.kind);
+  const realDirRed = (c: PeekCall) => c.kind === 'miss' || (c.real === true && c.kind === 'out' && (c.durSec ?? 1) === 0);
+  const fmtDur = (s: number) => (s > 0 ? (s >= 60 ? `${Math.floor(s / 60)}分${s % 60}秒` : `${s}秒`) : '');
 
   // ---------------- 通话详情独立页（同一名下多条通话列表 + 头部头像关系行 +
   //     v4.9.84 通话内容（AI 按人设还原这通电话聊了什么）+ 真拨号入口） ----------------
   if (openCallName) {
     const isOwner = openCallName === (ownerName || '机主');
     const rel = pack.wxChats.find((c) => c.peer === openCallName)?.relation;
-    const list = pack.calls.filter((c) => c.name === openCallName);
+    const list = allCalls.filter((c) => c.name === openCallName);
     const activeCall = list[Math.min(activeCallIdx, Math.max(0, list.length - 1))] ?? list[0];
     const peerLines = (pack.wxChats.find((c) => c.peer === openCallName)?.lines ?? []).slice(-6)
       .map((ln) => `${ln.me ? `${ctx.charName}：「${ln.text}」` : `${openCallName}：「${ln.text}」`}`);
@@ -2035,16 +2206,46 @@ export function PeekCallsPage({ ctx }: { ctx: PeekPageCtx }) {
                   >
                     {dirIcon(c.kind)}
                     <span className="min-w-0 flex-1">
-                      <span className={`block text-[15px] ${c.kind === 'miss' ? 'text-[#FF3B30] dark:text-[#FF453A]' : 'text-foreground'}`}>{dirLabel(c.kind)}</span>
-                      <span className="mt-0.5 block text-[12.5px] text-muted-foreground">TA 的手机 · {c.when}</span>
+                      <span className={`block text-[15px] ${realDirRed(c) ? 'text-[#FF3B30] dark:text-[#FF453A]' : 'text-foreground'}`}>{c.real ? realDirLabel(c) : dirLabel(c.kind)}</span>
+                      <span className="mt-0.5 block text-[12.5px] text-muted-foreground">
+                        TA 的手机 · {c.when}
+                        {c.real && (c.durSec ?? 0) > 0 ? ` · 通话 ${fmtDur(c.durSec ?? 0)}` : ''}
+                      </span>
                     </span>
                   </button>
                 </li>
               ))}
             </ul>
           </div>
-          {/* v4.9.84 通话内容：AI 按人设还原这通电话聊了什么（点上方某条切换） */}
-          {activeCall && (
+          {/* v4.9.100 真实通话：这通是真的——机主与 TA 真打过的电话，内容用机主手机里的
+              真实通话转写（voicemails kind='call'）就近匹配，不再交给 AI 编；没转写就明说 */}
+          {activeCall && activeCall.real ? (
+            <div className="px-4 pt-3">
+              <div className="overflow-hidden rounded-[16px] bg-card p-4" data-testid="peek-call-transcript-wrap">
+                <p className="flex items-center gap-1.5 text-[11px] font-medium tracking-wide text-[#0A84FF]">
+                  <Phone className="h-3.5 w-3.5" strokeWidth={2.1} aria-hidden="true" />
+                  你们真实打过的电话
+                </p>
+                {(() => {
+                  const at = tsOfWhen(activeCall.when);
+                  const ts = at
+                    ? Object.keys(realScripts)
+                        .map(Number)
+                        .sort((a, b) => Math.abs(a - at) - Math.abs(b - at))[0]
+                    : undefined;
+                  const script = ts !== undefined && Math.abs(ts - at) < 5 * 60_000 ? realScripts[ts] : '';
+                  return script ? (
+                    <p className="mt-2 whitespace-pre-wrap break-words text-[15px] leading-relaxed text-foreground">{script}</p>
+                  ) : (
+                    <p className="mt-2 text-[14px] leading-relaxed text-muted-foreground">
+                      这通电话聊了 {fmtDur(activeCall.durSec ?? 0) || '一会儿'}，具体内容你自己亲耳听过啦。
+                    </p>
+                  );
+                })()}
+                <p className="mt-2 text-[12px] text-muted-foreground">记录来自你们真实的通话历史，不是编的。</p>
+              </div>
+            </div>
+          ) : activeCall ? (
             <div className="px-4 pt-3" data-testid="peek-call-transcript-wrap">
               <PeekCallLogCard
                 key={`${openCallName}-${activeCall.when}`}
@@ -2053,7 +2254,7 @@ export function PeekCallsPage({ ctx }: { ctx: PeekPageCtx }) {
                 call={{ kind: activeCall.kind, when: activeCall.when }}
               />
             </div>
-          )}
+          ) : null}
           {/* 真拨号（v4.9.86：机主行也真能打——TA 打给我；其余替 TA 拨给对面） */}
           <div className="px-4">
             <button
@@ -2073,28 +2274,35 @@ export function PeekCallsPage({ ctx }: { ctx: PeekPageCtx }) {
   }
 
   // v4.9.98 机主报「Each child in a list should have a unique "key" prop」根修：
-  // renderCallRow 返回的 <li> 此前无 key（React 侧靠下标隐式定位，控制台告警）——补 rowKey 参数
-  const renderCallRow = (name: string, kind: 'miss' | 'in' | 'out', when: string, topBorder: boolean, rowKey: string) => (
+  // renderCallRow 返回的 <li> 此前无 key（React 侧靠下标隐式定位，控制台告警）——补 rowKey 参数。
+  // v4.9.100 机主令「凡凡是我，为什么他的头像不是我的头像」：机主行用机主真实头像；
+  // 真实通话行用真实方向文案（呼出 · 未接通 / 呼入 · 通话时长）。
+  const renderCallRow = (c: PeekCall, topBorder: boolean, rowKey: string) => (
     <li key={rowKey} className={topBorder ? 'border-t border-border/50' : ''}>
       <button
         type="button"
-        aria-label={`查看与${name}的通话`}
-        data-testid={`peek-call-row-${name}`}
-        onClick={() => { setActiveCallIdx(0); setOpenCallName(name); }}
+        aria-label={`查看与${c.name}的通话`}
+        data-testid={`peek-call-row-${c.name}`}
+        onClick={() => { setActiveCallIdx(0); setOpenCallName(c.name); }}
         className="flex w-full items-center gap-1.5 pl-3.5 pr-2 text-left transition-colors active:bg-muted/60"
       >
         <span className="flex min-w-0 flex-1 items-center gap-3 py-2.5 text-left">
-          <PeekAvatar name={name} size={44} className="shrink-0" />
+          {c.name === (ownerName || '机主') && ownerAvatar ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={ownerAvatar} alt="" className="h-11 w-11 shrink-0 rounded-full object-cover" />
+          ) : (
+            <PeekAvatar name={c.name} size={44} className="shrink-0" />
+          )}
           <span className="min-w-0 flex-1">
-            <span className={`block truncate text-[16px] font-semibold leading-snug ${kind === 'miss' ? 'text-[#FF3B30] dark:text-[#FF453A]' : 'text-foreground'}`}>
-              {name}
+            <span className={`block truncate text-[16px] font-semibold leading-snug ${realDirRed(c) ? 'text-[#FF3B30] dark:text-[#FF453A]' : 'text-foreground'}`}>
+              {c.name}
             </span>
             <span className="mt-0.5 flex items-center gap-1 text-[12.5px] text-muted-foreground">
-              {dirIcon(kind)}
-              <span className="truncate tabular-nums">{dirLabel(kind)}</span>
+              {dirIcon(c.kind)}
+              <span className="truncate">{c.real ? realDirLabel(c) : dirLabel(c.kind)}{c.real && (c.durSec ?? 0) > 0 ? ` · ${fmtDur(c.durSec ?? 0)}` : ''}</span>
             </span>
           </span>
-          <span className="shrink-0 text-[13.5px] tabular-nums text-muted-foreground">{when}</span>
+          <span className="shrink-0 text-[13.5px] tabular-nums text-muted-foreground">{c.when}</span>
         </span>
         <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full" aria-hidden="true">
           <Info className="h-[19px] w-[19px] text-[#0A84FF]" strokeWidth={1.8} />
@@ -2176,12 +2384,12 @@ export function PeekCallsPage({ ctx }: { ctx: PeekPageCtx }) {
                     {pack.calls.length === 0 ? '没有通话记录' : '没有未接来电'}
                   </p>
                   <p className="text-[12px] text-muted-foreground">
-                    {pack.calls.length === 0 ? '点右上角图标给 TA 生成通话记录' : '切换回「所有」看看全部记录'}
+                    {allCalls.length === 0 ? '点右上角图标给 TA 生成通话记录' : '切换回「所有」看看全部记录'}
                   </p>
                 </div>
               ) : (
                 <ul className="mx-4 overflow-hidden rounded-[14px] bg-card" data-testid="peek-recents-list">
-                  {logs.map((c, i) => renderCallRow(c.name, c.kind, c.when, i > 0, `call-${c.name}-${i}`))}
+                  {logs.map((c, i) => renderCallRow(c, i > 0, `call-${c.name}-${i}`))}
                 </ul>
               )}
             </div>
@@ -2356,12 +2564,31 @@ export function PeekCallsPage({ ctx }: { ctx: PeekPageCtx }) {
         )}
 
         {tab === 'voicemail' && (
-          <div className="flex flex-1 flex-col items-center justify-center gap-2 px-10 text-center">
-            <Voicemail className="h-10 w-10 text-muted-foreground/50" aria-hidden="true" />
-            <p className="text-[15px] font-semibold text-foreground">没有语音留言</p>
-            <p className="text-[12px] leading-relaxed text-muted-foreground">
-              想听 TA 的声音，去「设置」看看 TA 藏在手机里的心里话吧
-            </p>
+          /* v4.9.100 机主令「语音留言也要统一」：语音留言与最近通话同一批数据——calls 段里
+              kind=miss 的未接来电各带一句语音信箱留言（note，与通话同批生成同批换）；
+              点喇叭用系统语音把留言念出来；旧缓存没 note 的先空着（点右上换一批就有） */
+          <div className="thin-scrollbar min-h-0 flex-1 overflow-y-auto px-4 pb-2 pt-2">
+            {(() => {
+              const rows = allCalls.filter((c) => c.kind === 'miss' && (c.note ?? '').trim());
+              if (rows.length === 0) {
+                return (
+                  <div className="flex flex-col items-center justify-center gap-2 px-10 pt-24 text-center">
+                    <Voicemail className="h-10 w-10 text-muted-foreground/50" aria-hidden="true" />
+                    <p className="text-[15px] font-semibold text-foreground">没有语音留言</p>
+                    <p className="text-[12px] leading-relaxed text-muted-foreground">
+                      没接到电话的人才会在这里留言；想听 TA 藏在手机里的心里话，去「设置」看看
+                    </p>
+                  </div>
+                );
+              }
+              return (
+                <ul className="overflow-hidden rounded-[14px] bg-card" data-testid="peek-voicemail-list">
+                  {rows.map((c, i) => (
+                    <VoicemailRow key={`${c.name}-${i}`} call={c} ownerName={ownerName} ownerAvatar={ownerAvatar} />
+                  ))}
+                </ul>
+              );
+            })()}
           </div>
         )}
 
@@ -2950,7 +3177,7 @@ export function PeekCameraPage({ ctx }: { ctx: PeekPageCtx }) {
 // ============================================================================
 
 export function PeekNotesPage({ ctx }: { ctx: PeekPageCtx }) {
-  const { pack, charName } = ctx;
+  const { pack, charName, contact, ownerName } = ctx;
   const theme = useSettings((s) => s.theme);
   const systemDark = useSystemDark();
   /* v4.9.89：深浅跟 TA 的外观（dark 类由 PhonePeekApp 按外观挂）——auto 跟机主/系统；
@@ -2963,6 +3190,20 @@ export function PeekNotesPage({ ctx }: { ctx: PeekPageCtx }) {
   const [moreOpen, setMoreOpen] = useState(false);
   const [toastMsg, showToast] = usePeekToast();
   const busy = ctx.busySection === 'notes';
+  /* v4.9.100 机主令「我可以在他的备忘录里面添加备忘录，让他知道哪个是我添加的」：
+   *  右下角写一条 → 新备忘录整页（标题+正文），保存进 kv（换一批不清）；列表里带
+   *  「机主添加」金标，TA 在真实聊天里也知道是对象替写的（行动日志同步记一笔） */
+  const [composeOpen, setComposeOpen] = useState(false);
+  const [draftTitle, setDraftTitle] = useState('');
+  const [draftText, setDraftText] = useState('');
+  const [openExtra, setOpenExtra] = useState<PeekOwnerExtra | null>(null);
+  const [extras, setExtras] = useState<PeekOwnerExtra[]>(() => {
+    try {
+      return loadPeekExtras(contact.id, 'notes');
+    } catch {
+      return [];
+    }
+  });
 
   const records = useMemo<NoteRecord[]>(
     () =>
@@ -2977,6 +3218,135 @@ export function PeekNotesPage({ ctx }: { ctx: PeekPageCtx }) {
   );
 
   const goldVar = { '--notes-gold': gold } as CSSProperties;
+
+  /** v4.9.100 保存一条机主写的备忘录（落 kv + 行动日志 + 上屏） */
+  const saveCompose = () => {
+    const t = draftTitle.trim() || (draftText.trim() ? draftText.trim().split('\n')[0].slice(0, 18) : '');
+    if (!t && !draftText.trim()) {
+      showToast('写点什么再保存吧');
+      return;
+    }
+    try {
+      pushPeekExtra(contact.id, 'notes', { title: t, text: draftText.trim() });
+      setExtras(loadPeekExtras(contact.id, 'notes'));
+      pushPeekAction(contact.id, `在TA的备忘录里写了一条新备忘录：“${t.slice(0, 24)}”`);
+    } catch { /* kv 异常不阻塞 */ }
+    setComposeOpen(false);
+    setDraftTitle('');
+    setDraftText('');
+    showToast('已写进 TA 的备忘录，TA 会知道这条是你写的');
+  };
+
+  // ---------------- 机主写的备忘录详情（同款版式 + 「机主添加」金标 + TA 的回应行） ----------------
+  if (openExtra) {
+    const goldBtnCls = 'transition-opacity active:opacity-50';
+    return (
+      <div
+        key={`peek-note-extra-${openExtra.id}`}
+        className="peek-page-in relative flex h-full w-full flex-col overflow-hidden bg-background text-foreground"
+        style={dark ? goldVar : { ...goldVar, backgroundColor: BG_WARM }}
+      >
+        <div className="shrink-0 bg-[#F3F2F8]/80 pt-[54px] backdrop-blur-xl dark:bg-background/80">
+          <div className="flex h-11 items-center justify-between px-4">
+            <button
+              type="button"
+              aria-label="返回备忘录列表"
+              onClick={() => setOpenExtra(null)}
+              className={`-ml-1 flex items-center text-[16px] font-medium ${goldBtnCls}`}
+              style={{ color: gold }}
+            >
+              <ChevronLeft className="h-6 w-6" strokeWidth={2.5} aria-hidden="true" />
+              <span>备忘录</span>
+            </button>
+            <button
+              type="button"
+              aria-label="完成"
+              onClick={() => setOpenExtra(null)}
+              className={`text-[16px] font-medium ${goldBtnCls}`}
+              style={{ color: gold }}
+            >
+              完成
+            </button>
+          </div>
+        </div>
+        <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto">
+          <div className="px-5 pb-[80px] pt-2">
+            <span
+              className="inline-flex items-center gap-1 rounded-full px-2 py-[3px] text-[11px] font-semibold"
+              style={{ backgroundColor: `${gold}1F`, color: gold }}
+            >
+              <PenLine className="h-3 w-3" strokeWidth={2.2} aria-hidden="true" />
+              {ownerName || '机主'}写的
+            </span>
+            <h1 className="mt-1.5 break-words text-[24px] font-bold leading-snug text-foreground">{openExtra.title || '无标题'}</h1>
+            <div className={`mt-1 text-[12px] ${MUTED_META_CLS}`}>刚刚 · 用 TA 的手机写的</div>
+            <div className="mb-3 mt-3 border-t border-border/60" aria-hidden="true" />
+            <p className="whitespace-pre-wrap break-words text-[17px] leading-[1.6] text-foreground">{openExtra.text || '（没写正文）'}</p>
+          </div>
+        </div>
+        {toastMsg && <PeekToast msg={toastMsg} />}
+      </div>
+    );
+  }
+
+  // ---------------- 机主写新备忘录整页（标题 + 正文 + 保存） ----------------
+  if (composeOpen) {
+    const goldBtnCls = 'transition-opacity active:opacity-50';
+    return (
+      <div
+        className="peek-page-in relative flex h-full w-full flex-col overflow-hidden bg-background text-foreground"
+        style={dark ? goldVar : { ...goldVar, backgroundColor: BG_WARM }}
+      >
+        <div className="shrink-0 bg-[#F3F2F8]/80 pt-[54px] backdrop-blur-xl dark:bg-background/80">
+          <div className="flex h-11 items-center justify-between px-4">
+            <button
+              type="button"
+              aria-label="取消"
+              data-testid="peek-notes-compose-cancel"
+              onClick={() => setComposeOpen(false)}
+              className={`-ml-1 flex items-center text-[16px] font-medium ${goldBtnCls}`}
+              style={{ color: gold }}
+            >
+              <ChevronLeft className="h-6 w-6" strokeWidth={2.5} aria-hidden="true" />
+              <span>备忘录</span>
+            </button>
+            <button
+              type="button"
+              aria-label="保存备忘录"
+              data-testid="peek-notes-compose-save"
+              onClick={saveCompose}
+              className={`text-[16px] font-semibold ${goldBtnCls}`}
+              style={{ color: gold }}
+            >
+              保存
+            </button>
+          </div>
+        </div>
+        <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto">
+          <div className="px-5 pb-[60px] pt-3">
+            <input
+              value={draftTitle}
+              onChange={(e) => setDraftTitle(e.target.value)}
+              placeholder="标题"
+              aria-label="备忘录标题"
+              className="w-full bg-transparent text-[24px] font-bold leading-snug text-foreground outline-none placeholder:text-muted-foreground/50"
+            />
+            <div className={`mt-1 text-[12px] ${MUTED_META_CLS}`}>正在用 {charName || 'TA'} 的手机写 · 保存后 TA 会知道这是你写的</div>
+            <div className="mb-3 mt-3 border-t border-border/60" aria-hidden="true" />
+            <textarea
+              value={draftText}
+              onChange={(e) => setDraftText(e.target.value)}
+              placeholder="写点什么，给 TA 一个惊喜或一个提醒…"
+              aria-label="备忘录正文"
+              rows={12}
+              className="w-full resize-none bg-transparent text-[17px] leading-[1.6] text-foreground outline-none placeholder:text-muted-foreground/50"
+            />
+          </div>
+        </div>
+        {toastMsg && <PeekToast msg={toastMsg} />}
+      </div>
+    );
+  }
 
   // ---------------- 单条备忘录详情（v4.9.81 机主令「点击能打开看内容，要单独界面不要抽屉」：
   //     整页切换，克隆机主 NoteEditor 打开笔记的观感：浅暖底 + 大标题 + 时间行 + 正文全文 + 金「完成」钮）
@@ -3068,6 +3438,46 @@ export function PeekNotesPage({ ctx }: { ctx: PeekPageCtx }) {
             </div>
           ) : (
             <div className="mt-4">
+              {/* v4.9.100 机主写的备忘录（永远在最上，带金标——TA 一眼知道哪条是对象写的） */}
+              {extras.length > 0 && (
+                <>
+                  <GroupHeader label={`${ownerName || '机主'}写的`} />
+                  <div className="overflow-hidden rounded-[14px] bg-white dark:bg-white/[0.06]">
+                    {extras.map((e, i) => (
+                      <div key={e.id} className="relative">
+                        {i > 0 && (
+                          <span aria-hidden="true" className="absolute inset-y-0 left-4 right-0 top-0 h-px bg-black/[0.05] dark:bg-white/[0.06]" />
+                        )}
+                        <button
+                          type="button"
+                          aria-label={`查看${e.title || '备忘录'}（你写的）`}
+                          onClick={() => setOpenExtra(e)}
+                          className="flex w-full items-center gap-2.5 px-4 py-3 text-left transition active:opacity-60"
+                        >
+                          <span
+                            className="grid h-8 w-8 shrink-0 place-items-center rounded-[8px]"
+                            style={{ backgroundColor: `${gold}1F`, color: gold }}
+                          >
+                            <PenLine className="h-4 w-4" strokeWidth={2} aria-hidden="true" />
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="flex items-center gap-2">
+                              <span className="min-w-0 flex-1 truncate text-[15.5px] font-semibold leading-tight text-foreground">{e.title || '无标题'}</span>
+                              <span
+                                className="shrink-0 rounded-full px-1.5 py-[2px] text-[10px] font-semibold"
+                                style={{ backgroundColor: `${gold}1F`, color: gold }}
+                              >
+                                {ownerName || '机主'}写
+                              </span>
+                            </span>
+                            <span className="mt-0.5 block truncate text-[12.5px] leading-snug text-muted-foreground">{e.text || '（没写正文）'}</span>
+                          </span>
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
               <GroupHeader label="最近" />
               <div className="overflow-hidden rounded-[14px] bg-white dark:bg-white/[0.06]">
                 {records.map((n, i) => (
@@ -3085,10 +3495,15 @@ export function PeekNotesPage({ ctx }: { ctx: PeekPageCtx }) {
         </div>
       </div>
 
-      {/* 底部悬浮工具栏（同款金钮） */}
+      {/* 底部悬浮工具栏（同款金钮；v4.9.100 机主令「我可以在他的备忘录里面添加备忘录」——
+          右下角写一条真的能写：进新备忘录整页，保存后带「机主写」标记） */}
       <BottomToolbar
         onNewFolder={() => showToast('TA 的文件夹动不了')}
-        onCompose={() => showToast('只能看 TA 的备忘录，写不了')}
+        onCompose={() => {
+          setDraftTitle('');
+          setDraftText('');
+          setComposeOpen(true);
+        }}
       />
 
       {/* 更多操作抽屉（换一批） */}
@@ -3936,7 +4351,7 @@ function PeekContactDetailPage({
 }
 
 export function PeekContactsPage({ ctx }: { ctx: PeekPageCtx }) {
-  const { pack, ownerName, ownerAvatar } = ctx;
+  const { pack, ownerName, ownerAvatar, charName } = ctx;
   const [query, setQuery] = useState('');
   const [tab, setTab] = useState<'all' | 'family' | 'friend' | 'work'>('all');
   const [detail, setDetail] = useState<PeekContactDetailData | null>(null);
@@ -3985,23 +4400,36 @@ export function PeekContactsPage({ ctx }: { ctx: PeekPageCtx }) {
 
   return (
     <div className="relative flex h-full w-full flex-col overflow-hidden bg-background text-foreground">
-      <IOSNavBar
-        title="联系人"
-        left={<BackToHome className="static!" onClick={ctx.onBack} />}
-        right={
+      {/* v4.9.100 机主令「左上角的返回键删除，联系人标签往上移，点击联系人标签返回」：
+          与备忘录同款版式——大标题「联系人」提到最上（贴状态栏），点标题即回 TA 主屏；
+          右上保留换一批；搜索框紧贴标题下 */}
+      <div className="shrink-0 bg-[#F7F7F8] px-4 pt-[54px] backdrop-blur-xl dark:bg-background">
+        <div className="flex items-end justify-between">
+          <button
+            type="button"
+            aria-label="返回主屏幕"
+            data-testid="peek-contacts-back"
+            onClick={ctx.onBack}
+            className="-ml-1 active:opacity-60"
+          >
+            <div className="text-[30px] font-bold leading-tight tracking-tight text-foreground">联系人</div>
+          </button>
           <button
             type="button"
             aria-label="换一批联系人"
             disabled={busy}
             onClick={() => ctx.onRefresh('wxChats')}
-            className="flex items-center justify-center rounded-full bg-[#007AFF]/10 px-3 py-[7px] text-[#007AFF] transition-all active:scale-95 disabled:opacity-50 dark:bg-[#0A84FF]/15 dark:text-[#0A84FF]"
+            className="mb-1.5 flex items-center justify-center rounded-full bg-[#007AFF]/10 px-3 py-[7px] text-[#007AFF] transition-all active:scale-95 disabled:opacity-50 dark:bg-[#0A84FF]/15 dark:text-[#0A84FF]"
           >
             <RefreshCw className={`h-4 w-4 ${busy ? 'animate-spin' : ''}`} strokeWidth={2.2} />
           </button>
-        }
-      />
+        </div>
+        <div className={`pb-1 text-[13px] ${MUTED_META_CLS}`}>
+          {charName || 'TA'} 的通讯录 · {entries.length} 位
+        </div>
+      </div>
       {/* 搜索框 */}
-      <div className="shrink-0 px-4 pb-2">
+      <div className="shrink-0 bg-[#F7F7F8] px-4 pb-2 dark:bg-background">
         <div className="flex h-[36px] items-center gap-1.5 rounded-[10px] bg-muted px-2.5">
           <Search className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
           <input
@@ -5169,6 +5597,107 @@ function peekScreenTimeOf(cid: string, ownerName: string): PeekScreenTimeData {
   };
 }
 
+/* v4.9.99 机主令「屏幕使用时间再美化一下，变成我发给你的」：每日报告版式（机主参考图同款）——
+ * 日期 + 今日总时长 hero / 本周 7 柱（今天高亮）/ 按小时分布（高峰中午）/ 类别统计（社交、娱乐、
+ * 创意 + 其余兜底）/ 最常使用 App（今日分钟）/ 更新时间。量级贴截图：今天 2~5 小时；
+ * 同 id 同天稳定不跳、隔天自然变化（与月视图同一哈希口径）。 */
+interface PeekScreenTimeCat2 {
+  name: string;
+  min: number;
+  color: string;
+}
+
+interface PeekScreenTimeDayView {
+  dateText: string;
+  todayMin: number;
+  todayText: string;
+  todayShort: string;
+  ystMin: number;
+  week: { label: string; min: number; today: boolean }[];
+  hours: number[];
+  peakHour: number;
+  cats: PeekScreenTimeCat2[];
+  apps: PeekScreenTimeAppRow[];
+  updatedAt: string;
+  ownerName: string;
+}
+
+function peekScreenTimeDayOf(cid: string, ownerName: string): PeekScreenTimeDayView {
+  const now = new Date();
+  const H = (salt: number, key: string) => hashOf(`${cid}:${key}`, salt);
+  const range = (key: string, lo: number, hi: number, salt: number) => lo + (H(salt, key) % (hi - lo + 1));
+  const dk = stDayKey(now);
+  const todayMin = range(dk, 120, 310, 301);
+  const ystMin = range(stDayKey(new Date(now.getTime() - 86_400_000)), 120, 310, 301);
+
+  /* 本周 7 天（今天收尾且高亮；其余按各自日期哈希） */
+  const week = Array.from({ length: 7 }, (_, i) => {
+    const d = new Date(now.getTime() - (6 - i) * 86_400_000);
+    const min = i === 6 ? todayMin : range(stDayKey(d), 95, 380, 303);
+    const wd = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][d.getDay()];
+    return { label: i === 6 ? '今天' : wd, min, today: i === 6 };
+  });
+
+  /* 24 小时分布：真人作息形状（夜里几乎不看、早晚高峰、中午最凶）± 哈希抖动，摊完总和=今日 */
+  const shape = [2, 1, 1, 0, 0, 1, 3, 6, 8, 7, 6, 9, 12, 10, 7, 6, 5, 7, 9, 10, 11, 9, 6, 3];
+  const raw = shape.map((w, h) => w * (0.7 + (H(305 + h, dk) % 60) / 100));
+  const rawSum = raw.reduce((a, b) => a + b, 0);
+  const hours = raw.map((w) => Math.max(0, Math.round((w / rawSum) * todayMin)));
+  const peakHour = hours.indexOf(Math.max(...hours));
+  hours[peakHour] += todayMin - hours.reduce((a, b) => a + b, 0); /* 尾差记进高峰桶，总和恒等 */
+
+  /* 最常用 App（今日分钟）：贴截图排行观感——小红书/微信/优酷/抖音… */
+  const defs: { name: string; icon: LucideIcon; bg: string; pct: number }[] = [
+    { name: '小红书', icon: Heart, bg: '#FF2442', pct: range('dxhs', 20, 27, 307) },
+    { name: '微信', icon: MessageCircle, bg: '#34C759', pct: range('dwx', 17, 24, 309) },
+    { name: '优酷', icon: Video, bg: '#1CC6FF', pct: range('dyk', 9, 14, 311) },
+    { name: '抖音', icon: Play, bg: '#161823', pct: range('ddy', 8, 13, 313) },
+    { name: '王者荣耀', icon: Gamepad2, bg: '#5E6BEA', pct: range('dwz', 6, 10, 315) },
+    { name: '网易云音乐', icon: Music2, bg: '#C20C0C', pct: range('dwy', 4, 8, 317) },
+    { name: '淘宝', icon: Package, bg: '#FF5000', pct: range('dtb', 3, 6, 319) },
+  ];
+  const pctSum = defs.reduce((a, d) => a + d.pct, 0);
+  const apps: PeekScreenTimeAppRow[] = defs
+    .map((d) => {
+      const min = Math.max(1, Math.round((todayMin * d.pct) / pctSum));
+      return {
+        name: d.name, icon: d.icon, bg: d.bg, min,
+        share: Math.max(1, Math.round((min / Math.max(1, todayMin)) * 100)),
+      };
+    })
+    .sort((a, b) => b.min - a.min);
+
+  /* 类别统计（截图同款「社交/娱乐/创意」+ 其余兜底行） */
+  const byName = (n: string) => apps.find((a) => a.name === n)?.min ?? 0;
+  const socialMin = byName('小红书') + byName('微信');
+  const funMin = byName('优酷') + byName('抖音') + byName('网易云音乐') + byName('王者荣耀');
+  const creativeMin = range('dcre', 5, 24, 321);
+  const etcMin = Math.max(0, todayMin - socialMin - funMin - creativeMin);
+  const cats: PeekScreenTimeCat2[] = [
+    { name: '社交', min: socialMin, color: '#34C759' },
+    { name: '娱乐', min: funMin, color: '#FF9500' },
+    { name: '创意', min: creativeMin, color: '#BF5AF2' },
+  ];
+  if (etcMin >= 4) cats.push({ name: '其他', min: etcMin, color: '#8E8E93' });
+
+  const hh = String(now.getHours()).padStart(2, '0');
+  const mm = String(Math.max(0, now.getMinutes() - (H(323, dk) % 18))).padStart(2, '0');
+  return {
+    dateText: `${now.getMonth() + 1}月${now.getDate()}日`,
+    todayMin,
+    todayText: stFmtMin(todayMin),
+    todayShort: todayMin >= 60 ? `今日${Math.floor(todayMin / 60)}小时${todayMin % 60}分` : `今日${todayMin}分钟`,
+    ystMin,
+    week,
+    hours,
+    peakHour,
+    cats,
+    apps,
+    updatedAt: `${hh}:${mm}`,
+    ownerName,
+  };
+}
+
 /** 应用排行行（App 与展开的小众 App 共用一颗几何） */
 function PeekScreenTimeAppRowView({ a, maxApp }: { a: PeekScreenTimeAppRow; maxApp: number }) {
   const Ic = a.icon;
@@ -5335,6 +5864,133 @@ function PeekScreenTimeReport({ data }: { data: PeekScreenTimeData }) {
   );
 }
 
+/** 每日报告整页（v4.9.99 机主令「屏幕使用时间变成我发给你的」——iOS 每日报告版式） */
+function PeekScreenTimeDailyReport({ data }: { data: PeekScreenTimeDayView }) {
+  const maxWeek = Math.max(...data.week.map((d) => d.min), 1);
+  const maxHour = Math.max(...data.hours, 1);
+  const maxApp = Math.max(...data.apps.map((a) => a.min), 1);
+  const maxCat = Math.max(...data.cats.map((c) => c.min), 1);
+  const diff = data.todayMin - data.ystMin;
+  return (
+    <div data-testid="peek-screentime-day" className="mt-2 flex flex-col gap-3.5">
+      {/* 日期 + 今日总时长 hero（截图顶部同款） */}
+      <GroupCard>
+        <div className="px-5 py-5">
+          <p className="text-[13px] font-medium text-muted-foreground" data-testid="peek-screentime-day-date">
+            {data.dateText} · 今天
+          </p>
+          <p className="mt-1.5 text-[13.5px] font-medium text-foreground/85">屏幕使用时间</p>
+          <p className="text-[34px] font-bold leading-tight tracking-tight tabular-nums text-foreground" data-testid="peek-screentime-today">
+            {data.todayText}
+          </p>
+          <p
+            className={`mt-1 flex items-center gap-1 text-[13px] font-medium ${diff <= 0 ? 'text-[#34C759]' : 'text-[#FF3B30]'}`}
+            data-testid="peek-screentime-day-diff"
+          >
+            {diff <= 0 ? <ArrowDownLeft className="h-3.5 w-3.5" aria-hidden="true" /> : <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />}
+            比昨天{diff <= 0 ? '少' : '多'} {stFmtMin(Math.abs(diff))}
+          </p>
+        </div>
+      </GroupCard>
+
+      {/* 本周每日柱状（今天蓝柱高亮，其余浅蓝） */}
+      <GroupCard>
+        <div className="px-4 pb-3 pt-4">
+          <p className="mb-2 text-[12.5px] font-semibold text-muted-foreground">本周每日使用</p>
+          <div className="flex h-[104px] items-end justify-between gap-2" data-testid="peek-screentime-week" aria-label="本周每日使用时长">
+            {data.week.map((d, i) => (
+              <div key={i} className="flex flex-1 flex-col items-center gap-1.5">
+                <span
+                  aria-hidden="true"
+                  className={`w-full rounded-t-[4px] ${
+                    d.today
+                      ? 'bg-gradient-to-b from-[#0A84FF] to-[#007AFF] shadow-[0_2px_10px_rgba(0,122,255,0.45)]'
+                      : 'bg-[#007AFF]/55 dark:bg-[#0A84FF]/55'
+                  }`}
+                  style={{ height: Math.max(6, Math.round((d.min / maxWeek) * 74)) }}
+                />
+                <span className={`text-[9.5px] leading-none ${d.today ? 'font-bold text-[#007AFF] dark:text-[#0A84FF]' : 'text-muted-foreground'}`}>
+                  {d.label}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </GroupCard>
+
+      {/* 按时段分布（24 小时；中午高峰标注——截图同款） */}
+      <GroupCard>
+        <div className="px-4 pb-3 pt-4">
+          <p className="mb-2 flex items-baseline justify-between text-[12.5px] font-semibold text-muted-foreground">
+            <span>按时段分布</span>
+            <span className="text-[10.5px] font-medium tabular-nums text-[#007AFF] dark:text-[#0A84FF]" data-testid="peek-screentime-peak">
+              高峰 {data.peakHour}时
+            </span>
+          </p>
+          <div className="flex h-[74px] items-end gap-[2.5px]" data-testid="peek-screentime-hours" aria-label="按小时使用分布">
+            {data.hours.map((v, h) => (
+              <span
+                key={h}
+                aria-hidden="true"
+                className={`flex-1 rounded-t-[2px] ${h === data.peakHour ? 'bg-[#007AFF] dark:bg-[#0A84FF]' : 'bg-[#007AFF]/45 dark:bg-[#0A84FF]/45'}`}
+                style={{ height: Math.max(2, Math.round((v / maxHour) * 56)) }}
+              />
+            ))}
+          </div>
+          <div className="mt-1.5 flex justify-between text-[9.5px] tabular-nums text-muted-foreground/80">
+            <span>0时</span>
+            <span>6时</span>
+            <span>12时</span>
+            <span>18时</span>
+            <span>24时</span>
+          </div>
+        </div>
+      </GroupCard>
+
+      {/* 类别统计（社交/娱乐/创意 + 其他兜底；彩色方点 + 时长条） */}
+      <GroupCard>
+        <div className="px-4 pb-2.5 pt-4">
+          <p className="mb-1 text-[12.5px] font-semibold text-muted-foreground">类别统计</p>
+          <div className="divide-y divide-black/[0.05] dark:divide-white/10" data-testid="peek-screentime-cat2">
+            {data.cats.map((c) => (
+              <div key={c.name} className="flex items-center gap-3 py-2.5" data-testid="peek-screentime-catrow">
+                <span className="h-[22px] w-[22px] shrink-0 rounded-[7px]" style={{ background: c.color }} aria-hidden="true" />
+                <p className="w-[52px] shrink-0 truncate text-[14.5px] font-medium text-foreground">{c.name}</p>
+                <div className="h-[6px] flex-1 overflow-hidden rounded-full bg-black/[0.06] dark:bg-white/10">
+                  <div className="h-full rounded-full" style={{ width: `${Math.max(5, Math.round((c.min / maxCat) * 100))}%`, background: c.color }} />
+                </div>
+                <span className="shrink-0 text-[13px] font-semibold tabular-nums text-foreground">{stFmtMin(c.min)}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </GroupCard>
+
+      {/* 最常使用 App（今日分钟 + 份额条；月视图行同款几何） */}
+      <GroupCard>
+        <div className="px-4 pb-1 pt-4">
+          <p className="mb-1 text-[12.5px] font-semibold text-muted-foreground">最常使用</p>
+          <div className="divide-y divide-black/[0.05] dark:divide-white/10" data-testid="peek-screentime-day-apps">
+            {data.apps.map((a) => (
+              <PeekScreenTimeAppRowView key={a.name} a={a} maxApp={maxApp} />
+            ))}
+          </div>
+        </div>
+      </GroupCard>
+
+      {/* 更新时间 + 底部小心思（截图同款收尾） */}
+      <p className="px-2 pb-1 text-center text-[11.5px] text-muted-foreground" data-testid="peek-screentime-updated">
+        更新时间 · 今天 {data.updatedAt}
+      </p>
+      <p className="px-2 pb-1 text-center text-[12px] leading-relaxed text-muted-foreground" data-testid="peek-screentime-flavor-day">
+        大半的微信时间，都在跟{data.ownerName || '机主'}聊天
+      </p>
+      {/* 右下角全局漂浮桌宠让位留白：末几行能滚出桌宠遮挡区 */}
+      <div className="h-[76px]" aria-hidden="true" />
+    </div>
+  );
+}
+
 /** 设置子页导航壳（返回键 + 居中标题；pt-54 顶垫，绝对定位覆盖主列表保滚动位置） */
 function PeekSettingsSubShell({ title, onBack, children }: { title: string; onBack: () => void; children: ReactNode }) {
   return (
@@ -5372,6 +6028,9 @@ export function PeekSecretPage({ ctx }: { ctx: PeekPageCtx }) {
   /* v4.9.93 机主令「再添加一个屏幕使用时间，就是可以看他的屏幕使用时间」：
    * 本地确定性生成（按联系人 id + 日期哈希：当天刷新稳定、隔天自然变化），不走 LLM——零生成失败面 */
   const screenTime = useMemo(() => peekScreenTimeOf(contact.id, ownerName || ''), [contact.id, ownerName]);
+  /* v4.9.99 每日报告数据 + 视图切换（默认「今天」，可切回「近30天」月视图） */
+  const screenTimeDay = useMemo(() => peekScreenTimeDayOf(contact.id, ownerName || ''), [contact.id, ownerName]);
+  const [stView, setStView] = useState<'day' | 'month'>('day');
   const [airplane, setAirplane] = useState(false);
   const [sub, setSub] = useState<
     null | { kind: 'profile' } | { kind: 'about' } | { kind: 'screentime' } | { kind: 'plain'; title: string; desc: string }
@@ -5468,7 +6127,7 @@ export function PeekSecretPage({ ctx }: { ctx: PeekPageCtx }) {
                 icon={Hourglass}
                 tone={TONE_PURPLE}
                 label="屏幕使用时间"
-                value={screenTime.avgShort}
+                value={screenTimeDay.todayShort}
                 onClick={() => setSub({ kind: 'screentime' })}
               />
             </GroupCard>
@@ -5560,7 +6219,47 @@ export function PeekSecretPage({ ctx }: { ctx: PeekPageCtx }) {
       {/* ---------------- 子页：屏幕使用时间（v4.9.93 机主令「就是可以看他的屏幕使用时间」） ---------------- */}
       {sub?.kind === 'screentime' && (
         <PeekSettingsSubShell title="屏幕使用时间" onBack={() => setSub(null)}>
-          <PeekScreenTimeReport data={screenTime} />
+          {/* v4.9.99 机主令「屏幕使用时间变成我发给你的」：默认每日报告，可切「近30天」月视图 */}
+          <div
+            className="mx-4 mt-3 flex rounded-[10px] bg-black/[0.05] p-[3px] dark:bg-white/[0.08]"
+            role="tablist"
+            aria-label="屏幕使用时间视图切换"
+            data-testid="peek-screentime-view-switch"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={stView === 'day'}
+              onClick={() => setStView('day')}
+              data-testid="peek-screentime-tab-day"
+              className={`flex-1 rounded-[7px] py-[6px] text-[13px] font-semibold leading-none transition ${
+                stView === 'day'
+                  ? 'bg-white text-black/85 shadow-[0_1px_4px_rgba(0,0,0,0.12)] dark:bg-white/20 dark:text-white'
+                  : 'text-black/40 dark:text-white/45'
+              }`}
+            >
+              今天
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={stView === 'month'}
+              onClick={() => setStView('month')}
+              data-testid="peek-screentime-tab-month"
+              className={`flex-1 rounded-[7px] py-[6px] text-[13px] font-semibold leading-none transition ${
+                stView === 'month'
+                  ? 'bg-white text-black/85 shadow-[0_1px_4px_rgba(0,0,0,0.12)] dark:bg-white/20 dark:text-white'
+                  : 'text-black/40 dark:text-white/45'
+              }`}
+            >
+              近30天
+            </button>
+          </div>
+          {stView === 'day' ? (
+            <PeekScreenTimeDailyReport data={screenTimeDay} />
+          ) : (
+            <PeekScreenTimeReport data={screenTime} />
+          )}
         </PeekSettingsSubShell>
       )}
 

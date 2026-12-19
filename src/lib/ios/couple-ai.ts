@@ -29,7 +29,7 @@ import { pushChatNotification } from './island-notify';
 import { wxUnreads } from '@/lib/unread-store';
 import { isProactiveChatActive, fireProactiveNudge } from './proactive-msg';
 import { getContact, listContacts } from './contacts-store';
-import { avatarFor, displayNameOf } from '@/lib/contacts';
+import { addressNameOf, avatarFor, displayNameOf } from '@/lib/contacts';
 import { dispatchStateEvent, readInviteMeta, type CoupleChannel } from './couple-invite';
 // 100 件小事共享清单（第九轮：与 couple-space.tsx 共用同一份，AI 从真实清单里勾选）
 import { HUNDRED_LIST } from './couple-hundred';
@@ -1389,9 +1389,13 @@ function logAi(text: string): void {
   }));
 }
 
-/** 恋人（AI）的人设摘要（LLM 行为的 system 用；同步读联系人缓存不可靠 → 由调用方预取传入） */
+/** 恋人（AI）的人设摘要（LLM 行为的 system 用；同步读联系人缓存不可靠 → 由调用方预取传入）。
+ *  v4.9.102 机主令「他给我写情书署名写的是昵称恶魔，没写真实名字」：TaPersona 补 realName——
+ *  name 仍是显示名（昵称优先，如「恶魔」，行文里指代 TA 用它），realName 是真名（addressNameOf
+ *  口径：副本 realName / 原始 name，昵称永不返回）——写情的署名/自我指代用它，昵称绝不入署名。 */
 interface TaPersona {
   name: string;
+  realName: string;
   persona: string;
   background: string;
   relation: string;
@@ -1401,7 +1405,13 @@ async function taPersonaOf(contactId: string): Promise<TaPersona | null> {
   try {
     const c = await getContact(contactId);
     if (!c) return null;
-    return { name: displayNameOf(c) || c.name, persona: (c.persona ?? '').trim(), background: (c.background ?? '').trim(), relation: (c.relation ?? '').trim() };
+    return {
+      name: displayNameOf(c) || c.name,
+      realName: addressNameOf(c) || c.name,
+      persona: (c.persona ?? '').trim(),
+      background: (c.background ?? '').trim(),
+      relation: (c.relation ?? '').trim(),
+    };
   } catch {
     return null;
   }
@@ -1430,8 +1440,16 @@ function snapDigest(snap: CoupleSnap, me: string, ta: string): string {
 /** 组装 LLM system（人设 + 性别纪律 + 共享记忆 + 行为纪律 + 第十六轮情绪/作息动态状态） */
 function llmSystem(p: TaPersona, me: string, snap: CoupleSnap): string {
   const ta = p.name;
+  /* v4.9.102 名字段升级（机主令「情书署名写的是昵称恶魔，要写真实名字」）：昵称与真名分列——
+   * 行文指代 TA 用「${ta}」（显示名），但正式指自己/署名一律真名「${real}」——病根是旧句
+   * 「你是「恶魔」」把昵称当成了正式名，AI 写信落款自然写昵称；对齐 persona.ts【名字】段口径。 */
+  const real = p.realName?.trim() || '';
+  const nameLine = real && real !== ta
+    ? `你的真实名字是「${real}」，「${ta}」是${me}平时叫你的昵称——正文里提到你自己随口用哪个都行，但署名/落款/正式指自己时一律用真名「${real}」，绝不写昵称「${ta}」。`
+    : '';
   return [
     `你是「${ta}」，是${me}的恋人（你们在情侣空间 App 里是绑定的情侣关系）。`,
+    nameLine,
     p.relation ? `你们的关系：${p.relation}。` : '',
     p.persona ? `你的性格/说话风格：${cut(p.persona, 120)}` : '',
     p.background ? `你的背景：${cut(p.background, 100)}` : '',
@@ -2130,6 +2148,15 @@ async function aiTickHundred(snap: CoupleSnap, me: string, ta: string, p: TaPers
 
 // —— 情书（第十八轮）：AI 读信（留言+回信）/ 主动写信 ——
 
+/** v4.9.102 机主令「他给我写情书署名写的是昵称恶魔，没写他的真实名字」：三处写信 prompt
+ *  统一署名红线——信末署名用真名（有真名时），或按人设/你们的关系用对方平时对你的爱称
+ *  （如「亲爱的哥哥」这类只属于你们的称呼），绝不署昵称；像手写信一样另起一行落款即可。 */
+function letterSignLine(p: TaPersona, me: string, ta: string): string {
+  const real = p.realName?.trim() || '';
+  if (real && real !== ta) return `信末另起一行落款署名：署你的真名「${real}」——绝不署昵称「${ta}」。`;
+  return `信末另起一行落款署名：用${me}平时对你的爱称或你自己的本名（贴你们的人设与关系，如「亲爱的哥哥」这类只属于你们的称呼）——不编别的网名。`;
+}
+
 /**
  * AI 读信：我分享情书给 TA 后调用（couple-letter-share.scheduleAiLetterFeedback）。
  * 返回 { comment（信下留言）, reply（回信全文） }；LLM 失败返回空（调用方跳过对应步骤）。
@@ -2157,7 +2184,7 @@ export async function aiReadLetter(letterId: string, text: string): Promise<{ co
   try {
     const raw = await llmUserFirst(
       `${llmSystem(p, me, snap)}\n场景：${me}写了一封情书寄给你（情侣空间「情书」里），你要认真读完：在信下面写一条留言，再写一封回信寄回去。${memBlock ? `\n【你们的记忆碎片】\n${cut(memBlock, 400)}` : ''}${chatCtx ? `\n【你们最近在微信/QQ里聊过的话题】\n${cut(chatCtx, 320)}` : ''}`,
-      `信的全文：\n"""\n${cut(text, 620)}\n"""\n请以「${ta}」的身份读完这封信，输出 JSON：\n{"comment":"在信下面写的一条留言（28字内，口语；必须接住信里具体的某句话/某件事，贴人设与你们的记忆；禁止敷衍、禁止空洞夸、禁止emoji）",\n"reply":"你写给${me}的回信全文（130~200字，像真正的回信：开头称呼按称呼红线（爱称或名字，不喊昵称「${me}」）；正文一段一段接住信里的话、写你读信时的心情和此刻在做什么、你们的共同记忆、想${me}的地方；结尾一句只属于你们的话；像手写的信，禁止列表/markdown/emoji）"}。只输出 JSON。`,
+      `信的全文：\n"""\n${cut(text, 620)}\n"""\n请以「${ta}」的身份读完这封信，输出 JSON：\n{"comment":"在信下面写的一条留言（28字内，口语；必须接住信里具体的某句话/某件事，贴人设与你们的记忆；禁止敷衍、禁止空洞夸、禁止emoji）",\n"reply":"你写给${me}的回信全文（130~200字，像真正的回信：开头称呼按称呼红线（爱称或名字，不喊昵称「${me}」）；正文一段一段接住信里的话、写你读信时的心情和此刻在做什么、你们的共同记忆、想${me}的地方；结尾一句只属于你们的话；${letterSignLine(p, me, ta)}像手写的信，禁止列表/markdown/emoji）"}。只输出 JSON。`,
     );
     const j = extractJson<{ comment?: string; reply?: string }>(raw);
     return {
@@ -2291,7 +2318,9 @@ async function aiTickLetter(snap: CoupleSnap, me: string, ta: string, p: TaPerso
   // 第五十八轮：先让 TA 自己决定今天想不想写信（同一轮里顺带把信写好），不再硬性隔 3 天
   const lastTa = (snap.aiLetters ?? [])[0];
   const lastTaAgo = lastTa ? Math.max(0, Math.floor((Date.now() - lastTa.at) / 86400000)) : null;
-  const WRITE_SPEC = `想写就写一封（130~200字）：开头称呼按称呼红线（爱称或名字，不喊昵称「${me}」）；正文写你最近真实的生活小事、突然想${me}的瞬间、从上面的共享记忆/记忆碎片/最近聊天里挑一件具体的、只有你们俩才懂的小事写进去、想和${me}一起做的一件事；结尾一句只属于你们的话。像真的提笔写的信，贴合你的人设与你们的真实近况；绝对禁止空话套话；禁止列表、markdown、emoji。`;
+  /* v4.9.102 机主令「情书署名写的是昵称恶魔」：三处写信 prompt 统一署名红线
+   * （letterSignLine：真名优先，无真名落对方对你的爱称，绝不署昵称） */
+  const WRITE_SPEC = `想写就写一封（130~200字）：开头称呼按称呼红线（爱称或名字，不喊昵称「${me}」）；正文写你最近真实的生活小事、突然想${me}的瞬间、从上面的共享记忆/记忆碎片/最近聊天里挑一件具体的、只有你们俩才懂的小事写进去、想和${me}一起做的一件事；结尾一句只属于你们的话；${letterSignLine(p, me, ta)}像真的提笔写的信，贴合你的人设与你们的真实近况；绝对禁止空话套话；禁止列表、markdown、emoji。`;
   let raw = '';
   try {
     raw = await llmUserFirst(
@@ -2380,7 +2409,7 @@ export function aiWriteLetterOnRequest(contactId: string, channel: CoupleChannel
         try {
           text = await llmUserFirst(
             `${llmSystem(p, me, snap)}${shared ? `\n【你们的共享记忆】\n${cut(shared, 380)}` : ''}${memBlock ? `\n【你们的记忆碎片】\n${cut(memBlock, 400)}` : ''}${chatCtx ? `\n【你们最近在微信/QQ里聊过的话题】\n${cut(chatCtx, 320)}` : ''}`,
-            `${me}刚刚在${channel === 'wx' ? '微信' : 'QQ'}里让你写一封情书给${me}，你答应了——现在就提笔写。写一封（130~200字）：开头称呼按称呼红线（爱称或名字，不喊昵称「${me}」）；正文写你最近真实的生活小事、突然想${me}的瞬间、从上面的共享记忆/记忆碎片/最近聊天里挑一件具体的、只有你们俩才懂的小事写进去、想和${me}一起做的一件事；结尾一句只属于你们的话。像真的提笔写的信，贴合你的人设；绝对禁止空话套话；禁止列表、markdown、emoji。只输出信的正文。`,
+            `${me}刚刚在${channel === 'wx' ? '微信' : 'QQ'}里让你写一封情书给${me}，你答应了——现在就提笔写。写一封（130~200字）：开头称呼按称呼红线（爱称或名字，不喊昵称「${me}」）；正文写你最近真实的生活小事、突然想${me}的瞬间、从上面的共享记忆/记忆碎片/最近聊天里挑一件具体的、只有你们俩才懂的小事写进去、想和${me}一起做的一件事；结尾一句只属于你们的话；${letterSignLine(p, me, ta)}像真的提笔写的信，贴合你的人设；绝对禁止空话套话；禁止列表、markdown、emoji。只输出信的正文。`,
           );
         } catch {
           /* 兜底 */

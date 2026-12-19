@@ -168,8 +168,8 @@ function OrderPlayIcon({ className }: { className?: string }) {
   );
 }
 
-/** 暂停：两条圆角竖条（无外圈，仿参考截图） */
-function PauseBarsIcon({ className }: { className?: string }) {
+/** 暂停：两条圆角竖条（无外圈，仿参考截图）——v4.9.99 起导出给查手机一起听播放器复用同款几何 */
+export function PauseBarsIcon({ className }: { className?: string }) {
   return (
     <svg viewBox="0 0 24 24" className={className} fill="currentColor" aria-hidden="true">
       <rect x="5.4" y="3.4" width="5.4" height="17.2" rx="2.7" />
@@ -178,8 +178,8 @@ function PauseBarsIcon({ className }: { className?: string }) {
   );
 }
 
-/** 播放：大圆角三角（描边圆角技巧，无外圈，仿参考截图） */
-function PlayTriIcon({ className }: { className?: string }) {
+/** 播放：大圆角三角（描边圆角技巧，无外圈，仿参考截图）——v4.9.99 起导出给查手机一起听播放器复用同款几何 */
+export function PlayTriIcon({ className }: { className?: string }) {
   return (
     <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
       <path

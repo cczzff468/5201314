@@ -32,6 +32,8 @@ import { avatarFor, type ContactRecord } from '@/lib/contacts';
 // 录音浮层 / 微信表情面板（收藏表情 + 内置表情）/ 信息表情面板 / 内联表情渲染
 import { ChatRichInput, type ChatRichInputHandle } from '@/components/apps/chat-rich-input';
 import { RecordOverlayWx, VoiceHoldBar, useVoiceRecorder, type VoiceRecordResult } from '@/components/apps/voice-input';
+// v4.9.100 机主令「语音气泡跟机主的一样」：微信端复用机主语音图标/时长/宽度公式
+import { WxVoiceIcon, WxDuration, wxBubbleWidth } from '@/components/apps/voice-bubble';
 import { WxStickerPanel } from '@/components/apps/wx-app/stickers';
 import { SmsStickerPanel } from '@/components/apps/sms-sticker-panel';
 import { InlineEmojiText } from '@/components/apps/inline-emoji';
@@ -1760,7 +1762,9 @@ export function PeekChatMsgBubble({
     );
   }
 
-  /** 图片消息：实拍真图 = 机主 ImageMsgBubble 同款几何；TA 相册占位（无 src）= 渐变卡 + 描述 */
+  /** 图片消息：实拍真图 = 机主 ImageMsgBubble 同款几何；TA 相册占位（无 src）=
+   * v4.9.100 机主令「图片变成白灰色，上面显示文字内容，不要渐变」：暖色渐变占位退役——
+   * 白灰实底卡 + 文字直接写在图上（标题 + 描述，与相册 PhotoTextTile 同风） */
   if (kind === 'image') {
     const m = ln.text.match(/^(.*?)[（(](.*?)[）)]$/);
     const title = m ? m[1] : ln.text;
@@ -1771,12 +1775,10 @@ export function PeekChatMsgBubble({
         <img src={ln.src} alt={title} className="block max-h-[220px] w-auto min-w-[110px] max-w-[168px] object-cover" draggable={false} />
       </span>
     ) : (
-      <span className="block w-[168px]">
-        <span className="flex h-[120px] items-end justify-end overflow-hidden rounded-[10px] bg-gradient-to-br from-[#ffd9c0] to-[#e2a58c] px-2 pb-1.5 dark:from-[#5a4638] dark:to-[#3d2f26]">
-          <ImageIcon className="h-7 w-7 text-white/85" strokeWidth={1.6} aria-hidden="true" />
-        </span>
-        <span className="mt-1 block truncate text-[12px] font-medium opacity-90">{title}</span>
-        {desc ? <span className="block truncate text-[11px] opacity-65">{desc}</span> : null}
+      <span className="relative flex h-[130px] w-[168px] flex-col items-center justify-center gap-1 overflow-hidden rounded-[10px] bg-[#EFEFF2] px-2.5 text-center ring-1 ring-black/[0.04] dark:bg-white/[0.08] dark:ring-white/[0.08]">
+        <ImageIcon className="h-4 w-4 shrink-0 text-foreground/30" strokeWidth={1.6} aria-hidden="true" />
+        <span className="line-clamp-2 text-[12.5px] font-semibold leading-tight text-foreground/85">{title}</span>
+        {desc ? <span className="line-clamp-2 text-[10.5px] leading-tight text-foreground/50">{desc}</span> : null}
       </span>
     );
     return (
@@ -1788,70 +1790,77 @@ export function PeekChatMsgBubble({
     );
   }
 
-  /** 语音回放内容（播放/停钮 + 真实波形 + 时长；微信/短信共用） */
-  const voiceInner = (
-    <>
-      <button
-        type="button"
-        onClick={togglePlay}
-        aria-label={playing ? '暂停语音' : '播放语音'}
-        className="shrink-0 transition active:scale-90"
-      >
-        {playing ? (
-          <Square className="h-[13px] w-[13px] fill-current opacity-80" aria-hidden="true" />
-        ) : (
-          <Play className="h-[15px] w-[15px] fill-current opacity-80" aria-hidden="true" />
-        )}
-      </button>
-      <span className="flex items-end gap-[2px]" aria-hidden="true">
-        {waveBars.map((v, k) => (
-          <span
-            key={k}
-            className="inline-block w-[2.5px] rounded-full bg-current opacity-70"
-            style={{ height: Math.max(4, Math.round(v * 17)) }}
-          />
-        ))}
-      </span>
-      <span className="shrink-0 text-[12px] tabular-nums opacity-80">{ln.dur ? `${ln.dur}″` : '3″'}</span>
-    </>
-  );
-
-  /** 语音气泡：机主同款 42px 胶囊（宽 65+2.25px/秒 封顶 200；尾巴 = globals 菱形伪元素类） */
+  /** 语音气泡：v4.9.100 机主令「有的语音气泡有问题，没有跟机主的一样」——
+   *  微信分支换机主同款几何（42px 胶囊宽 65+2.25px/秒封顶 200；无波形条：我方 [时长→镜像喇叭]
+   *  菱形贴右缘、对方 [喇叭→时长]；点气泡任意处播/停，播放中弧线闪烁）。
+   *  短信分支 = 机主信息 App 同款：圆形播放钮 + 波形条 + 时长固定右侧（不再重复时长）。 */
   if (kind === 'voice') {
     const dur = Math.max(1, Math.round(ln.dur ?? 3));
     if (isWx) {
       return (
         <div className={rowCls}>
           {showAvatars && !me && <PeerAvatar name={peerName} size={38} />}
-          <span
-            className={`wx-voice-bubble relative flex h-[42px] shrink-0 select-none items-center gap-[8px] rounded-[4px] px-3 ${me ? 'justify-end' : 'justify-start'} ${
+          <button
+            type="button"
+            onClick={togglePlay}
+            aria-label={playing ? '暂停语音' : '播放语音'}
+            className={`wx-voice-bubble relative flex h-[42px] shrink-0 select-none items-center gap-[8px] rounded-[4px] px-3 transition active:scale-[0.98] ${
+              me ? 'justify-end' : 'justify-start'
+            } ${
               bvis.override ? bvis.className : me ? 'bg-[#95EC69] text-black dark:bg-[#3EB575] dark:text-black' : 'bg-white text-black dark:bg-[#1E1E1E] dark:text-white'
-            } ${bvis.override && bvis.tail === 'none' ? '' : me ? 'wx-voice-tail-right' : 'wx-voice-tail-left'}`}
-            style={{ width: Math.min(200, Math.round(65 + dur * 2.25)), ...(bvis.override ? bvis.style : undefined) }}
+            } ${bvis.override && bvis.tail === 'none' ? '' : me ? 'wx-voice-tail-right' : 'wx-voice-tail-left'}${playing ? ' wx-voice-playing' : ''}`}
+            style={{ width: wxBubbleWidth(dur), ...(bvis.override ? bvis.style : undefined) }}
             data-testid="peek-chat-bubble-voice"
           >
-            {voiceInner}
-          </span>
+            <span className="flex shrink-0 items-center gap-[8px]" data-testid="peek-wx-voice-inner">
+              {me ? (
+                <>
+                  <WxDuration label={`${dur}″`} testId="peek-wx-voice-dur" />
+                  <WxVoiceIcon playing={playing} mirrored />
+                </>
+              ) : (
+                <>
+                  <WxVoiceIcon playing={playing} />
+                  <WxDuration label={`${dur}″`} testId="peek-wx-voice-dur" />
+                </>
+              )}
+            </span>
+          </button>
           {showAvatars && me && taAvatarNode}
         </div>
       );
     }
-    /* 短信：机主信息 App im 同款 18px 圆角胶囊（我方 iOS 蓝 / 对方灰） */
+    /* 短信：机主信息 App im 同款 18px 圆角胶囊（我方 iOS 蓝 / 对方灰）——
+     *  圆形播放钮 + 波形 + 时长右侧，不再双时长 */
     return (
       <div className={rowCls}>
         <span
-          className={`relative flex h-[40px] shrink-0 select-none items-center gap-[5px] rounded-[18px] px-[10px] ${me ? 'bg-[#007AFF] text-white' : 'bg-muted text-foreground'}`}
+          className={`relative flex h-[40px] shrink-0 select-none items-center gap-[5px] rounded-[18px] px-[6px] ${me ? 'bg-[#007AFF] text-white' : 'bg-muted text-foreground'}`}
           style={{ width: Math.min(240, Math.round(60 + dur * 3)) }}
           data-testid="peek-chat-bubble-voice"
         >
-          {me ? (
-            <>
-              <span className="shrink-0 text-[12px] tabular-nums opacity-90">{ln.dur ? `${ln.dur}″` : '3″'}</span>
-              {voiceInner}
-            </>
-          ) : (
-            voiceInner
-          )}
+          <button
+            type="button"
+            onClick={togglePlay}
+            aria-label={playing ? '暂停语音' : '播放语音'}
+            className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full transition active:scale-90 ${me ? 'bg-white/25 text-white' : 'bg-[#007AFF] text-white'}`}
+          >
+            {playing ? (
+              <Square className="h-[10px] w-[10px] fill-current" aria-hidden="true" />
+            ) : (
+              <Play className="h-[10px] w-[10px] translate-x-[1px] fill-current" aria-hidden="true" />
+            )}
+          </button>
+          <span className="flex h-[18px] min-w-0 flex-1 items-center gap-[3px] overflow-hidden" aria-hidden="true">
+            {waveBars.map((v, k) => (
+              <span
+                key={k}
+                className="w-[2.5px] shrink-0 rounded-full bg-current transition-opacity duration-150"
+                style={{ height: Math.round(4 + v * 14), opacity: playing ? 0.9 : 0.35 }}
+              />
+            ))}
+          </span>
+          <span className="shrink-0 pl-0.5 text-[13px] leading-none tabular-nums" data-testid="peek-wx-voice-dur">{dur}″</span>
         </span>
       </div>
     );

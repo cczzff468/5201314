@@ -119,6 +119,16 @@ export function peekActionLines(cid: string, max = 8): string[] {
     });
 }
 
+/** v4.9.100 行动日志当前条数（「这次进 TA 手机干没干活」的判定基准——退出时对比增量） */
+export function peekActionCount(cid: string): number {
+  try {
+    const raw = kvGet<unknown>(peekActionsKey(cid));
+    return Array.isArray(raw) ? (raw as unknown[]).length : 0;
+  } catch {
+    return 0;
+  }
+}
+
 // ---------------- 钱包增量（TA 的零钱被「我」花掉/收到的部分） ----------------
 
 export interface PeekWalletExtra {
@@ -329,6 +339,64 @@ export function loadPeekLook(cid: string, seed = 0): PeekTaLook {
 
 export function savePeekLook(cid: string, look: PeekTaLook): void {
   kvSet(peekLookKey(cid), look);
+}
+
+// ---------------- 机主在 TA 手机里添加的内容（v4.9.100 第 24 轮机主令） ----------------
+
+/**
+ * 机主拿 TA 手机时亲手加的一条内容（备忘录/提醒事项/闹钟/日程/语音备忘录共体）。
+ * 存 kv（键 = phone-peek-extra-v1:{cid}:{app}），换一批不清（TA 自己的内容会换，
+ * 机主写下的永远在），UI 上带「机主添加」标记让机主与 TA 都分得清哪条是谁写的。
+ */
+export interface PeekOwnerExtra {
+  id: string;
+  /** 标题/事项内容（语音备忘录 = 转写文本） */
+  title: string;
+  /** 正文补充（闹钟=标签、日程=时间、备忘录=正文） */
+  text: string;
+  /** 展示时间（如 刚刚） */
+  when: string;
+  /** 时间戳（排序用） */
+  at: number;
+  /** 语音备忘录秒数（仅 recorder 用） */
+  dur?: number;
+}
+
+const peekExtrasKey = (cid: string, app: string) => `phone-peek-extra-v1:${cid}:${app}`;
+
+export function loadPeekExtras(cid: string, app: string): PeekOwnerExtra[] {
+  try {
+    const raw = kvGet<unknown>(peekExtrasKey(cid, app));
+    return Array.isArray(raw)
+      ? (raw as PeekOwnerExtra[])
+          .filter((e) => e && typeof e.title === 'string')
+          .map((e) => ({ ...e, dur: typeof e.dur === 'number' ? e.dur : undefined }))
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+/** 机主加一条（保最近 30 条，新的在前） */
+export function pushPeekExtra(
+  cid: string,
+  app: string,
+  e: { title: string; text?: string; dur?: number },
+): PeekOwnerExtra {
+  const entry: PeekOwnerExtra = {
+    id: `ex-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    title: e.title,
+    text: e.text ?? '',
+    when: '刚刚',
+    at: Date.now(),
+    ...(e.dur ? { dur: e.dur } : {}),
+  };
+  try {
+    kvSet(peekExtrasKey(cid, app), [entry, ...loadPeekExtras(cid, app)].slice(0, 30));
+  } catch {
+    /* kv 异常不阻塞 */
+  }
+  return entry;
 }
 
 // ---------------- 真实聊天的感知块（TA 知道机主翻过/用过 TA 的手机） ----------------

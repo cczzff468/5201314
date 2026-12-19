@@ -37,7 +37,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
-  Airplay, BellRing, Camera, ChevronRight, CloudOff, FastForward, Flashlight, Footprints, Heart, Loader2, Lock, LogOut,
+  Airplay, BellRing, Camera, CheckCircle2, ChevronRight, CloudOff, FastForward, Flashlight, Footprints, Heart, Loader2, Lock, LogOut,
   MapPin, MessageCircle, Music2, PhoneMissed, Play, RefreshCw, Rewind, ScanFace, Search, SkipBack,
   SkipForward, Smartphone, X, Zap,
 } from 'lucide-react';
@@ -83,7 +83,7 @@ import { selectResolvedTheme, useSettings, useSystemDark, useUI, type AppId, typ
 import { avatarFor, displayNameOf, type ContactRecord } from '@/lib/contacts';
 // v4.9.88 第 12 轮机主令「查手机添加锁屏」：TA 按人设+记忆设 4 位锁屏密码（懒生成+缓存 kv）；
 // 锁屏键盘校验 + 真实聊天感知块（问 TA 密码，TA 按人设决定告不告诉）
-import { loadPeekLock, loadPeekLook, loadPeekWxStyle, type PeekTaLook } from './peek-store';
+import { loadPeekLock, loadPeekLook, loadPeekWxStyle, peekActionCount, peekActionLines, pushPeekAction, type PeekTaLook } from './peek-store';
 import { ensurePeekLockInfo } from './live';
 // v4.9.89 微信自定义 CSS：scope 进 TA 的手机（[data-peek-scope] 前缀），机主 App 不受影响
 import { scopePeekCss } from './wx-pay';
@@ -228,20 +228,62 @@ const TA_HIDDEN_APPS = new Set<AppId>([
 const DOCK_IDS: AppId[] = DOCK_APPS.map((a) => a.id);
 /** 第 1~3 页应用（机主默认桌面的同款顺序；v4.9.79 移除 App Store/记忆库/世界书；
  *  v4.9.97 第4页加查 TA 手机专属的「健康」（原「实时状态」，v4.9.98 更名）——机主自己主屏不装这个；
- *  v4.9.98 第4页同屏挂 2x2 轨迹/事件桌面卡片（小组件 + 图标一页瞟一眼）） */
+ *  v4.9.98 第4页同屏挂 2x2 轨迹/事件桌面卡片（小组件 + 图标一页瞟一眼）。
+ *  v4.9.100 机主令「主屏幕的APP、小组件位置整理一下」：各页按网格补齐整行不再吊半行——
+ *  第 2 页补进淘宝/跳跳（Music 4x2 + Vinyl 2x3 后恰剩 8 格：r1-2c7-8 + r3c1-4），
+ *  第 3 页补齐 5 图标（轨迹/事件卡 r1c1-4 右侧 r1c5-8 + r2 起排），尾页只剩整行 4 个小游戏 */
 const FRONT_APP_IDS: AppId[][] = [
   ['weather', 'themes', 'browser', 'notes', 'camera', 'photos', 'files', 'calculator'],
   ['reminders', 'recorder', 'calendar', 'clock'],
-  ['music', 'wechat', 'meituan', 'couple', 'forum', 'reading'],
-  ['tastatus'],
+  ['music', 'wechat', 'meituan', 'couple', 'forum', 'reading', 'taobao', 'jumpjump'],
+  ['tastatus', 'ddz', 'gomoku', 'drawguess', 'undercover'],
 ];
 /** 第 4 页 = 机主主界面其余 App 全部补位（机主有的 TA 手机里都有；隐藏清单除外） */
 const TAIL_APP_IDS: AppId[] = APPS
   .map((a) => a.id)
   .filter((id) => !TA_HIDDEN_APPS.has(id) && !DOCK_IDS.includes(id) && !FRONT_APP_IDS.some((p) => p.includes(id)));
-const HOME_APP_PAGES: AppId[][] = [...FRONT_APP_IDS, TAIL_APP_IDS];
+const HOME_APP_PAGES: AppId[][] = [...FRONT_APP_IDS, TAIL_APP_IDS].filter((p) => p.length > 0);
 /** TA 手机的完整 App 清单（Spotlight 搜索数据源；隐藏清单除外） */
 const TA_APPS = APPS.filter((a) => !TA_HIDDEN_APPS.has(a.id));
+
+/** v4.9.100 生成完成弹窗「去看看」直达路由：内容段 → 对应 App 图标（点了就打开那个 App） */
+const PEEK_SECTION_APP: Partial<Record<PeekSection, AppId>> = {
+  wxChats: 'wechat', moments: 'wechat', wallet: 'wechat', remark: 'wechat',
+  calls: 'phone', notes: 'notes', album: 'photos', sms: 'chat', weather: 'weather',
+  events: 'calendar', songs: 'music', playlists: 'music', forum: 'forum',
+  meituan: 'meituan', taobao: 'taobao', browser: 'browser', status: 'tastatus',
+  device: 'settings',
+};
+
+/** v4.9.101 「他知道」内容级感知：敏感 App 打开时行动日志记下具体翻了什么——
+ *  TA 在真实聊天里「知道的细节」更立体（保留「打开了你的」前缀，既有断言与
+ *  fireTaPeekNudge 的行动清单口径都不动；未列出的 App 落回「翻看了一番」） */
+const APP_PEEK_DETAIL: Partial<Record<AppId, string>> = {
+  wechat: '，把聊天记录一条条翻了个遍',
+  photos: '，把相册照片一张张看完了',
+  tastatus: '，查了你在哪、在做什么、睡得怎么样',
+  browser: '，翻了历史记录、收藏和视频',
+  phone: '，看了通话记录和语音留言',
+  chat: '，看了短信',
+  notes: '，把备忘录一条条读了',
+  calendar: '，看了日历安排',
+  clock: '，看了闹钟',
+  reminders: '，看了提醒事项',
+  recorder: '，听了语音备忘录',
+  music: '，看了歌单和最近在听什么',
+  forum: '，翻了帖子和私信',
+  taobao: '，看了订单',
+  meituan: '，看了订单',
+  reading: '，看了书架和在读的书',
+  files: '，把文件翻了个遍',
+  camera: '，摆弄了相机',
+  couple: '，看了情侣空间',
+  jumpjump: '，看了跳一跳战绩',
+  ddz: '，看了斗地主战绩',
+  gomoku: '，看了五子棋战绩',
+  drawguess: '，看了你画我猜战绩',
+  undercover: '，看了谁是卧底战绩',
+};
 
 // ---------------- 真实聊天读取（宽容解析三端消息） ----------------
 
@@ -253,6 +295,8 @@ interface StoredMsgLike {
   kind?: unknown;
   error?: unknown;
   stk?: { meaning?: unknown } | null;
+  voice?: { transcript?: unknown; localText?: unknown; url?: unknown; duration?: unknown } | null;
+  img?: { desc?: unknown; url?: unknown } | null;
 }
 
 function toRealLines(raw: unknown): RealChatLine[] {
@@ -263,10 +307,28 @@ function toRealLines(raw: unknown): RealChatLine[] {
     const o = m as StoredMsgLike;
     if (o.error === true) continue;
     const kind = typeof o.kind === 'string' ? o.kind : 'text';
+    /* v4.9.100 机主令「微信语音没有显示真正的气泡」：真实聊天里的语音消息不再
+     * 折叠成「[语音]」文字——带上转写文本与时长进 TA 手机里的会话，气泡层渲染
+     * 成真语音胶囊（点按可用系统语音念转写、有真音频时直接回放） */
+    if (kind === 'voice') {
+      const v = o.voice ?? null;
+      const transcript =
+        (typeof v?.transcript === 'string' && v.transcript.trim()) ||
+        (typeof v?.localText === 'string' && v.localText.trim()) ||
+        '';
+      const dur = typeof v?.duration === 'number' && v.duration > 0 ? Math.round(v.duration) : Math.max(1, Math.min(60, Math.round((transcript.length || 6) / 3)));
+      const src = typeof v?.url === 'string' && v.url ? v.url : undefined;
+      out.push({ me: o.role === 'user', text: (transcript || '……').slice(0, 220), time: typeof o.time === 'number' ? o.time : 0, kind: 'voice', dur, ...(src ? { src } : {}) });
+      continue;
+    }
+    if (kind === 'image') {
+      const d = typeof o.img?.desc === 'string' && o.img.desc.trim() ? o.img.desc.trim() : '';
+      const iu = typeof o.img?.url === 'string' && o.img.url ? o.img.url : undefined;
+      out.push({ me: o.role === 'user', text: (d || '一张照片').slice(0, 220), time: typeof o.time === 'number' ? o.time : 0, kind: 'image', ...(iu ? { src: iu } : {}) });
+      continue;
+    }
     let text = '';
-    if (kind === 'voice') text = '[语音]';
-    else if (kind === 'image') text = '[图片]';
-    else if (kind === 'sticker') text = typeof o.stk?.meaning === 'string' ? `[表情包] ${o.stk.meaning}` : '[表情包]';
+    if (kind === 'sticker') text = typeof o.stk?.meaning === 'string' ? `[表情包] ${o.stk.meaning}` : '[表情包]';
     else if (kind === 'redpacket') text = '[红包]';
     else if (kind === 'text') text = typeof o.content === 'string' ? o.content : '';
     else if (kind === undefined || kind === '' || kind === 'text') text = typeof o.content === 'string' ? o.content : (typeof o.text === 'string' ? o.text : '');
@@ -319,6 +381,101 @@ function lockTimeOf(ts: number): string {
   return `${d.getMonth() + 1}/${d.getDate()}`;
 }
 
+// ---------------- v4.9.101 TA 通知中心 + 主屏未读角标（同一数据源） ----------------
+
+/** 通知中心条目（TA 视角收到的）：机主/好友微信 · 未接来电 · 短信，点开直达对应 App */
+interface TaNotice {
+  key: string;
+  appId: AppId;
+  appName: string;
+  title: string;
+  text: string;
+  when: string;
+}
+
+/** 会话最后一条是不是对方发来的（TA 还没回 → 未读） */
+function lastFromPeer(lines: { me?: boolean }[] | undefined): boolean {
+  if (!lines || lines.length === 0) return false;
+  return !lines[lines.length - 1]?.me;
+}
+
+/** TA 手机的通知聚合：机主最新微信 > 好友微信未读(≤2) > 未接来电(≤2) > 短信(≤2)，最多 6 条 */
+function taNoticesOf(pack: PeekPack | null, realMsgs: RealChatLine[], ownerName: string): TaNotice[] {
+  const out: TaNotice[] = [];
+  const lastFromMe = [...realMsgs].reverse().find((m) => m.me);
+  if (lastFromMe) {
+    out.push({ key: 'owner-wx', appId: 'wechat', appName: '微信', title: ownerName, text: lastFromMe.text, when: lockTimeOf(lastFromMe.time) });
+  }
+  for (const c of pack?.wxChats ?? []) {
+    if (out.filter((n) => n.key.startsWith('wx-')).length >= 2) break;
+    if (!lastFromPeer(c.lines)) continue;
+    const last = c.lines[c.lines.length - 1];
+    out.push({
+      key: `wx-${c.peer}`, appId: 'wechat', appName: '微信',
+      title: c.remark || c.peer,
+      text: last?.kind === 'voice' ? `[语音] ${last.text}` : last?.kind === 'image' ? `[照片] ${last.text}` : (last?.text ?? ''),
+      when: '微信',
+    });
+  }
+  let missN = 0;
+  for (const c of pack?.calls ?? []) {
+    if (missN >= 2) break;
+    if (c.kind !== 'miss') continue;
+    missN++;
+    out.push({
+      key: `miss-${c.name}-${missN}`, appId: 'phone', appName: '电话',
+      title: c.name, text: c.note ? '未接来电，还给你留了语音留言' : '未接来电', when: c.when,
+    });
+  }
+  let smsN = 0;
+  for (const s of pack?.sms ?? []) {
+    if (smsN >= 2) break;
+    if (s.lines && !lastFromPeer(s.lines)) continue;
+    smsN++;
+    out.push({ key: `sms-${s.from}-${smsN}`, appId: 'chat', appName: '信息', title: s.from, text: s.text, when: s.when });
+  }
+  return out.slice(0, 6);
+}
+
+/** 主屏未读角标：微信（机主未读 + 好友未回）/ 电话（未接来电）/ 信息（未回短信） */
+function taBadgesOf(pack: PeekPack | null, realMsgs: RealChatLine[]): Partial<Record<AppId, number>> {
+  const badges: Partial<Record<AppId, number>> = {};
+  const wx = ([...realMsgs].reverse().find((m) => m.me) ? 1 : 0) + (pack?.wxChats ?? []).filter((c) => lastFromPeer(c.lines)).length;
+  if (wx > 0) badges.wechat = wx;
+  const miss = (pack?.calls ?? []).filter((c) => c.kind === 'miss').length;
+  if (miss > 0) badges.phone = miss;
+  const sms = (pack?.sms ?? []).filter((s) => !s.lines || lastFromPeer(s.lines)).length;
+  if (sms > 0) badges.chat = sms;
+  return badges;
+}
+
+/* v4.9.103 机主令「查手机角标为什么点进去不消失」：角标从“算出来”变成“算出来 - 已读”——
+ * 打开对应 App（微信/电话/信息）时把当前角标数记进“已读水位”（kv 按联系人持久化），
+ * 同样的消息不再亮灯；之后又来新消息（数量涨过水位）才重新亮，与 iOS 真实语义一致。
+ * 换一批重造对应段 → 水位清零（新内容重新亮灯）。 */
+const BADGE_APPS: readonly AppId[] = ['wechat', 'phone', 'chat'] as const;
+/** 换一批某段后要重置已读水位的 App（wxChats/moments→微信；calls→电话；sms→信息） */
+const SECTION_BADGE_APP: Partial<Record<PeekSection, AppId>> = {
+  wxChats: 'wechat', moments: 'wechat', wallet: 'wechat', remark: 'wechat',
+  calls: 'phone', sms: 'chat',
+};
+function peekBadgeReadKey(cid: string): string {
+  return `phone-peek-badge-read-v1:${cid}`;
+}
+
+/** 主屏图标右上角 iOS 红点角标（白描边压住壁纸底色） */
+function HomeBadge({ n, testId }: { n: number; testId: string }) {
+  return (
+    <span
+      data-testid={testId}
+      aria-label={`${n} 条未读`}
+      className="absolute -right-[5px] -top-[5px] z-10 flex h-[19px] min-w-[19px] items-center justify-center rounded-full bg-[#FF3B30] px-[5px] text-[10.5px] font-bold leading-none text-white shadow-[0_2px_6px_rgba(0,0,0,0.25)] ring-2 ring-white/50"
+    >
+      {n > 99 ? '99+' : n}
+    </span>
+  );
+}
+
 /**
  * TA 的手机锁屏（与机主锁屏同款 UI：日期+农历+超大时钟、磨砂小组件胶囊、上滑解锁、
  * 机主真组件 PasscodePad 密码键盘、错误抖动+5 次锁 1 分钟）。差异点（都是「TA 的手机」的戏）：
@@ -331,7 +488,7 @@ function lockTimeOf(ts: number): string {
  */
 function TaLockScreen({
   charName, wallSrc, grad, battery, weatherCond, weatherTemp, notifs,
-  pwd, hint, onUnlock, onExit,
+  pwd, hint, onUnlock, onExit, onWrongPwd,
 }: {
   charName: string;
   /** 锁屏壁纸（lockSrc ?? 主屏 src；都无图回退暖色渐变） */
@@ -348,6 +505,8 @@ function TaLockScreen({
   hint: string;
   onUnlock: () => void;
   onExit: () => void;
+  /** v4.9.100 机主令「我输错密码也让他知道」：每输错一次回调（次数由外部记录/决定要不要发消息） */
+  onWrongPwd?: (fails: number) => void;
 }) {
   const now = useNow();
   const [mode, setMode] = useState<'lock' | 'passcode'>('lock');
@@ -438,6 +597,10 @@ function TaLockScreen({
       const next = fails + 1;
       setFails(next);
       setErrSignal((s) => s + 1);
+      /* v4.9.100 机主令「我输错密码也让他知道」：每输错一次上报（行动日志 + TA 是否发消息由外部拿贼） */
+      try {
+        onWrongPwd?.(next);
+      } catch { /* 日志失败不阻塞 */ }
       try {
         navigator.vibrate?.([60, 40, 60]);
       } catch {
@@ -747,13 +910,18 @@ export default function PhonePeekApp() {
     return () => window.clearTimeout(t);
   }, [genError]);
   /* v4.9.96 机主令「重新生成以后让他可以返回，我去玩别的，他继续生成，生成完给我一个提示」：
-   * 后台生成完成提示（3.2s 自落；绿底胶囊在机主/TA 两个屏都能看见——退出联系人选择页也收得到） */
-  const [doneNotice, setDoneNotice] = useState('');
+   * v4.9.100 机主令「生成完以后给我弹出一个弹窗，取消或去看看」：绿胶囊提醒升级弹窗卡
+   *  （居中毛玻璃卡：标题 + 取消/去看看双钮；TA 手机屏内与联系人选择页都收得到） */
+  const [donePopup, setDonePopup] = useState<{ label: string; go?: AppId } | null>(null);
+  /* v4.9.100 机主令「那个提示让他不要一直显示」：换一批顶部的「正在生成」胶囊只亮 4.5s
+   *  即淡出（生成继续后台跑，不受影响；完成时弹窗提醒） */
+  const [veilVisible, setVeilVisible] = useState(false);
   useEffect(() => {
-    if (!doneNotice) return;
-    const t = window.setTimeout(() => setDoneNotice(''), 3200);
+    if (!busySection && !busyApp) return;
+    setVeilVisible(true);
+    const t = window.setTimeout(() => setVeilVisible(false), 4500);
     return () => window.clearTimeout(t);
-  }, [doneNotice]);
+  }, [busySection, busyApp]);
   /** boot 生成期点了「先去逛逛」→ true：生成继续后台跑，完成/失败都改发胶囊提示，不再接回 boot 页 */
   const bootBgRef = useRef(false);
   const [bootStep, setBootStep] = useState(0);
@@ -789,12 +957,18 @@ export default function PhonePeekApp() {
   }, [contact?.id]);
   const [realMsgs, setRealMsgs] = useState<RealChatLine[]>([]);
   const [realSource, setRealSource] = useState('微信');
+  /* v4.9.103 已读水位（角标点进 App 清零）：按联系人 kv 持久化——进 TA 手机时读入 */
+  const [badgeRead, setBadgeRead] = useState<Partial<Record<AppId, number>>>({});
   const [clock, setClock] = useState(() => new Date());
   /** TA 主屏当前页 + 页点显隐（翻页/滑动后短暂显示页点，平时显示搜索胶囊——同机主主屏） */
   const [homePage, setHomePage] = useState(0);
   const [dotsVisible, setDotsVisible] = useState(false);
   const [spotOpen, setSpotOpen] = useState(false);
   const [spotQuery, setSpotQuery] = useState('');
+  /* v4.9.101 TA 通知中心：主屏顶部下拉 / 顶栏铃铛入口；「清空通知」只记 key，
+   *  本次会话内不再出现（换一批/重进 TA 手机后通知自然刷新） */
+  const [ncOpen, setNcOpen] = useState(false);
+  const [ncDismissed, setNcDismissed] = useState<string[]>([]);
   // v4.9.88 第 12 轮机主令「查手机添加锁屏」：进 TA 的手机先过 TA 按人设+记忆设的锁屏密码
   /** 当前 TA 的手机是否处于锁屏态（每次重开查手机都会重新上锁；App 会话内解锁过不再锁） */
   const [locked, setLocked] = useState(false);
@@ -989,6 +1163,21 @@ export default function PhonePeekApp() {
     setHomePage(0);
     setBootError('');
     setBootStep(0);
+    /* v4.9.100 行动日志基线 + 本会话已翻过的 App 清零（退出时拿增量判断要不要让 TA 主动发消息） */
+    try {
+      sessionActBaseRef.current = peekActionCount(c.id);
+    } catch {
+      sessionActBaseRef.current = 0;
+    }
+    sessionOpenedRef.current = new Set();
+    /* v4.9.103 已读水位读入（上次会话看过的消息不重新亮灯） */
+    try {
+      setBadgeRead(kvGet<Partial<Record<AppId, number>>>(peekBadgeReadKey(c.id)) ?? {});
+    } catch {
+      setBadgeRead({});
+    }
+    /* 记住这次看的是谁（生成完成弹窗「去看看」退出后也能重新进 TA 手机） */
+    lastContactRef.current = c;
     const real = readRealChats(c.id);
     setRealMsgs(real.msgs);
     setRealSource(real.source);
@@ -1032,8 +1221,8 @@ export default function PhonePeekApp() {
       kvSet(peekPackKey(c.id), merged);
       setPack(merged);
       /* v4.9.96 机主令「让他可以返回，我去玩别的，他继续生成，生成完给我一个提示」：
-       * boot 期点过「先去逛逛」→ 人已经在 TA 手机里玩了，不接回 boot——内容落盘 + 胶囊提醒 */
-      if (bootBgRef.current) setDoneNotice(`${charName || name}的手机内容生成好了，随便逛`);
+       * boot 期点过「先去逛逛」→ 人已经在 TA 手机里玩了，不接回 boot——内容落盘 + 弹窗提醒 */
+      if (bootBgRef.current) setDonePopup({ label: `${charName || name}的手机内容生成好了，随便逛` });
       else setStage('phone');
     } catch (err) {
       const msg = err instanceof Error ? err.message : '生成失败';
@@ -1064,10 +1253,24 @@ export default function PhonePeekApp() {
           kvDelByPrefix(`phone-peek-peerchat-v1:${contact.id}:sms:`);
         }
       } catch { /* 清理失败不阻塞换批 */ }
+      /* v4.9.103 换一批重造了这段 → 对应 App 的已读水位清零（新内容重新亮灯） */
+      const badgeApp = SECTION_BADGE_APP[section];
+      if (badgeApp) {
+        const cid = contact.id;
+        setBadgeRead((prev) => {
+          if (!(badgeApp in prev)) return prev;
+          const next = { ...prev };
+          delete next[badgeApp];
+          try {
+            kvSet(peekBadgeReadKey(cid), next);
+          } catch { /* kv 失败不阻塞 */ }
+          return next;
+        });
+      }
       kvSet(peekPackKey(contact.id), merged);
       setPack(merged);
       setGenError('');
-      setDoneNotice(`TA的${PEEK_SECTION_LABELS[section] ?? '手机'}已换好一批`);
+      setDonePopup({ label: `TA的${PEEK_SECTION_LABELS[section] ?? '手机'}已换好一批`, go: PEEK_SECTION_APP[section] });
     } catch (err) {
       setGenError(`换一批没成功：${err instanceof Error ? err.message : '生成失败，再试一次'}`);
     }
@@ -1086,7 +1289,7 @@ export default function PhonePeekApp() {
       kvSet(peekPackKey(contact.id), merged);
       setPack(merged);
       setGenError('');
-      setDoneNotice(`TA的${PEEK_APP_NAMES[appId] ?? '这个App'}已换好一批`);
+      setDonePopup({ label: `TA的${PEEK_APP_NAMES[appId] ?? '这个App'}已换好一批`, go: APP_MAP[appId] ? (appId as AppId) : undefined });
     } catch (err) {
       setGenError(`换一批没成功：${err instanceof Error ? err.message : '生成失败，再试一次'}`);
     }
@@ -1107,9 +1310,14 @@ export default function PhonePeekApp() {
         kvDelByPrefix(`phone-peek-peerchat-v1:${contact.id}:wx:`);
         kvDelByPrefix(`phone-peek-peerchat-v1:${contact.id}:sms:`);
       } catch { /* 清理失败不阻塞 */ }
+      /* v4.9.103 整包重造 → 已读水位全部清零 */
+      try {
+        kvSet(peekBadgeReadKey(contact.id), {});
+      } catch { /* kv 失败不阻塞 */ }
+      setBadgeRead({});
       kvSet(peekPackKey(contact.id), merged);
       setPack(merged);
-      setDoneNotice('TA的手机内容重新生成好了');
+      setDonePopup({ label: 'TA的手机内容重新生成好了' });
     } catch (err) {
       setGenError(`重新生成没成功：${err instanceof Error ? err.message : '生成失败，再试一次'}`);
     }
@@ -1165,20 +1373,76 @@ export default function PhonePeekApp() {
 
   // ---------- 渲染辅助 ----------
 
+  /* v4.9.100 机主令「我查他手机让他知道，他可以主动来发消息」：进 TA 手机时记下行动日志
+   * 基线，退出时对比——这次翻手机干过事（发消息/翻App/输错密码…）就让 TA 主动发一条
+   * 微信过来（fireProactiveNudge 幂等：同一天只主动一次，按人设决定语气） */
+  const sessionActBaseRef = useRef(0);
+  const sessionOpenedRef = useRef<Set<AppId>>(new Set());
+  const fireTaPeekNudge = useCallback((cid: string, why: string) => {
+    void (async () => {
+      try {
+        const { fireProactiveNudge } = await import('@/lib/ios/proactive-msg');
+        await fireProactiveNudge('wx', cid, {
+          dedupeKey: `peek-notice-${cid}-${new Date().toISOString().slice(0, 10)}`,
+          context: why,
+          dailyCap: 2,
+        });
+      } catch { /* 主动消息失败不阻塞退出 */ }
+    })();
+  }, []);
+
   const backToPick = useCallback(() => {
+    /* 退出前看这次干了什么没：行动日志有增量 → TA 按人设主动发一条消息过来（微信里能看到） */
+    if (contact) {
+      try {
+        const nowCount = peekActionCount(contact.id);
+        if (nowCount > sessionActBaseRef.current) {
+          const acts = peekActionLines(contact.id, 3);
+          fireTaPeekNudge(
+            contact.id,
+            `你刚才发现你的手机被对象（你的恋人）翻过了，TA做了这些：${acts.join('；')}。你其实都知道（TA是你最亲近的人，你手机里也没啥见不得人的），按你的人设与你们此刻的相处状态，主动在微信里发一条消息给对象——可以打趣/假装刚发现/吃醋要哄/毫不在意继续聊别的，一两句话就够，别罗列清单别太正式`,
+          );
+        }
+      } catch { /* 日志读失败不阻塞退出 */ }
+    }
     setStage('pick');
     setSubPage(null);
     setSpotOpen(false);
     setLocked(false);
     setPack(null);
     setContact(null);
-  }, []);
+  }, [contact, fireTaPeekNudge]);
 
-  /** 打开 TA 手机里的一个 App（从主屏图标 / Dock / 小组件 / Spotlight；相机胶卷跳相册等页内也用它） */
+  /** 打开 TA 手机里的一个 App（从主屏图标 / Dock / 小组件 / Spotlight；相机胶卷跳相册等页内也用它）。
+   *  v4.9.100 机主令「我查了什么让他知道」：每个 App 首次打开记一条行动日志
+   *  （同一会话重复进同一个 App 不重复记，防日志被刷满）；TA 在真实聊天里都知道。
+   *  v4.9.103 机主令「角标点进去不消失」：打开微信/电话/信息 = 把当次角标记成已读——
+   *  红点当场清零；之后真来了新消息（数量超过已读水位）才重新亮。 */
   const openTaApp = useCallback((id: AppId) => {
     setSpotOpen(false);
     setSubPage(id);
-  }, []);
+    try {
+      if (contact && BADGE_APPS.includes(id)) {
+        const cur = taBadgesOf(pack, realMsgs)[id] ?? 0;
+        if (cur > (badgeRead[id] ?? 0)) {
+          const cid = contact.id;
+          setBadgeRead((prev) => {
+            const next = { ...prev, [id]: Math.max(prev[id] ?? 0, cur) };
+            try {
+              kvSet(peekBadgeReadKey(cid), next);
+            } catch { /* kv 失败不阻塞 */ }
+            return next;
+          });
+        }
+      }
+      if (contact && !sessionOpenedRef.current.has(id)) {
+        sessionOpenedRef.current.add(id);
+        const appName = APP_MAP[id]?.name;
+        /* v4.9.101 内容级感知：敏感 App 记具体翻了什么（TA 在真实聊天里知道的细节更立体） */
+        if (appName) pushPeekAction(contact.id, `打开了你的「${appName}」${APP_PEEK_DETAIL[id] ?? '翻看了一番'}`);
+      }
+    } catch { /* 日志失败不阻塞 */ }
+  }, [badgeRead, contact, pack, realMsgs]);
 
   /** v4.9.88 壁纸 kv 读改写（保住另一槽位的图）：patch 合并进当前存储值再落 kv + state */
   const patchWall = useCallback((patch: Partial<PeekWallState>) => {
@@ -1229,6 +1493,22 @@ export default function PhonePeekApp() {
     return out.slice(0, 2);
   }, [me.name, pack?.calls, realMsgs]);
 
+  /* v4.9.101 TA 通知中心 + 主屏未读角标：与锁屏通知同一数据源的聚合视图——
+   * 机主最新微信 > 好友微信未读 > 未接来电 > 短信；角标数即对应未读条数
+   * （机主名走真名链 ownerNameReal，与聊天标签/人设 userName 同口径） */
+  const ncAll = useMemo(() => taNoticesOf(pack, realMsgs, ownerNameReal || '机主'), [ownerNameReal, pack, realMsgs]);
+  const ncActive = useMemo(() => ncAll.filter((n) => !ncDismissed.includes(n.key)), [ncAll, ncDismissed]);
+  /* v4.9.103 角标 = 当前未读 - 已读水位（点进 App 消息的水位后不再亮） */
+  const taBadges = useMemo(() => {
+    const raw = taBadgesOf(pack, realMsgs);
+    const out: Partial<Record<AppId, number>> = {};
+    for (const id of BADGE_APPS) {
+      const shown = (raw[id] ?? 0) - (badgeRead[id] ?? 0);
+      if (shown > 0) out[id] = shown;
+    }
+    return out;
+  }, [badgeRead, pack, realMsgs]);
+
   const ctx: PeekPageCtx | null = useMemo(() => {
     if (!contact || !pack || !charName) return null;
     return {
@@ -1257,7 +1537,7 @@ export default function PhonePeekApp() {
   // ---------- 翻页手势与页点（滑动 + 页点/搜索胶囊互换，同机主主屏交互） ----------
 
   const trackRef = useRef<HTMLDivElement | null>(null);
-  const swipe = useRef<{ x0: number; active: boolean } | null>(null);
+  const swipe = useRef<{ x0: number; y0: number; topZone: boolean; active: boolean } | null>(null);
   const suppressClick = useRef(false);
   const dotsTimer = useRef<number | null>(null);
   const showDots = useCallback(() => {
@@ -1278,6 +1558,66 @@ export default function PhonePeekApp() {
 
   // ---------------- 入口页 ----------------
 
+  /* v4.9.100 生成完成弹窗（取消 / 去看看）：两阶段共用一个节点——
+   *  · 在 TA 手机屏内：去看看直接打开刚换好的那个 App；
+   *  · 已退出到联系人选择页：还记得刚才看的是谁（lastContactRef），去看看重新进 TA 的手机再开 App */
+  const lastContactRef = useRef<ContactRecord | null>(null);
+  const donePopupNode = donePopup ? (
+    <div
+      role="dialog"
+      aria-label="生成完成"
+      data-testid="peek-done-popup"
+      className="absolute inset-0 z-[95] flex items-center justify-center bg-black/45 px-8 backdrop-blur-sm"
+      onClick={() => setDonePopup(null)}
+    >
+      <div
+        className="w-full max-w-[340px] overflow-hidden rounded-[22px] bg-white/95 shadow-2xl ring-1 ring-black/[0.06] backdrop-blur-2xl dark:bg-[#1C1C1E]/95 dark:ring-white/[0.08]"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="px-5 pb-1 pt-5 text-center">
+          <span className="mx-auto mb-2.5 flex h-11 w-11 items-center justify-center rounded-full bg-[#07C160]/10 text-[#07C160]">
+            <CheckCircle2 className="h-6 w-6" strokeWidth={2} aria-hidden="true" />
+          </span>
+          <p className="text-[15.5px] font-semibold leading-snug text-foreground" data-testid="peek-done-popup-label">{donePopup.label}</p>
+          <p className="mt-1 pb-2 text-[12px] text-muted-foreground">不着急，想看的时候再去</p>
+        </div>
+        <div className="flex border-t border-black/[0.06] dark:border-white/[0.08]">
+          <button
+            type="button"
+            aria-label="取消"
+            data-testid="peek-done-popup-cancel"
+            onClick={() => setDonePopup(null)}
+            className="flex-1 py-3.5 text-[14.5px] font-medium text-muted-foreground transition active:bg-black/[0.04] dark:active:bg-white/[0.06]"
+          >
+            取消
+          </button>
+          <button
+            type="button"
+            aria-label="去看看"
+            data-testid="peek-done-popup-go"
+            onClick={() => {
+              const go = donePopup.go;
+              const target = contact ?? lastContactRef.current;
+              setDonePopup(null);
+              if (stage === 'phone') {
+                if (go) openTaApp(go);
+                return;
+            }
+            if (target) {
+              void openPhone(target).then(() => {
+                if (go) openTaApp(go);
+              });
+            }
+            }}
+            className="flex-1 border-l border-black/[0.06] py-3.5 text-[14.5px] font-semibold text-[#0A84FF] transition active:bg-[#0A84FF]/[0.07] dark:border-white/[0.08] dark:text-[#0A84FF]"
+          >
+            去看看
+          </button>
+        </div>
+      </div>
+    </div>
+  ) : null;
+
   if (stage === 'pick') {
     return (
       <IOSScreen>
@@ -1285,7 +1625,7 @@ export default function PhonePeekApp() {
           <div className="mx-auto flex w-full max-w-[520px] items-end justify-between">
           <div>
             <h1 className="text-[26px] font-bold tracking-tight">查手机</h1>
-            <p className={`mt-1 text-[12px] ${INK_SOFT}`}>选一位 AI 联系人，翻翻 TA 的手机</p>
+            {/* v4.9.102 机主令「『选一位A联系人，翻翻 TA的手机』删除」：副标题整体退役 */}
           </div>
           <button
             type="button"
@@ -1297,7 +1637,7 @@ export default function PhonePeekApp() {
           </button>
           </div>
         </div>
-        <div className="mx-auto min-h-0 w-full max-w-[520px] flex-1 overflow-y-auto overscroll-contain px-4 pb-8 pt-2">
+        <div className="mx-auto min-h-0 w-full max-w-[520px] flex-1 overflow-y-auto overscroll-contain px-4 pb-8 pt-3">
           {contacts.length === 0 ? (
             <div className={`mt-12 rounded-[22px] px-6 py-10 text-center ${GLASS_SOFT}`}>
               <div className={`mx-auto flex h-14 w-14 items-center justify-center rounded-2xl ${GLASS}`}>
@@ -1307,39 +1647,32 @@ export default function PhonePeekApp() {
               <p className={`mt-1 text-[12px] ${INK_SOFT}`}>先去「联系人」App 创建一个 AI 角色吧</p>
             </div>
           ) : (
-            <div className="flex flex-col gap-2.5">
+            /* v4.9.102 机主令「一行让他两个人，简约美观」：横向胶囊列表退役——
+             * 改两列纵向人物卡（头像居中放大 + 名字 + 身份一行小字），一行两人 */
+            <div className="grid grid-cols-2 gap-3" data-testid="peek-pick-grid">
               {contacts.map((c) => {
                 const av = avatarFor(c, 'wx') ?? avatarFor(c, 'sms') ?? c.avatar;
                 return (
                   <button
                     key={c.id}
                     type="button"
+                    aria-label={`查看${displayNameOf(c, 'wx') || c.name}的手机`}
                     onClick={() => void openPhone(c)}
-                    className={`flex w-full items-center gap-3 rounded-[22px] p-3.5 text-left transition active:scale-[0.98] ${GLASS}`}
+                    className={`flex flex-col items-center gap-3 rounded-[22px] px-3 pb-5 pt-6 text-center transition active:scale-[0.97] ${GLASS}`}
                   >
                     {av ? (
                       // eslint-disable-next-line @next/next/no-img-element
-                      <img src={av} alt="" className="h-12 w-12 shrink-0 rounded-full object-cover ring-1 ring-black/5" />
+                      <img src={av} alt="" className="h-14 w-14 shrink-0 rounded-full object-cover ring-1 ring-black/5" />
                     ) : (
-                      <DefaultAvatar size={48} className="shrink-0" />
+                      <DefaultAvatar size={56} className="shrink-0" />
                     )}
-                    <div className="min-w-0 flex-1">
+                    <div className="w-full min-w-0">
                       <p className={`truncate text-[15px] font-semibold ${INK}`}>{displayNameOf(c, 'wx') || c.name}</p>
-                      <div className="mt-1 flex items-center gap-1.5">
-                        <span className={`rounded-full bg-black/[0.05] px-2 py-0.5 text-[10.5px] ${INK_SOFT} dark:bg-white/10`}>
-                          {c.kind === 'npc' ? '配角' : c.relation || 'AI 角色'}
-                        </span>
-                        {c.occupation ? (
-                          <span className={`rounded-full bg-black/[0.05] px-2 py-0.5 text-[10.5px] ${INK_SOFT} dark:bg-white/10`}>
-                            {c.occupation}
-                          </span>
-                        ) : null}
-                      </div>
+                      <p className={`mt-1 truncate text-[11.5px] ${INK_SOFT}`}>
+                        {c.kind === 'npc' ? '配角' : c.relation || 'AI 角色'}
+                        {c.occupation ? ` · ${c.occupation}` : ''}
+                      </p>
                     </div>
-                    <span className={`flex shrink-0 items-center gap-1 rounded-full px-3 py-1.5 text-[11px] font-medium ${GLASS_SOFT} ${INK_SOFT}`}>
-                      TA 的手机
-                      <ChevronRight className="h-3.5 w-3.5" />
-                    </span>
                   </button>
                 );
               })}
@@ -1347,18 +1680,17 @@ export default function PhonePeekApp() {
             </div>
           )}
         </div>
-        {/* v4.9.96 后台生成完成提醒也覆盖联系人选择页（退出 TA 手机后生成完也收得到） */}
-        {(genError || doneNotice) && (
+        {/* v4.9.100 生成完成弹窗也覆盖联系人选择页（退出 TA 手机后生成完也收得到——去看看重新进 TA 手机） */}
+        {genError && (
           <div
-            role={genError ? 'alert' : 'status'}
-            data-testid={genError ? 'peek-gen-error' : 'peek-done-notice'}
-            className={`absolute left-1/2 top-[64px] z-[90] w-[86%] max-w-[420px] -translate-x-1/2 rounded-[16px] border border-white/25 px-4 py-2.5 text-center text-[12.5px] leading-relaxed text-white shadow-xl backdrop-blur-xl ${
-              genError ? 'bg-black/70' : 'bg-[#07C160]/90 font-medium'
-            }`}
+            role="alert"
+            data-testid="peek-gen-error"
+            className="absolute left-1/2 top-[64px] z-[90] w-[86%] max-w-[420px] -translate-x-1/2 rounded-[16px] border border-white/25 bg-black/70 px-4 py-2.5 text-center text-[12.5px] leading-relaxed text-white shadow-xl backdrop-blur-xl"
           >
-            {genError || doneNotice}
+            {genError}
           </div>
         )}
+        {donePopupNode}
       </IOSScreen>
     );
   }
@@ -2024,6 +2356,7 @@ export default function PhonePeekApp() {
   const renderHomeAppIcon = (id: AppId) => {
     const app = APP_MAP[id];
     if (!app) return null;
+    const badge = taBadges[id];
     return (
       <button
         key={id}
@@ -2032,8 +2365,11 @@ export default function PhonePeekApp() {
         onClick={() => openTaApp(id)}
         className="flex w-[68px] flex-col items-center gap-[5px] transition-transform duration-150 active:scale-90"
       >
-        <span className="block h-[60px] w-[60px] overflow-hidden rounded-[15px]">
-          <AppIconById id={id} style={look.iconStyle} />
+        <span className="relative block h-[60px] w-[60px]">
+          <span className="block h-full w-full overflow-hidden rounded-[15px]">
+            <AppIconById id={id} style={look.iconStyle} />
+          </span>
+          {badge ? <HomeBadge n={badge} testId={`peek-badge-${id}`} /> : null}
         </span>
         <span className={`max-w-[74px] truncate text-center text-[11px] font-medium leading-none ${WALL_TEXT}`}>
           {app.name}
@@ -2045,15 +2381,23 @@ export default function PhonePeekApp() {
   const onViewportDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     suppressClick.current = false; // 新手势清场：上一轮翻页残留不再误吃本次点击
-    swipe.current = { x0: e.clientX, active: true };
+    /* v4.9.101：记下起点 y 与「顶部区」标记——主屏顶部竖向下拉呼出通知中心 */
+    const rect = e.currentTarget.getBoundingClientRect();
+    swipe.current = { x0: e.clientX, y0: e.clientY, topZone: e.clientY - rect.top < 116, active: true };
   };
   const onViewportUp = (e: React.PointerEvent<HTMLDivElement>) => {
     const s = swipe.current;
     swipe.current = null;
     if (!s || !s.active) return;
     const dx = e.clientX - s.x0;
+    const dy = e.clientY - s.y0;
     if (Math.abs(dx) > 12) suppressClick.current = true; // 翻页手势不吃图标点击
-    if (Math.abs(dx) > 36) flipTo(homePage + (dx < 0 ? 1 : -1));
+    /* v4.9.101 TA 通知中心：顶部下拉 >64px 且竖向占优 → 呼出（横滑翻页只在水平占优时生效，两个手势互不抢） */
+    if (s.topZone && dy > 64 && dy > Math.abs(dx) * 1.4) {
+      setNcOpen(true);
+      return;
+    }
+    if (Math.abs(dx) > 36 && Math.abs(dx) > Math.abs(dy)) flipTo(homePage + (dx < 0 ? 1 : -1));
   };
   const onViewportClickCapture = (e: React.SyntheticEvent) => {
     if (suppressClick.current) {
@@ -2083,19 +2427,11 @@ export default function PhonePeekApp() {
           {genError}
         </div>
       )}
-      {/* v4.9.96 后台生成完成提醒（绿胶囊；退出到联系人选择页也收得到） */}
-      {doneNotice && (
-        <div
-          role="status"
-          data-testid="peek-done-notice"
-          className="absolute left-1/2 top-[64px] z-[90] w-[86%] max-w-[420px] -translate-x-1/2 rounded-[16px] border border-white/25 bg-[#07C160]/90 px-4 py-2.5 text-center text-[12.5px] font-medium leading-relaxed text-white shadow-xl backdrop-blur-xl"
-        >
-          {doneNotice}
-        </div>
-      )}
+      {/* v4.9.100 生成完成弹窗（取消/去看看）盖在 TA 手机屏上 */}
+      {donePopupNode}
       {/* v4.9.98 时段切换推送（机主令「TA 每换一个时段，绿胶囊提醒 TA 换成在做什么了」）——
           点击直达健康 App「当前事件」页；只在 TA 手机屏内出现（锁屏时不弹） */}
-      {stage === 'phone' && slotPush && !doneNotice && (
+      {stage === 'phone' && slotPush && !donePopup && (
         <button
           type="button"
           role="status"
@@ -2111,6 +2447,77 @@ export default function PhonePeekApp() {
           <span className="truncate">{slotPush}</span>
         </button>
       )}
+      {/* v4.9.101 TA 通知中心：主屏顶部下拉 / 顶栏铃铛呼出——iOS 同款大时钟头部 +
+          通知卡列表（与锁屏通知同一数据源：机主微信/好友未读/未接来电/短信），
+          点卡直达对应 App，「清空通知」本次会话内收起；点空白处收起 */}
+      {stage === 'phone' && ncOpen && !locked && (
+        <div
+          role="dialog"
+          aria-label="通知中心"
+          data-testid="peek-nc-panel"
+          className="absolute inset-0 z-[94] flex flex-col bg-black/35 backdrop-blur-2xl"
+          onClick={() => setNcOpen(false)}
+        >
+          <button
+            type="button"
+            aria-label="收起通知中心"
+            data-testid="peek-nc-close"
+            onClick={() => setNcOpen(false)}
+            className="absolute right-4 top-[64px] z-10 flex h-8 w-8 items-center justify-center rounded-full bg-white/20 text-white ring-1 ring-white/25 backdrop-blur-xl transition active:scale-90"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+          <div className="mx-auto w-full max-w-[520px] shrink-0 px-6 pt-[76px] text-center" onClick={(e) => e.stopPropagation()}>
+            <p className="text-[15px] font-medium tracking-[0.02em] text-white/90">
+              {clock ? `${formatSolarShort(clock)} · ${formatLunarDate(clock)}` : ''}
+            </p>
+            <p className="mt-1 text-[64px] font-semibold leading-[1.05] tracking-[-0.02em] tabular-nums text-white" style={{ textShadow: '0 2px 20px rgba(0,0,0,0.28)' }}>
+              {clock ? formatIOSTime(clock) : ''}
+            </p>
+            <p className="mt-1.5 text-[12.5px] font-medium text-white/75" data-testid="peek-nc-header">
+              TA 的通知中心 · 点通知直达
+            </p>
+          </div>
+          <div className="mx-auto flex min-h-0 w-full max-w-[520px] flex-1 flex-col gap-2 overflow-y-auto overscroll-contain px-4 pb-4 pt-2.5" onClick={(e) => e.stopPropagation()}>
+            {ncActive.length === 0 ? (
+              <p className="mt-14 shrink-0 text-center text-[14px] text-white/60" data-testid="peek-nc-empty">没有通知</p>
+            ) : ncActive.map((n, i) => (
+              <button
+                key={n.key}
+                type="button"
+                data-testid={`peek-nc-card-${i}`}
+                aria-label={`打开${n.appName}：${n.title}`}
+                onClick={() => { setNcOpen(false); openTaApp(n.appId); }}
+                className="flex w-full shrink-0 items-start gap-3 rounded-[18px] bg-white/95 p-3.5 text-left shadow-lg ring-1 ring-black/[0.04] backdrop-blur-xl transition active:scale-[0.98] dark:bg-[#1C1C1E]/95 dark:ring-white/[0.08]"
+              >
+                <span className="mt-[2px] block h-[38px] w-[38px] shrink-0 overflow-hidden rounded-[10px]">
+                  <AppIconById id={n.appId} style={look.iconStyle} />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-baseline justify-between gap-2">
+                    <span className="truncate text-[12px] font-semibold text-[#8a8f95]">{n.appName}</span>
+                    <span className="shrink-0 text-[11px] text-[#b0b5bb]">{n.when}</span>
+                  </span>
+                  <span className="mt-[3px] block truncate text-[14px] font-semibold text-[#22262b] dark:text-white">{n.title}</span>
+                  <span className="mt-[2px] block line-clamp-2 text-[13px] leading-[18px] text-[#5b6167] dark:text-[#a8adb2]">{n.text}</span>
+                </span>
+              </button>
+            ))}
+            {ncActive.length > 0 && (
+              <button
+                type="button"
+                aria-label="清空通知"
+                data-testid="peek-nc-clear"
+                onClick={() => setNcDismissed(ncAll.map((n) => n.key))}
+                className="mx-auto mt-1 flex shrink-0 items-center gap-1.5 rounded-full bg-white/20 px-4 py-2 text-[12.5px] font-medium text-white ring-1 ring-white/25 backdrop-blur-xl transition active:scale-95"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+                清空通知
+              </button>
+            )}
+          </div>
+        </div>
+      )}
       {wall?.src && (
         // eslint-disable-next-line @next/next/no-img-element
         <img src={wall.src} alt="" className="absolute inset-0 h-full w-full object-cover" />
@@ -2120,8 +2527,10 @@ export default function PhonePeekApp() {
       {/* v4.9.95 换一批转圈提示 + v4.9.96 机主令「重新生成以后让他可以返回，我去玩别的，
           他继续生成，生成完给我一个提示就好」：不再整屏虚化拦截点击——改顶部悬浮小胶囊
           （pointer-events-none 不挡任何操作，返回/切App/退出随便点），后台继续生成，
-          完成时 doneNotice 绿胶囊提醒；z-[70] 盖过子页与状态栏但不压 SpotLight 手势 */}
-      {stage === 'phone' && (busySection || busyApp) && (
+          完成时弹窗提醒。
+          v4.9.100 机主令「那个提示让他不要一直显示」：胶囊只亮 4.5s 即淡出（生成照跑不误）；
+          z-[70] 盖过子页与状态栏但不压 SpotLight 手势 */}
+      {stage === 'phone' && (busySection || busyApp) && veilVisible && (
         <div data-testid="peek-refresh-veil" className="pointer-events-none absolute inset-x-0 top-[58px] z-[70] flex justify-center">
           <div className="flex items-center gap-2 rounded-full border border-white/25 bg-black/70 px-3.5 py-2 shadow-xl backdrop-blur-xl">
             <Loader2 className="h-3.5 w-3.5 animate-spin text-white/90" strokeWidth={2.2} aria-hidden="true" />
@@ -2148,11 +2557,21 @@ export default function PhonePeekApp() {
               onPointerCancel={() => { swipe.current = null; }}
               onClickCapture={onViewportClickCapture}
             >
-              {/* 顶部悬浮胶囊行（全局状态栏正下方）：TA 的身份胶囊 + 退出胶囊。绝对定位悬浮在
-                  grid 的机主同款 pt-[72px] 顶垫带内——「与 grid 顶垫合并空间」不占额外行，
-                  小组件带（物理 y=54+72）不受遮挡；胶囊可点、空白处 pointer-events 穿透可滑翻页 */}
-              <div className="pointer-events-none absolute inset-x-0 top-0 z-20 mx-auto flex w-full max-w-[520px] items-center justify-between px-4 pt-1.5">
-                <div className={`pointer-events-auto flex items-center gap-2 rounded-full py-1.5 pl-1.5 pr-3.5 ${WALL_PILL}`}>
+              {/* 顶部悬浮胶囊行（全局状态栏正下方）。v4.9.102 机主令「主界面右上角的6条通知删除，
+                  退出按钮删除，点击左上角的xx的手机退出」：通知入口胶囊与退出胶囊整体退役——
+                  左上角「TA 的手机」身份胶囊本身变按钮（点按 = backToPick 退出回联系人选择，
+                  退出前的行动增量感知照旧走）；通知中心只保留主屏顶部下拉手势呼出（iOS 同款）。
+                  绝对定位悬浮在 grid 的机主同款 pt-[72px] 顶垫带内不占额外行；胶囊可点、
+                  空白处 pointer-events 穿透可滑翻页 */}
+              <div className="pointer-events-none absolute inset-x-0 top-0 z-20 mx-auto flex w-full max-w-[520px] items-center justify-start px-4 pt-1.5">
+                <button
+                  type="button"
+                  aria-label={`${charName} 的手机，点按退出回到联系人选择`}
+                  data-testid="peek-exit-pill"
+                  title="点按退出 TA 的手机"
+                  onClick={backToPick}
+                  className={`pointer-events-auto flex items-center gap-2 rounded-full py-1.5 pl-1.5 pr-3.5 transition active:scale-95 ${WALL_PILL}`}
+                >
                   {taAvatar ? (
                     // eslint-disable-next-line @next/next/no-img-element
                     <img src={taAvatar} alt="" className="h-[22px] w-[22px] rounded-full object-cover" />
@@ -2163,15 +2582,6 @@ export default function PhonePeekApp() {
                     <Heart className="h-3 w-3 fill-white/80 text-white/80" />
                     {charName} 的手机
                   </span>
-                </div>
-                <button
-                  type="button"
-                  aria-label="退出 TA 的手机，返回联系人选择"
-                  onClick={backToPick}
-                  className={`pointer-events-auto flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px] font-medium text-white transition active:scale-95 ${WALL_PILL}`}
-                >
-                  <LogOut className="h-3.5 w-3.5" strokeWidth={2.4} />
-                  退出
                 </button>
               </div>
               <div
@@ -2318,6 +2728,7 @@ export default function PhonePeekApp() {
                 {DOCK_IDS.map((id) => {
                   const app = APP_MAP[id];
                   if (!app) return null;
+                  const badge = taBadges[id];
                   return (
                     <button
                       key={id}
@@ -2329,6 +2740,7 @@ export default function PhonePeekApp() {
                       <span className="block h-full w-full overflow-hidden rounded-[15px]">
                         <AppIconById id={id} style={look.iconStyle} />
                       </span>
+                      {badge ? <HomeBadge n={badge} testId={`peek-badge-${id}`} /> : null}
                     </button>
                   );
                 })}
@@ -2368,6 +2780,19 @@ export default function PhonePeekApp() {
             hint={lockHint}
             onUnlock={onTaUnlock}
             onExit={backToPick}
+            /* v4.9.100 机主令「我输错密码也让他知道」：输错记行动日志（首次记一条不刷屏），
+                连错 2 次当场让 TA 发一条微信过来（按人设打趣/质问；同日只主动一次） */
+            onWrongPwd={(fails) => {
+              try {
+                if (fails === 1) pushPeekAction(contact.id, '试图解锁你的手机，把锁屏密码输错了');
+                if (fails === 2) {
+                  fireTaPeekNudge(
+                    contact.id,
+                    '你对象刚才想看你的手机，在锁屏上把你的密码输错了两次。按你的人设与你们此刻的相处状态，主动在微信里发一条消息给对象——可以打趣「猜不中我密码吧」/吃醋/大方把密码告诉TA/就是卖关子不说，一两句话就够，别太正式',
+                  );
+                }
+              } catch { /* 日志失败不阻塞 */ }
+            }}
           />
         )}
       </AnimatePresence>

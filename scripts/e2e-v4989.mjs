@@ -219,9 +219,9 @@ async function main() {
   };
   await openPeekApp();
 
-  // ① 选择页：开关在、提示删
+  // ① 选择页：v4.9.90 机主令「TA 的手机锁屏开关删除，不需要开关」——开关行应已退役
   t('选择页显示 TA 阿萌', (await peekWin.getByRole('button', { name: /阿萌/ }).count()) > 0);
-  t('选择页有锁屏开关行', (await peekWin.getByText('TA 的手机锁屏', { exact: true }).count()) > 0);
+  t('选择页锁屏开关已删（v4.9.90 机主令）', (await peekWin.getByText('TA 的手机锁屏', { exact: true }).count()) === 0);
   t('锁屏开关说明提示已删', (await peekWin.getByText('去问 TA 也许能问到').count()) === 0);
   t('选择页页脚 AI 提示已删', (await peekWin.getByText('TA 手机里的内容由 AI 按人设与你们的记忆生成').count()) === 0);
 
@@ -252,9 +252,12 @@ async function main() {
   t('「替TA回一句」占位符已删', (await peekWin.getByText('替 TA 回一句，或说说你是谁').count()) === 0);
   await page.screenshot({ path: '/tmp/v4989-2-wx-chat-media.png' });
 
-  // 语音气泡可点（speechSynthesis 兜底播放）
-  const voiceBtn = peekWin.getByTestId('peek-chat-bubble-voice').first().locator('button[aria-label="播放语音"]');
-  t('语音气泡可播放', (await voiceBtn.count()) > 0);
+  // 语音气泡可点（v4.9.100 起气泡本体就是播放钮——机主同款几何，点气泡任意处播/停）
+  const voiceBtn = peekWin.getByTestId('peek-chat-bubble-voice').first();
+  const voiceIsBtn = (await voiceBtn.evaluate((el) => el.tagName)).toLowerCase() === 'button';
+  t('语音气泡本身是播放钮（机主同款）', voiceIsBtn);
+  const voiceAria = (await voiceBtn.getAttribute('aria-label')) ?? '';
+  t('语音气泡可播放（aria 播放语音）', /播放语音|暂停语音/.test(voiceAria), voiceAria);
 
   // 返回微信主页 → 我页提示
   await peekWin.getByRole('button', { name: '返回会话列表' }).click();

@@ -1,24 +1,17 @@
 'use client';
 
 /**
- * v4.9.97 查手机新增「实时状态」App（机主令五板块）；
- * v4.9.98 机主令「把实时状态 App 变成健康 APP + 界面再美化」——更名「健康」并整体
- * 换 Apple Health 风格：systemGray6 灰底 + 白卡去蓝描边 + 五板块专属色（轨迹橙/生理粉/
- * 事件靛/设备青/活动绿，与 Apple 健康分类色同源）；生理页新增异常红色关怀提示；导出
- * computeStatusMetrics / mapPointsOf / openPeekStatusAt / peekStatusSlotNow 供
- * PhonePeekApp 主屏小组件与时段推送复用。原 v4.9.97 五板块：
- *   1. 看看TA在哪里（轨迹）：伪地图今日行动路径 + 步数/移动距离/外出时长 + 停留点安排 +
- *      近三天轨迹概览（最常停留点/最高步数日/生活规律）
- *   2. 看看TA最近怎么样（生理）：睡眠时长（深睡/浅睡/REM/梦境记录）+ 心率/精力/情绪/压力 +
- *      今日摄入/消耗 + 近三天趋势 + HRV/血氧/呼吸/体温/静息心率/水分
- *   3. 看看TA在做什么！（当前事件）：事情内容/时间/位置/详情 + 当前瞬间图片快照（AI 绘制）+
- *      事件相关记录 + 使用手机频率 + 事件影响和当下心声
- *   4. 看看TA的手机设备状态：电量/Wi-Fi/手机状态 + 使用时长/常用APP/APP分布 + 活跃时长/电量变化
- *   5. 看看TA这几天都在干嘛（活动记录）：手机使用轨迹+日常活动，可看当天和近三天
- *
- * 数据口径：人味内容（事件池/梦境/心声/常去点/活动记录/三餐）= status 段 LLM 生成（缺段自动
- * 懒生成，与 browser 段同机制）；数值类（步数/心率/睡眠结构/HRV/电量…）= 联系人 id + 日期
- * 本地哈希稳定生成——当天刷新不乱跳、隔天自然变化、零生成失败面（与屏幕使用时间同口径）。
+ * v4.9.102 机主令「查手机里面的健康APP所有界面都删除重建，iOS风格」——全文件重写。
+ * 设计语言贴 Apple 健康（iOS 17 同款）：
+ *   · 大标题导航：顶栏 = 返回（iOS 蓝「‹ 健康」）+ 换一批；下接 30px 粗体大标题 + 副标题
+ *   · 页底 systemGray6（#F2F2F7）；卡片纯白 rounded-[12px] 无描边无阴影（灰底上自然分明）
+ *   · 每张卡：小灰标签（secondaryLabel）+ 大号粗体数字（板块色）+ 迷你图表（Spark）
+ *   · 主页 = 「摘要」卡片流：TA 在线 hero 卡 + 足迹步数大卡（整宽）+ 身体/此刻/设备/动态双列小卡
+ *   · 五板块导航模型不变：点卡仍进详情（轨迹/生理/当前事件/设备/活动记录 + 停留详情独立页）
+ * 数据口径不变：人味内容（事件池/梦境/心声/常去点/活动/三餐）= status 段 LLM 生成（缺段自动懒
+ * 生成）；数值类（步数/心率/睡眠/HRV/电量…）= 联系人 id + 日期本地哈希稳定生成（当天刷新不乱跳）。
+ * 导出契约不变：computeStatusMetrics / mapPointsOf / openPeekStatusAt / peekStatusSlotNow /
+ * peekStatusSlotLabel（PhonePeekApp 主屏小组件、时段推送、Spotlight 共用同一口径）。
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -26,13 +19,14 @@ import {
   Activity, AlertCircle, BatteryFull, BedDouble, BookOpenCheck, Brain, ChevronLeft, ChevronRight, Clock3,
   Flame, Footprints, GlassWater, HeartPulse, MapPin, Map as MapIcon,
   Moon, Navigation, RefreshCw, Route, Signal, Smartphone, Sparkles, Thermometer,
+  History, Star,
   TrendingUp, UtensilsCrossed, Wifi, Wind, Zap,
 } from 'lucide-react';
 import { avatarFor, type ContactRecord } from '@/lib/contacts';
 import { generateCharacterPhoto, imgGenConfigReady } from '@/lib/imggen';
 import { useSettings } from '@/lib/ios/store';
 import { kvGet, kvSet } from '@/lib/ios/idb-kv';
-import type { PeekStatus, PeekStatusEvent } from '@/lib/phone-peek';
+import type { PeekStatus, PeekStatusEvent, PeekStatusSpot } from '@/lib/phone-peek';
 import type { PeekPageCtx } from './pages';
 import { DefaultAvatar } from '@/components/apps/default-avatar';
 
@@ -75,7 +69,7 @@ function useTaAvatar(contact: ContactRecord): string | null {
   return useMemo(() => avatarFor(contact, 'wx') ?? avatarFor(contact, 'sms') ?? contact.avatar, [contact]);
 }
 
-/** 当前时段（与 status 段 events 的 slot 对齐）；v4.9.98 导出供 PhonePeekApp 时段推送共用 */
+/** 当前时段（与 status 段 events 的 slot 对齐）；导出供 PhonePeekApp 时段推送共用 */
 export function peekStatusSlotNow(): string {
   const h = new Date().getHours();
   if (h < 11) return 'morning';
@@ -88,7 +82,7 @@ const SLOT_NOW = peekStatusSlotNow;
 const SLOT_LABEL: Record<string, string> = {
   morning: '早上', noon: '中午', afternoon: '下午', evening: '晚上', night: '深夜',
 };
-/** 时段中文名（v4.9.98 导出：时段推送胶囊文案用） */
+/** 时段中文名（导出：时段推送胶囊文案用） */
 export function peekStatusSlotLabel(slot: string): string {
   return SLOT_LABEL[slot] ?? '此刻';
 }
@@ -109,13 +103,25 @@ function range(seed: string, salt: number, min: number, max: number, step = 1): 
   return Math.min(max, Math.max(min, v));
 }
 
-/** 通用卡片样式（查手机 iOS 蓝白系，深色同适配） */
-const CARD =
-  'rounded-[16px] bg-white p-4 shadow-[0_1px_3px_rgba(0,0,0,0.06),0_6px_16px_rgba(0,0,0,0.04)] dark:bg-[#1C1C1E]';
+// ---------------- v4.9.102 iOS 设计 token（Apple 健康同款） ----------------
+
+/** iOS 卡：纯白 12px 圆角、无描边无阴影（systemGray6 灰底上自然分明）；深色 #1C1C1E */
+const CARD = 'rounded-[12px] bg-white dark:bg-[#1C1C1E]';
+/** iOS secondaryLabel：小灰标签 */
+const LABEL = 'text-[#8A8A8E] dark:text-zinc-400';
 const CHIP =
   'rounded-full bg-black/[0.05] px-2 py-0.5 text-[11px] font-medium text-foreground/70 dark:bg-white/10 dark:text-zinc-300';
+/** Apple 健康分类色（五板块沿用同源色，只上数字/图标/图表） */
+const HUES = { track: '#FF9500', health: '#FF2D55', event: '#5E5CE6', device: '#30B0C7', activity: '#34C759' };
 
-/** 全部本地哈希数值（一次算好，五子页共用；v4.9.98 导出供主屏 2x2 小组件复用同一口径） */
+/** 把 total 按哈希权重摊成 n 个点（主页迷你折线数据；同 id 同天稳定不跳） */
+function spreadSeries(id: string, key: string, total: number, n: number, salt: number): number[] {
+  const w = Array.from({ length: n }, (_, i) => 0.45 + (hashOf(`${id}|${key}|sp${i}`, salt) % 100) / 100);
+  const sum = w.reduce((a, b) => a + b, 0);
+  return w.map((x) => Math.max(1, Math.round((x / sum) * total)));
+}
+
+/** 全部本地哈希数值（一次算好，五子页共用；导出供主屏 2x2 小组件复用同一口径） */
 export function computeStatusMetrics(id: string, battery: number) {
   const t0 = dateKeyOf(0);
     const t1 = dateKeyOf(1);
@@ -232,28 +238,41 @@ function pickEvent(status: PeekStatus, slot: string): PeekStatusEvent | null {
 }
 
 // ============================================================================
-// 主组件：健康 App（主页 + 五个子页的容器与导航）
+// 主组件：健康 App（iOS 大标题导航 + 摘要主页 + 五个子页的容器）
 // ============================================================================
 
-type StatusTab = 'home' | 'track' | 'health' | 'event' | 'device' | 'activity';
+type StatusTab = 'home' | 'track' | 'health' | 'event' | 'device' | 'activity' | 'spot';
 export type { StatusTab };
 
-/**
- * v4.9.98 机主令「TA 主屏加 2x2 轨迹/事件桌面卡片」：主屏小组件点击后直达对应子页——
- * 模块级待开页（PeekStatusPage 挂载时取走一次即清空；openTaApp 每次新挂载，取的是最新值）
- */
+/** 模块级待开页（主屏 2x2 小组件点击直达对应子页；挂载时取走一次即清空） */
 let pendingStatusTab: StatusTab | null = null;
 export function openPeekStatusAt(tab: StatusTab) {
   pendingStatusTab = tab;
 }
 
+/** v4.9.102 大标题字典（iOS 健康短板块名 + 副标题） */
+const TAB_TITLES: Record<StatusTab, { big: string; sub: string }> = {
+  home: { big: '健康', sub: '' },
+  track: { big: '足迹', sub: 'TA 的位置与今日足迹' },
+  health: { big: '身体', sub: 'TA 最近怎么样' },
+  event: { big: '此刻', sub: 'TA 在做什么' },
+  device: { big: '设备', sub: 'TA 的手机设备状态' },
+  activity: { big: '动态', sub: 'TA 这几天都在干嘛' },
+  spot: { big: '停留详情', sub: 'TA 的常去地' },
+};
+
 export function PeekStatusPage({ ctx }: { ctx: PeekPageCtx }) {
-  const [toastMsg, showToast] = usePeekToast();
+  const [toastMsg] = usePeekToast();
   const [tab, setTab] = useState<StatusTab>(() => {
     const t = pendingStatusTab ?? 'home';
     pendingStatusTab = null;
     return t;
   });
+  const [spotIdx, setSpotIdx] = useState(0);
+  const openSpot = useCallback((i: number) => {
+    setSpotIdx(i);
+    setTab('spot');
+  }, []);
   const status = ctx.pack.status;
   const bootOk = ctx.pack.createdAt > 0;
   const busy = ctx.busySection === 'status';
@@ -279,31 +298,51 @@ export function PeekStatusPage({ ctx }: { ctx: PeekPageCtx }) {
 
   const nowEvent = useMemo(() => pickEvent(status, SLOT_NOW()), [status]);
 
-  /** 顶栏（主页 = 返回 TA 主屏；子页 = 返回主页；右上角换一批图标） */
+  /* v4.9.102 顶栏 = iOS 大标题导航：行1 返回（iOS 蓝「‹ 健康/主屏」）+ 换一批；
+   * 行2 30px 粗体大标题 + 副标题（主页带日期摘要，子页带板块说明）。
+   * aria 契约保留：主页「返回主屏」/子页「返回健康」/「换一批 TA 的健康数据」 */
+  const dateStr = useMemo(() => {
+    const d = new Date();
+    const wd = '日一二三四五六'[d.getDay()];
+    return `${d.getMonth() + 1}月${d.getDate()}日 星期${wd}`;
+  }, []);
+  const backLabel = tab === 'home' ? '主屏' : '健康';
+  const sub =
+    tab === 'home'
+      ? `${dateStr} · ${charName} 的摘要`
+      : tab === 'spot'
+        ? (status.spots[spotIdx]?.kind ? `${status.spots[spotIdx].kind} · ${status.spots[spotIdx].when || '常来'}` : TAB_TITLES.spot.sub)
+        : TAB_TITLES[tab].sub;
+
   const TopBar = ({ label, testid }: { label: string; testid: string }) => (
     <header
-      className="shrink-0 border-b border-black/[0.06] bg-white/85 pt-[54px] backdrop-blur-2xl dark:border-white/[0.08] dark:bg-[#1C1C1E]/90"
+      className="relative z-20 shrink-0 bg-[#F2F2F7]/92 pt-[54px] backdrop-blur-xl dark:bg-[#0D0D0F]/92"
       data-testid={testid}
     >
-      <div className="flex items-center gap-2 px-4 py-2">
+      <div className="flex h-[44px] items-center gap-1 px-1.5">
         <button
           type="button"
           aria-label={tab === 'home' ? '返回主屏' : '返回健康'}
-          onClick={() => (tab === 'home' ? ctx.onBack() : setTab('home'))}
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-foreground transition active:scale-90"
+          onClick={() => (tab === 'spot' ? setTab('track') : tab === 'home' ? ctx.onBack() : setTab('home'))}
+          className="flex h-9 shrink-0 items-center gap-0.5 pl-2 pr-2.5 text-[#0A84FF] transition active:opacity-50 dark:text-[#0984FF]"
         >
-          <ChevronLeft className="h-5 w-5" strokeWidth={2.4} aria-hidden="true" />
+          <ChevronLeft className="h-[22px] w-[22px]" strokeWidth={2.6} aria-hidden="true" />
+          <span className="text-[16px] font-normal leading-none">{backLabel}</span>
         </button>
-        <span className="min-w-0 flex-1 truncate text-[16px] font-semibold text-foreground">{label}</span>
+        <div className="min-w-0 flex-1" />
         <button
           type="button"
           aria-label="换一批 TA 的健康数据"
           disabled={busy}
           onClick={refresh}
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-foreground transition hover:bg-foreground/10 active:scale-90 disabled:opacity-50"
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[#0A84FF] transition hover:bg-black/[0.04] active:scale-90 disabled:opacity-50 dark:text-[#0984FF] dark:hover:bg-white/[0.08]"
         >
-          <RefreshCw className={`h-[18px] w-[18px] ${busy ? 'animate-spin' : ''}`} strokeWidth={2.2} aria-hidden="true" />
+          <RefreshCw className={`h-[19px] w-[19px] ${busy ? 'animate-spin' : ''}`} strokeWidth={2.2} aria-hidden="true" />
         </button>
+      </div>
+      <div className="px-4 pb-2.5 pt-px">
+        <h1 className="text-[30px] font-bold leading-9 tracking-[-0.02em] text-foreground dark:text-white">{label}</h1>
+        <p className={`mt-px text-[12.5px] leading-snug ${LABEL}`}>{sub}</p>
       </div>
     </header>
   );
@@ -312,13 +351,13 @@ export function PeekStatusPage({ ctx }: { ctx: PeekPageCtx }) {
   const PageBody = () => {
     if (empty) {
       return (
-        <div className="px-5 pt-5">
-          <div className="flex flex-col items-center gap-3 rounded-[16px] bg-white px-6 py-10 text-center shadow-[0_1px_3px_rgba(0,0,0,0.06),0_6px_16px_rgba(0,0,0,0.04)] dark:bg-[#1C1C1E]">
+        <div className="px-4 pt-4">
+          <div className={`${CARD} flex flex-col items-center gap-3 px-6 py-10 text-center`}>
             <Sparkles className="h-9 w-9 animate-pulse text-[#FF2D55] dark:text-[#FF6482]" strokeWidth={1.6} aria-hidden="true" />
             <p className="text-[15px] font-medium text-foreground/75">
               {busy ? `正在同步 ${charName} 的健康数据…` : bootOk ? `${charName} 的健康数据还没有生成成功` : 'TA 的手机内容还没有生成成功'}
             </p>
-            <p className="text-[12px] leading-relaxed text-muted-foreground">
+            <p className={`text-[12px] leading-relaxed ${LABEL}`}>
               轨迹 · 生理 · 正在做的事 · 手机状态 · 活动记录，生成完都在这儿
             </p>
           </div>
@@ -326,11 +365,15 @@ export function PeekStatusPage({ ctx }: { ctx: PeekPageCtx }) {
       );
     }
     switch (tab) {
-      case 'track': return <TrackPage ctx={ctx} m={m} />;
+      case 'track': return <TrackPage ctx={ctx} m={m} onOpenSpot={openSpot} />;
       case 'health': return <HealthPage ctx={ctx} m={m} />;
-      case 'event': return <EventPage ctx={ctx} m={m} nowEvent={nowEvent} onToast={showToast} />;
+      case 'event': return <EventPage ctx={ctx} m={m} nowEvent={nowEvent} />;
       case 'device': return <DevicePage ctx={ctx} m={m} />;
       case 'activity': return <ActivityPage ctx={ctx} m={m} />;
+      case 'spot': {
+        const spot = status.spots[spotIdx];
+        return spot ? <SpotDetailPage ctx={ctx} spot={spot} /> : <TrackPage ctx={ctx} m={m} onOpenSpot={openSpot} />;
+      }
       default: return (
         <HomePage
           ctx={ctx}
@@ -344,19 +387,12 @@ export function PeekStatusPage({ ctx }: { ctx: PeekPageCtx }) {
     }
   };
 
-  const titles: Record<StatusTab, string> = {
-    home: '健康',
-    track: '看看TA在哪里',
-    health: '看看TA最近怎么样',
-    event: '看看TA在做什么',
-    device: 'TA 的手机设备状态',
-    activity: '看看TA这几天都在干嘛',
-  };
-
   return (
-    <div className="peek-page-in relative flex h-full w-full flex-col overflow-hidden bg-[#F2F2F7] text-foreground dark:bg-[#0D0D0F]">
-      <TopBar label={titles[tab]} testid={`peek-status-topbar-${tab}`} />
-      <main className="thin-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain pb-[max(118px,calc(env(safe-area-inset-bottom)+92px))]">
+    <div
+      className="peek-page-in relative flex h-full w-full flex-col overflow-hidden bg-[#F2F2F7] text-foreground dark:bg-[#0D0D0F]"
+    >
+      <TopBar label={TAB_TITLES[tab].big} testid={`peek-status-topbar-${tab}`} />
+      <main className="thin-scrollbar relative z-10 min-h-0 flex-1 overflow-y-auto overscroll-contain pb-[max(118px,calc(env(safe-area-inset-bottom)+92px))]">
         <PageBody />
       </main>
       {toastMsg && <PeekToast msg={toastMsg} />}
@@ -365,8 +401,60 @@ export function PeekStatusPage({ ctx }: { ctx: PeekPageCtx }) {
 }
 
 // ============================================================================
-// 主页：TA 现在的头部卡 + 五大板块入口
+// 主页：iOS 健康「摘要」卡片流（TA 在线 hero + 足迹步数大卡 + 身体/此刻/设备/动态双列小卡）
 // ============================================================================
+
+/** 迷你折线（iOS 健康卡内小图表）：渐变面积 + 圆头折线；h 可调（大卡 44 / 双列小卡 30） */
+function Spark({ vals, color, sparkId, h = 44 }: { vals: number[]; color: string; sparkId: string; h?: number }) {
+  const n = vals.length;
+  const min = Math.min(...vals);
+  const max = Math.max(...vals);
+  const span = max - min || 1;
+  const pts = vals.map((v, i) => `${(i / Math.max(1, n - 1)) * 100},${38 - ((v - min) / span) * 30}`);
+  const gid = `pk-spark-${sparkId}`;
+  return (
+    <svg viewBox="0 0 100 44" preserveAspectRatio="none" className="block w-full" style={{ height: h }} aria-hidden="true">
+      <defs>
+        <linearGradient id={gid} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor={color} stopOpacity="0.30" />
+          <stop offset="100%" stopColor={color} stopOpacity="0.02" />
+        </linearGradient>
+      </defs>
+      <line x1="0" y1="43" x2="100" y2="43" stroke="currentColor" strokeWidth="1" vectorEffect="non-scaling-stroke" className="text-foreground/10" />
+      <polygon points={`0,44 ${pts.join(' ')} 100,44`} fill={`url(#${gid})`} />
+      <polyline
+        points={pts.join(' ')}
+        fill="none"
+        stroke={color}
+        strokeWidth="2.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        vectorEffect="non-scaling-stroke"
+      />
+    </svg>
+  );
+}
+
+/** 卡头：彩色小图标 + 板块名（iOS 健康卡片左上角样式） */
+function CardHead({ icon: Icon, hue, title, right }: { icon: typeof Footprints; hue: string; title: string; right?: string }) {
+  return (
+    <span className="flex items-center gap-1.5">
+      <Icon className="h-[17px] w-[17px] shrink-0" style={{ color: hue }} strokeWidth={2.2} aria-hidden="true" />
+      <span className="truncate text-[14px] font-semibold leading-none text-foreground dark:text-white">{title}</span>
+      {right ? <span className={`ml-auto shrink-0 text-[11px] font-medium leading-none ${LABEL}`}>{right}</span> : null}
+    </span>
+  );
+}
+
+/** 图表脚注（标签 + 右侧说明；e2e 五折线标签契约在这里） */
+function ChartFoot({ label, right }: { label: string; right?: string }) {
+  return (
+    <span className="mt-1 flex items-baseline justify-between gap-2">
+      <span className={`shrink-0 whitespace-nowrap text-[10.5px] font-medium ${LABEL}`}>{label}</span>
+      {right ? <span className={`min-w-0 truncate text-[10.5px] font-medium ${LABEL}`}>{right}</span> : null}
+    </span>
+  );
+}
 
 function HomePage({
   ctx, avatar, charName, nowEvent, m, onOpen,
@@ -379,77 +467,178 @@ function HomePage({
   onOpen: (t: StatusTab) => void;
 }) {
   const status = ctx.pack.status;
-  const entries: { tab: StatusTab; label: string; sub: string; icon: typeof Footprints; from: string; to: string }[] = [
-    { tab: 'track', label: '看看TA在哪里', sub: `今日 ${m.steps.toLocaleString()} 步 · ${m.distKm} 公里 · 外出 ${hm(m.outMin)}`, icon: Footprints, from: '#FFEDD4', to: '#FF9500' },
-    { tab: 'health', label: '看看TA最近怎么样', sub: `心率 ${m.hrNow} · 精力 ${m.energy}% · 昨夜睡了 ${hm(m.totalSleep)}`, icon: HeartPulse, from: '#FFE0EA', to: '#FF2D55' },
-    { tab: 'event', label: '看看TA在做什么！', sub: nowEvent ? `${SLOT_LABEL[nowEvent.slot]} · ${nowEvent.what}` : 'TA 此刻在做的事', icon: Zap, from: '#E4E4FB', to: '#5E5CE6' },
-    { tab: 'device', label: '看看TA的手机设备状态', sub: `电量 ${m.battNow}% · 已解锁 ${m.unlocks} 次 · 屏幕亮了 ${hm(m.useMin)}`, icon: Smartphone, from: '#DCF1F5', to: '#30B0C7' },
-    { tab: 'activity', label: '看看TA这几天都在干嘛', sub: `${status.activities.length} 条近三天活动 · 含手机使用轨迹`, icon: Route, from: '#DFF3E3', to: '#34C759' },
-  ];
+  const id = ctx.contact.id;
+  /* 各板块「今日数据」序列（迷你折线；同 id 当天稳定不跳） */
+  const stepsHour = useMemo(() => spreadSeries(id, 'stp', Math.max(8, m.steps), 8, 71), [id, m.steps]);
+  const hrCurve = useMemo(() => {
+    const n = 8;
+    return Array.from({ length: n }, (_, i) => {
+      const base = m.hrRest + ((m.hrNow - m.hrRest) * i) / (n - 1);
+      return Math.max(52, Math.round(base + (i === n - 1 ? 0 : (hashOf(`${id}|hrc${i}`, 74) % 11) - 5)));
+    });
+  }, [id, m.hrNow, m.hrRest]);
+  const useWeek = useMemo(
+    () => Array.from({ length: 7 }, (_, i) => (i === 6 ? m.useMin : range(`${id}|uw${i}`, 75, 140, 430, 5))),
+    [id, m.useMin],
+  );
+  const firstClock = `${String(Math.floor(m.firstPickup / 60)).padStart(2, '0')}:${String(m.firstPickup % 60).padStart(2, '0')}`;
+  const todayActs = status.activities.filter((a) => a.day === 0).length;
+  const acts3 = status.activities.length;
+  const mood = moodOf(m.mood3[0]);
+
   return (
-    <div className="flex flex-col gap-3.5 px-5 pt-4">
-      {/* 头部卡：TA 头像 + 当前事件摘要 */}
-      <section className={`${CARD} flex items-center gap-3.5`} data-testid="peek-status-home-head">
+    <div className="flex flex-col gap-2.5 px-4 pt-2" data-testid="peek-status-home">
+      {/* TA 在线 hero 卡（iOS 白卡：头像 + 名字 + 当前事件摘要） */}
+      <section className={`${CARD} flex items-center gap-3 !p-4`} data-testid="peek-status-home-head">
         {avatar ? (
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={avatar} alt={charName} className="h-[54px] w-[54px] shrink-0 rounded-full object-cover ring-2 ring-[#FF2D55]/25" />
+          <img src={avatar} alt={charName} className="h-[48px] w-[48px] shrink-0 rounded-full object-cover" />
         ) : (
-          <DefaultAvatar size={54} />
+          <DefaultAvatar size={48} />
         )}
         <div className="min-w-0 flex-1">
-          <p className="flex items-center gap-2 text-[16px] font-bold leading-tight text-foreground">
-            {charName}
-            <span className="relative flex h-2 w-2 shrink-0" aria-hidden="true">
-              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#07C160] opacity-75" />
-              <span className="relative inline-flex h-2 w-2 rounded-full bg-[#07C160]" />
+          <p className="flex items-center gap-1.5 text-[17px] font-bold leading-tight text-foreground dark:text-white">
+            <span className="truncate">{charName}</span>
+            <span className="relative flex h-[7px] w-[7px] shrink-0" aria-hidden="true">
+              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#34C759] opacity-75" />
+              <span className="relative inline-flex h-[7px] w-[7px] rounded-full bg-[#34C759]" />
             </span>
-            <span className="text-[11px] font-medium text-[#07C160]">在线</span>
+            <span className="shrink-0 text-[11px] font-medium text-[#34C759]">在线</span>
           </p>
-          <p className="mt-1 truncate text-[12.5px] leading-snug text-muted-foreground" data-testid="peek-status-home-now">
+          <p className="mt-[3px] truncate text-[12.5px] leading-snug text-foreground/60 dark:text-zinc-300" data-testid="peek-status-home-now">
             {nowEvent ? `${SLOT_LABEL[nowEvent.slot]}在 ${nowEvent.place} · ${nowEvent.what}` : `现在 · ${SLOT_LABEL[SLOT_NOW()]}`}
           </p>
         </div>
       </section>
 
-      {/* 五大板块入口 */}
-      <nav aria-label="健康板块" className="flex flex-col gap-2.5">
-        {entries.map((e) => {
-          const Icon = e.icon;
-          return (
-            <button
-              key={e.tab}
-              type="button"
-              onClick={() => onOpen(e.tab)}
-              aria-label={e.label}
-              data-testid={`peek-status-entry-${e.tab}`}
-              className={`${CARD} flex items-center gap-3.5 !p-3.5 text-left transition active:scale-[0.98]`}
-            >
-              <span
-                aria-hidden="true"
-                className="flex h-[46px] w-[46px] shrink-0 items-center justify-center rounded-[14px]"
-                style={{ background: `linear-gradient(135deg, ${e.from}, ${e.to})` }}
-              >
-                <Icon className="h-[22px] w-[22px] text-white" strokeWidth={2} />
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="block text-[15.5px] font-semibold leading-tight text-foreground">{e.label}</span>
-                <span className="mt-1 block truncate text-[11.5px] leading-tight text-muted-foreground">{e.sub}</span>
-              </span>
-              <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground/60" strokeWidth={2.2} aria-hidden="true" />
-            </button>
-          );
-        })}
-      </nav>
+      {/* 足迹步数大卡（整宽，iOS 健康步数卡样式：标签 + 板块色大数字 + 小时分布折线） */}
+      <button
+        type="button"
+        onClick={() => onOpen('track')}
+        aria-label="看看TA在哪里"
+        data-testid="peek-status-entry-track"
+        className={`${CARD} w-full p-4 text-left transition active:scale-[0.99]`}
+      >
+        <CardHead icon={Footprints} hue={HUES.track} title="足迹" right="今天" />
+        <span className="mt-2 flex items-end justify-between gap-3">
+          <span className="min-w-0">
+            <span className={`block text-[11px] font-medium leading-none ${LABEL}`}>步数</span>
+            {/* 「X,XXX 步」同一文本流（e2e 契约：数字与「步」之间有空格） */}
+            <span className="mt-1 block text-[28px] font-bold leading-none tabular-nums text-[#FF9500] dark:text-[#FFB340]">
+              {m.steps.toLocaleString()}{' '}
+              <span className="text-[13px] font-semibold">步</span>
+            </span>
+          </span>
+          <span className={`min-w-0 shrink-0 text-right text-[11.5px] leading-relaxed ${LABEL}`}>
+            <span className="block whitespace-nowrap">{m.distKm} 公里 · 外出 {hm(m.outMin)}</span>
+            <span className="block whitespace-nowrap">{nowEvent ? `现在在 ${nowEvent.place}` : 'TA 的常去地'}</span>
+          </span>
+        </span>
+        <span className="mt-2 block">
+          <Spark vals={stepsHour} color={HUES.track} sparkId="track" />
+          <ChartFoot label="今日步数分布" right={`${m.steps3[1].toLocaleString()} 步 · 昨天`} />
+        </span>
+      </button>
+
+      {/* 双列小卡：身体（心率/睡眠）+ 此刻（当前事件） */}
+      <div className="grid grid-cols-2 gap-2.5">
+        <button
+          type="button"
+          onClick={() => onOpen('health')}
+          aria-label="看看TA最近怎么样"
+          data-testid="peek-status-entry-health"
+          className={`${CARD} w-full p-3.5 text-left transition active:scale-[0.99]`}
+        >
+          <CardHead icon={HeartPulse} hue={HUES.health} title="身体" />
+          <span className={`mt-2 block text-[11px] font-medium leading-none ${LABEL}`}>心率</span>
+          <span className="mt-1 block text-[24px] font-bold leading-none tabular-nums text-[#FF2D55] dark:text-[#FF6482]">
+            {m.hrNow}
+            <span className="ml-0.5 text-[11px] font-semibold">bpm</span>
+          </span>
+          <span className="mt-1.5 block truncate text-[11px] leading-none text-foreground/60 dark:text-zinc-400">
+            心率 {m.hrNow} bpm · 睡了 {hm(m.totalSleep)}
+          </span>
+          <span className="mt-1.5 block">
+            <Spark vals={hrCurve} color={HUES.health} sparkId="health" h={30} />
+            <ChartFoot label="今日心率" right={`精力 ${m.energy}%`} />
+          </span>
+        </button>
+        <button
+          type="button"
+          onClick={() => onOpen('event')}
+          aria-label="看看TA在做什么"
+          data-testid="peek-status-entry-event"
+          className={`${CARD} w-full p-3.5 text-left transition active:scale-[0.99]`}
+        >
+          <CardHead icon={Zap} hue={HUES.event} title="此刻" />
+          <span className="mt-2 block text-[13px] font-semibold leading-snug text-foreground dark:text-white">
+            <span className="line-clamp-2">{nowEvent ? nowEvent.what : `${SLOT_LABEL[SLOT_NOW()]}的安排`}</span>
+          </span>
+          <span className="mt-1 block truncate text-[11px] leading-none text-foreground/60 dark:text-zinc-400">
+            {nowEvent ? `在 ${nowEvent.place}` : '还没生成出来'}
+          </span>
+          <span className="mt-1.5 block">
+            <Spark vals={m.buckets} color={HUES.event} sparkId="event" h={30} />
+            <ChartFoot label="今日活跃时段" right={`解锁 ${m.unlocks} 次`} />
+          </span>
+        </button>
+      </div>
+
+      {/* 双列小卡：设备（电量）+ 动态（近几天活动） */}
+      <div className="grid grid-cols-2 gap-2.5">
+        <button
+          type="button"
+          onClick={() => onOpen('device')}
+          aria-label="看看TA的设备"
+          data-testid="peek-status-entry-device"
+          className={`${CARD} w-full p-3.5 text-left transition active:scale-[0.99]`}
+        >
+          <CardHead icon={Smartphone} hue={HUES.device} title="设备" />
+          <span className={`mt-2 block text-[11px] font-medium leading-none ${LABEL}`}>电量</span>
+          <span className="mt-1 block text-[24px] font-bold leading-none tabular-nums text-[#30B0C7] dark:text-[#7BD8E8]">
+            {m.battNow}
+            <span className="ml-0.5 text-[11px] font-semibold">%</span>
+          </span>
+          <span className="mt-1.5 block truncate text-[11px] leading-none text-foreground/60 dark:text-zinc-400">
+            {m.wifiName} · 亮屏 {hm(m.useMin)}
+          </span>
+          <span className="mt-1.5 block">
+            <Spark vals={m.battCurve} color={HUES.device} sparkId="device" h={30} />
+            <ChartFoot label="今日电量" right={`${firstClock} 首次拿起`} />
+          </span>
+        </button>
+        <button
+          type="button"
+          onClick={() => onOpen('activity')}
+          aria-label="看看TA这几天都在干嘛"
+          data-testid="peek-status-entry-activity"
+          className={`${CARD} w-full p-3.5 text-left transition active:scale-[0.99]`}
+        >
+          <CardHead icon={Route} hue={HUES.activity} title="动态" />
+          <span className={`mt-2 block text-[11px] font-medium leading-none ${LABEL}`}>今天的记录</span>
+          <span className="mt-1 block text-[24px] font-bold leading-none tabular-nums text-[#34C759] dark:text-[#30D158]">
+            {todayActs}
+            <span className="ml-0.5 text-[11px] font-semibold">条</span>
+          </span>
+          <span className="mt-1.5 block truncate text-[11px] leading-none text-foreground/60 dark:text-zinc-400">
+            近三天 {acts3} 条 · {mood.label}
+          </span>
+          <span className="mt-1.5 block">
+            <Spark vals={useWeek} color={HUES.activity} sparkId="activity" h={30} />
+            <ChartFoot label="近 7 天亮屏" right={`亮屏 ${hm(m.useMin)}`} />
+          </span>
+        </button>
+      </div>
 
       {/* 生活规律小结（status.routine） */}
       {status.routine ? (
-        <section className={`${CARD} flex gap-3`} data-testid="peek-status-home-routine">
+        <section className={`${CARD} flex gap-3 !p-4`} data-testid="peek-status-home-routine">
           <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[#FF2D55]/10 text-[#FF2D55] dark:bg-[#FF6482]/15 dark:text-[#FF6482]">
             <BookOpenCheck className="h-[18px] w-[18px]" strokeWidth={2} aria-hidden="true" />
           </span>
           <div className="min-w-0 flex-1">
-            <p className="text-[12px] font-semibold text-muted-foreground">TA 最近的生活规律</p>
-            <p className="mt-1 text-[13.5px] leading-relaxed text-foreground">{status.routine}</p>
+            <p className="text-[12px] font-semibold text-foreground/50 dark:text-zinc-400">TA 的生活规律</p>
+            <p className="mt-1 text-[13.5px] leading-relaxed text-foreground dark:text-zinc-200">{status.routine}</p>
           </div>
         </section>
       ) : null}
@@ -467,10 +656,10 @@ function BottomCap({ text = '到底啦 · 点右上角换一批，看 TA 新的�
 }
 
 // ============================================================================
-// 子页 1：轨迹（看看TA在哪里）
+// 子页 1：足迹（看看TA在哪里）
 // ============================================================================
 
-/** 伪地图停留点坐标（按联系人 id 稳定散布；v4.9.98 导出供主屏轨迹小组件复用同一口径） */
+/** 伪地图停留点坐标（按联系人 id 稳定散布；导出供主屏轨迹小组件复用同一口径） */
 export function mapPointsOf(status: PeekStatus, id: string) {
   const names = ['家里', ...status.spots.map((s) => s.name).slice(0, 4)];
   /* 固定锚位网格（左上→右上蛇形）+ ±6px 哈希抖动——点与点、标签与标签永不叠压 */
@@ -490,23 +679,23 @@ export function mapPointsOf(status: PeekStatus, id: string) {
   return pts;
 }
 
-function TrackPage({ ctx, m }: { ctx: PeekPageCtx; m: Metrics }) {
+function TrackPage({ ctx, m, onOpenSpot }: { ctx: PeekPageCtx; m: Metrics; onOpenSpot: (i: number) => void }) {
   const status = ctx.pack.status;
   const pts = useMemo(() => mapPointsOf(status, ctx.contact.id), [status, ctx.contact.id]);
   const cur = pts[pts.length - 1];
   const maxStepsDay = m.steps3.indexOf(Math.max(...m.steps3));
   const topSpot = status.spots[0];
   return (
-    <div className="flex flex-col gap-3.5 px-5 pt-4">
-      {/* 伪地图：今日行动路径 */}
-      <section className="overflow-hidden rounded-[16px] shadow-[0_1px_3px_rgba(0,0,0,0.06),0_8px_20px_rgba(0,0,0,0.05)] ring-1 ring-black/[0.05] dark:ring-white/[0.08]" data-testid="peek-status-track-map">
+    <div className="flex flex-col gap-2.5 px-4 pt-2" data-testid="peek-status-track">
+      {/* 伪地图：今日行动路径（Apple Maps 浅色街区 + 蓝色虚线路线 + 红点当前位置） */}
+      <section className={`${CARD} overflow-hidden`} data-testid="peek-status-track-map">
         <svg viewBox="0 0 340 246" className="block h-auto w-full" role="img" aria-label="TA 的今日行动路径地图">
-          {/* 底图：浅街区 + 公园 + 水域 */}
-          <rect x="0" y="0" width="340" height="246" fill="#E9EFE7" className="dark:opacity-90" />
+          {/* 底图：浅街区 + 公园 + 水域（Apple Maps 同款浅灰绿/浅蓝） */}
+          <rect x="0" y="0" width="340" height="246" fill="#EAF0EB" className="dark:opacity-90" />
           {[28, 92, 156, 214].map((y) => <rect key={`h${y}`} x="0" y={y} width="340" height="14" fill="#F6F8F4" className="dark:opacity-80" />)}
           {[52, 148, 236, 300].map((x) => <rect key={`v${x}`} x={x} y="0" width="12" height="246" fill="#F6F8F4" className="dark:opacity-80" />)}
-          <rect x="252" y="40" width="66" height="52" rx="12" fill="#CDE6C8" className="dark:opacity-80" />
-          <rect x="30" y="168" width="52" height="44" rx="12" fill="#BEDCF2" className="dark:opacity-80" />
+          <rect x="252" y="40" width="66" height="52" rx="12" fill="#D4E9CF" className="dark:opacity-80" />
+          <rect x="30" y="168" width="52" height="44" rx="12" fill="#C9E2F5" className="dark:opacity-80" />
           {/* 行动路径 */}
           <polyline
             points={pts.map((p) => `${p.x},${p.y}`).join(' ')}
@@ -519,14 +708,14 @@ function TrackPage({ ctx, m }: { ctx: PeekPageCtx; m: Metrics }) {
           />
           {pts.map((p, i) => (
             <g key={p.name + i}>
-              <circle cx={p.x} cy={p.y} r={i === pts.length - 1 ? 7 : 5.5} fill={i === pts.length - 1 ? '#FF2D7E' : '#0A84FF'} stroke="#fff" strokeWidth="2" />
+              <circle cx={p.x} cy={p.y} r={i === pts.length - 1 ? 7 : 5.5} fill={i === pts.length - 1 ? '#FF3B30' : '#0A84FF'} stroke="#fff" strokeWidth="2" />
               {i < 3 ? (
                 <text
                   x={p.x + 9}
                   y={i % 2 === 0 ? p.y - 7 : p.y + 15}
                   fontSize="10"
                   fill="#3A4A5C"
-                  stroke="#E9EFE7"
+                  stroke="#EAF0EB"
                   strokeWidth="3"
                   strokeLinejoin="round"
                   paintOrder="stroke"
@@ -544,7 +733,7 @@ function TrackPage({ ctx, m }: { ctx: PeekPageCtx; m: Metrics }) {
               y={cur.y - 9}
               fontSize="10"
               fill="#D6335C"
-              stroke="#E9EFE7"
+              stroke="#EAF0EB"
               strokeWidth="3"
               strokeLinejoin="round"
               paintOrder="stroke"
@@ -555,14 +744,14 @@ function TrackPage({ ctx, m }: { ctx: PeekPageCtx; m: Metrics }) {
           ) : null}
           {/* 当前位置脉冲 */}
           {cur ? (
-            <circle cx={cur.x} cy={cur.y} r="12" fill="#FF2D7E" opacity="0.25">
+            <circle cx={cur.x} cy={cur.y} r="12" fill="#FF3B30" opacity="0.25">
               <animate attributeName="r" values="9;15;9" dur="1.6s" repeatCount="indefinite" />
               <animate attributeName="opacity" values="0.35;0.05;0.35" dur="1.6s" repeatCount="indefinite" />
             </circle>
           ) : null}
         </svg>
-        <div className="flex items-center gap-2 bg-white px-3.5 py-2.5 dark:bg-white/[0.06]">
-          <MapPin className="h-4 w-4 shrink-0 text-[#FF2D7E]" strokeWidth={2.2} aria-hidden="true" />
+        <div className="flex items-center gap-2 border-t border-black/[0.06] px-3.5 py-2.5 dark:border-white/[0.08]">
+          <MapPin className="h-4 w-4 shrink-0 text-[#FF3B30]" strokeWidth={2.2} aria-hidden="true" />
           <p className="min-w-0 flex-1 truncate text-[12.5px] text-foreground/85 dark:text-zinc-200">
             现在在 <b className="font-semibold">{cur?.name ?? 'TA 的常去地'}</b>
             {ctx.pack.status.spots[0] ? ` · 附近常去：${ctx.pack.status.spots[0].name}` : ''}
@@ -570,7 +759,7 @@ function TrackPage({ ctx, m }: { ctx: PeekPageCtx; m: Metrics }) {
         </div>
       </section>
 
-      {/* 今日三格：步数 / 移动距离 / 外出时长 */}
+      {/* 今日三格：步数 / 移动距离 / 外出时长（iOS 数字格） */}
       <section className="grid grid-cols-3 gap-2.5" data-testid="peek-status-track-stats">
         {[
           { icon: Footprints, label: '今日步数', val: m.steps.toLocaleString(), unit: '步' },
@@ -580,44 +769,51 @@ function TrackPage({ ctx, m }: { ctx: PeekPageCtx; m: Metrics }) {
           const Icon = s.icon;
           return (
             <div key={s.label} className={`${CARD} !p-3 text-center`}>
-              <Icon className="mx-auto h-[18px] w-[18px] text-[#FF9500] dark:text-[#FFB340]" strokeWidth={2} aria-hidden="true" />
-              <p className="mt-1.5 break-words text-[16px] font-bold tabular-nums leading-tight text-foreground">{s.val}</p>
-              <p className="mt-0.5 text-[10.5px] text-muted-foreground">{s.label}{s.unit ? `（${s.unit}）` : ''}</p>
+              <Icon className="mx-auto h-[17px] w-[17px] text-[#FF9500] dark:text-[#FFB340]" strokeWidth={2.2} aria-hidden="true" />
+              <p className="mt-1.5 whitespace-nowrap text-[15px] font-bold tabular-nums leading-tight text-foreground dark:text-white">{s.val}</p>
+              <p className={`mt-0.5 whitespace-nowrap text-[10.5px] ${LABEL}`}>{s.label}{s.unit ? `（${s.unit}）` : ''}</p>
             </div>
           );
         })}
       </section>
 
-      {/* 停留点相关安排 */}
-      <section className="px-1">
-        <p className="mb-2 text-[13px] font-semibold tracking-wide text-foreground/85 dark:text-zinc-200">TA 的停留点安排</p>
-        <div className="flex flex-col gap-1.5">
+      {/* 停留点安排（iOS inset 列表：白卡 + hairline 分隔，行可点开停留详情） */}
+      <section>
+        <p className={`mb-2 px-1 text-[12px] font-semibold tracking-wide text-foreground/80 dark:text-zinc-300`}>TA 的停留点安排</p>
+        <div className={`${CARD} overflow-hidden`}>
           {status.spots.map((s, i) => (
-            <div key={`${s.name}-${i}`} className={`${CARD} !p-3`} data-testid="peek-status-track-spot">
-              <div className="flex items-center gap-2.5">
-                <span className="grid h-8 w-8 shrink-0 place-items-center rounded-[9px] bg-[#FF9500]/10 text-[#FF9500] dark:bg-[#FFB340]/15 dark:text-[#FFB340]">
+            <button
+              key={`${s.name}-${i}`}
+              type="button"
+              onClick={() => onOpenSpot(i)}
+              aria-label={`查看${s.name}的停留详情`}
+              className={`block w-full px-4 py-3 text-left transition active:bg-black/[0.04] dark:active:bg-white/[0.06] ${i > 0 ? 'border-t border-black/[0.06] dark:border-white/[0.08]' : ''}`}
+              data-testid="peek-status-track-spot"
+            >
+              <span className="flex items-center gap-2.5">
+                <span className="grid h-[30px] w-[30px] shrink-0 place-items-center rounded-[8px] bg-[#FF9500]/10 text-[#FF9500] dark:bg-[#FFB340]/15 dark:text-[#FFB340]">
                   <MapIcon className="h-4 w-4" strokeWidth={2} aria-hidden="true" />
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="flex items-baseline gap-2">
-                    <span className="truncate text-[14px] font-semibold text-foreground">{s.name}</span>
-                    <span className="shrink-0 rounded-full bg-black/[0.05] px-1.5 py-px text-[10px] text-muted-foreground dark:bg-white/10">{s.kind}</span>
+                    <span className="truncate text-[14px] font-semibold text-foreground dark:text-white">{s.name}</span>
+                    <span className="shrink-0 whitespace-nowrap rounded-full bg-black/[0.05] px-1.5 py-px text-[10px] text-muted-foreground dark:bg-white/10">{s.kind}</span>
                   </span>
-                  <span className="mt-0.5 block text-[11.5px] text-muted-foreground">{s.when || '常来'}</span>
+                  <span className="mt-0.5 block truncate text-[11.5px] text-muted-foreground">{s.when || '常来'}</span>
+                  {s.note ? <span className="mt-0.5 block truncate text-[11.5px] leading-snug text-muted-foreground/80 dark:text-zinc-400">{s.note}</span> : null}
                 </span>
-              </div>
-              {s.note ? <p className="mt-1.5 text-[12.5px] leading-relaxed text-foreground/80 dark:text-zinc-300">{s.note}</p> : null}
-            </div>
+                <ChevronRight className="h-4 w-4 shrink-0 text-foreground/25" strokeWidth={2.2} aria-hidden="true" />
+              </span>
+            </button>
           ))}
         </div>
       </section>
 
-      {/* 近三天轨迹概览 */}
-      <section className="px-1">
-        <p className="mb-2 text-[13px] font-semibold tracking-wide text-foreground/85 dark:text-zinc-200">近三天轨迹概览</p>
-        <div className={`${CARD}`} data-testid="peek-status-track-3days">
-          {/* 三天步数柱 */}
-          <div className="flex items-end justify-around gap-2 px-2 pt-1">
+      {/* 近三天轨迹概览（橙柱 + 最高步数日 + 生活规律） */}
+      <section>
+        <p className="mb-2 px-1 text-[12px] font-semibold tracking-wide text-foreground/80 dark:text-zinc-300">近三天轨迹概览</p>
+        <div className={`${CARD} p-4`} data-testid="peek-status-track-3days">
+          <div className="flex items-end justify-around gap-2">
             {[
               { d: '前天', v: m.steps3[2] },
               { d: '昨天', v: m.steps3[1] },
@@ -636,7 +832,7 @@ function TrackPage({ ctx, m }: { ctx: PeekPageCtx; m: Metrics }) {
                     style={{ height: h }}
                     aria-hidden="true"
                   />
-                  <span className="text-[11px] text-muted-foreground">{x.d}{isMax ? ' · 最高' : ''}</span>
+                  <span className="whitespace-nowrap text-[11px] text-muted-foreground">{x.d}{isMax ? ' · 最高' : ''}</span>
                 </div>
               );
             })}
@@ -660,7 +856,106 @@ function TrackPage({ ctx, m }: { ctx: PeekPageCtx; m: Metrics }) {
 }
 
 // ============================================================================
-// 子页 2：生理状态（看看TA最近怎么样）
+// 子页 1.5：停留详情（iOS 白卡 hero：大字地名 + 到达/离开/停留 + 常来指数）
+// ============================================================================
+
+function SpotDetailPage({ ctx, spot }: { ctx: PeekPageCtx; spot: PeekStatusSpot }) {
+  const seed = `${ctx.contact.id}|${spot.name}`;
+  const arriveMin = range(seed, 81, 8 * 60, 19 * 60, 5);
+  const stayMin = range(seed, 82, 35, 130, 5);
+  const leaveMin = Math.min(23 * 60 + 50, arriveMin + stayMin);
+  const visitsToday = range(seed, 83, 1, 3);
+  const visitsWeek = range(seed, 84, Math.max(2, visitsToday), Math.max(4, visitsToday + 6));
+  const lastVisit = ['昨天傍晚', '昨天中午', '前天下午', '上周六下午', '三天前的晚上'][hashOf(seed, 85) % 5];
+  const clockOf = (min: number) => `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
+  /* 今天在这里的相关活动（地点对得上才列，没对上就不编） */
+  const actsHere = ctx.pack.status.activities.filter(
+    (a) => a.day === 0 && a.place && (a.place.includes(spot.name.slice(0, 2)) || spot.name.includes(a.place.slice(0, 2))),
+  );
+  return (
+    <div className="flex flex-col gap-2.5 px-4 pt-2" data-testid="peek-status-spot">
+      {/* 地点 hero（iOS 白卡居中：橙定位 + 大字地名 + kind·when chip） */}
+      <section className={`${CARD} flex flex-col items-center px-5 pb-5 pt-6`}>
+        <span className="grid h-[56px] w-[56px] place-items-center rounded-full bg-[#FF9500]/10 text-[#FF9500] dark:bg-[#FFB340]/15 dark:text-[#FFB340]">
+          <MapPin className="h-8 w-8" strokeWidth={1.9} aria-hidden="true" />
+        </span>
+        <h2 className="mt-2.5 text-[22px] font-bold leading-tight text-foreground dark:text-white">{spot.name}</h2>
+        <span className="mt-1.5 whitespace-nowrap rounded-full bg-black/[0.05] px-2.5 py-[3px] text-[11px] font-medium text-muted-foreground dark:bg-white/10">
+          {spot.kind} · {spot.when || '常来'}
+        </span>
+      </section>
+
+      {/* 停留时段三格 */}
+      <section className="grid grid-cols-3 gap-2.5" data-testid="peek-status-spot-times">
+        {[
+          { icon: Navigation, label: '到达', val: clockOf(arriveMin) },
+          { icon: Clock3, label: '离开', val: clockOf(leaveMin) },
+          { icon: MapPin, label: '停留时长', val: hm(stayMin) },
+        ].map((s) => {
+          const Icon = s.icon;
+          return (
+            <div key={s.label} className={`${CARD} !p-3 text-center`}>
+              <Icon className="mx-auto h-[17px] w-[17px] text-[#FF9500] dark:text-[#FFB340]" strokeWidth={2.2} aria-hidden="true" />
+              <p className="mt-1.5 whitespace-nowrap text-[15px] font-bold tabular-nums leading-tight text-foreground dark:text-white">{s.val}</p>
+              <p className={`mt-0.5 whitespace-nowrap text-[10.5px] ${LABEL}`}>{s.label}</p>
+            </div>
+          );
+        })}
+      </section>
+
+      {/* TA 在这里常干啥 */}
+      <section className={`${CARD} p-4`} data-testid="peek-status-spot-note">
+        <p className={`text-[12px] font-semibold ${LABEL}`}>TA 在这里</p>
+        <p className="mt-1 text-[13.5px] leading-relaxed text-foreground/90 dark:text-zinc-200">
+          {spot.note || 'TA 常来这里待一会儿，做点自己的事'}
+        </p>
+      </section>
+
+      {/* 常来指数 */}
+      <section className={`${CARD} grid grid-cols-3 gap-2 !py-4`}>
+        {[
+          { icon: History, label: '今日经过', val: `${visitsToday} 次` },
+          { icon: Star, label: '近一周来过', val: `${visitsWeek} 次` },
+          { icon: Clock3, label: '最近一次', val: lastVisit },
+        ].map((s) => {
+          const Icon = s.icon;
+          return (
+            <div key={s.label} className="flex flex-col items-center gap-1 text-center">
+              <Icon className="h-[17px] w-[17px] text-[#FF9500] dark:text-[#FFB340]" strokeWidth={2} aria-hidden="true" />
+              <p className="whitespace-nowrap text-[13px] font-bold tabular-nums leading-none text-foreground dark:text-white">{s.val}</p>
+              <p className={`whitespace-nowrap text-[10px] ${LABEL}`}>{s.label}</p>
+            </div>
+          );
+        })}
+      </section>
+
+      {/* 今天在这里的活动（地点对得上的才算） */}
+      {actsHere.length > 0 ? (
+        <section>
+          <p className="mb-2 px-1 text-[12px] font-semibold tracking-wide text-foreground/80 dark:text-zinc-300">今天在这里的记录</p>
+          <div className={`${CARD} !p-4`}>
+            <ol className="relative flex flex-col gap-3 pl-4">
+              <span className="absolute left-[3px] top-1.5 bottom-1.5 w-px bg-black/[0.10] dark:bg-white/[0.14]" aria-hidden="true" />
+              {actsHere.map((a, i) => (
+                <li key={`${a.when}-${i}`} className="relative">
+                  <span className="absolute -left-4 top-[5px] h-[7px] w-[7px] rounded-full bg-[#FF9500] ring-2 ring-white dark:ring-[#1C1C1E]" aria-hidden="true" />
+                  <p className="flex items-baseline gap-2">
+                    <span className="shrink-0 text-[11px] font-medium tabular-nums text-muted-foreground">{a.when}</span>
+                    <span className="min-w-0 flex-1 text-[13px] leading-snug text-foreground dark:text-zinc-200">{a.what}</span>
+                  </p>
+                </li>
+              ))}
+            </ol>
+          </div>
+        </section>
+      ) : null}
+      <BottomCap text="TA 的常去地，都在「足迹」里" />
+    </div>
+  );
+}
+
+// ============================================================================
+// 子页 2：身体（看看TA最近怎么样）
 // ============================================================================
 
 /** 分钟 → 时:分 */
@@ -671,15 +966,67 @@ function sleepClock(totalMin: number, offsetMin: number): string {
   return `${String(h).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
 }
 
+/** 梦境记录支持 AI 配图：配置好 AI 绘图才画（没配置→纯文字记录，无占位）；
+ *  kv 缓存按梦境文本哈希——换一批换新梦境会画新图 */
+const peekDreamImgKey = (cid: string, dream: string) => `phone-peek-dream-img-v1:${cid}:${hashOf(dream, 981)}`;
+
+function DreamImage({ ctx, dream }: { ctx: PeekPageCtx; dream: string }) {
+  const imgCfg = useSettings((s) => s.imgGenConfig);
+  const ready = Boolean(imgCfg.enabled && imgGenConfigReady(imgCfg));
+  const [src, setSrc] = useState<string | null>(() =>
+    ready ? kvGet<string | null>(peekDreamImgKey(ctx.contact.id, dream)) ?? null : null,
+  );
+  const [loading, setLoading] = useState(false);
+  const started = useRef(false);
+
+  useEffect(() => {
+    if (!ready || src || loading || started.current) return;
+    started.current = true;
+    setLoading(true);
+    (async () => {
+      try {
+        const r = await generateCharacterPhoto({
+          cfg: imgCfg,
+          contactId: ctx.contact.id,
+          desc: `TA 昨晚的梦境：${dream}——柔和梦幻的插画，朦胧温暖的色调`,
+          charName: ctx.charName || 'TA',
+        });
+        setSrc(r.src);
+        kvSet(peekDreamImgKey(ctx.contact.id, dream), r.src);
+      } catch {
+        /* 画不出来就纯文字 */
+      } finally {
+        setLoading(false);
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, src]);
+
+  if (!ready || !src) {
+    if (loading) {
+      return (
+        <div className="mt-2 flex items-center gap-2 text-[11.5px] text-[#5E5CE6] dark:text-[#9BA3F2]" data-testid="peek-status-health-dream-img-loading">
+          <RefreshCw className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+          正在给 TA 的梦画一张画…
+        </div>
+      );
+    }
+    return null;
+  }
+  return (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img src={src} alt="TA 的梦境插画" className="mt-2 aspect-video w-full rounded-[10px] object-cover" data-testid="peek-status-health-dream-img" />
+  );
+}
+
 function HealthPage({ ctx, m }: { ctx: PeekPageCtx; m: Metrics }) {
   const status = ctx.pack.status;
   const mood = moodOf(m.mood3[0]);
   const stress = stressOf(m.stress);
   const bedClock = `${String(m.bedH).padStart(2, '0')}:${String(m.bedM).padStart(2, '0')}`;
   const wakeClock = sleepClock(m.bedH * 60 + m.bedM, m.totalSleep);
-  // v4.9.98 机主令「生理页报警：心率/睡眠异常时显示红色关怀提示」——
-  // 同一套哈希数值算异常（当天稳定不跳），命中就在页顶叠红色关怀卡（数值本身是戏剧化人设数据，
-  // 阈值贴 Apple 健康常识：心率≥88 偏快 / 睡眠≤7h 不足 / 压力≥58 偏高 / 血氧≤95 偏低）
+  /* 红色关怀提示：同一套哈希数值算异常（当天稳定不跳），命中才出现——
+   * 阈值贴 Apple 健康常识：心率≥88 偏快 / 睡眠≤7h 不足 / 压力≥58 偏高 / 血氧≤95 偏低 */
   const careAlerts: { icon: typeof HeartPulse; text: string }[] = [];
   if (m.hrNow >= 88)
     careAlerts.push({ icon: HeartPulse, text: `TA 现在心率 ${m.hrNow} 次/分，有点偏快——是不是在忙、或在想什么心事，发条消息关心一下吧` });
@@ -696,11 +1043,11 @@ function HealthPage({ ctx, m }: { ctx: PeekPageCtx; m: Metrics }) {
     { label: '清醒', pct: m.awakePct, color: '#C9CFDA' },
   ];
   return (
-    <div className="flex flex-col gap-3.5 px-5 pt-4">
-      {/* v4.9.98 红色关怀提示（异常命中才出现；点击无操作、只做提醒） */}
+    <div className="flex flex-col gap-2.5 px-4 pt-2">
+      {/* 红色关怀提示（异常命中才出现；iOS 红色圆标列表） */}
       {careAlerts.length > 0 ? (
         <section
-          className="rounded-[16px] bg-[#FF3B30]/[0.07] p-4 ring-1 ring-[#FF3B30]/25 dark:bg-[#FF3B30]/[0.12]"
+          className={`${CARD} !bg-[#FF3B30]/[0.07] p-4 !bg-none dark:!bg-[#FF3B30]/[0.12]`}
           data-testid="peek-status-health-alert"
           role="alert"
         >
@@ -721,17 +1068,15 @@ function HealthPage({ ctx, m }: { ctx: PeekPageCtx; m: Metrics }) {
           </ul>
         </section>
       ) : null}
-      {/* 睡眠卡：总时长 + 分段条 + 入睡/醒来 + 梦境记录 */}
-      <section className={`${CARD}`} data-testid="peek-status-health-sleep">
+      {/* 睡眠卡（iOS 睡眠分析：靛蓝大数字 + 分段条 + 入睡/醒来 + 梦境） */}
+      <section className={`${CARD} p-4`} data-testid="peek-status-health-sleep">
         <div className="flex items-center gap-2.5">
-          <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[#5E5CE6]/10 text-[#5E5CE6]">
-            <Moon className="h-[18px] w-[18px]" strokeWidth={2} aria-hidden="true" />
-          </span>
+          <Moon className="h-[18px] w-[18px] shrink-0 text-[#5E5CE6]" strokeWidth={2} aria-hidden="true" />
           <div className="min-w-0 flex-1">
-            <p className="text-[12px] font-medium text-muted-foreground">昨夜睡眠</p>
-            <p className={`text-[20px] font-bold leading-tight tabular-nums ${m.totalSleep <= 420 ? 'text-[#FF3B30] dark:text-[#FF6961]' : 'text-foreground'}`}>{hm(m.totalSleep)}</p>
+            <p className={`text-[11px] font-medium leading-none ${LABEL}`}>昨夜睡眠</p>
+            <p className={`mt-1 text-[22px] font-bold leading-none tabular-nums ${m.totalSleep <= 420 ? 'text-[#FF3B30] dark:text-[#FF6961]' : 'text-[#5E5CE6] dark:text-[#9BA3F2]'}`}>{hm(m.totalSleep)}</p>
           </div>
-          <p className="shrink-0 text-right text-[11px] leading-tight text-muted-foreground">
+          <p className={`shrink-0 whitespace-nowrap text-right text-[11px] leading-tight ${LABEL}`}>
             {bedClock} 入睡
             <br />
             {wakeClock} 醒来
@@ -745,7 +1090,7 @@ function HealthPage({ ctx, m }: { ctx: PeekPageCtx; m: Metrics }) {
         </div>
         <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1">
           {sleepParts.map((p) => (
-            <span key={p.label} className="flex items-center gap-1 text-[10.5px] text-muted-foreground">
+            <span key={p.label} className="flex items-center gap-1 whitespace-nowrap text-[10.5px] text-muted-foreground">
               <span className="h-2 w-2 rounded-full" style={{ backgroundColor: p.color }} aria-hidden="true" />
               {p.label} {Math.round((m.totalSleep * p.pct) / 100 / 6) / 10}h
             </span>
@@ -753,11 +1098,12 @@ function HealthPage({ ctx, m }: { ctx: PeekPageCtx; m: Metrics }) {
         </div>
         {/* 梦境记录 */}
         {status.dream ? (
-          <div className="mt-3 rounded-[12px] bg-black/[0.035] p-3 dark:bg-white/[0.05]">
+          <div className="mt-3 rounded-[10px] bg-black/[0.035] p-3 dark:bg-white/[0.05]">
             <p className="flex items-center gap-1.5 text-[11px] font-semibold text-[#5E5CE6] dark:text-[#9BA3F2]">
               <BedDouble className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
               TA 记下的梦境
             </p>
+            <DreamImage ctx={ctx} dream={status.dream} />
             <p className="mt-1 text-[13px] leading-relaxed text-foreground/90 dark:text-zinc-200" data-testid="peek-status-health-dream">
               {status.dream}
             </p>
@@ -784,9 +1130,9 @@ function HealthPage({ ctx, m }: { ctx: PeekPageCtx; m: Metrics }) {
                 >
                   <Icon className="h-[13px] w-[13px]" strokeWidth={2.2} />
                 </span>
-                {v.label}
+                <span className="truncate">{v.label}</span>
               </p>
-              <p className={`mt-1.5 text-[19px] font-bold leading-none ${v.tone ?? 'text-foreground'}`}>
+              <p className={`mt-1.5 text-[19px] font-bold leading-none ${v.tone ?? 'text-foreground dark:text-white'}`}>
                 {v.val}
                 {v.unit ? <span className="ml-0.5 text-[11px] font-medium text-muted-foreground">{v.unit}</span> : null}
               </p>
@@ -797,25 +1143,25 @@ function HealthPage({ ctx, m }: { ctx: PeekPageCtx; m: Metrics }) {
       </section>
 
       {/* 今日摄入 / 消耗（meals + 热量差） */}
-      <section className={`${CARD}`} data-testid="peek-status-health-diet">
+      <section className={`${CARD} p-4`} data-testid="peek-status-health-diet">
         <p className="flex items-center gap-1.5 text-[12px] font-semibold text-muted-foreground">
           <UtensilsCrossed className="h-4 w-4" strokeWidth={2} aria-hidden="true" />
           今日摄入 · 消耗
         </p>
         <div className="mt-2 flex items-center gap-4">
           <div className="flex-1">
-            <p className="text-[19px] font-bold leading-none tabular-nums text-foreground">{m.inKcal.toLocaleString()}</p>
-            <p className="mt-1 text-[10.5px] text-muted-foreground">摄入 kcal</p>
+            <p className="whitespace-nowrap text-[19px] font-bold leading-none tabular-nums text-foreground dark:text-white">{m.inKcal.toLocaleString()}</p>
+            <p className={`mt-1 whitespace-nowrap text-[10.5px] ${LABEL}`}>摄入 kcal</p>
           </div>
           <div className="flex-1">
-            <p className="text-[19px] font-bold leading-none tabular-nums text-foreground">{m.outKcal.toLocaleString()}</p>
-            <p className="mt-1 text-[10.5px] text-muted-foreground">消耗 kcal</p>
+            <p className="whitespace-nowrap text-[19px] font-bold leading-none tabular-nums text-foreground dark:text-white">{m.outKcal.toLocaleString()}</p>
+            <p className={`mt-1 whitespace-nowrap text-[10.5px] ${LABEL}`}>消耗 kcal</p>
           </div>
           <div className="flex-1">
-            <p className={`text-[19px] font-bold leading-none tabular-nums ${m.outKcal >= m.inKcal ? 'text-[#07C160]' : 'text-[#F7A42C]'}`}>
+            <p className={`whitespace-nowrap text-[19px] font-bold leading-none tabular-nums ${m.outKcal >= m.inKcal ? 'text-[#34C759] dark:text-[#30D158]' : 'text-[#FF9F0A]'}`}>
               {m.outKcal >= m.inKcal ? '-' : '+'}{Math.abs(m.outKcal - m.inKcal)}
             </p>
-            <p className="mt-1 text-[10.5px] text-muted-foreground">{m.outKcal >= m.inKcal ? '热量缺口' : '热量盈余'}</p>
+            <p className={`mt-1 whitespace-nowrap text-[10.5px] ${LABEL}`}>{m.outKcal >= m.inKcal ? '热量缺口' : '热量盈余'}</p>
           </div>
         </div>
         <div className="mt-2.5 flex flex-col gap-1">
@@ -829,7 +1175,7 @@ function HealthPage({ ctx, m }: { ctx: PeekPageCtx; m: Metrics }) {
       </section>
 
       {/* 近三天趋势：睡眠 / 情绪 / 压力 */}
-      <section className={`${CARD}`} data-testid="peek-status-health-trend">
+      <section className={`${CARD} p-4`} data-testid="peek-status-health-trend">
         <p className="flex items-center gap-1.5 text-[12px] font-semibold text-muted-foreground">
           <TrendingUp className="h-4 w-4" strokeWidth={2} aria-hidden="true" />
           近三天趋势
@@ -838,7 +1184,7 @@ function HealthPage({ ctx, m }: { ctx: PeekPageCtx; m: Metrics }) {
           {[
             { label: '睡眠', vals: m.sleep3, fmt: (v: number) => `${(v / 60).toFixed(1)}h`, max: 10, color: '#5E5CE6' },
             { label: '情绪', vals: m.mood3, fmt: (v: number) => moodOf(v).label, max: 10, color: '#FF2D7E' },
-            { label: '压力', vals: m.stress3, fmt: (v: number) => stressOf(v).label, max: 70, color: '#F7A42C' },
+            { label: '压力', vals: m.stress3, fmt: (v: number) => stressOf(v).label, max: 70, color: '#FF9F0A' },
           ].map((row) => (
             <div key={row.label} className="flex items-center gap-2.5">
               <span className="w-[30px] shrink-0 text-[11.5px] font-medium text-muted-foreground">{row.label}</span>
@@ -850,7 +1196,7 @@ function HealthPage({ ctx, m }: { ctx: PeekPageCtx; m: Metrics }) {
                       <span className="block overflow-hidden rounded-full bg-black/[0.05] dark:bg-white/10" style={{ height: 8 }}>
                         <span className="block h-full rounded-full" style={{ width: `${Math.min(100, (v / row.max) * 100)}%`, backgroundColor: row.color }} />
                       </span>
-                      <span className="mt-1 block truncate text-[10px] text-muted-foreground">{row.fmt(v)}{i === 2 ? ' ·今' : ''}</span>
+                      <span className="mt-1 block truncate whitespace-nowrap text-[10px] text-muted-foreground">{row.fmt(v)}{i === 2 ? ' ·今' : ''}</span>
                     </span>
                   );
                 })}
@@ -874,11 +1220,11 @@ function HealthPage({ ctx, m }: { ctx: PeekPageCtx; m: Metrics }) {
           return (
             <div key={v.label} className={`${CARD} !p-2.5 text-center`}>
               <Icon className="mx-auto h-4 w-4" style={{ color: v.tone }} strokeWidth={2} aria-hidden="true" />
-              <p className="mt-1 text-[15px] font-bold leading-none tabular-nums text-foreground">
+              <p className="mt-1 whitespace-nowrap text-[15px] font-bold leading-none tabular-nums text-foreground dark:text-white">
                 {v.val}
-                <span className="ml-0.5 text-[9px] font-medium text-muted-foreground">{v.unit}</span>
+                <span className="ml-0.5 whitespace-nowrap text-[9px] font-medium text-muted-foreground">{v.unit}</span>
               </p>
-              <p className="mt-1 text-[10px] text-muted-foreground">{v.label}</p>
+              <p className={`mt-1 whitespace-nowrap text-[10px] ${LABEL}`}>{v.label}</p>
             </div>
           );
         })}
@@ -889,17 +1235,16 @@ function HealthPage({ ctx, m }: { ctx: PeekPageCtx; m: Metrics }) {
 }
 
 // ============================================================================
-// 子页 3：当前事件（看看TA在做什么！）
+// 子页 3：此刻（看看TA在做什么！）
 // ============================================================================
 
-/** 事件瞬间快照（AI 绘制 + kv 缓存；未配置/失败 = 相机胶卷渐变占位卡） */
+/** 事件瞬间快照（AI 绘制 + kv 缓存；未配置/失败时文字兜底） */
 const peekStatusShotKey = (cid: string, slot: string) => `phone-peek-status-shot-v1:${cid}:${slot}`;
 
-function StatusSnapshot({ ctx, nowEvent, onToast }: { ctx: PeekPageCtx; nowEvent: PeekStatusEvent; onToast: (s: string) => void }) {
+function StatusSnapshot({ ctx, nowEvent }: { ctx: PeekPageCtx; nowEvent: PeekStatusEvent }) {
   const imgCfg = useSettings((s) => s.imgGenConfig);
   const [src, setSrc] = useState<string | null>(() => kvGet<string | null>(peekStatusShotKey(ctx.contact.id, nowEvent.slot)) ?? null);
   const [loading, setLoading] = useState(false);
-  const [failed, setFailed] = useState(false);
   const started = useRef(false);
 
   useEffect(() => {
@@ -918,7 +1263,7 @@ function StatusSnapshot({ ctx, nowEvent, onToast }: { ctx: PeekPageCtx; nowEvent
         setSrc(r.src);
         kvSet(peekStatusShotKey(ctx.contact.id, nowEvent.slot), r.src);
       } catch {
-        setFailed(true);
+        /* 画失败走文字兜底，不占位 */
       } finally {
         setLoading(false);
       }
@@ -928,23 +1273,26 @@ function StatusSnapshot({ ctx, nowEvent, onToast }: { ctx: PeekPageCtx; nowEvent
 
   return (
     <div
-      className="relative aspect-video w-full overflow-hidden rounded-[16px] bg-gradient-to-br from-[#2A3750] via-[#3B4A6B] to-[#1E2740] shadow-[0_10px_30px_rgba(0,0,0,0.25)]"
+      className="relative aspect-video w-full overflow-hidden rounded-[12px] bg-gradient-to-br from-[#2A3750] via-[#3B4A6B] to-[#1E2740]"
       data-testid="peek-status-event-shot"
     >
       {src ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img src={src} alt={`${nowEvent.what}的瞬间快照`} className="h-full w-full object-cover" />
-      ) : (
-        <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center" onClick={() => !loading && !failed && onToast('配置好 AI 绘图接口后，这里会画出 TA 此刻的画面')}>
+      ) : loading ? (
+        <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center">
           <span className="grid h-11 w-11 place-items-center rounded-full bg-white/10 ring-1 ring-white/20">
-            {loading ? (
-              <RefreshCw className="h-5 w-5 animate-spin text-white/85" aria-hidden="true" />
-            ) : (
-              <Sparkles className="h-5 w-5 text-white/85" strokeWidth={1.8} aria-hidden="true" />
-            )}
+            <RefreshCw className="h-5 w-5 animate-spin text-white/85" aria-hidden="true" />
           </span>
-          <p className="text-[12px] leading-relaxed text-white/80">
-            {loading ? '正在画 TA 此刻的画面…' : failed ? '这张快照没画出来' : 'TA 此刻的瞬间快照'}
+          <p className="text-[12px] leading-relaxed text-white/80">正在画 TA 此刻的画面…</p>
+        </div>
+      ) : (
+        /* 未配图/画失败：深靛卡上直接文字速写（时段 · 此刻速写 · 在干什么） */
+        <div className="flex h-full flex-col justify-center gap-1.5 px-5 py-4" data-testid="peek-status-event-shot-fallback">
+          <p className="text-[10.5px] font-semibold tracking-wide text-white/55">{SLOT_LABEL[nowEvent.slot]} · 此刻速写</p>
+          <p className="text-[15.5px] font-bold leading-snug text-white">{nowEvent.what}</p>
+          <p className="line-clamp-3 text-[12.5px] leading-relaxed text-white/70">
+            在{nowEvent.place} · {nowEvent.detail || nowEvent.what}
           </p>
         </div>
       )}
@@ -956,36 +1304,36 @@ function StatusSnapshot({ ctx, nowEvent, onToast }: { ctx: PeekPageCtx; nowEvent
   );
 }
 
-function EventPage({ ctx, m, nowEvent, onToast }: { ctx: PeekPageCtx; m: Metrics; nowEvent: PeekStatusEvent | null; onToast: (s: string) => void }) {
+function EventPage({ ctx, m, nowEvent }: { ctx: PeekPageCtx; m: Metrics; nowEvent: PeekStatusEvent | null }) {
   const status = ctx.pack.status;
   const todayActs = status.activities.filter((a) => a.day === 0);
   if (!nowEvent) {
     return (
-      <div className="px-5 pt-5">
-        <p className={`${CARD} text-center text-[13px] text-muted-foreground`}>TA 现在在做什么还没生成出来，点右上角换一批</p>
+      <div className="px-4 pt-4">
+        <p className={`${CARD} p-4 text-center text-[13px] text-muted-foreground`}>TA 现在在做什么还没生成出来，点右上角换一批</p>
       </div>
     );
   }
   return (
-    <div className="flex flex-col gap-3.5 px-5 pt-4" data-testid="peek-status-event">
+    <div className="flex flex-col gap-2.5 px-4 pt-2" data-testid="peek-status-event">
       {/* 瞬间快照 */}
-      <StatusSnapshot ctx={ctx} nowEvent={nowEvent} onToast={onToast} />
+      <StatusSnapshot ctx={ctx} nowEvent={nowEvent} />
 
       {/* 事件大卡：what / 时间位置 / 详情 */}
-      <section className={`${CARD}`}>
+      <section className={`${CARD} p-4`}>
         <div className="flex flex-wrap items-center gap-2">
           <span className={CHIP}>{SLOT_LABEL[nowEvent.slot]}</span>
-          <span className="flex items-center gap-1 rounded-full bg-black/[0.05] px-2 py-0.5 text-[11px] font-medium text-foreground/75 dark:bg-white/10 dark:text-zinc-300">
+          <span className="flex items-center gap-1 whitespace-nowrap rounded-full bg-black/[0.05] px-2 py-0.5 text-[11px] font-medium text-foreground/75 dark:bg-white/10 dark:text-zinc-300">
             <MapPin className="h-3 w-3" strokeWidth={2.2} aria-hidden="true" />
             {nowEvent.place}
           </span>
         </div>
-        <h2 className="mt-2 text-[19px] font-bold leading-snug text-foreground" data-testid="peek-status-event-what">
+        <h2 className="mt-2 text-[19px] font-bold leading-snug text-foreground dark:text-white" data-testid="peek-status-event-what">
           {nowEvent.what}
         </h2>
         <p className="mt-1.5 text-[13.5px] leading-relaxed text-foreground/90 dark:text-zinc-200">{nowEvent.detail}</p>
         {nowEvent.impact ? (
-          <p className="mt-2.5 rounded-[12px] bg-[#FFF4E0] px-3 py-2 text-[12.5px] leading-relaxed text-[#9A6B1F] dark:bg-[#F7A42C]/15 dark:text-[#F0C583]" data-testid="peek-status-event-impact">
+          <p className="mt-2.5 rounded-[10px] bg-[#FFF4E0] px-3 py-2 text-[12.5px] leading-relaxed text-[#9A6B1F] dark:bg-[#FF9F0A]/15 dark:text-[#F0C583]" data-testid="peek-status-event-impact">
             影响：{nowEvent.impact}
           </p>
         ) : null}
@@ -993,20 +1341,20 @@ function EventPage({ ctx, m, nowEvent, onToast }: { ctx: PeekPageCtx; m: Metrics
 
       {/* 当下的心声（TA 第一人称引语卡） */}
       {nowEvent.mind ? (
-        <section className="rounded-[16px] rounded-tl-[4px] bg-[#5E5CE6]/[0.10] p-4 dark:bg-[#5E5CE6]/15" data-testid="peek-status-event-mind">
+        <section className="rounded-[12px] rounded-tl-[4px] bg-[#5E5CE6]/[0.10] p-4 dark:bg-[#5E5CE6]/15" data-testid="peek-status-event-mind">
           <p className="text-[11px] font-semibold text-[#5E5CE6] dark:text-[#9BA3F2]">TA 当下的心声</p>
-          <p className="mt-1.5 text-[14.5px] font-medium leading-relaxed text-foreground">“{nowEvent.mind}”</p>
+          <p className="mt-1.5 text-[14.5px] font-medium leading-relaxed text-foreground dark:text-zinc-100">“{nowEvent.mind}”</p>
         </section>
       ) : null}
 
       {/* 使用手机频率 */}
-      <section className={`${CARD} flex items-center gap-3`} data-testid="peek-status-event-phone">
-        <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[#07C160]/[0.12] text-[#07C160]">
+      <section className={`${CARD} flex items-center gap-3 p-4`} data-testid="peek-status-event-phone">
+        <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[#34C759]/[0.12] text-[#34C759] dark:bg-[#30D158]/15 dark:text-[#30D158]">
           <Smartphone className="h-5 w-5" strokeWidth={2} aria-hidden="true" />
         </span>
         <div className="min-w-0 flex-1">
-          <p className="text-[13px] font-semibold leading-tight text-foreground">使用手机频率</p>
-          <p className="mt-0.5 text-[12px] leading-snug text-muted-foreground">
+          <p className="text-[13px] font-semibold leading-tight text-foreground dark:text-white">使用手机频率</p>
+          <p className="mt-0.5 truncate text-[12px] leading-snug text-muted-foreground">
             {nowEvent.phone || '偶尔看一下'} · 今天已解锁 {m.unlocks} 次
           </p>
         </div>
@@ -1014,7 +1362,7 @@ function EventPage({ ctx, m, nowEvent, onToast }: { ctx: PeekPageCtx; m: Metrics
           {[0, 1, 2, 3].map((k) => (
             <span
               key={k}
-              className="w-[3px] rounded-full bg-[#07C160]/80"
+              className="w-[3px] rounded-full bg-[#34C759]/80"
               style={{ height: 5 + ((m.unlocks + k * 7) % 9), opacity: 0.45 + k * 0.15 }}
             />
           ))}
@@ -1023,17 +1371,17 @@ function EventPage({ ctx, m, nowEvent, onToast }: { ctx: PeekPageCtx; m: Metrics
 
       {/* 事件相关记录：今天的活动时间轴 */}
       {todayActs.length > 0 ? (
-        <section className="px-1">
-          <p className="mb-2 text-[13px] font-semibold tracking-wide text-foreground/85 dark:text-zinc-200">今天的记录</p>
-          <div className={`${CARD} !p-3.5`}>
+        <section>
+          <p className="mb-2 px-1 text-[12px] font-semibold tracking-wide text-foreground/80 dark:text-zinc-300">今天的记录</p>
+          <div className={`${CARD} !p-4`}>
             <ol className="relative flex flex-col gap-3 pl-4">
               <span className="absolute left-[3px] top-1.5 bottom-1.5 w-px bg-black/[0.10] dark:bg-white/[0.14]" aria-hidden="true" />
               {todayActs.map((a, i) => (
                 <li key={`${a.when}-${i}`} className="relative">
-                  <span className="absolute -left-4 top-[5px] h-[7px] w-[7px] rounded-full bg-[#5E5CE6] ring-2 ring-white dark:ring-[#0D0D0F]" aria-hidden="true" />
+                  <span className="absolute -left-4 top-[5px] h-[7px] w-[7px] rounded-full bg-[#5E5CE6] ring-2 ring-white dark:ring-[#1C1C1E]" aria-hidden="true" />
                   <p className="flex items-baseline gap-2">
-                    <span className="shrink-0 text-[11px] font-medium tabular-nums text-muted-foreground">{a.when}</span>
-                    <span className="min-w-0 flex-1 text-[13px] leading-snug text-foreground">{a.what}</span>
+                    <span className="shrink-0 whitespace-nowrap text-[11px] font-medium tabular-nums text-muted-foreground">{a.when}</span>
+                    <span className="min-w-0 flex-1 text-[13px] leading-snug text-foreground dark:text-zinc-200">{a.what}</span>
                   </p>
                   {a.place ? <p className="mt-0.5 pl-1 text-[11px] text-muted-foreground">📍 {a.place}</p> : null}
                 </li>
@@ -1047,32 +1395,32 @@ function EventPage({ ctx, m, nowEvent, onToast }: { ctx: PeekPageCtx; m: Metrics
 }
 
 // ============================================================================
-// 子页 4：手机设备状态
+// 子页 4：设备（TA 的手机设备状态）
 // ============================================================================
 
 function DevicePage({ ctx, m }: { ctx: PeekPageCtx; m: Metrics }) {
   const device = ctx.pack.device;
   const firstH = Math.floor(m.firstPickup / 60);
   const firstM = m.firstPickup % 60;
-  const battColor = m.battNow <= 20 ? '#FF3B30' : m.battNow <= 50 ? '#F7A42C' : '#07C160';
+  const battColor = m.battNow <= 20 ? '#FF3B30' : m.battNow <= 50 ? '#FF9F0A' : '#34C759';
   return (
-    <div className="flex flex-col gap-3.5 px-5 pt-4" data-testid="peek-status-device">
+    <div className="flex flex-col gap-2.5 px-4 pt-2" data-testid="peek-status-device">
       {/* 电量大卡 + 电量变化折线 */}
-      <section className={`${CARD}`}>
+      <section className={`${CARD} p-4`}>
         <div className="flex items-center gap-3.5">
           <span className="grid h-12 w-12 shrink-0 place-items-center rounded-[14px]" style={{ backgroundColor: `${battColor}1F`, color: battColor }}>
             <BatteryFull className="h-6 w-6" strokeWidth={2} aria-hidden="true" />
           </span>
           <div className="min-w-0 flex-1">
-            <p className="text-[24px] font-bold leading-none tabular-nums text-foreground">
+            <p className="text-[26px] font-bold leading-none tabular-nums text-foreground dark:text-white">
               {m.battNow}
               <span className="ml-0.5 text-[14px] font-semibold text-muted-foreground">%</span>
             </p>
-            <p className="mt-1 text-[11.5px] text-muted-foreground">
+            <p className={`mt-1 truncate text-[11.5px] ${LABEL}`}>
               {device.model || 'TA 的手机'} · {m.battNow <= 20 ? '该充电了' : '电量还够用'}
             </p>
           </div>
-          <div className="shrink-0 rounded-full bg-black/[0.05] px-2.5 py-1 text-[11px] font-medium text-foreground/75 dark:bg-white/10 dark:text-zinc-300">
+          <div className="shrink-0 whitespace-nowrap rounded-full bg-black/[0.05] px-2.5 py-1 text-[11px] font-medium text-foreground/75 dark:bg-white/10 dark:text-zinc-300">
             今天 {m.battCurve[0]}% → 现在
           </div>
         </div>
@@ -1098,41 +1446,41 @@ function DevicePage({ ctx, m }: { ctx: PeekPageCtx; m: Metrics }) {
               );
             })()}
           </svg>
-          <div className="flex justify-between text-[10px] text-muted-foreground">
+          <div className="flex justify-between whitespace-nowrap text-[10px] text-muted-foreground">
             <span>07:00</span>
             <span>现在</span>
           </div>
         </div>
       </section>
 
-      {/* Wi-Fi / 信号 / 存储 三行 */}
-      <section className={`${CARD} !p-3.5`} data-testid="peek-status-device-net">
+      {/* Wi-Fi / 信号 / 存储（iOS inset 列表） */}
+      <section className={`${CARD} overflow-hidden`} data-testid="peek-status-device-net">
         {[
-          { icon: Wifi, label: 'Wi-Fi', val: m.wifiName, ok: true },
-          { icon: Signal, label: '蜂窝信号', val: `${device.carrier || '中国移动'} · 良好`, ok: true },
-          { icon: Smartphone, label: '存储空间', val: device.storage || '还有不少富余', ok: true },
-        ].map((r) => {
+          { icon: Wifi, label: 'Wi-Fi', val: m.wifiName },
+          { icon: Signal, label: '蜂窝信号', val: `${device.carrier || '中国移动'} · 良好` },
+          { icon: Smartphone, label: '存储空间', val: device.storage || '还有不少富余' },
+        ].map((r, i) => {
           const Icon = r.icon;
           return (
-            <div key={r.label} className="flex items-center gap-3 border-b border-black/[0.05] py-2.5 last:border-0 dark:border-white/[0.07]">
-              <span className="grid h-8 w-8 shrink-0 place-items-center rounded-[9px] bg-[#30B0C7]/10 text-[#30B0C7] dark:bg-[#30B0C7]/20 dark:text-[#7BD8E8]">
+            <div key={r.label} className={`flex items-center gap-3 px-4 py-3 ${i > 0 ? 'border-t border-black/[0.05] dark:border-white/[0.07]' : ''}`}>
+              <span className="grid h-[30px] w-[30px] shrink-0 place-items-center rounded-[8px] bg-[#30B0C7]/10 text-[#30B0C7] dark:bg-[#30B0C7]/20 dark:text-[#7BD8E8]">
                 <Icon className="h-4 w-4" strokeWidth={2} aria-hidden="true" />
               </span>
-              <span className="min-w-0 flex-1 text-[13px] font-medium text-foreground">{r.label}</span>
-              <span className="min-w-0 truncate text-right text-[12.5px] text-muted-foreground">{r.val}</span>
+              <span className="shrink-0 text-[13px] font-medium text-foreground dark:text-white">{r.label}</span>
+              <span className="min-w-0 flex-1 truncate text-right text-[12.5px] text-muted-foreground">{r.val}</span>
             </div>
           );
         })}
       </section>
 
       {/* 使用时长 + 活跃时段 8 桶 */}
-      <section className={`${CARD}`} data-testid="peek-status-device-usage">
+      <section className={`${CARD} p-4`} data-testid="peek-status-device-usage">
         <div className="flex items-center gap-2.5">
           <Clock3 className="h-4 w-4 shrink-0 text-[#30B0C7] dark:text-[#7BD8E8]" strokeWidth={2} aria-hidden="true" />
-          <p className="min-w-0 flex-1 text-[13px] font-semibold text-foreground">
+          <p className="min-w-0 flex-1 whitespace-nowrap text-[13px] font-semibold text-foreground dark:text-white">
             今日亮屏 {hm(m.useMin)}
           </p>
-          <p className="shrink-0 text-[11px] text-muted-foreground">
+          <p className="shrink-0 whitespace-nowrap text-[11px] text-muted-foreground">
             {String(firstH).padStart(2, '0')}:{String(firstM).padStart(2, '0')} 第一次拿起
           </p>
         </div>
@@ -1156,18 +1504,18 @@ function DevicePage({ ctx, m }: { ctx: PeekPageCtx; m: Metrics }) {
       </section>
 
       {/* 常用 App（分钟数 + 份额条） */}
-      <section className="px-1">
-        <p className="mb-2 text-[13px] font-semibold tracking-wide text-foreground/85 dark:text-zinc-200">常用 App · 使用分布</p>
-        <div className="flex flex-col gap-1.5">
+      <section>
+        <p className="mb-2 px-1 text-[12px] font-semibold tracking-wide text-foreground/80 dark:text-zinc-300">常用 App · 使用分布</p>
+        <div className="flex flex-col gap-2">
           {m.appsTop.map((a) => {
             const pct = Math.round((a.min / m.useMin) * 100);
             return (
               <div key={a.name} className={`${CARD} !p-3`} data-testid="peek-status-device-app">
                 <div className="flex items-center gap-2.5">
                   <span className="h-[26px] w-[26px] shrink-0 rounded-[7px]" style={{ backgroundColor: a.color }} aria-hidden="true" />
-                  <span className="min-w-0 flex-1 text-[13.5px] font-medium text-foreground">{a.name}</span>
-                  <span className="shrink-0 text-[12px] font-medium tabular-nums text-muted-foreground">{a.min} 分钟</span>
-                  <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">{pct}%</span>
+                  <span className="min-w-0 flex-1 text-[13.5px] font-medium text-foreground dark:text-white">{a.name}</span>
+                  <span className="shrink-0 whitespace-nowrap text-[12px] font-medium tabular-nums text-muted-foreground">{a.min} 分钟</span>
+                  <span className="shrink-0 whitespace-nowrap text-[11px] tabular-nums text-muted-foreground">{pct}%</span>
                 </div>
                 <div className="mt-2 h-[6px] w-full overflow-hidden rounded-full bg-black/[0.05] dark:bg-white/10">
                   <div className="h-full rounded-full" style={{ width: `${pct}%`, backgroundColor: a.color }} />
@@ -1175,7 +1523,7 @@ function DevicePage({ ctx, m }: { ctx: PeekPageCtx; m: Metrics }) {
               </div>
             );
           })}
-          <p className="mt-1.5 text-center text-[11px] text-muted-foreground">
+          <p className="mt-1 text-center whitespace-nowrap text-[11px] text-muted-foreground">
             其余 App 合计 {Math.max(0, m.useMin - m.appsTop.reduce((acc, x) => acc + x.min, 0))} 分钟 · 已解锁 {m.unlocks} 次
           </p>
         </div>
@@ -1186,7 +1534,7 @@ function DevicePage({ ctx, m }: { ctx: PeekPageCtx; m: Metrics }) {
 }
 
 // ============================================================================
-// 子页 5：活动记录（看看TA这几天都在干嘛）—— 手机使用轨迹 + 日常活动，当天/近三天
+// 子页 5：动态（看看TA这几天都在干嘛）—— 手机使用轨迹 + 日常活动，当天/近三天
 // ============================================================================
 
 function ActivityPage({ ctx, m }: { ctx: PeekPageCtx; m: Metrics }) {
@@ -1202,8 +1550,8 @@ function ActivityPage({ ctx, m }: { ctx: PeekPageCtx; m: Metrics }) {
     { d: 2, label: '前天' },
   ];
   return (
-    <div className="flex flex-col gap-3.5 px-5 pt-4" data-testid="peek-status-activity">
-      {/* 三天切换（iOS 分段胶囊） */}
+    <div className="flex flex-col gap-2.5 px-4 pt-2" data-testid="peek-status-activity">
+      {/* 三天切换（iOS 分段控件） */}
       <div className="flex justify-center">
         <div className="flex w-full max-w-[300px] rounded-full bg-black/[0.055] p-[3px] dark:bg-white/[0.08]" role="tablist" aria-label="活动记录按天切换">
           {dayLabels.map((x) => (
@@ -1230,10 +1578,10 @@ function ActivityPage({ ctx, m }: { ctx: PeekPageCtx; m: Metrics }) {
           <Flame className="h-5 w-5" strokeWidth={2} aria-hidden="true" />
         </span>
         <div className="min-w-0 flex-1">
-          <p className="text-[13px] font-semibold leading-tight text-foreground">
+          <p className="whitespace-nowrap text-[13px] font-semibold leading-tight text-foreground dark:text-white">
             {dayLabels.find((x) => x.d === day)?.label}的手机使用轨迹
           </p>
-          <p className="mt-0.5 text-[11.5px] leading-snug text-muted-foreground">
+          <p className="mt-0.5 whitespace-nowrap text-[11.5px] leading-snug text-muted-foreground">
             亮屏 {hm(day === 0 ? m.useMin : Math.round(m.useMin * (day === 1 ? 0.9 : 0.82)))} · 解锁{' '}
             {day === 0 ? m.unlocks : Math.round(m.unlocks * (day === 1 ? 0.88 : 0.76))} 次
             {day === 0 ? ' · 微信占了大头' : ''}
@@ -1243,20 +1591,20 @@ function ActivityPage({ ctx, m }: { ctx: PeekPageCtx; m: Metrics }) {
 
       {/* 日常活动时间轴 */}
       {acts.length > 0 ? (
-        <section className="px-1">
-          <p className="mb-2 text-[13px] font-semibold tracking-wide text-foreground/85 dark:text-zinc-200">日常活动</p>
-          <div className={`${CARD} !p-3.5`}>
+        <section>
+          <p className="mb-2 px-1 text-[12px] font-semibold tracking-wide text-foreground/80 dark:text-zinc-300">日常活动</p>
+          <div className={`${CARD} !p-4`}>
             <ol className="relative flex flex-col gap-3.5 pl-5">
               <span className="absolute left-[4px] top-2 bottom-2 w-px bg-black/[0.10] dark:bg-white/[0.14]" aria-hidden="true" />
               {acts.map((a, i) => (
                 <li key={`${a.when}-${i}`} className="relative" data-testid="peek-status-activity-item">
-                  <span className="absolute -left-5 top-[5px] h-[9px] w-[9px] rounded-full bg-[#34C759] ring-2 ring-white dark:ring-[#0D0D0F]" aria-hidden="true" />
+                  <span className="absolute -left-5 top-[5px] h-[9px] w-[9px] rounded-full bg-[#34C759] ring-2 ring-white dark:ring-[#1C1C1E]" aria-hidden="true" />
                   <p className="flex items-baseline gap-2">
-                    <span className="shrink-0 text-[11px] font-semibold tabular-nums text-[#34C759] dark:text-[#30D158]">{a.when}</span>
-                    <span className="min-w-0 flex-1 text-[13.5px] leading-snug text-foreground">{a.what}</span>
+                    <span className="shrink-0 whitespace-nowrap text-[11px] font-semibold tabular-nums text-[#34C759] dark:text-[#30D158]">{a.when}</span>
+                    <span className="min-w-0 flex-1 text-[13.5px] leading-snug text-foreground dark:text-zinc-200">{a.what}</span>
                   </p>
                   {a.place ? (
-                    <p className="mt-1 flex items-center gap-1 text-[11px] text-muted-foreground">
+                    <p className="mt-1 flex items-center gap-1 whitespace-nowrap text-[11px] text-muted-foreground">
                       <MapPin className="h-3 w-3" strokeWidth={2.2} aria-hidden="true" />
                       {a.place}
                     </p>
@@ -1267,7 +1615,7 @@ function ActivityPage({ ctx, m }: { ctx: PeekPageCtx; m: Metrics }) {
           </div>
         </section>
       ) : (
-        <p className={`${CARD} text-center text-[13px] text-muted-foreground`}>
+        <p className={`${CARD} p-4 text-center text-[13px] text-muted-foreground`}>
           {dayLabels.find((x) => x.d === day)?.label}的活动还没生成出来，点右上角换一批
         </p>
       )}
@@ -1275,4 +1623,3 @@ function ActivityPage({ ctx, m }: { ctx: PeekPageCtx; m: Metrics }) {
     </div>
   );
 }
-

@@ -14,9 +14,22 @@
     "src/lib/contacts.ts",
     "src/lib/ios/idb-kv.ts",
     "src/lib/ios/store.ts",
+    "src/lib/ios/reverse-peek.ts",
+    "src/lib/ios/remote-island-flag.ts",
+    "src/components/ios/ReversePeekWatcher.tsx",
+    "src/components/ios/ReversePeekRequestLayer.tsx",
+    "src/components/ios/RemoteControlIsland.tsx",
+    "src/components/apps/perception-settings.tsx",
     "src/lib/imggen.ts",
     "src/lib/server-llm.ts",
     "src/app/api/phone-peek/route.ts",
-    "src/app/api/phone-peek/live/route.ts"
+    "src/app/api/phone-peek/live/route.ts",
+    "src/app/api/reverse-peek/route.ts",
+    "src/components/ios/ReverseCommentLayer.tsx",
+    "src/lib/ios/alt-account.ts",
+    "src/lib/ios/friend-state.ts",
+    "src/lib/ios/block-state.ts",
+    "src/lib/ios/contacts-store.ts",
+    "src/app/api/alt-account/route.ts"
   ]
 }

@@ -282,7 +282,7 @@ async function modeStatus() {
   t('解锁进 TA 主屏', (await peekWin.getByRole('button', { name: '搜索 TA 的应用' }).count()) > 0);
 
   // ---- 打开实时状态 App（Spotlight 搜得到 = TA 主屏已装）----
-  await openTaApp('实时状态');
+  await openTaApp('健康');
   t('实时状态主页打开（头部卡在）', (await peekWin.locator('[data-testid="peek-status-home-head"]').count()) > 0);
   t('主页显示 TA 头像与名字', (await peekWin.locator('[data-testid="peek-status-home-head"]').innerText()).includes('阿萌'));
   t('当前事件摘要在头部卡', (await peekWin.locator('[data-testid="peek-status-home-now"]').innerText()).length > 4);
@@ -302,7 +302,7 @@ async function modeStatus() {
   t('近三天概览（生活规律）在', (await peekWin.locator('[data-testid="peek-status-track-3days"]').innerText()).includes('生活规律'));
 
   // ---- 生理页 ----
-  await peekWin.getByRole('button', { name: '返回实时状态', exact: true }).click();
+  await peekWin.getByRole('button', { name: '返回健康', exact: true }).click();
   await page.waitForTimeout(400);
   await peekWin.locator('[data-testid="peek-status-entry-health"]').click();
   await page.waitForTimeout(500);
@@ -318,7 +318,7 @@ async function modeStatus() {
   t('健康指标六宫格（HRV/血氧/呼吸/体温/静息心率/水分）在', /HRV/.test(metricTxt) && /血氧/.test(metricTxt) && /水分/.test(metricTxt));
 
   // ---- 当前事件页 ----
-  await peekWin.getByRole('button', { name: '返回实时状态', exact: true }).click();
+  await peekWin.getByRole('button', { name: '返回健康', exact: true }).click();
   await page.waitForTimeout(400);
   await peekWin.locator('[data-testid="peek-status-entry-event"]').click();
   await page.waitForTimeout(500);
@@ -331,7 +331,7 @@ async function modeStatus() {
   t('瞬间快照占位在（未配绘图=占位卡）', (await peekWin.locator('[data-testid="peek-status-event-shot"]').count()) > 0);
 
   // ---- 手机设备状态页 ----
-  await peekWin.getByRole('button', { name: '返回实时状态', exact: true }).click();
+  await peekWin.getByRole('button', { name: '返回健康', exact: true }).click();
   await page.waitForTimeout(400);
   await peekWin.locator('[data-testid="peek-status-entry-device"]').click();
   await page.waitForTimeout(500);
@@ -342,7 +342,7 @@ async function modeStatus() {
   t('常用 App 使用分布在', (await peekWin.locator('[data-testid="peek-status-device-app"]').count()) >= 5);
 
   // ---- 活动记录页 ----
-  await peekWin.getByRole('button', { name: '返回实时状态', exact: true }).click();
+  await peekWin.getByRole('button', { name: '返回健康', exact: true }).click();
   await page.waitForTimeout(400);
   await peekWin.locator('[data-testid="peek-status-entry-activity"]').click();
   await page.waitForTimeout(500);
@@ -357,9 +357,9 @@ async function modeStatus() {
   t('切到前天活动', (await peekWin.locator('[data-testid="peek-status-activity-item"]').count()) >= 3);
 
   // ---- 换一批图标在 ----
-  await peekWin.getByRole('button', { name: '返回实时状态', exact: true }).click();
+  await peekWin.getByRole('button', { name: '返回健康', exact: true }).click();
   await page.waitForTimeout(300);
-  t('右上角换一批图标在', (await peekWin.getByRole('button', { name: '换一批 TA 的实时状态' }).count()) > 0);
+  t('右上角换一批图标在', (await peekWin.getByRole('button', { name: '换一批 TA 的健康数据' }).count()) > 0);
 
   // ---- status 段为空时自动懒生成（真实管线：POST 秒回 → 轮询 → merge → 绿胶囊）----
   await backHome();
@@ -381,20 +381,23 @@ async function modeStatus() {
   await page.waitForTimeout(1200);
   const spot2 = peekWin2.locator('div[role="dialog"][aria-label="搜索 TA 的应用"]');
   await peekWin2.getByRole('button', { name: '搜索 TA 的应用' }).click();
-  await spot2.locator('input').fill('实时状态');
+  await spot2.locator('input').fill('健康');
   await page.waitForTimeout(300);
-  await spot2.getByRole('button', { name: '打开实时状态' }).click();
+  await spot2.getByRole('button', { name: '打开健康' }).click();
   await page.waitForTimeout(1000);
   const emptyTxt = await peekWin2.locator('main').innerText().catch(() => '');
-  t('status 空段打开即自动懒生成（骨架提示在）', emptyTxt.includes('还没有生成成功') || emptyTxt.includes('正在连线'), emptyTxt.slice(0, 60));
+  t('status 空段打开即自动懒生成（骨架提示在）', emptyTxt.includes('还没有生成成功') || emptyTxt.includes('正在连线') || emptyTxt.includes('正在同步'), emptyTxt.slice(0, 60));
   let notice = '';
   for (let i = 0; i < 30; i++) {
-    notice = await peekWin2.locator('[data-testid="peek-done-notice"]').innerText().catch(() => '');
+    notice = await peekWin2.locator('[data-testid="peek-done-popup-label"]').innerText().catch(() => '');
     if (notice) break;
     await page.waitForTimeout(1000);
   }
-  t('生成完成绿胶囊「TA的实时状态已换好一批」', /TA的实时状态已换好一批/.test(notice), notice);
-  await page.waitForTimeout(800);
+  t('生成完成弹窗「TA的健康已换好一批」（v4.9.100 取消/去看看弹窗）', /TA的健康已换好一批/.test(notice), notice);
+  /* 弹窗双钮在 + 收掉继续 */
+  t('弹窗带「取消/去看看」双钮', (await peekWin2.locator('[data-testid="peek-done-popup-cancel"]').count()) > 0 && (await peekWin2.locator('[data-testid="peek-done-popup-go"]').count()) > 0);
+  await peekWin2.locator('[data-testid="peek-done-popup-cancel"]').click().catch(() => {});
+  await page.waitForTimeout(600);
   t('懒生成后主页五大入口出现', (await peekWin2.locator('[data-testid="peek-status-entry-event"]').count()) > 0);
 
   t('status 模式零 pageerror', pageErrors.length === 0, pageErrors.join('; ').slice(0, 200));
@@ -431,11 +434,11 @@ async function modeMusic() {
     const tgTxt = await peekWin.locator('[data-testid="peek-music-together-player"]').innerText().catch(() => '');
     t('一起听页无「正在和机主一起听」文案', !tgTxt.includes('正在和机主一起听'), tgTxt.slice(0, 80));
     t('一起听界面在播机主的歌（晚风心里吹）', tgTxt.includes('晚风心里吹'), tgTxt.slice(0, 80));
-    // 布局顺序：双头像（TogetherHead）在黑胶唱片上方——DOM 顺序 head 元素在 vinyl 区之前
+    // 布局顺序：双头像（TogetherHead）在黑胶唱片上方——DOM 顺序 head 元素在唱片区间之前
     const headY = await peekWin.locator('[data-testid="peek-music-together-player"] img').first().boundingBox();
-    const vinylY = await peekWin.locator('[data-testid="peek-music-tg-state"]').boundingBox();
+    const songY = await peekWin.locator('[data-testid="peek-music-tg-song"]').boundingBox();
     t('双头像区域在页面中（存在头像 img）', Boolean(headY));
-    if (headY && vinylY) t('头像在上、唱片区域在下（head < 播控说明行 y）', headY.y < vinylY.y, `headY=${headY.y} stateY=${vinylY.y}`);
+    if (headY && songY) t('头像在上、唱片区域在下（head < 歌名行 y）', headY.y < songY.y, `headY=${headY.y} songY=${songY.y}`);
     // 收起一起听 = 回音乐首页
     await peekWin.locator('[data-testid="peek-music-together-back"]').click();
     await page.waitForTimeout(500);
@@ -469,13 +472,17 @@ async function modeBrowser() {
   const rdTxt = await peekWin.locator('main').innerText();
   t('阅读列表在（最近浏览的页面）', rdTxt.includes('阅读列表') && rdTxt.includes('情侣礼物'));
 
-  // ---- 历史记录 → 视频 → 点播放钮 ----
-  await peekWin.getByRole('button', { name: '历史记录' }).first().click();
+  // ---- v4.9.103 重建：书签面板（底部工具栏）→ 历史记录 → 视频 → 点播放钮 ----
+  await peekWin.locator('[data-testid="peek-br-book"]').click();
   await page.waitForTimeout(500);
+  t('书签/历史底部 Sheet 呼出', (await peekWin.locator('[data-testid="peek-br-sheet"]').count()) > 0);
+  await peekWin.getByRole('tab', { name: '历史记录', exact: true }).click();
+  await page.waitForTimeout(300);
   await peekWin.getByRole('tab', { name: '视频' }).click();
   await page.waitForTimeout(500);
   await peekWin.getByRole('button', { name: /用文字看 小猫第一次见到雪/ }).click();
   await page.waitForTimeout(800);
+  t('点视频行后面板合上（详情整页）', (await peekWin.locator('[data-testid="peek-br-sheet"]').count()) === 0);
   t('视频详情打开（封面+播放钮）', (await peekWin.locator('[data-testid="peek-br-video-play"]').count()) > 0);
   const before = await peekWin.locator('[data-testid="peek-br-video-lines"] p').count();
   t('未播放时先看到前两句字幕', before >= 1 && before <= 2, `got ${before}`);
@@ -493,12 +500,14 @@ async function modeBrowser() {
   const cmtTxt = await peekWin.locator('main').innerText();
   t('视频评论区多条热评在', cmtTxt.includes('评论') && cmtTxt.includes('猫奴本奴'));
 
-  // ---- 网站详情（qa 问答带 2 条评论） ----
+  // ---- 网站详情（qa 问答带 2 条评论；详情返回后重新呼出面板） ----
   await peekWin.getByRole('button', { name: '返回历史记录', exact: true }).click().catch(() => {});
   await page.waitForTimeout(400);
+  await peekWin.locator('[data-testid="peek-br-book"]').click();
+  await page.waitForTimeout(500);
   await peekWin.getByRole('tab', { name: '网站' }).click();
   await page.waitForTimeout(400);
-  await peekWin.getByRole('button', { name: /查看 情侣礼物五百以内清单/ }).click();
+  await peekWin.locator('[data-testid="peek-br-sheet"]').getByRole('button', { name: /查看 情侣礼物五百以内清单/ }).click();
   await page.waitForTimeout(600);
   const siteTxt = await peekWin.locator('main').innerText();
   t('问答页正文（60~130字详细版）在', siteTxt.includes('手写信') && siteTxt.includes('定制项链'));

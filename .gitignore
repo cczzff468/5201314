@@ -18,3 +18,5 @@ local-channel-history.json
 e2e-*.png
 e2e-*.jpg
 .zscreens/
+db/custom.db
+db/*.db

@@ -329,6 +329,28 @@ export function uid(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 9)}`;
 }
 
+/** v4.9.105 反向查机·微信内页深链（「服务」钱包页 / 「收藏」页）：
+ *  外部（reverse-peek 操控引擎）请求微信直接落到某个内页——App 未挂载时 pending 由
+ *  main.tsx 挂载后消费；已挂载时走 'wx-open-page' 事件直达（与 online-open-conv 同范式）。 */
+export type WxDeepPage = 'services' | 'favorites';
+let wxPendingDeepPage: WxDeepPage | null = null;
+
+export function requestWxPage(page: WxDeepPage): void {
+  wxPendingDeepPage = page;
+  try {
+    window.dispatchEvent(new CustomEvent('wx-open-page', { detail: page }));
+  } catch {
+    /* 事件失败时挂载消费兜底 */
+  }
+}
+
+/** main.tsx 挂载时消费（一次性）：把 pending 请求取走 */
+export function takeWxPendingPage(): WxDeepPage | null {
+  const v = wxPendingDeepPage;
+  wxPendingDeepPage = null;
+  return v;
+}
+
 /** v73 同会话并发打开的 ChatPage 实例数（全屏 + 聊天小窗可双开）：最后一个实例卸载才清 active 标记，
  *  避免小窗先卸载时把仍在前台的全屏聊天「已读状态」误清（主动消息角标守卫误判） */
 export const wxActiveInstances = new Map<string, number>();

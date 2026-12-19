@@ -37,7 +37,7 @@
  * TA 的音乐内容由 AI 按 TA 人设与你们的记忆生成。
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import {
   ArrowLeft, BarChart2, CalendarDays, Check, ChevronDown, ChevronLeft, Clock3, Disc3, Heart,
   ListMusic, ListPlus, Loader2, MessageCircle, MessageCircleMore, MoreVertical, Music2, Pause, Play, Plus,
@@ -56,7 +56,7 @@ import type { PeekPageCtx } from './pages';
 // v4.9.89 一起听里替 TA 发的消息也要记行动日志（TA 在真实聊天里知道是自己对象替发的）
 import { pushPeekAction } from './peek-store';
 // v4.9.92 机主令「查手机音乐APP界面一起听要跟机主的一样」：直接复用机主音乐 App 的 TogetherHead
-import { TogetherHead } from '@/components/apps/music-player';
+import { PauseBarsIcon, PlayTriIcon, TogetherHead } from '@/components/apps/music-player';
 
 // ---------------- 页内共用小件（同 pages.tsx / owner-pages-a 的写法，不导出） ----------------
 
@@ -118,103 +118,116 @@ function fmtMs(ms: number): string {
  * 本地真音频引擎（v4.9.84 机主令「音乐 APP 的歌可以听」）：独立于机主手机的全局
  * useMusic（那是机主自己的播放状态，不能被 TA 的手机改掉）；songUrl 拿直链后经
  * /api/music/stream 同源代理播放；搜不到/放失败由调用方回落假进度模式。
+ * v4.9.100 机主令「播放音乐要全局播放」：音频元素升模块级单例 + 模块级状态广播
+ * （useSyncExternalStore 订阅）——退出查手机/切到别的 App，歌继续在后台放，
+ * 重新进 TA 的音乐 App 时播放位置/歌曲/封面从单例状态无缝接回。
  */
+interface PeekAudioSnap {
+  loading: boolean;
+  playing: boolean;
+  pos: number;
+  dur: number;
+  /** 当前在播的歌（跨挂载保留：重进 App 恢复播放页/迷你条） */
+  now: NowSong | null;
+  /** 真播网易云直链中（false = 假进度黑胶模式） */
+  on: boolean;
+  /** 假进度模式的「播放中」（跨挂载保留） */
+  fake: boolean;
+}
+let peekSnap: PeekAudioSnap = { loading: false, playing: false, pos: 0, dur: 0, now: null, on: false, fake: false };
+const peekSubs = new Set<() => void>();
+let peekAudioEl: HTMLAudioElement | null = null;
+let peekEnded: (() => void) | null = null;
+let peekFail: (() => void) | null = null;
+function peekSet(patch: Partial<PeekAudioSnap>) {
+  peekSnap = { ...peekSnap, ...patch };
+  for (const f of peekSubs) f();
+}
+function ensurePeekAudio(): HTMLAudioElement {
+  if (peekAudioEl) return peekAudioEl;
+  const a = new Audio();
+  a.preload = 'auto';
+  a.addEventListener('timeupdate', () => peekSet({ pos: a.currentTime }));
+  a.addEventListener('durationchange', () => peekSet({ dur: Number.isFinite(a.duration) ? a.duration : 0 }));
+  a.addEventListener('playing', () => peekSet({ playing: true, loading: false }));
+  a.addEventListener('pause', () => peekSet({ playing: false }));
+  a.addEventListener('ended', () => {
+    peekSet({ playing: false });
+    peekEnded?.();
+  });
+  a.addEventListener('error', () => {
+    peekSet({ playing: false, loading: false });
+    peekFail?.();
+  });
+  peekAudioEl = a;
+  return a;
+}
 function usePeekAudio() {
-  const audioRef = useRef<HTMLAudioElement | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [playing, setPlaying] = useState(false);
-  const [pos, setPos] = useState(0);
-  const [dur, setDur] = useState(0);
-  const endedRef = useRef<(() => void) | null>(null);
-  const failRef = useRef<(() => void) | null>(null);
-
-  const ensure = useCallback(() => {
-    if (audioRef.current) return audioRef.current;
-    const a = new Audio();
-    a.preload = 'auto';
-    a.addEventListener('timeupdate', () => setPos(a.currentTime));
-    a.addEventListener('durationchange', () => setDur(Number.isFinite(a.duration) ? a.duration : 0));
-    a.addEventListener('playing', () => {
-      setPlaying(true);
-      setLoading(false);
-    });
-    a.addEventListener('pause', () => setPlaying(false));
-    a.addEventListener('ended', () => {
-      setPlaying(false);
-      endedRef.current?.();
-    });
-    a.addEventListener('error', () => {
-      setPlaying(false);
-      setLoading(false);
-      failRef.current?.();
-    });
-    audioRef.current = a;
-    return a;
-  }, []);
-
-  /** 按网易云歌曲 id 起播（失败 reject，调用方回落假模式） */
-  const playId = useCallback(
-    async (id: number) => {
-      const a = ensure();
-      setLoading(true);
-      try {
-        const u = await songUrl(id, 'standard');
-        if (!u.url) throw new Error('no url');
-        a.src = mediaProxyUrl(u.url);
-        a.currentTime = 0;
-        setPos(0);
-        setDur(0);
-        await a.play();
-      } catch {
-        setLoading(false);
-        failRef.current?.();
-        throw new Error('play failed');
-      }
+  const snap = useSyncExternalStore(
+    (cb) => {
+      peekSubs.add(cb);
+      return () => peekSubs.delete(cb);
     },
-    [ensure],
+    () => peekSnap,
+    () => peekSnap,
   );
 
+  /** 按网易云歌曲 id 起播（失败 reject，调用方回落假模式） */
+  const playId = useCallback(async (id: number) => {
+    const a = ensurePeekAudio();
+    peekSet({ loading: true });
+    try {
+      const u = await songUrl(id, 'standard');
+      if (!u.url) throw new Error('no url');
+      a.src = mediaProxyUrl(u.url);
+      a.currentTime = 0;
+      peekSet({ pos: 0, dur: 0 });
+      await a.play();
+    } catch {
+      peekSet({ loading: false });
+      peekFail?.();
+      throw new Error('play failed');
+    }
+  }, []);
+
   const toggle = useCallback(() => {
-    const a = audioRef.current;
+    const a = peekAudioEl;
     if (!a) return;
     if (a.paused) void a.play();
     else a.pause();
   }, []);
 
   const seek = useCallback((pct: number) => {
-    const a = audioRef.current;
+    const a = peekAudioEl;
     if (!a || !Number.isFinite(a.duration) || a.duration <= 0) return;
     a.currentTime = Math.min(a.duration - 0.2, Math.max(0, a.duration * pct));
-    setPos(a.currentTime);
+    peekSet({ pos: a.currentTime });
   }, []);
 
   const reset = useCallback(() => {
-    const a = audioRef.current;
+    const a = peekAudioEl;
     if (a) {
       a.pause();
       a.removeAttribute('src');
     }
-    setPlaying(false);
-    setPos(0);
-    setDur(0);
-    setLoading(false);
+    peekSet({ playing: false, pos: 0, dur: 0, loading: false, now: null, on: false, fake: false });
   }, []);
 
   return {
-    loading,
-    playing,
-    pos,
-    dur,
+    ...snap,
     playId,
     toggle,
     seek,
     reset,
-    setLoading,
+    setLoading: useCallback((v: boolean) => peekSet({ loading: v }), []),
+    setNow: useCallback((s: NowSong | null) => peekSet({ now: s }), []),
+    setOn: useCallback((v: boolean) => peekSet({ on: v }), []),
+    setFake: useCallback((v: boolean | ((prev: boolean) => boolean)) => peekSet({ fake: typeof v === 'boolean' ? v : v(peekSnap.fake) }), []),
     setEnded: (fn: (() => void) | null) => {
-      endedRef.current = fn;
+      peekEnded = fn;
     },
     setFail: (fn: (() => void) | null) => {
-      failRef.current = fn;
+      peekFail = fn;
     },
   };
 }
@@ -597,30 +610,7 @@ function LoopArrowIcon({ className }: { className?: string }) {
   );
 }
 
-/** 暂停：两条圆角竖条（机主播放页同款 SVG） */
-function PauseBarsIcon({ className }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 24 24" className={className} fill="currentColor" aria-hidden="true">
-      <rect x="5.4" y="3.4" width="5.4" height="17.2" rx="2.7" />
-      <rect x="13.2" y="3.4" width="5.4" height="17.2" rx="2.7" />
-    </svg>
-  );
-}
-
-/** 播放：大圆角三角（机主播放页同款 SVG） */
-function PlayTriIcon({ className }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
-      <path
-        d="M8.9 6.6 L17.2 12 L8.9 17.4 Z"
-        fill="currentColor"
-        stroke="currentColor"
-        strokeWidth="2.6"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
-}
+/** 暂停/播放几何 v4.9.99 起从 music-player 导入（机主/查手机一套 SVG） */
 
 /** 播放列表：三角 + 三横线（机主播放页同款 SVG） */
 function QueueListIcon({ className }: { className?: string }) {
@@ -1250,8 +1240,8 @@ function PeekPlayer({
 // ---------------- v4.9.83 机主令「如果我和他在一起听，那查手机音乐APP也同样在一起听」 ----------------
 // 机主音乐 App 的「一起听」状态存在全局 useMusic store（会话由 music-ai/联机管线驱动）——
 // 查手机音乐页直接订阅同一 store：与 TA 的会话活跃时，首页顶部显示【正在和机主一起听】横幅
-//（真实当前歌 + 累计时长 + 距离），点开进入一起听播放页（黑胶同步转/停、进度条跟真实播放位置，
-// 只能看不能控——TA 的手机控制不了机主的真实播放）。
+//（真实当前歌 + 累计时长 + 距离），点开进入一起听播放页（黑胶同步转/停、进度条跟真实播放位置；
+// v4.9.99 起播控双端同步——TA 这边点上一首/暂停/下一首，同一个 useMusic store 让机主手机真实生效）。
 
 /** 一起听活跃会话（contactId === 当前 TA 才算——联机 on: 前缀会话不算 TA 的） */
 function useTogetherWith(ctx: PeekPageCtx) {
@@ -1271,14 +1261,162 @@ function useTogetherWith(ctx: PeekPageCtx) {
  *  （网易云同款）——小黑胶（随真实播放转/停）+ 歌名/歌手行 + TogetherHead 双头像胶囊 +
  *  消息流（双方同款深灰半透明气泡）+ 底部输入条（说点什么… + 笑脸/红色发送 + 推荐入口）；
  *  在 TA 的手机里发消息 = 替 TA 说 → 真落进一起听会话（机主的音乐 App 同步看到），行动日志同记 */
+/** v4.9.100 机主令「点击唱片进入歌词界面」：TA 的一起听歌词视图——与机主歌词页同源
+ * （共享 useMusic 的 lyricLines，一起听在放哪句就滚到哪句），点顶栏箭头/顶部空白处回唱片。 */
+function PeekTogetherLyric({ onBack }: { onBack: () => void }) {
+  const current = useMusic((s) => s.current);
+  const lyricLines = useMusic((s) => s.lyricLines);
+  const lyricLoading = useMusic((s) => s.lyricLoading);
+  const loadLyric = useMusic((s) => s.loadLyric);
+  const position = useMusic((s) => s.position);
+  const duration = useMusic((s) => s.duration);
+  const playing = useMusic((s) => s.playing);
+  const name = current?.name ?? '';
+  const artist = current ? songArtistText(current) : '';
+  /* v4.9.103 机主令「歌词界面显示进度条、暂停按钮等」：与唱片视图同口径的进度几何 */
+  const durSec = duration > 0 ? duration : current ? Math.max(1, songDurationMs(current) / 1000) : 0;
+  const pct = durSec > 0 ? Math.min(100, ((position ?? 0) / durSec) * 100) : 0;
+  const boxRef = useRef<HTMLDivElement | null>(null);
+  const lineRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const activeIdx = useMemo(() => {
+    let idx = -1;
+    for (let i = 0; i < lyricLines.length; i++) {
+      if (lyricLines[i].t <= position + 0.2) idx = i;
+      else break;
+    }
+    return idx;
+  }, [lyricLines, position]);
+  useEffect(() => {
+    if (current) void loadLyric(current.id);
+  }, [current, loadLyric]);
+  useEffect(() => {
+    const box = boxRef.current;
+    const el = activeIdx >= 0 ? lineRefs.current[activeIdx] : null;
+    if (box && el) box.scrollTo({ top: el.offsetTop - box.clientHeight / 2 + el.clientHeight / 2, behavior: 'smooth' });
+  }, [activeIdx]);
+  return (
+    <div className="absolute inset-0 z-[60] flex flex-col overflow-hidden" data-testid="peek-music-tg-lyric">
+      <div className="absolute inset-0 bg-gradient-to-b from-[#2A2A2E] via-[#16161A] to-[#0C0C0E]" />
+      <div className="relative z-10 flex min-h-0 flex-1 flex-col overflow-hidden">
+        {/* 顶栏：箭头回唱片 + 居中歌名/歌手（机主歌词态头部同款自担顶栏；
+            右侧留位对齐机主头部几何——机主是 ⋮，TA 没有面板就留白） */}
+        <div className="flex items-center gap-3 px-5 pb-2 pt-[54px]">
+          <button type="button" onClick={onBack} aria-label="回到唱片" data-testid="peek-music-tg-lyric-back">
+            <ChevronDown className="h-7 w-7 text-white/85" />
+          </button>
+          <div className="min-w-0 flex-1 text-center">
+            <p className="truncate text-[15px] font-semibold text-white">{name || '正在选歌…'}</p>
+            <p className="mt-0.5 truncate text-[11px] text-white/50">{artist}</p>
+          </div>
+          <span className="h-7 w-7 shrink-0" aria-hidden="true" />
+        </div>
+        {/* 歌词滚动区：当前行白色加粗，其余半透明；点歌词区以外（顶栏下空白）回唱片。
+            v4.9.103 机主令「歌词界面不要显示头像」：头像块退役（机主歌词态同样无头像） */}
+        <div
+          className="thin-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain px-8"
+          onClick={onBack}
+        >
+          {lyricLoading ? (
+            <div className="flex flex-col items-center gap-2 py-14 text-white/40" onClick={(e) => e.stopPropagation()}>
+              <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
+              <p className="text-[12px]">歌词正在赶来的路上…</p>
+            </div>
+          ) : lyricLines.length === 0 ? (
+            <div className="flex flex-col items-center gap-1.5 py-14 text-center text-white/40" onClick={(e) => e.stopPropagation()}>
+              <Disc3 className="h-6 w-6" aria-hidden="true" />
+              <p className="text-[13px] leading-relaxed">这首歌还没找到歌词
+                <br />
+                {playing ? '先听着旋律吧' : '点下方播放键放一放再回来看看'}
+              </p>
+            </div>
+          ) : (
+            <div className="flex flex-col gap-[22px] pb-[40%] pt-6" onClick={(e) => e.stopPropagation()}>
+              {lyricLines.map((ln, i) => (
+                <div
+                  key={i}
+                  ref={(el) => {
+                    lineRefs.current[i] = el;
+                  }}
+                  className="text-center transition-all duration-300"
+                  style={{
+                    color: i === activeIdx ? '#FFFFFF' : 'rgba(255,255,255,0.38)',
+                    fontWeight: i === activeIdx ? 700 : 400,
+                    fontSize: i === activeIdx ? '17px' : '15px',
+                    transform: `scale(${i === activeIdx ? 1.02 : 1})`,
+                  }}
+                >
+                  <p className="leading-[1.55]">{ln.text || '♪'}</p>
+                  {ln.tr ? (
+                    <p className="mt-0.5 text-[12px] leading-[1.4]" style={{ color: i === activeIdx ? 'rgba(255,255,255,0.55)' : 'rgba(255,255,255,0.22)' }}>
+                      {ln.tr}
+                    </p>
+                  ) : null}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+        {/* v4.9.103 机主令「歌词界面显示进度条、暂停按钮等」：底部进度条 + 播控三键
+            （与唱片视图/机主播放页同款几何——进度只读镜像，三键直连共享 store 双端同步） */}
+        <p className="shrink-0 pt-1 text-center text-[10px] text-white/30">点歌词空白处或左上角箭头回到唱片</p>
+        <div className="shrink-0 px-6 pt-1.5">
+          <div className="relative h-5 w-full" aria-label="一起听播放进度" data-testid="peek-music-tg-lyric-progress">
+            <div className="absolute left-0 right-0 top-1/2 h-[3px] -translate-y-1/2 rounded-full bg-white/20" />
+            <div className="absolute left-0 top-1/2 h-[3px] -translate-y-1/2 rounded-full bg-[#EC4141]" style={{ width: `${pct}%` }} />
+            <div className="absolute top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white shadow" style={{ left: `${pct}%` }} />
+          </div>
+          <div className="mt-1 flex justify-between text-[10px] tabular-nums text-white/50">
+            <span>{fmtClock(Math.floor(position ?? 0))}</span>
+            <span>{fmtClock(Math.round(durSec))}</span>
+          </div>
+        </div>
+        <div className="flex shrink-0 items-center justify-center gap-10 pb-4 pt-3" data-testid="peek-music-tg-lyric-controls">
+          <button
+            type="button"
+            aria-label="上一首"
+            data-testid="peek-music-tg-lyric-prev"
+            onClick={() => {
+              void useMusic.getState().prev();
+            }}
+            className="p-1 text-white/90 active:scale-90"
+          >
+            <SkipBack className="h-8 w-8" fill="currentColor" strokeLinejoin="round" />
+          </button>
+          <button
+            type="button"
+            aria-label={playing ? '暂停' : '播放'}
+            data-testid="peek-music-tg-lyric-toggle"
+            onClick={() => useMusic.getState().toggle()}
+            className="flex h-[62px] w-[62px] items-center justify-center text-white active:scale-95"
+          >
+            {playing ? <PauseBarsIcon className="h-[38px] w-[38px]" /> : <PlayTriIcon className="h-[38px] w-[38px]" />}
+          </button>
+          <button
+            type="button"
+            aria-label="下一首"
+            data-testid="peek-music-tg-lyric-next"
+            onClick={() => {
+              void useMusic.getState().next(false);
+            }}
+            className="p-1 text-white/90 active:scale-90"
+          >
+            <SkipForward className="h-8 w-8" fill="currentColor" strokeLinejoin="round" />
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function PeekTogetherPlayer({ ctx, onBack, onToast }: { ctx: PeekPageCtx; onBack: () => void; onToast: (m: string) => void }) {
   const { tg, current, playing, position, duration } = useTogetherWith(ctx);
   const taAvatar = useTaAvatar(ctx.contact);
   const msgs = useMusic((s) => s.togetherMsgs);
   /* v4.9.94 机主令「我想要那种和机主一样的，底部两个tab，一个一起听，一个聊天」：
    * 与机主音乐 App 同口径——进入默认显示一起听（音乐）视图，点右侧聊天图标切聊天视图；
-   * 底部常驻「一起听 | 聊天」双 tab 胶囊（机主 modeCapsule 同款样式）。 */
-  const [view, setView] = useState<'together' | 'chat'>('together');
+   * 底部常驻「一起听 | 聊天」双 tab 胶囊（机主 modeCapsule 同款样式）。
+   * v4.9.100 机主令「点击唱片进入歌词界面」：view 增加 lyric 档（点黑胶进入，机主同款）。 */
+  const [view, setView] = useState<'together' | 'chat' | 'lyric'>('together');
   const [draft, setDraft] = useState('');
   const listRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
@@ -1286,6 +1424,8 @@ function PeekTogetherPlayer({ ctx, onBack, onToast }: { ctx: PeekPageCtx; onBack
     if (el) el.scrollTop = el.scrollHeight;
   }, [msgs.length, view]);
   if (!tg) return null;
+  /* v4.9.100 歌词视图：黑胶点击进入，独立整页（tab 胶囊不重复展示——机主同款口径） */
+  if (view === 'lyric') return <PeekTogetherLyric onBack={() => setView('together')} />;
   const name = current?.name ?? '';
   const artist = current ? songArtistText(current) : '';
   /** 真封面（网易云）→ TA 头像 → 暖色渐变（盘标三层兜底，与播放页同口径） */
@@ -1374,13 +1514,23 @@ function PeekTogetherPlayer({ ctx, onBack, onToast }: { ctx: PeekPageCtx; onBack
             {/* v4.9.97 机主令「一起听页面应该是唱片在下面、头像在上面」：
              *  双头像 TogetherHead 提到顶栏下第一行（与聊天视图同位），黑胶唱片下移其后 */}
             {/* 双头像 + 相距/累计（机主同款 TogetherHead；TA 视角 readOnly） */}
-            <div className="mt-1">
+            <div className="mt-2">
               <TogetherHead session={{ ...tg, avatar: ctx.ownerAvatar || '' }} myAvatar={taAvatar} readOnly />
             </div>
 
-            {/* 黑胶（机主唱片视图同款大盘；真封面优先，随真实播放态转/停） */}
-            <div className="flex min-h-0 flex-1 items-center justify-center px-8 pt-2">
-              <div className="relative aspect-square h-full max-h-[248px] w-auto max-w-full shrink-0">
+            {/* 黑胶（机主唱片视图同款大盘；真封面优先，随真实播放态转/停）。
+             * v4.9.100 机主令「点击唱片进入歌词界面」：整盘可点 → 歌词视图（机主同款交互）。
+             * v4.9.103 机主令「唱片和底部暂停按钮等往下移，和机主UI一样」：
+             * 唱片区 max-h 与机主黑胶同欚 256px、顶垫 pt-4 对齐；下方不再有弹性垫条——
+             * 歌名/进度/播控整体贴底（机主播放页同构，唱片在更高区域里自然下坠） */}
+            <div className="flex min-h-0 flex-1 items-center justify-center px-8 pt-4">
+              <button
+                type="button"
+                aria-label="切换到歌词"
+                data-testid="peek-music-tg-disc"
+                onClick={() => setView('lyric')}
+                className="relative aspect-square h-full max-h-[256px] w-auto max-w-full shrink-0 active:scale-[0.98]"
+              >
                 <div className="absolute inset-[-7%] rounded-full bg-black/30 blur-2xl" aria-hidden="true" />
                 <div className="absolute inset-0 rounded-full bg-[#060606] shadow-[0_18px_44px_rgba(0,0,0,0.6)] ring-1 ring-white/10" />
                 <div
@@ -1403,10 +1553,11 @@ function PeekTogetherPlayer({ ctx, onBack, onToast }: { ctx: PeekPageCtx; onBack
                     )}
                   </div>
                 </div>
-              </div>
+              </button>
             </div>
 
-            {/* 歌名 + 歌手（机主唱片视图同款行：左歌名 + 右小字歌手） */}
+            {/* v4.9.103 机主令「『点唱盘看歌词』删除」：歌名行右侧胶囊退役——
+             * 行几何对齐机主播放页（pl-5 pr-8 pb-1，无顶部垫） */}
             <div className="flex items-end justify-between gap-2 pl-5 pr-8 pb-1">
               <div className="min-w-0 flex-1">
                 <h2 className="truncate text-[19px] font-bold text-white" data-testid="peek-music-tg-song">{name || '正在选歌…'}</h2>
@@ -1414,8 +1565,8 @@ function PeekTogetherPlayer({ ctx, onBack, onToast }: { ctx: PeekPageCtx; onBack
               </div>
             </div>
 
-            {/* 进度条（只读镜像机主真实播放；TA 的手机控制不了机主的播放） */}
-            <div className="px-6 pt-1">
+            {/* 进度条（只读镜像机主真实播放；v4.9.103 顶垫 pt-2 对齐机主播放页） */}
+            <div className="px-6 pt-2">
               <div className="relative h-5 w-full" aria-label="一起听播放进度">
                 <div className="absolute left-0 right-0 top-1/2 h-[3px] -translate-y-1/2 rounded-full bg-white/20" />
                 <div className="absolute left-0 top-1/2 h-[3px] -translate-y-1/2 rounded-full bg-[#EC4141]" style={{ width: `${pct}%` }} />
@@ -1427,12 +1578,45 @@ function PeekTogetherPlayer({ ctx, onBack, onToast }: { ctx: PeekPageCtx; onBack
               </div>
             </div>
 
-            {/* 播放态说明（机主的手机在放；TA 这边只能一起听） */}
-            <p className="pb-1 pt-1 text-center text-[10px] text-white/35" data-testid="peek-music-tg-state">
-              {playing ? '正在播放' : '已暂停'} · 播控在机主的手机上
-            </p>
+            {/* v4.9.99 机主令「音乐一起听也要有前进后退暂停按钮，跟机主的一起听页面一样」：
+                机主音乐 App 与查手机共用同一个 useMusic store——TA 这边点的上一首/暂停/下一首，
+                机主手机里的播放真实生效（网易云一起听同款双端同步观感），几何与机主播放页同款。
+                v4.9.103 机主令「『已暂停·双端同步，TA和机主都能点』删除」：说明行退役，
+                播控行底距 pb-2 对齐机主播放页（紧贴底部胶囊） */}
+            <div className="flex items-center justify-center gap-10 pb-2 pt-3" data-testid="peek-music-tg-controls">
+              <button
+                type="button"
+                aria-label="上一首"
+                data-testid="peek-music-tg-prev"
+                onClick={() => {
+                  void useMusic.getState().prev();
+                }}
+                className="p-1 text-white/90 active:scale-90"
+              >
+                <SkipBack className="h-8 w-8" fill="currentColor" strokeLinejoin="round" />
+              </button>
+              <button
+                type="button"
+                aria-label={playing ? '暂停' : '播放'}
+                data-testid="peek-music-tg-toggle"
+                onClick={() => useMusic.getState().toggle()}
+                className="flex h-[62px] w-[62px] items-center justify-center text-white active:scale-95"
+              >
+                {playing ? <PauseBarsIcon className="h-[38px] w-[38px]" /> : <PlayTriIcon className="h-[38px] w-[38px]" />}
+              </button>
+              <button
+                type="button"
+                aria-label="下一首"
+                data-testid="peek-music-tg-next"
+                onClick={() => {
+                  void useMusic.getState().next(false);
+                }}
+                className="p-1 text-white/90 active:scale-90"
+              >
+                <SkipForward className="h-8 w-8" fill="currentColor" strokeLinejoin="round" />
+              </button>
+            </div>
 
-            <div className="min-h-0 flex-1" aria-hidden="true" />
             {tabs}
           </>
         ) : (
@@ -1547,7 +1731,6 @@ export function PeekMusicPage({ ctx }: { ctx: PeekPageCtx }) {
 
   const [tab, setTab] = useState<PeekTab>('home');
   const [openPlaylist, setOpenPlaylist] = useState<PeekPlaylist | null>(null);
-  const [openPlayer, setOpenPlayer] = useState<NowSong | null>(null);
   /** v4.9.97 机主令「在一起听的话，点击播放器显示的就是一起听界面」：
    *  一起听会话活跃时点开任何歌 → 播放页直接就是一起听界面（听机主正在放的），
    *  旧的胶囊入口/togetherOpen 开关整体退役。 */
@@ -1561,21 +1744,24 @@ export function PeekMusicPage({ ctx }: { ctx: PeekPageCtx }) {
   const [rankOpen, setRankOpen] = useState(false);
   const [toastMsg, showToast] = usePeekToast();
   const taAvatar = useTaAvatar(ctx.contact);
-
   /** 懒生成防重（songs / playlists 各一次，写法同 PeekWeatherPage） */
   const songsTriedRef = useRef(false);
   const plsTriedRef = useRef(false);
 
   // ---------- v4.9.84 真播放：本地音频引擎 + 全网搜歌 ----------
   const audio = usePeekAudio();
+  /** v4.9.100 全局播放：当前歌/播放模式全在模块单例里——退出 App 再进来接着放；
+   *  首次挂载把单例里还在放的那首歌接回播放页与迷你条（不弹播放页） */
+  const [openPlayer, setOpenPlayer] = useState<NowSong | null>(() => audio.now);
+  /* 重进 App：模块单例里还在播/暂停着的那首歌恢复到迷你条 */
+  useEffect(() => {
+    if (audio.now) setMiniSong(audio.now);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   /** 歌名|歌手 → 网易云匹配结果（null=搜过但没有；缓存避免反复搜） */
   const ncmCacheRef = useRef<Map<string, NcmSong | null>>(new Map());
   /** 防串台令牌（切歌后旧请求作废） */
   const playTokenRef = useRef(0);
-  /** 假进度模式的播放态（搜不到音频时黑胶仍能转） */
-  const [fakePlaying, setFakePlaying] = useState(false);
-  /** 当前歌是否在真播网易云直链 */
-  const [audioMode, setAudioMode] = useState(false);
   /** 真播放的封面（网易云真封面；空 = TA 头像/渐变兜底） */
   const [audioCover, setAudioCover] = useState('');
   /** 全网搜索结果（null = 还没搜过） */
@@ -1665,7 +1851,11 @@ export function PeekMusicPage({ ctx }: { ctx: PeekPageCtx }) {
   // ---------------- 交互（v4.9.84 真播放：先在网易云搜这首歌拿直链本地播；
   //     搜不到/放失败回落假进度；搜索 tab 支持全网搜歌直接播） ----------------
 
-  /** 播放中（真播 = 音频状态；假模式 = 本地开关） */
+  /** 播放中（真播 = 音频状态；假模式 = 本地开关）——v4.9.100 起两者都存模块单例 */
+  const audioMode = audio.on;
+  const setAudioMode = audio.setOn;
+  const fakePlaying = audio.fake;
+  const setFakePlaying = audio.setFake;
   const playing = audioMode ? audio.playing : fakePlaying;
 
   /** 网易云匹配（带缓存；找不到返回 null） */
@@ -1692,7 +1882,7 @@ export function PeekMusicPage({ ctx }: { ctx: PeekPageCtx }) {
     setFakePlaying(false);
     setAudioMode(false);
     setAudioCover('');
-    audio.reset();
+    audio.setNow(now);
     if (typeof now.ncmId === 'number' && now.ncmId > 0) {
       setAudioMode(true);
       setAudioCover(now.cover ?? '');
@@ -1719,6 +1909,7 @@ export function PeekMusicPage({ ctx }: { ctx: PeekPageCtx }) {
       /* v4.9.86 歌词：把网易云 id 回填进当前播放页的歌（点黑胶能进歌词视图） */
       setOpenPlayer((p) => (p && p.song === now.song && p.artist === now.artist ? { ...p, ncmId: s.id, cover: songCover(s) } : p));
       setMiniSong((p) => (p && p.song === now.song && p.artist === now.artist ? { ...p, ncmId: s.id, cover: songCover(s) } : p));
+      audio.setNow({ ...now, ncmId: s.id, cover: songCover(s) });
       void audio.playId(s.id).catch(() => {
         if (token !== playTokenRef.current) return;
         setAudioMode(false);
@@ -1835,7 +2026,8 @@ export function PeekMusicPage({ ctx }: { ctx: PeekPageCtx }) {
     return first ? songCovers[`${first.song}|${first.artist}`] : undefined;
   };
 
-  // 播完自动切下一首（pack 内）；音频中断回落假模式
+  // 播完自动切下一首（pack 内）；音频中断回落假模式（仅组件在挂载时接管——
+  // v4.9.100 全局播放：退出 App 后单例继续放，自动连播与降级提示等下次进来再接管）
   useEffect(() => {
     audio.setEnded(() => {
       if (openPlayer && openPlayer.index >= 0 && songs.length > 0) step(1);
@@ -1852,14 +2044,6 @@ export function PeekMusicPage({ ctx }: { ctx: PeekPageCtx }) {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openPlayer, songs]);
-
-  // 离开 TA 的音乐 App 时停掉音频（不能继续占用机主的听感）
-  useEffect(() => {
-    return () => {
-      audio.reset();
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
   // ---------------- 渲染 ----------------
 

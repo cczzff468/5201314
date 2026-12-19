@@ -203,7 +203,7 @@ async function main() {
   await page.screenshot({ path: '/tmp/v4988-4-tahome.png' });
 
   // 退出 → 关开关 → 再进不锁
-  await peekWin.getByRole('button', { name: '退出 TA 的手机，返回联系人选择' }).first().click();
+  await peekWin.locator('[data-testid="peek-exit-pill"]').first().click();
   await page.waitForTimeout(800);
   await prefSwitch.click();
   await page.waitForTimeout(300);
@@ -212,7 +212,7 @@ async function main() {
   t('关锁屏后直进主屏（无锁屏弹层）', (await lockDialog.count()) === 0 && (await peekWin.getByText('小锁 的手机').count()) > 0);
 
   // ⑤ 开回开关 + 刷新 → 重新上锁
-  await peekWin.getByRole('button', { name: '退出 TA 的手机，返回联系人选择' }).first().click();
+  await peekWin.locator('[data-testid="peek-exit-pill"]').first().click();
   await page.waitForTimeout(800);
   await prefSwitch.click();
   await page.waitForTimeout(300);
