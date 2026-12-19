@@ -199,14 +199,17 @@ async function main() {
   await stRow.click();
   await page.waitForTimeout(700);
   t('屏幕使用时间报告页打开', (await peekWin.locator('[data-testid="peek-screentime"]').count()) > 0);
-  const stToday = await peekWin.locator('[data-testid="peek-screentime-today"]').innerText().catch(() => '');
-  t('今日时长大数字在（X 小时 X 分钟）', /(小时|分钟)/.test(stToday), stToday);
-  t('本周柱状在', (await peekWin.locator('[data-testid="peek-screentime-week"] > div').count()) >= 5);
+  /* v4.9.95 机主令「屏幕使用时间界面变成我发给你的那样」：报告整页重做成月视图
+   *（近30天日均 hero / 30 天柱 / App+类别排行）——本组断言同步换成月视图口径
+   *（细断言在 e2e-v4995 screentime 段，此处保回归下限）。 */
+  const stAvg = await peekWin.locator('[data-testid="peek-screentime-avg"]').innerText().catch(() => '');
+  t('近30天日均大数字在（X 小时 X 分钟）', /(小时|分钟)/.test(stAvg), stAvg);
+  t('30 天柱状在（30 根）', (await peekWin.locator('[data-testid="peek-screentime-days"] .absolute.inset-x-0 > span').count()) === 30);
   t('最常用 App 行在', (await peekWin.locator('[data-testid="peek-screentime-app"]').count()) >= 6);
   const stFlavor = await peekWin.locator('[data-testid="peek-screentime-flavor"]').innerText().catch(() => '');
   t('微信时长彩蛋行在', /% 的微信时间都在跟/.test(stFlavor), stFlavor);
   const stDelta = await peekWin.locator('[data-testid="peek-screentime-delta"]').innerText().catch(() => '');
-  t('较昨日对比行在', /较昨日(多|少)/.test(stDelta), stDelta);
+  t('较上周期对比行在', /较上周期(减少|增加)/.test(stDelta), stDelta);
   await page.screenshot({ path: '/tmp/render/st-v4993.png' });
   await peekWin.getByRole('button', { name: '返回', exact: true }).click();
   await page.waitForTimeout(500);

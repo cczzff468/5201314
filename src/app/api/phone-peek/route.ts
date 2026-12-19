@@ -60,9 +60,11 @@ const SECTION_SPECS: Partial<Record<PeekSection, string>> = {
   // 下面有评论（问答类必有评论），TA还可以发帖（下面有评论）；视频先显示视频和文案，点开
   // 用文字显示内容，下面有评论；可以有18禁（打开有弹窗提示）」
   // v4.9.94 机主令「浏览器至少生成5-10」：history 3-4站+1-2视频 / favorites 2-3站+1视频，
-  // 合计 7-10 条；异步任务化后不再需要把全段硬压进 1200 字——放宽到 1800 字内
-  //（仍要求一次完整输出防截断，单批 maxTokens 3400 托底）。
-  browser: `"browser": { "history": { "sites": [ { "title": "网页标题或TA搜的搜索词", "domain": "来源域名（如 www.zhihu.com / m.douban.com）", "when": "时间（从近到远，如 1小时前/昨天）", "kind": "search或qa或post（search=TA搜的搜索/攻略页，qa=知乎类问答帖，post=TA自己发的帖子）", "text": "TA搜它的原因/在这页看了什么（20~40字）", "content": "页面正文：kind=search写TA搜到的干货（30~70字）；kind=qa写问题+高赞回答要点（40~90字）；kind=post用TA的口吻写帖子全文（40~90字）", "comments": [ { "name": "评论人网名", "text": "短评一句（15字内）" } ] } ], "videos": [ { "title": "视频标题", "caption": "视频文案（口语化，15字内）", "platform": "平台（bilibili/抖音/微博/小红书）", "dur": "时长（如 12:36）", "when": "时间", "nsfw": true或false, "text": "nsfw=false写视频里讲了什么（30~80字）；nsfw=true只写一句引导（20字内）", "comments": [ { "name": "评论人网名", "text": "网友短评（15字内）" } ] } ] }, "favorites": { "sites": [ 同history.sites结构（TA收藏夹的网页） ], "videos": [ 同history.videos结构（TA收藏的视频） ] } } —— history=3到4个网站+1到2个视频；favorites=2到3个网站+1个视频（收藏夹与机主有关的优先：偷偷收藏的约会攻略/给机主挑礼物的帖子）。history网站里必须1条kind=qa带1到2条评论、1条kind=post是TA自己发的带1到2条评论，search页不带评论。nsfw成人向虚构视频（角色均为成年人）可以出0到1条且只出在TA一个人看的平台（如微博/小红书），标题文案擦边不露骨、评论保持网友尺度；nsfw=false的视频必须有具体内容的text。硬性要求：本段全部内容控制在1800字以内，所有字段一律写短，保证一次完整输出、JSON 完整闭合绝不截断`,
+  // 合计 7-10 条。v4.9.95 机主令「浏览器还是生成不成功」第四刀：上游单次调用超时才是新病根
+  //（异步化拆了网关 504，但 server-llm 的 60s 超时把慢上游掐死在半路）——超时抬到 150s 的
+  // 同时段体量回收到 1300 字内（上游生成时间砍半、20~40s 完成，远离超时线；
+  // 条数 7-10 不变，单批 maxTokens 3400 托底不变）。
+  browser: `"browser": { "history": { "sites": [ { "title": "网页标题或TA搜的搜索词", "domain": "来源域名（如 www.zhihu.com / m.douban.com）", "when": "时间（从近到远，如 1小时前/昨天）", "kind": "search或qa或post（search=TA搜的搜索/攻略页，qa=知乎类问答帖，post=TA自己发的帖子）", "text": "TA搜它的原因（10~25字）", "content": "页面正文：kind=search写TA搜到的干货（25~50字）；kind=qa写问题+高赞回答要点（35~70字）；kind=post用TA的口吻写帖子全文（35~70字）", "comments": [ { "name": "评论人网名", "text": "短评一句（12字内）" } ] } ], "videos": [ { "title": "视频标题", "caption": "视频文案（口语化，12字内）", "platform": "平台（bilibili/抖音/微博/小红书）", "dur": "时长（如 12:36）", "when": "时间", "nsfw": true或false, "text": "nsfw=false写视频里讲了什么（25~60字）；nsfw=true只写一句引导（15字内）", "comments": [ { "name": "评论人网名", "text": "网友短评（12字内）" } ] } ] }, "favorites": { "sites": [ 同history.sites结构（TA收藏夹的网页） ], "videos": [ 同history.videos结构（TA收藏的视频） ] } } —— history=3个网站+1到2个视频；favorites=2到3个网站+1个视频（收藏夹与机主有关的优先：偷偷收藏的约会攻略/给机主挑礼物的帖子）。history网站里必须1条kind=qa带1到2条评论、1条kind=post是TA自己发的带1到2条评论，search页不带评论。nsfw成人向虚构视频（角色均为成年人）可以出0到1条且只出在TA一个人看的平台（如微博/小红书），标题文案擦边不露骨、评论保持网友尺度；nsfw=false的视频必须有具体内容的text。硬性要求：本段全部内容控制在1300字以内，所有字段一律写短，保证一次完整输出、JSON 完整闭合绝不截断`,
   apps: '', // apps 段按 appTargets 动态拼接（见 appsSpec）
 };
 
@@ -285,9 +287,21 @@ async function generateBatch(
   const maxTokens = Math.min(4096, Math.max(config.maxTokens, heavy ? 3400 : 2600));
   const batchConfig = { ...config, maxTokens };
 
-  // 两次机会：首次解析失败（字符串内裸引号/截断/尾逗号等 LLM 常见 JSON 毛病）时，
-  // 附加修复指令重试一次——重试成本远低于整批失败
-  let raw = extractPeekJson((await completeWithFallback(batchConfig, messages)).text);
+  // 两次机会（v4.9.95 双覆盖）：上游网络级失败（超时/断连——慢上游在超时线上挣扎）先等
+  // 3 秒原样重试一次；解析失败（字符串内裸引号/截断/尾逗号等 LLM 常见 JSON 毛病）附加修复
+  // 指令重试一次——重试成本远低于整批失败（机主令「浏览器还是生成不成功」根修配套）
+  let raw: Record<string, unknown> | null = null;
+  try {
+    raw = extractPeekJson((await completeWithFallback(batchConfig, messages)).text);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    await new Promise((r) => setTimeout(r, 3000));
+    try {
+      raw = extractPeekJson((await completeWithFallback(batchConfig, messages)).text);
+    } catch {
+      throw new Error(msg);
+    }
+  }
   if (!raw) {
     const retrySystem = [
       system,

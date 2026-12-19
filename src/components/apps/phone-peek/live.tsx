@@ -1878,8 +1878,9 @@ export function PeekChatMsgBubble({
     <div className={rowCls}>
       {showAvatars && !me && <PeerAvatar name={peerName} size={38} />}
       <p className={bubCls} style={bubStyle} data-testid={kind === 'text' ? 'peek-chat-bubble-text' : `peek-chat-bubble-${kind}`}>
-        {/* 小尾巴：装扮 im/ios = 18×14 弯钩剪影挂底角随色；原生默认 = 8px 菱形 top-[11px]（微信）；
-            短信 = 组尾弯钩剪影（我方 iOS 蓝 / 对方灰） */}
+        {/* 小尾巴（v4.9.95 对准头像根修）：native/retro 菱形移到气泡底部 bottom-[15px]
+            （中心 19px = 38px 头像中线，items-end 底对齐行长气泡不离开头像）；im/ios 剪影
+            挂底角不变；iOS 主题保持原 top-[11px]（机主令 iOS 不动）；短信 = 组尾弯钩剪影 */}
         {isWx ? (
           <>
             {bvis.override && (bvis.tail === 'im' || bvis.tail === 'ios') ? (
@@ -1892,15 +1893,15 @@ export function PeekChatMsgBubble({
             {!bvis.override ? (
               <span
                 aria-hidden="true"
-                className={`absolute h-[8px] w-[8px] rotate-45 top-[11px] ${me ? '-right-[3px] bg-[#95EC69] dark:bg-[#3EB575]' : '-left-[3px] bg-white dark:bg-[#1E1E1E]'}`}
+                className={`absolute h-[8px] w-[8px] rotate-45 ${styleCfg?.wx?.theme === 'ios' ? 'top-[11px]' : 'bottom-[15px]'} ${me ? '-right-[3px] bg-[#95EC69] dark:bg-[#3EB575]' : '-left-[3px] bg-white dark:bg-[#1E1E1E]'}`}
               />
             ) : bvis.tail === 'native' ? (
               <span
                 aria-hidden="true"
                 className={`absolute h-[8px] w-[8px] rotate-45 ${
                   retro
-                    ? `top-[10px] ${me ? '-right-[4px]' : '-left-[4px]'}${bvis.tailClass ? ` ${bvis.tailClass}` : ''}`
-                    : `top-[11px] ${me ? '-right-[3px]' : '-left-[3px]'} ${
+                    ? `bottom-[15px] ${me ? '-right-[4px]' : '-left-[4px]'}${bvis.tailClass ? ` ${bvis.tailClass}` : ''}`
+                    : `${styleCfg?.wx?.theme === 'ios' ? 'top-[11px]' : 'bottom-[15px]'} ${me ? '-right-[3px]' : '-left-[3px]'} ${
                         bvis.tailColor
                           ? ''
                           : me
