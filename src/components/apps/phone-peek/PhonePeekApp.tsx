@@ -66,7 +66,7 @@ import {
   PEEK_APP_NAMES, PEEK_SECTION_LABELS, PEEK_SECTIONS, sectionsOfPartial, type PeekPack, type PeekSection,
 } from '@/lib/phone-peek';
 import { generateCharacterPhoto, imgGenConfigReady } from '@/lib/imggen';
-import { kvGet, kvSet } from '@/lib/ios/idb-kv';
+import { kvDelByPrefix, kvGet, kvSet } from '@/lib/ios/idb-kv';
 import { formatLunarDate, formatSolarShort } from '@/lib/ios/lunar';
 import { formatIOSTime, useNow } from '@/lib/ios/clock';
 import { listContactsFor } from '@/lib/ios/contacts-store';
@@ -710,6 +710,13 @@ function TaLockScreen({
 export default function PhonePeekApp() {
   const me = useMyGlobalIdentity();
   const imgCfg = useSettings((s) => s.imgGenConfig);
+  /* v4.9.96 机主令「为什么生成一直生成我的昵称天使，不生成宝宝或者真实名字，把昵称提示词删除」：
+   * me.name 的优先链是「微信平台名(昵称) > 设置名字 > 情侣空间名」——昵称「天使」会一路
+   * 漏进生成提示词（ownerName/history 标签），TA 手机里的备注/备忘录/朋友圈就全喊昵称。
+   * 这里把优先级倒过来：设置里的真名（如「凡凡」）优先，真名没填才退回 me.name；
+   * 提示词红线继续要求爱称/真名称呼，昵称不再进提示词。 */
+  const profileName = useSettings((s) => (s.profile?.name ?? '').trim());
+  const ownerNameReal = profileName || me.name;
   const [stage, setStage] = useState<Stage>('pick');
   const [contacts, setContacts] = useState<ContactRecord[]>([]);
   const [contact, setContact] = useState<ContactRecord | null>(null);
@@ -727,6 +734,16 @@ export default function PhonePeekApp() {
     const t = window.setTimeout(() => setGenError(''), 3200);
     return () => window.clearTimeout(t);
   }, [genError]);
+  /* v4.9.96 机主令「重新生成以后让他可以返回，我去玩别的，他继续生成，生成完给我一个提示」：
+   * 后台生成完成提示（3.2s 自落；绿底胶囊在机主/TA 两个屏都能看见——退出联系人选择页也收得到） */
+  const [doneNotice, setDoneNotice] = useState('');
+  useEffect(() => {
+    if (!doneNotice) return;
+    const t = window.setTimeout(() => setDoneNotice(''), 3200);
+    return () => window.clearTimeout(t);
+  }, [doneNotice]);
+  /** boot 生成期点了「先去逛逛」→ true：生成继续后台跑，完成/失败都改发胶囊提示，不再接回 boot 页 */
+  const bootBgRef = useRef(false);
   const [bootStep, setBootStep] = useState(0);
   const [bootError, setBootError] = useState('');
   /* v4.9.94 异步任务轮询：boot 期显示真实进度（第 n/总 批 · 当前在翻什么） */
@@ -830,17 +847,17 @@ export default function PhonePeekApp() {
   const generate = useCallback(async (c: ContactRecord, sections: PeekSection[], appTargets?: string[], onProgress?: (done: number, total: number, step: string) => void) => {
     const name = displayNameOf(c, 'wx') || c.name;
     const real = readRealChats(c.id);
-    const historyLines = real.msgs.slice(-16).map((m) => `${m.me ? `${me.name || '机主'}：` : `${name}：`}${m.text}`);
+    const historyLines = real.msgs.slice(-16).map((m) => `${m.me ? `${ownerNameReal || '机主'}：` : `${name}：`}${m.text}`);
     let memories = '';
     try {
-      memories = recallRelevantMemories(c.id, `${me.name} 我们 约会 见面 纪念日 生日 最近聊天 心情`, { maxRows: 8, minScore: 0 })
+      memories = recallRelevantMemories(c.id, `${ownerNameReal} 我们 约会 见面 纪念日 生日 最近聊天 心情`, { maxRows: 8, minScore: 0 })
         .map((h) => `- ${h.content}`)
         .join('\n')
         .slice(0, 2400);
     } catch { /* 记忆库异常不阻塞生成 */ }
     let persona = '';
     try {
-      persona = buildPersonaSystemPrompt(c, { channel: '查手机', userName: me.name || null });
+      persona = buildPersonaSystemPrompt(c, { channel: '查手机', userName: ownerNameReal || null });
     } catch { /* 人设组装异常退化为仅名字 */ }
     const res = await fetch('/api/phone-peek', {
       method: 'POST',
@@ -849,7 +866,7 @@ export default function PhonePeekApp() {
       body: JSON.stringify({
         charName: name,
         persona,
-        ownerName: me.name || '',
+        ownerName: ownerNameReal,
         history: historyLines,
         memories,
         sections,
@@ -921,7 +938,7 @@ export default function PhonePeekApp() {
       throw new Error(j.error || '生成失败，再点一次');
     }
     throw new Error(lastJson ? '生成太慢了，网络或接口不稳定，稍等半分钟再点一次' : '生成超时了，稍等半分钟再点一次');
-  }, [me.name]);
+  }, [ownerNameReal]);
 
   /** 首次进入 TA 的手机（有缓存秒进，否则走 boot 生成） */
   const openPhone = useCallback(async (c: ContactRecord) => {
@@ -946,7 +963,7 @@ export default function PhonePeekApp() {
     setLockHint(cl?.hint ?? '');
     if (!cl) {
       // 密码懒生成（缓存优先；LLM 失败哈希兜底——手机永远解得开，TA 也永远「知道」）
-      void ensurePeekLockInfo({ contact: c, charName: name, ownerName: me.name || '' })
+      void ensurePeekLockInfo({ contact: c, charName: name, ownerName: ownerNameReal })
         .then((info) => {
           setLockPwd(info.pwd);
           setLockHint(info.hint);
@@ -961,6 +978,7 @@ export default function PhonePeekApp() {
     setPack(null);
     setStage('boot');
     setBootProgress('');
+    bootBgRef.current = false;
     try {
       const partial = await generate(
         c,
@@ -971,11 +989,16 @@ export default function PhonePeekApp() {
       const merged = mergePeekPack(null, partial, name);
       kvSet(peekPackKey(c.id), merged);
       setPack(merged);
-      setStage('phone');
+      /* v4.9.96 机主令「让他可以返回，我去玩别的，他继续生成，生成完给我一个提示」：
+       * boot 期点过「先去逛逛」→ 人已经在 TA 手机里玩了，不接回 boot——内容落盘 + 胶囊提醒 */
+      if (bootBgRef.current) setDoneNotice(`${charName || name}的手机内容生成好了，随便逛`);
+      else setStage('phone');
     } catch (err) {
-      setBootError(err instanceof Error ? err.message : '生成失败');
+      const msg = err instanceof Error ? err.message : '生成失败';
+      if (bootBgRef.current) setGenError(`TA的手机内容生成没成功：${msg}`);
+      else setBootError(msg);
     }
-  }, [generate, me.name]);
+  }, [generate, ownerNameReal]);
 
   /** 换一批某段（内容页右上角；其余段保留）——v4.9.91：只生成这一段（机主令
    *  「每个界面右上角的生成按钮只生成那一个APP就好了，不用全部生成」——本就是分段刷新，
@@ -987,9 +1010,22 @@ export default function PhonePeekApp() {
     try {
       const partial = await generate(contact, [section]);
       const merged = mergePeekPack(pack ?? emptyPeekPack(name), partial, name);
+      /* v4.9.96 机主令「我用他的微信给许多人每一个人发的信息，重新生成以后不要显示了」：
+       * 换一批把聊天段整段重造 → 机主替 TA 代发过的消息（kv 落盘的 live 消息）一并清掉
+       * ——重新生成之前照常显示，重新生成之后不再显示。微信App会话场景 'wxApp'、
+       * 通讯录/论坛私信场景 'wx'、信息App场景 'sms'。 */
+      try {
+        if (section === 'wxChats') {
+          kvDelByPrefix(`phone-peek-peerchat-v1:${contact.id}:wxApp:`);
+          kvDelByPrefix(`phone-peek-peerchat-v1:${contact.id}:wx:`);
+        } else if (section === 'sms') {
+          kvDelByPrefix(`phone-peek-peerchat-v1:${contact.id}:sms:`);
+        }
+      } catch { /* 清理失败不阻塞换批 */ }
       kvSet(peekPackKey(contact.id), merged);
       setPack(merged);
       setGenError('');
+      setDoneNotice(`TA的${PEEK_SECTION_LABELS[section] ?? '手机'}已换好一批`);
     } catch (err) {
       setGenError(`换一批没成功：${err instanceof Error ? err.message : '生成失败，再试一次'}`);
     }
@@ -1008,6 +1044,7 @@ export default function PhonePeekApp() {
       kvSet(peekPackKey(contact.id), merged);
       setPack(merged);
       setGenError('');
+      setDoneNotice(`TA的${PEEK_APP_NAMES[appId] ?? '这个App'}已换好一批`);
     } catch (err) {
       setGenError(`换一批没成功：${err instanceof Error ? err.message : '生成失败，再试一次'}`);
     }
@@ -1022,8 +1059,15 @@ export default function PhonePeekApp() {
     try {
       const partial = await generate(contact, PEEK_SECTIONS.filter((s) => s !== 'apps'));
       const merged = mergePeekPack(pack ?? emptyPeekPack(name), partial, name);
+      /* 重新生成整包 → 代发消息三个场景一并清空（同 wxChats 换批口径） */
+      try {
+        kvDelByPrefix(`phone-peek-peerchat-v1:${contact.id}:wxApp:`);
+        kvDelByPrefix(`phone-peek-peerchat-v1:${contact.id}:wx:`);
+        kvDelByPrefix(`phone-peek-peerchat-v1:${contact.id}:sms:`);
+      } catch { /* 清理失败不阻塞 */ }
       kvSet(peekPackKey(contact.id), merged);
       setPack(merged);
+      setDoneNotice('TA的手机内容重新生成好了');
     } catch (err) {
       setGenError(`重新生成没成功：${err instanceof Error ? err.message : '生成失败，再试一次'}`);
     }
@@ -1147,7 +1191,7 @@ export default function PhonePeekApp() {
     if (!contact || !pack || !charName) return null;
     return {
       pack, contact, charName,
-      ownerName: me.name || '',
+      ownerName: ownerNameReal,
       ownerAvatar: me.avatar,
       ownerPhone,
       busySection,
@@ -1166,7 +1210,7 @@ export default function PhonePeekApp() {
       taCss,
       onTaCssChange: setTaCss,
     };
-  }, [busyApp, busySection, charName, contact, look, me.avatar, me.name, onTaUnlock, openTaApp, ownerPhone, pack, refreshApp, refreshSection, resetLockWall, resetWall, taCss, uploadLockWall, uploadWall, wall]);
+  }, [busyApp, busySection, charName, contact, look, me.avatar, ownerNameReal, onTaUnlock, openTaApp, ownerPhone, pack, refreshApp, refreshSection, resetLockWall, resetWall, taCss, uploadLockWall, uploadWall, wall]);
 
   // ---------- 翻页手势与页点（滑动 + 页点/搜索胶囊互换，同机主主屏交互） ----------
 
@@ -1261,6 +1305,18 @@ export default function PhonePeekApp() {
             </div>
           )}
         </div>
+        {/* v4.9.96 后台生成完成提醒也覆盖联系人选择页（退出 TA 手机后生成完也收得到） */}
+        {(genError || doneNotice) && (
+          <div
+            role={genError ? 'alert' : 'status'}
+            data-testid={genError ? 'peek-gen-error' : 'peek-done-notice'}
+            className={`absolute left-1/2 top-[64px] z-[90] w-[86%] max-w-[420px] -translate-x-1/2 rounded-[16px] border border-white/25 px-4 py-2.5 text-center text-[12.5px] leading-relaxed text-white shadow-xl backdrop-blur-xl ${
+              genError ? 'bg-black/70' : 'bg-[#07C160]/90 font-medium'
+            }`}
+          >
+            {genError || doneNotice}
+          </div>
+        )}
       </IOSScreen>
     );
   }
@@ -1313,6 +1369,20 @@ export default function PhonePeekApp() {
               <p className={`mt-2 text-[11px] ${INK_SOFT}`}>
                 {bootProgress || '正在编排 TA 的手机内容…首次生成约需 1~3 分钟'}
               </p>
+              {/* v4.9.96 机主令「重新生成以后让他可以返回，我去玩别的，他继续生成，生成完给我提示」：
+                  首次生成也可以不等——先进 TA 的手机逛着，后台继续生成，好了绿胶囊提醒 */}
+              <button
+                type="button"
+                data-testid="peek-boot-bg"
+                onClick={() => {
+                  bootBgRef.current = true;
+                  setPack(emptyPeekPack(charName || 'TA'));
+                  setStage('phone');
+                }}
+                className={`mt-3.5 rounded-full px-4 py-2 text-[12.5px] font-semibold ${GLASS_SOFT} ${INK}`}
+              >
+                先去逛逛，后台继续生成，好了叫我
+              </button>
             </>
           )}
         </div>
@@ -1844,24 +1914,32 @@ export default function PhonePeekApp() {
           {genError}
         </div>
       )}
+      {/* v4.9.96 后台生成完成提醒（绿胶囊；退出到联系人选择页也收得到） */}
+      {doneNotice && (
+        <div
+          role="status"
+          data-testid="peek-done-notice"
+          className="absolute left-1/2 top-[64px] z-[90] w-[86%] max-w-[420px] -translate-x-1/2 rounded-[16px] border border-white/25 bg-[#07C160]/90 px-4 py-2.5 text-center text-[12.5px] font-medium leading-relaxed text-white shadow-xl backdrop-blur-xl"
+        >
+          {doneNotice}
+        </div>
+      )}
       {wall?.src && (
         // eslint-disable-next-line @next/next/no-img-element
         <img src={wall.src} alt="" className="absolute inset-0 h-full w-full object-cover" />
       )}
       <div className="absolute inset-0 bg-gradient-to-b from-black/10 via-black/5 to-black/30" />
 
-      {/* v4.9.95 机主令「换一批按钮统一加转圈提示文案（TA的浏览器正在换一批），然后页面虚化」：
-          换一批进行中整屏虚化（blur + 降透明 + 拦截点击——防半新半旧内容被点乱），中央胶囊
-          报出正在换哪个 App；z-[70] 盖过子页/Spotlight/音乐一起听（z-[60]）所有层 */}
+      {/* v4.9.95 换一批转圈提示 + v4.9.96 机主令「重新生成以后让他可以返回，我去玩别的，
+          他继续生成，生成完给我一个提示就好」：不再整屏虚化拦截点击——改顶部悬浮小胶囊
+          （pointer-events-none 不挡任何操作，返回/切App/退出随便点），后台继续生成，
+          完成时 doneNotice 绿胶囊提醒；z-[70] 盖过子页与状态栏但不压 SpotLight 手势 */}
       {stage === 'phone' && (busySection || busyApp) && (
-        <div
-          data-testid="peek-refresh-veil"
-          className="absolute inset-0 z-[70] flex items-center justify-center bg-black/25 backdrop-blur-[2.5px]"
-        >
-          <div className="flex items-center gap-2.5 rounded-full border border-white/25 bg-black/70 px-[18px] py-2.5 shadow-xl backdrop-blur-xl">
-            <Loader2 className="h-4 w-4 animate-spin text-white/90" strokeWidth={2.2} aria-hidden="true" />
-            <span className="text-[13px] font-medium text-white" data-testid="peek-refresh-veil-label">
-              TA的{(busySection && (PEEK_SECTION_LABELS[busySection] ?? '手机')) || (busyApp ? PEEK_APP_NAMES[busyApp] ?? '这个App' : '手机')}正在换一批…
+        <div data-testid="peek-refresh-veil" className="pointer-events-none absolute inset-x-0 top-[58px] z-[70] flex justify-center">
+          <div className="flex items-center gap-2 rounded-full border border-white/25 bg-black/70 px-3.5 py-2 shadow-xl backdrop-blur-xl">
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-white/90" strokeWidth={2.2} aria-hidden="true" />
+            <span className="text-[12px] font-medium text-white" data-testid="peek-refresh-veil-label">
+              TA的{(busySection && (PEEK_SECTION_LABELS[busySection] ?? '手机')) || (busyApp ? PEEK_APP_NAMES[busyApp] ?? '这个App' : '手机')}正在换一批，好了会提醒你，先去逛别的吧
             </span>
           </div>
         </div>

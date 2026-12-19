@@ -57,6 +57,9 @@ export interface PeekMomentComment {
 }
 
 export interface PeekMoment {
+  /** 发这条动态的人（v4.9.96 机主令「朋友圈生成5-10个陌生动态」：空/缺省 = TA 自己发的；
+   *  有名字 = TA 刷到的好友动态（陌生网友/同学/同事），头像按名字分池、UI 蓝名显示） */
+  author?: string;
   text: string;
   when: string;
   likes: string[];
@@ -439,12 +442,27 @@ export const PEEK_AVATAR_POOL: string[] = Object.entries(AV_FILES).flatMap(([cat
   ids.map((n) => `/peek-avatars/${cat}/${cat}_${n}.jpg`),
 );
 
+/** v4.9.96 机主令「是男的就用男的头像，是女的就用女的头像（室友大伟明显是男的却用女头像）」：
+ *  按名字里的性别信号把人分进男/女专属池——男名 → male/ 真男照片，女名 → female/ 真女照片；
+ *  信号冲突或都识别不出（网名/momo/阿茶这类）才落全池（掺动漫猫狗抽象，X 论坛发帖人真实构成）。 */
+const PEEK_AVATAR_FEMALE_POOL: string[] = AV_FILES.female.map((n) => `/peek-avatars/female/female_${n}.jpg`);
+const PEEK_AVATAR_MALE_POOL: string[] = AV_FILES.male.map((n) => `/peek-avatars/male/male_${n}.jpg`);
+
+/** 女名信号：常见女名用字 + 女性亲属称谓（妈妈/姐姐/小姨/婶…）；
+ *  「婆」单列奶奶/外婆/老婆口径，「女」单列女士/女孩/女儿口径 */
+const PEEK_FEMALE_HINT =
+  /芳|娜|婷|丽|敏|静|艳|燕|娟|玲|洁|梅|琳|雪|月|花|红|欣|怡|佳|颖|薇|蓉|莹|妮|雅|兰|凤|霞|香|馨|玉|萍|慧|淑|惠|悦|璐|汐|甜|糖|美|梦|彤|雯|倩|璇|瑶|妍|蝶|莉|芸|蕊|妈|母|奶|婆|婶|姨|姑|嫂|姐|妹|娘|妻|夫人|女士|女孩|女神|女友|女儿/;
+/** 男名信号：常见男名用字 + 男性亲属称谓（爸爸/表哥/叔叔/舅…） */
+const PEEK_MALE_HINT =
+  /伟|强|军|磊|涛|勇|杰|鹏|飞|刚|辉|健|龙|志|斌|浩|旭|鑫|彬|波|凯|铭|昊|坤|岩|川|锋|汉|雷|超|伯|仲|爸|父|爷|叔|舅|哥|弟|兄|郎|先生|男孩|男友|老公|丈夫|儿子/;
+
 /** 官方/服务号类名字不出真人脸（银行/快递/验证码/纯号码——发帖人不会是它们） */
 const PEEK_AVATAR_SERVICE_RE =
   /^(10\d{4}|9\d{3,5}|1[3-9]\d{9})$|快递|物流|邮政|银行|信用|储蓄|移动|联通|电信|运营|服务号|官方|通知|验证码|平台|驿站|10086|10010|12306|美团|饿了么|外卖|购票/;
 
 /** 陌生人头像：按名字稳定哈希分池内一张（同名恒同头、刷新不乱跳）；
- *  官方/服务号名字返回空串（调用方回落灰剪影——发通知的不该长人样）。 */
+ *  官方/服务号名字返回空串（调用方回落灰剪影——发通知的不该长人样）。
+ *  v4.9.96：先按名字性别信号分池（男名→男池/女名→女池），同名恒同图不乱跳。 */
 export function peekAvatarFor(name: string): string {
   const n = (name || '').trim();
   if (!n || PEEK_AVATAR_SERVICE_RE.test(n)) return '';
@@ -453,7 +471,10 @@ export function peekAvatarFor(name: string): string {
     h ^= n.charCodeAt(i);
     h = (h * 16777619) >>> 0;
   }
-  return PEEK_AVATAR_POOL[h % PEEK_AVATAR_POOL.length];
+  const fem = PEEK_FEMALE_HINT.test(n);
+  const male = PEEK_MALE_HINT.test(n);
+  const pool = fem && !male ? PEEK_AVATAR_FEMALE_POOL : male && !fem ? PEEK_AVATAR_MALE_POOL : PEEK_AVATAR_POOL;
+  return pool[h % pool.length];
 }
 
 /** v4.9.95 换一批转圈提示文案（机主令「TA的浏览器正在换一批」）：
@@ -594,18 +615,21 @@ function normWxChats(v: unknown): PeekChat[] {
 }
 
 function normMoments(v: unknown): PeekMoment[] {
-  return arr<PeekMoment>(v, 5, (item) => {
+  /* v4.9.96 机主令「朋友圈生成5-10个陌生动态，还有评论和点赞」：上限 5→10、
+   *  点赞 8→10、评论 3→4，新增 author（好友动态记名字；空 = TA 自己发的） */
+  return arr<PeekMoment>(v, 10, (item) => {
     const o = obj(item);
     const text = body(o.text, 300);
     if (!text) return null;
-    const likes = Array.isArray(o.likes) ? o.likes.map((x) => str(x, 16)).filter(Boolean).slice(0, 8) : [];
-    const comments = arr<PeekMomentComment>(o.comments, 3, (c) => {
+    const likes = Array.isArray(o.likes) ? o.likes.map((x) => str(x, 16)).filter(Boolean).slice(0, 10) : [];
+    const comments = arr<PeekMomentComment>(o.comments, 4, (c) => {
       const oc = obj(c);
       const t = str(oc.text, 80);
       if (!t) return null;
       return { name: str(oc.name, 16, '朋友'), text: t };
     });
-    return { text, when: str(o.when, 16, '最近'), likes, comments };
+    const author = str(o.author, 16).trim();
+    return { ...(author ? { author } : {}), text, when: str(o.when, 16, '最近'), likes, comments };
   });
 }
 
@@ -1067,6 +1091,7 @@ export function normalizePeekPartial(
   if (want.has('taobao')) out.taobao = normTaobao(raw.taobao);
   if (want.has('wallet')) out.wallet = normWallet(raw.wallet);
   if (want.has('playlists')) out.playlists = normPlaylists(raw.playlists);
+  if (want.has('browser')) out.browser = normBrowser(raw.browser);
   if (want.has('apps')) out.apps = normApps(raw.apps, appTargets);
   return out;
 }
@@ -1090,6 +1115,7 @@ export function sectionsOfPartial(p: Partial<PeekPack>): PeekSection[] {
   if (p.taobao?.length) out.push('taobao');
   if (p.wallet && (p.wallet.balance > 0 || p.wallet.bills.length > 0)) out.push('wallet');
   if (p.playlists?.length) out.push('playlists');
+  if (p.browser && (p.browser.history.sites.length + p.browser.history.videos.length + p.browser.favorites.sites.length + p.browser.favorites.videos.length > 0)) out.push('browser');
   if (p.apps && Object.keys(p.apps).length > 0) out.push('apps');
   return out;
 }

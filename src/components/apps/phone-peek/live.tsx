@@ -1643,15 +1643,18 @@ export function PeekChatMsgBubble({
   const me = ln.me;
   const kind = ln.kind ?? 'text';
   const showAvatars = isWx;
-  /** 行几何（机主同款）：文字/语音底对齐 items-end；图片/表情/卡片顶对齐；
-   *  图片/表情/文字图片 gap-[3px]，红包/转账/亲属卡/位置 gap-2 */
-  const tightGap = kind === 'image' || kind === 'sticker' || kind === 'textcard';
-  const top = kind !== 'text' && kind !== 'voice';
-  const rowCls = `flex ${top ? 'items-start' : 'items-end'} ${isWx ? (tightGap ? 'gap-[3px]' : 'gap-2') : ''} ${me ? 'flex-row-reverse' : 'justify-start'}`;
-
   /** 装扮视觉（机主 bubbleVisual 同源：七彩按序号循环；原生默认零覆盖直通绿/白） */
   const bvis = bubbleVisual(me ? 'mine' : 'theirs', styleCfg, i ?? 0, 'wx');
   const retro = bvis.override && bvis.className.includes('bub-retro');
+  /* v4.9.96 机主令「默认/液体玻璃/古早主题气泡：换行文字向下延伸，小尾巴往上一点，
+   *  和机主的一样」：微信文字/语音行顶对齐 items-start（气泡顶=头像顶，多行文字
+   *  向下生长），仅 iOS 主题保持机主「往上延伸」档 items-end；短信行几何不动 */
+  const iosLike = isWx && (bvis.tail === 'ios' || styleCfg?.wx?.theme === 'ios');
+  /** 行几何（v4.9.96 与机主同款）：图片/表情/卡片顶对齐；非 iOS 微信文字/语音也顶对齐；
+   *  图片/表情/文字图片 gap-[3px]，红包/转账/亲属卡/位置 gap-2 */
+  const tightGap = kind === 'image' || kind === 'sticker' || kind === 'textcard';
+  const top = kind !== 'text' && kind !== 'voice';
+  const rowCls = `flex ${!isWx || top || !iosLike ? 'items-start' : 'items-end'} ${isWx ? (tightGap ? 'gap-[3px]' : 'gap-2') : ''} ${me ? 'flex-row-reverse' : 'justify-start'}`;
 
   /** 真语音回放（机主同款：点气泡播放/停） */
   const [playing, setPlaying] = useState(false);
@@ -1878,9 +1881,9 @@ export function PeekChatMsgBubble({
     <div className={rowCls}>
       {showAvatars && !me && <PeerAvatar name={peerName} size={38} />}
       <p className={bubCls} style={bubStyle} data-testid={kind === 'text' ? 'peek-chat-bubble-text' : `peek-chat-bubble-${kind}`}>
-        {/* 小尾巴（v4.9.95 对准头像根修）：native/retro 菱形移到气泡底部 bottom-[15px]
-            （中心 19px = 38px 头像中线，items-end 底对齐行长气泡不离开头像）；im/ios 剪影
-            挂底角不变；iOS 主题保持原 top-[11px]（机主令 iOS 不动）；短信 = 组尾弯钩剪影 */}
+        {/* 小尾巴（v4.9.96 与机主同款几何）：微信 native 菱形挂气泡顶部 top-[11px]±3px、
+            古早 top-[10px]±4px（行容器 items-start 气泡顶=头像顶，多行气泡尾巴恒在
+            头像侧上方同一位置）；im/ios 剪影挂底角不变；短信 = 组尾弯钩剪影不动 */}
         {isWx ? (
           <>
             {bvis.override && (bvis.tail === 'im' || bvis.tail === 'ios') ? (
@@ -1893,15 +1896,17 @@ export function PeekChatMsgBubble({
             {!bvis.override ? (
               <span
                 aria-hidden="true"
-                className={`absolute h-[8px] w-[8px] rotate-45 ${styleCfg?.wx?.theme === 'ios' ? 'top-[11px]' : 'bottom-[15px]'} ${me ? '-right-[3px] bg-[#95EC69] dark:bg-[#3EB575]' : '-left-[3px] bg-white dark:bg-[#1E1E1E]'}`}
+                data-testid="peek-wx-tail"
+                className={`absolute h-[8px] w-[8px] rotate-45 top-[11px] ${me ? '-right-[3px] bg-[#95EC69] dark:bg-[#3EB575]' : '-left-[3px] bg-white dark:bg-[#1E1E1E]'}`}
               />
             ) : bvis.tail === 'native' ? (
               <span
                 aria-hidden="true"
+                data-testid="peek-wx-tail"
                 className={`absolute h-[8px] w-[8px] rotate-45 ${
                   retro
-                    ? `bottom-[15px] ${me ? '-right-[4px]' : '-left-[4px]'}${bvis.tailClass ? ` ${bvis.tailClass}` : ''}`
-                    : `${styleCfg?.wx?.theme === 'ios' ? 'top-[11px]' : 'bottom-[15px]'} ${me ? '-right-[3px]' : '-left-[3px]'} ${
+                    ? `top-[10px] ${me ? '-right-[4px]' : '-left-[4px]'}${bvis.tailClass ? ` ${bvis.tailClass}` : ''}`
+                    : `top-[11px] ${me ? '-right-[3px]' : '-left-[3px]'} ${
                         bvis.tailColor
                           ? ''
                           : me

@@ -1851,7 +1851,13 @@ export function LettersPage({ state, patch, close, showToast }: { state: CoupleS
     const locked = readFrom === 'me' && !arrived(l);
     const remainR = Math.max(1, Math.ceil((l.at + l.openAfterDays * 86400000 - now) / 86400000));
     const who = readFrom === 'ta' ? state.taName || 'TA' : meName0;
-    const greet = readFrom === 'ta' ? meName0 : state.taName || 'TA';
+    /* v4.9.96 机主令「AI给我写情书，他开头一直是亲爱的天使」根修：TA 写给我的信，
+     *  开头称呼绝不写我的微信昵称（meName0/state.meName 都是昵称「天使」）——
+     *  设置里的真名（如「凡凡」）优先，没填真名就落爱称「宝宝」（与机主令
+     *  「他应该叫我宝宝或者凡凡」同口径；couple-ai 各写信提示词的称呼红线早就齐，
+     *  这处信纸模板是最后漏网的昵称源）。 */
+    const myRealName = ((useSettings.getState() as { profile?: { name?: string } }).profile?.name ?? '').trim();
+    const greet = readFrom === 'ta' ? (myRealName || '宝宝') : state.taName || 'TA';
     return (
       <div className="relative flex h-full flex-col overflow-hidden bg-[linear-gradient(180deg,#fbeef1_0%,#f8e3e8_55%,#f5d9e0_100%)] dark:bg-[linear-gradient(180deg,#1c1418_0%,#171117_55%,#130f14_100%)]">
         {/* 顶部栏（浅色版）：返回 + 来信标题 + 分享 */}
