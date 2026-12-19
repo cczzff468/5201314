@@ -560,7 +560,7 @@ export const PEEK_SECTION_LABELS: Partial<Record<PeekSection, string>> = {
   weather: '天气',
   forum: 'X论坛',
   browser: '浏览器',
-  status: '实时状态',
+  status: '健康',
   meituan: '美团',
   taobao: '淘宝',
   wallet: '钱包',

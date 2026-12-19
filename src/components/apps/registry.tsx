@@ -40,7 +40,6 @@ import {
   Star,
   Trophy,
   Smartphone,
-  Activity,
   } from 'lucide-react';
 import type { AppId, IconStyle } from '@/lib/ios/store';
 import { selectResolvedTheme, useSettings, useSystemDark } from '@/lib/ios/store';
@@ -641,13 +640,15 @@ const APP_DEFS: AppDef[] = [
     fullBleedTop: true,
   },
   {
-    // v4.9.97 新增「实时状态」（机主令：轨迹/生理/当前事件/手机状态/活动记录五板块）——
-    // 查 TA 手机专属：机主自己的主屏不上屏、Spotlight 搜不到、App Store 不列
-    //（HomeScreen sanitize/Spotlight 与 appstore 均按 id 过滤，与「review 仅管理员」同模式反向）。
+    // v4.9.97 新增；v4.9.98 机主令「把实时状态 App 变成健康 APP」——更名「健康」+
+    // Apple Health 风格实体图标（白底粉红渐变爱心，public/icons/health.png）+ 玻璃/液态
+    // 样式降级用 Heart 线条图。查 TA 手机专属：机主自己的主屏不上屏、Spotlight 搜不到、
+    // App Store 不列（HomeScreen sanitize/Spotlight 与 appstore 均按 id 过滤）。
     // component 只作类型占位（机主侧永远打不开）；查手机侧由 PhonePeekApp.renderSub 接专属页。
     id: 'tastatus',
-    name: '实时状态',
-    glyph: <Activity className={GLYPH_CLASS} strokeWidth={GLYPH_STROKE} />,
+    name: '健康',
+    image: '/icons/health.png',
+    glyph: <HeartIcon className={GLYPH_CLASS} strokeWidth={GLYPH_STROKE} />,
     component: TaStatusStub,
   },
 ];

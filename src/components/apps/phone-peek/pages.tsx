@@ -2072,8 +2072,10 @@ export function PeekCallsPage({ ctx }: { ctx: PeekPageCtx }) {
     );
   }
 
-  const renderCallRow = (name: string, kind: 'miss' | 'in' | 'out', when: string, topBorder: boolean) => (
-    <li className={topBorder ? 'border-t border-border/50' : ''}>
+  // v4.9.98 机主报「Each child in a list should have a unique "key" prop」根修：
+  // renderCallRow 返回的 <li> 此前无 key（React 侧靠下标隐式定位，控制台告警）——补 rowKey 参数
+  const renderCallRow = (name: string, kind: 'miss' | 'in' | 'out', when: string, topBorder: boolean, rowKey: string) => (
+    <li key={rowKey} className={topBorder ? 'border-t border-border/50' : ''}>
       <button
         type="button"
         aria-label={`查看与${name}的通话`}
@@ -2179,7 +2181,7 @@ export function PeekCallsPage({ ctx }: { ctx: PeekPageCtx }) {
                 </div>
               ) : (
                 <ul className="mx-4 overflow-hidden rounded-[14px] bg-card" data-testid="peek-recents-list">
-                  {logs.map((c, i) => renderCallRow(c.name, c.kind, c.when, i > 0))}
+                  {logs.map((c, i) => renderCallRow(c.name, c.kind, c.when, i > 0, `call-${c.name}-${i}`))}
                 </ul>
               )}
             </div>
