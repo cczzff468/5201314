@@ -57,6 +57,8 @@ import {
 } from './owner-pages-a';
 import { PeekBrowserPage, PeekForumPage, PeekReadingPage } from './owner-pages-b';
 import { PeekCouplePage, PeekMeituanPage, PeekTaobaoPage } from './owner-pages-c';
+// v4.9.97 实时状态（轨迹/生理/当前事件/手机状态/活动记录五板块）
+import { PeekStatusPage } from './status';
 // v4.9.81 音乐页换成与机主音乐 App 同款的 PeekMusicPage（owner-pages-d，替换旧 PeekSongsPage）
 import { PeekMusicPage } from './owner-pages-d';
 // 天气小组件克隆沿用机主天气同一套渐变/图标映射（纯函数、无 store 依赖——同 PeekWeatherPage 口径）
@@ -217,11 +219,13 @@ const TA_HIDDEN_APPS = new Set<AppId>([
 
 /** Dock 与机主同款四件（信息 / 联系人 / 电话 / 设置） */
 const DOCK_IDS: AppId[] = DOCK_APPS.map((a) => a.id);
-/** 第 1~3 页应用（机主默认桌面的同款顺序；v4.9.79 移除 App Store/记忆库/世界书） */
+/** 第 1~3 页应用（机主默认桌面的同款顺序；v4.9.79 移除 App Store/记忆库/世界书；
+ *  v4.9.97 第3页加查 TA 手机专属的「实时状态」——机主自己主屏不装这个） */
 const FRONT_APP_IDS: AppId[][] = [
   ['weather', 'themes', 'browser', 'notes', 'camera', 'photos', 'files', 'calculator'],
   ['reminders', 'recorder', 'calendar', 'clock'],
   ['music', 'wechat', 'meituan', 'couple', 'forum', 'reading'],
+  ['tastatus'],
 ];
 /** 第 4 页 = 机主主界面其余 App 全部补位（机主有的 TA 手机里都有；隐藏清单除外） */
 const TAIL_APP_IDS: AppId[] = APPS
@@ -1420,6 +1424,9 @@ export default function PhonePeekApp() {
       case 'phone': return <PeekCallsPage ctx={ctx} />;
       case 'chat': return <PeekSmsPage ctx={ctx} />;
       case 'weather': return <PeekWeatherPage ctx={ctx} />;
+      // v4.9.97 新增「实时状态」App（轨迹/生理/当前事件/手机状态/活动记录五板块）：
+      // 独立专属页，status 段缺了页面内自动懒生成（换一批同右上角图标）
+      case 'tastatus': return <PeekStatusPage ctx={ctx} />;
       case 'themes': return <PeekThemesPage ctx={ctx} />;
       case 'files': return <PeekFilesPage ctx={ctx} />;
       case 'contacts': return <PeekContactsPage ctx={ctx} />;

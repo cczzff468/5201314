@@ -287,11 +287,12 @@ async function main() {
     t('音乐首页歌曲行在', (await songRow.count()) > 0);
     await songRow.click();
     await page.waitForTimeout(1200);
-    t('点歌打开全屏播放页', (await peekWin.locator('[data-testid="peek-music-player"]').count()) > 0);
-    t('一起听胶囊出现（活跃会话）', (await peekWin.locator('[data-testid="peek-music-together-entry"]').count()) > 0);
-    await peekWin.locator('[data-testid="peek-music-together-entry"]').click();
-    await page.waitForTimeout(900);
-    t('一起听页打开', (await peekWin.locator('[data-testid="peek-music-together-player"]').count()) > 0);
+    /* v4.9.97 机主令「把正在和机主一起听删除，在一起听的话点播放器显示的就是一起听界面」：
+       胶囊入口退役——活跃会话时点歌直接进一起听界面（普通播放页不再出现） */
+    t('活跃会话点歌直接进一起听界面', (await peekWin.locator('[data-testid="peek-music-together-player"]').count()) > 0);
+    t('普通播放页不再出现（胶囊入口退役）', (await peekWin.locator('[data-testid="peek-music-player"]').count()) === 0
+      && (await peekWin.locator('[data-testid="peek-music-together-entry"]').count()) === 0);
+    await page.waitForTimeout(400);
     t('进入默认「一起听」视图（播控说明行在）', (await peekWin.locator('[data-testid="peek-music-tg-state"]').count()) > 0);
     t('双 tab 胶囊在（一起听+聊天）', (await peekWin.locator('[data-testid="peek-music-tg-tab-together"]').count()) > 0 && (await peekWin.locator('[data-testid="peek-music-tg-tab-chat"]').count()) > 0);
     await peekWin.locator('[data-testid="peek-music-tg-tab-chat"]').click();

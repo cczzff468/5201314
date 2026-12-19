@@ -48,6 +48,7 @@ function hashStr(s: string) {
 
 /** 每个 App 的一句话简介（列表副标题/详情页副标题/搜索关键字） */
 const TAGLINES: Record<AppId, string> = {
+  tastatus: 'TA 的实时状态（查手机里看）',
   photos: '图库与美好回忆',
   weather: '实时天气与预报',
   clock: '世界时钟与闹钟',
@@ -89,6 +90,7 @@ const TAGLINES: Record<AppId, string> = {
 
 /** 分类（排行榜副标题 & 搜索关键字） */
 const CATEGORY: Record<AppId, string> = {
+  tastatus: '工具',
   jumpjump: '游戏',
   ddz: '游戏',
   gomoku: '游戏',
@@ -318,7 +320,10 @@ export default function AppStoreApp() {
   /** 账号角色：审核 App 仅管理员可见（普通用户的 App Store 列表/搜索/详情均不出现） */
   const role = useAuth((s) => s.user?.role);
   const isAdmin = isAdminRole(role);
-  const apps = useMemo(() => (isAdmin ? APPS : APPS.filter((a) => a.id !== 'review')), [isAdmin]);
+  const apps = useMemo(
+    () => APPS.filter((a) => (isAdmin || a.id !== 'review') && a.id !== 'tastatus'),
+    [isAdmin],
+  );
 
   /** 布局 hidden 里的 App id（小组件记录 'widget:*' 不属于本 App 管辖） */
   const [hiddenApps, setHiddenApps] = useState<AppId[]>([]);
@@ -487,7 +492,9 @@ export default function AppStoreApp() {
                 >
                   天
                 </span>
-                <span className="text-[11px] text-muted-foreground">天使</span>
+                {/* v4.9.97 机主令「昵称天使全线退役」扫尾：App Store 示例开发者名改「天工软件」，
+                    不再拿机主昵称当开发者示例 */}
+                <span className="text-[11px] text-muted-foreground">天工软件</span>
               </div>
             </div>
 

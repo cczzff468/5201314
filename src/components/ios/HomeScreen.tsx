@@ -485,7 +485,8 @@ function pageHasRoom(page: Tile[], extra: Tile[] = [], insertingWidget = false):
  *   缺失 App 按容量补到末尾有空间的页（hidden 的除外）。
  */
 function sanitizeLayout(raw: unknown): HomeLayout {
-  const allIds = APPS.map((a) => a.id);
+  // v4.9.97 「实时状态」App（tastatus）查 TA 手机专属——机主主屏不上屏不补位（Spotlight 同口径过滤）
+  const allIds = APPS.map((a) => a.id).filter((id) => id !== 'tastatus');
   const def = defaultLayout();
   if (!raw || typeof raw !== 'object') return def;
   const r = raw as { v?: unknown; pages?: unknown; grid?: unknown; dock?: unknown; hidden?: unknown; folders?: unknown };
@@ -3104,10 +3105,11 @@ export default function HomeScreen() {
   };
 
   // ---------------- 渲染 ----------------
-  // Spotlight 全量列表（审核 App 普通用户不可见；v134 联机 App 退役——功能并入微信/信息，图标不再独立上屏）；
+  // Spotlight 全量列表（审核 App 普通用户不可见；v134 联机 App 退役——功能并入微信/信息，图标不再独立上屏；
+  // v4.9.97 实时状态（tastatus）查 TA 手机专属，机主侧搜不到）；
   // 主屏页面同样按角色过滤审核 App（visiblePages，非 admin 时剔除 id='review' 的 tile），
   // 旧版持久化布局里可能残留已退役的 'online' tile——按字符串同样剔除，防止幽灵图标
-  const results = APPS.filter((a) => isAdmin || a.id !== 'review');
+  const results = APPS.filter((a) => (isAdmin || a.id !== 'review') && a.id !== 'tastatus');
   const RETIRED_IDS = ['online'];
   const visiblePages = (isAdmin ? layout.pages : layout.pages.map((p) => p.filter((t) => !(t.kind === 'app' && t.id === 'review')))).map((p) => p.filter((t) => !(t.kind === 'app' && RETIRED_IDS.includes(t.id as string))));
   const folders = layout.folders ?? [];
