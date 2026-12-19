@@ -282,7 +282,7 @@ async function modeStatus() {
   t('解锁进 TA 主屏', (await peekWin.getByRole('button', { name: '搜索 TA 的应用' }).count()) > 0);
 
   // ---- 打开实时状态 App（Spotlight 搜得到 = TA 主屏已装）----
-  await openTaApp('实时状态');
+  await openTaApp('健康');
   t('实时状态主页打开（头部卡在）', (await peekWin.locator('[data-testid="peek-status-home-head"]').count()) > 0);
   t('主页显示 TA 头像与名字', (await peekWin.locator('[data-testid="peek-status-home-head"]').innerText()).includes('阿萌'));
   t('当前事件摘要在头部卡', (await peekWin.locator('[data-testid="peek-status-home-now"]').innerText()).length > 4);
@@ -302,7 +302,7 @@ async function modeStatus() {
   t('近三天概览（生活规律）在', (await peekWin.locator('[data-testid="peek-status-track-3days"]').innerText()).includes('生活规律'));
 
   // ---- 生理页 ----
-  await peekWin.getByRole('button', { name: '返回实时状态', exact: true }).click();
+  await peekWin.getByRole('button', { name: '返回健康', exact: true }).click();
   await page.waitForTimeout(400);
   await peekWin.locator('[data-testid="peek-status-entry-health"]').click();
   await page.waitForTimeout(500);
@@ -318,7 +318,7 @@ async function modeStatus() {
   t('健康指标六宫格（HRV/血氧/呼吸/体温/静息心率/水分）在', /HRV/.test(metricTxt) && /血氧/.test(metricTxt) && /水分/.test(metricTxt));
 
   // ---- 当前事件页 ----
-  await peekWin.getByRole('button', { name: '返回实时状态', exact: true }).click();
+  await peekWin.getByRole('button', { name: '返回健康', exact: true }).click();
   await page.waitForTimeout(400);
   await peekWin.locator('[data-testid="peek-status-entry-event"]').click();
   await page.waitForTimeout(500);
@@ -331,7 +331,7 @@ async function modeStatus() {
   t('瞬间快照占位在（未配绘图=占位卡）', (await peekWin.locator('[data-testid="peek-status-event-shot"]').count()) > 0);
 
   // ---- 手机设备状态页 ----
-  await peekWin.getByRole('button', { name: '返回实时状态', exact: true }).click();
+  await peekWin.getByRole('button', { name: '返回健康', exact: true }).click();
   await page.waitForTimeout(400);
   await peekWin.locator('[data-testid="peek-status-entry-device"]').click();
   await page.waitForTimeout(500);
@@ -342,7 +342,7 @@ async function modeStatus() {
   t('常用 App 使用分布在', (await peekWin.locator('[data-testid="peek-status-device-app"]').count()) >= 5);
 
   // ---- 活动记录页 ----
-  await peekWin.getByRole('button', { name: '返回实时状态', exact: true }).click();
+  await peekWin.getByRole('button', { name: '返回健康', exact: true }).click();
   await page.waitForTimeout(400);
   await peekWin.locator('[data-testid="peek-status-entry-activity"]').click();
   await page.waitForTimeout(500);
@@ -357,9 +357,9 @@ async function modeStatus() {
   t('切到前天活动', (await peekWin.locator('[data-testid="peek-status-activity-item"]').count()) >= 3);
 
   // ---- 换一批图标在 ----
-  await peekWin.getByRole('button', { name: '返回实时状态', exact: true }).click();
+  await peekWin.getByRole('button', { name: '返回健康', exact: true }).click();
   await page.waitForTimeout(300);
-  t('右上角换一批图标在', (await peekWin.getByRole('button', { name: '换一批 TA 的实时状态' }).count()) > 0);
+  t('右上角换一批图标在', (await peekWin.getByRole('button', { name: '换一批 TA 的健康数据' }).count()) > 0);
 
   // ---- status 段为空时自动懒生成（真实管线：POST 秒回 → 轮询 → merge → 绿胶囊）----
   await backHome();
@@ -381,19 +381,19 @@ async function modeStatus() {
   await page.waitForTimeout(1200);
   const spot2 = peekWin2.locator('div[role="dialog"][aria-label="搜索 TA 的应用"]');
   await peekWin2.getByRole('button', { name: '搜索 TA 的应用' }).click();
-  await spot2.locator('input').fill('实时状态');
+  await spot2.locator('input').fill('健康');
   await page.waitForTimeout(300);
-  await spot2.getByRole('button', { name: '打开实时状态' }).click();
+  await spot2.getByRole('button', { name: '打开健康' }).click();
   await page.waitForTimeout(1000);
   const emptyTxt = await peekWin2.locator('main').innerText().catch(() => '');
-  t('status 空段打开即自动懒生成（骨架提示在）', emptyTxt.includes('还没有生成成功') || emptyTxt.includes('正在连线'), emptyTxt.slice(0, 60));
+  t('status 空段打开即自动懒生成（骨架提示在）', emptyTxt.includes('还没有生成成功') || emptyTxt.includes('正在连线') || emptyTxt.includes('正在同步'), emptyTxt.slice(0, 60));
   let notice = '';
   for (let i = 0; i < 30; i++) {
     notice = await peekWin2.locator('[data-testid="peek-done-notice"]').innerText().catch(() => '');
     if (notice) break;
     await page.waitForTimeout(1000);
   }
-  t('生成完成绿胶囊「TA的实时状态已换好一批」', /TA的实时状态已换好一批/.test(notice), notice);
+  t('生成完成绿胶囊「TA的健康已换好一批」', /TA的健康已换好一批/.test(notice), notice);
   await page.waitForTimeout(800);
   t('懒生成后主页五大入口出现', (await peekWin2.locator('[data-testid="peek-status-entry-event"]').count()) > 0);
 

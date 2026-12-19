@@ -56,7 +56,7 @@ import type { PeekPageCtx } from './pages';
 // v4.9.89 一起听里替 TA 发的消息也要记行动日志（TA 在真实聊天里知道是自己对象替发的）
 import { pushPeekAction } from './peek-store';
 // v4.9.92 机主令「查手机音乐APP界面一起听要跟机主的一样」：直接复用机主音乐 App 的 TogetherHead
-import { TogetherHead } from '@/components/apps/music-player';
+import { PauseBarsIcon, PlayTriIcon, TogetherHead } from '@/components/apps/music-player';
 
 // ---------------- 页内共用小件（同 pages.tsx / owner-pages-a 的写法，不导出） ----------------
 
@@ -597,30 +597,7 @@ function LoopArrowIcon({ className }: { className?: string }) {
   );
 }
 
-/** 暂停：两条圆角竖条（机主播放页同款 SVG） */
-function PauseBarsIcon({ className }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 24 24" className={className} fill="currentColor" aria-hidden="true">
-      <rect x="5.4" y="3.4" width="5.4" height="17.2" rx="2.7" />
-      <rect x="13.2" y="3.4" width="5.4" height="17.2" rx="2.7" />
-    </svg>
-  );
-}
-
-/** 播放：大圆角三角（机主播放页同款 SVG） */
-function PlayTriIcon({ className }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
-      <path
-        d="M8.9 6.6 L17.2 12 L8.9 17.4 Z"
-        fill="currentColor"
-        stroke="currentColor"
-        strokeWidth="2.6"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
-}
+/** 暂停/播放几何 v4.9.99 起从 music-player 导入（机主/查手机一套 SVG） */
 
 /** 播放列表：三角 + 三横线（机主播放页同款 SVG） */
 function QueueListIcon({ className }: { className?: string }) {
@@ -1250,8 +1227,8 @@ function PeekPlayer({
 // ---------------- v4.9.83 机主令「如果我和他在一起听，那查手机音乐APP也同样在一起听」 ----------------
 // 机主音乐 App 的「一起听」状态存在全局 useMusic store（会话由 music-ai/联机管线驱动）——
 // 查手机音乐页直接订阅同一 store：与 TA 的会话活跃时，首页顶部显示【正在和机主一起听】横幅
-//（真实当前歌 + 累计时长 + 距离），点开进入一起听播放页（黑胶同步转/停、进度条跟真实播放位置，
-// 只能看不能控——TA 的手机控制不了机主的真实播放）。
+//（真实当前歌 + 累计时长 + 距离），点开进入一起听播放页（黑胶同步转/停、进度条跟真实播放位置；
+// v4.9.99 起播控双端同步——TA 这边点上一首/暂停/下一首，同一个 useMusic store 让机主手机真实生效）。
 
 /** 一起听活跃会话（contactId === 当前 TA 才算——联机 on: 前缀会话不算 TA 的） */
 function useTogetherWith(ctx: PeekPageCtx) {
@@ -1427,9 +1404,46 @@ function PeekTogetherPlayer({ ctx, onBack, onToast }: { ctx: PeekPageCtx; onBack
               </div>
             </div>
 
-            {/* 播放态说明（机主的手机在放；TA 这边只能一起听） */}
-            <p className="pb-1 pt-1 text-center text-[10px] text-white/35" data-testid="peek-music-tg-state">
-              {playing ? '正在播放' : '已暂停'} · 播控在机主的手机上
+            {/* v4.9.99 机主令「音乐一起听也要有前进后退暂停按钮，跟机主的一起听页面一样」：
+                机主音乐 App 与查手机共用同一个 useMusic store——TA 这边点的上一首/暂停/下一首，
+                机主手机里的播放真实生效（网易云一起听同款双端同步观感），几何与机主播放页同款 */}
+            <div className="flex items-center justify-center gap-9 pt-0.5" data-testid="peek-music-tg-controls">
+              <button
+                type="button"
+                aria-label="上一首"
+                data-testid="peek-music-tg-prev"
+                onClick={() => {
+                  void useMusic.getState().prev();
+                }}
+                className="p-1 text-white/90 active:scale-90"
+              >
+                <SkipBack className="h-8 w-8" fill="currentColor" strokeLinejoin="round" />
+              </button>
+              <button
+                type="button"
+                aria-label={playing ? '暂停' : '播放'}
+                data-testid="peek-music-tg-toggle"
+                onClick={() => useMusic.getState().toggle()}
+                className="flex h-[62px] w-[62px] items-center justify-center text-white active:scale-95"
+              >
+                {playing ? <PauseBarsIcon className="h-[38px] w-[38px]" /> : <PlayTriIcon className="h-[38px] w-[38px]" />}
+              </button>
+              <button
+                type="button"
+                aria-label="下一首"
+                data-testid="peek-music-tg-next"
+                onClick={() => {
+                  void useMusic.getState().next(false);
+                }}
+                className="p-1 text-white/90 active:scale-90"
+              >
+                <SkipForward className="h-8 w-8" fill="currentColor" strokeLinejoin="round" />
+              </button>
+            </div>
+
+            {/* 播放态说明：双端同步，谁点都行 */}
+            <p className="pb-1 pt-0.5 text-center text-[10px] text-white/35" data-testid="peek-music-tg-state">
+              {playing ? '正在一起听' : '已暂停'} · 双端同步，TA 和机主都能点
             </p>
 
             <div className="min-h-0 flex-1" aria-hidden="true" />
