@@ -2341,6 +2341,7 @@ export type AppId =
   | 'gomoku'
   | 'drawguess'
   | 'undercover'
+  | 'tastatus'
   | 'phonepeek';
 
 export type AppPhase = 'closed' | 'opening' | 'open' | 'closing';

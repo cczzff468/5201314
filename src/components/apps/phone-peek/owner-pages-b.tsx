@@ -41,11 +41,11 @@ import {
 } from 'react';
 import { motion } from 'framer-motion';
 import {
-  AlertCircle, ArrowUpRight, AtSign, BadgeCheck, BarChart3, Bell, BookMarked, BookOpen, CalendarDays,
+  AlertCircle, ArrowUpRight, AtSign, BadgeCheck, BarChart3, Bell, BookMarked, BookOpen, BookText, CalendarDays,
   ChevronLeft, ChevronRight, CircleUserRound, Clock3, Compass, Database, Film, Flame, FolderPlus,
   FolderUp, Globe, Hash, Heart, History as HistoryIcon, House, Layers, ListChecks, Lock, Mail,
-  AlertTriangle, MessageCircle, MoreHorizontal, Palette, PawPrint, PenLine, Play, Plus, RefreshCw, Repeat2, Search,
-  SendHorizontal, Settings, Sparkles, Star, Trash2, Trophy, Type, Upload, UserPlus, XCircle,
+  AlertTriangle, Map as MapIcon, MessageCircle, MessageSquare, MoreHorizontal, Music2, Palette, PawPrint, Pause, PenLine, Play, Plus, RefreshCw, Repeat2, Search,
+  SendHorizontal, Settings, ShieldCheck, ShoppingBag, Sparkles, Star, Trash2, Trophy, Tv, Type, Upload, UserPlus, XCircle,
   type LucideIcon,
 } from 'lucide-react';
 import { BackToHome } from '@/components/ios/BackToHome';
@@ -159,12 +159,28 @@ function PeekSheet({
 // + 历史与收藏页网站与视频混合（人设生成；视频点开用文字表达视频内容））
 // ============================================================================
 
-/** 快捷网站瓦片（同机主 QUICK_LINKS 四件） */
+/** 快捷网站瓦片（旧「快速访问」四件；v4.9.97 首页重做 Safari 起始页后仅作兜底保留） */
 const PEEK_QUICK_LINKS: { name: string; icon: LucideIcon }[] = [
   { name: '维基百科', icon: BookOpen },
   { name: '必应', icon: Globe },
   { name: '百度', icon: PawPrint },
   { name: '搜狗', icon: Search },
+];
+
+/** v4.9.97 Safari 起始页「个人收藏」图标池（品牌色 + Lucide 图标；按 TA 的 id 稳定洗牌取 8 个） */
+const PEEK_FAV_POOL: { name: string; icon: LucideIcon; bg: string; fg: string }[] = [
+  { name: '知乎', icon: BookMarked, bg: '#FFFFFF', fg: '#0084FF' },
+  { name: '哔哩哔哩', icon: Tv, bg: '#FFFFFF', fg: '#FB7299' },
+  { name: '微博', icon: AtSign, bg: '#FFFFFF', fg: '#E6162D' },
+  { name: '小红书', icon: Heart, bg: '#FFFFFF', fg: '#FF2442' },
+  { name: '豆瓣', icon: BookOpen, bg: '#FFFFFF', fg: '#00B51D' },
+  { name: '高德地图', icon: MapIcon, bg: '#FFFFFF', fg: '#00C1C1' },
+  { name: 'GitHub', icon: BookText, bg: '#FFFFFF', fg: '#24292E' },
+  { name: '百度贴吧', icon: MessageSquare, bg: '#FFFFFF', fg: '#4E6EF2' },
+  { name: '淘宝', icon: ShoppingBag, bg: '#FFFFFF', fg: '#FF5000' },
+  { name: '网易云', icon: Music2, bg: '#FFFFFF', fg: '#C20C0C' },
+  { name: '简书', icon: PenLine, bg: '#FFFFFF', fg: '#EA6F5A' },
+  { name: '豆瓣阅读', icon: BookText, bg: '#FFFFFF', fg: '#42C02E' },
 ];
 
 /** 搜索引擎分段（视觉齐全即可；TA 的默认引擎按联系人哈希取一个，是 TA 自己的设置） */
@@ -194,6 +210,35 @@ const VIDEO_PLATFORMS: { re: RegExp; chip: string }[] = [
   { re: /小红书/, chip: 'bg-[#FFE8F1] text-[#FF2D7E]' },
 ];
 
+/** v4.9.97 机主令「浏览器视频那里可以点击观看」：v.dur（如 12:36）解析成秒（给伪播放器走进度用） */
+function durSecOf(dur?: string): number {
+  if (!dur) return 96;
+  const m = /^(\d+):(\d{1,2})$/.exec(dur.trim());
+  if (m) return Number(m[1]) * 60 + Number(m[2]);
+  const n = Number(dur);
+  return Number.isFinite(n) && n > 0 ? n : 96;
+}
+
+/** 视频播放器的走表时间（67 → 01:07） */
+function fmtVidClock(sec: number): string {
+  const s = Math.max(0, Math.floor(sec));
+  return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+}
+
+/** 伪播放器均衡器 + 字幕淡入动画（本文件内联注入，不污染全局样式） */
+function PeekVideoAnimStyle() {
+  return (
+    <style
+      dangerouslySetInnerHTML={{
+        __html: `
+@keyframes peq { from { height: 5px; } to { height: 14px; } }
+@keyframes peekFadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+`,
+      }}
+    />
+  );
+}
+
 function videoChipOf(platform: string): string {
   const hit = VIDEO_PLATFORMS.find((v) => v.re.test(platform));
   return hit ? hit.chip : 'bg-black/[0.05] text-foreground/70 dark:bg-white/10 dark:text-zinc-300';
@@ -219,6 +264,10 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
   const [vComments, setVComments] = useState<PeekMomentComment[]>([]);
   const [vLoading, setVLoading] = useState(false);
   const [vFailed, setVFailed] = useState(false);
+  /** v4.9.97 机主令「浏览器视频那里可以点击观看」：伪播放器状态——点播放钮进度条真走、
+   *  视频内容文字像字幕一样随进度逐句展开（播放中看不完的句子被“压住”，看完自动停） */
+  const [vPlaying, setVPlaying] = useState(false);
+  const [vPos, setVPos] = useState(0);
 
   const engine = PEEK_ENGINES[hashOf(ctx.contact.id, 11) % PEEK_ENGINES.length];
   const busy = ctx.busySection === 'browser';
@@ -238,6 +287,20 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
   const histVideos = browser.history.videos;
   const favSites = browser.favorites.sites;
   const favVideos = browser.favorites.videos;
+  /** v4.9.97 Safari 起始页三件：个人收藏图标（按 TA id 稳定洗牌 8 个）/ 隐私报告跟踪器数 / 阅读列表（最近 3 站） */
+  const favTiles = useMemo(() => {
+    const pool2 = [...PEEK_FAV_POOL];
+    const out: typeof pool2 = [];
+    let seed = hashOf(ctx.contact.id, 71);
+    while (out.length < 8 && pool2.length > 0) {
+      seed = (seed * 1103515245 + 12345) >>> 0;
+      out.push(pool2.splice(seed % pool2.length, 1)[0]);
+    }
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ctx.contact.id]);
+  const privacyCount = 15 + (hashOf(ctx.contact.id, 77) % 26);
+  const readingList = useMemo(() => histSites.slice(0, 3), [histSites]);
   const allEmpty =
     histSites.length === 0 && histVideos.length === 0 && favSites.length === 0 && favVideos.length === 0;
 
@@ -265,6 +328,8 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
     (v: PeekBrowserVideo, from: BrTab) => {
       setOpenVideo({ video: v, from });
       setVFailed(false);
+      setVPlaying(false);
+      setVPos(0);
       setVComments(v.comments ?? []);
       const packText = (v.text ?? '').trim();
       if (!v.nsfw && packText.length >= 20) {
@@ -309,6 +374,33 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
     if (kind === 'search') return { label: '搜索', cls: 'bg-black/[0.05] text-foreground/70 dark:bg-white/10 dark:text-zinc-300', icon: Search };
     return { label: '问答', cls: 'bg-[#FFF4E0] text-[#B25000]', icon: MessageCircle };
   };
+
+  /** v4.9.97 机主令「浏览器视频那里可以点击观看」：伪播放器走表与字幕切句——
+   *  hooks 全部顶层固定调用（下方 openSite/openVideo 详情分支提前 return 不影响顺序） */
+  const vDurS = openVideo ? durSecOf(openVideo.video.dur) : 0;
+  useEffect(() => {
+    if (!vPlaying || !openVideo) return;
+    const t = setInterval(() => {
+      setVPos((p) => {
+        const np = p + 0.2 / Math.max(12, vDurS);
+        if (np >= 1) {
+          setVPlaying(false);
+          return 1;
+        }
+        return np;
+      });
+    }, 200);
+    return () => clearInterval(t);
+  }, [vPlaying, openVideo, vDurS]);
+  /** 视频内容按句切（字幕逐句展开用） */
+  const vSentences = useMemo(
+    () =>
+      vContent
+        .split(/(?<=[。！？!?…；])|\n/)
+        .map((s) => s.trim())
+        .filter((s) => s.length > 0),
+    [vContent],
+  );
 
   /** 评论区（网站问答/TA帖 与 视频共用：网名首字母圆头像 + 短评） */
   const renderComments = (comments: PeekMomentComment[], keyPrefix: string) =>
@@ -403,11 +495,13 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
     );
   }
 
-  // ---------------- 详情整页：视频（先显示视频和文案；点开后内容用文字显示 + 评论区） ----------------
+  // ---------------- 详情整页：视频（v4.9.97：点播放钮真能“看”——进度条走动 +
+  //     内容像字幕一样逐句展开；播放钮变暂停钮，看完自动停在结尾） ----------------
   if (openVideo) {
     const v = openVideo.video;
     return (
       <div className="peek-page-in relative flex h-full w-full flex-col overflow-hidden bg-gradient-to-b from-[#eef4fc] via-[#e9f0f8] to-[#e3ebf6] text-foreground dark:from-[#161a21] dark:via-[#12171f] dark:to-[#0e1218]">
+        <PeekVideoAnimStyle />
         <header className="shrink-0 border-b border-[#007AFF]/[0.08] bg-[#f4f8fd]/90 pt-[54px] shadow-[0_1px_0_rgba(120,160,210,0.25)] backdrop-blur-2xl dark:border-white/[0.09] dark:bg-[#1a1f27]/95">
           <div className="flex items-center gap-2 px-4 py-2">
             <PeekNavBack
@@ -422,8 +516,9 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
         </header>
         <main className="thin-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain">
           <div className="mx-auto w-full max-w-[520px] px-5 pb-8 pt-4">
-            {/* 视频封面观感：黑底 16:9 + 大播放钮（内容在下面的文字卡里看） */}
-            <div className="relative aspect-video w-full overflow-hidden rounded-[16px] bg-black shadow-[0_10px_30px_rgba(0,0,0,0.25)]">
+            {/* 视频封面观感：黑底 16:9 + 可点的真播放钮（v4.9.97：点进去播放态——
+                进度条真走 + 均衡器动画 + 内容逐句展开；再点暂停） */}
+            <div className="relative aspect-video w-full overflow-hidden rounded-[16px] bg-black shadow-[0_10px_30px_rgba(0,0,0,0.25)]" data-testid="peek-br-video-cover">
               <div
                 aria-hidden="true"
                 className="absolute inset-0 opacity-70"
@@ -437,19 +532,48 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
                   18+
                 </span>
               ) : null}
-              <button
-                type="button"
-                aria-label="播放（TA 的手机放不了，往下看文字版）"
-                onClick={() => showToast('往下翻，用文字看这个视频')}
-                className="absolute left-1/2 top-1/2 flex h-[62px] w-[62px] -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-white/15 ring-1 ring-white/30 backdrop-blur-md transition active:scale-90"
-              >
-                <Play className="h-7 w-7 translate-x-[2px] fill-white text-white" aria-hidden="true" />
-              </button>
-              {v.dur ? (
-                <span className="absolute bottom-2.5 right-2.5 rounded-md bg-black/70 px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-white">
-                  {v.dur}
+              {/* 播放中：均衡器竖条动画（左上角跳动着——像真的在放） */}
+              {vPlaying ? (
+                <span className="absolute left-3 top-3 z-10 flex items-end gap-[3px]" aria-hidden="true" data-testid="peek-br-video-eq">
+                  {[0, 1, 2, 3].map((k) => (
+                    <span
+                      key={k}
+                      className="w-[3px] rounded-full bg-white/85"
+                      style={{ height: 10, animation: `peq 0.9s ${k * 0.15}s ease-in-out infinite alternate` }}
+                    />
+                  ))}
                 </span>
               ) : null}
+              <button
+                type="button"
+                aria-label={vPlaying ? '暂停' : vContent ? '播放，边看进度条边读内容' : '内容还没出来'}
+                data-testid="peek-br-video-play"
+                onClick={() => {
+                  if (!vContent) {
+                    showToast('内容还在赶来的路上，稍等一下再播放');
+                    return;
+                  }
+                  if (!vPlaying && vPos >= 1) setVPos(0);
+                  setVPlaying(!vPlaying);
+                }}
+                className="absolute left-1/2 top-1/2 flex h-[62px] w-[62px] -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-white/15 ring-1 ring-white/30 backdrop-blur-md transition active:scale-90"
+              >
+                {vPlaying ? (
+                  <Pause className="h-7 w-7 fill-white text-white" aria-hidden="true" />
+                ) : (
+                  <Play className="h-7 w-7 translate-x-[2px] fill-white text-white" aria-hidden="true" />
+                )}
+              </button>
+              {/* 播放进度条（点播放后从 0 走到满；时长按 v.dur 缩放） */}
+              <div className="absolute inset-x-3 bottom-2.5 z-10">
+                <div className="h-[3px] w-full overflow-hidden rounded-full bg-white/25">
+                  <div className="h-full rounded-full bg-[#0A84FF] transition-[width] duration-200" style={{ width: `${vPos * 100}%` }} data-testid="peek-br-video-progress" />
+                </div>
+                <div className="mt-1 flex justify-between text-[10px] font-medium tabular-nums text-white/90">
+                  <span>{fmtVidClock(vPos * vDurS)}</span>
+                  <span>{v.dur || fmtVidClock(vDurS)}</span>
+                </div>
+              </div>
             </div>
             {/* 标题 + 文案（视频下面那句话） + 平台/时长行 */}
             <h1 className="mt-4 break-words text-[19px] font-bold leading-snug text-foreground">{v.title}</h1>
@@ -466,11 +590,12 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
                 {v.when || '最近'}看过
               </span>
             </div>
-            {/* 文字版内容（18禁过弹窗后按写作协议生成；普通视频用 pack 内容） */}
+            {/* 文字版内容（v4.9.97：点播放后像字幕一样逐句展开——没播到的句子
+                被压住不透，看完自动全亮；不点播放也可直接看全文） */}
             <div className="mt-4 rounded-[16px] bg-white p-4 shadow-[0_6px_18px_rgba(28,80,180,0.10)] ring-1 ring-[#007AFF]/[0.07] dark:bg-white/[0.06] dark:ring-white/[0.09]">
               <p className="flex items-center gap-1.5 text-[11px] font-medium tracking-wide text-muted-foreground/70">
                 <Film className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
-                视频内容 · 文字版
+                视频内容 · {vPlaying ? '正在播放' : vPos >= 1 ? '看完了' : '点上面 ▶ 边看边展开'}
               </p>
               {vLoading ? (
                 <div className="mt-2 flex flex-col gap-2" aria-label="内容加载中">
@@ -480,7 +605,31 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
                   <p className="mt-1 text-[12px] text-muted-foreground">正在展开这个视频的内容…</p>
                 </div>
               ) : vContent ? (
-                <p className="mt-1.5 whitespace-pre-wrap break-words text-[15px] leading-[1.8] text-foreground">{vContent}</p>
+                <div className="mt-1.5">
+                  <div className="space-y-1.5" data-testid="peek-br-video-lines">
+                    {vSentences.slice(0, Math.max(2, Math.ceil(vPos * vSentences.length))).map((s, k) => (
+                      <p
+                        key={k}
+                        className="whitespace-pre-wrap break-words text-[15px] leading-[1.8] text-foreground"
+                        style={{ animation: 'peekFadeIn 0.5s ease both' }}
+                      >
+                        {s}
+                      </p>
+                    ))}
+                  </div>
+                  {vPos < 1 && vSentences.length > 2 ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setVPlaying(false);
+                        setVPos(1);
+                      }}
+                      className="mt-2.5 rounded-full bg-black/[0.05] px-3.5 py-1.5 text-[12.5px] font-medium text-foreground/80 transition active:scale-95 dark:bg-white/10 dark:text-zinc-200"
+                    >
+                      不播了，直接看全文
+                    </button>
+                  ) : null}
+                </div>
               ) : (
                 <div className="mt-2">
                   <p className="text-[14px] text-muted-foreground">这个视频的内容没加载出来。</p>
@@ -808,49 +957,109 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
       {/* 内容区 */}
       <main className="thin-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain pb-[110px]">
         {tab === 'home' ? (
-          <div className="flex flex-col items-center px-6 pb-8 pt-8">
-            {/* 罗盘 + 标题（机主起始页同款，入场阶梯动画） */}
-            <motion.div
-              initial={{ opacity: 0, y: 14 }}
+          <div className="flex flex-col items-center px-5 pb-8 pt-5">
+            {/* v4.9.97 机主令「网站生成再美化一下」：首页重做成真 Safari 起始页（机主参考图）——
+                个人收藏九宫格 + 隐私报告 + 阅读列表 + 历史收藏入口，罗盘大标题退役 */}
+            {/* ===== 个人收藏（图标宫格：品牌色图标 + 名字；按 TA 的联系人 id 稳定洗牌——每个 TA 收藏夹不同） ===== */}
+            <motion.section
+              aria-label="个人收藏"
+              initial={{ opacity: 0, y: 12 }}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.45, ease: [0.32, 0.72, 0, 1] }}
-              className="flex flex-col items-center gap-3.5"
+              transition={{ duration: 0.4, ease: [0.32, 0.72, 0, 1] }}
+              className="w-full max-w-[420px]"
             >
-              <div className="flex h-[64px] w-[64px] items-center justify-center rounded-[22%] bg-white shadow-[0_10px_24px_-14px_rgba(28,80,180,0.32)] ring-1 ring-[#007AFF]/[0.08] dark:bg-white/[0.06] dark:ring-white/[0.09]">
-                <Compass className="h-8 w-8 text-foreground/75" strokeWidth={1.4} aria-hidden="true" />
+              <div className="mb-2.5 flex items-end justify-between px-1">
+                <p className="text-[13px] font-semibold tracking-wide text-foreground/85 dark:text-zinc-200">个人收藏</p>
+                <button
+                  type="button"
+                  onClick={() => showToast('TA 收藏的都在收藏夹里')}
+                  className="text-[11.5px] font-medium text-[#007AFF] transition active:opacity-60 dark:text-[#6FB1FF]"
+                >
+                  查看全部
+                </button>
               </div>
-              <div className="text-[28px] font-bold tracking-tight">浏览器</div>
-              <div className="text-[13px] text-muted-foreground">TA 搜过什么、看过什么，翻翻下面的记录</div>
-            </motion.div>
-
-            {/* 快速访问（机主同款瓦片宫格；点了提示只能看） */}
-            <motion.nav
-              aria-label="快速访问"
-              initial={{ opacity: 0, y: 16 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.08, duration: 0.45, ease: [0.32, 0.72, 0, 1] }}
-              className="mt-9 w-full max-w-[320px]"
-            >
-              <p className="mb-3 px-1 text-[13px] font-semibold tracking-wide text-muted-foreground">快速访问</p>
-              <div className="grid grid-cols-4 gap-3">
-                {PEEK_QUICK_LINKS.map((link) => (
-                  <button
-                    key={link.name}
-                    type="button"
-                    onClick={() => showToast('TA 的浏览记录只能看，不能逛')}
-                    className="flex min-h-[44px] flex-col items-center gap-1.5 rounded-[12px] transition-transform active:scale-95"
-                  >
-                    <span
-                      aria-hidden="true"
-                      className="flex h-[54px] w-[54px] items-center justify-center rounded-[16px] bg-white shadow-[0_6px_14px_-8px_rgba(28,80,180,0.24)] ring-1 ring-[#007AFF]/[0.07] dark:bg-white/[0.06] dark:ring-white/[0.09]"
+              <div className="grid grid-cols-4 gap-x-3 gap-y-4 rounded-[18px] bg-white/70 px-4 py-4 shadow-[0_8px_26px_rgba(28,80,180,0.08)] ring-1 ring-[#007AFF]/[0.07] backdrop-blur-xl dark:bg-white/[0.05] dark:ring-white/[0.08]" data-testid="peek-br-favorites-grid">
+                {favTiles.map((t) => {
+                  const Icon = t.icon;
+                  return (
+                    <button
+                      key={t.name}
+                      type="button"
+                      onClick={() => showToast('TA 的浏览记录只能看，不能逛')}
+                      className="flex flex-col items-center gap-1.5 transition-transform active:scale-95"
                     >
-                      <link.icon className="h-[22px] w-[22px] text-foreground/70" strokeWidth={1.6} />
-                    </span>
-                    <span className="max-w-full truncate text-[11px] text-foreground">{link.name}</span>
-                  </button>
-                ))}
+                      <span
+                        aria-hidden="true"
+                        className="flex h-[52px] w-[52px] items-center justify-center rounded-[14px] shadow-[0_4px_12px_-6px_rgba(0,0,0,0.22)] ring-1 ring-black/[0.06] dark:ring-white/[0.1]"
+                        style={{ backgroundColor: t.bg }}
+                      >
+                        <Icon className="h-[23px] w-[23px]" style={{ color: t.fg }} strokeWidth={1.9} aria-hidden="true" />
+                      </span>
+                      <span className="max-w-full truncate text-[10.5px] font-medium text-foreground/85 dark:text-zinc-300">{t.name}</span>
+                    </button>
+                  );
+                })}
               </div>
-            </motion.nav>
+            </motion.section>
+
+            {/* ===== 隐私报告（机主参考图同款：盾牌 + 拦截跟踪器条数） ===== */}
+            <motion.button
+              type="button"
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ delay: 0.06, duration: 0.4, ease: [0.32, 0.72, 0, 1] }}
+              onClick={() => showToast('TA 的 Safari 自动拦截跟踪器，不用你操心')}
+              className="mt-3.5 flex w-full max-w-[420px] items-center gap-3 rounded-[16px] bg-white px-4 py-3 text-left shadow-[0_6px_18px_rgba(28,80,180,0.10)] ring-1 ring-[#007AFF]/[0.07] transition active:scale-[0.98] dark:bg-white/[0.06] dark:ring-white/[0.09]"
+              data-testid="peek-br-privacy"
+            >
+              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[#007AFF]/[0.10] text-[#007AFF] dark:bg-[#6FB1FF]/15 dark:text-[#6FB1FF]">
+                <ShieldCheck className="h-5 w-5" strokeWidth={2} aria-hidden="true" />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-[14.5px] font-semibold leading-tight text-foreground">隐私报告</span>
+                <span className="mt-0.5 block text-[11.5px] leading-snug text-muted-foreground">
+                  过去 7 天里，Safari 阻止了 {privacyCount} 个跟踪器读取你的数据
+                </span>
+              </span>
+              <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground/60" strokeWidth={2.2} aria-hidden="true" />
+            </motion.button>
+
+            {/* ===== 阅读列表（TA 最近浏览过的页面，点开直接看详情） ===== */}
+            <motion.section
+              aria-label="阅读列表"
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ delay: 0.1, duration: 0.4, ease: [0.32, 0.72, 0, 1] }}
+              className="mt-3.5 w-full max-w-[420px]"
+            >
+              <p className="mb-2.5 px-1 text-[13px] font-semibold tracking-wide text-foreground/85 dark:text-zinc-200">阅读列表</p>
+              <div className="flex flex-col gap-1.5">
+                {readingList.length > 0 ? (
+                  readingList.map((s, i) => (
+                    <button
+                      key={`rd-${i}`}
+                      type="button"
+                      onClick={() => setOpenSite({ site: s, from: 'history' })}
+                      aria-label={`查看 ${s.title} 的浏览记录`}
+                      className="flex items-center gap-3 rounded-[14px] bg-white px-3 py-2.5 text-left shadow-[0_6px_18px_rgba(28,80,180,0.10)] ring-1 ring-[#007AFF]/[0.07] transition active:scale-[0.98] dark:bg-white/[0.06] dark:ring-white/[0.09]"
+                    >
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[9px] bg-[#007AFF]/[0.10] text-[#007AFF] dark:bg-[#6FB1FF]/15 dark:text-[#6FB1FF]">
+                        <BookText className="h-[18px] w-[18px]" strokeWidth={1.9} aria-hidden="true" />
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[13.5px] font-medium leading-snug text-foreground">{s.title}</span>
+                        <span className="mt-0.5 block truncate text-[11px] text-muted-foreground">{s.domain} · {s.when || '最近'}</span>
+                      </span>
+                      <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground/60" strokeWidth={2.2} aria-hidden="true" />
+                    </button>
+                  ))
+                ) : (
+                  <p className="rounded-[14px] bg-white/60 px-4 py-3 text-[12px] text-muted-foreground ring-1 ring-[#007AFF]/[0.06] dark:bg-white/[0.04] dark:ring-white/[0.07]">
+                    {bootOk ? 'TA 最近还没存下想读的页面——去历史记录翻翻' : 'TA 的手机内容还没有生成成功'}
+                  </p>
+                )}
+              </div>
+            </motion.section>
 
             {/* 入口卡：历史记录 / 收藏（点开对应 tab） */}
             <motion.div
