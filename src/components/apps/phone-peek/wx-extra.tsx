@@ -128,10 +128,9 @@ function PeekRefreshPill({
       aria-label={label}
       disabled={busy}
       onClick={onClick}
-      className="flex h-8 items-center gap-1 rounded-full bg-black/[0.06] px-2.5 text-[11px] font-medium text-black/60 transition active:scale-95 disabled:opacity-40 dark:bg-white/[0.08] dark:text-white/60"
+      className="flex h-8 items-center justify-center rounded-full bg-black/[0.06] px-2.5 text-black/60 transition active:scale-95 disabled:opacity-40 dark:bg-white/[0.08] dark:text-white/60"
     >
-      <RefreshCw className={`h-3 w-3 ${busy ? 'animate-spin' : ''}`} strokeWidth={2.4} />
-      换一批
+      <RefreshCw className={`h-[15px] w-[15px] ${busy ? 'animate-spin' : ''}`} strokeWidth={2.4} />
     </button>
   );
 }

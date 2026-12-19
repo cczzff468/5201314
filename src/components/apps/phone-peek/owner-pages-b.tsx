@@ -3162,11 +3162,10 @@ export function PeekForumPage({ ctx }: { ctx: PeekPageCtx }) {
           aria-label="换一批 TA 的帖子"
           disabled={busy}
           onClick={refresh}
-          className="flex h-[32px] shrink-0 items-center gap-1.5 rounded-full border px-4 text-[13px] font-semibold transition-opacity active:opacity-60 disabled:opacity-50"
+          className="flex h-[32px] shrink-0 items-center justify-center rounded-full border px-3 transition-opacity active:opacity-60 disabled:opacity-50"
           style={{ borderColor: '#536471', color: X.text }}
         >
           <RefreshCw className={`h-3.5 w-3.5 ${busy ? 'animate-spin' : ''}`} strokeWidth={2.2} aria-hidden="true" />
-          刷新
         </button>
       </header>
 

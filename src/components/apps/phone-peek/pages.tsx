@@ -304,10 +304,9 @@ function PageShell({
             aria-label={`换一批${title}`}
             disabled={busy}
             onClick={() => (refresh.kind === 'section' ? ctx.onRefresh(refresh.section) : ctx.onRefreshApp(refresh.appId))}
-            className={`flex shrink-0 items-center gap-1 px-3 py-1.5 text-[12px] font-medium transition active:scale-95 disabled:opacity-50 ${PILL} ${AMBER_TXT}`}
+            className={`flex shrink-0 items-center px-3 py-1.5 transition active:scale-95 disabled:opacity-50 ${PILL} ${AMBER_TXT}`}
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${busy ? 'animate-spin' : ''}`} strokeWidth={2.4} />
-            换一批
+            <RefreshCw className={`h-4 w-4 ${busy ? 'animate-spin' : ''}`} strokeWidth={2.4} />
           </button>
         ) : (
           <span className={`flex shrink-0 items-center gap-1 px-3 py-1.5 text-[12px] font-medium ${PILL} ${INK_SOFT}`}>
@@ -335,7 +334,7 @@ function EmptyHint({ text }: { text: string }) {
   return (
     <div className={`mt-10 rounded-[22px] px-6 py-8 text-center text-[13px] ${GLASS_SOFT} ${INK_SOFT}`}>
       {text}
-      <div className="mt-1 text-[11px]">点右上角「换一批」重新生成</div>
+      <div className="mt-1 text-[11px]">点右上角图标重新生成</div>
     </div>
   );
 }
@@ -478,8 +477,10 @@ function WxChatBubble({
         ...(longBubble && bvis.style.borderRadius === '999px' ? { borderRadius: '18px' } : {}),
       }
     : (Object.keys(stretchPad).length > 0 ? stretchPad : undefined);
-  /** 小尾巴（机主同款三分支）：im/ios = 18×14 剪影挂底角随色；native = 8px 菱形 top-[11px]
-   *  ±3px 外凸（retro 1px 描边补偿外移 1px，颜色走 .rt-tail-* 深浅自适应类） */
+  /** 小尾巴（v4.9.95 机主令「小尾巴没有对准头像」根修）：native/retro 8px 菱形从气泡顶部
+   *  移到底部 bottom-[15px]（菱形中心 19px = 38px 头像中线——头像与气泡 items-end 底对齐，
+   *  长气泡的尾巴也不再离开头像）；im/ios = 18×14 剪影挂底角随色（本来就在底部）；
+   *  iOS 主题（theme='ios'）按机主令「iOS 主题气泡不要动」保持原 top-[11px] 几何 */
   const tail: ReactNode = (
     <>
       {bvis.override && (bvis.tail === 'im' || bvis.tail === 'ios') ? (
@@ -492,7 +493,8 @@ function WxChatBubble({
       {bvis.tail === 'native' && !retro ? (
         <span
           aria-hidden="true"
-          className={`absolute h-[8px] w-[8px] rotate-45 top-[11px] ${me ? '-right-[3px]' : '-left-[3px]'} ${
+          data-testid="peek-wx-tail"
+          className={`absolute h-[8px] w-[8px] rotate-45 ${iosLike ? 'top-[11px]' : 'bottom-[15px]'} ${me ? '-right-[3px]' : '-left-[3px]'} ${
             bvis.tailColor
               ? ''
               : me
@@ -505,7 +507,8 @@ function WxChatBubble({
       {retro && bvis.tail === 'native' ? (
         <span
           aria-hidden="true"
-          className={`absolute h-[8px] w-[8px] rotate-45 top-[10px] ${me ? '-right-[4px]' : '-left-[4px]'}${bvis.tailClass ? ` ${bvis.tailClass}` : ''}`}
+          data-testid="peek-wx-tail"
+          className={`absolute h-[8px] w-[8px] rotate-45 bottom-[15px] ${me ? '-right-[4px]' : '-left-[4px]'}${bvis.tailClass ? ` ${bvis.tailClass}` : ''}`}
           style={bvis.tailColor && !bvis.tailClass ? { backgroundColor: bvis.tailColor } : undefined}
         />
       ) : null}
@@ -1292,7 +1295,7 @@ export function PeekWxPage({ ctx, realMsgs }: { ctx: PeekPageCtx; realMsgs: Real
             <div className="flex flex-col items-center pt-[88px] text-black/35 dark:text-white/35">
               <Camera className="h-9 w-9" strokeWidth={1.2} aria-hidden="true" />
               <p className="mt-3 text-[14px]">TA 最近没发朋友圈</p>
-              <p className="mt-1 text-[12.5px]">点右上角「换一批」让 TA 发几条</p>
+              <p className="mt-1 text-[12.5px]">点右上角图标让 TA 发几条</p>
             </div>
           ) : (
             <div className="pt-[40px]">
@@ -1379,14 +1382,13 @@ export function PeekWxPage({ ctx, realMsgs }: { ctx: PeekPageCtx; realMsgs: Real
                 aria-label="换一批朋友圈"
                 disabled={busy}
                 onClick={() => ctx.onRefresh('moments')}
-                className={`flex h-8 items-center gap-1 rounded-full px-2.5 text-[11px] font-medium transition active:scale-95 disabled:opacity-40 ${
+                className={`flex h-8 items-center justify-center rounded-full px-2.5 transition active:scale-95 disabled:opacity-40 ${
                   momentsScrolled
                     ? 'bg-black/[0.06] text-black/60 dark:bg-white/[0.08] dark:text-white/60'
                     : 'bg-black/35 text-white backdrop-blur'
                 }`}
               >
-                <RefreshCw className={`h-3 w-3 ${busy ? 'animate-spin' : ''}`} strokeWidth={2.4} />
-                换一批
+                <RefreshCw className={`h-[15px] w-[15px] ${busy ? 'animate-spin' : ''}`} strokeWidth={2.4} />
               </button>
             </div>
           </div>
@@ -1447,10 +1449,9 @@ export function PeekWxPage({ ctx, realMsgs }: { ctx: PeekPageCtx; realMsgs: Real
               aria-label="换一批内容"
               disabled={busy}
               onClick={() => ctx.onRefresh(refreshSection)}
-              className="flex h-8 items-center gap-1 rounded-full bg-black/[0.06] px-2.5 text-[11px] font-medium text-black/60 transition active:scale-95 disabled:opacity-40 dark:bg-white/[0.08] dark:text-white/60"
+              className="flex h-8 items-center justify-center rounded-full bg-black/[0.06] px-2.5 text-black/60 transition active:scale-95 disabled:opacity-40 dark:bg-white/[0.08] dark:text-white/60"
             >
-              <RefreshCw className={`h-3 w-3 ${busy ? 'animate-spin' : ''}`} strokeWidth={2.4} />
-              换一批
+              <RefreshCw className={`h-[15px] w-[15px] ${busy ? 'animate-spin' : ''}`} strokeWidth={2.4} />
             </button>
             {tab === 'chats' && <Search className="h-[21px] w-[21px] text-black/75 dark:text-white/75" strokeWidth={1.9} aria-hidden="true" />}
             {(tab === 'chats' || tab === 'contacts') && (
@@ -2105,10 +2106,9 @@ export function PeekCallsPage({ ctx }: { ctx: PeekPageCtx }) {
                 aria-label="换一批通话记录"
                 disabled={busy}
                 onClick={() => ctx.onRefresh('calls')}
-                className="flex items-center gap-1.5 rounded-full bg-foreground/[0.08] px-3.5 py-[7px] text-[13px] font-medium leading-none text-foreground transition-all active:scale-95 active:bg-foreground/[0.16] disabled:opacity-50"
+                className="flex items-center justify-center rounded-full bg-foreground/[0.08] px-3 py-[7px] text-foreground transition-all active:scale-95 active:bg-foreground/[0.16] disabled:opacity-50"
               >
-                <RefreshCw className={`h-3.5 w-3.5 ${busy ? 'animate-spin' : ''}`} strokeWidth={2.2} />
-                换一批
+                <RefreshCw className={`h-4 w-4 ${busy ? 'animate-spin' : ''}`} strokeWidth={2.2} />
               </button>
             ) : undefined
           }
@@ -2157,7 +2157,7 @@ export function PeekCallsPage({ ctx }: { ctx: PeekPageCtx }) {
                     {pack.calls.length === 0 ? '没有通话记录' : '没有未接来电'}
                   </p>
                   <p className="text-[12px] text-muted-foreground">
-                    {pack.calls.length === 0 ? '点右上角「换一批」给 TA 生成通话记录' : '切换回「所有」看看全部记录'}
+                    {pack.calls.length === 0 ? '点右上角图标给 TA 生成通话记录' : '切换回「所有」看看全部记录'}
                   </p>
                 </div>
               ) : (
@@ -3975,10 +3975,9 @@ export function PeekContactsPage({ ctx }: { ctx: PeekPageCtx }) {
             aria-label="换一批联系人"
             disabled={busy}
             onClick={() => ctx.onRefresh('wxChats')}
-            className="flex items-center gap-1.5 rounded-full bg-[#007AFF]/10 px-3.5 py-[7px] text-[13px] font-medium leading-none text-[#007AFF] transition-all active:scale-95 disabled:opacity-50 dark:bg-[#0A84FF]/15 dark:text-[#0A84FF]"
+            className="flex items-center justify-center rounded-full bg-[#007AFF]/10 px-3 py-[7px] text-[#007AFF] transition-all active:scale-95 disabled:opacity-50 dark:bg-[#0A84FF]/15 dark:text-[#0A84FF]"
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${busy ? 'animate-spin' : ''}`} strokeWidth={2.2} />
-            换一批
+            <RefreshCw className={`h-4 w-4 ${busy ? 'animate-spin' : ''}`} strokeWidth={2.2} />
           </button>
         }
       />
@@ -4098,7 +4097,7 @@ export function PeekContactsPage({ ctx }: { ctx: PeekPageCtx }) {
             <p className="text-[15px] font-medium text-muted-foreground">
               {q ? `没有叫「${q}」的联系人` : tab === 'all' ? 'TA 的通讯录还是空的' : `TA 还没有${PEEK_CONTACT_GROUP_LABEL[tab]}分组里的联系人`}
             </p>
-            <p className="mt-1 text-[13px] text-muted-foreground/70">点右上角「换一批」给 TA 换一拨亲友</p>
+            <p className="mt-1 text-[13px] text-muted-foreground/70">点右上角图标给 TA 换一拨亲友</p>
           </div>
         )}
       </div>
@@ -4773,10 +4772,9 @@ export function PeekGameRecordPage({
           aria-label={`换一批${title}`}
           disabled={busy}
           onClick={() => ctx.onRefreshApp(appId)}
-          className={`flex h-9 shrink-0 items-center gap-1 rounded-full px-3 text-[12px] font-semibold transition active:scale-95 disabled:opacity-50 ${chipCls}`}
+          className={`flex h-9 shrink-0 items-center justify-center rounded-full px-3 transition active:scale-95 disabled:opacity-50 ${chipCls}`}
         >
-          <RefreshCw className={`h-3.5 w-3.5 ${busy ? 'animate-spin' : ''}`} strokeWidth={2.4} />
-          换一批
+          <RefreshCw className={`h-4 w-4 ${busy ? 'animate-spin' : ''}`} strokeWidth={2.4} />
         </button>
       </div>
 
@@ -4845,7 +4843,7 @@ export function PeekGameRecordPage({
                 className={`mt-4 rounded-[22px] px-6 py-8 text-center text-[13px] ${conf?.dark ? 'bg-white/10 text-white/80 ring-1 ring-white/15' : 'bg-white/70 text-[#5b6167] ring-1 ring-black/[0.05] dark:bg-white/10 dark:text-[#a8adb2]'}`}
               >
                 {bootOk ? '还没翻到 TA 的战绩（上次生成可能失败了）' : 'TA 的手机内容还没有生成成功'}
-                <div className="mt-1 text-[11px]">点右上角「换一批」重新生成</div>
+                <div className="mt-1 text-[11px]">点右上角图标重新生成</div>
               </div>
             )
           ) : (
@@ -4974,47 +4972,59 @@ const PEEK_SETTINGS_DARK_TOKENS = {
 } as CSSProperties;
 
 /** v4.9.93 屏幕使用时间（机主令「再添加一个屏幕使用时间，就是可以看他的屏幕使用时间」）：
- *  纯本地确定性模拟，不走 LLM——按联系人 id + 日期哈希（当天刷新稳定、隔天自然变化、
- *  零生成失败面）。v4.9.94 机主令「屏幕使用时间界面再美化一下」：对齐真实 iOS
- *  「屏幕使用时间」报告——今日大数字 hero（带日期）/ 最长使用时段逐时段蓝柱 /
- *  本周逐日柱 / 最常用 App 带份额条 / 拿起·通知·首次·最后 2×2 大数字统计格 / 彩蛋行。 */
+ *  本地确定性生成（按联系人 id + 日期哈希：当天刷新稳定、隔天自然变化），不走 LLM——零生成失败面。
+ *  v4.9.95 机主令「屏幕使用时间界面变成我发给你的那样」：整页重做成参考图的月视图报告——
+ *  近30天日均 hero（较上周期对比红涨绿跌）/ 30 天逐日蓝柱带「最高/最低」标注与虚线平均线
+ *  （横轴首尾日期 M/D）/ 应用排行（月度总时长）底部「查看全部 App」展开行看 8 名以外小众
+ *  App 的零碎时长 / 类别排行（聊天社交/游戏/时尚购物…聚合）。
+ *  v4.9.93 的今日时段与 2×2 统计格退役（贴参考图版式）。 */
 interface PeekScreenTimeAppRow {
   name: string;
+  /** 月度总时长（分钟） */
   min: number;
-  /** 占今日总时长的百分比（行尾小字） */
+  /** 占30天总时长的百分比（行尾小字） */
   share: number;
   icon: LucideIcon;
   bg: string;
 }
 
-/** 今日使用时段条（2 小时一桶，7点起 8 桶） */
-interface PeekScreenTimeHour {
-  label: string;
-  end: string;
+/** 30 天里的一天（min = 当天总分钟数；peak/low = 最高/最低那两天——图上标注） */
+interface PeekScreenTimeDay {
+  date: Date;
   min: number;
   peak: boolean;
+  low: boolean;
+}
+
+/** 类别排行行（由 App 排行按映射聚合 + 少量聊天补值；「实用工具」兜底保证总和=30天总时长） */
+interface PeekScreenTimeCat {
+  name: string;
+  min: number;
 }
 
 interface PeekScreenTimeData {
-  todayMin: number;
-  /** 「5 小时 42 分钟」（大数字用） */
-  todayText: string;
-  /** 「5小时42分」（设置行 value 用——行宽有限取紧凑形） */
-  todayShort: string;
-  /** 「12月18日 周五」（hero 右上角日期） */
-  dateText: string;
+  /** 近30天日均使用（分钟） */
+  avgMin: number;
+  /** 「9 小时 43 分钟」（hero 大数字用） */
+  avgText: string;
+  /** 「日均9小时43分」（设置行 value 用——行宽有限取紧凑形） */
+  avgShort: string;
+  /** 较上周期（前30天日均 - 本期日均；正 = 减少、绿降；负 = 增加、红涨） */
   deltaMin: number;
-  week: { label: string; min: number; today: boolean }[];
-  hours: PeekScreenTimeHour[];
-  /** 「最长使用时段 19点–21点 · 1小时32分钟」 */
-  peakText: string;
-  pickups: number;
-  notifs: number;
-  firstPick: string;
-  lastUse: string;
-  /** 平均每次拿起 X 分钟（统计格副题） */
-  avgPickupMin: number;
+  days: PeekScreenTimeDay[];
+  /** 「13 小时 28 分钟」（最高那天的标注） */
+  maxText: string;
+  /** 「6 小时 44 分钟」（最低那天的标注） */
+  minText: string;
+  /** 横轴首尾日期「12/15」「1/5」（真实日期 M/D） */
+  axisStart: string;
+  axisEnd: string;
+  /** 30 天总时长（分钟）——App/类别占比的分母 */
+  totalMin: number;
   apps: PeekScreenTimeAppRow[];
+  /** 8 名以外的小众 App（「查看全部 App」展开行——月度零碎时长） */
+  moreApps: PeekScreenTimeAppRow[];
+  cats: PeekScreenTimeCat[];
   wxChatPct: number;
   ownerName: string;
 }
@@ -5029,238 +5039,272 @@ function stDayKey(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
-/** 生成 TA 的屏幕使用时间（确定性：同一天里刷新/重进完全一致，隔天自然变化） */
+function stAxis(d: Date): string {
+  return `${d.getMonth() + 1}/${d.getDate()}`;
+}
+
+/** 生成 TA 的屏幕使用时间（确定性：同一天里刷新/重进完全一致，隔天自然变化；
+ *  量级对齐参考图：日均 8~11 小时、单日 6.5h~13.7h、小红书/王者/微信为前三名） */
 function peekScreenTimeOf(cid: string, ownerName: string): PeekScreenTimeData {
   const now = new Date();
   const H = (salt: number, key: string) => hashOf(`${cid}:${key}`, salt);
   const range = (key: string, lo: number, hi: number, salt: number) => lo + (H(salt, key) % (hi - lo + 1));
 
-  const todayMin = range(stDayKey(now), 262, 540, 97);
-  const yest = new Date(now.getTime() - 86_400_000);
-  const deltaMin = todayMin - range(stDayKey(yest), 262, 540, 101);
-
-  /* 本周（周一起到今天；今天这根 = todayMin） */
-  const wd = now.getDay() === 0 ? 7 : now.getDay();
-  const names = ['一', '二', '三', '四', '五', '六', '日'];
-  const week: { label: string; min: number; today: boolean }[] = [];
-  for (let i = wd - 1; i >= 0; i--) {
+  /* 近30天逐日：周末刷得凶、工作日收敛（贴真人作息）；最高/最低两天由数据自然产生 */
+  const days: PeekScreenTimeDay[] = [];
+  for (let i = 29; i >= 0; i--) {
     const d = new Date(now.getTime() - i * 86_400_000);
-    week.push({
-      label: `周${names[(d.getDay() === 0 ? 7 : d.getDay()) - 1]}`,
-      min: i === 0 ? todayMin : range(stDayKey(d), 230, 555, 103),
-      today: i === 0,
-    });
+    const dow = d.getDay() === 0 ? 7 : d.getDay();
+    const min = dow >= 6 ? range(stDayKey(d), 560, 820, 201) : range(stDayKey(d), 390, 660, 203);
+    days.push({ date: d, min, peak: false, low: false });
   }
+  const totalMin = days.reduce((a, d) => a + d.min, 0);
+  const avgMin = Math.round(totalMin / 30);
 
-  /* 今日使用时段（2 小时一桶 7点→23点；权重 6/9/13/9/11/15/21/16（合计 100），
-   * 每桶按哈希 ±25% 抖动——早晚高、午间小高峰，像真人作息；最高的桶 = 最长使用时段 */
-  const hourDefs: { label: string; end: string; base: number }[] = [
-    { label: '7点', end: '9点', base: 0.06 },
-    { label: '9点', end: '11点', base: 0.09 },
-    { label: '11点', end: '13点', base: 0.13 },
-    { label: '13点', end: '15点', base: 0.09 },
-    { label: '15点', end: '17点', base: 0.11 },
-    { label: '17点', end: '19点', base: 0.15 },
-    { label: '19点', end: '21点', base: 0.21 },
-    { label: '21点', end: '23点', base: 0.16 },
-  ];
-  const hours: PeekScreenTimeHour[] = hourDefs.map((h, i) => ({
-    label: h.label,
-    end: h.end,
-    min: Math.max(2, Math.round((todayMin * h.base * (75 + (H(163 + i, `hr${i}`) % 50))) / 100)),
-    peak: false,
-  }));
-  let peakIdx = 0;
-  hours.forEach((h, i) => { if (h.min > hours[peakIdx].min) peakIdx = i; });
-  hours[peakIdx].peak = true;
-  const peakText = `最长使用时段 ${hours[peakIdx].label}–${hours[peakIdx].end}`;
+  /* 上周期（再往前30天）日均——较上周期对比的基础 */
+  let prevSum = 0;
+  for (let i = 30; i < 60; i++) {
+    const d = new Date(now.getTime() - i * 86_400_000);
+    const dow = d.getDay() === 0 ? 7 : d.getDay();
+    prevSum += dow >= 6 ? range(stDayKey(d), 560, 820, 205) : range(stDayKey(d), 390, 660, 207);
+  }
+  const deltaMin = Math.round(prevSum / 30) - avgMin;
 
-  /* 最常用 App：核心固定 + 按哈希抽两款游戏与一款购物，份额按哈希取区间后归一 */
+  let hi = days[0];
+  let lo = days[0];
+  days.forEach((d) => {
+    if (d.min > hi.min) hi = d;
+    if (d.min < lo.min) lo = d;
+  });
+  hi.peak = true;
+  lo.low = true;
+
+  /* 最常用 App（月度总时长）：前二固定小红书/王者荣耀 + 微信第三——贴参考图排行观感；
+   * 份额按哈希取区间后归一 */
   const games = ['跳一跳', '斗地主', '五子棋', '你画我猜', '谁是卧底'];
   const g1 = games[H(71, 'g1') % games.length];
-  const g2 = games.filter((x) => x !== g1)[H(73, 'g2') % (games.length - 1)];
-  const shop = ['美团', '淘宝'][H(79, 'shop') % 2];
   const defs: { name: string; icon: LucideIcon; bg: string; pct: number }[] = [
-    { name: '微信', icon: MessageCircle, bg: '#34C759', pct: range('wx', 26, 36, 107) },
-    { name: '短视频', icon: Video, bg: '#FF2D55', pct: range('video', 11, 19, 109) },
-    { name: g1, icon: Gamepad2, bg: '#5856D6', pct: range('g1', 8, 13, 111) },
-    { name: '音乐', icon: Music2, bg: '#FF9500', pct: range('music', 6, 11, 113) },
-    { name: g2, icon: Gamepad2, bg: '#AF52DE', pct: range('g2', 5, 9, 115) },
-    { name: 'X论坛', icon: Users, bg: '#00C7BE', pct: range('forum', 5, 9, 117) },
-    { name: shop, icon: Package, bg: '#FF9500', pct: range('shop', 2, 5, 119) },
-    { name: '相机', icon: Camera, bg: '#8E8E93', pct: range('cam', 1, 3, 121) },
+    { name: '小红书', icon: Heart, bg: '#FF2442', pct: range('xhs', 24, 31, 107) },
+    { name: '王者荣耀', icon: Gamepad2, bg: '#5E6BEA', pct: range('wzry', 20, 27, 109) },
+    { name: '微信', icon: MessageCircle, bg: '#34C759', pct: range('wx', 10, 15, 111) },
+    { name: '短视频', icon: Video, bg: '#FF2D55', pct: range('video', 7, 12, 113) },
+    { name: '音乐', icon: Music2, bg: '#FF9500', pct: range('music', 5, 9, 115) },
+    { name: 'X论坛', icon: Users, bg: '#111111', pct: range('forum', 4, 8, 117) },
+    { name: g1, icon: Gamepad2, bg: '#5856D6', pct: range('g1', 3, 6, 119) },
+    { name: '美团', icon: Package, bg: '#F5A623', pct: range('shop', 2, 5, 121) },
   ];
   const pctSum = defs.reduce((acc, d) => acc + d.pct, 0);
-  const apps: PeekScreenTimeAppRow[] = defs
-    .map((d) => {
-      const min = Math.max(1, Math.round((todayMin * d.pct) / pctSum));
-      return { name: d.name, icon: d.icon, bg: d.bg, min, share: Math.max(1, Math.round((min / Math.max(1, todayMin)) * 100)) };
-    })
-    .sort((a, b) => b.min - a.min);
+  const mkRow = (d: { name: string; icon: LucideIcon; bg: string; pct: number }, total: number): PeekScreenTimeAppRow => {
+    const min = Math.max(1, Math.round((total * d.pct) / pctSum));
+    return { name: d.name, icon: d.icon, bg: d.bg, min, share: Math.max(1, Math.round((min / Math.max(1, total)) * 100)) };
+  };
+  const apps: PeekScreenTimeAppRow[] = defs.map((d) => mkRow(d, totalMin)).sort((a, b) => b.min - a.min);
 
-  const hh = (v: number) => String(v).padStart(2, '0');
-  const pickups = range('pk', 38, 108, 151);
+  /* 8 名以外的小众 App：零碎月度时长（分钟级）——「查看全部 App」展开行看它们 */
+  const moreDefs: { name: string; icon: LucideIcon; bg: string }[] = [
+    { name: '相册', icon: Images, bg: '#FF9500' },
+    { name: '时钟', icon: Clock, bg: '#1C1C1E' },
+    { name: '备忘录', icon: FileText, bg: '#FECB2E' },
+    { name: '浏览器', icon: Search, bg: '#007AFF' },
+    { name: '天气', icon: Sun, bg: '#4098FF' },
+    { name: '主题', icon: Sparkles, bg: '#BF5AF2' },
+    { name: '计算器', icon: Zap, bg: '#30B0C7' },
+  ];
+  const moreApps: PeekScreenTimeAppRow[] = moreDefs.map((d, i) => {
+    const min = range(`more${i}`, 6, 42, 131 + i);
+    return { name: d.name, icon: d.icon, bg: d.bg, min, share: Math.max(0, Math.round((min / Math.max(1, totalMin)) * 100)) };
+  });
+
+  /* 类别排行：App 按类别聚合（聊天社交=微信+X论坛+信息通话补值 / 游戏 / 时尚购物 / 影音娱乐），
+   * 「实用工具」兜底吸收其余（相册时钟等小众）——各类相加恒等于30天总时长 */
+  const byName = (n: string) => apps.find((a) => a.name === n)?.min ?? 0;
+  const chatMin = byName('微信') + byName('X论坛') + range('chat', 40, 130, 141);
+  const gameMin = byName('王者荣耀') + byName(g1);
+  const shopMin = byName('小红书') + byName('美团') + range('shop2', 10, 60, 143);
+  const mediaMin = byName('短视频') + byName('音乐');
+  const toolMin = Math.max(0, totalMin - chatMin - gameMin - shopMin - mediaMin);
+  const cats: PeekScreenTimeCat[] = [
+    { name: '聊天社交', min: chatMin },
+    { name: '游戏', min: gameMin },
+    { name: '时尚购物', min: shopMin },
+    { name: '影音娱乐', min: mediaMin },
+    { name: '实用工具', min: toolMin },
+  ].filter((c) => c.min > 0).sort((a, b) => b.min - a.min);
 
   return {
-    todayMin,
-    todayText: stFmtMin(todayMin),
-    todayShort:
-      todayMin >= 60 ? `${Math.floor(todayMin / 60)}小时${todayMin % 60}分` : `${todayMin}分钟`,
-    dateText: `${now.getMonth() + 1}月${now.getDate()}日 周${names[wd - 1]}`,
+    avgMin,
+    avgText: stFmtMin(avgMin),
+    avgShort: avgMin >= 60 ? `日均${Math.floor(avgMin / 60)}小时${avgMin % 60}分` : `日均${avgMin}分钟`,
     deltaMin,
-    week,
-    hours,
-    peakText,
-    pickups,
-    notifs: range('nt', 130, 380, 153),
-    firstPick: `${hh(7 + (H(131, 'fp') % 2))}:${hh(6 + (H(137, 'fp2') % 48))}`,
-    lastUse: `${hh(22 + (H(139, 'lu') % 2))}:${hh(8 + (H(149, 'lu2') % 50))}`,
-    avgPickupMin: Math.max(1, Math.round(todayMin / Math.max(1, pickups))),
+    days,
+    maxText: stFmtMin(hi.min),
+    minText: stFmtMin(lo.min),
+    axisStart: stAxis(days[0].date),
+    axisEnd: stAxis(days[days.length - 1].date),
+    totalMin,
     apps,
+    moreApps,
+    cats,
     wxChatPct: range('wxp', 46, 82, 157),
     ownerName,
   };
 }
 
-/** 屏幕使用时间整页报告（v4.9.94 对齐真实 iOS「屏幕使用时间」：大数字 hero / 逐时段
- *  蓝柱 / 本周逐日 / 最常用 App 份额 / 2×2 大数字统计格；settings token 语义类配色） */
+/** 应用排行行（App 与展开的小众 App 共用一颗几何） */
+function PeekScreenTimeAppRowView({ a, maxApp }: { a: PeekScreenTimeAppRow; maxApp: number }) {
+  const Ic = a.icon;
+  return (
+    <div className="flex items-center gap-3 py-3" data-testid="peek-screentime-app">
+      <span className="grid h-[36px] w-[36px] shrink-0 place-items-center rounded-[9px] shadow-[0_2px_6px_rgba(0,0,0,0.12)]" style={{ background: a.bg }}>
+        <Ic className="h-[19px] w-[19px] text-white" strokeWidth={2.1} aria-hidden="true" />
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className="flex items-baseline justify-between gap-2">
+          <p className="truncate text-[15px] font-medium text-foreground">{a.name}</p>
+          <div className="flex shrink-0 items-baseline gap-1.5">
+            <span className="text-[13px] font-semibold tabular-nums text-foreground">{stFmtMin(a.min)}</span>
+            <span className="w-[34px] text-right text-[11px] tabular-nums text-muted-foreground">{a.share}%</span>
+          </div>
+        </div>
+        <div className="mt-1.5 h-[6px] w-full overflow-hidden rounded-full bg-black/[0.06] dark:bg-white/10">
+          <div className="h-full rounded-full" style={{ width: `${Math.max(4, Math.round((a.min / Math.max(1, maxApp)) * 100))}%`, background: a.bg }} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** 屏幕使用时间整页报告（v4.9.95 机主令「界面变成我发给你的那样」——月视图版式） */
 function PeekScreenTimeReport({ data }: { data: PeekScreenTimeData }) {
-  const maxWeek = Math.max(...data.week.map((w) => w.min), 1);
-  const maxHour = Math.max(...data.hours.map((h) => h.min), 1);
+  /* 深色模式扫尾（机主令「查手机个别新页深色下再过一遍对比度」）：全部走 token 语义类 +
+   * 蓝色系深色专用 #0A84FF，虚线/标签全带 dark 变体，杜绝深色下看不清 */
+  const maxDay = Math.max(...data.days.map((d) => d.min), 1);
   const maxApp = Math.max(...data.apps.map((a) => a.min), 1);
-  const peakHour = data.hours.find((h) => h.peak);
+  const maxCat = Math.max(...data.cats.map((c) => c.min), 1);
+  const [showAll, setShowAll] = useState(false);
+  /* 30 根柱 + 标注层共用的几何：柱区高 96px，上方留标注带 */
+  const BAR_H = 96;
+  const avgTop = BAR_H - Math.round((data.avgMin / maxDay) * BAR_H);
   return (
     <div data-testid="peek-screentime" className="mt-2 flex flex-col gap-3.5">
-      {/* 今日总览（真实 iOS 同款：小标题 + 日期 / 特大数字 / 较昨日对比） */}
+      {/* 近30天日均 hero（参考图顶部：小标题 + 特大日均 + 较上周期红涨绿跌） */}
       <GroupCard>
         <div className="px-5 py-5">
-          <div className="flex items-baseline justify-between gap-2">
-            <p className="text-[13px] font-medium text-muted-foreground">今日屏幕使用时间</p>
-            <p className="shrink-0 text-[11px] text-muted-foreground/80">{data.dateText}</p>
-          </div>
-          <p className="mt-1 text-[34px] font-bold leading-tight tracking-tight tabular-nums text-foreground" data-testid="peek-screentime-today">
-            {data.todayText}
+          <p className="text-[13px] font-medium text-muted-foreground">近30天日均使用</p>
+          <p className="mt-1 text-[34px] font-bold leading-tight tracking-tight tabular-nums text-foreground" data-testid="peek-screentime-avg">
+            {data.avgText}
           </p>
           <p
             className={`mt-1 flex items-center gap-1 text-[13px] font-medium ${
-              data.deltaMin >= 0 ? 'text-[#FF3B30]' : 'text-[#34C759]'
+              data.deltaMin >= 0 ? 'text-[#34C759]' : 'text-[#FF3B30]'
             }`}
             data-testid="peek-screentime-delta"
           >
-            {data.deltaMin >= 0 ? <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" /> : <ArrowDownLeft className="h-3.5 w-3.5" aria-hidden="true" />}
-            较昨日{data.deltaMin >= 0 ? '多' : '少'} {stFmtMin(Math.abs(data.deltaMin))}
+            {data.deltaMin >= 0 ? <ArrowDownLeft className="h-3.5 w-3.5" aria-hidden="true" /> : <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />}
+            较上周期{data.deltaMin >= 0 ? '减少' : '增加'} {stFmtMin(Math.abs(data.deltaMin))}
           </p>
         </div>
       </GroupCard>
 
-      {/* 今日使用时段（真实 iOS 同款逐时段蓝柱；今天最长的时段高亮 + 小字报出） */}
-      <SectionLabel icon={BarChart2} tone={TONE_BLUE}>使用时段</SectionLabel>
+      {/* 30 天逐日柱状（参考图中段：蓝柱 + 最高/最低标注 + 虚线平均线 + 横轴首尾日期） */}
+      <SectionLabel icon={BarChart2} tone={TONE_BLUE}>近30天每日使用</SectionLabel>
       <GroupCard>
-        <div className="px-5 pb-4 pt-4">
-          {peakHour ? (
-            <p className="pb-2.5 text-[12px] font-medium text-muted-foreground" data-testid="peek-screentime-peak">
-              {data.peakText} · {stFmtMin(peakHour.min)}
-            </p>
-          ) : null}
-          <div className="flex h-[92px] items-end justify-between gap-[6px]" data-testid="peek-screentime-hours">
-            {data.hours.map((h, i) => (
-              <div key={i} className="flex h-full flex-1 flex-col items-center justify-end gap-1.5">
+        <div className="px-4 pb-3 pt-5" data-testid="peek-screentime-days">
+          <div className="relative" style={{ height: BAR_H + 30 }}>
+            {/* 虚线平均线 + 右端小签（深色下用亮蓝，浅色 #007AFF） */}
+            <div
+              className="absolute left-0 right-0 border-t-2 border-dashed border-[#007AFF]/35 dark:border-[#0A84FF]/50"
+              style={{ top: 30 + avgTop }}
+              aria-hidden="true"
+            />
+            <span
+              className="absolute right-0 z-10 -translate-y-1/2 rounded-full bg-white px-2 py-[2px] text-[9.5px] font-bold tabular-nums text-[#007AFF] ring-1 ring-[#007AFF]/45 dark:bg-[#1C1C1E] dark:text-[#0A84FF] dark:ring-[#0A84FF]/55"
+              style={{ top: 30 + avgTop }}
+            >
+              日均 {data.avgText.replace(/ /g, '')}
+            </span>
+            <div className="absolute inset-x-0 bottom-0 flex h-[96px] items-end justify-between gap-[3px]">
+              {data.days.map((d, i) => (
                 <span
-                  className={`w-full rounded-t-[5px] transition-all ${
-                    h.peak ? 'bg-gradient-to-b from-[#0A84FF] to-[#007AFF] shadow-[0_2px_8px_rgba(0,122,255,0.35)]' : 'bg-[#007AFF]/35'
-                  }`}
-                  style={{ height: `${Math.max(6, Math.round((h.min / maxHour) * 78))}px` }}
+                  key={i}
                   aria-hidden="true"
+                  className={`relative flex-1 rounded-t-[3px] ${
+                    d.peak
+                      ? 'bg-gradient-to-b from-[#0A84FF] to-[#007AFF] shadow-[0_2px_10px_rgba(0,122,255,0.45)]'
+                      : d.low
+                        ? 'bg-[#007AFF]/45 dark:bg-[#0A84FF]/45'
+                        : 'bg-[#007AFF]/70 dark:bg-[#0A84FF]/70'
+                  }`}
+                  style={{ height: Math.max(5, Math.round((d.min / maxDay) * BAR_H)) }}
                 />
-                <span className={`text-[9.5px] tabular-nums ${h.peak ? 'font-bold text-[#007AFF]' : 'text-muted-foreground/70'}`}>
-                  {h.label.replace('点', '')}
-                </span>
-              </div>
-            ))}
+              ))}
+            </div>
+            {/* 最高/最低标注（贴着对应柱的顶端挂小签；左右 clamp 防最边柱把小签挤出卡外被裁） */}
+            <span
+              className="absolute -translate-x-1/2 whitespace-nowrap text-[9.5px] font-bold tabular-nums text-[#FF3B30]"
+              style={{ left: `${Math.min(88, Math.max(12, (data.days.findIndex((d) => d.peak) + 0.5) * (100 / 30)))}%`, bottom: 30 + Math.round((data.days.find((d) => d.peak)!.min / maxDay) * BAR_H) + 4 }}
+              data-testid="peek-screentime-max"
+            >
+              ▲ 最高 {data.maxText.replace(/ /g, '')}
+            </span>
+            <span
+              className="absolute -translate-x-1/2 whitespace-nowrap text-[9.5px] font-semibold tabular-nums text-[#34C759]"
+              style={{ left: `${Math.min(88, Math.max(12, (data.days.findIndex((d) => d.low) + 0.5) * (100 / 30)))}%`, bottom: 30 + Math.round((data.days.find((d) => d.low)!.min / maxDay) * BAR_H) + 4 }}
+              data-testid="peek-screentime-min"
+            >
+              ▼ 最低 {data.minText.replace(/ /g, '')}
+            </span>
+          </div>
+          <div className="mt-1.5 flex justify-between text-[10px] tabular-nums text-muted-foreground/80">
+            <span>{data.axisStart}</span>
+            <span>{data.axisEnd}</span>
           </div>
         </div>
       </GroupCard>
 
-      {/* 本周每日柱状（今天高亮；值标签 + 周名） */}
-      <SectionLabel icon={Clock} tone={TONE_BLUE}>本周每日使用</SectionLabel>
+      {/* 应用排行（月度总时长；底部「查看全部 App」展开行看 8 名以外小众 App 的零碎时长） */}
+      <SectionLabel icon={Smartphone} tone={TONE_PURPLE}>App 排行</SectionLabel>
       <GroupCard>
-        <div className="flex items-end justify-between gap-1.5 px-4 pb-3 pt-4" data-testid="peek-screentime-week">
-          {data.week.map((d, i) => (
-            <div key={i} className="flex flex-1 flex-col items-center gap-1.5">
-              <span className="text-[10px] font-medium tabular-nums text-muted-foreground">{Math.round(d.min / 60)}h</span>
-              <span
-                className={`w-full max-w-[30px] rounded-[6px] ${d.today ? 'bg-gradient-to-b from-[#0A84FF] to-[#007AFF]' : 'bg-[#007AFF]/30'}`}
-                style={{ height: `${Math.max(10, Math.round((d.min / maxWeek) * 88))}px` }}
-              />
-              <span className={`text-[10.5px] ${d.today ? 'font-bold text-[#007AFF]' : 'text-muted-foreground'}`}>
-                {d.label.slice(1)}
-              </span>
+        <div className="divide-y divide-black/[0.05] px-4 dark:divide-white/10" data-testid="peek-screentime-applist">
+          {data.apps.map((a) => (
+            <PeekScreenTimeAppRowView key={a.name} a={a} maxApp={maxApp} />
+          ))}
+          {/* 展开行：8 名以外小众 App */}
+          {showAll && (
+            <div className="pt-0.5" data-testid="peek-screentime-moreapps">
+              {data.moreApps.map((a) => (
+                <PeekScreenTimeAppRowView key={a.name} a={a} maxApp={maxApp} />
+              ))}
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={() => setShowAll((v) => !v)}
+            aria-label={showAll ? '收起全部 App' : '查看全部 App'}
+            data-testid="peek-screentime-toggle-all"
+            className="flex w-full items-center justify-center gap-1 py-2.5 text-[12.5px] font-medium text-[#007AFF] transition active:opacity-60 dark:text-[#0A84FF]"
+          >
+            <ChevronRight className={`h-3.5 w-3.5 transition-transform ${showAll ? 'rotate-90' : ''}`} strokeWidth={2.4} aria-hidden="true" />
+            {showAll ? '收起' : `查看全部 App（还有 ${data.moreApps.length} 个零碎的）`}
+          </button>
+        </div>
+      </GroupCard>
+
+      {/* 类别排行（聊天社交/游戏/时尚购物/影音娱乐/实用工具——App 聚合） */}
+      <SectionLabel icon={BarChart2} tone={TONE_CYAN}>类别排行</SectionLabel>
+      <GroupCard>
+        <div className="divide-y divide-black/[0.05] px-4 dark:divide-white/10">
+          {data.cats.map((c) => (
+            <div key={c.name} className="flex items-center gap-3 py-3" data-testid="peek-screentime-cat">
+              <p className="w-[76px] shrink-0 truncate text-[14.5px] font-medium text-foreground">{c.name}</p>
+              <div className="h-[6px] flex-1 overflow-hidden rounded-full bg-black/[0.06] dark:bg-white/10">
+                <div className="h-full rounded-full bg-[#007AFF] dark:bg-[#0A84FF]" style={{ width: `${Math.max(5, Math.round((c.min / maxCat) * 100))}%` }} />
+              </div>
+              <span className="shrink-0 text-[13px] font-semibold tabular-nums text-foreground">{stFmtMin(c.min)}</span>
             </div>
           ))}
         </div>
       </GroupCard>
-
-      {/* 最常用的 App（真实 iOS 同款：彩瓦片图标 + 时长 + 占比 + 份额条） */}
-      <SectionLabel icon={Smartphone} tone={TONE_PURPLE}>最常用的 App</SectionLabel>
-      <GroupCard>
-        <div className="divide-y divide-black/[0.05] px-4 dark:divide-white/10">
-          {data.apps.map((a) => {
-            const Ic = a.icon;
-            return (
-              <div key={a.name} className="flex items-center gap-3 py-3" data-testid="peek-screentime-app">
-                <span className="grid h-[36px] w-[36px] shrink-0 place-items-center rounded-[9px] shadow-[0_2px_6px_rgba(0,0,0,0.12)]" style={{ background: a.bg }}>
-                  <Ic className="h-[20px] w-[20px] text-white" strokeWidth={2.1} aria-hidden="true" />
-                </span>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-baseline justify-between gap-2">
-                    <p className="truncate text-[15px] font-medium text-foreground">{a.name}</p>
-                    <div className="flex shrink-0 items-baseline gap-1.5">
-                      <span className="text-[13px] font-semibold tabular-nums text-foreground">{stFmtMin(a.min)}</span>
-                      <span className="w-[34px] text-right text-[11px] tabular-nums text-muted-foreground">{a.share}%</span>
-                    </div>
-                  </div>
-                  <div className="mt-1.5 h-[6px] w-full overflow-hidden rounded-full bg-black/[0.06] dark:bg-white/10">
-                    <div className="h-full rounded-full" style={{ width: `${Math.max(6, Math.round((a.min / maxApp) * 100))}%`, background: a.bg }} />
-                  </div>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </GroupCard>
-
-      {/* 拿起与通知（真实 iOS 同款 2×2 大数字统计格） */}
-      <SectionLabel icon={Bell} tone={TONE_ORANGE}>拿起与通知</SectionLabel>
-      <div className="grid grid-cols-2 gap-3.5">
-        <GroupCard>
-          <div className="px-4 py-4" data-testid="peek-screentime-stat">
-            <p className="text-[12px] font-medium text-muted-foreground">今日拿起</p>
-            <p className="mt-1 text-[26px] font-bold leading-tight tabular-nums text-foreground">{data.pickups} 次</p>
-            <p className="mt-0.5 text-[11px] text-muted-foreground">平均每次 {data.avgPickupMin} 分钟</p>
-          </div>
-        </GroupCard>
-        <GroupCard>
-          <div className="px-4 py-4" data-testid="peek-screentime-stat">
-            <p className="text-[12px] font-medium text-muted-foreground">收到通知</p>
-            <p className="mt-1 text-[26px] font-bold leading-tight tabular-nums text-foreground">{data.notifs} 条</p>
-            <p className="mt-0.5 text-[11px] text-muted-foreground">微信占了一大半</p>
-          </div>
-        </GroupCard>
-        <GroupCard>
-          <div className="px-4 py-4" data-testid="peek-screentime-stat">
-            <p className="text-[12px] font-medium text-muted-foreground">第一次拿起</p>
-            <p className="mt-1 text-[26px] font-bold leading-tight tabular-nums text-foreground">{data.firstPick}</p>
-            <p className="mt-0.5 text-[11px] text-muted-foreground">睁眼先给机主发早安</p>
-          </div>
-        </GroupCard>
-        <GroupCard>
-          <div className="px-4 py-4" data-testid="peek-screentime-stat">
-            <p className="text-[12px] font-medium text-muted-foreground">最后使用</p>
-            <p className="mt-1 text-[26px] font-bold leading-tight tabular-nums text-foreground">{data.lastUse}</p>
-            <p className="mt-0.5 text-[11px] text-muted-foreground">睡前还在聊天</p>
-          </div>
-        </GroupCard>
-      </div>
 
       {/* 底部小心思行（确定性彩蛋：微信时长里大半都在跟机主聊） */}
       <p className="px-2 pb-1 text-center text-[12px] leading-relaxed text-muted-foreground" data-testid="peek-screentime-flavor">
@@ -5405,7 +5449,7 @@ export function PeekSecretPage({ ctx }: { ctx: PeekPageCtx }) {
                 icon={Hourglass}
                 tone={TONE_PURPLE}
                 label="屏幕使用时间"
-                value={screenTime.todayShort}
+                value={screenTime.avgShort}
                 onClick={() => setSub({ kind: 'screentime' })}
               />
             </GroupCard>

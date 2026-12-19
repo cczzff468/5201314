@@ -63,7 +63,7 @@ import { PeekMusicPage } from './owner-pages-d';
 import { weatherGradient, weatherCodeInfo } from '@/components/apps/weather';
 import {
   emptyPeekPack, mergePeekPack, normalizePeekPack, peekPackKey, peekWallKey,
-  PEEK_SECTIONS, sectionsOfPartial, type PeekPack, type PeekSection,
+  PEEK_APP_NAMES, PEEK_SECTION_LABELS, PEEK_SECTIONS, sectionsOfPartial, type PeekPack, type PeekSection,
 } from '@/lib/phone-peek';
 import { generateCharacterPhoto, imgGenConfigReady } from '@/lib/imggen';
 import { kvGet, kvSet } from '@/lib/ios/idb-kv';
@@ -873,7 +873,10 @@ export default function PhonePeekApp() {
     if (!data.jobId) return data.pack ?? {}; // 旧服务端兼容：直出 pack
 
     // ---- 轮询任务（服务端后台逐批生成；这里每次请求都是毫秒级，网关稳过） ----
-    const deadline = Date.now() + 6 * 60_000;
+    /* v4.9.95：上游单批超时抬到 150s + 失败重试一次后，慢上游单批最坏 ~5 分钟——
+     * 总时限 6 分钟兜不住了，抬到 11 分钟（< 服务端任务 TTL 12 分钟；boot 页有实时进度
+     * 「正在翻TA的微信聊天…(2/9)」，等待有反馈不是黑屏干等） */
+    const deadline = Date.now() + 11 * 60_000;
     let lastJson = '';
     while (Date.now() < deadline) {
       await new Promise((r) => setTimeout(r, 1600));
@@ -1847,6 +1850,22 @@ export default function PhonePeekApp() {
       )}
       <div className="absolute inset-0 bg-gradient-to-b from-black/10 via-black/5 to-black/30" />
 
+      {/* v4.9.95 机主令「换一批按钮统一加转圈提示文案（TA的浏览器正在换一批），然后页面虚化」：
+          换一批进行中整屏虚化（blur + 降透明 + 拦截点击——防半新半旧内容被点乱），中央胶囊
+          报出正在换哪个 App；z-[70] 盖过子页/Spotlight/音乐一起听（z-[60]）所有层 */}
+      {stage === 'phone' && (busySection || busyApp) && (
+        <div
+          data-testid="peek-refresh-veil"
+          className="absolute inset-0 z-[70] flex items-center justify-center bg-black/25 backdrop-blur-[2.5px]"
+        >
+          <div className="flex items-center gap-2.5 rounded-full border border-white/25 bg-black/70 px-[18px] py-2.5 shadow-xl backdrop-blur-xl">
+            <Loader2 className="h-4 w-4 animate-spin text-white/90" strokeWidth={2.2} aria-hidden="true" />
+            <span className="text-[13px] font-medium text-white" data-testid="peek-refresh-veil-label">
+              TA的{(busySection && (PEEK_SECTION_LABELS[busySection] ?? '手机')) || (busyApp ? PEEK_APP_NAMES[busyApp] ?? '这个App' : '手机')}正在换一批…
+            </span>
+          </div>
+        </div>
+      )}
       <div className={`relative z-10 flex h-full flex-col ${subPage ? '' : 'pt-[54px]'}`}>
         {/* v4.9.80 机主令「顶部状态栏没有全屏显示」根修：内容页打开时容器不再叠 54px 顶垫，
             页面自带 pt-[54px] 且页面底色从物理屏顶 y=0 铺满——天气蓝渐变/相机黑机身/品牌色
