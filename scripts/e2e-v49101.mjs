@@ -267,27 +267,23 @@ async function modeNc() {
   t('Dock 电话角标=1（妈妈未接来电）', (await badgeTxt('phone')) === '1', await badgeTxt('phone'));
   t('Dock 信息角标=1（10086 短信）', (await badgeTxt('chat')) === '1', await badgeTxt('chat'));
 
-  // ---- 顶栏通知入口：未读条数 ----
-  const entryTxt = (await peekWin.locator('[data-testid="peek-nc-entry"]').innerText().catch(() => ''));
-  t('通知入口显示 4 条通知（机主1+雨宝1+妈妈1+10086一）', /4\s*条通知/.test(entryTxt), entryTxt);
+  // ---- v4.9.102 机主令「主界面右上角的6条通知删除」：通知入口胶囊退役——
+  //      主屏右上角不再有「N 条通知」铃铛；通知中心只保留顶部下拉手势呼出 ----
+  t('通知入口胶囊已退役（主屏右上角无条数铃铛）', (await peekWin.locator('[data-testid="peek-nc-entry"]').count()) === 0);
 
   // ---- 顶部下拉手势呼出通知中心 ----
-  await page.mouse.move(201, 90);
-  await page.mouse.down();
-  await page.mouse.move(201, 300, { steps: 10 });
-  await page.mouse.up();
-  await page.waitForTimeout(500);
+  const pullDown = async () => {
+    await page.mouse.move(201, 90);
+    await page.mouse.down();
+    await page.mouse.move(201, 300, { steps: 10 });
+    await page.mouse.up();
+    await page.waitForTimeout(500);
+  };
+  await pullDown();
   let panel = peekWin.locator('[data-testid="peek-nc-panel"]');
   t('顶部下拉呼出通知中心', (await panel.count()) > 0);
-  await peekWin.locator('[data-testid="peek-nc-close"]').click().catch(() => {});
-  await page.waitForTimeout(300);
-  t('收起按钮关掉通知中心', (await peekWin.locator('[data-testid="peek-nc-panel"]').count()) === 0);
 
-  // ---- 铃铛入口打开 + 四张通知卡 ----
-  await peekWin.locator('[data-testid="peek-nc-entry"]').click();
-  await page.waitForTimeout(400);
-  panel = peekWin.locator('[data-testid="peek-nc-panel"]');
-  t('铃铛入口打开通知中心', (await panel.count()) > 0);
+  // ---- 四张通知卡（拉出面板直接断言，不再先收起再走铃铛入口） ----
   t('通知中心头部（TA 的通知中心）', /TA 的通知中心/.test(await panel.innerText()));
   const cardTxt = async (i) => (await panel.locator(`[data-testid="peek-nc-card-${i}"]`).first().innerText().catch(() => ''));
   const c0 = await cardTxt(0), c1 = await cardTxt(1), c2 = await cardTxt(2), c3 = await cardTxt(3);
@@ -305,15 +301,12 @@ async function modeNc() {
   await page.waitForTimeout(400);
 
   // ---- 清空通知（本次会话不再出现；角标不受影响）----
-  await peekWin.locator('[data-testid="peek-nc-entry"]').click();
-  await page.waitForTimeout(400);
+  await pullDown();
   await peekWin.locator('[data-testid="peek-nc-clear"]').click();
   await page.waitForTimeout(300);
   t('清空后空态（没有通知）', (await peekWin.locator('[data-testid="peek-nc-empty"]').count()) > 0);
   await peekWin.locator('[data-testid="peek-nc-close"]').click();
   await page.waitForTimeout(300);
-  const entry2 = (await peekWin.locator('[data-testid="peek-nc-entry"]').innerText().catch(() => ''));
-  t('清空后入口回到「通知」', entry2.trim() === '通知', entry2);
   t('清空通知不动角标（电话仍=1）', (await badgeTxt('phone')) === '1', await badgeTxt('phone'));
 
   // ---- 翻到第 3 页：微信角标=2（机主1+雨宝1）----

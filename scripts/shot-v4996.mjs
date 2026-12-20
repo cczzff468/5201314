@@ -92,21 +92,21 @@ let pw = await enterAndOpenChat();
 await page.screenshot({ path: '/tmp/shot-default.png' });
 
 // 2. 液体玻璃
-await pw.locator('button[aria-label="退出 TA 的手机，返回联系人选择"]').click().catch(() => {});
+await pw.locator('[data-testid="peek-exit-pill"]').click().catch(() => {});
 await page.waitForTimeout(600);
 await seed({ kind: 'liquid', theme: 'liquid' }, 'light');
 pw = await enterAndOpenChat();
 await page.screenshot({ path: '/tmp/shot-liquid.png' });
 
 // 3. 古早
-await pw.locator('button[aria-label="退出 TA 的手机，返回联系人选择"]').click().catch(() => {});
+await pw.locator('[data-testid="peek-exit-pill"]').click().catch(() => {});
 await page.waitForTimeout(600);
 await seed({ kind: 'retro', theme: 'retro' }, 'light');
 pw = await enterAndOpenChat();
 await page.screenshot({ path: '/tmp/shot-retro.png' });
 
 // 4. 深色（默认主题）
-await pw.locator('button[aria-label="退出 TA 的手机，返回联系人选择"]').click().catch(() => {});
+await pw.locator('[data-testid="peek-exit-pill"]').click().catch(() => {});
 await page.waitForTimeout(600);
 await seed({ kind: 'default', theme: 'default' }, 'dark');
 pw = await enterAndOpenChat();

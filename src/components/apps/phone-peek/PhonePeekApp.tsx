@@ -37,7 +37,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
-  Airplay, Bell, BellRing, Camera, CheckCircle2, ChevronRight, CloudOff, FastForward, Flashlight, Footprints, Heart, Loader2, Lock, LogOut,
+  Airplay, BellRing, Camera, CheckCircle2, ChevronRight, CloudOff, FastForward, Flashlight, Footprints, Heart, Loader2, Lock, LogOut,
   MapPin, MessageCircle, Music2, PhoneMissed, Play, RefreshCw, Rewind, ScanFace, Search, SkipBack,
   SkipForward, Smartphone, X, Zap,
 } from 'lucide-react';
@@ -1560,7 +1560,7 @@ export default function PhonePeekApp() {
           <div className="mx-auto flex w-full max-w-[520px] items-end justify-between">
           <div>
             <h1 className="text-[26px] font-bold tracking-tight">查手机</h1>
-            <p className={`mt-1 text-[12px] ${INK_SOFT}`}>选一位 AI 联系人，翻翻 TA 的手机</p>
+            {/* v4.9.102 机主令「『选一位A联系人，翻翻 TA的手机』删除」：副标题整体退役 */}
           </div>
           <button
             type="button"
@@ -1572,7 +1572,7 @@ export default function PhonePeekApp() {
           </button>
           </div>
         </div>
-        <div className="mx-auto min-h-0 w-full max-w-[520px] flex-1 overflow-y-auto overscroll-contain px-4 pb-8 pt-2">
+        <div className="mx-auto min-h-0 w-full max-w-[520px] flex-1 overflow-y-auto overscroll-contain px-4 pb-8 pt-3">
           {contacts.length === 0 ? (
             <div className={`mt-12 rounded-[22px] px-6 py-10 text-center ${GLASS_SOFT}`}>
               <div className={`mx-auto flex h-14 w-14 items-center justify-center rounded-2xl ${GLASS}`}>
@@ -1582,39 +1582,32 @@ export default function PhonePeekApp() {
               <p className={`mt-1 text-[12px] ${INK_SOFT}`}>先去「联系人」App 创建一个 AI 角色吧</p>
             </div>
           ) : (
-            <div className="flex flex-col gap-2.5">
+            /* v4.9.102 机主令「一行让他两个人，简约美观」：横向胶囊列表退役——
+             * 改两列纵向人物卡（头像居中放大 + 名字 + 身份一行小字），一行两人 */
+            <div className="grid grid-cols-2 gap-3" data-testid="peek-pick-grid">
               {contacts.map((c) => {
                 const av = avatarFor(c, 'wx') ?? avatarFor(c, 'sms') ?? c.avatar;
                 return (
                   <button
                     key={c.id}
                     type="button"
+                    aria-label={`查看${displayNameOf(c, 'wx') || c.name}的手机`}
                     onClick={() => void openPhone(c)}
-                    className={`flex w-full items-center gap-3 rounded-[22px] p-3.5 text-left transition active:scale-[0.98] ${GLASS}`}
+                    className={`flex flex-col items-center gap-3 rounded-[22px] px-3 pb-5 pt-6 text-center transition active:scale-[0.97] ${GLASS}`}
                   >
                     {av ? (
                       // eslint-disable-next-line @next/next/no-img-element
-                      <img src={av} alt="" className="h-12 w-12 shrink-0 rounded-full object-cover ring-1 ring-black/5" />
+                      <img src={av} alt="" className="h-14 w-14 shrink-0 rounded-full object-cover ring-1 ring-black/5" />
                     ) : (
-                      <DefaultAvatar size={48} className="shrink-0" />
+                      <DefaultAvatar size={56} className="shrink-0" />
                     )}
-                    <div className="min-w-0 flex-1">
+                    <div className="w-full min-w-0">
                       <p className={`truncate text-[15px] font-semibold ${INK}`}>{displayNameOf(c, 'wx') || c.name}</p>
-                      <div className="mt-1 flex items-center gap-1.5">
-                        <span className={`rounded-full bg-black/[0.05] px-2 py-0.5 text-[10.5px] ${INK_SOFT} dark:bg-white/10`}>
-                          {c.kind === 'npc' ? '配角' : c.relation || 'AI 角色'}
-                        </span>
-                        {c.occupation ? (
-                          <span className={`rounded-full bg-black/[0.05] px-2 py-0.5 text-[10.5px] ${INK_SOFT} dark:bg-white/10`}>
-                            {c.occupation}
-                          </span>
-                        ) : null}
-                      </div>
+                      <p className={`mt-1 truncate text-[11.5px] ${INK_SOFT}`}>
+                        {c.kind === 'npc' ? '配角' : c.relation || 'AI 角色'}
+                        {c.occupation ? ` · ${c.occupation}` : ''}
+                      </p>
                     </div>
-                    <span className={`flex shrink-0 items-center gap-1 rounded-full px-3 py-1.5 text-[11px] font-medium ${GLASS_SOFT} ${INK_SOFT}`}>
-                      TA 的手机
-                      <ChevronRight className="h-3.5 w-3.5" />
-                    </span>
                   </button>
                 );
               })}
@@ -2499,11 +2492,21 @@ export default function PhonePeekApp() {
               onPointerCancel={() => { swipe.current = null; }}
               onClickCapture={onViewportClickCapture}
             >
-              {/* 顶部悬浮胶囊行（全局状态栏正下方）：TA 的身份胶囊 + 退出胶囊。绝对定位悬浮在
-                  grid 的机主同款 pt-[72px] 顶垫带内——「与 grid 顶垫合并空间」不占额外行，
-                  小组件带（物理 y=54+72）不受遮挡；胶囊可点、空白处 pointer-events 穿透可滑翻页 */}
-              <div className="pointer-events-none absolute inset-x-0 top-0 z-20 mx-auto flex w-full max-w-[520px] items-center justify-between px-4 pt-1.5">
-                <div className={`pointer-events-auto flex items-center gap-2 rounded-full py-1.5 pl-1.5 pr-3.5 ${WALL_PILL}`}>
+              {/* 顶部悬浮胶囊行（全局状态栏正下方）。v4.9.102 机主令「主界面右上角的6条通知删除，
+                  退出按钮删除，点击左上角的xx的手机退出」：通知入口胶囊与退出胶囊整体退役——
+                  左上角「TA 的手机」身份胶囊本身变按钮（点按 = backToPick 退出回联系人选择，
+                  退出前的行动增量感知照旧走）；通知中心只保留主屏顶部下拉手势呼出（iOS 同款）。
+                  绝对定位悬浮在 grid 的机主同款 pt-[72px] 顶垫带内不占额外行；胶囊可点、
+                  空白处 pointer-events 穿透可滑翻页 */}
+              <div className="pointer-events-none absolute inset-x-0 top-0 z-20 mx-auto flex w-full max-w-[520px] items-center justify-start px-4 pt-1.5">
+                <button
+                  type="button"
+                  aria-label={`${charName} 的手机，点按退出回到联系人选择`}
+                  data-testid="peek-exit-pill"
+                  title="点按退出 TA 的手机"
+                  onClick={backToPick}
+                  className={`pointer-events-auto flex items-center gap-2 rounded-full py-1.5 pl-1.5 pr-3.5 transition active:scale-95 ${WALL_PILL}`}
+                >
                   {taAvatar ? (
                     // eslint-disable-next-line @next/next/no-img-element
                     <img src={taAvatar} alt="" className="h-[22px] w-[22px] rounded-full object-cover" />
@@ -2514,26 +2517,6 @@ export default function PhonePeekApp() {
                     <Heart className="h-3 w-3 fill-white/80 text-white/80" />
                     {charName} 的手机
                   </span>
-                </div>
-                {/* v4.9.101 通知中心入口（也可主屏顶部下拉呼出）：铃铛 + 未读条数 */}
-                <button
-                  type="button"
-                  aria-label={`打开通知中心，${ncActive.length} 条通知`}
-                  data-testid="peek-nc-entry"
-                  onClick={() => setNcOpen(true)}
-                  className={`pointer-events-auto flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px] font-medium text-white transition active:scale-95 ${WALL_PILL}`}
-                >
-                  <Bell className="h-3.5 w-3.5" strokeWidth={2.2} aria-hidden="true" />
-                  {ncActive.length > 0 ? `${ncActive.length} 条通知` : '通知'}
-                </button>
-                <button
-                  type="button"
-                  aria-label="退出 TA 的手机，返回联系人选择"
-                  onClick={backToPick}
-                  className={`pointer-events-auto flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px] font-medium text-white transition active:scale-95 ${WALL_PILL}`}
-                >
-                  <LogOut className="h-3.5 w-3.5" strokeWidth={2.4} />
-                  退出
                 </button>
               </div>
               <div

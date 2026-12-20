@@ -507,7 +507,8 @@ async function modeUi() {
   t('返回 TA 主屏', (await peekWin.getByRole('button', { name: '搜索 TA 的应用' }).count()) > 0);
 
   // ---- boot 后台生成：新联系人首次生成 → 先去逛逛 → 完成提示 ----
-  await peekWin.locator('button[aria-label="退出 TA 的手机，返回联系人选择"]').click();
+  /* v4.9.102 机主令「退出按钮删除，点击左上角的xx的手机退出」：主屏退出胶囊退役——改点左上角「TA 的手机」身份胶囊（peek-exit-pill） */
+  await peekWin.locator('[data-testid="peek-exit-pill"]').click();
   await page.waitForTimeout(800);
   const peekWin2 = page.getByRole('dialog', { name: '查手机' });
   await peekWin2.getByRole('button', { name: /阿青/ }).first().click();
