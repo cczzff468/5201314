@@ -415,6 +415,8 @@ function WxChatBubble({
   /** 真语音回放（机主同款：点气泡播放/停）；v4.9.89：无音频文件的 TA 历史语音
    *  用系统语音实时念出内容（真出声），再点停 */
   const [playing, setPlaying] = useState(false);
+  /* v4.9.103 机主令「查手机微信APP点击语音，下面显示文字」：点过语音后转写文字常驻展开在气泡下方 */
+  const [showText, setShowText] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const speakingRef = useRef(false);
   useEffect(
@@ -611,35 +613,55 @@ function WxChatBubble({
   if (kind === 'voice') {
     const durV = Math.max(1, Math.round(dur ?? 3));
     const voiceLabel = `${durV}″`;
+    /* v4.9.103 机主令「点击语音下面显示文字」：气泡与转写文字同列（头像侧对齐），
+     * 点一下 = 播放/暂停 + 转写常驻展开在气泡正下方 */
+    const voiceText = (text || '').trim();
     return (
       <div className={rowCls(false)}>
         {avatar}
-        <button
-          type="button"
-          onClick={togglePlay}
-          aria-label={playing ? '暂停语音' : '播放语音'}
-          className={`wx-voice-bubble relative flex h-[42px] shrink-0 select-none items-center gap-[8px] rounded-[4px] px-3 transition active:scale-[0.98] ${
-            me ? 'justify-end' : 'justify-start'
-          } ${
-            bvis.override ? bvis.className : me ? 'bg-[#95EC69] text-black dark:bg-[#3EB575] dark:text-black' : 'bg-white text-black dark:bg-[#1E1E1E] dark:text-white'
-          } ${bvis.override && bvis.tail === 'none' ? '' : me ? 'wx-voice-tail-right' : 'wx-voice-tail-left'}${playing ? ' wx-voice-playing' : ''}`}
-          style={{ width: wxBubbleWidth(durV), ...(bvis.override ? bvis.style : undefined) }}
-          data-testid="peek-chat-bubble-voice"
-        >
-          <span className="flex shrink-0 items-center gap-[8px]" data-testid="peek-wx-voice-inner">
-            {me ? (
-              <>
-                <WxDuration label={voiceLabel} testId="peek-wx-voice-dur" />
-                <WxVoiceIcon playing={playing} mirrored />
-              </>
-            ) : (
-              <>
-                <WxVoiceIcon playing={playing} />
-                <WxDuration label={voiceLabel} testId="peek-wx-voice-dur" />
-              </>
-            )}
-          </span>
-        </button>
+        <div className={`flex min-w-0 max-w-[76%] flex-col gap-[3px] ${me ? 'items-end' : 'items-start'}`}>
+          <button
+            type="button"
+            onClick={() => {
+              if (voiceText) setShowText(true);
+              togglePlay();
+            }}
+            aria-label={playing ? '暂停语音' : '播放语音'}
+            className={`wx-voice-bubble relative flex h-[42px] shrink-0 select-none items-center gap-[8px] rounded-[4px] px-3 transition active:scale-[0.98] ${
+              me ? 'justify-end' : 'justify-start'
+            } ${
+              bvis.override ? bvis.className : me ? 'bg-[#95EC69] text-black dark:bg-[#3EB575] dark:text-black' : 'bg-white text-black dark:bg-[#1E1E1E] dark:text-white'
+            } ${bvis.override && bvis.tail === 'none' ? '' : me ? 'wx-voice-tail-right' : 'wx-voice-tail-left'}${playing ? ' wx-voice-playing' : ''}`}
+            style={{ width: wxBubbleWidth(durV), ...(bvis.override ? bvis.style : undefined) }}
+            data-testid="peek-chat-bubble-voice"
+          >
+            <span className="flex shrink-0 items-center gap-[8px]" data-testid="peek-wx-voice-inner">
+              {me ? (
+                <>
+                  <WxDuration label={voiceLabel} testId="peek-wx-voice-dur" />
+                  <WxVoiceIcon playing={playing} mirrored />
+                </>
+              ) : (
+                <>
+                  <WxVoiceIcon playing={playing} />
+                  <WxDuration label={voiceLabel} testId="peek-wx-voice-dur" />
+                </>
+              )}
+            </span>
+          </button>
+          {showText && voiceText ? (
+            <p
+              data-testid="peek-wx-voice-text"
+              className={`w-fit max-w-full whitespace-pre-wrap break-words rounded-[10px] px-3 py-1.5 text-[13px] leading-[1.6] ${
+                me
+                  ? 'bg-[#95EC69]/70 text-black dark:bg-[#3EB575]/60'
+                  : 'bg-white text-black dark:bg-[#1E1E1E] dark:text-white'
+              }`}
+            >
+              {voiceText}
+            </p>
+          ) : null}
+        </div>
       </div>
     );
   }

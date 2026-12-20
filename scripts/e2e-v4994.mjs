@@ -293,7 +293,7 @@ async function main() {
     t('普通播放页不再出现（胶囊入口退役）', (await peekWin.locator('[data-testid="peek-music-player"]').count()) === 0
       && (await peekWin.locator('[data-testid="peek-music-together-entry"]').count()) === 0);
     await page.waitForTimeout(400);
-    t('进入默认「一起听」视图（播控说明行在）', (await peekWin.locator('[data-testid="peek-music-tg-state"]').count()) > 0);
+    t('进入默认「一起听」视图（唱片在，说明行已退役）', (await peekWin.locator('[data-testid="peek-music-tg-disc"]').count()) > 0 && (await peekWin.locator('[data-testid="peek-music-tg-state"]').count()) === 0);
     t('双 tab 胶囊在（一起听+聊天）', (await peekWin.locator('[data-testid="peek-music-tg-tab-together"]').count()) > 0 && (await peekWin.locator('[data-testid="peek-music-tg-tab-chat"]').count()) > 0);
     await peekWin.locator('[data-testid="peek-music-tg-tab-chat"]').click();
     await page.waitForTimeout(700);
@@ -303,7 +303,7 @@ async function main() {
     t('聊天视图里双 tab 胶囊仍常驻', (await peekWin.locator('[data-testid="peek-music-tg-tab-together"]').count()) > 0);
     await peekWin.locator('[data-testid="peek-music-tg-tab-together"]').click();
     await page.waitForTimeout(700);
-    t('切回一起听视图（播控说明行回来）', (await peekWin.locator('[data-testid="peek-music-tg-state"]').count()) > 0);
+    t('切回一起听视图（唱片回来，说明行已退役）', (await peekWin.locator('[data-testid="peek-music-tg-disc"]').count()) > 0 && (await peekWin.locator('[data-testid="peek-music-tg-state"]').count()) === 0);
     await peekWin.locator('[data-testid="peek-music-together-back"]').click().catch(() => {});
     await page.waitForTimeout(500);
     await clearTogether(page);

@@ -371,8 +371,10 @@ async function modeMusic() {
     const tgBox = await tgBtn.boundingBox();
     t('主键是机主同款大圆键（≈62px）', Boolean(tgBox) && Math.abs(tgBox.width - 62) < 6, JSON.stringify(tgBox));
     t('下一首键在', (await peekWin.locator('[data-testid="peek-music-tg-next"]').count()) > 0);
-    const stTxt = await peekWin.locator('[data-testid="peek-music-tg-state"]').innerText();
-    t('在播态文案（正在一起听 · 双端同步）', /正在一起听/.test(stTxt) && /双端同步/.test(stTxt), stTxt);
+    /* v4.9.103 机主令：两处说明文案退役（「点唱盘看歌词」「已暂停·双端同步…」） */
+    const tgTxtAll = await peekWin.locator('[data-testid="peek-music-together-player"]').innerText();
+    t('「点唱盘看歌词」胶囊已退役', !tgTxtAll.includes('点唱盘看歌词'), tgTxtAll.slice(0, 80));
+    t('「双端同步，TA和机主都能点」说明行已退役', (await peekWin.locator('[data-testid="peek-music-tg-state"]').count()) === 0 && !tgTxtAll.includes('双端同步'));
 
     /* 三键真接在共享 useMusic store 上（双端同步的机制本身）：给 toggle/prev/next 套一层计数 spy，
      * 点按钮后计数=1 即证明「TA 这边点的键 → 机主同款播控动作」直连（真音频事件链 e2e 里不可控） */
@@ -395,6 +397,20 @@ async function modeMusic() {
     const clicks2 = await page.evaluate(() => window.__pk || {});
     t('点上一首/下一首：都走到共享 store 播控', (clicks2.prev || 0) === 1 && (clicks2.next || 0) === 1, JSON.stringify(clicks2));
     t('播控点击零 pageerror（空队列优雅早退）', pageErrors.length === 0, pageErrors.join('; ').slice(0, 160));
+
+    /* v4.9.103 歌词界面：点唱片进入；无头像；底部进度条+播控三键；箭头回唱片 */
+    await peekWin.locator('[data-testid="peek-music-tg-disc"]').click();
+    await page.waitForTimeout(600);
+    const lyric = peekWin.locator('[data-testid="peek-music-tg-lyric"]');
+    t('点唱片进入歌词界面', (await lyric.count()) > 0);
+    t('歌词界面不显示头像（无 img / 无默认头像图）', (await lyric.locator('img').count()) === 0 && !(await lyric.innerText()).includes('头像'));
+    t('歌词界面进度条在', (await peekWin.locator('[data-testid="peek-music-tg-lyric-progress"]').count()) > 0);
+    t('歌词界面播控三键在（含大暂停键）', (await peekWin.locator('[data-testid="peek-music-tg-lyric-toggle"]').count()) > 0 && (await peekWin.locator('[data-testid="peek-music-tg-lyric-prev"]').count()) > 0 && (await peekWin.locator('[data-testid="peek-music-tg-lyric-next"]').count()) > 0);
+    const lyToggleBox = await peekWin.locator('[data-testid="peek-music-tg-lyric-toggle"]').boundingBox();
+    t('歌词界面主键是机主同款大圆键（≈62px）', Boolean(lyToggleBox) && Math.abs(lyToggleBox.width - 62) < 6, JSON.stringify(lyToggleBox));
+    await peekWin.locator('[data-testid="peek-music-tg-lyric-back"]').click();
+    await page.waitForTimeout(500);
+    t('箭头回到唱片视图（一起听页还在）', (await peekWin.locator('[data-testid="peek-music-tg-lyric"]').count()) === 0 && (await peekWin.locator('[data-testid="peek-music-together-player"]').count()) > 0);
   }
 
   t('music 模式零 pageerror', pageErrors.length === 0, pageErrors.join('; ').slice(0, 200));

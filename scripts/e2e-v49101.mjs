@@ -261,6 +261,17 @@ async function modeNc() {
 
   const { peekWin, backHome, flip } = await enterPeek(page, '阿萌');
   t('解锁进 TA 主屏', (await peekWin.getByRole('button', { name: '搜索 TA 的应用' }).count()) > 0);
+  /* 打开 App 的轻封装：nc 模式不进 spotlight——直接点第 3 页微信图标（需先翻页） */
+  const openTaAppByName = async (appName) => {
+    const icons = peekWin.locator(`button[aria-label="打开${appName}"]`);
+    if ((await icons.count()) > 0) { await icons.first().click(); return; }
+    await peekWin.getByRole('button', { name: '搜索 TA 的应用' }).click();
+    const spot = peekWin.locator('div[role="dialog"][aria-label="搜索 TA 的应用"]');
+    await spot.locator('input').fill(appName);
+    await page.waitForTimeout(300);
+    await spot.getByRole('button', { name: `打开${appName}` }).click();
+    await page.waitForTimeout(900);
+  };
 
   // ---- Dock 未读角标（电话=1 未接 / 信息=1 官方短信）----
   const badgeTxt = async (id) => (await peekWin.locator(`[data-testid="peek-badge-${id}"]`).first().innerText().catch(() => ''));
@@ -297,23 +308,35 @@ async function modeNc() {
   await page.waitForTimeout(900);
   t('点未接来电卡直达电话 App（最近通话在）', (await peekWin.getByText('最近通话').count()) > 0);
   t('点卡后面板收起', (await peekWin.locator('[data-testid="peek-nc-panel"]').count()) === 0);
+  /* v4.9.103 角标点进 App 清零：打开过电话 App → 回主屏后未接来电红点消失 */
   await backHome();
   await page.waitForTimeout(400);
+  t('打开过电话后角标清零（回主屏不亮灯）', (await badgeTxt('phone')) === '', await badgeTxt('phone'));
 
-  // ---- 清空通知（本次会话不再出现；角标不受影响）----
+  // ---- 清空通知（本次会话不再出现；已读水位不因清空通知而回退）----
   await pullDown();
   await peekWin.locator('[data-testid="peek-nc-clear"]').click();
   await page.waitForTimeout(300);
   t('清空后空态（没有通知）', (await peekWin.locator('[data-testid="peek-nc-empty"]').count()) > 0);
   await peekWin.locator('[data-testid="peek-nc-close"]').click();
   await page.waitForTimeout(300);
-  t('清空通知不动角标（电话仍=1）', (await badgeTxt('phone')) === '1', await badgeTxt('phone'));
+  t('清空通知不复活已读角标（电话仍已清零）', (await badgeTxt('phone')) === '', await badgeTxt('phone'));
+  t('未打开的 App 角标不受影响（信息仍=1）', (await badgeTxt('chat')) === '1', await badgeTxt('chat'));
 
   // ---- 翻到第 3 页：微信角标=2（机主1+雨宝1）----
   await flip(); await flip();
   await page.waitForTimeout(300);
   const wxBadge = await badgeTxt('wechat');
   t('微信角标=2（机主未读+好友未回）', wxBadge === '2', wxBadge);
+
+  // ---- v4.9.103 打开微信 → 角标清零（回主屏验证） ----
+  await openTaAppByName('微信');
+  await page.waitForTimeout(700);
+  await backHome();
+  await page.waitForTimeout(400);
+  t('打开过微信后角标清零', (await badgeTxt('wechat')) === '', await badgeTxt('wechat'));
+  const readLv = await readKv(page, `phone-peek-badge-read-v1:${CID}`);
+  t('kv 已读水位落盘（wechat=2 / phone=1）', (readLv?.wechat ?? 0) === 2 && (readLv?.phone ?? 0) === 1, JSON.stringify(readLv));
 
   t('nc 模式零 pageerror', pageErrors.length === 0, pageErrors.join(' | ').slice(0, 300));
   await browser.close();

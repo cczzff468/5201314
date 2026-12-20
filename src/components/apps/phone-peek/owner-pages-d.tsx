@@ -1263,16 +1263,19 @@ function useTogetherWith(ctx: PeekPageCtx) {
  *  在 TA 的手机里发消息 = 替 TA 说 → 真落进一起听会话（机主的音乐 App 同步看到），行动日志同记 */
 /** v4.9.100 机主令「点击唱片进入歌词界面」：TA 的一起听歌词视图——与机主歌词页同源
  * （共享 useMusic 的 lyricLines，一起听在放哪句就滚到哪句），点顶栏箭头/顶部空白处回唱片。 */
-function PeekTogetherLyric({ ctx, onBack }: { ctx: PeekPageCtx; onBack: () => void }) {
+function PeekTogetherLyric({ onBack }: { onBack: () => void }) {
   const current = useMusic((s) => s.current);
   const lyricLines = useMusic((s) => s.lyricLines);
   const lyricLoading = useMusic((s) => s.lyricLoading);
   const loadLyric = useMusic((s) => s.loadLyric);
   const position = useMusic((s) => s.position);
+  const duration = useMusic((s) => s.duration);
   const playing = useMusic((s) => s.playing);
-  const taAvatar = useTaAvatar(ctx.contact);
   const name = current?.name ?? '';
   const artist = current ? songArtistText(current) : '';
+  /* v4.9.103 机主令「歌词界面显示进度条、暂停按钮等」：与唱片视图同口径的进度几何 */
+  const durSec = duration > 0 ? duration : current ? Math.max(1, songDurationMs(current) / 1000) : 0;
+  const pct = durSec > 0 ? Math.min(100, ((position ?? 0) / durSec) * 100) : 0;
   const boxRef = useRef<HTMLDivElement | null>(null);
   const lineRefs = useRef<(HTMLDivElement | null)[]>([]);
   const activeIdx = useMemo(() => {
@@ -1295,7 +1298,8 @@ function PeekTogetherLyric({ ctx, onBack }: { ctx: PeekPageCtx; onBack: () => vo
     <div className="absolute inset-0 z-[60] flex flex-col overflow-hidden" data-testid="peek-music-tg-lyric">
       <div className="absolute inset-0 bg-gradient-to-b from-[#2A2A2E] via-[#16161A] to-[#0C0C0E]" />
       <div className="relative z-10 flex min-h-0 flex-1 flex-col overflow-hidden">
-        {/* 顶栏：箭头回唱片 + 居中歌名/歌手（机主歌词态头部同款自担顶栏） */}
+        {/* 顶栏：箭头回唱片 + 居中歌名/歌手（机主歌词态头部同款自担顶栏；
+            右侧留位对齐机主头部几何——机主是 ⋮，TA 没有面板就留白） */}
         <div className="flex items-center gap-3 px-5 pb-2 pt-[54px]">
           <button type="button" onClick={onBack} aria-label="回到唱片" data-testid="peek-music-tg-lyric-back">
             <ChevronDown className="h-7 w-7 text-white/85" />
@@ -1304,30 +1308,14 @@ function PeekTogetherLyric({ ctx, onBack }: { ctx: PeekPageCtx; onBack: () => vo
             <p className="truncate text-[15px] font-semibold text-white">{name || '正在选歌…'}</p>
             <p className="mt-0.5 truncate text-[11px] text-white/50">{artist}</p>
           </div>
-          {/* 播/停小组（唱片视图的主控不在这，歌词页给个小钮随手控） */}
-          <button
-            type="button"
-            aria-label={playing ? '暂停' : '播放'}
-            onClick={() => useMusic.getState().toggle()}
-            data-testid="peek-music-tg-lyric-toggle"
-            className="flex h-9 w-9 items-center justify-center rounded-full bg-white/10 text-white transition active:scale-90"
-          >
-            {playing ? <Pause className="h-4 w-4 fill-white" /> : <Play className="h-4 w-4 translate-x-[1px] fill-white" />}
-          </button>
+          <span className="h-7 w-7 shrink-0" aria-hidden="true" />
         </div>
-        {/* 歌词滚动区：当前行白色加粗，其余半透明；点歌词区以外（顶栏下空白）回唱片 */}
+        {/* 歌词滚动区：当前行白色加粗，其余半透明；点歌词区以外（顶栏下空白）回唱片。
+            v4.9.103 机主令「歌词界面不要显示头像」：头像块退役（机主歌词态同样无头像） */}
         <div
           className="thin-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain px-8"
           onClick={onBack}
         >
-          <div className="flex h-[12%] min-h-[40px] items-center justify-center" onClick={(e) => e.stopPropagation()}>
-            {taAvatar ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={taAvatar} alt="" className="h-10 w-10 rounded-full object-cover opacity-70" />
-            ) : (
-              <DefaultAvatar size={40} className="opacity-70" />
-            )}
-          </div>
           {lyricLoading ? (
             <div className="flex flex-col items-center gap-2 py-14 text-white/40" onClick={(e) => e.stopPropagation()}>
               <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
@@ -1338,7 +1326,7 @@ function PeekTogetherLyric({ ctx, onBack }: { ctx: PeekPageCtx; onBack: () => vo
               <Disc3 className="h-6 w-6" aria-hidden="true" />
               <p className="text-[13px] leading-relaxed">这首歌还没找到歌词
                 <br />
-                {playing ? '先听着旋律吧' : '点右上角放一放再回来看看'}
+                {playing ? '先听着旋律吧' : '点下方播放键放一放再回来看看'}
               </p>
             </div>
           ) : (
@@ -1368,7 +1356,53 @@ function PeekTogetherLyric({ ctx, onBack }: { ctx: PeekPageCtx; onBack: () => vo
             </div>
           )}
         </div>
-        <p className="shrink-0 pb-4 pt-1 text-center text-[10px] text-white/30">点空白处或左上角箭头回到唱片</p>
+        {/* v4.9.103 机主令「歌词界面显示进度条、暂停按钮等」：底部进度条 + 播控三键
+            （与唱片视图/机主播放页同款几何——进度只读镜像，三键直连共享 store 双端同步） */}
+        <p className="shrink-0 pt-1 text-center text-[10px] text-white/30">点歌词空白处或左上角箭头回到唱片</p>
+        <div className="shrink-0 px-6 pt-1.5">
+          <div className="relative h-5 w-full" aria-label="一起听播放进度" data-testid="peek-music-tg-lyric-progress">
+            <div className="absolute left-0 right-0 top-1/2 h-[3px] -translate-y-1/2 rounded-full bg-white/20" />
+            <div className="absolute left-0 top-1/2 h-[3px] -translate-y-1/2 rounded-full bg-[#EC4141]" style={{ width: `${pct}%` }} />
+            <div className="absolute top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white shadow" style={{ left: `${pct}%` }} />
+          </div>
+          <div className="mt-1 flex justify-between text-[10px] tabular-nums text-white/50">
+            <span>{fmtClock(Math.floor(position ?? 0))}</span>
+            <span>{fmtClock(Math.round(durSec))}</span>
+          </div>
+        </div>
+        <div className="flex shrink-0 items-center justify-center gap-10 pb-4 pt-3" data-testid="peek-music-tg-lyric-controls">
+          <button
+            type="button"
+            aria-label="上一首"
+            data-testid="peek-music-tg-lyric-prev"
+            onClick={() => {
+              void useMusic.getState().prev();
+            }}
+            className="p-1 text-white/90 active:scale-90"
+          >
+            <SkipBack className="h-8 w-8" fill="currentColor" strokeLinejoin="round" />
+          </button>
+          <button
+            type="button"
+            aria-label={playing ? '暂停' : '播放'}
+            data-testid="peek-music-tg-lyric-toggle"
+            onClick={() => useMusic.getState().toggle()}
+            className="flex h-[62px] w-[62px] items-center justify-center text-white active:scale-95"
+          >
+            {playing ? <PauseBarsIcon className="h-[38px] w-[38px]" /> : <PlayTriIcon className="h-[38px] w-[38px]" />}
+          </button>
+          <button
+            type="button"
+            aria-label="下一首"
+            data-testid="peek-music-tg-lyric-next"
+            onClick={() => {
+              void useMusic.getState().next(false);
+            }}
+            className="p-1 text-white/90 active:scale-90"
+          >
+            <SkipForward className="h-8 w-8" fill="currentColor" strokeLinejoin="round" />
+          </button>
+        </div>
       </div>
     </div>
   );
@@ -1391,7 +1425,7 @@ function PeekTogetherPlayer({ ctx, onBack, onToast }: { ctx: PeekPageCtx; onBack
   }, [msgs.length, view]);
   if (!tg) return null;
   /* v4.9.100 歌词视图：黑胶点击进入，独立整页（tab 胶囊不重复展示——机主同款口径） */
-  if (view === 'lyric') return <PeekTogetherLyric ctx={ctx} onBack={() => setView('together')} />;
+  if (view === 'lyric') return <PeekTogetherLyric onBack={() => setView('together')} />;
   const name = current?.name ?? '';
   const artist = current ? songArtistText(current) : '';
   /** 真封面（网易云）→ TA 头像 → 暖色渐变（盘标三层兜底，与播放页同口径） */
@@ -1485,14 +1519,17 @@ function PeekTogetherPlayer({ ctx, onBack, onToast }: { ctx: PeekPageCtx; onBack
             </div>
 
             {/* 黑胶（机主唱片视图同款大盘；真封面优先，随真实播放态转/停）。
-             * v4.9.100 机主令「点击唱片进入歌词界面」：整盘可点 → 歌词视图（机主同款交互） */}
-            <div className="flex min-h-0 flex-1 items-center justify-center px-8 pt-3">
+             * v4.9.100 机主令「点击唱片进入歌词界面」：整盘可点 → 歌词视图（机主同款交互）。
+             * v4.9.103 机主令「唱片和底部暂停按钮等往下移，和机主UI一样」：
+             * 唱片区 max-h 与机主黑胶同欚 256px、顶垫 pt-4 对齐；下方不再有弹性垫条——
+             * 歌名/进度/播控整体贴底（机主播放页同构，唱片在更高区域里自然下坠） */}
+            <div className="flex min-h-0 flex-1 items-center justify-center px-8 pt-4">
               <button
                 type="button"
-                aria-label="点唱盘看歌词"
+                aria-label="切换到歌词"
                 data-testid="peek-music-tg-disc"
                 onClick={() => setView('lyric')}
-                className="relative aspect-square h-full max-h-[236px] w-auto max-w-full shrink-0 active:scale-[0.98]"
+                className="relative aspect-square h-full max-h-[256px] w-auto max-w-full shrink-0 active:scale-[0.98]"
               >
                 <div className="absolute inset-[-7%] rounded-full bg-black/30 blur-2xl" aria-hidden="true" />
                 <div className="absolute inset-0 rounded-full bg-[#060606] shadow-[0_18px_44px_rgba(0,0,0,0.6)] ring-1 ring-white/10" />
@@ -1519,18 +1556,17 @@ function PeekTogetherPlayer({ ctx, onBack, onToast }: { ctx: PeekPageCtx; onBack
               </button>
             </div>
 
-            {/* v4.9.100 机主令「一起听界面上下太紧凑了」：歌名/进度/播控各行下拨松——
-             * 底距与段距整体放宽，小屏下弹性空间留给唱片区 */}
-            <div className="flex items-end justify-between gap-2 pl-5 pr-8 pb-2 pt-1.5">
+            {/* v4.9.103 机主令「『点唱盘看歌词』删除」：歌名行右侧胶囊退役——
+             * 行几何对齐机主播放页（pl-5 pr-8 pb-1，无顶部垫） */}
+            <div className="flex items-end justify-between gap-2 pl-5 pr-8 pb-1">
               <div className="min-w-0 flex-1">
                 <h2 className="truncate text-[19px] font-bold text-white" data-testid="peek-music-tg-song">{name || '正在选歌…'}</h2>
-                <p className="mt-1 truncate text-[12px] text-white/60">{artist}</p>
+                <p className="mt-0.5 truncate text-[12px] text-white/60">{artist}</p>
               </div>
-              <span className="shrink-0 rounded-full bg-white/10 px-2 py-0.5 text-[10px] text-white/45">点唱盘看歌词</span>
             </div>
 
-            {/* 进度条（只读镜像机主真实播放；TA 的手机控制不了机主的播放） */}
-            <div className="px-6 pt-1.5">
+            {/* 进度条（只读镜像机主真实播放；v4.9.103 顶垫 pt-2 对齐机主播放页） */}
+            <div className="px-6 pt-2">
               <div className="relative h-5 w-full" aria-label="一起听播放进度">
                 <div className="absolute left-0 right-0 top-1/2 h-[3px] -translate-y-1/2 rounded-full bg-white/20" />
                 <div className="absolute left-0 top-1/2 h-[3px] -translate-y-1/2 rounded-full bg-[#EC4141]" style={{ width: `${pct}%` }} />
@@ -1544,8 +1580,10 @@ function PeekTogetherPlayer({ ctx, onBack, onToast }: { ctx: PeekPageCtx; onBack
 
             {/* v4.9.99 机主令「音乐一起听也要有前进后退暂停按钮，跟机主的一起听页面一样」：
                 机主音乐 App 与查手机共用同一个 useMusic store——TA 这边点的上一首/暂停/下一首，
-                机主手机里的播放真实生效（网易云一起听同款双端同步观感），几何与机主播放页同款 */}
-            <div className="flex items-center justify-center gap-10 pt-3" data-testid="peek-music-tg-controls">
+                机主手机里的播放真实生效（网易云一起听同款双端同步观感），几何与机主播放页同款。
+                v4.9.103 机主令「『已暂停·双端同步，TA和机主都能点』删除」：说明行退役，
+                播控行底距 pb-2 对齐机主播放页（紧贴底部胶囊） */}
+            <div className="flex items-center justify-center gap-10 pb-2 pt-3" data-testid="peek-music-tg-controls">
               <button
                 type="button"
                 aria-label="上一首"
@@ -1579,12 +1617,6 @@ function PeekTogetherPlayer({ ctx, onBack, onToast }: { ctx: PeekPageCtx; onBack
               </button>
             </div>
 
-            {/* 播放态说明：双端同步，谁点都行 */}
-            <p className="pb-2.5 pt-1.5 text-center text-[10px] text-white/35" data-testid="peek-music-tg-state">
-              {playing ? '正在一起听' : '已暂停'} · 双端同步，TA 和机主都能点
-            </p>
-
-            <div className="min-h-0 flex-1" aria-hidden="true" />
             {tabs}
           </>
         ) : (

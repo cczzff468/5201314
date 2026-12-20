@@ -449,6 +449,20 @@ function taBadgesOf(pack: PeekPack | null, realMsgs: RealChatLine[]): Partial<Re
   return badges;
 }
 
+/* v4.9.103 机主令「查手机角标为什么点进去不消失」：角标从“算出来”变成“算出来 - 已读”——
+ * 打开对应 App（微信/电话/信息）时把当前角标数记进“已读水位”（kv 按联系人持久化），
+ * 同样的消息不再亮灯；之后又来新消息（数量涨过水位）才重新亮，与 iOS 真实语义一致。
+ * 换一批重造对应段 → 水位清零（新内容重新亮灯）。 */
+const BADGE_APPS: readonly AppId[] = ['wechat', 'phone', 'chat'] as const;
+/** 换一批某段后要重置已读水位的 App（wxChats/moments→微信；calls→电话；sms→信息） */
+const SECTION_BADGE_APP: Partial<Record<PeekSection, AppId>> = {
+  wxChats: 'wechat', moments: 'wechat', wallet: 'wechat', remark: 'wechat',
+  calls: 'phone', sms: 'chat',
+};
+function peekBadgeReadKey(cid: string): string {
+  return `phone-peek-badge-read-v1:${cid}`;
+}
+
 /** 主屏图标右上角 iOS 红点角标（白描边压住壁纸底色） */
 function HomeBadge({ n, testId }: { n: number; testId: string }) {
   return (
@@ -943,6 +957,8 @@ export default function PhonePeekApp() {
   }, [contact?.id]);
   const [realMsgs, setRealMsgs] = useState<RealChatLine[]>([]);
   const [realSource, setRealSource] = useState('微信');
+  /* v4.9.103 已读水位（角标点进 App 清零）：按联系人 kv 持久化——进 TA 手机时读入 */
+  const [badgeRead, setBadgeRead] = useState<Partial<Record<AppId, number>>>({});
   const [clock, setClock] = useState(() => new Date());
   /** TA 主屏当前页 + 页点显隐（翻页/滑动后短暂显示页点，平时显示搜索胶囊——同机主主屏） */
   const [homePage, setHomePage] = useState(0);
@@ -1154,6 +1170,12 @@ export default function PhonePeekApp() {
       sessionActBaseRef.current = 0;
     }
     sessionOpenedRef.current = new Set();
+    /* v4.9.103 已读水位读入（上次会话看过的消息不重新亮灯） */
+    try {
+      setBadgeRead(kvGet<Partial<Record<AppId, number>>>(peekBadgeReadKey(c.id)) ?? {});
+    } catch {
+      setBadgeRead({});
+    }
     /* 记住这次看的是谁（生成完成弹窗「去看看」退出后也能重新进 TA 手机） */
     lastContactRef.current = c;
     const real = readRealChats(c.id);
@@ -1231,6 +1253,20 @@ export default function PhonePeekApp() {
           kvDelByPrefix(`phone-peek-peerchat-v1:${contact.id}:sms:`);
         }
       } catch { /* 清理失败不阻塞换批 */ }
+      /* v4.9.103 换一批重造了这段 → 对应 App 的已读水位清零（新内容重新亮灯） */
+      const badgeApp = SECTION_BADGE_APP[section];
+      if (badgeApp) {
+        const cid = contact.id;
+        setBadgeRead((prev) => {
+          if (!(badgeApp in prev)) return prev;
+          const next = { ...prev };
+          delete next[badgeApp];
+          try {
+            kvSet(peekBadgeReadKey(cid), next);
+          } catch { /* kv 失败不阻塞 */ }
+          return next;
+        });
+      }
       kvSet(peekPackKey(contact.id), merged);
       setPack(merged);
       setGenError('');
@@ -1274,6 +1310,11 @@ export default function PhonePeekApp() {
         kvDelByPrefix(`phone-peek-peerchat-v1:${contact.id}:wx:`);
         kvDelByPrefix(`phone-peek-peerchat-v1:${contact.id}:sms:`);
       } catch { /* 清理失败不阻塞 */ }
+      /* v4.9.103 整包重造 → 已读水位全部清零 */
+      try {
+        kvSet(peekBadgeReadKey(contact.id), {});
+      } catch { /* kv 失败不阻塞 */ }
+      setBadgeRead({});
       kvSet(peekPackKey(contact.id), merged);
       setPack(merged);
       setDonePopup({ label: 'TA的手机内容重新生成好了' });
@@ -1374,11 +1415,26 @@ export default function PhonePeekApp() {
 
   /** 打开 TA 手机里的一个 App（从主屏图标 / Dock / 小组件 / Spotlight；相机胶卷跳相册等页内也用它）。
    *  v4.9.100 机主令「我查了什么让他知道」：每个 App 首次打开记一条行动日志
-   *  （同一会话重复进同一个 App 不重复记，防日志被刷满）；TA 在真实聊天里都知道。 */
+   *  （同一会话重复进同一个 App 不重复记，防日志被刷满）；TA 在真实聊天里都知道。
+   *  v4.9.103 机主令「角标点进去不消失」：打开微信/电话/信息 = 把当次角标记成已读——
+   *  红点当场清零；之后真来了新消息（数量超过已读水位）才重新亮。 */
   const openTaApp = useCallback((id: AppId) => {
     setSpotOpen(false);
     setSubPage(id);
     try {
+      if (contact && BADGE_APPS.includes(id)) {
+        const cur = taBadgesOf(pack, realMsgs)[id] ?? 0;
+        if (cur > (badgeRead[id] ?? 0)) {
+          const cid = contact.id;
+          setBadgeRead((prev) => {
+            const next = { ...prev, [id]: Math.max(prev[id] ?? 0, cur) };
+            try {
+              kvSet(peekBadgeReadKey(cid), next);
+            } catch { /* kv 失败不阻塞 */ }
+            return next;
+          });
+        }
+      }
       if (contact && !sessionOpenedRef.current.has(id)) {
         sessionOpenedRef.current.add(id);
         const appName = APP_MAP[id]?.name;
@@ -1386,7 +1442,7 @@ export default function PhonePeekApp() {
         if (appName) pushPeekAction(contact.id, `打开了你的「${appName}」${APP_PEEK_DETAIL[id] ?? '翻看了一番'}`);
       }
     } catch { /* 日志失败不阻塞 */ }
-  }, [contact]);
+  }, [badgeRead, contact, pack, realMsgs]);
 
   /** v4.9.88 壁纸 kv 读改写（保住另一槽位的图）：patch 合并进当前存储值再落 kv + state */
   const patchWall = useCallback((patch: Partial<PeekWallState>) => {
@@ -1442,7 +1498,16 @@ export default function PhonePeekApp() {
    * （机主名走真名链 ownerNameReal，与聊天标签/人设 userName 同口径） */
   const ncAll = useMemo(() => taNoticesOf(pack, realMsgs, ownerNameReal || '机主'), [ownerNameReal, pack, realMsgs]);
   const ncActive = useMemo(() => ncAll.filter((n) => !ncDismissed.includes(n.key)), [ncAll, ncDismissed]);
-  const taBadges = useMemo(() => taBadgesOf(pack, realMsgs), [pack, realMsgs]);
+  /* v4.9.103 角标 = 当前未读 - 已读水位（点进 App 消息的水位后不再亮） */
+  const taBadges = useMemo(() => {
+    const raw = taBadgesOf(pack, realMsgs);
+    const out: Partial<Record<AppId, number>> = {};
+    for (const id of BADGE_APPS) {
+      const shown = (raw[id] ?? 0) - (badgeRead[id] ?? 0);
+      if (shown > 0) out[id] = shown;
+    }
+    return out;
+  }, [badgeRead, pack, realMsgs]);
 
   const ctx: PeekPageCtx | null = useMemo(() => {
     if (!contact || !pack || !charName) return null;

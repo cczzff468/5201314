@@ -147,23 +147,25 @@ const PACK = {
   },
 };
 
-async function seedAll(page, { cid = CID, pack = PACK, withPack = true, sentFor = null, realChats = true } = {}) {
-  return page.evaluate(async ([c, pk, id, wp, sf, rc]) => {
+async function seedAll(page, { cid = CID, pack = PACK, withPack = true, sentFor = null, realChats = true, voiceMsg = false } = {}) {
+  return page.evaluate(async ([c, pk, id, wp, sf, rc, vm]) => {
     const dbp = await new Promise((res, rej) => { const r = indexedDB.open('ios-phone-db'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
     const put = (store, val) => new Promise((res, rej) => { const tx = dbp.transaction(store, 'readwrite'); tx.objectStore(store).put(val); tx.oncomplete = () => res(); tx.onerror = () => rej(tx.error); });
     await put('contacts', c);
     if (wp) await put('kv', { key: `phone-peek-pack-v1:${id}`, value: pk });
     await put('kv', { key: `phone-peek-lock:${id}`, value: { pwd: '0618', hint: '', hasPwd: true, setAt: Date.now() } });
     if (sf) await put('kv', { key: `phone-peek-peerchat-v1:${id}:wxApp:${sf.name}`, value: sf.turns });
-    /* 真实聊天记录（history 标签新：凡凡——昵称退役断言用） */
+    /* 真实聊天记录（history 标签新：凡凡——昵称退役断言用；vm = 机主发的语音，转写文字断言用） */
     if (rc) {
       const now = Date.now();
-      await put('kv', { key: `wx-chat-msgs:${id}`, value: [
+      const msgs = [
         { role: 'user', kind: 'text', content: '宝宝今天想我了没', time: now - 3600e3 },
         { role: 'peer', kind: 'text', content: '想啦想啦，一直在等你的消息', time: now - 3500e3 },
-      ] });
+      ];
+      if (vm) msgs.push({ role: 'user', kind: 'voice', time: now - 3400e3, voice: { transcript: '晚上早点回来吃饭呀，我炖了汤等你', duration: 5 } });
+      await put('kv', { key: `wx-chat-msgs:${id}`, value: msgs });
     }
-  }, [baseContact(cid, cid === CID ? '阿萌' : '阿青'), pack, cid, withPack, sentFor, realChats]);
+  }, [baseContact(cid, cid === CID ? '阿萌' : '阿青'), pack, cid, withPack, sentFor, realChats, voiceMsg]);
 }
 
 /** 种伪 apiConfig（指向本地 Mock LLM）+ 真名 profile「凡凡」（昵称优先链的对照面） */
@@ -374,14 +376,30 @@ async function modeBrowser() {
 async function modeWx() {
   const { browser, page, pageErrors } = await bootCtx();
   await loginDone(page);
-  // 种：大伟代发消息（换一批前应显示、换一批后应消失）
-  await seedAll(page, { sentFor: { name: '室友大伟', turns: [{ me: true, text: '今晚一起开黑上分', kind: 'text' }] } }).catch(() => {});
+  // 种：大伟代发消息（换一批前应显示、换一批后应消失）+ 机主语音（转写文字断言用）
+  await seedAll(page, { sentFor: { name: '室友大伟', turns: [{ me: true, text: '今晚一起开黑上分', kind: 'text' }] }, voiceMsg: true }).catch(() => {});
   await seedConfigAndProfile(page).catch(() => {});
   await loginDone(page);
   await page.waitForTimeout(800);
 
   const { peekWin, openTaApp, backHome } = await enterPeek(page, '阿萌');
   await openTaApp('微信');
+
+  // ---- v4.9.103 机主令「查手机微信APP点击语音，下面显示文字」：
+  //      机主发过的语音（带转写）在「我们」会话里是真语音胶囊，点一下转写在气泡下方展开 ----
+  const ownerChatRow = peekWin.locator('[data-testid="peek-wx-chat-owner"]').first();
+  if ((await ownerChatRow.count()) > 0) {
+    await ownerChatRow.click();
+    await page.waitForTimeout(800);
+    t('机主语音渲染成真语音胶囊', (await peekWin.locator('[data-testid="peek-chat-bubble-voice"]').count()) > 0);
+    t('未点击时转写文字不显示', (await peekWin.locator('[data-testid="peek-wx-voice-text"]').count()) === 0);
+    await peekWin.locator('[data-testid="peek-chat-bubble-voice"]').first().click();
+    await page.waitForTimeout(500);
+    const vt = await peekWin.locator('[data-testid="peek-wx-voice-text"]').first().innerText().catch(() => '');
+    t('点击语音后转写在气泡下方展开（炖了汤等你）', vt.includes('炖了汤等你'), vt);
+    await peekWin.locator('button[aria-label="返回会话列表"]').first().click();
+    await page.waitForTimeout(500);
+  }
 
   // ---- 头像性别分池：男名男头像 / 女名女头像 ----
   const avOf = async (rowText) => {

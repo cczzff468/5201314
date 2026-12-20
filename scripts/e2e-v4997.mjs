@@ -434,11 +434,11 @@ async function modeMusic() {
     const tgTxt = await peekWin.locator('[data-testid="peek-music-together-player"]').innerText().catch(() => '');
     t('一起听页无「正在和机主一起听」文案', !tgTxt.includes('正在和机主一起听'), tgTxt.slice(0, 80));
     t('一起听界面在播机主的歌（晚风心里吹）', tgTxt.includes('晚风心里吹'), tgTxt.slice(0, 80));
-    // 布局顺序：双头像（TogetherHead）在黑胶唱片上方——DOM 顺序 head 元素在 vinyl 区之前
+    // 布局顺序：双头像（TogetherHead）在黑胶唱片上方——DOM 顺序 head 元素在唱片区间之前
     const headY = await peekWin.locator('[data-testid="peek-music-together-player"] img').first().boundingBox();
-    const vinylY = await peekWin.locator('[data-testid="peek-music-tg-state"]').boundingBox();
+    const songY = await peekWin.locator('[data-testid="peek-music-tg-song"]').boundingBox();
     t('双头像区域在页面中（存在头像 img）', Boolean(headY));
-    if (headY && vinylY) t('头像在上、唱片区域在下（head < 播控说明行 y）', headY.y < vinylY.y, `headY=${headY.y} stateY=${vinylY.y}`);
+    if (headY && songY) t('头像在上、唱片区域在下（head < 歌名行 y）', headY.y < songY.y, `headY=${headY.y} songY=${songY.y}`);
     // 收起一起听 = 回音乐首页
     await peekWin.locator('[data-testid="peek-music-together-back"]').click();
     await page.waitForTimeout(500);
@@ -472,13 +472,17 @@ async function modeBrowser() {
   const rdTxt = await peekWin.locator('main').innerText();
   t('阅读列表在（最近浏览的页面）', rdTxt.includes('阅读列表') && rdTxt.includes('情侣礼物'));
 
-  // ---- 历史记录 → 视频 → 点播放钮 ----
-  await peekWin.getByRole('button', { name: '历史记录' }).first().click();
+  // ---- v4.9.103 重建：书签面板（底部工具栏）→ 历史记录 → 视频 → 点播放钮 ----
+  await peekWin.locator('[data-testid="peek-br-book"]').click();
   await page.waitForTimeout(500);
+  t('书签/历史底部 Sheet 呼出', (await peekWin.locator('[data-testid="peek-br-sheet"]').count()) > 0);
+  await peekWin.getByRole('tab', { name: '历史记录', exact: true }).click();
+  await page.waitForTimeout(300);
   await peekWin.getByRole('tab', { name: '视频' }).click();
   await page.waitForTimeout(500);
   await peekWin.getByRole('button', { name: /用文字看 小猫第一次见到雪/ }).click();
   await page.waitForTimeout(800);
+  t('点视频行后面板合上（详情整页）', (await peekWin.locator('[data-testid="peek-br-sheet"]').count()) === 0);
   t('视频详情打开（封面+播放钮）', (await peekWin.locator('[data-testid="peek-br-video-play"]').count()) > 0);
   const before = await peekWin.locator('[data-testid="peek-br-video-lines"] p').count();
   t('未播放时先看到前两句字幕', before >= 1 && before <= 2, `got ${before}`);
@@ -496,12 +500,14 @@ async function modeBrowser() {
   const cmtTxt = await peekWin.locator('main').innerText();
   t('视频评论区多条热评在', cmtTxt.includes('评论') && cmtTxt.includes('猫奴本奴'));
 
-  // ---- 网站详情（qa 问答带 2 条评论） ----
+  // ---- 网站详情（qa 问答带 2 条评论；详情返回后重新呼出面板） ----
   await peekWin.getByRole('button', { name: '返回历史记录', exact: true }).click().catch(() => {});
   await page.waitForTimeout(400);
+  await peekWin.locator('[data-testid="peek-br-book"]').click();
+  await page.waitForTimeout(500);
   await peekWin.getByRole('tab', { name: '网站' }).click();
   await page.waitForTimeout(400);
-  await peekWin.getByRole('button', { name: /查看 情侣礼物五百以内清单/ }).click();
+  await peekWin.locator('[data-testid="peek-br-sheet"]').getByRole('button', { name: /查看 情侣礼物五百以内清单/ }).click();
   await page.waitForTimeout(600);
   const siteTxt = await peekWin.locator('main').innerText();
   t('问答页正文（60~130字详细版）在', siteTxt.includes('手写信') && siteTxt.includes('定制项链'));

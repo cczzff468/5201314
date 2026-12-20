@@ -427,13 +427,20 @@ async function modeBrowser() {
     const gridCls = await peekWin.locator('[data-testid="peek-br-favorites-grid"]').getAttribute('class');
     t('收藏宫格卡无蓝描边', !gridCls.includes('ring-[#007AFF]'), gridCls);
 
-    // 地址胶囊：iOS 中性灰（E9E9EB）
+    // 地址胶囊：iOS 中性灰（E9E9EB）——v4.9.103 沉到底部 Safari 工具栏中央
     const addrCls = await peekWin.locator('button[aria-label="地址栏（只能看 TA 的浏览记录）"]').locator('xpath=..').getAttribute('class');
     t('地址胶囊中性灰（E9E9EB）', (addrCls ?? '').includes('E9E9EB'), addrCls);
 
-    // 底部 tab：选中 = 蓝 tint 文字（非蓝实底胶囊）
-    const homeTabCls = await peekWin.locator('button[aria-label="首页"][role="button"], div button[aria-label="首页"]').first().getAttribute('class');
-    t('底栏选中态蓝 tint（bg-[#007AFF]/[0.10]）', (homeTabCls ?? '').includes('bg-[#007AFF]/[0.10]'), homeTabCls);
+    // v4.9.103 重建：底部 Safari 工具栏（换一批/地址胶囊/书签面板/标签页）+ 书签 Sheet
+    t('底部 Safari 工具栏在', (await peekWin.locator('[data-testid="peek-br-bar"]').count()) > 0);
+    const barHas = async (aria) => (await peekWin.locator(`[data-testid="peek-br-bar"] button[aria-label="${aria}"]`).count()) > 0;
+    t('工具栏四钮齐（换一批/地址栏/书签与历史/标签页）', (await barHas('换一批 TA 的浏览内容')) && (await barHas('地址栏（只能看 TA 的浏览记录）')) && (await barHas('书签与历史')) && (await barHas('标签页')));
+    await peekWin.locator('[data-testid="peek-br-book"]').click();
+    await page.waitForTimeout(500);
+    t('书签面板 Sheet 呼出（书签/历史记录/阅读列表三分段）', (await peekWin.locator('[data-testid="peek-br-sheet"]').count()) > 0 && (await peekWin.getByRole('tab', { name: '历史记录', exact: true }).count()) > 0);
+    await peekWin.locator('[data-testid="peek-br-sheet-done"]').click();
+    await page.waitForTimeout(300);
+    t('「完成」合上面板', (await peekWin.locator('[data-testid="peek-br-sheet"]').count()) === 0);
 
     // 隐私报告卡（白卡细投影仍在）
     t('隐私报告卡在', (await peekWin.locator('[data-testid="peek-br-privacy"]').count()) > 0);
