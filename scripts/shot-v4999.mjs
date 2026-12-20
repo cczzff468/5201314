@@ -96,7 +96,7 @@ async function bootPhase(colorScheme) {
     if (ok) break;
     await page.waitForTimeout(2000);
   }
-  await page.evaluate(async ([c, cid, port]) => {
+  await page.evaluate(async ([c, cid, port, darkFlag]) => {
     const dbp = await new Promise((res, rej) => { const r = indexedDB.open('ios-phone-db'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
     const put = (store, val) => new Promise((res, rej) => { const tx = dbp.transaction(store, 'readwrite'); tx.objectStore(store).put(val); tx.oncomplete = () => res(); tx.onerror = () => rej(tx.error); });
     await put('contacts', c);
@@ -105,8 +105,9 @@ async function bootPhase(colorScheme) {
     const tx = dbp.transaction('settings', 'readwrite');
     tx.objectStore('settings').put({ key: 'apiConfig', value: { baseUrl: `http://127.0.0.1:${port}/v1`, apiKey: 'e2e', model: 'e2e-mock', temperature: 0.7, maxTokens: 2048 } });
     tx.objectStore('settings').put({ key: 'profile', value: { name: '凡凡', tag: 'Apple 账户', avatar: null } });
+    if (darkFlag) tx.objectStore('settings').put({ key: 'theme', value: 'dark' });
     await new Promise((res, rej) => { tx.oncomplete = () => res(); tx.onerror = () => rej(tx.error); });
-  }, [baseContact(), CID, MOCK_PORT]).catch(() => {});
+  }, [baseContact(), CID, MOCK_PORT, colorScheme === 'dark']).catch(() => {});
   await page.reload({ waitUntil: 'domcontentloaded' }).catch(() => {});
   await page.waitForTimeout(2800);
   await dismissOwnerLock(page);
@@ -125,7 +126,7 @@ async function bootPhase(colorScheme) {
     await page.locator('div[role="dialog"][aria-label="搜索"] button[aria-label="打开查手机"]').click();
     await page.waitForTimeout(2600);
     const contactBtn = peekWin.getByRole('button', { name: /阿萌/ }).first();
-    if ((await contactBtn.count()) > 0) { await contactBtn.click({ timeout: 8000 }).catch(() => {}); break; }
+    if ((await contactBtn.count()) > 0) { await contactBtn.click({ timeout: 8000, force: true }).catch(() => {}); break; }
     console.log('retry contact click, attempt', attempt + 1);
   }
   await page.waitForTimeout(2600);
