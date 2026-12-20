@@ -18,8 +18,8 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion, type Transition } from 'framer-motion';
-import { HandMetal } from 'lucide-react';
-import { useReversePeek } from '@/lib/ios/reverse-peek';
+import { HandMetal, Volume2, Type } from 'lucide-react';
+import { useReversePeek, useReverseCommentVoice } from '@/lib/ios/reverse-peek';
 import { useRemoteIslandFlag } from '@/lib/ios/remote-island-flag';
 import { useUI } from '@/lib/ios/store';
 import { useIncomingCall } from '@/lib/ios/incoming-call';
@@ -68,6 +68,9 @@ export default function RemoteControlIsland() {
   const [expanded, setExpanded] = useState(false);
   const [now, setNow] = useState(Date.now());
   const autoTimer = useRef<number | null>(null);
+  // v4.9.106 点评朗读档（机主令「用户可以选择朗读或者文字」）：朗读=TA 边操控边出声，文字=只弹气泡
+  const voiceOn = useReverseCommentVoice((s) => s.voice);
+  const setVoice = useReverseCommentVoice((s) => s.set);
 
   // 岛可见性上报（StatusBar 让位：信号+WiFi 图标隐藏，同美团岛口径）
   const visible = controlling && !screenOff && !incoming && !notifyShowing;
@@ -246,6 +249,48 @@ export default function RemoteControlIsland() {
                     ))}
                   </div>
                 ) : null}
+
+                {/* v4.9.106 点评方式切换（朗读/文字）：点击不冒泡（不收大窗不夺回） */}
+                <div className="mt-2.5 flex items-center justify-between px-0.5" data-testid="remote-island-voice-row">
+                  <span className="flex items-center gap-1.5 text-[11.5px] text-white/55">
+                    <Volume2 className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
+                    TA 的点评
+                  </span>
+                  <div className="flex overflow-hidden rounded-full bg-white/[0.12] p-0.5">
+                    <button
+                      type="button"
+                      aria-pressed={voiceOn}
+                      aria-label="点评用语音朗读"
+                      data-testid="remote-island-voice-on"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setVoice(true);
+                      }}
+                      className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
+                        voiceOn ? 'bg-white text-black' : 'text-white/60'
+                      }`}
+                    >
+                      <Volume2 className="h-3 w-3" strokeWidth={2.2} aria-hidden="true" />
+                      朗读
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={!voiceOn}
+                      aria-label="点评只弹文字"
+                      data-testid="remote-island-voice-off"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setVoice(false);
+                      }}
+                      className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
+                        !voiceOn ? 'bg-white text-black' : 'text-white/60'
+                      }`}
+                    >
+                      <Type className="h-3 w-3" strokeWidth={2.2} aria-hidden="true" />
+                      文字
+                    </button>
+                  </div>
+                </div>
 
                 {/* 夺回手机（随时；红色挂断同款 #FF3B30） */}
                 <button

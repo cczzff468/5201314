@@ -12,6 +12,13 @@
  * - v4.9.105 实时点评：操控中 TA 每做完一步，把预写在该步的 comment（对凡凡说的一句实时点评）
  *   弹在岛下方（微信风气泡）并真落进微信聊天记录（机主令「操控时对你发实时点评消息，弹窗，
  *   然后聊天界面显示」）；
+ * - v4.9.106 计划步数 5~8 → 5~30 起步上不封顶（机主令「提示词改为 5~30 步，无上限」；
+ *   工程护栏只拦 60 步以上的离谱输出）；操控计划走完后 TA 可再决策「追加一轮」——把这一轮
+ *   做过的事喂回 LLM，TA 按人设决定继续深挖（最多追加 2 轮）还是收手（机主令「翻完最在意
+ *   的联系人后追加第二轮」）；
+ * - v4.9.106 点评语音朗读（机主令「点评接入语音朗读，TA 边操控边说话；用户可以选择朗读
+ *   或者文字」）：朗读档 = 气泡照弹 + 用 TA 的音色把点评读出声（语音 API → 内置引擎兜底）；
+ *   文字档 = 只弹气泡不出声。开关在操控岛大窗与感知设置页。
  * - 拒绝/完成后 TA 会在微信里自然提起（fireProactiveNudge 幂等链路）；
  * - 行动日志与正向查机共用一套（pushPeekAction(ownerCid, text, 'ta')）——
  *   注入 TA 真实聊天的 buildPeekAwarenessBlock 原样消费：TA 既知道你翻过 TA 的手机，
@@ -97,7 +104,8 @@ export type ReverseStep =
   | { kind: 'note'; title: string; text: string; doing: string; comment?: string };
 
 export interface ReverseDecision {
-  action: 'ask' | 'wait';
+  /** decide 模式：ask/wait；continue 模式（v4.9.106 追加轮）：continue/stop */
+  action: 'ask' | 'wait' | 'continue' | 'stop';
   /** 弹窗里 TA 对你说的一句话（人设口吻） */
   line: string;
   /** 一句话动机（行动日志/大窗副标题用） */
@@ -133,6 +141,14 @@ const COOLDOWN_AFTER_MS = 6 * 3600_000;
 const COOLDOWN_DECLINED_MS = 10 * 3600_000;
 /** 每日最多完整操控轮数 */
 const DAY_CAP = 2;
+
+/** v4.9.106 计划步数护栏：客户端与服务端同款硬闸（5~30 步起步上不封顶的人设自由保留，
+ *  只拦 LLM 刷屏式的离谱输出——机主令「改为 5~30 步，无上限」） */
+export const REVERSE_STEP_CAP = 60;
+/** v4.9.106 追加轮上限：第一轮走完后最多再「合计-追加」2 轮（防 API 失控；步数无上限） */
+const MAX_EXTRA_ROUNDS = 2;
+/** v4.9.106 会话硬时长：单次操控总时长护栏（正常 5~30 步 ≈ 1~4 分钟，追满轮也不该超过它） */
+const SESSION_HARD_MS = 15 * 60_000;
 
 export function isReversePeekEnabled(): boolean {
   try {
@@ -218,7 +234,7 @@ export const useReversePeek = create<ReversePeekState>((set, get) => ({
         avatar: avatarFor(contact, 'wx'),
         line: line.trim(),
         motive: motive.trim(),
-        steps: steps.slice(0, 8),
+        steps: steps.slice(0, REVERSE_STEP_CAP),
         stepIndex: 0,
         startedAt: Date.now(),
         doing: '',
@@ -272,6 +288,7 @@ export const useReversePeek = create<ReversePeekState>((set, get) => ({
     set({ phase: 'idle', session: null });
     useRemoteIslandFlag.getState().setVisible(false);
     useReverseComments.getState().clear();
+    void stopReverseCommentSpeech(); // v4.9.106：操控结束/夺回即收声（TA 不再说话）
     if (!s) return;
     if (how === 'done') {
       // 走完整轮：TA 主动发条微信自然收尾（看到啥想说的/吃醋/吐槽——按人设）
@@ -310,6 +327,65 @@ export const useReverseComments = create<ReverseCommentsState>((set, get) => ({
   clear: () => set({ list: [] }),
 }));
 
+// ---------------- 点评语音朗读（v4.9.106 机主令「点评接入语音朗读，TA 边操控边说话，用户可以选择朗读或者文字」）
+
+/** 朗读偏好（朗读=气泡照弹 + 点评出声；文字=只弹气泡不出声；默认朗读）：
+ *  kv 持久化 + zustand 供岛大窗/感知设置实时同步 */
+const VOICE_KEY = 'reverse-comment-voice-v1';
+
+export const useReverseCommentVoice = create<{ voice: boolean; set: (v: boolean) => void }>((set) => ({
+  voice: (() => {
+    try {
+      return kvGetRaw<boolean>(VOICE_KEY) !== false;
+    } catch {
+      return true;
+    }
+  })(),
+  set: (v) => {
+    try {
+      kvSetRaw(VOICE_KEY, v);
+    } catch {
+      /* kv 异常不影响本次会话 */
+    }
+    set({ voice: v });
+    if (!v) void stopReverseCommentSpeech();
+  },
+}));
+
+/** 停掉当前点评朗读（切文字档/夺回手机时收声；不抛错） */
+async function stopReverseCommentSpeech(): Promise<void> {
+  try {
+    const m = await import('@/lib/ios/tts-client');
+    m.stopSpeaking();
+  } catch {
+    /* 无语音引擎 */
+  }
+}
+
+/** 把一句点评用 TA 的声音读出来（语音 API 音色=联系人 voiceId→全局默认；未配置/失败
+ *  回退内置朗读按 TA 性别挑声线——与电话 App speak 同口径）；fire-and-forget，不阻塞操控节奏 */
+async function speakReverseComment(text: string, taCid: string): Promise<void> {
+  const clean = text.replace(/[*_`#>~[\]]/g, '').trim();
+  if (!clean || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+  try {
+    const { isTtsConfigured, speakUserTts } = await import('@/lib/ios/tts-client');
+    if (isTtsConfigured()) {
+      await speakUserTts({ text: clean, contactId: taCid, volume: 1 });
+      return;
+    }
+  } catch {
+    /* 语音 API 失败 → 内置朗读兜底 */
+  }
+  try {
+    const { speakBuiltin } = await import('@/lib/ios/builtin-voices');
+    const c = await getContact(taCid).catch(() => null);
+    const gender = (c?.gender ?? '').includes('男') ? ('male' as const) : ('female' as const);
+    await speakBuiltin({ text: clean, gender, volume: 1 });
+  } catch {
+    /* 全部失败：点评仍有文字气泡与聊天记录，不出声 */
+  }
+}
+
 // ---------------- 操控执行引擎 ----------------
 
 /** 中断令牌：takeBack 时置位，正在 sleep 的步骤立即苏醒并放弃后续 */
@@ -335,7 +411,10 @@ function controlSleep(ms: number): Promise<void> {
   });
 }
 
-/** 执行引擎主循环：逐步真实执行计划（浏览=真实打开 App；动作=真实数据落盘） */
+/** 执行引擎主循环：逐步真实执行计划（浏览=真实打开 App；动作=真实数据落盘）。
+ *  v4.9.106：一轮 steps 走完后不直接收工——把做过的事喂回 LLM 让 TA 再决策一轮
+ *  「追加还是收手」（机主令「翻完最在意的联系人后可追加第二轮」；最多追加
+ *  MAX_EXTRA_ROUNDS 轮，会话总时长 SESSION_HARD_MS 硬闸兜底） */
 async function runControlLoop(): Promise<void> {
   controlAborted = false;
   useRemoteIslandFlag.getState().setVisible(true);
@@ -352,15 +431,30 @@ async function runControlLoop(): Promise<void> {
   await controlSleep(1400);
   const owner = (await ownerRealNameFor('wx').catch(() => cachedOwnerName())) || ownerLabel();
   const all = await listContacts().catch(() => [] as ContactRecord[]);
-  for (let i = 0; i < (useReversePeek.getState().session?.steps.length ?? 0); i++) {
-    if (controlAborted) break;
+  let cursor = 0;
+  let extraRounds = 0;
+  while (!controlAborted) {
     const session = useReversePeek.getState().session;
     if (!session) break;
-    const step = session.steps[i];
+    // 当前计划已走完 → TA 合计要不要再翻一轮（v4.9.106 追加轮）
+    if (cursor >= session.steps.length) {
+      if (extraRounds >= MAX_EXTRA_ROUNDS || Date.now() - session.startedAt > SESSION_HARD_MS) break;
+      extraRounds += 1;
+      useReversePeek.getState().update({ doing: '还有点不放心，合计要不要再翻翻…' });
+      const more = await fetchContinueSteps(session, cursor).catch(() => null);
+      if (controlAborted) break;
+      if (!more || more.length === 0) break; // TA 说翻够了
+      const cur = useReversePeek.getState().session;
+      if (!cur) break;
+      useReversePeek.getState().update({ steps: [...cur.steps, ...more] });
+      await controlSleep(1600 + Math.floor(Math.random() * 1200));
+      continue;
+    }
+    const step = session.steps[cursor];
     // 上一步此时才算「完成」入 logs（当前步只显示在 doing——大窗「正在」与清单不会同现重复）
-    const prevDoing = i > 0 ? session.steps[i - 1].doing : null;
+    const prevDoing = cursor > 0 ? session.steps[cursor - 1].doing : null;
     useReversePeek.getState().update({
-      stepIndex: i,
+      stepIndex: cursor,
       doing: step.doing,
       ...(prevDoing ? { logs: [...session.logs, prevDoing].slice(-8) } : {}),
     });
@@ -373,12 +467,63 @@ async function runControlLoop(): Promise<void> {
     if (step.comment && !controlAborted) {
       await deliverComment(step.comment);
     }
-    if (i < (useReversePeek.getState().session?.steps.length ?? 0) - 1 && !controlAborted) {
+    cursor += 1;
+    if (!controlAborted && cursor < (useReversePeek.getState().session?.steps.length ?? 0)) {
       await controlSleep(2800 + Math.floor(Math.random() * 2400));
     }
   }
   if (controlAborted) return; // takeBack 已自行 finish
   useReversePeek.getState().finish('done');
+}
+
+/** v4.9.106 追加轮决策：把这轮做过的事/点评/手机概况喂回 /api/reverse-peek（mode='continue'），
+ *  TA 以人设决定 continue（给追加 steps——客户端照旧 cid 落地解析清洗）或 stop（返回 null） */
+async function fetchContinueSteps(
+  session: ReverseSession,
+  done: number,
+): Promise<ReverseStep[] | null> {
+  const contact = await getContact(session.contactId).catch(() => null);
+  if (!contact || contact.kind === 'user') return null;
+  const owner = (await ownerRealNameFor('wx').catch(() => cachedOwnerName())) || ownerLabel();
+  const doneSummary = session.steps
+    .slice(0, done)
+    .map((s, i) => `${i + 1}. ${s.doing}${s.comment ? `（你说：「${s.comment}」）` : ''}`)
+    .join('\n');
+  const recentChats: { app: string; text: string; time: string; role: 'user' | 'assistant' }[] = [];
+  try {
+    const core = await import('@/components/apps/wx-app/core');
+    for (const m of core.loadMsgs(contact.id).slice(-6)) {
+      recentChats.push({
+        app: '微信',
+        text: (m.content || '').slice(0, 60),
+        time: new Date(m.time || Date.now()).toLocaleString('zh-CN', { hour12: false }).slice(5, 16),
+        role: m.role === 'me' ? 'user' : 'assistant',
+      });
+    }
+  } catch { /* 摘要失败不阻塞追加决策 */ }
+  let npcExtra: Record<string, unknown> | null = null;
+  try {
+    const all = await listContacts().catch(() => [] as ContactRecord[]);
+    const m = await import('@/lib/ios/npc-bond');
+    npcExtra = m.buildNpcPromptExtra(contact, all) as unknown as Record<string, unknown> | null;
+  } catch { /* 配角圈失败不阻塞 */ }
+  const digest = await buildOwnerPhoneDigest(contact.id, owner);
+  const decision = await callReversePeekApi({
+    contact: { ...contact, ...(npcExtra ?? {}) },
+    userRealName: owner,
+    recentChats,
+    digest,
+    memBlock: memChatRecallBlock(contact.id, 'wx', '判断要不要继续深挖对象的手机'),
+    moodBlock: buildDynamicStateBlocks(contact.id, { userPresent: false }),
+    timeBlock: buildTimeAwareBlock({ regionHint: contact.region ?? undefined }),
+    now: new Date().toString(),
+    mode: 'continue',
+    doneSummary,
+  });
+  if (!decision || decision.action !== 'continue') return null;
+  const all = await listContacts().catch(() => [] as ContactRecord[]);
+  const steps = sanitizeReverseSteps(decision.steps, { contacts: all, ownerCid: contact.id });
+  return steps.length > 0 ? steps : null;
 }
 
 /** 点评消息投递：① 弹窗气泡实时给凡凡看 ② 真落进微信和 TA 的聊天记录（role peer 未读，操控结束翻聊天全都在） */
@@ -394,6 +539,11 @@ async function deliverComment(comment: string): Promise<void> {
     name: s.name,
     at: Date.now(),
   });
+  // v4.9.106 朗读档：气泡照弹，同时用 TA 的声音把这句点评说出来（机主令「TA 边操控边说话」）；
+  //  fire-and-forget——朗读在后台自己播，不拖慢操控节奏
+  if (useReverseCommentVoice.getState().voice) {
+    void speakReverseComment(text, s.contactId).catch(() => undefined);
+  }
   try {
     const core = await import('@/components/apps/wx-app/core');
     const next = [
@@ -603,7 +753,17 @@ export async function resolveReversePeeker(): Promise<ContactRecord | null> {
 
 async function buildOwnerPhoneDigest(ownerCid: string, ownerName: string): Promise<string> {
   const all = await listContacts().catch(() => [] as ContactRecord[]);
-  const others = all.filter((c) => c.kind !== 'user' && c.id !== ownerCid).slice(0, 12);
+  // v4.9.106：TA 自己开的小号不是「TA 手机的陌生人」——从概况里剔除，防决策 LLM 把它当可疑对象翻
+  let altCid: string | null = null;
+  try {
+    const alt = await import('./alt-account');
+    altCid = alt.loadAltAccountState()?.altCid ?? null;
+  } catch {
+    /* 小号模块异常不影响概况 */
+  }
+  const others = all
+    .filter((c) => c.kind !== 'user' && c.id !== ownerCid && c.id !== altCid)
+    .slice(0, 12);
   const core = await import('@/components/apps/wx-app/core');
   const lines: string[] = [];
   for (const c of others) {
@@ -670,7 +830,10 @@ async function callReversePeekApi(payload: Record<string, unknown>): Promise<Rev
     });
     if (!res.ok) return null;
     const data = (await res.json()) as ReverseDecision;
-    if (data?.action !== 'ask' && data?.action !== 'wait') return null;
+    // v4.9.106：decide/continue 两种模式共用本口（action 四态都合法，调用方自行分流）
+    if (data?.action !== 'ask' && data?.action !== 'wait' && data?.action !== 'continue' && data?.action !== 'stop') {
+      return null;
+    }
     return data;
   } catch {
     return null;
@@ -806,7 +969,7 @@ export function sanitizeReverseSteps(
   if (!Array.isArray(raw)) return [{ kind: 'browse', app: 'wechat', doing: '翻看你的微信' }];
   const clean = (v: unknown, n: number): string =>
     typeof v === 'string' ? v.replace(/[*_`#>~[\]]/g, '').trim().slice(0, n) : '';
-  for (const item of raw.slice(0, 8)) {
+  for (const item of raw.slice(0, REVERSE_STEP_CAP)) {
     if (!item || typeof item !== 'object') continue;
     const r = item as Record<string, unknown>;
     const doing = clean(r.doing, 24);

@@ -34,6 +34,8 @@ import {
   ShieldCheck,
   Smartphone,
   Sparkles,
+  VenetianMask,
+  Volume2,
 } from 'lucide-react';
 import { ChatToggle } from './chat-settings';
 import { useChatSkin } from '@/lib/ios/chat-skin';
@@ -146,6 +148,28 @@ export function PerceptionSettingsPage({
     let alive = true;
     void import('@/lib/ios/reverse-peek').then((m) => {
       if (alive) setRpOn(m.isReversePeekEnabled());
+    }).catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+  // v4.9.106 点评语音朗读（TA 操控时边看边开口说话；关闭=只弹文字气泡）
+  const [rvOn, setRvOn] = useState(true);
+  useEffect(() => {
+    let alive = true;
+    void import('@/lib/ios/reverse-peek').then((m) => {
+      if (alive) setRvOn(m.useReverseCommentVoice.getState().voice);
+    }).catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+  // v4.9.106 TA 小号暗牌（被删/被拉黑后用小号加回；吃醋/怀疑时用小号试探）
+  const [altOn, setAltOn] = useState(true);
+  useEffect(() => {
+    let alive = true;
+    void import('@/lib/ios/alt-account').then((m) => {
+      if (alive) setAltOn(m.isAltAccountEnabled());
     }).catch(() => {});
     return () => {
       alive = false;
@@ -281,6 +305,38 @@ export function PerceptionSettingsPage({
             }}
             accent={accent}
             testId="settings-perception-reverse-peek"
+          />
+          <div className={`border-t ${dividerCls}`} />
+          {/* v4.9.106 点评语音朗读（机主令「点评接入语音朗读，用户可以选择朗读或者文字」） */}
+          <ToggleRow
+            icon={<Volume2 size={I.size} strokeWidth={I.strokeWidth} />}
+            title="TA 点评开口说话"
+            desc="操控时 TA 边看边把点评读出声（关闭=只弹文字气泡）"
+            on={rvOn}
+            onChange={(v) => {
+              setRvOn(v);
+              void import('@/lib/ios/reverse-peek')
+                .then((m) => m.useReverseCommentVoice.getState().set(v))
+                .catch(() => {});
+            }}
+            accent={accent}
+            testId="settings-perception-reverse-voice"
+          />
+          <div className={`border-t ${dividerCls}`} />
+          {/* v4.9.106 小号暗牌（机主令「被删拉黑后开小号加我；吃醋怀疑时用小号试探」） */}
+          <ToggleRow
+            icon={<VenetianMask size={I.size} strokeWidth={I.strokeWidth} />}
+            title="TA 的小号暗牌"
+            desc="被你删除/拉黑断联后 TA 可用小号加回；吃醋/怀疑时也可能用小号试探你"
+            on={altOn}
+            onChange={(v) => {
+              setAltOn(v);
+              void import('@/lib/ios/alt-account')
+                .then((m) => m.setAltAccountEnabled(v))
+                .catch(() => {});
+            }}
+            accent={accent}
+            testId="settings-perception-alt-account"
           />
         </div>
 

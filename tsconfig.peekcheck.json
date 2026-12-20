@@ -24,6 +24,12 @@
     "src/lib/server-llm.ts",
     "src/app/api/phone-peek/route.ts",
     "src/app/api/phone-peek/live/route.ts",
-    "src/app/api/reverse-peek/route.ts"
+    "src/app/api/reverse-peek/route.ts",
+    "src/components/ios/ReverseCommentLayer.tsx",
+    "src/lib/ios/alt-account.ts",
+    "src/lib/ios/friend-state.ts",
+    "src/lib/ios/block-state.ts",
+    "src/lib/ios/contacts-store.ts",
+    "src/app/api/alt-account/route.ts"
   ]
 }
