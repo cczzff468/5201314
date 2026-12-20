@@ -11,6 +11,7 @@ import { useSettings, type BatteryPercentMode } from '@/lib/ios/store';
 // 千行级模块拖进首屏 bundle；MusicIsland 写入时双写同步）
 import { useMusicIslandVisible } from '@/lib/ios/music-island-flag';
 import { useMtIsland } from '@/lib/ios/mt-island-store';
+import { useRemoteIslandFlag } from '@/lib/ios/remote-island-flag';
 import { useTbIsland } from '@/lib/ios/tb-island-store';
 
 function SignalBars() {
@@ -373,9 +374,11 @@ export default function StatusBar({ forceLight }: { forceLight?: boolean } = {})
   const musicIslandVisible = useMusicIslandVisible();
   const mtIslandVisible = useMtIsland((s) => s.visible);
   const tbIslandVisible = useTbIsland((s) => s.visible);
-  // 音乐灵动岛：仅隐藏信号（第二十三轮口径）；美团/淘宝配送灵动岛：信号 + WiFi 一起隐藏，仅保留电量（最新反馈）
-  const hideSignal = musicIslandVisible || mtIslandVisible || tbIslandVisible;
-  const hideWifi = mtIslandVisible || tbIslandVisible;
+  // v4.9.104 远程操控灵动岛：同美团/淘宝口径（信号 + WiFi 一起隐藏，仅保留电量）
+  const remoteIslandVisible = useRemoteIslandFlag((s) => s.visible);
+  // 音乐灵动岛：仅隐藏信号（第二十三轮口径）；美团/淘宝配送/远程操控灵动岛：信号 + WiFi 一起隐藏，仅保留电量（最新反馈）
+  const hideSignal = musicIslandVisible || mtIslandVisible || tbIslandVisible || remoteIslandVisible;
+  const hideWifi = mtIslandVisible || tbIslandVisible || remoteIslandVisible;
   // v2.4.12 电量详情弹窗开关（点状态栏电池图标）
   const [batteryOpen, setBatteryOpen] = useState(false);
   const closeBatteryDetail = useCallback(() => setBatteryOpen(false), []);

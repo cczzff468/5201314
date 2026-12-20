@@ -121,6 +121,12 @@ const InCallIsland = dynamic(() => import('./InCallIsland'), { ssr: false });
 const MeituanIsland = dynamic(() => import('./MeituanIsland'), { ssr: false });
 const TaobaoIsland = dynamic(() => import('./TaobaoIsland'), { ssr: false });
 
+// v4.9.104 反向查手机：机主主动请求查看凡凡手机（请求弹窗 z-[92] + 远程操控灵动岛 z-[82]
+// （TA 头像+正在远程操控+绿点，点击展开大窗可随时夺回）+ 全局调度 Watcher
+const ReversePeekRequestLayer = dynamic(() => import('./ReversePeekRequestLayer'), { ssr: false });
+const RemoteControlIsland = dynamic(() => import('./RemoteControlIsland'), { ssr: false });
+const ReversePeekWatcher = dynamic(() => import('./ReversePeekWatcher'), { ssr: false });
+
 // 全局语音通话层（全屏通话页 + 悬浮小窗）：懒加载，仅在通话会话存在时渲染内容
 const GlobalCallLayer = dynamic(() => import('./GlobalCallLayer'), { ssr: false });
 
@@ -1065,6 +1071,15 @@ export default function PhoneShell() {
             点胶囊回通话页；来电响铃期间不显示（来电横幅 z-94 占岛） */}
         {layersReady && <InCallIsland />}
 
+        {/* v4.9.104 反向查手机·远程操控灵动岛（z-82）：TA 操控期间常驻黑胶囊
+            （头像+「正在远程操控…」+绿点），点击展开大窗（实时在做什么+最近动作+夺回手机钮）；
+            操控期间 App 上有一层透明拦截层（点屏幕=展开大窗，引导夺回入口） */}
+        {layersReady && <RemoteControlIsland />}
+
+        {/* v4.9.104 反向查手机·请求弹窗（z-92）：「xx想查看你的手机」+ TA 按人设说的一句话
+            + 拒绝/同意两钮；45s 无响应自动拒绝 */}
+        {layersReady && <ReversePeekRequestLayer />}
+
         {/* 美团外卖灵动岛（z-82：同锚位盖住音乐灵动岛 z-81，低于聊天通知 z-93；
             小窗常驻（骑手+送货中+剩余分钟），状态变化大窗 5 秒，点大窗进订单详情） */}
         {layersReady && <MeituanIsland />}
@@ -1100,6 +1115,10 @@ export default function PhoneShell() {
 
             {/* AI 主动来电全局调度：根据人设/聊天内容/时间自主决策并真正拨打（接听/拒接/超时走全局来电层） */}
             <ProactiveCallWatcher />
+
+            {/* v4.9.104 反向查手机全局调度：机主按人设/记忆/当前事件/心情主动请求查看凡凡手机
+                （请求弹窗→同意后远程操控灵动岛→随时夺回；深夜/冷却/每日上限守卫全在 lib tick） */}
+            <ReversePeekWatcher />
 
             {/* AI 主动发消息全局调度：定时/事件/自主/自然语言提醒四类触发，到点 AI 主动给用户发消息（App 不打开也生效） */}
             <ProactiveMsgWatcher />
