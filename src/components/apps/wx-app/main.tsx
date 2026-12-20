@@ -70,7 +70,7 @@ import { BranchDeleteConfirmDialog } from '../branch-dialog';
 import { WxServices } from '../wechat-wallet';
 
 import { ChatPage } from './chat-page';
-import { FRIEND_POST_TEMPLATES, LS_CHAT_HIDDEN, WxFriendReq, WxMoment, WxMsg, WxUser, fmtListTime, initialOf, loadMoments, loadMsgs, loadReqs, loadStrList, meAsContact, readPreview, saveMsgs, saveStrList, uid, wxUnreads } from './core';
+import { FRIEND_POST_TEMPLATES, LS_CHAT_HIDDEN, WxFriendReq, WxMoment, WxMsg, WxUser, fmtListTime, initialOf, loadMoments, loadMsgs, loadReqs, loadStrList, meAsContact, readPreview, saveMsgs, saveStrList, takeWxPendingPage, uid, wxUnreads } from './core';
 import { ComposeMomentsPage, MomentsPage } from './moments';
 import { AddFriendPage, ApplyFriendPage, FriendDetailPage, FriendReqDetailPage, NewFriendsPage, ProfilePage, WxAccountSwitchPage, WxFavoritesPage, WxLookPage, WxSearchPage, WxSettingsPage } from './pages';
 // v22 接入真机微信迁到 设置 → 云端助手 → 真机接入（wx-app/connect 不再由本文件引用）
@@ -686,6 +686,24 @@ export function MainScreen({
     window.addEventListener(ISLAND_NAV_EVENT, consume);
     return () => window.removeEventListener(ISLAND_NAV_EVENT, consume);
   }, [contacts]);
+
+  // v4.9.105 反向查机·微信内页深链：外部 requestWxPage('services'|'favorites') 请求直达内页。
+  // 已挂载时走 'wx-open-page' 事件；未挂载时（switchToApp 刚拉起微信）挂载消费 pending ——
+  // 进内页前清干净会话/详情/群页态，别叠在聊天页上。
+  useEffect(() => {
+    const go = (p: 'services' | 'favorites'): void => {
+      setDetail(null);
+      setGroupPage(null);
+      setChatPeer(null);
+      setGroupPeer(null);
+      setPage(p);
+    };
+    const onEvent = (ev: Event): void => go((ev as CustomEvent<'services' | 'favorites'>).detail);
+    window.addEventListener('wx-open-page', onEvent);
+    const pending = takeWxPendingPage();
+    if (pending) go(pending);
+    return () => window.removeEventListener('wx-open-page', onEvent);
+  }, []);
 
   /** 好友（可聊天对象）：CHAR / NPC 中已添加微信好友的（微信好友独立，QQ/信息里添加的不算） */
   const friends = useMemo(

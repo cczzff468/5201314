@@ -123,8 +123,10 @@ const TaobaoIsland = dynamic(() => import('./TaobaoIsland'), { ssr: false });
 
 // v4.9.104 反向查手机：机主主动请求查看凡凡手机（请求弹窗 z-[92] + 远程操控灵动岛 z-[82]
 // （TA 头像+正在远程操控+绿点，点击展开大窗可随时夺回）+ 全局调度 Watcher
+// v4.9.105 实时点评：操控中 TA 边做边说的点评弹在岛下方（同时落进微信聊天记录）
 const ReversePeekRequestLayer = dynamic(() => import('./ReversePeekRequestLayer'), { ssr: false });
 const RemoteControlIsland = dynamic(() => import('./RemoteControlIsland'), { ssr: false });
+const ReverseCommentLayer = dynamic(() => import('./ReverseCommentLayer'), { ssr: false });
 const ReversePeekWatcher = dynamic(() => import('./ReversePeekWatcher'), { ssr: false });
 
 // 全局语音通话层（全屏通话页 + 悬浮小窗）：懒加载，仅在通话会话存在时渲染内容
@@ -1075,6 +1077,10 @@ export default function PhoneShell() {
             （头像+「正在远程操控…」+绿点），点击展开大窗（实时在做什么+最近动作+夺回手机钮）；
             操控期间 App 上有一层透明拦截层（点屏幕=展开大窗，引导夺回入口） */}
         {layersReady && <RemoteControlIsland />}
+
+        {/* v4.9.105 反向查机·实时点评气泡（z-80）：操控中 TA 对凡凡说的话弹在岛正下方，
+            同一句已真实落进微信和 TA 的聊天记录（操控完翻聊天全都在）；不挡任何点击 */}
+        {layersReady && <ReverseCommentLayer />}
 
         {/* v4.9.104 反向查手机·请求弹窗（z-92）：「xx想查看你的手机」+ TA 按人设说的一句话
             + 拒绝/同意两钮；45s 无响应自动拒绝 */}

@@ -9,6 +9,9 @@
  *   全部是真实落盘的数据变更，夺回手机后痕迹都在；
  * - 操控期间灵动岛常驻黑胶囊（TA 头像 + 「正在远程操控…」+ 绿点），点击展开大窗：
  *   大头像 + 正在做什么（实时）+ 最近动作 + 「夺回手机」红色大按钮（随时夺回）；
+ * - v4.9.105 实时点评：操控中 TA 每做完一步，把预写在该步的 comment（对凡凡说的一句实时点评）
+ *   弹在岛下方（微信风气泡）并真落进微信聊天记录（机主令「操控时对你发实时点评消息，弹窗，
+ *   然后聊天界面显示」）；
  * - 拒绝/完成后 TA 会在微信里自然提起（fireProactiveNudge 幂等链路）；
  * - 行动日志与正向查机共用一套（pushPeekAction(ownerCid, text, 'ta')）——
  *   注入 TA 真实聊天的 buildPeekAwarenessBlock 原样消费：TA 既知道你翻过 TA 的手机，
@@ -26,7 +29,7 @@ import { useUI, type AppId } from '@/lib/ios/store';
 import { useIncomingCall } from '@/lib/ios/incoming-call';
 import { useGlobalCall } from '@/lib/ios/global-call';
 import { listContacts, getContact, ownerRealNameFor, cachedOwnerName } from '@/lib/ios/contacts-store';
-import { avatarFor, displayNameOf, type ContactRecord } from '@/lib/contacts';
+import { avatarFor, displayNameOf, addressNameOf, contactNameVariants, type ContactRecord } from '@/lib/contacts';
 import { localDB, genId, type CallLogRecord } from '@/lib/ios/db';
 import { getActiveAccountIdFor } from '@/lib/ios/accounts';
 import { wxChatFlags } from '@/lib/chat-flags';
@@ -81,15 +84,17 @@ const BROWSE_DETAIL: Partial<Record<AppId, string>> = {
 };
 
 export type ReverseStep =
-  | { kind: 'browse'; app: AppId; doing: string }
-  | { kind: 'wx-open'; cid: string; doing: string }
-  | { kind: 'wx-send'; cid: string; text: string; doing: string }
-  | { kind: 'wx-remark'; cid: string; remark: string; doing: string }
-  | { kind: 'wx-unpin'; cid: string; doing: string }
-  | { kind: 'wx-delete'; cid: string; doing: string }
-  | { kind: 'wx-block'; cid: string; doing: string }
-  | { kind: 'call'; cid: string; durSec: number; doing: string }
-  | { kind: 'note'; title: string; text: string; doing: string };
+  | { kind: 'browse'; app: AppId; doing: string; comment?: string }
+  | { kind: 'browse-wallet'; doing: string; comment?: string }
+  | { kind: 'browse-favorites'; doing: string; comment?: string }
+  | { kind: 'wx-open'; cid: string; doing: string; comment?: string }
+  | { kind: 'wx-send'; cid: string; text: string; doing: string; comment?: string }
+  | { kind: 'wx-remark'; cid: string; remark: string; doing: string; comment?: string }
+  | { kind: 'wx-unpin'; cid: string; doing: string; comment?: string }
+  | { kind: 'wx-delete'; cid: string; doing: string; comment?: string }
+  | { kind: 'wx-block'; cid: string; doing: string; comment?: string }
+  | { kind: 'call'; cid: string; durSec: number; doing: string; comment?: string }
+  | { kind: 'note'; title: string; text: string; doing: string; comment?: string };
 
 export interface ReverseDecision {
   action: 'ask' | 'wait';
@@ -208,7 +213,8 @@ export const useReversePeek = create<ReversePeekState>((set, get) => ({
       session: {
         id: `rp-${Date.now()}`,
         contactId: contact.id,
-        name: displayNameOf(contact, 'wx') || contact.name,
+        // v4.9.105 命名红线：弹窗/岛/点评等系统文案一律真名（昵称永不入系统文案），无真名才回落显示名
+        name: addressNameOf(contact) || displayNameOf(contact, 'wx') || contact.name,
         avatar: avatarFor(contact, 'wx'),
         line: line.trim(),
         motive: motive.trim(),
@@ -265,12 +271,43 @@ export const useReversePeek = create<ReversePeekState>((set, get) => ({
     const s = get().session;
     set({ phase: 'idle', session: null });
     useRemoteIslandFlag.getState().setVisible(false);
+    useReverseComments.getState().clear();
     if (!s) return;
     if (how === 'done') {
       // 走完整轮：TA 主动发条微信自然收尾（看到啥想说的/吃醋/吐槽——按人设）
       void fireAfterMath('done', s.contactId).catch(() => {});
     }
   },
+}));
+
+// ---------------- 实时点评消息（操控中 TA 对凡凡说的话：弹窗 + 微信聊天落库） ----------------
+
+/** v4.9.105 机主令「让TA操控时对你发实时点评消息，弹窗，然后聊天界面显示」：
+ *  操控引擎每做完一步，把 LLM 预写在该步的 comment（TA 对凡凡说的实时点评）——
+ *  ① 弹窗：岛下方微信风气泡实时给凡凡看（7s 自落，最多叠 2 条）；
+ *  ② 落库：真实写进微信和 TA 的聊天（role peer 未读）——操控完翻聊天记录全都在。 */
+export interface ReverseCommentItem {
+  id: string;
+  text: string;
+  avatar: string | null;
+  name: string;
+  at: number;
+}
+
+interface ReverseCommentsState {
+  /** 当前挂在屏上的点评气泡（最多 2 条，逐条 7s 自动落） */
+  list: ReverseCommentItem[];
+  push: (c: ReverseCommentItem) => void;
+  clear: () => void;
+}
+
+export const useReverseComments = create<ReverseCommentsState>((set, get) => ({
+  list: [],
+  push: (c) => {
+    set({ list: [...get().list, c].slice(-2) });
+    window.setTimeout(() => set({ list: get().list.filter((x) => x.id !== c.id) }), 7_000);
+  },
+  clear: () => set({ list: [] }),
 }));
 
 // ---------------- 操控执行引擎 ----------------
@@ -332,12 +369,42 @@ async function runControlLoop(): Promise<void> {
     } catch {
       /* 单步失败不中断整轮（操控要稳） */
     }
+    // v4.9.105 实时点评：这一步做完，TA 把刚才看到的对着凡凡说一句（弹窗 + 微信聊天落库）
+    if (step.comment && !controlAborted) {
+      await deliverComment(step.comment);
+    }
     if (i < (useReversePeek.getState().session?.steps.length ?? 0) - 1 && !controlAborted) {
       await controlSleep(2800 + Math.floor(Math.random() * 2400));
     }
   }
   if (controlAborted) return; // takeBack 已自行 finish
   useReversePeek.getState().finish('done');
+}
+
+/** 点评消息投递：① 弹窗气泡实时给凡凡看 ② 真落进微信和 TA 的聊天记录（role peer 未读，操控结束翻聊天全都在） */
+async function deliverComment(comment: string): Promise<void> {
+  const text = comment.trim().slice(0, 60);
+  if (!text) return;
+  const s = useReversePeek.getState().session;
+  if (!s) return;
+  useReverseComments.getState().push({
+    id: `rc-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    text,
+    avatar: s.avatar,
+    name: s.name,
+    at: Date.now(),
+  });
+  try {
+    const core = await import('@/components/apps/wx-app/core');
+    const next = [
+      ...core.loadMsgs(s.contactId),
+      { id: core.uid(), role: 'peer' as const, content: text, time: Date.now(), unread: true },
+    ];
+    core.saveMsgs(s.contactId, next);
+    core.wxSessionMsgs.commit(s.contactId, next); // 若正开着聊天页，实时看到 TA 说话
+  } catch {
+    /* 落库失败不阻塞操控 */
+  }
 }
 
 /** 单步执行：浏览类真实打开 App；动作类真实落盘数据变更 + 行动日志 */
@@ -355,11 +422,36 @@ async function doStep(step: ReverseStep, owner: string, all: ContactRecord[]): P
       pushPeekAction(ownerCid, `打开了${owner}的「${BROWSE_APPS[app]}」${BROWSE_DETAIL[app] ?? '，翻看了一番'}`, 'ta');
       break;
     }
+    case 'browse-wallet': {
+      // v4.9.105：TA 真实打开凡凡微信的「服务」钱包页（看零钱/账单——机主令「他可以看我的钱包」）
+      const core = await import('@/components/apps/wx-app/core');
+      core.requestWxPage('services');
+      useUI.getState().switchToApp('wechat', 'ai');
+      pushPeekAction(ownerCid, `打开了${owner}的微信钱包，看了看零钱和账单`, 'ta');
+      break;
+    }
+    case 'browse-favorites': {
+      // v4.9.105：TA 真实打开凡凡微信的「收藏」页（机主令「他可以看我的收藏」）
+      const core = await import('@/components/apps/wx-app/core');
+      core.requestWxPage('favorites');
+      useUI.getState().switchToApp('wechat', 'ai');
+      pushPeekAction(ownerCid, `翻了翻${owner}的微信收藏`, 'ta');
+      break;
+    }
     case 'wx-open': {
       const target = targetOf(step.cid);
       if (!target) return;
       const core = await import('@/components/apps/wx-app/core');
-      if (core.loadMsgs(target.id).length === 0) return;
+      if (core.loadMsgs(target.id).length === 0) {
+        // v4.9.105：还没聊过——不装作翻到了，退化为翻微信总览，日志如实记（v4.9.104 旧版直接静默跳步）
+        useUI.getState().switchToApp('wechat', 'ai');
+        pushPeekAction(
+          ownerCid,
+          `想翻看${owner}和「${displayNameOf(target, 'wx') || target.name}」的聊天，但你们俩还没聊过天`,
+          'ta',
+        );
+        return;
+      }
       useUI.getState().setPendingChatContact(target.id);
       useUI.getState().switchToApp('wechat', 'ai');
       pushPeekAction(ownerCid, `翻看了${owner}和「${displayNameOf(target, 'wx') || target.name}」的聊天记录`, 'ta');
@@ -480,7 +572,7 @@ async function fireAfterMath(kind: 'declined' | 'done', ownerCid: string): Promi
   const acts = peekActionLines(ownerCid, 4);
   const ok = await fireProactiveNudge('wx', ownerCid, {
     dedupeKey: `rp-done-${ownerCid}-${new Date().toISOString().slice(0, 10)}`,
-    context: `你刚才远程操控翻看了${ownerLabel()}的手机，你做了这些：${acts.join('；')}。翻到的内容你都记得（聊天、照片、订单、备忘录……都看过什么你自己清楚）。按你的人设与心情主动在微信里发一条消息自然提起——可以吃醋/吃飞醋、吐槽、夸、撒娇、阴阳怪气，别罗列清单，一两句话就够`,
+    context: `你刚才远程操控翻看了${ownerLabel()}的手机，你做了这些：${acts.join('；')}。翻到的内容你都记得（聊天、照片、订单、备忘录……都看过什么你自己清楚）。操控中你已经边看边实时发过几句点评（都在你们聊天记录里），这条收尾别重复它们，接着最新那句往下说。按你的人设与心情主动发一条消息自然提起——可以吃醋/吃飞醋、吐槽、夸、撒娇、阴阳怪气，别罗列清单，一两句话就够`,
     dailyCap: 2,
   });
   if (!ok) console.warn('[reverse-peek] 收尾主动消息未投递（冷却/拉黑/生成失败之一）');
@@ -519,7 +611,7 @@ async function buildOwnerPhoneDigest(ownerCid: string, ownerName: string): Promi
     const last = msgs[msgs.length - 1];
     lines.push(
       `- id「${c.id}」名字「${displayNameOf(c, 'wx') || c.name}」（关系：${c.relation || c.relationToUser || '未标注'}）${
-        last ? `最近一条：${last.role === 'me' ? `${ownerName}说` : '对方说'}「${(last.content || '').slice(0, 30)}」` : '还没有聊天记录'
+        last ? `最近一条：${last.role === 'me' ? `${ownerName}说` : '对方说'}「${(last.content || '').slice(0, 36)}」` : '还没有聊天记录'
       }`,
     );
   }
@@ -528,6 +620,15 @@ async function buildOwnerPhoneDigest(ownerCid: string, ownerName: string): Promi
     localDB.count('photos').catch(() => 0),
     localDB.count('call-logs').catch(() => 0),
   ]);
+  // v4.9.105：顺手数一下订单/收藏的动静，让 LLM 知道这些 App 里有没有值得翻的
+  let ordersNote = '';
+  try {
+    const mt = kvGetRaw<unknown[]>('mt-orders');
+    const tb = kvGetRaw<unknown[]>('tb-orders');
+    const mtN = Array.isArray(mt) ? mt.length : 0;
+    const tbN = Array.isArray(tb) ? tb.length : 0;
+    if (mtN || tbN) ordersNote = `，美团订单 ${mtN} 笔、淘宝订单 ${tbN} 笔`;
+  } catch { /* 数不出来就算了 */ }
   let wallet = '';
   try {
     const w = kvGetRaw<{ balance?: number }>('wx-wallet');
@@ -545,7 +646,8 @@ async function buildOwnerPhoneDigest(ownerCid: string, ownerName: string): Promi
     `【${ownerName}（你的对象）的手机概况】`,
     `联系人 ${all.filter((c) => c.kind !== 'user').length} 位${lines.length > 0 ? '：' : ''}`,
     ...lines,
-    `备忘录 ${notes} 条、相册照片 ${photos} 张、通话记录 ${calls} 条${wallet}`,
+    `备忘录 ${notes} 条、相册照片 ${photos} 张、通话记录 ${calls} 条${wallet}${ordersNote}`,
+    `TA 手机里还能翻的：微信钱包（零钱/账单）、微信收藏、美团和淘宝的订单、浏览器历史、日历、提醒事项、闹钟、语音备忘录、文件。`,
     ...(intel.length > 0 ? [`TA 此刻的动静：${intel.join('；')}`] : []),
     ...(onMe.length > 0
       ? [`【TA 最近翻过你的手机】（礼尚往来，你此刻想不想翻回去可以参考这个）`, ...onMe.map((l) => `- ${l}`)]
@@ -648,7 +750,7 @@ export async function runReversePeekTick(opts?: { force?: boolean }): Promise<vo
       contact,
       line: decision.line,
       motive: decision.motive,
-      steps: sanitizeReverseSteps(decision.steps),
+      steps: sanitizeReverseSteps(decision.steps, { contacts: all, ownerCid: contact.id }),
     });
     if (!ok) writeLast(contact.id, true); // 弹窗没弹成（刚好被抢了）：记冷却防连续骚扰
   } catch {
@@ -667,8 +769,39 @@ export function armReversePeekDebug(): void {
 
 // ---------------- 计划校验（服务端清洗后的第二道客户端防线） ----------------
 
-/** 校验并裁剪 LLM 计划（kind 白名单 + 文本清洗 + 长度封顶）；空计划补一条「翻微信」兜底 */
-export function sanitizeReverseSteps(raw: unknown): ReverseStep[] {
+/** LLM 可能把 App 写成中文名——别名救回（browse 白名单的第二道宽容；v4.9.105） */
+const APP_ALIAS: Record<string, AppId> = {
+  微信: 'wechat', 相册: 'photos', 电话: 'phone', 联系人: 'contacts', 备忘录: 'notes',
+  浏览器: 'browser', 音乐: 'music', 美团: 'meituan', 淘宝: 'taobao', 信息: 'chat',
+  日历: 'calendar', 提醒事项: 'reminders', 时钟: 'clock', 闹钟: 'clock',
+  语音备忘录: 'recorder', 文件: 'files',
+};
+
+/** 校验并裁剪 LLM 计划（kind 白名单 + 文本清洗 + 长度封顶 + cid 落地解析）。
+ *  v4.9.105 加固（机主令「AI 为什么查了电话和联系人就不查了，都没点进微信联系人的聊天界面」）：
+ *  - opts.contacts 提供时 cid 先按 id 匹配、再按名字/昵称/备注兜底解析（LLM 把 id 写成名字也救得回来），
+ *    解析不到的动作类步骤整体丢弃（防幻觉操作不存在的人）；
+ *  - browse 的 app 接受中文别名；comment（实时点评）随步透传；
+ *  - 可用步不足 3 步时补「翻微信/翻相册」兜深——真人查岗不会只翻两下就完事；空计划兜底翻微信。 */
+export function sanitizeReverseSteps(
+  raw: unknown,
+  opts?: { contacts?: ContactRecord[]; ownerCid?: string },
+): ReverseStep[] {
+  const contacts = opts?.contacts ?? [];
+  const ownerCid = opts?.ownerCid ?? '';
+  /** cid 落地解析：id 精确匹配 → 名字/昵称/真名/备注任意一个精确匹配；解析不到返回空串（丢步防幻觉） */
+  const resolveCid = (rawCid: string): string => {
+    const s0 = rawCid.trim();
+    if (!s0) return '';
+    if (contacts.length === 0) return s0; // 无联系人上下文（旧调用方）：保持旧行为不拦截
+    const pool = contacts.filter((c) => c.kind !== 'user' && c.id !== ownerCid);
+    const byId = pool.find((c) => c.id === s0);
+    if (byId) return byId.id;
+    const byName = pool.find((c) =>
+      [...contactNameVariants(c), displayNameOf(c, 'wx')].some((v) => (v ?? '').trim() === s0),
+    );
+    return byName ? byName.id : '';
+  };
   const out: ReverseStep[] = [];
   if (!Array.isArray(raw)) return [{ kind: 'browse', app: 'wechat', doing: '翻看你的微信' }];
   const clean = (v: unknown, n: number): string =>
@@ -677,48 +810,68 @@ export function sanitizeReverseSteps(raw: unknown): ReverseStep[] {
     if (!item || typeof item !== 'object') continue;
     const r = item as Record<string, unknown>;
     const doing = clean(r.doing, 24);
-    const cid = clean(r.cid, 40);
+    const comment = clean(r.comment, 60);
+    const withComment = comment ? { comment } : {};
+    const cid = resolveCid(clean(r.cid, 40));
     switch (r.kind) {
       case 'browse': {
-        const app = clean(r.app, 20) as AppId;
-        if (BROWSE_APPS[app]) out.push({ kind: 'browse', app, doing: doing || `翻看你的${BROWSE_APPS[app]}` });
+        const key = clean(r.app, 20);
+        const app = (BROWSE_APPS[key as AppId] ? key : APP_ALIAS[key]) as AppId | undefined;
+        if (app && BROWSE_APPS[app]) {
+          out.push({ kind: 'browse', app, doing: doing || `翻看你的${BROWSE_APPS[app]}`, ...withComment });
+        }
         break;
       }
+      case 'browse-wallet':
+        out.push({ kind: 'browse-wallet', doing: doing || '翻看你的微信钱包', ...withComment });
+        break;
+      case 'browse-favorites':
+        out.push({ kind: 'browse-favorites', doing: doing || '翻看你的微信收藏', ...withComment });
+        break;
       case 'wx-open':
-        if (cid) out.push({ kind: 'wx-open', cid, doing: doing || '翻看一个聊天' });
+        if (cid) out.push({ kind: 'wx-open', cid, doing: doing || '翻看一个聊天', ...withComment });
         break;
       case 'wx-send': {
         const text = clean(r.text, 80);
-        if (cid && text) out.push({ kind: 'wx-send', cid, text, doing: doing || '用你的微信发消息' });
+        if (cid && text) out.push({ kind: 'wx-send', cid, text, doing: doing || '用你的微信发消息', ...withComment });
         break;
       }
       case 'wx-remark': {
         const remark = clean(r.remark, 16);
-        if (cid && remark) out.push({ kind: 'wx-remark', cid, remark, doing: doing || '改一个人的备注' });
+        if (cid && remark) out.push({ kind: 'wx-remark', cid, remark, doing: doing || '改一个人的备注', ...withComment });
         break;
       }
       case 'wx-unpin':
-        if (cid) out.push({ kind: 'wx-unpin', cid, doing: doing || '取消一个聊天的置顶' });
+        if (cid) out.push({ kind: 'wx-unpin', cid, doing: doing || '取消一个聊天的置顶', ...withComment });
         break;
       case 'wx-delete':
-        if (cid) out.push({ kind: 'wx-delete', cid, doing: doing || '删除一个好友' });
+        if (cid) out.push({ kind: 'wx-delete', cid, doing: doing || '删除一个好友', ...withComment });
         break;
       case 'wx-block':
-        if (cid) out.push({ kind: 'wx-block', cid, doing: doing || '拉黑一个人' });
+        if (cid) out.push({ kind: 'wx-block', cid, doing: doing || '拉黑一个人', ...withComment });
         break;
       case 'call': {
         const durSec = Math.min(240, Math.max(20, Math.round(Number(r.durSec) || 60)));
-        if (cid) out.push({ kind: 'call', cid, durSec, doing: doing || '给一个人打电话' });
+        if (cid) out.push({ kind: 'call', cid, durSec, doing: doing || '给一个人打电话', ...withComment });
         break;
       }
       case 'note': {
         const title = clean(r.title, 40);
         const text = clean(r.text, 200);
-        if (title || text) out.push({ kind: 'note', title: title || '（无标题）', text, doing: doing || '在备忘录写一条' });
+        if (title || text) out.push({ kind: 'note', title: title || '（无标题）', text, doing: doing || '在备忘录写一条', ...withComment });
         break;
       }
       default:
         break;
+    }
+  }
+  // 兜深：可用步不足 3 步时补浏览步骤（v4.9.104 病根之一：LLM 偶发只给 2 步浅层计划）
+  if (out.length > 0 && out.length < 3) {
+    if (!out.some((s) => s.kind === 'browse' && s.app === 'wechat')) {
+      out.push({ kind: 'browse', app: 'wechat', doing: '翻看你的微信' });
+    }
+    if (out.length < 3 && !out.some((s) => s.kind === 'browse' && s.app === 'photos')) {
+      out.push({ kind: 'browse', app: 'photos', doing: '翻看你的相册' });
     }
   }
   if (out.length === 0) return [{ kind: 'browse', app: 'wechat', doing: '翻看你的微信' }];
