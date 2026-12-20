@@ -264,8 +264,11 @@ async function enterPeek(page, contactName) {
     await page.waitForTimeout(1000);
   };
   const backHome = async () => {
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < 12; i++) {
       if ((await peekWin.getByRole('button', { name: '搜索 TA 的应用' }).count()) > 0) return;
+      /* v4.9.100 完成弹窗（取消/去看看）盖整屏——路上碰见先收掉再走 */
+      const popCancel = peekWin.locator('[data-testid="peek-done-popup-cancel"]');
+      if ((await popCancel.count()) > 0) { await popCancel.click({ timeout: 2000 }).catch(() => {}); await page.waitForTimeout(400); continue; }
       let clicked = false;
       for (const nm of ['返回 TA 主屏幕', '返回主屏幕', '返回会话列表', '返回发现页', '返回微信', '返回']) {
         const b = peekWin.getByRole('button', { name: nm, exact: true }).first();
@@ -276,16 +279,26 @@ async function enterPeek(page, contactName) {
         if ((await prefBack.count()) > 0) { await prefBack.click({ timeout: 2000 }).catch(() => {}); await page.waitForTimeout(350); }
       }
     }
+    if ((await peekWin.getByRole('button', { name: '搜索 TA 的应用' }).count()) === 0) {
+      const dbg = await peekWin.innerText().catch(() => '');
+      console.log('  [backHome stuck] ' + dbg.replace(/\n/g, ' | ').slice(0, 220));
+    }
   };
   return { peekWin, openTaApp, backHome };
 }
 
+/* v4.9.100 完成提示从绿胶囊升级成弹窗卡（取消/去看看）——读标签后点「取消」收掉再继续 */
 const waitNotice = async (peekWin, page, re, secs = 22) => {
   let notice = '';
   for (let i = 0; i < secs; i++) {
-    notice = await peekWin.locator('[data-testid="peek-done-notice"]').innerText().catch(() => '');
+    notice = await peekWin.locator('[data-testid="peek-done-popup-label"]').innerText().catch(() => '');
     if (notice) break;
     await page.waitForTimeout(1000);
+  }
+  if (notice) {
+    await peekWin.locator('[data-testid="peek-done-popup"]').count();
+    await peekWin.locator('[data-testid="peek-done-popup-cancel"]').click().catch(() => {});
+    await page.waitForTimeout(400);
   }
   return notice;
 };

@@ -84,8 +84,8 @@ function bubbleWidth(duration: number): number {
   return Math.min(240, 60 + d * 3);
 }
 
-/** 微信：用户指定公式 width = 65 + 时长 × 2.25，最长 60 秒封顶 200px（1s≈67px） */
-function wxBubbleWidth(duration: number): number {
+/** 微信：用户指定公式 width = 65 + 时长 × 2.25，最长 60 秒封顶 200px（1s≈67px）。v4.9.100 导出（查手机同款复用） */
+export function wxBubbleWidth(duration: number): number {
   const d = Math.max(1, Math.round(duration));
   return Math.min(200, 65 + d * 2.25);
 }
@@ -145,8 +145,8 @@ function VoiceWaveBars({ wave, active, playing, progress, count }: { wave: numbe
  * - 我方（发出的绿气泡）：水平镜像 → **弧线在左、菱形在右**（用户指定顺序「数字5″→圆弧→菱形」，
  *   菱形贴右缘尾巴一侧，真机同款）；实现用 CSS scaleX(-1) 镜像同一 SVG，两道弧线/菱形几何不变。
  * 播放中弧线从前往后一个一个出现（globals.css wx-voice-arc-seq），停止静态。
- */
-function WxVoiceIcon({ playing = false, mirrored = false }: { playing?: boolean; mirrored?: boolean }) {
+ * v4.9.100 导出：查手机 TA 手机里的语音气泡与机主同款几何（机主令「语音气泡跟机主的一样」） */
+export function WxVoiceIcon({ playing = false, mirrored = false }: { playing?: boolean; mirrored?: boolean }) {
   return (
     <svg
       xmlns="http://www.w3.org/2000/svg"
@@ -170,9 +170,9 @@ function WxVoiceIcon({ playing = false, mirrored = false }: { playing?: boolean;
   );
 }
 
-/** 微信真机同款时长文字（第九轮：黑色——跟随气泡文字色 currentColor，浅色模式纯黑）；13px，只显示数字 + ″（如 2″，用户指定参数） */
-function WxDuration({ label }: { label: string }) {
-  return <span className="shrink-0 text-[13px] leading-none tabular-nums text-current">{label}</span>;
+/** 微信真机同款时长文字（第九轮：黑色——跟随气泡文字色 currentColor，浅色模式纯黑）；13px，只显示数字 + ″（如 2″，用户指定参数）。v4.9.100 导出（查手机同款复用；可挂 testid 供 e2e 断言） */
+export function WxDuration({ label, testId }: { label: string; testId?: string }) {
+  return <span data-testid={testId} className="shrink-0 text-[13px] leading-none tabular-nums text-current">{label}</span>;
 }
 
 export function VoiceMsgBubble({

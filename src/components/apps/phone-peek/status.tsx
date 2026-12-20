@@ -122,9 +122,11 @@ const CARD =
   'rounded-[16px] bg-white p-4 shadow-[0_1px_3px_rgba(0,0,0,0.06),0_6px_16px_rgba(0,0,0,0.04)] dark:bg-[#1C1C1E]';
 const CHIP =
   'rounded-full bg-black/[0.05] px-2 py-0.5 text-[11px] font-medium text-foreground/70 dark:bg-white/10 dark:text-zinc-300';
-/** v4.9.99 主页毛玻璃胶囊卡（渐变彩底 + 彩色光斑透出磨砂白玻璃） */
+/** v4.9.100 机主令「健康主页再美化一下，变成灰白色」：渐变彩底与彩色光斑退役——
+ *  整页灰白（iOS systemGray6），卡片换纯白实底软阴影（灰底上毛玻璃透不出东西，
+ *  换成 Apple 健康同款白卡质感）；板块专属色只留在小图标与折线上（灰白底上更跳） */
 const GLASS =
-  'rounded-[22px] bg-white/55 ring-1 ring-white/70 shadow-[0_10px_30px_rgba(17,24,39,0.08),0_2px_8px_rgba(17,24,39,0.04)] backdrop-blur-2xl dark:bg-white/[0.06] dark:ring-white/[0.10]';
+  'rounded-[22px] bg-white ring-1 ring-black/[0.045] shadow-[0_2px_10px_rgba(17,24,39,0.05),0_8px_24px_rgba(17,24,39,0.04)] dark:bg-[#1C1C1E] dark:ring-white/[0.08]';
 
 /** 把 total 按哈希权重摊成 n 个点（主页迷你折线数据；同 id 同天稳定不跳） */
 function spreadSeries(id: string, key: string, total: number, n: number, salt: number): number[] {
@@ -385,20 +387,8 @@ export function PeekStatusPage({ ctx }: { ctx: PeekPageCtx }) {
 
   return (
     <div
-      className={`peek-page-in relative flex h-full w-full flex-col overflow-hidden text-foreground ${
-        tab === 'home'
-          ? 'bg-gradient-to-b from-[#FFEDEE] via-[#EEF1FD] to-[#E4F7F2] dark:from-[#1D1520] dark:via-[#121524] dark:to-[#0E1B1E]'
-          : 'bg-[#F2F2F7] dark:bg-[#0D0D0F]'
-      }`}
+      className="peek-page-in relative flex h-full w-full flex-col overflow-hidden bg-[#F2F2F7] text-foreground dark:bg-[#0D0D0F]"
     >
-      {tab === 'home' ? (
-        <span className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
-          <span className="absolute -left-16 top-20 h-44 w-44 rounded-full bg-[#FF9EC6]/40 blur-3xl dark:bg-[#c2447a]/20" />
-          <span className="absolute -right-20 top-[38%] h-48 w-48 rounded-full bg-[#9DB2FF]/45 blur-3xl dark:bg-[#3d55b0]/20" />
-          <span className="absolute -bottom-12 left-1/4 h-40 w-40 rounded-full bg-[#8EE8D8]/40 blur-3xl dark:bg-[#1f7a6a]/20" />
-          <span className="absolute left-[58%] top-4 h-28 w-28 rounded-full bg-[#FFD9A0]/40 blur-3xl dark:bg-[#8a5a20]/20" />
-        </span>
-      ) : null}
       <TopBar label={titles[tab]} testid={`peek-status-topbar-${tab}`} />
       <main className="thin-scrollbar relative z-10 min-h-0 flex-1 overflow-y-auto overscroll-contain pb-[max(118px,calc(env(safe-area-inset-bottom)+92px))]">
         <PageBody />
@@ -514,7 +504,7 @@ function HomePage({
       <section className={`${GLASS} flex items-center gap-3.5 !p-4`} data-testid="peek-status-home-head">
         {avatar ? (
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={avatar} alt={charName} className="h-[54px] w-[54px] shrink-0 rounded-full object-cover ring-2 ring-white/80 dark:ring-white/20" />
+          <img src={avatar} alt={charName} className="h-[54px] w-[54px] shrink-0 rounded-full object-cover ring-2 ring-black/[0.06] dark:ring-white/15" />
         ) : (
           <DefaultAvatar size={54} />
         )}

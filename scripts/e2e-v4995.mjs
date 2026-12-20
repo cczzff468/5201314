@@ -427,13 +427,18 @@ async function main() {
         avatarCenterY: ar.top + ar.height / 2,
         bubbleBottom: bubble.getBoundingClientRect().bottom,
         avatarBottom: ar.bottom,
+        bubbleTop: bubble.getBoundingClientRect().top,
+        avatarTop: ar.top,
       };
     }).catch((e) => ({ found: false, err: String(e) }));
     t('长消息菱形尾巴存在（对方 -left-）', tailGeo.found === true, JSON.stringify(tailGeo).slice(0, 90));
     if (tailGeo.found) {
       const dy = Math.abs(tailGeo.tailCenterY - tailGeo.avatarCenterY);
       t('尾巴中心与头像中线对准（|dy|≤6px）', dy <= 6, `dy=${dy.toFixed(1)} tail=${(tailGeo.tailCenterY || 0).toFixed(1)} avatar=${(tailGeo.avatarCenterY || 0).toFixed(1)}`);
-      t('头像与气泡底部对齐（items-end 保持）', Math.abs(tailGeo.bubbleBottom - tailGeo.avatarBottom) <= 2, `bubbleBottom=${tailGeo.bubbleBottom} avatarBottom=${tailGeo.avatarBottom}`);
+      /* v4.9.96 起非 iOS 主题文字行顶对齐（气泡顶=头像顶，多行文字向下生长）——
+         底对齐断言随 items-end 一起退役，改验顶对齐 */
+      const dyTop = Math.abs(tailGeo.bubbleTop - tailGeo.avatarTop);
+      t('气泡顶与头像顶对齐（items-start，多行向下延伸）', dyTop <= 6, `dyTop=${dyTop.toFixed(1)} bubbleTop=${(tailGeo.bubbleTop || 0).toFixed(1)} avatarTop=${(tailGeo.avatarTop || 0).toFixed(1)}`);
     }
     await backHome();
 

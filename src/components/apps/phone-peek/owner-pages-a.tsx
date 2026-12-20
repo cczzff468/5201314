@@ -40,12 +40,17 @@ import {
 import {
   AlarmClock, AudioLines, CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp,
   Circle, CircleCheck, Clock, Globe, History, Hourglass, Info, ListTodo, MapPin,
-  PictureInPicture2, Play, Plus, RefreshCw, Repeat, Sparkles, Tag, Timer,
+  PictureInPicture2, Play, Plus, RefreshCw, Repeat, Sparkles, Square, Tag, Timer, X,
 } from 'lucide-react';
 import { BackToHome } from '@/components/ios/BackToHome';
 import { IOSNavBar } from '@/components/ios/IOSNavBar';
 import { Switch } from '@/components/ui/switch';
 import type { PeekAppCard } from '@/lib/phone-peek';
+// v4.9.100 机主令「提醒事项/闹钟/日历/语音备忘录也是这样（我添加的 TA 知道哪个是我加的）」：
+// 机主用 TA 手机加的条目存 kv（换一批不清）+ 行动日志同步记一笔
+import { loadPeekExtras, pushPeekAction, pushPeekExtra, type PeekOwnerExtra } from './peek-store';
+// v4.9.100 语音备忘录真录音（按住红钮录，松手存转写——机主同款录音链）
+import { useVoiceRecorder, type VoiceRecordResult } from '@/components/apps/voice-input';
 import {
   ACCENT, ACCENT_SOFT, BG, CARD, TEXT, TEXT_2, TEXT_3,
   formatDayShort, keyToDate, lunarBadge, todayKey, NavBar, NavTextButton,
@@ -57,6 +62,94 @@ import type { PeekPageCtx } from './pages';
 
 function pad2(n: number): string {
   return n.toString().padStart(2, '0');
+}
+
+/** v4.9.100 「机主加的」标记胶囊（蓝底——TA 的手机里一眼认出哪条是对象加的） */
+function OwnerAddChip({ ownerName }: { ownerName: string | null }) {
+  return (
+    <span className="shrink-0 rounded-full bg-[#007AFF]/12 px-1.5 py-[2px] text-[10px] font-semibold text-[#007AFF] dark:bg-[#0A84FF]/20 dark:text-[#0A84FF]">
+      {(ownerName || '机主').slice(0, 4)}加的
+    </span>
+  );
+}
+
+/** v4.9.100 机主添加小表单（底部弹层：主输入 + 次输入 + 保存/取消；提醒/闹钟/日历共用） */
+function PeekAddSheet({
+  open, appLabel, ownerName,
+  primary, setPrimary, primaryPlaceholder,
+  secondary, setSecondary, secondaryPlaceholder,
+  onSave, onCancel, saveLabel = '保存', testId,
+}: {
+  open: boolean;
+  appLabel: string;
+  ownerName: string | null;
+  primary: string;
+  setPrimary: (v: string) => void;
+  primaryPlaceholder: string;
+  secondary?: string;
+  setSecondary?: (v: string) => void;
+  secondaryPlaceholder?: string;
+  onSave: () => void;
+  onCancel: () => void;
+  saveLabel?: string;
+  testId?: string;
+}) {
+  if (!open) return null;
+  return (
+    <div
+      role="dialog"
+      aria-label={`给TA加一条${appLabel}`}
+      className="absolute inset-0 z-[80] flex items-end bg-black/40 backdrop-blur-sm"
+      onClick={onCancel}
+    >
+      <div
+        className="w-full rounded-t-[22px] bg-background px-4 pb-[calc(16px+env(safe-area-inset-bottom))] pt-4 shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-muted-foreground/25" aria-hidden="true" />
+        <p className="text-center text-[15.5px] font-semibold text-foreground">给 TA 加一条{appLabel}</p>
+        <p className="mt-0.5 text-center text-[11.5px] leading-relaxed text-muted-foreground">
+          用 TA 的手机写的，保存后带「{(ownerName || '机主').slice(0, 4)}加的」标记，TA 也会知道
+        </p>
+        <input
+          value={primary}
+          onChange={(e) => setPrimary(e.target.value)}
+          placeholder={primaryPlaceholder}
+          aria-label={primaryPlaceholder}
+          data-testid={testId ? `${testId}-primary` : undefined}
+          className="mt-3 h-11 w-full rounded-[12px] bg-muted px-3.5 text-[15.5px] text-foreground outline-none placeholder:text-muted-foreground/60"
+        />
+        {setSecondary ? (
+          <input
+            value={secondary ?? ''}
+            onChange={(e) => setSecondary(e.target.value)}
+            placeholder={secondaryPlaceholder ?? ''}
+            aria-label={secondaryPlaceholder ?? ''}
+            className="mt-2.5 h-11 w-full rounded-[12px] bg-muted px-3.5 text-[15.5px] text-foreground outline-none placeholder:text-muted-foreground/60"
+          />
+        ) : null}
+        <div className="mt-3.5 flex gap-2.5">
+          <button
+            type="button"
+            aria-label="取消"
+            onClick={onCancel}
+            className="h-12 flex-1 rounded-full bg-muted text-[15.5px] font-medium text-foreground transition active:scale-95"
+          >
+            取消
+          </button>
+          <button
+            type="button"
+            aria-label={saveLabel}
+            onClick={onSave}
+            data-testid={testId ? `${testId}-save` : undefined}
+            className="h-12 flex-1 rounded-full bg-[#007AFF] text-[15.5px] font-semibold text-white shadow-[0_6px_18px_rgba(0,122,255,0.3)] transition active:scale-95 dark:bg-[#0A84FF]"
+          >
+            {saveLabel}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 /** 骨架条（生成中占位） */
@@ -197,11 +290,41 @@ export function PeekCalendarPage({ ctx }: { ctx: PeekPageCtx }) {
   const [selectedKey, setSelectedKey] = useState(() => todayKey());
   /** 整页日程详情：正在看的日程下标（null = 停在月视图列表） */
   const [detailIdx, setDetailIdx] = useState<number | null>(null);
+  /* v4.9.100 机主令「日历也是这样（我添加的 TA 知道哪个是我加的）」：机主同款红底加号真能加——
+   *  新日程存 kv（换一批不清），列表里带「机主加的」标记，行动日志同步记一笔 */
+  const [calExtras, setCalExtras] = useState<PeekOwnerExtra[]>(() => {
+    try {
+      return loadPeekExtras(ctx.contact.id, 'calendar');
+    } catch {
+      return [];
+    }
+  });
+  const [calCompose, setCalCompose] = useState(false);
+  const [calWhat, setCalWhat] = useState('');
+  const [calWhen, setCalWhen] = useState('');
   const now = useMemo(() => new Date(), []);
   const y = now.getFullYear();
   const m = now.getMonth();
 
   useTaLazyGen(events.length, bootOk, busy, () => ctx.onRefresh('events'));
+
+  /** 保存机主加的日程（落 kv + 行动日志 + 上屏） */
+  const saveCalExtra = () => {
+    const what = calWhat.trim();
+    if (!what) {
+      showToast('写上日程内容再保存吧');
+      return;
+    }
+    try {
+      pushPeekExtra(ctx.contact.id, 'calendar', { title: what, text: calWhen.trim() || '今天' });
+      setCalExtras(loadPeekExtras(ctx.contact.id, 'calendar'));
+      pushPeekAction(ctx.contact.id, `在TA的日历里加了一条日程：“${what.slice(0, 24)}”`);
+    } catch { /* kv 异常不阻塞 */ }
+    setCalCompose(false);
+    setCalWhat('');
+    setCalWhen('');
+    showToast('已加进 TA 的日历，TA 会知道这条是你加的');
+  };
 
   const ev = detailIdx !== null ? events[detailIdx] : undefined;
   const evLoc = ev ? eventLocationOf(ev.what) : '';
@@ -386,8 +509,13 @@ export function PeekCalendarPage({ ctx }: { ctx: PeekPageCtx }) {
         <div className="flex shrink-0 items-center">
           <button
             type="button"
-            aria-label="新建日程（TA 的手机，看就好）"
-            onClick={() => showToast('TA 的日历就看一看，别帮 TA 加日程啦')}
+            aria-label="新建日程（用 TA 的手机加一条，TA 会知道是你加的）"
+            data-testid="peek-cal-add"
+            onClick={() => {
+              setCalWhat('');
+              setCalWhen('');
+              setCalCompose(true);
+            }}
             className="flex h-7 w-7 items-center justify-center rounded-full transition active:scale-95"
             style={{ backgroundColor: ACCENT_SOFT, color: ACCENT }}
           >
@@ -431,6 +559,39 @@ export function PeekCalendarPage({ ctx }: { ctx: PeekPageCtx }) {
           </div>
         ) : (
           <>
+            {calExtras.length > 0 && (
+              <>
+                <div className="mb-1.5 px-1 text-[12px]" style={{ color: TEXT_2 }}>
+                  {ctx.ownerName || '机主'}加的 · 共 {calExtras.length} 条
+                </div>
+                <div
+                  className="mb-2.5 overflow-hidden rounded-[14px]"
+                  style={{ backgroundColor: CARD, boxShadow: '0 1px 4px rgba(41,36,31,0.04)' }}
+                >
+                  <div className="divide-y" style={{ borderColor: 'rgba(41,36,31,0.05)' }}>
+                    {calExtras.map((e) => (
+                      <div key={e.id} className="flex w-full items-center gap-3 px-4 py-3 text-left">
+                        <span
+                          className="h-9 w-[3px] shrink-0 rounded-full"
+                          style={{ backgroundColor: ACCENT }}
+                        />
+                        <span className="min-w-0 flex-1">
+                          <span className="flex items-center gap-1.5">
+                            <span className="min-w-0 flex-1 truncate text-[15px] font-medium leading-tight" style={{ color: TEXT }}>
+                              {e.title}
+                            </span>
+                            <OwnerAddChip ownerName={ctx.ownerName} />
+                          </span>
+                          <span className="mt-0.5 block truncate text-[12px] leading-tight" style={{ color: TEXT_2 }}>
+                            {e.text || '今天'}
+                          </span>
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </>
+            )}
             <div className="mb-1.5 px-1 text-[12px]" style={{ color: TEXT_2 }}>
               TA 的近期日程 · 共 {events.length} 条
             </div>
@@ -478,6 +639,22 @@ export function PeekCalendarPage({ ctx }: { ctx: PeekPageCtx }) {
         </>
       )}
 
+      {/* v4.9.100 机主加日程表单（底部弹层） */}
+      <PeekAddSheet
+        open={calCompose}
+        appLabel="日程"
+        ownerName={ctx.ownerName}
+        primary={calWhat}
+        setPrimary={setCalWhat}
+        primaryPlaceholder="日程内容（如 周六一起看展）"
+        secondary={calWhen}
+        setSecondary={setCalWhen}
+        secondaryPlaceholder="时间（如 周六 14:00，不填就今天）"
+        onSave={saveCalExtra}
+        onCancel={() => setCalCompose(false)}
+        testId="peek-cal"
+      />
+
       {toastMsg && <PeekToast msg={toastMsg} />}
     </div>
   );
@@ -516,6 +693,36 @@ export function PeekRemindersPage({ ctx }: { ctx: PeekPageCtx }) {
   const [showCompleted, setShowCompleted] = useState(true);
   /** 整页提醒详情：正在看的提醒下标（null = 停在列表） */
   const [openIdx, setOpenIdx] = useState<number | null>(null);
+  /* v4.9.100 机主令「提醒事项也是这样（我添加的 TA 知道哪个是我加的）」：底部「新提醒」真能建——
+   *  存 kv（换一批不清），列表里带「机主加的」标记，行动日志同步记一笔 */
+  const [remExtras, setRemExtras] = useState<PeekOwnerExtra[]>(() => {
+    try {
+      return loadPeekExtras(ctx.contact.id, 'reminders');
+    } catch {
+      return [];
+    }
+  });
+  const [remCompose, setRemCompose] = useState(false);
+  const [remTitle, setRemTitle] = useState('');
+  const [remWhen, setRemWhen] = useState('');
+
+  /** 保存机主加的提醒（落 kv + 行动日志 + 上屏） */
+  const saveRemExtra = () => {
+    const t = remTitle.trim();
+    if (!t) {
+      showToast('写上要提醒什么再保存吧');
+      return;
+    }
+    try {
+      pushPeekExtra(ctx.contact.id, 'reminders', { title: t, text: remWhen.trim() || '今天' });
+      setRemExtras(loadPeekExtras(ctx.contact.id, 'reminders'));
+      pushPeekAction(ctx.contact.id, `在TA的提醒事项里加了一条：“${t.slice(0, 24)}”`);
+    } catch { /* kv 异常不阻塞 */ }
+    setRemCompose(false);
+    setRemTitle('');
+    setRemWhen('');
+    showToast('已加进 TA 的提醒事项，TA 会知道这条是你加的');
+  };
 
   useTaLazyGen(cards.length, bootOk, busy, () => ctx.onRefreshApp('reminders'));
 
@@ -728,6 +935,26 @@ export function PeekRemindersPage({ ctx }: { ctx: PeekPageCtx }) {
             </div>
           ) : (
             <div className="divide-y divide-border/60 overflow-hidden rounded-[20px] bg-white/60 shadow-[0_8px_28px_rgba(17,24,39,0.07)] ring-1 ring-white/70 backdrop-blur-2xl dark:bg-white/[0.06] dark:ring-white/[0.09]">
+              {/* v4.9.100 机主加的提醒（永远在最上，带标记） */}
+              {remExtras.map((e) => (
+                <div key={e.id} className="flex w-full items-start gap-3 py-2.5 pl-4 pr-3 text-left">
+                  <span
+                    aria-hidden="true"
+                    className="mt-[2px] flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-[1.5px] border-[#007AFF]/50 bg-[#007AFF]/10"
+                  >
+                    <Plus className="h-3 w-3 text-[#007AFF]" strokeWidth={3} />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <span className="min-w-0 flex-1 truncate text-[17px] leading-snug text-foreground">{e.title}</span>
+                      <OwnerAddChip ownerName={ctx.ownerName} />
+                    </div>
+                    <div className="mt-0.5 flex items-center gap-2">
+                      <span className="min-w-0 truncate text-[13px] leading-snug text-muted-foreground">{e.text || '今天'}</span>
+                    </div>
+                  </div>
+                </div>
+              ))}
               {pending.map(renderRow)}
               {completed.length > 0 ? (
                 <>
@@ -756,13 +983,18 @@ export function PeekRemindersPage({ ctx }: { ctx: PeekPageCtx }) {
       </div>
       )}
 
-      {/* 底部快速新建栏（机主同款视觉；TA 的手机只能看，点了给轻提示） */}
+      {/* 底部快速新建栏（机主同款视觉；v4.9.100 机主令「提醒事项也是这样」——真能给 TA 建） */}
       {!cur ? (
         <div className="absolute inset-x-4 bottom-[34px] z-30">
           <button
             type="button"
-            onClick={() => showToast('只能看 TA 的提醒，写不了')}
-            aria-label="新提醒（TA 的手机，看就好）"
+            onClick={() => {
+              setRemTitle('');
+              setRemWhen('');
+              setRemCompose(true);
+            }}
+            aria-label="新提醒（用 TA 的手机建一条，TA 会知道是你加的）"
+            data-testid="peek-rem-add"
             className="flex w-full items-center gap-3 rounded-full bg-white/60 px-4 py-3 shadow-[0_8px_28px_rgba(17,24,39,0.07)] ring-1 ring-white/70 backdrop-blur-2xl transition active:scale-[0.98] dark:bg-white/[0.06] dark:ring-white/[0.09]"
           >
             <Plus className="h-6 w-6 shrink-0 text-muted-foreground/70" strokeWidth={2} />
@@ -770,6 +1002,22 @@ export function PeekRemindersPage({ ctx }: { ctx: PeekPageCtx }) {
           </button>
         </div>
       ) : null}
+
+      {/* v4.9.100 机主加提醒表单（底部弹层） */}
+      <PeekAddSheet
+        open={remCompose}
+        appLabel="提醒"
+        ownerName={ctx.ownerName}
+        primary={remTitle}
+        setPrimary={setRemTitle}
+        primaryPlaceholder="要提醒 TA 什么（如 记得吃胃药）"
+        secondary={remWhen}
+        setSecondary={setRemWhen}
+        secondaryPlaceholder="到期时间（如 明天 9:00，不填就今天）"
+        onSave={saveRemExtra}
+        onCancel={() => setRemCompose(false)}
+        testId="peek-rem"
+      />
 
       {toastMsg && <PeekToast msg={toastMsg} />}
     </div>
@@ -1101,14 +1349,18 @@ function PeekAlarmDetailPage({ card, onBack }: { card: PeekAppCard; onBack: () =
   );
 }
 
-/** 闹钟 tab：TA 的闹钟卡片（44px 大时间 + 标签 + 机主同款 Switch；开关本地可切、纯展示态） */
+/** 闹钟 tab：TA 的闹钟卡片（44px 大时间 + 标签 + 机主同款 Switch；开关本地可切、纯展示态）。
+ *  v4.9.100 机主令「闹钟也是这样」：机主给 TA 加的闹钟排在最上（带「机主加的」标记，开关真管用） */
 function PeekAlarmsTab({
-  cards, busy, bootOk, onOpen,
+  cards, busy, bootOk, onOpen, extras, ownerName,
 }: {
   cards: PeekAppCard[];
   busy: boolean;
   bootOk: boolean;
   onOpen: (i: number) => void;
+  /** v4.9.100 机主加的闹钟（kv 持久化，换一批不清） */
+  extras: PeekOwnerExtra[];
+  ownerName: string | null;
 }) {
   /** 开关本地覆盖（纯展示态，不回写；换一批后自动复位）。
    *  复位按「内容签名」而不是数组引用触发——pack.apps.clock 未生成时上层每次渲染
@@ -1166,6 +1418,19 @@ function PeekAlarmsTab({
     <div className="relative flex h-full flex-col">
       <div className="thin-scrollbar flex-1 overflow-y-auto pb-[112px]">
         <div className={`mx-4 mt-1 divide-y divide-black/[0.05] overflow-hidden rounded-[24px] ${GLASS_CARD} dark:divide-white/[0.06]`}>
+          {/* v4.9.100 机主加的闹钟（最上；开关真管用） */}
+          {extras.map((e) => (
+            <div key={e.id} className="flex items-center gap-3 py-[18px] pl-5 pr-4">
+              <div className="min-w-0 flex-1 text-left">
+                <div className="flex items-center gap-2">
+                  <span className="truncate text-[44px] font-light leading-none tracking-tight tabular-nums">{e.title}</span>
+                  <OwnerAddChip ownerName={ownerName} />
+                </div>
+                <div className="mt-2 truncate text-[14px] leading-snug text-muted-foreground">{e.text || '闹钟'} · {(ownerName || '机主')}给 TA 加的</div>
+              </div>
+              <AlarmClock className="h-5 w-5 shrink-0 text-[#FF453A]/70" strokeWidth={1.8} aria-hidden="true" />
+            </div>
+          ))}
           {cards.map((c, i) => {
             const on = isOn(i, c.tag);
             return (
@@ -1299,12 +1564,47 @@ export function PeekClockPage({ ctx }: { ctx: PeekPageCtx }) {
   const [alarmIdx, setAlarmIdx] = useState<number | null>(null);
   /** 城市时钟页：世界时钟城市行点开的城市（null = 停在 tab 列表） */
   const [cityOpen, setCityOpen] = useState<PeekCity | null>(null);
+  /* v4.9.100 机主令「闹钟也是这样（我添加的 TA 知道哪个是我加的）」：闹钟 tab 右上「+」真能加——
+   *  存 kv（换一批不清），列表里带「机主加的」标记，行动日志同步记一笔 */
+  const [clockExtras, setClockExtras] = useState<PeekOwnerExtra[]>(() => {
+    try {
+      return loadPeekExtras(ctx.contact.id, 'clock');
+    } catch {
+      return [];
+    }
+  });
+  const [alarmCompose, setAlarmCompose] = useState(false);
+  const [alarmTime, setAlarmTime] = useState('');
+  const [alarmLabel, setAlarmLabel] = useState('');
   const [now, setNow] = useState(() => new Date());
   // 世界时钟的实时秒针：1s 一跳（仅世界时钟 tab 在用，详情页自带独立跳秒）
   useEffect(() => {
     const iv = window.setInterval(() => setNow(new Date()), 1000);
     return () => window.clearInterval(iv);
   }, []);
+
+  /** 保存机主加的闹钟（落 kv + 行动日志 + 上屏） */
+  const saveAlarmExtra = () => {
+    const t = alarmTime.trim();
+    if (!/^\d{1,2}:\d{2}$/.test(t)) {
+      showToast('闹钟时间写成 07:30 这样的');
+      return;
+    }
+    const [hh, mm] = t.split(':').map(Number);
+    if (hh > 23 || mm > 59) {
+      showToast('这个时间不存在哦');
+      return;
+    }
+    try {
+      pushPeekExtra(ctx.contact.id, 'clock', { title: `${pad2(hh)}:${pad2(mm)}`, text: alarmLabel.trim() || '闹钟' });
+      setClockExtras(loadPeekExtras(ctx.contact.id, 'clock'));
+      pushPeekAction(ctx.contact.id, `在TA的手机里加了一只${pad2(hh)}:${pad2(mm)}的闹钟${alarmLabel.trim() ? `（${alarmLabel.trim().slice(0, 12)}）` : ''}`);
+    } catch { /* kv 异常不阻塞 */ }
+    setAlarmCompose(false);
+    setAlarmTime('');
+    setAlarmLabel('');
+    showToast('已加进 TA 的闹钟，TA 会知道这只是你加的');
+  };
 
   useTaLazyGen(cards.length, bootOk, busy, () => ctx.onRefreshApp('clock'));
 
@@ -1345,20 +1645,37 @@ export function PeekClockPage({ ctx }: { ctx: PeekPageCtx }) {
         title={CLOCK_TABS[tab].label}
         left={<BackToHome className="static!" onClick={ctx.onBack} />}
         right={
-          <button
-            type="button"
-            aria-label="换一批 TA 的闹钟"
-            disabled={busy}
-            onClick={() => ctx.onRefreshApp('clock')}
-            className="text-foreground transition-opacity active:opacity-50 disabled:opacity-40"
-          >
-            <RefreshCw className={`h-6 w-6 ${busy ? 'animate-spin' : ''}`} />
-          </button>
+          <>
+            {tab === 1 ? (
+              <button
+                type="button"
+                aria-label="给 TA 加一只闹钟"
+                data-testid="peek-clock-add"
+                onClick={() => {
+                  setAlarmTime('');
+                  setAlarmLabel('');
+                  setAlarmCompose(true);
+                }}
+                className="mr-1.5 text-foreground transition-opacity active:opacity-50"
+              >
+                <Plus className="h-6 w-6" strokeWidth={2.2} />
+              </button>
+            ) : null}
+            <button
+              type="button"
+              aria-label="换一批 TA 的闹钟"
+              disabled={busy}
+              onClick={() => ctx.onRefreshApp('clock')}
+              className="text-foreground transition-opacity active:opacity-50 disabled:opacity-40"
+            >
+              <RefreshCw className={`h-6 w-6 ${busy ? 'animate-spin' : ''}`} />
+            </button>
+          </>
         }
       />
       <div className="relative flex-1 overflow-hidden">
         {tab === 0 ? <PeekWorldClockTab cities={cities} now={now} onOpenCity={setCityOpen} /> : null}
-        {tab === 1 ? <PeekAlarmsTab cards={cards} busy={busy} bootOk={bootOk} onOpen={setAlarmIdx} /> : null}
+        {tab === 1 ? <PeekAlarmsTab cards={cards} busy={busy} bootOk={bootOk} onOpen={setAlarmIdx} extras={clockExtras} ownerName={ctx.ownerName} /> : null}
         {tab === 2 ? <PeekStopwatchTab onDeny={deny} /> : null}
         {tab === 3 ? <PeekTimerTab onDeny={deny} /> : null}
       </div>
@@ -1392,12 +1709,28 @@ export function PeekClockPage({ ctx }: { ctx: PeekPageCtx }) {
       )}
 
       {toastMsg && <PeekToast msg={toastMsg} />}
+
+      {/* v4.9.100 机主加闹钟表单（底部弹层；仅闹钟 tab） */}
+      <PeekAddSheet
+        open={alarmCompose}
+        appLabel="闹钟"
+        ownerName={ctx.ownerName}
+        primary={alarmTime}
+        setPrimary={setAlarmTime}
+        primaryPlaceholder="时间（如 07:30）"
+        secondary={alarmLabel}
+        setSecondary={setAlarmLabel}
+        secondaryPlaceholder="标签（如 叫 TA 起床，可不填）"
+        onSave={saveAlarmExtra}
+        onCancel={() => setAlarmCompose(false)}
+        testId="peek-clock"
+      />
     </div>
   );
 }
 
 // ============================================================================
-// 语音备忘录（与机主语音备忘录同款：日期分组 + 白卡列表 + 底部录音舞台（展示态））
+// 语音备忘录（与机主语音备忘录同款：日期分组 + 白卡列表 + 底部录音舞台）
 // ============================================================================
 
 /** 相对时间文案 → 大致时间戳（口径同 pages.tsx 的 relTsOf，供按日期分组） */
@@ -1453,6 +1786,54 @@ function durationOfCard(c: PeekAppCard): string {
 /** 小波形竖条的确定性高度池（按行 index 轮转取高） */
 const WAVE_H = [10, 16, 8, 20, 12, 24, 9, 18, 14, 22];
 
+/** v4.9.100 机主录的那条的播放钮（音频不落盘——用系统语音念转写，再点停） */
+function RecorderExtraPlayBtn({ extra, small }: { extra: PeekOwnerExtra; small?: boolean }) {
+  const [playing, setPlaying] = useState(false);
+  useEffect(
+    () => () => {
+      try {
+        window.speechSynthesis?.cancel();
+      } catch { /* 无语音引擎 */ }
+    },
+    [],
+  );
+  const toggle = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    try {
+      const synth = window.speechSynthesis;
+      if (!synth) return;
+      if (playing) {
+        synth.cancel();
+        setPlaying(false);
+        return;
+      }
+      synth.cancel();
+      const u = new SpeechSynthesisUtterance((extra.text || '这段没听清说什么').trim());
+      u.lang = 'zh-CN';
+      u.onend = () => setPlaying(false);
+      u.onerror = () => setPlaying(false);
+      synth.speak(u);
+      setPlaying(true);
+    } catch { /* 无语音引擎：不出声 */ }
+  };
+  const size = small ? 'h-11 w-11' : 'h-14 w-14';
+  const icon = small ? 'ml-0.5 h-[18px] w-[18px]' : 'ml-0.5 h-[22px] w-[22px]';
+  return (
+    <button
+      type="button"
+      aria-label={playing ? '停止播放' : '播放（用系统语音念转写）'}
+      onClick={toggle}
+      className={`flex ${size} shrink-0 items-center justify-center rounded-full bg-[#007AFF]/10 text-[#007AFF] shadow-sm ring-1 ring-[#007AFF]/15 transition duration-150 active:scale-90 dark:bg-[#0A84FF]/20 dark:text-[#0A84FF]`}
+    >
+      {playing ? (
+        <Square className="h-4 w-4 fill-current" aria-hidden="true" />
+      ) : (
+        <Play className={icon} fill="currentColor" aria-hidden="true" />
+      )}
+    </button>
+  );
+}
+
 export function PeekRecorderPage({ ctx }: { ctx: PeekPageCtx }) {
   const cards = ctx.pack.apps?.recorder ?? [];
   const busy = ctx.busyApp === 'recorder';
@@ -1460,6 +1841,36 @@ export function PeekRecorderPage({ ctx }: { ctx: PeekPageCtx }) {
   const [toastMsg, showToast] = usePeekToast();
   /** 整页转写详情：正在看的录音下标（null = 停在列表） */
   const [openIdx, setOpenIdx] = useState<number | null>(null);
+  /* v4.9.100 机主令「语音备忘录也是这样（我添加的 TA 知道哪个是我加的）」：红钮真录音——
+   *  按住录、松手存（转写落 kv，音频不落盘重进后用系统语音念）；机主录的带「机主加的」标记，
+   *  排在最上；行动日志同步记一笔（TA 在真实聊天里知道对象往TA手机里录了什么） */
+  const [recExtras, setRecExtras] = useState<PeekOwnerExtra[]>(() => {
+    try {
+      return loadPeekExtras(ctx.contact.id, 'recorder');
+    } catch {
+      return [];
+    }
+  });
+  const [openExtra, setOpenExtra] = useState<PeekOwnerExtra | null>(null);
+  const [recordingNow, setRecordingNow] = useState(false);
+  const rec = useVoiceRecorder({
+    onResult: (r: VoiceRecordResult | null) => {
+      setRecordingNow(false);
+      if (!r) return; /* 上滑取消：不存 */
+      const text = (r.transcript ?? '').trim();
+      const title = text ? `${text.slice(0, 14)}${text.length > 14 ? '…' : ''}` : `新录音 ${new Date().getHours()}:${pad2(new Date().getMinutes())}`;
+      try {
+        pushPeekExtra(ctx.contact.id, 'recorder', { title, text, dur: r.duration });
+        setRecExtras(loadPeekExtras(ctx.contact.id, 'recorder'));
+        pushPeekAction(ctx.contact.id, `用TA的语音备忘录录了一段${r.duration}秒的话${text ? `：“${text.slice(0, 24)}”` : ''}`);
+      } catch { /* kv 异常不阻塞 */ }
+      showToast('已存进 TA 的语音备忘录，TA 会知道是你录的');
+    },
+    onStartError: (m) => {
+      setRecordingNow(false);
+      showToast(m);
+    },
+  });
 
   useTaLazyGen(cards.length, bootOk, busy, () => ctx.onRefreshApp('recorder'));
 
@@ -1483,7 +1894,47 @@ export function PeekRecorderPage({ ctx }: { ctx: PeekPageCtx }) {
 
   return (
     <div className="relative flex h-full w-full flex-col overflow-hidden bg-background pt-[54px] text-foreground">
-      {cur ? (
+      {/* v4.9.100 机主录的语音备忘录详情（同款版式：可播放（系统语音念转写）+ 转写全文 + 标记） */}
+      {openExtra ? (
+        <div className="peek-page-in flex h-full w-full flex-col overflow-hidden">
+          <IOSNavBar
+            inline
+            statusPad={false}
+            title={openExtra.title}
+            left={<PeekBackBtn label="语音备忘录" onClick={() => setOpenExtra(null)} />}
+          />
+          <div className="thin-scrollbar min-h-0 flex-1 overflow-y-auto px-4 pb-8">
+            <div className="mt-2 rounded-[20px] bg-white/60 p-5 shadow-[0_8px_28px_rgba(17,24,39,0.07)] ring-1 ring-white/70 backdrop-blur-2xl dark:bg-white/[0.06] dark:ring-white/[0.09]">
+              <div className="flex items-center gap-4">
+                <RecorderExtraPlayBtn extra={openExtra} />
+                <div
+                  className="flex h-12 min-w-0 flex-1 items-center justify-center gap-[3px] [mask-image:linear-gradient(to_right,transparent,black_8%,black_92%,transparent)]"
+                  aria-hidden="true"
+                >
+                  {Array.from({ length: 30 }, (_, k) => (
+                    <span
+                      key={k}
+                      className="w-[3px] shrink-0 rounded-full bg-foreground/55"
+                      style={{ height: 5 + ((k * 11) % 34) }}
+                    />
+                  ))}
+                </div>
+                <span className="shrink-0 text-[15px] leading-none tabular-nums text-muted-foreground">
+                  {`${pad2(Math.floor((openExtra.dur ?? 3) / 60))}:${pad2((openExtra.dur ?? 3) % 60)}`}
+                </span>
+              </div>
+              <p className="mt-3 text-center text-[12px] text-muted-foreground">{ctx.ownerName || '机主'}用 TA 的手机录的 · TA 知道这条是谁录的</p>
+            </div>
+            <div className="mt-3 rounded-[20px] bg-white/60 p-4 shadow-[0_8px_28px_rgba(17,24,39,0.07)] ring-1 ring-white/70 backdrop-blur-2xl dark:bg-white/[0.06] dark:ring-white/[0.09]">
+              <p className="text-[11px] font-medium tracking-wide text-muted-foreground/70">语音转写</p>
+              <p className="mt-1 whitespace-pre-wrap break-words text-[16px] leading-relaxed text-foreground">
+                {openExtra.text || '（这段没听清说什么，但心意到了）'}
+              </p>
+              <p className="mt-3 text-right text-[12px] text-muted-foreground">刚刚 · {(ctx.ownerName || '机主')}录的</p>
+            </div>
+          </div>
+        </div>
+      ) : cur ? (
         /* 整页转写详情（v4.9.81 机主令「抽屉改独立页」：波形条 + 时长 + 语音转写全文 + 落款时间） */
         <div className="peek-page-in flex h-full w-full flex-col overflow-hidden">
           <IOSNavBar
@@ -1554,6 +2005,48 @@ export function PeekRecorderPage({ ctx }: { ctx: PeekPageCtx }) {
       />
 
       <div className="thin-scrollbar min-h-0 flex-1 overflow-y-auto pb-5">
+        {/* v4.9.100 机主录的（最上；带标记，点开能念） */}
+        {recExtras.length > 0 && (
+          <div className="mb-4">
+            <div className="sticky top-0 z-10 bg-background/60 px-6 py-1.5 text-[13px] font-semibold text-muted-foreground backdrop-blur-xl">
+              {(ctx.ownerName || '机主')}录的 · {recExtras.length} 条
+            </div>
+            <div className="mx-4 divide-y divide-border/40 overflow-hidden rounded-[20px] bg-white/60 shadow-[0_8px_28px_rgba(17,24,39,0.07)] ring-1 ring-white/70 backdrop-blur-2xl dark:bg-white/[0.06] dark:ring-white/[0.09]">
+              {recExtras.map((e) => (
+                <div
+                  key={e.id}
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => setOpenExtra(e)}
+                  onKeyDown={(ev) => {
+                    if (ev.key === 'Enter' || ev.key === ' ') {
+                      ev.preventDefault();
+                      setOpenExtra(e);
+                    }
+                  }}
+                  className="flex w-full cursor-pointer items-center gap-3 px-5 py-4 text-left transition-colors active:bg-muted/50"
+                >
+                  <span aria-hidden="true" className="flex h-8 w-11 shrink-0 items-center justify-center gap-[2.5px]">
+                    {WAVE_H.slice(0, 6).map((h, k) => (
+                      <span key={k} className="w-[2.5px] rounded-full bg-[#007AFF]/60" style={{ height: h }} />
+                    ))}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="flex items-center gap-2">
+                      <span className="min-w-0 flex-1 truncate text-[17px] leading-snug">{e.title}</span>
+                      <OwnerAddChip ownerName={ctx.ownerName} />
+                    </span>
+                    <span className="mt-[3px] block truncate text-[13px] leading-snug text-muted-foreground">刚刚 · {(ctx.ownerName || '机主')}用 TA 的手机录的</span>
+                  </span>
+                  <span className="shrink-0 text-[14px] leading-none tabular-nums text-muted-foreground">
+                    {`${pad2(Math.floor((e.dur ?? 3) / 60))}:${pad2((e.dur ?? 3) % 60)}`}
+                  </span>
+                  <RecorderExtraPlayBtn extra={e} small />
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
         {busy && cards.length === 0 ? (
           <div
             className="mx-4 mt-1 rounded-[20px] bg-white/60 p-4 shadow-[0_8px_28px_rgba(17,24,39,0.07)] ring-1 ring-white/70 backdrop-blur-2xl dark:bg-white/[0.06] dark:ring-white/[0.09]"
@@ -1640,33 +2133,53 @@ export function PeekRecorderPage({ ctx }: { ctx: PeekPageCtx }) {
         )}
       </div>
 
-      {/* 底部录音舞台（机主同款视觉：静态波形 + 大计时 + 红色录音钮；TA 的手机按不了） */}
+      {/* 底部录音舞台（v4.9.100 机主令「语音备忘录也是这样」：红色录音钮真录音——
+          按住录、松手存进 TA 的语音备忘录（转写落盘，带「机主加的」标记） */}
       <div className="shrink-0 border-t border-white/70 bg-white/60 px-6 pb-[34px] pt-3 backdrop-blur-2xl dark:border-white/[0.09] dark:bg-white/[0.06]">
         <div
           className="flex h-[40px] items-center justify-center gap-[3px] [mask-image:linear-gradient(to_right,transparent,black_9%,black_91%,transparent)]"
           aria-hidden="true"
         >
           {Array.from({ length: 28 }, (_, i) => (
-            <span key={i} className="w-[3px] rounded-full bg-foreground/15" style={{ height: 4 + ((i * 7) % 26) }} />
+            <span
+              key={i}
+              className="w-[3px] rounded-full transition-all duration-150"
+              style={{
+                height: recordingNow ? 4 + ((i * 7 + rec.seconds * 13) % 26) : 4 + ((i * 7) % 26),
+                backgroundColor: recordingNow ? 'rgba(255,69,58,0.55)' : undefined,
+              }}
+            />
           ))}
         </div>
         <div className="mt-1 flex h-[60px] flex-col items-center justify-center">
-          <div className="text-[44px] font-thin leading-none tabular-nums text-foreground/25">00:00</div>
-          <div className="mt-1 text-[12px] leading-none text-muted-foreground">点一行看转写</div>
+          <div className={`text-[44px] font-thin leading-none tabular-nums ${recordingNow ? 'text-[#FF453A]' : 'text-foreground/25'}`}>
+            {`${pad2(Math.floor((recordingNow ? rec.seconds : 0) / 60))}:${pad2((recordingNow ? rec.seconds : 0) % 60)}`}
+          </div>
+          <div className="mt-1 text-[12px] leading-none text-muted-foreground">
+            {recordingNow ? '正在用 TA 的手机录音…松手保存' : '按住红钮给 TA 录一句 · 点一行看转写'}
+          </div>
         </div>
         <div className="mt-2 flex items-center justify-between">
           <div className="h-[72px] w-[72px]" />
           <button
             type="button"
-            aria-label="录音按钮（TA 的手机，按不了）"
-            onClick={() => showToast('看 TA 的手机呢，就别按了')}
-            className="relative flex h-[72px] w-[72px] items-center justify-center rounded-full transition-transform active:scale-95"
+            aria-label={recordingNow ? '松手保存录音' : '按住录音（录给 TA，TA 会知道是你录的）'}
+            data-testid="peek-recorder-record"
+            onPointerDown={(e) => {
+              e.preventDefault();
+              setRecordingNow(true);
+              rec.start();
+            }}
+            onPointerUp={() => {
+              if (recordingNow) rec.finish();
+            }}
+            onPointerLeave={() => {
+              if (recordingNow) rec.finish();
+            }}
+            className="relative flex h-[72px] w-[72px] touch-none select-none items-center justify-center rounded-full transition-transform active:scale-95"
           >
             <span className="flex h-[72px] w-[72px] items-center justify-center rounded-full bg-[#FF453A]/10 shadow-[0_8px_24px_rgba(255,69,58,0.3)] dark:bg-white dark:shadow-none dark:outline dark:outline-1 dark:outline-border/60">
-              <span className="hidden h-[54px] w-[54px] items-center justify-center rounded-full border-[3px] border-[#FF453A] dark:flex">
-                <span className="h-[28px] w-[28px] rounded-full bg-[#FF453A]" />
-              </span>
-              <span className="h-[28px] w-[28px] rounded-full bg-[#FF453A] dark:hidden" />
+              <span className={`flex items-center justify-center rounded-full bg-[#FF453A] transition-all ${recordingNow ? 'h-[26px] w-[26px] rounded-[6px]' : 'h-[28px] w-[28px]'}`} />
             </span>
           </button>
           <div className="h-[72px] w-[72px]" />

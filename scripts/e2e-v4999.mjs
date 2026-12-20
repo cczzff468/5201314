@@ -238,16 +238,16 @@ async function modeHome() {
   t('主页显示 TA 名字', (await peekWin.locator('[data-testid="peek-status-home-head"]').innerText()).includes('阿萌'));
   t('当前事件摘要在头部卡', (await peekWin.locator('[data-testid="peek-status-home-now"]').innerText()).length > 4);
 
-  /* 毛玻璃胶囊：头部卡 class 带 backdrop-blur + 半透明白底 */
+  /* v4.9.100 灰白化：卡片纯白实底软阴影（bg-white）+ 页面灰白底（#F2F2F7，无渐变无彩斑） */
   const headCls = await peekWin.locator('[data-testid="peek-status-home-head"]').getAttribute('class').catch(() => '');
-  t('头部卡是毛玻璃（backdrop-blur + 白透）', /backdrop-blur/.test(headCls) && /bg-white\/55/.test(headCls), headCls);
+  t('头部卡是白卡软阴影（灰白化）', /\bbg-white\b/.test(headCls) && !/backdrop-blur/.test(headCls), headCls);
 
-  /* 渐变彩底（主页根容器带渐变） */
+  /* 灰白页底（v4.9.100：渐变彩底与光斑退役） */
   const rootBg = await page.evaluate(() => {
     const el = document.querySelector('[data-testid="peek-status-topbar-home"]')?.parentElement;
     return el ? el.className : '';
   });
-  t('主页渐变彩底（毛玻璃透出色斑的前提）', /bg-gradient-to-b/.test(rootBg), rootBg.slice(0, 90));
+  t('主页灰白底（bg-[#F2F2F7] 且无渐变）', rootBg.includes('bg-[#F2F2F7]') && !/bg-gradient/.test(rootBg), rootBg.slice(0, 90));
 
   /* 五板块卡：数据直接平铺 + 每卡一条迷你折线 SVG + 数据小胶囊 */
   for (const tb of ['track', 'health', 'event', 'device', 'activity']) {

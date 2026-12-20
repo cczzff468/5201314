@@ -389,12 +389,15 @@ async function modeStatus() {
   t('status 空段打开即自动懒生成（骨架提示在）', emptyTxt.includes('还没有生成成功') || emptyTxt.includes('正在连线') || emptyTxt.includes('正在同步'), emptyTxt.slice(0, 60));
   let notice = '';
   for (let i = 0; i < 30; i++) {
-    notice = await peekWin2.locator('[data-testid="peek-done-notice"]').innerText().catch(() => '');
+    notice = await peekWin2.locator('[data-testid="peek-done-popup-label"]').innerText().catch(() => '');
     if (notice) break;
     await page.waitForTimeout(1000);
   }
-  t('生成完成绿胶囊「TA的健康已换好一批」', /TA的健康已换好一批/.test(notice), notice);
-  await page.waitForTimeout(800);
+  t('生成完成弹窗「TA的健康已换好一批」（v4.9.100 取消/去看看弹窗）', /TA的健康已换好一批/.test(notice), notice);
+  /* 弹窗双钮在 + 收掉继续 */
+  t('弹窗带「取消/去看看」双钮', (await peekWin2.locator('[data-testid="peek-done-popup-cancel"]').count()) > 0 && (await peekWin2.locator('[data-testid="peek-done-popup-go"]').count()) > 0);
+  await peekWin2.locator('[data-testid="peek-done-popup-cancel"]').click().catch(() => {});
+  await page.waitForTimeout(600);
   t('懒生成后主页五大入口出现', (await peekWin2.locator('[data-testid="peek-status-entry-event"]').count()) > 0);
 
   t('status 模式零 pageerror', pageErrors.length === 0, pageErrors.join('; ').slice(0, 200));

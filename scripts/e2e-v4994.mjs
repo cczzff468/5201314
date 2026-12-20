@@ -349,28 +349,20 @@ async function main() {
     await backHome();
   }
 
-  // ---------------- ④ 屏幕使用时间（iOS 同款报告）（screentime/full） ----------------
+  // ---------------- ④ 屏幕使用时间（screentime/full） ----------------
+  // v4.9.100 收敛：本段 v4.9.94 的旧断言（8桶/2x2统计/较昨日）在 v4.9.95 报告重做后已不存在——
+  // 权威断言在 e2e-v4995.mjs screentime 模式（每日报告 18 + 月视图 21，共 39 断言）。
+  // 这里只保留导航冒烟：页开 + 默认每日报告 + 切近30天不炸。
   if (MODE === 'screentime' || MODE === 'full') {
     await openTaApp('设置');
     await peekWin.getByText('屏幕使用时间', { exact: true }).first().click();
     await page.waitForTimeout(800);
-    t('报告页打开', (await peekWin.locator('[data-testid="peek-screentime"]').count()) > 0);
-    const stToday = await peekWin.locator('[data-testid="peek-screentime-today"]').innerText().catch(() => '');
-    t('大数字今日时长在', /(小时|分钟)/.test(stToday), stToday);
-    const stDelta = await peekWin.locator('[data-testid="peek-screentime-delta"]').innerText().catch(() => '');
-    t('较昨日对比行在', /较昨日(多|少)/.test(stDelta), stDelta);
-    t('日期行在（X月X日 周）', (await peekWin.getByText(/月\d+日 周/).count()) > 0);
-    const hourBars = await peekWin.locator('[data-testid="peek-screentime-hours"] > div').count();
-    t('使用时段 8 桶在', hourBars === 8, `bars=${hourBars}`);
-    const stPeak = await peekWin.locator('[data-testid="peek-screentime-peak"]').innerText().catch(() => '');
-    t('最长使用时段报出', /最长使用时段 \d+点–\d+点/.test(stPeak), stPeak);
-    t('本周柱状 ≥5', (await peekWin.locator('[data-testid="peek-screentime-week"] > div').count()) >= 5);
-    t('最常用 App 行 ≥6', (await peekWin.locator('[data-testid="peek-screentime-app"]').count()) >= 6);
-    t('App 行带占比%', (await peekWin.locator('[data-testid="peek-screentime-app"]').getByText(/%/).count()) > 0);
-    const statCards = await peekWin.locator('[data-testid="peek-screentime-stat"]').count();
-    t('2x2 统计格在（拿起/通知/首次/最后）', statCards === 4, `cards=${statCards}`);
-    const stFlavor = await peekWin.locator('[data-testid="peek-screentime-flavor"]').innerText().catch(() => '');
-    t('微信时长彩蛋行在', /% 的微信时间都在跟/.test(stFlavor), stFlavor);
+    /* 默认每日报告（v4.9.95 起）——旧「报告页打开」的 testid 在月视图组件上，先切近30天再断 */
+    t('默认每日报告（今天|近30天 切换在）', (await peekWin.locator('[data-testid="peek-screentime-view-switch"]').count()) > 0);
+    const monthSwitch = peekWin.locator('[data-testid="peek-screentime-view-switch"] button').filter({ hasText: '近30天' }).first();
+    if ((await monthSwitch.count()) > 0) { await monthSwitch.click(); await page.waitForTimeout(600); }
+    t('月视图报告打开（近30天数据卡在）', (await peekWin.locator('[data-testid="peek-screentime"]').count()) > 0);
+    t('切近30天不炸（30柱还在）', (await peekWin.locator('[data-testid="peek-screentime-days"] > div').count()) > 0);
   }
 
   // ---------------- ⑥ 收尾 ----------------

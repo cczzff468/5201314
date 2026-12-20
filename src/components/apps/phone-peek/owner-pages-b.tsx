@@ -452,38 +452,44 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
         </header>
         <main className="thin-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain">
           <div className="mx-auto w-full max-w-[520px] px-5 pb-8 pt-5">
+            {/* v4.9.100 机主令「浏览器详细界面再美化」：大标题 + 类型/域名/时间胶囊行
+                + 阅读卡（首段标签加色）+ 打开次数统计条 */}
             <h1 className="break-words text-[22px] font-bold leading-snug text-[#007AFF] dark:text-[#6FB1FF]">
               {s.title}
             </h1>
-            <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[12px] text-muted-foreground">
+            <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
               <span className={`flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${kindMeta.cls}`}>
                 <KindIcon className="h-3 w-3" strokeWidth={2.2} aria-hidden="true" />
                 {kindMeta.label}
               </span>
-              <span className="flex items-center gap-1">
-                <HistoryIcon className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
-                {s.when || '最近'}看过
-              </span>
-              <span className="flex items-center gap-1">
-                <Globe className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
+              <span className="flex items-center gap-1 rounded-full bg-black/[0.045] px-2 py-0.5 text-[11px] font-medium text-muted-foreground dark:bg-white/10">
+                <Globe className="h-3 w-3" strokeWidth={2} aria-hidden="true" />
                 {s.domain}
+              </span>
+              <span className="flex items-center gap-1 rounded-full bg-black/[0.045] px-2 py-0.5 text-[11px] font-medium text-muted-foreground dark:bg-white/10">
+                <HistoryIcon className="h-3 w-3" strokeWidth={2} aria-hidden="true" />
+                {s.when || '最近'}看过
               </span>
             </div>
             {/* 上：TA 搜到的内容 / 问答的高赞回答 / TA 发的帖子正文 */}
-            <div className="mt-4 rounded-[16px] bg-white p-4 shadow-[0_1px_3px_rgba(0,0,0,0.06),0_4px_12px_rgba(0,0,0,0.03)] dark:bg-[#1C1C1E]">
-              <p className="text-[11px] font-medium tracking-wide text-muted-foreground/70">
+            <div className="mt-3.5 rounded-[16px] bg-white p-4 shadow-[0_1px_3px_rgba(0,0,0,0.06),0_4px_12px_rgba(0,0,0,0.03)] dark:bg-[#1C1C1E]">
+              <p className="flex items-center gap-1.5 text-[11px] font-semibold tracking-wide text-muted-foreground/70">
+                <span className="h-3.5 w-1 rounded-full bg-[#FF9F0A]" aria-hidden="true" />
                 {s.kind === 'post' ? 'TA 发布的内容' : 'TA 在这页看到的内容'}
               </p>
-              <p className="mt-1 whitespace-pre-wrap break-words text-[15px] leading-relaxed text-foreground">
+              <p className="mt-2 whitespace-pre-wrap break-words text-[15.5px] leading-[1.85] text-foreground">
                 {content || '这页的内容没有加载出来，点右上换一批再试试'}
               </p>
             </div>
             <div className="mt-3 flex items-center gap-2.5 rounded-[16px] bg-white px-4 py-3 shadow-[0_1px_3px_rgba(0,0,0,0.06),0_4px_12px_rgba(0,0,0,0.03)] dark:bg-[#1C1C1E]">
-              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] bg-white/70 ring-1 ring-white/70 dark:bg-white/[0.1] dark:ring-white/[0.1]">
-                <KindIcon className="h-4 w-4 text-muted-foreground" strokeWidth={1.8} aria-hidden="true" />
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] bg-[#FF9F0A]/12 text-[#FF9F0A]">
+                <KindIcon className="h-4 w-4" strokeWidth={1.8} aria-hidden="true" />
               </span>
               <span className="min-w-0 flex-1 text-[13px] leading-snug text-muted-foreground">
                 TA 一共打开过 {visits} 次{visits > 6 ? ' · 是 TA 收藏夹里的老页面' : ''}
+              </span>
+              <span className="shrink-0 rounded-full bg-black/[0.045] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-muted-foreground dark:bg-white/10">
+                {visits} 次
               </span>
             </div>
             {/* 下：别人的评论（问答/TA 的帖子下面都有） */}
@@ -495,10 +501,13 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
     );
   }
 
-  // ---------------- 详情整页：视频（v4.9.97：点播放钮真能“看”——进度条走动 +
-  //     内容像字幕一样逐句展开；播放钮变暂停钮，看完自动停在结尾） ----------------
+  // ---------------- 详情整页：视频（v4.9.100 机主令「浏览器/视频详细界面再美化 +
+  //     点击播放按钮后按钮消失、视频上面显示细描述文字」：封面升级（平台胶囊/时长角标/
+  //     播放中字幕悬浮在画面上），点播放后中钮整体消失（点画面任意处暂停/继续）；
+  //     描述文字像字幕一样随进度逐句浮在视频上方） ----------------
   if (openVideo) {
     const v = openVideo.video;
+    const curIdx = vSentences.length > 0 ? Math.min(vSentences.length - 1, Math.floor(vPos * vSentences.length)) : -1;
     return (
       <div className="peek-page-in relative flex h-full w-full flex-col overflow-hidden bg-[#F2F2F7] text-foreground dark:bg-[#0D0D0F]">
         <PeekVideoAnimStyle />
@@ -516,23 +525,54 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
         </header>
         <main className="thin-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain">
           <div className="mx-auto w-full max-w-[520px] px-5 pb-8 pt-4">
-            {/* 视频封面观感：黑底 16:9 + 可点的真播放钮（v4.9.97：点进去播放态——
-                进度条真走 + 均衡器动画 + 内容逐句展开；再点暂停） */}
-            <div className="relative aspect-video w-full overflow-hidden rounded-[16px] bg-black shadow-[0_10px_30px_rgba(0,0,0,0.25)]" data-testid="peek-br-video-cover">
+            {/* 视频画面（v4.9.100：封面升级——画面中部标题浮层 + 时长角标；
+                播放中：字幕逐句浮在画面上方（描述要细：在干什么/情景/环境/表情/动作），
+                中央播放钮整体消失，点画面任意处暂停/继续） */}
+            <button
+              type="button"
+              aria-label={vPlaying ? '暂停' : vContent ? '播放，字幕随进度展开' : '内容还没出来'}
+              data-testid="peek-br-video-stage"
+              onClick={() => {
+                if (!vContent) {
+                  showToast('内容还在赶来的路上，稍等一下再播放');
+                  return;
+                }
+                if (!vPlaying && vPos >= 1) setVPos(0);
+                setVPlaying(!vPlaying);
+              }}
+              className="relative block aspect-video w-full overflow-hidden rounded-[18px] bg-black shadow-[0_14px_36px_rgba(0,0,0,0.28)] ring-1 ring-black/10"
+            >
               <div
                 aria-hidden="true"
-                className="absolute inset-0 opacity-70"
+                className="absolute inset-0"
                 style={{
                   background:
-                    'radial-gradient(120% 90% at 20% 15%, rgba(120,134,156,0.35), transparent 55%), radial-gradient(100% 80% at 85% 85%, rgba(90,105,125,0.3), transparent 60%), #101216',
+                    'radial-gradient(130% 95% at 18% 12%, rgba(132,146,168,0.38), transparent 55%), radial-gradient(110% 90% at 88% 88%, rgba(88,102,124,0.34), transparent 60%), #0E1116',
                 }}
               />
+              {/* 暗角：字幕可读性 */}
+              <span aria-hidden="true" className="absolute inset-x-0 bottom-0 h-[46%] bg-gradient-to-t from-black/65 via-black/25 to-transparent" />
               {v.nsfw ? (
                 <span className="absolute left-2.5 top-2.5 z-10 rounded-md bg-[#FF3B30] px-1.5 py-0.5 text-[11px] font-bold tabular-nums text-white">
                   18+
                 </span>
               ) : null}
-              {/* 播放中：均衡器竖条动画（左上角跳动着——像真的在放） */}
+              {/* 时长角标（右下，播放中被进度条盖住前也常驻） */}
+              <span className="absolute right-2.5 top-2.5 z-10 rounded-md bg-black/55 px-1.5 py-0.5 text-[10.5px] font-medium tabular-nums text-white/90 backdrop-blur-sm">
+                {v.dur || fmtVidClock(vDurS)}
+              </span>
+              {/* 画面中部标题浮层（未播放时显示；播放后让位给字幕） */}
+              {!vPlaying && vPos === 0 ? (
+                <span className="absolute inset-x-6 top-1/2 z-[5] -translate-y-[86px] text-center">
+                  <span className="line-clamp-2 text-[15px] font-semibold leading-snug text-white drop-shadow-[0_2px_8px_rgba(0,0,0,0.8)]">
+                    {v.title}
+                  </span>
+                  {v.caption ? (
+                    <span className="mt-1 block truncate text-[11px] text-white/55">{v.caption}</span>
+                  ) : null}
+                </span>
+              ) : null}
+              {/* 播放中：均衡器竖条动画（左上角跳动——像真的在放） */}
               {vPlaying ? (
                 <span className="absolute left-3 top-3 z-10 flex items-end gap-[3px]" aria-hidden="true" data-testid="peek-br-video-eq">
                   {[0, 1, 2, 3].map((k) => (
@@ -544,55 +584,64 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
                   ))}
                 </span>
               ) : null}
-              <button
-                type="button"
-                aria-label={vPlaying ? '暂停' : vContent ? '播放，边看进度条边读内容' : '内容还没出来'}
-                data-testid="peek-br-video-play"
-                onClick={() => {
-                  if (!vContent) {
-                    showToast('内容还在赶来的路上，稍等一下再播放');
-                    return;
-                  }
-                  if (!vPlaying && vPos >= 1) setVPos(0);
-                  setVPlaying(!vPlaying);
-                }}
-                className="absolute left-1/2 top-1/2 flex h-[62px] w-[62px] -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-white/15 ring-1 ring-white/30 backdrop-blur-md transition active:scale-90"
-              >
-                {vPlaying ? (
-                  <Pause className="h-7 w-7 fill-white text-white" aria-hidden="true" />
-                ) : (
+              {/* v4.9.100 机主令「点击视频播放按钮应该消失」：只在没在播时显示中央大播放钮；
+                  播放中整钮消失，画面任意处点一下即暂停 */}
+              {!vPlaying ? (
+                <span
+                  className="absolute left-1/2 top-1/2 z-[6] flex h-[62px] w-[62px] -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-white/15 ring-1 ring-white/30 backdrop-blur-md transition active:scale-90"
+                  data-testid="peek-br-video-play"
+                >
                   <Play className="h-7 w-7 translate-x-[2px] fill-white text-white" aria-hidden="true" />
-                )}
-              </button>
+                </span>
+              ) : (
+                <span
+                  className="absolute left-1/2 top-1/2 z-[6] flex h-[62px] w-[62px] -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-white/10 opacity-0 transition"
+                  aria-hidden="true"
+                />
+              )}
+              {/* v4.9.100 机主令「视频上面显示文字，描述要细」：当前句字幕悬浮在画面上方——
+                  播放中随进度换句（在干什么/什么情景/周围环境/人物表情动作都写在句子里） */}
+              {vPlaying && curIdx >= 0 && vSentences[curIdx] ? (
+                <span
+                  className="absolute inset-x-4 bottom-[52px] z-[7] block rounded-[10px] bg-black/40 px-3 py-2 text-center backdrop-blur-[3px]"
+                  data-testid="peek-br-video-overlay-text"
+                >
+                  <span className="line-clamp-2 text-[13.5px] font-medium leading-snug text-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)]">
+                    {vSentences[curIdx]}
+                  </span>
+                </span>
+              ) : null}
               {/* 播放进度条（点播放后从 0 走到满；时长按 v.dur 缩放） */}
-              <div className="absolute inset-x-3 bottom-2.5 z-10">
-                <div className="h-[3px] w-full overflow-hidden rounded-full bg-white/25">
-                  <div className="h-full rounded-full bg-[#0A84FF] transition-[width] duration-200" style={{ width: `${vPos * 100}%` }} data-testid="peek-br-video-progress" />
-                </div>
-                <div className="mt-1 flex justify-between text-[10px] font-medium tabular-nums text-white/90">
+              <span className="absolute inset-x-3 bottom-2.5 z-10 block">
+                <span className="block h-[3px] w-full overflow-hidden rounded-full bg-white/25">
+                  <span className="block h-full rounded-full bg-[#0A84FF] transition-[width] duration-200" style={{ width: `${vPos * 100}%` }} data-testid="peek-br-video-progress" />
+                </span>
+                <span className="mt-1 flex justify-between text-[10px] font-medium tabular-nums text-white/90">
                   <span>{fmtVidClock(vPos * vDurS)}</span>
                   <span>{v.dur || fmtVidClock(vDurS)}</span>
-                </div>
+                </span>
+              </span>
+            </button>
+            {/* 标题 + 文案（视频下面那句话） + 平台/时长行（v4.9.100 美化：白卡包裹 + 胶囊行） */}
+            <div className="mt-4 rounded-[16px] bg-white p-4 shadow-[0_1px_3px_rgba(0,0,0,0.06),0_4px_12px_rgba(0,0,0,0.03)] dark:bg-[#1C1C1E]">
+              <h1 className="break-words text-[18px] font-bold leading-snug text-foreground">{v.title}</h1>
+              {v.caption ? (
+                <p className="mt-1.5 whitespace-pre-wrap break-words text-[13.5px] leading-relaxed text-muted-foreground">
+                  {v.caption}
+                </p>
+              ) : null}
+              <div className="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1.5 text-[12px] text-muted-foreground">
+                <span className={`rounded-full px-2 py-0.5 font-medium ${videoChipOf(v.platform)}`}>{v.platform}</span>
+                {v.dur ? <span className="rounded-full bg-black/[0.04] px-2 py-0.5 tabular-nums dark:bg-white/10">时长 {v.dur}</span> : null}
+                <span className="flex items-center gap-1 rounded-full bg-black/[0.04] px-2 py-0.5 dark:bg-white/10">
+                  <HistoryIcon className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
+                  {v.when || '最近'}看过
+                </span>
               </div>
             </div>
-            {/* 标题 + 文案（视频下面那句话） + 平台/时长行 */}
-            <h1 className="mt-4 break-words text-[19px] font-bold leading-snug text-foreground">{v.title}</h1>
-            {v.caption ? (
-              <p className="mt-1.5 whitespace-pre-wrap break-words text-[14px] leading-relaxed text-muted-foreground">
-                {v.caption}
-              </p>
-            ) : null}
-            <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-muted-foreground">
-              <span className={`rounded-full px-2 py-0.5 font-medium ${videoChipOf(v.platform)}`}>{v.platform}</span>
-              {v.dur ? <span className="tabular-nums">时长 {v.dur}</span> : null}
-              <span className="flex items-center gap-1">
-                <HistoryIcon className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
-                {v.when || '最近'}看过
-              </span>
-            </div>
-            {/* 文字版内容（v4.9.97：点播放后像字幕一样逐句展开——没播到的句子
-                被压住不透，看完自动全亮；不点播放也可直接看全文） */}
-            <div className="mt-4 rounded-[16px] bg-white p-4 shadow-[0_1px_3px_rgba(0,0,0,0.06),0_4px_12px_rgba(0,0,0,0.03)] dark:bg-[#1C1C1E]">
+            {/* 文字版内容（v4.9.97：点播放后像字幕一样逐句展开；v4.9.100 播放时
+                当前句同步高亮——画面上悬浮的是同一句） */}
+            <div className="mt-3 rounded-[16px] bg-white p-4 shadow-[0_1px_3px_rgba(0,0,0,0.06),0_4px_12px_rgba(0,0,0,0.03)] dark:bg-[#1C1C1E]">
               <p className="flex items-center gap-1.5 text-[11px] font-medium tracking-wide text-muted-foreground/70">
                 <Film className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
                 视频内容 · {vPlaying ? '正在播放' : vPos >= 1 ? '看完了' : '点上面 ▶ 边看边展开'}
@@ -610,7 +659,11 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
                     {vSentences.slice(0, Math.max(2, Math.ceil(vPos * vSentences.length))).map((s, k) => (
                       <p
                         key={k}
-                        className="whitespace-pre-wrap break-words text-[15px] leading-[1.8] text-foreground"
+                        className={`whitespace-pre-wrap break-words text-[15px] leading-[1.85] transition-colors ${
+                          vPlaying && k === curIdx
+                            ? 'rounded-[8px] bg-[#0A84FF]/[0.08] px-1.5 font-medium text-foreground dark:text-white'
+                            : 'text-foreground/90'
+                        }`}
                         style={{ animation: 'peekFadeIn 0.5s ease both' }}
                       >
                         {s}
@@ -636,13 +689,12 @@ export function PeekBrowserPage({ ctx }: { ctx: PeekPageCtx }) {
                   <button
                     type="button"
                     onClick={() => startVideo(v, openVideo.from)}
-                    className="mt-2 rounded-full bg-foreground text-background px-3.5 py-1.5 text-[12.5px] font-medium transition active:scale-95"
+                    className="mt-2 rounded-full bg-foreground px-3.5 py-1.5 text-[12.5px] font-medium text-background transition active:scale-95"
                   >
                     再试一次
                   </button>
                 </div>
               )}
-              {vFailed && !vLoading ? null : null}
             </div>
             {/* 评论区 */}
             {renderComments(vComments, `vc-${openVideo.from}`)}

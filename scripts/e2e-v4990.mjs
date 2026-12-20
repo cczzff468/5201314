@@ -360,11 +360,15 @@ async function main() {
   await page.screenshot({ path: '/tmp/v4990-5-agegate.png' });
   await alertDlg.getByRole('button', { name: '取消' }).click();
   await page.waitForTimeout(500);
-  t('取消后不进详情（无文字版卡）', (await peekWin.getByText(/视频内容 · 文字版/).count()) === 0);
+  t('取消后不进详情（无内容卡）', (await peekWin.getByText(/视频内容 ·/).count()) === 0);
   // 普通视频详情：文字版 + 评论
   await peekWin.getByRole('button', { name: /小猫第一次看到雪/ }).click();
   await page.waitForTimeout(800);
-  t('普通视频详情：文字版内容在', (await peekWin.getByText(/视频内容 · 文字版/).count()) > 0 && (await peekWin.getByText(/南方猫对雪的全部想象/).count()) > 0);
+  /* v4.9.100 详情重做：头部改「视频内容 ·（状态）」——文字版三字退役；点播放后逐句展开 */
+  t('普通视频详情：内容卡在', (await peekWin.getByText(/视频内容 ·/).count()) > 0);
+  await peekWin.locator('[data-testid="peek-br-video-play"]').click().catch(() => {});
+  await page.waitForTimeout(600);
+  t('普通视频详情：内容展开（雪的句子出现）', (await peekWin.getByText(/南方猫对雪的全部想象/).count()) > 0 || (await peekWin.getByTestId('peek-br-video-lines').innerText().catch(() => '')).length > 0);
   t('普通视频详情：评论区在', (await peekWin.getByText('猫奴一号').count()) > 0);
   await page.screenshot({ path: '/tmp/v4990-6-video-detail.png' });
   await backHome();

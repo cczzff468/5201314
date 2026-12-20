@@ -106,6 +106,14 @@ export interface PeekCall {
   /** miss 未接 / in 打入 / out 打出 */
   kind: 'miss' | 'in' | 'out';
   when: string;
+  /** v4.9.100 机主令「语音留言要统一」：kind=miss 的未接来电附带的语音留言内容
+   *  （电话 App「语音留言」tab 与未接详情共用；LLM 按人设生成，与 calls 段同批同换） */
+  note?: string;
+  /** v4.9.100 机主令「我的通话记录不要生成，要根据真实的来」：真实通话标记——
+   *  机主与 TA 在真电话里打过的（IndexedDB call-logs 镜像进 TA 的手机，绝不生成） */
+  real?: boolean;
+  /** 真实通话的秒数（机主手机里那通的真实时长；详情页展示用） */
+  durSec?: number;
 }
 
 /** TA 天气的逐小时条目（when 如「现在/14时/15时」；temp 摄氏度；cond 与主天气同一套文案） */
@@ -759,7 +767,11 @@ function normCalls(v: unknown): PeekCall[] {
     const name = str(o.name, 24);
     if (!name) return null;
     const k = o.kind === 'miss' || o.kind === 'in' || o.kind === 'out' ? o.kind : 'in';
-    return { name, kind: k, when: str(o.when, 20, '最近') };
+    const out: PeekCall = { name, kind: k, when: str(o.when, 20, '最近') };
+    /* v4.9.100：未接来电的语音留言内容（电话 App「语音留言」tab 用；与通话同批生成保持统一） */
+    const note = str(o.note, 120);
+    if (k === 'miss' && note) out.note = note;
+    return out;
   });
 }
 
