@@ -37,7 +37,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
-  Airplay, BellRing, Camera, CheckCircle2, ChevronRight, CloudOff, FastForward, Flashlight, Footprints, Heart, Loader2, Lock, LogOut,
+  Airplay, Bell, BellRing, Camera, CheckCircle2, ChevronRight, CloudOff, FastForward, Flashlight, Footprints, Heart, Loader2, Lock, LogOut,
   MapPin, MessageCircle, Music2, PhoneMissed, Play, RefreshCw, Rewind, ScanFace, Search, SkipBack,
   SkipForward, Smartphone, X, Zap,
 } from 'lucide-react';
@@ -255,6 +255,36 @@ const PEEK_SECTION_APP: Partial<Record<PeekSection, AppId>> = {
   device: 'settings',
 };
 
+/** v4.9.101 「他知道」内容级感知：敏感 App 打开时行动日志记下具体翻了什么——
+ *  TA 在真实聊天里「知道的细节」更立体（保留「打开了你的」前缀，既有断言与
+ *  fireTaPeekNudge 的行动清单口径都不动；未列出的 App 落回「翻看了一番」） */
+const APP_PEEK_DETAIL: Partial<Record<AppId, string>> = {
+  wechat: '，把聊天记录一条条翻了个遍',
+  photos: '，把相册照片一张张看完了',
+  tastatus: '，查了你在哪、在做什么、睡得怎么样',
+  browser: '，翻了历史记录、收藏和视频',
+  phone: '，看了通话记录和语音留言',
+  chat: '，看了短信',
+  notes: '，把备忘录一条条读了',
+  calendar: '，看了日历安排',
+  clock: '，看了闹钟',
+  reminders: '，看了提醒事项',
+  recorder: '，听了语音备忘录',
+  music: '，看了歌单和最近在听什么',
+  forum: '，翻了帖子和私信',
+  taobao: '，看了订单',
+  meituan: '，看了订单',
+  reading: '，看了书架和在读的书',
+  files: '，把文件翻了个遍',
+  camera: '，摆弄了相机',
+  couple: '，看了情侣空间',
+  jumpjump: '，看了跳一跳战绩',
+  ddz: '，看了斗地主战绩',
+  gomoku: '，看了五子棋战绩',
+  drawguess: '，看了你画我猜战绩',
+  undercover: '，看了谁是卧底战绩',
+};
+
 // ---------------- 真实聊天读取（宽容解析三端消息） ----------------
 
 interface StoredMsgLike {
@@ -349,6 +379,87 @@ function lockTimeOf(ts: number): string {
   const yest = new Date(now.getTime() - 86_400_000);
   if (d.toDateString() === yest.toDateString()) return '昨天';
   return `${d.getMonth() + 1}/${d.getDate()}`;
+}
+
+// ---------------- v4.9.101 TA 通知中心 + 主屏未读角标（同一数据源） ----------------
+
+/** 通知中心条目（TA 视角收到的）：机主/好友微信 · 未接来电 · 短信，点开直达对应 App */
+interface TaNotice {
+  key: string;
+  appId: AppId;
+  appName: string;
+  title: string;
+  text: string;
+  when: string;
+}
+
+/** 会话最后一条是不是对方发来的（TA 还没回 → 未读） */
+function lastFromPeer(lines: { me?: boolean }[] | undefined): boolean {
+  if (!lines || lines.length === 0) return false;
+  return !lines[lines.length - 1]?.me;
+}
+
+/** TA 手机的通知聚合：机主最新微信 > 好友微信未读(≤2) > 未接来电(≤2) > 短信(≤2)，最多 6 条 */
+function taNoticesOf(pack: PeekPack | null, realMsgs: RealChatLine[], ownerName: string): TaNotice[] {
+  const out: TaNotice[] = [];
+  const lastFromMe = [...realMsgs].reverse().find((m) => m.me);
+  if (lastFromMe) {
+    out.push({ key: 'owner-wx', appId: 'wechat', appName: '微信', title: ownerName, text: lastFromMe.text, when: lockTimeOf(lastFromMe.time) });
+  }
+  for (const c of pack?.wxChats ?? []) {
+    if (out.filter((n) => n.key.startsWith('wx-')).length >= 2) break;
+    if (!lastFromPeer(c.lines)) continue;
+    const last = c.lines[c.lines.length - 1];
+    out.push({
+      key: `wx-${c.peer}`, appId: 'wechat', appName: '微信',
+      title: c.remark || c.peer,
+      text: last?.kind === 'voice' ? `[语音] ${last.text}` : last?.kind === 'image' ? `[照片] ${last.text}` : (last?.text ?? ''),
+      when: '微信',
+    });
+  }
+  let missN = 0;
+  for (const c of pack?.calls ?? []) {
+    if (missN >= 2) break;
+    if (c.kind !== 'miss') continue;
+    missN++;
+    out.push({
+      key: `miss-${c.name}-${missN}`, appId: 'phone', appName: '电话',
+      title: c.name, text: c.note ? '未接来电，还给你留了语音留言' : '未接来电', when: c.when,
+    });
+  }
+  let smsN = 0;
+  for (const s of pack?.sms ?? []) {
+    if (smsN >= 2) break;
+    if (s.lines && !lastFromPeer(s.lines)) continue;
+    smsN++;
+    out.push({ key: `sms-${s.from}-${smsN}`, appId: 'chat', appName: '信息', title: s.from, text: s.text, when: s.when });
+  }
+  return out.slice(0, 6);
+}
+
+/** 主屏未读角标：微信（机主未读 + 好友未回）/ 电话（未接来电）/ 信息（未回短信） */
+function taBadgesOf(pack: PeekPack | null, realMsgs: RealChatLine[]): Partial<Record<AppId, number>> {
+  const badges: Partial<Record<AppId, number>> = {};
+  const wx = ([...realMsgs].reverse().find((m) => m.me) ? 1 : 0) + (pack?.wxChats ?? []).filter((c) => lastFromPeer(c.lines)).length;
+  if (wx > 0) badges.wechat = wx;
+  const miss = (pack?.calls ?? []).filter((c) => c.kind === 'miss').length;
+  if (miss > 0) badges.phone = miss;
+  const sms = (pack?.sms ?? []).filter((s) => !s.lines || lastFromPeer(s.lines)).length;
+  if (sms > 0) badges.chat = sms;
+  return badges;
+}
+
+/** 主屏图标右上角 iOS 红点角标（白描边压住壁纸底色） */
+function HomeBadge({ n, testId }: { n: number; testId: string }) {
+  return (
+    <span
+      data-testid={testId}
+      aria-label={`${n} 条未读`}
+      className="absolute -right-[5px] -top-[5px] z-10 flex h-[19px] min-w-[19px] items-center justify-center rounded-full bg-[#FF3B30] px-[5px] text-[10.5px] font-bold leading-none text-white shadow-[0_2px_6px_rgba(0,0,0,0.25)] ring-2 ring-white/50"
+    >
+      {n > 99 ? '99+' : n}
+    </span>
+  );
 }
 
 /**
@@ -838,6 +949,10 @@ export default function PhonePeekApp() {
   const [dotsVisible, setDotsVisible] = useState(false);
   const [spotOpen, setSpotOpen] = useState(false);
   const [spotQuery, setSpotQuery] = useState('');
+  /* v4.9.101 TA 通知中心：主屏顶部下拉 / 顶栏铃铛入口；「清空通知」只记 key，
+   *  本次会话内不再出现（换一批/重进 TA 手机后通知自然刷新） */
+  const [ncOpen, setNcOpen] = useState(false);
+  const [ncDismissed, setNcDismissed] = useState<string[]>([]);
   // v4.9.88 第 12 轮机主令「查手机添加锁屏」：进 TA 的手机先过 TA 按人设+记忆设的锁屏密码
   /** 当前 TA 的手机是否处于锁屏态（每次重开查手机都会重新上锁；App 会话内解锁过不再锁） */
   const [locked, setLocked] = useState(false);
@@ -1267,7 +1382,8 @@ export default function PhonePeekApp() {
       if (contact && !sessionOpenedRef.current.has(id)) {
         sessionOpenedRef.current.add(id);
         const appName = APP_MAP[id]?.name;
-        if (appName) pushPeekAction(contact.id, `打开了你的「${appName}」翻看了一番`);
+        /* v4.9.101 内容级感知：敏感 App 记具体翻了什么（TA 在真实聊天里知道的细节更立体） */
+        if (appName) pushPeekAction(contact.id, `打开了你的「${appName}」${APP_PEEK_DETAIL[id] ?? '翻看了一番'}`);
       }
     } catch { /* 日志失败不阻塞 */ }
   }, [contact]);
@@ -1321,6 +1437,13 @@ export default function PhonePeekApp() {
     return out.slice(0, 2);
   }, [me.name, pack?.calls, realMsgs]);
 
+  /* v4.9.101 TA 通知中心 + 主屏未读角标：与锁屏通知同一数据源的聚合视图——
+   * 机主最新微信 > 好友微信未读 > 未接来电 > 短信；角标数即对应未读条数
+   * （机主名走真名链 ownerNameReal，与聊天标签/人设 userName 同口径） */
+  const ncAll = useMemo(() => taNoticesOf(pack, realMsgs, ownerNameReal || '机主'), [ownerNameReal, pack, realMsgs]);
+  const ncActive = useMemo(() => ncAll.filter((n) => !ncDismissed.includes(n.key)), [ncAll, ncDismissed]);
+  const taBadges = useMemo(() => taBadgesOf(pack, realMsgs), [pack, realMsgs]);
+
   const ctx: PeekPageCtx | null = useMemo(() => {
     if (!contact || !pack || !charName) return null;
     return {
@@ -1349,7 +1472,7 @@ export default function PhonePeekApp() {
   // ---------- 翻页手势与页点（滑动 + 页点/搜索胶囊互换，同机主主屏交互） ----------
 
   const trackRef = useRef<HTMLDivElement | null>(null);
-  const swipe = useRef<{ x0: number; active: boolean } | null>(null);
+  const swipe = useRef<{ x0: number; y0: number; topZone: boolean; active: boolean } | null>(null);
   const suppressClick = useRef(false);
   const dotsTimer = useRef<number | null>(null);
   const showDots = useCallback(() => {
@@ -2175,6 +2298,7 @@ export default function PhonePeekApp() {
   const renderHomeAppIcon = (id: AppId) => {
     const app = APP_MAP[id];
     if (!app) return null;
+    const badge = taBadges[id];
     return (
       <button
         key={id}
@@ -2183,8 +2307,11 @@ export default function PhonePeekApp() {
         onClick={() => openTaApp(id)}
         className="flex w-[68px] flex-col items-center gap-[5px] transition-transform duration-150 active:scale-90"
       >
-        <span className="block h-[60px] w-[60px] overflow-hidden rounded-[15px]">
-          <AppIconById id={id} style={look.iconStyle} />
+        <span className="relative block h-[60px] w-[60px]">
+          <span className="block h-full w-full overflow-hidden rounded-[15px]">
+            <AppIconById id={id} style={look.iconStyle} />
+          </span>
+          {badge ? <HomeBadge n={badge} testId={`peek-badge-${id}`} /> : null}
         </span>
         <span className={`max-w-[74px] truncate text-center text-[11px] font-medium leading-none ${WALL_TEXT}`}>
           {app.name}
@@ -2196,15 +2323,23 @@ export default function PhonePeekApp() {
   const onViewportDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     suppressClick.current = false; // 新手势清场：上一轮翻页残留不再误吃本次点击
-    swipe.current = { x0: e.clientX, active: true };
+    /* v4.9.101：记下起点 y 与「顶部区」标记——主屏顶部竖向下拉呼出通知中心 */
+    const rect = e.currentTarget.getBoundingClientRect();
+    swipe.current = { x0: e.clientX, y0: e.clientY, topZone: e.clientY - rect.top < 116, active: true };
   };
   const onViewportUp = (e: React.PointerEvent<HTMLDivElement>) => {
     const s = swipe.current;
     swipe.current = null;
     if (!s || !s.active) return;
     const dx = e.clientX - s.x0;
+    const dy = e.clientY - s.y0;
     if (Math.abs(dx) > 12) suppressClick.current = true; // 翻页手势不吃图标点击
-    if (Math.abs(dx) > 36) flipTo(homePage + (dx < 0 ? 1 : -1));
+    /* v4.9.101 TA 通知中心：顶部下拉 >64px 且竖向占优 → 呼出（横滑翻页只在水平占优时生效，两个手势互不抢） */
+    if (s.topZone && dy > 64 && dy > Math.abs(dx) * 1.4) {
+      setNcOpen(true);
+      return;
+    }
+    if (Math.abs(dx) > 36 && Math.abs(dx) > Math.abs(dy)) flipTo(homePage + (dx < 0 ? 1 : -1));
   };
   const onViewportClickCapture = (e: React.SyntheticEvent) => {
     if (suppressClick.current) {
@@ -2253,6 +2388,77 @@ export default function PhonePeekApp() {
           <BellRing className="h-4 w-4 shrink-0" strokeWidth={2.2} aria-hidden="true" />
           <span className="truncate">{slotPush}</span>
         </button>
+      )}
+      {/* v4.9.101 TA 通知中心：主屏顶部下拉 / 顶栏铃铛呼出——iOS 同款大时钟头部 +
+          通知卡列表（与锁屏通知同一数据源：机主微信/好友未读/未接来电/短信），
+          点卡直达对应 App，「清空通知」本次会话内收起；点空白处收起 */}
+      {stage === 'phone' && ncOpen && !locked && (
+        <div
+          role="dialog"
+          aria-label="通知中心"
+          data-testid="peek-nc-panel"
+          className="absolute inset-0 z-[94] flex flex-col bg-black/35 backdrop-blur-2xl"
+          onClick={() => setNcOpen(false)}
+        >
+          <button
+            type="button"
+            aria-label="收起通知中心"
+            data-testid="peek-nc-close"
+            onClick={() => setNcOpen(false)}
+            className="absolute right-4 top-[64px] z-10 flex h-8 w-8 items-center justify-center rounded-full bg-white/20 text-white ring-1 ring-white/25 backdrop-blur-xl transition active:scale-90"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+          <div className="mx-auto w-full max-w-[520px] shrink-0 px-6 pt-[76px] text-center" onClick={(e) => e.stopPropagation()}>
+            <p className="text-[15px] font-medium tracking-[0.02em] text-white/90">
+              {clock ? `${formatSolarShort(clock)} · ${formatLunarDate(clock)}` : ''}
+            </p>
+            <p className="mt-1 text-[64px] font-semibold leading-[1.05] tracking-[-0.02em] tabular-nums text-white" style={{ textShadow: '0 2px 20px rgba(0,0,0,0.28)' }}>
+              {clock ? formatIOSTime(clock) : ''}
+            </p>
+            <p className="mt-1.5 text-[12.5px] font-medium text-white/75" data-testid="peek-nc-header">
+              TA 的通知中心 · 点通知直达
+            </p>
+          </div>
+          <div className="mx-auto flex min-h-0 w-full max-w-[520px] flex-1 flex-col gap-2 overflow-y-auto overscroll-contain px-4 pb-4 pt-2.5" onClick={(e) => e.stopPropagation()}>
+            {ncActive.length === 0 ? (
+              <p className="mt-14 shrink-0 text-center text-[14px] text-white/60" data-testid="peek-nc-empty">没有通知</p>
+            ) : ncActive.map((n, i) => (
+              <button
+                key={n.key}
+                type="button"
+                data-testid={`peek-nc-card-${i}`}
+                aria-label={`打开${n.appName}：${n.title}`}
+                onClick={() => { setNcOpen(false); openTaApp(n.appId); }}
+                className="flex w-full shrink-0 items-start gap-3 rounded-[18px] bg-white/95 p-3.5 text-left shadow-lg ring-1 ring-black/[0.04] backdrop-blur-xl transition active:scale-[0.98] dark:bg-[#1C1C1E]/95 dark:ring-white/[0.08]"
+              >
+                <span className="mt-[2px] block h-[38px] w-[38px] shrink-0 overflow-hidden rounded-[10px]">
+                  <AppIconById id={n.appId} style={look.iconStyle} />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-baseline justify-between gap-2">
+                    <span className="truncate text-[12px] font-semibold text-[#8a8f95]">{n.appName}</span>
+                    <span className="shrink-0 text-[11px] text-[#b0b5bb]">{n.when}</span>
+                  </span>
+                  <span className="mt-[3px] block truncate text-[14px] font-semibold text-[#22262b] dark:text-white">{n.title}</span>
+                  <span className="mt-[2px] block line-clamp-2 text-[13px] leading-[18px] text-[#5b6167] dark:text-[#a8adb2]">{n.text}</span>
+                </span>
+              </button>
+            ))}
+            {ncActive.length > 0 && (
+              <button
+                type="button"
+                aria-label="清空通知"
+                data-testid="peek-nc-clear"
+                onClick={() => setNcDismissed(ncAll.map((n) => n.key))}
+                className="mx-auto mt-1 flex shrink-0 items-center gap-1.5 rounded-full bg-white/20 px-4 py-2 text-[12.5px] font-medium text-white ring-1 ring-white/25 backdrop-blur-xl transition active:scale-95"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+                清空通知
+              </button>
+            )}
+          </div>
+        </div>
       )}
       {wall?.src && (
         // eslint-disable-next-line @next/next/no-img-element
@@ -2309,6 +2515,17 @@ export default function PhonePeekApp() {
                     {charName} 的手机
                   </span>
                 </div>
+                {/* v4.9.101 通知中心入口（也可主屏顶部下拉呼出）：铃铛 + 未读条数 */}
+                <button
+                  type="button"
+                  aria-label={`打开通知中心，${ncActive.length} 条通知`}
+                  data-testid="peek-nc-entry"
+                  onClick={() => setNcOpen(true)}
+                  className={`pointer-events-auto flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px] font-medium text-white transition active:scale-95 ${WALL_PILL}`}
+                >
+                  <Bell className="h-3.5 w-3.5" strokeWidth={2.2} aria-hidden="true" />
+                  {ncActive.length > 0 ? `${ncActive.length} 条通知` : '通知'}
+                </button>
                 <button
                   type="button"
                   aria-label="退出 TA 的手机，返回联系人选择"
@@ -2463,6 +2680,7 @@ export default function PhonePeekApp() {
                 {DOCK_IDS.map((id) => {
                   const app = APP_MAP[id];
                   if (!app) return null;
+                  const badge = taBadges[id];
                   return (
                     <button
                       key={id}
@@ -2474,6 +2692,7 @@ export default function PhonePeekApp() {
                       <span className="block h-full w-full overflow-hidden rounded-[15px]">
                         <AppIconById id={id} style={look.iconStyle} />
                       </span>
+                      {badge ? <HomeBadge n={badge} testId={`peek-badge-${id}`} /> : null}
                     </button>
                   );
                 })}
