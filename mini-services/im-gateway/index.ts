@@ -753,19 +753,26 @@ function readChannelReplyCount(channel: string): number {
 }
 
 /** 写入档位（网站 op:reply-count 调用；_shared/reply-engine 读同一份文件，网关核心与
- *  三通道服务同步跟随）——v32 QQ 档位回迁（真机 QQ 回复条数跟随网页选择） */
+ *  三通道服务同步跟随）——v32 QQ 档位回迁（真机 QQ 回复条数跟随网页选择）。
+ *  v31b 值比对跳写：值没变绝不落盘（项目内文件被写会触发 dev watcher 重建 → 页面重载；
+ *  上游超时重推的风暴也被拦住——之前每条 op 都重写同内容文件）。 */
 function writeChannelReplyCounts(vals: { weixin?: number; qq?: number }): void {
-  let j: { replyCount?: Record<string, number> } = {};
+  let j: { replyCount?: Record<string, number>; delayReply?: Record<string, number> } = {};
   try {
     j = JSON.parse(readFileSync(localFilePath(LOCAL_CHANNEL_SETTINGS_FILE), 'utf8')) as { replyCount?: Record<string, number> };
   } catch {
     j = {};
   }
   if (!j.replyCount || typeof j.replyCount !== 'object') j.replyCount = {};
+  let changed = false;
   for (const [k, raw] of Object.entries(vals)) {
     const n = Math.floor(Number(raw));
-    if (n >= 1 && n <= 30) j.replyCount[k] = n;
+    if (n >= 1 && n <= 30 && j.replyCount[k] !== n) {
+      j.replyCount[k] = n;
+      changed = true;
+    }
   }
+  if (!changed) return; // 值没变：不写（防重复落盘触发 dev watcher 重建）
   try {
     writeFileSync(localFilePath(LOCAL_CHANNEL_SETTINGS_FILE), JSON.stringify(j));
     chSettingsCache = null; // 立即失效重读
@@ -777,6 +784,93 @@ function writeChannelReplyCounts(vals: { weixin?: number; qq?: number }): void {
 // v2.5.6 核心档位槽位：sources.ts 的 gwReplyCountOf('weixin'|'qq') 经 globalThis 读到
 // （同进程；new Function 物化的核心闭包里 globalThis 依然指向本进程——与 __GW_CORE_LOG 同构）
 (globalThis as Record<string, unknown>).__GW_REPLY_COUNT = (ch: string) => readChannelReplyCount(ch);
+
+// ---------------- v31 延迟回复档位（网站 op:reply-delay → local-channel-settings.json） ----------------
+
+/** 档位文件同上（replyCount 隔壁的 delayReply 段）：网站 im-channel-sync 每轮把用户设置的
+ *「回复延迟」秒数推过来（0 = 立即）。网关核心（sources.ts）经 globalThis.__GW_REPLY_DELAY
+ * 槽位读它——delay>0 时真机消息进合并队列，窗口到期一次回掉（像真人忙完才拿起手机）。 */
+
+/** 读取某通道延迟秒数（30s 缓存；文件没有该通道时回退 0 = 立即回复）。
+ *  v31b 修缓存联动 bug：delay map 有自己的过期判定（不看 replyCount 的 chSettingsCache——
+ *  旧版借它的过期判定，写入清了 delay 缓存但 replyCount 缓存仍新鲜 → 永远读回旧/空值）。 */
+function readChannelDelaySec(channel: string): number {
+  const g = globalThis as Record<string, unknown>;
+  let cache = g.__GW_DELAY_MAP_CACHE as { at: number; map: Record<string, number> } | null | undefined;
+  if (!cache || Date.now() - cache.at > 30_000) {
+    let map: Record<string, number> = {};
+    try {
+      const j = JSON.parse(readFileSync(localFilePath(LOCAL_CHANNEL_SETTINGS_FILE), 'utf8')) as
+        { delayReply?: Record<string, unknown> } | null;
+      if (j?.delayReply && typeof j.delayReply === 'object') {
+        for (const [k, v] of Object.entries(j.delayReply)) {
+          const n = Math.floor(Number(v));
+          if (n >= 0 && n <= 3600) map[k] = n;
+        }
+      }
+    } catch {
+      map = {};
+    }
+    cache = { at: Date.now(), map };
+    g.__GW_DELAY_MAP_CACHE = cache;
+  }
+  const n = cache.map[channel];
+  return typeof n === 'number' ? n : 0;
+}
+
+/** 写入延迟档位（网站 op:reply-delay 调用；_shared/reply-engine 与网关核心读同一份文件）。
+ *  v31b 值比对跳写：上游重试风暴（超时重推）不会反复写本文件——项目内文件被写会触发
+ *  Next dev watcher 重建（v4.6.0 同款坑：页面无限重载），值没变就绝不落盘。 */
+function writeChannelReplyDelays(vals: { weixin?: number; qq?: number }): void {
+  let j: { replyCount?: Record<string, number>; delayReply?: Record<string, number> } = {};
+  try {
+    j = JSON.parse(readFileSync(localFilePath(LOCAL_CHANNEL_SETTINGS_FILE), 'utf8')) as { delayReply?: Record<string, number> };
+  } catch {
+    j = {};
+  }
+  if (!j.delayReply || typeof j.delayReply !== 'object') j.delayReply = {};
+  let changed = false;
+  for (const [k, raw] of Object.entries(vals)) {
+    const n = Math.floor(Number(raw));
+    if (n >= 0 && n <= 3600 && j.delayReply[k] !== n) {
+      j.delayReply[k] = n;
+      changed = true;
+    }
+  }
+  if (!changed) return; // 值没变：不写（防重试风暴反复触发 dev watcher）
+  try {
+    writeFileSync(localFilePath(LOCAL_CHANNEL_SETTINGS_FILE), JSON.stringify(j));
+    chSettingsCache = null; // 立即失效重读（replyCount 与 delay 共用缓存节奏）
+    (globalThis as Record<string, unknown>).__GW_DELAY_MAP_CACHE = null;
+  } catch {
+    /* 磁盘异常不拦 */
+  }
+}
+
+// v31 核心延迟档位槽位：sources.ts 的 gwDelayMsOf('weixin'|'qq') 经 globalThis 读到
+(globalThis as Record<string, unknown>).__GW_REPLY_DELAY = (ch: string) => readChannelDelaySec(ch);
+
+// ---------------- v31 永久记忆文件（/mem 端点读写 local-memory-{wx|qq}.json） ----------------
+
+const LOCAL_MEM_FILE = 'local-memory-';
+
+function readLocalMem(channel: string): string {
+  try {
+    const j = JSON.parse(readFileSync(localFilePath(LOCAL_MEM_FILE + channel + '.json'), 'utf8')) as { digest?: string } | null;
+    if (j && typeof j.digest === 'string') return j.digest;
+  } catch {
+    /* 还没写过/写坏 → 空 */
+  }
+  return '';
+}
+
+function writeLocalMem(channel: string, digest: string): void {
+  try {
+    writeFileSync(localFilePath(LOCAL_MEM_FILE + channel + '.json'), JSON.stringify({ digest: String(digest || ''), updatedAt: Date.now() }));
+  } catch {
+    /* 磁盘写失败不影响收发主流程 */
+  }
+}
 
 // ---------------- v26 WebSocket 全局注册表（热重载泄漏兜底） ----------------
 
@@ -1317,12 +1411,14 @@ function statusJson(): Record<string, unknown> {
   if (tq) typingOut.qq = tq;
   // v2.5.6 连发档位回显（网站 ClawBot 页展示「连发：N 条/次」）；v32 QQ 档位回迁
   const replyCountOut = { weixin: readChannelReplyCount('weixin'), qq: readChannelReplyCount('qq') };
+  // v31 延迟回复档位回显（网站设置页显示当前延迟秒数）
+  const delayReplyOut = { weixin: readChannelDelaySec('weixin'), qq: readChannelDelaySec('qq') };
   // v31 引擎健康快照（真实报错透传 + 客户端 LLM 漂移自愈用）：personaReady/llmModel 一眼
   // 可见——网关 local-config.json 里的模型与站内 API 配置漂移（中转站下架旧模型名导致
   // 真机零回复）时，客户端拿到 engine.llmModel 对比当前配置即可自动重推运行包。
   const engineOut = engineSnapshot();
   if (!rt) {
-    return { running: false, qq: { state: 'disabled' }, wx: { running: false }, typing: typingOut, replyCount: replyCountOut, supaWrite: gwSupaBreakerOut(), engine: engineOut };
+    return { running: false, qq: { state: 'disabled' }, wx: { running: false }, typing: typingOut, replyCount: replyCountOut, delayReply: delayReplyOut, supaWrite: gwSupaBreakerOut(), engine: engineOut };
   }
   return {
     running: true,
@@ -1336,6 +1432,8 @@ function statusJson(): Record<string, unknown> {
     typing: typingOut,
     // v2.5.6 连发档位回显
     replyCount: replyCountOut,
+    // v31 延迟回复档位回显
+    delayReply: delayReplyOut,
     // v22 Supabase 写通道熔断状态（站内 ClawBox 通道状态源同字段消费）
     supaWrite: gwSupaBreakerOut(),
     // v31 引擎健康快照（llmReady/llmModel/personaReady）
@@ -1724,6 +1822,24 @@ Bun.serve({
       }
       return Response.json({ ok: true, data });
     }
+    // v31 永久记忆端点（仅本机访问）：核心 loadMem/saveMem 调用——真机聊天永久摘要存本机文件
+    if (url.pathname === '/mem' && req.method === 'GET') {
+      const ch = url.searchParams.get('channel') === 'qq' ? 'qq' : 'wx';
+      return Response.json({ ok: true, digest: readLocalMem(ch) });
+    }
+    if (url.pathname === '/mem' && req.method === 'POST') {
+      let body: Record<string, any> = {};
+      try {
+        body = (await req.json()) as Record<string, any>;
+      } catch {
+        return Response.json({ ok: false, error: 'bad json' }, { status: 400 });
+      }
+      const ch = String(body.channel || '') === 'qq' ? 'qq' : 'wx';
+      const digest = typeof body.digest === 'string' ? body.digest.slice(0, 8000) : '';
+      writeLocalMem(ch, digest);
+      glog('[im-gateway] 永久记忆已落盘（' + ch + '）：' + digest.length + ' 字');
+      return Response.json({ ok: true });
+    }
     if (url.pathname !== '/api/im-gateway') {
       return Response.json({ ok: false, error: 'not found' }, { status: 404 });
     }
@@ -1811,12 +1927,32 @@ Bun.serve({
         return Response.json({ ok: true, msgs, n: msgs.length });
       }
       // v16 send-active（站内「主动发消息」引擎触发）：把站内已生成的主动内容发到真机
-      // 微信/QQ（cloudSendActive：微信用最近会话上下文、QQ 用活跃消息接口——QQ 每月限 4 条）
+      // 微信/QQ（cloudSendActive：微信用最近会话上下文、QQ 用活跃消息接口——QQ 每月限 4 条）。
+      // v31 指纹幂等（机主实测截图实锤：6 条关怀消息完整重复两遍）：通道/网关两级路径在
+      // 「服务端已发出但回包慢/客户端超时判失败」时会各自再发一遍——同 (channel+texts)
+      // 指纹 5 分钟内只真发一次，重复请求直接回成功（上层不重试、不炸流程）。
       if (op === 'send-active') {
         if (!rt) return Response.json({ ok: false, error: '网关未在运行' }, { status: 200 });
+        const g = globalThis as Record<string, unknown>;
+        if (!(g.__gwActiveFp instanceof Map)) g.__gwActiveFp = new Map<string, number>();
+        const fpMap = g.__gwActiveFp as Map<string, number>;
+        const fp = JSON.stringify([String(body.channel || ''), Array.isArray(body.texts) ? body.texts : []]).slice(0, 500);
+        const prevAt = fpMap.get(fp);
+        if (prevAt && Date.now() - prevAt < 5 * 60_000) {
+          glog('[im-gateway] send-active 幂等命中：同内容 5 分钟内已转发过，跳过（防重复发送）');
+          return Response.json({ ok: true, sent: 0, deduped: true, msg: '同内容 5 分钟内已转发过——防重复直接跳过' });
+        }
         try {
           const cfg = await rt.core.loadConfig(false);
           const r = await rt.core.cloudSendActive(cfg, String(body.channel || ''), Array.isArray(body.texts) ? body.texts : []);
+          if (r && (r as { ok?: boolean }).ok) {
+            // 发送成功才记指纹（失败不记：下轮重试不受拦）
+            fpMap.set(fp, Date.now());
+            if (fpMap.size > 60) {
+              const cutoff = Date.now() - 5 * 60_000;
+              for (const [k, at] of [...fpMap.entries()]) if (at < cutoff) fpMap.delete(k);
+            }
+          }
           return Response.json(r);
         } catch (e) {
           return Response.json({ ok: false, error: String((e as Error)?.message || e).slice(0, 140) }, { status: 200 });
@@ -1848,6 +1984,22 @@ Bun.serve({
         writeChannelReplyCounts(vals);
         glog('[im-gateway] 连发档位已更新：' + JSON.stringify(vals));
         return Response.json({ ok: true, msg: '连发档位已更新（真机回复条数跟随网页选择）' });
+      }
+      // v31 延迟回复档位（网站 im-channel-sync 每轮推送）：{wx?: 秒, qq?: 秒} → 写
+      // local-channel-settings.json 的 delayReply 段（0 = 立即回；核心经 __GW_REPLY_DELAY
+      // 槽位读，真机消息进合并队列、窗口到期一次回——用户可设时长）
+      if (op === 'reply-delay') {
+        const wxSec = Math.floor(Number(body.wx));
+        const qqSec = Math.floor(Number(body.qq));
+        const vals: { weixin?: number; qq?: number } = {};
+        if (wxSec >= 0 && wxSec <= 3600) vals.weixin = wxSec;
+        if (qqSec >= 0 && qqSec <= 3600) vals.qq = qqSec;
+        if (!Object.keys(vals).length) {
+          return Response.json({ ok: false, msg: '延迟秒数不对（0~3600）' }, { status: 200 });
+        }
+        writeChannelReplyDelays(vals);
+        glog('[im-gateway] 延迟回复档位已更新：' + JSON.stringify(vals) + '（0 = 立即回）');
+        return Response.json({ ok: true, msg: '延迟回复已设置（' + JSON.stringify(vals) + ' 秒）' });
       }
       // v2.8 MCP 开关同步（网站 op:mcp-state 直推）：把 MCP 开关清单合进 local-config.json
       // mcp 段（reply-engine 60s 缓存自动吸收，不重物化不断线）——真机微信/QQ 回复引擎的

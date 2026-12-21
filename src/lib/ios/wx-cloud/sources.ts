@@ -128,7 +128,7 @@
 // 空格墙/逗号墙长文本也拆回逐条连发，与网站多条回复同口径）；②版本号提升触发云端函数
 // 升级链重部署（存量项目里 v≤26 的旧函数——旧版预算压缩/无连发指令——在 502 解除后
 // 首次同步即被换成 v27 新代码，真机连发/表情包/语音全量对齐）。
-export const CLOUD_RUNTIME_VER = 30;
+export const CLOUD_RUNTIME_VER = 31;
 
 export const WX_CLOUD_CORE = String.raw`
 // ---- 微信云端助手核心（自动生成，勿手工编辑） ----
@@ -713,7 +713,6 @@ function deviceBurstFor(n) {
   return [
     '【连发短消息】本次回复模仿真人在手机上聊天：把想说的话拆成一条一条的短消息连发出来，一句一条、话题往前滚。',
     '本次目标发 ' + min + '~' + n + ' 条：能自然展开就往 ' + n + ' 条靠拢、尽量发够；正常至少 ' + min + ' 条起步——先回应TA刚说的话 → 再补充你的想法或近况 → 再追问或抛个新话题；只发一两条就停是不合格的（除非这轮真的没话说了）。',
-    '【连发示例·格式参考】对方说「今天好累」时，真人会这样连发（每条一行，单独占一行）：\n又加班了？\n那个项目还没忙完吗\n别太拼了注意身体\n要不要我陪你聊会天放松下\n——像这样一句一条、话题往前滚，不要只发一条「辛苦了」就结束。内容按你当下情况自由发挥，不要照抄示例的话题。',
     '话多就放开连发：聊得热闹、情绪上来、想说的多时尽管多发，超过 ' + n + ' 条也没问题，像真人抱着手机聊上头一样。',
     '没话说可以少发：这轮真的没话说了（话题聊尽、只剩简单回应）时，可以少发几条、自然收尾，不要硬凑条数——宁可自然少发，也不为凑数发空话、废话、重复的话或「嗯/哦/在」这类敷衍短句。',
     '每条消息只写一句简短、口语化的话，单独占一行；消息内部不要换行，不要加序号、项目符号或任何分隔标记（方括号系统标记是操作指令，按对应功能块的说明输出，不受这条限制）。',
@@ -1191,8 +1190,9 @@ async function wxUploadStickerImage(cfg, toUserId, dataUrl) {
 
 /** v14 发一条图片消息（item_list type 2 image_item，字段与官方 SDK sendImageMessageWeixin 对齐：
  *  media.encrypt_query_param + media.aes_key(base64) + media.encrypt_type 1 + mid_size 密文大小） */
-async function wxSendSticker(cfg, toUserId, contextToken, dataUrl) {
-  var up = await wxUploadStickerImage(cfg, toUserId, dataUrl);
+async function wxSendSticker(cfg, toUserId, contextToken, dataUrl, pre) {
+  // v31 预上传优先：调用方已在连发前并行完成 AES→预签名→CDN 上传，这里只发（零等待）
+  var up = (pre !== undefined && pre !== null) ? pre : await wxUploadStickerImage(cfg, toUserId, dataUrl);
   if (!up) return false;
   await ilinkCall('/ilink/bot/sendmessage', cfg.wechat.botToken, {
     msg: {
@@ -1499,6 +1499,194 @@ function extractQuote(reply, quoteMap) {
   return { text: out, quote: found };
 }
 
+// ---- v31 永久压缩记忆（机主令「接入真机QQ要压缩记忆，以后聊天带着记忆，要永久记忆」） ----
+// 历史窗口（400 条）只是短期记忆；超过阈值时把最老的一段交给 LLM 压缩成永久摘要，
+// 摘要持久保存（网关本机 local-memory-{ch}.json + 云端 state/memory-{ch}.json 双写），
+// 每轮回复把摘要注入 system【长期记忆】块——AI 永远带着这些记忆聊天，掉出历史窗口也不忘。
+
+var MEM = { wx: '', qq: '' };
+var MEM_LOADED_AT = 0;
+var MEM_COMPRESSING = { wx: false, qq: false };
+/** 压缩触发阈值：历史达到该长度启动一轮压缩（留最近 120 条在窗口里，前面全部并入摘要） */
+var MEM_COMPRESS_AT = 320;
+var MEM_KEEP_TAIL = 120;
+
+/** 读某通道的永久记忆摘要（10 分钟缓存；网关本机文件优先、云端 state 兑底；失败返回 ''） */
+async function loadMem(ch) {
+  if (MEM_LOADED_AT && Date.now() - MEM_LOADED_AT < 600000) return MEM[ch];
+  var txt = '';
+  if (HIST_LOCAL_URL) {
+    try {
+      var r = await fetch(HIST_LOCAL_URL + '/mem?channel=' + ch, { signal: AbortSignal.timeout(4000) });
+      if (r.ok) {
+        var j = await r.json();
+        if (j && typeof j.digest === 'string') txt = j.digest;
+      }
+    } catch (e) { /* 网关 /mem 不可用 → 云端兑底 */ }
+  }
+  if (!txt) {
+    try {
+      var s = await supaGetJson('state/memory-' + ch + '.json');
+      if (s && typeof s.digest === 'string') txt = s.digest;
+    } catch (e2) { /* 云端也读不到 → 空（还没有记忆） */ }
+  }
+  MEM[ch] = txt;
+  MEM_LOADED_AT = Date.now();
+  return txt;
+}
+
+/** 写永久记忆摘要（双写：网关本机 + 云端镜像；都是尽力而为不炸主流程） */
+function saveMem(ch, digest) {
+  MEM[ch] = String(digest || '');
+  MEM_LOADED_AT = Date.now();
+  if (HIST_LOCAL_URL) {
+    try {
+      fetch(HIST_LOCAL_URL + '/mem', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ channel: ch, digest: String(digest || '') }),
+        signal: AbortSignal.timeout(4000),
+      }).catch(function () { /* 本机写失败不影响收发 */ });
+    } catch (e) { /* 同上 */ }
+  }
+  try {
+    void supaPutJson('state/memory-' + ch + '.json', { digest: String(digest || ''), updatedAt: Date.now() }).catch(function () { /* 云端镜像失败不影响 */ });
+  } catch (e2) { /* 同上 */ }
+}
+
+/** 一轮历史压缩（回复后 fire-and-forget 触发；压缩中锁防并发）：
+ *  旧摘要 + 被裁段的对话记录 → LLM 合并压缩 → 落盘 → 内存历史裁到只留最近 MEM_KEEP_TAIL 条 */
+async function maybeCompressMem(ch, cfg) {
+  if (MEM_COMPRESSING[ch]) return;
+  var histArr = ch === 'wx' ? HIST_WX : HIST_QQ;
+  if (!histArr || histArr.length < MEM_COMPRESS_AT) return;
+  MEM_COMPRESSING[ch] = true;
+  try {
+    var take = histArr.slice(0, histArr.length - MEM_KEEP_TAIL);
+    var prev = await loadMem(ch);
+    var lines = [];
+    for (var i = 0; i < take.length; i++) {
+      var m = take[i];
+      if (!m || !m.content) continue;
+      var role = m.role === 'assistant' || m.role === 'peer';
+      lines.push((role ? 'TA：' : '我：') + String(m.content).replace(/^\[(语音|表情|主动)\][ ]?/, '').slice(0, 120));
+    }
+    if (!lines.length) return;
+    var sumMsgs = [
+      { role: 'system', content: '你是长期记忆压缩器。把【旧记忆摘要】与【对话记录】合并压缩成一份不超过500字的永久记忆摘要，只保留值得长期记住的信息：两人的重要事实（称呼/习惯/喜好/作息）、约定与承诺、重要事件（一起做过的事、时间）、关系与情绪节点。用简短要点书写，不要对话腔、不要寒暄。只输出摘要正文。' },
+      { role: 'user', content: (prev ? '【旧记忆摘要】\n' + prev + '\n\n' : '') + '【对话记录】\n' + lines.join('\n') },
+    ];
+    var sum = await callLlm(cfg, sumMsgs, 900);
+    var digest = String(sum || '').trim();
+    if (!digest) return;
+    if (digest.length > 3000) digest = digest.slice(0, 3000);
+    saveMem(ch, digest);
+    var keep = histArr.slice(-MEM_KEEP_TAIL);
+    if (ch === 'wx') {
+      HIST_WX = keep;
+      scheduleWxHistFlush();
+    } else {
+      HIST_QQ = keep;
+      scheduleQqHistFlush();
+    }
+    coreLog('永久记忆压缩完成（' + ch + '）：摘要 ' + digest.length + ' 字，历史裁到最近 ' + keep.length + ' 条');
+  } catch (e) {
+    coreLog('永久记忆压缩失败（' + ch + '）：' + String((e && e.message) || e).slice(0, 90));
+  } finally {
+    MEM_COMPRESSING[ch] = false;
+  }
+}
+
+/** 记忆注入块（有摘要才返回内容；空摘要返回 ''） */
+function memBlockOf(txt) {
+  if (!txt) return '';
+  return '\n\n【长期记忆】以下是你们更早聊天的永久记忆摘要（你一直记着的事）：\n' + txt + '\n（这些是你的长期记忆：自然地记住并使用，聊到相关话题时自然想起来，不要背诵原文、不要说「摘要里说」。）';
+}
+
+// ---- v31 延迟回复（机主令「能延迟回复吗，分句发送，等时间到了才回复，让用户可以设置时长」） ----
+// 网关 op=reply-delay 写 local-channel-settings.json 的 delayReply 段；本核心经
+// globalThis.__GW_REPLY_DELAY 槽位读秒数（0=立即）。delay>0 时消息先进合并队列，
+// 定时器到期把窗口内所有消息一次生成回复（像真人忙完才拿起手机，一次回掉所有未读）。
+
+function gwDelayMsOf(ch) {
+  try {
+    if (typeof globalThis !== 'undefined' && typeof globalThis.__GW_REPLY_DELAY === 'function') {
+      var s = Number(globalThis.__GW_REPLY_DELAY(ch));
+      if (isFinite(s) && s > 0 && s <= 3600) return Math.floor(s) * 1000;
+    }
+  } catch (e) { /* 槽位异常按立即回 */ }
+  return 0;
+}
+
+/** QQ 延迟合并队列（handleQqEvent 收到消息认领入史后入队；到期一次回） */
+var QQ_DELAY_Q = [];
+var QQ_DELAY_TIMER = null;
+function qqDelayEnqueue(item, delayMs) {
+  QQ_DELAY_Q.push(item);
+  coreLog('QQ 延迟回复：已入队（窗口内 ' + QQ_DELAY_Q.length + ' 条），' + Math.round(delayMs / 1000) + ' 秒后一起回');
+  if (QQ_DELAY_TIMER) return;
+  QQ_DELAY_TIMER = setTimeout(function () {
+    QQ_DELAY_TIMER = null;
+    var batch = QQ_DELAY_Q;
+    QQ_DELAY_Q = [];
+    if (!batch.length) return;
+    var last = batch[batch.length - 1];
+    void (async function () {
+      try {
+        var cfg2 = await loadConfig(false);
+        if (!cfg2 || !cfg2.qq || !cfg2.qq.appId) return;
+        coreLog('QQ 延迟回复：窗口到期，合并 ' + batch.length + ' 条消息生成回复');
+        // 合成事件重放（__no_delay 直进生成段；__real_msg_id 让上下文过滤掉已入列的最后一条真实消息）
+        var t2 = last.isGroup ? 'GROUP_AT_MESSAGE_CREATE' : 'C2C_MESSAGE_CREATE';
+        await handleQqEvent(cfg2, t2, {
+          id: 'delay-' + Date.now() + '-' + Math.floor(Math.random() * 1000000),
+          content: last.content,
+          author: { id: last.authorId },
+          group_openid: last.groupOpenid || '',
+          __no_delay: 1,
+          __real_msg_id: last.msgId,
+        });
+      } catch (e) {
+        coreLog('QQ 延迟回复失败：' + String((e && e.message) || e).slice(0, 90));
+      }
+    })();
+  }, delayMs);
+}
+
+/** 微信延迟合并队列（同 QQ；drain 用最新一条的 context_token 发送） */
+var WX_DELAY_Q = [];
+var WX_DELAY_TIMER = null;
+function wxDelayEnqueue(item, delayMs) {
+  WX_DELAY_Q.push(item);
+  coreLog('微信延迟回复：已入队（窗口内 ' + WX_DELAY_Q.length + ' 条），' + Math.round(delayMs / 1000) + ' 秒后一起回');
+  if (WX_DELAY_TIMER) return;
+  WX_DELAY_TIMER = setTimeout(function () {
+    WX_DELAY_TIMER = null;
+    var batch = WX_DELAY_Q;
+    WX_DELAY_Q = [];
+    if (!batch.length) return;
+    var last = batch[batch.length - 1];
+    void (async function () {
+      try {
+        var cfg2 = await loadConfig(false);
+        if (!cfg2 || !cfg2.wechat || !cfg2.wechat.botToken) return;
+        coreLog('微信延迟回复：窗口到期，合并 ' + batch.length + ' 条消息生成回复');
+        // 合成事件重放（__no_delay 直进生成段；__real_msg_key = 已入列最后一条真实消息的历史 id）
+        await handleWxMsg(cfg2, {
+          message_id: 'delay-' + Date.now() + '-' + Math.floor(Math.random() * 1000000),
+          from_user_id: last.fromUserId,
+          context_token: last.contextToken,
+          item_list: [{ type: 1, text_item: { text: last.text } }],
+          __no_delay: 1,
+          __real_msg_key: last.msgKey,
+        });
+      } catch (e) {
+        coreLog('微信延迟回复失败：' + String((e && e.message) || e).slice(0, 90));
+      }
+    })();
+  }, delayMs);
+}
+
 /** 世界书（运行包 cfg.<ch>.worldbook：[{name, g, entries:[{kw, c, p, pr, ic}]}]）→ 六位置块。
  *  与站内 collectWbBlocks 同口径：全局书常驻、局部/专属按触发词命中（扫描口径 = 来消息 + 最近历史）；
  *  按位置分组、同书内优先级降序；每本书独立包裹【世界设定开始/结束】；总预算内尽量保留 */
@@ -1631,11 +1819,12 @@ async function handleWxMsg(cfg, msg) {
   }
   // v16 主动消息收件凭据：记住最近一次会话的 from_user_id + context_token（站内「主动发消息」
   // 引擎触发 send-active 时用；iLink 主动发送没有独立接口，只能复用会话上下文——新鲜度自管）
-  noteWxLastCtx(msg.from_user_id, msg.context_token);
+  // v31 延迟重放事件跳过（原始消息已记过）
+  if (!(msg && msg.__no_delay)) noteWxLastCtx(msg.from_user_id, msg.context_token);
   // v26（第四十二轮）离线推送：入站真机微信消息写 messages 表（App 后台时 Realtime →
   // 系统横幅；确定性 id 防网关/云端双跑重复插；best-effort 不影响收发）
   var wxPersona = (cfg.wechat && cfg.wechat.persona) || null;
-  pushOfflineNotify(
+  if (!(msg && msg.__no_delay)) pushOfflineNotify(
     pushRowId('wx', msg.from_user_id, text),
     'wx',
     (wxPersona && wxPersona.contactName) || '微信好友',
@@ -1678,22 +1867,31 @@ async function handleWxMsg(cfg, msg) {
   for (var uhi = 0; uhi < (HIST_WX || []).length; uhi++) {
     if (HIST_WX[uhi] && HIST_WX[uhi].id === wxUserEntry.id) { wxUserInHist = true; break; }
   }
-  if (!wxUserInHist) {
+  if (!wxUserInHist && !(msg && msg.__no_delay)) {
     HIST_WX = (HIST_WX || []).concat([wxUserEntry]).slice(-WX_HIST_MAX);
     localHistPost('wx', [wxUserEntry]);
   }
   try {
+    // v31 延迟回复：合并窗口到期重放的合成事件（__no_delay）直进生成段；
+    // 真消息且档位 delay>0 → 入队，窗口到期一次回掉（像真人忙完才拿起手机）
+    var wxDelayMs = (msg && msg.__no_delay) ? 0 : gwDelayMsOf('weixin');
+    if (wxDelayMs > 0) {
+      wxDelayEnqueue({ fromUserId: msg.from_user_id, contextToken: msg.context_token, text: text, msgKey: wxMsgKey, at: recvAt }, wxDelayMs);
+      return true; // finally 自动收 typing——延迟期间不亮「正在输入」
+    }
     var hist = await loadWxHistory(false);
     // v2.5.6 早入列的对方这条不进 LLM 上下文（本轮消息由 user 位包裹追加——不排除的话
     // 当前消息在上下文里出现两遍）
-    hist = (hist || []).filter(function (h) { return !h || h.id !== wxUserEntry.id; });
+    // v31：合成重放事件过滤的是最后一条真实消息（__real_msg_key）；
+    var wxFilterId = (msg && msg.__no_delay && msg.__real_msg_key) ? String(msg.__real_msg_key) : wxUserEntry.id;
+    hist = (hist || []).filter(function (h) { return !h || h.id !== wxFilterId; });
     // v2.5.6 盖掉兜底：loadWxHistory 30s 缓存过期时会用云端旧包替换内存——早入列的对方
     // 这条若被盖掉就重新补回（云镜像轮末批量写也需要它在内存里；网关文件按 id 幂等）
     var wxUserStillIn = false;
     for (var uhi2 = 0; uhi2 < (HIST_WX || []).length; uhi2++) {
       if (HIST_WX[uhi2] && HIST_WX[uhi2].id === wxUserEntry.id) { wxUserStillIn = true; break; }
     }
-    if (!wxUserStillIn) {
+    if (!wxUserStillIn && !(msg && msg.__no_delay)) {
       HIST_WX = (HIST_WX || []).concat([wxUserEntry]).slice(-WX_HIST_MAX);
       localHistPost('wx', [wxUserEntry]);
     }
@@ -1718,6 +1916,10 @@ async function handleWxMsg(cfg, msg) {
     // v24 连发兑底 → v2.5.6 跟随网页选择（机主令「真机上的回复条数跟随网页选择的回复条数」）：
     // withDynamicBurst 读网关档位把静态连发块换成按档位版；云端部署没档位时 ensureBurstRule 兑底
     var system = buildCloudSystem(withDynamicBurst((cfg.wechat.persona && cfg.wechat.persona.system) || '你和主人在真实微信上聊天，回复简短自然，绝不透露自己是AI。', 'weixin'), wb);
+    // v31 永久记忆注入（摘要永久保存，每轮带上——掉出历史窗口也不忘）
+    var wxMemTxt = '';
+    try { wxMemTxt = await loadMem('wx'); } catch (wxMemE) { /* 读不到按无记忆 */ }
+    if (wxMemTxt) system += memBlockOf(wxMemTxt);
     // v14 兑底表情包清单：站内组装器人设自带【表情包清单】时不再重复注入——只有兑底人设
     // （没绑角色/旧运行包）才给这份精简清单教学；v24 表情克制改版（机主定调「少带点，
     // 根据他发的信息的意思带」）：兑底清单也按克制口径教——绝大多数消息不带，明确要才发
@@ -1852,6 +2054,12 @@ async function handleWxMsg(cfg, msg) {
       var wst0 = wxEmoScan.hits[wci];
       if (wst0 && wst0.dataUrl) { wxEmoList.push(wst0); wxEmoTried++; }
     }
+    // v31 表情预上传（机主令「真机微信表情包慢」根修）：文字连发开始前并行把每张图加密上传
+    // 到微信 CDN，交错点只发 image_item——表情不再卡 2~6 秒才冒出来
+    var wxEmoPre = [];
+    for (var wpi = 0; wpi < wxEmoList.length; wpi++) {
+      wxEmoPre.push(wxUploadStickerImage(cfg, msg.from_user_id, wxEmoList[wpi].dataUrl).catch(function () { return null; }));
+    }
     var wxImgSlots = [];
     var wxImgSentFlags = [];
     for (var wisj = 0; wisj < wxEmoList.length; wisj++) {
@@ -1862,10 +2070,15 @@ async function handleWxMsg(cfg, msg) {
     var sentEmoAt = []; // v2.4.46 排序根修：每张表情图真实发出时刻
     var sentEmoUrls = []; // v2.4.52（机主令「网页聊天记录显示表情包，不是文字」）：每张表情图的 CDN url——历史条目带 img，网站渲染成贴纸气泡
     // v14 表情包真图（单张发不出→经典表情代码文字兑底，再不行跳过不炸主流程）
-    var wxSendEmo = async function (wst) {
+    var wxSendEmo = async function (wst, idx) {
       if (!wst) return;
       var sentOk = false;
-      try { sentOk = await wxSendSticker(cfg, msg.from_user_id, msg.context_token, wst.dataUrl); } catch (we) { sentOk = false; }
+      // v31 预上传优先：已并行上传过的直接发；预上传失败兑底现传
+      var preUp = null;
+      if (idx !== undefined && wxEmoPre && wxEmoPre[idx]) {
+        try { preUp = await wxEmoPre[idx]; } catch (pe) { preUp = null; }
+      }
+      try { sentOk = await wxSendSticker(cfg, msg.from_user_id, msg.context_token, wst.dataUrl, preUp); } catch (we) { sentOk = false; }
       if (sentOk) {
         sentEmoNames.push(wst.name || '表情');
         sentEmoAt.push(Date.now());
@@ -1896,7 +2109,7 @@ async function handleWxMsg(cfg, msg) {
       for (var wisj2 = 0; wisj2 < wxEmoList.length; wisj2++) {
         if (!wxImgSentFlags[wisj2] && wxImgSlots[wisj2] === gi + 1) {
           wxImgSentFlags[wisj2] = true;
-          await wxSendEmo(wxEmoList[wisj2]);
+          await wxSendEmo(wxEmoList[wisj2], wisj2);
         }
       }
       if (gi < segs.length - 1) await coreSleep(280 + Math.floor(Math.random() * 420));
@@ -1923,7 +2136,7 @@ async function handleWxMsg(cfg, msg) {
     for (var wisj3 = 0; wisj3 < wxEmoList.length; wisj3++) {
       if (!wxImgSentFlags[wisj3]) {
         wxImgSentFlags[wisj3] = true;
-        await wxSendEmo(wxEmoList[wisj3]);
+        await wxSendEmo(wxEmoList[wisj3], wisj3);
       }
     }
     if (WX_MSG_ERR_AT && Date.now() - WX_MSG_ERR_AT > 600000) WX_MSG_ERR = '';
@@ -1940,6 +2153,8 @@ async function handleWxMsg(cfg, msg) {
       HIST_WX = (HIST_WX || []).concat(emoHist).slice(-WX_HIST_MAX);
       localHistPost('wx', emoHist);
     }
+    // v31 永久记忆压缩（异步不阻塞回复；历史 ≥ 320 条时把最老一段压进摘要）
+    void maybeCompressMem('wx', cfg).catch(function () { /* 压缩失败下轮再试 */ });
     return true;
   } catch (e) {
     if (!WX_MSG_ERR) {
@@ -2294,7 +2509,10 @@ function cloudDataUrlExt(dataUrl) {
  *  偶发超时自动换候选重试；st.url 来自运行包/网关注入，附 fastly 备用）② 网关托管
  *  （用户收藏的 dataUrl 字节）③ 云端函数公桶直写（SUPA 凭证模式）。全失败返回 false
  *  （调用方跳过该张，主流程不炸）。 */
-async function qqSendStickerImage(cfg, openid, msgId, isGroup, groupOpenid, st) {
+/** v31 表情预上传：候选逐个试到 qqUploadMedia 成功为止（不含发送）→ file_info 或 null。
+ *  调用方在文字连发开始前并行预上传，交错点只调 qqReplyMedia——表情包不再慢半拍卡几秒
+ *（机主令「AI 在真机上面发表情包好慢」根修：旧版在交错点串行做托管→上传→发送，每张卡 2~6 秒） */
+async function qqStickerUploadBest(cfg, openid, isGroup, groupOpenid, st) {
   var b64 = String((st && st.dataUrl) || '').split(',')[1] || '';
   var ext = cloudDataUrlExt(st && st.dataUrl);
   var candidates = [];
@@ -2314,12 +2532,17 @@ async function qqSendStickerImage(cfg, openid, msgId, isGroup, groupOpenid, st) 
   for (var ci = 0; ci < candidates.length; ci++) if (candidates[ci] && uniq.indexOf(candidates[ci]) < 0) uniq.push(candidates[ci]);
   for (var ui = 0; ui < uniq.length; ui++) {
     try {
-      var fi = await qqUploadMedia(cfg, openid, isGroup, groupOpenid, 1, uniq[ui]);
-      await qqReplyMedia(cfg, openid, msgId, fi, isGroup, groupOpenid);
-      return true;
+      return await qqUploadMedia(cfg, openid, isGroup, groupOpenid, 1, uniq[ui]);
     } catch (e) { /* 该候选失败：换下一个（CDN 波动/托管不可用） */ }
   }
-  return false;
+  return null;
+}
+
+async function qqSendStickerImage(cfg, openid, msgId, isGroup, groupOpenid, st) {
+  var fi = await qqStickerUploadBest(cfg, openid, isGroup, groupOpenid, st);
+  if (!fi) return false;
+  await qqReplyMedia(cfg, openid, msgId, fi, isGroup, groupOpenid);
+  return true;
 }
 
 /** QQ：发富媒体消息（v2 官方接口 msg_type=7 富媒体——旧版写 2 是 markdown 的编号，
@@ -2939,7 +3162,8 @@ async function handleQqEvent(cfg, t, d) {
   var qqFromName = isGroup
     ? ((d.author && d.author.member && d.author.member.nick) || (d.author && d.author.nick) || 'QQ 群友')
     : ((qqPersona && qqPersona.contactName) || 'QQ 好友');
-  pushOfflineNotify(
+  // v31 延迟重放事件跳过（原始消息已推过）
+  if (!(d && d.__no_delay)) pushOfflineNotify(
     pushRowId('qq', msgId, content),
     'qq',
     qqFromName,
@@ -2982,9 +3206,16 @@ async function handleQqEvent(cfg, t, d) {
   // 消息的直接推手）。幂等 id（q-msgid）——重推/重试不会重复入列。
   var qqUserEntry = { id: 'q-' + msgId, role: 'user', content: content.slice(0, 500), ts: Date.now() };
   if (qqInImg) qqUserEntry.img = qqInImg; // v2.5.8 真图路径：网站聊天界面渲染成图片气泡
-  await appendQqHistory(qqUserEntry);
+  if (!(d && d.__no_delay)) await appendQqHistory(qqUserEntry);
   // v16 主动消息收件人：记住最近和机器人说过话的 C2C openid（站内「主动发消息」引擎用；14 天内有效）
-  if (!isGroup) noteQqActiveOpenid(authorId);
+  if (!(d && d.__no_delay) && !isGroup) noteQqActiveOpenid(authorId);
+  // v31 延迟回复：合并窗口到期重放的合成事件（__no_delay）直进生成段；
+  // 真消息且档位 delay>0 → 入队，窗口到期合并一次回（像真人忙完才拿起手机）
+  var qqDelayMs = (d && d.__no_delay) ? 0 : gwDelayMsOf('qq');
+  if (qqDelayMs > 0) {
+    qqDelayEnqueue({ authorId: authorId, msgId: msgId, isGroup: isGroup, groupOpenid: String((d && d.group_openid) || ''), content: content, at: qRecvAt }, qqDelayMs);
+    return true;
+  }
   var hist = await loadQqHistory(false);
   // v5 历史种子：同微信——云端还没有 QQ 历史时用运行包打包的网站聊天续上下文
   if ((!hist || !hist.length) && cfg.qq && Array.isArray(cfg.qq.history) && cfg.qq.history.length) {
@@ -3000,6 +3231,10 @@ async function handleQqEvent(cfg, t, d) {
   // withDynamicBurst 读网关档位（local-channel-settings.json 的 qq 段）换静态连发块；
   // 云端部署没档位时 ensureBurstRule 兑底
   system = withDynamicBurst(system, 'qq');
+  // v31 永久记忆注入（摘要永久保存，每轮带上——掉出历史窗口也不忘）
+  var qqMemTxt = '';
+  try { qqMemTxt = await loadMem('qq'); } catch (qqMemE) { /* 读不到按无记忆 */ }
+  if (qqMemTxt) system += memBlockOf(qqMemTxt);
   // 表情包指令：v13 运行包人设（站内组装器产出）自带【表情包清单】时不再重复注入——
   // 只有兑底人设（没绑角色/旧运行包）才给这份精简清单教学（ID/名字都可解析）。
   // v18：本地全量注入与云端 qq.emoticons 合并（网关运行时不再受 Storage 受限/旧包影响）
@@ -3029,7 +3264,8 @@ async function handleQqEvent(cfg, t, d) {
     if (!rm || typeof rm.content !== 'string' || !rm.content) continue;
     // v21 早入列的当前消息不进上下文（本轮消息由 cloudNumbered 以 user 位包裹追加——
     // 不排除的话当前消息在上下文里出现两遍：历史一遍 + user 位一遍）
-    if (rm.id === 'q-' + msgId) continue;
+    // v31：合成重放事件过滤的是最后一条真实消息（__real_msg_id）
+    if (rm.id === 'q-' + ((d && d.__no_delay && d.__real_msg_id) ? d.__real_msg_id : msgId)) continue;
     var rrole = (rm.role === 'user' || rm.role === 'me') ? 'user' : (rm.role === 'assistant' || rm.role === 'peer') ? 'assistant' : '';
     if (!rrole) continue;
     recent.push({ role: rrole, content: rm.content });
@@ -3138,6 +3374,12 @@ async function handleQqEvent(cfg, t, d) {
     var st = emoHits[si2];
     if (st && st.dataUrl && String(st.dataUrl).split(',')[1]) images.push(st);
   }
+  // v31 表情预上传（机主令「AI 在真机上面发表情包好慢」根修）：文字连发开始前并行把每张图
+  // 上传 QQ 服务器拿 file_info，交错点只调发送——表情不再卡 2~6 秒才冒出来
+  var imgPre = [];
+  for (var pri = 0; pri < images.length; pri++) {
+    imgPre.push(qqStickerUploadBest(cfg, authorId, isGroup, d.group_openid, images[pri]).catch(function () { return null; }));
+  }
   // v16 QQ 出站净化：经典表情文字代码（[流泪][裂开]…）在机器人通道不渲染——剥掉再发
   for (var csi = 0; csi < segs.length; csi++) segs[csi] = qqStripClassicCodes(segs[csi]);
   // v2.5.8 表情图交错发送（机主令「表情包总是慢半拍才出现」根修）：旧版所有文字连发完才逐张发
@@ -3151,10 +3393,21 @@ async function handleQqEvent(cfg, t, d) {
   }
   var sentEmo = 0;
   var qqEmoAt = []; // v2.4.46 排序根修：每张表情图真实发出时刻
-  var qqSendImg = async function (st) {
+  var qqSendImg = async function (st, preIdx) {
     if (!st || (!st.dataUrl && !st.url)) return false;
-    // v19 url 制发送（候选逐个试）：CDN 直选 → 网关托管 → 云端公桶；全失败跳过该张
-    var sentOne = await qqSendStickerImage(cfg, authorId, msgId, isGroup, d.group_openid, st);
+    // v31 预上传优先：已拿到 file_info 的直接发（零等待）；没拿到的（预上传失败）兑底走全候选现传
+    var sentOne = false;
+    var preFi = null;
+    if (preIdx !== undefined && imgPre && imgPre[preIdx]) {
+      try { preFi = await imgPre[preIdx]; } catch (pe) { preFi = null; }
+    }
+    if (preFi) {
+      try {
+        await qqReplyMedia(cfg, authorId, msgId, preFi, isGroup, d.group_openid);
+        sentOne = true;
+      } catch (se) { /* 预上传的 file_info 发送失败 → 兑底全候选重传 */ }
+    }
+    if (!sentOne) sentOne = await qqSendStickerImage(cfg, authorId, msgId, isGroup, d.group_openid, st);
     if (sentOne) {
       sentEmo++;
       qqEmoAt.push(Date.now()); // v2.4.46 排序根修：真实发出时刻
@@ -3198,7 +3451,7 @@ async function handleQqEvent(cfg, t, d) {
     for (var isj2 = 0; isj2 < images.length; isj2++) {
       if (!imgSentFlags[isj2] && imgSlots[isj2] === sgi + 1) {
         imgSentFlags[isj2] = true;
-        await qqSendImg(images[isj2]);
+        await qqSendImg(images[isj2], isj2);
       }
     }
     if (sgi < segs.length - 1) await coreSleep(150 + Math.floor(Math.random() * 250));
@@ -3218,7 +3471,7 @@ async function handleQqEvent(cfg, t, d) {
   for (var isj3 = 0; isj3 < images.length; isj3++) {
     if (!imgSentFlags[isj3]) {
       imgSentFlags[isj3] = true;
-      await qqSendImg(images[isj3]);
+      await qqSendImg(images[isj3], isj3);
     }
   }
   var qqSentAny = false;
@@ -3245,7 +3498,7 @@ async function handleQqEvent(cfg, t, d) {
   };
   var qqUserEntry2 = { id: 'q-' + msgId, role: 'user', content: content.slice(0, 500), ts: nextQHistTs(qRecvAt) };
   if (qqInImg) qqUserEntry2.img = qqInImg; // v2.5.8 真图路径（幂等：早入列的这条还在就跳过）
-  await appendQqHistory(qqUserEntry2);
+  if (!(d && d.__no_delay)) await appendQqHistory(qqUserEntry2);
   for (var vhi = 0; vhi < voiceClips.length; vhi++) {
     if (!voiceClips[vhi].sent) continue;
     await appendQqHistory({ id: 'qv-' + msgId + '-' + vhi, role: 'assistant', content: ('[语音] ' + voiceClips[vhi].text).slice(0, 500), ts: nextQHistTs(voiceClips[vhi].sentAt) });
@@ -3267,6 +3520,8 @@ async function handleQqEvent(cfg, t, d) {
   // v22 轮末批量上云再收敛为 60s 一档（一次写代替旧版逐条整文件重写；本地文件/内存
   // 已先落全量，云端镜像成不成不影响收发节奏）
   scheduleQqHistFlush();
+  // v31 永久记忆压缩（异步不阻塞回复；历史 ≥ 320 条时把最老一段压进摘要）
+  void maybeCompressMem('qq', cfg).catch(function () { /* 压缩失败下轮再试 */ });
   // v22 被动回复余量记账（网站回复同步真机用）：记下本轮回了几条（语音+文字+表情图），
   // 站内镜像优先吃被动回窗（免每月 4 条主动配额）。v22 起连发条数放开，used 只作参考记账。
   try {

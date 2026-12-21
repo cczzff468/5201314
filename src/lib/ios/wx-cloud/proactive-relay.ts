@@ -29,11 +29,56 @@ import { cloudCooling } from './cloud-health';
 /** 网关 HTTP 入口（经 Caddy 反代：浏览器同源 fetch，端口走 XTransformPort 查询参数） */
 const GW_URL = '/api/im-gateway?XTransformPort=3100';
 
+// ---------------- v31 转发指纹守卫（机主实测：真机上主动消息 6 条完整重复两遍） ----------------
+// 根因形态：「通道服务实际已发出，但回包慢/客户端超时判失败」→ 上层判定未送达 → 换网关
+// 路径把同一份内容再发一遍。同一份 (channel+texts) 指纹在 5 分钟窗口内只转发一次；
+// 指纹存 localStorage（跨标签页共享——两个页面同时触发也不会双发）。网关侧另有同款
+// 幂等（op=send-active 指纹表），双层防护。
+
+const RELAY_FP_KEY = 'proactive-relay-fp-v1';
+const RELAY_FP_WINDOW_MS = 5 * 60_000;
+
+function loadRelayFps(): Record<string, number> {
+  try {
+    const raw = typeof window !== 'undefined' ? window.localStorage.getItem(RELAY_FP_KEY) : null;
+    const j = raw ? (JSON.parse(raw) as Record<string, number>) : {};
+    return j && typeof j === 'object' ? j : {};
+  } catch {
+    return {};
+  }
+}
+
+function relayFpHit(fp: string): boolean {
+  const map = loadRelayFps();
+  const at = map[fp];
+  return typeof at === 'number' && Date.now() - at < RELAY_FP_WINDOW_MS;
+}
+
+function relayFpNote(fp: string): void {
+  try {
+    const map = loadRelayFps();
+    const now = Date.now();
+    // 顺手清理过期项（表不无限膨胀）
+    for (const k of Object.keys(map)) {
+      if (now - map[k] >= RELAY_FP_WINDOW_MS) delete map[k];
+    }
+    map[fp] = now;
+    if (typeof window !== 'undefined') window.localStorage.setItem(RELAY_FP_KEY, JSON.stringify(map));
+  } catch {
+    /* localStorage 不可用：本会话内存态由下方 Map 兜底 */
+  }
+}
+
+/** 本会话内存兜底（localStorage 读写异常时至少同页内不双发） */
+const relayFpMem = new Map<string, number>();
+
 export interface RelayResult {
   ok: boolean;
   via: 'gateway' | 'cloud' | 'none';
   sent?: number;
   error?: string;
+  /** v31 指纹守卫命中（同内容 5 分钟内已转发过，本次跳过） */
+  deduped?: boolean;
 }
 
 /** 该联系人是否是真机通道的绑定角色 + 云端已部署（③云端函数兑底的门槛，与旧版一致）。
@@ -120,9 +165,19 @@ export async function relayProactiveToRealDevice(app: 'wx', contactId: string, t
     if (!texts.length || !contactId) return null;
     // v2.5.12 单条截断 800 → 2000（平台消息长度安全垫；条数不设限——有多少条转发多少条）
     const list = texts.map((t) => String(t).slice(0, 2000));
+    // v31 指纹守卫：同一份内容 5 分钟内已转发过 → 直接跳过（防「通道发出+超时误判→网关重发」双份）
+    const fp = app + '\u0001' + list.join('\u0001');
+    const memAt = relayFpMem.get(fp);
+    const memHit = typeof memAt === 'number' && Date.now() - memAt < RELAY_FP_WINDOW_MS;
+    if (memHit || relayFpHit(fp)) {
+      console.log('[proactive-relay] 同内容 5 分钟内已转发过——指纹命中跳过（防真机重复收到两遍）');
+      return { ok: true, via: 'none', deduped: true };
+    }
     // ① MCP 三通道优先（v2.5.5）：通道在线就送到真机，不烧云端配额
     const ch = await relayViaChannels(app, list);
     if (ch.ok) {
+      relayFpMem.set(fp, Date.now());
+      relayFpNote(fp);
       console.log('[proactive-relay] 真机' + (app === 'wx' ? '微信' : 'QQ') + '主动转发成功（通道）：' + list.length + ' 条');
       return ch;
     }
@@ -130,12 +185,16 @@ export async function relayProactiveToRealDevice(app: 'wx', contactId: string, t
     if (!relayTargetReady(app, contactId)) return null;
     const gw = await relayViaGateway(app, list);
     if (gw.ok) {
+      relayFpMem.set(fp, Date.now());
+      relayFpNote(fp);
       console.log('[proactive-relay] 真机' + (app === 'wx' ? '微信' : 'QQ') + '主动转发成功（网关）：' + list.length + ' 条');
       return gw;
     }
     // 网关没跑（或通道未接入）→ 云端函数兜底（云端轮询开着才有意义）
     const cl = await relayViaCloud(app, list);
     if (cl.ok) {
+      relayFpMem.set(fp, Date.now());
+      relayFpNote(fp);
       console.log('[proactive-relay] 真机' + (app === 'wx' ? '微信' : 'QQ') + '主动转发成功（云端）：' + list.length + ' 条');
     } else if (cl.via === 'cloud') {
       console.warn('[proactive-relay] 真机主动转发失败：' + (cl.error || '').slice(0, 120));

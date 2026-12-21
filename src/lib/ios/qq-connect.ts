@@ -220,18 +220,28 @@ interface LiteBindResp {
   data?: { task_id?: string; status?: number; bot_appid?: string; bot_encrypt_secret?: string; user_openid?: string };
 }
 
+/** v31 直连可用性记忆（见 qqLiteDirect 注释）：直连 q.qq.com 失败后置 true，本会话后续全部
+ *  直接走 /api/qq-bind 代理——不再每次轮询都先等一遍注定失败的直连超时 */
+let liteDirectBroken = false;
+
 async function qqLiteDirect(path: string, body: Record<string, unknown>): Promise<LiteBindResp | null> {
+  // v31 扫码提速（机主令「接入真机qq扫码那里连接的好慢」）：① 直连超时 12s→5s（q.qq.com 正常
+  // 亚秒级响应，挂起多半是 CORS/网络不通——等 12 秒纯浪费）；② 直连失败记忆：网络/CORS 拦
+  // 拦过一次就记住，后续轮询直接走代理（每轮省 5s+ 等待，扫码确认回包快 3~8 倍）。
+  if (liteDirectBroken) return null;
   try {
     const res = await fetch(`https://q.qq.com${path}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(12_000),
+      signal: AbortSignal.timeout(5_000),
     });
     if (!res.ok) return null;
-    return (await res.json().catch(() => null)) as LiteBindResp | null;
+    const j = (await res.json().catch(() => null)) as LiteBindResp | null;
+    return j;
   } catch {
-    return null; // CORS 拦截 / 网络不通
+    liteDirectBroken = true; // CORS 拦截/网络不通：本轮记住，后续直接走代理
+    return null;
   }
 }
 
@@ -309,7 +319,7 @@ async function qqTokenDirect(appId: string, appSecret: string): Promise<string |
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ appId, clientSecret: appSecret }),
-        signal: AbortSignal.timeout(12_000),
+        signal: AbortSignal.timeout(8_000), // v31 12s → 8s：扫码接入尾段提速（正常亚秒响应）
       });
       if (!res.ok) continue; // 旧端点网关 503 → 换下一端点
       const j = (await res.json().catch(() => null)) as { access_token?: string } | null;
@@ -328,7 +338,7 @@ async function qqTokenViaProxy(appId: string, appSecret: string): Promise<string
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ action: 'token', appId, appSecret }),
-    signal: AbortSignal.timeout(20_000),
+    signal: AbortSignal.timeout(12_000), // v31 20s → 12s：代理本身只做转发，超过 12s 大概率是平台侧慢
   });
   const text = await res.text();
   let j: unknown;
@@ -824,7 +834,7 @@ export const useQqConnect = create<QqConnectStore>((set, get) => ({
       set({ qr: { phase: 'waiting', qrUrl: qqBindConnectUrl(taskId) } });
       let expired = false;
       while (qrSession === my) {
-        await sleep(2500);
+        await sleep(1500); // v31 2.5s → 1.5s：扫码确认回包更快亮绿灯（q.qq.com 免费轻接口）
         if (qrSession !== my) return;
         const r = await qqLiteCall('/lite/poll_bind_result', { task_id: taskId });
         if (!r) continue; // 单次网络失败继续轮询

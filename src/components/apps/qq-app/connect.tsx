@@ -37,6 +37,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Clock,
   Eye,
   EyeOff,
   Loader2,
@@ -47,6 +48,7 @@ import {
   X,
 } from 'lucide-react';
 import { useQqConnect, loadQqMsgs, type QqThreadMsg } from '@/lib/ios/qq-connect';
+import { getImReplyDelay, saveImReplyDelay } from '@/lib/ios/im-channel-sync';
 import { useWxCloud } from '@/lib/ios/wx-cloud/store';
 // v18 全局错误中心：同步失败态极简指示器（v25 改卡顶小字行，点击仍进详情弹窗）
 import { useErrorCenter } from '@/lib/error-center';
@@ -104,6 +106,16 @@ function fmtConnected(t: number): string {
 /** v2.5.15（机主令「QQ 接入页照微信版重绘，风格统一」）已连接态卡片样式：毛玻璃——
  *  半透白 + 2xl 背景模糊 + 细白描边（机主指令：不要微信版的绿色渐变底，改毛玻璃）；
  *  暗色半透黑玻璃同规格 */
+/** v31 回复延迟档位（真机 QQ：0 = 立即回；窗口内消息合并一次回） */
+const DELAY_OPTS: Array<{ v: number; label: string }> = [
+  { v: 0, label: '立即' },
+  { v: 15, label: '15秒' },
+  { v: 30, label: '30秒' },
+  { v: 60, label: '1分钟' },
+  { v: 180, label: '3分钟' },
+  { v: 300, label: '5分钟' },
+];
+
 const FROST_CLS =
   'rounded-[20px] bg-white/[0.72] shadow-[0_2px_12px_rgba(0,0,0,0.04)] ring-1 ring-white/[0.55] backdrop-blur-2xl dark:bg-white/[0.08] dark:shadow-[0_2px_12px_rgba(0,0,0,0.28)] dark:ring-white/[0.10]';
 
@@ -297,6 +309,17 @@ export function QqConnectPage({
 
   /** 段二候选：AI 角色联系人（kind === 'char'；头像/名字按 QQ 槽位解析） */
   const chars = useMemo(() => contacts.filter((c) => c.kind === 'char'), [contacts]);
+
+  // v31 延迟回复档位（机主令「等时间到了才回复，让用户可以设置时长」）：
+  // 真机 QQ 消息先进合并队列，窗口到期把期间所有消息一次回掉——像真人忙完才拿起手机
+  const [replyDelay, setReplyDelay] = useState(0);
+  useEffect(() => {
+    setReplyDelay(getImReplyDelay('qq'));
+  }, []);
+  const onDelayPick = useCallback((sec: number) => {
+    saveImReplyDelay('qq', sec);
+    setReplyDelay(sec);
+  }, []);
 
   // 绑定角色详情：异步取联系人（被删时为 null；UI 用登录快照里的 boundContactName 兜底）
   const boundId = login?.boundContactId ?? null;
@@ -755,6 +778,38 @@ export function QqConnectPage({
                   </span>
                 </button>
               )}
+              {/* v31 回复延迟（机主令：可设时长——真机消息等窗口到期一次回，窗口内消息合并） */}
+              <div className="border-t border-black/[0.05] px-4 pb-3.5 pt-2.5 dark:border-white/[0.07]" data-testid="qq-bot-delay-card">
+                <div className="flex items-center gap-2.5">
+                  <span className="grid h-[30px] w-[30px] shrink-0 place-items-center rounded-[9px] bg-[#4A9EF5]/[0.10] text-[#4A9EF5]" aria-hidden="true">
+                    <Clock className="h-5 w-5" strokeWidth={2} />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-[15px] font-medium">回复延迟</span>
+                    <span className="mt-0.5 block text-[11px] leading-[1.4] text-black/40 dark:text-white/40">
+                      TA 收到你的消息后等一会再回（期间的消息合并成一次回复，像真人忙完才拿起手机）
+                    </span>
+                  </span>
+                </div>
+                <div className="mt-2.5 flex gap-1.5 overflow-x-auto pb-0.5" role="group" aria-label="回复延迟时长">
+                  {DELAY_OPTS.map((o) => (
+                    <button
+                      key={o.v}
+                      type="button"
+                      data-testid={`qq-bot-delay-${o.v}`}
+                      aria-pressed={replyDelay === o.v}
+                      onClick={() => onDelayPick(o.v)}
+                      className={`h-[30px] shrink-0 rounded-full px-3 text-[12.5px] font-medium transition-all active:scale-[0.96] ${
+                        replyDelay === o.v
+                          ? 'bg-[#4A9EF5] text-white shadow-[0_3px_10px_rgba(74,158,245,0.28)]'
+                          : 'bg-black/[0.05] text-black/55 dark:bg-white/[0.09] dark:text-white/55'
+                      }`}
+                    >
+                      {o.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
               {/* 使用说明：行内折叠（与微信版同款入口） */}
               <button
                 type="button"

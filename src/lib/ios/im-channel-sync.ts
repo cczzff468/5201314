@@ -35,8 +35,9 @@
 
 // ---------------- 节奏常量 ----------------
 
-/** 拉取轮询间隔（本地 mini-service 文件读，零成本；真机聊一句最多 15s 后进网站界面） */
-const POLL_MS = 15_000;
+/** 拉取轮询间隔（v31 15s → 5s：网关本地文件读零成本——机主令「真机上发消息，网页聊天
+ *  界面聊天记录显示的很慢」根修，真机聊一句最多 5s 后进网站界面） */
+const POLL_MS = 5_000;
 /** 启动延迟（避开首屏挂载高峰，等微信接入 store boot 完） */
 const START_DELAY_MS = 6_000;
 
@@ -239,6 +240,80 @@ async function noteRealImEngagement(app: 'wx', contactId: string, add: Array<{ r
   }
 }
 
+// ---------------- v31 延迟回复档位推送（用户可设时长） ----------------
+
+/** 延迟档位存取（localStorage，与 website-reply-sync 同模式）：
+ *  im-reply-delay-wx / im-reply-delay-qq = 秒数（0 = 立即）。QQ/微信接入页的选择卡写入，
+ *  本模块每轮读到新值就推给网关（op:reply-delay → local-channel-settings.json 的
+ *  delayReply 段 → 网关核心 __GW_REPLY_DELAY 槽位 → 真机消息进合并队列、窗口到期一次回）。 */
+export function getImReplyDelay(app: 'wx' | 'qq'): number {
+  try {
+    if (typeof window === 'undefined') return 0;
+    const v = window.localStorage.getItem('im-reply-delay-' + app);
+    const n = Math.floor(Number(v));
+    return Number.isFinite(n) && n >= 0 && n <= 3600 ? n : 0;
+  } catch {
+    return 0;
+  }
+}
+
+/** 用户是否设置过该通道的延迟（localStorage 键不存在 = 从未设置）：
+ *  未设置过就不推网关——避免默认 0/0 白写 local-channel-settings.json 触发
+ *  dev watcher 重建（v4.6.0 同款坑：项目内文件被写 → 页面无限重载） */
+function hasImReplyDelaySet(app: 'wx' | 'qq'): boolean {
+  try {
+    if (typeof window === 'undefined') return false;
+    return window.localStorage.getItem('im-reply-delay-' + app) !== null;
+  } catch {
+    return false;
+  }
+}
+
+export function saveImReplyDelay(app: 'wx' | 'qq', seconds: number): void {
+  try {
+    if (typeof window === 'undefined') return;
+    const n = Math.floor(Number(seconds));
+    if (!Number.isFinite(n) || n < 0 || n > 3600) return;
+    window.localStorage.setItem('im-reply-delay-' + app, String(n));
+    // 值变立即推一轮（不用等下个 tick）
+    void pushGatewayReplyDelay();
+    // 通知同页其它监听者（接入页状态卡跨组件同步用）
+    try {
+      window.dispatchEvent(new CustomEvent('im-reply-delay-changed', { detail: { app, seconds: n } }));
+    } catch {
+      /* 事件派发失败忽略 */
+    }
+  } catch {
+    /* 存储失败：本会话读不到就维持 0 */
+  }
+}
+
+/** 已推送过的延迟档位（值变才重推；失败置 null 下一轮重试） */
+let pushedGwReplyDelay: { wx: number; qq: number } | null = null;
+
+async function pushGatewayReplyDelay(): Promise<void> {
+  const wxSet = hasImReplyDelaySet('wx');
+  const qqSet = hasImReplyDelaySet('qq');
+  // 两通道都没设置过：不推（免得默认 0/0 白写网关文件——项目内文件被写会触发 dev watcher 重建）
+  if (!wxSet && !qqSet) return;
+  const wxDelay = getImReplyDelay('wx');
+  const qqDelay = getImReplyDelay('qq');
+  if (pushedGwReplyDelay && pushedGwReplyDelay.wx === wxDelay && pushedGwReplyDelay.qq === qqDelay) return;
+  try {
+    const res = await fetch(GATEWAY_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ op: 'reply-delay', wx: wxDelay, qq: qqDelay }),
+      signal: AbortSignal.timeout(8000),
+    });
+    const j = (await res.json().catch(() => null)) as { ok?: boolean } | null;
+    if (res.ok && j?.ok) pushedGwReplyDelay = { wx: wxDelay, qq: qqDelay };
+    else pushedGwReplyDelay = null;
+  } catch {
+    pushedGwReplyDelay = null;
+  }
+}
+
 // ---------------- v2.5.6 内置网关档位推送（WX iLink / QQ WS 通道跟随网页选择） ----------------
 
 /** 已推给网关的档位快照（值变了才重推，失败置 null 下一轮重试）；v32 QQ 档位回迁 */
@@ -342,6 +417,8 @@ async function tick(): Promise<void> {
     await pushReplyCount(chanMod, 'qq', qqCount);
     // v2.5.6 内置网关通道（WX iLink + QQ WS）也跟随网页选择
     await pushGatewayReplyCount(wxCount, qqCount);
+    // v31 延迟回复档位推送（接入页设置卡 → 网关合并队列时长；值变才推）
+    await pushGatewayReplyDelay();
 
     // v32 QQ 历史常驻拉取：真机 QQ 收发记录同步进迷你存档（接入页「最近对话」卡与运行包
     // 历史种子的数据源）——单飞幂等，没接 QQ 时秒退零成本

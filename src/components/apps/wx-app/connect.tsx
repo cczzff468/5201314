@@ -18,7 +18,7 @@
  * 云端助手部署状态在 useWxCloud（wx-cloud/store）；本文件只做展示与动作接线。
  */
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   BookOpen,
@@ -28,6 +28,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Clock,
   Cloud,
   Info,
   Loader2,
@@ -37,6 +38,7 @@ import {
   X,
 } from 'lucide-react';
 import { useWxConnect, type WxQrStatus } from '@/lib/ios/weixin-connect';
+import { getImReplyDelay, saveImReplyDelay } from '@/lib/ios/im-channel-sync';
 import { useWxCloud } from '@/lib/ios/wx-cloud/store';
 // v18 全局错误中心：同步失败态极简指示器（v25 改卡顶小字行，点击仍进详情弹窗）
 import { useErrorCenter } from '@/lib/error-center';
@@ -106,6 +108,16 @@ const CARD_CLS =
   'rounded-[20px] bg-white shadow-[0_2px_12px_rgba(0,0,0,0.04)] dark:bg-[#1C1E23] dark:shadow-[0_2px_12px_rgba(0,0,0,0.25)]';
 
 /** v2.5.14（机主令「连接时间换算成人话」）：陪伴时长文案——分钟/小时/天/月递进 */
+/** v31 回复延迟档位（真机微信：0 = 立即回；窗口内消息合并一次回） */
+const DELAY_OPTS: Array<{ v: number; label: string }> = [
+  { v: 0, label: '立即' },
+  { v: 15, label: '15秒' },
+  { v: 30, label: '30秒' },
+  { v: 60, label: '1分钟' },
+  { v: 180, label: '3分钟' },
+  { v: 300, label: '5分钟' },
+];
+
 function dwellText(connectedAt: number): string {
   const mins = Math.floor((Date.now() - connectedAt) / 60_000);
   if (mins < 1) return 'TA 刚住进你的微信，快去打个招呼吧';
@@ -198,6 +210,15 @@ export function WeixinConnectPage({
   const [qrErr, setQrErr] = useState('');
   /** 换绑角色弹层 */
   const [rebindOpen, setRebindOpen] = useState(false);
+  /** v31 回复延迟档位（真机微信：窗口到期一次回，窗口内消息合并） */
+  const [replyDelay, setReplyDelay] = useState(0);
+  useEffect(() => {
+    setReplyDelay(getImReplyDelay('wx'));
+  }, []);
+  const onDelayPick = useCallback((sec: number) => {
+    saveImReplyDelay('wx', sec);
+    setReplyDelay(sec);
+  }, []);
   /** 使用说明行内折叠（v2.5.14 机主规格：说明收进操作列表，不再单独一张说明卡） */
   const [helpOpen, setHelpOpen] = useState(false);
   /** 断开确认弹窗（v4：AlertDialog 弹窗替代原内联二次确认卡） */
@@ -406,6 +427,38 @@ export function WeixinConnectPage({
                 <ChevronRight className="h-[18px] w-[18px] shrink-0 text-black/25 dark:text-white/25" strokeWidth={2} aria-hidden="true" />
               </span>
             </button>
+            {/* v31 回复延迟（机主令：可设时长——真机微信消息等窗口到期一次回，窗口内消息合并） */}
+            <div className="border-t border-black/[0.05] px-4 pb-3.5 pt-2.5 dark:border-white/[0.07]" data-testid="wx-ilink-delay-card">
+              <div className="flex items-center gap-2.5">
+                <span className="grid h-[30px] w-[30px] shrink-0 place-items-center rounded-[9px] bg-[#4A9EF5]/[0.10] text-[#4A9EF5]" aria-hidden="true">
+                  <Clock className="h-5 w-5" strokeWidth={2} />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[15px] font-medium">回复延迟</span>
+                  <span className="mt-0.5 block text-[11px] leading-[1.4] text-black/40 dark:text-white/40">
+                    TA 收到你的消息后等一会再回（期间的消息合并成一次回复，像真人忙完才拿起手机）
+                  </span>
+                </span>
+              </div>
+              <div className="mt-2.5 flex gap-1.5 overflow-x-auto pb-0.5" role="group" aria-label="回复延迟时长">
+                {DELAY_OPTS.map((o) => (
+                  <button
+                    key={o.v}
+                    type="button"
+                    data-testid={`wx-ilink-delay-${o.v}`}
+                    aria-pressed={replyDelay === o.v}
+                    onClick={() => onDelayPick(o.v)}
+                    className={`h-[30px] shrink-0 rounded-full px-3 text-[12.5px] font-medium transition-all active:scale-[0.96] ${
+                      replyDelay === o.v
+                        ? 'bg-[#4A9EF5] text-white shadow-[0_3px_10px_rgba(74,158,245,0.28)]'
+                        : 'bg-black/[0.05] text-black/55 dark:bg-white/[0.09] dark:text-white/55'
+                    }`}
+                  >
+                    {o.label}
+                  </button>
+                ))}
+              </div>
+            </div>
             {/* 使用说明：行内折叠（v2.5.14 机主规格：入口收进操作列表，不再单独一张说明卡） */}
             <button
               type="button"

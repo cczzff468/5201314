@@ -27,4 +27,5 @@ mini-services/im-gateway/local-wx-history.json
 mini-services/im-gateway/local-wx-state.json
 mini-services/im-gateway/local-qq-history.json
 mini-services/im-gateway/local-channel-settings.json
+mini-services/im-gateway/local-memory-*.json
 mini-services/im-qqbot-mcp/local-qq.json

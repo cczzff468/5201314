@@ -56,7 +56,7 @@ export async function POST(req: NextRequest) {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ appId, clientSecret: appSecret }),
-            signal: AbortSignal.timeout(15_000),
+            signal: AbortSignal.timeout(9_000), // v31 15s → 9s：扫码接入尾段提速（正常亚秒响应）
           });
           lastStatus = upstream.status;
           lastText = await upstream.text();
@@ -89,7 +89,7 @@ export async function POST(req: NextRequest) {
     }
     const upstream = await fetch('https://api.sgroup.qq.com/users/@me', {
       headers: { Authorization: `QQBot ${token}` },
-      signal: AbortSignal.timeout(15_000),
+      signal: AbortSignal.timeout(9_000), // v31 15s → 9s：同上
     });
     const text = await upstream.text();
     return new NextResponse(text, {
