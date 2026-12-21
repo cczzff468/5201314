@@ -327,7 +327,7 @@ export function PerceptionSettingsPage({
           <ToggleRow
             icon={<VenetianMask size={I.size} strokeWidth={I.strokeWidth} />}
             title="TA 的小号暗牌"
-            desc="被你删除/拉黑断联后 TA 可用小号加回；吃醋/怀疑时也可能用小号试探你"
+            desc="被你删除/拉黑断联后 TA 可用小号加回；吃醋/怀疑时也可能用小号试探你。小号自带朋友圈人设；被你识破后 TA 会按人设摊牌、认错或嘴硬"
             on={altOn}
             onChange={(v) => {
               setAltOn(v);
