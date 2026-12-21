@@ -146,16 +146,21 @@ export function ClawBotDocContent({ onGoChannels }: { onGoChannels: () => void }
         </p>
       </DocStep>
 
-      {/* ============ 第 2 步 · 连接微信 ============ */}
-      <DocStep n={2} title="连接微信">
+      {/* ============ 第 2 步 · 连接微信/QQ ============ */}
+      <DocStep n={2} title="连接微信 / QQ">
         <p className="text-[13px] leading-relaxed text-zinc-600">
-          打开本站 设置 → ClawBot → 微信卡片 → 拿一个<strong className="font-semibold">小号</strong>扫码。
+          打开本站 设置 → ClawBot → 微信 tab → 拿一个<strong className="font-semibold">小号</strong>扫码。
           <span className="text-zinc-500">状态灯变绿就接好了。</span>
         </p>
         <QrPlaceholder
           title="[微信登录二维码占位]"
-          caption="ClawBot → 微信卡片 → 去扫码接入，用小号扫这个码登录"
+          caption="ClawBot → 微信 tab → 去扫码接入，用小号扫这个码登录"
         />
+        <p className="text-[13px] leading-relaxed text-zinc-600">
+          <strong className="font-semibold">想接 QQ？</strong>到 q.qq.com 开放平台创建机器人，
+          拿到 AppID/AppSecret 后回 ClawBot → QQ tab 填入（或直接扫官方绑定码）。
+          <span className="text-zinc-500">接入后 TA 在真机 QQ 上 7×24 在线，会发表情包、发语音条。</span>
+        </p>
         <button
           type="button"
           onClick={onGoChannels}

@@ -1,0 +1,22 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "incremental": false,
+    "noEmit": true
+  },
+  "include": [
+    "next-env.d.ts",
+    "src/lib/ios/qq-connect.ts",
+    "src/lib/ios/qq-cloud-features.ts",
+    "src/lib/ios/im-channels.ts",
+    "src/lib/ios/im-channel-sync.ts",
+    "src/lib/ios/wx-cloud/run-package.ts",
+    "src/lib/ios/wx-cloud/sources.ts",
+    "src/components/apps/wx-app/core.tsx",
+    "src/components/apps/wx-app/chat-page.tsx",
+    "src/components/apps/qq-app/connect.tsx",
+    "src/components/apps/settings/cloud.tsx",
+    "src/components/apps/settings/clawbot-doc.tsx",
+    "src/lib/ios/phone-tools.ts"
+  ]
+}

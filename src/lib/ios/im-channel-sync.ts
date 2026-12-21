@@ -2,7 +2,8 @@
 
 /**
  * ============================================================================
- * MCP 微信通道聊天记录「单向同步」常驻模块（v2.5.1 · 机主定调单向规则；v2.5.8 改版；QQ 通道已随 QQ App 下线）
+ * MCP 微信通道聊天记录「单向同步」常驻模块（v2.5.1 · 机主定调单向规则；v2.5.8 改版；
+ * v32 QQ 通道回迁——QQ 档位推送/历史拉取恢复，见 tick 内 v32 注段）
  * ============================================================================
  *
  * 机主规则（原文拆解）：
@@ -187,11 +188,11 @@ function diffInto(app: 'wx', cur: ThreadMsg[], items: FlatItem[]): ThreadMsg[] {
 // ---------------- 回复条数跟随网站选择（v2.5.5） ----------------
 
 /** 已推送过的档位（值变了才重推；推送失败置 undefined 下一轮重试） */
-const pushedReplyCount: Partial<Record<'weixin', number>> = {};
+const pushedReplyCount: Partial<Record<'weixin' | 'qq', number>> = {};
 
 async function pushReplyCount(
   chanMod: typeof import('./im-channels'),
-  kind: 'weixin',
+  kind: 'weixin' | 'qq',
   n: number,
 ): Promise<void> {
   if (pushedReplyCount[kind] === n) return; // 没变：不重推
@@ -238,24 +239,24 @@ async function noteRealImEngagement(app: 'wx', contactId: string, add: Array<{ r
   }
 }
 
-// ---------------- v2.5.6 内置网关档位推送（WX iLink 通道跟随网页选择） ----------------
+// ---------------- v2.5.6 内置网关档位推送（WX iLink / QQ WS 通道跟随网页选择） ----------------
 
-/** 已推给网关的档位快照（值变了才重推，失败置 null 下一轮重试） */
-let pushedGwReplyCount: { wx: number } | null = null;
+/** 已推给网关的档位快照（值变了才重推，失败置 null 下一轮重试）；v32 QQ 档位回迁 */
+let pushedGwReplyCount: { wx: number; qq: number } | null = null;
 
 const GATEWAY_URL = '/api/im-gateway?XTransformPort=3100';
 
-async function pushGatewayReplyCount(wx: number): Promise<void> {
-  if (pushedGwReplyCount && pushedGwReplyCount.wx === wx) return;
+async function pushGatewayReplyCount(wx: number, qq: number): Promise<void> {
+  if (pushedGwReplyCount && pushedGwReplyCount.wx === wx && pushedGwReplyCount.qq === qq) return;
   try {
     const res = await fetch(GATEWAY_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ op: 'reply-count', wx }),
+      body: JSON.stringify({ op: 'reply-count', wx, qq }),
       signal: AbortSignal.timeout(8000),
     });
     const j = (await res.json().catch(() => null)) as { ok?: boolean } | null;
-    if (res.ok && j?.ok) pushedGwReplyCount = { wx };
+    if (res.ok && j?.ok) pushedGwReplyCount = { wx, qq };
     else pushedGwReplyCount = null; // 失败：下一轮重试
   } catch {
     pushedGwReplyCount = null;
@@ -327,15 +328,24 @@ async function tick(): Promise<void> {
     ]);
     // 绑定角色：微信通道绑定的角色线程
     const wxTarget = wxMod.wxIlinkLoginSnapshot()?.boundContactId || '';
+    // v32 QQ 绑定角色：真机 QQ 历史拉取 + 档位跟随用
+    const [qqMod] = await Promise.all([import('./qq-connect')]);
+    const qqLogin = qqMod.qqBotLoginSnapshot();
+    const qqTarget = qqLogin?.boundContactId || '';
 
     // v2.5.5 连发条数跟随网站选择（机主令「真机上的回复条数跟随网页选择的回复条数」）：
     // 每轮把绑定角色会话的「回复条数」档位推给对应通道服务（没绑角色也推默认档——让通道
-    // 与网站默认保持一致；值变了才重推，失败下一轮重试）
+    // 与网站默认保持一致；值变了才重推，失败下一轮重试）；v32 QQ 通道回迁双档位
     const wxCount = wxTarget ? rcMod.getReplyCount(`wx:${wxTarget}`, rcMod.DEFAULT_REPLY_COUNT) : rcMod.DEFAULT_REPLY_COUNT;
+    const qqCount = qqTarget ? rcMod.getReplyCount(`qq:${qqTarget}`, rcMod.DEFAULT_REPLY_COUNT) : rcMod.DEFAULT_REPLY_COUNT;
     await pushReplyCount(chanMod, 'weixin', wxCount);
-    // v2.5.6 内置网关通道（WX iLink）也跟随网页选择（机主令「真机上的回复条数
-    // 跟随网页选择的回复条数」）
-    await pushGatewayReplyCount(wxCount);
+    await pushReplyCount(chanMod, 'qq', qqCount);
+    // v2.5.6 内置网关通道（WX iLink + QQ WS）也跟随网页选择
+    await pushGatewayReplyCount(wxCount, qqCount);
+
+    // v32 QQ 历史常驻拉取：真机 QQ 收发记录同步进迷你存档（接入页「最近对话」卡与运行包
+    // 历史种子的数据源）——单飞幂等，没接 QQ 时秒退零成本
+    if (qqTarget) { try { void qqMod.pullQqCloudHistory(); } catch { /* 静默 */ } }
 
     // v31 网关 LLM 配置漂移自愈（绑定了真机角色才查）：
     // 网关 local-config.json 的模型与站内 apiConfig.model 漂移（中转站下架旧模型名）时

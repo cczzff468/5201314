@@ -20,3 +20,11 @@ e2e-*.jpg
 .zscreens/
 db/custom.db
 db/*.db
+# v4.9.108 网关/通道运行时状态（含 LLM API Key 与聊天历史镜像，绝不入库；文件保留本地）
+mini-services/im-gateway/local-config.json
+mini-services/im-gateway/local-emoticons.json
+mini-services/im-gateway/local-wx-history.json
+mini-services/im-gateway/local-wx-state.json
+mini-services/im-gateway/local-qq-history.json
+mini-services/im-gateway/local-channel-settings.json
+mini-services/im-qqbot-mcp/local-qq.json

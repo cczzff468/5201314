@@ -1,5 +1,8 @@
 /**
  * 内置 IM 网关（mini-service，端口 3100）—— QQ 官方 WebSocket 长连接 + 微信 iLink 7×24 自动回复。
+ * （v32 QQ 通道恢复：机主令「接入真机QQ功能怎么没有了，再添加上」——QQ WS 传输层
+ *  自 git 历史全量回迁，sources.ts 云端核心的 QQ 人设/表情包/语音条/引用/历史链路
+ *  一直在，本层补回后真机 QQ 恢复 7×24 在线。）
  *
  * 为什么是它（v7 产品方向：免费 · 免部署 · 免配置）：
  * - QQ：q.qq.com 官方「事件订阅」两种模式之一是 WebSocket（不依赖公网服务器，出站长连接，
@@ -253,23 +256,23 @@ interface TypingEntry {
 /** 内存态 typing：channel → { contactKey, since }。QQ 在 handleQqEvent 的 await 前置位；微信由
  *  fetch 观察器精确置位（见下方 installGwTypingFetchObserver——core.gen 生成文件不可编辑，
  *  index.ts 的调用边界即挂点），回复发送完成（或 catch）后清除。 */
-const gwTyping: { wx?: TypingEntry } = {};
+const gwTyping: { wx?: TypingEntry; qq?: TypingEntry } = {};
 
 /** typing 陈旧兜底：进程挂起/循环异常导致 finally 没跑到时，120 秒后 statusJson 不再输出（防悬挂） */
 const TYPING_STALE_MS = 120_000;
 
 /** 标记某通道开始生成回复（收到真机用户消息 → 调 core 生成） */
-function gwTypingSet(channel: 'wx', contactKey: string): void {
+function gwTypingSet(channel: 'wx' | 'qq', contactKey: string): void {
   gwTyping[channel] = { contactKey: String(contactKey || '').slice(0, 64), since: Date.now() };
 }
 
 /** 回复发送完成 / 异常收尾：清除该通道 typing */
-function gwTypingClear(channel: 'wx'): void {
+function gwTypingClear(channel: 'wx' | 'qq'): void {
   delete gwTyping[channel];
 }
 
 /** 读某通道 typing（过期视为没有——顺带清掉陈旧项，不污染长期内存） */
-function gwTypingOf(channel: 'wx'): TypingEntry | null {
+function gwTypingOf(channel: 'wx' | 'qq'): TypingEntry | null {
   const t = gwTyping[channel];
   if (!t) return null;
   if (Date.now() - t.since > TYPING_STALE_MS) {
@@ -488,6 +491,30 @@ function installGwSupaBreakerFetch(): void {
 installGwSupaBreakerFetch();
 // ---------------- 类型 ----------------
 
+// ---------------- QQ 官方 WebSocket 常量（v32 回迁） ----------------
+
+/** QQ 网关 WSS 地址获取端点（鉴权 QQBot <access_token>） */
+const QQ_GATEWAY_API = 'https://api.sgroup.qq.com/gateway';
+/** 订阅 intents：1 << 25 = C2C 与群聊 @ 消息（官方文档事件订阅位） */
+const QQ_INTENTS = 1 << 25;
+/** 事件去重表上限（QQ 平台对未确认事件可能重推） */
+const QQ_SEEN_MAX = 400;
+
+interface QqWsState {
+  state: 'disabled' | 'connecting' | 'ready' | 'error';
+  sessionId: string;
+  botName: string;
+  lastSeq: number;
+  lastEventAt: number;
+  events: number;
+  reconnects: number;
+  lastError: string;
+  hbOk: boolean;
+  /** v27 心跳新鲜度：最近一次心跳 ACK（op11）/ READY / RESUMED 的时刻。20s 看门狗用
+   *  它判定「状态 ready 但心跳已死」的僵尸组合。 */
+  hbAt: number;
+}
+
 interface WxLoopState {
   lastRunAt: number;
   lastError: string;
@@ -510,6 +537,8 @@ interface Runtime {
   relaySecret: string;
   core: any;
   wx: WxLoopState;
+  /** v32 QQ WebSocket 会话状态（真机 QQ 通道） */
+  qq: QqWsState;
 }
 
 let rt: Runtime | null = null;
@@ -629,6 +658,8 @@ function sleep(ms: number): Promise<void> {
  *  云端 Storage 只是镜像——受限期间真机收发的每条记录都还在本机，网站 QQ/微信聊天
  *  界面照常显示（「真机 QQ 上发的消息网站里看不到」的根修）。 */
 const LOCAL_WX_HIST_FILE = 'local-wx-history.json';
+/** v32 QQ 历史本地镜像文件（核心 appendQqHistory 双写；网站 op=qq-history 优先读这里） */
+const LOCAL_QQ_HIST_FILE = 'local-qq-history.json';
 /** v26 本地微信轮询态文件（游标 buf + 已回清单 seen）：核心 saveWxCursor / markWxSeen
  *  双写本机（sources.ts 的 localWxStatePost）——Supabase 402 受限期间重启/热重载不再
  *  从陈旧云端游标重收整批（「一条消息被回五六遍」的放大源根修）。 */
@@ -663,13 +694,11 @@ async function handleLocalHist(req: Request): Promise<Response> {
   }
   const channel = String(body.channel || '');
   const msgs = Array.isArray(body.msgs) ? (body.msgs as Array<Record<string, any>>) : [];
-  if (channel !== 'wx') {
+  if (channel !== 'qq' && channel !== 'wx') {
     return Response.json({ ok: false, error: 'bad channel' }, { status: 400 });
   }
-  const file = LOCAL_WX_HIST_FILE;
-  // v2.5.6 历史窗口 60/200 → 双 400——机主令「真机聊的记录有时在网页上不显示」：一轮连发
-  // 5~8 条，旧窗口只够几轮，网页关着的那段时间超窗消息被裁且永不补回（与 _shared/reply-engine
-  // 的 400 口径对齐）
+  const file = channel === 'qq' ? LOCAL_QQ_HIST_FILE : LOCAL_WX_HIST_FILE;
+  // v2.5.6 历史窗口 60/200 → 双 400（与 _shared/reply-engine 的 400 口径对齐）；v32 QQ 同步 400 口径
   const cap = 400;
   const cur = readLocalHist(file);
   const keyOf = (m: Record<string, any>) =>
@@ -724,8 +753,8 @@ function readChannelReplyCount(channel: string): number {
 }
 
 /** 写入档位（网站 op:reply-count 调用；_shared/reply-engine 读同一份文件，网关核心与
- *  三通道服务同步跟随） */
-function writeChannelReplyCounts(vals: { weixin?: number }): void {
+ *  三通道服务同步跟随）——v32 QQ 档位回迁（真机 QQ 回复条数跟随网页选择） */
+function writeChannelReplyCounts(vals: { weixin?: number; qq?: number }): void {
   let j: { replyCount?: Record<string, number> } = {};
   try {
     j = JSON.parse(readFileSync(localFilePath(LOCAL_CHANNEL_SETTINGS_FILE), 'utf8')) as { replyCount?: Record<string, number> };
@@ -799,6 +828,369 @@ function gwWsCloseAll(): void {
   }
 }
 
+// ---------------- QQ WebSocket 客户端（v32 全量回迁） ----------------
+
+let ws: WebSocket | null = null;
+let hbTimer: ReturnType<typeof setInterval> | null = null;
+let hbInterval = 41250;
+let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+let reconnectDelay = 2000;
+let wantClose = false;
+/** v9 QQ 连接锁续期器：QQ 在线期间每 30s 刷 state/qq-ws-lock.json——云端函数的
+ *  cron-cycle 分支看到本锁新鲜就不另开第二条连接（同一账号两条连接会互踢会话） */
+let qqLockTimer: ReturnType<typeof setInterval> | null = null;
+/** v12 QQ 凭证看门狗：QQ 在线期间每 30s 重读运行包——手机 App 点了「断开连接」后
+ *  运行包里 QQ 段被移除时长连接即拆（真机 QQ 上 TA 下线），网页重新接入后自动点亮。 */
+let qqCfgTimer: ReturnType<typeof setInterval> | null = null;
+/** 事件去重（t + msg id → 时间戳；QQ 平台对未确认事件可能重推） */
+const qqSeen = new Map<string, number>();
+/** v11 连接防抖：connectQq 全程在飞标记——网关启动 / refresh（凭证重推） / 30s 重试
+ *  三路并发 connectQq 会同时开两条 WebSocket，QQ 平台互踢会话，杀成「永远正在连接」。 */
+let qqConnecting = false;
+/** v30 连接尝试序号：挂死的旧尝试作废后，其 finally 不再回写 qqConnecting（防双飞） */
+let qqAttemptSeq = 0;
+
+function qqState(): QqWsState {
+  return rt ? rt.qq : { state: 'disabled', sessionId: '', botName: '', lastSeq: 0, lastEventAt: 0, events: 0, reconnects: 0, lastError: '', hbOk: false, hbAt: 0 };
+}
+
+function stopHbTimer(): void {
+  if (hbTimer) {
+    clearInterval(hbTimer);
+    hbTimer = null;
+  }
+}
+
+function wsSend(obj: unknown): void {
+  try {
+    ws?.send(JSON.stringify(obj));
+  } catch {
+    /* 连接已关忽略 */
+  }
+}
+
+function pruneSeen(): void {
+  if (qqSeen.size > QQ_SEEN_MAX) {
+    const entries = [...qqSeen.entries()].sort((a, b) => a[1] - b[1]);
+    for (const [k] of entries.slice(0, qqSeen.size - QQ_SEEN_MAX)) qqSeen.delete(k);
+  }
+}
+
+function scheduleReconnect(gen: number): void {
+  if (!rt || rt.gen !== gen || wantClose || !gwTeardownIsCurrent()) return;
+  rt.qq.state = 'connecting';
+  rt.qq.reconnects += 1;
+  reconnectDelay = Math.min(Math.round(reconnectDelay * 1.6), 30000);
+  if (reconnectTimer) clearTimeout(reconnectTimer);
+  reconnectTimer = setTimeout(() => {
+    void connectQq(gen);
+  }, reconnectDelay);
+}
+
+async function connectQq(gen: number): Promise<void> {
+  if (!rt || rt.gen !== gen || wantClose || !gwTeardownIsCurrent()) return;
+  // v11 并发防抖：一轮连接在飞（config→token→网关地址→WS 握手）就不再开第二条
+  if (qqConnecting) return;
+  // v11 僵尸连接防抖：上一条 socket 还活着/还在握手就不再开新的
+  if (ws && (ws.readyState === 0 || ws.readyState === 1)) return;
+  qqConnecting = true;
+  const myAttempt = ++qqAttemptSeq;
+  // v30 连接尝试看门狗：Bun 的 fetch 在 token/网关地址上偶发挂死（AbortSignal.timeout
+  // 不触发——v14 已知坑），qqConnecting 永卡 true → 后续重试全部 no-op。60s 仍在飞
+  // 就作废本轮（换序号使旧尝试的 finally 不再回写标志）+ 走重连。
+  const attemptWatch = setTimeout(() => {
+    if (!qqConnecting || myAttempt !== qqAttemptSeq) return;
+    if (!rt || rt.gen !== gen || wantClose || !gwTeardownIsCurrent()) {
+      qqConnecting = false;
+      return;
+    }
+    console.log('[im-gateway] QQ 连接尝试 60s 未返回（fetch 挂死）→ 作废本轮、走重连');
+    qqAttemptSeq++;
+    qqConnecting = false;
+    scheduleReconnect(gen);
+  }, 60_000);
+  try {
+    const q = rt.qq;
+    try {
+      // 凭证来自用户 Supabase 运行包 / 本地直推（loadConfig 60s 缓存；换绑/改密钥 60s 内跟上）
+      const cfg = await rt.core.loadConfig(true);
+      if (!cfg.qq || !cfg.qq.appId) {
+        q.state = 'disabled';
+        q.lastError = '';
+        // v10：没凭证不是终态——手机 App 接入 QQ / 自动同步运行包后这里要自己亮起来。
+        // 30 秒后再查一次（fetch 一次 config.json，重活轻）。
+        if (reconnectTimer) clearTimeout(reconnectTimer);
+        reconnectTimer = setTimeout(() => {
+          void connectQq(gen);
+        }, 30000);
+        return;
+      }
+      q.state = 'connecting';
+      const token = await rt.core.qqToken(cfg);
+      // 取 WSS 网关地址（官方：GET /gateway，鉴权 QQBot <access_token>）
+      const gwr = await fetch(QQ_GATEWAY_API, {
+        headers: { Authorization: 'QQBot ' + token },
+        signal: AbortSignal.timeout(20000),
+      });
+      if (!gwr.ok) {
+        q.state = 'error';
+        // v23 token 自愈：400/401/403 多半是平台侧把 token 挤过期（或凭证真失效）——清缓存
+        // 重取，下一轮 connectQq 拿新 token；凭证真错时 100016 直接浮出成 lastError
+        const authish = gwr.status === 400 || gwr.status === 401 || gwr.status === 403;
+        if (authish) {
+          try { await rt.core.qqTokenReset(); } catch { /* 老核心没导出时忽略 */ }
+          q.lastError = `QQ 网关地址获取失败 ${gwr.status}（token 已重置待重试；若持续出现请核对 AppID/AppSecret）`;
+        } else {
+          q.lastError = `QQ 网关地址获取失败 ${gwr.status}`;
+        }
+        scheduleReconnect(gen);
+        return;
+      }
+      const gwj = (await gwr.json().catch(() => null)) as { url?: string } | null;
+      const wssUrl = gwj?.url;
+      if (!wssUrl) {
+        q.state = 'error';
+        q.lastError = 'QQ 网关地址获取失败：回包无 url';
+        scheduleReconnect(gen);
+        return;
+      }
+      wantClose = false;
+      // v27b 热重载竞态防泄漏：取 token / 网关地址是 async 窗口——期间模块又被重载则本
+      // 轮连接作废（新一代已接管），不再创建 WebSocket
+      if (!gwTeardownIsCurrent()) return;
+      ws = gwWsTrack(new WebSocket(wssUrl));
+      // v14 握手看门狗：WS 握手挂在网络里（onopen/onclose 都不来）时旧版会永远停在
+      // 「connecting」——20s 内还没进入 ready 就强拆走重连（按 socket 打标，不误伤新一轮尝试）。
+      const sock = ws;
+      setTimeout(() => {
+        if (!rt || rt.gen !== gen || wantClose) return;
+        if (ws !== sock) return; // 已被新一轮尝试替换：不管旧连接
+        if (rt.qq.state === 'connecting') {
+          console.log('[im-gateway] QQ WS 握手看门狗触发（20s 未就绪）→ 强拆重连');
+          try {
+            ws?.close();
+          } catch {
+            /* 忽略 */
+          }
+          scheduleReconnect(gen);
+        }
+      }, 20000);
+      ws.onmessage = (ev: MessageEvent) => {
+        if (!rt || rt.gen !== gen || wantClose) return;
+        try {
+          void handleWsFrame(JSON.parse(String(ev.data)) as Record<string, any>, gen, token);
+        } catch {
+          /* 非 JSON 帧忽略 */
+        }
+      };
+      ws.onclose = (ev: CloseEvent) => {
+        stopHbTimer();
+        console.log('[im-gateway] QQ WS close:', ev.code, ev.reason?.slice(0, 80), 'gen', gen);
+        if (rt && rt.gen === gen && !wantClose) scheduleReconnect(gen);
+      };
+      ws.onerror = () => {
+        /* onclose 兜底重连；这里只记状态 */
+        if (rt && rt.gen === gen) rt.qq.state = rt.qq.sessionId ? 'connecting' : 'error';
+      };
+    } catch (e) {
+      q.state = 'error';
+      q.lastError = String((e as Error)?.message || e).slice(0, 160);
+      scheduleReconnect(gen);
+    }
+  } finally {
+    clearTimeout(attemptWatch);
+    // v30：只有「未被作废」的尝试才回写复位（挂死旧尝试迟到返回时不再碰新尝试的标志）
+    if (myAttempt === qqAttemptSeq) qqConnecting = false;
+  }
+}
+
+async function handleWsFrame(f: Record<string, any>, gen: number, token: string): Promise<void> {
+  if (!rt || rt.gen !== gen || !gwTeardownIsCurrent()) return;
+  const q = rt.qq;
+  const op = Number(f.op);
+  if (typeof f.s === 'number' && f.s > 0) q.lastSeq = f.s;
+
+  if (op === 10) {
+    // Hello：心跳周期 + 登录鉴权（有会话则 Resume 断点续传，官方补发遗漏事件）
+    hbInterval = Number(f.d?.heartbeat_interval) || 41250;
+    stopHbTimer();
+    q.hbOk = true;
+    hbTimer = setInterval(() => {
+      if (!rt || rt.gen !== gen || wantClose) {
+        stopHbTimer();
+        return;
+      }
+      // v27 僵尸连接自愈①：socket 已关（Bun 偶发不派发 close 事件）——不依赖 onclose，
+      // 直接走重连（Resume 续传）。
+      if (!ws || ws.readyState !== 1) {
+        stopHbTimer();
+        if (!wantClose) {
+          console.log('[im-gateway] QQ WS 心跳发现连接已死（onclose 未派发）→ 主动重连');
+          scheduleReconnect(gen);
+        }
+        return;
+      }
+      // 上一轮心跳没收到 ACK → 连接僵死，断开走重连（Resume 续传）
+      if (!q.hbOk) {
+        try {
+          ws.close();
+        } catch {
+          /* 忽略 */
+        }
+        return;
+      }
+      q.hbOk = false;
+      wsSend({ op: 1, d: q.lastSeq || null });
+    }, hbInterval);
+    if (q.sessionId && q.lastSeq) {
+      wsSend({ op: 6, d: { token: 'QQBot ' + token, session_id: q.sessionId, seq: q.lastSeq } });
+    } else {
+      wsSend({
+        op: 2,
+        d: {
+          token: 'QQBot ' + token,
+          intents: QQ_INTENTS,
+          shard: [0, 1],
+          properties: { $os: 'linux', $browser: 'im-gateway', $device: 'im-gateway' },
+        },
+      });
+    }
+    return;
+  }
+  if (op === 11) {
+    q.hbOk = true;
+    q.hbAt = Date.now(); // v27 心跳新鲜度标记（看门狗僵尸兼底用）
+    // 心跳 ACK 到达即代表会话已鉴权（Resume 后平台可能不发 RESUMED——心跳在线就是真在线）
+    if (q.state === 'connecting') q.state = 'ready';
+    return;
+  }
+  if (op === 7) {
+    // 服务端要求重连：立即断开走 Resume
+    console.log('[im-gateway] QQ WS op7 reconnect 指令');
+    try {
+      ws?.close();
+    } catch {
+      /* 忽略 */
+    }
+    return;
+  }
+  if (op === 9) {
+    // Identify/Resume 参数错（会话失效等）：重置会话重新鉴权
+    q.sessionId = '';
+    q.state = 'connecting';
+    q.lastError = 'QQ 平台返回会话无效（op9），重新鉴权中';
+    console.log('[im-gateway] QQ WS op9 invalid session:', JSON.stringify(f.d || null).slice(0, 120));
+    try {
+      ws?.close();
+    } catch {
+      /* 忽略 */
+    }
+    return;
+  }
+  if (op === 0) {
+    const t = String(f.t || '');
+    if (t === 'READY') {
+      q.state = 'ready';
+      q.sessionId = String(f.d?.session_id || '');
+      q.botName = String(f.d?.user?.username || f.d?.user?.nickname || '');
+      q.lastError = '';
+      q.hbAt = Date.now(); // v27 新鲜度起点
+      reconnectDelay = 2000;
+      console.log('[im-gateway] QQ WS READY:', q.botName, 'session', q.sessionId.slice(0, 8));
+      return;
+    }
+    if (t === 'RESUMED') {
+      q.state = 'ready';
+      q.lastError = '';
+      q.hbAt = Date.now(); // v27 新鲜度起点
+      reconnectDelay = 2000;
+      console.log('[im-gateway] QQ WS RESUMED: session', q.sessionId.slice(0, 8), 'seq', q.lastSeq);
+      return;
+    }
+    if (t === 'C2C_MESSAGE_CREATE' || t === 'GROUP_AT_MESSAGE_CREATE') {
+      q.lastEventAt = Date.now();
+      q.events += 1;
+      const d = f.d || {};
+      console.log('[im-gateway] QQ event:', t, 'id=', String(d.id || '').slice(0, 18));
+      const key = t + ':' + String(d.id || '');
+      const seenAt = qqSeen.get(key);
+      qqSeen.set(key, Date.now());
+      pruneSeen();
+      if (seenAt) return; // 平台重推的同一条消息：不重复回复
+      // v25 真机「正在输入」：收到真机用户消息、core 生成回复期间置位（仅对有内容的消息事件）
+      const hasContent = String(d.content || '').trim() !== '' || (Array.isArray(d.attachments) && d.attachments.length > 0);
+      if (hasContent) gwTypingSet('qq', t === 'GROUP_AT_MESSAGE_CREATE' ? String(d.group_openid || '') : String(d.author?.id || ''));
+      // 消息代答复用云端核心（人设/表情包/语音条/历史回写全在内）；cfg 走 60s 缓存
+      try {
+        const cfg = await rt.core.loadConfig(false);
+        const handled = await rt.core.handleQqEvent(cfg, t, d);
+        console.log('[im-gateway] QQ 处理', handled ? '已回复' : '跳过（无内容）');
+      } catch (e) {
+        q.lastError = String((e as Error)?.message || e).slice(0, 160);
+        console.log('[im-gateway] QQ 处理失败:', q.lastError);
+      } finally {
+        gwTypingClear('qq');
+      }
+      return;
+    }
+    return; // 其它事件（好友添加等）忽略
+  }
+}
+
+function stopQq(): void {
+  wantClose = true;
+  stopHbTimer();
+  qqConnecting = false;
+  if (qqLockTimer) {
+    clearInterval(qqLockTimer);
+    qqLockTimer = null;
+  }
+  if (qqCfgTimer) {
+    clearInterval(qqCfgTimer);
+    qqCfgTimer = null;
+  }
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+  try {
+    ws?.close();
+  } catch {
+    /* 忽略 */
+  }
+  ws = null;
+}
+
+/** v12 拆除 QQ 通道（凭证被移除 ≠ 停网关）：关长连接、清会话、置 disabled、停刷锁；
+ *  30s 后自动重查凭证（网页重新接入 → 自动点亮）。微信轮询与网关本身不受影响。 */
+function disableQqChannel(gen: number): void {
+  if (!rt || rt.gen !== gen) return;
+  const q = rt.qq;
+  stopHbTimer();
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+  wantClose = true; // 停在飞帧/心跳；30s 后重查前复位
+  try {
+    ws?.close();
+  } catch {
+    /* 忽略 */
+  }
+  ws = null;
+  q.sessionId = '';
+  q.state = 'disabled';
+  q.lastError = '';
+  q.hbOk = false;
+  reconnectDelay = 2000;
+  console.log('[im-gateway] QQ 凭证已从运行包移除（网页断开）→ 长连接已拆除，TA 在真机 QQ 上下线');
+  reconnectTimer = setTimeout(() => {
+    if (!rt || rt.gen !== gen) return;
+    wantClose = false;
+    void connectQq(gen);
+  }, 30000);
+}
+
 // ---------------- 微信长轮询循环 ----------------
 
 async function wxLoop(gen: number): Promise<void> {
@@ -861,6 +1253,8 @@ async function wxLoop(gen: number): Promise<void> {
  *  TOKEN_EXPIRED 的 5 分钟静默重探除外）→ 判定僵尸 → process.exit(1)：im-keeper.sh 检测端口
  *  掉线秒级拉起 + gateway-state.json 启动自恢复 → 全量自愈（比永远僵尸强得多）。 */
 let gwWatchTimer: ReturnType<typeof setInterval> | null = null;
+let gwQqSig = '';
+let gwQqSigAt = 0;
 
 function startGwWatchdog(gen: number): void {
   if (gwWatchTimer) clearInterval(gwWatchTimer);
@@ -885,6 +1279,29 @@ function startGwWatchdog(gen: number): void {
       glog('[im-gateway] 僵尸自愈：首轮 tick 冻结 >150s（lastRunAt=0）→ 重启进程');
       process.exit(1);
     }
+    // v32 ② QQ 卡在 connecting/error 且不再推进（健康重试每 ≤30s 必动 reconnects/lastError）
+    const qqSig = [rt.qq.state, rt.qq.reconnects, rt.qq.events, rt.qq.lastError, rt.qq.lastSeq].join('|');
+    if (qqSig !== gwQqSig) {
+      gwQqSig = qqSig;
+      gwQqSigAt = Date.now();
+    } else if (
+      (rt.qq.state === 'connecting' || rt.qq.state === 'error') &&
+      Date.now() - gwQqSigAt > 150_000
+    ) {
+      console.log('[im-gateway] 僵尸自愈：QQ 连接停摆 ' + rt.qq.state + ' 超过 150s → 重启进程（keeper 拉起 + 自恢复）');
+      process.exit(1);
+    }
+    // v32 ③ 僵尸连接自愈②（20s 独立看门狗——不依赖心跳定时器存活）：QQ 状态是 ready 但
+    // socket 已死（远端断开 onclose 不派发）或心跳新鲜度超 150s → 主动走重连（Resume 续传）。
+    const hbStale = Date.now() - rt.qq.hbAt > 150_000;
+    if (rt.qq.state === 'ready' && (hbStale || !ws || ws.readyState === 2 || ws.readyState === 3)) {
+      console.log(
+        '[im-gateway] 僵尸自愈：QQ 状态 ready 但' +
+          (hbStale ? '心跳已 ' + Math.round((Date.now() - rt.qq.hbAt) / 1000) + 's 无 ACK' : '连接已死（onclose 未派发）') +
+          ' → 主动重连（Resume 续传）',
+      );
+      scheduleReconnect(gen);
+    }
   }, 20_000);
 }
 
@@ -893,23 +1310,28 @@ function startGwWatchdog(gen: number): void {
 function statusJson(): Record<string, unknown> {
   // v25 真机「正在输入」：每通道 { contactKey, since }（120 秒陈旧兜底——过期项不输出，
   // 站内 GET 轮询拿它把「对方正在输入…」同步到对应会话）；网关没跑时输出空对象保持结构稳定
-  const typingOut: { wx?: TypingEntry } = {};
+  const typingOut: { wx?: TypingEntry; qq?: TypingEntry } = {};
   const tw = gwTypingOf('wx');
   if (tw) typingOut.wx = tw;
-  // v2.5.6 连发档位回显（网站 ClawBot 页展示「连发：N 条/次（跟随聊天页设置）」）
-  const replyCountOut = { weixin: readChannelReplyCount('weixin') };
+  const tq = gwTypingOf('qq');
+  if (tq) typingOut.qq = tq;
+  // v2.5.6 连发档位回显（网站 ClawBot 页展示「连发：N 条/次」）；v32 QQ 档位回迁
+  const replyCountOut = { weixin: readChannelReplyCount('weixin'), qq: readChannelReplyCount('qq') };
   // v31 引擎健康快照（真实报错透传 + 客户端 LLM 漂移自愈用）：personaReady/llmModel 一眼
   // 可见——网关 local-config.json 里的模型与站内 API 配置漂移（中转站下架旧模型名导致
   // 真机零回复）时，客户端拿到 engine.llmModel 对比当前配置即可自动重推运行包。
   const engineOut = engineSnapshot();
   if (!rt) {
-    return { running: false, wx: { running: false }, typing: typingOut, replyCount: replyCountOut, supaWrite: gwSupaBreakerOut(), engine: engineOut };
+    return { running: false, qq: { state: 'disabled' }, wx: { running: false }, typing: typingOut, replyCount: replyCountOut, supaWrite: gwSupaBreakerOut(), engine: engineOut };
   }
   return {
     running: true,
     startedAt: rt.startedAt,
     ref: rt.ref,
     mode: rt.mode,
+    // v27b 泄漏可观测性：wsAlive=本代 WS 连接健康；wsTracked=全进程注册表里活着的 WS
+    // 总数（跨代累计——健康网关稳态恒为 1；>1 即存在泄漏代）
+    qq: { ...rt.qq, hbInterval, wsAlive: ws && ws.readyState === 1 ? 1 : 0, wsTracked: [...gwWsRegistry()].filter((s) => s.readyState === 0 || s.readyState === 1).length },
     wx: { running: true, ...rt.wx },
     typing: typingOut,
     // v2.5.6 连发档位回显
@@ -1075,11 +1497,46 @@ async function startGateway(supaUrl: string, supaKey: string, ref: string, relay
       relaySecret: mode === 'relay' ? rsecret : '',
       core,
       wx: { lastRunAt: 0, lastError: '', replied: 0 },
+      qq: { state: 'connecting', sessionId: '', botName: '', lastSeq: 0, lastEventAt: 0, events: 0, reconnects: 0, lastError: '', hbOk: false, hbAt: Date.now() },
     };
+  // qqSeen 跨连接保留无意义：清掉
+  qqSeen.clear();
+  wantClose = false;
+  reconnectDelay = 2000;
   void wxLoop(gen);
+  void connectQq(gen);
   // v14 僵尸自愈看门狗（fetch 挂死/循环停摆 → process.exit → keeper 拉起 + 自恢复）
   startGwWatchdog(gen);
-    return { ok: true, msg: '网关已启动：微信自动回复' + (mode === 'relay' ? '（云端函数中继通道）' : mode === 'local' ? '（本地配置模式，免云端）' : '') };
+  // v9：QQ 连接锁续期（每 30s）——QQ 在线期间云端函数 cron-cycle 看到新鲜锁就不另开
+  // 第二条连接（同一账号两条连接会互踢会话）。只有【真在线（ready）】才占锁——连接
+  // 挂了（connecting/error）不再刷锁：锁过期后云端接手，网关自愈重连成功后重新占锁。
+  if (qqLockTimer) clearInterval(qqLockTimer);
+  qqLockTimer = setInterval(() => {
+    if (!rt || rt.gen !== gen || !gwTeardownIsCurrent()) {
+      if (qqLockTimer) clearInterval(qqLockTimer);
+      return;
+    }
+    if (rt.qq.state !== 'ready') return; // 没真在线不占锁
+    void rt.core.refreshQqWsLock('gw').catch(() => undefined);
+  }, 30000);
+  // v12 凭证看门狗（每 30s）：QQ 在线期间重读运行包——手机 App「断开连接」后凭证段
+  // 被移除时拆长连接（真机 QQ 上 TA 下线）；网络读失败不打扰在线连接。
+  if (qqCfgTimer) clearInterval(qqCfgTimer);
+  qqCfgTimer = setInterval(() => {
+    if (!rt || rt.gen !== gen || !gwTeardownIsCurrent()) {
+      if (qqCfgTimer) clearInterval(qqCfgTimer);
+      return;
+    }
+    if (rt.qq.state === 'disabled') return; // disabled 分支自己的 30s 重查已覆盖
+    void rt.core
+      .loadConfig(true)
+      .then((cfg: { qq?: { appId?: string } } | null) => {
+        if (!rt || rt.gen !== gen) return;
+        if (!cfg || !cfg.qq || !cfg.qq.appId) disableQqChannel(gen);
+      })
+      .catch(() => undefined);
+  }, 30000);
+    return { ok: true, msg: '网关已启动：QQ WebSocket 长连接 + 微信自动回复' + (mode === 'relay' ? '（云端函数中继通道）' : mode === 'local' ? '（本地配置模式，免云端）' : '') };
   }
   // 两条通道都读不成运行包：不动现有 rt（若有——秒回加速照常在线），如实报因；
   // 页面看门狗每 6 秒会再试（Supabase 平台限制解除即自动恢复）。
@@ -1099,13 +1556,14 @@ async function stopGateway(): Promise<{ ok: boolean; msg: string }> {
   }
   const cur = rt;
   rt = null;
+  stopQq();
   if (gwWatchTimer) {
     clearInterval(gwWatchTimer);
     gwWatchTimer = null;
   }
   clearPersistedState(); // v8：自恢复状态一并清掉（重启后不再自动拉起）
   cur.gen = -1; // 让微信循环自然退出（下一轮 while 判定失败）
-  return { ok: true, msg: '网关已停止（微信自动回复已停）' };
+  return { ok: true, msg: '网关已停止（QQ 长连接已断开、微信自动回复已停）' };
 }
 
 // ---------------- v26 热重载泄漏根治（重复回复风暴根修） ----------------
@@ -1134,6 +1592,7 @@ function installGwLeakTeardown(): void {
   const myTeardown = () => {
     wantClose = true; // 旧代帧处理/心跳/重连判定全停
     if (rt && rt.gen !== -1) rt.gen = -1; // 旧 wxLoop 下一轮 while 退出（stopGateway 同款手法）
+    stopQq(); // 关旧 socket + 停 hb/lock/cfg/reconnect 全部定时器
     if (gwWatchTimer) {
       clearInterval(gwWatchTimer);
       gwWatchTimer = null;
@@ -1213,10 +1672,11 @@ Bun.serve({
         return Response.json({ ok: false, error: String((e as Error)?.message || e).slice(0, 80) }, { status: 400 });
       }
     }
-    // v22 本地历史兜底读（GET /hist?channel=wx）：核心云端历史读失败且内存为空时
+    // v22 本地历史兜底读（GET /hist?channel=qq|wx）：核心云端历史读失败且内存为空时
     // 回落读本机镜像文件（sources.ts v22 的 localHistFetch 调这里）；仅本机访问（不经 Caddy 对外）
     if (url.pathname === '/hist' && req.method === 'GET') {
-      const msgs = readLocalHist(LOCAL_WX_HIST_FILE);
+      const ch = url.searchParams.get('channel') === 'qq' ? 'qq' : 'wx';
+      const msgs = readLocalHist(ch === 'qq' ? LOCAL_QQ_HIST_FILE : LOCAL_WX_HIST_FILE);
       return Response.json({ ok: true, msgs, n: msgs.length });
     }
     // v26 本地微信轮询态（POST /state {buf, seen, at} → local-wx-state.json；GET /state 读回）：
@@ -1345,8 +1805,9 @@ Bun.serve({
       }
       // v21 聊天历史本地通道（网站拉取优先读网关本机文件——Storage 402/502 受限期间
       // 真机收发记录照常显示；网关不在线时网站自己回退云端 Storage 直读/中继）
-      if (op === 'wx-history') {
-        const msgs = readLocalHist(LOCAL_WX_HIST_FILE);
+      if (op === 'qq-history' || op === 'wx-history') {
+        const file = op === 'qq-history' ? LOCAL_QQ_HIST_FILE : LOCAL_WX_HIST_FILE;
+        const msgs = readLocalHist(file);
         return Response.json({ ok: true, msgs, n: msgs.length });
       }
       // v16 send-active（站内「主动发消息」引擎触发）：把站内已生成的主动内容发到真机
@@ -1361,17 +1822,26 @@ Bun.serve({
           return Response.json({ ok: false, error: String((e as Error)?.message || e).slice(0, 140) }, { status: 200 });
         }
       }
-      // op=refresh（保留兼容旧前端调用）：QQ 凭证重查已随 QQ 通道下线退役。
+      // v10 refresh（v32 恢复）：手机 App 周期性重推运行包后，通知网关立即重查 QQ 凭证（只对
+      // disabled 生效——已连接/连接中不动，防双连接）。免去等待 30s 重试周期。
+      // v12：先复位 wantClose——disableQqChannel 拆连接后留着 true，connectQq 会直接早退。
       if (op === 'refresh') {
-        return Response.json({ ok: true, msg: '已收到' });
+        if (rt && rt.qq.state === 'disabled') {
+          wantClose = false;
+          void connectQq(rt.gen);
+          return Response.json({ ok: true, msg: 'QQ 凭证待重查：已发起重连' });
+        }
+        return Response.json({ ok: true, msg: rt && rt.qq.state !== 'disabled' ? 'QQ 已在线，无需重连' : '网关未在运行' });
       }
       // v2.5.6 连发档位（网站 im-channel-sync 每轮推送）：{wx?: n, qq?: n} → 写
       // local-channel-settings.json（网关核心经 __GW_REPLY_COUNT 槽位读、_shared/reply-engine
-      // 三通道服务读同一份——真机四通道回复条数全部跟随网页选择）
+      // 三通道服务读同一份）；v32 QQ 档位回迁——真机回复条数全部跟随网页选择
       if (op === 'reply-count') {
         const wxN = Math.floor(Number(body.wx));
-        const vals: { weixin?: number } = {};
+        const qqN = Math.floor(Number(body.qq));
+        const vals: { weixin?: number; qq?: number } = {};
         if (wxN >= 1 && wxN <= 30) vals.weixin = wxN;
+        if (qqN >= 1 && qqN <= 30) vals.qq = qqN;
         if (!Object.keys(vals).length) {
           return Response.json({ ok: false, msg: '档位不对（1~30）' }, { status: 200 });
         }

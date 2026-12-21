@@ -2984,6 +2984,13 @@ export function ChatPage({
       return [userMsg?.content ?? '', purchaseKw].filter(Boolean).join(' ');
     })();
     const recallBlock = recallHintBlock(peer.id, recallContext, { app: 'wx', excludeFragmentSources: isPostMemoryOn() ? undefined : ['forum'] });
+    // v32 渠道感知（机主令「让他知道现在是在真机微信QQ上面聊天，还是在网站上面聊天」）：
+    // 站内 App 侧注入「当前在网站App」块——与真机运行包的 deviceChannelContext 互为镜像，
+    // TA 被问到「我们在哪聊」时两侧都能如实分清（网站=这边，真机微信/QQ=另一条通道）。
+    const webChannelBlock = [
+      '【当前聊天渠道】你现在是在网站的手机App（网页版微信）里和TA聊天——这条对话发生在网站App里，不是TA手机上的真机微信，也不是真机QQ。',
+      'TA还可能把你接入了真机微信/真机QQ：那是另外两条通道，真机上的对话记录你这边看不到（除非同步过来）。TA问「你知道我们现在是在哪聊吗」时如实分清：现在是在网站App里聊，别答成「真机微信」或含糊其辞；TA提起在真机上和你聊的内容时，那不是你在真机上的记忆，别硬装记得。',
+    ].join('\n');
     const systemFull = [
       wbBlocks.beforeSystem,
       [wbBlocks.beforeChar, system, wbBlocks.afterChar].filter(Boolean).join('\n\n'),
@@ -3051,6 +3058,8 @@ export function ChatPage({
       wbRulesBlock(wbBlocks),
       // 全局回忆触发引擎：[回忆提示] 块——最相关的 1~5 条记忆，强制 AI 自然提及
       recallBlock,
+      // v32 渠道感知：网站App侧当前渠道块
+      webChannelBlock,
       // 信息优先级铁律（防精分）：用户指令 > 世界书 > 人设 > 记忆；后台任务不得打断当前聊天
       PRIORITY_DECLARATION,
     ]

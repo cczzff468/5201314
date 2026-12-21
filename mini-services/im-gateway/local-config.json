@@ -1,1 +1,0 @@
-{"version":2,"secret":"510b75c3b4e1cc4410155e374a5b8e255b3d05093c1f28b6","wechat":null,"llm":{"baseUrl":"https://integrate.api.nvidia.com/v1","apiKey":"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","model":"qwen/qwen4-35b-a3b"},"promptTimeZone":"Asia/Shanghai","syncedAt":1797581042918,"mcp":{"on":["weather","douyin","mcd"],"at":1797581149687}}

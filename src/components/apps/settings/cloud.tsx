@@ -6,7 +6,8 @@
 // 底部悬浮毛玻璃胶囊 tab 栏；v2.6.1 机主令「通道总览删除，用微信通道发一句测试…
 // 应该在下面」——通道总览卡删除、测试发送输入行挪到 tab 底部；v2.6.2 机主令「ClawBot
 // 界面上面的微信和微信图标删除」——微信顶部通道卡整删，
-// tab 内容直接从内嵌接入页开始）：
+// tab 内容直接从内嵌接入页开始；
+// v32 机主令「接入真机QQ功能怎么没有了，再添加上」——QQ tab 回迁：三 tab 微信/QQ/文档）：
 // - v2.6.2 顶部通道卡已删：通道状态/引导看内嵌接入页；
 // - 蓝色主题 + 毛玻璃层次（胶囊圆角 26px、白玻璃 0.6~0.72、backdrop-blur-2xl、内高光、
 //   蓝调弥散影）；按钮/徽标全部胶囊化（rounded-full）。
@@ -23,6 +24,7 @@ import type { ReactNode } from 'react';
 import {
   ArrowUp,
   BookOpen,
+  Bot,
   CheckCircle2,
   ChevronDown,
   ClipboardList,
@@ -114,9 +116,21 @@ export const WeixinConnectPage = nextDynamic(() => import('../wx-app/connect').t
   ),
 });
 
-/** 真机接入子页的角色候选（kind==='char' 联系人，App 投影 + 展示名口径同微信 App 内）。
- *  enabled=false（主视图）不拉取——打开子页才读 IndexedDB。 */
-export function useConnectContacts(app: 'wx', enabled: boolean): ContactRecord[] {
+// v32 QQ 接入页（git 历史回迁：凭证/官方扫码 + 最近对话卡）——动态加载同微信口径
+export const QqConnectPage = nextDynamic(() => import('../qq-app/connect').then((m) => m.QqConnectPage), {
+  ssr: false,
+  loading: () => (
+    <div className="flex h-full w-full flex-col items-center justify-center gap-2 text-[13px] text-zinc-500">
+      <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
+      正在打开 QQ 接入…
+    </div>
+  ),
+});
+
+/** 真机接入子页的角色候选（kind==='char' 联系人，App 投影 + 展示名口径同微信/QQ App 内）。
+ *  enabled=false（主视图）不拉取——打开子页才读 IndexedDB。
+ *  v32：QQ tab 回迁，app 参数恢复双通道。 */
+export function useConnectContacts(app: 'wx' | 'qq', enabled: boolean): ContactRecord[] {
   const [list, setList] = useState<ContactRecord[]>([]);
   useEffect(() => {
     if (!enabled) return;
@@ -326,10 +340,9 @@ export function AutoEnsureGatewayEffect({ dep }: { dep: boolean }) {
  * 模型：聊天用「API 设置」的模型，识图优先「识图模型」（没配/不支持时主模型代看）。
  */
 export function ClawBoxPage({ onBack }: { onBack: () => void }) {
-  /** v2.4.52 双 tab：'wx'=微信（内嵌接入界面）/ 'doc'=文档——底部悬浮毛玻璃胶囊 tab 栏切换。
-   *  v2.5.11（机主令「微信那里为什么没有断开测试等等按钮」）：微信接入页内嵌
-   *  在微信 tab（已连接 = 角色卡/测试连接/更换角色/断开接入；未连接 = 扫码流程） */
-  const [tab, setTab] = useState<'wx' | 'doc'>('wx');
+  /** v2.4.52 三 tab（v32 QQ 回迁）：'wx'=微信 / 'qq'=QQ（均内嵌接入界面）/ 'doc'=文档。
+   *  v2.5.11（机主令「微信那里为什么没有断开测试等等按钮」）：微信接入页与 QQ 同款内嵌 */
+  const [tab, setTab] = useState<'wx' | 'qq' | 'doc'>('wx');
 
   // v2.6 悬浮球避让（机主反馈：悬浮球遮挡步骤二二维码卡）：本页挂载期间隐藏全局语音
   // 悬浮球（setAgentBallSuppressed pub/sub，悬浮球订阅即时消失）；离开本页自动恢复
@@ -338,12 +351,13 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
     return () => setAgentBallSuppressed(false);
   }, []);
 
-  /** 接入页角色候选（微信 tab 打开时拉取） */
-  const subContacts = useConnectContacts('wx', tab !== 'doc');
+  /** 接入页角色候选（微信/QQ tab 打开时拉取各自通道的候选） */
+  const subContacts = useConnectContacts(tab === 'doc' ? 'wx' : tab, tab !== 'doc');
 
   // v2.5.0 MCP 通道状态（10s 轮询；v2.6.2 顶部通道卡删除后仅供底部测试发送行判断在线）——
   const [chStatus, setChStatus] = useState<Record<ImChannelKind, ImChannelStatus | null>>({
     weixin: null,
+    qq: null,
   });
   /** 结果弹窗（测试发送失败：标题 + 正文 + 「知道了」） */
   const [resultDialog, setResultDialog] = useState<{ title: string; body: string } | null>(null);
@@ -434,6 +448,27 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
             </>
           )}
 
+          {/* ============ QQ tab（v32 回迁）：接入页直出 ============ */}
+          {tab === 'qq' && (
+            <>
+              {/* 接入 QQ 界面（与微信 tab 同款内嵌形态：v2.6.2 无顶部通道卡，
+                  内容直接从内嵌接入页开始；负边距抵消内嵌页自身内衬） */}
+              <div className="-mx-4 -mt-3 -mb-10">
+                <QqConnectPage contacts={subContacts} onBack={() => undefined} embedded />
+              </div>
+              {/* 测试发送输入行（QQ 通道在线时可用，同微信 tab 底部） */}
+              <ChannelActions
+                kind="qq"
+                status={chStatus.qq}
+                onTestText={setTestDraft}
+                testDrafts={testDraft}
+                sending={sending}
+                setSending={setSending}
+                onResult={setResultDialog}
+              />
+            </>
+          )}
+
         </div>
       )}
 
@@ -455,6 +490,7 @@ export function ClawBoxPage({ onBack }: { onBack: () => void }) {
         <div className="pointer-events-auto mx-auto mb-[max(14px,calc(env(safe-area-inset-bottom)+10px))] flex w-fit items-center gap-1 rounded-[24px] bg-white/85 p-[5px] shadow-[0_2px_8px_rgba(24,24,27,0.05),0_14px_44px_rgba(24,24,27,0.12)] ring-1 ring-black/[0.06] backdrop-blur-2xl backdrop-saturate-150">
           {([
             { key: 'wx', label: '微信', icon: MessageCircle, test: 'wx' },
+            { key: 'qq', label: 'QQ', icon: Bot, test: 'qq' },
             { key: 'doc', label: '文档', icon: BookOpen, test: 'doc' },
           ] as const).map((t) => (
             <button

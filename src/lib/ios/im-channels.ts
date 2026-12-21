@@ -1,10 +1,12 @@
 'use client';
 
 /**
- * 消息通道前端 API 层（v2.5.0 · 机主令「MCP 三通道」；v2.5.8 删企微，QQ 通道已随 QQ App 下线——只剩微信通道）。
+ * 消息通道前端 API 层（v2.5.0 · 机主令「MCP 三通道」；v2.5.8 删企微；v32 机主令
+ * 「接入真机QQ功能再添加上」——QQ 通道自 git 历史回迁，双通道：微信/QQ）。
  *
- * 通道 = mini-service（Caddy 网关 XTransformPort 直转）：
- * - weixin :3120（im-weixin-mcp · 官方 ClawBot API · bkmashiro/weixin-mcp）
+ * 通道 = mini-service（Caddy 网关 XTransformPort 直转）+ Next 兑底代理路由：
+ * - weixin :3120（im-weixin-mcp · 官方 ClawBot 通道 · bkmashiro/weixin-mcp）
+ * - qq     :3130（im-qqbot-mcp · QQ 官方机器人 OpenAPI · Pheobe-Southwood/qqbot-mcp）
  *
  * 消费方：
  * - 设置 → ClawBot 页（状态胶囊卡/测试发送）
@@ -16,14 +18,15 @@
  * 前端不管回复逻辑。
  */
 
-export type ImChannelKind = 'weixin';
+export type ImChannelKind = 'weixin' | 'qq';
 
 export const IM_CHANNELS: Record<ImChannelKind, { label: string; port: number; desc: string }> = {
   weixin: { label: '微信', port: 3120, desc: '官方 ClawBot 通道（weixin-mcp）' },
+  qq: { label: 'QQ', port: 3130, desc: 'QQ 官方机器人（qqbot-mcp）' },
 };
 
 function channelUrl(kind: ImChannelKind): string {
-  return `/api/im-weixin-mcp?XTransformPort=${IM_CHANNELS[kind].port}`;
+  return `/api/im-${kind === 'weixin' ? 'weixin-mcp' : 'qqbot-mcp'}?XTransformPort=${IM_CHANNELS[kind].port}`;
 }
 
 // ---------------- 类型（通道状态求并集；缺省字段为该通道不适用） ----------------
@@ -32,6 +35,8 @@ export interface ImChannelStatus {
   ok: boolean;
   running?: boolean;            // 轮询/子进程/连接是否在跑
   authed?: boolean;             // 旧企微字段（已删企微，保留兼容旧回包）
+  authFailed?: boolean;         // qq：凭证认证失败（自动重试已停——重新填凭证启动才能恢复）
+  gatewayReady?: boolean;       // qq：网关就绪
   hasAccount?: boolean;         // weixin：有账号
   callbackOk?: boolean;         // 旧企微字段（已删企微，保留兼容旧回包）
   autoReply: boolean;
@@ -41,6 +46,7 @@ export interface ImChannelStatus {
   lastError?: string;
   corpId?: string;              // 旧企微字段（已删企微，保留兼容旧回包）
   agentId?: string;             // 旧企微字段（已删企微，保留兼容旧回包）
+  appId?: string;               // qq
   accountId?: string;           // weixin
   replyCount?: number;          // 连发条数（v2.5.5 跟随网站选择，服务端回显）
   contacts?: Array<{ userId?: string; key?: string; peerType?: string; lastText?: string; msgCount?: number; count?: number; name?: string }>;
@@ -93,10 +99,11 @@ export async function imChannelSend(kind: ImChannelKind, text: string, to?: stri
 
 /** 通道状态一次拉齐（并行；设置页/AI 工具用） */
 export async function fetchAllImChannels(): Promise<Record<ImChannelKind, ImChannelStatus | null>> {
-  const [weixin] = await Promise.all([
+  const [weixin, qq] = await Promise.all([
     fetchImChannelStatus('weixin'),
+    fetchImChannelStatus('qq'),
   ]);
-  return { weixin };
+  return { weixin, qq };
 }
 
 // ---------------- v2.5.1 聊天记录单向同步（真机 → 网站） ----------------

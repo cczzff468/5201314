@@ -1343,12 +1343,17 @@ export const AI_VOICE_DELIVERY_RULE =
  *  aiVoiceOn：AI 语音频率开关（100-e，开启时告知「文字消息可能以语音条送达」，见 AI_VOICE_DELIVERY_RULE）；
  *  afterPersona：拼在人设块正下方的能力块（v78 机主定的顺序：连发信息放人设下面）——微信私聊传【连发短消息】，
  *  不传（群聊/其他调用方）行为不变 */
-export function buildPersonaPrompt(peer: ContactRecord, me: WxUser, ownerName: string | null, stickers: Sticker[], stickersOn: boolean, actionDescOn: boolean, npcExtra?: NpcPromptExtra | null, aiVoiceOn?: boolean, afterPersona?: string): string {
+export function buildPersonaPrompt(peer: ContactRecord, me: WxUser, ownerName: string | null, stickers: Sticker[], stickersOn: boolean, actionDescOn: boolean, npcExtra?: NpcPromptExtra | null, aiVoiceOn?: boolean, afterPersona?: string, opts?: { channel?: '微信' | 'QQ' }): string {
+  // v32 QQ 通道恢复：真机 QQ 人设复用同一组装器（channel='QQ'）——沉浸规则/表情清单/连发/记忆
+  // 全套与微信同源；差异仅：①人设里的渠道字样是 QQ；②账号作用域取 QQ 侧；③经典小表情
+  // 代码行不注入（真机 QQ 机器人通道不渲染 [微笑] 文字代码——v16 同款约束）。
+  const channel = opts?.channel ?? '微信';
+  const isQq = channel === 'QQ';
   // 名字/昵称区分：AI 称呼用户按全局设置（默认用名字「凡凡」，用户选「用昵称称呼」才用「凑凑」）；
   // 用户规则：AI 永远不知道机主的昵称——人设只注入真称呼名（真名），不注入任何昵称信息
   const mode = useSettings.getState().addressMode;
   // 多账号（用户规则二.2）：小号/匿名号侧不再注入任何大号身份/关系信息（【用户的另一个身份】段已移除）
-  const accId = activeAccountIdOf('wx');
+  const accId = activeAccountIdOf(isQq ? 'qq' : 'wx');
   // v63 全局预设管理器：微信沉浸规则全部接入注册表（可开关/可编辑，下次发送即生效）。
   // 静态规则传原文本作 dynamicDefault（零破坏）；红包/转账/表情包清单等动态规则整块包成一条
   const richBlock = (() => {
@@ -1367,7 +1372,8 @@ export function buildPersonaPrompt(peer: ContactRecord, me: WxUser, ownerName: s
       // 【特殊消息】标记总纲排最前（richBlock 首行）
       ...richLines.slice(0, 1),
       // 【内置小表情】[微笑] 代码约定紧跟【特殊消息】（开关开启才注入；用户点面板内置表情即以此格式入历史，AI 也可同格式回复）
-      ...(stickersOn ? [promptRule('wx-emoji-code', EMOJI_CODE_RULE) ?? ''] : []),
+      // v32 QQ 通道不注入：真机 QQ 机器人通道不渲染 [微笑] 文字代码（QQ 走 [表情包:ID] 真图）
+      ...(!isQq && stickersOn ? [promptRule('wx-emoji-code', EMOJI_CODE_RULE) ?? ''] : []),
       // 其余 rich 规则（发红包铁律/发钱纪律/表情包格式强调+清单/引用/拍一拍/分享歌曲）
       ...richLines.slice(1),
       ...(stickersOn ? [] : [promptRule('wx-sticker-off', STICKER_OFF_RULE) ?? '']),
@@ -1378,7 +1384,7 @@ export function buildPersonaPrompt(peer: ContactRecord, me: WxUser, ownerName: s
       ...(aiVoiceOn ? [promptRule('wx-ai-voice', AI_VOICE_DELIVERY_RULE) ?? ''] : []),
     ].filter(Boolean));
   return buildPersonaSystemPrompt(peer, {
-    channel: '微信',
+    channel,
     userName: addressNameOf(me, mode),
     ownerName,
     accountId: accId,
