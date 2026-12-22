@@ -1,0 +1,1913 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>大富翁 · Monopoly 简化版</title>
+<style>
+  :root{
+    --bg1:#1a2233; --bg2:#0e1420;
+    --panel:#101a2a; --panel2:#0b1220;
+    --gold:#f5c542;
+    --cream:#f7f2e2; --boardbg:#e8dfc6; --tilebg:#fdfaf0;
+    --green:#39b54a; --red:#e74c3c;
+    --p1:#e74c3c; --p2:#3b82f6; --p3:#22c55e; --p4:#a855f7;
+  }
+  *{box-sizing:border-box; margin:0; padding:0;}
+  html,body{height:100%;}
+  body{
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC",sans-serif;
+    background:radial-gradient(1200px 800px at 70% -10%, #23324d 0%, var(--bg1) 45%, var(--bg2) 100%);
+    color:#e8edf5; min-height:100vh; overflow-x:hidden;
+  }
+  button{font-family:inherit; cursor:pointer; border:none; border-radius:10px;}
+  input,select{font-family:inherit;}
+  .hidden{display:none !important;}
+
+  /* ============ 开始界面 ============ */
+  #startScreen{min-height:100vh; display:flex; flex-direction:column; align-items:center; padding:36px 16px 60px;}
+  .big-logo{font-size:64px; filter:drop-shadow(0 6px 18px rgba(0,0,0,.5)); animation:bob 2.6s ease-in-out infinite;}
+  @keyframes bob{0%,100%{transform:translateY(0) rotate(-6deg);}50%{transform:translateY(-10px) rotate(6deg);}}
+  .game-title{font-size:44px; font-weight:900; letter-spacing:6px; margin-top:8px;
+    background:linear-gradient(180deg,#ffe9a0,#f5c542 55%,#b8860b); -webkit-background-clip:text; background-clip:text; color:transparent;}
+  .game-sub{color:#8fa3c0; letter-spacing:3px; margin-top:6px; font-size:13px;}
+  .start-card{
+    margin-top:26px; width:min(580px,96vw); background:rgba(16,26,42,.85); border:1px solid rgba(120,150,200,.18);
+    border-radius:18px; padding:22px 24px; box-shadow:0 20px 60px rgba(0,0,0,.45); backdrop-filter:blur(6px);
+  }
+  .sc-title{font-size:15px; font-weight:700; color:#cfe0f5; display:flex; align-items:center; gap:8px; margin-bottom:14px;}
+  .sc-title .dot{width:8px;height:8px;border-radius:50%;background:var(--gold);box-shadow:0 0 10px var(--gold);}
+  .field{display:flex; align-items:center; gap:10px; margin-bottom:14px;}
+  .field label{width:86px; color:#8fa3c0; font-size:13px; flex-shrink:0;}
+  .field input, .field select{
+    flex:1; background:#0b1220; border:1px solid #2a3a55; color:#e8edf5; border-radius:10px; padding:9px 12px; font-size:14px; outline:none;
+  }
+  .field input:focus,.field select:focus{border-color:var(--gold);}
+  .seat-row{
+    display:flex; gap:8px; align-items:center; margin-bottom:10px; background:#0b1220; border:1px solid #223049;
+    border-radius:12px; padding:10px 12px;
+  }
+  .seat-row .seat-no{width:26px;height:26px;border-radius:8px;display:flex;align-items:center;justify-content:center;
+    font-weight:800; font-size:13px; color:#fff; flex-shrink:0;}
+  .seat-row select.s-type{width:104px; flex-shrink:0; background:#101a2a; border:1px solid #2a3a55; color:#e8edf5; border-radius:9px; padding:7px 8px; font-size:13px;}
+  .seat-row input.s-name{flex:1; min-width:80px; background:#101a2a; border:1px solid #2a3a55; color:#e8edf5; border-radius:9px; padding:7px 10px; font-size:13px; outline:none;}
+  .seat-row select.s-persona{flex:1.4; min-width:110px; background:#101a2a; border:1px solid #2a3a55; color:#cfe0f5; border-radius:9px; padding:7px 8px; font-size:13px;}
+  .seat-tag{font-size:11px; color:#6f83a3; flex-shrink:0;}
+  .btn{
+    display:inline-flex; align-items:center; justify-content:center; gap:8px;
+    padding:12px 22px; font-size:15px; font-weight:700; border-radius:13px;
+    transition:transform .12s ease, box-shadow .12s ease, filter .12s ease;
+  }
+  .btn:active{transform:scale(.97);}
+  .btn:disabled{opacity:.45; cursor:not-allowed;}
+  .btn-gold{background:linear-gradient(180deg,#ffe08a,#f5c542 60%,#d9a410); color:#4a3403; box-shadow:0 6px 22px rgba(245,197,66,.35);}
+  .btn-gold:hover:not(:disabled){filter:brightness(1.07); box-shadow:0 8px 28px rgba(245,197,66,.5);}
+  .btn-blue{background:linear-gradient(180deg,#4a8bff,#2f6df0); color:#fff; box-shadow:0 6px 20px rgba(59,130,246,.35);}
+  .btn-blue:hover:not(:disabled){filter:brightness(1.1);}
+  .btn-ghost{background:#152134; color:#a9bcd8; border:1px solid #2a3a55;}
+  .btn-ghost:hover:not(:disabled){background:#1b2a44; color:#dbe7f7;}
+  .btn-danger{background:linear-gradient(180deg,#ff6b5e,#d63a2f); color:#fff;}
+  .btn-green{background:linear-gradient(180deg,#43c765,#28a745); color:#fff;}
+  .start-btns{display:flex; gap:12px; margin-top:16px; flex-wrap:wrap;}
+  .start-btns .btn{flex:1; min-width:180px;}
+  .rule-brief{margin-top:14px; font-size:12.5px; line-height:1.9; color:#7f95b5;}
+  .rule-brief b{color:#c9d8ee;}
+
+  /* ============ 匹配浮层 ============ */
+  #matchOverlay{
+    position:fixed; inset:0; background:rgba(8,12,20,.82); backdrop-filter:blur(4px); z-index:60;
+    display:flex; align-items:center; justify-content:center;
+  }
+  .match-box{width:min(420px,92vw); background:#101a2a; border:1px solid #2a3a55; border-radius:18px; padding:28px; text-align:center;}
+  .match-spin{font-size:44px; animation:spin 1.2s linear infinite; display:inline-block;}
+  @keyframes spin{to{transform:rotate(360deg);}}
+  .match-title{font-size:17px; font-weight:800; margin-top:12px; letter-spacing:2px;}
+  .match-log{margin-top:16px; min-height:130px; text-align:left; font-size:13.5px; line-height:2.05; color:#9fb4d4;}
+  .match-log div{animation:fadein .4s ease;}
+  @keyframes fadein{from{opacity:0; transform:translateY(6px);}to{opacity:1; transform:none;}}
+  .match-log .mj{color:#d7e4f7; font-weight:600;}
+  .match-log .md{color:#7f95b5; font-size:12px;}
+
+  /* ============ 游戏界面布局 ============ */
+  #gameScreen{min-height:100vh; display:flex; flex-direction:column; padding:10px 14px 18px;}
+  .topbar{
+    display:flex; align-items:center; gap:12px; padding:8px 14px; margin-bottom:12px;
+    background:rgba(16,26,42,.75); border:1px solid rgba(120,150,200,.15); border-radius:14px; flex-wrap:wrap;
+  }
+  .topbar .t-logo{font-size:22px;}
+  .topbar .t-title{font-weight:900; font-size:17px; letter-spacing:2px; color:var(--gold);}
+  .topbar .t-round{font-size:13px; color:#9fb4d4;}
+  .topbar .t-cur{font-size:13px; color:#cfe0f5; font-weight:700;}
+  .topbar .spacer{flex:1;}
+  .icon-btn{width:36px;height:36px;border-radius:10px;background:#152134;border:1px solid #2a3a55;color:#a9bcd8;font-size:16px;display:flex;align-items:center;justify-content:center;transition:.15s;}
+  .icon-btn:hover{background:#1e2f4d;color:#fff;}
+  .icon-btn.on{background:#2f6df0; color:#fff; border-color:#4a8bff;}
+  .main-area{flex:1; display:flex; gap:16px; align-items:flex-start; flex-wrap:wrap;}
+
+  /* ============ 棋盘 ============ */
+  #boardWrap{flex:0 0 auto; position:relative;}
+  #board{
+    position:relative;
+    width:min(92vw, 680px); aspect-ratio:1/1;
+    display:grid; grid-template-columns:repeat(8,1fr); grid-template-rows:repeat(8,1fr); gap:3px;
+    background:var(--boardbg); border-radius:14px; padding:10px;
+    box-shadow:0 24px 70px rgba(0,0,0,.55), inset 0 0 0 2px rgba(120,100,60,.25);
+  }
+  .tile{
+    position:relative; background:var(--tilebg); border-radius:6px; overflow:hidden;
+    display:flex; flex-direction:column; cursor:pointer;
+    box-shadow:inset 0 0 0 1px rgba(90,80,50,.18);
+    transition:filter .15s;
+  }
+  .tile:hover{filter:brightness(1.06);}
+  .tile .cbar{height:19%; flex-shrink:0;}
+  .tile .t-name{
+    flex:1; display:flex; align-items:center; justify-content:center; text-align:center;
+    font-size:clamp(9px, 1.45vw, 13px); font-weight:700; color:#3a3428; line-height:1.22; padding:1px 3px;
+  }
+  .tile .t-sub{font-size:clamp(8px,1.15vw,10.5px); color:#8a7a5a; text-align:center; padding-bottom:2px; font-weight:600;}
+  .tile.corner .t-name{font-size:clamp(9px,1.5vw,13px); letter-spacing:1px;}
+  .tile .t-icon{font-size:clamp(15px,2.6vw,24px); margin:2px 0;}
+  .tile .lv{position:absolute; top:20%; right:3px; font-size:9px; line-height:1.05; text-align:right; letter-spacing:-1px; filter:drop-shadow(0 1px 0 #fff);}
+  .tile .mort{position:absolute; inset:0; background:repeating-linear-gradient(45deg, rgba(90,90,90,.42) 0 6px, rgba(50,50,50,.42) 6px 12px); display:flex; align-items:center; justify-content:center; font-size:12px; font-weight:900; color:#fff; text-shadow:0 1px 2px #000; letter-spacing:2px;}
+  .tile.own-mark{box-shadow:inset 0 0 0 2.5px var(--oc), inset 0 0 0 1px rgba(90,80,50,.18);}
+  .tile.cur-tile{outline:3px solid rgba(245,197,66,.9); outline-offset:-3px; z-index:2;}
+  .tile.flash-buy{animation:flashbuy 1.1s ease;}
+  @keyframes flashbuy{0%{box-shadow:inset 0 0 0 6px #f5c542;}100%{box-shadow:inset 0 0 0 2.5px var(--oc);}}
+
+  /* 棋子 */
+  .token{
+    position:absolute; width:26px; height:26px; border-radius:50%; z-index:5;
+    display:flex; align-items:center; justify-content:center; font-size:14px;
+    border:2.5px solid #fff; box-shadow:0 3px 8px rgba(0,0,0,.45);
+    transition:left .17s ease, top .17s ease; pointer-events:none;
+  }
+  .token.cur{animation:tokenpulse 1.1s ease-in-out infinite; z-index:6;}
+  @keyframes tokenpulse{0%,100%{transform:scale(1);}50%{transform:scale(1.22);}}
+  .token.out{filter:grayscale(1); opacity:.25;}
+
+  /* 棋盘中央 */
+  #center{
+    grid-row:2/8; grid-column:2/8; margin:3px;
+    background:linear-gradient(160deg,#f3ecd6,#e9e0c4); border-radius:12px;
+    display:flex; flex-direction:column; align-items:center; justify-content:center; gap:6px; padding:14px;
+    box-shadow:inset 0 0 0 2px rgba(120,100,60,.18), inset 0 0 44px rgba(120,100,60,.12);
+  }
+  .c-brand{display:flex; align-items:baseline; gap:8px;}
+  .c-brand .c1{font-size:clamp(20px,4vw,34px); font-weight:900; color:#b0151b; letter-spacing:4px;}
+  .c-brand .c2{font-size:clamp(9px,1.4vw,12px); color:#8a7a5a; font-weight:800; letter-spacing:2px;}
+  .c-dice{display:flex; gap:14px; margin-top:6px;}
+  .die{
+    width:52px; height:52px; background:#fff; border-radius:10px; display:flex; align-items:center; justify-content:center;
+    font-size:32px; color:#222; box-shadow:0 4px 10px rgba(0,0,0,.22), inset 0 -3px 0 rgba(0,0,0,.08);
+  }
+  .die.pop{animation:diepop .45s ease;}
+  @keyframes diepop{0%{transform:scale(1.28) rotate(8deg);}100%{transform:scale(1);}}
+  .c-cur{display:flex; align-items:center; gap:8px; font-size:13.5px; font-weight:800; color:#3a3428; margin-top:4px;}
+  .c-cur .cc-ava{width:22px;height:22px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:12px;color:#fff;border:2px solid #fff;box-shadow:0 2px 5px rgba(0,0,0,.3);}
+  .c-hint{font-size:clamp(10px,1.5vw,13px); color:#7a6a4e; text-align:center; min-height:18px; font-weight:600;}
+  #btnRoll{
+    margin-top:8px; padding:12px 34px; font-size:16px; font-weight:900; letter-spacing:3px; border-radius:14px;
+    background:linear-gradient(180deg,#ff7d5e,#d63a2f); color:#fff; box-shadow:0 6px 18px rgba(214,58,47,.45);
+    transition:.15s;
+  }
+  #btnRoll:hover:not(:disabled){filter:brightness(1.1); transform:translateY(-1px);}
+  #btnRoll:disabled{opacity:.5; box-shadow:none;}
+  .c-round{font-size:11px; color:#9a8a68; font-weight:700; letter-spacing:1px;}
+</style>
+<style>
+  /* ============ 右侧面板 ============ */
+  #sidePanel{
+    flex:1 1 330px; min-width:300px; max-width:430px; display:flex; flex-direction:column; gap:12px;
+  }
+  .panel-box{background:rgba(16,26,42,.85); border:1px solid rgba(120,150,200,.15); border-radius:14px; padding:14px 16px;}
+  .panel-title{font-size:13px; font-weight:800; color:#cfe0f5; letter-spacing:2px; margin-bottom:10px; display:flex; align-items:center; gap:8px;}
+  .panel-title .dot{width:7px;height:7px;border-radius:50%;background:var(--gold);}
+  .panel-title .spacer{flex:1;}
+  .panel-title .tbtn{font-size:11px; padding:4px 10px; border-radius:8px; background:#152134; color:#a9bcd8; border:1px solid #2a3a55; font-weight:700; letter-spacing:1px;}
+  .panel-title .tbtn.on{background:#2f6df0; color:#fff; border-color:#4a8bff;}
+
+  .pcard{position:relative; border:1px solid #223049; border-radius:12px; padding:10px 12px; margin-bottom:9px; background:#0d1626; transition:border-color .2s, box-shadow .2s;}
+  .pcard.cur-p{border-color:var(--pc); box-shadow:0 0 0 1px var(--pc), 0 0 20px -4px var(--pc);}
+  .pcard.dead{opacity:.45; filter:grayscale(.6);}
+  .pc-head{display:flex; align-items:center; gap:8px;}
+  .pc-ava{width:26px;height:26px;border-radius:50%;flex-shrink:0;display:flex;align-items:center;justify-content:center;font-size:14px;color:#fff;box-shadow:0 2px 6px rgba(0,0,0,.4), inset 0 0 0 2px rgba(255,255,255,.55);}
+  .pc-name{font-weight:800; font-size:14px; color:#fff;}
+  .pc-tags{display:flex; gap:5px; margin-left:auto; flex-wrap:wrap;}
+  .pc-tag{font-size:10.5px; padding:2px 7px; border-radius:20px; background:#152134; color:#8fa3c0; border:1px solid #2a3a55; font-weight:700;}
+  .pc-tag.now{background:#f5c542; color:#4a3403; border-color:#f5c542;}
+  .pc-tag.jail{background:#3a2b55; color:#c9a0ff; border-color:#6d4bb0;}
+  .pc-tag.dead{background:#3a1a1a; color:#ff9d8f; border-color:#7a3a2f;}
+  .pc-tag.auto{background:#1d3a5f; color:#7fb7ff; border-color:#2f6df0;}
+  .pc-money{display:flex; gap:14px; margin-top:7px; font-size:12.5px; color:#9fb4d4; flex-wrap:wrap;}
+  .pc-money b{color:#ffd97a; font-size:13.5px;}
+  .pc-money .net b{color:#8fd7a0;}
+  .pc-props{display:flex; flex-wrap:wrap; gap:4px; margin-top:7px; min-height:18px;}
+  .pchip{
+    font-size:10.5px; font-weight:800; padding:2px 6px; border-radius:6px; color:#fff;
+    background:var(--gc); box-shadow:inset 0 -2px 0 rgba(0,0,0,.25); letter-spacing:.5px;
+  }
+  .pchip.mort{background:#4a4a4a; color:#9a9a9a; text-decoration:line-through;}
+  .pchip .lvs{opacity:.85; font-size:9px; margin-left:2px;}
+  .pchip.none-prop{background:none; color:#5c6f8d; box-shadow:none; border:1px dashed #2a3a55;}
+  .fmoney{
+    position:absolute; right:12px; top:8px; font-size:12px; font-weight:900; pointer-events:none;
+    animation:fmup 1.25s ease forwards; text-shadow:0 1px 3px rgba(0,0,0,.6);
+  }
+  @keyframes fmup{0%{opacity:0; transform:translateY(4px);}18%{opacity:1;}100%{opacity:0; transform:translateY(-22px);}}
+  .fmoney.plus{color:#6ee88a;} .fmoney.minus{color:#ff8f7a;}
+
+  #promptLine{font-size:13px; color:#cfe0f5; line-height:1.7; min-height:20px;}
+  #promptLine b{color:#ffd97a;}
+
+  /* 消息 / 聊天（常驻显示） */
+  .chat-box{display:flex; flex-direction:column; min-height:250px;}
+  #chatFeed{
+    flex:1; overflow-y:auto; max-height:305px; min-height:180px;
+    background:#0b1220; border:1px solid #1c2a40; border-radius:10px; padding:10px;
+    display:flex; flex-direction:column; gap:7px; scroll-behavior:smooth;
+  }
+  #chatFeed::-webkit-scrollbar{width:6px;} #chatFeed::-webkit-scrollbar-thumb{background:#2a3a55; border-radius:3px;}
+  .msg-sys{font-size:11.5px; color:#6f83a3; line-height:1.65; padding:1px 4px;}
+  .msg-sys b{color:#9fb4d4;}
+  .msg-chat{display:flex; gap:7px; align-items:flex-start; animation:fadein .35s ease;}
+  .msg-chat .m-ava{width:24px; height:24px; border-radius:50%; flex-shrink:0; display:flex; align-items:center; justify-content:center; font-size:12px; color:#fff; box-shadow:inset 0 0 0 2px rgba(255,255,255,.5);}
+  .msg-chat .m-body{flex:1; min-width:0;}
+  .msg-chat .m-name{font-size:11px; font-weight:800; margin-bottom:2px; color:var(--mc);}
+  .msg-chat .m-text{font-size:13px; color:#e3ecf8; line-height:1.6; background:#132036; border:1px solid #1e2f4a; border-radius:3px 10px 10px 10px; padding:5px 10px; word-break:break-all;}
+  .msg-chat.me .m-body{display:flex; flex-direction:column; align-items:flex-end;}
+  .msg-chat.me .m-text{border-radius:10px 3px 10px 10px; background:#173055;}
+  .chat-input-row{display:flex; gap:8px; margin-top:10px;}
+  #chatInput{
+    flex:1; background:#0b1220; border:1px solid #2a3a55; color:#e8edf5; border-radius:10px; padding:10px 13px; font-size:13.5px; outline:none;
+  }
+  #chatInput:focus{border-color:var(--gold);}
+  #chatInput::placeholder{color:#4a5c78;}
+  #chatSend{padding:0 18px; font-size:13.5px; font-weight:800; border-radius:10px; background:linear-gradient(180deg,#4a8bff,#2f6df0); color:#fff;}
+  #chatSend:hover{filter:brightness(1.1);}
+  .chat-tip{font-size:11px; color:#5c6f8d; margin-top:6px;}
+
+  /* ============ 弹窗 ============ */
+  #modalOverlay{position:fixed; inset:0; background:rgba(8,12,20,.7); backdrop-filter:blur(3px); z-index:80; display:flex; align-items:center; justify-content:center; padding:16px;}
+  .modal-box{
+    width:min(480px,94vw); max-height:88vh; overflow-y:auto;
+    background:linear-gradient(180deg,#16233a,#0e1828); border:1px solid #33455f; border-radius:18px;
+    padding:22px; box-shadow:0 30px 80px rgba(0,0,0,.6);
+    animation:modalin .28s cubic-bezier(.2,1.4,.4,1);
+  }
+  @keyframes modalin{from{opacity:0; transform:translateY(26px) scale(.94);}to{opacity:1; transform:none;}}
+  #modalTitle{font-size:17px; font-weight:900; color:var(--gold); letter-spacing:1px; margin-bottom:12px; display:flex; align-items:center; gap:8px;}
+  #modalBody{font-size:13.5px; color:#cfe0f5; line-height:1.85;}
+  #modalBody .mrow{display:flex; justify-content:space-between; padding:5px 0; border-bottom:1px dashed #223049; font-size:13px;}
+  #modalBody .mrow span:first-child{color:#8fa3c0;}
+  #modalBody .mrow b{color:#e8edf5;}
+  #modalBody .debt-big{text-align:center; font-size:22px; font-weight:900; color:#ff8f7a; margin-bottom:10px;}
+  #modalBody .liq-row{display:flex; align-items:center; gap:8px; padding:7px 0; border-bottom:1px dashed #223049; flex-wrap:wrap;}
+  #modalBody .liq-row .lr-name{flex:1; min-width:100px; font-weight:700; color:#dfe9f7; font-size:13px;}
+  #modalBody .liq-row button{font-size:11.5px; padding:4px 9px; border-radius:8px; border:1px solid #2a3a55; background:#152134; color:#a9bcd8; font-weight:700;}
+  #modalBody .liq-row button:not(:disabled):hover{background:#2f6df0; color:#fff; border-color:#4a8bff;}
+  #modalBody .liq-row button:disabled{opacity:.3; cursor:not-allowed;}
+  #modalBtns{display:flex; gap:10px; margin-top:18px; flex-wrap:wrap;}
+  #modalBtns .btn{flex:1; min-width:130px; padding:11px 16px; font-size:14px;}
+  .card-visual{
+    margin:6px auto 14px; width:min(300px,80vw); border-radius:16px; padding:22px 20px; color:#fff; text-align:center;
+    animation:cardflip .5s cubic-bezier(.2,1.2,.4,1); box-shadow:0 16px 40px rgba(0,0,0,.45);
+  }
+  @keyframes cardflip{from{transform:rotateY(88deg) scale(.8); opacity:0;}to{transform:none; opacity:1;}}
+  .card-visual.chance{background:linear-gradient(160deg,#ff7d5e,#c62f42 70%,#8f1d2e);}
+  .card-visual.fortune{background:linear-gradient(160deg,#7e6bff,#4b2fd0 70%,#2a1a80);}
+  .card-visual .cv-kind{font-size:13px; font-weight:900; letter-spacing:4px; opacity:.85;}
+  .card-visual .cv-icon{font-size:44px; margin:10px 0; filter:drop-shadow(0 4px 10px rgba(0,0,0,.35));}
+  .card-visual .cv-text{font-size:15.5px; font-weight:800; line-height:1.8; text-shadow:0 2px 6px rgba(0,0,0,.3);}
+
+  /* ============ 结算 ============ */
+  #settleOverlay{position:fixed; inset:0; background:rgba(8,12,20,.85); backdrop-filter:blur(6px); z-index:90; display:flex; align-items:center; justify-content:center; padding:16px; overflow-y:auto;}
+  .settle-box{width:min(520px,94vw); background:linear-gradient(180deg,#18253d,#0d1626); border:1px solid #3a4f70; border-radius:22px; padding:30px 28px; position:relative; animation:modalin .35s cubic-bezier(.2,1.3,.4,1);}
+  .settle-crown{text-align:center; font-size:52px; animation:bob 2s ease-in-out infinite;}
+  .settle-title{text-align:center; font-size:24px; font-weight:900; letter-spacing:3px; color:var(--gold); margin:6px 0 4px;}
+  .settle-sub{text-align:center; color:#8fa3c0; font-size:13px; margin-bottom:18px;}
+  .rank-row{display:flex; align-items:center; gap:10px; padding:10px 12px; border-radius:12px; margin-bottom:8px; background:#0d1626; border:1px solid #223049;}
+  .rank-row.r1{border-color:#f5c542; box-shadow:0 0 18px -4px rgba(245,197,66,.5);}
+  .rank-row .rk{font-size:18px; font-weight:900; width:30px; text-align:center;}
+  .rank-row.r1 .rk{color:#f5c542;} .rank-row.r2 .rk{color:#c8d2e0;} .rank-row.r3 .rk{color:#d29555;}
+  .rank-row .rk-name{font-weight:800; font-size:14.5px; flex:1;}
+  .rank-row .rk-net{font-size:13px; color:#9fb4d4;} .rank-row .rk-net b{color:#ffd97a;}
+  .settle-btns{display:flex; gap:12px; margin-top:20px;}
+  .settle-btns .btn{flex:1;}
+  .confetti{position:absolute; font-size:18px; animation:cfall linear forwards; top:-30px; pointer-events:none;}
+  @keyframes cfall{to{transform:translateY(110vh) rotate(720deg); opacity:.1;}}
+
+  /* toast */
+  #toastLayer{position:fixed; top:18px; left:50%; transform:translateX(-50%); z-index:100; display:flex; flex-direction:column; gap:8px; align-items:center; pointer-events:none;}
+  .toast{background:rgba(22,35,58,.94); border:1px solid #3a4f70; color:#e8edf5; padding:10px 20px; border-radius:12px; font-size:13.5px; font-weight:700; animation:toastin .3s ease, toastout .4s ease 2.4s forwards; box-shadow:0 10px 30px rgba(0,0,0,.4);}
+  @keyframes toastin{from{opacity:0; transform:translateY(-14px);}to{opacity:1;}}
+  @keyframes toastout{to{opacity:0; transform:translateY(-10px);}}
+
+  @media (max-width:1080px){
+    .main-area{flex-direction:column; align-items:center;}
+    #sidePanel{max-width:680px; width:100%;}
+    #chatFeed{max-height:210px;}
+  }
+</style>
+</head>
+<body>
+
+<!-- ============ 开始界面 ============ -->
+<div id="startScreen">
+  <div class="big-logo">🎲</div>
+  <div class="game-title">大富翁</div>
+  <div class="game-sub">MONOPOLY 简化版 · 单机 / AI 对手 / 匹配陌生人</div>
+
+  <div class="start-card">
+    <div class="sc-title"><span class="dot"></span>创建对局</div>
+    <div class="field">
+      <label>玩家人数</label>
+      <select id="countSel">
+        <option value="2">2 人</option>
+        <option value="3">3 人</option>
+        <option value="4" selected>4 人</option>
+      </select>
+    </div>
+    <div id="seatRows"></div>
+    <div class="start-btns">
+      <button class="btn btn-gold" id="btnQuick">⚡ 快速匹配陌生玩家</button>
+      <button class="btn btn-blue" id="btnStart">🎮 按上面配置开局</button>
+    </div>
+    <button class="btn btn-ghost" id="btnHelp" style="width:100%; margin-top:10px;">📖 玩法说明</button>
+    <div class="rule-brief">
+      <b>玩法：</b>2~4 人轮流掷骰子前进；路过<b>起点</b>领 ¥200；踩到无主地产可<b>购买</b>，踩到别人的要<b>付租金</b>；集齐同色一组可<b>盖房升级</b>（租金暴涨）；<b>机会/命运</b>随机事件；现金不够可以<b>抵押</b>地产周转，彻底没钱即<b>破产</b> —— 活到最后的玩家获胜！
+    </div>
+  </div>
+</div>
+
+<!-- ============ 匹配浮层 ============ -->
+<div id="matchOverlay" class="hidden">
+  <div class="match-box">
+    <div class="match-spin">🎲</div>
+    <div class="match-title" id="matchTitle">正在匹配陌生玩家…</div>
+    <div class="match-log" id="matchLog"></div>
+  </div>
+</div>
+
+<!-- ============ 游戏界面 ============ -->
+<div id="gameScreen" class="hidden">
+  <div class="topbar">
+    <span class="t-logo">🎲</span>
+    <span class="t-title">大富翁</span>
+    <span class="t-round" id="roundLab">第 1 回合</span>
+    <span class="t-cur" id="curLab"></span>
+    <span class="spacer"></span>
+    <button class="icon-btn" id="btnFast" title="加速模式">⏩</button>
+    <button class="icon-btn" id="btnSound" title="音效开关">🔊</button>
+    <button class="icon-btn" id="btnRestart" title="重新开始">🔄</button>
+    <button class="icon-btn" id="btnHelp2" title="玩法说明">📖</button>
+  </div>
+
+  <div class="main-area">
+    <div id="boardWrap">
+      <div id="board">
+        <div id="center">
+          <div class="c-brand"><span class="c1">大富翁</span><span class="c2">RICH·MAN GO</span></div>
+          <div class="c-dice"><div class="die" id="die1">⚄</div><div class="die" id="die2">⚅</div></div>
+          <div class="c-cur"><span class="cc-ava" id="ccAva">👤</span><span id="ccName">—</span></div>
+          <div class="c-hint" id="centerHint">准备就绪</div>
+          <button id="btnRoll" disabled>掷骰子</button>
+          <div class="c-round" id="cRound">ROUND 1</div>
+        </div>
+      </div>
+    </div>
+
+    <div id="sidePanel">
+      <div class="panel-box">
+        <div class="panel-title"><span class="dot"></span>玩家阵容
+          <span class="spacer"></span>
+          <button class="tbtn" id="btnAuto">🤖 托管关</button>
+        </div>
+        <div id="playersPanel"></div>
+        <div id="promptLine">—</div>
+      </div>
+
+      <div class="panel-box chat-box">
+        <div class="panel-title"><span class="dot"></span>对局消息 · 常驻显示</div>
+        <div id="chatFeed"></div>
+        <div class="chat-input-row">
+          <input id="chatInput" placeholder="和大家聊两句…（回车发送）" maxlength="60">
+          <button id="chatSend">发送</button>
+        </div>
+        <div class="chat-tip">AI 队友有人设与记忆，会根据局面发言，也会回应你。</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ============ 通用弹窗 ============ -->
+<div id="modalOverlay" class="hidden">
+  <div class="modal-box">
+    <div id="modalTitle"></div>
+    <div id="modalBody"></div>
+    <div id="modalBtns"></div>
+  </div>
+</div>
+
+<!-- ============ 结算浮层 ============ -->
+<div id="settleOverlay" class="hidden">
+  <div class="settle-box" id="settleBox"></div>
+</div>
+
+<div id="toastLayer"></div>
+<script>
+/* =====================================================================
+ * 大富翁 · Monopoly 简化版（单文件版）
+ * 纯 HTML+CSS+JS，无任何框架 / 依赖 / 网络 —— file:// 直接可玩
+ * ===================================================================== */
+'use strict';
+
+/* ---------------- 工具 ---------------- */
+const $ = s => document.querySelector(s);
+const $$ = s => Array.from(document.querySelectorAll(s));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const rnd = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
+const pick = arr => arr[Math.floor(Math.random() * arr.length)];
+const fmt = n => '¥' + n;
+
+/* ---------------- 棋盘数据（28 格环形） ----------------
+ * 网格 8x8，0 在右下角（起点），逆时针：0→左下→左上→右上→右下。
+ * 每边 7 格（含起始角），四角：0 起点 / 7 监狱 / 14 免费停车 / 21 去监狱 */
+function tileGrid(i){
+  if (i <= 7)  return [7, 7 - i];        // 底边向左
+  if (i <= 14) return [7 - (i - 7), 0];   // 左边向上
+  if (i <= 21) return [0, i - 14];        // 顶边向右
+  return [i - 21, 7];                     // 右边向下
+}
+
+/* t: go起点 / prop地产 / chance机会 / fortune命运 / tax税收 / jail监狱 / free免费停车 / gotojail去监狱 */
+const TILES = [
+  { t:'go',      name:'起点',     icon:'🏁' },
+  { t:'prop', name:'筒子楼',   price:60,  g:'brown' },
+  { t:'chance',  name:'机会',     icon:'❓' },
+  { t:'prop', name:'老巷口',   price:60,  g:'brown' },
+  { t:'tax',     name:'所得税',   icon:'💰', amount:100 },
+  { t:'prop', name:'渔人码头', price:100, g:'lb' },
+  { t:'prop', name:'海滨浴场', price:110, g:'lb' },
+  { t:'jail',    name:'监狱',     icon:'⛓️' },
+  { t:'prop', name:'灯塔镇',   price:120, g:'lb' },
+  { t:'fortune', name:'命运',     icon:'🔮' },
+  { t:'prop', name:'樱花街',   price:140, g:'pink' },
+  { t:'prop', name:'甜品巷',   price:150, g:'pink' },
+  { t:'prop', name:'咖啡广场', price:160, g:'pink' },
+  { t:'tax',     name:'奢侈品税', icon:'💰', amount:150 },
+  { t:'free',    name:'免费停车', icon:'🅿️' },
+  { t:'prop', name:'美食街',   price:180, g:'orange' },
+  { t:'prop', name:'不夜城',   price:190, g:'orange' },
+  { t:'chance',  name:'机会',     icon:'❓' },
+  { t:'prop', name:'电竞馆',   price:200, g:'orange' },
+  { t:'prop', name:'艺术区',   price:220, g:'red' },
+  { t:'prop', name:'音乐厅',   price:240, g:'red' },
+  { t:'gotojail',name:'去监狱',   icon:'👮' },
+  { t:'prop', name:'中央CBD',  price:260, g:'yellow' },
+  { t:'prop', name:'金融塔',   price:280, g:'yellow' },
+  { t:'prop', name:'科技园',   price:320, g:'blue' },
+  { t:'prop', name:'国际机场', price:350, g:'blue' },
+  { t:'prop', name:'环球大厦', price:400, g:'blue' },
+  { t:'fortune', name:'命运',     icon:'🔮' },
+];
+
+const GROUPS = {
+  brown:  { name:'老城', color:'#9a6b4f', tiles:[1,3] },
+  lb:     { name:'海湾', color:'#79bdec', tiles:[5,6,8] },
+  pink:   { name:'樱街', color:'#f48fb1', tiles:[10,11,12] },
+  orange: { name:'烟火', color:'#ffb74d', tiles:[15,16,18] },
+  red:    { name:'艺术', color:'#ef5350', tiles:[19,20] },
+  yellow: { name:'商务', color:'#ffd54f', tiles:[22,23] },
+  blue:   { name:'科技', color:'#5c7cfa', tiles:[24,25,26] },
+};
+const PROP_TILES = TILES.map((t,i)=>t.t==='prop'?i:-1).filter(i=>i>=0);
+
+const baseRent  = t => Math.round(t.price * 0.1);          // 基础租金
+const upgradeCost = t => Math.round(t.price / 2 / 5) * 5;   // 升级（盖一层房）
+const mortgageVal = t => Math.round(t.price / 2);           // 抵押可得
+const redeemCost  = t => Math.round(t.price * 0.55 / 5) * 5;// 赎回花费
+const sellHouseVal = t => Math.round(upgradeCost(t) / 2);   // 卖一层房
+const RENT_MULT = [1, 3, 7, 15];                            // 房屋等级租金倍数（0~3级）
+
+/* ---------------- 卡组 ---------------- */
+const CARDS = {
+  chance: [
+    { kind:'goto',  text:'一路顺风！前进到起点，并领取 ¥200' },
+    { kind:'money', v:150,  text:'银行发放年终红利，获得 ¥150' },
+    { kind:'money', v:-100, text:'报名了MBA进修班，支付学费 ¥100' },
+    { kind:'move',  v:3,    text:'赶上了顺风车，前进 3 格' },
+    { kind:'back',  v:3,    text:'坐过站了，后退 3 格' },
+    { kind:'money', v:-120, text:'财产申报补缴税款，支付 ¥120' },
+    { kind:'repairs', v:30, text:'房屋年检：每栋房屋支付维修费 ¥30' },
+    { kind:'money', v:50,   text:'股权分红到账，获得 ¥50' },
+    { kind:'jail',  text:'涉嫌偷税漏税，立即入狱（不领起点奖励）' },
+    { kind:'money', v:175,  text:'竞猜大奖猜中比分，获得 ¥175' },
+  ],
+  fortune: [
+    { kind:'freecard', text:'获得「出狱许可证」，下次入狱时自动生效' },
+    { kind:'money', v:25,   text:'存款利息到账，获得 ¥25' },
+    { kind:'money', v:-100, text:'看了一场很贵的病，支付医疗费 ¥100' },
+    { kind:'collectall', v:30, text:'今天是你的生日！每位玩家送你 ¥30' },
+    { kind:'payeach', v:25, text:'社区众筹修路灯，你需向每位玩家支付 ¥25' },
+    { kind:'money', v:75,   text:'二手集市摆摊大成功，收入 ¥75' },
+    { kind:'money', v:-150, text:'撞坏了别人的车，赔偿 ¥150' },
+    { kind:'money', v:200,  text:'远房亲戚留下一笔遗产，获得 ¥200' },
+    { kind:'jail',  text:'被误认为通缉犯，立即入狱（不领起点奖励）' },
+    { kind:'goto',  text:'公司团建包机返场，直接飞回起点并领取 ¥200' },
+  ],
+};
+
+/* ---------------- AI 人设（模板 + 记忆） ----------------
+ * 每个人设：性格参数 aggr(购买冲动) / chat(话痨程度) + 各场合台词池。
+ * 占位符：{p}对象玩家 {tile}地块 {amt}金额 {group}颜色组 {msg}玩家发言 */
+const PERSONAS = [
+  { id:'laoge', name:'老葛', emoji:'🧮', desc:'铁公鸡·精打细算的老会计', aggr:.3, chat:.5, tpl:{
+    hello:['各位，先说好——账要一笔一笔算清楚。','省钱，是我唯一的信仰。'],
+    buy:['{tile}……¥{amt}？行吧，记账上了，早晚连本带利收回来。','咬牙拿下{tile}，肉疼。谁路过谁交钱。'],
+    upgrade:['盖房要¥{amt}？罢了罢了，舍不得孩子套不着狼。','钱砸进去了，租金必须涨。'],
+    rentOut:['什么？！又收我¥{amt}？！这是明抢！','行，¥{amt}我给。{p}，我记账了啊，秋后算账。'],
+    rentIn:['{p}，租金¥{amt}，一分都不能少，谢谢配合。','承蒙惠顾，¥{amt}到账，记得常来。'],
+    jail:['我没犯法！这叫合法避税失败！','放我出去！我的钱在贬值！'],
+    cardGood:['哼，运气也是攒出来的。','¥{amt}？这才像话。'],
+    cardBad:['¥{amt}没了……记到不可抗力那一栏。','血亏。今晚吃泡面。'],
+    bankruptMe:['完了……账本合上的那一刻，我听见心碎的声音。'],
+    bankruptOther:['{p}破产了？啧，年轻人不会过日子。'],
+    win:['看到没！精打细算，才是大富翁的终极奥义。'],
+    taunt:['{p}，你现金还剩多少？要借吗……利息很贵的。'],
+    react:['{p}说得对不对先不论，反正别跟我借钱。','有道理。省下的就是赚到的。'],
+  }},
+  { id:'weiwei', name:'薇薇', emoji:'🌸', desc:'社交女王·三句话不离惊叹号', aggr:.6, chat:.95, tpl:{
+    hello:['嗨嗨！！大家好呀～我是薇薇！多关照哦！','哇终于开局了！我超兴奋的！！'],
+    buy:['哇！！{tile}是我的啦！！大家快看！！','买下了买下了！{tile}以后就是薇薇公主的城堡～'],
+    upgrade:['盖房子盖房子！我要当包租婆！'],
+    rentOut:['呜呜呜……¥{amt}就这么没了……{p}你也太狠了！','痛！好痛！我的钱包在哭！'],
+    rentIn:['{p}谢谢惠顾～¥{amt}已到账，爱你哟！','叮～收款¥{amt}！下次路过再来玩呀～'],
+    jail:['救命——为什么是我！！放我出去！！','我拒绝！我要上诉！呜呜呜……'],
+    cardGood:['啊啊啊啊运气爆棚！开心到转圈！'],
+    cardBad:['不是吧……是谁在针对我！'],
+    bankruptMe:['不……我的城堡……我的梦想……呜呜呜'],
+    bankruptOther:['{p}破产了？！抱抱！要不我请你喝奶茶……啊不行我自己也没钱了。'],
+    win:['耶——！！薇薇是最棒的包租婆！！'],
+    taunt:['{p}你好像要输了哦～嘻嘻。'],
+    react:['{p}说得太对了！我也是这么想的！','哈哈哈{p}你好逗！'],
+  }},
+  { id:'ahao', name:'阿豪', emoji:'🎲', desc:'梭哈是一种生活态度', aggr:.95, chat:.7, tpl:{
+    hello:['来了来了！今天手气怎么样，试试就知道。','梭哈！人生就是赌！'],
+    buy:['{tile}？买了！眼睛都不眨一下！','兄弟们看好了，这就是气势！'],
+    upgrade:['加杠杆！盖盖盖！'],
+    rentOut:['¥{amt}？就当喂狗了。来，继续！','小意思……（钱包在滴血）'],
+    rentIn:['{p}，愿赌服输，¥{amt}拿来！','哈哈收钱！手气来了！'],
+    jail:['警察叔叔，真的是误会啊！','运气这么背？不科学，我要求重掷！'],
+    cardGood:['看见没！我就是天选之人！'],
+    cardBad:['切，这点风浪，算个屁！'],
+    bankruptMe:['……各位，江湖再见。（潇洒离场）'],
+    bankruptOther:['{p}出局了？兄弟别走啊，再借我点钱……'],
+    win:['全场唯一的神！就是我！'],
+    taunt:['{p}，敢跟我比身家吗？'],
+    react:['{p}你说的对，但是梭哈需要勇气。','稳？稳就输了！'],
+  }},
+  { id:'profchen', name:'陈教授', emoji:'📓', desc:'一切皆可博弈论', aggr:.45, chat:.6, tpl:{
+    hello:['诸位好。博弈论告诉我们：理性的人最后才会笑。','开始吧，我会用期望值指导每一步。'],
+    buy:['根据测算，{tile}的投资回报率在可接受区间。买。','该地块期望收益为正，成交。'],
+    upgrade:['边际收益递减，但此刻仍是加仓的最优点。'],
+    rentOut:['¥{amt}，在预算之内……虽然心痛，但理性让我继续。','现金流小幅负向波动，可承受。'],
+    rentIn:['{p}，¥{amt}租金，符合合同，谢谢。','现金流的小幅正向修正，很好。'],
+    jail:['从概率上讲，我早该算到这一劫。','样本又多了一个：本人入狱。'],
+    cardGood:['运气本质是方差，这次偏向了我。'],
+    cardBad:['方差……又是方差。'],
+    bankruptMe:['我的模型里没有失败这个变量……现在有了。'],
+    bankruptOther:['{p}出局了。资源配置，本就残酷。'],
+    win:['理性，终将胜利。诸君，共勉。'],
+    taunt:['{p}，你的破产概率正在快速上升。'],
+    react:['{p}的发言在博弈论框架下基本成立。','同意，概率上你没错。'],
+  }},
+  { id:'huge', name:'虎哥', emoji:'🐯', desc:'一点就炸的老炮儿', aggr:.75, chat:.75, tpl:{
+    hello:['都别磨叽！赶紧开局！','sei敢收我房租，sei等着瞧！'],
+    buy:['{tile}是我的！谁有意见？！','买！这地儿以后就是我的场子！'],
+    upgrade:['盖！往死里盖！'],
+    rentOut:['¥{amt}？！你抢钱呢{p}？！行……你等着！','给你给你给你！吵死了！'],
+    rentIn:['{p}！¥{amt}！少一个子儿你别想走！','懂规矩！交钱！'],
+    jail:['我税都没偷多少凭什么抓我！！','等我出去的！都给我等着！'],
+    cardGood:['看见没！虎爷就是虎爷！'],
+    cardBad:['……哪个天杀的写的这卡！'],
+    bankruptMe:['虎爷我……栽了。栽在骰子上。'],
+    bankruptOther:['{p}凉了？哈哈，扛不住就别玩！'],
+    win:['虎爷天下第一！都记住了！'],
+    taunt:['{p}，就你那小身板，还想跟我斗？'],
+    react:['{p}少废话！掷骰子！','说得好像有道理……但是闭嘴！'],
+  }},
+  { id:'tangtang', name:'糖糖', emoji:'🍬', desc:'第一次玩的新手小白', aggr:.55, chat:.8, tpl:{
+    hello:['大家好呀，我是糖糖，第一次玩，多担待～','听说这个游戏会破产……有点紧张。'],
+    buy:['哇，{tile}！名字好可爱！是我的了！','买地要趁早对吧？那就买！'],
+    upgrade:['小房子盖起来～叮叮当当～'],
+    rentOut:['呜，¥{amt}好多钱……{p}你是坏人。','又要交钱了……我的零花钱……'],
+    rentIn:['咦？{p}给了我¥{amt}！谢谢请客～','收租原来是这种感觉！爽！'],
+    jail:['监狱里……会不会有老鼠呀？','我保证我不是卧底！呜呜。'],
+    cardGood:['哇！今天运气好好！'],
+    cardBad:['呜……为什么倒霉的总是我。'],
+    bankruptMe:['大家……我先走一步……Game over。'],
+    bankruptOther:['{p}破产啦？我给他留个位子一起聊天。'],
+    win:['耶？？我赢了？？第一次玩就赢了？！'],
+    taunt:['{p}，你的钱好像比我还少哦。'],
+    react:['{p}说的对！我也是这么觉得的！','哇{p}你好会玩，教教我呗？'],
+  }},
+  { id:'bossjin', name:'金老板', emoji:'💎', desc:'开口就谈生意的老总', aggr:.8, chat:.65, tpl:{
+    hello:['诸位，准备好了吗？跟老板我玩，学费很贵的。','时间就是金钱，快点开始。'],
+    buy:['{tile}？¥{amt}而已，签了。','这地段不错，归我了。'],
+    upgrade:['盖楼！要盖就盖地标！'],
+    rentOut:['¥{amt}？零钱而已。下一位。','小钱，拿去，不用找。'],
+    rentIn:['{p}，¥{amt}。生意就是生意。','租金到账。这就是被动收入的魅力。'],
+    jail:['我的律师五分钟后到。','税？那是给穷人准备的东西！'],
+    cardGood:['意料之中，资产再次增值。'],
+    cardBad:['会计会处理好的。小事。'],
+    bankruptMe:['不可能……我，破产？哈……哈哈。'],
+    bankruptOther:['{p}，商场就是这么残酷。引以为戒。'],
+    win:['财富，只流向配得上它的人。'],
+    taunt:['{p}，要来我公司应聘吗？薪资面议。'],
+    react:['{p}的见解，值一次免费午餐。','有商有量，我喜欢。'],
+  }},
+  { id:'mrk', name:'K', emoji:'🕶️', desc:'话少，但句句扎心', aggr:.5, chat:.4, tpl:{
+    hello:['……开始了？','都到了？好。'],
+    buy:['{tile}。我的。','拿下了。'],
+    upgrade:['加注。'],
+    rentOut:['……行。¥{amt}。','账，我认。'],
+    rentIn:['{p}，¥{amt}。规矩就是规矩。'],
+    jail:['……呵。','（沉默地看着栏杆）'],
+    cardGood:['……运气。'],
+    cardBad:['……啧。'],
+    bankruptMe:['……输了。愿赌服输。'],
+    bankruptOther:['{p}？走了。……下一个。'],
+    win:['……（转身离开）我赢了。'],
+    taunt:['{p}，你的时间不多了。'],
+    react:['……嗯。','{p}，有点意思。'],
+  }},
+];
+
+/* ---------------- 全局状态 ---------------- */
+const PLAYER_COLORS = ['#e74c3c', '#3b82f6', '#22c55e', '#a855f7'];
+const PLAYER_OFFSETS = [[-9, -7], [9, -7], [-9, 7], [9, 7]]; // 同格棋子错位
+
+let G = null;          // 对局状态
+let TS = [];           // 每块地产的状态 owner/level/mort
+let _modalResolve = null;
+
+function zz(ms){ return sleep(G && G.fast ? Math.max(40, ms * 0.32) : ms); }
+
+/* ================= 渲染 ================= */
+function buildBoard(){
+  const b = $('#board');
+  b.querySelectorAll('.tile').forEach(e => e.remove());
+  TILES.forEach((t, i) => {
+    const d = document.createElement('div');
+    d.className = 'tile' + ((i % 7 === 0) ? ' corner' : '');
+    d.dataset.idx = i;
+    const [r, c] = tileGrid(i);
+    d.style.gridRow = r + 1; d.style.gridColumn = c + 1;
+    let inner = '';
+    if (t.t === 'prop'){
+      inner = `<div class="cbar" style="background:${GROUPS[t.g].color}"></div>
+        <div class="t-name">${t.name}</div><div class="t-sub">¥${t.price}</div>
+        <div class="lv"></div><div class="mort" style="display:none">押</div>`;
+    } else if (t.t === 'go'){
+      inner = `<div class="t-name">起点</div><div class="t-icon">🏁</div><div class="t-sub">经过 +¥200</div>`;
+    } else if (t.t === 'tax'){
+      inner = `<div class="t-name">${t.name}</div><div class="t-icon">💰</div><div class="t-sub">付 ¥${t.amount}</div>`;
+    } else {
+      const sub = t.t === 'chance' ? '抽一张' : t.t === 'fortune' ? '抽一张' :
+                  t.t === 'jail' ? '探视/蹲牢' : t.t === 'free' ? '歇一脚' : '直接入狱';
+      inner = `<div class="t-name">${t.name}</div><div class="t-icon">${t.icon}</div><div class="t-sub">${sub}</div>`;
+    }
+    d.innerHTML = inner;
+    d.addEventListener('click', () => onTileClick(i));
+    b.appendChild(d);
+  });
+}
+
+function tileEl(i){ return $(`.tile[data-idx="${i}"]`); }
+
+function renderBoard(){
+  PROP_TILES.forEach(i => {
+    const el = tileEl(i), t = TILES[i], s = TS[i];
+    if (!el) return;
+    if (s.owner != null){
+      el.classList.add('own-mark');
+      el.style.setProperty('--oc', G.players[s.owner].color);
+    } else {
+      el.classList.remove('own-mark');
+      el.style.removeProperty('--oc');
+    }
+    const lv = el.querySelector('.lv');
+    if (lv) lv.textContent = s.level > 0 ? '🏠'.repeat(s.level) : '';
+    const m = el.querySelector('.mort');
+    if (m) m.style.display = s.mort ? 'flex' : 'none';
+  });
+  G.players.forEach(p => {
+    if (p.el) p.el.classList.toggle('cur-tile', (!p.out && G.cur === p.i && !G.over));
+  });
+}
+
+/* 棋子 */
+function buildTokens(){
+  $('#board').querySelectorAll('.token').forEach(e => e.remove()); /* 清掉上一局的棋子 */
+  G.players.forEach(p => {
+    const el = document.createElement('div');
+    el.className = 'token';
+    el.style.background = p.color;
+    el.textContent = p.emoji;
+    $('#board').appendChild(el);
+    p.el = el;
+  });
+  updateTokens(true);
+}
+function updateTokens(instant){
+  const bw = $('#board').clientWidth, bh = $('#board').clientHeight;
+  G.players.forEach(p => {
+    if (!p.el) return;
+    const [r, c] = tileGrid(p.pos);
+    const off = PLAYER_OFFSETS[p.i] || [0, 0];
+    const x = (c + 0.5) / 8 * bw + off[0];
+    const y = (r + 0.5) / 8 * bh + off[1];
+    if (instant){ p.el.style.transition = 'none'; }
+    p.el.style.left = (x - 13) + 'px';
+    p.el.style.top  = (y - 13) + 'px';
+    if (instant){ p.el.offsetHeight; p.el.style.transition = ''; }
+    p.el.classList.toggle('cur', !p.out && G.cur === p.i && !G.over);
+    p.el.classList.toggle('out', p.out);
+    p.el.style.display = p.out ? 'none' : 'flex';
+  });
+}
+window.addEventListener('resize', () => { if (G) updateTokens(true); });
+
+/* 右侧玩家面板 */
+function renderPlayers(){
+  const box = $('#playersPanel');
+  box.innerHTML = '';
+  G.players.forEach(p => {
+    const card = document.createElement('div');
+    card.className = 'pcard' + (p.out ? ' dead' : '') + (!p.out && G.cur === p.i ? ' cur-p' : '');
+    card.style.setProperty('--pc', p.color);
+    let tags = '';
+    if (!p.out && G.cur === p.i) tags += '<span class="pc-tag now">🎯 当前</span>';
+    if (p.jail) tags += '<span class="pc-tag jail">⛓ 蹲牢</span>';
+    if (p.out) tags += '<span class="pc-tag dead">💀 破产</span>';
+    if (p.auto) tags += '<span class="pc-tag auto">🤖 托管</span>';
+    if (p.jailCards > 0) tags += `<span class="pc-tag">🎟️ 出狱券×${p.jailCards}</span>`;
+    let chips = '';
+    const props = PROP_TILES.filter(i => TS[i].owner === p.i);
+    if (props.length){
+      props.forEach(i => {
+        const s = TS[i], t = TILES[i];
+        chips += `<span class="pchip ${s.mort ? 'mort' : ''}" style="--gc:${GROUPS[t.g].color}">${t.name}${s.level ? `<span class="lvs">${'▲'.repeat(s.level)}</span>` : ''}</span>`;
+      });
+    } else {
+      chips = '<span class="pchip none-prop">暂无地产</span>';
+    }
+    card.innerHTML = `
+      <div class="pc-head">
+        <span class="pc-ava" style="background:${p.color}">${p.emoji}</span>
+        <span class="pc-name">${p.name}${p.human ? '' : ' <span style="font-size:10px;color:#6f83a3">AI·' + (p.persona.desc.split('·')[0]) + '</span>'}</span>
+        <span class="pc-tags">${tags}</span>
+      </div>
+      <div class="pc-money">
+        <span>现金 <b>${fmt(p.cash)}</b></span>
+        <span class="net">净资产 <b>${fmt(netWorth(p))}</b></span>
+        <span>地产 ${props.length} 块</span>
+      </div>
+      <div class="pc-props">${chips}</div>`;
+    box.appendChild(card);
+  });
+  const alive = G.players.filter(p => !p.out);
+  if (alive.length > 1 && !G.over){
+    const lead = alive.slice().sort((a, b) => netWorth(b) - netWorth(a))[0];
+    $('#promptLine').innerHTML = `💰 当前最富：<b>${lead.name}</b>（${fmt(netWorth(lead))}） · 存活 ${alive.length} 人`;
+  }
+}
+
+function netWorth(p){
+  let w = p.cash;
+  PROP_TILES.forEach(i => { if (TS[i].owner === p.i && !TS[i].mort) w += TILES[i].price + TS[i].level * upgradeCost(TILES[i]); });
+  return w;
+}
+
+function renderCenter(){
+  $('#roundLab').textContent = `第 ${G.round} 回合`;
+  $('#cRound').textContent = 'ROUND ' + G.round;
+  const p = G.players[G.cur];
+  if (p){
+    $('#curLab').textContent = `→ ${p.name} 行动中`;
+    $('#ccAva').textContent = p.emoji;
+    $('#ccAva').style.background = p.color;
+    $('#ccName').textContent = p.name + (p.auto ? '（托管）' : '');
+  }
+}
+
+function updateRollBtn(){
+  const p = G.players[G.cur];
+  const on = p && p.human && !p.auto && !p.out && !G.over && G.phase === 'start';
+  $('#btnRoll').disabled = !on;
+  $('#btnRoll').textContent = p && p.jail ? '掷骰子（求双数）' : '掷骰子';
+}
+
+function hint(html){ $('#centerHint').innerHTML = html; }
+
+function renderAll(){ renderBoard(); renderPlayers(); renderCenter(); updateRollBtn(); }
+
+/* ---------------- 消息流（常驻显示） ---------------- */
+function feed(html){
+  const d = document.createElement('div');
+  d.className = 'msg-sys';
+  d.innerHTML = html;
+  pushChat(d);
+}
+function say(p, text, delayMs){
+  const doSay = () => {
+    const d = document.createElement('div');
+    d.className = 'msg-chat' + (p.human ? ' me' : '');
+    d.style.setProperty('--mc', p.color);
+    d.innerHTML = `<span class="m-ava" style="background:${p.color}">${p.emoji}</span>
+      <div class="m-body"><div class="m-name">${p.name}</div><div class="m-text"></div></div>`;
+    d.querySelector('.m-text').textContent = text;
+    pushChat(d);
+  };
+  if (delayMs) setTimeout(doSay, delayMs); else doSay();
+}
+function pushChat(d){
+  const f = $('#chatFeed');
+  f.appendChild(d);
+  while (f.children.length > 320) f.removeChild(f.firstChild);
+  f.scrollTop = f.scrollHeight;
+}
+function toast(t){
+  const d = document.createElement('div');
+  d.className = 'toast'; d.textContent = t;
+  $('#toastLayer').appendChild(d);
+  setTimeout(() => d.remove(), 3000);
+}
+function floatMoney(p, txt, plus){
+  if (p.out) return;
+  const card = $$('.pcard')[p.i];
+  if (!card) return;
+  const d = document.createElement('div');
+  d.className = 'fmoney ' + (plus ? 'plus' : 'minus');
+  d.textContent = txt;
+  card.appendChild(d);
+  setTimeout(() => d.remove(), 1300);
+}
+
+/* ---------------- 弹窗系统 ---------------- */
+function showModal({ title = '', html = '', buttons = [] }){
+  return new Promise(resolve => {
+    _modalResolve = resolve;
+    $('#modalTitle').innerHTML = title;
+    $('#modalBody').innerHTML = html;
+    /* 弹窗正文里的行内按钮（如变卖资产 data-liq）也要能回传动作 */
+    $('#modalBody').querySelectorAll('button[data-liq]').forEach(el => {
+      el.onclick = () => closeModal('liq:' + el.dataset.liq);
+    });
+    const btnBox = $('#modalBtns');
+    btnBox.innerHTML = '';
+    buttons.forEach(b => {
+      const el = document.createElement('button');
+      el.className = 'btn ' + (b.cls || 'btn-blue');
+      el.textContent = b.label;
+      el.dataset.action = b.action;
+      if (b.disabled) el.disabled = true;
+      el.onclick = () => closeModal(b.action);
+      btnBox.appendChild(el);
+    });
+    $('#modalOverlay').classList.remove('hidden');
+  });
+}
+function closeModal(action){
+  $('#modalOverlay').classList.add('hidden');
+  const r = _modalResolve; _modalResolve = null;
+  if (r) r(action);
+}
+function autoCloseModal(ms, action){
+  setTimeout(() => { if (_modalResolve) closeModal(action); }, ms);
+}
+
+/* ---------------- 骰子 ---------------- */
+const DIE_FACES = ['⚀','⚁','⚂','⚃','⚄','⚅'];
+function randomFace(){ return DIE_FACES[rnd(0, 5)]; }
+
+async function animateDice(d1, d2){
+  SND.roll();
+  const el1 = $('#die1'), el2 = $('#die2');
+  const dur = G.fast ? 260 : 780;
+  const t0 = Date.now();
+  while (Date.now() - t0 < dur){
+    el1.textContent = randomFace(); el2.textContent = randomFace();
+    await sleep(70);
+  }
+  el1.textContent = DIE_FACES[d1 - 1]; el2.textContent = DIE_FACES[d2 - 1];
+  el1.classList.add('pop'); el2.classList.add('pop');
+  setTimeout(() => { el1.classList.remove('pop'); el2.classList.remove('pop'); }, 500);
+}
+
+function getRoll(p){
+  if (p.human && !p.auto){
+    G.phase = 'start';
+    updateRollBtn();
+    hint('轮到你了！点击「掷骰子」');
+    return new Promise(resolve => {
+      const btn = $('#btnRoll');
+      btn.onclick = () => { btn.disabled = true; btn.onclick = null; clearInterval(w); resolve(); };
+      /* 中途开了托管 → 自动代掷，避免卡死 */
+      const w = setInterval(() => {
+        if (p.auto || G.over){ clearInterval(w); btn.disabled = true; btn.onclick = null; resolve(); }
+      }, 300);
+    });
+  }
+  return zz(560);
+}
+
+/* ================= 对局引擎 ================= */
+async function runTurn(p){
+  if (G.over || p.out) return;
+  G.busy = false;
+  G.phase = 'start';
+  renderAll();
+  hint(p.human && !p.auto ? '轮到你了！点击「掷骰子」' : `${p.name} 准备行动…`);
+  await zz(300);
+
+  /* AI 开场小动作：赎回 / 机会性盖房 */
+  if (!p.human || p.auto) await aiStartFixups(p);
+
+  /* 监狱阶段 */
+  if (p.jail){
+    await jailPhase(p);
+    if (!G.over && !p.out) endTurn();
+    return;
+  }
+
+  /* 掷骰循环（双数再来一次，三连双数进监狱） */
+  let chain = 0;
+  while (!G.over && !p.out && !p.jail){
+    await getRoll(p);
+    G.phase = 'rolling'; updateRollBtn();
+    const d1 = rnd(1, 6), d2 = rnd(1, 6);
+    await animateDice(d1, d2);
+    await zz(160);
+    G.busy = true;
+    await movePlayer(p, d1 + d2);
+    await resolveTile(p);
+    G.busy = false;
+    if (G.over || p.out || p.jail) break;
+    if (d1 === d2){
+      chain++;
+      if (chain >= 3){
+        feed(`🎲 <b>${p.name}</b> 连续三次掷出双数——涉嫌作弊，直接进监狱！`);
+        SND.jail();
+        await sendToJail(p);
+        break;
+      }
+      feed(`🎲 <b>${p.name}</b> 掷出 <b>双 ${d1}</b>，再掷一次！`);
+      toast(`${p.name} 双数加掷！`);
+      await zz(420);
+      continue;
+    }
+    break;
+  }
+
+  if (!G.over && !p.out) endTurn();
+}
+
+function endTurn(){
+  if (G.over) return;
+  const alive = G.players.filter(x => !x.out);
+  if (alive.length <= 1){ gameOver(alive[0]); return; }
+  let i = G.cur;
+  do { i = (i + 1) % G.players.length; } while (G.players[i].out);
+  if (i < G.cur) {
+    G.round++;
+    feed(`—— 第 <b>${G.round}</b> 回合开始 ——`);
+    if (G.round === 25) { feed(`📈 <b>经济加速</b>：对局进入第 25 回合，所有租金与税负 <b>×2</b>！`); toast('第25回合：租金 ×2，速战速决！'); }
+    if (G.round === 40) { feed(`📉 <b>通胀加剧</b>：第 40 回合起租金税负 <b>×3</b>！`); toast('第40回合：租金 ×3！'); }
+    idleChatter();
+  }
+  G.cur = i;
+  setTimeout(() => runTurn(G.players[i]), 420);
+}
+
+/* ---- 移动（逐格动画，经过起点领钱） ---- */
+async function movePlayer(p, steps, backward = false){
+  for (let s = 0; s < steps; s++){
+    if (backward) p.pos = (p.pos - 1 + 28) % 28;
+    else {
+      p.pos = (p.pos + 1) % 28;
+      if (p.pos === 0){
+        p.cash += 200;
+        floatMoney(p, '+¥200', true);
+        feed(`🏁 <b>${p.name}</b> 经过起点，领取 <b>¥200</b>`);
+        SND.coin();
+        aiMemory(p, `${p.name}经过起点领了¥200`);
+      }
+    }
+    updateTokens();
+    renderPlayers();
+    await zz(150);
+  }
+}
+
+/* ---- 入狱 ---- */
+async function sendToJail(p){
+  if (p.jailCards > 0){
+    p.jailCards--;
+    feed(`🎟️ <b>${p.name}</b> 使用「出狱许可证」，当场释放！`);
+    toast(`${p.name} 用出狱券免了牢狱之灾`);
+    aiSpeakMaybe(p, 'cardGood', { amt: 0 });
+    return;
+  }
+  p.jail = true; p.jailT = 0;
+  p.pos = 7;
+  updateTokens(true); renderAll();
+  feed(`⛓️ <b>${p.name}</b> 被押进监狱（蹲两轮或交¥50保释）`);
+  SND.jail();
+  aiSpeakMaybe(p, 'jail', {});
+  aiMemory(p, `${p.name}进过监狱`);
+  await zz(300);
+}
+
+async function jailPhase(p){
+  hint(`${p.name} 在监狱里…`);
+  await zz(350);
+  let act;
+  if (p.human && !p.auto){
+    act = await showModal({
+      title: `⛓️ ${p.name} 在监狱`,
+      html: `<div class="mrow"><span>已蹲牢</span><b>第 ${p.jailT + 1} 轮</b></div>
+             <div class="mrow"><span>保释金</span><b>¥50（立即出狱）</b></div>
+             <div class="mrow"><span>掷出双数</span><b>立即出狱并前进</b></div>
+             <div class="mrow"><span>蹲满 2 轮</span><b>自动刑满释放</b></div>`,
+      buttons: [
+        { label: '💰 交 ¥50 保释出狱', action: 'bail', cls: 'btn-green' },
+        { label: '🎲 掷骰子碰运气', action: 'roll', cls: 'btn-blue' },
+      ],
+    });
+  } else {
+    act = (p.cash >= 300) ? 'bail' : 'roll';
+    await zz(500);
+  }
+  if (act === 'bail'){
+    if (p.cash >= 50){
+      p.cash -= 50; p.jail = false;
+      floatMoney(p, '-¥50', false);
+      feed(`💵 <b>${p.name}</b> 交了 ¥50 保释金，大摇大摆出狱`);
+      SND.pay();
+      await zz(250);
+      await rollAndMove(p);   // 出狱后照常掷骰行动
+    } else {
+      feed(`😅 ${p.name} 想交保释金却发现掏不出 ¥50，只好继续蹲着`);
+      p.jailT++; if (p.jailT >= 2) releaseFromJail(p);
+    }
+  } else {
+    const d1 = rnd(1, 6), d2 = rnd(1, 6);
+    await animateDice(d1, d2);
+    feed(`🎲 ${p.name} 在狱中掷出 <b>${d1} + ${d2}</b>`);
+    if (d1 === d2){
+      p.jail = false;
+      feed(`🎉 双数！<b>${p.name}</b> 越狱成功（合规的那种），前进 ${d1 + d2} 格`);
+      await movePlayer(p, d1 + d2);
+      await resolveTile(p);
+    } else {
+      feed(`❌ 不是双数，${p.name} 继续蹲牢…`);
+      p.jailT++;
+      if (p.jailT >= 2) releaseFromJail(p);
+    }
+  }
+  renderAll();
+}
+function releaseFromJail(p){
+  p.jail = false; p.jailT = 0;
+  feed(`🔓 <b>${p.name}</b> 刑满释放，下回合恢复自由`);
+  toast(`${p.name} 刑满释放`);
+}
+async function rollAndMove(p){
+  const d1 = rnd(1, 6), d2 = rnd(1, 6);
+  await animateDice(d1, d2);
+  G.busy = true;
+  await movePlayer(p, d1 + d2);
+  await resolveTile(p);
+  G.busy = false;
+}
+
+/* ---- 落格结算 ---- */
+async function resolveTile(p){
+  const i = p.pos, t = TILES[i];
+  renderAll();
+  switch (t.t){
+    case 'go':
+      feed(`🏁 <b>${p.name}</b> 正好停在起点，歇了口气`);
+      break;
+    case 'prop':
+      await handleProp(p, i);
+      break;
+    case 'chance':
+      await drawCard(p, 'chance');
+      break;
+    case 'fortune':
+      await drawCard(p, 'fortune');
+      break;
+    case 'tax':
+      feed(`💰 <b>${p.name}</b> 踩到「${t.name}」，需缴 ¥${t.amount}`);
+      await charge(p, t.amount, null, `${t.name}`);
+      break;
+    case 'jail':
+      feed(`⛓️ <b>${p.name}</b> 到监狱探望老友（只是探望）`);
+      break;
+    case 'free':
+      feed(`🅿️ <b>${p.name}</b> 在免费停车场上打了个盹`);
+      break;
+    case 'gotojail':
+      feed(`👮 <b>${p.name}</b> 踩到「去监狱」，被扭送入狱！`);
+      await sendToJail(p);
+      break;
+  }
+  renderAll();
+}
+
+/* ---- 地产逻辑 ---- */
+async function handleProp(p, i){
+  const t = TILES[i], s = TS[i];
+  if (s.owner == null){
+    await offerBuy(p, i);
+  } else if (s.owner !== p.i){
+    if (s.mort){ feed(`🔒 ${t.name} 已被抵押，免租金。<b>${p.name}</b> 白住一晚`); return; }
+    const rent = rentOf(i);
+    const owner = G.players[s.owner];
+    feed(`🏠 <b>${p.name}</b> 落入 <b>${owner.name}</b> 的「${t.name}」（${s.level} 级），需付租金 <b>¥${rent}</b>`);
+    await charge(p, rent, s.owner, `${t.name}租金`);
+    if (!p.out && !s.mort){
+      aiSpeakMaybe(owner, 'rentIn', { p: p.name, amt: rent });
+      aiSpeakMaybe(p, 'rentOut', { p: owner.name, amt: rent });
+      aiMemory(p, `${p.name}付给${owner.name}¥${rent}租金`);
+    }
+  } else {
+    if (canUpgrade(p, i)){
+      await offerUpgrade(p, i);
+    } else {
+      feed(`🏠 <b>${p.name}</b> 回到自己的「${t.name}」${s.level ? `（${s.level} 级）` : ''}，喝口茶`);
+    }
+  }
+}
+
+function rentOf(i){
+  const t = TILES[i], s = TS[i];
+  const base = baseRent(t);
+  let r = base * RENT_MULT[s.level];
+  if (s.level === 0){
+    const full = GROUPS[t.g].tiles.every(j => TS[j].owner === s.owner && !TS[j].mort);
+    if (full) r = base * 2;
+  }
+  /* 后期经济加速：第 25 回合起租金 ×2，第 40 回合起 ×3（防止无限拖局） */
+  if (G){
+    if (G.round >= 40) r *= 3;
+    else if (G.round >= 25) r *= 2;
+  }
+  return r;
+}
+
+function ownGroupCount(p, g){ return GROUPS[g].tiles.filter(j => TS[j].owner === p.i).length; }
+function hasFullGroup(p, g){ return GROUPS[g].tiles.every(j => TS[j].owner === p.i); }
+function canUpgrade(p, i){
+  const t = TILES[i], s = TS[i];
+  return s.owner === p.i && !s.mort && s.level < 3 && hasFullGroup(p, t.g) &&
+    GROUPS[t.g].tiles.every(j => !TS[j].mort);
+}
+
+async function offerBuy(p, i){
+  const t = TILES[i];
+  const afford = p.cash >= t.price;
+  if (p.human && !p.auto){
+    const act = await showModal({
+      title: `🏷️ 无主地产 · ${t.name}`,
+      html: `<div class="mrow"><span>颜色组</span><b style="color:${GROUPS[t.g].color}">${GROUPS[t.g].name}组（${GROUPS[t.g].tiles.length} 块）</b></div>
+             <div class="mrow"><span>售价</span><b>¥${t.price}</b></div>
+             <div class="mrow"><span>基础租金</span><b>¥${baseRent(t)}（集齐同色组翻倍）</b></div>
+             <div class="mrow"><span>盖满 3 层后租金</span><b>¥${baseRent(t) * 15}</b></div>
+             <div class="mrow"><span>你的现金</span><b>${fmt(p.cash)}（买后剩 ¥${p.cash - t.price}）</b></div>`,
+      buttons: [
+        { label: `💰 购买（¥${t.price}）`, action: 'buy', cls: 'btn-green', disabled: !afford },
+        { label: '👋 跳过', action: 'skip', cls: 'btn-ghost' },
+      ],
+    });
+    if (act === 'buy' && p.cash >= t.price) doBuy(p, i);
+    else feed(`🤔 <b>${p.name}</b> 摆了摆手，没买「${t.name}」`);
+  } else {
+    await zz(rnd(500, 900));
+    if (afford && aiWantsBuy(p, i)){
+      doBuy(p, i);
+    } else {
+      feed(`🤔 <b>${p.name}</b> 看了看「${t.name}」${afford ? '，觉得贵了' : '，囊中羞涩'}，没买`);
+    }
+  }
+}
+function doBuy(p, i){
+  const t = TILES[i];
+  p.cash -= t.price;
+  TS[i].owner = p.i;
+  floatMoney(p, '-' + fmt(t.price), false);
+  SND.buy();
+  tileEl(i).classList.add('flash-buy');
+  setTimeout(() => tileEl(i) && tileEl(i).classList.remove('flash-buy'), 1100);
+  feed(`✅ <b>${p.name}</b> 花 <b>¥${t.price}</b> 买下「${t.name}」`);
+  aiSpeakMaybe(p, 'buy', { tile: t.name, amt: t.price });
+  aiMemory(p, `${p.name}买下了${t.name}`);
+  /* 集齐同色组播报 */
+  if (hasFullGroup(p, t.g)){
+    feed(`👑 <b>${p.name}</b> 集齐「${GROUPS[t.g].name}组」全部 ${GROUPS[t.g].tiles.length} 块！基础租金翻倍，还能盖房升级`);
+    toast(`${p.name} 集齐 ${GROUPS[t.g].name}组！`);
+    crowdReact('taunt', { p: p.name });
+    G.players.forEach(x => aiMemory(x, `${p.name}集齐了${GROUPS[t.g].name}组`));
+  }
+  renderAll();
+}
+
+async function offerUpgrade(p, i){
+  const t = TILES[i], s = TS[i], uc = upgradeCost(t);
+  if (p.human && !p.auto){
+    const act = await showModal({
+      title: `🏗️ 盖房升级 · ${t.name}`,
+      html: `<div class="mrow"><span>当前等级</span><b>${s.level} 级</b></div>
+             <div class="mrow"><span>升级到</span><b>${s.level + 1} 级（最高 3 级）</b></div>
+             <div class="mrow"><span>费用</span><b>¥${uc}</b></div>
+             <div class="mrow"><span>升级后租金</span><b>¥${baseRent(t) * RENT_MULT[s.level + 1]}</b></div>
+             <div class="mrow"><span>你的现金</span><b>${fmt(p.cash)}</b></div>`,
+      buttons: [
+        { label: `🏗️ 盖房（¥${uc}）`, action: 'upgrade', cls: 'btn-green', disabled: p.cash < uc },
+        { label: '暂不升级', action: 'skip', cls: 'btn-ghost' },
+      ],
+    });
+    if (act === 'upgrade' && p.cash >= uc) doUpgrade(p, i);
+  } else {
+    await zz(rnd(450, 800));
+    if (p.cash - uc >= 100 + Math.round((1 - (p.aiAggr || .6)) * 90)) doUpgrade(p, i);
+    else feed(`🏗️ <b>${p.name}</b> 摸了摸钱包，暂时不盖房`);
+  }
+}
+function doUpgrade(p, i){
+  const t = TILES[i], s = TS[i], uc = upgradeCost(t);
+  p.cash -= uc; s.level++;
+  floatMoney(p, '-' + fmt(uc), false);
+  SND.buy();
+  feed(`🏗️ <b>${p.name}</b> 花 ¥${uc} 把「${t.name}」盖到 <b>${s.level} 级</b>，租金涨到 ¥${rentOf(i)}`);
+  aiSpeakMaybe(p, 'upgrade', { tile: t.name, amt: uc });
+  renderAll();
+}
+
+/* ---- 付款 / 筹钱 / 破产 ---- */
+async function charge(payer, amount, toIdx, reason){
+  if (payer.out || G.over) return;
+  const creditor = toIdx != null ? G.players[toIdx] : null;
+  if (payer.cash >= amount){
+    payer.cash -= amount;
+    if (creditor){ creditor.cash += amount; floatMoney(creditor, '+' + fmt(amount), true); }
+    floatMoney(payer, '-' + fmt(amount), false);
+    SND.pay();
+    feed(`💸 <b>${payer.name}</b> 支付${reason ? '「' + reason + '」' : ''} <b>¥${amount}</b>${creditor ? ' 给 ' + creditor.name : '（银行收入）'}`);
+    renderAll();
+    return;
+  }
+  feed(`⚠️ <b>${payer.name}</b> 现金不够付 ¥${amount}，开始筹钱…`);
+  const res = await insolvency(payer, amount, toIdx, reason);
+  if (res === 'paid'){
+    payer.cash -= amount;
+    if (creditor && !creditor.out){ creditor.cash += amount; floatMoney(creditor, '+' + fmt(amount), true); }
+    floatMoney(payer, '-' + fmt(amount), false);
+    SND.pay();
+    feed(`💸 <b>${payer.name}</b> 变卖家产后付清了 <b>¥${amount}</b>${creditor ? ' 给 ' + creditor.name : ''}`);
+    renderAll();
+  } else {
+    await doBankrupt(payer, toIdx);
+  }
+}
+
+async function insolvency(p, amount, toIdx, reason){
+  if (!p.human || p.auto){
+    /* AI / 托管：自动变卖 */
+    await zz(700);
+    autoLiquidate(p, amount);
+    return p.cash >= amount ? 'paid' : 'bankrupt';
+  }
+  /* 人类玩家：弹窗筹钱 */
+  while (true){
+    const rows = liquidationOptions(p);
+    const canPay = p.cash >= amount;
+    let html = `<div class="debt-big">欠款 ¥${amount}<br><span style="font-size:14px;color:#9fb4d4">现金 ${fmt(p.cash)}${reason ? ' · ' + reason : ''}</span></div>`;
+    if (!rows.length && !canPay){
+      html += `<div style="text-align:center;color:#ff8f7a;font-weight:800;padding:8px 0;">已无可变卖资产，只能宣布破产…</div>`;
+    } else {
+      html += `<div style="color:#8fa3c0;margin-bottom:4px;">变卖资产筹钱（卖一层房 / 整块抵押）：</div>` +
+        rows.map(r => `<div class="liq-row"><span class="lr-name">${r.label}</span>
+          <button data-liq="${r.kind}:${r.tile}">${r.btn}</button></div>`).join('');
+    }
+    const btns = [];
+    if (canPay) btns.push({ label: `✅ 支付 ¥${amount}`, action: 'pay', cls: 'btn-green' });
+    if (rows.length || canPay) btns.push({ label: '💀 宣布破产', action: 'bankrupt', cls: 'btn-danger' });
+    else btns.push({ label: '💀 宣布破产', action: 'bankrupt', cls: 'btn-danger' });
+    const act = await showModal({ title: `⚠️ ${p.name} 资金不足`, html, buttons: btns });
+    if (act === 'pay') return 'paid';
+    if (act === 'bankrupt') return 'bankrupt';
+    /* liq 动作：sell:idx / mortgage:idx */
+    const m = act.match(/^liq:(\w+):(\d+)$/);
+    if (m){
+      const kind = m[1], idx = +m[2];
+      if (kind === 'sell'){
+        TS[idx].level--;
+        const v = sellHouseVal(TILES[idx]);
+        p.cash += v; floatMoney(p, '+' + fmt(v), true);
+        feed(`🏚️ <b>${p.name}</b> 卖掉「${TILES[idx].name}」一层房，回收 ¥${v}`);
+      } else {
+        TS[idx].mort = true;
+        const v = mortgageVal(TILES[idx]);
+        p.cash += v; floatMoney(p, '+' + fmt(v), true);
+        feed(`🔒 <b>${p.name}</b> 抵押「${TILES[idx].name}」，获得 ¥${v}（赎回需 ¥${redeemCost(TILES[idx])}）`);
+      }
+      SND.coin();
+      renderAll();
+    }
+  }
+}
+
+function liquidationOptions(p){
+  const rows = [];
+  PROP_TILES.forEach(i => {
+    if (TS[i].owner !== p.i) return;
+    if (TS[i].level > 0) rows.push({ kind: 'sell', tile: i, label: TILES[i].name + `（${TS[i].level} 级房）`, btn: `卖一层房 +¥${sellHouseVal(TILES[i])}` });
+    if (!TS[i].mort && TS[i].level === 0) rows.push({ kind: 'mortgage', tile: i, label: TILES[i].name, btn: `抵押 +¥${mortgageVal(TILES[i])}` });
+  });
+  return rows;
+}
+
+function autoLiquidate(p, amount){
+  /* 先卖光所有房，再从便宜的地开始抵押，直到凑够 */
+  const mine = PROP_TILES.filter(i => TS[i].owner === p.i);
+  mine.sort((a, b) => TILES[a].price - TILES[b].price);
+  for (const i of mine){
+    while (TS[i].level > 0 && p.cash < amount){
+      TS[i].level--;
+      p.cash += sellHouseVal(TILES[i]);
+      feed(`🏚️ <b>${p.name}</b> 卖掉「${TILES[i].name}」一层房筹钱`);
+    }
+    if (p.cash >= amount) break;
+  }
+  for (const i of mine){
+    if (p.cash >= amount) break;
+    if (!TS[i].mort && TS[i].level === 0){
+      TS[i].mort = true;
+      p.cash += mortgageVal(TILES[i]);
+      feed(`🔒 <b>${p.name}</b> 抵押「${TILES[i].name}」周转`);
+    }
+  }
+  renderAll();
+}
+
+async function doBankrupt(p, toIdx){
+  p.out = true; p.jail = false; p.outAt = ++G._bkSeq;
+  const creditor = toIdx != null ? G.players[toIdx] : null;
+  SND.jail();
+  feed(`💀 <b>${p.name}</b> 破产出局！${creditor ? '全部资产移交给 ' + creditor.name : '地产充公（变回无主）'}`);
+  toast(`💀 ${p.name} 破产了！`);
+  aiSpeakMaybe(p, 'bankruptMe', {});
+  G.players.forEach(x => { if (x !== p && !x.human) aiMemory(x, `${p.name}破产出局了`); });
+  /* 资产转移 */
+  const transferCash = p.cash;
+  if (creditor && !creditor.out){
+    creditor.cash += transferCash;
+    floatMoney(creditor, '+' + fmt(transferCash), true);
+    feed(`📦 ${p.name} 的 ${fmt(transferCash)} 现金与全部地产移交 ${creditor.name}`);
+    aiSpeakMaybe(creditor, 'rentIn', { p: p.name, amt: transferCash });
+  }
+  p.cash = 0;
+  PROP_TILES.forEach(i => {
+    if (TS[i].owner === p.i){
+      if (creditor && !creditor.out){ TS[i].owner = creditor.i; }
+      else { TS[i].owner = null; TS[i].level = 0; TS[i].mort = false; }
+    }
+  });
+  crowdReact('bankruptOther', { p: p.name }, p.i);
+  renderAll();
+  updateTokens(true);
+  /* 胜负判定 */
+  const alive = G.players.filter(x => !x.out);
+  if (alive.length <= 1){ gameOver(alive[0] || null); }
+  else if (p.human){ feed(`👀 ${p.name} 已破产，进入观战模式，剩下的交给 AI 们表演`); }
+}
+
+/* ---- 机会 / 命运 ---- */
+async function drawCard(p, kind){
+  const card = pick(CARDS[kind]);
+  SND.card();
+  feed(`🎴 <b>${p.name}</b> 抽到一张「${kind === 'chance' ? '机会' : '命运'}」卡`);
+  await zz(350);
+  const isAuto = !p.human || p.auto;
+  showModal({
+    title: kind === 'chance' ? '❓ 机会卡' : '🔮 命运卡',
+    html: `<div class="card-visual ${kind}"><div class="cv-kind">${kind === 'chance' ? 'CHANCE · 机会' : 'FORTUNE · 命运'}</div>
+           <div class="cv-icon">${kind === 'chance' ? '❓' : '🔮'}</div><div class="cv-text">${card.text}</div></div>`,
+    buttons: isAuto ? [] : [{ label: '确定，认了', action: 'ok', cls: 'btn-blue' }],
+  });
+  if (isAuto) autoCloseModal(G.fast ? 800 : 1500, 'ok');
+  /* 弹窗期间聊天 */
+  aiSpeakMaybe(p, card.v != null ? (card.v > 0 ? 'cardGood' : 'cardBad') : (card.kind === 'jail' ? 'jail' : 'cardGood'), { amt: Math.abs(card.v || 0) });
+  await new Promise(r => {
+    const check = () => { if (_modalResolve == null) r(); else setTimeout(check, 120); };
+    check();
+  });
+  feed(`🎴 ${card.text} —— <b>${p.name}</b>`);
+  await applyCard(p, card);
+}
+
+async function applyCard(p, card){
+  switch (card.kind){
+    case 'money':
+      if (card.v >= 0){ p.cash += card.v; floatMoney(p, '+' + fmt(card.v), true); SND.coin(); }
+      else await charge(p, -card.v, null, '卡片扣款');
+      break;
+    case 'goto':
+      if (p.pos !== 0){
+        p.pos = 0;
+        p.cash += 200;
+        floatMoney(p, '+¥200', true);
+        feed(`✈️ ${p.name} 直达起点，领取 ¥200`);
+        SND.coin();
+      }
+      updateTokens(true);
+      break;
+    case 'move':
+      await movePlayer(p, card.v);
+      await resolveTile(p);
+      break;
+    case 'back':
+      for (let s = 0; s < card.v; s++){ p.pos = (p.pos - 1 + 28) % 28; updateTokens(); await zz(150); }
+      await resolveTile(p);
+      break;
+    case 'jail':
+      await sendToJail(p);
+      break;
+    case 'freecard':
+      p.jailCards++;
+      feed(`🎟️ ${p.name} 获得一张出狱许可证（入狱时自动使用）`);
+      break;
+    case 'collectall': {
+      const others = G.players.filter(x => !x.out && x.i !== p.i);
+      for (const o of others){
+        await charge(o, card.v, p.i, `给${p.name}的贺礼`);
+      }
+      break;
+    }
+    case 'payeach': {
+      const others = G.players.filter(x => !x.out && x.i !== p.i);
+      for (const o of others){ await charge(p, card.v, o.i, `给${o.name}的份子`); if (p.out) break; }
+      break;
+    }
+    case 'repairs': {
+      const lv = PROP_TILES.filter(i => TS[i].owner === p.i && !TS[i].mort).reduce((s, i) => s + TS[i].level, 0);
+      const amt = lv * card.v;
+      if (amt === 0) feed(`🔧 ${p.name} 名下没有房屋，维修费免了`);
+      else await charge(p, amt, null, '房屋维修费');
+      break;
+    }
+  }
+  renderAll();
+}
+
+/* ================= AI ================= */
+function aiWantsBuy(p, i){
+  const t = TILES[i];
+  const after = p.cash - t.price;
+  if (after < 0) return false;
+  /* 差一块就集齐 → 破釜沉舟也要买 */
+  if (ownGroupCount(p, t.g) === GROUPS[t.g].tiles.length - 1) return true;
+  const aggr = p.aiAggr != null ? p.aiAggr : .6;
+  return after >= 110 + Math.round((1 - aggr) * 230);
+}
+
+async function aiStartFixups(p){
+  /* 赎回抵押地产 */
+  const mine = PROP_TILES.filter(i => TS[i].owner === p.i && TS[i].mort);
+  mine.sort((a, b) => redeemCost(TILES[a]) - redeemCost(TILES[b]));
+  for (const i of mine){
+    const rc = redeemCost(TILES[i]);
+    if (p.cash >= rc + 420){
+      p.cash -= rc; TS[i].mort = false;
+      feed(`🔓 <b>${p.name}</b> 花¥${rc} 赎回「${TILES[i].name}」`);
+      renderAll();
+    } else break;
+  }
+  /* 富余就盖一层房 */
+  const upgradable = PROP_TILES.filter(i => canUpgrade(p, i));
+  for (const i of upgradable){
+    const uc = upgradeCost(TILES[i]);
+    if (p.cash >= uc + 380){ doUpgrade(p, i); await zz(300); break; }
+  }
+}
+
+/* ---- AI 聊天：人设台词 + 记忆 ---- */
+function fillTpl(s, ctx){
+  return s.replace(/{p}/g, ctx.p || '').replace(/{tile}/g, ctx.tile || '')
+          .replace(/{amt}/g, ctx.amt != null ? ctx.amt : '').replace(/{group}/g, ctx.group || '')
+          .replace(/{msg}/g, (ctx.msg || '').slice(0, 14));
+}
+function aiSpeakMaybe(p, key, ctx){
+  if (!p || p.human || p.out || G.over) return;
+  if (Math.random() > (p.aiChat != null ? p.aiChat : .6)) return;
+  const pool = p.persona.tpl[key];
+  if (!pool || !pool.length) return;
+  let text = fillTpl(pick(pool), ctx);
+  /* 30% 追加一条记忆 */
+  if (p.mem && p.mem.length > 1 && Math.random() < .3){
+    text += '——我还记得，' + pick(p.mem) + '。';
+  }
+  say(p, text, rnd(500, 1300));
+}
+function aiMemory(p, fact){
+  if (!p) return;
+  G.players.forEach(x => {
+    if (x.human || x.out) return;
+    if (x === p || Math.random() < .5){
+      x.mem.push('第' + G.round + '回合' + fact);
+      if (x.mem.length > 26) x.mem.shift();
+    }
+  });
+}
+function crowdReact(key, ctx, exceptIdx){
+  const cands = G.players.filter(x => !x.human && !x.out && x.i !== exceptIdx);
+  if (!cands.length) return;
+  if (Math.random() < .5){
+    const spk = pick(cands);
+    if (Math.random() < (spk.aiChat != null ? spk.aiChat : .6)){
+      say(spk, fillTpl(pick(spk.persona.tpl[key] || spk.persona.tpl.taunt), ctx), rnd(400, 1100));
+    }
+  }
+}
+function idleChatter(){
+  if (G.over || G.round === 1) return;
+  const ais = G.players.filter(x => !x.human && !x.out);
+  if (!ais.length || Math.random() > .3) return;
+  const spk = pick(ais);
+  const alive = G.players.filter(x => !x.out);
+  const lead = alive.slice().sort((a, b) => netWorth(b) - netWorth(a))[0];
+  const poor = alive.slice().sort((a, b) => netWorth(a) - netWorth(b))[0];
+  let ctx = { p: lead && lead !== spk ? lead.name : (poor && poor !== spk ? poor.name : '各位') };
+  say(spk, fillTpl(pick(spk.persona.tpl.taunt), ctx), rnd(300, 900));
+}
+
+/* ---- 人类聊天 ---- */
+function sendHumanChat(){
+  const inp = $('#chatInput');
+  const txt = inp.value.trim();
+  if (!txt || !G || G.over) return;
+  const me = G.players.find(x => x.human);
+  if (!me) return;
+  inp.value = '';
+  if (me.out){ feed(`👻 ${me.name}（已破产，仍在茶话会发言）`); }
+  say(me, txt);
+  /* AI 有概率回应 */
+  if (Math.random() < .7){
+    const ais = G.players.filter(x => !x.human && !x.out);
+    if (ais.length){
+      const spk = pick(ais);
+      say(spk, fillTpl(pick(spk.persona.tpl.react), { p: me.name, msg: txt }), rnd(900, 1800));
+    }
+  }
+}
+
+/* ---- 声音 ---- */
+let AC = null, muted = false;
+function tone(f, d, type = 'sine', g = .06, when = 0){
+  if (muted) return;
+  try{
+    AC = AC || new (window.AudioContext || window.webkitAudioContext)();
+    const o = AC.createOscillator(), gn = AC.createGain();
+    o.type = type; o.frequency.value = f;
+    o.connect(gn); gn.connect(AC.destination);
+    const t0 = AC.currentTime + when;
+    gn.gain.setValueAtTime(g, t0);
+    gn.gain.exponentialRampToValueAtTime(.0001, t0 + d);
+    o.start(t0); o.stop(t0 + d);
+  } catch (e) {}
+}
+const SND = {
+  roll(){ tone(220, .06, 'square', .035); tone(330, .06, 'square', .035, .08); },
+  coin(){ tone(880, .08, 'triangle', .05); tone(1320, .12, 'triangle', .05, .08); },
+  pay(){ tone(196, .16, 'sawtooth', .045); },
+  buy(){ tone(523, .07); tone(659, .07, 'sine', .05, .08); tone(784, .12, 'sine', .05, .16); },
+  card(){ tone(440, .05, 'triangle', .04); tone(554, .06, 'triangle', .04, .07); },
+  jail(){ tone(150, .3, 'sawtooth', .05); tone(110, .35, 'sawtooth', .05, .12); },
+  win(){ [523, 659, 784, 1046].forEach((f, i) => tone(f, .2, 'triangle', .06, i * .14)); },
+};
+
+/* ================= 开始界面 ================= */
+const seatTypes = { ai: '🤖 电脑 AI', human: '🧑 本地玩家' };
+function buildSeatRows(){
+  const n = +$('#countSel').value;
+  const box = $('#seatRows');
+  box.innerHTML = '';
+  for (let s = 0; s < n; s++){
+    const row = document.createElement('div');
+    row.className = 'seat-row';
+    const color = PLAYER_COLORS[s];
+    const savedName = localStorage.getItem('mono-name-' + s) || (s === 0 ? '玩家一' : '');
+    let inner = `<div class="seat-no" style="background:${color}">${s + 1}</div>`;
+    if (s === 0){
+      inner += `<input class="s-name" id="seat-name-0" placeholder="你的名字" value="${savedName}" maxlength="8">
+                <span class="seat-tag">人类玩家</span>`;
+    } else {
+      const savedPersona = localStorage.getItem('mono-persona-' + s) || 'random';
+      const savedType = localStorage.getItem('mono-type-' + s) || 'ai';
+      inner += `<select class="s-type" id="seat-type-${s}">
+          <option value="ai" ${savedType === 'ai' ? 'selected' : ''}>${seatTypes.ai}</option>
+          <option value="human" ${savedType === 'human' ? 'selected' : ''}>${seatTypes.human}</option>
+        </select>
+        <input class="s-name" id="seat-name-${s}" placeholder="TA的名字（默认人设名）" value="${savedName}" maxlength="8">
+        <select class="s-persona" id="seat-persona-${s}">
+          <option value="random" ${savedPersona === 'random' ? 'selected' : ''}>🎲 随机人设（匹配陌生人）</option>
+          ${PERSONAS.map(pe => `<option value="${pe.id}" ${savedPersona === pe.id ? 'selected' : ''}>${pe.emoji} ${pe.name} · ${pe.desc}</option>`).join('')}
+        </select>`;
+    }
+    row.innerHTML = inner;
+    box.appendChild(row);
+  }
+}
+
+function readSeats(){
+  const n = +$('#countSel').value;
+  const seats = [];
+  for (let s = 0; s < n; s++){
+    const name = ($('#seat-name-' + s).value || '').trim();
+    let type = s === 0 ? 'human' : $('#seat-type-' + s).value;
+    let personaId = 'random';
+    if (s > 0){ personaId = $('#seat-persona-' + s).value; type = $('#seat-type-' + s).value; }
+    seats.push({ name, type, personaId });
+    /* 记住配置 */
+    try{
+      localStorage.setItem('mono-name-' + s, name);
+      localStorage.setItem('mono-count', String(n));
+      if (s > 0){
+        localStorage.setItem('mono-type-' + s, type);
+        localStorage.setItem('mono-persona-' + s, personaId);
+      }
+    } catch (e) {}
+  }
+  return seats;
+}
+
+/* 快速匹配：1 号位是你，其余座位由「陌生玩家」补齐 */
+async function quickMatch(){
+  let seats = readSeats();
+  const me = { ...seats[0] };
+  const count = seats.length;
+  const overlay = $('#matchOverlay');
+  const log = $('#matchLog');
+  log.innerHTML = '';
+  overlay.classList.remove('hidden');
+  $('#matchTitle').textContent = `正在为你匹配 ${count - 1} 位陌生玩家…`;
+  log.innerHTML = `<div>发起匹配：<span class="mj">你（${me.name || '玩家一'}）</span></div>`;
+  const strangers = [];
+  const pool = PERSONAS.slice();
+  for (let s = 1; s < count; s++){
+    await sleep(rnd(700, 1100));
+    const pe = pool.splice(rnd(0, pool.length - 1), 1)[0];
+    strangers.push(pe);
+    log.innerHTML += `<div><span class="mj">${pe.emoji} ${pe.name}</span> <span class="md">${pe.desc}</span> —— 已加入</div>`;
+  }
+  await sleep(650);
+  log.innerHTML += `<div class="mj" style="color:#ffd97a">匹配完成！即将开局…</div>`;
+  await sleep(750);
+  overlay.classList.add('hidden');
+  /* 用陌生人人设开局 */
+  const config = seats.map((st, i) => i === 0 ? st : { name: strangers[i - 1].name, type: 'ai', personaId: strangers[i - 1].id, stranger: true });
+  startGame(config);
+}
+
+function customStart(){
+  startGame(readSeats().map((st, i) => ({ ...st, stranger: false })));
+}
+
+/* ================= 开局 ================= */
+function startGame(config){
+  G = {
+    players: [], cur: 0, round: 1, over: false, busy: false,
+    fast: G ? G.fast : false, phase: 'start', _bkSeq: 0, config,
+  };
+  TS = TILES.map(t => ({ owner: null, level: 0, mort: false }));
+  $('#chatFeed').innerHTML = '';
+  $('#settleOverlay').classList.add('hidden');
+
+  const used = [];
+  config.forEach((st, i) => {
+    let persona = null;
+    if (st.type === 'ai'){
+      let pe = st.personaId && st.personaId !== 'random' ? PERSONAS.find(x => x.id === st.personaId) : null;
+      if (!pe){ pe = pick(PERSONAS.filter(x => !used.includes(x.id))); }
+      used.push(pe.id);
+      persona = pe;
+    }
+    const p = {
+      i, human: st.type === 'human',
+      name: st.name || (persona ? persona.name : '玩家' + (i + 1)),
+      emoji: persona ? persona.emoji : (i === 0 ? '🧑' : '🧑‍🦱'),
+      color: PLAYER_COLORS[i],
+      persona: persona || { tpl: {} },
+      aiAggr: persona ? persona.aggr : .6,
+      aiChat: persona ? persona.chat : 0,
+      mem: [], auto: false,
+      cash: 1500, pos: 0, jail: false, jailT: 0, jailCards: 0, out: false, outAt: 0,
+      el: null,
+    };
+    if (p.human) p.emoji = '🧑';
+    G.players.push(p);
+  });
+
+  $('#startScreen').classList.add('hidden');
+  $('#gameScreen').classList.remove('hidden');
+  buildBoard();
+  buildTokens();
+  renderAll();
+  hint('对局开始！');
+  feed(`🎲 <b>对局开始</b>：${G.players.map(p => `<b>${p.name}</b>`).join('、')} 各持 ${fmt(1500)} 初始资金，掷出双数可加掷，活到最后者获胜！`);
+  toast('对局开始，祝好运！');
+  /* AI 自我介绍（人设亮相） */
+  G.players.filter(p => !p.human).forEach((p, idx) => {
+    const pool = p.persona.tpl.hello || [];
+    if (pool.length) setTimeout(() => say(p, pick(pool)), 500 + idx * 650);
+  });
+  const me = G.players.find(p => p.human);
+  if (me && !me.out) hint(`${me.name}，点击「掷骰子」开始你的回合`);
+  setTimeout(() => runTurn(G.players[0]), 900);
+}
+
+/* ================= 结算 ================= */
+function gameOver(winner){
+  if (G.over) return;
+  G.over = true;
+  SND.win();
+  feed(`🏆 <b>游戏结束</b>：只剩 <b>${winner ? winner.name : '—'}</b> 一人，成为最终赢家！`);
+  if (winner && !winner.human) aiSpeakMaybe(winner, 'win', {});
+  updateRollBtn(); renderAll();
+  setTimeout(() => showSettle(winner), 900);
+}
+
+function showSettle(winner){
+  const ranks = G.players.slice().sort((a, b) => {
+    if (a.out !== b.out) return a.out ? 1 : -1;               // 存活在前
+    if (a.out && b.out) return a.outAt - b.outAt;             // 破产晚的名次高
+    return netWorth(b) - netWorth(a);
+  });
+  const medals = ['🥇', '🥈', '🥉', '💤'];
+  const box = $('#settleBox');
+  box.innerHTML = `
+    <div class="settle-crown">${winner ? '👑' : '⚖️'}</div>
+    <div class="settle-title">${winner ? winner.name + ' 获胜！' : '对局结束'}</div>
+    <div class="settle-sub">${G.players.length} 人局 · 共 ${G.round} 回合 · ${winner ? '活到最后就是赢' : ''}</div>
+    ${ranks.map((p, idx) => `
+      <div class="rank-row ${idx === 0 ? 'r' + (idx + 1) : ''}" style="--pc:${p.color}">
+        <span class="rk">${p.out ? '💀' : medals[idx] || '💤'}</span>
+        <span class="rk-name" style="color:${p.color}">${p.emoji} ${p.name}${p.out ? '（破产）' : ''}</span>
+        <span class="rk-net">净资产 <b>${fmt(netWorth(p))}</b></span>
+      </div>`).join('')}
+    <div class="settle-btns">
+      <button class="btn btn-gold" id="btnAgain">🔄 再来一局（同一批人）</button>
+      <button class="btn btn-ghost" id="btnReconf">🛠 重新配置开局</button>
+    </div>`;
+  /* 撒花 */
+  const ems = ['🎉', '💰', '🎊', '✨', '🏆', '💎'];
+  for (let k = 0; k < 26; k++){
+    const c = document.createElement('div');
+    c.className = 'confetti';
+    c.textContent = pick(ems);
+    c.style.left = rnd(0, 96) + '%';
+    c.style.animationDuration = rnd(2.4, 4.5) + 's';
+    c.style.animationDelay = rnd(0, 1.6) + 's';
+    c.style.fontSize = rnd(14, 26) + 'px';
+    box.appendChild(c);
+    setTimeout(() => c.remove(), 6500);
+  }
+  $('#settleOverlay').classList.remove('hidden');
+  $('#btnAgain').onclick = () => startGame(G.config);
+  $('#btnReconf').onclick = () => {
+    $('#settleOverlay').classList.add('hidden');
+    $('#gameScreen').classList.add('hidden');
+    $('#startScreen').classList.remove('hidden');
+  };
+}
+
+/* ================= 地块详情（点击格子） ================= */
+function onTileClick(i){
+  if (!G || G.busy || G.over) return;
+  const t = TILES[i];
+  if (t.t !== 'prop'){
+    toast(t.t === 'go' ? '起点：经过/到达领 ¥200' :
+          t.t === 'tax' ? `${t.name}：踩到付 ¥${t.amount}` :
+          t.t === 'chance' ? '机会：踩到抽一张事件卡' :
+          t.t === 'fortune' ? '命运：踩到抽一张事件卡' :
+          t.t === 'jail' ? '监狱：被押来才蹲牢，路过只是探视' :
+          t.t === 'free' ? '免费停车：什么都不会发生' : '去监狱：踩到直接入狱');
+    return;
+  }
+  const s = TS[i], me = G.players.find(p => p.human && !p.out);
+  const cur = G.players[G.cur];
+  const canAct = me && cur === me && !G.busy && !G.over && _modalResolve == null && s.owner === me.i;
+  const ownerFull = s.owner != null ? hasFullGroup(G.players[s.owner], t.g) : false;
+  let html = `<div class="mrow"><span>颜色组</span><b style="color:${GROUPS[t.g].color}">${GROUPS[t.g].name}组（${GROUPS[t.g].tiles.length} 块，${ownGroupCount(cur, t.g)} 块有主）</b></div>
+    <div class="mrow"><span>售价</span><b>¥${t.price}</b></div>
+    <div class="mrow"><span>业主</span><b>${s.owner == null ? '无主（可购买）' : G.players[s.owner].name + (s.mort ? '（抵押中·免租金）' : '')}</b></div>
+    <div class="mrow"><span>当前租金</span><b>¥${s.owner == null ? baseRent(t) : rentOf(i)}${ownerFull ? '（集齐同色翻倍）' : ''}</b></div>
+    <div class="mrow"><span>房屋等级</span><b>${s.level} / 3 级</b></div>
+    <div class="mrow"><span>盖一层房</span><b>¥${upgradeCost(t)}（租金 ×${RENT_MULT[Math.min(3, s.level + 1)]}）</b></div>
+    <div class="mrow"><span>抵押可得 / 赎回</span><b>¥${mortgageVal(t)} / ¥${redeemCost(t)}</b></div>`;
+  const btns = [];
+  if (canAct && canUpgrade(me, i) && !s.mort) btns.push({ label: `🏗️ 盖房（¥${upgradeCost(t)}）`, action: 'upg', cls: 'btn-green' });
+  if (canAct && !s.mort && s.level === 0) btns.push({ label: `🔒 抵押（+¥${mortgageVal(t)}）`, action: 'mort', cls: 'btn-ghost' });
+  if (canAct && s.mort) btns.push({ label: `🔓 赎回（¥${redeemCost(t)}）`, action: 'redeem', cls: 'btn-blue' });
+  btns.push({ label: '知道了', action: 'close', cls: 'btn-blue' });
+  showModal({ title: `📍 ${t.name}`, html, buttons: btns }).then(act => {
+    if (act === 'upg' && me.cash >= upgradeCost(t)) doUpgrade(me, i);
+    if (act === 'mort'){ s.mort = true; me.cash += mortgageVal(t); floatMoney(me, '+' + fmt(mortgageVal(t)), true); feed(`🔒 <b>${me.name}</b> 抵押「${t.name}」获得 ¥${mortgageVal(t)}`); renderAll(); }
+    if (act === 'redeem' && me.cash >= redeemCost(t)){ s.mort = false; me.cash -= redeemCost(t); feed(`🔓 <b>${me.name}</b> 赎回「${t.name}」花了 ¥${redeemCost(t)}`); renderAll(); }
+  });
+}
+
+/* ================= 玩法说明 ================= */
+function showHelp(){
+  showModal({
+    title: '📖 玩法说明',
+    html: `
+    <div class="mrow"><span>回合</span><b>掷两枚骰子前进；掷出双数可再掷一次（三连双数进监狱）</b></div>
+    <div class="mrow"><span>起点</span><b>经过或落在起点，领 ¥200</b></div>
+    <div class="mrow"><span>买地</span><b>踩到无主地产可原价买下</b></div>
+    <div class="mrow"><span>租金</span><b>踩到别人的地按等级付租金；抵押中免租</b></div>
+    <div class="mrow"><span>同色组</span><b>集齐整组：无房时基础租金翻倍，且可在自己的回合点地盖房（1~3 级，租金 ×3/×7/×15）</b></div>
+    <div class="mrow"><span>机会/命运</span><b>踩到抽取随机事件卡</b></div>
+    <div class="mrow"><span>税收</span><b>踩到固定缴税</b></div>
+    <div class="mrow"><span>监狱</span><b>交 ¥50 保释、掷双数越狱、或蹲满 2 轮自动释放</b></div>
+    <div class="mrow"><span>缺钱</span><b>可卖房/抵押地产周转；彻底无力支付即破产出局</b></div>
+    <div class="mrow"><span>胜利</span><b>最后一名存活玩家获胜</b></div>
+    <div class="mrow"><span>后期加速</span><b>第 25 回合起租金税负 ×2、第 40 回合起 ×3，防止无限拖局</b></div>
+    <div class="mrow"><span>聊天</span><b>右侧消息区常驻显示；AI 有人设和记忆，会聊会怼；你发言他们也可能回你</b></div>
+    <div class="mrow"><span>托管</span><b>🤖 托管开关：你的座位交给 AI 帮你打（观战利器）</b></div>`,
+    buttons: [{ label: '明白！', action: 'ok', cls: 'btn-gold' }],
+  });
+}
+
+/* ================= 事件绑定 / 启动 ================= */
+function bindUI(){
+  $('#countSel').addEventListener('change', buildSeatRows);
+  $('#btnQuick').addEventListener('click', quickMatch);
+  $('#btnStart').addEventListener('click', customStart);
+  $('#btnHelp').addEventListener('click', showHelp);
+  $('#btnHelp2').addEventListener('click', showHelp);
+  $('#chatSend').addEventListener('click', sendHumanChat);
+  $('#chatInput').addEventListener('keydown', e => { if (e.key === 'Enter') sendHumanChat(); });
+  $('#btnAuto').addEventListener('click', () => {
+    if (!G) return;
+    const me = G.players.find(p => p.human);
+    if (!me || me.out) { toast('你已破产，托管没有意义啦'); return; }
+    me.auto = !me.auto;
+    $('#btnAuto').textContent = me.auto ? '🤖 托管开' : '🤖 托管关';
+    $('#btnAuto').classList.toggle('on', me.auto);
+    feed(`🤖 ${me.name} ${me.auto ? '开启托管，AI 代打' : '取消托管，亲自上阵'}`);
+    updateRollBtn();
+  });
+  $('#btnFast').addEventListener('click', () => {
+    if (!G) return;
+    G.fast = !G.fast;
+    $('#btnFast').classList.toggle('on', G.fast);
+    toast(G.fast ? '加速模式开（AI 行动与动画更快）' : '加速模式关');
+  });
+  $('#btnSound').addEventListener('click', () => {
+    muted = !muted;
+    $('#btnSound').textContent = muted ? '🔇' : '🔊';
+  });
+  $('#btnRestart').addEventListener('click', () => {
+    showModal({
+      title: '🔄 重新开始',
+      html: '确定放弃当前对局，回到开始界面吗？',
+      buttons: [
+        { label: '回到开始界面', action: 'yes', cls: 'btn-danger' },
+        { label: '继续玩', action: 'no', cls: 'btn-ghost' },
+      ],
+    }).then(a => {
+      if (a === 'yes'){
+        G = null;
+        $('#settleOverlay').classList.add('hidden');
+        $('#gameScreen').classList.add('hidden');
+        $('#startScreen').classList.remove('hidden');
+      }
+    });
+  });
+}
+
+/* 恢复上次人数 */
+try{
+  const savedCount = localStorage.getItem('mono-count');
+  if (savedCount && +savedCount >= 2 && +savedCount <= 4) $('#countSel').value = savedCount;
+} catch (e) {}
+buildSeatRows();
+bindUI();
+</script>
+</body>
+</html>
