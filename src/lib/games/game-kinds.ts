@@ -38,3 +38,33 @@ export function gameKindName(kind: unknown): string {
 export function gameKindAppId(kind: unknown): AppId {
   return isGameKindId(kind) ? GAME_KIND_META[kind].appId : 'jumpjump';
 }
+
+// ---------------- v4.9.104 两款本地新游戏（海龟汤 / 成语接龙） ----------------
+// 单机 + AI（汤主/接龙 AI）玩法，不走联机房间——不进 GAME_KINDS（联机建房大厅只认五款），
+// 只为「邀请卡 / 战绩」提供名字与 AppId 映射。
+
+export type LocalGameKindId = 'turtlesoup' | 'idiom';
+
+/** 邀请卡 / 战绩可携带的游戏类型（联机五款 + 本地两款） */
+export type GameCardKind = GameKindId | LocalGameKindId;
+
+export const LOCAL_GAME_META: Record<LocalGameKindId, { name: string; appId: AppId }> = {
+  turtlesoup: { name: '海龟汤', appId: 'turtlesoup' },
+  idiom: { name: '成语接龙', appId: 'idiom' },
+};
+
+export function isLocalGameKind(s: unknown): s is LocalGameKindId {
+  return s === 'turtlesoup' || s === 'idiom';
+}
+
+/** 卡片/战绩场景的游戏名（联机五款 + 本地两款都认；未知值原样返回兜底） */
+export function gameCardKindName(kind: unknown): string {
+  if (isLocalGameKind(kind)) return LOCAL_GAME_META[kind].name;
+  return gameKindName(kind);
+}
+
+/** 卡片/战绩场景 → AppId（联机五款 + 本地两款都认；未知回落跳一跳） */
+export function gameCardKindAppId(kind: unknown): AppId {
+  if (isLocalGameKind(kind)) return LOCAL_GAME_META[kind].appId;
+  return gameKindAppId(kind);
+}

@@ -1,0 +1,537 @@
+'use client';
+
+/**
+ * 成语接龙 App（两款新游戏之二）。
+ *
+ * - 四种模式：经典对决（同音 · 3 血） / 60 秒限时挑战（solo 连击） /
+ *   无淘汰积分赛（10 回合比 AI 总分） / 首尾字同接（同字 · 更难 · 双倍分）；
+ * - 释义卡：每接上一个成语，链上自动浮出「成语 + 拼音 + 释义 + 出处」卡——边玩边学；
+ * - 错题本：接错（词库里没有 / 没接上）的词自动收录，首页可进复习（翻卡测试）；
+ * - 连击：combo 音阶爬升 + 连击徽动效；胜利撒花（ConfettiBurst + 号角）；
+ * - 终局记档战绩中心（kind='idiom'，note 带模式）。
+ */
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ChevronLeft, Heart, Send, Timer, Volume2, VolumeX, X } from 'lucide-react';
+import { useUI } from '@/lib/ios/store';
+import { recordGameResult } from '@/lib/games/records';
+import { sndCombo, sndConfetti, sndInk } from '@/lib/games/game-audio';
+import { gameSoundAllOn } from '@/lib/games/records';
+import {
+  IDIOM_COUNT, IDIOM_MODES, aiFreshStart, aiIdiomReply, checkIdiom, comboLabel, clearWrongBook,
+  idiomOf, idiomScore, loadWrongBook, pyWord, pushWrong, type IdiomMode, type WrongEntry,
+} from '@/lib/games/idiom';
+import { ConfettiBurst } from './confetti-burst';
+import { IdiomInviteSheet } from './local-game-invite-sheet';
+
+interface ChainEntry {
+  by: 'ai' | 'me';
+  w: string;
+  m: string;
+  s?: string;
+  py: string;
+  at: number;
+}
+
+const SOUND_KEY = 'idm-sound';
+const soundOn = (): boolean => {
+  try { return window.localStorage.getItem(SOUND_KEY) !== '0'; } catch { return true; }
+};
+
+/** 墨点装饰（右上角淡墨） */
+function InkMark() {
+  return (
+    <span className="pointer-events-none absolute -right-2 -top-3 h-20 w-20 rounded-full opacity-[0.08]" style={{ background: 'radial-gradient(circle, #1a1a2e 0%, transparent 70%)' }} aria-hidden="true" />
+  );
+}
+
+export default function IdiomSolitaireApp() {
+  const closeApp = useUI((s) => s.closeApp);
+  const switchToApp = useUI((s) => s.switchToApp);
+  const [phase, setPhase] = useState<'home' | 'play'>('home');
+  const [mode, setMode] = useState<IdiomMode>('classic');
+  const [entries, setEntries] = useState<ChainEntry[]>([]);
+  const [input, setInput] = useState('');
+  const [busyAi, setBusyAi] = useState(false);
+  const [myLives, setMyLives] = useState(3);
+  const [aiLives, setAiLives] = useState(3);
+  const [score, setScore] = useState(0);
+  const [aiScore, setAiScore] = useState(0);
+  const [combo, setCombo] = useState(0);
+  const [bestCombo, setBestCombo] = useState(0);
+  const [round, setRound] = useState(0);
+  const [timeLeft, setTimeLeft] = useState(60);
+  const [sound, setSound] = useState(true);
+  const [toast, setToast] = useState('');
+  const [shake, setShake] = useState(false);
+  const [comboFlash, setComboFlash] = useState('');
+  const [end, setEnd] = useState<{ open: boolean; win: boolean; reason: string } | null>(null);
+  const [burst, setBurst] = useState(0);
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const [wrongOpen, setWrongOpen] = useState(false);
+  const [wrongList, setWrongList] = useState<WrongEntry[]>([]);
+  const [revealWrong, setRevealWrong] = useState<string | null>(null);
+  const [wrongPy, setWrongPy] = useState<Record<string, string>>({});
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const stateRef = useRef({ entries, myLives, aiLives, score, aiScore, combo, round, mode, timeLeft });
+  stateRef.current = { entries, myLives, aiLives, score, aiScore, combo, round, mode, timeLeft };
+  const endedRef = useRef(false);
+  const bestComboRef = useRef(0);
+
+  useEffect(() => { setSound(soundOn()); }, []);
+  useEffect(() => {
+    const refresh = (): void => setWrongList(loadWrongBook());
+    refresh();
+    window.addEventListener('idiom-wrongbook-changed', refresh);
+    return () => window.removeEventListener('idiom-wrongbook-changed', refresh);
+  }, []);
+  const gate = useCallback(() => gameSoundAllOn() && sound, [sound]);
+  const showToast = useCallback((m: string) => {
+    setToast(m);
+    window.setTimeout(() => setToast(''), 1800);
+  }, []);
+
+  useEffect(() => {
+    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
+  }, [entries, busyAi]);
+
+  // ---------------- 开局 ----------------
+  const startGame = useCallback((m: IdiomMode) => {
+    endedRef.current = false;
+    setMode(m);
+    setEntries([]);
+    setInput('');
+    setMyLives(3);
+    setAiLives(3);
+    setScore(0);
+    setAiScore(0);
+    setCombo(0);
+    setBestCombo(0);
+    setRound(0);
+    setTimeLeft(60);
+    setEnd(null);
+    setExpanded(null);
+    setPhase('play');
+    // AI 先出第一词（60 秒 solo：自己起一词）
+    void (async () => {
+      const first = m === 'speed60' ? aiFreshStart() : (await aiIdiomReply('', { hard: m === 'samechar' })).entry ?? aiFreshStart();
+      await pushEntry('ai', first.w);
+      if (m === 'points') setRound(1);
+    })();
+  }, []);
+
+  const pushEntry = useCallback(async (by: 'ai' | 'me', w: string) => {
+    const e = idiomOf(w);
+    const py = await pyWord(w);
+    setEntries((l) => [...l, { by, w, m: e?.m ?? '', s: e?.s, py, at: Date.now() }]);
+    if (by === 'ai') sndInk(gate);
+  }, [gate]);
+
+  const lastWord = entries.length > 0 ? entries[entries.length - 1].w : '';
+  const target = lastWord ? lastWord[lastWord.length - 1] : '？';
+  const modeMeta = IDIOM_MODES.find((m) => m.id === mode);
+
+  // ---------------- 终局 ----------------
+  const endGame = useCallback((win: boolean, reason: string, finalScore?: number, finalAi?: number) => {
+    if (endedRef.current) return;
+    endedRef.current = true;
+    const s = finalScore ?? stateRef.current.score;
+    const a = finalAi ?? stateRef.current.aiScore;
+    setEnd({ open: true, win, reason });
+    if (win) {
+      window.setTimeout(() => { setBurst((b) => b + 1); sndConfetti(gate); }, 600);
+    }
+    try {
+      recordGameResult({
+        kind: 'idiom',
+        rank: win ? 1 : 2,
+        total: 2,
+        delta: s,
+        outcome: win ? 'win' : 'loss',
+        players: [{ name: '接龙AI' }],
+        note: `${modeMeta?.name ?? mode} · 我 ${s} 分 / AI ${a} 分 · 最佳连击 x${bestComboRef.current}`,
+      });
+    } catch { /* 战绩绝不影响游戏 */ }
+  }, [gate, mode, modeMeta]);
+
+  useEffect(() => { if (combo > bestComboRef.current) { bestComboRef.current = combo; setBestCombo(combo); } }, [combo]);
+
+  // 60 秒倒计时
+  useEffect(() => {
+    if (phase !== 'play' || mode !== 'speed60' || end?.open || endedRef.current) return;
+    if (timeLeft <= 0) {
+      endGame(stateRef.current.score >= 40, stateRef.current.score >= 40 ? '挑战成功！' : '时间到——再快一点！');
+      return;
+    }
+    const t = window.setTimeout(() => setTimeLeft((v) => v - 1), 1000);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase, mode, timeLeft, end]);
+
+  // ---------------- 我的回合 ----------------
+  const playWord = useCallback(async () => {
+    const raw = input.trim();
+    if (!raw || busyAi || end?.open || endedRef.current || !lastWord) return;
+    const m = stateRef.current.mode;
+    const res = await checkIdiom(lastWord, raw, m === 'samechar');
+    if (!res.ok) {
+      // 错题本自动收录
+      pushWrong({ w: raw, reason: res.unknown ? 'unknown' : 'mismatch', expect: res.expect });
+      setShake(true);
+      window.setTimeout(() => setShake(false), 420);
+      sndInk(gate);
+      showToast(res.unknown ? `「${raw}」不在词库里——已收进错题本` : `要接「${res.expect}」的音——已收进错题本`);
+      if (m === 'classic' || m === 'samechar') {
+        const lives = stateRef.current.myLives - 1;
+        setMyLives(lives);
+        if (lives <= 0) endGame(false, '三条命都接完了——词库还得练！');
+      } else if (m === 'points') {
+        setScore((s) => Math.max(0, s - 2));
+        setCombo(0);
+      }
+      setInput('');
+      return;
+    }
+    // 接上了！
+    const w = res.entry!.w;
+    await pushEntry('me', w);
+    const newCombo = combo + 1;
+    setCombo(newCombo);
+    if (newCombo > bestComboRef.current) bestComboRef.current = newCombo;
+    const gain = idiomScore(newCombo, m);
+    setScore((s) => s + gain);
+    setComboFlash(comboLabel(newCombo));
+    window.setTimeout(() => setComboFlash(''), 1100);
+    sndCombo(gate, newCombo);
+    setInput('');
+    setExpanded(w);
+    // AI 回合（60 秒 solo 不回）
+    if (m === 'speed60') return;
+    setBusyAi(true);
+    window.setTimeout(async () => {
+      const avoid = new Set(stateRef.current.entries.map((e) => e.w));
+      const reply = await aiIdiomReply(w, { hard: m === 'samechar', avoid });
+      if (reply.word) {
+        await pushEntry('ai', reply.word);
+        if (m === 'points') setAiScore((s) => s + 2);
+      } else {
+        // AI 认输：掉血 + 重新起词 + 我加 3 分
+        setAiScore((s) => Math.max(0, s - 2));
+        if (m === 'classic' || m === 'samechar') {
+          const al = stateRef.current.aiLives - 1;
+          setAiLives(al);
+          showToast('AI 接不上了——掉一条命！');
+          if (al <= 0) {
+            setBusyAi(false);
+            endGame(true, 'AI 三血打光——接龙之王就是你！');
+            return;
+          }
+        }
+        setScore((s) => s + 3);
+        await pushEntry('ai', aiFreshStart(avoid).w);
+        showToast('AI 认输 +3 分，它重新起了一词');
+      }
+      if (m === 'points') {
+        const r = stateRef.current.round + 1;
+        setRound(r);
+        if (r > 10) {
+          setBusyAi(false);
+          const mine = stateRef.current.score;
+          const aiS = stateRef.current.aiScore;
+          endGame(mine >= aiS, mine > aiS ? '积分赛险胜 AI！' : mine === aiS ? '积分赛战平 AI' : '积分赛惜败 AI', mine, aiS);
+          return;
+        }
+      }
+      setBusyAi(false);
+    }, 850 + Math.random() * 500);
+  }, [input, busyAi, end, lastWord, combo, pushEntry, gate, showToast, endGame]);
+
+  // ================= 首页 =================
+  if (phase === 'home') {
+    const wrongCount = wrongList.length;
+    return (
+      <div className="relative flex h-full w-full flex-col overflow-hidden bg-gradient-to-b from-[#f7f1e3] via-[#efe6d2] to-[#e6dabf] text-[#2b2620] dark:from-[#26211a] dark:via-[#1f1b15] dark:to-[#171310] dark:text-[#e8e2d5]">
+        <InkMark />
+        {/* 顶栏 */}
+        <div className="flex shrink-0 items-center gap-2 px-3 pb-2 pt-[54px]">
+          <button type="button" onClick={closeApp} aria-label="成语接龙，点按返回主界面" className="grid h-9 w-9 place-items-center rounded-full bg-black/8 dark:bg-white/12 transition active:scale-95">
+            <ChevronLeft className="h-5 w-5" strokeWidth={2.4} />
+          </button>
+          <div className="min-w-0 flex-1 text-center">
+            <p className="text-[16px] font-bold">成语接龙</p>
+            <p className="text-[10.5px] text-[#2b2620]/60 dark:text-[#e8e2d5]/60">笔墨对决 · 边玩边学</p>
+          </div>
+          <button type="button" aria-label={sound ? '关闭音效' : '开启音效'} onClick={() => { const v = !sound; setSound(v); try { window.localStorage.setItem(SOUND_KEY, v ? '1' : '0'); } catch { /* 忽略 */ } }} className="grid h-9 w-9 place-items-center rounded-full bg-black/8 dark:bg-white/12 transition active:scale-95">
+            {sound ? <Volume2 className="h-4 w-4" strokeWidth={2.2} /> : <VolumeX className="h-4 w-4" strokeWidth={2.2} />}
+          </button>
+        </div>
+
+        <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto px-4 pb-8">
+          {/* 印章 hero */}
+          <div className="mt-2 flex flex-col items-center" aria-hidden="true">
+            <div className="relative grid h-[104px] w-[104px] place-items-center rounded-2xl bg-gradient-to-br from-[#b03a2e] to-[#7c261c] shadow-lg ring-4 ring-[#e8dcc0] dark:ring-[#3a332a]">
+              <span className="text-[40px] font-black leading-none tracking-tight text-[#f7f1e3]">接龙</span>
+              <span className="absolute -right-1.5 -top-1.5 grid h-6 w-6 place-items-center rounded-full bg-[#c9a15e] text-[11px] font-black text-white">印</span>
+            </div>
+          </div>
+          <p className="mt-3 text-center text-[12.5px] leading-relaxed text-[#2b2620]/70 dark:text-[#e8e2d5]/70">
+            内置 {IDIOM_COUNT} 条成语词库（释义 + 出处）<br />接上一个自动浮出「拼音 · 释义」卡
+          </p>
+
+          {/* 模式 */}
+          <div className="mt-5 grid grid-cols-2 gap-2.5">
+            {IDIOM_MODES.map((m) => (
+              <button key={m.id} type="button" data-testid={`idm-mode-${m.id}`} onClick={() => startGame(m.id)} className={`rounded-2xl bg-gradient-to-br ${m.grad} p-3.5 text-left text-white shadow-lg ring-1 ring-white/25 transition active:scale-[0.97]`}>
+                <p className="text-[14px] font-bold">{m.emoji} {m.name}</p>
+                <p className="mt-1 text-[10.5px] leading-tight text-white/80">{m.desc}</p>
+              </button>
+            ))}
+          </div>
+
+          {/* 错题本 / 战绩 / 邀请 */}
+          <div className="mt-5 flex gap-2.5">
+            <button type="button" data-testid="idm-wrongbook" onClick={() => { setWrongList(loadWrongBook()); setWrongOpen(true); }} className="relative flex-1 rounded-full bg-[#2b2620]/8 px-4 py-2.5 text-[12.5px] font-bold ring-1 ring-black/10 dark:bg-white/10 dark:ring-white/15 transition active:scale-[0.97]">
+              📕 错题本{wrongCount > 0 && <span className="ml-1 rounded-full bg-[#c0392b] px-1.5 py-0.5 text-[10px] font-black text-white">{wrongCount}</span>}
+            </button>
+            <button type="button" onClick={() => switchToApp('gamerecord')} className="flex-1 rounded-full bg-[#2b2620]/8 px-4 py-2.5 text-[12.5px] font-bold ring-1 ring-black/10 dark:bg-white/10 dark:ring-white/15 transition active:scale-[0.97]">
+              🏆 战绩中心
+            </button>
+            <button type="button" data-testid="idm-invite" onClick={() => setInviteOpen(true)} className="flex-1 rounded-full bg-[#2b2620]/8 px-4 py-2.5 text-[12.5px] font-bold ring-1 ring-black/10 dark:bg-white/10 dark:ring-white/15 transition active:scale-[0.97]">
+              💌 邀请好友
+            </button>
+          </div>
+        </div>
+
+        <IdiomInviteSheet open={inviteOpen} onClose={() => setInviteOpen(false)} onToast={showToast} />
+
+        {/* 错题本弹层 */}
+        {wrongOpen && (
+          <div className="fixed inset-0 z-[85] flex items-end justify-center bg-black/45 backdrop-blur-[2px]" onClick={() => setWrongOpen(false)}>
+            <div className="max-h-[70vh] w-full max-w-[420px] rounded-t-3xl bg-[#f7f1e3] px-4 pb-[max(16px,env(safe-area-inset-bottom))] pt-4 ring-1 ring-black/10 dark:bg-[#26211a] dark:ring-white/10" onClick={(e) => e.stopPropagation()} data-testid="idm-wrongbook-sheet">
+              <div className="flex items-center justify-between">
+                <p className="text-[15px] font-black">错题本 · 接错的自动收录</p>
+                <button type="button" aria-label="关闭错题本" onClick={() => setWrongOpen(false)} className="grid h-8 w-8 place-items-center rounded-full bg-black/8 dark:bg-white/10"><X className="h-4 w-4" /></button>
+              </div>
+              <div className="no-scrollbar mt-2 max-h-[52vh] overflow-y-auto">
+                {wrongList.length === 0 ? (
+                  <p className="py-10 text-center text-[12.5px] text-[#2b2620]/60 dark:text-[#e8e2d5]/60">还没有接错过——保持！<br />接错的词会自动收进来复习</p>
+                ) : (
+                  <div className="flex flex-col gap-1.5">
+                    {wrongList.map((x) => {
+                      const e = idiomOf(x.w);
+                      const open = revealWrong === x.w;
+                      const expand = (): void => {
+                        setRevealWrong(open ? null : x.w);
+                        if (!open && e && !wrongPy[x.w]) {
+                          void pyWord(x.w).then((py) => setWrongPy((m) => ({ ...m, [x.w]: py })));
+                        }
+                      };
+                      return (
+                        <button key={x.w + x.at} type="button" onClick={expand} className="rounded-2xl bg-white/80 px-3.5 py-3 text-left ring-1 ring-black/8 dark:bg-white/8 dark:ring-white/10">
+                          <div className="flex items-center justify-between">
+                            <p className="text-[15px] font-black">{x.w}</p>
+                            <span className="text-[10px] font-bold text-[#c0392b]">{x.reason === 'unknown' ? '词库里没有' : `没接上「${x.expect ?? ''}」`}</span>
+                          </div>
+                          {open && (e ? (
+                            <div className="mt-2 border-t border-black/8 pt-2 dark:border-white/10">
+                              <p className="text-[12px] font-bold text-[#2b2620]/70 dark:text-[#e8e2d5]/70">{wrongPy[x.w] ?? ''}</p>
+                              <p className="mt-1 text-[12.5px] leading-relaxed">{e.m}</p>
+                              {e.s && <p className="mt-1 text-[11px] text-[#2b2620]/55 dark:text-[#e8e2d5]/55">—— {e.s}</p>}
+                            </div>
+                          ) : (
+                            <p className="mt-2 text-[12px] text-[#2b2620]/60 dark:text-[#e8e2d5]/60">词库里还没有这个词的词条</p>
+                          ))}
+                          <span data-testid="idm-wrong-py" className="sr-only">{wrongPy[x.w] ?? ''}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+              {wrongList.length > 0 && (
+                <button type="button" onClick={() => { clearWrongBook(); setWrongList([]); showToast('错题本已清空'); }} className="mt-3 w-full rounded-full bg-[#c0392b]/90 py-2.5 text-[13px] font-bold text-white transition active:scale-95">
+                  清空错题本
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {toast && <Toast text={toast} dark />}
+        <style>{idiomCss}</style>
+      </div>
+    );
+  }
+
+  // ================= 对局 =================
+  const duel = mode === 'classic' || mode === 'samechar';
+  const urgent = mode === 'speed60' && timeLeft <= 10;
+  return (
+    <div className="relative flex h-full w-full flex-col overflow-hidden bg-gradient-to-b from-[#f7f1e3] via-[#efe6d2] to-[#e6dabf] text-[#2b2620] dark:from-[#26211a] dark:via-[#1f1b15] dark:to-[#171310] dark:text-[#e8e2d5]">
+      <InkMark />
+      {/* 顶栏 */}
+      <div className="flex shrink-0 items-center gap-2 px-3 pb-1.5 pt-[54px]">
+        <button type="button" onClick={() => { setPhase('home'); setEnd(null); }} aria-label="返回成语接龙首页" className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-black/8 dark:bg-white/12 transition active:scale-95">
+          <ChevronLeft className="h-5 w-5" strokeWidth={2.4} />
+        </button>
+        <div className="min-w-0 flex-1 text-center">
+          <p className="truncate text-[15px] font-bold">{modeMeta?.emoji} {modeMeta?.name}</p>
+        </div>
+        {mode === 'speed60' ? (
+          <span data-testid="idm-timer" className={`shrink-0 rounded-full px-3 py-1.5 text-[13px] font-black tabular-nums ${urgent ? 'bg-[#c2543e] text-white' : 'bg-black/8 dark:bg-white/12'}`}>
+            <Timer className="mr-0.5 inline h-3.5 w-3.5" />{timeLeft}s
+          </span>
+        ) : <span className="h-9 w-9 shrink-0" />}
+      </div>
+
+      {/* 记分条 */}
+      <div className="shrink-0 px-3">
+        <div className="flex items-center justify-between rounded-2xl bg-white/70 px-3.5 py-2.5 ring-1 ring-black/8 dark:bg-white/8 dark:ring-white/10" data-testid="idm-scorebar">
+          <div className="flex items-center gap-1.5">
+            {duel && (
+              <span className="flex gap-0.5" aria-label={`我的命数 ${myLives}`}>
+                {[0, 1, 2].map((i) => <Heart key={i} className={`h-3.5 w-3.5 ${i < myLives ? 'fill-[#c0392b] text-[#c0392b]' : 'text-black/20 dark:text-white/20'}`} />)}
+              </span>
+            )}
+            <span className="text-[15px] font-black tabular-nums">{score}<span className="ml-1 text-[10px] font-bold opacity-60">我</span></span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <span data-testid="idm-combo" className={`rounded-full px-2.5 py-1 text-[11px] font-black ${combo >= 3 ? 'bg-[#e8890c] text-white' : 'bg-black/8 dark:bg-white/12'} transition-all`}>
+              连击 x{combo}
+            </span>
+            {(duel || mode === 'points') && (
+              <span className="flex items-center gap-1">
+                {duel && (
+                  <span className="flex gap-0.5" aria-label={`AI 的命数 ${aiLives}`}>
+                    {[0, 1, 2].map((i) => <Heart key={i} className={`h-3.5 w-3.5 ${i < aiLives ? 'fill-[#8e44ad] text-[#8e44ad]' : 'text-black/20 dark:text-white/20'}`} />)}
+                  </span>
+                )}
+                <span className="text-[15px] font-black tabular-nums opacity-75">{aiScore}<span className="ml-1 text-[10px] font-bold opacity-60">AI</span></span>
+              </span>
+            )}
+            {mode === 'points' && <span className="text-[10.5px] font-bold opacity-60">第 {Math.min(round, 10)}/10 回合</span>}
+          </div>
+        </div>
+      </div>
+
+      {/* 目标字 */}
+      <div className="shrink-0 px-3 pt-2.5">
+        <div data-testid="idm-target" className="flex items-center justify-center gap-2">
+          <span className="text-[11.5px] font-bold opacity-60">{mode === 'samechar' ? '同字接「' : '同音接「'}</span>
+          <span className="grid h-9 w-9 place-items-center rounded-xl bg-gradient-to-br from-[#b03a2e] to-[#7c261c] text-[19px] font-black text-[#f7f1e3] shadow-md">{target}</span>
+          <span className="text-[11.5px] font-bold opacity-60">」{mode === 'samechar' ? '' : '的音'}</span>
+        </div>
+      </div>
+
+      {/* 接龙链 */}
+      <div ref={scrollRef} data-testid="idm-chain" className="no-scrollbar min-h-0 flex-1 overflow-y-auto px-3 pt-2.5">
+        <div className="flex flex-col gap-2 pb-2">
+          {entries.map((en, i) => {
+            const isLast = i === entries.length - 1;
+            const open = expanded === en.w || isLast;
+            return (
+              <div key={en.w + en.at} className={`idiom-card flex flex-col ${en.by === 'me' ? 'items-end' : 'items-start'}`}>
+                <div className={`flex items-center gap-1.5 ${en.by === 'me' ? 'flex-row-reverse' : ''}`}>
+                  <span className={`grid h-6 w-6 shrink-0 place-items-center rounded-full text-[10px] font-black text-white ${en.by === 'me' ? 'bg-[#b03a2e]' : 'bg-[#6b5b8e]'}`}>{en.by === 'me' ? '我' : 'AI'}</span>
+                  <span className="text-[19px] font-black tracking-wide">{en.w}</span>
+                </div>
+                {/* 释义卡：接上后自动浮出（拼音+释义+出处——边玩边学） */}
+                <button type="button" data-testid={`idm-def-${i}`} onClick={() => setExpanded(expanded === en.w ? null : en.w)} className={`mt-1 max-w-[92%] rounded-xl px-3 py-2 text-left ring-1 transition-all ${en.by === 'me' ? 'bg-[#b03a2e]/8 ring-[#b03a2e]/20' : 'bg-[#6b5b8e]/10 ring-[#6b5b8e]/25'} ${open ? '' : 'max-h-[30px] overflow-hidden'}`}>
+                  <p className="text-[11.5px] font-bold tracking-wide opacity-75">{en.py}</p>
+                  <p className="mt-0.5 line-clamp-2 text-[12px] leading-relaxed opacity-90">{en.m || '释义整理中…'}</p>
+                  {open && en.s && <p className="mt-1 text-[10.5px] opacity-60">—— {en.s}</p>}
+                </button>
+              </div>
+            );
+          })}
+          {busyAi && (
+            <div className="flex items-center gap-1.5">
+              <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-[#6b5b8e] text-[10px] font-black text-white">AI</span>
+              <span className="idiom-thinking rounded-xl bg-[#6b5b8e]/10 px-3.5 py-2 text-[12.5px] font-bold opacity-70">
+                <span className="soup-dots"><span /><span /><span /></span> 研墨思考中…
+              </span>
+            </div>
+          )}
+          {comboFlash && <div className="combo-flash pointer-events-none sticky top-0 mx-auto rounded-full bg-[#e8890c] px-4 py-1.5 text-[13px] font-black text-white shadow-lg" data-testid="idm-combo-flash">{comboFlash}</div>}
+        </div>
+      </div>
+
+      {/* 输入 */}
+      <div className={`shrink-0 border-t border-black/10 bg-[#f2ead6]/90 px-3 pb-[max(12px,env(safe-area-inset-bottom))] pt-2.5 dark:border-white/10 dark:bg-[#221d16]/90 ${shake ? 'shake-x' : ''}`}>
+        <div className="flex items-center gap-2">
+          <input
+            data-testid="idm-input"
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter') void playWord(); }}
+            placeholder={`接「${target}」的成语…`}
+            disabled={busyAi || end?.open === true}
+            className="min-w-0 flex-1 rounded-full bg-white/85 px-4 py-2.5 text-[14px] font-bold text-[#2b2620] placeholder-black/30 outline-none ring-1 ring-black/12 focus:ring-[#b03a2e]/50 dark:bg-white/10 dark:text-[#e8e2d5] dark:placeholder-white/30 dark:ring-white/15"
+          />
+          <button type="button" data-testid="idm-send" aria-label="出招" onClick={() => void playWord()} disabled={busyAi || !input.trim() || end?.open === true} className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-gradient-to-br from-[#b03a2e] to-[#7c261c] text-[#f7f1e3] shadow transition active:scale-95 disabled:opacity-40">
+            <Send className="h-4 w-4" />
+          </button>
+        </div>
+        <p className="mt-1.5 text-center text-[10px] opacity-50">{mode === 'samechar' ? '首尾字必须同字（更难·双倍分）' : mode === 'speed60' ? '独自连击 · 时间越多连击越高' : duel ? '谁先掉光三条命谁输' : '错误只扣 2 分 · 淘汰不存在'}</p>
+      </div>
+
+      {/* 终局结算 */}
+      {end?.open && (
+        <div data-testid="idm-end" className="fixed inset-0 z-[70] flex flex-col items-center justify-center px-6 backdrop-blur-[6px]" style={{ background: end.win ? 'radial-gradient(ellipse at 50% 35%, rgba(176,58,46,0.5), rgba(20,16,12,0.88))' : 'radial-gradient(ellipse at 50% 35%, rgba(70,62,50,0.55), rgba(20,16,12,0.9))' }}>
+          <ConfettiBurst burst={burst} />
+          <div className="idiom-end-in flex w-full max-w-[340px] flex-col items-center rounded-3xl bg-black/30 px-6 py-7 ring-1 ring-white/15">
+            <span className={`grid h-16 w-16 place-items-center rounded-full text-[30px] ${end.win ? 'bg-gradient-to-br from-[#ffd76b] to-[#e8a821]' : 'bg-white/15'}`}>{end.win ? '🏆' : '📚'}</span>
+            <p className="mt-3 text-[17px] font-black text-white">{end.reason}</p>
+            <div className="mt-4 grid w-full grid-cols-3 gap-2">
+              <EndStat label="我的积分" value={`${score}`} />
+              <EndStat label="接上成语" value={`${entries.filter((e) => e.by === 'me').length}`} />
+              <EndStat label="最佳连击" value={`x${bestCombo}`} />
+            </div>
+            <p className="mt-3 text-[12px] font-bold text-white/70">{score >= 0 ? '+' : ''}{score} 分已记入战绩中心</p>
+            <div className="mt-5 flex w-full gap-2.5">
+              <button type="button" onClick={() => startGame(mode)} className="flex-1 rounded-full bg-white/12 py-3 text-[13.5px] font-bold text-white ring-1 ring-white/20 transition active:scale-95">再来一局</button>
+              <button type="button" onClick={() => { setPhase('home'); setEnd(null); }} className="flex-1 rounded-full bg-gradient-to-b from-[#ffd76b] to-[#e8a821] py-3 text-[13.5px] font-black text-[#5b3a12] shadow transition active:scale-95">回首页</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {toast && <Toast text={toast} dark />}
+      <style>{idiomCss}</style>
+    </div>
+  );
+}
+
+function EndStat({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-2xl bg-white/10 px-2 py-2.5 text-center ring-1 ring-white/10">
+      <p className="text-[17px] font-black leading-none tabular-nums text-[#ffd76b]">{value}</p>
+      <p className="mt-1 text-[10px] font-bold text-white/60">{label}</p>
+    </div>
+  );
+}
+
+function Toast({ text, dark }: { text: string; dark?: boolean }) {
+  return (
+    <div className={`pointer-events-none absolute bottom-24 left-1/2 z-[90] -translate-x-1/2 rounded-full px-4 py-2 text-[12.5px] font-bold shadow-lg ${dark ? 'bg-[#2b2620]/85 text-[#f7f1e3]' : 'bg-black/80 text-white'}`}>
+      {text}
+    </div>
+  );
+}
+
+const idiomCss = `
+.idiom-card { animation: idiom-card-in 0.4s cubic-bezier(0.2, 0.9, 0.3, 1.15) both; }
+@keyframes idiom-card-in { from { transform: translateY(14px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
+.idiom-thinking { animation: idiom-pulse 1.1s ease-in-out infinite; }
+@keyframes idiom-pulse { 0%, 100% { opacity: 0.55; } 50% { opacity: 0.95; } }
+.combo-flash { animation: combo-pop 1.1s cubic-bezier(0.2, 1.4, 0.4, 1) both; }
+@keyframes combo-pop { 0% { transform: scale(0.6); opacity: 0; } 30% { transform: scale(1.15); opacity: 1; } 80% { opacity: 1; } 100% { transform: scale(1); opacity: 0; } }
+.idiom-end-in { animation: idiom-card-in 0.5s cubic-bezier(0.2, 0.9, 0.3, 1.2) both; }
+.shake-x { animation: shake-x 0.4s ease both; }
+@keyframes shake-x { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-7px); } 50% { transform: translateX(6px); } 75% { transform: translateX(-4px); } }
+.soup-dots { display: inline-flex; gap: 3px; margin-right: 2px; }
+.soup-dots span { width: 4px; height: 4px; border-radius: 50%; background: currentColor; opacity: 0.4; animation: soup-blink 1.1s infinite; }
+.soup-dots span:nth-child(2) { animation-delay: 0.18s; }
+.soup-dots span:nth-child(3) { animation-delay: 0.36s; }
+@keyframes soup-blink { 0%, 100% { opacity: 0.25; } 50% { opacity: 0.9; } }
+`;

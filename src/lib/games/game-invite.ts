@@ -26,11 +26,12 @@ import type { GameRoomView } from '@/lib/online/types';
  *  - mine=true：卡片由我发出（右侧气泡，role='me'/'user'）；
  *  - cardType：invite=邀请卡 / agree=同意卡；
  *  - toName：被邀请人名（我发出的卡标题用「邀请XX玩…」）。 */
-import type { GameKindId } from '@/lib/games/game-kinds';
-import { gameKindAppId, gameKindName, isGameKindId } from '@/lib/games/game-kinds';
+import type { GameCardKind, GameKindId } from '@/lib/games/game-kinds';
+import { gameCardKindAppId, gameCardKindName, gameKindAppId, gameKindName, isGameKindId, isLocalGameKind } from '@/lib/games/game-kinds';
 
 export interface LocalGameCardData {
-  gameKind: GameKindId;
+  /** 联机五款或本地两款（v4.9.104 海龟汤/成语接龙——点卡直接开游戏） */
+  gameKind: GameCardKind;
   /** 已存在的房间（AI 接受卡带）；null = 点击时现建房（AI 自动邀请卡） */
   roomId?: string | null;
   roomNo?: string;
@@ -114,7 +115,7 @@ export function listenLocalGameCard(
 }
 
 /** 读取记忆里是否与这位玩过某游戏（人设记忆上下文 → 主动邀请的依据；v4.9.65 扩四款） */
-async function hasGameMemory(contactId: string, game: GameKindId): Promise<boolean> {
+async function hasGameMemory(contactId: string, game: GameCardKind): Promise<boolean> {
   try {
     const { memRecallPreview } = await import('@/lib/memory');
     const p = memRecallPreview(contactId);
@@ -123,14 +124,14 @@ async function hasGameMemory(contactId: string, game: GameKindId): Promise<boole
       ...p.cores.map((x) => x.content),
       ...p.frags.map((x) => x.content),
     ].join('\n');
-    return text.includes(gameKindName(game));
+    return text.includes(gameCardKindName(game));
   } catch {
     return false;
   }
 }
 
 /** canned 邀请语（LLM 挂了/超时的回落；老玩家/新玩家两套；v4.9.65 扩四款） */
-const CANNED_INVITE: Record<GameKindId, { old: string[]; fresh: string[] }> = {
+const CANNED_INVITE: Record<GameCardKind, { old: string[]; fresh: string[] }> = {
   ddz: {
     old: [
       '想起上次跟你斗地主那局了，这把必须分个高下！房间开好了，点卡片进来~',
@@ -183,6 +184,27 @@ const CANNED_INVITE: Record<GameKindId, { old: string[]; fresh: string[] }> = {
       '谁是卧底房间开好了，就缺你一个「侦探」，点卡片直接进！',
     ],
   },
+  // v4.9.104 两款本地新游戏（AI 主动聊/主动邀——机主令「AI 主动聊这两款新游戏」）
+  turtlesoup: {
+    old: [
+      '上次那锅汤你差一个问题就揭底了！我又炖了一锅新的，点卡片来喝！',
+      '想起你猜「雨夜的出租车」那局了……新汤已上桌，点卡片直接开喝！',
+    ],
+    fresh: [
+      '发现一个超上头的推理游戏「海龟汤」——你问是非题，我当汤主，点卡片来试试？',
+      '这锅汤很邪门：一个女人半夜上了出租车却一分钱没付……点卡片来推理！',
+    ],
+  },
+  idiom: {
+    old: [
+      '上次接龙你把我接到词穷……这局我要报仇，点卡片开局！',
+      '还欠你一场接龙呢——我最近偷偷背了三百个成语，点卡片来战！',
+    ],
+    fresh: [
+      '来玩成语接龙吧？接上还能看释义涨知识，点卡片直接开局~',
+      '我出了个「一」字头，接得上吗？点卡片来跟我连击！',
+    ],
+  },
 };
 
 /**
@@ -217,15 +239,19 @@ export async function maybeGameAutoInvite(
     const gmHit = /五子棋|下棋|连珠/.test(userText);
     const dgHit = /你画我猜|画一画|画画|画图|猜词|你画/.test(userText);
     const ucHit = /谁是卧底|卧底|猜词|猜猜/.test(userText);
+    const tsHit = /海龟汤|喝汤|汤面|汤底|推理|解谜|猜谜/.test(userText);
+    const idmHit = /成语接龙|接龙|成语/.test(userText);
     const bored = /无聊|没意思|好闲|闲着|玩点|来玩|解闷|解解闷/.test(`${userText} ${args.aiText ?? ''}`);
-    const hitPool: GameKindId[] = [
+    const hitPool: GameCardKind[] = [
       ...(ddzHit ? (['ddz'] as const) : []),
       ...(jjHit ? (['jumpjump'] as const) : []),
       ...(gmHit ? (['gomoku'] as const) : []),
       ...(dgHit ? (['drawguess'] as const) : []),
       ...(ucHit ? (['undercover'] as const) : []),
+      ...(tsHit ? (['turtlesoup'] as const) : []),
+      ...(idmHit ? (['idiom'] as const) : []),
     ];
-    let gameKind: GameKindId | null = null;
+    let gameKind: GameCardKind | null = null;
     let p = 0;
     let cd = 6 * 3600_000;
     if (hitPool.length > 0) {
@@ -239,8 +265,10 @@ export async function maybeGameAutoInvite(
         hasGameMemory(contactId, 'gomoku'),
         hasGameMemory(contactId, 'drawguess'),
         hasGameMemory(contactId, 'undercover'),
+        hasGameMemory(contactId, 'turtlesoup'),
+        hasGameMemory(contactId, 'idiom'),
       ]);
-      const pool: GameKindId[] = (['ddz', 'jumpjump', 'gomoku', 'drawguess', 'undercover'] as const).filter((_, i) => played[i]);
+      const pool: GameCardKind[] = (['ddz', 'jumpjump', 'gomoku', 'drawguess', 'undercover', 'turtlesoup', 'idiom'] as const).filter((_, i) => played[i]);
       if (pool.length === 0) return; // 没玩过也没聊到 → 不打扰
       gameKind = pool[Math.floor(Math.random() * pool.length)];
       if (bored) { p = 0.5; cd = 30 * 60_000; } // 喊无聊 + 玩过 → 中概率
@@ -252,9 +280,12 @@ export async function maybeGameAutoInvite(
     if (Math.random() > p) return;
     try { window.localStorage.setItem(cdKey, String(Date.now())); } catch { /* 忽略 */ }
     // v4.9.64 正文优先按人设+记忆 LLM 生成一句（6 秒内不回来就回落 canned，不拖卡片）
+    // v4.9.104 本地两款（海龟汤/成语接龙）不走 LLM 邀请语——canned 已是成品文案
     const playedBefore = await hasGameMemory(contactId, gameKind);
     let note = '';
+    const isLocal = isLocalGameKind(gameKind);
     try {
+      if (isLocal) throw new Error('local-canned');
       const [gameAiMod, contactsMod] = await Promise.all([
         import('@/lib/games/game-ai'),
         import('@/lib/ios/contacts-store'),
@@ -301,6 +332,22 @@ export async function openDdzInviteCard(
   opts?: { onToast?: (m: string) => void; onBusy?: (b: boolean) => void; app?: 'sms' | 'wx' },
 ): Promise<void> {
   const toast = opts?.onToast ?? ((): void => undefined);
+  // v4.9.104 本地两款（海龟汤/成语接龙）：没有房间概念——点卡直接打开游戏 App
+  if (isLocalGameKind(card.gameKind)) {
+    useUI.getState().switchToApp(gameCardKindAppId(card.gameKind));
+    // 我点 AI 发的邀请卡 = 应约——回一张由我发出的同意卡（同 v4.9.62 联机口径）
+    if (!card.mine) {
+      const meProfile = useOnline.getState().me;
+      const myName = meProfile ? (platformName(meProfile, 'wx') || meProfile.nickname || '我') : '我';
+      const gameName = gameCardKindAppId(card.gameKind) === 'turtlesoup' ? '海龟汤' : '成语接龙';
+      appendLocalGameCard(opts?.app === 'sms' ? 'sms' : 'wx', card.contactId, {
+        gameKind: card.gameKind, roomId: null, contactId: card.contactId,
+        fromName: myName, mine: true, cardType: 'agree', toName: card.fromName,
+        note: `来啦！${gameName}这就开玩，点卡片进游戏~`,
+      });
+    }
+    return;
+  }
   // v4.9.64 卡片自带游戏类型；v4.9.65 扩四款经 game-kinds 注册表（旧卡缺省斗地主——向后兼容）
   const kind: GameKindId = isGameKindId(card.gameKind) ? card.gameKind : 'ddz';
   const appId = gameKindAppId(kind);

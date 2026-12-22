@@ -215,6 +215,7 @@ const BOOT_STEPS = [
  *  cottage/wishlist/gamerecord 三件从 TA 的手机下线（wishlist/gamerecord 同时从机主
  *  主屏退役——registry 删条目；cottage 机主主屏保留） */
 const TA_HIDDEN_APPS = new Set<AppId>([
+  'gamerecord',
   'worldbook', // 世界书
   'memory', // 记忆库
   'appstore', // App Store
@@ -236,7 +237,7 @@ const FRONT_APP_IDS: AppId[][] = [
   ['weather', 'themes', 'browser', 'notes', 'camera', 'photos', 'files', 'calculator'],
   ['reminders', 'recorder', 'calendar', 'clock'],
   ['music', 'wechat', 'meituan', 'couple', 'forum', 'reading', 'taobao', 'jumpjump'],
-  ['tastatus', 'ddz', 'gomoku', 'drawguess', 'undercover'],
+  ['tastatus', 'ddz', 'gomoku', 'drawguess', 'undercover', 'turtlesoup', 'idiom'],
 ];
 /** 第 4 页 = 机主主界面其余 App 全部补位（机主有的 TA 手机里都有；隐藏清单除外） */
 const TAIL_APP_IDS: AppId[] = APPS
@@ -283,6 +284,8 @@ const APP_PEEK_DETAIL: Partial<Record<AppId, string>> = {
   gomoku: '，看了五子棋战绩',
   drawguess: '，看了你画我猜战绩',
   undercover: '，看了谁是卧底战绩',
+  turtlesoup: '，看了海龟汤战绩',
+  idiom: '，看了成语接龙战绩',
 };
 
 // ---------------- 真实聊天读取（宽容解析三端消息） ----------------
@@ -1808,6 +1811,9 @@ export default function PhonePeekApp() {
       case 'gomoku':
       case 'drawguess':
       case 'undercover':
+      // v4.9.104 两款新游戏同走专属战绩页（机主令「查手机接入——TA 的战绩页」）
+      case 'turtlesoup':
+      case 'idiom':
         return <PeekGameRecordPage ctx={ctx} appId={id} title={APP_MAP[id]?.name ?? id} />;
       default: return <PeekGenericAppPage ctx={ctx} appId={id} title={APP_MAP[id]?.name ?? id} />;
     }

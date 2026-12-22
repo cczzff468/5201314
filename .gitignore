@@ -29,3 +29,7 @@ mini-services/im-gateway/local-qq-history.json
 mini-services/im-gateway/local-channel-settings.json
 mini-services/im-gateway/local-memory-*.json
 mini-services/im-qqbot-mcp/local-qq.json
+
+# 本地开发数据库（v4.9.104 沙箱预览生成，不入库）
+dev.db
+prisma/dev.db

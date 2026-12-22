@@ -2342,7 +2342,10 @@ export type AppId =
   | 'drawguess'
   | 'undercover'
   | 'tastatus'
-  | 'phonepeek';
+  | 'phonepeek'
+  | 'turtlesoup'
+  | 'idiom'
+  | 'gamerecord';
 
 export type AppPhase = 'closed' | 'opening' | 'open' | 'closing';
 

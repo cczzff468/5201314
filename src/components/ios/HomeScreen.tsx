@@ -399,7 +399,7 @@ const GRID_GAP_Y = 16;
  *  v9 = widgets-7 的四个新小组件（iCity/日历/表盘时钟/拍立得）改为默认收起不上屏
  *  （用户要求：新添加的小组件不显示；需要时从「+」画廊或主题 App「小组件」界面一键找回）；
  *  世界书 App 纳入第 3 页默认排布；日记/一起听/对话气泡/黑胶/iCity/表盘时钟/拍立得均默认收起 */
-const LAYOUT_VERSION = 12;
+const LAYOUT_VERSION = 13;
 /** 第 1 页 App（用户指定顺序；时钟/天气小组件在其上方；App Store 已移至第 3 页——仍是已移除 App 的唯一恢复入口） */
 const PAGE1_APP_IDS: AppId[] = ['weather', 'themes', 'browser', 'notes', 'camera', 'photos', 'files', 'calculator'];
 /** 第 2 页 App（用户指定顺序；信息卡片/气泡小组件在其上方；音乐/微信移至第 3 页） */
@@ -410,9 +410,14 @@ const PAGE2_APP_IDS: AppId[] = ['reminders', 'recorder', 'calendar', 'clock'];
  *  情侣空间随后纳入页尾（不升版：存量布局同样走「缺失 App 补位」自动上屏））；
  *  拾光小屋自 v12 起迁往第 4 页独立成页（机主指定「把拾光小屋放在第四页」） */
 const PAGE3_APP_IDS: AppId[] = ['music', 'wechat', 'appstore', 'memory', 'worldbook', 'meituan', 'couple', 'forum', 'reading'];
-/** 第 4 页 App（v12：拾光小屋独立成页——机主指定；后续新增 App 的默认补位仍从末页往后找空间；
- *  审核App（账号系统管理员后台）也在第 4 页——仅 admin 可见，非 admin 由渲染层过滤） */
-const PAGE4_APP_IDS: AppId[] = ['cottage', 'review', 'jumpjump', 'ddz', 'gomoku', 'drawguess'];
+/** 第 4 页 App（v12：拾光小屋独立成页——机主指定；v4.9.104 起七款游戏收进「游戏中心」文件夹，
+ *  战绩中心 App 与文件夹同页；审核App（账号系统管理员后台）也在第 4 页——仅 admin 可见，非 admin 由渲染层过滤） */
+const PAGE4_APP_IDS: AppId[] = ['cottage', 'review'];
+/** v4.9.104 机主令「主屏把7款游戏收进一个文件夹」：游戏中心文件夹固定 id（默认布局与迁移共用） */
+const GAME_FOLDER_ID = 'gcenter';
+const GAME_FOLDER_NAME = '游戏中心';
+/** 收进游戏中心文件夹的七款游戏（五联机 + 海龟汤 + 成语接龙） */
+const GAME_FOLDER_APPS: AppId[] = ['jumpjump', 'ddz', 'gomoku', 'drawguess', 'undercover', 'turtlesoup', 'idiom'];
 /** 其余小组件（默认收起不显示：写入 hidden，需要时从「+」画廊/主题小组件页找回；
  *  网易云小组件自 v6 起默认上屏第 3 页，不再收起；
  *  v9 起 widgets-7 的四个新小组件 iCity/表盘时钟/拍立得也默认收起——用户要求新添加的小组件不显示；
@@ -441,9 +446,11 @@ function defaultLayout(): HomeLayout {
         ...PAGE3_APP_IDS.map((id) => ({ kind: 'app' as const, id })),
       ],
       PAGE4_APP_IDS.map((id) => ({ kind: 'app' as const, id })),
+      [{ kind: 'folder' as const, id: GAME_FOLDER_ID }, { kind: 'app' as const, id: 'gamerecord' as AppId}],
     ],
     dock: DOCK_APPS.map((a) => a.id),
     hidden: DEFAULT_HIDDEN_WIDGETS.map(widgetKey),
+    folders: [{ id: GAME_FOLDER_ID, name: GAME_FOLDER_NAME, apps: GAME_FOLDER_APPS }],
   };
 }
 
@@ -535,15 +542,89 @@ function sanitizeLayout(raw: unknown): HomeLayout {
         return f;
       });
     }
-    // 版本号对齐后续通用解析（r 已就地迁移，走下方正常校验路径，返回时带 v=12）
+    // 版本号对齐后续通用解析（r 已就地迁移，走下方正常校验路径；v12 再接力 v12→v13 游戏中心迁移）
+    r.v = 12;
+  }
+  if (typeof r.v === 'number' && r.v === 12 && Array.isArray(r.pages)) {
+    // v12→v13（v4.9.104 机主令「主屏把7款游戏收进一个文件夹」）：七款游戏（跳一跳/斗地主/
+    // 五子棋/你画我猜/谁是卧底/海龟汤/成语接龙）收进「游戏中心」文件夹 + 战绩中心 App 上屏。
+    // 定向迁移：只动这八张牌，其余排布/文件夹/Dock/hidden 原样保留（「图标绝不自动重排」口径不变）；
+    // 机主点名单 → 单上屏：七款游戏与战绩中心从 hidden 放出（同 v11→v12 cottage 口径）。
+    GAME_FOLDER_APPS.forEach((g) => hidden.delete(g));
+    hidden.delete('gamerecord');
+    // ① grid / dock 里摘出七款游戏（记住第一个空出来的槽位——文件夹优先顶在那里）
+    let firstSlotPage = -1;
+    let firstSlotIdx = 0;
+    (r.pages as unknown[][]).forEach((pg, pi) => {
+      if (!Array.isArray(pg)) return;
+      let shift = 0;
+      pg.forEach((t, ti) => {
+        const o = t as { kind?: unknown; id?: unknown } | null;
+        if (o && typeof o === 'object' && o.kind === 'app' && typeof o.id === 'string' && (GAME_FOLDER_APPS as string[]).includes(o.id)) {
+          if (firstSlotPage < 0) { firstSlotPage = pi; firstSlotIdx = ti; }
+          shift += 1;
+        }
+      });
+      if (shift > 0) {
+        (r.pages as unknown[][])[pi] = pg.filter((t) => {
+          const o = t as { kind?: unknown; id?: unknown } | null;
+          return !(o && typeof o === 'object' && o.kind === 'app' && typeof o.id === 'string' && (GAME_FOLDER_APPS as string[]).includes(o.id));
+        });
+      }
+    });
+    if (Array.isArray(r.dock)) r.dock = (r.dock as unknown[]).filter((id) => !(GAME_FOLDER_APPS as string[]).includes(id as string));
+    // ② 已有文件夹：装着 ≥2 款游戏的 → 并入它（保留用户起的名字）；其余文件夹里的游戏移出
+    let targetFolderId: string | null = null;
+    if (Array.isArray(r.folders)) {
+      for (const f of r.folders as unknown[]) {
+        if (!f || typeof f !== 'object') continue;
+        const fo = f as { id?: unknown; apps?: unknown };
+        if (typeof fo.id !== 'string' || targetFolderId) continue;
+        const apps = Array.isArray(fo.apps) ? fo.apps : [];
+        const gamesIn = apps.filter((a) => (GAME_FOLDER_APPS as string[]).includes(a as string));
+        if (gamesIn.length >= 2) {
+          targetFolderId = fo.id;
+          fo.apps = GAME_FOLDER_APPS.slice();
+        }
+      }
+    }
+    if (!targetFolderId) {
+      targetFolderId = GAME_FOLDER_ID;
+      const list = Array.isArray(r.folders) ? (r.folders as unknown[]) : [];
+      list.push({ id: GAME_FOLDER_ID, name: GAME_FOLDER_NAME, apps: GAME_FOLDER_APPS.slice() });
+      r.folders = list;
+    }
+    // ③ 文件夹 tile 上屏：优先顶在第一个被摘走的槽位；没有就放第 4 页
+    const pages = r.pages as unknown[][];
+    if (firstSlotPage >= 0 && Array.isArray(pages[firstSlotPage])) {
+      pages[firstSlotPage].splice(Math.min(firstSlotIdx, pages[firstSlotPage].length), 0, { kind: 'folder', id: targetFolderId });
+    } else {
+      while (pages.length < 4) pages.push([]);
+      pages[3].push({ kind: 'folder', id: targetFolderId });
+    }
+    // ④ 战绩中心 App 紧跟文件夹（新 App 不在旧布局里——直接插入，后续通用解析去重兜底）
+    const fp = pages.findIndex((pg) => Array.isArray(pg) && pg.some((t) => (t as { kind?: unknown; id?: unknown })?.kind === 'folder' && (t as { id?: unknown }).id === targetFolderId));
+    const fi = fp >= 0 ? (pages[fp] as unknown[]).findIndex((t) => (t as { kind?: unknown; id?: unknown })?.kind === 'folder' && (t as { id?: unknown }).id === targetFolderId) : -1;
+    if (fp >= 0 && fi >= 0) {
+      (pages[fp] as unknown[]).splice(fi + 1, 0, { kind: 'app', id: 'gamerecord' as AppId });
+    } else {
+      while (pages.length < 4) pages.push([]);
+      pages[3].push({ kind: 'app', id: 'gamerecord' as AppId });
+    }
     r.v = LAYOUT_VERSION;
-  } else if (layoutVer < LAYOUT_VERSION) {
+  }
+  if (layoutVer < LAYOUT_VERSION && !(typeof r.v === 'number' && r.v >= LAYOUT_VERSION)) {
     const merged = new Set([...def.hidden, ...hidden]);
     merged.delete(widgetKey('netease'));
+    // v13 默认带游戏中心文件夹：整版重置也要把夹带上（hidden 的 App 从夹里剔除；≤1 个解体、tile 一并撤）
+    const folders = (def.folders ?? [])
+      .map((f) => ({ ...f, apps: f.apps.filter((a) => !merged.has(a)) }))
+      .filter((f) => f.apps.length > 1);
+    const liveFolderIds = new Set(folders.map((f) => f.id));
     const pages = def.pages.map((p) =>
-      p.filter((t) => (t.kind === 'widget' ? !merged.has(widgetKey(t.widget)) : t.kind === 'app' ? !merged.has(t.id) : true))
+      p.filter((t) => (t.kind === 'widget' ? !merged.has(widgetKey(t.widget)) : t.kind === 'app' ? !merged.has(t.id) : t.kind === 'folder' ? liveFolderIds.has(t.id) : true))
     );
-    return { v: LAYOUT_VERSION, pages, dock: def.dock, hidden: Array.from(merged) };
+    return { v: LAYOUT_VERSION, pages, dock: def.dock, hidden: Array.from(merged), folders };
   }
 
   const dock: AppId[] = [];

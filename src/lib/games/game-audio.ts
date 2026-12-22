@@ -349,3 +349,73 @@ export function bindBgm(kind: 'ddz' | 'jj' | 'gm' | 'dg'): () => void {
   window.addEventListener(evName, onChange);
   return () => { window.removeEventListener(evName, onChange); stop(); };
 }
+
+// ---------------- 新游戏音效（v4.9.104 海龟汤/成语接龙） ----------------
+
+/** 海龟汤·提问（汤主回应前的神秘短拨——低音弦拨 + 空灵泛音） */
+export function sndSoupAsk(enabled: () => boolean): void {
+  const ctx = gameAudioCtx();
+  if (!ctx || !enabled()) return;
+  const t0 = ctx.currentTime + 0.01;
+  // 低音拨弦（正弦快速衰减 + 微滑）
+  tone(ctx, t0, { freq: 196, slideTo: 168, dur: 0.22, gain: 0.16, type: 'sine' });
+  // 空灵泛音（五度）
+  tone(ctx, t0 + 0.05, { freq: 587, dur: 0.3, gain: 0.05, type: 'sine', attack: 0.04 });
+  // 轻气声（汤面雾气感）
+  noiseBurst(ctx, t0, { dur: 0.18, gain: 0.03, type: 'bandpass', freq: 5200, q: 0.6 });
+}
+
+/** 海龟汤·汤底揭晓（铜锣 + 上行琶音微光——揭晓动画的高光时刻） */
+export function sndSoupReveal(enabled: () => boolean, win: boolean): void {
+  const ctx = gameAudioCtx();
+  if (!ctx || !enabled()) return;
+  const t0 = ctx.currentTime + 0.01;
+  // 铜锣本体（低频轰 + 噪声余韵）
+  tone(ctx, t0, { freq: win ? 220 : 174, slideTo: win ? 208 : 148, dur: 1.5, gain: 0.14, type: 'triangle', attack: 0.004, vibrato: 5 });
+  noiseBurst(ctx, t0, { dur: 1.2, gain: 0.05, type: 'lowpass', freq: 900, sweepTo: 300, attack: 0.01 });
+  if (win) {
+    // 上行微光琶音（胜利揭底）
+    const notes = [523, 659, 784, 1047];
+    notes.forEach((f, i) => tone(ctx, t0 + 0.18 + i * 0.09, { freq: f, dur: 0.34, gain: 0.07, type: 'sine', attack: 0.02 }));
+  } else {
+    // 下行二声（超时/败北的怅然）
+    tone(ctx, t0 + 0.25, { freq: 392, slideTo: 294, dur: 0.5, gain: 0.07, type: 'sine', attack: 0.03 });
+  }
+}
+
+/** 成语接龙·落笔（毛笔触纸：短噪声簇 + 低频叩） */
+export function sndInk(enabled: () => boolean): void {
+  const ctx = gameAudioCtx();
+  if (!ctx || !enabled()) return;
+  const t0 = ctx.currentTime + 0.01;
+  noiseBurst(ctx, t0, { dur: 0.09, gain: 0.09, type: 'bandpass', freq: 2400, q: 1.4, sweepTo: 1100 });
+  tone(ctx, t0 + 0.02, { freq: 240, dur: 0.08, gain: 0.07, type: 'sine' });
+}
+
+/** 成语接龙·连击（随连击数上行的一串风铃音——combo 音阶爬升） */
+export function sndCombo(enabled: () => boolean, combo: number): void {
+  const ctx = gameAudioCtx();
+  if (!ctx || !enabled()) return;
+  const t0 = ctx.currentTime + 0.01;
+  // 五声音阶爬升，combo 每 +1 上移一级（封顶 12 级）
+  const scale = [523, 587, 659, 784, 880, 1047, 1175, 1319, 1568, 1760, 2093, 2349];
+  const n = scale[Math.min(Math.max(combo, 1) - 1, scale.length - 1)];
+  tone(ctx, t0, { freq: n, dur: 0.16, gain: 0.09, type: 'sine', attack: 0.008 });
+  tone(ctx, t0 + 0.05, { freq: n * 1.5, dur: 0.12, gain: 0.035, type: 'sine', attack: 0.01 });
+}
+
+/** 胜利撒花（号角 + 彩纸沙沙 + 高频星尘闪——和 confetti 动效同步） */
+export function sndConfetti(enabled: () => boolean): void {
+  const ctx = gameAudioCtx();
+  if (!ctx || !enabled()) return;
+  const t0 = ctx.currentTime + 0.01;
+  // 号角（既有 fanfare 语义，轻量版两声）
+  tone(ctx, t0, { freq: 523, dur: 0.18, gain: 0.1, type: 'sawtooth' });
+  tone(ctx, t0 + 0.16, { freq: 659, dur: 0.22, gain: 0.1, type: 'sawtooth' });
+  tone(ctx, t0 + 0.34, { freq: 784, dur: 0.3, gain: 0.1, type: 'sawtooth' });
+  // 彩纸沙沙（高通噪声簇）
+  noiseBurst(ctx, t0 + 0.3, { dur: 0.5, gain: 0.06, type: 'highpass', freq: 3200 });
+  noiseBurst(ctx, t0 + 0.55, { dur: 0.3, gain: 0.04, type: 'highpass', freq: 5000 });
+  // 星尘闪（高频随机三连）
+  [1, 2, 3].forEach((i) => tone(ctx, t0 + 0.35 + i * 0.12, { freq: 1760 + i * 233, dur: 0.1, gain: 0.035, type: 'sine', attack: 0.005 }));
+}

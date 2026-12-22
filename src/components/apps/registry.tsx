@@ -40,6 +40,8 @@ import {
   Star,
   Trophy,
   Smartphone,
+  PenLine,
+  Soup,
   } from 'lucide-react';
 import type { AppId, IconStyle } from '@/lib/ios/store';
 import { selectResolvedTheme, useSettings, useSystemDark } from '@/lib/ios/store';
@@ -134,6 +136,11 @@ const GomokuApp = dynamic(() => import('./gomoku'), { ssr: false, loading: () =>
 const DrawGuessApp = dynamic(() => import('./draw-guess'), { ssr: false, loading: () => <AppSplash appId="drawguess" /> });
 // v4.9.70 新游戏「谁是卧底」（愿望清单/战绩两 App 已按 v4.9.91 机主令删除）
 const UndercoverApp = dynamic(() => import('./undercover'), { ssr: false, loading: () => <AppSplash appId="undercover" /> });
+// v4.9.104 两款新游戏：海龟汤 / 成语接龙（单机 + AI 汤主/接龙 AI）
+const TurtleSoupApp = dynamic(() => import('./turtlesoup'), { ssr: false, loading: () => <AppSplash appId="turtlesoup" /> });
+const IdiomSolitaireApp = dynamic(() => import('./idiom-solitaire'), { ssr: false, loading: () => <AppSplash appId="idiom" /> });
+// v4.9.104 战绩中心回归（v4.9.91 退役，本轮机主令重新接入——含两款新游戏记档/总积分/排行榜）
+const GameRecordApp = dynamic(() => import('./game-record'), { ssr: false, loading: () => <AppSplash appId="gamerecord" /> });
 const PhonePeekApp = dynamic(() => import('./phone-peek/PhonePeekApp'), { ssr: false, loading: () => <AppSplash appId="phonepeek" /> });
 // v132 联机：真实用户社交（好友/建群拉 AI/联机红包/一起听）
 
@@ -630,6 +637,32 @@ const APP_DEFS: AppDef[] = [
     fullBleedTop: true,
   },
   {
+    id: 'turtlesoup',
+    name: '海龟汤',
+    image: '/icons/turtlesoup.png',
+    glyph: <Soup className={GLYPH_CLASS} strokeWidth={GLYPH_STROKE} />,
+    component: TurtleSoupApp,
+    // 深夜汤馆渐变从物理屏顶铺起（状态栏浮在汤色上）；顶栏自带 pt-[54px] 避让
+    fullBleedTop: true,
+  },
+  {
+    id: 'idiom',
+    name: '成语接龙',
+    image: '/icons/idiom.png',
+    glyph: <PenLine className={GLYPH_CLASS} strokeWidth={GLYPH_STROKE} />,
+    component: IdiomSolitaireApp,
+    // 米黄宣纸渐变从物理屏顶铺起；顶栏自带 pt-[54px] 避让
+    fullBleedTop: true,
+  },
+  {
+    // v4.9.104 战绩中心（v4.9.91 退役的本机战绩 App 回归升级：七游戏记档/总积分/排行榜）
+    id: 'gamerecord',
+    name: '战绩中心',
+    image: '/icons/gamerecord.png',
+    glyph: <Trophy className={GLYPH_CLASS} strokeWidth={GLYPH_STROKE} />,
+    component: GameRecordApp,
+  },
+  {
     id: 'phonepeek',
     name: '查手机',
     image: '/icons/phonepeek.png',
@@ -819,6 +852,9 @@ const APP_IMPORTERS: Record<AppId, () => Promise<unknown>> = {
   gomoku: () => import('./gomoku'),
   drawguess: () => import('./draw-guess'),
   undercover: () => import('./undercover'),
+  turtlesoup: () => import('./turtlesoup'),
+  idiom: () => import('./idiom-solitaire'),
+  gamerecord: () => import('./game-record'),
   phonepeek: () => import('./phone-peek/PhonePeekApp'),
 };
 

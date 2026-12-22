@@ -7,7 +7,7 @@
  */
 import type { ApiConfig } from '@/lib/ios/store';
 import { useSettings } from '@/lib/ios/store';
-import { gameKindName, type GameKindId } from '@/lib/games/game-kinds';
+import { gameCardKindName, type GameCardKind, type GameKindId } from '@/lib/games/game-kinds';
 // v4.9.70 斗地主 LLM 出牌：复用纯 TS 引擎的牌型/比牌判定做「返回牌硬校验」
 // （LLM→校验→兜底→上桌 链路的第一道闸），ddz.ts 无反向依赖、无循环导入
 import { beats, cardRank, cardsText, classify, type CardId, type MoveShape } from '@/lib/games/ddz';
@@ -270,10 +270,10 @@ export interface GameInvitePersonaLite {
 
 export async function gameInviteLine(
   who: GameInvitePersonaLite,
-  gameKind: GameKindId,
+  gameKind: GameCardKind,
   opts: { playedBefore: boolean; ownerName?: string },
 ): Promise<string> {
-  const game = gameKindName(gameKind);
+  const game = gameCardKindName(gameKind);
   const owner = (opts.ownerName || '').trim() || '我';
   const memBlock = who.localCharId ? memChatRecallBlock(who.localCharId, 'wx', `${game} 邀请 一起玩`) : '';
   const personaText = [

@@ -4,6 +4,41 @@
 
 ---
 
+Task ID: 155
+Agent: 主控 Agent（Z.ai Code）
+Task: v4.9.104 两款新游戏（海龟汤/成语接龙）全链路上桌 + 战绩中心回归升级 + 游戏中心文件夹 + 专属邀请卡面 + 查手机接入 + 音效动效打磨（机主令全清单）
+
+Work Log:
+- 【新游戏·海龟汤（AppId 'turtlesoup'）】
+  - 题库：新 src/lib/games/turtlesoup.ts——内置 84 道汤（本格推理/灵异脑洞/悬疑惊悚/浪漫甜汤 四类各 21 道），每道含汤面/汤底/难度 1~3★/提示 2 条/离线判定词（yes=问到答「是」、no=答「不是」、keys=汤底核心词供猜底比对）；抽题避开最近玩过的 8 道（localStorage turtlesoup-recent-v1）——没配 API 也常换常新（机主令「题库扩容」）。
+  - 玩法：与「汤主」是非问答（配 API → LLM 汤主按汤面+汤底+关键事实自由应答，callSoupLlm 三级兜底复刻 game-ai 口径；没配/挂了 → 离线关键词判定秒答）；提示 2 条（每条扣 3 分）；猜汤底（经典 2 次、60 秒模式猜错扣 5 秒）；经典模式 + 60 秒极速挑战两档（机主令「更多模式-60 秒限时挑战」）。
+  - 揭晓动画（机主令「揭晓动画/超时的汤底揭晓动效」）：终局全屏揭盖——锅盖旋开飞出 + 蒸汽三缕 + 汤底卡逐段浮现（CSS 分段延时进场）；答对金色光圈 + 撒花彩纸 + 号角，超时/猜错冷灰收场，四种结局文案（猜中/时间到/两次猜偏/主动揭底）。
+  - LLM 降级加固：soupAiReady 改「apiKey 非空才算已配置」（默认模板 baseUrl/model 不再误判）+ 失败缓存（一次全链路失败 10 分钟直接走本地汤主，实测空配置从 30s+ 卡顿变秒答）+ 三级超时 45s→15s。
+- 【新游戏·成语接龙（AppId 'idiom'）】
+  - 词库：新 src/lib/games/idiom-data.ts——1693 条成语（释义+出处，拼音 pinyin-pro 运行时生成不占包体）+ src/lib/games/idiom.ts 逻辑层。
+  - 四种模式（机主令「更多模式」）：经典对决（同音接龙 · 双方 3 血）/ 60 秒限时挑战（solo 连击拼分）/ 无淘汰积分赛（10 回合比 AI 总分，错误只扣 2 分不淘汰）/ 首尾字同接（同字相接 · 更难 · 双倍分）。
+  - 释义卡（机主令「成语释义卡」）：每接上一个成语，链上自动浮出「成语 + 拼音 + 释义 + 出处」卡（淡入进场，点按展开全文）——边玩边学。
+  - 错题本（机主令「错题本」）：接错（词库里没有/没接上）自动收录（idiom-wrongbook-v1，24h 同词去重）；首页错题本入口带数量角标 → 底部 Sheet 翻卡复习（点开看拼音释义错因）+ 清空。
+  - AI 对手：按首字索引应答（尾字同字起头优先 → 同音兜底），带失误率与「认输」（掉血+重起词+我方 +3）；连击 combo 音阶爬升（sndCombo 五声音阶随连击上行）。
+- 【战绩中心回归升级（机主令「战绩中心接入」）】
+  - v4.9.91 退役的战绩 App 以 AppId 'gamerecord' 回归：新 src/components/apps/game-record.tsx——七款游戏记档（五联机 + 海龟汤 + 成语接龙，recordGameResult kind 扩 'turtlesoup'/'idiom'）+ 总积分/场次/胜场/胜率总览 + 分游戏统计（两款新游戏各有专属小徽：海龟汤 Soup 蓝/成语接龙 PenLine 朱红）+ 新增「玩家排行榜」（gameLeaderboard 按玩家聚合总积分：我 + 对局里出现过的 AI/好友/路人，前三金银铜 + 机主行金染高亮，最多 12 行）+ 对局流水 80 条（沿用旧版口径）。
+- 【游戏中心文件夹（机主令「主屏把 7 款游戏收进一个文件夹」）】
+  - HomeScreen 布局 v12→v13 定向迁移：七款游戏（跳一跳/斗地主/五子棋/你画我猜/谁是卧底/海龟汤/成语接龙）从 grid/Dock/其它文件夹摘出收进「游戏中心」文件夹（固定 id 'gcenter'），文件夹 tile 优先顶在第一个被摘走的槽位（没有就放第 4 页）；战绩中心 App 紧跟文件夹上屏；已有文件夹装着 ≥2 款游戏的并入原夹（保留用户起的名）；hidden 里的七款游戏与战绩中心按机主令点名放出；默认布局同步（第 4 页 = 拾光小屋 + 审核 + 游戏中心夹 + 战绩中心）；整版重置分支补 folders 透传（旧版不带文件夹 tile 的回归）。v11→v12 拾光小屋迁移原样保留接力。
+- 【邀请卡专属卡面（机主令「海龟汤/成语接龙现在的卡面还是通用款」）】
+  - game-invite-card.tsx：两款新游戏不再用通用 cove 房间卡——海龟汤「深夜汤馆」卡（深蓝径向渐变 + 汤锅 SVG + 三缕动画蒸汽 + 金字 COVE·汤馆 + 「进店喝汤」金按钮）与成语接龙「宣纸墨宝」卡（米黄宣纸 + 淡格线 + 大字「接龙」笔触阴影 + 虚线首字「一」+ 朱印 + 斜置毛笔 + 「执笔开局」朱红按钮）；GameInviteCardVisual.gameKind 放宽为 GameCardKind（联机五款 + 本地两款）。
+  - game-invite.ts：LocalGameCardData.gameKind 放宽；openDdzInviteCard 前置本地分支（点卡直接 switchToApp 开游戏 + 应约回「同意卡」）；maybeGameAutoInvite 关键词池（海龟汤|喝汤|推理|解谜 / 接龙|成语）与记忆池扩两款——AI 好友会主动约这两款新游戏（机主令「AI 主动聊这两款新游戏」）；CANNED_INVITE 扩两款（老玩家/新玩家各两套）。
+  - 聊天两侧卡渲染放行本地 kind（wx chat-page / sms chat 原回落 'ddz' 的分支扩放行）；新组件 local-game-invite-sheet.tsx：两款游戏首页「邀请好友」弹层（列微信 AI 好友 → 点一位落卡进该会话）。
+- 【查手机接入（机主令「TA 的战绩页」）】
+  - phone-peek pages.tsx GAME_SCENE 扩两款：海龟汤「深夜汤馆」场景（汤锅+蒸汽+大问号+金字，bg 深蓝渐变/暗色/accent 金）与成语接龙「宣纸墨宝」场景（大字接龙+虚线「一」+朱印+毛笔，bg 米黄/亮色/accent 朱红），各配贴人设副题与战绩数据条（按联系人哈希稳定）；PhonePeekApp renderSub 放行两款同走 PeekGameRecordPage 专属战绩页；PEEK_APP_HINTS/PEEK_APP_NAMES 扩两款（TA 的汤名对局/连击战况按人设生成）；TA 主屏第 4 页七游戏同屏；APP_PEEK_DETAIL 补「看了海龟汤/成语接龙战绩」行动日志；战绩中心（机主侧 App）进 TA_HIDDEN_APPS 不上 TA 主屏。
+- 【音效动效打磨（机主令「汤面揭晓、成语连击、胜利撒花」）】
+  - game-audio.ts 扩五枚：sndSoupAsk（提问神秘拨弦+气声）/ sndSoupReveal（揭底铜锣+上行微光琶音·胜/下行二声·负）/ sndInk（毛笔触纸噪声簇）/ sndCombo（五声音阶随连击爬升）/ sndConfetti（胜利号角+彩纸沙沙+星尘闪）；全部过 gameSoundAllOn 总开关 + 各游戏独立开关（ts-sound/idm-sound，默认开）。
+  - 新 confetti-burst.tsx：60 片彩纸随机色/轨迹/旋转全 CSS 动画撒花（3.4s 自落，pointer-events-none），海龟汤答对/接龙胜利共用。
+- 【注册与基建】registry APP_DEFS/APP_IMPORTERS 扩三 App（turtlesoup/idiom 走 fullBleedTop 沉浸顶，图标 image 用 AI 生成 256×256：深夜汤碗/宣纸印章）+ appstore TAGLINES/CATEGORY/GROUPS（热门游戏扩两款 + 新「游戏工具」分组上架战绩中心）+ store.ts AppId 联合 + app-version bump 4.9.104 带八条更新说明。
+[验证] tsc --noEmit 0 错 + eslint（新增/改动 13 文件）0 错 + 沙箱真浏览器全链路实测：注册账号 → 主屏 v13 迁移（第 4 页游戏中心文件夹 7 款游戏 + 战绩中心图标在位）→ 文件夹点开两新游戏图标 → 海龟汤（浪漫甜汤开局/离线汤主秒答/揭底动画全屏/战绩落库 kind=turtlesoup）→ 成语接龙（AI 起词强词夺理/接理屈词穷→AI 接穷凶极恶/错词自动进错题本/三条命输光终局结算/释义卡拼音释义在）→ 战绩中心（排行榜「我（机主）」+「接龙AI」两行/两款新游戏徽章统计在/流水 note 带模式）+ VLM 三图目检（揭晓/对局/接龙）无文字截断遮挡（右下桌宠为全站既有装饰非产品缺陷）；空 API 配置下 LLM 失败降级实测从 30s+ 卡顿修复为秒答。
+[本地预览] dev server 常驻 3000 端口（DATABASE_URL 指本地 dev.db，.gitignore 补 dev.db/prisma/dev.db 不入库）。
+
+---
+
 Task ID: 154
 Agent: 主控 Agent（Z.ai Code）
 Task: v4.9.31 机主令四件套：群聊长按菜单与普通联系人一致（置顶/不显示/删除，AI 群+联机群）+ 登录界面「名字变账号」两段文案删除 + 邀请码「显示可用却注册失败」排查加固 + 邮箱发信应用内配置（堵任何人改任何人的密码漏洞）；与并行会话 v152/v153 远程变基合并（本版顺延 4.9.31）

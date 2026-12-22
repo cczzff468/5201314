@@ -8,7 +8,7 @@
  * 这里是五游戏聚合的本地战绩流水。
  */
 
-export type RecordGameKind = 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess' | 'undercover';
+export type RecordGameKind = 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess' | 'undercover' | 'turtlesoup' | 'idiom';
 
 export interface GameRecordPlayer {
   name: string;
@@ -94,10 +94,61 @@ export function gameRecordStats(list: GameRecord[]): GameRecordStats {
     cur.bestRank = Math.min(cur.bestRank, r.rank);
     map.set(r.kind, cur);
   }
-  const order: RecordGameKind[] = ['jumpjump', 'ddz', 'gomoku', 'drawguess', 'undercover'];
+  const order: RecordGameKind[] = ['jumpjump', 'ddz', 'gomoku', 'drawguess', 'undercover', 'turtlesoup', 'idiom'];
   const byKind = order.filter((k) => map.has(k)).map((k) => ({ kind: k, ...map.get(k)! }));
   return { games, wins, winRate: games > 0 ? Math.round((wins / games) * 100) : 0, points, byKind };
 }
+
+// ---------------- 排行榜（战绩中心：按玩家聚合总积分） ----------------
+
+export interface LeaderRow {
+  /** 玩家名（机主记为「我」） */
+  name: string;
+  /** 头像（机主无头像用空） */
+  avatar?: string;
+  points: number;
+  games: number;
+  wins: number;
+  /** 是否机主本人 */
+  me?: boolean;
+}
+
+/** 机主在战绩里的显示名（可在组件层覆盖；这里固定「我」） */
+const ME_NAME = '我';
+
+/** 聚合排行榜：机主 + 出现过的对局玩家（AI 路人/联系人），按总积分降序 */
+export function gameLeaderboard(list: GameRecord[]): LeaderRow[] {
+  const map = new Map<string, LeaderRow>();
+  const bump = (name: string, avatar: string | undefined, delta: number, win: boolean, me: boolean): void => {
+    const key = me ? ME_NAME : name;
+    const cur = map.get(key) ?? { name: key, avatar, points: 0, games: 0, wins: 0, me };
+    cur.points += Number.isFinite(delta) ? delta : 0;
+    cur.games += 1;
+    if (win) cur.wins += 1;
+    if (!cur.avatar && avatar) cur.avatar = avatar;
+    map.set(key, cur);
+  };
+  for (const r of list) {
+    bump(ME_NAME, undefined, r.delta, r.outcome === 'win', true);
+    for (const p of r.players ?? []) {
+      const n = (p.name ?? '').trim() || '路人';
+      if (n === ME_NAME) continue;
+      bump(n, p.avatar, 0, false, false);
+    }
+  }
+  return Array.from(map.values()).sort((a, b) => b.points - a.points || b.games - a.games).slice(0, 12);
+}
+
+/** 新游戏类别中文名（records 侧的本地映射——game-kinds 的注册表在线上五游戏之外） */
+export const RECORD_KIND_NAME: Record<RecordGameKind, string> = {
+  jumpjump: '跳一跳',
+  ddz: '斗地主',
+  gomoku: '五子棋',
+  drawguess: '你画我猜',
+  undercover: '谁是卧底',
+  turtlesoup: '海龟汤',
+  idiom: '成语接龙',
+};
 
 // ---------------- v4.9.76 全局游戏音效总开关 ----------------
 /** 设置页一处控全场：off → 五款游戏（含真心话大冒险）全静音；各游戏自己的细开关仍管自己 */

@@ -5490,8 +5490,10 @@ export function ChatPage({
                   {/* v4.9.64 机主令「游戏邀请卡片变成微信小程序分享卡样式」：白卡+预览区+立即加入，
                       与联机侧 GameInviteCardView 同款；oid 联机镜像卡用默认文案 */}
                   <GameInviteCardView
-                    gameKind={/* v4.9.75 tsc 收口：isGameKindId 守卫在真分支里被重算 TS 认不出——显式 as GameKindId（守卫保证成立） */
-                      (isGameKindId(m.gamecard?.gameKind ?? m.oidGameKind) ? (m.gamecard?.gameKind ?? m.oidGameKind) as GameKindId : 'ddz')}
+                    gameKind={/* v4.9.75 tsc 收口：isGameKindId 守卫在真分支里被重算 TS 认不出——显式 as GameKindId（守卫保证成立）；
+                        v4.9.104 本地两款（海龟汤/成语接龙）卡走专属卡面——放行本地 kind */
+                      (isGameKindId(m.gamecard?.gameKind ?? m.oidGameKind) ? (m.gamecard?.gameKind ?? m.oidGameKind) as GameKindId
+                        : (m.gamecard?.gameKind === 'turtlesoup' || m.gamecard?.gameKind === 'idiom') ? m.gamecard.gameKind : 'ddz')}
                     cardType={m.gamecard?.cardType === 'agree' ? 'agree' : 'invite'}
                     fromName={m.gamecard?.fromName ?? ''}
                     toName={m.gamecard?.toName ?? ''}

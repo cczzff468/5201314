@@ -4883,7 +4883,9 @@ function ChatView({
                       {/* v4.9.64 机主令「游戏邀请卡片变成微信小程序分享卡样式」：白卡+预览区+立即加入，
                           与微信侧 GameInviteCardView 同款；SMS 宽 228 */}
                       <GameInviteCardView
-                        gameKind={isGameKindId(m.gamecard.gameKind) ? m.gamecard.gameKind : 'ddz'}
+                        gameKind={/* v4.9.104 本地两款（海龟汤/成语接龙）卡走专属卡面 */
+                          (isGameKindId(m.gamecard.gameKind) ? m.gamecard.gameKind
+                            : (m.gamecard.gameKind === 'turtlesoup' || m.gamecard.gameKind === 'idiom') ? m.gamecard.gameKind : 'ddz')}
                         cardType={m.gamecard.cardType === 'agree' ? 'agree' : 'invite'}
                         fromName={m.gamecard.fromName}
                         toName={m.gamecard.toName}

@@ -5092,6 +5092,67 @@ function UndercoverScene() {
   );
 }
 
+/** 海龟汤：深夜汤馆——汤锅 + 三缕蒸汽 + 大问号 + 金字招牌（v4.9.104 新游戏） */
+function TurtleSoupScene() {
+  return (
+    <div className="relative h-[168px] w-full select-none overflow-hidden rounded-[22px]" aria-hidden="true">
+      <span className="absolute left-[26px] top-[14px] rotate-[-10deg] text-[24px] font-black text-white/20">?</span>
+      <span className="absolute right-[30px] top-[40px] rotate-[12deg] text-[15px] font-black text-white/15">?</span>
+      <svg viewBox="0 0 320 168" className="h-full w-full">
+        <defs>
+          <linearGradient id="peek-ts-pot" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stopColor="#3b4d78" />
+            <stop offset="100%" stopColor="#1a2338" />
+          </linearGradient>
+        </defs>
+        <path d="M118 44 C114 34 120 28 116 18" stroke="#ffffff" strokeWidth="2.5" strokeLinecap="round" fill="none" opacity="0.55" />
+        <path d="M136 46 C142 36 132 30 138 20" stroke="#ffffff" strokeWidth="2.5" strokeLinecap="round" fill="none" opacity="0.45" />
+        <path d="M152 44 C148 38 156 32 150 24" stroke="#ffffff" strokeWidth="2.2" strokeLinecap="round" fill="none" opacity="0.4" />
+        <ellipse cx="132" cy="106" rx="42" ry="5" fill="#00000044" />
+        <path d="M92 84 C92 110 106 118 132 118 C158 118 172 110 172 84 Z" fill="url(#peek-ts-pot)" stroke="#8f9cb8" strokeWidth="1.2" />
+        <ellipse cx="132" cy="87" rx="37" ry="4" fill="#ffd76b" opacity="0.9" />
+        <rect x="100" y="74" width="64" height="9" rx="4.5" fill="#a8b4cc" />
+        <rect x="89" y="87" width="9" height="4" rx="2" fill="#8f9cb8" />
+        <rect x="166" y="87" width="9" height="4" rx="2" fill="#8f9cb8" />
+        <text x="240" y="66" fontSize="34" fontWeight="900" fill="#ffd76b" opacity="0.92" textAnchor="middle">?</text>
+        <text x="240" y="94" fontSize="11" fontWeight="700" fill="#bfc9e8" textAnchor="middle">汤底是什么？</text>
+      </svg>
+      <span className="absolute bottom-[10px] right-[14px] rounded-full bg-[#ffd76b]/18 px-2.5 py-1 text-[10.5px] font-bold text-[#ffd76b]">
+        本周揭底 6 锅
+      </span>
+    </div>
+  );
+}
+
+/** 成语接龙：宣纸墨宝——大字「接龙」+ 虚线首字 + 朱印 + 毛笔（v4.9.104 新游戏） */
+function IdiomScene() {
+  return (
+    <div className="relative h-[168px] w-full select-none overflow-hidden rounded-[22px]" aria-hidden="true">
+      <svg viewBox="0 0 320 168" className="h-full w-full">
+        <rect x="0" y="0" width="320" height="168" fill="#f7f1e3" />
+        {Array.from({ length: 9 }, (_, i) => (
+          <line key={'v' + i} x1={32 * (i + 1)} y1="0" x2={32 * (i + 1)} y2="168" stroke="#8a6d3b" strokeWidth="0.6" opacity="0.14" />
+        ))}
+        {Array.from({ length: 5 }, (_, i) => (
+          <line key={'h' + i} x1="0" y1={34 * (i + 1)} x2="320" y2={34 * (i + 1)} stroke="#8a6d3b" strokeWidth="0.6" opacity="0.14" />
+        ))}
+        <text x="132" y="96" fontSize="52" fontWeight="900" fill="#2b2620" textAnchor="middle" opacity="0.92">接龙</text>
+        <rect x="52" y="58" width="42" height="42" rx="10" fill="none" stroke="#b03a2e" strokeWidth="2" strokeDasharray="5 5" opacity="0.75" />
+        <text x="73" y="88" fontSize="24" fontWeight="900" fill="#b03a2e" textAnchor="middle">一</text>
+        <rect x="238" y="104" width="34" height="34" rx="6" fill="#b03a2e" transform="rotate(8 255 121)" />
+        <text x="255" y="122" fontSize="9" fontWeight="900" fill="#f7f1e3" textAnchor="middle" transform="rotate(8 255 121)">连胜</text>
+        <g transform="rotate(26 250 50)">
+          <rect x="246" y="14" width="7" height="44" rx="3" fill="#8a5a22" />
+          <path d="M249.5 58 C252 66 252 72 249.5 82 C247 72 247 66 249.5 58 Z" fill="#2b2620" />
+        </g>
+      </svg>
+      <span className="absolute bottom-[10px] left-[14px] rounded-full bg-[#b03a2e]/10 px-2.5 py-1 text-[10.5px] font-bold text-[#8a2a1e]">
+        连击 x9 · 势如破竹
+      </span>
+    </div>
+  );
+}
+
 /** 游戏专属界面配置：bg 页面底渐变 / dark 整体深色字 / chrome 强调文字色 / accent 数据强调色 /
  *  sub 副题（沿用 v4.9.92 文案口径）/ stats 战绩数据条（按联系人+游戏哈希稳定取值） */
 const GAME_SCENE: Record<
@@ -5163,6 +5224,31 @@ const GAME_SCENE: Record<
       { label: '当卧底', value: `${H(11, 6, 19)} 次` },
       { label: '藏到决赛', value: `${H(13, 2, 9)} 次` },
       { label: '猜词王', value: `${H(17, 3, 15)} 次` },
+    ],
+  },
+  // v4.9.104 两款新游戏（机主令「查手机接入——TA 的战绩页」）
+  turtlesoup: {
+    bg: 'linear-gradient(180deg,#232f4d 0%,#1a2338 55%,#12172a 100%)',
+    dark: true,
+    accent: '#ffd76b',
+    sub: '深夜汤馆的常客 · 一锅一锅揭开真相',
+    scene: <TurtleSoupScene />,
+    stats: (H) => [
+      { label: '本周揭底', value: `${H(11, 3, 16)} 锅` },
+      { label: '累计提问', value: `${H(13, 40, 320)} 次` },
+      { label: '最快猜中', value: `${H(17, 3, 15)} 分钟` },
+    ],
+  },
+  idiom: {
+    bg: 'linear-gradient(180deg,#f7f1e3 0%,#efe6d2 55%,#e6dabf 100%)',
+    dark: false,
+    accent: '#b03a2e',
+    sub: '词库越接越厚 · TA 的连击都在这',
+    scene: <IdiomScene />,
+    stats: (H) => [
+      { label: '接过成语', value: `${H(11, 120, 980)} 条` },
+      { label: '最高连击', value: `x${H(13, 4, 18)}` },
+      { label: '错题本', value: `${H(17, 2, 26)} 词` },
     ],
   },
 };

@@ -490,6 +490,8 @@ export const PEEK_APP_HINTS: Record<string, string> = {
   gomoku: 'TA 的五子棋战绩：title=对局，text=和谁下/胜负（和机主下故意让了三子还是输了），when=时间',
   drawguess: 'TA 的你画我猜战绩：title=画过的词，text=名场面（机主把西瓜画成地雷/TA 一笔就猜中），when=时间',
   undercover: 'TA 的谁是卧底战绩：title=对局与身份，text=战况（TA 当卧底藏到最后一轮/被机主一眼看穿），when=时间',
+  turtlesoup: 'TA 的海龟汤战绩：title=汤名（如雨夜的出租车），text=对局（问了多少个问题猜中/被机主抢先揭底），when=时间',
+  idiom: 'TA 的成语接龙战绩：title=对局模式与连击，text=战况（最高连击/被机主的「一」字头难住/错题本又厚了），when=时间',
   wishlist: 'TA 的愿望清单：title=愿望，text=想和机主一起做的事（想去看海/想养一只猫），tag=期待中/已实现',
 };
 
