@@ -835,60 +835,111 @@ export function pickSoup(cat: SoupCat): SoupPuzzle {
 // ---------------- 离线判定（没配 API 的「本地汤主」） ----------------
 
 /** 离线汤主应答：问题命中关键词表 → 是/不是/无关（带口吻变体） */
-export function soupJudgeOffline(p: SoupPuzzle, question: string): { text: string; kind: 'yes' | 'no' | 'irrel' | 'deflect' } {
+export function soupJudgeOffline(p: SoupPuzzle, question: string): { text: string; kind: SoupVerdict } {
   const q = question.trim();
-  if (!q) return { text: '汤主看了你一眼……先想好再问吧。', kind: 'deflect' };
+  if (!q || q.length < 4) return { text: '无法回答', kind: 'cant' };
   if (/汤底|答案|真相|结局|直接告诉我|谜底/.test(q)) {
-    return { text: '汤底要自己推理哦，这锅汤我不能直接端给你。', kind: 'deflect' };
+    return { text: '无法回答', kind: 'cant' };
   }
-  if (p.yes.some((k) => q.includes(k))) {
-    const flavors = ['是。', '是的，方向对了。', '嗯……是。', '是，你抓住了什么。'];
-    return { text: flavors[Math.floor(Math.random() * flavors.length)], kind: 'yes' };
+  // 问句不像是非题（没有问号/是不是/有没有等标志）→ 无法回答
+  if (!/[?？]$|是不是|是不是|对不对|有没有|是否|难道|是…吗|是.{0,12}吗/.test(q)) {
+    return { text: '无法回答', kind: 'cant' };
   }
-  if (p.no.some((k) => q.includes(k))) {
-    const flavors = ['不是。', '不是，想歪了。', '不是哦。', '不——这条路不通。'];
-    return { text: flavors[Math.floor(Math.random() * flavors.length)], kind: 'no' };
-  }
-  const irrel = ['与此无关。', '无关，再想想。', '这一点不重要。', '汤主摇了摇头——无关。'];
-  return { text: irrel[Math.floor(Math.random() * irrel.length)], kind: 'irrel' };
+  if (p.yes.some((k) => q.includes(k))) return { text: '是', kind: 'yes' };
+  if (p.no.some((k) => q.includes(k))) return { text: '不是', kind: 'no' };
+  return { text: '无关', kind: 'irrel' };
 }
 
-/** 猜底比对（离线）：汤底核心词命中任意一个即算猜中 */
-export function soupGuessHit(p: SoupPuzzle, guess: string): boolean {
+/** 裁判四判：是 / 不是 / 无关 / 无法回答 */
+export type SoupVerdict = 'yes' | 'no' | 'irrel' | 'cant';
+
+export const SOUP_VERDICT_LABEL: Record<SoupVerdict, string> = {
+  yes: '是',
+  no: '不是',
+  irrel: '无关',
+  cant: '无法回答',
+};
+
+/** 猜底判定三档：正确 / 部分正确 / 再想想 */
+export type SoupGuessLevel = 'correct' | 'partial' | 'retry';
+
+/** 猜底比对（离线）：核心词全命中或多命中=正确；命中部分=部分正确；全偏=再想想 */
+export function soupGuessHit(p: SoupPuzzle, guess: string): SoupGuessLevel {
   const g = (guess ?? '').trim();
-  if (g.length < 4) return false; // 太短不可能是认真的汤底
-  return p.keys.some((k) => g.includes(k));
+  if (g.length < 4) return 'retry';
+  const hits = p.keys.filter((k) => g.includes(k)).length;
+  if (p.keys.length <= 2) return hits >= 1 ? 'correct' : 'retry';
+  if (hits >= Math.ceil(p.keys.length / 2)) return 'correct';
+  if (hits >= 1) return 'partial';
+  return 'retry';
 }
 
-// ---------------- LLM 汤主（配了 API 才走；失败回落离线） ----------------
+// ---------------- LLM 裁判（配了 API 才走；失败回落离线） ----------------
 
 import type { ApiConfig } from '@/lib/ios/store';
 import { useSettings } from '@/lib/ios/store';
 
-/** 汤主 system 提示（拿汤面+汤底当「上帝视角」） */
+/** 裁判 system 提示（严格四判：只输出 是/不是/无关/无法回答，不剧透） */
 export function soupMasterSystem(p: SoupPuzzle, catName: string): string {
   return [
-    `你是一场「海龟汤」推理游戏的汤主（DM）。玩家只能向你提是非题（能用是/不是/与此无关回答的问题），你据实回答，绝不主动泄底。`,
-    `风格：神秘、简短、略带氛围感，每次回答不超过 40 字。玩家问的如果是开放式问题，引导他拆成是非题。`,
-    `只输出你对这一问的回答本身（不要复述问题、不要解释规则）。`,
+    `你是海龟汤推理游戏的 AI 裁判。玩家向你提出一个问题，你对照汤底严格判断，只输出以下四个词之一，绝不输出任何其他内容：`,
+    `「是」——问题涉及汤底关键事实，且事实为肯定；`,
+    `「不是」——问题涉及汤底关键事实，且事实为否定；`,
+    `「无关」——问题与真相无关；`,
+    `「无法回答」——问题模糊、信息不足，或不属于是非题。`,
+    `判定要严格：绝不剧透、绝不解释、绝不复述问题、绝不输出标点或多余文字。`,
     ``,
     `本场题目（${catName}）：`,
     `【汤面】${p.face}`,
     `【汤底（只有你知道）】${p.truth}`,
-    `【关键事实】${p.yes.join('、')}`,
-    `【与汤底无关的方向】${p.no.join('、')}`,
+    `【关键事实（答「是」的方向）】${p.yes.join('、')}`,
+    `【与汤底无关的方向（答「不是/无关」）】${p.no.join('、')}`,
   ].join('\n');
 }
 
-/** 猜底判定的 system 提示 */
+/** 猜底判定 system 提示（三档：正确/部分正确/再想想） */
 export function soupJudgeSystem(p: SoupPuzzle): string {
   return [
-    `你是海龟汤游戏的判定员。玩家会给出他对汤底的猜测，你只回答一个字：「对」或「错」。`,
-    `判定标准：玩家描述与汤底的核心情节一致（细节可有出入），答对；完全跑偏，答错。`,
-    `只输出「对」或「错」。`,
+    `你是海龟汤推理游戏的 AI 裁判。玩家给出他对汤底的猜测，你对照汤底判断，只输出以下三个词之一，绝不输出任何其他内容：`,
+    `「正确」——与汤底核心情节一致（细节可有出入）；`,
+    `「部分正确」——命中部分核心要素，但遗漏或偏离了关键点；`,
+    `「再想想」——完全偏离真相。`,
+    `绝不剧透、绝不解释、绝不复述猜测内容。`,
     ``,
     `【汤底】${p.truth}`,
+    `【核心要素】${p.keys.join('、')}`,
   ].join('\n');
+}
+
+/** LLM 回答 → 四判归类（解析失败返回 null，走离线兜底） */
+export function soupParseVerdict(text: string): SoupVerdict | null {
+  const t = (text ?? '').trim();
+  if (!t) return null;
+  if (/无法回答|答不了|无法判断|不能回答/.test(t)) return 'cant';
+  if (/^无关|与此无关|^不关|无关$/m.test(t)) return 'irrel';
+  // 「是」的判定要放在「不是」之后检查，避免「不是」被先截胡
+  if (t.includes('不是')) return 'no';
+  if (/(^|[^\p{L}])是($|[^\p{L}])|是的|对的|正确|是。/u.test(t)) return 'yes';
+  if (/(^|[^\p{L}])不($|[^\p{L}])|不对|错误|否/u.test(t)) return 'no';
+  return null;
+}
+
+/** LLM 猜底回答 → 三档归类（解析失败返回 null） */
+export function soupParseGuess(text: string): SoupGuessLevel | null {
+  const t = (text ?? '').trim();
+  if (!t) return null;
+  if (/部分正确|部分对|接近|差不多/.test(t)) return 'partial';
+  if (/正确|答对|猜对|完全正确|^对$|^对$/m.test(t)) return 'correct';
+  if (/再想想|不对|错误|偏离|还差|继续想/.test(t)) return 'retry';
+  return null;
+}
+
+/** 推理要点：提示 + 关键事实词（揭晓后展示） */
+export function soupReasoningPoints(p: SoupPuzzle): string[] {
+  const pts: string[] = [];
+  for (const h of p.hints ?? []) pts.push(h);
+  if (p.keys?.length) pts.push(`关键词：${p.keys.join(' · ')}`);
+  return pts;
 }
 
 /** 客户端调 LLM（服务端代理 → 浏览器直连 → forceSdk 三级兜底；全挂返回空串） */
@@ -956,4 +1007,20 @@ export function soupScore(p: SoupPuzzle, asked: number, hintsUsed: number, timed
   const base = p.diff * 5;
   const penalty = hintsUsed * 3 + Math.max(0, asked - 10) + (timedMode ? 0 : 0);
   return Math.max(3, base - penalty);
+}
+
+/** 用时格式化：秒 → 「3分24秒」/「47秒」 */
+export function soupFormatTime(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  if (s < 60) return `${s} 秒`;
+  return `${Math.floor(s / 60)} 分 ${s % 60} 秒`;
+}
+
+/** 结算评价：按提问数/提示数/用时给称号（赢局才有称号） */
+export function soupRating(asked: number, hintsUsed: number, seconds: number): { grade: string; label: string } {
+  if (asked <= 8 && hintsUsed === 0) return { grade: 'S', label: '神级侦探 · 几乎不问就破案' };
+  if (asked <= 12 && hintsUsed <= 1) return { grade: 'A', label: '推理高手 · 问得又少又准' };
+  if (asked <= 18 || seconds <= 90) return { grade: 'B', label: '渐入佳境 · 真相近在眼前' };
+  if (asked <= 30) return { grade: 'C', label: '坚持不懈 · 水落石出' };
+  return { grade: 'D', label: '抽丝剥茧 · 一步一个脚印' };
 }
