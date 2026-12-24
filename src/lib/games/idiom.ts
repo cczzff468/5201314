@@ -217,13 +217,16 @@ export function clearWrongBook(): void {
 
 // ---------------- 模式与计分 ----------------
 
-export type IdiomMode = 'classic' | 'speed60' | 'points' | 'samechar';
+export type IdiomMode = 'classic' | 'speed60' | 'points' | 'samechar' | 'wordcards';
 
+/** 词卡组句（v4.9.105 第二轮机主令「放进词语接龙里面」——成语接龙第 5 模式，实现在 wordcards.tsx） */
+type WordCardsStub = 0;
 export const IDIOM_MODES: { id: IdiomMode; name: string; desc: string; emoji: string; grad: string }[] = [
   { id: 'classic', name: '经典模式', desc: '同音接龙 · 3 次失误机会 · 无限畅玩', emoji: '🧡', grad: 'from-[#f59e0b] to-[#d97706]' },
   { id: 'speed60', name: '60秒限时挑战', desc: '限时 60 秒 · 连击越多分越高', emoji: '⏱️', grad: 'from-[#ef4444] to-[#b91c1c]' },
   { id: 'points', name: '无淘汰积分赛', desc: '对局 AI 十回合 · 错误只扣分不淘汰', emoji: '🏁', grad: 'from-[#10b981] to-[#047857]' },
   { id: 'samechar', name: '首尾字同接', desc: '必须同字相接（更难）· 高分加倍', emoji: '🔗', grad: 'from-[#6366f1] to-[#3730a3]' },
+  { id: 'wordcards', name: '词卡组句', desc: '拼字成句 · 轮流填 · 邀 AI 牌友投票', emoji: '🃏', grad: 'from-[#3ba05f] to-[#2e7d4f]' },
 ];
 
 /** 计分：基础 2 分 + 连击加成（每 3 连多 +1）；同字模式双倍 */

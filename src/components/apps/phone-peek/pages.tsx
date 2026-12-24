@@ -83,8 +83,7 @@ import {
 import { PeekAvatar } from './peek-avatar';
 import { generateCharacterPhoto, imgGenConfigReady } from '@/lib/imggen';
 import { kvGet, kvSet } from '@/lib/ios/idb-kv';
-import { selectResolvedTheme, useSettings, useSystemDark, useUI, type AppId, type IconStyle } from '@/lib/ios/store';
-import { pushOnlineIslandCard } from '@/lib/ios/island-notify';
+import { selectResolvedTheme, useSettings, useSystemDark, type AppId, type IconStyle } from '@/lib/ios/store';
 import { avatarFor, type ContactRecord } from '@/lib/contacts';
 import {
   GroupCard, MainRow, RowIcon, SectionLabel,
@@ -874,24 +873,6 @@ export function PeekWxPage({ ctx, realMsgs }: { ctx: PeekPageCtx; realMsgs: Real
               persistLive(s.peerKey, merged);
               return { ...m, [s.key]: merged };
             });
-            /* 机主令「查手机 AI 发消息要弹窗——跟普通消息的弹窗一样，灵动岛弹窗」：
-             * AI 亲友回复到达即从灵动岛弹出同款通知卡（正在看查手机时不弹——iOS 前台语义，
-             * 与机主微信一致）；点卡片直接打开查手机 App 追进那部手机 */
-            try {
-              const watchingPeek = useUI.getState().activeApp === 'phonepeek';
-              const preview = reply.msgs.join('，').replace(/\s+/g, ' ').slice(0, 90);
-              if (!watchingPeek && preview) {
-                pushOnlineIslandCard({
-                  app: 'wechat',
-                  title: s.remark ? `${s.remark}（TA的微信）` : s.name,
-                  body: preview,
-                  avatar: s.avatar,
-                  onActivate: () => {
-                    try { useUI.getState().switchToApp('phonepeek'); } catch { /* 跳转失败静默 */ }
-                  },
-                });
-              }
-            } catch { /* 通知绝不影响聊天 */ }
           }
         } catch (err) {
           showToast(err instanceof Error ? err.message : '消息好像没发出去');

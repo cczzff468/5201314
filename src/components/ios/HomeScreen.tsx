@@ -417,7 +417,7 @@ const PAGE4_APP_IDS: AppId[] = ['cottage', 'review'];
 const GAME_FOLDER_ID = 'gcenter';
 const GAME_FOLDER_NAME = '游戏中心';
 /** 收进游戏中心文件夹的七款游戏（五联机 + 海龟汤 + 成语接龙） */
-const GAME_FOLDER_APPS: AppId[] = ['jumpjump', 'ddz', 'gomoku', 'drawguess', 'undercover', 'turtlesoup', 'idiom', 'wordcards'];
+const GAME_FOLDER_APPS: AppId[] = ['jumpjump', 'ddz', 'gomoku', 'drawguess', 'undercover', 'turtlesoup', 'idiom'];
 /** 其余小组件（默认收起不显示：写入 hidden，需要时从「+」画廊/主题小组件页找回；
  *  网易云小组件自 v6 起默认上屏第 3 页，不再收起；
  *  v9 起 widgets-7 的四个新小组件 iCity/表盘时钟/拍立得也默认收起——用户要求新添加的小组件不显示；

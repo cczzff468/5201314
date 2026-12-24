@@ -11,16 +11,17 @@
  * - 终局记档战绩中心（kind='idiom'，note 带模式）。
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronLeft, Heart, Send, Timer, Volume2, VolumeX, X } from 'lucide-react';
+import { BookMarked, BookOpen, ChevronLeft, GraduationCap, Heart, Layers, Mail, PenLine, Repeat, Send, Swords, Timer, Trophy, Volume2, VolumeX, X } from 'lucide-react';
 import { useUI, useSettings } from '@/lib/ios/store';
 import { recordGameResult } from '@/lib/games/records';
 import { sndCombo, sndConfetti, sndInk } from '@/lib/games/game-audio';
 import { gameSoundAllOn } from '@/lib/games/records';
 import {
   IDIOM_COUNT, IDIOM_MODES, aiFreshStart, aiIdiomReply, checkIdiom, comboLabel, clearWrongBook,
-  idiomOf, idiomScore, loadWrongBook, pyWord, pushWrong, type IdiomMode, type WrongEntry,
+  idiomOf, idiomScore, loadWrongBook, pyWord, pushWrong, removeWrong, type IdiomMode, type WrongEntry,
 } from '@/lib/games/idiom';
 import { ConfettiBurst } from './confetti-burst';
+import WordCardsGameView from './wordcards';
 import { IdiomInviteSheet } from './local-game-invite-sheet';
 
 interface ChainEntry {
@@ -35,6 +36,14 @@ interface ChainEntry {
 }
 
 const SOUND_KEY = 'idm-sound';
+/** 模式图标（lucide——机主令「图标不要 emoji」） */
+const MODE_ICON: Partial<Record<IdiomMode, typeof PenLine>> = {
+  classic: PenLine,
+  speed60: Timer,
+  points: Trophy,
+  samechar: Layers,
+  wordcards: Swords,
+};
 const soundOn = (): boolean => {
   try { return window.localStorage.getItem(SOUND_KEY) !== '0'; } catch { return true; }
 };
@@ -93,7 +102,9 @@ export default function IdiomSolitaireApp() {
   const closeApp = useUI((s) => s.closeApp);
   const switchToApp = useUI((s) => s.switchToApp);
   const profile = useSettings((s) => s.profile);
-  const [phase, setPhase] = useState<'home' | 'play'>('home');
+
+  /** home=模式首页 / play=接龙对局 / cards=词卡组句模式 / wrongbook=错题本独立页 */
+  const [phase, setPhase] = useState<'home' | 'play' | 'cards' | 'wrongbook'>('home');
   const [mode, setMode] = useState<IdiomMode>('classic');
   const [entries, setEntries] = useState<ChainEntry[]>([]);
   const [input, setInput] = useState('');
@@ -113,9 +124,10 @@ export default function IdiomSolitaireApp() {
   const [end, setEnd] = useState<{ open: boolean; win: boolean; reason: string } | null>(null);
   const [burst, setBurst] = useState(0);
   const [inviteOpen, setInviteOpen] = useState(false);
-  const [wrongOpen, setWrongOpen] = useState(false);
   const [wrongList, setWrongList] = useState<WrongEntry[]>([]);
   const [revealWrong, setRevealWrong] = useState<string | null>(null);
+  /** 错题本翻卡复习：当前复习的词条下标（null=未在复习） */
+  const [flashIdx, setFlashIdx] = useState<number | null>(null);
   const [wrongPy, setWrongPy] = useState<Record<string, string>>({});
   const [expanded, setExpanded] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -143,6 +155,11 @@ export default function IdiomSolitaireApp() {
 
   // ---------------- 开局 ----------------
   const startGame = useCallback((m: IdiomMode) => {
+    if (m === 'wordcards') {
+      setMode('wordcards');
+      setPhase('cards');
+      return;
+    }
     endedRef.current = false;
     setMode(m);
     setEntries([]);
@@ -292,6 +309,139 @@ export default function IdiomSolitaireApp() {
     }, 850 + Math.random() * 500);
   }, [input, busyAi, end, lastWord, combo, pushEntry, gate, showToast, endGame]);
 
+  // ================= 错题本独立页（机主令「错题本要单独的界面，功能再完善」） =================
+  if (phase === 'wrongbook') {
+    const wrongCount = wrongList.length;
+    const flashcard = flashIdx !== null && flashIdx < wrongList.length ? wrongList[flashIdx] : null;
+    return (
+      <div className="idm-paper relative flex h-full w-full flex-col overflow-hidden text-[#2b2620] dark:text-[#e8e2d5]">
+        {/* 顶栏 */}
+        <div className="flex shrink-0 items-center gap-2 px-3 pb-2 pt-[54px]">
+          <button type="button" onClick={() => { setFlashIdx(null); setPhase('home'); }} aria-label="返回成语接龙首页" className="grid h-9 w-9 place-items-center rounded-full border-2 border-[#2b2620] bg-white transition active:scale-95 dark:border-white/25 dark:bg-white/12">
+            <ChevronLeft className="h-5 w-5" strokeWidth={2.4} />
+          </button>
+          <div className="min-w-0 flex-1 text-center">
+            <p className="text-[16px] font-black">错题本</p>
+            <p className="text-[10.5px] font-bold text-[#2b2620]/50 dark:text-[#e8e2d5]/50">接错的自动收录 · 点词卡翻面看释义</p>
+          </div>
+          <span className="grid h-9 w-9 place-items-center rounded-full bg-white/70 dark:bg-white/10">
+            <BookOpen className="h-4.5 w-4.5 text-[#A0522D]" strokeWidth={2.2} />
+          </span>
+        </div>
+
+        <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto px-4 pb-8">
+          {/* 统计卡 + 翻卡复习入口 */}
+          <div className="mt-2 flex items-center justify-between rounded-2xl border-2 border-[#C9A96A] bg-[#F5E6C4] px-4 py-3">
+            <div className="text-center">
+              <p className="text-[20px] font-black leading-none">{wrongCount}</p>
+              <p className="mt-0.5 text-[10px] font-bold text-[#2b2620]/50">收录词条</p>
+            </div>
+            <div className="h-8 w-px bg-[#C9A96A]" />
+            <div className="min-w-0 flex-1 px-3">
+              <p className="text-[11px] font-bold leading-relaxed text-[#2b2620]/60 dark:text-[#e8e2d5]/60">翻卡复习：先看词想意思，再点卡翻面对答案；词条右侧 ✕ 可单条删。</p>
+            </div>
+            <button
+              type="button"
+              data-testid="idm-wrongbook-review"
+              disabled={wrongCount === 0}
+              onClick={() => { setRevealWrong(null); setFlashIdx(0); }}
+              className="shrink-0 rounded-full border-2 border-[#2b2620] bg-[#F5C86E] px-3.5 py-2 text-[12px] font-black text-[#5b4212] shadow-[2px_2px_0_rgba(43,38,32,0.7)] transition active:scale-95 active:shadow-none disabled:opacity-40"
+            >
+              翻卡复习
+            </button>
+          </div>
+
+          {wrongCount === 0 ? (
+            <div className="mt-8 flex flex-col items-center gap-2 py-10">
+              <span className="grid h-16 w-16 place-items-center rounded-full border-2 border-dashed border-[#C9A96A]"><BookMarked className="h-7 w-7 text-[#C9A96A]" strokeWidth={2} /></span>
+              <p className="text-[13px] font-bold text-[#2b2620]/50">还没有接错过——保持！</p>
+              <p className="text-[11px] font-bold text-[#2b2620]/35">接错的词会自动收进来复习</p>
+            </div>
+          ) : (
+            <div className="mt-3 flex flex-col gap-2">
+              {wrongList.map((x) => {
+                const e = idiomOf(x.w);
+                const open = revealWrong === x.w;
+                return (
+                  <div key={x.w + x.at} className="rounded-2xl border-2 border-[#C9A96A]/70 bg-white/85" data-testid="idm-wrong-item">
+                    <div className="flex items-center gap-2 px-3.5 py-3">
+                      <button type="button" data-testid={`idm-wrong-def-${x.w}`} onClick={() => { setRevealWrong(open ? null : x.w); if (!open && e && !wrongPy[x.w]) void pyWord(x.w).then((py) => setWrongPy((m) => ({ ...m, [x.w]: py }))); }} className="min-w-0 flex-1 text-left">
+                        <p className="text-[15px] font-black">{x.w}</p>
+                        <p className="mt-0.5 text-[10px] font-bold text-[#c0392b]">{x.reason === 'unknown' ? '词库里没有' : `没接上「${x.expect ?? ''}」`}</p>
+                      </button>
+                      <button type="button" aria-label={`删除 ${x.w}`} onClick={() => { removeWrong(x.w); showToast('已从错题本移除'); }} className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-black/5 dark:bg-white/10">
+                        <X className="h-3.5 w-3.5" strokeWidth={2.4} />
+                      </button>
+                    </div>
+                    {open && (
+                      <div className="border-t border-black/8 px-3.5 py-2.5 dark:border-white/10">
+                        {e ? (
+                          <>
+                            <p className="text-[12px] font-bold text-[#2b2620]/70 dark:text-[#e8e2d5]/70">{wrongPy[x.w] ?? ''}</p>
+                            <p className="mt-1 text-[12.5px] leading-relaxed">{e.m}</p>
+                            {e.s && <p className="mt-1 text-[11px] text-[#2b2620]/55 dark:text-[#e8e2d5]/55">—— {e.s}</p>}
+                          </>
+                        ) : (
+                          <p className="text-[12px] text-[#2b2620]/60">词库里还没有这个词的词条</p>
+                        )}
+                        <span data-testid="idm-wrong-py" className="sr-only">{wrongPy[x.w] ?? ''}</span>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {wrongCount > 0 && (
+            <button type="button" onClick={() => { clearWrongBook(); setWrongList([]); showToast('错题本已清空'); }} className="mt-4 w-full rounded-full border-2 border-[#c0392b]/60 bg-white/85 py-2.5 text-[13px] font-bold text-[#c0392b] transition active:scale-95">
+              清空错题本
+            </button>
+          )}
+        </div>
+
+        {/* 翻卡复习（全屏遮罩：先看词，点卡翻面对答案，再下一个） */}
+        {flashcard && (
+          <div className="fixed inset-0 z-[86] grid place-items-center bg-black/45 backdrop-blur-[3px]" onClick={() => setFlashIdx(null)}>
+            <div className="w-[86%] max-w-[320px]" onClick={(ev) => ev.stopPropagation()} data-testid="idm-flashcard">
+              <div className="relative min-h-[190px] rounded-3xl border-[2.5px] border-[#2b2620] bg-white p-5 shadow-[4px_4px_0_rgba(43,38,32,0.8)]">
+                <button type="button" aria-label="退出复习" onClick={() => setFlashIdx(null)} className="absolute right-3 top-3 grid h-7 w-7 place-items-center rounded-full bg-black/5"><X className="h-3.5 w-3.5" strokeWidth={2.4} /></button>
+                <p className="text-[11px] font-bold text-[#2b2620]/40">翻卡复习 {(flashIdx ?? 0) + 1} / {wrongList.length}</p>
+                <p className="mt-6 text-center text-[30px] font-black tracking-wide">{flashcard.w}</p>
+                {revealWrong === flashcard.w ? (
+                  <div className="mt-4 border-t border-black/10 pt-3">
+                    <p className="text-center text-[12px] font-bold text-[#2b2620]/60">{wrongPy[flashcard.w] ?? ''}</p>
+                    <p className="mt-1.5 text-center text-[13px] leading-relaxed">{idiomOf(flashcard.w)?.m ?? '词库里还没有这个词的词条'}</p>
+                  </div>
+                ) : (
+                  <p className="mt-6 text-center text-[11.5px] font-bold text-[#2b2620]/35">先想一想意思，再点卡片翻面对答案</p>
+                )}
+                <div className="mt-5 flex gap-2">
+                  <button type="button" onClick={() => { const n = ((flashIdx ?? 0) - 1 + wrongList.length) % wrongList.length; setRevealWrong(null); setFlashIdx(n); }} className="flex-1 rounded-full border-2 border-[#2b2620]/20 bg-white py-2 text-[13px] font-bold text-[#2b2620]/70 transition active:scale-95">上一个</button>
+                  <button type="button" data-testid="idm-flashcard-flip" onClick={() => { if (revealWrong === flashcard.w) { const n = ((flashIdx ?? 0) + 1) % wrongList.length; setRevealWrong(null); setFlashIdx(n); } else { setRevealWrong(flashcard.w); if (!wrongPy[flashcard.w]) void pyWord(flashcard.w).then((py) => setWrongPy((m) => ({ ...m, [flashcard.w]: py }))); } }} className="flex-1 rounded-full border-2 border-[#2b2620] bg-[#F5C86E] py-2 text-[13px] font-black text-[#5b4212] shadow-[2px_2px_0_rgba(43,38,32,0.7)] transition active:scale-95 active:shadow-none">
+                    {revealWrong === flashcard.w ? '下一个' : '翻面'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {toast && <Toast text={toast} dark />}
+        <style>{idiomCss}</style>
+      </div>
+    );
+  }
+
+  // ================= 词卡组句模式（v4.9.105 第二轮机主令：并入成语接龙） =================
+  if (phase === 'cards') {
+    return (
+      <div className="idm-paper relative flex h-full w-full flex-col overflow-hidden text-[#2b2620] dark:text-[#e8e2d5]">
+        <WordCardsGameView onExit={() => { setPhase('home'); setMode('classic'); }} />
+      </div>
+    );
+  }
+
   // ================= 首页 =================
   if (phase === 'home') {
     const wrongCount = wrongList.length;
@@ -324,84 +474,35 @@ export default function IdiomSolitaireApp() {
             内置 {IDIOM_COUNT} 条成语词库（释义 + 出处）<br />接上一个自动浮出「拼音 · 释义」卡
           </p>
 
-          {/* 模式 */}
+          {/* 模式（手账奶油黄卡 + lucide 图标——机主令「图标不要 emoji」） */}
           <div className="mt-5 grid grid-cols-2 gap-2.5">
-            {IDIOM_MODES.map((m) => (
-              <button key={m.id} type="button" data-testid={`idm-mode-${m.id}`} onClick={() => startGame(m.id)} className={`rounded-2xl bg-gradient-to-br ${m.grad} p-3.5 text-left text-white shadow-lg ring-1 ring-white/25 transition active:scale-[0.97]`}>
-                <p className="text-[14px] font-bold">{m.emoji} {m.name}</p>
-                <p className="mt-1 text-[10.5px] leading-tight text-white/80">{m.desc}</p>
-              </button>
-            ))}
+            {IDIOM_MODES.map((m) => {
+              const Icon = MODE_ICON[m.id] ?? BookMarked;
+              return (
+                <button key={m.id} type="button" data-testid={`idm-mode-${m.id}`} onClick={() => startGame(m.id)} className="rounded-2xl border-2 border-[#2b2620] bg-[#F5E6C4] p-3.5 text-left shadow-[2px_2px_0_rgba(43,38,32,0.7)] transition active:scale-[0.97] active:shadow-none">
+                  <p className="flex items-center gap-1.5 text-[13.5px] font-black text-[#2b2620]"><Icon className="h-4 w-4 text-[#A0522D]" strokeWidth={2.3} />{m.name}</p>
+                  <p className="mt-1 text-[10.5px] font-bold leading-tight text-[#2b2620]/55">{m.desc}</p>
+                </button>
+              );
+            })}
           </div>
 
           {/* 错题本 / 战绩 / 邀请 */}
           <div className="mt-5 flex gap-2.5">
-            <button type="button" data-testid="idm-wrongbook" onClick={() => { setWrongList(loadWrongBook()); setWrongOpen(true); }} className="relative flex-1 rounded-full bg-[#2b2620]/8 px-4 py-2.5 text-[12.5px] font-bold ring-1 ring-black/10 dark:bg-white/10 dark:ring-white/15 transition active:scale-[0.97]">
-              📕 错题本{wrongCount > 0 && <span className="ml-1 rounded-full bg-[#c0392b] px-1.5 py-0.5 text-[10px] font-black text-white">{wrongCount}</span>}
+            <button type="button" data-testid="idm-wrongbook" onClick={() => { setWrongList(loadWrongBook()); setPhase('wrongbook'); }} className="relative flex-1 rounded-full border-2 border-[#2b2620] bg-[#F5C86E] px-4 py-2.5 text-[12.5px] font-black text-[#5b4212] shadow-[2px_2px_0_rgba(43,38,32,0.6)] transition active:scale-[0.97] active:shadow-none">
+              <BookMarked className="mr-1 inline h-3.5 w-3.5" strokeWidth={2.2} />错题本{wrongCount > 0 && <span className="ml-1 rounded-full bg-[#c0392b] px-1.5 py-0.5 text-[10px] font-black text-white">{wrongCount}</span>}
             </button>
-            <button type="button" onClick={() => switchToApp('gamerecord')} className="flex-1 rounded-full bg-[#2b2620]/8 px-4 py-2.5 text-[12.5px] font-bold ring-1 ring-black/10 dark:bg-white/10 dark:ring-white/15 transition active:scale-[0.97]">
-              🏆 战绩中心
+            <button type="button" onClick={() => switchToApp('gamerecord')} className="flex-1 rounded-full border-2 border-[#2b2620]/20 bg-white/80 px-4 py-2.5 text-[12.5px] font-black text-[#2b2620]/75 transition active:scale-[0.97]">
+              <Trophy className="mr-1 inline h-3.5 w-3.5 text-[#C88A18]" strokeWidth={2.2} />战绩中心
             </button>
-            <button type="button" data-testid="idm-invite" onClick={() => setInviteOpen(true)} className="flex-1 rounded-full bg-[#2b2620]/8 px-4 py-2.5 text-[12.5px] font-bold ring-1 ring-black/10 dark:bg-white/10 dark:ring-white/15 transition active:scale-[0.97]">
-              💌 邀请好友
+            <button type="button" data-testid="idm-invite" onClick={() => setInviteOpen(true)} className="flex-1 rounded-full border-2 border-[#2b2620]/20 bg-white/80 px-4 py-2.5 text-[12.5px] font-black text-[#2b2620]/75 transition active:scale-[0.97]">
+              <Mail className="mr-1 inline h-3.5 w-3.5 text-[#C88A18]" strokeWidth={2.2} />邀请好友
             </button>
           </div>
         </div>
 
         <IdiomInviteSheet open={inviteOpen} onClose={() => setInviteOpen(false)} onToast={showToast} />
 
-        {/* 错题本弹层 */}
-        {wrongOpen && (
-          <div className="fixed inset-0 z-[85] flex items-end justify-center bg-black/45 backdrop-blur-[2px]" onClick={() => setWrongOpen(false)}>
-            <div className="max-h-[70vh] w-full max-w-[420px] rounded-t-3xl bg-[#f7f1e3] px-4 pb-[max(16px,env(safe-area-inset-bottom))] pt-4 ring-1 ring-black/10 dark:bg-[#26211a] dark:ring-white/10" onClick={(e) => e.stopPropagation()} data-testid="idm-wrongbook-sheet">
-              <div className="flex items-center justify-between">
-                <p className="text-[15px] font-black">错题本 · 接错的自动收录</p>
-                <button type="button" aria-label="关闭错题本" onClick={() => setWrongOpen(false)} className="grid h-8 w-8 place-items-center rounded-full bg-black/8 dark:bg-white/10"><X className="h-4 w-4" /></button>
-              </div>
-              <div className="no-scrollbar mt-2 max-h-[52vh] overflow-y-auto">
-                {wrongList.length === 0 ? (
-                  <p className="py-10 text-center text-[12.5px] text-[#2b2620]/60 dark:text-[#e8e2d5]/60">还没有接错过——保持！<br />接错的词会自动收进来复习</p>
-                ) : (
-                  <div className="flex flex-col gap-1.5">
-                    {wrongList.map((x) => {
-                      const e = idiomOf(x.w);
-                      const open = revealWrong === x.w;
-                      const expand = (): void => {
-                        setRevealWrong(open ? null : x.w);
-                        if (!open && e && !wrongPy[x.w]) {
-                          void pyWord(x.w).then((py) => setWrongPy((m) => ({ ...m, [x.w]: py })));
-                        }
-                      };
-                      return (
-                        <button key={x.w + x.at} type="button" onClick={expand} className="rounded-2xl bg-white/80 px-3.5 py-3 text-left ring-1 ring-black/8 dark:bg-white/8 dark:ring-white/10">
-                          <div className="flex items-center justify-between">
-                            <p className="text-[15px] font-black">{x.w}</p>
-                            <span className="text-[10px] font-bold text-[#c0392b]">{x.reason === 'unknown' ? '词库里没有' : `没接上「${x.expect ?? ''}」`}</span>
-                          </div>
-                          {open && (e ? (
-                            <div className="mt-2 border-t border-black/8 pt-2 dark:border-white/10">
-                              <p className="text-[12px] font-bold text-[#2b2620]/70 dark:text-[#e8e2d5]/70">{wrongPy[x.w] ?? ''}</p>
-                              <p className="mt-1 text-[12.5px] leading-relaxed">{e.m}</p>
-                              {e.s && <p className="mt-1 text-[11px] text-[#2b2620]/55 dark:text-[#e8e2d5]/55">—— {e.s}</p>}
-                            </div>
-                          ) : (
-                            <p className="mt-2 text-[12px] text-[#2b2620]/60 dark:text-[#e8e2d5]/60">词库里还没有这个词的词条</p>
-                          ))}
-                          <span data-testid="idm-wrong-py" className="sr-only">{wrongPy[x.w] ?? ''}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-              {wrongList.length > 0 && (
-                <button type="button" onClick={() => { clearWrongBook(); setWrongList([]); showToast('错题本已清空'); }} className="mt-3 w-full rounded-full bg-[#c0392b]/90 py-2.5 text-[13px] font-bold text-white transition active:scale-95">
-                  清空错题本
-                </button>
-              )}
-            </div>
-          </div>
-        )}
 
         {toast && <Toast text={toast} dark />}
         <style>{idiomCss}</style>
@@ -417,7 +518,7 @@ export default function IdiomSolitaireApp() {
       <InkMark />
       {/* 顶栏 */}
       <div className="flex shrink-0 items-center gap-2 px-3 pb-1.5 pt-[54px]">
-        <button type="button" onClick={() => { setPhase('home'); setEnd(null); }} aria-label="返回成语接龙首页" className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-white ring-2 ring-[#2b2620] transition active:scale-95 dark:bg-white/12 dark:ring-white/25">
+        <button type="button" onClick={() => { setPhase(mode === 'wordcards' ? 'cards' : 'home'); setEnd(null); }} aria-label="返回成语接龙首页" className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-white ring-2 ring-[#2b2620] transition active:scale-95 dark:bg-white/12 dark:ring-white/25">
           <ChevronLeft className="h-5 w-5" strokeWidth={2.4} />
         </button>
         <div className="min-w-0 flex-1 text-center">

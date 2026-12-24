@@ -161,7 +161,7 @@ export function wcSentenceScore(sentence: string): number {
   return 10 + n * 2;
 }
 
-import { soupAiReady } from './turtlesoup';
+import { callSoupLlm, soupAiReady } from './turtlesoup';
 
 /** AI 裁判可用性（与海龟汤同源：settings 里配了 API 且近期没挂） */
 export function wcAiReady(): boolean {
@@ -170,4 +170,87 @@ export function wcAiReady(): boolean {
   } catch {
     return false;
   }
+}
+
+// ---------------- LLM 牌局（机主令：每局开头生成词语 + AI 牌友按人设组句/投票/聊天） ----------------
+
+/** 用 LLM 现生成一局字牌（机主令「不要内置词语，每局开头生成」；失败回落内置模板发牌） */
+export async function wcGenerateRound(handSize = 8): Promise<RoundDeal | null> {
+  const sys = [
+    `你在主持「词卡组句」游戏。随机想一批适合拼句的常用汉字（能拼出搞笑/日常/吐槽的通顺句子），只输出一个 JSON（禁止代码块、禁止解释）：`,
+    `{"chars": ["字","字",...恰好 ${handSize} 个汉字], "sample": "用这批字能拼出的一句示例"}`,
+    `要求：字要日常高频、两两可组合；不要生僻字。`,
+  ].join('\n');
+  let out = '';
+  try {
+    out = await callSoupLlm([{ role: 'system', content: sys }, { role: 'user', content: `发 ${handSize} 张字牌。` }]);
+  } catch { return null; }
+  if (!out) return null;
+  try {
+    const m = out.match(/\{[\s\S]*\}/);
+    if (!m) return null;
+    const o = JSON.parse(m[0]) as { chars?: unknown };
+    const chars = Array.isArray(o.chars)
+      ? (o.chars as unknown[]).map((x) => String(x).trim()).filter((x) => x.length === 1 && /[一-龥]/.test(x)).slice(0, 12)
+      : [];
+    if (chars.length < 4) return null;
+    // 生成牌也要可解：把示例句与两三条备用句当目标（离线判定/ AI 组句兜底用）
+    const sample = typeof (o as { sample?: unknown }).sample === 'string' ? String((o as { sample: string }).sample).slice(0, 30) : '';
+    const targets = [...(sample ? [sample] : []), ...SENTENCE_BANK.filter((s) => s.split('').every((ch) => chars.includes(ch)))].slice(0, 3);
+    const cards: CardItem[] = [...chars, ...PUNCT_POOL.slice(0, 1)].map((ch) => ({
+      id: cid(),
+      ch,
+      type: /[一-龥]/.test(ch) ? 'word' : 'punct',
+    }));
+    for (let i = cards.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [cards[i], cards[j]] = [cards[j], cards[i]];
+    }
+    return { cards, targets };
+  } catch { return null; }
+}
+
+/** AI 牌友组句的 system（人设 + 手牌约束；只输出句子本身） */
+export function wcBuildSystem(personaPrompt: string, playerName: string, chars: string[]): string {
+  return [
+    personaPrompt,
+    ``,
+    `你们正在玩「词卡组句」：轮到「${playerName}」拼句子。手牌汉字：${chars.join('、')}。`,
+    `你要从中挑字（每个字最多用一次，可用可不用），拼一句通顺、符合你性格口吻的话（5-9 个字最佳）。`,
+    `只输出拼好的句子本身（可以带最多 1 个标点），禁止解释、禁止输出其他内容。`,
+  ].join('\n');
+}
+
+/** AI 牌友投票的 system（人设 + 判定；只输出 赞成/反对） */
+export function wcVoteSystem(personaPrompt: string, builderName: string, sentence: string): string {
+  return [
+    personaPrompt,
+    ``,
+    `你们正在玩「词卡组句」，${builderName} 拼出的句子是：「${sentence}」。`,
+    `你判断这句话是否通顺（语法自然、语义说得通）。只输出「赞成」或「反对」，绝不输出其他内容。`,
+  ].join('\n');
+}
+
+/** AI 牌友聊天的 system（人设 + 牌局上下文） */
+export function wcChatSystem(personaPrompt: string, gameContext: string): string {
+  return [
+    personaPrompt,
+    ``,
+    `你们正在一起玩「词卡组句」游戏，当前牌局：${gameContext}`,
+    `以你的性格口吻简短回话（15 字内最好，可以调侃牌局）。只输出回话内容。`,
+  ].join('\n');
+}
+
+/** 校验 AI 组的句子只用了手牌里的字（每个字至多用一次）且 ≥2 个汉字；不合格返回 null */
+export function wcValidateAiBuild(sentence: string, chars: string[]): string | null {
+  const s = (sentence ?? '').replace(/[\s]/g, '');
+  const hanzi = s.replace(/[^一-鿿]/g, '');
+  if (hanzi.length < 2 || hanzi.length > 10) return null;
+  const pool = [...chars];
+  for (const ch of hanzi) {
+    const i = pool.indexOf(ch);
+    if (i < 0) return null;
+    pool.splice(i, 1);
+  }
+  return s.slice(0, 14);
 }

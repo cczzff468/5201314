@@ -42,7 +42,6 @@ import {
   Smartphone,
   PenLine,
   Soup,
-  LayoutGrid,
   } from 'lucide-react';
 import type { AppId, IconStyle } from '@/lib/ios/store';
 import { selectResolvedTheme, useSettings, useSystemDark } from '@/lib/ios/store';
@@ -140,7 +139,6 @@ const UndercoverApp = dynamic(() => import('./undercover'), { ssr: false, loadin
 // v4.9.104 两款新游戏：海龟汤 / 成语接龙（单机 + AI 汤主/接龙 AI）
 const TurtleSoupApp = dynamic(() => import('./turtlesoup'), { ssr: false, loading: () => <AppSplash appId="turtlesoup" /> });
 const IdiomSolitaireApp = dynamic(() => import('./idiom-solitaire'), { ssr: false, loading: () => <AppSplash appId="idiom" /> });
-const WordCardsApp = dynamic(() => import('./wordcards'), { ssr: false, loading: () => <AppSplash appId="wordcards" /> });
 // v4.9.104 战绩中心回归（v4.9.91 退役，本轮机主令重新接入——含两款新游戏记档/总积分/排行榜）
 const GameRecordApp = dynamic(() => import('./game-record'), { ssr: false, loading: () => <AppSplash appId="gamerecord" /> });
 const PhonePeekApp = dynamic(() => import('./phone-peek/PhonePeekApp'), { ssr: false, loading: () => <AppSplash appId="phonepeek" /> });
@@ -657,14 +655,6 @@ const APP_DEFS: AppDef[] = [
     fullBleedTop: true,
   },
   {
-    id: 'wordcards',
-    name: '词卡组句',
-    glyph: <LayoutGrid className={GLYPH_CLASS} strokeWidth={GLYPH_STROKE} />,
-    component: WordCardsApp,
-    // v4.9.105 新游戏：青绿手绘卡牌风从物理屏顶铺起；顶栏自带 pt-[54px] 避让
-    fullBleedTop: true,
-  },
-  {
     // v4.9.104 战绩中心（v4.9.91 退役的本机战绩 App 回归升级：七游戏记档/总积分/排行榜）
     id: 'gamerecord',
     name: '战绩中心',
@@ -864,7 +854,6 @@ const APP_IMPORTERS: Record<AppId, () => Promise<unknown>> = {
   undercover: () => import('./undercover'),
   turtlesoup: () => import('./turtlesoup'),
   idiom: () => import('./idiom-solitaire'),
-  wordcards: () => import('./wordcards'),
   gamerecord: () => import('./game-record'),
   phonepeek: () => import('./phone-peek/PhonePeekApp'),
 };

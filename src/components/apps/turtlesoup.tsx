@@ -1,25 +1,15 @@
 'use client';
 
 /**
- * 海龟汤 App v3 —— iOS 浅色简约改版（机主令 v3 系列）。
+ * 海龟汤 App v4 —— 暖黄手账风改版（机主令第三轮「变成我发给你的那样」= 截图1 手账风）+ 全图标 lucide 化（去 emoji）。
  *
- * 机主令清单（本轮全落地）：
- * - 「变成 iOS」：系统灰背景 #F2F2F7 + 白卡 + 系统色板（#007AFF 蓝 / #34C759 绿 / #FF3B30 红），
- *   模式改 iOS 分段控件、分类改分组列表、结算改 iOS 卡片弹层；
- * - 「头像名字跟随系统全局」：玩家气泡头像 = 设置 › 个人资料的全局头像/名字（无头像时首字圆形占位）；
- * - 「汤面那里的动画删除」：汤锅插画/蒸汽动效全部退役，纯白卡直给；
- * - 「本地裁判文本标签删除」：状态栏不再显示 AI 裁判/本地裁判；
- * - 「下面的猜汤底按钮删除，在输入框里面发送就能判断对不对」：疑问句→向裁判提问，
- *   陈述句→猜汤底（soupLooksLikeGuess 分类 + 三档判定反馈）；
- * - 「提示和揭晓汤底的按钮位置整理」：收进输入框上方一排两枚紧凑胶囊；
- * - 「选类型生成汤面，不要选汤」：分类列表点按 → LLM 现熬一锅（失败回落内置汤库），
- *   选汤列表页整体下线。
- *
- * 保留：严格四判裁判（是/不是/无关/无法回答）、猜底三档（正确/部分正确/再想想）、
- * 提示 2 次/局、60 秒极速模式、战绩记档、邀请卡、音效、揭盖撒花结算。
+ * 保留 v3 全部逻辑：严格四判裁判、输入框统一入口（疑问句提问/陈述句猜底三档）、
+ * 选类型 AI 现熬汤面、提示 2 次、结算（推理要点/用时/评价）、战绩记档、邀请、音效。
+ * 视觉对齐截图1（与成语接龙同一套手账语言）：格纹纸背景、奶油黄卡其描边卡、
+ * 丝带 banner、手绘描边气泡（裁判左白泡小海龟头像 / 我右抹茶绿泡全局头像）+ 得分徽章。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Lightbulb, Send, Timer, Volume2, VolumeX, Sparkles } from 'lucide-react';
+import { BookOpen, ChevronLeft, Eye, Ghost, Heart, Lightbulb, Search, Send, Skull, Soup, Timer, Trophy, Volume2, VolumeX } from 'lucide-react';
 import { useUI, useSettings } from '@/lib/ios/store';
 import { recordGameResult } from '@/lib/games/records';
 import { sndCombo, sndConfetti, sndSoupAsk, sndSoupReveal } from '@/lib/games/game-audio';
@@ -47,41 +37,52 @@ const soundOn = (): boolean => {
   try { return window.localStorage.getItem(SOUND_KEY) !== '0'; } catch { return true; }
 };
 
-/** 裁判头像：小海龟（iOS 灰环） */
-function TurtleAvatar({ size = 36 }: { size?: number }) {
+/** 分类图标（lucide 线条，替代 emoji） */
+const CAT_ICON: Record<SoupCat, typeof Search> = {
+  ben: Search,
+  ling: Ghost,
+  jing: Skull,
+  tian: Heart,
+};
+const CAT_RING: Record<SoupCat, string> = {
+  ben: '#5B8DBE', ling: '#8A6BB8', jing: '#6B7280', tian: '#D96B8A',
+};
+
+/** 裁判头像：小海龟（手账描边风） */
+function TurtleAvatar({ size = 38 }: { size?: number }) {
   return (
-    <div className="grid shrink-0 place-items-center rounded-full bg-[#F2F2F7] ring-1 ring-black/[0.06]" style={{ width: size, height: size }} aria-hidden="true">
-      <svg viewBox="0 0 48 48" style={{ width: size * 0.76, height: size * 0.76 }}>
-        <path d="M13 20 C13 30 17 34 24 34 C31 34 35 30 35 20 Z" fill="#9BC49B" />
+    <div className="grid shrink-0 place-items-center rounded-full bg-white ring-2 ring-[#2b2620]" style={{ width: size, height: size }} aria-hidden="true">
+      <svg viewBox="0 0 48 48" style={{ width: size * 0.78, height: size * 0.78 }}>
+        <path d="M13 20 C13 30 17 34 24 34 C31 34 35 30 35 20 Z" fill="#9BC49B" stroke="#2b2620" strokeWidth="2" />
         <path d="M16 20 C16 27 19 30.5 24 30.5 C29 30.5 32 27 32 20 Z" fill="#C9A8E4" />
-        <circle cx="24" cy="14.5" r="6" fill="#A8D8A8" />
-        <circle cx="21.8" cy="13.5" r="0.9" fill="#2A3520" />
-        <circle cx="26.2" cy="13.5" r="0.9" fill="#2A3520" />
-        <path d="M22.5 16.5 Q24 17.8 25.5 16.5" stroke="#2A3520" strokeWidth="0.9" fill="none" strokeLinecap="round" />
-        <rect x="11" y="22" width="5" height="4.5" rx="2.2" fill="#A8D8A8" />
-        <rect x="32" y="22" width="5" height="4.5" rx="2.2" fill="#A8D8A8" />
+        <circle cx="24" cy="14.5" r="6" fill="#A8D8A8" stroke="#2b2620" strokeWidth="2" />
+        <circle cx="21.8" cy="13.5" r="0.9" fill="#2b2620" />
+        <circle cx="26.2" cy="13.5" r="0.9" fill="#2b2620" />
+        <path d="M22.5 16.5 Q24 17.8 25.5 16.5" stroke="#2b2620" strokeWidth="0.9" fill="none" strokeLinecap="round" />
+        <rect x="11" y="22" width="5" height="4.5" rx="2.2" fill="#A8D8A8" stroke="#2b2620" strokeWidth="1.6" />
+        <rect x="32" y="22" width="5" height="4.5" rx="2.2" fill="#A8D8A8" stroke="#2b2620" strokeWidth="1.6" />
       </svg>
     </div>
   );
 }
 
-/** 玩家头像：跟随系统全局资料（设置里的头像/名字；无头像按名字首字圆形占位） */
-function PlayerAvatar({ src, name, size = 36 }: { src: string | null; name: string; size?: number }) {
+/** 玩家头像：跟随系统全局资料 */
+function PlayerAvatar({ src, name, size = 38 }: { src: string | null; name: string; size?: number }) {
   if (src) {
-    return <img src={src} alt="" className="shrink-0 rounded-full object-cover ring-1 ring-black/[0.06]" style={{ width: size, height: size }} />;
+    return <img src={src} alt="" className="shrink-0 rounded-full object-cover ring-2 ring-[#2b2620]" style={{ width: size, height: size }} />;
   }
   const ch = (name || '我').trim().slice(0, 1).toUpperCase();
   return (
-    <div className="grid shrink-0 place-items-center rounded-full bg-[#007AFF] text-white ring-1 ring-black/[0.06]" style={{ width: size, height: size, fontSize: size * 0.42, fontWeight: 700 }} aria-hidden="true">
+    <div className="grid shrink-0 place-items-center rounded-full bg-[#C6D97E] font-black text-[#2b2620] ring-2 ring-[#2b2620]" style={{ width: size, height: size, fontSize: size * 0.42 }} aria-hidden="true">
       {ch}
     </div>
   );
 }
 
-/** 裁判四判圆点：是=系统绿 / 不是=系统红 / 无关·无法回答=系统灰 */
+/** 裁判四判圆点 */
 function verdictDotColor(kind: SoupVerdict): string {
-  if (kind === 'yes') return '#34C759';
-  if (kind === 'no') return '#FF3B30';
+  if (kind === 'yes') return '#3BA55D';
+  if (kind === 'no') return '#D9382E';
   return '#8E8E93';
 }
 
@@ -142,7 +143,7 @@ export default function TurtleSoupApp() {
     sndSoupAsk(gate);
   }, [gate]);
 
-  /** 机主令「选类型生成汤面」：分类点按 → LLM 现熬一锅；没配 API / 生成失败 → 内置汤库随机 */
+  /** 机主令「选类型生成汤面」：分类点按 → LLM 现熬一锅；失败回落内置汤库 */
   const startGame = useCallback(async (c: SoupCat, m: Mode) => {
     sndSoupAsk(gate);
     if (!soupAiReady()) {
@@ -202,7 +203,6 @@ export default function TurtleSoupApp() {
     if (!raw || busy || !puzzle || reveal?.open || endedRef.current) return;
     setInput('');
     if (soupLooksLikeGuess(raw)) {
-      // —— 猜汤底（三档判定） ——
       setQas((l) => [...l, { role: 'q', text: raw, isGuess: true }]);
       setBusy(true);
       let level: SoupGuessLevel | null = null;
@@ -230,7 +230,6 @@ export default function TurtleSoupApp() {
       }
       return;
     }
-    // —— 向裁判提问（严格四判） ——
     setQas((l) => [...l, { role: 'q', text: raw }]);
     setBusy(true);
     sndSoupAsk(gate);
@@ -260,68 +259,76 @@ export default function TurtleSoupApp() {
   const askedCount = qas.filter((x) => x.role === 'q' && !x.isGuess).length;
   const elapsedNow = startedAtRef.current ? Math.round((Date.now() - startedAtRef.current) / 1000) : 0;
 
-  // ================= 首页（iOS 分组列表） =================
+  // ================= 首页（手账风：格纹纸 + 奶油黄卡 + 丝带） =================
   if (phase === 'home') {
     return (
-      <div className="relative flex h-full w-full flex-col overflow-hidden bg-[#F2F2F7] text-[#1C1C1E]">
+      <div className="idm-paper relative flex h-full w-full flex-col overflow-hidden text-[#2b2620]">
         {/* 顶栏 */}
         <div className="flex shrink-0 items-center gap-2 px-3 pb-2 pt-[54px]">
-          <button type="button" onClick={closeApp} aria-label="海龟汤，点按返回主界面" className="grid h-9 w-9 place-items-center rounded-full bg-white/80 transition active:scale-95">
-            <ChevronLeft className="h-5 w-5 text-[#007AFF]" strokeWidth={2.4} />
+          <button type="button" onClick={closeApp} aria-label="海龟汤，点按返回主界面" className="grid h-9 w-9 place-items-center rounded-full border-2 border-[#2b2620] bg-white transition active:scale-95">
+            <ChevronLeft className="h-5 w-5" strokeWidth={2.4} />
           </button>
           <div className="min-w-0 flex-1 text-center">
-            <p className="text-[17px] font-bold">海龟汤</p>
-            <p className="text-[10.5px] text-[#8E8E93]">情境推理 · 一问一答揭开真相</p>
+            <p className="text-[16px] font-black">海龟汤</p>
+            <p className="text-[10.5px] font-bold text-[#2b2620]/55">情境推理 · 一问一答揭开真相</p>
           </div>
-          <button type="button" aria-label={sound ? '关闭音效' : '开启音效'} onClick={() => { const v = !sound; setSound(v); try { window.localStorage.setItem(SOUND_KEY, v ? '1' : '0'); } catch { /* 忽略 */ } }} className="grid h-9 w-9 place-items-center rounded-full bg-white/80 transition active:scale-95">
-            {sound ? <Volume2 className="h-4.5 w-4.5 text-[#007AFF]" strokeWidth={2.2} /> : <VolumeX className="h-4.5 w-4.5 text-[#007AFF]" strokeWidth={2.2} />}
+          <button type="button" aria-label={sound ? '关闭音效' : '开启音效'} onClick={() => { const v = !sound; setSound(v); try { window.localStorage.setItem(SOUND_KEY, v ? '1' : '0'); } catch { /* 忽略 */ } }} className="grid h-9 w-9 place-items-center rounded-full border-2 border-[#2b2620] bg-white transition active:scale-95">
+            {sound ? <Volume2 className="h-4 w-4" strokeWidth={2.2} /> : <VolumeX className="h-4 w-4" strokeWidth={2.2} />}
           </button>
         </div>
 
         <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto px-4 pb-8">
-          {/* 模式：iOS 分段控件 */}
-          <div className="mt-1 flex rounded-[10px] bg-[#E3E3E8] p-[2px]">
-            {([['classic', '🍲 经典'], ['speed60', '⏱️ 60 秒极速']] as const).map(([m, label]) => (
-              <button key={m} type="button" data-testid={`ts-mode-${m}`} onClick={() => setMode(m)} className={`flex-1 rounded-lg py-[7px] text-[13px] font-bold transition ${mode === m ? 'bg-white text-[#1C1C1E] shadow-sm' : 'text-[#8E8E93]'}`}>
-                {label}
+          {/* 模式：奶油黄卡两枚 */}
+          <div className="mt-1 grid grid-cols-2 gap-2.5">
+            {([['classic', '经典', '不限时 · 慢慢问 · 提示 2 次', Soup], ['speed60', '60 秒极速', '限时追问 · 猜错扣 5 秒', Timer]] as const).map(([m, label, desc, Icon]) => (
+              <button key={m} type="button" data-testid={`ts-mode-${m}`} onClick={() => setMode(m)} className={`rounded-2xl border-2 px-3.5 py-3 text-left transition active:scale-[0.97] ${mode === m ? 'border-[#2b2620] bg-[#F5E6C4] shadow-[2px_2px_0_rgba(43,38,32,0.85)]' : 'border-[#C9A96A]/70 bg-white/70'}`}>
+                <span className="flex items-center gap-1.5 text-[14px] font-black"><Icon className="h-4 w-4 text-[#A0522D]" strokeWidth={2.3} />{label}</span>
+                <span className="mt-1 block text-[10.5px] font-bold leading-tight text-[#2b2620]/55">{desc}</span>
               </button>
             ))}
           </div>
-          <p className="mt-1.5 text-center text-[11px] text-[#8E8E93]">{mode === 'classic' ? '不限时 · 慢慢问 · 提示 2 次' : '限时追问 · 猜错扣 5 秒'}</p>
 
-          {/* 选类型现熬一锅（机主令：点类型生成汤面） */}
-          <p className="mb-1.5 mt-4 px-1 text-[12px] font-bold text-[#8E8E93]">选一个类型，{aiReady ? 'AI 现熬一锅新汤' : '开一锅'}</p>
-          <div className="overflow-hidden rounded-2xl bg-white shadow-[0_1px_3px_rgba(0,0,0,0.06)]">
-            {SOUP_CATS.map((c, i) => (
-              <button key={c.id} type="button" data-testid={`ts-cat-${c.id}`} disabled={generating} onClick={() => void startGame(c.id, mode)} className={`flex w-full items-center gap-3 px-4 py-3 text-left transition active:bg-[#F2F2F7] disabled:opacity-50 ${i > 0 ? 'border-t border-black/[0.05]' : ''}`}>
-                <span className="grid h-9 w-9 shrink-0 place-items-center rounded-[10px] bg-[#F2F2F7] text-[19px]">{c.emoji}</span>
-                <span className="min-w-0 flex-1">
-                  <span className="block text-[14.5px] font-bold text-[#1C1C1E]">{c.name}</span>
-                  <span className="block truncate text-[11px] text-[#8E8E93]">{c.desc} · 内置 {soupsOfCat(c.id).length} 道</span>
-                </span>
-                <ChevronRight className="h-4 w-4 shrink-0 text-[#C7C7CC]" strokeWidth={2.4} />
-              </button>
-            ))}
+          {/* 选类型（奶油黄分组卡 + 丝带） */}
+          <div className="relative mt-5 rounded-2xl border-2 border-[#C9A96A] bg-[#F5E6C4] px-3 pb-2.5 pt-4">
+            <span className="absolute -top-[11px] left-4 rounded-[7px] bg-[#F5C56A] px-3 py-[2px] text-[11px] font-black text-[#5b4212] ring-1 ring-[#2b2620]">选一个类型</span>
+            <p className="px-1 text-[10.5px] font-bold text-[#2b2620]/50">{aiReady ? 'AI 现熬一锅新汤' : '开一锅 · 没配 API 也能玩'}</p>
+            <div className="mt-2 flex flex-col gap-2">
+              {SOUP_CATS.map((c) => {
+                const Icon = CAT_ICON[c.id];
+                return (
+                  <button key={c.id} type="button" data-testid={`ts-cat-${c.id}`} disabled={generating} onClick={() => void startGame(c.id, mode)} className="flex items-center gap-3 rounded-xl border-2 border-[#C9A96A]/60 bg-white/85 px-3 py-2.5 text-left transition active:scale-[0.98] active:border-[#2b2620] disabled:opacity-50">
+                    <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full ring-2 ring-[#2b2620]" style={{ background: CAT_RING[c.id] + '2E' }}>
+                      <Icon className="h-4.5 w-4.5" style={{ color: CAT_RING[c.id] }} strokeWidth={2.3} />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[14px] font-black">{c.name}</span>
+                      <span className="block truncate text-[10.5px] font-bold text-[#2b2620]/50">{c.desc} · 内置 {soupsOfCat(c.id).length} 道</span>
+                    </span>
+                    <span className="shrink-0 text-[11px] font-black text-[#C88A18]">开始</span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           {/* 战绩 / 邀请 */}
           <div className="mt-4 flex gap-2.5">
-            <button type="button" onClick={() => switchToApp('gamerecord')} className="flex-1 rounded-full bg-white px-4 py-2.5 text-[12.5px] font-bold text-[#007AFF] shadow-[0_1px_3px_rgba(0,0,0,0.06)] transition active:scale-[0.97]">
-              🏆 战绩中心
+            <button type="button" onClick={() => switchToApp('gamerecord')} className="flex-1 rounded-full border-2 border-[#2b2620] bg-[#F5C86E] py-2.5 text-[12.5px] font-black text-[#5b4212] shadow-[2px_2px_0_rgba(43,38,32,0.6)] transition active:scale-[0.97] active:shadow-none">
+              战绩中心
             </button>
-            <button type="button" data-testid="ts-invite" onClick={() => setInviteOpen(true)} className="flex-1 rounded-full bg-white px-4 py-2.5 text-[12.5px] font-bold text-[#007AFF] shadow-[0_1px_3px_rgba(0,0,0,0.06)] transition active:scale-[0.97]">
-              💌 邀请好友
+            <button type="button" data-testid="ts-invite" onClick={() => setInviteOpen(true)} className="flex-1 rounded-full border-2 border-[#2b2620]/15 bg-white/80 py-2.5 text-[12.5px] font-black text-[#2b2620]/75 transition active:scale-[0.97]">
+              邀请好友
             </button>
           </div>
-          <p className="mt-3 text-center text-[10.5px] text-[#8E8E93]">共 {SOUP_BANK_COUNT} 道内置汤 · 玩过自动换新</p>
+          <p className="mt-3 text-center text-[10.5px] font-bold text-[#2b2620]/40">共 {SOUP_BANK_COUNT} 道内置汤 · 玩过自动换新</p>
         </div>
 
         {/* 熬汤中 */}
         {generating && (
           <div className="fixed inset-0 z-50 grid place-items-center bg-black/25 backdrop-blur-[2px]">
-            <div className="flex items-center gap-2.5 rounded-2xl bg-white/95 px-5 py-4 shadow-xl">
-              <span className="inline-block h-4 w-4 animate-spin rounded-full border-2 border-[#007AFF]/30 border-t-[#007AFF]" />
-              <span className="text-[13.5px] font-bold text-[#1C1C1E]">正在熬汤…</span>
+            <div className="flex items-center gap-2.5 rounded-2xl border-2 border-[#2b2620] bg-white px-5 py-4 shadow-[3px_3px_0_rgba(43,38,32,0.85)]">
+              <span className="inline-block h-4 w-4 animate-spin rounded-full border-2 border-[#C88A18]/30 border-t-[#C88A18]" />
+              <span className="text-[13.5px] font-black">正在熬汤…</span>
             </div>
           </div>
         )}
@@ -333,101 +340,101 @@ export default function TurtleSoupApp() {
     );
   }
 
-  // ================= 对局（iOS 消息风） =================
+  // ================= 对局（手账聊天流） =================
   if (!puzzle) return null;
   const diffStars = '★'.repeat(puzzle.diff) + '☆'.repeat(3 - puzzle.diff);
   const urgent = mode === 'speed60' && timeLeft <= 10;
   const rating = reveal?.win ? soupRating(reveal.asked, hintsUsed, reveal.seconds) : null;
   return (
-    <div className="relative flex h-full w-full flex-col overflow-hidden bg-[#F2F2F7] text-[#1C1C1E]">
+    <div className="idm-paper relative flex h-full w-full flex-col overflow-hidden text-[#2b2620]">
       {/* 顶栏 */}
       <div className="flex shrink-0 items-center gap-2 px-3 pb-1.5 pt-[54px]">
-        <button type="button" onClick={() => { setPhase('home'); setPuzzle(null); }} aria-label="返回海龟汤首页" className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-white/80 transition active:scale-95">
-          <ChevronLeft className="h-5 w-5 text-[#007AFF]" strokeWidth={2.4} />
+        <button type="button" onClick={() => { setPhase('home'); setPuzzle(null); }} aria-label="返回海龟汤首页" className="grid h-9 w-9 shrink-0 place-items-center rounded-full border-2 border-[#2b2620] bg-white transition active:scale-95">
+          <ChevronLeft className="h-5 w-5" strokeWidth={2.4} />
         </button>
         <div className="min-w-0 flex-1 truncate text-center">
-          <p className="truncate text-[16px] font-bold">{catMeta?.emoji} {catMeta?.name}{puzzle.id.startsWith('gen-') ? ' · 现熬' : ''}</p>
+          <p className="truncate text-[15px] font-black">{catMeta?.name}{puzzle.id.startsWith('gen-') ? ' · 现熬' : ''}</p>
         </div>
         {mode === 'speed60' ? (
-          <span data-testid="ts-timer" className={`shrink-0 rounded-full px-2.5 py-1 text-[13px] font-black tabular-nums ${urgent ? 'bg-[#FF3B30]/12 text-[#FF3B30]' : 'bg-white/80 text-[#1C1C1E]'}`}>
-            <Timer className="mr-0.5 inline h-3.5 w-3.5" />{timeLeft}s
+          <span data-testid="ts-timer" className={`shrink-0 rounded-full border-2 border-[#2b2620] px-2.5 py-1 text-[13px] font-black tabular-nums ${urgent ? 'bg-[#F55B5B] text-white' : 'bg-white'}`}>
+            <Timer className="mr-0.5 inline h-3.5 w-3.5 text-[#C88A18]" />{timeLeft}s
           </span>
         ) : <span className="h-9 w-9 shrink-0" />}
       </div>
 
-      {/* 汤面卡（白卡直给，动效已删） */}
+      {/* 汤面卡（奶油黄 + 卡其描边 + 丝带，动效已删） */}
       <div className="shrink-0 px-3">
-        <div data-testid="ts-face" className="rounded-2xl bg-white p-4 shadow-[0_1px_3px_rgba(0,0,0,0.06)]">
+        <div data-testid="ts-face" className="relative rounded-2xl border-2 border-[#C9A96A] bg-[#F5E6C4] px-4 pb-3 pt-4">
+          <span className="absolute -top-[11px] left-4 rounded-[7px] bg-[#F5C56A] px-3 py-[2px] text-[11px] font-black text-[#5b4212] ring-1 ring-[#2b2620]">汤面</span>
           <div className="flex items-center justify-between">
-            <p className="text-[13px] font-bold text-[#8E8E93]">汤面 · {puzzle.title}</p>
-            <span className="text-[11px] font-bold text-[#C7C7CC]">{diffStars}</span>
+            <p className="text-[13.5px] font-black text-[#A0522D]">{puzzle.title}</p>
+            <span className="text-[11px] font-bold text-[#C88A18]">{diffStars}</span>
           </div>
-          <p className="mt-2 text-[13.5px] leading-relaxed text-[#1C1C1E]">{puzzle.face}</p>
+          <p className="mt-2 text-[13px] font-bold leading-relaxed">{puzzle.face}</p>
         </div>
       </div>
 
-      {/* 状态条（裁判标签已删，只留计数） */}
+      {/* 状态条 */}
       <div className="shrink-0 px-4 pt-1.5">
-        <div className="flex items-center justify-between text-[10.5px] font-bold text-[#8E8E93]">
+        <div className="flex items-center justify-between text-[10.5px] font-bold text-[#2b2620]/50">
           <span>提问 {askedCount} 次{hintsUsed > 0 ? ` · 提示 ${hintsUsed}/2` : ''}</span>
           <span>用时 {soupFormatTime(elapsedNow)}</span>
         </div>
       </div>
 
-      {/* 问答流（iOS 消息风：玩家右侧系统蓝 / 裁判左侧白 / 判定居中） */}
+      {/* 问答流（手账描边气泡） */}
       <div ref={scrollRef} data-testid="ts-chat" className="no-scrollbar min-h-0 flex-1 overflow-y-auto px-3 pt-2">
-        <div className="flex flex-col gap-2.5 pb-3">
+        <div className="flex flex-col gap-3 pb-3">
           {qas.map((m, i) => {
             if (m.role === 'verdict') {
               const k = m.kind ?? 'irrel';
               return (
                 <div key={i} className="flex items-center justify-center gap-1.5">
                   <span className="h-2 w-2 rounded-full" style={{ background: verdictDotColor(k) }} />
-                  <span className="text-[12.5px] font-bold text-[#3A3A3C]">裁判：{m.text}</span>
+                  <span className="text-[12.5px] font-black text-[#3A3A3C]">裁判：{m.text}</span>
                 </div>
               );
             }
             if (m.role === 'sys') {
               return (
-                <div key={i} className="mx-auto max-w-[88%] rounded-full bg-[#FFEFDB] px-3.5 py-1.5 text-center text-[11.5px] font-bold leading-relaxed text-[#9A6A1F]">{m.text}</div>
+                <div key={i} className="mx-auto max-w-[88%] rounded-full border-2 border-[#E8B04B]/60 bg-[#FFF6DF] px-3.5 py-1.5 text-center text-[11.5px] font-bold leading-relaxed text-[#9A6A1F]">{m.text}</div>
               );
             }
             if (m.role === 'judge') {
               return (
-                <div key={i} className="flex items-end gap-1.5">
-                  <TurtleAvatar size={34} />
-                  <div className="max-w-[78%] rounded-2xl rounded-bl-[6px] bg-white px-3.5 py-2 text-[13px] leading-relaxed text-[#1C1C1E] shadow-[0_1px_2px_rgba(0,0,0,0.08)]">{m.text}</div>
+                <div key={i} className="flex items-end gap-2">
+                  <TurtleAvatar size={38} />
+                  <div className="max-w-[78%] rounded-2xl rounded-tl-[4px] border-2 border-[#2b2620] bg-white px-3.5 py-2 text-[13px] font-bold leading-relaxed shadow-[2px_2px_0_rgba(43,38,32,0.5)]">{m.text}</div>
                 </div>
               );
             }
-            // 玩家：右侧系统蓝气泡 + 全局头像
             return (
-              <div key={i} className="flex items-end justify-end gap-1.5">
-                <div className={`max-w-[78%] px-3.5 py-2 text-[13px] leading-relaxed ${m.isGuess ? 'rounded-2xl rounded-tr-[6px] bg-[#5AC8FA] text-white' : 'rounded-2xl rounded-tr-[6px] bg-[#007AFF] text-white'}`}>
-                  {m.isGuess && <span className="mr-1 inline-block rounded-full bg-white/25 px-1.5 py-0.5 align-[2px] text-[9.5px] font-black">猜底</span>}
+              <div key={i} className="flex items-end justify-end gap-2">
+                <div className={`max-w-[78%] rounded-2xl rounded-tr-[4px] border-2 border-[#2b2620] px-3.5 py-2 text-[13px] font-bold leading-relaxed shadow-[2px_2px_0_rgba(43,38,32,0.5)] ${m.isGuess ? 'bg-[#F5D76B]' : 'bg-[#C6D97E]'}`}>
+                  {m.isGuess && <span className="mr-1 inline-block rounded-full bg-[#2b2620]/12 px-1.5 py-0.5 align-[2px] text-[9.5px] font-black">猜底</span>}
                   {m.text}
                 </div>
-                <PlayerAvatar src={profile.avatar} name={profile.name} size={34} />
+                <PlayerAvatar src={profile.avatar} name={profile.name} size={38} />
               </div>
             );
           })}
           {busy && (
             <div className="flex items-center justify-center gap-1.5 py-1">
-              <span className="soup-dots text-[#8E8E93]"><span /><span /><span /></span>
-              <span className="text-[12px] font-bold text-[#8E8E93]">裁判思考中…</span>
+              <span className="soup-dots text-[#2b2620]/50"><span /><span /><span /></span>
+              <span className="text-[12px] font-bold text-[#2b2620]/50">裁判思考中…</span>
             </div>
           )}
         </div>
       </div>
 
-      {/* 操作（整理后：提示 + 揭底两枚紧凑胶囊） + 输入 */}
-      <div className="shrink-0 px-3 pb-[max(12px,env(safe-area-inset-bottom))] pt-2">
+      {/* 操作（提示/揭底） + 输入 */}
+      <div className="shrink-0 border-t-2 border-[#C9A96A]/70 px-3 pb-[max(12px,env(safe-area-inset-bottom))] pt-2.5">
         <div className="mb-2 flex gap-2">
-          <button type="button" data-testid="ts-hint" disabled={hintsUsed >= (puzzle.hints?.length ?? 0) || reveal?.open === true} onClick={useHint} className="rounded-full bg-white px-3.5 py-1.5 text-[11.5px] font-bold text-[#FF9F0A] shadow-[0_1px_2px_rgba(0,0,0,0.08)] ring-1 ring-black/[0.04] transition active:scale-95 disabled:opacity-40">
+          <button type="button" data-testid="ts-hint" disabled={hintsUsed >= (puzzle.hints?.length ?? 0) || reveal?.open === true} onClick={useHint} className="rounded-full border-2 border-[#2b2620] bg-[#F5C86E] px-3.5 py-1.5 text-[11.5px] font-black text-[#5b4212] shadow-[2px_2px_0_rgba(43,38,32,0.6)] transition active:scale-95 active:shadow-none disabled:opacity-40">
             <Lightbulb className="mr-1 inline h-3.5 w-3.5" />提示 {hintsUsed}/{puzzle.hints.length}
           </button>
-          <button type="button" data-testid="ts-giveup" onClick={() => endGame(false, 'giveup')} disabled={reveal?.open === true} className="rounded-full bg-white px-3.5 py-1.5 text-[11.5px] font-bold text-[#8E8E93] shadow-[0_1px_2px_rgba(0,0,0,0.08)] ring-1 ring-black/[0.04] transition active:scale-95 disabled:opacity-40">
-            揭晓汤底
+          <button type="button" data-testid="ts-giveup" onClick={() => endGame(false, 'giveup')} disabled={reveal?.open === true} className="rounded-full border-2 border-[#2b2620]/30 bg-white/80 px-3.5 py-1.5 text-[11.5px] font-black text-[#2b2620]/60 transition active:scale-95 disabled:opacity-40">
+            <Eye className="mr-1 inline h-3.5 w-3.5" />揭晓汤底
           </button>
         </div>
         <div className="flex items-center gap-2">
@@ -438,60 +445,52 @@ export default function TurtleSoupApp() {
             onKeyDown={(e) => { if (e.key === 'Enter') void submit(); }}
             placeholder="问一个是非题，或直接说出你的推断…"
             disabled={busy || reveal?.open === true}
-            className="min-w-0 flex-1 rounded-full bg-white px-4 py-2.5 text-[13px] text-[#1C1C1E] placeholder-[#B0B0B5] shadow-[0_1px_2px_rgba(0,0,0,0.08)] outline-none ring-1 ring-black/[0.05] focus:ring-[#007AFF]/50"
+            className="min-w-0 flex-1 rounded-full border-2 border-[#2b2620] bg-white px-4 py-2.5 text-[13px] font-bold text-[#2b2620] placeholder-[#2b2620]/30 outline-none focus:border-[#C88A18]"
           />
-          <button type="button" data-testid="ts-send" aria-label="发送" onClick={() => void submit()} disabled={busy || !input.trim() || reveal?.open === true} className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[#007AFF] text-white shadow-md transition active:scale-95 disabled:opacity-40">
-            <Send className="h-4 w-4" />
+          <button type="button" data-testid="ts-send" aria-label="发送" onClick={() => void submit()} disabled={busy || !input.trim() || reveal?.open === true} className="grid h-10 w-10 shrink-0 place-items-center rounded-full border-2 border-[#2b2620] bg-[#F5C86E] text-[#5b4212] shadow-[2px_2px_0_rgba(43,38,32,0.85)] transition active:scale-95 active:shadow-none disabled:opacity-40">
+            <Send className="h-4 w-4" strokeWidth={2.5} />
           </button>
         </div>
       </div>
 
-      {/* 结算（iOS 卡片弹层） */}
+      {/* 结算（手账卡 + 垂直居中） */}
       {reveal?.open && puzzle && (
-        <div data-testid="ts-reveal" className="fixed inset-0 z-[70] flex flex-col items-center overflow-y-auto bg-[#F2F2F7]/97 px-4 backdrop-blur-[6px]">
+        <div className="fixed inset-0 z-[70] flex flex-col items-center justify-center overflow-y-auto px-4 py-6" style={{ background: 'linear-gradient(180deg, #FAF7EE 0%, #F5EDD8 100%)' }}>
           <ConfettiBurst burst={burst} />
-          <div className="rv-in mt-[10%] flex w-full max-w-[360px] flex-col gap-3 pb-8">
-            {/* 结果标 */}
-            <div className="flex items-center gap-3 rounded-2xl bg-white p-4 shadow-[0_2px_8px_rgba(0,0,0,0.08)]">
-              <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full text-[22px]" style={{ background: reveal.win ? '#34C75922' : '#8E8E9322' }}>{reveal.win ? '🎉' : '🥣'}</span>
+          <div className="w-full max-w-[360px]">
+            <div className="rv-in flex items-center gap-3 rounded-2xl border-[2.5px] border-[#2b2620] bg-white p-4 shadow-[3px_3px_0_rgba(43,38,32,0.6)]">
+              <span className={`grid h-11 w-11 shrink-0 place-items-center rounded-full border-2 border-[#2b2620] ${reveal.win ? 'bg-[#F5C86E]' : 'bg-[#EDEDED]'}`}>
+                {reveal.win ? <Trophy className="h-5 w-5 text-[#A0522D]" strokeWidth={2.3} /> : <BookOpen className="h-5 w-5 text-[#6B6B6B]" strokeWidth={2.3} />}
+              </span>
               <div className="min-w-0">
-                <p className="text-[16px] font-black text-[#1C1C1E]">{reveal.win ? '猜中了！汤底揭晓' : reveal.reason === 'timeout' ? '时间到 · 汤底揭晓' : '汤主揭底'}</p>
-                <p className="mt-0.5 text-[11.5px] text-[#8E8E93]">{profile.name?.trim() || '你'} · {soupFormatTime(reveal.seconds)} · 提问 {reveal.asked} 次</p>
+                <p className="text-[16px] font-black">{reveal.win ? '猜中了！汤底揭晓' : reveal.reason === 'timeout' ? '时间到 · 汤底揭晓' : '汤主揭底'}</p>
+                <p className="mt-0.5 text-[11.5px] font-bold text-[#2b2620]/50">{profile.name?.trim() || '你'} · {soupFormatTime(reveal.seconds)} · 提问 {reveal.asked} 次</p>
               </div>
             </div>
 
-            {/* 汤底卡 */}
-            <div className="rounded-2xl bg-white p-4 shadow-[0_2px_8px_rgba(0,0,0,0.08)]">
-              <p className="text-[12px] font-bold tracking-wide text-[#8E8E93]">汤底 · {puzzle.title}</p>
-              <p className="mt-2 text-[13.5px] leading-relaxed text-[#1C1C1E]">{puzzle.truth}</p>
-              <p className="mt-3 text-[12px] font-bold text-[#FF9F0A]">推理要点</p>
+            <div className="rv-in relative mt-3 rounded-2xl border-2 border-[#C9A96A] bg-[#F5E6C4] p-4 pt-5" style={{ animationDelay: '0.12s' }}>
+              <span className="absolute -top-[11px] left-4 rounded-[7px] bg-[#F5C56A] px-3 py-[2px] text-[11px] font-black text-[#5b4212] ring-1 ring-[#2b2620]">汤底</span>
+              <p className="text-[13.5px] font-bold leading-relaxed">{puzzle.truth}</p>
+              <p className="mt-3 text-[12px] font-black text-[#A0522D]">推理要点</p>
               <ul className="mt-1.5 flex flex-col gap-1.5">
                 {soupReasoningPoints(puzzle).map((pt, j) => (
-                  <li key={j} className="flex items-start gap-1.5 text-[12px] leading-relaxed text-[#3A3A3C]">
-                    <span className="mt-[6px] h-1.5 w-1.5 shrink-0 rounded-full bg-[#FF9F0A]" />
+                  <li key={j} className="flex items-start gap-1.5 text-[12px] font-bold leading-relaxed">
+                    <span className="mt-[6px] h-1.5 w-1.5 shrink-0 rounded-full bg-[#C88A18]" />
                     <span>{pt}</span>
                   </li>
                 ))}
               </ul>
-            </div>
-
-            {/* 数据 + 评价 */}
-            <div className="flex items-center justify-between rounded-2xl bg-white px-4 py-3 shadow-[0_2px_8px_rgba(0,0,0,0.08)]">
-              {rating ? (
-                <>
-                  <span className="grid h-8 w-8 place-items-center rounded-full bg-[#007AFF] text-[14px] font-black text-white">{rating.grade}</span>
-                  <span className="min-w-0 flex-1 px-2.5 text-[12.5px] font-bold leading-snug text-[#1C1C1E]">{rating.label}</span>
-                  <span className="shrink-0 text-[15px] font-black text-[#FF9F0A]">+{reveal.score}</span>
-                </>
-              ) : (
-                <span className="w-full text-center text-[13px] font-bold text-[#8E8E93]">本局 0 分 · 再来一锅？</span>
+              {rating && (
+                <p className="rv-line mt-3 rounded-xl border-2 border-[#E8B04B]/60 bg-white/80 px-3 py-2 text-center text-[12.5px] font-black text-[#9A6A1F]">
+                  {rating.grade} · {rating.label} · +{reveal.score} 分已入战绩
+                </p>
               )}
+              {!reveal.win && <p className="mt-3 text-center text-[12px] font-bold text-[#2b2620]/50">本局 0 分 · 再来一锅？</p>}
             </div>
 
-            {/* 按钮 */}
-            <div className="flex gap-2.5">
-              <button type="button" onClick={() => { if (cat) void startGame(cat, mode); }} className="flex-1 rounded-full bg-white py-3 text-[14px] font-bold text-[#007AFF] shadow-[0_1px_3px_rgba(0,0,0,0.08)] transition active:scale-95">再来一锅</button>
-              <button type="button" onClick={() => { setPhase('home'); setPuzzle(null); setReveal(null); }} className="flex-1 rounded-full bg-[#007AFF] py-3 text-[14px] font-bold text-white shadow-md transition active:scale-95">回首页</button>
+            <div className="rv-in mt-4 flex gap-2.5" style={{ animationDelay: '0.24s' }}>
+              <button type="button" onClick={() => { if (cat) void startGame(cat, mode); }} className="flex-1 rounded-full border-2 border-[#2b2620] bg-white py-3 text-[14px] font-black shadow-[2px_2px_0_rgba(43,38,32,0.6)] transition active:scale-95">再来一锅</button>
+              <button type="button" onClick={() => { setPhase('home'); setPuzzle(null); setReveal(null); }} className="flex-1 rounded-full border-2 border-[#2b2620] bg-[#F5C86E] py-3 text-[14px] font-black text-[#5b4212] shadow-[2px_2px_0_rgba(43,38,32,0.85)] transition active:scale-95">回首页</button>
             </div>
           </div>
         </div>
@@ -505,7 +504,7 @@ export default function TurtleSoupApp() {
 
 function Toast({ text }: { text: string }) {
   return (
-    <div className="pointer-events-none absolute bottom-24 left-1/2 z-[90] -translate-x-1/2 rounded-full bg-black/75 px-4 py-2 text-[12.5px] font-bold text-white shadow-lg">
+    <div className="pointer-events-none absolute bottom-24 left-1/2 z-[90] -translate-x-1/2 rounded-full border-2 border-[#2b2620] bg-white px-4 py-2 text-[12.5px] font-black shadow-[2px_2px_0_rgba(43,38,32,0.6)]">
       {text}
     </div>
   );
@@ -518,5 +517,7 @@ const soupCss = `
 .soup-dots span:nth-child(3) { animation-delay: 0.36s; }
 @keyframes soup-blink { 0%, 100% { opacity: 0.25; } 50% { opacity: 0.9; } }
 .rv-in { animation: rv-up 0.45s cubic-bezier(0.2,0.9,0.3,1.1) both; }
+.rv-line { animation: rv-line 0.5s ease 0.3s both; }
 @keyframes rv-up { from { transform: translateY(20px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
+@keyframes rv-line { from { transform: translateY(10px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
 `;

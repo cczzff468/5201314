@@ -628,6 +628,30 @@ async function doStep(step: ReverseStep, owner: string, all: ContactRecord[]): P
         `用${owner}的微信给「${displayNameOf(target, 'wx') || target.name}」发了一条消息：「${step.text}」`,
         'ta',
       );
+      /* 机主令（v4.9.105 第二轮）「他查我手机时发的消息 → 灵动岛弹窗」：
+       * TA 用你的微信发出消息的瞬间，从灵动岛弹出同款通知卡（正在看微信时不弹——iOS 前台语义）；
+       * 点卡片直达和 TA 的那个聊天 */
+      try {
+        const { pushOnlineIslandCard } = await import('@/lib/ios/island-notify');
+        const watching = useUI.getState().activeApp === 'wechat';
+        if (!watching) {
+          const taRec = all.find((c) => c.id === ownerCid) ?? null;
+          const taName = taRec ? displayNameOf(taRec, 'wx') || taRec.name : owner;
+          const toName = displayNameOf(target, 'wx') || target.name;
+          pushOnlineIslandCard({
+            app: 'wechat',
+            title: taName,
+            body: `用你的微信发给了「${toName}」：${step.text}`.slice(0, 110),
+            avatar: taRec ? avatarFor(taRec, 'wx') : null,
+            onActivate: () => {
+              try {
+                useUI.getState().setPendingChatContact(cid);
+                useUI.getState().switchToApp('wechat');
+              } catch { /* 跳转失败静默 */ }
+            },
+          });
+        }
+      } catch { /* 通知绝不影响查机主链路 */ }
       break;
     }
     case 'wx-remark': {
