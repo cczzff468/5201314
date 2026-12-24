@@ -1016,6 +1016,62 @@ export function soupFormatTime(seconds: number): string {
   return `${Math.floor(s / 60)} 分 ${s % 60} 秒`;
 }
 
+/** 疑问句=向裁判提问；陈述句=猜汤底（机主令「输入框发送就能判断对不对」） */
+export function soupLooksLikeGuess(text: string): boolean {
+  const t = (text ?? '').trim();
+  if (!t) return false;
+  const isQuestion =
+    /[?？]\s*$/.test(t) ||
+    /[吗嘛呢吧]\s*[?？]?\s*$/.test(t) ||
+    /什么|为什么|怎么|如何|何|哪一|哪些|谁|多少|几|是不是|有没有|对不对|难道|是否|能不能|可不可以/.test(t);
+  if (isQuestion) return false;
+  return t.replace(/[\s，。！？,.!?]/g, '').length >= 4;
+}
+
+/** 用 LLM 按类型现出一锅汤（机主令「选类型生成汤面，不是选汤」；失败返回 null 走内置汤库） */
+export async function soupGeneratePuzzle(cat: SoupCat): Promise<SoupPuzzle | null> {
+  const catName = SOUP_CATS.find((c) => c.id === cat)?.name ?? '本格推理';
+  const sys = [
+    `你是海龟汤出题人。现出一道「${catName}」类型的海龟汤，只输出一个 JSON 对象（禁止 markdown 代码块、禁止任何解释文字），字段：`,
+    `"title": 题目标题（4-10 个字）；`,
+    `"face": 汤面（谜面故事 60-140 字，绝不直接暴露汤底，关键信息藏在细节里）；`,
+    `"truth": 汤底（完整真相 80-160 字）；`,
+    `"hints": 关键提示恰好 2 条（每条 8-20 字）；`,
+    `"yes": 数组，玩家问到这些关键词该答「是」的汤底事实词（10-14 个词）；`,
+    `"no": 数组，玩家问到这些词该答「不是」的常见误区词（10-14 个词）；`,
+    `"keys": 数组，汤底核心词 4-6 个（每个至少 2 个字，猜底比对用）；`,
+    `"diff": 难度 1-3 的数字。`,
+    `题目要经典、耐问、逻辑自洽。`,
+  ].join('\n');
+  let out = '';
+  try {
+    out = await callSoupLlm([
+      { role: 'system', content: sys },
+      { role: 'user', content: `出一道「${catName}」海龟汤，直接输出 JSON。` },
+    ]);
+  } catch { return null; }
+  if (!out) return null;
+  try {
+    const m = out.match(/\{[\s\S]*\}/);
+    if (!m) return null;
+    const o = JSON.parse(m[0]) as Record<string, unknown>;
+    if (typeof o.face !== 'string' || typeof o.truth !== 'string' || !Array.isArray(o.hints)) return null;
+    const diff = Number(o.diff);
+    return {
+      id: `gen-${cat}-${Date.now()}`,
+      cat,
+      diff: diff === 1 || diff === 3 ? diff : 2,
+      title: String(o.title ?? '无题之汤').slice(0, 20),
+      face: o.face.slice(0, 300),
+      truth: o.truth.slice(0, 400),
+      hints: (o.hints as unknown[]).slice(0, 2).map((x) => String(x).slice(0, 60)),
+      yes: Array.isArray(o.yes) ? (o.yes as unknown[]).map((x) => String(x).trim()).filter(Boolean).slice(0, 20) : [],
+      no: Array.isArray(o.no) ? (o.no as unknown[]).map((x) => String(x).trim()).filter(Boolean).slice(0, 20) : [],
+      keys: Array.isArray(o.keys) ? (o.keys as unknown[]).map((x) => String(x).trim()).filter((x) => x.length >= 2).slice(0, 8) : [],
+    };
+  } catch { return null; }
+}
+
 /** 结算评价：按提问数/提示数/用时给称号（赢局才有称号） */
 export function soupRating(asked: number, hintsUsed: number, seconds: number): { grade: string; label: string } {
   if (asked <= 8 && hintsUsed === 0) return { grade: 'S', label: '神级侦探 · 几乎不问就破案' };

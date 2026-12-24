@@ -12,7 +12,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronLeft, Heart, Send, Timer, Volume2, VolumeX, X } from 'lucide-react';
-import { useUI } from '@/lib/ios/store';
+import { useUI, useSettings } from '@/lib/ios/store';
 import { recordGameResult } from '@/lib/games/records';
 import { sndCombo, sndConfetti, sndInk } from '@/lib/games/game-audio';
 import { gameSoundAllOn } from '@/lib/games/records';
@@ -30,6 +30,8 @@ interface ChainEntry {
   s?: string;
   py: string;
   at: number;
+  /** 本条得分徽章（机主截图同款 +N / -N） */
+  gain?: number;
 }
 
 const SOUND_KEY = 'idm-sound';
@@ -44,9 +46,53 @@ function InkMark() {
   );
 }
 
+/** AI 头像：卡通小白猫系蓝丝带（机主截图同款位） */
+function CatAvatar({ size = 38 }: { size?: number }) {
+  return (
+    <div className="grid shrink-0 place-items-center rounded-full bg-white ring-2 ring-[#2b2620]" style={{ width: size, height: size }} aria-hidden="true">
+      <svg viewBox="0 0 48 48" style={{ width: size * 0.8, height: size * 0.8 }}>
+        <path d="M12 18 C10 8 18 6 20 12 L22 16 C23 15.5 25 15.5 26 16 L28 12 C30 6 38 8 36 18 L36 22 C38 30 33 38 24 38 C15 38 10 30 12 22 Z" fill="#FFFFFF" stroke="#2b2620" strokeWidth="2" />
+        <path d="M17 14 L20 19" stroke="#4A90D9" strokeWidth="3" strokeLinecap="round" />
+        <path d="M31 14 L28 19" stroke="#4A90D9" strokeWidth="3" strokeLinecap="round" />
+        <circle cx="19.5" cy="25" r="1.7" fill="#2b2620" />
+        <circle cx="28.5" cy="25" r="1.7" fill="#2b2620" />
+        <path d="M22 29 Q24 31 26 29" stroke="#2b2620" strokeWidth="1.6" fill="none" strokeLinecap="round" />
+        <circle cx="16" cy="29" r="1.6" fill="#F2A6B6" opacity="0.8" />
+        <circle cx="32" cy="29" r="1.6" fill="#F2A6B6" opacity="0.8" />
+        <path d="M14 10 C12 6 15 4 17 7 Z" fill="#4A90D9" />
+        <path d="M34 10 C36 6 33 4 31 7 Z" fill="#4A90D9" />
+      </svg>
+    </div>
+  );
+}
+
+/** 玩家头像：跟随系统全局资料 */
+function PlayerAvatar({ src, name, size = 38 }: { src: string | null; name: string; size?: number }) {
+  if (src) {
+    return <img src={src} alt="" className="shrink-0 rounded-full object-cover ring-2 ring-[#2b2620]" style={{ width: size, height: size }} />;
+  }
+  const ch = (name || '我').trim().slice(0, 1).toUpperCase();
+  return (
+    <div className="grid shrink-0 place-items-center rounded-full bg-[#C6D97E] font-black text-[#2b2620] ring-2 ring-[#2b2620]" style={{ width: size, height: size, fontSize: size * 0.42 }} aria-hidden="true">
+      {ch}
+    </div>
+  );
+}
+
+/** 得分徽章：+N 金描边 / -N 灰（机主截图同款） */
+function ScoreBadge({ v }: { v: number }) {
+  const pos = v > 0;
+  return (
+    <span className={`inline-grid shrink-0 place-items-center rounded-lg px-1.5 py-0.5 text-[11px] font-black leading-none ${pos ? 'bg-white text-[#C88A18] ring-[1.5px] ring-[#E8B04B]' : 'bg-white text-[#8E8E93] ring-[1.5px] ring-[#B0B0B5]'}`}>
+      {pos ? `+${v}` : `${v}`}
+    </span>
+  );
+}
+
 export default function IdiomSolitaireApp() {
   const closeApp = useUI((s) => s.closeApp);
   const switchToApp = useUI((s) => s.switchToApp);
+  const profile = useSettings((s) => s.profile);
   const [phase, setPhase] = useState<'home' | 'play'>('home');
   const [mode, setMode] = useState<IdiomMode>('classic');
   const [entries, setEntries] = useState<ChainEntry[]>([]);
@@ -120,10 +166,10 @@ export default function IdiomSolitaireApp() {
     })();
   }, []);
 
-  const pushEntry = useCallback(async (by: 'ai' | 'me', w: string) => {
+  const pushEntry = useCallback(async (by: 'ai' | 'me', w: string, gain?: number) => {
     const e = idiomOf(w);
     const py = await pyWord(w);
-    setEntries((l) => [...l, { by, w, m: e?.m ?? '', s: e?.s, py, at: Date.now() }]);
+    setEntries((l) => [...l, { by, w, m: e?.m ?? '', s: e?.s, py, at: Date.now(), gain }]);
     if (by === 'ai') sndInk(gate);
   }, [gate]);
 
@@ -194,11 +240,11 @@ export default function IdiomSolitaireApp() {
     }
     // 接上了！
     const w = res.entry!.w;
-    await pushEntry('me', w);
     const newCombo = combo + 1;
+    const gain = idiomScore(newCombo, m);
+    await pushEntry('me', w, gain);
     setCombo(newCombo);
     if (newCombo > bestComboRef.current) bestComboRef.current = newCombo;
-    const gain = idiomScore(newCombo, m);
     setScore((s) => s + gain);
     setComboFlash(comboLabel(newCombo));
     window.setTimeout(() => setComboFlash(''), 1100);
@@ -212,7 +258,7 @@ export default function IdiomSolitaireApp() {
       const avoid = new Set(stateRef.current.entries.map((e) => e.w));
       const reply = await aiIdiomReply(w, { hard: m === 'samechar', avoid });
       if (reply.word) {
-        await pushEntry('ai', reply.word);
+        await pushEntry('ai', reply.word, m === 'points' ? 2 : undefined);
         if (m === 'points') setAiScore((s) => s + 2);
       } else {
         // AI 认输：掉血 + 重新起词 + 我加 3 分
@@ -250,18 +296,18 @@ export default function IdiomSolitaireApp() {
   if (phase === 'home') {
     const wrongCount = wrongList.length;
     return (
-      <div className="relative flex h-full w-full flex-col overflow-hidden bg-gradient-to-b from-[#f7f1e3] via-[#efe6d2] to-[#e6dabf] text-[#2b2620] dark:from-[#26211a] dark:via-[#1f1b15] dark:to-[#171310] dark:text-[#e8e2d5]">
+      <div className="idm-paper relative flex h-full w-full flex-col overflow-hidden text-[#2b2620] dark:text-[#e8e2d5]">
         <InkMark />
         {/* 顶栏 */}
         <div className="flex shrink-0 items-center gap-2 px-3 pb-2 pt-[54px]">
-          <button type="button" onClick={closeApp} aria-label="成语接龙，点按返回主界面" className="grid h-9 w-9 place-items-center rounded-full bg-black/8 dark:bg-white/12 transition active:scale-95">
+          <button type="button" onClick={closeApp} aria-label="成语接龙，点按返回主界面" className="grid h-9 w-9 place-items-center rounded-full border-2 border-[#2b2620] bg-white transition active:scale-95 dark:border-white/25 dark:bg-white/12">
             <ChevronLeft className="h-5 w-5" strokeWidth={2.4} />
           </button>
           <div className="min-w-0 flex-1 text-center">
             <p className="text-[16px] font-bold">成语接龙</p>
             <p className="text-[10.5px] text-[#2b2620]/60 dark:text-[#e8e2d5]/60">笔墨对决 · 边玩边学</p>
           </div>
-          <button type="button" aria-label={sound ? '关闭音效' : '开启音效'} onClick={() => { const v = !sound; setSound(v); try { window.localStorage.setItem(SOUND_KEY, v ? '1' : '0'); } catch { /* 忽略 */ } }} className="grid h-9 w-9 place-items-center rounded-full bg-black/8 dark:bg-white/12 transition active:scale-95">
+          <button type="button" aria-label={sound ? '关闭音效' : '开启音效'} onClick={() => { const v = !sound; setSound(v); try { window.localStorage.setItem(SOUND_KEY, v ? '1' : '0'); } catch { /* 忽略 */ } }} className="grid h-9 w-9 place-items-center rounded-full border-2 border-[#2b2620] bg-white transition active:scale-95 dark:border-white/25 dark:bg-white/12">
             {sound ? <Volume2 className="h-4 w-4" strokeWidth={2.2} /> : <VolumeX className="h-4 w-4" strokeWidth={2.2} />}
           </button>
         </div>
@@ -367,26 +413,26 @@ export default function IdiomSolitaireApp() {
   const duel = mode === 'classic' || mode === 'samechar';
   const urgent = mode === 'speed60' && timeLeft <= 10;
   return (
-    <div className="relative flex h-full w-full flex-col overflow-hidden bg-gradient-to-b from-[#f7f1e3] via-[#efe6d2] to-[#e6dabf] text-[#2b2620] dark:from-[#26211a] dark:via-[#1f1b15] dark:to-[#171310] dark:text-[#e8e2d5]">
+    <div className="idm-paper relative flex h-full w-full flex-col overflow-hidden text-[#2b2620] dark:text-[#e8e2d5]">
       <InkMark />
       {/* 顶栏 */}
       <div className="flex shrink-0 items-center gap-2 px-3 pb-1.5 pt-[54px]">
-        <button type="button" onClick={() => { setPhase('home'); setEnd(null); }} aria-label="返回成语接龙首页" className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-black/8 dark:bg-white/12 transition active:scale-95">
+        <button type="button" onClick={() => { setPhase('home'); setEnd(null); }} aria-label="返回成语接龙首页" className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-white ring-2 ring-[#2b2620] transition active:scale-95 dark:bg-white/12 dark:ring-white/25">
           <ChevronLeft className="h-5 w-5" strokeWidth={2.4} />
         </button>
         <div className="min-w-0 flex-1 text-center">
           <p className="truncate text-[15px] font-bold">{modeMeta?.emoji} {modeMeta?.name}</p>
         </div>
         {mode === 'speed60' ? (
-          <span data-testid="idm-timer" className={`shrink-0 rounded-full px-3 py-1.5 text-[13px] font-black tabular-nums ${urgent ? 'bg-[#c2543e] text-white' : 'bg-black/8 dark:bg-white/12'}`}>
-            <Timer className="mr-0.5 inline h-3.5 w-3.5" />{timeLeft}s
+          <span data-testid="idm-timer" className={`shrink-0 rounded-full px-3 py-1 text-[13px] font-black tabular-nums ring-2 ${urgent ? 'bg-[#F55B5B] text-white ring-[#2b2620]' : 'bg-white ring-[#2b2620]'}`}>
+            <Timer className="mr-0.5 inline h-3.5 w-3.5 text-[#C88A18]" />{timeLeft}s
           </span>
         ) : <span className="h-9 w-9 shrink-0" />}
       </div>
 
-      {/* 记分条 */}
+      {/* 记分条（奶油黄卡 + 卡其描边） */}
       <div className="shrink-0 px-3">
-        <div className="flex items-center justify-between rounded-2xl bg-white/70 px-3.5 py-2.5 ring-1 ring-black/8 dark:bg-white/8 dark:ring-white/10" data-testid="idm-scorebar">
+        <div className="flex items-center justify-between rounded-2xl border-2 border-[#C9A96A] bg-[#F5E6C4] px-3.5 py-2 dark:bg-white/8" data-testid="idm-scorebar">
           <div className="flex items-center gap-1.5">
             {duel && (
               <span className="flex gap-0.5" aria-label={`我的命数 ${myLives}`}>
@@ -396,7 +442,7 @@ export default function IdiomSolitaireApp() {
             <span className="text-[15px] font-black tabular-nums">{score}<span className="ml-1 text-[10px] font-bold opacity-60">我</span></span>
           </div>
           <div className="flex items-center gap-1.5">
-            <span data-testid="idm-combo" className={`rounded-full px-2.5 py-1 text-[11px] font-black ${combo >= 3 ? 'bg-[#e8890c] text-white' : 'bg-black/8 dark:bg-white/12'} transition-all`}>
+            <span data-testid="idm-combo" className={`rounded-full px-2.5 py-1 text-[11px] font-black ${combo >= 3 ? 'bg-[#F5C86E] ring-1 ring-[#2b2620]' : 'bg-black/8 dark:bg-white/12'} transition-all`}>
               连击 x{combo}
             </span>
             {(duel || mode === 'points') && (
@@ -414,29 +460,37 @@ export default function IdiomSolitaireApp() {
         </div>
       </div>
 
-      {/* 目标字 */}
-      <div className="shrink-0 px-3 pt-2.5">
-        <div data-testid="idm-target" className="flex items-center justify-center gap-2">
-          <span className="text-[11.5px] font-bold opacity-60">{mode === 'samechar' ? '同字接「' : '同音接「'}</span>
-          <span className="grid h-9 w-9 place-items-center rounded-xl bg-gradient-to-br from-[#b03a2e] to-[#7c261c] text-[19px] font-black text-[#f7f1e3] shadow-md">{target}</span>
-          <span className="text-[11.5px] font-bold opacity-60">」{mode === 'samechar' ? '' : '的音'}</span>
+      {/* 目标字（丝带 + 奶油黄规则卡） */}
+      <div className="shrink-0 px-3 pt-3">
+        <div className="relative rounded-2xl border-2 border-[#C9A96A] bg-[#F5E6C4] px-4 pb-2.5 pt-4 text-center dark:bg-white/8" data-testid="idm-target">
+          <span className="idm-ribbon absolute -top-[11px] left-1/2 -translate-x-1/2 rounded-[7px] bg-[#F5C56A] px-3 py-[2px] text-[11px] font-black text-[#5b4212] ring-1 ring-[#2b2620]">接龙规则</span>
+          <div className="flex items-center justify-center gap-2">
+            <span className="text-[11.5px] font-bold opacity-70">{mode === 'samechar' ? '同字接「' : '同音接「'}</span>
+            <span className="grid h-9 w-9 place-items-center rounded-xl border-2 border-[#2b2620] bg-white text-[19px] font-black shadow-[2px_2px_0_#2b2620]">{target}</span>
+            <span className="text-[11.5px] font-bold opacity-70">」{mode === 'samechar' ? '' : '的音'}</span>
+          </div>
+          <p className="mt-1.5 text-[10.5px] font-bold opacity-60">{mode === 'samechar' ? '首尾字必须同字（更难·双倍分）' : duel ? '谁先掉光三条命谁输' : mode === 'speed60' ? '独自连击 · 时间就是分数' : '错误只扣 2 分 · 不淘汰'}</p>
         </div>
       </div>
 
-      {/* 接龙链 */}
-      <div ref={scrollRef} data-testid="idm-chain" className="no-scrollbar min-h-0 flex-1 overflow-y-auto px-3 pt-2.5">
-        <div className="flex flex-col gap-2 pb-2">
+      {/* 接龙链（手账聊天流：AI 左白泡描边 / 我右抹茶泡 + 得分徽章） */}
+      <div ref={scrollRef} data-testid="idm-chain" className="no-scrollbar min-h-0 flex-1 overflow-y-auto px-3 pt-3">
+        <div className="flex flex-col gap-3 pb-3">
           {entries.map((en, i) => {
             const isLast = i === entries.length - 1;
             const open = expanded === en.w || isLast;
+            const me = en.by === 'me';
             return (
-              <div key={en.w + en.at} className={`idiom-card flex flex-col ${en.by === 'me' ? 'items-end' : 'items-start'}`}>
-                <div className={`flex items-center gap-1.5 ${en.by === 'me' ? 'flex-row-reverse' : ''}`}>
-                  <span className={`grid h-6 w-6 shrink-0 place-items-center rounded-full text-[10px] font-black text-white ${en.by === 'me' ? 'bg-[#b03a2e]' : 'bg-[#6b5b8e]'}`}>{en.by === 'me' ? '我' : 'AI'}</span>
-                  <span className="text-[19px] font-black tracking-wide">{en.w}</span>
+              <div key={en.w + en.at} className={`idiom-card flex flex-col ${me ? 'items-end' : 'items-start'}`}>
+                <div className={`flex items-end gap-2 ${me ? 'flex-row-reverse' : ''}`}>
+                  {me ? <PlayerAvatar src={profile.avatar} name={profile.name} size={38} /> : <CatAvatar size={38} />}
+                  <div className={`relative max-w-[78%] rounded-2xl border-2 border-[#2b2620] px-3.5 py-1.5 ${me ? 'rounded-tr-[4px] bg-[#C6D97E]' : 'rounded-tl-[4px] bg-white'} shadow-[2px_2px_0_rgba(43,38,32,0.85)]`}>
+                    <p className="text-[19px] font-black tracking-wide leading-snug">{en.w}</p>
+                  </div>
+                  {typeof en.gain === 'number' && en.gain !== 0 && <ScoreBadge v={en.gain} />}
                 </div>
                 {/* 释义卡：接上后自动浮出（拼音+释义+出处——边玩边学） */}
-                <button type="button" data-testid={`idm-def-${i}`} onClick={() => setExpanded(expanded === en.w ? null : en.w)} className={`mt-1 max-w-[92%] rounded-xl px-3 py-2 text-left ring-1 transition-all ${en.by === 'me' ? 'bg-[#b03a2e]/8 ring-[#b03a2e]/20' : 'bg-[#6b5b8e]/10 ring-[#6b5b8e]/25'} ${open ? '' : 'max-h-[30px] overflow-hidden'}`}>
+                <button type="button" data-testid={`idm-def-${i}`} onClick={() => setExpanded(expanded === en.w ? null : en.w)} className={`mt-1.5 max-w-[86%] rounded-xl border-2 px-3 py-2 text-left transition-all ${me ? 'border-[#8AA648] bg-white/85' : 'border-[#C9A96A] bg-white/85'} ${open ? '' : 'max-h-[30px] overflow-hidden'}`}>
                   <p className="text-[11.5px] font-bold tracking-wide opacity-75">{en.py}</p>
                   <p className="mt-0.5 line-clamp-2 text-[12px] leading-relaxed opacity-90">{en.m || '释义整理中…'}</p>
                   {open && en.s && <p className="mt-1 text-[10.5px] opacity-60">—— {en.s}</p>}
@@ -445,19 +499,19 @@ export default function IdiomSolitaireApp() {
             );
           })}
           {busyAi && (
-            <div className="flex items-center gap-1.5">
-              <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-[#6b5b8e] text-[10px] font-black text-white">AI</span>
-              <span className="idiom-thinking rounded-xl bg-[#6b5b8e]/10 px-3.5 py-2 text-[12.5px] font-bold opacity-70">
+            <div className="flex items-end gap-2">
+              <CatAvatar size={38} />
+              <span className="idiom-thinking rounded-2xl rounded-tl-[4px] border-2 border-[#2b2620] bg-white px-3.5 py-2 text-[12.5px] font-bold opacity-80 shadow-[2px_2px_0_rgba(43,38,32,0.85)]">
                 <span className="soup-dots"><span /><span /><span /></span> 研墨思考中…
               </span>
             </div>
           )}
-          {comboFlash && <div className="combo-flash pointer-events-none sticky top-0 mx-auto rounded-full bg-[#e8890c] px-4 py-1.5 text-[13px] font-black text-white shadow-lg" data-testid="idm-combo-flash">{comboFlash}</div>}
+          {comboFlash && <div className="combo-flash pointer-events-none sticky top-0 mx-auto rounded-full border-2 border-[#2b2620] bg-[#F5C86E] px-4 py-1.5 text-[13px] font-black text-[#5b4212] shadow-[2px_2px_0_rgba(43,38,32,0.85)]" data-testid="idm-combo-flash">{comboFlash}</div>}
         </div>
       </div>
 
       {/* 输入 */}
-      <div className={`shrink-0 border-t border-black/10 bg-[#f2ead6]/90 px-3 pb-[max(12px,env(safe-area-inset-bottom))] pt-2.5 dark:border-white/10 dark:bg-[#221d16]/90 ${shake ? 'shake-x' : ''}`}>
+      <div className={`shrink-0 border-t-2 border-[#C9A96A] bg-[#FAF7EE] px-3 pb-[max(12px,env(safe-area-inset-bottom))] pt-2.5 dark:border-white/10 dark:bg-[#221d16]/90 ${shake ? 'shake-x' : ''}`}>
         <div className="flex items-center gap-2">
           <input
             data-testid="idm-input"
@@ -466,13 +520,13 @@ export default function IdiomSolitaireApp() {
             onKeyDown={(e) => { if (e.key === 'Enter') void playWord(); }}
             placeholder={`接「${target}」的成语…`}
             disabled={busyAi || end?.open === true}
-            className="min-w-0 flex-1 rounded-full bg-white/85 px-4 py-2.5 text-[14px] font-bold text-[#2b2620] placeholder-black/30 outline-none ring-1 ring-black/12 focus:ring-[#b03a2e]/50 dark:bg-white/10 dark:text-[#e8e2d5] dark:placeholder-white/30 dark:ring-white/15"
+            className="min-w-0 flex-1 rounded-full border-2 border-[#2b2620] bg-white px-4 py-2.5 text-[14px] font-bold text-[#2b2620] placeholder-black/30 outline-none focus:border-[#C88A18] dark:bg-white/10 dark:text-[#e8e2d5] dark:placeholder-white/30"
           />
-          <button type="button" data-testid="idm-send" aria-label="出招" onClick={() => void playWord()} disabled={busyAi || !input.trim() || end?.open === true} className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-gradient-to-br from-[#b03a2e] to-[#7c261c] text-[#f7f1e3] shadow transition active:scale-95 disabled:opacity-40">
-            <Send className="h-4 w-4" />
+          <button type="button" data-testid="idm-send" aria-label="出招" onClick={() => void playWord()} disabled={busyAi || !input.trim() || end?.open === true} className="grid h-10 w-10 shrink-0 place-items-center rounded-full border-2 border-[#2b2620] bg-[#F5C86E] text-[#5b4212] shadow-[2px_2px_0_rgba(43,38,32,0.85)] transition active:scale-95 active:shadow-none disabled:opacity-40">
+            <Send className="h-4 w-4" strokeWidth={2.5} />
           </button>
         </div>
-        <p className="mt-1.5 text-center text-[10px] opacity-50">{mode === 'samechar' ? '首尾字必须同字（更难·双倍分）' : mode === 'speed60' ? '独自连击 · 时间越多连击越高' : duel ? '谁先掉光三条命谁输' : '错误只扣 2 分 · 淘汰不存在'}</p>
+        <p className="mt-1.5 text-center text-[10px] opacity-50">接错自动收进错题本 · {IDIOM_COUNT} 条词库</p>
       </div>
 
       {/* 终局结算 */}
@@ -520,6 +574,10 @@ function Toast({ text, dark }: { text: string; dark?: boolean }) {
 }
 
 const idiomCss = `
+/* 手账格纹纸背景（机主截图同款）：米白偏黄 + 淡灰格线 */
+.idm-paper { background-color: #FAF7EE; background-image: linear-gradient(rgba(60,50,35,0.045) 1px, transparent 1px), linear-gradient(90deg, rgba(60,50,35,0.045) 1px, transparent 1px); background-size: 22px 22px; }
+@media (prefers-color-scheme: dark) { :root:has(.dark) .idm-paper { background-color: #171310; background-image: linear-gradient(rgba(245,240,220,0.05) 1px, transparent 1px), linear-gradient(90deg, rgba(245,240,220,0.05) 1px, transparent 1px); } }
+.idm-ribbon { box-shadow: 2px 2px 0 rgba(43,38,32,0.25); }
 .idiom-card { animation: idiom-card-in 0.4s cubic-bezier(0.2, 0.9, 0.3, 1.15) both; }
 @keyframes idiom-card-in { from { transform: translateY(14px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
 .idiom-thinking { animation: idiom-pulse 1.1s ease-in-out infinite; }

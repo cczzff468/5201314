@@ -88,6 +88,7 @@ const TAGLINES: Record<AppId, string> = {
   phonepeek: '查手机 · 翻翻 AI 联系人的手机（人设与记忆生成）',
   turtlesoup: '海龟汤 · 84 道内置汤库，AI 汤主陪推理',
   idiom: '成语接龙 · 四种模式 + 释义卡边玩边学',
+  wordcards: '词卡组句 · 拼字成句 + AI 牌友投票',
   gamerecord: '战绩中心 · 七游戏记档/总积分/排行榜',
 };
 
@@ -101,6 +102,7 @@ const CATEGORY: Record<AppId, string> = {
   undercover: '游戏',
   turtlesoup: '游戏',
   idiom: '游戏',
+  wordcards: '游戏',
   gamerecord: '游戏',
   phonepeek: '社交',
   photos: '摄影与录像',
@@ -146,7 +148,7 @@ const GROUPS: { title: string; ids: AppId[] }[] = [
   // v4.9.75 遗留体检：游戏 App 全线进商店页（以前只有 TAGLINES 里的跳一跳/斗地主有简介但也不在任何分组里）
   // v4.9.91 机主令：愿望清单/战绩两 App 删除，商店分组同步下架；
   // v4.9.104 七游戏时代：海龟汤/成语接龙入列 + 战绩中心回归上架
-  { title: '热门游戏', ids: ['jumpjump', 'ddz', 'gomoku', 'drawguess', 'undercover', 'turtlesoup', 'idiom'] },
+  { title: '热门游戏', ids: ['jumpjump', 'ddz', 'gomoku', 'drawguess', 'undercover', 'turtlesoup', 'idiom', 'wordcards'] },
   { title: '游戏工具', ids: ['gamerecord'] },
   { title: '个性定制', ids: ['themes', 'settings', 'appstore'] },
 ];
