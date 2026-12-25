@@ -291,7 +291,7 @@ export default function TurtleSoupApp() {
           {/* 选类型（奶油黄分组卡 + 丝带） */}
           <div className="relative mt-5 rounded-2xl border-2 border-[#C9A96A] bg-[#F5E6C4] dark:bg-[#2E251C] px-3 pb-2.5 pt-4">
             <span className="absolute -top-[11px] left-4 rounded-[7px] bg-[#F5C56A] px-3 py-[2px] text-[11px] font-black text-[#5b4212] ring-1 ring-[#2b2620]">选一个类型</span>
-            <p className="px-1 text-[10.5px] font-bold text-[#2b2620]/50 dark:text-[#EDE5D8]/55">{aiReady ? 'AI 现熬一锅新汤' : '开一锅 · 没配 API 也能玩'}</p>
+            <p className="px-1 text-[10.5px] font-bold text-[#2b2620]/50 dark:text-[#EDE5D8]/55">'AI 现熬一锅新汤'</p>
             <div className="mt-2 flex flex-col gap-2">
               {SOUP_CATS.map((c) => {
                 const Icon = CAT_ICON[c.id];
@@ -302,7 +302,7 @@ export default function TurtleSoupApp() {
                     </span>
                     <span className="min-w-0 flex-1">
                       <span className="block text-[14px] font-black">{c.name}</span>
-                      <span className="block truncate text-[10.5px] font-bold text-[#2b2620]/50 dark:text-[#EDE5D8]/55">{c.desc} · 内置 {soupsOfCat(c.id).length} 道</span>
+                      <span className="block truncate text-[10.5px] font-bold text-[#2b2620]/50 dark:text-[#EDE5D8]/55">{c.desc}</span>
                     </span>
                     <span className="shrink-0 text-[11px] font-black text-[#C88A18]">开始</span>
                   </button>
@@ -320,7 +320,7 @@ export default function TurtleSoupApp() {
               邀请好友
             </button>
           </div>
-          <p className="mt-3 text-center text-[10.5px] font-bold text-[#2b2620]/40">共 {SOUP_BANK_COUNT} 道内置汤 · 玩过自动换新</p>
+          <p className="mt-3 text-center text-[10.5px] font-bold text-[#2b2620]/40">每局 AI 现熬一锅新汤</p>
         </div>
 
         {/* 熬汤中 */}

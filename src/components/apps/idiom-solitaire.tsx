@@ -266,7 +266,17 @@ export default function IdiomSolitaireApp() {
     const raw = input.trim();
     if (!raw || busyAi || end?.open || endedRef.current || !lastWord) return;
     const m = stateRef.current.mode;
-    const res = await checkIdiom(lastWord, raw, m === 'samechar');
+    let res = await checkIdiom(lastWord, raw, m === 'samechar');
+    // v4.9.109 机主令「不要内置题库」：词库判定不认识时，配了 API 就让 LLM 裁（真成语+接得上即过）
+    if (!res.ok && res.unknown && soupAiReady()) {
+      try {
+        const out = await callSoupLlm([
+          { role: 'system', content: `你是成语接龙裁判。「${raw}」是一个真实存在的四字成语/词语（谐音梗、俗语、网络成语均可）且首字与「${lastWord}」的尾字「${lastWord[lastWord.length - 1]}」同音？只回答 对 或 错。` },
+          { role: 'user', content: raw },
+        ]);
+        if (/^(对|正确)/.test((out ?? '').trim())) res = { ok: true, entry: { w: raw, m: '' } };
+      } catch { /* 回落词库判定 */ }
+    }
     if (!res.ok) {
       // 错题本自动收录
       pushWrong({ w: raw, reason: res.unknown ? 'unknown' : 'mismatch', expect: res.expect });
@@ -516,7 +526,7 @@ export default function IdiomSolitaireApp() {
             </div>
           </div>
           <p className="mt-3 text-center text-[12.5px] leading-relaxed text-[#2b2620]/70 dark:text-[#e8e2d5]/70">
-            内置 {IDIOM_COUNT} 条成语词库（释义 + 出处）<br />接上一个自动浮出「拼音 · 释义」卡
+            AI 按人设现场接龙 · 越接越上头
           </p>
 
           {/* 模式（手账奶油黄卡 + lucide 图标——机主令「图标不要 emoji」） */}
@@ -635,12 +645,6 @@ export default function IdiomSolitaireApp() {
                   </div>
                   {typeof en.gain === 'number' && en.gain !== 0 && <ScoreBadge v={en.gain} />}
                 </div>
-                {/* 释义卡：接上后自动浮出（拼音+释义+出处——边玩边学） */}
-                <button type="button" data-testid={`idm-def-${i}`} onClick={() => setExpanded(expanded === en.w ? null : en.w)} className={`mt-1.5 max-w-[86%] rounded-xl border-2 px-3 py-2 text-left transition-all ${me ? 'border-[#8AA648] bg-white/85' : 'border-[#C9A96A] bg-white/85'} ${open ? '' : 'max-h-[30px] overflow-hidden'}`}>
-                  <p className="text-[11.5px] font-bold tracking-wide opacity-75">{en.py}</p>
-                  <p className="mt-0.5 line-clamp-2 text-[12px] leading-relaxed opacity-90">{en.m || '释义整理中…'}</p>
-                  {open && en.s && <p className="mt-1 text-[10.5px] opacity-60">—— {en.s}</p>}
-                </button>
               </div>
             );
           })}
@@ -672,7 +676,7 @@ export default function IdiomSolitaireApp() {
             <Send className="h-4 w-4" strokeWidth={2.5} />
           </button>
         </div>
-        <p className="mt-1.5 text-center text-[10px] opacity-50">接错自动收进错题本 · {IDIOM_COUNT} 条词库</p>
+        <p className="mt-1.5 text-center text-[10px] opacity-50">接错自动收进错题本</p>
       </div>
 
       {/* 终局结算 */}

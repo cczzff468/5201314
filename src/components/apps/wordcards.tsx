@@ -698,7 +698,7 @@ export default function WordCardsGameView({ onExit }: { onExit: () => void }) {
         {/* 手牌（builder 本人才可点） */}
         <div className="shrink-0 px-3 pt-2.5">
           <p className="mb-1 px-1 text-[11px] font-black text-[#5A6B4A]">共享手牌（{builderIsMe && wcState.stage === 'building' ? '点按加入出牌区' : '等待中'}）</p>
-          <div className="no-scrollbar flex min-h-[64px] items-center gap-2 overflow-x-auto pb-2">
+          <div className="flex flex-wrap gap-2 pb-2">
             {wcState.hand.map((c) => {
               const used = oline.includes(c.id);
               const isTarget = wcState.targetIds.includes(c.id);
@@ -983,8 +983,8 @@ export default function WordCardsGameView({ onExit }: { onExit: () => void }) {
 
       {/* 手牌（横向左右滑动——机主令） */}
       <div className="shrink-0 px-3 pt-2.5">
-        <p className="mb-1 px-1 text-[11px] font-black text-[#5A6B4A]">手牌（左右滑动 · 点按加入出牌区{builderIsMe ? '' : ' · 等待中'}）</p>
-        <div className="no-scrollbar flex min-h-[64px] items-center gap-2 overflow-x-auto pb-2" data-testid="wc-hand">
+        <p className="mb-1 px-1 text-[11px] font-black text-[#5A6B4A]">手牌（点按加入出牌区{builderIsMe ? '' : ' · 等待中'}）</p>
+        <div className="flex flex-wrap gap-2 pb-2" data-testid="wc-hand">
           {hand.map((c) => {
             const isTarget = targetIds.includes(c.id);
             return (
@@ -999,6 +999,15 @@ export default function WordCardsGameView({ onExit }: { onExit: () => void }) {
               </button>
             );
           })}
+        </div>
+      </div>
+
+      {/* 底部计分 */}
+      <div className="shrink-0 px-3 pb-[max(12px,env(safe-area-inset-bottom))] pt-1.5">
+        <div className="flex items-center justify-between rounded-full border-2 border-[#C9A96A] bg-[#F5E6C4] dark:bg-[#2E251C] px-3.5 py-1.5 text-[12px] font-black text-[#4A4234]">
+          <span className="flex items-center gap-1"><Users className="h-3.5 w-3.5" strokeWidth={2.3} />{players.length} 人桌</span>
+          <span>组出 {made.length} 句</span>
+          <span>得分 {score} · {Math.floor(elapsedNow / 60)}:{String(elapsedNow % 60).padStart(2, '0')}</span>
         </div>
       </div>
 
@@ -1031,14 +1040,6 @@ export default function WordCardsGameView({ onExit }: { onExit: () => void }) {
         </div>
       </div>
 
-      {/* 底部计分 */}
-      <div className="shrink-0 px-3 pb-[max(12px,env(safe-area-inset-bottom))] pt-1.5">
-        <div className="flex items-center justify-between rounded-full border-2 border-[#C9A96A] bg-[#F5E6C4] dark:bg-[#2E251C] px-3.5 py-1.5 text-[12px] font-black text-[#4A4234]">
-          <span className="flex items-center gap-1"><Users className="h-3.5 w-3.5" strokeWidth={2.3} />{players.length} 人桌</span>
-          <span>组出 {made.length} 句</span>
-          <span>得分 {score} · {Math.floor(elapsedNow / 60)}:{String(elapsedNow % 60).padStart(2, '0')}</span>
-        </div>
-      </div>
 
       {/* 结算（垂直居中——机主令） */}
       {end?.open && (

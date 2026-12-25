@@ -15,7 +15,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Brush, ChevronLeft, Crown, Gamepad2, LayoutGrid, Medal, PenLine, ShieldCheck, Soup, Spade,
-  Target, Trash2, Trophy, VenetianMask,
+  Skull, Target, Trash2, Trophy, VenetianMask,
 } from 'lucide-react';
 import { IOSScreen } from '@/components/ios/IOSNavBar';
 import { AvatarImg } from '@/components/apps/online/bubbles';
@@ -43,6 +43,7 @@ const KIND_BADGE: Record<RecordGameKind, { icon: React.ReactNode; cls: string }>
   turtlesoup: { icon: <Soup className="h-3.5 w-3.5" />, cls: 'bg-[#2f6bdf]/12 text-[#2458c2]' },
   idiom: { icon: <PenLine className="h-3.5 w-3.5" />, cls: 'bg-[#b03a2e]/12 text-[#8a2a1e]' },
   wordcards: { icon: <LayoutGrid className="h-3.5 w-3.5" />, cls: 'bg-[#3ba05f]/12 text-[#2e7d4f]' },
+  liarbar: { icon: <Skull className="h-3.5 w-3.5" />, cls: 'bg-[#8e44ad]/12 text-[#703c8e]' },
 };
 
 /** 相对时间：今天 hh:mm / 昨天 hh:mm / M月d日 */

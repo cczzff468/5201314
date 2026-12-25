@@ -41,6 +41,7 @@ import {
   Trophy,
   Smartphone,
   PenLine,
+  Skull,
   Soup,
   } from 'lucide-react';
 import type { AppId, IconStyle } from '@/lib/ios/store';
@@ -139,6 +140,8 @@ const UndercoverApp = dynamic(() => import('./undercover'), { ssr: false, loadin
 // v4.9.104 两款新游戏：海龟汤 / 成语接龙（单机 + AI 汤主/接龙 AI）
 const TurtleSoupApp = dynamic(() => import('./turtlesoup'), { ssr: false, loading: () => <AppSplash appId="turtlesoup" /> });
 const IdiomSolitaireApp = dynamic(() => import('./idiom-solitaire'), { ssr: false, loading: () => <AppSplash appId="idiom" /> });
+const LiarBarApp = dynamic(() => import('./liarbar'), { ssr: false, loading: () => <AppSplash appId="liarbar" /> });
+const GameHubApp = dynamic(() => import('./gamehub'), { ssr: false, loading: () => <AppSplash appId="gamehub" /> });
 // v4.9.104 战绩中心回归（v4.9.91 退役，本轮机主令重新接入——含两款新游戏记档/总积分/排行榜）
 const GameRecordApp = dynamic(() => import('./game-record'), { ssr: false, loading: () => <AppSplash appId="gamerecord" /> });
 const PhonePeekApp = dynamic(() => import('./phone-peek/PhonePeekApp'), { ssr: false, loading: () => <AppSplash appId="phonepeek" /> });
@@ -655,6 +658,22 @@ const APP_DEFS: AppDef[] = [
     fullBleedTop: true,
   },
   {
+    id: 'gamehub',
+    name: '游戏中心',
+    glyph: <Gamepad2 className={GLYPH_CLASS} strokeWidth={GLYPH_STROKE} />,
+    component: GameHubApp,
+    // v4.9.109 机主令「游戏中心变成一个 APP」：手账风大厅从物理屏顶铺起；顶栏自带 pt-[54px] 避让
+    fullBleedTop: true,
+  },
+  {
+    id: 'liarbar',
+    name: '骗子酒馆',
+    glyph: <Skull className={GLYPH_CLASS} strokeWidth={GLYPH_STROKE} />,
+    component: LiarBarApp,
+    // v4.9.109 新游戏：手账酒馆风从物理屏顶铺起；顶栏自带 pt-[54px] 避让
+    fullBleedTop: true,
+  },
+  {
     // v4.9.104 战绩中心（v4.9.91 退役的本机战绩 App 回归升级：七游戏记档/总积分/排行榜）
     id: 'gamerecord',
     name: '战绩中心',
@@ -854,6 +873,8 @@ const APP_IMPORTERS: Record<AppId, () => Promise<unknown>> = {
   undercover: () => import('./undercover'),
   turtlesoup: () => import('./turtlesoup'),
   idiom: () => import('./idiom-solitaire'),
+  liarbar: () => import('./liarbar'),
+  gamehub: () => import('./gamehub'),
   gamerecord: () => import('./game-record'),
   phonepeek: () => import('./phone-peek/PhonePeekApp'),
 };

@@ -446,7 +446,7 @@ function defaultLayout(): HomeLayout {
         ...PAGE3_APP_IDS.map((id) => ({ kind: 'app' as const, id })),
       ],
       PAGE4_APP_IDS.map((id) => ({ kind: 'app' as const, id })),
-      [{ kind: 'folder' as const, id: GAME_FOLDER_ID }, { kind: 'app' as const, id: 'gamerecord' as AppId}],
+      [{ kind: 'app' as const, id: 'gamehub' as AppId }, { kind: 'app' as const, id: 'gamerecord' as AppId }, { kind: 'app' as const, id: 'liarbar' as AppId }],
     ],
     dock: DOCK_APPS.map((a) => a.id),
     hidden: DEFAULT_HIDDEN_WIDGETS.map(widgetKey),

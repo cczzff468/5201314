@@ -2345,6 +2345,8 @@ export type AppId =
   | 'phonepeek'
   | 'turtlesoup'
   | 'idiom'
+  | 'liarbar'
+  | 'gamehub'
   | 'gamerecord';
 
 export type AppPhase = 'closed' | 'opening' | 'open' | 'closing';

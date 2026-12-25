@@ -87,7 +87,9 @@ const TAGLINES: Record<AppId, string> = {
   undercover: '谁是卧底 · 描述讨论互投揪卧底',
   phonepeek: '查手机 · 翻翻 AI 联系人的手机（人设与记忆生成）',
   turtlesoup: '海龟汤 · 84 道内置汤库，AI 汤主陪推理',
-  idiom: '成语接龙 · 四种模式 + 释义卡边玩边学',
+  idiom: '成语接龙 · AI 接龙 + 词卡组句模式',
+  liarbar: '骗子酒馆 · 出牌声称质疑，谁在撒谎？',
+  gamehub: '游戏中心 · 八款游戏一厅全收',
   gamerecord: '战绩中心 · 七游戏记档/总积分/排行榜',
 };
 
@@ -101,6 +103,8 @@ const CATEGORY: Record<AppId, string> = {
   undercover: '游戏',
   turtlesoup: '游戏',
   idiom: '游戏',
+  liarbar: '游戏',
+  gamehub: '游戏',
   gamerecord: '游戏',
   phonepeek: '社交',
   photos: '摄影与录像',
@@ -146,8 +150,7 @@ const GROUPS: { title: string; ids: AppId[] }[] = [
   // v4.9.75 遗留体检：游戏 App 全线进商店页（以前只有 TAGLINES 里的跳一跳/斗地主有简介但也不在任何分组里）
   // v4.9.91 机主令：愿望清单/战绩两 App 删除，商店分组同步下架；
   // v4.9.104 七游戏时代：海龟汤/成语接龙入列 + 战绩中心回归上架
-  { title: '热门游戏', ids: ['jumpjump', 'ddz', 'gomoku', 'drawguess', 'undercover', 'turtlesoup', 'idiom'] },
-  { title: '游戏工具', ids: ['gamerecord'] },
+  { title: '热门游戏', ids: ['jumpjump', 'ddz', 'gomoku', 'drawguess', 'undercover', 'turtlesoup', 'idiom', 'liarbar'] },
   { title: '个性定制', ids: ['themes', 'settings', 'appstore'] },
 ];
 
