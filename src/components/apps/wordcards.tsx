@@ -12,7 +12,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BookOpen, ChevronLeft, Lightbulb, MessageSquare, RotateCcw, Send, Swords, Timer, Trophy, Users } from 'lucide-react';
 import { useSettings } from '@/lib/ios/store';
 import { recordGameResult } from '@/lib/games/records';
-import { sndCombo, sndConfetti, sndInk } from '@/lib/games/game-audio';
+import { sndCombo, sndConfetti, sndInk, sndWcFlip, sndWcScore, sndWcVote } from '@/lib/games/game-audio';
 import { gameSoundAllOn } from '@/lib/games/records';
 import { callSoupLlm } from '@/lib/games/turtlesoup';
 import { avatarFor, displayNameOf, type ContactRecord } from '@/lib/contacts';
@@ -200,7 +200,7 @@ export default function WordCardsGameView({ onExit }: { onExit: () => void }) {
       setMade(madeRef.current);
       scoreRef.current += gain;
       setScore(scoreRef.current);
-      sndCombo(gate, 3);
+      sndWcScore(gate);
       showToast(`通过！${byName} +${gain} 分`);
     } else {
       showToast('没过半——这句不收');
@@ -332,7 +332,9 @@ export default function WordCardsGameView({ onExit }: { onExit: () => void }) {
           delta: score,
           outcome: score >= 30 ? 'win' : 'loss',
           players: [],
-          note: `组句 ${made.length} 句 · 得分 ${score}`,
+          note: made.length > 0
+            ? `组句${made.length}句「${made.slice(0, 2).map((x) => x.text).join('」「')}」· ${score}分`
+            : `组句 0 句 · ${score} 分`,
         });
       } catch { /* 战绩绝不影响游戏 */ }
       return;
@@ -345,15 +347,17 @@ export default function WordCardsGameView({ onExit }: { onExit: () => void }) {
   // ---------------- 手牌 ⇄ 出牌区 ----------------
   const playCard = useCallback((c: CardItem) => {
     if (stage !== 'building' || end?.open) return;
+    sndWcFlip(gate);
     setHand((h) => h.filter((x) => x.id !== c.id));
     setLine((l) => [...l, c]);
-  }, [stage, end]);
+  }, [stage, end, gate]);
 
   const takeBack = useCallback((c: CardItem) => {
     if (stage !== 'building' || end?.open) return;
+    sndWcFlip(gate);
     setLine((l) => l.filter((x) => x.id !== c.id));
     setHand((h) => [...h, c]);
-  }, [stage, end]);
+  }, [stage, end, gate]);
 
   // 出牌区拖动排序（指针事件：横向拖动跨过相邻牌即换位）
   const dragIdxRef = useRef<number | null>(null);
@@ -485,6 +489,30 @@ export default function WordCardsGameView({ onExit }: { onExit: () => void }) {
   const wcState = (wcRoom?.wc ?? null) as { round: number; builderRowId: string; stage: string; hand: Array<{ id: string; ch: string; type: string }>; targetIds: string[]; sentence: string; votes: Record<string, boolean>; scores: Record<string, number>; made: Array<{ text: string; byName: string; gain: number }>; totalTurns: number; builderName: string } | null;
   const roomRoundKey = wcRoom ? `${wcRoom.id}-${wcState?.round ?? 0}-${wcState?.stage ?? ''}` : '';
   useEffect(() => { setOLine([]); }, [roomRoundKey]);
+  // 联机对局结束 → 本地战绩记档（一次性；v4.9.108 机主令「战绩增强」）
+  const onlineRecordedRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!wcRoom || wcRoom.status !== 'ended') return;
+    if (onlineRecordedRef.current === wcRoom.id) return;
+    onlineRecordedRef.current = wcRoom.id;
+    try {
+      const result = (wcRoom.resultJson ?? {}) as { ranking?: Array<{ name: string; score: number; rank: number }>; made?: Array<{ text: string; byName: string }> };
+      const myName = wcRoom.members.find((m) => m.isMe)?.name ?? '';
+      const myIdx = result.ranking?.findIndex((x) => x.name === myName) ?? -1;
+      const myScore = myIdx >= 0 ? (result.ranking?.[myIdx]?.score ?? 0) : 0;
+      recordGameResult({
+        kind: 'wordcards',
+        rank: myIdx >= 0 ? myIdx + 1 : 2,
+        total: result.ranking?.length ?? 2,
+        delta: myScore,
+        outcome: myIdx === 0 ? 'win' : 'loss',
+        players: wcRoom.members.filter((m) => !m.isMe).map((m) => ({ name: m.name, avatar: m.avatar || undefined })),
+        note: (result.made ?? []).length > 0 ? `联机·组句${result.made!.length}句「${result.made!.slice(0, 2).map((x) => x.text).join('」「')}」` : '联机对战',
+      });
+    } catch { /* 记档失败不影响结算展示 */ }
+  }, [wcRoom]);
+
+
 
   const wcCreateRoom = useCallback(async () => {
     if (roomBusy) return;
@@ -651,8 +679,8 @@ export default function WordCardsGameView({ onExit }: { onExit: () => void }) {
                 </div>
                 {!builderIsMe && myMember && typeof wcState.votes[myMember.id] !== 'boolean' && (
                   <div className="mt-3 flex gap-2.5">
-                    <button type="button" disabled={roomBusy} onClick={() => void wcRoomAction('wcVote', { agree: false })} className="flex-1 rounded-full border-[2.5px] border-[#2b2620] dark:border-[#EDE5D8]/85 bg-[#F55B5B] py-2.5 text-[14px] font-black text-white shadow-[3px_3px_0_rgba(43,38,32,0.85)] transition active:scale-95 active:shadow-none disabled:opacity-60">反对</button>
-                    <button type="button" disabled={roomBusy} onClick={() => void wcRoomAction('wcVote', { agree: true })} className="flex-1 rounded-full border-[2.5px] border-[#2b2620] dark:border-[#EDE5D8]/85 bg-[#3EDBA8] py-2.5 text-[14px] font-black text-white shadow-[3px_3px_0_rgba(43,38,32,0.85)] transition active:scale-95 active:shadow-none disabled:opacity-60">赞成</button>
+                    <button type="button" disabled={roomBusy} onClick={() => { sndWcVote(gate, false); void wcRoomAction('wcVote', { agree: false }); }} className="flex-1 rounded-full border-[2.5px] border-[#2b2620] dark:border-[#EDE5D8]/85 bg-[#F55B5B] py-2.5 text-[14px] font-black text-white shadow-[3px_3px_0_rgba(43,38,32,0.85)] transition active:scale-95 active:shadow-none disabled:opacity-60">反对</button>
+                    <button type="button" disabled={roomBusy} onClick={() => { sndWcVote(gate, true); void wcRoomAction('wcVote', { agree: true }); }} className="flex-1 rounded-full border-[2.5px] border-[#2b2620] dark:border-[#EDE5D8]/85 bg-[#3EDBA8] py-2.5 text-[14px] font-black text-white shadow-[3px_3px_0_rgba(43,38,32,0.85)] transition active:scale-95 active:shadow-none disabled:opacity-60">赞成</button>
                   </div>
                 )}
               </div>

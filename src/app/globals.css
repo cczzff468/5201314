@@ -2298,6 +2298,9 @@ html[data-app-native] * {
   0%, 100% { opacity: 0.18; }
   50%      { opacity: 0.92; }
 }
+@keyframes cove3-shoot2 { 0% { transform: translate(0, 0) rotate(24deg); opacity: 0; } 4% { opacity: 1; } 26% { transform: translate(-190px, 84px) rotate(24deg); opacity: 0; } 100% { transform: translate(-190px, 84px) rotate(24deg); opacity: 0; } }
+@keyframes cove3-shoot3 { 0% { transform: translate(0, 0) rotate(-16deg); opacity: 0; } 3% { opacity: 0.9; } 20% { transform: translate(170px, -48px) rotate(-16deg); opacity: 0; } 100% { transform: translate(170px, -48px) rotate(-16deg); opacity: 0; } }
+@keyframes cove3-stardrift { 0% { transform: translateX(0); } 50% { transform: translateX(7px); } 100% { transform: translateX(0); } }
 @keyframes cove3-shoot {
   0%   { transform: translate3d(0, 0, 0) rotate(-32deg); opacity: 0; }
   12%  { opacity: 0.9; }

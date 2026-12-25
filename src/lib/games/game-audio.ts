@@ -419,3 +419,39 @@ export function sndConfetti(enabled: () => boolean): void {
   // 星尘闪（高频随机三连）
   [1, 2, 3].forEach((i) => tone(ctx, t0 + 0.35 + i * 0.12, { freq: 1760 + i * 233, dur: 0.1, gain: 0.035, type: 'sine', attack: 0.005 }));
 }
+
+// ---------------- v4.9.108 词卡组句三件套音效（机主令「翻牌/投票/计分独立音效」） ----------------
+
+/** 词卡·翻牌（点手牌进出出牌区：轻快的木牌拍点） */
+export function sndWcFlip(enabled: () => boolean): void {
+  const ctx = gameAudioCtx();
+  if (!ctx || !enabled()) return;
+  const t0 = ctx.currentTime + 0.01;
+  tone(ctx, t0, { freq: 660, slideTo: 880, dur: 0.07, gain: 0.05, type: 'triangle' });
+  noiseBurst(ctx, t0, { dur: 0.05, gain: 0.07, type: 'bandpass', freq: 3200, q: 0.8, sweepTo: 1600 });
+}
+
+/** 词卡·投票（同桌亮票：赞成上行「叮·咚」/ 反对下行「咚·叮」） */
+export function sndWcVote(enabled: () => boolean, agree: boolean): void {
+  const ctx = gameAudioCtx();
+  if (!ctx || !enabled()) return;
+  const t0 = ctx.currentTime + 0.01;
+  if (agree) {
+    tone(ctx, t0, { freq: 620, dur: 0.09, gain: 0.055, type: 'sine' });
+    tone(ctx, t0 + 0.09, { freq: 930, dur: 0.13, gain: 0.055, type: 'sine' });
+  } else {
+    tone(ctx, t0, { freq: 520, dur: 0.09, gain: 0.055, type: 'sine' });
+    tone(ctx, t0 + 0.09, { freq: 350, dur: 0.14, gain: 0.055, type: 'sine' });
+  }
+}
+
+/** 词卡·计分（句子通过：金币落袋三连音） */
+export function sndWcScore(enabled: () => boolean): void {
+  const ctx = gameAudioCtx();
+  if (!ctx || !enabled()) return;
+  const t0 = ctx.currentTime + 0.01;
+  tone(ctx, t0, { freq: 740, dur: 0.08, gain: 0.05, type: 'square' });
+  tone(ctx, t0 + 0.07, { freq: 990, dur: 0.08, gain: 0.05, type: 'square' });
+  tone(ctx, t0 + 0.14, { freq: 1320, dur: 0.16, gain: 0.05, type: 'square' });
+  noiseBurst(ctx, t0 + 0.14, { dur: 0.1, gain: 0.04, type: 'highpass', freq: 5200, q: 0.6 });
+}

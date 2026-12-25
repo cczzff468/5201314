@@ -60,6 +60,31 @@ function relTime(at: number): string {
   return `${d.getMonth() + 1}月${d.getDate()}日 ${hm}`;
 }
 
+/** 迷你走势曲线（v4.9.108 机主令「胜率曲线」）：近 N 局得分折线 + 胜场圆点 */
+function TrendSpark({ items }: { items: GameRecord[] }) {
+  const recent = items.slice(-20);
+  if (recent.length < 2) return null;
+  const w = 64;
+  const h = 20;
+  const max = Math.max(1, ...recent.map((x) => Math.abs(x.delta)));
+  const pts = recent.map((x, i) => {
+    const px = (i / (recent.length - 1)) * w;
+    const py = h / 2 - (x.delta / max) * (h / 2 - 2);
+    return `${px.toFixed(1)},${py.toFixed(1)}`;
+  });
+  const last = recent[recent.length - 1];
+  return (
+    <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} aria-hidden="true" className="shrink-0">
+      <polyline points={pts.join(' ')} fill="none" stroke={last.delta >= 0 ? '#3f9e7a' : '#c0392b'} strokeWidth="1.4" strokeLinejoin="round" strokeLinecap="round" opacity="0.9" />
+      {recent.map((x, i) =>
+        x.outcome === 'win' ? (
+          <circle key={i} cx={(i / (recent.length - 1)) * w} cy={h / 2 - (x.delta / max) * (h / 2 - 2)} r="1.6" fill="#3f9e7a" />
+        ) : null,
+      )}
+    </svg>
+  );
+}
+
 /** 胜/平/负徽 */
 function OutcomeBadge({ r }: { r: GameRecord }) {
   const [text, cls] = r.outcome === 'win'
@@ -194,6 +219,7 @@ export default function GameRecordApp() {
             {stats.byKind.map((s) => (
               <div key={s.kind} data-testid={`gamerecord-kind-${s.kind}`} className={`flex shrink-0 items-center gap-2 whitespace-nowrap rounded-full py-1.5 pl-1.5 pr-3.5 ${GLASS_SOFT}`}>
                 <span className={`grid h-7 w-7 place-items-center rounded-full ${KIND_BADGE[s.kind].cls}`}>{KIND_BADGE[s.kind].icon}</span>
+                <TrendSpark items={items.filter((x) => x.kind === s.kind)} />
                 <span className="flex flex-col leading-tight text-left ${INK}">
                   <span className="text-[12px] font-bold">{RECORD_KIND_NAME[s.kind]}</span>
                   <span className="text-[10px] font-semibold text-[#9aa0a6] tabular-nums">

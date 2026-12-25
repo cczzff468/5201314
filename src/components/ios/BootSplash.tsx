@@ -211,7 +211,7 @@ export default function BootSplash({
               }}
             />
           ))}
-          {/* 周期流星（细长渐隐光痕） */}
+          {/* 周期流星（细长渐隐光痕·三轨交错——v4.9.108 机主令「动画星空/流星」加强） */}
           <span
             aria-hidden="true"
             className="absolute left-[16%] top-[14%] block h-[1.5px] w-[76px] origin-left rounded-full"
@@ -220,6 +220,32 @@ export default function BootSplash({
               animation: 'cove3-shoot 3.4s ease-out 700ms infinite',
             }}
           />
+          <span
+            aria-hidden="true"
+            className="absolute left-[58%] top-[8%] block h-[1.2px] w-[92px] origin-left rounded-full"
+            style={{
+              background: 'linear-gradient(90deg, rgba(233,233,228,0) 0%, rgba(240,240,235,0.75) 100%)',
+              animation: 'cove3-shoot2 5.2s ease-out 1900ms infinite',
+            }}
+          />
+          <span
+            aria-hidden="true"
+            className="absolute left-[34%] top-[26%] block h-[1px] w-[64px] origin-left rounded-full"
+            style={{
+              background: 'linear-gradient(90deg, rgba(233,233,228,0) 0%, rgba(233,233,228,0.65) 100%)',
+              animation: 'cove3-shoot3 7.1s ease-out 3600ms infinite',
+            }}
+          />
+          {/* 星层缓移（最亮的一层星星极慢右漂——夜空呼吸感） */}
+          <span aria-hidden="true" className="absolute inset-0" style={{ animation: 'cove3-stardrift 26s linear infinite' }}>
+            {STARS.filter((_, i) => i % 4 === 0).map(([l, t, sz], i) => (
+              <span
+                key={i}
+                className="absolute rounded-full bg-[#F4F4EF]"
+                style={{ left: `${l}%`, top: `${t}%`, width: sz, height: sz, opacity: 0.85, boxShadow: '0 0 4px rgba(244,244,239,0.65)' }}
+              />
+            ))}
+          </span>
           {/* 新月：奶白渐亏月 + 呼吸光晕 + 缓浮（中央偏上，衬线下方） */}
           <div
             aria-hidden="true"
