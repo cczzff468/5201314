@@ -250,7 +250,7 @@ export const onlineApi = {
   gameJjLeaderboard: () => call<{ leaderboard: Array<Record<string, unknown>> }>('game?scope=jj-leaderboard'),
   gameCall: (action: string, payload: Record<string, unknown> = {}) =>
     call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action, ...payload }) }),
-  gameCreate: (kind: 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess' | 'undercover') => call<{ room: GameRoomView }>('game', { method: 'POST', body: JSON.stringify({ action: 'create', kind }) }),
+  gameCreate: (kind: 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess' | 'undercover' | 'wordcards') => call<{ room: GameRoomView }>('game', { method: 'POST', body: JSON.stringify({ action: 'create', kind }) }),
   gameInvite: (roomId: string, peerId: string) => call<Record<string, never>>('game', { method: 'POST', body: JSON.stringify({ action: 'invite', roomId, peerId }) }),
   gameAddAi: (roomId: string, member: Record<string, unknown>) =>
     call<{ room: GameRoomView; memberRowId: string }>('game', { method: 'POST', body: JSON.stringify({ action: 'addAi', roomId, member }) }),
@@ -337,9 +337,9 @@ export const onlineApi = {
   gameUcNext: (roomId: string) =>
     call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'ucNext', roomId }) }),
   gameLeave: (roomId: string) => call<{ ended?: boolean }>('game', { method: 'POST', body: JSON.stringify({ action: 'leave', roomId }) }),
-  gameMatch: (kind: 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess' | 'undercover') =>
+  gameMatch: (kind: 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess' | 'undercover' | 'wordcards') =>
     call<{ queued?: boolean; players?: number; room?: GameRoomView }>('game', { method: 'POST', body: JSON.stringify({ action: 'match', kind }) }),
-  gameCancelMatch: (kind: 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess' | 'undercover') =>
+  gameCancelMatch: (kind: 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess' | 'undercover' | 'wordcards') =>
     call<Record<string, never>>('game', { method: 'POST', body: JSON.stringify({ action: 'cancelMatch', kind }) }),
   /** 游戏房内聊天（真人发送） */
   gameChatSend: (roomId: string, kind: string, content: string, payload?: Record<string, unknown>) =>

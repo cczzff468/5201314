@@ -73,7 +73,7 @@ function PlayerAvatar({ src, name, size = 38 }: { src: string | null; name: stri
   }
   const ch = (name || '我').trim().slice(0, 1).toUpperCase();
   return (
-    <div className="grid shrink-0 place-items-center rounded-full bg-[#C6D97E] font-black text-[#2b2620] ring-2 ring-[#2b2620]" style={{ width: size, height: size, fontSize: size * 0.42 }} aria-hidden="true">
+    <div className="grid shrink-0 place-items-center rounded-full bg-[#C6D97E] dark:bg-[#41522B] font-black text-[#2b2620] ring-2 ring-[#2b2620]" style={{ width: size, height: size, fontSize: size * 0.42 }} aria-hidden="true">
       {ch}
     </div>
   );
@@ -265,14 +265,14 @@ export default function TurtleSoupApp() {
       <div className="idm-paper relative flex h-full w-full flex-col overflow-hidden text-[#2b2620]">
         {/* 顶栏 */}
         <div className="flex shrink-0 items-center gap-2 px-3 pb-2 pt-[54px]">
-          <button type="button" onClick={closeApp} aria-label="海龟汤，点按返回主界面" className="grid h-9 w-9 place-items-center rounded-full border-2 border-[#2b2620] bg-white transition active:scale-95">
+          <button type="button" onClick={closeApp} aria-label="海龟汤，点按返回主界面" className="grid h-9 w-9 place-items-center rounded-full border-2 border-[#2b2620] dark:border-[#EDE5D8]/85 bg-white dark:bg-[#332B22] transition active:scale-95">
             <ChevronLeft className="h-5 w-5" strokeWidth={2.4} />
           </button>
           <div className="min-w-0 flex-1 text-center">
             <p className="text-[16px] font-black">海龟汤</p>
-            <p className="text-[10.5px] font-bold text-[#2b2620]/55">情境推理 · 一问一答揭开真相</p>
+            <p className="text-[10.5px] font-bold text-[#2b2620]/55 dark:text-[#EDE5D8]/60">情境推理 · 一问一答揭开真相</p>
           </div>
-          <button type="button" aria-label={sound ? '关闭音效' : '开启音效'} onClick={() => { const v = !sound; setSound(v); try { window.localStorage.setItem(SOUND_KEY, v ? '1' : '0'); } catch { /* 忽略 */ } }} className="grid h-9 w-9 place-items-center rounded-full border-2 border-[#2b2620] bg-white transition active:scale-95">
+          <button type="button" aria-label={sound ? '关闭音效' : '开启音效'} onClick={() => { const v = !sound; setSound(v); try { window.localStorage.setItem(SOUND_KEY, v ? '1' : '0'); } catch { /* 忽略 */ } }} className="grid h-9 w-9 place-items-center rounded-full border-2 border-[#2b2620] dark:border-[#EDE5D8]/85 bg-white dark:bg-[#332B22] transition active:scale-95">
             {sound ? <Volume2 className="h-4 w-4" strokeWidth={2.2} /> : <VolumeX className="h-4 w-4" strokeWidth={2.2} />}
           </button>
         </div>
@@ -281,28 +281,28 @@ export default function TurtleSoupApp() {
           {/* 模式：奶油黄卡两枚 */}
           <div className="mt-1 grid grid-cols-2 gap-2.5">
             {([['classic', '经典', '不限时 · 慢慢问 · 提示 2 次', Soup], ['speed60', '60 秒极速', '限时追问 · 猜错扣 5 秒', Timer]] as const).map(([m, label, desc, Icon]) => (
-              <button key={m} type="button" data-testid={`ts-mode-${m}`} onClick={() => setMode(m)} className={`rounded-2xl border-2 px-3.5 py-3 text-left transition active:scale-[0.97] ${mode === m ? 'border-[#2b2620] bg-[#F5E6C4] shadow-[2px_2px_0_rgba(43,38,32,0.85)]' : 'border-[#C9A96A]/70 bg-white/70'}`}>
+              <button key={m} type="button" data-testid={`ts-mode-${m}`} onClick={() => setMode(m)} className={`rounded-2xl border-2 px-3.5 py-3 text-left transition active:scale-[0.97] ${mode === m ? 'border-[#2b2620] dark:border-[#EDE5D8]/85 bg-[#F5E6C4] dark:bg-[#2E251C] shadow-[2px_2px_0_rgba(43,38,32,0.85)]' : 'border-[#C9A96A]/70 bg-white/70 dark:bg-[#3B342A]/70'}`}>
                 <span className="flex items-center gap-1.5 text-[14px] font-black"><Icon className="h-4 w-4 text-[#A0522D]" strokeWidth={2.3} />{label}</span>
-                <span className="mt-1 block text-[10.5px] font-bold leading-tight text-[#2b2620]/55">{desc}</span>
+                <span className="mt-1 block text-[10.5px] font-bold leading-tight text-[#2b2620]/55 dark:text-[#EDE5D8]/60">{desc}</span>
               </button>
             ))}
           </div>
 
           {/* 选类型（奶油黄分组卡 + 丝带） */}
-          <div className="relative mt-5 rounded-2xl border-2 border-[#C9A96A] bg-[#F5E6C4] px-3 pb-2.5 pt-4">
+          <div className="relative mt-5 rounded-2xl border-2 border-[#C9A96A] bg-[#F5E6C4] dark:bg-[#2E251C] px-3 pb-2.5 pt-4">
             <span className="absolute -top-[11px] left-4 rounded-[7px] bg-[#F5C56A] px-3 py-[2px] text-[11px] font-black text-[#5b4212] ring-1 ring-[#2b2620]">选一个类型</span>
-            <p className="px-1 text-[10.5px] font-bold text-[#2b2620]/50">{aiReady ? 'AI 现熬一锅新汤' : '开一锅 · 没配 API 也能玩'}</p>
+            <p className="px-1 text-[10.5px] font-bold text-[#2b2620]/50 dark:text-[#EDE5D8]/55">{aiReady ? 'AI 现熬一锅新汤' : '开一锅 · 没配 API 也能玩'}</p>
             <div className="mt-2 flex flex-col gap-2">
               {SOUP_CATS.map((c) => {
                 const Icon = CAT_ICON[c.id];
                 return (
-                  <button key={c.id} type="button" data-testid={`ts-cat-${c.id}`} disabled={generating} onClick={() => void startGame(c.id, mode)} className="flex items-center gap-3 rounded-xl border-2 border-[#C9A96A]/60 bg-white/85 px-3 py-2.5 text-left transition active:scale-[0.98] active:border-[#2b2620] disabled:opacity-50">
+                  <button key={c.id} type="button" data-testid={`ts-cat-${c.id}`} disabled={generating} onClick={() => void startGame(c.id, mode)} className="flex items-center gap-3 rounded-xl border-2 border-[#C9A96A]/60 bg-white/85 dark:bg-[#3B342A]/90 px-3 py-2.5 text-left transition active:scale-[0.98] active:border-[#2b2620] dark:border-[#EDE5D8]/85 disabled:opacity-50">
                     <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full ring-2 ring-[#2b2620]" style={{ background: CAT_RING[c.id] + '2E' }}>
                       <Icon className="h-4.5 w-4.5" style={{ color: CAT_RING[c.id] }} strokeWidth={2.3} />
                     </span>
                     <span className="min-w-0 flex-1">
                       <span className="block text-[14px] font-black">{c.name}</span>
-                      <span className="block truncate text-[10.5px] font-bold text-[#2b2620]/50">{c.desc} · 内置 {soupsOfCat(c.id).length} 道</span>
+                      <span className="block truncate text-[10.5px] font-bold text-[#2b2620]/50 dark:text-[#EDE5D8]/55">{c.desc} · 内置 {soupsOfCat(c.id).length} 道</span>
                     </span>
                     <span className="shrink-0 text-[11px] font-black text-[#C88A18]">开始</span>
                   </button>
@@ -313,10 +313,10 @@ export default function TurtleSoupApp() {
 
           {/* 战绩 / 邀请 */}
           <div className="mt-4 flex gap-2.5">
-            <button type="button" onClick={() => switchToApp('gamerecord')} className="flex-1 rounded-full border-2 border-[#2b2620] bg-[#F5C86E] py-2.5 text-[12.5px] font-black text-[#5b4212] shadow-[2px_2px_0_rgba(43,38,32,0.6)] transition active:scale-[0.97] active:shadow-none">
+            <button type="button" onClick={() => switchToApp('gamerecord')} className="flex-1 rounded-full border-2 border-[#2b2620] dark:border-[#EDE5D8]/85 bg-[#F5C86E] py-2.5 text-[12.5px] font-black text-[#5b4212] shadow-[2px_2px_0_rgba(43,38,32,0.6)] transition active:scale-[0.97] active:shadow-none">
               战绩中心
             </button>
-            <button type="button" data-testid="ts-invite" onClick={() => setInviteOpen(true)} className="flex-1 rounded-full border-2 border-[#2b2620]/15 bg-white/80 py-2.5 text-[12.5px] font-black text-[#2b2620]/75 transition active:scale-[0.97]">
+            <button type="button" data-testid="ts-invite" onClick={() => setInviteOpen(true)} className="flex-1 rounded-full border-2 border-[#2b2620]/15 bg-white/80 dark:bg-[#3B342A]/85 py-2.5 text-[12.5px] font-black text-[#2b2620]/75 transition active:scale-[0.97]">
               邀请好友
             </button>
           </div>
@@ -326,7 +326,7 @@ export default function TurtleSoupApp() {
         {/* 熬汤中 */}
         {generating && (
           <div className="fixed inset-0 z-50 grid place-items-center bg-black/25 backdrop-blur-[2px]">
-            <div className="flex items-center gap-2.5 rounded-2xl border-2 border-[#2b2620] bg-white px-5 py-4 shadow-[3px_3px_0_rgba(43,38,32,0.85)]">
+            <div className="flex items-center gap-2.5 rounded-2xl border-2 border-[#2b2620] dark:border-[#EDE5D8]/85 bg-white px-5 py-4 shadow-[3px_3px_0_rgba(43,38,32,0.85)]">
               <span className="inline-block h-4 w-4 animate-spin rounded-full border-2 border-[#C88A18]/30 border-t-[#C88A18]" />
               <span className="text-[13.5px] font-black">正在熬汤…</span>
             </div>
@@ -349,14 +349,14 @@ export default function TurtleSoupApp() {
     <div className="idm-paper relative flex h-full w-full flex-col overflow-hidden text-[#2b2620]">
       {/* 顶栏 */}
       <div className="flex shrink-0 items-center gap-2 px-3 pb-1.5 pt-[54px]">
-        <button type="button" onClick={() => { setPhase('home'); setPuzzle(null); }} aria-label="返回海龟汤首页" className="grid h-9 w-9 shrink-0 place-items-center rounded-full border-2 border-[#2b2620] bg-white transition active:scale-95">
+        <button type="button" onClick={() => { setPhase('home'); setPuzzle(null); }} aria-label="返回海龟汤首页" className="grid h-9 w-9 shrink-0 place-items-center rounded-full border-2 border-[#2b2620] dark:border-[#EDE5D8]/85 bg-white dark:bg-[#332B22] transition active:scale-95">
           <ChevronLeft className="h-5 w-5" strokeWidth={2.4} />
         </button>
         <div className="min-w-0 flex-1 truncate text-center">
           <p className="truncate text-[15px] font-black">{catMeta?.name}{puzzle.id.startsWith('gen-') ? ' · 现熬' : ''}</p>
         </div>
         {mode === 'speed60' ? (
-          <span data-testid="ts-timer" className={`shrink-0 rounded-full border-2 border-[#2b2620] px-2.5 py-1 text-[13px] font-black tabular-nums ${urgent ? 'bg-[#F55B5B] text-white' : 'bg-white'}`}>
+          <span data-testid="ts-timer" className={`shrink-0 rounded-full border-2 border-[#2b2620] dark:border-[#EDE5D8]/85 px-2.5 py-1 text-[13px] font-black tabular-nums ${urgent ? 'bg-[#F55B5B] text-white' : 'bg-white'}`}>
             <Timer className="mr-0.5 inline h-3.5 w-3.5 text-[#C88A18]" />{timeLeft}s
           </span>
         ) : <span className="h-9 w-9 shrink-0" />}
@@ -364,7 +364,7 @@ export default function TurtleSoupApp() {
 
       {/* 汤面卡（奶油黄 + 卡其描边 + 丝带，动效已删） */}
       <div className="shrink-0 px-3">
-        <div data-testid="ts-face" className="relative rounded-2xl border-2 border-[#C9A96A] bg-[#F5E6C4] px-4 pb-3 pt-4">
+        <div data-testid="ts-face" className="relative rounded-2xl border-2 border-[#C9A96A] bg-[#F5E6C4] dark:bg-[#2E251C] px-4 pb-3 pt-4">
           <span className="absolute -top-[11px] left-4 rounded-[7px] bg-[#F5C56A] px-3 py-[2px] text-[11px] font-black text-[#5b4212] ring-1 ring-[#2b2620]">汤面</span>
           <div className="flex items-center justify-between">
             <p className="text-[13.5px] font-black text-[#A0522D]">{puzzle.title}</p>
@@ -376,7 +376,7 @@ export default function TurtleSoupApp() {
 
       {/* 状态条 */}
       <div className="shrink-0 px-4 pt-1.5">
-        <div className="flex items-center justify-between text-[10.5px] font-bold text-[#2b2620]/50">
+        <div className="flex items-center justify-between text-[10.5px] font-bold text-[#2b2620]/50 dark:text-[#EDE5D8]/55">
           <span>提问 {askedCount} 次{hintsUsed > 0 ? ` · 提示 ${hintsUsed}/2` : ''}</span>
           <span>用时 {soupFormatTime(elapsedNow)}</span>
         </div>
@@ -397,20 +397,20 @@ export default function TurtleSoupApp() {
             }
             if (m.role === 'sys') {
               return (
-                <div key={i} className="mx-auto max-w-[88%] rounded-full border-2 border-[#E8B04B]/60 bg-[#FFF6DF] px-3.5 py-1.5 text-center text-[11.5px] font-bold leading-relaxed text-[#9A6A1F]">{m.text}</div>
+                <div key={i} className="mx-auto max-w-[88%] rounded-full border-2 border-[#E8B04B]/60 bg-[#FFF6DF] dark:bg-[#3B3324] px-3.5 py-1.5 text-center text-[11.5px] font-bold leading-relaxed text-[#9A6A1F]">{m.text}</div>
               );
             }
             if (m.role === 'judge') {
               return (
                 <div key={i} className="flex items-end gap-2">
                   <TurtleAvatar size={38} />
-                  <div className="max-w-[78%] rounded-2xl rounded-tl-[4px] border-2 border-[#2b2620] bg-white px-3.5 py-2 text-[13px] font-bold leading-relaxed shadow-[2px_2px_0_rgba(43,38,32,0.5)]">{m.text}</div>
+                  <div className="max-w-[78%] rounded-2xl rounded-tl-[4px] border-2 border-[#2b2620] dark:border-[#EDE5D8]/85 bg-white px-3.5 py-2 text-[13px] font-bold leading-relaxed shadow-[2px_2px_0_rgba(43,38,32,0.5)]">{m.text}</div>
                 </div>
               );
             }
             return (
               <div key={i} className="flex items-end justify-end gap-2">
-                <div className={`max-w-[78%] rounded-2xl rounded-tr-[4px] border-2 border-[#2b2620] px-3.5 py-2 text-[13px] font-bold leading-relaxed shadow-[2px_2px_0_rgba(43,38,32,0.5)] ${m.isGuess ? 'bg-[#F5D76B]' : 'bg-[#C6D97E]'}`}>
+                <div className={`max-w-[78%] rounded-2xl rounded-tr-[4px] border-2 border-[#2b2620] dark:border-[#EDE5D8]/85 px-3.5 py-2 text-[13px] font-bold leading-relaxed shadow-[2px_2px_0_rgba(43,38,32,0.5)] ${m.isGuess ? 'bg-[#F5D76B]' : 'bg-[#C6D97E] dark:bg-[#41522B]'}`}>
                   {m.isGuess && <span className="mr-1 inline-block rounded-full bg-[#2b2620]/12 px-1.5 py-0.5 align-[2px] text-[9.5px] font-black">猜底</span>}
                   {m.text}
                 </div>
@@ -420,8 +420,8 @@ export default function TurtleSoupApp() {
           })}
           {busy && (
             <div className="flex items-center justify-center gap-1.5 py-1">
-              <span className="soup-dots text-[#2b2620]/50"><span /><span /><span /></span>
-              <span className="text-[12px] font-bold text-[#2b2620]/50">裁判思考中…</span>
+              <span className="soup-dots text-[#2b2620]/50 dark:text-[#EDE5D8]/55"><span /><span /><span /></span>
+              <span className="text-[12px] font-bold text-[#2b2620]/50 dark:text-[#EDE5D8]/55">裁判思考中…</span>
             </div>
           )}
         </div>
@@ -430,10 +430,10 @@ export default function TurtleSoupApp() {
       {/* 操作（提示/揭底） + 输入 */}
       <div className="shrink-0 border-t-2 border-[#C9A96A]/70 px-3 pb-[max(12px,env(safe-area-inset-bottom))] pt-2.5">
         <div className="mb-2 flex gap-2">
-          <button type="button" data-testid="ts-hint" disabled={hintsUsed >= (puzzle.hints?.length ?? 0) || reveal?.open === true} onClick={useHint} className="rounded-full border-2 border-[#2b2620] bg-[#F5C86E] px-3.5 py-1.5 text-[11.5px] font-black text-[#5b4212] shadow-[2px_2px_0_rgba(43,38,32,0.6)] transition active:scale-95 active:shadow-none disabled:opacity-40">
+          <button type="button" data-testid="ts-hint" disabled={hintsUsed >= (puzzle.hints?.length ?? 0) || reveal?.open === true} onClick={useHint} className="rounded-full border-2 border-[#2b2620] dark:border-[#EDE5D8]/85 bg-[#F5C86E] px-3.5 py-1.5 text-[11.5px] font-black text-[#5b4212] shadow-[2px_2px_0_rgba(43,38,32,0.6)] transition active:scale-95 active:shadow-none disabled:opacity-40">
             <Lightbulb className="mr-1 inline h-3.5 w-3.5" />提示 {hintsUsed}/{puzzle.hints.length}
           </button>
-          <button type="button" data-testid="ts-giveup" onClick={() => endGame(false, 'giveup')} disabled={reveal?.open === true} className="rounded-full border-2 border-[#2b2620]/30 bg-white/80 px-3.5 py-1.5 text-[11.5px] font-black text-[#2b2620]/60 transition active:scale-95 disabled:opacity-40">
+          <button type="button" data-testid="ts-giveup" onClick={() => endGame(false, 'giveup')} disabled={reveal?.open === true} className="rounded-full border-2 border-[#2b2620]/30 bg-white/80 dark:bg-[#3B342A]/85 px-3.5 py-1.5 text-[11.5px] font-black text-[#2b2620]/60 transition active:scale-95 disabled:opacity-40">
             <Eye className="mr-1 inline h-3.5 w-3.5" />揭晓汤底
           </button>
         </div>
@@ -445,9 +445,9 @@ export default function TurtleSoupApp() {
             onKeyDown={(e) => { if (e.key === 'Enter') void submit(); }}
             placeholder="问一个是非题，或直接说出你的推断…"
             disabled={busy || reveal?.open === true}
-            className="min-w-0 flex-1 rounded-full border-2 border-[#2b2620] bg-white px-4 py-2.5 text-[13px] font-bold text-[#2b2620] placeholder-[#2b2620]/30 outline-none focus:border-[#C88A18]"
+            className="min-w-0 flex-1 rounded-full border-2 border-[#2b2620] dark:border-[#EDE5D8]/85 bg-white px-4 py-2.5 text-[13px] font-bold text-[#2b2620] placeholder-[#2b2620]/30 outline-none focus:border-[#C88A18]"
           />
-          <button type="button" data-testid="ts-send" aria-label="发送" onClick={() => void submit()} disabled={busy || !input.trim() || reveal?.open === true} className="grid h-10 w-10 shrink-0 place-items-center rounded-full border-2 border-[#2b2620] bg-[#F5C86E] text-[#5b4212] shadow-[2px_2px_0_rgba(43,38,32,0.85)] transition active:scale-95 active:shadow-none disabled:opacity-40">
+          <button type="button" data-testid="ts-send" aria-label="发送" onClick={() => void submit()} disabled={busy || !input.trim() || reveal?.open === true} className="grid h-10 w-10 shrink-0 place-items-center rounded-full border-2 border-[#2b2620] dark:border-[#EDE5D8]/85 bg-[#F5C86E] text-[#5b4212] shadow-[2px_2px_0_rgba(43,38,32,0.85)] transition active:scale-95 active:shadow-none disabled:opacity-40">
             <Send className="h-4 w-4" strokeWidth={2.5} />
           </button>
         </div>
@@ -458,17 +458,17 @@ export default function TurtleSoupApp() {
         <div className="fixed inset-0 z-[70] flex flex-col items-center justify-center overflow-y-auto px-4 py-6" style={{ background: 'linear-gradient(180deg, #FAF7EE 0%, #F5EDD8 100%)' }}>
           <ConfettiBurst burst={burst} />
           <div className="w-full max-w-[360px]">
-            <div className="rv-in flex items-center gap-3 rounded-2xl border-[2.5px] border-[#2b2620] bg-white p-4 shadow-[3px_3px_0_rgba(43,38,32,0.6)]">
-              <span className={`grid h-11 w-11 shrink-0 place-items-center rounded-full border-2 border-[#2b2620] ${reveal.win ? 'bg-[#F5C86E]' : 'bg-[#EDEDED]'}`}>
+            <div className="rv-in flex items-center gap-3 rounded-2xl border-[2.5px] border-[#2b2620] dark:border-[#EDE5D8]/85 bg-white p-4 shadow-[3px_3px_0_rgba(43,38,32,0.6)]">
+              <span className={`grid h-11 w-11 shrink-0 place-items-center rounded-full border-2 border-[#2b2620] dark:border-[#EDE5D8]/85 ${reveal.win ? 'bg-[#F5C86E]' : 'bg-[#EDEDED]'}`}>
                 {reveal.win ? <Trophy className="h-5 w-5 text-[#A0522D]" strokeWidth={2.3} /> : <BookOpen className="h-5 w-5 text-[#6B6B6B]" strokeWidth={2.3} />}
               </span>
               <div className="min-w-0">
                 <p className="text-[16px] font-black">{reveal.win ? '猜中了！汤底揭晓' : reveal.reason === 'timeout' ? '时间到 · 汤底揭晓' : '汤主揭底'}</p>
-                <p className="mt-0.5 text-[11.5px] font-bold text-[#2b2620]/50">{profile.name?.trim() || '你'} · {soupFormatTime(reveal.seconds)} · 提问 {reveal.asked} 次</p>
+                <p className="mt-0.5 text-[11.5px] font-bold text-[#2b2620]/50 dark:text-[#EDE5D8]/55">{profile.name?.trim() || '你'} · {soupFormatTime(reveal.seconds)} · 提问 {reveal.asked} 次</p>
               </div>
             </div>
 
-            <div className="rv-in relative mt-3 rounded-2xl border-2 border-[#C9A96A] bg-[#F5E6C4] p-4 pt-5" style={{ animationDelay: '0.12s' }}>
+            <div className="rv-in relative mt-3 rounded-2xl border-2 border-[#C9A96A] bg-[#F5E6C4] dark:bg-[#2E251C] p-4 pt-5" style={{ animationDelay: '0.12s' }}>
               <span className="absolute -top-[11px] left-4 rounded-[7px] bg-[#F5C56A] px-3 py-[2px] text-[11px] font-black text-[#5b4212] ring-1 ring-[#2b2620]">汤底</span>
               <p className="text-[13.5px] font-bold leading-relaxed">{puzzle.truth}</p>
               <p className="mt-3 text-[12px] font-black text-[#A0522D]">推理要点</p>
@@ -481,16 +481,16 @@ export default function TurtleSoupApp() {
                 ))}
               </ul>
               {rating && (
-                <p className="rv-line mt-3 rounded-xl border-2 border-[#E8B04B]/60 bg-white/80 px-3 py-2 text-center text-[12.5px] font-black text-[#9A6A1F]">
+                <p className="rv-line mt-3 rounded-xl border-2 border-[#E8B04B]/60 bg-white/80 dark:bg-[#3B342A]/85 px-3 py-2 text-center text-[12.5px] font-black text-[#9A6A1F]">
                   {rating.grade} · {rating.label} · +{reveal.score} 分已入战绩
                 </p>
               )}
-              {!reveal.win && <p className="mt-3 text-center text-[12px] font-bold text-[#2b2620]/50">本局 0 分 · 再来一锅？</p>}
+              {!reveal.win && <p className="mt-3 text-center text-[12px] font-bold text-[#2b2620]/50 dark:text-[#EDE5D8]/55">本局 0 分 · 再来一锅？</p>}
             </div>
 
             <div className="rv-in mt-4 flex gap-2.5" style={{ animationDelay: '0.24s' }}>
-              <button type="button" onClick={() => { if (cat) void startGame(cat, mode); }} className="flex-1 rounded-full border-2 border-[#2b2620] bg-white py-3 text-[14px] font-black shadow-[2px_2px_0_rgba(43,38,32,0.6)] transition active:scale-95">再来一锅</button>
-              <button type="button" onClick={() => { setPhase('home'); setPuzzle(null); setReveal(null); }} className="flex-1 rounded-full border-2 border-[#2b2620] bg-[#F5C86E] py-3 text-[14px] font-black text-[#5b4212] shadow-[2px_2px_0_rgba(43,38,32,0.85)] transition active:scale-95">回首页</button>
+              <button type="button" onClick={() => { if (cat) void startGame(cat, mode); }} className="flex-1 rounded-full border-2 border-[#2b2620] dark:border-[#EDE5D8]/85 bg-white py-3 text-[14px] font-black shadow-[2px_2px_0_rgba(43,38,32,0.6)] transition active:scale-95">再来一锅</button>
+              <button type="button" onClick={() => { setPhase('home'); setPuzzle(null); setReveal(null); }} className="flex-1 rounded-full border-2 border-[#2b2620] dark:border-[#EDE5D8]/85 bg-[#F5C86E] py-3 text-[14px] font-black text-[#5b4212] shadow-[2px_2px_0_rgba(43,38,32,0.85)] transition active:scale-95">回首页</button>
             </div>
           </div>
         </div>
@@ -504,13 +504,15 @@ export default function TurtleSoupApp() {
 
 function Toast({ text }: { text: string }) {
   return (
-    <div className="pointer-events-none absolute bottom-24 left-1/2 z-[90] -translate-x-1/2 rounded-full border-2 border-[#2b2620] bg-white px-4 py-2 text-[12.5px] font-black shadow-[2px_2px_0_rgba(43,38,32,0.6)]">
+    <div className="pointer-events-none absolute bottom-24 left-1/2 z-[90] -translate-x-1/2 rounded-full border-2 border-[#2b2620] dark:border-[#EDE5D8]/85 bg-white px-4 py-2 text-[12.5px] font-black shadow-[2px_2px_0_rgba(43,38,32,0.6)]">
       {text}
     </div>
   );
 }
 
 const soupCss = `
+.dark .idm-paper, html.dark .idm-paper { background-color: #211B14; background-image: linear-gradient(rgba(237,229,216,0.045) 1px, transparent 1px), linear-gradient(90deg, rgba(237,229,216,0.045) 1px, transparent 1px); }
+
 .soup-dots { display: inline-flex; gap: 3px; margin-right: 4px; }
 .soup-dots span { width: 4px; height: 4px; border-radius: 50%; background: currentColor; opacity: 0.4; animation: soup-blink 1.1s infinite; }
 .soup-dots span:nth-child(2) { animation-delay: 0.18s; }

@@ -24,7 +24,7 @@ export function LocalGameInviteSheet({
 }: {
   open: boolean;
   onClose: () => void;
-  gameKind: 'turtlesoup' | 'idiom';
+  gameKind: 'turtlesoup' | 'idiom' | 'wordcards-local';
   /** 卡片邀请语（随游戏变化的口吻） */
   inviteNote: string;
   onToast: (m: string) => void;
@@ -132,4 +132,17 @@ export function IdiomInviteSheet({ open, onClose, onToast }: { open: boolean; on
     return pool[Math.floor(Math.random() * pool.length)];
   }, []);
   return <LocalGameInviteSheet open={open} onClose={onClose} gameKind="idiom" inviteNote={note()} onToast={onToast} />;
+}
+
+/** 词卡组句侧的薄壳（v4.9.107 机主令「词卡邀请卡」） */
+export function WordCardsInviteSheet({ open, onClose, onToast }: { open: () => void | boolean; onClose: () => void; onToast: (m: string) => void } & { open: boolean }) {
+  const note = useCallback(() => {
+    const pool = [
+      '一起玩词卡组句吗？拼字成句、大家投票，点卡片进来！',
+      '我开好牌桌了，就差你来拼一句封神——点卡开局！',
+      '一人拼句全桌投票，超欢乐！点卡片来一起玩~',
+    ];
+    return pool[Math.floor(Math.random() * pool.length)];
+  }, []);
+  return <LocalGameInviteSheet open={open} onClose={onClose} gameKind="wordcards-local" inviteNote={note()} onToast={onToast} />;
 }

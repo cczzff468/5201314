@@ -538,7 +538,7 @@ export interface GameDgView {
 
 export interface GameRoomView {
   id: string;
-  kind: 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess' | 'undercover';
+  kind: 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess' | 'undercover' | 'wordcards';
   status: 'waiting' | 'playing' | 'ended';
   hostUserId: string;
   isMatch: boolean;
@@ -552,6 +552,21 @@ export interface GameRoomView {
   /** v4.9.70 谁是卧底轮次态（wordForMe/myRole 只定向发给本人 + 归属我的 AI；
   *  词对全貌/全员身份只在终局下发） */
   uc: UcView | null;
+  /** v4.9.107 词卡组句联机轮次态（共享手牌无隐藏信息，全量下发） */
+  wc: {
+    round: number;
+    totalTurns: number;
+    builderRowId: string;
+    builderName: string;
+    turnOrder: string[];
+    hand: Array<{ id: string; ch: string; type: 'word' | 'punct' }>;
+    targetIds: string[];
+    stage: 'building' | 'voting';
+    sentence: string;
+    votes: Record<string, boolean>;
+    scores: Record<string, number>;
+    made: Array<{ text: string; byName: string; gain: number }>;
+  } | null;
   myHand: number[] | null;
   myAiHands: Record<string, number[]>;
 }

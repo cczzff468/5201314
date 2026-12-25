@@ -16,6 +16,7 @@ import type {
 import { directKey, groupKey, platformAvatar, platformName } from './types';
 // v146 联机好友本地备注（微信/QQ 各一槽位）：convTitle/会话列表/资料页展示用
 import { onlineDisplayName } from './remarks';
+import { GAME_KIND_META } from '@/lib/games/game-kinds';
 import { dispatchOnlineCallEvent, useOnlineCall, setCallFriendNameResolver } from './call';
 // v141 群语音通话：SSE 'gcall' 事件 → mesh 引擎（invite/state/ended/signal）
 import { dispatchGCallEvent } from './gcall';
@@ -1195,7 +1196,7 @@ export const useOnline = create<OnlineState>((set, get) => ({
       } else if (p.kind === 'game-invite' || p.kind === 'game-matched') {
         // v4.9.44 游戏邀请/匹配成功：点击进对应游戏 App（v4.9.65 四款经 game-kinds 注册表）
         const gk = isGameKindId(d.gameKind) ? d.gameKind : 'jumpjump';
-        onActivate = () => useUI.getState().switchToApp(gk);
+        onActivate = () => useUI.getState().switchToApp(GAME_KIND_META[gk].appId);
       } else {
         onActivate = () => useUI.getState().switchToApp('wechat');
       }

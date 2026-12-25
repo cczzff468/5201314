@@ -9,7 +9,7 @@
  * 结算画面垂直居中；图标全 lucide 无 emoji；擂主/机主/AI 标签已删。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, ChevronLeft, Lightbulb, MessageSquare, RotateCcw, Send, Swords, Timer, Users } from 'lucide-react';
+import { BookOpen, ChevronLeft, Lightbulb, MessageSquare, RotateCcw, Send, Swords, Timer, Trophy, Users } from 'lucide-react';
 import { useSettings } from '@/lib/ios/store';
 import { recordGameResult } from '@/lib/games/records';
 import { sndCombo, sndConfetti, sndInk } from '@/lib/games/game-audio';
@@ -24,6 +24,11 @@ import {
   type CardItem, type RoundDeal,
 } from '@/lib/games/wordcards';
 import { ConfettiBurst } from './confetti-burst';
+import { WordCardsInviteSheet } from './local-game-invite-sheet';
+import { useOnline } from '@/lib/online/store';
+import { onlineApi } from '@/lib/online/api';
+import { useUI } from '@/lib/ios/store';
+import type { GameRoomView } from '@/lib/online/types';
 
 /** 总倒计时（秒）——归零自动结算 */
 const TOTAL_SECONDS = 150;
@@ -467,6 +472,282 @@ export default function WordCardsGameView({ onExit }: { onExit: () => void }) {
 
   const elapsedNow = startedAtRef.current ? Math.round((Date.now() - startedAtRef.current) / 1000) : 0;
 
+  // ================= 联机对战（v4.9.107 机主令：真·好友同桌轮流填+实时投票） =================
+  const gameRoom = useOnline((s) => s.gameRoom);
+  const closeAppForRoom = useUI((s) => s.closeApp);
+  const [oline, setOLine] = useState<string[]>([]);
+  const [roomBusy, setRoomBusy] = useState(false);
+  const [inviteSheet, setInviteSheet] = useState(false);
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const wcRoom = gameRoom?.kind === 'wordcards' ? gameRoom : null;
+
+  // 房间回合切换时清空我的出牌区
+  const wcState = (wcRoom?.wc ?? null) as { round: number; builderRowId: string; stage: string; hand: Array<{ id: string; ch: string; type: string }>; targetIds: string[]; sentence: string; votes: Record<string, boolean>; scores: Record<string, number>; made: Array<{ text: string; byName: string; gain: number }>; totalTurns: number; builderName: string } | null;
+  const roomRoundKey = wcRoom ? `${wcRoom.id}-${wcState?.round ?? 0}-${wcState?.stage ?? ''}` : '';
+  useEffect(() => { setOLine([]); }, [roomRoundKey]);
+
+  const wcCreateRoom = useCallback(async () => {
+    if (roomBusy) return;
+    setRoomBusy(true);
+    try {
+      const r = await onlineApi.gameCreate('wordcards');
+      if (r.room) useOnline.getState().setGameRoom(r.room);
+    } catch (e) {
+      showToast((e as Error).message || '建房失败');
+    } finally {
+      setRoomBusy(false);
+    }
+  }, [roomBusy, showToast]);
+
+  const wcRoomAction = useCallback(async (act: string, payload: Record<string, unknown> = {}) => {
+    if (!wcRoom || roomBusy) return;
+    setRoomBusy(true);
+    try {
+      const r = (await onlineApi.gameCall(act, { roomId: wcRoom.id, ...payload })) as { room?: GameRoomView };
+      if (r?.room) useOnline.getState().setGameRoom(r.room);
+    } catch (e) {
+      showToast((e as Error).message || '操作失败');
+    } finally {
+      setRoomBusy(false);
+    }
+  }, [wcRoom, roomBusy, showToast]);
+
+  if (wcRoom && wcRoom.status === 'waiting') {
+    const seats = [...wcRoom.members].sort((a, b) => a.seat - b.seat);
+    const iAmHost = wcRoom.hostUserId === (useOnline.getState().me?.userId ?? '');
+    return (
+      <div className="idm-paper relative flex h-full w-full flex-col overflow-hidden text-[#2b2620]">
+        <div className="flex shrink-0 items-center gap-2 px-3 pb-2 pt-[54px]">
+          <button type="button" onClick={() => { useOnline.getState().setGameRoom(null); void onlineApi.gameCall('leave', { roomId: wcRoom.id }).catch(() => undefined); }} aria-label="退出房间" className="grid h-9 w-9 place-items-center rounded-full border-2 border-[#2b2620] dark:border-[#EDE5D8]/85 bg-white dark:bg-[#332B22] transition active:scale-95">
+            <ChevronLeft className="h-5 w-5" strokeWidth={2.4} />
+          </button>
+          <div className="min-w-0 flex-1 text-center">
+            <p className="text-[16px] font-black">词卡组句 · 联机房</p>
+            <p className="text-[10.5px] font-bold text-[#2b2620]/55 dark:text-[#EDE5D8]/60">同桌轮流拼句 · 实时投票 · 至少 2 人开局</p>
+          </div>
+          <span className="grid h-9 w-9 place-items-center rounded-full bg-white/70 dark:bg-[#3B342A]/70"><Users className="h-4.5 w-4.5 text-[#A0522D]" strokeWidth={2.2} /></span>
+        </div>
+        <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto px-4 pb-8">
+          <div className="mt-2 flex flex-col gap-2">
+            {seats.map((m) => (
+              <div key={m.id} className="flex items-center gap-3 rounded-2xl border-2 border-[#C9A96A]/70 bg-white/85 dark:bg-[#3B342A]/90 px-4 py-3">
+                {m.avatar ? (
+                  <img src={m.avatar} alt="" className="h-10 w-10 rounded-full object-cover ring-2 ring-[#2b2620]" />
+                ) : (
+                  <span className="grid h-10 w-10 place-items-center rounded-full bg-[#C6D97E] dark:bg-[#41522B] text-[14px] font-black ring-2 ring-[#2b2620]">{(m.name || '友').slice(0, 1)}</span>
+                )}
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-[14px] font-black">{m.name}{m.isMe ? '（我）' : ''}</p>
+                  <p className="text-[10px] font-bold text-[#2b2620]/45 dark:text-[#EDE5D8]/50">{m.kind === 'ai' ? 'AI 牌友' : '同桌'}</p>
+                </div>
+                {m.userId === wcRoom.hostUserId && <span className="rounded-full bg-[#F5C86E] px-2 py-0.5 text-[10px] font-black text-[#5b4212] ring-1 ring-[#2b2620]">房主</span>}
+              </div>
+            ))}
+          </div>
+          <button type="button" onClick={() => setInviteSheet(true)} className="mt-3 w-full rounded-full border-2 border-[#2b2620]/20 bg-white/80 dark:bg-[#3B342A]/85 py-2.5 text-[13px] font-black text-[#2b2620]/75 transition active:scale-[0.97]">
+            <Send className="mr-1 inline h-3.5 w-3.5" strokeWidth={2.3} />邀请好友
+          </button>
+          {iAmHost ? (
+            <button type="button" data-testid="wc-online-start" disabled={seats.length < 2 || roomBusy} onClick={() => void wcRoomAction('start')} className="mt-2.5 w-full rounded-full border-2 border-[#2b2620] dark:border-[#EDE5D8]/85 bg-[#F5C86E] py-3 text-[15px] font-black text-[#5b4212] shadow-[3px_3px_0_rgba(43,38,32,0.85)] transition active:scale-[0.97] active:shadow-none disabled:opacity-40">
+              <Swords className="mr-1.5 inline h-4 w-4" strokeWidth={2.3} />开始对局（{seats.length} 人在桌）
+            </button>
+          ) : (
+            <p className="mt-3 text-center text-[12px] font-bold text-[#2b2620]/50 dark:text-[#EDE5D8]/55">等房主开局…</p>
+          )}
+        </div>
+        {/* 好友邀请列表 */}
+        {inviteSheet && (
+          <div className="fixed inset-0 z-[85] flex items-end justify-center bg-black/45" onClick={() => setInviteSheet(false)}>
+            <div className="no-scrollbar max-h-[60vh] w-full max-w-[420px] overflow-y-auto rounded-t-3xl bg-[#FAF7EE] px-4 pb-6 pt-4" onClick={(e) => e.stopPropagation()}>
+              <p className="text-center text-[14px] font-black">邀请好友进房</p>
+              <div className="mt-3 flex flex-col gap-2">
+                {(useOnline.getState().friends ?? []).map((f) => (
+                  <button key={f.userId} type="button" onClick={() => { void onlineApi.gameInvite(wcRoom.id, f.userId).then(() => showToast(`已邀请 ${f.nickname || '好友'}`)).catch(() => showToast('邀请失败')); setInviteSheet(false); }} className="flex items-center gap-3 rounded-2xl border-2 border-[#C9A96A]/60 bg-white/85 dark:bg-[#3B342A]/90 px-4 py-2.5 text-left transition active:scale-[0.98]">
+                    {f.avatar ? <img src={f.avatar} alt="" className="h-9 w-9 rounded-full object-cover ring-2 ring-[#2b2620]" /> : <span className="grid h-9 w-9 place-items-center rounded-full bg-[#C6D97E] dark:bg-[#41522B] text-[13px] font-black ring-2 ring-[#2b2620]">{(f.nickname || '友').slice(0, 1)}</span>}
+                    <span className="flex-1 truncate text-[13.5px] font-black">{f.nickname || f.userId.slice(-6)}</span>
+                    <Send className="h-4 w-4 text-[#C88A18]" strokeWidth={2.3} />
+                  </button>
+                ))}
+                {(useOnline.getState().friends ?? []).length === 0 && <p className="py-6 text-center text-[12px] font-bold text-[#2b2620]/45 dark:text-[#EDE5D8]/50">还没有联机好友——去联机大厅加好友后再来</p>}
+              </div>
+            </div>
+          </div>
+        )}
+        {toast && <Toast text={toast} />}
+      </div>
+    );
+  }
+
+  if (wcRoom && wcRoom.status === 'playing' && wcState) {
+    const myMember = wcRoom.members.find((m) => m.isMe);
+    const builderIsMe = myMember && wcState.builderRowId === myMember.id;
+    const myLine = wcState.hand.filter((c) => oline.includes(c.id));
+    const voters = wcRoom.members.filter((m) => m.id !== wcState.builderRowId);
+    return (
+      <div className="idm-paper relative flex h-full w-full flex-col overflow-hidden text-[#2b2620]">
+        {/* 顶栏 */}
+        <div className="flex shrink-0 items-center gap-2 px-3 pb-1.5 pt-[54px]">
+          <button type="button" onClick={() => { useOnline.getState().setGameRoom(null); onExit(); }} aria-label="退出牌局" className="grid h-9 w-9 shrink-0 place-items-center rounded-full border-2 border-[#2b2620] dark:border-[#EDE5D8]/85 bg-white dark:bg-[#332B22] transition active:scale-95">
+            <ChevronLeft className="h-5 w-5" strokeWidth={2.4} />
+          </button>
+          <div className="min-w-0 flex-1 text-center">
+            <p className="text-[15px] font-black">联机 · 第 {wcState.round}/{wcState.totalTurns} 轮</p>
+          </div>
+          <span className="shrink-0 rounded-full border-2 border-[#2b2620] dark:border-[#EDE5D8]/85 bg-white px-2.5 py-1 text-[12px] font-black">
+            <Users className="mr-0.5 inline h-3.5 w-3.5 text-[#C88A18]" strokeWidth={2.3} />{wcRoom.members.length}
+          </span>
+        </div>
+
+        {/* 气泡主卡 */}
+        <div className="shrink-0 px-3">
+          <div className={`relative rounded-[22px] border-[2.5px] border-[#2b2620] dark:border-[#EDE5D8]/85 px-3.5 pb-3 pt-3 shadow-[3px_3px_0_rgba(43,38,32,0.28)] ${builderIsMe && wcState.stage === 'building' ? 'bg-[#CFE8F5] dark:bg-[#263B4E]' : 'bg-[#F7E96B] dark:bg-[#57491E]'}`}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="flex min-w-0 items-center gap-1.5 rounded-full bg-white px-2.5 py-1 ring-1 ring-black/10">
+                <span className="grid h-6 w-6 place-items-center rounded-full bg-[#F5C86E] text-[11px] font-black ring-2 ring-white">{(wcState.builderName || '友').slice(0, 1)}</span>
+                <span className="truncate text-[11.5px] font-black">
+                  {wcState.stage === 'building' ? (builderIsMe ? '轮到你拼句' : `${wcState.builderName}正在摆牌…`) : '已出牌，等投票'}
+                </span>
+              </span>
+              {wcState.targetIds.length > 0 && (
+                <span className="flex items-center gap-1 rounded-full bg-[#FFF6DF] dark:bg-[#3B3324] px-2 py-0.5 ring-1 ring-[#E8B04B]/60">
+                  <Lightbulb className="h-3 w-3 text-[#C88A18]" strokeWidth={2.3} />
+                  <span className="text-[10px] font-black text-[#9A6A1F]">目标字 {wcState.targetIds.map((id) => wcState.hand.find((c) => c.id === id)?.ch ?? '').join(' ')}（必用 +3/字）</span>
+                </span>
+              )}
+            </div>
+
+            {/* 出牌区：builder 看自己的牌序；其他人看句子 */}
+            <div className="no-scrollbar mt-2.5 flex min-h-[52px] items-center gap-1.5 overflow-x-auto rounded-xl bg-white/60 dark:bg-[#3B342A]/70 px-2 py-1.5 ring-1 ring-black/8">
+              {builderIsMe && wcState.stage === 'building'
+                ? (myLine.length > 0
+                  ? myLine.map((c) => (
+                    <button key={c.id} type="button" onClick={() => setOLine((l) => l.filter((x) => x !== c.id))} className="wc-tile grid h-10 shrink-0 place-items-center rounded-xl border-2 border-dashed border-[#2b2620] dark:border-[#EDE5D8]/85 bg-[#FAF0B8] dark:bg-[#4E4426] font-serif text-[19px] font-black shadow-[2px_2px_0_rgba(43,38,32,0.65)] transition active:scale-95" style={{ width: c.type === 'punct' ? 36 : 40 }}>
+                      {c.ch}
+                    </button>
+                  ))
+                  : <span className="px-1 text-[11.5px] font-bold text-[#8A9A78]">点下面的手牌拼一句话…</span>)
+                : (wcState.sentence
+                  ? <span className="mx-auto px-2 font-serif text-[16px] font-black leading-relaxed">{wcState.sentence}</span>
+                  : <span className="px-1 text-[11.5px] font-bold text-[#8A9A78]">——</span>)}
+            </div>
+
+            {/* 投票区：同桌头像名字+票向；builder 之外我投 */}
+            {wcState.stage === 'voting' && (
+              <div className="mt-2.5 rounded-xl bg-white/70 dark:bg-[#3B342A]/70 px-3 py-3 ring-1 ring-black/10">
+                <p className="flex items-center gap-1.5 text-[13px] font-black"><MessageSquare className="h-4 w-4 text-[#5A6B4A]" strokeWidth={2.2} />「{wcState.sentence}」通顺吗？</p>
+                <div className="mt-2.5 flex flex-col gap-1.5">
+                  {voters.map((m) => {
+                    const v = wcState.votes[m.id];
+                    return (
+                      <div key={m.id} className="flex items-center gap-2">
+                        {m.avatar ? <img src={m.avatar} alt="" className="h-7 w-7 rounded-full object-cover ring-2 ring-white" /> : <span className="grid h-7 w-7 place-items-center rounded-full bg-[#F5C86E] text-[12px] font-black ring-2 ring-white">{(m.name || '友').slice(0, 1)}</span>}
+                        <span className="min-w-0 flex-1 truncate text-[12px] font-bold">{m.name}{m.isMe ? '（我）' : ''}</span>
+                        <span className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10.5px] font-black ring-1 ${v == null ? 'text-[#2b2620]/35 dark:text-[#EDE5D8]/40 ring-black/10' : v ? 'bg-[#3BA55D] text-white ring-[#2b7a4f]' : 'bg-[#F55B5B] text-white ring-[#b03a2f]'}`}>
+                          {v == null ? '待投' : v ? '赞成' : '反对'}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+                {!builderIsMe && myMember && typeof wcState.votes[myMember.id] !== 'boolean' && (
+                  <div className="mt-3 flex gap-2.5">
+                    <button type="button" disabled={roomBusy} onClick={() => void wcRoomAction('wcVote', { agree: false })} className="flex-1 rounded-full border-[2.5px] border-[#2b2620] dark:border-[#EDE5D8]/85 bg-[#F55B5B] py-2.5 text-[14px] font-black text-white shadow-[3px_3px_0_rgba(43,38,32,0.85)] transition active:scale-95 active:shadow-none disabled:opacity-60">反对</button>
+                    <button type="button" disabled={roomBusy} onClick={() => void wcRoomAction('wcVote', { agree: true })} className="flex-1 rounded-full border-[2.5px] border-[#2b2620] dark:border-[#EDE5D8]/85 bg-[#3EDBA8] py-2.5 text-[14px] font-black text-white shadow-[3px_3px_0_rgba(43,38,32,0.85)] transition active:scale-95 active:shadow-none disabled:opacity-60">赞成</button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* 我出牌按钮 */}
+            {builderIsMe && wcState.stage === 'building' && (
+              <button type="button" data-testid="wc-online-submit" disabled={roomBusy || oline.filter((id) => wcState.hand.find((c) => c.id === id)?.type === 'word').length < 2} onClick={() => void wcRoomAction('wcSubmit', { cards: oline })} className="mt-2.5 w-full rounded-full border-2 border-[#2b2620] dark:border-[#EDE5D8]/85 bg-[#F5C86E] py-2 text-[13px] font-black text-[#5b4212] shadow-[2px_2px_0_rgba(43,38,32,0.85)] transition active:scale-[0.98] active:shadow-none disabled:opacity-40">
+                <Send className="mr-1 inline h-3.5 w-3.5" strokeWidth={2.5} />出牌 · 全桌投票
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* 手牌（builder 本人才可点） */}
+        <div className="shrink-0 px-3 pt-2.5">
+          <p className="mb-1 px-1 text-[11px] font-black text-[#5A6B4A]">共享手牌（{builderIsMe && wcState.stage === 'building' ? '点按加入出牌区' : '等待中'}）</p>
+          <div className="no-scrollbar flex min-h-[64px] items-center gap-2 overflow-x-auto pb-2">
+            {wcState.hand.map((c) => {
+              const used = oline.includes(c.id);
+              const isTarget = wcState.targetIds.includes(c.id);
+              return (
+                <button key={c.id} type="button" disabled={!builderIsMe || wcState.stage !== 'building' || roomBusy} onClick={() => setOLine((l) => (used ? l.filter((x) => x !== c.id) : [...l, c.id]))} className={`wc-tile grid h-12 shrink-0 place-items-center rounded-xl border-2 font-serif text-[20px] font-black shadow-[2px_2px_0_rgba(43,38,32,0.45)] transition active:scale-90 disabled:active:scale-100 ${used ? 'border-[#2b2620]/25 bg-white/40 opacity-40' : isTarget ? 'border-dashed border-[#C88A18] bg-[#FFF6DF] dark:bg-[#3B3324]' : 'border-[#2b2620]/85 bg-white/90 dark:bg-[#3B342A]/90'}`} style={{ width: c.type === 'punct' ? 42 : 48 }}>
+                  {c.ch}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* 战况：组出的句子 */}
+        <div className="no-scrollbar mt-2 min-h-0 flex-1 overflow-y-auto px-3">
+          {wcState.made.length > 0 && (
+            <div className="rounded-2xl border-2 border-[#C9A96A]/70 bg-white/70 dark:bg-[#3B342A]/70 px-3 py-2.5">
+              <p className="text-[11px] font-black text-[#5A6B4A]">本局战况</p>
+              <div className="mt-1.5 flex flex-col gap-1">
+                {wcState.made.slice(-5).map((m, i) => (
+                  <p key={i} className="text-[12px] font-bold">{m.text}<span className="ml-1.5 text-[10.5px] text-[#2b2620]/45 dark:text-[#EDE5D8]/50">{m.byName} +{m.gain}</span></p>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+        {toast && <Toast text={toast} />}
+        <style>{wcCss}</style>
+      </div>
+    );
+  }
+
+  if (wcRoom && wcRoom.status === 'ended') {
+    const result = (wcRoom.resultJson ?? {}) as { ranking?: Array<{ name: string; score: number; rank: number }>; made?: Array<{ text: string; byName: string; gain: number }> };
+    const myMember = wcRoom.members.find((m) => m.isMe);
+    return (
+      <div className="fixed inset-0 z-[70] flex flex-col items-center justify-center overflow-y-auto px-4 py-6" style={{ background: 'linear-gradient(180deg, #FAF7EE 0%, #F5EDD8 100%)' }}>
+        <div className="wc-in w-full max-w-[360px]">
+          <div className="flex items-center gap-3 rounded-2xl border-[2.5px] border-[#2b2620] dark:border-[#EDE5D8]/85 bg-white p-4 shadow-[3px_3px_0_rgba(43,38,32,0.6)]">
+            <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full border-2 border-[#2b2620] dark:border-[#EDE5D8]/85 bg-[#F5C86E]"><Trophy className="h-5 w-5 text-[#A0522D]" strokeWidth={2.3} /></span>
+            <div>
+              <p className="text-[16px] font-black">对局结束</p>
+              <p className="mt-0.5 text-[11.5px] font-bold text-[#2b2620]/50 dark:text-[#EDE5D8]/55">第一名 {result.ranking?.[0]?.name ?? ''} · {result.ranking?.[0]?.score ?? 0} 分</p>
+            </div>
+          </div>
+          <div className="mt-3 rounded-2xl border-[2.5px] border-[#2b2620] dark:border-[#EDE5D8]/85 bg-[#F7E96B] dark:bg-[#57491E] p-4 shadow-[3px_3px_0_rgba(43,38,32,0.28)]">
+            <p className="text-[12px] font-black text-[#5b4212]">排行</p>
+            <div className="mt-2 flex flex-col gap-1.5">
+              {(result.ranking ?? []).map((r, i) => (
+                <div key={i} className="flex items-center justify-between rounded-xl bg-white/85 dark:bg-[#3B342A]/90 px-3 py-2">
+                  <span className="text-[13.5px] font-black">{i + 1}. {r.name}{r.name && myMember?.name === r.name ? '（我）' : ''}</span>
+                  <span className="text-[13px] font-black text-[#C88A18]">{r.score} 分</span>
+                </div>
+              ))}
+            </div>
+          </div>
+          {(result.made ?? []).length > 0 && (
+            <div className="mt-3 rounded-2xl border-2 border-[#C9A96A] bg-white/85 dark:bg-[#3B342A]/90 px-3 py-2.5">
+              <p className="text-[11px] font-black text-[#5A6B4A]">本局组出的句子</p>
+              <div className="mt-1.5 flex flex-col gap-1">
+                {(result.made ?? []).map((m, i) => (
+                  <p key={i} className="text-[12px] font-bold">{m.text}<span className="ml-1.5 text-[10.5px] text-[#2b2620]/45 dark:text-[#EDE5D8]/50">{m.byName} +{m.gain}</span></p>
+                ))}
+              </div>
+            </div>
+          )}
+          <div className="mt-4 flex gap-2.5">
+            <button type="button" onClick={() => void wcRoomAction('restart')} className="flex-1 rounded-full border-2 border-[#2b2620] dark:border-[#EDE5D8]/85 bg-white py-3 text-[14px] font-black shadow-[2px_2px_0_rgba(43,38,32,0.6)] transition active:scale-95">
+              <RotateCcw className="mr-1 inline h-4 w-4" strokeWidth={2.3} />再来一局
+            </button>
+            <button type="button" onClick={() => { useOnline.getState().setGameRoom(null); onExit(); }} className="flex-1 rounded-full border-2 border-[#2b2620] dark:border-[#EDE5D8]/85 bg-[#F5C86E] py-3 text-[14px] font-black text-[#5b4212] shadow-[2px_2px_0_rgba(43,38,32,0.85)] transition active:scale-95">退出</button>
+          </div>
+        </div>
+        {toast && <Toast text={toast} />}
+      </div>
+    );
+  }
+
   // ================= 开局页：挑 AI 牌友 =================
   if (phase === 'setup') {
     const toggle = (cid: string): void => {
@@ -475,14 +756,14 @@ export default function WordCardsGameView({ onExit }: { onExit: () => void }) {
     return (
       <div className="idm-paper relative flex h-full w-full flex-col overflow-hidden text-[#2b2620]">
         <div className="flex shrink-0 items-center gap-2 px-3 pb-2 pt-[54px]">
-          <button type="button" onClick={onExit} aria-label="返回成语接龙首页" className="grid h-9 w-9 place-items-center rounded-full border-2 border-[#2b2620] bg-white transition active:scale-95">
+          <button type="button" onClick={onExit} aria-label="返回成语接龙首页" className="grid h-9 w-9 place-items-center rounded-full border-2 border-[#2b2620] dark:border-[#EDE5D8]/85 bg-white dark:bg-[#332B22] transition active:scale-95">
             <ChevronLeft className="h-5 w-5" strokeWidth={2.4} />
           </button>
           <div className="min-w-0 flex-1 text-center">
             <p className="text-[16px] font-black">词卡组句</p>
-            <p className="text-[10.5px] font-bold text-[#2b2620]/55">拼字成句 · 轮流填 · 牌友投票</p>
+            <p className="text-[10.5px] font-bold text-[#2b2620]/55 dark:text-[#EDE5D8]/60">拼字成句 · 轮流填 · 牌友投票</p>
           </div>
-          <span className="grid h-9 w-9 place-items-center rounded-full bg-white/70">
+          <span className="grid h-9 w-9 place-items-center rounded-full bg-white/70 dark:bg-[#3B342A]/70">
             <Users className="h-4.5 w-4.5 text-[#A0522D]" strokeWidth={2.2} />
           </span>
         </div>
@@ -490,12 +771,12 @@ export default function WordCardsGameView({ onExit }: { onExit: () => void }) {
           {/* 演示牌面 */}
           <div className="mt-2 flex items-center justify-center gap-1.5" aria-hidden="true">
             {['你', '真', '好', '看'].map((ch, i) => (
-              <span key={i} className={`grid h-11 w-11 place-items-center rounded-xl border-2 border-[#2b2620] font-serif text-[21px] font-black shadow-[2px_2px_0_rgba(43,38,32,0.8)] ${i < 3 ? 'border-dashed bg-[#FAF0B8]' : 'bg-white'}`}>{ch}</span>
+              <span key={i} className={`grid h-11 w-11 place-items-center rounded-xl border-2 border-[#2b2620] dark:border-[#EDE5D8]/85 font-serif text-[21px] font-black shadow-[2px_2px_0_rgba(43,38,32,0.8)] ${i < 3 ? 'border-dashed bg-[#FAF0B8] dark:bg-[#4E4426]' : 'bg-white'}`}>{ch}</span>
             ))}
           </div>
 
           {/* 规则卡（奶油黄 + 卡其描边 + 丝带） */}
-          <div className="relative mt-5 rounded-2xl border-2 border-[#C9A96A] bg-[#F5E6C4] px-4 pb-3.5 pt-4">
+          <div className="relative mt-5 rounded-2xl border-2 border-[#C9A96A] bg-[#F5E6C4] dark:bg-[#2E251C] px-4 pb-3.5 pt-4">
             <span className="absolute -top-[11px] left-4 rounded-[7px] bg-[#F5C56A] px-3 py-[2px] text-[11px] font-black text-[#5b4212] ring-1 ring-[#2b2620]">玩法</span>
             <ol className="mt-1 flex flex-col gap-1.5 text-[12.5px] font-bold leading-relaxed text-[#4A4234]">
               <li>1. 每回合现发 8 张字牌（AI 现生成），可能带 1-2 个必用目标字；</li>
@@ -512,26 +793,32 @@ export default function WordCardsGameView({ onExit }: { onExit: () => void }) {
               const on = picked.includes(c.id);
               const av = avatarFor(c, 'wx');
               return (
-                <button key={c.id} type="button" data-testid={`wc-pick-${c.id.slice(0, 8)}`} onClick={() => toggle(c.id)} className={`flex items-center gap-2 rounded-xl border-2 px-3 py-2.5 text-left transition active:scale-[0.98] ${on ? 'border-[#2b2620] bg-white shadow-[2px_2px_0_rgba(43,38,32,0.5)]' : 'border-[#C9A96A]/60 bg-white/80'}`}>
+                <button key={c.id} type="button" data-testid={`wc-pick-${c.id.slice(0, 8)}`} onClick={() => toggle(c.id)} className={`flex items-center gap-2 rounded-xl border-2 px-3 py-2.5 text-left transition active:scale-[0.98] ${on ? 'border-[#2b2620] dark:border-[#EDE5D8]/85 bg-white dark:bg-[#332B22] shadow-[2px_2px_0_rgba(43,38,32,0.5)]' : 'border-[#C9A96A]/60 bg-white/80 dark:bg-[#3B342A]/85'}`}>
                   {av ? (
                     <img src={av} alt="" className="h-9 w-9 shrink-0 rounded-full object-cover ring-2 ring-[#2b2620]" />
                   ) : (
-                    <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[#C6D97E] text-[13px] font-black text-[#2b2620] ring-2 ring-[#2b2620]">{(c.name || '友').slice(0, 1)}</span>
+                    <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[#C6D97E] dark:bg-[#41522B] text-[13px] font-black text-[#2b2620] ring-2 ring-[#2b2620]">{(c.name || '友').slice(0, 1)}</span>
                   )}
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-[13.5px] font-black">{displayNameOf(c, 'wx') || c.name}</span>
-                    <span className="block truncate text-[10px] font-bold text-[#2b2620]/45">{personaSlice(c)}</span>
+                    <span className="block truncate text-[10px] font-bold text-[#2b2620]/45 dark:text-[#EDE5D8]/50">{personaSlice(c)}</span>
                   </span>
-                  <span className={`grid h-5 w-5 shrink-0 place-items-center rounded-md border-2 text-[11px] font-black ${on ? 'border-[#2b2620] bg-[#F5C86E] text-[#2b2620]' : 'border-[#2b2620]/25 text-transparent'}`}>{on ? '✓' : '+'}</span>
+                  <span className={`grid h-5 w-5 shrink-0 place-items-center rounded-md border-2 text-[11px] font-black ${on ? 'border-[#2b2620] dark:border-[#EDE5D8]/85 bg-[#F5C86E] text-[#2b2620]' : 'border-[#2b2620]/25 text-transparent'}`}>{on ? '✓' : '+'}</span>
                 </button>
               );
             })}
           </div>
           {candidates.length === 0 && (
-            <p className="py-4 text-center text-[11.5px] font-bold text-[#2b2620]/45">还没有 AI 角色联系人——可以先去联系人 App 添加，或直接开局单练</p>
+            <p className="py-4 text-center text-[11.5px] font-bold text-[#2b2620]/45 dark:text-[#EDE5D8]/50">还没有 AI 角色联系人——可以先去联系人 App 添加，或直接开局单练</p>
           )}
 
-          <button type="button" data-testid="wc-start" onClick={startGame} className="mt-4 w-full rounded-full border-2 border-[#2b2620] bg-[#F5C86E] py-3 text-[15px] font-black text-[#5b4212] shadow-[3px_3px_0_rgba(43,38,32,0.85)] transition active:scale-[0.97] active:shadow-none">
+          <button type="button" data-testid="wc-invite" onClick={() => setInviteOpen(true)} className="mt-4 w-full rounded-full border-2 border-[#2b2620]/20 bg-white/80 dark:bg-[#3B342A]/85 py-2.5 text-[13px] font-black text-[#2b2620]/75 transition active:scale-[0.97]">
+            <Send className="mr-1 inline h-3.5 w-3.5 text-[#C88A18]" strokeWidth={2.3} />发邀请卡给 AI 好友
+          </button>
+          <button type="button" data-testid="wc-online-create" disabled={roomBusy} onClick={() => void wcCreateRoom()} className="mt-4 w-full rounded-full border-2 border-[#2b2620] dark:border-[#EDE5D8]/85 bg-white py-3 text-[15px] font-black shadow-[3px_3px_0_rgba(43,38,32,0.6)] transition active:scale-[0.97] active:shadow-none disabled:opacity-50">
+            <Users className="mr-1.5 inline h-4 w-4 text-[#A0522D]" strokeWidth={2.3} />联机对战 · 邀好友同桌
+          </button>
+          <button type="button" data-testid="wc-start" onClick={startGame} className="mt-2.5 w-full rounded-full border-2 border-[#2b2620] dark:border-[#EDE5D8]/85 bg-[#F5C86E] py-3 text-[15px] font-black text-[#5b4212] shadow-[3px_3px_0_rgba(43,38,32,0.85)] transition active:scale-[0.97] active:shadow-none">
             <Swords className="mr-1.5 inline h-4 w-4" strokeWidth={2.3} />开始对局{picked.length > 0 ? `（${picked.length + 1} 人桌）` : ''}
           </button>
         </div>
@@ -552,20 +839,20 @@ export default function WordCardsGameView({ onExit }: { onExit: () => void }) {
     <div className="idm-paper relative flex h-full w-full flex-col overflow-hidden text-[#2b2620]">
       {/* 顶栏 */}
       <div className="flex shrink-0 items-center gap-2 px-3 pb-1.5 pt-[54px]">
-        <button type="button" onClick={() => { setPhase('setup'); setEnd(null); }} aria-label="回词卡组句开局页" className="grid h-9 w-9 shrink-0 place-items-center rounded-full border-2 border-[#2b2620] bg-white transition active:scale-95">
+        <button type="button" onClick={() => { setPhase('setup'); setEnd(null); }} aria-label="回词卡组句开局页" className="grid h-9 w-9 shrink-0 place-items-center rounded-full border-2 border-[#2b2620] dark:border-[#EDE5D8]/85 bg-white dark:bg-[#332B22] transition active:scale-95">
           <ChevronLeft className="h-5 w-5" strokeWidth={2.4} />
         </button>
         <div className="min-w-0 flex-1 text-center">
           <p className="text-[15px] font-black">词卡组句 · 第 {turnCount} 轮</p>
         </div>
-        <span className={`shrink-0 rounded-full border-2 border-[#2b2620] bg-white px-2.5 py-1 text-[13px] font-black tabular-nums ${timeLeft <= 20 ? 'text-[#D9382E]' : ''}`}>
+        <span className={`shrink-0 rounded-full border-2 border-[#2b2620] dark:border-[#EDE5D8]/85 bg-white px-2.5 py-1 text-[13px] font-black tabular-nums ${timeLeft <= 20 ? 'text-[#D9382E]' : ''}`}>
           <Timer className="mr-0.5 inline h-3.5 w-3.5 text-[#C88A18]" />{Math.floor(timeLeft / 60)}:{String(timeLeft % 60).padStart(2, '0')}
         </span>
       </div>
 
       {/* 气泡主卡（我填=淡蓝 / AI 填或待投票=暖黄） */}
       <div className="shrink-0 px-3">
-        <div className={`relative rounded-[22px] border-[2.5px] border-[#2b2620] px-3.5 pb-3 pt-3 shadow-[3px_3px_0_rgba(43,38,32,0.28)] ${myTurn ? 'bg-[#CFE8F5]' : 'bg-[#F7E96B]'}`}>
+        <div className={`relative rounded-[22px] border-[2.5px] border-[#2b2620] dark:border-[#EDE5D8]/85 px-3.5 pb-3 pt-3 shadow-[3px_3px_0_rgba(43,38,32,0.28)] ${myTurn ? 'bg-[#CFE8F5] dark:bg-[#263B4E]' : 'bg-[#F7E96B] dark:bg-[#57491E]'}`}>
           {/* 状态行：谁的回合 + 目标字（擂主/机主标签已删——机主令） */}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="flex min-w-0 items-center gap-1.5 rounded-full bg-white px-2.5 py-1 ring-1 ring-black/10">
@@ -579,7 +866,7 @@ export default function WordCardsGameView({ onExit }: { onExit: () => void }) {
               </span>
             </span>
             {targetChars.length > 0 && (
-              <span className="flex items-center gap-1 rounded-full bg-[#FFF6DF] px-2 py-0.5 ring-1 ring-[#E8B04B]/60">
+              <span className="flex items-center gap-1 rounded-full bg-[#FFF6DF] dark:bg-[#3B3324] px-2 py-0.5 ring-1 ring-[#E8B04B]/60">
                 <Lightbulb className="h-3 w-3 text-[#C88A18]" strokeWidth={2.3} />
                 <span className="text-[10px] font-black text-[#9A6A1F]">目标字 {targetChars.join(' ')}（必用 +3/字）</span>
               </span>
@@ -587,7 +874,7 @@ export default function WordCardsGameView({ onExit }: { onExit: () => void }) {
           </div>
 
           {/* 出牌区：横向单行；AI 填时直接展示其拼好的句子 */}
-          <div className="no-scrollbar mt-2.5 flex min-h-[52px] items-center gap-1.5 overflow-x-auto rounded-xl bg-white/60 px-2 py-1.5 ring-1 ring-black/8">
+          <div className="no-scrollbar mt-2.5 flex min-h-[52px] items-center gap-1.5 overflow-x-auto rounded-xl bg-white/60 dark:bg-[#3B342A]/70 px-2 py-1.5 ring-1 ring-black/8">
             {stage !== 'aiBuilding' && line.length === 0 && sentence === '' && (
               <span className="px-1 text-[11.5px] font-bold text-[#8A9A78]">{myTurn ? '点下面的手牌拼一句话…' : '——'}</span>
             )}
@@ -602,7 +889,7 @@ export default function WordCardsGameView({ onExit }: { onExit: () => void }) {
                   onPointerUp={onTilePointerUp}
                   onPointerCancel={onTilePointerUp}
                   onClick={() => takeBack(c)}
-                  className={`wc-tile grid h-10 shrink-0 place-items-center rounded-xl border-2 font-serif text-[19px] font-black shadow-[2px_2px_0_rgba(43,38,32,0.65)] transition active:scale-95 ${c.type === 'punct' ? 'w-9 border-dashed border-[#2b2620]/60 bg-[#EDEDED] text-[#555]' : 'w-10 border-dashed border-[#2b2620] bg-[#FAF0B8]'}`}
+                  className={`wc-tile grid h-10 shrink-0 place-items-center rounded-xl border-2 font-serif text-[19px] font-black shadow-[2px_2px_0_rgba(43,38,32,0.65)] transition active:scale-95 ${c.type === 'punct' ? 'w-9 border-dashed border-[#2b2620]/60 bg-[#EDEDED] text-[#555]' : 'w-10 border-dashed border-[#2b2620] dark:border-[#EDE5D8]/85 bg-[#FAF0B8] dark:bg-[#4E4426]'}`}
                   style={{ touchAction: 'none' }}
                 >
                   {c.ch}
@@ -615,7 +902,7 @@ export default function WordCardsGameView({ onExit }: { onExit: () => void }) {
 
           {/* 投票区：逐位头像名字+票向；builder 是 AI 时我投（机主令） */}
           {stage === 'voting' && (
-            <div className="mt-2.5 rounded-xl bg-white/70 px-3 py-3 ring-1 ring-black/10">
+            <div className="mt-2.5 rounded-xl bg-white/70 dark:bg-[#3B342A]/70 px-3 py-3 ring-1 ring-black/10">
               <p className="flex items-center gap-1.5 text-[13px] font-black">
                 <MessageSquare className="h-4 w-4 text-[#5A6B4A]" strokeWidth={2.2} />
                 「{sentence}」通顺吗？
@@ -631,7 +918,7 @@ export default function WordCardsGameView({ onExit }: { onExit: () => void }) {
                         <span className="grid h-7 w-7 place-items-center rounded-full bg-[#F5C86E] text-[12px] font-black ring-2 ring-white">{(pl?.name || '你').slice(0, 1)}</span>
                       )}
                       <span className="min-w-0 flex-1 truncate text-[12px] font-bold">{pl?.me ? '你' : pl?.name ?? '牌友'}</span>
-                      <span className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10.5px] font-black ring-1 ${v.agree == null ? 'text-[#2b2620]/35 ring-black/10' : v.agree ? 'bg-[#3BA55D] text-white ring-[#2b7a4f]' : 'bg-[#F55B5B] text-white ring-[#b03a2f]'}`}>
+                      <span className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10.5px] font-black ring-1 ${v.agree == null ? 'text-[#2b2620]/35 dark:text-[#EDE5D8]/40 ring-black/10' : v.agree ? 'bg-[#3BA55D] text-white ring-[#2b7a4f]' : 'bg-[#F55B5B] text-white ring-[#b03a2f]'}`}>
                         {v.agree == null ? '待投' : v.agree ? '赞成' : '反对'}
                       </span>
                     </div>
@@ -640,10 +927,10 @@ export default function WordCardsGameView({ onExit }: { onExit: () => void }) {
               </div>
               {!builderIsMe && (
                 <div className="mt-3 flex gap-2.5">
-                  <button type="button" disabled={myVoted !== null} onClick={() => voteMine(false)} className="flex-1 rounded-full border-[2.5px] border-[#2b2620] bg-[#F55B5B] py-2.5 text-[14px] font-black text-white shadow-[3px_3px_0_rgba(43,38,32,0.85)] transition active:scale-95 active:shadow-none disabled:opacity-60">
+                  <button type="button" disabled={myVoted !== null} onClick={() => voteMine(false)} className="flex-1 rounded-full border-[2.5px] border-[#2b2620] dark:border-[#EDE5D8]/85 bg-[#F55B5B] py-2.5 text-[14px] font-black text-white shadow-[3px_3px_0_rgba(43,38,32,0.85)] transition active:scale-95 active:shadow-none disabled:opacity-60">
                     反对 {votes.filter((x) => x.agree === false).length}
                   </button>
-                  <button type="button" disabled={myVoted !== null} onClick={() => voteMine(true)} className="flex-1 rounded-full border-[2.5px] border-[#2b2620] bg-[#3EDBA8] py-2.5 text-[14px] font-black text-white shadow-[3px_3px_0_rgba(43,38,32,0.85)] transition active:scale-95 active:shadow-none disabled:opacity-60">
+                  <button type="button" disabled={myVoted !== null} onClick={() => voteMine(true)} className="flex-1 rounded-full border-[2.5px] border-[#2b2620] dark:border-[#EDE5D8]/85 bg-[#3EDBA8] py-2.5 text-[14px] font-black text-white shadow-[3px_3px_0_rgba(43,38,32,0.85)] transition active:scale-95 active:shadow-none disabled:opacity-60">
                     赞成 {votes.filter((x) => x.agree === true).length}
                   </button>
                 </div>
@@ -658,7 +945,7 @@ export default function WordCardsGameView({ onExit }: { onExit: () => void }) {
               data-testid="wc-submit"
               onClick={() => void submitSentence()}
               disabled={line.filter((c) => c.type === 'word').length < 2}
-              className="mt-2.5 w-full rounded-full border-2 border-[#2b2620] bg-[#F5C86E] py-2 text-[13px] font-black text-[#5b4212] shadow-[2px_2px_0_rgba(43,38,32,0.85)] transition active:scale-[0.98] active:shadow-none disabled:opacity-40"
+              className="mt-2.5 w-full rounded-full border-2 border-[#2b2620] dark:border-[#EDE5D8]/85 bg-[#F5C86E] py-2 text-[13px] font-black text-[#5b4212] shadow-[2px_2px_0_rgba(43,38,32,0.85)] transition active:scale-[0.98] active:shadow-none disabled:opacity-40"
             >
               <Send className="mr-1 inline h-3.5 w-3.5" strokeWidth={2.5} />出牌 · 送投票
             </button>
@@ -677,7 +964,7 @@ export default function WordCardsGameView({ onExit }: { onExit: () => void }) {
                 key={c.id}
                 type="button"
                 onClick={() => playCard(c)}
-                className={`wc-tile grid h-12 shrink-0 place-items-center rounded-xl border-2 font-serif text-[20px] font-black shadow-[2px_2px_0_rgba(43,38,32,0.45)] transition active:scale-90 ${isTarget ? 'border-dashed border-[#C88A18] bg-[#FFF6DF]' : 'border-[#2b2620]/85 bg-white/90'}`}
+                className={`wc-tile grid h-12 shrink-0 place-items-center rounded-xl border-2 font-serif text-[20px] font-black shadow-[2px_2px_0_rgba(43,38,32,0.45)] transition active:scale-90 ${isTarget ? 'border-dashed border-[#C88A18] bg-[#FFF6DF] dark:bg-[#3B3324]' : 'border-[#2b2620]/85 bg-white/90 dark:bg-[#3B342A]/90'}`}
                 style={{ width: c.type === 'punct' ? 42 : 48 }}
               >
                 {c.ch}
@@ -688,7 +975,7 @@ export default function WordCardsGameView({ onExit }: { onExit: () => void }) {
       </div>
 
       {/* 牌局聊天条（机主令「头像名字下添加输入框可以聊天」） */}
-      <div className="mt-2 shrink-0 rounded-2xl border-2 border-[#C9A96A]/70 bg-[#F5E6C4]/60 px-2.5 pb-2">
+      <div className="mt-2 shrink-0 rounded-2xl border-2 border-[#C9A96A]/70 bg-[#F5E6C4] dark:bg-[#2E251C]/60 px-2.5 pb-2">
         <div className="no-scrollbar flex max-h-[86px] flex-col gap-1.5 overflow-y-auto">
           {chat.slice(-6).map((m, i) => (
             <div key={i} className={`flex items-end gap-1.5 ${m.me ? 'flex-row-reverse' : ''}`}>
@@ -697,10 +984,10 @@ export default function WordCardsGameView({ onExit }: { onExit: () => void }) {
               ) : (
                 <span className="grid h-6 w-6 place-items-center rounded-full bg-white text-[10px] font-black ring-1 ring-black/10">{m.name.slice(0, 1)}</span>
               )}
-              <span className={`max-w-[80%] rounded-2xl px-3 py-1.5 text-[12px] font-bold leading-relaxed ring-1 ring-black/8 ${m.me ? 'bg-[#C6D97E]' : 'bg-white'}`}>{m.text}</span>
+              <span className={`max-w-[80%] rounded-2xl px-3 py-1.5 text-[12px] font-bold leading-relaxed ring-1 ring-black/8 ${m.me ? 'bg-[#C6D97E] dark:bg-[#41522B]' : 'bg-white'}`}>{m.text}</span>
             </div>
           ))}
-          {chatBusy && <span className="py-0.5 text-[11px] font-bold text-[#2b2620]/45">牌友正在输入…</span>}
+          {chatBusy && <span className="py-0.5 text-[11px] font-bold text-[#2b2620]/45 dark:text-[#EDE5D8]/50">牌友正在输入…</span>}
         </div>
         <div className="mt-1.5 flex items-center gap-1.5">
           <input
@@ -708,9 +995,9 @@ export default function WordCardsGameView({ onExit }: { onExit: () => void }) {
             onChange={(e) => setChatInput(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter') void sendChat(); }}
             placeholder="和牌友聊两句…"
-            className="min-w-0 flex-1 rounded-full border-2 border-[#2b2620] bg-white px-3.5 py-1.5 text-[12px] font-bold text-[#2b2620] placeholder-[#2b2620]/30 outline-none focus:border-[#C88A18]"
+            className="min-w-0 flex-1 rounded-full border-2 border-[#2b2620] dark:border-[#EDE5D8]/85 bg-white px-3.5 py-1.5 text-[12px] font-bold text-[#2b2620] placeholder-[#2b2620]/30 outline-none focus:border-[#C88A18]"
           />
-          <button type="button" aria-label="发送聊天" onClick={() => void sendChat()} disabled={!chatInput.trim() || chatBusy} className="grid h-8 w-8 shrink-0 place-items-center rounded-full border-2 border-[#2b2620] bg-[#F5C86E] text-[#5b4212] transition active:scale-90 disabled:opacity-40">
+          <button type="button" aria-label="发送聊天" onClick={() => void sendChat()} disabled={!chatInput.trim() || chatBusy} className="grid h-8 w-8 shrink-0 place-items-center rounded-full border-2 border-[#2b2620] dark:border-[#EDE5D8]/85 bg-[#F5C86E] text-[#5b4212] transition active:scale-90 disabled:opacity-40">
             <Send className="h-3.5 w-3.5" strokeWidth={2.5} />
           </button>
         </div>
@@ -718,7 +1005,7 @@ export default function WordCardsGameView({ onExit }: { onExit: () => void }) {
 
       {/* 底部计分 */}
       <div className="shrink-0 px-3 pb-[max(12px,env(safe-area-inset-bottom))] pt-1.5">
-        <div className="flex items-center justify-between rounded-full border-2 border-[#C9A96A] bg-[#F5E6C4] px-3.5 py-1.5 text-[12px] font-black text-[#4A4234]">
+        <div className="flex items-center justify-between rounded-full border-2 border-[#C9A96A] bg-[#F5E6C4] dark:bg-[#2E251C] px-3.5 py-1.5 text-[12px] font-black text-[#4A4234]">
           <span className="flex items-center gap-1"><Users className="h-3.5 w-3.5" strokeWidth={2.3} />{players.length} 人桌</span>
           <span>组出 {made.length} 句</span>
           <span>得分 {score} · {Math.floor(elapsedNow / 60)}:{String(elapsedNow % 60).padStart(2, '0')}</span>
@@ -730,44 +1017,44 @@ export default function WordCardsGameView({ onExit }: { onExit: () => void }) {
         <div className="fixed inset-0 z-[70] flex flex-col items-center justify-center overflow-y-auto px-4 py-6" style={{ background: 'linear-gradient(180deg, #FAF7EE 0%, #F5EDD8 100%)' }}>
           <ConfettiBurst burst={burst} />
           <div className="wc-in w-full max-w-[360px]">
-            <div className="flex items-center gap-3 rounded-2xl border-[2.5px] border-[#2b2620] bg-white p-4 shadow-[3px_3px_0_rgba(43,38,32,0.6)]">
-              <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full border-2 border-[#2b2620] bg-[#F5C86E]">
+            <div className="flex items-center gap-3 rounded-2xl border-[2.5px] border-[#2b2620] dark:border-[#EDE5D8]/85 bg-white p-4 shadow-[3px_3px_0_rgba(43,38,32,0.6)]">
+              <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full border-2 border-[#2b2620] dark:border-[#EDE5D8]/85 bg-[#F5C86E]">
                 <BookOpen className="h-5 w-5 text-[#A0522D]" strokeWidth={2.3} />
               </span>
               <div>
                 <p className="text-[16px] font-black">时间到！结算</p>
-                <p className="mt-0.5 text-[11px] font-bold text-[#2b2620]/50">组出 {made.length} 句 · 得分 {score} · 用时 {Math.floor((end.seconds || 0) / 60)}分{String((end.seconds || 0) % 60).padStart(2, '0')}秒</p>
+                <p className="mt-0.5 text-[11px] font-bold text-[#2b2620]/50 dark:text-[#EDE5D8]/55">组出 {made.length} 句 · 得分 {score} · 用时 {Math.floor((end.seconds || 0) / 60)}分{String((end.seconds || 0) % 60).padStart(2, '0')}秒</p>
               </div>
             </div>
 
             {made.length > 0 ? (
-              <div className="mt-3 rounded-2xl border-[2.5px] border-[#2b2620] bg-[#F7E96B] p-4 shadow-[3px_3px_0_rgba(43,38,32,0.28)]">
+              <div className="mt-3 rounded-2xl border-[2.5px] border-[#2b2620] dark:border-[#EDE5D8]/85 bg-[#F7E96B] dark:bg-[#57491E] p-4 shadow-[3px_3px_0_rgba(43,38,32,0.28)]">
                 <p className="text-[12px] font-black text-[#5b4212]">本轮组出的句子</p>
                 <div className="mt-2 flex flex-col gap-1.5">
                   {made.map((m, i) => (
-                    <div key={i} className="flex items-center justify-between rounded-xl bg-white/85 px-3 py-2">
-                      <span className="min-w-0 truncate text-[14px] font-black">{m.text}<span className="ml-1.5 text-[10.5px] font-bold text-[#2b2620]/45">{m.byName}</span></span>
+                    <div key={i} className="flex items-center justify-between rounded-xl bg-white/85 dark:bg-[#3B342A]/90 px-3 py-2">
+                      <span className="min-w-0 truncate text-[14px] font-black">{m.text}<span className="ml-1.5 text-[10.5px] font-bold text-[#2b2620]/45 dark:text-[#EDE5D8]/50">{m.byName}</span></span>
                       <span className="ml-2 shrink-0 rounded-lg bg-white px-1.5 py-0.5 text-[11px] font-black text-[#C88A18] ring-[1.5px] ring-[#E8B04B]">+{m.gain}</span>
                     </div>
                   ))}
                 </div>
               </div>
             ) : (
-              <div className="mt-3 rounded-2xl border-[2.5px] border-[#2b2620] bg-white p-4 text-center shadow-[3px_3px_0_rgba(43,38,32,0.28)]">
+              <div className="mt-3 rounded-2xl border-[2.5px] border-[#2b2620] dark:border-[#EDE5D8]/85 bg-white p-4 text-center shadow-[3px_3px_0_rgba(43,38,32,0.28)]">
                 <p className="text-[13px] font-bold text-[#5A6B4A]">这局没组出句子——再来一把？</p>
               </div>
             )}
 
-            <div className="mt-3 flex items-center justify-between rounded-2xl border-[2.5px] border-[#2b2620] bg-white px-4 py-3 shadow-[3px_3px_0_rgba(43,38,32,0.28)]">
+            <div className="mt-3 flex items-center justify-between rounded-2xl border-[2.5px] border-[#2b2620] dark:border-[#EDE5D8]/85 bg-white px-4 py-3 shadow-[3px_3px_0_rgba(43,38,32,0.28)]">
               <span className="text-[12.5px] font-black">得分入战绩</span>
               <span className="text-[16px] font-black text-[#C88A18]">{score >= 0 ? `+${score}` : score}</span>
             </div>
 
             <div className="mt-4 flex gap-2.5">
-              <button type="button" onClick={() => { setEnd(null); setPhase('setup'); }} className="flex-1 rounded-full border-2 border-[#2b2620] bg-white py-3 text-[14px] font-black shadow-[2px_2px_0_rgba(43,38,32,0.6)] transition active:scale-95">
+              <button type="button" onClick={() => { setEnd(null); setPhase('setup'); }} className="flex-1 rounded-full border-2 border-[#2b2620] dark:border-[#EDE5D8]/85 bg-white py-3 text-[14px] font-black shadow-[2px_2px_0_rgba(43,38,32,0.6)] transition active:scale-95">
                 <RotateCcw className="mr-1 inline h-4 w-4" strokeWidth={2.3} />再来一把
               </button>
-              <button type="button" onClick={onExit} className="flex-1 rounded-full border-2 border-[#2b2620] bg-[#F5C86E] py-3 text-[14px] font-black text-[#5b4212] shadow-[2px_2px_0_rgba(43,38,32,0.85)] transition active:scale-95">回模式首页</button>
+              <button type="button" onClick={onExit} className="flex-1 rounded-full border-2 border-[#2b2620] dark:border-[#EDE5D8]/85 bg-[#F5C86E] py-3 text-[14px] font-black text-[#5b4212] shadow-[2px_2px_0_rgba(43,38,32,0.85)] transition active:scale-95">回模式首页</button>
             </div>
           </div>
         </div>
@@ -786,13 +1073,15 @@ function sleep(ms: number): Promise<void> {
 
 function Toast({ text }: { text: string }) {
   return (
-    <div className="pointer-events-none absolute bottom-24 left-1/2 z-[90] -translate-x-1/2 rounded-full border-2 border-[#2b2620] bg-white px-4 py-2 text-[12.5px] font-black text-[#2F3A26] shadow-[2px_2px_0_rgba(43,38,32,0.6)]">
+    <div className="pointer-events-none absolute bottom-24 left-1/2 z-[90] -translate-x-1/2 rounded-full border-2 border-[#2b2620] dark:border-[#EDE5D8]/85 bg-white px-4 py-2 text-[12.5px] font-black text-[#2F3A26] shadow-[2px_2px_0_rgba(43,38,32,0.6)]">
       {text}
     </div>
   );
 }
 
 const wcCss = `
+.dark .idm-paper, html.dark .idm-paper { background-color: #211B14; background-image: linear-gradient(rgba(237,229,216,0.045) 1px, transparent 1px), linear-gradient(90deg, rgba(237,229,216,0.045) 1px, transparent 1px); }
+
 .wc-tile { animation: wc-tile-in 0.22s cubic-bezier(0.2, 0.9, 0.3, 1.25) both; }
 @keyframes wc-tile-in { from { transform: scale(0.6); opacity: 0; } to { transform: scale(1); opacity: 1; } }
 .wc-in { animation: wc-in 0.45s cubic-bezier(0.2, 0.9, 0.3, 1.1) both; }

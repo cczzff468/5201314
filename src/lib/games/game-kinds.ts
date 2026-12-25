@@ -7,9 +7,9 @@
  */
 import type { AppId } from '@/lib/ios/store';
 
-export type GameKindId = 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess' | 'undercover';
+export type GameKindId = 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess' | 'undercover' | 'wordcards';
 
-export const GAME_KINDS: readonly GameKindId[] = ['jumpjump', 'ddz', 'gomoku', 'drawguess', 'undercover'] as const;
+export const GAME_KINDS: readonly GameKindId[] = ['jumpjump', 'ddz', 'gomoku', 'drawguess', 'undercover', 'wordcards'] as const;
 
 /** 每款游戏的元信息：中文名 / 对应 AppId / 房间容量 / 匹配成局人数（AI 补齐基准） */
 export const GAME_KIND_META: Record<GameKindId, { name: string; appId: AppId; cap: number; matchSize: number }> = {
@@ -22,6 +22,8 @@ export const GAME_KIND_META: Record<GameKindId, { name: string; appId: AppId; ca
   // v4.9.70 谁是卧底：人数不限（同你画我猜口径）；匹配成局基准 4 人（不足补 AI 路人，
   // 开局至少 3 人——描述/投票才有意义）
   undercover: { name: '谁是卧底', appId: 'undercover', cap: 99, matchSize: 4 },
+  // v4.9.107 词卡组句联机：人数不限（≥2 开局）；同桌轮流拼句、全员实时投票
+  wordcards: { name: '词卡组句', appId: 'idiom', cap: 99, matchSize: 2 },
 };
 
 /** 任意字符串 → 是否合法游戏种类 */
@@ -43,7 +45,7 @@ export function gameKindAppId(kind: unknown): AppId {
 // 单机 + AI（汤主/接龙 AI）玩法，不走联机房间——不进 GAME_KINDS（联机建房大厅只认五款），
 // 只为「邀请卡 / 战绩」提供名字与 AppId 映射。
 
-export type LocalGameKindId = 'turtlesoup' | 'idiom';
+export type LocalGameKindId = 'turtlesoup' | 'idiom' | 'wordcards-local';
 
 /** 邀请卡 / 战绩可携带的游戏类型（联机五款 + 本地两款） */
 export type GameCardKind = GameKindId | LocalGameKindId;
@@ -51,10 +53,11 @@ export type GameCardKind = GameKindId | LocalGameKindId;
 export const LOCAL_GAME_META: Record<LocalGameKindId, { name: string; appId: AppId }> = {
   turtlesoup: { name: '海龟汤', appId: 'turtlesoup' },
   idiom: { name: '成语接龙', appId: 'idiom' },
+  'wordcards-local': { name: '词卡组句', appId: 'idiom' },
 };
 
 export function isLocalGameKind(s: unknown): s is LocalGameKindId {
-  return s === 'turtlesoup' || s === 'idiom';
+  return s === 'turtlesoup' || s === 'idiom' || s === 'wordcards-local';
 }
 
 /** 卡片/战绩场景的游戏名（联机五款 + 本地两款都认；未知值原样返回兜底） */

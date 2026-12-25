@@ -13,6 +13,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { BookMarked, BookOpen, ChevronLeft, GraduationCap, Heart, Layers, Mail, PenLine, Repeat, Send, Swords, Timer, Trophy, Volume2, VolumeX, X } from 'lucide-react';
 import { useUI, useSettings } from '@/lib/ios/store';
+import { callSoupLlm, soupAiReady } from '@/lib/games/turtlesoup';
+import { listContacts } from '@/lib/ios/contacts-store';
+import { buildPersonaSystemPrompt } from '@/lib/ios/persona';
+import { displayNameOf } from '@/lib/contacts';
 import { recordGameResult } from '@/lib/games/records';
 import { sndCombo, sndConfetti, sndInk } from '@/lib/games/game-audio';
 import { gameSoundAllOn } from '@/lib/games/records';
@@ -102,6 +106,13 @@ export default function IdiomSolitaireApp() {
   const closeApp = useUI((s) => s.closeApp);
   const switchToApp = useUI((s) => s.switchToApp);
   const profile = useSettings((s) => s.profile);
+  /** v4.9.107 机主令「成语接龙 AI 按人设」：AI 对手人设 = 首个 AI 角色联系人（LLM 出词 + 台词） */
+  const aiPersonaRef = useRef<{ name: string; prompt: string } | null>(null);
+  const aiReadyIdm = useCallback((): boolean => {
+    try {
+      return soupAiReady();
+    } catch { return false; }
+  }, []);
 
   /** home=模式首页 / play=接龙对局 / cards=词卡组句模式 / wrongbook=错题本独立页 */
   const [phase, setPhase] = useState<'home' | 'play' | 'cards' | 'wrongbook'>('home');
@@ -152,6 +163,25 @@ export default function IdiomSolitaireApp() {
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
   }, [entries, busyAi]);
+
+  // 人设惰性加载（一次）
+  useEffect(() => {
+    if (aiPersonaRef.current !== null) return;
+    void (async () => {
+      try {
+        const all = await listContacts();
+        const c = all.find((x) => x.kind === 'char');
+        if (c) {
+          aiPersonaRef.current = {
+            name: displayNameOf(c, 'wx') || c.name,
+            prompt: buildPersonaSystemPrompt(c, { userName: profile.name || null, ownerName: null, channel: '成语接龙' }),
+          };
+        } else {
+          aiPersonaRef.current = { name: '', prompt: '' };
+        }
+      } catch { aiPersonaRef.current = { name: '', prompt: '' }; }
+    })();
+  }, [profile.name]);
 
   // ---------------- 开局 ----------------
   const startGame = useCallback((m: IdiomMode) => {
@@ -273,7 +303,22 @@ export default function IdiomSolitaireApp() {
     setBusyAi(true);
     window.setTimeout(async () => {
       const avoid = new Set(stateRef.current.entries.map((e) => e.w));
-      const reply = await aiIdiomReply(w, { hard: m === 'samechar', avoid });
+      // v4.9.107 机主令「AI 按人设」：LLM 以人设口吻接词（校验：词库存在 + 接得上）
+      let reply = await aiIdiomReply(w, { hard: m === 'samechar', avoid });
+      const persona = aiPersonaRef.current;
+      if (aiReadyIdm() && persona && persona.prompt) {
+        try {
+          const out = await callSoupLlm([
+            { role: 'system', content: persona.prompt + '\n\n你们在玩成语接龙（同音接龙，不计声调）。上一个成语是「' + w + '」。你要接一个真实存在的四字成语（首字与「' + w[w.length - 1] + '」同音）。只输出这个成语本身，禁止任何解释。' },
+            { role: 'user', content: '接龙「' + w + '」' },
+          ]);
+          const guess = (out ?? '').replace(/[^一-龥]/g, '').slice(0, 8);
+          const res = await checkIdiom(w, guess, m === 'samechar');
+          if (res.ok && res.entry && !avoid.has(res.entry.w)) {
+            reply = { word: res.entry.w, entry: res.entry, say: Math.random() < 0.5 ? '呵，就这？' : undefined };
+          }
+        } catch { /* 回落词库 AI */ }
+      }
       if (reply.word) {
         await pushEntry('ai', reply.word, m === 'points' ? 2 : undefined);
         if (m === 'points') setAiScore((s) => s + 2);
@@ -675,6 +720,8 @@ function Toast({ text, dark }: { text: string; dark?: boolean }) {
 }
 
 const idiomCss = `
+.dark .idm-paper, html.dark .idm-paper { background-color: #211B14; background-image: linear-gradient(rgba(237,229,216,0.045) 1px, transparent 1px), linear-gradient(90deg, rgba(237,229,216,0.045) 1px, transparent 1px); }
+
 /* 手账格纹纸背景（机主截图同款）：米白偏黄 + 淡灰格线 */
 .idm-paper { background-color: #FAF7EE; background-image: linear-gradient(rgba(60,50,35,0.045) 1px, transparent 1px), linear-gradient(90deg, rgba(60,50,35,0.045) 1px, transparent 1px); background-size: 22px 22px; }
 @media (prefers-color-scheme: dark) { :root:has(.dark) .idm-paper { background-color: #171310; background-image: linear-gradient(rgba(245,240,220,0.05) 1px, transparent 1px), linear-gradient(90deg, rgba(245,240,220,0.05) 1px, transparent 1px); } }

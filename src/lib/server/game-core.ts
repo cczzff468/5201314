@@ -123,6 +123,7 @@ export function gameRoomView(room: GameRoomRow, members: GameMemberRow[], forUse
   let gm: Record<string, unknown> | null = null;
   let dg: Record<string, unknown> | null = null;
   let uc: Record<string, unknown> | null = null;
+  let wc: Record<string, unknown> | null = null;
   let myHand: number[] | null = null;
   const myAiHands: Record<string, number[]> = {};
   if (room.kind === 'ddz') {
@@ -323,6 +324,28 @@ export function gameRoomView(room: GameRoomRow, members: GameMemberRow[], forUse
       }
     }
   }
+  if (room.kind === 'wordcards') {
+    // v4.9.107 词卡组句联机：共享手牌无隐藏信息，状态原样下发（牌局全公开）
+    const wst = safeParse<WcStateLite>(room.stateJson, null as unknown as WcStateLite);
+    if (wst && Array.isArray(wst.hand)) {
+      const nameOf = new Map(sorted.map((m) => [m.id, m.name]));
+      wc = {
+        round: wst.round ?? 1,
+        totalTurns: wst.totalTurns ?? 0,
+        builderRowId: wst.builderRowId ?? '',
+        builderName: nameOf.get(wst.builderRowId ?? '') ?? '',
+        turnOrder: Array.isArray(wst.turnOrder) ? wst.turnOrder : [],
+        hand: wst.hand,
+        targetIds: Array.isArray(wst.targetIds) ? wst.targetIds : [],
+        stage: wst.stage ?? 'building',
+        sentence: wst.sentence ?? '',
+        votes: wst.votes ?? {},
+        scores: wst.scores ?? {},
+        made: Array.isArray(wst.made) ? wst.made : [],
+      };
+    }
+  }
+
   return {
     id: room.id,
     kind: room.kind,
@@ -344,9 +367,80 @@ export function gameRoomView(room: GameRoomRow, members: GameMemberRow[], forUse
     gm,
     dg,
     uc,
+    wc,
     myHand,
     myAiHands,
   };
+}
+
+/** v4.9.107 词卡组句联机房态（stateJson 形状） */
+export interface WcStateLite {
+  round: number;
+  totalTurns: number;
+  builderRowId: string;
+  turnOrder: string[];
+  hand: Array<{ id: string; ch: string; type: 'word' | 'punct' }>;
+  targetIds: string[];
+  targets: string[];
+  stage: 'building' | 'voting';
+  sentence: string;
+  votes: Record<string, boolean>;
+  scores: Record<string, number>;
+  made: Array<{ text: string; byName: string; gain: number }>;
+}
+
+/** 服务器发牌词库（安全副本——模块只允许服务端可用代码；两句源句 ≤ 9 字保证可解） */
+const WC_SERVER_BANK: string[] = [
+  '你今天真好看', '我真是个天才', '他又在装睡了', '钱包空空如也', '老板真会画饼',
+  '周一真的好累', '谁偷吃我的糖', '猫主子不理我', '减肥明天再说', '你是我的宝贝',
+  '我饿死了', '真的好累', '想你想你', '我太难了', '睡个好觉', '快乐就好',
+  '咸鱼也要翻身', '摸鱼才是艺术', '奶茶不能停', '天塌了先吃饭', '爱你三千遍',
+  '小丑竟是我自己', '干饭人干饭魂', '打工人打工魂', '我实在太难了',
+];
+
+/** 服务器发一局牌（与客户端同规则：两短句拆字 + 1 标点，洗匀） */
+export function wcServerDeal(): { hand: WcStateLite['hand']; targets: string[] } {
+  const pool = [...WC_SERVER_BANK];
+  const targets: string[] = [];
+  let total = 0;
+  const shortPool = pool.filter((x) => x.length <= 5);
+  if (shortPool.length > 0) {
+    const first = shortPool[Math.floor(Math.random() * shortPool.length)];
+    targets.push(first);
+    total = first.length;
+    pool.splice(pool.indexOf(first), 1);
+  }
+  while (pool.length > 0 && targets.length < 2) {
+    const i = Math.floor(Math.random() * pool.length);
+    const x = pool[i];
+    if (total + x.length <= 9) {
+      targets.push(x);
+      total += x.length;
+      break;
+    }
+    pool.splice(i, 1);
+  }
+  const hand: WcStateLite['hand'] = [];
+  let seq = 0;
+  for (const t of targets) for (const ch of t) hand.push({ id: `w${seq++}`, ch, type: 'word' });
+  const puncts = ['，', '。', '！', '？'];
+  hand.push({ id: `w${seq++}`, ch: puncts[Math.floor(Math.random() * puncts.length)], type: 'punct' });
+  for (let i = hand.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [hand[i], hand[j]] = [hand[j], hand[i]];
+  }
+  return { hand, targets };
+}
+
+/** 服务器组句得分（与客户端一致：基础 10 + 字数×2 + 目标字×3） */
+export function wcServerScore(sentence: string, hand: WcStateLite['hand'], targetIds: string[]): number {
+  const han = sentence.replace(/[^一-龥]/g, '');
+  let hit = 0;
+  for (const id of targetIds) {
+    const c = hand.find((x) => x.id === id);
+    if (c && han.includes(c.ch)) hit += 1;
+  }
+  return 10 + han.length * 2 + hit * 3;
 }
 
 function safeParse<T>(raw: string | null | undefined, fallback: T): T {
