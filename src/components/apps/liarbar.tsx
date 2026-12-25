@@ -47,6 +47,13 @@ interface RevealInfo {
 }
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => window.setTimeout(r, ms));
+
+/** 陌生人 AI 池（机主令「人数不够可以匹配陌生人 AI」——免联系人即开即玩） */
+const STRANGER_POOL: Array<{ name: string; persona: string }> = [
+  { name: '酒吧老板', persona: '见惯了大风大浪的老油条，说话慢悠悠，偶尔毒舌' },
+  { name: '神秘赌客', persona: '戴着墨镜的沉默牌手，出手果断，话不多但句句见血' },
+  { name: '醉醺醺诗人', persona: '喝多了的落魄诗人，爱打油诗，牌品飘忽' },
+];
 const randCard = (): CardFace => (Math.random() < 0.5 ? 'A' : 'K');
 const other = (c: CardFace): CardFace => (c === 'A' ? 'K' : 'A');
 
@@ -120,14 +127,28 @@ export default function LiarBarApp() {
 
   const dealHands = useCallback((n: number): CardFace[][] => Array.from({ length: n }, () => Array.from({ length: HAND_SIZE }, randCard)), []);
 
-  const startGame = useCallback(() => {
+  const startGame = useCallback((matchStrangers = false) => {
     const aiPlayers: Player[] = picked
       .map((cid) => candidates.find((c) => c.id === cid))
       .filter((c): c is ContactRecord => !!c)
       .map((c, i) => ({ idx: i + 1, me: false, name: displayNameOf(c, 'wx') || c.name, avatar: avatarFor(c, 'wx'), contact: c }));
+    // 机主令「人数不够可以匹配陌生人 AI」：勾选匹配即自动补满陌生人对手上桌（不足 3 位时）
+    if (matchStrangers && aiPlayers.length < 3) {
+      const pool = [...STRANGER_POOL];
+      while (aiPlayers.length < 3) {
+        const st = pool.splice(Math.floor(Math.random() * pool.length), 1)[0] ?? STRANGER_POOL[aiPlayers.length % STRANGER_POOL.length];
+        aiPlayers.push({
+          idx: aiPlayers.length + 1,
+          me: false,
+          name: st.name,
+          avatar: null,
+          contact: { id: `stranger-${st.name}`, kind: 'char', name: st.name, persona: st.persona } as unknown as ContactRecord,
+        });
+      }
+    }
     const me: Player = { idx: 0, me: true, name: profile.name?.trim() || '你', avatar: profile.avatar };
     const ps = [me, ...aiPlayers];
-    if (ps.length < 2) { showToast('至少要一位对手（AI 牌友或好友）'); return; }
+    if (ps.length < 2) { showToast('至少要一位对手（AI 牌友或匹配陌生人）'); return; }
     setPlayers(ps);
     setHp(ps.map(() => START_HP));
     setHands(dealHands(ps.length));
@@ -345,10 +366,13 @@ export default function LiarBarApp() {
               );
             })}
           </div>
-          {candidates.length === 0 && <p className="py-4 text-center text-[11.5px] font-bold text-[#2b2620]/45">还没有 AI 角色联系人——先去联系人 App 添加，再回来开局</p>}
+          {candidates.length === 0 && <p className="py-4 text-center text-[11.5px] font-bold text-[#2b2620]/45">没有 AI 角色联系人也没关系——直接点上方「匹配陌生人 AI」开局</p>}
 
-          <button type="button" data-testid="lb-start" onClick={startGame} disabled={picked.length === 0} className="mt-4 w-full rounded-full border-2 border-[#2b2620] bg-[#F5C86E] py-3 text-[15px] font-black text-[#5b4212] shadow-[3px_3px_0_rgba(43,38,32,0.85)] transition active:scale-[0.97] active:shadow-none disabled:opacity-40">
-            <Swords className="mr-1.5 inline h-4 w-4" strokeWidth={2.3} />开局（{picked.length + 1} 人桌）
+          <button type="button" data-testid="lb-match" onClick={() => startGame(true)} className="mt-4 w-full rounded-full border-2 border-[#2b2620] bg-white py-3 text-[15px] font-black shadow-[3px_3px_0_rgba(43,38,32,0.6)] transition active:scale-[0.97] active:shadow-none">
+            <Users className="mr-1.5 inline h-4 w-4 text-[#A0522D]" strokeWidth={2.3} />匹配陌生人 AI（一键 4 人桌）
+          </button>
+          <button type="button" data-testid="lb-start" onClick={() => startGame(false)} disabled={picked.length === 0} className="mt-2.5 w-full rounded-full border-2 border-[#2b2620] bg-[#F5C86E] py-3 text-[15px] font-black text-[#5b4212] shadow-[3px_3px_0_rgba(43,38,32,0.85)] transition active:scale-[0.97] active:shadow-none disabled:opacity-40">
+            <Swords className="mr-1.5 inline h-4 w-4" strokeWidth={2.3} />和挑好的牌友开局（{picked.length + 1} 人桌）
           </button>
         </div>
         {toast && <Toast text={toast} />}

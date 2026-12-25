@@ -399,7 +399,7 @@ const GRID_GAP_Y = 16;
  *  v9 = widgets-7 的四个新小组件（iCity/日历/表盘时钟/拍立得）改为默认收起不上屏
  *  （用户要求：新添加的小组件不显示；需要时从「+」画廊或主题 App「小组件」界面一键找回）；
  *  世界书 App 纳入第 3 页默认排布；日记/一起听/对话气泡/黑胶/iCity/表盘时钟/拍立得均默认收起 */
-const LAYOUT_VERSION = 13;
+const LAYOUT_VERSION = 14;
 /** 第 1 页 App（用户指定顺序；时钟/天气小组件在其上方；App Store 已移至第 3 页——仍是已移除 App 的唯一恢复入口） */
 const PAGE1_APP_IDS: AppId[] = ['weather', 'themes', 'browser', 'notes', 'camera', 'photos', 'files', 'calculator'];
 /** 第 2 页 App（用户指定顺序；信息卡片/气泡小组件在其上方；音乐/微信移至第 3 页） */
@@ -446,7 +446,7 @@ function defaultLayout(): HomeLayout {
         ...PAGE3_APP_IDS.map((id) => ({ kind: 'app' as const, id })),
       ],
       PAGE4_APP_IDS.map((id) => ({ kind: 'app' as const, id })),
-      [{ kind: 'app' as const, id: 'gamehub' as AppId }, { kind: 'app' as const, id: 'gamerecord' as AppId }, { kind: 'app' as const, id: 'liarbar' as AppId }],
+      [{ kind: 'app' as const, id: 'gamehub' as AppId }],
     ],
     dock: DOCK_APPS.map((a) => a.id),
     hidden: DEFAULT_HIDDEN_WIDGETS.map(widgetKey),
@@ -611,7 +611,32 @@ function sanitizeLayout(raw: unknown): HomeLayout {
       while (pages.length < 4) pages.push([]);
       pages[3].push({ kind: 'app', id: 'gamerecord' as AppId });
     }
-    r.v = LAYOUT_VERSION;
+    r.v = 13;
+  }
+
+  // v4.9.109 机主令「主屏只留游戏中心」：游戏文件夹 → gamehub App；
+  // 战绩中心/骗子酒馆图标撤下主屏（App 本体保留，入口在游戏中心内）
+  if ((r.v as number) < 14) {
+    const pages = (r.pages as unknown[][]).map((pg) => (Array.isArray(pg) ? [...pg] : [])) as unknown[][];
+    let hubInserted = false;
+    for (let pi = 0; pi < pages.length; pi++) {
+      const pg = pages[pi];
+      for (let ti = pg.length - 1; ti >= 0; ti--) {
+        const o = pg[ti] as { kind?: unknown; id?: unknown };
+        if (o && typeof o === 'object' && o.kind === 'folder' && o.id === GAME_FOLDER_ID) {
+          pg.splice(ti, 1, { kind: 'app', id: 'gamehub' });
+          hubInserted = true;
+        } else if (o && typeof o === 'object' && o.kind === 'app' && (o.id === 'gamerecord' || o.id === 'liarbar')) {
+          pg.splice(ti, 1);
+        }
+      }
+    }
+    if (!hubInserted) {
+      while (pages.length < 4) pages.push([]);
+      pages[3].unshift({ kind: 'app', id: 'gamehub' });
+    }
+    r.pages = pages;
+    r.v = 14;
   }
   if (layoutVer < LAYOUT_VERSION && !(typeof r.v === 'number' && r.v >= LAYOUT_VERSION)) {
     const merged = new Set([...def.hidden, ...hidden]);

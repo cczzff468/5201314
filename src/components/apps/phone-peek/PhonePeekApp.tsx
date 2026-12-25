@@ -37,7 +37,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
-  Airplay, BellRing, Camera, CheckCircle2, ChevronRight, CloudOff, FastForward, Flashlight, Footprints, Heart, Loader2, Lock, LogOut,
+  Airplay, BellRing, Camera, CheckCircle2, ChevronLeft, ChevronRight, CloudOff, FastForward, Flashlight, Footprints, Heart, Loader2, Lock, LogOut,
   MapPin, MessageCircle, Music2, PhoneMissed, Play, RefreshCw, Rewind, ScanFace, Search, SkipBack,
   SkipForward, Smartphone, X, Zap,
 } from 'lucide-react';
@@ -1626,17 +1626,16 @@ export default function PhonePeekApp() {
       <IOSScreen>
         <div className={`flex items-end justify-between px-5 pb-2 pt-[54px] ${INK}`}>
           <div className="mx-auto flex w-full max-w-[520px] items-end justify-between">
-          <div>
-            <h1 className="text-[26px] font-bold tracking-tight">查手机</h1>
-            {/* v4.9.102 机主令「『选一位A联系人，翻翻 TA的手机』删除」：副标题整体退役 */}
-          </div>
+          {/* v4.9.110 机主令「点击左上角查手机标签返回，右上角的 x 号删除」：
+              标题本体成为返回控件（点按回主屏），右上角 X 退役 */}
           <button
             type="button"
-            aria-label="关闭"
+            aria-label="查手机，点按返回主界面"
             onClick={() => useUI.getState().closeApp()}
-            className={`rounded-full p-2 transition active:scale-95 ${GLASS_SOFT} ${INK_SOFT}`}
+            className="flex items-center gap-1.5 rounded-2xl px-1 py-0.5 text-left transition active:scale-95"
           >
-            <X className="h-4 w-4" />
+            <ChevronLeft className="h-5 w-5 opacity-70" strokeWidth={2.4} />
+            <h1 className="text-[26px] font-bold tracking-tight">查手机</h1>
           </button>
           </div>
         </div>
