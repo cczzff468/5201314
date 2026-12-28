@@ -38,6 +38,7 @@ import { useMyGlobalIdentity } from '@/lib/games/identity';
 import { recordGameResult, gameSoundAllOn } from '@/lib/games/records';
 import { GM_LEVEL_NAMES, type GmLevel } from '@/lib/games/gomoku-levels';
 import { appendLocalGameCard } from '@/lib/games/game-invite';
+import { gameAiChatReply, gameGmStyle, pickTableTalk } from '@/lib/games/game-ai';
 // v4.9.65 共享游戏音频引擎：沉静木韵 BGM（'gm'）+ 落子/胜利/惜败触感
 import { bindBgm, gmBgmFlag, hapticJump, hapticStone, hapticWin } from '@/lib/games/game-audio';
 
@@ -1071,6 +1072,39 @@ function InviteSheet({ room, onClose, onToast }: {
 }
 
 // ---------------- 联机对局（双人房态权威渲染 + AI 代跑看门狗） ----------------
+/** v4.9.112 牌桌动态冒话节流（每位 AI 25s 冷却——三成概率说一句，终局必说；
+ *  LLM 挂了回落罐头台词——没配 API 也有牌友感） */
+const gmTalkAtRef = new Map<string, number>();
+async function gmAiSay(room: GameRoomView, actor: GameMemberView, event: string, force = false): Promise<void> {
+  const now = Date.now();
+  if (!force) {
+    if (now - (gmTalkAtRef.get(actor.id) ?? 0) < 25_000) return;
+    if (Math.random() > 0.3) return;
+  }
+  gmTalkAtRef.set(actor.id, now);
+  try {
+    const history = (useOnline.getState().msgs[`k:${room.id}`] ?? []).slice(-12)
+      .map((m) => ({ name: m.senderName || '牌友', text: m.content, from: (m.senderKind === 'ai' ? 'ai' : m.senderKind === 'user' ? 'user' : 'system') as 'ai' | 'user' | 'system' }));
+    const segs = await gameAiChatReply(
+      { id: actor.id, name: actor.name, localCharId: actor.localCharId, snapshot: actor.snapshot },
+      {
+        gameName: '五子棋',
+        gameContext: event,
+        history,
+        trigger: { name: '系统', text: event, from: 'system' },
+        roster: room.members.map((m) => `${m.name}（${m.kind === 'ai' ? 'AI牌友' : '真人'}）`).join('、'),
+      },
+      { replyCount: 1 },
+    );
+    const fallbackKind: 'gmWin' | 'gmLose' | 'gmBlocked' = event.includes('赢了') ? 'gmWin' : event.includes('输了') ? 'gmLose' : 'gmBlocked';
+    const line = segs.length > 0 ? segs[0].slice(0, 40) : pickTableTalk(fallbackKind);
+    if (line) {
+      const res = await onlineApi.gameChatSendAi(room.id, actor.id, 'text', line);
+      useOnline.getState().appendMsg(res.message);
+    }
+  } catch { /* 冒话失败静默 */ }
+}
+
 function RoomGame({ room, onExit, onToast, markExited }: { room: GameRoomView; onExit: () => void; onToast: (m: string) => void; markExited: (roomId: string) => void; }) {
   const resolveMember = useResolveMember();
   const gm = room.gm;
@@ -1089,6 +1123,9 @@ function RoomGame({ room, onExit, onToast, markExited }: { room: GameRoomView; o
   const myTurn = !!gm && gm.phase === 'playing' && room.status === 'playing' && !!myMember && gm.turnSeat === myMember.seat;
   const actorMember = gm ? room.members.find((m) => m.seat === gm.turnSeat) ?? null : null;
   const turnLabel = actorMember ? resolveMember(actorMember).name : '';
+  // v4.9.112 牌桌动态（AI 按人设冒话 + 系统播报）——响应式订阅最近几条
+  const gmChatRaw = useOnline((s) => (room ? s.msgs[`k:${room.id}`] ?? null : null));
+  const gmTalks = (gmChatRaw ?? []).slice(-2);
 
   /** 我的落子上报：响应体带回最新房态即时 setGameRoom；被拒 → 拉 game() 权威态自愈 */
   const placeMove = useCallback((x: number, y: number): void => {
@@ -1134,8 +1171,13 @@ function RoomGame({ room, onExit, onToast, markExited }: { room: GameRoomView; o
     return () => window.clearInterval(iv);
   }, [room.id, room.status]);
 
-  /** 我的 AI 座位代跑（机主令「AI 是我拉进来的，我浏览器替它下」——联机统一 medium 档） */
+  /** 我的 AI 座位代跑（机主令「AI 是我拉进来的，我浏览器替它下」）。
+   *  v4.9.112 机主令「五款老游戏 AI 也按人设出牌」：不再统一 medium 档——
+   *  gameGmStyle 按人设判棋力档（谨慎老练=hard / 均衡=medium / 随性=easy；
+   *  LLM 挂了走人设哈希兜底），落子间隔也带节奏（easy 手起子落 / hard 装作在想），
+   *  每 4 手有三成概率按人设冒话、终局必说。 */
   const aiPendingRef = useRef<{ key: string; timer: number } | null>(null);
+  const aiStyleRef = useRef(new Map<string, Promise<'easy' | 'medium' | 'hard'>>());
   useEffect(() => {
     if (room.status !== 'playing' || !gm || gm.phase !== 'playing') return;
     const actor = room.members.find((m) => m.seat === gm.turnSeat);
@@ -1146,27 +1188,53 @@ function RoomGame({ room, onExit, onToast, markExited }: { room: GameRoomView; o
       if (pending.key === guardKey) return; // 同一决策点等待中
       window.clearTimeout(pending.timer);
     }
-    const timer = window.setTimeout(() => {
-      aiPendingRef.current = null;
-      // 落子前再核权威态（防定时器悬挂回合已变/已结算）
-      const z = useOnline.getState().gameRoom;
-      if (!z || z.id !== room.id || z.status !== 'playing' || !z.gm) return;
-      if (z.gm.phase !== 'playing' || z.gm.turnSeat !== actor.seat) return;
-      const mv = decideGomokuMove(z.gm.board, actor.seat === 1 ? 1 : 0, 'medium');
-      void onlineApi.gameGmMove(room.id, actor.id, mv.x, mv.y)
-        .then((r) => {
-          const fresh = (r as { room?: GameRoomView }).room ?? null;
-          if (fresh && fresh.id === room.id) useOnline.getState().setGameRoom(fresh);
-        })
-        .catch(() => {
-          // 被拒 → 拉权威态重试下一轮看门狗
-          void onlineApi.game()
-            .then((z2) => { if (z2.room?.id === room.id) useOnline.getState().setGameRoom(z2.room); })
-            .catch(() => undefined);
-        });
-    }, 1000 + Math.random() * 1400);
-    aiPendingRef.current = { key: guardKey, timer };
+    if (!aiStyleRef.current.has(actor.id)) {
+      aiStyleRef.current.set(actor.id, gameGmStyle({ id: actor.id, name: actor.name, localCharId: actor.localCharId, snapshot: actor.snapshot }));
+    }
+    void aiStyleRef.current.get(actor.id)?.then((style) => {
+      // easy 手起子落（0.4s）；medium 常规；hard 装作在想（1.4s+）
+      const [lo, hi] = style === 'easy' ? [280, 700] : style === 'hard' ? [1300, 2600] : [800, 1800];
+      const timer = window.setTimeout(() => {
+        aiPendingRef.current = null;
+        // 落子前再核权威态（防定时器悬挂回合已变/已结算）
+        const z = useOnline.getState().gameRoom;
+        if (!z || z.id !== room.id || z.status !== 'playing' || !z.gm) return;
+        if (z.gm.phase !== 'playing' || z.gm.turnSeat !== actor.seat) return;
+        const mv = decideGomokuMove(z.gm.board, actor.seat === 1 ? 1 : 0, style);
+        void onlineApi.gameGmMove(room.id, actor.id, mv.x, mv.y)
+          .then((r) => {
+            const fresh = (r as { room?: GameRoomView }).room ?? null;
+            if (fresh && fresh.id === room.id) useOnline.getState().setGameRoom(fresh);
+            // 冒话：落子后三成概率按人设说一句（第 ${moves} 手落 (x,y)）
+            void gmAiSay(room, actor, `TA 执${actor.seat === 0 ? '黑' : '白'}在第 ${(z.gm?.moves ?? 0) + 1} 手落在了 (${mv.x}, ${mv.y})`);
+          })
+          .catch(() => {
+            // 被拒 → 拉权威态重试下一轮看门狗
+            void onlineApi.game()
+              .then((z2) => { if (z2.room?.id === room.id) useOnline.getState().setGameRoom(z2.room); })
+              .catch(() => undefined);
+          });
+      }, lo + Math.random() * (hi - lo));
+      aiPendingRef.current = { key: guardKey, timer };
+    });
+    // profile 加载期间先占位防重复决策
+    if (!aiPendingRef.current) aiPendingRef.current = { key: guardKey, timer: 0 };
   }, [room, gm]);
+
+  // 终局：我的 AI 按人设说一句（赢了得意/输了服气或嘴硬）
+  const gmEndTalkRef = useRef('');
+  useEffect(() => {
+    if (room.status !== 'ended' || !gm || gm.phase !== 'ended') return;
+    const key = `${room.id}:${room.seed}`;
+    if (gmEndTalkRef.current === key) return;
+    gmEndTalkRef.current = key;
+    const myAi = room.members.find((m) => m.kind === 'ai' && m.mine);
+    if (!myAi) return;
+    const iWon = gm.winner === myAi.seat;
+    const opp = room.members.find((m) => m.id !== myAi.id);
+    void gmAiSay(room, myAi, `五子棋终局：TA 执${myAi.seat === 0 ? '黑' : '白'}${iWon ? '赢了' : '输了'}，共 ${gm.moves} 手，对手是${opp?.name ?? '对方'}`, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [room.status, gm?.phase]);
 
   // 卸载清干净悬挂定时器
   useEffect(() => () => {
@@ -1279,6 +1347,20 @@ function RoomGame({ room, onExit, onToast, markExited }: { room: GameRoomView; o
           <span className={`text-[15px] font-black leading-none tabular-nums ${INK}`}>{gm?.moves ?? 0}</span>
         </div>
       </div>
+
+      {/* v4.9.112 牌桌动态（计分板下方：AI 冒话/系统播报，按人设个性可见） */}
+      {gmTalks.length > 0 && (
+        <div data-testid="gm-talks" className="pointer-events-none relative z-10 mt-1.5 flex shrink-0 flex-col items-center gap-1 px-6">
+          {gmTalks.map((m) => (
+            <span
+              key={m.id}
+              className={`max-w-[86%] truncate rounded-full px-3 py-1 text-[11px] font-semibold ${m.kind === 'system' ? 'bg-[#3d2b1a]/62 text-white' : `bg-white/90 ${INK}`}`}
+            >
+              {m.kind === 'system' ? m.content : `${m.senderName || '牌友'}：${m.content}`}
+            </span>
+          ))}
+        </div>
+      )}
 
       {/* 棋盘（底部留出回合横幅空间） */}
       <div className="thin-scrollbar relative flex-1 overflow-y-auto px-4 pb-[76px] pt-3.5">

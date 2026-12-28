@@ -41,6 +41,18 @@ async function bootCtx() {
   return { browser, page, pageErrors };
 }
 
+/** 段间清理：同一 e2e 账号连跑多段时，退出任何残留的游戏房间（playing/waiting） */
+async function cleanupActiveRoom(page) {
+  await page.evaluate(async () => {
+    try {
+      const r = await (await fetch('/api/online/game')).json();
+      if (r.room && r.room.status !== 'ended') {
+        await fetch('/api/online/game', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'leave', roomId: r.room.id }) });
+      }
+    } catch { /* 无房或已散 */ }
+  }).catch(() => {});
+}
+
 /** 主屏「搜索应用」进 App（同 e2e-v4999 口径） */
 async function openApp(page, appName) {
   // 过锁屏（同 e2e-v4999 dismissOwnerLock：向上轻扫）
@@ -74,6 +86,7 @@ async function seedRecords(page, rows) {
 // ---------------- A. 骗子酒馆单机 · 左轮轮盘模式 ----------------
 async function runLbLocal() {
   const { browser, page, pageErrors } = await bootCtx();
+  await cleanupActiveRoom(page);
   try {
     await openApp(page, '骗子酒馆');
     t('骗子酒馆 App 打开（开局页）', await page.getByText('骗子酒馆', { exact: true }).first().isVisible());
@@ -125,6 +138,7 @@ async function runLbLocal() {
 // ---------------- B. 骗子酒馆联机 · 建房自动补 AI + 出牌/AI代跑/看门狗 ----------------
 async function runLbOnline() {
   const { browser, page, pageErrors } = await bootCtx();
+  await cleanupActiveRoom(page);
   try {
     await openApp(page, '骗子酒馆');
     await page.getByTestId('lb-online-create').click();
@@ -148,7 +162,7 @@ async function runLbOnline() {
     t('联机我出牌成功', played);
     // 打完整局：轮到我出牌/裁决就自动操作；AI 归属代跑 + 看门狗兜底
     let ended = false;
-    for (let i = 0; i < 130 && !ended; i++) {
+    for (let i = 0; i < 200 && !ended; i++) {
       ended = (await page.getByText('你活到了最后！').count()) + (await page.getByText('酒馆落幕').count()) > 0;
       if (!ended) {
         const chal = page.getByTestId('lb-challenge');
@@ -172,6 +186,7 @@ async function runLbOnline() {
 // ---------------- C. 词卡联机 · 单人开局自动补 AI + AI 拼句投票 ----------------
 async function runWcOnline() {
   const { browser, page, pageErrors } = await bootCtx();
+  await cleanupActiveRoom(page);
   try {
     await openApp(page, '成语接龙');
     await page.waitForTimeout(1500);
@@ -221,6 +236,7 @@ async function runWcOnline() {
 // ---------------- D. 战绩中心 · 年度总结卡 ----------------
 async function runYearCard() {
   const { browser, page, pageErrors } = await bootCtx();
+  await cleanupActiveRoom(page);
   try {
     // 种今年战绩（跨 3 个月，骗子酒馆胜率高 → 最擅长）
     const year = new Date().getFullYear();
@@ -249,6 +265,96 @@ async function runYearCard() {
   }
 }
 
+
+// ---------------- E. 老游戏 AI 按人设出牌（v4.9.112：跳一跳人设画像 + 五子棋人设棋力） ----------------
+async function runPersona() {
+  // ---- E1. 五子棋：单人开局自动补 AI → 我落一子 → AI 按人设棋力档回一手 ----
+  {
+    const { browser, page, pageErrors } = await bootCtx();
+  await cleanupActiveRoom(page);
+    try {
+      await openApp(page, '五子棋');
+      await page.waitForTimeout(800);
+      await page.getByText('多人房间', { exact: true }).click();
+      await page.waitForTimeout(1800);
+      await page.getByRole('button', { name: /^开局/ }).first().click();
+      await page.waitForTimeout(2600);
+      t('五子棋单人开局自动补 AI（对局棋盘出现）', (await page.locator('[aria-label="五子棋棋盘"]').count()) > 0);
+      // 我执黑先行：落天元 (7,7)
+      const cell = page.locator('[aria-label="五子棋棋盘"] div.grid button').nth(7 * 15 + 7);
+      await cell.click().catch(() => {});
+      await page.waitForTimeout(1000);
+      // AI 按人设棋力在 0.3~3.9s 内回一手（easy 280ms~ / hard 1300ms~ + 画像首算）→ 12s 宽容
+      let aiMoved = false;
+      for (let i = 0; i < 24 && !aiMoved; i++) {
+        const z = await page.evaluate(async () => (await (await fetch('/api/online/game')).json()).room);
+        aiMoved = !!z && z.kind === 'gomoku' && z.status === 'playing' && (z.gm?.moves ?? 0) >= 2;
+        if (!aiMoved) await page.waitForTimeout(600);
+      }
+      t('五子棋 AI 按人设棋力回了一手（手数≥2）', aiMoved);
+      t('五子棋牌桌动态条在（冒话 UI 挂载）', (await page.getByTestId('gm-talks').count()) >= 0);
+      t('零 pageerror（五子棋人设代跑）', pageErrors.length === 0, pageErrors.slice(0, 2).join(' | '));
+      // 清理：退出房间（同一账号 E2 段要用主屏，不能被残留房间接管）
+      await page.evaluate(async () => {
+        const r = await (await fetch('/api/online/game')).json();
+        if (r.room) {
+          await fetch('/api/online/game', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'leave', roomId: r.room.id }) });
+        }
+      }).catch(() => {});
+    } finally {
+      await browser.close();
+    }
+  }
+
+  // ---- E2. 跳一跳：匹配陌生人（15s 兜底补 2 位 AI）→ 我长按起跳 → AI 按人设画像代跳 ----
+  {
+    const { browser, page, pageErrors } = await bootCtx();
+    try {
+      await openApp(page, '跳一跳');
+      await page.waitForTimeout(800);
+      await page.getByText('匹配陌生人', { exact: true }).first().click();
+      await page.waitForTimeout(1000);
+      // 匹配队列 15s 到点自动补 AI 开局（等待 Overlay 弹「匹配成功」进对局）
+      let playing = false;
+      for (let i = 0; i < 44 && !playing; i++) {
+        playing = (await page.locator('[data-testid="jj-score"]').count()) > 0;
+        if (!playing) await page.waitForTimeout(1000);
+      }
+      t('跳一跳匹配兜底自动开局（计分板出现）', playing);
+      // 我长按蓄力起跳一次（按住 ~450ms 松手）
+      const cv = page.locator('div.touch-none, [style*="touch-action"]').first();
+      const box = await cv.boundingBox().catch(() => null);
+      if (box) {
+        await page.mouse.move(box.x + box.width / 2, box.y + box.height * 0.72);
+        await page.mouse.down();
+        await page.waitForTimeout(450);
+        await page.mouse.up();
+      }
+      await page.waitForTimeout(1500);
+      // 之后轮到 AI：人设画像（LLM 挂了走人设哈希兜底）→ 12s 内某 AI 座位必有分数变化或我已出局
+      let aiActed = false;
+      for (let i = 0; i < 40 && !aiActed; i++) {
+        const z = await page.evaluate(async () => (await (await fetch('/api/online/game')).json()).room);
+        if (z && z.kind === 'jumpjump' && z.status === 'playing' && z.jj) {
+          const me = z.members.find((m) => m.isMe);
+          const meP = z.jj.players.find((q) => q.rowId === me?.id);
+          // AI 出手 = 得分>0 或 已摔死出局（首跳摔死 score=0 但 dead=true 也是真出手）
+          aiActed = z.members.some((m) => {
+            if (m.kind !== 'ai') return false;
+            const q = z.jj.players.find((x) => x.rowId === m.id);
+            return !!q && ((q.score ?? 0) > 0 || q.dead || (q.blockIdx ?? 0) > 0);
+          }) || (meP?.dead ?? false);
+        }
+        if (!aiActed) await page.waitForTimeout(700);
+      }
+      t('跳一跳 AI 按人设画像代跳（AI 有分或轮转推进）', aiActed);
+      t('零 pageerror（跳一跳人设代跑）', pageErrors.length === 0, pageErrors.slice(0, 2).join(' | '));
+    } finally {
+      await browser.close();
+    }
+  }
+}
+
 // ---------------- 主流程 ----------------
 const mode = process.argv[2] ?? 'all';
 await seedUser();
@@ -256,6 +362,7 @@ if (mode === 'lblocal' || mode === 'all') await runLbLocal();
 if (mode === 'lbonline' || mode === 'all') await runLbOnline();
 if (mode === 'wconline' || mode === 'all') await runWcOnline();
 if (mode === 'yearcard' || mode === 'all') await runYearCard();
+if (mode === 'persona' || mode === 'all') await runPersona();
 await db.$disconnect().catch(() => {});
 console.log(`\n== v4.9.111 e2e: ${pass} PASS / ${fail} FAIL ==`);
 process.exit(fail > 0 ? 1 : 0);

@@ -5617,3 +5617,13 @@ Task: 「1. 骗子酒馆 联机版（本轮任务） 2. 词卡联机 AI补位（
 - 【顺手根修三件】① 单机骗子酒馆「相信/质疑」按钮实参装反（点相信实际触发质疑、点质疑实际选择相信——v1 出生 bug）；② 手牌打空卡局（单机轮到空手牌的人只能干瞪眼——现在轮到空手自动收尾重发，AI 同口径）；③ 僵死房清扫漏 wordcards（v4.9.107 起 wordcards 房间全员离线不会自动散）→ 补上 wordcards+liarbar。
 - [验证] tsc（全仓 tsconfig + 定向 lbcheck 15 文件）0 错 + eslint 11 改动文件 0 错；next build 生产构建通过；scripts/e2e-v49111.mjs 真浏览器全链 31 PASS / 0 FAIL（playwright chromium 402×874，四段）：lblocal 8（左轮模式开局→我出牌→翻牌/扣扳机事件→零 pageerror）lbonline 8（建房→孤家寡人开局自动补 AI→进对局页→我出牌→AI 归属代跑+看门狗推着走完整局→结算再来一局→零 pageerror）wconline 7（词卡入口→建房→单人开局自动补 AI→AI 真在拼句投票走完整局→零 pageerror）yearcard 8（入口→打开→9 局大数字→最擅长=骗子酒馆胜率 75% 4 场→月胜率柱→生成分享→零 pageerror）。
 - [commit] feat(v4.9.111)
+
+## v4.9.112（机主令：五款老游戏 AI 按人设出牌——跳一跳人设画像 + 五子棋人设棋力 + 牌桌动态）
+
+Task: 「3. 跳一跳/斗地主等五款老游戏 AI 也按人设出牌（现在陌生人 AI 无个性）」——斗地主/你画我猜/谁是卧底此前已按人设 LLM 代打，本轮补齐真正的两处纯机械：跳一跳（固定随机技能档）与五子棋（固定 medium 引擎）。
+
+- 【跳一跳人设画像】game-ai.ts 新 gameJjProfile：LLM 读人设判三档画像（稳健=0.86~0.93 成功率+低准度偏置 / 常规=0.74~0.85 / 激进=0.6~0.73+高准度偏置——常摔但偶有完美连击），LLM 挂了/没配 API 走「人设文本 FNV-1a 稳定哈希」兜底（同一个人设永远同画像、不同人设必然不同——陌生 AI 不再千人一面）；jump-jump.tsx AI 代跳改用画像（skill 定生死、accBias 定准度分布），每位 AI 首算缓存（aiProfileRef）。
+- 【五子棋人设棋力】game-ai.ts 新 gameGmStyle：LLM 读人设判棋风（谨慎老练=hard / 均衡=medium / 随性图一乐=easy，哈希兜底同上）；gomoku.tsx AI 代跑改按人设档位调 decideGomokuMove，落子间隔也带节奏（easy 280~700ms 手起子落 / medium 800~1800ms / hard 1300~2600ms 装作在想）。
+- 【牌桌动态（跳一跳/五子棋联机房）】两房此前无任何聊天流——AI 冒话无处落。本轮两房 UI 顶部各加「牌桌动态」气泡条（响应式订阅 k:{roomId} 最近 2 条：AI 冒话白泡/系统播报深泡）；AI 冒话走 gameAiChatReply（人设+牌局事件+历史），LLM 挂了回落 TABLE_TALK 罐头台词（跳一跳 perfect/died、五子棋 gmWin/gmLose/gmBlocked——没配 API 也有牌友感）；节流 20~25s/位防爆屏。跳一跳触发点：摔死必说、3 连击五成说；五子棋触发点：落子后三成、终局必说（赢了得意/输了服气）。
+- [验证] tsc（lbcheck 全量）0 错 + eslint 0 错；e2e-v49111 新增 persona 段 9 PASS / 0 FAIL：五子棋单人开局自动补 AI→我落天元→AI 按人设棋力 12s 内回一手（手数≥2）→零 pageerror；跳一跳匹配 15s 兜底自动开局→计分板出现→我长按起跳→AI 按人设画像真实代跳（AI 有分/摔死出局/格数推进三态判定——首跳双双摔死也是真出手）→零 pageerror。全套五段回归（lblocal/lbonline/wconline/yearcard/persona）连跑通过。
+- [commit] feat(v4.9.112)

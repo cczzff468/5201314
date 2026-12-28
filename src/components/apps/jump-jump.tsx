@@ -38,7 +38,7 @@ import { onlineDisplayName } from '@/lib/online/remarks';
 import { useUI } from '@/lib/ios/store';
 import { genSequence, scoreFor, type JjSequence } from '@/lib/games/jumpjump';
 import { JumpJump3D, type JjPlayerRender, type Jump3dScoreInfo } from '@/lib/games/jumpjump3d';
-import { gameMemoryWrite } from '@/lib/games/game-ai';
+import { gameAiChatReply, gameJjProfile, gameMemoryWrite, pickTableTalk, type JjProfile } from '@/lib/games/game-ai';
 import { recordGameResult, gameSoundAllOn } from '@/lib/games/records';
 import { useMyGlobalIdentity } from '@/lib/games/identity';
 import { appendLocalGameCard } from '@/lib/games/game-invite';
@@ -733,6 +733,36 @@ function InviteSheet({ room, onClose, onToast }: {
 }
 
 // ---------------- 游戏画布（v4.9.60：引擎多棋子 + 外部回合同步驱动） ----------------
+/** v4.9.112 牌桌动态冒话节流（每位 AI 20s 冷却——摔死必说、大连击五成概率；
+ *  LLM 挂了回落罐头台词——没配 API 也有牌友感） */
+const jjTalkAtRef = new Map<string, number>();
+async function jjAiSay(room: GameRoomView, actor: GameMemberView, event: string, kind: '摔死' | '连击'): Promise<void> {
+  const now = Date.now();
+  if (now - (jjTalkAtRef.get(actor.id) ?? 0) < 20_000) return;
+  if (kind === '连击' && Math.random() > 0.5) return;
+  jjTalkAtRef.set(actor.id, now);
+  try {
+    const history = (useOnline.getState().msgs[`k:${room.id}`] ?? []).slice(-12)
+      .map((m) => ({ name: m.senderName || '牌友', text: m.content, from: (m.senderKind === 'ai' ? 'ai' : m.senderKind === 'user' ? 'user' : 'system') as 'ai' | 'user' | 'system' }));
+    const segs = await gameAiChatReply(
+      { id: actor.id, name: actor.name, localCharId: actor.localCharId, snapshot: actor.snapshot },
+      {
+        gameName: '跳一跳',
+        gameContext: event,
+        history,
+        trigger: { name: '系统', text: event, from: 'system' },
+        roster: room.members.map((m) => `${m.name}（${m.kind === 'ai' ? 'AI牌友' : '真人'}）`).join('、'),
+      },
+      { replyCount: 1 },
+    );
+    const line = segs.length > 0 ? segs[0].slice(0, 40) : pickTableTalk(kind === '摔死' ? 'died' : 'perfect');
+    if (line) {
+      const res = await onlineApi.gameChatSendAi(room.id, actor.id, 'text', line);
+      useOnline.getState().appendMsg(res.message);
+    }
+  } catch { /* 冒话失败静默 */ }
+}
+
 function GameCanvas({
   seq, players, activeId, localId, mountKey, hud, onDeath, onScore, serverTurn,
 }: {
@@ -997,6 +1027,9 @@ function RoomGame({ room, onExit, onToast, markExited }: { room: GameRoomView; o
   const myTurn = !!jj && !!myMember && jj.turnRowId === myMember.id && !iDied;
   const turnLabel = turnMember ? resolveMember(turnMember).name : '';
   const aiMembers = room.members.filter((m) => m.kind === 'ai' && m.mine);
+  // v4.9.112 牌桌动态（AI 按人设冒话 + 系统播报）——响应式订阅最近几条
+  const jjChatRaw = useOnline((s) => (room ? s.msgs[`k:${room.id}`] ?? null : null));
+  const jjTalks = (jjChatRaw ?? []).slice(-2);
 
   /** 我的跳格 / 出局上报（被拒 = 陈旧回合 → 拉权威房态自愈）
    *  v4.9.63 机主令「我跳过了但是提示还是显示轮到你了」根修：响应体直接带回最新房态
@@ -1026,9 +1059,13 @@ function RoomGame({ room, onExit, onToast, markExited }: { room: GameRoomView; o
     return () => window.clearInterval(iv);
   }, [room.id, room.status]);
 
-  /** 我的 AI 座位回合代跳（机主令「如果 AI 是我拉进来的，我浏览器替它跳」） */
+  /** 我的 AI 座位回合代跳（机主令「如果 AI 是我拉进来的，我浏览器替它跳」）。
+   *  v4.9.112 机主令「五款老游戏 AI 也按人设出牌」：不再固定随机技能档——
+   *  gameJjProfile 按人设出画像（LLM 读人设判定 稳健/常规/激进；LLM 挂了走人设哈希兜底），
+   *  画像决定成功率与准度分布（激进疯批常摔但偶有完美连击、稳健老油条很少摔），
+   *  摔死/大连击时按人设冒话进牌桌动态。 */
   const aiPendingRef = useRef(new Map<string, { key: string; timer: number }>());
-  const aiSkillRef = useRef(new Map<string, number>());
+  const aiProfileRef = useRef(new Map<string, Promise<JjProfile>>());
   const aiComboRef = useRef(new Map<string, number>());
   useEffect(() => {
     if (room.status !== 'playing' || !jj) return;
@@ -1040,9 +1077,10 @@ function RoomGame({ room, onExit, onToast, markExited }: { room: GameRoomView; o
     const pending = aiPendingRef.current.get(actor.id);
     if (pending && pending.key === guardKey) return; // 同一决策点等待中
     if (pending) window.clearTimeout(pending.timer);
-    // 每位 AI 固定技能档（0.6~0.94 成功率——足够看戏不至于秒死）
-    if (!aiSkillRef.current.has(actor.id)) aiSkillRef.current.set(actor.id, 0.6 + Math.random() * 0.34);
-    const skill = aiSkillRef.current.get(actor.id) as number;
+    // 人设画像（每位 AI 一份，首次现算后缓存）
+    if (!aiProfileRef.current.has(actor.id)) {
+      aiProfileRef.current.set(actor.id, gameJjProfile({ id: actor.id, name: actor.name, localCharId: actor.localCharId, snapshot: actor.snapshot }));
+    }
     const timer = window.setTimeout(() => {
       aiPendingRef.current.delete(actor.id);
       // 落点前再核一遍权威态（防定时器悬挂回合已变）
@@ -1051,20 +1089,25 @@ function RoomGame({ room, onExit, onToast, markExited }: { room: GameRoomView; o
       if (z.jj.turnRowId !== actor.id) return;
       const zp = z.jj.players.find((p) => p.rowId === actor.id);
       if (!zp || zp.dead || zp.blockIdx !== player.blockIdx) return;
-      const success = Math.random() < skill;
-      if (success) {
-        const acc = 0.5 + Math.random() * 0.5; // 偶尔完美连击
-        const nextBlock = seq.blocks[player.blockIdx + 1];
-        const combo = aiComboRef.current.get(actor.id) ?? 0;
-        const r = scoreFor(acc, combo, nextBlock?.sp);
-        aiComboRef.current.set(actor.id, r.combo);
-        void onlineApi.gameJjJump(room.id, actor.id, true, player.blockIdx + 1, player.score + r.score)
-          .catch(() => undefined);
-      } else {
-        aiComboRef.current.set(actor.id, 0);
-        void onlineApi.gameJjJump(room.id, actor.id, false, player.blockIdx, player.score)
-          .catch(() => undefined);
-      }
+      void aiProfileRef.current.get(actor.id)?.then((profile) => {
+        const success = Math.random() < profile.skill;
+        if (success) {
+          const acc = Math.min(1, Math.max(0, 0.45 + Math.random() * 0.5 + profile.accBias)); // 画像准度分布
+          const nextBlock = seq.blocks[player.blockIdx + 1];
+          const combo = aiComboRef.current.get(actor.id) ?? 0;
+          const r = scoreFor(acc, combo, nextBlock?.sp);
+          aiComboRef.current.set(actor.id, r.combo);
+          void onlineApi.gameJjJump(room.id, actor.id, true, player.blockIdx + 1, player.score + r.score)
+            .catch(() => undefined);
+          // 连击拉满时按人设吹一句
+          if (r.combo >= 3) void jjAiSay(room, actor, `TA 连续踩中中心 ${r.combo} 连击，得分 ${player.score + r.score}`, '连击');
+        } else {
+          aiComboRef.current.set(actor.id, 0);
+          void onlineApi.gameJjJump(room.id, actor.id, false, player.blockIdx, player.score)
+            .catch(() => undefined);
+          void jjAiSay(room, actor, `TA 在第 ${player.blockIdx + 1} 块摔了出去，定格 ${player.score} 分`, '摔死');
+        }
+      });
     }, 1000 + Math.random() * 1600);
     aiPendingRef.current.set(actor.id, { key: guardKey, timer });
   }, [room, jj, seq]);
@@ -1138,7 +1181,6 @@ function RoomGame({ room, onExit, onToast, markExited }: { room: GameRoomView; o
   });
   const ranking = [...room.members].sort((a, b) => b.score - a.score);
 
-  // v4.9.64 机主令「APK 端起跳/炸弹/胜利加触感」：全员出局结算弹出那一下——
   // 我是冠军 → 欢庆震动（只震一次，ended 翻真触发）
   const winBuzzRef = useRef(false);
   useEffect(() => {
@@ -1191,6 +1233,20 @@ function RoomGame({ room, onExit, onToast, markExited }: { room: GameRoomView; o
               </span>
             );
           })}
+        </div>
+      )}
+
+      {/* v4.9.112 牌桌动态（顶栏计分板下方：AI 冒话/系统播报，按人设个性可见） */}
+      {!ended && jjTalks.length > 0 && (
+        <div data-testid="jj-talks" className="pointer-events-none absolute inset-x-0 top-[86px] z-10 flex flex-col items-center gap-1 px-6">
+          {jjTalks.map((m) => (
+            <span
+              key={m.id}
+              className={`max-w-[86%] truncate rounded-full px-3 py-1 text-[11px] font-semibold shadow-sm backdrop-blur ${m.kind === 'system' ? 'bg-[#27405e]/72 text-white' : 'bg-white/88 text-[#27405e]'}`}
+            >
+              {m.kind === 'system' ? m.content : `${m.senderName || '牌友'}：${m.content}`}
+            </span>
+          ))}
         </div>
       )}
 

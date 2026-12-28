@@ -574,6 +574,93 @@ export async function gameLbDecide(
   return null;
 }
 
+// ---------- v4.9.112 机主令「五款老游戏 AI 也按人设出牌（现在陌生人 AI 无个性）」 ----------
+// 跳一跳/五子棋此前是纯机械代跑（固定随机技能档/固定 medium 引擎）——人设画像让每位
+// AI 的出牌风格真正跟人设走：画像由 LLM 读人设判定；LLM 挂了/没配 API 走「人设文本
+// 稳定哈希」兜底（不同人设必然不同画像，绝不千人一面）。
+
+/** 字符串稳定哈希（FNV-1a）——人设文本 → 确定性画像种子 */
+function personaHash(s: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+export interface JjProfile {
+  /** steady=稳健老油条（稳但少连击） normal=常规 wild=激进疯批（常摔但偶有完美连击） */
+  style: 'steady' | 'normal' | 'wild';
+  /** 跳跃成功率基数 */
+  skill: number;
+  /** 落点准度偏置（+激进型偶冲完美中心连击） */
+  accBias: number;
+  /** 画像标签（冒话语境用） */
+  label: string;
+}
+
+/** 跳一跳：AI 按人设出牌——画像决定技能档与准度分布（LLM→人设哈希兜底，每位 AI 独一份） */
+export async function gameJjProfile(member: GameAiMemberLite): Promise<JjProfile> {
+  const persona = snapshotToPersona(member);
+  const personaText = [persona.persona, persona.expressStyle, persona.occupation, member.name].filter(Boolean).join('·');
+  const ofStyle = (style: JjProfile['style']): JjProfile => {
+    if (style === 'steady') return { style, skill: 0.86 + Math.random() * 0.07, accBias: -0.06, label: '稳健' };
+    if (style === 'wild') return { style, skill: 0.6 + Math.random() * 0.13, accBias: 0.14, label: '激进' };
+    return { style: 'normal', skill: 0.74 + Math.random() * 0.11, accBias: 0.02, label: '常规' };
+  };
+  try {
+    const raw = await Promise.race([
+      callGameLlm([
+        { role: 'system', content: [
+          gameSnapshotPersonaLine(member),
+          `TA 正在玩跳一跳（长按蓄力松手起跳、踩中中心连击加分、摔了就出局）。按 TA 的性格判断 TA 玩这种游戏是什么风格：`,
+          `- 稳健：谨慎、求稳、老练、慢条斯理的性格——很少摔但也不追求连击；`,
+          `- 常规：普普通通的正常发挥；`,
+          `- 激进：莽、爱冒险、疯、赌性强、自信爆棚——常常摔死但偶尔连击拉满。`,
+          `只输出「稳健」「常规」「激进」三选一，不要任何别的字。`,
+        ].join('\n') },
+        { role: 'user', content: 'TA 是什么风格？' },
+      ]),
+      new Promise<string>((resolve) => setTimeout(() => resolve(''), 3500)),
+    ]);
+    const s = raw.trim();
+    if (s.includes('稳健') || s.includes('稳') && !s.includes('不稳')) return ofStyle('steady');
+    if (s.includes('激进') || s.includes('莽') || s.includes('冒险')) return ofStyle('wild');
+    if (s.includes('常规') || s.includes('普通') || s.includes('正常')) return ofStyle('normal');
+  } catch { /* 兜底 */ }
+  // 人设哈希兜底：同一个人设永远同画像（不靠运气），不同人设大概率不同
+  return ofStyle((['steady', 'normal', 'wild'] as const)[personaHash(personaText || member.id) % 3]);
+}
+
+/** 五子棋：AI 按人设出牌——人设 → 棋力档（谨慎老练=hard / 均衡=medium / 随性=easy；
+ *  LLM 挂了走人设哈希兜底） */
+export async function gameGmStyle(member: GameAiMemberLite): Promise<'easy' | 'medium' | 'hard'> {
+  const persona = snapshotToPersona(member);
+  const personaText = [persona.persona, persona.expressStyle, persona.occupation, member.name].filter(Boolean).join('·');
+  try {
+    const raw = await Promise.race([
+      callGameLlm([
+        { role: 'system', content: [
+          gameSnapshotPersonaLine(member),
+          `TA 正在下五子棋。按 TA 的性格判断 TA 的棋风：`,
+          `- hard：心思缜密、冷静、老练、步步为营的性格——棋力最强；`,
+          `- medium：正常水平；`,
+          `- easy：随性、大大咧咧、心不在焉、爱开玩笑——下棋图一乐。`,
+          `只输出 hard、medium、easy 三选一，不要任何别的字。`,
+        ].join('\n') },
+        { role: 'user', content: 'TA 是什么棋风？' },
+      ]),
+      new Promise<string>((resolve) => setTimeout(() => resolve(''), 3500)),
+    ]);
+    const s = raw.trim().toLowerCase();
+    if (s.includes('hard')) return 'hard';
+    if (s.includes('easy')) return 'easy';
+    if (s.includes('medium')) return 'medium';
+  } catch { /* 兜底 */ }
+  return (['easy', 'medium', 'hard'] as const)[personaHash(personaText || member.id) % 3];
+}
+
 /** v4.9.66 你画我猜：AI 按人设选边（想画/想猜）。返回 ''=随机。 */
 export async function gameDgRolePick(
   member: GameAiMemberLite,

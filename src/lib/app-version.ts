@@ -11,7 +11,7 @@
  */
 
 /** 当前最新版本（纯网页热更时与 APK versionName 可短暂不同步，下次重打 APK 对齐） */
-export const APP_VERSION = '4.9.111';
+export const APP_VERSION = '4.9.112';
 /** 版本号数字（与 android-shell versionCode 保持一致；覆盖安装要求只增不减；纯网页热更不动） */
 export const APP_VERSION_CODE = 124;
 
@@ -24,6 +24,16 @@ export interface AppReleaseNote {
 
 /** 版本历史（新→旧；设置 › APP 更新 页渲染，最新一条即当前版本） */
 export const APP_RELEASE_NOTES: AppReleaseNote[] = [
+  {
+    version: '4.9.112',
+    date: '2026-12-28',
+    items: [
+      '【老游戏 AI 按人设出牌】跳一跳：AI 不再是千篇一律的机器人——按人设画像决定风格（稳健老油条很少摔但少连击 / 激进疯批常常摔死但偶尔连击拉满），配了 API 时 LLM 读人设判定，没配 API 也能按人设文本出画像（每位陌生 AI 独一份）',
+      '【五子棋 AI 棋力按人设】谨慎老练的性格棋力最强、随性大大咧咧的下棋图一乐（easy/medium/hard 三档按人设分配），落子节奏也带性格——随性的手起子落、缜密的装作在想',
+      '【牌桌动态条】跳一跳/五子棋联机房新增顶栏动态：AI 按人设冒话（摔死吐槽/连击得意/终局感想），没配 API 也有罐头台词——牌友感拉满',
+      '纯网页热更：退出 APP 重进自动生效，无需重装 APK',
+    ],
+  },
   {
     version: '4.9.111',
     date: '2026-12-28',
