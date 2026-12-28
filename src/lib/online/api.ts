@@ -250,7 +250,7 @@ export const onlineApi = {
   gameJjLeaderboard: () => call<{ leaderboard: Array<Record<string, unknown>> }>('game?scope=jj-leaderboard'),
   gameCall: (action: string, payload: Record<string, unknown> = {}) =>
     call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action, ...payload }) }),
-  gameCreate: (kind: 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess' | 'undercover' | 'wordcards') => call<{ room: GameRoomView }>('game', { method: 'POST', body: JSON.stringify({ action: 'create', kind }) }),
+  gameCreate: (kind: 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess' | 'undercover' | 'wordcards' | 'liarbar') => call<{ room: GameRoomView }>('game', { method: 'POST', body: JSON.stringify({ action: 'create', kind }) }),
   gameInvite: (roomId: string, peerId: string) => call<Record<string, never>>('game', { method: 'POST', body: JSON.stringify({ action: 'invite', roomId, peerId }) }),
   gameAddAi: (roomId: string, member: Record<string, unknown>) =>
     call<{ room: GameRoomView; memberRowId: string }>('game', { method: 'POST', body: JSON.stringify({ action: 'addAi', roomId, member }) }),
@@ -337,10 +337,26 @@ export const onlineApi = {
   gameUcNext: (roomId: string) =>
     call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'ucNext', roomId }) }),
   gameLeave: (roomId: string) => call<{ ended?: boolean }>('game', { method: 'POST', body: JSON.stringify({ action: 'leave', roomId }) }),
-  gameMatch: (kind: 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess' | 'undercover' | 'wordcards') =>
+  gameMatch: (kind: 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess' | 'undercover' | 'wordcards' | 'liarbar') =>
     call<{ queued?: boolean; players?: number; room?: GameRoomView }>('game', { method: 'POST', body: JSON.stringify({ action: 'match', kind }) }),
-  gameCancelMatch: (kind: 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess' | 'undercover' | 'wordcards') =>
+  gameCancelMatch: (kind: 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess' | 'undercover' | 'wordcards' | 'liarbar') =>
     call<Record<string, never>>('game', { method: 'POST', body: JSON.stringify({ action: 'cancelMatch', kind }) }),
+  // ---------- v4.9.111 骗子酒馆（出牌/相信/质疑/扣扳机/看门狗） ----------
+  /** 背面出一张牌（card='A'|'K' 必须在自己手里；AI 归属人可代打） */
+  gameLbPlay: (roomId: string, memberRowId: string, card: 'A' | 'K') =>
+    call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'lbPlay', roomId, memberRowId, card }) }),
+  /** 下家选择相信（轮到 TA 出牌；AI 归属人可代选） */
+  gameLbBelieve: (roomId: string, memberRowId: string) =>
+    call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'lbBelieve', roomId, memberRowId }) }),
+  /** 下家选择质疑（翻牌对决：撒谎=出牌者受罚，诚实=质疑者受罚） */
+  gameLbChallenge: (roomId: string, memberRowId: string) =>
+    call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'lbChallenge', roomId, memberRowId }) }),
+  /** 左轮模式：被抓包者按下左轮扣扳机（6发1弹；AI 归属人可代按） */
+  gameLbPull: (roomId: string, memberRowId: string) =>
+    call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'lbPull', roomId, memberRowId }) }),
+  /** 阶段超时看门狗（playing 90s 代打 / challenge 30s 代信 / roulette 16s 代扣） */
+  gameLbTimeup: (roomId: string) =>
+    call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'lbTimeup', roomId }) }),
   /** 游戏房内聊天（真人发送） */
   gameChatSend: (roomId: string, kind: string, content: string, payload?: Record<string, unknown>) =>
     call<{ message: OnlineMsg }>('messages', {

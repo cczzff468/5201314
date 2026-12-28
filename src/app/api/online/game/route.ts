@@ -57,6 +57,10 @@ import {
   initUcState, UC_DESC_TOTAL_SECONDS, UC_PHASE_SECONDS, ucContainsWord, ucDeal, ucNextSpeaker, parseUcWordPool, ucPairFromPool,
   ucTally, ucWordFor, type UcState,
 } from '@/lib/games/undercover';
+import {
+  lbAutoMove, lbBelieve, lbChallenge, lbInit, lbLeave, lbPlay, lbPull, lbRanking, lbWinner,
+  LB_PHASE_SECONDS, type LbState,
+} from '@/lib/games/liarbar-core';
 
 export const dynamic = 'force-dynamic';
 
@@ -359,6 +363,44 @@ async function ucAfterReveal(room: GameRoomRow, st: UcState, sorted: GameMemberR
   await gameSysMsg(room.id, `第 ${st.round} 轮描述开始${outedName ? `（${outedName} 已出局）` : ''}，从 ${first?.name ?? ''} 说起`, gameRoomUserIds(sorted));
   await broadcastRoom(fresh, sorted, 'state');
   return fresh;
+}
+
+// ---------- v4.9.111 骗子酒馆服务端状态机（playing → challenge → roulette → 循环 → over） ----------
+
+async function persistLb(room: GameRoomRow, st: LbState): Promise<GameRoomRow> {
+  const stateJson = JSON.stringify(st);
+  return (await db.gameRoom.update({ where: { id: room.id }, data: { stateJson, updatedAt: new Date() } })) as GameRoomRow;
+}
+
+/** 终局收口（classic 扣血归零 / roulette 中弹到只剩一人）：计分（胜者 10+n·3、其余 +2）→
+ *  房间 ended + 排名 + 播报 + 广播。返回 ended 房间行；没结束返回 null。 */
+async function lbSettleIfOver(room: GameRoomRow, st: LbState, members: GameMemberRow[]): Promise<GameRoomRow | null> {
+  if (st.phase !== 'over') return null;
+  const winner = lbWinner(st);
+  const sorted = [...members].sort((a, b) => a.seat - b.seat);
+  const nameOf = new Map(sorted.map((m) => [m.id, m.name]));
+  const ranking = lbRanking(st, (id) => nameOf.get(id) ?? '').map((r) => ({
+    memberId: r.rowId, name: r.name, rank: r.rank, hp: r.hp,
+  }));
+  for (const m of sorted) {
+    const d = m.id === winner ? 10 + sorted.length * 3 : 2;
+    await db.gameMember.update({ where: { id: m.id }, data: { score: { increment: d } } }).catch(() => undefined);
+    m.score += d;
+  }
+  const ended = (await db.gameRoom.update({
+    where: { id: room.id },
+    data: {
+      status: 'ended', stateJson: JSON.stringify(st),
+      resultJson: JSON.stringify({
+        kind: 'liarbar', mode: st.mode, winnerRowId: winner,
+        winnerName: winner ? nameOf.get(winner) ?? '' : '', ranking, at: Date.now(),
+      }),
+    },
+  })) as GameRoomRow;
+  const modeText = st.mode === 'roulette' ? '（左轮轮盘）' : '';
+  await gameSysMsg(room.id, `本局结束${modeText}——${winner ? `${nameOf.get(winner) ?? ''} 活到了最后！` : ''}`, gameRoomUserIds(sorted));
+  await broadcastRoom(ended, sorted, 'ended');
+  return ended;
 }
 
 async function gameSysMsg(roomId: string, text: string, memberIds: string[]): Promise<void> {
@@ -742,6 +784,22 @@ export async function POST(req: NextRequest): Promise<Response> {
     } else if (room.kind === 'wordcards') {
       // v4.9.107 词卡组句联机：≥2 人开局；座位顺序轮流拼句，全员实时投票；
       // 总轮数 = 人数 × 2（每人拼两次）轮满结算
+      // v4.9.111 机主令「词卡联机 AI补位」：房主孤家寡人时静默拉陌生人 AI 补到 3 位
+      // （投票才有对手和票数）；已有 2 位真人同桌就不掺 AI。
+      if (list.length < 2) {
+        const usedNames = new Set(list.map((m) => m.name));
+        while (list.length < 3) {
+          const ai = strangerAiMember([user.id], usedNames);
+          await db.gameMember.create({
+            data: {
+              roomId: room.id, userId: user.id, kind: 'ai', seat: Math.max(0, ...list.map((m) => m.seat)) + 1,
+              name: String(ai.name), avatar: '', charSnapshot: String(ai.snapshot),
+              ownerUserId: user.id, localCharId: null,
+            },
+          }).catch(() => undefined);
+          list = await membersOf(room.id);
+        }
+      }
       if (list.length < 2) return fail('至少要 2 个人才能开始（可以邀好友）');
       const sorted = [...list].sort((a, b) => a.seat - b.seat);
       const deal = wcServerDeal();
@@ -762,7 +820,33 @@ export async function POST(req: NextRequest): Promise<Response> {
         scores: Object.fromEntries(turnOrder.map((id) => [id, 0])),
         made: [],
       } satisfies WcStateLite);
-        } else {
+      } else if (room.kind === 'liarbar') {
+        // v4.9.111 骗子酒馆联机（机主令「骗子酒馆 联机版」）：
+        // 2-4 人桌；只有房主一人时静默补陌生人 AI 到 3 位（开局自动补位，
+        // 两位真人好友同桌就不掺 AI）。模式：经典血量 / 左轮轮盘（6发1弹）。
+        if (list.length < 2) {
+          const usedNames = new Set(list.map((m) => m.name));
+          while (list.length < 3) {
+            const ai = strangerAiMember([user.id], usedNames);
+            await db.gameMember.create({
+              data: {
+                roomId: room.id, userId: user.id, kind: 'ai', seat: Math.max(0, ...list.map((m) => m.seat)) + 1,
+                name: String(ai.name), avatar: '', charSnapshot: String(ai.snapshot),
+                ownerUserId: user.id, localCharId: null,
+              },
+            }).catch(() => undefined);
+            list = await membersOf(room.id);
+          }
+        }
+        if (list.length < 2) return fail('至少要 2 个人才能开局（可拉 AI 牌友或匹配补位）');
+        // 再来一局沿用上一局模式；首次开局按房主大厅选择（body.lbMode，缺省经典）
+        const prevLb = safeParse<LbState | null>(room.stateJson, null);
+        const mode = (action === 'restart' && prevLb?.mode)
+          ? prevLb.mode
+          : (body.lbMode === 'roulette' ? 'roulette' : 'classic');
+        const sorted = [...list].sort((a, b) => a.seat - b.seat);
+        patch.stateJson = JSON.stringify(lbInit(sorted.map((m) => m.id), mode));
+      } else {
       // v4.9.60 跳一跳改回合制（机主令全清单）：开局初始化回合态——全员站 0 号格，
       // 座位 0 先跳；每人跳一格换下家，出局者观战，全员出局结算
       const sorted = [...list].sort((a, b) => a.seat - b.seat);
@@ -784,6 +868,8 @@ export async function POST(req: NextRequest): Promise<Response> {
             ? '谁是卧底开始：每人一个词 → 轮流描述（150 秒）→ 自由讨论（150 秒）→ 投票揪出卧底'
           : room.kind === 'wordcards'
             ? '词卡组句开始：轮流用字牌拼一句话，同桌实时投票，过半得分'
+          : room.kind === 'liarbar'
+            ? '骗子酒馆开始：轮流背面出牌声称牌型——下家相信或质疑，谁在撒谎？'
             : '跳一跳开始：轮流跳跃，跳完一格换下家';
     await gameSysMsg(room.id, startMsg, gameRoomUserIds(finalMembers));
     await broadcastRoom(fresh, finalMembers, 'started');
@@ -791,13 +877,20 @@ export async function POST(req: NextRequest): Promise<Response> {
   }
 
   // ---------- v4.9.107 词卡组句联机行动（出牌 / 投票 → 自动计票轮转） ----------
+  // v4.9.111 机主令「词卡联机 AI 补位」：两动作都带 memberRowId 代跑口径（本人座位
+  // 或我拥有的 AI 座位——AI 归属人浏览器按人设拼句/投票后代交）
   if (action === 'wcSubmit' || action === 'wcVote') {
     if (room.kind !== 'wordcards' || room.status !== 'playing') return fail('状态不对');
     const st = safeParse<WcStateLite>(room.stateJson, null as unknown as WcStateLite);
-    if (!st || !myMember) return fail('房间状态异常');
+    if (!st) return fail('房间状态异常');
+    const memberRowId = String(body.memberRowId ?? myMember?.id ?? '');
+    const actor = memberById(memberRowId);
+    if (!actor) return fail('成员不存在');
+    const iOwn = (actor.kind === 'user' && actor.userId === user.id) || (actor.kind === 'ai' && actor.ownerUserId === user.id);
+    if (!iOwn) return fail('不是你的座位', 403);
     if (action === 'wcSubmit') {
       if (st.stage !== 'building') return fail('不在拼句阶段');
-      if (st.builderRowId !== myMember.id) return fail('还没轮到你');
+      if (st.builderRowId !== actor.id) return fail('还没轮到你');
       const ids = Array.isArray(body.cards) ? (body.cards as string[]).map(String).slice(0, 12) : [];
       if (ids.filter((x) => st.hand.some((c) => c.id === x && c.type === 'word')).length < 2) return fail('至少用两个汉字');
       // 服务器按 id 重组句子（不信任客户端文本）
@@ -819,20 +912,20 @@ export async function POST(req: NextRequest): Promise<Response> {
       st.votes = {};
       const fresh = (await db.gameRoom.update({ where: { id: room.id }, data: { stateJson: JSON.stringify(st), updatedAt: new Date() } })) as GameRoomRow;
       const listNow = await membersOf(room.id);
-      await broadcastRoom(fresh, listNow, 'wc');
+      await broadcastRoom(fresh, listNow, 'state');
       return ok({ room: gameRoomView(fresh, listNow, user.id) });
     }
-    // wcVote：非 builder 的在座成员投票；全员投完自动计票轮转
+    // wcVote：非 builder 的在座成员投票；全员投完自动计票轮转（memberRowId=AI 归属人代投）
     if (st.stage !== 'voting') return fail('不在投票阶段');
-    if (st.builderRowId === myMember.id) return fail('拼句的人不能投票');
+    if (st.builderRowId === actor.id) return fail('拼句的人不能投票');
     const agree = body.agree === true;
-    st.votes[myMember.id] = agree;
+    st.votes[actor.id] = agree;
     const listNow = await membersOf(room.id);
     const voters = listNow.filter((m) => m.id !== st.builderRowId);
     const allVoted = voters.every((m) => typeof st.votes[m.id] === 'boolean');
     if (!allVoted) {
       const fresh = (await db.gameRoom.update({ where: { id: room.id }, data: { stateJson: JSON.stringify(st), updatedAt: new Date() } })) as GameRoomRow;
-      await broadcastRoom(fresh, listNow, 'wc');
+      await broadcastRoom(fresh, listNow, 'state');
       return ok({ room: gameRoomView(fresh, listNow, user.id) });
     }
     // 计票：赞成 > 反对 = 通过得分
@@ -875,8 +968,81 @@ export async function POST(req: NextRequest): Promise<Response> {
     st.sentence = '';
     st.votes = {};
     const fresh = (await db.gameRoom.update({ where: { id: room.id }, data: { stateJson: JSON.stringify(st), updatedAt: new Date() } })) as GameRoomRow;
-    await broadcastRoom(fresh, listNow, 'wc');
+    await broadcastRoom(fresh, listNow, 'state');
     return ok({ room: gameRoomView(fresh, listNow, user.id) });
+  }
+
+  // ---------- v4.9.111 骗子酒馆行动（出牌 / 相信 / 质疑 / 扣扳机 / 看门狗） ----------
+  if (action === 'lbPlay' || action === 'lbBelieve' || action === 'lbChallenge' || action === 'lbPull' || action === 'lbTimeup') {
+    if (room.kind !== 'liarbar' || room.status !== 'playing') return fail('状态不对');
+    const st = safeParse<LbState>(room.stateJson, null as unknown as LbState);
+    if (!st || !Array.isArray(st.order)) return fail('对局状态损坏');
+    const sorted = [...members].sort((a, b) => a.seat - b.seat);
+    const nameOf = new Map(sorted.map((m) => [m.id, m.name]));
+    const memberIds = gameRoomUserIds(sorted);
+
+    // 看门狗：谁都能点，服务端验 phaseAt（超时代打/代信/代扣）
+    if (action === 'lbTimeup') {
+      const limit = LB_PHASE_SECONDS[st.phase] ?? 60;
+      if (Date.now() - st.phaseAt < limit * 1000 - 1500) return fail('还没到时间');
+      const moved = lbAutoMove(st);
+      if (!moved) return fail('这个阶段不用计时');
+      const fresh = await persistLb(room, st);
+      const ended = await lbSettleIfOver(room, st, sorted);
+      if (!ended) await gameSysMsg(room.id, moved.sys, memberIds);
+      await broadcastRoom(ended ?? fresh, sorted, ended ? 'ended' : 'state');
+      return ok({ timeout: true, room: gameRoomView(ended ?? fresh, sorted, user.id) });
+    }
+
+    const memberRowId = String(body.memberRowId ?? myMember?.id ?? '');
+    const actor = memberById(memberRowId);
+    if (!actor) return fail('成员不存在');
+    const iOwn = (actor.kind === 'user' && actor.userId === user.id) || (actor.kind === 'ai' && actor.ownerUserId === user.id);
+    if (!iOwn) return fail('不是你的座位', 403);
+
+    if (action === 'lbPlay') {
+      const card = body.card === 'K' ? 'K' : body.card === 'A' ? 'A' : null;
+      if (!card) return fail('牌面只能是 A 或 王');
+      const r = lbPlay(st, actor.id, card);
+      if (!r.ok) return fail(r.err);
+      const fresh = await persistLb(room, st);
+      const challenger = nameOf.get(st.turnRowId) ?? '';
+      await gameSysMsg(room.id, `${actor.name} 背面打出一张牌（声称 ${st.claim === 'A' ? 'A' : '王'}）——${challenger} 相信还是质疑？`, memberIds);
+      await broadcastRoom(fresh, sorted, 'state');
+      return ok({ room: gameRoomView(fresh, sorted, user.id) });
+    }
+
+    if (action === 'lbBelieve') {
+      const r = lbBelieve(st, actor.id);
+      if (!r.ok) return fail(r.err);
+      const fresh = await persistLb(room, st);
+      await gameSysMsg(room.id, r.sys ?? `${actor.name} 选择相信，接着出牌`, memberIds);
+      await broadcastRoom(fresh, sorted, 'state');
+      return ok({ room: gameRoomView(fresh, sorted, user.id) });
+    }
+
+    if (action === 'lbChallenge') {
+      const r = lbChallenge(st, actor.id);
+      if (!r.ok) return fail(r.err);
+      const reveal = st.reveal;
+      const revealText = reveal
+        ? `声称「${reveal.claim === 'A' ? 'A' : '王'}」实翻「${reveal.card === 'A' ? 'A' : '王'}」——${reveal.lied ? '撒谎被抓' : '人家是诚实的'}，${nameOf.get(reveal.loserRowId) ?? ''} ${st.mode === 'roulette' ? '按下左轮' : '扣 1 血'}`
+        : '';
+      const fresh = await persistLb(room, st);
+      const ended = await lbSettleIfOver(room, st, sorted);
+      await gameSysMsg(room.id, [r.sys, revealText].filter(Boolean).join('；'), memberIds);
+      await broadcastRoom(ended ?? fresh, sorted, ended ? 'ended' : 'state');
+      return ok({ room: gameRoomView(ended ?? fresh, sorted, user.id) });
+    }
+
+    // lbPull：被抓包者按下左轮扣扳机（本人或 AI 归属人）
+    const r = lbPull(st, actor.id);
+    if (!r.ok) return fail(r.err);
+    const fresh = await persistLb(room, st);
+    const ended = await lbSettleIfOver(room, st, sorted);
+    await gameSysMsg(room.id, r.sys, memberIds);
+    await broadcastRoom(ended ?? fresh, sorted, ended ? 'ended' : 'state');
+    return ok({ fired: r.fired, room: gameRoomView(ended ?? fresh, sorted, user.id) });
   }
 
   // ---------- v4.9.60 跳一跳回合制行动（跳格 / 出局上报 → 回合顺延） ----------
@@ -1724,6 +1890,32 @@ export async function POST(req: NextRequest): Promise<Response> {
         await broadcastRoom(fresh, rest, 'state');
         return ok();
       }
+      // 骗子酒馆中途走：记出局不复活；轮到 TA 的环节顺延/重发一轮；
+      // 只剩一人 → 收局结算。房主离开照旧 = 房散（上方分支）。
+      if (room.kind === 'liarbar') {
+        const st = safeParse<LbState>(room.stateJson, null as unknown as LbState);
+        if (!st || !Array.isArray(st.order) || st.phase === 'over') {
+          const ended0 = (await db.gameRoom.update({ where: { id: room.id }, data: { status: 'ended', resultJson: JSON.stringify({ interrupted: true }) } })) as GameRoomRow;
+          await broadcastRoom(ended0, list, 'ended');
+          return ok({ ended: true });
+        }
+        const r = lbLeave(st, myMember.id);
+        if (r.ended) {
+          const fresh = await persistLb(room, st);
+          const ended = await lbSettleIfOver(room, st, members) ?? fresh;
+          if (ended.status !== 'ended') {
+            const endedForce = (await db.gameRoom.update({ where: { id: room.id }, data: { status: 'ended', resultJson: JSON.stringify({ interrupted: true }) } })) as GameRoomRow;
+            await broadcastRoom(endedForce, list, 'ended');
+            return ok({ ended: true });
+          }
+          return ok({ ended: true });
+        }
+        const fresh = await persistLb(room, st);
+        const rest = await membersOf(room.id);
+        if (r.sys) await gameSysMsg(room.id, `${myProfile.nickname} 离开，${r.sys}`, gameRoomUserIds(rest));
+        await broadcastRoom(fresh, rest, 'state');
+        return ok();
+      }
       // 斗地主/五子棋中途走 = 桌散（双人棋局少一人无法继续）
       const ended = (await db.gameRoom.update({ where: { id: room.id }, data: { status: 'ended', resultJson: JSON.stringify({ interrupted: true }) } })) as GameRoomRow;
       await gameSysMsg(room.id, `${myProfile.nickname} 离开，对局中断`, gameRoomUserIds(list));
@@ -1785,6 +1977,10 @@ async function createMatchedRoom(kind: GameKind, userIds: string[]): Promise<Res
     const st = initUcState();
     ucDeal(st, sorted.map((m) => m.id));
     patch.stateJson = JSON.stringify(st);
+  } else if (kind === 'liarbar') {
+    // v4.9.111 骗子酒馆匹配成局：经典模式直接开桌（座位 0 先出牌）
+    const sorted = [...members].sort((a, b) => a.seat - b.seat);
+    patch.stateJson = JSON.stringify(lbInit(sorted.map((m) => m.id), 'classic'));
   } else {
     // v4.9.60 跳一跳匹配成局也用回合制：座位 0 先跳
     const sorted = [...members].sort((a, b) => a.seat - b.seat);
@@ -1803,6 +1999,8 @@ async function createMatchedRoom(kind: GameKind, userIds: string[]): Promise<Res
         ? '匹配成功！先选想画还是想猜，开画！'
         : kind === 'undercover'
           ? '匹配成功！词已发到手上，开描述！'
+        : kind === 'liarbar'
+          ? '匹配成功！骗子酒馆开桌——轮流背面出牌，谁在撒谎？'
           : '匹配成功！轮流跳跃，跳完一格换下家';
   await gameSysMsg(room.id, matchMsg, gameRoomUserIds(finalMembers));
   await broadcastRoom(fresh, finalMembers, 'matched');

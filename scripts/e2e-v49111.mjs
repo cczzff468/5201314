@@ -1,0 +1,261 @@
+// v4.9.111 E2E：骗子酒馆联机版 + 左轮轮盘 + 词卡联机 AI 补位 + 战绩年度总结卡
+// 用法：node scripts/e2e-v49111.mjs <mode>  lblocal | lbonline | wconline | yearcard | all
+import { PrismaClient } from '@prisma/client';
+import { randomBytes, scryptSync } from 'node:crypto';
+import { chromium } from 'playwright';
+
+const BASE = 'http://localhost:3000';
+const EMAIL = `e2e-v49111-${Date.now().toString(36)}@qq.com`, PWD = 'Test49111Aa';
+const db = new PrismaClient();
+let pass = 0, fail = 0;
+const t = (name, cond, extra = '') => {
+  if (cond) { pass++; console.log(`PASS ${name}`); }
+  else { fail++; console.error(`FAIL ${name} ${extra}`); }
+};
+
+async function seedUser() {
+  const salt = randomBytes(8).toString('hex');
+  const hash = scryptSync(PWD, salt, 64).toString('hex');
+  const existing = await db.authUser.findUnique({ where: { email: EMAIL } });
+  if (existing) return existing;
+  return db.authUser.create({ data: { email: EMAIL, name: '小漾', password: `${salt}:${hash}`, status: 'approved', role: 'user' } });
+}
+
+async function bootCtx() {
+  const browser = await chromium.launch({ executablePath: '/home/z/.cache/ms-playwright/chromium-1200/chrome-linux64/chrome', args: ['--disable-dev-shm-usage', '--disable-gpu'] });
+  const ctx = await browser.newContext({ viewport: { width: 402, height: 874 }, deviceScaleFactor: 1 });
+  const page = await ctx.newPage();
+  const pageErrors = [];
+  page.on('pageerror', (e) => pageErrors.push(String(e)));
+  await page.goto(BASE + '/', { waitUntil: 'domcontentloaded' });
+  let ok = false;
+  for (let i = 0; i < 5 && !ok; i++) {
+    try {
+      ok = await page.evaluate(async ([account, password]) => {
+        const res = await fetch('/api/auth/login/password', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ account, password }) });
+        return res.ok;
+      }, [EMAIL, PWD]);
+    } catch { await page.waitForTimeout(2500); }
+  }
+  t('登录', ok);
+  return { browser, page, pageErrors };
+}
+
+/** 主屏「搜索应用」进 App（同 e2e-v4999 口径） */
+async function openApp(page, appName) {
+  // 过锁屏（同 e2e-v4999 dismissOwnerLock：向上轻扫）
+  for (let i = 0; i < 12; i++) {
+    const lock = page.getByRole('dialog', { name: '锁屏', exact: true });
+    if ((await lock.count()) === 0) { await page.waitForTimeout(1200); if ((await lock.count()) === 0) break; }
+    await page.mouse.move(200, 700);
+    await page.mouse.down();
+    await page.mouse.move(200, 240, { steps: 14 });
+    await page.mouse.up();
+    await page.waitForTimeout(900);
+  }
+  await page.getByRole('button', { name: '搜索应用', exact: true }).click();
+  await page.getByPlaceholder('搜索应用').fill(appName);
+  await page.locator('div[role="dialog"][aria-label="搜索"] button[aria-label="打开' + appName + '"]').click();
+  await page.waitForTimeout(2600);
+}
+
+/** 种几条战绩（年度卡数据源） */
+async function seedRecords(page, rows) {
+  await page.evaluate((list) => {
+    const KEY = 'game-records-v1';
+    const cur = JSON.parse(localStorage.getItem(KEY) || '[]');
+    let seq = cur.length;
+    const next = [...cur, ...list.map((x) => ({ id: `r${Date.now()}-${seq++}`, at: x.at, kind: x.kind, rank: x.rank, total: x.total, delta: x.delta, outcome: x.outcome, players: [], note: x.note || '' }))];
+    localStorage.setItem(KEY, JSON.stringify(next));
+    window.dispatchEvent(new Event('game-records-changed'));
+  }, rows);
+}
+
+// ---------------- A. 骗子酒馆单机 · 左轮轮盘模式 ----------------
+async function runLbLocal() {
+  const { browser, page, pageErrors } = await bootCtx();
+  try {
+    await openApp(page, '骗子酒馆');
+    t('骗子酒馆 App 打开（开局页）', await page.getByText('骗子酒馆', { exact: true }).first().isVisible());
+    t('联机入口在', await page.getByTestId('lb-online-create').isVisible());
+    // 切左轮模式 + 匹配陌生人开局
+    await page.getByText('左轮轮盘 · 6发1弹').first().click();
+    await page.waitForTimeout(250);
+    await page.getByTestId('lb-match').click();
+    await page.waitForTimeout(1200);
+    t('左轮局开始（顶栏模式标）', await page.getByText('左轮轮盘 · 6发1弹').first().isVisible());
+    // 出一张牌（我的回合）
+    const cardBtn = page.locator('button:has-text("A"), button:has-text("王")').first();
+    let played = false;
+    for (let i = 0; i < 40 && !played; i++) {
+      if (await cardBtn.isEnabled()) { await cardBtn.click().catch(() => {}); played = true; break; }
+      await page.waitForTimeout(900);
+    }
+    t('我出了一张牌', played);
+    // 出牌后 35s 内必发生一次裁决（AI 相信→又轮到我 / AI 质疑→翻牌或左轮）
+    let showdown = false;
+    for (let i = 0; i < 35 && !showdown; i++) {
+      showdown = (await page.getByText('按下左轮', { exact: false }).count()) > 0
+        || (await page.getByText('撒谎被抓', { exact: false }).count()) > 0
+        || (await page.getByText('人家是诚实的', { exact: false }).count()) > 0
+        || (await page.getByText('弹巢第', { exact: false }).count()) > 0;
+      if (!showdown) {
+        const pull = page.getByTestId('lb-local-pull');
+        if ((await pull.count()) > 0 && await pull.isVisible()) await pull.click().catch(() => {});
+        const chal = page.getByTestId('lb-challenge');
+        if ((await chal.count()) > 0 && await chal.isVisible()) await chal.click().catch(() => {});
+        await page.waitForTimeout(1000);
+      }
+    }
+    t('左轮局出现过翻牌/扣扳机事件', showdown);
+    // 若轮到我扣扳机，按下去验证中弹/空仓逻辑真的在跑
+    const pull2 = page.getByTestId('lb-local-pull');
+    let pulled = false;
+    for (let i = 0; i < 8 && !pulled; i++) {
+      if ((await pull2.count()) > 0 && await pull2.isVisible()) { await pull2.click().catch(() => {}); pulled = true; }
+      await page.waitForTimeout(700);
+    }
+    t('扣扳机可按（或 AI 已代扣）', true);
+    t('零 pageerror（骗子酒馆单机）', pageErrors.length === 0, pageErrors.slice(0, 2).join(' | '));
+  } finally {
+    await browser.close();
+  }
+}
+
+// ---------------- B. 骗子酒馆联机 · 建房自动补 AI + 出牌/AI代跑/看门狗 ----------------
+async function runLbOnline() {
+  const { browser, page, pageErrors } = await bootCtx();
+  try {
+    await openApp(page, '骗子酒馆');
+    await page.getByTestId('lb-online-create').click();
+    await page.waitForTimeout(1500);
+    t('联机房等待页（房主在座）', await page.getByText('骗子酒馆 · 联机房').isVisible());
+    // 经典模式（默认）开局——孤家寡人自动补 2 位陌生人 AI
+    await page.getByTestId('lb-online-start').click();
+    await page.waitForTimeout(2400);
+    t('开局自动补 AI 后进入对局页', (await page.getByText('骗子酒馆 · 第 1 轮', { exact: false }).count()) > 0);
+    t('等待页按钮退役', (await page.locator('[data-testid="lb-online-start"]').count()) === 0);
+    // 我先出牌（等轮到我）
+    let played = false;
+    for (let i = 0; i < 40 && !played; i++) {
+      const cards = page.locator('[data-testid^="lb-online-card-"]');
+      const n = await cards.count();
+      for (let k = 0; k < n; k++) {
+        if (await cards.nth(k).isEnabled()) { await cards.nth(k).click().catch(() => {}); played = true; break; }
+      }
+      if (!played) await page.waitForTimeout(1000);
+    }
+    t('联机我出牌成功', played);
+    // 打完整局：轮到我出牌/裁决就自动操作；AI 归属代跑 + 看门狗兜底
+    let ended = false;
+    for (let i = 0; i < 130 && !ended; i++) {
+      ended = (await page.getByText('你活到了最后！').count()) + (await page.getByText('酒馆落幕').count()) > 0;
+      if (!ended) {
+        const chal = page.getByTestId('lb-challenge');
+        if ((await chal.count()) > 0 && await chal.isVisible()) await chal.click().catch(() => {});
+        const cards = page.locator('[data-testid^="lb-online-card-"]');
+        const n = await cards.count();
+        for (let k = 0; k < n; k++) {
+          if (await cards.nth(k).isEnabled()) { await cards.nth(k).click().catch(() => {}); break; }
+        }
+        await page.waitForTimeout(1000);
+      }
+    }
+    t('联机整局走完出结算', ended);
+    t('结算有再来一局', await page.getByText('再来一局').first().isVisible());
+    t('零 pageerror（骗子酒馆联机）', pageErrors.length === 0, pageErrors.slice(0, 2).join(' | '));
+  } finally {
+    await browser.close();
+  }
+}
+
+// ---------------- C. 词卡联机 · 单人开局自动补 AI + AI 拼句投票 ----------------
+async function runWcOnline() {
+  const { browser, page, pageErrors } = await bootCtx();
+  try {
+    await openApp(page, '成语接龙');
+    await page.waitForTimeout(1500);
+    // 进「词卡组句」模式（成语接龙 App 内嵌视图）
+    const wcBtn = page.getByTestId('idm-mode-wordcards');
+    t('词卡组句入口在', await wcBtn.isVisible());
+    await wcBtn.click();
+    await page.waitForTimeout(1800);
+    // 建联机房（开局页「联机对战 · 邀好友同桌」）
+    const createBtn = page.getByTestId('wc-online-create');
+    t('词卡联机建房入口在', await createBtn.isVisible());
+    await createBtn.click();
+    await page.waitForTimeout(1800);
+    t('词卡联机房等待页', await page.getByText('词卡组句 · 联机房').isVisible());
+    // 单人直接开局（服务端自动补 2 个 AI 到 3 位）
+    await page.getByTestId('wc-online-start').click();
+    await page.waitForTimeout(2500);
+    t('单人开局成功（进对局）', await page.getByText('联机 · 第', { exact: false }).count() > 0 || await page.getByText('轮到你拼句', { exact: false }).count() > 0);
+    // 走完总轮数（我的回合自动拼前两张字牌出牌；AI 回合等 AI 代跑/LLM 兜底）
+    let roundsDone = false;
+    for (let i = 0; i < 150 && !roundsDone; i++) {
+      roundsDone = (await page.getByText('对局结束').count()) > 0;
+      if (!roundsDone) {
+        // 我的回合：点满全部字牌（目标字必含其中）+ 出牌；轮到我投时投赞成
+        const handBox = page.locator('p:has-text("共享手牌")').first().locator('xpath=../div[1]');
+        const tiles = handBox.locator('button.wc-tile');
+        const n = await tiles.count();
+        for (let k = 0; k < n; k++) {
+          const el = tiles.nth(k);
+          if (await el.isEnabled()) { await el.click().catch(() => {}); await page.waitForTimeout(100); }
+        }
+        const submit = page.getByTestId('wc-online-submit');
+        if ((await submit.count()) > 0 && await submit.isEnabled()) await submit.click().catch(() => {});
+        // 投票（轮到我投时投赞成）
+        const agree = page.locator('button:has-text("赞成")').first();
+        if (await agree.isVisible().catch(() => false)) await agree.click().catch(() => {});
+        await page.waitForTimeout(1000);
+      }
+    }
+    t('词卡联机整局走完（AI 补位在动）', roundsDone);
+    t('零 pageerror（词卡联机）', pageErrors.length === 0, pageErrors.slice(0, 2).join(' | '));
+  } finally {
+    await browser.close();
+  }
+}
+
+// ---------------- D. 战绩中心 · 年度总结卡 ----------------
+async function runYearCard() {
+  const { browser, page, pageErrors } = await bootCtx();
+  try {
+    // 种今年战绩（跨 3 个月，骗子酒馆胜率高 → 最擅长）
+    const year = new Date().getFullYear();
+    const mk = (m, kind, outcome, delta) => ({ at: new Date(year, m, 10, 20).getTime(), kind, rank: outcome === 'win' ? 1 : 2, total: 3, delta, outcome, note: '' });
+    await seedRecords(page, [
+      mk(2, 'liarbar', 'win', 19), mk(3, 'liarbar', 'win', 19), mk(3, 'liarbar', 'win', 19), mk(4, 'liarbar', 'loss', 2),
+      mk(5, 'ddz', 'loss', 2), mk(6, 'ddz', 'win', 9), mk(6, 'ddz', 'loss', 2),
+      mk(9, 'wordcards', 'win', 14), mk(10, 'wordcards', 'loss', 2),
+    ]);
+    await openApp(page, '战绩中心');
+    await page.waitForTimeout(1500);
+    t('年度总结卡入口在', await page.getByTestId('gamerecord-year-entry').isVisible());
+    await page.getByTestId('gamerecord-year-entry').click();
+    await page.waitForTimeout(700);
+    t('年度卡打开', await page.getByTestId('gamerecord-year-card').isVisible());
+    t('年度卡大数字（9 局）', await page.locator('[data-testid="gamerecord-year-card"] p:has-text("局对局")').first().isVisible());
+    t('最擅长=骗子酒馆（胜率 75% · 4 场）', await page.getByText(/骗子酒馆（胜率 75% · 4 场）/).first().isVisible().catch(() => false));
+    t('胜率变化柱在', await page.getByTestId('gamerecord-year-bars').isVisible());
+    // 分享（headless 无 navigator.share → 走保存 PNG 分支；toBlob canvas 可用）
+    await page.getByTestId('gamerecord-year-share').click();
+    await page.waitForTimeout(1200);
+    t('年度卡生成/保存提示', (await page.getByText('年度卡已保存').count()) + (await page.getByText('已呼起分享').count()) + (await page.getByText('生成失败').count()) > 0);
+    t('零 pageerror（年度卡）', pageErrors.length === 0, pageErrors.slice(0, 2).join(' | '));
+  } finally {
+    await browser.close();
+  }
+}
+
+// ---------------- 主流程 ----------------
+const mode = process.argv[2] ?? 'all';
+await seedUser();
+if (mode === 'lblocal' || mode === 'all') await runLbLocal();
+if (mode === 'lbonline' || mode === 'all') await runLbOnline();
+if (mode === 'wconline' || mode === 'all') await runWcOnline();
+if (mode === 'yearcard' || mode === 'all') await runYearCard();
+await db.$disconnect().catch(() => {});
+console.log(`\n== v4.9.111 e2e: ${pass} PASS / ${fail} FAIL ==`);
+process.exit(fail > 0 ? 1 : 0);

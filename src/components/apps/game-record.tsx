@@ -14,8 +14,8 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Brush, ChevronLeft, Crown, Gamepad2, LayoutGrid, Medal, PenLine, ShieldCheck, Soup, Spade,
-  Skull, Target, Trash2, Trophy, VenetianMask,
+  Brush, ChevronLeft, ChevronRight, Crown, Gamepad2, LayoutGrid, Medal, PenLine, ShieldCheck, Soup, Spade,
+  Skull, Sparkles, Target, Trash2, TrendingUp, Trophy, VenetianMask,
 } from 'lucide-react';
 import { IOSScreen } from '@/components/ios/IOSNavBar';
 import { AvatarImg } from '@/components/apps/online/bubbles';
@@ -96,10 +96,199 @@ function OutcomeBadge({ r }: { r: GameRecord }) {
   return <span className={`shrink-0 rounded-full px-2 py-[2px] text-[10.5px] font-black ${cls}`}>{text}</span>;
 }
 
+// ---------------- v4.9.111 机主令「战绩中心 年度总结卡（可分享）」 ----------------
+
+interface YearStats {
+  year: number;
+  games: number;
+  wins: number;
+  points: number;
+  winRate: number;
+  /** 最擅长（年内场次≥2 里胜率最高；全都不足 2 场取积分最高的） */
+  best: { kind: RecordGameKind; games: number; wins: number; winRate: number } | null;
+  /** 每月胜率（只留有对局的月份） */
+  months: Array<{ m: number; games: number; wins: number; rate: number }>;
+  /** 最长连胜 + 最佳单局得分 */
+  streak: number;
+  bestDelta: number;
+}
+
+function yearStatsOf(items: GameRecord[]): YearStats | null {
+  const year = new Date().getFullYear();
+  const list = items.filter((x) => new Date(x.at).getFullYear() === year);
+  if (list.length === 0) return null;
+  const games = list.length;
+  const wins = list.filter((x) => x.outcome === 'win').length;
+  const points = list.reduce((s, x) => s + x.delta, 0);
+  const byKind = new Map<RecordGameKind, { games: number; wins: number; points: number }>();
+  for (const r of list) {
+    const cur = byKind.get(r.kind) ?? { games: 0, wins: 0, points: 0 };
+    cur.games += 1;
+    if (r.outcome === 'win') cur.wins += 1;
+    cur.points += r.delta;
+    byKind.set(r.kind, cur);
+  }
+  let best: YearStats['best'] = null;
+  for (const [kind, s] of byKind) {
+    const winRate = Math.round((s.wins / s.games) * 100);
+    const eligible = s.games >= 2;
+    if (!best) { best = { kind, ...s, winRate }; continue; }
+    const better = eligible
+      ? (s.games >= 2 && (best.games < 2 || winRate > best.winRate || (winRate === best.winRate && s.points > (byKind.get(best.kind)?.points ?? 0))))
+      : s.points > (byKind.get(best.kind)?.points ?? 0);
+    if (better) best = { kind, ...s, winRate };
+  }
+  const monthMap = new Map<number, { games: number; wins: number }>();
+  for (const r of list) {
+    const m = new Date(r.at).getMonth();
+    const cur = monthMap.get(m) ?? { games: 0, wins: 0 };
+    cur.games += 1;
+    if (r.outcome === 'win') cur.wins += 1;
+    monthMap.set(m, cur);
+  }
+  const months = [...monthMap.entries()].sort((a, b) => a[0] - b[0]).map(([m, s]) => ({ m, games: s.games, wins: s.wins, rate: Math.round((s.wins / s.games) * 100) }));
+  // 最长连胜（按时间正序扫）
+  const ordered = [...list].sort((a, b) => a.at - b.at);
+  let streak = 0;
+  let cur = 0;
+  for (const r of ordered) {
+    if (r.outcome === 'win') { cur += 1; streak = Math.max(streak, cur); } else cur = 0;
+  }
+  const bestDelta = Math.max(0, ...list.map((x) => x.delta));
+  return { year, games, wins, points, winRate: Math.round((wins / games) * 100), best, months, streak, bestDelta };
+}
+
+/** 12 月胜率柱（DOM 版，卡片内嵌展示） */
+function MonthBars({ months }: { months: YearStats['months'] }) {
+  if (months.length === 0) return null;
+  return (
+    <div className="flex items-end gap-1.5" data-testid="gamerecord-year-bars">
+      {months.map((m) => (
+        <div key={m.m} className="flex w-8 flex-col items-center gap-1">
+          <span className={`text-[9px] font-black tabular-nums ${INK_FAINT}`}>{m.rate}%</span>
+          <span className="grid h-16 w-full items-end overflow-hidden rounded-md bg-[#3d3d43]/8 dark:bg-white/10">
+            <span className="w-full rounded-md bg-gradient-to-t from-[#f2b93b] to-[#ffdf8a]" style={{ height: `${Math.max(8, m.rate)}%` }} />
+          </span>
+          <span className={`text-[9.5px] font-black ${INK_SOFT}`}>{m.m + 1}月</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** 分享卡片（Canvas 720×960 → PNG）：纸感底 + 年度数据，可保存/系统分享 */
+async function renderYearCardPng(s: YearStats): Promise<Blob | null> {
+  const W = 720;
+  const H = 960;
+  const cv = document.createElement('canvas');
+  cv.width = W;
+  cv.height = H;
+  const ctx = cv.getContext('2d');
+  if (!ctx) return null;
+  // 纸感渐变底
+  const bg = ctx.createLinearGradient(0, 0, 0, H);
+  bg.addColorStop(0, '#FAF7EE');
+  bg.addColorStop(1, '#F0E7D2');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, W, H);
+  const amber = '#A0522D';
+  const ink = '#2b2620';
+  ctx.textAlign = 'center';
+  ctx.fillStyle = amber;
+  ctx.font = '900 30px system-ui, -apple-system, "PingFang SC", sans-serif';
+  ctx.fillText('COVE · 游戏中心', W / 2, 96);
+  ctx.fillStyle = ink;
+  ctx.font = '900 58px system-ui, -apple-system, "PingFang SC", sans-serif';
+  ctx.fillText(`${s.year} 年度游戏总结`, W / 2, 176);
+  ctx.font = '700 24px system-ui, sans-serif';
+  ctx.fillStyle = '#2b262099';
+  ctx.fillText('这一年，指尖上的每一局都算数', W / 2, 218);
+
+  // 大数字
+  ctx.fillStyle = ink;
+  ctx.font = '900 128px system-ui, sans-serif';
+  ctx.fillText(String(s.games), W / 2, 372);
+  ctx.font = '800 26px system-ui, sans-serif';
+  ctx.fillStyle = '#2b262099';
+  ctx.fillText('局对局 · 赢下其中 ' + s.wins + ' 局', W / 2, 414);
+
+  // 三个胶囊
+  const chips = [
+    { label: '总积分', value: String(s.points) },
+    { label: '总胜率', value: `${s.winRate}%` },
+    { label: '最长连胜', value: String(s.streak) },
+  ];
+  chips.forEach((c, i) => {
+    const x = 66 + i * 200;
+    ctx.fillStyle = '#FFFFFF';
+    ctx.beginPath();
+    ctx.roundRect(x, 456, 176, 96, 18);
+    ctx.fill();
+    ctx.strokeStyle = '#C9A96A99';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.fillStyle = '#A0522D';
+    ctx.font = '700 20px system-ui, sans-serif';
+    ctx.fillText(c.label, x + 88, 490);
+    ctx.fillStyle = ink;
+    ctx.font = '900 34px system-ui, sans-serif';
+    ctx.fillText(c.value, x + 88, 532);
+  });
+
+  // 最擅长
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#F5E6C4';
+  ctx.beginPath();
+  ctx.roundRect(66, 592, 588, 92, 20);
+  ctx.fill();
+  ctx.strokeStyle = '#C9A96A';
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+  ctx.fillStyle = '#5b4212';
+  ctx.font = '800 22px system-ui, sans-serif';
+  ctx.fillText('最擅长', 96, 632);
+  ctx.fillStyle = ink;
+  ctx.font = '900 34px system-ui, sans-serif';
+  const bestName = s.best ? `${RECORD_KIND_NAME[s.best.kind]}（胜率 ${s.best.winRate}% · ${s.best.games} 场）` : '还在探索中';
+  ctx.fillText(bestName, 96, 672);
+
+  // 月胜率柱
+  ctx.fillStyle = '#5b4212';
+  ctx.font = '800 22px system-ui, sans-serif';
+  ctx.fillText('胜率变化', 96, 728);
+  const bx = 96;
+  const bw = Math.min(44, 480 / Math.max(1, s.months.length));
+  s.months.slice(-9).forEach((m, i) => {
+    const x = bx + i * (bw + 10);
+    const bh = Math.max(14, (m.rate / 100) * 118);
+    ctx.fillStyle = '#F2E2B6';
+    ctx.beginPath();
+    ctx.roundRect(x, 748 + (118 - bh), bw, bh, 8);
+    ctx.fill();
+    ctx.fillStyle = '#A0522D';
+    ctx.font = '900 17px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(`${m.rate}`, x + bw / 2, 742 + (118 - bh) - 6);
+    ctx.fillStyle = '#5b421288';
+    ctx.font = '800 16px system-ui, sans-serif';
+    ctx.fillText(`${m.m + 1}月`, x + bw / 2, 892);
+    ctx.textAlign = 'left';
+  });
+
+  // 底部
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#2b262066';
+  ctx.font = '700 20px system-ui, sans-serif';
+  ctx.fillText('—— 每一局，都有人记得 ——', W / 2, 936);
+  return new Promise((resolve) => cv.toBlob((b) => resolve(b), 'image/png'));
+}
+
 export default function GameRecordApp() {
   const [items, setItems] = useState<GameRecord[]>([]);
   const [confirmClear, setConfirmClear] = useState(false);
   const [toast, setToast] = useState('');
+  const [yearOpen, setYearOpen] = useState(false);
+  const [yearSharing, setYearSharing] = useState(false);
   const backHome = useCallback((): void => { useUI.getState().closeApp(); }, []);
 
   // 载入 + 事件驱动刷新（游戏终局写入 → 回来立即看到新战绩）
@@ -112,11 +301,38 @@ export default function GameRecordApp() {
 
   const stats = useMemo(() => gameRecordStats(items), [items]);
   const board = useMemo(() => gameLeaderboard(items), [items]);
+  const yearStats = useMemo(() => yearStatsOf(items), [items]);
 
   const showToast = useCallback((m: string) => {
     setToast(m);
     window.setTimeout(() => setToast(''), 1800);
   }, []);
+
+  /** 分享年度卡：优先系统分享（手机），回落保存 PNG */
+  const shareYearCard = useCallback(async () => {
+    if (!yearStats || yearSharing) return;
+    setYearSharing(true);
+    try {
+      const blob = await renderYearCardPng(yearStats);
+      if (!blob) { showToast('生成失败，再试一次'); return; }
+      const file = new File([blob], `cove-${yearStats.year}.png`, { type: 'image/png' });
+      const nav = navigator as Navigator & { canShare?: (d: { files?: File[] }) => boolean };
+      if (nav.share && nav.canShare?.({ files: [file] })) {
+        await nav.share({ files: [file], title: `${yearStats.year} 年度游戏总结`, text: `今年玩了 ${yearStats.games} 局，总胜率 ${yearStats.winRate}%！` }).catch(() => undefined);
+        showToast('已呼起分享');
+      } else {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `cove-${yearStats.year}.png`;
+        a.click();
+        window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+        showToast('年度卡已保存');
+      }
+    } finally {
+      setYearSharing(false);
+    }
+  }, [yearStats, yearSharing, showToast]);
 
   return (
     <IOSScreen>
@@ -128,7 +344,7 @@ export default function GameRecordApp() {
             <ChevronLeft className="h-6 w-6 shrink-0 text-[#5b6167]/70 dark:text-[#a8adb2]/70" strokeWidth={2.4} />
             <span className="flex flex-col">
               <span className={`text-[25px] font-black leading-[1.12] tracking-wide ${INK}`}>战绩中心</span>
-              <span className="mt-0.5 text-[11px] font-bold tracking-wide text-[#8a9096] dark:text-[#8f959b]">七款小游戏 · 对局自动记档 · 排行榜</span>
+              <span className="mt-0.5 text-[11px] font-bold tracking-wide text-[#8a9096] dark:text-[#8f959b]">九款小游戏 · 对局自动记档 · 排行榜</span>
             </span>
           </button>
           {items.length > 0 && (
@@ -156,7 +372,7 @@ export default function GameRecordApp() {
               </div>
               <div className={`mt-1 flex items-center gap-1.5 text-[11px] font-bold ${INK_FAINT}`}>
                 <ShieldCheck className="h-3 w-3" />
-                跳一跳 · 斗地主 · 五子棋 · 你画我猜 · 谁是卧底 · 海龟汤 · 成语接龙
+                跳一跳 · 斗地主 · 五子棋 · 你画我猜 · 谁是卧底 · 海龟汤 · 成语接龙 · 词卡组句 · 骗子酒馆
               </div>
             </div>
           </div>
@@ -174,6 +390,27 @@ export default function GameRecordApp() {
               <span className={`mt-0.5 text-[19px] font-black leading-none tabular-nums ${AMBER_TXT}`}>{stats.winRate}%</span>
             </div>
           </div>
+
+          {/* 年度总结卡入口（v4.9.111 机主令「战绩中心 年度总结卡，可分享」） */}
+          {yearStats && (
+            <button
+              type="button"
+              data-testid="gamerecord-year-entry"
+              onClick={() => setYearOpen(true)}
+              className="mt-3 flex w-full items-center gap-2.5 rounded-[16px] border-2 border-[#C9A96A]/70 bg-gradient-to-r from-[#F5E6C4] to-[#F7E0AE] px-3.5 py-2.5 text-left transition active:scale-[0.98] dark:from-[#3B3324] dark:to-[#463B22]"
+            >
+              <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[#F5C86E] text-[#5b4212] ring-1 ring-[#C9A96A]">
+                <Sparkles className="h-4.5 w-4.5" strokeWidth={2.3} />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-[13px] font-black text-[#5b4212] dark:text-[#ffd35c]">{yearStats.year} 年度总结卡</span>
+                <span className="block truncate text-[10.5px] font-bold text-[#8a6d3a] dark:text-[#d9b96a]">
+                  今年 {yearStats.games} 局 · 最擅长{yearStats.best ? RECORD_KIND_NAME[yearStats.best.kind] : '待解锁'} · 可分享
+                </span>
+              </span>
+              <ChevronRight className="h-4 w-4 shrink-0 text-[#A0522D]" strokeWidth={2.6} />
+            </button>
+          )}
         </div>
 
         {/* 排行榜（v4.9.104 新增：按玩家聚合总积分，前三金银铜） */}
@@ -289,6 +526,72 @@ export default function GameRecordApp() {
             </div>
           )}
         </div>
+
+        {/* 年度总结卡（v4.9.111：今年玩了多少局 / 最擅长什么 / 胜率变化 / 可分享） */}
+        {yearOpen && yearStats && (
+          <div className="fixed inset-0 z-[60] flex flex-col overflow-y-auto bg-gradient-to-b from-[#FAF7EE] to-[#F0E7D2] px-4 pb-6 pt-[54px] dark:from-[#14161a] dark:to-[#0d0f12]" data-testid="gamerecord-year-card">
+            <div className="flex shrink-0 items-center justify-between">
+              <button type="button" onClick={() => setYearOpen(false)} aria-label="收起年度总结" className="grid h-9 w-9 place-items-center rounded-full border-2 border-[#2b2620] bg-white transition active:scale-95 dark:border-[#EDE5D8]/85 dark:bg-[#332B22]">
+                <ChevronLeft className="h-5 w-5 text-[#2b2620] dark:text-[#EDE5D8]" strokeWidth={2.4} />
+              </button>
+              <div className="min-w-0 flex-1 text-center">
+                <p className="text-[16px] font-black text-[#2b2620] dark:text-[#EDE5D8]">{yearStats.year} 年度游戏总结</p>
+                <p className="text-[10.5px] font-bold text-[#2b2620]/50 dark:text-[#EDE5D8]/55">每局都算数 · 一张卡带走这一年</p>
+              </div>
+              <span className="grid h-9 w-9 place-items-center rounded-full bg-[#F5C86E]"><Sparkles className="h-4.5 w-4.5 text-[#5b4212]" strokeWidth={2.3} /></span>
+            </div>
+
+            <div className="no-scrollbar mt-3 flex min-h-0 flex-1 flex-col gap-2.5">
+              {/* 大数字 */}
+              <div className="rounded-[22px] border-[2.5px] border-[#2b2620] bg-white px-4 py-4 text-center shadow-[3px_3px_0_rgba(43,38,32,0.28)] dark:border-[#EDE5D8]/85 dark:bg-[#332B22]">
+                <p className="text-[54px] font-black leading-none tabular-nums text-[#2b2620] dark:text-[#EDE5D8]">{yearStats.games}</p>
+                <p className="mt-1 text-[12px] font-bold text-[#2b2620]/55 dark:text-[#EDE5D8]/60">局对局 · 赢下其中 {yearStats.wins} 局</p>
+              </div>
+              {/* 三胶囊 */}
+              <div className="grid grid-cols-3 gap-2.5">
+                {([['总积分', String(yearStats.points)], ['总胜率', `${yearStats.winRate}%`], ['最长连胜', String(yearStats.streak)]] as const).map(([label, value]) => (
+                  <div key={label} className="rounded-[16px] border-2 border-[#C9A96A]/70 bg-white/85 px-2 py-2.5 text-center dark:border-[#C9A96A]/40 dark:bg-[#3B342A]/90">
+                    <p className="text-[10.5px] font-bold text-[#2b2620]/50 dark:text-[#EDE5D8]/55">{label}</p>
+                    <p className="mt-0.5 text-[19px] font-black leading-none tabular-nums text-[#2b2620] dark:text-[#EDE5D8]">{value}</p>
+                  </div>
+                ))}
+              </div>
+              {/* 最擅长 */}
+              <div className="flex items-center gap-3 rounded-[22px] border-[2.5px] border-[#C9A96A] bg-[#F5E6C4] px-4 py-3.5 shadow-[3px_3px_0_rgba(43,38,32,0.28)] dark:border-[#C9A96A]/60 dark:bg-[#463B22]">
+                <span className={`grid h-11 w-11 shrink-0 place-items-center rounded-full ${yearStats.best ? KIND_BADGE[yearStats.best.kind].cls : 'bg-[#C9A96A]/20 text-[#A0522D]'}`}>
+                  {yearStats.best ? KIND_BADGE[yearStats.best.kind].icon : <Trophy className="h-5 w-5" />}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="text-[11px] font-black text-[#5b4212] dark:text-[#d9b96a]">最擅长</p>
+                  <p className="truncate text-[15.5px] font-black text-[#2b2620] dark:text-[#EDE5D8]">
+                    {yearStats.best ? `${RECORD_KIND_NAME[yearStats.best.kind]}（胜率 ${yearStats.best.winRate}% · ${yearStats.best.games} 场）` : '还在探索中'}
+                  </p>
+                </div>
+              </div>
+              {/* 胜率变化 */}
+              {yearStats.months.length > 0 && (
+                <div className="rounded-[22px] border-[2.5px] border-[#2b2620] bg-white px-4 py-3.5 shadow-[3px_3px_0_rgba(43,38,32,0.28)] dark:border-[#EDE5D8]/85 dark:bg-[#332B22]">
+                  <p className="flex items-center gap-1.5 text-[12px] font-black text-[#2b2620] dark:text-[#EDE5D8]"><TrendingUp className="h-4 w-4 text-[#A0522D]" strokeWidth={2.3} />胜率变化（按月）</p>
+                  <div className="no-scrollbar mt-2 overflow-x-auto">
+                    <MonthBars months={yearStats.months} />
+                  </div>
+                </div>
+              )}
+              {yearStats.bestDelta > 0 && (
+                <p className="px-1 text-center text-[11px] font-bold text-[#A0522D]">高光一局：单局最高 +{yearStats.bestDelta} 分</p>
+              )}
+              <button
+                type="button"
+                data-testid="gamerecord-year-share"
+                disabled={yearSharing}
+                onClick={() => void shareYearCard()}
+                className="mt-1 w-full rounded-full border-[2.5px] border-[#2b2620] bg-[#F5C86E] py-3 text-[15px] font-black text-[#5b4212] shadow-[3px_3px_0_rgba(43,38,32,0.85)] transition active:scale-[0.98] active:shadow-none disabled:opacity-50 dark:border-[#EDE5D8]/85"
+              >
+                <Sparkles className="mr-1.5 inline h-4 w-4" strokeWidth={2.4} />{yearSharing ? '生成中…' : '生成年度卡 · 分享 / 保存'}
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* 清空二次确认 */}
         {confirmClear && (

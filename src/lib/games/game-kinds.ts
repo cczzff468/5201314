@@ -7,9 +7,9 @@
  */
 import type { AppId } from '@/lib/ios/store';
 
-export type GameKindId = 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess' | 'undercover' | 'wordcards';
+export type GameKindId = 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess' | 'undercover' | 'wordcards' | 'liarbar';
 
-export const GAME_KINDS: readonly GameKindId[] = ['jumpjump', 'ddz', 'gomoku', 'drawguess', 'undercover', 'wordcards'] as const;
+export const GAME_KINDS: readonly GameKindId[] = ['jumpjump', 'ddz', 'gomoku', 'drawguess', 'undercover', 'wordcards', 'liarbar'] as const;
 
 /** 每款游戏的元信息：中文名 / 对应 AppId / 房间容量 / 匹配成局人数（AI 补齐基准） */
 export const GAME_KIND_META: Record<GameKindId, { name: string; appId: AppId; cap: number; matchSize: number }> = {
@@ -24,6 +24,9 @@ export const GAME_KIND_META: Record<GameKindId, { name: string; appId: AppId; ca
   undercover: { name: '谁是卧底', appId: 'undercover', cap: 99, matchSize: 4 },
   // v4.9.107 词卡组句联机：人数不限（≥2 开局）；同桌轮流拼句、全员实时投票
   wordcards: { name: '词卡组句', appId: 'idiom', cap: 99, matchSize: 2 },
+  // v4.9.111 骗子酒馆联机版：2-4 人桌（经典血量 / 左轮轮盘两模式）；匹配基准 3 人，
+  // 不足补陌生人 AI（开局自动补满 3 位牌友）
+  liarbar: { name: '骗子酒馆', appId: 'liarbar', cap: 4, matchSize: 3 },
 };
 
 /** 任意字符串 → 是否合法游戏种类 */

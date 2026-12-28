@@ -13,6 +13,7 @@ import { BookOpen, ChevronLeft, Lightbulb, MessageSquare, RotateCcw, Send, Sword
 import { useSettings } from '@/lib/ios/store';
 import { recordGameResult } from '@/lib/games/records';
 import { sndCombo, sndConfetti, sndInk, sndWcFlip, sndWcScore, sndWcVote } from '@/lib/games/game-audio';
+import { hapticCard, hapticHit, hapticWin } from '@/lib/games/game-audio';
 import { gameSoundAllOn } from '@/lib/games/records';
 import { callSoupLlm } from '@/lib/games/turtlesoup';
 import { avatarFor, displayNameOf, type ContactRecord } from '@/lib/contacts';
@@ -23,6 +24,7 @@ import {
   wcJudgeOffline, wcJudgeSystem, wcSentenceScore, wcValidateAiBuild, wcVoteSystem,
   type CardItem, type RoundDeal,
 } from '@/lib/games/wordcards';
+import { gameSnapshotPersonaLine, type GameAiMemberLite } from '@/lib/games/game-ai';
 import { ConfettiBurst } from './confetti-burst';
 import { WordCardsInviteSheet } from './local-game-invite-sheet';
 import { useOnline } from '@/lib/online/store';
@@ -201,8 +203,10 @@ export default function WordCardsGameView({ onExit }: { onExit: () => void }) {
       scoreRef.current += gain;
       setScore(scoreRef.current);
       sndWcScore(gate);
+      hapticWin();
       showToast(`通过！${byName} +${gain} 分`);
     } else {
+      hapticHit();
       showToast('没过半——这句不收');
     }
     await new Promise((r) => window.setTimeout(r, 520));
@@ -348,6 +352,7 @@ export default function WordCardsGameView({ onExit }: { onExit: () => void }) {
   const playCard = useCallback((c: CardItem) => {
     if (stage !== 'building' || end?.open) return;
     sndWcFlip(gate);
+    hapticCard();
     setHand((h) => h.filter((x) => x.id !== c.id));
     setLine((l) => [...l, c]);
   }, [stage, end, gate]);
@@ -355,6 +360,7 @@ export default function WordCardsGameView({ onExit }: { onExit: () => void }) {
   const takeBack = useCallback((c: CardItem) => {
     if (stage !== 'building' || end?.open) return;
     sndWcFlip(gate);
+    hapticCard();
     setLine((l) => l.filter((x) => x.id !== c.id));
     setHand((h) => [...h, c]);
   }, [stage, end, gate]);
@@ -408,6 +414,7 @@ export default function WordCardsGameView({ onExit }: { onExit: () => void }) {
     setSentence(s);
     setStage('voting');
     sndInk(gate);
+    hapticCard();
     const aiPlayers = playersRef.current.filter((p) => p.idx !== 0);
     if (aiPlayers.length === 0) {
       // 单练兜底：没有 AI 牌友时由裁判代投一票（LLM 判通顺，失败回落源句匹配）
@@ -500,6 +507,7 @@ export default function WordCardsGameView({ onExit }: { onExit: () => void }) {
       const myName = wcRoom.members.find((m) => m.isMe)?.name ?? '';
       const myIdx = result.ranking?.findIndex((x) => x.name === myName) ?? -1;
       const myScore = myIdx >= 0 ? (result.ranking?.[myIdx]?.score ?? 0) : 0;
+      if (myIdx === 0) hapticWin();
       recordGameResult({
         kind: 'wordcards',
         rank: myIdx >= 0 ? myIdx + 1 : 2,
@@ -540,6 +548,101 @@ export default function WordCardsGameView({ onExit }: { onExit: () => void }) {
     }
   }, [wcRoom, roomBusy, showToast]);
 
+  // ---------- v4.9.111 机主令「词卡联机 AI 补位」：我的 AI 座位按人设代跑 ----------
+  // 拼句（LLM 人设组句 → 硬校验 → 卡牌 id 映射）+ 投票（LLM 人设判定，兜底弃权算赞成）
+  const [aiSheet, setAiSheet] = useState(false);
+  const wcAiRanRef = useRef('');
+  useEffect(() => {
+    if (!wcRoom || wcRoom.status !== 'playing' || !wcState) return;
+    const myAi = wcRoom.members.filter((m) => m.kind === 'ai' && m.mine);
+    if (myAi.length === 0) return;
+    const member = (a: typeof myAi[number]): GameAiMemberLite => ({ id: a.id, name: a.name, localCharId: a.localCharId, snapshot: a.snapshot });
+
+    // 拼句：轮到我的 AI → 按人设现拼一句（服务端按 id 重组，不信客户端文本）
+    if (wcState.stage === 'building') {
+      const ai = myAi.find((a) => a.id === wcState.builderRowId);
+      const key = `${wcRoom.id}:${wcState.round}:build`;
+      if (ai && wcAiRanRef.current !== key) {
+        wcAiRanRef.current = key;
+        void (async () => {
+          await new Promise((r) => window.setTimeout(r, 1200 + Math.random() * 800));
+          const hand = wcState.hand;
+          const wordChars = hand.filter((c) => c.type === 'word').map((c) => c.ch);
+          const targetChars = wcState.targetIds.map((id) => hand.find((c) => c.id === id)?.ch ?? '').filter(Boolean);
+          let sentence: string | null = null;
+          if (aiReady) {
+            try {
+              const persona = gameSnapshotPersonaLine(member(ai));
+              const out = await callSoupLlm([
+                { role: 'system', content: wcBuildSystem(persona, ai.name, wordChars) },
+                { role: 'user', content: `手牌：${wordChars.join('、')}。拼一句话。` },
+              ]);
+              sentence = wcValidateAiBuild((out ?? '').trim(), wordChars);
+              if (sentence) {
+                // 目标字必须全用上（服务端强校验）——缺了就把目标字补进去
+                const han = sentence.replace(/[^一-龥]/g, '');
+                const missing = targetChars.filter((ch) => !han.includes(ch));
+                if (missing.length > 0) sentence = missing.join('') + han;
+              }
+            } catch { sentence = null; }
+          }
+          if (!sentence) {
+            // 兜底：目标字 + 补到 3 字（保证可提交、过半与否交给同桌投票）
+            const others = wordChars.filter((ch) => !targetChars.includes(ch));
+            sentence = [...targetChars, ...others.slice(0, Math.max(0, 3 - targetChars.length))].join('').slice(0, 9);
+          }
+          const hanzi = sentence.replace(/[^一-龥]/g, '');
+          if (hanzi.length < 2) return;
+          const pool = [...hand];
+          const ids: string[] = [];
+          for (const ch of hanzi) {
+            const i = pool.findIndex((c) => c.ch === ch && c.type === 'word');
+            if (i < 0) return; // 字不在手牌（理论到不了这——wcValidateAiBuild 已校验）
+            ids.push(pool[i].id);
+            pool.splice(i, 1);
+          }
+          if (ids.filter((id) => hand.find((c) => c.id === id)?.type === 'word').length < 2) return;
+          try {
+            const r = (await onlineApi.gameCall('wcSubmit', { roomId: wcRoom.id, cards: ids, memberRowId: ai.id })) as { room?: GameRoomView };
+            if (r?.room) useOnline.getState().setGameRoom(r.room);
+          } catch { /* 被拒即拉权威房态自愈 */ }
+        })();
+      }
+      return;
+    }
+
+    // 投票：builder 之外我的 AI 逐位投（人设判定；LLM 挂了弃权算赞成——v4.9.107 口径）
+    const voters = myAi.filter((a) => a.id !== wcState.builderRowId && typeof wcState.votes[a.id] !== 'boolean');
+    if (voters.length === 0) return;
+    const key = `${wcRoom.id}:${wcState.round}:${wcState.sentence}:vote`;
+    if (wcAiRanRef.current === key) return;
+    wcAiRanRef.current = key;
+    void (async () => {
+      for (const a of voters) {
+        await new Promise((r) => window.setTimeout(r, 800 + Math.random() * 600));
+        let agree: boolean | null = null;
+        if (aiReady) {
+          try {
+            const persona = gameSnapshotPersonaLine(member(a));
+            const out = await callSoupLlm([
+              { role: 'system', content: wcVoteSystem(persona, wcState.builderName, wcState.sentence) },
+              { role: 'user', content: wcState.sentence },
+            ]);
+            const t = (out ?? '').trim();
+            if (/反对|不通|不行/.test(t)) agree = false;
+            else if (/赞成|通顺|可以/.test(t)) agree = true;
+          } catch { agree = null; }
+        }
+        if (agree === null) agree = true;
+        try {
+          const r = (await onlineApi.gameCall('wcVote', { roomId: wcRoom.id, agree, memberRowId: a.id })) as { room?: GameRoomView };
+          if (r?.room) useOnline.getState().setGameRoom(r.room);
+        } catch { return; }
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wcRoom, wcState, aiReady]);
+
   if (wcRoom && wcRoom.status === 'waiting') {
     const seats = [...wcRoom.members].sort((a, b) => a.seat - b.seat);
     const iAmHost = wcRoom.hostUserId === (useOnline.getState().me?.userId ?? '');
@@ -551,7 +654,7 @@ export default function WordCardsGameView({ onExit }: { onExit: () => void }) {
           </button>
           <div className="min-w-0 flex-1 text-center">
             <p className="text-[16px] font-black">词卡组句 · 联机房</p>
-            <p className="text-[10.5px] font-bold text-[#2b2620]/55 dark:text-[#EDE5D8]/60">同桌轮流拼句 · 实时投票 · 至少 2 人开局</p>
+            <p className="text-[10.5px] font-bold text-[#2b2620]/55 dark:text-[#EDE5D8]/60">同桌轮流拼句 · 实时投票 · 孤家寡人自动补 AI</p>
           </div>
           <span className="grid h-9 w-9 place-items-center rounded-full bg-white/70 dark:bg-[#3B342A]/70"><Users className="h-4.5 w-4.5 text-[#A0522D]" strokeWidth={2.2} /></span>
         </div>
@@ -572,12 +675,17 @@ export default function WordCardsGameView({ onExit }: { onExit: () => void }) {
               </div>
             ))}
           </div>
-          <button type="button" onClick={() => setInviteSheet(true)} className="mt-3 w-full rounded-full border-2 border-[#2b2620]/20 bg-white/80 dark:bg-[#3B342A]/85 py-2.5 text-[13px] font-black text-[#2b2620]/75 transition active:scale-[0.97]">
-            <Send className="mr-1 inline h-3.5 w-3.5" strokeWidth={2.3} />邀请好友
-          </button>
+          <div className="mt-3 flex gap-2.5">
+            <button type="button" onClick={() => setInviteSheet(true)} className="flex-1 rounded-full border-2 border-[#2b2620]/20 bg-white/80 dark:bg-[#3B342A]/85 py-2.5 text-[13px] font-black text-[#2b2620]/75 transition active:scale-[0.97]">
+              <Send className="mr-1 inline h-3.5 w-3.5" strokeWidth={2.3} />邀请好友
+            </button>
+            <button type="button" disabled={!iAmHost || roomBusy} onClick={() => setAiSheet(true)} className="flex-1 rounded-full border-2 border-[#2b2620] dark:border-[#EDE5D8]/85 bg-white dark:bg-[#3B342A]/85 py-2.5 text-[13px] font-black shadow-[2px_2px_0_rgba(43,38,32,0.5)] transition active:scale-[0.97] disabled:opacity-40">
+              <Users className="mr-1 inline h-3.5 w-3.5" strokeWidth={2.3} />拉 AI 牌友
+            </button>
+          </div>
           {iAmHost ? (
-            <button type="button" data-testid="wc-online-start" disabled={seats.length < 2 || roomBusy} onClick={() => void wcRoomAction('start')} className="mt-2.5 w-full rounded-full border-2 border-[#2b2620] dark:border-[#EDE5D8]/85 bg-[#F5C86E] py-3 text-[15px] font-black text-[#5b4212] shadow-[3px_3px_0_rgba(43,38,32,0.85)] transition active:scale-[0.97] active:shadow-none disabled:opacity-40">
-              <Swords className="mr-1.5 inline h-4 w-4" strokeWidth={2.3} />开始对局（{seats.length} 人在桌）
+            <button type="button" data-testid="wc-online-start" disabled={roomBusy} onClick={() => void wcRoomAction('start')} className="mt-2.5 w-full rounded-full border-2 border-[#2b2620] dark:border-[#EDE5D8]/85 bg-[#F5C86E] py-3 text-[15px] font-black text-[#5b4212] shadow-[3px_3px_0_rgba(43,38,32,0.85)] transition active:scale-[0.97] active:shadow-none disabled:opacity-40">
+              <Swords className="mr-1.5 inline h-4 w-4" strokeWidth={2.3} />开始对局（{seats.length} 人在桌{seats.length < 2 ? ' · 自动补 AI' : ''}）
             </button>
           ) : (
             <p className="mt-3 text-center text-[12px] font-bold text-[#2b2620]/50 dark:text-[#EDE5D8]/55">等房主开局…</p>
@@ -597,6 +705,44 @@ export default function WordCardsGameView({ onExit }: { onExit: () => void }) {
                   </button>
                 ))}
                 {(useOnline.getState().friends ?? []).length === 0 && <p className="py-6 text-center text-[12px] font-bold text-[#2b2620]/45 dark:text-[#EDE5D8]/50">还没有联机好友——去联机大厅加好友后再来</p>}
+              </div>
+            </div>
+          </div>
+        )}
+        {/* AI 牌友（v4.9.111 机主令「词卡联机 AI 补位」——联系人角色上桌按人设拼句/投票） */}
+        {aiSheet && (
+          <div className="fixed inset-0 z-[85] flex items-end justify-center bg-black/45" onClick={() => setAiSheet(false)}>
+            <div className="no-scrollbar max-h-[60vh] w-full max-w-[420px] overflow-y-auto rounded-t-3xl bg-[#FAF7EE] px-4 pb-6 pt-4" onClick={(e) => e.stopPropagation()}>
+              <p className="text-center text-[14px] font-black">拉 AI 牌友上桌（按人设拼句投票）</p>
+              <div className="mt-3 flex flex-col gap-2">
+                {candidates.map((c) => (
+                  <button key={c.id} type="button" disabled={roomBusy} onClick={() => {
+                    void onlineApi.gameAddAi(wcRoom.id, {
+                      name: displayNameOf(c, 'wx') || c.name,
+                      avatar: avatarFor(c, 'wx'),
+                      persona: c.persona, background: c.background, expressStyle: c.expressStyle,
+                      customRules: c.customRules, relation: c.relation, occupation: c.occupation,
+                      gender: c.gender, age: c.age, region: c.region, nickname: c.nickname,
+                      localCharId: c.id,
+                    }).then(() => showToast('AI 牌友已上桌')).catch((e: Error) => showToast(e.message || '上桌失败'));
+                    setAiSheet(false);
+                  }} className="flex items-center gap-3 rounded-2xl border-2 border-[#C9A96A]/60 bg-white/85 dark:bg-[#3B342A]/90 px-4 py-2.5 text-left transition active:scale-[0.98]">
+                    {avatarFor(c, 'wx') ? <img src={avatarFor(c, 'wx') ?? ''} alt="" className="h-9 w-9 rounded-full object-cover ring-2 ring-[#2b2620]" /> : <span className="grid h-9 w-9 place-items-center rounded-full bg-[#C6D97E] dark:bg-[#41522B] text-[13px] font-black ring-2 ring-[#2b2620]">{(c.name || '友').slice(0, 1)}</span>}
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[13.5px] font-black">{displayNameOf(c, 'wx') || c.name}</span>
+                      <span className="block truncate text-[10.5px] font-bold text-[#2b2620]/45 dark:text-[#EDE5D8]/50">{c.persona?.slice(0, 26) ?? ''}</span>
+                    </span>
+                    <span className="rounded-full bg-[#F5C86E] px-2.5 py-1 text-[11px] font-black text-[#5b4212]">上桌</span>
+                  </button>
+                ))}
+                {candidates.length === 0 && (
+                  <button type="button" onClick={() => {
+                    void onlineApi.gameAddAi(wcRoom.id, { name: '陌生牌友', persona: '随和的陌生人，嘴上不饶人但牌品不错' }).then(() => showToast('陌生人牌友已上桌')).catch((e: Error) => showToast(e.message || '上桌失败'));
+                    setAiSheet(false);
+                  }} className="mt-1 w-full rounded-2xl border-2 border-dashed border-[#C9A96A] bg-white/70 dark:bg-[#3B342A]/70 py-3 text-[13px] font-black dark:text-[#EDE5D8]">
+                    没有联系人角色——拉一位陌生人牌友上桌
+                  </button>
+                )}
               </div>
             </div>
           </div>
@@ -679,8 +825,8 @@ export default function WordCardsGameView({ onExit }: { onExit: () => void }) {
                 </div>
                 {!builderIsMe && myMember && typeof wcState.votes[myMember.id] !== 'boolean' && (
                   <div className="mt-3 flex gap-2.5">
-                    <button type="button" disabled={roomBusy} onClick={() => { sndWcVote(gate, false); void wcRoomAction('wcVote', { agree: false }); }} className="flex-1 rounded-full border-[2.5px] border-[#2b2620] dark:border-[#EDE5D8]/85 bg-[#F55B5B] py-2.5 text-[14px] font-black text-white shadow-[3px_3px_0_rgba(43,38,32,0.85)] transition active:scale-95 active:shadow-none disabled:opacity-60">反对</button>
-                    <button type="button" disabled={roomBusy} onClick={() => { sndWcVote(gate, true); void wcRoomAction('wcVote', { agree: true }); }} className="flex-1 rounded-full border-[2.5px] border-[#2b2620] dark:border-[#EDE5D8]/85 bg-[#3EDBA8] py-2.5 text-[14px] font-black text-white shadow-[3px_3px_0_rgba(43,38,32,0.85)] transition active:scale-95 active:shadow-none disabled:opacity-60">赞成</button>
+                    <button type="button" disabled={roomBusy} onClick={() => { sndWcVote(gate, false); hapticCard(); void wcRoomAction('wcVote', { agree: false }); }} className="flex-1 rounded-full border-[2.5px] border-[#2b2620] dark:border-[#EDE5D8]/85 bg-[#F55B5B] py-2.5 text-[14px] font-black text-white shadow-[3px_3px_0_rgba(43,38,32,0.85)] transition active:scale-95 active:shadow-none disabled:opacity-60">反对</button>
+                    <button type="button" disabled={roomBusy} onClick={() => { sndWcVote(gate, true); hapticCard(); void wcRoomAction('wcVote', { agree: true }); }} className="flex-1 rounded-full border-[2.5px] border-[#2b2620] dark:border-[#EDE5D8]/85 bg-[#3EDBA8] py-2.5 text-[14px] font-black text-white shadow-[3px_3px_0_rgba(43,38,32,0.85)] transition active:scale-95 active:shadow-none disabled:opacity-60">赞成</button>
                   </div>
                 )}
               </div>
@@ -688,7 +834,7 @@ export default function WordCardsGameView({ onExit }: { onExit: () => void }) {
 
             {/* 我出牌按钮 */}
             {builderIsMe && wcState.stage === 'building' && (
-              <button type="button" data-testid="wc-online-submit" disabled={roomBusy || oline.filter((id) => wcState.hand.find((c) => c.id === id)?.type === 'word').length < 2} onClick={() => void wcRoomAction('wcSubmit', { cards: oline })} className="mt-2.5 w-full rounded-full border-2 border-[#2b2620] dark:border-[#EDE5D8]/85 bg-[#F5C86E] py-2 text-[13px] font-black text-[#5b4212] shadow-[2px_2px_0_rgba(43,38,32,0.85)] transition active:scale-[0.98] active:shadow-none disabled:opacity-40">
+              <button type="button" data-testid="wc-online-submit" disabled={roomBusy || oline.filter((id) => wcState.hand.find((c) => c.id === id)?.type === 'word').length < 2} onClick={() => { hapticCard(); void wcRoomAction('wcSubmit', { cards: oline }); }} className="mt-2.5 w-full rounded-full border-2 border-[#2b2620] dark:border-[#EDE5D8]/85 bg-[#F5C86E] py-2 text-[13px] font-black text-[#5b4212] shadow-[2px_2px_0_rgba(43,38,32,0.85)] transition active:scale-[0.98] active:shadow-none disabled:opacity-40">
                 <Send className="mr-1 inline h-3.5 w-3.5" strokeWidth={2.5} />出牌 · 全桌投票
               </button>
             )}

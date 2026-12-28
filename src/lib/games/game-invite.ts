@@ -132,6 +132,16 @@ async function hasGameMemory(contactId: string, game: GameCardKind): Promise<boo
 
 /** canned 邀请语（LLM 挂了/超时的回落；老玩家/新玩家两套；v4.9.65 扩四款） */
 const CANNED_INVITE: Record<GameCardKind, { old: string[]; fresh: string[] }> = {
+  liarbar: {
+    old: [
+      '上次那局你就靠一张王骗到我扣血，这把必须讨回来！房间开好了，点卡片进来~',
+      '手痒了，骗子酒馆三缺一。点卡片直接进房间，看谁先被揭穿！',
+    ],
+    fresh: [
+      '发现一个超刺激的骗人游戏！我开了骗子酒馆房间，点卡片进来一起耍~',
+      '出牌·声称·质疑，全程斗心眼！点卡片进房间，骗子酒馆开桌了~',
+    ],
+  },
   wordcards: {
     old: [
       '上次你拼的那句我到现在还记得，这次必须扳回来！房间开好了，点卡片进来~',

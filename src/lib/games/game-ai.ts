@@ -498,6 +498,82 @@ export async function gameDdzPlay(
   return null;
 }
 
+// ---------- v4.9.111 骗子酒馆 AI（人设 LLM 决策 → 硬校验 → null 走启发式兜底） ----------
+
+/** 人设快照提示行（骗子酒馆/词卡联机代跑共用；人设七要素里的核心三行） */
+export function gameSnapshotPersonaLine(member: GameAiMemberLite, ownerName?: string): string {
+  const owner = (ownerName || '').trim() || '我';
+  const persona = snapshotToPersona(member);
+  return [
+    `你是「${member.name}」，正在和牌友们玩骗子酒馆桌游。`,
+    persona.persona ? `性格设定：${persona.persona}` : '',
+    persona.expressStyle ? `说话方式：${persona.expressStyle}` : '',
+    persona.relation ? `与${owner}的关系：${persona.relation}` : '',
+  ].filter(Boolean).join('\n');
+}
+
+/** 骗子酒馆：AI 按人设决定出哪张牌（可以撒谎）。返回 null=走启发式兜底。 */
+export async function gameLbPlayCard(
+  member: GameAiMemberLite,
+  opts: { hand: Array<'A' | 'K'>; claim: 'A' | 'K'; pileCount: number; hp: number; mode: 'classic' | 'roulette'; ownerName?: string },
+): Promise<'A' | 'K' | null> {
+  const handA = opts.hand.filter((c) => c === 'A').length;
+  const handK = opts.hand.length - handA;
+  const claimName = opts.claim === 'A' ? 'A' : '王';
+  try {
+    const raw = await Promise.race([
+      callGameLlm([
+        { role: 'system', content: [
+          gameSnapshotPersonaLine(member, opts.ownerName),
+          `骗子酒馆规则：牌面只有 A 和 王，每轮都声称打出的全是「${claimName}」（本轮统一声称牌型）；打别的就是撒谎——桌上的牌背面朝上没人知道，但被质疑就要翻牌：撒谎被抓要受罚（${opts.mode === 'roulette' ? '左轮模式：按左轮扣扳机，6发1弹' : '经典模式：扣 1 血'}），冤枉好人则质疑者受罚。`,
+          `你现在 ${opts.hp} 血（左轮模式看存活）、手牌 ${opts.hand.length} 张：A ×${handA}、王 ×${handK}；桌面已压 ${opts.pileCount} 张没人质疑。`,
+          '按你的性格想：是稳着出真牌，还是看桌上牌多了故意撒谎骗下一个质疑？',
+          `只输出一个字：A 或 王（你要打出的那张；必须真的在手里）。`,
+        ].filter(Boolean).join('\n') },
+        { role: 'user', content: `轮到你出牌，声称牌型是「${claimName}」——出哪张？` },
+      ]),
+      new Promise<string>((resolve) => setTimeout(() => resolve(''), 4000)),
+    ]);
+    const s = raw.trim().toUpperCase();
+    if (s.includes('A') && !s.includes('王')) {
+      if (opts.hand.includes('A')) return 'A';
+    }
+    if (s.includes('王')) {
+      if (opts.hand.includes('K')) return 'K';
+    }
+  } catch { /* 兜底 */ }
+  return null;
+}
+
+/** 骗子酒馆：AI 按人设决定相信还是质疑（轮到 TA 裁决上一张背面牌）。返回 null=走启发式兜底。 */
+export async function gameLbDecide(
+  member: GameAiMemberLite,
+  opts: { hand: Array<'A' | 'K'>; claim: 'A' | 'K'; pileCount: number; hp: number; mode: 'classic' | 'roulette'; lastName: string; ownerName?: string },
+): Promise<'believe' | 'challenge' | null> {
+  const handA = opts.hand.filter((c) => c === 'A').length;
+  const handK = opts.hand.length - handA;
+  const claimName = opts.claim === 'A' ? 'A' : '王';
+  try {
+    const raw = await Promise.race([
+      callGameLlm([
+        { role: 'system', content: [
+          gameSnapshotPersonaLine(member, opts.ownerName),
+          `骗子酒馆规则：牌面只有 A 和 王，本轮大家都声称打的是「${claimName}」。现在「${opts.lastName}」刚压下第 ${opts.pileCount} 张背面牌，轮到你裁决：相信（轮到你接着出牌）或质疑（翻牌——TA 撒谎则 TA 受罚，TA 诚实则你受罚；${opts.mode === 'roulette' ? '左轮模式受罚=按左轮扣扳机，6发1弹' : '经典模式受罚=扣 1 血'}）。`,
+          `你 ${opts.hp} 血、手牌 A ×${handA}、王 ×${handK}。`,
+          '小提示：自己手里「真牌」越多，TA 撒谎的空间越小；桌上压的牌越多，越可能有人憋不住在撒谎。',
+          '只输出 believe 或 challenge 其一，不要任何别的字。',
+        ].filter(Boolean).join('\n') },
+        { role: 'user', content: '相信还是质疑？' },
+      ]),
+      new Promise<string>((resolve) => setTimeout(() => resolve(''), 4000)),
+    ]);
+    const s = raw.trim().toLowerCase();
+    if (s.includes('believe') || s.includes('信')) return 'believe';
+    if (s.includes('challenge') || s.includes('质') || s.includes('疑')) return 'challenge';
+  } catch { /* 兜底 */ }
+  return null;
+}
+
 /** v4.9.66 你画我猜：AI 按人设选边（想画/想猜）。返回 ''=随机。 */
 export async function gameDgRolePick(
   member: GameAiMemberLite,

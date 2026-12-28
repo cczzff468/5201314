@@ -538,7 +538,7 @@ export interface GameDgView {
 
 export interface GameRoomView {
   id: string;
-  kind: 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess' | 'undercover' | 'wordcards';
+  kind: 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess' | 'undercover' | 'wordcards' | 'liarbar';
   status: 'waiting' | 'playing' | 'ended';
   hostUserId: string;
   isMatch: boolean;
@@ -567,6 +567,30 @@ export interface GameRoomView {
     scores: Record<string, number>;
     made: Array<{ text: string; byName: string; gain: number }>;
   } | null;
+  /** v4.9.111 骗子酒馆轮次态（牌背/弹位服务端保密；lbMyHand/lbMyAiHands 定向手牌） */
+  lb: {
+    mode: 'classic' | 'roulette';
+    round: number;
+    claim: 'A' | 'K';
+    phase: 'playing' | 'challenge' | 'roulette' | 'over';
+    turnRowId: string;
+    turnName: string;
+    lastRowId: string;
+    lastName: string;
+    pileCount: number;
+    hp: Record<string, number>;
+    out: string[];
+    order: string[];
+    reveal: { card: 'A' | 'K'; claim: 'A' | 'K'; byRowId: string; challengerRowId: string; lied: boolean; loserRowId: string; at: number } | null;
+    pulls: Array<{ rowId: string; fired: boolean; chamberNo: number; at: number }>;
+    rouletteLoserRowId: string;
+    phaseAt: number;
+    turnSeq: number;
+    handLens: Record<string, number>;
+  } | null;
   myHand: number[] | null;
   myAiHands: Record<string, number[]>;
+  /** v4.9.111 骗子酒馆：我的手牌 / 我代跑 AI 的手牌（定向下发） */
+  lbMyHand: Array<'A' | 'K'> | null;
+  lbMyAiHands: Record<string, Array<'A' | 'K'>>;
 }

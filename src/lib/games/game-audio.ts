@@ -211,6 +211,11 @@ export function hapticWin(): void { haptic([24, 50, 24, 50, 24, 50, 130]); }
 export function hapticStone(): void { haptic(10); }
 /** v4.9.65 双短轻点（骰子落定/轮到谁猜）：双短触感 */
 export function hapticSpin(): void { haptic([16, 40, 16]); }
+/** v4.9.111 机主令「游戏震动反馈（出牌/扣血/胜利时手机震动）」：
+ *  出牌翻面轻震（骗子酒馆背面出牌/词卡摆牌/斗地主出牌上桌）——干脆一记 */
+export function hapticCard(): void { haptic(12); }
+/** 扣血/中弹重震（骗子酒馆扣血·左轮中弹/出局时刻）——长轰 + 双顿挫 */
+export function hapticHit(): void { haptic([70, 40, 30, 40, 120]); }
 
 // ---------------- BGM 引擎（轻快循环小曲 · lookahead 调度） ----------------
 export interface BgmHandle { stop(): void }

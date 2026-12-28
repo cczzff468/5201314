@@ -11,6 +11,7 @@ import { isUserOnline } from './online-bus';
 import { GAME_KIND_META, isGameKindId, type GameKindId } from '@/lib/games/game-kinds';
 import { dgHint } from '@/lib/games/drawguess';
 import { UC_PAIRS, ucWordFor, type UcRole } from '@/lib/games/undercover';
+import type { LbState } from '@/lib/games/liarbar-core';
 
 export type GameKind = GameKindId;
 
@@ -124,8 +125,12 @@ export function gameRoomView(room: GameRoomRow, members: GameMemberRow[], forUse
   let dg: Record<string, unknown> | null = null;
   let uc: Record<string, unknown> | null = null;
   let wc: Record<string, unknown> | null = null;
+  let lb: Record<string, unknown> | null = null;
   let myHand: number[] | null = null;
   const myAiHands: Record<string, number[]> = {};
+  // v4.9.111 骗子酒馆：手牌只发本人/我代跑的 AI；牌背（lastCard）与弹位（cyl.bullet）绝不下发
+  let lbMyHandArr: Array<'A' | 'K'> | null = null;
+  const lbMyAiHands: Record<string, Array<'A' | 'K'>> = {};
   if (room.kind === 'ddz') {
     const st = safeParse<DdzStateLite>(room.stateJson, null as unknown as DdzStateLite);
     if (st && st.players) {
@@ -345,6 +350,42 @@ export function gameRoomView(room: GameRoomRow, members: GameMemberRow[], forUse
       };
     }
   }
+  // v4.9.111 骗子酒馆：公开态（声称牌型/回合/血量或弹巢记录/翻牌揭晓）+ 定向手牌；
+  // lastCard（牌背）与 cyl.bullet（弹位）只留服务端，view 永不携带。
+  if (room.kind === 'liarbar') {
+    const lst = safeParse<LbState>(room.stateJson, null as unknown as LbState);
+    if (lst && Array.isArray(lst.order)) {
+      const nameOf = new Map(sorted.map((m) => [m.id, m.name]));
+      for (const m of sorted) {
+        const hand = lst.hands?.[m.id];
+        if (m.kind === 'user' && m.userId === forUserId) {
+          lbMyHandArr = Array.isArray(hand) ? [...hand] : [];
+        } else if (m.kind === 'ai' && m.ownerUserId === forUserId) {
+          lbMyAiHands[m.id] = Array.isArray(hand) ? [...hand] : [];
+        }
+      }
+      lb = {
+        mode: lst.mode ?? 'classic',
+        round: lst.round ?? 1,
+        claim: lst.claim ?? 'A',
+        phase: lst.phase ?? 'playing',
+        turnRowId: lst.turnRowId ?? '',
+        turnName: nameOf.get(lst.turnRowId ?? '') ?? '',
+        lastRowId: lst.lastRowId ?? '',
+        lastName: nameOf.get(lst.lastRowId ?? '') ?? '',
+        pileCount: lst.pileCount ?? 0,
+        hp: lst.hp ?? {},
+        out: Array.isArray(lst.out) ? lst.out : [],
+        order: Array.isArray(lst.order) ? lst.order : [],
+        reveal: lst.reveal ?? null,
+        pulls: (lst.cyl?.log ?? []).slice(-24),
+        rouletteLoserRowId: lst.roulette?.loserRowId ?? '',
+        phaseAt: lst.phaseAt ?? 0,
+        turnSeq: lst.turnSeq ?? 0,
+        handLens: Object.fromEntries((lst.order ?? []).map((id) => [id, (lst.hands?.[id] ?? []).length])),
+      };
+    }
+  }
 
   return {
     id: room.id,
@@ -368,8 +409,11 @@ export function gameRoomView(room: GameRoomRow, members: GameMemberRow[], forUse
     dg,
     uc,
     wc,
+    lb,
     myHand,
     myAiHands,
+    lbMyHand: lbMyHandArr,
+    lbMyAiHands,
   };
 }
 
@@ -502,7 +546,7 @@ export async function sweepStaleGameRooms(): Promise<void> {
     take: 20,
   });
   const stalePlaying = await db.gameRoom.findMany({
-    where: { status: 'playing', kind: { in: ['ddz', 'gomoku', 'drawguess', 'jumpjump', 'undercover'] }, updatedAt: { lt: new Date(Date.now() - 6 * 60_000) } },
+    where: { status: 'playing', kind: { in: ['ddz', 'gomoku', 'drawguess', 'jumpjump', 'undercover', 'wordcards', 'liarbar'] }, updatedAt: { lt: new Date(Date.now() - 6 * 60_000) } },
     take: 20,
   });
   for (const room of [...staleWaiting, ...stalePlaying]) {
