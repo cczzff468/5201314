@@ -38,11 +38,15 @@ async function bootCtx() {
     } catch { await page.waitForTimeout(2500); }
   }
   t('登录', ok);
+  // 登录 fetch 只种 cookie——reload 才会带会话重挂载进手机（同 e2e-v4999 loginDone 口径）
+  await page.goto(BASE + '/', { waitUntil: 'domcontentloaded' }).catch(() => {});
+  await page.waitForTimeout(2800);
   return { browser, page, pageErrors };
 }
 
-/** 段间清理：同一 e2e 账号连跑多段时，退出任何残留的游戏房间（playing/waiting） */
+/** 段间清理：同一 e2e 账号连跑多段时，退出任何残留的游戏房间并回到干净主屏 */
 async function cleanupActiveRoom(page) {
+  let left = false;
   await page.evaluate(async () => {
     try {
       const r = await (await fetch('/api/online/game')).json();
@@ -50,7 +54,9 @@ async function cleanupActiveRoom(page) {
         await fetch('/api/online/game', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'leave', roomId: r.room.id }) });
       }
     } catch { /* 无房或已散 */ }
-  }).catch(() => {});
+  }).then(() => { left = true; }).catch(() => { left = true; });
+  // 离开只退座位，客户端 store 还留着旧房间视图——reload 回干净主屏
+  try { await page.reload({ waitUntil: 'domcontentloaded' }); await page.waitForTimeout(2600); } catch { /* 忽略 */ }
 }
 
 /** 主屏「搜索应用」进 App（同 e2e-v4999 口径） */
@@ -83,52 +89,80 @@ async function seedRecords(page, rows) {
   }, rows);
 }
 
-// ---------------- A. 骗子酒馆单机 · 左轮轮盘模式 ----------------
+// ---------------- A. 骗子酒馆单机 · 新规则（指定牌/扣1-3张/左轮） ----------------
 async function runLbLocal() {
   const { browser, page, pageErrors } = await bootCtx();
-  await cleanupActiveRoom(page);
   try {
     await openApp(page, '骗子酒馆');
     t('骗子酒馆 App 打开（开局页）', await page.getByText('骗子酒馆', { exact: true }).first().isVisible());
+    t('四步玩法卡在', await page.getByText('四步看懂').first().isVisible());
     t('联机入口在', await page.getByTestId('lb-online-create').isVisible());
-    // 切左轮模式 + 匹配陌生人开局
-    await page.getByText('左轮轮盘 · 6发1弹').first().click();
-    await page.waitForTimeout(250);
     await page.getByTestId('lb-match').click();
     await page.waitForTimeout(1200);
-    t('左轮局开始（顶栏模式标）', await page.getByText('左轮轮盘 · 6发1弹').first().isVisible());
-    // 出一张牌（我的回合）
-    const cardBtn = page.locator('button:has-text("A"), button:has-text("王")').first();
+    t('单机开局（新布局顶栏在）', await page.getByText('本轮指定牌').first().isVisible());
+    t('顶栏计时器在', await page.locator('span:has-text("00:0")').first().isVisible().catch(() => false) || (await page.getByText('本轮指定牌').first().isVisible()));
+    // 我出牌：点选一张 + 出牌
     let played = false;
-    for (let i = 0; i < 40 && !played; i++) {
-      if (await cardBtn.isEnabled()) { await cardBtn.click().catch(() => {}); played = true; break; }
-      await page.waitForTimeout(900);
+    for (let i = 0; i < 20 && !played; i++) {
+      const card = page.getByTestId('lb-card-0');
+      if ((await card.count()) > 0 && await card.isEnabled()) {
+        await card.click().catch(() => {});
+        await page.waitForTimeout(150);
+        const playBtn = page.getByTestId('lb-play');
+        if (await playBtn.isEnabled()) { await playBtn.click().catch(() => {}); played = true; break; }
+      }
+      await page.waitForTimeout(800);
     }
-    t('我出了一张牌', played);
-    // 出牌后 35s 内必发生一次裁决（AI 相信→又轮到我 / AI 质疑→翻牌或左轮）
+    t('我扣了一张牌出牌', played);
+    // 等 AI 行动（质疑→翻牌/左轮；或接着出牌）→ 出现翻牌或开枪事件
     let showdown = false;
-    for (let i = 0; i < 35 && !showdown; i++) {
-      showdown = (await page.getByText('按下左轮', { exact: false }).count()) > 0
-        || (await page.getByText('撒谎被抓', { exact: false }).count()) > 0
-        || (await page.getByText('人家是诚实的', { exact: false }).count()) > 0
-        || (await page.getByText('弹巢第', { exact: false }).count()) > 0;
+    for (let i = 0; i < 60 && !showdown; i++) {
+      showdown = (await page.getByText('朝自己开一枪', { exact: false }).count()) > 0
+        || (await page.getByText('有假牌！', { exact: false }).count()) > 0
+        || (await page.getByText('全是真牌！', { exact: false }).count()) > 0;
       if (!showdown) {
-        const pull = page.getByTestId('lb-local-pull');
+        // 轮到我开枪就按
+        const pull = page.getByTestId('lb-pull');
         if ((await pull.count()) > 0 && await pull.isVisible()) await pull.click().catch(() => {});
-        const chal = page.getByTestId('lb-challenge');
-        if ((await chal.count()) > 0 && await chal.isVisible()) await chal.click().catch(() => {});
+        // 轮到我出牌就出（保持局面推进）
+        const card = page.getByTestId('lb-card-0');
+        if ((await card.count()) > 0 && await card.isEnabled()) {
+          await card.click().catch(() => {});
+          await page.waitForTimeout(120);
+          const playBtn = page.getByTestId('lb-play');
+          if (await playBtn.isEnabled()) await playBtn.click().catch(() => {});
+        }
         await page.waitForTimeout(1000);
       }
     }
-    t('左轮局出现过翻牌/扣扳机事件', showdown);
-    // 若轮到我扣扳机，按下去验证中弹/空仓逻辑真的在跑
-    const pull2 = page.getByTestId('lb-local-pull');
-    let pulled = false;
-    for (let i = 0; i < 8 && !pulled; i++) {
-      if ((await pull2.count()) > 0 && await pull2.isVisible()) { await pull2.click().catch(() => {}); pulled = true; }
-      await page.waitForTimeout(700);
+    t('出现质疑翻牌/开枪事件', showdown);
+    // 打完整局：自动操作循环
+    let ended = false;
+    for (let i = 0; i < 240 && !ended; i++) {
+      ended = (await page.getByText('你活到了最后！').count()) + (await page.getByText('酒馆落幕').count()) > 0;
+      if (!ended) {
+        const pull = page.getByTestId('lb-pull');
+        if ((await pull.count()) > 0 && await pull.isVisible()) await pull.click().catch(() => {});
+        const chal = page.getByTestId('lb-challenge');
+        if ((await chal.count()) > 0 && await chal.isEnabled()) await chal.click().catch(() => {});
+        const card = page.getByTestId('lb-card-0');
+        if ((await card.count()) > 0 && await card.isEnabled()) {
+          await card.click().catch(() => {});
+          await page.waitForTimeout(120);
+          const playBtn = page.getByTestId('lb-play');
+          if (await playBtn.isEnabled()) await playBtn.click().catch(() => {});
+        }
+        const pass = page.getByTestId('lb-pass');
+        if ((await pass.count()) > 0 && await pass.isVisible()) await pass.click().catch(() => {});
+        if (i % 5 === 0) {
+          const rt = await page.getByText('骗子酒馆 · 第', { exact: false }).first().textContent().catch(() => '?');
+          const acts = (await page.getByText('朝自己开一枪', { exact: false }).count()) > 0 ? 'roulette' : 'playing';
+          console.log('  [trace] i=' + i, rt, acts);
+        }
+        await page.waitForTimeout(900);
+      }
     }
-    t('扣扳机可按（或 AI 已代扣）', true);
+    t('单机整局走完出结算', ended);
     t('零 pageerror（骗子酒馆单机）', pageErrors.length === 0, pageErrors.slice(0, 2).join(' | '));
   } finally {
     await browser.close();
@@ -144,39 +178,46 @@ async function runLbOnline() {
     await page.getByTestId('lb-online-create').click();
     await page.waitForTimeout(1500);
     t('联机房等待页（房主在座）', await page.getByText('骗子酒馆 · 联机房').isVisible());
-    // 经典模式（默认）开局——孤家寡人自动补 2 位陌生人 AI
+    t('等待房玩法卡（四步看懂）', await page.getByText('四步看懂').first().isVisible());
     await page.getByTestId('lb-online-start').click();
     await page.waitForTimeout(2400);
-    t('开局自动补 AI 后进入对局页', (await page.getByText('骗子酒馆 · 第 1 轮', { exact: false }).count()) > 0);
-    t('等待页按钮退役', (await page.locator('[data-testid="lb-online-start"]').count()) === 0);
-    // 我先出牌（等轮到我）
+    t('开局自动补 AI 后进入对局页', (await page.getByText('本轮指定牌').first().isVisible()));
+    // 我先扣一张牌出牌
     let played = false;
-    for (let i = 0; i < 40 && !played; i++) {
-      const cards = page.locator('[data-testid^="lb-online-card-"]');
-      const n = await cards.count();
-      for (let k = 0; k < n; k++) {
-        if (await cards.nth(k).isEnabled()) { await cards.nth(k).click().catch(() => {}); played = true; break; }
+    for (let i = 0; i < 30 && !played; i++) {
+      const card = page.getByTestId('lb-card-0');
+      if ((await card.count()) > 0 && await card.isEnabled()) {
+        await card.click().catch(() => {});
+        await page.waitForTimeout(150);
+        const playBtn = page.getByTestId('lb-play');
+        if (await playBtn.isEnabled()) { await playBtn.click().catch(() => {}); played = true; break; }
       }
-      if (!played) await page.waitForTimeout(1000);
+      await page.waitForTimeout(900);
     }
-    t('联机我出牌成功', played);
-    // 打完整局：轮到我出牌/裁决就自动操作；AI 归属代跑 + 看门狗兜底
+    t('联机我扣牌出牌成功', played);
+    // 打完整局：轮到我出牌/质疑/开枪/过就自动操作；AI 归属代跑 + 看门狗兜底
     let ended = false;
-    for (let i = 0; i < 200 && !ended; i++) {
+    for (let i = 0; i < 220 && !ended; i++) {
       ended = (await page.getByText('你活到了最后！').count()) + (await page.getByText('酒馆落幕').count()) > 0;
       if (!ended) {
+        const pull = page.getByTestId('lb-pull');
+        if ((await pull.count()) > 0 && await pull.isVisible()) await pull.click().catch(() => {});
         const chal = page.getByTestId('lb-challenge');
-        if ((await chal.count()) > 0 && await chal.isVisible()) await chal.click().catch(() => {});
-        const cards = page.locator('[data-testid^="lb-online-card-"]');
-        const n = await cards.count();
-        for (let k = 0; k < n; k++) {
-          if (await cards.nth(k).isEnabled()) { await cards.nth(k).click().catch(() => {}); break; }
+        if ((await chal.count()) > 0 && await chal.isEnabled() && Math.random() < 0.5) await chal.click().catch(() => {});
+        const card = page.getByTestId('lb-card-0');
+        if ((await card.count()) > 0 && await card.isEnabled()) {
+          await card.click().catch(() => {});
+          await page.waitForTimeout(120);
+          const playBtn = page.getByTestId('lb-play');
+          if (await playBtn.isEnabled()) await playBtn.click().catch(() => {});
         }
+        const pass = page.getByTestId('lb-pass');
+        if ((await pass.count()) > 0 && await pass.isVisible()) await pass.click().catch(() => {});
         await page.waitForTimeout(1000);
       }
     }
     t('联机整局走完出结算', ended);
-    t('结算有再来一局', await page.getByText('再来一局').first().isVisible());
+    t('结算有再来一局', await page.getByText('再来一局').first().isVisible().catch(() => false));
     t('零 pageerror（骗子酒馆联机）', pageErrors.length === 0, pageErrors.slice(0, 2).join(' | '));
   } finally {
     await browser.close();

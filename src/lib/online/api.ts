@@ -341,20 +341,20 @@ export const onlineApi = {
     call<{ queued?: boolean; players?: number; room?: GameRoomView }>('game', { method: 'POST', body: JSON.stringify({ action: 'match', kind }) }),
   gameCancelMatch: (kind: 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess' | 'undercover' | 'wordcards' | 'liarbar') =>
     call<Record<string, never>>('game', { method: 'POST', body: JSON.stringify({ action: 'cancelMatch', kind }) }),
-  // ---------- v4.9.111 骗子酒馆（出牌/相信/质疑/扣扳机/看门狗） ----------
-  /** 背面出一张牌（card='A'|'K' 必须在自己手里；AI 归属人可代打） */
-  gameLbPlay: (roomId: string, memberRowId: string, card: 'A' | 'K') =>
-    call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'lbPlay', roomId, memberRowId, card }) }),
-  /** 下家选择相信（轮到 TA 出牌；AI 归属人可代选） */
-  gameLbBelieve: (roomId: string, memberRowId: string) =>
-    call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'lbBelieve', roomId, memberRowId }) }),
-  /** 下家选择质疑（翻牌对决：撒谎=出牌者受罚，诚实=质疑者受罚） */
+  // ---------- v4.9.113 骗子酒馆 v3（扣牌/质疑/过/开枪/看门狗） ----------
+  /** 扣着打 1-3 张牌（cards 里的每张必须在自己手里；AI 归属人可代打） */
+  gameLbPlay: (roomId: string, memberRowId: string, cards: Array<'J' | 'Q' | 'K' | 'R'>) =>
+    call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'lbPlay', roomId, memberRowId, cards }) }),
+  /** 质疑上一位的牌（翻牌验牌：有假牌=出牌者自射一枪；全真=质疑者自射一枪） */
   gameLbChallenge: (roomId: string, memberRowId: string) =>
     call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'lbChallenge', roomId, memberRowId }) }),
-  /** 左轮模式：被抓包者按下左轮扣扳机（6发1弹；AI 归属人可代按） */
+  /** 过（只能手牌空了才许过；活人各过一轮 → 重新发牌） */
+  gameLbPass: (roomId: string, memberRowId: string) =>
+    call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'lbPass', roomId, memberRowId }) }),
+  /** 朝自己开一枪（判错者本人按；AI 归属人代按） */
   gameLbPull: (roomId: string, memberRowId: string) =>
     call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'lbPull', roomId, memberRowId }) }),
-  /** 阶段超时看门狗（playing 90s 代打 / challenge 30s 代信 / roulette 16s 代扣） */
+  /** 阶段超时看门狗（playing 75s 代出/代过；roulette 16s 代开枪） */
   gameLbTimeup: (roomId: string) =>
     call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'lbTimeup', roomId }) }),
   /** 游戏房内聊天（真人发送） */

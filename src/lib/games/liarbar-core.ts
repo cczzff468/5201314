@@ -1,35 +1,37 @@
 /**
- * 骗子酒馆联机核心（v4.9.111 机主令「骗子酒馆 联机版」——服务端权威状态机）。
+ * 骗子酒馆联机核心（v4.9.113 机主令「按新规则全面重做」——服务端权威状态机）。
  *
- * 规则（与单机版同源，机主令口径）：
- * - 2-4 名玩家围坐，轮流出牌背面朝上（牌面只有 A / 王，只能自己看）；
- * - 本轮声称牌型固定（A / 王逐轮轮换），出牌可以撒谎；
- * - 下家「相信」则轮到 TA 出牌；「质疑」则翻牌——诚实质疑者扣罚，撒谎出牌者扣罚；
- * - 经典模式：每人 3 点血，血量归零淘汰，活到最后赢；
- * - 左轮轮盘模式（机主令「被抓包按左轮，6发1弹」）：没有血量——挑战输家当众按下左轮
- *   扣一次扳机；弹巢 6 发 1 弹、扣动之间不重新旋转（经典俄罗斯轮盘），空仓咔哒存活、
- *   中弹当场出局；中弹后重新装弹（随机弹位、从第 1 格重新数）。
+ * 新规则（机主令原文口径）：
+ * - 每人 5 张牌；本轮指定牌为 J / Q / K 随机一张；Joker（王）是万能牌，能当指定牌用；
+ * - 轮到你：扣着打出 1-3 张牌，声称它们都是本轮指定牌（真假只有自己知道）；
+ *   也可以质疑上一个人的牌（不信就喊质疑翻牌）；手牌空了只能质疑或过；
+ * - 验牌：有假牌（既不是指定牌也不是 Joker）→ 出牌者朝自己开一枪；
+ *   全真牌 → 质疑者朝自己开一枪；
+ * - 每人一把左轮：6 个枪膛仅 1 发子弹；没中弹就继续，中弹才出局；
+ *   中弹后该玩家的枪重新装弹（随机弹位从第 1 格重数）；
+ * - 最后活下来的赢。一轮牌全部打完没人质疑 → 重新发牌换指定牌开新一轮。
  *
- * 机密字段（lastCard / cyl.bullet）只存服务端 stateJson，gameRoomView 绝不下发——
- * 牌背信息只有出牌人视角（myHand / myAiHands）定向可见。
+ * 机密字段（lastCards / 各枪 bullet）只存服务端 stateJson，gameRoomView 绝不下发。
  */
 
-export type LbCard = 'A' | 'K';
-export type LbMode = 'classic' | 'roulette';
-
-export const LB_START_HP = 3;
-export const LB_HAND_SIZE = 3;
+export type LbCard = 'J' | 'Q' | 'K' | 'R'; // R = Joker（王）
+export const LB_HAND_SIZE = 5;
 export const LB_KIND = 'liarbar';
+/** 指定牌只从 J/Q/K 里随机 */
+const CLAIMS: LbCard[] = ['J', 'Q', 'K'];
+/** 整副牌池：J/Q/K 各 3 张 + Joker 2 张（发牌从中抽） */
+const DECK: LbCard[] = ['J', 'J', 'J', 'Q', 'Q', 'Q', 'K', 'K', 'K', 'R', 'R'];
 
 /** 各阶段秒预算（服务端看门狗 lbTimeup 权威校验用） */
 export const LB_PHASE_SECONDS: Record<string, number> = {
-  playing: 90,
-  challenge: 30,
+  playing: 75,
   roulette: 16,
 };
 
+export const lbCardName = (c: LbCard): string => (c === 'R' ? '王' : c);
+
 export interface LbReveal {
-  card: LbCard;
+  cards: LbCard[];
   claim: LbCard;
   byRowId: string;
   challengerRowId: string;
@@ -38,52 +40,46 @@ export interface LbReveal {
   at: number;
 }
 
-export interface LbPull {
-  rowId: string;
-  fired: boolean;
-  chamberNo: number;
-  at: number;
-}
-
 export interface LbState {
-  mode: LbMode;
   round: number;
   claim: LbCard;
-  phase: 'playing' | 'challenge' | 'roulette' | 'over';
-  /** 座位序（开局时的全员 rowId 顺序，永远不变；出局看 out） */
+  phase: 'playing' | 'roulette' | 'over';
+  /** 座位序（开局全员 rowId，永远不变；出局看 out） */
   order: string[];
   /** 本轮起始位（轮换用） */
   startRowId: string;
-  /** 当前该行动的人（playing=出牌者 / challenge=下家裁决者 / roulette=待扣扳机者） */
+  /** 当前该行动的人（playing=出牌/质疑/过；roulette=待开枪者） */
   turnRowId: string;
-  /** challenge 阶段刚出牌的人 */
+  /** 本轮上一位出牌者（可被质疑；空=本轮还没人出牌） */
   lastRowId: string;
-  /** 机密：刚打出的那张牌（服务端专属，view 不下发） */
-  lastCard: LbCard | null;
+  /** 机密：上一位打出的那几张牌（服务端专属，view 不下发） */
+  lastCards: LbCard[] | null;
   pileCount: number;
-  hp: Record<string, number>;
   hands: Record<string, LbCard[]>;
   out: string[];
-  reveal: LbReveal | null;
-  /** 左轮弹巢（机密：bullet 只在服务端；log 全公开）——跨轮次持续存在的一把枪 */
-  cyl: { bullet: number; chamber: number; log: LbPull[] };
-  /** roulette 阶段待扣扳机的人 */
+  /** 每人一把左轮（机密：bullet 只在服务端）——跨轮次持续存在 */
+  guns: Record<string, { bullet: number; chamber: number; pulls: number; firedTotal: number }>;
+  /** roulette 阶段待开枪的人 */
   roulette: { loserRowId: string } | null;
+  reveal: LbReveal | null;
+  /** 连续「过」的次数（活人各过一轮 → 重发） */
+  passes: number;
   phaseAt: number;
   turnSeq: number;
+  startedAt: number;
 }
 
 export type LbMoveResult = { ok: true; sys?: string } | { ok: false; err: string };
 
-const randCard = (): LbCard => (Math.random() < 0.5 ? 'A' : 'K');
-const otherCard = (c: LbCard): LbCard => (c === 'A' ? 'K' : 'A');
+const randCard = (): LbCard => DECK[Math.floor(Math.random() * DECK.length)];
+const randClaim = (): LbCard => CLAIMS[Math.floor(Math.random() * CLAIMS.length)];
 
 export function lbAlive(st: LbState): string[] {
   const outSet = new Set(st.out);
   return st.order.filter((id) => !outSet.has(id));
 }
 
-/** 从 from 之后找下一个活人（循环；from 不存在从 0 起） */
+/** 从 from 之后找下一个活人（循环） */
 export function lbNextAlive(st: LbState, from: string): string {
   const alive = lbAlive(st);
   if (alive.length === 0) return '';
@@ -95,17 +91,19 @@ export function lbNextAlive(st: LbState, from: string): string {
   return alive[0];
 }
 
-/** 重新发牌（每个活人 3 张）+ 声称牌型轮换 + 起始位轮转 */
+/** 重新发牌：活人各 5 张 + 新指定牌 + 起始位 */
 function lbDeal(st: LbState, startRowId: string | null): void {
   const alive = lbAlive(st);
   st.hands = {};
   for (const id of alive) {
     st.hands[id] = Array.from({ length: LB_HAND_SIZE }, randCard);
   }
-  st.claim = otherCard(st.claim);
+  st.claim = randClaim();
   st.pileCount = 0;
-  st.lastCard = null;
+  st.lastCards = null;
   st.lastRowId = '';
+  st.passes = 0;
+  st.reveal = null;
   const start = startRowId && alive.includes(startRowId) ? startRowId : lbNextAlive(st, startRowId ?? alive[0]);
   st.startRowId = start || alive[0] || '';
   st.turnRowId = st.startRowId;
@@ -115,141 +113,119 @@ function lbDeal(st: LbState, startRowId: string | null): void {
   st.roulette = null;
 }
 
-export function lbInit(order: string[], mode: LbMode): LbState {
+export function lbInit(order: string[]): LbState {
   const st: LbState = {
-    mode,
     round: 1,
-    claim: Math.random() < 0.5 ? 'A' : 'K',
+    claim: randClaim(),
     phase: 'playing',
     order: [...order],
     startRowId: order[0] ?? '',
     turnRowId: order[0] ?? '',
     lastRowId: '',
-    lastCard: null,
+    lastCards: null,
     pileCount: 0,
-    hp: {},
     hands: {},
     out: [],
-    reveal: null,
-    cyl: { bullet: Math.floor(Math.random() * 6), chamber: 0, log: [] },
+    guns: {},
     roulette: null,
+    reveal: null,
+    passes: 0,
     phaseAt: Date.now(),
     turnSeq: 1,
+    startedAt: Date.now(),
   };
-  for (const id of order) st.hp[id] = LB_START_HP;
-  for (const id of order) st.hands[id] = Array.from({ length: LB_HAND_SIZE }, randCard);
+  for (const id of order) {
+    st.guns[id] = { bullet: Math.floor(Math.random() * 6), chamber: 0, pulls: 0, firedTotal: 0 };
+    st.hands[id] = Array.from({ length: LB_HAND_SIZE }, randCard);
+  }
   return st;
 }
 
-/** 只剩一人（或开局就一个人）→ 胜者 rowId；否则 null */
+/** 只剩一人 → 胜者 rowId；否则 null */
 export function lbWinner(st: LbState): string | null {
   const alive = lbAlive(st);
   return alive.length <= 1 ? (alive[0] ?? null) : null;
 }
 
-/** 出牌（背面朝上，必须声称本轮牌型——打别的就是撒谎，但牌面保密） */
-export function lbPlay(st: LbState, rowId: string, card: LbCard): LbMoveResult {
+/** 牌是否为真（指定牌或 Joker 万能） */
+export const lbIsTruth = (c: LbCard, claim: LbCard): boolean => c === claim || c === 'R';
+
+/** 出牌（扣着打 1-3 张，声称都是指定牌）——手上必须真有这些牌 */
+export function lbPlay(st: LbState, rowId: string, cards: LbCard[]): LbMoveResult {
   if (st.phase !== 'playing') return { ok: false, err: '现在不是出牌阶段' };
-  if (st.turnRowId !== rowId) return { ok: false, err: '还没轮到你出牌' };
-  const hand = st.hands[rowId] ?? [];
-  const i = hand.indexOf(card);
-  if (i < 0) return { ok: false, err: '这张牌不在你手里' };
-  hand.splice(i, 1);
+  if (st.turnRowId !== rowId) return { ok: false, err: '还没轮到你' };
+  if (!Array.isArray(cards) || cards.length < 1 || cards.length > 3) return { ok: false, err: '一次扣 1-3 张牌' };
+  const hand = [...(st.hands[rowId] ?? [])];
+  // 逐张从手上扣（防重复出同一张）
+  for (const c of cards) {
+    const i = hand.indexOf(c);
+    if (i < 0) return { ok: false, err: '这张牌不在你手里' };
+    hand.splice(i, 1);
+  }
   st.hands[rowId] = hand;
-  st.lastCard = card;
+  st.lastCards = [...cards];
   st.lastRowId = rowId;
-  st.pileCount += 1;
+  st.pileCount += cards.length;
+  st.passes = 0;
   st.reveal = null;
   st.turnRowId = lbNextAlive(st, rowId);
-  st.phase = 'challenge';
   st.phaseAt = Date.now();
   st.turnSeq += 1;
   return { ok: true };
 }
 
-/** 下家选择相信 → 轮到 TA 出牌；TA 手牌空了 → 本轮收尾重发 */
-export function lbBelieve(st: LbState, rowId: string): LbMoveResult {
-  if (st.phase !== 'challenge') return { ok: false, err: '现在不是裁决阶段' };
-  if (st.turnRowId !== rowId) return { ok: false, err: '还没轮到你决定' };
-  st.phase = 'playing';
-  st.phaseAt = Date.now();
+/** 过（只能手牌空了才许过；活人各过一轮 → 重新发牌开新一轮） */
+export function lbPass(st: LbState, rowId: string): LbMoveResult {
+  if (st.phase !== 'playing') return { ok: false, err: '现在不是出牌阶段' };
+  if (st.turnRowId !== rowId) return { ok: false, err: '还没轮到你' };
+  if ((st.hands[rowId] ?? []).length > 0) return { ok: false, err: '还有手牌，出牌或质疑' };
+  st.passes += 1;
   st.turnSeq += 1;
-  if ((st.hands[rowId] ?? []).length === 0) {
-    // 手牌打空：本轮无人被抓包，重新发牌（起始位轮转）
+  st.phaseAt = Date.now();
+  if (st.passes >= lbAlive(st).length) {
     st.round += 1;
     lbDeal(st, lbNextAlive(st, st.startRowId));
-    return { ok: true, sys: '手牌打空——本轮和平收场，重新发牌' };
+    return { ok: true, sys: '大家都过——重新发牌，换指定牌开新一轮' };
   }
+  st.turnRowId = lbNextAlive(st, rowId);
   return { ok: true };
 }
 
-/** 下家选择质疑 → 翻牌对决：撒谎=出牌者受罚，诚实=质疑者受罚。
- *  classic=扣 1 血（血尽出局）；roulette=输家按下左轮扣扳机（中弹出局）。 */
+/** 质疑上一位的牌：翻牌验牌——有假牌=出牌者自射一枪；全真=质疑者自射一枪 */
 export function lbChallenge(st: LbState, rowId: string): LbMoveResult {
-  if (st.phase !== 'challenge') return { ok: false, err: '现在不是裁决阶段' };
-  if (st.turnRowId !== rowId) return { ok: false, err: '还没轮到你决定' };
-  const byRowId = st.lastRowId;
-  const card = st.lastCard ?? 'A';
-  const lied = card !== st.claim;
-  const loserRowId = lied ? byRowId : rowId;
-  st.reveal = { card, claim: st.claim, byRowId, challengerRowId: rowId, lied, loserRowId, at: Date.now() };
+  if (st.phase !== 'playing') return { ok: false, err: '现在不能质疑' };
+  if (st.turnRowId !== rowId) return { ok: false, err: '还没轮到你' };
+  if (!st.lastRowId || !st.lastCards) return { ok: false, err: '本轮还没有人出牌，先出牌' };
+  if (st.lastRowId === rowId) return { ok: false, err: '不能质疑自己' };
+  const lied = st.lastCards.some((c) => !lbIsTruth(c, st.claim));
+  const loserRowId = lied ? st.lastRowId : rowId;
+  st.reveal = { cards: [...st.lastCards], claim: st.claim, byRowId: st.lastRowId, challengerRowId: rowId, lied, loserRowId, at: Date.now() };
+  st.phase = 'roulette';
+  st.roulette = { loserRowId };
   st.phaseAt = Date.now();
   st.turnSeq += 1;
-  if (st.mode === 'roulette') {
-    // 左轮轮盘：输家当众扣扳机（phase=roulette，等 TA 或看门狗按下）
-    st.phase = 'roulette';
-    st.roulette = { loserRowId };
-    return { ok: true, sys: lied ? '撒谎被抓！按下左轮——' : '质疑失败！按下左轮——' };
-  }
-  // classic：扣血结算
-  st.hp[loserRowId] = (st.hp[loserRowId] ?? LB_START_HP) - 1;
-  let sys = lied ? '撒谎被抓' : '质疑失败（人家是诚实的）';
-  if (st.hp[loserRowId] <= 0) {
-    st.out.push(loserRowId);
-    sys += '，血量归零出局！';
-  } else {
-    sys += `，扣 1 血`;
-  }
-  const winner = lbWinner(st);
-  if (winner) {
-    st.phase = 'over';
-    st.roulette = null;
-    st.turnSeq += 1;
-    return { ok: true, sys };
-  }
-  // 下一轮从对决赢家（活下来的一方）说起；赢家也出局（不可能，输家才出局）——兜底顺延
-  const nextStart = lied ? rowId : byRowId;
-  st.round += 1;
-  lbDeal(st, nextStart);
-  return { ok: true, sys };
+  return { ok: true, sys: lied ? '有假牌！出牌者朝自己开一枪——' : '全是真牌！质疑者朝自己开一枪——' };
 }
 
-/** 左轮扣扳机（被抓包者本人按；AI 由归属人代按；超时看门狗代按） */
-export function lbPull(st: LbState, rowId: string): { ok: true; fired: boolean; sys: string } | { ok: false; err: string } {
-  if (st.phase !== 'roulette' || !st.roulette) return { ok: false, err: '现在不在按左轮' };
-  if (st.roulette.loserRowId !== rowId) return { ok: false, err: '不是你按左轮' };
-  const cyl = st.cyl;
-  // 本膛第几格：距上次中弹（或装弹）已扣了几次 + 1
-  let since = 0;
-  for (let i = cyl.log.length - 1; i >= 0; i--) {
-    if (cyl.log[i].fired) break;
-    since += 1;
-  }
-  const chamberNo = since + 1;
-  const fired = cyl.chamber === cyl.bullet;
-  const pull: LbPull = { rowId, fired, chamberNo: Math.max(1, chamberNo), at: Date.now() };
-  cyl.log.push(pull);
-  if (cyl.log.length > 60) cyl.log = cyl.log.slice(-60);
-  cyl.chamber = (cyl.chamber + 1) % 6;
+/** 朝自己开一枪（判错者本人按；AI 归属人代按；超时看门狗代按） */
+export function lbPull(st: LbState, rowId: string): { ok: true; fired: boolean; chamberNo: number; sys: string } | { ok: false; err: string } {
+  if (st.phase !== 'roulette' || !st.roulette) return { ok: false, err: '现在不在开枪' };
+  if (st.roulette.loserRowId !== rowId) return { ok: false, err: '不是你开枪' };
+  const gun = st.guns[rowId] ?? (st.guns[rowId] = { bullet: Math.floor(Math.random() * 6), chamber: 0, pulls: 0, firedTotal: 0 });
+  const chamberNo = gun.pulls + 1;
+  const fired = gun.chamber === gun.bullet;
+  gun.pulls += 1;
+  gun.chamber = (gun.chamber + 1) % 6;
   let sys: string;
   if (fired) {
-    // 中弹：当场出局 + 重新装弹（随机弹位，从第 1 格重数）
+    gun.firedTotal += 1;
+    gun.bullet = Math.floor(Math.random() * 6);
+    gun.chamber = 0;
+    gun.pulls = 0;
     st.out.push(rowId);
-    cyl.bullet = Math.floor(Math.random() * 6);
-    cyl.chamber = 0;
-    sys = '砰——中弹出局！左轮重新装弹';
+    sys = '砰——中弹出局！枪重新装弹';
   } else {
-    sys = `咔哒——空仓，第 ${pull.chamberNo}/6 格，逃过一劫`;
+    sys = `咔哒——空仓，第 ${chamberNo}/6 膛，继续`;
   }
   st.roulette = null;
   st.phaseAt = Date.now();
@@ -257,53 +233,55 @@ export function lbPull(st: LbState, rowId: string): { ok: true; fired: boolean; 
   const winner = lbWinner(st);
   if (winner) {
     st.phase = 'over';
-    return { ok: true, fired, sys };
+    return { ok: true, fired, chamberNo, sys };
   }
-  // 对决赢家开下一轮（被抓包者是输家；赢家=另一位）
+  // 新一轮从对决赢家说起（有假牌=质疑者赢；全真=出牌者赢）
   const reveal = st.reveal;
   const nextStart = reveal ? (reveal.lied ? reveal.challengerRowId : reveal.byRowId) : rowId;
   st.round += 1;
   lbDeal(st, nextStart);
-  return { ok: true, fired, sys };
+  return { ok: true, fired, chamberNo, sys };
 }
 
-/** 看门狗：超时后的代行动（服务端权威 phaseAt 校验在 route 层做） */
+/** 看门狗代行动（服务端 phaseAt 权威校验在 route 层）：
+ *  playing → 手空=代过 / 手不空=代出（真牌优先，没真牌扣 1 张硬撒谎）；roulette → 代开枪 */
 export function lbAutoMove(st: LbState): { acted: string; sys: string } | null {
   if (st.phase === 'playing') {
     const rowId = st.turnRowId;
     const hand = st.hands[rowId] ?? [];
     if (hand.length === 0) {
-      st.round += 1;
-      lbDeal(st, lbNextAlive(st, st.startRowId));
-      return { acted: 'deal', sys: '有人手牌打空——重新发牌' };
+      const r = lbPass(st, rowId);
+      return r.ok ? { acted: 'pass', sys: r.sys ?? '超时，系统替 TA 过了' } : null;
     }
-    const card = hand[Math.floor(Math.random() * hand.length)];
-    lbPlay(st, rowId, card);
-    return { acted: 'play', sys: '出牌超时，系统代打了一张（背面朝上）' };
-  }
-  if (st.phase === 'challenge') {
-    const r = lbBelieve(st, st.turnRowId);
-    if (r.ok) return { acted: 'believe', sys: `裁决超时，系统替 TA 选择相信${r.sys ? `；${r.sys}` : ''}` };
-    return null;
+    const truth = hand.filter((c) => lbIsTruth(c, st.claim)).slice(0, 3);
+    const cards = truth.length > 0 ? truth : [hand[Math.floor(Math.random() * hand.length)]];
+    const r = lbPlay(st, rowId, cards);
+    if (!r.ok) return null;
+    return { acted: 'play', sys: `超时，系统替 TA 扣了 ${cards.length} 张牌（背面朝上）` };
   }
   if (st.phase === 'roulette' && st.roulette) {
     const r = lbPull(st, st.roulette.loserRowId);
-    if (r.ok) return { acted: 'pull', sys: `迟迟没敢按——系统替 TA 扣下扳机：${r.sys}` };
-    return null;
+    return r.ok ? { acted: 'pull', sys: `迟迟没敢扣扳机——系统替 TA 开了枪：${r.sys}` } : null;
   }
   return null;
 }
 
-/** 终局排名（winner 第 1；其余活人按血量降序，出局者按出局时间倒序——越晚出局名次越靠前） */
-export function lbRanking(st: LbState, nameOf: (rowId: string) => string): Array<{ rowId: string; name: string; rank: number; hp: number }> {
+/** 终局排名（winner 第 1；其余活人按膛数存活倒序，出局者按出局时间倒序） */
+export function lbRanking(st: LbState, nameOf: (rowId: string) => string): Array<{ rowId: string; name: string; rank: number; pulls: number; firedTotal: number }> {
   const winner = lbWinner(st);
-  const aliveRest = lbAlive(st).filter((id) => id !== winner).sort((a, b) => (st.hp[b] ?? 0) - (st.hp[a] ?? 0));
+  const aliveRest = lbAlive(st).filter((id) => id !== winner);
   const outRest = [...st.out].reverse();
   const ordered = [...(winner ? [winner] : []), ...aliveRest, ...outRest];
-  return ordered.map((id, i) => ({ rowId: id, name: nameOf(id), rank: i + 1, hp: Math.max(0, st.hp[id] ?? 0) }));
+  return ordered.map((id, i) => ({
+    rowId: id,
+    name: nameOf(id),
+    rank: i + 1,
+    pulls: st.guns[id]?.pulls ?? 0,
+    firedTotal: st.guns[id]?.firedTotal ?? 0,
+  }));
 }
 
-/** 某人中途离开（联机走人）：记出局 + 回合顺延；返回系统播报 */
+/** 中途离开：记出局不复活；轮到 TA 的环节顺延/重发一轮；只剩一人 → 收局 */
 export function lbLeave(st: LbState, rowId: string): { ended: boolean; sys: string } {
   if (st.phase === 'over') return { ended: true, sys: '' };
   if (!st.out.includes(rowId)) st.out.push(rowId);
@@ -313,24 +291,20 @@ export function lbLeave(st: LbState, rowId: string): { ended: boolean; sys: stri
     st.roulette = null;
     return { ended: true, sys: '人走光了，本局收场' };
   }
-  const alive = lbAlive(st);
+  if (st.phase === 'roulette' && st.roulette?.loserRowId === rowId) {
+    const r = lbPull(st, rowId);
+    return { ended: (st.phase as string) === 'over', sys: r.ok ? `TA 逃跑时碰倒了枪：${r.sys}` : '有成员离开' };
+  }
   if (st.phase === 'playing' && st.turnRowId === rowId) {
     st.round += 1;
     lbDeal(st, lbNextAlive(st, rowId));
     return { ended: false, sys: `有成员离开——第 ${st.round} 轮重新发牌` };
   }
-  if (st.phase === 'challenge' && (st.turnRowId === rowId || st.lastRowId === rowId)) {
-    // 裁决双方有人走：直接重开一轮（从起始位顺延）
-    st.round += 1;
-    lbDeal(st, lbNextAlive(st, st.startRowId));
-    return { ended: false, sys: '有成员离开——本轮作废，重新发牌' };
+  if (st.phase === 'playing' && (st.lastRowId === rowId)) {
+    st.lastRowId = '';
+    st.lastCards = null;
   }
-  if (st.phase === 'roulette' && st.roulette?.loserRowId === rowId) {
-    const r = lbPull(st, rowId);
-    const overNow = (st.phase as string) === 'over';
-    return { ended: overNow, sys: r.ok ? `TA 逃跑时碰倒了左轮：${r.sys}` : '有成员离开' };
-  }
-  if (alive.length > 0 && st.turnRowId && !alive.includes(st.turnRowId)) {
+  if (st.turnRowId && !lbAlive(st).includes(st.turnRowId)) {
     st.turnRowId = lbNextAlive(st, rowId);
   }
   return { ended: false, sys: '有成员离开' };

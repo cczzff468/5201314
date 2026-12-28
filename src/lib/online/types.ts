@@ -567,30 +567,33 @@ export interface GameRoomView {
     scores: Record<string, number>;
     made: Array<{ text: string; byName: string; gain: number }>;
   } | null;
-  /** v4.9.111 骗子酒馆轮次态（牌背/弹位服务端保密；lbMyHand/lbMyAiHands 定向手牌） */
+  /** v4.9.113 骗子酒馆 v3 轮次态（牌背/弹位服务端保密；lbMyHand/lbMyAiHands 定向手牌） */
   lb: {
-    mode: 'classic' | 'roulette';
     round: number;
-    claim: 'A' | 'K';
-    phase: 'playing' | 'challenge' | 'roulette' | 'over';
+    /** 本轮指定牌 J/Q/K */
+    claim: 'J' | 'Q' | 'K';
+    phase: 'playing' | 'roulette' | 'over';
     turnRowId: string;
     turnName: string;
     lastRowId: string;
     lastName: string;
+    /** 上一位扣了几张牌（1-3；0=本轮还没人出牌） */
+    lastPlayCount: number;
     pileCount: number;
-    hp: Record<string, number>;
     out: string[];
     order: string[];
-    reveal: { card: 'A' | 'K'; claim: 'A' | 'K'; byRowId: string; challengerRowId: string; lied: boolean; loserRowId: string; at: number } | null;
-    pulls: Array<{ rowId: string; fired: boolean; chamberNo: number; at: number }>;
+    reveal: { cards: Array<'J' | 'Q' | 'K' | 'R'>; claim: 'J' | 'Q' | 'K'; byRowId: string; challengerRowId: string; lied: boolean; loserRowId: string; at: number } | null;
     rouletteLoserRowId: string;
     phaseAt: number;
     turnSeq: number;
+    startedAt: number;
     handLens: Record<string, number>;
+    /** 每人一把左轮：该枪距上次中弹已扣几膛 / 累计中弹几次 */
+    guns: Record<string, { pulls: number; firedTotal: number }>;
   } | null;
   myHand: number[] | null;
   myAiHands: Record<string, number[]>;
-  /** v4.9.111 骗子酒馆：我的手牌 / 我代跑 AI 的手牌（定向下发） */
-  lbMyHand: Array<'A' | 'K'> | null;
-  lbMyAiHands: Record<string, Array<'A' | 'K'>>;
+  /** v4.9.113 骗子酒馆：我的手牌 / 我代跑 AI 的手牌（定向下发） */
+  lbMyHand: Array<'J' | 'Q' | 'K' | 'R'> | null;
+  lbMyAiHands: Record<string, Array<'J' | 'Q' | 'K' | 'R'>>;
 }

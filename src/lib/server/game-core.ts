@@ -128,9 +128,9 @@ export function gameRoomView(room: GameRoomRow, members: GameMemberRow[], forUse
   let lb: Record<string, unknown> | null = null;
   let myHand: number[] | null = null;
   const myAiHands: Record<string, number[]> = {};
-  // v4.9.111 骗子酒馆：手牌只发本人/我代跑的 AI；牌背（lastCard）与弹位（cyl.bullet）绝不下发
-  let lbMyHandArr: Array<'A' | 'K'> | null = null;
-  const lbMyAiHands: Record<string, Array<'A' | 'K'>> = {};
+  // v4.9.113 骗子酒馆：手牌只发本人/我代跑的 AI；牌背与各枪弹位绝不下发
+  let lbMyHandArr: Array<'J' | 'Q' | 'K' | 'R'> | null = null;
+  const lbMyAiHands: Record<string, Array<'J' | 'Q' | 'K' | 'R'>> = {};
   if (room.kind === 'ddz') {
     const st = safeParse<DdzStateLite>(room.stateJson, null as unknown as DdzStateLite);
     if (st && st.players) {
@@ -350,8 +350,8 @@ export function gameRoomView(room: GameRoomRow, members: GameMemberRow[], forUse
       };
     }
   }
-  // v4.9.111 骗子酒馆：公开态（声称牌型/回合/血量或弹巢记录/翻牌揭晓）+ 定向手牌；
-  // lastCard（牌背）与 cyl.bullet（弹位）只留服务端，view 永不携带。
+  // v4.9.113 骗子酒馆 v3：公开态（指定牌/回合/各枪膛数/翻牌揭晓）+ 定向手牌；
+  // lastCards（牌背）与各枪 bullet（弹位）只留服务端，view 永不携带。
   if (room.kind === 'liarbar') {
     const lst = safeParse<LbState>(room.stateJson, null as unknown as LbState);
     if (lst && Array.isArray(lst.order)) {
@@ -364,25 +364,30 @@ export function gameRoomView(room: GameRoomRow, members: GameMemberRow[], forUse
           lbMyAiHands[m.id] = Array.isArray(hand) ? [...hand] : [];
         }
       }
+      const guns: Record<string, { pulls: number; firedTotal: number }> = {};
+      for (const id of lst.order ?? []) {
+        const g = lst.guns?.[id];
+        guns[id] = { pulls: g?.pulls ?? 0, firedTotal: g?.firedTotal ?? 0 };
+      }
       lb = {
-        mode: lst.mode ?? 'classic',
         round: lst.round ?? 1,
-        claim: lst.claim ?? 'A',
+        claim: lst.claim ?? 'J',
         phase: lst.phase ?? 'playing',
         turnRowId: lst.turnRowId ?? '',
         turnName: nameOf.get(lst.turnRowId ?? '') ?? '',
         lastRowId: lst.lastRowId ?? '',
         lastName: nameOf.get(lst.lastRowId ?? '') ?? '',
+        lastPlayCount: Array.isArray(lst.lastCards) ? lst.lastCards.length : 0,
         pileCount: lst.pileCount ?? 0,
-        hp: lst.hp ?? {},
         out: Array.isArray(lst.out) ? lst.out : [],
         order: Array.isArray(lst.order) ? lst.order : [],
         reveal: lst.reveal ?? null,
-        pulls: (lst.cyl?.log ?? []).slice(-24),
         rouletteLoserRowId: lst.roulette?.loserRowId ?? '',
         phaseAt: lst.phaseAt ?? 0,
         turnSeq: lst.turnSeq ?? 0,
+        startedAt: lst.startedAt ?? 0,
         handLens: Object.fromEntries((lst.order ?? []).map((id) => [id, (lst.hands?.[id] ?? []).length])),
+        guns,
       };
     }
   }
