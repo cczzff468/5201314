@@ -163,6 +163,7 @@ async function runLbLocal() {
       }
     }
     t('单机整局走完出结算', ended);
+    t('结算含局内统计（中弹/验牌）', ended ? (await page.getByTestId('lb-local-stats').isVisible().catch(() => false)) && (await page.getByTestId('lb-local-stats').textContent() ?? '').includes('验牌') : false);
     t('零 pageerror（骗子酒馆单机）', pageErrors.length === 0, pageErrors.slice(0, 2).join(' | '));
   } finally {
     await browser.close();
@@ -197,7 +198,7 @@ async function runLbOnline() {
     t('联机我扣牌出牌成功', played);
     // 打完整局：轮到我出牌/质疑/开枪/过就自动操作；AI 归属代跑 + 看门狗兜底
     let ended = false;
-    for (let i = 0; i < 220 && !ended; i++) {
+    for (let i = 0; i < 340 && !ended; i++) {
       ended = (await page.getByText('你活到了最后！').count()) + (await page.getByText('酒馆落幕').count()) > 0;
       if (!ended) {
         const pull = page.getByTestId('lb-pull');
@@ -218,6 +219,7 @@ async function runLbOnline() {
     }
     t('联机整局走完出结算', ended);
     t('结算有再来一局', await page.getByText('再来一局').first().isVisible().catch(() => false));
+    t('联机结算排名带统计（中弹/验牌）', ((await page.getByTestId('lb-online-rank-row').first().textContent().catch(() => '')) ?? '').includes('验牌'));
     t('零 pageerror（骗子酒馆联机）', pageErrors.length === 0, pageErrors.slice(0, 2).join(' | '));
   } finally {
     await browser.close();
@@ -301,6 +303,20 @@ async function runYearCard() {
     await page.waitForTimeout(1200);
     t('年度卡生成/保存提示', (await page.getByText('年度卡已保存').count()) + (await page.getByText('已呼起分享').count()) + (await page.getByText('生成失败').count()) > 0);
     t('零 pageerror（年度卡）', pageErrors.length === 0, pageErrors.slice(0, 2).join(' | '));
+    // v4.9.114 游戏中心最近战绩角标（前面已种今年战绩：骗子酒馆 4 局 3 胜 → 近3局 2胜1负）
+    // 先收起年度卡弹层，再从战绩中心退回主屏（搜索应用按钮只在主屏上）
+    await page.getByRole('button', { name: '收起年度总结' }).click().catch(() => {});
+    await page.waitForTimeout(600);
+    await page.getByRole('button', { name: '战绩中心，点按返回主界面' }).click().catch(async () => {
+      await page.getByRole('button', { name: '战绩中心，点按返回主界面', exact: false }).first().click();
+    });
+    await page.waitForTimeout(900);
+    await openApp(page, '游戏中心');
+    await page.waitForTimeout(900);
+    const badge = page.getByTestId('hub-badge-liarbar');
+    t('游戏中心骗子酒馆最近战绩角标在', await badge.isVisible().catch(() => false));
+    t('角标文案正确（近3局 2胜1负）', ((await badge.textContent().catch(() => '')) ?? '').includes('近3局 2胜1负'));
+    t('无战绩游戏无角标（跳一跳同局未玩）', (await page.getByTestId('hub-badge-jumpjump').count()) === 0);
   } finally {
     await browser.close();
   }

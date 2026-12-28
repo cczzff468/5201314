@@ -1059,6 +1059,22 @@ function RoomGame({ room, onExit, onToast, markExited }: { room: GameRoomView; o
     return () => window.clearInterval(iv);
   }, [room.id, room.status]);
 
+  // v4.9.114 回合看门狗（谁的浏览器先到点谁点；服务端 phaseAt 权威校验）：
+  // 45s 不跳 → 系统代跳一跳——真人挂机/闪退不再卡死全桌
+  const jjWatchdogRef = useRef('');
+  useEffect(() => {
+    if (room.status !== 'playing' || !jj) return;
+    const baseAt = jj.phaseAt || 0;
+    if (!baseAt) return;
+    const leftMs = baseAt + 45_000 - Date.now();
+    const key = `${room.id}:${jj.turnRowId}:${jj.phaseAt}`;
+    if (leftMs <= 0 && jjWatchdogRef.current !== key) {
+      jjWatchdogRef.current = key;
+      void onlineApi.gameJjTimeup(room.id).catch(() => undefined);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [room, jj]);
+
   /** 我的 AI 座位回合代跳（机主令「如果 AI 是我拉进来的，我浏览器替它跳」）。
    *  v4.9.112 机主令「五款老游戏 AI 也按人设出牌」：不再固定随机技能档——
    *  gameJjProfile 按人设出画像（LLM 读人设判定 稳健/常规/激进；LLM 挂了走人设哈希兜底），

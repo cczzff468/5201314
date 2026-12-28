@@ -24,7 +24,7 @@ import { BookOpen, ChevronLeft, Crosshair, MessageSquare, RotateCcw, Send, Skull
 import { useSettings, useUI } from '@/lib/ios/store';
 import { recordGameResult } from '@/lib/games/records';
 import { sndConfetti, sndExplosion, sndThud, sndWcFlip, sndWcScore } from '@/lib/games/game-audio';
-import { hapticCard, hapticHit, hapticWin } from '@/lib/games/game-audio';
+import { hapticCard, hapticHit, hapticWin, startHeartbeat } from '@/lib/games/game-audio';
 import { gameSoundAllOn } from '@/lib/games/records';
 import { callSoupLlm, soupAiReady } from '@/lib/games/turtlesoup';
 import { avatarFor, displayNameOf, type ContactRecord } from '@/lib/contacts';
@@ -114,6 +114,8 @@ interface LbTableProps {
   onToggleSound: () => void;
   onBack: () => void;
   busy?: boolean;
+  /** 蓄势倒计时重启键（同一对决只蓄一次：reveal 时间戳 / turnSeq） */
+  tensionKey?: string | number;
 }
 
 /** 头像 + 名字 + 剩牌 + 左轮膛数 + 待开枪呼吸（含气泡） */
@@ -150,6 +152,16 @@ function SeatView({ seat, talk, now, side }: { seat: LbSeat; talk?: LbTalk; now:
 
 function LbTable(p: LbTableProps) {
   const [now, setNow] = useState(Date.now());
+  // v4.9.114 左轮蓄势：进 roulette 起 3 秒倒计时（按钮锁死）+ 心跳音渐强——同一对决只蓄一次
+  const [tension, setTension] = useState(0);
+  useEffect(() => {
+    if (p.phase !== 'roulette') { setTension(0); return; }
+    setTension(3);
+    const stopBeat = startHeartbeat(() => gameSoundAllOn() && p.sound);
+    const iv = window.setInterval(() => setTension((t) => Math.max(0, t - 1)), 1000);
+    return () => { window.clearInterval(iv); stopBeat(); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [p.phase, p.tensionKey]);
   const hasBubble = Object.values(p.talks).some((t) => now - t.at < 6500);
   useEffect(() => {
     if (!hasBubble) return;
@@ -241,7 +253,7 @@ function LbTable(p: LbTableProps) {
         )}
         {p.phase === 'roulette' && (
           <p className="mt-1.5 text-center text-[12px] font-black text-[#6C4EA0]">
-            {p.me.isShooter ? '判错了——朝自己开一枪！' : `${p.seats.find((s) => s.isShooter)?.name ?? p.me.name} 正在朝自己开枪…`}
+            {p.me.isShooter ? (tension > 0 ? `蓄势 ${tension}……稳住呼吸` : '判错了——朝自己开一枪！') : `${p.seats.find((s) => s.isShooter)?.name ?? p.me.name} 正在朝自己开枪…`}
           </p>
         )}
       </div>
@@ -309,8 +321,14 @@ function LbTable(p: LbTableProps) {
       {/* ===== 操作区 ===== */}
       <div className="shrink-0 px-3 pb-[max(10px,env(safe-area-inset-bottom))] pt-1">
         {p.phase === 'roulette' && p.me.isShooter && (
-          <button type="button" data-testid="lb-pull" onClick={() => { hapticHit(); p.onPull(); }} className="lb-pulse w-full rounded-full border-[2.5px] border-[#2b2620] bg-[#8A6BB8] py-3 text-[15px] font-black text-white shadow-[3px_3px_0_rgba(43,38,32,0.85)] transition active:scale-95 active:shadow-none">
-            <Crosshair className="mr-1.5 inline h-4.5 w-4.5" strokeWidth={2.4} />朝自己开一枪（第 {Math.min(6, p.me.gunPulls + 1)}/6 膛）
+          <button
+            type="button"
+            data-testid="lb-pull"
+            disabled={tension > 0}
+            onClick={() => { hapticHit(); p.onPull(); }}
+            className={`w-full rounded-full border-[2.5px] border-[#2b2620] py-3 text-[15px] font-black text-white shadow-[3px_3px_0_rgba(43,38,32,0.85)] transition active:scale-95 active:shadow-none ${tension > 0 ? 'bg-[#B8A6D8]/70' : 'lb-pulse bg-[#8A6BB8]'}`}
+          >
+            <Crosshair className="mr-1.5 inline h-4.5 w-4.5" strokeWidth={2.4} />{tension > 0 ? `蓄势 ${tension}……（第 ${Math.min(6, p.me.gunPulls + 1)}/6 膛）` : `朝自己开一枪（第 ${Math.min(6, p.me.gunPulls + 1)}/6 膛）`}
           </button>
         )}
         {p.phase === 'playing' && p.me.isTurn && (
@@ -523,7 +541,8 @@ export default function LiarBarApp() {
               void onlineApi.gameLbPlay(lbRoom.id, ai.id, cards).catch(() => undefined);
             }
           } else if (lb.phase === 'roulette' && lb.rouletteLoserRowId === ai.id) {
-            await sleep(900 + Math.random() * 700);
+            // v4.9.114 蓄势演完再扣（3 秒心跳 + 停顿）——戏剧感
+            await sleep(3300 + Math.random() * 1000);
             void onlineApi.gameLbPull(lbRoom.id, ai.id).catch(() => undefined);
           }
         })();
@@ -583,7 +602,7 @@ export default function LiarBarApp() {
     if (lbOnlineRecordedRef.current === lbRoom.id) return;
     lbOnlineRecordedRef.current = lbRoom.id;
     try {
-      const result = (lbRoom.resultJson ?? {}) as { ranking?: Array<{ memberId: string; name: string; rank: number }> };
+      const result = (lbRoom.resultJson ?? {}) as { ranking?: Array<{ memberId: string; name: string; rank: number; made?: number; caught?: number; firedTotal?: number }> };
       const myMember = lbRoom.members.find((m) => m.isMe);
       const mine = result.ranking?.find((x) => myMember && x.memberId === myMember.id);
       recordGameResult({
@@ -593,7 +612,7 @@ export default function LiarBarApp() {
         delta: (mine?.rank ?? 2) === 1 ? 10 + lbRoom.members.length * 3 : 2,
         outcome: mine?.rank === 1 ? 'win' : 'loss',
         players: lbRoom.members.filter((m) => !m.isMe).map((m) => ({ name: m.name, avatar: m.avatar || undefined })),
-        note: `联机 · 第 ${mine?.rank ?? '?'} 名`,
+        note: `联机 · 第 ${mine?.rank ?? '?'} 名 · 中弹 ${mine?.firedTotal ?? 0} · 验牌 ${mine?.caught ?? 0}/${mine?.made ?? 0}`,
       });
     } catch { /* 记档不影响结算 */ }
   }, [lbRoom]);
@@ -770,13 +789,14 @@ export default function LiarBarApp() {
         onToggleSound={() => { const v = !sound; setSound(v); try { localStorage.setItem('lb-sound', v ? '1' : '0'); } catch { /* 忽略 */ } }}
         onBack={() => { useOnline.getState().setGameRoom(null); void onlineApi.gameCall('leave', { roomId: lbRoom.id }).catch(() => undefined); }}
         busy={roomBusy}
+        tensionKey={lb.reveal?.at ?? lb.turnSeq}
       />
     );
   }
 
   // ================= 联机房·结算 =================
   if (lbRoom && lbRoom.status === 'ended') {
-    const result = (lbRoom.resultJson ?? {}) as { ranking?: Array<{ memberId: string; name: string; rank: number }> ; winnerName?: string };
+    const result = (lbRoom.resultJson ?? {}) as { ranking?: Array<{ memberId: string; name: string; rank: number; made?: number; caught?: number; firedTotal?: number }>; winnerName?: string };
     const myMember = lbRoom.members.find((m) => m.isMe);
     const myRank = result.ranking?.find((x) => myMember && x.memberId === myMember.id)?.rank ?? 0;
     return (
@@ -794,9 +814,9 @@ export default function LiarBarApp() {
             <p className="text-[12px] font-black text-[#5b4212]">名次</p>
             <div className="mt-2 flex flex-col gap-1.5">
               {(result.ranking ?? []).map((r) => (
-                <div key={r.memberId} className="flex items-center justify-between rounded-xl bg-white/85 px-3 py-2">
+                <div key={r.memberId} className="flex items-center justify-between rounded-xl bg-white/85 px-3 py-2" data-testid="lb-online-rank-row">
                   <span className="text-[13.5px] font-black">{r.rank}. {r.name}{myMember && r.memberId === myMember.id ? '（我）' : ''}</span>
-                  <span className="text-[11px] font-black text-[#2b2620]/40">{r.rank === 1 ? '笑到最后' : `第 ${r.rank} 名`}</span>
+                  <span className="text-[10.5px] font-black text-[#A0522D]">中弹 {r.firedTotal ?? 0} · 验牌 {r.caught ?? 0}/{r.made ?? 0}</span>
                 </div>
               ))}
             </div>
@@ -952,6 +972,7 @@ function LocalGame(p: LocalGameProps) {
     setSelectedIdx([]);
     startedAtRef.current = Date.now();
     setElapsed(0);
+    myStatsRef.current = { made: 0, caught: 0, fired: 0 };
     busyRef.current = false;
     setPhase('play');
   }, [picked, candidates, profile.name, profile.avatar, setPhase, showToast]);
@@ -990,7 +1011,7 @@ function LocalGame(p: LocalGameProps) {
         delta: winner.me ? 10 + players.length * 3 : 2,
         outcome: winner.me ? 'win' : 'loss',
         players: players.filter((x) => !x.me).map((x) => ({ name: x.name, avatar: x.avatar || undefined })),
-        note: `骗子酒馆v3 · 存活 ${winner.me ? '我' : winner.name}`,
+        note: `v3 · 存活 ${winner.me ? '我' : winner.name} · 中弹 ${myStatsRef.current.fired} · 验牌 ${myStatsRef.current.caught}/${myStatsRef.current.made}`,
       });
     } catch { /* 记档不影响游戏 */ }
     return true;
@@ -1003,6 +1024,7 @@ function LocalGame(p: LocalGameProps) {
     const gun = { ...gs[idx] };
     const chamberNo = gun.pulls + 1;
     const fired = gun.chamber === gun.bullet;
+    if (fired && idx === 0) myStatsRef.current.fired += 1;
     gun.pulls = fired ? 0 : gun.pulls + 1;
     gun.chamber = (gun.chamber + 1) % 6;
     if (fired) { gun.firedTotal += 1; gun.bullet = randInt(6); gun.chamber = 0; }
@@ -1035,6 +1057,8 @@ function LocalGame(p: LocalGameProps) {
   }, [players, aiSay, gate, showToast, settleIfOver, newRound, nextAlive]);
 
   const revealRef = useRef<{ lied: boolean; byIdx: number; challengerIdx: number } | null>(null);
+  /** v4.9.114 我的局内统计（战绩中心：中弹次数/验牌成功率） */
+  const myStatsRef = useRef({ made: 0, caught: 0, fired: 0 });
 
   /** 质疑翻牌（单机） */
   const resolveChallenge = useCallback(async (challengerIdx: number) => {
@@ -1042,6 +1066,10 @@ function LocalGame(p: LocalGameProps) {
     const byIdx = g.lastIdx ?? 0;
     const cards = g.lastCards ?? [];
     const lied = cards.some((c) => !isTruth(c, g.claim));
+    if (challengerIdx === 0) {
+      myStatsRef.current.made += 1;
+      if (lied) myStatsRef.current.caught += 1;
+    }
     const loserIdx = lied ? byIdx : challengerIdx;
     setReveal({ cards, claim: g.claim, lied, byIdx, challengerIdx, loserIdx });
     sndWcFlip(gate);
@@ -1067,7 +1095,8 @@ function LocalGame(p: LocalGameProps) {
     if (!pl || pl.me) return;
     let stop = false;
     void (async () => {
-      await sleep(1600 + Math.random() * 900);
+      // v4.9.114 蓄势演完再扣（3 秒心跳 + 停顿）
+      await sleep(3400 + Math.random() * 1000);
       if (stop) return;
       await pressTrigger(shooterIdx);
     })();
@@ -1343,6 +1372,7 @@ function LocalGame(p: LocalGameProps) {
         sound={sound}
         onToggleSound={() => { const v = !sound; setSound(v); try { localStorage.setItem('lb-sound', v ? '1' : '0'); } catch { /* 忽略 */ } }}
         onBack={() => { setPhase('setup'); setEnd(null); }}
+        tensionKey={reveal ? `${reveal.byIdx}-${reveal.challengerIdx}-${reveal.loserIdx}` : `${gameRef.current.round}-${turn}`}
       />
       {/* 结算 */}
       {end && (
@@ -1359,6 +1389,10 @@ function LocalGame(p: LocalGameProps) {
             <div className="mt-3 flex items-center justify-between rounded-2xl border-[2.5px] border-[#2b2620] bg-white px-4 py-3 shadow-[3px_3px_0_rgba(43,38,32,0.28)]">
               <span className="text-[12.5px] font-black">得分入战绩</span>
               <span className="text-[16px] font-black text-[#C88A18]">{end.win ? `+${10 + players.length * 3}` : '+2'}</span>
+            </div>
+            <div className="mt-2.5 flex items-center justify-between rounded-2xl border-2 border-[#C9A96A]/70 bg-white/85 px-4 py-2.5" data-testid="lb-local-stats">
+              <span className="text-[11.5px] font-black text-[#2b2620]/70">我的局内统计</span>
+              <span className="text-[12px] font-black text-[#A0522D]">中弹 {myStatsRef.current.fired} 次 · 验牌 {myStatsRef.current.caught}/{myStatsRef.current.made}（{myStatsRef.current.made > 0 ? Math.round((myStatsRef.current.caught / myStatsRef.current.made) * 100) : 0}%）</span>
             </div>
             <div className="mt-4 flex gap-2.5">
               <button type="button" onClick={() => startGame(picked.length > 0 ? false : true)} className="flex-1 rounded-full border-2 border-[#2b2620] bg-white py-3 text-[14px] font-black shadow-[2px_2px_0_rgba(43,38,32,0.6)] transition active:scale-95">

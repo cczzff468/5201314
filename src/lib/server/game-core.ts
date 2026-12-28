@@ -55,6 +55,7 @@ export function myMemberRows(members: GameMemberRow[], userId: string): GameMemb
 
 interface JjTurnStateLite {
   turnRowId?: string;
+  phaseAt?: number;
   players?: Array<{ rowId: string; blockIdx: number; score: number; dead: boolean }> | null;
 }
 
@@ -194,7 +195,7 @@ export function gameRoomView(room: GameRoomRow, members: GameMemberRow[], forUse
   if (room.kind === 'jumpjump') {
     const jst = safeParse<JjTurnStateLite | null>(room.stateJson, null);
     if (jst && Array.isArray(jst.players)) {
-      jj = { turnRowId: jst.turnRowId ?? '', players: jst.players };
+      jj = { turnRowId: jst.turnRowId ?? '', phaseAt: jst.phaseAt ?? 0, players: jst.players };
     }
   }
   // v4.9.65 五子棋：棋盘公开信息，整包透传（moves 只下发计数+末手，减少流量）
@@ -347,6 +348,8 @@ export function gameRoomView(room: GameRoomRow, members: GameMemberRow[], forUse
         votes: wst.votes ?? {},
         scores: wst.scores ?? {},
         made: Array.isArray(wst.made) ? wst.made : [],
+        phaseAt: wst.phaseAt ?? 0,
+        turnSeq: wst.turnSeq ?? 0,
       };
     }
   }
@@ -436,6 +439,9 @@ export interface WcStateLite {
   votes: Record<string, boolean>;
   scores: Record<string, number>;
   made: Array<{ text: string; byName: string; gain: number }>;
+  /** v4.9.114 回合看门狗计时起点 / 广播守卫键 */
+  phaseAt?: number;
+  turnSeq?: number;
 }
 
 /** 服务器发牌词库（安全副本——模块只允许服务端可用代码；两句源句 ≤ 9 字保证可解） */

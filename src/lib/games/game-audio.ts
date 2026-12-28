@@ -211,6 +211,38 @@ export function hapticWin(): void { haptic([24, 50, 24, 50, 24, 50, 130]); }
 export function hapticStone(): void { haptic(10); }
 /** v4.9.65 双短轻点（骰子落定/轮到谁猜）：双短触感 */
 export function hapticSpin(): void { haptic([16, 40, 16]); }
+/** v4.9.114 左轮蓄势心跳（骗子酒馆开枪前 3 秒渐强）：低频双跳「咚-咚」，
+ *  间隔从 750ms 收紧到 300ms，到点自动停。返回 stop()——组件卸载/阶段切换时收声。 */
+export function startHeartbeat(enabled: () => boolean): () => void {
+  let stopped = false;
+  const ctx = gameAudioCtx();
+  const thump = (t0: number, gain: number): void => {
+    if (!ctx) return;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(82, t0);
+    osc.frequency.exponentialRampToValueAtTime(48, t0 + 0.14);
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(gain, t0 + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.16);
+    osc.connect(g);
+    g.connect(ctx.destination);
+    osc.start(t0);
+    osc.stop(t0 + 0.2);
+  };
+  void (async () => {
+    // 3 秒渐强：750 → 300ms 间隔，音量 0.06 → 0.16
+    const steps = [750, 660, 580, 500, 430, 370, 320, 300, 290, 280, 270, 260];
+    for (const gap of steps) {
+      if (stopped || !enabled()) return;
+      if (ctx) thump(ctx.currentTime, 0.06 + (1 - gap / 750) * 0.1);
+      await new Promise((r) => setTimeout(r, gap));
+    }
+  })();
+  return () => { stopped = true; };
+}
+
 /** v4.9.111 机主令「游戏震动反馈（出牌/扣血/胜利时手机震动）」：
  *  出牌翻面轻震（骗子酒馆背面出牌/词卡摆牌/斗地主出牌上桌）——干脆一记 */
 export function hapticCard(): void { haptic(12); }

@@ -64,6 +64,8 @@ export interface LbState {
   reveal: LbReveal | null;
   /** 连续「过」的次数（活人各过一轮 → 重发） */
   passes: number;
+  /** 验牌统计（v4.9.114 战绩中心：made=质疑次数 caught=抓到假牌次数） */
+  stats: Record<string, { made: number; caught: number }>;
   phaseAt: number;
   turnSeq: number;
   startedAt: number;
@@ -127,6 +129,7 @@ export function lbInit(order: string[]): LbState {
     hands: {},
     out: [],
     guns: {},
+    stats: {},
     roulette: null,
     reveal: null,
     passes: 0,
@@ -137,6 +140,7 @@ export function lbInit(order: string[]): LbState {
   for (const id of order) {
     st.guns[id] = { bullet: Math.floor(Math.random() * 6), chamber: 0, pulls: 0, firedTotal: 0 };
     st.hands[id] = Array.from({ length: LB_HAND_SIZE }, randCard);
+    st.stats[id] = { made: 0, caught: 0 };
   }
   return st;
 }
@@ -199,6 +203,10 @@ export function lbChallenge(st: LbState, rowId: string): LbMoveResult {
   if (st.lastRowId === rowId) return { ok: false, err: '不能质疑自己' };
   const lied = st.lastCards.some((c) => !lbIsTruth(c, st.claim));
   const loserRowId = lied ? st.lastRowId : rowId;
+  // v4.9.114 验牌统计：质疑者 made+1；抓到假牌 caught+1
+  const ch = st.stats[rowId] ?? (st.stats[rowId] = { made: 0, caught: 0 });
+  ch.made += 1;
+  if (lied) ch.caught += 1;
   st.reveal = { cards: [...st.lastCards], claim: st.claim, byRowId: st.lastRowId, challengerRowId: rowId, lied, loserRowId, at: Date.now() };
   st.phase = 'roulette';
   st.roulette = { loserRowId };
@@ -267,7 +275,7 @@ export function lbAutoMove(st: LbState): { acted: string; sys: string } | null {
 }
 
 /** 终局排名（winner 第 1；其余活人按膛数存活倒序，出局者按出局时间倒序） */
-export function lbRanking(st: LbState, nameOf: (rowId: string) => string): Array<{ rowId: string; name: string; rank: number; pulls: number; firedTotal: number }> {
+export function lbRanking(st: LbState, nameOf: (rowId: string) => string): Array<{ rowId: string; name: string; rank: number; pulls: number; firedTotal: number; made: number; caught: number }> {
   const winner = lbWinner(st);
   const aliveRest = lbAlive(st).filter((id) => id !== winner);
   const outRest = [...st.out].reverse();
@@ -278,6 +286,8 @@ export function lbRanking(st: LbState, nameOf: (rowId: string) => string): Array
     rank: i + 1,
     pulls: st.guns[id]?.pulls ?? 0,
     firedTotal: st.guns[id]?.firedTotal ?? 0,
+    made: st.stats[id]?.made ?? 0,
+    caught: st.stats[id]?.caught ?? 0,
   }));
 }
 

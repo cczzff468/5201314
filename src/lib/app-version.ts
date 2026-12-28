@@ -11,9 +11,9 @@
  */
 
 /** 当前最新版本（纯网页热更时与 APK versionName 可短暂不同步，下次重打 APK 对齐） */
-export const APP_VERSION = '4.9.113';
+export const APP_VERSION = '4.9.114';
 /** 版本号数字（与 android-shell versionCode 保持一致；覆盖安装要求只增不减；纯网页热更不动） */
-export const APP_VERSION_CODE = 124;
+export const APP_VERSION_CODE = 125;
 
 export interface AppReleaseNote {
   version: string;
@@ -24,6 +24,19 @@ export interface AppReleaseNote {
 
 /** 版本历史（新→旧；设置 › APP 更新 页渲染，最新一条即当前版本） */
 export const APP_RELEASE_NOTES: AppReleaseNote[] = [
+  {
+    version: '4.9.114',
+    date: '2026-12-28',
+    items: [
+      '【左轮手感增强】开枪前 3 秒蓄势倒计时——心跳音由缓到急（750ms 收紧到 300ms），按钮锁死到最后一刻才解锁，AI 开枪也会等蓄势演完（戏剧停顿）',
+      '【局内统计进战绩】骗子酒馆结算与战绩中心记下你的「中弹次数 · 验牌成功次数/质疑次数（成功率）」——联机排名页每人一行统计',
+      '【游戏中心战绩角标】首页每张游戏卡挂最近 3 局胜负角标（近3局 2胜1负），没玩过的不挂',
+      '【联机永不卡局】词卡/跳一跳补上回合看门狗：拼句 60 秒系统代拼、投票 30 秒没投的算赞成、跳一跳 45 秒系统代跳——真人挂机/闪退不再卡死全桌',
+      '【断线自愈统一】词卡/骗子酒馆补上 15 秒轮询兜底（原来全靠 SSE，断线重连要等下一次动作才刷新）',
+      '【根修】词卡「匹配陌生人」成局后拿到的是跳一跳房态（一直存在但没人撞见的存量 bug）',
+      '本轮含 APK 重打：versionCode 125（此前手机上的 APK 还是 4.8.1 老版本）',
+    ],
+  },
   {
     version: '4.9.113',
     date: '2026-12-28',

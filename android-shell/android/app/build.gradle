@@ -14,8 +14,8 @@ android {
         applicationId "com.z.aiphone"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 111         // v111 = 4.8.1 时间线根修+通知文案再换新+联系人自定义分组+群聊名字去胶囊（机主令）：①后台接力回复时间戳改用服务端入队 createdAt（relayArriveBaseMs 三端统一：上钳当下/下钳我的消息+1/批哨兵单调）——先到的回复不再被排到后到先落库的主动消息下面（「回复在下面、主动发来的在上面，弄反了」根修）；②保活通知「小宝正在輸入中^•𖥦<^੭」+工具通道通知「使用工具统治世界ᗜ𖥦ᗜ/不萌则已 一萌惊人⌯ᕑᗢᓫ⌯」；③QQ/微信联系人自定义分组（新建/重命名/删除/移入移出/权重排序）；④QQ液体玻璃群聊成员名字去椭圆形胶囊改纯文字；v110 = 4.8.0 回复通知头像根修(预算链) + 保活/守护通知文案换新 + 真机QQ感知根修
-        versionName "4.8.1"    // v4.8.1：接力回复时间线根修 + 通知文案再换新 + 联系人自定义分组 + 群聊名字去胶囊
+        versionCode 125         // v125 = 4.9.114 骗子酒馆v3新规则(指定牌JQK+Joker万能/每人5张扣1-3张/每人一把左轮6膛1弹/新布局头像气泡)+联机看门狗+战绩角标+APK重打
+        versionName "4.9.114"   // v4.9.114
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

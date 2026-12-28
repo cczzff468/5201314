@@ -493,7 +493,7 @@ export default function WordCardsGameView({ onExit }: { onExit: () => void }) {
   const wcRoom = gameRoom?.kind === 'wordcards' ? gameRoom : null;
 
   // 房间回合切换时清空我的出牌区
-  const wcState = (wcRoom?.wc ?? null) as { round: number; builderRowId: string; stage: string; hand: Array<{ id: string; ch: string; type: string }>; targetIds: string[]; sentence: string; votes: Record<string, boolean>; scores: Record<string, number>; made: Array<{ text: string; byName: string; gain: number }>; totalTurns: number; builderName: string } | null;
+  const wcState = (wcRoom?.wc ?? null) as { round: number; builderRowId: string; stage: string; hand: Array<{ id: string; ch: string; type: string }>; targetIds: string[]; sentence: string; votes: Record<string, boolean>; scores: Record<string, number>; made: Array<{ text: string; byName: string; gain: number }>; totalTurns: number; builderName: string; phaseAt: number; turnSeq: number } | null;
   const roomRoundKey = wcRoom ? `${wcRoom.id}-${wcState?.round ?? 0}-${wcState?.stage ?? ''}` : '';
   useEffect(() => { setOLine([]); }, [roomRoundKey]);
   // 联机对局结束 → 本地战绩记档（一次性；v4.9.108 机主令「战绩增强」）
@@ -547,6 +547,34 @@ export default function WordCardsGameView({ onExit }: { onExit: () => void }) {
       setRoomBusy(false);
     }
   }, [wcRoom, roomBusy, showToast]);
+
+  // ---------- v4.9.114 回合看门狗（谁的浏览器先到点谁点；服务端 phaseAt 权威校验）：
+  //  building 60s 没拼 → 系统代拼；voting 30s 没投完 → 没投的算赞成 ----------
+  const wcWatchdogRef = useRef('');
+  useEffect(() => {
+    if (!wcRoom || wcRoom.status !== 'playing' || !wcState) return;
+    const limit = wcState.stage === 'voting' ? 30 : 60;
+    const baseAt = wcState.phaseAt || 0;
+    if (!baseAt) return; // 老房态没有计时起点——不启用看门狗（服务端也拿 updatedAt 兜底拒绝）
+    const leftMs = baseAt + limit * 1000 - Date.now();
+    const key = `${wcRoom.id}:${wcState.turnSeq ?? 0}:${wcState.stage}`;
+    if (leftMs <= 0 && wcWatchdogRef.current !== key) {
+      wcWatchdogRef.current = key;
+      void onlineApi.gameWcTimeup(wcRoom.id).catch(() => undefined);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wcRoom, wcState]);
+
+  // ---------- v4.9.114 断线自愈兜底（对齐跳一跳/五子棋）：15s 轻量轮询拉权威房态 ----------
+  useEffect(() => {
+    if (!wcRoom || wcRoom.status !== 'playing') return;
+    const iv = window.setInterval(() => {
+      void onlineApi.game()
+        .then((r) => { if (r.room?.id === wcRoom.id) useOnline.getState().setGameRoom(r.room); })
+        .catch(() => undefined);
+    }, 15_000);
+    return () => window.clearInterval(iv);
+  }, [wcRoom?.id, wcRoom?.status]);
 
   // ---------- v4.9.111 机主令「词卡联机 AI 补位」：我的 AI 座位按人设代跑 ----------
   // 拼句（LLM 人设组句 → 硬校验 → 卡牌 id 映射）+ 投票（LLM 人设判定，兜底弃权算赞成）

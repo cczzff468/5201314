@@ -357,6 +357,12 @@ export const onlineApi = {
   /** 阶段超时看门狗（playing 75s 代出/代过；roulette 16s 代开枪） */
   gameLbTimeup: (roomId: string) =>
     call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'lbTimeup', roomId }) }),
+  /** v4.9.114 词卡回合看门狗（building 60s 系统代拼 / voting 30s 没投的算赞成计票轮转） */
+  gameWcTimeup: (roomId: string) =>
+    call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'wcTimeup', roomId }) }),
+  /** v4.9.114 跳一跳回合看门狗（45s 不跳系统代跳一跳） */
+  gameJjTimeup: (roomId: string) =>
+    call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'jjTimeup', roomId }) }),
   /** 游戏房内聊天（真人发送） */
   gameChatSend: (roomId: string, kind: string, content: string, payload?: Record<string, unknown>) =>
     call<{ message: OnlineMsg }>('messages', {

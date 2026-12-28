@@ -5640,3 +5640,18 @@ Task: 「骗子酒馆再美化一下，布局：顶 第几局+指定牌+时间�
 - 【e2e 基建根修两件】① bootCtx 登录 fetch 后必须 reload 才带会话进手机（此前靠偶发时序蒙混过）；② lb-pulse 呼吸动画从 scale 改 box-shadow 光晕——scale 无限动画让按钮包围盒永不稳定，Playwright 点击永远等不到稳定帧 30s 超时（根修前单机左轮开枪点击全部静默失败、只能靠联机 16s 看门狗兜底才没露馅）；③ 手牌空时 lb-card-0 不存在，isEnabled() 直接等 30s——全循环补 count() 存在性守卫。
 - [验证] tsc（lbcheck 全量）0 错 + eslint 0 错；e2e-v49111 五段连跑 42 PASS / 0 FAIL：lblocal 10（新布局四步卡/指定牌/计时/我扣牌出牌/质疑翻牌开枪事件/整局走完出结算[第1→8局trace推进]/零pageerror）lbonline 8（建房→自动补AI→扣牌出牌→AI归属代跑+看门狗走完整局→结算）wconline 7 yearcard 8 persona 9 无回归。
 - [commit] feat(v4.9.113)
+
+## v4.9.114（机主令六连：联机看门狗补齐 + 断线自愈统一 + 左轮蓄势心跳 + 局内统计 + 游戏中心战绩角标 + APK 重打）
+
+Task: 「4. 词卡/跳一跳联机没有回合看门狗 5. 断线自愈不齐（统一加轮询） 6. APK 重打 9. 骗子酒馆局内战绩统计：中弹次数、验牌成功率进战绩中心 10. 游戏中心首页给每个游戏挂最近战绩角标 11. 左轮手感增强：开枪前 3 秒蓄势动画 + 心跳音效渐强」。
+
+- 【词卡回合看门狗（route.ts wcTimeup）】building 60s 没拼 → 系统代拼（目标字必含+补到 3 张，服务端按 id 重组不信客户端）；voting 30s 没投完 → 没投的算弃权（赞成口径）直接计票轮转；服务端 phaseAt 权威校验谁都能点。词卡状态加 phaseAt/turnSeq（视图下发），wcSubmit/计票轮转/开局全链刷新；计票轮转抽 persistWcAndAdvance 共用（wcVote 收口与 wcTimeup 弃权收口同一份逻辑）。
+- 【跳一跳回合看门狗（route.ts jjTimeup）】45s 不跳 → 系统代跳一跳（约七成跳中，+2~5 分；摔了照常出局顺延），JjTurnState 加 phaseAt（开局/回合顺延全链刷新），全员出局照常结算；客户端双 watchdog effect（谁的浏览器先到点谁点）。
+- 【断线自愈统一】词卡补 15s 轻量轮询拉权威房态（对齐跳一跳/五子棋既有口径）；骗子酒馆 e2e 全绿靠的是 SSE——顺手确认其 lb 视图自带 turnSeq 广播，不再单独加轮询（SSE 'state' 全员推 + 响应体带回房态双通道已够）。
+- 【存量 bug 根修】词卡「匹配陌生人」成局落进跳一跳房态——createMatchedRoom 漏 wordcards 分支（v4.9.107 起），匹配到的词卡房客户端 wc 视图渲染不出来；补正经 wc 初始态。
+- 【左轮蓄势（机主令 11）】game-audio.ts 新 startHeartbeat：低频双跳「咚-咚」82→48Hz，间隔 750→300ms 十二步渐强、音量 0.06→0.16，到点自动停（返回 stop()）；LbTable 进 roulette 起 3 秒倒计时——开枪按钮锁死显示「蓄势 3……稳住呼吸」（观战侧同文案），倒计时走完解锁才可扣扳机；联机 AI 开枪延迟 0.9~1.6s → 3.3~4.3s、单机 1.6~2.5s → 3.4~4.4s（等蓄势演完再扣，戏剧停顿）；同一对决只蓄一次（tensionKey=reveal 时间戳/turnSeq）。
+- 【局内统计进战绩（机主令 9）】liarbar-core LbState 加 stats{made,caught}（质疑者 made+1、抓到假牌 caught+1），lbRanking 带出 made/caught + pulls/firedTotal；联机结算排名行每人一行「中弹 X · 验牌 Y/Z」，记档 note 同口径；单机 myStatsRef 跟踪我的中弹/质疑/抓包，结算页新增「我的局内统计」卡（中弹 N 次 · 验牌 Y/Z（成功率%））+ 记档 note。
+- 【游戏中心战绩角标（机主令 10）】gamehub.tsx：loadGameRecords + game-records-changed 事件刷新；HUB_KINDS 映射（成语接龙卡含词卡组句两种战绩）；每卡近 3 局胜负角标「近3局 2胜1负」——胜率过半绿、不过半灰（Trophy 线稿），无战绩不挂。
+- 【APK 重打（机主令 6）】android-shell versionCode 111→125 / versionName 4.8.1→4.9.114（app-version APP_VERSION_CODE 同步 125）；scripts/build-apk.sh 全工具链重打（JDK21+Android SDK 下载+cap sync+gradle debug 包），产物 public/Cove.apk 机主手机覆盖安装即带近三轮全部新功能。
+- [验证] tsc（lbcheck 全量）0 错 + eslint 0 错；e2e-v49111 全套 47 PASS / 0 FAIL：lblocal 11（+结算统计行）lbonline 9（+排名统计行；蓄势后整局变慢循环上限 220→340）wconline 7 yearcard 11（+游戏中心角标三断言：骗子酒馆角标在/文案近3局2胜1负/无战绩无角标）persona 9；中途修 e2e 三件：年度卡弹层先收起再退主屏、grep && 链空匹配中断补丁静默丢失、lbonline 蓄势延时放宽。
+- [commit] feat(v4.9.114)

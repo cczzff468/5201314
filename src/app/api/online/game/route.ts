@@ -66,9 +66,11 @@ export const dynamic = 'force-dynamic';
 
 const GAME_TEXT_MAX = 200;
 
-/** v4.9.60 跳一跳回合制房态（stateJson 形状）：turnRowId = 当前行动座位 */
+/** v4.9.60 跳一跳回合制房态（stateJson 形状）：turnRowId = 当前行动座位；
+ *  v4.9.114 加 phaseAt——回合看门狗 jjTimeup 的权威计时起点 */
 interface JjTurnState {
   turnRowId: string;
+  phaseAt?: number;
   players: Array<{ rowId: string; blockIdx: number; score: number; dead: boolean }>;  }
 
 /** 回合顺延：从指定座位往后找下一个活人；全员出局 → null（结算） */
@@ -87,6 +89,7 @@ async function jjNextTurn(room: GameRoomRow, st: JjTurnState): Promise<GameRoomR
   }
   const prevSeat = sorted.find((m) => m.id === st.turnRowId)?.seat ?? -1;
   st.turnRowId = (alive.find((m) => m.seat > prevSeat) ?? alive[0]).id;
+  st.phaseAt = Date.now();
   const fresh = (await db.gameRoom.update({ where: { id: room.id }, data: { stateJson: JSON.stringify(st), updatedAt: new Date() } })) as GameRoomRow;
   return fresh;
 }
@@ -381,6 +384,7 @@ async function lbSettleIfOver(room: GameRoomRow, st: LbState, members: GameMembe
   const nameOf = new Map(sorted.map((m) => [m.id, m.name]));
   const ranking = lbRanking(st, (id) => nameOf.get(id) ?? '').map((r) => ({
     memberId: r.rowId, name: r.name, rank: r.rank, pulls: r.pulls, firedTotal: r.firedTotal,
+    made: r.made, caught: r.caught,
   }));
   for (const m of sorted) {
     const d = m.id === winner ? 10 + sorted.length * 3 : 2;
@@ -818,7 +822,9 @@ export async function POST(req: NextRequest): Promise<Response> {
         votes: {},
         scores: Object.fromEntries(turnOrder.map((id) => [id, 0])),
         made: [],
-      } satisfies WcStateLite);
+        phaseAt: Date.now(),
+        turnSeq: 1,
+      } as WcStateLite);
       } else if (room.kind === 'liarbar') {
         // v4.9.113 骗子酒馆 v3（机主令「按新规则全面重做」）：
         // 2-4 人桌；只有房主一人时静默补陌生人 AI 到 3 位（两位真人好友同桌不掺 AI）。
@@ -847,6 +853,7 @@ export async function POST(req: NextRequest): Promise<Response> {
       const sorted = [...list].sort((a, b) => a.seat - b.seat);
       patch.stateJson = JSON.stringify({
         turnRowId: sorted[0]?.id ?? '',
+        phaseAt: Date.now(),
         players: sorted.map((m) => ({ rowId: m.id, blockIdx: 0, score: 0, dead: false })),
       });
       for (const m of list) await db.gameMember.update({ where: { id: m.id }, data: { score: 0, finished: false } }).catch(() => undefined);
@@ -874,10 +881,58 @@ export async function POST(req: NextRequest): Promise<Response> {
   // ---------- v4.9.107 词卡组句联机行动（出牌 / 投票 → 自动计票轮转） ----------
   // v4.9.111 机主令「词卡联机 AI 补位」：两动作都带 memberRowId 代跑口径（本人座位
   // 或我拥有的 AI 座位——AI 归属人浏览器按人设拼句/投票后代交）
-  if (action === 'wcSubmit' || action === 'wcVote') {
+  if (action === 'wcSubmit' || action === 'wcVote' || action === 'wcTimeup') {
     if (room.kind !== 'wordcards' || room.status !== 'playing') return fail('状态不对');
     const st = safeParse<WcStateLite>(room.stateJson, null as unknown as WcStateLite);
     if (!st) return fail('房间状态异常');
+
+    // ---------- v4.9.114 词卡回合看门狗（谁都能点，服务端验 phaseAt 权威判定）：
+    //  building 60s 没拼 → 系统代拼一句（目标字优先+补齐，保底可提交）；
+    //  voting 30s 没投完 → 没投的算弃权（按既定口径算赞成）→ 直接计票轮转。 ----------
+    if (action === 'wcTimeup') {
+      const limit = st.stage === 'voting' ? 30 : 60;
+      const baseAt = (st as { phaseAt?: number }).phaseAt ?? room.updatedAt.getTime();
+      if (Date.now() - baseAt < limit * 1000 - 1500) return fail('还没到时间');
+      const listNow = await membersOf(room.id);
+      if (st.stage === 'building') {
+        // 系统代拼：目标字必含 + 补到 3 张（服务端按 id 重组）
+        const wordIds = st.hand.filter((c) => c.type === 'word').map((c) => c.id);
+        const ids: string[] = [...st.targetIds];
+        for (const id of wordIds) {
+          if (ids.length >= 3) break;
+          if (!ids.includes(id)) ids.push(id);
+        }
+        if (ids.filter((id) => st.hand.find((c) => c.id === id)?.type === 'word').length < 2) return fail('牌不够');
+        const pool = [...st.hand];
+        const picked: typeof st.hand = [];
+        for (const id of ids) {
+          const i = pool.findIndex((c) => c.id === id);
+          if (i >= 0) picked.push(pool.splice(i, 1)[0]);
+        }
+        const han = picked.map((c) => c.ch).join('').replace(/[^一-龥]/g, '');
+        if (han.length < 2) return fail('牌不够');
+        st.sentence = picked.map((c) => c.ch).join('');
+        st.stage = 'voting';
+        st.votes = {};
+        (st as { phaseAt?: number }).phaseAt = Date.now();
+        (st as { turnSeq?: number }).turnSeq = ((st as { turnSeq?: number }).turnSeq ?? 0) + 1;
+        const fresh = (await db.gameRoom.update({ where: { id: room.id }, data: { stateJson: JSON.stringify(st), updatedAt: new Date() } })) as GameRoomRow;
+        await gameSysMsg(room.id, `${memberNameOf(listNow, st.builderRowId)} 拼句超时，系统替 TA 扣了牌——开始投票`, gameRoomUserIds(listNow));
+        await broadcastRoom(fresh, listNow, 'state');
+        return ok({ timeout: true, room: gameRoomView(fresh, listNow, user.id) });
+      }
+      // voting 超时：没投的算弃权（赞成）
+      for (const m of listNow) {
+        if (m.id !== st.builderRowId && typeof st.votes[m.id] !== 'boolean') st.votes[m.id] = true;
+      }
+      const fresh = await persistWcAndAdvance(room, st, listNow, user.id);
+      if (fresh.ended) {
+        await gameSysMsg(room.id, '投票超时——没投的算赞成，本局收场', gameRoomUserIds(listNow));
+        return ok({ timeout: true, ended: true, room: gameRoomView(fresh.room, listNow, user.id) });
+      }
+      await gameSysMsg(room.id, '投票超时——没投的算赞成，计票轮转', gameRoomUserIds(listNow));
+      return ok({ timeout: true, room: gameRoomView(fresh.room, listNow, user.id) });
+    }
     const memberRowId = String(body.memberRowId ?? myMember?.id ?? '');
     const actor = memberById(memberRowId);
     if (!actor) return fail('成员不存在');
@@ -905,6 +960,8 @@ export async function POST(req: NextRequest): Promise<Response> {
       st.sentence = picked.map((c) => c.ch).join('');
       st.stage = 'voting';
       st.votes = {};
+      (st as { phaseAt?: number }).phaseAt = Date.now();
+      (st as { turnSeq?: number }).turnSeq = ((st as { turnSeq?: number }).turnSeq ?? 0) + 1;
       const fresh = (await db.gameRoom.update({ where: { id: room.id }, data: { stateJson: JSON.stringify(st), updatedAt: new Date() } })) as GameRoomRow;
       const listNow = await membersOf(room.id);
       await broadcastRoom(fresh, listNow, 'state');
@@ -923,51 +980,65 @@ export async function POST(req: NextRequest): Promise<Response> {
       await broadcastRoom(fresh, listNow, 'state');
       return ok({ room: gameRoomView(fresh, listNow, user.id) });
     }
-    // 计票：赞成 > 反对 = 通过得分
-    let approve = 0;
-    let reject = 0;
-    for (const v of Object.values(st.votes)) { if (v) approve += 1; else reject += 1; }
-    const nameOf = new Map(listNow.map((m) => [m.id, m.name]));
-    if (approve > reject) {
-      const gain = wcServerScore(st.sentence, st.hand, st.targetIds);
-      st.scores[st.builderRowId] = (st.scores[st.builderRowId] ?? 0) + gain;
-      st.made.push({ text: st.sentence, byName: nameOf.get(st.builderRowId) ?? '牌友', gain });
-    }
-    // 轮转或结算
-    if (st.round >= st.totalTurns) {
-      const sortedEnd = [...listNow].sort((a, b) => a.seat - b.seat);
-      const ranking = sortedEnd
-        .map((m) => ({ memberId: m.id, name: m.name, score: st.scores[m.id] ?? 0 }))
-        .sort((a, b) => b.score - a.score)
-        .map((x, i) => ({ ...x, rank: i + 1 }));
-      st.stage = 'building';
-      st.sentence = '';
-      const ended = (await db.gameRoom.update({
-        where: { id: room.id },
-        data: { status: 'ended', stateJson: JSON.stringify(st), resultJson: JSON.stringify({ ranking, made: st.made, at: Date.now() }) },
-      })) as GameRoomRow;
-      await gameSysMsg(room.id, `词卡组句结束，第一名 ${ranking[0]?.name ?? ''}（${ranking[0]?.score ?? 0} 分）`, gameRoomUserIds(sortedEnd));
-      await broadcastRoom(ended, sortedEnd, 'ended');
-      return ok({ room: gameRoomView(ended, sortedEnd, user.id) });
-    }
-    const nextIdx = st.round % st.turnOrder.length;
-    const nextRound = st.round + 1;
-    const deal = wcServerDeal();
-    st.round = nextRound;
-    st.builderRowId = st.turnOrder[nextIdx];
-    const wordIds = deal.hand.filter((c) => c.type === 'word').map((c) => c.id);
-    st.hand = deal.hand;
-    st.targets = deal.targets;
-    st.targetIds = wordIds.length >= 4 && Math.random() < 0.5 ? wordIds.slice(0, 1 + Math.round(Math.random())) : [];
-    st.stage = 'building';
-    st.sentence = '';
-    st.votes = {};
-    const fresh = (await db.gameRoom.update({ where: { id: room.id }, data: { stateJson: JSON.stringify(st), updatedAt: new Date() } })) as GameRoomRow;
-    await broadcastRoom(fresh, listNow, 'state');
-    return ok({ room: gameRoomView(fresh, listNow, user.id) });
+    // 计票轮转（wcVote 收口 / wcTimeup 弃权收口共用）
+    const r = await persistWcAndAdvance(room, st, listNow, user.id);
+    return ok({ room: gameRoomView(r.room, listNow, user.id) });
   }
 
-  // ---------- v4.9.113 骗子酒馆行动（扣牌 / 质疑 / 过 / 开枪 / 看门狗） ----------
+  /** 成员行 id → 名字（小工具） */
+function memberNameOf(list: GameMemberRow[], id: string): string {
+  return list.find((m) => m.id === id)?.name ?? '牌友';
+}
+
+/** v4.9.114 词卡计票轮转（wcVote 收口 / wcTimeup 弃权收口共用）：
+ *  赞成>反对=通过得分 → 轮满结算 / 否则发下一轮（builder 按 turnOrder 轮转）。 */
+async function persistWcAndAdvance(
+  room: GameRoomRow, st: WcStateLite, listNow: GameMemberRow[], forUserId: string,
+): Promise<{ room: GameRoomRow; ended: boolean }> {
+  let approve = 0;
+  let reject = 0;
+  for (const v of Object.values(st.votes)) { if (v) approve += 1; else reject += 1; }
+  const nameMap = new Map(listNow.map((m) => [m.id, m.name]));
+  if (approve > reject) {
+    const gain = wcServerScore(st.sentence, st.hand, st.targetIds);
+    st.scores[st.builderRowId] = (st.scores[st.builderRowId] ?? 0) + gain;
+    st.made.push({ text: st.sentence, byName: nameMap.get(st.builderRowId) ?? '牌友', gain });
+  }
+  if (st.round >= st.totalTurns) {
+    const sortedEnd = [...listNow].sort((a, b) => a.seat - b.seat);
+    const ranking = sortedEnd
+      .map((m) => ({ memberId: m.id, name: m.name, score: st.scores[m.id] ?? 0 }))
+      .sort((a, b) => b.score - a.score)
+      .map((x, i) => ({ ...x, rank: i + 1 }));
+    st.stage = 'building';
+    st.sentence = '';
+    const ended = (await db.gameRoom.update({
+      where: { id: room.id },
+      data: { status: 'ended', stateJson: JSON.stringify(st), resultJson: JSON.stringify({ ranking, made: st.made, at: Date.now() }) },
+    })) as GameRoomRow;
+    await gameSysMsg(room.id, `词卡组句结束，第一名 ${ranking[0]?.name ?? ''}（${ranking[0]?.score ?? 0} 分）`, gameRoomUserIds(sortedEnd));
+    await broadcastRoom(ended, sortedEnd, 'ended');
+    return { room: ended, ended: true };
+  }
+  const nextIdx = st.round % st.turnOrder.length;
+  const deal = wcServerDeal();
+  st.round += 1;
+  st.builderRowId = st.turnOrder[nextIdx];
+  const wordIds = deal.hand.filter((c) => c.type === 'word').map((c) => c.id);
+  st.hand = deal.hand;
+  st.targets = deal.targets;
+  st.targetIds = wordIds.length >= 4 && Math.random() < 0.5 ? wordIds.slice(0, 1 + Math.round(Math.random())) : [];
+  st.stage = 'building';
+  st.sentence = '';
+  st.votes = {};
+  (st as { phaseAt?: number }).phaseAt = Date.now();
+  (st as { turnSeq?: number }).turnSeq = ((st as { turnSeq?: number }).turnSeq ?? 0) + 1;
+  const fresh = (await db.gameRoom.update({ where: { id: room.id }, data: { stateJson: JSON.stringify(st), updatedAt: new Date() } })) as GameRoomRow;
+  await broadcastRoom(fresh, listNow, 'state');
+  return { room: fresh, ended: false };
+}
+
+// ---------- v4.9.113 骗子酒馆行动（扣牌 / 质疑 / 过 / 开枪 / 看门狗） ----------
   if (action === 'lbPlay' || action === 'lbChallenge' || action === 'lbPass' || action === 'lbPull' || action === 'lbTimeup') {
     if (room.kind !== 'liarbar' || room.status !== 'playing') return fail('状态不对');
     const st = safeParse<LbState>(room.stateJson, null as unknown as LbState);
@@ -1041,6 +1112,46 @@ export async function POST(req: NextRequest): Promise<Response> {
   }
 
   // ---------- v4.9.60 跳一跳回合制行动（跳格 / 出局上报 → 回合顺延） ----------
+  // v4.9.114 回合看门狗：45s 不跳 → 系统代跳一跳（约七成跳中；全员出局照常结算）
+  if (action === 'jjTimeup') {
+    if (room.kind !== 'jumpjump' || room.status !== 'playing') return fail('状态不对');
+    const st = safeParse<JjTurnState>(room.stateJson, null as unknown as JjTurnState);
+    if (!st || !Array.isArray(st.players)) return fail('回合态不存在');
+    const baseAt = st.phaseAt ?? room.updatedAt.getTime();
+    if (Date.now() - baseAt < 45_000 - 1500) return fail('还没到时间');
+    const actor = members.find((m) => m.id === st.turnRowId);
+    if (!actor) return fail('当前回合座位不在了');
+    const player = st.players.find((q) => q.rowId === actor.id);
+    if (!player || player.dead) return fail('已出局');
+    const hit = Math.random() < 0.72;
+    if (hit) {
+      player.blockIdx = Math.min(player.blockIdx + 1, player.blockIdx + 1);
+      player.score = player.score + 2 + Math.floor(Math.random() * 4);
+    } else {
+      player.dead = true;
+    }
+    await db.gameMember.update({ where: { id: actor.id }, data: { score: player.score, finished: !hit } }).catch(() => undefined);
+    const sortedNow = [...(await membersOf(room.id))].sort((a, b) => a.seat - b.seat);
+    const alive = sortedNow.filter((m) => !(st.players.find((q) => q.rowId === m.id)?.dead ?? true));
+    if (alive.length === 0) {
+      const ranking = [...sortedNow].sort((a, b) => b.score - a.score).map((m, i) => ({ memberId: m.id, name: m.name, score: m.score, rank: i + 1 }));
+      const ended = (await db.gameRoom.update({
+        where: { id: room.id },
+        data: { status: 'ended', stateJson: JSON.stringify(st), resultJson: JSON.stringify({ ranking, at: Date.now() }) },
+      })) as GameRoomRow;
+      await gameSysMsg(room.id, `本局结束，第一名 ${ranking[0]?.name ?? ''}（${ranking[0]?.score ?? 0} 分）`, gameRoomUserIds(sortedNow));
+      await broadcastRoom(ended, sortedNow, 'ended');
+      return ok({ timeout: true, ended: true, room: gameRoomView(ended, sortedNow, user.id) });
+    }
+    const afterMe = alive.find((m) => m.seat > actor.seat) ?? alive[0];
+    st.turnRowId = afterMe.id;
+    st.phaseAt = Date.now();
+    const fresh = (await db.gameRoom.update({ where: { id: room.id }, data: { stateJson: JSON.stringify(st), updatedAt: new Date() } })) as GameRoomRow;
+    await gameSysMsg(room.id, `${actor.name} 超时，系统替 TA 跳了一跳（${hit ? '跳中一格' : '摔了出去'}）`, gameRoomUserIds(sortedNow));
+    await broadcastRoom(fresh, sortedNow, 'state');
+    return ok({ timeout: true, room: gameRoomView(fresh, sortedNow, user.id) });
+  }
+
   if (action === 'jjJump') {
     if (room.kind !== 'jumpjump' || room.status !== 'playing') return fail('状态不对');
     const memberRowId = String(body.memberRowId ?? myMember?.id ?? '');
@@ -1082,6 +1193,7 @@ export async function POST(req: NextRequest): Promise<Response> {
     }
     const afterMe = alive.find((m) => m.seat > actor.seat) ?? alive[0];
     st.turnRowId = afterMe.id;
+    st.phaseAt = Date.now();
     const fresh = (await db.gameRoom.update({ where: { id: room.id }, data: { stateJson: JSON.stringify(st), updatedAt: new Date() } })) as GameRoomRow;
     await broadcastRoom(fresh, undefined, 'state');
     // v4.9.63 同上：响应带回最新房态（跳的人立刻看到回合切走，不等 SSE）
@@ -1976,11 +2088,34 @@ async function createMatchedRoom(kind: GameKind, userIds: string[]): Promise<Res
     // v4.9.113 骗子酒馆匹配成局：直接开桌（座位 0 先出牌）
     const sorted = [...members].sort((a, b) => a.seat - b.seat);
     patch.stateJson = JSON.stringify(lbInit(sorted.map((m) => m.id)));
+  } else if (kind === 'wordcards') {
+    // v4.9.114 根修：词卡匹配成局此前落进跳一跳房态（createMatchedRoom 漏 wordcards 分支）——
+    // 匹配的词卡房拿到的是 jj 回合态，客户端 wc 视图渲染不出来。补上正经 wc 初始态。
+    const sorted = [...members].sort((a, b) => a.seat - b.seat);
+    const deal = wcServerDeal();
+    const turnOrder = sorted.map((m) => m.id);
+    patch.stateJson = JSON.stringify({
+      round: 1,
+      totalTurns: turnOrder.length * 2,
+      builderRowId: turnOrder[0],
+      turnOrder,
+      hand: deal.hand,
+      targetIds: [],
+      targets: deal.targets,
+      stage: 'building',
+      sentence: '',
+      votes: {},
+      scores: Object.fromEntries(turnOrder.map((id) => [id, 0])),
+      made: [],
+      phaseAt: Date.now(),
+      turnSeq: 1,
+    } as WcStateLite);
   } else {
     // v4.9.60 跳一跳匹配成局也用回合制：座位 0 先跳
     const sorted = [...members].sort((a, b) => a.seat - b.seat);
     patch.stateJson = JSON.stringify({
       turnRowId: sorted[0]?.id ?? '',
+      phaseAt: Date.now(),
       players: sorted.map((m) => ({ rowId: m.id, blockIdx: 0, score: 0, dead: false })),
     });
   }

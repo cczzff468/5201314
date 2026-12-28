@@ -7,10 +7,11 @@
  * 全部游戏入口：五联机（跳一跳/斗地主/五子棋/你画我猜/谁是卧底）+ 海龟汤 + 成语接龙（内含词卡组句）
  * + 骗子酒馆；顶部首卡展示全局头像与在线状态。点卡直接 switchToApp。
  */
-import { useCallback, useState } from 'react';
-import { BookOpen, Brush, ChevronLeft, Gamepad2, Layers, PenLine, Skull, Soup, Spade, Target, Timer, Users, VenetianMask } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { BookOpen, Brush, ChevronLeft, Gamepad2, Layers, PenLine, Skull, Soup, Spade, Target, Timer, Trophy, Users, VenetianMask } from 'lucide-react';
 import { useUI, useSettings } from '@/lib/ios/store';
 import { soupAiReady } from '@/lib/games/turtlesoup';
+import { loadGameRecords, type GameRecord, type RecordGameKind } from '@/lib/games/records';
 
 interface GameEntry {
   id: string;
@@ -33,12 +34,42 @@ const GAMES: GameEntry[] = [
   { id: 'undercover', name: '谁是卧底', en: 'Undercover', desc: '描述投票揪卧底', tag: '联机 3人+', icon: VenetianMask, ring: '#703c8e' },
 ];
 
+/** 每张游戏卡对应的战绩 kind（成语接龙卡含词卡组句两种战绩） */
+const HUB_KINDS: Record<string, RecordGameKind[]> = {
+  liarbar: ['liarbar'],
+  turtlesoup: ['turtlesoup'],
+  idiom: ['idiom', 'wordcards'],
+  jumpjump: ['jumpjump'],
+  ddz: ['ddz'],
+  gomoku: ['gomoku'],
+  drawguess: ['drawguess'],
+  undercover: ['undercover'],
+};
+
+/** v4.9.114 机主令「游戏中心首页给每个游戏挂最近战绩角标」：近 3 局胜负 */
+function hubBadgeOf(items: GameRecord[], appId: string): { text: string; good: boolean } | null {
+  const kinds = HUB_KINDS[appId];
+  if (!kinds) return null;
+  const recent = items.filter((r) => kinds.includes(r.kind)).slice(-3);
+  if (recent.length === 0) return null;
+  const wins = recent.filter((r) => r.outcome === 'win').length;
+  const losses = recent.length - wins;
+  return { text: `近${recent.length}局 ${wins}胜${losses}负`, good: wins * 2 >= recent.length };
+}
+
 export default function GameHubApp() {
   const closeApp = useUI((s) => s.closeApp);
   const switchToApp = useUI((s) => s.switchToApp);
   const profile = useSettings((s) => s.profile);
   const [filter, setFilter] = useState<'all' | 'solo' | 'online'>('all');
+  const [records, setRecords] = useState<GameRecord[]>([]);
   const aiReady = soupAiReady();
+  useEffect(() => {
+    const refresh = (): void => setRecords(loadGameRecords());
+    refresh();
+    window.addEventListener('game-records-changed', refresh);
+    return () => window.removeEventListener('game-records-changed', refresh);
+  }, []);
 
   const list = GAMES.filter((g) => (filter === 'all' ? true : filter === 'solo' ? !g.tag.includes('联机') || g.id === 'idiom' : g.tag.includes('联机')));
   const open = useCallback((id: string) => { switchToApp(id as Parameters<typeof switchToApp>[0]); }, [switchToApp]);
@@ -96,6 +127,18 @@ export default function GameHubApp() {
                 <span className="mt-2.5 text-[14.5px] font-black">{g.name}</span>
                 <span className="text-[9.5px] font-bold uppercase tracking-wide text-[#2b2620]/35">{g.en}</span>
                 <span className="mt-1 text-[11px] font-bold text-[#2b2620]/55">{g.desc}</span>
+                {(() => {
+                  const badge = hubBadgeOf(records, g.id);
+                  if (!badge) return null;
+                  return (
+                    <span
+                      data-testid={`hub-badge-${g.id}`}
+                      className={`mt-1.5 inline-flex w-fit items-center gap-1 rounded-full px-2 py-[2px] text-[9.5px] font-black ring-1 ${badge.good ? 'bg-[#3f9e7a]/12 text-[#2e7d4f] ring-[#3f9e7a]/35' : 'bg-[#3d3d43]/8 text-[#6d7379] ring-black/10'}`}
+                    >
+                      <Trophy className="h-2.5 w-2.5" strokeWidth={2.6} />{badge.text}
+                    </span>
+                  );
+                })()}
               </button>
             );
           })}
