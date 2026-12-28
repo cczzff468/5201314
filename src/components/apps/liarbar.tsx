@@ -400,8 +400,9 @@ export default function LiarBarApp() {
     } catch { return ''; }
   }, [profile.name]);
 
-  /** AI 按人设冒一句话（LLM 失败回落罐头）——进气泡 + 聊天记录 */
-  const aiSay = useCallback(async (p: { me?: boolean; name: string; avatar?: string | null; contact?: ContactRecord }, event: string, fallback: string): Promise<string> => {
+  /** AI 按人设冒一句话（机主令 v4.9.115「删罐头：根据人设记忆上下文和内容来说话」）——
+   *  只走 LLM 人设提示词；LLM 挂了/没配 API 返回空串＝沉默，不再播罐头台词 */
+  const aiSay = useCallback(async (p: { me?: boolean; name: string; avatar?: string | null; contact?: ContactRecord }, event: string): Promise<string> => {
     if (aiReady && p.contact) {
       try {
         const out = await callSoupLlm([
@@ -409,9 +410,9 @@ export default function LiarBarApp() {
           { role: 'user', content: '说话' },
         ]);
         if (out && out.trim()) return out.trim().slice(0, 24);
-      } catch { /* 回落 */ }
+      } catch { /* 沉默 */ }
     }
-    return fallback;
+    return '';
   }, [aiReady, personaPromptOf]);
 
   // ================= 联机对战 =================
@@ -454,6 +455,25 @@ export default function LiarBarApp() {
       }
     }
   }, [lbRoom, lbChat]);
+
+  // v4.9.115 断线自愈：15s 轻量轮询兜底 + 回到页面（切后台回来/断网恢复）立刻拉权威房态
+  // ——原来全靠 SSE，断线重连后要等下一次动作才刷新
+  const lbResyncRef = useRef(false);
+  useEffect(() => {
+    if (!lbRoom || lbRoom.status !== 'playing') return;
+    const resync = (): void => {
+      if (lbResyncRef.current) return;
+      lbResyncRef.current = true;
+      void onlineApi.game()
+        .then((r) => { if (r.room?.id === lbRoom.id) useOnline.getState().setGameRoom(r.room); })
+        .catch(() => undefined)
+        .finally(() => { lbResyncRef.current = false; });
+    };
+    const iv = window.setInterval(resync, 15_000);
+    const onVis = (): void => { if (document.visibilityState === 'visible') resync(); };
+    document.addEventListener('visibilitychange', onVis);
+    return () => { window.clearInterval(iv); document.removeEventListener('visibilitychange', onVis); };
+  }, [lbRoom?.id, lbRoom?.status]);
 
   // 房间回合切换时清空我的选牌
   const roomRoundKey = lbRoom ? `${lbRoom.id}-${lb?.round ?? 0}-${lb?.turnSeq ?? 0}` : '';
@@ -876,7 +896,7 @@ interface LocalGameProps {
   setPicked: (v: string[]) => void;
   profile: { name?: string | null; avatar?: string | null };
   aiReady: boolean;
-  aiSay: (p: { me?: boolean; name: string; avatar?: string | null; contact?: ContactRecord }, event: string, fallback: string) => Promise<string>;
+  aiSay: (p: { me?: boolean; name: string; avatar?: string | null; contact?: ContactRecord }, event: string) => Promise<string>;
   personaPromptOf: (p: { contact?: ContactRecord }) => string;
   gate: () => boolean;
   showToast: (m: string) => void;
@@ -1043,10 +1063,11 @@ function LocalGame(p: LocalGameProps) {
       hapticCard();
       showToast(`咔哒——空仓！第 ${chamberNo}/6 膛，${pl.me ? '你' : pl.name} 继续`);
     }
-    const line = await aiSay(pl, fired ? 'TA 判错朝自己开枪，砰的一声中弹出局' : 'TA 判错朝自己开枪，咔哒一声空仓逃过一劫',
-      (fired ? ['命运如此…', '这把认了', '酒还没喝完呢…'] : ['哈！没弹！', '命硬得很', '接着来！'])[randInt(3)]);
-    setTalks((t) => ({ ...t, [idx]: { name: pl.name, text: line, at: Date.now() } }));
-    setChat((c) => [...c, { id: `l${Date.now()}`, name: pl.name, text: line }]);
+    const line = await aiSay(pl, fired ? 'TA 判错朝自己开枪，砰的一声中弹出局' : 'TA 判错朝自己开枪，咔哒一声空仓逃过一劫');
+    if (line) {
+      setTalks((t) => ({ ...t, [idx]: { name: pl.name, text: line, at: Date.now() } }));
+      setChat((c) => [...c, { id: `l${Date.now()}`, name: pl.name, text: line }]);
+    }
     await sleep(1500);
     if (settleIfOver()) return;
     // 新一轮从对决赢家说起
@@ -1080,10 +1101,11 @@ function LocalGame(p: LocalGameProps) {
     showToast(lied ? `有假牌！${players[byIdx].name} 朝自己开一枪` : `全是真牌！${players[challengerIdx].me ? '你' : players[challengerIdx].name} 朝自己开一枪`);
     // 出牌者按人设冒话（被抓包/被冤枉）
     const speaker = players[byIdx];
-    const line = await aiSay(speaker, lied ? `TA 扣的牌（${cards.map(cardName).join(' ')}）被质疑翻牌，有假牌，TA 要朝自己开一枪` : `TA 的牌（${cards.map(cardName).join(' ')}）被冤枉质疑，全是真牌，质疑者要朝自己开一枪`,
-      (lied ? ['哎呀被你抓到了…', '就差一点点！', '这枪我认了'] : ['看吧，全是真的！', '冤枉好人！', '轮到你开枪咯~'])[randInt(3)]);
-    setTalks((t) => ({ ...t, [byIdx]: { name: speaker.name, text: line, at: Date.now() } }));
-    setChat((c) => [...c, { id: `l${Date.now()}`, name: speaker.name, text: line }]);
+    const line = await aiSay(speaker, lied ? `TA 扣的牌（${cards.map(cardName).join(' ')}）被质疑翻牌，有假牌，TA 要朝自己开一枪` : `TA 的牌（${cards.map(cardName).join(' ')}）被冤枉质疑，全是真牌，质疑者要朝自己开一枪`);
+    if (line) {
+      setTalks((t) => ({ ...t, [byIdx]: { name: speaker.name, text: line, at: Date.now() } }));
+      setChat((c) => [...c, { id: `l${Date.now()}`, name: speaker.name, text: line }]);
+    }
     sndWcScore(gate);
   }, [players, aiSay, gate, showToast]);
 
@@ -1247,9 +1269,11 @@ function LocalGame(p: LocalGameProps) {
     const aiIdx = alive[randInt(alive.length)];
     void (async () => {
       await sleep(700 + Math.random() * 700);
-      const line = await aiSay(players[aiIdx], `牌桌上机主对大家说：「${text}」`, ['就你想赢？', '少来这套', '看我这一把的'][randInt(3)]);
-      setTalks((t) => ({ ...t, [aiIdx]: { name: players[aiIdx].name, text: line, at: Date.now() } }));
-      setChat((c) => [...c, { id: `l${Date.now()}`, name: players[aiIdx].name, text: line }]);
+      const line = await aiSay(players[aiIdx], `牌桌上机主对大家说：「${text}」`);
+      if (line) {
+        setTalks((t) => ({ ...t, [aiIdx]: { name: players[aiIdx].name, text: line, at: Date.now() } }));
+        setChat((c) => [...c, { id: `l${Date.now()}`, name: players[aiIdx].name, text: line }]);
+      }
     })();
   }, [chatInput, players, aiSay, aliveArr]);
 

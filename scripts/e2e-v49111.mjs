@@ -198,13 +198,13 @@ async function runLbOnline() {
     t('联机我扣牌出牌成功', played);
     // 打完整局：轮到我出牌/质疑/开枪/过就自动操作；AI 归属代跑 + 看门狗兜底
     let ended = false;
-    for (let i = 0; i < 340 && !ended; i++) {
+    for (let i = 0; i < 460 && !ended; i++) {
       ended = (await page.getByText('你活到了最后！').count()) + (await page.getByText('酒馆落幕').count()) > 0;
       if (!ended) {
         const pull = page.getByTestId('lb-pull');
         if ((await pull.count()) > 0 && await pull.isVisible()) await pull.click().catch(() => {});
         const chal = page.getByTestId('lb-challenge');
-        if ((await chal.count()) > 0 && await chal.isEnabled() && Math.random() < 0.5) await chal.click().catch(() => {});
+        if ((await chal.count()) > 0 && await chal.isEnabled() && Math.random() < 0.8) await chal.click().catch(() => {});
         const card = page.getByTestId('lb-card-0');
         if ((await card.count()) > 0 && await card.isEnabled()) {
           await card.click().catch(() => {});

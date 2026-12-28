@@ -5655,3 +5655,12 @@ Task: 「4. 词卡/跳一跳联机没有回合看门狗 5. 断线自愈不齐（
 - 【APK 重打（机主令 6）】android-shell versionCode 111→125 / versionName 4.8.1→4.9.114（app-version APP_VERSION_CODE 同步 125）；scripts/build-apk.sh 全工具链重打（JDK21+Android SDK 下载+cap sync+gradle debug 包），产物 public/Cove.apk 机主手机覆盖安装即带近三轮全部新功能。
 - [验证] tsc（lbcheck 全量）0 错 + eslint 0 错；e2e-v49111 全套 47 PASS / 0 FAIL：lblocal 11（+结算统计行）lbonline 9（+排名统计行；蓄势后整局变慢循环上限 220→340）wconline 7 yearcard 11（+游戏中心角标三断言：骗子酒馆角标在/文案近3局2胜1负/无战绩无角标）persona 9；中途修 e2e 三件：年度卡弹层先收起再退主屏、grep && 链空匹配中断补丁静默丢失、lbonline 蓄势延时放宽。
 - [commit] feat(v4.9.114)
+
+## v4.9.115（机主令两项：AI 冒话删罐头只走人设记忆 + 断线即时恢复）
+
+Task: 「4. AI 冒话罐头池扩容——把这个删除，AI 根据人设记忆上下文和内容来（说话） 6. 断线即时恢复：词卡/骗子酒馆现在是 15 秒轮询兜底，可加回到页面立刻拉一次房态（现在切后台再回来最多要等 15 秒才刷新）」。
+
+- 【AI 冒话去罐头（机主令 4 变体：不扩容、直接删）】跳一跳 jjAiSay / 五子棋 gmAiSay：删 pickTableTalk 罐头回落——只走 gameAiChatReply（人设七要素+记忆库召回+世界书+牌局语境），LLM 挂了/没配 API 宁可沉默不说话；骗子酒馆单机 aiSay 同口径（删三组罐头数组，返回空串＝不冒话，三处调用点加空串守卫：pressTrigger/resolveChallenge/sendChat）。draw-guess/truth-dare/ddz 的既有 pickTableTalk 插话为 v4.9.51~66 原生设计，不在本轮口径内不动。
+- 【断线即时恢复（机主令 6）】visibilitychange 监听：词卡/骗子酒馆联机房在「回到页面（document.visibilityState=visible）」那一刻立刻拉一次权威房态（resync 防重锁防抖）；骗子酒馆顺带补上 15s 轻量轮询兜底（v4.9.114 worklog 说它靠 SSE 不需要轮询——实测切后台回来还是要等动作，一并补齐），词卡轮询与 visibility 共用同一 resync。
+- [验证] tsc（lbcheck 全量）0 错 + eslint 4 改动文件 0 错；e2e-v49111 全套 49 PASS / 0 FAIL：lbonline 蓄势节奏后整局更长（实测库里 status=ended 但晚于断言窗口）——循环上限 340→460 + 我的质疑率 50%→80% 加速对决，单段复跑 9/9 绿后全套连跑通过。
+- [commit] feat(v4.9.115)

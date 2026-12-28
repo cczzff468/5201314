@@ -38,7 +38,7 @@ import { onlineDisplayName } from '@/lib/online/remarks';
 import { useUI } from '@/lib/ios/store';
 import { genSequence, scoreFor, type JjSequence } from '@/lib/games/jumpjump';
 import { JumpJump3D, type JjPlayerRender, type Jump3dScoreInfo } from '@/lib/games/jumpjump3d';
-import { gameAiChatReply, gameJjProfile, gameMemoryWrite, pickTableTalk, type JjProfile } from '@/lib/games/game-ai';
+import { gameAiChatReply, gameJjProfile, gameMemoryWrite, type JjProfile } from '@/lib/games/game-ai';
 import { recordGameResult, gameSoundAllOn } from '@/lib/games/records';
 import { useMyGlobalIdentity } from '@/lib/games/identity';
 import { appendLocalGameCard } from '@/lib/games/game-invite';
@@ -733,8 +733,9 @@ function InviteSheet({ room, onClose, onToast }: {
 }
 
 // ---------------- 游戏画布（v4.9.60：引擎多棋子 + 外部回合同步驱动） ----------------
-/** v4.9.112 牌桌动态冒话节流（每位 AI 20s 冷却——摔死必说、大连击五成概率；
- *  LLM 挂了回落罐头台词——没配 API 也有牌友感） */
+/** v4.9.115 牌桌动态冒话节流（每位 AI 20s 冷却——摔死必说、大连击五成概率）。
+ *  机主令「删罐头：AI 根据人设记忆上下文和内容来说话」——只走 LLM（人设+记忆+牌局语境），
+ *  LLM 挂了/没配 API 宁可沉默，不再播罐头台词。 */
 const jjTalkAtRef = new Map<string, number>();
 async function jjAiSay(room: GameRoomView, actor: GameMemberView, event: string, kind: '摔死' | '连击'): Promise<void> {
   const now = Date.now();
@@ -755,7 +756,7 @@ async function jjAiSay(room: GameRoomView, actor: GameMemberView, event: string,
       },
       { replyCount: 1 },
     );
-    const line = segs.length > 0 ? segs[0].slice(0, 40) : pickTableTalk(kind === '摔死' ? 'died' : 'perfect');
+    const line = segs.length > 0 ? segs[0].slice(0, 40) : '';
     if (line) {
       const res = await onlineApi.gameChatSendAi(room.id, actor.id, 'text', line);
       useOnline.getState().appendMsg(res.message);

@@ -565,15 +565,23 @@ export default function WordCardsGameView({ onExit }: { onExit: () => void }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wcRoom, wcState]);
 
-  // ---------- v4.9.114 断线自愈兜底（对齐跳一跳/五子棋）：15s 轻量轮询拉权威房态 ----------
+  // ---------- v4.9.114 断线自愈兜底（对齐跳一跳/五子棋）：15s 轻量轮询拉权威房态；
+  //  v4.9.115 加「回到页面立刻拉一次」——切后台回来/断网恢复不再干等下一个轮询tick ----------
+  const wcResyncRef = useRef(false);
   useEffect(() => {
     if (!wcRoom || wcRoom.status !== 'playing') return;
-    const iv = window.setInterval(() => {
+    const resync = (): void => {
+      if (wcResyncRef.current) return;
+      wcResyncRef.current = true;
       void onlineApi.game()
         .then((r) => { if (r.room?.id === wcRoom.id) useOnline.getState().setGameRoom(r.room); })
-        .catch(() => undefined);
-    }, 15_000);
-    return () => window.clearInterval(iv);
+        .catch(() => undefined)
+        .finally(() => { wcResyncRef.current = false; });
+    };
+    const iv = window.setInterval(resync, 15_000);
+    const onVis = (): void => { if (document.visibilityState === 'visible') resync(); };
+    document.addEventListener('visibilitychange', onVis);
+    return () => { window.clearInterval(iv); document.removeEventListener('visibilitychange', onVis); };
   }, [wcRoom?.id, wcRoom?.status]);
 
   // ---------- v4.9.111 机主令「词卡联机 AI 补位」：我的 AI 座位按人设代跑 ----------

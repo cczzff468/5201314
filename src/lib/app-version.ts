@@ -11,7 +11,7 @@
  */
 
 /** 当前最新版本（纯网页热更时与 APK versionName 可短暂不同步，下次重打 APK 对齐） */
-export const APP_VERSION = '4.9.114';
+export const APP_VERSION = '4.9.115';
 /** 版本号数字（与 android-shell versionCode 保持一致；覆盖安装要求只增不减；纯网页热更不动） */
 export const APP_VERSION_CODE = 125;
 
@@ -24,6 +24,15 @@ export interface AppReleaseNote {
 
 /** 版本历史（新→旧；设置 › APP 更新 页渲染，最新一条即当前版本） */
 export const APP_RELEASE_NOTES: AppReleaseNote[] = [
+  {
+    version: '4.9.115',
+    date: '2026-12-28',
+    items: [
+      '【AI 冒话去罐头】机主令「删罐头台词：AI 根据人设记忆上下文和内容来说话」——跳一跳/五子棋/骗子酒馆的 AI 牌桌发言只走人设+记忆 LLM，生成不了就宁可沉默，不再播预写台词',
+      '【断线即时恢复】词卡/骗子酒馆：切后台回来或断网恢复的那一刻立刻拉一次最新牌局（原来要等最多 15 秒轮询）；骗子酒馆顺带补上 15 秒轮询兜底',
+      '公网预览站修复白屏（CSS 静态资源此前没打进包，页面变纯文字）',
+    ],
+  },
   {
     version: '4.9.114',
     date: '2026-12-28',

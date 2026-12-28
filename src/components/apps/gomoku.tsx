@@ -38,7 +38,7 @@ import { useMyGlobalIdentity } from '@/lib/games/identity';
 import { recordGameResult, gameSoundAllOn } from '@/lib/games/records';
 import { GM_LEVEL_NAMES, type GmLevel } from '@/lib/games/gomoku-levels';
 import { appendLocalGameCard } from '@/lib/games/game-invite';
-import { gameAiChatReply, gameGmStyle, pickTableTalk } from '@/lib/games/game-ai';
+import { gameAiChatReply, gameGmStyle } from '@/lib/games/game-ai';
 // v4.9.65 共享游戏音频引擎：沉静木韵 BGM（'gm'）+ 落子/胜利/惜败触感
 import { bindBgm, gmBgmFlag, hapticJump, hapticStone, hapticWin } from '@/lib/games/game-audio';
 
@@ -1072,8 +1072,9 @@ function InviteSheet({ room, onClose, onToast }: {
 }
 
 // ---------------- 联机对局（双人房态权威渲染 + AI 代跑看门狗） ----------------
-/** v4.9.112 牌桌动态冒话节流（每位 AI 25s 冷却——三成概率说一句，终局必说；
- *  LLM 挂了回落罐头台词——没配 API 也有牌友感） */
+/** v4.9.115 牌桌动态冒话节流（每位 AI 25s 冷却——三成概率说一句，终局必说）。
+ *  机主令「删罐头：AI 根据人设记忆上下文和内容来说话」——只走 LLM（人设+记忆+棋局语境），
+ *  LLM 挂了/没配 API 宁可沉默，不再播罐头台词。 */
 const gmTalkAtRef = new Map<string, number>();
 async function gmAiSay(room: GameRoomView, actor: GameMemberView, event: string, force = false): Promise<void> {
   const now = Date.now();
@@ -1096,8 +1097,7 @@ async function gmAiSay(room: GameRoomView, actor: GameMemberView, event: string,
       },
       { replyCount: 1 },
     );
-    const fallbackKind: 'gmWin' | 'gmLose' | 'gmBlocked' = event.includes('赢了') ? 'gmWin' : event.includes('输了') ? 'gmLose' : 'gmBlocked';
-    const line = segs.length > 0 ? segs[0].slice(0, 40) : pickTableTalk(fallbackKind);
+    const line = segs.length > 0 ? segs[0].slice(0, 40) : '';
     if (line) {
       const res = await onlineApi.gameChatSendAi(room.id, actor.id, 'text', line);
       useOnline.getState().appendMsg(res.message);
