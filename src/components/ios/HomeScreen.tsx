@@ -399,7 +399,7 @@ const GRID_GAP_Y = 16;
  *  v9 = widgets-7 的四个新小组件（iCity/日历/表盘时钟/拍立得）改为默认收起不上屏
  *  （用户要求：新添加的小组件不显示；需要时从「+」画廊或主题 App「小组件」界面一键找回）；
  *  世界书 App 纳入第 3 页默认排布；日记/一起听/对话气泡/黑胶/iCity/表盘时钟/拍立得均默认收起 */
-const LAYOUT_VERSION = 14;
+const LAYOUT_VERSION = 15;
 /** 第 1 页 App（用户指定顺序；时钟/天气小组件在其上方；App Store 已移至第 3 页——仍是已移除 App 的唯一恢复入口） */
 const PAGE1_APP_IDS: AppId[] = ['weather', 'themes', 'browser', 'notes', 'camera', 'photos', 'files', 'calculator'];
 /** 第 2 页 App（用户指定顺序；信息卡片/气泡小组件在其上方；音乐/微信移至第 3 页） */
@@ -418,6 +418,9 @@ const GAME_FOLDER_ID = 'gcenter';
 const GAME_FOLDER_NAME = '游戏中心';
 /** 收进游戏中心文件夹的七款游戏（五联机 + 海龟汤 + 成语接龙） */
 const GAME_FOLDER_APPS: AppId[] = ['jumpjump', 'ddz', 'gomoku', 'drawguess', 'undercover', 'turtlesoup', 'idiom'];
+/** v4.9.116 机主令「主界面游戏图标全删，只留游戏中心」：这些 App 的图标永不上主屏
+ *  （入口都在游戏中心 App 里）——迁移剥除存量 tile + sanitize 缺失 App 补位跳过 */
+const GAME_HUB_ONLY_APPS: AppId[] = [...GAME_FOLDER_APPS, 'liarbar', 'gamerecord'];
 /** 其余小组件（默认收起不显示：写入 hidden，需要时从「+」画廊/主题小组件页找回；
  *  网易云小组件自 v6 起默认上屏第 3 页，不再收起；
  *  v9 起 widgets-7 的四个新小组件 iCity/表盘时钟/拍立得也默认收起——用户要求新添加的小组件不显示；
@@ -637,6 +640,23 @@ function sanitizeLayout(raw: unknown): HomeLayout {
     }
     r.pages = pages;
     r.v = 14;
+  }
+
+  // v4.9.116 机主令「主界面游戏图标全删，只留游戏中心」：v14 剥过一轮，但 sanitize
+  // 的「缺失 App 补位」又把游戏图标塞回去了——本迁移再剥一次，且补位从此跳过游戏
+  // （GAME_HUB_ONLY_APPS 只从游戏中心进）
+  if ((r.v as number) < 15) {
+    const pages = (r.pages as unknown[][]).map((pg) => (Array.isArray(pg) ? [...pg] : [])) as unknown[][];
+    for (const pg of pages) {
+      for (let ti = pg.length - 1; ti >= 0; ti--) {
+        const o = pg[ti] as { kind?: unknown; id?: unknown };
+        if (o && typeof o === 'object' && o.kind === 'app' && typeof o.id === 'string' && (GAME_HUB_ONLY_APPS as string[]).includes(o.id)) {
+          pg.splice(ti, 1);
+        }
+      }
+    }
+    r.pages = pages;
+    r.v = 15;
   }
   if (layoutVer < LAYOUT_VERSION && !(typeof r.v === 'number' && r.v >= LAYOUT_VERSION)) {
     const merged = new Set([...def.hidden, ...hidden]);
@@ -889,8 +909,9 @@ function sanitizeLayout(raw: unknown): HomeLayout {
   }
 
   // 缺失的 App：从末尾往前找还有容量的页补入，都满了就开新页（同样受 6 行封顶约束）
+  // v4.9.116 机主令：游戏 App 永不上主屏（入口在游戏中心）——补位跳过
   for (const id of allIds) {
-    if (hidden.has(id) || placed.has(id)) continue;
+    if (hidden.has(id) || placed.has(id) || (GAME_HUB_ONLY_APPS as string[]).includes(id)) continue;
     let target = -1;
     for (let i = pages.length - 1; i >= 0; i--) {
       if (pageHasRoom(pages[i], [{ kind: 'app', id: id as AppId }])) {

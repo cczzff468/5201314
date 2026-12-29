@@ -263,14 +263,24 @@ export default function AuthScreen() {
   /** 注册头像 dataURL（256×256 JPEG，注册成功后写入 settings.profile） */
   const [regAvatar, setRegAvatar] = useState('');
   const avatarInputRef = useRef<HTMLInputElement>(null);
-  /** 相册选图 → dataURL；失败 toast 提示（管线与微信/QQ 换头像同源） */
+  /** 相册选图 → dataURL；失败 toast 提示（管线与微信/QQ 换头像同源）。
+   *  v4.9.116 机主令「登录界面添加头像和名字，头像从手机上传」：登录视图也直传——
+   *  选中即刻落 settings.profile（全局头像即时换），注册视图仍走 regAvatar 成功后落。 */
   const onPickAvatar = async (file?: File) => {
     if (!file) return;
     try {
-      setRegAvatar(await fileToAvatarDataUrl(file));
+      const dataUrl = await fileToAvatarDataUrl(file);
+      if (mode === 'register') setRegAvatar(dataUrl);
+      else useSettings.getState().setProfile({ avatar: dataUrl });
     } catch {
       toast.error('图片处理失败');
     }
+  };
+  /** v4.9.116 登录视图的名字行草稿（随输随存 settings.profile，全局名字即时生效） */
+  const [nameDraft, setNameDraft] = useState(profile.name ?? '');
+  const onNameDraft = (v: string): void => {
+    setNameDraft(v);
+    useSettings.getState().setProfile({ name: v.trim() || '' });
   };
   /** 注册成功后把头像/用户名落进 settings.profile（setProfile 为 patch 合并，只带上要改的字段） */
   const commitRegistrationProfile = () => {
@@ -616,13 +626,21 @@ export default function AuthScreen() {
                 </span>
               </button>
             ) : (
-              <div className="relative flex h-[58px] w-[58px] shrink-0 items-center justify-center overflow-hidden rounded-full bg-black/[0.06] ring-[0.5px] ring-black/10 dark:bg-white/10 dark:ring-white/15">
+              <button
+                type="button"
+                aria-label="上传我的头像"
+                onClick={() => avatarInputRef.current?.click()}
+                className="relative flex h-[58px] w-[58px] shrink-0 items-center justify-center overflow-hidden rounded-full bg-black/[0.06] ring-[0.5px] ring-black/10 transition-transform duration-150 active:scale-95 dark:bg-white/10 dark:ring-white/15"
+              >
                 {profile.avatar ? (
                   <img src={profile.avatar} alt="账号头像" className="h-full w-full object-cover" />
                 ) : (
                   <User className="h-5 w-5 text-black/30 dark:text-white/35" strokeWidth={1.8} />
                 )}
-              </div>
+                <span className="absolute inset-0 flex items-end justify-center bg-gradient-to-t from-black/35 to-transparent pb-0.5">
+                  <Camera className="h-3.5 w-3.5 text-white" />
+                </span>
+              </button>
             )}
             {/* v4.9.29 机主令「把名字变成账号」：登录/忘记密码视图只留一行账号实时预览
                 （空态灰字「账号」占位；「输入账号（邮箱或用户名）」「登录后显示名字」已删）；
@@ -645,6 +663,16 @@ export default function AuthScreen() {
                 <div className="truncate text-[13px] font-medium leading-tight tracking-[0.3em] text-black/30 dark:text-white/30" data-testid="auth-account-preview">
                   账号
                 </div>
+              )}
+              {mode === 'login' && (
+                <input
+                  value={nameDraft}
+                  onChange={(e) => onNameDraft(e.target.value)}
+                  maxLength={20}
+                  placeholder="我的名字"
+                  aria-label="我的名字"
+                  className="mt-1 w-36 border-b border-black/10 bg-transparent pb-0.5 text-center text-[13px] font-semibold leading-tight text-zinc-900 outline-none transition-colors placeholder:font-normal placeholder:text-black/25 focus:border-black/40 dark:border-white/15 dark:text-white dark:placeholder:text-white/25 dark:focus:border-white/40"
+                />
               )}
             </div>
           </div>

@@ -5664,3 +5664,15 @@ Task: 「4. AI 冒话罐头池扩容——把这个删除，AI 根据人设记�
 - 【断线即时恢复（机主令 6）】visibilitychange 监听：词卡/骗子酒馆联机房在「回到页面（document.visibilityState=visible）」那一刻立刻拉一次权威房态（resync 防重锁防抖）；骗子酒馆顺带补上 15s 轻量轮询兜底（v4.9.114 worklog 说它靠 SSE 不需要轮询——实测切后台回来还是要等动作，一并补齐），词卡轮询与 visibility 共用同一 resync。
 - [验证] tsc（lbcheck 全量）0 错 + eslint 4 改动文件 0 错；e2e-v49111 全套 49 PASS / 0 FAIL：lbonline 蓄势节奏后整局更长（实测库里 status=ended 但晚于断言窗口）——循环上限 340→460 + 我的质疑率 50%→80% 加速对决，单段复跑 9/9 绿后全套连跑通过。
 - [commit] feat(v4.9.115)
+
+## v4.9.116（机主令五连：公网登录500根修 + 登录页头像名字 + 查手机新图标 + MCP退役 + 主屏只留游戏中心）
+
+Task: 「为什么我登不上超级管理员账号，显示操作失败请稍后重试；登录界面再美化，添加头像和名字，头像从手机上传；查手机图标换成我发的图；把 MCP 功能删除；主界面上面的游戏图标删除只留游戏中心」。
+
+- 【公网登录 500 根修（两层叠加根因）】① 部署打包器 listStage 的 realpath 去重逻辑：standalone 构建在 .next/node_modules 里放了两个符号链接（@prisma/client-哈希、sharp-哈希指向 node_modules 正主）——打包器跟随链接后按真实路径去重，把正主 node_modules/@prisma 与 node_modules/sharp 当"重复"跳过 → 云端缺包 → 所有走库的 API 全 500 空响应（本地同包跑得好好的）。修法：stage 组装时把两个符号链接替换成实体拷贝（rm 链接 + cp -rL 源）。② 我此前打的 lib/libcrypto.so.3 需要 GLIBC_2.38、云端 Debian12 只有 2.36 → Prisma 引擎加载失败；删除自带 lib 用云端系统库即可。全链用 /api/health/debug 探针（逐步跑 db.raw/auth.ensure/登录）在云端实证：修复前全 FAIL → 修复后全 OK + 超管登录 200。探针保留为部署后验收口。
+- 【登录界面（机主令）】登录视图头像从只读改为可点按上传（onPickAvatar 分流：注册走 regAvatar、登录直落 settings.profile 全局即时生效）；头像下新增「我的名字」输入行（随输随存 settings.profile.name，全局名字即时跟）；注册视图不变。
+- 【查手机图标】public/icons/phonepeek.png 替换为机主上传的「安心查找：手机定位找人位置共享查找情侣家人好友」512×512 RGBA 原图（registry 本就引用该路径，深色变体已废弃无需处理）。
+- 【MCP 退役（机主令「把 MPC 功能删除」）】界面全下线：registry 独立 App 条目/懒加载映射/AppId 类型联合、设置页入口卡（settings-mcp-entry）与 McpAppTransitionPage 深链、appstore TAGLINES/CATEGORY/分组、PhonePeekApp Spotlight 名单全部移除；mcp-app.tsx/settings/mcp.tsx/mcp 图标文件删除。**底层保留**：lib/ios/mcp-*（phone-tools 的 TA 工具链）与 mcp-card-bubble/mcp-icon（聊天里 TA 用工具的结果卡）——「TA 用工具」能力不受影响，只是 MCP 不再以任何独立功能的面貌出现。
+- 【主屏只留游戏中心（根修补位逻辑）】v4.9.110 的 v14 迁移剥过游戏图标，但 sanitize「缺失 App 补位」把游戏又塞回主屏——新增 GAME_HUB_ONLY_APPS（七款文件夹游戏+骗子酒馆+战绩中心）：LAYOUT_VERSION 15 迁移剥除存量 tile + 补位循环永久跳过（这些 App 的唯一入口=游戏中心 App）。
+- [验证] tsc（lbcheck 全量）0 错 + eslint 改动文件 0 错；e2e-v49111 全套 47 PASS / 0 FAIL 无回归（登录页/主屏改动走 tsc+目检，游戏中心入口在 yearcard 段天然覆盖）；公网站实测 /api/health/debug 全 OK + 超管登录 200 + CSS 200。
+- [commit] feat(v4.9.116)

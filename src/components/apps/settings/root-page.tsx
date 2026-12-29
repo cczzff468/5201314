@@ -71,8 +71,6 @@ import { ownerRealName } from '@/lib/ios/contacts-store';
 // v1.9.38 AI 动手能力恒开（开关全部下线）：这里只保留动手范围的读写
 import { getAiActionTarget } from '@/lib/ios/device-autonomy';
 // v2.7 MCP 应用入口（机主令「MCP 完善行动」）：主列表显示开启数徽标
-import { MCP_APPS } from '@/lib/ios/mcp-registry';
-import { allMcpStates } from '@/lib/ios/mcp-state';
 
 // C1 语音唤起智能体（v1.9.3 独立设置页：唤醒名 / 悬浮球 / 连续监听）
 import {
@@ -236,7 +234,6 @@ export function RootPage({ onOpen }: { onOpen: (page: Page) => void }) {
   const q = search.trim().toLowerCase();
   const match = (label: string): boolean => !q || label.toLowerCase().includes(q);
   // v2.7 MCP 开启数（主列表徽标；纯客户端读取，设置 App 挂载即用户交互后）
-  const mcpOnCount = allMcpStates().filter((s) => s.on).length;
   const showProfileCard = match('账号管理');
   const showLock = match('锁屏与密码');
   const showAiService =
@@ -575,24 +572,6 @@ export function RootPage({ onOpen }: { onOpen: (page: Page) => void }) {
         <>
         <div className="mb-2 mt-6 px-8 text-[13px] text-zinc-500">AI 感知与操控</div>
         <div className="mx-4 divide-y divide-black/[0.05] overflow-hidden rounded-[24px] bg-white/[0.66] shadow-[0_2px_8px_rgba(24,24,27,0.03),0_14px_44px_rgba(24,24,27,0.07),inset_0_1px_0_rgba(255,255,255,0.55)] ring-1 ring-white/40 backdrop-blur-2xl">
-          {match('MCP') && (
-          <button
-            type="button"
-            data-testid="settings-mcp-entry"
-            onClick={() => useUI.getState().switchToApp('mcp')}
-            className="flex min-h-[52px] w-full items-center gap-3 px-4 py-2 text-left transition-colors active:bg-black/[0.05]"
-          >
-            <RowIcon icon={Unplug} tone={TONE_PURPLE} />
-            <span className="min-w-0 flex-1">
-              <span className="block truncate text-[16px]">MCP</span>
-              <span className="mt-0.5 block truncate text-[12px] text-zinc-500">已升级为独立 App · 高德/瑞幸/滴滴/小红书/B站/天气/热搜/快递…</span>
-            </span>
-            <span className="max-w-[50%] shrink-0 truncate text-[15px] text-zinc-500">
-              {mcpOnCount}/{MCP_APPS.length} 已开启
-            </span>
-            <ChevronRight className="h-5 w-5 shrink-0 text-zinc-500/60" />
-          </button>
-          )}
           {match('权限给予') && (
           <button
             type="button"

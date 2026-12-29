@@ -220,7 +220,6 @@ const TA_HIDDEN_APPS = new Set<AppId>([
   'memory', // 记忆库
   'appstore', // App Store
   'review', // 审核
-  'mcp', // MCP
   'phonepeek', // 查手机
   'cottage', // 拾光小屋（v4.9.91 机主令；愿望清单/战绩已从 App 注册表整个退役，无需在此隐藏）
 ]);

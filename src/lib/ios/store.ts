@@ -2334,7 +2334,7 @@ export type AppId =
   | 'cottage'
   | 'forum'
   | 'reading'
-  | 'mcp'
+  
   | 'review'
   | 'jumpjump'
   | 'ddz'

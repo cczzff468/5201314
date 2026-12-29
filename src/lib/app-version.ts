@@ -11,7 +11,7 @@
  */
 
 /** 当前最新版本（纯网页热更时与 APK versionName 可短暂不同步，下次重打 APK 对齐） */
-export const APP_VERSION = '4.9.115';
+export const APP_VERSION = '4.9.116';
 /** 版本号数字（与 android-shell versionCode 保持一致；覆盖安装要求只增不减；纯网页热更不动） */
 export const APP_VERSION_CODE = 125;
 
@@ -24,6 +24,17 @@ export interface AppReleaseNote {
 
 /** 版本历史（新→旧；设置 › APP 更新 页渲染，最新一条即当前版本） */
 export const APP_RELEASE_NOTES: AppReleaseNote[] = [
+  {
+    version: '4.9.116',
+    date: '2026-12-29',
+    items: [
+      '【登录问题根修】公网预览站登录全 500 的两连根因修好：部署打包器漏了 Prisma/Sharp 两个包（符号链接去重误伤）+ 自带加密库与云端不兼容——现在登录/注册/联机全部正常',
+      '【登录界面】登录视图头像也能点按上传（手机相册，选完即刻生效）；头像下新增「我的名字」输入行，随输随存全局',
+      '【查手机图标】换成机主提供的「安心查找」新图标（512×512 高清）',
+      '【MCP 退役】MCP 独立 App、设置入口、主屏图标全部删除（TA 的工具能力不受影响，聊天里照常使用）',
+      '【主屏】游戏图标全部撤下——九款游戏的唯一入口就是游戏中心（修复了系统自动把游戏图标塞回主屏的补位逻辑）',
+    ],
+  },
   {
     version: '4.9.115',
     date: '2026-12-28',
