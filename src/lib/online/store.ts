@@ -724,17 +724,24 @@ export const useOnline = create<OnlineState>((set, get) => ({
             gameKind?: 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess';
             from?: { userId: string; nickname: string; avatar: string };
           };
-          if ((d.kind === 'state' || d.kind === 'started' || d.kind === 'matched' || d.kind === 'ended') && d.room) {
+          // v4.9.117 根修「点联机房再返回却显示酒馆落幕」：退出联机房（setGameRoom(null)）后，
+          // 服务端对房主离开广播 ended，SSE 无条件 set 会把已清空的 gameRoom 填回一张
+          // 「已结束」房 → 酒馆 App 还开着就渲染出结算页。改为：
+          // matched 永远采纳（人齐点我进房）；state/started/ended 只更新「当前正在这间房」的视图。
+          if ((d.kind === 'state' || d.kind === 'started') && d.room) {
+            if (get().gameRoom?.id === d.room.id) set({ gameRoom: d.room });
+          } else if (d.kind === 'ended' && d.room) {
+            // ended 只对「我此刻正看着的这间房」生效（正常结算要弹）；已退出的旧房不再复活
+            if (get().gameRoom?.id === d.room.id) set({ gameRoom: d.room });
+          } else if (d.kind === 'matched' && d.room) {
             set({ gameRoom: d.room });
-            if (d.kind === 'matched') {
-              const gameName = gameKindName(d.room.kind);
-              get().pushPopup({
-                kind: 'game-matched',
-                title: `${gameName}匹配成功`,
-                body: '人齐了，点击进入游戏',
-                data: { gameKind: d.room.kind },
-              });
-            }
+            const gameName = gameKindName(d.room.kind);
+            get().pushPopup({
+              kind: 'game-matched',
+              title: `${gameName}匹配成功`,
+              body: '人齐了，点击进入游戏',
+              data: { gameKind: d.room.kind },
+            });
           } else if (d.kind === 'invite' && d.from && d.roomId) {
             const gameName = gameKindName(d.gameKind ?? 'ddz');
             set({ gameInvite: { roomId: d.roomId, gameKind: d.gameKind ?? 'jumpjump', from: d.from } });

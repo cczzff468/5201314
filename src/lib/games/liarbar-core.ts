@@ -22,9 +22,10 @@ const CLAIMS: LbCard[] = ['J', 'Q', 'K'];
 /** 整副牌池：J/Q/K 各 3 张 + Joker 2 张（发牌从中抽） */
 const DECK: LbCard[] = ['J', 'J', 'J', 'Q', 'Q', 'Q', 'K', 'K', 'K', 'R', 'R'];
 
-/** 各阶段秒预算（服务端看门狗 lbTimeup 权威校验用） */
+/** 各阶段秒预算（服务端看门狗 lbTimeup 权威校验用）——
+ *  v4.9.117 机主令「时间变成倒数 60 秒，时间到了不出系统替你打出一张牌」：75 → 60 */
 export const LB_PHASE_SECONDS: Record<string, number> = {
-  playing: 75,
+  playing: 60,
   roulette: 16,
 };
 
@@ -252,7 +253,8 @@ export function lbPull(st: LbState, rowId: string): { ok: true; fired: boolean; 
 }
 
 /** 看门狗代行动（服务端 phaseAt 权威校验在 route 层）：
- *  playing → 手空=代过 / 手不空=代出（真牌优先，没真牌扣 1 张硬撒谎）；roulette → 代开枪 */
+ *  playing → 手空=代过 / 手不空=代出 1 张（真牌优先，没真牌扣 1 张硬撒谎——
+ *  v4.9.117 机主令「时间到了不出，系统则为你打出一张牌」）；roulette → 代开枪 */
 export function lbAutoMove(st: LbState): { acted: string; sys: string } | null {
   if (st.phase === 'playing') {
     const rowId = st.turnRowId;
@@ -261,11 +263,11 @@ export function lbAutoMove(st: LbState): { acted: string; sys: string } | null {
       const r = lbPass(st, rowId);
       return r.ok ? { acted: 'pass', sys: r.sys ?? '超时，系统替 TA 过了' } : null;
     }
-    const truth = hand.filter((c) => lbIsTruth(c, st.claim)).slice(0, 3);
-    const cards = truth.length > 0 ? truth : [hand[Math.floor(Math.random() * hand.length)]];
+    const truth = hand.filter((c) => lbIsTruth(c, st.claim));
+    const cards = truth.length > 0 ? [truth[0]] : [hand[Math.floor(Math.random() * hand.length)]];
     const r = lbPlay(st, rowId, cards);
     if (!r.ok) return null;
-    return { acted: 'play', sys: `超时，系统替 TA 扣了 ${cards.length} 张牌（背面朝上）` };
+    return { acted: 'play', sys: '超时，系统替 TA 打出了 1 张牌（背面朝上）' };
   }
   if (st.phase === 'roulette' && st.roulette) {
     const r = lbPull(st, st.roulette.loserRowId);

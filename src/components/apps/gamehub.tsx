@@ -8,7 +8,7 @@
  * + 骗子酒馆；顶部首卡展示全局头像与在线状态。点卡直接 switchToApp。
  */
 import { useCallback, useEffect, useState } from 'react';
-import { BookOpen, Brush, ChevronLeft, Gamepad2, Layers, PenLine, Skull, Soup, Spade, Target, Timer, Trophy, Users, VenetianMask } from 'lucide-react';
+import { BookOpen, Brush, ChevronLeft, Dice5, Gamepad2, Layers, PenLine, Skull, Soup, Spade, Target, Timer, Trophy, Users, VenetianMask } from 'lucide-react';
 import { useUI, useSettings } from '@/lib/ios/store';
 import { soupAiReady } from '@/lib/games/turtlesoup';
 import { loadGameRecords, type GameRecord, type RecordGameKind } from '@/lib/games/records';
@@ -25,6 +25,7 @@ interface GameEntry {
 
 const GAMES: GameEntry[] = [
   { id: 'liarbar', name: '骗子酒馆', en: "Liar's Bar", desc: '出牌·声称·质疑', tag: '2-4人 · 单机AI', icon: Skull, ring: '#8A6BB8' },
+  { id: 'monopoly', name: '大富翁', en: 'Monopoly', desc: '买地·收租·建房', tag: '2-5人 · 单机AI', icon: Dice5, ring: '#e67e22' },
   { id: 'turtlesoup', name: '海龟汤', en: 'Turtle Soup', desc: 'AI 现熬汤面', tag: '单机 · AI 裁判', icon: Soup, ring: '#5B8DBE' },
   { id: 'idiom', name: '成语接龙', en: 'Idiom Chain', desc: '含词卡组句模式', tag: '单机+联机', icon: PenLine, ring: '#A0522D' },
   { id: 'jumpjump', name: '跳一跳', en: 'Jump', desc: '轮流跳跃闯关', tag: '联机', icon: Gamepad2, ring: '#27ae60' },
@@ -37,6 +38,7 @@ const GAMES: GameEntry[] = [
 /** 每张游戏卡对应的战绩 kind（成语接龙卡含词卡组句两种战绩） */
 const HUB_KINDS: Record<string, RecordGameKind[]> = {
   liarbar: ['liarbar'],
+  monopoly: ['monopoly'],
   turtlesoup: ['turtlesoup'],
   idiom: ['idiom', 'wordcards'],
   jumpjump: ['jumpjump'],
@@ -83,7 +85,7 @@ export default function GameHubApp() {
         </button>
         <div className="min-w-0 flex-1 text-center">
           <p className="text-[16px] font-black">游戏中心</p>
-          <p className="text-[10.5px] font-bold text-[#2b2620]/55">八款游戏 · 单机与联机</p>
+          <p className="text-[10.5px] font-bold text-[#2b2620]/55">九款游戏 · 单机与联机</p>
         </div>
         <span className="grid h-9 w-9 place-items-center rounded-full bg-white/70"><BookOpen className="h-4.5 w-4.5 text-[#A0522D]" strokeWidth={2.2} /></span>
       </div>

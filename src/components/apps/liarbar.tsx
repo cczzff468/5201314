@@ -82,12 +82,14 @@ interface LbChatLine {
   text: string;
   system?: boolean;
   me?: boolean;
+  avatar?: string | null;
 }
 
 interface LbTableProps {
   round: number;
   claim: LbCard;
-  elapsedMs: number;
+  /** v4.9.117 机主令「时间变成倒数」：本环节截止时刻（epoch ms；0=不计时）——playing 60s / roulette 16s */
+  deadlineMs: number;
   phase: 'playing' | 'roulette' | 'over';
   seats: LbSeat[];             // 不含我（对手，按座位序 ≤3）
   me: LbSeat;
@@ -168,9 +170,13 @@ function LbTable(p: LbTableProps) {
     const iv = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(iv);
   }, [hasBubble]);
-  const mm = Math.floor(p.elapsedMs / 60000);
-  const ss = Math.floor((p.elapsedMs % 60000) / 1000);
-  const timeText = `${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}`;
+  // v4.9.117 倒计时：每秒跳（有截止时刻就跳，供顶栏倒数显示）
+  useEffect(() => {
+    if (!p.deadlineMs || p.phase === 'over') return;
+    const iv = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(iv);
+  }, [p.deadlineMs, p.phase]);
+  const leftSec = p.deadlineMs > 0 ? Math.max(0, Math.ceil((p.deadlineMs - now) / 1000)) : 0;
   const [s1, s2, s3] = p.seats;
   const mySel = p.selectedIdx.map((i) => p.myHand[i]).filter(Boolean);
 
@@ -196,8 +202,8 @@ function LbTable(p: LbTableProps) {
           <span className="text-[10.5px] font-black text-[#2b2620]/55">本轮指定牌</span>
           <span className="text-[10.5px] font-bold text-[#A0522D]">王=万能牌</span>
         </div>
-        <span className="flex items-center gap-1 rounded-full border-2 border-[#C9A96A]/70 bg-white/85 px-3 py-1.5 text-[14px] font-black tabular-nums">
-          <Timer className="h-3.5 w-3.5 text-[#A0522D]" strokeWidth={2.4} />{timeText}
+        <span className={`flex items-center gap-1 rounded-full border-2 px-3 py-1.5 text-[14px] font-black tabular-nums ${leftSec <= 10 ? 'border-[#c0392b] bg-[#F55B5B] text-white' : 'border-[#C9A96A]/70 bg-white/85'}`}>
+          <Timer className={`h-3.5 w-3.5 ${leftSec <= 10 ? 'text-white' : 'text-[#A0522D]'}`} strokeWidth={2.4} />{leftSec}s
         </span>
       </div>
 
@@ -216,18 +222,14 @@ function LbTable(p: LbTableProps) {
       {/* ===== 中央：打出的牌堆 + 翻牌揭晓 ===== */}
       <div className="relative mt-1 flex shrink-0 flex-col items-center">
         <div className="relative flex min-h-[104px] w-[210px] flex-col items-center justify-center rounded-[18px] border-[2.5px] border-[#2b2620] bg-[#F5E6C4]/90 px-2 py-2 shadow-[3px_3px_0_rgba(43,38,32,0.25)]">
-          <span className="absolute -top-[9px] left-3 rounded-[6px] bg-[#A0522D] px-2 py-[1px] text-[9.5px] font-black text-[#F5E6C4] ring-1 ring-[#2b2620]">打出的牌</span>
+          <span className="absolute -top-[9px] left-3 rounded-[6px] bg-[#A0522D] px-2 py-[1px] text-[9.5px] font-black text-[#F5E6C4] ring-1 ring-[#2b2620]">{p.lastName ? `${p.lastName} 打出的牌` : '打出的牌'}</span>
           {p.pileCount === 0 && <span className="text-[11px] font-bold text-[#2b2620]/40">桌面上还没有牌</span>}
-          {/* 最近打出的牌（背面扇形） */}
+          {/* 最近打出的牌（背面扇形）——v4.9.117 机主令：删掉「XX 扣的/桌面共 N 张」提示，牌堆左上角直接标「XX 打出的牌」 */}
           {p.lastPlayCount > 0 && !p.reveal && (
             <span className="flex items-center">
               {Array.from({ length: p.lastPlayCount }, (_, i) => (
                 <span key={i} className="grid h-[52px] w-[36px] place-items-center rounded-lg border-2 border-[#2b2620] bg-[#A0522D] text-[13px] font-black text-[#F5C86E] shadow-[2px_2px_0_rgba(43,38,32,0.45)]" style={{ marginLeft: i === 0 ? 0 : -10, transform: `rotate(${(i - (p.lastPlayCount - 1) / 2) * 6}deg)` }}>骗</span>
               ))}
-              <span className="ml-1.5 flex flex-col text-[9.5px] font-bold leading-tight text-[#2b2620]/55">
-                <span>{p.lastName} 扣的</span>
-                <span>桌面共 {p.pileCount} 张</span>
-              </span>
             </span>
           )}
           {/* 翻牌揭晓 */}
@@ -258,20 +260,8 @@ function LbTable(p: LbTableProps) {
         )}
       </div>
 
-      {/* ===== 聊天记录 ===== */}
-      <div className="mx-3 mt-1.5 shrink-0 rounded-xl border-2 border-[#C9A96A]/55 bg-white/75 px-2.5 py-1.5">
-        <div className="no-scrollbar flex max-h-[54px] flex-col gap-[2px] overflow-y-auto" data-testid="lb-chat-log">
-          {p.chat.slice(-4).map((m) => (
-            <p key={m.id} className={`truncate text-[10.5px] font-bold leading-relaxed ${m.system ? 'text-[#A0522D]/75' : m.me ? 'text-[#2e7d4f]' : 'text-[#2b2620]/75'}`}>
-              {m.system ? m.text : `${m.name}：${m.text}`}
-            </p>
-          ))}
-          {p.chat.length === 0 && <p className="text-[10.5px] font-bold text-[#2b2620]/30">牌桌聊天——说两句激将一下？</p>}
-        </div>
-      </div>
-
-      {/* ===== 我 + 手牌 ===== */}
-      <div className="mt-1.5 min-h-0 flex-1 px-3">
+      {/* ===== 我 + 手牌 + 聊天记录（v4.9.117 机主令：聊天记录挪到我的头像下面，微信式左右分栏） ===== */}
+      <div className="mt-1.5 flex min-h-0 flex-1 flex-col px-3">
         <div className="flex items-start gap-2">
           {/* 我的头像+名字+枪 */}
           <div className="relative flex w-[64px] shrink-0 flex-col items-center gap-0.5">
@@ -292,9 +282,8 @@ function LbTable(p: LbTableProps) {
               <Crosshair className="h-2.5 w-2.5" strokeWidth={2.5} />第 {Math.min(6, p.me.gunPulls + 1)}/6 膛
             </span>
           </div>
-          {/* 手牌 */}
+          {/* 手牌（v4.9.117 机主令：删掉「我的牌（点选 1-3 张…）」提示） */}
           <div className="min-w-0 flex-1">
-            <p className="mb-1 text-[10.5px] font-black text-[#5A6B4A]">我的牌（点选 1-3 张，再点「出牌」扣出去）</p>
             <div className="flex flex-wrap gap-1.5">
               {p.myHand.map((c, i) => {
                 const sel = p.selectedIdx.includes(i);
@@ -315,6 +304,32 @@ function LbTable(p: LbTableProps) {
               {p.myHand.length === 0 && <span className="py-3 text-[11px] font-bold text-[#2b2620]/45">手牌空了——质疑或过</span>}
             </div>
           </div>
+        </div>
+        {/* 聊天记录（我的头像下面）：我的消息靠右、其他人靠左，都带头像和名字 */}
+        <div className="no-scrollbar mt-1.5 min-h-0 flex-1 overflow-y-auto rounded-xl border-2 border-[#C9A96A]/55 bg-white/75 px-2 py-1" data-testid="lb-chat-log">
+          {p.chat.slice(-24).map((m) => {
+            if (m.system) {
+              return <p key={m.id} className="my-[3px] truncate text-center text-[10px] font-bold text-[#A0522D]/70">{m.text}</p>;
+            }
+            return m.me ? (
+              <div key={m.id} className="my-[4px] flex items-end justify-end gap-1.5">
+                <span className="flex max-w-[70%] flex-col items-end">
+                  <span className="text-[9px] font-bold leading-none text-[#2b2620]/40">你</span>
+                  <span className="mt-[3px] rounded-xl rounded-br-[3px] border-2 border-[#2b2620] bg-[#95EC69] px-2 py-1 text-[11px] font-bold leading-snug break-words">{m.text}</span>
+                </span>
+                {m.avatar ? <img src={m.avatar} alt="" className="h-6 w-6 shrink-0 rounded-full object-cover ring-1 ring-[#2b2620]" /> : <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-[#C6D97E] text-[10px] font-black ring-1 ring-[#2b2620]">我</span>}
+              </div>
+            ) : (
+              <div key={m.id} className="my-[4px] flex items-end gap-1.5">
+                {m.avatar ? <img src={m.avatar} alt="" className="h-6 w-6 shrink-0 rounded-full object-cover ring-1 ring-[#2b2620]" /> : <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-[#C6D97E] text-[10px] font-black ring-1 ring-[#2b2620]">{(m.name || '友').slice(0, 1)}</span>}
+                <span className="flex max-w-[70%] flex-col items-start">
+                  <span className="text-[9px] font-bold leading-none text-[#2b2620]/40">{m.name}</span>
+                  <span className="mt-[3px] rounded-xl rounded-bl-[3px] border-2 border-[#2b2620] bg-white px-2 py-1 text-[11px] font-bold leading-snug break-words">{m.text}</span>
+                </span>
+              </div>
+            );
+          })}
+          {p.chat.length === 0 && <span className="grid h-full min-h-[24px] place-items-center text-[10.5px] font-bold text-[#2b2620]/25">&nbsp;</span>}
         </div>
       </div>
 
@@ -427,21 +442,10 @@ export default function LiarBarApp() {
   const lb = (lbRoom?.lb ?? null) as NonNullable<GameRoomView['lb']> | null;
   const lbChatRaw = useOnline((s) => (lbRoom ? s.msgs[`k:${lbRoom.id}`] ?? null : null));
   const lbChat = lbChatRaw ?? [];
-  const startedAtRef = useRef(0);
-  const [elapsed, setElapsed] = useState(0);
-  useEffect(() => {
-    if (lbRoom?.status === 'playing' && lb) {
-      if (!startedAtRef.current || startedAtRef.current !== lb.startedAt) startedAtRef.current = lb.startedAt || Date.now();
-    } else if (lbRoom?.status !== 'playing') {
-      startedAtRef.current = 0;
-    }
-  }, [lbRoom, lb]);
-  useEffect(() => {
-    if (!startedAtRef.current) return;
-    setElapsed(Date.now() - startedAtRef.current);
-    const iv = window.setInterval(() => setElapsed(Date.now() - (startedAtRef.current || Date.now())), 1000);
-    return () => window.clearInterval(iv);
-  }, [startedAtRef.current]);
+  // v4.9.117 机主令「时间变成倒数」：60 秒出牌 / 16 秒开枪（服务端 LB_PHASE_SECONDS 权威口径）
+  const lbDeadline = lbRoom?.status === 'playing' && lb
+    ? lb.phaseAt + (LB_PHASE_SECONDS[lb.phase] ?? 60) * 1000
+    : 0;
 
   // 聊天消息 → 气泡 + 聊天记录
   const lbChatSeenRef = useRef(new Set<string>());
@@ -773,16 +777,18 @@ export default function LiarBarApp() {
     const oppSeats = members.filter((m) => !m.isMe).map(seatOf);
     const meSeat = myMember ? seatOf(myMember) : { key: 'me', name: '你', avatar: profile.avatar, isMe: true, isAi: false, handLen: 0, out: false, gunPulls: 0, firedTotal: 0, isTurn: false, isShooter: false } as LbSeat;
     const myHand = (lbRoom.lbMyHand ?? []) as LbCard[];
+    const avatarById = new Map(members.map((m) => [m.id, m.avatar]));
     const chatLines: LbChatLine[] = lbChat.map((m) => ({
       id: m.id, name: m.senderName || '牌友', text: m.content,
       system: m.kind === 'system' || m.senderKind === 'system',
       me: m.senderId === myMember?.id,
+      avatar: m.senderId ? avatarById.get(m.senderId) ?? null : null,
     }));
     return (
       <LbTable
         round={lb.round}
         claim={lb.claim}
-        elapsedMs={elapsed}
+        deadlineMs={lbDeadline}
         phase={lb.phase}
         seats={oppSeats}
         me={meSeat}
@@ -932,18 +938,63 @@ function LocalGame(p: LocalGameProps) {
   const [chat, setChat] = useState<LbChatLine[]>([]);
   const [chatInput, setChatInput] = useState('');
   const [selectedIdx, setSelectedIdx] = useState<number[]>([]);
-  const startedAtRef = useRef(0);
-  const [elapsed, setElapsed] = useState(0);
+  // v4.9.117 机主令「时间变成倒数，60 秒，时间到了不出系统替你打一张牌」：
+  // 我的环节截止时刻（playing 60s / roulette 16s）；0=不在我的环节
+  const [turnDeadline, setTurnDeadline] = useState(0);
   const busyRef = useRef(false);
   const gameRef = useRef({ hands, guns, outSet, turn, lastIdx, lastCards, pileCount, passes, stage, shooterIdx, claim, round });
   gameRef.current = { hands, guns, outSet, turn, lastIdx, lastCards, pileCount, passes, stage, shooterIdx, claim, round };
 
+  // 我的环节计时：出牌 60 秒 / 开枪 16 秒（轮到我/开枪人是我时武装，其余清零）
   useEffect(() => {
-    if (phase !== 'play' || !startedAtRef.current) return;
-    setElapsed(Date.now() - startedAtRef.current);
-    const iv = window.setInterval(() => setElapsed(Date.now() - (startedAtRef.current || Date.now())), 1000);
+    if (phase !== 'play' || end) { setTurnDeadline(0); return; }
+    const g = gameRef.current;
+    const myPlaying = stage === 'playing' && players[turn]?.me === true && !g.outSet.includes(0);
+    const myRoulette = stage === 'roulette' && shooterIdx === 0;
+    if (myPlaying || myRoulette) setTurnDeadline(Date.now() + (myPlaying ? 60 : 16) * 1000);
+    else setTurnDeadline(0);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase, stage, turn, shooterIdx, end, players, round, reveal]);
+
+  // 超时看门狗：时间到不出 → 系统替你打一张牌（真牌优先）；手空 → 替你过；开枪拖满 → 替你扣扳机
+  useEffect(() => {
+    if (phase !== 'play' || !turnDeadline || end) return;
+    const iv = window.setInterval(() => {
+      if (Date.now() < turnDeadline - 250) return;
+      window.clearInterval(iv);
+      const g = gameRef.current;
+      if (stage === 'playing' && players[turn]?.me === true && !g.outSet.includes(0)) {
+        const hand = g.hands[0] ?? [];
+        if (hand.length > 0) {
+          const truth = hand.filter((c) => isTruth(c, g.claim));
+          const card = truth[0] ?? hand[0];
+          const nh = [...hand];
+          nh.splice(nh.indexOf(card), 1);
+          setHands((hs) => hs.map((h, x) => (x === 0 ? nh : h)));
+          setLastIdx(0);
+          setLastCards([card]);
+          setLastPlayCount(1);
+          setPileCount((v) => v + 1);
+          setPasses(0);
+          setReveal(null);
+          setSelectedIdx([]);
+          sndWcFlip(gate);
+          hapticCard();
+          setChat((c) => [...c, { id: `t${Date.now()}`, name: '系统', text: '时间到——系统替你打出了一张牌', system: true }]);
+          setTurn(nextAlive(0));
+        } else {
+          setChat((c) => [...c, { id: `t${Date.now()}`, name: '系统', text: '时间到——系统替你过了', system: true }]);
+          myPass();
+        }
+      } else if (stage === 'roulette' && shooterIdx === 0) {
+        setChat((c) => [...c, { id: `t${Date.now()}`, name: '系统', text: '时间到——系统替你扣了扳机', system: true }]);
+        void pressTrigger(0);
+      }
+      setTurnDeadline(0);
+    }, 500);
     return () => window.clearInterval(iv);
-  }, [phase, startedAtRef.current]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [turnDeadline, phase, stage, turn, shooterIdx, end]);
 
   const aliveArr = useCallback((): number[] => {
     const g = gameRef.current;
@@ -990,8 +1041,7 @@ function LocalGame(p: LocalGameProps) {
     setTalks({});
     setChat([]);
     setSelectedIdx([]);
-    startedAtRef.current = Date.now();
-    setElapsed(0);
+    setTurnDeadline(0);
     myStatsRef.current = { made: 0, caught: 0, fired: 0 };
     busyRef.current = false;
     setPhase('play');
@@ -1066,7 +1116,7 @@ function LocalGame(p: LocalGameProps) {
     const line = await aiSay(pl, fired ? 'TA 判错朝自己开枪，砰的一声中弹出局' : 'TA 判错朝自己开枪，咔哒一声空仓逃过一劫');
     if (line) {
       setTalks((t) => ({ ...t, [idx]: { name: pl.name, text: line, at: Date.now() } }));
-      setChat((c) => [...c, { id: `l${Date.now()}`, name: pl.name, text: line }]);
+      setChat((c) => [...c, { id: `l${Date.now()}`, name: pl.name, text: line, avatar: pl.avatar }]);
     }
     await sleep(1500);
     if (settleIfOver()) return;
@@ -1104,7 +1154,7 @@ function LocalGame(p: LocalGameProps) {
     const line = await aiSay(speaker, lied ? `TA 扣的牌（${cards.map(cardName).join(' ')}）被质疑翻牌，有假牌，TA 要朝自己开一枪` : `TA 的牌（${cards.map(cardName).join(' ')}）被冤枉质疑，全是真牌，质疑者要朝自己开一枪`);
     if (line) {
       setTalks((t) => ({ ...t, [byIdx]: { name: speaker.name, text: line, at: Date.now() } }));
-      setChat((c) => [...c, { id: `l${Date.now()}`, name: speaker.name, text: line }]);
+      setChat((c) => [...c, { id: `l${Date.now()}`, name: speaker.name, text: line, avatar: speaker.avatar }]);
     }
     sndWcScore(gate);
   }, [players, aiSay, gate, showToast]);
@@ -1261,7 +1311,7 @@ function LocalGame(p: LocalGameProps) {
   const sendChat = useCallback(() => {
     if (!chatInput.trim()) return;
     const text = chatInput.trim().slice(0, 60);
-    setChat((c) => [...c, { id: `m${Date.now()}`, name: '你', text, me: true }]);
+    setChat((c) => [...c, { id: `m${Date.now()}`, name: '你', text, me: true, avatar: profile.avatar ?? null }]);
     setTalks((t) => ({ ...t, 0: { name: '你', text: text.slice(0, 24), at: Date.now() } }));
     setChatInput('');
     const alive = aliveArr().filter((i) => !players[i]?.me);
@@ -1272,10 +1322,10 @@ function LocalGame(p: LocalGameProps) {
       const line = await aiSay(players[aiIdx], `牌桌上机主对大家说：「${text}」`);
       if (line) {
         setTalks((t) => ({ ...t, [aiIdx]: { name: players[aiIdx].name, text: line, at: Date.now() } }));
-        setChat((c) => [...c, { id: `l${Date.now()}`, name: players[aiIdx].name, text: line }]);
+        setChat((c) => [...c, { id: `l${Date.now()}`, name: players[aiIdx].name, text: line, avatar: players[aiIdx].avatar }]);
       }
     })();
-  }, [chatInput, players, aiSay, aliveArr]);
+  }, [chatInput, players, aiSay, aliveArr, profile.avatar]);
 
   // ================= 开局页 =================
   if (phase === 'setup') {
@@ -1370,7 +1420,7 @@ function LocalGame(p: LocalGameProps) {
       <LbTable
         round={g.round}
         claim={g.claim}
-        elapsedMs={elapsed}
+        deadlineMs={turnDeadline}
         phase={stage}
         seats={oppSeats}
         me={meSeat}

@@ -540,7 +540,7 @@ export interface GameDgView {
 
 export interface GameRoomView {
   id: string;
-  kind: 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess' | 'undercover' | 'wordcards' | 'liarbar';
+  kind: 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess' | 'undercover' | 'wordcards' | 'liarbar' | 'monopoly';
   status: 'waiting' | 'playing' | 'ended';
   hostUserId: string;
   isMatch: boolean;
@@ -601,4 +601,32 @@ export interface GameRoomView {
   /** v4.9.113 骗子酒馆：我的手牌 / 我代跑 AI 的手牌（定向下发） */
   lbMyHand: Array<'J' | 'Q' | 'K' | 'R'> | null;
   lbMyAiHands: Record<string, Array<'J' | 'Q' | 'K' | 'R'>>;
+  /** v4.9.117 大富翁轮次态（全信息公开游戏，整包下发；含每人净资产/地皮数） */
+  mono: {
+    round: number;
+    phase: 'turn' | 'buy' | 'over';
+    turnRowId: string;
+    order: string[];
+    players: Record<string, {
+      cash: number;
+      pos: number;
+      out: boolean;
+      jailTurns: number;
+      jailCards: number;
+      rentPaid: number;
+      rentGot: number;
+      netWorth: number;
+      propCount: number;
+    }>;
+    props: Record<string, { owner: string; houses: number; mortgaged: boolean }>;
+    dice: [number, number] | null;
+    doubles: number;
+    lastCard: { id: string; text: string } | null;
+    lastEvent: string;
+    buyTile: number | null;
+    log: Array<{ seq: number; text: string; at: number }>;
+    phaseAt: number;
+    turnSeq: number;
+    startedAt: number;
+  } | null;
 }

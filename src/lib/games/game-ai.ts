@@ -1047,3 +1047,71 @@ export async function gameUcVote(
   } catch { /* 回落随机 */ }
   return '';
 }
+
+// ---------- v4.9.117 大富翁：AI 按人设决策（买地/建房/出狱） ----------
+
+export interface MonoProfile {
+  /** tight=精打细算（留更多现金，只买便宜地） normal=常规 loose=大手大脚（见地就买爱盖房） */
+  style: 'tight' | 'normal' | 'loose';
+  label: string;
+}
+
+/** 大富翁：人设 → 理财画像（决定买地/建房/出狱的花钱口味；LLM→人设哈希兜底） */
+export async function gameMonoProfile(member: GameAiMemberLite): Promise<MonoProfile> {
+  const persona = snapshotToPersona(member);
+  const personaText = [persona.persona, persona.expressStyle, persona.occupation, member.name].filter(Boolean).join('·');
+  const ofStyle = (style: MonoProfile['style']): MonoProfile => {
+    if (style === 'tight') return { style, label: '精打细算' };
+    if (style === 'loose') return { style, label: '大手大脚' };
+    return { style: 'normal', label: '常规' };
+  };
+  try {
+    const raw = await Promise.race([
+      callGameLlm([
+        { role: 'system', content: [
+          gameSnapshotPersonaLine(member),
+          `TA 正在玩大富翁（买地收租建房，最后没破产的赢）。按 TA 的性格判断 TA 玩理财型桌游的画风：`,
+          `- 精打细算：抠门、谨慎、会过日子、精明、舍不得花钱——现金留得多，只买便宜地；`,
+          `- 常规：正常花钱正常买地；`,
+          `- 大手大脚：豪爽、大方、爱面子、冲动、富婆总裁——见地就买，爱盖房。`,
+          `只输出「精打细算」「常规」「大手大脚」三选一，不要任何别的字。`,
+        ].join('\n') },
+        { role: 'user', content: 'TA 是什么画风？' },
+      ]),
+      new Promise<string>((resolve) => setTimeout(() => resolve(''), 3500)),
+    ]);
+    const s = raw.trim();
+    if (s.includes('精打细算') || s.includes('抠') || s.includes('谨慎')) return ofStyle('tight');
+    if (s.includes('大手大脚') || s.includes('豪') || s.includes('冲')) return ofStyle('loose');
+    if (s.includes('常规') || s.includes('普通') || s.includes('正常')) return ofStyle('normal');
+  } catch { /* 兜底 */ }
+  return ofStyle((['tight', 'normal', 'loose'] as const)[personaHash(personaText || member.id) % 3]);
+}
+
+/** 大富翁：买不买这块地（画像 + 经济学：留够现金缓冲；能凑齐全套的地额外加分） */
+export function gameMonoBuyDecision(
+  profile: MonoProfile,
+  opts: { price: number; cash: number; groupOwned: number; groupTotal: number; groupBlocked: boolean },
+): boolean {
+  const buffer = profile.style === 'tight' ? 500 : profile.style === 'loose' ? 120 : 300;
+  if (opts.price > opts.cash) return false;
+  // 手里已有同色地 / 有别人挡着的组 → 冲；被挡的死组便宜也少碰
+  if (opts.groupTotal >= 2 && opts.groupOwned >= 1) return opts.cash - opts.price >= buffer * 0.5 || opts.groupOwned + 1 >= opts.groupTotal;
+  if (opts.groupBlocked) return profile.style === 'loose' && opts.price <= 200;
+  return opts.cash - opts.price >= buffer;
+}
+
+/** 大富翁：建房要不要盖（画像：tight 留 600 / normal 留 350 / loose 留 150 才动手） */
+export function gameMonoWantsBuild(profile: MonoProfile, cash: number, houseCost: number): boolean {
+  const buffer = profile.style === 'tight' ? 600 : profile.style === 'loose' ? 150 : 350;
+  return cash - houseCost >= buffer;
+}
+
+/** 大富翁：出狱策略（画像：tight/normal 前两轮蹲着掷双骰（免费），第三轮/有卡再花；
+ *  loose 急着出来马上付 50/用卡） */
+export function gameMonoJailPlan(profile: MonoProfile, jailTurns: number, jailCards: number): 'roll' | 'pay' | 'card' {
+  if (jailCards > 0 && (profile.style === 'loose' || jailTurns >= 2)) return 'card';
+  if (profile.style === 'loose' && jailTurns >= 1) return 'pay';
+  if (jailTurns >= 3) return 'pay';
+  return 'roll';
+}

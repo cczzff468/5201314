@@ -12,6 +12,7 @@ import { GAME_KIND_META, isGameKindId, type GameKindId } from '@/lib/games/game-
 import { dgHint } from '@/lib/games/drawguess';
 import { UC_PAIRS, ucWordFor, type UcRole } from '@/lib/games/undercover';
 import type { LbState } from '@/lib/games/liarbar-core';
+import { monoNetWorth, monoPropCount, type MonoState } from '@/lib/games/monopoly-core';
 
 export type GameKind = GameKindId;
 
@@ -127,6 +128,7 @@ export function gameRoomView(room: GameRoomRow, members: GameMemberRow[], forUse
   let uc: Record<string, unknown> | null = null;
   let wc: Record<string, unknown> | null = null;
   let lb: Record<string, unknown> | null = null;
+  let mono: Record<string, unknown> | null = null;
   let myHand: number[] | null = null;
   const myAiHands: Record<string, number[]> = {};
   // v4.9.113 骗子酒馆：手牌只发本人/我代跑的 AI；牌背与各枪弹位绝不下发
@@ -395,6 +397,40 @@ export function gameRoomView(room: GameRoomRow, members: GameMemberRow[], forUse
     }
   }
 
+  // v4.9.117 大富翁：全信息公开游戏（无手牌/暗牌），stateJson 整包下发 +
+  //  每人净资产/地皮数（面板显示用）——无任何脱敏字段。
+  if (room.kind === 'monopoly') {
+    const mst = safeParse<MonoState | null>(room.stateJson, null);
+    if (mst && Array.isArray(mst.order)) {
+      const players: Record<string, unknown> = {};
+      for (const id of mst.order) {
+        const p = mst.players?.[id];
+        players[id] = {
+          cash: p?.cash ?? 0, pos: p?.pos ?? 0, out: p?.out ?? false, jailTurns: p?.jailTurns ?? 0,
+          jailCards: p?.jailCards ?? 0, rentPaid: p?.rentPaid ?? 0, rentGot: p?.rentGot ?? 0,
+          netWorth: monoNetWorth(mst, id), propCount: monoPropCount(mst, id),
+        };
+      }
+      mono = {
+        round: mst.round ?? 1,
+        phase: mst.phase ?? 'turn',
+        turnRowId: mst.turnRowId ?? '',
+        order: mst.order,
+        players,
+        props: mst.props ?? {},
+        dice: mst.dice ?? null,
+        doubles: mst.doubles ?? 0,
+        lastCard: mst.lastCard ?? null,
+        lastEvent: mst.lastEvent ?? '',
+        buyTile: mst.buyTile ?? null,
+        log: (mst.log ?? []).slice(-16),
+        phaseAt: mst.phaseAt ?? 0,
+        turnSeq: mst.turnSeq ?? 0,
+        startedAt: mst.startedAt ?? 0,
+      };
+    }
+  }
+
   return {
     id: room.id,
     kind: room.kind,
@@ -418,6 +454,7 @@ export function gameRoomView(room: GameRoomRow, members: GameMemberRow[], forUse
     uc,
     wc,
     lb,
+    mono,
     myHand,
     myAiHands,
     lbMyHand: lbMyHandArr,
@@ -557,7 +594,7 @@ export async function sweepStaleGameRooms(): Promise<void> {
     take: 20,
   });
   const stalePlaying = await db.gameRoom.findMany({
-    where: { status: 'playing', kind: { in: ['ddz', 'gomoku', 'drawguess', 'jumpjump', 'undercover', 'wordcards', 'liarbar'] }, updatedAt: { lt: new Date(Date.now() - 6 * 60_000) } },
+    where: { status: 'playing', kind: { in: ['ddz', 'gomoku', 'drawguess', 'jumpjump', 'undercover', 'wordcards', 'liarbar', 'monopoly'] }, updatedAt: { lt: new Date(Date.now() - 6 * 60_000) } },
     take: 20,
   });
   for (const room of [...staleWaiting, ...stalePlaying]) {

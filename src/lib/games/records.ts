@@ -8,7 +8,7 @@
  * 这里是五游戏聚合的本地战绩流水。
  */
 
-export type RecordGameKind = 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess' | 'undercover' | 'turtlesoup' | 'idiom' | 'wordcards' | 'liarbar';
+export type RecordGameKind = 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess' | 'undercover' | 'turtlesoup' | 'idiom' | 'wordcards' | 'liarbar' | 'monopoly';
 
 export interface GameRecordPlayer {
   name: string;
@@ -94,7 +94,7 @@ export function gameRecordStats(list: GameRecord[]): GameRecordStats {
     cur.bestRank = Math.min(cur.bestRank, r.rank);
     map.set(r.kind, cur);
   }
-  const order: RecordGameKind[] = ['jumpjump', 'ddz', 'gomoku', 'drawguess', 'undercover', 'turtlesoup', 'idiom', 'wordcards', 'liarbar'];
+  const order: RecordGameKind[] = ['jumpjump', 'ddz', 'gomoku', 'drawguess', 'undercover', 'turtlesoup', 'idiom', 'wordcards', 'liarbar', 'monopoly'];
   const byKind = order.filter((k) => map.has(k)).map((k) => ({ kind: k, ...map.get(k)! }));
   return { games, wins, winRate: games > 0 ? Math.round((wins / games) * 100) : 0, points, byKind };
 }
@@ -150,6 +150,7 @@ export const RECORD_KIND_NAME: Record<RecordGameKind, string> = {
   idiom: '成语接龙',
   wordcards: '词卡组句',
   liarbar: '骗子酒馆',
+  monopoly: '大富翁',
 };
 
 // ---------------- v4.9.76 全局游戏音效总开关 ----------------

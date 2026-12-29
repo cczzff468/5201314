@@ -5676,3 +5676,21 @@ Task: 「为什么我登不上超级管理员账号，显示操作失败请稍�
 - 【主屏只留游戏中心（根修补位逻辑）】v4.9.110 的 v14 迁移剥过游戏图标，但 sanitize「缺失 App 补位」把游戏又塞回主屏——新增 GAME_HUB_ONLY_APPS（七款文件夹游戏+骗子酒馆+战绩中心）：LAYOUT_VERSION 15 迁移剥除存量 tile + 补位循环永久跳过（这些 App 的唯一入口=游戏中心 App）。
 - [验证] tsc（lbcheck 全量）0 错 + eslint 改动文件 0 错；e2e-v49111 全套 47 PASS / 0 FAIL 无回归（登录页/主屏改动走 tsc+目检，游戏中心入口在 yearcard 段天然覆盖）；公网站实测 /api/health/debug 全 OK + 超管登录 200 + CSS 200。
 - [commit] feat(v4.9.116)
+
+## v4.9.117（机主令六连：酒馆桌面改版+60秒倒数+落幕根修 + TA工具下线 + 大富翁上线）
+
+Task: 「MCP TA 用工具的能力删除；骗子酒馆：删「神秘赌客扣的桌面共2张」「牌桌聊天说两句激将一下」「我的牌点选1-3张」三处提示、牌堆角标改「XX打出的牌」、时间变 60 秒倒数超时系统替打一张、聊天记录挪到我的头像下面（我的靠右其他人靠左带头像名字）；为什么点联机房再返回显示酒馆落幕；再添加一个大富翁游戏（布局：四角对手+自己居中+抽屉聊天，三人局左下右下没人，四人局四角各一人，参考 24 篇笔记，风格跟骗子酒馆一样）」。
+
+- 【骗子酒馆桌面六连改（liarbar.tsx LbTable）】① 牌堆左上角「打出的牌」→「XX 打出的牌」+ 删牌边「XX 扣的/桌面共 N 张」两行提示；② 删聊天空态「牌桌聊天——说两句激将一下？」；③ 删手牌区「我的牌（点选 1-3 张…）」标签；④ 计时从「开局总时正计时」改「本环节倒数」：playing 60s / roulette 16s（LB_PHASE_SECONDS.playing 75→60），≤10s 变红；⑤ 聊天记录整块挪到我的头像下面（我+手牌行下方 flex-1 区），微信式：我的消息靠右绿泡、其他人靠左白泡，全带 28px 头像+名字，系统消息居中灰字；⑥ LbChatLine 加 avatar 字段（联机按 senderId 查成员表、单机各冒话点带上玩家头像）。
+- 【60 秒倒数超时代打（机主令口径「时间到了不出系统替你打出一张牌」）】单机 LocalGame 加 turnDeadline 状态（轮到我 playing 60s / 我开枪 16s 武装）+ 500ms 看门狗 interval：到点手不空 → 替打 1 张（真牌优先）+系统消息；手空 → 替过；开枪拖满 → 替扣扳机。联机侧 lbAutoMove 代出从「真牌至多 3 张」改「固定 1 张（真牌优先）」；联机 deadlineMs=lb.phaseAt+秒预算下发。
+- 【「点联机房再返回显示酒馆落幕」根修（两层）】① 客户端 SSE game 事件无条件 set({gameRoom})：退出联机房（setGameRoom(null)+leave）后服务端对房主离开广播 ended → 已清空的 gameRoom 被回填成「已结束」房 → 酒馆 App 还开着就渲染出「酒馆落幕」结算页。改：matched 永远采纳（人齐进房），state/started/ended 只更新「当前正在这间房」的视图（id 匹配才 set）。② 服务端 leave 房主分支：房主已主动退出，把 TA 的成员行一并删掉——否则 sync 的 10 分钟 ended 房窗口会持续把这张房复活给 TA。
+- 【TA 聊天工具下线（机主令「TA 用工具的能力……删除」）】phone-tools.ts toolRoundNeeded() 一刀切恒 false（MCP 应用工具/网页读取/真机操作/表情包引用诉求全部不再进工具轮——聊天里 TA 只按人设记忆上下文对话）；底层管道保留给查手机等 App 自身功能。chat.tsx/wx chat-page 的 MCP 跳转卡渲染分支与 McpAppCardBubble import 删除，mcp-card-bubble.tsx/mcp-icon.tsx 两文件退役。
+- 【大富翁上线（新游戏全链）】
+  - monopoly-core.ts：服务端权威状态机——40 格经典棋盘（8 色组 22 地皮+4 车站+2 公用+3 机会+3 命运+2 税+监狱/停车，中文地名贴合 app 氛围、价租沿用经典平衡）、每人 1500 起步、掷两骰顺时针移动、双骰再掷/三连坐牢、无主地可买（本桌不拍卖）、租金表（prop 查表/集齐全套无房租×2、车站按站数 25-200、公用骰点×4/×10）、机会命运 8+8 张（拿钱/罚款/移动/坐牢/出狱卡/检修）、监狱 3 轮掷双骰/付 50/用卡（蹲牢不收租——机主笔记口径）、集齐全套同色地均匀建房 4 房换旅馆、付不起自动变现（均匀卖房半价→抵押半价，赎回 +10%）仍不足破产（资产给债主/地契回银行）、monoAutoAdvance 掷完无双骰自动收尾下家（玩家无需手动结束回合）、monoRanking 按破产先后排名、monoLeave 中途离场。全信息公开无脱敏字段。
+  - route.ts：monoRoll/monoBuy/monoBuild/monoJail/monoTimeup 五动作（memberRowId 归属校验同酒馆口径；monoNameResolver 注入名字供日志；monoSettleIfOver 终局广播）、start/restart 与 createMatchedRoom 的 monopoly 分支（孤家寡人静默补陌生人 AI 到 3 位）、leave 中途离场记破产顺延；game-core gameRoomView 加 mono 整包视图（含每人 netWorth/propCount）+ sweepStale 加 kind。
+  - game-ai.ts：gameMonoProfile（人设→精打细算/常规/大手大脚理财画像，LLM→人设哈希兜底）+ gameMonoBuyDecision / gameMonoWantsBuild / gameMonoJailPlan（画像驱动的买地/建房/出狱决策）。
+  - monopoly.tsx：11×11 CSS grid 棋盘（40 格环形+中央骰子/当前事件/卡面）；机主令座位布局——对手按座位序填 上左→上右→左下→右下四角（三人局只用上两角、四人局四角各一人、最多我+4 对手），我居中面板（头像/钱/我的地 chips，chip 带「+」建房钮）；底部抽屉=聊天（微信式左右分栏带头像名字，单机/联机同一 ChatDrawer 喂不同数据源）；AI 冒话气泡在头像上方（同酒馆）；联机全链（等待大厅邀请/拉AI/开局、15s 轮询+visibilitychange 断线自愈、AI 归属代跑：出狱→建房→买地/掷骰、看门狗 monoTimeup、事件按人设 gameAiChatReply 冒话、结算+记档+再来一局）；单机本地同 core 函数（AI 决策同画像、人设 LLM 冒话、我的回合 45s 倒数超时代走）。
+  - 注册与周边：AppId+'monopoly'、GAME_KINDS 注册表（cap 5/matchSize 3）、registry APP_DEF+懒加载、HomeScreen GAME_HUB_ONLY_APPS+迁移剥除、gamehub 卡片（九款游戏）+HUB_KINDS、appstore TAGLINES/CATEGORY/热门游戏、records RecordGameKind+名称+统计序、game-record KIND_BADGE 骰子徽章、game-invite 罐头邀请语、onlineApi gameMono* 五方法、types.ts GameRoomView.mono。
+  - public/icons/monopoly.png：PIL 直绘 512×512（暖黄手账底+四角地皮色卡+红点骰子+绅士礼帽+三枚金币+「大富翁」衬线黑体）。
+- [验证] tsc 0 错 + eslint 17 改动文件 0 错；图标五区域像素校验（背景/骰子/帽/金币/标题）合理；e2e 见 scripts/e2e-v49117.mjs。
+- [commit] feat(v4.9.117)

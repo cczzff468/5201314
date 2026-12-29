@@ -49,7 +49,7 @@ import { enabledMcpApps } from './mcp-state';
 import { execMcpTool } from './mcp-client';
 import { resolveMcpToolName } from './mcp-registry';
 // v6.0 代码级意图硬路由（机主令「AI 只负责对话人设，不负责选链路」）
-import { routeHardIntent, extractMcdItem, looksLikeMcdOrder, deviceIntentHit, resolveDeviceRoute } from './intent-dispatch';
+import { routeHardIntent, extractMcdItem, looksLikeMcdOrder, resolveDeviceRoute } from './intent-dispatch';
 // v4.3 工具清单单一事实源守卫（机主令「删了的 MCP 不许再进 AI 的嘴」）：已删名单教学 + 收尾拦截
 import { detectRemovedMcpMention, buildRemovedMcpTruthLines, buildRemovedMcpNudge } from './mcp-truth';
 // v2.5.0 MCP 通道（真微信 weixin-mcp / 真QQ qqbot-mcp；v2.5.8 删企微）——AI 主动发消息/查通道
@@ -92,7 +92,6 @@ import {
   toolReadWebMemos,
   type WebToolResult,
 } from './web-tools';
-import { extractFirstUrl } from './web-link-msg';
 // v6.4 sense-live 查证/行动 12 工具执行器（吃醋链新证据源：电量/充电/WiFi蓝牙/勿扰/
 // 总屏时/闹钟/日历 + 省电/调音/定闹钟/倒计时/表情包催促——双模式内部分轨）
 import {
@@ -2516,24 +2515,11 @@ async function rewriteRawOutputOnce(
 }
 
 export function toolRoundNeeded(userText: string): boolean {
-  const normalized = stripChatNativeArchives(String(userText || ''));
-  if (!normalized.trim()) return false; // 纯表情/图片/语音消息：聊天，绝不进工具轮
-  // v2.8 机主令根修：点名 MCP 必进工具轮（只要有任一 MCP 开着）
-  if (MCP_MENTION_RE.test(normalized) && enabledMcpApps().length > 0) return true;
-  // 第二十九轮：用户发链接 → 必进工具轮（AI 调 openWebBrowser 读网页、结合人设聊内容）
-  if (extractFirstUrl(normalized)) return true;
-  // v6.0 代码级意图硬路由（机主令「AI 只负责对话人设，不负责选链路」）：硬路由意图
-  //（点外卖/查天气/抖音/小红书链接解析等）必进工具轮——意图命中后由 routeHardIntent
-  // 在代码层决定链路（MCP 开=强制 / 关=降级卡片+提示配置），不再依赖任务动词正则的
-  // 完备性（旧版「再点一次麦当劳」因量词「一次」不在任务正则里被误判成纯聊天）。
-  if (routeHardIntent(normalized)) return true;
-  // v6.2 统一意图路由器·双轨域（机主令「真机工具和网页工具分开，先看权限再选链路」）：
-  // 听歌/电量/前台应用/锁应用/开设置/锁屏等双轨意图必进工具轮——链路在代码层决定
-  //（真机权限就绪=强制真机工具 / 缺失=网页兑底），模型不负责选数据源。
-  if (deviceIntentHit(normalized)) return true;
-  if (looksLikeTaskInstruction(normalized)) return true; // 动手任务（含混合：带任务动词就进）
-  if (CHAT_NATIVE_DEMAND_TEXT_RE.test(normalized)) return true; // 表情包/引用诉求：进内部直通/混合分流
-  return false; // 纯闲聊：流式直连，工具误命中从机制上杜绝
+  // v4.9.117 机主令「TA 用工具的能力删除」：聊天里 TA 只按人设/记忆对话，不再进任何工具轮
+  // （MCP 应用工具 / 网页读取 / 真机操作 / 表情包引用诉求全部停用）。底层管道保留给
+  // 查手机等 App 自身的功能用，聊天链路永不进入。
+  void userText;
+  return false;
 }
 
 // ---------------- v2.11 确定性兜底执行（「锁QQ没锁/调音量没变化/等会等会」终极端兜底） ----------------

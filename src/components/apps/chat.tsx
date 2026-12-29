@@ -173,8 +173,6 @@ import { buildPeekAwarenessBlock } from './phone-peek/peek-store';
 import { readUserSentLink } from '@/lib/ios/web-tools';
 import { extractFirstUrl } from '@/lib/ios/web-link-msg';
 import { WebLinkBubble } from './web-link-bubble';
-// v2.7 MCP 跳转卡片（机主令「需要发卡片的 MCP 都要发卡片」）：AI 调 mcp_* 工具自动推入会话
-import { McpAppCardBubble } from './mcp-card-bubble';
 import type { McpAppCardData } from '@/lib/ios/mcp-card';
 import { ToolStatusBubble } from './tool-status-bubble';
 import { kvDel, kvGet, kvSet, kvSetDebounced } from '@/lib/ios/idb-kv';
@@ -4797,49 +4795,6 @@ function ChatView({
                       <WebLinkBubble data={m.weblink} side={mine ? 'right' : 'left'} />
                     </div>
                     {/* iMessage：已送达挂在最后一条己方消息下沿（与文本/语音/图片气泡同规则） */}
-                    {mine && i === lastUserIdx && (
-                      <p className="mt-1 self-stretch pl-1 text-left text-[11px] leading-none text-muted-foreground">已送达</p>
-                    )}
-                  </div>
-                  {!mine && blockedIconOf(m)}
-                  {selectMode && mine && (
-                    <span
-                      aria-hidden="true"
-                      data-testid={`sms-select-${m.id}`}
-                      className={`ml-2 grid h-[20px] w-[20px] shrink-0 self-center place-items-center rounded-full border ${
-                        selectedIds.includes(m.id) ? 'border-[#007AFF] bg-[#007AFF] text-white' : 'border-black/25 dark:border-white/35'
-                      }`}
-                    >
-                      {selectedIds.includes(m.id) && <CircleCheck className="h-[14px] w-[14px]" strokeWidth={2.2} />}
-                    </span>
-                  )}
-                </motion.div>
-              ) : m.kind === 'mcpapp' && m.mcpapp ? (
-                /* v2.7 MCP 跳转卡片（AI 的 mcp_* 工具发出）：品牌色图标+标题+明细+跳转按钮，
-                   点卡片直达对应 App（真机深链）/网页版（分屏浏览器）；AI 历史读
-                   [MCP·应用名] 序列化；多选/拉黑图标与其它卡片消息一致 */
-                <motion.div
-                  initial={{ opacity: 0, y: 10, scale: 0.97 }}
-                  animate={{ opacity: 1, y: 0, scale: 1 }}
-                  transition={{ type: 'spring', stiffness: 500, damping: 36 }}
-                  className={`flex ${mine ? 'justify-end' : 'justify-start'} ${grouped ? 'mt-[4px]' : 'mt-2.5'}`}
-                >
-                  {selectMode && !mine && (
-                    <span
-                      aria-hidden="true"
-                      data-testid={`sms-select-${m.id}`}
-                      className={`mr-2 grid h-[20px] w-[20px] shrink-0 self-center place-items-center rounded-full border ${
-                        selectedIds.includes(m.id) ? 'border-[#007AFF] bg-[#007AFF] text-white' : 'border-black/25 dark:border-white/35'
-                      }`}
-                    >
-                      {selectedIds.includes(m.id) && <CircleCheck className="h-[14px] w-[14px]" strokeWidth={2.2} />}
-                    </span>
-                  )}
-                  {mine && (m.replyFail ? failBadgeOf(m) : blockedIconOf(m))}
-                  <div className={`flex max-w-[75%] flex-col ${mine ? 'items-end' : 'items-start'}`}>
-                    <div {...bubblePress}>
-                      <McpAppCardBubble data={m.mcpapp} side={mine ? 'right' : 'left'} sessionKey={sessionKey} msgId={m.id} />
-                    </div>
                     {mine && i === lastUserIdx && (
                       <p className="mt-1 self-stretch pl-1 text-left text-[11px] leading-none text-muted-foreground">已送达</p>
                     )}

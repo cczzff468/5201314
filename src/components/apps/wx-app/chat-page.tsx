@@ -98,8 +98,6 @@ import { getTranslateCfg, saveTranslateCfg, requestTranslation, translateLangLab
 import { applyMtEngageAction, buildMtEngageCtx, isMtEngageActionKind, mtDraftHistoryLine, mtOrderShareHistoryLine, mtProxyHistoryLine, parseMtAskFromText, stripMtEchoText } from '@/lib/ios/mt-ai-engage';
 // v5.0 外卖互斥（机主令「彻底切断网页假外卖」）：麦当劳 MCP 开 → 美团运行时兜底不再合成模拟下单
 import { getMcpEnabled } from '@/lib/ios/mcp-state';
-// v2.7 MCP 跳转卡片（机主令「需要发卡片的 MCP 都要发卡片」）：AI 调 mcp_* 工具自动推入会话
-import { McpAppCardBubble } from '../mcp-card-bubble';
 import { MtDraftBubble } from '../mt-draft-card';
 import { getSentenceSend, saveSentenceSend, hasPendingBatch, markPendingBatch } from '@/lib/sentence-send';
 import { getStickersOn, saveStickersOn } from '@/lib/sticker-toggle';
@@ -5579,12 +5577,6 @@ export function ChatPage({
                 /* X论坛帖子分享卡片（用户分享给 AI / AI 反向分享给机主；点击卡片进论坛帖子页） */
                 <div {...bubblePress}>
                   <ForumShareBubble pid={m.forumshare.pid} side={m.role === 'me' ? 'right' : 'left'} />
-                </div>
-              ) : m.kind === 'mcpapp' && m.mcpapp ? (
-                /* v2.7 MCP 跳转卡片（AI 的 mcp_* 工具发出）：品牌色图标+标题+明细+跳转按钮，
-                   点卡片直达对应 App（真机深链）/网页版（分屏浏览器） */
-                <div {...bubblePress}>
-                  <McpAppCardBubble data={m.mcpapp} side={m.role === 'me' ? 'right' : 'left'} sessionKey={sessionKey} msgId={m.id} />
                 </div>
               ) : m.kind === 'tbdraft' && m.tbdraft ? (
                 /* 淘宝 AI 代买草稿卡（AI [帮你买] 生成；机主确认后 AI 立即付款下单） */

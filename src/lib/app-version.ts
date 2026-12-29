@@ -11,7 +11,7 @@
  */
 
 /** 当前最新版本（纯网页热更时与 APK versionName 可短暂不同步，下次重打 APK 对齐） */
-export const APP_VERSION = '4.9.116';
+export const APP_VERSION = '4.9.117';
 /** 版本号数字（与 android-shell versionCode 保持一致；覆盖安装要求只增不减；纯网页热更不动） */
 export const APP_VERSION_CODE = 125;
 
@@ -24,6 +24,17 @@ export interface AppReleaseNote {
 
 /** 版本历史（新→旧；设置 › APP 更新 页渲染，最新一条即当前版本） */
 export const APP_RELEASE_NOTES: AppReleaseNote[] = [
+  {
+    version: '4.9.117',
+    date: '2026-12-29',
+    items: [
+      '骗子酒馆桌面改版：牌堆标「XX 打出的牌」、删三处提示、计时改 60 秒倒数（超时系统替你打一张）',
+      '牌桌聊天挪到我的头像下面：我的消息靠右、其他人靠左，都带头像和名字',
+      '修「点联机房再返回却显示酒馆落幕」：SSE 只认当前房间 + 房主退出即摘成员行',
+      'TA 聊天工具能力下线：只按人设记忆对话，不再调任何工具（查手机等 App 自身功能不受影响）',
+      '新游戏「大富翁」上线：掷骰买地收租建房破产，单机 AI + 联机 + 四角座位布局 + 聊天抽屉',
+    ],
+  },
   {
     version: '4.9.116',
     date: '2026-12-29',

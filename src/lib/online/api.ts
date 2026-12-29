@@ -250,7 +250,7 @@ export const onlineApi = {
   gameJjLeaderboard: () => call<{ leaderboard: Array<Record<string, unknown>> }>('game?scope=jj-leaderboard'),
   gameCall: (action: string, payload: Record<string, unknown> = {}) =>
     call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action, ...payload }) }),
-  gameCreate: (kind: 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess' | 'undercover' | 'wordcards' | 'liarbar') => call<{ room: GameRoomView }>('game', { method: 'POST', body: JSON.stringify({ action: 'create', kind }) }),
+  gameCreate: (kind: 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess' | 'undercover' | 'wordcards' | 'liarbar' | 'monopoly') => call<{ room: GameRoomView }>('game', { method: 'POST', body: JSON.stringify({ action: 'create', kind }) }),
   gameInvite: (roomId: string, peerId: string) => call<Record<string, never>>('game', { method: 'POST', body: JSON.stringify({ action: 'invite', roomId, peerId }) }),
   gameAddAi: (roomId: string, member: Record<string, unknown>) =>
     call<{ room: GameRoomView; memberRowId: string }>('game', { method: 'POST', body: JSON.stringify({ action: 'addAi', roomId, member }) }),
@@ -337,9 +337,9 @@ export const onlineApi = {
   gameUcNext: (roomId: string) =>
     call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'ucNext', roomId }) }),
   gameLeave: (roomId: string) => call<{ ended?: boolean }>('game', { method: 'POST', body: JSON.stringify({ action: 'leave', roomId }) }),
-  gameMatch: (kind: 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess' | 'undercover' | 'wordcards' | 'liarbar') =>
+  gameMatch: (kind: 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess' | 'undercover' | 'wordcards' | 'liarbar' | 'monopoly') =>
     call<{ queued?: boolean; players?: number; room?: GameRoomView }>('game', { method: 'POST', body: JSON.stringify({ action: 'match', kind }) }),
-  gameCancelMatch: (kind: 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess' | 'undercover' | 'wordcards' | 'liarbar') =>
+  gameCancelMatch: (kind: 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess' | 'undercover' | 'wordcards' | 'liarbar' | 'monopoly') =>
     call<Record<string, never>>('game', { method: 'POST', body: JSON.stringify({ action: 'cancelMatch', kind }) }),
   // ---------- v4.9.113 骗子酒馆 v3（扣牌/质疑/过/开枪/看门狗） ----------
   /** 扣着打 1-3 张牌（cards 里的每张必须在自己手里；AI 归属人可代打） */
@@ -363,6 +363,22 @@ export const onlineApi = {
   /** v4.9.114 跳一跳回合看门狗（45s 不跳系统代跳一跳） */
   gameJjTimeup: (roomId: string) =>
     call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'jjTimeup', roomId }) }),
+  // ---------- v4.9.117 大富翁（掷骰/买地/建房/出狱/看门狗） ----------
+  /** 掷两颗骰子（双骰再掷一次；三连双骰进监狱；监狱内掷双骰出狱） */
+  gameMonoRoll: (roomId: string, memberRowId: string) =>
+    call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'monoRoll', roomId, memberRowId }) }),
+  /** 停在无主地：买 / 不买（want=false 不买；本桌不拍卖） */
+  gameMonoBuy: (roomId: string, memberRowId: string, want: boolean) =>
+    call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'monoBuy', roomId, memberRowId, want }) }),
+  /** 建房（集齐全套同色地才可；均匀建房；tile=格号；5=旅馆） */
+  gameMonoBuild: (roomId: string, memberRowId: string, tile: number) =>
+    call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'monoBuild', roomId, memberRowId, tile }) }),
+  /** 出狱（how='pay' 交 50 / 'card' 用出狱卡） */
+  gameMonoJail: (roomId: string, memberRowId: string, how: 'pay' | 'card') =>
+    call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'monoJail', roomId, memberRowId, how }) }),
+  /** 大富翁回合看门狗（turn 45s 代掷 / buy 20s 代不买） */
+  gameMonoTimeup: (roomId: string) =>
+    call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'monoTimeup', roomId }) }),
   /** 游戏房内聊天（真人发送） */
   gameChatSend: (roomId: string, kind: string, content: string, payload?: Record<string, unknown>) =>
     call<{ message: OnlineMsg }>('messages', {

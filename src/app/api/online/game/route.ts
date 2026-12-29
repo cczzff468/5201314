@@ -61,6 +61,10 @@ import {
   lbAutoMove, lbChallenge, lbInit, lbLeave, lbPass, lbPlay, lbPull, lbRanking, lbWinner,
   LB_PHASE_SECONDS, type LbState,
 } from '@/lib/games/liarbar-core';
+import {
+  monoAutoAdvance, monoAutoMove, monoBuild, monoBuy, monoCanBuild, monoEndTurn, monoInit, monoLeave,
+  monoNameResolver, monoRanking, monoRoll, monoLeaveJail, monoWinner, MONO_PHASE_SECONDS, type MonoState,
+} from '@/lib/games/monopoly-core';
 
 export const dynamic = 'force-dynamic';
 
@@ -373,6 +377,30 @@ async function ucAfterReveal(room: GameRoomRow, st: UcState, sorted: GameMemberR
 async function persistLb(room: GameRoomRow, st: LbState): Promise<GameRoomRow> {
   const stateJson = JSON.stringify(st);
   return (await db.gameRoom.update({ where: { id: room.id }, data: { stateJson, updatedAt: new Date() } })) as GameRoomRow;
+}
+
+// ---------- v4.9.117 大富翁持久化 / 终局结算 ----------
+async function persistMono(room: GameRoomRow, st: MonoState): Promise<GameRoomRow> {
+  const stateJson = JSON.stringify(st);
+  return (await db.gameRoom.update({ where: { id: room.id }, data: { stateJson, updatedAt: new Date() } })) as GameRoomRow;
+}
+
+async function monoSettleIfOver(room: GameRoomRow, st: MonoState, members: GameMemberRow[]): Promise<GameRoomRow | null> {
+  const winner = monoWinner(st);
+  if (!winner) return null;
+  const sorted = [...members].sort((a, b) => a.seat - b.seat);
+  const nameOf = (id: string): string => sorted.find((m) => m.id === id)?.name ?? '';
+  monoNameResolver(nameOf);
+  const ranking = monoRanking(st, nameOf);
+  const ended = (await db.gameRoom.update({
+    where: { id: room.id },
+    data: {
+      status: 'ended',
+      resultJson: JSON.stringify({ kind: 'monopoly', winnerRowId: winner, winnerName: nameOf(winner), ranking }),
+    },
+  })) as GameRoomRow;
+  await broadcastRoom(ended, sorted, 'ended');
+  return ended;
 }
 
 /** 终局收口（只剩一人）：计分（胜者 10+n·3、其余 +2）→
@@ -847,6 +875,28 @@ export async function POST(req: NextRequest): Promise<Response> {
         if (list.length < 2) return fail('至少要 2 个人才能开局（可拉 AI 牌友或匹配补位）');
         const sorted = [...list].sort((a, b) => a.seat - b.seat);
         patch.stateJson = JSON.stringify(lbInit(sorted.map((m) => m.id)));
+      } else if (room.kind === 'monopoly') {
+        // v4.9.117 大富翁：2-5 人桌（四角对手 + 自己居中）；只有房主一人时静默补陌生人
+        // AI 到 3 位（两位真人好友同桌不掺 AI）。每人 1500 起步，掷双骰买地收租建房，
+        // 付不起自动卖房抵押、仍不足破产离场，最后没破产的赢。
+        if (list.length < 2) {
+          const usedNames = new Set(list.map((m) => m.name));
+          while (list.length < 3) {
+            const ai = strangerAiMember([user.id], usedNames);
+            await db.gameMember.create({
+              data: {
+                roomId: room.id, userId: user.id, kind: 'ai', seat: Math.max(0, ...list.map((m) => m.seat)) + 1,
+                name: String(ai.name), avatar: '', charSnapshot: String(ai.snapshot),
+                ownerUserId: user.id, localCharId: null,
+              },
+            }).catch(() => undefined);
+            list = await membersOf(room.id);
+          }
+        }
+        if (list.length < 2) return fail('至少要 2 个人才能开局（可拉 AI 牌友或匹配补位）');
+        const sorted = [...list].sort((a, b) => a.seat - b.seat);
+        monoNameResolver((id) => sorted.find((m) => m.id === id)?.name ?? id);
+        patch.stateJson = JSON.stringify(monoInit(sorted.map((m) => m.id)));
       } else {
       // v4.9.60 跳一跳改回合制（机主令全清单）：开局初始化回合态——全员站 0 号格，
       // 座位 0 先跳；每人跳一格换下家，出局者观战，全员出局结算
@@ -872,6 +922,8 @@ export async function POST(req: NextRequest): Promise<Response> {
             ? '词卡组句开始：轮流用字牌拼一句话，同桌实时投票，过半得分'
           : room.kind === 'liarbar'
             ? '骗子酒馆开始：每人 5 张牌，扣 1-3 张声称都是指定牌——不信就质疑翻牌，判错的朝自己开一枪！'
+          : room.kind === 'monopoly'
+            ? '大富翁开始：每人 1500 起步——掷双骰买地收租建房，付不起自动卖房抵押，撑到让对手全部破产！'
             : '跳一跳开始：轮流跳跃，跳完一格换下家';
     await gameSysMsg(room.id, startMsg, gameRoomUserIds(finalMembers));
     await broadcastRoom(fresh, finalMembers, 'started');
@@ -1109,6 +1161,65 @@ async function persistWcAndAdvance(
     await gameSysMsg(room.id, `${actor.name}：${r.sys}`, memberIds);
     await broadcastRoom(ended ?? fresh, sorted, ended ? 'ended' : 'state');
     return ok({ fired: r.fired, room: gameRoomView(ended ?? fresh, sorted, user.id) });
+  }
+
+  // ---------- v4.9.117 大富翁行动（掷骰 / 买地 / 建房 / 出狱 / 看门狗） ----------
+  if (action === 'monoRoll' || action === 'monoBuy' || action === 'monoBuild' || action === 'monoJail' || action === 'monoTimeup') {
+    if (room.kind !== 'monopoly' || room.status !== 'playing') return fail('状态不对');
+    const st = safeParse<MonoState>(room.stateJson, null as unknown as MonoState);
+    if (!st || !Array.isArray(st.order)) return fail('对局状态损坏');
+    const sorted = [...members].sort((a, b) => a.seat - b.seat);
+    monoNameResolver((id) => sorted.find((m) => m.id === id)?.name ?? id);
+    const memberIds = gameRoomUserIds(sorted);
+
+    // 看门狗：谁都能点，服务端验 phaseAt（超时代掷 / 代不买地）
+    if (action === 'monoTimeup') {
+      const limit = MONO_PHASE_SECONDS[st.phase] ?? 45;
+      if (Date.now() - st.phaseAt < limit * 1000 - 1500) return fail('还没到时间');
+      const moved = monoAutoMove(st);
+      if (!moved) return fail('这个阶段不用计时');
+      monoAutoAdvance(st);
+      const fresh = await persistMono(room, st);
+      const ended = await monoSettleIfOver(room, st, sorted);
+      if (!ended) await gameSysMsg(room.id, moved.sys, memberIds);
+      await broadcastRoom(ended ?? fresh, sorted, ended ? 'ended' : 'state');
+      return ok({ timeout: true, room: gameRoomView(ended ?? fresh, sorted, user.id) });
+    }
+
+    const memberRowId = String(body.memberRowId ?? myMember?.id ?? '');
+    const actor = memberById(memberRowId);
+    if (!actor) return fail('成员不存在');
+    const iOwn = (actor.kind === 'user' && actor.userId === user.id) || (actor.kind === 'ai' && actor.ownerUserId === user.id);
+    if (!iOwn) return fail('不是你的座位', 403);
+
+    let sysMsg = '';
+    if (action === 'monoRoll') {
+      const r = monoRoll(st, actor.id);
+      if (!r.ok) return fail(r.err);
+      sysMsg = `${actor.name}：${r.sys}`;
+      monoAutoAdvance(st); // 掷完无双骰/出局 → 自动收尾下家；双骰/买地待决由本人继续
+    } else if (action === 'monoBuy') {
+      const want = body.want !== false && body.want !== 'no';
+      const r = monoBuy(st, actor.id, want);
+      if (!r.ok) return fail(r.err);
+      sysMsg = st.lastEvent;
+      monoAutoAdvance(st);
+    } else if (action === 'monoBuild') {
+      const tile = Number(body.tile ?? -1);
+      const r = monoBuild(st, actor.id, tile);
+      if (!r.ok) return fail(r.err);
+      sysMsg = st.lastEvent;
+    } else if (action === 'monoJail') {
+      const how = body.how === 'card' ? 'card' : 'pay';
+      const r = monoLeaveJail(st, actor.id, how);
+      if (!r.ok) return fail(r.err);
+      sysMsg = st.lastEvent;
+    }
+    const fresh = await persistMono(room, st);
+    const ended = await monoSettleIfOver(room, st, sorted);
+    if (!ended && sysMsg) await gameSysMsg(room.id, sysMsg, memberIds);
+    await broadcastRoom(ended ?? fresh, sorted, ended ? 'ended' : 'state');
+    return ok({ room: gameRoomView(ended ?? fresh, sorted, user.id) });
   }
 
   // ---------- v4.9.60 跳一跳回合制行动（跳格 / 出局上报 → 回合顺延） ----------
@@ -1848,6 +1959,10 @@ async function persistWcAndAdvance(
     }
     if (iAmHost) {
       const ended = (await db.gameRoom.update({ where: { id: room.id }, data: { status: 'ended', resultJson: JSON.stringify({ interrupted: true }) } })) as GameRoomRow;
+      // v4.9.117 根修「点联机房再返回却显示酒馆落幕」第二层：房主已主动退出，把 TA 的成员行
+      // 也删掉——否则 sync（myActiveGameRoom 只看 waiting/playing 不会复活，但已结束房的
+      // 成员行残留）与历史战绩查询还会把这张房算成 TA 的对局。广播仍按原成员名单发。
+      if (myMember) await db.gameMember.delete({ where: { id: myMember.id } }).catch(() => undefined);
       await gameSysMsg(room.id, '房主解散了房间', gameRoomUserIds(list));
       await broadcastRoom(ended, list, 'ended');
       return ok({ ended: true });
@@ -2023,6 +2138,32 @@ async function persistWcAndAdvance(
         await broadcastRoom(fresh, rest, 'state');
         return ok();
       }
+      // 大富翁中途走：记破产离场（地契归还银行），轮到 TA 的环节顺延；
+      // 只剩一人 → 收局结算。房主离开照旧 = 房散（上方分支）。
+      if (room.kind === 'monopoly') {
+        const st = safeParse<MonoState>(room.stateJson, null as unknown as MonoState);
+        if (!st || !Array.isArray(st.order) || st.phase === 'over') {
+          const ended0 = (await db.gameRoom.update({ where: { id: room.id }, data: { status: 'ended', resultJson: JSON.stringify({ interrupted: true }) } })) as GameRoomRow;
+          await broadcastRoom(ended0, list, 'ended');
+          return ok({ ended: true });
+        }
+        monoNameResolver((id) => list.find((m) => m.id === id)?.name ?? id);
+        const r = monoLeave(st, myMember.id);
+        const fresh = await persistMono(room, st);
+        if (r.ended) {
+          const ended = await monoSettleIfOver(room, st, members) ?? fresh;
+          if (ended.status !== 'ended') {
+            const endedForce = (await db.gameRoom.update({ where: { id: room.id }, data: { status: 'ended', resultJson: JSON.stringify({ interrupted: true }) } })) as GameRoomRow;
+            await broadcastRoom(endedForce, list, 'ended');
+            return ok({ ended: true });
+          }
+          return ok({ ended: true });
+        }
+        const rest = await membersOf(room.id);
+        if (r.sys) await gameSysMsg(room.id, `${myProfile.nickname} 离开，${r.sys}`, gameRoomUserIds(rest));
+        await broadcastRoom(fresh, rest, 'state');
+        return ok();
+      }
       // 斗地主/五子棋中途走 = 桌散（双人棋局少一人无法继续）
       const ended = (await db.gameRoom.update({ where: { id: room.id }, data: { status: 'ended', resultJson: JSON.stringify({ interrupted: true }) } })) as GameRoomRow;
       await gameSysMsg(room.id, `${myProfile.nickname} 离开，对局中断`, gameRoomUserIds(list));
@@ -2088,6 +2229,11 @@ async function createMatchedRoom(kind: GameKind, userIds: string[]): Promise<Res
     // v4.9.113 骗子酒馆匹配成局：直接开桌（座位 0 先出牌）
     const sorted = [...members].sort((a, b) => a.seat - b.seat);
     patch.stateJson = JSON.stringify(lbInit(sorted.map((m) => m.id)));
+  } else if (kind === 'monopoly') {
+    // v4.9.117 大富翁匹配成局：直接开桌（座位 0 先掷骰）
+    const sorted = [...members].sort((a, b) => a.seat - b.seat);
+    monoNameResolver((id) => sorted.find((m) => m.id === id)?.name ?? id);
+    patch.stateJson = JSON.stringify(monoInit(sorted.map((m) => m.id)));
   } else if (kind === 'wordcards') {
     // v4.9.114 根修：词卡匹配成局此前落进跳一跳房态（createMatchedRoom 漏 wordcards 分支）——
     // 匹配的词卡房拿到的是 jj 回合态，客户端 wc 视图渲染不出来。补上正经 wc 初始态。
@@ -2131,6 +2277,8 @@ async function createMatchedRoom(kind: GameKind, userIds: string[]): Promise<Res
           ? '匹配成功！词已发到手上，开描述！'
         : kind === 'liarbar'
           ? '匹配成功！骗子酒馆开桌——每人一把左轮，谁先中弹谁出局！'
+        : kind === 'monopoly'
+          ? '匹配成功！大富翁开桌——掷骰买地收租，撑到最后不破产就是赢家！'
           : '匹配成功！轮流跳跃，跳完一格换下家';
   await gameSysMsg(room.id, matchMsg, gameRoomUserIds(finalMembers));
   await broadcastRoom(fresh, finalMembers, 'matched');

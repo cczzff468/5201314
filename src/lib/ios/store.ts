@@ -2346,6 +2346,7 @@ export type AppId =
   | 'turtlesoup'
   | 'idiom'
   | 'liarbar'
+  | 'monopoly'
   | 'gamehub'
   | 'gamerecord';
 

@@ -7,9 +7,9 @@
  */
 import type { AppId } from '@/lib/ios/store';
 
-export type GameKindId = 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess' | 'undercover' | 'wordcards' | 'liarbar';
+export type GameKindId = 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess' | 'undercover' | 'wordcards' | 'liarbar' | 'monopoly';
 
-export const GAME_KINDS: readonly GameKindId[] = ['jumpjump', 'ddz', 'gomoku', 'drawguess', 'undercover', 'wordcards', 'liarbar'] as const;
+export const GAME_KINDS: readonly GameKindId[] = ['jumpjump', 'ddz', 'gomoku', 'drawguess', 'undercover', 'wordcards', 'liarbar', 'monopoly'] as const;
 
 /** 每款游戏的元信息：中文名 / 对应 AppId / 房间容量 / 匹配成局人数（AI 补齐基准） */
 export const GAME_KIND_META: Record<GameKindId, { name: string; appId: AppId; cap: number; matchSize: number }> = {
@@ -27,6 +27,9 @@ export const GAME_KIND_META: Record<GameKindId, { name: string; appId: AppId; ca
   // v4.9.111 骗子酒馆联机版：2-4 人桌（经典血量 / 左轮轮盘两模式）；匹配基准 3 人，
   // 不足补陌生人 AI（开局自动补满 3 位牌友）
   liarbar: { name: '骗子酒馆', appId: 'liarbar', cap: 4, matchSize: 3 },
+  // v4.9.117 大富翁联机版：买地收租建房让对手破产；最多 5 人桌（四角对手 + 自己居中），
+  // 匹配基准 3 人（不足补陌生人 AI）
+  monopoly: { name: '大富翁', appId: 'monopoly', cap: 5, matchSize: 3 },
 };
 
 /** 任意字符串 → 是否合法游戏种类 */
