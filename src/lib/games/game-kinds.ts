@@ -24,13 +24,43 @@ export const GAME_KIND_META: Record<GameKindId, { name: string; appId: AppId; ca
   undercover: { name: '谁是卧底', appId: 'undercover', cap: 99, matchSize: 4 },
   // v4.9.107 词卡组句联机：人数不限（≥2 开局）；同桌轮流拼句、全员实时投票
   wordcards: { name: '词卡组句', appId: 'idiom', cap: 99, matchSize: 2 },
-  // v4.9.111 骗子酒馆联机版：2-4 人桌（经典血量 / 左轮轮盘两模式）；匹配基准 3 人，
-  // 不足补陌生人 AI（开局自动补满 3 位牌友）
-  liarbar: { name: '骗子酒馆', appId: 'liarbar', cap: 4, matchSize: 3 },
-  // v4.9.117 大富翁联机版：买地收租建房让对手破产；最多 5 人桌（四角对手 + 自己居中），
-  // 匹配基准 3 人（不足补陌生人 AI）
-  monopoly: { name: '大富翁', appId: 'monopoly', cap: 5, matchSize: 3 },
+  // v4.9.111 骗子酒馆联机版：经典血量 / 左轮轮盘两模式；匹配基准 3 人，
+  // 不足补陌生人 AI（开局自动补满 3 位牌友）。
+  // v4.9.118 机主令「匹配陌生人可以选择人数 2/3/4/5/6 或自定义」：容量 4 → 12（MATCH_CUSTOM_MAX）
+  liarbar: { name: '骗子酒馆', appId: 'liarbar', cap: 12, matchSize: 3 },
+  // v4.9.117 大富翁联机版：买地收租建房让对手破产；匹配基准 3 人（不足补陌生人 AI）。
+  // v4.9.118 座位改「对手横排 + 我居下」后人数不再受四角限制：容量 5 → 12（MATCH_CUSTOM_MAX）
+  monopoly: { name: '大富翁', appId: 'monopoly', cap: 12, matchSize: 3 },
 };
+
+// ---------------- 匹配陌生人 · 人数选择（v4.9.118 机主令「2.3.4.5.6，或者自定义人数」） ----------------
+
+/** 快捷人数档位（含我；四款游戏共用一套选择器） */
+export const MATCH_SIZE_PRESETS: readonly number[] = [2, 3, 4, 5, 6];
+/** 自定义人数上限（与房间容量取小；防手滑输 99 把 AI 池撑爆） */
+export const MATCH_CUSTOM_MAX = 12;
+/** 匹配人数下限（自己 + 至少一位对手） */
+export const MATCH_SIZE_MIN = 2;
+
+type MatchKind = Extract<GameKindId, 'drawguess' | 'undercover' | 'liarbar' | 'monopoly'>;
+
+/** 某游戏匹配陌生人可自选的人数上限：房间容量与 MATCH_CUSTOM_MAX 取小，且不低于 2 */
+export function matchSizeMax(kind: GameKindId): number {
+  return Math.max(MATCH_SIZE_MIN, Math.min(MATCH_CUSTOM_MAX, GAME_KIND_META[kind].cap));
+}
+
+/** 任意值 → 该游戏合法的匹配人数：非法/缺省回落注册表 matchSize；越界夹到 [2, matchSizeMax] */
+export function normalizeMatchSize(kind: unknown, raw: unknown): number {
+  const fallback = isGameKindId(kind) ? GAME_KIND_META[kind].matchSize : MATCH_SIZE_MIN;
+  const n = Math.round(Number(raw));
+  if (!Number.isFinite(n) || n <= 0) return fallback;
+  if (!isGameKindId(kind)) return fallback;
+  return Math.max(MATCH_SIZE_MIN, Math.min(matchSizeMax(kind), n));
+}
+
+/** 四款带人数选择的匹配游戏（大富翁 / 骗子酒馆 / 你画我猜 / 谁是卧底） */
+export const MATCH_SIZE_KINDS: readonly MatchKind[] = ['liarbar', 'monopoly', 'drawguess', 'undercover'];
+export type MatchSizeKind = MatchKind;
 
 /** 任意字符串 → 是否合法游戏种类 */
 export function isGameKindId(s: unknown): s is GameKindId {

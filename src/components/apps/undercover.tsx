@@ -31,6 +31,7 @@ import {
 import { IOSNavBar, IOSScreen } from '@/components/ios/IOSNavBar';
 import { AvatarImg } from '@/components/apps/online/bubbles';
 import { GameMatchOverlay } from '@/components/apps/game-match-overlay';
+import { MatchSizePicker, useMatchSize } from '@/components/apps/match-size-picker';
 import { onlineApi } from '@/lib/online/api';
 import { useOnline } from '@/lib/online/store';
 import { listContactsFor, ownerRealName } from '@/lib/ios/contacts-store';
@@ -159,7 +160,9 @@ export default function UndercoverApp() {
   const [panel, setPanel] = useState<'none' | 'rules'>('none');
   const [toast, setToast] = useState('');
   const [busy, setBusy] = useState(false);
-  const [matchState, setMatchState] = useState<{ open: boolean; players: number; at: number } | null>(null);
+  const [matchState, setMatchState] = useState<{ open: boolean; players: number; at: number; size: number } | null>(null);
+  // v4.9.118 匹配陌生人人数（含我；按游戏记在本地）
+  const [matchSize, setMatchSize] = useMatchSize('undercover');
   const [exitRoomId, setExitRoomId] = useState<string | null>(null);
   const gameRoom = useOnline((s) => s.gameRoom);
   const gameInvite = useOnline((s) => s.gameInvite);
@@ -215,16 +218,18 @@ export default function UndercoverApp() {
     } catch (e) { showToast((e as Error).message); } finally { setBusy(false); }
   };
 
+  /** v4.9.118 匹配陌生人：按所选人数 matchSize 入队（同人数的玩家才成一桌；15s 凑不满按人数补 AI；
+   *  卧底数服务端按人数定——≥7 人 2 个卧底，其余 1 个） */
   const matchStranger = async (): Promise<void> => {
     if (busy) return;
     setBusy(true);
     try {
-      const r = await onlineApi.gameMatch('undercover');
+      const r = await onlineApi.gameMatch('undercover', matchSize);
       if (r.room) {
         useOnline.getState().setGameRoom(r.room);
         setScreen('room');
       } else {
-        setMatchState({ open: true, players: r.players ?? 1, at: Date.now() });
+        setMatchState({ open: true, players: r.players ?? 1, at: Date.now(), size: r.size ?? matchSize });
       }
     } catch (e) { showToast((e as Error).message); } finally { setBusy(false); }
   };
@@ -240,7 +245,7 @@ export default function UndercoverApp() {
     <IOSScreen className="bg-gradient-to-b from-[#f6f8f9] via-[#eef1f3] to-[#e4e8eb] dark:from-[#191c1f] dark:via-[#131619] dark:to-[#0d0f12]">
       {/* 主界面（没进房时） */}
       {screen === 'home' && (!kindRoom || kindRoom.status === 'ended' || exitedRoom) && (
-        <UcHome busy={busy} onCreate={() => void createRoom()} onMatch={() => void matchStranger()} onRules={() => setPanel('rules')} />
+        <UcHome busy={busy} onCreate={() => void createRoom()} onMatch={() => void matchStranger()} onRules={() => setPanel('rules')} matchSize={matchSize} onMatchSize={setMatchSize} />
       )}
       {/* 覆盖面板：玩法说明 */}
       {panel === 'rules' && <RulesPanel onClose={() => setPanel('none')} />}
@@ -256,6 +261,7 @@ export default function UndercoverApp() {
           gameName="谁是卧底"
           players={matchState.players}
           startedAt={matchState.at}
+          target={matchState.size}
           myAvatar={myIdentity.avatar || undefined}
           myName={myIdentity.name}
           onCancel={() => void cancelMatch()}
@@ -277,7 +283,11 @@ export default function UndercoverApp() {
 }
 
 // ---------------- 主界面（v4.9.71 换装：黄色卡通主按钮——机主令「『多人房间·邀好友和AI』按钮再变一下」） ----------------
-function UcHome({ busy, onCreate, onMatch, onRules }: { busy: boolean; onCreate: () => void; onMatch: () => void; onRules: () => void }) {
+function UcHome({ busy, onCreate, onMatch, onRules, matchSize, onMatchSize }: {
+  busy: boolean; onCreate: () => void; onMatch: () => void; onRules: () => void;
+  /** v4.9.118 匹配陌生人人数（含我） */
+  matchSize: number; onMatchSize: (n: number) => void;
+}) {
   const backHome = useCallback((): void => { useUI.getState().closeApp(); }, []);
   return (
     <div className="flex h-full flex-col">
@@ -325,13 +335,15 @@ function UcHome({ busy, onCreate, onMatch, onRules }: { busy: boolean; onCreate:
               <span className="rounded-full bg-white/12 px-2.5 py-1 text-[10.5px] font-semibold text-white/85 ring-1 ring-white/20 backdrop-blur-sm">4~8 人开局</span>
             </div>
           </div>
+          {/* ①.5 匹配人数（v4.9.118 机主令「匹配陌生人也可以选择人数 2/3/4/5/6 或自定义」） */}
+          <MatchSizePicker kind="undercover" tone="cartoon" value={matchSize} onChange={onMatchSize} className="w-full rounded-3xl border-2 border-[#1d2b38]/70 bg-white/90 p-3.5 shadow-[0_3px_0_rgba(29,43,56,0.35)] dark:border-white/15 dark:bg-white/10" />
           {/* ② 双入口（v4.9.71 换装：黄卡通主按钮 + 白卡通副按钮） */}
           <div className="flex w-full flex-col items-center gap-2.5">
             <button type="button" disabled={busy} onClick={onCreate} className={`flex w-full max-w-[310px] items-center justify-center gap-2 rounded-full py-3 text-[14.5px] font-bold disabled:opacity-50 ${INK_BTN}`}>
               {busy ? <Loader2 className="h-4.5 w-4.5 animate-spin" /> : <Users className="h-4.5 w-4.5" />} 多人房间 · 邀好友
             </button>
             <button type="button" disabled={busy} onClick={onMatch} className={`flex w-full max-w-[310px] items-center justify-center gap-2 rounded-full py-2.5 text-[14px] font-bold disabled:opacity-50 ${CARTOON_SOFT}`}>
-              <RefreshCw className="h-4.5 w-4.5" /> 匹配陌生人
+              <RefreshCw className="h-4.5 w-4.5" /> 匹配陌生人 · {matchSize} 人桌
             </button>
           </div>
           {/* ③ 特性三胶囊（v4.9.91：底色加实一档，浅色下可读性更好） */}

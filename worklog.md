@@ -5694,3 +5694,21 @@ Task: 「MCP TA 用工具的能力删除；骗子酒馆：删「神秘赌客扣�
   - public/icons/monopoly.png：PIL 直绘 512×512（暖黄手账底+四角地皮色卡+红点骰子+绅士礼帽+三枚金币+「大富翁」衬线黑体）。
 - [验证] tsc 0 错 + eslint 17 改动文件 0 错；图标五区域像素校验（背景/骰子/帽/金币/标题）合理；e2e 见 scripts/e2e-v49117.mjs。
 - [commit] feat(v4.9.117)
+
+## v4.9.118（机主令三连：大富翁美化+地图放大+头像位置重排 + 四款游戏匹配陌生人可选人数 2/3/4/5/6 或自定义）
+
+Task: 「把大富翁再美化一下，地图再大一点，头像和其他的位置都调整一下，匹配陌生人可以选择人数，让骗子酒馆、你画我猜、谁是卧底匹配陌生人也可以选择人数，2.3.4.5.6，或者自定义人数」；仓库 https://github.com/cczzff468/5201314.git，推 main。
+
+- 【服务端：匹配按人数成局（game-kinds.ts / game-core.ts / api/online/game/route.ts）】
+  - game-kinds.ts：liarbar/monopoly 容量 4/5 → 12；新增 MATCH_SIZE_PRESETS=[2,3,4,5,6]、MATCH_CUSTOM_MAX=12、MATCH_SIZE_MIN=2、matchSizeMax(kind)=min(12, cap)、normalizeMatchSize(kind, raw)（缺省回落注册表 matchSize，越界夹回 2~12）。
+  - game-core.ts：匹配队列键从「游戏」改「游戏:人数」（matchQueueKey）——选同样人数的才互相成局，要 6 人的不会被拽进 3 人小桌；没传 size 的老客户端照旧落「游戏:3」（卧底 游戏:4）与旧口径兼容。顺手根修 removeFromQueue：以前把整个队列所有人的兜底定时器都 clearTimeout（A 取消匹配 → B 的 15s 补 AI 兜底失效干等），改只清被移除条目自己的；新增 removeFromAllQueues（取消匹配不必带人数，所有队列里我的条目全摘）。strangerAiMember 路人池 8 个名字用光后给重名的加编号（12 人桌不重名）；纯色头像色板 8 → 12。
+  - route.ts：match {kind, size?} → normalizeMatchSize → 按 qKey 入队；凑满 size 真人成局 / 15s 兜底 createMatchedRoom(kind, present, size) 按所选人数补 AI；返回 {queued, players, size, max}。cancelMatch → removeFromAllQueues。createMatchedRoom 加 size 参数（缺省 gameKindMatchSize）。谁是卧底匹配成局：按人数定卧底数（≥7 人 2 个，其余 1 个，白板 0）并写进 st.ucCfg；start/restart 的卧底分支最少人数 3 → 2、ucTotal 下限 3 → 2：2 人匹配桌「再来一局」照 2 人重开（大厅 ucConfig 口径仍最少 3 人，2 人配置只能来自匹配成局）。
+- 【共用人数选择器（components/apps/match-size-picker.tsx 新建）】档位胶囊 2/3/4/5/6 人 + 「自定义」：点自定义进入独立编辑态（步进器常驻，减到预设值也不收起——e2e 实测减到 5 步进器消失的交互缺陷根修），点任一档位才退出；步进 2 ~ matchSizeMax。useMatchSize(kind) 按游戏记 localStorage(match-size:<kind>)，首帧注册表默认值、挂载后读记忆。两套配色 tone：'paper'=酒馆/大富翁暖纸硬阴影，'cartoon'=画猜/卧底黄黑描边（含深色）。
+- 【匹配等待浮层（game-match-overlay.tsx）】新增 target=目标人数：标题行「N 人桌」胶囊、座位示意按人数画空位（>4 个空位收尾「+N」）、文案「凑满 N 人立刻开局（选同样人数的玩家才会坐到一桌）」；缺省 3（跳一跳/斗地主/五子棋老调用方不受影响）。
+- 【四款游戏接线】① 大富翁 monopoly.tsx / 骗子酒馆 liarbar.tsx：开局页「联机对战」卡里放人数选择器，联机 gameMatch(kind, size) 与下方单机「匹配陌生人 AI（N 人桌）」共用同一人数（单机 startGame(true, size)：挑好的 AI 牌友优先上桌，先用专属路人池不够再 pickStrangers 通用池补齐）；联机匹配从「吐司一句」升级为真浮层（GameMatchOverlay + 取消匹配），大厅容量文案 2-5/2-4 → 2-12，canAdd 走 matchSizeMax；AI 牌友多选上限 4/3 → 11。② 你画我猜 draw-guess.tsx / 谁是卧底 undercover.tsx：主页 hero 下加人数选择卡，匹配按钮文案带「N 人桌」，gameMatch 传 size、浮层传 target。
+- 【大富翁改版（monopoly.tsx MonoBoard，机主令「地图再大一点，头像和其他的位置都调整一下」）】
+  - 布局：对手不再分列棋盘两侧四角（两侧各 66px 卡片把棋盘挤到 ~290px），改棋盘上方横排 RailSeat（头像/名字/钱/地×N/蹲牢，≤5 位对手一排放得下，气泡浮到顶栏上方；6 位以上 overflow-x 滑动、卡片缩到 50px、气泡区收进滚动容器）。棋盘占满整行（402 宽手机 ≈ 390px 见方，比原来大 1/3），我面板固定棋盘下方（头像/钱/出狱卡/地×N/抵押×N + 地契 chips 带建房「+」），其下牌局日志条（最近 2 条）+ 可折叠聊天抽屉（ChatDrawer open/onToggle，默认展开）+ 操作区。棋盘/我/日志包进 min-h-0 flex-1 overflow-y-auto：矮屏（iPhone SE 级）可滚动不裁切，掷骰钮常驻底部。
+  - 美化：真骰子点面 DieFace（数字 → 3×3 点阵，掷出带落桌动画，另给「= 点数」胶囊）；非地皮格线稿小图标（车站 TrainFront/公用 Zap/机会 CircleHelp/命运 Sparkles/税 Landmark/起点 Flag/监狱 Lock/进监狱 Siren/停车 Coffee）；地契主色 inset 描边 + 角上色点；抵押斜纹；正在买的地 mono-hot 脉冲；棋盘木纹横纹底 + 中央宣纸径向渐变；中央区「大富翁」衬线标题 + 当前玩家头像「轮到 X」+ 事件两行 + 卡面；顶栏加音效开关（单机/联机共用，localStorage mono-sound）、副标「N 人在桌 · N 位对手」；单机非我回合倒计时从红色「0s」改灰胶囊「等待」。SEAT_COLORS 5 → 12 色。
+- 【验证】prisma generate 后 tsc 0 错；eslint 改动 10 文件 0 错 0 警；e2e scripts/e2e-v49118.mjs（next dev + Playwright 402×874，五段）：monolocal（人数选择 6 → 5 位对手横排、棋盘宽 ≥370、我面板/掷骰钮在视口内、抽屉折叠、音效开关、6 人桌轮转掷骰 ≥3、自定义 9 人 → 8 位对手滑动）/ monoonline（浮层「4 人桌」+ 取消、选 5 人 15s 兜底成局 4 位对手、房态 5 成员）/ liarlocal（6 人桌 5 位对手横排）/ dghome（选 5 人浮层 + 取消）/ uchome（自定义 7 − 到下限 2 且减号禁用、2 人桌成局 1 平民 1 卧底）——45 PASS（掷骰计数一条为 AI 回合时序敏感，循环上限 40 → 90）；截图核对：大富翁单机 6 人/9 人、联机 5 人、酒馆 6 人、匹配浮层均按预期渲染。
+- 【已知口径】谁是卧底 2 人桌=1 平民 1 卧底，互投各 1 票平票无人出局，首轮 reveal 后存活 <3 判卧底胜（机制上成立的退化局，机主要 2 就给 2）；大富翁棋盘仍是经典 40 格，「地图变大」= 棋盘视觉放大（扩格数会动 core 租金表/卡表，未动）。
+- [commit] feat(v4.9.118)

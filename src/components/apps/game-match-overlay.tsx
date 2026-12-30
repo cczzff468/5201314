@@ -10,13 +10,15 @@
  * - SSE 'matched' → gameRoom 落地 → 调用方自动关浮层进对局
  *   （v4.9.54 根修后无 fullscreen/orientation 过渡，浮层消失即进牌桌）；
  * - 我的座位头像/名字跟随全局档案（机主令「匹配头像跟随全局」）。
- * 跳一跳 / 斗地主共用。
+ * v4.9.118 机主令「匹配陌生人可以选择人数」：新增 target=目标人数（含我）——座位示意按
+ * 目标人数画空位，文案「凑满 N 人立刻开局」；缺省（跳一跳/斗地主/五子棋等老调用方）= 3。
+ * 跳一跳 / 斗地主 / 五子棋 / 大富翁 / 骗子酒馆 / 你画我猜 / 谁是卧底共用。
  */
 import { useEffect, useState } from 'react';
 import { Loader2, X } from 'lucide-react';
 import { AvatarImg } from '@/components/apps/online/bubbles';
 
-export function GameMatchOverlay({ gameName, players, startedAt, myAvatar, myName, onCancel }: {
+export function GameMatchOverlay({ gameName, players, startedAt, myAvatar, myName, onCancel, target }: {
   gameName: string;
   /** 当前匹配队列人数（含我） */
   players: number;
@@ -27,16 +29,24 @@ export function GameMatchOverlay({ gameName, players, startedAt, myAvatar, myNam
   /** 我的名字（跟随全局档案——机主令 v4.9.54） */
   myName?: string;
   onCancel: () => void;
+  /** v4.9.118 目标人数（含我）：座位示意 + 「凑满 N 人立刻开局」；缺省 3 */
+  target?: number;
 }) {
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
-    const id = window.setInterval(() => setNow(Date.now()), 250);
+    const id = window.setInterval(() => setNow(Date.now()), 1000 / 4);
     return () => window.clearInterval(id);
   }, []);
 
+  const goal = Math.max(2, Math.round(target ?? 3));
   const waited = Math.max(0, Math.floor((now - startedAt) / 1000));
   const autoIn = Math.max(0, 15 - waited); // 15s 兜底补 AI
   const dots = '.'.repeat(1 + (waited % 3));
+  const queuePlayers = Math.min(goal, Math.max(1, players));
+  // 空位示意：最多画 4 个问号（6 人以上收尾用「+N」），小屏不挤
+  const slots = goal - 1;
+  const shownSlots = Math.min(4, slots);
+  const moreSlots = slots - shownSlots;
 
   return (
     <div className="absolute inset-0 z-50 flex flex-col items-center justify-center bg-black/45 backdrop-blur-[2px]">
@@ -51,23 +61,32 @@ export function GameMatchOverlay({ gameName, players, startedAt, myAvatar, myNam
         <div className="mt-4 text-[17px] font-semibold">正在匹配{gameName}对手{dots}</div>
         <div className="mt-1.5 text-[12px] text-neutral-500 dark:text-neutral-400">
           已等待 <span className="tabular-nums font-semibold text-[#2f6bdf]">{waited}</span> 秒
-          {players > 1 ? ` · 匹配池已有 ${players} 人` : ' · 正在全网寻找牌友'}
+          {queuePlayers > 1 ? ` · 匹配池已有 ${queuePlayers} 人` : ' · 正在全网寻找牌友'}
+          <span className="ml-1 rounded-full bg-[#2f6bdf]/10 px-2 py-[1px] text-[11px] font-semibold text-[#2f6bdf]">{goal} 人桌</span>
         </div>
 
-        {/* 座位示意（我的头像跟随全局——机主令 v4.9.54） */}
-        <div className="mt-4 flex items-center justify-center gap-3">
+        {/* 座位示意（我的头像跟随全局——机主令 v4.9.54；v4.9.118 按目标人数画空位） */}
+        <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
           <span className="flex flex-col items-center gap-1">
             <AvatarImg src={myAvatar} name={myName || '我'} size={44} shape="circle" />
             <span className="max-w-[48px] truncate text-[9.5px] font-medium text-neutral-500 dark:text-neutral-400">{myName || '我'}</span>
           </span>
-          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-neutral-300" />
-          <span className="flex h-11 w-11 items-center justify-center rounded-full border-2 border-dashed border-neutral-300 text-[16px] text-neutral-300 dark:border-[#3A3A3C] dark:text-[#3A3A3C]">?</span>
-          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-neutral-300" style={{ animationDelay: '0.2s' }} />
-          <span className="flex h-11 w-11 items-center justify-center rounded-full border-2 border-dashed border-neutral-300 text-[16px] text-neutral-300 dark:border-[#3A3A3C] dark:text-[#3A3A3C]">?</span>
+          {Array.from({ length: shownSlots }, (_, i) => (
+            <span key={i} className="flex items-center gap-2">
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-neutral-300" style={{ animationDelay: `${0.15 * (i + 1)}s` }} />
+              <span className="flex h-11 w-11 items-center justify-center rounded-full border-2 border-dashed border-neutral-300 text-[16px] text-neutral-300 dark:border-[#3A3A3C] dark:text-[#3A3A3C]">?</span>
+            </span>
+          ))}
+          {moreSlots > 0 && (
+            <span className="flex items-center gap-2">
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-neutral-300" />
+              <span className="flex h-11 w-11 items-center justify-center rounded-full border-2 border-dashed border-neutral-300 text-[12px] font-semibold text-neutral-300 dark:border-[#3A3A3C] dark:text-[#3A3A3C]">+{moreSlots}</span>
+            </span>
+          )}
         </div>
 
         <div className="mt-4 rounded-xl bg-neutral-100 px-3 py-2.5 text-left text-[11.5px] leading-relaxed text-neutral-500 dark:bg-[#2C2C2E] dark:text-neutral-400">
-          凑满 3 人立刻开局；{autoIn > 0 ? (
+          凑满 <span className="font-semibold text-[#2f6bdf]">{goal}</span> 人立刻开局（选同样人数的玩家才会坐到一桌）；{autoIn > 0 ? (
             <>还差人时 <span className="font-semibold text-[#2f6bdf]">{autoIn}s</span> 后自动补 AI 路人开局，不用等。</>
           ) : (
             <>马上自动补 AI 路人开局…</>

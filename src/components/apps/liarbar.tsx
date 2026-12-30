@@ -36,6 +36,10 @@ import { onlineApi } from '@/lib/online/api';
 import type { GameRoomView } from '@/lib/online/types';
 import { gameAiChatReply, gameLbDecide, gameLbPlayCards, type GameAiMemberLite } from '@/lib/games/game-ai';
 import { LB_PHASE_SECONDS } from '@/lib/games/liarbar-core';
+import { matchSizeMax } from '@/lib/games/game-kinds';
+import { pickStrangers } from '@/lib/games/stranger-pool';
+import { GameMatchOverlay } from './game-match-overlay';
+import { MatchSizePicker, useMatchSize } from './match-size-picker';
 
 type LbCard = 'J' | 'Q' | 'K' | 'R';
 const HAND_SIZE = 5;
@@ -91,7 +95,7 @@ interface LbTableProps {
   /** v4.9.117 机主令「时间变成倒数」：本环节截止时刻（epoch ms；0=不计时）——playing 60s / roulette 16s */
   deadlineMs: number;
   phase: 'playing' | 'roulette' | 'over';
-  seats: LbSeat[];             // 不含我（对手，按座位序 ≤3）
+  seats: LbSeat[];             // 不含我（对手，按座位序；≤3 左/上/右分列，4 位以上横排滑动）
   me: LbSeat;
   pileCount: number;
   lastPlayCount: number;
@@ -121,16 +125,11 @@ interface LbTableProps {
 }
 
 /** 头像 + 名字 + 剩牌 + 左轮膛数 + 待开枪呼吸（含气泡） */
-function SeatView({ seat, talk, now, side }: { seat: LbSeat; talk?: LbTalk; now: number; side: 'left' | 'right' | 'top' }) {
+function SeatView({ seat, talk, now, side }: { seat: LbSeat; talk?: LbTalk; now: number; side: 'left' | 'right' | 'top' | 'rail' }) {
   const showTalk = !!talk && now - talk.at < 6500;
-  return (
-    <div className={`relative flex w-[96px] flex-col items-center gap-1 rounded-2xl border-2 px-1.5 py-2 ${seat.out ? 'border-[#2b2620]/15 bg-white/30 opacity-45' : seat.isShooter ? 'border-[#8A6BB8] bg-[#EFE7F8] shadow-[0_0_10px_rgba(138,107,184,0.45)]' : seat.isTurn ? 'border-[#2b2620] bg-[#F5E6C4] shadow-[2px_2px_0_rgba(43,38,32,0.4)]' : 'border-[#C9A96A]/60 bg-white/85'} ${side === 'left' ? 'self-start' : side === 'right' ? 'self-end' : 'self-center'}`}>
-      {/* 气泡（机主令：头像上面有一个气泡会显示发的消息） */}
-      {showTalk && (
-        <div className="lb-bubble absolute -top-[30px] left-1/2 z-20 max-w-[150px] -translate-x-1/2 whitespace-nowrap rounded-xl rounded-bl-[3px] border-2 border-[#2b2620] bg-white px-2 py-1 text-[10.5px] font-black text-[#2b2620] shadow-[2px_2px_0_rgba(43,38,32,0.35)]">
-          {talk!.text.slice(0, 24)}
-        </div>
-      )}
+  const rail = side === 'rail';
+  const card = (
+    <div className={`flex flex-col items-center gap-1 rounded-2xl border-2 ${rail ? 'w-[84px] px-1 py-1.5' : 'w-[96px] px-1.5 py-2'} ${seat.out ? 'border-[#2b2620]/15 bg-white/30 opacity-45' : seat.isShooter ? 'border-[#8A6BB8] bg-[#EFE7F8] shadow-[0_0_10px_rgba(138,107,184,0.45)]' : seat.isTurn ? 'border-[#2b2620] bg-[#F5E6C4] shadow-[2px_2px_0_rgba(43,38,32,0.4)]' : 'border-[#C9A96A]/60 bg-white/85'} ${side === 'left' ? 'self-start' : side === 'right' ? 'self-end' : 'self-center'}`}>
       <span className="relative">
         {seat.avatar ? <img src={seat.avatar} alt="" className="h-11 w-11 rounded-full object-cover ring-2 ring-[#2b2620]" /> : <span className="grid h-11 w-11 place-items-center rounded-full bg-[#C6D97E] text-[15px] font-black ring-2 ring-[#2b2620]">{(seat.name || '友').slice(0, 1)}</span>}
         {seat.out && <span className="absolute -bottom-1 -right-1 grid h-5 w-5 place-items-center rounded-full bg-[#c0392b] text-white ring-2 ring-white"><Skull className="h-3 w-3" strokeWidth={2.4} /></span>}
@@ -148,6 +147,30 @@ function SeatView({ seat, talk, now, side }: { seat: LbSeat; talk?: LbTalk; now:
       <span className={`flex items-center gap-0.5 rounded-full px-1.5 py-[1px] text-[9px] font-black ${seat.out ? 'bg-[#2b2620]/8 text-[#2b2620]/40' : 'bg-[#8A6BB8]/15 text-[#6C4EA0]'}`}>
         <Crosshair className="h-2.5 w-2.5" strokeWidth={2.5} />{seat.out ? '出局' : `第 ${Math.min(6, seat.gunPulls + 1)}/6 膛`}
       </span>
+    </div>
+  );
+  // v4.9.118 人数放开：≥4 位对手时横排滑动，气泡区收进滚动容器里（顶部留 30px）
+  if (rail) {
+    return (
+      <div className="relative flex w-[84px] shrink-0 flex-col items-center pt-[30px]">
+        {showTalk && (
+          <div className="lb-bubble absolute left-1/2 top-0 z-20 -translate-x-1/2 whitespace-nowrap rounded-xl rounded-bl-[3px] border-2 border-[#2b2620] bg-white px-2 py-1 text-[10px] font-black text-[#2b2620] shadow-[2px_2px_0_rgba(43,38,32,0.35)]">
+            {talk!.text.slice(0, 14)}
+          </div>
+        )}
+        {card}
+      </div>
+    );
+  }
+  return (
+    <div className="relative">
+      {/* 气泡（机主令：头像上面有一个气泡会显示发的消息） */}
+      {showTalk && (
+        <div className="lb-bubble absolute -top-[30px] left-1/2 z-20 max-w-[150px] -translate-x-1/2 whitespace-nowrap rounded-xl rounded-bl-[3px] border-2 border-[#2b2620] bg-white px-2 py-1 text-[10.5px] font-black text-[#2b2620] shadow-[2px_2px_0_rgba(43,38,32,0.35)]">
+          {talk!.text.slice(0, 24)}
+        </div>
+      )}
+      {card}
     </div>
   );
 }
@@ -207,17 +230,23 @@ function LbTable(p: LbTableProps) {
         </span>
       </div>
 
-      {/* ===== 对手区：左 / 上 / 右 ===== */}
-      <div className="relative mt-2.5 flex min-h-[120px] shrink-0 items-start justify-between px-3">
-        {s1 && <SeatView seat={s1} talk={p.talks[s1.key]} now={now} side="left" />}
-        {s3 && (
-          <div className="absolute left-1/2 top-0 -translate-x-1/2">
-            <SeatView seat={s3} talk={p.talks[s3.key]} now={now} side="top" />
-          </div>
-        )}
-        {s2 && <SeatView seat={s2} talk={p.talks[s2.key]} now={now} side="right" />}
-        {!s1 && !s2 && !s3 && <p className="w-full text-center text-[11px] font-bold text-[#2b2620]/35">（没有对手？）</p>}
-      </div>
+      {/* ===== 对手区：≤3 位 左 / 上 / 右 分列；v4.9.118 人数放开后 ≥4 位横排（可滑动） ===== */}
+      {p.seats.length > 3 ? (
+        <div className="no-scrollbar mt-2.5 flex shrink-0 items-start gap-1.5 overflow-x-auto px-3 pb-1" data-testid="lb-rail">
+          {p.seats.map((s) => <SeatView key={s.key} seat={s} talk={p.talks[s.key]} now={now} side="rail" />)}
+        </div>
+      ) : (
+        <div className="relative mt-2.5 flex min-h-[120px] shrink-0 items-start justify-between px-3">
+          {s1 && <SeatView seat={s1} talk={p.talks[s1.key]} now={now} side="left" />}
+          {s3 && (
+            <div className="absolute left-1/2 top-0 -translate-x-1/2">
+              <SeatView seat={s3} talk={p.talks[s3.key]} now={now} side="top" />
+            </div>
+          )}
+          {s2 && <SeatView seat={s2} talk={p.talks[s2.key]} now={now} side="right" />}
+          {!s1 && !s2 && !s3 && <p className="w-full text-center text-[11px] font-bold text-[#2b2620]/35">（没有对手？）</p>}
+        </div>
+      )}
 
       {/* ===== 中央：打出的牌堆 + 翻牌揭晓 ===== */}
       <div className="relative mt-1 flex shrink-0 flex-col items-center">
@@ -392,6 +421,10 @@ export default function LiarBarApp() {
   const [players, setPlayers] = useState<Player[]>([]);
   const [sound, setSound] = useState(true);
   const [toast, setToast] = useState('');
+  // v4.9.118 匹配陌生人人数（含我；联机匹配 + 单机补陌生人 AI 共用，按游戏记在本地）
+  const [matchSize, setMatchSize] = useMatchSize('liarbar');
+  // before=点匹配时 store 里的房间 id：浮层只在「房间 id 变了」（匹配成局落地）时才关
+  const [matchState, setMatchState] = useState<{ open: boolean; players: number; at: number; size: number; before: string | null } | null>(null);
   const aiReady = useMemo(() => soupAiReady(), [phase]);
   const gate = useCallback(() => gameSoundAllOn() && sound, [sound]);
 
@@ -439,6 +472,8 @@ export default function LiarBarApp() {
   const [selectedIdx, setSelectedIdx] = useState<number[]>([]);
   const [talks, setTalks] = useState<Record<string, LbTalk>>({});
   const lbRoom = gameRoom?.kind === 'liarbar' ? gameRoom : null;
+  // 匹配成局（SSE 'matched' 落地 store）→ 关浮层
+  useEffect(() => { if (matchState && gameRoom?.id && gameRoom.id !== matchState.before) setMatchState(null); }, [gameRoom?.id, matchState]);
   const lb = (lbRoom?.lb ?? null) as NonNullable<GameRoomView['lb']> | null;
   const lbChatRaw = useOnline((s) => (lbRoom ? s.msgs[`k:${lbRoom.id}`] ?? null : null));
   const lbChat = lbChatRaw ?? [];
@@ -509,19 +544,24 @@ export default function LiarBarApp() {
     }
   }, [roomBusy, showToast]);
 
+  /** v4.9.118 匹配陌生人：按所选人数 matchSize 入队（同人数的玩家才成一桌；15s 凑不满按人数补 AI） */
   const lbMatch = useCallback(async () => {
     if (roomBusy) return;
     setRoomBusy(true);
     try {
-      const r = await onlineApi.gameMatch('liarbar');
+      const r = await onlineApi.gameMatch('liarbar', matchSize);
       if (r.room) { useOnline.getState().setGameRoom(r.room); showToast('匹配成功，开桌！'); }
-      else showToast('已进入匹配队列（15 秒内凑不满自动补 AI 开局）');
+      else setMatchState({ open: true, players: r.players ?? 1, at: Date.now(), size: r.size ?? matchSize, before: useOnline.getState().gameRoom?.id ?? null });
     } catch (e) {
       showToast((e as Error).message || '匹配失败');
     } finally {
       setRoomBusy(false);
     }
-  }, [roomBusy, showToast]);
+  }, [roomBusy, showToast, matchSize]);
+  const lbCancelMatch = useCallback(async () => {
+    await onlineApi.gameCancelMatch('liarbar').catch(() => undefined);
+    setMatchState(null);
+  }, []);
 
   // AI 归属代跑（出牌/质疑/过/开枪）+ 看门狗
   const lbAiRanRef = useRef('');
@@ -645,7 +685,7 @@ export default function LiarBarApp() {
   if (lbRoom && lbRoom.status === 'waiting') {
     const seats = [...lbRoom.members].sort((a, b) => a.seat - b.seat);
     const iAmHost = lbRoom.hostUserId === (useOnline.getState().me?.userId ?? '');
-    const canAdd = seats.length < 4;
+    const canAdd = seats.length < matchSizeMax('liarbar');
     return (
       <div className="idm-paper relative flex h-full w-full flex-col overflow-hidden text-[#2b2620]">
         <div className="flex shrink-0 items-center gap-2 px-3 pb-2 pt-[54px]">
@@ -654,7 +694,7 @@ export default function LiarBarApp() {
           </button>
           <div className="min-w-0 flex-1 text-center">
             <p className="text-[16px] font-black">骗子酒馆 · 联机房</p>
-            <p className="text-[10.5px] font-bold text-[#2b2620]/55">2-4 人桌 · 孤家寡人自动补 AI</p>
+            <p className="text-[10.5px] font-bold text-[#2b2620]/55">2-{matchSizeMax('liarbar')} 人桌 · 孤家寡人自动补 AI</p>
           </div>
           <span className="grid h-9 w-9 place-items-center rounded-full bg-white/70"><Skull className="h-4.5 w-4.5 text-[#A0522D]" strokeWidth={2.2} /></span>
         </div>
@@ -889,6 +929,19 @@ export default function LiarBarApp() {
     onCreateRoom={() => { hapticCard(); void lbCreateRoom(); }}
     onMatch={() => { hapticCard(); void lbMatch(); }}
     roomBusy={roomBusy}
+    matchSize={matchSize}
+    onMatchSize={setMatchSize}
+    overlay={matchState?.open ? (
+      <GameMatchOverlay
+        gameName="骗子酒馆"
+        players={matchState.players}
+        startedAt={matchState.at}
+        target={matchState.size}
+        myAvatar={profile.avatar || undefined}
+        myName={profile.name || undefined}
+        onCancel={() => void lbCancelMatch()}
+      />
+    ) : null}
   />;
 }
 
@@ -913,10 +966,16 @@ interface LocalGameProps {
   onCreateRoom: () => void;
   onMatch: () => void;
   roomBusy: boolean;
+  /** v4.9.118 匹配陌生人人数（含我）：联机匹配 + 单机补陌生人 AI 共用 */
+  matchSize: number;
+  onMatchSize: (n: number) => void;
+  /** 覆盖层（匹配等待浮层），渲染在开局页根节点里 */
+  overlay?: React.ReactNode;
 }
 
 function LocalGame(p: LocalGameProps) {
-  const { phase, setPhase, candidates, picked, setPicked, profile, aiReady, aiSay, personaPromptOf, gate, showToast, toast, sound, setSound, closeApp, onCreateRoom, onMatch, roomBusy } = p;
+  const { phase, setPhase, candidates, picked, setPicked, profile, aiReady, aiSay, personaPromptOf, gate, showToast, toast, sound, setSound, closeApp, onCreateRoom, onMatch, roomBusy, matchSize, onMatchSize, overlay } = p;
+  const maxOpponents = matchSizeMax('liarbar') - 1;
   const [players, setPlayers] = useState<Array<{ idx: number; me: boolean; name: string; avatar: string | null; contact?: ContactRecord }>>([]);
   const [claim, setClaim] = useState<LbCard>('J');
   const [round, setRound] = useState(1);
@@ -1007,21 +1066,29 @@ function LocalGame(p: LocalGameProps) {
     return alive[(idx + 1) % alive.length];
   }, [aliveArr]);
 
-  const startGame = useCallback((matchStrangers: boolean) => {
+  /** 开局：matchStrangers=按所选人数 size 补陌生人 AI 到 size 人桌（含我；挑好的 AI 牌友优先上桌，
+   *  先用酒馆专属 3 位路人，不够再从通用路人池补——v4.9.118 人数放开后 12 人桌也补得齐） */
+  const startGame = useCallback((matchStrangers: boolean, size = matchSize) => {
     const aiPlayers = picked
       .map((cid) => candidates.find((c) => c.id === cid))
       .filter((c): c is ContactRecord => !!c)
       .map((c, i) => ({ idx: i + 1, me: false, name: displayNameOf(c, 'wx') || c.name, avatar: avatarFor(c, 'wx'), contact: c }));
-    if (matchStrangers && aiPlayers.length < 2) {
+    if (matchStrangers) {
+      const want = Math.max(1, Math.min(matchSizeMax('liarbar'), Math.round(size) || matchSize) - 1);
       const pool = [...STRANGER_POOL];
-      while (aiPlayers.length < 2) {
-        const st = pool.splice(randInt(pool.length), 1)[0] ?? STRANGER_POOL[aiPlayers.length % STRANGER_POOL.length];
+      while (aiPlayers.length < want && pool.length > 0) {
+        const st = pool.splice(randInt(pool.length), 1)[0];
         aiPlayers.push({ idx: aiPlayers.length + 1, me: false, name: st.name, avatar: null, contact: { id: `stranger-${st.name}`, kind: 'char', name: st.name, persona: st.persona } as unknown as ContactRecord });
+      }
+      if (aiPlayers.length < want) {
+        for (const st of pickStrangers(want - aiPlayers.length, aiPlayers.map((x) => x.name))) {
+          aiPlayers.push({ idx: aiPlayers.length + 1, me: false, name: st.name, avatar: null, contact: { id: `stranger-${st.name}`, kind: 'char', name: st.name, persona: st.persona, expressStyle: st.expressStyle, occupation: st.occupation } as unknown as ContactRecord });
+        }
       }
     }
     const me = { idx: 0, me: true, name: profile.name?.trim() || '你', avatar: profile.avatar ?? null };
     const ps = [me, ...aiPlayers];
-    if (ps.length < 2) { showToast('至少要一位对手（AI 牌友或匹配陌生人）'); return; }
+    if (ps.length < 2) { showToast(`至少要一位对手（AI 牌友或匹配陌生人 AI 开 ${size} 人桌）`); return; }
     setPlayers(ps);
     setClaim(randClaim());
     setRound(1);
@@ -1045,7 +1112,7 @@ function LocalGame(p: LocalGameProps) {
     myStatsRef.current = { made: 0, caught: 0, fired: 0 };
     busyRef.current = false;
     setPhase('play');
-  }, [picked, candidates, profile.name, profile.avatar, setPhase, showToast]);
+  }, [picked, candidates, profile.name, profile.avatar, setPhase, showToast, matchSize]);
 
   const newRound = useCallback((startIdx: number) => {
     const g = gameRef.current;
@@ -1330,7 +1397,7 @@ function LocalGame(p: LocalGameProps) {
   // ================= 开局页 =================
   if (phase === 'setup') {
     const toggle = (cid: string): void => {
-      setPicked(picked.includes(cid) ? picked.filter((x) => x !== cid) : picked.length >= 3 ? picked : [...picked, cid]);
+      setPicked(picked.includes(cid) ? picked.filter((x) => x !== cid) : picked.length >= maxOpponents ? picked : [...picked, cid]);
     };
     return (
       <div className="idm-paper relative flex h-full w-full flex-col overflow-hidden text-[#2b2620]">
@@ -1348,7 +1415,9 @@ function LocalGame(p: LocalGameProps) {
           {/* 联机入口 */}
           <div className="relative mt-2 rounded-2xl border-2 border-[#8A6BB8]/70 bg-[#EFE7F8] px-4 pb-3.5 pt-4">
             <span className="absolute -top-[11px] left-4 rounded-[7px] bg-[#8A6BB8] px-3 py-[2px] text-[11px] font-black text-white ring-1 ring-[#2b2620]">联机对战</span>
-            <p className="mt-1 text-[11.5px] font-bold leading-relaxed text-[#4A4234]">拉好友同桌 / 拉自己的 AI 角色按人设耍诈 / 匹配陌生人（15 秒凑不满自动补 AI 开局）。只有你一个人也直接开局。</p>
+            <p className="mt-1 text-[11.5px] font-bold leading-relaxed text-[#4A4234]">拉好友同桌 / 拉自己的 AI 角色按人设耍诈 / 匹配陌生人（按所选人数成桌，15 秒凑不满自动补 AI 开局）。只有你一个人也直接开局。</p>
+            {/* v4.9.118 人数选择（联机匹配 + 下方单机「匹配陌生人 AI」共用） */}
+            <MatchSizePicker kind="liarbar" tone="paper" value={matchSize} onChange={onMatchSize} className="mt-2.5 rounded-xl border border-dashed border-[#8A6BB8]/60 bg-white/60 px-2.5 py-2" />
             <div className="mt-2.5 flex gap-2">
               <button type="button" data-testid="lb-online-create" disabled={roomBusy} onClick={onCreateRoom} className="flex-1 rounded-full border-2 border-[#2b2620] bg-white py-2.5 text-[12.5px] font-black shadow-[2px_2px_0_rgba(43,38,32,0.6)] transition active:scale-[0.97] active:shadow-none disabled:opacity-40">
                 <Swords className="mr-1 inline h-3.5 w-3.5 text-[#8A6BB8]" strokeWidth={2.3} />创建联机房
@@ -1373,7 +1442,7 @@ function LocalGame(p: LocalGameProps) {
           </div>
 
           {/* AI 牌友 */}
-          <p className="mb-1.5 mt-4 px-1 text-[12px] font-black text-[#2b2620]/60">邀请 AI 牌友（1-3 位 · 按人设耍诈）</p>
+          <p className="mb-1.5 mt-4 px-1 text-[12px] font-black text-[#2b2620]/60">邀请 AI 牌友（1-{maxOpponents} 位 · 按人设耍诈）</p>
           <div className="grid grid-cols-2 gap-2">
             {candidates.map((c) => {
               const on = picked.includes(c.id);
@@ -1387,16 +1456,17 @@ function LocalGame(p: LocalGameProps) {
               );
             })}
           </div>
-          {candidates.length === 0 && <p className="py-4 text-center text-[11.5px] font-bold text-[#2b2620]/45">没有 AI 角色联系人也没关系——直接点下方「匹配陌生人 AI」开局</p>}
+          {candidates.length === 0 && <p className="py-4 text-center text-[11.5px] font-bold text-[#2b2620]/45">没有 AI 角色联系人也没关系——上方选好人数，直接点下方「匹配陌生人 AI」开局</p>}
 
           <button type="button" data-testid="lb-match" onClick={() => startGame(true)} className="mt-4 w-full rounded-full border-2 border-[#2b2620] bg-white py-3 text-[15px] font-black shadow-[3px_3px_0_rgba(43,38,32,0.6)] transition active:scale-[0.97] active:shadow-none">
-            <Users className="mr-1.5 inline h-4 w-4 text-[#A0522D]" strokeWidth={2.3} />匹配陌生人 AI（一键 3 人桌）
+            <Users className="mr-1.5 inline h-4 w-4 text-[#A0522D]" strokeWidth={2.3} />匹配陌生人 AI（{Math.max(matchSize, picked.length + 1)} 人桌）
           </button>
           <button type="button" data-testid="lb-start" onClick={() => startGame(false)} disabled={picked.length === 0} className="mt-2.5 w-full rounded-full border-2 border-[#2b2620] bg-[#F5C86E] py-3 text-[15px] font-black text-[#5b4212] shadow-[3px_3px_0_rgba(43,38,32,0.85)] transition active:scale-[0.97] active:shadow-none disabled:opacity-40">
             <Swords className="mr-1.5 inline h-4 w-4" strokeWidth={2.3} />和挑好的牌友开局（{picked.length + 1} 人桌）
           </button>
         </div>
         {toast && <Toast text={toast} />}
+        {overlay}
       </div>
     );
   }
@@ -1410,7 +1480,8 @@ function LocalGame(p: LocalGameProps) {
     isTurn: stage === 'playing' && turn === idx && !g.outSet.includes(idx),
     isShooter: stage === 'roulette' && shooterIdx === idx,
   });
-  const oppIdx = players.map((_, i) => i).filter((i) => !players[i].me && !g.outSet.includes(i)).slice(0, 3);
+  // v4.9.118：出局者照常显示（戴骷髅），人数不限（≥4 位对手时桌面横排滑动）
+  const oppIdx = players.map((_, i) => i).filter((i) => !players[i].me);
   const oppSeats = oppIdx.map(seatOf);
   const meSeat = seatOf(0);
   const talksByKey: Record<string, LbTalk> = Object.fromEntries(Object.entries(talks).map(([k, v]) => [k, v]));
@@ -1469,7 +1540,7 @@ function LocalGame(p: LocalGameProps) {
               <span className="text-[12px] font-black text-[#A0522D]">中弹 {myStatsRef.current.fired} 次 · 验牌 {myStatsRef.current.caught}/{myStatsRef.current.made}（{myStatsRef.current.made > 0 ? Math.round((myStatsRef.current.caught / myStatsRef.current.made) * 100) : 0}%）</span>
             </div>
             <div className="mt-4 flex gap-2.5">
-              <button type="button" onClick={() => startGame(picked.length > 0 ? false : true)} className="flex-1 rounded-full border-2 border-[#2b2620] bg-white py-3 text-[14px] font-black shadow-[2px_2px_0_rgba(43,38,32,0.6)] transition active:scale-95">
+              <button type="button" onClick={() => startGame(picked.length > 0 ? false : true, matchSize)} className="flex-1 rounded-full border-2 border-[#2b2620] bg-white py-3 text-[14px] font-black shadow-[2px_2px_0_rgba(43,38,32,0.6)] transition active:scale-95">
                 <RotateCcw className="mr-1 inline h-4 w-4" strokeWidth={2.3} />再来一局
               </button>
               <button type="button" onClick={() => { setPhase('setup'); setEnd(null); }} className="flex-1 rounded-full border-2 border-[#2b2620] bg-[#F5C86E] py-3 text-[14px] font-black text-[#5b4212] shadow-[2px_2px_0_rgba(43,38,32,0.85)] transition active:scale-95">回开局页</button>

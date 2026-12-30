@@ -11,7 +11,7 @@
  */
 
 /** 当前最新版本（纯网页热更时与 APK versionName 可短暂不同步，下次重打 APK 对齐） */
-export const APP_VERSION = '4.9.117';
+export const APP_VERSION = '4.9.118';
 /** 版本号数字（与 android-shell versionCode 保持一致；覆盖安装要求只增不减；纯网页热更不动） */
 export const APP_VERSION_CODE = 125;
 
@@ -24,6 +24,16 @@ export interface AppReleaseNote {
 
 /** 版本历史（新→旧；设置 › APP 更新 页渲染，最新一条即当前版本） */
 export const APP_RELEASE_NOTES: AppReleaseNote[] = [
+  {
+    version: '4.9.118',
+    date: '2026-12-30',
+    items: [
+      '大富翁棋盘改版：棋盘放大占满整行，对手头像挪到棋盘上方横排，我在下方，聊天抽屉可折叠、顶栏加音效开关',
+      '大富翁 / 骗子酒馆 / 你画我猜 / 谁是卧底：匹配陌生人可选人数 2/3/4/5/6 或自定义（最多 12 人），同人数的玩家才匹配到一桌',
+      '匹配等待浮层显示所选人数与空位；骗子酒馆、大富翁联机匹配也有等待浮层了',
+      '修「取消匹配会清掉队列里其他人的 15 秒补 AI 兜底」',
+    ],
+  },
   {
     version: '4.9.117',
     date: '2026-12-29',

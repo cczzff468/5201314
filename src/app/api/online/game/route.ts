@@ -31,8 +31,9 @@
  *  - ucTimeup {roomId}           看门狗统一入口（deal→describe / describe 超时替跳 / vote 弃票 / reveal 开下一轮）
  *  - ucNext {roomId}             reveal 10s 后开下一轮/收局（任何存活成员可点）
  *  - leave   {roomId}
- *  - match   {kind}             匹配陌生人（15s 凑不满 → 自动补 AI 路人开局）
- *  - cancelMatch {kind}
+ *  - match   {kind, size?}     匹配陌生人（15s 凑不满 → 自动补 AI 路人开局；v4.9.118 size=目标人数
+ *                                 2~12 可选——缺省回落注册表 matchSize；同人数的才互相成局）
+ *  - cancelMatch {kind, size?}
  */
 import type { NextRequest } from 'next/server';
 import { getSessionUser } from '@/lib/auth/server';
@@ -41,18 +42,19 @@ import { isUserOnline, pushToUsers, rateAllow } from '@/lib/server/online-bus';
 import { pushToUser } from '@/lib/server/push-send';
 import { areFriends, directConvKey, ensureProfile, fail, ok, safeParse, walletGain, walletSpend, wxDisplayAvatar } from '@/lib/server/online-core';
 import {
-  gameConvKey, gameRoomUserIds, gameRoomView, matchQueue, queueSweep, removeFromQueue, wcServerDeal, wcServerScore, type WcStateLite,
+  gameConvKey, gameRoomUserIds, gameRoomView, matchQueue, queueSweep, removeFromQueue, removeFromAllQueues, matchQueueKey,
+  wcServerDeal, wcServerScore, type WcStateLite,
   strangerAiMember, sweepStaleGameRooms, myActiveGameRoom, ddzHistoryFor, ddzLeaderboardFor,
   jjHistoryFor, jjLeaderboardFor, gmHistoryFor, gmLeaderboardFor, gameKindCap, gameKindMatchSize,
   type GameMemberRow, type GameRoomRow, type GameKind,
 } from '@/lib/server/game-core';
+import { gameKindName, isGameKindId, normalizeMatchSize, matchSizeMax } from '@/lib/games/game-kinds';
 import { applyBid, applyPass, applyPlay, finalizeBidding, initDdz, type CardId, type DdzState } from '@/lib/games/ddz';
 import { gmApplyMove, initGomoku, type GomokuState } from '@/lib/games/gomoku';
 import {
   dgCleanCustomWords, dgDealWord, dgGuessCheck, dgMergeWords, dgNormalize, dgPickCandidates, dgValidateStroke, initDgState,
   DG_PHASE_SECONDS, type DgState,
 } from '@/lib/games/drawguess';
-import { gameKindName, isGameKindId } from '@/lib/games/game-kinds';
 import {
   initUcState, UC_DESC_TOTAL_SECONDS, UC_PHASE_SECONDS, ucContainsWord, ucDeal, ucNextSpeaker, parseUcWordPool, ucPairFromPool,
   ucTally, ucWordFor, type UcState,
@@ -507,43 +509,50 @@ export async function POST(req: NextRequest): Promise<Response> {
   const myProfile = await ensureProfile(user.id, user.name);
 
   // ---------- 匹配（不需要房间） ----------
+  // v4.9.118 机主令「匹配陌生人也可以选择人数，2.3.4.5.6，或者自定义人数」：body.size=目标人数
+  // （大富翁/骗子酒馆/你画我猜/谁是卧底四款；缺省回落注册表 matchSize，老客户端不受影响）。
+  // 队列按「游戏:人数」分组——选同样人数的才互相成局；15s 凑不满按所选人数补 AI 路人。
   if (action === 'match' || action === 'cancelMatch') {
     const kind = String(body.kind ?? '') as GameKind;
     if (!isGameKindId(kind)) return fail('游戏类型无效');
+    const size = normalizeMatchSize(kind, body.size);
+    const qKey = matchQueueKey(kind, size);
     if (action === 'cancelMatch') {
-      removeFromQueue(kind, user.id);
+      // 客户端可能没带人数（或换了人数再取消）→ 我在所有队列里的条目全摘掉
+      removeFromAllQueues(user.id);
       return ok();
     }
     if (await myActiveGameRoom(user.id)) return fail('你已经在游戏房间里了，先退出再来匹配');
-    const q = queueSweep(kind);
+    const q = queueSweep(qKey);
     const others = q.filter((e) => e.userId !== user.id);
-    const need = Math.max(1, gameKindMatchSize(kind) - 1); // 凑满真人局基准（差 1 人即成局）
+    const need = Math.max(1, size - 1); // 凑满所选人数（差 1 人即成局）
     if (others.length >= need) {
       const picked = others.slice(0, need).map((e) => e.userId);
-      removeFromQueue(kind, user.id);
-      for (const uid of picked) removeFromQueue(kind, uid);
-      return createMatchedRoom(kind, [user.id, ...picked]);
+      removeFromQueue(qKey, user.id);
+      for (const uid of picked) removeFromQueue(qKey, uid);
+      return createMatchedRoom(kind, [user.id, ...picked], size);
     }
     // 入队 + 15s 兜底定时器（到点凑不满 → 补 AI 路人开局）
-    removeFromQueue(kind, user.id);
+    // 换了人数重新匹配：先把我在别的队列（其它人数档）里的旧条目摘掉，避免两处同时成局
+    removeFromAllQueues(user.id);
     const entry = { userId: user.id, at: Date.now(), timer: null as ReturnType<typeof setTimeout> | null };
     entry.timer = setTimeout(() => {
       try {
         void (async () => {
-          const list = queueSweep(kind).filter((e) => e.userId !== user.id);
-          const present = [user.id, ...list.map((e) => e.userId)].slice(0, gameKindMatchSize(kind));
-          for (const uid of present) removeFromQueue(kind, uid);
+          const list = queueSweep(qKey).filter((e) => e.userId !== user.id);
+          const present = [user.id, ...list.map((e) => e.userId)].slice(0, size);
+          for (const uid of present) removeFromQueue(qKey, uid);
           if (present.length <= 1 && (await myActiveGameRoom(user.id))) return;
-          await createMatchedRoom(kind, present);
+          await createMatchedRoom(kind, present, size);
         })();
       } catch {
         /* 定时兜底失败静默 */
       }
     }, 15_000);
-    const arr = matchQueue.get(kind) ?? [];
+    const arr = matchQueue.get(qKey) ?? [];
     arr.push(entry);
-    matchQueue.set(kind, arr);
-    return ok({ queued: true, players: others.length + 1 });
+    matchQueue.set(qKey, arr);
+    return ok({ queued: true, players: others.length + 1, size, max: matchSizeMax(kind) });
   }
 
   const roomId = String(body.roomId ?? '');
@@ -780,8 +789,10 @@ export async function POST(req: NextRequest): Promise<Response> {
       // 路人补满再开局——大厅「匹配陌生人 · AI 补满」按钮退役，开局一步到位
       const prev = safeParse<Record<string, unknown> | null>(room.stateJson, null);
       const cfgRaw = (prev?.ucCfg ?? null) as { civilians: number; undercover: number; blanks: number } | null;
-      // 没存过配置（房主没动过步进）→ 按大厅默认 3 平民+1 卧底=4 人补满（与界面显示一致）
-      const ucTotal = cfgRaw ? Math.max(3, cfgRaw.civilians + cfgRaw.undercover + cfgRaw.blanks) : 4;
+      // 没存过配置（房主没动过步进）→ 按大厅默认 3 平民+1 卧底=4 人补满（与界面显示一致）。
+      // v4.9.118：匹配成局的 2 人桌（ucCfg 共 2 人）再来一局照 2 人重开，不硬补到 3 位
+      // （大厅 ucConfig 口径最少 3 人，2 人配置只能来自匹配成局）
+      const ucTotal = cfgRaw ? Math.max(2, cfgRaw.civilians + cfgRaw.undercover + cfgRaw.blanks) : 4;
       const usedNames = new Set(list.map((m) => m.name));
       while (list.length < Math.min(ucTotal, roomCap(room.kind))) {
         const ai = strangerAiMember([user.id], usedNames);
@@ -794,7 +805,7 @@ export async function POST(req: NextRequest): Promise<Response> {
         }).catch(() => undefined);
         list = await membersOf(room.id);
       }
-      if (list.length < 3) return fail('至少要 3 个人才能开始（可以邀好友）');
+      if (list.length < 2) return fail('至少要 2 个人才能开始（可以邀好友）');
       const sorted = [...list].sort((a, b) => a.seat - b.seat);
       const st = initUcState();
       // v4.9.74 机主令「写几个词，每局随机抽两个」：优先词池随机抽对；老词对兼容；都沒有走随机词库
@@ -855,7 +866,8 @@ export async function POST(req: NextRequest): Promise<Response> {
       } as WcStateLite);
       } else if (room.kind === 'liarbar') {
         // v4.9.113 骗子酒馆 v3（机主令「按新规则全面重做」）：
-        // 2-4 人桌；只有房主一人时静默补陌生人 AI 到 3 位（两位真人好友同桌不掺 AI）。
+        // 2-4 人桌 → v4.9.118 人数放开到 12（匹配成局按所选人数）；只有房主一人时静默补陌生人 AI
+        // 到 3 位（两位真人好友同桌不掺 AI）。
         // 新规则：每人 5 张牌，指定牌 J/Q/K 随机 + Joker 万能，扣 1-3 张出，
         // 质疑翻牌判错开枪（每人一把左轮 6 膛 1 弹），中弹出局活到最后赢。
         if (list.length < 2) {
@@ -876,9 +888,9 @@ export async function POST(req: NextRequest): Promise<Response> {
         const sorted = [...list].sort((a, b) => a.seat - b.seat);
         patch.stateJson = JSON.stringify(lbInit(sorted.map((m) => m.id)));
       } else if (room.kind === 'monopoly') {
-        // v4.9.117 大富翁：2-5 人桌（四角对手 + 自己居中）；只有房主一人时静默补陌生人
-        // AI 到 3 位（两位真人好友同桌不掺 AI）。每人 1500 起步，掷双骰买地收租建房，
-        // 付不起自动卖房抵押、仍不足破产离场，最后没破产的赢。
+        // v4.9.117 大富翁：2-5 人桌；v4.9.118 人数放开到 12（对手横排布局），匹配成局按所选人数；
+        // 只有房主一人时静默补陌生人 AI 到 3 位（两位真人好友同桌不掺 AI）。每人 1500 起步，
+        // 掷双骰买地收租建房，付不起自动卖房抵押、仍不足破产离场，最后没破产的赢。
         if (list.length < 2) {
           const usedNames = new Set(list.map((m) => m.name));
           while (list.length < 3) {
@@ -2180,9 +2192,11 @@ async function persistWcAndAdvance(
   return fail('未知操作');
 }
 
-/** 匹配成局：真人入座 → 缺口补 AI 路人 → 直接开局（v4.9.65 四款游戏按注册表人数成局） */
-async function createMatchedRoom(kind: GameKind, userIds: string[]): Promise<Response> {
-  const present = [...new Set(userIds)].slice(0, gameKindMatchSize(kind));
+/** 匹配成局：真人入座 → 缺口补 AI 路人 → 直接开局（v4.9.65 四款游戏按注册表人数成局；
+ *  v4.9.118 按玩家所选人数 size 成局——缺省回落注册表 matchSize） */
+async function createMatchedRoom(kind: GameKind, userIds: string[], size: number = gameKindMatchSize(kind)): Promise<Response> {
+  const target = normalizeMatchSize(kind, size);
+  const present = [...new Set(userIds)].slice(0, target);
   if (present.length === 0) return fail('匹配失败');
   const hostProfile = await ensureProfile(present[0], null);
   const room = (await db.gameRoom.create({ data: { kind, hostUserId: present[0], status: 'waiting', isMatch: true } })) as GameRoomRow;
@@ -2194,8 +2208,7 @@ async function createMatchedRoom(kind: GameKind, userIds: string[]): Promise<Res
       data: { roomId: room.id, userId: uid, kind: 'user', seat: seat++, name: p.nickname, avatar: wxDisplayAvatar(p) },
     });
   }
-  // 缺口补 AI 路人（归属人轮转给在场真人；人数按游戏注册表 matchSize）
-  const target = gameKindMatchSize(kind);
+  // 缺口补 AI 路人（归属人轮转给在场真人；人数按玩家所选人数 / 注册表 matchSize）
   let members = (await db.gameMember.findMany({ where: { roomId: room.id } })) as GameMemberRow[];
   while (members.length < target) {
     const ai = strangerAiMember(present, usedNames);
@@ -2220,10 +2233,15 @@ async function createMatchedRoom(kind: GameKind, userIds: string[]): Promise<Res
   } else if (kind === 'drawguess') {
     patch.stateJson = JSON.stringify(initDgState());
   } else if (kind === 'undercover') {
-    // v4.9.70 谁是卧底：匹配成局直接发词进 deal（5s 看门狗自动开描述）
+    // v4.9.70 谁是卧底：匹配成局直接发词进 deal（5s 看门狗自动开描述）。
+    // v4.9.118：按所选人数定卧底数（≥7 人 2 个卧底，其余 1 个；白板 0），并写进 ucCfg——
+    // 「再来一局」照同一人数/配置重开（2 人桌=1 平民 1 卧底，描述后互投）
     const sorted = [...members].sort((a, b) => a.seat - b.seat);
+    const n = sorted.length;
+    const ucN = n >= 7 ? 2 : 1;
     const st = initUcState();
-    ucDeal(st, sorted.map((m) => m.id));
+    ucDeal(st, sorted.map((m) => m.id), { undercover: ucN, blanks: 0 });
+    st.ucCfg = { civilians: Math.max(1, n - ucN), undercover: ucN, blanks: 0 };
     patch.stateJson = JSON.stringify(st);
   } else if (kind === 'liarbar') {
     // v4.9.113 骗子酒馆匹配成局：直接开桌（座位 0 先出牌）

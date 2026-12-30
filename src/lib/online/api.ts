@@ -337,10 +337,13 @@ export const onlineApi = {
   gameUcNext: (roomId: string) =>
     call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action: 'ucNext', roomId }) }),
   gameLeave: (roomId: string) => call<{ ended?: boolean }>('game', { method: 'POST', body: JSON.stringify({ action: 'leave', roomId }) }),
-  gameMatch: (kind: 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess' | 'undercover' | 'wordcards' | 'liarbar' | 'monopoly') =>
-    call<{ queued?: boolean; players?: number; room?: GameRoomView }>('game', { method: 'POST', body: JSON.stringify({ action: 'match', kind }) }),
-  gameCancelMatch: (kind: 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess' | 'undercover' | 'wordcards' | 'liarbar' | 'monopoly') =>
-    call<Record<string, never>>('game', { method: 'POST', body: JSON.stringify({ action: 'cancelMatch', kind }) }),
+  /** 匹配陌生人；v4.9.118 size=目标人数（2/3/4/5/6 或自定义 2~12；缺省回落注册表 matchSize）——
+   *  返回 size=生效人数 / max=该游戏可自选上限（2 人档不足 3 人成局等提示用） */
+  gameMatch: (kind: 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess' | 'undercover' | 'wordcards' | 'liarbar' | 'monopoly', size?: number) =>
+    call<{ queued?: boolean; players?: number; room?: GameRoomView; size?: number; max?: number }>('game', { method: 'POST', body: JSON.stringify({ action: 'match', kind, ...(size ? { size } : {}) }) }),
+  /** 取消匹配（服务端把我在所有队列里的条目全摘掉，不必带人数） */
+  gameCancelMatch: (kind: 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess' | 'undercover' | 'wordcards' | 'liarbar' | 'monopoly', size?: number) =>
+    call<Record<string, never>>('game', { method: 'POST', body: JSON.stringify({ action: 'cancelMatch', kind, ...(size ? { size } : {}) }) }),
   // ---------- v4.9.113 骗子酒馆 v3（扣牌/质疑/过/开枪/看门狗） ----------
   /** 扣着打 1-3 张牌（cards 里的每张必须在自己手里；AI 归属人可代打） */
   gameLbPlay: (roomId: string, memberRowId: string, cards: Array<'J' | 'Q' | 'K' | 'R'>) =>

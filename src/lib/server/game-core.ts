@@ -947,6 +947,9 @@ export async function gmLeaderboardFor(userId: string): Promise<GmLeaderRow[]> {
 }
 
 // ---------------- 匹配队列（内存；人不够自动补 AI 路人） ----------------
+// v4.9.118 机主令「匹配陌生人可以选择人数 2/3/4/5/6 或自定义」：队列按「游戏:人数」分组——
+// 选同样人数的人才互相成局（要 6 人的不会把要 3 人的拽进小桌）；没传 size 的老客户端照旧
+// 走注册表 matchSize（游戏:3 / 卧底 游戏:4），与旧口径完全兼容。
 
 export const MATCH_TIMEOUT_MS = 15_000;
 
@@ -959,19 +962,33 @@ interface MatchEntry {
 const matchStore = globalThis as unknown as { __gameMatchQueue?: Map<string, MatchEntry[]> };
 export const matchQueue: Map<string, MatchEntry[]> = (matchStore.__gameMatchQueue ??= new Map());
 
-export function queueSweep(kind: string): MatchEntry[] {
-  const q = matchQueue.get(kind) ?? [];
+/** 队列键：游戏 + 目标人数（人数不同的两拨人不成局） */
+export function matchQueueKey(kind: string, size: number): string {
+  return `${kind}:${Math.max(1, Math.round(size) || 1)}`;
+}
+
+export function queueSweep(key: string): MatchEntry[] {
+  const q = matchQueue.get(key) ?? [];
   const alive = q.filter((e) => Date.now() - e.at < 60_000 && isUserOnline(e.userId));
-  matchQueue.set(kind, alive);
+  matchQueue.set(key, alive);
   return alive;
 }
 
-export function removeFromQueue(kind: string, userId: string): void {
-  const q = matchQueue.get(kind) ?? [];
+/** 出队（取消匹配 / 成局被选中）：只清被移除条目自己的兜底定时器——
+ *  v4.9.118 根修：以前把整个队列所有人的定时器都清了，A 取消匹配会让 B 的 15s 补 AI 兜底失效干等 */
+export function removeFromQueue(key: string, userId: string): void {
+  const q = matchQueue.get(key) ?? [];
   for (const e of q) {
-    if (e.timer) clearTimeout(e.timer);
+    if (e.userId === userId && e.timer) clearTimeout(e.timer);
   }
-  matchQueue.set(kind, q.filter((e) => e.userId !== userId));
+  const rest = q.filter((e) => e.userId !== userId);
+  if (rest.length > 0) matchQueue.set(key, rest);
+  else matchQueue.delete(key);
+}
+
+/** 取消匹配兜底：客户端可能没带人数（或换了人数再取消）→ 把我在所有队列里的条目全摘掉 */
+export function removeFromAllQueues(userId: string): void {
+  for (const key of [...matchQueue.keys()]) removeFromQueue(key, userId);
 }
 
 /** AI 路人池（匹配陌生人不够时自动补位） */
@@ -988,7 +1005,7 @@ export const STRANGER_POOL: Array<{ name: string; persona: string; expressStyle:
 
 /** v4.9.62 机主令「匹配AI的头像变成纯色，上面不要显示字」：AI 路人给一枚纯色圆头像
  *  （SVG data URI，无任何文字）；颜色按名字哈希稳定固定，不闪烁。 */
-const STRANGER_AVATAR_COLORS = ['#0e7490', '#c9564f', '#0f8a3d', '#b45309', '#7c3aed', '#be185d', '#0b6bcb', '#4d7c0f'];
+const STRANGER_AVATAR_COLORS = ['#0e7490', '#c9564f', '#0f8a3d', '#b45309', '#7c3aed', '#be185d', '#0b6bcb', '#4d7c0f', '#9a3412', '#0f766e', '#a21caf', '#4338ca'];
 export function strangerAvatarFor(name: string): string {
   let h = 0;
   for (const ch of name || '?') h = (h * 31 + ch.charCodeAt(0)) >>> 0;
@@ -998,13 +1015,20 @@ export function strangerAvatarFor(name: string): string {
 }
 
 export function strangerAiMember(presentUsers: string[], usedNames: Set<string>): Record<string, unknown> {
+  // v4.9.118：大桌（6 人以上）补 AI 时 8 个路人名可能用光——用光后给重名的加编号（桌内不重名）
   const pool = STRANGER_POOL.filter((p) => !usedNames.has(p.name));
-  const pick = (pool.length > 0 ? pool : STRANGER_POOL)[Math.floor(Math.random() * Math.max(1, pool.length))] ?? STRANGER_POOL[0];
-  usedNames.add(pick.name);
+  let pick = (pool.length > 0 ? pool : STRANGER_POOL)[Math.floor(Math.random() * Math.max(1, pool.length))] ?? STRANGER_POOL[0];
+  let name = pick.name;
+  if (usedNames.has(name)) {
+    let n = 2;
+    while (usedNames.has(`${name}${n}`)) n += 1;
+    name = `${name}${n}`;
+  }
+  usedNames.add(name);
   return {
     kind: 'ai',
-    name: pick.name,
-    avatar: strangerAvatarFor(pick.name),
+    name,
+    avatar: strangerAvatarFor(name),
     localCharId: null,
     snapshot: JSON.stringify({
       persona: pick.persona,

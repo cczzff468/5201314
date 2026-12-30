@@ -3,10 +3,14 @@
 /**
  * 大富翁 App（v4.9.117 机主令「再添加一个大富翁游戏，风格跟骗子酒馆风格一样」）。
  *
- * 机主令布局（手绘稿口径）：
- * - 四角各一个对手面板（头像/名字/钱/地）：三人局只用上两个角（左下右下没人），
- *   四人局四角各一人（=我+最多 4 位对手），我永远居中（棋盘下方：头像/名字/钱/我的地）；
- * - 中央棋盘 40 格；底部抽屉=聊天（我的消息靠右、其他人靠左，带头像和名字——微信式）；
+ * 机主令布局（手绘稿口径）→ v4.9.118 机主令「地图再大一点，头像和其他的位置都调整一下」改版：
+ * - 对手不再分列棋盘两侧四角（挤得棋盘只有 290px），改在棋盘上方横排（头像/名字/钱/地；
+ *   人数不限，≤5 位对手一排放得下，更多卡片缩小横向滑动）；
+ * - 棋盘占满整行（手机上 390px 见方，比原来大 1/3），我固定在棋盘下方（头像/名字/钱/我的地），
+ *   其下是牌局日志条 + 可折叠聊天抽屉（我的消息靠右、其他人靠左，带头像和名字——微信式）；
+ * - 匹配陌生人可选人数（2/3/4/5/6 或自定义 2~12，match-size-picker 共用组件），单机补陌生人 AI
+ *   与联机匹配都按所选人数成桌；
+ * - 中央棋盘 40 格；
  * - AI 按人设记忆上下文说话：头像上方气泡 + 聊天抽屉双呈现（同骗子酒馆）。
  *
  * 规则（机主 24 篇笔记口径）：掷两骰顺时针走，双骰再掷、三连双骰坐牢；无主地可买（本桌不
@@ -18,7 +22,10 @@
  * 全信息公开整包下发）；单机本地跑同一套 core 函数。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Building2, ChevronDown, ChevronLeft, ChevronUp, Coins, Dices, Landmark, RotateCcw, Send, Skull, Swords, Timer, Users, Volume2, VolumeX } from 'lucide-react';
+import {
+  Building2, ChevronDown, ChevronLeft, ChevronUp, CircleHelp, Coffee, Coins, Dices, Flag, Landmark, Lock, MessageCircle,
+  RotateCcw, Send, Siren, Skull, Sparkles, Swords, Timer, TrainFront, Users, Volume2, VolumeX, Zap, type LucideIcon,
+} from 'lucide-react';
 import { useSettings, useUI } from '@/lib/ios/store';
 import { recordGameResult } from '@/lib/games/records';
 import { gameSoundAllOn } from '@/lib/games/records';
@@ -27,7 +34,11 @@ import { callSoupLlm, soupAiReady } from '@/lib/games/turtlesoup';
 import { avatarFor, displayNameOf, type ContactRecord } from '@/lib/contacts';
 import { listContacts } from '@/lib/ios/contacts-store';
 import { buildPersonaSystemPrompt } from '@/lib/ios/persona';
+import { matchSizeMax } from '@/lib/games/game-kinds';
+import { pickStrangers } from '@/lib/games/stranger-pool';
 import { ConfettiBurst } from './confetti-burst';
+import { GameMatchOverlay } from './game-match-overlay';
+import { MatchSizePicker, useMatchSize } from './match-size-picker';
 import { useOnline } from '@/lib/online/store';
 import { onlineApi } from '@/lib/online/api';
 import type { GameRoomView } from '@/lib/online/types';
@@ -43,8 +54,8 @@ import {
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => window.setTimeout(r, ms));
 
-/** 座位配色（棋子/地契描边）：按座位序固定 */
-const SEAT_COLORS = ['#e74c3c', '#2980b9', '#27ae60', '#f39c12', '#8e44ad'];
+/** 座位配色（棋子/地契描边/头像描边）：按座位序固定；v4.9.118 匹配人数放开到 12 位 → 补足 12 色 */
+const SEAT_COLORS = ['#e74c3c', '#2980b9', '#27ae60', '#f39c12', '#8e44ad', '#16a085', '#e84393', '#2c3e50', '#d35400', '#00a8ff', '#9b59b6', '#7f8c8d'];
 const GROUP_COLORS: Record<string, string> = {
   brown: '#8B5E3C', lightblue: '#7FD4F0', pink: '#E86FB1', orange: '#F39C3D',
   red: '#E74C3C', yellow: '#F1C40F', green: '#27AE60', darkblue: '#1F3A93',
@@ -86,45 +97,81 @@ interface MonoSeatInfo {
 interface MonoTalk { name: string; text: string; at: number }
 interface MonoChatLine { id: string; name: string; text: string; system?: boolean; me?: boolean; avatar?: string | null }
 
+// ===================== 骰子点面（v4.9.118 美化：数字 → 真骰子点面） =====================
+
+const PIP_CELLS: Record<number, number[]> = { 1: [4], 2: [0, 8], 3: [0, 4, 8], 4: [0, 2, 6, 8], 5: [0, 2, 4, 6, 8], 6: [0, 2, 3, 5, 6, 8] };
+
+function DieFace({ n, size = 26 }: { n: number; size?: number }) {
+  const on = new Set(PIP_CELLS[n] ?? []);
+  return (
+    <span className="mono-die grid shrink-0 grid-cols-3 grid-rows-3 gap-[1px] rounded-[6px] border-2 border-[#2b2620] bg-white p-[3px] shadow-[1.5px_1.5px_0_rgba(43,38,32,0.55)]" style={{ width: size, height: size }}>
+      {Array.from({ length: 9 }, (_, i) => (
+        <span key={i} className={`rounded-full ${on.has(i) ? 'bg-[#2b2620]' : 'bg-transparent'}`} />
+      ))}
+    </span>
+  );
+}
+
+/** 非地皮格的小图标（车站/公用/机会/命运/税/四角）——线稿图标比 5px 文字好认 */
+const TILE_ICON: Record<string, { Icon: LucideIcon; color: string }> = {
+  station: { Icon: TrainFront, color: '#2c3e50' },
+  utility: { Icon: Zap, color: '#16a085' },
+  chance: { Icon: CircleHelp, color: '#e67e22' },
+  fortune: { Icon: Sparkles, color: '#8e44ad' },
+  tax: { Icon: Landmark, color: '#c0392b' },
+  go: { Icon: Flag, color: '#27ae60' },
+  jail: { Icon: Lock, color: '#5b6b78' },
+  gojail: { Icon: Siren, color: '#c0392b' },
+  park: { Icon: Coffee, color: '#b45309' },
+};
+
 // ===================== 棋盘格 =====================
 
 function TileCell({
-  idx, props, players, onTap, seatColorOf,
+  idx, props, players, onTap, seatColorOf, hot,
 }: {
   idx: number;
   props: Record<string, { owner: string; houses: number; mortgaged: boolean }>;
-  players: Array<{ key: string; pos: number; out: boolean }>;
+  players: Array<{ key: string; pos: number }>;
   onTap: (idx: number) => void;
   seatColorOf: (key: string) => string;
+  /** 正在决定买不买的地（脉冲高亮） */
+  hot?: boolean;
 }) {
   const def = monoTile(idx);
   const p = props[String(idx)];
-  const here = players.filter((x) => x.pos === idx && !x.out);
+  const here = players.filter((x) => x.pos === idx);
   const pos = TILE_POS[idx];
   const groupColor = def.group ? GROUP_COLORS[def.group] : null;
   const ownerColor = p?.owner ? seatColorOf(p.owner) : null;
+  const icon = TILE_ICON[def.kind];
+  const Icon = icon?.Icon;
   return (
     <button
       type="button"
       onClick={() => onTap(idx)}
       data-testid={`mono-tile-${idx}`}
-      className="relative flex flex-col items-center justify-center overflow-hidden rounded-[3px] border border-[#2b2620]/25 bg-white/90 px-[1px] text-center transition active:scale-95"
-      style={{ gridRow: pos.r, gridColumn: pos.c }}
+      className={`relative flex flex-col items-center justify-center overflow-hidden rounded-[3px] border border-[#2b2620]/25 bg-white/95 px-[1px] text-center transition active:scale-95 ${hot ? 'mono-hot' : ''}`}
+      style={{ gridRow: pos.r, gridColumn: pos.c, boxShadow: ownerColor ? `inset 0 0 0 1.5px ${ownerColor}` : undefined }}
     >
-      {groupColor && <span className="absolute inset-x-0 top-0 h-[3.5px]" style={{ background: groupColor }} />}
-      {ownerColor && <span className="absolute inset-0 rounded-[3px] border-[1.5px]" style={{ borderColor: ownerColor }} />}
-      {p?.mortgaged && <span className="absolute inset-0 bg-black/25" />}
-      <span className={`mt-[3px] w-full truncate px-[1px] text-[5.8px] font-black leading-tight ${def.kind === 'chance' || def.kind === 'fortune' || def.kind === 'tax' ? 'text-[#A0522D]' : 'text-[#2b2620]'}`}>
+      {/* 色组条 / 地契主色点 */}
+      {groupColor && <span className="absolute inset-x-0 top-0 h-[4px]" style={{ background: groupColor }} />}
+      {ownerColor && (
+        <span className="absolute bottom-[1px] right-[1px] h-[6px] w-[6px] rounded-full border border-white" style={{ background: ownerColor }} title="地契主" />
+      )}
+      {p?.mortgaged && <span className="mono-mortgaged absolute inset-0" />}
+      {Icon && <Icon className="mt-[2px] h-[10px] w-[10px] shrink-0" style={{ color: icon.color }} strokeWidth={2.6} />}
+      <span className={`mt-[1px] w-full truncate px-[1px] font-black leading-[1.1] ${def.kind === 'chance' || def.kind === 'fortune' || def.kind === 'tax' ? 'text-[7px] text-[#A0522D]' : groupColor ? 'text-[6.5px] text-[#2b2620]' : 'text-[5.8px] text-[#2b2620]'}`}>
         {def.name}
       </span>
-      {def.price != null && <span className="text-[5px] font-bold leading-tight text-[#2b2620]/50">¥{def.price}</span>}
+      {def.price != null && <span className="text-[5.5px] font-bold leading-[1.1] text-[#2b2620]/55">¥{def.price}</span>}
       {p && p.houses > 0 && (
-        <span className="text-[5.5px] font-black leading-none text-[#c0392b]">{p.houses === 5 ? '🏨' : '🏠'.repeat(Math.min(4, p.houses))}</span>
+        <span className="text-[6px] font-black leading-none text-[#c0392b]">{p.houses === 5 ? '🏨' : '🏠'.repeat(Math.min(4, p.houses))}</span>
       )}
       {here.length > 0 && (
-        <span className="absolute bottom-[1px] left-1/2 flex -translate-x-1/2 gap-[1px]">
+        <span className="absolute inset-x-0 bottom-[1px] flex flex-wrap justify-center gap-[1px] px-[1px]">
           {here.map((h) => (
-            <span key={h.key} className="h-[4.5px] w-[4.5px] rounded-full border border-white" style={{ background: seatColorOf(h.key) }} />
+            <span key={h.key} className="h-[5.5px] w-[5.5px] rounded-full border border-white shadow-[0_0_0_0.5px_rgba(43,38,32,0.6)]" style={{ background: seatColorOf(h.key) }} />
           ))}
         </span>
       )}
@@ -132,59 +179,80 @@ function TileCell({
   );
 }
 
-// ===================== 座位面板（四角 + 我的居中面板） =====================
+// ===================== 对手座位卡（v4.9.118 横排：人数不限，多了横向滑动） =====================
 
-function CornerSeat({ seat, talk, now, corner }: { seat: MonoSeatInfo; talk?: MonoTalk; now: number; corner: 'tl' | 'tr' | 'bl' | 'br' }) {
+function RailSeat({ seat, talk, now, compact }: { seat: MonoSeatInfo; talk?: MonoTalk; now: number; compact: boolean }) {
   const showTalk = !!talk && now - talk.at < 6500;
+  const av = compact ? 'h-6 w-6' : 'h-8 w-8';
   return (
-    <div
-      className={`relative flex w-[66px] flex-col items-center gap-[1px] rounded-xl border-2 px-1 py-[3px] ${seat.out ? 'border-[#2b2620]/15 bg-white/30 opacity-40' : seat.isTurn ? 'mono-turn border-[#2b2620] bg-[#F5E6C4] shadow-[0_0_8px_rgba(245,198,110,0.9)]' : 'border-[#C9A96A]/50 bg-white/85'} ${corner === 'tl' ? 'self-start' : corner === 'tr' ? 'self-end' : corner === 'bl' ? 'self-start' : 'self-end'}`}
-    >
+    <div className="relative flex shrink-0 flex-col items-center" style={{ width: compact ? 50 : 66, paddingTop: 22 }}>
       {showTalk && (
-        <div className="mono-bubble absolute -top-[26px] left-1/2 z-30 max-w-[130px] -translate-x-1/2 whitespace-nowrap rounded-xl rounded-bl-[3px] border-2 border-[#2b2620] bg-white px-2 py-[3px] text-[9.5px] font-black text-[#2b2620] shadow-[2px_2px_0_rgba(43,38,32,0.35)]">
-          {talk!.text.slice(0, 20)}
+        <div className="mono-bubble absolute left-1/2 top-0 z-30 -translate-x-1/2 whitespace-nowrap rounded-xl rounded-bl-[3px] border-2 border-[#2b2620] bg-white px-2 py-[3px] text-[9.5px] font-black text-[#2b2620] shadow-[2px_2px_0_rgba(43,38,32,0.35)]">
+          {talk!.text.slice(0, 14)}
         </div>
       )}
-      <span className="relative">
-        {seat.avatar ? <img src={seat.avatar} alt="" className="h-8 w-8 rounded-full object-cover" style={{ boxShadow: `0 0 0 2px ${seat.color}` }} /> : <span className="grid h-8 w-8 place-items-center rounded-full bg-[#C6D97E] text-[11px] font-black" style={{ boxShadow: `0 0 0 2px ${seat.color}` }}>{(seat.name || '友').slice(0, 1)}</span>}
-        {seat.out && <span className="absolute -bottom-1 -right-1 grid h-4 w-4 place-items-center rounded-full bg-[#c0392b] text-white ring-1 ring-white"><Skull className="h-2.5 w-2.5" strokeWidth={2.4} /></span>}
-        {seat.isTurn && !seat.out && <span className="absolute -right-[3px] -top-[3px] h-2 w-2 animate-pulse rounded-full bg-[#2f6bdf] ring-1 ring-white" />}
-      </span>
-      <span className="w-full truncate text-center text-[8.5px] font-black">{seat.name}</span>
-      <span className="flex items-center gap-[1px] text-[8px] font-black text-[#A0522D]"><Coins className="h-2.5 w-2.5" strokeWidth={2.6} />{seat.cash}</span>
-      <span className="flex items-center gap-1 text-[7.5px] font-black text-[#2b2620]/60"><Landmark className="h-2.5 w-2.5" strokeWidth={2.6} />地×{seat.propCount}{seat.jailTurns > 0 ? ' · 蹲牢' : ''}</span>
+      <div className={`flex w-full flex-col items-center gap-[1px] rounded-xl border-2 pb-[3px] pt-1 ${seat.out ? 'border-[#2b2620]/15 bg-white/30 opacity-45' : seat.isTurn ? 'mono-turn border-[#2b2620] bg-[#F5E6C4] shadow-[0_0_8px_rgba(245,198,110,0.9)]' : 'border-[#C9A96A]/50 bg-white/90'}`}>
+        <span className="relative">
+          {seat.avatar ? <img src={seat.avatar} alt="" className={`${av} rounded-full object-cover`} style={{ boxShadow: `0 0 0 2px ${seat.color}` }} /> : <span className={`grid ${av} place-items-center rounded-full bg-[#C6D97E] text-[11px] font-black`} style={{ boxShadow: `0 0 0 2px ${seat.color}` }}>{(seat.name || '友').slice(0, 1)}</span>}
+          {seat.out && <span className="absolute -bottom-1 -right-1 grid h-4 w-4 place-items-center rounded-full bg-[#c0392b] text-white ring-1 ring-white"><Skull className="h-2.5 w-2.5" strokeWidth={2.4} /></span>}
+          {seat.isTurn && !seat.out && <span className="absolute -right-[3px] -top-[3px] h-2 w-2 animate-pulse rounded-full bg-[#2f6bdf] ring-1 ring-white" />}
+        </span>
+        <span className="w-full truncate text-center text-[8.5px] font-black leading-[1.15]">{seat.name}</span>
+        <span className="flex items-center gap-[1px] text-[8px] font-black leading-[1.15] text-[#A0522D]"><Coins className="h-2.5 w-2.5" strokeWidth={2.6} />{seat.cash}</span>
+        <span className="flex items-center gap-[2px] text-[7.5px] font-black leading-[1.15] text-[#2b2620]/60">
+          <Landmark className="h-2.5 w-2.5" strokeWidth={2.6} />地×{seat.propCount}{seat.jailTurns > 0 ? ' · 蹲牢' : ''}
+        </span>
+      </div>
     </div>
   );
 }
 
-// ===================== 聊天抽屉（底部抽屉=聊天；我的靠右、其他人靠左，带头像和名字） =====================
+// ===================== 聊天抽屉（底部抽屉=聊天；我的靠右、其他人靠左，带头像和名字；v4.9.118 可折叠） =====================
 
-function ChatDrawer({ chat, input, onInput, onSend }: { chat: MonoChatLine[]; input: string; onInput: (v: string) => void; onSend: () => void }) {
+function ChatDrawer({ chat, input, onInput, onSend, open, onToggle }: {
+  chat: MonoChatLine[]; input: string; onInput: (v: string) => void; onSend: () => void; open: boolean; onToggle: () => void;
+}) {
   return (
-    <div className="mx-auto mt-1 w-full max-w-[430px] shrink-0 px-3">
-      <div className="no-scrollbar max-h-[92px] overflow-y-auto rounded-xl border-2 border-[#C9A96A]/70 bg-[#FAF7EE]/95 px-2 py-1" data-testid="mono-drawer-log">
-        {chat.length === 0 && <p className="py-1 text-center text-[9.5px] font-bold text-[#2b2620]/25">牌桌聊天——说两句激将一下</p>}
-        {chat.slice(-24).map((m) => m.system ? (
-          <p key={m.id} className="my-[2px] text-center text-[9.5px] font-bold text-[#A0522D]/60">{m.text}</p>
-        ) : m.me ? (
-          <div key={m.id} className="my-[3px] flex items-end justify-end gap-1.5">
-            <span className="max-w-[70%] rounded-xl rounded-br-[3px] border-2 border-[#2b2620] bg-[#95EC69] px-2 py-[3px] text-[10.5px] font-bold leading-snug">{m.text}</span>
-            {m.avatar ? <img src={m.avatar} alt="" className="h-5 w-5 shrink-0 rounded-full object-cover ring-1 ring-[#2b2620]" /> : <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-[#C6D97E] text-[9px] font-black ring-1 ring-[#2b2620]">我</span>}
+    <div className="mx-auto mt-1 w-full max-w-[520px] shrink-0 px-2">
+      <button
+        type="button"
+        data-testid="mono-chat-toggle"
+        onClick={onToggle}
+        aria-label={open ? '收起聊天' : '展开聊天'}
+        className="flex w-full items-center justify-between rounded-t-xl border-2 border-b-0 border-[#C9A96A]/70 bg-[#FAF7EE]/95 px-2 py-[3px]"
+      >
+        <span className="flex items-center gap-1 text-[9.5px] font-black text-[#2b2620]/60">
+          <MessageCircle className="h-3 w-3 text-[#A0522D]" strokeWidth={2.4} />牌桌聊天{chat.length > 0 ? ` · ${chat.length} 条` : ''}
+        </span>
+        {open ? <ChevronUp className="h-3.5 w-3.5 text-[#2b2620]/60" strokeWidth={2.6} /> : <ChevronDown className="h-3.5 w-3.5 text-[#2b2620]/60" strokeWidth={2.6} />}
+      </button>
+      {open && (
+        <>
+          <div className="no-scrollbar max-h-[84px] overflow-y-auto border-2 border-t-0 border-[#C9A96A]/70 bg-[#FAF7EE]/95 px-2 py-1" data-testid="mono-drawer-log">
+            {chat.length === 0 && <p className="py-1 text-center text-[9.5px] font-bold text-[#2b2620]/25">牌桌聊天——说两句激将一下</p>}
+            {chat.slice(-24).map((m) => m.system ? (
+              <p key={m.id} className="my-[2px] text-center text-[9.5px] font-bold text-[#A0522D]/60">{m.text}</p>
+            ) : m.me ? (
+              <div key={m.id} className="my-[3px] flex items-end justify-end gap-1.5">
+                <span className="max-w-[70%] rounded-xl rounded-br-[3px] border-2 border-[#2b2620] bg-[#95EC69] px-2 py-[3px] text-[10.5px] font-bold leading-snug">{m.text}</span>
+                {m.avatar ? <img src={m.avatar} alt="" className="h-5 w-5 shrink-0 rounded-full object-cover ring-1 ring-[#2b2620]" /> : <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-[#C6D97E] text-[9px] font-black ring-1 ring-[#2b2620]">我</span>}
+              </div>
+            ) : (
+              <div key={m.id} className="my-[3px] flex items-end gap-1.5">
+                {m.avatar ? <img src={m.avatar} alt="" className="h-5 w-5 shrink-0 rounded-full object-cover ring-1 ring-[#2b2620]" /> : <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-[#C6D97E] text-[9px] font-black ring-1 ring-[#2b2620]">{(m.name || '友').slice(0, 1)}</span>}
+                <span className="flex max-w-[70%] flex-col items-start">
+                  <span className="text-[8px] font-bold leading-none text-[#2b2620]/40">{m.name}</span>
+                  <span className="mt-[2px] rounded-xl rounded-bl-[3px] border-2 border-[#2b2620] bg-white px-2 py-[3px] text-[10.5px] font-bold leading-snug">{m.text}</span>
+                </span>
+              </div>
+            ))}
           </div>
-        ) : (
-          <div key={m.id} className="my-[3px] flex items-end gap-1.5">
-            {m.avatar ? <img src={m.avatar} alt="" className="h-5 w-5 shrink-0 rounded-full object-cover ring-1 ring-[#2b2620]" /> : <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-[#C6D97E] text-[9px] font-black ring-1 ring-[#2b2620]">{(m.name || '友').slice(0, 1)}</span>}
-            <span className="flex max-w-[70%] flex-col items-start">
-              <span className="text-[8px] font-bold leading-none text-[#2b2620]/40">{m.name}</span>
-              <span className="mt-[2px] rounded-xl rounded-bl-[3px] border-2 border-[#2b2620] bg-white px-2 py-[3px] text-[10.5px] font-bold leading-snug">{m.text}</span>
-            </span>
+          <div className="mt-1 flex gap-1.5">
+            <input value={input} onChange={(e) => onInput(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && input.trim()) onSend(); }} placeholder="牌桌聊天…" className="min-w-0 flex-1 rounded-full border-2 border-[#2b2620]/15 bg-white px-3 py-1 text-[11.5px] font-bold outline-none placeholder:text-[#2b2620]/30" />
+            <button type="button" onClick={onSend} disabled={!input.trim()} className="grid h-7 w-8 shrink-0 place-items-center rounded-full border-2 border-[#2b2620] bg-[#F5C86E] transition active:scale-90 disabled:opacity-40"><Send className="h-3 w-3" strokeWidth={2.4} /></button>
           </div>
-        ))}
-      </div>
-      <div className="mt-1 flex gap-1.5">
-        <input value={input} onChange={(e) => onInput(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && input.trim()) onSend(); }} placeholder="牌桌聊天…" className="min-w-0 flex-1 rounded-full border-2 border-[#2b2620]/15 bg-white px-3 py-1 text-[11.5px] font-bold outline-none placeholder:text-[#2b2620]/30" />
-        <button type="button" onClick={onSend} disabled={!input.trim()} className="grid h-7 w-8 shrink-0 place-items-center rounded-full border-2 border-[#2b2620] bg-[#F5C86E] transition active:scale-90 disabled:opacity-40"><Send className="h-3 w-3" strokeWidth={2.4} /></button>
-      </div>
+        </>
+      )}
     </div>
   );
 }
@@ -212,7 +280,10 @@ interface MonoBoardProps {
   busy?: boolean;
   talks: Record<string, MonoTalk>;
   /** 聊天抽屉（机主令布局：底部抽屉=聊天；单机/联机各自喂消息与输入） */
-  drawer?: React.ReactNode;
+  drawer: React.ReactNode;
+  /** 音效开关（顶栏） */
+  sound: boolean;
+  onToggleSound: () => void;
   onBack: () => void;
   onRoll: () => void;
   onBuy: (want: boolean) => void;
@@ -223,85 +294,118 @@ interface MonoBoardProps {
 
 function MonoBoard(p: MonoBoardProps) {
   const [now, setNow] = useState(Date.now());
+  const [chatOpen, setChatOpen] = useState(true);
   useEffect(() => {
     const iv = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(iv);
   }, []);
   const leftSec = p.deadlineMs > 0 ? Math.max(0, Math.ceil((p.deadlineMs - now) / 1000)) : 0;
-  const turnName = p.seats.find((s) => s.key === p.st.turnRowId)?.name ?? '';
+  const turnSeat = p.seats.find((s) => s.key === p.st.turnRowId) ?? null;
+  const turnName = turnSeat?.name ?? '';
   const buyDef = p.st.buyTile != null ? monoTile(p.st.buyTile) : null;
   const meJailed = p.me.jailTurns > 0 && p.st.phase === 'turn' && p.myTurn;
   const opponents = p.seats.filter((s) => !s.isMe);
-  // 座位分配（机主令）：对手依次填 上左→上右→左下→右下；三人局左下右下空
-  const [tl, tr, bl, br] = [opponents[0], opponents[1], opponents[2], opponents[3]];
+  // v4.9.118 座位布局：对手按座位序在棋盘上方横排（≤5 位对手一排放得下，气泡浮到顶栏上方；
+  // 6 位以上卡片缩小并横向滑动，气泡区收进滚动容器里）
+  const railScroll = opponents.length > 5;
+  const compactRail = opponents.length > 6;
+  const aliveCount = p.seats.filter((s) => !s.out).length;
   const myProps = Object.entries(p.st.props).filter(([, v]) => v.owner === p.me.key && !v.mortgaged);
+  const myMortgaged = Object.values(p.st.props).filter((v) => v.owner === p.me.key && v.mortgaged).length;
   const seatColorOf = useCallback((key: string): string => (p.seats.find((s) => s.key === key)?.color ?? '#666'), [p.seats]);
+  const myTalk = p.talks[p.me.key];
+  const showMyTalk = !!myTalk && now - myTalk.at < 6500;
 
   return (
     <div className="idm-paper relative flex h-full w-full flex-col overflow-hidden text-[#2b2620]">
       {/* 顶栏 */}
-      <div className="flex shrink-0 items-center gap-2 px-3 pb-1 pt-[54px]">
+      <div className="flex shrink-0 items-center gap-2 px-2 pb-1 pt-[54px]">
         <button type="button" data-testid="mono-back" onClick={p.onBack} aria-label="返回" className="grid h-9 w-9 shrink-0 place-items-center rounded-full border-2 border-[#2b2620] bg-white transition active:scale-95">
           <ChevronLeft className="h-5 w-5" strokeWidth={2.4} />
         </button>
         <div className="min-w-0 flex-1 text-center">
-          <p className="text-[14px] font-black">大富翁 · 第 {p.st.round} 轮</p>
+          <p className="text-[14px] font-black leading-[1.1]">大富翁 · 第 {p.st.round} 轮</p>
+          <p className="text-[9px] font-bold leading-[1.1] text-[#2b2620]/45">{aliveCount} 人在桌 · {opponents.length} 位对手</p>
         </div>
-        <span className={`flex items-center gap-1 rounded-full border-2 px-2.5 py-1 text-[13px] font-black tabular-nums ${leftSec <= 10 ? 'border-[#c0392b] bg-[#F55B5B] text-white' : 'border-[#C9A96A]/70 bg-white/85'}`}>
-          <Timer className={`h-3.5 w-3.5 ${leftSec <= 10 ? 'text-white' : 'text-[#A0522D]'}`} strokeWidth={2.4} />{leftSec}s
-        </span>
+        <button type="button" aria-label={p.sound ? '关闭音效' : '开启音效'} data-testid="mono-sound" onClick={p.onToggleSound} className="grid h-9 w-9 shrink-0 place-items-center rounded-full border-2 border-[#2b2620] bg-white transition active:scale-95">
+          {p.sound ? <Volume2 className="h-4 w-4" strokeWidth={2.2} /> : <VolumeX className="h-4 w-4" strokeWidth={2.2} />}
+        </button>
+        {p.deadlineMs > 0 ? (
+          <span className={`flex items-center gap-1 rounded-full border-2 px-2.5 py-1 text-[13px] font-black tabular-nums ${leftSec <= 10 ? 'border-[#c0392b] bg-[#F55B5B] text-white' : 'border-[#C9A96A]/70 bg-white/85'}`}>
+            <Timer className={`h-3.5 w-3.5 ${leftSec <= 10 ? 'text-white' : 'text-[#A0522D]'}`} strokeWidth={2.4} />{leftSec}s
+          </span>
+        ) : (
+          // 单机非我回合没有截止时刻（AI 即时行动）：灰胶囊「等待」而不是红色 0s
+          <span className="flex items-center gap-1 rounded-full border-2 border-[#C9A96A]/45 bg-white/60 px-2.5 py-1 text-[12px] font-black text-[#2b2620]/45">
+            <Timer className="h-3.5 w-3.5" strokeWidth={2.4} />等待
+          </span>
+        )}
       </div>
 
-      {/* 棋盘 + 四角对手（机主令布局：三人局左下右下没人；四人局四角各一人） */}
-      <div className="relative mx-auto mt-1.5 w-full max-w-[430px] shrink-0 px-1.5">
-        <div className="relative flex items-start justify-between gap-1">
-          {tl ? <CornerSeat seat={tl} talk={p.talks[tl.key]} now={now} corner="tl" /> : <span className="w-[66px]" />}
-          <div
-            className="relative grid aspect-square w-full rounded-lg border-2 border-[#2b2620] bg-[#F5E6C4] p-[2px] shadow-[3px_3px_0_rgba(43,38,32,0.3)]"
-            style={{ gridTemplateColumns: 'repeat(11,1fr)', gridTemplateRows: 'repeat(11,1fr)', gap: '1px' }}
-          >
-            {MONO_TILES.map((t) => (
-              <TileCell key={t.idx} idx={t.idx} props={p.st.props} players={p.seats.map((s) => ({ key: s.key, pos: s.pos, out: s.out }))} onTap={p.onTileInfo} seatColorOf={seatColorOf} />
-            ))}
-            {/* 中央：当前玩家 + 骰子 + 事件 */}
-            <div className="flex flex-col items-center justify-center gap-[3px] rounded-md border border-[#C9A96A]/60 bg-[#FAF7EE] px-2 text-center" style={{ gridRow: '2 / 11', gridColumn: '2 / 11' }}>
-              <span className="flex items-center gap-1 text-[10px] font-black text-[#2b2620]/70">
-                {p.st.dice ? (
-                  <>
-                    <span className="grid h-7 w-7 place-items-center rounded-lg border-2 border-[#2b2620] bg-white text-[14px] font-black">{p.st.dice[0]}</span>
-                    <span className="text-[10px]">+</span>
-                    <span className="grid h-7 w-7 place-items-center rounded-lg border-2 border-[#2b2620] bg-white text-[14px] font-black">{p.st.dice[1]}</span>
-                  </>
-                ) : (
-                  <Dices className="h-6 w-6 text-[#A0522D]" strokeWidth={2.2} />
-                )}
-              </span>
-              <p className="text-[10px] font-black">{p.st.phase === 'buy' ? '买不买这块地？' : `轮到 ${turnName}`}</p>
-              <p className="line-clamp-3 w-full text-[8.5px] font-bold leading-tight text-[#2b2620]/60" data-testid="mono-last-event">{p.st.lastEvent}</p>
-              {p.st.lastCard && <p className="rounded-md bg-[#F5C86E] px-2 py-[2px] text-[8px] font-black text-[#5b4212]">🎴 {p.st.lastCard.text}</p>}
-            </div>
+      {/* 对手横排 */}
+      <div
+        className={`mx-auto flex w-full max-w-[520px] shrink-0 items-start gap-1.5 px-1.5 ${railScroll ? 'no-scrollbar overflow-x-auto' : 'overflow-visible'}`}
+        data-testid="mono-rail"
+      >
+        {opponents.length === 0 && <p className="w-full py-2 text-center text-[10.5px] font-bold text-[#2b2620]/40">（没有对手）</p>}
+        {opponents.map((s) => <RailSeat key={s.key} seat={s} talk={p.talks[s.key]} now={now} compact={compactRail} />)}
+      </div>
+
+      {/* 棋盘 + 我 + 日志（v4.9.118 机主令「地图再大一点」：对手不再挤在棋盘两侧，棋盘占满整行；短屏可滚动不裁切） */}
+      <div className="no-scrollbar mx-auto flex min-h-0 w-full max-w-[520px] flex-1 flex-col overflow-y-auto px-1.5">
+        <div
+          className="mono-board relative mt-1 grid aspect-square w-full rounded-xl border-[3px] border-[#2b2620] p-[3px] shadow-[4px_4px_0_rgba(43,38,32,0.3)]"
+          style={{ gridTemplateColumns: 'repeat(11,1fr)', gridTemplateRows: 'repeat(11,1fr)', gap: '1.5px' }}
+          data-testid="mono-board"
+        >
+          {MONO_TILES.map((t) => (
+            <TileCell key={t.idx} idx={t.idx} props={p.st.props} players={p.seats.filter((s) => !s.out).map((s) => ({ key: s.key, pos: s.pos }))} onTap={p.onTileInfo} seatColorOf={seatColorOf} hot={p.st.buyTile === t.idx} />
+          ))}
+          {/* 中央：当前玩家 + 骰子 + 事件 */}
+          <div className="mono-center relative flex flex-col items-center justify-center gap-[4px] overflow-hidden rounded-lg border-2 border-[#C9A96A]/70 bg-[#FAF7EE] px-3 text-center" style={{ gridRow: '2 / 11', gridColumn: '2 / 11' }}>
+            <span className="flex items-center gap-1.5 font-serif text-[14px] font-black tracking-[0.25em] text-[#2b2620]/75">
+              <Building2 className="h-3.5 w-3.5 text-[#A0522D]" strokeWidth={2.4} />大富翁<Building2 className="h-3.5 w-3.5 text-[#A0522D]" strokeWidth={2.4} />
+            </span>
+            <span className="flex items-center gap-1.5">
+              {turnSeat && (
+                turnSeat.avatar
+                  ? <img src={turnSeat.avatar} alt="" className="h-[22px] w-[22px] rounded-full object-cover" style={{ boxShadow: `0 0 0 2px ${turnSeat.color}` }} />
+                  : <span className="grid h-[22px] w-[22px] place-items-center rounded-full bg-[#C6D97E] text-[10px] font-black" style={{ boxShadow: `0 0 0 2px ${turnSeat.color}` }}>{(turnSeat.name || '友').slice(0, 1)}</span>
+              )}
+              <span className="text-[11px] font-black">{p.st.phase === 'buy' ? '买不买这块地？' : p.st.phase === 'over' ? '对局结束' : `轮到 ${turnName}`}</span>
+            </span>
+            <span className="flex items-center gap-1.5">
+              {p.st.dice ? (
+                <>
+                  <DieFace n={p.st.dice[0]} />
+                  <span className="text-[11px] font-black text-[#2b2620]/40">+</span>
+                  <DieFace n={p.st.dice[1]} />
+                  <span className="ml-0.5 rounded-full bg-[#F5C86E]/60 px-1.5 py-[1px] text-[9px] font-black text-[#5b4212]">= {p.st.dice[0] + p.st.dice[1]}</span>
+                </>
+              ) : (
+                <span className="grid h-11 w-11 place-items-center rounded-full bg-[#F5C86E]/45"><Dices className="h-6 w-6 text-[#A0522D]" strokeWidth={2.2} /></span>
+              )}
+            </span>
+            {buyDef && <p className="rounded-md border-2 border-[#2b2620] bg-white px-2 py-[1px] text-[9.5px] font-black text-[#A0522D]">{buyDef.name} ¥{buyDef.price}</p>}
+            <p className="line-clamp-2 w-full text-[9.5px] font-bold leading-snug text-[#2b2620]/65" data-testid="mono-last-event">{p.st.lastEvent || '掷骰出发，经过起点领 200'}</p>
+            {p.st.lastCard && <p className="w-[88%] rounded-md bg-[#F5C86E] px-2 py-[3px] text-[8.5px] font-black leading-snug text-[#5b4212]">🎴 {p.st.lastCard.text}</p>}
           </div>
-          {tr ? <CornerSeat seat={tr} talk={p.talks[tr.key]} now={now} corner="tr" /> : <span className="w-[66px]" />}
         </div>
-        {/* 我（居中面板：头像/名字/钱/我的地） */}
-        <div className={`relative mt-1 flex items-center gap-2 rounded-xl border-2 px-2.5 py-1.5 ${p.me.isTurn ? 'border-[#2b2620] bg-[#F5E6C4] shadow-[2px_2px_0_rgba(43,38,32,0.4)]' : 'border-[#C9A96A]/55 bg-white/85'}`}>
-          {(() => {
-            const t = p.talks[p.me.key];
-            if (t && now - t.at < 6500) {
-              return (
-                <div className="mono-bubble absolute -top-[26px] left-6 z-30 max-w-[140px] whitespace-nowrap rounded-xl rounded-bl-[3px] border-2 border-[#2b2620] bg-[#95EC69] px-2 py-[3px] text-[9.5px] font-black shadow-[2px_2px_0_rgba(43,38,32,0.35)]">
-                  {t.text.slice(0, 20)}
-                </div>
-              );
-            }
-            return null;
-          })()}
-          {p.me.avatar ? <img src={p.me.avatar} alt="" className="h-9 w-9 shrink-0 rounded-full object-cover" style={{ boxShadow: `0 0 0 2px ${p.me.color}` }} /> : <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[#C6D97E] text-[12px] font-black" style={{ boxShadow: `0 0 0 2px ${p.me.color}` }}>我</span>}
+
+        {/* 我（棋盘下方：头像/名字/钱/我的地） */}
+        <div className={`relative mt-1.5 flex items-center gap-2 rounded-xl border-2 px-2.5 py-1.5 ${p.me.isTurn && !p.me.out ? 'border-[#2b2620] bg-[#F5E6C4] shadow-[2px_2px_0_rgba(43,38,32,0.4)]' : 'border-[#C9A96A]/55 bg-white/90'}`} data-testid="mono-me">
+          {showMyTalk && (
+            <div className="mono-bubble absolute -top-[26px] left-6 z-30 max-w-[140px] whitespace-nowrap rounded-xl rounded-bl-[3px] border-2 border-[#2b2620] bg-[#95EC69] px-2 py-[3px] text-[9.5px] font-black shadow-[2px_2px_0_rgba(43,38,32,0.35)]">
+              {myTalk.text.slice(0, 20)}
+            </div>
+          )}
+          {p.me.avatar ? <img src={p.me.avatar} alt="" className="h-10 w-10 shrink-0 rounded-full object-cover" style={{ boxShadow: `0 0 0 2.5px ${p.me.color}` }} /> : <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[#C6D97E] text-[13px] font-black" style={{ boxShadow: `0 0 0 2.5px ${p.me.color}` }}>我</span>}
           <div className="min-w-0 flex-1">
-            <p className="flex items-center gap-1.5 text-[11.5px] font-black">
-              你{p.me.jailTurns > 0 ? ' · 蹲牢中' : ''}
+            <p className="flex items-center gap-1.5 text-[11.5px] font-black leading-[1.2]">
+              你{p.me.jailTurns > 0 ? ' · 蹲牢中' : ''}{p.me.out ? ' · 已破产' : ''}
               <span className="flex items-center gap-0.5 text-[#A0522D]"><Coins className="h-3 w-3" strokeWidth={2.6} />{p.me.cash}</span>
               {p.me.jailCards > 0 && <span className="rounded-full bg-[#8A6BB8]/15 px-1.5 py-[1px] text-[8.5px] font-black text-[#6C4EA0]">出狱卡×{p.me.jailCards}</span>}
+              <span className="text-[9px] font-black text-[#2b2620]/50">地×{myProps.length}{myMortgaged > 0 ? ` · 抵押×${myMortgaged}` : ''}</span>
             </p>
             <div className="no-scrollbar mt-[2px] flex gap-1 overflow-x-auto">
               {myProps.length === 0 && <span className="text-[9px] font-bold text-[#2b2620]/35">还没有地——买了地在这里盖房收租</span>}
@@ -319,20 +423,16 @@ function MonoBoard(p: MonoBoardProps) {
             </div>
           </div>
         </div>
-        {/* 底部两角 + 聊天抽屉 */}
-        <div className="mt-1 flex items-start justify-between gap-1">
-          {bl ? <CornerSeat seat={bl} talk={p.talks[bl.key]} now={now} corner="bl" /> : <span className="w-[66px]" />}
-          <div className="no-scrollbar min-w-0 flex-1 overflow-y-auto rounded-xl border-2 border-[#C9A96A]/55 bg-white/75 px-1.5 py-1" data-testid="mono-chat-log" style={{ maxHeight: 108 }}>
-            {p.st.log.slice(-4).map((l) => (
-              <p key={l.seq} className="truncate text-[8.5px] font-bold leading-relaxed text-[#A0522D]/75" data-testid="mono-log-line">{l.text}</p>
-            ))}
-            {p.st.log.length === 0 && <p className="text-[8.5px] font-bold text-[#2b2620]/25">&nbsp;</p>}
-          </div>
-          {br ? <CornerSeat seat={br} talk={p.talks[br.key]} now={now} corner="br" /> : <span className="w-[66px]" />}
+        {/* 牌局日志条 */}
+        <div className="no-scrollbar mt-1 w-full shrink-0 rounded-xl border-2 border-[#C9A96A]/55 bg-white/75 px-2 py-[3px]" data-testid="mono-chat-log">
+          {p.st.log.slice(-2).map((l) => (
+            <p key={l.seq} className="truncate text-[8.5px] font-bold leading-[1.35] text-[#A0522D]/75" data-testid="mono-log-line">{l.text}</p>
+          ))}
+          {p.st.log.length === 0 && <p className="text-[8.5px] font-bold text-[#2b2620]/25">&nbsp;</p>}
         </div>
       </div>
 
-      {/* 聊天抽屉（机主令布局：底部抽屉=聊天） */}
+      {/* 聊天抽屉（机主令布局：底部抽屉=聊天；v4.9.118 可折叠给棋盘让位） */}
       {p.drawer}
       {/* 操作区 */}
       <div className="shrink-0 px-3 pb-[max(10px,env(safe-area-inset-bottom))] pt-1.5">
@@ -432,6 +532,12 @@ export default function MonopolyApp() {
   const [picked, setPicked] = useState<string[]>([]);
   const [sound, setSound] = useState(true);
   const [toast, setToast] = useState('');
+  // v4.9.118 匹配陌生人人数（含我；联机匹配 + 单机补陌生人 AI 共用，按游戏记在本地）
+  const [matchSize, setMatchSize] = useMatchSize('monopoly');
+  // before=点匹配时 store 里的房间 id：浮层只在「房间 id 变了」（匹配成局落地）时才关，
+  // 之前残留的已结束旧房不会让浮层刚打开就被关掉
+  const [matchState, setMatchState] = useState<{ open: boolean; players: number; at: number; size: number; before: string | null } | null>(null);
+  const [chatOpen, setChatOpen] = useState(true);
   const aiReady = useMemo(() => soupAiReady(), [phase]);
   const gate = useCallback(() => gameSoundAllOn() && sound, [sound]);
   const showToast = useCallback((m: string) => { setToast(m); window.setTimeout(() => setToast(''), 1900); }, []);
@@ -453,6 +559,8 @@ export default function MonopolyApp() {
   const [inviteSheet, setInviteSheet] = useState(false);
   const [aiSheet, setAiSheet] = useState(false);
   const monoRoom = gameRoom?.kind === 'monopoly' ? gameRoom : null;
+  // 匹配成局（SSE 'matched' 落地 store）→ 关浮层
+  useEffect(() => { if (matchState && gameRoom?.id && gameRoom.id !== matchState.before) setMatchState(null); }, [gameRoom?.id, matchState]);
   const mono = (monoRoom?.mono ?? null) as NonNullable<GameRoomView['mono']> | null;
   const monoChatRaw = useOnline((s) => (monoRoom ? s.msgs[`k:${monoRoom.id}`] ?? null : null));
   const monoChat = monoChatRaw ?? [];
@@ -485,19 +593,27 @@ export default function MonopolyApp() {
     }
   }, [roomBusy, showToast]);
 
+  /** v4.9.118 匹配陌生人：按所选人数 matchSize 入队（同人数的玩家才成一桌；15s 凑不满按人数补 AI） */
   const monoMatch = useCallback(async () => {
     if (roomBusy) return;
     setRoomBusy(true);
     try {
-      const r = await onlineApi.gameMatch('monopoly');
+      const r = await onlineApi.gameMatch('monopoly', matchSize);
       if (r.room) { useOnline.getState().setGameRoom(r.room); showToast('匹配成功，开桌！'); }
-      else showToast('已进入匹配队列（15 秒内凑不满自动补 AI 开局）');
+      else setMatchState({ open: true, players: r.players ?? 1, at: Date.now(), size: r.size ?? matchSize, before: useOnline.getState().gameRoom?.id ?? null });
     } catch (e) {
       showToast((e as Error).message || '匹配失败');
     } finally {
       setRoomBusy(false);
     }
-  }, [roomBusy, showToast]);
+  }, [roomBusy, showToast, matchSize]);
+  const monoCancelMatch = useCallback(async () => {
+    await onlineApi.gameCancelMatch('monopoly').catch(() => undefined);
+    setMatchState(null);
+  }, []);
+  const monoToggleSound = useCallback(() => {
+    setSound((v) => { const n = !v; try { localStorage.setItem('mono-sound', n ? '1' : '0'); } catch { /* 忽略 */ } return n; });
+  }, []);
 
   // 断线自愈：15s 轮询 + 回到页面立刻拉权威房态
   const resyncRef = useRef(false);
@@ -661,7 +777,7 @@ export default function MonopolyApp() {
   if (monoRoom && monoRoom.status === 'waiting') {
     const seats = [...monoRoom.members].sort((a, b) => a.seat - b.seat);
     const iAmHost = monoRoom.hostUserId === (useOnline.getState().me?.userId ?? '');
-    const canAdd = seats.length < 5;
+    const canAdd = seats.length < matchSizeMax('monopoly');
     return (
       <div className="idm-paper relative flex h-full w-full flex-col overflow-hidden text-[#2b2620]">
         <div className="flex shrink-0 items-center gap-2 px-3 pb-2 pt-[54px]">
@@ -670,7 +786,7 @@ export default function MonopolyApp() {
           </button>
           <div className="min-w-0 flex-1 text-center">
             <p className="text-[16px] font-black">大富翁 · 联机房</p>
-            <p className="text-[10.5px] font-bold text-[#2b2620]/55">2-5 人桌 · 孤家寡人自动补 AI</p>
+            <p className="text-[10.5px] font-bold text-[#2b2620]/55">2-{matchSizeMax('monopoly')} 人桌 · 孤家寡人自动补 AI</p>
           </div>
           <span className="grid h-9 w-9 place-items-center rounded-full bg-white/70"><Landmark className="h-4.5 w-4.5 text-[#A0522D]" strokeWidth={2.2} /></span>
         </div>
@@ -811,11 +927,15 @@ export default function MonopolyApp() {
         myTurn={myTurnNow}
         busy={roomBusy}
         talks={talks}
+        sound={sound}
+        onToggleSound={monoToggleSound}
         drawer={(
           <ChatDrawer
             chat={chatLines}
             input={onlineChatInput}
             onInput={setOnlineChatInput}
+            open={chatOpen}
+            onToggle={() => setChatOpen((v) => !v)}
             onSend={() => {
               if (!onlineChatInput.trim() || !myMember) return;
               const text = onlineChatInput.trim().slice(0, 60);
@@ -895,6 +1015,19 @@ export default function MonopolyApp() {
       onCreateRoom={() => { hapticCard(); void monoCreateRoom(); }}
       onMatch={() => { hapticCard(); void monoMatch(); }}
       roomBusy={roomBusy}
+      matchSize={matchSize}
+      onMatchSize={setMatchSize}
+      overlay={matchState?.open ? (
+        <GameMatchOverlay
+          gameName="大富翁"
+          players={matchState.players}
+          startedAt={matchState.at}
+          target={matchState.size}
+          myAvatar={profile.avatar || undefined}
+          myName={profile.name || undefined}
+          onCancel={() => void monoCancelMatch()}
+        />
+      ) : null}
     />
   );
 }
@@ -931,18 +1064,25 @@ interface LocalGameProps {
   onCreateRoom: () => void;
   onMatch: () => void;
   roomBusy: boolean;
+  /** v4.9.118 匹配陌生人人数（含我）：联机匹配 + 单机补陌生人 AI 共用 */
+  matchSize: number;
+  onMatchSize: (n: number) => void;
+  /** 覆盖层（匹配等待浮层），渲染在开局页根节点里 */
+  overlay?: React.ReactNode;
 }
 
 interface LocalPlayer { id: string; name: string; avatar: string | null; contact?: ContactRecord }
 
 function LocalGame(p: LocalGameProps) {
-  const { phase, setPhase, candidates, picked, setPicked, profile, aiReady, gate, showToast, toast, setSound, closeApp, onCreateRoom, onMatch, roomBusy } = p;
+  const { phase, setPhase, candidates, picked, setPicked, profile, aiReady, gate, showToast, toast, sound, setSound, closeApp, onCreateRoom, onMatch, roomBusy, matchSize, onMatchSize, overlay } = p;
+  const maxOpponents = matchSizeMax('monopoly') - 1;
   const [players, setPlayers] = useState<LocalPlayer[]>([]);
   const [st, setSt] = useState<MonoState | null>(null);
   const [burst, setBurst] = useState(0);
   const [talks, setTalks] = useState<Record<string, MonoTalk>>({});
   const [chat, setChat] = useState<MonoChatLine[]>([]);
   const [chatInput, setChatInput] = useState('');
+  const [chatOpen, setChatOpen] = useState(true);
   const [end, setEnd] = useState<{ win: boolean } | null>(null);
   const [deadline, setDeadline] = useState(0);
   const busyRef = useRef(false);
@@ -991,21 +1131,29 @@ function LocalGame(p: LocalGameProps) {
     return true;
   }, [players, nameMap, gate]);
 
-  const startGame = useCallback((matchStrangers: boolean) => {
+  /** 开局：matchStrangers=按所选人数 size 补陌生人 AI 到 size 人桌（含我；挑好的 AI 牌友优先上桌，
+   *  先用大富翁专属 4 位路人，不够再从通用路人池补——v4.9.118 人数放开后 12 人桌也补得齐） */
+  const startGame = useCallback((matchStrangers: boolean, size = matchSize) => {
     const aiPlayers: LocalPlayer[] = picked
       .map((cid) => candidates.find((c) => c.id === cid))
       .filter((c): c is ContactRecord => !!c)
       .map((c) => ({ id: `ai-${c.id}`, name: displayNameOf(c, 'wx') || c.name, avatar: avatarFor(c, 'wx'), contact: c }));
-    if (matchStrangers && aiPlayers.length < 3) {
+    if (matchStrangers) {
+      const want = Math.max(1, Math.min(matchSizeMax('monopoly'), Math.round(size) || matchSize) - 1);
       const pool = [...STRANGER_POOL];
-      while (aiPlayers.length < 3) {
-        const st0 = pool.splice(Math.floor(Math.random() * pool.length), 1)[0] ?? STRANGER_POOL[aiPlayers.length % STRANGER_POOL.length];
-        aiPlayers.push({ id: `ai-x${aiPlayers.length}`, name: st0.name, avatar: null, contact: { id: `stranger-${st0.name}`, kind: 'char', name: st0.name, persona: st0.persona } as unknown as ContactRecord });
+      while (aiPlayers.length < want && pool.length > 0) {
+        const st0 = pool.splice(Math.floor(Math.random() * pool.length), 1)[0];
+        aiPlayers.push({ id: `ai-s-${aiPlayers.length}-${st0.name}`, name: st0.name, avatar: null, contact: { id: `stranger-${st0.name}`, kind: 'char', name: st0.name, persona: st0.persona } as unknown as ContactRecord });
+      }
+      if (aiPlayers.length < want) {
+        for (const st0 of pickStrangers(want - aiPlayers.length, aiPlayers.map((x) => x.name))) {
+          aiPlayers.push({ id: `ai-s-${aiPlayers.length}-${st0.name}`, name: st0.name, avatar: null, contact: { id: `stranger-${st0.name}`, kind: 'char', name: st0.name, persona: st0.persona, expressStyle: st0.expressStyle, occupation: st0.occupation } as unknown as ContactRecord });
+        }
       }
     }
     const me: LocalPlayer = { id: 'me', name: profile.name?.trim() || '你', avatar: profile.avatar ?? null };
     const ps = [me, ...aiPlayers];
-    if (ps.length < 2) { showToast('至少要一位对手（AI 牌友或一键 4 人桌）'); return; }
+    if (ps.length < 2) { showToast(`至少要一位对手（AI 牌友或匹配陌生人 AI 开 ${size} 人桌）`); return; }
     setPlayers(ps);
     const map: Record<string, string> = {};
     for (const pl of ps) map[pl.id] = pl.name;
@@ -1020,7 +1168,13 @@ function LocalGame(p: LocalGameProps) {
     busyRef.current = false;
     profileCache.current = {};
     setPhase('play');
-  }, [picked, candidates, profile.name, profile.avatar, setPhase, showToast]);
+  }, [picked, candidates, profile.name, profile.avatar, setPhase, showToast, matchSize]);
+
+  const toggleSound = useCallback(() => {
+    const n = !sound;
+    setSound(n);
+    try { localStorage.setItem('mono-sound', n ? '1' : '0'); } catch { /* 忽略 */ }
+  }, [sound, setSound]);
 
   /** AI 按人设冒话（单机走 callSoupLlm 人设提示词；LLM 挂了=沉默） */
   const aiSay = useCallback(async (pl: LocalPlayer, event: string): Promise<string> => {
@@ -1165,7 +1319,7 @@ function LocalGame(p: LocalGameProps) {
   // ================= 开局页 =================
   if (phase === 'setup') {
     const toggle = (cid: string): void => {
-      setPicked(picked.includes(cid) ? picked.filter((x) => x !== cid) : picked.length >= 4 ? picked : [...picked, cid]);
+      setPicked(picked.includes(cid) ? picked.filter((x) => x !== cid) : picked.length >= maxOpponents ? picked : [...picked, cid]);
     };
     return (
       <div className="idm-paper relative flex h-full w-full flex-col overflow-hidden text-[#2b2620]">
@@ -1183,7 +1337,9 @@ function LocalGame(p: LocalGameProps) {
           {/* 联机入口 */}
           <div className="relative mt-2 rounded-2xl border-2 border-[#e67e22]/70 bg-[#FDF0E3] px-4 pb-3.5 pt-4">
             <span className="absolute -top-[11px] left-4 rounded-[7px] bg-[#e67e22] px-3 py-[2px] text-[11px] font-black text-white ring-1 ring-[#2b2620]">联机对战</span>
-            <p className="mt-1 text-[11.5px] font-bold leading-relaxed text-[#4A4234]">拉好友同桌 / 拉自己的 AI 角色按人设玩钱 / 匹配陌生人（15 秒凑不满自动补 AI 开局）。只有你一个人也直接开局。</p>
+            <p className="mt-1 text-[11.5px] font-bold leading-relaxed text-[#4A4234]">拉好友同桌 / 拉自己的 AI 角色按人设玩钱 / 匹配陌生人（按所选人数成桌，15 秒凑不满自动补 AI 开局）。只有你一个人也直接开局。</p>
+            {/* v4.9.118 人数选择（联机匹配 + 下方单机「匹配陌生人 AI」共用） */}
+            <MatchSizePicker kind="monopoly" tone="paper" value={matchSize} onChange={onMatchSize} className="mt-2.5 rounded-xl border border-dashed border-[#e67e22]/60 bg-white/60 px-2.5 py-2" />
             <div className="mt-2.5 flex gap-2">
               <button type="button" data-testid="mono-online-create" disabled={roomBusy} onClick={onCreateRoom} className="flex-1 rounded-full border-2 border-[#2b2620] bg-white py-2.5 text-[12.5px] font-black shadow-[2px_2px_0_rgba(43,38,32,0.6)] transition active:scale-[0.97] active:shadow-none disabled:opacity-40">
                 <Swords className="mr-1 inline h-3.5 w-3.5 text-[#e67e22]" strokeWidth={2.3} />创建联机房
@@ -1208,7 +1364,7 @@ function LocalGame(p: LocalGameProps) {
           </div>
 
           {/* AI 牌友 */}
-          <p className="mb-1.5 mt-4 px-1 text-[12px] font-black text-[#2b2620]/60">邀请 AI 牌友（1-4 位 · 按人设玩钱）</p>
+          <p className="mb-1.5 mt-4 px-1 text-[12px] font-black text-[#2b2620]/60">邀请 AI 牌友（1-{maxOpponents} 位 · 按人设玩钱）</p>
           <div className="grid grid-cols-2 gap-2">
             {candidates.map((c) => {
               const on = picked.includes(c.id);
@@ -1222,16 +1378,17 @@ function LocalGame(p: LocalGameProps) {
               );
             })}
           </div>
-          {candidates.length === 0 && <p className="py-4 text-center text-[11.5px] font-bold text-[#2b2620]/45">没有 AI 角色联系人也没关系——直接点下方「一键 4 人桌」开局</p>}
+          {candidates.length === 0 && <p className="py-4 text-center text-[11.5px] font-bold text-[#2b2620]/45">没有 AI 角色联系人也没关系——上方选好人数，直接点下方「匹配陌生人 AI」开局</p>}
 
           <button type="button" data-testid="mono-match" onClick={() => startGame(true)} className="mt-4 w-full rounded-full border-2 border-[#2b2620] bg-white py-3 text-[15px] font-black shadow-[3px_3px_0_rgba(43,38,32,0.6)] transition active:scale-[0.97] active:shadow-none">
-            <Users className="mr-1.5 inline h-4 w-4 text-[#A0522D]" strokeWidth={2.3} />一键 4 人桌（补陌生人 AI）
+            <Users className="mr-1.5 inline h-4 w-4 text-[#A0522D]" strokeWidth={2.3} />匹配陌生人 AI（{Math.max(matchSize, picked.length + 1)} 人桌）
           </button>
           <button type="button" data-testid="mono-start" onClick={() => startGame(false)} disabled={picked.length === 0} className="mt-2.5 w-full rounded-full border-2 border-[#2b2620] bg-[#F5C86E] py-3 text-[15px] font-black text-[#5b4212] shadow-[3px_3px_0_rgba(43,38,32,0.85)] transition active:scale-[0.97] active:shadow-none disabled:opacity-40">
             <Swords className="mr-1.5 inline h-4 w-4" strokeWidth={2.3} />和挑好的牌友开局（{picked.length + 1} 人桌）
           </button>
         </div>
         {toast && <Toast text={toast} />}
+        {overlay}
       </div>
     );
   }
@@ -1259,12 +1416,16 @@ function LocalGame(p: LocalGameProps) {
         deadlineMs={deadline}
         myTurn={st.turnRowId === 'me' && !st.players.me?.out}
         talks={talks}
+        sound={sound}
+        onToggleSound={toggleSound}
         drawer={(
           <ChatDrawer
             chat={chat}
             input={chatInput}
             onInput={setChatInput}
             onSend={sendChat}
+            open={chatOpen}
+            onToggle={() => setChatOpen((v) => !v)}
           />
         )}
         onBack={() => { setPhase('setup'); setEnd(null); stRef.current = null; setSt(null); }}
@@ -1298,7 +1459,7 @@ function LocalGame(p: LocalGameProps) {
               </div>
             </div>
             <div className="mt-4 flex gap-2.5">
-              <button type="button" onClick={() => startGame(picked.length > 0 ? false : true)} className="flex-1 rounded-full border-2 border-[#2b2620] bg-white py-3 text-[14px] font-black shadow-[2px_2px_0_rgba(43,38,32,0.6)] transition active:scale-95">
+              <button type="button" onClick={() => startGame(picked.length > 0 ? false : true, matchSize)} className="flex-1 rounded-full border-2 border-[#2b2620] bg-white py-3 text-[14px] font-black shadow-[2px_2px_0_rgba(43,38,32,0.6)] transition active:scale-95">
                 <RotateCcw className="mr-1 inline h-4 w-4" strokeWidth={2.3} />再来一局
               </button>
               <button type="button" onClick={() => { setPhase('setup'); setEnd(null); stRef.current = null; setSt(null); }} className="flex-1 rounded-full border-2 border-[#2b2620] bg-[#F5C86E] py-3 text-[14px] font-black text-[#5b4212] shadow-[2px_2px_0_rgba(43,38,32,0.85)] transition active:scale-95">回开局页</button>
@@ -1325,8 +1486,16 @@ const monoCss = `
 @keyframes mono-turn-kf { 0%, 100% { box-shadow: 0 0 0 0 rgba(245,198,110,0.75); } 50% { box-shadow: 0 0 0 7px rgba(245,198,110,0); } }
 @keyframes mono-pulse-kf { 0%, 100% { box-shadow: 3px 3px 0 rgba(43,38,32,0.85), 0 0 0 0 rgba(245,198,110,0.7); } 50% { box-shadow: 3px 3px 0 rgba(43,38,32,0.85), 0 0 0 10px rgba(245,198,110,0); } }
 @keyframes mono-in-kf { from { transform: translateY(10px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
+@keyframes mono-hot-kf { 0%, 100% { box-shadow: inset 0 0 0 2px #F5C86E; } 50% { box-shadow: inset 0 0 0 3px #e67e22; } }
+@keyframes mono-die-kf { 0% { transform: rotate(-18deg) scale(0.7); opacity: 0; } 60% { transform: rotate(6deg) scale(1.08); opacity: 1; } 100% { transform: rotate(0) scale(1); } }
 .wc-in { animation: mono-in-kf 0.35s ease-out both; }
 .mono-bubble { animation: mono-bubble-kf 6.5s ease-out both; }
 .mono-turn { animation: mono-turn-kf 1.2s ease-in-out infinite; }
 .mono-pulse { animation: mono-pulse-kf 1.15s ease-in-out infinite; }
+/* v4.9.118 棋盘美化：木纹暖底 + 正在买的地脉冲 + 骰子落桌 + 抵押斜纹 */
+.mono-board { background: repeating-linear-gradient(90deg, #EAD9A8 0 7px, #F0DFB6 7px 14px), #F5E6C4; }
+.mono-hot { animation: mono-hot-kf 0.9s ease-in-out infinite; z-index: 2; }
+.mono-die { animation: mono-die-kf 0.32s ease-out both; }
+.mono-mortgaged { background: repeating-linear-gradient(135deg, rgba(43,38,32,0.18) 0 3px, rgba(43,38,32,0.34) 3px 6px); }
+.mono-center { background: radial-gradient(ellipse at 50% 35%, #FFFDF7 0%, #FAF7EE 55%, #F3EAD3 100%); }
 `;

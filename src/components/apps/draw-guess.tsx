@@ -29,6 +29,7 @@ import {
 import { IOSNavBar, IOSScreen } from '@/components/ios/IOSNavBar';
 import { AvatarImg } from '@/components/apps/online/bubbles';
 import { GameMatchOverlay } from '@/components/apps/game-match-overlay';
+import { MatchSizePicker, useMatchSize } from '@/components/apps/match-size-picker';
 import { onlineApi } from '@/lib/online/api';
 import { useOnline } from '@/lib/online/store';
 import { listContactsFor, ownerRealName } from '@/lib/ios/contacts-store';
@@ -151,7 +152,9 @@ export default function DrawGuessApp() {
   const [panel, setPanel] = useState<Panel>('none');
   const [toast, setToast] = useState('');
   const [busy, setBusy] = useState(false);
-  const [matchState, setMatchState] = useState<{ open: boolean; players: number; at: number } | null>(null);
+  const [matchState, setMatchState] = useState<{ open: boolean; players: number; at: number; size: number } | null>(null);
+  // v4.9.118 匹配陌生人人数（含我；按游戏记在本地）
+  const [matchSize, setMatchSize] = useMatchSize('drawguess');
   const [exitRoomId, setExitRoomId] = useState<string | null>(null);
   const gameRoom = useOnline((s) => s.gameRoom);
   const gameInvite = useOnline((s) => s.gameInvite);
@@ -207,16 +210,17 @@ export default function DrawGuessApp() {
     } catch (e) { showToast((e as Error).message); } finally { setBusy(false); }
   };
 
+  /** v4.9.118 匹配陌生人：按所选人数 matchSize 入队（同人数的玩家才成一桌；15s 凑不满按人数补 AI） */
   const matchStranger = async (): Promise<void> => {
     if (busy) return;
     setBusy(true);
     try {
-      const r = await onlineApi.gameMatch('drawguess');
+      const r = await onlineApi.gameMatch('drawguess', matchSize);
       if (r.room) {
         useOnline.getState().setGameRoom(r.room);
         setScreen('room');
       } else {
-        setMatchState({ open: true, players: r.players ?? 1, at: Date.now() });
+        setMatchState({ open: true, players: r.players ?? 1, at: Date.now(), size: r.size ?? matchSize });
       }
     } catch (e) { showToast((e as Error).message); } finally { setBusy(false); }
   };
@@ -233,7 +237,7 @@ export default function DrawGuessApp() {
     <IOSScreen className="bg-gradient-to-b from-[#b9e2f3] via-[#cdeaf7] to-[#e6f5fc] dark:from-[#16303f] dark:via-[#112736] dark:to-[#0c1b25]">
       {/* 主界面（没进房时） */}
       {screen === 'home' && (!kindRoom || kindRoom.status === 'ended' || exitedRoom) && (
-        <DgHome busy={busy} onCreate={() => void createRoom()} onMatch={() => void matchStranger()} onPanel={setPanel} />
+        <DgHome busy={busy} onCreate={() => void createRoom()} onMatch={() => void matchStranger()} onPanel={setPanel} matchSize={matchSize} onMatchSize={setMatchSize} />
       )}
       {/* 覆盖面板：设置（含玩法说明）/ 自定义词库 / v4.9.76 作品集 */}
       {panel === 'settings' && <DgSettingsPanel onClose={() => setPanel('none')} />}
@@ -251,6 +255,7 @@ export default function DrawGuessApp() {
           gameName="你画我猜"
           players={matchState.players}
           startedAt={matchState.at}
+          target={matchState.size}
           myAvatar={myIdentity.avatar || undefined}
           myName={myIdentity.name}
           onCancel={() => void cancelMatch()}
@@ -272,7 +277,11 @@ export default function DrawGuessApp() {
 }
 
 // ---------------- 主界面 ----------------
-function DgHome({ busy, onCreate, onMatch, onPanel }: { busy: boolean; onCreate: () => void; onMatch: () => void; onPanel: (p: Panel) => void }) {
+function DgHome({ busy, onCreate, onMatch, onPanel, matchSize, onMatchSize }: {
+  busy: boolean; onCreate: () => void; onMatch: () => void; onPanel: (p: Panel) => void;
+  /** v4.9.118 匹配陌生人人数（含我） */
+  matchSize: number; onMatchSize: (n: number) => void;
+}) {
   const backHome = useCallback((): void => { useUI.getState().closeApp(); }, []);
   /** v4.9.69 机主令「顶部还有那么大的空间」根修（两步）：
    *  ① 大标题 IOSNavBar（自带 ~150px 高区）退役 → 照五子棋口径改紧凑自绘头
@@ -345,13 +354,15 @@ function DgHome({ busy, onCreate, onMatch, onPanel }: { busy: boolean; onCreate:
               <span className={`text-[11px] font-semibold ${INK_SOFT}`}>AI 画手随时上桌 · 3~8 人最热闹</span>
             </div>
           </div>
+          {/* ①.5 匹配人数（v4.9.118 机主令「匹配陌生人也可以选择人数 2/3/4/5/6 或自定义」） */}
+          <MatchSizePicker kind="drawguess" tone="cartoon" value={matchSize} onChange={onMatchSize} className="w-full rounded-3xl border-2 border-[#1d2b38]/70 bg-white/90 p-3.5 shadow-[0_3px_0_rgba(29,43,56,0.35)] dark:border-white/15 dark:bg-white/10" />
           {/* ② 双入口 */}
           <div className="flex w-full flex-col items-center gap-2">
             <button type="button" disabled={busy} onClick={onCreate} className={`flex w-full max-w-[310px] items-center justify-center gap-2 rounded-full py-3 text-[14.5px] font-bold disabled:opacity-50 ${INK_BTN}`}>
               {busy ? <Loader2 className="h-4.5 w-4.5 animate-spin" /> : <Users className="h-4.5 w-4.5" />} 多人房间 · 邀好友和 AI
             </button>
             <button type="button" disabled={busy} onClick={onMatch} className={`flex w-full max-w-[310px] items-center justify-center gap-2 rounded-full py-2.5 text-[14px] font-bold text-[#3b4046] disabled:opacity-50 dark:text-[#d7dbdf] ${GLASS}`}>
-              <RefreshCw className="h-4.5 w-4.5" /> 匹配陌生人（AI 自动补位）
+              <RefreshCw className="h-4.5 w-4.5" /> 匹配陌生人 · {matchSize} 人桌（AI 自动补位）
             </button>
           </div>
           {/* ③ 特性三胶囊（玩法细则在「设置 · 玩法」面板，主页不堆字——短窗实测四步卡
