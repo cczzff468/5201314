@@ -42,6 +42,15 @@ export const MATCH_CUSTOM_MAX = 12;
 /** 匹配人数下限（自己 + 至少一位对手） */
 export const MATCH_SIZE_MIN = 2;
 
+/** 各游戏的额外下限：谁是卧底 2 人桌=1 平民 1 卧底互投必平票、首轮即判卧底胜（v4.9.119 实测走过程）
+ *  → 机主令「建议最低 3 人」：匹配与自定义最低 3 人（其余游戏 2 人起） */
+export const MATCH_SIZE_MIN_BY_KIND: Partial<Record<GameKindId, number>> = { undercover: 3 };
+
+/** 某游戏匹配陌生人的可选人数下限（≥2；卧底 3） */
+export function matchSizeMin(kind: GameKindId): number {
+  return Math.max(MATCH_SIZE_MIN, MATCH_SIZE_MIN_BY_KIND[kind] ?? MATCH_SIZE_MIN);
+}
+
 type MatchKind = Extract<GameKindId, 'drawguess' | 'undercover' | 'liarbar' | 'monopoly'>;
 
 /** 某游戏匹配陌生人可自选的人数上限：房间容量与 MATCH_CUSTOM_MAX 取小，且不低于 2 */
@@ -49,18 +58,25 @@ export function matchSizeMax(kind: GameKindId): number {
   return Math.max(MATCH_SIZE_MIN, Math.min(MATCH_CUSTOM_MAX, GAME_KIND_META[kind].cap));
 }
 
-/** 任意值 → 该游戏合法的匹配人数：非法/缺省回落注册表 matchSize；越界夹到 [2, matchSizeMax] */
+/** 任意值 → 该游戏合法的匹配人数：非法/缺省回落注册表 matchSize；越界夹到 [matchSizeMin, matchSizeMax] */
 export function normalizeMatchSize(kind: unknown, raw: unknown): number {
   const fallback = isGameKindId(kind) ? GAME_KIND_META[kind].matchSize : MATCH_SIZE_MIN;
   const n = Math.round(Number(raw));
-  if (!Number.isFinite(n) || n <= 0) return fallback;
   if (!isGameKindId(kind)) return fallback;
-  return Math.max(MATCH_SIZE_MIN, Math.min(matchSizeMax(kind), n));
+  if (!Number.isFinite(n) || n <= 0) return fallback;
+  return Math.max(matchSizeMin(kind), Math.min(matchSizeMax(kind), n));
 }
 
 /** 四款带人数选择的匹配游戏（大富翁 / 骗子酒馆 / 你画我猜 / 谁是卧底） */
 export const MATCH_SIZE_KINDS: readonly MatchKind[] = ['liarbar', 'monopoly', 'drawguess', 'undercover'];
 export type MatchSizeKind = MatchKind;
+
+/** 「专注游戏」App：对局期间悬浮球桌宠自动压暗半透明（v4.9.119 机主令「桌宠挡住聊天区，
+ *  游戏内自动避让或半透明」——皮肤层按 activeApp 命中本清单时透明度封顶） */
+export const FOCUS_GAME_APPS: readonly AppId[] = ['jumpjump', 'ddz', 'gomoku', 'drawguess', 'undercover', 'liarbar', 'monopoly', 'turtlesoup', 'idiom'];
+export function isFocusGameApp(app: unknown): boolean {
+  return typeof app === 'string' && (FOCUS_GAME_APPS as readonly string[]).includes(app);
+}
 
 /** 任意字符串 → 是否合法游戏种类 */
 export function isGameKindId(s: unknown): s is GameKindId {

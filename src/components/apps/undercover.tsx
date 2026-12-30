@@ -262,6 +262,7 @@ export default function UndercoverApp() {
           players={matchState.players}
           startedAt={matchState.at}
           target={matchState.size}
+          kind="undercover"
           myAvatar={myIdentity.avatar || undefined}
           myName={myIdentity.name}
           onCancel={() => void cancelMatch()}
@@ -332,7 +333,7 @@ function UcHome({ busy, onCreate, onMatch, onRules, matchSize, onMatchSize }: {
             {/* 局型提示胶囊（卡内底部，贴边留白） */}
             <div className="absolute inset-x-0 bottom-0 flex items-center justify-center gap-1.5 pb-3">
               <span className="rounded-full bg-white/12 px-2.5 py-1 text-[10.5px] font-semibold text-white/85 ring-1 ring-white/20 backdrop-blur-sm">平民 5 · 卧底 2 · 白板 1</span>
-              <span className="rounded-full bg-white/12 px-2.5 py-1 text-[10.5px] font-semibold text-white/85 ring-1 ring-white/20 backdrop-blur-sm">4~8 人开局</span>
+              <span className="rounded-full bg-white/12 px-2.5 py-1 text-[10.5px] font-semibold text-white/85 ring-1 ring-white/20 backdrop-blur-sm">3~12 人可选</span>
             </div>
           </div>
           {/* ①.5 匹配人数（v4.9.118 机主令「匹配陌生人也可以选择人数 2/3/4/5/6 或自定义」） */}

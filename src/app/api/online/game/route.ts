@@ -32,7 +32,7 @@
  *  - ucNext {roomId}             reveal 10s 后开下一轮/收局（任何存活成员可点）
  *  - leave   {roomId}
  *  - match   {kind, size?}     匹配陌生人（15s 凑不满 → 自动补 AI 路人开局；v4.9.118 size=目标人数
- *                                 2~12 可选——缺省回落注册表 matchSize；同人数的才互相成局）
+ *                                 2~12 可选（谁是卧底 3~12）——缺省回落注册表 matchSize；同人数的才互相成局）
  *  - cancelMatch {kind, size?}
  */
 import type { NextRequest } from 'next/server';
@@ -42,7 +42,7 @@ import { isUserOnline, pushToUsers, rateAllow } from '@/lib/server/online-bus';
 import { pushToUser } from '@/lib/server/push-send';
 import { areFriends, directConvKey, ensureProfile, fail, ok, safeParse, walletGain, walletSpend, wxDisplayAvatar } from '@/lib/server/online-core';
 import {
-  gameConvKey, gameRoomUserIds, gameRoomView, matchQueue, queueSweep, removeFromQueue, removeFromAllQueues, matchQueueKey,
+  gameConvKey, gameRoomUserIds, gameRoomView, matchQueue, queueSweep, removeFromQueue, removeFromAllQueues, matchQueueKey, matchQueueCounts,
   wcServerDeal, wcServerScore, type WcStateLite,
   strangerAiMember, sweepStaleGameRooms, myActiveGameRoom, ddzHistoryFor, ddzLeaderboardFor,
   jjHistoryFor, jjLeaderboardFor, gmHistoryFor, gmLeaderboardFor, gameKindCap, gameKindMatchSize,
@@ -488,6 +488,13 @@ export async function GET(req: NextRequest): Promise<Response> {
   // v4.9.57 首页底栏入口：?scope=history 我的斗地主战绩 / ?scope=leaderboard 联机好友排行榜
   // v4.9.62 跳一跳同款：?scope=jj-history / ?scope=jj-leaderboard
   const scope = req.nextUrl.searchParams.get('scope');
+  // v4.9.119 匹配陌生人「各档人数排队实时人数」：?scope=match-queues&kind=liarbar → { queues: { "3": 2, "6": 1 } }
+  // （轻量：不扫僵死房，人数选择器每 5s 轮询 / 匹配浮层每 3s 轮询）
+  if (scope === 'match-queues') {
+    const kind = String(req.nextUrl.searchParams.get('kind') ?? '');
+    if (!isGameKindId(kind)) return ok({ queues: {} });
+    return ok({ queues: matchQueueCounts(kind) });
+  }
   if (scope === 'history') return ok({ history: await ddzHistoryFor(user.id) });
   if (scope === 'leaderboard') return ok({ leaderboard: await ddzLeaderboardFor(user.id) });
   if (scope === 'jj-history') return ok({ history: await jjHistoryFor(user.id) });
@@ -717,7 +724,7 @@ export async function POST(req: NextRequest): Promise<Response> {
     let list = members;
     const usedNames = new Set(list.map((m) => m.name));
     while (list.length < total && list.length < roomCap(room.kind)) {
-      const ai = strangerAiMember([user.id], usedNames);
+      const ai = strangerAiMember([user.id], usedNames, room.kind);
       await db.gameMember.create({
         data: {
           roomId: room.id, userId: user.id, kind: 'ai', seat: Math.max(0, ...list.map((m) => m.seat)) + 1,
@@ -748,7 +755,7 @@ export async function POST(req: NextRequest): Promise<Response> {
       // v4.9.49 邀请人不够自动补位：不满 3 人时静默拉 AI 路人上桌再开局（机主令「不用什么提示」）
       const usedNames = new Set(list.map((m) => m.name));
       while (list.length < 3) {
-        const ai = strangerAiMember([user.id], usedNames);
+        const ai = strangerAiMember([user.id], usedNames, room.kind);
         await db.gameMember.create({
           data: {
             roomId: room.id, userId: user.id, kind: 'ai', seat: Math.max(0, ...list.map((m) => m.seat)) + 1,
@@ -765,7 +772,7 @@ export async function POST(req: NextRequest): Promise<Response> {
       // v4.9.65 五子棋：不满 2 人静默补 AI 路人；座位 0 执黑先行
       const usedNames = new Set(list.map((m) => m.name));
       while (list.length < 2) {
-        const ai = strangerAiMember([user.id], usedNames);
+        const ai = strangerAiMember([user.id], usedNames, room.kind);
         await db.gameMember.create({
           data: {
             roomId: room.id, userId: user.id, kind: 'ai', seat: Math.max(0, ...list.map((m) => m.seat)) + 1,
@@ -789,13 +796,12 @@ export async function POST(req: NextRequest): Promise<Response> {
       // 路人补满再开局——大厅「匹配陌生人 · AI 补满」按钮退役，开局一步到位
       const prev = safeParse<Record<string, unknown> | null>(room.stateJson, null);
       const cfgRaw = (prev?.ucCfg ?? null) as { civilians: number; undercover: number; blanks: number } | null;
-      // 没存过配置（房主没动过步进）→ 按大厅默认 3 平民+1 卧底=4 人补满（与界面显示一致）。
-      // v4.9.118：匹配成局的 2 人桌（ucCfg 共 2 人）再来一局照 2 人重开，不硬补到 3 位
-      // （大厅 ucConfig 口径最少 3 人，2 人配置只能来自匹配成局）
-      const ucTotal = cfgRaw ? Math.max(2, cfgRaw.civilians + cfgRaw.undercover + cfgRaw.blanks) : 4;
+      // 没存过配置（房主没动过步进）→ 按大厅默认 3 平民+1 卧底=4 人补满（与界面显示一致）
+      // （匹配成局写进 ucCfg 的配置照它补满——v4.9.119 起匹配最低 3 人，口径与大厅 ucConfig 一致）
+      const ucTotal = cfgRaw ? Math.max(3, cfgRaw.civilians + cfgRaw.undercover + cfgRaw.blanks) : 4;
       const usedNames = new Set(list.map((m) => m.name));
       while (list.length < Math.min(ucTotal, roomCap(room.kind))) {
-        const ai = strangerAiMember([user.id], usedNames);
+        const ai = strangerAiMember([user.id], usedNames, room.kind);
         await db.gameMember.create({
           data: {
             roomId: room.id, userId: user.id, kind: 'ai', seat: Math.max(0, ...list.map((m) => m.seat)) + 1,
@@ -805,7 +811,7 @@ export async function POST(req: NextRequest): Promise<Response> {
         }).catch(() => undefined);
         list = await membersOf(room.id);
       }
-      if (list.length < 2) return fail('至少要 2 个人才能开始（可以邀好友）');
+      if (list.length < 3) return fail('至少要 3 个人才能开始（可以邀好友）');
       const sorted = [...list].sort((a, b) => a.seat - b.seat);
       const st = initUcState();
       // v4.9.74 机主令「写几个词，每局随机抽两个」：优先词池随机抽对；老词对兼容；都沒有走随机词库
@@ -831,7 +837,7 @@ export async function POST(req: NextRequest): Promise<Response> {
       if (list.length < 2) {
         const usedNames = new Set(list.map((m) => m.name));
         while (list.length < 3) {
-          const ai = strangerAiMember([user.id], usedNames);
+          const ai = strangerAiMember([user.id], usedNames, room.kind);
           await db.gameMember.create({
             data: {
               roomId: room.id, userId: user.id, kind: 'ai', seat: Math.max(0, ...list.map((m) => m.seat)) + 1,
@@ -864,16 +870,20 @@ export async function POST(req: NextRequest): Promise<Response> {
         phaseAt: Date.now(),
         turnSeq: 1,
       } as WcStateLite);
-      } else if (room.kind === 'liarbar') {
-        // v4.9.113 骗子酒馆 v3（机主令「按新规则全面重做」）：
-        // 2-4 人桌 → v4.9.118 人数放开到 12（匹配成局按所选人数）；只有房主一人时静默补陌生人 AI
-        // 到 3 位（两位真人好友同桌不掺 AI）。
-        // 新规则：每人 5 张牌，指定牌 J/Q/K 随机 + Joker 万能，扣 1-3 张出，
-        // 质疑翻牌判错开枪（每人一把左轮 6 膛 1 弹），中弹出局活到最后赢。
-        if (list.length < 2) {
+      } else if (room.kind === 'liarbar' || room.kind === 'monopoly') {
+        // v4.9.119 机主令「联机房开始对局没按所选人数补 AI：人数选 6 一个人建房点开局仍只补到 3 人，
+        // 应改成按 N 人桌补满」：房主带 size（人数选择器的值）开局 → 不满 N 人就补陌生人 AI（真人多少都补）；
+        // 没带 size（老客户端 / 好友房）照旧只在一人时补到 3 位（两位真人好友同桌不掺 AI）。
+        // - 骗子酒馆 v3（机主令「按新规则全面重做」）：每人 5 张牌，指定牌 J/Q/K 随机 + Joker 万能，
+        //   扣 1-3 张出，质疑翻牌判错开枪（每人一把左轮 6 膛 1 弹），中弹出局活到最后赢。
+        // - 大富翁：每人 1500 起步，掷双骰买地收租建房，付不起自动卖房抵押、仍不足破产离场。
+        const pickedSize = body.size == null ? null : normalizeMatchSize(room.kind, body.size);
+        const fillTo = pickedSize ?? 3;
+        const needFill = pickedSize != null ? list.length < pickedSize : list.length < 2;
+        if (needFill) {
           const usedNames = new Set(list.map((m) => m.name));
-          while (list.length < 3) {
-            const ai = strangerAiMember([user.id], usedNames);
+          while (list.length < fillTo && list.length < roomCap(room.kind)) {
+            const ai = strangerAiMember([user.id], usedNames, room.kind);
             await db.gameMember.create({
               data: {
                 roomId: room.id, userId: user.id, kind: 'ai', seat: Math.max(0, ...list.map((m) => m.seat)) + 1,
@@ -886,29 +896,12 @@ export async function POST(req: NextRequest): Promise<Response> {
         }
         if (list.length < 2) return fail('至少要 2 个人才能开局（可拉 AI 牌友或匹配补位）');
         const sorted = [...list].sort((a, b) => a.seat - b.seat);
-        patch.stateJson = JSON.stringify(lbInit(sorted.map((m) => m.id)));
-      } else if (room.kind === 'monopoly') {
-        // v4.9.117 大富翁：2-5 人桌；v4.9.118 人数放开到 12（对手横排布局），匹配成局按所选人数；
-        // 只有房主一人时静默补陌生人 AI 到 3 位（两位真人好友同桌不掺 AI）。每人 1500 起步，
-        // 掷双骰买地收租建房，付不起自动卖房抵押、仍不足破产离场，最后没破产的赢。
-        if (list.length < 2) {
-          const usedNames = new Set(list.map((m) => m.name));
-          while (list.length < 3) {
-            const ai = strangerAiMember([user.id], usedNames);
-            await db.gameMember.create({
-              data: {
-                roomId: room.id, userId: user.id, kind: 'ai', seat: Math.max(0, ...list.map((m) => m.seat)) + 1,
-                name: String(ai.name), avatar: '', charSnapshot: String(ai.snapshot),
-                ownerUserId: user.id, localCharId: null,
-              },
-            }).catch(() => undefined);
-            list = await membersOf(room.id);
-          }
+        if (room.kind === 'liarbar') {
+          patch.stateJson = JSON.stringify(lbInit(sorted.map((m) => m.id)));
+        } else {
+          monoNameResolver((id) => sorted.find((m) => m.id === id)?.name ?? id);
+          patch.stateJson = JSON.stringify(monoInit(sorted.map((m) => m.id)));
         }
-        if (list.length < 2) return fail('至少要 2 个人才能开局（可拉 AI 牌友或匹配补位）');
-        const sorted = [...list].sort((a, b) => a.seat - b.seat);
-        monoNameResolver((id) => sorted.find((m) => m.id === id)?.name ?? id);
-        patch.stateJson = JSON.stringify(monoInit(sorted.map((m) => m.id)));
       } else {
       // v4.9.60 跳一跳改回合制（机主令全清单）：开局初始化回合态——全员站 0 号格，
       // 座位 0 先跳；每人跳一格换下家，出局者观战，全员出局结算
@@ -2211,7 +2204,7 @@ async function createMatchedRoom(kind: GameKind, userIds: string[], size: number
   // 缺口补 AI 路人（归属人轮转给在场真人；人数按玩家所选人数 / 注册表 matchSize）
   let members = (await db.gameMember.findMany({ where: { roomId: room.id } })) as GameMemberRow[];
   while (members.length < target) {
-    const ai = strangerAiMember(present, usedNames);
+    const ai = strangerAiMember(present, usedNames, kind);
     await db.gameMember.create({
       data: {
         roomId: room.id, userId: present[0], kind: 'ai', seat: members.length,
@@ -2234,14 +2227,16 @@ async function createMatchedRoom(kind: GameKind, userIds: string[], size: number
     patch.stateJson = JSON.stringify(initDgState());
   } else if (kind === 'undercover') {
     // v4.9.70 谁是卧底：匹配成局直接发词进 deal（5s 看门狗自动开描述）。
-    // v4.9.118：按所选人数定卧底数（≥7 人 2 个卧底，其余 1 个；白板 0），并写进 ucCfg——
-    // 「再来一局」照同一人数/配置重开（2 人桌=1 平民 1 卧底，描述后互投）
+    // v4.9.118：按所选人数定卧底数（≥7 人 2 个卧底，其余 1 个），并写进 ucCfg——「再来一局」照同一
+    // 人数/配置重开。v4.9.119 机主令「匹配成局的卧底桌没有白板，可在 5 人以上随机加 1 个」：
+    // ≥5 人五成概率带 1 个白板；匹配人数下限 3（2 人桌互投必平票，已禁）
     const sorted = [...members].sort((a, b) => a.seat - b.seat);
     const n = sorted.length;
     const ucN = n >= 7 ? 2 : 1;
+    const bkN = n >= 5 && Math.random() < 0.5 ? 1 : 0;
     const st = initUcState();
-    ucDeal(st, sorted.map((m) => m.id), { undercover: ucN, blanks: 0 });
-    st.ucCfg = { civilians: Math.max(1, n - ucN), undercover: ucN, blanks: 0 };
+    ucDeal(st, sorted.map((m) => m.id), { undercover: ucN, blanks: bkN });
+    st.ucCfg = { civilians: Math.max(2, n - ucN - bkN), undercover: ucN, blanks: bkN };
     patch.stateJson = JSON.stringify(st);
   } else if (kind === 'liarbar') {
     // v4.9.113 骗子酒馆匹配成局：直接开桌（座位 0 先出牌）

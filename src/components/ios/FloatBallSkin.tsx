@@ -67,7 +67,8 @@ import {
   type WhaleActionKey,
   type WhaleExpr,
 } from '@/lib/ios/whale-pet';
-import { useSettings } from '@/lib/ios/store';
+import { useSettings, useUI } from '@/lib/ios/store';
+import { isFocusGameApp } from '@/lib/games/game-kinds';
 import { useMusic } from '@/lib/ios/music-store';
 // v4.9.16 场景联动状态机（听歌戴耳机/打字敲键盘/看书捧本/充电睡觉/深夜犯困/低电着急）
 import { useUserScenario, getUserScenario } from '@/lib/ios/user-state';
@@ -1989,6 +1990,11 @@ export function BallSkinLayer({
   const globalBallOpacity = useSettings((s) => s.floatBallOpacity);
   const ballScale = scaleOverride ?? globalBallScale;
   const ballOpacity = opacityOverride ?? globalBallOpacity;
+  // v4.9.119 机主令「桌宠挡住聊天区右下角，可让游戏内桌宠自动避让或半透明」：对局类 App（大富翁/
+  // 骗子酒馆/你画我猜/谁是卧底等，FOCUS_GAME_APPS）打开期间皮肤层透明度封顶 28%（用户的透明度设置更低则照旧），
+  // 不挡聊天输入与掷骰钮；球的拖拽/点按命中区不变，台词气泡照旧清晰
+  const activeApp = useUI((s) => s.activeApp);
+  const skinOpacity = isFocusGameApp(activeApp) ? Math.min(ballOpacity, 0.28) : ballOpacity;
   const musicPlaying = useMusic((s) => s.playing);
   const [loaded, setLoaded] = useState(false);
   const [blinkOn, setBlinkOn] = useState(false);
@@ -2367,7 +2373,7 @@ export function BallSkinLayer({
       aria-hidden="true"
     >
       {/* v4.9.11 透明度包裹层：整个球体视觉（玻璃球/立绘/粒子/徽标/气泡）统一淡出 */}
-      <span className="absolute inset-0 block" style={{ opacity: ballOpacity }}>
+      <span className="absolute inset-0 block" style={{ opacity: skinOpacity, transition: 'opacity 0.25s ease-out' }}>
       {/* 身后柔光（睡觉/充电睡觉时暗淡） */}
       <span
         aria-hidden

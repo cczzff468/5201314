@@ -23,8 +23,8 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Building2, ChevronDown, ChevronLeft, ChevronUp, CircleHelp, Coffee, Coins, Dices, Flag, Landmark, Lock, MessageCircle,
-  RotateCcw, Send, Siren, Skull, Sparkles, Swords, Timer, TrainFront, Users, Volume2, VolumeX, Zap, type LucideIcon,
+  Building2, ChevronDown, ChevronLeft, ChevronUp, CircleHelp, Coffee, Coins, Dices, FastForward, Flag, Landmark, Lock, MessageCircle,
+  RotateCcw, Send, Siren, Skull, Sparkles, Swords, Timer, TrainFront, Trophy, Users, Volume2, VolumeX, X, Zap, type LucideIcon,
 } from 'lucide-react';
 import { useSettings, useUI } from '@/lib/ios/store';
 import { recordGameResult } from '@/lib/games/records';
@@ -35,7 +35,7 @@ import { avatarFor, displayNameOf, type ContactRecord } from '@/lib/contacts';
 import { listContacts } from '@/lib/ios/contacts-store';
 import { buildPersonaSystemPrompt } from '@/lib/ios/persona';
 import { matchSizeMax } from '@/lib/games/game-kinds';
-import { pickStrangers } from '@/lib/games/stranger-pool';
+import { pickStrangersFor, THEMED_STRANGER_POOLS, type StrangerProfile } from '@/lib/games/stranger-pool';
 import { ConfettiBurst } from './confetti-burst';
 import { GameMatchOverlay } from './game-match-overlay';
 import { MatchSizePicker, useMatchSize } from './match-size-picker';
@@ -43,13 +43,13 @@ import { useOnline } from '@/lib/online/store';
 import { onlineApi } from '@/lib/online/api';
 import type { GameRoomView } from '@/lib/online/types';
 import {
-  gameAiChatReply, gameMonoBuyDecision, gameMonoJailPlan, gameMonoProfile, gameMonoWantsBuild,
+  gameAiChatReply, gameMonoBuyDecision, gameMonoJailPlan, gameMonoProfile, gameMonoWantsBuild, readGameAiFast, writeGameAiFast,
   type GameAiMemberLite, type MonoProfile,
 } from '@/lib/games/game-ai';
 import {
   MONO_GROUP_TILES, MONO_PHASE_SECONDS, MONO_TILES, monoAutoAdvance, monoAutoMove, monoBuild,
   monoCanBuild, monoBuy, monoEndTurn, monoInit, monoLeave, monoLeaveJail, monoNameResolver,
-  monoRanking, monoRoll, monoTile, monoWinner, type MonoCard, type MonoState,
+  monoNetWorth, monoRanking, monoRentOf, monoRoll, monoTile, monoWinner, type MonoCard, type MonoState,
 } from '@/lib/games/monopoly-core';
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => window.setTimeout(r, ms));
@@ -185,7 +185,7 @@ function RailSeat({ seat, talk, now, compact }: { seat: MonoSeatInfo; talk?: Mon
   const showTalk = !!talk && now - talk.at < 6500;
   const av = compact ? 'h-6 w-6' : 'h-8 w-8';
   return (
-    <div className="relative flex shrink-0 flex-col items-center" style={{ width: compact ? 50 : 66, paddingTop: 22 }}>
+    <div className="relative flex shrink-0 flex-col items-center" style={{ width: compact ? 50 : 66, paddingTop: 22 }} data-seat-key={seat.key}>
       {showTalk && (
         <div className="mono-bubble absolute left-1/2 top-0 z-30 -translate-x-1/2 whitespace-nowrap rounded-xl rounded-bl-[3px] border-2 border-[#2b2620] bg-white px-2 py-[3px] text-[9.5px] font-black text-[#2b2620] shadow-[2px_2px_0_rgba(43,38,32,0.35)]">
           {talk!.text.slice(0, 14)}
@@ -284,17 +284,20 @@ interface MonoBoardProps {
   /** 音效开关（顶栏） */
   sound: boolean;
   onToggleSound: () => void;
+  /** v4.9.119 快进开关（顶栏）：AI 回合等待缩短、AI 不冒话（LLM 调用短路走兜底） */
+  fast: boolean;
+  onToggleFast: () => void;
   onBack: () => void;
   onRoll: () => void;
   onBuy: (want: boolean) => void;
   onBuild: (tile: number) => void;
   onJail: (how: 'pay' | 'card') => void;
-  onTileInfo: (idx: number) => void;
 }
 
 function MonoBoard(p: MonoBoardProps) {
   const [now, setNow] = useState(Date.now());
-  const [chatOpen, setChatOpen] = useState(true);
+  // v4.9.119 格子详情卡（点格子弹小卡片）
+  const [tileInfo, setTileInfo] = useState<number | null>(null);
   useEffect(() => {
     const iv = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(iv);
@@ -309,6 +312,26 @@ function MonoBoard(p: MonoBoardProps) {
   // 6 位以上卡片缩小并横向滑动，气泡区收进滚动容器里）
   const railScroll = opponents.length > 5;
   const compactRail = opponents.length > 6;
+  // v4.9.119 座位栏跟随（机主令「7 位以上对手时座位栏不跟随」）：可滑动的座位栏自动滚到当前行动的人
+  const railRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!railScroll) return;
+    const box = railRef.current;
+    if (!box) return;
+    const el = box.querySelector<HTMLElement>(`[data-seat-key="${p.st.turnRowId}"]`);
+    if (!el) return;
+    const left = el.offsetLeft - (box.clientWidth - el.offsetWidth) / 2;
+    // 快进下 AI 回合只有几百毫秒一个，平滑滚动会被下一位的行动打断滚不到底 → 快进用瞬时滚动
+    box.scrollTo({ left: Math.max(0, left), behavior: p.fast ? 'auto' : 'smooth' });
+  }, [railScroll, p.st.turnRowId, opponents.length, p.fast]);
+  // 资产榜（棋盘中央留白处放前 3 + 我的位次；净值本地现算 cash + 地契原价/半价 + 房成本）
+  const ranked = p.seats
+    .filter((s) => !s.out)
+    .map((s) => ({ s, w: monoNetWorth(p.st as MonoState, s.key) }))
+    .sort((a, b) => b.w - a.w);
+  const topRank = ranked.slice(0, 3);
+  const meRank = ranked.findIndex((r) => r.s.isMe);
+  if (meRank >= 3 && ranked[meRank]) topRank.push(ranked[meRank]);
   const aliveCount = p.seats.filter((s) => !s.out).length;
   const myProps = Object.entries(p.st.props).filter(([, v]) => v.owner === p.me.key && !v.mortgaged);
   const myMortgaged = Object.values(p.st.props).filter((v) => v.owner === p.me.key && v.mortgaged).length;
@@ -330,6 +353,17 @@ function MonoBoard(p: MonoBoardProps) {
         <button type="button" aria-label={p.sound ? '关闭音效' : '开启音效'} data-testid="mono-sound" onClick={p.onToggleSound} className="grid h-9 w-9 shrink-0 place-items-center rounded-full border-2 border-[#2b2620] bg-white transition active:scale-95">
           {p.sound ? <Volume2 className="h-4 w-4" strokeWidth={2.2} /> : <VolumeX className="h-4 w-4" strokeWidth={2.2} />}
         </button>
+        {/* v4.9.119 快进：大桌 AI 回合不再干等（缩短等待 + AI 不冒话），全游戏共用一个开关 */}
+        <button
+          type="button"
+          aria-label={p.fast ? '关闭快进' : '开启快进'}
+          aria-pressed={p.fast}
+          data-testid="mono-fast"
+          onClick={p.onToggleFast}
+          className={`grid h-9 w-9 shrink-0 place-items-center rounded-full border-2 border-[#2b2620] transition active:scale-95 ${p.fast ? 'bg-[#F5C86E] shadow-[0_0_8px_rgba(245,200,110,0.9)]' : 'bg-white'}`}
+        >
+          <FastForward className="h-4 w-4" strokeWidth={2.4} />
+        </button>
         {p.deadlineMs > 0 ? (
           <span className={`flex items-center gap-1 rounded-full border-2 px-2.5 py-1 text-[13px] font-black tabular-nums ${leftSec <= 10 ? 'border-[#c0392b] bg-[#F55B5B] text-white' : 'border-[#C9A96A]/70 bg-white/85'}`}>
             <Timer className={`h-3.5 w-3.5 ${leftSec <= 10 ? 'text-white' : 'text-[#A0522D]'}`} strokeWidth={2.4} />{leftSec}s
@@ -344,7 +378,8 @@ function MonoBoard(p: MonoBoardProps) {
 
       {/* 对手横排 */}
       <div
-        className={`mx-auto flex w-full max-w-[520px] shrink-0 items-start gap-1.5 px-1.5 ${railScroll ? 'no-scrollbar overflow-x-auto' : 'overflow-visible'}`}
+        ref={railRef}
+        className={`relative mx-auto flex w-full max-w-[520px] shrink-0 items-start gap-1.5 px-1.5 ${railScroll ? 'no-scrollbar overflow-x-auto' : 'overflow-visible'}`}
         data-testid="mono-rail"
       >
         {opponents.length === 0 && <p className="w-full py-2 text-center text-[10.5px] font-bold text-[#2b2620]/40">（没有对手）</p>}
@@ -359,7 +394,7 @@ function MonoBoard(p: MonoBoardProps) {
           data-testid="mono-board"
         >
           {MONO_TILES.map((t) => (
-            <TileCell key={t.idx} idx={t.idx} props={p.st.props} players={p.seats.filter((s) => !s.out).map((s) => ({ key: s.key, pos: s.pos }))} onTap={p.onTileInfo} seatColorOf={seatColorOf} hot={p.st.buyTile === t.idx} />
+            <TileCell key={t.idx} idx={t.idx} props={p.st.props} players={p.seats.filter((s) => !s.out).map((s) => ({ key: s.key, pos: s.pos }))} onTap={(i) => setTileInfo(i)} seatColorOf={seatColorOf} hot={p.st.buyTile === t.idx} />
           ))}
           {/* 中央：当前玩家 + 骰子 + 事件 */}
           <div className="mono-center relative flex flex-col items-center justify-center gap-[4px] overflow-hidden rounded-lg border-2 border-[#C9A96A]/70 bg-[#FAF7EE] px-3 text-center" style={{ gridRow: '2 / 11', gridColumn: '2 / 11' }}>
@@ -387,8 +422,29 @@ function MonoBoard(p: MonoBoardProps) {
               )}
             </span>
             {buyDef && <p className="rounded-md border-2 border-[#2b2620] bg-white px-2 py-[1px] text-[9.5px] font-black text-[#A0522D]">{buyDef.name} ¥{buyDef.price}</p>}
-            <p className="line-clamp-2 w-full text-[9.5px] font-bold leading-snug text-[#2b2620]/65" data-testid="mono-last-event">{p.st.lastEvent || '掷骰出发，经过起点领 200'}</p>
-            {p.st.lastCard && <p className="w-[88%] rounded-md bg-[#F5C86E] px-2 py-[3px] text-[8.5px] font-black leading-snug text-[#5b4212]">🎴 {p.st.lastCard.text}</p>}
+            {/* v4.9.119 机主令「棋盘中央留白：放资产排行前 3」 */}
+            {topRank.length > 0 && (
+              <div className="w-[94%] rounded-lg border border-[#C9A96A]/60 bg-white/60 px-2 py-1" data-testid="mono-rank">
+                {topRank.map((r, i) => {
+                  const rankNo = meRank >= 3 && i === 3 ? meRank + 1 : i + 1;
+                  return (
+                    <div key={r.s.key} className="flex items-center gap-1.5 text-[9.5px] font-black leading-[1.55]">
+                      <span className="w-3 shrink-0 text-center text-[#A0522D]">{rankNo}</span>
+                      <span className="h-2 w-2 shrink-0 rounded-full border border-white" style={{ background: r.s.color }} />
+                      <span className={`min-w-0 flex-1 truncate ${r.s.isMe ? 'text-[#A0522D]' : ''}`}>{r.s.name}</span>
+                      <span className="tabular-nums text-[#2b2620]/70">¥{r.w}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+            {/* 最近事件（最新一条带 mono-last-event） */}
+            <div className="w-full">
+              {(p.st.log.length > 0 ? p.st.log.slice(-3) : [{ seq: 0, text: p.st.lastEvent || '掷骰出发，经过起点领 200', at: 0 }]).map((l, i, arr) => (
+                <p key={l.seq || i} className={`truncate text-[9px] font-bold leading-[1.45] ${i === arr.length - 1 ? 'text-[#2b2620]/80' : 'text-[#2b2620]/40'}`} data-testid={i === arr.length - 1 ? 'mono-last-event' : 'mono-log-line'}>{l.text}</p>
+              ))}
+            </div>
+            {p.st.lastCard && <p className="w-[88%] truncate rounded-md bg-[#F5C86E] px-2 py-[3px] text-[8.5px] font-black leading-snug text-[#5b4212]">🎴 {p.st.lastCard.text}</p>}
           </div>
         </div>
 
@@ -434,6 +490,9 @@ function MonoBoard(p: MonoBoardProps) {
 
       {/* 聊天抽屉（机主令布局：底部抽屉=聊天；v4.9.118 可折叠给棋盘让位） */}
       {p.drawer}
+      {tileInfo != null && (
+        <TileSheet idx={tileInfo} st={p.st} seats={p.seats} onClose={() => setTileInfo(null)} />
+      )}
       {/* 操作区 */}
       <div className="shrink-0 px-3 pb-[max(10px,env(safe-area-inset-bottom))] pt-1.5">
         {p.st.phase === 'buy' && p.myTurn && buyDef && (
@@ -498,6 +557,124 @@ function MonoBoard(p: MonoBoardProps) {
   );
 }
 
+// ===================== 格子详情卡（v4.9.119 机主令「点格子现在只有一句吐司，改成弹小卡片：地契主/租金表/建房费/抵押价」） =====================
+
+const TILE_KIND_LABEL: Record<string, string> = { go: '起点', prop: '地皮', station: '车站', utility: '公用', chance: '机会', fortune: '命运', tax: '税', jail: '监狱', gojail: '入狱', park: '休息' };
+const TILE_NOTE: Record<string, string> = {
+  go: '经过或停在起点领 200 工资',
+  chance: '停在这里抽一张机会卡，立即执行',
+  fortune: '停在这里抽一张命运卡，立即执行',
+  tax: '停在这里按标价交税给银行',
+  jail: '「只是探访」：路过没事。蹲牢期间不收租；三选一出去：掷双骰 / 交 50 / 用出狱卡，蹲满三轮强制交 50',
+  gojail: '停在这里直接进监狱，不经过起点（不发工资）',
+  park: '免费停车，单纯休息，什么也不发生',
+};
+
+function TileSheet({ idx, st, seats, onClose }: { idx: number; st: MonoBoardProps['st']; seats: MonoSeatInfo[]; onClose: () => void }) {
+  const def = monoTile(idx);
+  const seatOf = (key: string): MonoSeatInfo | undefined => seats.find((x) => x.key === key);
+  const nameOf = (key: string): string => { const seat = seatOf(key); return seat ? seat.name : key; };
+  const p = st.props[String(idx)];
+  const owner = p?.owner ? p.owner : '';
+  const price = def.price ?? 0;
+  const mortgage = Math.floor(price / 2);
+  const groupColor = def.group ? GROUP_COLORS[def.group] : null;
+  const groupTiles = def.group ? MONO_GROUP_TILES[def.group] ?? [] : [];
+  const ownsAll = !!owner && groupTiles.length > 0 && groupTiles.every((x) => st.props[String(x)]?.owner === owner);
+  const houses = p?.houses ?? 0;
+  const curRent = owner && def.kind !== 'utility' ? monoRentOf(st as MonoState, idx, 7) : null;
+  const ownStations = Object.entries(st.props).filter(([k, v]) => v.owner === owner && !v.mortgaged && monoTile(Number(k)).kind === 'station').length;
+  const ownUtilities = Object.entries(st.props).filter(([k, v]) => v.owner === owner && !v.mortgaged && monoTile(Number(k)).kind === 'utility').length;
+  const here = Object.entries(st.players).filter(([, pl]) => pl.pos === idx && !pl.out).map(([k]) => k);
+  return (
+    <div className="absolute inset-0 z-[60] flex items-end justify-center bg-black/40" onClick={onClose}>
+      <div
+        className="mono-sheet-in no-scrollbar max-h-[78%] w-full max-w-[440px] overflow-y-auto rounded-t-3xl border-t-[3px] border-[#2b2620] bg-[#FAF7EE] px-4 pb-[max(14px,env(safe-area-inset-bottom))] pt-3 shadow-[0_-6px_20px_rgba(43,38,32,0.25)]"
+        onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-label={`${def.name} 格子详情`}
+        data-testid="mono-tile-sheet"
+      >
+        <div className="mx-auto mb-2 h-1 w-10 rounded-full bg-[#2b2620]/20" />
+        <div className="flex items-start gap-2.5">
+          {groupColor && <span className="mt-1 h-10 w-3 shrink-0 rounded-sm border border-[#2b2620]/30" style={{ background: groupColor }} />}
+          <div className="min-w-0 flex-1">
+            <p className="text-[17px] font-black leading-tight">
+              {def.name}
+              <span className="ml-1.5 text-[10.5px] font-black text-[#A0522D]">{TILE_KIND_LABEL[def.kind] ?? ''} · {idx} 号格</span>
+            </p>
+            {price > 0 && <p className="mt-0.5 text-[11px] font-bold text-[#2b2620]/55">标价 ¥{price}</p>}
+          </div>
+          <button type="button" aria-label="关闭" onClick={onClose} className="grid h-8 w-8 shrink-0 place-items-center rounded-full border-2 border-[#2b2620]/20 bg-white active:scale-95">
+            <X className="h-4 w-4" strokeWidth={2.6} />
+          </button>
+        </div>
+
+        {/* 地契主 */}
+        {price > 0 && (owner ? (
+          <div className="mt-2 flex items-center gap-2 rounded-xl border-2 border-[#C9A96A]/60 bg-white/80 px-2.5 py-1.5" data-testid="mono-sheet-owner">
+            {seatOf(owner)?.avatar ? <img src={seatOf(owner)!.avatar ?? ''} alt="" className="h-5 w-5 shrink-0 rounded-full object-cover" style={{ boxShadow: `0 0 0 2px ${seatOf(owner)?.color ?? '#666'}` }} /> : <span className="h-5 w-5 shrink-0 rounded-full" style={{ boxShadow: `0 0 0 2px ${seatOf(owner)?.color ?? '#666'}`, background: seatOf(owner)?.color ?? '#666' }} />}
+            <span className="min-w-0 flex-1 truncate text-[12.5px] font-black">{nameOf(owner)}</span>
+            {p?.mortgaged ? (
+              <span className="rounded-full bg-[#2b2620]/10 px-2 py-[1px] text-[10px] font-black text-[#2b2620]/60">已抵押</span>
+            ) : houses > 0 ? (
+              <span className="rounded-full bg-[#c0392b]/10 px-2 py-[1px] text-[10px] font-black text-[#c0392b]">{houses === 5 ? '旅馆 🏨' : `🏠 ×${houses}`}</span>
+            ) : null}
+            {curRent != null && <span className="rounded-full bg-[#A0522D]/10 px-2 py-[1px] text-[10.5px] font-black text-[#A0522D]">现租 ¥{curRent}</span>}
+          </div>
+        ) : (
+          <p className="mt-2 rounded-xl border-2 border-dashed border-[#C9A96A]/70 px-2.5 py-1.5 text-[11.5px] font-black text-[#2b2620]/50">无主地——停在上面可以按标价买下（本桌不拍卖）</p>
+        ))}
+
+        {/* 地皮租金表 */}
+        {def.kind === 'prop' && def.rent && (
+          <div className="mt-2.5">
+            <p className="text-[11px] font-black text-[#2b2620]/70">租金{ownsAll ? '（已集齐全套：无房租 ×2）' : '（集齐全套同色地：无房租 ×2）'}</p>
+            <div className="mt-1 grid grid-cols-3 gap-1">
+              {def.rent.map((r, i) => {
+                const cur = owner && houses === i;
+                return (
+                  <span key={i} className={`rounded-lg border px-1 py-1 text-center ${cur ? 'border-[#2b2620] bg-[#F5C86E]' : 'border-[#C9A96A]/60 bg-white/80'}`}>
+                    <span className="block text-[9.5px] font-black leading-tight text-[#2b2620]/70">{i === 5 ? '旅馆' : i === 0 ? '无房' : `${i} 栋房`}</span>
+                    <span className="block text-[12px] font-black tabular-nums text-[#2b2620]">¥{r}</span>
+                  </span>
+                );
+              })}
+            </div>
+            <p className="mt-1.5 text-[10.5px] font-bold leading-relaxed text-[#2b2620]/55">建房 ¥{def.houseCost}/栋（要集齐全套同色地，盖得均匀；4 栋换 1 旅馆）· 抵押可得 ¥{mortgage}（付不起时自动抵押，本桌不赎回）</p>
+          </div>
+        )}
+        {/* 车站 / 公用 */}
+        {def.kind === 'station' && (
+          <div className="mt-2.5">
+            <p className="text-[11px] font-black text-[#2b2620]/70">租金按持有的车站数</p>
+            <div className="mt-1 grid grid-cols-4 gap-1">
+              {[25, 50, 100, 200].map((r, i) => (
+                <span key={r} className={`rounded-lg border px-1 py-1 text-center ${owner && ownStations === i + 1 ? 'border-[#2b2620] bg-[#F5C86E]' : 'border-[#C9A96A]/60 bg-white/80'}`}>
+                  <span className="block text-[9.5px] font-black leading-tight text-[#2b2620]/70">{i + 1} 站</span>
+                  <span className="block text-[12px] font-black tabular-nums text-[#2b2620]">¥{r}</span>
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+        {def.kind === 'utility' && (
+          <div className="mt-2.5 rounded-xl border-2 border-[#C9A96A]/60 bg-white/80 px-2.5 py-1.5 text-[11.5px] font-bold leading-relaxed text-[#2b2620]/75">
+            租金 = 骰点总和 × 4；同时有两处公用（电力公司 + 自来水厂）→ × 10{owner ? `（地契主持有 ${ownUtilities} 处公用）` : ''}
+          </div>
+        )}
+        {TILE_NOTE[def.kind] && (
+          <p className="mt-2.5 rounded-xl bg-[#F5E6C4] px-2.5 py-1.5 text-[11.5px] font-bold leading-relaxed text-[#4A4234]">{TILE_NOTE[def.kind]}</p>
+        )}
+        {here.length > 0 && (
+          <p className="mt-2 text-[11px] font-bold text-[#2b2620]/60">在这格：{here.map((k) => nameOf(k)).join('、')}</p>
+        )}
+        <button type="button" onClick={onClose} className="mt-3 w-full rounded-full border-[2.5px] border-[#2b2620] bg-[#F5C86E] py-2.5 text-[13.5px] font-black text-[#5b4212] shadow-[3px_3px_0_rgba(43,38,32,0.85)] transition active:scale-95 active:shadow-none">知道了</button>
+      </div>
+    </div>
+  );
+}
+
 /** monoCanBuild 的视图侧同口径判断（联机本地预检用；服务端才是权威） */
 function monoCanBuildPublic(
   st: { props: Record<string, { owner: string; houses: number; mortgaged: boolean }> },
@@ -517,12 +694,8 @@ function monoCanBuildPublic(
 
 // ===================== 主 App =====================
 
-const STRANGER_POOL: Array<{ name: string; persona: string }> = [
-  { name: '银行家老周', persona: '精明的地产商，见地就买，口头禅「地段地段还是地段」' },
-  { name: '拆迁户丽姐', persona: '暴发户气质，出手阔绰爱盖楼，输了也哈哈大笑' },
-  { name: '算账阿宝', persona: '会计出身，每一分钱都要算清，特别抠门' },
-  { name: '赌狗小马', persona: '梭哈性格，双骰狂魔，进监狱比谁都勤快' },
-];
+/** 单机补陌生人 AI 的专属池：大富翁地产商 8 位（v4.9.119 与服务端共用 lib/games/stranger-pool 主题池） */
+const STRANGER_POOL: StrangerProfile[] = THEMED_STRANGER_POOLS.monopoly ?? [];
 
 export default function MonopolyApp() {
   const closeApp = useUI((s) => s.closeApp);
@@ -537,7 +710,15 @@ export default function MonopolyApp() {
   // before=点匹配时 store 里的房间 id：浮层只在「房间 id 变了」（匹配成局落地）时才关，
   // 之前残留的已结束旧房不会让浮层刚打开就被关掉
   const [matchState, setMatchState] = useState<{ open: boolean; players: number; at: number; size: number; before: string | null } | null>(null);
-  const [chatOpen, setChatOpen] = useState(true);
+  // v4.9.119 矮屏适配（机主令「667 高的手机棋盘区要滚动，可在高度不足时默认折叠聊天抽屉」）：
+  // 视口高 < 760 默认收起聊天（点标题条展开），棋盘/掷骰钮一屏可见（单机/联机各自持有抽屉开合状态）
+  const [chatOpen, setChatOpen] = useState(() => (typeof window !== 'undefined' ? window.innerHeight >= 760 : true));
+  // v4.9.119 快进（全游戏共用，localStorage game-fast）：AI 回合等待缩短 + AI 不冒话（LLM 短路走兜底）
+  const [fast, setFast] = useState(false);
+  useEffect(() => { setFast(readGameAiFast()); }, []);
+  const monoToggleFast = useCallback(() => {
+    setFast((v) => { const n = !v; writeGameAiFast(n); return n; });
+  }, []);
   const aiReady = useMemo(() => soupAiReady(), [phase]);
   const gate = useCallback(() => gameSoundAllOn() && sound, [sound]);
   const showToast = useCallback((m: string) => { setToast(m); window.setTimeout(() => setToast(''), 1900); }, []);
@@ -666,7 +847,7 @@ export default function MonopolyApp() {
           return p;
         };
         void (async () => {
-          await sleep(1000 + Math.random() * 900);
+          await sleep(fast ? 150 : 1000 + Math.random() * 900);
           const ps = mono.players[ai.id];
           if (!ps || ps.out) return;
           // 1) 出狱决策
@@ -675,7 +856,7 @@ export default function MonopolyApp() {
             const plan = gameMonoJailPlan(prof, ps.jailTurns, ps.jailCards);
             if (plan !== 'roll') {
               await onlineApi.gameMonoJail(monoRoom.id, ai.id, plan).catch(() => undefined);
-              await sleep(600);
+              await sleep(fast ? 80 : 600);
             }
           }
           // 2) 建房（挑一组里房最少的一块，只建一栋——服务端校验均匀）
@@ -691,7 +872,7 @@ export default function MonopolyApp() {
                 const minH = Math.min(...group.map((x) => mono.props[String(x)]?.houses ?? 0));
                 if (full && pr.houses <= minH && ps.cash >= t.houseCost) {
                   await onlineApi.gameMonoBuild(monoRoom.id, ai.id, Number(k)).catch(() => undefined);
-                  await sleep(700);
+                  await sleep(fast ? 100 : 700);
                   break;
                 }
               }
@@ -721,9 +902,9 @@ export default function MonopolyApp() {
       void onlineApi.gameMonoTimeup(monoRoom.id).catch(() => undefined);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [monoRoom, mono]);
+  }, [monoRoom, mono, fast]);
 
-  // 事件 → 我的 AI 按人设冒话（气泡 + 聊天）
+  // 事件 → 我的 AI 按人设冒话（气泡 + 聊天；快进时 LLM 短路直接返回空=不冒话）
   const aiTalkRef = useRef('');
   useEffect(() => {
     if (!monoRoom || monoRoom.status !== 'playing' || !mono) return;
@@ -826,8 +1007,8 @@ export default function MonopolyApp() {
             </button>
           </div>
           {iAmHost ? (
-            <button type="button" data-testid="mono-online-start" disabled={roomBusy} onClick={() => { hapticCard(); void onlineApi.gameCall('start', { roomId: monoRoom.id }).then((r) => { const rr = r as { room?: GameRoomView }; if (rr?.room) useOnline.getState().setGameRoom(rr.room); }).catch((e: Error) => showToast(e.message || '开局失败')); }} className="mt-2.5 w-full rounded-full border-2 border-[#2b2620] bg-[#F5C86E] py-3 text-[15px] font-black text-[#5b4212] shadow-[3px_3px_0_rgba(43,38,32,0.85)] transition active:scale-[0.97] active:shadow-none disabled:opacity-40">
-              <Swords className="mr-1.5 inline h-4 w-4" strokeWidth={2.3} />开始对局（{seats.length} 人在桌{seats.length < 2 ? ' · 自动补 AI' : ''}）
+            <button type="button" data-testid="mono-online-start" disabled={roomBusy} onClick={() => { hapticCard(); void onlineApi.gameStart(monoRoom.id, matchSize).then((r) => { if (r.room) useOnline.getState().setGameRoom(r.room); }).catch((e: Error) => showToast(e.message || '开局失败')); }} className="mt-2.5 w-full rounded-full border-2 border-[#2b2620] bg-[#F5C86E] py-3 text-[15px] font-black text-[#5b4212] shadow-[3px_3px_0_rgba(43,38,32,0.85)] transition active:scale-[0.97] active:shadow-none disabled:opacity-40">
+              <Swords className="mr-1.5 inline h-4 w-4" strokeWidth={2.3} />开始对局（{seats.length} 人在桌{seats.length < matchSize ? ` · 补到 ${matchSize} 人桌` : ''}）
             </button>
           ) : (
             <p className="mt-3 text-center text-[12px] font-bold text-[#2b2620]/50">等房主开局…</p>
@@ -879,7 +1060,7 @@ export default function MonopolyApp() {
                 ))}
                 {candidates.length === 0 && (
                   <button type="button" onClick={() => {
-                    void onlineApi.gameAddAi(monoRoom.id, { name: STRANGER_POOL[Math.floor(Math.random() * STRANGER_POOL.length)].name, persona: STRANGER_POOL[0].persona }).then(() => showToast('陌生人牌友已上桌')).catch((e: Error) => showToast(e.message || '上桌失败'));
+                    void onlineApi.gameAddAi(monoRoom.id, { name: STRANGER_POOL[Math.floor(Math.random() * STRANGER_POOL.length)].name, persona: STRANGER_POOL[Math.floor(Math.random() * STRANGER_POOL.length)].persona }).then(() => showToast('陌生人牌友已上桌')).catch((e: Error) => showToast(e.message || '上桌失败'));
                     setAiSheet(false);
                   }} className="mt-1 w-full rounded-2xl border-2 border-dashed border-[#C9A96A] bg-white/70 py-3 text-[13px] font-black">
                     没有联系人角色——拉一位陌生人牌友上桌
@@ -929,6 +1110,8 @@ export default function MonopolyApp() {
         talks={talks}
         sound={sound}
         onToggleSound={monoToggleSound}
+        fast={fast}
+        onToggleFast={monoToggleFast}
         drawer={(
           <ChatDrawer
             chat={chatLines}
@@ -952,7 +1135,6 @@ export default function MonopolyApp() {
         onBuy={(want) => { if (want) sndWcScore(gate); void monoRoomAction('monoBuy', { memberRowId: myMember?.id, want }); }}
         onBuild={(tile) => { sndWcFlip(gate); void monoRoomAction('monoBuild', { memberRowId: myMember?.id, tile }); }}
         onJail={(how) => void monoRoomAction('monoJail', { memberRowId: myMember?.id, how })}
-        onTileInfo={(idx) => showToast(tileBrief(idx, mono.props))}
       />
     );
   }
@@ -1017,12 +1199,15 @@ export default function MonopolyApp() {
       roomBusy={roomBusy}
       matchSize={matchSize}
       onMatchSize={setMatchSize}
+      fast={fast}
+      onToggleFast={monoToggleFast}
       overlay={matchState?.open ? (
         <GameMatchOverlay
           gameName="大富翁"
           players={matchState.players}
           startedAt={matchState.at}
           target={matchState.size}
+          kind="monopoly"
           myAvatar={profile.avatar || undefined}
           myName={profile.name || undefined}
           onCancel={() => void monoCancelMatch()}
@@ -1030,19 +1215,6 @@ export default function MonopolyApp() {
       ) : null}
     />
   );
-}
-
-/** 地皮简介（点击格子弹 toast） */
-function tileBrief(idx: number, props: Record<string, { owner: string; houses: number; mortgaged: boolean }>): string {
-  const def = monoTile(idx);
-  const p = props[String(idx)];
-  if (def.kind === 'prop' || def.kind === 'station' || def.kind === 'utility') {
-    const rent = def.kind === 'prop' && def.rent
-      ? `租 [${def.rent.slice(0, 3).join('/')}…]`
-      : def.kind === 'station' ? '租 25/50/100/200（按站数）' : '租 = 骰点 ×4/×10';
-    return `${def.name} ¥${def.price} · ${rent}${p?.owner ? ` · 已有主${p.mortgaged ? '（抵押中）' : p.houses === 5 ? ' 🏨' : p.houses > 0 ? ` 🏠×${p.houses}` : ''}` : ' · 无主'}`;
-  }
-  return def.name;
 }
 
 // ===================== 单机对局 =====================
@@ -1067,6 +1239,9 @@ interface LocalGameProps {
   /** v4.9.118 匹配陌生人人数（含我）：联机匹配 + 单机补陌生人 AI 共用 */
   matchSize: number;
   onMatchSize: (n: number) => void;
+  /** v4.9.119 快进（全游戏共用开关）：AI 回合等待缩短 + AI 不冒话 */
+  fast: boolean;
+  onToggleFast: () => void;
   /** 覆盖层（匹配等待浮层），渲染在开局页根节点里 */
   overlay?: React.ReactNode;
 }
@@ -1074,7 +1249,7 @@ interface LocalGameProps {
 interface LocalPlayer { id: string; name: string; avatar: string | null; contact?: ContactRecord }
 
 function LocalGame(p: LocalGameProps) {
-  const { phase, setPhase, candidates, picked, setPicked, profile, aiReady, gate, showToast, toast, sound, setSound, closeApp, onCreateRoom, onMatch, roomBusy, matchSize, onMatchSize, overlay } = p;
+  const { phase, setPhase, candidates, picked, setPicked, profile, aiReady, gate, showToast, toast, sound, setSound, closeApp, onCreateRoom, onMatch, roomBusy, matchSize, onMatchSize, fast, onToggleFast, overlay } = p;
   const maxOpponents = matchSizeMax('monopoly') - 1;
   const [players, setPlayers] = useState<LocalPlayer[]>([]);
   const [st, setSt] = useState<MonoState | null>(null);
@@ -1082,7 +1257,8 @@ function LocalGame(p: LocalGameProps) {
   const [talks, setTalks] = useState<Record<string, MonoTalk>>({});
   const [chat, setChat] = useState<MonoChatLine[]>([]);
   const [chatInput, setChatInput] = useState('');
-  const [chatOpen, setChatOpen] = useState(true);
+  // v4.9.119 矮屏默认折叠聊天抽屉（视口高 < 760）
+  const [chatOpen, setChatOpen] = useState(() => (typeof window !== 'undefined' ? window.innerHeight >= 760 : true));
   const [end, setEnd] = useState<{ win: boolean } | null>(null);
   const [deadline, setDeadline] = useState(0);
   const busyRef = useRef(false);
@@ -1139,16 +1315,10 @@ function LocalGame(p: LocalGameProps) {
       .filter((c): c is ContactRecord => !!c)
       .map((c) => ({ id: `ai-${c.id}`, name: displayNameOf(c, 'wx') || c.name, avatar: avatarFor(c, 'wx'), contact: c }));
     if (matchStrangers) {
+      // v4.9.119：先抽大富翁主题池（地产商 8 位）再回落通用池（16 位）——12 人桌也不出编号名
       const want = Math.max(1, Math.min(matchSizeMax('monopoly'), Math.round(size) || matchSize) - 1);
-      const pool = [...STRANGER_POOL];
-      while (aiPlayers.length < want && pool.length > 0) {
-        const st0 = pool.splice(Math.floor(Math.random() * pool.length), 1)[0];
-        aiPlayers.push({ id: `ai-s-${aiPlayers.length}-${st0.name}`, name: st0.name, avatar: null, contact: { id: `stranger-${st0.name}`, kind: 'char', name: st0.name, persona: st0.persona } as unknown as ContactRecord });
-      }
-      if (aiPlayers.length < want) {
-        for (const st0 of pickStrangers(want - aiPlayers.length, aiPlayers.map((x) => x.name))) {
-          aiPlayers.push({ id: `ai-s-${aiPlayers.length}-${st0.name}`, name: st0.name, avatar: null, contact: { id: `stranger-${st0.name}`, kind: 'char', name: st0.name, persona: st0.persona, expressStyle: st0.expressStyle, occupation: st0.occupation } as unknown as ContactRecord });
-        }
+      for (const st0 of pickStrangersFor('monopoly', want - aiPlayers.length, aiPlayers.map((x) => x.name))) {
+        aiPlayers.push({ id: `ai-s-${aiPlayers.length}-${st0.name}`, name: st0.name, avatar: null, contact: { id: `stranger-${st0.name}`, kind: 'char', name: st0.name, persona: st0.persona, expressStyle: st0.expressStyle, occupation: st0.occupation } as unknown as ContactRecord });
       }
     }
     const me: LocalPlayer = { id: 'me', name: profile.name?.trim() || '你', avatar: profile.avatar ?? null };
@@ -1206,7 +1376,7 @@ function LocalGame(p: LocalGameProps) {
     if (busyRef.current) return;
     busyRef.current = true;
     void (async () => {
-      await sleep(900 + Math.random() * 900);
+      await sleep(fast ? 150 : 900 + Math.random() * 900);
       const s = stRef.current;
       if (!s || s.turnRowId !== cur.id) { busyRef.current = false; return; }
       const member: GameAiMemberLite = { id: cur.id, name: cur.name, localCharId: cur.contact?.id ?? null, snapshot: (cur.contact ?? {}) as Record<string, unknown> };
@@ -1217,7 +1387,7 @@ function LocalGame(p: LocalGameProps) {
       const ps = s.players[cur.id];
       if (ps.jailTurns > 0 && s.phase === 'turn') {
         const plan = gameMonoJailPlan(prof, ps.jailTurns, ps.jailCards);
-        if (plan !== 'roll') { apply((x) => { void monoLeaveJail(x, cur.id, plan); }); await sleep(500); }
+        if (plan !== 'roll') { apply((x) => { void monoLeaveJail(x, cur.id, plan); }); await sleep(fast ? 80 : 500); }
       }
       const s2 = stRef.current;
       if (!s2) { busyRef.current = false; return; }
@@ -1231,9 +1401,11 @@ function LocalGame(p: LocalGameProps) {
           const minH = Math.min(...group.map((x) => s2.props[String(x)]?.houses ?? 0));
           if (full && pr.houses <= minH && s2.players[cur.id].cash >= t.houseCost) {
             apply((x) => { void monoBuild(x, cur.id, Number(k)); });
-            const line = await aiSay(cur, `我在「${t.name}」盖了第 ${pr.houses + 1} 栋房（花 ${t.houseCost}）`);
-            if (line) say(cur, line);
-            await sleep(700);
+            if (!fast) {
+              const line = await aiSay(cur, `我在「${t.name}」盖了第 ${pr.houses + 1} 栋房（花 ${t.houseCost}）`);
+              if (line) say(cur, line);
+            }
+            await sleep(fast ? 100 : 700);
             break;
           }
         }
@@ -1247,7 +1419,7 @@ function LocalGame(p: LocalGameProps) {
         const groupBlocked = group.some((x) => { const o = s3.props[String(x)]?.owner; return !!o && o !== cur.id; });
         const want = gameMonoBuyDecision(prof, { price: t.price ?? 0, cash: s3.players[cur.id].cash, groupOwned, groupTotal: group.length, groupBlocked });
         apply((x) => { void monoBuy(x, cur.id, want); });
-        if (want) {
+        if (want && !fast) {
           const line = await aiSay(cur, `我花 ${t.price} 买下了「${t.name}」`);
           if (line) say(cur, line);
         }
@@ -1255,7 +1427,7 @@ function LocalGame(p: LocalGameProps) {
         apply((x) => { void monoRoll(x, cur.id); });
         sndThud(gate);
         const ev = stRef.current?.lastEvent ?? '';
-        if (Math.random() < 0.4) {
+        if (!fast && Math.random() < 0.4) {
           const line = await aiSay(cur, ev || '我掷了骰子');
           if (line) say(cur, line);
         }
@@ -1268,7 +1440,7 @@ function LocalGame(p: LocalGameProps) {
       if (settleIfOver()) return;
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [phase, st, end, players]);
+  }, [phase, st, end, players, fast]);
 
   // ---- 我的环节计时（turn 45s / buy 20s；超时系统代掷/代不买） ----
   useEffect(() => {
@@ -1308,13 +1480,14 @@ function LocalGame(p: LocalGameProps) {
     setChatInput('');
     const alive = players.filter((x) => x.id !== 'me' && !stRef.current?.players[x.id]?.out);
     if (alive.length === 0) return;
+    if (fast) return;
     const ai = alive[Math.floor(Math.random() * alive.length)];
     void (async () => {
       await sleep(700 + Math.random() * 700);
       const line = await aiSay(ai, `牌桌上机主对大家说：「${text}」`);
       if (line) say(ai, line);
     })();
-  }, [chatInput, players, profile.avatar, aiSay, say]);
+  }, [chatInput, players, profile.avatar, aiSay, say, fast]);
 
   // ================= 开局页 =================
   if (phase === 'setup') {
@@ -1418,6 +1591,8 @@ function LocalGame(p: LocalGameProps) {
         talks={talks}
         sound={sound}
         onToggleSound={toggleSound}
+        fast={fast}
+        onToggleFast={onToggleFast}
         drawer={(
           <ChatDrawer
             chat={chat}
@@ -1433,7 +1608,6 @@ function LocalGame(p: LocalGameProps) {
         onBuy={(want) => { if (want) sndWcScore(gate); apply((x) => { void monoBuy(x, 'me', want); void monoAutoAdvance(x); }); }}
         onBuild={(tile) => { sndWcFlip(gate); apply((x) => { const r = monoBuild(x, 'me', tile); if (!r.ok) showToast(r.err); }); }}
         onJail={(how) => apply((x) => { const r = monoLeaveJail(x, 'me', how); if (!r.ok) showToast(r.err); })}
-        onTileInfo={(idx) => showToast(tileBrief(idx, st.props))}
       />
       {/* 结算 */}
       {end && (
@@ -1487,6 +1661,7 @@ const monoCss = `
 @keyframes mono-pulse-kf { 0%, 100% { box-shadow: 3px 3px 0 rgba(43,38,32,0.85), 0 0 0 0 rgba(245,198,110,0.7); } 50% { box-shadow: 3px 3px 0 rgba(43,38,32,0.85), 0 0 0 10px rgba(245,198,110,0); } }
 @keyframes mono-in-kf { from { transform: translateY(10px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
 @keyframes mono-hot-kf { 0%, 100% { box-shadow: inset 0 0 0 2px #F5C86E; } 50% { box-shadow: inset 0 0 0 3px #e67e22; } }
+@keyframes mono-sheet-kf { from { transform: translateY(28px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
 @keyframes mono-die-kf { 0% { transform: rotate(-18deg) scale(0.7); opacity: 0; } 60% { transform: rotate(6deg) scale(1.08); opacity: 1; } 100% { transform: rotate(0) scale(1); } }
 .wc-in { animation: mono-in-kf 0.35s ease-out both; }
 .mono-bubble { animation: mono-bubble-kf 6.5s ease-out both; }
@@ -1496,6 +1671,7 @@ const monoCss = `
 .mono-board { background: repeating-linear-gradient(90deg, #EAD9A8 0 7px, #F0DFB6 7px 14px), #F5E6C4; }
 .mono-hot { animation: mono-hot-kf 0.9s ease-in-out infinite; z-index: 2; }
 .mono-die { animation: mono-die-kf 0.32s ease-out both; }
+.mono-sheet-in { animation: mono-sheet-kf 0.22s ease-out both; }
 .mono-mortgaged { background: repeating-linear-gradient(135deg, rgba(43,38,32,0.18) 0 3px, rgba(43,38,32,0.34) 3px 6px); }
 .mono-center { background: radial-gradient(ellipse at 50% 35%, #FFFDF7 0%, #FAF7EE 55%, #F3EAD3 100%); }
 `;

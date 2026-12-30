@@ -267,17 +267,14 @@ async function segUcHome() {
     await page.waitForTimeout(200);
     const val0 = await page.locator('[data-testid="match-size-undercover-value"]').innerText();
     t('uchome: 自定义默认 7 人', val0.includes('7'), val0);
-    await page.locator('[data-testid="match-size-undercover-minus"]').click();
-    await page.locator('[data-testid="match-size-undercover-minus"]').click();
-    await page.locator('[data-testid="match-size-undercover-minus"]').click();
-    await page.locator('[data-testid="match-size-undercover-minus"]').click();
-    await page.locator('[data-testid="match-size-undercover-minus"]').click();
-    await page.waitForTimeout(150);
+    // v4.9.119 起谁是卧底最低 3 人：− 到 3 即到底
+    for (let i = 0; i < 4; i++) { await page.locator('[data-testid="match-size-undercover-minus"]').click(); await page.waitForTimeout(120); } // 7 → 3 即到底（再点已禁用）
     const val = await page.locator('[data-testid="match-size-undercover-value"]').innerText();
-    t('uchome: − 到下限 2 人（不越界）', val.includes('2'), val);
-    t('uchome: 减号在 2 人时禁用', !(await page.locator('[data-testid="match-size-undercover-minus"]').isEnabled()));
-    await shot(page, 'uc-home-custom2');
-    // 2 人桌真匹配 → 15s 兜底成局（1 平民 1 卧底）
+    t('uchome: − 到下限 3 人（不越界）', val.includes('3'), val);
+    t('uchome: 减号在 3 人时禁用', !(await page.locator('[data-testid="match-size-undercover-minus"]').isEnabled()));
+    t('uchome: 档位里没有 2 人', (await page.locator('[data-testid="match-size-undercover-2"]').count()) === 0);
+    await shot(page, 'uc-home-custom3');
+    // 3 人桌真匹配 → 15s 兜底成局
     await page.getByText('匹配陌生人', { exact: false }).first().click();
     // 轮询房态接口直到成局（15s 兜底），不看页面文案（主页副标就含「描述」会误判）
     let room = null;
@@ -287,8 +284,8 @@ async function segUcHome() {
     }
     await page.waitForTimeout(1500); // 等 SSE 'matched' 把浮层换成对局页
     t('uchome: 浮层已换成对局页', !(await page.locator('body').innerText().catch(() => '')).includes('正在匹配'));
-    t('uchome: 2 人桌成局（2 成员 + undercover + playing）', !!room && room.members === 2 && room.kind === 'undercover' && room.status === 'playing', JSON.stringify(room));
-    await shot(page, 'uc-online-2p');
+    t('uchome: 3 人桌成局（3 成员 + undercover + playing）', !!room && room.members === 3 && room.kind === 'undercover' && room.status === 'playing', JSON.stringify(room));
+    await shot(page, 'uc-online-3p');
     await cleanupActiveRoom(page);
     t('uchome: 页面零报错', pageErrors.length === 0, pageErrors.slice(0, 3).join('|'));
   } finally {

@@ -90,7 +90,34 @@ export function splitGameSegments(raw: string): string[] {
   return out;
 }
 
+// ---------------- v4.9.119 快进开关（机主令「大桌节奏慢：6 人以上单机桌轮到自己要 15~25 秒，
+// 建议加快进开关（缩短等待、不冒话）」）----------------
+// 开着时全游戏 AI 的 LLM 调用一律短路：callGameLlm 直接返回空串 → 各决策走各自的哈希/规则兜底
+// （gameMonoProfile 走人设哈希、gameLbDecide/PlayCards 返回 null 由调用方启发式兜底、
+// gameAiChatReply 返回空=AI 不冒话），配合组件里缩短的 AI 回合等待，大桌轮到自己从 15~25 秒
+// 缩到几秒。开关是进程内全局（一次设置四款游戏同步），按 localStorage(game-fast) 记忆。
+const GAME_FAST_KEY = 'game-fast';
+let fastForward = false;
+export function gameAiFast(on?: boolean): boolean {
+  if (on !== undefined) fastForward = on;
+  return fastForward;
+}
+/** 读记忆里的快进偏好并同步到进程内开关（重进 App 后按钮显示「开」时底层短路也要真的生效——
+ *  v4.9.119 e2e 实测：只读不设开关，重进后 AI 回合仍等 LLM 3.5s 超时） */
+export function readGameAiFast(): boolean {
+  let on = false;
+  try { on = localStorage.getItem(GAME_FAST_KEY) === '1'; } catch { on = false; }
+  fastForward = on;
+  return on;
+}
+export function writeGameAiFast(on: boolean): void {
+  fastForward = on;
+  try { localStorage.setItem(GAME_FAST_KEY, on ? '1' : '0'); } catch { /* 隐私模式等 */ }
+}
+
 async function callGameLlm(messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>): Promise<string> {
+  // 快进：不调模型，直接走兜底
+  if (fastForward) return '';
   const cfg: ApiConfig = { ...useSettings.getState().apiConfig, temperature: 0.9 };
   // 1) 服务端代理（公网端点走这里）
   try {

@@ -12,15 +12,21 @@
  * - 我的座位头像/名字跟随全局档案（机主令「匹配头像跟随全局」）。
  * v4.9.118 机主令「匹配陌生人可以选择人数」：新增 target=目标人数（含我）——座位示意按
  * 目标人数画空位，文案「凑满 N 人立刻开局」；缺省（跳一跳/斗地主/五子棋等老调用方）= 3。
+ * v4.9.119 机主令「只在入队时取一次，后面有人进来不更新」：传 kind 时每 3s 轮询队列人数，
+ * 「匹配池已有 N 人」实时跟着涨（取入队时人数与轮询值的较大者，不会回跳）。
  * 跳一跳 / 斗地主 / 五子棋 / 大富翁 / 骗子酒馆 / 你画我猜 / 谁是卧底共用。
  */
 import { useEffect, useState } from 'react';
 import { Loader2, X } from 'lucide-react';
 import { AvatarImg } from '@/components/apps/online/bubbles';
+import { onlineApi } from '@/lib/online/api';
+import type { MatchSizeKind } from '@/lib/games/game-kinds';
 
-export function GameMatchOverlay({ gameName, players, startedAt, myAvatar, myName, onCancel, target }: {
+const QUEUE_POLL_MS = 3000;
+
+export function GameMatchOverlay({ gameName, players, startedAt, myAvatar, myName, onCancel, target, kind }: {
   gameName: string;
-  /** 当前匹配队列人数（含我） */
+  /** 当前匹配队列人数（含我）——入队那一刻的值；传 kind 后由轮询实时刷新 */
   players: number;
   /** 进入匹配的时刻（ms） */
   startedAt: number;
@@ -31,6 +37,8 @@ export function GameMatchOverlay({ gameName, players, startedAt, myAvatar, myNam
   onCancel: () => void;
   /** v4.9.118 目标人数（含我）：座位示意 + 「凑满 N 人立刻开局」；缺省 3 */
   target?: number;
+  /** v4.9.119 游戏种类：传了就每 3s 轮询该档人数的排队人数（实时「匹配池已有 N 人」） */
+  kind?: MatchSizeKind;
 }) {
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
@@ -39,10 +47,23 @@ export function GameMatchOverlay({ gameName, players, startedAt, myAvatar, myNam
   }, []);
 
   const goal = Math.max(2, Math.round(target ?? 3));
+  const [polled, setPolled] = useState(0);
+  useEffect(() => {
+    if (!kind) return;
+    let alive = true;
+    const tick = (): void => {
+      onlineApi.gameMatchQueues(kind)
+        .then((r) => { if (alive) setPolled(Math.max(0, Math.round(Number(r?.queues?.[String(goal)]) || 0))); })
+        .catch(() => undefined);
+    };
+    tick();
+    const id = window.setInterval(tick, QUEUE_POLL_MS);
+    return () => { alive = false; window.clearInterval(id); };
+  }, [kind, goal]);
   const waited = Math.max(0, Math.floor((now - startedAt) / 1000));
   const autoIn = Math.max(0, 15 - waited); // 15s 兜底补 AI
   const dots = '.'.repeat(1 + (waited % 3));
-  const queuePlayers = Math.min(goal, Math.max(1, players));
+  const queuePlayers = Math.min(goal, Math.max(1, players, polled));
   // 空位示意：最多画 4 个问号（6 人以上收尾用「+N」），小屏不挤
   const slots = goal - 1;
   const shownSlots = Math.min(4, slots);
@@ -62,6 +83,7 @@ export function GameMatchOverlay({ gameName, players, startedAt, myAvatar, myNam
         <div className="mt-1.5 text-[12px] text-neutral-500 dark:text-neutral-400">
           已等待 <span className="tabular-nums font-semibold text-[#2f6bdf]">{waited}</span> 秒
           {queuePlayers > 1 ? ` · 匹配池已有 ${queuePlayers} 人` : ' · 正在全网寻找牌友'}
+          {queuePlayers < goal ? `（还差 ${goal - queuePlayers} 人）` : ' · 人齐了！'}
           <span className="ml-1 rounded-full bg-[#2f6bdf]/10 px-2 py-[1px] text-[11px] font-semibold text-[#2f6bdf]">{goal} 人桌</span>
         </div>
 

@@ -5712,3 +5712,20 @@ Task: 「把大富翁再美化一下，地图再大一点，头像和其他的�
 - 【验证】prisma generate 后 tsc 0 错；eslint 改动 10 文件 0 错 0 警；e2e scripts/e2e-v49118.mjs（next dev + Playwright 402×874，五段）：monolocal（人数选择 6 → 5 位对手横排、棋盘宽 ≥370、我面板/掷骰钮在视口内、抽屉折叠、音效开关、6 人桌轮转掷骰 ≥3、自定义 9 人 → 8 位对手滑动）/ monoonline（浮层「4 人桌」+ 取消、选 5 人 15s 兜底成局 4 位对手、房态 5 成员）/ liarlocal（6 人桌 5 位对手横排）/ dghome（选 5 人浮层 + 取消）/ uchome（自定义 7 − 到下限 2 且减号禁用、2 人桌成局 1 平民 1 卧底）——45 PASS（掷骰计数一条为 AI 回合时序敏感，循环上限 40 → 90）；截图核对：大富翁单机 6 人/9 人、联机 5 人、酒馆 6 人、匹配浮层均按预期渲染。
 - 【已知口径】谁是卧底 2 人桌=1 平民 1 卧底，互投各 1 票平票无人出局，首轮 reveal 后存活 <3 判卧底胜（机制上成立的退化局，机主要 2 就给 2）；大富翁棋盘仍是经典 40 格，「地图变大」= 棋盘视觉放大（扩格数会动 core 租金表/卡表，未动）。
 - [commit] feat(v4.9.118)
+
+## v4.9.119（机主令十一连：联机按人数补 AI + 快进 + 排队实时人数 + 座位栏跟随 + 格子详情卡 + 资产排行 + 卧底最低 3 人 + 主题路人池 + 桌宠半透明 + 矮屏折叠聊天）
+
+Task: 机主从 v4.9.118 的优化清单里圈了 11 条：「联机房开始对局没按所选人数补 AI（人数选 6 一个人建房仍只补到 3 人，应按 N 人桌补满）；大桌节奏慢（6 人以上单机桌轮到自己 15~25 秒，加快进开关：缩短等待、不冒话）；匹配池被人数分组打散（人数选择器实时显示各档排队人数）；浮层只在入队时取一次人数（加轮询）；7 位以上对手座位栏不跟随；格子详情改弹小卡片（地契主/租金表/建房费/抵押价）；棋盘中央放资产排行前 3；谁是卧底 2 人局走过程→最低 3 人，匹配桌 5 人以上随机加 1 个白板；路人池扩池并按游戏起名（酒馆客/地产商）；桌宠挡住聊天区→游戏内半透明；矮屏默认折叠聊天抽屉」。
+
+- 【① 联机房按所选人数补 AI】route.ts start 的 liarbar/monopoly 两支合并为一支：房主带 size（人数选择器的值，onlineApi.gameStart(roomId, size)）→ 不满 N 人就补陌生人 AI 到 N 人桌（真人多少都补）；没带 size 照旧只在一人时补到 3 位（老客户端/好友房兼容）。大厅按钮文案「开始对局（N 人在桌 · 补到 N 人桌）」。
+- 【② 快进】game-ai.ts 新增进程内开关 gameAiFast()/readGameAiFast()/writeGameAiFast()（localStorage game-fast，四款游戏共用）：开着时 callGameLlm 直接返回空串——gameMonoProfile 走人设哈希、gameLbDecide/PlayCards 返回 null 由调用方启发式兜底、gameAiChatReply 返回空=AI 不冒话。单机大富翁：AI 回合等待 900~1800ms→150ms、跳过 callSoupLlm 冒话与决策（aiReady 门禁叠 !gameAiFast()）；单机酒馆 aiWait() 按 gameAiFast() 现读（闭包不陈旧）缩到 1/5、左轮蓄势 3.4s→600ms；联机 AI 归属代跑等待 1000~1900ms→150ms。大富翁/酒馆桌面顶栏加 ⏩ 开关（mono-fast / lb-fast）。根修一处：readGameAiFast 只读不设开关→重进 App 按钮显示「开」但 LLM 仍等 3.5s 超时，改为读记忆同时置开关。e2e：快进下 6 人桌 5 位 AI 一轮 < 9 秒（非快进约 15~25 秒）。
+- 【③④ 排队人数实时】game-core.ts matchQueueCounts(kind)（按「游戏:人数」键扫队列）+ GET /api/online/game?scope=match-queues&kind=X（轻量不扫僵死房）。人数选择器 useMatchQueues 每 5s 轮询，档位胶囊带「N 等」小徽（match-size-<kind>-<n>-waiting）；GameMatchOverlay 加 kind 后每 3s 轮询本档人数，「匹配池已有 N 人（还差 M 人）」取入队值与轮询值较大者不回跳。
+- 【⑤ 座位栏跟随】MonoBoard 对手栏（>5 位可滑）加 railRef，turnRowId 变化 scrollTo 居中当前行动者（快进下 AI 回合几百毫秒一个，平滑滚动会被打断→快进用瞬时）；LbTable 横排（>3 位）同款，跟当前行动/待开枪者。RailSeat/SeatView 包裹层加 data-seat-key。
+- 【⑥ 格子详情卡】TileSheet（点格子弹底卡）：名/类型/几号格/标价、地契主（头像色环+现租/房数/抵押）、地皮租金表六档（当前档高亮，集齐全套无房租×2 注记）、建房费与抵押价（价半；本桌自动抵押不赎回）、车站按站数 25/50/100/200、公用 ×4/×10、机会/命运/税/监狱/入狱/停车说明、谁在这格；吐司 tileBrief 退役。
+- 【⑦ 资产排行】棋盘中央加 mono-rank：存活玩家按 monoNetWorth 现算排前 3（我跌出前 3 追加第 4 行带位次）；最近 3 条事件（最新 mono-last-event，其余 mono-log-line 与日志条同 testid，兼容 v49117 e2e）。
+- 【⑧ 卧底最低 3 人 + 白板】game-kinds MATCH_SIZE_MIN_BY_KIND={undercover:3} / matchSizeMin；normalizeMatchSize 夹 [min,max]；选择器档位过滤 ≥min、步进下限 min、useMatchSize 读记忆越界夹回；首页胶囊「4~8 人开局」→「3~12 人可选」。createMatchedRoom 卧底分支：≥5 人五成概率 1 白板，ucCfg 写 civilians≥2；v4.9.118 为 2 人桌放的 start/restart 下限（2）收回 3。
+- 【⑨ 主题路人池】lib/games/stranger-pool.ts：通用池 8→16；THEMED_STRANGER_POOLS liarbar（酒馆客 8）/monopoly（地产商 8）；pickStrangersFor(kind) 主题池整池先抽、用光回落通用池（e2e 实测：两池混在一起随机会让 5 位对手只有 1 位来自主题池→改分层）、都光才编号兜底。服务端 game-core.ts 改 import 同一份（STRANGER_POOL 指向通用池），strangerAiMember(present, used, kind) 全部调用点带 room.kind；单机大富翁/酒馆补人改 pickStrangersFor，各自本地 STRANGER_POOL 指向主题池。
+- 【⑩ 桌宠半透明】game-kinds FOCUS_GAME_APPS（九款游戏）+ isFocusGameApp；FloatBallSkin BallSkinLayer 按 activeApp 命中时皮肤层透明度封顶 0.28（用户设得更低照旧，命中区/台词气泡不变），带 0.25s 过渡。
+- 【⑪ 矮屏折叠聊天】MonopolyApp/LocalGame 的 chatOpen 初值 window.innerHeight >= 760（667 高默认收起，点标题条展开）；MonoBoard 里那份没接线的 chatOpen 状态删除。
+- [验证] tsc 0 错 + eslint 14 改动文件 0 错；e2e scripts/e2e-v49119.mjs 七段 49 PASS（lobby 两款各一人开局补到 6 人 / mono 桌宠 0.28 与回桌面恢复、快进一轮 <9 秒、地产商池 ≥4/5、资产排行、详情卡三种、回桌面桌宠恢复 / queues 双用户：B 选择器「1 等」、B 浮层「已有 2 人·还差 4 人」、取消回落 / rail 9 人桌 AI 一轮后座位栏滚到右侧 / short 667 高默认收起可展开、掷骰钮一屏 / liar 酒馆客池 + 快进 / uc 无 2 人档、size=2 服务端夹回 3）；回归 v49118 47 PASS、v49117 36 PASS（v49118 卧底段随新口径改为最低 3 人）。
+- [commit] feat(v4.9.119)

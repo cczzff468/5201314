@@ -256,6 +256,7 @@ export default function DrawGuessApp() {
           players={matchState.players}
           startedAt={matchState.at}
           target={matchState.size}
+          kind="drawguess"
           myAvatar={myIdentity.avatar || undefined}
           myName={myIdentity.name}
           onCancel={() => void cancelMatch()}

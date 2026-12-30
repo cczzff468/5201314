@@ -20,7 +20,7 @@
  * 记忆库；单机走联系人人设 LLM），消息在头像上方气泡 + 聊天记录双呈现。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, ChevronLeft, Crosshair, MessageSquare, RotateCcw, Send, Skull, Swords, Timer, Users, Volume2, VolumeX } from 'lucide-react';
+import { BookOpen, ChevronLeft, Crosshair, FastForward, MessageSquare, RotateCcw, Send, Skull, Swords, Timer, Users, Volume2, VolumeX } from 'lucide-react';
 import { useSettings, useUI } from '@/lib/ios/store';
 import { recordGameResult } from '@/lib/games/records';
 import { sndConfetti, sndExplosion, sndThud, sndWcFlip, sndWcScore } from '@/lib/games/game-audio';
@@ -34,11 +34,13 @@ import { ConfettiBurst } from './confetti-burst';
 import { useOnline } from '@/lib/online/store';
 import { onlineApi } from '@/lib/online/api';
 import type { GameRoomView } from '@/lib/online/types';
-import { gameAiChatReply, gameLbDecide, gameLbPlayCards, type GameAiMemberLite } from '@/lib/games/game-ai';
+import { gameAiChatReply, gameAiFast, gameLbDecide, gameLbPlayCards, readGameAiFast, writeGameAiFast, type GameAiMemberLite } from '@/lib/games/game-ai';
 import { LB_PHASE_SECONDS } from '@/lib/games/liarbar-core';
 import { matchSizeMax } from '@/lib/games/game-kinds';
-import { pickStrangers } from '@/lib/games/stranger-pool';
+import { pickStrangersFor, THEMED_STRANGER_POOLS, type StrangerProfile } from '@/lib/games/stranger-pool';
 import { GameMatchOverlay } from './game-match-overlay';
+// v4.9.119 快进：AI 回合等待按 gameAiFast() 现读（闭包不陈旧）——快进时 AI 节奏 1/5 且不低于 ~100ms
+const aiWait = (normal: number): Promise<void> => sleep(gameAiFast() ? Math.max(100, Math.round(normal * 0.2)) : normal);
 import { MatchSizePicker, useMatchSize } from './match-size-picker';
 
 type LbCard = 'J' | 'Q' | 'K' | 'R';
@@ -52,11 +54,8 @@ const randClaim = (): LbCard => (['J', 'Q', 'K'] as LbCard[])[randInt(3)];
 const isTruth = (c: LbCard, claim: LbCard): boolean => c === claim || c === 'R';
 
 /** 陌生人 AI 池（免联系人即开即玩） */
-const STRANGER_POOL: Array<{ name: string; persona: string }> = [
-  { name: '酒吧老板', persona: '见惯了大风大浪的老油条，说话慢悠悠，偶尔毒舌' },
-  { name: '神秘赌客', persona: '戴着墨镜的沉默牌手，出手果断，话不多但句句见血' },
-  { name: '醉醺醺诗人', persona: '喝多了的落魄诗人，爱打油诗，牌品飘忽' },
-];
+/** 单机补陌生人 AI 的专属池：酒馆客 8 位（v4.9.119 与服务端共用 lib/games/stranger-pool 主题池） */
+const STRANGER_POOL: StrangerProfile[] = THEMED_STRANGER_POOLS.liarbar ?? [];
 
 // ===================== 桌面视图（单机/联机共用） =====================
 
@@ -118,6 +117,9 @@ interface LbTableProps {
   onSendChat: () => void;
   sound: boolean;
   onToggleSound: () => void;
+  /** v4.9.119 快进开关（顶栏）：AI 回合等待缩短、AI 不冒话 */
+  fast: boolean;
+  onToggleFast: () => void;
   onBack: () => void;
   busy?: boolean;
   /** 蓄势倒计时重启键（同一对决只蓄一次：reveal 时间戳 / turnSeq） */
@@ -152,7 +154,7 @@ function SeatView({ seat, talk, now, side }: { seat: LbSeat; talk?: LbTalk; now:
   // v4.9.118 人数放开：≥4 位对手时横排滑动，气泡区收进滚动容器里（顶部留 30px）
   if (rail) {
     return (
-      <div className="relative flex w-[84px] shrink-0 flex-col items-center pt-[30px]">
+      <div className="relative flex w-[84px] shrink-0 flex-col items-center pt-[30px]" data-seat-key={seat.key}>
         {showTalk && (
           <div className="lb-bubble absolute left-1/2 top-0 z-20 -translate-x-1/2 whitespace-nowrap rounded-xl rounded-bl-[3px] border-2 border-[#2b2620] bg-white px-2 py-1 text-[10px] font-black text-[#2b2620] shadow-[2px_2px_0_rgba(43,38,32,0.35)]">
             {talk!.text.slice(0, 14)}
@@ -202,6 +204,19 @@ function LbTable(p: LbTableProps) {
   const leftSec = p.deadlineMs > 0 ? Math.max(0, Math.ceil((p.deadlineMs - now) / 1000)) : 0;
   const [s1, s2, s3] = p.seats;
   const mySel = p.selectedIdx.map((i) => p.myHand[i]).filter(Boolean);
+  // v4.9.119 座位栏跟随（机主令「7 位以上对手时座位栏不跟随」）：横排的座位栏自动滚到当前行动/待开枪的人
+  const railRef = useRef<HTMLDivElement | null>(null);
+  const focusKey = p.seats.find((x) => x.isShooter)?.key ?? p.seats.find((x) => x.isTurn)?.key ?? null;
+  useEffect(() => {
+    if (p.seats.length <= 3 || !focusKey) return;
+    const box = railRef.current;
+    if (!box) return;
+    const el = box.querySelector<HTMLElement>(`[data-seat-key="${focusKey}"]`);
+    if (!el) return;
+    const left = el.offsetLeft - (box.clientWidth - el.offsetWidth) / 2;
+    box.scrollTo({ left: Math.max(0, left), behavior: 'smooth' });
+  }, [focusKey, p.seats.length]);
+  useEffect(() => { if (focusKey) setNow(Date.now()); }, [focusKey]);
 
   return (
     <div className="idm-paper relative flex h-full w-full flex-col overflow-hidden text-[#2b2620]">
@@ -215,6 +230,17 @@ function LbTable(p: LbTableProps) {
         </div>
         <button type="button" aria-label={p.sound ? '关闭音效' : '开启音效'} onClick={p.onToggleSound} className="grid h-9 w-9 shrink-0 place-items-center rounded-full border-2 border-[#2b2620] bg-white transition active:scale-95">
           {p.sound ? <Volume2 className="h-4 w-4" strokeWidth={2.2} /> : <VolumeX className="h-4 w-4" strokeWidth={2.2} />}
+        </button>
+        {/* v4.9.119 快进：大桌 AI 回合不再干等（缩短等待 + AI 不冒话），全游戏共用一个开关 */}
+        <button
+          type="button"
+          aria-label={p.fast ? '关闭快进' : '开启快进'}
+          aria-pressed={p.fast}
+          data-testid="lb-fast"
+          onClick={p.onToggleFast}
+          className={`grid h-9 w-9 shrink-0 place-items-center rounded-full border-2 border-[#2b2620] transition active:scale-95 ${p.fast ? 'bg-[#F5C86E] shadow-[0_0_8px_rgba(245,200,110,0.9)]' : 'bg-white'}`}
+        >
+          <FastForward className="h-4 w-4" strokeWidth={2.4} />
         </button>
       </div>
 
@@ -232,7 +258,7 @@ function LbTable(p: LbTableProps) {
 
       {/* ===== 对手区：≤3 位 左 / 上 / 右 分列；v4.9.118 人数放开后 ≥4 位横排（可滑动） ===== */}
       {p.seats.length > 3 ? (
-        <div className="no-scrollbar mt-2.5 flex shrink-0 items-start gap-1.5 overflow-x-auto px-3 pb-1" data-testid="lb-rail">
+        <div ref={railRef} className="no-scrollbar relative mt-2.5 flex shrink-0 items-start gap-1.5 overflow-x-auto px-3 pb-1" data-testid="lb-rail">
           {p.seats.map((s) => <SeatView key={s.key} seat={s} talk={p.talks[s.key]} now={now} side="rail" />)}
         </div>
       ) : (
@@ -425,6 +451,12 @@ export default function LiarBarApp() {
   const [matchSize, setMatchSize] = useMatchSize('liarbar');
   // before=点匹配时 store 里的房间 id：浮层只在「房间 id 变了」（匹配成局落地）时才关
   const [matchState, setMatchState] = useState<{ open: boolean; players: number; at: number; size: number; before: string | null } | null>(null);
+  // v4.9.119 快进（全游戏共用，localStorage game-fast）
+  const [fast, setFast] = useState(false);
+  useEffect(() => { setFast(readGameAiFast()); }, []);
+  const lbToggleFast = useCallback(() => {
+    setFast((v) => { const n = !v; writeGameAiFast(n); return n; });
+  }, []);
   const aiReady = useMemo(() => soupAiReady(), [phase]);
   const gate = useCallback(() => gameSoundAllOn() && sound, [sound]);
 
@@ -580,7 +612,7 @@ export default function LiarBarApp() {
         const member: GameAiMemberLite = { id: ai.id, name: ai.name, localCharId: ai.localCharId, snapshot: ai.snapshot };
         const hand = (): Array<'J' | 'Q' | 'K' | 'R'> => (lbRoom.lbMyAiHands?.[ai.id] ?? []) as Array<'J' | 'Q' | 'K' | 'R'>;
         void (async () => {
-          await sleep(1000 + Math.random() * 900);
+          await aiWait(1000 + Math.random() * 900);
           if (lb.phase === 'playing' && lb.turnRowId === ai.id) {
             const h = hand();
             let decision = h.length === 0 ? 'pass' : await gameLbDecide(member, { hand: h, claim: lb.claim, pileCount: lb.pileCount, lastName: lb.lastName, lastPlayCount: lb.lastPlayCount }).catch(() => null);
@@ -606,7 +638,7 @@ export default function LiarBarApp() {
             }
           } else if (lb.phase === 'roulette' && lb.rouletteLoserRowId === ai.id) {
             // v4.9.114 蓄势演完再扣（3 秒心跳 + 停顿）——戏剧感
-            await sleep(3300 + Math.random() * 1000);
+            await sleep(gameAiFast() ? 600 : 3300 + Math.random() * 1000);
             void onlineApi.gameLbPull(lbRoom.id, ai.id).catch(() => undefined);
           }
         })();
@@ -733,8 +765,8 @@ export default function LiarBarApp() {
             </button>
           </div>
           {iAmHost ? (
-            <button type="button" data-testid="lb-online-start" disabled={roomBusy} onClick={() => { hapticCard(); void onlineApi.gameCall('start', { roomId: lbRoom.id }).then((r) => { const rr = r as { room?: GameRoomView }; if (rr?.room) useOnline.getState().setGameRoom(rr.room); }).catch((e: Error) => showToast(e.message || '开局失败')); }} className="mt-2.5 w-full rounded-full border-2 border-[#2b2620] bg-[#F5C86E] py-3 text-[15px] font-black text-[#5b4212] shadow-[3px_3px_0_rgba(43,38,32,0.85)] transition active:scale-[0.97] active:shadow-none disabled:opacity-40">
-              <Swords className="mr-1.5 inline h-4 w-4" strokeWidth={2.3} />开始对局（{seats.length} 人在桌{seats.length < 2 ? ' · 自动补 AI' : ''}）
+            <button type="button" data-testid="lb-online-start" disabled={roomBusy} onClick={() => { hapticCard(); void onlineApi.gameStart(lbRoom.id, matchSize).then((r) => { if (r.room) useOnline.getState().setGameRoom(r.room); }).catch((e: Error) => showToast(e.message || '开局失败')); }} className="mt-2.5 w-full rounded-full border-2 border-[#2b2620] bg-[#F5C86E] py-3 text-[15px] font-black text-[#5b4212] shadow-[3px_3px_0_rgba(43,38,32,0.85)] transition active:scale-[0.97] active:shadow-none disabled:opacity-40">
+              <Swords className="mr-1.5 inline h-4 w-4" strokeWidth={2.3} />开始对局（{seats.length} 人在桌{seats.length < matchSize ? ` · 补到 ${matchSize} 人桌` : ''}）
             </button>
           ) : (
             <p className="mt-3 text-center text-[12px] font-bold text-[#2b2620]/50">等房主开局…</p>
@@ -853,6 +885,8 @@ export default function LiarBarApp() {
         onSendChat={() => { if (!chatInput.trim() || !myMember) return; void onlineApi.gameChatSend(lbRoom.id, 'text', chatInput.trim().slice(0, 60)).then((r) => { useOnline.getState().appendMsg(r.message); setTalks((t) => ({ ...t, [myMember.id]: { name: '你', text: chatInput.trim().slice(0, 24), at: Date.now() } })); setChatInput(''); }).catch(() => undefined); }}
         sound={sound}
         onToggleSound={() => { const v = !sound; setSound(v); try { localStorage.setItem('lb-sound', v ? '1' : '0'); } catch { /* 忽略 */ } }}
+        fast={fast}
+        onToggleFast={lbToggleFast}
         onBack={() => { useOnline.getState().setGameRoom(null); void onlineApi.gameCall('leave', { roomId: lbRoom.id }).catch(() => undefined); }}
         busy={roomBusy}
         tensionKey={lb.reveal?.at ?? lb.turnSeq}
@@ -931,12 +965,15 @@ export default function LiarBarApp() {
     roomBusy={roomBusy}
     matchSize={matchSize}
     onMatchSize={setMatchSize}
+    fast={fast}
+    onToggleFast={lbToggleFast}
     overlay={matchState?.open ? (
       <GameMatchOverlay
         gameName="骗子酒馆"
         players={matchState.players}
         startedAt={matchState.at}
         target={matchState.size}
+        kind="liarbar"
         myAvatar={profile.avatar || undefined}
         myName={profile.name || undefined}
         onCancel={() => void lbCancelMatch()}
@@ -969,12 +1006,15 @@ interface LocalGameProps {
   /** v4.9.118 匹配陌生人人数（含我）：联机匹配 + 单机补陌生人 AI 共用 */
   matchSize: number;
   onMatchSize: (n: number) => void;
+  /** v4.9.119 快进（全游戏共用开关）：AI 回合等待缩短 + AI 不冒话 */
+  fast: boolean;
+  onToggleFast: () => void;
   /** 覆盖层（匹配等待浮层），渲染在开局页根节点里 */
   overlay?: React.ReactNode;
 }
 
 function LocalGame(p: LocalGameProps) {
-  const { phase, setPhase, candidates, picked, setPicked, profile, aiReady, aiSay, personaPromptOf, gate, showToast, toast, sound, setSound, closeApp, onCreateRoom, onMatch, roomBusy, matchSize, onMatchSize, overlay } = p;
+  const { phase, setPhase, candidates, picked, setPicked, profile, aiReady, aiSay, personaPromptOf, gate, showToast, toast, sound, setSound, closeApp, onCreateRoom, onMatch, roomBusy, matchSize, onMatchSize, fast, onToggleFast, overlay } = p;
   const maxOpponents = matchSizeMax('liarbar') - 1;
   const [players, setPlayers] = useState<Array<{ idx: number; me: boolean; name: string; avatar: string | null; contact?: ContactRecord }>>([]);
   const [claim, setClaim] = useState<LbCard>('J');
@@ -1074,16 +1114,10 @@ function LocalGame(p: LocalGameProps) {
       .filter((c): c is ContactRecord => !!c)
       .map((c, i) => ({ idx: i + 1, me: false, name: displayNameOf(c, 'wx') || c.name, avatar: avatarFor(c, 'wx'), contact: c }));
     if (matchStrangers) {
+      // v4.9.119：先抽酒馆主题池（酒馆客 8 位）再回落通用池（16 位）——12 人桌也不出编号名
       const want = Math.max(1, Math.min(matchSizeMax('liarbar'), Math.round(size) || matchSize) - 1);
-      const pool = [...STRANGER_POOL];
-      while (aiPlayers.length < want && pool.length > 0) {
-        const st = pool.splice(randInt(pool.length), 1)[0];
-        aiPlayers.push({ idx: aiPlayers.length + 1, me: false, name: st.name, avatar: null, contact: { id: `stranger-${st.name}`, kind: 'char', name: st.name, persona: st.persona } as unknown as ContactRecord });
-      }
-      if (aiPlayers.length < want) {
-        for (const st of pickStrangers(want - aiPlayers.length, aiPlayers.map((x) => x.name))) {
-          aiPlayers.push({ idx: aiPlayers.length + 1, me: false, name: st.name, avatar: null, contact: { id: `stranger-${st.name}`, kind: 'char', name: st.name, persona: st.persona, expressStyle: st.expressStyle, occupation: st.occupation } as unknown as ContactRecord });
-        }
+      for (const st of pickStrangersFor('liarbar', want - aiPlayers.length, aiPlayers.map((x) => x.name))) {
+        aiPlayers.push({ idx: aiPlayers.length + 1, me: false, name: st.name, avatar: null, contact: { id: `stranger-${st.name}`, kind: 'char', name: st.name, persona: st.persona, expressStyle: st.expressStyle, occupation: st.occupation } as unknown as ContactRecord });
       }
     }
     const me = { idx: 0, me: true, name: profile.name?.trim() || '你', avatar: profile.avatar ?? null };
@@ -1180,6 +1214,7 @@ function LocalGame(p: LocalGameProps) {
       hapticCard();
       showToast(`咔哒——空仓！第 ${chamberNo}/6 膛，${pl.me ? '你' : pl.name} 继续`);
     }
+    if (gameAiFast()) return;
     const line = await aiSay(pl, fired ? 'TA 判错朝自己开枪，砰的一声中弹出局' : 'TA 判错朝自己开枪，咔哒一声空仓逃过一劫');
     if (line) {
       setTalks((t) => ({ ...t, [idx]: { name: pl.name, text: line, at: Date.now() } }));
@@ -1218,7 +1253,8 @@ function LocalGame(p: LocalGameProps) {
     showToast(lied ? `有假牌！${players[byIdx].name} 朝自己开一枪` : `全是真牌！${players[challengerIdx].me ? '你' : players[challengerIdx].name} 朝自己开一枪`);
     // 出牌者按人设冒话（被抓包/被冤枉）
     const speaker = players[byIdx];
-    const line = await aiSay(speaker, lied ? `TA 扣的牌（${cards.map(cardName).join(' ')}）被质疑翻牌，有假牌，TA 要朝自己开一枪` : `TA 的牌（${cards.map(cardName).join(' ')}）被冤枉质疑，全是真牌，质疑者要朝自己开一枪`);
+    if (gameAiFast()) return;
+    const line = await aiSay(speaker, lied ? `TA 扣的牌（${cards.map(cardName).join(' ')}）被质疑翻牌，有假牌，TA 要朝自己开枪` : `TA 的牌（${cards.map(cardName).join(' ')}）被冤枉质疑，全是真牌，质疑者要朝自己开一枪`);
     if (line) {
       setTalks((t) => ({ ...t, [byIdx]: { name: speaker.name, text: line, at: Date.now() } }));
       setChat((c) => [...c, { id: `l${Date.now()}`, name: speaker.name, text: line, avatar: speaker.avatar }]);
@@ -1235,7 +1271,7 @@ function LocalGame(p: LocalGameProps) {
     let stop = false;
     void (async () => {
       // v4.9.114 蓄势演完再扣（3 秒心跳 + 停顿）
-      await sleep(3400 + Math.random() * 1000);
+      await sleep(gameAiFast() ? 600 : 3400 + Math.random() * 1000);
       if (stop) return;
       await pressTrigger(shooterIdx);
     })();
@@ -1250,9 +1286,9 @@ function LocalGame(p: LocalGameProps) {
     // 决策：LLM 人设优先（联系人角色）
     const pl = players[idx];
     let decision: 'play' | 'challenge' | 'pass' | null = null;
-    if (aiReady && pl.contact) {
+    if (aiReady && pl.contact && !gameAiFast()) {
       try {
-        // 单机走 callSoupLlm（人设提示词），联机才走 gameLbDecide
+        // 单机走 callSoupLlm（人设提示词），联机才走 gameLbDecide；快进时不调模型直接走启发式兜底
         const raw = await callSoupLlm([
           { role: 'system', content: personaPromptOf(pl) + `\n\n骗子酒馆：指定牌 ${g.claim}（王万能）。${g.lastIdx !== null ? `「${players[g.lastIdx].name}」刚扣了 ${g.lastCards?.length ?? 0} 张牌声称都是 ${g.claim}，桌面已压 ${g.pileCount} 张。` : '本轮还没人出牌。'}你手上 ${hand.length} 张（真牌 ×${hand.filter((c) => isTruth(c, g.claim)).length}）。轮到你：出牌（扣1-3张声称都是${g.claim}）/ 质疑上一位的牌 / 手牌空了才许过。只输出：出牌 / 质疑 / 过` },
           { role: 'user', content: '你的决定？' },
@@ -1271,7 +1307,7 @@ function LocalGame(p: LocalGameProps) {
       }
     }
     if (decision === 'challenge' && g.lastIdx !== null) {
-      await sleep(500 + Math.random() * 500);
+      await aiWait(500 + Math.random() * 500);
       await resolveChallenge(idx);
       return;
     }
@@ -1280,7 +1316,7 @@ function LocalGame(p: LocalGameProps) {
       setPasses(ps);
       if (ps >= aliveArr().length) {
         showToast('大家都过——重新发牌，换指定牌');
-        await sleep(900);
+        await aiWait(900);
         newRound(nextAlive(g.turn));
       } else {
         setTurn(nextAlive(idx));
@@ -1288,9 +1324,9 @@ function LocalGame(p: LocalGameProps) {
       return;
     }
     // 出牌：LLM 决定扣哪几张（人设），兜底真牌优先
-    await sleep(600 + Math.random() * 800);
+    await aiWait(600 + Math.random() * 800);
     let cards: LbCard[] | null = null;
-    if (aiReady && pl.contact) {
+    if (aiReady && pl.contact && !gameAiFast()) {
       try {
         const raw = await callSoupLlm([
           { role: 'system', content: personaPromptOf(pl) + `\n\n骗子酒馆：指定牌 ${g.claim}（王万能，能当 ${g.claim} 用）。你的手牌：${hand.join('、')}。扣 1-3 张声称都是 ${g.claim}——按你的性格决定打几张、真打还是掺假。只输出 1-3 个牌名，空格分隔，必须都是手上的牌。` },
@@ -1329,7 +1365,7 @@ function LocalGame(p: LocalGameProps) {
     if (!cur || cur.me || gameRef.current.outSet.includes(turn)) return;
     busyRef.current = true;
     void (async () => {
-      await sleep(600 + Math.random() * 500);
+      await aiWait(600 + Math.random() * 500);
       await aiTurn(turn);
       busyRef.current = false;
     })();
@@ -1516,6 +1552,8 @@ function LocalGame(p: LocalGameProps) {
         onSendChat={sendChat}
         sound={sound}
         onToggleSound={() => { const v = !sound; setSound(v); try { localStorage.setItem('lb-sound', v ? '1' : '0'); } catch { /* 忽略 */ } }}
+        fast={fast}
+        onToggleFast={onToggleFast}
         onBack={() => { setPhase('setup'); setEnd(null); }}
         tensionKey={reveal ? `${reveal.byIdx}-${reveal.challengerIdx}-${reveal.loserIdx}` : `${gameRef.current.round}-${turn}`}
       />

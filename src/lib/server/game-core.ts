@@ -9,6 +9,7 @@
 import { db } from '@/lib/db';
 import { isUserOnline } from './online-bus';
 import { GAME_KIND_META, isGameKindId, type GameKindId } from '@/lib/games/game-kinds';
+import { pickStrangersFor, STRANGER_PROFILES, type StrangerProfile } from '@/lib/games/stranger-pool';
 import { dgHint } from '@/lib/games/drawguess';
 import { UC_PAIRS, ucWordFor, type UcRole } from '@/lib/games/undercover';
 import type { LbState } from '@/lib/games/liarbar-core';
@@ -991,17 +992,21 @@ export function removeFromAllQueues(userId: string): void {
   for (const key of [...matchQueue.keys()]) removeFromQueue(key, userId);
 }
 
-/** AI 路人池（匹配陌生人不够时自动补位） */
-export const STRANGER_POOL: Array<{ name: string; persona: string; expressStyle: string }> = [
-  { name: '阿星', persona: '网吧认识的游戏搭子，性格开朗爱开玩笑，牌品好输了也不恼', expressStyle: '简短口语，偶尔玩梗' },
-  { name: '老铁', persona: '东北来出差的老哥，豪爽实在，喜欢称兄道弟', expressStyle: '东北味，爱说老铁/整挺好' },
-  { name: '小鹿', persona: '大学生，晚上宿舍开黑，游戏里话不多但出手果断', expressStyle: '偶尔蹦一句，多用表情词' },
-  { name: '半糖', persona: '奶茶店上班的姑娘，围观高手直播学的打法，胜负心不强', expressStyle: '软妹语气，爱用哈哈' },
-  { name: '大熊', persona: '健身房认识的壮哥，打牌慢半拍但记性极好', expressStyle: '嗓门大，爱发语音样子的大字' },
-  { name: '落日', persona: '夜猫子自由职业者，斗地主十年老玩家', expressStyle: '淡定，喜欢说稳了' },
-  { name: '阿豪', persona: '烧烤店老板，收摊后打两把放松', expressStyle: '市井热心肠，爱催出牌' },
-  { name: '浮生', persona: '图书馆管理员，安静但暗藏胜负欲', expressStyle: '文绉绉偶尔冒成语' },
-];
+/** AI 路人池（匹配陌生人不够时自动补位）：v4.9.119 起与客户端共用 lib/games/stranger-pool
+ *  （通用池 16 位 + 酒馆客/地产商主题池；旧名 STRANGER_POOL 保留指向通用池） */
+export const STRANGER_POOL: StrangerProfile[] = STRANGER_PROFILES;
+
+/** 某游戏各档人数的匹配队列人数（v4.9.119 人数选择器实时显示「N 人在等」用）：{ "3": 2, "6": 1 } */
+export function matchQueueCounts(kind: string): Record<string, number> {
+  const out: Record<string, number> = {};
+  const prefix = `${kind}:`;
+  for (const key of [...matchQueue.keys()]) {
+    if (!key.startsWith(prefix)) continue;
+    const alive = queueSweep(key);
+    if (alive.length > 0) out[key.slice(prefix.length)] = alive.length;
+  }
+  return out;
+}
 
 /** v4.9.62 机主令「匹配AI的头像变成纯色，上面不要显示字」：AI 路人给一枚纯色圆头像
  *  （SVG data URI，无任何文字）；颜色按名字哈希稳定固定，不闪烁。 */
@@ -1014,16 +1019,11 @@ export function strangerAvatarFor(name: string): string {
   return `data:image/svg+xml,${encodeURIComponent(svg)}`;
 }
 
-export function strangerAiMember(presentUsers: string[], usedNames: Set<string>): Record<string, unknown> {
-  // v4.9.118：大桌（6 人以上）补 AI 时 8 个路人名可能用光——用光后给重名的加编号（桌内不重名）
-  const pool = STRANGER_POOL.filter((p) => !usedNames.has(p.name));
-  let pick = (pool.length > 0 ? pool : STRANGER_POOL)[Math.floor(Math.random() * Math.max(1, pool.length))] ?? STRANGER_POOL[0];
-  let name = pick.name;
-  if (usedNames.has(name)) {
-    let n = 2;
-    while (usedNames.has(`${name}${n}`)) n += 1;
-    name = `${name}${n}`;
-  }
+export function strangerAiMember(presentUsers: string[], usedNames: Set<string>, kind?: string): Record<string, unknown> {
+  // v4.9.119 机主令「扩池并按游戏起名」：先抽该游戏的主题池（酒馆客/地产商），用光回落通用池（16 位），
+  // 都用光才编号兜底（桌内不重名；12 人桌 11 位 AI 不出编号名）
+  const pick = pickStrangersFor(kind, 1, [...usedNames])[0] ?? STRANGER_PROFILES[0];
+  const name = pick.name;
   usedNames.add(name);
   return {
     kind: 'ai',
@@ -1033,7 +1033,7 @@ export function strangerAiMember(presentUsers: string[], usedNames: Set<string>)
     snapshot: JSON.stringify({
       persona: pick.persona,
       expressStyle: pick.expressStyle,
-      occupation: '匹配认识的路人玩家',
+      occupation: pick.occupation || '匹配认识的路人玩家',
       region: null, gender: null, age: null,
     }),
     ownerUserId: presentUsers[Math.floor(Math.random() * presentUsers.length)] ?? null,

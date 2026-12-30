@@ -258,7 +258,8 @@ export const onlineApi = {
     call<Record<string, never>>('game', { method: 'POST', body: JSON.stringify({ action: 'removeMember', roomId, memberRowId }) }),
   gameAccept: (roomId: string) => call<{ room: GameRoomView }>('game', { method: 'POST', body: JSON.stringify({ action: 'accept', roomId }) }),
   gameDecline: (roomId: string) => call<Record<string, never>>('game', { method: 'POST', body: JSON.stringify({ action: 'decline', roomId }) }),
-  gameStart: (roomId: string) => call<{ room: GameRoomView }>('game', { method: 'POST', body: JSON.stringify({ action: 'start', roomId }) }),
+  /** 开局；v4.9.119 size=房主所选人数（大富翁/骗子酒馆大厅：不满 N 人补陌生人 AI 到 N 人桌；不传照旧） */
+  gameStart: (roomId: string, size?: number) => call<{ room: GameRoomView }>('game', { method: 'POST', body: JSON.stringify({ action: 'start', roomId, ...(size ? { size } : {}) }) }),
   gameRestart: (roomId: string) => call<{ room: GameRoomView }>('game', { method: 'POST', body: JSON.stringify({ action: 'restart', roomId }) }),
   gameJumpScore: (roomId: string, score: number) =>
     call<Record<string, never>>('game', { method: 'POST', body: JSON.stringify({ action: 'jumpScore', roomId, score }) }),
@@ -341,6 +342,9 @@ export const onlineApi = {
    *  返回 size=生效人数 / max=该游戏可自选上限（2 人档不足 3 人成局等提示用） */
   gameMatch: (kind: 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess' | 'undercover' | 'wordcards' | 'liarbar' | 'monopoly', size?: number) =>
     call<{ queued?: boolean; players?: number; room?: GameRoomView; size?: number; max?: number }>('game', { method: 'POST', body: JSON.stringify({ action: 'match', kind, ...(size ? { size } : {}) }) }),
+  /** 某游戏各档人数的排队人数（v4.9.119 人数选择器 / 匹配浮层轮询）：{ "3": 2, "6": 1 } */
+  gameMatchQueues: (kind: 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess' | 'undercover' | 'wordcards' | 'liarbar' | 'monopoly') =>
+    call<{ queues: Record<string, number> }>(`game?scope=match-queues&kind=${encodeURIComponent(kind)}`),
   /** 取消匹配（服务端把我在所有队列里的条目全摘掉，不必带人数） */
   gameCancelMatch: (kind: 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess' | 'undercover' | 'wordcards' | 'liarbar' | 'monopoly', size?: number) =>
     call<Record<string, never>>('game', { method: 'POST', body: JSON.stringify({ action: 'cancelMatch', kind, ...(size ? { size } : {}) }) }),
