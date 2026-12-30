@@ -13,6 +13,13 @@
  * - 中央棋盘 40 格；
  * - AI 按人设记忆上下文说话：头像上方气泡 + 聊天抽屉双呈现（同骗子酒馆）。
  *
+ * v4.9.120 机主令「大富翁界面再美化一下」（纯视图层，core 不动）：
+ * - 有主的地整格淡染成主人座位色 + 外侧 3px 地契主色条；色组条贴棋盘内侧（真棋盘口径）；
+ * - 车站/公用/机会/命运/税/四角各有淡底色；四角短名；起点标「领 200」；
+ * - 棋子 7px 白边、到达落子弹跳、行动者金圈脉冲；同格人多自动缩小；站人格子预留棋子区不压字；
+ * - 房子/旅馆手绘 SVG；中央木牌标题、骰子 30px 翻滚落桌、双骰提示、地契小卡；
+ * - 资产排行金银铜奖牌 + 占比条；钱数变化红闪/绿闪（useCashFlash）；我集齐全套的地标 ★。
+ *
  * 规则（机主 24 篇笔记口径）：掷两骰顺时针走，双骰再掷、三连双骰坐牢；无主地可买（本桌不
  * 拍卖）；踩别人地付租（房/旅馆大涨）；机会/命运卡；经过起点领 200；付不起自动卖房→抵押→
  * 破产出局（资产给债主/银行）；集齐全套同色地才能均匀建房、4 房换旅馆；监狱期间不收租；
@@ -60,6 +67,8 @@ const GROUP_COLORS: Record<string, string> = {
   brown: '#8B5E3C', lightblue: '#7FD4F0', pink: '#E86FB1', orange: '#F39C3D',
   red: '#E74C3C', yellow: '#F1C40F', green: '#27AE60', darkblue: '#1F3A93',
 };
+/** 资产排行前三的奖牌底色（金/银/铜） */
+const MEDAL_BG: Record<number, string> = { 1: '#F5C86E', 2: '#D7DBE0', 3: '#E2B07A' };
 
 /** 40 格 → 11×11 网格坐标（起点在右下角，顺时针：下排向左 → 左列向上 → 上排向右 → 右列向下） */
 const TILE_POS: Array<{ r: number; c: number }> = (() => {
@@ -125,14 +134,77 @@ const TILE_ICON: Record<string, { Icon: LucideIcon; color: string }> = {
   park: { Icon: Coffee, color: '#b45309' },
 };
 
-// ===================== 棋盘格 =====================
+// ===================== 棋盘格（v4.9.120 美化：色组条贴内侧/地契主色条贴外侧 + 整格淡染 + 手绘房子 + 大棋子） =====================
+
+type Edge = 'top' | 'right' | 'bottom' | 'left';
+/** 格子所在边：起点在右下角顺时针——下排(0~10) → 左列(10~20) → 上排(20~30) → 右列(30~39)。
+ *  inner=朝棋盘中心的一边（放色组条），outer=朝棋盘外框的一边（放地契主色条）。
+ *  四角没有色条，按横向留白少的上下排算（左右只留 1px，放得下「免费停车」） */
+function tileEdges(idx: number): { inner: Edge; outer: Edge } {
+  if (idx <= 10) return { inner: 'top', outer: 'bottom' };    // 下排（含起点、监狱两角）
+  if (idx < 20) return { inner: 'right', outer: 'left' };     // 左列
+  if (idx <= 30) return { inner: 'bottom', outer: 'top' };    // 上排（含免费停车、入狱两角）
+  return { inner: 'left', outer: 'right' };                   // 右列
+}
+/** 贴某一边的色条定位 */
+function edgeBox(edge: Edge, thick: number): React.CSSProperties {
+  switch (edge) {
+    case 'top': return { top: 0, left: 0, right: 0, height: thick };
+    case 'bottom': return { bottom: 0, left: 0, right: 0, height: thick };
+    case 'left': return { left: 0, top: 0, bottom: 0, width: thick };
+    default: return { right: 0, top: 0, bottom: 0, width: thick };
+  }
+}
+/** 各类格子的淡底色：一眼区分地皮（白）/车站/公用/机会/命运/税/四角 */
+const TILE_TINT: Record<string, string> = {
+  go: '#E4F3E8', jail: '#E8ECF2', park: '#FDEFD8', gojail: '#FAE1DE',
+  station: '#E6EFF8', utility: '#DFF3EE', chance: '#FEEFD9', fortune: '#F0E6F8', tax: '#FAE1DE',
+};
+/** 四角格在棋盘上的短名（全名见格子详情卡） */
+const TILE_SHORT: Record<number, string> = { 10: '监狱', 20: '免费停车', 30: '入狱' };
+
+/** 房子/旅馆（手绘线稿小房子，绿色房、红色旅馆——不用 emoji，各平台渲染一致） */
+function Houses({ n }: { n: number }) {
+  if (n >= 5) {
+    return (
+      <svg viewBox="0 0 14 10" width="13" height="9" className="shrink-0" aria-label="旅馆">
+        <path d="M7 .8 13.4 4.6v4.8H.6V4.6Z" fill="#D64541" stroke="#2b2620" strokeWidth="1" strokeLinejoin="round" />
+        <rect x="6" y="6.2" width="2" height="3.2" fill="#fff" />
+      </svg>
+    );
+  }
+  return (
+    <span className="flex gap-[1px]">
+      {Array.from({ length: n }, (_, i) => (
+        <svg key={i} viewBox="0 0 10 10" width="6.5" height="6.5" className="shrink-0">
+          <path d="M5 .8 9.4 4.6v4.8H.6V4.6Z" fill="#2E9E5B" stroke="#2b2620" strokeWidth="1" strokeLinejoin="round" />
+        </svg>
+      ))}
+    </span>
+  );
+}
+
+/** 钱数变化闪动：变多变绿放大、变少变红抖动（900ms 后自动清掉 class） */
+function useCashFlash(n: number): string {
+  const [cls, setCls] = useState('');
+  const prev = useRef(n);
+  useEffect(() => {
+    if (n === prev.current) return;
+    const dir = n > prev.current ? 'mono-cash-up' : 'mono-cash-down';
+    prev.current = n;
+    setCls(dir);
+    const t = window.setTimeout(() => setCls(''), 900);
+    return () => window.clearTimeout(t);
+  }, [n]);
+  return cls;
+}
 
 function TileCell({
   idx, props, players, onTap, seatColorOf, hot,
 }: {
   idx: number;
   props: Record<string, { owner: string; houses: number; mortgaged: boolean }>;
-  players: Array<{ key: string; pos: number }>;
+  players: Array<{ key: string; pos: number; turn?: boolean }>;
   onTap: (idx: number) => void;
   seatColorOf: (key: string) => string;
   /** 正在决定买不买的地（脉冲高亮） */
@@ -146,32 +218,58 @@ function TileCell({
   const ownerColor = p?.owner ? seatColorOf(p.owner) : null;
   const icon = TILE_ICON[def.kind];
   const Icon = icon?.Icon;
+  const { inner, outer } = tileEdges(idx);
+  const corner = idx % 10 === 0;
+  const houses = p?.houses ?? 0;
+  const label = TILE_SHORT[idx] ?? def.name;
+  const side = inner === 'left' || inner === 'right';
+  // 内容区让开色组条（内侧 4px）和地契主色条（外侧 3px，没主时也预留，买入时内容不跳）
+  const pad: Record<Edge, number> = { top: 1, right: 1, bottom: 1, left: 1 };
+  pad[inner] = corner ? 3 : 4;
+  pad[outer] = 3;
+  // 有人站着的格子：底部留出棋子区（棋子 7px + 边距），内容只留图标 + 名字（+房子），
+  // 价格/「领 200」暂时不显示（中央买地提示和详情卡里都有）——棋子不压字
+  if (here.length > 0) pad.bottom = outer === 'bottom' ? 10.5 : 9;
+  const occupied = here.length > 0;
+  // 同格棋子多（开局全在起点 / 大桌）时缩小，尽量排成一排不压字
+  const tok = here.length >= 6 ? 4 : here.length >= 4 ? 5 : 7;
+  const redText = def.kind === 'chance' || def.kind === 'fortune' || def.kind === 'tax';
   return (
     <button
       type="button"
       onClick={() => onTap(idx)}
       data-testid={`mono-tile-${idx}`}
-      className={`relative flex flex-col items-center justify-center overflow-hidden rounded-[3px] border border-[#2b2620]/25 bg-white/95 px-[1px] text-center transition active:scale-95 ${hot ? 'mono-hot' : ''}`}
-      style={{ gridRow: pos.r, gridColumn: pos.c, boxShadow: ownerColor ? `inset 0 0 0 1.5px ${ownerColor}` : undefined }}
+      aria-label={def.name}
+      className={`relative flex flex-col items-center justify-center overflow-hidden rounded-[3px] border border-[#2b2620]/30 text-center transition active:scale-95 ${hot ? 'mono-hot' : ''}`}
+      style={{
+        gridRow: pos.r, gridColumn: pos.c,
+        padding: `${pad.top}px ${pad.right}px ${pad.bottom}px ${pad.left}px`,
+        background: TILE_TINT[def.kind] ?? '#FFFFFF',
+      }}
     >
-      {/* 色组条 / 地契主色点 */}
-      {groupColor && <span className="absolute inset-x-0 top-0 h-[4px]" style={{ background: groupColor }} />}
-      {ownerColor && (
-        <span className="absolute bottom-[1px] right-[1px] h-[6px] w-[6px] rounded-full border border-white" style={{ background: ownerColor }} title="地契主" />
-      )}
+      {/* 有主的地：整格淡染成主人的座位色 */}
+      {ownerColor && <span className="absolute inset-0" style={{ background: ownerColor, opacity: 0.22 }} />}
+      {groupColor && <span className="absolute" style={{ ...edgeBox(inner, 4), background: groupColor }} />}
+      {ownerColor && <span className="absolute" style={{ ...edgeBox(outer, 3), background: ownerColor }} />}
       {p?.mortgaged && <span className="mono-mortgaged absolute inset-0" />}
-      {Icon && <Icon className="mt-[2px] h-[10px] w-[10px] shrink-0" style={{ color: icon.color }} strokeWidth={2.6} />}
-      <span className={`mt-[1px] w-full truncate px-[1px] font-black leading-[1.1] ${def.kind === 'chance' || def.kind === 'fortune' || def.kind === 'tax' ? 'text-[7px] text-[#A0522D]' : groupColor ? 'text-[6.5px] text-[#2b2620]' : 'text-[5.8px] text-[#2b2620]'}`}>
-        {def.name}
+      <span className="relative z-[1] flex w-full flex-col items-center">
+        {Icon && <Icon className={`${corner ? 'h-[11px] w-[11px]' : 'h-[9px] w-[9px]'} shrink-0`} style={{ color: icon.color }} strokeWidth={2.6} />}
+        <span className={`mt-[1px] w-full truncate font-black leading-[1.05] ${corner ? 'text-[6.5px] text-[#2b2620]' : side ? 'text-[6px]' : 'text-[7px]'} ${redText ? 'text-[#A0522D]' : 'text-[#2b2620]'}`}>
+          {label}
+        </span>
+        {houses > 0 ? (
+          <Houses n={houses} />
+        ) : !occupied && def.kind === 'go' ? (
+          <span className="text-[5.5px] font-black leading-[1.1] text-[#1e8e4a]">领 200</span>
+        ) : !occupied && def.price != null ? (
+          <span className="text-[5.5px] font-bold leading-[1.1] text-[#2b2620]/55">¥{def.price}</span>
+        ) : null}
       </span>
-      {def.price != null && <span className="text-[5.5px] font-bold leading-[1.1] text-[#2b2620]/55">¥{def.price}</span>}
-      {p && p.houses > 0 && (
-        <span className="text-[6px] font-black leading-none text-[#c0392b]">{p.houses === 5 ? '🏨' : '🏠'.repeat(Math.min(4, p.houses))}</span>
-      )}
+      {/* 棋子：正在行动的人棋子外圈发光 */}
       {here.length > 0 && (
-        <span className="absolute inset-x-0 bottom-[1px] flex flex-wrap justify-center gap-[1px] px-[1px]">
+        <span className={`absolute inset-x-0 z-[2] flex flex-wrap justify-center gap-[1px] px-[1px] ${outer === 'bottom' ? 'bottom-[3.5px]' : 'bottom-[1px]'}`}>
           {here.map((h) => (
-            <span key={h.key} className="h-[5.5px] w-[5.5px] rounded-full border border-white shadow-[0_0_0_0.5px_rgba(43,38,32,0.6)]" style={{ background: seatColorOf(h.key) }} />
+            <span key={h.key} className={`mono-token ${h.turn ? 'mono-token-live' : ''}`} style={{ background: seatColorOf(h.key), width: tok, height: tok }} />
           ))}
         </span>
       )}
@@ -184,6 +282,7 @@ function TileCell({
 function RailSeat({ seat, talk, now, compact }: { seat: MonoSeatInfo; talk?: MonoTalk; now: number; compact: boolean }) {
   const showTalk = !!talk && now - talk.at < 6500;
   const av = compact ? 'h-6 w-6' : 'h-8 w-8';
+  const cashCls = useCashFlash(seat.cash);
   return (
     <div className="relative flex shrink-0 flex-col items-center" style={{ width: compact ? 50 : 66, paddingTop: 22 }} data-seat-key={seat.key}>
       {showTalk && (
@@ -198,7 +297,7 @@ function RailSeat({ seat, talk, now, compact }: { seat: MonoSeatInfo; talk?: Mon
           {seat.isTurn && !seat.out && <span className="absolute -right-[3px] -top-[3px] h-2 w-2 animate-pulse rounded-full bg-[#2f6bdf] ring-1 ring-white" />}
         </span>
         <span className="w-full truncate text-center text-[8.5px] font-black leading-[1.15]">{seat.name}</span>
-        <span className="flex items-center gap-[1px] text-[8px] font-black leading-[1.15] text-[#A0522D]"><Coins className="h-2.5 w-2.5" strokeWidth={2.6} />{seat.cash}</span>
+        <span className="flex items-center gap-[1px] text-[8px] font-black leading-[1.15] text-[#A0522D]"><Coins className="h-2.5 w-2.5" strokeWidth={2.6} /><span className={`inline-block tabular-nums ${cashCls}`}>{seat.cash}</span></span>
         <span className="flex items-center gap-[2px] text-[7.5px] font-black leading-[1.15] text-[#2b2620]/60">
           <Landmark className="h-2.5 w-2.5" strokeWidth={2.6} />地×{seat.propCount}{seat.jailTurns > 0 ? ' · 蹲牢' : ''}
         </span>
@@ -338,6 +437,7 @@ function MonoBoard(p: MonoBoardProps) {
   const seatColorOf = useCallback((key: string): string => (p.seats.find((s) => s.key === key)?.color ?? '#666'), [p.seats]);
   const myTalk = p.talks[p.me.key];
   const showMyTalk = !!myTalk && now - myTalk.at < 6500;
+  const myCashCls = useCashFlash(p.me.cash);
 
   return (
     <div className="idm-paper relative flex h-full w-full flex-col overflow-hidden text-[#2b2620]">
@@ -389,17 +489,18 @@ function MonoBoard(p: MonoBoardProps) {
       {/* 棋盘 + 我 + 日志（v4.9.118 机主令「地图再大一点」：对手不再挤在棋盘两侧，棋盘占满整行；短屏可滚动不裁切） */}
       <div className="no-scrollbar mx-auto flex min-h-0 w-full max-w-[520px] flex-1 flex-col overflow-y-auto px-1.5">
         <div
-          className="mono-board relative mt-1 grid aspect-square w-full rounded-xl border-[3px] border-[#2b2620] p-[3px] shadow-[4px_4px_0_rgba(43,38,32,0.3)]"
+          className="mono-board relative mt-1 grid aspect-square w-full rounded-xl border-[3px] border-[#2b2620] p-[3px]"
           style={{ gridTemplateColumns: 'repeat(11,1fr)', gridTemplateRows: 'repeat(11,1fr)', gap: '1.5px' }}
           data-testid="mono-board"
         >
           {MONO_TILES.map((t) => (
-            <TileCell key={t.idx} idx={t.idx} props={p.st.props} players={p.seats.filter((s) => !s.out).map((s) => ({ key: s.key, pos: s.pos }))} onTap={(i) => setTileInfo(i)} seatColorOf={seatColorOf} hot={p.st.buyTile === t.idx} />
+            <TileCell key={t.idx} idx={t.idx} props={p.st.props} players={p.seats.filter((s) => !s.out).map((s) => ({ key: s.key, pos: s.pos, turn: s.key === p.st.turnRowId && p.st.phase !== 'over' }))} onTap={(i) => setTileInfo(i)} seatColorOf={seatColorOf} hot={p.st.buyTile === t.idx} />
           ))}
           {/* 中央：当前玩家 + 骰子 + 事件 */}
-          <div className="mono-center relative flex flex-col items-center justify-center gap-[4px] overflow-hidden rounded-lg border-2 border-[#C9A96A]/70 bg-[#FAF7EE] px-3 text-center" style={{ gridRow: '2 / 11', gridColumn: '2 / 11' }}>
-            <span className="flex items-center gap-1.5 font-serif text-[14px] font-black tracking-[0.25em] text-[#2b2620]/75">
-              <Building2 className="h-3.5 w-3.5 text-[#A0522D]" strokeWidth={2.4} />大富翁<Building2 className="h-3.5 w-3.5 text-[#A0522D]" strokeWidth={2.4} />
+          <div className="mono-center relative flex flex-col items-center justify-center gap-[4px] overflow-hidden rounded-lg border-2 border-[#C9A96A]/70 px-3 text-center" style={{ gridRow: '2 / 11', gridColumn: '2 / 11' }}>
+            {/* 木牌标题 */}
+            <span className="flex items-center gap-1.5 rounded-full bg-[#2b2620] px-3 py-[3px] font-serif text-[13px] font-black tracking-[0.3em] text-[#F5C86E] shadow-[2px_2px_0_rgba(43,38,32,0.2)]">
+              <Building2 className="h-3.5 w-3.5 text-[#F5C86E]" strokeWidth={2.4} />大富翁<Building2 className="h-3.5 w-3.5 text-[#F5C86E]" strokeWidth={2.4} />
             </span>
             <span className="flex items-center gap-1.5">
               {turnSeat && (
@@ -411,28 +512,38 @@ function MonoBoard(p: MonoBoardProps) {
             </span>
             <span className="flex items-center gap-1.5">
               {p.st.dice ? (
-                <>
-                  <DieFace n={p.st.dice[0]} />
-                  <span className="text-[11px] font-black text-[#2b2620]/40">+</span>
-                  <DieFace n={p.st.dice[1]} />
-                  <span className="ml-0.5 rounded-full bg-[#F5C86E]/60 px-1.5 py-[1px] text-[9px] font-black text-[#5b4212]">= {p.st.dice[0] + p.st.dice[1]}</span>
-                </>
+                // key 跟着点数走：每次掷出新的点数都重新落桌（翻滚弹入）
+                <span key={`d${p.st.dice[0]}-${p.st.dice[1]}`} className="flex items-center gap-1.5">
+                  <DieFace n={p.st.dice[0]} size={30} />
+                  <span className="text-[12px] font-black text-[#2b2620]/40">+</span>
+                  <DieFace n={p.st.dice[1]} size={30} />
+                  <span className="ml-0.5 rounded-full bg-[#F5C86E]/60 px-1.5 py-[1px] text-[10px] font-black text-[#5b4212]">= {p.st.dice[0] + p.st.dice[1]}</span>
+                  {p.st.dice[0] === p.st.dice[1] && <span className="mono-pop rounded-full border border-[#2b2620]/40 bg-[#95EC69] px-1.5 py-[1px] text-[8.5px] font-black text-[#2b2620]">双骰 · 再掷一次</span>}
+                </span>
               ) : (
                 <span className="grid h-11 w-11 place-items-center rounded-full bg-[#F5C86E]/45"><Dices className="h-6 w-6 text-[#A0522D]" strokeWidth={2.2} /></span>
               )}
             </span>
-            {buyDef && <p className="rounded-md border-2 border-[#2b2620] bg-white px-2 py-[1px] text-[9.5px] font-black text-[#A0522D]">{buyDef.name} ¥{buyDef.price}</p>}
-            {/* v4.9.119 机主令「棋盘中央留白：放资产排行前 3」 */}
+            {buyDef && (
+              // 地契小卡：左侧色组条
+              <p className="flex items-center gap-1.5 rounded-md border-2 border-[#2b2620] bg-white py-[2px] pl-1 pr-2 text-[10px] font-black text-[#A0522D]">
+                {buyDef.group && <span className="h-3.5 w-2 shrink-0 rounded-[2px] border border-[#2b2620]/40" style={{ background: GROUP_COLORS[buyDef.group] }} />}
+                {buyDef.name}<span className="text-[#2b2620]/60">¥{buyDef.price}</span>
+              </p>
+            )}
+            {/* v4.9.119 机主令「棋盘中央留白：放资产排行前 3」；v4.9.120 加奖牌 + 资产占比条 */}
             {topRank.length > 0 && (
               <div className="w-[94%] rounded-lg border border-[#C9A96A]/60 bg-white/60 px-2 py-1" data-testid="mono-rank">
                 {topRank.map((r, i) => {
                   const rankNo = meRank >= 3 && i === 3 ? meRank + 1 : i + 1;
+                  const medal = rankNo <= 3 ? MEDAL_BG[rankNo] : null;
                   return (
-                    <div key={r.s.key} className="flex items-center gap-1.5 text-[9.5px] font-black leading-[1.55]">
-                      <span className="w-3 shrink-0 text-center text-[#A0522D]">{rankNo}</span>
-                      <span className="h-2 w-2 shrink-0 rounded-full border border-white" style={{ background: r.s.color }} />
-                      <span className={`min-w-0 flex-1 truncate ${r.s.isMe ? 'text-[#A0522D]' : ''}`}>{r.s.name}</span>
-                      <span className="tabular-nums text-[#2b2620]/70">¥{r.w}</span>
+                    <div key={r.s.key} className="relative flex items-center gap-1.5 overflow-hidden rounded text-[9.5px] font-black leading-[1.55]">
+                      <span className="absolute inset-y-0 left-0 rounded-sm" style={{ width: `${Math.max(6, (r.w / Math.max(1, ranked[0].w)) * 100)}%`, background: r.s.color, opacity: 0.16 }} />
+                      <span className={`relative w-4 shrink-0 rounded-full text-center ${medal ? 'border border-[#2b2620]/50 text-[#2b2620]' : 'text-[#A0522D]'}`} style={medal ? { background: medal } : undefined}>{rankNo}</span>
+                      <span className="relative h-2 w-2 shrink-0 rounded-full border border-white" style={{ background: r.s.color }} />
+                      <span className={`relative min-w-0 flex-1 truncate ${r.s.isMe ? 'text-[#A0522D]' : ''}`}>{r.s.name}</span>
+                      <span className="relative tabular-nums text-[#2b2620]/70">¥{r.w}</span>
                     </div>
                   );
                 })}
@@ -459,7 +570,7 @@ function MonoBoard(p: MonoBoardProps) {
           <div className="min-w-0 flex-1">
             <p className="flex items-center gap-1.5 text-[11.5px] font-black leading-[1.2]">
               你{p.me.jailTurns > 0 ? ' · 蹲牢中' : ''}{p.me.out ? ' · 已破产' : ''}
-              <span className="flex items-center gap-0.5 text-[#A0522D]"><Coins className="h-3 w-3" strokeWidth={2.6} />{p.me.cash}</span>
+              <span className="flex items-center gap-0.5 text-[#A0522D]"><Coins className="h-3 w-3" strokeWidth={2.6} /><span className={`inline-block tabular-nums ${myCashCls}`}>{p.me.cash}</span></span>
               {p.me.jailCards > 0 && <span className="rounded-full bg-[#8A6BB8]/15 px-1.5 py-[1px] text-[8.5px] font-black text-[#6C4EA0]">出狱卡×{p.me.jailCards}</span>}
               <span className="text-[9px] font-black text-[#2b2620]/50">地×{myProps.length}{myMortgaged > 0 ? ` · 抵押×${myMortgaged}` : ''}</span>
             </p>
@@ -469,9 +580,11 @@ function MonoBoard(p: MonoBoardProps) {
                 const idx = Number(k);
                 const def = monoTile(idx);
                 const can = p.st.phase === 'turn' && p.myTurn && monoCanBuildPublic(p.st, p.me.key, idx).ok;
+                // 集齐全套同色地（都没抵押）：标 ★，可以建房了
+                const full = !!def.group && (MONO_GROUP_TILES[def.group] ?? []).every((x) => { const q = p.st.props[String(x)]; return q?.owner === p.me.key && !q.mortgaged; });
                 return (
-                  <span key={k} className={`flex shrink-0 items-center gap-[2px] rounded-md border px-1 py-[1px] text-[8.5px] font-black ${can ? 'border-[#2b2620] bg-white' : 'border-[#2b2620]/15 bg-white/70 text-[#2b2620]/70'}`} style={{ boxShadow: def.group ? `inset 0 -2px 0 ${GROUP_COLORS[def.group]}` : undefined }}>
-                    {def.name}{v.houses === 5 ? '🏨' : v.houses > 0 ? `🏠${v.houses}` : ''}
+                  <span key={k} className={`flex shrink-0 items-center gap-[1px] rounded-md border px-1 py-[1px] text-[8.5px] font-black ${can ? 'border-[#2b2620] bg-white' : 'border-[#2b2620]/15 bg-white/70 text-[#2b2620]/70'}`} style={{ boxShadow: def.group ? `inset 0 -2px 0 ${GROUP_COLORS[def.group]}` : undefined }}>
+                    {full && <span className="text-[#F5A623]">★</span>}{def.name}{v.houses === 5 ? '🏨' : v.houses > 0 ? `🏠${v.houses}` : ''}
                     {can && <button type="button" onClick={() => p.onBuild(idx)} className="ml-[1px] grid h-3.5 w-3.5 place-items-center rounded bg-[#F5C86E] text-[10px] font-black leading-none active:scale-90" data-testid={`mono-build-${idx}`}>+</button>}
                   </span>
                 );
@@ -1660,18 +1773,32 @@ const monoCss = `
 @keyframes mono-turn-kf { 0%, 100% { box-shadow: 0 0 0 0 rgba(245,198,110,0.75); } 50% { box-shadow: 0 0 0 7px rgba(245,198,110,0); } }
 @keyframes mono-pulse-kf { 0%, 100% { box-shadow: 3px 3px 0 rgba(43,38,32,0.85), 0 0 0 0 rgba(245,198,110,0.7); } 50% { box-shadow: 3px 3px 0 rgba(43,38,32,0.85), 0 0 0 10px rgba(245,198,110,0); } }
 @keyframes mono-in-kf { from { transform: translateY(10px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
-@keyframes mono-hot-kf { 0%, 100% { box-shadow: inset 0 0 0 2px #F5C86E; } 50% { box-shadow: inset 0 0 0 3px #e67e22; } }
+/* v4.9.120 美化：正在买的地用外描金边脉冲（整格淡染层会盖住 inset 阴影，改 outline 画在最上层） */
+@keyframes mono-hot-kf { 0%, 100% { outline-color: #F5C86E; } 50% { outline-color: #e67e22; } }
 @keyframes mono-sheet-kf { from { transform: translateY(28px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
-@keyframes mono-die-kf { 0% { transform: rotate(-18deg) scale(0.7); opacity: 0; } 60% { transform: rotate(6deg) scale(1.08); opacity: 1; } 100% { transform: rotate(0) scale(1); } }
+/* 骰子落桌：翻滚一圈弹入 */
+@keyframes mono-die-kf { 0% { transform: rotate(-300deg) scale(0.5); opacity: 0; } 55% { transform: rotate(12deg) scale(1.12); opacity: 1; } 78% { transform: rotate(-5deg) scale(0.96); } 100% { transform: rotate(0) scale(1); } }
+/* 棋子到达新格：从上方落下压扁再回弹 */
+@keyframes mono-token-kf { 0% { transform: translateY(-10px) scale(1.4); } 55% { transform: translateY(0) scale(0.85); } 100% { transform: none; } }
+@keyframes mono-token-live-kf { 0%, 100% { box-shadow: 0 0 0 1.5px #fff, 0 0 0 2.5px rgba(43,38,32,0.85), 0 0 0 2px rgba(245,198,110,0.95); } 50% { box-shadow: 0 0 0 1.5px #fff, 0 0 0 2.5px rgba(43,38,32,0.85), 0 0 0 6px rgba(245,198,110,0); } }
+@keyframes mono-cash-up-kf { 0% { transform: scale(1); color: #A0522D; } 30% { transform: scale(1.35); color: #1e8e4a; } 100% { transform: scale(1); color: #A0522D; } }
+@keyframes mono-cash-down-kf { 0% { transform: translateX(0); color: #A0522D; } 20% { transform: translateX(-2px); color: #c0392b; } 40% { transform: translateX(2px); color: #c0392b; } 60% { transform: translateX(-1.5px); color: #c0392b; } 80% { transform: translateX(1px); color: #c0392b; } 100% { transform: translateX(0); color: #A0522D; } }
+@keyframes mono-pop-kf { 0% { transform: scale(0.6); opacity: 0; } 60% { transform: scale(1.15); opacity: 1; } 100% { transform: scale(1); } }
 .wc-in { animation: mono-in-kf 0.35s ease-out both; }
 .mono-bubble { animation: mono-bubble-kf 6.5s ease-out both; }
 .mono-turn { animation: mono-turn-kf 1.2s ease-in-out infinite; }
 .mono-pulse { animation: mono-pulse-kf 1.15s ease-in-out infinite; }
-/* v4.9.118 棋盘美化：木纹暖底 + 正在买的地脉冲 + 骰子落桌 + 抵押斜纹 */
-.mono-board { background: repeating-linear-gradient(90deg, #EAD9A8 0 7px, #F0DFB6 7px 14px), #F5E6C4; }
-.mono-hot { animation: mono-hot-kf 0.9s ease-in-out infinite; z-index: 2; }
-.mono-die { animation: mono-die-kf 0.32s ease-out both; }
+/* v4.9.118 棋盘美化：木纹暖底 + 正在买的地脉冲 + 骰子落桌 + 抵押斜纹；v4.9.120 木纹加深 + 内圈金线 + 外框硬阴影 */
+.mono-board { background: repeating-linear-gradient(90deg, #E3CD92 0 6px, #EFDCAE 6px 13px, #E8D39B 13px 19px), #F5E6C4; box-shadow: 4px 4px 0 rgba(43,38,32,0.3), inset 0 0 0 1.5px rgba(201,169,106,0.95); }
+.mono-hot { animation: mono-hot-kf 0.9s ease-in-out infinite; z-index: 2; outline: 2.5px solid #F5C86E; outline-offset: -2.5px; }
+.mono-die { animation: mono-die-kf 0.5s cubic-bezier(.2,.9,.3,1.15) both; }
 .mono-sheet-in { animation: mono-sheet-kf 0.22s ease-out both; }
 .mono-mortgaged { background: repeating-linear-gradient(135deg, rgba(43,38,32,0.18) 0 3px, rgba(43,38,32,0.34) 3px 6px); }
-.mono-center { background: radial-gradient(ellipse at 50% 35%, #FFFDF7 0%, #FAF7EE 55%, #F3EAD3 100%); }
+/* 中央：暖光 + 细点纹理 */
+.mono-center { background-image: radial-gradient(circle, rgba(160,82,45,0.07) 1.4px, transparent 2px), radial-gradient(ellipse at 50% 35%, #FFFDF7 0%, #FAF7EE 55%, #F3EAD3 100%); background-size: 18px 18px, auto; }
+.mono-token { border-radius: 9999px; box-shadow: 0 0 0 1.5px #fff, 0 0 0 2.5px rgba(43,38,32,0.85); animation: mono-token-kf 0.5s cubic-bezier(.2,.9,.3,1.2) both; }
+.mono-token-live { animation: mono-token-kf 0.5s cubic-bezier(.2,.9,.3,1.2) both, mono-token-live-kf 1s ease-in-out 0.5s infinite; }
+.mono-cash-up { animation: mono-cash-up-kf 0.9s ease-out both; }
+.mono-cash-down { animation: mono-cash-down-kf 0.8s ease-out both; }
+.mono-pop { animation: mono-pop-kf 0.35s cubic-bezier(.2,.9,.3,1.2) both; }
 `;
