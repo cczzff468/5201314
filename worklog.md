@@ -5748,3 +5748,19 @@ Task: 机主令原话「大富翁界面再美化一下，还有什么需要完�
 - 【⑩ 棋盘外框】.mono-board 木纹加深（三段色 repeating-linear-gradient）+ 内圈 1.5px 金线 + 外框硬阴影合并写进 CSS（原 Tailwind shadow 类删除）；.mono-hot 正在买的地改为 outline 金边脉冲（整格淡染层会盖住 inset 阴影）。
 - [验证] tsc 定向 0 错 + eslint 0 错；新 e2e scripts/e2e-v49120.mjs 28 PASS（色组条四边朝向、类型底色、四角全名、起点 4 棋子 5px、站人格不显价、奖牌/占比条/木牌、买地后淡染 + 外侧主色条 + 内侧色组条、付钱红闪、详情卡地契主、骰子 30px 与合计、零报错）；回归 e2e-v49117 monolocal 12 PASS / e2e-v49118 monolocal 18 PASS / e2e-v49119 mono 14 PASS；截图核对 4 人桌与 6 人桌开局、中局、详情卡。
 - [commit] feat(v4.9.120)
+
+---
+
+## v4.9.121（机主令六连：走子逐格移动 + 棋盘冒钱数 + 抵押斜纹减淡 + 顶栏对手数扣破产/破产出狱卡 + 手动抵押赎回 + 玩家间交易）
+
+Task: 机主从 v4.9.120 的优化清单里圈了 6 条（第 3 条「建房入口显性化」未圈）：①走子逐格移动；②收钱付钱时在棋盘上冒出数字；④抵押地的斜纹减淡；⑤顶栏「N 位对手」没扣掉已破产的人、玩家破产后身上的出狱卡还留着；⑥手动抵押和赎回；⑦玩家之间交易土地（联机部分也要跟着改）。
+
+- 【核心：走子记录 + 钱数流水】monopoly-core.ts MonoState 新增 flows/flowSeq（MonoFlow：seq/rowId/delta/kind/tile，只留最近 24 条）、lastMove/moveSeq（MonoMoveRec：from/to/walk）、trade/tradeSeq（MonoTradeOffer）。flow() 在起点工资、租金（付/收双方）、税、卡牌收支、检修、买地、建房、保释、卖房、抵押、破产移交、交易各处记一笔；moveTo()/sendToJail() 记走子（walk=false 直达/坐牢）。字段全部可选，老房间反序列化缺字段时兜底。
+- 【① 走子逐格】monopoly.tsx useMonoWalk：按 seats 的目标 pos 与显示 pos 的差逐格推进（每步 remount 播 0.26s 小弹跳），步长 70~150ms、单次最多 ~1.5s（步数多自动加速），快进 50ms；walk=false 停 260ms 再瞬移；目标中途变化就继续往前走到新目标。TileCell 的棋子改用显示位置。
+- 【② 棋盘冒钱数】useMonoFlows：按 flows 的 seq 去重，新流水 → 浮动数字（+200 起点工资 / -14 租金 / -100 买地 …，FLOW_LABEL）落在流水相关格（没有就落在玩家棋子处），同格第二条右移 18px，1.7s 向上飘散（mono-float-kf）。服务端 gameRoomView 下发最近 12 条 flows。
+- 【④ 抵押斜纹减淡】.mono-mortgaged 由 0.18/0.34 改 0.06/0.17、周期 6px→8px。
+- 【⑤ 小问题】顶栏「N 位对手」改算存活对手，有破产的追加「（K 已破产）」；monoPay 破产分支出狱卡归债主（欠银行则作废）、jailTurns 清零，monoLeave 离场同样清掉。
+- 【⑥ 手动抵押 / 赎回】core：monoMortgageValue=标价一半、monoUnmortgageCost=抵押价+10%、monoCanMortgage（轮到你 / 是你的可买地 / 未抵押 / 这块地和同组都没房）、monoMortgage / monoCanUnmortgage / monoUnmortgage；monoCanBuild 加「同组有抵押地不能建房」；路由加 monoMortgage / monoUnmortgage 动作（服务端 core 权威校验）；格子详情卡里我的地显示「抵押 ¥X」/「赎回 ¥Y」按钮 + 一行说明（不是我的回合时禁用并提示）。
+- 【⑦ 玩家间交易】core：monoTradePropose（只能自己回合掷骰前；give/get 各含现金 + 地；有房的地不能交易；现金不超上限）、monoTradeAnswer（接受=当场过户现金与地契，抵押的地连抵押一起过户；拒绝=作废；答复时再校验一遍）、monoTradeCancel、monoTradeEffects 算「能否凑套 / 会否拆套」、monoTileValue / monoTradeSideValue；掷骰 / 回合结束 / 破产 / 离场都会 dropTrade 作废挂着的提议。路由加 monoTrade / monoTradeAnswer / monoTradeCancel。界面：行动区加「交易」钮 → TradeSheet（选对手 / 勾地 / 现金 ±50 步进 / 等价提示）→ 发起后显示「等 X 答复…」+ 收回（掷骰钮暂不显示）；对方收到 TradeOfferCard（你得到 / 你给出 / ★凑套 ⚠拆套）接受或拒绝。AI：game-ai.ts gameMonoTradeDecision（到手−给出净得失、凑套 +、拆套 −、接完现金见底 −；tight 要净赚 40 才接 / normal 不亏就接 / loose 吃点亏也接），单机与联机（AI 归属者的浏览器代答）共用 aiTradeAccept。
+- [验证] 核心规则自检 31 项（bun 直跑 core：抵押赎回金额、同组有房不能抵押 / 有抵押不能建房、交易发起校验 / 接受过户 / 拒绝 / 掷骰作废 / 收回 / 有房不能交易、破产出狱卡归债主、走子记录、起点工资与交易流水）；tsc 定向 0 错 + eslint 7 个改动文件 0 错；新 e2e scripts/e2e-v49121.mjs 单机 24 PASS（逐格走子采样到中间格、买地冒「-X 买地」、详情卡抵押→现金 +标价一半→斜纹→赎回→斜纹消失、白送 50 的交易 AI 接受且我 -50 对手 +50、收回恢复掷骰钮）+ 联机 6 PASS（服务端拒绝抵押别人的地、交易经服务端成局）；回归 e2e-v49117 monolocal 12 / v49118 monolocal 18 / v49119 mono 14 / v49120 28 全 PASS。
+- [commit] feat(v4.9.121)

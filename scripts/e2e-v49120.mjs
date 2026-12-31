@@ -168,7 +168,9 @@ try {
       t('play: 地契主色条 3px 贴外侧', !!ownerBar && ownerBar.bg === myColor, JSON.stringify(ownerBar));
       const { inner, outer } = mine <= 10 ? { inner: 'top', outer: 'bottom' } : mine < 20 ? { inner: 'right', outer: 'left' } : mine <= 30 ? { inner: 'bottom', outer: 'top' } : { inner: 'left', outer: 'right' };
       t(`play: ${mine} 号格主色条在外侧（${outer}）`, ownerBar?.edge === outer, `edge=${ownerBar?.edge}`);
-      t('play: 色组条仍在内侧（与主色条不同边）', info?.bars.find((b) => b.thick === 4)?.edge === inner, JSON.stringify(info?.bars));
+      // 车站/公用没有色组条：只在有 4px 色条时才校验朝向
+      const band = info?.bars.find((b) => b.thick === 4);
+      t('play: 色组条仍在内侧（有色的地才校验）', !band || band.edge === inner, JSON.stringify(info?.bars));
       // 详情卡显示地契主是我
       await page.locator(`[data-testid="mono-tile-${mine}"]`).click();
       await page.waitForTimeout(400);

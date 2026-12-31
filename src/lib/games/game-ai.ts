@@ -1142,3 +1142,19 @@ export function gameMonoJailPlan(profile: MonoProfile, jailTurns: number, jailCa
   if (jailTurns >= 3) return 'pay';
   return 'roll';
 }
+
+/** v4.9.121 大富翁：要不要接受对方的交易提议（算账 + 画像）：
+ *  到手价值 − 给出价值 = 净得失；对方给的地能帮我凑齐全套加分、要走的地会拆我的套减分；
+ *  接完现金见底减分。tight 要净赚 40 以上才接，normal 不亏就接，loose 吃点亏也接。 */
+export function gameMonoTradeDecision(
+  profile: MonoProfile,
+  o: { giveValue: number; getValue: number; getCompletesSet: boolean; giveBreaksSet: boolean; myCashAfter: number },
+): boolean {
+  if (o.myCashAfter < 0) return false;
+  let score = o.getValue - o.giveValue;
+  if (o.getCompletesSet) score += o.giveValue * 0.5 + 100;
+  if (o.giveBreaksSet) score -= o.getValue * 0.5 + 150;
+  if (o.myCashAfter < 150) score -= 150 - o.myCashAfter;
+  const threshold = profile.style === 'tight' ? 40 : profile.style === 'loose' ? -60 : 0;
+  return score >= threshold;
+}

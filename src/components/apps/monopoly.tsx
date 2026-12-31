@@ -20,6 +20,13 @@
  * - 房子/旅馆手绘 SVG；中央木牌标题、骰子 30px 翻滚落桌、双骰提示、地契小卡；
  * - 资产排行金银铜奖牌 + 占比条；钱数变化红闪/绿闪（useCashFlash）；我集齐全套的地标 ★。
  *
+ * v4.9.121 机主令「走子逐格移动 + 棋盘冒钱数 + 抵押斜纹减淡 + 顶栏对手数扣破产 + 破产出狱卡 + 手动抵押赎回 + 玩家间交易」：
+ * - useMonoWalk：按 core 的 lastMove 记录让棋子一格一格走（直达/坐牢停一下瞬移；快进更快；单次最多 ~1.5s）；
+ * - useMonoFlows：core 的 flows 流水 → 棋盘上冒「+200 起点工资」「-14 租金」（相关格 / 棋子处，向上飘散）；
+ * - 手动抵押 / 赎回：格子详情卡里（轮到才能操作，服务端 core 权威校验）；同组有抵押地不能建房；
+ * - 玩家间交易：自己回合掷骰前发起（TradeSheet 选对手 + 勾地 + 现金步进）→ 对方 TradeOfferCard 接受/拒绝；
+ *   AI 收到提议按人设算账答复（aiTradeAccept）；掷骰/回合结束/破产/离场都会让挂着的提议作废。
+ *
  * 规则（机主 24 篇笔记口径）：掷两骰顺时针走，双骰再掷、三连双骰坐牢；无主地可买（本桌不
  * 拍卖）；踩别人地付租（房/旅馆大涨）；机会/命运卡；经过起点领 200；付不起自动卖房→抵押→
  * 破产出局（资产给债主/银行）；集齐全套同色地才能均匀建房、4 房换旅馆；监狱期间不收租；
@@ -50,13 +57,14 @@ import { useOnline } from '@/lib/online/store';
 import { onlineApi } from '@/lib/online/api';
 import type { GameRoomView } from '@/lib/online/types';
 import {
-  gameAiChatReply, gameMonoBuyDecision, gameMonoJailPlan, gameMonoProfile, gameMonoWantsBuild, readGameAiFast, writeGameAiFast,
+  gameAiChatReply, gameMonoBuyDecision, gameMonoJailPlan, gameMonoProfile, gameMonoTradeDecision, gameMonoWantsBuild, readGameAiFast, writeGameAiFast,
   type GameAiMemberLite, type MonoProfile,
 } from '@/lib/games/game-ai';
 import {
   MONO_GROUP_TILES, MONO_PHASE_SECONDS, MONO_TILES, monoAutoAdvance, monoAutoMove, monoBuild,
-  monoCanBuild, monoBuy, monoEndTurn, monoInit, monoLeave, monoLeaveJail, monoNameResolver,
-  monoNetWorth, monoRanking, monoRentOf, monoRoll, monoTile, monoWinner, type MonoCard, type MonoState,
+  monoCanBuild, monoCanMortgage, monoCanUnmortgage, monoBuy, monoEndTurn, monoInit, monoLeave, monoLeaveJail, monoMortgage, monoMortgageValue,
+  monoNameResolver, monoNetWorth, monoRanking, monoRentOf, monoRoll, monoTile, monoTileValue, monoTradeAnswer, monoTradeCancel, monoTradePropose, monoTradeSideValue,
+  monoUnmortgage, monoUnmortgageCost, monoWinner, type MonoCard, type MonoFlow, type MonoState, type MonoTradeOffer,
 } from '@/lib/games/monopoly-core';
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => window.setTimeout(r, ms));
@@ -371,6 +379,10 @@ interface MonoBoardProps {
     lastEvent: string;
     buyTile: number | null;
     log: Array<{ seq: number; text: string; at: number }>;
+    /** v4.9.121 钱数流水 / 最近走子 / 挂着的交易（老房间可能缺） */
+    flows?: MonoFlow[];
+    lastMove?: { seq: number; rowId: string; from: number; to: number; walk: boolean } | null;
+    trade?: MonoTradeOffer | null;
   };
   seats: MonoSeatInfo[];          // 全员（按座位序）
   me: MonoSeatInfo;
@@ -391,6 +403,107 @@ interface MonoBoardProps {
   onBuy: (want: boolean) => void;
   onBuild: (tile: number) => void;
   onJail: (how: 'pay' | 'card') => void;
+  /** v4.9.121 手动抵押 / 赎回（格子详情卡里） */
+  onMortgage: (tile: number, how: 'mortgage' | 'unmortgage') => void;
+  /** v4.9.121 玩家间交易：发起 / 答复 / 收回 */
+  onTrade: (to: string, give: { cash: number; tiles: number[] }, get: { cash: number; tiles: number[] }) => void;
+  onTradeAnswer: (accept: boolean) => void;
+  onTradeCancel: () => void;
+}
+
+// ===================== v4.9.121 走子逐格动画 + 钱数浮动数字 =====================
+
+/** 钱数流水的中文标签（冒在棋盘上的数字后面） */
+const FLOW_LABEL: Record<string, string> = {
+  go: '起点工资', rent: '租金', tax: '税', card: '', repair: '检修', buy: '买地', build: '建房', jail: '保释',
+  sellhouse: '卖房', mortgage: '抵押', unmortgage: '赎回', trade: '交易', bankrupt: '破产资产',
+};
+
+/**
+ * 棋子显示位置：状态里的 pos 是终点，这里让它一格一格走过去（走子记录 lastMove.walk=false 的
+ * 直达/坐牢则停一下瞬移）。返回 seatKey → 显示中的格子；TileCell 用它画棋子。
+ * 快进模式步子更快；一次最多走 ~1.5 秒（步数多就加快）。
+ */
+function useMonoWalk(st: MonoBoardProps['st'], seatKeys: string[], fast: boolean): Record<string, number> {
+  const target: Record<string, number> = {};
+  for (const k of seatKeys) {
+    const pl = st.players[k];
+    if (pl && !pl.out) target[k] = pl.pos;
+  }
+  const targetRef = useRef(target);
+  targetRef.current = target;
+  const [pos, setPos] = useState<Record<string, number>>(() => ({ ...target }));
+  const posRef = useRef(pos);
+  posRef.current = pos;
+  const timers = useRef<Record<string, number>>({});
+  useEffect(() => {
+    const mv = st.lastMove ?? null;
+    for (const [k, to] of Object.entries(target)) {
+      const cur = posRef.current[k];
+      if (cur === undefined || cur === to || timers.current[k]) continue;
+      const mine = !!mv && mv.rowId === k && mv.to === to;
+      const walk = mine ? mv.walk : (to - cur + 40) % 40 <= 12;
+      if (!walk) {
+        // 直达（坐牢）：停一下再瞬移
+        timers.current[k] = window.setTimeout(() => {
+          delete timers.current[k];
+          if (targetRef.current[k] !== to) return;
+          const next = { ...posRef.current, [k]: to };
+          posRef.current = next;
+          setPos(next);
+        }, fast ? 60 : 260);
+        continue;
+      }
+      const steps = (to - cur + 40) % 40 || 40;
+      const stepMs = fast ? 50 : Math.max(70, Math.min(150, 1500 / steps));
+      const step = (): void => {
+        const tgt = targetRef.current[k];
+        if (tgt === undefined) { delete timers.current[k]; return; }
+        const c = posRef.current[k];
+        if (c === tgt) { delete timers.current[k]; return; }
+        const next = { ...posRef.current, [k]: (c + 1) % 40 };
+        posRef.current = next;
+        setPos(next);
+        timers.current[k] = window.setTimeout(step, stepMs);
+      };
+      timers.current[k] = window.setTimeout(step, stepMs);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [target, fast]);
+  useEffect(() => () => { for (const id of Object.values(timers.current)) window.clearTimeout(id); }, []);
+  return pos;
+}
+
+interface MonoFloat { key: string; tile: number; text: string; delta: number; side: number }
+
+/** 新到的钱数流水 → 浮动数字（1.6 秒后消失）；冒在流水相关格 / 玩家棋子所在格 */
+function useMonoFlows(flows: MonoFlow[] | undefined, posOf: (key: string) => number | undefined): MonoFloat[] {
+  const [floats, setFloats] = useState<MonoFloat[]>([]);
+  const floatTimers = useRef<number[]>([]);
+  const seen = useRef(0);
+  const perTile = useRef<Record<number, number>>({});
+  const list = flows ?? [];
+  const lastSeq = list.length ? list[list.length - 1].seq : 0;
+  useEffect(() => {
+    if (lastSeq <= seen.current) return;
+    const fresh = list.filter((f) => f.seq > seen.current);
+    seen.current = lastSeq;
+    if (fresh.length === 0) return;
+    const add: MonoFloat[] = fresh.map((f) => {
+      const tile = f.tile ?? posOf(f.rowId) ?? 0;
+      const n = perTile.current[tile] ?? 0;
+      perTile.current[tile] = n + 1;
+      const label = FLOW_LABEL[f.kind] ?? '';
+      return { key: `f${f.seq}`, tile, delta: f.delta, side: n % 2, text: `${f.delta >= 0 ? '+' : '-'}${Math.abs(f.delta)}${label ? ' ' + label : ''}` };
+    });
+    setFloats((old) => [...old, ...add]);
+    // 不做 effect 清理：下一批流水到来时不能把上一批的消失计时清掉
+    const t = window.setTimeout(() => setFloats((old) => old.filter((x) => !add.some((a) => a.key === x.key))), 1700);
+    floatTimers.current.push(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lastSeq]);
+  useEffect(() => () => { for (const id of floatTimers.current) window.clearTimeout(id); }, []);
+  return floats;
 }
 
 function MonoBoard(p: MonoBoardProps) {
@@ -438,6 +551,16 @@ function MonoBoard(p: MonoBoardProps) {
   const myTalk = p.talks[p.me.key];
   const showMyTalk = !!myTalk && now - myTalk.at < 6500;
   const myCashCls = useCashFlash(p.me.cash);
+  // v4.9.121 棋子逐格走（显示位置可能落后于状态里的终点）；钱数流水冒在棋盘上
+  const walkPos = useMonoWalk(p.st, p.seats.map((s) => s.key), p.fast);
+  const floats = useMonoFlows(p.st.flows, (k) => walkPos[k]);
+  const aliveOpponents = opponents.filter((s) => !s.out).length;
+  const outOpponents = opponents.length - aliveOpponents;
+  const trade = p.st.trade ?? null;
+  const tradeToMe = !!trade && trade.to === p.me.key;
+  const tradeMine = !!trade && trade.from === p.me.key;
+  const [tradeOpen, setTradeOpen] = useState(false);
+  const seatName = (key: string): string => p.seats.find((s) => s.key === key)?.name ?? '牌友';
 
   return (
     <div className="idm-paper relative flex h-full w-full flex-col overflow-hidden text-[#2b2620]">
@@ -448,7 +571,7 @@ function MonoBoard(p: MonoBoardProps) {
         </button>
         <div className="min-w-0 flex-1 text-center">
           <p className="text-[14px] font-black leading-[1.1]">大富翁 · 第 {p.st.round} 轮</p>
-          <p className="text-[9px] font-bold leading-[1.1] text-[#2b2620]/45">{aliveCount} 人在桌 · {opponents.length} 位对手</p>
+          <p className="text-[9px] font-bold leading-[1.1] text-[#2b2620]/45" data-testid="mono-alive">{aliveCount} 人在桌 · {aliveOpponents} 位对手{outOpponents > 0 ? `（${outOpponents} 已破产）` : ''}</p>
         </div>
         <button type="button" aria-label={p.sound ? '关闭音效' : '开启音效'} data-testid="mono-sound" onClick={p.onToggleSound} className="grid h-9 w-9 shrink-0 place-items-center rounded-full border-2 border-[#2b2620] bg-white transition active:scale-95">
           {p.sound ? <Volume2 className="h-4 w-4" strokeWidth={2.2} /> : <VolumeX className="h-4 w-4" strokeWidth={2.2} />}
@@ -494,7 +617,18 @@ function MonoBoard(p: MonoBoardProps) {
           data-testid="mono-board"
         >
           {MONO_TILES.map((t) => (
-            <TileCell key={t.idx} idx={t.idx} props={p.st.props} players={p.seats.filter((s) => !s.out).map((s) => ({ key: s.key, pos: s.pos, turn: s.key === p.st.turnRowId && p.st.phase !== 'over' }))} onTap={(i) => setTileInfo(i)} seatColorOf={seatColorOf} hot={p.st.buyTile === t.idx} />
+            <TileCell key={t.idx} idx={t.idx} props={p.st.props} players={p.seats.filter((s) => !s.out && walkPos[s.key] !== undefined).map((s) => ({ key: s.key, pos: walkPos[s.key], turn: s.key === p.st.turnRowId && p.st.phase !== 'over' }))} onTap={(i) => setTileInfo(i)} seatColorOf={seatColorOf} hot={p.st.buyTile === t.idx} />
+          ))}
+          {/* v4.9.121 钱数浮动数字（+200 起点工资 / -14 租金 …）：落在相关格上，向上飘散 */}
+          {floats.map((f) => (
+            <span
+              key={f.key}
+              className="mono-float pointer-events-none z-[6] flex items-center justify-center"
+              style={{ gridRow: TILE_POS[f.tile].r, gridColumn: TILE_POS[f.tile].c, marginLeft: f.side % 2 === 1 ? 18 : 0 }}
+              data-testid="mono-float"
+            >
+              <span className={`whitespace-nowrap rounded-full border-2 border-[#2b2620] px-1.5 py-[1px] text-[9.5px] font-black shadow-[1.5px_1.5px_0_rgba(43,38,32,0.5)] ${f.delta >= 0 ? 'bg-[#DFF5E4] text-[#1e8e4a]' : 'bg-[#FDE3E0] text-[#c0392b]'}`}>{f.text}</span>
+            </span>
           ))}
           {/* 中央：当前玩家 + 骰子 + 事件 */}
           <div className="mono-center relative flex flex-col items-center justify-center gap-[4px] overflow-hidden rounded-lg border-2 border-[#C9A96A]/70 px-3 text-center" style={{ gridRow: '2 / 11', gridColumn: '2 / 11' }}>
@@ -604,7 +738,14 @@ function MonoBoard(p: MonoBoardProps) {
       {/* 聊天抽屉（机主令布局：底部抽屉=聊天；v4.9.118 可折叠给棋盘让位） */}
       {p.drawer}
       {tileInfo != null && (
-        <TileSheet idx={tileInfo} st={p.st} seats={p.seats} onClose={() => setTileInfo(null)} />
+        <TileSheet idx={tileInfo} st={p.st} seats={p.seats} me={p.me} myTurn={p.myTurn} onMortgage={p.onMortgage} onClose={() => setTileInfo(null)} />
+      )}
+      {/* v4.9.121 玩家间交易：对方发来的提议（接受 / 拒绝）；我发起交易的面板 */}
+      {tradeToMe && trade && (
+        <TradeOfferCard trade={trade} st={p.st} seats={p.seats} onAnswer={p.onTradeAnswer} />
+      )}
+      {tradeOpen && !tradeMine && (
+        <TradeSheet st={p.st} seats={p.seats} me={p.me} onClose={() => setTradeOpen(false)} onSend={(to, give, get) => { setTradeOpen(false); p.onTrade(to, give, get); }} />
       )}
       {/* 操作区 */}
       <div className="shrink-0 px-3 pb-[max(10px,env(safe-area-inset-bottom))] pt-1.5">
@@ -630,16 +771,35 @@ function MonoBoard(p: MonoBoardProps) {
             </button>
           </div>
         )}
-        {p.st.phase === 'turn' && p.myTurn && !meJailed && (
-          <button
-            type="button"
-            data-testid="mono-roll"
-            disabled={p.busy}
-            onClick={() => { hapticCard(); p.onRoll(); }}
-            className="mono-pulse w-full rounded-full border-[2.5px] border-[#2b2620] bg-[#F5C86E] py-3 text-[15px] font-black text-[#5b4212] shadow-[3px_3px_0_rgba(43,38,32,0.85)] transition active:scale-95 active:shadow-none disabled:opacity-40"
-          >
-            <Dices className="mr-1.5 inline h-4.5 w-4.5" strokeWidth={2.3} />掷骰子出发
-          </button>
+        {p.st.phase === 'turn' && p.myTurn && !meJailed && tradeMine && trade && (
+          // v4.9.121 我发起的交易在等对方答复：掷骰会让交易作废，所以先不给掷骰钮
+          <div className="flex items-center gap-2" data-testid="mono-trade-wait">
+            <span className="min-w-0 flex-1 truncate rounded-full border-2 border-[#C9A96A]/70 bg-white/85 px-3 py-2 text-[12px] font-black text-[#A0522D]">等 {seatName(trade.to)} 答复交易…</span>
+            <button type="button" data-testid="mono-trade-cancel" onClick={p.onTradeCancel} className="shrink-0 rounded-full border-[2.5px] border-[#2b2620] bg-white px-4 py-2 text-[12.5px] font-black shadow-[3px_3px_0_rgba(43,38,32,0.5)] transition active:scale-95 active:shadow-none">收回</button>
+          </div>
+        )}
+        {p.st.phase === 'turn' && p.myTurn && !meJailed && !tradeMine && (
+          <div className="flex gap-2">
+            {aliveOpponents > 0 && (
+              <button
+                type="button"
+                data-testid="mono-trade-open"
+                onClick={() => { hapticCard(); setTradeOpen(true); }}
+                className="flex-1 rounded-full border-[2.5px] border-[#2b2620] bg-white py-3 text-[13.5px] font-black shadow-[3px_3px_0_rgba(43,38,32,0.5)] transition active:scale-95 active:shadow-none"
+              >
+                <Swords className="mr-1 inline h-4 w-4" strokeWidth={2.3} />交易
+              </button>
+            )}
+            <button
+              type="button"
+              data-testid="mono-roll"
+              disabled={p.busy}
+              onClick={() => { hapticCard(); p.onRoll(); }}
+              className="mono-pulse flex-[2] rounded-full border-[2.5px] border-[#2b2620] bg-[#F5C86E] py-3 text-[15px] font-black text-[#5b4212] shadow-[3px_3px_0_rgba(43,38,32,0.85)] transition active:scale-95 active:shadow-none disabled:opacity-40"
+            >
+              <Dices className="mr-1.5 inline h-4.5 w-4.5" strokeWidth={2.3} />掷骰子出发
+            </button>
+          </div>
         )}
         {meJailed && (
           <div className="flex gap-2">
@@ -683,14 +843,22 @@ const TILE_NOTE: Record<string, string> = {
   park: '免费停车，单纯休息，什么也不发生',
 };
 
-function TileSheet({ idx, st, seats, onClose }: { idx: number; st: MonoBoardProps['st']; seats: MonoSeatInfo[]; onClose: () => void }) {
+function TileSheet({ idx, st, seats, me, myTurn, onMortgage, onClose }: {
+  idx: number; st: MonoBoardProps['st']; seats: MonoSeatInfo[]; me: MonoSeatInfo; myTurn: boolean;
+  onMortgage: (tile: number, how: 'mortgage' | 'unmortgage') => void; onClose: () => void;
+}) {
   const def = monoTile(idx);
   const seatOf = (key: string): MonoSeatInfo | undefined => seats.find((x) => x.key === key);
   const nameOf = (key: string): string => { const seat = seatOf(key); return seat ? seat.name : key; };
   const p = st.props[String(idx)];
   const owner = p?.owner ? p.owner : '';
   const price = def.price ?? 0;
-  const mortgage = Math.floor(price / 2);
+  const mortgage = monoMortgageValue(idx);
+  const unmortgage = monoUnmortgageCost(idx);
+  const mine = !!owner && owner === me.key;
+  // v4.9.121 我的地：详情卡里直接抵押 / 赎回（轮到才能操作，原因写在按钮下）
+  const canMort = monoCanMortgage(st as MonoState, me.key, idx);
+  const canUnmort = monoCanUnmortgage(st as MonoState, me.key, idx);
   const groupColor = def.group ? GROUP_COLORS[def.group] : null;
   const groupTiles = def.group ? MONO_GROUP_TILES[def.group] ?? [] : [];
   const ownsAll = !!owner && groupTiles.length > 0 && groupTiles.every((x) => st.props[String(x)]?.owner === owner);
@@ -734,9 +902,20 @@ function TileSheet({ idx, st, seats, onClose }: { idx: number; st: MonoBoardProp
               <span className="rounded-full bg-[#c0392b]/10 px-2 py-[1px] text-[10px] font-black text-[#c0392b]">{houses === 5 ? '旅馆 🏨' : `🏠 ×${houses}`}</span>
             ) : null}
             {curRent != null && <span className="rounded-full bg-[#A0522D]/10 px-2 py-[1px] text-[10.5px] font-black text-[#A0522D]">现租 ¥{curRent}</span>}
+            {/* v4.9.121 我的地：抵押 / 赎回 */}
+            {mine && price > 0 && (p?.mortgaged ? (
+              <button type="button" data-testid="mono-unmortgage" disabled={!canUnmort.ok} onClick={() => onMortgage(idx, 'unmortgage')} className="shrink-0 rounded-full border-2 border-[#2b2620] bg-[#DFF5E4] px-2.5 py-[3px] text-[10.5px] font-black text-[#1e8e4a] transition active:scale-95 disabled:opacity-45">{myTurn ? `赎回 ¥${unmortgage}` : '赎回'}</button>
+            ) : (
+              <button type="button" data-testid="mono-mortgage" disabled={!canMort.ok} onClick={() => onMortgage(idx, 'mortgage')} className="shrink-0 rounded-full border-2 border-[#2b2620] bg-[#FDE3E0] px-2.5 py-[3px] text-[10.5px] font-black text-[#c0392b] transition active:scale-95 disabled:opacity-45">{myTurn ? `抵押 ¥${mortgage}` : '抵押'}</button>
+            ))}
           </div>
         ) : (
           <p className="mt-2 rounded-xl border-2 border-dashed border-[#C9A96A]/70 px-2.5 py-1.5 text-[11.5px] font-black text-[#2b2620]/50">无主地——停在上面可以按标价买下（本桌不拍卖）</p>
+        ))}
+        {mine && price > 0 && (p?.mortgaged ? (
+          <p className="mt-1 text-[10px] font-bold text-[#2b2620]/50" data-testid="mono-mortgage-hint">{canUnmort.ok ? `赎回付抵押价 +10%（¥${unmortgage}），恢复收租和建房资格` : myTurn ? canUnmort.err : '轮到你时可以赎回（抵押价 +10%）'}</p>
+        ) : (
+          <p className="mt-1 text-[10px] font-bold text-[#2b2620]/50" data-testid="mono-mortgage-hint">{canMort.ok ? `抵押拿回 ¥${mortgage}：地还是你的，但停收租、同组不能建房` : myTurn ? canMort.err : '轮到你时可以抵押（拿回标价一半）'}</p>
         ))}
 
         {/* 地皮租金表 */}
@@ -754,7 +933,7 @@ function TileSheet({ idx, st, seats, onClose }: { idx: number; st: MonoBoardProp
                 );
               })}
             </div>
-            <p className="mt-1.5 text-[10.5px] font-bold leading-relaxed text-[#2b2620]/55">建房 ¥{def.houseCost}/栋（要集齐全套同色地，盖得均匀；4 栋换 1 旅馆）· 抵押可得 ¥{mortgage}（付不起时自动抵押，本桌不赎回）</p>
+            <p className="mt-1.5 text-[10.5px] font-bold leading-relaxed text-[#2b2620]/55">建房 ¥{def.houseCost}/栋（要集齐全套同色地，盖得均匀；4 栋换 1 旅馆）· 抵押可得 ¥{mortgage}，赎回付 ¥{unmortgage}（抵押价 +10%；付不起时会自动抵押）</p>
           </div>
         )}
         {/* 车站 / 公用 */}
@@ -788,6 +967,189 @@ function TileSheet({ idx, st, seats, onClose }: { idx: number; st: MonoBoardProp
   );
 }
 
+// ===================== v4.9.121 玩家间交易：交易面板 / 收到提议卡 =====================
+
+/** 这笔交易对 who 的影响：得到的地能不能凑齐一套、给出的地会不会拆掉一套（AI 谈判 + 提示用） */
+export function monoTradeEffects(st: MonoBoardProps['st'] | MonoState, who: string, gets: number[], gives: number[]): { getCompletesSet: boolean; giveBreaksSet: boolean } {
+  const before = new Set(Object.entries(st.props).filter(([, v]) => v.owner === who).map(([k]) => Number(k)));
+  const after = new Set(before);
+  for (const t of gives) after.delete(t);
+  for (const t of gets) after.add(t);
+  const complete = (g: string, set: Set<number>): boolean => (MONO_GROUP_TILES[g] ?? []).every((t) => set.has(t));
+  const groupsIn = (tiles: number[]): string[] => [...new Set(tiles.map((t) => monoTile(t).group).filter((g): g is string => !!g))];
+  return {
+    getCompletesSet: groupsIn(gets).some((g) => !complete(g, before) && complete(g, after)),
+    giveBreaksSet: groupsIn(gives).some((g) => complete(g, before) && !complete(g, after)),
+  };
+}
+
+/** AI 答不答应一笔交易（单机 / 联机共用）：按人设算账——到手价值 vs 给出价值、能否凑套 / 拆套、接完现金 */
+function aiTradeAccept(st: MonoBoardProps['st'] | MonoState, prof: MonoProfile, tr: MonoTradeOffer): boolean {
+  const giveValue = monoTradeSideValue(st as MonoState, tr.get);
+  const getValue = monoTradeSideValue(st as MonoState, tr.give);
+  const fx = monoTradeEffects(st, tr.to, tr.give.tiles, tr.get.tiles);
+  return gameMonoTradeDecision(prof, {
+    giveValue, getValue, getCompletesSet: fx.getCompletesSet, giveBreaksSet: fx.giveBreaksSet,
+    myCashAfter: (st.players[tr.to]?.cash ?? 0) - tr.get.cash + tr.give.cash,
+  });
+}
+
+/** 交易里能选的地：名下、没房、可买（有房的地要先卖房——本桌不支持手动卖房，所以直接不能选） */
+function tradableTilesOf(st: MonoBoardProps['st'], owner: string): number[] {
+  return Object.entries(st.props)
+    .filter(([k, v]) => v.owner === owner && v.houses === 0 && monoTile(Number(k)).price != null)
+    .map(([k]) => Number(k))
+    .sort((a, b) => a - b);
+}
+
+/** 地块小胶囊（交易面板用）：色组色条 + 名字 + 标价/抵押；selected=已勾选 */
+function TradeTileChip({ tile, st, selected, onToggle, disabled }: { tile: number; st: MonoBoardProps['st']; selected: boolean; onToggle: () => void; disabled?: boolean }) {
+  const def = monoTile(tile);
+  const p = st.props[String(tile)];
+  const color = def.group ? GROUP_COLORS[def.group] : def.kind === 'station' ? '#5b7a9d' : '#16a085';
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      disabled={disabled}
+      aria-pressed={selected}
+      className={`flex shrink-0 items-center gap-1 rounded-lg border-2 px-1.5 py-[3px] text-[10.5px] font-black transition active:scale-95 disabled:opacity-40 ${selected ? 'border-[#2b2620] bg-[#F5C86E]' : 'border-[#2b2620]/25 bg-white'}`}
+    >
+      <span className="h-3.5 w-1.5 shrink-0 rounded-sm" style={{ background: color }} />
+      {def.name}
+      {p?.mortgaged ? <span className="text-[9px] text-[#c0392b]">抵押</span> : <span className="text-[9px] font-bold text-[#2b2620]/50">¥{def.price}</span>}
+    </button>
+  );
+}
+
+function CashStepper({ label, value, max, color, onChange, testId }: { label: string; value: number; max: number; color: string; onChange: (v: number) => void; testId: string }) {
+  const btn = 'grid h-6 w-6 shrink-0 place-items-center rounded-full border-2 border-[#2b2620]/70 bg-white text-[13px] font-black leading-none transition active:scale-90 disabled:opacity-35';
+  return (
+    <div className="flex items-center gap-1.5">
+      <span className="text-[10px] font-black" style={{ color }}>{label}</span>
+      <button type="button" aria-label="减少现金" className={btn} disabled={value <= 0} onClick={() => onChange(Math.max(0, value - 50))}>−</button>
+      <span className="min-w-[44px] text-center text-[12px] font-black tabular-nums" data-testid={testId}>¥{value}</span>
+      <button type="button" aria-label="增加现金" className={btn} disabled={value + 50 > max} onClick={() => onChange(Math.min(max, value + 50))}>+</button>
+      <span className="text-[9px] font-bold text-[#2b2620]/40">上限 {max}</span>
+    </div>
+  );
+}
+
+/** 发起交易面板：选对手 → 勾我要给的（现金 + 地）和我要的（现金 + 地）→ 发起 */
+function TradeSheet({ st, seats, me, onClose, onSend }: {
+  st: MonoBoardProps['st']; seats: MonoSeatInfo[]; me: MonoSeatInfo;
+  onClose: () => void; onSend: (to: string, give: { cash: number; tiles: number[] }, get: { cash: number; tiles: number[] }) => void;
+}) {
+  const others = seats.filter((s) => !s.isMe && !s.out);
+  const [to, setTo] = useState(others[0]?.key ?? '');
+  const [giveTiles, setGiveTiles] = useState<number[]>([]);
+  const [getTiles, setGetTiles] = useState<number[]>([]);
+  const [giveCash, setGiveCash] = useState(0);
+  const [getCash, setGetCash] = useState(0);
+  const other = others.find((s) => s.key === to) ?? null;
+  const mineTradable = tradableTilesOf(st, me.key);
+  const otherTradable = tradableTilesOf(st, to);
+  const giveValue = giveCash + giveTiles.reduce((s, t) => s + monoTileValue(st as MonoState, t), 0);
+  const getValue = getCash + getTiles.reduce((s, t) => s + monoTileValue(st as MonoState, t), 0);
+  const valid = !!other && (giveCash > 0 || getCash > 0 || giveTiles.length > 0 || getTiles.length > 0) && giveCash <= me.cash && getCash <= (other.cash ?? 0);
+  const toggle = (arr: number[], set: (a: number[]) => void, t: number): void => set(arr.includes(t) ? arr.filter((x) => x !== t) : [...arr, t]);
+  const hint = !other ? '桌上没有可交易的对手'
+    : !valid && (giveCash > me.cash || getCash > other.cash) ? '现金超过上限'
+      : giveValue === 0 && getValue === 0 ? '两边至少要选一样东西'
+        : getValue > giveValue ? `你要的比你给出的多 ¥${getValue - giveValue}，对方可能不干`
+          : giveValue > getValue ? `你让利 ¥${giveValue - getValue}，对方更容易答应` : '等价交换';
+  return (
+    <div className="absolute inset-0 z-[70] flex items-end justify-center bg-black/40" onClick={onClose}>
+      <div
+        className="mono-sheet-in no-scrollbar max-h-[86%] w-full max-w-[440px] overflow-y-auto rounded-t-3xl border-t-[3px] border-[#2b2620] bg-[#FAF7EE] px-4 pb-[max(14px,env(safe-area-inset-bottom))] pt-3 shadow-[0_-6px_20px_rgba(43,38,32,0.25)]"
+        onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-label="发起交易"
+        data-testid="mono-trade-sheet"
+      >
+        <div className="mx-auto mb-2 h-1 w-10 rounded-full bg-[#2b2620]/20" />
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <p className="text-[17px] font-black leading-tight">和谁交易？</p>
+            <p className="mt-0.5 text-[10.5px] font-bold text-[#2b2620]/50">只能在自己回合、掷骰前发起；对方答复前不能掷骰；有房的地要先卖房（本桌不能手动卖房）</p>
+          </div>
+          <button type="button" aria-label="关闭" onClick={onClose} className="grid h-8 w-8 shrink-0 place-items-center rounded-full border-2 border-[#2b2620]/20 bg-white active:scale-95"><X className="h-4 w-4" strokeWidth={2.6} /></button>
+        </div>
+        {/* 对手 */}
+        <div className="no-scrollbar mt-2 flex gap-1.5 overflow-x-auto">
+          {others.map((s) => (
+            <button key={s.key} type="button" data-testid={`mono-trade-partner-${s.key}`} onClick={() => { setTo(s.key); setGetTiles([]); setGetCash(0); }}
+              className={`flex shrink-0 items-center gap-1.5 rounded-full border-2 py-[3px] pl-[3px] pr-2.5 transition active:scale-95 ${to === s.key ? 'border-[#2b2620] bg-[#F5E6C4]' : 'border-[#2b2620]/20 bg-white'}`}>
+              {s.avatar ? <img src={s.avatar} alt="" className="h-6 w-6 rounded-full object-cover" style={{ boxShadow: `0 0 0 2px ${s.color}` }} /> : <span className="grid h-6 w-6 place-items-center rounded-full bg-[#C6D97E] text-[10px] font-black" style={{ boxShadow: `0 0 0 2px ${s.color}` }}>{(s.name || '友').slice(0, 1)}</span>}
+              <span className="text-left"><span className="block text-[11px] font-black leading-none">{s.name}</span><span className="block text-[9px] font-bold leading-tight text-[#A0522D]">¥{s.cash} · 地×{s.propCount}</span></span>
+            </button>
+          ))}
+        </div>
+        {/* 两栏 */}
+        <div className="mt-2.5 grid grid-cols-2 gap-2">
+          <div className="rounded-xl border-2 border-[#C9A96A]/60 bg-white/80 p-2" data-testid="mono-trade-give">
+            <p className="text-[11.5px] font-black" style={{ color: me.color }}>我给出</p>
+            <div className="mt-1.5"><CashStepper label="" value={giveCash} max={me.cash} color={me.color} onChange={setGiveCash} testId="mono-trade-give-cash" /></div>
+            <div className="mt-1.5 flex flex-wrap gap-1">
+              {mineTradable.length === 0 && <span className="text-[10px] font-bold text-[#2b2620]/35">你没有可以交易的地（有房的不行）</span>}
+              {mineTradable.map((t) => <TradeTileChip key={t} tile={t} st={st} selected={giveTiles.includes(t)} onToggle={() => toggle(giveTiles, setGiveTiles, t)} />)}
+            </div>
+          </div>
+          <div className="rounded-xl border-2 border-[#C9A96A]/60 bg-white/80 p-2" data-testid="mono-trade-get">
+            <p className="text-[11.5px] font-black" style={{ color: other?.color ?? '#A0522D' }}>我要 {other?.name ?? ''}</p>
+            <div className="mt-1.5"><CashStepper label="" value={getCash} max={other?.cash ?? 0} color={other?.color ?? '#A0522D'} onChange={setGetCash} testId="mono-trade-get-cash" /></div>
+            <div className="mt-1.5 flex flex-wrap gap-1">
+              {otherTradable.length === 0 && <span className="text-[10px] font-bold text-[#2b2620]/35">对方没有可以交易的地</span>}
+              {otherTradable.map((t) => <TradeTileChip key={t} tile={t} st={st} selected={getTiles.includes(t)} onToggle={() => toggle(getTiles, setGetTiles, t)} />)}
+            </div>
+          </div>
+        </div>
+        <p className="mt-2 text-center text-[11px] font-black text-[#A0522D]" data-testid="mono-trade-hint">我给出 ¥{giveValue} ⇄ 我到手 ¥{getValue} · {hint}</p>
+        <div className="mt-3 flex gap-2.5">
+          <button type="button" onClick={onClose} className="flex-1 rounded-full border-2 border-[#2b2620] bg-white py-2.5 text-[13.5px] font-black shadow-[2px_2px_0_rgba(43,38,32,0.5)] transition active:scale-95 active:shadow-none">取消</button>
+          <button type="button" data-testid="mono-trade-send" disabled={!valid} onClick={() => { hapticCard(); onSend(to, { cash: giveCash, tiles: giveTiles }, { cash: getCash, tiles: getTiles }); }} className="flex-[1.4] rounded-full border-[2.5px] border-[#2b2620] bg-[#F5C86E] py-2.5 text-[13.5px] font-black text-[#5b4212] shadow-[3px_3px_0_rgba(43,38,32,0.85)] transition active:scale-95 active:shadow-none disabled:opacity-40">发起交易</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** 对方发来的交易提议：接受 / 拒绝 */
+function TradeOfferCard({ trade, st, seats, onAnswer }: { trade: MonoTradeOffer; st: MonoBoardProps['st']; seats: MonoSeatInfo[]; onAnswer: (accept: boolean) => void }) {
+  const from = seats.find((s) => s.key === trade.from);
+  const nameOf = (k: string): string => seats.find((s) => s.key === k)?.name ?? '牌友';
+  const list = (part: { cash: number; tiles: number[] }): string[] => [...(part.cash > 0 ? [`¥${part.cash}`] : []), ...part.tiles.map((t) => `「${monoTile(t).name}」${st.props[String(t)]?.mortgaged ? '(抵押)' : ''}`)];
+  const mine = list(trade.give);
+  const theirs = list(trade.get);
+  const fx = monoTradeEffects(st, trade.to, trade.give.tiles, trade.get.tiles);
+  return (
+    <div className="absolute inset-0 z-[80] flex items-center justify-center bg-black/45 px-6" onClick={() => onAnswer(false)}>
+      <div className="mono-pop w-full max-w-[360px] rounded-3xl border-[3px] border-[#2b2620] bg-[#FAF7EE] p-4 shadow-[4px_4px_0_rgba(43,38,32,0.4)]" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="交易提议" data-testid="mono-trade-offer">
+        <div className="flex items-center gap-2">
+          {from?.avatar ? <img src={from.avatar} alt="" className="h-9 w-9 rounded-full object-cover" style={{ boxShadow: `0 0 0 2px ${from.color}` }} /> : <span className="grid h-9 w-9 place-items-center rounded-full bg-[#C6D97E] text-[13px] font-black" style={{ boxShadow: `0 0 0 2px ${from?.color ?? '#666'}` }}>{(nameOf(trade.from) || '友').slice(0, 1)}</span>}
+          <p className="text-[15px] font-black leading-tight">{nameOf(trade.from)} 想和你交易</p>
+        </div>
+        <div className="mt-3 space-y-1.5">
+          <div className="rounded-xl border-2 border-[#1e8e4a]/50 bg-[#DFF5E4] px-2.5 py-1.5">
+            <p className="text-[10px] font-black text-[#1e8e4a]">你得到</p>
+            <p className="text-[12.5px] font-black leading-snug">{mine.length ? mine.join('、') : '什么都不给'}</p>
+            {fx.getCompletesSet && <p className="mt-0.5 text-[10px] font-black text-[#1e8e4a]">★ 能帮你凑齐全套同色地</p>}
+          </div>
+          <div className="rounded-xl border-2 border-[#c0392b]/40 bg-[#FDE3E0] px-2.5 py-1.5">
+            <p className="text-[10px] font-black text-[#c0392b]">你给出</p>
+            <p className="text-[12.5px] font-black leading-snug">{theirs.length ? theirs.join('、') : '什么都不给'}</p>
+            {fx.giveBreaksSet && <p className="mt-0.5 text-[10px] font-black text-[#c0392b]">⚠ 会拆掉你的一套同色地</p>}
+          </div>
+        </div>
+        <div className="mt-3 flex gap-2.5">
+          <button type="button" data-testid="mono-trade-decline" onClick={() => onAnswer(false)} className="flex-1 rounded-full border-2 border-[#2b2620] bg-white py-2.5 text-[13.5px] font-black shadow-[2px_2px_0_rgba(43,38,32,0.5)] transition active:scale-95 active:shadow-none">拒绝</button>
+          <button type="button" data-testid="mono-trade-accept" onClick={() => { hapticWin(); onAnswer(true); }} className="flex-[1.3] rounded-full border-[2.5px] border-[#2b2620] bg-[#F5C86E] py-2.5 text-[13.5px] font-black text-[#5b4212] shadow-[3px_3px_0_rgba(43,38,32,0.85)] transition active:scale-95 active:shadow-none">接受交易</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /** monoCanBuild 的视图侧同口径判断（联机本地预检用；服务端才是权威） */
 function monoCanBuildPublic(
   st: { props: Record<string, { owner: string; houses: number; mortgaged: boolean }> },
@@ -800,6 +1162,8 @@ function monoCanBuildPublic(
   if (!p || p.owner !== rowId || p.mortgaged || p.houses >= 5) return { ok: false };
   const group = MONO_GROUP_TILES[def.group] ?? [tile];
   if (!group.every((x) => st.props[String(x)]?.owner === rowId)) return { ok: false };
+  // v4.9.121 同组有抵押地不能建房（先赎回）
+  if (group.some((x) => st.props[String(x)]?.mortgaged)) return { ok: false };
   const minH = Math.min(...group.map((x) => st.props[String(x)]?.houses ?? 0));
   if (p.houses > minH) return { ok: false };
   return { ok: true };
@@ -1016,6 +1380,26 @@ export default function MonopolyApp() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [monoRoom, mono, fast]);
+
+  // v4.9.121 我的 AI 座位收到交易提议 → 按人设算账答复（AI 归属谁的浏览器谁代答）
+  const tradeKeyRef = useRef('');
+  useEffect(() => {
+    if (!monoRoom || monoRoom.status !== 'playing' || !mono?.trade) return;
+    const tr = mono.trade;
+    const ai = monoRoom.members.find((m) => m.kind === 'ai' && m.mine && m.id === tr.to);
+    if (!ai) return;
+    const key = `${monoRoom.id}:${tr.id}`;
+    if (tradeKeyRef.current === key) return;
+    tradeKeyRef.current = key;
+    const member: GameAiMemberLite = { id: ai.id, name: ai.name, localCharId: ai.localCharId, snapshot: ai.snapshot };
+    void (async () => {
+      await sleep(fast ? 120 : 900 + Math.random() * 700);
+      if (!profileCache.current[ai.id]) profileCache.current[ai.id] = await gameMonoProfile(member).catch(() => ({ style: 'normal' as const, label: '常规' }));
+      const accept = aiTradeAccept(mono, profileCache.current[ai.id], tr);
+      await onlineApi.gameCall('monoTradeAnswer', { roomId: monoRoom.id, memberRowId: ai.id, accept }).catch(() => undefined);
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [monoRoom, mono?.trade, fast]);
 
   // 事件 → 我的 AI 按人设冒话（气泡 + 聊天；快进时 LLM 短路直接返回空=不冒话）
   const aiTalkRef = useRef('');
@@ -1248,6 +1632,10 @@ export default function MonopolyApp() {
         onBuy={(want) => { if (want) sndWcScore(gate); void monoRoomAction('monoBuy', { memberRowId: myMember?.id, want }); }}
         onBuild={(tile) => { sndWcFlip(gate); void monoRoomAction('monoBuild', { memberRowId: myMember?.id, tile }); }}
         onJail={(how) => void monoRoomAction('monoJail', { memberRowId: myMember?.id, how })}
+        onMortgage={(tile, how) => void monoRoomAction(how === 'mortgage' ? 'monoMortgage' : 'monoUnmortgage', { memberRowId: myMember?.id, tile })}
+        onTrade={(to, give, get) => void monoRoomAction('monoTrade', { memberRowId: myMember?.id, to, giveCash: give.cash, giveTiles: give.tiles, getCash: get.cash, getTiles: get.tiles })}
+        onTradeAnswer={(accept) => void monoRoomAction('monoTradeAnswer', { memberRowId: myMember?.id, accept })}
+        onTradeCancel={() => void monoRoomAction('monoTradeCancel', { memberRowId: myMember?.id })}
       />
     );
   }
@@ -1555,6 +1943,34 @@ function LocalGame(p: LocalGameProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase, st, end, players, fast]);
 
+  // ---- v4.9.121 AI 答复交易提议（找我的由我点按钮；找 AI 的按人设算账，稍等一下再答） ----
+  const tradeKeyRef = useRef('');
+  useEffect(() => {
+    if (phase !== 'play' || !st?.trade || end) return;
+    const tr = st.trade;
+    if (tr.to === 'me') return;
+    const key = `${tr.id}:${tr.from}:${tr.to}`;
+    if (tradeKeyRef.current === key) return;
+    tradeKeyRef.current = key;
+    const cur = players.find((x) => x.id === tr.to);
+    if (!cur) return;
+    void (async () => {
+      await sleep(fast ? 120 : 900 + Math.random() * 700);
+      const s = stRef.current;
+      if (!s || !s.trade || s.trade.id !== tr.id) return;
+      const member: GameAiMemberLite = { id: cur.id, name: cur.name, localCharId: cur.contact?.id ?? null, snapshot: (cur.contact ?? {}) as Record<string, unknown> };
+      if (!profileCache.current[cur.id]) profileCache.current[cur.id] = await gameMonoProfile(member).catch(() => ({ style: 'normal' as const, label: '常规' }));
+      const accept = aiTradeAccept(s, profileCache.current[cur.id], tr);
+      apply((x) => { void monoTradeAnswer(x, tr.to, accept); });
+      if (!fast) {
+        const line = await aiSay(cur, accept ? `我答应了 ${nameMap()[tr.from] ?? 'TA'} 的交易` : `我拒绝了 ${nameMap()[tr.from] ?? 'TA'} 的交易提议`);
+        if (line) say(cur, line);
+      }
+      settleIfOver();
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase, st?.trade, end, players, fast]);
+
   // ---- 我的环节计时（turn 45s / buy 20s；超时系统代掷/代不买） ----
   useEffect(() => {
     if (phase !== 'play' || !st || end || st.phase === 'over') { setDeadline(0); return; }
@@ -1721,6 +2137,10 @@ function LocalGame(p: LocalGameProps) {
         onBuy={(want) => { if (want) sndWcScore(gate); apply((x) => { void monoBuy(x, 'me', want); void monoAutoAdvance(x); }); }}
         onBuild={(tile) => { sndWcFlip(gate); apply((x) => { const r = monoBuild(x, 'me', tile); if (!r.ok) showToast(r.err); }); }}
         onJail={(how) => apply((x) => { const r = monoLeaveJail(x, 'me', how); if (!r.ok) showToast(r.err); })}
+        onMortgage={(tile, how) => { if (how === 'mortgage') sndWcScore(gate); apply((x) => { const r = how === 'mortgage' ? monoMortgage(x, 'me', tile) : monoUnmortgage(x, 'me', tile); if (!r.ok) showToast(r.err); }); }}
+        onTrade={(to, give, get) => apply((x) => { const r = monoTradePropose(x, 'me', to, give, get); if (!r.ok) showToast(r.err); })}
+        onTradeAnswer={(accept) => { if (accept) sndWcScore(gate); apply((x) => { void monoTradeAnswer(x, 'me', accept); }); }}
+        onTradeCancel={() => apply((x) => { void monoTradeCancel(x, 'me'); })}
       />
       {/* 结算 */}
       {end && (
@@ -1793,11 +2213,14 @@ const monoCss = `
 .mono-hot { animation: mono-hot-kf 0.9s ease-in-out infinite; z-index: 2; outline: 2.5px solid #F5C86E; outline-offset: -2.5px; }
 .mono-die { animation: mono-die-kf 0.5s cubic-bezier(.2,.9,.3,1.15) both; }
 .mono-sheet-in { animation: mono-sheet-kf 0.22s ease-out both; }
-.mono-mortgaged { background: repeating-linear-gradient(135deg, rgba(43,38,32,0.18) 0 3px, rgba(43,38,32,0.34) 3px 6px); }
+.mono-mortgaged { background: repeating-linear-gradient(135deg, rgba(43,38,32,0.06) 0 4px, rgba(43,38,32,0.17) 4px 8px); }
+/* v4.9.121 钱数浮动数字：从格子里冒出来向上飘散 */
+@keyframes mono-float-kf { 0% { transform: translateY(6px) scale(0.7); opacity: 0; } 18% { transform: translateY(-4px) scale(1.05); opacity: 1; } 70% { opacity: 1; } 100% { transform: translateY(-30px) scale(1); opacity: 0; } }
+.mono-float { animation: mono-float-kf 1.7s ease-out both; }
 /* 中央：暖光 + 细点纹理 */
 .mono-center { background-image: radial-gradient(circle, rgba(160,82,45,0.07) 1.4px, transparent 2px), radial-gradient(ellipse at 50% 35%, #FFFDF7 0%, #FAF7EE 55%, #F3EAD3 100%); background-size: 18px 18px, auto; }
-.mono-token { border-radius: 9999px; box-shadow: 0 0 0 1.5px #fff, 0 0 0 2.5px rgba(43,38,32,0.85); animation: mono-token-kf 0.5s cubic-bezier(.2,.9,.3,1.2) both; }
-.mono-token-live { animation: mono-token-kf 0.5s cubic-bezier(.2,.9,.3,1.2) both, mono-token-live-kf 1s ease-in-out 0.5s infinite; }
+.mono-token { border-radius: 9999px; box-shadow: 0 0 0 1.5px #fff, 0 0 0 2.5px rgba(43,38,32,0.85); animation: mono-token-kf 0.26s cubic-bezier(.2,.9,.3,1.2) both; }
+.mono-token-live { animation: mono-token-kf 0.26s cubic-bezier(.2,.9,.3,1.2) both, mono-token-live-kf 1s ease-in-out 0.3s infinite; }
 .mono-cash-up { animation: mono-cash-up-kf 0.9s ease-out both; }
 .mono-cash-down { animation: mono-cash-down-kf 0.8s ease-out both; }
 .mono-pop { animation: mono-pop-kf 0.35s cubic-bezier(.2,.9,.3,1.2) both; }

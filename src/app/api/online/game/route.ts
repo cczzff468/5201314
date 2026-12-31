@@ -66,6 +66,7 @@ import {
 import {
   monoAutoAdvance, monoAutoMove, monoBuild, monoBuy, monoCanBuild, monoEndTurn, monoInit, monoLeave,
   monoNameResolver, monoRanking, monoRoll, monoLeaveJail, monoWinner, MONO_PHASE_SECONDS, type MonoState,
+  monoMortgage, monoUnmortgage, monoTradePropose, monoTradeAnswer, monoTradeCancel,
 } from '@/lib/games/monopoly-core';
 
 export const dynamic = 'force-dynamic';
@@ -1169,7 +1170,9 @@ async function persistWcAndAdvance(
   }
 
   // ---------- v4.9.117 大富翁行动（掷骰 / 买地 / 建房 / 出狱 / 看门狗） ----------
-  if (action === 'monoRoll' || action === 'monoBuy' || action === 'monoBuild' || action === 'monoJail' || action === 'monoTimeup') {
+  // v4.9.121 加：抵押 / 赎回 / 发起交易 / 答复交易 / 收回交易
+  if (action === 'monoRoll' || action === 'monoBuy' || action === 'monoBuild' || action === 'monoJail' || action === 'monoTimeup'
+    || action === 'monoMortgage' || action === 'monoUnmortgage' || action === 'monoTrade' || action === 'monoTradeAnswer' || action === 'monoTradeCancel') {
     if (room.kind !== 'monopoly' || room.status !== 'playing') return fail('状态不对');
     const st = safeParse<MonoState>(room.stateJson, null as unknown as MonoState);
     if (!st || !Array.isArray(st.order)) return fail('对局状态损坏');
@@ -1217,6 +1220,28 @@ async function persistWcAndAdvance(
     } else if (action === 'monoJail') {
       const how = body.how === 'card' ? 'card' : 'pay';
       const r = monoLeaveJail(st, actor.id, how);
+      if (!r.ok) return fail(r.err);
+      sysMsg = st.lastEvent;
+    } else if (action === 'monoMortgage' || action === 'monoUnmortgage') {
+      const tile = Number(body.tile ?? -1);
+      const r = action === 'monoMortgage' ? monoMortgage(st, actor.id, tile) : monoUnmortgage(st, actor.id, tile);
+      if (!r.ok) return fail(r.err);
+      sysMsg = st.lastEvent;
+    } else if (action === 'monoTrade') {
+      // to=对方成员行 id；give=发起人给出（cash/tiles），get=要对方的
+      const to = String(body.to ?? '');
+      if (!memberById(to)) return fail('对方不在桌上');
+      const r = monoTradePropose(st, actor.id, to,
+        { cash: Number(body.giveCash ?? 0), tiles: Array.isArray(body.giveTiles) ? body.giveTiles.map(Number) : [] },
+        { cash: Number(body.getCash ?? 0), tiles: Array.isArray(body.getTiles) ? body.getTiles.map(Number) : [] });
+      if (!r.ok) return fail(r.err);
+      sysMsg = st.lastEvent;
+    } else if (action === 'monoTradeAnswer') {
+      const r = monoTradeAnswer(st, actor.id, body.accept !== false && body.accept !== 'no');
+      if (!r.ok) return fail(r.err);
+      sysMsg = st.lastEvent;
+    } else if (action === 'monoTradeCancel') {
+      const r = monoTradeCancel(st, actor.id);
       if (!r.ok) return fail(r.err);
       sysMsg = st.lastEvent;
     }

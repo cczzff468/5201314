@@ -157,6 +157,39 @@ export interface MonoLogLine {
   at: number;
 }
 
+/** v4.9.121 钱数流水（棋盘上冒「+200」「-14 租金」用；只留最近 24 条） */
+export interface MonoFlow {
+  seq: number;
+  rowId: string;
+  /** 正=收钱 负=付钱 */
+  delta: number;
+  kind: 'go' | 'rent' | 'tax' | 'card' | 'repair' | 'buy' | 'build' | 'jail' | 'sellhouse' | 'mortgage' | 'unmortgage' | 'trade' | 'bankrupt';
+  /** 相关的格（租金/买地/建房/抵押）；没有就冒在玩家棋子处 */
+  tile?: number;
+  at: number;
+}
+
+/** v4.9.121 最近一次走子（客户端据此逐格走动画：walk=一步一步走，false=直达/坐牢） */
+export interface MonoMoveRec {
+  seq: number;
+  rowId: string;
+  from: number;
+  to: number;
+  walk: boolean;
+}
+
+/** v4.9.121 玩家间交易提议（发起人 give ⇄ 对方 get；对方答复前一直挂着） */
+export interface MonoTradeOffer {
+  id: string;
+  from: string;
+  to: string;
+  /** 发起人给出的 */
+  give: { cash: number; tiles: number[] };
+  /** 发起人想要的（对方的） */
+  get: { cash: number; tiles: number[] };
+  at: number;
+}
+
 export interface MonoState {
   phase: 'turn' | 'buy' | 'over';
   /** 本轮行动者（rowId） */
@@ -181,6 +214,13 @@ export interface MonoState {
   phaseAt: number;
   turnSeq: number;
   startedAt: number;
+  /** v4.9.121 新增（老房间反序列化可能缺 → 用到时兜底） */
+  flows?: MonoFlow[];
+  flowSeq?: number;
+  lastMove?: MonoMoveRec | null;
+  moveSeq?: number;
+  trade?: MonoTradeOffer | null;
+  tradeSeq?: number;
 }
 
 export type MonoMoveResult = { ok: true } | { ok: false; err: string };
@@ -212,6 +252,12 @@ export function monoInit(order: string[]): MonoState {
     phaseAt: Date.now(),
     turnSeq: 1,
     startedAt: Date.now(),
+    flows: [],
+    flowSeq: 0,
+    lastMove: null,
+    moveSeq: 0,
+    trade: null,
+    tradeSeq: 0,
   };
 }
 
@@ -241,6 +287,21 @@ function log(st: MonoState, text: string): void {
   st.log.push({ seq: st.logSeq, text, at: Date.now() });
   if (st.log.length > 40) st.log.splice(0, st.log.length - 40);
   st.lastEvent = text;
+}
+
+/** v4.9.121 记一笔钱数流水（棋盘冒数字用）；老状态缺字段时补上 */
+function flow(st: MonoState, rowId: string, delta: number, kind: MonoFlow['kind'], tile?: number): void {
+  if (!delta) return;
+  if (!Array.isArray(st.flows)) st.flows = [];
+  st.flowSeq = (st.flowSeq ?? 0) + 1;
+  st.flows.push({ seq: st.flowSeq, rowId, delta, kind, tile, at: Date.now() });
+  if (st.flows.length > 24) st.flows.splice(0, st.flows.length - 24);
+}
+
+/** v4.9.121 记一笔走子（客户端据此播逐格动画；walk=false 直达/坐牢） */
+function moveRec(st: MonoState, rowId: string, from: number, to: number, walk: boolean): void {
+  st.moveSeq = (st.moveSeq ?? 0) + 1;
+  st.lastMove = { seq: st.moveSeq, rowId, from, to, walk };
 }
 
 function propOf(st: MonoState, tile: number): MonoPropState {
@@ -308,7 +369,9 @@ export function monoRaiseCash(st: MonoState, rowId: string, need: number): boole
     if (best < 0) break;
     const p = st.props[String(best)];
     p.houses -= 1;
-    pl.cash += Math.floor((monoTile(best).houseCost ?? 0) / 2);
+    const back = Math.floor((monoTile(best).houseCost ?? 0) / 2);
+    pl.cash += back;
+    flow(st, rowId, back, 'sellhouse', best);
   }
   // 2) 抵押：优先抵押没房的散地（先贵的？经典无要求——按原价从低到高抵押，保留核心资产）
   const keys = Object.entries(st.props)
@@ -319,7 +382,9 @@ export function monoRaiseCash(st: MonoState, rowId: string, need: number): boole
     if (pl.cash >= need) break;
     const p = st.props[String(k)];
     p.mortgaged = true;
-    pl.cash += Math.floor((monoTile(k).price ?? 0) / 2);
+    const got = monoMortgageValue(k);
+    pl.cash += got;
+    flow(st, rowId, got, 'mortgage', k);
     log(st, `${nameOf(st, rowId)} 把「${monoTile(k).name}」抵押给了银行`);
   }
   return pl.cash >= need;
@@ -354,6 +419,12 @@ export function monoPay(st: MonoState, rowId: string, amount: number, toRowId: s
       pl.out = true;
       pl.outAt = Date.now();
       pl.cash = 0;
+      // v4.9.121 出狱卡随资产归债主（欠银行则作废）——破产者身上不再留着卡
+      if (pl.jailCards > 0) { creditor.jailCards += pl.jailCards; log(st, `${nameOf(st, rowId)} 的 ${pl.jailCards} 张出狱卡归 ${nameOf(st, toRowId)}`); }
+      pl.jailCards = 0;
+      pl.jailTurns = 0;
+      flow(st, toRowId, give, 'bankrupt');
+      dropTrade(st, `${nameOf(st, rowId)} 破产`);
       log(st, `${nameOf(st, rowId)} 破产离场，全部资产移交 ${nameOf(st, toRowId)}`);
       return { paid: false, sys: `${nameOf(st, rowId)} 破产出局` };
     }
@@ -363,6 +434,9 @@ export function monoPay(st: MonoState, rowId: string, amount: number, toRowId: s
     pl.out = true;
     pl.outAt = Date.now();
     pl.cash = 0;
+    pl.jailCards = 0;
+    pl.jailTurns = 0;
+    dropTrade(st, `${nameOf(st, rowId)} 破产`);
     log(st, `${nameOf(st, rowId)} 破产离场，地契归还银行重新无主`);
     return { paid: false, sys: `${nameOf(st, rowId)} 破产出局` };
   }
@@ -376,8 +450,10 @@ export function monoPay(st: MonoState, rowId: string, amount: number, toRowId: s
 function moveTo(st: MonoState, rowId: string, to: number, passGo: boolean): void {
   const pl = st.players[rowId];
   if (!pl) return;
+  moveRec(st, rowId, pl.pos, to, true);
   if (passGo && to < pl.pos && !(to === 0 && pl.pos === 0)) {
     pl.cash += 200;
+    flow(st, rowId, 200, 'go', 0);
     log(st, `${nameOf(st, rowId)} 经过起点，领 200 工资`);
   }
   pl.pos = to;
@@ -386,6 +462,7 @@ function moveTo(st: MonoState, rowId: string, to: number, passGo: boolean): void
 function sendToJail(st: MonoState, rowId: string): void {
   const pl = st.players[rowId];
   if (!pl) return;
+  moveRec(st, rowId, pl.pos, MONO_JAIL_POS, false);
   pl.pos = MONO_JAIL_POS;
   pl.jailTurns = 1;
   st.doubles = 0;
@@ -399,8 +476,9 @@ function drawCard(st: MonoState, deck: MonoCard[]): void {
   if (!pl || !card) return;
   log(st, `${nameOf(st, st.turnRowId)} 抽到「${card.text}」`);
   if (card.kind === 'money') {
-    if (card.amount >= 0) pl.cash += card.amount;
+    if (card.amount >= 0) { pl.cash += card.amount; flow(st, st.turnRowId, card.amount, 'card'); }
     else monoPay(st, st.turnRowId, -card.amount, '');
+    if (card.amount < 0) flow(st, st.turnRowId, card.amount, 'card');
   } else if (card.kind === 'jail') {
     sendToJail(st, st.turnRowId);
   } else if (card.kind === 'jailcard') {
@@ -416,7 +494,9 @@ function drawCard(st: MonoState, deck: MonoCard[]): void {
       if (p.houses === 5) hotels += 1;
       else houses += p.houses;
     }
-    monoPay(st, st.turnRowId, houses * card.perHouse + hotels * card.perHotel, '');
+    const fee = houses * card.perHouse + hotels * card.perHotel;
+    if (fee > 0) flow(st, st.turnRowId, -fee, 'repair');
+    monoPay(st, st.turnRowId, fee, '');
   }
 }
 
@@ -453,11 +533,14 @@ function resolveTile(st: MonoState, rowId: string, isRoll: boolean): void {
       return;
     }
     const rent = monoRentOf(st, pl.pos, isRoll ? diceSum : 7);
+    flow(st, rowId, -rent, 'rent', pl.pos);
+    flow(st, p.owner, rent, 'rent', pl.pos);
     const r = monoPay(st, rowId, rent, p.owner);
     if (r.paid) log(st, `${nameOf(st, rowId)} 付给 ${nameOf(st, p.owner)} 「${def.name}」租金 ${rent}`);
     return;
   }
   if (def.kind === 'tax') {
+    flow(st, rowId, -(def.price ?? 0), 'tax', pl.pos);
     const r = monoPay(st, rowId, def.price ?? 0, '');
     if (r.paid) log(st, `${nameOf(st, rowId)} 交「${def.name}」${def.price}`);
     return;
@@ -478,8 +561,10 @@ export function monoCanBuild(st: MonoState, rowId: string, tile: number): { ok: 
   if (!p || p.owner !== rowId) return { ok: false, err: '不是你的地' };
   if (p.mortgaged) return { ok: false, err: '已抵押的地不能建房' };
   if (!monoOwnsFullGroup(st, rowId, def.group)) return { ok: false, err: '要集齐全套同色地才能建房' };
-  if (p.houses >= 5) return { ok: false, err: '已经是旅馆了' };
   const group = MONO_GROUP_TILES[def.group] ?? [tile];
+  // v4.9.121 经典口径：同组有抵押地就不能建房（先赎回）
+  if (group.some((t) => st.props[String(t)]?.mortgaged)) return { ok: false, err: '同组有抵押地，先赎回才能建房' };
+  if (p.houses >= 5) return { ok: false, err: '已经是旅馆了' };
   const minH = Math.min(...group.map((t) => st.props[String(t)]?.houses ?? 0));
   if (p.houses > minH) return { ok: false, err: '建房要均匀：先给房少的那块盖' };
   if ((st.players[rowId]?.cash ?? 0) < def.houseCost) return { ok: false, err: '现金不够' };
@@ -496,6 +581,7 @@ export function monoBuild(st: MonoState, rowId: string, tile: number): MonoMoveR
   const p = propOf(st, tile);
   p.houses += 1;
   st.players[rowId].cash -= def.houseCost ?? 0;
+  flow(st, rowId, -(def.houseCost ?? 0), 'build', tile);
   log(st, `${nameOf(st, rowId)} 在「${def.name}」${p.houses === 5 ? '盖起了旅馆' : `盖了第 ${p.houses} 栋房`}（花 ${def.houseCost}）`);
   return { ok: true };
 }
@@ -507,6 +593,7 @@ export function monoLeaveJail(st: MonoState, rowId: string, how: 'pay' | 'card')
   if (!pl || pl.jailTurns <= 0) return { ok: false, err: '你没在蹲监狱' };
   st.phaseAt = Date.now();
   if (how === 'pay') {
+    flow(st, rowId, -50, 'jail');
     const r = monoPay(st, rowId, 50, '');
     if (!r.paid) return { ok: false, err: '付不起 50 保释金' };
     pl.jailTurns = 0;
@@ -531,6 +618,7 @@ export function monoBuy(st: MonoState, rowId: string, want: boolean): MonoMoveRe
     if (!pl || pl.cash < (def.price ?? 0)) return { ok: false, err: '现金不够' };
     pl.cash -= def.price ?? 0;
     propOf(st, tile).owner = rowId;
+    flow(st, rowId, -(def.price ?? 0), 'buy', tile);
     log(st, `${nameOf(st, rowId)} 花 ${def.price} 买下了「${def.name}」`);
   } else {
     log(st, `${nameOf(st, rowId)} 没买「${def.name}」（本桌不拍卖，先跳过）`);
@@ -551,6 +639,8 @@ export function monoRoll(st: MonoState, rowId: string): { ok: true; sys: string 
   const pl = st.players[rowId];
   if (!pl || pl.out) return { ok: false, err: '你已出局' };
   st.phaseAt = Date.now();
+  // v4.9.121 交易要在掷骰前谈妥：谁一掷骰，挂着的交易提议就作废
+  dropTrade(st, '有人掷了骰子');
   const d1 = rollDie();
   const d2 = rollDie();
   st.dice = [d1, d2];
@@ -567,6 +657,7 @@ export function monoRoll(st: MonoState, rowId: string): { ok: true; sys: string 
     }
     pl.jailTurns += 1;
     if (pl.jailTurns > 3) {
+      flow(st, rowId, -50, 'jail');
       const r = monoPay(st, rowId, 50, '');
       if (!r.paid) return { ok: true, sys: '第三次没掷出双骰，破产在监狱里' };
       pl.jailTurns = 0;
@@ -606,6 +697,7 @@ export function monoEndTurn(st: MonoState): { ok: true; sys: string } | { ok: fa
   if (st.phase !== 'turn') return { ok: false, err: '现在不能结束回合' };
   const cur = st.turnRowId;
   if (st.players[cur] && !st.players[cur].out) st.doubles = 0;
+  dropTrade(st, '回合结束');
   const next = monoNextAlive(st, cur);
   if (!next) return { ok: false, err: '没有下家' };
   // 绕圈（下家座位序 ≤ 当前座位序）→ 轮次 +1
@@ -662,10 +754,13 @@ export function monoLeave(st: MonoState, rowId: string): { ended: boolean; sys: 
     pl.out = true;
     pl.outAt = Date.now();
     pl.cash = 0;
+    pl.jailCards = 0;
+    pl.jailTurns = 0;
     for (const [, p] of Object.entries(st.props)) {
       if (p.owner === rowId) { p.owner = ''; p.houses = 0; p.mortgaged = false; }
     }
   }
+  dropTrade(st, `${nameOf(st, rowId)} 离场`);
   const winner = monoWinner(st);
   if (winner) {
     st.phase = 'over';
@@ -694,4 +789,168 @@ export function monoAutoAdvance(st: MonoState): void {
     if (!e.ok) st.phase = 'turn';
   }
   // 双骰且没出局：留在原位再掷（玩家自己点掷骰子按钮）
+}
+
+// ===================== v4.9.121 手动抵押 / 赎回 =====================
+
+/** 抵押价 = 标价一半 */
+export function monoMortgageValue(tile: number): number {
+  return Math.floor((monoTile(tile).price ?? 0) / 2);
+}
+
+/** 赎回价 = 抵押价 + 10%（经典口径） */
+export function monoUnmortgageCost(tile: number): number {
+  const m = monoMortgageValue(tile);
+  return m + Math.ceil(m * 0.1);
+}
+
+const buyable = (tile: number): boolean => ['prop', 'station', 'utility'].includes(monoTile(tile).kind);
+
+/** 能不能抵押：轮到你（掷骰前后）、是你的可买地、没抵押、这块地和同组都没房（经典：有房的组不能抵押） */
+export function monoCanMortgage(st: MonoState, rowId: string, tile: number): { ok: boolean; err: string } {
+  const def = monoTile(tile);
+  if (!buyable(tile)) return { ok: false, err: '这块地不能抵押' };
+  if (st.phase !== 'turn' || st.turnRowId !== rowId) return { ok: false, err: '只有轮到你时能抵押' };
+  const p = st.props[String(tile)];
+  if (!p || p.owner !== rowId) return { ok: false, err: '不是你的地' };
+  if (p.mortgaged) return { ok: false, err: '已经抵押了' };
+  if (p.houses > 0) return { ok: false, err: '有房的地不能抵押' };
+  if (def.group) {
+    const group = MONO_GROUP_TILES[def.group] ?? [];
+    if (group.some((t) => (st.props[String(t)]?.houses ?? 0) > 0)) return { ok: false, err: '同组还有房子，不能抵押' };
+  }
+  return { ok: true, err: '' };
+}
+
+/** 抵押：拿回标价一半；地契还在你名下，但停收租、同组不能建房 */
+export function monoMortgage(st: MonoState, rowId: string, tile: number): MonoMoveResult {
+  const c = monoCanMortgage(st, rowId, tile);
+  if (!c.ok) return { ok: false, err: c.err };
+  st.phaseAt = Date.now();
+  const p = propOf(st, tile);
+  p.mortgaged = true;
+  const got = monoMortgageValue(tile);
+  st.players[rowId].cash += got;
+  flow(st, rowId, got, 'mortgage', tile);
+  log(st, `${nameOf(st, rowId)} 把「${monoTile(tile).name}」抵押给银行，拿到 ${got}`);
+  return { ok: true };
+}
+
+/** 能不能赎回：轮到你、是你的、已抵押、现金够（抵押价 + 10%） */
+export function monoCanUnmortgage(st: MonoState, rowId: string, tile: number): { ok: boolean; err: string } {
+  if (!buyable(tile)) return { ok: false, err: '这块地不能赎回' };
+  if (st.phase !== 'turn' || st.turnRowId !== rowId) return { ok: false, err: '只有轮到你时能赎回' };
+  const p = st.props[String(tile)];
+  if (!p || p.owner !== rowId) return { ok: false, err: '不是你的地' };
+  if (!p.mortgaged) return { ok: false, err: '这块地没有抵押' };
+  const cost = monoUnmortgageCost(tile);
+  if ((st.players[rowId]?.cash ?? 0) < cost) return { ok: false, err: `现金不够（赎回要 ${cost}）` };
+  return { ok: true, err: '' };
+}
+
+/** 赎回：付抵押价 + 10%，恢复收租 / 建房资格 */
+export function monoUnmortgage(st: MonoState, rowId: string, tile: number): MonoMoveResult {
+  const c = monoCanUnmortgage(st, rowId, tile);
+  if (!c.ok) return { ok: false, err: c.err };
+  st.phaseAt = Date.now();
+  const p = propOf(st, tile);
+  p.mortgaged = false;
+  const cost = monoUnmortgageCost(tile);
+  st.players[rowId].cash -= cost;
+  flow(st, rowId, -cost, 'unmortgage', tile);
+  log(st, `${nameOf(st, rowId)} 花 ${cost} 赎回了「${monoTile(tile).name}」`);
+  return { ok: true };
+}
+
+// ===================== v4.9.121 玩家间交易 =====================
+
+/** 一块地在交易里的账面价值：抵押的按抵押价，其余按标价 */
+export function monoTileValue(st: MonoState, tile: number): number {
+  return st.props[String(tile)]?.mortgaged ? monoMortgageValue(tile) : monoTile(tile).price ?? 0;
+}
+
+/** 交易里的一侧价值（现金 + 地） */
+export function monoTradeSideValue(st: MonoState, side: { cash: number; tiles: number[] }): number {
+  return (side?.cash ?? 0) + (side?.tiles ?? []).reduce((s, t) => s + monoTileValue(st, t), 0);
+}
+
+/** 挂着的交易提议作废（掷骰 / 回合结束 / 破产 / 离场） */
+function dropTrade(st: MonoState, reason: string): void {
+  if (!st.trade) return;
+  st.trade = null;
+  log(st, `交易提议作废（${reason}）`);
+}
+
+const cleanTiles = (arr: unknown): number[] =>
+  Array.isArray(arr) ? [...new Set(arr.map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n < MONO_BOARD_SIZE))] : [];
+
+/** 这几块地是否都在 who 名下且都没房（有房的地不能交易） */
+const tilesOwnedBy = (st: MonoState, who: string, tiles: number[]): boolean =>
+  tiles.every((t) => { const p = st.props[String(t)]; return buyable(t) && !!p && p.owner === who && p.houses === 0; });
+
+/** 交易内容的一句话（日志 / 面板用）：A 给出 X ⇄ B 给出 Y */
+export function monoDescribeTrade(st: MonoState, t: MonoTradeOffer): string {
+  const side = (who: string, part: { cash: number; tiles: number[] }): string => {
+    const items: string[] = [];
+    if (part.cash > 0) items.push(`¥${part.cash}`);
+    for (const x of part.tiles) items.push(`「${monoTile(x).name}」`);
+    return `${nameOf(st, who)} 给出 ${items.length ? items.join(' + ') : '什么都不给'}`;
+  };
+  return `${side(t.from, t.give)}，换 ${side(t.to, t.get)}`;
+}
+
+/** 发起交易：只能在自己回合、掷骰前；give=我给对方，get=我要对方的。对方答复前挂在 st.trade */
+export function monoTradePropose(st: MonoState, rowId: string, to: string, give: { cash: number; tiles: number[] }, get: { cash: number; tiles: number[] }): MonoMoveResult {
+  if (st.phase !== 'turn' || st.turnRowId !== rowId) return { ok: false, err: '只有轮到你、掷骰前才能发起交易' };
+  if (st.trade) return { ok: false, err: '已经有一个交易在等答复' };
+  const me = st.players[rowId];
+  const other = st.players[to];
+  if (to === rowId) return { ok: false, err: '不能和自己交易' };
+  if (!me || me.out || !other || other.out) return { ok: false, err: '对方已不在桌上' };
+  const giveCash = Math.max(0, Math.floor(Number(give?.cash) || 0));
+  const getCash = Math.max(0, Math.floor(Number(get?.cash) || 0));
+  const giveTiles = cleanTiles(give?.tiles);
+  const getTiles = cleanTiles(get?.tiles);
+  if (giveCash === 0 && getCash === 0 && giveTiles.length === 0 && getTiles.length === 0) return { ok: false, err: '交易里得有点东西' };
+  if (giveCash > me.cash) return { ok: false, err: '你给的现金超过了你的现金' };
+  if (getCash > other.cash) return { ok: false, err: `对方现金不够 ${getCash}` };
+  if (!tilesOwnedBy(st, rowId, giveTiles)) return { ok: false, err: '你给出的地里有不是你的，或上面有房' };
+  if (!tilesOwnedBy(st, to, getTiles)) return { ok: false, err: '你要的地里有不是对方的，或上面有房' };
+  st.tradeSeq = (st.tradeSeq ?? 0) + 1;
+  st.trade = { id: `t${st.tradeSeq}`, from: rowId, to, give: { cash: giveCash, tiles: giveTiles }, get: { cash: getCash, tiles: getTiles }, at: Date.now() };
+  log(st, `${nameOf(st, rowId)} 向 ${nameOf(st, to)} 发起交易：${monoDescribeTrade(st, st.trade)}`);
+  return { ok: true };
+}
+
+/** 对方答复：接受=当场过户（现金 + 地契；抵押的地连抵押一起过户）；拒绝=作废 */
+export function monoTradeAnswer(st: MonoState, rowId: string, accept: boolean): MonoMoveResult {
+  const t = st.trade;
+  if (!t) return { ok: false, err: '没有待答复的交易' };
+  if (t.to !== rowId) return { ok: false, err: '这笔交易不是找你的' };
+  st.trade = null;
+  if (!accept) {
+    log(st, `${nameOf(st, rowId)} 拒绝了 ${nameOf(st, t.from)} 的交易`);
+    return { ok: true };
+  }
+  const a = st.players[t.from];
+  const b = st.players[rowId];
+  if (!a || a.out || !b || b.out) return { ok: false, err: '有一方已不在桌上，交易作废' };
+  if (t.give.cash > a.cash || t.get.cash > b.cash) return { ok: false, err: '现金不够，交易作废' };
+  if (!tilesOwnedBy(st, t.from, t.give.tiles) || !tilesOwnedBy(st, t.to, t.get.tiles)) return { ok: false, err: '地契已变动，交易作废' };
+  for (const x of t.give.tiles) st.props[String(x)].owner = t.to;
+  for (const x of t.get.tiles) st.props[String(x)].owner = t.from;
+  if (t.give.cash > 0) { a.cash -= t.give.cash; b.cash += t.give.cash; flow(st, t.from, -t.give.cash, 'trade'); flow(st, t.to, t.give.cash, 'trade'); }
+  if (t.get.cash > 0) { b.cash -= t.get.cash; a.cash += t.get.cash; flow(st, t.to, -t.get.cash, 'trade'); flow(st, t.from, t.get.cash, 'trade'); }
+  log(st, `${nameOf(st, rowId)} 接受了交易：${monoDescribeTrade(st, t)}`);
+  return { ok: true };
+}
+
+/** 发起人收回提议 */
+export function monoTradeCancel(st: MonoState, rowId: string): MonoMoveResult {
+  const t = st.trade;
+  if (!t) return { ok: false, err: '没有待答复的交易' };
+  if (t.from !== rowId) return { ok: false, err: '这不是你发起的交易' };
+  st.trade = null;
+  log(st, `${nameOf(st, rowId)} 收回了对 ${nameOf(st, t.to)} 的交易提议`);
+  return { ok: true };
 }

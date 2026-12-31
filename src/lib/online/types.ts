@@ -2,6 +2,7 @@
  * 联机功能共享类型（客户端与服务端 JSON 口径；不含运行时逻辑）。
  */
 import type { UcView } from '@/lib/games/undercover';
+import type { MonoFlow, MonoTradeOffer } from '@/lib/games/monopoly-core';
 
 export interface OnlineProfileInfo {
   userId: string;
@@ -628,5 +629,9 @@ export interface GameRoomView {
     phaseAt: number;
     turnSeq: number;
     startedAt: number;
+    /** v4.9.121 钱数流水（最近 12 条）/ 最近走子 / 挂着的交易提议 */
+    flows: MonoFlow[];
+    lastMove: { seq: number; rowId: string; from: number; to: number; walk: boolean } | null;
+    trade: MonoTradeOffer | null;
   } | null;
 }

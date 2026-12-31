@@ -428,6 +428,10 @@ export function gameRoomView(room: GameRoomRow, members: GameMemberRow[], forUse
         phaseAt: mst.phaseAt ?? 0,
         turnSeq: mst.turnSeq ?? 0,
         startedAt: mst.startedAt ?? 0,
+        // v4.9.121：钱数流水（棋盘冒数字）/ 最近走子（逐格动画）/ 挂着的交易提议
+        flows: Array.isArray(mst.flows) ? mst.flows.slice(-12) : [],
+        lastMove: mst.lastMove ?? null,
+        trade: mst.trade ?? null,
       };
     }
   }
