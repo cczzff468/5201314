@@ -160,8 +160,9 @@ async function segMono() {
     }
     t('mono: 快进下 5 位 AI 一轮 < 9 秒', roundSec > 0 && roundSec < 9, `sec=${roundSec.toFixed(1)}`);
     t('mono: 期间事件在滚动（≥4 条不同）', seen.size >= 4, `distinct=${seen.size}`);    // 资产排行
-    const rankRows = await page.locator('[data-testid="mono-rank"] > div').count();
-    t('mono: 中央资产排行 ≥3 行', rankRows >= 3, `rows=${rankRows}`);
+    // v4.9.122 机主令删除了中央资产排行 / 标题牌 / 事件日志，换成可爱小城插画
+    t('mono: 中央已无资产排行（v4.9.122）', (await page.locator('[data-testid="mono-rank"]').count()) === 0);
+    t('mono: 中央有小城插画', (await page.locator('[data-testid="mono-center"] .mono-town svg').count()) === 1);
     await shot(page, 'mono-local-6p-fast');
     // 格子详情卡：无主地皮
     await page.locator('[data-testid="mono-tile-1"]').click();

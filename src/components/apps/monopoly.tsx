@@ -27,6 +27,10 @@
  * - 玩家间交易：自己回合掷骰前发起（TradeSheet 选对手 + 勾地 + 现金步进）→ 对方 TradeOfferCard 接受/拒绝；
  *   AI 收到提议按人设算账答复（aiTradeAccept）；掷骰/回合结束/破产/离场都会让挂着的提议作废。
  *
+ * v4.9.122 机主令「可爱风改版」：棋子换头像（TileCell .mono-token，按同格人数缩放叠放）；中央删黑金标题 / 资产排行 /
+ *   事件日志，换 TownScene 小城插画；对手栏与我的面板去边框、头像不描边、轮到谁头像后柔光；地名改城市（core MONO_TILES）；
+ *   棋盘奶油底 + 圆角胶囊色条 + 地契主圆角色条；.mono-root 作用域把粗黑描边按钮改成软阴影糖果风。
+ *
  * 规则（机主 24 篇笔记口径）：掷两骰顺时针走，双骰再掷、三连双骰坐牢；无主地可买（本桌不
  * 拍卖）；踩别人地付租（房/旅馆大涨）；机会/命运卡；经过起点领 200；付不起自动卖房→抵押→
  * 破产出局（资产给债主/银行）；集齐全套同色地才能均匀建房、4 房换旅馆；监狱期间不收租；
@@ -37,7 +41,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Building2, ChevronDown, ChevronLeft, ChevronUp, CircleHelp, Coffee, Coins, Dices, FastForward, Flag, Landmark, Lock, MessageCircle,
+  ChevronDown, ChevronLeft, ChevronUp, CircleHelp, Coffee, Coins, Dices, FastForward, Flag, Landmark, Lock, MessageCircle,
   RotateCcw, Send, Siren, Skull, Sparkles, Swords, Timer, TrainFront, Trophy, Users, Volume2, VolumeX, X, Zap, type LucideIcon,
 } from 'lucide-react';
 import { useSettings, useUI } from '@/lib/ios/store';
@@ -63,7 +67,7 @@ import {
 import {
   MONO_GROUP_TILES, MONO_PHASE_SECONDS, MONO_TILES, monoAutoAdvance, monoAutoMove, monoBuild,
   monoCanBuild, monoCanMortgage, monoCanUnmortgage, monoBuy, monoEndTurn, monoInit, monoLeave, monoLeaveJail, monoMortgage, monoMortgageValue,
-  monoNameResolver, monoNetWorth, monoRanking, monoRentOf, monoRoll, monoTile, monoTileValue, monoTradeAnswer, monoTradeCancel, monoTradePropose, monoTradeSideValue,
+  monoNameResolver, monoRanking, monoRentOf, monoRoll, monoTile, monoTileValue, monoTradeAnswer, monoTradeCancel, monoTradePropose, monoTradeSideValue,
   monoUnmortgage, monoUnmortgageCost, monoWinner, type MonoCard, type MonoFlow, type MonoState, type MonoTradeOffer,
 } from '@/lib/games/monopoly-core';
 
@@ -75,8 +79,6 @@ const GROUP_COLORS: Record<string, string> = {
   brown: '#8B5E3C', lightblue: '#7FD4F0', pink: '#E86FB1', orange: '#F39C3D',
   red: '#E74C3C', yellow: '#F1C40F', green: '#27AE60', darkblue: '#1F3A93',
 };
-/** 资产排行前三的奖牌底色（金/银/铜） */
-const MEDAL_BG: Record<number, string> = { 1: '#F5C86E', 2: '#D7DBE0', 3: '#E2B07A' };
 
 /** 40 格 → 11×11 网格坐标（起点在右下角，顺时针：下排向左 → 左列向上 → 上排向右 → 右列向下） */
 const TILE_POS: Array<{ r: number; c: number }> = (() => {
@@ -155,12 +157,12 @@ function tileEdges(idx: number): { inner: Edge; outer: Edge } {
   return { inner: 'left', outer: 'right' };                   // 右列
 }
 /** 贴某一边的色条定位 */
-function edgeBox(edge: Edge, thick: number): React.CSSProperties {
+function edgeBox(edge: Edge, thick: number, inset = 0): React.CSSProperties {
   switch (edge) {
-    case 'top': return { top: 0, left: 0, right: 0, height: thick };
-    case 'bottom': return { bottom: 0, left: 0, right: 0, height: thick };
-    case 'left': return { left: 0, top: 0, bottom: 0, width: thick };
-    default: return { right: 0, top: 0, bottom: 0, width: thick };
+    case 'top': return { top: 0, left: inset, right: inset, height: thick };
+    case 'bottom': return { bottom: 0, left: inset, right: inset, height: thick };
+    case 'left': return { left: 0, top: inset, bottom: inset, width: thick };
+    default: return { right: 0, top: inset, bottom: inset, width: thick };
   }
 }
 /** 各类格子的淡底色：一眼区分地皮（白）/车站/公用/机会/命运/税/四角 */
@@ -169,7 +171,7 @@ const TILE_TINT: Record<string, string> = {
   station: '#E6EFF8', utility: '#DFF3EE', chance: '#FEEFD9', fortune: '#F0E6F8', tax: '#FAE1DE',
 };
 /** 四角格在棋盘上的短名（全名见格子详情卡） */
-const TILE_SHORT: Record<number, string> = { 10: '监狱', 20: '免费停车', 30: '入狱' };
+const TILE_SHORT: Record<number, string> = { 10: '监狱', 12: '电厂', 20: '免费停车', 28: '水厂', 30: '入狱' };
 
 /** 房子/旅馆（手绘线稿小房子，绿色房、红色旅馆——不用 emoji，各平台渲染一致） */
 function Houses({ n }: { n: number }) {
@@ -192,6 +194,45 @@ function Houses({ n }: { n: number }) {
   );
 }
 
+
+/** v4.9.122 中央装饰：可爱小城（纯 SVG——太阳、云、几栋马卡龙色的小楼、树） */
+function TownScene() {
+  const win = (x: number, y: number, cols: number, rows: number, w = 5, h = 5, gap = 4): React.ReactNode[] => {
+    const out: React.ReactNode[] = [];
+    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) out.push(<rect key={`${r}-${c}`} x={x + c * (w + gap)} y={y + r * (h + gap)} width={w} height={h} rx={1.2} fill="#fff" opacity={0.92} />);
+    return out;
+  };
+  return (
+    <svg viewBox="0 0 240 118" className="block w-full" role="img" aria-label="小城">
+      <circle cx="208" cy="22" r="14" fill="#FFD36B" opacity={0.35} />
+      <circle cx="208" cy="22" r="10" fill="#FFD36B" />
+      <g fill="#fff" opacity={0.95}>
+        <circle cx="34" cy="24" r="7" /><circle cx="44" cy="20" r="9" /><circle cx="55" cy="25" r="6" /><rect x="30" y="22" width="30" height="9" rx="4.5" />
+        <circle cx="122" cy="14" r="5" /><circle cx="130" cy="11" r="7" /><circle cx="139" cy="15" r="5" /><rect x="119" y="13" width="24" height="7" rx="3.5" />
+      </g>
+      <rect x="0" y="98" width="240" height="20" rx="8" fill="#CFEAC2" />
+      <polygon points="10,64 32,46 54,64" fill="#E89AA3" />
+      <rect x="14" y="62" width="36" height="38" rx="4" fill="#F7C5C9" />
+      {win(20, 68, 3, 2)}
+      <rect x="28" y="86" width="8" height="14" rx="2" fill="#fff" opacity={0.92} />
+      <rect x="58" y="44" width="30" height="56" rx="4" fill="#BFE0F7" />
+      {win(63, 50, 3, 4)}
+      <rect x="94" y="72" width="36" height="28" rx="4" fill="#FBE3A2" />
+      <polygon points="92,74 112,60 132,74" fill="#F2C76E" />
+      {win(100, 80, 2, 1, 6, 5, 6)}
+      <rect x="118" y="84" width="8" height="16" rx="2" fill="#fff" opacity={0.92} />
+      <rect x="138" y="54" width="28" height="46" rx="4" fill="#CDEBD2" />
+      {win(143, 60, 3, 3)}
+      <rect x="174" y="40" width="26" height="60" rx="4" fill="#E3D3F3" />
+      {win(179, 46, 2, 4)}
+      <rect x="206" y="74" width="26" height="26" rx="4" fill="#F9D5E0" />
+      {win(211, 80, 2, 1, 6, 5, 6)}
+      <rect x="89" y="94" width="4" height="10" rx="1.5" fill="#B98A5E" /><circle cx="91" cy="90" r="8" fill="#9ED89A" /><circle cx="86" cy="94" r="5" fill="#9ED89A" /><circle cx="96" cy="94" r="5" fill="#9ED89A" />
+      <rect x="168" y="96" width="3" height="8" rx="1.5" fill="#B98A5E" /><circle cx="169.5" cy="93" r="6" fill="#A8DCA0" />
+    </svg>
+  );
+}
+
 /** 钱数变化闪动：变多变绿放大、变少变红抖动（900ms 后自动清掉 class） */
 function useCashFlash(n: number): string {
   const [cls, setCls] = useState('');
@@ -208,13 +249,16 @@ function useCashFlash(n: number): string {
 }
 
 function TileCell({
-  idx, props, players, onTap, seatColorOf, hot,
+  idx, props, players, onTap, seatColorOf, avatarOf, nameOf, hot,
 }: {
   idx: number;
   props: Record<string, { owner: string; houses: number; mortgaged: boolean }>;
   players: Array<{ key: string; pos: number; turn?: boolean }>;
   onTap: (idx: number) => void;
   seatColorOf: (key: string) => string;
+  /** v4.9.122 棋子 / 地契主徽标用头像（没有头像 → 座位色圆 + 名字首字） */
+  avatarOf: (key: string) => string | null;
+  nameOf: (key: string) => string;
   /** 正在决定买不买的地（脉冲高亮） */
   hot?: boolean;
 }) {
@@ -231,16 +275,16 @@ function TileCell({
   const houses = p?.houses ?? 0;
   const label = TILE_SHORT[idx] ?? def.name;
   const side = inner === 'left' || inner === 'right';
-  // 内容区让开色组条（内侧 4px）和地契主色条（外侧 3px，没主时也预留，买入时内容不跳）
-  const pad: Record<Edge, number> = { top: 1, right: 1, bottom: 1, left: 1 };
-  pad[inner] = corner ? 3 : 4;
+  // 内容区让开内侧的色组胶囊（5px）和外侧的地契主徽标（3px，没主时也预留，买入时内容不跳）
+  const pad: Record<Edge, number> = { top: 1.5, right: 1.5, bottom: 1.5, left: 1.5 };
+  pad[inner] = corner ? 3 : side ? 7 : 6;
   pad[outer] = 3;
-  // 有人站着的格子：底部留出棋子区（棋子 7px + 边距），内容只留图标 + 名字（+房子），
-  // 价格/「领 200」暂时不显示（中央买地提示和详情卡里都有）——棋子不压字
-  if (here.length > 0) pad.bottom = outer === 'bottom' ? 10.5 : 9;
   const occupied = here.length > 0;
-  // 同格棋子多（开局全在起点 / 大桌）时缩小，尽量排成一排不压字
-  const tok = here.length >= 6 ? 4 : here.length >= 4 ? 5 : 7;
+  const showIcon = !!icon && !occupied;
+  // 头像棋子大小按同格人数自适应：1 人 16px … 6 人以上 8px；≥3 人时相互叠一点排成一行
+  const tok = here.length >= 6 ? 8 : here.length >= 4 ? 10 : here.length === 3 ? 12 : here.length === 2 ? 14 : 16;
+  const overlap = here.length >= 3 ? Math.round(tok / 2) : 0;
+  if (occupied) pad.bottom = tok + 3;
   const redText = def.kind === 'chance' || def.kind === 'fortune' || def.kind === 'tax';
   return (
     <button
@@ -248,7 +292,7 @@ function TileCell({
       onClick={() => onTap(idx)}
       data-testid={`mono-tile-${idx}`}
       aria-label={def.name}
-      className={`relative flex flex-col items-center justify-center overflow-hidden rounded-[3px] border border-[#2b2620]/30 text-center transition active:scale-95 ${hot ? 'mono-hot' : ''}`}
+      className={`relative flex flex-col items-center justify-center overflow-hidden rounded-[5px] border border-white/90 text-center shadow-[0_1px_2px_rgba(43,38,32,0.14)] transition active:scale-95 ${hot ? 'mono-hot' : ''}`}
       style={{
         gridRow: pos.r, gridColumn: pos.c,
         padding: `${pad.top}px ${pad.right}px ${pad.bottom}px ${pad.left}px`,
@@ -256,13 +300,15 @@ function TileCell({
       }}
     >
       {/* 有主的地：整格淡染成主人的座位色 */}
-      {ownerColor && <span className="absolute inset-0" style={{ background: ownerColor, opacity: 0.22 }} />}
-      {groupColor && <span className="absolute" style={{ ...edgeBox(inner, 4), background: groupColor }} />}
-      {ownerColor && <span className="absolute" style={{ ...edgeBox(outer, 3), background: ownerColor }} />}
+      {ownerColor && <span className="absolute inset-0" style={{ background: ownerColor, opacity: 0.2 }} />}
+      {/* 色组胶囊：贴棋盘内侧，圆角 */}
+      {groupColor && <span className="absolute rounded-full" style={{ ...edgeBox(inner, 5, 2), ...(inner === 'top' ? { top: 1.5 } : inner === 'bottom' ? { bottom: 1.5 } : inner === 'left' ? { left: 1.5 } : { right: 1.5 }), background: groupColor }} />}
+      {/* 地契主：外侧一条圆角色条（座位色）；格子太小放头像徽标会压字，头像只用在棋子上 */}
+      {ownerColor && <span className="absolute rounded-full" style={{ ...edgeBox(outer, 3.5, 2), ...(outer === 'top' ? { top: 1.5 } : outer === 'bottom' ? { bottom: 1.5 } : outer === 'left' ? { left: 1.5 } : { right: 1.5 }), background: ownerColor }} />}
       {p?.mortgaged && <span className="mono-mortgaged absolute inset-0" />}
       <span className="relative z-[1] flex w-full flex-col items-center">
-        {Icon && <Icon className={`${corner ? 'h-[11px] w-[11px]' : 'h-[9px] w-[9px]'} shrink-0`} style={{ color: icon.color }} strokeWidth={2.6} />}
-        <span className={`mt-[1px] w-full truncate font-black leading-[1.05] ${corner ? 'text-[6.5px] text-[#2b2620]' : side ? 'text-[6px]' : 'text-[7px]'} ${redText ? 'text-[#A0522D]' : 'text-[#2b2620]'}`}>
+        {showIcon && <Icon className={`${corner ? 'h-[11px] w-[11px]' : 'h-[9px] w-[9px]'} shrink-0`} style={{ color: icon.color }} strokeWidth={2.6} />}
+        <span className={`${showIcon ? 'mt-[1px]' : ''} w-full truncate font-black leading-[1.05] ${corner ? 'text-[6.5px] text-[#2b2620]' : side ? 'text-[6px]' : 'text-[7px]'} ${redText ? 'text-[#A0522D]' : 'text-[#2b2620]'}`}>
           {label}
         </span>
         {houses > 0 ? (
@@ -273,43 +319,59 @@ function TileCell({
           <span className="text-[5.5px] font-bold leading-[1.1] text-[#2b2620]/55">¥{def.price}</span>
         ) : null}
       </span>
-      {/* 棋子：正在行动的人棋子外圈发光 */}
+      {/* 头像棋子：正在行动的人外圈金色脉冲 */}
       {here.length > 0 && (
-        <span className={`absolute inset-x-0 z-[2] flex flex-wrap justify-center gap-[1px] px-[1px] ${outer === 'bottom' ? 'bottom-[3.5px]' : 'bottom-[1px]'}`}>
-          {here.map((h) => (
-            <span key={h.key} className={`mono-token ${h.turn ? 'mono-token-live' : ''}`} style={{ background: seatColorOf(h.key), width: tok, height: tok }} />
-          ))}
+        <span className={`absolute inset-x-0 z-[2] flex items-end justify-center px-[1px] ${outer === 'bottom' ? 'bottom-[3px]' : 'bottom-[1.5px]'}`}>
+          {here.map((h, i) => {
+            const av = avatarOf(h.key);
+            return (
+              <span
+                key={h.key}
+                className={`mono-token ${h.turn ? 'mono-token-live' : ''}`}
+                data-seat={h.key}
+                data-testid="mono-token"
+                style={{ width: tok, height: tok, marginLeft: i > 0 ? -overlap : 0, background: av ? '#fff' : seatColorOf(h.key) }}
+              >
+                {av ? <img src={av} alt="" className="h-full w-full rounded-full object-cover" /> : <span className="font-black leading-none text-white" style={{ fontSize: Math.max(5, Math.round(tok * 0.55)) }}>{(nameOf(h.key) || '友').slice(0, 1)}</span>}
+              </span>
+            );
+          })}
         </span>
       )}
     </button>
   );
 }
 
-// ===================== 对手座位卡（v4.9.118 横排：人数不限，多了横向滑动） =====================
+// ===================== 对手栏（v4.9.118 横排；v4.9.122 机主令「头像名字不要边框」：去掉卡片盒子，头像不描边，轮到谁头像后面一团柔光） =====================
 
 function RailSeat({ seat, talk, now, compact }: { seat: MonoSeatInfo; talk?: MonoTalk; now: number; compact: boolean }) {
   const showTalk = !!talk && now - talk.at < 6500;
-  const av = compact ? 'h-6 w-6' : 'h-8 w-8';
+  const av = compact ? 'h-7 w-7' : 'h-9 w-9';
   const cashCls = useCashFlash(seat.cash);
   return (
-    <div className="relative flex shrink-0 flex-col items-center" style={{ width: compact ? 50 : 66, paddingTop: 22 }} data-seat-key={seat.key}>
+    <div className={`relative flex shrink-0 flex-col items-center ${seat.out ? 'opacity-45' : ''}`} style={{ width: compact ? 50 : 66, paddingTop: 22 }} data-seat-key={seat.key}>
       {showTalk && (
-        <div className="mono-bubble absolute left-1/2 top-0 z-30 -translate-x-1/2 whitespace-nowrap rounded-xl rounded-bl-[3px] border-2 border-[#2b2620] bg-white px-2 py-[3px] text-[9.5px] font-black text-[#2b2620] shadow-[2px_2px_0_rgba(43,38,32,0.35)]">
+        <div className="mono-bubble absolute left-1/2 top-0 z-30 -translate-x-1/2 whitespace-nowrap rounded-xl rounded-bl-[3px] border-2 border-[#F0DDB0] bg-white px-2 py-[3px] text-[9.5px] font-black text-[#2b2620] shadow-[0_2px_6px_rgba(43,38,32,0.15)]">
           {talk!.text.slice(0, 14)}
         </div>
       )}
-      <div className={`flex w-full flex-col items-center gap-[1px] rounded-xl border-2 pb-[3px] pt-1 ${seat.out ? 'border-[#2b2620]/15 bg-white/30 opacity-45' : seat.isTurn ? 'mono-turn border-[#2b2620] bg-[#F5E6C4] shadow-[0_0_8px_rgba(245,198,110,0.9)]' : 'border-[#C9A96A]/50 bg-white/90'}`}>
-        <span className="relative">
-          {seat.avatar ? <img src={seat.avatar} alt="" className={`${av} rounded-full object-cover`} style={{ boxShadow: `0 0 0 2px ${seat.color}` }} /> : <span className={`grid ${av} place-items-center rounded-full bg-[#C6D97E] text-[11px] font-black`} style={{ boxShadow: `0 0 0 2px ${seat.color}` }}>{(seat.name || '友').slice(0, 1)}</span>}
-          {seat.out && <span className="absolute -bottom-1 -right-1 grid h-4 w-4 place-items-center rounded-full bg-[#c0392b] text-white ring-1 ring-white"><Skull className="h-2.5 w-2.5" strokeWidth={2.4} /></span>}
-          {seat.isTurn && !seat.out && <span className="absolute -right-[3px] -top-[3px] h-2 w-2 animate-pulse rounded-full bg-[#2f6bdf] ring-1 ring-white" />}
-        </span>
-        <span className="w-full truncate text-center text-[8.5px] font-black leading-[1.15]">{seat.name}</span>
-        <span className="flex items-center gap-[1px] text-[8px] font-black leading-[1.15] text-[#A0522D]"><Coins className="h-2.5 w-2.5" strokeWidth={2.6} /><span className={`inline-block tabular-nums ${cashCls}`}>{seat.cash}</span></span>
-        <span className="flex items-center gap-[2px] text-[7.5px] font-black leading-[1.15] text-[#2b2620]/60">
-          <Landmark className="h-2.5 w-2.5" strokeWidth={2.6} />地×{seat.propCount}{seat.jailTurns > 0 ? ' · 蹲牢' : ''}
-        </span>
-      </div>
+      <span className="relative">
+        {seat.isTurn && !seat.out && <span className="mono-halo absolute inset-[-5px] rounded-full bg-[#F5C86E]" />}
+        {seat.avatar ? (
+          <img src={seat.avatar} alt="" className={`${av} relative rounded-full object-cover`} />
+        ) : (
+          <span className={`relative grid ${av} place-items-center rounded-full text-[12px] font-black text-white`} style={{ background: seat.color }}>{(seat.name || '友').slice(0, 1)}</span>
+        )}
+        {seat.out && <span className="absolute -bottom-1 -right-1 grid h-4 w-4 place-items-center rounded-full bg-[#c0392b] text-white ring-1 ring-white"><Skull className="h-2.5 w-2.5" strokeWidth={2.4} /></span>}
+      </span>
+      <span className="mt-[4px] flex w-full items-center justify-center gap-[3px]">
+        <span className="h-[5px] w-[5px] shrink-0 rounded-full" style={{ background: seat.color }} />
+        <span className="min-w-0 truncate text-[9px] font-black leading-[1.15]">{seat.name}</span>
+      </span>
+      <span className="flex items-center gap-[1px] text-[8.5px] font-black leading-[1.2] text-[#A0522D]"><Coins className="h-2.5 w-2.5" strokeWidth={2.6} /><span className={`inline-block tabular-nums ${cashCls}`}>{seat.cash}</span></span>
+      <span className="flex items-center gap-[2px] text-[7.5px] font-black leading-[1.2] text-[#2b2620]/60">
+        <Landmark className="h-2.5 w-2.5" strokeWidth={2.6} />地×{seat.propCount}{seat.jailTurns > 0 ? ' · 蹲牢' : ''}
+      </span>
     </div>
   );
 }
@@ -537,13 +599,6 @@ function MonoBoard(p: MonoBoardProps) {
     box.scrollTo({ left: Math.max(0, left), behavior: p.fast ? 'auto' : 'smooth' });
   }, [railScroll, p.st.turnRowId, opponents.length, p.fast]);
   // 资产榜（棋盘中央留白处放前 3 + 我的位次；净值本地现算 cash + 地契原价/半价 + 房成本）
-  const ranked = p.seats
-    .filter((s) => !s.out)
-    .map((s) => ({ s, w: monoNetWorth(p.st as MonoState, s.key) }))
-    .sort((a, b) => b.w - a.w);
-  const topRank = ranked.slice(0, 3);
-  const meRank = ranked.findIndex((r) => r.s.isMe);
-  if (meRank >= 3 && ranked[meRank]) topRank.push(ranked[meRank]);
   const aliveCount = p.seats.filter((s) => !s.out).length;
   const myProps = Object.entries(p.st.props).filter(([, v]) => v.owner === p.me.key && !v.mortgaged);
   const myMortgaged = Object.values(p.st.props).filter((v) => v.owner === p.me.key && v.mortgaged).length;
@@ -563,7 +618,7 @@ function MonoBoard(p: MonoBoardProps) {
   const seatName = (key: string): string => p.seats.find((s) => s.key === key)?.name ?? '牌友';
 
   return (
-    <div className="idm-paper relative flex h-full w-full flex-col overflow-hidden text-[#2b2620]">
+    <div className="idm-paper mono-root relative flex h-full w-full flex-col overflow-hidden text-[#2b2620]">
       {/* 顶栏 */}
       <div className="flex shrink-0 items-center gap-2 px-2 pb-1 pt-[54px]">
         <button type="button" data-testid="mono-back" onClick={p.onBack} aria-label="返回" className="grid h-9 w-9 shrink-0 place-items-center rounded-full border-2 border-[#2b2620] bg-white transition active:scale-95">
@@ -617,7 +672,7 @@ function MonoBoard(p: MonoBoardProps) {
           data-testid="mono-board"
         >
           {MONO_TILES.map((t) => (
-            <TileCell key={t.idx} idx={t.idx} props={p.st.props} players={p.seats.filter((s) => !s.out && walkPos[s.key] !== undefined).map((s) => ({ key: s.key, pos: walkPos[s.key], turn: s.key === p.st.turnRowId && p.st.phase !== 'over' }))} onTap={(i) => setTileInfo(i)} seatColorOf={seatColorOf} hot={p.st.buyTile === t.idx} />
+            <TileCell key={t.idx} idx={t.idx} props={p.st.props} players={p.seats.filter((s) => !s.out && walkPos[s.key] !== undefined).map((s) => ({ key: s.key, pos: walkPos[s.key], turn: s.key === p.st.turnRowId && p.st.phase !== 'over' }))} onTap={(i) => setTileInfo(i)} seatColorOf={seatColorOf} avatarOf={(k) => p.seats.find((s) => s.key === k)?.avatar ?? null} nameOf={(k) => p.seats.find((s) => s.key === k)?.name ?? ''} hot={p.st.buyTile === t.idx} />
           ))}
           {/* v4.9.121 钱数浮动数字（+200 起点工资 / -14 租金 …）：落在相关格上，向上飘散 */}
           {floats.map((f) => (
@@ -630,21 +685,17 @@ function MonoBoard(p: MonoBoardProps) {
               <span className={`whitespace-nowrap rounded-full border-2 border-[#2b2620] px-1.5 py-[1px] text-[9.5px] font-black shadow-[1.5px_1.5px_0_rgba(43,38,32,0.5)] ${f.delta >= 0 ? 'bg-[#DFF5E4] text-[#1e8e4a]' : 'bg-[#FDE3E0] text-[#c0392b]'}`}>{f.text}</span>
             </span>
           ))}
-          {/* 中央：当前玩家 + 骰子 + 事件 */}
-          <div className="mono-center relative flex flex-col items-center justify-center gap-[4px] overflow-hidden rounded-lg border-2 border-[#C9A96A]/70 px-3 text-center" style={{ gridRow: '2 / 11', gridColumn: '2 / 11' }}>
-            {/* 木牌标题 */}
-            <span className="flex items-center gap-1.5 rounded-full bg-[#2b2620] px-3 py-[3px] font-serif text-[13px] font-black tracking-[0.3em] text-[#F5C86E] shadow-[2px_2px_0_rgba(43,38,32,0.2)]">
-              <Building2 className="h-3.5 w-3.5 text-[#F5C86E]" strokeWidth={2.4} />大富翁<Building2 className="h-3.5 w-3.5 text-[#F5C86E]" strokeWidth={2.4} />
-            </span>
-            <span className="flex items-center gap-1.5">
+                    {/* 中央（v4.9.122 机主令：删掉黑金标题 / 资产排行 / 事件日志，只留当前玩家 + 骰子 + 买地提示 + 卡牌，下方补一座可爱的小城） */}
+          <div className="mono-center relative flex flex-col items-center overflow-hidden rounded-xl border-2 border-[#F0DDB0] px-3 pt-3 text-center" style={{ gridRow: '2 / 11', gridColumn: '2 / 11' }} data-testid="mono-center">
+            <span className="flex items-center gap-1.5 rounded-full bg-white/85 py-[2px] pl-[2px] pr-2.5 shadow-[0_1px_3px_rgba(43,38,32,0.12)]">
               {turnSeat && (
                 turnSeat.avatar
-                  ? <img src={turnSeat.avatar} alt="" className="h-[22px] w-[22px] rounded-full object-cover" style={{ boxShadow: `0 0 0 2px ${turnSeat.color}` }} />
-                  : <span className="grid h-[22px] w-[22px] place-items-center rounded-full bg-[#C6D97E] text-[10px] font-black" style={{ boxShadow: `0 0 0 2px ${turnSeat.color}` }}>{(turnSeat.name || '友').slice(0, 1)}</span>
+                  ? <img src={turnSeat.avatar} alt="" className="h-[22px] w-[22px] rounded-full object-cover" />
+                  : <span className="grid h-[22px] w-[22px] place-items-center rounded-full text-[10px] font-black text-white" style={{ background: turnSeat.color }}>{(turnSeat.name || '友').slice(0, 1)}</span>
               )}
               <span className="text-[11px] font-black">{p.st.phase === 'buy' ? '买不买这块地？' : p.st.phase === 'over' ? '对局结束' : `轮到 ${turnName}`}</span>
             </span>
-            <span className="flex items-center gap-1.5">
+            <span className="mt-1.5 flex items-center gap-1.5">
               {p.st.dice ? (
                 // key 跟着点数走：每次掷出新的点数都重新落桌（翻滚弹入）
                 <span key={`d${p.st.dice[0]}-${p.st.dice[1]}`} className="flex items-center gap-1.5">
@@ -652,7 +703,7 @@ function MonoBoard(p: MonoBoardProps) {
                   <span className="text-[12px] font-black text-[#2b2620]/40">+</span>
                   <DieFace n={p.st.dice[1]} size={30} />
                   <span className="ml-0.5 rounded-full bg-[#F5C86E]/60 px-1.5 py-[1px] text-[10px] font-black text-[#5b4212]">= {p.st.dice[0] + p.st.dice[1]}</span>
-                  {p.st.dice[0] === p.st.dice[1] && <span className="mono-pop rounded-full border border-[#2b2620]/40 bg-[#95EC69] px-1.5 py-[1px] text-[8.5px] font-black text-[#2b2620]">双骰 · 再掷一次</span>}
+                  {p.st.dice[0] === p.st.dice[1] && <span className="mono-pop rounded-full border border-[#2b2620]/20 bg-[#95EC69] px-1.5 py-[1px] text-[8.5px] font-black text-[#2b2620]">双骰 · 再掷一次</span>}
                 </span>
               ) : (
                 <span className="grid h-11 w-11 place-items-center rounded-full bg-[#F5C86E]/45"><Dices className="h-6 w-6 text-[#A0522D]" strokeWidth={2.2} /></span>
@@ -660,48 +711,28 @@ function MonoBoard(p: MonoBoardProps) {
             </span>
             {buyDef && (
               // 地契小卡：左侧色组条
-              <p className="flex items-center gap-1.5 rounded-md border-2 border-[#2b2620] bg-white py-[2px] pl-1 pr-2 text-[10px] font-black text-[#A0522D]">
-                {buyDef.group && <span className="h-3.5 w-2 shrink-0 rounded-[2px] border border-[#2b2620]/40" style={{ background: GROUP_COLORS[buyDef.group] }} />}
+              <p className="mt-1 flex items-center gap-1.5 rounded-full border-2 border-[#F0DDB0] bg-white py-[2px] pl-1 pr-2.5 text-[10px] font-black text-[#A0522D]">
+                {buyDef.group && <span className="h-3.5 w-2 shrink-0 rounded-[2px]" style={{ background: GROUP_COLORS[buyDef.group] }} />}
                 {buyDef.name}<span className="text-[#2b2620]/60">¥{buyDef.price}</span>
               </p>
             )}
-            {/* v4.9.119 机主令「棋盘中央留白：放资产排行前 3」；v4.9.120 加奖牌 + 资产占比条 */}
-            {topRank.length > 0 && (
-              <div className="w-[94%] rounded-lg border border-[#C9A96A]/60 bg-white/60 px-2 py-1" data-testid="mono-rank">
-                {topRank.map((r, i) => {
-                  const rankNo = meRank >= 3 && i === 3 ? meRank + 1 : i + 1;
-                  const medal = rankNo <= 3 ? MEDAL_BG[rankNo] : null;
-                  return (
-                    <div key={r.s.key} className="relative flex items-center gap-1.5 overflow-hidden rounded text-[9.5px] font-black leading-[1.55]">
-                      <span className="absolute inset-y-0 left-0 rounded-sm" style={{ width: `${Math.max(6, (r.w / Math.max(1, ranked[0].w)) * 100)}%`, background: r.s.color, opacity: 0.16 }} />
-                      <span className={`relative w-4 shrink-0 rounded-full text-center ${medal ? 'border border-[#2b2620]/50 text-[#2b2620]' : 'text-[#A0522D]'}`} style={medal ? { background: medal } : undefined}>{rankNo}</span>
-                      <span className="relative h-2 w-2 shrink-0 rounded-full border border-white" style={{ background: r.s.color }} />
-                      <span className={`relative min-w-0 flex-1 truncate ${r.s.isMe ? 'text-[#A0522D]' : ''}`}>{r.s.name}</span>
-                      <span className="relative tabular-nums text-[#2b2620]/70">¥{r.w}</span>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-            {/* 最近事件（最新一条带 mono-last-event） */}
-            <div className="w-full">
-              {(p.st.log.length > 0 ? p.st.log.slice(-3) : [{ seq: 0, text: p.st.lastEvent || '掷骰出发，经过起点领 200', at: 0 }]).map((l, i, arr) => (
-                <p key={l.seq || i} className={`truncate text-[9px] font-bold leading-[1.45] ${i === arr.length - 1 ? 'text-[#2b2620]/80' : 'text-[#2b2620]/40'}`} data-testid={i === arr.length - 1 ? 'mono-last-event' : 'mono-log-line'}>{l.text}</p>
-              ))}
+            {p.st.lastCard && <p className="mt-1 w-[88%] truncate rounded-full bg-[#F5C86E]/70 px-2.5 py-[3px] text-[8.5px] font-black leading-snug text-[#5b4212]">🎴 {p.st.lastCard.text}</p>}
+            {/* 可爱小城：贴在中央区底部 */}
+            <div className="mono-town mt-auto w-full" aria-hidden>
+              <TownScene />
             </div>
-            {p.st.lastCard && <p className="w-[88%] truncate rounded-md bg-[#F5C86E] px-2 py-[3px] text-[8.5px] font-black leading-snug text-[#5b4212]">🎴 {p.st.lastCard.text}</p>}
           </div>
         </div>
 
-        {/* 我（棋盘下方：头像/名字/钱/我的地） */}
-        <div className={`relative mt-1.5 flex items-center gap-2 rounded-xl border-2 px-2.5 py-1.5 ${p.me.isTurn && !p.me.out ? 'border-[#2b2620] bg-[#F5E6C4] shadow-[2px_2px_0_rgba(43,38,32,0.4)]' : 'border-[#C9A96A]/55 bg-white/90'}`} data-testid="mono-me">
+        {/* 我（棋盘下方：头像/名字/钱/我的地；v4.9.122 去边框） */}
+        <div className={`relative mt-1.5 flex items-center gap-2 rounded-2xl px-2.5 py-1.5 ${p.me.isTurn && !p.me.out ? 'bg-[#FFF1CC]' : 'bg-white/75'}`} data-testid="mono-me">
           {showMyTalk && (
-            <div className="mono-bubble absolute -top-[26px] left-6 z-30 max-w-[140px] whitespace-nowrap rounded-xl rounded-bl-[3px] border-2 border-[#2b2620] bg-[#95EC69] px-2 py-[3px] text-[9.5px] font-black shadow-[2px_2px_0_rgba(43,38,32,0.35)]">
+            <div className="mono-bubble absolute -top-[26px] left-6 z-30 max-w-[140px] whitespace-nowrap rounded-xl rounded-bl-[3px] border-2 border-[#F0DDB0] bg-[#95EC69] px-2 py-[3px] text-[9.5px] font-black shadow-[0_2px_6px_rgba(43,38,32,0.15)]">
               {myTalk.text.slice(0, 20)}
             </div>
           )}
-          {p.me.avatar ? <img src={p.me.avatar} alt="" className="h-10 w-10 shrink-0 rounded-full object-cover" style={{ boxShadow: `0 0 0 2.5px ${p.me.color}` }} /> : <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[#C6D97E] text-[13px] font-black" style={{ boxShadow: `0 0 0 2.5px ${p.me.color}` }}>我</span>}
-          <div className="min-w-0 flex-1">
+          {p.me.avatar ? <img src={p.me.avatar} alt="" className="h-10 w-10 shrink-0 rounded-full object-cover" /> : <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full text-[13px] font-black text-white" style={{ background: p.me.color }}>我</span>}
+<div className="min-w-0 flex-1">
             <p className="flex items-center gap-1.5 text-[11.5px] font-black leading-[1.2]">
               你{p.me.jailTurns > 0 ? ' · 蹲牢中' : ''}{p.me.out ? ' · 已破产' : ''}
               <span className="flex items-center gap-0.5 text-[#A0522D]"><Coins className="h-3 w-3" strokeWidth={2.6} /><span className={`inline-block tabular-nums ${myCashCls}`}>{p.me.cash}</span></span>
@@ -728,10 +759,11 @@ function MonoBoard(p: MonoBoardProps) {
         </div>
         {/* 牌局日志条 */}
         <div className="no-scrollbar mt-1 w-full shrink-0 rounded-xl border-2 border-[#C9A96A]/55 bg-white/75 px-2 py-[3px]" data-testid="mono-chat-log">
-          {p.st.log.slice(-2).map((l) => (
-            <p key={l.seq} className="truncate text-[8.5px] font-bold leading-[1.35] text-[#A0522D]/75" data-testid="mono-log-line">{l.text}</p>
+          {p.st.log.slice(-2).map((l, i, arr) => (
+            <p key={l.seq} className="truncate text-[8.5px] font-bold leading-[1.35] text-[#A0522D]/75" data-testid={i === arr.length - 1 ? 'mono-last-event' : 'mono-log-line'}>{l.text}</p>
           ))}
-          {p.st.log.length === 0 && <p className="text-[8.5px] font-bold text-[#2b2620]/25">&nbsp;</p>}
+          {/* 开局还没日志时显示开场白（最新事件钩子 mono-last-event 挂在最后一行，e2e 用） */}
+          {p.st.log.length === 0 && <p className="truncate text-[8.5px] font-bold leading-[1.35] text-[#A0522D]/75" data-testid="mono-last-event">{p.st.lastEvent || '掷骰出发，经过起点领 200'}</p>}
         </div>
       </div>
 
@@ -2200,7 +2232,7 @@ const monoCss = `
 @keyframes mono-die-kf { 0% { transform: rotate(-300deg) scale(0.5); opacity: 0; } 55% { transform: rotate(12deg) scale(1.12); opacity: 1; } 78% { transform: rotate(-5deg) scale(0.96); } 100% { transform: rotate(0) scale(1); } }
 /* 棋子到达新格：从上方落下压扁再回弹 */
 @keyframes mono-token-kf { 0% { transform: translateY(-10px) scale(1.4); } 55% { transform: translateY(0) scale(0.85); } 100% { transform: none; } }
-@keyframes mono-token-live-kf { 0%, 100% { box-shadow: 0 0 0 1.5px #fff, 0 0 0 2.5px rgba(43,38,32,0.85), 0 0 0 2px rgba(245,198,110,0.95); } 50% { box-shadow: 0 0 0 1.5px #fff, 0 0 0 2.5px rgba(43,38,32,0.85), 0 0 0 6px rgba(245,198,110,0); } }
+@keyframes mono-token-live-kf { 0%, 100% { box-shadow: 0 0 0 1.5px #fff, 0 1px 2px rgba(43,38,32,0.35), 0 0 0 2px rgba(245,198,110,0.95); } 50% { box-shadow: 0 0 0 1.5px #fff, 0 1px 2px rgba(43,38,32,0.35), 0 0 0 6px rgba(245,198,110,0); } }
 @keyframes mono-cash-up-kf { 0% { transform: scale(1); color: #A0522D; } 30% { transform: scale(1.35); color: #1e8e4a; } 100% { transform: scale(1); color: #A0522D; } }
 @keyframes mono-cash-down-kf { 0% { transform: translateX(0); color: #A0522D; } 20% { transform: translateX(-2px); color: #c0392b; } 40% { transform: translateX(2px); color: #c0392b; } 60% { transform: translateX(-1.5px); color: #c0392b; } 80% { transform: translateX(1px); color: #c0392b; } 100% { transform: translateX(0); color: #A0522D; } }
 @keyframes mono-pop-kf { 0% { transform: scale(0.6); opacity: 0; } 60% { transform: scale(1.15); opacity: 1; } 100% { transform: scale(1); } }
@@ -2224,4 +2256,18 @@ const monoCss = `
 .mono-cash-up { animation: mono-cash-up-kf 0.9s ease-out both; }
 .mono-cash-down { animation: mono-cash-down-kf 0.8s ease-out both; }
 .mono-pop { animation: mono-pop-kf 0.35s cubic-bezier(.2,.9,.3,1.2) both; }
+
+/* ===== v4.9.122 可爱风：去掉重黑描边，按钮改软阴影 + 糖果底边；棋盘换奶油底；头像棋子 ===== */
+.mono-root .border-\\[\\#2b2620\\] { border-color: rgba(43,38,32,0.14); }
+.mono-root .mono-die { border-color: #2b2620; }
+.mono-root button[class*="bg-[#F5C86E]"] { border-color: #E3B04B; border-width: 2px; box-shadow: 0 3px 0 #E3B04B, 0 4px 10px rgba(227,176,75,0.35); }
+.mono-root button[class*="bg-[#F5C86E]"]:active { box-shadow: 0 1px 0 #E3B04B, 0 2px 6px rgba(227,176,75,0.3); }
+.mono-root button.bg-white[class*="shadow-["] { border-color: rgba(43,38,32,0.12); box-shadow: 0 2px 0 #E9E1D2, 0 3px 8px rgba(43,38,32,0.08); }
+.mono-root button[class*="bg-[#EFE7F8]"] { border-color: rgba(43,38,32,0.12); box-shadow: 0 2px 0 #D9CDEE, 0 3px 8px rgba(43,38,32,0.08); }
+.mono-root .mono-board { background: #FBEFD3; border-color: #F0CF8E; box-shadow: 0 6px 16px rgba(43,38,32,0.12), inset 0 0 0 1.5px rgba(255,255,255,0.75); }
+.mono-root .mono-center { background-image: radial-gradient(circle, rgba(160,82,45,0.05) 1.4px, transparent 2px), linear-gradient(180deg, #FFFDF7 0%, #FFF4DE 100%); background-size: 18px 18px, auto; }
+.mono-root .mono-mortgaged { background: repeating-linear-gradient(135deg, rgba(120,100,80,0.07) 0 4px, rgba(120,100,80,0.17) 4px 8px); }
+.mono-token { display: grid; place-items: center; overflow: hidden; border-radius: 9999px; box-shadow: 0 0 0 1.5px #fff, 0 1px 2px rgba(43,38,32,0.35); }
+.mono-halo { filter: blur(2px); animation: mono-halo-kf 1.2s ease-in-out infinite; }
+@keyframes mono-halo-kf { 0%, 100% { transform: scale(0.9); opacity: 0.5; } 50% { transform: scale(1.12); opacity: 0.95; } }
 `;

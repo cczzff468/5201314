@@ -77,7 +77,8 @@ const tileBars = (page, idx) => page.evaluate((i) => {
     .filter((c) => c.tagName === 'SPAN' && getComputedStyle(c).position === 'absolute' && c.style.background)
     .map((c) => {
       // 竖条（设了 width）贴左边或右边；横条（设了 height）贴顶边或底边
-      const edge = c.style.width ? (c.style.left === '0px' ? 'left' : 'right') : (c.style.top === '0px' ? 'top' : 'bottom');
+      // v4.9.122 色条是离边 1.5px 的圆角胶囊：按设了哪一边判断（竖条看 left/right，横条看 top/bottom）
+      const edge = c.style.width ? (c.style.left !== '' ? 'left' : 'right') : (c.style.top !== '' ? 'top' : 'bottom');
       return { edge, thick: parseFloat(c.style.height || c.style.width), bg: c.style.background, opacity: c.style.opacity || '' };
     });
   return { bg: getComputedStyle(el).backgroundColor, text: el.innerText.replace(/\s+/g, ' '), bars };
@@ -99,7 +100,7 @@ try {
     t('ui: 地皮格白底', !!pr && pr.bg === 'rgb(255, 255, 255)', pr?.bg);
 
     // ---- ② 色组条贴棋盘内侧：下排→顶边、左列→右边、上排→底边、右列→左边 ----
-    const bandOf = (x) => x?.bars.find((b) => b.thick === 4);
+    const bandOf = (x) => x?.bars.find((b) => b.thick === 5);
     t('ui: 下排格（1）色组条在顶边', bandOf(pr)?.edge === 'top', JSON.stringify(pr?.bars));
     const l = await tileBars(page, 11), tp = await tileBars(page, 21), r = await tileBars(page, 31);
     t('ui: 左列格（11）色组条在右边', bandOf(l)?.edge === 'right', JSON.stringify(l?.bars));
@@ -116,19 +117,17 @@ try {
     const goText = await cornerText(0);
     t('ui: 起点格 4 枚棋子', goTokens === 4, `n=${goTokens}`);
     t('ui: 站人的格子暂不显示价格/工资', !goText.includes('200'), goText);
+    // v4.9.122 棋子=头像：1 人 16px / 2 人 14px / 3 人 12px / 4~5 人 10px / 6 人以上 8px
     const tokW = await page.locator('[data-testid="mono-tile-0"] .mono-token').first().evaluate((e) => e.getBoundingClientRect().width);
-    t('ui: 4 人同格棋子缩到 5px', Math.abs(tokW - 5) < 0.6, `w=${tokW}`);
+    t('ui: 4 人同格头像棋子 10px', Math.abs(tokW - 10) < 0.6, `w=${tokW}`);
+    t('ui: 棋子带座位标记', (await page.locator('[data-testid="mono-tile-0"] .mono-token[data-seat]').count()) === 4);
+    t('ui: 地皮是城市名', (await page.locator('[data-testid="mono-tile-1"]').innerText()).includes('南京'));
 
     // ---- ⑤ 中央：木牌标题 + 奖牌排行 ----
-    const rankRows = page.locator('[data-testid="mono-rank"] > div');
-    t('ui: 资产排行 3 行', (await rankRows.count()) === 3, `rows=${await rankRows.count()}`);
-    // 行内顺序：占比条 span、奖牌 span、座位色点、名字、金额
-    const medalBg = await rankRows.nth(0).locator('span').nth(1).evaluate((e) => getComputedStyle(e).backgroundColor);
-    t('ui: 第 1 名金奖牌', medalBg === 'rgb(245, 200, 110)', medalBg);
-    const barW = await rankRows.nth(0).locator('span').nth(0).evaluate((e) => e.getBoundingClientRect().width);
-    t('ui: 排行行带资产占比条', barW > 20, `w=${barW}`);
-    const plaque = await page.evaluate(() => [...document.querySelectorAll('.mono-center span')].some((e) => getComputedStyle(e).backgroundColor === 'rgb(43, 38, 32)' && e.innerText.includes('大富翁')));
-    t('ui: 木牌标题（深底）', plaque);
+    // v4.9.122 机主令：中央的黑金标题牌 / 资产排行 / 事件日志都删了，换可爱小城
+    t('ui: 中央无标题牌和排行', (await page.locator('[data-testid="mono-rank"]').count()) === 0 && !(await page.locator('[data-testid="mono-center"]').innerText()).includes('大富翁'));
+    t('ui: 中央有小城插画', (await page.locator('[data-testid="mono-center"] .mono-town svg').count()) === 1);
+    t('ui: 对手栏无边框盒子', await page.evaluate(() => [...document.querySelectorAll('[data-testid="mono-rail"] > div')].every((el) => getComputedStyle(el).borderTopWidth === '0px')));
     await shot(page, 'board-start');
   }
 
@@ -162,15 +161,15 @@ try {
     if (mine >= 0) {
       const info = await tileBars(page, mine);
       const myColor = 'rgb(231, 76, 60)'; // 座位 1 = 我
-      const tint = info?.bars.find((b) => b.opacity === '0.22');
-      const ownerBar = info?.bars.find((b) => b.thick === 3);
+      const tint = info?.bars.find((b) => b.opacity === '0.2');
+      const ownerBar = info?.bars.find((b) => b.thick === 3.5);
       t('play: 我的地整格淡染成我的座位色', !!tint && tint.bg === myColor, JSON.stringify(info?.bars));
-      t('play: 地契主色条 3px 贴外侧', !!ownerBar && ownerBar.bg === myColor, JSON.stringify(ownerBar));
+      t('play: 地契主圆角色条 3.5px 贴外侧', !!ownerBar && ownerBar.bg === myColor, JSON.stringify(ownerBar));
       const { inner, outer } = mine <= 10 ? { inner: 'top', outer: 'bottom' } : mine < 20 ? { inner: 'right', outer: 'left' } : mine <= 30 ? { inner: 'bottom', outer: 'top' } : { inner: 'left', outer: 'right' };
       t(`play: ${mine} 号格主色条在外侧（${outer}）`, ownerBar?.edge === outer, `edge=${ownerBar?.edge}`);
       // 车站/公用没有色组条：只在有 4px 色条时才校验朝向
       const band = info?.bars.find((b) => b.thick === 4);
-      t('play: 色组条仍在内侧（有色的地才校验）', !band || band.edge === inner, JSON.stringify(info?.bars));
+      t('play: 色组胶囊仍在内侧（有色的地才校验）', !band || band.edge === inner, JSON.stringify(info?.bars));
       // 详情卡显示地契主是我
       await page.locator(`[data-testid="mono-tile-${mine}"]`).click();
       await page.waitForTimeout(400);
