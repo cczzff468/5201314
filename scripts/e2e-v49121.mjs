@@ -71,7 +71,7 @@ async function openApp(page, appName) {
 const myCash = (page) => page.locator('[data-testid="mono-me"]').evaluate((e) => Number(e.innerText.match(/(\d[\d,]*)/)?.[1]?.replace(/,/g, '') ?? -1));
 /** 我的现金（面板里「你 ¥N」） */
 const meCashText = (page) => page.locator('[data-testid="mono-me"] span.tabular-nums').first().innerText();
-const railCash = (page, i) => page.locator('[data-testid="mono-rail"] > div').nth(i).locator('span.tabular-nums').first().innerText();
+const railCash = (page, i) => page.locator('[data-testid="mono-seat"]').nth(i).locator('span.tabular-nums').first().innerText();
 /** 我的棋子（座位色 rgb(231, 76, 60)）当前所在的格子号 */
 const myTokenTile = (page) => page.evaluate(() => {
   const tok = [...document.querySelectorAll('.mono-token')].find((n) => n.style.background === 'rgb(231, 76, 60)');

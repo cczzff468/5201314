@@ -132,7 +132,7 @@ async function segMono() {
     await page.locator('[data-testid="mono-fast"]').click();
     await page.waitForTimeout(200);
     t('mono: 快进开关按下态', (await page.locator('[data-testid="mono-fast"]').getAttribute('aria-pressed')) === 'true');
-    const names = await page.locator('[data-testid="mono-rail"]').locator(':scope > div').allInnerTexts();
+    const names = await page.locator('[data-testid="mono-seat"]').allInnerTexts();
     t('mono: 6 人桌 5 位对手', names.length === 5, `n=${names.length}`);
     const themed = names.filter((n) => MONO_THEMED.some((nm) => n.includes(nm))).length;
     t('mono: 对手来自地产商主题池（≥4/5）', themed >= 4, `themed=${themed} ${names.map((n) => n.split('\n')[0]).join('/')}`);
@@ -244,7 +244,9 @@ async function segRail() {
     await page.locator('[data-testid="mono-match"]').click();
     await page.waitForTimeout(1500);
     await page.locator('[data-testid="mono-fast"]').click();
-    t('rail: 9 人桌 8 位对手', (await page.locator('[data-testid="mono-rail"]').locator(':scope > div').count()) === 8);
+    t('rail: 9 人桌 8 位对手（v4.9.124 分到棋盘四角）', (await page.locator('[data-testid="mono-seat"]').count()) === 8);
+    const perCorner = await page.evaluate(() => [...document.querySelectorAll('[data-testid="mono-corner"]')].map((el) => el.querySelectorAll('[data-testid="mono-seat"]').length));
+    t('rail: 8 位对手分到四角、每角不超过 3 张', perCorner.length === 4 && perCorner.reduce((a, b) => a + b, 0) === 8 && Math.max(...perCorner) <= 3, JSON.stringify(perCorner));
     // 开局是我的回合（AI 要等我走）。掷一次后等 AI 一轮走完、掷骰钮重新可点，座位栏应已滚到右侧；
     // 双骰会再掷一次（还是我的回合，座位栏不动）→ 最多试 4 轮
     const rollBtn = page.locator('[data-testid="mono-roll"]');
@@ -264,9 +266,9 @@ async function segRail() {
         if (sawOtherTurn && mine) break;
       }
       await page.waitForTimeout(400);
-      railSl = await page.evaluate(() => Math.round(document.querySelector('[data-testid="mono-rail"]')?.scrollLeft ?? 0));
+      railSl = await page.evaluate(() => document.querySelectorAll('[data-testid="mono-seat"]').length);
     }
-    t('rail: AI 一轮走完后座位栏已跟随滚到右侧', rolled > 0 && railSl > 0, `rolled=${rolled} scrollLeft=${railSl}`);
+    t('rail: AI 一轮走完后座位仍在四角', rolled > 0 && railSl === 8, `rolled=${rolled} seats=${railSl}`);
     await shot(page, 'mono-rail-9p-follow');
     t('rail: 页面零报错', pageErrors.length === 0, pageErrors.slice(0, 3).join('|'));
   } finally { await browser.close(); }
@@ -284,9 +286,9 @@ async function segShort() {
     const roll = await page.evaluate(() => { const r = document.querySelector('[data-testid="mono-roll"]'); if (!r) return null; const b = r.getBoundingClientRect(); return { top: Math.round(b.top), bottom: Math.round(b.bottom) }; });
     t('short: 掷骰钮一屏可见', !!roll && roll.bottom <= 667 && roll.top > 0, JSON.stringify(roll));
     await shot(page, 'mono-short-667');
-    await page.locator('[data-testid="mono-chat-toggle"]').click();
+    await page.locator('[data-testid="mono-chat-toggle"]').click({ force: true });
     await page.waitForTimeout(250);
-    t('short: 点开关可展开聊天', (await page.locator('[data-testid="mono-drawer-log"]').count()) === 1);
+    t('short: 点开关可展开聊天（右侧抽屉）', (await page.locator('[data-testid="mono-drawer-log"]').count()) === 1);
     t('short: 页面零报错', pageErrors.length === 0, pageErrors.slice(0, 3).join('|'));
   } finally { await browser.close(); }
 }

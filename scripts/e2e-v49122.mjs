@@ -87,7 +87,7 @@ try {
   t('token: 没有头像的人显示名字首字', /^[(你)|拆|赌|算|包|谨|手|地]$/.test((await tokens.first().innerText()).trim()), await tokens.first().innerText());
 
   // ---- ③ 对手栏 / 我的面板：无边框 ----
-  const railBorder = await page.evaluate(() => [...document.querySelectorAll('[data-testid="mono-rail"] > div')].map((el) => getComputedStyle(el).borderTopWidth));
+  const railBorder = await page.evaluate(() => [...document.querySelectorAll('[data-testid="mono-seat"]')].map((el) => getComputedStyle(el).borderTopWidth));
   t('rail: 对手栏没有边框盒子', railBorder.length === 3 && railBorder.every((b) => b === '0px'), railBorder.join(','));
   const meBorder = await page.locator('[data-testid="mono-me"]').evaluate((el) => getComputedStyle(el).borderTopWidth);
   t('me: 我的面板没有边框', meBorder === '0px', meBorder);

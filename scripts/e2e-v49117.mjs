@@ -147,7 +147,10 @@ async function segMonoLocal() {
     t('monolocal: 起点格在', (await page.locator('[data-testid="mono-tile-0"]').count()) > 0);
     t('monolocal: 中央事件区在', (await page.locator('[data-testid="mono-last-event"]').count()) > 0);
     t('monolocal: 四人桌=四角座位+我居中（我的钱面板）', (await page.locator('text=你').first()) != null && setup.length > 0);
-    t('monolocal: 聊天抽屉在', (await page.locator('[data-testid="mono-drawer-log"]').count()) > 0);
+    // v4.9.124 聊天改为右下角信息按钮 + 右侧抽屉：点按钮才展开
+    await page.locator('[data-testid="mono-chat-toggle"]').click({ force: true });
+    await page.waitForTimeout(300);
+    t('monolocal: 聊天抽屉在（点右下角信息按钮展开）', (await page.locator('[data-testid="mono-drawer-log"]').count()) > 0);
     // 我掷骰（我的回合时按 mono-roll）
     let rolled = 0;
     for (let i = 0; i < 30 && rolled < 3; i++) {

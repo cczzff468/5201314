@@ -127,7 +127,7 @@ try {
     // v4.9.122 机主令：中央的黑金标题牌 / 资产排行 / 事件日志都删了，换可爱小城
     t('ui: 中央无标题牌和排行', (await page.locator('[data-testid="mono-rank"]').count()) === 0 && !(await page.locator('[data-testid="mono-center"]').innerText()).includes('大富翁'));
     t('ui: 中央有小城插画', (await page.locator('[data-testid="mono-center"] .mono-town svg').count()) === 1);
-    t('ui: 对手栏无边框盒子', await page.evaluate(() => [...document.querySelectorAll('[data-testid="mono-rail"] > div')].every((el) => getComputedStyle(el).borderTopWidth === '0px')));
+    t('ui: 对手栏无边框盒子', await page.evaluate(() => [...document.querySelectorAll('[data-testid="mono-seat"]')].every((el) => getComputedStyle(el).borderTopWidth === '0px')));
     await shot(page, 'board-start');
   }
 

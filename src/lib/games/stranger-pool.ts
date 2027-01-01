@@ -102,3 +102,14 @@ export function pickStrangersFor(kind: string | null | undefined, n: number, exc
   if (out.length < n) out.push(...pickStrangers(n - out.length, [...excludeNames, ...out.map((p) => p.name)], STRANGER_PROFILES));
   return out;
 }
+
+/** v4.9.124 机主令「头像跟随全局显示」：路人 AI 的纯色圆头像（与服务端 strangerAvatarFor 同款：
+ *  SVG data URI，无文字；颜色按名字哈希稳定固定）。单机 / 联机房拉 AI 时客户端直接用。 */
+const STRANGER_AVATAR_COLORS = ['#0e7490', '#c9564f', '#0f8a3d', '#b45309', '#7c3aed', '#be185d', '#0b6bcb', '#4d7c0f', '#9a3412', '#0f766e', '#a21caf', '#4338ca'];
+export function strangerAvatarFor(name: string): string {
+  let h = 0;
+  for (const ch of name || '?') h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  const color = STRANGER_AVATAR_COLORS[h % STRANGER_AVATAR_COLORS.length];
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96"><rect width="96" height="96" rx="48" fill="${color}"/></svg>`;
+  return `data:image/svg+xml,${encodeURIComponent(svg)}`;
+}

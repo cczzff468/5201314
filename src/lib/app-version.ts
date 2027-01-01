@@ -11,7 +11,7 @@
  */
 
 /** 当前最新版本（纯网页热更时与 APK versionName 可短暂不同步，下次重打 APK 对齐） */
-export const APP_VERSION = '4.9.123';
+export const APP_VERSION = '4.9.124';
 /** 版本号数字（与 android-shell versionCode 保持一致；覆盖安装要求只增不减；纯网页热更不动） */
 export const APP_VERSION_CODE = 125;
 
@@ -24,6 +24,17 @@ export interface AppReleaseNote {
 
 /** 版本历史（新→旧；设置 › APP 更新 页渲染，最新一条即当前版本） */
 export const APP_RELEASE_NOTES: AppReleaseNote[] = [
+  {
+    version: '4.9.124',
+    date: '2026-01-01',
+    items: [
+      '大富翁：对手头像移到棋盘四角，中央骰子区改白底、骰子居中',
+      '大富翁 / 飞行棋：牌桌聊天改为右下角「信息」按钮 + 从右侧滑出的抽屉面板',
+      '飞行棋：棋盘、骰盘、棋子美化；玩家卡片改为头像名字在左、停 / 飞 / 到 三行在右；联机房可邀请好友',
+      '所有对局里我的名字和头像跟随全局资料；AI 牌友说话按人设、记忆和牌局内容来，对局结果记入 AI 记忆',
+      '修复从游戏中心进入游戏后按返回回到主屏的问题：现在返回游戏中心',
+    ],
+  },
   {
     version: '4.9.123',
     date: '2026-01-01',

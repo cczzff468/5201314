@@ -2361,6 +2361,9 @@ interface UIState {
   phase: AppPhase;
   /** 最近使用过的 App（第三十七轮：切换器已删，仅供 AI 感知上报「最近用过」；最新在前） */
   recentApps: AppId[];
+  /** v4.9.124 机主令「游戏中心点进去有个游戏再返回，怎么返回的是主页面」：从游戏中心 switchToApp 进游戏时记下来源，
+   *  游戏里按返回 = 回游戏中心（而不是回主屏）；上滑回主屏 / 从主屏打开 App 都会清掉 */
+  returnTo: AppId | null;
   /** 【已废弃】多任务切换器开关——第三十七轮整件删除，恒 false（保留字段防外部读点报错） */
   switcherOpen: boolean;
   /** 锁屏是否激活（页面加载即锁定；锁定时覆盖全部交互） */
@@ -2419,6 +2422,7 @@ export const useUI = create<UIState>((set, get) => ({
   activeApp: null,
   phase: 'closed',
   recentApps: [],
+  returnTo: null,
   switcherOpen: false,
   locked: true,
   screenOff: false,
@@ -2458,6 +2462,7 @@ export const useUI = create<UIState>((set, get) => ({
       activeApp: id,
       phase: 'opening',
       switcherOpen: false,
+      returnTo: null, // 从主屏打开：没有「上一站」
       recentApps: [id, ...get().recentApps.filter((a) => a !== id)].slice(0, MAX_RECENT_APPS),
     });
     // Task 2 应用实时感知：机主在模拟器里打开 App → 事件进感知流（web-sim 源，与真机
@@ -2486,7 +2491,14 @@ export const useUI = create<UIState>((set, get) => ({
     if (attemptLeaveChat('back', { callActive: get().callActive, alarmRinging: get().alarmRinging })) return;
     // v4.5.0 虚拟返回栈：App 以任何途径关闭 → 该 App 贡献的全部虚拟层整组清掉
     pruneVirtualStack('app:' + get().activeApp);
-    set({ phase: 'closing' });
+    // v4.9.124 从游戏中心进来的游戏：返回 = 回游戏中心（不回主屏）
+    const back = get().returnTo;
+    if (back && back !== get().activeApp) {
+      set({ activeApp: back, phase: 'open', returnTo: null, recentApps: [back, ...get().recentApps.filter((a) => a !== back)].slice(0, MAX_RECENT_APPS) });
+      pushScreen('app:' + back, () => { useUI.getState().closeApp(); return true; }, 'app:' + back);
+      return;
+    }
+    set({ phase: 'closing', returnTo: null });
     window.setTimeout(() => {
       if (useUI.getState().phase === 'closing') set({ activeApp: null, phase: 'closed' });
     }, 380);
@@ -2503,7 +2515,7 @@ export const useUI = create<UIState>((set, get) => ({
     if (attemptLeaveChat('home', { callActive: get().callActive, alarmRinging: get().alarmRinging })) return;
     // v4.5.0 虚拟返回栈：上滑退主屏 = App 关闭，整组清（与 closeApp 同口径）
     if (get().activeApp) pruneVirtualStack('app:' + get().activeApp);
-    if (get().activeApp) set({ activeApp: null, phase: 'closed' });
+    if (get().activeApp) set({ activeApp: null, phase: 'closed', returnTo: null });
   },
   switchToApp: (id, by) => {
     if (get().locked) return;
@@ -2512,10 +2524,14 @@ export const useUI = create<UIState>((set, get) => ({
     if (blockWebAppOpen(id, by)) return; // v1.9.21：多任务切换/跨 App 跳转同样拦截冻结 App
     // v4.5.0 虚拟返回栈：切 App = 旧 App 整组清 + 新 App 这一层入栈
     if (get().activeApp && get().activeApp !== id) pruneVirtualStack('app:' + get().activeApp);
+    // v4.9.124 从游戏中心点进游戏 → 记下「上一站」，游戏里按返回回游戏中心；切到别的地方则清掉
+    const prev = get().activeApp;
+    const returnTo = id === 'gamehub' ? null : prev === 'gamehub' ? 'gamehub' : prev === id ? get().returnTo : null;
     set({
       activeApp: id,
       phase: 'open',
       switcherOpen: false,
+      returnTo,
       recentApps: [id, ...get().recentApps.filter((a) => a !== id)].slice(0, MAX_RECENT_APPS),
     });
     // Task 2 应用实时感知：跨 App 直达/多任务切换同样是「打开了一个 App」（web-sim 源）

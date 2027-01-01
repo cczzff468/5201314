@@ -102,8 +102,8 @@ async function segMonoLocal() {
     await page.waitForTimeout(1600);
     t('monolocal: 棋盘 40 格渲染', (await page.locator('[data-testid^="mono-tile-"]').count()) === 40);
     const rail = page.locator('[data-testid="mono-rail"]');
-    const railCards = await rail.locator(':scope > div').count();
-    t('monolocal: 对手横排 5 位（6 人桌）', railCards === 5, `cards=${railCards}`);
+    const railCards = await page.locator('[data-testid="mono-seat"]').count();
+    t('monolocal: 对手 5 位分到四角（6 人桌）', railCards === 5, `cards=${railCards}`);
     t('monolocal: 我的面板在', (await page.locator('[data-testid="mono-me"]').count()) === 1);
     // 棋盘放大：棋盘宽度 ≥ 视口宽 − 20（旧布局两侧各 66px 头像卡，棋盘只有 ~290px）
     const boardBox = await page.locator('[data-testid="mono-board"]').boundingBox();
@@ -118,13 +118,15 @@ async function segMonoLocal() {
     t('monolocal: 我的面板完整可见（底 ≤ 掷骰钮顶 ≤ 视口）', !!meBox && meBox.y + meBox.height <= rollTop && rollTop <= 874, `me.bottom=${meBox ? Math.round(meBox.y + meBox.height) : 'none'} roll.top=${rollTop}`);
     t('monolocal: 掷骰钮在视口内', actionsBottom > 0 && actionsBottom <= 874, `roll.bottom=${actionsBottom}`);
     await shot(page, 'mono-local-6p');
-    // 聊天抽屉可折叠
+    // v4.9.124 聊天改为右下角信息按钮 + 右侧抽屉：点按钮展开、点收起关闭
     const logBefore = (await page.locator('[data-testid="mono-drawer-log"]').count()) > 0;
-    await page.locator('[data-testid="mono-chat-toggle"]').click();
+    await page.locator('[data-testid="mono-chat-toggle"]').click({ force: true });
+    await page.waitForTimeout(250);
+    const logOpen = (await page.locator('[data-testid="mono-drawer-log"]').count()) > 0;
+    await page.locator('[data-testid="mono-chat-close"]').click();
     await page.waitForTimeout(250);
     const logAfter = (await page.locator('[data-testid="mono-drawer-log"]').count()) > 0;
-    t('monolocal: 聊天抽屉可折叠', logBefore && !logAfter);
-    await page.locator('[data-testid="mono-chat-toggle"]').click();
+    t('monolocal: 聊天抽屉可展开可收起', !logBefore && logOpen && !logAfter);
     await page.waitForTimeout(250);
     // 音效开关在顶栏
     t('monolocal: 音效开关在', (await page.locator('[data-testid="mono-sound"]').count()) === 1);
@@ -162,8 +164,8 @@ async function segMonoLocal() {
     await shot(page, 'mono-setup-custom');
     await page.locator('[data-testid="mono-match"]').click();
     await page.waitForTimeout(1600);
-    const railCards8 = await page.locator('[data-testid="mono-rail"]').locator(':scope > div').count();
-    t('monolocal: 9 人桌 → 8 位对手（横向滑动）', railCards8 === 8, `cards=${railCards8}`);
+    const railCards8 = await page.locator('[data-testid="mono-seat"]').count();
+    t('monolocal: 9 人桌 → 8 位对手（分到四角）', railCards8 === 8, `cards=${railCards8}`);
     await shot(page, 'mono-local-9p');
     t('monolocal: 页面零报错', pageErrors.length === 0, pageErrors.slice(0, 3).join('|'));
   } finally {
@@ -194,7 +196,7 @@ async function segMonoOnline() {
     let tiles = 0;
     for (let i = 0; i < 24 && tiles === 0; i++) { await page.waitForTimeout(1000); tiles = await page.locator('[data-testid^="mono-tile-"]').count().catch(() => 0); }
     t('monoonline: 15s 兜底成局（棋盘 40 格）', tiles === 40, `tiles=${tiles}`);
-    const railCards = await page.locator('[data-testid="mono-rail"]').locator(':scope > div').count();
+    const railCards = await page.locator('[data-testid="mono-seat"]').count();
     t('monoonline: 选 5 人 → 4 位对手上桌', railCards === 4, `cards=${railCards}`);
     await shot(page, 'mono-online-5p');
     // 房态接口确认人数

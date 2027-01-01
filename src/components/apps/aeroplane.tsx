@@ -1,5 +1,5 @@
 /**
- * 飞行棋 App（v4.9.123 机主令「再添加一个飞行棋游戏，界面要按我发给你的来」）
+ * 飞行棋 App（v4.9.123 机主令「再添加一个飞行棋游戏，界面要按我发给你的来」；v4.9.124 美化 + 右侧聊天抽屉 + 好友邀请 + AI 人设记忆）
  *
  * 界面照参考图：夜空深蓝背景 + 云 / 月亮 / 星星；四角停机坪（2×2 机位）配玩家卡片；
  * 十字形彩色航路（宽车道 + 航道 + 深色飞行航线带箭头）；中央四色风车终点；底部黄色骰盘。
@@ -11,19 +11,21 @@ import { useSettings, useUI } from '@/lib/ios/store';
 import { recordGameResult } from '@/lib/games/records';
 import { gameSoundAllOn } from '@/lib/games/records';
 import { sndConfetti, sndThud, sndWcFlip, sndWcScore, hapticCard, hapticWin } from '@/lib/games/game-audio';
-import type { ContactRecord } from '@/lib/contacts';
+import { avatarFor, displayNameOf, type ContactRecord } from '@/lib/contacts';
 import { listContacts } from '@/lib/ios/contacts-store';
 import { matchSizeMax } from '@/lib/games/game-kinds';
-import { pickStrangersFor, type StrangerProfile } from '@/lib/games/stranger-pool';
-import { readGameAiFast, writeGameAiFast } from '@/lib/games/game-ai';
+import { pickStrangersFor, strangerAvatarFor, type StrangerProfile } from '@/lib/games/stranger-pool';
+import { gameAiChatReply, gameMemoryWrite, readGameAiFast, writeGameAiFast, type GameAiMemberLite } from '@/lib/games/game-ai';
+import { soupAiReady } from '@/lib/games/turtlesoup';
 import { ConfettiBurst } from './confetti-burst';
 import { GameMatchOverlay } from './game-match-overlay';
 import { MatchSizePicker, useMatchSize } from './match-size-picker';
+import { GameSideChat, SIDE_CHAT_CSS, type SideChatLine } from './game-side-chat';
 import { useOnline } from '@/lib/online/store';
 import { onlineApi } from '@/lib/online/api';
 import type { GameRoomView } from '@/lib/online/types';
 import {
-  AP_COLOR_NAMES, AP_ENTRANCE, AP_GOAL, AP_PHASE_SECONDS, AP_TRACK, apAbs, apFinished, apInit, apLeave, apMove, apNameResolver,
+  AP_COLOR_NAMES, AP_ENTRANCE, AP_GOAL, AP_PHASE_SECONDS, AP_TRACK, apAbs, apFinished, apInit, apMove, apNameResolver,
   apPickMove, apRanking, apRoll, apTrackColor, apWinner, type ApState,
 } from '@/lib/games/aeroplane-core';
 
@@ -107,19 +109,31 @@ function SkyBg() {
   );
 }
 
-// ===================== 骰子 =====================
+// ===================== 骰子（v4.9.124 美化：立体白骰 + 高光 + 投影） =====================
 const PIP: Record<number, Array<[number, number]>> = {
-  1: [[50, 50]], 2: [[26, 26], [74, 74]], 3: [[26, 26], [50, 50], [74, 74]], 4: [[26, 26], [74, 26], [26, 74], [74, 74]],
-  5: [[26, 26], [74, 26], [50, 50], [26, 74], [74, 74]], 6: [[26, 26], [74, 26], [26, 50], [74, 50], [26, 74], [74, 74]],
+  1: [[50, 50]], 2: [[27, 27], [73, 73]], 3: [[27, 27], [50, 50], [73, 73]], 4: [[27, 27], [73, 27], [27, 73], [73, 73]],
+  5: [[27, 27], [73, 27], [50, 50], [27, 73], [73, 73]], 6: [[27, 27], [73, 27], [27, 50], [73, 50], [27, 73], [73, 73]],
 };
 function DieFace({ n, size, rolling }: { n: number | null; size: number; rolling?: boolean }) {
   const v = n ?? 1;
+  const id = useMemo(() => `dg${Math.random().toString(36).slice(2, 8)}`, []);
   return (
     <svg width={size} height={size} viewBox="0 0 100 100" className={rolling ? 'ap-rolling' : ''} data-testid="ap-die">
-      <rect x="6" y="10" width="88" height="84" rx="22" fill="rgba(0,0,0,0.18)" />
-      <rect x="4" y="4" width="92" height="88" rx="22" fill="#FFFFFF" />
-      <rect x="4" y="4" width="92" height="44" rx="22" fill="#F4F7FF" />
-      {PIP[v].map(([x, y], i) => <circle key={i} cx={x} cy={y} r="9" fill={v === 6 || v === 1 ? '#2A6FD6' : '#33405C'} />)}
+      <defs>
+        <linearGradient id={`${id}-t`} x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#FFFFFF" /><stop offset="1" stopColor="#EEF3FC" /></linearGradient>
+        <radialGradient id={`${id}-p`} cx="0.35" cy="0.3" r="0.8"><stop offset="0" stopColor="#5B8DEF" /><stop offset="1" stopColor="#1E3E92" /></radialGradient>
+      </defs>
+      <ellipse cx="50" cy="94" rx="36" ry="7" fill="rgba(0,0,0,0.22)" />
+      <rect x="8" y="12" width="84" height="80" rx="24" fill="#B9C6E6" />
+      <rect x="6" y="6" width="88" height="82" rx="24" fill={`url(#${id}-t)`} stroke="#D5DEF2" strokeWidth="2" />
+      <rect x="14" y="12" width="72" height="30" rx="14" fill="#FFFFFF" opacity="0.9" />
+      {PIP[v].map(([x, y], i) => (
+        <g key={i}>
+          <circle cx={x} cy={y + 1.5} r="9.5" fill="rgba(0,0,0,0.12)" />
+          <circle cx={x} cy={y} r="9" fill={`url(#${id}-p)`} />
+          <circle cx={x - 2.5} cy={y - 3} r="2.4" fill="#FFFFFF" opacity="0.75" />
+        </g>
+      ))}
     </svg>
   );
 }
@@ -127,21 +141,36 @@ function DieFace({ n, size, rolling }: { n: number | null; size: number; rolling
 // ===================== 棋盘 =====================
 interface ApSeat { key: string; name: string; avatar: string | null; color: number; isMe: boolean; isAi: boolean; out: boolean }
 
-function PlaneToken({ x, y, seat, size = 0.62, dim }: { x: number; y: number; seat: ApSeat; size?: number; dim?: boolean }) {
+/** 小飞机剪影（朝上），以 (0,0) 为中心、高约 0.7 */
+const PLANE_PATH = 'M0,-0.36 C0.05,-0.36 0.09,-0.3 0.1,-0.2 L0.12,-0.04 L0.42,0.16 L0.42,0.27 L0.12,0.18 L0.1,0.3 L0.2,0.38 L0.2,0.45 L0,0.4 L-0.2,0.45 L-0.2,0.38 L-0.1,0.3 L-0.12,0.18 L-0.42,0.27 L-0.42,0.16 L-0.12,-0.04 L-0.1,-0.2 C-0.09,-0.3 -0.05,-0.36 0,-0.36 Z';
+
+/** 飞机棋子（v4.9.124 美化）：投影 + 座位色外环 + 白色细环 + 头像圆 + 右下角小飞机标 */
+function PlaneToken({ x, y, seat, size = 0.66, dim, rotating }: { x: number; y: number; seat: ApSeat; size?: number; dim?: boolean; rotating?: boolean }) {
   const c = AP_COLORS[seat.color] ?? AP_COLORS[0];
   const id = useMemo(() => `apc${Math.random().toString(36).slice(2, 8)}`, []);
   return (
     <g transform={`translate(${x} ${y})`} opacity={dim ? 0.45 : 1}>
-      <circle r={size + 0.1} fill={c.hex} stroke="#fff" strokeWidth="0.12" />
+      <ellipse cx="0.08" cy={size * 0.9} rx={size * 0.8} ry={size * 0.3} fill="rgba(0,0,0,0.28)" />
+      <circle r={size + 0.14} fill={c.hex} />
+      <circle r={size + 0.14} fill="url(#ap-token-shine)" />
+      <circle r={size + 0.04} fill="#FFFFFF" />
       {seat.avatar ? (
         <>
-          <clipPath id={id}><circle r={size - 0.02} /></clipPath>
+          <clipPath id={id}><circle r={size - 0.03} /></clipPath>
+          <circle r={size - 0.03} fill="#E8EEF9" />
           <image href={seat.avatar} x={-size} y={-size} width={size * 2} height={size * 2} preserveAspectRatio="xMidYMid slice" clipPath={`url(#${id})`} />
         </>
       ) : (
-        <circle r={size - 0.02} fill="#fff" />
+        <>
+          <circle r={size - 0.03} fill="#FFFFFF" />
+          <path d={PLANE_PATH} fill={c.deep} transform={`scale(${size * 1.3}) ${rotating ? 'rotate(45)' : ''}`} />
+        </>
       )}
-      {!seat.avatar && <path d="M0,-0.36 L0.34,0.3 L0,0.16 L-0.34,0.3 Z" fill={c.deep} />}
+      {/* 右下角小飞机标：一眼看出这是飞机棋子 */}
+      <g transform={`translate(${size * 0.78} ${size * 0.78})`}>
+        <circle r="0.22" fill="#fff" />
+        <path d={PLANE_PATH} fill={c.deep} transform="scale(0.42) rotate(45)" />
+      </g>
     </g>
   );
 }
@@ -172,98 +201,123 @@ function ApBoard({ st, seats, myKey, myTurnMovable, onPick, walk, highlight }: {
   const hl = st.lastMove && highlight === st.lastMove.seq ? st.lastMove : null;
   const hlXY = hl && hl.to >= 0 ? planeXY(st.players[hl.player]?.color ?? 0, hl.planes[0], hl.to) : null;
   const turnColor = st.players[st.turnRowId]?.color ?? 0;
+  const cellRect = (s: Shape, inset: number): Extract<Shape, { t: 'r' }> => { const r = s as Extract<Shape, { t: 'r' }>; return { t: 'r', x: r.x + inset, y: r.y + inset, w: r.w - inset * 2, h: r.h - inset * 2 }; };
 
   return (
-    <svg viewBox="-0.3 -0.3 17.6 17.6" className="block" style={{ height: '100%', width: 'auto', maxWidth: '100%' }} data-testid="ap-board" role="img" aria-label="飞行棋棋盘">
+    <svg viewBox="-0.4 -0.4 17.8 17.8" className="block" style={{ height: '100%', width: 'auto', maxWidth: '100%' }} data-testid="ap-board" role="img" aria-label="飞行棋棋盘">
       <defs>
         <filter id="ap-glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="0.25" result="b" /><feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge></filter>
+        <filter id="ap-shadow" x="-10%" y="-10%" width="120%" height="120%"><feDropShadow dx="0" dy="0.12" stdDeviation="0.12" floodColor="#0B1B45" floodOpacity="0.45" /></filter>
+        <filter id="ap-soft" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="0.08" stdDeviation="0.1" floodColor="#0B1B45" floodOpacity="0.5" /></filter>
+        <radialGradient id="ap-token-shine" cx="0.35" cy="0.3" r="0.8"><stop offset="0" stopColor="#fff" stopOpacity="0.45" /><stop offset="0.6" stopColor="#fff" stopOpacity="0" /></radialGradient>
+        <linearGradient id="ap-pin" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#fff" stopOpacity="0.25" /><stop offset="1" stopColor="#000" stopOpacity="0.12" /></linearGradient>
       </defs>
+      {/* 棋盘底板：一圈淡淡的深蓝圆角板，让彩色格子浮起来 */}
+      <rect x="0.05" y="0.05" width="16.9" height="16.9" rx="1.1" fill="#10254F" opacity="0.35" />
       {/* 四角停机坪 */}
       {BASE_ORIGIN.map(([bx, by], c) => (
-        <g key={c}>
-          <rect x={bx + 0.15} y={by + 0.15} width="3.7" height="3.7" rx="0.75" fill={AP_COLORS[c].hex} stroke="#fff" strokeWidth="0.14" opacity={seats.some((s) => s.color === c) ? 1 : 0.35} />
-          {SLOT_OFF.map(([sx, sy], i) => <circle key={i} cx={bx + sx} cy={by + sy} r="0.78" fill="#FFFFFF" opacity="0.92" />)}
+        <g key={c} filter="url(#ap-soft)">
+          <rect x={bx + 0.15} y={by + 0.15} width="3.7" height="3.7" rx="0.8" fill={AP_COLORS[c].hex} stroke="#fff" strokeWidth="0.16" opacity={seats.some((s) => s.color === c) ? 1 : 0.35} />
+          <rect x={bx + 0.45} y={by + 0.45} width="3.1" height="3.1" rx="0.6" fill="#fff" opacity="0.14" />
+          {SLOT_OFF.map(([sx, sy], i) => (
+            <g key={i}>
+              <circle cx={bx + sx} cy={by + sy + 0.06} r="0.82" fill="rgba(0,0,0,0.18)" />
+              <circle cx={bx + sx} cy={by + sy} r="0.78" fill="#FFFFFF" />
+              <circle cx={bx + sx} cy={by + sy} r="0.5" fill="#F1F5FD" />
+            </g>
+          ))}
         </g>
       ))}
-      {/* 航路 52 格 */}
-      {TRACK_SHAPES.map((s, i) => {
-        const col = AP_COLORS[apTrackColor(i)].hex;
-        const isStart = i % 13 === 0;
-        const isFly = i % 13 === 3;
-        const el = s.t === 'r'
-          ? <rect x={s.x + 0.07} y={s.y + 0.07} width={s.w - 0.14} height={s.h - 0.14} rx="0.26" fill={col} />
-          : <polygon points={s.pts.map((p) => p.join(',')).join(' ')} fill={col} stroke={col} strokeWidth="0.12" strokeLinejoin="round" />;
-        const [cx, cy] = shapeCenter(s);
-        return (
-          <g key={i} data-testid="ap-cell">
-            {el}
-            {isStart && <path d={`M${cx - 0.22},${cy + 0.2} L${cx},${cy - 0.28} L${cx + 0.22},${cy + 0.2} L${cx},${cy + 0.08} Z`} fill="#fff" opacity="0.9" />}
-            {isFly && <circle cx={cx} cy={cy} r="0.13" fill="#fff" opacity="0.85" />}
-          </g>
-        );
-      })}
-      {/* 终点航道 ×4 */}
-      {[0, 1, 2, 3].map((c) => Array.from({ length: 6 }, (_, j) => {
-        const s = runwayCell(c, j) as Extract<Shape, { t: 'r' }>;
-        return <rect key={`${c}-${j}`} x={s.x + 0.06} y={s.y + 0.06} width={s.w - 0.12} height={s.h - 0.12} rx="0.18" fill={AP_COLORS[c].hex} opacity={0.95} />;
-      }))}
-      {/* 飞行航线带（深色 + 箭头） */}
+      {/* 航路 52 格（投影 + 顶部高光） */}
+      <g filter="url(#ap-shadow)">
+        {TRACK_SHAPES.map((s, i) => {
+          const col = AP_COLORS[apTrackColor(i)].hex;
+          const isStart = i % 13 === 0;
+          const isFly = i % 13 === 3;
+          const [cx, cy] = shapeCenter(s);
+          return (
+            <g key={i} data-testid="ap-cell">
+              {s.t === 'r'
+                ? (<>
+                    <rect x={s.x + 0.07} y={s.y + 0.07} width={s.w - 0.14} height={s.h - 0.14} rx="0.28" fill={col} />
+                    {(() => { const h = shapeCenter(s)[1] > 8.5 ? [s.y + 0.1, 0.22] : [s.y + 0.1, 0.22]; void h; return null; })()}
+                    <rect x={s.x + 0.1} y={s.y + 0.1} width={s.w - 0.2} height={(s.h - 0.2) * 0.38} rx="0.2" fill="#fff" opacity="0.22" />
+                  </>)
+                : <polygon points={s.pts.map((p) => p.join(',')).join(' ')} fill={col} stroke={col} strokeWidth="0.14" strokeLinejoin="round" />}
+              {isStart && <g transform={`translate(${cx} ${cy})`}><circle r="0.34" fill="#fff" opacity="0.9" /><path d={PLANE_PATH} fill={AP_COLORS[apTrackColor(i)].deep} transform="scale(0.62)" /></g>}
+              {isFly && <circle cx={cx} cy={cy} r="0.13" fill="#fff" opacity="0.9" />}
+            </g>
+          );
+        })}
+      </g>
+      {/* 终点航道 ×4（带白色虚线中线，像跑道） */}
+      {[0, 1, 2, 3].map((c) => (
+        <g key={c} filter="url(#ap-soft)">
+          {Array.from({ length: 6 }, (_, j) => {
+            const s = runwayCell(c, j) as Extract<Shape, { t: 'r' }>;
+            return <rect key={j} x={s.x + 0.06} y={s.y + 0.06} width={s.w - 0.12} height={s.h - 0.12} rx="0.2" fill={AP_COLORS[c].hex} />;
+          })}
+          {(() => { const a = runwayCell(c, 0) as Extract<Shape, { t: 'r' }>; const b = runwayCell(c, 5) as Extract<Shape, { t: 'r' }>; const [x1, y1] = shapeCenter(a); const [x2, y2] = shapeCenter(b); return <line x1={x1} y1={y1} x2={x2} y2={y2} stroke="#fff" strokeWidth="0.08" strokeDasharray="0.18 0.2" strokeLinecap="round" opacity="0.85" />; })()}
+        </g>
+      ))}
+      {/* 飞行航线带（深色圆角 + 彩色箭头） */}
       {STRIPS.map((s, i) => {
         const chev = (cx: number, cy: number) => {
           const p = s.dir === 'r' ? `M${cx - 0.14},${cy - 0.2} L${cx + 0.1},${cy} L${cx - 0.14},${cy + 0.2}` : s.dir === 'l' ? `M${cx + 0.14},${cy - 0.2} L${cx - 0.1},${cy} L${cx + 0.14},${cy + 0.2}` : s.dir === 'd' ? `M${cx - 0.2},${cy - 0.14} L${cx},${cy + 0.1} L${cx + 0.2},${cy - 0.14}` : `M${cx - 0.2},${cy + 0.14} L${cx},${cy - 0.1} L${cx + 0.2},${cy + 0.14}`;
-          return <path key={`${i}-${cx}-${cy}`} d={p} fill="none" stroke={AP_COLORS[s.color].hex} strokeWidth="0.14" strokeLinecap="round" strokeLinejoin="round" />;
+          return <path key={`${i}-${cx}-${cy}`} d={p} fill="none" stroke={AP_COLORS[s.color].hex} strokeWidth="0.15" strokeLinecap="round" strokeLinejoin="round" />;
         };
         const cx = s.x + s.w / 2, cy = s.y + s.h / 2;
         return (
-          <g key={i}>
-            <rect x={s.x} y={s.y} width={s.w} height={s.h} rx="0.3" fill="#10254F" />
-            {[0, 1, 2].map((k) => { const off = (k - 1) * (s.dir === 'r' || s.dir === 'l' ? 0.55 : 0.55); return chev(s.dir === 'r' || s.dir === 'l' ? cx + off : cx, s.dir === 'r' || s.dir === 'l' ? cy : cy + off); })}
+          <g key={i} filter="url(#ap-soft)">
+            <rect x={s.x} y={s.y} width={s.w} height={s.h} rx="0.34" fill="#0E2350" stroke="#FFFFFF" strokeOpacity="0.14" strokeWidth="0.08" />
+            {[0, 1, 2].map((k) => { const off = (k - 1) * 0.55; return chev(s.dir === 'r' || s.dir === 'l' ? cx + off : cx, s.dir === 'r' || s.dir === 'l' ? cy : cy + off); })}
           </g>
         );
       })}
-      {/* 中央风车终点 */}
-      <g>
-        <rect x="7" y="7" width="3" height="3" rx="0.35" fill="#10254F" />
+      {/* 中央风车终点（四色三角 + 高光 + 白色飞机） */}
+      <g filter="url(#ap-soft)">
+        <rect x="6.92" y="6.92" width="3.16" height="3.16" rx="0.4" fill="#10254F" stroke="#fff" strokeOpacity="0.25" strokeWidth="0.1" />
         <polygon points="7,7 10,7 8.5,8.5" fill={AP_COLORS[1].hex} />
         <polygon points="10,7 10,10 8.5,8.5" fill={AP_COLORS[2].hex} />
         <polygon points="10,10 7,10 8.5,8.5" fill={AP_COLORS[3].hex} />
         <polygon points="7,10 7,7 8.5,8.5" fill={AP_COLORS[0].hex} />
-        <circle cx="8.5" cy="8.5" r="0.42" fill="#fff" opacity="0.92" />
-        <path d="M8.5,8.1 L8.95,8.9 L8.5,8.72 L8.05,8.9 Z" fill="#2A6FD6" />
+        <rect x="7" y="7" width="3" height="3" fill="url(#ap-pin)" />
+        <circle cx="8.5" cy="8.5" r="0.5" fill="#fff" />
+        <path d={PLANE_PATH} fill="#2A6FD6" transform="translate(8.5 8.5) scale(0.9)" />
       </g>
       {/* 落点高亮 */}
-      {hlXY && <circle cx={hlXY[0]} cy={hlXY[1]} r="0.95" fill="none" stroke="#fff" strokeWidth="0.16" opacity="0.85" filter="url(#ap-glow)" className="ap-pulse" />}
+      {hlXY && <circle cx={hlXY[0]} cy={hlXY[1]} r="1" fill="none" stroke="#fff" strokeWidth="0.18" opacity="0.9" filter="url(#ap-glow)" className="ap-pulse" />}
       {/* 到达终点的飞机：中央按颜色标数量 */}
       {[0, 1, 2, 3].map((c) => {
         const seat = seats.find((s) => s.color === c);
         const n = seat ? apFinished(st as ApState, seat.key) : 0;
         if (!n) return null;
-        const pos = [[7.55, 7.55], [9.45, 7.55], [9.45, 9.45], [7.55, 9.45]][c];
-        return <g key={c}><circle cx={pos[0]} cy={pos[1]} r="0.36" fill={AP_COLORS[c].hex} stroke="#fff" strokeWidth="0.1" /><text x={pos[0]} y={pos[1] + 0.14} fontSize="0.46" fontWeight="900" textAnchor="middle" fill="#fff">{n}</text></g>;
+        const pos = [[7.42, 7.42], [9.58, 7.42], [9.58, 9.58], [7.42, 9.58]][c];
+        return <g key={c}><circle cx={pos[0]} cy={pos[1]} r="0.36" fill={AP_COLORS[c].hex} stroke="#fff" strokeWidth="0.1" /><text x={pos[0]} y={pos[1] + 0.15} fontSize="0.46" fontWeight="900" textAnchor="middle" fill="#fff">{n}</text></g>;
       })}
       {/* 飞机 */}
       {groups.map((g) => {
         const n = g.planes.length;
-        const mine = g.planes.some((p) => p.seat.key === myKey);
         return (
           <g key={g.key}>
             {g.planes.map((p, k) => {
-              const off = n > 1 ? (k - (n - 1) / 2) * 0.28 : 0;
+              const off = n > 1 ? (k - (n - 1) / 2) * 0.3 : 0;
               const can = legalSet.has(`${p.seat.key}:${p.i}`);
               return (
                 <g key={`${p.seat.key}-${p.i}`}>
-                  {can && <circle cx={g.x} cy={g.y} r="0.95" fill={AP_COLORS[p.seat.color].hex} opacity="0.35" className="ap-pulse" />}
-                  <PlaneToken x={g.x + off} y={g.y - Math.abs(off) * 0.4} seat={p.seat} size={n > 2 ? 0.5 : n > 1 ? 0.56 : 0.66} dim={p.seat.out} />
-                  {can && <circle cx={g.x} cy={g.y} r="1.05" fill="transparent" className="cursor-pointer" onClick={() => onPick(p.i)} data-testid={`ap-pick-${p.i}`}><title>移动这架飞机</title></circle>}
+                  {can && <circle cx={g.x} cy={g.y} r="1.02" fill={AP_COLORS[p.seat.color].hex} opacity="0.35" className="ap-pulse" />}
+                  {can && <circle cx={g.x} cy={g.y} r="1.02" fill="none" stroke="#fff" strokeWidth="0.14" className="ap-pulse" />}
+                  <PlaneToken x={g.x + off} y={g.y - Math.abs(off) * 0.4} seat={p.seat} size={n > 2 ? 0.5 : n > 1 ? 0.56 : 0.68} dim={p.seat.out} />
+                  {can && <circle cx={g.x} cy={g.y} r="1.1" fill="transparent" className="cursor-pointer" onClick={() => onPick(p.i)} data-testid={`ap-pick-${p.i}`}><title>移动这架飞机</title></circle>}
                 </g>
               );
             })}
-            {n > 1 && g.planes[0].pos >= 0 && <g transform={`translate(${g.x + 0.55} ${g.y - 0.6})`}><circle r="0.3" fill="#fff" stroke={AP_COLORS[g.planes[0].seat.color].deep} strokeWidth="0.08" /><text y="0.14" fontSize="0.42" fontWeight="900" textAnchor="middle" fill={AP_COLORS[g.planes[0].seat.color].deep}>×{n}</text></g>}
+            {n > 1 && g.planes[0].pos >= 0 && <g transform={`translate(${g.x + 0.62} ${g.y - 0.68})`}><circle r="0.32" fill="#fff" stroke={AP_COLORS[g.planes[0].seat.color].deep} strokeWidth="0.1" /><text y="0.15" fontSize="0.44" fontWeight="900" textAnchor="middle" fill={AP_COLORS[g.planes[0].seat.color].deep}>×{n}</text></g>}
           </g>
         );
       })}
-      {/* 当前行动方：起飞点旁的风车角标呼吸 */}
-      <circle cx={BASE_ORIGIN[turnColor][0] + 2} cy={BASE_ORIGIN[turnColor][1] + 2} r="0.3" fill="#fff" className="ap-pulse" opacity="0.9" />
+      {/* 当前行动方：停机坪角标呼吸 */}
+      <circle cx={BASE_ORIGIN[turnColor][0] + 2} cy={BASE_ORIGIN[turnColor][1] + 2} r="0.18" fill="#fff" className="ap-pulse" opacity="0.9" />
     </svg>
   );
 }
@@ -274,8 +328,6 @@ function useApWalk(st: ApStateLike | null, fast: boolean): { walk: Record<string
   const [walk, setWalk] = useState<Record<string, number>>({});
   const [highlight, setHighlight] = useState(0);
   const seen = useRef(0);
-  // 定时器放 ref：同一步走子的中途若来了一次房态刷新（lastMove 换了对象引用但 seq 不变），
-  // 不能把动画掐断——否则棋子会永远停在半路
   const timers = useRef<number[]>([]);
   useEffect(() => {
     const mv = st?.lastMove;
@@ -304,28 +356,33 @@ function useApWalk(st: ApStateLike | null, fast: boolean): { walk: Record<string
   return { walk, highlight };
 }
 
-// ===================== 玩家卡片（四角，参考图：头像 + 名字 + 三个数字） =====================
-function PlayerCard({ seat, st, side }: { seat: ApSeat; st: ApStateLike; side: 'tl' | 'tr' | 'bl' | 'br' }) {
+// ===================== 玩家卡片（v4.9.124 机主令：头像 + 名字在左，停 / 飞 / 到 三行在右；头像名字跟随全局） =====================
+interface ApTalk { text: string; at: number }
+function PlayerCard({ seat, st, talk, now, align }: { seat: ApSeat; st: ApStateLike; talk?: ApTalk; now: number; align: 'l' | 'r' }) {
   const p = st.players[seat.key];
   const c = AP_COLORS[seat.color];
   const base = p ? p.planes.filter((x) => !x.done && x.pos < 0).length : 0;
   const out = p ? p.planes.filter((x) => !x.done && x.pos >= 0).length : 0;
   const done = p ? p.planes.filter((x) => x.done).length : 0;
   const isTurn = st.turnRowId === seat.key && !seat.out;
+  const showTalk = !!talk && now - talk.at < 6500;
   return (
-    <div className={`flex items-center gap-1.5 rounded-2xl px-1.5 py-1 ${isTurn ? 'bg-white ring-2 ring-[#F9CB3B]' : 'bg-[#0F2452]/60'} ${side.startsWith('t') ? 'self-start' : 'self-end'}`} data-testid="ap-card" style={{ minWidth: 0 }}>
-      <span className="relative grid h-9 w-9 shrink-0 place-items-center overflow-hidden rounded-xl" style={{ background: seat.out ? '#6B7280' : c.hex }}>
-        {isTurn && <span className="absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full bg-[#F9CB3B] ring-2 ring-white" />}
-        {seat.avatar ? <img src={seat.avatar} alt="" className="h-full w-full object-cover" /> : <Plane className="h-4 w-4 text-white" strokeWidth={2.4} />}
-      </span>
-      <span className="min-w-0">
-        <span className={`block max-w-[72px] truncate text-[10.5px] font-black leading-tight ${isTurn ? 'text-[#1E3E92]' : 'text-white'}`}>{seat.name}{seat.isMe ? '（你）' : ''}</span>
-        <span className="mt-[2px] flex items-center gap-1 text-[9.5px] font-black leading-none">
-          <span className={isTurn ? 'text-[#1E3E92]' : 'text-white/90'} title="基地里">停{base}</span>
-          <span style={{ color: isTurn ? c.deep : c.hex }} title="在外面">飞{out}</span>
-          <span className="text-[#D1A21A]" title="已到达">到{done}</span>
+    <div className={`relative flex items-center gap-2 rounded-2xl px-1.5 py-1.5 ${isTurn ? 'bg-white shadow-[0_4px_12px_rgba(0,0,0,0.25)]' : 'bg-[#0F2452]/70 ring-1 ring-white/12'}`} data-testid="ap-card" style={{ width: 122 }}>
+      {showTalk && (
+        <div className={`ap-bubble absolute top-[-30px] z-30 max-w-[150px] whitespace-nowrap rounded-xl px-2 py-[3px] text-[10px] font-black text-[#1E3E92] shadow-[0_2px_6px_rgba(0,0,0,0.3)] ${align === 'l' ? 'left-1 rounded-bl-[3px]' : 'right-1 rounded-br-[3px]'}`} style={{ background: '#fff' }}>{talk!.text.slice(0, 16)}</div>
+      )}
+      <div className="flex w-[42px] shrink-0 flex-col items-center">
+        <span className="relative grid h-9 w-9 place-items-center overflow-hidden rounded-xl" style={{ background: seat.out ? '#6B7280' : c.hex, boxShadow: isTurn ? `0 0 0 2px #fff, 0 0 0 4px ${c.hex}` : 'none' }}>
+          {seat.avatar ? <img src={seat.avatar} alt="" className="h-full w-full object-cover" /> : <Plane className="h-4 w-4 text-white" strokeWidth={2.4} />}
+          {isTurn && <span className="absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full bg-[#F9CB3B] ring-2 ring-white" />}
         </span>
-      </span>
+        <span className={`mt-[3px] w-full truncate text-center text-[9.5px] font-black leading-tight ${isTurn ? 'text-[#1E3E92]' : 'text-white'}`}>{seat.name}{seat.isMe ? '·我' : ''}</span>
+      </div>
+      <div className="flex min-w-0 flex-col gap-[2px] text-[10.5px] font-black leading-none">
+        <span style={{ color: isTurn ? '#1E3E92' : 'rgba(255,255,255,0.9)' }}>停{base}</span>
+        <span style={{ color: isTurn ? c.deep : c.hex }}>飞{out}</span>
+        <span className="text-[#F9CB3B]">到{done}</span>
+      </div>
     </div>
   );
 }
@@ -347,6 +404,9 @@ interface ApPlayProps {
   onPick: (plane: number) => void;
   round: number;
   toast?: string;
+  talks?: Record<string, ApTalk>;
+  /** 右下角信息按钮 + 右侧聊天抽屉 */
+  chat?: ReactNode;
 }
 
 function ApPlay(p: ApPlayProps) {
@@ -373,7 +433,7 @@ function ApPlay(p: ApPlayProps) {
   const pick = (plane: number): void => { if (!canMove || p.busy) return; hapticCard(); sndWcScore(gate); p.onPick(plane); };
   // 四角卡片：按颜色定位（绿左上 / 红右上 / 黄右下 / 蓝左下）
   const byColor = (c: number): ApSeat | null => seats.find((s) => s.color === c) ?? null;
-  const card = (c: number, side: 'tl' | 'tr' | 'bl' | 'br') => { const s = byColor(c); return s ? <PlayerCard seat={s} st={st} side={side} /> : <span className="w-[92px]" />; };
+  const card = (c: number, align: 'l' | 'r') => { const s = byColor(c); return s ? <PlayerCard seat={s} st={st} talk={p.talks?.[s.key]} now={now} align={align} /> : <span style={{ width: 118 }} />; };
   const myPlane = me ? st.players[me.key] : null;
   const hint = st.phase === 'over' ? '对局结束' : !myTurn ? `等 ${turnSeat?.name ?? ''} 行动…` : st.phase === 'move' ? '点棋盘上闪烁的飞机（或下面的按钮）移动' : myPlane && myPlane.planes.every((x) => x.done || x.pos < 0) ? '全部在基地——掷出 6 才能起飞' : '点骰盘掷骰';
 
@@ -394,7 +454,7 @@ function ApPlay(p: ApPlayProps) {
         ) : <span className="rounded-full border-2 border-white/25 bg-white/10 px-2.5 py-1 text-[11px] font-black text-white/60">等待</span>}
       </div>
 
-      {/* 回合横幅（参考图顶部「X方回合」） */}
+      {/* 回合横幅 */}
       <div className="relative flex shrink-0 flex-col items-center pb-0.5">
         <span className="rounded-full px-4 py-[3px] text-[13px] font-black shadow-[0_2px_6px_rgba(0,0,0,0.25)]" style={{ background: turnColor.hex, color: turnColor.ink }} data-testid="ap-turn-banner">{AP_COLOR_NAMES[turnSeat?.color ?? 0]}回合</span>
         <span className="mt-[2px] text-[9.5px] font-bold text-white/70">{st.phase === 'over' ? `${seats.find((s) => s.key === st.winner)?.name ?? ''} 获胜` : st.die ? `掷出 ${st.die}${st.die === 6 ? ' · 再掷一次' : ''} · 目标 ×4` : '掷 6 起飞 · 同色跳跃 · 虚线飞行 · 目标 ×4'}</span>
@@ -402,27 +462,27 @@ function ApPlay(p: ApPlayProps) {
 
       {/* 棋盘组：上排卡片 + 棋盘 + 下排（卡片 + 骰盘），整体居中，卡片贴着棋盘四角 */}
       <div className="relative mx-auto flex min-h-0 w-full max-w-[520px] flex-1 flex-col justify-center px-1.5">
-      <div className="relative flex shrink-0 items-end justify-between pb-0.5">{card(0, 'tl')}<span className="w-[132px]" />{card(1, 'tr')}</div>
-      {/* 棋盘 */}
-      <div className="relative mx-auto" style={{ height: 'min(100%, calc(100vw - 16px))', aspectRatio: '1 / 1' }}>
-        <ApBoard st={st} seats={seats} myKey={me?.key ?? null} myTurnMovable={canMove} onPick={pick} walk={walk} highlight={highlight} />
-      </div>
-      {/* 下排：卡片 + 骰盘 */}
-      <div className="relative flex shrink-0 items-start justify-between pt-0.5">
-        {card(3, 'bl')}
-        <button
-          type="button"
-          data-testid="ap-roll"
-          aria-label="掷骰"
-          disabled={!canRoll}
-          onClick={roll}
-          className={`relative mx-1 grid h-[68px] w-[132px] shrink-0 place-items-center rounded-[22px] shadow-[0_6px_0_#C99A1E,0_10px_18px_rgba(0,0,0,0.35)] transition active:translate-y-[3px] active:shadow-[0_3px_0_#C99A1E] disabled:active:translate-y-0 disabled:active:shadow-[0_6px_0_#C99A1E] ${canRoll ? '' : 'opacity-80'} ${st.phase === 'roll' && myTurn ? 'ap-tray-pulse' : ''}`}
-          style={{ background: 'linear-gradient(180deg, #FFE27A 0%, #F7C33B 100%)', boxShadow: 'inset 0 -6px 0 rgba(0,0,0,0.08), 0 6px 0 #C99A1E, 0 10px 18px rgba(0,0,0,0.35)' }}
-        >
-          <DieFace n={rolling ? null : st.die} size={50} rolling={rolling} />
-        </button>
-        {card(2, 'br')}
-      </div>
+        <div className="relative flex shrink-0 items-end justify-between pb-0.5">{card(0, 'l')}<span style={{ width: 132 }} />{card(1, 'r')}</div>
+        <div className="relative mx-auto" style={{ height: 'min(100%, calc(100vw - 16px))', aspectRatio: '1 / 1' }}>
+          <ApBoard st={st} seats={seats} myKey={me?.key ?? null} myTurnMovable={canMove} onPick={pick} walk={walk} highlight={highlight} />
+        </div>
+        <div className="relative flex shrink-0 items-start justify-between pt-0.5">
+          {card(3, 'l')}
+          {/* 骰盘（v4.9.124 美化：黄色托盘 + 内凹杯面 + 立体白骰） */}
+          <button
+            type="button"
+            data-testid="ap-roll"
+            aria-label="掷骰"
+            disabled={!canRoll}
+            onClick={roll}
+            className={`relative mx-1 grid h-[70px] w-[136px] shrink-0 place-items-center rounded-[24px] transition active:translate-y-[3px] disabled:active:translate-y-0 ${canRoll ? 'ap-tray-pulse' : 'opacity-80'}`}
+            style={{ background: 'linear-gradient(180deg, #FFE98F 0%, #F7C33B 60%, #E9AF25 100%)', boxShadow: 'inset 0 2px 0 rgba(255,255,255,0.55), 0 7px 0 #C08D12, 0 12px 20px rgba(0,0,0,0.35)', filter: 'drop-shadow(0 0 0 transparent)' }}
+          >
+            <span className="absolute inset-x-[12px] top-[10px] h-[46px] rounded-full" style={{ background: 'linear-gradient(180deg, rgba(0,0,0,0.22) 0%, rgba(0,0,0,0.06) 100%)', boxShadow: 'inset 0 3px 6px rgba(0,0,0,0.22), 0 1px 0 rgba(255,255,255,0.45)' }} />
+            <span className="relative ap-die-pop" key={`d${st.die ?? 'x'}`}><DieFace n={rolling ? null : st.die} size={52} rolling={rolling} /></span>
+          </button>
+          {card(2, 'r')}
+        </div>
       </div>
 
       {/* 日志条 */}
@@ -446,6 +506,7 @@ function ApPlay(p: ApPlayProps) {
         {!canMove && <p className="py-1 text-center text-[11px] font-bold text-white/65" data-testid="ap-hint">{hint}</p>}
         {p.toast && <Toast text={p.toast} />}
       </div>
+      {p.chat}
     </div>
   );
 }
@@ -463,11 +524,20 @@ const STRANGER_POOL: StrangerProfile[] = [
   { name: '塔台管制员', persona: '一板一眼，说话像发布指令', expressStyle: '简洁', occupation: '管制员' },
 ];
 
+/** 联系人 → AI 成员摘要（gameAiChatReply / gameMemoryWrite 用） */
+function contactMember(id: string, name: string, c: ContactRecord): GameAiMemberLite {
+  return { id, name, localCharId: c.id, snapshot: { persona: c.persona, background: c.background, expressStyle: c.expressStyle, occupation: c.occupation, gender: c.gender, age: c.age, region: c.region, relation: c.relation, nickname: c.nickname } };
+}
+function strangerMember(id: string, name: string, s: StrangerProfile): GameAiMemberLite {
+  return { id, name, localCharId: null, snapshot: { persona: s.persona, expressStyle: s.expressStyle, occupation: s.occupation } };
+}
+
 export default function AeroplaneApp() {
   const closeApp = useUI((s) => s.closeApp);
   const profile = useSettings((s) => s.profile);
   const [phase, setPhase] = useState<'setup' | 'play'>('setup');
   const [candidates, setCandidates] = useState<ContactRecord[]>([]);
+  const [picked, setPicked] = useState<string[]>([]);
   const [sound, setSound] = useState(true);
   const [toast, setToast] = useState('');
   const [matchSize, setMatchSize] = useMatchSize('aeroplane');
@@ -483,12 +553,18 @@ export default function AeroplaneApp() {
     void (async () => { try { const all = await listContacts(); setCandidates(all.filter((c) => c.kind === 'char').slice(0, 12)); } catch { /* 空 */ } })();
   }, [phase]);
   const toggleSound = useCallback(() => { setSound((v) => { const n = !v; try { localStorage.setItem('ap-sound', n ? '1' : '0'); } catch { /* 忽略 */ } return n; }); }, []);
+  const myName = profile.name?.trim() || '你';
 
   // ================= 联机 =================
   const gameRoom = useOnline((s) => s.gameRoom);
   const [roomBusy, setRoomBusy] = useState(false);
+  const [inviteSheet, setInviteSheet] = useState(false);
   const apRoom = gameRoom?.kind === 'aeroplane' ? gameRoom : null;
   const apView = (apRoom?.aeroplane ?? null) as ApState | null;
+  const apChatRaw = useOnline((s) => (apRoom ? s.msgs[`k:${apRoom.id}`] ?? null : null));
+  const apChat = apChatRaw ?? [];
+  const [talks, setTalks] = useState<Record<string, ApTalk>>({});
+  const [onlineChatInput, setOnlineChatInput] = useState('');
   useEffect(() => { if (matchState && gameRoom?.id && gameRoom.id !== matchState.before) setMatchState(null); }, [gameRoom?.id, matchState]);
   const roomAction = useCallback(async (act: string, payload: Record<string, unknown> = {}) => {
     if (!apRoom || roomBusy) return;
@@ -565,36 +641,90 @@ export default function AeroplaneApp() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [apRoom, apView, fast]);
 
-  // 联机记档（一次性）
+  // 聊天消息 → 卡片气泡
+  useEffect(() => {
+    if (!apRoom) return;
+    for (const m of apChat.slice(-8)) {
+      if (m.senderKind === 'ai' && m.senderId) setTalks((t) => (t[m.senderId]?.text === m.content ? t : { ...t, [m.senderId]: { text: m.content, at: Date.now() } }));
+    }
+  }, [apRoom, apChat]);
+
+  // v4.9.124 AI 按人设 / 记忆 / 牌局冒话（撞子、起飞、飞行等事件后；快进时少说）
+  const aiTalkRef = useRef('');
+  useEffect(() => {
+    if (!apRoom || apRoom.status !== 'playing' || !apView || !apView.lastEvent) return;
+    const myAi = apRoom.members.filter((m) => m.kind === 'ai' && m.mine);
+    if (myAi.length === 0) return;
+    const evKey = `${apRoom.id}:${apView.seq}`;
+    if (aiTalkRef.current === evKey) return;
+    aiTalkRef.current = evKey;
+    // 只在「有戏剧性」的事件上说话：撞子 / 飞行 / 起飞 / 到达 / 连三 6 / 被弹回
+    if (!/撞|飞|起飞|到达|连续三次|弹回/.test(apView.lastEvent)) return;
+    if (Math.random() > (fast ? 0.25 : 0.6)) return;
+    const ai = myAi[Math.floor(Math.random() * myAi.length)];
+    const member: GameAiMemberLite = { id: ai.id, name: ai.name, localCharId: ai.localCharId, snapshot: ai.snapshot };
+    void (async () => {
+      await sleep(fast ? 150 : 900 + Math.random() * 900);
+      const segs = await gameAiChatReply(member, {
+        gameName: '飞行棋',
+        gameContext: `飞行棋牌局最新事件：${apView.lastEvent}（我在基地 ${apView.players[ai.id]?.planes.filter((x) => !x.done && x.pos < 0).length ?? 0} 架、在外 ${apView.players[ai.id]?.planes.filter((x) => !x.done && x.pos >= 0).length ?? 0} 架、已到达 ${apFinished(apView, ai.id)} 架）`,
+        history: apChat.filter((m) => m.kind !== 'system' && m.senderKind !== 'system').slice(-16).map((m) => ({ name: m.senderName || '牌友', text: m.content, from: (m.senderKind === 'ai' ? 'ai' : m.senderKind === 'user' ? 'user' : 'system') as 'ai' | 'user' | 'system' })),
+        trigger: { name: '系统', text: apView.lastEvent, from: 'system' as const },
+        roster: apRoom.members.map((m) => `${m.name}（${m.kind === 'ai' ? 'AI机友' : '真人'}）`).join('、'),
+      }, { replyCount: 1 }).catch(() => [] as string[]);
+      if (segs.length > 0) {
+        const res = await onlineApi.gameChatSendAi(apRoom.id, ai.id, 'text', segs[0].slice(0, 40)).catch(() => null);
+        if (res) useOnline.getState().appendMsg(res.message);
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [apRoom, apView, fast]);
+
+  // 联机记档 + 记入记忆（一次性）
   const onlineRecordedRef = useRef<string | null>(null);
   useEffect(() => {
     if (!apRoom || apRoom.status !== 'ended') return;
     if (onlineRecordedRef.current === apRoom.id) return;
     onlineRecordedRef.current = apRoom.id;
-    const membersNow = apRoom.members;
     try {
-      const result = (apRoom.resultJson ?? {}) as { ranking?: Array<{ memberId: string; name: string; rank: number; finished?: number }> };
-      const myMember = apRoom.members.find((m) => m.isMe);
+      const result = (apRoom.resultJson ?? {}) as { ranking?: Array<{ memberId: string; name: string; rank: number; finished?: number }>; winnerName?: string; interrupted?: boolean };
+      const membersNow = apRoom.members;
+      const myMember = membersNow.find((m) => m.isMe);
       const mine = result.ranking?.find((x) => myMember && x.memberId === myMember.id);
       recordGameResult({
-        kind: 'aeroplane', rank: mine?.rank ?? 2, total: apRoom.members.length,
-        delta: (mine?.rank ?? 2) === 1 ? 10 + apRoom.members.length * 3 : 2, outcome: mine?.rank === 1 ? 'win' : 'loss',
+        kind: 'aeroplane', rank: mine?.rank ?? 2, total: membersNow.length,
+        delta: (mine?.rank ?? 2) === 1 ? 10 + membersNow.length * 3 : 2, outcome: mine?.rank === 1 ? 'win' : 'loss',
         players: membersNow.filter((m) => !m.isMe).map((m) => ({ name: m.name, avatar: m.avatar || undefined })),
         note: `联机 · 第 ${mine?.rank ?? '?'} 名 · 到达 ${mine?.finished ?? 0} 架`,
       });
+      // v4.9.124 机主令「也要记入记忆」：有联系人的 AI 机友把这局记进记忆库
+      for (const m of membersNow) {
+        if (m.kind !== 'ai' || !m.localCharId) continue;
+        const r = result.ranking?.find((x) => x.memberId === m.id);
+        gameMemoryWrite({ id: m.id, name: m.name, localCharId: m.localCharId, snapshot: m.snapshot }, {
+          gameName: '飞行棋', ownerName: profile.name ?? undefined, roomId: apRoom.id,
+          summary: `这局飞行棋我第 ${r?.rank ?? '?'} 名，送达 ${r?.finished ?? 0} 架飞机，赢家是 ${result.winnerName ?? '?'}`,
+        });
+      }
     } catch { /* 记档不影响结算 */ }
-  }, [apRoom]);
+  }, [apRoom, profile.name]);
 
   const seatsOf = useCallback((members: Array<{ id: string; name: string; avatar: string; isMe: boolean; kind: string }>, st: ApState | null): ApSeat[] => {
     if (!st) return [];
-    return members.filter((m) => st.players[m.id]).map((m) => ({ key: m.id, name: m.isMe ? '你' : m.name, avatar: m.avatar || null, color: st.players[m.id]?.color ?? 0, isMe: m.isMe, isAi: m.kind === 'ai', out: st.players[m.id]?.out ?? false }));
-  }, []);
+    return members.filter((m) => st.players[m.id]).map((m) => ({ key: m.id, name: m.isMe ? myName : m.name, avatar: m.isMe && profile.avatar ? profile.avatar : (m.avatar || strangerAvatarFor(m.name)), color: st.players[m.id]?.color ?? 0, isMe: m.isMe, isAi: m.kind === 'ai', out: st.players[m.id]?.out ?? false }));
+  }, [myName, profile.avatar]);
+
+  const addAi = useCallback((roomId: string, names: string[]) => {
+    const pool = pickStrangersFor('aeroplane', 1, names)[0] ?? STRANGER_POOL[Math.floor(Math.random() * STRANGER_POOL.length)];
+    void onlineApi.gameAddAi(roomId, { name: pool.name, avatar: strangerAvatarFor(pool.name), persona: pool.persona, expressStyle: pool.expressStyle, occupation: pool.occupation }).then(() => showToast('AI 机友已上桌')).catch((e: Error) => showToast(e.message || '上桌失败'));
+  }, [showToast]);
 
   // ================= 联机房·等待大厅 =================
   if (apRoom && apRoom.status === 'waiting') {
     const seats = [...apRoom.members].sort((a, b) => a.seat - b.seat);
     const iAmHost = apRoom.hostUserId === (useOnline.getState().me?.userId ?? '');
     const canAdd = seats.length < matchSizeMax('aeroplane');
+    const friends = useOnline.getState().friends ?? [];
     return (
       <div className="relative flex h-full w-full flex-col overflow-hidden text-white">
         <style>{apCss}</style>
@@ -633,17 +763,31 @@ export default function AeroplaneApp() {
             </ol>
           </div>
           <div className="mt-4 flex gap-2.5">
-            <button type="button" onClick={() => showToast('飞行棋暂只支持拉 AI 机友（好友邀请下个版本）')} className="flex-1 rounded-full bg-white py-2.5 text-[13px] font-black text-[#1E3E92] shadow-[2px_2px_0_rgba(0,0,0,0.3)] transition active:scale-[0.97]"><Send className="mr-1 inline h-3.5 w-3.5" strokeWidth={2.3} />邀请好友</button>
-            <button type="button" disabled={!iAmHost || !canAdd || roomBusy} onClick={() => {
-              const pool = pickStrangersFor('aeroplane', 1, seats.map((s) => s.name))[0] ?? STRANGER_POOL[0];
-              void onlineApi.gameAddAi(apRoom.id, { name: pool.name, persona: pool.persona }).then(() => showToast('AI 机友已上桌')).catch((e: Error) => showToast(e.message || '上桌失败'));
-            }} className="flex-1 rounded-full bg-white py-2.5 text-[13px] font-black text-[#1E3E92] shadow-[2px_2px_0_rgba(0,0,0,0.3)] transition active:scale-[0.97] disabled:opacity-40"><Users className="mr-1 inline h-3.5 w-3.5" strokeWidth={2.3} />拉 AI 机友</button>
+            <button type="button" data-testid="ap-invite-open" disabled={!iAmHost || !canAdd} onClick={() => setInviteSheet(true)} className="flex-1 rounded-full bg-white py-2.5 text-[13px] font-black text-[#1E3E92] shadow-[2px_2px_0_rgba(0,0,0,0.3)] transition active:scale-[0.97] disabled:opacity-40"><Send className="mr-1 inline h-3.5 w-3.5" strokeWidth={2.3} />邀请好友</button>
+            <button type="button" data-testid="ap-add-ai" disabled={!iAmHost || !canAdd || roomBusy} onClick={() => addAi(apRoom.id, seats.map((s) => s.name))} className="flex-1 rounded-full bg-white py-2.5 text-[13px] font-black text-[#1E3E92] shadow-[2px_2px_0_rgba(0,0,0,0.3)] transition active:scale-[0.97] disabled:opacity-40"><Users className="mr-1 inline h-3.5 w-3.5" strokeWidth={2.3} />拉 AI 机友</button>
           </div>
           {iAmHost ? (
             <button type="button" data-testid="ap-online-start" disabled={roomBusy} onClick={() => { hapticCard(); void onlineApi.gameStart(apRoom.id, matchSize).then((r) => { if (r.room) useOnline.getState().setGameRoom(r.room); }).catch((e: Error) => showToast(e.message || '开局失败')); }} className="mt-2.5 w-full rounded-full bg-[#F9CB3B] py-3 text-[15px] font-black text-[#5b4212] shadow-[3px_3px_0_rgba(0,0,0,0.35)] transition active:scale-[0.97] active:shadow-none disabled:opacity-40">开始对局（{seats.length} 人在桌{seats.length < matchSize ? ` · 补到 ${matchSize} 人桌` : ''}）</button>
           ) : <p className="mt-3 text-center text-[12px] font-bold text-white/60">等房主开局…</p>}
           {toast && <Toast text={toast} />}
         </div>
+        {inviteSheet && (
+          <div className="fixed inset-0 z-[85] flex items-end justify-center bg-black/45" onClick={() => setInviteSheet(false)}>
+            <div className="no-scrollbar max-h-[60vh] w-full max-w-[420px] overflow-y-auto rounded-t-3xl bg-[#FAF7EE] px-4 pb-6 pt-4 text-[#2b2620]" onClick={(e) => e.stopPropagation()} data-testid="ap-invite-sheet">
+              <p className="text-center text-[14px] font-black">邀请好友进飞行棋房间</p>
+              <div className="mt-3 flex flex-col gap-2">
+                {friends.map((f) => (
+                  <button key={f.userId} type="button" onClick={() => { void onlineApi.gameInvite(apRoom.id, f.userId).then(() => showToast(`已邀请 ${f.nickname || '好友'}`)).catch(() => showToast('邀请失败')); setInviteSheet(false); }} className="flex items-center gap-3 rounded-2xl border-2 border-[#C9A96A]/60 bg-white/85 px-4 py-2.5 text-left transition active:scale-[0.98]" data-testid="ap-invite-friend">
+                    {f.avatar ? <img src={f.avatar} alt="" className="h-9 w-9 rounded-full object-cover ring-2 ring-[#2b2620]" /> : <span className="grid h-9 w-9 place-items-center rounded-full bg-[#C6D97E] text-[13px] font-black ring-2 ring-[#2b2620]">{(f.nickname || '友').slice(0, 1)}</span>}
+                    <span className="flex-1 truncate text-[13.5px] font-black">{f.nickname || f.userId.slice(-6)}</span>
+                    <Send className="h-4 w-4 text-[#C88A18]" strokeWidth={2.3} />
+                  </button>
+                ))}
+                {friends.length === 0 && <p className="py-6 text-center text-[12px] font-bold text-[#2b2620]/45">还没有联机好友——去联机大厅加好友后再来</p>}
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     );
   }
@@ -654,6 +798,13 @@ export default function AeroplaneApp() {
     const seats = seatsOf(members, apView);
     const me = seats.find((s) => s.isMe) ?? null;
     const myTurn = !!me && apView.turnRowId === me.key && !me.out;
+    const avatarById = new Map(members.map((m) => [m.id, m.avatar || strangerAvatarFor(m.name)]));
+    const chatLines: SideChatLine[] = apChat.map((m) => ({
+      id: m.id, name: m.senderName || '牌友', text: m.content,
+      system: m.kind === 'system' || m.senderKind === 'system',
+      me: m.senderId === me?.key,
+      avatar: m.senderId ? avatarById.get(m.senderId) ?? null : null,
+    }));
     return (
       <ApPlay
         st={apView}
@@ -671,6 +822,12 @@ export default function AeroplaneApp() {
         onRoll={() => { void roomAction('apRoll', { memberRowId: me?.key }); }}
         onPick={(plane) => { void roomAction('apMove', { memberRowId: me?.key, plane }); }}
         toast={toast}
+        talks={talks}
+        chat={<GameSideChat lines={chatLines} input={onlineChatInput} onInput={setOnlineChatInput} theme="night" testidPrefix="ap" placeholder="牌桌聊天…" onSend={() => {
+          if (!onlineChatInput.trim() || !me) return;
+          const text = onlineChatInput.trim().slice(0, 60);
+          void onlineApi.gameChatSend(apRoom.id, 'text', text).then((r) => { useOnline.getState().appendMsg(r.message); setTalks((t) => ({ ...t, [me.key]: { text: text.slice(0, 20), at: Date.now() } })); setOnlineChatInput(''); }).catch(() => undefined);
+        }} />}
       />
     );
   }
@@ -721,6 +878,8 @@ export default function AeroplaneApp() {
       phase={phase}
       setPhase={setPhase}
       candidates={candidates}
+      picked={picked}
+      setPicked={setPicked}
       profile={profile}
       gate={gate}
       showToast={showToast}
@@ -747,6 +906,8 @@ interface LocalGameProps {
   phase: 'setup' | 'play';
   setPhase: (p: 'setup' | 'play') => void;
   candidates: ContactRecord[];
+  picked: string[];
+  setPicked: (v: string[]) => void;
   profile: { name?: string | null; avatar?: string | null };
   gate: () => boolean;
   showToast: (m: string) => void;
@@ -763,17 +924,26 @@ interface LocalGameProps {
   onToggleFast: () => void;
   overlay?: ReactNode;
 }
-interface LocalPlayer { id: string; name: string; avatar: string | null }
+interface LocalPlayer { id: string; name: string; avatar: string | null; member: GameAiMemberLite }
 
 function LocalGame(p: LocalGameProps) {
-  const { phase, setPhase, profile, gate, showToast, toast, sound, setSound, closeApp, onCreateRoom, onMatch, roomBusy, matchSize, onMatchSize, fast, onToggleFast, overlay } = p;
+  const { phase, setPhase, candidates, picked, setPicked, profile, gate, showToast, toast, sound, setSound, closeApp, onCreateRoom, onMatch, roomBusy, matchSize, onMatchSize, fast, onToggleFast, overlay } = p;
+  const myName = profile.name?.trim() || '你';
+  const aiReady = useMemo(() => soupAiReady(), [phase]);
   const [players, setPlayers] = useState<LocalPlayer[]>([]);
   const [st, setSt] = useState<ApState | null>(null);
   const [burst, setBurst] = useState(0);
   const [end, setEnd] = useState<{ win: boolean } | null>(null);
+  const [talks, setTalks] = useState<Record<string, ApTalk>>({});
+  const [chat, setChat] = useState<SideChatLine[]>([]);
+  const [chatInput, setChatInput] = useState('');
   const stRef = useRef<ApState | null>(null);
   stRef.current = st;
-  const nameMap = useCallback((): Record<string, string> => { const m: Record<string, string> = { me: profile.name?.trim() || '你' }; for (const pl of players) m[pl.id] = pl.name; return m; }, [players, profile.name]);
+  const chatRef = useRef<SideChatLine[]>([]);
+  chatRef.current = chat;
+  const playersRef = useRef<LocalPlayer[]>([]);
+  playersRef.current = players;
+  const nameMap = useCallback((): Record<string, string> => { const m: Record<string, string> = { me: myName }; for (const pl of players) m[pl.id] = pl.name; return m; }, [players, myName]);
   const apply = useCallback((fn: (s: ApState) => void): void => {
     const cur = stRef.current;
     if (!cur) return;
@@ -783,6 +953,7 @@ function LocalGame(p: LocalGameProps) {
     stRef.current = s;
     setSt(s);
   }, [nameMap]);
+  const recordedRef = useRef(false);
   const settleIfOver = useCallback((): boolean => {
     const s = stRef.current;
     if (!s) return false;
@@ -791,6 +962,8 @@ function LocalGame(p: LocalGameProps) {
     setEnd({ win: winner === 'me' });
     setBurst((b) => b + 1);
     if (winner === 'me') { sndConfetti(gate); hapticWin(); } else { sndThud(gate); }
+    if (recordedRef.current) return true;
+    recordedRef.current = true;
     try {
       const ranking = apRanking(s, (id) => nameMap()[id] ?? id);
       const mine = ranking.find((r) => r.rowId === 'me');
@@ -800,23 +973,33 @@ function LocalGame(p: LocalGameProps) {
         players: players.filter((x) => x.id !== 'me').map((x) => ({ name: x.name, avatar: x.avatar || undefined })),
         note: `单机 · 第 ${mine?.rank ?? '?'} 名 · 到达 ${mine?.finished ?? 0} 架`,
       });
+      // v4.9.124 记入记忆：联系人扮演的 AI 机友记住这局
+      for (const pl of players) {
+        if (pl.id === 'me' || !pl.member.localCharId) continue;
+        const r = ranking.find((x) => x.rowId === pl.id);
+        gameMemoryWrite(pl.member, { gameName: '飞行棋', ownerName: profile.name ?? undefined, roomId: null, summary: `这局飞行棋我第 ${r?.rank ?? '?'} 名，送达 ${r?.finished ?? 0} 架飞机，赢家是 ${nameMap()[winner] ?? '?'}` });
+      }
     } catch { /* 记档不影响游戏 */ }
     return true;
-  }, [players, nameMap, gate]);
-  const startGame = useCallback((withStrangers: boolean, size = matchSize) => {
+  }, [players, nameMap, gate, profile.name]);
+
+  /** 开局：先上挑好的联系人，再按人数补陌生人 AI；头像 / 名字跟随全局（联系人按 App 头像，路人纯色圆） */
+  const startGame = useCallback((size = matchSize) => {
     const want = Math.max(1, Math.min(matchSizeMax('aeroplane'), size) - 1);
-    const pickedNames: string[] = [];
-    const aiPlayers: LocalPlayer[] = withStrangers
-      ? Array.from({ length: want }, (_, i) => {
-        // 先抽通用路人池（主题池没配则回落），不够再用机友池
-        const s = pickStrangersFor('aeroplane', 1, pickedNames)[0] ?? STRANGER_POOL[i % STRANGER_POOL.length];
-        pickedNames.push(s.name);
-        return { id: `ai-s-${i}-${s.name}`, name: s.name, avatar: null };
-      })
-      : [];
-    const me: LocalPlayer = { id: 'me', name: profile.name?.trim() || '你', avatar: profile.avatar ?? null };
+    const aiPlayers: LocalPlayer[] = picked
+      .map((cid) => candidates.find((c) => c.id === cid))
+      .filter((c): c is ContactRecord => !!c)
+      .slice(0, want)
+      .map((c) => { const name = displayNameOf(c, 'wx') || c.name; return { id: `ai-${c.id}`, name, avatar: avatarFor(c, 'wx'), member: contactMember(`ai-${c.id}`, name, c) }; });
+    const used = aiPlayers.map((x) => x.name);
+    while (aiPlayers.length < want) {
+      const s = pickStrangersFor('aeroplane', 1, [...used, ...STRANGER_POOL.map((x) => x.name).filter((n) => used.includes(n))])[0] ?? STRANGER_POOL[aiPlayers.length % STRANGER_POOL.length];
+      const id = `ai-s-${aiPlayers.length}-${s.name}`;
+      aiPlayers.push({ id, name: s.name, avatar: strangerAvatarFor(s.name), member: strangerMember(id, s.name, s) });
+      used.push(s.name);
+    }
+    const me: LocalPlayer = { id: 'me', name: myName, avatar: profile.avatar ?? null, member: { id: 'me', name: myName, localCharId: null, snapshot: null } };
     const ps = [me, ...aiPlayers];
-    if (ps.length < 2) { showToast('至少要一位对手（点「匹配陌生人 AI」开桌）'); return; }
     setPlayers(ps);
     const map: Record<string, string> = {};
     for (const pl of ps) map[pl.id] = pl.name;
@@ -825,9 +1008,39 @@ function LocalGame(p: LocalGameProps) {
     stRef.current = init;
     setSt(init);
     setEnd(null);
+    setTalks({});
+    setChat([]);
+    recordedRef.current = false;
     setPhase('play');
-  }, [profile.name, profile.avatar, setPhase, showToast, matchSize]);
+  }, [picked, candidates, profile.name, profile.avatar, setPhase, matchSize, myName]);
   const toggleSound = useCallback(() => { const n = !sound; setSound(n); try { localStorage.setItem('ap-sound', n ? '1' : '0'); } catch { /* 忽略 */ } }, [sound, setSound]);
+
+  // 牌局上下文（给 AI 说话用）
+  const gameContextOf = useCallback((event: string, pl: LocalPlayer): string => {
+    const s = stRef.current;
+    const p = s?.players[pl.id];
+    const base = p?.planes.filter((x) => !x.done && x.pos < 0).length ?? 0;
+    const out = p?.planes.filter((x) => !x.done && x.pos >= 0).length ?? 0;
+    return `飞行棋牌局最新事件：${event}（我在基地 ${base} 架、在外 ${out} 架、已到达 ${p ? apFinished(s as ApState, pl.id) : 0} 架）`;
+  }, []);
+  /** AI 按人设 + 记忆 + 牌局说一句（写进牌桌聊天 + 卡片气泡） */
+  const aiSay = useCallback(async (pl: LocalPlayer, event: string): Promise<string> => {
+    if (!aiReady) return '';
+    try {
+      const segs = await gameAiChatReply(pl.member, {
+        gameName: '飞行棋',
+        gameContext: gameContextOf(event, pl),
+        history: chatRef.current.filter((m) => !m.system).slice(-16).map((m) => ({ name: m.name, text: m.text, from: (m.me ? 'user' : 'ai') as 'ai' | 'user' | 'system' })),
+        trigger: { name: '系统', text: event, from: 'system' as const },
+        roster: playersRef.current.map((x) => `${x.name}（${x.id === 'me' ? '机主' : 'AI机友'}）`).join('、'),
+      }, { replyCount: 1 });
+      const line = segs[0] ? segs[0].slice(0, 40) : '';
+      if (!line) return '';
+      setChat((c) => [...c, { id: `ai-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, name: pl.name, text: line, avatar: pl.avatar }]);
+      setTalks((t) => ({ ...t, [pl.id]: { text: line.slice(0, 16), at: Date.now() } }));
+      return line;
+    } catch { return ''; }
+  }, [aiReady, gameContextOf]);
 
   // AI 回合
   const aiKey = useRef('');
@@ -841,11 +1054,28 @@ function LocalGame(p: LocalGameProps) {
     void (async () => {
       await sleep(fast ? 160 : 800 + Math.random() * 700);
       if (st.phase === 'roll') apply((x) => { void apRoll(x, x.turnRowId); });
-      else { const pick = apPickMove(st, st.turnRowId); if (pick >= 0) apply((x) => { void apMove(x, x.turnRowId, pick); }); }
+      else { const pk = apPickMove(st, st.turnRowId); if (pk >= 0) apply((x) => { void apMove(x, x.turnRowId, pk); }); }
       settleIfOver();
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase, st, fast]);
+
+  // 事件 → AI 冒话（撞子 / 飞行 / 起飞 / 到达 等有戏的事件）
+  const talkKey = useRef('');
+  useEffect(() => {
+    if (phase !== 'play' || !st || !st.lastEvent || st.phase === 'over') return;
+    const key = `${st.seq}`;
+    if (talkKey.current === key) return;
+    talkKey.current = key;
+    if (!/撞|飞|起飞|到达|连续三次|弹回/.test(st.lastEvent)) return;
+    if (Math.random() > (fast ? 0.3 : 0.7)) return;
+    const ai = players.filter((x) => x.id !== 'me');
+    if (ai.length === 0) return;
+    // 优先让事件主角说（撞子 / 被撞的）
+    const who = ai.find((x) => st.lastEvent.startsWith(x.name)) ?? ai[Math.floor(Math.random() * ai.length)];
+    void aiSay(who, st.lastEvent);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase, st, fast, players]);
 
   // 开局页
   if (phase === 'setup' || !st) {
@@ -866,12 +1096,29 @@ function LocalGame(p: LocalGameProps) {
           <div className="mt-3 rounded-2xl bg-white p-4 text-[#1E3E92] shadow-[0_4px_14px_rgba(0,0,0,0.25)]">
             <p className="text-[14px] font-black">开一桌飞行棋</p>
             <p className="mt-1 text-[11px] font-bold leading-relaxed text-[#1E3E92]/70">2-4 人（含我），人不够补 AI 机友。每人 4 架飞机，掷 6 起飞；落在同色格跳跃、虚线格飞行；撞子回基地、迭子可抵御；必须恰好走到中心，多了往回退。</p>
+            {candidates.length > 0 && (
+              <div className="mt-2">
+                <p className="text-[11px] font-black text-[#1E3E92]/70">叫上联系人（有记忆的 AI 机友，优先上桌）</p>
+                <div className="no-scrollbar mt-1 flex gap-1.5 overflow-x-auto" data-testid="ap-contact-picker">
+                  {candidates.map((c) => {
+                    const name = displayNameOf(c, 'wx') || c.name;
+                    const on = picked.includes(c.id);
+                    return (
+                      <button key={c.id} type="button" data-testid={`ap-contact-${c.id}`} aria-pressed={on} onClick={() => setPicked(on ? picked.filter((x) => x !== c.id) : [...picked, c.id].slice(0, 3))} className={`flex shrink-0 items-center gap-1 rounded-full py-[3px] pl-[3px] pr-2 text-[11px] font-black transition active:scale-95 ${on ? 'bg-[#2A6FD6] text-white' : 'bg-[#EEF3FC] text-[#1E3E92]'}`}>
+                        {avatarFor(c, 'wx') ? <img src={avatarFor(c, 'wx') ?? ''} alt="" className="h-5 w-5 rounded-full object-cover" /> : <span className="grid h-5 w-5 place-items-center rounded-full bg-[#4FB3F0] text-[9px] text-white">{name.slice(0, 1)}</span>}
+                        <span className="max-w-[64px] truncate">{name}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
             <MatchSizePicker kind="aeroplane" tone="cartoon" value={matchSize} onChange={onMatchSize} className="mt-2.5" />
             <div className="mt-2.5 flex gap-2">
-              <button type="button" data-testid="ap-local-start" onClick={() => { hapticCard(); startGame(true); }} className="flex-[1.4] rounded-full bg-[#F9CB3B] py-2.5 text-[13px] font-black text-[#5b4212] shadow-[2px_2px_0_rgba(0,0,0,0.25)] transition active:scale-[0.97] active:shadow-none"><Plane className="mr-1 inline h-3.5 w-3.5" strokeWidth={2.4} />和 AI 机友开桌</button>
+              <button type="button" data-testid="ap-local-start" onClick={() => { hapticCard(); startGame(); }} className="flex-[1.4] rounded-full bg-[#F9CB3B] py-2.5 text-[13px] font-black text-[#5b4212] shadow-[2px_2px_0_rgba(0,0,0,0.25)] transition active:scale-[0.97] active:shadow-none"><Plane className="mr-1 inline h-3.5 w-3.5" strokeWidth={2.4} />和 AI 机友开桌</button>
               <button type="button" data-testid="ap-setup-match" disabled={roomBusy} onClick={onMatch} className="flex-1 rounded-full bg-white py-2.5 text-[12.5px] font-black text-[#1E3E92] ring-2 ring-[#1E3E92]/15 shadow-[2px_2px_0_rgba(0,0,0,0.25)] transition active:scale-[0.97] active:shadow-none disabled:opacity-40"><Users className="mr-1 inline h-3.5 w-3.5" strokeWidth={2.3} />匹配陌生人</button>
             </div>
-            <button type="button" data-testid="ap-setup-create" disabled={roomBusy} onClick={onCreateRoom} className="mt-2 w-full rounded-full bg-white py-2.5 text-[12.5px] font-black text-[#1E3E92] ring-2 ring-[#1E3E92]/15 shadow-[2px_2px_0_rgba(0,0,0,0.25)] transition active:scale-[0.97] active:shadow-none disabled:opacity-40"><Send className="mr-1 inline h-3.5 w-3.5" strokeWidth={2.3} />创建联机房（拉 AI 机友）</button>
+            <button type="button" data-testid="ap-setup-create" disabled={roomBusy} onClick={onCreateRoom} className="mt-2 w-full rounded-full bg-white py-2.5 text-[12.5px] font-black text-[#1E3E92] ring-2 ring-[#1E3E92]/15 shadow-[2px_2px_0_rgba(0,0,0,0.25)] transition active:scale-[0.97] active:shadow-none disabled:opacity-40"><Send className="mr-1 inline h-3.5 w-3.5" strokeWidth={2.3} />创建联机房（邀请好友 / 拉 AI 机友）</button>
           </div>
           <div className="mt-3 rounded-2xl bg-white/10 p-4 ring-1 ring-white/15">
             <p className="text-[12px] font-black text-white/85">玩法 · 五步看懂</p>
@@ -915,7 +1162,7 @@ function LocalGame(p: LocalGameProps) {
             </div>
           </div>
           <div className="mt-4 flex gap-2.5">
-            <button type="button" onClick={() => startGame(true)} className="flex-1 rounded-full bg-white py-3 text-[14px] font-black text-[#1E3E92] shadow-[2px_2px_0_rgba(0,0,0,0.3)] transition active:scale-95"><RotateCcw className="mr-1 inline h-4 w-4" strokeWidth={2.3} />再来一局</button>
+            <button type="button" onClick={() => startGame()} className="flex-1 rounded-full bg-white py-3 text-[14px] font-black text-[#1E3E92] shadow-[2px_2px_0_rgba(0,0,0,0.3)] transition active:scale-95"><RotateCcw className="mr-1 inline h-4 w-4" strokeWidth={2.3} />再来一局</button>
             <button type="button" onClick={() => setPhase('setup')} className="flex-1 rounded-full bg-[#F9CB3B] py-3 text-[14px] font-black text-[#5b4212] shadow-[2px_2px_0_rgba(0,0,0,0.3)] transition active:scale-95">返回</button>
           </div>
         </div>
@@ -924,8 +1171,8 @@ function LocalGame(p: LocalGameProps) {
   }
 
   const seats: ApSeat[] = st.order.map((id) => {
-    const pl = players.find((x) => x.id === id) ?? { id, name: id === 'me' ? '你' : id, avatar: null };
-    return { key: id, name: id === 'me' ? '你' : pl.name, avatar: pl.avatar, color: st.players[id]?.color ?? 0, isMe: id === 'me', isAi: id !== 'me', out: st.players[id]?.out ?? false };
+    const pl = players.find((x) => x.id === id) ?? { id, name: id === 'me' ? myName : id, avatar: null };
+    return { key: id, name: id === 'me' ? myName : pl.name, avatar: id === 'me' ? (profile.avatar ?? pl.avatar) : pl.avatar, color: st.players[id]?.color ?? 0, isMe: id === 'me', isAi: id !== 'me', out: st.players[id]?.out ?? false };
   });
   const me = seats.find((s) => s.isMe) ?? null;
   return (
@@ -945,15 +1192,27 @@ function LocalGame(p: LocalGameProps) {
       onRoll={() => { apply((x) => { void apRoll(x, 'me'); }); settleIfOver(); }}
       onPick={(plane) => { apply((x) => { void apMove(x, 'me', plane); }); settleIfOver(); }}
       toast={toast}
+      talks={talks}
+      chat={<GameSideChat lines={chat} input={chatInput} onInput={setChatInput} theme="night" testidPrefix="ap" placeholder="牌桌聊天…" onSend={() => {
+        const text = chatInput.trim().slice(0, 60);
+        if (!text) return;
+        setChat((c) => [...c, { id: `me-${Date.now()}`, name: myName, text, me: true, avatar: profile.avatar ?? null }]);
+        setTalks((t) => ({ ...t, me: { text: text.slice(0, 16), at: Date.now() } }));
+        setChatInput('');
+        // 机主说话 → 随机一位 AI 按人设 / 记忆接话
+        const ai = players.filter((x) => x.id !== 'me');
+        if (ai.length) void aiSay(ai[Math.floor(Math.random() * ai.length)], `牌桌上机主对大家说：「${text}」`);
+      }} />}
     />
   );
 }
 
 /** 开局页展示用的静态棋盘（四色各一架在停机坪） */
-const PREVIEW_STATE: ApState = (() => { const s = apInit(['p0', 'p1', 'p2', 'p3']); return s; })();
+const PREVIEW_STATE: ApState = apInit(['p0', 'p1', 'p2', 'p3']);
 const PREVIEW_SEATS: ApSeat[] = ['p0', 'p1', 'p2', 'p3'].map((id, i) => ({ key: id, name: AP_COLOR_NAMES[i], avatar: null, color: i, isMe: false, isAi: false, out: false }));
 
 const apCss = `
+${SIDE_CHAT_CSS}
 .ap-root .ap-pulse { animation: ap-pulse-kf 1.1s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
 @keyframes ap-pulse-kf { 0%,100% { opacity: .55; transform: scale(1); } 50% { opacity: 1; transform: scale(1.12); } }
 .ap-twinkle { animation: ap-twinkle-kf 2.8s ease-in-out infinite; }
@@ -961,7 +1220,11 @@ const apCss = `
 .ap-rolling { animation: ap-roll-kf .5s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
 @keyframes ap-roll-kf { 0% { transform: rotate(0) scale(1); } 50% { transform: rotate(180deg) scale(1.15); } 100% { transform: rotate(360deg) scale(1); } }
 .ap-pop { animation: ap-pop-kf .25s ease-out both; }
+.ap-die-pop { animation: ap-die-pop-kf .3s cubic-bezier(.2,.9,.3,1.3) both; }
+@keyframes ap-die-pop-kf { 0% { transform: scale(.6) rotate(-12deg); opacity: 0; } 100% { transform: scale(1) rotate(0); opacity: 1; } }
 @keyframes ap-pop-kf { 0% { transform: translate(-50%, 6px) scale(.9); opacity: 0; } 100% { transform: translate(-50%, 0) scale(1); opacity: 1; } }
 .ap-tray-pulse { animation: ap-tray-kf 1.2s ease-in-out infinite; }
-@keyframes ap-tray-kf { 0%,100% { box-shadow: 0 6px 0 #C99A1E, 0 10px 18px rgba(0,0,0,.35); } 50% { box-shadow: 0 6px 0 #C99A1E, 0 0 0 8px rgba(249,203,59,.25), 0 10px 18px rgba(0,0,0,.35); } }
+@keyframes ap-tray-kf { 0%,100% { filter: drop-shadow(0 0 0 rgba(249,203,59,0)); } 50% { filter: drop-shadow(0 0 10px rgba(249,203,59,.75)); } }
+.ap-bubble { animation: ap-bubble-kf .22s ease-out both; }
+@keyframes ap-bubble-kf { from { transform: translateY(6px) scale(.9); opacity: 0; } to { transform: translateY(0) scale(1); opacity: 1; } }
 `;
