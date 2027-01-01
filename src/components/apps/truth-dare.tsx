@@ -996,10 +996,12 @@ function RoomGame({ room, onExit, onToast, markExited, onPanel }: {
 
   /** AI 分句连发（联机落 OnlineMessage；失败静默；间隔 480~1100ms） */
   const sendAiSegments = useCallback(async (sp: GameMemberView, segs: string[]): Promise<void> => {
-    for (let i = 0; i < segs.length; i++) {
+    // v4.9.126：AI 说话开关关着时快语池给的是空串——空句不发（否则会往牌桌推一条空白消息）
+    const lines = segs.map((s) => (s ?? '').trim()).filter(Boolean);
+    for (let i = 0; i < lines.length; i++) {
       if (i > 0) await new Promise((r) => setTimeout(r, 480 + Math.random() * 620));
       try {
-        const r = await onlineApi.gameChatSendAi(room.id, sp.id, 'text', segs[i]);
+        const r = await onlineApi.gameChatSendAi(room.id, sp.id, 'text', lines[i]);
         useOnline.getState().appendMsg(r.message);
       } catch { /* 发送失败静默 */ }
     }
@@ -1202,10 +1204,13 @@ function RoomGame({ room, onExit, onToast, markExited, onPanel }: {
             ? room.members.find((x) => x.kind === 'user' && x.userId === m.senderId)
             : room.members.find((x) => x.id === m.senderId);
           const name = member ? resolveMember(member).name : m.senderName || 'TA';
+          // v4.9.126 机主令「全部游戏信息历史记录我的信息在左面，别人的在右面」：我的流水靠左、别人的靠右
+          const isMine = !!member?.isMe;
           return (
             <div
               key={m.id}
-              className="max-w-full truncate text-[11.5px] font-medium text-white"
+              className={`max-w-full truncate text-[11.5px] font-medium text-white ${isMine ? 'self-start' : 'self-end'}`}
+              data-testid={isMine ? 'td-chat-mine-row' : 'td-chat-other-row'}
               style={{ textShadow: '0 1px 4px rgba(109,34,66,0.75)', animation: 'tdPopIn .18s ease-out both' }}
             >
               <b className="font-bold text-[#ffe0ea]">{name}</b>：{m.content}

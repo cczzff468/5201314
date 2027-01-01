@@ -93,7 +93,7 @@ try {
 
   if (MODE === 'all' || MODE === 'ui') {
     // ---- ① 棋盘 40 格 + 类型淡底色 ----
-    t('ui: 棋盘 40 格渲染', (await page.locator('[data-testid^="mono-tile-"]').count()) === 40);
+    t('ui: 棋盘 48 格渲染', (await page.locator('[data-testid^="mono-tile-"]').count()) === 48);
     const st = await tileBars(page, 5), ch = await tileBars(page, 7), pr = await tileBars(page, 1);
     t('ui: 车站格淡蓝底', !!st && st.bg === 'rgb(230, 239, 248)', st?.bg);
     t('ui: 机会格淡橙底', !!ch && ch.bg === 'rgb(254, 239, 217)', ch?.bg);

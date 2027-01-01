@@ -11,7 +11,7 @@
  *   gameUcVote 加 chat 参数把讨论内容喂给投票 LLM。
  * - 「上面显示头像，下面显示聊天记录」：对局重排——顶部头像条（出局戴面具灰、轮到描述戴
  *   麦克风、投票阶段点头像直接投票+亮票数、终局每个人头顶亮出 TA 的词），主区全量聊天流
- *   （我发的靠右黄泡、别人靠左白泡、系统播报居中灰胶囊绿点——谁投了谁/谁出局都在这）。
+ *   （v4.9.126 机主令后：我发的靠左黄泡、别人靠右白泡、系统播报居中灰胶囊绿点——谁投了谁/谁出局都在这）。
  * - 描述/讨论全进聊天流（服务端 ucPostMemberChat 描述落消息表），输入框随阶段切换：
  *   轮到我=描述框（+过），我出局=观战禁言（服务端也拦），其余=聊天框。
  * - 「可以设置平民卧底白板多少个」：大厅 01 人数配置卡（−/数字/+ 步进，平民/卧底/白板）；
@@ -1326,21 +1326,22 @@ function RoomGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m: 
             ? members.find((x) => x.kind === 'user' && (x.userId === m.senderId || x.id === m.senderId))
             : members.find((x) => x.id === m.senderId);
           const name = member ? resolveMember(member).name : m.senderName;
-          // v4.9.73 机主令「聊天名字头像美化+位置调整+加上'：'」：别人=头像靠左，
-          // 名字行（名字：）在气泡上方，气泡只装内容；我的=黄泡靠右不带名
+          // v4.9.73 机主令「聊天名字头像美化+位置调整+加上'：'」：名字行（名字：）在气泡上方，气泡只装内容；
+          // v4.9.126 机主令「全部游戏信息历史记录我的信息在左面，别人的在右面」：我的黄泡靠左带头像，别人=头像靠右
           return (
-            <div key={m.id} className={`flex w-full items-start gap-2 ${isMine ? 'justify-end' : 'justify-start'}`}>
-              {!isMine && <AvatarImg src={member ? resolveMember(member).avatar : undefined} name={name} size={32} shape="circle" noText={member ? !resolveMember(member).avatar : true} />}
-              <div className={`flex min-w-0 max-w-[78%] flex-col ${isMine ? 'items-end' : 'items-start'}`}>
+            <div key={m.id} className={`flex w-full items-start gap-2 ${isMine ? 'justify-start' : 'justify-end'}`} data-testid={isMine ? 'uc-chat-mine-row' : 'uc-chat-other-row'}>
+              {isMine && <AvatarImg src={member ? resolveMember(member).avatar : undefined} name={name} size={32} shape="circle" noText={member ? !resolveMember(member).avatar : true} />}
+              <div className={`flex min-w-0 max-w-[78%] flex-col ${isMine ? 'items-start' : 'items-end'}`}>
                 {!isMine && (
-                  <span className="mb-[2px] max-w-full truncate pl-0.5 text-[10px] font-bold text-[#8a97a3] dark:text-[#a8adb2]">{name}</span>
+                  <span className="mb-[2px] max-w-full truncate pr-0.5 text-[10px] font-bold text-[#8a97a3] dark:text-[#a8adb2]">{name}</span>
                 )}
                 <span className={`rounded-2xl px-3 py-1.5 text-[12.5px] leading-snug ${isMine
-                  ? 'rounded-br-sm border-2 border-[#1d2b38]/60 bg-[#ffd23f] font-semibold text-[#22303c]'
-                  : 'rounded-bl-sm border-2 border-[#1d2b38]/15 bg-white text-[#33424d] shadow-sm dark:bg-white/10 dark:text-[#d7dde2]'}`}>
+                  ? 'rounded-bl-sm border-2 border-[#1d2b38]/60 bg-[#ffd23f] font-semibold text-[#22303c]'
+                  : 'rounded-br-sm border-2 border-[#1d2b38]/15 bg-white text-[#33424d] shadow-sm dark:bg-white/10 dark:text-[#d7dde2]'}`}>
                   {m.content}
                 </span>
               </div>
+              {!isMine && <AvatarImg src={member ? resolveMember(member).avatar : undefined} name={name} size={32} shape="circle" noText={member ? !resolveMember(member).avatar : true} />}
             </div>
           );
         })}

@@ -19,6 +19,7 @@ import {
   AudioLines,
   Bell,
   BellOff,
+  Bot,
   Check,
   ChevronRight,
   Gamepad2,
@@ -39,7 +40,7 @@ import { formatDuration } from '@/lib/ios/db';
 import { Slider } from '@/components/ui/slider';
 
 import { Switch } from '@/components/ui/switch';
-import { gameSoundAllOn, setGameSoundAll } from '@/lib/games/records';
+import { gameAiTalkOn, gameSoundAllOn, setGameAiTalk, setGameSoundAll } from '@/lib/games/records';
 
 import {
   AlertDialog,
@@ -618,6 +619,16 @@ export function NotifySoundSection() {
   // v4.9.76 全局游戏音效总开关（跳一跳/斗地主/五子棋/你画我猜/谁是卧底/真心话大冒险的
   // 提示音效一处全控；各游戏内的细开关仍管自己，总开关关了全静）
   const [gameSound, setGameSound] = useState<boolean>(() => gameSoundAllOn());
+  // v4.9.126 机主令「AI 游戏分场景说话，在游戏设置里添加一个 AI 说话开关」：
+  // 全局 AI 说话总开关（关 → 所有游戏的 AI 牌友不再冒话；出牌/走子不受影响）；与游戏中心「游戏设置」同一份存储
+  const [aiTalk, setAiTalk] = useState<boolean>(() => gameAiTalkOn());
+  useEffect(() => {
+    const onAi = (e: Event): void => setAiTalk((e as CustomEvent<boolean>).detail !== false);
+    const onSound = (e: Event): void => setGameSound((e as CustomEvent<boolean>).detail !== false);
+    window.addEventListener('game-ai-talk-changed', onAi);
+    window.addEventListener('game-sound-all-changed', onSound);
+    return () => { window.removeEventListener('game-ai-talk-changed', onAi); window.removeEventListener('game-sound-all-changed', onSound); };
+  }, []);
 
   // 分类独立开关已从界面移除（总开关 + 音量/免打扰已足够，界面更简洁）：
   // 历史数据里手动关过的分类一次性恢复，避免「无声且无处再开启」的死角
@@ -759,6 +770,20 @@ export function NotifySoundSection() {
             aria-label="游戏音效总开关"
           />
         </div>
+        {/* v4.9.126 机主令「游戏设置里添加一个 AI 说话开关」：关 → 牌桌 AI 不再分场景冒话 / 不接聊天；AI 照常出牌 */}
+        <div className="flex h-[48px] items-center gap-3 px-4">
+          <RowIcon icon={Bot} tone={TONE_PURPLE} />
+          <span className="min-w-0 flex-1 text-[16px]">AI 说话</span>
+          <Switch
+            checked={aiTalk}
+            onCheckedChange={(v) => { setAiTalk(v); setGameAiTalk(v); }}
+            aria-label="AI 说话总开关"
+            data-testid="settings-ai-talk-switch"
+          />
+        </div>
+        <p className="px-4 pb-3.5 pt-0 text-[12px] leading-relaxed text-zinc-500" data-testid="settings-ai-talk-hint">
+          {aiTalk ? '开着：牌桌 AI 会按人设接话、被撞/收租/出局时分场景冒泡；关掉只留系统播报，AI 照常出牌' : '已关：牌桌 AI 不冒话、不接聊天；系统播报照常，AI 照常出牌'}
+        </p>
         <button
           type="button"
           onClick={() => setGlobalDndOpen((v) => !v)}

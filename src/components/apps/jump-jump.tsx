@@ -1257,9 +1257,11 @@ function RoomGame({ room, onExit, onToast, markExited }: { room: GameRoomView; o
       {!ended && jjTalks.length > 0 && (
         <div data-testid="jj-talks" className="pointer-events-none absolute inset-x-0 top-[86px] z-10 flex flex-col items-center gap-1 px-6">
           {jjTalks.map((m) => (
+            // v4.9.126 机主令「全部游戏信息历史记录我的信息在左面，别人的在右面」：我的冒话靠左、别人靠右、系统播报居中
             <span
               key={m.id}
-              className={`max-w-[86%] truncate rounded-full px-3 py-1 text-[11px] font-semibold shadow-sm backdrop-blur ${m.kind === 'system' ? 'bg-[#27405e]/72 text-white' : 'bg-white/88 text-[#27405e]'}`}
+              className={`max-w-[86%] truncate rounded-full px-3 py-1 text-[11px] font-semibold shadow-sm backdrop-blur ${m.kind === 'system' ? 'bg-[#27405e]/72 text-white' : `bg-white/88 text-[#27405e] ${m.senderId === myMember?.id ? 'self-start' : 'self-end'}`}`}
+              data-testid={m.kind !== 'system' ? (m.senderId === myMember?.id ? 'jj-chat-mine-row' : 'jj-chat-other-row') : undefined}
             >
               {m.kind === 'system' ? m.content : `${m.senderName || '牌友'}：${m.content}`}
             </span>

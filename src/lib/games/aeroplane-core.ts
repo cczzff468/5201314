@@ -6,9 +6,10 @@
  * - 掷 6 才能起飞（基地 → 起飞点），掷 6 可以再掷一次；
  * - 顺时针沿 52 格航路走；落在自己颜色格 → 跳到下一个同色格（+4）；
  *   落在带虚线的同色格（相对位置 16）→ 沿虚线飞到对面同色格（+12，落 28）；
- * - 撞子：停在有敌机的格子上，敌机全部回基地；
- *   迭子：己方 ≥2 架叠在同一格，一起走、能撞散任何敌机；单个敌机撞上迭子 → 撞的一方回基地；
- *   路障：单个敌机不能飞过迭子，必须停在迭子上（于是被弹回基地）；
+ * - 撞子：停在有敌机的格子上，敌机（落单的）回基地；
+ *   迭子（己方 ≥2 架叠在同一格）：v4.9.126 机主令「一个一个走」——同格的己方飞机各走各的，不再一起前进；
+ *   迭子能挡住任何来犯的敌机：单个敌机撞上迭子 → 撞的一方回基地；
+ *   路障：飞机不能飞过敌方的迭子，必须停在迭子上（于是被弹回基地）；
  * - 终点航道：绕场一周（48 步）到航道口，再 6 格航道到中心终点；必须恰好走到，多出的点数往回退；
  * - 连续三次掷出 6 → 该玩家所有在外的飞机返回基地；
  * - 最先把 4 架飞机全部送到终点者胜。
@@ -217,7 +218,10 @@ function occupancy(st: ApState, abs: number, except: string): Array<{ player: st
 }
 
 /**
- * 移动一架飞机（phase=move）。同一格上的己方飞机（迭子）一起走。
+ * 移动一架飞机（phase=move）。
+ * v4.9.126 机主令「如果弄了两个棋子，不要两个棋子一起走，让他一个一个走」：
+ * 同格的己方飞机（迭子）不再一起走——只动点中的那一架，另一架原地不动；
+ * 迭子仍然是「路障」：飞机不能飞过敌方的迭子，被挡下停在迭子上 → 撞的一方回基地。
  * 返回 sys = 给牌桌的系统消息。
  */
 export function apMove(st: ApState, rowId: string, plane: number): ApResult {
@@ -228,6 +232,7 @@ export function apMove(st: ApState, rowId: string, plane: number): ApResult {
   const me = p.planes[plane];
   const die = st.die ?? 0;
   const name = nameOf(rowId);
+  // v4.9.126：只动这一架（rec.planes 恒为单架，客户端动画 / 撞子记录都按单架走）
   const rec: ApMoveRec = { player: rowId, planes: [plane], from: me.pos, to: me.pos, kind: 'move', path: [], captured: [], seq: 0 };
   const capturedAll: ApMoveRec['captured'] = [];
 
@@ -239,9 +244,6 @@ export function apMove(st: ApState, rowId: string, plane: number): ApResult {
     rec.path = [0];
     pushLog(st, `${name} 掷出 6，一架飞机起飞！`);
   } else {
-    // 迭子：同一格上的己方飞机一起走
-    const group = p.planes.map((pl, i) => (i !== plane && !pl.done && pl.pos === me.pos ? i : -1)).filter((i) => i >= 0);
-    rec.planes = [plane, ...group];
     let target = me.pos + die;
     if (target > AP_GOAL) {
       // 必须恰好到达终点：多出的点数往回退
@@ -249,8 +251,8 @@ export function apMove(st: ApState, rowId: string, plane: number): ApResult {
       rec.kind = 'bounce';
     }
     rec.path = [];
-    // 路障：单个敌机不能飞过迭子（航路上；航道是自己的，没别人）
-    if (rec.planes.length === 1 && me.pos < AP_ENTRANCE) {
+    // 路障：飞机不能飞过敌方的迭子（航路上；航道是自己的，没别人）——必须停在迭子上（于是被弹回基地）
+    if (me.pos < AP_ENTRANCE) {
       for (let r = me.pos + 1; r <= Math.min(target, AP_ENTRANCE); r++) {
         const occ = occupancy(st, apAbs(p.color, r), rowId);
         if (occ.some((o) => o.planes.length >= 2)) { target = r; rec.kind = 'blocked'; break; }
@@ -260,26 +262,25 @@ export function apMove(st: ApState, rowId: string, plane: number): ApResult {
     if (rec.kind === 'bounce') {
       for (let r = AP_GOAL - 1; r >= target; r--) rec.path.push(r);
     }
-    for (const i of rec.planes) p.planes[i].pos = target;
+    me.pos = target;
     rec.to = target;
-    if (rec.kind === 'bounce') pushLog(st, `${name} 掷出 ${die}，多了 ${(me.pos + die) - AP_GOAL} 步，反弹到第 ${target - AP_ENTRANCE} 格`);
-    else if (rec.planes.length >= 2) pushLog(st, `${name} 的 ${rec.planes.length} 架迭子一起前进 ${die} 步`);
+    if (rec.kind === 'bounce') pushLog(st, `${name} 掷出 ${die}，多了 ${(rec.from + die) - AP_GOAL} 步，反弹到第 ${target - AP_ENTRANCE} 格`);
     else pushLog(st, `${name} 的飞机前进 ${die} 步`);
   }
 
-  // 落点结算（航路上的格子才有别人）
-  let landed = rec.planes.map((i) => p.planes[i].pos);
-  const resolveLanding = (kind: ApMoveKind): boolean => {
-    const pos = p.planes[rec.planes[0]].pos;
-    if (pos > AP_ENTRANCE) return false;
+  // 落点结算（航路上的格子才有别人）；返回 true = 这架飞机自己被迭子弹回基地
+  const resolveLanding = (): boolean => {
+    const pos = me.pos;
+    if (pos < 0 || pos > AP_ENTRANCE) return false;
     const occ = occupancy(st, apAbs(p.color, pos), rowId);
     if (occ.length === 0) return false;
-    // 单机撞迭子：撞的一方回基地
-    if (rec.planes.length === 1 && occ.some((o) => o.planes.length >= 2)) {
+    // 撞上迭子：撞的一方回基地（迭子挡得住单机）
+    const wall = occ.find((o) => o.planes.length >= 2);
+    if (wall) {
       me.pos = -1;
       rec.kind = 'senthome';
       rec.to = -1;
-      pushLog(st, `${nameOf(occ[0].player)} 的迭子形成了路障，${name} 的飞机被撞回基地`);
+      pushLog(st, `${nameOf(wall.player)} 的迭子形成了路障，${name} 的飞机被撞回基地`);
       return true;
     }
     const cap: Array<{ player: string; planes: number[] }> = [];
@@ -293,37 +294,35 @@ export function apMove(st: ApState, rowId: string, plane: number): ApResult {
     capturedAll.push(...cap);
     const who = cap.map((c) => `${nameOf(c.player)}${c.planes.length >= 2 ? ' 的迭子' : ' 的飞机'}`).join('、');
     pushLog(st, `${name} 撞子！${who} 被撞回基地`);
-    if (kind === 'blocked') rec.kind = 'senthome';
     return false;
   };
-  const sentHome = resolveLanding(rec.kind);
-  if (!sentHome && rec.planes.length > 0) {
-    const pos = p.planes[rec.planes[0]].pos;
+  const sentHome = resolveLanding();
+  if (!sentHome) {
+    const pos = me.pos;
     if (pos === AP_GOAL) {
-      for (const i of rec.planes) p.planes[i].done = true;
+      me.done = true;
       rec.kind = 'finish';
-      pushLog(st, `${name} 的 ${rec.planes.length} 架飞机到达终点！（已到 ${apFinished(st, rowId)}/4）`);
+      pushLog(st, `${name} 的飞机到达终点！（已到 ${apFinished(st, rowId)}/4）`);
     } else if (rec.kind === 'move' && pos <= AP_ENTRANCE - 1 && pos % AP_JUMP === 0) {
       // 走完落在自己颜色的格子（起飞落在起飞点不算）：虚线格飞行，否则跳到下一个同色格
       if (pos === AP_FLY_FROM) {
-        for (const i of rec.planes) p.planes[i].pos = AP_FLY_TO;
+        me.pos = AP_FLY_TO;
         rec.path = [...(rec.path ?? []), AP_FLY_TO];
         rec.to = AP_FLY_TO;
         rec.kind = 'fly';
         pushLog(st, `${name} 踩到虚线格，沿虚线飞到对面同色格（+12）`);
-        resolveLanding('fly');
+        resolveLanding();
       } else {
-        for (const i of rec.planes) p.planes[i].pos = pos + AP_JUMP;
+        me.pos = pos + AP_JUMP;
         rec.path = [...(rec.path ?? []), pos + AP_JUMP];
         rec.to = pos + AP_JUMP;
         rec.kind = 'jump';
         pushLog(st, `${name} 踩到同色格，跳跃到下一个同色格（+4）`);
-        resolveLanding('jump');
+        resolveLanding();
       }
     }
-    landed = rec.planes.map((i) => p.planes[i].pos);
   }
-  void landed;
+  void capturedAll;
   st.seq += 1;
   rec.seq = st.seq;
   st.lastMove = rec;

@@ -218,7 +218,7 @@ async function segOnline() {
     await page.waitForTimeout(1200);
     await page.locator('[data-testid="mono-online-start"]').click();
     await page.waitForTimeout(3000);
-    t('online: 2 人桌开局', (await page.locator('[data-testid^="mono-tile-"]').count()) === 40);
+    t('online: 2 人桌开局', (await page.locator('[data-testid^="mono-tile-"]').count()) === 48);
     // 非法抵押（不是我的地）→ 服务端拒绝 → 吐司
     const r = await page.evaluate(async () => {
       const room = await (await fetch('/api/online/game')).json();

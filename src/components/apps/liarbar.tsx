@@ -25,7 +25,7 @@ import { useSettings, useUI } from '@/lib/ios/store';
 import { recordGameResult } from '@/lib/games/records';
 import { sndConfetti, sndExplosion, sndThud, sndWcFlip, sndWcScore } from '@/lib/games/game-audio';
 import { hapticCard, hapticHit, hapticWin, startHeartbeat } from '@/lib/games/game-audio';
-import { gameSoundAllOn } from '@/lib/games/records';
+import { gameAiTalkOn, gameSoundAllOn } from '@/lib/games/records';
 import { callSoupLlm, soupAiReady } from '@/lib/games/turtlesoup';
 import { avatarFor, displayNameOf, type ContactRecord } from '@/lib/contacts';
 import { listContacts } from '@/lib/ios/contacts-store';
@@ -35,7 +35,7 @@ import { useOnline } from '@/lib/online/store';
 import { onlineApi } from '@/lib/online/api';
 import type { GameRoomView } from '@/lib/online/types';
 import { gameAiChatReply, gameAiFast, gameLbDecide, gameLbPlayCards, readGameAiFast, writeGameAiFast, type GameAiMemberLite } from '@/lib/games/game-ai';
-import { LB_PHASE_SECONDS } from '@/lib/games/liarbar-core';
+import { LB_PHASE_SECONDS, lbParseDecision } from '@/lib/games/liarbar-core';
 import { matchSizeMax } from '@/lib/games/game-kinds';
 import { pickStrangersFor, THEMED_STRANGER_POOLS, type StrangerProfile } from '@/lib/games/stranger-pool';
 import { GameMatchOverlay } from './game-match-overlay';
@@ -165,7 +165,8 @@ function SeatView({ seat, talk, now, side }: { seat: LbSeat; talk?: LbTalk; now:
     );
   }
   return (
-    <div className="relative">
+    // v4.9.126 补 data-seat-key（横排版早就有）：自动化测试数对手 / 再来一局对比同一桌
+    <div className="relative" data-seat-key={seat.key}>
       {/* 气泡（机主令：头像上面有一个气泡会显示发的消息） */}
       {showTalk && (
         <div className="lb-bubble absolute -top-[30px] left-1/2 z-20 max-w-[150px] -translate-x-1/2 whitespace-nowrap rounded-xl rounded-bl-[3px] border-2 border-[#2b2620] bg-white px-2 py-1 text-[10.5px] font-black text-[#2b2620] shadow-[2px_2px_0_rgba(43,38,32,0.35)]">
@@ -360,27 +361,27 @@ function LbTable(p: LbTableProps) {
             </div>
           </div>
         </div>
-        {/* 聊天记录（我的头像下面）：我的消息靠右、其他人靠左，都带头像和名字 */}
+        {/* 聊天记录（我的头像下面）：v4.9.126 机主令「全部游戏信息历史记录我的信息在左面，别人的在右面」——我的靠左、其他人靠右，都带头像和名字 */}
         <div className="no-scrollbar mt-1.5 min-h-0 flex-1 overflow-y-auto rounded-xl border-2 border-[#C9A96A]/55 bg-white/75 px-2 py-1" data-testid="lb-chat-log">
           {p.chat.slice(-24).map((m) => {
             if (m.system) {
               return <p key={m.id} className="my-[3px] truncate text-center text-[10px] font-bold text-[#A0522D]/70">{m.text}</p>;
             }
             return m.me ? (
-              <div key={m.id} className="my-[4px] flex items-end justify-end gap-1.5">
-                <span className="flex max-w-[70%] flex-col items-end">
-                  <span className="text-[9px] font-bold leading-none text-[#2b2620]/40">你</span>
-                  <span className="mt-[3px] rounded-xl rounded-br-[3px] border-2 border-[#2b2620] bg-[#95EC69] px-2 py-1 text-[11px] font-bold leading-snug break-words">{m.text}</span>
-                </span>
+              <div key={m.id} className="my-[4px] flex items-start gap-1.5" data-testid="lb-chat-mine-row">
                 {m.avatar ? <img src={m.avatar} alt="" className="h-6 w-6 shrink-0 rounded-full object-cover ring-1 ring-[#2b2620]" /> : <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-[#C6D97E] text-[10px] font-black ring-1 ring-[#2b2620]">我</span>}
+                <span className="flex max-w-[70%] flex-col items-start">
+                  <span className="text-[9px] font-bold leading-none text-[#2b2620]/40">你</span>
+                  <span className="mt-[3px] rounded-xl rounded-bl-[3px] border-2 border-[#2b2620] bg-[#95EC69] px-2 py-1 text-[11px] font-bold leading-snug break-words" data-testid="lb-chat-mine">{m.text}</span>
+                </span>
               </div>
             ) : (
-              <div key={m.id} className="my-[4px] flex items-end gap-1.5">
-                {m.avatar ? <img src={m.avatar} alt="" className="h-6 w-6 shrink-0 rounded-full object-cover ring-1 ring-[#2b2620]" /> : <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-[#C6D97E] text-[10px] font-black ring-1 ring-[#2b2620]">{(m.name || '友').slice(0, 1)}</span>}
-                <span className="flex max-w-[70%] flex-col items-start">
+              <div key={m.id} className="my-[4px] flex items-start justify-end gap-1.5" data-testid="lb-chat-other-row">
+                <span className="flex max-w-[70%] flex-col items-end">
                   <span className="text-[9px] font-bold leading-none text-[#2b2620]/40">{m.name}</span>
-                  <span className="mt-[3px] rounded-xl rounded-bl-[3px] border-2 border-[#2b2620] bg-white px-2 py-1 text-[11px] font-bold leading-snug break-words">{m.text}</span>
+                  <span className="mt-[3px] rounded-xl rounded-br-[3px] border-2 border-[#2b2620] bg-white px-2 py-1 text-[11px] font-bold leading-snug break-words" data-testid="lb-chat-other">{m.text}</span>
                 </span>
+                {m.avatar ? <img src={m.avatar} alt="" className="h-6 w-6 shrink-0 rounded-full object-cover ring-1 ring-[#2b2620]" /> : <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-[#C6D97E] text-[10px] font-black ring-1 ring-[#2b2620]">{(m.name || '友').slice(0, 1)}</span>}
               </div>
             );
           })}
@@ -483,6 +484,8 @@ export default function LiarBarApp() {
   /** AI 按人设冒一句话（机主令 v4.9.115「删罐头：根据人设记忆上下文和内容来说话」）——
    *  只走 LLM 人设提示词；LLM 挂了/没配 API 返回空串＝沉默，不再播罐头台词 */
   const aiSay = useCallback(async (p: { me?: boolean; name: string; avatar?: string | null; contact?: ContactRecord }, event: string): Promise<string> => {
+    // v4.9.126 机主令「AI 说话开关」：设置里关掉 → 酒馆 AI 不冒话（开局/质疑/出局/回应机主全静）
+    if (!gameAiTalkOn()) return '';
     if (aiReady && p.contact) {
       try {
         const out = await callSoupLlm([
@@ -1107,8 +1110,10 @@ function LocalGame(p: LocalGameProps) {
   }, [aliveArr]);
 
   /** 开局：matchStrangers=按所选人数 size 补陌生人 AI 到 size 人桌（含我；挑好的 AI 牌友优先上桌，
-   *  先用酒馆专属 3 位路人，不够再从通用路人池补——v4.9.118 人数放开后 12 人桌也补得齐） */
-  const startGame = useCallback((matchStrangers: boolean, size = matchSize) => {
+   *  先用酒馆专属 3 位路人，不够再从通用路人池补——v4.9.118 人数放开后 12 人桌也补得齐）。
+   * v4.9.126 机主令「单机『再来一局』会缩桌」：记住这一桌是怎么凑的（人数 + 补进来的路人），再来一局原桌重开 */
+  const lastTableRef = useRef<{ size: number; names: string[]; strangers: StrangerProfile[] } | null>(null);
+  const startGame = useCallback((matchStrangers: boolean, size = matchSize, reuse = false) => {
     const aiPlayers = picked
       .map((cid) => candidates.find((c) => c.id === cid))
       .filter((c): c is ContactRecord => !!c)
@@ -1116,9 +1121,15 @@ function LocalGame(p: LocalGameProps) {
     if (matchStrangers) {
       // v4.9.119：先抽酒馆主题池（酒馆客 8 位）再回落通用池（16 位）——12 人桌也不出编号名
       const want = Math.max(1, Math.min(matchSizeMax('liarbar'), Math.round(size) || matchSize) - 1);
-      for (const st of pickStrangersFor('liarbar', want - aiPlayers.length, aiPlayers.map((x) => x.name))) {
+      const names = aiPlayers.map((x) => x.name);
+      const prev = reuse ? lastTableRef.current : null;
+      const strangers = prev && prev.size === size && prev.names.every((n) => names.includes(n)) ? prev.strangers : pickStrangersFor('liarbar', want - aiPlayers.length, names);
+      lastTableRef.current = { size, names, strangers };
+      for (const st of strangers) {
         aiPlayers.push({ idx: aiPlayers.length + 1, me: false, name: st.name, avatar: null, contact: { id: `stranger-${st.name}`, kind: 'char', name: st.name, persona: st.persona, expressStyle: st.expressStyle, occupation: st.occupation } as unknown as ContactRecord });
       }
+    } else {
+      lastTableRef.current = null;
     }
     const me = { idx: 0, me: true, name: profile.name?.trim() || '你', avatar: profile.avatar ?? null };
     const ps = [me, ...aiPlayers];
@@ -1214,13 +1225,18 @@ function LocalGame(p: LocalGameProps) {
       hapticCard();
       showToast(`咔哒——空仓！第 ${chamberNo}/6 膛，${pl.me ? '你' : pl.name} 继续`);
     }
-    if (gameAiFast()) return;
-    const line = await aiSay(pl, fired ? 'TA 判错朝自己开枪，砰的一声中弹出局' : 'TA 判错朝自己开枪，咔哒一声空仓逃过一劫');
-    if (line) {
-      setTalks((t) => ({ ...t, [idx]: { name: pl.name, text: line, at: Date.now() } }));
-      setChat((c) => [...c, { id: `l${Date.now()}`, name: pl.name, text: line, avatar: pl.avatar }]);
+    // v4.9.126 根修：快进以前在这里直接 return —— 空仓后永远不发下一轮，单机快进局第一次质疑后就卡死在开枪界面；
+    // 现在快进只是不冒话、不停顿，结算 / 新一轮照走（outSet 刚 setState，留一帧让 gameRef 同步再判终局）
+    if (!gameAiFast()) {
+      const line = await aiSay(pl, fired ? 'TA 判错朝自己开枪，砰的一声中弹出局' : 'TA 判错朝自己开枪，咔哒一声空仓逃过一劫');
+      if (line) {
+        setTalks((t) => ({ ...t, [idx]: { name: pl.name, text: line, at: Date.now() } }));
+        setChat((c) => [...c, { id: `l${Date.now()}`, name: pl.name, text: line, avatar: pl.avatar }]);
+      }
+      await sleep(1500);
+    } else {
+      await sleep(80);
     }
-    await sleep(1500);
     if (settleIfOver()) return;
     // 新一轮从对决赢家说起
     const rv = revealRef.current;
@@ -1251,13 +1267,14 @@ function LocalGame(p: LocalGameProps) {
     revealRef.current = { lied, byIdx, challengerIdx };
     hapticHit();
     showToast(lied ? `有假牌！${players[byIdx].name} 朝自己开一枪` : `全是真牌！${players[challengerIdx].me ? '你' : players[challengerIdx].name} 朝自己开一枪`);
-    // 出牌者按人设冒话（被抓包/被冤枉）
+    // 出牌者按人设冒话（被抓包/被冤枉）；快进只省掉冒话，翻牌落牌音照放
     const speaker = players[byIdx];
-    if (gameAiFast()) return;
-    const line = await aiSay(speaker, lied ? `TA 扣的牌（${cards.map(cardName).join(' ')}）被质疑翻牌，有假牌，TA 要朝自己开枪` : `TA 的牌（${cards.map(cardName).join(' ')}）被冤枉质疑，全是真牌，质疑者要朝自己开一枪`);
-    if (line) {
-      setTalks((t) => ({ ...t, [byIdx]: { name: speaker.name, text: line, at: Date.now() } }));
-      setChat((c) => [...c, { id: `l${Date.now()}`, name: speaker.name, text: line, avatar: speaker.avatar }]);
+    if (!gameAiFast()) {
+      const line = await aiSay(speaker, lied ? `TA 扣的牌（${cards.map(cardName).join(' ')}）被质疑翻牌，有假牌，TA 要朝自己开枪` : `TA 的牌（${cards.map(cardName).join(' ')}）被冤枉质疑，全是真牌，质疑者要朝自己开一枪`);
+      if (line) {
+        setTalks((t) => ({ ...t, [byIdx]: { name: speaker.name, text: line, at: Date.now() } }));
+        setChat((c) => [...c, { id: `l${Date.now()}`, name: speaker.name, text: line, avatar: speaker.avatar }]);
+      }
     }
     sndWcScore(gate);
   }, [players, aiSay, gate, showToast]);
@@ -1293,10 +1310,8 @@ function LocalGame(p: LocalGameProps) {
           { role: 'system', content: personaPromptOf(pl) + `\n\n骗子酒馆：指定牌 ${g.claim}（王万能）。${g.lastIdx !== null ? `「${players[g.lastIdx].name}」刚扣了 ${g.lastCards?.length ?? 0} 张牌声称都是 ${g.claim}，桌面已压 ${g.pileCount} 张。` : '本轮还没人出牌。'}你手上 ${hand.length} 张（真牌 ×${hand.filter((c) => isTruth(c, g.claim)).length}）。轮到你：出牌（扣1-3张声称都是${g.claim}）/ 质疑上一位的牌 / 手牌空了才许过。只输出：出牌 / 质疑 / 过` },
           { role: 'user', content: '你的决定？' },
         ]);
-        const t = (raw ?? '').trim();
-        if (/质疑|不信/.test(t)) decision = 'challenge';
-        else if (/过/.test(t) && hand.length === 0) decision = 'pass';
-        else if (/出牌|扣/.test(t)) decision = 'play';
+        // v4.9.126：按关键词先后 + 否定识别解析（旧版整串 /质疑|不信/ 会把「不质疑」当成质疑）
+        decision = lbParseDecision(raw ?? '', hand.length);
       } catch { decision = null; }
     }
     if (!decision) {
@@ -1578,8 +1593,8 @@ function LocalGame(p: LocalGameProps) {
               <span className="text-[12px] font-black text-[#A0522D]">中弹 {myStatsRef.current.fired} 次 · 验牌 {myStatsRef.current.caught}/{myStatsRef.current.made}（{myStatsRef.current.made > 0 ? Math.round((myStatsRef.current.caught / myStatsRef.current.made) * 100) : 0}%）</span>
             </div>
             <div className="mt-4 flex gap-2.5">
-              <button type="button" onClick={() => startGame(picked.length > 0 ? false : true, matchSize)} className="flex-1 rounded-full border-2 border-[#2b2620] bg-white py-3 text-[14px] font-black shadow-[2px_2px_0_rgba(43,38,32,0.6)] transition active:scale-95">
-                <RotateCcw className="mr-1 inline h-4 w-4" strokeWidth={2.3} />再来一局
+              <button type="button" data-testid="lb-replay" onClick={() => { const lt = lastTableRef.current; startGame(!!lt, lt?.size ?? matchSize, true); }} className="flex-1 rounded-full border-2 border-[#2b2620] bg-white py-3 text-[14px] font-black shadow-[2px_2px_0_rgba(43,38,32,0.6)] transition active:scale-95">
+                <RotateCcw className="mr-1 inline h-4 w-4" strokeWidth={2.3} />再来一局{lastTableRef.current ? `（${picked.length + 1 + lastTableRef.current.strangers.length} 人原桌）` : ''}
               </button>
               <button type="button" onClick={() => { setPhase('setup'); setEnd(null); }} className="flex-1 rounded-full border-2 border-[#2b2620] bg-[#F5C86E] py-3 text-[14px] font-black text-[#5b4212] shadow-[2px_2px_0_rgba(43,38,32,0.85)] transition active:scale-95">回开局页</button>
             </div>

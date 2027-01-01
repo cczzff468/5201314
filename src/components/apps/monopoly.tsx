@@ -10,7 +10,7 @@
  *   其下是牌局日志条 + 可折叠聊天抽屉（我的消息靠右、其他人靠左，带头像和名字——微信式）；
  * - 匹配陌生人可选人数（2/3/4/5/6 或自定义 2~12，match-size-picker 共用组件），单机补陌生人 AI
  *   与联机匹配都按所选人数成桌；
- * - 中央棋盘 40 格；
+ * - 中央棋盘 48 格（v4.9.126 机主令「加格子的大地图」：13×13 外环，新增西北组 / 电信局 / 机场 / 公园…）；
  * - AI 按人设记忆上下文说话：头像上方气泡 + 聊天抽屉双呈现（同骗子酒馆）。
  *
  * v4.9.120 机主令「大富翁界面再美化一下」（纯视图层，core 不动）：
@@ -64,9 +64,9 @@ import {
   type GameAiMemberLite, type MonoProfile,
 } from '@/lib/games/game-ai';
 import {
-  MONO_GROUP_TILES, MONO_PHASE_SECONDS, MONO_TILES, monoAutoAdvance, monoAutoMove, monoBuild,
+  MONO_BOARD_SIZE, MONO_GROUP_TILES, MONO_JAIL_POS, MONO_PHASE_SECONDS, MONO_TILES, monoAutoAdvance, monoAutoMove, monoBuild,
   monoCanBuild, monoCanMortgage, monoCanUnmortgage, monoBuy, monoEndTurn, monoInit, monoLeave, monoLeaveJail, monoMortgage, monoMortgageValue,
-  monoNameResolver, monoRanking, monoRentOf, monoRoll, monoTile, monoTileValue, monoTradeAnswer, monoTradeCancel, monoTradePropose, monoTradeSideValue,
+  monoNameResolver, monoRanking, monoRentOf, monoRoll, monoTile, monoTileIdx, monoTileValue, monoTradeAnswer, monoTradeCancel, monoTradePropose, monoTradeSideValue,
   monoUnmortgage, monoUnmortgageCost, monoWinner, type MonoCard, type MonoFlow, type MonoState, type MonoTradeOffer,
 } from '@/lib/games/monopoly-core';
 
@@ -77,20 +77,23 @@ const SEAT_COLORS = ['#e74c3c', '#2980b9', '#27ae60', '#f39c12', '#8e44ad', '#16
 const GROUP_COLORS: Record<string, string> = {
   brown: '#8B5E3C', lightblue: '#7FD4F0', pink: '#E86FB1', orange: '#F39C3D',
   red: '#E74C3C', yellow: '#F1C40F', green: '#27AE60', darkblue: '#1F3A93',
+  teal: '#1ABC9C', // v4.9.126 新增西北组（西安 / 兰州）
 };
+/** v4.9.126 大地图：外环格数 = core 的 MONO_BOARD_SIZE；网格边长 = 四角间距 + 1（48 格 → 13×13） */
+const GRID = MONO_JAIL_POS + 1;
 
-/** 40 格 → 11×11 网格坐标（起点在右下角，顺时针：下排向左 → 左列向上 → 上排向右 → 右列向下） */
+/** v4.9.126 大地图：48 格 → 13×13 网格坐标（起点在右下角，顺时针：下排向左 → 左列向上 → 上排向右 → 右列向下）；
+ *  四角 = 0 起点(右下) / 12 监狱(左下) / 24 免费停车(左上) / 36 进监狱(右上)，按 core 常量算，格子数变了自动跟随 */
 const TILE_POS: Array<{ r: number; c: number }> = (() => {
   const pos: Array<{ r: number; c: number }> = [];
-  for (let i = 0; i < 40; i++) {
-    if (i === 0) pos.push({ r: 11, c: 11 });
-    else if (i < 10) pos.push({ r: 11, c: 11 - i });
-    else if (i === 10) pos.push({ r: 11, c: 1 });
-    else if (i < 20) pos.push({ r: 11 - (i - 10), c: 1 });
-    else if (i === 20) pos.push({ r: 1, c: 1 });
-    else if (i < 30) pos.push({ r: 1, c: 1 + (i - 20) });
-    else if (i === 30) pos.push({ r: 1, c: 11 });
-    else pos.push({ r: 1 + (i - 30), c: 11 });
+  const G = GRID;
+  for (let i = 0; i < MONO_BOARD_SIZE; i++) {
+    const k = Math.floor(i / MONO_JAIL_POS); // 0~3：第几条边
+    const d = i - k * MONO_JAIL_POS;
+    if (k === 0) pos.push(d === 0 ? { r: G, c: G } : { r: G, c: G - d });           // 下排：右 → 左
+    else if (k === 1) pos.push(d === 0 ? { r: G, c: 1 } : { r: G - d, c: 1 });      // 左列：下 → 上
+    else if (k === 2) pos.push(d === 0 ? { r: 1, c: 1 } : { r: 1, c: 1 + d });      // 上排：左 → 右
+    else pos.push(d === 0 ? { r: 1, c: G } : { r: 1 + d, c: G });                    // 右列：上 → 下
   }
   return pos;
 })();
@@ -146,13 +149,14 @@ const TILE_ICON: Record<string, { Icon: LucideIcon; color: string }> = {
 // ===================== 棋盘格（v4.9.120 美化：色组条贴内侧/地契主色条贴外侧 + 整格淡染 + 手绘房子 + 大棋子） =====================
 
 type Edge = 'top' | 'right' | 'bottom' | 'left';
-/** 格子所在边：起点在右下角顺时针——下排(0~10) → 左列(10~20) → 上排(20~30) → 右列(30~39)。
+/** 格子所在边（v4.9.126 按四角间距算：下排(0~12) → 左列(12~24) → 上排(24~36) → 右列(36~47)）。
  *  inner=朝棋盘中心的一边（放色组条），outer=朝棋盘外框的一边（放地契主色条）。
  *  四角没有色条，按横向留白少的上下排算（左右只留 1px，放得下「免费停车」） */
 function tileEdges(idx: number): { inner: Edge; outer: Edge } {
-  if (idx <= 10) return { inner: 'top', outer: 'bottom' };    // 下排（含起点、监狱两角）
-  if (idx < 20) return { inner: 'right', outer: 'left' };     // 左列
-  if (idx <= 30) return { inner: 'bottom', outer: 'top' };    // 上排（含免费停车、入狱两角）
+  const S = MONO_JAIL_POS;
+  if (idx <= S) return { inner: 'top', outer: 'bottom' };    // 下排（含起点、监狱两角）
+  if (idx <= 2 * S) return { inner: 'right', outer: 'left' }; // 左列
+  if (idx <= 3 * S) return { inner: 'bottom', outer: 'top' }; // 上排（含免费停车、入狱两角）
   return { inner: 'left', outer: 'right' };                   // 右列
 }
 /** 贴某一边的色条定位 */
@@ -165,12 +169,14 @@ function edgeBox(edge: Edge, thick: number, inset = 0): React.CSSProperties {
   }
 }
 /** 各类格子的淡底色：一眼区分地皮（白）/车站/公用/机会/命运/税/四角 */
+/** v4.9.126 毛玻璃风：淡底色带一点透明度，底下棋盘玻璃透出来 */
 const TILE_TINT: Record<string, string> = {
-  go: '#E4F3E8', jail: '#E8ECF2', park: '#FDEFD8', gojail: '#FAE1DE',
-  station: '#E6EFF8', utility: '#DFF3EE', chance: '#FEEFD9', fortune: '#F0E6F8', tax: '#FAE1DE',
+  go: 'rgba(212,243,224,0.86)', jail: 'rgba(226,233,243,0.86)', park: 'rgba(250,236,212,0.86)', gojail: 'rgba(250,219,214,0.86)',
+  station: 'rgba(222,238,250,0.86)', utility: 'rgba(214,243,236,0.86)', chance: 'rgba(253,232,208,0.86)', fortune: 'rgba(238,226,248,0.86)', tax: 'rgba(250,219,214,0.86)',
 };
-/** 四角格在棋盘上的短名（全名见格子详情卡） */
-const TILE_SHORT: Record<number, string> = { 10: '监狱', 12: '电厂', 20: '免费停车', 28: '水厂', 30: '入狱' };
+const TILE_TINT_PROP = 'rgba(255,255,255,0.88)';
+/** 窄格里放不下的全名 → 短名（按名字查，挪位不漂移；全名见格子详情卡） */
+const TILE_SHORT: Record<string, string> = { '监狱 / 探访': '监狱', '发电厂': '电厂', '自来水厂': '水厂', '进监狱': '入狱', '免费停车': '停车' };
 
 /** 房子/旅馆（手绘线稿小房子，绿色房、红色旅馆——不用 emoji，各平台渲染一致） */
 function Houses({ n }: { n: number }) {
@@ -234,9 +240,9 @@ function TileCell({
   const icon = TILE_ICON[def.kind];
   const Icon = icon?.Icon;
   const { inner, outer } = tileEdges(idx);
-  const corner = idx % 10 === 0;
+  const corner = idx % MONO_JAIL_POS === 0;
   const houses = p?.houses ?? 0;
-  const label = TILE_SHORT[idx] ?? def.name;
+  const label = TILE_SHORT[def.name] ?? def.name;
   const side = inner === 'left' || inner === 'right';
   // 内容区让开内侧的色组胶囊（5px）和外侧的地契主徽标（3px，没主时也预留，买入时内容不跳）
   const pad: Record<Edge, number> = { top: 1.5, right: 1.5, bottom: 1.5, left: 1.5 };
@@ -260,7 +266,7 @@ function TileCell({
       style={{
         gridRow: pos.r, gridColumn: pos.c,
         padding: `${pad.top}px ${pad.right}px ${pad.bottom}px ${pad.left}px`,
-        background: TILE_TINT[def.kind] ?? '#FFFFFF',
+        background: TILE_TINT[def.kind] ?? TILE_TINT_PROP,
       }}
     >
       {/* 有主的地：整格淡染成主人的座位色 */}
@@ -319,7 +325,7 @@ function RailSeat({ seat, talk, now, compact, layout = 'col' }: { seat: MonoSeat
   // v4.9.124 机主令「头像名字放在四个角的角落」：四角用横排小卡（头像 + 名字 / 钱）
   if (layout === 'row') {
     return (
-      <div className={`relative flex shrink-0 items-center gap-1 rounded-full py-[2px] pl-[2px] pr-1.5 ${seat.isTurn && !seat.out ? 'bg-[#FFF1CC]' : 'bg-white/70'} ${seat.out ? 'opacity-45' : ''}`} style={{ paddingTop: showTalk ? 20 : 2 }} data-seat-key={seat.key} data-testid="mono-seat">
+      <div className={`mono-glass relative flex shrink-0 items-center gap-1 rounded-full py-[2px] pl-[2px] pr-1.5 ${seat.isTurn && !seat.out ? 'mono-glass-gold' : ''} ${seat.out ? 'opacity-45' : ''}`} style={{ paddingTop: showTalk ? 20 : 2 }} data-seat-key={seat.key} data-testid="mono-seat">
         {showTalk && (
           <div className="mono-bubble absolute left-1 top-0 z-30 max-w-[120px] truncate whitespace-nowrap rounded-xl rounded-bl-[3px] border-2 border-[#F0DDB0] bg-white px-2 py-[3px] text-[9px] font-black text-[#2b2620] shadow-[0_2px_6px_rgba(43,38,32,0.15)]">{talk!.text.slice(0, 14)}</div>
         )}
@@ -446,7 +452,7 @@ function useMonoWalk(st: MonoBoardProps['st'], seatKeys: string[], fast: boolean
       const cur = posRef.current[k];
       if (cur === undefined || cur === to || timers.current[k]) continue;
       const mine = !!mv && mv.rowId === k && mv.to === to;
-      const walk = mine ? mv.walk : (to - cur + 40) % 40 <= 12;
+      const walk = mine ? mv.walk : (to - cur + MONO_BOARD_SIZE) % MONO_BOARD_SIZE <= 12;
       if (!walk) {
         // 直达（坐牢）：停一下再瞬移
         timers.current[k] = window.setTimeout(() => {
@@ -458,14 +464,14 @@ function useMonoWalk(st: MonoBoardProps['st'], seatKeys: string[], fast: boolean
         }, fast ? 60 : 260);
         continue;
       }
-      const steps = (to - cur + 40) % 40 || 40;
+      const steps = (to - cur + MONO_BOARD_SIZE) % MONO_BOARD_SIZE || MONO_BOARD_SIZE;
       const stepMs = fast ? 50 : Math.max(70, Math.min(150, 1500 / steps));
       const step = (): void => {
         const tgt = targetRef.current[k];
         if (tgt === undefined) { delete timers.current[k]; return; }
         const c = posRef.current[k];
         if (c === tgt) { delete timers.current[k]; return; }
-        const next = { ...posRef.current, [k]: (c + 1) % 40 };
+        const next = { ...posRef.current, [k]: (c + 1) % MONO_BOARD_SIZE };
         posRef.current = next;
         setPos(next);
         timers.current[k] = window.setTimeout(step, stepMs);
@@ -556,19 +562,33 @@ function MonoBoard(p: MonoBoardProps) {
   const tradeMine = !!trade && trade.from === p.me.key;
   const [tradeOpen, setTradeOpen] = useState(false);
   const seatName = (key: string): string => p.seats.find((s) => s.key === key)?.name ?? '牌友';
+  // v4.9.126 资产榜：没破产的按净值（现金 + 地契原价/半价 + 房成本，与 core monoNetWorth 同口径）取前 3
+  const richTop = useMemo(() => {
+    const worth = (s: MonoSeatInfo): number => {
+      let w = s.cash;
+      for (const [k, v] of Object.entries(p.st.props)) {
+        if (v.owner !== s.key) continue;
+        const d = monoTile(Number(k));
+        w += v.mortgaged ? Math.floor((d.price ?? 0) / 2) : d.price ?? 0;
+        if (d.houseCost) w += v.houses * d.houseCost;
+      }
+      return w;
+    };
+    return p.seats.filter((s) => !s.out).map((s) => ({ ...s, netWorth: worth(s) })).sort((a, b) => b.netWorth - a.netWorth).slice(0, 3);
+  }, [p.seats, p.st.props]);
 
   return (
     <div className="idm-paper mono-root relative flex h-full w-full flex-col overflow-hidden text-[#2b2620]">
       {/* 顶栏 */}
       <div className="flex shrink-0 items-center gap-2 px-2 pb-1 pt-[54px]">
-        <button type="button" data-testid="mono-back" onClick={p.onBack} aria-label="返回" className="grid h-9 w-9 shrink-0 place-items-center rounded-full border-2 border-[#2b2620] bg-white transition active:scale-95">
+        <button type="button" data-testid="mono-back" onClick={p.onBack} aria-label="返回" className="mono-glass grid h-9 w-9 shrink-0 place-items-center rounded-full transition active:scale-95">
           <ChevronLeft className="h-5 w-5" strokeWidth={2.4} />
         </button>
         <div className="min-w-0 flex-1 text-center">
           <p className="text-[14px] font-black leading-[1.1]">大富翁 · 第 {p.st.round} 轮</p>
           <p className="text-[9px] font-bold leading-[1.1] text-[#2b2620]/45" data-testid="mono-alive">{aliveCount} 人在桌 · {aliveOpponents} 位对手{outOpponents > 0 ? `（${outOpponents} 已破产）` : ''}</p>
         </div>
-        <button type="button" aria-label={p.sound ? '关闭音效' : '开启音效'} data-testid="mono-sound" onClick={p.onToggleSound} className="grid h-9 w-9 shrink-0 place-items-center rounded-full border-2 border-[#2b2620] bg-white transition active:scale-95">
+        <button type="button" aria-label={p.sound ? '关闭音效' : '开启音效'} data-testid="mono-sound" onClick={p.onToggleSound} className="mono-glass grid h-9 w-9 shrink-0 place-items-center rounded-full transition active:scale-95">
           {p.sound ? <Volume2 className="h-4 w-4" strokeWidth={2.2} /> : <VolumeX className="h-4 w-4" strokeWidth={2.2} />}
         </button>
         {/* v4.9.119 快进：大桌 AI 回合不再干等（缩短等待 + AI 不冒话），全游戏共用一个开关 */}
@@ -578,17 +598,17 @@ function MonoBoard(p: MonoBoardProps) {
           aria-pressed={p.fast}
           data-testid="mono-fast"
           onClick={p.onToggleFast}
-          className={`grid h-9 w-9 shrink-0 place-items-center rounded-full border-2 border-[#2b2620] transition active:scale-95 ${p.fast ? 'bg-[#F5C86E] shadow-[0_0_8px_rgba(245,200,110,0.9)]' : 'bg-white'}`}
+          className={`mono-glass grid h-9 w-9 shrink-0 place-items-center rounded-full transition active:scale-95 ${p.fast ? 'mono-glass-gold' : ''}`}
         >
           <FastForward className="h-4 w-4" strokeWidth={2.4} />
         </button>
         {p.deadlineMs > 0 ? (
-          <span className={`flex items-center gap-1 rounded-full border-2 px-2.5 py-1 text-[13px] font-black tabular-nums ${leftSec <= 10 ? 'border-[#c0392b] bg-[#F55B5B] text-white' : 'border-[#C9A96A]/70 bg-white/85'}`}>
+          <span className={`mono-glass flex items-center gap-1 rounded-full px-2.5 py-1 text-[13px] font-black tabular-nums ${leftSec <= 10 ? 'mono-glass-red' : ''}`}>
             <Timer className={`h-3.5 w-3.5 ${leftSec <= 10 ? 'text-white' : 'text-[#A0522D]'}`} strokeWidth={2.4} />{leftSec}s
           </span>
         ) : (
           // 单机非我回合没有截止时刻（AI 即时行动）：灰胶囊「等待」而不是红色 0s
-          <span className="flex items-center gap-1 rounded-full border-2 border-[#C9A96A]/45 bg-white/60 px-2.5 py-1 text-[12px] font-black text-[#2b2620]/45">
+          <span className="mono-glass flex items-center gap-1 rounded-full px-2.5 py-1 text-[12px] font-black text-[#2b2620]/45">
             <Timer className="h-3.5 w-3.5" strokeWidth={2.4} />等待
           </span>
         )}
@@ -602,8 +622,8 @@ function MonoBoard(p: MonoBoardProps) {
           {cornerBox(0, 'tl')}{cornerBox(1, 'tr')}
         </div>
         <div
-          className="mono-board relative mt-0.5 grid w-full rounded-xl border-[3px] border-[#2b2620] p-[3px]"
-          style={{ gridTemplateColumns: 'repeat(11,1fr)', gridTemplateRows: 'repeat(11,1fr)', gap: '1.5px', flex: '1 1 auto', minHeight: 'calc(100vw - 10px)', maxHeight: 'calc((100vw - 4px) * 1.16)' }}
+          className="mono-board relative mt-0.5 grid w-full rounded-xl p-[3px]"
+          style={{ gridTemplateColumns: `repeat(${GRID},1fr)`, gridTemplateRows: `repeat(${GRID},1fr)`, gap: '1.5px', flex: '1 1 auto', minHeight: 'calc(100vw - 10px)', maxHeight: 'calc((100vw - 4px) * 1.26)' }}
           data-testid="mono-board"
         >
           {MONO_TILES.map((t) => (
@@ -621,11 +641,11 @@ function MonoBoard(p: MonoBoardProps) {
             </span>
           ))}
           {/* v4.9.123 中央索引环（机主令「棋盘中间再添加几个，只留一小块空隙显示骰子」）：
-              外圈 40 格不变；贴着外圈留半格宽的小巷，里面一圈 5×5：四角=四角镜像、四边中点=四座车站、其余 8 格=同色区域总览；
-              最中间 3×3 只放当前玩家 + 骰子 + 买地提示（v4.9.125 机主令删掉小城插画） */}
+              v4.9.126 大地图：外圈 48 格；贴着外圈留半格宽的小巷，里面一圈 7×7：四角=四角镜像、车站 / 公用 / 税 / 9 个同色区域总览；
+              最中间 5×5：当前玩家 + 骰子 + 资产榜前 3 + 买地提示（机主令「棋盘可以上下变大一点」后留白够了，资产榜搬回中央） */}
           <div
             className="mono-inner absolute grid"
-            style={{ inset: 'calc(3px + (100% - 6px) * 1.5 / 11)', gridTemplateColumns: 'repeat(5,1fr)', gridTemplateRows: 'repeat(5,1fr)', gap: 1.5 }}
+            style={{ inset: `calc(3px + (100% - 6px) * 1.5 / ${GRID})`, gridTemplateColumns: 'repeat(7,1fr)', gridTemplateRows: 'repeat(7,1fr)', gap: 1.5 }}
             data-testid="mono-inner"
           >
             {INNER_CELLS.map((def) => (
@@ -638,7 +658,7 @@ function MonoBoard(p: MonoBoardProps) {
                 onTap={() => (def.group ? setGroupInfo(def.group) : setTileInfo(def.tile ?? 0))}
               />
             ))}
-            <div className="mono-center relative flex flex-col items-center justify-center overflow-hidden rounded-lg border-2 border-[#F0DDB0] px-1.5 py-1.5 text-center" style={{ gridRow: '2 / 5', gridColumn: '2 / 5' }} data-testid="mono-center">
+            <div className="mono-center relative flex flex-col items-center justify-center overflow-hidden rounded-lg px-1.5 py-1.5 text-center" style={{ gridRow: '3 / 6', gridColumn: '3 / 6' }} data-testid="mono-center">
               {/* v4.9.124 机主令「骰子后面的背景白色，骰子放中间」：白底，骰子在区域正中 */}
               <span className="flex max-w-full items-center gap-1 rounded-full bg-white/85 py-[1px] pl-[2px] pr-2 shadow-[0_1px_3px_rgba(43,38,32,0.12)]">
                 {turnSeat && (
@@ -652,16 +672,29 @@ function MonoBoard(p: MonoBoardProps) {
                 {p.st.dice ? (
                   // key 跟着点数走：每次掷出新的点数都重新落桌（翻滚弹入）
                   <span key={`d${p.st.dice[0]}-${p.st.dice[1]}`} className="flex items-center gap-1">
-                    <DieFace n={p.st.dice[0]} size={34} />
-                    <span className="text-[11px] font-black text-[#2b2620]/40">+</span>
-                    <DieFace n={p.st.dice[1]} size={34} />
+                    <DieFace n={p.st.dice[0]} size={38} />
+                    <span className="text-[12px] font-black text-[#2b2620]/40">+</span>
+                    <DieFace n={p.st.dice[1]} size={38} />
                     <span className="ml-0.5 rounded-full bg-[#F5C86E]/60 px-1.5 py-[1px] text-[10px] font-black text-[#5b4212]">= {p.st.dice[0] + p.st.dice[1]}</span>
                   </span>
                 ) : (
-                  <span className="grid h-11 w-11 place-items-center rounded-full bg-[#F5C86E]/45"><Dices className="h-6 w-6 text-[#A0522D]" strokeWidth={2.2} /></span>
+                  <span className="grid h-12 w-12 place-items-center rounded-full bg-[#F5C86E]/45"><Dices className="h-7 w-7 text-[#A0522D]" strokeWidth={2.2} /></span>
                 )}
                 {p.st.dice && p.st.dice[0] === p.st.dice[1] && <span className="mono-pop rounded-full border border-[#2b2620]/20 bg-[#95EC69] px-1.5 py-[1px] text-[8px] font-black text-[#2b2620]">双骰 · 再掷一次</span>}
               </span>
+              {/* v4.9.126 资产榜：净值前 3（金银铜牌 + 头像 + 钱数），大地图后中央 5×5 放得下 */}
+              {/* 三行竖排：名次牌 + 头像 + 名字 + 资产（我的一行淡金底） */}
+              <div className="mt-1 flex w-full max-w-[92%] flex-col gap-[2px]" data-testid="mono-rank-strip">
+                <span className="text-[7px] font-black tracking-[0.2em] text-[#A0522D]/60">资产榜</span>
+                {richTop.map((s, i) => (
+                  <span key={s.key} className={`flex min-w-0 items-center gap-1 rounded-full py-[1.5px] pl-1 pr-2 ${s.isMe ? 'bg-[#FFF1CC]' : 'bg-white/80'}`} data-testid="mono-rank-chip" data-rank={i + 1} title={`${s.name} 资产 ${s.netWorth}`}>
+                    <span className="grid h-[12px] w-[12px] shrink-0 place-items-center rounded-full text-[8px] font-black text-white" style={{ background: ['#D4A72A', '#9AA5B1', '#B8763B'][i] }}>{i + 1}</span>
+                    {s.avatar ? <img src={s.avatar} alt="" className="h-[14px] w-[14px] shrink-0 rounded-full object-cover" /> : <span className="grid h-[14px] w-[14px] shrink-0 place-items-center rounded-full text-[7px] font-black text-white" style={{ background: s.color }}>{(s.name || '友').slice(0, 1)}</span>}
+                    <span className="min-w-0 flex-1 truncate text-left text-[8.5px] font-black leading-none">{s.name}{s.isMe ? '·我' : ''}</span>
+                    <span className="shrink-0 text-[8.5px] font-black leading-none text-[#A0522D] tabular-nums">{s.netWorth}</span>
+                  </span>
+                ))}
+              </div>
               {buyDef && (
                 // 地契小卡：左侧色组条
                 <p className="mt-0.5 flex max-w-full items-center gap-1 rounded-full border-2 border-[#F0DDB0] bg-[#FFF6DC] py-[1px] pl-1 pr-2 text-[9px] font-black text-[#A0522D]">
@@ -680,7 +713,7 @@ function MonoBoard(p: MonoBoardProps) {
         </div>
 
         {/* 我（头像/名字/钱/我的地；v4.9.122 去边框） */}
-        <div className={`relative mt-1.5 flex items-center gap-2 rounded-2xl px-2.5 py-1.5 ${p.me.isTurn && !p.me.out ? 'bg-[#FFF1CC]' : 'bg-white/75'}`} data-testid="mono-me">
+        <div className={`mono-glass relative mt-1.5 flex items-center gap-2 rounded-2xl px-2.5 py-1.5 ${p.me.isTurn && !p.me.out ? 'mono-glass-gold' : 'mono-glass-strong'}`} data-testid="mono-me">
           {showMyTalk && (
             <div className="mono-bubble absolute -top-[26px] left-6 z-30 max-w-[140px] whitespace-nowrap rounded-xl rounded-bl-[3px] border-2 border-[#F0DDB0] bg-[#95EC69] px-2 py-[3px] text-[9.5px] font-black shadow-[0_2px_6px_rgba(43,38,32,0.15)]">
               {myTalk.text.slice(0, 20)}
@@ -967,14 +1000,20 @@ function TileSheet({ idx, st, seats, me, myTurn, onMortgage, onClose }: {
 // ===================== v4.9.123 棋盘中央索引环（机主令「棋盘中间再添加几个，只留一小块空隙显示骰子」） =====================
 
 /** 颜色组 → 区域名（索引环 8 个区域格按外圈所在边排布：下 江苏/浙江，左 西南/华中，上 华北/东北，右 一线/港澳） */
-const GROUP_REGION: Record<string, string> = { brown: '江苏', lightblue: '浙江', pink: '西南', orange: '华中', red: '华北', yellow: '东北', green: '一线', darkblue: '港澳' };
-/** 索引环 5×5：四角 = 外圈四角的镜像，四边中点 = 四座车站，其余 8 格 = 同色区域总览（点开看城市和主人）；中间 3×3 留给骰子 */
+const GROUP_REGION: Record<string, string> = { brown: '江苏', lightblue: '浙江', teal: '西北', pink: '西南', orange: '华中', red: '华北', yellow: '东北', green: '一线', darkblue: '港澳' };
+/** 索引环 7×7（v4.9.126 大地图：外环 13×13 后内环跟着放大）：四角 = 外圈四角的镜像，其余 20 格 =
+ *  5 座车站 + 3 家公用 + 9 个同色区域总览 + 3 张税（按外圈所在边就近排布，点开看城市和主人）；中间 5×5 留给骰子 / 买地提示 / 资产榜。
+ *  格号按名字查（monoTileIdx），core 挪位不漂移 */
+const T = monoTileIdx;
 const INNER_CELLS: Array<{ r: number; c: number; group?: string; tile?: number }> = [
-  { r: 1, c: 1, tile: 20 }, { r: 1, c: 2, group: 'red' }, { r: 1, c: 3, tile: 25 }, { r: 1, c: 4, group: 'yellow' }, { r: 1, c: 5, tile: 30 },
-  { r: 2, c: 1, group: 'orange' }, { r: 2, c: 5, group: 'green' },
-  { r: 3, c: 1, tile: 15 }, { r: 3, c: 5, tile: 35 },
-  { r: 4, c: 1, group: 'pink' }, { r: 4, c: 5, group: 'darkblue' },
-  { r: 5, c: 1, tile: 10 }, { r: 5, c: 2, group: 'lightblue' }, { r: 5, c: 3, tile: 5 }, { r: 5, c: 4, group: 'brown' }, { r: 5, c: 5, tile: 0 },
+  // 上排（左→右）：免费停车角镜像 / 华北 / 南站 / 东北 / 自来水厂 / 电信局 / 进监狱角镜像
+  { r: 1, c: 1, tile: T('免费停车') }, { r: 1, c: 2, group: 'red' }, { r: 1, c: 3, tile: T('南站') }, { r: 1, c: 4, group: 'yellow' }, { r: 1, c: 5, tile: T('自来水厂') }, { r: 1, c: 6, tile: T('电信局') }, { r: 1, c: 7, tile: T('进监狱') },
+  // 左列（上→下）：旅游税 / 华中 / 西站 / 发电厂 / 西南
+  { r: 2, c: 1, tile: T('旅游税') }, { r: 3, c: 1, group: 'orange' }, { r: 4, c: 1, tile: T('西站') }, { r: 5, c: 1, tile: T('发电厂') }, { r: 6, c: 1, group: 'pink' },
+  // 右列（上→下）：一线 / 北站 / 奢侈税 / 港澳 / 机场（公园就近点外圈那格）
+  { r: 2, c: 7, group: 'green' }, { r: 3, c: 7, tile: T('北站') }, { r: 4, c: 7, tile: T('奢侈税') }, { r: 5, c: 7, group: 'darkblue' }, { r: 6, c: 7, tile: T('机场') },
+  // 下排（左→右）：监狱角镜像 / 西北 / 浙江 / 东站 / 所得税 / 江苏 / 起点角镜像
+  { r: 7, c: 1, tile: T('监狱 / 探访') }, { r: 7, c: 2, group: 'teal' }, { r: 7, c: 3, group: 'lightblue' }, { r: 7, c: 4, tile: T('东站') }, { r: 7, c: 5, tile: T('所得税') }, { r: 7, c: 6, group: 'brown' }, { r: 7, c: 7, tile: T('起点') },
 ];
 
 /** 浅色底上用深字、深色底上用白字 */
@@ -1008,7 +1047,7 @@ function InnerCell({ def, st, seats, onTap, style }: { def: (typeof INNER_CELLS)
           {tiles.map((t) => {
             const seat = seatOf(st.props[String(t)]?.owner);
             return (
-              <span key={t} className="flex items-center gap-[3px] text-[7.5px] font-black leading-[1.15] text-[#2b2620]" data-testid="mono-inner-city">
+              <span key={t} className="flex items-center gap-[2px] text-[7px] font-black leading-[1.15] text-[#2b2620]" data-testid="mono-inner-city">
                 <span className="min-w-0 truncate">{monoTile(t).name}</span>
                 <span className="ml-auto h-[7px] w-[7px] shrink-0 rounded-full border border-white shadow-[0_0_0_1px_rgba(43,38,32,0.15)]" style={{ background: seat?.color ?? 'rgba(43,38,32,0.10)' }} />
               </span>
@@ -1022,9 +1061,9 @@ function InnerCell({ def, st, seats, onTap, style }: { def: (typeof INNER_CELLS)
   const info = monoTile(idx);
   const icon = TILE_ICON[info.kind];
   const Icon = icon?.Icon;
-  const corner = idx % 10 === 0;
+  const corner = idx % MONO_JAIL_POS === 0;
   const owner = seatOf(st.props[String(idx)]?.owner);
-  const label = TILE_SHORT[idx] ?? info.name;
+  const label = TILE_SHORT[info.name] ?? info.name;
   return (
     <button
       type="button"
@@ -2060,8 +2099,10 @@ function LocalGame(p: LocalGameProps) {
   }, [players, nameMap, gate, profile.name]);
 
   /** 开局：matchStrangers=按所选人数 size 补陌生人 AI 到 size 人桌（含我；挑好的 AI 牌友优先上桌，
-   *  先用大富翁专属 4 位路人，不够再从通用路人池补——v4.9.118 人数放开后 12 人桌也补得齐） */
-  const startGame = useCallback((matchStrangers: boolean, size = matchSize) => {
+   *  先用大富翁专属 4 位路人，不够再从通用路人池补——v4.9.118 人数放开后 12 人桌也补得齐）。
+   * v4.9.126 机主令「单机『再来一局』会缩桌」：记住这一桌是怎么凑的（人数 + 补进来的路人），再来一局原桌重开 */
+  const lastTableRef = useRef<{ size: number; names: string[]; strangers: StrangerProfile[] } | null>(null);
+  const startGame = useCallback((matchStrangers: boolean, size = matchSize, reuse = false) => {
     const aiPlayers: LocalPlayer[] = picked
       .map((cid) => candidates.find((c) => c.id === cid))
       .filter((c): c is ContactRecord => !!c)
@@ -2069,9 +2110,16 @@ function LocalGame(p: LocalGameProps) {
     if (matchStrangers) {
       // v4.9.119：先抽大富翁主题池（地产商 8 位）再回落通用池（16 位）——12 人桌也不出编号名
       const want = Math.max(1, Math.min(matchSizeMax('monopoly'), Math.round(size) || matchSize) - 1);
-      for (const st0 of pickStrangersFor('monopoly', want - aiPlayers.length, aiPlayers.map((x) => x.name))) {
+      // v4.9.126 机主令「单机『再来一局』会缩桌」：reuse=true 时沿用上一局补进来的同一批路人——人数不变、对手不变
+      const names = aiPlayers.map((x) => x.name);
+      const prev = reuse ? lastTableRef.current : null;
+      const strangers = prev && prev.size === size && prev.names.every((n) => names.includes(n)) ? prev.strangers : pickStrangersFor('monopoly', want - aiPlayers.length, names);
+      lastTableRef.current = { size, names, strangers };
+      for (const st0 of strangers) {
         aiPlayers.push({ id: `ai-s-${aiPlayers.length}-${st0.name}`, name: st0.name, avatar: null, contact: { id: `stranger-${st0.name}`, kind: 'char', name: st0.name, persona: st0.persona, expressStyle: st0.expressStyle, occupation: st0.occupation } as unknown as ContactRecord });
       }
+    } else {
+      lastTableRef.current = null;
     }
     const me: LocalPlayer = { id: 'me', name: profile.name?.trim() || '你', avatar: profile.avatar ?? null };
     const ps = [me, ...aiPlayers];
@@ -2432,8 +2480,8 @@ function LocalGame(p: LocalGameProps) {
               </div>
             </div>
             <div className="mt-4 flex gap-2.5">
-              <button type="button" onClick={() => startGame(picked.length > 0 ? false : true, matchSize)} className="flex-1 rounded-full border-2 border-[#2b2620] bg-white py-3 text-[14px] font-black shadow-[2px_2px_0_rgba(43,38,32,0.6)] transition active:scale-95">
-                <RotateCcw className="mr-1 inline h-4 w-4" strokeWidth={2.3} />再来一局
+              <button type="button" data-testid="mono-replay" onClick={() => { const lt = lastTableRef.current; startGame(!!lt, lt?.size ?? matchSize, true); }} className="flex-1 rounded-full border-2 border-[#2b2620] bg-white py-3 text-[14px] font-black shadow-[2px_2px_0_rgba(43,38,32,0.6)] transition active:scale-95">
+                <RotateCcw className="mr-1 inline h-4 w-4" strokeWidth={2.3} />再来一局{lastTableRef.current ? `（${picked.length + 1 + lastTableRef.current.strangers.length} 人原桌）` : ''}
               </button>
               <button type="button" onClick={() => { setPhase('setup'); setEnd(null); stRef.current = null; setSt(null); }} className="flex-1 rounded-full border-2 border-[#2b2620] bg-[#F5C86E] py-3 text-[14px] font-black text-[#5b4212] shadow-[2px_2px_0_rgba(43,38,32,0.85)] transition active:scale-95">回开局页</button>
             </div>
@@ -2508,4 +2556,32 @@ ${SIDE_CHAT_CSS}
 .mono-buildable { animation: mono-buildable-kf 1.2s ease-in-out infinite; }
 @keyframes mono-buildable-kf { 0%,100% { box-shadow: 0 0 0 0 rgba(245,166,35,0), 0 1px 2px rgba(43,38,32,0.14); } 50% { box-shadow: 0 0 0 3px rgba(245,166,35,0.9), 0 1px 2px rgba(43,38,32,0.14); } }
 @keyframes mono-halo-kf { 0%, 100% { transform: scale(0.9); opacity: 0.5; } 50% { transform: scale(1.12); opacity: 0.95; } }
+
+/* ===== v4.9.126 机主令「大富翁界面再美化一下，毛玻璃风格、毛玻璃胶囊风格」+「棋盘可以上下变大一点」 ===== */
+/* 底：奶油 → 天蓝 → 蜜桃 的柔光渐变 + 两团晕染——玻璃要有东西可磨才好看 */
+.idm-paper.mono-root, .dark .idm-paper.mono-root, html.dark .idm-paper.mono-root {
+  background-color: #F7F2E9;
+  background-image:
+    radial-gradient(58% 40% at 10% 6%, rgba(255, 212, 160, 0.62) 0%, rgba(255, 212, 160, 0) 70%),
+    radial-gradient(54% 38% at 94% 24%, rgba(160, 208, 255, 0.60) 0%, rgba(160, 208, 255, 0) 70%),
+    radial-gradient(60% 34% at 50% 102%, rgba(255, 238, 206, 0.75) 0%, rgba(255, 238, 206, 0) 72%),
+    linear-gradient(180deg, #FCF7EE 0%, #EFF5FC 56%, #FBEFE6 100%);
+}
+/* 毛玻璃胶囊：顶栏圆钮 / 计时胶囊 / 对手小卡 / 我的面板 */
+.mono-root .mono-glass { background: rgba(255,255,255,0.52); border: 1px solid rgba(255,255,255,0.86); box-shadow: inset 0 1px 0 rgba(255,255,255,0.92), 0 6px 16px rgba(70,52,30,0.10); -webkit-backdrop-filter: blur(16px) saturate(1.6); backdrop-filter: blur(16px) saturate(1.6); }
+.mono-root .mono-glass-strong { background: rgba(255,255,255,0.74); }
+.mono-root .mono-glass-gold { background: linear-gradient(180deg, rgba(255,232,160,0.94) 0%, rgba(250,214,120,0.86) 100%); border-color: rgba(255,255,255,0.92); box-shadow: inset 0 1px 0 rgba(255,255,255,0.95), 0 6px 16px rgba(196,146,40,0.22); }
+.mono-root .mono-glass-red { background: linear-gradient(180deg, rgba(255,120,120,0.94) 0%, rgba(240,80,80,0.9) 100%); border-color: rgba(255,255,255,0.9); color: #fff; box-shadow: inset 0 1px 0 rgba(255,255,255,0.6), 0 6px 16px rgba(192,57,43,0.25); }
+/* 棋盘：一整块磨砂玻璃，格子浮在上面 */
+.mono-root .mono-board { background: rgba(255,253,248,0.60); border: 1.5px solid rgba(255,255,255,0.88); box-shadow: 0 22px 44px rgba(80,60,40,0.16), inset 0 1px 0 rgba(255,255,255,0.95); -webkit-backdrop-filter: blur(18px) saturate(1.5); backdrop-filter: blur(18px) saturate(1.5); }
+.mono-root button[data-testid^="mono-tile-"] { border-color: rgba(255,255,255,0.95); box-shadow: inset 0 1px 0 rgba(255,255,255,0.95), 0 1px 2px rgba(43,38,32,0.10); }
+.mono-root .mono-center { background: rgba(255,255,255,0.80); border-color: rgba(255,255,255,0.9); box-shadow: inset 0 1px 0 rgba(255,255,255,0.95), 0 2px 8px rgba(70,52,30,0.08); }
+.mono-root .mono-inner-cell { border-color: rgba(255,255,255,0.95); box-shadow: inset 0 1px 0 rgba(255,255,255,0.95), 0 1px 2px rgba(43,38,32,0.10); }
+/* 操作区按钮：毛玻璃胶囊（金 / 白 / 紫），不再有硬底边 */
+.mono-root button[class*="bg-[#F5C86E]"] { background: linear-gradient(180deg, rgba(255,232,160,0.94) 0%, rgba(250,214,120,0.88) 100%); border: 1.5px solid rgba(255,255,255,0.92); box-shadow: inset 0 1px 0 rgba(255,255,255,0.95), 0 6px 14px rgba(196,146,40,0.24); -webkit-backdrop-filter: blur(14px) saturate(1.6); backdrop-filter: blur(14px) saturate(1.6); }
+.mono-root button[class*="bg-[#F5C86E]"]:active { box-shadow: inset 0 1px 0 rgba(255,255,255,0.95), 0 2px 6px rgba(196,146,40,0.2); }
+.mono-root button.bg-white[class*="shadow-["] { background: rgba(255,255,255,0.60); border: 1.5px solid rgba(255,255,255,0.9); box-shadow: inset 0 1px 0 rgba(255,255,255,0.95), 0 6px 14px rgba(43,38,32,0.10); -webkit-backdrop-filter: blur(14px) saturate(1.6); backdrop-filter: blur(14px) saturate(1.6); }
+.mono-root button[class*="bg-[#EFE7F8]"] { background: rgba(239,231,248,0.78); border: 1.5px solid rgba(255,255,255,0.9); box-shadow: inset 0 1px 0 rgba(255,255,255,0.95), 0 6px 14px rgba(43,38,32,0.10); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
+/* 掷骰钮脉冲：硬阴影 → 金色光环 */
+@keyframes mono-pulse-kf { 0%, 100% { box-shadow: inset 0 1px 0 rgba(255,255,255,0.95), 0 0 0 0 rgba(245,198,110,0.75), 0 6px 14px rgba(196,146,40,0.24); } 50% { box-shadow: inset 0 1px 0 rgba(255,255,255,0.95), 0 0 0 10px rgba(245,198,110,0), 0 6px 14px rgba(196,146,40,0.24); } }
 `;

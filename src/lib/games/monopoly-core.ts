@@ -18,12 +18,20 @@
  * 大富翁是全信息公开游戏（无手牌/无暗牌）：stateJson 全量即可，gameRoomView 整包下发。
  */
 
-/** 棋子所在格：0 起点 … 39（顺时针） */
+/**
+ * 棋子所在格：0 起点 … 47（顺时针）。
+ * v4.9.126 机主令「加格子的大地图」：40 格 → 48 格（13×13 外环，每边 11 格 + 四角）——
+ * 新增「西北」青色组（西安 / 兰州）、旅游税、命运 ×1、机会 ×1、公用「电信局」、第 5 座车站「机场」、公园；
+ * 四角改到 0 / 12 / 24 / 36（起点 / 监狱 / 免费停车 / 进监狱）。进行中的老房间按新坐标继续走（全公开状态，无需迁移）。
+ */
 export const MONO_KIND = 'monopoly';
 export const MONO_START_CASH = 1500;
-export const MONO_BOARD_SIZE = 40;
-export const MONO_JAIL_POS = 10;
-export const MONO_GO_JAIL_POS = 30;
+export const MONO_BOARD_SIZE = 48;
+export const MONO_JAIL_POS = 12;
+export const MONO_GO_JAIL_POS = 36;
+export const MONO_PARK_POS = 24;
+/** 每边的格数（不含角）= 四角间距 */
+export const MONO_SIDE = MONO_JAIL_POS;
 /** 各阶段秒预算（服务端看门狗 monoTimeup 权威校验用） */
 export const MONO_PHASE_SECONDS: Record<string, number> = {
   turn: 45,   // 掷骰前（可建房/出狱操作）
@@ -38,7 +46,7 @@ export interface MonoTileDef {
   kind: MonoTileKind;
   /** 显示名 */
   name: string;
-  /** 颜色组（prop：brown/lightblue/pink/orange/red/yellow/green/darkblue） */
+  /** 颜色组（prop：brown/lightblue/teal/pink/orange/red/yellow/green/darkblue） */
   group?: string;
   /** 买价（prop/station/utility） */
   price?: number;
@@ -48,7 +56,7 @@ export interface MonoTileDef {
   houseCost?: number;
 }
 
-/** 40 格棋盘（经典版布局；v4.9.122 机主令地名改成城市：同色组=一片区域，价格与租金表沿用经典平衡） */
+/** 48 格棋盘（v4.9.122 地名用城市、同色组=一片区域；v4.9.126 扩到 48 格：价格与租金表沿用经典平衡，青色组补在宁波之后、监狱之前） */
 export const MONO_TILES: MonoTileDef[] = [
   { idx: 0, kind: 'go', name: '起点' },
   { idx: 1, kind: 'prop', name: '南京', group: 'brown', price: 60, rent: [2, 10, 30, 90, 160, 250], houseCost: 50 },
@@ -60,37 +68,52 @@ export const MONO_TILES: MonoTileDef[] = [
   { idx: 7, kind: 'chance', name: '机会' },
   { idx: 8, kind: 'prop', name: '无锡', group: 'lightblue', price: 100, rent: [6, 30, 90, 270, 400, 550], houseCost: 50 },
   { idx: 9, kind: 'prop', name: '宁波', group: 'lightblue', price: 120, rent: [8, 40, 100, 300, 450, 600], houseCost: 50 },
-  { idx: 10, kind: 'jail', name: '监狱 / 探访' },
-  { idx: 11, kind: 'prop', name: '成都', group: 'pink', price: 140, rent: [10, 50, 150, 450, 625, 750], houseCost: 100 },
-  { idx: 12, kind: 'utility', name: '发电厂', price: 150 },
-  { idx: 13, kind: 'prop', name: '重庆', group: 'pink', price: 140, rent: [10, 50, 150, 450, 625, 750], houseCost: 100 },
-  { idx: 14, kind: 'prop', name: '昆明', group: 'pink', price: 160, rent: [12, 60, 180, 500, 700, 900], houseCost: 100 },
-  { idx: 15, kind: 'station', name: '西站', price: 200 },
-  { idx: 16, kind: 'prop', name: '武汉', group: 'orange', price: 180, rent: [14, 70, 200, 550, 750, 950], houseCost: 100 },
-  { idx: 17, kind: 'fortune', name: '命运' },
-  { idx: 18, kind: 'prop', name: '郑州', group: 'orange', price: 180, rent: [14, 70, 200, 550, 750, 950], houseCost: 100 },
-  { idx: 19, kind: 'prop', name: '长沙', group: 'orange', price: 200, rent: [16, 80, 220, 600, 800, 1000], houseCost: 100 },
-  { idx: 20, kind: 'park', name: '免费停车' },
-  { idx: 21, kind: 'prop', name: '北京', group: 'red', price: 220, rent: [18, 90, 250, 700, 875, 1050], houseCost: 150 },
-  { idx: 22, kind: 'chance', name: '机会' },
-  { idx: 23, kind: 'prop', name: '天津', group: 'red', price: 220, rent: [18, 90, 250, 700, 875, 1050], houseCost: 150 },
-  { idx: 24, kind: 'prop', name: '青岛', group: 'red', price: 240, rent: [20, 100, 300, 750, 925, 1100], houseCost: 150 },
-  { idx: 25, kind: 'station', name: '南站', price: 200 },
-  { idx: 26, kind: 'prop', name: '沈阳', group: 'yellow', price: 260, rent: [22, 110, 330, 800, 975, 1150], houseCost: 150 },
-  { idx: 27, kind: 'prop', name: '大连', group: 'yellow', price: 260, rent: [22, 110, 330, 800, 975, 1150], houseCost: 150 },
-  { idx: 28, kind: 'utility', name: '自来水厂', price: 150 },
-  { idx: 29, kind: 'prop', name: '哈尔滨', group: 'yellow', price: 280, rent: [24, 120, 360, 850, 1025, 1200], houseCost: 150 },
-  { idx: 30, kind: 'gojail', name: '进监狱' },
-  { idx: 31, kind: 'prop', name: '上海', group: 'green', price: 300, rent: [26, 130, 390, 900, 1100, 1275], houseCost: 200 },
-  { idx: 32, kind: 'prop', name: '深圳', group: 'green', price: 300, rent: [26, 130, 390, 900, 1100, 1275], houseCost: 200 },
-  { idx: 33, kind: 'fortune', name: '命运' },
-  { idx: 34, kind: 'prop', name: '广州', group: 'green', price: 320, rent: [28, 150, 450, 1000, 1200, 1400], houseCost: 200 },
-  { idx: 35, kind: 'station', name: '北站', price: 200 },
-  { idx: 36, kind: 'chance', name: '机会' },
-  { idx: 37, kind: 'tax', name: '奢侈税', price: 100 },
-  { idx: 38, kind: 'prop', name: '香港', group: 'darkblue', price: 350, rent: [35, 175, 500, 1100, 1300, 1500], houseCost: 200 },
-  { idx: 39, kind: 'prop', name: '澳门', group: 'darkblue', price: 400, rent: [50, 200, 600, 1400, 1700, 2000], houseCost: 200 },
+  // v4.9.126 新增：西北组（青）
+  { idx: 10, kind: 'prop', name: '西安', group: 'teal', price: 130, rent: [10, 60, 180, 540, 720, 900], houseCost: 100 },
+  { idx: 11, kind: 'prop', name: '兰州', group: 'teal', price: 130, rent: [12, 70, 200, 550, 730, 910], houseCost: 100 },
+  { idx: 12, kind: 'jail', name: '监狱 / 探访' },
+  { idx: 13, kind: 'prop', name: '成都', group: 'pink', price: 140, rent: [10, 50, 150, 450, 625, 750], houseCost: 100 },
+  { idx: 14, kind: 'utility', name: '发电厂', price: 150 },
+  { idx: 15, kind: 'prop', name: '重庆', group: 'pink', price: 140, rent: [10, 50, 150, 450, 625, 750], houseCost: 100 },
+  { idx: 16, kind: 'prop', name: '昆明', group: 'pink', price: 160, rent: [12, 60, 180, 500, 700, 900], houseCost: 100 },
+  { idx: 17, kind: 'station', name: '西站', price: 200 },
+  { idx: 18, kind: 'prop', name: '武汉', group: 'orange', price: 180, rent: [14, 70, 200, 550, 750, 950], houseCost: 100 },
+  { idx: 19, kind: 'fortune', name: '命运' },
+  { idx: 20, kind: 'prop', name: '郑州', group: 'orange', price: 180, rent: [14, 70, 200, 550, 750, 950], houseCost: 100 },
+  { idx: 21, kind: 'prop', name: '长沙', group: 'orange', price: 200, rent: [16, 80, 220, 600, 800, 1000], houseCost: 100 },
+  // v4.9.126 新增
+  { idx: 22, kind: 'fortune', name: '命运' },
+  { idx: 23, kind: 'tax', name: '旅游税', price: 75 },
+  { idx: 24, kind: 'park', name: '免费停车' },
+  { idx: 25, kind: 'prop', name: '北京', group: 'red', price: 220, rent: [18, 90, 250, 700, 875, 1050], houseCost: 150 },
+  { idx: 26, kind: 'chance', name: '机会' },
+  { idx: 27, kind: 'prop', name: '天津', group: 'red', price: 220, rent: [18, 90, 250, 700, 875, 1050], houseCost: 150 },
+  { idx: 28, kind: 'prop', name: '青岛', group: 'red', price: 240, rent: [20, 100, 300, 750, 925, 1100], houseCost: 150 },
+  { idx: 29, kind: 'station', name: '南站', price: 200 },
+  { idx: 30, kind: 'prop', name: '沈阳', group: 'yellow', price: 260, rent: [22, 110, 330, 800, 975, 1150], houseCost: 150 },
+  { idx: 31, kind: 'prop', name: '大连', group: 'yellow', price: 260, rent: [22, 110, 330, 800, 975, 1150], houseCost: 150 },
+  { idx: 32, kind: 'utility', name: '自来水厂', price: 150 },
+  { idx: 33, kind: 'prop', name: '哈尔滨', group: 'yellow', price: 280, rent: [24, 120, 360, 850, 1025, 1200], houseCost: 150 },
+  // v4.9.126 新增
+  { idx: 34, kind: 'chance', name: '机会' },
+  { idx: 35, kind: 'utility', name: '电信局', price: 150 },
+  { idx: 36, kind: 'gojail', name: '进监狱' },
+  { idx: 37, kind: 'prop', name: '上海', group: 'green', price: 300, rent: [26, 130, 390, 900, 1100, 1275], houseCost: 200 },
+  { idx: 38, kind: 'prop', name: '深圳', group: 'green', price: 300, rent: [26, 130, 390, 900, 1100, 1275], houseCost: 200 },
+  { idx: 39, kind: 'fortune', name: '命运' },
+  { idx: 40, kind: 'prop', name: '广州', group: 'green', price: 320, rent: [28, 150, 450, 1000, 1200, 1400], houseCost: 200 },
+  { idx: 41, kind: 'station', name: '北站', price: 200 },
+  { idx: 42, kind: 'chance', name: '机会' },
+  { idx: 43, kind: 'tax', name: '奢侈税', price: 100 },
+  { idx: 44, kind: 'prop', name: '香港', group: 'darkblue', price: 350, rent: [35, 175, 500, 1100, 1300, 1500], houseCost: 200 },
+  { idx: 45, kind: 'prop', name: '澳门', group: 'darkblue', price: 400, rent: [50, 200, 600, 1400, 1700, 2000], houseCost: 200 },
+  // v4.9.126 新增：机场（第 5 座车站）+ 公园，正好在起点前「落地回家」
+  { idx: 46, kind: 'park', name: '公园' },
+  { idx: 47, kind: 'station', name: '机场', price: 200 },
 ];
+
+/** 按名字找格号（卡牌目标格用它引用，改名/挪位不漂移） */
+export const monoTileIdx = (name: string): number => MONO_TILES.find((t) => t.name === name)?.idx ?? 0;
 
 export const MONO_GROUP_TILES: Record<string, number[]> = {};
 for (const t of MONO_TILES) {
@@ -107,7 +130,7 @@ export type MonoCard =
 /** 机会卡（简化经典 8 张） */
 export const MONO_CHANCE_CARDS: MonoCard[] = [
   { id: 'c1', text: '前进到起点，领 200 工资', kind: 'move', to: 0, passGo: true },
-  { id: 'c2', text: '前进到青岛（24 号格）', kind: 'move', to: 24, passGo: true },
+  { id: 'c2', text: `前进到青岛（${monoTileIdx('青岛')} 号格）`, kind: 'move', to: monoTileIdx('青岛'), passGo: true },
   { id: 'c3', text: '银行分红，收 50', kind: 'money', amount: 50 },
   { id: 'c4', text: '股票获利，收 50', kind: 'money', amount: 50 },
   { id: 'c5', text: '超速罚款，交 15', kind: 'money', amount: -15 },
@@ -322,11 +345,12 @@ export function monoRentOf(st: MonoState, tile: number, diceSum: number): number
   }
   if (def.kind === 'station') {
     const own = MONO_TILES.filter((t) => t.kind === 'station' && st.props[String(t.idx)]?.owner === p.owner && !st.props[String(t.idx)]?.mortgaged).length;
-    return [25, 50, 100, 200][Math.min(3, Math.max(0, own - 1))];
+    // v4.9.126 五座车站（东站/西站/南站/北站/机场）：25 / 50 / 100 / 200 / 300
+    return [25, 50, 100, 200, 300][Math.min(4, Math.max(0, own - 1))];
   }
   if (def.kind === 'utility') {
     const own = MONO_TILES.filter((t) => t.kind === 'utility' && st.props[String(t.idx)]?.owner === p.owner && !st.props[String(t.idx)]?.mortgaged).length;
-    return diceSum * (own >= 2 ? 10 : 4);
+    return diceSum * (own >= 2 ? 10 : 4); // 三家公用（发电厂/自来水厂/电信局）：≥2 家 ×10
   }
   return 0;
 }

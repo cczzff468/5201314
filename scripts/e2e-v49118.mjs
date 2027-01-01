@@ -100,7 +100,7 @@ async function segMonoLocal() {
     t('monolocal: 选 6 人 → 按钮文案 6 人桌', matchBtn.includes('6 人桌'), matchBtn);
     await page.locator('[data-testid="mono-match"]').click();
     await page.waitForTimeout(1600);
-    t('monolocal: 棋盘 40 格渲染', (await page.locator('[data-testid^="mono-tile-"]').count()) === 40);
+    t('monolocal: 棋盘 48 格渲染', (await page.locator('[data-testid^="mono-tile-"]').count()) === 48);
     const rail = page.locator('[data-testid="mono-rail"]');
     const railCards = await page.locator('[data-testid="mono-seat"]').count();
     t('monolocal: 对手 5 位分到四角（6 人桌）', railCards === 5, `cards=${railCards}`);
@@ -196,7 +196,7 @@ async function segMonoOnline() {
     await page.locator('[data-testid="mono-online-match"]').click();
     let tiles = 0;
     for (let i = 0; i < 24 && tiles === 0; i++) { await page.waitForTimeout(1000); tiles = await page.locator('[data-testid^="mono-tile-"]').count().catch(() => 0); }
-    t('monoonline: 15s 兜底成局（棋盘 40 格）', tiles === 40, `tiles=${tiles}`);
+    t('monoonline: 15s 兜底成局（棋盘 48 格）', tiles === 48, `tiles=${tiles}`);
     const railCards = await page.locator('[data-testid="mono-seat"]').count();
     t('monoonline: 选 5 人 → 4 位对手上桌', railCards === 4, `cards=${railCards}`);
     await shot(page, 'mono-online-5p');

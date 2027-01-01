@@ -173,6 +173,26 @@ export function setGameSoundAll(on: boolean): void {
   } catch { /* 忽略 */ }
 }
 
+// ---------------- v4.9.126 AI 说话总开关（机主令「AI 游戏分场景说话，在游戏设置里添加一个 AI 说话开关」） ----------------
+/** 设置页 / 游戏中心「游戏设置」一处控全场：off → 牌桌 AI 不再冒话（分场景说话、聊天回复、快语池插话全静）；
+ *  AI 照常出牌出招走子（决策类调用不受影响）。默认开。 */
+const AI_TALK_KEY = 'game-ai-talk';
+
+export function gameAiTalkOn(): boolean {
+  try {
+    return window.localStorage.getItem(AI_TALK_KEY) !== '0';
+  } catch {
+    return true;
+  }
+}
+
+export function setGameAiTalk(on: boolean): void {
+  try {
+    window.localStorage.setItem(AI_TALK_KEY, on ? '1' : '0');
+    window.dispatchEvent(new CustomEvent('game-ai-talk-changed', { detail: on }));
+  } catch { /* 忽略 */ }
+}
+
 // ---------------- v4.9.76 你画我猜作品集（每轮亮词自动存画） ----------------
 
 export interface DgArtwork {

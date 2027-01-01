@@ -17,7 +17,7 @@
  * - 「下面的画笔颜色有的都出屏幕了，整理一下」：工具条 flex-wrap 自动换行永不溢出。
  * - 「人多的话要排序，一人画一次」：玩家条头像左上角标画序号（座位序=画序）、画者黄画笔徽、
  *   下一个画的人预提示「下个画」小签；词面行 reveal 阶段显示「下轮 XX」接棒提示。
- * - 系统播报进聊天流（猜中亮词/谁过了）：我发靠右黄泡、别人靠左白泡、系统居中胶囊。
+ * - 系统播报进聊天流（猜中亮词/谁过了）：v4.9.126 起我发靠左黄泡、别人靠右白泡、系统居中胶囊。
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -1661,7 +1661,7 @@ function RoomGame({ room, onToast, onExit, onOpenWords, onOpenArts }: { room: Ga
       {/* 玩家条（v4.9.71 机主令「人多的话要排序，一人画一次」）——v4.9.73 机主令
           「画板下面不要显示头像和名字了」整条退役：谁在画看词面胶囊、接棒看「下轮 XX」、
           分数看亮词弹窗，画板独享下方全部空间 */}
-      {/* 聊天弹幕（v4.9.71：猜词/聊天/系统播报三合一——我发靠右黄泡、别人靠左白泡、系统居中胶囊。
+      {/* 聊天弹幕（v4.9.71：猜词/聊天/系统播报三合一——v4.9.126 起我发靠左黄泡、别人靠右白泡、系统居中胶囊。
           v4.9.74 机主令「聊天面板上下大一点」：从 max-h-[96px] 提到 flex-[7]+max-h-[240px]，
           与画板按 11:7 分剩余空间，画板缩聊天涨） */}
       <div className={`thin-scrollbar mx-3 mt-1.5 flex min-h-[76px] max-h-[240px] flex-[7] flex-col justify-end gap-[3px] overflow-y-auto rounded-2xl border-2 border-[#1d2b38]/60 bg-white/70 px-2.5 py-1.5`}>
@@ -1677,13 +1677,15 @@ function RoomGame({ room, onToast, onExit, onOpenWords, onOpenArts }: { room: Ga
             ? members.find((x) => x.kind === 'user' && (x.userId === m.senderId || x.id === m.senderId))
             : members.find((x) => x.id === m.senderId);
           const name = member ? resolveMember(member).name : m.senderName;
+          // v4.9.126 机主令「全部游戏信息历史记录我的信息在左面，别人的在右面」：我的靠左（带头像），别人靠右
           return (
-            <div key={m.id} className={`flex w-full items-center gap-1 ${isMine ? 'justify-end' : 'justify-start'}`}>
-              {!isMine && <AvatarImg src={member ? resolveMember(member).avatar : undefined} name={name} size={18} shape="circle" noText={member ? !resolveMember(member).avatar : true} />}
+            <div key={m.id} className={`flex w-full items-center gap-1 ${isMine ? 'justify-start' : 'justify-end'}`} data-testid={isMine ? 'dg-chat-mine-row' : 'dg-chat-other-row'}>
+              {isMine && <AvatarImg src={member ? resolveMember(member).avatar : undefined} name={name} size={18} shape="circle" noText={member ? !resolveMember(member).avatar : true} />}
               <span className={`max-w-[86%] whitespace-pre-wrap break-words rounded-2xl border px-2.5 py-1 text-[11.5px] leading-snug ${isHint ? 'border-[#1d2b38]/50 bg-[#ffd23f]/70 font-semibold text-[#22303c]' : isMine ? 'border-[#1d2b38]/50 bg-[#ffe27a]/80 font-semibold text-[#22303c]' : 'border-[#1d2b38]/25 bg-white/90 text-[#3f5563]'}`}>
                 {isHint && <Lightbulb className="mr-0.5 inline h-3 w-3 align-[-2px]" />}
                 {isMine ? (isHint ? `我提示：${m.content}` : m.content) : <><b className="font-bold text-[#22303c]">{name}</b>：{m.content}</>}
               </span>
+              {!isMine && <AvatarImg src={member ? resolveMember(member).avatar : undefined} name={name} size={18} shape="circle" noText={member ? !resolveMember(member).avatar : true} />}
             </div>
           );
         })}

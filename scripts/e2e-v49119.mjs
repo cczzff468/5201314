@@ -164,8 +164,8 @@ async function segMono() {
     t('mono: 中央已无资产排行（v4.9.122）', (await page.locator('[data-testid="mono-rank"]').count()) === 0);
     t('mono: 中央小城插画已删除（v4.9.125 机主令）', (await page.locator('[data-testid="mono-center"] .mono-town').count()) === 0);
     await shot(page, 'mono-local-6p-fast');
-    // 格子详情卡：无主地皮
-    await page.locator('[data-testid="mono-tile-1"]').click();
+    // 格子详情卡：无主地皮（v4.9.126 棋盘变高后 1 号格在全局语音助手球下面，改点 3 号苏州）
+    await page.locator('[data-testid="mono-tile-3"]').click();
     await page.waitForTimeout(400);
     const sheet = await page.locator('[data-testid="mono-tile-sheet"]').innerText().catch(() => '');
     t('mono: 点格子弹详情卡（租金表 + 无主 + 抵押价）', sheet.includes('租金') && sheet.includes('无主') && sheet.includes('抵押') && sheet.includes('建房'), sheet.slice(0, 120));

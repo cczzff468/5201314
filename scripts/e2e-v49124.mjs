@@ -84,7 +84,8 @@ async function segMono() {
     });
     t('mono: 对手按左上 / 右上 / 右下 / 左下依次入角', corners[0] === 1 && corners[1] === 1 && corners[2] === 1 && corners[3] === 0, JSON.stringify(corners));
     const bg = await page.evaluate(() => getComputedStyle(document.querySelector('[data-testid="mono-center"]')).backgroundColor);
-    t('mono: 骰子区背景纯白', bg === 'rgb(255, 255, 255)', bg);
+    // v4.9.126 毛玻璃：白色玻璃底（半透明白）而不是实心纯白
+    t('mono: 骰子区背景是白色玻璃', bg === 'rgb(255, 255, 255)' || /^rgba\(255, 255, 255, 0\.8\)$/.test(bg), bg);
     // 骰子在白色区域水平居中（骰子图标的中心 ≈ 白色区域中心）
     const dieC = await page.evaluate(() => { const box = document.querySelector('[data-testid="mono-center"]').getBoundingClientRect(); const d = document.querySelector('[data-testid="mono-center"] svg'); if (!d) return null; const r = d.getBoundingClientRect(); return { dx: Math.abs((r.left + r.right) / 2 - (box.left + box.right) / 2) }; });
     t('mono: 骰子在白色区域正中', !!dieC && dieC.dx < 8, JSON.stringify(dieC?.dx));

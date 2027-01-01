@@ -8,6 +8,7 @@
 import type { ApiConfig } from '@/lib/ios/store';
 import { useSettings } from '@/lib/ios/store';
 import { gameCardKindName, type GameCardKind, type GameKindId } from '@/lib/games/game-kinds';
+import { gameAiTalkOn } from '@/lib/games/records';
 // v4.9.70 斗地主 LLM 出牌：复用纯 TS 引擎的牌型/比牌判定做「返回牌硬校验」
 // （LLM→校验→兜底→上桌 链路的第一道闸），ddz.ts 无反向依赖、无循环导入
 import { beats, cardRank, cardsText, classify, type CardId, type MoveShape } from '@/lib/games/ddz';
@@ -173,12 +174,14 @@ export interface GameAiReplyCtx {
   roster: string;
 }
 
-/** 生成一条 AI 回复（分句数组；[]=保持沉默） */
+/** 生成一条 AI 回复（分句数组；[]=保持沉默）
+ *  v4.9.126 机主令「AI 说话开关」：设置里关掉 AI 说话 → 所有游戏的聊天回复 / 分场景冒话一律沉默 */
 export async function gameAiChatReply(
   member: GameAiMemberLite,
   ctx: GameAiReplyCtx,
   opts?: { replyCount?: number },
 ): Promise<string[]> {
+  if (!gameAiTalkOn()) return [];
   const ownerName = (await ownerRealName().catch(() => '')) || '用户';
   const persona = snapshotToPersona(member);
   const lineOf = (m: GameChatMsg): string => `${m.name}：${m.text}`;
@@ -371,7 +374,9 @@ export const TABLE_TALK: Record<string, string[]> = {
   dgNext: ['下一轮走起！', '再来再来，这次我赢回来'],
 };
 
+/** 牌桌快语池（事件插话用；正式回复走 LLM）。v4.9.126：AI 说话开关关着 → 返回空串（调用方按「没话」处理） */
 export function pickTableTalk(kind: keyof typeof TABLE_TALK): string {
+  if (!gameAiTalkOn()) return '';
   const pool = TABLE_TALK[kind] ?? [];
   if (pool.length === 0) return '';
   return pool[Math.floor(Math.random() * pool.length)];
@@ -908,6 +913,8 @@ export async function gameDgTableTalk(
   kind: DgTalkKind,
   ctx: { gameContext: string; ownerName?: string },
 ): Promise<string> {
+  // v4.9.126 机主令「AI 说话开关」：关着 → 不冒话（调用方回落 pickTableTalk 同样为空 → 沉默）
+  if (!gameAiTalkOn()) return '';
   const owner = (ctx.ownerName || '').trim() || '我';
   const persona = snapshotToPersona(member);
   const kindAsk: Record<DgTalkKind, string> = {

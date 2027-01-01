@@ -1352,9 +1352,11 @@ function RoomGame({ room, onExit, onToast, markExited }: { room: GameRoomView; o
       {gmTalks.length > 0 && (
         <div data-testid="gm-talks" className="pointer-events-none relative z-10 mt-1.5 flex shrink-0 flex-col items-center gap-1 px-6">
           {gmTalks.map((m) => (
+            // v4.9.126 机主令「全部游戏信息历史记录我的信息在左面，别人的在右面」：我的冒话靠左、别人靠右、系统播报居中
             <span
               key={m.id}
-              className={`max-w-[86%] truncate rounded-full px-3 py-1 text-[11px] font-semibold ${m.kind === 'system' ? 'bg-[#3d2b1a]/62 text-white' : `bg-white/90 ${INK}`}`}
+              className={`max-w-[86%] truncate rounded-full px-3 py-1 text-[11px] font-semibold ${m.kind === 'system' ? 'bg-[#3d2b1a]/62 text-white' : `bg-white/90 ${INK} ${m.senderId === myMember?.id ? 'self-start' : 'self-end'}`}`}
+              data-testid={m.kind !== 'system' ? (m.senderId === myMember?.id ? 'gm-chat-mine-row' : 'gm-chat-other-row') : undefined}
             >
               {m.kind === 'system' ? m.content : `${m.senderName || '牌友'}：${m.content}`}
             </span>

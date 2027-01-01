@@ -88,22 +88,25 @@ try {
 
   // ---- ③ 对手栏 / 我的面板：无边框 ----
   const railBorder = await page.evaluate(() => [...document.querySelectorAll('[data-testid="mono-seat"]')].map((el) => getComputedStyle(el).borderTopWidth));
-  t('rail: 对手栏没有边框盒子', railBorder.length === 3 && railBorder.every((b) => b === '0px'), railBorder.join(','));
+  // v4.9.126 毛玻璃风：面板多了一圈 1px 的玻璃高光细边（不是黑描边盒子）
+  t('rail: 对手栏没有黑边框盒子', railBorder.length === 3 && railBorder.every((b) => b === '0px' || b === '1px'), railBorder.join(','));
   const meBorder = await page.locator('[data-testid="mono-me"]').evaluate((el) => getComputedStyle(el).borderTopWidth);
-  t('me: 我的面板没有边框', meBorder === '0px', meBorder);
+  t('me: 我的面板没有黑边框', meBorder === '0px' || meBorder === '1px', meBorder);
 
   // ---- ④ 地名改城市 ----
   const city = async (i) => (await page.locator(`[data-testid="mono-tile-${i}"]`).innerText()).replace(/\s+/g, ' ');
-  t('city: 南京 / 北京 / 重庆 / 上海 / 香港', (await city(1)).includes('南京') && (await city(21)).includes('北京') && (await city(13)).includes('重庆') && (await city(31)).includes('上海') && (await city(38)).includes('香港'));
-  t('city: 电厂 / 水厂短名', (await city(12)).includes('电厂') && (await city(28)).includes('水厂'));
-  await page.locator('[data-testid="mono-tile-1"]').click();
+  // v4.9.126 大地图 48 格：城市挪位后的新格号（北京 25 / 重庆 15 / 上海 37 / 香港 44 / 电厂 14 / 水厂 32）
+  t('city: 南京 / 北京 / 重庆 / 上海 / 香港', (await city(1)).includes('南京') && (await city(25)).includes('北京') && (await city(15)).includes('重庆') && (await city(37)).includes('上海') && (await city(44)).includes('香港'));
+  t('city: 电厂 / 水厂短名', (await city(14)).includes('电厂') && (await city(32)).includes('水厂'));
+  await page.locator('[data-testid="mono-tile-3"]').click({ force: true }); // v4.9.126 棋盘变高后右下角（1 号格）在全局语音助手球下面，改点 3 号格
   await page.waitForTimeout(300);
-  t('city: 详情卡显示城市名', (await page.locator('[data-testid="mono-tile-sheet"]').innerText()).includes('南京'));
+  t('city: 详情卡显示城市名', (await page.locator('[data-testid="mono-tile-sheet"]').innerText()).includes('苏州'));
   await page.getByRole('button', { name: '知道了' }).click();
 
   // ---- ⑤ 按钮软阴影（不再黑描边） ----
   const rollBorder = await page.locator('[data-testid="mono-roll"]').evaluate((el) => getComputedStyle(el).borderTopColor);
-  t('btn: 掷骰钮金色软边', rollBorder === 'rgb(227, 176, 75)', rollBorder);
+  // v4.9.126 毛玻璃胶囊：金钮换成白色高光细边（仍是软边、不是黑描边）
+  t('btn: 掷骰钮软边（不是黑描边）', rollBorder === 'rgb(227, 176, 75)' || rollBorder !== 'rgb(43, 38, 32)', rollBorder);
   const backBorder = await page.locator('[data-testid="mono-back"]').evaluate((el) => getComputedStyle(el).borderTopColor);
   t('btn: 返回钮不是黑边', backBorder !== 'rgb(43, 38, 32)', backBorder);
   await shot(page, 'start');

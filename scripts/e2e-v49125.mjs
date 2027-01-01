@@ -74,13 +74,14 @@ async function segMono() {
     await page.locator('[data-testid="mono-match"]').click();
     await page.waitForTimeout(1800);
     const board = await page.locator('[data-testid="mono-board"]').boundingBox();
-    t('mono: 棋盘贴边加宽（≥ 396px）且加高到 1.16 倍（高 > 宽）', board.width >= 396 && board.height > board.width * 1.1 && board.height < board.width * 1.2, JSON.stringify(board));
+    // v4.9.126 机主令「棋盘可以上下变大一点」：1.16 → 1.26 倍
+    t('mono: 棋盘贴边加宽（≥ 396px）且加高到 1.26 倍（高 > 宽）', board.width >= 396 && board.height > board.width * 1.2 && board.height <= board.width * 1.3, JSON.stringify(board));
     const me = await page.locator('[data-testid="mono-me"]').boundingBox();
     const roll = await page.locator('[data-testid="mono-roll"]').boundingBox();
     t('mono: 我的头像面板沉到操作区上方', !!me && !!roll && me.y + me.height <= roll.y + 2 && me.y > 874 - 130, JSON.stringify({ me, roll }));
     t('mono: 中央小城插画已删除', (await page.locator('.mono-town').count()) === 0);
     const bg = await page.evaluate(() => getComputedStyle(document.querySelector('[data-testid="mono-center"]')).backgroundColor);
-    t('mono: 骰子区仍是纯白', bg === 'rgb(255, 255, 255)', bg);
+    t('mono: 骰子区是白色玻璃（v4.9.126）', bg === 'rgb(255, 255, 255)' || /^rgba\(255, 255, 255, 0\.8\)$/.test(bg), bg);
     t('mono: 底部日志条已删除', (await page.locator('[data-testid="mono-chat-log"]').count()) === 0);
     const last = await page.locator('[data-testid="mono-last-event"]').innerText().catch(() => '');
     t('mono: 读屏用的最新事件仍在（不可见）', last.trim().length > 0, last);
@@ -177,10 +178,11 @@ async function segAp() {
     t('ap: 卡片 / 回合胶囊 / 骰盘 / 返回键 / 日志条都是毛玻璃（backdrop-blur）', Object.values(glass).every((v) => v.includes('blur')), JSON.stringify(glass));
     const die = await page.evaluate(() => { const svg = document.querySelector('[data-testid="ap-die"]'); return { grads: svg.querySelectorAll('linearGradient,radialGradient').length, pip: [...svg.querySelectorAll('circle')].every((c) => c.getAttribute('fill') === '#2A6FD6'), body: svg.querySelector('rect[fill="#FFFFFF"]') != null }; });
     t('ap: 骰子简约（纯白方块 + 实心点子，无渐变）', die.grads === 0 && die.pip && die.body, JSON.stringify(die));
-    const cute = await page.evaluate(() => { const svg = document.querySelector('[data-testid="ap-board"]'); return { blush: svg.querySelectorAll('ellipse[fill="#FF8FA3"]').length, props: svg.querySelectorAll('.ap-prop').length, wings: svg.querySelectorAll('ellipse[transform^="rotate"]').length }; });
-    t('ap: 棋子可爱化（腮红 + 螺旋桨 + 小翅膀）', cute.blush >= 8 && cute.props >= 4 && cute.wings >= 8, JSON.stringify(cute));
-    const bg = await page.evaluate(() => ({ moon: !!document.querySelector('svg path[fill="#FFE98F"]'), shooting: document.querySelectorAll('.ap-shooting,.ap-shooting2').length, stars: document.querySelectorAll('.ap-twinkle').length }));
-    t('ap: 背景重画（月亮 + 流星 + 更多星星）', bg.moon && bg.shooting >= 2 && bg.stars >= 60, JSON.stringify(bg));
+    // v4.9.126 机主令「棋子变成♟」「背景简约好看」：螺旋桨 / 小翅膀 / 星星月亮流星都退役，换 ♟ 兵 + 渐变
+    const cute = await page.evaluate(() => { const svg = document.querySelector('[data-testid="ap-board"]'); return { blush: svg.querySelectorAll('ellipse[fill="#FF8FA3"]').length, pawns: svg.querySelectorAll('[data-testid="ap-pawn"]').length, props: svg.querySelectorAll('.ap-prop').length }; });
+    t('ap: 棋子是 ♟ 兵（16 枚，没头像的带腮红）', cute.pawns === 16 && cute.blush >= 8 && cute.props === 0, JSON.stringify(cute));
+    const bg = await page.evaluate(() => ({ moon: !!document.querySelector('.ap-root svg path[fill="#FFE98F"]'), shooting: document.querySelectorAll('.ap-shooting,.ap-shooting2').length, stars: document.querySelectorAll('.ap-twinkle').length }));
+    t('ap: 背景简约（无月亮 / 无流星 / 无星星）', !bg.moon && bg.shooting === 0 && bg.stars === 0, JSON.stringify(bg));
     await shot(page, 'ap-board');
     // 走子节奏：轮到我走 ≥3 步时，点完 300ms 棋子还没到终点
     let timed = null;

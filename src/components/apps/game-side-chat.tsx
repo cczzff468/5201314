@@ -3,7 +3,8 @@
  * 是左右的抽屉面板，不是上下的」）：大富翁 / 飞行棋共用。
  * - SideChatFab：右下角圆形「信息」按钮（带未读角标）
  * - SideChatDrawer：从右边缘滑入的面板（遮罩点击关闭），内含气泡列表 + 输入框
- * - ChatBubbleList：气泡渲染（我的靠右绿底 / 其他人靠左白底带头像名字 / 系统行居中）
+ * - ChatBubbleList：气泡渲染（v4.9.126 机主令「全部游戏信息历史记录我的信息在左面，别人的在右面」：
+ *   我的靠左绿底带头像 / 其他人靠右白底带头像名字 / 系统行居中）
  */
 import { useEffect, useRef, useState } from 'react';
 import { ChevronRight, MessageCircle, Send } from 'lucide-react';
@@ -31,17 +32,19 @@ export function ChatBubbleList({ lines, empty, theme = 'paper', testid = 'side-c
       {lines.slice(-60).map((m) => m.system ? (
         <p key={m.id} className={`my-[3px] text-center text-[10px] font-bold leading-snug ${night ? 'text-[#F9CB3B]/80' : 'text-[#A0522D]/60'}`}>{m.text}</p>
       ) : m.me ? (
-        <div key={m.id} className="my-[5px] flex items-end justify-end gap-1.5">
-          <span className={`max-w-[78%] whitespace-pre-wrap rounded-2xl rounded-br-[6px] px-2.5 py-[5px] text-[12.5px] font-bold leading-snug ${night ? 'bg-[#4ECB8D] text-[#0F2A1A]' : 'bg-[#95EC69] text-[#2b2620]'}`} data-testid="side-chat-mine">{m.text}</span>
+        // 我的：靠左（头像在左，气泡尾巴朝左下）
+        <div key={m.id} className="my-[5px] flex items-start gap-1.5" data-testid="side-chat-mine-row">
           <Av src={m.avatar} name={m.name} me />
+          <span className={`max-w-[78%] whitespace-pre-wrap rounded-2xl rounded-bl-[6px] px-2.5 py-[5px] text-[12.5px] font-bold leading-snug ${night ? 'bg-[#4ECB8D] text-[#0F2A1A]' : 'bg-[#95EC69] text-[#2b2620]'}`} data-testid="side-chat-mine">{m.text}</span>
         </div>
       ) : (
-        <div key={m.id} className="my-[5px] flex items-end gap-1.5">
-          <Av src={m.avatar} name={m.name} />
-          <span className="flex max-w-[78%] flex-col items-start">
+        // 别人的：靠右（名字 + 气泡在右，头像在最右，气泡尾巴朝右下）
+        <div key={m.id} className="my-[5px] flex items-start justify-end gap-1.5" data-testid="side-chat-other-row">
+          <span className="flex max-w-[78%] flex-col items-end">
             <span className={`mb-[2px] text-[9.5px] font-bold leading-none ${night ? 'text-white/55' : 'text-[#2b2620]/45'}`}>{m.name}</span>
-            <span className={`whitespace-pre-wrap rounded-2xl rounded-bl-[6px] px-2.5 py-[5px] text-[12.5px] font-bold leading-snug ${night ? 'bg-white text-[#1E3E92]' : 'border border-[#2b2620]/10 bg-white text-[#2b2620]'}`}>{m.text}</span>
+            <span className={`whitespace-pre-wrap rounded-2xl rounded-br-[6px] px-2.5 py-[5px] text-[12.5px] font-bold leading-snug ${night ? 'bg-white text-[#1E3E92]' : 'border border-[#2b2620]/10 bg-white text-[#2b2620]'}`} data-testid="side-chat-other">{m.text}</span>
           </span>
+          <Av src={m.avatar} name={m.name} />
         </div>
       ))}
     </div>

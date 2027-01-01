@@ -70,10 +70,12 @@ async function segMono() {
     await page.locator('[data-testid="match-size-monopoly-4"]').click();
     await page.locator('[data-testid="mono-match"]').click();
     await page.waitForTimeout(1800);
-    t('mono: 外圈 40 格不变', (await page.locator('[data-testid^="mono-tile-"]').count()) === 40);
-    t('mono: 中央索引环 16 格', (await page.locator('[data-testid="mono-inner"] > button').count()) === 16, String(await page.locator('[data-testid="mono-inner"] > button').count()));
-    t('mono: 8 个区域格', (await page.locator('[data-testid="mono-inner-region"]').count()) === 8);
-    t('mono: 4 个四角镜像 + 4 个车站', (await page.locator('[data-testid="mono-inner-mirror"]').count()) === 8);
+    t('mono: 外圈 48 格（v4.9.126 大地图）', (await page.locator('[data-testid^="mono-tile-"]').count()) === 48);
+    // v4.9.126 大地图 48 格后索引环 5×5 → 7×7：24 格（四角镜像 + 5 车站 + 3 公用 + 3 税 + 9 区域 + 公园）
+    t('mono: 中央索引环 24 格', (await page.locator('[data-testid="mono-inner"] > button').count()) === 24, String(await page.locator('[data-testid="mono-inner"] > button').count()));
+    // v4.9.126 大地图：9 个区域（多了西北）+ 镜像格 15 个（4 角 + 5 车站 + 3 公用 + 3 税）
+    t('mono: 9 个区域格', (await page.locator('[data-testid="mono-inner-region"]').count()) === 9);
+    t('mono: 15 个镜像格（四角 + 车站 / 公用 / 税）', (await page.locator('[data-testid="mono-inner-mirror"]').count()) === 15);
     const board = await page.locator('[data-testid="mono-board"]').boundingBox();
     const center = await page.locator('[data-testid="mono-center"]').boundingBox();
     // 中央骰子区只占棋盘的一小半（v4.9.122 之前是 82%）
@@ -127,12 +129,17 @@ async function segLocal() {
         await roll.click();
         await page.waitForTimeout(700);
         const mv = page.locator('[data-testid^="ap-move-"]');
-        if (await mv.count()) { await mv.first().click(); await page.waitForTimeout(600); moved = true; }
+        if (await mv.count()) { await mv.first().click(); moved = true; }
       } else {
         await page.waitForTimeout(900);
       }
     }
-    const log = await page.locator('[data-testid="ap-log"]').innerText();
+    // 日志条只留最近 2 行，AI 几乎立刻接着掷骰会把它顶掉（v4.9.126 实测偶发）→ 走完后 2 秒内连续采样，出现过「起飞 / 前进」即算
+    let log = '';
+    for (let k = 0; k < 16 && !/起飞|前进/.test(log); k++) {
+      await page.waitForTimeout(120);
+      log = await page.locator('[data-testid="ap-log"]').innerText().catch(() => '');
+    }
     t('ap: 走子后日志有记录', /起飞|前进/.test(log), log.slice(0, 80));
     await shot(page, 'ap-local');
     // 快进开关

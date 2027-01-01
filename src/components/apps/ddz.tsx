@@ -2969,7 +2969,9 @@ function OnlineGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m
       const isWinner = m.id === members[ddz.result.winner]?.id;
       const summary = `和${members.filter((x) => x.id !== m.id).map((x) => x.name).join('、')}打了一局斗地主，${ddz.result.landlordWon ? '地主赢了' : '农民赢了'}，${isWinner ? '我是赢家' : '我输了'}，本局${ddz.multiplier}倍，${myName}是${members[ddz.result.winner]?.id === myMember?.id ? '赢家' : '输家'}。`;
       gameMemoryWrite({ id: m.id, name: m.name, localCharId: m.localCharId, snapshot: m.snapshot }, { gameName: '斗地主', summary, roomId: room.id });
-      setTableTalk((t) => [...t.slice(-3), { id: `${m.id}-end`, memberRowId: m.id, text: pickTableTalk(isWinner ? 'win' : 'lose'), at: Date.now() }]);
+      // v4.9.126：AI 说话开关关着时快语池为空 → 不往牌桌推空话
+      const endTalk = pickTableTalk(isWinner ? 'win' : 'lose');
+      if (endTalk) setTableTalk((t) => [...t.slice(-3), { id: `${m.id}-end`, memberRowId: m.id, text: endTalk, at: Date.now() }]);
     }
     // v4.9.76 战绩中心喂点：斗地主一局一档（我的身份/胜负/得分变化/同局玩家）
     if (myMember) {
@@ -3190,12 +3192,14 @@ function OnlineGame({ room, onToast, onExit }: { room: GameRoomView; onToast: (m
               ? (p?.voice ? `[语音]${p?.transcript ? ' ' + String(p.transcript) : ''}` : m.content || '[语音消息]')
               : m.content;
             return (
-              <div key={m.id} className={`mb-2 flex w-full items-end gap-1.5 ${isMine ? 'justify-end' : 'justify-start'}`}>
-                {!isMine && <AvatarImg src={member ? resolveMember(member).avatar : undefined} name={name} size={26} shape="circle" />}
-                <span className={`max-w-[76%] whitespace-pre-wrap break-words rounded-2xl px-3 py-1.5 text-[12.5px] leading-snug ${isMine ? 'rounded-br-[5px] bg-[#2f6bdf] text-white' : 'rounded-bl-[5px] bg-white text-[#173a5e] shadow-sm'}`}>
+              // v4.9.126 机主令「全部游戏信息历史记录我的信息在左面，别人的在右面」：我的靠左（带头像）、对手靠右
+              <div key={m.id} className={`mb-2 flex w-full items-end gap-1.5 ${isMine ? 'justify-start' : 'justify-end'}`} data-testid={isMine ? 'ddz-chat-mine-row' : 'ddz-chat-other-row'}>
+                {isMine && <AvatarImg src={member ? resolveMember(member).avatar : undefined} name={name} size={26} shape="circle" />}
+                <span className={`max-w-[76%] whitespace-pre-wrap break-words rounded-2xl px-3 py-1.5 text-[12.5px] leading-snug ${isMine ? 'rounded-bl-[5px] bg-[#2f6bdf] text-white' : 'rounded-br-[5px] bg-white text-[#173a5e] shadow-sm'}`}>
                   {!isMine && <b className="mr-1 text-[10.5px] font-bold text-[#5b7fa6]">{name}</b>}
                   {text || '[语音消息]'}
                 </span>
+                {!isMine && <AvatarImg src={member ? resolveMember(member).avatar : undefined} name={name} size={26} shape="circle" />}
               </div>
             );
           })}

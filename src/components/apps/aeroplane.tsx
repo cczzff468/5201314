@@ -1,8 +1,9 @@
 /**
  * 飞行棋 App（v4.9.123 机主令「再添加一个飞行棋游戏，界面要按我发给你的来」；v4.9.124 美化 + 右侧聊天抽屉 + 好友邀请 + AI 人设记忆）
  *
- * 界面照参考图：夜空深蓝背景 + 云 / 月亮 / 星星；四角停机坪（2×2 机位）配玩家卡片；
- * 十字形彩色航路（宽车道 + 航道 + 深色飞行航线带箭头）；中央四色风车终点；底部黄色骰盘。
+ * 界面（v4.9.126 机主令「棋子变成♟」「背景简约好看」）：简约暮色渐变背景 + 两团柔光；四角停机坪（2×2 机位）配玩家卡片；
+ * 十字形彩色航路（宽车道 + 航道 + 深色飞行航线带箭头）；中央四色风车终点；底部黄色骰盘；棋子是座位色 ♟ 兵（圆头里是头像）。
+ * 规则 v4.9.126「一个一个走」：同格的己方飞机不再一起前进，只动点中的那一架；迭子仍当路障。
  * 规则在 src/lib/games/aeroplane-core.ts（服务端权威；单机本地跑同一套）。
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -90,36 +91,16 @@ const STRIPS: Array<{ x: number; y: number; w: number; h: number; dir: 'r' | 'l'
   { x: 4.5, y: 6.1, w: 1, h: 1.8, dir: 'u', color: 2 }, { x: 4.5, y: 9.1, w: 1, h: 1.8, dir: 'u', color: 2 },
 ];
 
-// ===================== 夜空背景 =====================
+// ===================== 背景（v4.9.126 机主令「背景图让他变得简约好看」）====================
+// 简约：一条暮色渐变 + 右上暖光 / 左下冷光两团柔光 + 底部一线地平线光；不再堆星星 / 月亮 / 流星 / 云海，
+// 让彩色航路和 ♟ 棋子成为画面主角。
 function SkyBg() {
-  const stars = useMemo(() => Array.from({ length: 72 }, (_, i) => ({ x: (i * 37) % 100, y: (i * 53) % 74, r: 0.5 + ((i * 7) % 4) * 0.45, o: 0.3 + ((i * 3) % 5) * 0.13, d: (i % 9) * 0.35 })), []);
   return (
     <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden>
-      {/* 黄昏到夜晚的天空：上深下亮，右上一轮月亮带暖光 */}
-      <div className="absolute inset-0" style={{ background: 'linear-gradient(180deg, #172A66 0%, #2346A8 40%, #2F5CCF 80%, #4A7BE6 100%)' }} />
-      <div className="absolute -right-10 top-10 h-72 w-72 rounded-full" style={{ background: 'radial-gradient(circle, rgba(255,226,150,0.32) 0%, rgba(255,226,150,0) 68%)' }} />
-      <div className="absolute -left-24 -top-16 h-80 w-80 rounded-full" style={{ background: 'radial-gradient(circle, rgba(130,200,255,0.35) 0%, rgba(130,200,255,0) 70%)' }} />
-      <div className="absolute left-1/3 top-[38%] h-64 w-96 -translate-x-1/2 rounded-full" style={{ background: 'radial-gradient(ellipse, rgba(180,140,255,0.16) 0%, rgba(180,140,255,0) 70%)' }} />
-      {stars.map((s, i) => <span key={i} className="ap-twinkle absolute rounded-full bg-white" style={{ left: `${s.x}%`, top: `${s.y}%`, width: s.r * 2, height: s.r * 2, opacity: s.o, animationDelay: `${s.d}s` }} />)}
-      {/* 偶尔划过的流星 */}
-      <span className="ap-shooting absolute left-[14%] top-[5%] h-[2px] w-14 rounded-full bg-white/85" />
-      <span className="ap-shooting2 absolute left-[58%] top-[3%] h-[2px] w-10 rounded-full bg-white/70" />
-      {/* 月亮 */}
-      <svg className="absolute -right-3 top-[86px] h-[74px] w-[74px]" viewBox="0 0 100 100">
-        <circle cx="50" cy="50" r="47" fill="#FFF3C4" opacity="0.16" />
-        <path d="M66 10 A42 42 0 1 0 90 58 A34 34 0 0 1 66 10Z" fill="#FFE98F" />
-        <circle cx="30" cy="24" r="2.6" fill="#FFE98F" opacity="0.9" />
-      </svg>
-      {/* 高空淡淡的云 */}
-      <svg className="absolute left-0 top-0 w-full" viewBox="0 0 402 140" preserveAspectRatio="none">
-        <g fill="#FFFFFF" opacity="0.09"><ellipse cx="60" cy="52" rx="80" ry="22" /><ellipse cx="150" cy="40" rx="60" ry="18" /><ellipse cx="390" cy="96" rx="100" ry="26" /><ellipse cx="300" cy="70" rx="56" ry="16" /></g>
-      </svg>
-      {/* 底部云海：三层由深到浅 */}
-      <svg className="absolute bottom-0 left-0 w-full" viewBox="0 0 402 150" preserveAspectRatio="none">
-        <g fill="#5B7FE0" opacity="0.45"><ellipse cx="40" cy="128" rx="120" ry="42" /><ellipse cx="170" cy="142" rx="100" ry="36" /><ellipse cx="310" cy="126" rx="130" ry="44" /><ellipse cx="410" cy="144" rx="90" ry="36" /></g>
-        <g fill="#8FB0F2" opacity="0.5"><ellipse cx="110" cy="138" rx="70" ry="26" /><ellipse cx="260" cy="134" rx="64" ry="24" /></g>
-        <g fill="#FFFFFF" opacity="0.35"><ellipse cx="60" cy="150" rx="90" ry="24" /><ellipse cx="330" cy="152" rx="100" ry="26" /></g>
-      </svg>
+      <div className="absolute inset-0" style={{ background: 'linear-gradient(180deg, #1C2F6B 0%, #2E4FA6 54%, #4C7CD0 100%)' }} />
+      <div className="absolute -right-20 -top-24 h-80 w-80 rounded-full" style={{ background: 'radial-gradient(circle, rgba(255,219,150,0.30) 0%, rgba(255,219,150,0) 66%)' }} />
+      <div className="absolute -bottom-28 -left-24 h-96 w-96 rounded-full" style={{ background: 'radial-gradient(circle, rgba(150,225,255,0.26) 0%, rgba(150,225,255,0) 68%)' }} />
+      <div className="absolute inset-x-0 bottom-0 h-20" style={{ background: 'linear-gradient(180deg, rgba(255,255,255,0) 0%, rgba(255,255,255,0.14) 100%)' }} />
     </div>
   );
 }
@@ -147,46 +128,51 @@ interface ApSeat { key: string; name: string; avatar: string | null; color: numb
 /** 小飞机剪影（朝上），以 (0,0) 为中心、高约 0.7 */
 const PLANE_PATH = 'M0,-0.36 C0.05,-0.36 0.09,-0.3 0.1,-0.2 L0.12,-0.04 L0.42,0.16 L0.42,0.27 L0.12,0.18 L0.1,0.3 L0.2,0.38 L0.2,0.45 L0,0.4 L-0.2,0.45 L-0.2,0.38 L-0.1,0.3 L-0.12,0.18 L-0.42,0.27 L-0.42,0.16 L-0.12,-0.04 L-0.1,-0.2 C-0.09,-0.3 -0.05,-0.36 0,-0.36 Z';
 
+/** ♟ 棋子轮廓（100×100 画布，头朝上）：圆头 + 领口 + 收腰 + 圆角底座——与国际象棋「兵」同形 */
+const PAWN_PATH = 'M50 6a15 15 0 0 1 15 15a15 15 0 0 1-6.2 12.1a18 18 0 0 1 7.6 9.4h9.6a4 4 0 0 1 0 8h-3.4c1.8 15 6.6 29 13.4 38.5a6 6 0 0 1-6 6h-60a6 6 0 0 1-6-6c6.8-9.2 11.6-23.5 13.4-38.5h-3.4a4 4 0 0 1 0-8h9.6a18 18 0 0 1 7.6-9.4a15 15 0 0 1-6.2-12.1a15 15 0 0 1 15-15z';
+
 /**
- * 飞机棋子（v4.9.125 机主令「棋子再美化一下，可爱一点」）：投影 + 两侧小翅膀 + 座位色外环 + 白色细环 +
- * 头顶会转的小螺旋桨；有头像时头像居中，没头像时是一张圆脸（眼睛 + 腮红 + 笑）。轮到的一方轻轻上下浮动。
+ * 棋子（v4.9.126 机主令「棋子再美化一下，变成♟这样的」）：座位色 ♟ 兵 + 白描边 + 深色外沿 + 落影，
+ * 圆头里是座位头像（我 = 全局头像）；没头像时是一张圆脸（眼睛 + 腮红 + 笑）。轮到的一方轻轻上下浮动。
  */
 function PlaneToken({ x, y, seat, size = 0.66, dim, bob }: { x: number; y: number; seat: ApSeat; size?: number; dim?: boolean; bob?: boolean }) {
   const c = AP_COLORS[seat.color] ?? AP_COLORS[0];
   const id = useMemo(() => `apc${Math.random().toString(36).slice(2, 8)}`, []);
   const s = size;
+  const k = s / 46; // 100 单位宽 → 约 2.2s，比一格略小
   return (
     <g transform={`translate(${x} ${y})`} opacity={dim ? 0.45 : 1}>
-      <ellipse cx="0.06" cy={s * 0.98} rx={s * 0.72} ry={s * 0.24} fill="rgba(0,0,0,0.22)" />
+      <ellipse cx="0.05" cy={s * 0.98} rx={s * 0.62} ry={s * 0.2} fill="rgba(0,0,0,0.24)" />
       <g className={bob ? 'ap-bob' : undefined}>
-        {/* 小翅膀 */}
-        <ellipse cx={-s * 0.98} cy={0.06} rx={s * 0.4} ry={s * 0.2} fill={c.hex} transform={`rotate(-18 ${-s * 0.98} 0.06)`} />
-        <ellipse cx={s * 0.98} cy={0.06} rx={s * 0.4} ry={s * 0.2} fill={c.hex} transform={`rotate(18 ${s * 0.98} 0.06)`} />
-        {/* 螺旋桨 */}
-        <rect x={-s * 0.05} y={-s * 1.14} width={s * 0.1} height={s * 0.22} rx={s * 0.04} fill={c.deep} />
-        <ellipse className="ap-prop" cx="0" cy={-s * 1.2} rx={s * 0.46} ry={s * 0.1} fill={c.deep} />
-        {/* 外环 */}
-        <circle r={s + 0.16} fill={c.hex} />
-        <circle r={s + 0.16} fill="url(#ap-token-shine)" />
-        <circle r={s + 0.05} fill="#FFFFFF" />
-        {seat.avatar ? (
-          <>
-            <clipPath id={id}><circle r={s - 0.02} /></clipPath>
-            <circle r={s - 0.02} fill="#E8EEF9" />
-            <image href={seat.avatar} x={-s} y={-s} width={s * 2} height={s * 2} preserveAspectRatio="xMidYMid slice" clipPath={`url(#${id})`} />
-          </>
-        ) : (
-          <>
-            <circle r={s} fill="#FFF9EC" />
-            <circle cx={-s * 0.34} cy={-s * 0.12} r={s * 0.14} fill="#1E3E92" />
-            <circle cx={s * 0.34} cy={-s * 0.12} r={s * 0.14} fill="#1E3E92" />
-            <circle cx={-s * 0.29} cy={-s * 0.19} r={s * 0.05} fill="#fff" />
-            <circle cx={s * 0.39} cy={-s * 0.19} r={s * 0.05} fill="#fff" />
-            <ellipse cx={-s * 0.6} cy={s * 0.18} rx={s * 0.15} ry={s * 0.09} fill="#FF8FA3" opacity="0.8" />
-            <ellipse cx={s * 0.6} cy={s * 0.18} rx={s * 0.15} ry={s * 0.09} fill="#FF8FA3" opacity="0.8" />
-            <path d={`M${-s * 0.16},${s * 0.2} Q0,${s * 0.4} ${s * 0.16},${s * 0.2}`} stroke="#1E3E92" strokeWidth={s * 0.08} fill="none" strokeLinecap="round" />
-          </>
-        )}
+        <g transform={`translate(${-50 * k} ${-50 * k}) scale(${k})`} data-testid="ap-pawn">
+          {/* 深色外沿 + 白描边 + 座位色填充 */}
+          <path d={PAWN_PATH} fill={c.deep} stroke={c.deep} strokeWidth="7" strokeLinejoin="round" opacity="0.55" />
+          <path d={PAWN_PATH} fill="#FFFFFF" stroke="#FFFFFF" strokeWidth="3" strokeLinejoin="round" />
+          <path d={PAWN_PATH} fill={c.hex} />
+          <path d={PAWN_PATH} fill="url(#ap-token-shine)" />
+          {/* 领口压线：一道深色细线把头和身子分开 */}
+          <path d="M26.5 46.5h47" stroke={c.deep} strokeWidth="2.2" strokeLinecap="round" opacity="0.55" fill="none" />
+          {/* 底座高光 */}
+          <path d="M22 91.5c14-3 42-3 56 0" stroke="#fff" strokeWidth="1.6" strokeLinecap="round" opacity="0.5" fill="none" />
+          {seat.avatar ? (
+            <>
+              <clipPath id={id}><circle cx="50" cy="21" r="12.6" /></clipPath>
+              <circle cx="50" cy="21" r="13.6" fill="#FFFFFF" />
+              <image href={seat.avatar} x="36" y="7" width="28" height="28" preserveAspectRatio="xMidYMid slice" clipPath={`url(#${id})`} />
+            </>
+          ) : (
+            <>
+              <circle cx="50" cy="21" r="13.4" fill="#FFF9EC" />
+              <circle cx="44.8" cy="21" r="2.5" fill="#1E3E92" />
+              <circle cx="55.2" cy="21" r="2.5" fill="#1E3E92" />
+              <circle cx="45.6" cy="20.2" r="0.8" fill="#fff" />
+              <circle cx="56" cy="20.2" r="0.8" fill="#fff" />
+              <ellipse cx="41.6" cy="24.6" rx="2.4" ry="1.5" fill="#FF8FA3" opacity="0.8" />
+              <ellipse cx="58.4" cy="24.6" rx="2.4" ry="1.5" fill="#FF8FA3" opacity="0.8" />
+              <path d="M46.4 26.2q3.6 3 7.2 0" stroke="#1E3E92" strokeWidth="1.5" fill="none" strokeLinecap="round" />
+            </>
+          )}
+        </g>
       </g>
     </g>
   );
@@ -891,7 +877,7 @@ export default function AeroplaneApp() {
               <li>[一] 起飞：掷出 6 才能从停机坪起飞；掷出 6 可以再掷一次</li>
               <li>[二] 跳跃：落在自己颜色的格子，跳到下一个同色格（+4）</li>
               <li>[三] 飞行：踩到带虚线的同色格，沿虚线飞到对面同色格（+12）</li>
-              <li>[四] 撞子：停在敌机所在格，敌机回基地；两架叠成「迭子」一起走、不怕撞</li>
+              <li>[四] 撞子：停在敌机所在格，敌机回基地；同格的己方飞机各走各的（一次只动一架）；叠成「迭子」能挡住来犯的敌机</li>
               <li>[五] 终点：绕场一周进航道，必须恰好走到中心；多了往回退</li>
               <li className="text-[#F9CB3B]">连掷三个 6：在外面的飞机全部回基地；先把 4 架送到终点者胜</li>
             </ol>
@@ -1232,7 +1218,7 @@ function LocalGame(p: LocalGameProps) {
           <div className="mx-auto mt-1 w-[78%] rounded-[22px] bg-white/10 p-2 ring-1 ring-white/15"><ApBoard st={PREVIEW_STATE} seats={PREVIEW_SEATS} myKey={null} myTurnMovable={false} onPick={() => undefined} walk={{}} highlight={0} /></div>
           <div className="mt-3 rounded-2xl bg-white p-4 text-[#1E3E92] shadow-[0_4px_14px_rgba(0,0,0,0.25)]">
             <p className="text-[14px] font-black">开一桌飞行棋</p>
-            <p className="mt-1 text-[11px] font-bold leading-relaxed text-[#1E3E92]/70">2-4 人（含我），人不够补 AI 机友。每人 4 架飞机，掷 6 起飞；落在同色格跳跃、虚线格飞行；撞子回基地、迭子可抵御；必须恰好走到中心，多了往回退。</p>
+            <p className="mt-1 text-[11px] font-bold leading-relaxed text-[#1E3E92]/70">2-4 人（含我），人不够补 AI 机友。每人 4 架飞机，掷 6 起飞；落在同色格跳跃、虚线格飞行；撞子回基地、迭子是路障；一次只动一架棋；必须恰好走到中心，多了往回退。</p>
             {candidates.length > 0 && (
               <div className="mt-2">
                 <p className="text-[11px] font-black text-[#1E3E92]/70">叫上联系人（有记忆的 AI 机友，优先上桌）</p>
@@ -1263,7 +1249,7 @@ function LocalGame(p: LocalGameProps) {
               <li>[一] 起飞：掷出 6 才能从停机坪起飞；掷出 6 可以再掷一次</li>
               <li>[二] 跳跃：落在自己颜色的格子，跳到下一个同色格（+4）</li>
               <li>[三] 飞行：踩到带虚线的同色格，沿虚线飞到对面同色格（+12）</li>
-              <li>[四] 撞子：停在敌机所在格，敌机回基地；两架叠成「迭子」一起走、不怕撞，还能当路障</li>
+              <li>[四] 撞子：停在敌机所在格，敌机回基地；同格的己方飞机各走各的（一次只动一架）；敌方的「迭子」是路障，撞上去回基地</li>
               <li>[五] 终点：绕场一周进航道，必须恰好走到中心；多了往回退</li>
               <li className="text-[#F9CB3B]">连掷三个 6：在外面的飞机全部回基地；先把 4 架送到终点者胜</li>
             </ol>
@@ -1352,8 +1338,6 @@ const apCss = `
 ${SIDE_CHAT_CSS}
 .ap-root .ap-pulse { animation: ap-pulse-kf 1.1s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
 @keyframes ap-pulse-kf { 0%,100% { opacity: .55; transform: scale(1); } 50% { opacity: 1; transform: scale(1.12); } }
-.ap-twinkle { animation: ap-twinkle-kf 2.8s ease-in-out infinite; }
-@keyframes ap-twinkle-kf { 0%,100% { opacity: .25; } 50% { opacity: .9; } }
 .ap-rolling { animation: ap-roll-kf .5s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
 @keyframes ap-roll-kf { 0% { transform: rotate(0) scale(1); } 50% { transform: rotate(180deg) scale(1.15); } 100% { transform: rotate(360deg) scale(1); } }
 .ap-pop { animation: ap-pop-kf .25s ease-out both; }
@@ -1370,11 +1354,9 @@ ${SIDE_CHAT_CSS}
 .ap-glass-red { background: rgba(246,94,94,0.9); border: 1px solid rgba(255,255,255,0.7); }
 .ap-tray { background: linear-gradient(180deg, rgba(255,238,160,0.94) 0%, rgba(255,214,96,0.9) 100%); border: 1.5px solid rgba(255,255,255,0.85); box-shadow: inset 0 1px 0 rgba(255,255,255,0.8), 0 6px 16px rgba(8,20,60,0.28); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
 .ap-card { transition: background .25s, box-shadow .25s; }
-/* 棋子：轮到的一方轻轻浮动；螺旋桨旋转 */
+/* 棋子：轮到的一方轻轻浮动 */
 .ap-bob { animation: ap-bob-kf 1.4s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
 @keyframes ap-bob-kf { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-0.08px); } }
-.ap-prop { animation: ap-prop-kf .35s linear infinite; transform-box: fill-box; transform-origin: center; }
-@keyframes ap-prop-kf { 0% { transform: scaleX(1); } 50% { transform: scaleX(0.25); } 100% { transform: scaleX(1); } }
 /* 落点特效：光环扩散、火花四溅、提示字弹出 */
 .ap-ring { animation: ap-ring-kf .7s ease-out both; transform-box: fill-box; transform-origin: center; }
 @keyframes ap-ring-kf { 0% { transform: scale(.4); opacity: 1; } 100% { transform: scale(2.6); opacity: 0; } }
@@ -1382,9 +1364,5 @@ ${SIDE_CHAT_CSS}
 @keyframes ap-spark-kf { 0% { transform: scale(1); opacity: 1; } 100% { transform: scale(0.1) translate(var(--sx, 0), var(--sy, -0.6)); opacity: 0; } }
 .ap-fx-pop { animation: ap-fx-pop-kf .3s cubic-bezier(.2,.9,.3,1.3) both; transform-box: fill-box; transform-origin: center; }
 @keyframes ap-fx-pop-kf { 0% { transform: scale(.6); opacity: 0; } 100% { transform: scale(1); opacity: 1; } }
-/* 背景流星 */
-.ap-shooting { animation: ap-shoot-kf 7s ease-in 2s infinite; opacity: 0; }
-.ap-shooting2 { animation: ap-shoot-kf 9s ease-in 5.5s infinite; opacity: 0; }
-@keyframes ap-shoot-kf { 0% { transform: translate(0, 0) rotate(-28deg); opacity: 0; } 3% { opacity: .9; } 9% { transform: translate(160px, 85px) rotate(-28deg); opacity: 0; } 100% { opacity: 0; } }
 @keyframes ap-bubble-kf { from { transform: translateY(6px) scale(.9); opacity: 0; } to { transform: translateY(0) scale(1); opacity: 1; } }
 `;

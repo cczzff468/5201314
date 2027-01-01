@@ -143,7 +143,7 @@ async function segMonoLocal() {
     t('monolocal: 联机入口在', setup.includes('创建联机房'));
     await page.locator('[data-testid="mono-match"]').click();
     await page.waitForTimeout(1600);
-    t('monolocal: 棋盘 40 格渲染', (await page.locator('[data-testid^="mono-tile-"]').count()) === 40);
+    t('monolocal: 棋盘 48 格渲染', (await page.locator('[data-testid^="mono-tile-"]').count()) === 48);
     t('monolocal: 起点格在', (await page.locator('[data-testid="mono-tile-0"]').count()) > 0);
     t('monolocal: 中央事件区在', (await page.locator('[data-testid="mono-last-event"]').count()) > 0);
     t('monolocal: 四人桌=四角座位+我居中（我的钱面板）', (await page.locator('text=你').first()) != null && setup.length > 0);
@@ -202,7 +202,7 @@ async function segMonoOnline() {
     await page.locator('[data-testid="mono-online-start"]').click();
     await page.waitForTimeout(2400);
     body = await page.locator('body').innerText().catch(() => '');
-    t('monoonline: 自动补 AI 开局（棋盘渲染）', (await page.locator('[data-testid^="mono-tile-"]').count()) === 40);
+    t('monoonline: 自动补 AI 开局（棋盘渲染）', (await page.locator('[data-testid^="mono-tile-"]').count()) === 48);
     t('monoonline: 系统开桌语', body.includes('大富翁开始') || body.includes('1500'));
     // 我掷骰 + 买地，让 AI 们跟着跑几圈
     let rolled = 0;

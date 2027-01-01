@@ -155,6 +155,26 @@ export function lbWinner(st: LbState): string | null {
 /** 牌是否为真（指定牌或 Joker 万能） */
 export const lbIsTruth = (c: LbCard, claim: LbCard): boolean => c === claim || c === 'R';
 
+/**
+ * AI 的决策文本 → 行动（v4.9.126 机主令「提示词有没有问题」体检）：
+ * 提示词要求「只输出：出牌 / 质疑 / 过」，但模型常多说两句（「我选择质疑」「不过，先出牌」「我不质疑，出牌」）——
+ * 旧版用 /质疑|不信/ 整串搜，会把「不质疑」也当成质疑、把「不过」当成过。
+ * 现在按出现先后取第一个没被「不」否定的关键词（「我不质疑，出牌」= 出牌）；手牌不空时的「过」不算数；看不懂返回 null（调用方走兜底）。
+ */
+export function lbParseDecision(raw: string, handLen: number): 'challenge' | 'pass' | 'play' | null {
+  const first = (raw ?? '').trim();
+  const re = /(不?)(质疑|不信|出牌|扣|过)/g;
+  let m: RegExpExecArray | null;
+  while (first && (m = re.exec(first))) {
+    const negated = m[1] === '不' && m[2] !== '不信';
+    if (negated) continue;
+    if (m[2] === '质疑' || m[2] === '不信') return 'challenge';
+    if (m[2] === '过') return handLen === 0 ? 'pass' : null;
+    return 'play';
+  }
+  return null;
+}
+
 /** 出牌（扣着打 1-3 张，声称都是指定牌）——手上必须真有这些牌 */
 export function lbPlay(st: LbState, rowId: string, cards: LbCard[]): LbMoveResult {
   if (st.phase !== 'playing') return { ok: false, err: '现在不是出牌阶段' };

@@ -13,7 +13,8 @@
     "db:migrate": "prisma migrate dev",
     "db:reset": "prisma migrate reset",
     "apk:build": "bash scripts/build-apk.sh",
-    "start:node": "node .next/standalone/server.js"
+    "start:node": "node .next/standalone/server.js",
+    "test:games": "bun test tests/games"
   },
   "dependencies": {
     "@capacitor/android": "^8.6.0",
