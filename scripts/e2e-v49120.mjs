@@ -119,14 +119,14 @@ try {
     t('ui: 站人的格子暂不显示价格/工资', !goText.includes('200'), goText);
     // v4.9.122 棋子=头像：1 人 16px / 2 人 14px / 3 人 12px / 4~5 人 10px / 6 人以上 8px
     const tokW = await page.locator('[data-testid="mono-tile-0"] .mono-token').first().evaluate((e) => e.getBoundingClientRect().width);
-    t('ui: 4 人同格头像棋子 10px', Math.abs(tokW - 10) < 0.6, `w=${tokW}`);
+    t('ui: 4 人同格头像棋子 12px（v4.9.125 起整圆不叠放、排两行）', Math.abs(tokW - 12) < 0.6, `w=${tokW}`);
     t('ui: 棋子带座位标记', (await page.locator('[data-testid="mono-tile-0"] .mono-token[data-seat]').count()) === 4);
     t('ui: 地皮是城市名', (await page.locator('[data-testid="mono-tile-1"]').innerText()).includes('南京'));
 
     // ---- ⑤ 中央：木牌标题 + 奖牌排行 ----
     // v4.9.122 机主令：中央的黑金标题牌 / 资产排行 / 事件日志都删了，换可爱小城
     t('ui: 中央无标题牌和排行', (await page.locator('[data-testid="mono-rank"]').count()) === 0 && !(await page.locator('[data-testid="mono-center"]').innerText()).includes('大富翁'));
-    t('ui: 中央有小城插画', (await page.locator('[data-testid="mono-center"] .mono-town svg').count()) === 1);
+    t('ui: 中央小城插画已删除（v4.9.125）', (await page.locator('[data-testid="mono-center"] .mono-town').count()) === 0);
     t('ui: 对手栏无边框盒子', await page.evaluate(() => [...document.querySelectorAll('[data-testid="mono-seat"]')].every((el) => getComputedStyle(el).borderTopWidth === '0px')));
     await shot(page, 'board-start');
   }
@@ -181,7 +181,7 @@ try {
     // 骰子：掷出后中央两颗 30px 骰子 + 合计
     // offsetWidth 不受翻滚动画的 scale 影响
     const dieW = await page.locator('.mono-center .mono-die').first().evaluate((e) => e.offsetWidth).catch(() => -1);
-    t('play: 中央骰子 30px', Math.abs(dieW - 30) < 1, `w=${dieW}`);
+    t('play: 中央骰子 34px（v4.9.125 加大）', Math.abs(dieW - 34) < 1, `w=${dieW}`);
     const center = (await page.locator('.mono-center').innerText()).replace(/\s+/g, ' ');
     t('play: 中央显示骰点合计', /= \d+/.test(center), center.slice(0, 60));
     await shot(page, 'midgame');

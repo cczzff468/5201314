@@ -171,8 +171,9 @@ async function segMonoLocal() {
       }
     }
     t('monolocal: 我掷骰 ≥3 次', rolled >= 3, `rolled=${rolled}`);
-    const logCount = await page.locator('[data-testid="mono-log-line"]').count();
-    t('monolocal: 事件流水在滚动', logCount > 0, `log=${logCount}`);
+    // v4.9.125 起底部日志条已删（日志进右侧聊天抽屉）→ 改为：读屏用的最新事件非空
+    const lastEv = await page.locator('[data-testid="mono-last-event"]').innerText().catch(() => '');
+    t('monolocal: 事件流水在滚动', lastEv.trim().length > 0, lastEv);
     // 聊天发送 → 我的消息上墙（输入框是抽屉 log 容器的兄弟节点，按占位符定位 + 回车发送）
     await page.getByPlaceholder('牌桌聊天…').fill('收租了收租了！').catch(() => undefined);
     await page.getByPlaceholder('牌桌聊天…').press('Enter').catch(() => undefined);
@@ -223,12 +224,14 @@ async function segMonoOnline() {
     }
     t('monoonline: 我掷骰 ≥3 次', rolled >= 3, `rolled=${rolled}`);
     // v4.9.122 起棋盘下方日志条只显示最近 2 行（中央日志已按机主令删除）→ 改为：日志条里出现 AI 牌友的名字（AI 也动了）
-    const logCount = await page.locator('[data-testid="mono-log-line"]').count();
+    const logCount = ((await page.locator('[data-testid="mono-last-event"]').innerText().catch(() => '')).trim().length > 0) ? 1 : 0; // v4.9.125 日志条已删，看最新事件
     const roomLog = await page.evaluate(async () => { const r = await (await fetch('/api/online/game')).json(); const room = r.room; return { text: (room?.mono?.log ?? []).map((l) => l.text).join(' | '), ai: (room?.members ?? []).filter((m) => m.kind === 'ai').map((m) => m.name) }; });
     t('monoonline: 房态事件流水在滚动（AI 也动了）', logCount >= 1 && roomLog.ai.some((n) => roomLog.text.includes(n)), `log=${logCount} ${roomLog.text.slice(0, 80)}`);
     // 房间退出（返回）不再回弹（同酒馆根修口径）
     await page.locator('[data-testid="mono-back"]').click();
-    await page.waitForTimeout(3000);
+    // 退房 → 回开局页要等服务端确认；dev 环境冷编译时 3 秒不一定够，轮询到 12 秒
+    for (let i = 0; i < 40; i++) { if ((await page.locator('[data-testid="mono-online-create"]').count()) === 1) break; await page.waitForTimeout(300); }
+    await page.waitForTimeout(600);
     const backTiles = await page.locator('[data-testid^="mono-tile-"]').count();
     const createBtn = await page.locator('[data-testid="mono-online-create"]').count();
     body = await page.locator('body').innerText().catch(() => '');

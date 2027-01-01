@@ -95,8 +95,8 @@ async function segMono() {
     t('mono: 点镜像格弹详情卡', (await page.locator('[data-testid="mono-tile-sheet"]').count()) === 1);
     await page.getByRole('button', { name: '知道了' }).click();
     await page.waitForTimeout(300);
-    // 中央小城 / 骰子仍在
-    t('mono: 中央仍有小城插画', (await page.locator('[data-testid="mono-center"] .mono-town svg').count()) === 1);
+    // v4.9.125 机主令删掉中央小城插画；骰子区仍在
+    t('mono: 中央小城插画已删除（v4.9.125）', (await page.locator('[data-testid="mono-center"] .mono-town').count()) === 0);
     await shot(page, 'mono-board');
     // 西南 / 华中 城市分组（v4.9.123 理顺）
     const hud = await page.locator('[data-testid="mono-board"]').innerText();

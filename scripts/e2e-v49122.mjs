@@ -75,7 +75,7 @@ try {
   t('center: 无标题牌', !centerText.includes('大富翁'), centerText.slice(0, 60));
   t('center: 无资产排行', (await page.locator('[data-testid="mono-rank"]').count()) === 0);
   t('center: 无日志行（只剩轮到谁）', !/掷出|继续蹲|买不买|租金/.test(centerText) || centerText.includes('买不买'), centerText.slice(0, 80));
-  t('center: 有小城插画', (await center.locator('.mono-town svg').count()) === 1);
+  t('center: 小城插画已删除（v4.9.125 机主令）', (await center.locator('.mono-town').count()) === 0);
   t('center: 开场白在棋盘下方日志条', (await page.locator('[data-testid="mono-last-event"]').innerText()).includes('开局'));
 
   // ---- ② 头像棋子：开局 4 人同在起点 ----
@@ -83,7 +83,7 @@ try {
   t('token: 起点格 4 枚头像棋子', (await tokens.count()) === 4);
   t('token: 带座位标记', (await page.locator('[data-testid="mono-tile-0"] .mono-token[data-seat]').count()) === 4);
   const w4 = await tokens.first().evaluate((e) => e.getBoundingClientRect().width);
-  t('token: 4 人同格 10px', Math.abs(w4 - 10) < 0.6, `w=${w4}`);
+  t('token: 4 人同格 12px（v4.9.125 整圆两行）', Math.abs(w4 - 12) < 0.6, `w=${w4}`);
   t('token: 没有头像的人显示名字首字', /^[(你)|拆|赌|算|包|谨|手|地]$/.test((await tokens.first().innerText()).trim()), await tokens.first().innerText());
 
   // ---- ③ 对手栏 / 我的面板：无边框 ----

@@ -10,7 +10,7 @@ import { ChevronLeft, FastForward, Plane, RotateCcw, Send, Users, Volume2, Volum
 import { useSettings, useUI } from '@/lib/ios/store';
 import { recordGameResult } from '@/lib/games/records';
 import { gameSoundAllOn } from '@/lib/games/records';
-import { sndConfetti, sndThud, sndWcFlip, sndWcScore, hapticCard, hapticWin } from '@/lib/games/game-audio';
+import { sndCombo, sndConfetti, sndExplosion, sndThud, sndWhoosh, sndWcFlip, sndWcScore, hapticCard, hapticWin } from '@/lib/games/game-audio';
 import { avatarFor, displayNameOf, type ContactRecord } from '@/lib/contacts';
 import { listContacts } from '@/lib/ios/contacts-store';
 import { matchSizeMax } from '@/lib/games/game-kinds';
@@ -26,7 +26,7 @@ import { onlineApi } from '@/lib/online/api';
 import type { GameRoomView } from '@/lib/online/types';
 import {
   AP_COLOR_NAMES, AP_ENTRANCE, AP_GOAL, AP_PHASE_SECONDS, AP_TRACK, apAbs, apFinished, apInit, apMove, apNameResolver,
-  apPickMove, apRanking, apRoll, apTrackColor, apWinner, type ApState,
+  apPickMove, apRanking, apRoll, apTrackColor, apWinner, type ApMoveRec, type ApState,
 } from '@/lib/games/aeroplane-core';
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => window.setTimeout(r, ms));
@@ -92,48 +92,51 @@ const STRIPS: Array<{ x: number; y: number; w: number; h: number; dir: 'r' | 'l'
 
 // ===================== 夜空背景 =====================
 function SkyBg() {
-  const stars = useMemo(() => Array.from({ length: 46 }, (_, i) => ({ x: (i * 37) % 100, y: (i * 53) % 70, r: 0.6 + ((i * 7) % 3) * 0.5, o: 0.35 + ((i * 3) % 5) * 0.12 })), []);
+  const stars = useMemo(() => Array.from({ length: 72 }, (_, i) => ({ x: (i * 37) % 100, y: (i * 53) % 74, r: 0.5 + ((i * 7) % 4) * 0.45, o: 0.3 + ((i * 3) % 5) * 0.13, d: (i % 9) * 0.35 })), []);
   return (
     <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden>
-      <div className="absolute inset-0" style={{ background: 'linear-gradient(180deg, #2A4DA6 0%, #1E3E92 42%, #17307E 100%)' }} />
-      {stars.map((s, i) => <span key={i} className="ap-twinkle absolute rounded-full bg-white" style={{ left: `${s.x}%`, top: `${s.y}%`, width: s.r * 2, height: s.r * 2, opacity: s.o, animationDelay: `${(i % 7) * 0.4}s` }} />)}
-      <svg className="absolute -right-4 top-[92px] h-16 w-16" viewBox="0 0 100 100"><path d="M68 8 A46 46 0 1 0 92 60 A36 36 0 0 1 68 8Z" fill="#F7E7A0" /><circle cx="30" cy="22" r="3" fill="#F7E7A0" opacity="0.8" /></svg>
-      <svg className="absolute left-0 top-0 w-full" viewBox="0 0 402 120" preserveAspectRatio="none">
-        <g fill="#4B6BC8" opacity="0.55"><ellipse cx="60" cy="40" rx="70" ry="26" /><ellipse cx="130" cy="28" rx="50" ry="20" /><ellipse cx="380" cy="70" rx="90" ry="30" /><ellipse cx="320" cy="52" rx="50" ry="18" /></g>
+      {/* 黄昏到夜晚的天空：上深下亮，右上一轮月亮带暖光 */}
+      <div className="absolute inset-0" style={{ background: 'linear-gradient(180deg, #172A66 0%, #2346A8 40%, #2F5CCF 80%, #4A7BE6 100%)' }} />
+      <div className="absolute -right-10 top-10 h-72 w-72 rounded-full" style={{ background: 'radial-gradient(circle, rgba(255,226,150,0.32) 0%, rgba(255,226,150,0) 68%)' }} />
+      <div className="absolute -left-24 -top-16 h-80 w-80 rounded-full" style={{ background: 'radial-gradient(circle, rgba(130,200,255,0.35) 0%, rgba(130,200,255,0) 70%)' }} />
+      <div className="absolute left-1/3 top-[38%] h-64 w-96 -translate-x-1/2 rounded-full" style={{ background: 'radial-gradient(ellipse, rgba(180,140,255,0.16) 0%, rgba(180,140,255,0) 70%)' }} />
+      {stars.map((s, i) => <span key={i} className="ap-twinkle absolute rounded-full bg-white" style={{ left: `${s.x}%`, top: `${s.y}%`, width: s.r * 2, height: s.r * 2, opacity: s.o, animationDelay: `${s.d}s` }} />)}
+      {/* 偶尔划过的流星 */}
+      <span className="ap-shooting absolute left-[14%] top-[5%] h-[2px] w-14 rounded-full bg-white/85" />
+      <span className="ap-shooting2 absolute left-[58%] top-[3%] h-[2px] w-10 rounded-full bg-white/70" />
+      {/* 月亮 */}
+      <svg className="absolute -right-3 top-[86px] h-[74px] w-[74px]" viewBox="0 0 100 100">
+        <circle cx="50" cy="50" r="47" fill="#FFF3C4" opacity="0.16" />
+        <path d="M66 10 A42 42 0 1 0 90 58 A34 34 0 0 1 66 10Z" fill="#FFE98F" />
+        <circle cx="30" cy="24" r="2.6" fill="#FFE98F" opacity="0.9" />
       </svg>
-      <svg className="absolute bottom-0 left-0 w-full" viewBox="0 0 402 140" preserveAspectRatio="none">
-        <g fill="#3F5DBE" opacity="0.75"><ellipse cx="40" cy="120" rx="110" ry="40" /><ellipse cx="160" cy="135" rx="90" ry="34" /><ellipse cx="300" cy="118" rx="120" ry="42" /><ellipse cx="400" cy="138" rx="90" ry="36" /></g>
-        <g fill="#5A78D6" opacity="0.5"><ellipse cx="110" cy="108" rx="50" ry="18" /><ellipse cx="260" cy="104" rx="46" ry="16" /></g>
+      {/* 高空淡淡的云 */}
+      <svg className="absolute left-0 top-0 w-full" viewBox="0 0 402 140" preserveAspectRatio="none">
+        <g fill="#FFFFFF" opacity="0.09"><ellipse cx="60" cy="52" rx="80" ry="22" /><ellipse cx="150" cy="40" rx="60" ry="18" /><ellipse cx="390" cy="96" rx="100" ry="26" /><ellipse cx="300" cy="70" rx="56" ry="16" /></g>
+      </svg>
+      {/* 底部云海：三层由深到浅 */}
+      <svg className="absolute bottom-0 left-0 w-full" viewBox="0 0 402 150" preserveAspectRatio="none">
+        <g fill="#5B7FE0" opacity="0.45"><ellipse cx="40" cy="128" rx="120" ry="42" /><ellipse cx="170" cy="142" rx="100" ry="36" /><ellipse cx="310" cy="126" rx="130" ry="44" /><ellipse cx="410" cy="144" rx="90" ry="36" /></g>
+        <g fill="#8FB0F2" opacity="0.5"><ellipse cx="110" cy="138" rx="70" ry="26" /><ellipse cx="260" cy="134" rx="64" ry="24" /></g>
+        <g fill="#FFFFFF" opacity="0.35"><ellipse cx="60" cy="150" rx="90" ry="24" /><ellipse cx="330" cy="152" rx="100" ry="26" /></g>
       </svg>
     </div>
   );
 }
 
-// ===================== 骰子（v4.9.124 美化：立体白骰 + 高光 + 投影） =====================
+// ===================== 骰子（v4.9.125 机主令「骰子再美化一下，简约一点」：纯白圆角方块 + 实心点子） =====================
 const PIP: Record<number, Array<[number, number]>> = {
   1: [[50, 50]], 2: [[27, 27], [73, 73]], 3: [[27, 27], [50, 50], [73, 73]], 4: [[27, 27], [73, 27], [27, 73], [73, 73]],
   5: [[27, 27], [73, 27], [50, 50], [27, 73], [73, 73]], 6: [[27, 27], [73, 27], [27, 50], [73, 50], [27, 73], [73, 73]],
 };
 function DieFace({ n, size, rolling }: { n: number | null; size: number; rolling?: boolean }) {
   const v = n ?? 1;
-  const id = useMemo(() => `dg${Math.random().toString(36).slice(2, 8)}`, []);
   return (
     <svg width={size} height={size} viewBox="0 0 100 100" className={rolling ? 'ap-rolling' : ''} data-testid="ap-die">
-      <defs>
-        <linearGradient id={`${id}-t`} x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#FFFFFF" /><stop offset="1" stopColor="#EEF3FC" /></linearGradient>
-        <radialGradient id={`${id}-p`} cx="0.35" cy="0.3" r="0.8"><stop offset="0" stopColor="#5B8DEF" /><stop offset="1" stopColor="#1E3E92" /></radialGradient>
-      </defs>
-      <ellipse cx="50" cy="94" rx="36" ry="7" fill="rgba(0,0,0,0.22)" />
-      <rect x="8" y="12" width="84" height="80" rx="24" fill="#B9C6E6" />
-      <rect x="6" y="6" width="88" height="82" rx="24" fill={`url(#${id}-t)`} stroke="#D5DEF2" strokeWidth="2" />
-      <rect x="14" y="12" width="72" height="30" rx="14" fill="#FFFFFF" opacity="0.9" />
-      {PIP[v].map(([x, y], i) => (
-        <g key={i}>
-          <circle cx={x} cy={y + 1.5} r="9.5" fill="rgba(0,0,0,0.12)" />
-          <circle cx={x} cy={y} r="9" fill={`url(#${id}-p)`} />
-          <circle cx={x - 2.5} cy={y - 3} r="2.4" fill="#FFFFFF" opacity="0.75" />
-        </g>
-      ))}
+      {/* 简约风：纯白圆角方块 + 一层淡投影 + 实心点子，不要渐变和高光 */}
+      <rect x="10" y="16" width="80" height="78" rx="22" fill="#0B1B45" opacity="0.16" />
+      <rect x="10" y="8" width="80" height="80" rx="22" fill="#FFFFFF" />
+      {PIP[v].map(([x, y], i) => <circle key={i} cx={x} cy={y} r="8.5" fill="#2A6FD6" />)}
     </svg>
   );
 }
@@ -144,39 +147,53 @@ interface ApSeat { key: string; name: string; avatar: string | null; color: numb
 /** 小飞机剪影（朝上），以 (0,0) 为中心、高约 0.7 */
 const PLANE_PATH = 'M0,-0.36 C0.05,-0.36 0.09,-0.3 0.1,-0.2 L0.12,-0.04 L0.42,0.16 L0.42,0.27 L0.12,0.18 L0.1,0.3 L0.2,0.38 L0.2,0.45 L0,0.4 L-0.2,0.45 L-0.2,0.38 L-0.1,0.3 L-0.12,0.18 L-0.42,0.27 L-0.42,0.16 L-0.12,-0.04 L-0.1,-0.2 C-0.09,-0.3 -0.05,-0.36 0,-0.36 Z';
 
-/** 飞机棋子（v4.9.124 美化）：投影 + 座位色外环 + 白色细环 + 头像圆 + 右下角小飞机标 */
-function PlaneToken({ x, y, seat, size = 0.66, dim, rotating }: { x: number; y: number; seat: ApSeat; size?: number; dim?: boolean; rotating?: boolean }) {
+/**
+ * 飞机棋子（v4.9.125 机主令「棋子再美化一下，可爱一点」）：投影 + 两侧小翅膀 + 座位色外环 + 白色细环 +
+ * 头顶会转的小螺旋桨；有头像时头像居中，没头像时是一张圆脸（眼睛 + 腮红 + 笑）。轮到的一方轻轻上下浮动。
+ */
+function PlaneToken({ x, y, seat, size = 0.66, dim, bob }: { x: number; y: number; seat: ApSeat; size?: number; dim?: boolean; bob?: boolean }) {
   const c = AP_COLORS[seat.color] ?? AP_COLORS[0];
   const id = useMemo(() => `apc${Math.random().toString(36).slice(2, 8)}`, []);
+  const s = size;
   return (
     <g transform={`translate(${x} ${y})`} opacity={dim ? 0.45 : 1}>
-      <ellipse cx="0.08" cy={size * 0.9} rx={size * 0.8} ry={size * 0.3} fill="rgba(0,0,0,0.28)" />
-      <circle r={size + 0.14} fill={c.hex} />
-      <circle r={size + 0.14} fill="url(#ap-token-shine)" />
-      <circle r={size + 0.04} fill="#FFFFFF" />
-      {seat.avatar ? (
-        <>
-          <clipPath id={id}><circle r={size - 0.03} /></clipPath>
-          <circle r={size - 0.03} fill="#E8EEF9" />
-          <image href={seat.avatar} x={-size} y={-size} width={size * 2} height={size * 2} preserveAspectRatio="xMidYMid slice" clipPath={`url(#${id})`} />
-        </>
-      ) : (
-        <>
-          <circle r={size - 0.03} fill="#FFFFFF" />
-          <path d={PLANE_PATH} fill={c.deep} transform={`scale(${size * 1.3}) ${rotating ? 'rotate(45)' : ''}`} />
-        </>
-      )}
-      {/* 右下角小飞机标：一眼看出这是飞机棋子 */}
-      <g transform={`translate(${size * 0.78} ${size * 0.78})`}>
-        <circle r="0.22" fill="#fff" />
-        <path d={PLANE_PATH} fill={c.deep} transform="scale(0.42) rotate(45)" />
+      <ellipse cx="0.06" cy={s * 0.98} rx={s * 0.72} ry={s * 0.24} fill="rgba(0,0,0,0.22)" />
+      <g className={bob ? 'ap-bob' : undefined}>
+        {/* 小翅膀 */}
+        <ellipse cx={-s * 0.98} cy={0.06} rx={s * 0.4} ry={s * 0.2} fill={c.hex} transform={`rotate(-18 ${-s * 0.98} 0.06)`} />
+        <ellipse cx={s * 0.98} cy={0.06} rx={s * 0.4} ry={s * 0.2} fill={c.hex} transform={`rotate(18 ${s * 0.98} 0.06)`} />
+        {/* 螺旋桨 */}
+        <rect x={-s * 0.05} y={-s * 1.14} width={s * 0.1} height={s * 0.22} rx={s * 0.04} fill={c.deep} />
+        <ellipse className="ap-prop" cx="0" cy={-s * 1.2} rx={s * 0.46} ry={s * 0.1} fill={c.deep} />
+        {/* 外环 */}
+        <circle r={s + 0.16} fill={c.hex} />
+        <circle r={s + 0.16} fill="url(#ap-token-shine)" />
+        <circle r={s + 0.05} fill="#FFFFFF" />
+        {seat.avatar ? (
+          <>
+            <clipPath id={id}><circle r={s - 0.02} /></clipPath>
+            <circle r={s - 0.02} fill="#E8EEF9" />
+            <image href={seat.avatar} x={-s} y={-s} width={s * 2} height={s * 2} preserveAspectRatio="xMidYMid slice" clipPath={`url(#${id})`} />
+          </>
+        ) : (
+          <>
+            <circle r={s} fill="#FFF9EC" />
+            <circle cx={-s * 0.34} cy={-s * 0.12} r={s * 0.14} fill="#1E3E92" />
+            <circle cx={s * 0.34} cy={-s * 0.12} r={s * 0.14} fill="#1E3E92" />
+            <circle cx={-s * 0.29} cy={-s * 0.19} r={s * 0.05} fill="#fff" />
+            <circle cx={s * 0.39} cy={-s * 0.19} r={s * 0.05} fill="#fff" />
+            <ellipse cx={-s * 0.6} cy={s * 0.18} rx={s * 0.15} ry={s * 0.09} fill="#FF8FA3" opacity="0.8" />
+            <ellipse cx={s * 0.6} cy={s * 0.18} rx={s * 0.15} ry={s * 0.09} fill="#FF8FA3" opacity="0.8" />
+            <path d={`M${-s * 0.16},${s * 0.2} Q0,${s * 0.4} ${s * 0.16},${s * 0.2}`} stroke="#1E3E92" strokeWidth={s * 0.08} fill="none" strokeLinecap="round" />
+          </>
+        )}
       </g>
     </g>
   );
 }
 
-function ApBoard({ st, seats, myKey, myTurnMovable, onPick, walk, highlight }: {
-  st: ApStateLike; seats: ApSeat[]; myKey: string | null; myTurnMovable: boolean; onPick: (plane: number) => void; walk: Record<string, number>; highlight: number;
+function ApBoard({ st, seats, myKey, myTurnMovable, onPick, walk, highlight, arc, fx }: {
+  st: ApStateLike; seats: ApSeat[]; myKey: string | null; myTurnMovable: boolean; onPick: (plane: number) => void; walk: Record<string, number>; highlight: number; arc?: ApArc | null; fx?: ApFx | null;
 }) {
   const seatOf = (key: string): ApSeat => seats.find((s) => s.key === key) ?? { key, name: '', avatar: null, color: 0, isMe: false, isAi: false, out: false };
   // 按格分组渲染（迭子错位叠放）
@@ -188,7 +205,8 @@ function ApBoard({ st, seats, myKey, myTurnMovable, onPick, walk, highlight }: {
       p.planes.forEach((pl, i) => {
         if (pl.done) return;
         const pos = walk[`${id}:${i}`] ?? pl.pos;
-        const [x, y] = planeXY(p.color, i, pos);
+        const flying = arc && arc.key === `${id}:${i}`;
+        const [x, y] = flying ? [arc.x, arc.y] : planeXY(p.color, i, pos);
         const k = pos < 0 ? `${id}:base:${i}` : `${id}:${pos}`;
         const g = m.get(k) ?? { x, y, planes: [], key: k };
         g.planes.push({ seat: seatOf(id), i, pos });
@@ -196,7 +214,7 @@ function ApBoard({ st, seats, myKey, myTurnMovable, onPick, walk, highlight }: {
       });
     }
     return [...m.values()];
-  }, [st, walk, seats]);
+  }, [st, walk, seats, arc]);
   const legalSet = useMemo(() => new Set(myTurnMovable && myKey ? (st.legal ?? []).map((i) => `${myKey}:${i}`) : []), [myTurnMovable, myKey, st.legal]);
   const hl = st.lastMove && highlight === st.lastMove.seq ? st.lastMove : null;
   const hlXY = hl && hl.to >= 0 ? planeXY(st.players[hl.player]?.color ?? 0, hl.planes[0], hl.to) : null;
@@ -295,6 +313,14 @@ function ApBoard({ st, seats, myKey, myTurnMovable, onPick, walk, highlight }: {
         const pos = [[7.42, 7.42], [9.58, 7.42], [9.58, 9.58], [7.42, 9.58]][c];
         return <g key={c}><circle cx={pos[0]} cy={pos[1]} r="0.36" fill={AP_COLORS[c].hex} stroke="#fff" strokeWidth="0.1" /><text x={pos[0]} y={pos[1] + 0.15} fontSize="0.46" fontWeight="900" textAnchor="middle" fill="#fff">{n}</text></g>;
       })}
+      {/* 跳 / 飞的弧线航线（虚线 progressively 划过）+ 小星星 */}
+      {arc && (arc.kind === 'fly' || arc.kind === 'jump') && (
+        <g pointerEvents="none">
+          <path d={`M${arc.x1},${arc.y1} Q${(arc.x1 + arc.x2) / 2},${(arc.y1 + arc.y2) / 2 - (arc.kind === 'fly' ? 2.4 : 1.2)} ${arc.x2},${arc.y2}`} fill="none" stroke="#FFFFFF" strokeWidth="0.12" strokeDasharray="0.22 0.18" strokeLinecap="round" opacity="0.9" />
+          <path d={`M${arc.x1},${arc.y1} Q${(arc.x1 + arc.x2) / 2},${(arc.y1 + arc.y2) / 2 - (arc.kind === 'fly' ? 2.4 : 1.2)} ${arc.x},${arc.y}`} fill="none" stroke="#FFE98F" strokeWidth="0.2" strokeLinecap="round" opacity="0.85" />
+          {arc.kind === 'fly' && [0, 1, 2].map((k) => { const a = performance.now() / 300 + k * 2.1; return <circle key={k} cx={arc.x + Math.cos(a) * 0.55} cy={arc.y + Math.sin(a) * 0.4} r="0.09" fill="#FFF3C4" />; })}
+        </g>
+      )}
       {/* 飞机 */}
       {groups.map((g) => {
         const n = g.planes.length;
@@ -307,7 +333,7 @@ function ApBoard({ st, seats, myKey, myTurnMovable, onPick, walk, highlight }: {
                 <g key={`${p.seat.key}-${p.i}`}>
                   {can && <circle cx={g.x} cy={g.y} r="1.02" fill={AP_COLORS[p.seat.color].hex} opacity="0.35" className="ap-pulse" />}
                   {can && <circle cx={g.x} cy={g.y} r="1.02" fill="none" stroke="#fff" strokeWidth="0.14" className="ap-pulse" />}
-                  <PlaneToken x={g.x + off} y={g.y - Math.abs(off) * 0.4} seat={p.seat} size={n > 2 ? 0.5 : n > 1 ? 0.56 : 0.68} dim={p.seat.out} />
+                  <PlaneToken x={g.x + off} y={g.y - Math.abs(off) * 0.4} seat={p.seat} size={n > 2 ? 0.5 : n > 1 ? 0.56 : 0.68} dim={p.seat.out} bob={st.turnRowId === p.seat.key && !p.seat.out && st.phase !== 'over' && !arc} />
                   {can && <circle cx={g.x} cy={g.y} r="1.1" fill="transparent" className="cursor-pointer" onClick={() => onPick(p.i)} data-testid={`ap-pick-${p.i}`}><title>移动这架飞机</title></circle>}
                 </g>
               );
@@ -316,17 +342,42 @@ function ApBoard({ st, seats, myKey, myTurnMovable, onPick, walk, highlight }: {
           </g>
         );
       })}
+      {/* 落点特效：一圈扩散光环 + 提示字（跳 +4 / 飞 +12 / 撞！/ 到达！） */}
+      {fx && (
+        <g pointerEvents="none" className="ap-fx-pop" key={fx.key}>
+          <circle cx={fx.x} cy={fx.y} r="0.6" fill="none" stroke={fx.kind === 'capture' ? '#FF6B6B' : '#FFFFFF'} strokeWidth="0.16" className="ap-ring" />
+          {fx.kind === 'capture' && [0, 1, 2, 3, 4, 5].map((k) => { const a = (k / 6) * Math.PI * 2; return <circle key={k} className="ap-spark" cx={fx.x + Math.cos(a) * 0.5} cy={fx.y + Math.sin(a) * 0.5} r="0.1" fill="#FFD166" style={{ animationDelay: `${k * 0.03}s`, ['--sx' as string]: `${(Math.cos(a) * 1.1).toFixed(2)}px`, ['--sy' as string]: `${(Math.sin(a) * 1.1).toFixed(2)}px` }} />; })}
+          {fx.kind === 'finish' && [0, 1, 2, 3, 4, 5, 6, 7].map((k) => { const a = (k / 8) * Math.PI * 2; return <circle key={k} className="ap-spark" cx={fx.x + Math.cos(a) * 0.4} cy={fx.y + Math.sin(a) * 0.4} r="0.11" fill={k % 2 ? '#FFE98F' : '#FF8FA3'} style={{ animationDelay: `${k * 0.04}s`, ['--sx' as string]: `${(Math.cos(a) * 1.2).toFixed(2)}px`, ['--sy' as string]: `${(Math.sin(a) * 1.2).toFixed(2)}px` }} />; })}
+          {fx.label && (
+            <g transform={`translate(${fx.x} ${fx.y - 1.25})`}>
+              <rect x="-1.05" y="-0.42" width="2.1" height="0.84" rx="0.42" fill={fx.kind === 'capture' ? '#FF6B6B' : fx.kind === 'finish' ? '#F9CB3B' : '#FFFFFF'} stroke="#0B1B45" strokeOpacity="0.25" strokeWidth="0.06" />
+              <text y="0.2" fontSize="0.56" fontWeight="900" textAnchor="middle" fill={fx.kind === 'capture' || fx.kind === 'finish' ? '#FFFFFF' : '#1E3E92'}>{fx.label}</text>
+            </g>
+          )}
+        </g>
+      )}
       {/* 当前行动方：停机坪角标呼吸 */}
       <circle cx={BASE_ORIGIN[turnColor][0] + 2} cy={BASE_ORIGIN[turnColor][1] + 2} r="0.18" fill="#fff" className="ap-pulse" opacity="0.9" />
     </svg>
   );
 }
-type ApStateLike = Pick<ApState, 'order' | 'players' | 'turnRowId' | 'legal' | 'lastMove'>;
+type ApStateLike = Pick<ApState, 'order' | 'players' | 'turnRowId' | 'legal' | 'lastMove' | 'phase'>;
 
-/** 走子动画：lastMove 变化时沿 path 逐格走 */
-function useApWalk(st: ApStateLike | null, fast: boolean): { walk: Record<string, number>; highlight: number } {
+/** 走子特效：落子 / 跳 / 飞 / 撞 / 到达 时在落点冒出的提示（ApBoard 渲染） */
+interface ApFx { key: string; kind: 'land' | 'jump' | 'fly' | 'takeoff' | 'capture' | 'finish' | 'senthome'; x: number; y: number; label: string }
+/** 弧线飞行中的棋子（覆盖它在棋盘上的位置） */
+interface ApArc { key: string; x: number; y: number; x1: number; y1: number; x2: number; y2: number; kind: 'fly' | 'jump' | 'takeoff' | 'senthome' }
+
+/**
+ * 走子动画（v4.9.125 机主令「节奏偏快，加落子音效和跳 / 飞特效」）：
+ * 逐格走每步 220ms（快进 90ms）；最后一跳是「跳 +4 / 虚线飞行 / 起飞」时改走一条弧线并留下航线；
+ * 落地时落子音 + 落点冒提示（跳 +4 / 飞 +12 / 撞！/ 到达！），撞子、到达各有音效。
+ */
+function useApWalk(st: ApStateLike | null, fast: boolean, gate: () => boolean): { walk: Record<string, number>; arc: ApArc | null; highlight: number; fx: ApFx | null } {
   const [walk, setWalk] = useState<Record<string, number>>({});
+  const [arc, setArc] = useState<ApArc | null>(null);
   const [highlight, setHighlight] = useState(0);
+  const [fx, setFx] = useState<ApFx | null>(null);
   const seen = useRef(0);
   const timers = useRef<number[]>([]);
   useEffect(() => {
@@ -335,28 +386,70 @@ function useApWalk(st: ApStateLike | null, fast: boolean): { walk: Record<string
     seen.current = mv.seq;
     for (const t of timers.current) window.clearTimeout(t);
     timers.current = [];
-    const path = (mv.path ?? []).filter((p) => p >= 0);
+    const path = (mv.path ?? []).filter((p) => p >= 0 || mv.to < 0);
+    const color = st?.players[mv.player]?.color ?? 0;
+    const key = `${mv.player}:${mv.planes[0]}`;
+    const xy = (pos: number): [number, number] => planeXY(color, mv.planes[0], pos);
     setHighlight(mv.seq);
-    if (path.length) {
-      let i = 0;
-      const step = (): void => {
-        i += 1;
-        if (i <= path.length) {
-          const w: Record<string, number> = {};
-          for (const pl of mv.planes) w[`${mv.player}:${pl}`] = path[i - 1];
-          setWalk(w);
-          timers.current.push(window.setTimeout(step, fast ? 70 : 140));
-        } else setWalk({});
+    setFx(null);
+    const after = (ms: number, fn: () => void): void => { timers.current.push(window.setTimeout(fn, ms)); };
+    const place = (pos: number): void => { const w: Record<string, number> = {}; for (const pl of mv.planes) w[`${mv.player}:${pl}`] = pos; setWalk(w); };
+    const pop = (kind: ApFx['kind'], label: string, x: number, y: number): void => {
+      setFx({ key: `${mv.seq}-${kind}`, kind, label, x, y });
+      after(fast ? 700 : 1200, () => setFx((f) => (f && f.key === `${mv.seq}-${kind}` ? null : f)));
+    };
+    const land = (): void => {
+      setWalk({}); setArc(null);
+      if (fast) return;
+      const [lx, ly] = xy(mv.to);
+      if (mv.captured && mv.captured.length > 0) { sndExplosion(gate); pop('capture', '撞！', lx, ly); }
+      else if (mv.kind === 'finish') { sndConfetti(gate); pop('finish', '到达！', lx, ly); }
+      else if (mv.kind === 'senthome') { sndThud(gate); pop('senthome', '回基地', lx, ly); }
+      else { sndThud(gate); if (mv.kind === 'jump') pop('jump', '跳 +4', lx, ly); else if (mv.kind === 'fly') pop('fly', '飞 +12', lx, ly); else pop('land', '', lx, ly); }
+    };
+    // 从 fromPos 到 toPos 走一条弧线（跳 / 飞 / 起飞）
+    const flyArc = (fromPos: number, toPos: number, kind: ApArc['kind'], done: () => void): void => {
+      const [x1, y1] = xy(fromPos);
+      const [x2, y2] = xy(toPos);
+      if (kind === 'fly') sndWhoosh(gate); else if (kind === 'jump') sndCombo(gate, 3); else if (kind === 'takeoff') sndWhoosh(gate);
+      const dur = kind === 'fly' ? (fast ? 260 : 680) : fast ? 200 : 460;
+      const t0 = performance.now();
+      const lift = kind === 'fly' ? 1.7 : kind === 'takeoff' ? 1.1 : 0.9;
+      const tick = (): void => {
+        const t = Math.min(1, (performance.now() - t0) / dur);
+        const e = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+        const x = x1 + (x2 - x1) * e, y = y1 + (y2 - y1) * e - Math.sin(Math.PI * e) * lift;
+        setArc({ key, x, y, x1, y1, x2, y2, kind });
+        if (t < 1) after(16, tick); else done();
       };
-      step();
-    }
-    timers.current.push(window.setTimeout(() => setHighlight(0), 1600));
-  }, [st?.lastMove, fast]);
+      tick();
+    };
+    const n = path.length;
+    const special = mv.kind === 'jump' || mv.kind === 'fly' || mv.kind === 'takeoff';
+    const stepMs = fast ? 90 : 220;
+    if (n === 0) { land(); return; }
+    let i = 0;
+    const step = (): void => {
+      i += 1;
+      if (special && i === n) {
+        // 最后一跳：从上一格沿弧线到终点格
+        const fromPos = i >= 2 ? path[i - 2] : mv.from;
+        flyArc(fromPos, path[i - 1], mv.kind === 'takeoff' ? 'takeoff' : (mv.kind as 'jump' | 'fly'), land);
+        return;
+      }
+      place(path[i - 1]);
+      if (i < n) after(stepMs, step);
+      else if (mv.to < 0) flyArc(path[i - 1], mv.from < 0 ? mv.from : -1, 'senthome', land);
+      else land();
+    };
+    step();
+    after(1600, () => setHighlight(0));
+  }, [st?.lastMove, fast, gate]);
   useEffect(() => () => { for (const t of timers.current) window.clearTimeout(t); }, []);
-  return { walk, highlight };
+  return { walk, arc, highlight, fx };
 }
 
-// ===================== 玩家卡片（v4.9.124 机主令：头像 + 名字在左，停 / 飞 / 到 三行在右；头像名字跟随全局） =====================
+// ===================== 玩家卡片（v4.9.124 机主令：头像 + 名字在左，停 / 飞 / 到 三行在右；v4.9.125 毛玻璃胶囊） =====================
 interface ApTalk { text: string; at: number }
 function PlayerCard({ seat, st, talk, now, align }: { seat: ApSeat; st: ApStateLike; talk?: ApTalk; now: number; align: 'l' | 'r' }) {
   const p = st.players[seat.key];
@@ -367,12 +460,12 @@ function PlayerCard({ seat, st, talk, now, align }: { seat: ApSeat; st: ApStateL
   const isTurn = st.turnRowId === seat.key && !seat.out;
   const showTalk = !!talk && now - talk.at < 6500;
   return (
-    <div className={`relative flex items-center gap-2 rounded-2xl px-1.5 py-1.5 ${isTurn ? 'bg-white shadow-[0_4px_12px_rgba(0,0,0,0.25)]' : 'bg-[#0F2452]/70 ring-1 ring-white/12'}`} data-testid="ap-card" style={{ width: 122 }}>
+    <div className={`ap-card relative flex items-center gap-2 rounded-[20px] px-1.5 py-1.5 ${isTurn ? 'ap-glass-strong' : 'ap-glass'}`} data-testid="ap-card" style={{ width: 122 }}>
       {showTalk && (
         <div className={`ap-bubble absolute top-[-30px] z-30 max-w-[150px] whitespace-nowrap rounded-xl px-2 py-[3px] text-[10px] font-black text-[#1E3E92] shadow-[0_2px_6px_rgba(0,0,0,0.3)] ${align === 'l' ? 'left-1 rounded-bl-[3px]' : 'right-1 rounded-br-[3px]'}`} style={{ background: '#fff' }}>{talk!.text.slice(0, 16)}</div>
       )}
       <div className="flex w-[42px] shrink-0 flex-col items-center">
-        <span className="relative grid h-9 w-9 place-items-center overflow-hidden rounded-xl" style={{ background: seat.out ? '#6B7280' : c.hex, boxShadow: isTurn ? `0 0 0 2px #fff, 0 0 0 4px ${c.hex}` : 'none' }}>
+        <span className="relative grid h-9 w-9 place-items-center overflow-hidden rounded-full" style={{ background: seat.out ? '#6B7280' : c.hex, boxShadow: isTurn ? `0 0 0 2px #fff, 0 0 0 4px ${c.hex}` : 'none' }}>
           {seat.avatar ? <img src={seat.avatar} alt="" className="h-full w-full object-cover" /> : <Plane className="h-4 w-4 text-white" strokeWidth={2.4} />}
           {isTurn && <span className="absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full bg-[#F9CB3B] ring-2 ring-white" />}
         </span>
@@ -385,6 +478,44 @@ function PlayerCard({ seat, st, talk, now, align }: { seat: ApSeat; st: ApStateL
       </div>
     </div>
   );
+}
+
+/**
+ * 分场景说话（v4.9.125 机主令「被撞后报复宣言」「快到终点时炫耀」等）：
+ * 从走子记录里挑出「该谁、说什么场景」，按戏剧性给权重（撞子 / 被撞 > 快赢了 > 连三 6 > 起飞 / 跳 / 飞 > 弹回）。
+ */
+function apTalkScenes(st: ApState, mv: ApMoveRec | null, nameOf: (k: string) => string): Array<{ seat: string; hint: string; weight: number }> {
+  if (!mv) return [];
+  const out: Array<{ seat: string; hint: string; weight: number }> = [];
+  const mover = nameOf(mv.player);
+  for (const c of mv.captured ?? []) out.push({ seat: c.player, hint: `你的飞机刚被 ${mover} 撞回基地——放句狠话报复 TA（符合人设，一句话）`, weight: 5 });
+  if ((mv.captured ?? []).length > 0) out.push({ seat: mv.player, hint: '你刚把对手的飞机撞回了基地——得意一下（符合人设，一句话）', weight: 4 });
+  if (mv.kind === 'finish') {
+    const done = apFinished(st, mv.player);
+    out.push({ seat: mv.player, hint: done >= 3 ? `你已经有 ${done}/4 架到达终点，马上就赢了——炫耀一下（符合人设，一句话）` : `你有一架飞机到达终点（${done}/4）——开心一下（符合人设，一句话）`, weight: done >= 3 ? 5 : 3 });
+  }
+  if (st.die === 6 && st.sixStreak >= 3) out.push({ seat: mv.player, hint: '你连续掷出三个 6，在外的飞机全部被送回基地——崩溃一下（符合人设，一句话）', weight: 5 });
+  if (mv.kind === 'fly') out.push({ seat: mv.player, hint: '你踩到虚线格，沿虚线飞到了对面（+12）——惊叹一下（符合人设，一句话）', weight: 2 });
+  else if (mv.kind === 'jump') out.push({ seat: mv.player, hint: '你落在同色格上跳到了下一格（+4）——开心一下（符合人设，一句话）', weight: 2 });
+  else if (mv.kind === 'takeoff') out.push({ seat: mv.player, hint: '你掷出 6，一架飞机起飞了（符合人设，一句话）', weight: 2 });
+  else if (mv.kind === 'bounce') out.push({ seat: mv.player, hint: '点数多了被弹回来了——懊恼一下（符合人设，一句话）', weight: 2 });
+  else if (mv.kind === 'senthome') out.push({ seat: mv.player, hint: '你的飞机撞上迭子路障被送回基地——懊恼一下（符合人设，一句话）', weight: 3 });
+  // 轮到某人（别人刚走完）：快到终点炫耀 / 四架全在基地着急
+  const turn = st.turnRowId;
+  const tp = st.players[turn];
+  if (tp && st.phase !== 'over' && mv.player !== turn) {
+    const done = apFinished(st, turn), base = tp.planes.filter((x) => !x.done && x.pos < 0).length;
+    if (done >= 3) out.push({ seat: turn, hint: `你已 ${done}/4 架到达终点，这回合再送一架就赢——放句狠话（符合人设，一句话）`, weight: 3 });
+    else if (base === 4 && mv.seq > 6) out.push({ seat: turn, hint: '你的四架飞机都还停在基地，一架都没起飞——着急一下（符合人设，一句话）', weight: 1 });
+  }
+  return out.sort((a, b) => b.weight - a.weight);
+}
+/** 按权重随机挑一个场景 */
+function pickScene<T extends { weight: number }>(scenes: T[]): T {
+  const total = scenes.reduce((a, s) => a + s.weight, 0);
+  let r = Math.random() * total;
+  for (const sc of scenes) { r -= sc.weight; if (r <= 0) return sc; }
+  return scenes[0];
 }
 
 // ===================== 对局界面（单机 / 联机共用） =====================
@@ -416,7 +547,7 @@ function ApPlay(p: ApPlayProps) {
   const [rolling, setRolling] = useState(false);
   useEffect(() => { const iv = window.setInterval(() => setNow(Date.now()), 1000); return () => window.clearInterval(iv); }, []);
   const leftSec = p.deadlineMs > 0 ? Math.max(0, Math.ceil((p.deadlineMs - now) / 1000)) : 0;
-  const { walk, highlight } = useApWalk(st, p.fast);
+  const { walk, arc, highlight, fx } = useApWalk(st, p.fast, gate);
   const turnSeat = seats.find((s) => s.key === st.turnRowId) ?? null;
   const turnColor = turnSeat ? AP_COLORS[turnSeat.color] : AP_COLORS[0];
   const canRoll = myTurn && st.phase === 'roll' && !p.busy && !rolling;
@@ -442,21 +573,21 @@ function ApPlay(p: ApPlayProps) {
       <style>{apCss}</style>
       <SkyBg />
       <div className="relative flex shrink-0 items-center gap-2 px-2 pb-1 pt-[54px]">
-        <button type="button" data-testid="ap-back" onClick={p.onBack} aria-label="返回" className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-white text-[#2A6FD6] shadow-[0_2px_6px_rgba(0,0,0,0.25)] transition active:scale-95"><ChevronLeft className="h-5 w-5" strokeWidth={2.6} /></button>
+        <button type="button" data-testid="ap-back" onClick={p.onBack} aria-label="返回" className="ap-glass grid h-9 w-9 shrink-0 place-items-center rounded-full text-white transition active:scale-95"><ChevronLeft className="h-5 w-5" strokeWidth={2.6} /></button>
         <div className="min-w-0 flex-1 text-center">
           <p className="text-[14px] font-black leading-[1.1]">飞行棋 · 第 {p.round} 轮</p>
           <p className="text-[9px] font-bold leading-[1.1] text-white/60" data-testid="ap-alive">{seats.filter((s) => !s.out).length} 人在桌</p>
         </div>
-        <button type="button" aria-label={p.sound ? '关闭音效' : '开启音效'} data-testid="ap-sound" onClick={p.onToggleSound} className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-white text-[#2A6FD6] shadow-[0_2px_6px_rgba(0,0,0,0.25)] transition active:scale-95">{p.sound ? <Volume2 className="h-4 w-4" strokeWidth={2.2} /> : <VolumeX className="h-4 w-4" strokeWidth={2.2} />}</button>
-        <button type="button" aria-label={p.fast ? '关闭快进' : '开启快进'} aria-pressed={p.fast} data-testid="ap-fast" onClick={p.onToggleFast} className={`grid h-9 w-9 shrink-0 place-items-center rounded-full shadow-[0_2px_6px_rgba(0,0,0,0.25)] transition active:scale-95 ${p.fast ? 'bg-[#F9CB3B] text-[#5b4212]' : 'bg-white text-[#2A6FD6]'}`}><FastForward className="h-4 w-4" strokeWidth={2.4} /></button>
+        <button type="button" aria-label={p.sound ? '关闭音效' : '开启音效'} data-testid="ap-sound" onClick={p.onToggleSound} className="ap-glass grid h-9 w-9 shrink-0 place-items-center rounded-full text-white transition active:scale-95">{p.sound ? <Volume2 className="h-4 w-4" strokeWidth={2.2} /> : <VolumeX className="h-4 w-4" strokeWidth={2.2} />}</button>
+        <button type="button" aria-label={p.fast ? '关闭快进' : '开启快进'} aria-pressed={p.fast} data-testid="ap-fast" onClick={p.onToggleFast} className={`grid h-9 w-9 shrink-0 place-items-center rounded-full transition active:scale-95 ${p.fast ? 'ap-glass-gold text-[#5b4212]' : 'ap-glass text-white'}`}><FastForward className="h-4 w-4" strokeWidth={2.4} /></button>
         {p.deadlineMs > 0 && st.phase !== 'over' ? (
-          <span className={`rounded-full border-2 px-2.5 py-1 text-[12px] font-black tabular-nums ${leftSec <= 10 ? 'border-[#F65E5E] bg-[#F65E5E] text-white' : 'border-white/40 bg-white/15 text-white'}`} data-testid="ap-timer">{leftSec}s</span>
-        ) : <span className="rounded-full border-2 border-white/25 bg-white/10 px-2.5 py-1 text-[11px] font-black text-white/60">等待</span>}
+          <span className={`ap-glass rounded-full px-2.5 py-1 text-[12px] font-black tabular-nums ${leftSec <= 10 ? 'ap-glass-red text-white' : 'text-white'}`} data-testid="ap-timer">{leftSec}s</span>
+        ) : <span className="ap-glass rounded-full px-2.5 py-1 text-[11px] font-black text-white/70">等待</span>}
       </div>
 
       {/* 回合横幅 */}
       <div className="relative flex shrink-0 flex-col items-center pb-0.5">
-        <span className="rounded-full px-4 py-[3px] text-[13px] font-black shadow-[0_2px_6px_rgba(0,0,0,0.25)]" style={{ background: turnColor.hex, color: turnColor.ink }} data-testid="ap-turn-banner">{AP_COLOR_NAMES[turnSeat?.color ?? 0]}回合</span>
+        <span className="ap-glass rounded-full px-4 py-[3px] text-[13px] font-black" style={{ background: `${turnColor.hex}CC`, color: turnColor.ink }} data-testid="ap-turn-banner">{AP_COLOR_NAMES[turnSeat?.color ?? 0]}回合</span>
         <span className="mt-[2px] text-[9.5px] font-bold text-white/70">{st.phase === 'over' ? `${seats.find((s) => s.key === st.winner)?.name ?? ''} 获胜` : st.die ? `掷出 ${st.die}${st.die === 6 ? ' · 再掷一次' : ''} · 目标 ×4` : '掷 6 起飞 · 同色跳跃 · 虚线飞行 · 目标 ×4'}</span>
       </div>
 
@@ -464,21 +595,20 @@ function ApPlay(p: ApPlayProps) {
       <div className="relative mx-auto flex min-h-0 w-full max-w-[520px] flex-1 flex-col justify-center px-1.5">
         <div className="relative flex shrink-0 items-end justify-between pb-0.5">{card(0, 'l')}<span style={{ width: 132 }} />{card(1, 'r')}</div>
         <div className="relative mx-auto" style={{ height: 'min(100%, calc(100vw - 16px))', aspectRatio: '1 / 1' }}>
-          <ApBoard st={st} seats={seats} myKey={me?.key ?? null} myTurnMovable={canMove} onPick={pick} walk={walk} highlight={highlight} />
+          <ApBoard st={st} seats={seats} myKey={me?.key ?? null} myTurnMovable={canMove} onPick={pick} walk={walk} highlight={highlight} arc={arc} fx={fx} />
         </div>
         <div className="relative flex shrink-0 items-start justify-between pt-0.5">
           {card(3, 'l')}
-          {/* 骰盘（v4.9.124 美化：黄色托盘 + 内凹杯面 + 立体白骰） */}
+          {/* 骰盘（v4.9.125 机主令「毛玻璃胶囊」：淡黄毛玻璃胶囊 + 简约白骰） */}
           <button
             type="button"
             data-testid="ap-roll"
             aria-label="掷骰"
             disabled={!canRoll}
             onClick={roll}
-            className={`relative mx-1 grid h-[70px] w-[136px] shrink-0 place-items-center rounded-[24px] transition active:translate-y-[3px] disabled:active:translate-y-0 ${canRoll ? 'ap-tray-pulse' : 'opacity-80'}`}
-            style={{ background: 'linear-gradient(180deg, #FFE98F 0%, #F7C33B 60%, #E9AF25 100%)', boxShadow: 'inset 0 2px 0 rgba(255,255,255,0.55), 0 7px 0 #C08D12, 0 12px 20px rgba(0,0,0,0.35)', filter: 'drop-shadow(0 0 0 transparent)' }}
+            className={`ap-tray relative mx-1 grid h-[70px] w-[136px] shrink-0 place-items-center rounded-[24px] transition active:translate-y-[2px] disabled:active:translate-y-0 ${canRoll ? 'ap-tray-pulse' : 'opacity-80'}`}
           >
-            <span className="absolute inset-x-[12px] top-[10px] h-[46px] rounded-full" style={{ background: 'linear-gradient(180deg, rgba(0,0,0,0.22) 0%, rgba(0,0,0,0.06) 100%)', boxShadow: 'inset 0 3px 6px rgba(0,0,0,0.22), 0 1px 0 rgba(255,255,255,0.45)' }} />
+            <span className="absolute inset-x-[10px] top-[8px] h-[48px] rounded-full bg-white/30" />
             <span className="relative ap-die-pop" key={`d${st.die ?? 'x'}`}><DieFace n={rolling ? null : st.die} size={52} rolling={rolling} /></span>
           </button>
           {card(2, 'r')}
@@ -486,7 +616,7 @@ function ApPlay(p: ApPlayProps) {
       </div>
 
       {/* 日志条 */}
-      <div className="relative mx-1.5 mt-1 shrink-0 rounded-xl bg-[#0F2452]/70 px-2.5 py-1" data-testid="ap-log">
+      <div className="ap-glass relative mx-1.5 mt-1 shrink-0 rounded-full px-3 py-1" data-testid="ap-log">
         {st.log.slice(-2).map((l, i, arr) => <p key={l.seq} className="truncate text-[10px] font-bold leading-[1.35] text-white/85" data-testid={i === arr.length - 1 ? 'ap-last-event' : 'ap-log-line'}>{l.text}</p>)}
       </div>
       {/* 操作区 */}
@@ -496,7 +626,7 @@ function ApPlay(p: ApPlayProps) {
             {st.legal.map((i) => {
               const pl = myPlane?.planes[i];
               return (
-                <button key={i} type="button" disabled={p.busy} onClick={() => pick(i)} data-testid={`ap-move-${i}`} className="flex shrink-0 items-center gap-1 rounded-full border-2 border-white/70 bg-white px-3 py-2 text-[12.5px] font-black text-[#1E3E92] shadow-[0_3px_0_rgba(0,0,0,0.25)] transition active:scale-95 active:shadow-none disabled:opacity-50">
+                <button key={i} type="button" disabled={p.busy} onClick={() => pick(i)} data-testid={`ap-move-${i}`} className="ap-glass-strong flex shrink-0 items-center gap-1 rounded-full px-3 py-2 text-[12.5px] font-black text-[#1E3E92] transition active:scale-95 disabled:opacity-50">
                   <Plane className="h-3.5 w-3.5" strokeWidth={2.4} />{pl && pl.pos < 0 ? '起飞' : `前进 ${st.die} 步`}（{i + 1} 号）
                 </button>
               );
@@ -649,25 +779,29 @@ export default function AeroplaneApp() {
     }
   }, [apRoom, apChat]);
 
-  // v4.9.124 AI 按人设 / 记忆 / 牌局冒话（撞子、起飞、飞行等事件后；快进时少说）
-  const aiTalkRef = useRef('');
+  // AI 按人设 / 记忆 / 牌局冒话（v4.9.125 分场景：被撞报复、撞子得意、快到终点炫耀、起飞 / 跳 / 飞、弹回、连三 6；快进时少说）
+  const aiTalkRef = useRef(0);
   useEffect(() => {
-    if (!apRoom || apRoom.status !== 'playing' || !apView || !apView.lastEvent) return;
+    if (!apRoom || apRoom.status !== 'playing' || !apView) return;
+    const mv = apView.lastMove;
+    if (!mv || mv.seq === aiTalkRef.current) return;
+    aiTalkRef.current = mv.seq;
     const myAi = apRoom.members.filter((m) => m.kind === 'ai' && m.mine);
     if (myAi.length === 0) return;
-    const evKey = `${apRoom.id}:${apView.seq}`;
-    if (aiTalkRef.current === evKey) return;
-    aiTalkRef.current = evKey;
-    // 只在「有戏剧性」的事件上说话：撞子 / 飞行 / 起飞 / 到达 / 连三 6 / 被弹回
-    if (!/撞|飞|起飞|到达|连续三次|弹回/.test(apView.lastEvent)) return;
-    if (Math.random() > (fast ? 0.25 : 0.6)) return;
-    const ai = myAi[Math.floor(Math.random() * myAi.length)];
+    const nameOf = (k: string): string => apRoom.members.find((m) => m.id === k)?.name ?? '对手';
+    const scenes = apTalkScenes(apView, mv, nameOf).filter((sc) => myAi.some((m) => m.id === sc.seat));
+    if (scenes.length === 0) return;
+    if (Math.random() > (fast ? 0.2 : 0.6)) return;
+    const scene = pickScene(scenes);
+    const ai = myAi.find((m) => m.id === scene.seat);
+    if (!ai) return;
     const member: GameAiMemberLite = { id: ai.id, name: ai.name, localCharId: ai.localCharId, snapshot: ai.snapshot };
     void (async () => {
       await sleep(fast ? 150 : 900 + Math.random() * 900);
+      const p = apView.players[ai.id];
       const segs = await gameAiChatReply(member, {
         gameName: '飞行棋',
-        gameContext: `飞行棋牌局最新事件：${apView.lastEvent}（我在基地 ${apView.players[ai.id]?.planes.filter((x) => !x.done && x.pos < 0).length ?? 0} 架、在外 ${apView.players[ai.id]?.planes.filter((x) => !x.done && x.pos >= 0).length ?? 0} 架、已到达 ${apFinished(apView, ai.id)} 架）`,
+        gameContext: `飞行棋牌局最新事件：${apView.lastEvent}（我在基地 ${p?.planes.filter((x) => !x.done && x.pos < 0).length ?? 0} 架、在外 ${p?.planes.filter((x) => !x.done && x.pos >= 0).length ?? 0} 架、已到达 ${p ? apFinished(apView, ai.id) : 0} 架）。【此刻】${scene.hint}`,
         history: apChat.filter((m) => m.kind !== 'system' && m.senderKind !== 'system').slice(-16).map((m) => ({ name: m.senderName || '牌友', text: m.content, from: (m.senderKind === 'ai' ? 'ai' : m.senderKind === 'user' ? 'user' : 'system') as 'ai' | 'user' | 'system' })),
         trigger: { name: '系统', text: apView.lastEvent, from: 'system' as const },
         roster: apRoom.members.map((m) => `${m.name}（${m.kind === 'ai' ? 'AI机友' : '真人'}）`).join('、'),
@@ -1016,20 +1150,20 @@ function LocalGame(p: LocalGameProps) {
   const toggleSound = useCallback(() => { const n = !sound; setSound(n); try { localStorage.setItem('ap-sound', n ? '1' : '0'); } catch { /* 忽略 */ } }, [sound, setSound]);
 
   // 牌局上下文（给 AI 说话用）
-  const gameContextOf = useCallback((event: string, pl: LocalPlayer): string => {
+  const gameContextOf = useCallback((event: string, pl: LocalPlayer, hint?: string): string => {
     const s = stRef.current;
     const p = s?.players[pl.id];
     const base = p?.planes.filter((x) => !x.done && x.pos < 0).length ?? 0;
     const out = p?.planes.filter((x) => !x.done && x.pos >= 0).length ?? 0;
-    return `飞行棋牌局最新事件：${event}（我在基地 ${base} 架、在外 ${out} 架、已到达 ${p ? apFinished(s as ApState, pl.id) : 0} 架）`;
+    return `飞行棋牌局最新事件：${event}（我在基地 ${base} 架、在外 ${out} 架、已到达 ${p ? apFinished(s as ApState, pl.id) : 0} 架）${hint ? `。【此刻】${hint}` : ''}`;
   }, []);
   /** AI 按人设 + 记忆 + 牌局说一句（写进牌桌聊天 + 卡片气泡） */
-  const aiSay = useCallback(async (pl: LocalPlayer, event: string): Promise<string> => {
+  const aiSay = useCallback(async (pl: LocalPlayer, event: string, hint?: string): Promise<string> => {
     if (!aiReady) return '';
     try {
       const segs = await gameAiChatReply(pl.member, {
         gameName: '飞行棋',
-        gameContext: gameContextOf(event, pl),
+        gameContext: gameContextOf(event, pl, hint),
         history: chatRef.current.filter((m) => !m.system).slice(-16).map((m) => ({ name: m.name, text: m.text, from: (m.me ? 'user' : 'ai') as 'ai' | 'user' | 'system' })),
         trigger: { name: '系统', text: event, from: 'system' as const },
         roster: playersRef.current.map((x) => `${x.name}（${x.id === 'me' ? '机主' : 'AI机友'}）`).join('、'),
@@ -1060,20 +1194,23 @@ function LocalGame(p: LocalGameProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase, st, fast]);
 
-  // 事件 → AI 冒话（撞子 / 飞行 / 起飞 / 到达 等有戏的事件）
-  const talkKey = useRef('');
+  // 事件 → AI 冒话（v4.9.125 分场景：被撞报复 / 撞子得意 / 快到终点炫耀 / 起飞 / 跳 / 飞 / 弹回 / 连三 6）
+  const talkKey = useRef(0);
   useEffect(() => {
     if (phase !== 'play' || !st || !st.lastEvent || st.phase === 'over') return;
-    const key = `${st.seq}`;
-    if (talkKey.current === key) return;
-    talkKey.current = key;
-    if (!/撞|飞|起飞|到达|连续三次|弹回/.test(st.lastEvent)) return;
-    if (Math.random() > (fast ? 0.3 : 0.7)) return;
+    const mv = st.lastMove;
+    if (!mv || mv.seq === talkKey.current) return;
+    talkKey.current = mv.seq;
     const ai = players.filter((x) => x.id !== 'me');
     if (ai.length === 0) return;
-    // 优先让事件主角说（撞子 / 被撞的）
-    const who = ai.find((x) => st.lastEvent.startsWith(x.name)) ?? ai[Math.floor(Math.random() * ai.length)];
-    void aiSay(who, st.lastEvent);
+    const names = nameMap();
+    const scenes = apTalkScenes(st, mv, (k) => names[k] ?? '对手').filter((sc) => ai.some((x) => x.id === sc.seat));
+    if (scenes.length === 0) return;
+    if (Math.random() > (fast ? 0.25 : 0.65)) return;
+    const scene = pickScene(scenes);
+    const who = ai.find((x) => x.id === scene.seat);
+    if (!who) return;
+    void aiSay(who, st.lastEvent, scene.hint);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase, st, fast, players]);
 
@@ -1226,5 +1363,28 @@ ${SIDE_CHAT_CSS}
 .ap-tray-pulse { animation: ap-tray-kf 1.2s ease-in-out infinite; }
 @keyframes ap-tray-kf { 0%,100% { filter: drop-shadow(0 0 0 rgba(249,203,59,0)); } 50% { filter: drop-shadow(0 0 10px rgba(249,203,59,.75)); } }
 .ap-bubble { animation: ap-bubble-kf .22s ease-out both; }
+/* v4.9.125 毛玻璃胶囊 */
+.ap-glass { background: rgba(255,255,255,0.16); border: 1px solid rgba(255,255,255,0.34); box-shadow: inset 0 1px 0 rgba(255,255,255,0.38), 0 6px 16px rgba(8,20,60,0.22); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
+.ap-glass-strong { background: rgba(255,255,255,0.78); border: 1px solid rgba(255,255,255,0.9); box-shadow: inset 0 1px 0 rgba(255,255,255,0.9), 0 6px 16px rgba(8,20,60,0.26); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
+.ap-glass-gold { background: rgba(249,203,59,0.88); border: 1px solid rgba(255,255,255,0.7); box-shadow: inset 0 1px 0 rgba(255,255,255,0.6), 0 6px 16px rgba(8,20,60,0.22); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
+.ap-glass-red { background: rgba(246,94,94,0.9); border: 1px solid rgba(255,255,255,0.7); }
+.ap-tray { background: linear-gradient(180deg, rgba(255,238,160,0.94) 0%, rgba(255,214,96,0.9) 100%); border: 1.5px solid rgba(255,255,255,0.85); box-shadow: inset 0 1px 0 rgba(255,255,255,0.8), 0 6px 16px rgba(8,20,60,0.28); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
+.ap-card { transition: background .25s, box-shadow .25s; }
+/* 棋子：轮到的一方轻轻浮动；螺旋桨旋转 */
+.ap-bob { animation: ap-bob-kf 1.4s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+@keyframes ap-bob-kf { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-0.08px); } }
+.ap-prop { animation: ap-prop-kf .35s linear infinite; transform-box: fill-box; transform-origin: center; }
+@keyframes ap-prop-kf { 0% { transform: scaleX(1); } 50% { transform: scaleX(0.25); } 100% { transform: scaleX(1); } }
+/* 落点特效：光环扩散、火花四溅、提示字弹出 */
+.ap-ring { animation: ap-ring-kf .7s ease-out both; transform-box: fill-box; transform-origin: center; }
+@keyframes ap-ring-kf { 0% { transform: scale(.4); opacity: 1; } 100% { transform: scale(2.6); opacity: 0; } }
+.ap-spark { animation: ap-spark-kf .6s ease-out both; transform-box: fill-box; transform-origin: center; }
+@keyframes ap-spark-kf { 0% { transform: scale(1); opacity: 1; } 100% { transform: scale(0.1) translate(var(--sx, 0), var(--sy, -0.6)); opacity: 0; } }
+.ap-fx-pop { animation: ap-fx-pop-kf .3s cubic-bezier(.2,.9,.3,1.3) both; transform-box: fill-box; transform-origin: center; }
+@keyframes ap-fx-pop-kf { 0% { transform: scale(.6); opacity: 0; } 100% { transform: scale(1); opacity: 1; } }
+/* 背景流星 */
+.ap-shooting { animation: ap-shoot-kf 7s ease-in 2s infinite; opacity: 0; }
+.ap-shooting2 { animation: ap-shoot-kf 9s ease-in 5.5s infinite; opacity: 0; }
+@keyframes ap-shoot-kf { 0% { transform: translate(0, 0) rotate(-28deg); opacity: 0; } 3% { opacity: .9; } 9% { transform: translate(160px, 85px) rotate(-28deg); opacity: 0; } 100% { opacity: 0; } }
 @keyframes ap-bubble-kf { from { transform: translateY(6px) scale(.9); opacity: 0; } to { transform: translateY(0) scale(1); opacity: 1; } }
 `;

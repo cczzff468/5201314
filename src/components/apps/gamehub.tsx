@@ -20,13 +20,15 @@ interface GameEntry {
   desc: string;
   tag: string;
   icon: typeof Soup;
+  /** v4.9.125 机主令「游戏中心给飞行棋加一张单独的封面图」：有封面时卡片顶部显示插画，而不是通用图标 */
+  cover?: string;
   ring: string;
 }
 
 const GAMES: GameEntry[] = [
   { id: 'liarbar', name: '骗子酒馆', en: "Liar's Bar", desc: '出牌·声称·质疑', tag: '2-12人 · 单机AI', icon: Skull, ring: '#8A6BB8' },
   { id: 'monopoly', name: '大富翁', en: 'Monopoly', desc: '买地·收租·建房', tag: '2-12人 · 单机AI', icon: Dice5, ring: '#e67e22' },
-  { id: 'aeroplane', name: '飞行棋', en: 'Aeroplane Chess', desc: '起飞·跳跃·撞子', tag: '2-4人 · 单机AI', icon: Plane, ring: '#2A6FD6' },
+  { id: 'aeroplane', name: '飞行棋', en: 'Aeroplane Chess', desc: '起飞·跳跃·撞子', tag: '2-4人 · 单机AI', icon: Plane, ring: '#2A6FD6', cover: '/img/games/aeroplane-cover.svg' },
   { id: 'turtlesoup', name: '海龟汤', en: 'Turtle Soup', desc: 'AI 现熬汤面', tag: '单机 · AI 裁判', icon: Soup, ring: '#5B8DBE' },
   { id: 'idiom', name: '成语接龙', en: 'Idiom Chain', desc: '含词卡组句模式', tag: '单机+联机', icon: PenLine, ring: '#A0522D' },
   { id: 'jumpjump', name: '跳一跳', en: 'Jump', desc: '轮流跳跃闯关', tag: '联机', icon: Gamepad2, ring: '#27ae60' },
@@ -122,12 +124,24 @@ export default function GameHubApp() {
             const Icon = g.icon;
             return (
               <button key={g.id} type="button" data-testid={`hub-${g.id}`} onClick={() => open(g.id)} className="flex flex-col rounded-2xl border-2 border-[#2b2620] bg-white p-3.5 text-left shadow-[2px_2px_0_rgba(43,38,32,0.7)] transition active:scale-[0.97] active:shadow-none">
+                {g.cover ? (
+                  <>
+                    <img src={g.cover} alt="" className="h-[62px] w-full rounded-xl object-cover ring-2 ring-[#2b2620]" data-testid={`hub-cover-${g.id}`} />
+                    <span className="mt-2 flex items-center justify-between">
+                      <span className="grid h-7 w-7 place-items-center rounded-full ring-2 ring-[#2b2620]" style={{ background: `${g.ring}22` }}>
+                        <Icon className="h-4 w-4" style={{ color: g.ring }} strokeWidth={2.3} />
+                      </span>
+                      <span className="rounded-full bg-[#F5E6C4] px-2 py-0.5 text-[9.5px] font-black text-[#A0522D] ring-1 ring-[#C9A96A]">{g.tag}</span>
+                    </span>
+                  </>
+                ) : (
                 <span className="flex items-center justify-between">
                   <span className="grid h-10 w-10 place-items-center rounded-full ring-2 ring-[#2b2620]" style={{ background: `${g.ring}22` }}>
                     <Icon className="h-5 w-5" style={{ color: g.ring }} strokeWidth={2.3} />
                   </span>
                   <span className="rounded-full bg-[#F5E6C4] px-2 py-0.5 text-[9.5px] font-black text-[#A0522D] ring-1 ring-[#C9A96A]">{g.tag}</span>
                 </span>
+                )}
                 <span className="mt-2.5 text-[14.5px] font-black">{g.name}</span>
                 <span className="text-[9.5px] font-bold uppercase tracking-wide text-[#2b2620]/35">{g.en}</span>
                 <span className="mt-1 text-[11px] font-bold text-[#2b2620]/55">{g.desc}</span>

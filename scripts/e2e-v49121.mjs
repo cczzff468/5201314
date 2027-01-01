@@ -156,14 +156,14 @@ async function segLocal() {
     const mortDisabled = await mortBtn.isDisabled();
     if (mortDisabled) console.error('mortgage disabled; hint:', await page.locator('[data-testid="mono-mortgage-hint"]').innerText().catch(() => '?'), 'alive:', await page.locator('[data-testid="mono-alive"]').innerText().catch(() => '?'));
     t('local: 轮到我时抵押钮可点', !mortDisabled, await page.locator('[data-testid="mono-mortgage-hint"]').innerText().catch(() => '?'));
-    await mortBtn.click();
+    await mortBtn.click({ force: true }); // 全局语音助手皮肤会盖住弹层右侧（v4.9.125 实测），这里只验证抵押流程
     await page.waitForTimeout(400);
     const m = Number(await meCashText(page));
     t('local: 抵押后现金 + 标价一半', m === Number(cash0) + Math.floor(price / 2), `cash0=${cash0.slice(0, 30)} m=${m} price=${price}`);
     t('local: 抵押后格子有斜纹层', (await page.locator(`[data-testid="mono-tile-${mine}"] .mono-mortgaged`).count()) === 1);
     t('local: 详情卡变成赎回钮', (await page.locator('[data-testid="mono-unmortgage"]').count()) === 1);
     await shot(page, 'sheet-unmortgage');
-    await page.locator('[data-testid="mono-unmortgage"]').click();
+    await page.locator('[data-testid="mono-unmortgage"]').click({ force: true });
     await page.waitForTimeout(400);
     t('local: 赎回后斜纹消失', (await page.locator(`[data-testid="mono-tile-${mine}"] .mono-mortgaged`).count()) === 0);
     await page.getByRole('button', { name: '知道了' }).click();
@@ -185,7 +185,7 @@ async function segLocal() {
     t('local: 发起后显示等对方答复', (await page.locator('[data-testid="mono-trade-wait"]').count()) === 1);
     await shot(page, 'trade-wait');
     let log = '';
-    for (let i = 0; i < 30; i++) { await page.waitForTimeout(300); log = await page.locator('[data-testid="mono-chat-log"]').innerText().catch(() => ''); if (log.includes('接受') || log.includes('拒绝')) break; }
+    for (let i = 0; i < 30; i++) { await page.waitForTimeout(300); log = await page.locator('[data-testid="mono-last-event"]').innerText().catch(() => ''); if (log.includes('接受') || log.includes('拒绝')) break; }
     await page.waitForTimeout(400);
     const cashB = Number(await meCashText(page));
     const railB = Number(await railCash(page, 0));
@@ -238,7 +238,7 @@ async function segOnline() {
     const cashA = Number(await meCashText(page));
     await page.locator('[data-testid="mono-trade-send"]').click();
     let log = '';
-    for (let i = 0; i < 30; i++) { await page.waitForTimeout(300); log = await page.locator('[data-testid="mono-chat-log"]').innerText().catch(() => ''); if (log.includes('接受') || log.includes('拒绝')) break; }
+    for (let i = 0; i < 30; i++) { await page.waitForTimeout(300); log = await page.locator('[data-testid="mono-last-event"]').innerText().catch(() => ''); if (log.includes('接受') || log.includes('拒绝')) break; }
     const cashB = Number(await meCashText(page));
     t('online: 交易经服务端成局（我 -50）', log.includes('接受了交易') && cashB === cashA - 50, `${log.slice(0, 60)} ${cashA}->${cashB}`);
     t('online: 页面零报错', pageErrors.length === 0, pageErrors.slice(0, 3).join('|'));

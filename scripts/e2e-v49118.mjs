@@ -149,8 +149,9 @@ async function segMonoLocal() {
       }
     }
     t('monolocal: 我掷骰 ≥3 次（6 人桌轮转）', rolled >= 3, `rolled=${rolled}`);
-    const logCount = await page.locator('[data-testid="mono-log-line"]').count();
-    t('monolocal: 事件流水在滚动', logCount > 0, `log=${logCount}`);
+    // v4.9.125 起底部日志条已删（日志进右侧聊天抽屉）→ 改为：读屏用的最新事件非空
+    const lastEv = await page.locator('[data-testid="mono-last-event"]').innerText().catch(() => '');
+    t('monolocal: 事件流水在滚动', lastEv.trim().length > 0, lastEv);
     await shot(page, 'mono-local-6p-playing');
     // 返回开局页 → 自定义人数：点「自定义」展开步进 → + 到 8 → 再开 8 人桌
     await page.locator('[data-testid="mono-back"]').click();
