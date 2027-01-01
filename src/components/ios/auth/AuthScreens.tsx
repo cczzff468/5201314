@@ -140,7 +140,7 @@ function Field({
       <span className="pointer-events-none shrink-0 text-black/40 transition-colors duration-150 group-focus-within:text-black/70 dark:text-white/40 dark:group-focus-within:text-white/70">{icon}</span>
       <input
         {...props}
-        className={`h-8 w-full min-w-0 flex-1 border-0 bg-transparent p-0 text-[15.5px] text-black outline-none placeholder:text-black/45 focus:outline-none dark:text-white dark:placeholder:text-white/45 ${props.className ?? ''}`}
+        className={`h-8 w-full min-w-0 flex-1 border-0 bg-transparent p-0 text-[16px] text-black outline-none placeholder:text-black/45 focus:outline-none dark:text-white dark:placeholder:text-white/45 ${props.className ?? ''}`}
       />
     </label>
   );
@@ -671,7 +671,7 @@ export default function AuthScreen() {
                   maxLength={20}
                   placeholder="我的名字"
                   aria-label="我的名字"
-                  className="mt-1 w-36 border-b border-black/10 bg-transparent pb-0.5 text-center text-[13px] font-semibold leading-tight text-zinc-900 outline-none transition-colors placeholder:font-normal placeholder:text-black/25 focus:border-black/40 dark:border-white/15 dark:text-white dark:placeholder:text-white/25 dark:focus:border-white/40"
+                  className="mt-1 w-36 border-b border-black/10 bg-transparent pb-0.5 text-center text-[16px] font-semibold leading-tight text-zinc-900 outline-none transition-colors placeholder:font-normal placeholder:text-black/25 focus:border-black/40 dark:border-white/15 dark:text-white dark:placeholder:text-white/25 dark:focus:border-white/40"
                 />
               )}
             </div>

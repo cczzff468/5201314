@@ -219,8 +219,10 @@ async function segMonoOnline() {
       }
     }
     t('monoonline: 我掷骰 ≥3 次', rolled >= 3, `rolled=${rolled}`);
+    // v4.9.122 起棋盘下方日志条只显示最近 2 行（中央日志已按机主令删除）→ 改为：日志条里出现 AI 牌友的名字（AI 也动了）
     const logCount = await page.locator('[data-testid="mono-log-line"]').count();
-    t('monoonline: 房态事件流水在滚动（AI 也动了）', logCount >= 3, `log=${logCount}`);
+    const roomLog = await page.evaluate(async () => { const r = await (await fetch('/api/online/game')).json(); const room = r.room; return { text: (room?.mono?.log ?? []).map((l) => l.text).join(' | '), ai: (room?.members ?? []).filter((m) => m.kind === 'ai').map((m) => m.name) }; });
+    t('monoonline: 房态事件流水在滚动（AI 也动了）', logCount >= 1 && roomLog.ai.some((n) => roomLog.text.includes(n)), `log=${logCount} ${roomLog.text.slice(0, 80)}`);
     // 房间退出（返回）不再回弹（同酒馆根修口径）
     await page.locator('[data-testid="mono-back"]').click();
     await page.waitForTimeout(3000);

@@ -11,7 +11,7 @@
  */
 
 /** 当前最新版本（纯网页热更时与 APK versionName 可短暂不同步，下次重打 APK 对齐） */
-export const APP_VERSION = '4.9.122';
+export const APP_VERSION = '4.9.123';
 /** 版本号数字（与 android-shell versionCode 保持一致；覆盖安装要求只增不减；纯网页热更不动） */
 export const APP_VERSION_CODE = 125;
 
@@ -24,6 +24,16 @@ export interface AppReleaseNote {
 
 /** 版本历史（新→旧；设置 › APP 更新 页渲染，最新一条即当前版本） */
 export const APP_RELEASE_NOTES: AppReleaseNote[] = [
+  {
+    version: '4.9.123',
+    date: '2026-01-01',
+    items: [
+      '新增「飞行棋」：2-4 人联机 / 单机，掷 6 起飞、同色格跳跃、虚线飞行、撞子迭子，夜空棋盘照参考图重做',
+      '大富翁棋盘中央加一圈索引环：8 个区域格（点开看城市与主人）+ 四角镜像 + 四座车站，中间只留一小块放骰子',
+      '大富翁城市按地区理顺：西南＝成都·重庆·昆明，华中＝武汉·郑州·长沙',
+      '修复部分浏览器点登录输入框会「旋转屏幕、输入不上」：不再把键盘压缩视口误判成横屏；输入框字号 16px 防 iOS 聚焦放大',
+    ],
+  },
   {
     version: '4.9.122',
     date: '2026-12-31',

@@ -8,7 +8,7 @@
  * + 骗子酒馆；顶部首卡展示全局头像与在线状态。点卡直接 switchToApp。
  */
 import { useCallback, useEffect, useState } from 'react';
-import { BookOpen, Brush, ChevronLeft, Dice5, Gamepad2, Layers, PenLine, Skull, Soup, Spade, Target, Timer, Trophy, Users, VenetianMask } from 'lucide-react';
+import { BookOpen, Brush, ChevronLeft, Dice5, Gamepad2, Layers, PenLine, Plane, Skull, Soup, Spade, Target, Timer, Trophy, Users, VenetianMask } from 'lucide-react';
 import { useUI, useSettings } from '@/lib/ios/store';
 import { soupAiReady } from '@/lib/games/turtlesoup';
 import { loadGameRecords, type GameRecord, type RecordGameKind } from '@/lib/games/records';
@@ -26,6 +26,7 @@ interface GameEntry {
 const GAMES: GameEntry[] = [
   { id: 'liarbar', name: '骗子酒馆', en: "Liar's Bar", desc: '出牌·声称·质疑', tag: '2-12人 · 单机AI', icon: Skull, ring: '#8A6BB8' },
   { id: 'monopoly', name: '大富翁', en: 'Monopoly', desc: '买地·收租·建房', tag: '2-12人 · 单机AI', icon: Dice5, ring: '#e67e22' },
+  { id: 'aeroplane', name: '飞行棋', en: 'Aeroplane Chess', desc: '起飞·跳跃·撞子', tag: '2-4人 · 单机AI', icon: Plane, ring: '#2A6FD6' },
   { id: 'turtlesoup', name: '海龟汤', en: 'Turtle Soup', desc: 'AI 现熬汤面', tag: '单机 · AI 裁判', icon: Soup, ring: '#5B8DBE' },
   { id: 'idiom', name: '成语接龙', en: 'Idiom Chain', desc: '含词卡组句模式', tag: '单机+联机', icon: PenLine, ring: '#A0522D' },
   { id: 'jumpjump', name: '跳一跳', en: 'Jump', desc: '轮流跳跃闯关', tag: '联机', icon: Gamepad2, ring: '#27ae60' },
@@ -39,6 +40,7 @@ const GAMES: GameEntry[] = [
 const HUB_KINDS: Record<string, RecordGameKind[]> = {
   liarbar: ['liarbar'],
   monopoly: ['monopoly'],
+  aeroplane: ['aeroplane'],
   turtlesoup: ['turtlesoup'],
   idiom: ['idiom', 'wordcards'],
   jumpjump: ['jumpjump'],

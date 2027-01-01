@@ -3,6 +3,7 @@
  */
 import type { UcView } from '@/lib/games/undercover';
 import type { MonoFlow, MonoTradeOffer } from '@/lib/games/monopoly-core';
+import type { ApState } from '@/lib/games/aeroplane-core';
 
 export interface OnlineProfileInfo {
   userId: string;
@@ -541,7 +542,7 @@ export interface GameDgView {
 
 export interface GameRoomView {
   id: string;
-  kind: 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess' | 'undercover' | 'wordcards' | 'liarbar' | 'monopoly';
+  kind: 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess' | 'undercover' | 'wordcards' | 'liarbar' | 'monopoly' | 'aeroplane';
   status: 'waiting' | 'playing' | 'ended';
   hostUserId: string;
   isMatch: boolean;
@@ -634,4 +635,6 @@ export interface GameRoomView {
     lastMove: { seq: number; rowId: string; from: number; to: number; walk: boolean } | null;
     trade: MonoTradeOffer | null;
   } | null;
+  /** v4.9.123 飞行棋：全公开对局态整包下发（无暗牌） */
+  aeroplane?: ApState | null;
 }

@@ -250,7 +250,7 @@ export const onlineApi = {
   gameJjLeaderboard: () => call<{ leaderboard: Array<Record<string, unknown>> }>('game?scope=jj-leaderboard'),
   gameCall: (action: string, payload: Record<string, unknown> = {}) =>
     call<Record<string, unknown>>('game', { method: 'POST', body: JSON.stringify({ action, ...payload }) }),
-  gameCreate: (kind: 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess' | 'undercover' | 'wordcards' | 'liarbar' | 'monopoly') => call<{ room: GameRoomView }>('game', { method: 'POST', body: JSON.stringify({ action: 'create', kind }) }),
+  gameCreate: (kind: 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess' | 'undercover' | 'wordcards' | 'liarbar' | 'monopoly' | 'aeroplane') => call<{ room: GameRoomView }>('game', { method: 'POST', body: JSON.stringify({ action: 'create', kind }) }),
   gameInvite: (roomId: string, peerId: string) => call<Record<string, never>>('game', { method: 'POST', body: JSON.stringify({ action: 'invite', roomId, peerId }) }),
   gameAddAi: (roomId: string, member: Record<string, unknown>) =>
     call<{ room: GameRoomView; memberRowId: string }>('game', { method: 'POST', body: JSON.stringify({ action: 'addAi', roomId, member }) }),
@@ -340,13 +340,13 @@ export const onlineApi = {
   gameLeave: (roomId: string) => call<{ ended?: boolean }>('game', { method: 'POST', body: JSON.stringify({ action: 'leave', roomId }) }),
   /** 匹配陌生人；v4.9.118 size=目标人数（2/3/4/5/6 或自定义 2~12；缺省回落注册表 matchSize）——
    *  返回 size=生效人数 / max=该游戏可自选上限（2 人档不足 3 人成局等提示用） */
-  gameMatch: (kind: 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess' | 'undercover' | 'wordcards' | 'liarbar' | 'monopoly', size?: number) =>
+  gameMatch: (kind: 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess' | 'undercover' | 'wordcards' | 'liarbar' | 'monopoly' | 'aeroplane', size?: number) =>
     call<{ queued?: boolean; players?: number; room?: GameRoomView; size?: number; max?: number }>('game', { method: 'POST', body: JSON.stringify({ action: 'match', kind, ...(size ? { size } : {}) }) }),
   /** 某游戏各档人数的排队人数（v4.9.119 人数选择器 / 匹配浮层轮询）：{ "3": 2, "6": 1 } */
-  gameMatchQueues: (kind: 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess' | 'undercover' | 'wordcards' | 'liarbar' | 'monopoly') =>
+  gameMatchQueues: (kind: 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess' | 'undercover' | 'wordcards' | 'liarbar' | 'monopoly' | 'aeroplane') =>
     call<{ queues: Record<string, number> }>(`game?scope=match-queues&kind=${encodeURIComponent(kind)}`),
   /** 取消匹配（服务端把我在所有队列里的条目全摘掉，不必带人数） */
-  gameCancelMatch: (kind: 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess' | 'undercover' | 'wordcards' | 'liarbar' | 'monopoly', size?: number) =>
+  gameCancelMatch: (kind: 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess' | 'undercover' | 'wordcards' | 'liarbar' | 'monopoly' | 'aeroplane', size?: number) =>
     call<Record<string, never>>('game', { method: 'POST', body: JSON.stringify({ action: 'cancelMatch', kind, ...(size ? { size } : {}) }) }),
   // ---------- v4.9.113 骗子酒馆 v3（扣牌/质疑/过/开枪/看门狗） ----------
   /** 扣着打 1-3 张牌（cards 里的每张必须在自己手里；AI 归属人可代打） */

@@ -68,6 +68,7 @@ import {
   monoNameResolver, monoRanking, monoRoll, monoLeaveJail, monoWinner, MONO_PHASE_SECONDS, type MonoState,
   monoMortgage, monoUnmortgage, monoTradePropose, monoTradeAnswer, monoTradeCancel,
 } from '@/lib/games/monopoly-core';
+import { AP_PHASE_SECONDS, apAutoMove, apInit, apLeave, apMove, apNameResolver, apRanking, apRoll, apWinner, type ApState } from '@/lib/games/aeroplane-core';
 
 export const dynamic = 'force-dynamic';
 
@@ -400,6 +401,30 @@ async function monoSettleIfOver(room: GameRoomRow, st: MonoState, members: GameM
     data: {
       status: 'ended',
       resultJson: JSON.stringify({ kind: 'monopoly', winnerRowId: winner, winnerName: nameOf(winner), ranking }),
+    },
+  })) as GameRoomRow;
+  await broadcastRoom(ended, sorted, 'ended');
+  return ended;
+}
+
+// ---------- v4.9.123 飞行棋持久化 / 终局结算 ----------
+async function persistAp(room: GameRoomRow, st: ApState): Promise<GameRoomRow> {
+  const stateJson = JSON.stringify(st);
+  return (await db.gameRoom.update({ where: { id: room.id }, data: { stateJson, updatedAt: new Date() } })) as GameRoomRow;
+}
+
+async function apSettleIfOver(room: GameRoomRow, st: ApState, members: GameMemberRow[]): Promise<GameRoomRow | null> {
+  const winner = apWinner(st);
+  if (!winner) return null;
+  const sorted = [...members].sort((a, b) => a.seat - b.seat);
+  const nameOf = (id: string): string => sorted.find((m) => m.id === id)?.name ?? '';
+  apNameResolver(nameOf);
+  const ranking = apRanking(st, nameOf);
+  const ended = (await db.gameRoom.update({
+    where: { id: room.id },
+    data: {
+      status: 'ended',
+      resultJson: JSON.stringify({ kind: 'aeroplane', winnerRowId: winner, winnerName: nameOf(winner), ranking }),
     },
   })) as GameRoomRow;
   await broadcastRoom(ended, sorted, 'ended');
@@ -871,7 +896,7 @@ export async function POST(req: NextRequest): Promise<Response> {
         phaseAt: Date.now(),
         turnSeq: 1,
       } as WcStateLite);
-      } else if (room.kind === 'liarbar' || room.kind === 'monopoly') {
+      } else if (room.kind === 'liarbar' || room.kind === 'monopoly' || room.kind === 'aeroplane') {
         // v4.9.119 机主令「联机房开始对局没按所选人数补 AI：人数选 6 一个人建房点开局仍只补到 3 人，
         // 应改成按 N 人桌补满」：房主带 size（人数选择器的值）开局 → 不满 N 人就补陌生人 AI（真人多少都补）；
         // 没带 size（老客户端 / 好友房）照旧只在一人时补到 3 位（两位真人好友同桌不掺 AI）。
@@ -899,6 +924,9 @@ export async function POST(req: NextRequest): Promise<Response> {
         const sorted = [...list].sort((a, b) => a.seat - b.seat);
         if (room.kind === 'liarbar') {
           patch.stateJson = JSON.stringify(lbInit(sorted.map((m) => m.id)));
+        } else if (room.kind === 'aeroplane') {
+          apNameResolver((id) => sorted.find((m) => m.id === id)?.name ?? id);
+          patch.stateJson = JSON.stringify(apInit(sorted.map((m) => m.id)));
         } else {
           monoNameResolver((id) => sorted.find((m) => m.id === id)?.name ?? id);
           patch.stateJson = JSON.stringify(monoInit(sorted.map((m) => m.id)));
@@ -930,6 +958,8 @@ export async function POST(req: NextRequest): Promise<Response> {
             ? '骗子酒馆开始：每人 5 张牌，扣 1-3 张声称都是指定牌——不信就质疑翻牌，判错的朝自己开一枪！'
           : room.kind === 'monopoly'
             ? '大富翁开始：每人 1500 起步——掷双骰买地收租建房，付不起自动卖房抵押，撑到让对手全部破产！'
+            : room.kind === 'aeroplane'
+              ? '飞行棋开始：每人 4 架飞机，掷 6 起飞——落在同色格跳跃、虚线格飞行、撞子回基地，先把 4 架送到中心获胜！'
             : '跳一跳开始：轮流跳跃，跳完一格换下家';
     await gameSysMsg(room.id, startMsg, gameRoomUserIds(finalMembers));
     await broadcastRoom(fresh, finalMembers, 'started');
@@ -1248,6 +1278,42 @@ async function persistWcAndAdvance(
     const fresh = await persistMono(room, st);
     const ended = await monoSettleIfOver(room, st, sorted);
     if (!ended && sysMsg) await gameSysMsg(room.id, sysMsg, memberIds);
+    await broadcastRoom(ended ?? fresh, sorted, ended ? 'ended' : 'state');
+    return ok({ room: gameRoomView(ended ?? fresh, sorted, user.id) });
+  }
+
+  // ---------- v4.9.123 飞行棋行动（掷骰 / 选机移动 / 看门狗） ----------
+  if (action === 'apRoll' || action === 'apMove' || action === 'apTimeup') {
+    if (room.kind !== 'aeroplane' || room.status !== 'playing') return fail('状态不对');
+    const st = safeParse<ApState>(room.stateJson, null as unknown as ApState);
+    if (!st || !Array.isArray(st.order) || !st.players) return fail('对局状态损坏');
+    const sorted = [...members].sort((a, b) => a.seat - b.seat);
+    apNameResolver((id) => sorted.find((m) => m.id === id)?.name ?? id);
+    const memberIds = gameRoomUserIds(sorted);
+
+    // 看门狗：谁都能点，服务端验 phaseAt（超时代掷 / 代走）
+    if (action === 'apTimeup') {
+      const limit = AP_PHASE_SECONDS[st.phase] ?? 30;
+      if (Date.now() - st.phaseAt < limit * 1000 - 1500) return fail('还没到时间');
+      const moved = apAutoMove(st);
+      if (!moved) return fail('这个阶段不用计时');
+      const fresh = await persistAp(room, st);
+      const ended = await apSettleIfOver(room, st, sorted);
+      if (!ended) await gameSysMsg(room.id, moved.sys, memberIds);
+      await broadcastRoom(ended ?? fresh, sorted, ended ? 'ended' : 'state');
+      return ok({ timeout: true, room: gameRoomView(ended ?? fresh, sorted, user.id) });
+    }
+
+    const memberRowId = String(body.memberRowId ?? myMember?.id ?? '');
+    const actor = memberById(memberRowId);
+    if (!actor) return fail('成员不存在');
+    const iOwn = (actor.kind === 'user' && actor.userId === user.id) || (actor.kind === 'ai' && actor.ownerUserId === user.id);
+    if (!iOwn) return fail('不是你的座位', 403);
+    const r = action === 'apRoll' ? apRoll(st, actor.id) : apMove(st, actor.id, Number(body.plane ?? -1));
+    if (!r.ok) return fail(r.err);
+    const fresh = await persistAp(room, st);
+    const ended = await apSettleIfOver(room, st, sorted);
+    if (!ended && r.sys) await gameSysMsg(room.id, r.sys, memberIds);
     await broadcastRoom(ended ?? fresh, sorted, ended ? 'ended' : 'state');
     return ok({ room: gameRoomView(ended ?? fresh, sorted, user.id) });
   }
@@ -2194,6 +2260,31 @@ async function persistWcAndAdvance(
         await broadcastRoom(fresh, rest, 'state');
         return ok();
       }
+      // 飞行棋中途走：飞机全部撤出航路，轮到 TA 的环节顺延；只剩一人 → 收局结算
+      if (room.kind === 'aeroplane') {
+        const st = safeParse<ApState>(room.stateJson, null as unknown as ApState);
+        if (!st || !Array.isArray(st.order) || st.phase === 'over') {
+          const ended0 = (await db.gameRoom.update({ where: { id: room.id }, data: { status: 'ended', resultJson: JSON.stringify({ interrupted: true }) } })) as GameRoomRow;
+          await broadcastRoom(ended0, list, 'ended');
+          return ok({ ended: true });
+        }
+        apNameResolver((id) => list.find((m) => m.id === id)?.name ?? id);
+        const r = apLeave(st, myMember.id);
+        const fresh = await persistAp(room, st);
+        if (r.ended) {
+          const ended = await apSettleIfOver(room, st, members) ?? fresh;
+          if (ended.status !== 'ended') {
+            const endedForce = (await db.gameRoom.update({ where: { id: room.id }, data: { status: 'ended', resultJson: JSON.stringify({ interrupted: true }) } })) as GameRoomRow;
+            await broadcastRoom(endedForce, list, 'ended');
+            return ok({ ended: true });
+          }
+          return ok({ ended: true });
+        }
+        const rest = await membersOf(room.id);
+        if (r.sys) await gameSysMsg(room.id, `${myProfile.nickname} 离开，${r.sys}`, gameRoomUserIds(rest));
+        await broadcastRoom(fresh, rest, 'state');
+        return ok();
+      }
       // 斗地主/五子棋中途走 = 桌散（双人棋局少一人无法继续）
       const ended = (await db.gameRoom.update({ where: { id: room.id }, data: { status: 'ended', resultJson: JSON.stringify({ interrupted: true }) } })) as GameRoomRow;
       await gameSysMsg(room.id, `${myProfile.nickname} 离开，对局中断`, gameRoomUserIds(list));
@@ -2272,6 +2363,11 @@ async function createMatchedRoom(kind: GameKind, userIds: string[], size: number
     const sorted = [...members].sort((a, b) => a.seat - b.seat);
     monoNameResolver((id) => sorted.find((m) => m.id === id)?.name ?? id);
     patch.stateJson = JSON.stringify(monoInit(sorted.map((m) => m.id)));
+  } else if (kind === 'aeroplane') {
+    // v4.9.123 飞行棋匹配成局：直接开桌（座位 0 先掷骰）
+    const sorted = [...members].sort((a, b) => a.seat - b.seat);
+    apNameResolver((id) => sorted.find((m) => m.id === id)?.name ?? id);
+    patch.stateJson = JSON.stringify(apInit(sorted.map((m) => m.id)));
   } else if (kind === 'wordcards') {
     // v4.9.114 根修：词卡匹配成局此前落进跳一跳房态（createMatchedRoom 漏 wordcards 分支）——
     // 匹配的词卡房拿到的是 jj 回合态，客户端 wc 视图渲染不出来。补上正经 wc 初始态。
@@ -2317,7 +2413,9 @@ async function createMatchedRoom(kind: GameKind, userIds: string[], size: number
           ? '匹配成功！骗子酒馆开桌——每人一把左轮，谁先中弹谁出局！'
         : kind === 'monopoly'
           ? '匹配成功！大富翁开桌——掷骰买地收租，撑到最后不破产就是赢家！'
-          : '匹配成功！轮流跳跃，跳完一格换下家';
+          : kind === 'aeroplane'
+            ? '匹配成功！飞行棋开桌——掷 6 起飞，先把 4 架飞机送到中心！'
+            : '匹配成功！轮流跳跃，跳完一格换下家';
   await gameSysMsg(room.id, matchMsg, gameRoomUserIds(finalMembers));
   await broadcastRoom(fresh, finalMembers, 'matched');
   return ok({ room: gameRoomView(fresh, finalMembers, hostProfile.userId) });

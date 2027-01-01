@@ -18,7 +18,7 @@ import { Minus, Plus, Users } from 'lucide-react';
 import { GAME_KIND_META, MATCH_SIZE_PRESETS, matchSizeMax, matchSizeMin, type GameKindId } from '@/lib/games/game-kinds';
 import { onlineApi } from '@/lib/online/api';
 
-type MatchSizeGameKind = Extract<GameKindId, 'drawguess' | 'undercover' | 'liarbar' | 'monopoly'>;
+type MatchSizeGameKind = Extract<GameKindId, 'drawguess' | 'undercover' | 'liarbar' | 'monopoly' | 'aeroplane'>;
 
 const storageKey = (kind: string): string => `match-size:${kind}`;
 const QUEUE_POLL_MS = 5000;

@@ -254,7 +254,18 @@ export default function PhoneShell() {
   });
   useEffect(() => {
     const compute = () => {
-      const landscape = window.innerWidth > window.innerHeight;
+      // v4.9.123 机主令「登录界面点输入框屏幕会旋转、输入不上」根修：
+      // 键盘弹出让布局视口变矮（interactive-widget=resizes-content 的浏览器：安卓 Chrome / 部分 WebView），
+      // innerWidth > innerHeight 不等于真的横屏——原先据此把竖屏机身旋转 90°，输入框错位打不了字。
+      // 对策：① 有输入框聚焦时不重算（键盘收起后 resize 再按真实方向算）；② 手机上横竖屏看屏幕方向
+      //（screen.orientation.angle / window.orientation / screen 宽高），不看被键盘压扁的视口。桌面宽窗口逻辑不变。
+      const ae = document.activeElement as (HTMLElement | null);
+      const typing = !!ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.isContentEditable === true);
+      const angle = typeof screen.orientation?.angle === 'number' ? screen.orientation.angle : typeof (window as unknown as { orientation?: number }).orientation === 'number' ? (window as unknown as { orientation?: number }).orientation : 0;
+      const screenLandscape = angle === 90 || angle === 270 || angle === -90 || (angle === 0 && screen.width > screen.height && window.innerWidth < 1000);
+      const phone = window.matchMedia('(pointer: coarse)').matches && Math.max(window.innerWidth, window.innerHeight) < 1000;
+      if (phone && typing && !screenLandscape) return;
+      const landscape = phone ? screenLandscape || (window.innerWidth > window.innerHeight && !typing) : window.innerWidth > window.innerHeight;
       if (landscape) {
         // v4.9.54 机主令「手机横他不跟横屏」根修：手机（粗指针 + 视口 <1000px）横持时
         // 不再「去壳铺满横屏布局」——竖屏机身反向旋转 ±90° 铺满视口，App 恒竖屏、

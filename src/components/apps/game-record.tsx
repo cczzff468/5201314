@@ -15,7 +15,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Brush, ChevronLeft, ChevronRight, Crown, Dices, Gamepad2, LayoutGrid, Medal, PenLine, ShieldCheck, Soup, Spade,
-  Skull, Sparkles, Target, Trash2, TrendingUp, Trophy, VenetianMask,
+  Plane, Skull, Sparkles, Target, Trash2, TrendingUp, Trophy, VenetianMask,
 } from 'lucide-react';
 import { IOSScreen } from '@/components/ios/IOSNavBar';
 import { AvatarImg } from '@/components/apps/online/bubbles';
@@ -45,6 +45,7 @@ const KIND_BADGE: Record<RecordGameKind, { icon: React.ReactNode; cls: string }>
   wordcards: { icon: <LayoutGrid className="h-3.5 w-3.5" />, cls: 'bg-[#3ba05f]/12 text-[#2e7d4f]' },
   liarbar: { icon: <Skull className="h-3.5 w-3.5" />, cls: 'bg-[#8e44ad]/12 text-[#703c8e]' },
   monopoly: { icon: <Dices className="h-3.5 w-3.5" />, cls: 'bg-[#e67e22]/12 text-[#b05e0f]' },
+  aeroplane: { icon: <Plane className="h-3.5 w-3.5" />, cls: 'bg-[#2A6FD6]/12 text-[#1E3E92]' },
 };
 
 /** 相对时间：今天 hh:mm / 昨天 hh:mm / M月d日 */

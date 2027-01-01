@@ -41,6 +41,7 @@ import {
   Trophy,
   Smartphone,
   PenLine,
+  Plane,
   Skull,
   Soup,
   Dice5,
@@ -143,6 +144,7 @@ const IdiomSolitaireApp = dynamic(() => import('./idiom-solitaire'), { ssr: fals
 const LiarBarApp = dynamic(() => import('./liarbar'), { ssr: false, loading: () => <AppSplash appId="liarbar" /> });
 // v4.9.117 大富翁（机主令「再添加一个大富翁游戏，风格跟骗子酒馆一样」）
 const MonopolyApp = dynamic(() => import('./monopoly'), { ssr: false, loading: () => <AppSplash appId="monopoly" /> });
+const AeroplaneApp = dynamic(() => import('./aeroplane'), { ssr: false, loading: () => <AppSplash appId="aeroplane" /> });
 const GameHubApp = dynamic(() => import('./gamehub'), { ssr: false, loading: () => <AppSplash appId="gamehub" /> });
 // v4.9.104 战绩中心回归（v4.9.91 退役，本轮机主令重新接入——含两款新游戏记档/总积分/排行榜）
 const GameRecordApp = dynamic(() => import('./game-record'), { ssr: false, loading: () => <AppSplash appId="gamerecord" /> });
@@ -674,6 +676,14 @@ const APP_DEFS: AppDef[] = [
     fullBleedTop: true,
   },
   {
+    id: 'aeroplane',
+    name: '飞行棋',
+    glyph: <Plane className={GLYPH_CLASS} strokeWidth={GLYPH_STROKE} />,
+    component: AeroplaneApp,
+    // v4.9.123 新游戏：夜空风从物理屏顶铺起；顶栏自带 pt-[54px] 避让
+    fullBleedTop: true,
+  },
+  {
     // v4.9.104 战绩中心（v4.9.91 退役的本机战绩 App 回归升级：七游戏记档/总积分/排行榜）
     id: 'gamerecord',
     name: '战绩中心',
@@ -874,6 +884,7 @@ const APP_IMPORTERS: Record<AppId, () => Promise<unknown>> = {
   idiom: () => import('./idiom-solitaire'),
   liarbar: () => import('./liarbar'),
   monopoly: () => import('./monopoly'),
+  aeroplane: () => import('./aeroplane'),
   gamehub: () => import('./gamehub'),
   gamerecord: () => import('./game-record'),
   phonepeek: () => import('./phone-peek/PhonePeekApp'),

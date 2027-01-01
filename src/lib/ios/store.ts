@@ -2347,6 +2347,7 @@ export type AppId =
   | 'idiom'
   | 'liarbar'
   | 'monopoly'
+  | 'aeroplane'
   | 'gamehub'
   | 'gamerecord';
 

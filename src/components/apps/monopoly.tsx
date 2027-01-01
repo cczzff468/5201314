@@ -39,7 +39,7 @@
  * 单机与联机共用同一棋盘视图（MonoBoard）：联机服务端权威状态机（monopoly-core.ts，
  * 全信息公开整包下发）；单机本地跑同一套 core 函数。
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
   ChevronDown, ChevronLeft, ChevronUp, CircleHelp, Coffee, Coins, Dices, FastForward, Flag, Landmark, Lock, MessageCircle,
   RotateCcw, Send, Siren, Skull, Sparkles, Swords, Timer, TrainFront, Trophy, Users, Volume2, VolumeX, X, Zap, type LucideIcon,
@@ -572,6 +572,8 @@ function MonoBoard(p: MonoBoardProps) {
   const [now, setNow] = useState(Date.now());
   // v4.9.119 格子详情卡（点格子弹小卡片）
   const [tileInfo, setTileInfo] = useState<number | null>(null);
+  // v4.9.123 中央索引环：点区域格弹这块同色地的总览
+  const [groupInfo, setGroupInfo] = useState<string | null>(null);
   useEffect(() => {
     const iv = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(iv);
@@ -685,41 +687,59 @@ function MonoBoard(p: MonoBoardProps) {
               <span className={`whitespace-nowrap rounded-full border-2 border-[#2b2620] px-1.5 py-[1px] text-[9.5px] font-black shadow-[1.5px_1.5px_0_rgba(43,38,32,0.5)] ${f.delta >= 0 ? 'bg-[#DFF5E4] text-[#1e8e4a]' : 'bg-[#FDE3E0] text-[#c0392b]'}`}>{f.text}</span>
             </span>
           ))}
-                    {/* 中央（v4.9.122 机主令：删掉黑金标题 / 资产排行 / 事件日志，只留当前玩家 + 骰子 + 买地提示 + 卡牌，下方补一座可爱的小城） */}
-          <div className="mono-center relative flex flex-col items-center overflow-hidden rounded-xl border-2 border-[#F0DDB0] px-3 pt-3 text-center" style={{ gridRow: '2 / 11', gridColumn: '2 / 11' }} data-testid="mono-center">
-            <span className="flex items-center gap-1.5 rounded-full bg-white/85 py-[2px] pl-[2px] pr-2.5 shadow-[0_1px_3px_rgba(43,38,32,0.12)]">
-              {turnSeat && (
-                turnSeat.avatar
-                  ? <img src={turnSeat.avatar} alt="" className="h-[22px] w-[22px] rounded-full object-cover" />
-                  : <span className="grid h-[22px] w-[22px] place-items-center rounded-full text-[10px] font-black text-white" style={{ background: turnSeat.color }}>{(turnSeat.name || '友').slice(0, 1)}</span>
+          {/* v4.9.123 中央索引环（机主令「棋盘中间再添加几个，只留一小块空隙显示骰子」）：
+              外圈 40 格不变；贴着外圈留半格宽的小巷，里面一圈 5×5：四角=四角镜像、四边中点=四座车站、其余 8 格=同色区域总览；
+              最中间 3×3 只放当前玩家 + 骰子 + 买地提示 + 一座小城 */}
+          <div
+            className="mono-inner absolute grid"
+            style={{ inset: 'calc(3px + (100% - 6px) * 1.5 / 11)', gridTemplateColumns: 'repeat(5,1fr)', gridTemplateRows: 'repeat(5,1fr)', gap: 1.5 }}
+            data-testid="mono-inner"
+          >
+            {INNER_CELLS.map((def) => (
+              <InnerCell
+                key={`${def.r}-${def.c}`}
+                def={def}
+                st={p.st}
+                seats={p.seats}
+                style={{ gridRow: def.r, gridColumn: def.c }}
+                onTap={() => (def.group ? setGroupInfo(def.group) : setTileInfo(def.tile ?? 0))}
+              />
+            ))}
+            <div className="mono-center relative flex flex-col items-center overflow-hidden rounded-lg border-2 border-[#F0DDB0] px-1.5 pt-1.5 text-center" style={{ gridRow: '2 / 5', gridColumn: '2 / 5' }} data-testid="mono-center">
+              <span className="flex max-w-full items-center gap-1 rounded-full bg-white/85 py-[1px] pl-[2px] pr-2 shadow-[0_1px_3px_rgba(43,38,32,0.12)]">
+                {turnSeat && (
+                  turnSeat.avatar
+                    ? <img src={turnSeat.avatar} alt="" className="h-[16px] w-[16px] shrink-0 rounded-full object-cover" />
+                    : <span className="grid h-[16px] w-[16px] shrink-0 place-items-center rounded-full text-[8px] font-black text-white" style={{ background: turnSeat.color }}>{(turnSeat.name || '友').slice(0, 1)}</span>
+                )}
+                <span className="truncate text-[9px] font-black">{p.st.phase === 'buy' ? '买不买？' : p.st.phase === 'over' ? '对局结束' : `轮到 ${turnName}`}</span>
+              </span>
+              <span className="mt-1 flex flex-wrap items-center justify-center gap-1">
+                {p.st.dice ? (
+                  // key 跟着点数走：每次掷出新的点数都重新落桌（翻滚弹入）
+                  <span key={`d${p.st.dice[0]}-${p.st.dice[1]}`} className="flex items-center gap-1">
+                    <DieFace n={p.st.dice[0]} size={30} />
+                    <span className="text-[11px] font-black text-[#2b2620]/40">+</span>
+                    <DieFace n={p.st.dice[1]} size={30} />
+                    <span className="ml-0.5 rounded-full bg-[#F5C86E]/60 px-1.5 py-[1px] text-[10px] font-black text-[#5b4212]">= {p.st.dice[0] + p.st.dice[1]}</span>
+                  </span>
+                ) : (
+                  <span className="grid h-9 w-9 place-items-center rounded-full bg-[#F5C86E]/45"><Dices className="h-5 w-5 text-[#A0522D]" strokeWidth={2.2} /></span>
+                )}
+                {p.st.dice && p.st.dice[0] === p.st.dice[1] && <span className="mono-pop rounded-full border border-[#2b2620]/20 bg-[#95EC69] px-1.5 py-[1px] text-[8px] font-black text-[#2b2620]">双骰 · 再掷一次</span>}
+              </span>
+              {buyDef && (
+                // 地契小卡：左侧色组条
+                <p className="mt-1 flex max-w-full items-center gap-1 rounded-full border-2 border-[#F0DDB0] bg-white py-[1px] pl-1 pr-2 text-[9px] font-black text-[#A0522D]">
+                  {buyDef.group && <span className="h-3 w-1.5 shrink-0 rounded-[2px]" style={{ background: GROUP_COLORS[buyDef.group] }} />}
+                  <span className="truncate">{buyDef.name}<span className="text-[#2b2620]/60"> ¥{buyDef.price}</span></span>
+                </p>
               )}
-              <span className="text-[11px] font-black">{p.st.phase === 'buy' ? '买不买这块地？' : p.st.phase === 'over' ? '对局结束' : `轮到 ${turnName}`}</span>
-            </span>
-            <span className="mt-1.5 flex items-center gap-1.5">
-              {p.st.dice ? (
-                // key 跟着点数走：每次掷出新的点数都重新落桌（翻滚弹入）
-                <span key={`d${p.st.dice[0]}-${p.st.dice[1]}`} className="flex items-center gap-1.5">
-                  <DieFace n={p.st.dice[0]} size={30} />
-                  <span className="text-[12px] font-black text-[#2b2620]/40">+</span>
-                  <DieFace n={p.st.dice[1]} size={30} />
-                  <span className="ml-0.5 rounded-full bg-[#F5C86E]/60 px-1.5 py-[1px] text-[10px] font-black text-[#5b4212]">= {p.st.dice[0] + p.st.dice[1]}</span>
-                  {p.st.dice[0] === p.st.dice[1] && <span className="mono-pop rounded-full border border-[#2b2620]/20 bg-[#95EC69] px-1.5 py-[1px] text-[8.5px] font-black text-[#2b2620]">双骰 · 再掷一次</span>}
-                </span>
-              ) : (
-                <span className="grid h-11 w-11 place-items-center rounded-full bg-[#F5C86E]/45"><Dices className="h-6 w-6 text-[#A0522D]" strokeWidth={2.2} /></span>
-              )}
-            </span>
-            {buyDef && (
-              // 地契小卡：左侧色组条
-              <p className="mt-1 flex items-center gap-1.5 rounded-full border-2 border-[#F0DDB0] bg-white py-[2px] pl-1 pr-2.5 text-[10px] font-black text-[#A0522D]">
-                {buyDef.group && <span className="h-3.5 w-2 shrink-0 rounded-[2px]" style={{ background: GROUP_COLORS[buyDef.group] }} />}
-                {buyDef.name}<span className="text-[#2b2620]/60">¥{buyDef.price}</span>
-              </p>
-            )}
-            {p.st.lastCard && <p className="mt-1 w-[88%] truncate rounded-full bg-[#F5C86E]/70 px-2.5 py-[3px] text-[8.5px] font-black leading-snug text-[#5b4212]">🎴 {p.st.lastCard.text}</p>}
-            {/* 可爱小城：贴在中央区底部 */}
-            <div className="mono-town mt-auto w-full" aria-hidden>
-              <TownScene />
+              {p.st.lastCard && <p className="mono-town-card mt-[3px] w-full truncate rounded-full bg-[#F5C86E]/70 px-2 py-[2px] text-[7.5px] font-black leading-snug text-[#5b4212]">🎴 {p.st.lastCard.text}</p>}
+              {/* 可爱小城：贴在中央区底部 */}
+              <div className="mono-town mt-auto w-full" aria-hidden>
+                <TownScene />
+              </div>
             </div>
           </div>
         </div>
@@ -772,6 +792,7 @@ function MonoBoard(p: MonoBoardProps) {
       {tileInfo != null && (
         <TileSheet idx={tileInfo} st={p.st} seats={p.seats} me={p.me} myTurn={p.myTurn} onMortgage={p.onMortgage} onClose={() => setTileInfo(null)} />
       )}
+      {groupInfo && <GroupSheet group={groupInfo} st={p.st} seats={p.seats} onClose={() => setGroupInfo(null)} />}
       {/* v4.9.121 玩家间交易：对方发来的提议（接受 / 拒绝）；我发起交易的面板 */}
       {tradeToMe && trade && (
         <TradeOfferCard trade={trade} st={p.st} seats={p.seats} onAnswer={p.onTradeAnswer} />
@@ -994,6 +1015,141 @@ function TileSheet({ idx, st, seats, me, myTurn, onMortgage, onClose }: {
           <p className="mt-2 text-[11px] font-bold text-[#2b2620]/60">在这格：{here.map((k) => nameOf(k)).join('、')}</p>
         )}
         <button type="button" onClick={onClose} className="mt-3 w-full rounded-full border-[2.5px] border-[#2b2620] bg-[#F5C86E] py-2.5 text-[13.5px] font-black text-[#5b4212] shadow-[3px_3px_0_rgba(43,38,32,0.85)] transition active:scale-95 active:shadow-none">知道了</button>
+      </div>
+    </div>
+  );
+}
+
+// ===================== v4.9.123 棋盘中央索引环（机主令「棋盘中间再添加几个，只留一小块空隙显示骰子」） =====================
+
+/** 颜色组 → 区域名（索引环 8 个区域格按外圈所在边排布：下 江苏/浙江，左 西南/华中，上 华北/东北，右 一线/港澳） */
+const GROUP_REGION: Record<string, string> = { brown: '江苏', lightblue: '浙江', pink: '西南', orange: '华中', red: '华北', yellow: '东北', green: '一线', darkblue: '港澳' };
+/** 索引环 5×5：四角 = 外圈四角的镜像，四边中点 = 四座车站，其余 8 格 = 同色区域总览（点开看城市和主人）；中间 3×3 留给骰子 */
+const INNER_CELLS: Array<{ r: number; c: number; group?: string; tile?: number }> = [
+  { r: 1, c: 1, tile: 20 }, { r: 1, c: 2, group: 'red' }, { r: 1, c: 3, tile: 25 }, { r: 1, c: 4, group: 'yellow' }, { r: 1, c: 5, tile: 30 },
+  { r: 2, c: 1, group: 'orange' }, { r: 2, c: 5, group: 'green' },
+  { r: 3, c: 1, tile: 15 }, { r: 3, c: 5, tile: 35 },
+  { r: 4, c: 1, group: 'pink' }, { r: 4, c: 5, group: 'darkblue' },
+  { r: 5, c: 1, tile: 10 }, { r: 5, c: 2, group: 'lightblue' }, { r: 5, c: 3, tile: 5 }, { r: 5, c: 4, group: 'brown' }, { r: 5, c: 5, tile: 0 },
+];
+
+/** 浅色底上用深字、深色底上用白字 */
+function inkOn(hex: string): string {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
+  if (!m) return '#2b2620';
+  const n = parseInt(m[1], 16);
+  const lum = 0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255);
+  return lum > 150 ? '#2b2620' : '#ffffff';
+}
+
+function InnerCell({ def, st, seats, onTap, style }: { def: (typeof INNER_CELLS)[number]; st: MonoBoardProps['st']; seats: MonoSeatInfo[]; onTap: () => void; style: CSSProperties }) {
+  const seatOf = (k: string | undefined): MonoSeatInfo | null => (k ? seats.find((s) => s.key === k) ?? null : null);
+  if (def.group) {
+    const tiles = MONO_GROUP_TILES[def.group] ?? [];
+    const color = GROUP_COLORS[def.group] ?? '#999';
+    const region = GROUP_REGION[def.group] ?? def.group;
+    return (
+      <button
+        type="button"
+        onClick={onTap}
+        data-testid="mono-inner-region"
+        aria-label={`${region}区域`}
+        style={style}
+        className="mono-inner-cell flex flex-col overflow-hidden rounded-[6px] border border-white/90 bg-white/95 shadow-[0_1px_2px_rgba(43,38,32,0.14)] transition active:scale-95"
+      >
+        <span className="flex h-[11px] shrink-0 items-center justify-center" style={{ background: color }}>
+          <span className="text-[8px] font-black leading-none" style={{ color: inkOn(color) }}>{region}</span>
+        </span>
+        <span className="flex min-h-0 flex-1 flex-col justify-center gap-[1px] px-[4px] py-[2px]">
+          {tiles.map((t) => {
+            const seat = seatOf(st.props[String(t)]?.owner);
+            return (
+              <span key={t} className="flex items-center gap-[3px] text-[7.5px] font-black leading-[1.15] text-[#2b2620]" data-testid="mono-inner-city">
+                <span className="min-w-0 truncate">{monoTile(t).name}</span>
+                <span className="ml-auto h-[7px] w-[7px] shrink-0 rounded-full border border-white shadow-[0_0_0_1px_rgba(43,38,32,0.15)]" style={{ background: seat?.color ?? 'rgba(43,38,32,0.10)' }} />
+              </span>
+            );
+          })}
+        </span>
+      </button>
+    );
+  }
+  const idx = def.tile ?? 0;
+  const info = monoTile(idx);
+  const icon = TILE_ICON[info.kind];
+  const Icon = icon?.Icon;
+  const corner = idx % 10 === 0;
+  const owner = seatOf(st.props[String(idx)]?.owner);
+  const label = TILE_SHORT[idx] ?? info.name;
+  return (
+    <button
+      type="button"
+      onClick={onTap}
+      data-testid="mono-inner-mirror"
+      aria-label={label}
+      className={`mono-inner-cell relative flex flex-col items-center justify-center overflow-hidden rounded-[6px] border border-white/90 text-center shadow-[0_1px_2px_rgba(43,38,32,0.14)] transition active:scale-95 ${corner ? 'mono-inner-corner' : ''}`}
+      style={{ ...style, background: TILE_TINT[info.kind] ?? '#fff' }}
+    >
+      {Icon && <Icon className="h-[14px] w-[14px] shrink-0" style={{ color: icon.color }} strokeWidth={2.4} />}
+      <span className="mt-[2px] w-full truncate px-[2px] text-[8px] font-black leading-[1.1] text-[#2b2620]">{label}</span>
+      {info.kind === 'station' && (
+        <span className="mt-[1px] flex items-center gap-[2px] text-[6.5px] font-black leading-none text-[#2b2620]/60">
+          <span className="h-[6px] w-[6px] rounded-full border border-white" style={{ background: owner?.color ?? 'rgba(43,38,32,0.10)' }} />{owner ? owner.name : '无主'}
+        </span>
+      )}
+    </button>
+  );
+}
+
+/** 区域总览卡：这块同色地有哪些城市、各是谁的、有没有人快集齐 */
+function GroupSheet({ group, st, seats, onClose }: { group: string; st: MonoBoardProps['st']; seats: MonoSeatInfo[]; onClose: () => void }) {
+  const tiles = MONO_GROUP_TILES[group] ?? [];
+  const region = GROUP_REGION[group] ?? group;
+  const color = GROUP_COLORS[group] ?? '#999';
+  const nameOf = (k: string): string => seats.find((s) => s.key === k)?.name ?? '牌友';
+  const ownerCount: Record<string, number> = {};
+  for (const t of tiles) { const o = st.props[String(t)]?.owner; if (o) ownerCount[o] = (ownerCount[o] ?? 0) + 1; }
+  const leader = Object.entries(ownerCount).sort((a, b) => b[1] - a[1])[0];
+  return (
+    <div className="absolute inset-0 z-[60] flex items-end justify-center bg-black/35" onClick={onClose}>
+      <div className="mono-sheet-in no-scrollbar max-h-[70%] w-full max-w-[440px] overflow-y-auto rounded-t-3xl border-t-2 border-[#F0DDB0] bg-[#FAF7EE] px-4 pb-[max(14px,env(safe-area-inset-bottom))] pt-3 shadow-[0_-6px_20px_rgba(43,38,32,0.2)]" onClick={(e) => e.stopPropagation()} role="dialog" aria-label={`${region}区域`} data-testid="mono-group-sheet">
+        <div className="mx-auto mb-2 h-1 w-10 rounded-full bg-[#2b2620]/20" />
+        <div className="flex items-start gap-2.5">
+          <span className="mt-1 h-10 w-3 shrink-0 rounded-full" style={{ background: color }} />
+          <div className="min-w-0 flex-1">
+            <p className="text-[17px] font-black leading-tight">{region}<span className="ml-1.5 text-[10.5px] font-black text-[#A0522D]">同色区域 · {tiles.length} 块地</span></p>
+            <p className="mt-0.5 text-[11px] font-bold text-[#2b2620]/55">集齐这一色的全部城市才能建房；没房时整套租金翻倍</p>
+          </div>
+          <button type="button" aria-label="关闭" onClick={onClose} className="grid h-8 w-8 shrink-0 place-items-center rounded-full border-2 border-[#2b2620]/20 bg-white active:scale-95"><X className="h-4 w-4" strokeWidth={2.6} /></button>
+        </div>
+        <div className="mt-2 space-y-1.5">
+          {tiles.map((t) => {
+            const def = monoTile(t);
+            const p = st.props[String(t)];
+            const seat = p?.owner ? seats.find((s) => s.key === p.owner) : null;
+            return (
+              <div key={t} className="flex items-center gap-2 rounded-xl border-2 border-[#F0DDB0] bg-white/85 px-2.5 py-1.5" data-testid="mono-group-row">
+                <span className="h-7 w-2 shrink-0 rounded-full" style={{ background: color }} />
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[13px] font-black leading-tight">{def.name}</span>
+                  <span className="block text-[10px] font-bold text-[#2b2620]/50">标价 ¥{def.price}{p?.houses ? ` · ${p.houses === 5 ? '旅馆' : `${p.houses} 栋房`}` : ''}{p?.mortgaged ? ' · 已抵押' : ''}</span>
+                </span>
+                {seat ? (
+                  <span className="flex shrink-0 items-center gap-1 text-[11px] font-black">
+                    {seat.avatar ? <img src={seat.avatar} alt="" className="h-5 w-5 rounded-full object-cover" /> : <span className="h-5 w-5 rounded-full" style={{ background: seat.color }} />}
+                    {seat.name}
+                  </span>
+                ) : (
+                  <span className="shrink-0 rounded-full bg-[#2b2620]/8 px-2 py-[1px] text-[10px] font-black text-[#2b2620]/50">无主</span>
+                )}
+              </div>
+            );
+          })}
+        </div>
+        {leader && (
+          <p className="mt-2 text-[11px] font-black text-[#A0522D]" data-testid="mono-group-leader">{nameOf(leader[0])} 已拿下 {leader[1]}/{tiles.length}{leader[1] === tiles.length ? '，已集齐！' : tiles.length - leader[1] === 1 ? '，只差一块' : ''}</p>
+        )}
+        <button type="button" onClick={onClose} className="mt-3 w-full rounded-full border-2 border-[#E3B04B] bg-[#F5C86E] py-2.5 text-[13.5px] font-black text-[#5b4212] shadow-[0_3px_0_#E3B04B] transition active:scale-95">知道了</button>
       </div>
     </div>
   );

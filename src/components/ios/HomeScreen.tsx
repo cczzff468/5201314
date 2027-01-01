@@ -420,7 +420,7 @@ const GAME_FOLDER_NAME = '游戏中心';
 const GAME_FOLDER_APPS: AppId[] = ['jumpjump', 'ddz', 'gomoku', 'drawguess', 'undercover', 'turtlesoup', 'idiom'];
 /** v4.9.116 机主令「主界面游戏图标全删，只留游戏中心」：这些 App 的图标永不上主屏
  *  （入口都在游戏中心 App 里）——迁移剥除存量 tile + sanitize 缺失 App 补位跳过 */
-const GAME_HUB_ONLY_APPS: AppId[] = [...GAME_FOLDER_APPS, 'liarbar', 'monopoly', 'gamerecord'];
+const GAME_HUB_ONLY_APPS: AppId[] = [...GAME_FOLDER_APPS, 'liarbar', 'monopoly', 'aeroplane', 'gamerecord'];
 /** 其余小组件（默认收起不显示：写入 hidden，需要时从「+」画廊/主题小组件页找回；
  *  网易云小组件自 v6 起默认上屏第 3 页，不再收起；
  *  v9 起 widgets-7 的四个新小组件 iCity/表盘时钟/拍立得也默认收起——用户要求新添加的小组件不显示；

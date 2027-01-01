@@ -7,9 +7,9 @@
  */
 import type { AppId } from '@/lib/ios/store';
 
-export type GameKindId = 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess' | 'undercover' | 'wordcards' | 'liarbar' | 'monopoly';
+export type GameKindId = 'jumpjump' | 'ddz' | 'gomoku' | 'drawguess' | 'undercover' | 'wordcards' | 'liarbar' | 'monopoly' | 'aeroplane';
 
-export const GAME_KINDS: readonly GameKindId[] = ['jumpjump', 'ddz', 'gomoku', 'drawguess', 'undercover', 'wordcards', 'liarbar', 'monopoly'] as const;
+export const GAME_KINDS: readonly GameKindId[] = ['jumpjump', 'ddz', 'gomoku', 'drawguess', 'undercover', 'wordcards', 'liarbar', 'monopoly', 'aeroplane'] as const;
 
 /** 每款游戏的元信息：中文名 / 对应 AppId / 房间容量 / 匹配成局人数（AI 补齐基准） */
 export const GAME_KIND_META: Record<GameKindId, { name: string; appId: AppId; cap: number; matchSize: number }> = {
@@ -31,6 +31,8 @@ export const GAME_KIND_META: Record<GameKindId, { name: string; appId: AppId; ca
   // v4.9.117 大富翁联机版：买地收租建房让对手破产；匹配基准 3 人（不足补陌生人 AI）。
   // v4.9.118 座位改「对手横排 + 我居下」后人数不再受四角限制：容量 5 → 12（MATCH_CUSTOM_MAX）
   monopoly: { name: '大富翁', appId: 'monopoly', cap: 12, matchSize: 3 },
+  // v4.9.123 飞行棋联机版：2-4 人（四色四角），掷 6 起飞、跳跃飞行撞子迭子；匹配基准 4 人（不足补陌生人 AI）
+  aeroplane: { name: '飞行棋', appId: 'aeroplane', cap: 4, matchSize: 4 },
 };
 
 // ---------------- 匹配陌生人 · 人数选择（v4.9.118 机主令「2.3.4.5.6，或者自定义人数」） ----------------
@@ -51,7 +53,7 @@ export function matchSizeMin(kind: GameKindId): number {
   return Math.max(MATCH_SIZE_MIN, MATCH_SIZE_MIN_BY_KIND[kind] ?? MATCH_SIZE_MIN);
 }
 
-type MatchKind = Extract<GameKindId, 'drawguess' | 'undercover' | 'liarbar' | 'monopoly'>;
+type MatchKind = Extract<GameKindId, 'drawguess' | 'undercover' | 'liarbar' | 'monopoly' | 'aeroplane'>;
 
 /** 某游戏匹配陌生人可自选的人数上限：房间容量与 MATCH_CUSTOM_MAX 取小，且不低于 2 */
 export function matchSizeMax(kind: GameKindId): number {
@@ -68,12 +70,12 @@ export function normalizeMatchSize(kind: unknown, raw: unknown): number {
 }
 
 /** 四款带人数选择的匹配游戏（大富翁 / 骗子酒馆 / 你画我猜 / 谁是卧底） */
-export const MATCH_SIZE_KINDS: readonly MatchKind[] = ['liarbar', 'monopoly', 'drawguess', 'undercover'];
+export const MATCH_SIZE_KINDS: readonly MatchKind[] = ['liarbar', 'monopoly', 'aeroplane', 'drawguess', 'undercover'];
 export type MatchSizeKind = MatchKind;
 
 /** 「专注游戏」App：对局期间悬浮球桌宠自动压暗半透明（v4.9.119 机主令「桌宠挡住聊天区，
  *  游戏内自动避让或半透明」——皮肤层按 activeApp 命中本清单时透明度封顶） */
-export const FOCUS_GAME_APPS: readonly AppId[] = ['jumpjump', 'ddz', 'gomoku', 'drawguess', 'undercover', 'liarbar', 'monopoly', 'turtlesoup', 'idiom'];
+export const FOCUS_GAME_APPS: readonly AppId[] = ['jumpjump', 'ddz', 'gomoku', 'drawguess', 'undercover', 'liarbar', 'monopoly', 'aeroplane', 'turtlesoup', 'idiom'];
 export function isFocusGameApp(app: unknown): boolean {
   return typeof app === 'string' && (FOCUS_GAME_APPS as readonly string[]).includes(app);
 }
