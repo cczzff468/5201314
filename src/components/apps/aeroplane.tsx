@@ -274,13 +274,17 @@ function useApWalk(st: ApStateLike | null, fast: boolean): { walk: Record<string
   const [walk, setWalk] = useState<Record<string, number>>({});
   const [highlight, setHighlight] = useState(0);
   const seen = useRef(0);
+  // 定时器放 ref：同一步走子的中途若来了一次房态刷新（lastMove 换了对象引用但 seq 不变），
+  // 不能把动画掐断——否则棋子会永远停在半路
+  const timers = useRef<number[]>([]);
   useEffect(() => {
     const mv = st?.lastMove;
     if (!mv || mv.seq === seen.current) return;
     seen.current = mv.seq;
+    for (const t of timers.current) window.clearTimeout(t);
+    timers.current = [];
     const path = (mv.path ?? []).filter((p) => p >= 0);
     setHighlight(mv.seq);
-    const timers: number[] = [];
     if (path.length) {
       let i = 0;
       const step = (): void => {
@@ -289,14 +293,14 @@ function useApWalk(st: ApStateLike | null, fast: boolean): { walk: Record<string
           const w: Record<string, number> = {};
           for (const pl of mv.planes) w[`${mv.player}:${pl}`] = path[i - 1];
           setWalk(w);
-          timers.push(window.setTimeout(step, fast ? 70 : 140));
+          timers.current.push(window.setTimeout(step, fast ? 70 : 140));
         } else setWalk({});
       };
       step();
     }
-    timers.push(window.setTimeout(() => setHighlight(0), 1600));
-    return () => { for (const t of timers) window.clearTimeout(t); };
+    timers.current.push(window.setTimeout(() => setHighlight(0), 1600));
   }, [st?.lastMove, fast]);
+  useEffect(() => () => { for (const t of timers.current) window.clearTimeout(t); }, []);
   return { walk, highlight };
 }
 
