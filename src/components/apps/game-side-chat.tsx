@@ -48,15 +48,67 @@ export function ChatBubbleList({ lines, empty, theme = 'paper', testid = 'side-c
   );
 }
 
+/**
+ * 信息按钮的候选位置（按优先级）：dx = 向左偏移，up = 向上偏移（px）。
+ * 原位（右下角）被挡时先抬高（预览站的平台角标贴在视口最底部），再左移（全局悬浮助手的皮肤贴着右边缘、整块可点）。
+ */
+const FAB_SPOTS: ReadonlyArray<{ dx: number; up: number }> = [
+  { dx: 0, up: 0 }, { dx: 0, up: 28 }, { dx: 0, up: 44 },
+  { dx: 112, up: 52 }, { dx: 112, up: 78 }, { dx: 112, up: 104 }, { dx: 112, up: 132 }, { dx: 112, up: 162 },
+  { dx: 224, up: 52 }, { dx: 224, up: 78 }, { dx: 224, up: 104 },
+];
+const FAB_SIZE = 44;
+const FAB_RIGHT = 12;
+
+/**
+ * 运行时避让：返回第一个「没被别的东西挡住」的候选位。
+ * 判定用 elementsFromPoint 取按钮四角 + 中心的最上层元素：必须 either 是按钮自己，要么属于本游戏的根容器且不是按钮 / 输入框
+ * （悬浮球、桌面组件、平台角标都在根容器之外，自然被排除）。
+ */
+export function probeFabSpot(el: HTMLElement | null, base: number): { dx: number; up: number } {
+  if (!el || typeof document === 'undefined' || !document.elementsFromPoint) return FAB_SPOTS[0];
+  const root = el.offsetParent as HTMLElement | null;
+  if (!root) return FAB_SPOTS[0];
+  const W = window.innerWidth, H = window.innerHeight;
+  const s = FAB_SIZE;
+  const pts: Array<[number, number]> = [[s / 2, s / 2], [4, 4], [s - 4, 4], [4, s - 4], [s - 4, s - 4], [s / 2, 2], [s / 2, s - 2]];
+  const found = FAB_SPOTS.find(({ dx, up }) => {
+    const x1 = W - FAB_RIGHT - dx - s, y1 = H - base - up - s;
+    if (x1 < 4 || y1 < 56) return false;
+    for (const [px, py] of pts) {
+      const top = document.elementsFromPoint(x1 + px, y1 + py)[0] as HTMLElement | null;
+      if (!top) return false;
+      if (el === top || el.contains(top)) continue;
+      if (!root.contains(top)) return false;
+      if (top.closest('button,a,input,select,textarea,[role="button"]')) return false;
+    }
+    return true;
+  });
+  return found ?? FAB_SPOTS[0];
+}
+
 export function SideChatFab({ unread, onClick, open, label = '牌桌聊天', testid = 'side-chat-fab', night = false, bottom = 14 }: { unread: number; onClick: () => void; open: boolean; label?: string; testid?: string; night?: boolean; bottom?: number }) {
+  const ref = useRef<HTMLButtonElement | null>(null);
+  const [spot, setSpot] = useState(FAB_SPOTS[0]);
+  useEffect(() => {
+    if (open) return;
+    const run = () => setSpot((s) => { const n = probeFabSpot(ref.current, bottom); return s.dx === n.dx && s.up === n.up ? s : n; });
+    run();
+    const timer = window.setInterval(run, 1000); // 悬浮球 / 平台角标可能晚于页面加载出现
+    window.addEventListener('resize', run);
+    return () => { window.clearInterval(timer); window.removeEventListener('resize', run); };
+  }, [open, bottom]);
   return (
     <button
+      ref={ref}
       type="button"
       data-testid={testid}
       aria-label={label}
       onClick={onClick}
-      style={{ bottom }}
-      className={`pointer-events-auto absolute right-3 z-[38] grid h-11 w-11 place-items-center rounded-full shadow-[0_4px_12px_rgba(0,0,0,0.3)] transition active:scale-95 ${open ? 'opacity-0 pointer-events-none' : ''} ${night ? 'bg-white text-[#2A6FD6]' : 'bg-[#F5C86E] text-[#5b4212] ring-2 ring-white'}`}
+      style={{ right: FAB_RIGHT + spot.dx, bottom: bottom + spot.up }}
+      data-fab-dx={spot.dx}
+      data-fab-up={spot.up}
+      className={`pointer-events-auto absolute z-[38] grid h-11 w-11 place-items-center rounded-full shadow-[0_4px_12px_rgba(0,0,0,0.3)] transition-[bottom,right] duration-200 active:scale-95 ${open ? 'opacity-0 pointer-events-none' : ''} ${night ? 'bg-white text-[#2A6FD6]' : 'bg-[#F5C86E] text-[#5b4212] ring-2 ring-white'}`}
     >
       <MessageCircle className="h-5 w-5" strokeWidth={2.4} />
       {unread > 0 && <span className="absolute -right-1 -top-1 grid h-[18px] min-w-[18px] place-items-center rounded-full bg-[#F65E5E] px-1 text-[10px] font-black text-white ring-2 ring-white" data-testid="side-chat-unread">{unread > 9 ? '9+' : unread}</span>}
@@ -64,12 +116,60 @@ export function SideChatFab({ unread, onClick, open, label = '牌桌聊天', tes
   );
 }
 
+/**
+ * 预览站平台角标（#zcode-site-badge，贴视口右下角）会盖住抽屉底部的发送键：打开抽屉时量一下，把输入行抬到角标上方。
+ * 没有。角标（真机 / 本地）时为 0。
+ */
+function useBadgeLift() {
+  const [lift, setLift] = useState(0);
+  useEffect(() => {
+    const measure = () => {
+      const badge = document.getElementById('zcode-site-badge');
+      const r = badge?.getBoundingClientRect();
+      setLift(r && r.height > 0 && r.bottom > window.innerHeight - 60 && r.right > window.innerWidth / 2 ? Math.max(0, window.innerHeight - r.top + 8) : 0);
+    };
+    measure();
+    const timer = window.setInterval(measure, 1500);
+    window.addEventListener('resize', measure);
+    return () => { window.clearInterval(timer); window.removeEventListener('resize', measure); };
+  }, []);
+  return lift;
+}
+
 export function SideChatDrawer({ open, onClose, lines, input, onInput, onSend, title = '牌桌聊天', theme = 'paper', testidPrefix = 'side', placeholder = '说两句…' }: {
   open: boolean; onClose: () => void; lines: SideChatLine[]; input: string; onInput: (v: string) => void; onSend: () => void;
   title?: string; theme?: 'paper' | 'night'; testidPrefix?: string; placeholder?: string;
 }) {
-  const night = theme === 'night';
   if (!open) return null;
+  return <SideChatDrawerInner onClose={onClose} lines={lines} input={input} onInput={onInput} onSend={onSend} title={title} theme={theme} testidPrefix={testidPrefix} placeholder={placeholder} />;
+}
+
+function SideChatDrawerInner({ onClose, lines, input, onInput, onSend, title, theme, testidPrefix, placeholder }: {
+  onClose: () => void; lines: SideChatLine[]; input: string; onInput: (v: string) => void; onSend: () => void;
+  title: string; theme: 'paper' | 'night'; testidPrefix: string; placeholder: string;
+}) {
+  const night = theme === 'night';
+  const badgeLift = useBadgeLift();
+  // 发送键被外层浮层（悬浮助手皮肤 / 语音球 / 平台角标）盖住时，把输入行整体左移到浮层左边
+  const sendRef = useRef<HTMLButtonElement | null>(null);
+  const [shift, setShift] = useState(0);
+  useEffect(() => {
+    const probe = () => {
+      const btn = sendRef.current;
+      const panel = btn?.closest<HTMLElement>('[data-testid$="-chat-panel"]');
+      if (!btn || !panel) return;
+      // 固定探测「未左移时发送键所在的位置」（面板右端），与当前是否已左移无关，避免来回抖动
+      const p = panel.getBoundingClientRect();
+      const b = btn.getBoundingClientRect();
+      const x1 = p.right - 10 - b.width, y1 = b.top;
+      const pts: Array<[number, number]> = [[x1 + b.width / 2, y1 + b.height / 2], [x1 + 3, y1 + 3], [x1 + b.width - 3, y1 + b.height - 3]];
+      const blocked = pts.some(([x, y]) => { const top = document.elementsFromPoint(x, y)[0] as HTMLElement | null; return !(top && panel.contains(top)); });
+      setShift(blocked ? 104 : 0);
+    };
+    probe();
+    const timer = window.setInterval(probe, 1000);
+    return () => window.clearInterval(timer);
+  }, [badgeLift]);
   return (
     <div className="absolute inset-0 z-[40]" data-testid={`${testidPrefix}-chat-drawer`}>
       <div className="absolute inset-0 bg-black/35" onClick={onClose} />
@@ -81,7 +181,7 @@ export function SideChatDrawer({ open, onClose, lines, input, onInput, onSend, t
         </div>
         <div className={`mx-2 h-px shrink-0 ${night ? 'bg-white/10' : 'bg-[#2b2620]/8'}`} />
         <ChatBubbleList lines={lines} empty="牌桌聊天——说两句激将一下" theme={night ? 'night' : 'paper'} testid={`${testidPrefix}-drawer-log`} />
-        <div className={`flex shrink-0 gap-1.5 px-2.5 pb-[max(10px,env(safe-area-inset-bottom))] pt-2 ${night ? '' : 'border-t border-[#2b2620]/8'}`}>
+        <div data-badge-lift={badgeLift} data-row-shift={shift} className={`flex shrink-0 gap-1.5 pl-2.5 pr-2.5 pt-2 ${night ? '' : 'border-t border-[#2b2620]/8'}`} style={{ paddingBottom: `calc(max(10px, env(safe-area-inset-bottom)) + ${badgeLift}px)`, paddingRight: 10 + shift }}>
           <input
             value={input}
             data-testid={`${testidPrefix}-chat-input`}
@@ -90,7 +190,7 @@ export function SideChatDrawer({ open, onClose, lines, input, onInput, onSend, t
             placeholder={placeholder}
             className={`min-w-0 flex-1 rounded-full px-3 py-[7px] text-[12.5px] font-bold outline-none ${night ? 'bg-white/15 text-white placeholder:text-white/40' : 'border border-[#2b2620]/15 bg-white placeholder:text-[#2b2620]/30'}`}
           />
-          <button type="button" aria-label="发送" data-testid={`${testidPrefix}-chat-send`} onClick={onSend} disabled={!input.trim()} className={`grid h-8 w-9 shrink-0 place-items-center rounded-full transition active:scale-90 disabled:opacity-40 ${night ? 'bg-[#F9CB3B] text-[#5b4212]' : 'border border-[#2b2620]/20 bg-[#F5C86E]'}`}><Send className="h-3.5 w-3.5" strokeWidth={2.4} /></button>
+          <button ref={sendRef} type="button" aria-label="发送" data-testid={`${testidPrefix}-chat-send`} onClick={onSend} disabled={!input.trim()} className={`grid h-8 w-9 shrink-0 place-items-center rounded-full transition active:scale-90 disabled:opacity-40 ${night ? 'bg-[#F9CB3B] text-[#5b4212]' : 'border border-[#2b2620]/20 bg-[#F5C86E]'}`}><Send className="h-3.5 w-3.5" strokeWidth={2.4} /></button>
         </div>
       </div>
     </div>

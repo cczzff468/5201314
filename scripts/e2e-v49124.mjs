@@ -1,6 +1,6 @@
 // v4.9.124 E2E：① 大富翁四角座位 + 白色骰子区 + 右下角信息按钮 / 右侧聊天抽屉 ② 飞行棋新卡片布局 + 右侧聊天抽屉 + 联机房邀请好友入口
-//              ③ 游戏中心 → 游戏 → 返回回游戏中心
-// 用法：node scripts/e2e-v49124.mjs [all | mono | ap | hub]
+//              ③ 游戏中心 → 游戏 → 返回回游戏中心 ④ 预览站平台角标 / 悬浮球挡住右下角时信息按钮自动避让，抽屉发送键不被盖住
+// 用法：node scripts/e2e-v49124.mjs [all | mono | ap | hub | badge]
 // 截图落 /tmp/render/v49124-*.png（临时预览用，不入库）
 import { PrismaClient } from '@prisma/client';
 import { randomBytes, scryptSync } from 'node:crypto';
@@ -192,9 +192,84 @@ async function segHub() {
   } finally { await browser.close(); }
 }
 
+// ======================= ④ 右下角被平台角标 / 悬浮球挡住时的避让 =======================
+/** 模拟预览站的平台角标：贴视口右下角、z-index 最高、整块可点（与线上的 #zcode-site-badge 同尺寸位置） */
+async function injectBadge(page) {
+  await page.evaluate(() => {
+    if (document.getElementById('zcode-site-badge')) return;
+    const b = document.createElement('div');
+    b.id = 'zcode-site-badge';
+    b.style.cssText = 'position:fixed;right:12px;bottom:12px;width:106px;height:26px;z-index:2147483647;background:rgba(0,0,0,.75);border-radius:8px;color:#fff;font:12px sans-serif;text-align:center;line-height:26px';
+    b.textContent = 'Made in Z.ai';
+    document.body.appendChild(b);
+  });
+}
+const inter = (a, b) => !!a && !!b && a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
+async function segBadge() {
+  const { browser, page, pageErrors } = await boot('badge');
+  try {
+    await openApp(page, '大富翁');
+    await page.locator('[data-testid="match-size-monopoly-4"]').click();
+    await page.locator('[data-testid="mono-match"]').click();
+    await page.waitForTimeout(1800);
+    const fab = page.locator('[data-testid="mono-chat-toggle"]');
+    const before = await fab.boundingBox();
+    t('badge: 注入前信息按钮在右下角原位', (await fab.getAttribute('data-fab-dx')) === '0' && (await fab.getAttribute('data-fab-up')) === '0', JSON.stringify(before));
+    await injectBadge(page);
+    await page.waitForTimeout(1500); // 避让探测每秒跑一次
+    const badgeBox = await page.locator('#zcode-site-badge').boundingBox();
+    const after = await fab.boundingBox();
+    t('badge: 按钮自动让开平台角标', !inter(after, badgeBox), JSON.stringify({ after, badgeBox }));
+    t('badge: 悬浮球皮肤也在右边缘时按钮向左让（dx > 0）', Number(await fab.getAttribute('data-fab-dx')) > 0, `dx=${await fab.getAttribute('data-fab-dx')} up=${await fab.getAttribute('data-fab-up')}`);
+    // 新位置上没有别的东西挡着，而且没压到游戏里的按钮
+    const top = await page.evaluate(() => { const el = document.querySelector('[data-testid="mono-chat-toggle"]'); const r = el.getBoundingClientRect(); const t = document.elementsFromPoint(r.left + r.width / 2, r.top + r.height / 2)[0]; return t === el || el.contains(t); });
+    t('badge: 新位置上按钮是最上层（可点）', top);
+    const roll = await page.locator('[data-testid="mono-roll"]').boundingBox();
+    t('badge: 避让后不压住掷骰钮 / 交易钮', !inter(after, roll) && !inter(after, await page.locator('[data-testid="mono-trade-open"]').first().boundingBox().catch(() => null)), JSON.stringify({ after, roll }));
+    await fab.click(); // 真实点击（不加 force）
+    await page.waitForTimeout(500);
+    t('badge: 真实点击信息按钮打开抽屉', (await page.locator('[data-testid="mono-chat-panel"]').count()) === 1);
+    const send = await page.locator('[data-testid="mono-chat-send"]').boundingBox();
+    const sendTop = await page.evaluate(() => { const el = document.querySelector('[data-testid="mono-chat-send"]'); const r = el.getBoundingClientRect(); const t = document.elementsFromPoint(r.left + r.width / 2, r.top + r.height / 2)[0]; return t === el || el.contains(t); });
+    t('badge: 抽屉发送键抬到角标上方、没被盖住', !!send && send.y + send.height <= badgeBox.y && sendTop, JSON.stringify({ send, badgeBox }));
+    await page.locator('[data-testid="mono-chat-input"]').fill('角标挡不住我');
+    await page.locator('[data-testid="mono-chat-send"]').click();
+    await page.waitForTimeout(500);
+    t('badge: 发送成功', (await page.locator('[data-testid="mono-drawer-log"]').innerText()).includes('角标挡不住我'));
+    await shot(page, 'mono-badge-chat');
+    await page.locator('[data-testid="mono-chat-close"]').click();
+    await page.waitForTimeout(300);
+    await shot(page, 'mono-badge-fab');
+    t('badge(mono): 页面零报错', pageErrors.length === 0, pageErrors.slice(0, 3).join('|'));
+  } finally { await browser.close(); }
+  // 飞行棋同样验证（新开一个浏览器）
+  const second = await boot('badge-ap');
+  const page2 = second.page;
+  try {
+    await openApp(page2, '飞行棋');
+    await page2.locator('[data-testid="ap-local-start"]').click();
+    await page2.waitForTimeout(1500);
+    await injectBadge(page2);
+    await page2.waitForTimeout(1500);
+    const badgeBox = await page2.locator('#zcode-site-badge').boundingBox();
+    const apFab = page2.locator('[data-testid="ap-chat-toggle"]');
+    const apBox = await apFab.boundingBox();
+    const apDie = await page2.locator('[data-testid="ap-die"]').boundingBox();
+    t('badge: 飞行棋按钮让开角标且不压骰子', Number(await apFab.getAttribute('data-fab-dx')) > 0 && !inter(apBox, badgeBox) && !inter(apBox, apDie), JSON.stringify({ apBox, apDie }));
+    await apFab.click();
+    await page2.waitForTimeout(500);
+    t('badge: 飞行棋真实点击打开抽屉', (await page2.locator('[data-testid="ap-chat-panel"]').count()) === 1);
+    const apSend = await page2.locator('[data-testid="ap-chat-send"]').boundingBox();
+    t('badge: 飞行棋发送键在角标上方', !!apSend && apSend.y + apSend.height <= badgeBox.y, JSON.stringify({ apSend }));
+    await shot(page, 'ap-badge-chat');
+    t('badge(ap): 页面零报错', second.pageErrors.length === 0, second.pageErrors.slice(0, 3).join('|'));
+  } finally { await second.browser.close(); }
+}
+
 if (MODE === 'all' || MODE === 'mono') await segMono();
 if (MODE === 'all' || MODE === 'ap') await segAp();
 if (MODE === 'all' || MODE === 'hub') await segHub();
+if (MODE === 'all' || MODE === 'badge') await segBadge();
 await db.$disconnect();
 console.log(`\n${MODE}: ${pass} PASS, ${fail} FAIL`);
 process.exit(fail > 0 ? 1 : 0);
