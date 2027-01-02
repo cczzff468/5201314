@@ -1,0 +1,58 @@
+# 持续集成（v4.9.127 机主令「GitHub Actions 自动化」）：多个会话都往 main 推，
+# 每次推送 / PR 自动跑类型检查 + 规则单测 + 完整 next build，推坏了第一时间红叉。
+# 只依赖仓库里已有的东西（bun.lock 冻结安装、本地 prisma CLI），不需要任何密钥。
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: 类型检查 + 规则单测
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.3.14"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: 安装依赖（冻结 lockfile）
+        run: bun install --frozen-lockfile
+      - name: 生成 Prisma client（没生成时 tsc 会报一堆 unknown 假错误）
+        run: ./node_modules/.bin/prisma generate
+      - name: 类型检查
+        run: bunx tsc --noEmit -p tsconfig.json
+      - name: 规则层单测（大富翁 / 飞行棋 / 骗子酒馆 / 人名池 / AI 开关）
+        run: bun test tests/games
+
+  build:
+    name: next build（完整构建）
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.3.14"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: 安装依赖（冻结 lockfile）
+        run: bun install --frozen-lockfile
+      - name: 生成 Prisma client
+        run: ./node_modules/.bin/prisma generate
+      - name: 建一个临时空库（构建期静态页面会查库）
+        run: DATABASE_URL="file:$GITHUB_WORKSPACE/prisma/ci.db" ./node_modules/.bin/prisma db push --skip-generate --accept-data-loss
+      - name: 构建
+        run: DATABASE_URL="file:$GITHUB_WORKSPACE/prisma/ci.db" NEXT_TELEMETRY_DISABLED=1 ./node_modules/.bin/next build

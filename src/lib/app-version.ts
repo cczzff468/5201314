@@ -11,9 +11,9 @@
  */
 
 /** 当前最新版本（纯网页热更时与 APK versionName 可短暂不同步，下次重打 APK 对齐） */
-export const APP_VERSION = '4.9.126';
+export const APP_VERSION = '4.9.127';
 /** 版本号数字（与 android-shell versionCode 保持一致；覆盖安装要求只增不减；纯网页热更不动） */
-export const APP_VERSION_CODE = 126;
+export const APP_VERSION_CODE = 127;
 
 export interface AppReleaseNote {
   version: string;
@@ -24,6 +24,16 @@ export interface AppReleaseNote {
 
 /** 版本历史（新→旧；设置 › APP 更新 页渲染，最新一条即当前版本） */
 export const APP_RELEASE_NOTES: AppReleaseNote[] = [
+  {
+    version: '4.9.127',
+    date: '2026-01-02',
+    items: [
+      '数据库：生产环境不再打印每条 SQL（省内存、不刷日志），开发环境照旧方便排查',
+      '数据库：支持 Turso 云端库（设了 TURSO_DATABASE_URL 就走 driver adapter 连云端 SQLite，schema 不用改；预览站从此不再丢数据）；新增 scripts/turso-setup.mjs 一键建表 + 演示账号',
+      '工程化：GitHub Actions CI——每次推送 / PR 自动跑类型检查 + 63 条规则单测 + 完整 next build，推坏了第一时间红叉',
+      '新增 .env.example 环境变量样例',
+    ],
+  },
   {
     version: '4.9.126',
     date: '2026-01-01',

@@ -1,4 +1,5 @@
 import { PrismaClient } from '@prisma/client'
+import type { PrismaLibSQL } from '@prisma/adapter-libsql'
 import fs from 'node:fs'
 import path from 'node:path'
 
@@ -48,15 +49,52 @@ function resolveDatabaseUrl(): string {
   return `file:${candidates[candidates.length - 1]}`
 }
 
+/**
+ * Prisma 日志口径（v4.9.127 机主令「生产环境关掉 Prisma SQL 日志」）：
+ * 以前写死 log: ['query']，生产环境每条 SQL 都往 stdout 打一遍——纯开销还刷日志
+ * （预览站实例只有 1 GB）。现在：开发环境照打 SQL 方便排查；生产只留 warn / error。
+ */
+const PRISMA_LOG: Array<'query' | 'warn' | 'error'> =
+  process.env.NODE_ENV === 'production' ? ['warn', 'error'] : ['query']
+
+/**
+ * Turso 云端库（v4.9.127 机主令「预览站持久化：接 Turso」）：
+ * 环境变量 TURSO_DATABASE_URL（libsql://xxx.turso.io，可选 TURSO_AUTH_TOKEN）设了就走
+ * Prisma driver adapter 连 Turso；没设一切照旧（本地 SQLite 文件）。Turso 就是托管的
+ * SQLite，schema / 查询一行不用改。建表用 scripts/turso-setup.mjs。
+ * - driver adapter 要配纯 WASM 的 client 引擎（PRISMA_CLIENT_ENGINE_TYPE=client），这里兜底设上；
+ * - @prisma/adapter-libsql 一加载就会去取原生 libsql 绑定，所以只在真正用 Turso、首次 connect 时才动态 import，
+ *   本地 / 自建部署完全不碰它，不会因为缺原生绑定起不来；
+ * - Turso 模式下不再传 datasources（adapter 模式 Prisma 不允许），库连接只由 adapter 负责。
+ */
+function tursoAdapter(): PrismaLibSQL | null {
+  const url = (process.env.TURSO_DATABASE_URL || '').trim()
+  if (!url) return null
+  const opts = { url, authToken: (process.env.TURSO_AUTH_TOKEN || '').trim() || undefined }
+  process.env.PRISMA_CLIENT_ENGINE_TYPE ||= 'client'
+  let real: Promise<PrismaLibSQL> | null = null
+  const get = (): Promise<PrismaLibSQL> =>
+    (real ??= import('@prisma/adapter-libsql').then((m) => new m.PrismaLibSQL(opts)))
+  // Prisma 只认 adapter 的 provider / adapterName 和 connect()：首次连接时才真正加载模块、建实例
+  return {
+    provider: 'sqlite',
+    adapterName: '@prisma/adapter-libsql',
+    connect: async () => (await get()).connect(),
+    connectToShadowDb: async () => (await get()).connectToShadowDb(),
+  } as unknown as PrismaLibSQL
+}
+
 const globalForPrisma = globalThis as unknown as {
   prisma: PrismaClient | undefined
 }
 
+const TURSO = tursoAdapter()
 export const db =
   globalForPrisma.prisma ??
-  new PrismaClient({
-    log: ['query'],
-    datasources: { db: { url: resolveDatabaseUrl() } },
-  })
+  (TURSO
+    ? // Turso：adapter 自己连库（adapter 模式不允许再传 datasources）
+      new PrismaClient({ log: PRISMA_LOG, adapter: TURSO })
+    : // 本地 SQLite：datasources 覆盖地址（adapter 必须显式传 null 才算关闭）
+      new PrismaClient({ log: PRISMA_LOG, adapter: null, datasources: { db: { url: resolveDatabaseUrl() } } }))
 
 if (process.env.NODE_ENV !== 'production') globalForPrisma.prisma = db
